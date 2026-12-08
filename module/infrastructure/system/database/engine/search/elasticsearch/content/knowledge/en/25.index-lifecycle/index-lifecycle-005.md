@@ -1,41 +1,41 @@
-# Data Stream Lifecycle và phạm vi áp dụng theo kiểu triển khai
+# Data Stream Lifecycle and Scope by Deployment Type
 
-## 1. Bài toán quản lý vòng đời dữ liệu chuỗi thời gian
+## 1. The problem of managing time-series data lifecycles
 
-Log, metric và event thường được ghi liên tục. Theo thời gian, dữ liệu mới cần tốc độ ghi và truy vấn cao, còn dữ liệu cũ được truy cập ít hơn hoặc chỉ cần giữ trong một khoảng thời gian phục vụ điều tra, báo cáo và tuân thủ.
+Logs, metrics, and events are written continuously. Over time, recent data requires high write and query throughput, while older data is accessed less often or only retained for a period to support investigations, reporting, and compliance.
 
-Nếu giữ tất cả dữ liệu trong một index mãi mãi, index sẽ lớn dần, shard khó quản lý và chi phí lưu trữ tăng. Nếu tự tạo index theo ngày rồi tự xóa index cũ bằng cron job, ứng dụng phải tự quản lý rollover, thời hạn lưu trữ, lỗi thao tác và trạng thái từng index.
+Keeping all data in a single index forever causes the index to grow unbounded, makes shards difficult to manage, and increases storage costs. Manually creating daily indices and deleting old ones via cron jobs forces applications or scripts to handle rollover, retention deadlines, operational failures, and per-index state themselves.
 
-Elasticsearch có hai cơ chế quản lý vòng đời thường gặp:
+Elasticsearch provides two common lifecycle management mechanisms:
 
-- **Index Lifecycle Management (ILM)**: quản lý index và data stream backing indices qua các phase như hot, warm, cold, frozen và delete.
-- **Data Stream Lifecycle (DSL)**: cơ chế built-in tập trung vào data stream, tự động rollover, tối ưu segment, downsample time series và áp dụng retention.
+- **Index Lifecycle Management (ILM)**: manages indices and data stream backing indices through phases such as hot, warm, cold, frozen, and delete.
+- **Data Stream Lifecycle (DSL)**: a built-in mechanism focused on data streams, automating rollover, segment optimization, time-series downsampling, and retention.
 
-Bài học này tập trung vào Data Stream Lifecycle và phạm vi sử dụng theo kiểu triển khai Elasticsearch. Điểm quan trọng là DSL quản lý **data stream**, không quản lý một index độc lập; còn ILM có thể quản lý cả index riêng lẻ lẫn data stream backing indices.
+This lesson focuses on Data Stream Lifecycle and its applicability by Elasticsearch deployment type. A crucial point is that DSL manages **data streams**, not standalone indices; whereas ILM can manage both standalone indices and data stream backing indices.
 
-Bài học thuộc chương **Vòng đời dữ liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Quản lý vòng đời dữ liệu giúp vận hành index và data stream theo quy mô tăng trưởng thực tế.
+This lesson belongs to the **Index Lifecycle** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document indexing and full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Managing data lifecycles keeps indices and data streams operating smoothly at real-world growth scale.
 
-Sau bài học, bạn có thể phân biệt DSL với ILM, xác định tính năng phù hợp cho Elastic Stack và Serverless, cấu hình retention cho data stream mới hoặc đang tồn tại, theo dõi lifecycle và lập kế hoạch chuyển từ ILM sang DSL.
+After this lesson, you will be able to distinguish DSL from ILM, identify features suited to Elastic Stack versus Serverless, configure retention for new or existing data streams, monitor lifecycles, and plan migrations from ILM to DSL.
 
-## 2. Data Stream Lifecycle là gì?
+## 2. What is Data Stream Lifecycle?
 
-Data Stream Lifecycle là cơ chế tự động quản lý các backing index của data stream theo chính sách vòng đời được cấu hình ở cấp data stream.
+Data Stream Lifecycle is a mechanism that automatically manages a data stream's backing indices according to a lifecycle policy configured at the data stream level.
 
-Data stream là một tài nguyên logic đại diện cho nhiều backing index. Ứng dụng gửi document vào tên data stream, Elasticsearch ghi document vào write backing index hiện tại. Khi backing index rollover, một backing index mới trở thành write index và các backing index cũ tiếp tục phục vụ truy vấn.
+A data stream is a logical resource representing multiple backing indices. Applications send documents to the data stream name, and Elasticsearch writes them to the current write backing index. When a backing index rolls over, a new backing index becomes the write index and older backing indices continue serving queries.
 
-DSL có thể thực hiện các công việc chính:
+DSL can perform these primary tasks:
 
-- **Automatic rollover**: tạo write backing index mới khi điều kiện rollover được đáp ứng.
-- **Tail merge**: tối ưu phần đuôi các segment nhỏ sau khi một backing index không còn là write index.
-- **Downsampling**: giảm độ chi tiết của dữ liệu time series cũ bằng cách tổng hợp theo khoảng thời gian lớn hơn.
-- **Retention**: xóa backing index khi dữ liệu đã vượt thời gian lưu trữ hiệu lực.
-- **Frozen transition**: ở các phiên bản Stack hỗ trợ, chuyển backing index cũ sang searchable snapshot trên frozen tier trước khi hết retention.
+- **Automatic rollover**: creates a new write backing index when rollover conditions are met.
+- **Tail merge**: optimizes trailing small segments once a backing index is no longer the write index.
+- **Downsampling**: reduces granularity of older time-series data by aggregating across larger time intervals.
+- **Retention**: deletes backing indices once data exceeds its effective retention period.
+- **Frozen transition**: on supported Stack versions, transitions older backing indices to partially mounted searchable snapshots on the frozen tier before retention expires.
 
-DSL được cấu hình trên data stream. Các thao tác vòng đời được thực hiện nền theo chu kỳ, không diễn ra đồng bộ với mỗi request index document.
+DSL is configured on the data stream. Lifecycle operations run asynchronously in the background on a periodic schedule, not synchronously on each document index request.
 
-## 3. Data stream và backing index
+## 3. Data streams and backing indices
 
-Một data stream thường có tên như `logs-app-prod`, còn backing index có tên nội bộ dạng:
+A data stream typically has a name such as `logs-app-prod`, while backing indices have internal names formatted like:
 
 ```text
 .ds-logs-app-prod-2026.11.29-000001
@@ -43,7 +43,7 @@ Một data stream thường có tên như `logs-app-prod`, còn backing index c�
 .ds-logs-app-prod-2026.12.01-000003
 ```
 
-Ứng dụng gửi dữ liệu tới data stream:
+Applications send data to the data stream:
 
 ```http
 POST /logs-app-prod/_doc
@@ -54,119 +54,119 @@ POST /logs-app-prod/_doc
 }
 ```
 
-Elasticsearch tự định tuyến document đến write backing index hiện tại. Khi rollover, write index đổi sang generation mới. Truy vấn trên tên data stream tìm dữ liệu ở các backing index mà data stream quản lý.
+Elasticsearch routes the document to the current write backing index. Upon rollover, the write index switches to a new generation. Queries against the data stream name search across the backing indices managed by the stream.
 
-Data stream phù hợp với dữ liệu append-only có trường timestamp, ví dụ:
+Data streams fit append-only data with a timestamp field, such as:
 
-- Log ứng dụng và audit event.
-- Metrics máy chủ, container hoặc thiết bị.
-- Telemetry và sự kiện bảo mật.
-- Event nghiệp vụ được ghi liên tục theo thời gian.
+- Application logs and audit events.
+- Server, container, or device metrics.
+- Telemetry and security events.
+- Business events continuously recorded over time.
 
-Data stream yêu cầu trường timestamp được khai báo trong data stream template, mặc định là `@timestamp`. Index request tới data stream phải dùng thao tác tạo document (`op_type=create`); data stream không hỗ trợ cập nhật document hiện có như một index thông thường. Khi cần sửa dữ liệu, phải cân nhắc API và mô hình dữ liệu phù hợp với data stream.
+Data streams require a timestamp field declared in the data stream template, defaulting to `@timestamp`. Index requests to a data stream must use document creation (`op_type=create`); data streams do not support updating existing documents like a regular index. When data modifications are needed, evaluate APIs and data models compatible with data streams.
 
-## 4. Phạm vi hỗ trợ theo kiểu triển khai
+## 4. Support scope by deployment type
 
-Điểm khác biệt quan trọng giữa DSL và ILM là khả năng sử dụng trên Elasticsearch Serverless.
+An important distinction between DSL and ILM is availability on Elasticsearch Serverless.
 
-| Kiểu triển khai | Data Stream Lifecycle | Index Lifecycle Management |
+| Deployment type | Data Stream Lifecycle | Index Lifecycle Management |
 |---|---|---|
-| Self-managed Elastic Stack | Có | Có |
-| Elastic Cloud Hosted (versioned Stack) | Có | Có |
-| Elastic Cloud on Kubernetes / ECK (versioned Stack) | Có | Có |
-| Elasticsearch Serverless | Có | Không |
-| Index độc lập, không thuộc data stream | Không | Có trên versioned Stack |
+| Self-managed Elastic Stack | Yes | Yes |
+| Elastic Cloud Hosted (versioned Stack) | Yes | Yes |
+| Elastic Cloud on Kubernetes / ECK (versioned Stack) | Yes | Yes |
+| Elasticsearch Serverless | Yes | No |
+| Standalone index, not in a data stream | No | Yes on versioned Stack |
 
-Tài liệu Elastic hiện hành xác nhận DSL hỗ trợ mọi kiểu triển khai của versioned Elastic Stack và Elasticsearch Serverless. DSL chỉ áp dụng cho data stream, không áp dụng trực tiếp cho index độc lập.
+Current Elastic documentation confirms DSL is supported across all versioned Elastic Stack deployments and Elasticsearch Serverless. DSL applies only to data streams, not directly to standalone indices.
 
-ILM không khả dụng trên Elasticsearch Serverless. Trong Serverless, nền tảng tối ưu hiệu năng và hạ tầng thay cho các thao tác chuyển index giữa các data tier do người dùng quản lý. DSL là lựa chọn quản lý retention và một số thao tác tối ưu data stream.
+ILM is not available on Elasticsearch Serverless. In Serverless, the platform optimizes performance and infrastructure automatically instead of requiring user-managed tier transitions. DSL is the choice for managing retention and supported data stream optimizations.
 
-Với Elastic Cloud Hosted, không nên nhầm đây là Serverless. Hosted chạy versioned Elastic Stack, nên có thể sử dụng cả DSL và ILM theo phiên bản, cấu hình và subscription của deployment.
+For Elastic Cloud Hosted, do not confuse it with Serverless. Hosted runs the versioned Elastic Stack, so both DSL and ILM can be used depending on deployment version, configuration, and subscription.
 
-## 5. DSL và ILM khác nhau ở đâu?
+## 5. How do DSL and ILM differ?
 
-| Tiêu chí | Data Stream Lifecycle | Index Lifecycle Management |
+| Criterion | Data Stream Lifecycle | Index Lifecycle Management |
 |---|---|---|
-| Đối tượng | Chỉ data stream và backing indices của nó | Index độc lập và data stream backing indices |
-| Mục tiêu | Tự động rollover, tối ưu lưu trữ, downsample và retention | Quản lý chi tiết vòng đời index theo phase và data tier |
-| Cấu hình | Ở cấp data stream hoặc index template | ILM policy gắn vào index/template |
-| Data tiers | Không có mô hình phase hot/warm/cold tổng quát như ILM | Có hot, warm, cold, frozen, delete |
-| Retention | Giữ tối thiểu một khoảng thời gian; xóa sau đó | Có thể xóa theo tuổi index/phase và policy |
-| Serverless | Có | Không |
-| Index độc lập | Không | Có |
-| Tính linh hoạt | Đơn giản hơn, tập trung data stream | Nhiều action và khả năng điều khiển hơn |
+| Target | Data streams and their backing indices only | Standalone indices and data stream backing indices |
+| Goal | Automatic rollover, storage optimization, downsampling, and retention | Fine-grained index lifecycle management across phases and data tiers |
+| Configuration | At the data stream or index template level | ILM policy attached to index/template |
+| Data tiers | No general hot/warm/cold phase model like ILM | Has hot, warm, cold, frozen, delete |
+| Retention | Retain for at least a duration; delete afterward | Can delete by index/phase age and policy |
+| Serverless | Yes | No |
+| Standalone indices | No | Yes |
+| Flexibility | Simpler, data-stream focused | More actions and finer control |
 
-DSL phù hợp khi nhu cầu chính là tự động rollover, giữ dữ liệu ít nhất N ngày và tối ưu data stream. ILM phù hợp khi cần quản lý index riêng lẻ hoặc chuyển dữ liệu qua các tier theo yêu cầu lưu trữ và hiệu năng cụ thể.
+DSL fits when the main need is automatic rollover, retaining data for at least N days, and optimizing data streams. ILM fits when managing standalone indices or moving data across specific tiers for storage and performance needs.
 
-Không nên chọn DSL chỉ vì nó mới hơn. Hãy bắt đầu từ đối tượng dữ liệu, deployment và yêu cầu lưu trữ. Một cluster có cả index độc lập lẫn data stream có thể dùng ILM cho index độc lập và DSL hoặc ILM cho từng data stream tùy kiến trúc.
+Do not choose DSL solely because it is newer. Start from the data target, deployment model, and storage requirements. A cluster hosting both standalone indices and data streams can use ILM for standalone indices and either DSL or ILM per data stream depending on architecture.
 
-## 6. Chu kỳ hoạt động của DSL
+## 6. DSL execution cycle
 
-DSL kiểm tra các data stream theo chu kỳ cấu hình bởi `data_streams.lifecycle.poll_interval`, mặc định hiện tại là `5m`.
+DSL checks data streams on a schedule configured by `data_streams.lifecycle.poll_interval`, currently defaulting to `5m`.
 
-Một lần chạy lifecycle có thể thực hiện các bước chính:
+A lifecycle run can execute these key steps:
 
-1. Kiểm tra data stream có lifecycle được bật hay không.
-2. Rollover write backing index nếu điều kiện rollover được đáp ứng.
-3. Tail merge các segment nhỏ trên backing index đã trở thành index cũ.
-4. Thực hiện các vòng downsampling nếu được cấu hình và đủ điều kiện.
-5. Trên versioned Stack từ 9.5, chuyển backing index đủ điều kiện sang partially mounted searchable snapshot nếu có cấu hình frozen.
-6. Áp dụng retention và xóa backing index đã vượt thời gian lưu trữ hiệu lực.
+1. Check whether lifecycle is enabled on the data stream.
+2. Roll over the write backing index if rollover conditions are met.
+3. Tail merge small segments on backing indices that are no longer write indices.
+4. Execute downsampling rounds if configured and eligible.
+5. On versioned Stack 9.5+, transition eligible backing indices to partially mounted searchable snapshots if frozen is configured.
+6. Apply retention and delete backing indices past their effective retention period.
 
-Các bước áp dụng cho backing index do DSL quản lý. Nếu backing index đang được ILM quản lý, DSL bỏ qua các thao tác vòng đời tương ứng trên backing index đó.
+These steps apply to backing indices managed by DSL. If a backing index is managed by ILM, DSL skips the corresponding lifecycle operations on that backing index.
 
 ```mermaid
 flowchart TD
-    A["Data stream lifecycle poll"] --> B["Kiểm tra stream và backing indices"]
-    B --> C["Rollover write index nếu đủ điều kiện"]
-    C --> D["Tail merge backing index cũ"]
-    D --> E["Downsample nếu được cấu hình"]
-    E --> F["Frozen searchable snapshot nếu Stack hỗ trợ"]
-    F --> G["Áp dụng effective retention"]
-    G --> H["Xóa backing index quá hạn"]
+    A["Data stream lifecycle poll"] --> B["Check stream and backing indices"]
+    B --> C["Roll over write index if eligible"]
+    C --> D["Tail merge old backing indices"]
+    D --> E["Downsample if configured"]
+    E --> F["Frozen searchable snapshot if Stack supports it"]
+    F --> G["Apply effective retention"]
+    G --> H["Delete expired backing indices"]
 ```
 
-Rollover và xóa index là các thao tác nền. Thời điểm một backing index thực sự bị xóa có thể muộn hơn thời điểm đạt retention vì DSL chạy theo chu kỳ và cần bảo đảm dữ liệu đã được lưu đủ thời gian.
+Rollover and index deletion are background operations. The exact time a backing index is deleted may be later than when retention expires because DSL polls periodically and ensures data has been retained long enough.
 
-## 7. Retention là thời gian lưu tối thiểu
+## 7. Retention is a minimum retention period
 
-Một điểm dễ hiểu nhầm: `data_retention: "30d"` không có nghĩa Elasticsearch sẽ xóa document chính xác vào giây thứ 30 ngày.
+A common misconception: `data_retention: "30d"` does not mean Elasticsearch deletes documents at the exact second they reach 30 days.
 
-Retention là khoảng thời gian tối thiểu dữ liệu phải được giữ. Sau khi khoảng thời gian đó trôi qua, Elasticsearch **được phép** xóa backing index trong một lần lifecycle chạy phù hợp.
+Retention is the minimum duration data must be kept. Once that duration elapses, Elasticsearch **is allowed** to delete the backing index during an appropriate lifecycle run.
 
-DSL sử dụng `generation_time` của backing index đã rollover để tính retention, không đơn giản lấy thời điểm index được tạo. Điều này giúp bảo đảm mọi document trong backing index đã vượt thời gian lưu tối thiểu trước khi cả index bị xóa.
+DSL uses the `generation_time` of a rolled-over backing index to evaluate retention, rather than simply its creation time. This ensures every document inside the backing index has passed the minimum retention period before the whole index is deleted.
 
-Ví dụ:
+Example:
 
-- Data stream có retention 30 ngày.
-- Một backing index rollover vào ngày 1.
-- Lifecycle không xóa nó trước khi generation time vượt 30 ngày.
-- Sau khi đủ điều kiện, index được xóa ở một lần lifecycle chạy sau đó.
+- A data stream has 30-day retention.
+- A backing index rolls over on day 1.
+- Lifecycle does not delete it before `generation_time` exceeds 30 days.
+- Once eligible, the index is deleted during a subsequent lifecycle run.
 
-Vì vậy, retention là cam kết lưu tối thiểu, không phải lịch xóa chính xác. Không dùng thời điểm xóa thực tế làm căn cứ duy nhất để bảo đảm yêu cầu pháp lý; hãy thiết kế khoảng an toàn và theo dõi lifecycle.
+Therefore, retention is a minimum retention guarantee, not an exact deletion schedule. Do not rely solely on actual deletion timestamps for legal compliance guarantees; design safety margins and monitor lifecycles.
 
-## 8. Bốn khái niệm retention
+## 8. Four retention concepts
 
-DSL tính thời gian lưu hiệu lực dựa trên các cấu hình sau:
+DSL calculates effective retention from the following configurations:
 
-| Khái niệm | Cấu hình | Ý nghĩa |
+| Concept | Setting | Meaning |
 |---|---|---|
-| Data stream retention | `data_retention` | Retention cấu hình riêng trên một data stream. |
-| Global default retention | `data_streams.lifecycle.retention.default` | Retention áp dụng cho data stream được DSL quản lý nhưng chưa đặt retention riêng. |
-| Global max retention | `data_streams.lifecycle.retention.max` | Giới hạn trên, ghi đè retention dài hơn được cấu hình riêng. |
-| Effective retention | `effective_retention` | Thời gian lưu thực tế được tính từ các cấu hình trên. |
+| Data stream retention | `data_retention` | Retention configured specifically on a data stream. |
+| Global default retention | `data_streams.lifecycle.retention.default` | Retention applied to DSL-managed data streams without custom retention. |
+| Global max retention | `data_streams.lifecycle.retention.max` | Upper bound overriding longer per-stream retentions. |
+| Effective retention | `effective_retention` | Actual retention computed from the settings above. |
 
-Nếu không có retention riêng và không có global default, dữ liệu được giữ vô thời hạn. Nếu có global default, data stream không khai báo retention riêng sẽ nhận giá trị mặc định đó.
+If neither custom retention nor a global default is set, data is retained indefinitely. If a global default is configured, data streams without custom retention inherit that default.
 
-Nếu data stream đặt retention dài hơn global max, global max giới hạn retention hiệu lực. Global default và global max giúp quản trị viên áp dụng chuẩn lưu trữ nhất quán trên cluster.
+If a data stream configures retention longer than the global max, the global max caps the effective retention. Global default and global max help administrators enforce consistent retention standards across a cluster.
 
-Các global retention này không áp dụng cho data stream nội bộ của Elastic (system data stream hoặc data stream có tên bắt đầu bằng dấu chấm).
+These global retention settings do not apply to Elastic internal data streams (system data streams or streams whose names start with a dot).
 
-## 9. Tạo data stream mới có lifecycle bằng index template
+## 9. Creating a new data stream with lifecycle via an index template
 
-Để data stream mới nhận lifecycle, khai báo lifecycle trong index template khớp với tên data stream.
+For a new data stream to receive a lifecycle, declare `lifecycle` in the index template matching the stream name.
 
-Ví dụ tạo template cho log ứng dụng:
+Example creating a template for application logs:
 
 ```http
 PUT /_index_template/logs-app-template
@@ -201,15 +201,15 @@ PUT /_index_template/logs-app-template
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `index_patterns`: tên data stream sẽ khớp template.
-- `data_stream: {}`: đánh dấu template dành cho data stream.
-- `priority`: độ ưu tiên template; ví dụ dùng 501 để tránh đụng built-in template có priority thấp hơn.
-- `template.lifecycle.data_retention`: thời gian lưu tối thiểu.
-- `template.mappings`: mapping dùng cho backing indices.
+- `index_patterns`: data stream names matching the template.
+- `data_stream: {}`: marks the template for data streams.
+- `priority`: template priority; e.g., 501 avoids colliding with lower-priority built-in templates.
+- `template.lifecycle.data_retention`: minimum retention duration.
+- `template.mappings`: mappings used for backing indices.
 
-Tạo data stream bằng cách index document vào tên stream:
+Create the data stream by indexing a document to the stream name:
 
 ```http
 POST /logs-app-prod/_doc
@@ -221,25 +221,25 @@ POST /logs-app-prod/_doc
 }
 ```
 
-Nếu chưa có data stream, Elasticsearch tạo nó dựa trên index template phù hợp. Document phải có timestamp hợp lệ. Với data stream, thao tác ghi là create; không gửi update request như với index thông thường.
+If the data stream does not exist yet, Elasticsearch creates it from the matching index template. Documents must have a valid timestamp. For data streams, writes are create operations; do not send update requests as you would for regular indices.
 
-Kiểm tra data stream:
+Inspect the data stream:
 
 ```http
 GET /_data_stream/logs-app-prod
 ```
 
-Kiểm tra lifecycle:
+Inspect the lifecycle:
 
 ```http
 GET /_data_stream/logs-app-prod/_lifecycle
 ```
 
-Kết quả cần cho biết lifecycle được bật và retention hiệu lực phù hợp với template.
+The output should confirm lifecycle is enabled and `effective_retention` matches the template.
 
-## 10. Cấu hình lifecycle cho data stream đang tồn tại
+## 10. Configuring lifecycle for an existing data stream
 
-Với data stream đã được tạo, cập nhật lifecycle bằng API:
+For an existing data stream, update its lifecycle via API:
 
 ```http
 PUT /_data_stream/logs-app-prod/_lifecycle
@@ -248,9 +248,9 @@ PUT /_data_stream/logs-app-prod/_lifecycle
 }
 ```
 
-Thay đổi được áp dụng ở cấp data stream và ảnh hưởng tới các backing index thuộc stream theo quy tắc lifecycle. Không cần sửa từng backing index riêng lẻ.
+The change applies at the data stream level and governs backing indices belonging to the stream according to lifecycle rules. You do not need to edit each backing index individually.
 
-Để tắt DSL:
+To disable DSL:
 
 ```http
 PUT /_data_stream/logs-app-prod/_lifecycle
@@ -259,13 +259,13 @@ PUT /_data_stream/logs-app-prod/_lifecycle
 }
 ```
 
-Khi `enabled: false`, DSL không thực hiện quản lý vòng đời cho data stream đó. Nếu backing indices có ILM policy, ILM có thể trở thành cơ chế quản lý tiếp theo tùy cấu hình `prefer_ilm`.
+When `enabled: false`, DSL stops managing the lifecycle for that data stream. If backing indices carry an ILM policy, ILM can take over management depending on `prefer_ilm`.
 
-Không nhầm việc tắt retention với việc xóa data stream. Tắt lifecycle chỉ dừng hoạt động của DSL; dữ liệu vẫn còn trong backing indices cho đến khi một thao tác khác quản lý hoặc xóa chúng.
+Do not confuse disabling retention with deleting the data stream. Disabling lifecycle only stops DSL; data remains in backing indices until another mechanism manages or deletes them.
 
-## 11. Cấu hình retention mặc định và tối đa ở cấp cluster
+## 11. Configuring cluster-level default and maximum retention
 
-Quản trị viên có thể đặt retention mặc định và giới hạn tối đa:
+Administrators can set default retention and an upper limit:
 
 ```http
 PUT /_cluster/settings
@@ -277,27 +277,27 @@ PUT /_cluster/settings
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Data stream không đặt retention riêng sẽ có effective retention mặc định 7 ngày.
-- Data stream đặt retention 365 ngày sẽ bị giới hạn ở mức tối đa 90 ngày.
-- Data stream đặt retention 30 ngày vẫn dùng 30 ngày vì nằm trong giới hạn.
+- Data streams without custom retention get a default effective retention of 7 days.
+- Data streams specifying 365-day retention are capped at 90 days.
+- Data streams specifying 30-day retention keep 30 days since it falls within the limit.
 
-Giá trị `data_streams.lifecycle.retention.max` phải lớn hơn 10 giây. Giá trị default phải lớn hơn 10 giây và nhỏ hơn hoặc bằng max. Hãy kiểm tra giới hạn và cấu hình của phiên bản đang chạy trước khi áp dụng thay đổi cluster-wide.
+`data_streams.lifecycle.retention.max` must be greater than 10 seconds. The default value must be greater than 10 seconds and less than or equal to max. Check limits and settings for your running version before applying cluster-wide changes.
 
-Dùng persistent settings để cấu hình còn hiệu lực sau restart. Nếu muốn thử nghiệm tạm thời, có thể dùng transient settings nhưng cần hiểu thứ tự ưu tiên giữa transient và persistent.
+Use persistent settings so configurations survive restarts. For temporary testing, transient settings can be used, provided you understand precedence between transient and persistent settings.
 
-Không đặt global max thấp hơn yêu cầu tuân thủ dữ liệu của bất kỳ data stream nào. Thay đổi này có thể cho phép Elasticsearch xóa dữ liệu sớm hơn retention mà ứng dụng đã cấu hình riêng.
+Never set global max lower than the compliance requirement of any data stream. Such a change could allow Elasticsearch to delete data earlier than the retention configured on that stream.
 
-## 12. Kiểm tra retention hiệu lực
+## 12. Inspecting effective retention
 
-Đọc cấu hình lifecycle của data stream:
+Read a data stream's lifecycle configuration:
 
 ```http
 GET /_data_stream/logs-app-prod/_lifecycle
 ```
 
-Response có thể chứa:
+The response may contain:
 
 ```json
 {
@@ -319,51 +319,51 @@ Response có thể chứa:
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-- `enabled`: lifecycle có đang bật không.
-- `data_retention`: retention riêng của data stream.
-- `effective_retention`: retention thực tế được áp dụng.
-- `retention_determined_by`: cấu hình nào quyết định effective retention.
-- `global_retention`: các giới hạn mặc định và tối đa ở cấp cluster.
+- `enabled`: whether lifecycle is active.
+- `data_retention`: the data stream's custom retention.
+- `effective_retention`: actual retention applied.
+- `retention_determined_by`: which configuration determined effective retention.
+- `global_retention`: cluster-level default and max bounds.
 
-Ví dụ response chỉ để minh họa. Giá trị thật phụ thuộc template, lifecycle API và cluster settings.
+The example response is illustrative. Actual values depend on templates, the lifecycle API, and cluster settings.
 
-## 13. Explain lifecycle của backing indices
+## 13. Explaining lifecycle on backing indices
 
-Dùng Explain API để kiểm tra trạng thái của các backing indices:
+Use the Explain API to inspect the status of backing indices:
 
 ```http
 GET /logs-app-prod/_lifecycle/explain
 ```
 
-API giúp xác định:
+This API helps determine:
 
-- Backing index có được DSL quản lý không.
-- Lifecycle nào đang áp dụng.
-- Retention hiệu lực.
-- Thời gian từ lúc index được tạo hoặc rollover.
-- Thông tin phục vụ chẩn đoán vì sao một backing index chưa đủ điều kiện xóa.
+- Whether a backing index is managed by DSL.
+- Which lifecycle applies.
+- Effective retention.
+- Time since index creation or rollover.
+- Diagnostics explaining why a backing index is not yet eligible for deletion.
 
-Khi data stream có cả backing index do ILM và DSL quản lý trong giai đoạn chuyển đổi, Explain giúp kiểm tra từng index thay vì chỉ nhìn cấu hình tổng thể của data stream.
+When a data stream contains both ILM-managed and DSL-managed backing indices during a migration, Explain checks each index individually rather than only showing stream-level configuration.
 
-Có thể kiểm tra thống kê lifecycle:
+You can also view lifecycle statistics:
 
 ```http
 GET /_lifecycle/stats
 ```
 
-API stats hỗ trợ quan sát hoạt động của lifecycle trên cluster. Kết hợp với data stream API, Explain API và cluster health để tìm nguyên nhân rollover hoặc retention chưa chạy như dự kiến.
+The stats API helps observe lifecycle activity across the cluster. Combine it with the data stream API, Explain API, and cluster health to diagnose why rollover or retention has not executed as expected.
 
-## 14. Downsampling trong Data Stream Lifecycle
+## 14. Downsampling in Data Stream Lifecycle
 
-Downsampling giảm độ chi tiết của dữ liệu time series bằng cách gom nhiều điểm đo thành các bucket thời gian lớn hơn và lưu giá trị tổng hợp.
+Downsampling reduces time-series granularity by grouping multiple measurements into larger time buckets and storing aggregated values.
 
-Ví dụ dữ liệu metric được ghi mỗi 10 giây. Khi dữ liệu đã cũ, ứng dụng có thể chỉ cần trung bình, min, max hoặc tổng hợp theo từng 5 phút hoặc 1 giờ thay vì từng 10 giây.
+For example, metrics recorded every 10 seconds: as data ages, applications may only need averages, mins, maxes, or sums at 5-minute or 1-hour resolution instead of 10-second samples.
 
-Downsampling chỉ áp dụng cho time series data stream. Data stream cần có mapping và index mode phù hợp với time series; không áp dụng tùy tiện cho log hoặc document thông thường.
+Downsampling applies only to time series data streams. The data stream must have time-series-compatible mappings and index mode; do not apply it arbitrarily to regular logs or documents.
 
-Ví dụ cấu hình hai vòng downsampling:
+Example configuring two downsampling rounds:
 
 ```http
 PUT /_data_stream/metrics-host-prod/_lifecycle
@@ -383,34 +383,34 @@ PUT /_data_stream/metrics-host-prod/_lifecycle
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Sau khi backing index rollover và đủ điều kiện, vòng đầu tổng hợp dữ liệu theo 10 phút.
-- Vòng tiếp theo tổng hợp dữ liệu theo 1 giờ khi đã đủ thời gian kể từ rollover.
-- Retention 90 ngày vẫn là thời gian lưu tối thiểu cho dữ liệu của data stream.
+- Once a backing index rolls over and becomes eligible, the first round aggregates data into 10-minute intervals.
+- The next round aggregates data into 1-hour intervals after sufficient time since rollover.
+- The 90-day retention remains the minimum retention duration for the stream's data.
 
-Downsampling chỉ chạy sau khi index đã rollover và time series end time của index đã qua. Dữ liệu đang ghi vào write index không được downsample.
+Downsampling only runs after an index has rolled over and its time-series end time has passed. Data currently being written into the write index is not downsampled.
 
-Chọn `fixed_interval` dựa trên tần suất đo và nhu cầu phân tích. Khoảng càng lớn càng giảm số điểm dữ liệu nhưng càng mất chi tiết. Hãy kiểm tra các aggregation cần dùng sau downsampling trước khi triển khai.
+Choose `fixed_interval` based on measurement frequency and analytical needs. Larger intervals reduce data points further at the cost of losing detail. Test all queries and aggregations needed after downsampling before rolling out.
 
-## 15. Downsampling method và giới hạn theo phiên bản
+## 15. Downsampling methods and version limits
 
-Data Stream Lifecycle hỗ trợ phương thức downsampling theo cấu hình của phiên bản:
+Data Stream Lifecycle supports downsampling methods depending on version configuration:
 
-- `aggregate`: lưu các thống kê tổng hợp, giữ nhiều thông tin hơn.
-- `last_value`: giữ giá trị mới nhất trong bucket, giảm dung lượng mạnh hơn nhưng mất thông tin thống kê của các giá trị trước.
+- `aggregate`: stores aggregated statistics, retaining richer analytical detail.
+- `last_value`: keeps only the latest value in each bucket, yielding stronger storage savings while discarding statistical details of prior values.
 
-Không mặc định mọi phiên bản hỗ trợ mọi method ở cùng trạng thái. Tài liệu Elastic hiện hành đánh dấu một số phương thức là preview từ Stack 9.3 hoặc Serverless preview; hãy kiểm tra trạng thái feature theo deployment trước khi sử dụng.
+Do not assume every version supports every method at the same maturity level. Current Elastic documentation marks certain methods as preview as of Stack 9.3 or Serverless preview; check feature status per deployment before using them.
 
-Downsampling cần dữ liệu đã read-only và cấu hình time series hợp lệ. Hãy kiểm thử các truy vấn dashboard, alert và aggregation trên dữ liệu đã downsample để xác nhận ứng dụng vẫn đọc được kết quả như mong đợi.
+Downsampling requires read-only data and valid time-series configuration. Test dashboards, alerts, and aggregations against downsampled data to confirm applications still receive expected results.
 
-Từ Stack 9.5 và Serverless, DSL có giới hạn số backing index của mỗi data stream được submit downsampling đồng thời bằng setting `data_streams.lifecycle.downsampling.max_indices_in_progress`, mặc định 10. Giới hạn này giúp tránh nhiều index lịch sử cùng downsample gây quá tải cluster.
+Starting in Stack 9.5 and Serverless, DSL limits the number of backing indices per data stream submitted for concurrent downsampling via `data_streams.lifecycle.downsampling.max_indices_in_progress`, defaulting to 10. This prevents many historical indices from downsampling simultaneously and overloading the cluster.
 
-## 16. Frozen transition và searchable snapshots
+## 16. Frozen transition and searchable snapshots
 
-Từ versioned Elastic Stack 9.5, DSL có thể chuyển backing index cũ sang partially mounted searchable snapshot trên frozen tier bằng cấu hình `frozen_after`.
+Starting in versioned Elastic Stack 9.5, DSL can transition older backing indices to partially mounted searchable snapshots on the frozen tier via `frozen_after`.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /_data_stream/logs-app-prod/_lifecycle
@@ -420,66 +420,66 @@ PUT /_data_stream/logs-app-prod/_lifecycle
 }
 ```
 
-Điều kiện:
+Requirements:
 
-- `frozen_after` phải ngắn hơn `data_retention` nếu cả hai cùng được khai báo.
-- Cần default snapshot repository phù hợp.
-- Cần license/subscription cho searchable snapshots theo deployment.
-- Tính năng này được hỗ trợ trên Stack 9.5+; Serverless không hỗ trợ frozen transition của DSL.
+- `frozen_after` must be shorter than `data_retention` when both are specified.
+- A suitable default snapshot repository is required.
+- Appropriate license/subscription for searchable snapshots per deployment.
+- Supported on Stack 9.5+; Serverless does not support DSL frozen transitions.
 
-Frozen transition giúp giảm local storage cho dữ liệu cũ nhưng vẫn giữ khả năng tìm kiếm qua searchable snapshots. Nó không phải bản sao lưu thay thế cho snapshot strategy; vẫn cần thiết kế backup, retention và khôi phục riêng.
+Frozen transitions lower local storage usage for older data while preserving searchability through searchable snapshots. It is not a backup replacement for a snapshot strategy; separate backup, retention, and recovery designs are still necessary.
 
 ## 17. Global minimum lifecycle
 
-Trên các phiên bản có setting này, `data_streams.lifecycle.minimum.enabled` mặc định là `true`. Minimum lifecycle giúp quản lý một số thao tác cần thiết để time series data stream duy trì sức khỏe ngay cả khi stream chưa khai báo lifecycle riêng.
+On versions with this setting, `data_streams.lifecycle.minimum.enabled` defaults to `true`. Minimum lifecycle handles essential maintenance operations to keep time-series data streams healthy even when no explicit lifecycle is declared.
 
-Minimum lifecycle chỉ thực hiện các thao tác nền như rollover và tail merge. Nó không downsample hoặc xóa dữ liệu, kể cả khi cluster có cấu hình global retention.
+Minimum lifecycle only runs background operations such as rollover and tail merge. It does not downsample or delete data, even when cluster global retention is configured.
 
-Nếu backing index có ILM policy, ILM tiếp tục quản lý theo mặc định khi `index.lifecycle.prefer_ilm: true`. Muốn DSL quản lý backing index trong trường hợp cả hai cơ chế cùng được cấu hình, cần kiểm tra và đặt `prefer_ilm: false` theo đúng quy trình.
+If a backing index has an ILM policy, ILM remains in control by default when `index.lifecycle.prefer_ilm: true`. To have DSL manage backing indices when both mechanisms are configured, verify and set `prefer_ilm: false` properly.
 
-Không nhầm minimum lifecycle với retention policy. Việc một data stream được tự động rollover không có nghĩa dữ liệu của nó sẽ tự động bị xóa sau một số ngày.
+Do not confuse minimum lifecycle with a retention policy. Automatic rollover on a data stream does not mean its data will automatically be deleted after a number of days.
 
-## 18. Khi ILM và DSL cùng được cấu hình
+## 18. When ILM and DSL are both configured
 
-Một data stream có thể có ILM policy trên backing index và đồng thời có data stream lifecycle. Tuy nhiên, một backing index tại một thời điểm chỉ do một hệ thống quản lý.
+A data stream can have an ILM policy on its backing indices while also having a data stream lifecycle configured. However, a single backing index is managed by only one system at a time.
 
-Setting `index.lifecycle.prefer_ilm` quyết định cơ chế ưu tiên khi cả ILM và DSL cùng có khả năng quản lý backing index:
+The `index.lifecycle.prefer_ilm` setting determines precedence when both ILM and DSL can manage a backing index:
 
-| `index.lifecycle.prefer_ilm` | Hệ thống quản lý backing index |
+| `index.lifecycle.prefer_ilm` | Managing system for backing index |
 |---|---|
-| `true` | ILM được ưu tiên nếu index có ILM policy. |
-| `false` | DSL được ưu tiên khi data stream có lifecycle. |
+| `true` | ILM takes precedence if the index has an ILM policy. |
+| `false` | DSL takes precedence when the data stream has a lifecycle. |
 
-Mặc định hiện tại là `true`. Vì vậy, chỉ thêm lifecycle vào data stream chưa chắc đã chuyển các backing index đang được ILM quản lý sang DSL.
+The current default is `true`. Therefore, merely adding a lifecycle to a data stream does not automatically switch existing ILM-managed backing indices to DSL.
 
-Có thể kiểm tra trạng thái bằng:
+You can check status with:
 
 ```http
 GET /_data_stream/logs-app-prod
 ```
 
-Response mô tả từng backing index, gồm:
+The response describes each backing index, including:
 
-- `managed_by`: hệ thống đang quản lý backing index.
-- `ilm_policy`: policy ILM gắn với backing index nếu có.
-- `prefer_ilm`: giá trị ưu tiên ILM.
-- `next_generation_managed_by`: hệ thống dự kiến quản lý backing index tiếp theo.
+- `managed_by`: system currently managing the backing index.
+- `ilm_policy`: ILM policy attached to the backing index, if any.
+- `prefer_ilm`: ILM preference value.
+- `next_generation_managed_by`: system expected to manage the next backing index.
 
-Đây là API quan trọng khi vận hành data stream trong giai đoạn chuyển đổi.
+This is a key API when operating a data stream during migration.
 
-## 19. Chuyển data stream từ ILM sang DSL
+## 19. Migrating a data stream from ILM to DSL
 
-Quá trình chuyển đổi thường diễn ra dần theo generation, không thay đổi cơ chế quản lý của toàn bộ backing indices cũ ngay lập tức.
+Migration typically happens gradually by generation rather than switching all old backing indices immediately.
 
-Giả sử data stream hiện có hai backing index do ILM quản lý. Để backing index mới dùng DSL:
+Suppose a data stream currently has two ILM-managed backing indices. To have new backing indices use DSL:
 
-1. Cập nhật index template để đặt `index.lifecycle.prefer_ilm: false` cho backing index mới.
-2. Thêm lifecycle cấu hình vào template cho data stream mới.
-3. Cập nhật lifecycle cho data stream hiện tại bằng lifecycle API.
-4. Rollover data stream để tạo write backing index mới.
-5. Kiểm tra `managed_by` của từng backing index.
+1. Update the index template to set `index.lifecycle.prefer_ilm: false` for new backing indices.
+2. Add lifecycle configuration to the template for new data streams.
+3. Update the lifecycle on the existing data stream via the lifecycle API.
+4. Roll over the data stream to create a new write backing index.
+5. Verify `managed_by` for each backing index.
 
-Ví dụ cập nhật template:
+Example template update:
 
 ```http
 PUT /_index_template/logs-app-template
@@ -509,11 +509,11 @@ PUT /_index_template/logs-app-template
 }
 ```
 
-Trong ví dụ này, `logs-app-ilm-policy` là policy ILM đã tồn tại trên data stream trước khi chuyển đổi. Giữ tham chiếu policy trong template nếu cần để các backing index cũ tiếp tục hoàn tất ILM và để có đường quay lại ILM; chỉ đặt `prefer_ilm: false` để DSL quản lý generation mới. Nếu hệ thống không có ILM policy hiện hữu, bỏ setting `index.lifecycle.name` và chỉ cấu hình lifecycle DSL.
+In this example, `logs-app-ilm-policy` is the existing ILM policy on the data stream prior to migration. Keep the policy reference in the template if needed so older backing indices can finish ILM and a rollback path to ILM remains; simply set `prefer_ilm: false` so DSL manages new generations. If the system has no existing ILM policy, omit `index.lifecycle.name` and configure only the DSL lifecycle.
 
-Template chỉ áp dụng cho backing index được tạo sau khi template thay đổi. Nó không tự thay đổi lifecycle của data stream đã tồn tại.
+Templates apply only to backing indices created after the template change. They do not automatically alter lifecycle configuration on an existing data stream.
 
-Cập nhật data stream hiện tại:
+Update the existing data stream:
 
 ```http
 PUT /_data_stream/logs-app-prod/_lifecycle
@@ -522,33 +522,33 @@ PUT /_data_stream/logs-app-prod/_lifecycle
 }
 ```
 
-Rollover để tạo generation mới:
+Roll over to create a new generation:
 
 ```http
 POST /logs-app-prod/_rollover
 ```
 
-Kiểm tra lại:
+Inspect again:
 
 ```http
 GET /_data_stream/logs-app-prod
 ```
 
-Backing index cũ tiếp tục do ILM quản lý cho đến khi chúng hoàn thành policy và được xóa. Backing index mới có thể được DSL quản lý vì template đặt `prefer_ilm: false`. Một data stream vì vậy có thể tạm thời chứa backing indices được quản lý bởi hai hệ thống khác nhau.
+Old backing indices remain managed by ILM until they complete the policy and get deleted. New backing indices are managed by DSL because the template specifies `prefer_ilm: false`. A data stream can thus temporarily contain backing indices managed by two different systems.
 
-Không xóa ILM policy cũ khi vẫn còn backing index phụ thuộc vào nó. Hãy chờ các index cũ hoàn tất, xác minh trạng thái và chỉ dọn policy sau khi không còn đối tượng sử dụng.
+Do not delete the old ILM policy while backing indices still depend on it. Wait for old indices to finish, verify status, and clean up the policy only when nothing references it.
 
-## 20. Quay lại ILM hoặc tắt DSL
+## 20. Rolling back to ILM or disabling DSL
 
-Nếu cần quay lại ILM, cần bảo đảm template và data stream được cấu hình nhất quán:
+If you need to revert to ILM, ensure the template and data stream are configured consistently:
 
-- Giữ ILM policy và gắn policy cho backing index mới.
-- Đặt `index.lifecycle.prefer_ilm: true` cho generation mới.
-- Tắt hoặc xóa lifecycle DSL trên data stream.
-- Rollover nếu cần tạo backing index mới theo cấu hình ILM.
-- Kiểm tra `next_generation_managed_by` và `managed_by`.
+- Keep the ILM policy and attach it to new backing indices.
+- Set `index.lifecycle.prefer_ilm: true` for new generations.
+- Disable or remove DSL lifecycle on the data stream.
+- Roll over if needed to create a new backing index under ILM settings.
+- Verify `next_generation_managed_by` and `managed_by`.
 
-Ví dụ tắt DSL:
+Example disabling DSL:
 
 ```http
 PUT /_data_stream/logs-app-prod/_lifecycle
@@ -557,121 +557,120 @@ PUT /_data_stream/logs-app-prod/_lifecycle
 }
 ```
 
-Nếu template vẫn gắn ILM policy và `prefer_ilm` cho phép ILM quản lý, backing index tiếp theo có thể quay lại ILM. Nếu không có ILM policy phù hợp, backing index mới có thể ở trạng thái unmanaged.
+If the template still attaches an ILM policy and `prefer_ilm` permits ILM management, the next backing index can revert to ILM. Without an appropriate ILM policy, new backing indices may end up unmanaged.
 
-Không xóa policy hoặc template trước khi xác nhận backing index hiện có và generation tiếp theo được quản lý như dự kiến.
+Do not delete policies or templates before verifying both existing backing indices and the next generation are managed as intended.
 
-## 21. Phạm vi áp dụng trong Serverless
+## 21. Applicability in Serverless
 
-Elasticsearch Serverless có DSL nhưng không có ILM. Điều này thay đổi cách thiết kế:
+Elasticsearch Serverless provides DSL without ILM. This changes architectural design:
 
-- Dùng data stream cho log, metric và event theo thời gian.
-- Dùng lifecycle retention ở cấp data stream hoặc project settings theo tính năng Serverless được cung cấp.
-- Không xây dựng quy trình dựa trên chuyển hot/warm/cold tier bằng ILM.
-- Không dùng `_ilm/policy` hoặc ILM explain API như thể Serverless hỗ trợ ILM.
-- Không cấu hình frozen transition của DSL trên Serverless; tài liệu hiện hành đánh dấu khả năng này không khả dụng.
-- Kiểm tra project feature tier và danh sách settings/API được hỗ trợ vì Serverless chỉ cho phép một tập con cấu hình Elasticsearch.
+- Use data streams for time-series logs, metrics, and events.
+- Configure lifecycle retention at the data stream level or project settings according to provided Serverless features.
+- Do not build workflows based on moving across hot/warm/cold tiers via ILM.
+- Do not call `_ilm/policy` or the ILM explain API as if Serverless supported ILM.
+- Do not configure DSL frozen transitions on Serverless; current documentation marks this capability unavailable.
+- Check project feature tiers and supported settings/APIs, as Serverless exposes a subset of Elasticsearch configurations.
 
-Với Serverless, Kibana Streams/Index Management có thể là giao diện thuận tiện để chỉnh retention. API data stream lifecycle cũng có thể dùng cho các thao tác được deployment hỗ trợ.
+In Serverless, Kibana Streams/Index Management can offer a convenient UI for adjusting retention. The data stream lifecycle API can also be used for operations supported by the deployment.
 
-Không suy luận khả năng của Serverless từ một cluster Elastic Cloud Hosted có cùng phiên bản số. Đây là hai kiểu triển khai khác nhau với phạm vi API và quản lý hạ tầng khác nhau.
+Do not extrapolate Serverless capabilities from an Elastic Cloud Hosted cluster sharing the same version number. They are distinct deployment types with different API scopes and infrastructure management.
 
-## 22. Quyền truy cập cần thiết
+## 22. Required permissions
 
-Để cập nhật lifecycle cho một data stream, người vận hành cần quyền index `manage_data_stream_lifecycle` trên data stream và các backing indices liên quan.
+To update lifecycle on a data stream, operators need the `manage_data_stream_lifecycle` index privilege on the data stream and its related backing indices.
 
-Ngoài ra:
+Additionally:
 
-- Đọc trạng thái data stream cần quyền đọc/monitor phù hợp.
-- Cấu hình global retention cần quyền quản lý cluster settings.
-- Thực hiện rollover cần quyền quản lý data stream tương ứng.
-- Cấu hình searchable snapshots cần quyền và license phù hợp cho snapshot repository.
-- Truy cập Streams UI cần quyền Kibana tương ứng với tính năng được bật.
+- Reading data stream status requires appropriate read/monitor privileges.
+- Configuring global retention requires cluster settings management privileges.
+- Performing rollover requires corresponding data stream management privileges.
+- Configuring searchable snapshots requires appropriate privileges and licensing for the snapshot repository.
+- Accessing the Streams UI requires corresponding Kibana privileges for enabled features.
 
-Hãy cấp quyền tối thiểu theo vai trò. Ứng dụng ingest thông thường không cần quyền thay đổi lifecycle hoặc cluster retention.
+Grant least privilege by role. Normal ingest applications do not need permissions to modify lifecycle or cluster retention settings.
 
 ## 23. Best practices
 
-- **Dùng data stream cho dữ liệu append-only có timestamp**: log, metric, event và telemetry là các trường hợp phù hợp.
-- **Chọn retention theo yêu cầu nghiệp vụ**: phân biệt thời gian phải giữ với thời điểm dữ liệu có thể bị xóa.
-- **Đặt global max có chủ đích**: tránh vô tình xóa dữ liệu sớm hơn cam kết pháp lý hoặc SLA.
-- **Theo dõi effective retention**: không chỉ đọc giá trị `data_retention` riêng lẻ.
-- **Kiểm tra hệ thống quản lý backing index**: dùng `managed_by` và `next_generation_managed_by` khi có cả ILM và DSL.
-- **Đo rollover và downsampling**: chọn chu kỳ theo tốc độ ingest, kích thước shard và độ chi tiết cần cho dashboard.
-- **Giữ snapshot độc lập với lifecycle**: retention hoặc frozen transition không thay thế backup.
-- **Kiểm thử trên staging**: đặc biệt khi đổi từ ILM sang DSL hoặc đổi retention toàn cluster.
-- **Đọc tài liệu đúng deployment**: Serverless, Hosted và self-managed có thể khác nhau về API và tính năng.
-- **Giữ lại bằng chứng vận hành**: lưu cấu hình, thời điểm thay đổi và kết quả Explain API để hỗ trợ audit.
+- **Use data streams for append-only timestamped data**: logs, metrics, events, and telemetry are ideal fits.
+- **Choose retention from business requirements**: distinguish how long data must be kept from when it becomes eligible for deletion.
+- **Set global max deliberately**: avoid accidentally deleting data sooner than legal commitments or SLAs allow.
+- **Monitor effective retention**: do not look only at the per-stream `data_retention` value.
+- **Check the managing system per backing index**: inspect `managed_by` and `next_generation_managed_by` when ILM and DSL coexist.
+- **Size rollover and downsampling**: select intervals based on ingest rate, shard size, and dashboard granularity requirements.
+- **Keep backups independent of lifecycle**: retention or frozen transitions do not replace backups.
+- **Test in staging**: especially when migrating from ILM to DSL or changing cluster-wide retention.
+- **Consult deployment-specific docs**: Serverless, Hosted, and self-managed may differ in APIs and features.
+- **Preserve operational evidence**: record configurations, change timestamps, and Explain API output for auditability.
 
-## 24. Lỗi thường gặp và cách xử lý
+## 24. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không cấu hình được DSL cho index độc lập | DSL chỉ áp dụng cho data stream. | Dùng ILM cho index riêng trên versioned Stack hoặc chuyển mô hình dữ liệu sang data stream nếu phù hợp. |
-| ILM API không khả dụng trên Serverless | Serverless không hỗ trợ ILM. | Dùng Data Stream Lifecycle và tính năng lifecycle được Serverless hỗ trợ. |
-| Data stream có lifecycle nhưng backing index vẫn do ILM quản lý | `prefer_ilm` mặc định true và backing index có ILM policy. | Kiểm tra template và `index.lifecycle.prefer_ilm`; chuyển đổi theo generation. |
-| Retention 30 ngày nhưng index chưa bị xóa | Retention là thời gian lưu tối thiểu, lifecycle chạy theo chu kỳ và dùng generation time. | Kiểm tra effective retention, rollover time và Explain API. |
-| Data stream không có retention như mong đợi | Global default/max hoặc template khác đang quyết định giá trị. | Đọc lifecycle API và global settings. |
-| Global max không được chấp nhận | Giá trị không hợp lệ hoặc nhỏ hơn giới hạn tối thiểu. | Kiểm tra yêu cầu lớn hơn 10 giây và default không vượt max. |
-| Downsampling không chạy | Stream không phải time series, index chưa rollover hoặc time series end time chưa qua. | Kiểm tra index mode, rollover và timestamp range. |
-| Frozen transition không chạy trên Serverless | Frozen transition DSL không khả dụng trên Serverless. | Dùng lifecycle options có hỗ trợ trên Serverless. |
-| Backing index mới chuyển về ILM | Template vẫn gắn ILM policy và `prefer_ilm` là true. | Cập nhật template và kiểm tra generation tiếp theo. |
-| Backing index mới unmanaged | Không có ILM policy fallback và DSL bị tắt hoặc không áp dụng. | Kiểm tra template, lifecycle enabled và `next_generation_managed_by`. |
-| Không cập nhật được lifecycle | Thiếu `manage_data_stream_lifecycle` hoặc quyền backing index. | Cấp đúng index privilege cho tài khoản vận hành. |
+| Cannot configure DSL for a standalone index | DSL applies only to data streams. | Use ILM for individual indices on versioned Stack or migrate the data model to a data stream if suitable. |
+| ILM APIs unavailable on Serverless | Serverless does not support ILM. | Use Data Stream Lifecycle and Serverless-supported lifecycle features. |
+| Data stream has lifecycle yet backing indices remain ILM-managed | `prefer_ilm` defaults to true and backing index carries an ILM policy. | Check template and `index.lifecycle.prefer_ilm`; transition by generation. |
+| 30-day retention set yet index not deleted | Retention is minimum retention, lifecycle runs periodically, and uses `generation_time`. | Check effective retention, rollover time, and Explain API. |
+| Data stream does not have expected retention | Global default/max or another template determines the value. | Read lifecycle API and global settings. |
+| Global max rejected | Invalid value or below minimum threshold. | Ensure value exceeds 10 seconds and default does not exceed max. |
+| Downsampling does not run | Stream is not time-series, index not rolled over, or end time has not passed. | Check index mode, rollover, and timestamp range. |
+| Frozen transition fails on Serverless | DSL frozen transition is unavailable on Serverless. | Use lifecycle options supported on Serverless. |
+| New backing index reverts to ILM | Template still attaches ILM policy and `prefer_ilm` is true. | Update template and verify next generation. |
+| New backing index is unmanaged | No fallback ILM policy and DSL disabled or inapplicable. | Check template, lifecycle `enabled`, and `next_generation_managed_by`. |
+| Cannot update lifecycle | Missing `manage_data_stream_lifecycle` or backing index privileges. | Grant appropriate index privileges to the operator account. |
 
-## 25. Bài tập thực hành
+## 25. Hands-on exercises
 
-**Bài 1 — Phạm vi.** Có thể áp dụng Data Stream Lifecycle trực tiếp cho index `orders-2026` không thuộc data stream không?
+**Exercise 1 — Scope.** Can Data Stream Lifecycle be applied directly to a standalone `orders-2026` index outside a data stream?
 
-*Đáp án:* Không. DSL chỉ quản lý data stream. Dùng ILM cho index độc lập trên versioned Elastic Stack nếu phù hợp.
+*Answer:* No. DSL manages only data streams. Use ILM for standalone indices on versioned Elastic Stack if appropriate.
 
-**Bài 2 — Deployment.** Một dự án chạy Elasticsearch Serverless cần tự động giữ log 30 ngày. Nên dùng cơ chế nào?
+**Exercise 2 — Deployment.** A project running on Elasticsearch Serverless needs automatic 30-day log retention. Which mechanism should be used?
 
-*Đáp án:* Data Stream Lifecycle. ILM không khả dụng trên Serverless.
+*Answer:* Data Stream Lifecycle. ILM is not available on Serverless.
 
-**Bài 3 — Retention.** `data_retention: "30d"` có nghĩa document bị xóa đúng 30 ngày sau khi ghi không?
+**Exercise 3 — Retention.** Does `data_retention: "30d"` mean documents are deleted exactly 30 days after being written?
 
-*Đáp án:* Không. Đây là thời gian lưu tối thiểu. DSL áp dụng retention trên backing index đã rollover dựa trên generation time và xóa ở một lần lifecycle chạy sau đó.
+*Answer:* No. It is a minimum retention duration. DSL evaluates retention on rolled-over backing indices using `generation_time` and deletes them during a subsequent lifecycle run.
 
-**Bài 4 — Global maximum.** Data stream đặt 365 ngày nhưng cluster đặt `retention.max=90d`. Effective retention tối đa là bao nhiêu?
+**Exercise 4 — Global maximum.** A data stream specifies 365 days while the cluster sets `retention.max=90d`. What is the maximum effective retention?
 
-*Đáp án:* 90 ngày, vì global max giới hạn retention dài hơn được cấu hình riêng.
+*Answer:* 90 days, because global max caps longer per-stream configurations.
 
-**Bài 5 — Global default.** Data stream không khai báo retention riêng, cluster đặt default 7 ngày và max 90 ngày. Retention nào được áp dụng?
+**Exercise 5 — Global default.** A data stream does not specify custom retention while the cluster configures default 7 days and max 90 days. Which retention applies?
 
-*Đáp án:* 7 ngày, nếu data stream được DSL quản lý và không có cấu hình khác quyết định effective retention.
+*Answer:* 7 days, assuming the data stream is managed by DSL and no other configuration dictates effective retention.
 
-**Bài 6 — Coexistence.** Vì sao backing index vẫn do ILM quản lý sau khi thêm lifecycle DSL vào data stream?
+**Exercise 6 — Coexistence.** Why does a backing index remain managed by ILM after adding a DSL lifecycle to the data stream?
 
-*Đáp án:* `index.lifecycle.prefer_ilm` mặc định true. Khi index có ILM policy và cả hai cơ chế cùng được cấu hình, ILM được ưu tiên.
+*Answer:* `index.lifecycle.prefer_ilm` defaults to `true`. When an index has an ILM policy and both mechanisms are configured, ILM takes precedence.
 
-**Bài 7 — Migration.** Khi chuyển từ ILM sang DSL, các backing index cũ có tự chuyển sang DSL ngay không?
+**Exercise 7 — Migration.** When migrating from ILM to DSL, do existing backing indices immediately switch to DSL?
 
-*Đáp án:* Không. Các backing index đã được ILM quản lý tiếp tục do ILM xử lý; backing index generation mới có thể do DSL quản lý sau khi template và lifecycle được cấu hình đúng.
+*Answer:* No. Backing indices already managed by ILM continue under ILM; new generation backing indices can be managed by DSL once templates and lifecycle are configured properly.
 
-**Bài 8 — Downsampling.** Có thể downsample một index log thông thường không?
+**Exercise 8 — Downsampling.** Can you downsample a standard log index?
 
-*Đáp án:* Không bằng data stream lifecycle downsampling. Downsampling áp dụng cho time series data stream có cấu hình phù hợp.
+*Answer:* Not with Data Stream Lifecycle downsampling. Downsampling applies to properly configured time series data streams.
 
-**Bài 9 — Frozen.** Một dự án Serverless muốn dùng `frozen_after` của DSL. Có thể làm không?
+**Exercise 9 — Frozen.** A Serverless project wants to use DSL's `frozen_after`. Is this possible?
 
-*Đáp án:* Không. Frozen transition của DSL hiện yêu cầu versioned Elastic Stack 9.5+ và không khả dụng trên Serverless.
+*Answer:* No. DSL frozen transitions currently require versioned Elastic Stack 9.5+ and are unavailable on Serverless.
 
-**Bài 10 — Chẩn đoán.** API nào cho biết backing index đang được quản lý bởi ILM, DSL hay chưa được quản lý?
+**Exercise 10 — Diagnostics.** Which API tells whether backing indices are managed by ILM, DSL, or unmanaged?
 
-*Đáp án:* `GET /_data_stream/<name>`, xem `managed_by`, `prefer_ilm` và `next_generation_managed_by`; kết hợp Explain lifecycle để kiểm tra chi tiết.
+*Answer:* `GET /_data_stream/<name>`, inspecting `managed_by`, `prefer_ilm`, and `next_generation_managed_by`; combine with Explain lifecycle for details.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
-- [Elastic — Data stream lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream): phạm vi hỗ trợ, cách hoạt động, rollover, tail merge, downsampling, frozen transition và retention.
-- [Elastic — Data lifecycle](https://www.elastic.co/docs/manage-data/lifecycle): so sánh Data Stream Lifecycle với Index Lifecycle Management và giới hạn Serverless.
-- [Elastic — Setting retention for data streams](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-data-stream-retention): data retention, global default, global max và effective retention.
-- [Elastic — Create a data stream with a lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-create-data-stream-with-lifecycle): cấu hình lifecycle trong index template và xác minh.
-- [Elastic — Update the lifecycle of a data stream](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-update-existing-data-stream): cập nhật lifecycle của data stream hiện có.
-- [Elastic — Data stream lifecycle settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/data-stream-lifecycle-settings): cluster settings, polling, rollover và ưu tiên ILM.
-- [Elastic — Migrate ILM-managed data streams to data stream lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-migrate-ilm-managed-data-stream-to-data-stream-lifecycle): chuyển đổi dần theo backing index generation.
-- [Elastic — Downsampling a time series data stream](https://www.elastic.co/docs/manage-data/data-store/data-streams/run-downsampling): downsampling với DSL và ILM.
-- [Elastic — Get data streams API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-get-data-stream): kiểm tra backing indices, managed_by và prefer_ilm.
+- [Elastic — Data stream lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream): support scope, mechanics, rollover, tail merge, downsampling, frozen transitions, and retention.
+- [Elastic — Data lifecycle](https://www.elastic.co/docs/manage-data/lifecycle): comparing Data Stream Lifecycle with Index Lifecycle Management and Serverless limits.
+- [Elastic — Setting retention for data streams](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-data-stream-retention): data retention, global default, global max, and effective retention.
+- [Elastic — Create a data stream with a lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-create-data-stream-with-lifecycle): configuring lifecycle in an index template and verifying it.
+- [Elastic — Update the lifecycle of a data stream](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-update-existing-data-stream): updating lifecycle on an existing data stream.
+- [Elastic — Data stream lifecycle settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/data-stream-lifecycle-settings): cluster settings, polling, rollover, and ILM precedence.
+- [Elastic — Migrate ILM-managed data streams to data stream lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/tutorial-migrate-ilm-managed-data-stream-to-data-stream-lifecycle): gradual migration by backing index generation.
+- [Elastic — Downsampling a time series data stream](https://www.elastic.co/docs/manage-data/data-store/data-streams/run-downsampling): downsampling with DSL and ILM.
+- [Elastic — Get data streams API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-get-data-stream): inspecting backing indices, `managed_by`, and `prefer_ilm`.
 
-**Ghi nhớ:** Data Stream Lifecycle là cơ chế vòng đời đơn giản cho data stream, hỗ trợ versioned Elastic Stack và Elasticsearch Serverless; nó không quản lý index độc lập. ILM có thể quản lý index và data stream trên versioned Stack nhưng không có trên Serverless. Retention là thời gian lưu tối thiểu; hãy kiểm tra effective retention, deployment, `prefer_ilm` và trạng thái từng backing index trước khi thay đổi chính sách.
-
+**Key takeaway:** Data Stream Lifecycle is a streamlined lifecycle mechanism for data streams, supporting versioned Elastic Stack and Elasticsearch Serverless; it does not manage standalone indices. ILM manages both indices and data streams on versioned Stack but is absent on Serverless. Retention is a minimum retention period; check effective retention, deployment type, `prefer_ilm`, and per-backing-index status before changing policies.

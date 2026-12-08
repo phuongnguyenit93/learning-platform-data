@@ -1,124 +1,124 @@
-# Giới hạn đối với việc tách nhóm hoặc xóa liên kết
+# Limitations on Splitting Groups or Deleting Links
 
-Disjoint Set Union (DSU), còn gọi là **Union-Find**, rất hiệu quả khi bài toán chỉ cần ghép hai nhóm và hỏi hai phần tử có thuộc cùng nhóm hay không. Nhưng cấu trúc này có một giới hạn căn bản: nó được thiết kế cho các nhóm chỉ **nhập lại với nhau**, không được thiết kế để tách một nhóm đã hợp nhất hoặc xóa một liên kết tùy ý.
+Disjoint Set Union (DSU), also called **Union-Find**, is highly effective when a problem only needs to merge two groups and query whether two elements belong to the same group. However, this structure has a fundamental limitation: it is designed for groups that only **merge together**, not for splitting an already-merged group or deleting an arbitrary link.
 
-Giới hạn đó quan trọng trong bài toán đồ thị. Khi thêm cạnh, DSU có thể hợp nhất hai thành phần liên thông. Khi xóa cạnh, thành phần có thể vẫn liên thông nhờ một đường đi khác, hoặc có thể tách thành hai thành phần nếu cạnh bị xóa là cầu. DSU thông thường chỉ lưu phân hoạch thành các nhóm, nên không còn đủ thông tin để phân biệt hai trường hợp này.
+This limitation matters in graph problems. When adding an edge, DSU can merge two connected components. When deleting an edge, a component might stay connected via another path, or it might split into two components if the deleted edge is a bridge. Standard DSU stores only the partition into groups, so it lacks the information needed to distinguish these two cases.
 
-Bài học thuộc chương **Tập hợp rời nhau** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **giới hạn đối với việc tách nhóm hoặc xóa liên kết**, gồm bản chất của thao tác hợp nhất, thông tin DSU lưu giữ, khác biệt giữa xóa cạnh và tách thành phần, rollback DSU và các lựa chọn cho connectivity động.
+This lesson belongs to the **Disjoint Sets** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity to pick suitable structures. This lesson focuses on **limitations regarding splitting groups or deleting links**, covering the monotonic nature of merging, what information DSU retains, the difference between deleting an edge and splitting a component, rollback DSU, and options for dynamic connectivity.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mô tả DSU lưu một phân hoạch và hỗ trợ hợp nhất theo hướng đơn điệu.
-- Giải thích vì sao không thể đảo ngược một lệnh `union` chỉ từ trạng thái DSU hiện tại.
-- Phân biệt xóa một cạnh đồ thị với tách một nhóm thành hai nhóm.
-- Dùng ví dụ đường đi và chu trình để thấy xóa cạnh có thể hoặc không thể làm tăng số thành phần.
-- Giải thích vì sao path compression làm việc hoàn tác khó hơn.
-- Cài đặt DSU có rollback bằng union-by-size và không path compression.
-- Mô tả cách xử lý connectivity động offline bằng segment tree trên trục thời gian.
-- Nhận biết khi nào cần Euler Tour Tree, Link-Cut Tree hoặc cấu trúc dynamic connectivity tổng quát.
+- Describe how DSU stores a partition and supports monotonic merging.
+- Explain why a `union` call cannot be reversed from current DSU state alone.
+- Distinguish deleting a graph edge from splitting a group into two groups.
+- Use path and cycle examples to see how deleting an edge may or may not increase the component count.
+- Explain why path compression makes undoing harder.
+- Implement a rollback DSU using union-by-size and no path compression.
+- Describe how to solve offline dynamic connectivity using a segment tree over time.
+- Recognize when an Euler Tour Tree, Link-Cut Tree, or general dynamic connectivity structure is required.
 
-## 1. DSU lưu điều gì?
+## 1. What Does DSU Store?
 
-DSU quản lý một tập phần tử được chia thành các **tập con rời nhau**. Mỗi phần tử thuộc đúng một tập. Các tập này thường được gọi là thành phần hoặc nhóm.
+DSU manages a set of elements partitioned into **disjoint subsets**. Each element belongs to exactly one set. These sets are commonly called components or groups.
 
-Hai thao tác cốt lõi:
+Two core operations:
 
-- `find(x)`: trả về đại diện của nhóm chứa `x`.
-- `union(a, b)`: hợp nhất nhóm chứa `a` và nhóm chứa `b`; nếu chúng đã cùng nhóm thì trạng thái không đổi.
+- `find(x)`: returns the representative of the group containing `x`.
+- `union(a, b)`: merges the group containing `a` and the group containing `b`; if already in the same group, state stays unchanged.
 
-Một cách cài đặt phổ biến dùng mảng `parent`:
+A common implementation uses a `parent` array:
 
-- Nếu `parent[x] == x`, `x` là gốc đại diện của nhóm.
-- Nếu không, `parent[x]` là nút cha của `x` trong rừng DSU.
-- Các nút có cùng gốc thuộc cùng một nhóm.
+- If `parent[x] == x`, `x` is the representative root of the group.
+- Otherwise, `parent[x]` is `x`'s parent node in the DSU forest.
+- Nodes with the same root belong to the same group.
 
-Với union-by-size và path compression, chuỗi thao tác `find`/`union` có thời gian khấu hao gần hằng số, thường ký hiệu `O(α(n))`, trong đó `α` là hàm Ackermann ngược tăng cực chậm.
+With union-by-size and path compression, a sequence of `find`/`union` operations takes nearly constant amortized time, commonly denoted `O(α(n))`, where `α` is the extraordinarily slowly growing inverse Ackermann function.
 
-### 1.1. Ví dụ phân hoạch
+### 1.1. Partition Example
 
-Giả sử tập phần tử là `{A, B, C, D, E, F}`. Sau một số lần union, phân hoạch có thể là:
+Suppose the element set is `{A, B, C, D, E, F}`. After several unions, the partition might be:
 
 ```text
-Nhóm 1: {A, B, C}
-Nhóm 2: {D, E}
-Nhóm 3: {F}
+Group 1: {A, B, C}
+Group 2: {D, E}
+Group 3: {F}
 
 find(A) = find(B) = find(C)
 find(D) = find(E)
 find(A) != find(D)
 ```
 
-DSU trả lời được hai phần tử có cùng nhóm hay không. Nó không cần biết A được nối với B trực tiếp, hay A nối với C rồi C nối với B. Những chi tiết đó không thuộc thông tin mà DSU tiêu chuẩn cam kết lưu.
+DSU can answer whether two elements are in the same group. It does not need to know whether A was connected directly to B, or A to C and C to B. Those details are not part of the information standard DSU commits to storing.
 
-### 1.2. Hai bất biến
+### 1.2. Two Invariants
 
-Một DSU hợp lệ phải giữ:
+A valid DSU must maintain:
 
-1. **Rừng cha không có chu trình:** lần theo `parent` cuối cùng phải đến một gốc.
-2. **Một gốc tương ứng với một nhóm:** hai phần tử cùng nhóm khi và chỉ khi chúng có cùng gốc.
+1. **Acyclic parent forest:** following `parent` must eventually reach a root.
+2. **One root per group:** two elements belong to the same group if and only if they share the same root.
 
-`union(a,b)` tìm hai gốc. Nếu khác nhau, nó nối một gốc vào gốc kia theo quy tắc chọn gốc, qua đó làm số nhóm giảm đúng một. Nếu hai gốc đã giống nhau, không có nhóm nào bị thay đổi.
+`union(a,b)` finds both roots. If they differ, it links one root to the other according to the root-selection rule, reducing the group count by exactly one. If the two roots are already equal, no group changes.
 
-## 2. Hợp nhất là thao tác đơn điệu
+## 2. Merging Is a Monotonic Operation
 
-DSU tiêu chuẩn được thiết kế cho chuỗi thao tác trong đó nhóm chỉ có thể **giữ nguyên hoặc lớn hơn**:
+Standard DSU is designed for sequences of operations where groups can only **stay the same or grow larger**:
 
-- `find` không thay đổi phân hoạch.
-- `union` có thể gộp hai nhóm thành một.
-- Không có thao tác chuẩn để chia một nhóm thành hai nhóm.
+- `find` does not alter the partition.
+- `union` can merge two groups into one.
+- There is no standard operation to split one group into two groups.
 
-Gọi `P_t` là phân hoạch sau thao tác thứ `t`. Một lần union chỉ làm các khối của phân hoạch nhập lại với nhau; nó không tách bất kỳ khối nào. Vì vậy số nhóm không tăng:
+Let `P_t` be the partition after operation `t`. A union only merges blocks of the partition together; it never splits any block. Hence the number of groups never increases:
 
 ```text
-Trước union:  3 nhóm
-Sau union:    2 nhóm hoặc vẫn 3 nếu đã cùng nhóm
+Before union: 3 groups
+After union:  2 groups, or still 3 if already in the same group
 
-Số nhóm chỉ có thể giảm hoặc giữ nguyên.
+The group count can only decrease or stay unchanged.
 ```
 
-Đây là tính chất **đơn điệu** của DSU. Khi bài toán chỉ thêm quan hệ kết nối, tính chất này rất phù hợp. Khi bài toán cần xóa quan hệ hoặc tách nhóm, mô hình thao tác không còn khớp với DSU tiêu chuẩn.
+This is the **monotonic** property of DSU. When a problem only adds connectivity relationships, this property fits very well. When a problem must delete relationships or split groups, the operation model no longer matches standard DSU.
 
-### 2.1. Vì sao không thể chỉ viết `split(a,b)`?
+### 2.1. Why Can't We Simply Write `split(a,b)`?
 
-Giả sử `union(A,B)` đã gộp hai nhóm `{A}` và `{B}` thành `{A,B}`. Nếu sau đó gọi `split(A,B)`, ta cần biết:
+Suppose `union(A,B)` merged `{A}` and `{B}` into `{A,B}`. If someone then calls `split(A,B)`, we would need to know:
 
-- A và B được gộp trực tiếp bởi thao tác nào?
-- Có thành viên nào khác đã được gộp vào nhóm sau đó không?
-- Nhóm hiện tại hình thành từ nhiều union nào?
-- Tách theo quan hệ nào: tách A khỏi B, hay chia toàn bộ nhóm thành hai phần cụ thể?
+- By which operation were A and B directly merged?
+- Were any other members merged into the group afterward?
+- Which sequence of unions formed the current group?
+- Split along which relation: detach A from B, or divide the whole group into two specific halves?
 
-Trạng thái DSU hiện tại chỉ cho biết A và B cùng gốc. Nó không lưu lịch sử đầy đủ và không định nghĩa duy nhất cách chia nhóm.
+Current DSU state only reveals that A and B share a root. It does not store full history and does not uniquely define how to divide the group.
 
-Ví dụ hai lịch sử:
+Example of two histories:
 
 ```text
-Lịch sử 1:
+History 1:
 union(A, B)
 union(B, C)
 
-Lịch sử 2:
+History 2:
 union(A, C)
 union(C, B)
 
-Cả hai đều tạo cùng phân hoạch {A, B, C}.
-Nhưng lịch sử thao tác khác nhau.
+Both produce the same partition {A, B, C}.
+Yet the operation histories differ.
 ```
 
-Nếu chỉ nhìn trạng thái DSU cuối, ta không thể khôi phục duy nhất một lịch sử để đảo ngược một union cụ thể.
+Looking only at the final DSU state, we cannot uniquely recover which history occurred to reverse a specific union.
 
-## 3. Vì sao không thể đảo ngược một lần union?
+## 3. Why Can't a Union Be Reversed?
 
-Xét một lần hợp nhất hai nhóm có đại diện `ra` và `rb`. DSU có thể thực hiện:
+Consider merging two groups with representatives `ra` and `rb`. DSU might execute:
 
 `parent[rb] = ra`
 
-và cập nhật kích thước nhóm của `ra`.
+and update `ra`'s group size.
 
-Nếu ngay sau đó không có thao tác khác, ta có thể lưu lại `rb` và kích thước cũ để hoàn tác. Nhưng DSU tiêu chuẩn không lưu bản ghi đó. Hơn nữa, sau nhiều lần union và path compression, một thay đổi cha có thể ảnh hưởng đến nhiều phần tử.
+If no other operations occurred immediately afterward, we could save `rb` and the old size to undo it. Standard DSU, however, does not save that record. Furthermore, after many unions and path compressions, a single parent change can affect many elements.
 
-### 3.1. Path compression làm thay đổi nhiều liên kết
+### 3.1. Path Compression Alters Many Links
 
-Ví dụ trước khi `find(X)`:
+Example before `find(X)`:
 
 ```text
 X -> P -> Q -> R
@@ -126,7 +126,7 @@ X -> P -> Q -> R
               root
 ```
 
-Sau path compression:
+After path compression:
 
 ```text
 X -----> R
@@ -134,44 +134,44 @@ P -----> R
 Q -----> R
 ```
 
-Kết quả phân hoạch không đổi, nhưng nhiều con trỏ cha đã được sửa. Nếu muốn quay ngược trạng thái, phải ghi lại mọi thay đổi cha do path compression tạo ra, không chỉ thay đổi của union.
+The partition is unchanged, yet multiple parent pointers were modified. To roll back state, every parent modification caused by path compression would have to be logged as well, not just union changes.
 
-Đó là lý do cài đặt rollback DSU thường **không dùng path compression**. Union-by-size vẫn giữ chiều cao cây `O(log n)`, đủ để `find` có thời gian logarithm worst-case và giúp số thay đổi cần hoàn tác nhỏ, rõ ràng.
+That is why rollback DSU implementations usually **do not use path compression**. Union-by-size still keeps tree height `O(log n)`, enough for logarithmic worst-case `find` while keeping the number of logged undo changes small and clean.
 
-### 3.2. Ví dụ thông tin đã mất
+### 3.2. Example of Lost Information
 
-Giả sử DSU cho biết `{A,B,C}` là một nhóm. Hai đồ thị sau có cùng thành phần liên thông:
+Suppose DSU reports `{A,B,C}` as one group. Both graphs below have the same connected component:
 
 ```text
-Đồ thị 1 — đường đi:
+Graph 1 — path:
 A ---- B ---- C
 
-Đồ thị 2 — tam giác:
+Graph 2 — triangle:
     A
    / \
   B---C
 
-Phân hoạch DSU của cả hai đều là {A,B,C}.
+The DSU partition for both is {A,B,C}.
 ```
 
-Xóa cạnh `A-B`:
+Delete edge `A-B`:
 
-- Ở đồ thị đường đi, cạnh `A-B` là cầu; nhóm tách thành `{A}` và `{B,C}`.
-- Ở đồ thị tam giác, vẫn còn đường `A-C-B`; cả ba đỉnh vẫn liên thông.
+- In the path graph, edge `A-B` is a bridge; the group splits into `{A}` and `{B,C}`.
+- In the triangle graph, path `A-C-B` remains; all three vertices stay connected.
 
-DSU lưu cùng một phân hoạch cho hai đồ thị, nhưng kết quả sau xóa cạnh khác nhau. Vì vậy phân hoạch hiện tại không đủ để trả lời connectivity sau một lần xóa cạnh bất kỳ.
+DSU stores the identical partition for both graphs, yet the outcome after edge deletion differs. Thus the current partition is insufficient to answer connectivity after an arbitrary edge deletion.
 
-## 4. Xóa cạnh đồ thị không đồng nghĩa tách nhóm
+## 4. Deleting a Graph Edge Is Not Synonymous with Splitting a Group
 
-Đây là khác biệt quan trọng nhất khi dùng DSU cho bài toán đồ thị.
+This is the most important distinction when using DSU for graph problems.
 
-- **Cạnh** là một quan hệ trực tiếp giữa hai đỉnh trong đồ thị.
-- **Thành phần liên thông** là tập các đỉnh có đường đi nối từng cặp.
-- Xóa một cạnh chỉ làm thành phần tách nếu cạnh đó là cầu trong thành phần tại thời điểm xóa.
+- An **edge** is a direct relationship between two vertices in a graph.
+- A **connected component** is a set of vertices with pairwise connecting paths.
+- Deleting an edge splits a component only if that edge is a bridge in the component at the moment of deletion.
 
-### 4.1. Xóa cạnh không làm tách thành phần
+### 4.1. Edge Deletion That Does Not Split a Component
 
-Trong chu trình:
+In a cycle:
 
 ```text
       A
@@ -179,72 +179,72 @@ Trong chu trình:
     B---C
 ```
 
-Xóa cạnh `A-B` nhưng vẫn còn đường `A-C-B`. Số thành phần liên thông không đổi.
+Delete edge `A-B`, yet path `A-C-B` still exists. The number of connected components stays unchanged.
 
-### 4.2. Xóa cạnh làm tách thành phần
+### 4.2. Edge Deletion That Splits a Component
 
-Trong cây:
+In a tree:
 
 ```text
 A ---- B ---- C ---- D
 ```
 
-Xóa cạnh `B-C` làm cây tách thành hai thành phần `{A,B}` và `{C,D}`.
+Delete edge `B-C`, and the tree splits into two components `{A,B}` and `{C,D}`.
 
-### 4.3. DSU không lưu danh sách cạnh gốc
+### 4.3. DSU Does Not Store the Original Edge List
 
-DSU không phải là một bản sao của đồ thị. Các liên kết `parent[x]` là liên kết nội bộ để đại diện nhóm; chúng không nhất thiết trùng với các cạnh của đồ thị đầu vào.
+DSU is not a copy of the graph. The `parent[x]` links are internal links to represent groups; they do not necessarily correspond to edges of the input graph.
 
-Khi union hai thành phần, DSU chọn một gốc làm cha của gốc kia. Lựa chọn đó có thể chỉ phục vụ tối ưu chiều cao và không phản ánh cạnh nào đã kết nối hai thành phần trong đồ thị.
+When unioning two components, DSU selects one root as parent of the other. That choice may simply optimize tree height and does not reflect which edge connected the two components in the graph.
 
-Vì vậy:
+Therefore:
 
-- Không được xóa `parent[x]` rồi coi như đã xóa cạnh đồ thị.
-- Không được coi các cạnh trong rừng DSU là cây khung của đồ thị ban đầu.
-- Không thể xác định một cạnh đồ thị có phải cầu chỉ bằng cách nhìn `parent`.
+- Never delete `parent[x]` and treat it as deleting a graph edge.
+- Never treat edges in the DSU forest as a spanning tree of the original graph.
+- You cannot tell whether a graph edge is a bridge just by inspecting `parent`.
 
-Muốn hỗ trợ xóa cạnh, phải giữ thêm thông tin cấu trúc đồ thị hoặc dùng thuật toán dynamic connectivity.
+To support edge deletion, you must retain additional graph structure information or use dynamic connectivity algorithms.
 
-## 5. Trường hợp DSU vẫn phù hợp
+## 5. When DSU Still Fits Well
 
-DSU rất phù hợp khi quan hệ chỉ được thêm vào và không bao giờ bị xóa:
+DSU fits wonderfully when relationships are only added and never removed:
 
-- Kết nối hai thành phần mạng theo thời gian.
-- Kiểm tra hai đỉnh có thuộc cùng thành phần sau khi thêm cạnh.
-- Phát hiện cạnh tạo chu trình khi xây dựng đồ thị tăng dần.
-- Kruskal: hợp nhất các thành phần khi chọn cạnh của cây khung nhỏ nhất.
-- Gom nhóm tương đương trong bài toán phân lớp.
+- Connecting network components over time.
+- Checking whether two vertices belong to the same component after adding edges.
+- Detecting cycle-forming edges while building a graph incrementally.
+- Kruskal's algorithm: merging components when selecting MST edges.
+- Grouping equivalents in classification problems.
 
-Trong các bài toán này, ta có thể xử lý mọi union theo thứ tự và phân hoạch chỉ co lại.
+In these problems, all unions can be processed in order and the partition only coarsens.
 
-### 5.1. Khi có nhiều truy vấn nhưng không có xóa
+### 5.1. Many Queries Without Deletions
 
-Nếu có `n` phần tử và `q` thao tác, với union-by-size + path compression:
+With `n` elements and `q` operations, using union-by-size + path compression:
 
-- Khởi tạo: `O(n)`.
-- Một `find` hoặc `union`: `O(α(n))` khấu hao.
-- Chuỗi thao tác: gần tuyến tính `O((n+q) α(n))`.
-- Bộ nhớ: `O(n)`.
+- Initialization: `O(n)`.
+- One `find` or `union`: `O(α(n))` amortized.
+- Operation sequence: nearly linear `O((n+q) α(n))`.
+- Space: `O(n)`.
 
-Nếu có thêm thao tác xóa hoặc tách, cận này không còn mô tả được toàn bộ bài toán vì DSU tiêu chuẩn không thể thực hiện thao tác đó.
+If deletions or splits are introduced, these bounds no longer describe the full problem because standard DSU cannot execute those operations.
 
-## 6. Giải pháp 1: lưu lịch sử và rollback DSU
+## 6. Solution 1: Storing History and Rollback DSU
 
-Nếu bài toán cần quay lại một trạng thái trước đó theo thứ tự **vào rồi ra (LIFO)**, có thể dùng DSU có rollback.
+If a problem needs to revert to a previous state in **last-in, first-out (LIFO)** order, a rollback DSU can be used.
 
-Rollback DSU không hỗ trợ xóa một union tùy ý ở giữa lịch sử. Nó hỗ trợ hoàn tác một **hậu tố thao tác**, thường quay lại một snapshot đã lưu.
+Rollback DSU does not support deleting an arbitrary union in the middle of history. It supports undoing a **suffix of operations**, typically reverting to a saved snapshot.
 
-### 6.1. Nguyên tắc
+### 6.1. Principles
 
-1. Dùng union-by-size để giới hạn chiều cao cây.
-2. Không dùng path compression, để `find` không sửa nhiều liên kết.
-3. Trước mỗi union thành công, ghi vào history những giá trị sẽ bị thay đổi.
-4. `snapshot()` trả về độ dài history hiện tại.
-5. `rollback(s)` khôi phục lần lượt các thay đổi cho đến khi history có độ dài `s`.
+1. Use union-by-size to bound tree height.
+2. Omit path compression so `find` does not modify multiple links.
+3. Before each successful union, push the values about to change onto history.
+4. `snapshot()` returns the current history length.
+5. `rollback(s)` restores changes one by one until history has length `s`.
 
-Với union-by-size, mỗi lần một gốc trở thành con của gốc khác, kích thước cây chứa nó ít nhất tăng gấp đôi. Do đó chiều cao tối đa là `O(log n)`.
+With union-by-size, whenever a root becomes a child of another root, the size of its tree at least doubles. Therefore maximum height is `O(log n)`.
 
-### 6.2. Cài đặt Python
+### 6.2. Python Implementation
 
 ```python
 class RollbackDSU:
@@ -252,11 +252,11 @@ class RollbackDSU:
         self.parent = list(range(n))
         self.size = [1] * n
         self.components = n
-        # Mỗi bản ghi: (gốc con, gốc cha, kích thước cũ của gốc cha).
+        # Each entry: (child_root, parent_root, old_parent_size).
         self.history: list[tuple[int, int, int]] = []
 
     def find(self, x: int) -> int:
-        # Cố ý không path compression để rollback đơn giản.
+        # Intentionally omit path compression for simple rollback.
         while self.parent[x] != x:
             x = self.parent[x]
         return x
@@ -271,7 +271,7 @@ class RollbackDSU:
         if ra == rb:
             return False
 
-        # Gắn cây nhỏ hơn dưới cây lớn hơn.
+        # Attach smaller tree under larger tree.
         if self.size[ra] < self.size[rb]:
             ra, rb = rb, ra
 
@@ -283,7 +283,7 @@ class RollbackDSU:
 
     def rollback(self, snap: int) -> None:
         if not 0 <= snap <= len(self.history):
-            raise ValueError("Snapshot không hợp lệ")
+            raise ValueError("Invalid snapshot")
 
         while len(self.history) > snap:
             child_root, parent_root, old_parent_size = (
@@ -300,7 +300,7 @@ class RollbackDSU:
         return self.size[self.find(x)]
 ```
 
-### 6.3. Ví dụ snapshot và rollback
+### 6.3. Snapshot and Rollback Example
 
 ```python
 dsu = RollbackDSU(5)  # 0, 1, 2, 3, 4
@@ -320,91 +320,91 @@ assert not dsu.connected(3, 4)
 assert dsu.components == 4
 ```
 
-`base` đại diện cho trạng thái sau `union(0,1)`. Rollback xóa hiệu lực hai union được thực hiện sau snapshot, nhưng giữ nguyên union trước snapshot.
+`base` represents the state after `union(0,1)`. Rollback undoes the two unions performed after the snapshot while keeping the union before the snapshot intact.
 
-### 6.4. Độ phức tạp và giới hạn
+### 6.4. Complexity and Limitations
 
-Vì không path compression và có union-by-size:
+Without path compression and with union-by-size:
 
 - `find`: `O(log n)` worst-case.
-- `union`: `O(log n)` worst-case, không tính chi phí lưu history là hằng số.
+- `union`: `O(log n)` worst-case, given constant history-push cost.
 - `snapshot`: `O(1)`.
-- Mỗi lần rollback: `O(k)` với `k` là số union thành công bị hoàn tác.
-- Bộ nhớ history: `O(u)` với `u` là số union thành công chưa bị rollback.
+- Each rollback: `O(k)` where `k` is the number of successful unions undone.
+- History space: `O(u)` where `u` is the number of un-rolled-back successful unions.
 
-Rollback chỉ quay về snapshot theo thứ tự ngược. Nó không thể xóa một cạnh cũ bất kỳ rồi giữ nguyên tất cả thao tác xảy ra sau cạnh đó mà không tính toán lại các trạng thái liên quan.
+Rollback only reverts to snapshots in reverse order. It cannot remove an arbitrary old edge and keep all operations that happened after it without recomputing affected states.
 
-Snapshot dạng số nguyên là độ dài history, nên chỉ dùng để quay về một tiền tố vẫn thuộc nhánh lịch sử hiện tại. Sau khi rollback rồi tạo một nhánh thao tác mới, không dùng lại snapshot cũ của nhánh đã bị loại bỏ như thể nó là mã định danh trạng thái duy nhất.
+An integer snapshot is a history length, so it is only valid for reverting to a prefix still belonging to the current history branch. After rolling back and creating a new branch of operations, do not reuse an old snapshot from the discarded branch as if it were a unique state identifier.
 
-### 6.5. Vì sao không dùng path compression ở đây?
+### 6.5. Why Omit Path Compression Here?
 
-Path compression có thể thay đổi nhiều `parent` trong một lần `find`. Để rollback chính xác, phải ghi lại mọi liên kết bị sửa và khôi phục theo đúng thứ tự. Điều đó làm history lớn hơn và phân tích phức tạp hơn.
+Path compression can alter many `parent` entries in one `find`. To roll back accurately, every modified link must be logged and restored in exact order. That enlarges history and complicates analysis.
 
-Union-by-size không path compression cho chiều cao `O(log n)`, đủ để nhiều thuật toán offline chạy hiệu quả. Đây là đánh đổi có chủ ý: `find` chậm hơn DSU chuẩn một chút, đổi lại hoàn tác dễ và rẻ.
+Union-by-size without path compression gives `O(log n)` height, fast enough for many offline algorithms. This is a deliberate trade-off: `find` is slightly slower than standard DSU in exchange for simple, cheap undo.
 
-## 7. Giải pháp 2: connectivity động offline bằng segment tree trên thời gian
+## 7. Solution 2: Offline Dynamic Connectivity via Segment Tree Over Time
 
-Một bài toán **dynamic connectivity offline** cho trước toàn bộ chuỗi thao tác:
+An **offline dynamic connectivity** problem provides the full operation sequence upfront:
 
-- Thêm cạnh.
-- Xóa cạnh.
-- Hỏi hai đỉnh có còn liên thông không?
+- Add an edge.
+- Delete an edge.
+- Query whether two vertices are still connected?
 
-Vì toàn bộ lịch sử đã biết, ta có thể xác định khoảng thời gian mỗi cạnh tồn tại rồi kết hợp segment tree trên trục thời gian với rollback DSU.
+Because the entire history is known, we can determine each edge's active time interval and combine a segment tree over the time axis with rollback DSU.
 
-### 7.1. Chuyển cạnh thành khoảng thời gian hoạt động
+### 7.1. Converting Edges into Active Intervals
 
-Giả sử một cạnh `e` được thêm tại thời điểm `l` và xóa tại thời điểm `r`. Ta xem nó đang hoạt động trên khoảng nửa mở:
+Suppose edge `e` is added at time `l` and deleted at time `r`. We treat it as active over the half-open interval:
 
 `[l, r)`.
 
-Nghĩa là cạnh có hiệu lực ở các thời điểm `l, l+1, ..., r-1`, không còn hiệu lực tại `r`.
+That means the edge is active at times `l, l+1, ..., r-1`, and no longer active at `r`.
 
-Nếu cạnh chưa bị xóa đến hết chuỗi thao tác `Q`, khoảng của nó là `[l,Q)`.
+If the edge is never deleted before the end of the `Q` operations, its interval is `[l,Q)`.
 
-Với cạnh song song giữa cùng hai đỉnh, cần phân biệt bằng edge ID hoặc lưu nhiều lần thêm/xóa tương ứng. Không nên dùng riêng cặp `(u,v)` làm khóa nếu đồ thị cho phép nhiều cạnh song song và mỗi cạnh có vòng đời riêng.
+For parallel edges between the same two vertices, distinguish them by edge ID or track multiple additions/deletions accordingly. Do not use only the pair `(u,v)` as a key if the graph allows parallel edges with separate lifetimes.
 
-### 7.2. Đưa khoảng vào segment tree
+### 7.2. Placing Intervals into the Segment Tree
 
-Mỗi khoảng `[l,r)` được phân rã thành `O(log Q)` nút của segment tree. Cạnh được lưu tại các nút đó.
+Each interval `[l,r)` is decomposed into `O(log Q)` segment tree nodes. The edge is stored at those nodes.
 
-Khi DFS segment tree:
+During a DFS of the segment tree:
 
-1. Lưu snapshot DSU ở đầu nút.
-2. Union tất cả cạnh được gắn tại nút.
-3. Nếu là lá, trả lời truy vấn ở thời điểm đó.
-4. Nếu là nút trong, đi DFS hai con.
-5. Rollback về snapshot khi rời nút.
+1. Save a DSU snapshot upon entering the node.
+2. Union all edges attached to the node.
+3. If it is a leaf, answer queries at that time point.
+4. If it is an internal node, DFS both children.
+5. Roll back to the snapshot upon leaving the node.
 
-Nhờ rollback, mỗi nhánh DFS chỉ nhìn thấy các cạnh hoạt động trên khoảng thời gian tương ứng.
+Thanks to rollback, each DFS branch sees only the edges active over its corresponding time interval.
 
-### 7.3. Sơ đồ xử lý
+### 7.3. Processing Flow
 
 ```text
-Khoảng hoạt động của cạnh [l, r)
+Edge active interval [l, r)
               |
               v
-Phân rã thành O(log Q) nút segment tree
+Decompose into O(log Q) segment tree nodes
               |
               v
-DFS segment tree
+Segment tree DFS
   - snapshot DSU
-  - union cạnh của nút
-  - xuống hai nhánh hoặc trả lời ở lá
+  - union node edges
+  - recurse into both branches or answer at leaf
   - rollback snapshot
               |
               v
-Trả lời connectivity tại từng thời điểm
+Answer connectivity at each time point
 ```
 
 ### 7.4. Pseudocode
 
 ```text
 ADD_INTERVAL(tree, node, left, right, ql, qr, edge):
-    if [left, right) không giao [ql, qr):
+    if [left, right) does not intersect [ql, qr):
         return
 
-    if [left, right) nằm hoàn toàn trong [ql, qr):
+    if [left, right) is completely inside [ql, qr):
         tree[node].append(edge)
         return
 
@@ -419,7 +419,7 @@ DFS(node, left, right):
         dsu.union(u, v)
 
     if right - left == 1:
-        trả lời truy vấn ở thời điểm left
+        answer queries at time left
     else:
         mid = (left + right) // 2
         DFS(node*2, left, mid)
@@ -428,180 +428,180 @@ DFS(node, left, right):
     dsu.rollback(snap)
 ```
 
-### 7.5. Độ phức tạp
+### 7.5. Complexity
 
-Gọi:
+Let:
 
-- `Q`: số thời điểm/truy vấn trong chuỗi offline.
-- `A`: số khoảng hoạt động của cạnh.
-- `n`: số đỉnh.
+- `Q`: number of time points/queries in the offline sequence.
+- `A`: number of edge active intervals.
+- `n`: number of vertices.
 
-Mỗi khoảng cạnh được lưu ở `O(log Q)` nút segment tree, nên tổng số bản sao cạnh là `O(A log Q)`. Mỗi union/find trong rollback DSU tốn `O(log n)` worst-case nhờ union-by-size không path compression.
+Each edge interval is stored in `O(log Q)` segment tree nodes, so total edge copies are `O(A log Q)`. Each union/find in rollback DSU takes `O(log n)` worst-case thanks to union-by-size without path compression.
 
-Một cận tổng quát:
+A general bound:
 
-- Thời gian: `O((A log Q + Q) log n)`.
-- Bộ nhớ: `O(A log Q + Q + n)`.
+- Time: `O((A log Q + Q) log n)`.
+- Space: `O(A log Q + Q + n)`.
 
-Các cận này giả định mỗi truy vấn connectivity cần một số hằng thao tác `find`; nếu có nhiều loại truy vấn khác, cần cộng chi phí xử lý tương ứng.
+These bounds assume each connectivity query needs a constant number of `find` operations; if there are other query types, add their processing costs accordingly.
 
-### 7.6. Khi nào phương pháp offline phù hợp?
+### 7.6. When Does the Offline Approach Fit?
 
-- Toàn bộ chuỗi add/remove/query đã biết trước.
-- Cần trả lời connectivity ở nhiều thời điểm lịch sử.
-- Không yêu cầu trả lời ngay khi từng thao tác đến trực tuyến.
-- Số khoảng cạnh hoạt động và số truy vấn đủ nhỏ để lưu trong segment tree thời gian.
+- The entire add/remove/query sequence is known in advance.
+- Connectivity must be answered across many historical time points.
+- Immediate answers as each operation arrives online are not required.
+- The number of active edge intervals and queries fits comfortably in a time segment tree.
 
-Nếu hệ thống nhận thao tác xóa cạnh bất ngờ và phải trả lời ngay, cách offline này không phù hợp nếu không thể trì hoãn truy vấn.
+If a system receives unexpected edge deletions and must respond immediately, this offline method does not apply unless queries can be deferred.
 
-## 8. Giải pháp 3: cấu trúc dynamic connectivity trực tuyến
+## 8. Solution 3: Online Dynamic Connectivity Structures
 
-Nếu phải hỗ trợ thêm và xóa cạnh trực tuyến, cần cấu trúc lưu nhiều thông tin hơn phân hoạch DSU.
+If online edge additions and deletions must be supported, structures storing more information than a DSU partition are needed.
 
-### 8.1. Nếu đồ thị luôn là rừng
+### 8.1. If the Graph Is Always a Forest
 
-Nếu đồ thị luôn là một rừng (không có chu trình), xóa một cạnh sẽ tách đúng một cây thành hai cây. Có thể dùng cấu trúc dynamic forest:
+If the graph is always a forest (acyclic), deleting an edge splits exactly one tree into two trees. Dynamic forest structures can be used:
 
-- **Euler Tour Tree:** biểu diễn cây bằng chuỗi Euler trong một cây cân bằng, hỗ trợ link/cut và truy vấn thành phần.
-- **Link-Cut Tree:** hỗ trợ link/cut và truy vấn trên đường đi trong rừng động.
+- **Euler Tour Tree:** represents trees by Euler tours in a balanced search tree, supporting link/cut and component queries.
+- **Link-Cut Tree:** supports link/cut and path queries in dynamic forests.
 
-Các cấu trúc này giải quyết thao tác trên rừng, nơi mỗi cặp đỉnh trong cùng cây có đúng một đường đi đơn.
+These structures handle operations on forests, where every pair of vertices in the same tree has a unique simple path.
 
-### 8.2. Nếu đồ thị tổng quát có chu trình
+### 8.2. If a General Graph Has Cycles
 
-Trong đồ thị tổng quát, xóa một cạnh cây trong cây khung có thể làm cây khung tách đôi, nhưng một cạnh khác ngoài cây khung có thể nối lại hai phía. Thuật toán phải tìm **cạnh thay thế** (*replacement edge*) nếu tồn tại.
+In a general graph, deleting a spanning-tree edge may split the spanning tree in two, yet another non-tree edge might reconnect both sides. The algorithm must find a **replacement edge** if one exists.
 
-Vì vậy dynamic connectivity tổng quát cần duy trì:
+Therefore general dynamic connectivity must maintain:
 
-- Một cây khung cho mỗi thành phần.
-- Các cạnh không thuộc cây khung.
-- Cơ chế tìm cạnh thay thế khi một cạnh cây bị xóa.
-- Thông tin phân cấp hoặc đánh dấu để tìm cạnh thay thế hiệu quả.
+- A spanning tree for each component.
+- Non-tree edges.
+- A mechanism to find a replacement edge when a tree edge is deleted.
+- Hierarchical or tagging information to locate replacement edges efficiently.
 
-Các thuật toán fully dynamic connectivity có thể dùng cấu trúc nâng cao như họ thuật toán Holm–de Lichtenberg–Thorup. Đây là chủ đề chuyên sâu hơn DSU cơ bản; không thể thay bằng một lệnh `cut` đơn giản trên mảng `parent`.
+Fully dynamic connectivity algorithms can use advanced structures such as the Holm–de Lichtenberg–Thorup algorithm family. This is a more advanced topic than basic DSU; it cannot be replaced by a simple `cut` on a `parent` array.
 
-### 8.3. Chọn cấu trúc theo loại đồ thị
+### 8.3. Choosing a Structure by Graph Type
 
-| Bài toán | Hướng phù hợp |
+| Problem | Suitable approach |
 | --- | --- |
-| Chỉ thêm cạnh, hỏi connectivity | DSU chuẩn |
-| Thêm cạnh và rollback theo stack | Rollback DSU |
-| Add/remove/query đã biết toàn bộ trước | Segment tree thời gian + rollback DSU |
-| Đồ thị luôn là rừng, cần link/cut trực tuyến | Euler Tour Tree hoặc Link-Cut Tree |
-| Đồ thị tổng quát, add/remove trực tuyến | Fully dynamic connectivity |
+| Edge additions only, connectivity queries | Standard DSU |
+| Edge additions and stack-based rollback | Rollback DSU |
+| Add/remove/query fully known in advance | Time segment tree + rollback DSU |
+| Graph always a forest, online link/cut needed | Euler Tour Tree or Link-Cut Tree |
+| General graph, online add/remove | Fully dynamic connectivity |
 
-## 9. Tách nhóm trong dữ liệu không phải đồ thị
+## 9. Splitting Groups in Non-Graph Data
 
-Đôi khi “xóa liên kết” không phải xóa cạnh của đồ thị mà là chia một nhóm dữ liệu thành các nhóm nhỏ hơn.
+Sometimes "deleting a link" is not deleting a graph edge, but dividing a group of data into smaller groups.
 
-Ví dụ:
+Example:
 
 ```text
-Nhóm thành viên:
+Member group:
 {An, Bình, Chi, Dũng, Hà}
 
-Yêu cầu:
-Tách thành {An, Bình, Chi}
-và {Dũng, Hà}
+Request:
+Split into {An, Bình, Chi}
+and {Dũng, Hà}
 ```
 
-DSU chỉ lưu quan hệ cùng nhóm. Nó không lưu danh sách thành viên theo cấu trúc thuận tiện để chia nhóm tùy ý.
+DSU only stores same-group relations. It does not store member lists in a structure suited for arbitrary group splitting.
 
-Nếu thao tác tách nhóm là yêu cầu cốt lõi, cân nhắc:
+If group splitting is a core requirement, consider:
 
-- Lưu từng nhóm bằng set/list hoặc một cấu trúc có thể chia.
-- Lưu `group_id` cho từng phần tử và cập nhật ID của nhóm bị tách.
-- Dùng balanced tree/map nếu cần tìm, thêm, xóa thành viên có thứ tự.
-- Dùng bitset nếu miền phần tử nhỏ và thao tác tập hợp theo bit nhanh.
-- Dùng small-to-large để giới hạn tổng số lần di chuyển phần tử trong các lần gộp/tách phù hợp.
+- Storing each group as a set/list or a splittable structure.
+- Storing `group_id` per element and updating IDs for the split-off group.
+- Using balanced trees/maps if ordered member lookup, insertion, and deletion are needed.
+- Using bitsets if the element universe is small and bitwise set operations are fast.
+- Using small-to-large merging to bound total element moves across appropriate merges/splits.
 
-Không có một lựa chọn chung cho mọi ngữ nghĩa split. Cần xác định chính xác: tách theo một cạnh, theo một tập thành viên, theo điều kiện thuộc tính, hay theo một phân hoạch do người dùng chỉ định.
+There is no single universal choice for all split semantics. Define precisely whether splitting is by an edge, by a member subset, by an attribute predicate, or by a user-specified partition.
 
-## 10. So sánh DSU chuẩn, rollback DSU và dynamic connectivity
+## 10. Comparing Standard DSU, Rollback DSU, and Dynamic Connectivity
 
-| Thuộc tính | DSU chuẩn | Rollback DSU | Dynamic connectivity |
+| Property | Standard DSU | Rollback DSU | Dynamic connectivity |
 | --- | --- | --- | --- |
-| Thêm cạnh/union | Có | Có | Có |
-| Hỏi cùng thành phần | Có | Có | Có |
-| Xóa union mới nhất theo snapshot | Không có sẵn | Có | Có |
-| Xóa cạnh bất kỳ | Không | Không trực tiếp | Có |
-| Path compression | Có | Thường không | Tùy cấu trúc |
-| Lịch thao tác | Thường trực tuyến | Theo stack/snapshot | Có thể offline hoặc online |
-| Độ phức tạp | Rất thấp | Thấp–trung bình | Trung bình đến rất cao |
-| Trường hợp phù hợp | Chỉ hợp nhất | Backtracking, offline queries | Add/remove cạnh tổng quát |
+| Add edge/union | Yes | Yes | Yes |
+| Same-component query | Yes | Yes | Yes |
+| Undo latest unions by snapshot | Not built-in | Yes | Yes |
+| Delete arbitrary edge | No | Not directly | Yes |
+| Path compression | Yes | Usually no | Structure-dependent |
+| Operation schedule | Usually online | Stack/snapshot-based | Offline or online |
+| Complexity | Very low | Low–moderate | Moderate to very high |
+| Best suited for | Merge-only | Backtracking, offline queries | General edge add/remove |
 
-### 10.1. Một câu hỏi để chọn đúng mô hình
+### 10.1. One Question to Pick the Right Model
 
-Trước khi chọn cấu trúc, hãy hỏi:
+Before choosing a structure, ask:
 
-**“Tôi muốn hoàn tác thao tác hợp nhất gần nhất, hay muốn xóa một quan hệ bất kỳ trong dữ liệu hiện tại?”**
+**"Do I want to undo the most recent merge operations, or do I want to delete an arbitrary relationship in the current data?"**
 
-- Nếu hoàn tác một hậu tố thao tác: rollback DSU có thể phù hợp.
-- Nếu xóa cạnh bất kỳ trong chuỗi đã biết: offline dynamic connectivity có thể phù hợp.
-- Nếu xóa cạnh bất kỳ và cần trả lời ngay: cần dynamic connectivity trực tuyến.
-- Nếu chia nhóm theo danh sách thành viên tùy ý: cần mô hình dữ liệu nhóm khác.
+- If undoing a suffix of operations: rollback DSU may fit.
+- If deleting arbitrary edges in a known sequence: offline dynamic connectivity may fit.
+- If deleting arbitrary edges and needing immediate answers: online dynamic connectivity is required.
+- If splitting groups by arbitrary member lists: a different group data model is needed.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách tránh |
+| Mistake | Why it is wrong | How to avoid |
 | --- | --- | --- |
-| Nghĩ `union` có phép nghịch đảo tự nhiên | Trạng thái DSU không lưu lịch sử và quan hệ gốc | Lưu history nếu chỉ cần rollback theo stack |
-| Xóa `parent[x]` để xóa cạnh đồ thị | Liên kết parent là cấu trúc nội bộ, không nhất thiết là cạnh đồ thị | Lưu đồ thị hoặc dùng dynamic connectivity |
-| Cho rằng xóa một cạnh luôn tách thành phần | Có thể còn đường đi thay thế | Kiểm tra tính cầu hoặc dùng thuật toán connectivity động |
-| Cho rằng cùng phân hoạch nghĩa là cùng đồ thị | Nhiều đồ thị khác nhau có cùng thành phần | Giữ danh sách cạnh nếu cần xóa cạnh |
-| Dùng path compression trong rollback DSU mà không ghi history | `find` cũng sửa parent, rollback không khôi phục đủ | Không path compression hoặc ghi lại mọi thay đổi |
-| Gọi rollback đến snapshot không thuộc history hiện tại | Có thể khôi phục sai nhánh trạng thái | Dùng snapshot dạng độ dài history và rollback LIFO |
-| Dùng rollback DSU để xóa một union cũ tùy ý | Rollback chỉ bỏ hậu tố thao tác | Dùng offline intervals hoặc cấu trúc dynamic connectivity |
-| Quên phân biệt cạnh song song | Một lần xóa có thể xóa nhầm nhiều cạnh | Dùng edge ID hoặc đếm số lần thêm/xóa |
-| Dùng Link-Cut Tree như lời giải đầy đủ cho mọi đồ thị | Link-Cut Tree quản lý rừng, không tự tìm cạnh thay thế trong đồ thị tổng quát | Phân biệt dynamic forest với general dynamic connectivity |
-| Chọn DSU cho nhóm cần split tùy ý | DSU chỉ hỗ trợ merge đơn điệu | Chọn set/map/bitset hoặc cấu trúc có split |
+| Thinking `union` has a natural inverse | DSU state does not store history and original relations | Store history if only stack-based rollback is needed |
+| Deleting `parent[x]` to delete a graph edge | Parent links are internal structure, not necessarily graph edges | Store the graph or use dynamic connectivity |
+| Assuming deleting an edge always splits a component | An alternate path may still exist | Check bridge status or use dynamic connectivity algorithms |
+| Assuming identical partitions mean identical graphs | Different graphs share the same components | Keep an edge list if edges can be deleted |
+| Using path compression in rollback DSU without logging | `find` also modifies parent; rollback fails to restore fully | Omit path compression or log every change |
+| Rolling back to a snapshot outside current history | Can restore an invalid state branch | Use history-length snapshots and LIFO rollback |
+| Using rollback DSU to delete an arbitrary old union | Rollback only drops an operation suffix | Use offline intervals or dynamic connectivity structures |
+| Forgetting to distinguish parallel edges | One deletion may wrongly remove multiple edges | Use edge IDs or track add/delete counts |
+| Treating Link-Cut Tree as a complete solution for all graphs | Link-Cut Tree manages forests, not replacement edges in general graphs | Distinguish dynamic forests from general dynamic connectivity |
+| Picking DSU for groups requiring arbitrary split | DSU only supports monotonic merge | Choose set/map/bitset or a split-capable structure |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — Tính đơn điệu.** Vì sao số nhóm trong DSU chuẩn chỉ có thể giảm hoặc giữ nguyên sau mỗi union?
+**Exercise 1 — Monotonicity.** Why can the number of groups in standard DSU only decrease or stay unchanged after each union?
 
-**Bài 2 — Không thể đảo ngược.** Hai lịch sử union khác nhau có thể tạo cùng một phân hoạch cuối không? Cho ví dụ và giải thích hệ quả.
+**Exercise 2 — Non-Reversibility.** Can two different union histories produce the exact same final partition? Give an example and explain the consequence.
 
-**Bài 3 — Xóa cạnh.** Trong một tam giác `A-B-C-A`, xóa cạnh `A-B` có làm tăng số thành phần liên thông không? Vì sao?
+**Exercise 3 — Edge Deletion.** In a triangle `A-B-C-A`, does deleting edge `A-B` increase the number of connected components? Why?
 
-**Bài 4 — Cầu.** Trong đường đi `A-B-C-D`, xóa cạnh `B-C` tạo ra những thành phần nào?
+**Exercise 4 — Bridges.** In path `A-B-C-D`, what components are formed by deleting edge `B-C`?
 
-**Bài 5 — Mất thông tin.** Vì sao các liên kết `parent` trong DSU không thể được coi là cạnh của đồ thị ban đầu?
+**Exercise 5 — Lost Information.** Why cannot `parent` links in DSU be treated as edges of the original graph?
 
-**Bài 6 — Rollback.** Vì sao rollback DSU thường dùng union-by-size nhưng không dùng path compression?
+**Exercise 6 — Rollback.** Why does rollback DSU usually use union-by-size but omit path compression?
 
-**Bài 7 — Snapshot.** Sau snapshot `s`, thực hiện hai union thành công. Gọi `rollback(s)` thì điều gì được khôi phục? Các union trước snapshot có bị ảnh hưởng không?
+**Exercise 7 — Snapshots.** After snapshot `s`, two successful unions are executed. When calling `rollback(s)`, what is restored? Are unions before the snapshot affected?
 
-**Bài 8 — Offline connectivity.** Một cạnh hoạt động từ thời điểm `l` đến trước `r`. Vì sao biểu diễn bằng khoảng `[l,r)` thuận tiện cho segment tree thời gian?
+**Exercise 8 — Offline Connectivity.** An edge is active from time `l` until before `r`. Why is representing it as the interval `[l,r)` convenient for a time segment tree?
 
-**Bài 9 — Chọn giải pháp.** Một chuỗi add/remove edge và query connectivity đã được ghi sẵn trong file trước khi chạy. Hãy đề xuất cấu trúc và mô tả các bước chính.
+**Exercise 9 — Choosing a Solution.** A sequence of add/remove edge operations and connectivity queries is pre-recorded in a file before execution. Propose a structure and describe the main steps.
 
-**Bài 10 — Online connectivity.** Một máy chủ nhận xóa cạnh bất kỳ và phải trả lời connectivity ngay lập tức. Vì sao rollback DSU không đủ? Cần loại giải pháp nào?
+**Exercise 10 — Online Connectivity.** A server receives arbitrary edge deletions and must answer connectivity immediately. Why is rollback DSU insufficient? What type of solution is required?
 
-**Bài 11 — Tách nhóm.** Ứng dụng quản lý thành viên cần tách một nhóm theo danh sách thành viên người dùng chỉ định. Vì sao DSU không phù hợp? Đề xuất mô hình dữ liệu khác.
+**Exercise 11 — Group Splitting.** A membership app needs to split a group according to a user-specified member list. Why is DSU unsuitable? Propose an alternative data model.
 
-**Bài 12 — Phân loại thao tác.** Phân loại các tình huống sau vào DSU chuẩn, rollback DSU, offline dynamic connectivity, dynamic forest hoặc general dynamic connectivity: (a) chỉ thêm cạnh; (b) undo union gần nhất; (c) biết trước mọi lần xóa; (d) rừng link/cut trực tuyến; (e) đồ thị tổng quát có add/remove trực tuyến.
+**Exercise 12 — Classifying Operations.** Classify each scenario into standard DSU, rollback DSU, offline dynamic connectivity, dynamic forest, or general dynamic connectivity: (a) edge additions only; (b) undo most recent unions; (c) all deletions known upfront; (d) online forest link/cut; (e) general graph with online add/remove.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. Union chỉ gộp hai nhóm khác nhau thành một; nếu hai phần tử đã cùng nhóm thì không đổi. Không có thao tác chuẩn nào tạo nhóm mới.
-2. Có. `union(A,B); union(B,C)` và `union(A,C); union(C,B)` đều tạo `{A,B,C}`. Trạng thái cuối không cho biết lịch sử nào đã xảy ra.
-3. Không. Vẫn còn đường `A-C-B`, nên ba đỉnh vẫn thuộc cùng một thành phần.
-4. Hai thành phần `{A,B}` và `{C,D}`.
-5. Parent edge được chọn để biểu diễn đại diện và tối ưu chiều cao; nó có thể không tồn tại trong đồ thị đầu vào và có thể thay đổi do path compression.
-6. Union-by-size bảo đảm chiều cao `O(log n)` mà không sửa nhiều parent. Path compression làm `find` thay đổi nhiều liên kết, khiến phải ghi và khôi phục mọi thay đổi đó.
-7. Hai union sau snapshot bị hoàn tác theo thứ tự ngược; trạng thái tại snapshot được khôi phục. Union trước snapshot vẫn giữ nguyên.
-8. Khoảng nửa mở gồm đúng các thời điểm cạnh đang hoạt động, không tính thời điểm xóa. Các khoảng có thể phân rã thành `O(log Q)` nút segment tree mà không chồng lấn sai biên.
-9. Dùng segment tree trên trục thời gian và rollback DSU: tạo khoảng hoạt động cho từng edge ID, gắn cạnh vào các nút phủ khoảng, DFS cây thời gian với snapshot/union/rollback và trả lời query ở lá.
-10. Rollback chỉ hoàn tác hậu tố thao tác theo stack, không xử lý xóa cạnh cũ tùy ý và giữ các cập nhật sau đó. Cần fully dynamic connectivity trực tuyến, duy trì cây khung và cạnh thay thế.
-11. DSU không lưu thành viên theo cách hỗ trợ chia nhóm tùy ý và không có split. Dùng set/list, group ID, balanced map hoặc bitset tùy quy mô và thao tác cần hỗ trợ.
-12. (a) DSU chuẩn; (b) rollback DSU; (c) offline dynamic connectivity; (d) dynamic forest như Euler Tour Tree/Link-Cut Tree; (e) general fully dynamic connectivity.
+1. Union only merges two different groups into one; if both elements are already in the same group, nothing changes. No standard operation creates new groups.
+2. Yes. `union(A,B); union(B,C)` and `union(A,C); union(C,B)` both produce `{A,B,C}`. Final state does not reveal which history occurred.
+3. No. Path `A-C-B` still exists, so all three vertices remain in the same component.
+4. Two components `{A,B}` and `{C,D}`.
+5. Parent edges are chosen to represent leaders and optimize height; they may not exist in the input graph and can change due to path compression.
+6. Union-by-size guarantees `O(log n)` height without modifying many parents. Path compression causes `find` to alter multiple links, forcing logging and restoration of all those changes.
+7. The two unions after the snapshot are undone in reverse order; the state at the snapshot is restored. Unions before the snapshot remain intact.
+8. The half-open interval captures the exact times the edge is active, excluding the deletion time. Intervals decompose into `O(log Q)` segment tree nodes without boundary overlap issues.
+9. Use a segment tree over the time axis and rollback DSU: build active intervals per edge ID, attach edges to nodes covering each interval, DFS the time tree with snapshot/union/rollback, and answer queries at leaves.
+10. Rollback only undoes a suffix of operations stack-wise; it cannot remove an arbitrary old edge while retaining subsequent updates. Online fully dynamic connectivity is required, maintaining spanning trees and replacement edges.
+11. DSU does not store members in a way that supports arbitrary division and has no split operation. Use sets/lists, group IDs, balanced maps, or bitsets depending on scale and required operations.
+12. (a) Standard DSU; (b) rollback DSU; (c) offline dynamic connectivity; (d) dynamic forest such as Euler Tour Tree/Link-Cut Tree; (e) general fully dynamic connectivity.
 
 </details>
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**DSU tiêu chuẩn là cấu trúc cho các quan hệ chỉ được hợp nhất.** Nó lưu phân hoạch thành nhóm, không lưu đầy đủ các cạnh của đồ thị hay lịch sử union. Vì vậy không thể xóa một cạnh tùy ý hoặc tách một nhóm chỉ bằng cách sửa mảng `parent`.
+**Standard DSU is a structure for merge-only relationships.** It stores a partition into groups, not all graph edges or union history. Therefore you cannot delete an arbitrary edge or split a group merely by modifying the `parent` array.
 
-Nếu cần quay lại một snapshot theo thứ tự LIFO, dùng rollback DSU với union-by-size và thường không path compression. Nếu toàn bộ chuỗi add/remove/query đã biết trước, segment tree trên thời gian kết hợp rollback DSU có thể trả lời connectivity offline. Nếu cần xóa cạnh trực tuyến trong rừng, xem xét Euler Tour Tree hoặc Link-Cut Tree; nếu đồ thị tổng quát có chu trình, cần fully dynamic connectivity với cơ chế tìm cạnh thay thế. Hãy xác định chính xác ý nghĩa của “tách nhóm” trước khi chọn cấu trúc.
+If reverting to a snapshot in LIFO order is needed, use rollback DSU with union-by-size and usually no path compression. If the entire add/remove/query sequence is known upfront, a segment tree over time combined with rollback DSU can answer offline connectivity. If online edge deletions are needed in a forest, consider an Euler Tour Tree or Link-Cut Tree; if a general graph has cycles, fully dynamic connectivity with replacement-edge lookup is needed. Clarify exactly what "splitting a group" means before selecting a structure.

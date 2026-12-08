@@ -1,83 +1,83 @@
-# So khớp trực tiếp và các tình huống tốn nhiều phép so sánh
+# Direct Matching and High-Comparison Scenarios
 
-**So khớp chuỗi trực tiếp (naive / brute-force string matching)** là cách tìm một mẫu `P` trong một văn bản `T` bằng việc **thử từng vị trí bắt đầu có thể**, rồi so sánh các ký tự của mẫu theo thứ tự cho tới khi gặp sai khác hoặc khớp đủ mẫu. Cách tiếp cận này ngắn gọn, dễ kiểm chứng và phù hợp làm thuật toán nền để hiểu KMP, Z-algorithm hay những kỹ thuật bỏ qua vị trí của Boyer–Moore. Nhưng nếu văn bản và mẫu có **nhiều tiền tố giống nhau trước khi sai khác**, nó có thể thực hiện **rất nhiều phép so sánh lặp lại**.
+**Direct string matching (naive / brute-force string matching)** is the method of finding a pattern `P` in a text `T` by **trying every possible starting position**, then comparing the pattern's characters in order until encountering a mismatch or matching the entire pattern. This approach is concise, easy to verify, and well suited as a baseline algorithm for understanding KMP, the Z-algorithm, or Boyer–Moore's position-skipping techniques. However, if the text and pattern share **many identical prefixes before a mismatch**, it can perform **a large number of repeated comparisons**.
 
-Bài học thuộc nhóm **Tìm kiếm chuỗi** của Computer Science Algorithms. Ta sẽ làm rõ định nghĩa một lần so sánh và một vị trí căn chỉnh, thuật toán tìm **lần đầu** và **tất cả** lần xuất hiện, khớp **chồng lấn**, công thức đếm chính xác số ký tự được kiểm tra, các tình huống gây cận xấu nhất, cách phân biệt cận trên với chi phí thực, chứng minh đúng, phân tích thời gian/bộ nhớ, lưu ý Java 17 và Unicode, cùng chương trình kiểm thử độc lập cho hàng trăm đầu vào.
+This lesson belongs to the **String Searching** group of Computer Science Algorithms. We will clarify the definition of a comparison and an alignment position, algorithms to find the **first** and **all** occurrences, **overlapping** matches, an exact formula counting inspected characters, inputs achieving the worst-case bound, distinguishing upper bounds from actual cost, correctness proofs, time/space analysis, Java 17 and Unicode notes, and an independent verification program covering hundreds of inputs.
 
-## 1. Đặc tả bài toán tìm kiếm mẫu
+## 1. Pattern-Searching Problem Specification
 
-Cho hai chuỗi:
+Given two strings:
 
-- **Văn bản (text)** `T` có độ dài `n`.
-- **Mẫu (pattern)** `P` có độ dài `m`.
-- Đánh số chỉ mục bắt đầu từ **0**.
+- **Text** `T` of length `n`.
+- **Pattern** `P` of length `m`.
+- Indexing starts at **0**.
 
-Ta muốn tìm chỉ số `s` sao cho toàn bộ mẫu trùng với đoạn văn bản bắt đầu tại đó:
+We want to find an index `s` such that the entire pattern matches the text segment starting there:
 
-`T[s + j] == P[j]` với mọi `j = 0, 1, …, m−1`.
+`T[s + j] == P[j]` for all `j = 0, 1, …, m−1`.
 
-Một lần xuất hiện hợp lệ có chỉ số đầu `s` thỏa:
+A valid occurrence has start index `s` satisfying:
 
 `0 ≤ s ≤ n−m`.
 
-Với `m>0` và `m≤n`, số **vị trí căn chỉnh có thể thử** là:
+For `m>0` and `m≤n`, the number of **candidate alignment positions** is:
 
 `q = n−m+1`.
 
-Trong bài, **một phép so sánh ký tự** là một lần thuật toán kiểm tra hai đơn vị ký tự `T[s+j]` và `P[j]` có bằng nhau hay không. Đếm **phép so sánh thực sự** khác đếm số vị trí thử, số vòng lặp hay thời gian thực trên đồng hồ.
+In this lesson, **one character comparison** is one check by the algorithm of whether two character units `T[s+j]` and `P[j]` are equal. Counting **actual comparisons** differs from counting positions tried, loop iterations, or wall-clock time.
 
-### Tìm vị trí đầu tiên hay tìm tất cả?
+### Find First or Find All?
 
-Hai nhiệm vụ gần nhau nhưng chi phí có thể khác rất nhiều:
+Two closely related tasks whose costs can differ dramatically:
 
-1. **Find first:** trả chỉ số bắt đầu nhỏ nhất của lần xuất hiện, hoặc `-1` nếu không có. Có thể **dừng ngay** khi gặp một lần khớp hoàn toàn.
-2. **Find all:** trả mọi vị trí bắt đầu có khớp, theo thứ tự tăng dần. Phải tiếp tục xem các vị trí còn lại, kể cả sau khi đã tìm được lần khớp đầu tiên.
+1. **Find first:** returns the smallest starting index of an occurrence, or `-1` if none exists. Can **stop immediately** upon finding a complete match.
+2. **Find all:** returns all matching start positions, in ascending order. Must continue checking remaining positions even after finding the first match.
 
-Ví dụ:
+Example:
 
 ~~~text
 T = "bananana"
 P = "ana"
 
-Các đoạn khớp bắt đầu tại: 1, 3, 5
+Matching segments start at: 1, 3, 5
 Find first: 1
 Find all:   [1, 3, 5]
 ~~~
 
-Các lần xuất hiện có thể **chồng lấn** nhau. Nếu tìm tất cả, không được tự nhảy từ một lần khớp qua `m` vị trí trừ khi đề yêu cầu **chỉ các lần khớp không giao nhau**.
+Occurrences can **overlap** one another. When finding all occurrences, you must not jump forward by `m` positions after a match unless the specification asks for **non-overlapping occurrences only**.
 
-### Quy ước mẫu rỗng
+### Empty-Pattern Convention
 
-Cần nêu hợp đồng rõ ràng vì mẫu `P=""` không chứa ký tự để so sánh. Trong bài và chương trình Java:
+A clear contract is needed because `P=""` contains no characters to compare. In this lesson and the Java program:
 
-- Mẫu rỗng khớp tại **mọi ranh giới** của chuỗi, tức các vị trí `0,1,…,n` (tổng `n+1` vị trí).
+- The empty pattern matches at **every boundary** of the string, i.e., positions `0,1,…,n` (`n+1` positions total).
 - `findFirst(T,"") = 0`.
-- Số **phép so sánh ký tự** của hai biến thể bằng **0**.
+- The number of **character comparisons** for both variants is **0**.
 
-Ví dụ `T="abc"`, `P=""` ⇒ `findAll=[0,1,2,3]`, 0 phép so sánh ký tự. Nếu `T=""` và `P=""`, tập kết quả là `[0]`. Đây là một **quy ước được công bố**, không phải mặc nhiên đúng cho mọi hệ thống tìm kiếm. Với ứng dụng khác, mẫu rỗng có thể được xem là đầu vào không hợp lệ; khi đó cần kiểm tra và báo lỗi ngay.
+For example `T="abc"`, `P=""` ⇒ `findAll=[0,1,2,3]`, 0 character comparisons. If `T=""` and `P=""`, the result set is `[0]`. This is a **documented convention**, not universally true for all search systems. In another application, an empty pattern might be considered invalid input; in that case validate and report an error immediately.
 
-### Nếu mẫu dài hơn văn bản
+### When the Pattern Is Longer Than the Text
 
-Khi `m>n`, không có đủ `m` ký tự liên tiếp để chứa mẫu. Do đó `findAll=[]`, `findFirst=-1`, và **0 phép so sánh ký tự** nếu ta kiểm tra độ dài trước vòng lặp.
+When `m>n`, there are not enough consecutive characters to hold the pattern. Thus `findAll=[]`, `findFirst=-1`, and **0 character comparisons** if lengths are checked before the loop.
 
-Với mẫu không rỗng dài đúng bằng văn bản (`m=n`), chỉ có **một** vị trí căn chỉnh `s=0`; chưa chắc phải so đủ `m` ký tự vì có thể sai ngay ở ký tự đầu.
+For a non-empty pattern of the exact same length as the text (`m=n`), there is only **one** alignment `s=0`; it does not necessarily require comparing all `m` characters since it can mismatch at the very first character.
 
-## 2. Thuật toán so khớp trực tiếp
+## 2. The Direct Matching Algorithm
 
-Ý tưởng: đặt mẫu `P` dưới văn bản `T` tại mỗi vị trí `s=0,1,...,n−m`; so sánh từ trái qua phải.
+Idea: place pattern `P` beneath text `T` at each position `s=0,1,...,n−m`; compare from left to right.
 
 ~~~text
 T = a b c a b c a
 P =     a b c
 
-Ở s=0: so a với a, rồi b với b, rồi c với c → khớp.
-Ở s=1: so b với a → sai ngay, dừng kiểm tra s=1.
-Ở s=2: so c với a → sai ngay.
-Ở s=3: so a,b,c với a,b,c → khớp.
+At s=0: compare a with a, then b with b, then c with c → match.
+At s=1: compare b with a → immediate mismatch, stop checking s=1.
+At s=2: compare c with a → immediate mismatch.
+At s=3: compare a,b,c with a,b,c → match.
 ...
 ~~~
 
-### Giả mã tìm tất cả vị trí
+### Pseudocode for Finding All Positions
 
 ~~~text
 DIRECT_MATCH_ALL(T, P):
@@ -103,9 +103,9 @@ DIRECT_MATCH_ALL(T, P):
     RETURN result
 ~~~
 
-Vì `shift` tăng **đúng 1** mỗi lượt, thuật toán không bỏ mất lần khớp chồng lấn. Nó không tạo các bản sao substring mới; chỉ đọc ký tự tại hai chỉ số.
+Because `shift` increments by **exactly 1** each iteration, the algorithm never misses overlapping matches. It creates no new substring copies; it only reads characters at two indices.
 
-### Giả mã tìm lần đầu
+### Pseudocode for Finding the First Position
 
 ~~~text
 DIRECT_MATCH_FIRST(T, P):
@@ -125,11 +125,11 @@ DIRECT_MATCH_FIRST(T, P):
     RETURN -1
 ~~~
 
-Điểm khác nhau quan trọng: `findFirst` trả kết quả **ngay** ở vị trí khớp đầu tiên, còn `findAll` bắt buộc tiếp tục các vị trí sau đó.
+Important difference: `findFirst` returns **immediately** at the first matching position, whereas `findAll` must continue through subsequent positions.
 
-### Giả mã đếm phép so sánh
+### Pseudocode for Counting Comparisons
 
-Nếu cần thống kê, đếm ngay trước mỗi lần đối chiếu ký tự:
+If statistics are needed, increment the counter immediately before each character comparison:
 
 ~~~text
 comparisons = 0
@@ -144,38 +144,38 @@ FOR shift = 0 TO n-m:
         REPORT_MATCH(shift)
 ~~~
 
-**Không tăng biến so sánh** khi chỉ đang kiểm tra điều kiện `j<m`, tăng `shift`, thêm kết quả vào danh sách hoặc duyệt vòng for. Đó là những thao tác thuật toán khác, không phải `T[shift+j] == P[j]`. Muốn đo tổng thời gian thực, phải xét cả overhead này; bảng trong bài chỉ thống kê phép **so sánh ký tự**.
+**Do not increment the comparison counter** when checking the loop condition `j<m`, incrementing `shift`, appending to the result list, or iterating the outer for loop. Those are other algorithmic operations, not `T[shift+j] == P[j]`. To measure total real-world runtime, that overhead must also be considered; tables in this lesson count **character comparisons** only.
 
-## 3. Một lần căn chỉnh tốn bao nhiêu phép so sánh?
+## 3. How Many Comparisons Does One Alignment Cost?
 
-Ở vị trí `s`, xét tiền tố chung dài nhất của mẫu và đoạn văn bản bắt đầu tại `s`. Gọi `L_s` là số ký tự đầu tiên trùng nhau (tối đa `m`).
+At position `s`, consider the longest common prefix of the pattern and the text segment starting at `s`. Let `L_s` be the number of matching leading characters (at most `m`).
 
-- Nếu `L_s=m`, mẫu khớp hoàn toàn; đã so sánh **m** ký tự.
-- Nếu `L_s<m`, các ký tự `0..L_s−1` trùng, còn ký tự tại `L_s` **khác nhau**; phải thực hiện **L_s+1** phép so sánh để phát hiện sai khác.
+- If `L_s=m`, the pattern matches completely; **m** characters were compared.
+- If `L_s<m`, characters `0..L_s−1` match, and the character at `L_s` **differs**; **L_s+1** comparisons are needed to detect the mismatch.
 
-Viết gọn:
+Compactly:
 
 `C_s = min(m, L_s+1)`.
 
-Tổng số phép so sánh của `findAll` khi `1≤m≤n` là:
+The total number of comparisons for `findAll` when `1≤m≤n` is:
 
 `C_all = Σ_{s=0}^{n−m} C_s`.
 
-Vì `1≤C_s≤m`, ta có:
+Since `1≤C_s≤m`, we have:
 
 `n−m+1 ≤ C_all ≤ m(n−m+1)`.
 
-Đây là **cận cho số phép so sánh ký tự**. Với mẫu rỗng, quy tắc riêng ở mục 1 cho `C_all=0`; không áp công thức có `m=0` rồi suy ra phải thực hiện phép đối chiếu.
+These are the **bounds on character comparisons**. For an empty pattern, the special rule in Section 1 gives `C_all=0`; do not plug `m=0` into the formula and conclude comparisons are performed.
 
-### Khi nào dừng sớm có ích?
+### When Does Early Stopping Help?
 
-Nếu `P[0]` khác ngay `T[s]` ở mọi vị trí `s`, thì **mỗi vị trí chỉ tốn 1** phép so sánh. Nếu hầu hết căn chỉnh sai ở ký tự thứ hai, chi phí gần `2q`, thay vì `mq`.
+If `P[0]` differs from `T[s]` at every position `s`, then **each position costs only 1** comparison. If most alignments fail at the second character, the cost is near `2q` instead of `mq`.
 
-Ngược lại, nếu rất nhiều căn chỉnh cùng có tiền tố dài `m−1` với mẫu nhưng sai ở ký tự cuối, mỗi vị trí sẽ tốn đúng **m** phép so sánh, dù **không có khớp nào**.
+Conversely, if many alignments share a prefix of length `m−1` with the pattern and fail only at the last character, every position costs all **m** comparisons, even when there are **zero matches**.
 
-## 4. Trường hợp xấu nhất: rất nhiều ký tự giống nhau
+## 4. Worst Case: Lots of Repeated Characters
 
-Ví dụ trực quan nhất:
+The clearest intuitive example:
 
 ~~~text
 T = "aaaaaaaa"    n=8
@@ -183,62 +183,62 @@ P = "aaab"        m=4
 q = n-m+1 = 5
 ~~~
 
-Thử mỗi vị trí:
+Trying each position:
 
-| shift | Đoạn T dài 4 | So sánh lần 1 | 2 | 3 | 4 | Kết quả |
+| shift | Text slice of length 4 | Comparison 1 | 2 | 3 | 4 | Outcome |
 | ---: | --- | --- | --- | --- | --- | --- |
-| 0 | `aaaa` | a=a | a=a | a=a | a≠b | Sai ở j=3 |
-| 1 | `aaaa` | a=a | a=a | a=a | a≠b | Sai ở j=3 |
-| 2 | `aaaa` | a=a | a=a | a=a | a≠b | Sai ở j=3 |
-| 3 | `aaaa` | a=a | a=a | a=a | a≠b | Sai ở j=3 |
-| 4 | `aaaa` | a=a | a=a | a=a | a≠b | Sai ở j=3 |
+| 0 | `aaaa` | a=a | a=a | a=a | a≠b | Mismatch at j=3 |
+| 1 | `aaaa` | a=a | a=a | a=a | a≠b | Mismatch at j=3 |
+| 2 | `aaaa` | a=a | a=a | a=a | a≠b | Mismatch at j=3 |
+| 3 | `aaaa` | a=a | a=a | a=a | a≠b | Mismatch at j=3 |
+| 4 | `aaaa` | a=a | a=a | a=a | a≠b | Mismatch at j=3 |
 
-Tổng:
+Total:
 
-`C_all = 5 × 4 = 20` phép so sánh.
+`C_all = 5 × 4 = 20` comparisons.
 
-`findAll=[]` và `findFirst=-1` vì mẫu có chữ `b` cuối trong khi văn bản không có `b`. Cả hai phương pháp vẫn phải kiểm tra **mọi vị trí** và **tới ký tự cuối**.
+`findAll=[]` and `findFirst=-1` because the pattern ends with `b` while the text has no `b`. Both methods still must inspect **every position** and **up to the final character**.
 
-### Tổng quát hóa
+### Generalization
 
-Lấy `T = a^n` (n ký tự `a`) và `P = a^(m−1)b` với `b≠a`, `1≤m≤n` (riêng `m=1` thì mẫu là `b`).
+Take `T = a^n` (`n` copies of `a`) and `P = a^(m−1)b` with `b≠a`, `1≤m≤n` (specifically for `m=1`, the pattern is `b`).
 
-Mỗi căn chỉnh chứa `m−1` ký tự `a` trùng mẫu trước khi so sánh ký tự cuối `a` với `b` và thất bại. Do đó:
+Every alignment has `m−1` matching `a` characters before comparing the final `a` against `b` and failing. Therefore:
 
 `C_all = C_first = m(n−m+1)`.
 
-**Đây là trường hợp xấu nhất chính xác** của thuật toán trực tiếp khi xét n, m cụ thể, không chỉ là cận O(nm).
+**This is the exact worst case** of direct matching for given `n` and `m`, not merely an O(nm) upper bound.
 
-Ví dụ lớn để thấy sức nặng: với `n=2 000 000`, `m=2 000`, số căn chỉnh là `1 998 001`, nên có thể cần:
+A large example to feel the weight: with `n=2 000 000`, `m=2 000`, the number of alignments is `1 998 001`, which can require:
 
-`1 998 001 × 2 000 = 3 996 002 000` phép so sánh ký tự.
+`1 998 001 × 2 000 = 3 996 002 000` character comparisons.
 
-Con số này vượt giới hạn của `int` có dấu 32 bit trong Java, vì vậy thống kê nên dùng **long**. Đây chỉ là **ước tính số phép so sánh theo công thức**, không phải thời gian thực tế đo bằng mili giây.
+This number exceeds the range of a signed 32-bit `int` in Java, so counters should use **`long`**. Note that this is a **formula-based comparison count**, not actual elapsed milliseconds.
 
-### Vì sao chuỗi lặp gây hại?
+### Why Do Repeated Strings Hurt?
 
-Các vị trí gần nhau dùng lại phần lớn vùng văn bản. Thuật toán trực tiếp **không lưu lại** kiến thức “đã có một tiền tố trùng nhau” để tận dụng ở lần dịch mẫu kế tiếp. Vì vậy, với văn bản lặp `aaaaaaaa...`, mỗi lần dịch thêm 1 vị trí lại so từ đầu chuỗi mẫu.
+Nearby positions reuse most of the same text region. Direct matching **retains no knowledge** that “a prefix already matched” to exploit at the next shift. Thus, on a repeated text `aaaaaaaa...`, each shift by 1 restarts comparisons from the beginning of the pattern.
 
-Các thuật toán như **KMP** phân tích trước cấu trúc tiền tố/hậu tố để tránh so lại những đoạn đã biết; đây là động cơ nghiên cứu thuật toán tuyến tính, không phải lý do thay đổi định nghĩa của direct matching.
+Algorithms such as **KMP** pre-analyze prefix/suffix structure to avoid re-comparing already known segments; that is the motivation for linear-time algorithms, not a reason to change the definition of direct matching.
 
-## 5. Nhiều khớp cũng có thể đạt chi phí tối đa
+## 5. Many Matches Can Also Reach Maximum Cost
 
-Chi phí cực đại **không nhất thiết do thất bại**.
+Maximum cost **does not require failure**.
 
 ~~~text
 T = "aaaaaaaa"  n=8
 P = "aaaa"      m=4
 ~~~
 
-Có 5 lần khớp tại `[0,1,2,3,4]`. Vì ở mỗi vị trí phải xác nhận cả 4 ký tự, `findAll` dùng:
+There are 5 matches at `[0,1,2,3,4]`. Because all 4 characters must be confirmed at each position, `findAll` uses:
 
-`5 × 4 = 20` phép so sánh.
+`5 × 4 = 20` comparisons.
 
-Nhưng `findFirst` tìm thấy ngay tại s=0, chỉ cần **4** phép so sánh và dừng.
+However, `findFirst` finds a match immediately at `s=0`, needing only **4** comparisons before stopping.
 
-Đây là phản ví dụ cho suy nghĩ “nhiều lần xuất hiện khiến so khớp trực tiếp chạy nhanh hơn”. Đối với **findAll**, những lần khớp hoàn toàn lại yêu cầu so đủ mẫu tại từng vị trí.
+This is a counterexample to the misconception that “having many occurrences makes direct matching fast.” For **`findAll`**, complete matches still require comparing the entire pattern at every matching position.
 
-### Khớp chồng lấn
+### Overlapping Matches
 
 ~~~text
 T = "ababa"
@@ -250,190 +250,190 @@ Match s=2: T[2..4] = "aba"
 Find all = [0,2]
 ~~~
 
-Nếu sau khi khớp ở s=0 lại nhảy sang s=3, thuật toán sẽ **bỏ sót vị trí 2**. Với tìm tất cả lần xuất hiện, thuật toán trực tiếp tăng shift từng 1 ngay cả sau một khớp.
+If after matching at `s=0` the algorithm jumped to `s=3`, it would **miss position 2**. For finding all occurrences, direct matching advances `shift` by 1 even after a match.
 
-**Phân biệt bài toán:** nếu đề hỏi các lần xuất hiện **không giao nhau**, ta có thể cần chính sách lựa chọn như “lấy khớp trái nhất rồi nhảy qua m ký tự”. Đó là một đầu ra khác; đừng vô tình áp dụng khi đề cần mọi vị trí.
+**Distinguishing the problem:** if the specification asks for **non-overlapping** occurrences, a selection policy is needed, such as “take the leftmost match and jump past `m` characters.” That is a different output requirement; do not apply it accidentally when all positions are needed.
 
-## 6. Khớp gần hết rồi thành công rất muộn
+## 6. Almost-Matching Many Times Before Succeeding Late
 
-Xét:
+Consider:
 
 ~~~text
 T = "aaaaaab"    n=7
 P = "aaab"       m=4
 ~~~
 
-Có 4 vị trí bắt đầu `s=0..3`. Ở ba vị trí đầu, các ký tự `a,a,a` đều trùng và khác ở ký tự cuối; tại s=3, toàn bộ `aaab` khớp.
+There are 4 start positions `s=0..3`. At the first three positions, `a,a,a` all match and only the last character differs; at `s=3`, the entire `aaab` matches.
 
-| s | Số phép so sánh | Kết quả |
+| s | Comparisons | Outcome |
 | ---: | ---: | --- |
-| 0 | 4 | Sai ở ký tự cuối |
-| 1 | 4 | Sai ở ký tự cuối |
-| 2 | 4 | Sai ở ký tự cuối |
-| 3 | 4 | Khớp |
+| 0 | 4 | Mismatch at last char |
+| 1 | 4 | Mismatch at last char |
+| 2 | 4 | Mismatch at last char |
+| 3 | 4 | Match |
 
-Vì thế:
+Thus:
 
 `findAll=[3], C_all=16`.
 
 `findFirst=3, C_first=16`.
 
-Ngay cả khi **cuối cùng có khớp**, thuật toán `findFirst` vẫn có thể tốn số phép so sánh gần cận xấu nhất nếu lần khớp đầu tiên nằm cuối vùng tìm kiếm, sau rất nhiều phép so tiền tố thất bại muộn.
+Even when **a match eventually occurs**, `findFirst` can still spend nearly the worst-case number of comparisons if the first match lies at the end of the search range after many late prefix failures.
 
-## 7. Những mẫu có cấu trúc dễ làm so lại
+## 7. Pattern Structures That Cause Redundant Comparisons
 
-Không chỉ `aaaa...` mới gây tốn thời gian.
+It is not only `aaaa...` that consumes time.
 
-### 7.1. Tiền tố lặp dài
+### 7.1. Long Repeated Prefix
 
-Mẫu có tiền tố rất dài giống nhiều đoạn văn bản, ví dụ `"aaa...aaab"` với văn bản `"aaa...aaaa"`, gây sai khác ở cuối mẫu trên hàng loạt shift.
+A pattern with a very long prefix matching many text segments, such as `"aaa...aaab"` on text `"aaa...aaaa"`, causes mismatches at the end of the pattern across a long run of shifts.
 
-### 7.2. Chu kỳ ngắn
+### 7.2. Short Period
 
-Văn bản `"abababab"` và mẫu `"abab"` có các lần khớp tại `[0,2,4]`. Những shift chẵn so đủ 4 ký tự; shift lẻ thường sai ngay đầu:
+Text `"abababab"` and pattern `"abab"` have matches at `[0,2,4]`. Even shifts compare all 4 characters; odd shifts typically fail immediately:
 
 ~~~text
-shift 0: 4 phép, khớp
-shift 1: 1 phép, sai
-shift 2: 4 phép, khớp
-shift 3: 1 phép, sai
-shift 4: 4 phép, khớp
-Tổng: 14 phép so sánh
+shift 0: 4 comparisons, match
+shift 1: 1 comparison, mismatch
+shift 2: 4 comparisons, match
+shift 3: 1 comparison, mismatch
+shift 4: 4 comparisons, match
+Total: 14 comparisons
 ~~~
 
-Mẫu có chu kỳ ngắn làm xuất hiện nhiều **tiền tố/hậu tố trùng nhau**, nền tảng của khái niệm border/prefix-function trong KMP.
+Periodic patterns create many **overlapping prefixes and suffixes**, which form the basis of the border/prefix-function concept in KMP.
 
-### 7.3. Nhiều đoạn đầu giống nhau nhưng không có match
+### 7.3. Common Prefix with No Match
 
-Nếu mẫu bắt đầu bằng đoạn rất phổ biến trong văn bản nhưng kết thúc bằng một ký tự hiếm/không xuất hiện, số lần khớp có thể bằng 0 trong khi phép so sánh rất lớn.
+If a pattern starts with a segment very common in the text but ends with a rare or absent character, the match count can be 0 while the comparison count is very large.
 
-### 7.4. Văn bản và mẫu giống hệt nhau
+### 7.4. Identical Text and Pattern
 
-Khi `n=m` và `T=P`, chỉ có một shift và tốn `m` phép so sánh; không nên gọi đây là Θ(nm) theo nghĩa hai tham số tự do, vì `q=1`. Công thức chặt hơn `m(n−m+1)` giúp tránh diễn giải mơ hồ.
+When `n=m` and `T=P`, there is only one shift and it costs `m` comparisons; do not call this Θ(nm) in the sense of two independent parameters, because `q=1`. The tighter formula `m(n−m+1)` prevents ambiguous interpretations.
 
-### 7.5. Mẫu rất ngắn
+### 7.5. Very Short Pattern
 
-Với `m=1` và `n≥1`, mọi shift chỉ cần **một** so sánh: `C_all=n`. Dù ký tự có xuất hiện rất nhiều, **không thể có độ phức tạp bậc hai** chỉ vì mẫu dài 1.
+For `m=1` and `n≥1`, every shift takes **one** comparison: `C_all=n`. Even if the character appears everywhere, **quadratic behavior cannot occur** for a length-1 pattern.
 
-## 8. Độ phức tạp thời gian và bộ nhớ
+## 8. Time and Space Complexity
 
-Cho `1≤m≤n`, thuật toán xét `q=n−m+1` vị trí. Mỗi vị trí tối đa m phép so sánh:
+For `1≤m≤n`, the algorithm examines `q=n−m+1` positions. Each position takes at most `m` comparisons:
 
 `T_all(n,m)=O(m(n−m+1))`.
 
-Cận đơn giản thường gặp:
+Common simplified bound:
 
 `O(nm)`.
 
-Trong trường hợp xấu được xây dựng ở mục 4, mỗi vị trí tốn m phép so sánh, do đó:
+In the worst-case input constructed in Section 4, every position uses `m` comparisons, so:
 
-`T_all(n,m)=Θ(m(n−m+1))` theo **trường hợp xấu nhất cho n,m đó**.
+`T_all(n,m)=Θ(m(n−m+1))` in the **worst case for those `n,m`**.
 
-### Trường hợp tốt nhất
+### Best Case
 
-Với **findAll** và mẫu không rỗng, n≥m:
+For **`findAll`** with a non-empty pattern, `n≥m`:
 
-- Mỗi shift có ít nhất một phép so sánh.
-- Nếu sai ngay ký tự đầu ở mọi shift (và `m≥2` hoặc mẫu không xuất hiện), đúng q phép so sánh.
-- Vì vậy chi phí ký tự nhỏ nhất là `q`; thời gian vòng quét ít nhất Θ(q).
+- Every shift performs at least one comparison.
+- If the first character mismatches at every shift (and `m≥2` or the pattern never occurs), exactly `q` comparisons are done.
+- Hence the minimum character cost is `q`; scan loop time is at least Θ(q).
 
-Với **findFirst**, nếu khớp ngay shift0, cần **m** phép so sánh để xác nhận toàn bộ mẫu; nhưng nếu không có match và tất cả shift sai ngay ký tự đầu, chi phí ký tự chỉ q. Vì thế **không có một câu “best case = O(m)” chuẩn cho mọi đầu vào n,m** mà không nói rõ best case xét cả đầu vào không khớp hay yêu cầu có khớp. Cách an toàn nhất là phân tích theo **vị trí lần khớp đầu và độ dài tiền tố trùng ở mỗi shift**.
+For **`findFirst`**, if it matches immediately at `shift 0`, it needs **m** comparisons to confirm the full pattern; but if there is no match and every shift fails at the first character, the character cost is `q`. Therefore, **there is no single standard statement “best case = O(m)” for all inputs of size `n,m`** without specifying whether best case includes non-matching inputs or requires a match. The safest analysis expresses cost in terms of **first-match position and common prefix length at each shift**.
 
-**Nếu m>n**, so sánh ký tự bằng 0 sau kiểm tra độ dài. **Nếu m=0**, quy ước trả n+1 vị trí và không cần so ký tự.
+**If `m>n`**, character comparisons equal 0 after the length check. **If `m=0`**, the convention returns `n+1` positions and needs no character comparisons.
 
-### Bộ nhớ
+### Space
 
-- **Find first:** có thể dùng O(1) bộ nhớ phụ (các chỉ số `shift,j` và bộ đếm), không kể hai chuỗi đầu vào.
-- **Find all:** dùng O(k) bộ nhớ để lưu `k` vị trí tìm được, ngoài O(1) biến; trong trường hợp mẫu rỗng hoặc mẫu xuất hiện ở mọi shift, `k` có thể là Θ(n).
-- Nếu muốn **phát trực tiếp từng vị trí** qua callback/stream thay vì lưu danh sách, có thể giữ bộ nhớ phụ O(1), tùy API đầu ra.
+- **Find first:** can use O(1) auxiliary space (indices `shift,j` and counter), excluding the two input strings.
+- **Find all:** uses O(k) space to store `k` found positions, aside from O(1) variables; for an empty pattern or a pattern matching at every shift, `k` can be Θ(n).
+- If you **stream each position directly** via a callback instead of storing a list, auxiliary space can remain O(1), depending on the output API.
 
-### Mức đếm nào là Θ(nm)?
+### When Is the Count Θ(nm)?
 
-Khi m xấp xỉ một tỉ lệ cố định của n, ví dụ m≈n/2, ta có `m(n−m+1)=Θ(n²)` ở đầu vào xấu. Khi m cố định nhỏ, số phép so sánh tối đa chỉ Θ(n). Khi m=n, chỉ có một shift và chi phí tối đa Θ(n). Nói **O(nm)** đúng như cận trên thô, nhưng không mô tả hết sự phụ thuộc vào số shift.
+When `m` is roughly a fixed fraction of `n`, e.g., `m≈n/2`, we have `m(n−m+1)=Θ(n²)` on worst-case inputs. When `m` is a small constant, maximum comparisons are only Θ(n). When `m=n`, there is only one shift and maximum cost is Θ(n). Saying **O(nm)** is true as a coarse upper bound, though it hides the dependence on the shift count.
 
-## 9. Chứng minh thuật toán trực tiếp đúng
+## 9. Proving Direct Matching Is Correct
 
-Ta chứng minh cho biến thể `findAll` với `1≤m≤n`.
+We prove correctness for the `findAll` variant with `1≤m≤n`.
 
-### Bất biến của vòng kiểm tra tại shift s
+### Loop Invariant at Shift `s`
 
-Trước khi kiểm tra chỉ số j, các ký tự mẫu ở vị trí `0..j−1` đã được kiểm chứng trùng đoạn văn bản tương ứng:
+Before checking index `j`, the pattern characters at positions `0..j−1` have been verified to match the corresponding text slice:
 
-`P[k] = T[s+k]` với mọi `0≤k<j`.
+`P[k] = T[s+k]` for all `0≤k<j`.
 
-- Ban đầu j=0, mệnh đề đúng hiển nhiên vì chưa có ký tự nào cần kiểm tra.
-- Nếu ký tự thứ j trùng, tăng j lên 1 và bất biến vẫn đúng.
-- Nếu ký tự thứ j khác, đoạn `T[s..s+m−1]` **không thể** bằng P; việc bỏ shift này là an toàn.
-- Nếu j=m, mọi m ký tự đều bằng nhau, nên s đúng là một vị trí xuất hiện.
+- Initially `j=0`, which holds trivially because no characters have been checked yet.
+- If character `j` matches, `j` is incremented by 1 and the invariant continues to hold.
+- If character `j` differs, the slice `T[s..s+m−1]` **cannot** equal `P`; skipping this shift is safe.
+- If `j=m`, all `m` characters are equal, so `s` is indeed an occurrence position.
 
-### Không bỏ sót và không trả sai
+### No Missed Matches and No False Positives
 
-Vòng ngoài xét **tất cả shift từ 0 tới n−m**, không bỏ qua vị trí nào. Một match hợp lệ phải bắt đầu trong đoạn chỉ số ấy và sẽ được vòng trong xác nhận đầy đủ. Ngược lại, mỗi vị trí được đưa vào kết quả chỉ khi toàn bộ m ký tự bằng nhau.
+The outer loop inspects **every shift from `0` to `n−m`**, skipping none. Any valid match must start within that index range and will be fully verified by the inner loop. Conversely, a position is added to the result only when all `m` characters match.
 
-Do vậy kết quả chứa **đúng và đủ** mọi vị trí khớp, theo thứ tự tăng dần, mỗi vị trí đúng một lần.
+Thus the output contains **all and only** matching positions, in ascending order, each exactly once.
 
-Với `findFirst`, vòng ngoài cũng xét theo thứ tự tăng dần và trả về shift đầu tiên khớp hoàn toàn; vì vậy kết quả đúng là vị trí nhỏ nhất. Khi không có vị trí nào khớp, trả -1.
+For `findFirst`, the outer loop likewise checks shifts in ascending order and returns the first complete match; hence the result is the smallest matching index. When no position matches, it returns `-1`.
 
-Trường hợp m=0 và m>n được tách khỏi vòng kiểm tra nên không gây truy cập ngoài phạm vi và tuân thủ quy ước đã công bố.
+The `m=0` and `m>n` cases are handled outside the checking loop so they cause no out-of-bounds access and follow the published convention.
 
-## 10. Phân biệt chi phí thuật toán và thời gian chạy thật
+## 10. Distinguishing Algorithmic Cost from Actual Runtime
 
-**Số phép so sánh ký tự** là một thước đo lý thuyết có thể tái lập, hữu ích để xác định tình huống xấu. Nó **không** bằng số nanosecond hay số lệnh máy:
+**Character comparison count** is a reproducible theoretical metric useful for identifying worst-case inputs. It is **not** equal to nanoseconds or machine instructions:
 
-- Một phép so `char` trên hai chuỗi có thể liên quan đến đọc bộ nhớ và kiểm tra biên.
-- JVM có JIT, tối ưu hóa vòng lặp, GC và các cơ chế biểu diễn `String`; kết quả đo thời gian phụ thuộc phiên bản/máy/hệ điều hành.
-- Bộ nhớ cache và vị trí của dữ liệu cũng ảnh hưởng kết quả.
-- `String.indexOf` của thư viện Java có hợp đồng trả chỉ số đúng, nhưng **không nên khẳng định nó luôn sử dụng thuật toán naive hoặc KMP**, vì chi tiết triển khai có thể thay đổi.
+- A `char` comparison on two strings can involve memory reads and bounds checks.
+- The JVM has JIT compilation, loop optimizations, GC, and internal `String` representations; timing results vary by version, machine, and OS.
+- CPU caches and data locality also affect runtime.
+- Java's standard `String.indexOf` has a contract to return the correct index, but **you should not assume it always uses naive or KMP**, because internal implementation details can change.
 
-Để benchmark công bằng cần warm-up, input có kiểm soát, không trộn I/O vào vùng đo và công cụ như JMH nếu cần kết quả nghiêm túc. Trong bài học, ta **không đo thời gian bằng `System.nanoTime()` rồi gọi đó là bằng chứng độ phức tạp**; ta đếm đúng những phép so mà thuật toán thực hiện.
+Fair benchmarking requires warm-up, controlled inputs, excluding I/O from the timed section, and a tool like JMH for rigorous measurements. In this lesson, we **do not measure time with `System.nanoTime()` and call it proof of complexity**; we count the exact comparisons performed by the algorithm.
 
-## 11. Java 17 và Unicode: “ký tự” là đơn vị nào?
+## 11. Java 17 and Unicode: What Unit Is a “Character”?
 
-Trong Java, `String.length()` là **số đơn vị mã UTF-16 (UTF-16 code units)**, không nhất thiết là số ký tự mà người dùng nhìn thấy.
+In Java, `String.length()` is the **number of UTF-16 code units**, not necessarily the number of user-perceived characters.
 
-- `String.charAt(i)` trả một **char UTF-16** ở chỉ số i.
-- Nhiều ký tự ngoài Basic Multilingual Plane, ví dụ một emoji, được biểu diễn bằng **hai `char`** (surrogate pair).
-- Do đó chỉ số mà thuật toán `charAt` trả về tương thích với chỉ số `String.indexOf` của Java, **không phải chỉ số code point hoặc grapheme cluster**.
+- `String.charAt(i)` returns one **UTF-16 `char`** at index `i`.
+- Many characters outside the Basic Multilingual Plane, such as an emoji, are represented by **two `char`s** (a surrogate pair).
+- Consequently, the indices returned by a `charAt`-based algorithm match Java's `String.indexOf` indices, **not code-point or grapheme-cluster indices**.
 
-Ví dụ:
+Example:
 
 ~~~text
 T = "A🙂B🙂"
 P = "🙂"
 
-T.length() = 6 đơn vị UTF-16
+T.length() = 6 UTF-16 units
 T.codePointCount(0, T.length()) = 4 code points
-Match theo chỉ số UTF-16: [1, 4]
-Vị trí code point tương ứng: [1, 3]
+Matches in UTF-16 indices: [1, 4]
+Corresponding code-point positions: [1, 3]
 ~~~
 
-Lần khớp tại offset 4 là **đúng theo API Java**, dù người dùng đếm “ký tự hiển thị” có thể gọi emoji thứ hai là vị trí 3 (đánh số từ 0 theo code point). Nếu API yêu cầu vị trí code point, cần chuyển đổi chỉ số hoặc duyệt theo `codePoints()`; nếu yêu cầu **grapheme cluster** (ký tự hiển thị có dấu ghép/emoji nhiều code point), cần cơ chế phân đoạn riêng.
+The match at offset 4 is **correct under Java's String API**, even though someone counting “visible characters” might call the second emoji position 3 (0-based by code point). If an API requires code-point positions, convert indices or iterate via `codePoints()`; if it requires **grapheme clusters** (display characters with combining marks or multi-code-point emoji), a dedicated segmentation mechanism is required.
 
-### Chuẩn hóa Unicode
+### Unicode Normalization
 
-Hai chuỗi nhìn giống nhau có thể khác mã:
+Two visually identical strings can have different code sequences:
 
-- `"é"` là một code point U+00E9.
-- `"e\u0301"` là chữ e và combining acute accent U+0301.
+- `"é"` as a single code point U+00E9.
+- `"e\u0301"` as letter e plus combining acute accent U+0301.
 
-Phép so khớp `charAt` nguyên bản **không xem chúng bằng nhau**. Nếu bài toán đòi tương đương theo chuẩn Unicode, có thể cân nhắc `java.text.Normalizer` với NFC/NFD trước khi tìm kiếm. Nhưng chuẩn hóa có thể đổi **số đơn vị và vị trí**, nên không thể tùy tiện trả chỉ số trên chuỗi đã chuẩn hóa như chỉ số trên **bản gốc** khi API yêu cầu offset gốc.
+Raw `charAt` matching **does not treat them as equal**. If a problem requires equivalence under Unicode canonical forms, consider `java.text.Normalizer` with NFC/NFD before searching. However, normalization can change **unit counts and positions**, so you cannot blindly return normalized-string indices as **original-string** indices when the API asks for original offsets.
 
-Tương tự, mặc định đây là so khớp **phân biệt chữ hoa/chữ thường**, chính xác từng đơn vị UTF-16. Chuyển chữ thường theo locale hay xử lý Unicode case folding cần đặc tả riêng; không tự thay đổi văn bản/mẫu trong thuật toán cơ bản.
+Likewise, by default this is **case-sensitive**, exact per-UTF-16-unit matching. Locale-aware lowercasing or Unicode case folding needs its own specification; do not alter text/pattern silently inside the basic algorithm.
 
-## 12. Java 17+ chạy độc lập và đếm đúng phép so sánh
+## 12. Standalone Java 17+ Program with Exact Comparison Counting
 
-Chương trình dưới đây cung cấp:
+The program below provides:
 
-1. `findAll`: duyệt tất cả shift, trả `List<Integer>` và số phép so sánh `long`.
-2. `findFirst`: dừng tại lần xuất hiện đầu, trả chỉ số và số phép so sánh của riêng biến thể này.
-3. `trace`: in từng shift, số phép đã so và vị trí sai khác hoặc MATCH.
-4. `referenceAll`: dùng `String.indexOf` làm **oracle độc lập về vị trí khớp**, tăng `fromIndex` **1** để không bỏ mất khớp chồng lấn.
-5. `oracleComparisonCount` và `oracleFirstComparisons`: dùng `String.regionMatches` trên các **tiền tố độ dài tăng dần** để xác minh số phép so ký tự ở mọi shift, không tái sử dụng vòng `charAt` của bản giải.
-6. `checkCase`: so kết quả và bộ đếm với oracle, kiểm tra cận chính xác `q≤C≤qm` trên các trường hợp thích hợp.
-7. `randomCrossCheck`: kiểm thử **400 cặp chuỗi ASCII ngẫu nhiên** với seed cố định, gồm cả văn bản/mẫu rỗng và `m>n`.
-8. Bộ ví dụ cố định về gần khớp thất bại ở cuối, khớp mọi vị trí, lặp chu kỳ, mẫu rỗng, pattern dài hơn, so khớp case-sensitive và chỉ số UTF-16.
+1. `findAll`: scans all shifts, returning `List<Integer>` and a `long` comparison count.
+2. `findFirst`: stops at the first occurrence, returning its index and its own comparison count.
+3. `trace`: prints each shift, comparisons performed, and mismatch position or MATCH.
+4. `referenceAll`: uses `String.indexOf` as an **independent match-position oracle**, incrementing `fromIndex` by **1** so overlapping matches are not missed.
+5. `oracleComparisonCount` and `oracleFirstComparisons`: use `String.regionMatches` on **prefixes of increasing length** to verify character comparison counts at every shift without reusing the solver's `charAt` loop.
+6. `checkCase`: compares results and counters against the oracle, and verifies the exact bound `q≤C≤qm` where applicable.
+7. `randomCrossCheck`: tests **400 random ASCII string pairs** with a fixed seed, including empty text/pattern and `m>n`.
+8. A fixed suite covering late-failing near-matches, all-position matches, periodic repeats, empty patterns, longer patterns, case-sensitive matching, and UTF-16 indices.
 
-**Tạo tệp `DirectStringMatchingDemo.java`** và chạy trên JDK 17+:
+**Create file `DirectStringMatchingDemo.java`** and run on JDK 17+:
 
 ~~~java
 import java.text.Normalizer;
@@ -708,14 +708,14 @@ public class DirectStringMatchingDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac DirectStringMatchingDemo.java
 java DirectStringMatchingDemo
 ~~~
 
-**Đầu ra dự kiến chính xác**, trong đó danh sách theo định dạng mặc định của Java:
+**Exact expected output**, with lists formatted using Java's default format:
 
 ~~~text
 nearMiss positions=[] comparisons=20 first=-1 firstComparisons=20
@@ -741,184 +741,184 @@ normalization rawEqual=false nfcEqual=true
 randomCrossCheck=PASS (400 cases)
 ~~~
 
-### Giải thích các kết quả nổi bật
+### Explaining Notable Results
 
-**nearMiss:** mẫu `aaab` liên tục trùng ba ký tự `a` rồi sai chữ cuối tại cả 5 shift. Không có match, nhưng mất **20** phép so sánh.
+**nearMiss:** pattern `aaab` repeatedly matches three `a` characters and mismatches on the last letter across all 5 shifts. No match, yet **20** comparisons.
 
-**allOverlaps:** mẫu `aaaa` khớp tại 5 vị trí chồng lấn. `findAll` tốn 20, còn `findFirst` chỉ tốn 4 nhờ dừng sau lần khớp đầu.
+**allOverlaps:** pattern `aaaa` matches at 5 overlapping positions. `findAll` takes 20, while `findFirst` takes only 4 by stopping after the first match.
 
-**bananana:** các vị trí `[1,3,5]` chồng lấn; chương trình trả đầy đủ thay vì nhảy quá m ký tự sau mỗi match.
+**bananana:** positions `[1,3,5]` overlap; the program returns all of them instead of jumping past `m` characters after each match.
 
-**earlyAndLate:** lần khớp đầu ở shift3 và cả 3 vị trí trước sai muộn, nên `findFirst` vẫn mất 16 phép so sánh.
+**earlyAndLate:** the first match is at shift 3 and all 3 prior positions mismatch late, so `findFirst` still costs 16 comparisons.
 
-**alternating:** ba shift chẵn khớp, hai shift lẻ sai ngay đầu; tổng `4+1+4+1+4=14`.
+**alternating:** three even shifts match, two odd shifts fail immediately; total `4+1+4+1+4=14`.
 
-**noFirstChar:** tại mọi shift, `T[s]` khác `P[0]`, chỉ 4 phép so sánh — chi phí rẻ hơn rất nhiều so với cận trên `4×3=12`.
+**noFirstChar:** at every shift, `T[s]` differs from `P[0]`, taking only 4 comparisons — far cheaper than the upper bound `4×3=12`.
 
-**longerPattern:** m>n, không có shift hợp lệ, 0 so sánh. **emptyPattern** và **emptyBoth** minh họa mẫu rỗng khớp ở các ranh giới, vẫn 0 so sánh ký tự. **emptyText** với mẫu không rỗng trả -1.
+**longerPattern:** `m>n`, no valid shift, 0 comparisons. **emptyPattern** and **emptyBoth** illustrate empty patterns matching at boundaries, still with 0 character comparisons. **emptyText** with a non-empty pattern returns `-1`.
 
-**unicode:** emoji chiếm 2 `char` trong UTF-16, nên offset khớp là 1 và 4, khác cách đếm code point. **normalization** cho thấy chuỗi nhìn giống nhau chưa chắc tương đương trước khi chuẩn hóa.
+**unicode:** emoji occupies 2 `char`s in UTF-16, so match offsets are 1 and 4, differing from code-point counts. **normalization** shows visually identical strings need not be equal before normalization.
 
-**randomCrossCheck:** dùng **400 bộ đầu vào nhỏ** với độ dài văn bản từ 0 đến 23, độ dài mẫu từ 0 đến 9, alphabet `abc`, seed `2026`. Mỗi bộ so vị trí với `String.indexOf` và so **số phép so sánh** với phương pháp dùng `String.regionMatches` trên các tiền tố, độc lập với vòng `charAt` của thuật toán chính. Nếu bất kỳ kết quả nào sai, chương trình ném `AssertionError`; dòng PASS chỉ xuất hiện khi toàn bộ kiểm thử thành công.
+**randomCrossCheck:** uses **400 small random inputs** with text length 0 to 23, pattern length 0 to 9, alphabet `abc`, seed `2026`. Each case checks positions against `String.indexOf` and checks **comparison counts** against `String.regionMatches` over prefixes, independent of the main algorithm's `charAt` loop. If any check fails, the program throws `AssertionError`; the PASS line prints only when every check succeeds.
 
-### Vì sao oracle đếm so sánh độc lập là có ích?
+### Why Is an Independent Comparison-Count Oracle Useful?
 
-Nếu chỉ kiểm tra các vị trí khớp, code có thể trả **đúng** vị trí nhưng bộ đếm sai do:
+If you only check match positions, code can return the **right** positions while reporting wrong comparison counts due to:
 
-- Không đếm phép so cuối gây mismatch.
-- Vẫn tăng bộ đếm sau khi đã break.
-- Đếm điều kiện vòng lặp `j<m` thay vì lần đối chiếu ký tự.
-- Đếm nhầm các phép kiểm tra khi mẫu rỗng.
+- Failing to count the final comparison that caused a mismatch.
+- Incrementing the counter after breaking out of the loop.
+- Counting loop condition checks `j<m` instead of character comparisons.
+- Miscounting checks for an empty pattern.
 
-Oracle `regionMatches` kiểm tra những **tiền tố có độ dài 1,2,...**; lần đầu tiền tố không còn trùng chỉ ra chính xác số ký tự đã cần kiểm tra ở shift đó. Vì dùng API khác với `charAt` từng ký tự, nó phát hiện nhiều lỗi đếm độc lập với kiểm tra kết quả `indexOf`.
+The `regionMatches` oracle checks **prefixes of lengths 1,2,...**; the first prefix that fails to match reveals the exact number of characters that needed to be inspected at that shift. Because it uses a different API than per-character `charAt`, it detects counting bugs independently of checking `indexOf` positions.
 
-**Giới hạn:** oracle mở rộng tiền tố lặp lại có thể rất chậm khi chuỗi dài vì nó kiểm tra lại prefix nhiều lần. Nó **chỉ nằm trong mã demo/kiểm thử trên chuỗi nhỏ**, không phải thuật toán thay thế cho production.
+**Limitation:** the oracle checking growing prefixes repeatedly can be very slow on long strings because it rechecks prefixes multiple times. It belongs **only in small-string demo/test code**, not as a production replacement.
 
-## 13. Đặc biệt với dữ liệu nhiều truy vấn
+## 13. Especially with Multi-Query Workloads
 
-Nếu cần tìm **một mẫu** trong **một văn bản ngắn**, thuật toán trực tiếp có thể là lựa chọn hợp lý: dễ cài, ít trạng thái, không cần tiền xử lý.
+If you need to find **one pattern** in **one short text**, direct matching can be a sensible choice: simple to implement, minimal state, no preprocessing.
 
-Nếu cần tìm **nhiều mẫu** trong cùng văn bản, hoặc cùng một mẫu được tìm trong **nhiều văn bản**, chi phí lặp lại có thể đáng kể. Một số lựa chọn:
+If you need to search **many patterns** in the same text, or the same pattern across **many texts**, repeated comparisons can become significant. Some options:
 
-| Bài toán | Cách tiếp cận | Lưu ý |
+| Problem | Approach | Notes |
 | --- | --- | --- |
-| Một mẫu, dữ liệu nhỏ, cần logic đơn giản | Direct matching | Có thể mất `m(n−m+1)` phép so |
-| Một mẫu, muốn bảo đảm tuyến tính | KMP hoặc Z-algorithm | Thường `O(n+m)` thời gian theo mô hình ký tự |
-| Dữ liệu thực tế và muốn API tiện dụng | `String.indexOf` hoặc `String.contains` | Bảo đảm *ngữ nghĩa*, đừng tự đoán thuật toán nội bộ |
-| Tìm nhiều mẫu đồng thời | Aho–Corasick | Cấu trúc trie/automaton tùy tập mẫu |
-| Tìm theo giá trị hash nhiều cửa sổ | Rabin–Karp | Cần xác minh match để tránh collision nếu yêu cầu đúng tuyệt đối |
-| Tìm mẫu có thể skip nhiều vị trí | Boyer–Moore và biến thể | Hiệu năng phụ thuộc alphabet/pattern, bảo đảm tùy biến thể |
+| Single pattern, small data, simple logic needed | Direct matching | Can cost `m(n−m+1)` comparisons |
+| Single pattern, linear guarantee wanted | KMP or Z-algorithm | Typically `O(n+m)` time in the character model |
+| Practical data with convenient API | `String.indexOf` or `String.contains` | Guarantees *semantics*, do not guess internal algorithm |
+| Simultaneous multi-pattern search | Aho–Corasick | Trie/automaton structure over pattern set |
+| Hash-based search across many windows | Rabin–Karp | Must verify matches to avoid collisions if exactness is required |
+| Pattern search able to skip many positions | Boyer–Moore and variants | Performance depends on alphabet/pattern, guarantees vary by variant |
 
-**Không xem bảng như lời khuyên đổi thuật toán theo mọi trường hợp.** Thuật toán tốt nhất phụ thuộc số truy vấn, kích thước dữ liệu, tính ổn định hiệu năng, bảng ký tự và yêu cầu về Unicode/chuẩn hóa.
+**Do not treat the table as advice to switch algorithms in all situations.** The best algorithm depends on query count, data size, performance predictability, alphabet, and Unicode/normalization requirements.
 
-### KMP tránh so lặp theo nguyên lý nào?
+### On What Principle Does KMP Avoid Repeated Comparisons?
 
-KMP xây **prefix function / LPS** cho mẫu: sau khi trùng `j` ký tự rồi gặp sai khác, nó dùng thông tin về **tiền tố cũng là hậu tố** để xác định phần nào đã biết là khớp. Nó không nhất thiết dịch sang shift+1 và bắt đầu lại hoàn toàn từ j=0 như naive.
+KMP builds a **prefix function / LPS** for the pattern: after matching `j` characters and hitting a mismatch, it uses information about **prefixes that are also suffixes** to determine what part is already known to match. It does not need to shift to `shift+1` and restart completely from `j=0` like naive matching.
 
-Ví dụ với chuỗi nhiều `a` và mẫu kết thúc bằng `b`, naive so gần hết mẫu ở mọi shift; KMP giữ trạng thái độ dài tiền tố phù hợp và đạt thời gian tuyến tính theo n+m.
+For example, on a text of many `a`s and a pattern ending in `b`, naive re-compares almost the entire pattern at every shift; KMP maintains the matching prefix length state and achieves linear time in `n+m`.
 
-**Lưu ý:** KMP chỉ cải thiện độ phức tạp khi thực hiện đúng tiền xử lý và cập nhật trạng thái; việc thêm một mảng LPS nhưng vẫn thử mọi shift từ đầu **không tự động** làm chương trình tuyến tính.
+**Note:** KMP improves complexity only when preprocessing and state transitions are implemented properly; adding an LPS array while still restarting from scratch at every shift **does not automatically** make a program linear.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Duyệt tới `s<n−m`** thay vì `s≤n−m`, bỏ sót vị trí cuối.
-2. **Không kiểm tra `m>n`** trước khi đọc `T[s+j]`, có thể truy cập sai biên.
-3. **Quên m=0** làm vòng kiểm tra không rõ nghĩa hoặc trả vị trí khác hợp đồng.
-4. **Tự nhảy `m` sau khi tìm thấy match**, bỏ sót khớp chồng lấn khi yêu cầu findAll.
-5. **Trả về ngay match đầu** dù đề yêu cầu tất cả vị trí.
-6. **Không dừng sau match đầu** khi đề chỉ yêu cầu findFirst, tốn thêm phép so không cần thiết.
-7. **Dùng `i<n` cho mọi vị trí căn chỉnh** ngay cả khi không còn đủ m ký tự.
-8. **Đếm số shift bằng n** thay vì `n−m+1` với mẫu không rỗng và n≥m.
-9. **Đếm điều kiện vòng while như phép so ký tự**, thổi phồng số thống kê.
-10. **Không đếm phép so sai cuối cùng**, khiến ví dụ `aaab` báo 3 thay vì 4 mỗi shift.
-11. **Đếm đủ m tại mọi shift** dù có thể sai ngay ở ký tự đầu.
-12. **Cho rằng không có match thì thuật toán phải nhanh**, bị phản ví dụ gần khớp tới ký tự cuối.
-13. **Cho rằng có nhiều match thì thuật toán nhanh**, trong findAll mỗi match đầy đủ mất m phép so.
-14. **Gọi O(nm) là luôn Θ(nm)** mà bỏ qua trường hợp m=n chỉ có một shift.
-15. **Dùng int lưu bộ đếm** khi số phép so có thể vượt 2,1 tỷ.
-16. **Lẫn thời gian JIT/microbenchmark với số phép so ký tự**, hai đại lượng khác nhau.
-17. **Cắt substring mới tại mỗi shift** rồi so, vô tình thêm chi phí sao chép/cấp phát mà pseudocode không mô tả.
-18. **Không thử dữ liệu có tiền tố lặp dài**, bỏ sót trường hợp xấu nhất.
-19. **Cho rằng String.indexOf của mọi JDK luôn dùng một thuật toán cụ thể**, phụ thuộc triển khai.
-20. **Không phân biệt UTF-16 code unit với code point**, dễ hiểu sai offset của emoji.
-21. **Tìm mẫu theo chữ có dấu mà không làm rõ normalization**, có thể báo không tìm thấy chuỗi hiển thị giống nhau.
-22. **Tự chuyển lowercase nhưng trả offset của chuỗi biến đổi như offset gốc**, sai nếu phép biến đổi thay đổi chiều dài.
-23. **Tuyên bố O(1) bộ nhớ cho findAll trả danh sách k vị trí**, phải kể O(k) đầu ra.
-24. **So sánh Unicode theo `char` rồi gọi là so grapheme cluster**, không đúng.
-25. **Dùng mốc `n−m+1` khi m=0** và coi n+1 kết quả là n+1 phép so ký tự, dù không đối chiếu ký tự nào.
-26. **Không kiểm tra match ở s=0 và s=n−m** trong test.
-27. **Không kiểm tra mẫu dài 1**, trường hợp mọi shift đúng 1 phép so.
-28. **Nhầm vị trí bắt đầu khớp với vị trí kết thúc**, sai lệch m−1.
-29. **Chỉ test văn bản chữ khác nhau**, chưa test `aaaa...` và `abab...`.
-30. **Chọn thuật toán tuyến tính mà không cần thiết với dữ liệu nhỏ**, tăng độ phức tạp triển khai mà không rõ lợi ích.
+1. **Looping up to `s<n−m`** instead of `s≤n−m`, missing the final valid position.
+2. **Not checking `m>n`** before reading `T[s+j]`, risking out-of-bounds access.
+3. **Forgetting `m=0`**, leaving the loop semantics unclear or returning results violating the contract.
+4. **Jumping by `m` after finding a match**, missing overlapping matches when `findAll` is required.
+5. **Returning immediately on the first match** when all positions are requested.
+6. **Not stopping after the first match** when only `findFirst` is needed, doing extra unnecessary comparisons.
+7. **Using `i<n` for alignments** even when fewer than `m` characters remain.
+8. **Counting the number of shifts as `n`** instead of `n−m+1` for non-empty patterns with `n≥m`.
+9. **Counting `while` loop condition checks as character comparisons**, inflating statistics.
+10. **Failing to count the final mismatching comparison**, causing `aaab` to report 3 instead of 4 per shift.
+11. **Counting `m` at every shift** even when mismatches occur at the first character.
+12. **Assuming “no match” means the algorithm runs fast**, refuted by late-failing near-matches.
+13. **Assuming “many matches” means the algorithm runs fast**; in `findAll` every full match costs `m` comparisons.
+14. **Saying O(nm) is always Θ(nm)** while ignoring `m=n` having only one shift.
+15. **Using `int` for the comparison counter** when comparisons can exceed 2.1 billion.
+16. **Conflating JIT/microbenchmark timings with character comparison counts**; they are different quantities.
+17. **Slicing a new `substring` at every shift** to compare, inadvertently adding copy/allocation costs absent from pseudocode.
+18. **Not testing data with long repeated prefixes**, missing the worst case.
+19. **Assuming `String.indexOf` across all JDKs uses one specific algorithm**, which is implementation-dependent.
+20. **Not distinguishing UTF-16 code units from code points**, misreading emoji offsets.
+21. **Searching accented text without clarifying normalization**, risking false negatives on visually identical text.
+22. **Lowercasing automatically and returning transformed offsets as original offsets**, wrong when transformations change length.
+23. **Claiming O(1) space for `findAll` returning a list of `k` positions**; O(k) output space must be counted.
+24. **Comparing Unicode by `char` and calling it grapheme-cluster matching**, which is incorrect.
+25. **Applying `n−m+1` when `m=0`** and treating `n+1` results as `n+1` character comparisons despite zero comparisons performed.
+26. **Failing to test matches at `s=0` and `s=n−m`**.
+27. **Failing to test length-1 patterns**, where every shift performs exactly 1 comparison.
+28. **Confusing match start position with match end position**, causing an off-by-`m−1` error.
+29. **Testing only texts with distinct characters**, omitting `aaaa...` and `abab...`.
+30. **Picking a linear algorithm unnecessarily for tiny data**, adding implementation complexity with no clear benefit.
 
-## 15. Bài tập có lời giải
+## 15. Worked Exercises
 
-**Bài 1.** Với văn bản độ dài n=12 và mẫu độ dài m=5, có bao nhiêu shift hợp lệ? **Đáp án:** `12−5+1=8`, từ 0 tới 7.
+**Exercise 1.** With text length `n=12` and pattern length `m=5`, how many valid shifts are there? **Answer:** `12−5+1=8`, from 0 to 7.
 
-**Bài 2.** Vì sao shift cuối là n−m? **Đáp án:** vì ký tự cuối của mẫu nằm ở chỉ số `s+m−1`, phải không vượt `n−1`.
+**Exercise 2.** Why is the last shift `n−m`? **Answer:** Because the pattern's last character sits at index `s+m−1`, which must not exceed `n−1`.
 
-**Bài 3.** Với `T="aaaaaaaa"`, `P="aaab"`, có bao nhiêu match? **Đáp án:** 0.
+**Exercise 3.** For `T="aaaaaaaa"`, `P="aaab"`, how many matches exist? **Answer:** 0.
 
-**Bài 4.** Cùng dữ liệu, tìm tất cả phải dùng bao nhiêu so sánh ký tự? **Đáp án:** `5×4=20`.
+**Exercise 4.** On the same input, how many character comparisons does `findAll` perform? **Answer:** `5×4=20`.
 
-**Bài 5.** Tại sao ở bài 4 mỗi shift phải so 4 ký tự dù không có match? **Đáp án:** ba ký tự `a` đầu đều trùng, chỉ khác ký tự cuối `b`.
+**Exercise 5.** Why does Exercise 4 compare 4 characters at every shift even though there is no match? **Answer:** The first three `a` characters match every time, differing only at the final `b`.
 
-**Bài 6.** Với `T="aaaaaaaa"`, `P="aaaa"`, những offset khớp? **Đáp án:** `[0,1,2,3,4]`.
+**Exercise 6.** For `T="aaaaaaaa"`, `P="aaaa"`, what are the matching offsets? **Answer:** `[0,1,2,3,4]`.
 
-**Bài 7.** Ở bài 6, `findAll` có bao nhiêu so sánh? **Đáp án:** 20.
+**Exercise 7.** In Exercise 6, how many comparisons does `findAll` make? **Answer:** 20.
 
-**Bài 8.** Ở bài 6, `findFirst` có bao nhiêu so sánh? **Đáp án:** 4, vì tìm ngay shift0.
+**Exercise 8.** In Exercise 6, how many comparisons does `findFirst` make? **Answer:** 4, because it finds a match immediately at shift 0.
 
-**Bài 9.** Với `T="ababa"`, `P="aba"`, có những khớp nào? **Đáp án:** offset 0 và 2, **có chồng lấn**.
+**Exercise 9.** For `T="ababa"`, `P="aba"`, what matches exist? **Answer:** Offsets 0 and 2, **overlapping**.
 
-**Bài 10.** Nếu sau khớp tại s=0 bài 9 nhảy thẳng s=3, lỗi gì? **Đáp án:** bỏ sót khớp tại s=2.
+**Exercise 10.** If after matching at `s=0` in Exercise 9 you jump straight to `s=3`, what is the bug? **Answer:** Missing the match at `s=2`.
 
-**Bài 11.** Với `T="aaaaaab"` và `P="aaab"`, vị trí đầu? **Đáp án:** 3.
+**Exercise 11.** For `T="aaaaaab"` and `P="aaab"`, what is the first match position? **Answer:** 3.
 
-**Bài 12.** Cùng dữ liệu, `findFirst` đã dùng bao nhiêu so sánh? **Đáp án:** 16.
+**Exercise 12.** On the same input, how many comparisons did `findFirst` use? **Answer:** 16.
 
-**Bài 13.** Với `T="xyzxyz"` và `P="abc"`, có bao nhiêu so sánh ký tự? **Đáp án:** 4 shift và sai ngay ký tự đầu mỗi shift ⇒ 4 phép.
+**Exercise 13.** For `T="xyzxyz"` and `P="abc"`, how many character comparisons occur? **Answer:** 4 shifts, each failing at the first character ⇒ 4 comparisons.
 
-**Bài 14.** Nếu `m>n` và đã kiểm tra độ dài trước vòng lặp, có bao nhiêu so sánh ký tự? **Đáp án:** 0.
+**Exercise 14.** If `m>n` and lengths are checked before the loop, how many character comparisons occur? **Answer:** 0.
 
-**Bài 15.** Nếu `T="abc"`, `P=""` theo quy ước bài, `findAll` là gì? **Đáp án:** `[0,1,2,3]` và 0 so sánh.
+**Exercise 15.** If `T="abc"`, `P=""` under this lesson's convention, what is `findAll`? **Answer:** `[0,1,2,3]` and 0 comparisons.
 
-**Bài 16.** Nếu cả hai chuỗi rỗng, `findAll` trả gì? **Đáp án:** `[0]`.
+**Exercise 16.** If both strings are empty, what does `findAll` return? **Answer:** `[0]`.
 
-**Bài 17.** Với `n=2 000 000`, `m=2 000`, cận xấu nhất chính xác về số so ký tự? **Đáp án:** `3 996 002 000`.
+**Exercise 17.** With `n=2 000 000`, `m=2 000`, what is the exact worst-case character comparison count? **Answer:** `3 996 002 000`.
 
-**Bài 18.** Vì sao cần `long` cho bộ đếm? **Đáp án:** cận xấu nhất có thể vượt `Integer.MAX_VALUE`.
+**Exercise 18.** Why is `long` needed for the counter? **Answer:** The worst-case count can exceed `Integer.MAX_VALUE`.
 
-**Bài 19.** Cận trên chi tiết hơn O(nm)? **Đáp án:** `O(m(n−m+1))` với 1≤m≤n.
+**Exercise 19.** What is a tighter upper bound than O(nm)? **Answer:** `O(m(n−m+1))` for `1≤m≤n`.
 
-**Bài 20.** Nếu mẫu chỉ có một ký tự và n≥1, findAll so bao nhiêu ký tự? **Đáp án:** đúng n, mỗi shift một so sánh.
+**Exercise 20.** If the pattern has only one character and `n≥1`, how many characters does `findAll` compare? **Answer:** Exactly `n`, one comparison per shift.
 
-**Bài 21.** Công thức chi phí tại shift s theo tiền tố chung dài `L_s`? **Đáp án:** `C_s=min(m,L_s+1)`, với m≥1.
+**Exercise 21.** What is the cost formula at shift `s` in terms of common prefix length `L_s`? **Answer:** `C_s=min(m,L_s+1)`, for `m≥1`.
 
-**Bài 22.** Điều kiện để một matching tại shift s hoàn toàn hợp lệ? **Đáp án:** `T[s+j]=P[j]` cho mọi j từ 0 đến m−1.
+**Exercise 22.** What is the condition for a complete valid match at shift `s`? **Answer:** `T[s+j]=P[j]` for all `j` from 0 to `m−1`.
 
-**Bài 23.** Vòng for shift tăng 1 có ích gì cho findAll? **Đáp án:** không bỏ sót các lần khớp chồng lấn.
+**Exercise 23.** How does incrementing `shift` by 1 help `findAll`? **Answer:** It never misses overlapping matches.
 
-**Bài 24.** Vì sao `String.length()` của `"A🙂B🙂"` bằng 6 chứ không phải 4? **Đáp án:** mỗi emoji cần hai UTF-16 code units.
+**Exercise 24.** Why is `String.length()` of `"A🙂B🙂"` equal to 6 rather than 4? **Answer:** Each emoji requires two UTF-16 code units.
 
-**Bài 25.** Với mẫu `"🙂"` trong văn bản bài 24, offset Java theo UTF-16? **Đáp án:** 1 và 4.
+**Exercise 25.** For pattern `"🙂"` in Exercise 24's text, what are the Java UTF-16 offsets? **Answer:** 1 and 4.
 
-**Bài 26.** `"é"` và `"e\u0301"` có luôn bằng nhau dưới so khớp `charAt`? **Đáp án:** không; mã UTF-16 khác nhau; có thể chuẩn hóa Unicode nếu đặc tả yêu cầu.
+**Exercise 26.** Are `"é"` and `"e\u0301"` always equal under `charAt` matching? **Answer:** No; their UTF-16 code units differ; Unicode normalization can be applied if the specification requires it.
 
-**Bài 27.** Vì sao `String.indexOf` không được tự động dùng để kết luận naive đang chạy O(nm)? **Đáp án:** API bảo đảm kết quả, không cố định chi tiết thuật toán nội bộ của mọi JDK.
+**Exercise 27.** Why shouldn't `String.indexOf` automatically be used to conclude naive runs in O(nm)? **Answer:** The API guarantees results, not a fixed internal algorithm across all JDKs.
 
-**Bài 28.** KMP cải thiện điều gì so với naive? **Đáp án:** dùng cấu trúc tiền tố/hậu tố để tránh so lại phần đã biết, đạt O(n+m) theo mô hình phù hợp.
+**Exercise 28.** What does KMP improve over naive? **Answer:** It uses prefix/suffix structure to avoid re-comparing already known segments, achieving O(n+m) under the appropriate model.
 
-**Bài 29.** Nếu chỉ muốn vị trí đầu tiên và nó khớp ngay shift0, số phép so tối thiểu cho match ấy? **Đáp án:** m phép để xác nhận đủ mẫu không rỗng.
+**Exercise 29.** If only the first position is needed and it matches at `shift 0`, what is the minimum number of comparisons for that match? **Answer:** `m` comparisons to confirm the full non-empty pattern.
 
-**Bài 30.** Nếu có k kết quả và API trả danh sách, bộ nhớ kết quả tốn bao nhiêu? **Đáp án:** O(k); nếu phát lần lượt có thể không cần lưu toàn bộ.
+**Exercise 30.** If there are `k` results and the API returns a list, how much result memory is used? **Answer:** O(k); if emitted one by one, storing them all may not be needed.
 
-**Bài 31.** Vì sao một chuỗi lặp `ababab...` có thể tốn nhiều so sánh ở một số shift? **Đáp án:** nhiều shift có tiền tố trùng dài hoặc khớp hoàn toàn; mỗi lần lại kiểm tra từ đầu.
+**Exercise 31.** Why can a periodic string `ababab...` incur many comparisons at certain shifts? **Answer:** Many shifts have long matching prefixes or complete matches; each is re-checked from the start.
 
-**Bài 32.** Có nên kết luận `findFirst` luôn rẻ hơn `findAll` một bậc độ phức tạp? **Đáp án:** không; khi không có match hoặc khớp ở vị trí cuối, cả hai có thể cùng đạt cận xấu nhất.
+**Exercise 32.** Should we conclude `findFirst` is always an order of magnitude cheaper than `findAll`? **Answer:** No; when there is no match or the match is at the end, both can hit the worst-case bound.
 
-## 16. Checklist áp dụng
+## 16. Application Checklist
 
-1. **Mục tiêu là find first hay find all?** Có yêu cầu khớp chồng lấn không?
-2. **Chỉ số bắt đầu từ 0 hay 1?** Có cần trả offset UTF-16, code point hay grapheme không?
-3. **Mẫu rỗng** được phép và trả giá trị gì? Hợp đồng phải rõ.
-4. **m>n** đã được tách trước vòng lặp chưa?
-5. **Shift cuối có được xét** tại `s=n−m` không?
-6. **Dừng tại mismatch ngay** hay đang so thừa ký tự?
-7. **Với find all, có tiếp tục shift+1 sau một match** để tìm phần chồng lấn không?
-8. **Với find first, có dừng ngay** khi tìm thấy lần xuất hiện đầu không?
-9. **Đã đếm phép so ký tự ở đúng chỗ**, kể cả lần sai cuối chưa?
-10. **Đã thử text `a^n`, pattern `a^(m−1)b`**, để thấy `m(n−m+1)` phép so chưa?
-11. **Đã thử text và pattern đều toàn `a`**, để thấy nhiều match cũng có thể tối đa chưa?
-12. **Đã thử `banana`/`ana`, P4 lặp và dữ liệu chu kỳ ngắn**, để kiểm tra chồng lấn chưa?
-13. **Đã thử m=1, m=n, m>n, m=0, n=0** chưa?
-14. **Có dùng long cho số so sánh** nếu n,m lớn không?
-15. **Phân tích theo số shift q và tiền tố trùng thực tế**, không chỉ lặp câu O(nm) chưa?
-16. **Có tính O(k) bộ nhớ đầu ra cho find all** chưa?
-17. **Có phân biệt chi phí ký tự với thời gian benchmark thật** chưa?
-18. **Nếu có emoji/chữ có dấu, đã làm rõ UTF-16 và normalization** chưa?
-19. **Nếu bài cần nhiều truy vấn/quy mô lớn, đã cân nhắc KMP/Z/Boyer–Moore** chưa?
-20. **Có kiểm tra bằng oracle `indexOf` và phép đo độc lập trên test nhỏ** chưa?
+1. **Is the goal find first or find all?** Are overlapping matches required?
+2. **Are indices 0-based or 1-based?** Should offsets be UTF-16, code points, or graphemes?
+3. **Is an empty pattern** allowed and what does it return? The contract must be explicit.
+4. **Is `m>n`** handled before the loop?
+5. **Is the last shift checked** at `s=n−m`?
+6. **Does checking stop immediately on mismatch** rather than comparing extra characters?
+7. **For find all, does search continue at `shift+1` after a match** to capture overlaps?
+8. **For find first, does it return immediately** upon finding the first occurrence?
+9. **Are character comparisons counted in the right place**, including the final mismatch?
+10. **Have you tested `a^n` text with `a^(m−1)b` pattern** to observe `m(n−m+1)` comparisons?
+11. **Have you tested all-`a` text and pattern** to see that many matches can also hit the maximum?
+12. **Have you tested `banana`/`ana`, repeated characters, and short periodic data** to check overlaps?
+13. **Have you tested `m=1`, `m=n`, `m>n`, `m=0`, `n=0`**?
+14. **Did you use `long` for comparison counts** when `n,m` can be large?
+15. **Did you analyze in terms of shift count `q` and actual matching prefixes**, not just repeat O(nm)?
+16. **Did you account for O(k) output space for find all**?
+17. **Did you distinguish character cost from real benchmark timing**?
+18. **If emoji/accented characters are present, did you clarify UTF-16 and normalization**?
+19. **If many queries or large scale are expected, did you consider KMP/Z/Boyer–Moore**?
+20. **Did you verify against an `indexOf` oracle and an independent count check on small tests**?
 
-**Ghi nhớ:** thuật toán so khớp trực tiếp **thử tất cả vị trí căn chỉnh** và ở mỗi vị trí so từ đầu mẫu đến khi gặp mismatch hoặc khớp đủ. Nó đơn giản, đúng và có thể nhanh khi sai sớm, nhưng trên các chuỗi lặp hoặc gần khớp kéo dài sẽ so lại cùng kiểu tiền tố ở rất nhiều vị trí, tốn tới **`m(n−m+1)` phép so sánh ký tự**. Phân biệt **find first** với **find all**, luôn xét khớp **chồng lấn** khi cần, và quy định rõ ý nghĩa của **mẫu rỗng** cùng hệ **chỉ số UTF-16 của Java**.
+**Takeaway:** Direct matching **tries all alignment positions** and compares from the start of the pattern at each position until a mismatch or a full match. It is simple, correct, and can be fast when mismatches happen early, but on repeated strings or long near-matches it re-compares the same prefix across many positions, costing up to **`m(n−m+1)` character comparisons**. Distinguish **find first** from **find all**, always handle **overlapping** matches when required, and clearly specify **empty-pattern** semantics alongside **Java's UTF-16 indexing**.

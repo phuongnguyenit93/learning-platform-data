@@ -1,126 +1,126 @@
-# Phân biệt giao diện sử dụng với chi tiết lưu trữ
+# Separating Usage Interface from Storage Details
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Đặc tả và chi phí
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building a data structures foundation across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learning invariants, operations, and time/memory complexity to select the right structure for each problem.  
+> **Chapter:** Specifications and Costs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giao diện sử dụng (API)**, **đặc tả hành vi**, **kiểu dữ liệu trừu tượng (ADT)** và **biểu diễn lưu trữ/cài đặt**.
-2. Mô tả một phép toán bằng **đầu vào, kết quả, tiền điều kiện, hậu điều kiện, trường hợp lỗi** mà không phụ thuộc mảng hay danh sách liên kết.
-3. Nhận diện **bất biến biểu diễn** và giải thích vì sao phải giữ bất biến sau mỗi thao tác.
-4. Minh họa hai cài đặt khác nhau có cùng hành vi quan sát được; biết khi nào việc thay thế cài đặt có thể ảnh hưởng hiệu năng.
-5. Đánh giá lựa chọn cài đặt dựa trên độ phức tạp **thời gian, bộ nhớ** và đặc tính truy cập thực tế.
+1. Distinguish **usage interface (API)**, **behavioral specification**, **abstract data type (ADT)**, and **storage representation/implementation**.
+2. Describe an operation by its **inputs, outputs, preconditions, postconditions, and error cases** without depending on arrays or linked lists.
+3. Identify **representation invariants** and explain why invariants must be preserved after each operation.
+4. Illustrate two different implementations with the same observable behavior; recognize when swapping implementations can affect performance.
+5. Evaluate implementation choices based on **time and memory complexity** and realistic access patterns.
 
-## 1. Cùng một nhu cầu, nhiều cách lưu dữ liệu
+## 1. One requirement, multiple ways to store data
 
-Giả sử trình soạn thảo cần chức năng **Hoàn tác (Undo)**. Mỗi lần người dùng thực hiện thao tác, hệ thống ghi nhận thao tác đó; khi nhấn Hoàn tác, hệ thống lấy ra thao tác **mới nhất còn lưu**.
+Suppose an editor needs an **Undo** feature. Every time the user performs an action, the system records it; when Undo is pressed, the system retrieves the **most recent remaining action**.
 
-Người viết chức năng Undo chỉ cần biết hai hành động:
+The developer implementing Undo only needs two actions:
 
-- **push(action):** Ghi thêm thao tác mới.
-- **pop():** Lấy ra và loại bỏ thao tác mới nhất còn lưu.
+- **push(action):** Record a new action.
+- **pop():** Retrieve and remove the most recent remaining action.
 
-Đó là **hành vi mong muốn**. Việc thông tin nằm trong một mảng động, một chuỗi nút liên kết hay một bộ nhớ chuyên biệt là quyết định **cài đặt**. Miễn hai cách cài đặt trả về cùng kết quả và xử lý lỗi theo cùng quy tắc, mã sử dụng chúng có thể giữ nguyên.
+That is the **desired behavior**. Whether the data lives in a dynamic array, a chain of linked nodes, or a specialized memory buffer is an **implementation** decision. As long as two implementations return the same results and handle errors under the same rules, client code can remain unchanged.
 
 ~~~text
-              MÃ SỬ DỤNG STACK
-           push(A)  push(B)  pop()
-                      |
-                      v
-             GIAO DIỆN + ĐẶC TẢ
-          pop() phải trả về B (LIFO)
-                 /          \
-                v            v
-       Stack bằng mảng    Stack bằng nút liên kết
-           [A, B]          top -> B -> A -> null
+               CODE USING STACK
+            push(A)  push(B)  pop()
+                       |
+                       v
+            INTERFACE + SPECIFICATION
+           pop() must return B (LIFO)
+                  /          \
+                 v            v
+        Array-backed Stack   Linked-node Stack
+            [A, B]           top -> B -> A -> null
 ~~~
 
-**Ý chính:** Giao diện trả lời câu hỏi **“được gọi thao tác nào, với ý nghĩa gì?”**; chi tiết lưu trữ trả lời **“dữ liệu được sắp đặt và thao tác ấy được thực hiện bên trong như thế nào?”**.
+**Core idea:** The interface answers **"which operations can be called, and with what meaning?"**; storage details answer **"how is the data arranged and how is each operation carried out internally?"**.
 
-## 2. Bốn lớp khái niệm cần tách rõ
+## 2. Four conceptual layers to keep distinct
 
-| Lớp | Câu hỏi | Ví dụ với stack |
+| Layer | Question | Example with stack |
 | --- | --- | --- |
-| **Giao diện sử dụng (API)** | Người gọi dùng những phương thức nào, tham số và kiểu kết quả là gì? | push(x), pop(), peek(), is_empty() |
-| **Đặc tả/ADT** | Mỗi thao tác **phải có ý nghĩa gì** và đảm bảo điều gì? | pop() lấy phần tử được thêm gần nhất chưa bị lấy ra |
-| **Biểu diễn (representation)** | Trạng thái trừu tượng được lưu bằng các thành phần nội bộ nào? | Một danh sách có phần tử cuối là đỉnh, hoặc một con trỏ đến nút đầu |
-| **Cài đặt (implementation)** | Lệnh nào thay đổi các thành phần nội bộ để đáp ứng đặc tả? | append()/pop() của list; tạo nút và cập nhật liên kết next |
+| **Usage interface (API)** | Which methods does the caller invoke, and what are their parameters and return types? | push(x), pop(), peek(), is_empty() |
+| **Specification / ADT** | What **must each operation mean** and guarantee? | pop() retrieves the most recently added element not yet removed |
+| **Representation** | Which internal components store the abstract state? | A list whose last element is the top, or a pointer to the front node |
+| **Implementation** | Which statements update internal components to satisfy the specification? | list's append()/pop(); creating nodes and updating next links |
 
-### 2.1. Giao diện là điểm tiếp xúc của mã sử dụng
+### 2.1. The interface is the caller's point of contact
 
-Giao diện nêu ra những thành phần công khai mà mã bên ngoài có thể gọi: tên thao tác, đối số, kết quả, ngoại lệ, đôi khi là kiểu và ràng buộc hiệu năng. Một giao diện **chỉ liệt kê tên phương thức** chưa đủ làm đặc tả hoàn chỉnh. Ví dụ, tên **pop()** chưa cho biết nó lấy đầu, cuối, giá trị nhỏ nhất hay phần tử bất kỳ.
+An interface lists the public members external code may call: operation names, arguments, results, exceptions, and sometimes types and performance constraints. An interface that **only lists method names** is not yet a complete specification. For example, the name **pop()** does not tell us whether it removes from the front, back, minimum value, or an arbitrary element.
 
-### 2.2. Đặc tả mô tả hành vi quan sát được
+### 2.2. The specification describes observable behavior
 
-Đặc tả nói rõ điều gì phải đúng khi sử dụng giao diện. Với stack, trạng thái trừu tượng có thể hiểu là một **dãy các phần tử theo thứ tự được thêm**:
+A specification states precisely what must hold when using the interface. For a stack, the abstract state can be understood as a **sequence of elements in the order they were added**:
 
 ~~~text
-Ban đầu:            []
+Initial:            []
 push("A")       ->  ["A"]
 push("B")       ->  ["A", "B"]
-peek()          ->  trả "B", trạng thái vẫn ["A", "B"]
-pop()           ->  trả "B", trạng thái còn ["A"]
-pop()           ->  trả "A", trạng thái còn []
+peek()          ->  returns "B", state stays ["A", "B"]
+pop()           ->  returns "B", state becomes ["A"]
+pop()           ->  returns "A", state becomes []
 ~~~
 
-Ta có thể mô tả chính xác các quy tắc này mà **chưa cần biết bất kỳ địa chỉ bộ nhớ hay loại nút nào**.
+We can describe these rules precisely **without knowing any memory addresses or node types**.
 
-### 2.3. Kiểu dữ liệu trừu tượng (ADT) tập trung vào quy tắc thao tác
+### 2.3. Abstract Data Types (ADTs) focus on operation rules
 
-**ADT (abstract data type)** là mô hình mô tả tập giá trị trừu tượng và các thao tác hợp lệ trên chúng. Stack, queue, map, set và priority queue là những ví dụ quen thuộc.
+An **ADT (abstract data type)** is a model describing abstract values and valid operations over them. Stacks, queues, maps, sets, and priority queues are familiar examples.
 
-ADT không đồng nhất với một lớp cụ thể của Python/Java: một **ADT stack** có thể có nhiều lớp cài đặt khác nhau; ngược lại, cùng một mảng có thể được dùng để cài đặt nhiều ADT. Vì thế, khi chọn ADT, hãy ưu tiên **quy tắc nghiệp vụ cần bảo đảm**; khi chọn cách cài đặt ADT, hãy ưu tiên **chi phí thao tác và lưu trữ**.
+An ADT is not identical to a specific Python or Java class: one **stack ADT** can have many implementing classes; conversely, a single array can implement several different ADTs. Thus, when choosing an ADT, prioritize **the domain rules to guarantee**; when choosing an ADT implementation, prioritize **operation and storage costs**.
 
-### 2.4. Biểu diễn là quyết định nội bộ
+### 2.4. Representation is an internal decision
 
-Hai biểu diễn của cùng một stack:
+Two representations of the same stack:
 
 ~~~text
-Mảng động (đỉnh ở cuối):
+Dynamic array (top at the end):
 index     0     1     2
        [ "A", "B", "C" ]
-                       ^ đỉnh
+                       ^ top
 
-Danh sách liên kết đơn (đỉnh ở đầu):
+Singly linked list (top at the head):
 _top -> ["C" | next] -> ["B" | next] -> ["A" | null]
 ~~~
 
-Mã bên ngoài không nên phải biết **_top** hay **_items**. Nếu phải truy cập trực tiếp những trường này để thực hiện một tác vụ thông thường, ranh giới trừu tượng có thể đang bị thiết kế thiếu hoặc sử dụng sai.
+External code should never need to know about **_top** or **_items**. If callers must access those fields directly to perform a routine task, the abstraction boundary is either under-designed or misused.
 
-## 3. Viết hợp đồng thao tác trước khi cài đặt
+## 3. Write operation contracts before implementing
 
-Một giao diện tốt nên đi kèm **hợp đồng (contract)**: thao tác nhận gì, làm gì, trả gì, khi nào lỗi. Giả sử ta chọn quy tắc cho stack như sau:
+A good interface comes with a **contract**: what an operation accepts, does, returns, and when it errors. Suppose we choose these rules for our stack:
 
-| Thao tác | Tiền điều kiện | Kết quả và hậu điều kiện | Chi tiết phải che giấu |
+| Operation | Precondition | Result and postcondition | Details to hide |
 | --- | --- | --- | --- |
-| **push(x)** | x là giá trị được phép lưu | Thêm x thành phần tử ở đỉnh; số phần tử tăng 1 | Chèn vào cuối mảng hay tạo nút mới |
-| **pop()** | Stack không rỗng | Trả và bỏ phần tử ở đỉnh; số phần tử giảm 1 | Di chuyển phần tử, nối lại liên kết |
-| **peek()** | Stack không rỗng | Trả phần tử ở đỉnh; **không thay đổi** trạng thái | Đọc phần tử cuối hay đọc nút đầu |
-| **is_empty()** | Không có | Trả True khi không có phần tử; không thay đổi trạng thái | So chiều dài hay kiểm tra con trỏ |
-| **len(stack)** | Không có | Trả số phần tử hiện có; không thay đổi trạng thái | Lưu biến đếm hay đo chiều dài |
+| **push(x)** | x is an allowed value to store | Adds x as the top element; count increases by 1 | Appending to an array vs. allocating a new node |
+| **pop()** | Stack is non-empty | Returns and removes the top element; count decreases by 1 | Shifting elements vs. relinking pointers |
+| **peek()** | Stack is non-empty | Returns the top element; **leaves state unchanged** | Reading last slot vs. reading head node |
+| **is_empty()** | None | Returns True when there are no elements; leaves state unchanged | Comparing length vs. checking pointer |
+| **len(stack)** | None | Returns current element count; leaves state unchanged | Maintaining a counter vs. measuring length |
 
-Trong ví dụ này, ta quy định **pop()** và **peek()** khi stack rỗng sẽ phát sinh **IndexError**. Đây là **lựa chọn của đặc tả cụ thể đang xây dựng**, không phải mọi API stack trên thế giới đều bắt buộc dùng ngoại lệ ấy; một thiết kế khác có thể trả giá trị tùy chọn hoặc trạng thái lỗi.
+In this example, we specify that **pop()** and **peek()** raise **IndexError** on an empty stack. This is **a choice of this specific specification**, not a universal requirement that every stack API on Earth use that exact exception; another design might return an optional value or an error status.
 
-**Tiền điều kiện** mô tả điều được giả định trước khi thực hiện thao tác; **hậu điều kiện** mô tả trạng thái hoặc kết quả phải đạt được sau thao tác thành công. Đặc tả lỗi nêu rõ hành vi khi điều kiện không thỏa mãn. Việc ghi rõ cả ba giúp người gọi tránh phụ thuộc vào những chi tiết tình cờ của từng cài đặt.
+**Preconditions** describe what is assumed before an operation runs; **postconditions** describe the state or result that must hold after a successful operation. Error specifications define behavior when conditions are not met. Writing all three prevents callers from relying on accidental details of a particular implementation.
 
-### Đặc tả bằng trạng thái trừu tượng
+### Specification via abstract state
 
-Gọi S là dãy phần tử hiện có từ đáy đến đỉnh, và x là giá trị mới:
+Let S be the current sequence of elements from bottom to top, and x a new value:
 
-- **push(x):** S trở thành S nối thêm x ở cuối.
-- **pop():** Với S không rỗng, trả phần tử cuối và thay S bằng dãy bỏ phần tử cuối.
-- **peek():** Với S không rỗng, trả phần tử cuối, giữ S nguyên vẹn.
-- **is_empty():** Trả kết quả của điều kiện S có độ dài bằng 0.
-- **len():** Trả độ dài của S.
+- **push(x):** S becomes S with x appended at the end.
+- **pop():** For non-empty S, returns the last element and replaces S with the sequence without its last element.
+- **peek():** For non-empty S, returns the last element, leaving S intact.
+- **is_empty():** Returns whether S has length 0.
+- **len():** Returns the length of S.
 
-Đây là một **mô hình logic**. Nó không yêu cầu S phải được lưu thật dưới dạng mảng.
+This is a **logical model**. It does not require S to be physically stored as an array.
 
-## 4. Cài đặt thứ nhất: stack bằng mảng động
+## 4. First implementation: dynamic-array-backed stack
 
-Trong Python, **list** hỗ trợ thao tác thêm và bỏ phần tử ở cuối, nên có thể cài đặt stack bằng mảng động như sau:
+In Python, **list** supports adding and removing elements at the end, so a dynamic-array stack can be implemented as:
 
 ~~~python
 class ArrayStack:
@@ -147,13 +147,13 @@ class ArrayStack:
         return len(self._items)
 ~~~
 
-**Quy ước biểu diễn:** Phần tử cuối của **_items** là đỉnh stack. Sau push("A") và push("B"), trạng thái nội bộ là ["A", "B"]. Khi pop(), **list.pop()** ở cuối trả "B".
+**Representation convention:** The last element of **_items** is the stack top. After push("A") and push("B"), internal state is ["A", "B"]. On pop(), **list.pop()** at the end returns "B".
 
-Bất biến biểu diễn quan trọng ở đây là **_items** luôn là một list hợp lệ và **thứ tự của list** luôn khớp với thứ tự phần tử từ đáy đến đỉnh. Không có biến đếm riêng phải cập nhật. Mọi thao tác công khai giữ được quy ước này.
+The key representation invariant here is that **_items** is always a valid list and **the list's order** always matches element order from bottom to top. There is no separate counter to keep synchronized. Every public operation preserves this convention.
 
-## 5. Cài đặt thứ hai: stack bằng danh sách liên kết
+## 5. Second implementation: linked-list-backed stack
 
-Cùng giao diện và đặc tả trên, ta có thể dùng các nút liên kết:
+With the exact same interface and specification, we can use linked nodes:
 
 ~~~python
 class _Node:
@@ -191,222 +191,222 @@ class LinkedStack:
         return self._size
 ~~~
 
-Ở cách này, **_top** giữ tham chiếu đến nút trên cùng. Khi push, nút mới trỏ đến nút đỉnh cũ; khi pop, **_top** chuyển sang nút kế tiếp. **_size** là số nút đang thuộc stack.
+In this approach, **_top** holds a reference to the top node. On push, the new node points to the previous top node; on pop, **_top** advances to the next node. **_size** tracks the number of nodes in the stack.
 
-Biểu diễn này có bất biến riêng:
+This representation has its own invariants:
 
-1. Nếu **_top** là None thì **_size** bằng 0; nếu stack không rỗng, **_top** là nút hợp lệ.
-2. Lần theo trường **next** từ **_top** sẽ đi qua đúng **_size** nút rồi kết thúc ở None.
-3. Chuỗi nút của một stack hợp lệ **không tạo chu trình**.
-4. Thứ tự từ **_top** đi xuống là từ phần tử được thêm gần nhất đến phần tử được thêm sớm nhất còn lưu.
+1. If **_top** is None then **_size** equals 0; if the stack is non-empty, **_top** is a valid node.
+2. Following **next** links from **_top** traverses exactly **_size** nodes and terminates at None.
+3. The node chain of a valid stack **contains no cycles**.
+4. Order from **_top** downward runs from the most recently added remaining element to the earliest added remaining element.
 
-Các quy tắc nội bộ khác với mảng động, nhưng **người dùng vẫn nhận cùng kết quả** khi gọi push, pop, peek, is_empty hoặc len.
+The internal rules differ from those of a dynamic array, yet **users receive the exact same results** when calling push, pop, peek, is_empty, or len.
 
-### Dùng chung một đoạn mã cho cả hai cài đặt
+### Sharing one piece of client code across both implementations
 
-Hai lớp đã cung cấp cùng tên phương thức và cùng hành vi:
+Both classes provide the same method names and behavior:
 
 ~~~python
 def run_undo_example(stack):
-    stack.push("gõ chữ A")
-    stack.push("gõ chữ B")
-    print("Sắp hoàn tác:", stack.peek())
-    print("Hoàn tác:", stack.pop())
-    print("Còn lại:", len(stack))
-    print("Hoàn tác:", stack.pop())
-    print("Rỗng:", stack.is_empty())
+    stack.push("type A")
+    stack.push("type B")
+    print("About to undo:", stack.peek())
+    print("Undid:", stack.pop())
+    print("Remaining:", len(stack))
+    print("Undid:", stack.pop())
+    print("Empty:", stack.is_empty())
 
 
 run_undo_example(ArrayStack())
 run_undo_example(LinkedStack())
 ~~~
 
-Mỗi lời gọi hàm đều in ra cùng chuỗi kết quả:
+Each call prints the exact same sequence of results:
 
 ~~~text
-Sắp hoàn tác: gõ chữ B
-Hoàn tác: gõ chữ B
-Còn lại: 1
-Hoàn tác: gõ chữ A
-Rỗng: True
+About to undo: type B
+Undid: type B
+Remaining: 1
+Undid: type A
+Empty: True
 ~~~
 
-Hàm **run_undo_example** không kiểm tra kiểu của **_items** hay **_top**, không cần biết phần tử đang nằm ở địa chỉ nào và không thay đổi khi đổi cách cài đặt. Đây là **tính thay thế được** ở mức hợp đồng đã định nghĩa.
+The function **run_undo_example** never checks the type of **_items** or **_top**, needs no knowledge of where elements sit in memory, and does not change when swapping implementations. This is **substitutability** at the level of the defined contract.
 
-> **Lưu ý về Python:** Dấu gạch dưới đầu tên như **_items** hay **_top** thể hiện quy ước “thành phần nội bộ”, không chặn tuyệt đối mã khác truy cập. Người sử dụng cần tôn trọng ranh giới giao diện; trong ngôn ngữ khác có thể dùng cơ chế **private** chặt chẽ hơn.
+> **Python note:** A leading underscore such as **_items** or **_top** signals an "internal member" by convention; it does not strictly block other code from accessing it. Callers should respect interface boundaries; other languages offer stricter **private** enforcement.
 
-## 6. Hàm trừu tượng hóa và bất biến biểu diễn
+## 6. Abstraction function and representation invariants
 
-Muốn giải thích sâu hơn vì sao hai cài đặt trên đúng, ta tách **trạng thái trừu tượng** (điều người dùng quan sát) khỏi **trạng thái cụ thể** (dữ liệu nội bộ).
+To explain more deeply why both implementations above are correct, we separate **abstract state** (what users observe) from **concrete state** (internal data).
 
-**Hàm trừu tượng hóa (abstraction function)** là cách diễn giải một trạng thái lưu trữ thành giá trị logic của ADT:
+The **abstraction function** interprets a stored state as an ADT's logical value:
 
-- Với **ArrayStack**, đọc **_items** từ đầu đến cuối chính là dãy trừu tượng từ đáy lên đỉnh.
-- Với **LinkedStack**, lần theo các nút từ **_top** đến cuối rồi đảo chiều thứ tự thu được dãy trừu tượng từ đáy lên đỉnh.
+- For **ArrayStack**, reading **_items** from start to end gives the abstract sequence from bottom to top.
+- For **LinkedStack**, traversing nodes from **_top** to the end and reversing the order yields the abstract sequence from bottom to top.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trạng thái logic:      [A, B, C] (C là đỉnh)
+Logical state:         [A, B, C] (C is top)
 
 ArrayStack._items:     [A, B, C]
 LinkedStack._top:       C -> B -> A -> null
 
-Hai biểu diễn  ----->  cùng một giá trị trừu tượng
+Two representations -->  same abstract value
 ~~~
 
-Một thao tác được cài đặt đúng khi:
+An operation is implemented correctly when:
 
-1. Nó nhận trạng thái cụ thể **thỏa bất biến**.
-2. Nó thực hiện thay đổi và trả kết quả tương ứng với đặc tả trừu tượng.
-3. Trạng thái cụ thể sau thao tác **vẫn thỏa bất biến**.
+1. It accepts a concrete state that **satisfies the invariant**.
+2. It performs changes and returns outputs matching the abstract specification.
+3. The concrete state afterward **still satisfies the invariant**.
 
-Chẳng hạn, nếu **LinkedStack.pop()** chuyển **_top** đến nút tiếp theo nhưng quên giảm **_size**, trạng thái biểu diễn đã không nhất quán: **len(stack)** báo sai, dù pop() có thể vừa trả đúng một phần tử. Việc bảo toàn bất biến quan trọng không kém việc trả đúng kết quả của một lời gọi đơn lẻ.
+For instance, if **LinkedStack.pop()** moves **_top** to the next node but forgets to decrement **_size**, the representation state becomes inconsistent: **len(stack)** reports the wrong value even though pop() just returned the right element. Preserving invariants is just as critical as returning the right value on a single call.
 
-**Đóng gói (encapsulation)** giúp ngăn mã bên ngoài tự sửa các liên kết hoặc biến đếm, từ đó giữ lời hứa của đặc tả. Không nên trả trực tiếp tham chiếu có thể chỉnh sửa đến bộ nhớ nội bộ nếu người gọi có thể phá vỡ quy tắc cấu trúc.
+**Encapsulation** prevents external code from altering links or counters directly, thereby upholding the specification's promises. Avoid returning direct mutable references to internal storage if callers could break structural rules.
 
-## 7. Hành vi giống nhau không đồng nghĩa chi phí giống nhau
+## 7. Same behavior does not mean same cost
 
-Hai cài đặt stack trả cùng kết quả nhưng có mô hình lưu trữ khác nhau. Gọi **n** là số phần tử hiện có:
+Both stack implementations return identical results, yet have different storage models. Let **n** be the current number of elements:
 
-| Thao tác/đặc tính | Mảng động (list) | Danh sách liên kết đơn |
+| Operation / property | Dynamic array (list) | Singly linked list |
 | --- | --- | --- |
-| **push(x)** | **O(1) trung bình phân bổ**; đôi khi **O(n)** khi mở rộng sức chứa | **O(1)** theo mô hình thao tác trên nút |
-| **pop()** ở đỉnh | **O(1) trung bình phân bổ**; thay đổi dung lượng có thể phát sinh sao chép | **O(1)** khi đã có con trỏ đỉnh |
+| **push(x)** | **O(1) amortized**; occasionally **O(n)** on capacity growth | **O(1)** under node-operation model |
+| **pop()** at top | **O(1) amortized**; capacity shrinking could trigger copying | **O(1)** given top pointer |
 | **peek()** | **O(1)** | **O(1)** |
-| **is_empty()**, **len()** | **O(1)** | **O(1)** vì đã lưu biến _size |
-| **Bộ nhớ tổng** | **O(n)**, có thể có ô dự trữ chưa dùng | **O(n)**, mỗi nút có thêm tham chiếu next |
-| **Đặc tính thực tế** | Thường thuận lợi cho locality/cache; đôi khi phải tái cấp phát | Không phải dịch chuyển cả dãy lúc thêm đỉnh; cần cấp phát và quản lý nhiều nút |
+| **is_empty()**, **len()** | **O(1)** | **O(1)** because _size is stored |
+| **Total memory** | **O(n)**, may hold unused reserved slots | **O(n)**, each node carries an extra next reference |
+| **Practical characteristics** | Usually favorable for locality/cache; occasional reallocation | No full-sequence shift when pushing at top; allocates and manages many nodes |
 
-Trong bảng, **O(1) trung bình phân bổ (amortized)** nghĩa là trên một chuỗi dài thao tác, tổng chi phí chia trung bình cho mỗi thao tác vẫn là hằng số, dù có lần đơn lẻ tốn **O(n)**. Với list, một lần mở rộng dung lượng có thể cần sao chép các tham chiếu hiện có.
+In the table, **O(1) amortized** means that over a long sequence of operations, total cost divided by operation count remains constant, even if individual operations cost **O(n)**. With a list, resizing capacity may require copying existing references.
 
-Ngược lại, khi nói thao tác liên kết tại đỉnh mất **O(1)**, ta đang dùng **mô hình độ phức tạp thuật toán** mà tạo nút và cập nhật một số tham chiếu là các bước có chi phí hằng số. Thời gian thực tế còn phụ thuộc bộ cấp phát bộ nhớ, trình thông dịch và bộ nhớ đệm CPU.
+Conversely, saying linked-node operations at the top cost **O(1)** uses an **algorithmic complexity model** where creating a node and updating a few references are constant-cost steps. Actual wall-clock time still depends on the memory allocator, interpreter, and CPU cache.
 
-**Không thể kết luận danh sách liên kết luôn nhanh hơn mảng động** chỉ từ con số O(1). Hai cài đặt cùng bậc độ phức tạp có thể có hệ số thời gian và chi phí bộ nhớ rất khác. Trong nhiều bài toán Python, **list** là lựa chọn gọn và hiệu quả cho stack; danh sách liên kết giúp minh họa cơ chế liên kết và bất biến biểu diễn.
+**Do not conclude a linked list is always faster than a dynamic array** just from an O(1) label. Two implementations of the same complexity order can have vastly different constant factors and memory footprints. For many Python tasks, **list** is a concise, efficient choice for a stack; a linked list helps illustrate pointer mechanics and representation invariants.
 
-### Độ phức tạp có phải là một phần của giao diện?
+### Is complexity part of the interface?
 
-Cần phân biệt:
+Distinguish two aspects:
 
-- **Hợp đồng chức năng:** push/pop trả kết quả nào, giữ thứ tự nào, phản ứng ra sao khi rỗng. Nếu giữ hợp đồng này, mã ứng dụng có thể thay cách cài đặt mà không đổi ý nghĩa.
-- **Yêu cầu phi chức năng:** ngân sách bộ nhớ, giới hạn độ trễ, khả năng mở rộng hoặc cam kết độ phức tạp. Đổi cách cài đặt có thể giữ đúng kết quả **nhưng không còn đáp ứng yêu cầu hiệu năng**.
+- **Functional contract:** what push/pop return, which order is preserved, how empty states behave. Keeping this contract allows application code to swap implementations without changing meaning.
+- **Non-functional requirements:** memory budgets, latency limits, scalability, or complexity guarantees. Changing implementations can keep results right **while failing performance requirements**.
 
-Ví dụ, nếu tài liệu thiết kế yêu cầu **push phải O(1) trong trường hợp xấu nhất theo mô hình cấp phát được giả định**, cài đặt mảng động có lần mở rộng O(n) không đáp ứng yêu cầu đó. Vì thế, **“thay thế được về kết quả” không tự động nghĩa là “thay thế được về hiệu năng”**.
+For example, if a design document requires **push to be O(1) worst-case under the assumed allocation model**, a dynamic array with O(n) resizes does not meet that requirement. Thus, **"substitutable in results" does not automatically mean "substitutable in performance"**.
 
-## 8. Cùng một ADT, khác biệt cài đặt ở các cấu trúc khác
+## 8. Same ADT, different implementations in other structures
 
-### 8.1. Queue: cùng FIFO, chi phí lấy đầu có thể khác
+### 8.1. Queue: same FIFO, different dequeue costs
 
-ADT queue đảm bảo phần tử **vào trước ra trước (FIFO)**. Giao diện đơn giản có thể gồm **enqueue(x)**, **dequeue()** và **front()**.
+The queue ADT guarantees **first-in, first-out (FIFO)** order. A simple interface might include **enqueue(x)**, **dequeue()**, and **front()**.
 
-| Biểu diễn | enqueue ở cuối | dequeue ở đầu | Điểm cần chú ý |
+| Representation | enqueue at back | dequeue at front | Notes |
 | --- | --- | --- | --- |
-| Python **list** với append và pop(0) | O(1) trung bình phân bổ | **O(n)** | pop(0) phải dịch chuyển các phần tử còn lại |
-| **collections.deque** | **O(1)** ở hai đầu | **O(1)** ở hai đầu | Hợp với thêm/lấy đầu-cuối, không tối ưu cho truy cập chỉ số giữa |
-| Danh sách liên kết có cả head và tail | **O(1)** | **O(1)** | Phải cập nhật đúng head/tail khi queue chuyển giữa rỗng và không rỗng |
-| Mảng vòng (circular buffer) đủ dung lượng | **O(1)** nếu còn chỗ | **O(1)** | Cần quy tắc cho đầy/rỗng; nếu tự mở rộng, thao tác mở rộng có thể O(n) |
+| Python **list** using append and pop(0) | O(1) amortized | **O(n)** | pop(0) shifts all remaining elements |
+| **collections.deque** | **O(1)** at both ends | **O(1)** at both ends | Ideal for double-ended updates, not optimized for middle indexing |
+| Linked list with both head and tail | **O(1)** | **O(1)** | Must update head/tail properly when transitioning between empty and non-empty |
+| Circular buffer with sufficient capacity | **O(1)** if space remains | **O(1)** | Needs full/empty rules; auto-resizing can make resize O(n) |
 
-Mã nghiệp vụ dùng enqueue/dequeue theo FIFO có thể giữ nguyên khi đổi biểu diễn. Tuy nhiên, nếu ban đầu cài queue bằng **list.pop(0)** và lưu nhiều phần tử, hiệu năng có thể giảm mạnh dù kết quả vẫn đúng.
+Domain code calling FIFO enqueue/dequeue stays intact when switching representations. However, implementing a queue with **list.pop(0)** on many elements can degrade performance severely even though results stay right.
 
-### 8.2. Map: tra cứu theo khóa có thể dùng bảng băm hoặc cây
+### 8.2. Map: key lookup via hash table or tree
 
-ADT map ánh xạ **khóa duy nhất → giá trị**. Một giao diện có thể gồm **put(key, value)**, **get(key)** và **remove(key)**.
+The map ADT maps **unique keys → values**. An interface may include **put(key, value)**, **get(key)**, and **remove(key)**.
 
-- **Bảng băm:** Tìm/chèn/xóa theo khóa thường **O(1) trung bình**, có thể chậm hơn trong trường hợp va chạm bất lợi; có bộ nhớ cho bảng và không tự duy trì thứ tự **sắp xếp khóa**.
-- **Cây tìm kiếm cân bằng:** Tìm/chèn/xóa theo khóa thường **O(log n)**, có thể duyệt khóa tăng dần hiệu quả; cần duy trì liên kết và cân bằng.
+- **Hash table:** Key lookup/insert/remove is typically **O(1) average**, can slow under unfavorable collisions; uses table memory and does not automatically maintain **sorted key order**.
+- **Balanced search tree:** Key lookup/insert/remove is typically **O(log n)**, supports efficient ascending key traversal; must maintain links and balance.
 
-Nếu hợp đồng chỉ yêu cầu **lấy giá trị theo khóa**, cả hai là ứng viên. Nếu cần **truy vấn khoảng khóa, lấy khóa nhỏ nhất hoặc duyệt theo thứ tự tăng dần**, phải đưa những khả năng đó vào đặc tả và chọn cài đặt hỗ trợ phù hợp.
+If the contract only asks to **retrieve values by key**, both are candidates. If it needs **range queries, minimum key lookup, or ascending traversal**, those capabilities belong in the specification and point to an implementation supporting order.
 
-**Đừng nhầm thứ tự chèn với thứ tự sắp xếp:** dictionary của Python hiện duy trì thứ tự chèn khi duyệt, nhưng điều đó không có nghĩa các khóa được sắp tăng dần.
+**Do not confuse insertion order with sorted order:** Python dictionaries currently preserve insertion order during iteration, which does not mean keys are sorted in ascending order.
 
-### 8.3. Graph: quan hệ không đổi, cách lưu cạnh khác nhau
+### 8.3. Graph: same relationships, different edge storage
 
-Một đồ thị có thể cung cấp thao tác **add_edge(u, v)**, **has_edge(u, v)** và **neighbors(u)**. Đặc tả phải nói rõ đồ thị có hướng hay vô hướng, có cho cạnh trùng/cạnh tự nối không, và xử lý đỉnh chưa tồn tại như thế nào.
+A graph may expose **add_edge(u, v)**, **has_edge(u, v)**, and **neighbors(u)**. The specification must state whether the graph is directed or undirected, whether parallel edges/self-loops are permitted, and how missing vertices are handled.
 
-| Biểu diễn đồ thị | Bộ nhớ | Kiểm tra cạnh u–v | Lấy danh sách đỉnh kề u |
+| Graph representation | Memory | Edge check u–v | Listing neighbors of u |
 | --- | --- | --- | --- |
-| **Danh sách kề** bằng các danh sách thường | **O(V + E)** | **O(deg(u))** nếu dò tuyến tính | **O(deg(u))** để duyệt các hàng xóm đã lưu |
-| **Ma trận kề** | **O(V²)** | **O(1)** với chỉ số đỉnh đã biết | **O(V)** để quét một hàng |
+| **Adjacency list** using plain lists | **O(V + E)** | **O(deg(u))** via linear scan | **O(deg(u))** to iterate stored neighbors |
+| **Adjacency matrix** | **O(V²)** | **O(1)** given vertex indices | **O(V)** to scan a row |
 
-V là số đỉnh, E là số cạnh, **deg(u)** là số đỉnh kề của u theo biểu diễn tương ứng. Nếu danh sách kề dùng **tập băm (set)** cho từng đỉnh, kiểm tra cạnh có thể đạt **O(1) trung bình**, đổi lấy bộ nhớ cho cấu trúc băm. Các mức chi phí trên giả định chỉ số đỉnh hoặc cách xác định hàng tương ứng đã có sẵn.
+V is vertex count, E is edge count, and **deg(u)** is the number of neighbors of u in the respective representation. If adjacency lists store **hash sets** per vertex, edge checks can reach **O(1) average**, trading extra memory for hash structures. These costs assume vertex indices or row mappings are already available.
 
-Điều bất biến ở mức đồ thị là **cạnh và quan hệ phải đúng theo đặc tả**; ma trận và danh sách kề chỉ là hai cách biểu diễn khác nhau.
+The graph-level invariant is that **edges and relationships match the specification**; matrices and adjacency lists are simply two different representations.
 
-### 8.4. Priority queue: hành vi lấy ưu tiên không buộc phải dùng heap
+### 8.4. Priority queue: priority extraction does not mandate a heap
 
-Một **priority queue** cam kết phép lấy ra trả phần tử có độ ưu tiên cao nhất (theo quy ước so sánh). Có thể dùng:
+A **priority queue** guarantees removal returns the highest-priority item (under the comparison convention). Implementations include:
 
-- Danh sách không sắp xếp: thêm thường **O(1)**; tìm và lấy phần tử ưu tiên có thể **O(n)**.
-- Heap nhị phân: xem phần tử ưu tiên nhất **O(1)**, thêm và lấy bỏ thường **O(log n)**.
+- Unsorted list: insertion typically **O(1)**; finding and removing the top-priority item can be **O(n)**.
+- Binary heap: peeking the top-priority item **O(1)**, insertion and removal typically **O(log n)**.
 
-Nếu độ ưu tiên bằng nhau, đặc tả cần nói rõ có bắt buộc **FIFO giữa các phần tử cùng ưu tiên** hay không. Một heap thông thường **không mặc nhiên bảo đảm** tính ổn định đó; cài đặt có thể gắn số thứ tự tăng dần để thực hiện yêu cầu.
+If priorities tie, the specification must clarify whether **FIFO among equal-priority items** is required. A standard heap **does not guarantee** such stability by default; an implementation can attach monotonically increasing sequence numbers to satisfy it.
 
-## 9. Thiết kế API đủ rõ để có thể thay cài đặt
+## 9. Designing APIs clear enough to swap implementations
 
-### 9.1. Những câu hỏi phải được trả lời trong đặc tả
+### 9.1. Questions a specification must answer
 
-1. **Trạng thái logic là gì?** Dãy có thứ tự, tập hợp không trùng, ánh xạ khóa–giá trị hay tập đỉnh–cạnh?
-2. **Các thao tác công khai là gì?** Tham số, kết quả, cách xác định “đầu”, “cuối” và “ưu tiên”?
-3. **Lỗi và dữ liệu biên được xử lý ra sao?** Rỗng, khóa không tồn tại, khóa trùng, chỉ số vượt phạm vi, đỉnh chưa tạo?
-4. **Thứ tự có ý nghĩa không?** FIFO, LIFO, tăng dần, thứ tự chèn hay hoàn toàn không cam kết?
-5. **Có yêu cầu thời gian/bộ nhớ không?** Ví dụ đọc thường xuyên theo chỉ số, cập nhật hàng triệu lần, phải giữ giới hạn bộ nhớ?
-6. **Cấu trúc có cho truy cập hoặc sửa trực tiếp bộ nhớ nội bộ không?** Nếu có, làm sao vẫn bảo đảm bất biến?
+1. **What is the logical state?** Ordered sequence, duplicate-free set, key–value mapping, or vertex–edge set?
+2. **What are the public operations?** Parameters, results, and how "front," "back," and "priority" are defined?
+3. **How are errors and boundary inputs handled?** Empty state, missing key, duplicate key, out-of-range index, uncreated vertex?
+4. **Does order matter?** FIFO, LIFO, ascending, insertion order, or completely unspecified?
+5. **Are there time/memory constraints?** E.g., frequent indexed reads, millions of updates, strict memory cap?
+6. **Does the structure expose direct access or mutation of internal memory?** If so, how are invariants still protected?
 
-### 9.2. Một lỗi thiết kế thường gặp: làm rò rỉ chi tiết lưu trữ
+### 9.2. A common design mistake: leaking storage details
 
-Giả sử lớp stack công khai trả thẳng **_items** cho mã sử dụng. Mã bên ngoài có thể tự sắp xếp, xóa hoặc chèn vào giữa danh sách này. Khi đó:
+Suppose a stack class publicly exposes **_items** directly to callers. External code could sort, delete, or insert into the middle of that list. Then:
 
-- Quy tắc chỉ được thêm/lấy ở đỉnh bị đi vòng qua.
-- Cài đặt dựa trên nút liên kết sẽ phải giả lập một danh sách nội bộ vốn không tồn tại.
-- Khi đổi cách lưu trữ, mã gọi có thể hỏng vì đã phụ thuộc vào một dạng dữ liệu cụ thể.
+- The rule restricting additions/removals to the top is bypassed.
+- A linked-node implementation would have to fake an internal list that does not exist.
+- Switching storage breaks callers that depended on a particular data layout.
 
-Cách thiết kế dễ bảo trì là **công khai những thao tác thật sự thuộc hợp đồng**, đồng thời giữ quyền quản lý biểu diễn bên trong lớp hoặc mô-đun. Nếu cần xuất toàn bộ dữ liệu, hãy thiết kế một thao tác riêng và nói rõ nó trả **bản sao, trình lặp hay khung nhìn chỉ đọc**, cùng quy tắc thứ tự.
+A maintainable design **exposes only operations truly belonging to the contract**, keeping management of the representation inside the class or module. If exporting all data is needed, design an explicit operation and specify whether it returns **a copy, an iterator, or a read-only view**, along with ordering rules.
 
-### 9.3. Một lỗi khác: chỉ kiểm tra kết quả, quên bất biến
+### 9.3. Another mistake: testing results while forgetting invariants
 
-Ví dụ cài LinkedStack.pop() vẫn trả phần tử đúng nhưng quên giảm biến **_size**. Một phép kiểm thử chỉ nhìn giá trị pop sẽ bỏ sót lỗi; kiểm tra **len()** sau đó hoặc đối chiếu bất biến sẽ phát hiện.
+For example, implementing LinkedStack.pop() so it returns the right item while forgetting to decrement **_size**. A test checking only pop values misses the bug; checking **len()** afterward or verifying invariants catches it.
 
-Khi xây cấu trúc dữ liệu, có thể dùng các tình huống sau để đối chiếu đặc tả: trạng thái rỗng, một phần tử, thêm/xóa lặp lại, gọi peek không được thay đổi dữ liệu, thao tác gây ngoại lệ phải giữ trạng thái hợp lệ. Đây là các **gợi ý xác minh thiết kế**, không thay thế vòng QA chuyên sâu.
+When building a data structure, check these scenarios against the specification: empty state, single element, repeated push/pop, peek leaving data unchanged, and exception-raising calls keeping state valid. These are **design verification prompts**, not a substitute for thorough QA.
 
-## 10. Quy trình thực hành từ đặc tả đến lựa chọn lưu trữ
+## 10. Practical workflow from specification to storage selection
 
-**Bước 1 — Mô tả nhu cầu nghiệp vụ.** Ví dụ: “Mỗi lần Hoàn tác phải lấy thao tác mới nhất còn lưu”.
+**Step 1 — Describe the domain requirement.** E.g., "Every Undo must retrieve the most recent remaining action."
 
-**Bước 2 — Định nghĩa trạng thái trừu tượng và hợp đồng.** Chọn ADT stack, viết rõ push, pop, peek, trường hợp rỗng và cách diễn giải độ dài.
+**Step 2 — Define abstract state and contract.** Select the stack ADT; clearly specify push, pop, peek, empty handling, and length interpretation.
 
-**Bước 3 — Chọn biểu diễn ứng viên.** Mảng động hoặc danh sách liên kết; lưu ý phương thức nào sẽ được gọi thường xuyên.
+**Step 3 — Pick candidate representations.** Dynamic array or linked list; note which methods will be called most often.
 
-**Bước 4 — Xác định bất biến cho từng biểu diễn.** Với mảng là quy ước đỉnh ở cuối; với linked list là con trỏ đỉnh, chuỗi nút không chu trình và biến đếm nhất quán.
+**Step 4 — Define invariants for each representation.** For array: top-at-end convention; for linked list: top pointer, acyclic node chain, and consistent size counter.
 
-**Bước 5 — Cài đặt để bảo toàn đặc tả và bất biến.** Sau mỗi thao tác thành công, trạng thái cụ thể phải tiếp tục biểu diễn đúng trạng thái logic.
+**Step 5 — Implement to preserve specification and invariants.** After every successful operation, the concrete state must still represent the right logical state.
 
-**Bước 6 — Đánh giá chi phí.** So sánh chi phí của các thao tác chủ đạo, lượng bộ nhớ phụ, chi phí cấp phát và tình huống dữ liệu xấu nhất cần đáp ứng.
+**Step 6 — Evaluate costs.** Compare dominant operation costs, auxiliary memory, allocation costs, and worst-case data scenarios to meet.
 
-**Bước 7 — Kiểm chứng bằng cách gọi qua giao diện công khai.** Dùng cùng tập tình huống cho các cài đặt ứng viên; tách riêng việc kiểm tra **tính đúng** khỏi đo **hiệu năng**.
+**Step 7 — Verify through the public interface.** Run the same scenarios across candidate implementations; separate **correctness** testing from **performance** measurement.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-**Câu 1.** Một stack dùng mảng động và một stack dùng danh sách liên kết đều hỗ trợ push/pop theo LIFO. Điểm nào thuộc đặc tả, điểm nào thuộc chi tiết lưu trữ?
+**Question 1.** A dynamic-array stack and a linked-list stack both support LIFO push/pop. Which aspects belong to the specification, and which belong to storage details?
 
-**Câu 2.** Một queue dùng Python list.pop(0) và một queue dùng collections.deque đều trả phần tử theo FIFO. Có thể kết luận hai queue sẽ có cùng hiệu năng không? Vì sao?
+**Question 2.** A queue using Python list.pop(0) and a queue using collections.deque both return items in FIFO order. Can we conclude they have the same performance? Why?
 
-**Câu 3.** Trong LinkedStack, sau khi thêm ba phần tử, biến _size là 3 nhưng chuỗi next chỉ có hai nút. Điều gì đã sai?
+**Question 3.** In LinkedStack, after pushing three items, _size is 3 while the next chain has only two nodes. What went wrong?
 
-**Câu 4.** Ứng dụng cần tìm người dùng theo ID và đồng thời phải liệt kê ID theo thứ tự tăng dần. Vì sao chỉ nói “cần giao diện get(id)” là chưa đủ?
+**Question 4.** An application looks up users by ID and must also list IDs in ascending order. Why is saying "we need a get(id) interface" not enough?
 
-**Câu 5.** Nếu người gọi truy cập trực tiếp trường _items rồi sắp xếp danh sách, việc thay ArrayStack bằng LinkedStack sẽ gặp vấn đề gì?
+**Question 5.** If callers directly access _items and sort the list, what breaks when replacing ArrayStack with LinkedStack?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. **push/pop và quy tắc LIFO** là đặc tả hành vi; **mảng động, nút liên kết, con trỏ và bố trí bộ nhớ** là chi tiết biểu diễn/cài đặt.
-2. Không. Với list.pop(0), lấy đầu thường **O(n)** do dịch chuyển phần tử; với deque, lấy đầu thường **O(1)**.
-3. **Bất biến biểu diễn bị vi phạm**: biến đếm không phản ánh đúng số nút thực tế; cần sửa thao tác cập nhật _size hoặc chuỗi liên kết.
-4. Vì yêu cầu **duyệt theo thứ tự tăng dần** cũng phải được ghi vào đặc tả. Bảng băm thuận tra cứu đúng khóa; cây tìm kiếm cân bằng có thể thuận cho truy vấn theo thứ tự.
-5. Mã gọi đã phụ thuộc vào biểu diễn cụ thể. LinkedStack không có cùng danh sách _items; hơn nữa việc sửa nội bộ có thể đi vòng qua hợp đồng và phá vỡ quy tắc stack.
+1. **push/pop and the LIFO rule** belong to the behavioral specification; **dynamic arrays, linked nodes, pointers, and memory layout** are representation/implementation details.
+2. No. With list.pop(0), dequeuing from the front is usually **O(n)** due to shifting elements; with deque, front removal is typically **O(1)**.
+3. **The representation invariant is violated**: the counter does not reflect the actual number of nodes; either the _size update or node linking must be fixed.
+4. Because the **ascending-order traversal** requirement must also be part of the specification. Hash tables favor exact-key lookup; balanced search trees favor ordered queries.
+5. Caller code depended on a specific representation. LinkedStack has no _items list; moreover, direct internal mutation bypasses the contract and breaks stack rules.
 
 </details>
 
-## Ghi nhớ
+## Key Takeaways
 
-**Giao diện và đặc tả** xác định những gì cấu trúc dữ liệu phải cung cấp cho mã sử dụng; **biểu diễn và cài đặt** quyết định cấu trúc thực hiện các lời hứa đó bằng cách nào. Hai cài đặt có thể **tương đương về hành vi** nhưng khác **độ phức tạp thời gian, bộ nhớ và đặc tính hiệu năng thực tế**. Muốn thiết kế cấu trúc có thể thay thế và kiểm chứng, hãy viết rõ **hợp đồng thao tác**, giữ **bất biến biểu diễn**, rồi lựa chọn cách lưu trữ theo khối lượng công việc cần xử lý.
+**Interfaces and specifications** define what a data structure must provide to callers; **representations and implementations** decide how the structure fulfills those promises. Two implementations can be **behaviorally equivalent** while differing in **time complexity, memory footprint, and practical performance characteristics**. To design structures that are replaceable and verifiable, write clear **operation contracts**, enforce **representation invariants**, and choose storage according to the workload.

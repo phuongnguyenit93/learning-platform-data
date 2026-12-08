@@ -1,34 +1,34 @@
-# Đánh giá GC, heap, metaspace và native memory cho ứng dụng Java trên Alibaba Cloud
+# Evaluating GC, Heap, Metaspace, and Native Memory for Java Applications on Alibaba Cloud
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Vẽ được bản đồ bộ nhớ của một tiến trình **HotSpot JVM**: Java heap, metaspace, compressed class space, code cache, direct/mapped buffers, thread stacks, JVM internal/GC structures và bộ nhớ thư viện native.
-2. Phân biệt đúng **used, committed, reserved, max, RSS/RES, cgroup memory.current và container memory working set**; không cộng chúng thành một tổng không có ý nghĩa.
-3. Đọc dấu hiệu **young/mixed/full GC, allocation rate, promotion, old-gen sau GC, pause time, throughput và CPU overhead**, kể cả sự khác biệt về cách quan sát của G1 và ZGC.
-4. Chọn GC phù hợp cho ứng dụng Spring Boot trên **Alibaba Cloud ECS, ACK hoặc SAE**, dựa trên JDK thực tế, heap size, p95/p99 latency, CPU và chi phí thay vì một “bộ cờ tốt nhất” chung.
-5. Chẩn đoán **java.lang.OutOfMemoryError: Java heap space**, **Metaspace**, **Direct buffer memory**, **unable to create native thread** và **ACK OOMKilled** là các tình huống có cơ chế khác nhau.
-6. Sử dụng có kiểm soát **jcmd, JFR, GC unified logging, heap histogram/dump, MemoryMXBean, BufferPoolMXBean và Native Memory Tracking (NMT)**.
-7. Biết giới hạn của NMT, heap dump và ARMS: thư viện JNI/native allocator, memory-mapped pages, file cache và thread stack không hiển thị đầy đủ trên các bảng JVM non-heap thông thường.
-8. Lập **memory budget** an toàn giữa heap, off-heap, metaspace, stacks, code cache, agent, GC structures và các tiến trình phụ dưới memory limit của Pod/cgroup.
-9. Kết nối dữ liệu **ARMS JVM Monitoring, Managed Service for Prometheus, SLS, CloudMonitor và sự kiện ACK**, tránh nhầm một biểu đồ heap ổn định với container không thể OOM.
-10. Thực hành quy trình đo trước–sau, xây dựng alert/runbook, tối ưu cấu hình và cân nhắc chi phí khi tăng tài nguyên hoặc đổi GC.
+1. Map out the memory layout of a **HotSpot JVM** process: Java heap, metaspace, compressed class space, code cache, direct/mapped buffers, thread stacks, JVM internal/GC structures, and native library memory.
+2. Correctly distinguish **used, committed, reserved, max, RSS/RES, cgroup `memory.current`, and container memory working set**; never sum them into a meaningless total.
+3. Read signals of **young/mixed/full GC, allocation rate, promotion, post-GC old-gen occupancy, pause time, throughput, and CPU overhead**, including observability differences between G1 and ZGC.
+4. Select an appropriate GC for Spring Boot applications on **Alibaba Cloud ECS, ACK, or SAE** based on the actual JDK, heap size, p95/p99 latency, CPU, and cost rather than a generic "best flags" list.
+5. Diagnose **`java.lang.OutOfMemoryError: Java heap space`**, **`Metaspace`**, **`Direct buffer memory`**, **`unable to create native thread`**, and **ACK `OOMKilled`** as distinct failure mechanisms.
+6. Use **`jcmd`, JFR, GC unified logging, heap histograms/dumps, `MemoryMXBean`, `BufferPoolMXBean`, and Native Memory Tracking (NMT)** safely under controlled conditions.
+7. Recognize the limitations of NMT, heap dumps, and ARMS: JNI/native allocators, memory-mapped pages, file caches, and thread stacks are not fully visible in standard JVM non-heap panels.
+8. Build a safe **memory budget** balancing heap, off-heap, metaspace, stacks, code cache, agents, GC structures, and auxiliary processes under the Pod/cgroup memory limit.
+9. Correlate data across **ARMS JVM Monitoring, Managed Service for Prometheus, SLS, CloudMonitor, and ACK events**, avoiding mistaking a flat heap chart for an OOM-proof container.
+10. Practice a before-and-after measurement workflow, build alerts/runbooks, tune configurations, and weigh cost trade-offs when adding resources or changing GC.
 
-> **Phạm vi:** Bài minh họa chủ yếu **OpenJDK/HotSpot Java 21** và ứng dụng Java/Spring Boot triển khai trên Alibaba Cloud. Những flag/metrics khác biệt giữa OpenJDK 17, 21, 23, 24, 25, GraalVM Native Image và các bản phân phối JVM phải được kiểm tra trên đúng runtime. Ví dụ giá trị bộ nhớ, thời gian, RPS và chi phí là số **giả định phục vụ học tập**, không phải thông số mặc định hay SLA của Alibaba Cloud.
+> **Scope:** This lesson primarily illustrates **OpenJDK/HotSpot Java 21** and Java/Spring Boot applications deployed on Alibaba Cloud. Differences in flags and metrics across OpenJDK 17, 21, 23, 24, 25, GraalVM Native Image, and other JVM distributions must be verified on the target runtime. Example memory sizes, timings, RPS, and costs are **illustrative values for learning**, not Alibaba Cloud defaults or SLAs.
 
-## 1. Vì sao chỉ nhìn “heap used 60%” là không đủ?
+## 1. Why Watching Only "Heap Used 60%" Is Insufficient
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, học viên thực hành vận hành ứng dụng trên ECS, ACK, container, serverless và các thành phần như OSS, RDS, Tair, MSE. Một Spring Boot service có thể dùng:
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners practice operating applications across ECS, ACK, containers, serverless, and services such as OSS, RDS, Tair, and MSE. A Spring Boot service may use:
 
-- Spring MVC/Tomcat với số lượng request threads lớn;
-- JDBC/HikariCP, các TLS connections tới RDS/Redis/Tair;
-- Netty, Reactor, gRPC hoặc OSS SDK dùng **direct buffers**;
-- Hibernate, Jackson, Spring proxies, dynamic bytecode tạo nhiều class metadata;
-- ARMS Java agent, OpenTelemetry, JNI hoặc các thư viện có native allocations;
-- G1/ZGC và JIT compiler cùng tiêu thụ CPU/bộ nhớ.
+- Spring MVC/Tomcat with large numbers of request threads;
+- JDBC/HikariCP and TLS connections to RDS/Redis/Tair;
+- Netty, Reactor, gRPC, or OSS SDKs using **direct buffers**;
+- Hibernate, Jackson, Spring proxies, and dynamic bytecode generating substantial class metadata;
+- ARMS Java agent, OpenTelemetry, JNI, or libraries with native allocations;
+- G1/ZGC and the JIT compiler consuming both CPU and memory.
 
-Một Pod có memory limit **2 GiB**, cấu hình **-Xmx1536m** và sau GC chỉ còn **900 MiB heap used** vẫn có thể bị Linux cgroup OOMKilled khi tổng bộ nhớ container vượt 2 GiB.
+A Pod with a **2 GiB** memory limit, configured with **`-Xmx1536m`** and showing only **900 MiB heap used** post-GC, can still be killed by Linux cgroup `OOMKilled` when total container memory exceeds 2 GiB.
 
 ~~~mermaid
 flowchart TB
@@ -52,117 +52,117 @@ flowchart TB
     SIDECAR["Sidecar / other container processes / cache"] --> CGROUP
 ~~~
 
-Sơ đồ là **các nguồn đóng góp**, không phải phép cộng chính xác các counters: một số vùng virtual memory được reserved nhưng chưa resident, các công cụ theo dõi có scope chồng/khác nhau. **Sidecar trong container khác có thể có memory limit riêng; quota cấp Pod/cgroup và cách accounting phụ thuộc cấu hình Kubernetes/cgroup.** Đừng cộng máy móc RSS của sidecar vào giới hạn container JVM nếu chúng có cgroup riêng.
+This diagram shows **contributing sources**, not an exact sum of counters: some virtual memory regions are reserved without being resident, and monitoring tools have overlapping or differing scopes. **Sidecars in separate containers may have separate memory limits; Pod/cgroup quotas and accounting depend on Kubernetes/cgroup configuration.** Do not blindly add sidecar RSS into the JVM container's limit if they run in separate cgroups.
 
-### 1.1. Ba câu hỏi đầu tiên khi có sự cố
+### 1.1. Three First Questions During an Incident
 
-| Câu hỏi | Bằng chứng cần | Kết luận chưa được phép |
+| Question | Evidence Needed | Premature Conclusion to Avoid |
 | --- | --- | --- |
-| JVM có ném **OutOfMemoryError** không? | Application logs, exception text, heap dump nếu được tạo | Không có heap dump = không OOM |
-| Container có bị **OOMKilled** không? | Pod lastState/exit code/events, cgroup memory events | Heap đầy là nguyên nhân chắc chắn |
-| Máy/Pod có chậm vì GC không? | GC logs/JFR, pause distribution, allocation, CPU, request latency | GC count tăng = GC đang xấu |
+| Did the JVM throw an **OutOfMemoryError**? | Application logs, exception text, heap dump if generated | No heap dump = no OOM |
+| Was the container **OOMKilled**? | Pod `lastState`/exit code/events, cgroup `memory.events` | Full heap is guaranteed to be the cause |
+| Is the host/Pod slow because of GC? | GC logs/JFR, pause distribution, allocation, CPU, request latency | Higher GC count = GC is broken |
 
-**Java OOME** xảy ra khi một vùng cấp phát của runtime không đáp ứng được yêu cầu. **Linux OOM kill** có thể gửi SIGKILL khi cgroup/node thiếu memory, thường **không có Java exception hoặc cơ hội tạo heap dump**.
+**Java OOME** happens when a runtime allocation region cannot satisfy a request. **Linux OOM kill** can send SIGKILL when the cgroup or node runs out of memory, typically **without a Java exception or chance to write a heap dump**.
 
-### 1.2. Chọn đúng thước đo cho từng mục tiêu
+### 1.2. Choosing the Right Metric for Each Goal
 
-| Mục tiêu | Metric/công cụ phù hợp | Ghi chú |
+| Goal | Suitable Metric / Tool | Notes |
 | --- | --- | --- |
-| Xem object pressure | Heap used sau GC, allocation rate, histogram/JFR | Heap used trước GC chứa cả garbage chưa thu |
-| Xem heap cap | -Xmx / MemoryMXBean max / VM flags | Không đồng nghĩa Pod limit |
-| Xem JVM native footprint | NMT, metaspace, direct buffer, thread count | NMT không thấy hết third-party JNI |
-| Xem **resident memory của tiến trình** | /proc/PID/status, /proc/PID/smaps_rollup, top RSS | Không luôn bằng tổng committed NMT |
-| Xem **memory do container bị tính quota** | cgroup memory.current, memory.stat, memory.events | Bao gồm file cache/kernel charges tùy cgroup |
-| Xem event OOMKilled | Kubernetes Pod events/last termination reason | Kiểm pod/container và node OOM riêng |
-| Xem user-visible impact | ARMS request p95/p99, errors, throughput | Cần nối với JVM/Pod timeline |
+| Observe object pressure | Post-GC heap used, allocation rate, histogram/JFR | Pre-GC heap used includes uncollected garbage |
+| Inspect heap cap | `-Xmx` / `MemoryMXBean` max / VM flags | Not equivalent to Pod limit |
+| Inspect JVM native footprint | NMT, metaspace, direct buffers, thread counts | NMT misses some third-party JNI allocations |
+| Inspect **process resident memory** | `/proc/PID/status`, `/proc/PID/smaps_rollup`, `top` RSS | Does not always equal total NMT committed |
+| Inspect **cgroup quota-charged memory** | cgroup `memory.current`, `memory.stat`, `memory.events` | Includes file cache/kernel charges depending on cgroup |
+| Check `OOMKilled` events | Kubernetes Pod events / last termination reason | Check Pod/container OOM separately from node OOM |
+| Measure user-visible impact | ARMS request p95/p99, errors, throughput | Correlate with JVM/Pod timelines |
 
-## 2. Bản đồ bộ nhớ JVM: heap và các vùng ngoài heap
+## 2. JVM Memory Map: Heap and Off-Heap Regions
 
-### 2.1. Java heap
+### 2.1. Java Heap
 
-Heap chứa object và arrays trong managed Java memory, được collector quản lý. Với **G1**, heap gồm các **regions** có thể đóng vai trò young (eden/survivor), old hoặc humongous. Java object còn được tham chiếu (reachable) là **live**; những object không còn reachable trở thành ứng viên được thu hồi ở lần GC phù hợp.
+The heap holds objects and arrays in managed Java memory governed by the collector. In **G1**, the heap is divided into **regions** acting as young (eden/survivor), old, or humongous. Reachable Java objects are **live**; unreachable objects become candidates for reclamation in a suitable collection.
 
-Các chỉ số:
+Key counters:
 
-- **Heap used:** bytes hiện có trong vùng heap, bao gồm object chưa được GC thu hồi, **không chỉ live set**.
-- **Heap committed:** dung lượng đã được JVM cam kết dùng cho heap; có thể cao hơn used.
-- **Heap max:** giới hạn heap theo JVM ergonomics/-Xmx; chưa chắc mọi memory đã cấp phát/resident.
-- **Live set/post-GC occupancy:** gần với object còn sống sau collector làm công việc tương ứng; cần nhìn qua nhiều chu kỳ chứ không lấy một snapshot.
+- **Heap used:** bytes currently occupying the heap, including uncollected garbage—**not strictly the live set**.
+- **Heap committed:** memory committed by the JVM for the heap; may exceed used.
+- **Heap max:** max heap allowed by JVM ergonomics/`-Xmx`; not all memory is necessarily allocated or resident.
+- **Live set / post-GC occupancy:** approximates surviving objects after relevant collector cycles; inspect across multiple cycles rather than one snapshot.
 
 ~~~text
-Memory used  <== <= memory committed <= memory max (nếu max được định nghĩa)
-Memory committed không bắt buộc bằng process RSS.
-Memory max (-Xmx) không phải giới hạn toàn bộ Java process.
+Memory used  <== <= memory committed <= memory max (if max is defined)
+Memory committed does not necessarily equal process RSS.
+Memory max (-Xmx) is not the limit of the entire Java process.
 ~~~
 
-Điều cần đo là **hình dạng đường cong qua nhiều GC cycles**, không phải chỉ giá trị heap used trước GC. Nếu heap tăng theo RPS rồi giảm về baseline, có thể hoàn toàn bình thường. Nếu **old/live occupancy sau các lần major/mixed/concurrent collection** cứ tăng dưới cùng workload, cần điều tra retention/leak.
+Measure **the curve shape across multiple GC cycles**, not just pre-GC heap used. If heap grows with RPS and drops back to baseline, that can be completely normal. If **old/live occupancy after major/mixed/concurrent collections** climbs steadily under constant workload, investigate retention/leaks.
 
-### 2.2. Metaspace và compressed class space
+### 2.2. Metaspace and Compressed Class Space
 
-**Metaspace** là native-memory area dùng chủ yếu cho class metadata (HotSpot Java 8+). Đối với cấu hình **compressed class pointers**, JVM có vùng **Compressed Class Space** liên quan metadata; một phần lớn *address space reserved* không đồng nghĩa bytes resident.
+**Metaspace** is a native-memory area primarily storing class metadata (HotSpot Java 8+). When **compressed class pointers** are enabled, the JVM maintains a **Compressed Class Space** for class metadata; a large *reserved address space* does not mean resident bytes.
 
-Nguồn tăng metaspace:
+Sources of metaspace growth:
 
-- Ứng dụng tải thêm nhiều classes thực sự cần thiết;
-- Framework tạo proxy/subclass (Spring AOP, Hibernate, Byte Buddy, cglib, dynamic scripting);
-- Ứng dụng dùng hot-reload hoặc plugin tạo **ClassLoader mới** nhưng classloader cũ vẫn bị giữ tham chiếu;
-- Runtime instrumentation/Java agents làm tăng class footprint;
-- Số lượng library/classes lớn trong một monolith hoặc fat JAR.
+- The application loads more legitimate classes;
+- Frameworks generate proxies/subclasses (Spring AOP, Hibernate, Byte Buddy, cglib, dynamic scripting);
+- Hot-reload or plugin systems create **new `ClassLoader`s** while references to old loaders remain retained;
+- Runtime instrumentation or Java agents increase class footprint;
+- Massive library/class counts in a monolith or fat JAR.
 
-**OOME: Metaspace** thường xuất hiện khi metaspace không thể mở rộng/cấp phát, trong đó có trường hợp chạm **-XX:MaxMetaspaceSize**. Nhưng **tăng MaxMetaspaceSize không chữa classloader leak**; nó chỉ dời thời điểm lỗi hoặc tăng memory pressure của Pod.
+**OOME: Metaspace** occurs when metaspace cannot expand or allocate, including hitting **`-XX:MaxMetaspaceSize`**. However, **raising `MaxMetaspaceSize` does not fix a classloader leak**; it only delays the failure or increases Pod memory pressure.
 
-### 2.3. Code cache, compiler và GC structures
+### 2.3. Code Cache, Compiler, and GC Structures
 
-HotSpot JIT compiler sinh machine code ở **code cache**. Đó không phải Java heap, và có các giới hạn như **-XX:ReservedCodeCacheSize**. Khi code cache gần cạn, JVM có thể giảm/tắt compilation và gây thay đổi throughput/latency.
+The HotSpot JIT compiler stores generated machine code in the **code cache**. This sits outside the Java heap and has bounds like **`-XX:ReservedCodeCacheSize`**. When the code cache nears exhaustion, the JVM may throttle or disable compilation, degrading throughput and latency.
 
-Bộ sưu tập GC cần thêm native structures như card tables, remembered sets, marking/relocation metadata, worker thread resources. Chọn G1/ZGC và Xmx ảnh hưởng **không chỉ heap**, mà cả native overhead và CPU.
+Garbage collectors require extra native structures such as card tables, remembered sets, marking/relocation metadata, and worker thread resources. Selecting G1 vs. ZGC and sizing `Xmx` affect **not only the heap**, but also native overhead and CPU.
 
-### 2.4. Direct buffer, mapped memory và JNI
+### 2.4. Direct Buffers, Mapped Memory, and JNI
 
-**java.nio.ByteBuffer.allocateDirect()**, Netty và nhiều transport có thể quản lý native/off-heap memory để giảm copy hoặc thuận tiện I/O. Java BufferPoolMXBeans cho biết **direct/mapped buffer pools** do JDK quản lý; **không bao gồm tất cả** native allocations của Netty/JNI/third-party malloc.
+**`java.nio.ByteBuffer.allocateDirect()`**, Netty, and many transports manage native/off-heap memory to reduce copies or speed up I/O. Java `BufferPoolMXBean`s report JDK-managed **direct/mapped buffer pools**; they **do not include every** native allocation from Netty, JNI, or third-party `malloc`.
 
-- **-XX:MaxDirectMemorySize** áp dụng cho **một số JDK NIO direct buffer allocations**; không phải hard cap cho toàn bộ malloc/native code.
-- Memory-mapped files có thể có virtual memory mapping lớn; lượng pages resident và page-cache accounting phụ thuộc workload/OS.
-- JNI libraries, compression/image codecs, DNS/TLS/allocator, profiling agent có thể cấp native memory ngoài khả năng quan sát trọn vẹn của JVM MemoryMXBeans và NMT.
+- **`-XX:MaxDirectMemorySize`** applies to **certain JDK NIO direct buffer allocations**; it is not a hard cap for all `malloc`/native code.
+- Memory-mapped files can hold huge virtual mappings; resident pages and page-cache accounting depend on workload and OS.
+- JNI libraries, compression/image codecs, DNS/TLS/allocators, and profiling agents can allocate native memory outside full visibility of JVM `MemoryMXBean`s and NMT.
 
-### 2.5. Thread stacks và native threads
+### 2.5. Thread Stacks and Native Threads
 
-Mỗi **platform thread** thường cần stack memory theo cấu hình **-Xss** và hệ điều hành, cộng native thread structures. Thread count tăng mạnh có thể làm RSS/virtual address space/cgroup pressure tăng, dù heap không tăng.
+Each **platform thread** typically requires stack memory sized by **`-Xss`** and the OS, plus native thread structures. Surging thread counts raise RSS, virtual address space, and cgroup pressure even when heap stays flat.
 
-Java **virtual threads** (Java 21) không tương đương mỗi virtual thread = một OS thread stack riêng. Continuations và objects của virtual threads có chi phí riêng, các carrier/platform threads vẫn tồn tại. **Không lấy -Xss × số virtual threads** để dự đoán native stack memory.
+Java **virtual threads** (Java 21) do not map 1:1 to dedicated OS thread stacks. Virtual-thread continuations and objects carry their own costs while carrier/platform threads still exist. **Never multiply `-Xss` × virtual thread count** to estimate native stack memory.
 
-### 2.6. Các vùng dễ bị bỏ sót
+### 2.6. Commonly Overlooked Regions
 
-| Nhóm | Khi nào đáng nghi | Công cụ |
+| Category | When Suspect | Tools |
 | --- | --- | --- |
 | Java heap | Retained objects, caches/listeners/queues | JFR, heap dump/MAT |
-| Metaspace/Class | Dynamic proxies, classloader leak | jcmd VM.metaspace, class stats, NMT |
-| Code cache | JIT code gần limit | JMX code cache, jcmd codecache |
-| Direct buffers | Netty/gRPC/OSS streaming, pooled buffers | BufferPoolMXBean, Netty metrics, NMT/allocator |
-| Thread stacks | Thread-per-request/executor leak | ThreadMXBean, jcmd Thread.print, ps |
-| JNI/malloc | Native libraries, TLS/codec | RSS/smaps, allocator/native profilers |
-| Memory-mapped data | Search/index/cache, large mmap files | /proc/PID/smaps_rollup, memory.stat |
-| Agent/profiler | ARMS/OTel instrumentation, profiling | Agent metrics, NMT baseline/compare |
+| Metaspace/Class | Dynamic proxies, classloader leaks | `jcmd VM.metaspace`, class stats, NMT |
+| Code cache | JIT code nearing limit | JMX code cache, `jcmd codecache` |
+| Direct buffers | Netty/gRPC/OSS streaming, pooled buffers | `BufferPoolMXBean`, Netty metrics, NMT/allocator |
+| Thread stacks | Thread-per-request/executor leaks | `ThreadMXBean`, `jcmd Thread.print`, `ps` |
+| JNI/malloc | Native libraries, TLS/codecs | RSS/smaps, native/allocator profilers |
+| Memory-mapped data | Search/index/cache, large mmap files | `/proc/PID/smaps_rollup`, `memory.stat` |
+| Agents/profilers | ARMS/OTel instrumentation, profiling | Agent metrics, NMT baseline/compare |
 
-## 3. Các con số memory khác nhau: used, committed, reserved, RSS và cgroup
+## 3. Distinguishing Memory Numbers: Used, Committed, Reserved, RSS, and cgroup
 
-### 3.1. MemoryUsage trong Java Management API
+### 3.1. `MemoryUsage` in the Java Management API
 
-Theo **java.lang.management.MemoryUsage**, mỗi memory pool có:
+Per **`java.lang.management.MemoryUsage`**, each memory pool exposes:
 
-| Trường | Ý nghĩa | Cảnh báo |
+| Field | Meaning | Caveat |
 | --- | --- | --- |
-| **init** | Giá trị khởi tạo mà JVM yêu cầu | Không nhất thiết phản ánh RSS |
-| **used** | Bytes thực đang được vùng JVM sử dụng | Heap used có thể gồm garbage |
-| **committed** | Bytes JVM đã cam kết sẵn cho vùng đó | Không đồng nghĩa physical RAM resident |
-| **max** | Giới hạn cấp phát của vùng nếu xác định | Có thể trả **-1** (undefined) |
+| **init** | Initial size requested by the JVM | Does not necessarily reflect RSS |
+| **used** | Bytes currently used in the JVM region | Heap used may include uncollected garbage |
+| **committed** | Bytes guaranteed/committed by the JVM for that region | Does not equal resident physical RAM |
+| **max** | Maximum allocation limit if defined | Can return **-1** (undefined) |
 
-Không tính % usage nếu max=-1. Ví dụ metaspace có thể không có max hữu hạn trừ khi đặt cap; UI đôi khi cần dùng committed thay vì max để vẽ.
+Never compute usage % if `max=-1`. For example, metaspace has no finite `max` unless capped; dashboards often plot `committed` instead of `max`.
 
-### 3.2. Reserved virtual memory không phải RSS
+### 3.2. Reserved Virtual Memory Is Not RSS
 
 ~~~text
-NMT sample (giả lập):
+NMT sample (simulated):
 
 Total: reserved=5,500 MB, committed=1,450 MB
 Java Heap: reserved=2,048 MB, committed=900 MB
@@ -174,26 +174,26 @@ Linux /proc/<PID>/status:
 VmRSS = 1,300,000 kB
 ~~~
 
-**Không cộng reserved 5,5 GB vào “RAM đang dùng” của Pod**. JVM có thể *reserve* vùng địa chỉ ảo lớn phục vụ compressed class space, heap/codes, nhưng chỉ một phần được commit và một phần commit đang resident.
+**Do not add 5.5 GB of reserved virtual memory into the Pod's "RAM in use."** The JVM reserves large virtual address ranges for compressed class space, heap, and code, while only a fraction is committed and only part of committed memory is resident.
 
-### 3.3. Process RSS/RES
+### 3.3. Process RSS / RES
 
-**Resident Set Size (RSS)** là dung lượng pages vật lý đang resident trong address space của process tại thời điểm đo, gồm shared mappings theo accounting của process. Không phải mọi RSS page đều là private physical page chỉ thuộc process này.
+**Resident Set Size (RSS)** is the physical page footprint currently resident in a process's address space, including shared mappings per process accounting. Not every RSS page is private physical memory belonging solely to that process.
 
-Một số nguồn dữ liệu Linux:
+Linux inspection sources:
 
 ~~~bash
-# Chạy trong chính ECS/ACK container có quyền, dùng PID thực.
+# Run inside the authorized ECS/ACK container using the real PID.
 cat /proc/1/status | grep -E 'VmRSS|VmSize|VmData|VmStk|Threads'
 cat /proc/1/smaps_rollup
 ps -o pid,rss,vsz,nlwp,comm -p 1
 ~~~
 
-**PID 1** là JVM chỉ khi entrypoint/container thực sự chạy Java làm PID 1. Nếu entrypoint là shell/supervisor, phải tìm đúng Java PID; không đọc nhầm memory của shell.
+**PID 1** is the JVM only when the container entrypoint launches Java directly as PID 1. If the entrypoint is a shell or supervisor, locate the actual Java PID rather than reading the shell's memory.
 
-### 3.4. cgroup memory trong ACK
+### 3.4. cgroup Memory in ACK
 
-Với Linux **cgroup v2**, dưới cgroup của container thường có:
+Under Linux **cgroup v2**, the container's cgroup typically exposes:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.max
@@ -203,21 +203,21 @@ cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ~~~
 
-Các file trên **phụ thuộc runtime, mount namespace và cgroup version**; ở cgroup v1 sẽ có đường dẫn/tên tương ứng như **memory.limit_in_bytes** và **memory.usage_in_bytes**. Không hardcode cgroup v2 trên mọi node.
+These files **depend on runtime, mount namespace, and cgroup version**; on cgroup v1, look for equivalents such as **`memory.limit_in_bytes`** and **`memory.usage_in_bytes`**. Do not hardcode cgroup v2 paths across every node.
 
-| cgroup v2 value | Cần hiểu |
+| cgroup v2 Value | How to Interpret |
 | --- | --- |
-| **memory.max** | Memory limit; có thể là **max** nếu không có hard limit |
-| **memory.current** | Tổng memory được hạch toán cho cgroup hiện tại |
-| **memory.peak** | Peak cgroup charge (nếu kernel hỗ trợ) |
-| **memory.events: oom_kill** | Có OOM kill tại cgroup; cần xem delta/timeline |
-| **memory.stat: anon/file/slab** | Thành phần anonymous, page cache và kernel allocations |
+| **`memory.max`** | Memory limit; may read **`max`** if no hard limit is set |
+| **`memory.current`** | Total memory currently charged to this cgroup |
+| **`memory.peak`** | Peak cgroup charge (if kernel supports it) |
+| **`memory.events: oom_kill`** | Cgroup OOM kills occurred; inspect deltas and timelines |
+| **`memory.stat: anon/file/slab`** | Breakdown of anonymous pages, page cache, and kernel allocations |
 
-Đối chiếu **cgroup memory current/working set**, process RSS và JVM counters. Các thước đo không bằng nhau vì cache, kernel accounting, tiến trình phụ, shared pages và scope/cgroup khác nhau.
+Cross-check **cgroup `memory.current` / working set**, process RSS, and JVM counters. They do not match numerically because caches, kernel accounting, side processes, shared pages, and cgroup scopes differ.
 
-### 3.5. Một công thức dự toán, không phải đẳng thức giám sát
+### 3.5. A Planning Heuristic, Not a Monitoring Equality
 
-Khi **lập ngân sách** cho một Java container:
+When **budgeting** a Java container:
 
 \[
 L_{\mathrm{container}}
@@ -231,32 +231,32 @@ L_{\mathrm{container}}
 + \mathrm{safety\ margin}.
 \]
 
-Trong đó **L** là memory limit, các M là nhu cầu dự toán **không trùng nhau** của cùng cgroup. Công thức là **capacity planning heuristic**, không lấy số từ hai dashboard cộng trực tiếp mà không loại trừ vùng đo chồng lấn. Đặc biệt **NMT “total committed” có thể đã bao gồm phần heap/metaspace/code/thread**, không cộng NMT total với heap lần nữa.
+Here **L** is the memory limit and the M terms are **non-overlapping** estimated demands within the same cgroup. This is a **capacity planning heuristic**—do not blindly sum numbers from two dashboards without removing overlapping scopes. Specifically, **NMT "total committed" already includes heap, metaspace, code, and threads**—never add NMT total to heap again.
 
-**Mục tiêu quan trọng:** Cgroup charge và memory peak **phải thấp hơn limit với headroom phù hợp**; application SLO vẫn đạt dưới tải đỉnh/rolling update, không chỉ khởi động thành công.
+**Key target:** cgroup charge and peak memory **must remain below the limit with adequate headroom**; application SLOs must still pass under peak traffic and rolling updates, not merely survive startup.
 
-## 4. GC trong Java 21: cơ chế, lựa chọn và những ngộ nhận
+## 4. GC in Java 21: Mechanics, Selection, and Misconceptions
 
-### 4.1. GC là một phần chi phí của ứng dụng
+### 4.1. GC Is Part of Application Overhead
 
-Garbage Collection tự động tìm/thu hồi object không còn được sử dụng. Dù giảm nhiều lỗi quản lý bộ nhớ thủ công, GC **không loại bỏ**:
+Garbage collection automatically finds and reclaims unused objects. While eliminating manual free bugs, GC **does not eliminate**:
 
-- Retention leak: cache/collection/listener giữ object lâu vô hạn;
-- Tải phân bổ object cao do xử lý JSON, ORM, buffers, temporary strings;
-- Native memory leak từ JNI hoặc direct buffers;
-- Thread leak, unbounded queue, connection pool leak;
-- Latency do safepoint, copying, concurrent marking, CPU saturation.
+- Retention leaks: caches/collections/listeners holding objects indefinitely;
+- High object allocation rates from JSON parsing, ORMs, buffers, and temporary strings;
+- Native memory leaks from JNI or direct buffers;
+- Thread leaks, unbounded queues, or connection pool leaks;
+- Latency from safepoints, object copying, concurrent marking, or CPU saturation.
 
-Một JVM có heap lớn hơn có thể thu gom ít lần nhưng giữ RSS lớn hơn và gây **chi phí RAM/Pod scheduling cao hơn**. Heap nhỏ hơn có thể tiết kiệm reservation nhưng gây GC liên tục hoặc OOME. Cần **đo hiệu quả đầu-cuối**.
+A larger heap can reduce collection frequency while increasing RSS and **RAM/Pod scheduling costs**. A smaller heap saves reservation but risks constant GC or OOME. **Measure end-to-end efficiency.**
 
-### 4.2. Young, old, live set, allocation rate
+### 4.2. Young, Old, Live Set, Allocation Rate
 
-Trong **G1**, các vùng:
+In **G1**, regions are partitioned into:
 
-- **Eden:** phần lớn object mới.
-- **Survivor:** object sống qua một số young collections.
-- **Old:** object sống lâu/được promote, hoặc humongous regions.
-- **Humongous:** object lớn hơn hoặc bằng khoảng **nửa G1 region size**, được cấp ở một hoặc nhiều humongous regions.
+- **Eden:** most newly allocated objects.
+- **Survivor:** objects surviving a number of young collections.
+- **Old:** long-lived/promoted objects, or humongous regions.
+- **Humongous:** objects larger than or equal to roughly **half a G1 region size**, allocated across one or more humongous regions.
 
 ~~~mermaid
 flowchart LR
@@ -270,21 +270,21 @@ flowchart LR
     HUM --> MIX
 ~~~
 
-**Young GC count cao không tự khẳng định có vấn đề**. Với throughput và allocation cao, nhiều young collections ngắn có thể tốt hơn một số Full GC rất dài.
+**A high Young GC count alone does not indicate a problem.** Under high throughput and allocation, frequent short young collections are often preferable to rare, very long Full GCs.
 
-### 4.3. G1 là điểm xuất phát hợp lý trên JDK 21
+### 4.3. G1 Is a Sensible Starting Point on JDK 21
 
-Trong HotSpot Java 21, **G1 GC là default collector cho cấu hình server phổ biến**. G1 nhằm cân bằng throughput và thời gian stop-the-world bằng các collection phases và pause-time goal.
+In HotSpot Java 21, **G1 GC is the default collector for common server setups**. G1 balances throughput and stop-the-world pause durations via phased collections and a pause-time target.
 
-Một số điểm cần nhớ từ Oracle **G1 GC Tuning Guide**:
+Key reminders from the Oracle **G1 GC Tuning Guide**:
 
-- **-XX:MaxGCPauseMillis=200** là mục tiêu **mềm** của G1 trong cấu hình tham chiếu, **không phải SLA hoặc upper bound cứng**.
-- Khi heap có nhiều live data và allocation/promotion cao, G1 vẫn có thể pause dài hoặc Full GC.
-- **-Xmn, -XX:NewRatio** và việc cố định young generation có thể phá khả năng G1 tự điều chỉnh pause goals. Không áp cờ legacy CMS/Parallel GC máy móc.
-- G1 cần CPU cycles cho concurrent marking và GC worker threads; CPU throttling do limit của ACK cũng làm kết quả xấu.
-- Humongous allocation có thể làm heap fragmentation/mark cycles xảy ra sớm.
+- **`-XX:MaxGCPauseMillis=200`** is a **soft goal** in reference configurations, **not an SLA or hard upper bound**.
+- With high live data and high allocation/promotion rates, G1 can still hit long pauses or Full GCs.
+- **`-Xmn` and `-XX:NewRatio`** or fixing young generation size can undermine G1's ability to self-tune pause targets. Do not blindly copy legacy CMS/Parallel GC flags.
+- G1 needs CPU cycles for concurrent marking and GC worker threads; ACK CPU throttling degrades G1 performance as well.
+- Humongous allocations can trigger heap fragmentation and premature marking cycles.
 
-Ví dụ cấu hình ban đầu cho lab JDK 21:
+Initial JDK 21 lab configuration example:
 
 ~~~bash
 java \
@@ -295,20 +295,20 @@ java \
   -jar app.jar
 ~~~
 
-**Đây là lab**, không phải template áp mọi Pod. Trước khi thêm MaxGCPauseMillis hãy đo default; **không hạ target xuống 5 ms** nếu không có bằng chứng/benchmark vì throughput và CPU overhead có thể xấu hơn.
+**This is a lab starting point**, not a universal Pod template. Measure defaults before setting `MaxGCPauseMillis`; **do not lower the target to 5 ms** without benchmark proof, as throughput and CPU overhead can worsen.
 
-### 4.4. ZGC theo phiên bản JDK
+### 4.4. ZGC Across JDK Versions
 
-**ZGC** là collector chủ yếu chạy đồng thời để giảm stop-the-world latency, đổi lại có trade-offs về CPU, allocation headroom và footprint. Không giả định mọi bản ZGC giống nhau:
+**ZGC** performs most work concurrently to minimize stop-the-world pauses, trading off CPU, allocation headroom, and memory footprint. Do not assume all ZGC versions behave identically:
 
-| JDK | Đặc điểm ZGC cần biết |
+| JDK | ZGC Characteristics to Know |
 | --- | --- |
-| **Java 17** | ZGC có sẵn nhưng **không phải generational ZGC theo JEP 439** |
-| **Java 21** | Có **Generational ZGC** (JEP 439), cần xác nhận/bật theo flag của bản này |
-| **Java 23** | Generational mode trở thành mặc định cho ZGC theo **JEP 474** |
-| **Java 24+** | Non-generational ZGC mode bị loại theo **JEP 490** |
+| **Java 17** | ZGC exists, but **not Generational ZGC (JEP 439)** |
+| **Java 21** | Introduces **Generational ZGC** (JEP 439); confirm/enable via its release flag |
+| **Java 23** | Generational mode becomes ZGC default under **JEP 474** |
+| **Java 24+** | Non-generational ZGC mode removed under **JEP 490** |
 
-Ví dụ **JDK 21** muốn benchmark Generational ZGC:
+Example on **JDK 21** to benchmark Generational ZGC:
 
 ~~~bash
 java \
@@ -318,50 +318,50 @@ java \
   -jar app.jar
 ~~~
 
-Với **JDK 24/25**, không copy nguyên `-XX:+ZGenerational`; generational mode đã là chế độ ZGC còn lại. Với bản JDK khác/vendor flags có thể bị deprecate, không tồn tại hoặc làm JVM không khởi động; kiểm tra `java -XX:+PrintFlagsFinal -version` / release notes.
+On **JDK 24/25**, do not blindly copy `-XX:+ZGenerational`; generational mode is the sole remaining ZGC mode. Across JDK builds/vendors, flags may be deprecated, removed, or prevent startup; check `java -XX:+PrintFlagsFinal -version` and release notes.
 
-**Không chọn ZGC chỉ vì thấy GC pause thấp** nếu cùng lúc throughput giảm, CPU throttling tăng, cgroup memory sát limit hoặc p99 business không cải thiện.
+**Do not choose ZGC solely for lower GC pauses** if throughput drops, CPU throttling rises, cgroup memory hits its limit, or business p99 fails to improve.
 
-### 4.5. Parallel/Serial GC và các collector khác
+### 4.5. Parallel/Serial GC and Other Collectors
 
-| GC | Đặc tính chính | Thường xem xét khi |
+| GC | Key Characteristics | Typical Use Cases |
 | --- | --- | --- |
-| **G1** | Cân bằng latency/throughput, generational, concurrent phases | Spring Boot services đa số trong lab Java 21 |
-| **ZGC** | Low-latency, phần lớn concurrent; trade-offs CPU/memory | SLO rất nhạy pause và headroom đủ |
-| **Parallel** | Throughput ưu tiên, collection pause có thể dài hơn | Batch jobs hoặc workload ưu tiên tổng throughput |
-| **Serial** | Một GC thread, giản đơn | JVM nhỏ/CPU hạn chế với yêu cầu phù hợp |
-| **Shenandoah** | Low-pause collector ở một số JDK distributions/build | Chỉ khi JDK vendor/build hỗ trợ và đã benchmark |
+| **G1** | Balanced latency/throughput, generational, concurrent phases | Most Spring Boot services in Java 21 labs |
+| **ZGC** | Low-latency, mostly concurrent; CPU/memory trade-offs | Strict pause-sensitive SLOs with ample headroom |
+| **Parallel** | Throughput-focused; collection pauses can be longer | Batch jobs or workloads prioritizing total throughput |
+| **Serial** | Single GC thread, minimal footprint | Small JVMs / constrained CPUs where appropriate |
+| **Shenandoah** | Low-pause collector in certain JDK distributions/builds | Only when supported by vendor/build and benchmarked |
 
-**Không có một GC tốt nhất cho mọi workload**; các tính năng/flag cần xác minh theo runtime build và architecture. Với Java 21, không đề xuất **CMS** như GC hiện hành: collector này đã bị loại ở JDK 14.
+**No single GC fits every workload**; verify availability and flags on your exact runtime build and architecture. On Java 21, do not propose **CMS**: it was removed in JDK 14.
 
-### 4.6. Sự khác nhau của GC event duration
+### 4.6. Differences in GC Event Duration
 
-Trong **ARMS JVM Monitoring**, Alibaba Cloud phân biệt:
+In **ARMS JVM Monitoring**, Alibaba Cloud distinguishes:
 
-- Với các GC không phải ZGC/Shenandoah, nhiều biểu đồ GC duration gắn với **STW pause durations**.
-- Với **ZGC/Shenandoah**, **Pauses** là đoạn STW; **Cycles** có thể là tổng thời gian một chu kỳ concurrent GC — **không đồng nghĩa ứng dụng bị dừng toàn bộ chu kỳ**.
+- For collectors other than ZGC/Shenandoah, many GC duration charts reflect **STW pause durations**.
+- For **ZGC/Shenandoah**, **Pauses** measure STW intervals, whereas **Cycles** measure total concurrent GC cycle duration—**not that the application stopped for the entire cycle**.
 
-Nếu một ZGC cycle kéo dài 800 ms nhưng STW pauses chỉ vài ms, **không được** vẽ một event 800 ms thành “application latency bị pause 800 ms”. Vẫn phải đo throughput/CPU và request p99.
+If a ZGC cycle lasts 800 ms while STW pauses are only a few milliseconds, **never** report an 800 ms event as "800 ms application pause latency." Always check throughput, CPU, and request p99.
 
-### 4.7. So sánh GC bằng cùng điều kiện
+### 4.7. Fair GC Comparisons
 
-Một A/B test G1 vs ZGC chỉ có ý nghĩa khi cố định:
+An A/B test of G1 vs. ZGC is valid only when holding constant:
 
-1. **JDK build/vendor/version** (trừ điều đang test), architecture, container image.
-2. Heap budget/cgroup memory limit đủ hợp lệ cho cả hai.
-3. Pod CPU requests/limits, số replicas, warm-up/JIT.
-4. Payload mix, RPS, concurrency, cache hit rate, data size.
-5. Network/RDS/Tair/p95 dependency của cùng thời kỳ.
-6. JFR/ARMS instrumentation và logging overhead.
-7. Kết quả: p95/p99 API, GC STW p99, allocation rate, GC CPU, RSS peak, throughput, OOM/restarts và **cost/1000 requests**.
+1. **JDK build/vendor/version** (except what is under test), architecture, and container image.
+2. Heap budget / cgroup memory limit valid for both collectors.
+3. Pod CPU requests/limits, replica count, and warm-up/JIT state.
+4. Payload mix, RPS, concurrency, cache hit rates, and dataset size.
+5. Downstream network/RDS/Tair p95 latency during the same period.
+6. JFR/ARMS instrumentation and logging overhead.
+7. Outcomes measured: API p95/p99, GC STW p99, allocation rate, GC CPU, peak RSS, throughput, OOM/restarts, and **cost per 1,000 requests**.
 
-Một collector làm GC pause giảm mà API latency không đổi có thể không đáng để đổi production. Ngược lại, khi ứng dụng đã bị **CPU throttle**, tăng concurrent GC workers có thể tranh CPU với request threads.
+A collector that cuts GC pauses without improving API latency may not justify changing production. Conversely, when already **CPU-throttled**, adding concurrent GC workers can steal CPU from request threads.
 
-## 5. Đọc GC log như một bài điều tra, không chỉ đếm Full GC
+## 5. Reading GC Logs Like an Investigation, Not Just Counting Full GCs
 
-### 5.1. Bật unified logging có kiểm soát
+### 5.1. Enabling Unified Logging Safely
 
-Java 9+ dùng **unified JVM logging**. Ví dụ G1 Java 21:
+Java 9+ uses **unified JVM logging**. Java 21 G1 example:
 
 ~~~bash
 java \
@@ -370,7 +370,7 @@ java \
   -jar /app/app.jar
 ~~~
 
-Nếu chạy container ephemeral không có persistent writable log directory, dùng:
+For ephemeral containers without a persistent writable log directory, use:
 
 ~~~bash
 java -Xmx1g \
@@ -378,84 +378,84 @@ java -Xmx1g \
   -jar /app/app.jar
 ~~~
 
-**Đừng bật `-Xlog:all=trace` trên production**: log volume/CPU overhead có thể rất lớn và SLS ingestion tăng phí. Nếu ghi file, quản lý quyền filesystem, disk/quota, rotation và upload; khi Pod bị xóa logs trong filesystem tạm có thể mất.
+**Never enable `-Xlog:all=trace` in production**: log volume and CPU overhead can be massive, inflating SLS ingestion bills. If writing to files, manage filesystem permissions, disk/quotas, rotation, and shipping; logs in ephemeral container filesystems disappear when Pods are deleted.
 
-### 5.2. Một dòng GC log mẫu
+### 5.2. Anatomy of a Sample GC Log Line
 
 ~~~text
 [2026-11-29T10:02:15.123+0700][125.456s][info][gc]
 GC(42) Pause Young (Normal) (G1 Evacuation Pause) 768M->520M(1024M) 31.5ms
 ~~~
 
-Đây là **log minh họa**, không phải log đã thu từ JVM thật. Các phần:
+This is an **illustrative log**, not captured from a live JVM. Components:
 
-- **GC(42)**: ID event.
-- **Pause Young / G1 Evacuation Pause**: loại GC/cause.
-- **768M → 520M**: heap occupancy trước/sau pause theo định dạng log.
-- **(1024M)**: committed/capacity được log tại thời điểm đó theo GC collector/output.
-- **31.5ms**: thời gian của pause/event đó; không đồng nghĩa p99 request latency.
+- **GC(42)**: event ID.
+- **Pause Young / G1 Evacuation Pause**: GC type and cause.
+- **768M → 520M**: pre- and post-pause heap occupancy per log format.
+- **(1024M)**: logged committed/capacity at that point per collector output format.
+- **31.5ms**: pause/event duration; does not equal p99 request latency.
 
-**Không suy từ một log line rằng live heap = 520M vĩnh viễn**, vì còn các regions/objects được giải phóng ở mixed/concurrent phases và thay đổi workload.
+**Do not conclude from one log line that live heap = 520M permanently**, because regions/objects are also reclaimed in mixed/concurrent phases and as workload shifts.
 
-### 5.3. Các pattern cần nhận diện
+### 5.3. Patterns to Recognize
 
-| Mẫu log/metric | Giả thuyết | Tiếp theo |
+| Log / Metric Pattern | Hypothesis | Next Step |
 | --- | --- | --- |
-| Young GC thường xuyên, pause ngắn | Allocation rate cao hoặc heap nhỏ | So throughput/CPU, JFR allocation hotspots |
-| Old occupancy sau GC tăng ổn định | Retention/leak hoặc dataset lớn dần | Heap dump, GC roots, compare traffic |
-| Mixed GC kéo dài | Nhiều old regions/live data | G1 log phases, promotion/humongous |
-| **Pause Full (G1 Compaction Pause)** | Collector thiếu tiến triển, pressure/fragmentation | Quan sát trước Full GC, heap/live-set |
-| **Evacuation Failure** | Thiếu vùng đích để di chuyển objects | Heap pressure, promotion, tuning |
-| Humongous allocation spikes | Large arrays/buffers làm mark sớm | JFR allocation, payload caps, streaming |
-| ZGC cycles dài nhưng pauses thấp | Concurrent GC work | Đo CPU/throughput; đừng coi cycle là STW |
-| GC log bình thường nhưng RSS tăng | Native/direct/thread/JNI/cache | NMT, cgroup/process memory |
+| Frequent Young GCs, short pauses | High allocation rate or small heap | Check throughput/CPU and JFR allocation hotspots |
+| Post-GC old occupancy rises steadily | Retention/leak or growing working set | Heap dump, GC roots, compare traffic |
+| Prolonged Mixed GCs | High old-region live data | Inspect G1 phase logs, promotion, humongous allocations |
+| **Pause Full (G1 Compaction Pause)** | Collector falling behind; pressure/fragmentation | Inspect pre-Full-GC logs, heap vs. live set |
+| **Evacuation Failure** | Insufficient free destination regions to copy objects | Heap pressure, promotion rate, sizing/tuning |
+| Humongous allocation spikes | Large arrays/buffers trigger early marking | JFR allocations, payload caps, streaming |
+| Long ZGC cycles with tiny pauses | Concurrent GC work | Measure CPU/throughput; do not treat cycle as STW |
+| Normal GC logs while RSS climbs | Native/direct/threads/JNI/caches | NMT, cgroup/process memory |
 
-### 5.4. Chỉ số hiệu suất GC
+### 5.4. GC Performance Indicators
 
-Một số đại lượng thực dụng:
+Practical indicators:
 
-| Đại lượng | Cách hiểu | Cảnh báo |
+| Metric | Interpretation | Caveat |
 | --- | --- | --- |
-| **GC pause p95/p99** | Phân phối thời gian STW | Không đánh đồng với API p99 |
-| **GC throughput** | Phần thời gian hữu ích dành cho ứng dụng so với GC overhead | Concurrent collector cần tính CPU work, không chỉ STW |
-| **Allocation rate** | Bytes objects mới/giây | Cao không nhất thiết leak |
-| **Promotion rate** | Bytes chuyển từ young sang old | Cao có thể làm old pressure tăng |
-| **Post-GC old occupancy** | Retained/occupied sau chu kỳ thu gom có liên quan | Cần so nhiều chu kỳ cùng workload |
-| **Full GC count/duration** | Các đợt reclaim toàn heap | Một lần Full GC không mặc nhiên cần nâng Xmx |
-| **Container memory peak** | Memory charge gần limit | Liên quan OOMKilled, ngoài heap |
-| **CPU throttling** | Cgroup CPU limit chặn CPU work | GC và request đều chịu ảnh hưởng |
+| **GC pause p95/p99** | Distribution of STW pause times | Do not equate with API p99 |
+| **GC throughput** | Useful application time vs. GC overhead | Concurrent collectors incur CPU work beyond STW pauses |
+| **Allocation rate** | Bytes of new objects per second | High rate does not automatically mean leak |
+| **Promotion rate** | Bytes promoted from young to old | High rate increases old-gen pressure |
+| **Post-GC old occupancy** | Occupied/retained bytes after relevant cycles | Compare across multiple cycles under steady load |
+| **Full GC count/duration** | Whole-heap reclamation events | One Full GC does not automatically require raising `Xmx` |
+| **Container memory peak** | Memory charge approaching limit | Linked to `OOMKilled`, beyond heap |
+| **CPU throttling** | Cgroup CPU quota throttling CPU work | Slows both GC and request handling |
 
-Một heuristic cho **STW overhead** trong một cửa sổ đo là:
+A heuristic for **STW overhead** over a measurement window is:
 
 \[
 R_{\mathrm{STW}} \approx
 \frac{\sum \text{GC STW pause durations}}{\text{window wall-clock duration}}.
 \]
 
-Ví dụ 1,2 giây tổng GC STW trong 60 giây → khoảng **2% wall-time pause fraction**. Đây **không phải** phần trăm CPU được GC sử dụng khi có concurrent phases, và các safepoints khác cũng có thể dừng application.
+For example, 1.2 seconds of total GC STW over 60 seconds → roughly **2% wall-time pause fraction**. This is **not** the percentage of CPU spent on GC when concurrent phases run, and other safepoints can also pause the application.
 
-### 5.5. Đừng dùng System.gc() làm phép thử tùy tiện
+### 5.5. Do Not Use `System.gc()` as a Casual Test
 
-`System.gc()` thường là một yêu cầu JVM xem xét collection, **không phải bảo đảm** GC sẽ hoàn tất một kiểu nhất định hoặc mọi vùng native trả RAM ngay. Trên một số runtime/config, explicit GC có thể gây pause đáng kể; sử dụng nó trong endpoint sản xuất để “giảm RAM” là anti-pattern.
+`System.gc()` only requests the JVM to consider collection; it **does not guarantee** a specific collection type or immediate return of native/OS RAM. Under some configs, explicit GC triggers significant pauses; calling it in production endpoints to "free RAM" is an anti-pattern.
 
-Khi phân tích heap dump/histogram, một số lệnh có thể yêu cầu safepoint/full collection trước khi chụp. Hãy ghi rõ **lệnh đã chạy, thời điểm, impact và liệu có làm thay đổi số liệu**.
+When running heap dumps/histograms, some commands force a safepoint or full collection beforehand. Always record **the exact command run, timestamp, impact, and whether it altered metrics**.
 
-### 5.6. Khi nào ưu tiên sửa code thay vì cờ GC?
+### 5.6. When to Fix Code Instead of GC Flags?
 
-- Response building tạo một `List` chứa hàng triệu DTOs → dùng streaming/pagination và hard caps.
-- Cache không có TTL/maxSize → đặt eviction policy, weak/size-bound cache nếu phù hợp.
-- JSON parse large payload tạo nhiều temporary Strings → streaming JSON/deserialization, giảm copy.
-- ORM load entire result set → query paging/streaming, fetch sizes đúng.
-- Unbounded queues / CompletableFuture pending → bounded concurrency/backpressure.
-- Hibernate/Spring proxy creation lặp → reuse factories, fix classloader lifecycle.
+- Response builders constructing a `List` of millions of DTOs → use streaming/pagination and hard caps.
+- Caches lacking TTL/`maxSize` → configure eviction policies, bounded/weak caches where fitting.
+- Large JSON payload parsing creating huge temporary Strings → streaming JSON/deserialization, fewer copies.
+- ORMs loading entire result sets → query paging/streaming and proper fetch sizes.
+- Unbounded queues / pending `CompletableFuture`s → bounded concurrency and backpressure.
+- Repeated Hibernate/Spring proxy generation → reuse factories, fix classloader lifecycles.
 
-**Đổi GC chỉ sau khi đo**; nhiều vấn đề nằm ở **allocation pattern/retention** chứ không phải collector.
+**Change GC only after measuring**; many issues stem from **allocation patterns and retention**, not the collector.
 
-## 6. Heap diagnostics: dùng jcmd, JFR và heap dump đúng lúc
+## 6. Heap Diagnostics: Using `jcmd`, JFR, and Heap Dumps at the Right Time
 
-### 6.1. Chuẩn bị trước khi lấy chứng cứ
+### 6.1. Preparation Before Gathering Evidence
 
-Trên ECS/ACK lab hoặc một tiến trình được phê duyệt:
+On an authorized ECS/ACK lab or target process:
 
 ~~~bash
 java -version
@@ -466,23 +466,23 @@ jcmd 1 VM.flags
 jcmd 1 GC.heap_info
 ~~~
 
-**Thay PID 1 bằng Java PID thực tế.** `jcmd` cần **JDK diagnostic tools** và quyền attach tương thích với process; JRE/minimal image thường không có jcmd, còn Kubernetes securityContext/PID namespaces có thể ngăn attach. Không chèn JDK debug tools và quyền root vào production image chỉ để tiện vận hành; ưu tiên build debug image/ephemeral debug quy trình được security phê duyệt.
+**Replace PID 1 with the actual Java PID.** `jcmd` requires **JDK diagnostic tools** and compatible attach privileges; JRE/minimal images often lack `jcmd`, and Kubernetes `securityContext`/PID namespaces can block attach. Do not bake JDK debug tools and root privileges into production images solely for convenience; use debug image variants or ephemeral debug workflows approved by security.
 
-Lưu ý **`VM.command_line` có thể hiển thị args hoặc system properties chứa secrets** nếu ứng dụng cấu hình sai. Chỉ lưu bản đã redact và hạn chế người có quyền chạy diagnostics.
+Note that **`VM.command_line` can reveal arguments or system properties containing secrets** if misconfigured. Retain only redacted output and restrict who can execute diagnostics.
 
-### 6.2. Heap histogram: thấy kiểu object chiếm bộ nhớ
+### 6.2. Heap Histogram: Seeing Object Types Consuming Heap
 
 ~~~bash
-# Cân nhắc impact High, chọn lúc có phê duyệt.
+# Consider High impact; run with proper approval.
 jcmd 1 GC.class_histogram
 
-# Tùy điều cần quan sát: -all gồm cả objects chưa được thu hồi.
+# Depending on investigation goal: -all includes uncollected objects.
 jcmd 1 GC.class_histogram -all
 ~~~
 
-Theo `jcmd` JDK 21, **GC.class_histogram có impact cao** trên heap lớn; mặc định có thể cần collection/safepoint, còn `-all` kiểm cả unreachable objects nên cách diễn giải khác. Histogram cho biết **class, instance count, shallow bytes**, không chỉ ra chính xác tại sao object còn được giữ.
+Per JDK 21 `jcmd`, **`GC.class_histogram` has high impact** on large heaps; by default it may force a collection/safepoint, while `-all` counts unreachable objects and changes interpretation. Histograms show **class, instance count, and shallow bytes**, not why objects remain retained.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ~~~text
  num     #instances        #bytes      class name
@@ -492,33 +492,33 @@ Ví dụ rút gọn:
 ...
 ~~~
 
-**Số liệu giả lập.** Nhiều byte arrays là bình thường khi app đang xử lý file/JSON; phải so với baseline cùng tải và xác định **retaining references** trước khi gọi leak.
+**Simulated figures.** High byte-array counts are normal during file/JSON processing; compare against a same-load baseline and trace **retaining references** before calling it a leak.
 
-### 6.3. Heap dump để tìm dominators và GC roots
+### 6.3. Heap Dumps to Find Dominators and GC Roots
 
 ~~~bash
-# Chỉ trong lab hoặc theo incident/change approval; cần disk space.
+# Lab only or per incident/change approval; requires disk space.
 jcmd 1 GC.heap_dump /var/diagnostics/java-heap-20261129.hprof
 
-# Java 21: -all tránh yêu cầu full GC trước dump,
-# nhưng bao gồm unreachable objects, làm analysis khác.
+# Java 21: -all skips forcing a full GC before dumping,
+# but includes unreachable objects, altering analysis.
 jcmd 1 GC.heap_dump -all /var/diagnostics/java-heap-all.hprof
 ~~~
 
-**Hai lệnh trên có impact cao**, có thể dừng ứng dụng trong lúc tạo dump, ghi nhiều GB ra disk, tăng I/O, làm Pod hết ephemeral storage và thậm chí đẩy container vượt giới hạn do page cache. **Không chạy bừa** trong production; cần:
+**Both commands are high impact**: they can pause the app while dumping, write gigabytes to disk, spike I/O, exhaust Pod ephemeral storage, and even push the container over its memory limit via page cache. **Never run casually** in production; verify:
 
-1. Đánh giá heap size/disk quota/thời gian pause chấp nhận.
-2. Chọn volume an toàn, riêng tư, có đủ dung lượng; không ghi dump vào thư mục world-readable.
-3. Giới hạn truy cập và thời gian lưu; heap dump thường chứa **token, session, PII, nội dung request, cache**.
-4. Phân tích offline bằng **Eclipse Memory Analyzer (MAT)** hoặc công cụ được tổ chức cho phép.
-5. Tìm **Dominator Tree**, **Retained Heap**, đường tới **GC Roots**; không kết luận chỉ theo shallow size.
-6. So nhiều dumps dưới workloads tương đương, cân nhắc việc heap dump có thể thay đổi heap nếu gây GC.
+1. Acceptable heap size, disk quota, and pause duration.
+2. A private, secure volume with ample space; never write dumps to world-readable paths.
+3. Access restrictions and retention TTLs; heap dumps commonly contain **tokens, sessions, PII, request payloads, and caches**.
+4. Offline analysis with **Eclipse Memory Analyzer (MAT)** or an approved tool.
+5. Inspect **Dominator Tree**, **Retained Heap**, and paths to **GC Roots**; never conclude from shallow size alone.
+6. Compare multiple dumps under equivalent loads, noting whether dumping triggered GC and altered heap state.
 
-**Dominator tree** cho thấy object hoặc cấu trúc giữ sống phần lớn heap. Ví dụ một static `ConcurrentHashMap` giữ hàng triệu `UserSession` có thể là root của retention issue; giảm `-Xmx` không sửa chỗ giữ tham chiếu.
+The **Dominator tree** reveals objects/structures keeping most of the heap alive. For instance, a static `ConcurrentHashMap` holding millions of `UserSession`s may be the root cause; shrinking `-Xmx` will not break that reference.
 
-### 6.4. Tự dump khi Java heap OOME
+### 6.4. Automatic Dump on Java Heap OOME
 
-Ví dụ JVM startup flags:
+Example JVM startup flags:
 
 ~~~bash
 java \
@@ -529,57 +529,57 @@ java \
   -jar app.jar
 ~~~
 
-Giải thích:
+Explanation:
 
-- `HeapDumpOnOutOfMemoryError` yêu cầu HotSpot tạo heap dump khi **một số Java OutOfMemoryError** xảy ra và đủ điều kiện; không bảo đảm dump thành công mọi loại lỗi.
-- `HeapDumpPath` phải writable, có quota đủ và được quản lý bảo mật.
-- `ExitOnOutOfMemoryError` cho ứng dụng thoát khi OOME phù hợp để orchestrator có thể restart theo policy; **không tự sửa data corruption hoặc bảo đảm transaction rollback**.
-- Với **cgroup OOMKilled**, kernel có thể SIGKILL ngay mà **không cho JVM xử lý OOME, dump hay shutdown hook**.
+- `HeapDumpOnOutOfMemoryError` instructs HotSpot to write a heap dump on **eligible Java `OutOfMemoryError`s**; it does not guarantee dumps for every failure mode.
+- `HeapDumpPath` must be writable, adequately quota-sized, and securely managed.
+- `ExitOnOutOfMemoryError` exits the app on eligible OOMEs so the orchestrator can restart it per policy; **it does not fix data corruption or guarantee transaction rollback**.
+- On **cgroup `OOMKilled`**, the kernel may SIGKILL immediately **without giving the JVM a chance to handle OOME, dump, or run shutdown hooks**.
 
-**Không để heap dumps tự động đẩy lên public OSS bucket.** Nếu cần chuyển dump sang OSS, dùng private bucket, RAM role least privilege, encryption, lifecycle retention, audit và approved secure-transfer workflow.
+**Never auto-upload heap dumps to public OSS buckets.** When shipping dumps to OSS, use a private bucket, least-privilege RAM role, encryption, lifecycle retention, auditing, and an approved secure-transfer workflow.
 
-### 6.5. Java Flight Recorder (JFR) cho allocation và GC events
+### 6.5. Java Flight Recorder (JFR) for Allocations and GC Events
 
-JFR thu events của JVM, threads, allocations, GC và nhiều runtime hoạt động với mức chi tiết cấu hình được. Ví dụ Java 21:
+JFR captures JVM, thread, allocation, GC, and runtime events with configurable detail. Java 21 example:
 
 ~~~bash
-# Đo một cửa sổ 2 phút; không chạy vô hạn nếu chưa có disk/retention policy.
+# Record a 2-minute window; never run unbounded without disk/retention policies.
 jcmd 1 JFR.start name=memory-lab settings=profile duration=2m \
   filename=/var/diagnostics/memory-lab.jfr
 
 jcmd 1 JFR.check
 ~~~
 
-Sau đó mở file trong **Java Mission Control (JMC)** hoặc công cụ phân tích JFR đã được phê duyệt. Tìm:
+Open the file in **Java Mission Control (JMC)** or an approved JFR tool. Inspect:
 
-- **Allocation in new TLAB/outside TLAB** hoặc allocation samples;
-- Hot methods call stacks gây allocations;
+- **Allocation in new TLAB / outside TLAB** or allocation samples;
+- Hot method call stacks driving allocations;
 - GC pause events, heap summaries, allocation/copy/promotion pressure;
-- Thread allocation statistics và số thread đang hoạt động;
-- Safepoint/CPU/locks và correlation với request latency.
+- Thread allocation stats and active thread counts;
+- Safepoints, CPU, locks, and correlation with request latency.
 
-**`settings=profile` có overhead hơn `default`**, đồng thời JFR allocations profiling là sampled/aggregated tùy events; không mặc định coi một recorded allocation sample là toàn bộ allocations chính xác byte-for-byte. Đo impact ở staging, tránh ghi không giới hạn trong prod.
+**`settings=profile` incurs higher overhead than `default`**, and JFR allocation profiling is sampled/aggregated depending on event types; do not assume recorded allocation samples equal exact byte-for-byte totals. Measure impact in staging and avoid unbounded production recordings.
 
-### 6.6. Heap có tăng thực sự không?
+### 6.6. Is the Heap Truly Growing?
 
-Một trình tự điều tra hợp lý:
+A sound investigation sequence:
 
-1. Đánh dấu một cửa sổ **warm-up**, không gọi classloading/JIT ban đầu là leak.
-2. Đo RPS, payload mix, cache size và **old/live occupancy sau GC** mỗi vài phút.
-3. So occupancy tại **các thời điểm GC phù hợp**, không so “đầu giờ ngay sau GC” với “cuối giờ trước GC”.
-4. Theo dõi allocation/GC throughput và CPU.
-5. Nếu baseline sau GC tăng đều ở cùng tải, lấy JFR hoặc heap dump trong lab/canary.
-6. Tìm retained objects/GC roots, sửa cache/listeners/streams/collections.
-7. Test sau fix với cùng workload và đủ thời gian, xem old-gen plateau trở lại.
+1. Mark a **warm-up** window; do not mistake initial classloading/JIT for a leak.
+2. Record RPS, payload mix, cache size, and **post-GC old/live occupancy** every few minutes.
+3. Compare occupancy at **matching GC points**, never comparing "early post-GC" against "late pre-GC."
+4. Track allocation/GC throughput and CPU.
+5. If post-GC baseline climbs steadily under constant load, capture JFR or a heap dump in lab/canary.
+6. Trace retained objects/GC roots and fix caches/listeners/streams/collections.
+7. Re-test post-fix under identical load long enough to confirm old-gen plateaus again.
 
-### 6.7. Ví dụ retention leak trong ứng dụng
+### 6.7. Application Retention Leak Example
 
 ~~~java
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class UnboundedCacheExample {
-    // Anti-pattern minh họa: không TTL, maxSize hoặc eviction.
+    // Illustrative anti-pattern: no TTL, maxSize, or eviction.
     private static final Map<String, byte[]> CACHE =
         new ConcurrentHashMap<>();
 
@@ -589,59 +589,59 @@ public final class UnboundedCacheExample {
 }
 ~~~
 
-Nếu mỗi request thêm một key mới vào `CACHE`, live heap có thể tăng không giới hạn. **Sửa bằng cache bounded có TTL/size/weight hợp lý**, không lấy OOME làm cơ chế eviction. Với dữ liệu lớn, cân nhắc **Tair** làm external cache nhưng vẫn cần chính sách key TTL, serialization size và network/cost budget.
+If every request inserts a new key into `CACHE`, live heap grows unboundedly. **Fix with a bounded cache using appropriate TTL, max size, or weight**, rather than letting OOME act as eviction. For large datasets, consider **Tair** as an external cache while still enforcing key TTLs, serialization size limits, and network/cost budgets.
 
-### 6.8. Không dùng heap dump để giải thích mọi dạng OOM
+### 6.8. Do Not Use Heap Dumps to Explain Every OOM
 
-| Sự cố | Heap dump giúp gì? | Công cụ ưu tiên thêm |
+| Incident | How Does a Heap Dump Help? | Priority Additional Tools |
 | --- | --- | --- |
-| Java heap OOME | Thường hữu ích để tìm retained objects | GC logs, JFR, MAT |
-| Metaspace OOME | Có thể thấy ClassLoader roots | VM.metaspace/show-loaders, class loading |
-| Direct buffer OOME | Có thể thấy ByteBuffer wrappers, không đủ tất cả native bytes | BufferPoolMXBean, NMT, Netty allocator |
-| Unable to create native thread | Có thể không giúp | Thread count, -Xss, pids/cgroup, ulimit |
-| ACK OOMKilled, heap ổn định | Có thể không có dump | cgroup memory.current/stat, RSS, NMT |
-| Third-party JNI leak | Heap dump thường không thấy nguồn chính | Native allocator profiling, smaps/RSS |
+| Java heap OOME | Usually helpful for finding retained objects | GC logs, JFR, MAT |
+| Metaspace OOME | Can reveal `ClassLoader` roots | `VM.metaspace`/`show-loaders`, class loading |
+| Direct buffer OOME | Shows `ByteBuffer` wrappers, not all native bytes | `BufferPoolMXBean`, NMT, Netty allocator |
+| Unable to create native thread | Usually unhelpful | Thread count, `-Xss`, pids/cgroup, ulimit |
+| ACK `OOMKilled`, flat heap | Dump may not exist | cgroup `memory.current`/`stat`, RSS, NMT |
+| Third-party JNI leak | Heap dump usually misses main source | Native allocator profiling, smaps/RSS |
 
-## 7. Metaspace: class loading, classloader retention và code cache
+## 7. Metaspace: Class Loading, ClassLoader Retention, and Code Cache
 
-### 7.1. Khi nào metaspace tăng là bình thường?
+### 7.1. When Is Metaspace Growth Normal?
 
-Với Spring Boot, startup có thể tải hàng chục nghìn classes do dependencies, auto-configuration, proxy, Hibernate/Jackson và các thư viện. JVM cũng có thể tải class theo nhu cầu sau khi warm-up.
+In Spring Boot, startup can load tens of thousands of classes across dependencies, auto-configurations, proxies, Hibernate/Jackson, and libraries. The JVM may also load classes lazily after warm-up.
 
-**Dấu hiệu bình thường:** metaspace committed/used tăng khi startup, sau đó ổn định hoặc thay đổi nhỏ; loaded class count có tốc độ tăng giảm theo workload, class unloading có thể xuất hiện sau các collection phù hợp.
+**Normal pattern:** metaspace committed/used rises at startup, then plateaus or shifts slightly; loaded class counts stabilize with occasional class unloading after appropriate collections.
 
-**Dấu hiệu cần điều tra:** loaded class count, metaspace used/committed và số classloaders tăng liên tục qua nhiều giờ **dù traffic không đổi** hoặc sau mỗi lần reload/compile scripts. Có thể là:
+**Pattern requiring investigation:** loaded class counts, metaspace used/committed, and classloader counts climb steadily over hours **despite steady traffic** or after each script reload/compile. Potential causes:
 
-- ClassLoader leak: static singleton, ThreadLocal, thread pool hoặc listener giữ classloader cũ;
-- Dynamic proxy generation theo từng request thay vì tái sử dụng;
-- Groovy/Janino/bytecode generation theo payload không có bounded cache;
-- Repeated deployment/hot reload tạo các lớp/loader mới;
-- Agent instrumentation thay đổi hoặc classloader isolation bất thường.
+- ClassLoader leak: static singletons, `ThreadLocal`s, thread pools, or listeners retaining old classloaders;
+- Per-request dynamic proxy generation instead of caching/reusing;
+- Unbounded Groovy/Janino/bytecode generation per payload;
+- Repeated deployments/hot reloads allocating new loaders;
+- Agent instrumentation growth or unusual classloader isolation.
 
-### 7.2. MetaspaceSize không phải kích thước bộ nhớ cố định
+### 7.2. `MetaspaceSize` Is Not a Fixed Memory Size
 
-| Flag | Diễn giải | Lưu ý |
+| Flag | Explanation | Note |
 | --- | --- | --- |
-| **-XX:MetaspaceSize** | Ngưỡng ban đầu liên quan quyết định thu gom metadata/class unloading | Không phải “initial reserved metaspace = đúng N MiB” |
-| **-XX:MaxMetaspaceSize** | Giới hạn metaspace/class metadata theo runtime | Cấu hình quá thấp có thể gây OOME: Metaspace |
-| **-XX:CompressedClassSpaceSize** | Giới hạn vùng compressed class space khi tính năng có hiệu lực | Reserved virtual space không đồng nghĩa RSS |
-| **-XX:+ClassUnloading** | Cho phép class unloading theo collector khi được hỗ trợ | Chỉ gỡ class nếu classloader/class không còn reachable |
+| **`-XX:MetaspaceSize`** | Initial threshold related to triggering metadata collection / class unloading | Not "initial reserved metaspace = exact N MiB" |
+| **`-XX:MaxMetaspaceSize`** | Runtime cap on metaspace/class metadata | Setting too low can trigger OOME: Metaspace |
+| **`-XX:CompressedClassSpaceSize`** | Caps compressed class space when active | Reserved virtual space does not equal RSS |
+| **`-XX:+ClassUnloading`** | Enables class unloading per collector when supported | Unloads classes only if classloader/classes become unreachable |
 
-**Không bắt đầu bằng MaxMetaspaceSize=128m để ép tiết kiệm memory** cho Spring Boot nhiều dependencies mà chưa đo. Nếu giới hạn cgroup nhỏ, cần tính metaspace trong ngân sách; nhưng cắt quá sát là tạo **lỗi mới**, không phải tối ưu.
+**Do not start with `MaxMetaspaceSize=128m` to "save memory"** on a dependency-heavy Spring Boot app without measuring. If cgroup limits are tight, include metaspace in the budget; arbitrarily capping it too tight creates **new outages**, not optimizations.
 
-### 7.3. Công cụ đo lớp và classloader
+### 7.3. Tools for Measuring Classes and ClassLoaders
 
 ~~~bash
-# Java 21, quyền attach phù hợp, dùng PID thực.
+# Java 21, proper attach permissions, use actual PID.
 jcmd 1 VM.metaspace basic
 jcmd 1 VM.metaspace show-loaders
 jcmd 1 VM.metaspace show-loaders show-classes
 jcmd 1 Compiler.codecache
 ~~~
 
-Theo JDK 21 `jcmd`, **VM.metaspace basic** có thể in summary mà không cần safepoint; bản chi tiết `show-loaders/show-classes` có **impact và output lớn**, đặc biệt app tải rất nhiều classes. Không chạy show-classes liên tục trên sản phẩm production có latency nhạy.
+Per JDK 21 `jcmd`, **`VM.metaspace basic`** can print summaries without a safepoint; detailed `show-loaders`/`show-classes` carries **higher impact and massive output**, especially in class-heavy apps. Never run `show-classes` continuously in latency-sensitive production.
 
-### 7.4. Phân tích một classloader leak giả định
+### 7.4. Analyzing a Hypothetical ClassLoader Leak
 
 ~~~text
 After 10 minutes:
@@ -655,20 +655,20 @@ After 2 hours (same traffic pattern):
   Metaspace used:        650 MB
 ~~~
 
-**Số liệu giả lập.** Đặt câu hỏi:
+**Simulated numbers.** Questions to ask:
 
-1. ClassLoaders mới thuộc package/plugin nào? Chúng đã được close/deregister chưa?
-2. Có ThreadLocal hoặc static map giữ reference tới class/loader?
-3. Có bytecode/proxy generation mỗi request?
-4. Class unloading hoạt động như kỳ vọng không?
-5. Metaspace committed tăng liên tục hay fragmentation/reservation chỉ tăng?
-6. Application có “hot deployment” lặp không, và agent version có thay?
+1. Which package/plugin owns the new `ClassLoader`s? Are they closed/deregistered?
+2. Are `ThreadLocal`s or static maps retaining references to classes/loaders?
+3. Is bytecode/proxy generation running per request?
+4. Is class unloading functioning as expected?
+5. Is metaspace committed growing continuously, or only fragmentation/reservation?
+6. Is the app doing repeated "hot deployments," or did an agent version change?
 
-### 7.5. Dấu hiệu code cache có vấn đề
+### 7.5. Signs of Code Cache Issues
 
-Nếu code cache đạt giới hạn, có thể xuất hiện log cảnh báo code cache full và compilation bị vô hiệu hóa/tạm dừng. Ứng dụng tiếp tục chạy nhưng throughput/latency có thể xấu do interpreter/JIT behavior.
+When the code cache fills up, warnings appear and JIT compilation may be disabled or paused. The app keeps running, but throughput and latency degrade due to interpreter/JIT fallback.
 
-Kiểm tra:
+Check with:
 
 ~~~bash
 jcmd 1 Compiler.codecache
@@ -676,71 +676,71 @@ jcmd 1 Compiler.queue
 jcmd 1 VM.flags
 ~~~
 
-**Không nhầm code cache với cache ứng dụng (Caffeine/Tair)**. Code cache lưu compiled machine code, thường không được giải quyết bằng việc xoá cache nghiệp vụ.
+**Do not confuse code cache with application caches (Caffeine/Tair).** Code cache stores JIT-compiled machine code and is unaffected by clearing business caches.
 
-### 7.6. Class metadata và heap có tương tác
+### 7.6. Class Metadata and Heap Interact
 
-ClassLoaders là Java objects trên heap, nhưng metadata classes tương ứng nằm trong native metaspace. Một heap dump có thể giúp tìm **GC roots giữ classloader**, trong khi NMT/VM.metaspace giúp lượng hóa **metadata memory**. Muốn sửa classloader leak, cần **cả hai góc nhìn**, không chỉ tăng một cờ JVM.
+`ClassLoader`s are Java objects on the heap, while their class metadata lives in native metaspace. A heap dump reveals **GC roots retaining a classloader**, while NMT/`VM.metaspace` quantifies **metadata memory**. Fixing a classloader leak requires **both views**, not tweaking a single JVM flag.
 
-### 7.7. Cách khắc phục theo nguyên nhân
+### 7.7. Fixes by Root Cause
 
-| Nguyên nhân | Cách sửa đúng | Cách chữa tạm rủi ro |
+| Root Cause | Proper Fix | Risky Band-Aid |
 | --- | --- | --- |
-| Proxy tạo không giới hạn | Cache generated classes theo signature hợp lệ, reuse factory | Nâng MaxMetaspaceSize vô hạn |
-| Custom ClassLoader không close | Hủy references, thread pools, listeners | Restart mỗi giờ không điều tra |
-| ThreadLocal giữ classloader | remove/cleanup đúng lifecycle | System.gc liên tục |
-| Agent instrumentation tăng | Test/upgrade agent theo compatibility, giảm unnecessary instrumentation | Tắt tất cả observability không có replacement |
-| Legitimate many classes | Sizing metaspace vừa đủ, loại dependencies không dùng | Đặt limit quá thấp |
+| Unbounded proxy generation | Cache generated classes by valid signature, reuse factories | Raise `MaxMetaspaceSize` endlessly |
+| Unclosed custom `ClassLoader` | Clear references, thread pools, listeners | Hourly restarts without investigation |
+| `ThreadLocal` retaining loader | Call `remove()`/clean up per lifecycle | Repeated `System.gc()` |
+| Agent instrumentation bloat | Test/upgrade agent compatibility, trim unneeded instrumentation | Disable all observability with no replacement |
+| Legitimately large class count | Size metaspace accurately, prune unused dependencies | Set an overly tight cap |
 
-## 8. Native Memory Tracking, direct buffer và phần “mất tích” khỏi biểu đồ heap
+## 8. Native Memory Tracking, Direct Buffers, and What Goes "Missing" from Heap Charts
 
-### 8.1. NMT có và không có khả năng gì?
+### 8.1. What NMT Can and Cannot Do
 
-**Native Memory Tracking (NMT)** là tính năng của HotSpot giúp phân nhóm **bộ nhớ do JVM tự quản lý**, ví dụ Java Heap, Class, Thread, Code, GC, Compiler, Internal, Symbol và các nhóm phụ thuộc JDK.
+**Native Memory Tracking (NMT)** is a HotSpot feature categorizing **JVM-managed native memory**, such as Java Heap, Class, Thread, Code, GC, Compiler, Internal, Symbol, and JDK-specific groups.
 
-**Giới hạn quan trọng theo Oracle:** NMT **không theo dõi toàn bộ native allocations của third-party native code/JNI**, nhiều JDK native libraries và không cung cấp toàn bộ physical RSS. Vì vậy:
+**Critical limitation per Oracle:** NMT **does not track all native allocations in third-party native code/JNI**, many JDK native libraries, or report full physical RSS. Therefore:
 
-- NMT heap reserved/committed **không tương đương heap used**.
-- NMT total committed **không tương đương process RSS/cgroup memory**.
-- NMT không phát hiện được mọi native leak trong library không do HotSpot allocator quản lý.
-- NMT có overhead **khoảng 5–10% theo Oracle** trong một số điều kiện; phải đo khi áp dụng.
+- NMT heap reserved/committed **does not equal heap used**.
+- NMT total committed **does not equal process RSS or cgroup memory**.
+- NMT will miss native leaks inside allocators not managed by HotSpot.
+- NMT adds **roughly 5–10% overhead per Oracle** under certain conditions; measure before enabling broadly.
 
-### 8.2. Bật NMT từ JVM startup
+### 8.2. Enabling NMT at JVM Startup
 
 ~~~bash
-# LAB/staging: summary thông thường ít chi tiết hơn detail.
+# Lab/staging: summary has less detail/overhead than detail.
 java \
   -XX:NativeMemoryTracking=summary \
   -Xmx1024m \
   -jar app.jar
 ~~~
 
-Trong một lần điều tra có phê duyệt:
+During an approved investigation:
 
 ~~~bash
-# Cần khởi động JVM với -XX:NativeMemoryTracking=detail trước.
+# Requires starting the JVM with -XX:NativeMemoryTracking=detail first.
 java -XX:NativeMemoryTracking=detail -Xmx1024m -jar app.jar
 ~~~
 
-**Không thể bật lại NMT từ trạng thái off cho một JVM đang chạy chỉ bằng jcmd**. `jcmd VM.native_memory shutdown` có thể dừng tracking, nhưng không thể bật NMT lại theo cách đó. Nếu JVM khởi động `NMT=off`, muốn dùng NMT cần rollout/restart tiến trình với startup flag; cân nhắc giảm rủi ro bằng **canary replica**.
+**You cannot turn NMT on from `off` in a running JVM via `jcmd`.** `jcmd VM.native_memory shutdown` can stop tracking, not enable it. If a JVM started with `NMT=off`, using NMT requires restarting/rolling out with the startup flag; reduce risk using a **canary replica**.
 
-### 8.3. Đo summary, baseline và diff
+### 8.3. Measuring Summary, Baseline, and Diff
 
 ~~~bash
 jcmd 1 VM.native_memory summary scale=MB
 jcmd 1 VM.native_memory baseline
 
-# Sau một khoảng tải đại diện:
+# After a representative load interval:
 jcmd 1 VM.native_memory summary.diff scale=MB
 
-# Chỉ khi startup detail và được phê duyệt:
+# Only when started with detail and approved:
 jcmd 1 VM.native_memory detail scale=MB
 jcmd 1 VM.native_memory detail.diff scale=MB
 ~~~
 
-Một baseline ngay sau JVM startup có thể gây diễn giải sai vì **classloading/JIT** vẫn đang warm-up. Tốt hơn tạo baseline **sau warm-up** và so dưới cùng RPS, cache state, batch schedule và memory pressure.
+Taking a baseline immediately after JVM startup can mislead because **classloading and JIT** are still warming up. Create the baseline **after warm-up** and compare under matching RPS, cache state, batch schedules, and memory pressure.
 
-### 8.4. Đọc NMT categories
+### 8.4. Reading NMT Categories
 
 ~~~text
 Native Memory Tracking (illustrative, NOT a real JVM capture):
@@ -755,19 +755,19 @@ Total: reserved=5120MB, committed=1420MB
 - Internal/Other/NMT/... (remaining categories)
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **Java Heap**: reservation thường bám theo heap max; committed có thể mở rộng/thu lại tùy collector.
-- **Class**: thường có compressed class space reservation lớn nhưng committed nhỏ.
-- **Thread**: reserved stack address space có thể lớn hơn pages đã được dùng.
-- **Code/GC**: code cache và bộ nhớ cấu trúc collector, liên quan JVM selection/cấu hình.
-- **Other/Internal**: không coi mọi thành phần đều là “mysterious leak”; so baseline/diff.
+- **Java Heap:** reservation usually follows max heap; committed expands/shrinks per collector.
+- **Class:** often shows large compressed class space reservation with small committed bytes.
+- **Thread:** reserved stack address space can exceed pages actually touched.
+- **Code/GC:** code cache and collector structures tied to JVM selection/flags.
+- **Other/Internal:** do not label every entry a "mysterious leak"; inspect baseline diffs.
 
-Không gộp `Class reserved + heap reserved + thread reserved` rồi suy ra container cần RAM tương đương. NMT chỉ báo nhóm có nghĩa theo **HotSpot version/build**; các nhãn có thể thay đổi.
+Never sum `Class reserved + heap reserved + thread reserved` and claim the container needs that much RAM. NMT categories vary by **HotSpot version/build**; labels may differ.
 
-### 8.5. Direct memory có thể lớn dù heap nhỏ
+### 8.5. Direct Memory Can Be Huge Even When Heap Is Small
 
-Ví dụ một Netty/gRPC/OSS streaming service:
+Example Netty/gRPC/OSS streaming service:
 
 ~~~text
 Heap used after GC:       600 MiB
@@ -778,43 +778,43 @@ Thread stacks, Code, GC, allocator ... further usage
 Container memory.current: 1.85 GiB of 2 GiB limit
 ~~~
 
-**Các con số mô phỏng**. Không điều trị bằng cách tăng Xmx lên 1,5 GiB: điều này có thể làm container chạm OOM sớm hơn. Các điểm điều tra:
+**Simulated numbers.** Do not "treat" this by raising `Xmx` to 1.5 GiB: that pushes the container into OOM sooner. Investigation steps:
 
-1. `BufferPoolMXBean`: direct pool **memoryUsed/totalCapacity/count** trend.
-2. Netty pooled allocator metrics, leak detection trong **lab** nếu framework hỗ trợ.
-3. In-flight gRPC/HTTP requests, concurrency, streaming payload caps.
-4. RefCounted buffer lifecycle: có `release()` đúng khi ownership chuyển không?
-5. JNI/native code allocator và NMT diff nếu direct pool không giải thích hết.
-6. RSS/cgroup anon/file/slab và ảnh hưởng file cache.
+1. `BufferPoolMXBean`: check direct pool **`memoryUsed`/`totalCapacity`/`count`** trends.
+2. Netty pooled allocator metrics and leak detection in **lab** if supported.
+3. In-flight gRPC/HTTP requests, concurrency, and streaming payload caps.
+4. `RefCounted` buffer lifecycles: is `release()` always called across ownership transfers?
+5. JNI/native allocators and NMT diffs if direct pools do not explain everything.
+6. RSS/cgroup `anon`/`file`/`slab` and file cache effects.
 
-### 8.6. MaxDirectMemorySize không chặn mọi off-heap allocation
+### 8.6. `MaxDirectMemorySize` Does Not Cap Every Off-Heap Allocation
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xmx1g -XX:MaxDirectMemorySize=256m -jar app.jar
 ~~~
 
-Trong HotSpot, giới hạn này liên quan NIO direct buffer allocations. Một thư viện dùng `Unsafe.allocateMemory`, JNI `malloc` hoặc native memory allocator riêng **không mặc nhiên bị chặn bởi cùng giới hạn**. Đối với Netty cần kiểm chính sách `io.netty.maxDirectMemory` và allocator của **phiên bản Netty đang dùng**, không giả định luôn trùng với MaxDirectMemorySize.
+In HotSpot, this limit governs NIO direct buffer allocations. Libraries calling `Unsafe.allocateMemory`, JNI `malloc`, or custom native allocators **are not automatically bounded by it**. For Netty, verify `io.netty.maxDirectMemory` and the allocator behavior of your **exact Netty version**, rather than assuming it always mirrors `MaxDirectMemorySize`.
 
-### 8.7. Native thread exhaustion
+### 8.7. Native Thread Exhaustion
 
-Ví dụ Java process có:
+Suppose a Java process throws:
 
 ~~~text
 java.lang.OutOfMemoryError:
   unable to create native thread: possibly out of memory or process/resource limits reached
 ~~~
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- Native memory/virtual address space dành cho platform thread stacks không đủ;
-- `ulimit -u` / cgroup `pids.max` / host process limits;
-- Executor tạo threads vô hạn, blocking I/O không giải phóng worker;
-- Native thread stack size quá lớn cho số threads;
-- Resource pressure từ các process khác.
+- Insufficient native memory or virtual address space for platform thread stacks;
+- `ulimit -u`, cgroup `pids.max`, or host process limits;
+- Unbounded executors spawning threads, or blocking I/O never releasing workers;
+- Thread stack size too large for the thread count;
+- Resource pressure from co-located processes.
 
-Kiểm tra:
+Checks:
 
 ~~~bash
 ps -o pid,nlwp,rss,vsz,comm -p 1
@@ -824,46 +824,46 @@ cat /sys/fs/cgroup/pids.max
 jcmd 1 Thread.print
 ~~~
 
-Không phải mọi môi trường đều mount `pids.*` ở path trên. **Đừng vội hạ -Xss xuống cực thấp**: stack overflow có thể xuất hiện và hành vi của platform/virtual threads khác nhau. Ưu tiên bounded executors, backpressure và điều chỉnh thread count.
+Not every environment mounts `pids.*` at that exact path. **Do not slash `-Xss` drastically**: `StackOverflowError` may appear, and platform vs. virtual threads behave differently. Prefer bounded executors, backpressure, and right-sized thread counts.
 
-### 8.8. Khi NMT không giải thích RSS tăng
+### 8.8. When NMT Does Not Explain Rising RSS
 
-Nếu NMT categories không tăng đáng kể nhưng RSS/cgroup memory vẫn tăng:
+If NMT categories stay flat while RSS/cgroup memory climbs:
 
-1. Kiểm tra **NMT đã bật** và baseline có cùng workload.
-2. So `/proc/PID/smaps_rollup`, **Rss/Private_Dirty/Anonymous** theo kernel/version.
-3. So cgroup `memory.stat anon/file/slab`, file cache có đang tăng vì I/O không.
-4. Xem direct buffer pools, mmap, JNI/native libraries và profiling agents.
-5. Xem Linux allocator arenas/fragmentation và native malloc nếu có quyền/profiler.
-6. Kiểm các processes khác trong container (shell/supervisor) và Pods cùng node.
-7. Không lấy phần chênh lệch “RSS - NMT committed” làm số bytes chính xác của native leak, vì accounting scope khác nhau.
+1. Verify **NMT is enabled** and baselines share the same workload.
+2. Check `/proc/PID/smaps_rollup` (**`Rss`/`Private_Dirty`/`Anonymous`** per kernel version).
+3. Check cgroup `memory.stat` (`anon`/`file`/`slab`) to see if I/O is growing the file cache.
+4. Inspect direct buffer pools, mmap, JNI/native libraries, and profiling agents.
+5. Check Linux allocator arenas/fragmentation and native `malloc` if authorized profilers exist.
+6. Check other processes in the same container (shell/supervisor) and co-located Pods on the node.
+7. Never take "`RSS - NMT committed`" as an exact byte count of a native leak, since accounting scopes differ.
 
-**Kết luận hợp lệ:** “Có phần bộ nhớ resident chưa được giải thích bởi NMT/JMX hiện tại; cần đo native allocations và cgroup breakdown.” **Kết luận không hợp lệ:** “100% chênh lệch đó chắc chắn là JNI leak.”
+**Valid conclusion:** "There is resident memory unexplained by current NMT/JMX counters; native allocations and cgroup breakdowns must be measured." **Invalid conclusion:** "100% of that gap is definitely a JNI leak."
 
-## 9. JVM memory budget trong Alibaba Cloud ECS, ACK và SAE
+## 9. JVM Memory Budgeting Across Alibaba Cloud ECS, ACK, and SAE
 
-### 9.1. ECS với JVM là một tiến trình trong hệ điều hành
+### 9.1. ECS: JVM as an OS Process
 
-Trên **ECS VM**, JVM cạnh tranh memory với OS page cache, agents, hệ thống log, công cụ vận hành và các processes khác. Khi JVM không bị giới hạn trong cgroup, JVM ergonomics có thể căn theo memory của máy/giới hạn môi trường thực tế; không nên cho heap chiếm toàn RAM ECS.
+On an **ECS VM**, the JVM shares memory with OS page cache, agents, logging pipelines, ops tools, and other processes. Without a tight cgroup limit, JVM ergonomics size against host/environment memory; never let the heap claim all ECS RAM.
 
-Ví dụ ECS 8 GiB chạy **một** Spring Boot service:
+Example: an 8 GiB ECS running **one** Spring Boot service:
 
-- Dự trù heap theo live-set/p99/GC load, không mặc định 6–7 GiB;
-- Chừa OS, page cache, TLS, native threads, metaspace, direct buffers và ARMS/monitoring agent;
-- Nếu một ECS chạy **nhiều JVMs**, cộng worst-case capacity của từng process và shared system overhead;
-- Xem **systemd memory limits, ulimit, cgroup membership** của service; ECS có RAM 8 GiB không bảo đảm process không chịu một limit nhỏ hơn.
+- Size heap to live-set, p99, and GC load—not 6–7 GiB by default;
+- Leave room for OS, page cache, TLS, native threads, metaspace, direct buffers, and ARMS/monitoring agents;
+- If one ECS runs **multiple JVMs**, sum worst-case capacity per process plus shared OS overhead;
+- Check **systemd memory limits, ulimit, and cgroup membership**; 8 GiB host RAM does not guarantee the service lacks a stricter unit limit.
 
-### 9.2. ACK: memory request, limit và OOMKilled
+### 9.2. ACK: Memory Request, Limit, and `OOMKilled`
 
-Trong Kubernetes/ACK:
+In Kubernetes/ACK:
 
-- **requests.memory** giúp scheduler ra quyết định và liên quan reservation/chi phí tùy nền tảng;
-- **limits.memory** đặt hard cap ở container/cgroup; vượt limit có thể OOMKilled;
-- **QoS class** phụ thuộc requests/limits của các containers, ảnh hưởng khả năng eviction dưới node pressure;
-- **node OOM** và **container cgroup OOM** là hai điều kiện khác nhau;
-- **Pod restart count** tăng không chứng minh OOM: có thể liveness failure, container exit, node drain/rollout.
+- **`requests.memory`** guides scheduler placement and relates to resource reservation/billing depending on the platform;
+- **`limits.memory`** sets the hard cap at the container/cgroup; exceeding it risks `OOMKilled`;
+- **QoS class** derives from container requests/limits, affecting eviction order under node pressure;
+- **Node OOM** and **container cgroup OOM** are distinct failure conditions;
+- Rising **Pod restart count** alone does not prove OOM: it could be liveness failures, process exits, or node drains/rollouts.
 
-Ví dụ manifest **chỉ cho lab**:
+**Lab-only** manifest example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -908,40 +908,40 @@ spec:
             periodSeconds: 5
 ~~~
 
-**Không áp manifest lên production** nếu image/Probe/ServiceAccount/requests chưa được điều chỉnh. `-Xmx1024m` là 1 GiB heap tối đa, **không giới hạn process chỉ 1 GiB**. `MaxDirectMemorySize` cũng không áp với tất cả native libraries.
+**Do not deploy this manifest to production** without tailoring images, probes, ServiceAccounts, and requests. `-Xmx1024m` caps the heap at 1 GiB; it **does not cap the entire process at 1 GiB**. Nor does `MaxDirectMemorySize` cap every native library.
 
-### 9.3. Ví dụ dự toán một container giới hạn 2 GiB
+### 9.3. Sample Budget for a 2 GiB Container Limit
 
-| Khoản dự toán | MiB | Cách kiểm chứng |
+| Budget Line Item | MiB | Verification Source |
 | --- | ---: | --- |
-| Heap peak budget (-Xmx) | 1.024 | VM.flags/HeapMXBean/GC logs |
-| Direct NIO buffer budget | 192 | BufferPoolMXBean/Netty metrics |
-| Metaspace/class budget | 160 | VM.metaspace, ARMS |
-| Platform threads/stacks | 96 | Thread count, NMT, -Xss |
+| Heap peak budget (`-Xmx`) | 1,024 | `VM.flags`/`HeapMXBean`/GC logs |
+| Direct NIO buffer budget | 192 | `BufferPoolMXBean`/Netty metrics |
+| Metaspace/class budget | 160 | `VM.metaspace`, ARMS |
+| Platform threads/stacks | 96 | Thread count, NMT, `-Xss` |
 | Code cache + GC structures + agents | 176 | NMT, JMX, agent metrics |
-| Cache/kernel accounting + small auxiliary work | 128 | cgroup memory.stat |
-| **Unallocated safety margin** | **272** | Headroom vs cgroup memory peak |
-| **Container hard limit** | **2.048** | memory.max / Pod spec |
+| Cache/kernel accounting + minor auxiliary work | 128 | cgroup `memory.stat` |
+| **Unallocated safety margin** | **272** | Headroom vs. cgroup memory peak |
+| **Container hard limit** | **2,048** | `memory.max` / Pod spec |
 
-Đây là **bài toán capacity planning giả định**, không phải phép cộng những counter đã đo và cũng không bảo đảm từng hạng mục sẽ chỉ dùng đúng số đó. Một phần native footprint phụ thuộc workload và allocator. **Chính thước đo cgroup peak dưới tải thực** quyết định bản dự toán có phù hợp không.
+This is a **hypothetical capacity planning exercise**, not a sum of measured counters and not a guarantee that each item stays within its row. Native footprints depend on workload and allocators. **Measured cgroup peak under real load** determines whether the budget holds.
 
-**Nếu app là Netty/gRPC nhiều buffers**, direct budget có thể cần lớn hơn nhiều, khi đó heap hoặc replicas/Pod size phải điều chỉnh. **Nếu app là batch ETL nhiều objects**, heap budget có thể là phần lớn. Không dùng quy tắc “heap luôn 70% Pod memory” cho mọi dịch vụ.
+**For buffer-heavy Netty/gRPC apps**, direct budgets may need to be much larger, requiring smaller heaps or larger Pods. **For object-heavy batch ETL**, heap may take most of the budget. Never apply a "heap is always 70% of Pod memory" rule universally.
 
-### 9.4. Xmx và MaxRAMPercentage
+### 9.4. `Xmx` vs. `MaxRAMPercentage`
 
-Với Java 21 HotSpot:
+On Java 21 HotSpot:
 
 ~~~bash
-# Cố định heap max trong lab:
+# Fixed max heap in lab:
 java -Xms512m -Xmx1024m -jar app.jar
 
-# Hoặc để heap max phụ thuộc vào giới hạn memory JVM nhìn thấy:
+# Or size max heap relative to the container memory limit detected by the JVM:
 java -XX:MaxRAMPercentage=50 -jar app.jar
 ~~~
 
-**Hai cách là các lựa chọn**, không nên vừa cấu hình -Xmx cố định rồi mong MaxRAMPercentage vẫn điều chỉnh heap theo Pod limit. `-Xmx` có tính ưu tiên/ghi đè sizing động dựa trên percentage. Container-awareness **-XX:+UseContainerSupport** được bật mặc định trên các bản HotSpot Linux hiện đại, nhưng phải kiểm tra runtime JDK, cgroup version và container metrics mà JVM phát hiện.
+**These are alternatives**—do not set fixed `-Xmx` and expect `MaxRAMPercentage` to dynamically scale the heap with Pod limits. `-Xmx` takes precedence over percentage-based sizing. Container-awareness (**`-XX:+UseContainerSupport`**) is enabled by default on modern Linux HotSpot, though you should verify the JDK runtime, cgroup version, and metrics detected.
 
-Kiểm chứng:
+Verify with:
 
 ~~~bash
 java -XshowSettings:system -version
@@ -949,85 +949,85 @@ java -XX:+PrintFlagsFinal -version | grep -E 'MaxHeapSize|UseContainerSupport|Ma
 jcmd 1 VM.flags
 ~~~
 
-`XshowSettings:system` cung cấp thông tin môi trường container trên các runtime hỗ trợ; với JDK/vendor không tương thích command có thể không hiện cùng fields. **Đừng suy hệ thống memory.limit bằng cách nhìn kích thước ECS node**.
+`XshowSettings:system` prints container details on supporting runtimes; non-matching JDKs/vendors may show different fields. **Never infer container `memory.limit` by looking at the ECS node's RAM size.**
 
-### 9.5. Xms bằng Xmx có nên dùng?
+### 9.5. Should You Set `Xms` Equal to `Xmx`?
 
-**-Xms=-Xmx** giúp heap đủ lớn từ đầu và có thể giảm thay đổi committed footprint hoặc warm-up behavior, nhưng:
+Setting **`-Xms=-Xmx`** commits/targets full heap sizing upfront, reducing resizing and warm-up variance, but:
 
-- Có thể giữ memory/committed footprint cao hơn cần thiết trong workload idle;
-- Tăng yêu cầu memory khi nhiều replicas cùng start hoặc rolling update;
-- Không tự đảm bảo RSS ngay bằng Xmx, tùy page touching/AlwaysPreTouch;
-- Khi Pod memory limit nhỏ, không chừa đủ native headroom.
+- It can hold a higher committed footprint than needed during idle load;
+- It raises memory demand when many replicas start concurrently or during rolling updates;
+- It does not automatically force RSS = `Xmx` immediately unless pages are touched / `AlwaysPreTouch` is enabled;
+- In tightly capped Pods, it leaves less native headroom early on.
 
-**-XX:+AlwaysPreTouch** có thể làm JVM chạm memory pages sớm, tăng startup time và RSS ban đầu; chỉ dùng sau khi đo. Với autoscaling/spiky workloads, một heap grow/shrink policy hợp lý có thể tiết kiệm memory; không có câu trả lời chung.
+**`-XX:+AlwaysPreTouch`** touches heap pages at startup, increasing startup time and initial RSS; enable only after measuring. For autoscaling or spiky workloads, allowing the heap to grow and shrink can save RAM; there is no universal answer.
 
-### 9.6. CPU limit thay đổi GC behavior
+### 9.6. CPU Limits Alter GC Behavior
 
-Một Pod có **CPU limit 500m**, G1 cần concurrent marking/GC worker nhưng ứng dụng đồng thời chịu RPS cao. CPU throttling làm cả GC và request processing chậm:
+Suppose a Pod has a **500m CPU limit**, and G1 runs concurrent marking/GC workers while the app handles high RPS. CPU throttling slows both GC and request handling:
 
-- GC pauses có thể dài hơn dưới CPU contention;
-- ZGC concurrent phases có thể không bắt kịp allocation rate;
-- Threads/Netty event loops bị giảm throughput;
-- p99 tăng dù heap còn trống.
+- GC pauses lengthen under CPU contention;
+- ZGC concurrent phases may fail to keep pace with allocation rates;
+- Request threads and Netty event loops lose throughput;
+- p99 rises even with plenty of free heap.
 
-Nên quan sát **cgroup CPU throttling**, CPU requests/limits, GC worker activity và load. **Tăng -Xmx không chữa CPU throttling**.
+Inspect **cgroup CPU throttling**, CPU requests/limits, GC worker activity, and load. **Raising `-Xmx` does not fix CPU throttling.**
 
-### 9.7. Rolling updates, HPA và memory
+### 9.7. Rolling Updates, HPA, and Memory
 
-Nếu deployment có `replicas=10` và `maxSurge=25%`, trong rollout có thể tồn tại khoảng **13 Pods** cùng lúc (làm tròn theo Kubernetes). Tổng memory requests tiềm năng tăng theo số Pods; cần node capacity phù hợp. Mỗi Pod có memory limit riêng; tăng replicas **không làm memory limit một Pod tăng**.
+If a Deployment has `replicas=10` and `maxSurge=25%`, roughly **13 Pods** may exist concurrently during a rollout (rounded per Kubernetes rules). Total memory requests rise with Pod count; ensure nodes have headroom. Each Pod enforces its own memory limit; adding replicas **does not raise a single Pod's memory limit**.
 
-Với HPA:
+With HPA:
 
-- Autoscaling theo **memory utilization** có thể sai khi heap committed/RSS giữ cao sau peak nhưng load đã giảm;
-- HPA tăng replicas khi memory cao do cache/classloader leak có thể chỉ nhân leak/cost;
-- Đặt điều kiện theo request rate/CPU/custom metrics khi phù hợp;
-- Kiểm readiness/warm-up và tránh load spike khi nhiều Pods khởi động đồng loạt.
+- Scaling on **memory utilization** can mislead when committed heap/RSS stays high after traffic drops;
+- Scaling replicas when memory rises from a cache/classloader leak merely multiplies the leak and cost;
+- Prefer scaling on request rate, CPU, or relevant custom metrics;
+- Watch readiness/warm-up and load spikes when many Pods boot together.
 
-### 9.8. SAE và các môi trường managed
+### 9.8. SAE and Managed Environments
 
-Với **Serverless App Engine (SAE)** hoặc runtime managed khác, UI/spec có thể giới hạn vCPU/RAM và kiểm soát startup params, logging/diagnostic tools khác ACK tự quản.
+On **Serverless App Engine (SAE)** or other managed runtimes, the UI/spec restricts vCPU/RAM and manages startup parameters, logging, and diagnostics differently from self-managed ACK.
 
-1. Xác nhận **JDK/vendor/version** đang chạy trong SAE.
-2. Xem memory spec thực và **có container memory limit/cgroup không**.
-3. Dùng cấu hình JVM mà nền tảng hỗ trợ (`JAVA_TOOL_OPTIONS`/startup command theo docs).
-4. Chọn ARMS/application metrics và managed logs để chẩn đoán; không mặc định SSH/jcmd luôn khả dụng.
-5. Nếu cần heap dump/JFR, kiểm **diagnostic capability và retention/security policy** của SAE, không tự tin vào writable filesystem.
-6. Đo cost per instance/CPU/memory profile và cold start.
+1. Confirm the exact **JDK/vendor/version** running in SAE.
+2. Check actual memory specs and **how container memory limits/cgroups apply**.
+3. Use platform-supported JVM config mechanisms (`JAVA_TOOL_OPTIONS`/startup commands per docs).
+4. Use ARMS/application metrics and managed logs for diagnosis; do not assume SSH/`jcmd` is always available.
+5. When heap dumps/JFR are needed, verify SAE's **diagnostic capabilities, retention, and security policies** rather than assuming writable local disks.
+6. Measure cost per instance, CPU/memory profiles, and cold starts.
 
-**Managed platform không có nghĩa OOM đã được tự giải quyết.** Quota RAM vẫn là tổng memory cần của workload và JDK.
+**A managed platform does not eliminate OOMs.** RAM quotas still constrain the combined footprint of your workload and JDK.
 
-## 10. Alibaba Cloud observability: nối JVM metrics với container và user SLO
+## 10. Alibaba Cloud Observability: Connecting JVM Metrics to Containers and User SLOs
 
-### 10.1. ARMS JVM Monitoring đo được gì?
+### 10.1. What Does ARMS JVM Monitoring Measure?
 
-Theo **Alibaba Cloud ARMS JVM Monitoring** (cập nhật năm 2026), JVM monitoring có thể cung cấp:
+Per **Alibaba Cloud ARMS JVM Monitoring** (updated 2026), JVM monitoring can provide:
 
-- **GC instantaneous/cumulative count, duration** (young/full/cycle theo collector);
-- **Heap memory**, vùng young/old/eden/survivor khi collector hỗ trợ;
-- **Metaspace size**, **non-heap used/committed** và các pools liên quan;
+- **GC instantaneous/cumulative counts and durations** (young/full/cycle depending on collector);
+- **Heap memory** and young/old/eden/survivor pools where supported by the collector;
+- **Metaspace size**, **non-heap used/committed**, and related pools;
 - **Direct buffer usage/size**;
-- **JVM thread counts/states**, loaded classes và các chỉ số mở rộng tùy agent version.
+- **JVM thread counts/states**, loaded classes, and extended metrics depending on agent version.
 
-Một phần metrics thu bằng **JMX MemoryMXBean/MemoryPoolMXBean/BufferPoolMXBean**, nên **không bao quát** VM thread stacks, toàn bộ JNI allocations hoặc cgroup page-cache/kernel charges. **ARMS heap+non-heap không phải process RSS**.
+Much of this comes via **JMX `MemoryMXBean`/`MemoryPoolMXBean`/`BufferPoolMXBean`**, so it **does not cover** VM thread stacks, all JNI allocations, or cgroup page-cache/kernel charges. **ARMS heap + non-heap is not process RSS.**
 
-### 10.2. Một số metric names trong tài liệu ARMS 2026
+### 10.2. Sample Metric Names in 2026 ARMS Documentation
 
-| Tên metric trong tài liệu | Gợi ý dùng |
+| Documented Metric Name | Suggested Use |
 | --- | --- |
-| `arms_jvm_mem_used_bytes` | Heap/nonheap/pool used theo labels |
-| `arms_jvm_mem_committed_bytes` | Committed memory theo pool/area |
-| `arms_jvm_mem_max_bytes` | Max khi JVM báo; -1/undefined cần xử lý |
-| `arms_jvm_mem_usage_ratio` | Ratio nếu max có ý nghĩa |
-| `arms_jvm_gc_total` | GC counts theo type/cause |
-| `arms_jvm_threads_count` | Thread state/count |
+| `arms_jvm_mem_used_bytes` | Heap/non-heap/pool used by labels |
+| `arms_jvm_mem_committed_bytes` | Committed memory by pool/area |
+| `arms_jvm_mem_max_bytes` | Max reported by JVM; handle `-1`/undefined properly |
+| `arms_jvm_mem_usage_ratio` | Ratio where max is meaningful |
+| `arms_jvm_gc_total` | GC counts by type/cause |
+| `arms_jvm_threads_count` | Thread states/counts |
 | `arms_jvm_buffer_pool_used_bytes` | Direct/mapped buffer pool used |
 | `arms_jvm_buffer_pool_total_bytes` | Direct/mapped total capacity |
-| `arms_class_load_loaded` | Tổng class loading |
+| `arms_class_load_loaded` | Total class loading |
 
-Tên label và availability có thể khác **ARMS agent version**; dùng docs/metric explorer của instance để xác nhận trước khi xây alert. Không tự nhân/tính các metrics có area/ID labels chồng nhau.
+Labels and availability vary by **ARMS agent version**; verify in your instance's docs/metric explorer before wiring alerts. Never sum metrics with overlapping area/ID labels.
 
-### 10.3. Đối chiếu ARMS và Prometheus/ACK
+### 10.3. Correlating ARMS and Prometheus/ACK
 
 ~~~mermaid
 flowchart LR
@@ -1039,62 +1039,62 @@ flowchart LR
     S --> DASH
 ~~~
 
-Các counters cần nhìn cùng **timestamp, Pod UID/container ID, version, Region/AZ, resource requests/limits và RPS**. Nếu ARMS JVM heap 700 MiB nhưng Prometheus working set 1,8 GiB trong Pod 2 GiB, không kết luận ngay “ARMS lỗi”; scope khác nhau là kỳ vọng.
+Align counters by **timestamp, Pod UID/container ID, version, Region/AZ, resource requests/limits, and RPS**. If ARMS shows 700 MiB JVM heap while Prometheus reports 1.8 GiB working set in a 2 GiB Pod, do not assume "ARMS is broken"; differing measurement scopes are expected.
 
-### 10.4. Memory working set không đồng nghĩa RSS
+### 10.4. Memory Working Set Is Not VmRSS
 
-Trên Prometheus/cAdvisor, `container_memory_working_set_bytes` thường phản ánh memory usage đã loại bớt reclaimable inactive file cache theo implementation, **không phải đơn thuần `VmRSS`**. Nó có thể bao gồm active file cache và các charges khác. Alibaba Cloud cũng cảnh báo ARMS JVM metrics với Prometheus container metrics vốn đo những lượng khác nhau.
+In Prometheus/cAdvisor, `container_memory_working_set_bytes` typically reflects memory usage excluding reclaimable inactive file cache per implementation—**not simply `VmRSS`**. It may include active file cache and other kernel charges. Alibaba Cloud also notes that ARMS JVM metrics and Prometheus container metrics measure different quantities.
 
-Để hiểu Pod gần OOM:
+To assess proximity to OOM:
 
-- Xem **memory.current / memory.max** của đúng cgroup;
-- Xem `memory.stat` anon/file/slab, page-cache pressure;
-- Xem `container_memory_rss`, `working_set` nếu available;
-- Xem processes khác trong cùng cgroup;
-- Xem `memory.events oom_kill` và Pod lastState.
+- Inspect **`memory.current` / `memory.max`** for the exact cgroup;
+- Inspect `memory.stat` (`anon`/`file`/`slab`) and page-cache pressure;
+- Inspect `container_memory_rss` and `working_set` if available;
+- Check other processes sharing the same cgroup;
+- Check `memory.events` (`oom_kill`) and Pod `lastState`.
 
-### 10.5. Kịch bản dashboard điều tra
+### 10.5. Diagnostic Dashboard Matrix
 
-| Dấu hiệu | Heap/GC ARMS | Metaspace/direct | Container | Giả thuyết |
+| Pattern | ARMS Heap/GC | Metaspace / Direct | Container | Hypothesis |
 | --- | --- | --- | --- | --- |
-| Heap retention | Post-GC old used tăng | Tương đối ổn định | RSS tăng | Object retention/cache |
-| Native/direct leak | Heap ổn định | Direct tăng hoặc NMT Other tăng | RSS tăng | Direct/JNI/native |
-| Metaspace leak | Heap ổn định/nhẹ tăng | Metaspace, classes/loaders tăng | RSS tăng | Classloader/proxy |
-| Thread leak | Heap gần ổn | Threads tăng | RSS/pids tăng | Executor/platform threads |
-| File cache | Heap/native ổn định | Không rõ tăng | memory.stat file tăng | I/O/mmap/cache |
-| GC thrash | GC high, old occupancy cao | Tùy | CPU tăng, latency tăng | Heap pressure/allocation |
-| CPU throttle | GC duration tăng | Có thể không tăng | CPU throttled tăng | CPU quota nhỏ |
-| OOMKilled | Có thể không kịp ghi | Có thể không có snapshot | memory.events + lastState | Container/node memory cap |
+| Heap retention | Post-GC old used climbs | Relatively flat | RSS climbs | Object retention / cache |
+| Native/direct leak | Heap flat | Direct or NMT Other climbs | RSS climbs | Direct / JNI / native |
+| Metaspace leak | Heap flat / slight rise | Metaspace, classes/loaders climb | RSS climbs | Classloader / proxy |
+| Thread leak | Heap nearly flat | Threads climb | RSS/pids climb | Executor / platform threads |
+| File cache | Heap/native flat | No clear rise | `memory.stat file` climbs | I/O / mmap / cache |
+| GC thrash | High GC, high old occupancy | Varies | CPU climbs, latency climbs | Heap pressure / allocation |
+| CPU throttle | GC duration rises | May stay flat | CPU throttled climbs | Tight CPU quota |
+| `OOMKilled` | May miss last point | Snapshot may be missing | `memory.events` + `lastState` | Container/node memory cap |
 
-### 10.6. Alerting nên đo cả nguyên nhân và tác động
+### 10.6. Alerts Should Track Both Causes and Impact
 
-Một bộ alert **minh họa**, cần hiệu chỉnh:
+An **illustrative** alert set that requires tuning:
 
-| Signal | Trigger tham khảo | Hành động |
+| Signal | Sample Trigger | Action |
 | --- | --- | --- |
-| ACK OOMKilled | Bất kỳ sự kiện mới trên production critical Pod | Incident, phân loại node/cgroup |
-| Memory working set | >85% limit liên tục 5 phút | Kiểm RSS/cgroup/heap/native trend |
-| Heap after-GC | Baseline tăng đều qua nhiều windows | Leak investigation, không vội restart |
-| GC pause p99 | Vượt latency budget của dịch vụ | Xem GC logs/JFR |
-| Full GC/GC overhead | Tăng mạnh bất thường | Old-gen/humongous/allocation |
-| Metaspace/classes | Tăng không plateau sau warm-up | Classloader analysis |
-| Direct buffer pool | Tăng sát budget liên tục | Netty/ByteBuffer/JNI |
-| Threads/pids | Tăng gần pids.max hoặc system quota | Executor/thread leak |
-| Application p99/errors | SLO vi phạm cùng GC/memory anomaly | Ưu tiên user impact |
+| ACK `OOMKilled` | Any new event on critical production Pods | Incident response, distinguish node vs. cgroup |
+| Memory working set | >85% of limit sustained for 5 min | Check RSS/cgroup/heap/native trends |
+| Post-GC heap | Baseline climbs steadily across windows | Leak investigation; do not blindly restart |
+| GC pause p99 | Exceeds service latency budget | Inspect GC logs/JFR |
+| Full GC / GC overhead | Abnormal spike | Check old-gen/humongous/allocations |
+| Metaspace/classes | Fails to plateau post-warm-up | Classloader analysis |
+| Direct buffer pool | Sustained growth near budget | Inspect Netty/`ByteBuffer`/JNI |
+| Threads/pids | Approaches `pids.max` or system quotas | Executor/thread leak check |
+| Application p99/errors | SLO breach alongside GC/memory anomaly | Prioritize user impact |
 
-**Ngưỡng 85% chỉ là gợi ý lab.** Workload có working set dao động/large file cache cần alert dựa trên limit, slope, memory events và reclaimable proportions, không lấy một tỷ lệ chung làm paging rule.
+**The 85% threshold is only a lab hint.** Workloads with spiky working sets or large file caches should alert on limit headroom, growth slope, `memory.events`, and reclaimable ratios rather than a single static percentage.
 
-### 10.7. Hạn chế thu thập quá nhiều diagnostics
+### 10.7. Avoid Overloading Diagnostics
 
-ARMS agent, JFR, NMT, detailed GC logging và heap dumps **đều có overhead về CPU, RAM, disk hoặc network**. Nếu bật mọi thứ cùng lúc khi Pod chỉ còn 100 MiB headroom, chính diagnostics có thể thúc đẩy OOM. Chọn **least invasive first**, lấy baseline, giới hạn duration và canary khi cần.
+ARMS agents, JFR, NMT, verbose GC logging, and heap dumps **all incur CPU, RAM, disk, or network overhead**. Enabling everything simultaneously on a Pod with 100 MiB headroom left can itself trigger OOM. Choose the **least invasive first**, capture a baseline, cap duration, and use canaries where needed.
 
-## 11. Runbook: phân loại Java OOME, ACK OOMKilled và GC latency
+## 11. Runbook: Classifying Java OOME, ACK `OOMKilled`, and GC Latency
 
-### 11.1. Cây quyết định điều tra
+### 11.1. Investigation Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Java latency tăng / restart / memory alert"] --> B{"ACK reports OOMKilled?"}
+    A["Java latency spike / restarts / memory alert"] --> B{"ACK reports OOMKilled?"}
     B -- "Yes" --> C["Inspect cgroup memory + Pod lastState/events"]
     B -- "No" --> D{"Java OutOfMemoryError in logs?"}
     D -- "Yes" --> E{"OOME type?"}
@@ -1117,21 +1117,21 @@ flowchart TD
     OTHER --> VERIFY
 ~~~
 
-### 11.2. Bước 1 — Xác nhận Pod nào đã restart và tại sao
+### 11.2. Step 1 — Confirm Which Pod Restarted and Why
 
-Ví dụ với cluster ACK lab:
+Example on a lab ACK cluster:
 
 ~~~bash
-# Thay namespace / Pod bằng tên thuộc quyền vận hành.
+# Replace namespace / Pod with resources you are authorized to operate.
 kubectl get pods -n shop-lab -o wide
 kubectl describe pod java-memory-lab-abc123 -n shop-lab
 kubectl logs java-memory-lab-abc123 -n shop-lab -c app --previous
 kubectl top pod -n shop-lab --containers
 ~~~
 
-Các lệnh chỉ chạy khi có kubeconfig/namespace được phê duyệt; **Pod name là placeholder**. `kubectl top` phụ thuộc metrics-server/monitoring; `--previous` chỉ có logs nếu có previous terminated container. Logs và events có retention ngắn, nên thu thập metadata sớm trước khi rolling/restart xóa dấu vết.
+Run only with approved kubeconfig/namespace access; **Pod names are placeholders**. `kubectl top` relies on metrics-server/monitoring; `--previous` returns logs only if a terminated container exists. Logs and events have short retention, so capture metadata before rollouts/restarts erase traces.
 
-Kiểm trong `kubectl describe`:
+Inspect in `kubectl describe`:
 
 ~~~text
 Last State: Terminated
@@ -1140,11 +1140,11 @@ Exit Code:  137
 Restart Count: 4
 ~~~
 
-**Exit 137** là pattern thường thấy khi tiến trình bị SIGKILL; **không đủ** để kết luận duy nhất là OOMKilled nếu thiếu reason/events/cgroup/kernel logs. Một process bị kill bằng tay cũng có thể có exit 137.
+**Exit 137** is typical for SIGKILL; **alone it does not prove `OOMKilled`** without reason/events/cgroup/kernel logs. Manually killing a process also produces exit 137.
 
-### 11.3. Bước 2 — Đo đúng memory của container
+### 11.3. Step 2 — Measure Exact Container Memory
 
-Nếu Pod vẫn sống và runtime là cgroup v2:
+If the Pod is still running under cgroup v2:
 
 ~~~bash
 kubectl exec -n shop-lab java-memory-lab-abc123 -c app -- \
@@ -1155,9 +1155,9 @@ kubectl exec -n shop-lab java-memory-lab-abc123 -c app -- \
   cat /sys/fs/cgroup/memory.events
 ~~~
 
-Phần `cat` có thể không tồn tại trong minimal/distroless images; không biến nó thành yêu cầu nới quyền root. Đọc container metrics qua **ACK/Managed Service for Prometheus** thay thế khi không exec được. Với cgroup v1/kernel khác, điều chỉnh commands.
+`cat` may not exist in minimal/distroless images; do not use that as a reason to escalate to root. Read container metrics via **ACK / Managed Service for Prometheus** when `exec` is unavailable. Adapt paths for cgroup v1 or other kernels.
 
-### 11.4. Bước 3 — Ghi JVM flags đúng của Pod đang gặp lỗi
+### 11.4. Step 3 — Record Exact JVM Flags of the Failing Pod
 
 ~~~bash
 jcmd 1 VM.command_line
@@ -1166,25 +1166,25 @@ jcmd 1 GC.heap_info
 jcmd 1 VM.metaspace basic
 ~~~
 
-**Không mặc định JVM process là PID 1**. Nếu jcmd không có trong image, dùng JDK debug tooling an toàn theo quy trình công ty hoặc dựa vào ARMS/JFR/GC logs đã bật trước. Không nên cài tool tùy tiện trong container đang chạy production.
+**Do not assume the JVM is PID 1.** If `jcmd` is absent from the image, follow approved JDK debug tooling procedures or rely on pre-enabled ARMS/JFR/GC logs. Do not casually install tools into live production containers.
 
-### 11.5. Bước 4 — Phân loại các lỗi
+### 11.5. Step 4 — Classify the Failure
 
-| Triệu chứng | Phải điều tra | Chưa nên làm |
+| Symptom | What to Investigate | What Not to Do Prematurely |
 | --- | --- | --- |
-| `OutOfMemoryError: Java heap space` | Post-GC old live set, retained objects, cache/queues | Tăng Pod limit vô hạn |
-| `OutOfMemoryError: GC overhead limit exceeded` | GC có làm việc gần liên tục nhưng giải phóng ít, live data vừa/sát heap | Tắt UseGCOverheadLimit chỉ để che lỗi |
-| `OutOfMemoryError: Metaspace` | Class loader count, new generated classes, MaxMetaspaceSize | Tăng metaspace mãi |
-| `OutOfMemoryError: Direct buffer memory` | BufferPool, Netty refcount, MaxDirectMemorySize | Tăng Xmx lên mức cao hơn |
-| `OutOfMemoryError: unable to create native thread` | Platform threads/pids.max/ulimit/-Xss | Đặt thread pool unbounded |
-| **ACK OOMKilled** không có Java stacktrace | Cgroup limit/anon/file, RSS, native, kernel OOM | Mong HeapDumpOnOutOfMemoryError sẽ luôn có file |
-| GC pause p99 cao, heap chưa đầy | CPU throttling, mixed/full GC, safepoint, allocation | Đổi sang ZGC lập tức |
-| ARMS heap ổn nhưng RSS tăng | Direct/JNI/metaspace/thread/file cache | Kết luận app không leak |
-| Page cache tăng khi OSS upload | File I/O/mmap/disk cache accounting | Cộng page cache vào Java heap leak |
+| `OutOfMemoryError: Java heap space` | Post-GC old live set, retained objects, caches/queues | Raise Pod limit endlessly |
+| `OutOfMemoryError: GC overhead limit exceeded` | GC running almost non-stop reclaiming little; live data near heap limit | Disable `UseGCOverheadLimit` to mask the error |
+| `OutOfMemoryError: Metaspace` | ClassLoader counts, generated classes, `MaxMetaspaceSize` | Raise metaspace indefinitely |
+| `OutOfMemoryError: Direct buffer memory` | Buffer pools, Netty refcounts, `MaxDirectMemorySize` | Raise `Xmx` higher |
+| `OutOfMemoryError: unable to create native thread` | Platform threads, `pids.max`, `ulimit`, `-Xss` | Leave thread pools unbounded |
+| **ACK `OOMKilled`** without Java stacktrace | Cgroup limit/`anon`/`file`, RSS, native memory, kernel OOM | Expect `HeapDumpOnOutOfMemoryError` to always produce a file |
+| High GC pause p99, heap not full | CPU throttling, mixed/full GC, safepoints, allocations | Switch to ZGC immediately |
+| ARMS heap flat while RSS rises | Direct/JNI/metaspace/threads/file cache | Conclude the app has no leak |
+| Page cache climbs during OSS uploads | File I/O / mmap / disk cache accounting | Blame page cache on a Java heap leak |
 
-### 11.6. Bước 5 — Ghi lại timeline chung
+### 11.6. Step 5 — Build a Shared Timeline
 
-Một bản ghi incident tốt có các điểm:
+A solid incident record includes:
 
 ~~~text
 UTC:                 2026-11-29 09:00:00Z
@@ -1203,65 +1203,65 @@ ARMS p99:            850 ms → 2900 ms
 Restart reason:      OOMKilled
 ~~~
 
-**Số liệu giả lập.** Thêm thời điểm deploy, HPA scale, traffic changes, RDS/Tair latency, JVM GC events, Direct Buffer, classes, threads và GC CPU. Đồng bộ timestamps UTC; tránh quy kết lỗi cho GC khi thực ra RDS p99 tăng cùng thời điểm.
+**Simulated figures.** Add deploy times, HPA scaling, traffic shifts, RDS/Tair latency, JVM GC events, direct buffers, classes, threads, and GC CPU. Synchronize UTC timestamps; avoid blaming GC when RDS p99 spiked at the exact same moment.
 
-### 11.7. Bước 6 — Xếp ưu tiên từ least invasive tới high-impact
+### 11.7. Step 6 — Escalate from Least Invasive to High Impact
 
-1. ARMS/CloudMonitor/Prometheus/SLS trends, logs, events.
-2. JVM flags, heap pool/threads JMX, `jcmd VM.native_memory summary` nếu NMT đã bật.
-3. Một JFR recording ngắn trên **canary** hoặc ứng dụng được duyệt.
-4. `jcmd VM.metaspace show-loaders` hoặc NMT diff chi tiết nếu có dấu hiệu phù hợp.
-5. `GC.class_histogram` / heap dump khi cần và đã đánh giá pause/disk/PII.
-6. Native allocator / JNI profiling hoặc `smaps_rollup` khi JVM tools không đủ.
-7. Chỉ sau đó thay đổi Xmx/GC/native caps với canary + rollback.
+1. ARMS/CloudMonitor/Prometheus/SLS trends, logs, and events.
+2. JVM flags, JMX heap/thread pools, `jcmd VM.native_memory summary` if NMT is enabled.
+3. A short JFR recording on a **canary** or approved target.
+4. `jcmd VM.metaspace show-loaders` or detailed NMT diff when indicated.
+5. `GC.class_histogram` / heap dump when needed after assessing pause, disk, and PII risks.
+6. Native allocator / JNI profiling or `smaps_rollup` when JVM tools fall short.
+7. Only then adjust `Xmx`/GC/native caps via canary + rollback.
 
-**Đừng chạy đồng thời ba công cụ high-impact trên Pod đang sát memory limit**. Việc thu diagnostic cũng có thể làm kết quả điều tra thay đổi.
+**Never run three high-impact tools concurrently on a Pod hugging its memory limit.** Diagnostic collection itself can skew results or trigger OOM.
 
-### 11.8. Bước 7 — Mitigation và root-cause fix
+### 11.8. Step 7 — Mitigation and Root-Cause Fix
 
-Mitigation có thể bao gồm:
+Mitigations may include:
 
-- Giảm concurrency/in-flight payload size, batch/pagination, tốc độ tạo object;
-- Giảm cache capacity hoặc đặt TTL; thận trọng với tác động cache miss lên Tair/RDS;
-- Throttle ingress bằng MSE Gateway/ALB/application khi data plane đang quá tải;
-- Tăng Pod memory **tạm thời** nếu node capacity/cost cho phép và có evidence;
-- Đưa pod bị nghi ngờ khỏi traffic rồi lấy diagnostics bằng traffic an toàn;
-- Rollback release vừa thêm memory regression;
-- Fix buffer release/classloader lifecycle/unbounded executor;
-- Dọn orphan resources theo policy sau incident.
+- Reducing concurrency, in-flight payload size, batch/page size, or object allocation rates;
+- Trimming cache capacities or setting TTLs (watch cache-miss impact on Tair/RDS);
+- Throttling ingress via MSE Gateway/ALB/app when the data plane is overloaded;
+- **Temporarily** raising Pod memory if node capacity/cost allow and evidence supports it;
+- Cordoning/taking a suspect Pod out of traffic to capture diagnostics safely;
+- Rolling back a release that introduced a memory regression;
+- Fixing buffer releases, classloader lifecycles, or unbounded executors;
+- Cleaning up orphan resources post-incident per policy.
 
-**Không xóa Pod/rollout liên tục trước khi thu dấu vết nếu lỗi đang tái diễn**, nhưng cũng không cố giữ Pod gây ảnh hưởng khách hàng bằng mọi giá. Cân nhắc availability và điều phối incident.
+**Do not blindly delete Pods or roll out restarts before capturing evidence for recurring errors**, yet do not leave a failing Pod harming users either. Balance availability with incident coordination.
 
-### 11.9. Tiêu chí đóng incident
+### 11.9. Incident Closure Criteria
 
-Không tuyên bố “đã hết lỗi” chỉ vì một Pod restart và memory tạm giảm. Cần xác minh:
+Never declare "fixed" just because a Pod restarted and memory temporarily dropped. Verify:
 
-1. p95/p99 API và error rate trở về SLO dưới tải tương đương.
-2. Heap post-GC/metaspace/direct/native/cgroup growth trở lại plateau.
-3. OOMKilled/restarts không còn qua một số chu kỳ traffic/rollout có ý nghĩa.
-4. GC pause distribution/CPU throttling ổn định.
-5. NMT/JFR/heap dump evidence xác nhận fix nguyên nhân hoặc có mitigation tạm và owner.
-6. Memory requests/limits và HPA capacity còn hợp lý cho peak.
-7. Không có dump/JFR file chứa secrets nằm ở đường dẫn/quyền chưa được bảo vệ.
-8. Có postmortem, test regression, alert và kế hoạch rollback/roll-forward rõ.
+1. API p95/p99 and error rates return to SLO under equivalent load.
+2. Post-GC heap, metaspace, direct, native, and cgroup growth plateaus again.
+3. `OOMKilled`/restarts stay absent across meaningful traffic cycles and rollouts.
+4. GC pause distributions and CPU throttling remain stable.
+5. NMT/JFR/heap dump evidence confirms the root fix—or documents temporary mitigation with an owner.
+6. Memory requests/limits and HPA capacity remain sound for peak load.
+7. No dumps or JFR files containing secrets remain in unprotected paths.
+8. Postmortem, regression tests, alerts, and clear rollback/roll-forward plans exist.
 
-## 12. Bảo mật, độ tin cậy và chi phí của việc tối ưu bộ nhớ
+## 12. Security, Reliability, and Cost of Memory Tuning
 
-### 12.1. Memory diagnostics là dữ liệu nhạy cảm
+### 12.1. Memory Diagnostics Are Sensitive Data
 
-Heap dump/JFR/thread dump có thể chứa:
+Heap dumps, JFR recordings, and thread dumps can expose:
 
-- HTTP headers, access tokens, cookie/session IDs;
+- HTTP headers, access tokens, cookies/session IDs;
 - Customer records, SQL query parameters, cached responses;
-- Runtime system properties, file paths và environment variables;
-- Class names, code paths và internal service endpoints;
-- Native stacks có thông tin thư viện hoặc cấu hình nhạy cảm.
+- Runtime system properties, file paths, and environment variables;
+- Class names, code paths, and internal service endpoints;
+- Native stacks revealing library versions or sensitive configs.
 
-**Yêu cầu vận hành:** role-based access (RAM/Kubernetes RBAC), secure collection, encryption at rest/in transit, retention TTL, incident audit, redact trước khi chia sẻ. Nếu chuyển dumps sang OSS, dùng **private bucket, KMS/SSE và least-privilege role**. Không tải dump chứa production PII lên dịch vụ công cộng hoặc dán raw vào issue tracker.
+**Operational requirements:** role-based access (RAM/Kubernetes RBAC), secure collection, encryption at rest and in transit, retention TTLs, incident audits, and redaction before sharing. When shipping dumps to OSS, use **private buckets, KMS/SSE, and least-privilege roles**. Never upload dumps containing production PII to public services or paste raw snippets into wide issue trackers.
 
-### 12.2. JMX/Actuator và remote diagnostics
+### 12.2. JMX/Actuator and Remote Diagnostics
 
-Với Spring Boot Actuator:
+With Spring Boot Actuator:
 
 ~~~yaml
 management:
@@ -1275,28 +1275,28 @@ management:
         enabled: true
 ~~~
 
-Đây là **application.yaml fragment**; `prometheus` endpoint cần Micrometer Prometheus registry dependency, và **phải được hạn chế bằng network/RBAC/auth** theo môi trường. Không expose `/actuator/heapdump`, `/actuator/env` hoặc JMX remote debug cổng public. Endpoint `/actuator/prometheus` cũng có thể lộ hostnames/versions/labels.
+This is an **`application.yaml` fragment**; the `prometheus` endpoint requires the Micrometer Prometheus registry dependency and **must be restricted via network/RBAC/auth** per environment. Never expose `/actuator/heapdump`, `/actuator/env`, or remote JMX debug ports publicly. Even `/actuator/prometheus` can reveal hostnames, versions, and labels.
 
-**Liveness không nên fail chỉ vì heap đã tăng hoặc một downstream chậm**: nếu toàn bộ Pods restart cùng lúc sẽ gây retry storms và cold starts, làm lỗi nặng hơn. Readiness có thể giảm nếu process thực sự không phục vụ được theo business SLO, nhưng phải có hysteresis để tránh flapping.
+**Liveness must not fail solely because heap is high or a downstream is slow**: restarting all Pods simultaneously causes retry storms and cold starts, compounding outages. Readiness can step out if the process genuinely cannot meet business SLOs, with hysteresis to prevent flapping.
 
-### 12.3. Chi phí ECS/ACK/SAE không chỉ là Xmx
+### 12.3. ECS/ACK/SAE Costs Go Beyond `Xmx`
 
-| Quyết định | Lợi ích | Chi phí/trade-off |
+| Decision | Benefit | Cost / Trade-Off |
 | --- | --- | --- |
-| Tăng memory limit/requests | Hạ OOM risk, nhiều heap/native headroom | Node scheduling/cost tăng; có thể mất density |
-| Tăng Xmx trong cùng Pod | Ít heap pressure nếu live set lớn | Ít headroom direct/native, OOMKilled risk |
-| Thêm replicas | Giảm per-instance load nếu phân phối tốt | Tổng CPU/RAM, RDS connections, network, ARMS/SLS |
-| ZGC để giảm pauses | Có thể cải thiện tail latency | CPU/GC footprint/throughput trade-off |
-| Detailed GC logs | Chi tiết sự kiện, dễ tìm Full GC | SLS ingestion, disk, parsing/retention |
-| NMT detail | Native categories/callsites | 5–10% overhead tham khảo, runtime/disk diagnostics |
-| JFR profile | Allocation/stacks/GC/cpu insights | CPU, disk, privacy |
-| Heap dump | Retained objects/GC roots | High impact, PII, storage nhiều GB |
-| Cache thêm trong JVM | Giảm RDS/Tair/network | Heap pressure, GC/p99 và Pod size |
-| Cache chuyển Tair | Chia sẻ cache, giảm heap | Network latency/managed service billing |
+| Raise memory limit/requests | Lower OOM risk, more heap/native headroom | Higher node scheduling/compute cost; lower bin-packing density |
+| Raise `Xmx` within same Pod | Less heap pressure for large live sets | Tighter direct/native headroom, higher `OOMKilled` risk |
+| Add replicas | Lowers per-instance load if balanced well | Total CPU/RAM, RDS connections, network, ARMS/SLS |
+| Switch to ZGC for pauses | Can improve tail latency | CPU/GC footprint/throughput trade-offs |
+| Detailed GC logs | Granular events, easier Full GC diagnosis | SLS ingestion, disk, parsing/retention cost |
+| NMT `detail` | Native categories and callsites | ~5–10% reference overhead, runtime/disk diagnostics |
+| JFR `profile` | Allocation/stack/GC/CPU visibility | CPU, disk, privacy exposure |
+| Heap dumps | Retained objects and GC roots | High pause impact, PII risk, multi-GB storage |
+| More in-JVM caching | Cuts RDS/Tair/network calls | Heap pressure, GC/p99, larger Pods |
+| Move cache to Tair | Shared cache, smaller heap | Network latency and managed service billing |
 
-### 12.4. Tính chi phí trên một đơn vị kết quả
+### 12.4. Measuring Cost per Unit of Useful Work
 
-Thay vì chỉ chọn instance “rẻ nhất mỗi giờ”, xem:
+Instead of picking only the "cheapest hourly instance," evaluate:
 
 \[
 \mathrm{Cost\ per\ 1000\ successful\ requests}
@@ -1306,85 +1306,85 @@ Thay vì chỉ chọn instance “rẻ nhất mỗi giờ”, xem:
 \times 1000.
 \]
 
-Đối với batch workload, dùng **cost per job hoặc per GiB processed**. Tổng chi phí nên gồm compute/ACK nodes/SAE, ARMS/SLS, disk/OSS dumps, traffic egress và chi phí downtime/incident.
+For batch workloads, track **cost per job or per GiB processed**. Total cost includes compute/ACK nodes/SAE, ARMS/SLS, disk/OSS dump storage, network egress, and downtime/incident overhead.
 
-Một cấu hình ZGC làm p99 giảm 30% nhưng CPU cost tăng 70% có thể có giá trị với payment latency SLO cực gắt, nhưng có thể không phù hợp một background ETL job. Quyết định phải gắn **business SLO + cost budget**, không chỉ GC log.
+A ZGC setup that cuts p99 by 30% while raising CPU cost 70% may pay off for strict payment latency SLOs, yet make no sense for background ETL. Tie decisions to **business SLOs + cost budgets**, not GC logs alone.
 
-### 12.5. Quy trình change management cho JVM flags
+### 12.5. Change Management Workflow for JVM Flags
 
-Trước production:
+Before production:
 
-1. Ghi **JDK vendor/build/version**, garbage collector hiện tại, Pod size/CPU limit.
-2. Lưu JVM flags hiện hành từ running process, không chỉ từ manifest Git.
-3. Có baseline cùng traffic trong 30–60 phút hoặc đủ chu kỳ peak/job.
-4. Sửa **một nhóm giả thuyết** mỗi lần: heap sizing **hoặc** GC choice **hoặc** native buffers, tránh thay mọi flags đồng thời.
-5. Canary 1–2 replicas hoặc phần nhỏ traffic đủ đại diện.
-6. Quan sát memory peak, GC p99, application p99, OOMKilled/restarts, CPU throttling và cost.
-7. Rollback theo container image digest/manifest/config nếu SLO regress.
-8. Kiểm memory dump/JFR/GC log retention sau canary.
+1. Record **JDK vendor/build/version**, current garbage collector, Pod size, and CPU limit.
+2. Capture active JVM flags from the running process, not just Git manifests.
+3. Establish a baseline under matching traffic over 30–60 minutes or full peak/job cycles.
+4. Change **one hypothesis group** at a time: heap sizing **or** GC choice **or** native caps—avoid changing all flags at once.
+5. Canary 1–2 replicas or a small representative slice of traffic.
+6. Monitor peak memory, GC p99, application p99, `OOMKilled`/restarts, CPU throttling, and cost.
+7. Roll back by container image digest/manifest/config if SLOs regress.
+8. Verify cleanup/retention of memory dumps, JFR, and GC logs post-canary.
 
-**Không nâng JDK major, đổi GC và giảm memory limit cùng lúc** rồi cố gắng suy nguyên nhân khi có regress.
+**Never upgrade major JDK versions, switch GCs, and shrink memory limits in the same change** and then try to attribute a regression.
 
-## 13. Case studies: cùng là “memory tăng” nhưng năm nguyên nhân khác nhau
+## 13. Case Studies: Same "Rising Memory," Five Different Causes
 
-### 13.1. Case A — Heap retention do unbounded cache
+### 13.1. Case A — Heap Retention from an Unbounded Cache
 
-Giả định **inventory-service** trên ACK, Java 21 G1, Pod limit 2 GiB, Xmx 1 GiB. Sau khi phát hành tính năng cache stock snapshots:
+Assume **`inventory-service`** on ACK, Java 21 G1, Pod limit 2 GiB, `Xmx` 1 GiB. After shipping stock snapshot caching:
 
-| Thời điểm sau deploy | Old/heap used sau GC | Direct pool | Container working set | GC pause p99 |
+| Time After Deploy | Post-GC Old/Heap Used | Direct Pool | Container Working Set | GC Pause p99 |
 | --- | ---: | ---: | ---: | ---: |
-| 10 phút | 360 MiB | 64 MiB | 880 MiB | 25 ms |
-| 30 phút | 530 MiB | 64 MiB | 1.050 MiB | 47 ms |
-| 60 phút | 770 MiB | 65 MiB | 1.380 MiB | 130 ms |
-| 90 phút | 940 MiB | 65 MiB | 1.620 MiB | 500 ms |
+| 10 minutes | 360 MiB | 64 MiB | 880 MiB | 25 ms |
+| 30 minutes | 530 MiB | 64 MiB | 1,050 MiB | 47 ms |
+| 60 minutes | 770 MiB | 65 MiB | 1,380 MiB | 130 ms |
+| 90 minutes | 940 MiB | 65 MiB | 1,620 MiB | 500 ms |
 
-**Số liệu giả lập**, không phải production benchmark. Cache đang giữ references tới mỗi `SKUId` cũ mà không TTL/size bound.
+**Simulated numbers**, not a production benchmark. The cache holds references to every old `SKUId` without TTL or size bounds.
 
-**Cách chẩn đoán:**
+**Diagnosis:**
 
-1. ARMS thấy old/heap post-GC baseline tăng, không chỉ spike trước GC.
-2. G1 logs thấy mixed/Full GC thường hơn, reclaim không đạt như trước.
-3. JFR allocation cho thấy create cache entries và Byte arrays;
-4. Heap dump/MAT tìm `ConcurrentHashMap` giữ phần lớn retained heap, GC roots là static singleton;
-5. So RPS/cache cardinality trước–sau;
-6. Đặt bounded cache theo **entry count/weight + TTL**, tránh giữ mọi SKU vĩnh viễn;
-7. Kiểm thử dưới tải 2–3 giờ, old used plateau, p99 phục hồi.
+1. ARMS shows post-GC old/heap baseline climbing, not merely pre-GC spikes.
+2. G1 logs show more frequent mixed/Full GCs reclaiming less each cycle.
+3. JFR allocations point to cache entry creation and byte arrays;
+4. Heap dump/MAT locates a `ConcurrentHashMap` holding most retained heap, rooted by a static singleton;
+5. Compare RPS and cache cardinality before vs. after;
+6. Bound the cache by **entry count/weight + TTL** instead of keeping every SKU forever;
+7. Load test for 2–3 hours to verify old-gen plateaus and p99 recovers.
 
-**Biện pháp sai:** đổi collector sang ZGC để xóa memory leak. GC không được phép thu hồi objects vẫn reachable.
+**Wrong fix:** switching to ZGC to "eliminate the memory leak." No GC can reclaim reachable objects.
 
-### 13.2. Case B — Heap ổn định nhưng ACK báo OOMKilled
+### 13.2. Case B — Flat Heap Yet ACK Reports `OOMKilled`
 
-Giả định **media-service** nhận file qua Netty/gRPC, ghi OSS và stream chunks. Pod 2 GiB, Xmx 1 GiB.
+Assume **`media-service`** ingests files via Netty/gRPC, writes to OSS, and streams chunks. Pod 2 GiB, `Xmx` 1 GiB.
 
-| Metric | Trước sự cố | Gần OOM |
+| Metric | Pre-Incident | Near OOM |
 | --- | ---: | ---: |
-| Heap post-GC used | 590 MiB | 630 MiB |
+| Post-GC heap used | 590 MiB | 630 MiB |
 | Heap committed | 830 MiB | 840 MiB |
 | ARMS direct pool used | 160 MiB | 600 MiB |
 | NMT Class/Code/Thread committed | 260 MiB | 270 MiB |
-| cgroup memory.current | 1.350 MiB | 2.040 MiB |
-| memory.events oom_kill | 0 | 1 |
-| Java OOME stacktrace | Không | Không |
-| Pod lastState | Running | OOMKilled |
+| cgroup `memory.current` | 1,350 MiB | 2,040 MiB |
+| `memory.events oom_kill` | 0 | 1 |
+| Java OOME stacktrace | None | None |
+| Pod `lastState` | Running | `OOMKilled` |
 
-**Không kết luận 2.040 MiB - (840+600+270) = 330 MiB chính xác là JNI leak**, vì NMT/ARMS/cgroup metrics không cùng scope và có page cache/shared pages.
+**Do not conclude `2,040 MiB - (840+600+270) = 330 MiB` is an exact JNI leak**, because NMT, ARMS, and cgroup metrics have non-identical scopes plus page cache and shared pages.
 
-Giả thuyết mạnh là native/direct buffer pressure:
+Strong hypothesis is native/direct buffer pressure:
 
-1. Request concurrency và in-flight streaming tăng;
-2. Direct pool used tăng cùng thời gian;
-3. Kiểm Netty allocator/leak detection theo version trong lab;
-4. Kiểm code `ByteBuf.release()`/resource lifecycle sau error/cancel;
-5. Kiểm payload cap, backpressure, HTTP/OSS client pool;
-6. Kiểm `memory.stat anon/file` để loại cache/mmap khác;
-7. Giảm unbounded buffering, dùng bounded streaming và proper release;
-8. Đo lại memory peak và throughput trước khi giảm Pod limit.
+1. Request concurrency and in-flight streaming rose;
+2. Direct pool usage climbed over the same window;
+3. Check Netty allocator/leak detection per version in lab;
+4. Audit `ByteBuf.release()` and resource lifecycles on errors/cancellations;
+5. Check payload caps, backpressure, and HTTP/OSS client pools;
+6. Inspect `memory.stat anon/file` to rule out caches/mmap;
+7. Replace unbounded buffering with bounded streaming and proper releases;
+8. Re-measure peak memory and throughput before shrinking Pod limits.
 
-**Biện pháp sai:** tăng Xmx từ 1 GiB lên 1,5 GiB trong cùng Pod limit 2 GiB. Điều đó làm **native headroom nhỏ hơn**.
+**Wrong fix:** raising `Xmx` from 1 GiB to 1.5 GiB inside the same 2 GiB Pod limit. That leaves **even less native headroom**.
 
-### 13.3. Case C — Metaspace/classloader leak sau mỗi lần reload
+### 13.3. Case C — Metaspace/ClassLoader Leak After Reloads
 
-Giả định **rule-evaluator-service** biên dịch expression thành Java classes cho mỗi quy tắc nhập từ nội bộ:
+Assume **`rule-evaluator-service`** compiles expressions into Java classes per internal rule update:
 
 ~~~text
 After boot:
@@ -1403,101 +1403,101 @@ After 500 reloads:
   ClassLoaders          5,500
 ~~~
 
-Số liệu giả lập. Process có thể ném **OutOfMemoryError: Metaspace** nếu chạm max hoặc native resource pressure, trong khi object heap chưa đầy.
+Simulated figures. The process can throw **`OutOfMemoryError: Metaspace`** if it hits a cap or native pressure while object heap remains unexhausted.
 
-**Điều tra:**
+**Investigation:**
 
-- ARMS Metaspace/loaded classes tăng liên tục sau mỗi reload;
-- `jcmd VM.metaspace show-loaders` cho thấy nhiều loaders còn sống;
-- Heap dump tìm `ThreadLocal` hoặc static map giữ classloader;
-- Kiểm việc register/deregister listeners, stop executor threads;
-- Sửa lifecycle: reuse compiled classes, cache bounded hoặc unload classloader/threads khi rule thay.
+- ARMS Metaspace/loaded classes rise steadily after every reload;
+- `jcmd VM.metaspace show-loaders` reveals many surviving loaders;
+- Heap dump locates `ThreadLocal`s or static maps retaining classloaders;
+- Audit listener registration/deregistration and executor thread shutdowns;
+- Fix lifecycle: reuse compiled classes, cache boundedly, or unload loaders/threads on rule change.
 
-**Biện pháp sai:** chỉ tăng `-XX:MaxMetaspaceSize` để app chạy lâu hơn. Không loại bỏ references giữ classloader.
+**Wrong fix:** merely raising `-XX:MaxMetaspaceSize` to keep the app alive longer without breaking references holding classloaders.
 
-### 13.4. Case D — CPU throttling làm GC pause cao, heap không leak
+### 13.4. Case D — CPU Throttling Inflating GC Pauses Without a Heap Leak
 
-Giả định **order-service** Pod limit 500m CPU, 2 GiB RAM; sau khi tăng RPS 3 lần:
+Assume **`order-service`** Pod has 500m CPU, 2 GiB RAM; after RPS triples:
 
-- Heap after-GC dao động ổn định 500–650 MiB;
-- GC pause p99 từ 20 ms lên 130 ms;
-- CPU throttling ratio tăng cao;
-- Request latency p99 tăng 3 lần;
-- No OOME/OOMKilled; native memory ổn định.
+- Post-GC heap oscillates stably between 500–650 MiB;
+- GC pause p99 jumps from 20 ms to 130 ms;
+- CPU throttling ratio spikes sharply;
+- Request latency p99 triples;
+- Zero OOME/`OOMKilled`; native memory flat.
 
-**Kiểm chứng**:
+**Verification:**
 
-1. So pod CPU throttled periods/time với GC pauses;
-2. Xem request thread runnable/blocked, JFR CPU allocation;
-3. Chạy benchmark cùng workload với CPU limit 2 cores và **cùng heap**;
-4. Nếu GC p99 và API p99 giảm khi CPU headroom tăng, nguyên nhân chính có thể là CPU contention;
-5. Dùng sizing/HPA/request policy phù hợp, tối ưu allocation nếu hot path thực sự tạo nhiều objects.
+1. Compare Pod CPU throttled periods/time against GC pauses;
+2. Inspect runnable/blocked request threads and JFR CPU allocations;
+3. Benchmark the same workload with a 2-core CPU limit and **identical heap**;
+4. If GC p99 and API p99 drop with extra CPU headroom, CPU contention was the driver;
+5. Adjust sizing/HPA/request policies, and trim allocations if hot paths create excessive garbage.
 
-**Biện pháp sai:** thêm `-XX:MaxGCPauseMillis=5` để “ép GC 5 ms”. G1 goal là soft, collector vẫn cần CPU.
+**Wrong fix:** adding `-XX:MaxGCPauseMillis=5` to "force 5 ms GCs." G1's goal is soft, and the collector still needs CPU cycles.
 
-### 13.5. Case E — Memory tăng do page cache chứ không phải Java object leak
+### 13.5. Case E — Memory Rising from Page Cache, Not Java Object Leaks
 
-Giả định service batch đọc rất nhiều file được mount qua NAS hoặc dùng mmap cho index:
+Assume a batch service reads large NAS-mounted files or uses mmap indexes:
 
-- ARMS heap/direct pool gần như phẳng;
-- NMT summary không tăng nhiều;
-- cgroup `memory.stat file` tăng theo số byte I/O;
-- cgroup `memory.current` tăng; `memory.stat anon` ổn định;
-- RSS có thể có thêm file-backed resident pages (mmap) tùy access pattern.
+- ARMS heap/direct pools stay nearly flat;
+- NMT summary barely moves;
+- cgroup `memory.stat file` rises with I/O bytes;
+- cgroup `memory.current` climbs while `memory.stat anon` stays flat;
+- RSS may include file-backed resident pages (mmap) depending on access pattern.
 
-Hành động:
+Actions:
 
-1. Xác minh reclaimable inactive file pages, pressure/oom events.
-2. Kiểm mmap lifecycle và file handles;
-3. Đo lại sau khi workload I/O kết thúc và cache reclaim;
-4. Giới hạn file-reading concurrency/buffer sizes nếu cache pressure nguy hiểm;
-5. Không khẳng định “JVM leak” chỉ vì working set tăng.
+1. Check reclaimable inactive file pages, memory pressure, and OOM events.
+2. Audit mmap lifecycles and open file handles;
+3. Re-measure after I/O finishes and cache is reclaimed;
+4. Bound file-reading concurrency/buffer sizes if cache pressure becomes dangerous;
+5. Never declare a "JVM leak" solely because working set climbed.
 
-### 13.6. Bảng chọn công cụ nhanh theo dấu hiệu
+### 13.6. Quick Tool Selection by Symptom
 
-| Trường hợp | Công cụ đầu tiên | Sau đó nếu chưa đủ |
+| Scenario | First Tool | Follow-Up if Insufficient |
 | --- | --- | --- |
-| Heap after-GC tăng | ARMS heap/GC + allocation JFR | Heap dump + MAT dominators |
-| Full GC và p99 tăng | GC unified logs + CPU | JFR allocation, heap dump |
-| Metaspace/classes tăng | ARMS Metaspace + VM.metaspace | Heap dump GC roots/ClassLoader |
-| Direct pool tăng | BufferPoolMXBean + Netty metrics | NMT, native allocator |
-| Thread count tăng | ThreadMXBean + Thread.print | pids.max, heap retaining threads |
-| RSS tăng nhưng JVM counters ổn | cgroup stat + smaps_rollup | NMT diff/native profiler |
-| OOMKilled không Java OOME | Pod events + memory.current/events | Node kernel logs, ARMS/traces |
-| CPU throttle + GC pauses | Prometheus CPU throttling + GC logs | Re-benchmark CPU requests/limits |
+| Post-GC heap grows | ARMS heap/GC + allocation JFR | Heap dump + MAT dominators |
+| Full GC and p99 climb | Unified GC logs + CPU | JFR allocations, heap dump |
+| Metaspace/classes climb | ARMS Metaspace + `VM.metaspace` | Heap dump GC roots / `ClassLoader` |
+| Direct pool climbs | `BufferPoolMXBean` + Netty metrics | NMT, native allocators |
+| Thread count climbs | `ThreadMXBean` + `Thread.print` | `pids.max`, heap retaining threads |
+| RSS rises while JVM counters stay flat | cgroup stat + `smaps_rollup` | NMT diff / native profiler |
+| `OOMKilled` without Java OOME | Pod events + `memory.current`/`events` | Node kernel logs, ARMS/traces |
+| CPU throttling + GC pauses | Prometheus CPU throttling + GC logs | Re-benchmark CPU requests/limits |
 
-### 13.7. Kết luận từ các ca
+### 13.7. Lessons from the Cases
 
-**Triệu chứng chung không xác định nguyên nhân.** Một Pod có thể memory cao vì live heap, native buffers, class metadata, stacks, file cache hoặc sự cộng hưởng. Cùng một hành động “tăng Xmx” có thể giúp Case A tạm thời nhưng làm Case B tệ hơn; “giảm Xmx” có thể chừa native headroom trong Case B nhưng gây Java heap OOME trong Case A. Quyết định cần **hai nguồn độc lập: JVM metrics và OS/cgroup metrics**, thêm business SLO.
+**A single surface symptom does not determine root cause.** High Pod memory can stem from live heap, native buffers, class metadata, thread stacks, file caches, or a combination. Raising `Xmx` helps Case A briefly yet worsens Case B; shrinking `Xmx` frees native headroom in Case B yet triggers heap OOME in Case A. Decisions require **two independent sources: JVM metrics and OS/cgroup metrics**, paired with business SLOs.
 
-## 14. Bài thực hành tổng hợp: đo và tối ưu JVM memory có kiểm soát
+## 14. Comprehensive Lab: Controlled JVM Memory Measurement and Tuning
 
-### 14.1. Môi trường và phạm vi
+### 14.1. Environment and Scope
 
-Học viên được giao một ứng dụng Java/Spring Boot giả định triển khai trên **Alibaba Cloud ACK hoặc ECS**, có API đọc dữ liệu từ RDS/Tair và ghi OSS. Bài thực hành gồm hai lớp:
+Learners are given a hypothetical Java/Spring Boot app deployed on **Alibaba Cloud ACK or ECS**, with an API reading RDS/Tair and writing OSS. The lab has two tiers:
 
-**Lớp A – offline/lab JVM:** chạy một Java program nhỏ có cấp phát **bounded**, thu GC logs/JFR/NMT, không cần cloud account hoặc AccessKey.
+**Tier A – Offline/local JVM lab:** run a small Java program with **bounded** allocations, collect GC logs/JFR/NMT without needing a cloud account or AccessKeys.
 
-**Lớp B – Alibaba Cloud tùy chọn:** xem ARMS, ACK/Prometheus và cgroup metrics của **namespace lab đã được cấp quyền**. Không tạo/tắt/xóa ECS hay thay Pod production chỉ để minh họa OOM.
+**Tier B – Optional Alibaba Cloud:** view ARMS, ACK/Prometheus, and cgroup metrics in an **authorized lab namespace**. Never create/stop/delete ECS instances or alter production Pods just to demonstrate OOM.
 
-| Điều kiện | Thiết lập minh họa |
+| Requirement | Illustrative Setup |
 | --- | --- |
-| OS | Linux development VM/container hoặc ECS lab |
-| Java | OpenJDK/HotSpot 21 JDK (có javac/jcmd/JFR) |
+| OS | Linux dev VM/container or lab ECS |
+| Java | OpenJDK/HotSpot 21 JDK (includes `javac`/`jcmd`/JFR) |
 | GC baseline | G1 |
-| Xmx offline | 128 MiB (chỉ program giới hạn nhỏ bên dưới) |
-| Direct memory test | Tối đa khoảng 8 MiB |
-| NMT | summary trong run đo riêng |
-| Recording window | 30–60 giây |
-| ACK lab | Pod 2 GiB limit, chỉ khi được cấp quyền |
-| Cloud costs | **Không bắt buộc phát sinh** để hoàn thành offline |
-| Secrets/PII | **Không sử dụng dữ liệu thật** |
+| Offline `Xmx` | 128 MiB (solely for the small bounded program below) |
+| Direct memory test | Up to ~8 MiB |
+| NMT | `summary` in a dedicated measurement run |
+| Recording window | 30–60 seconds |
+| ACK lab | 2 GiB limit Pod, only if authorized |
+| Cloud costs | **Not required to incur spend** to complete offline |
+| Secrets/PII | **Never use real data** |
 
-**Không chạy stress tests vô hạn/đẩy JVM vào OOM trên máy dùng chung.** Những kịch bản OOME/OOMKilled trong câu hỏi có thể phân tích từ fixtures giả lập; bài này **không yêu cầu cố tình kill Pod**.
+**Never run unbounded stress tests or force JVM OOMs on shared machines.** OOME/`OOMKilled` questions can be analyzed from simulated fixtures; this lab **does not require intentionally killing Pods**.
 
-### 14.2. Nhiệm vụ A — Chuẩn bị baseline và mục tiêu
+### 14.2. Task A — Record Baseline and Targets
 
-Ghi:
+Record:
 
 ~~~text
 Application name:
@@ -1514,11 +1514,11 @@ Allowed diagnostic overhead:
 Owner and cleanup date:
 ~~~
 
-Giả định **p99 API phải dưới 500 ms** ở 100 requests/s trong lab; đó không phải Alibaba Cloud SLA. Mục tiêu là giảm pause/memory mà vẫn giữ business correctness.
+Assume **API p99 must stay under 500 ms** at 100 requests/s in the lab; this is not an Alibaba Cloud SLA. The goal is lowering pauses and memory while preserving business correctness.
 
-### 14.3. Nhiệm vụ B — Tạo Java program bounded
+### 14.3. Task B — Create a Bounded Java Program
 
-Ví dụ file **MemoryFootprintLab.java** trong project thực hành riêng, không phải file cần tạo bởi Worker STEP 4:
+Example **`MemoryFootprintLab.java`** in your personal practice project (not a file to be created by Worker STEP 4):
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -1548,7 +1548,7 @@ public final class MemoryFootprintLab {
         MemoryMXBean bean = ManagementFactory.getMemoryMXBean();
         print("after allocation", bean.getHeapMemoryUsage());
 
-        // Chừa thời gian ngắn để người học đọc jcmd/JFR trong lab.
+        // Brief pause so learners can run jcmd/JFR in the lab.
         Thread.sleep(30_000);
 
         heapBlocks.clear();
@@ -1564,9 +1564,9 @@ public final class MemoryFootprintLab {
 }
 ~~~
 
-**Không gọi `System.gc()` như một phép đo bắt buộc.** Sau `clear()`, bộ nhớ chỉ *eligible* để thu hồi; heap used/RSS có thể chưa giảm ngay. Buffer allocations còn chịu cleaner/GC lifecycle của JDK; không suy memory leak khi clear refs mà memory không giảm ngay.
+**Do not call `System.gc()` as a mandatory test step.** After `clear()`, memory is merely *eligible* for reclamation; heap used and RSS need not drop immediately. Direct buffers also depend on JDK cleaner/GC lifecycles; do not assume a leak merely because memory stays elevated immediately after clearing references.
 
-### 14.4. Nhiệm vụ C — Compile/run program và ghi GC log
+### 14.4. Task C — Compile/Run and Capture GC Logs
 
 ~~~bash
 javac MemoryFootprintLab.java
@@ -1578,18 +1578,18 @@ java \
   MemoryFootprintLab
 ~~~
 
-Với heap 128 MiB, program chỉ giữ khoảng 8 MiB byte arrays cộng objects nhỏ và 8 MiB direct. **Không có lời hứa tuyệt đối rằng nó luôn dùng đúng 16 MiB** vì JVM bootstrap/class metadata/GC overhead còn có chi phí riêng.
+With a 128 MiB heap, the program retains ~8 MiB of byte arrays (plus small objects) and 8 MiB direct. **There is no guarantee total memory equals exactly 16 MiB**, since JVM bootstrap, class metadata, and GC overhead add their own footprint.
 
-Yêu cầu:
+Requirements:
 
-- Ghi Java version, chosen GC, heap max và NMT enabled.
-- Xem GC log có young pauses, thời gian pause bao nhiêu.
-- Xem `after allocation` và `after releasing references`.
-- Phân biệt Java heap used với direct buffer capacity.
+- Record Java version, chosen GC, max heap, and NMT enabled.
+- Inspect GC logs for young pauses and pause durations.
+- Compare `after allocation` vs. `after releasing references`.
+- Distinguish Java heap used from direct buffer capacity.
 
-### 14.5. Nhiệm vụ D — Đo jcmd khi program đang chạy
+### 14.5. Task D — Measure with `jcmd` While Running
 
-Trong terminal khác, lấy PID từ `jcmd -l` (không lấy PID người khác):
+In another terminal, get the PID via `jcmd -l` (never attach to someone else's PID):
 
 ~~~bash
 jcmd -l
@@ -1600,25 +1600,25 @@ jcmd 12345 VM.metaspace basic
 jcmd 12345 Compiler.codecache
 ~~~
 
-**12345 là PID giả phải thay**. Cân nhắc thời gian program chỉ chạy ~45 giây; có thể tăng sleep một chút trong lab nếu cần, không biến thành infinite process. NMT từ startup đã bật nên `VM.native_memory` hoạt động.
+**`12345` is a placeholder PID that must be replaced.** Note the program runs ~45 seconds; increase sleep slightly in the lab if needed without making it infinite. Because NMT was enabled at startup, `VM.native_memory` works.
 
-Ghi rõ reserved/committed cho Heap, Class, Thread và Code. Không cộng mọi reserved để suy RSS.
+Record reserved/committed for Heap, Class, Thread, and Code. Do not sum all reserved numbers to guess RSS.
 
-### 14.6. Nhiệm vụ E — Baseline/diff Native Memory Tracking
+### 14.6. Task E — Native Memory Tracking Baseline and Diff
 
-Trong một phiên lab mới hoặc khi program còn chạy đủ lâu:
+In a fresh run or while the program remains alive long enough:
 
 ~~~bash
 jcmd 12345 VM.native_memory baseline
-# Ghi nhận sau thao tác allocation hoặc warm-up tiếp theo:
+# Record after further allocations or warm-up:
 jcmd 12345 VM.native_memory summary.diff scale=MB
 ~~~
 
-Diễn giải **chênh lệch từ baseline**, không so hai environments có JVM flags khác nhau. Tạo baseline sau warm-up khi có chương trình server sống lâu hơn; lab rất ngắn không đảm bảo có meaningful native memory trend.
+Interpret **deltas from baseline**, never comparing two environments with different JVM flags. Take baselines post-warm-up on longer-lived servers; very short runs cannot establish meaningful native trends.
 
-### 14.7. Nhiệm vụ F — BufferPoolMXBean trong Java
+### 14.7. Task F — `BufferPoolMXBean` in Java
 
-Thêm đoạn in buffer pools vào program lab:
+Add buffer-pool printing to the lab program:
 
 ~~~java
 import java.lang.management.BufferPoolMXBean;
@@ -1633,13 +1633,13 @@ for (BufferPoolMXBean pool :
 }
 ~~~
 
-Đây là **fragment đặt trong method** (không dán import giữa body của file Java). So direct buffer capacity trước/sau allocation, kiểm `pool.getMemoryUsed()` đôi khi khác `totalCapacity` do allocator accounting.
+This is a **method-body fragment** (place imports at the top of the Java file). Compare direct buffer capacity before/after allocation, and note `pool.getMemoryUsed()` may differ from `totalCapacity` due to allocator accounting.
 
-**BufferPoolMXBean chỉ phản ánh buffer pools do JVM/JDK expose**, không đo toàn bộ native libraries/JNI.
+**`BufferPoolMXBean` reflects only JVM/JDK-exposed buffer pools**, not all native libraries or JNI.
 
-### 14.8. Nhiệm vụ G — JFR allocation/GC recording
+### 14.8. Task G — JFR Allocation and GC Recording
 
-Trong lần chạy có chương trình sống đủ lâu:
+During a run long enough to capture:
 
 ~~~bash
 jcmd 12345 JFR.start name=memory-lab settings=profile \
@@ -1647,42 +1647,42 @@ jcmd 12345 JFR.start name=memory-lab settings=profile \
 jcmd 12345 JFR.check
 ~~~
 
-Mở JFR bằng **JMC**. Chụp thông tin allocation samples, GC pauses, thread activity, code load; không cần mở remote JVM diagnostic port. `-Xlog:gc*` và JFR đo hai góc nhìn khác nhau, cần gắn timestamp.
+Open the JFR file in **JMC**. Inspect allocation samples, GC pauses, thread activity, and code loading without opening remote JVM diagnostic ports. `-Xlog:gc*` and JFR offer two perspectives that should be aligned by timestamp.
 
-### 14.9. Nhiệm vụ H — Heap histogram/dump: tùy chọn và có điều kiện
+### 14.9. Task H — Heap Histogram/Dump (Optional and Conditional)
 
-Chỉ ở program bounded đã xác nhận:
+Run only on the verified bounded program:
 
 ~~~bash
 jcmd 12345 GC.class_histogram
 jcmd 12345 GC.heap_dump /tmp/memory-lab.hprof
 ~~~
 
-Những lệnh này có **high impact**; dù lab nhỏ vẫn cần đủ disk và không chứa dữ liệu thực. Với project thực, heap dump có thể lớn hơn heap used; không dùng dung lượng dump làm phép đo chính xác của live heap.
+These commands have **high impact**; even for small labs, ensure disk space and zero real sensitive data. In real projects, heap dump files can exceed heap used; never treat dump file size as an exact measure of live heap.
 
-Yêu cầu: tìm `[B`, `java.nio.DirectByteBuffer` hoặc các wrapper classes trong histogram, giải thích tại sao direct payload không hoàn toàn là Java heap bytes.
+Task: locate `[B`, `java.nio.DirectByteBuffer`, or wrapper classes in the histogram, and explain why the direct payload does not count directly toward Java heap bytes.
 
-### 14.10. Nhiệm vụ I — Phân tích một biểu đồ metaspace giả lập
+### 14.10. Task I — Analyze a Simulated Metaspace Chart
 
-Cho chuỗi số:
+Given the time series:
 
-| Giờ | Metaspace used | Loaded classes | ClassLoader count |
+| Time | Metaspace Used | Loaded Classes | ClassLoader Count |
 | --- | ---: | ---: | ---: |
-| 09:00 | 130 MiB | 18.000 | 90 |
-| 10:00 | 180 MiB | 25.000 | 220 |
-| 11:00 | 260 MiB | 40.000 | 600 |
-| 12:00 | 390 MiB | 65.000 | 1.400 |
+| 09:00 | 130 MiB | 18,000 | 90 |
+| 10:00 | 180 MiB | 25,000 | 220 |
+| 11:00 | 260 MiB | 40,000 | 600 |
+| 12:00 | 390 MiB | 65,000 | 1,400 |
 
-Hãy trả lời:
+Answer:
 
-1. Class loading tăng có **chắc chắn leak** không? Vì sao cần traffic/reload context?
-2. `VM.metaspace show-loaders` giúp gì?
-3. GC roots của classloader nằm ở heap hay native metadata?
-4. Vì sao không đặt MaxMetaspaceSize lớn gấp 10 để coi đã fix?
+1. Does rising class loading **prove a leak**? Why are traffic and reload context needed?
+2. How does `VM.metaspace show-loaders` help?
+3. Do a classloader's GC roots live on the heap or in native metadata?
+4. Why does increasing `MaxMetaspaceSize` 10x not count as fixing the issue?
 
-### 14.11. Nhiệm vụ J — Phân tích OOMKilled từ fixture ACK
+### 14.11. Task J — Analyze `OOMKilled` from an ACK Fixture
 
-Cho dữ liệu giả:
+Given simulated data:
 
 ~~~text
 Pod container limit:        2048 MiB
@@ -1697,424 +1697,424 @@ memory.stat file:           160 MiB
 Exit:                       137, reason OOMKilled
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Giải thích vì sao heap dump có thể không tồn tại.
-- Đề xuất **ba nguồn chứng cứ** ngoài heap.
-- Tính sơ bộ upper-bound stack reservation theo -Xss (nếu biết), nhưng **không gọi nó là RSS chính xác**.
-- Giải thích rủi ro của việc tăng Xmx lên 1536 MiB trong Pod vẫn 2048 MiB.
+- Explain why a heap dump may be absent.
+- Propose **three evidence sources** outside the heap.
+- Estimate a rough upper bound for stack reservation from `-Xss` (if known), without **calling it exact RSS**.
+- Explain the risk of raising `Xmx` to 1536 MiB in a Pod still capped at 2048 MiB.
 
-### 14.12. Nhiệm vụ K — Budget 2 GiB
+### 14.12. Task K — 2 GiB Budget Exercise
 
-Dựa vào bảng mục 9.3, đề xuất budget mới nếu workload cần direct buffer lên 320 MiB nhưng Pod limit giữ 2048 MiB. Học viên có thể:
+Using the table in section 9.3, propose a revised budget if the workload needs 320 MiB of direct buffers while the Pod limit remains 2048 MiB. Learners may:
 
-- Giảm Xmx nếu live-set/GC performance cho phép;
-- Giảm direct buffering bằng streaming/backpressure hoặc per-connection caps;
-- Tăng container limit **chỉ khi** benchmark cho thấy thực sự cần và ngân sách cho phép;
-- Giảm thread count/stack overhead;
-- Cân đối lại margin, **không bỏ safety margin xuống 0**.
+- Lower `Xmx` if live-set/GC performance allows;
+- Trim direct buffering via streaming/backpressure or per-connection caps;
+- Raise the container limit **only if** benchmarks prove it is required and budget allows;
+- Reduce thread count / stack overhead;
+- Rebalance the margin, **without dropping the safety margin to 0**.
 
-Nộp bảng các khoản MiB và metric dùng để kiểm chứng. Không chỉ đưa “heap=70%” mà thiếu số đo.
+Submit a table of MiB line items and verification metrics—not just "heap=70%" without measurements.
 
-### 14.13. Nhiệm vụ L — So sánh G1 và ZGC trên JDK 21
+### 14.13. Task L — Comparing G1 and ZGC on JDK 21
 
-Nếu môi trường có JDK 21 hỗ trợ Generational ZGC, chạy cùng memory program hoặc một Spring Boot lab với:
+If the environment provides JDK 21 supporting Generational ZGC, run the same memory program or a Spring Boot lab with:
 
 ~~~bash
 # Baseline:
 java -XX:+UseG1GC -Xmx128m MemoryFootprintLab
 
-# Benchmark ZGC chỉ khi JDK hỗ trợ; có thể cần heap/headroom lớn hơn.
+# Benchmark ZGC only if JDK supports it; may require larger heap/headroom.
 java -XX:+UseZGC -XX:+ZGenerational -Xmx128m MemoryFootprintLab
 ~~~
 
-**Đoạn 128m chỉ là smoke test JVM flags, KHÔNG phải benchmark công bằng cho production ZGC**: một heap rất nhỏ có thể không phù hợp với ZGC. Muốn kết luận về performance phải dùng heap và CPU budget thực tế, RPS đủ lâu, p99, allocations, RSS và cost. Nếu JVM báo unsupported flags hoặc không khởi động, ghi **NOT SUPPORTED** thay vì tùy tiện bỏ flag rồi so với chế độ collector khác.
+**`128m` is only a JVM flag smoke test, NOT a fair production ZGC benchmark**: tiny heaps may not suit ZGC. Performance conclusions require realistic heap/CPU budgets, sustained RPS, p99, allocations, RSS, and cost. If the JVM reports unsupported flags or refuses to start, record **NOT SUPPORTED** rather than silently dropping flags and comparing a different collector mode.
 
-### 14.14. Nhiệm vụ M — ARMS/ACK tương quan dashboard (tùy chọn cloud)
+### 14.14. Task M — ARMS/ACK Dashboard Correlation (Cloud Optional)
 
-Nếu có ACK/ARMS lab được cấp phép:
+If an authorized ACK/ARMS lab is available:
 
-1. Xem namespace/Deployment/Pod versions và CPU/memory requests/limits.
-2. Trong ARMS → Application Monitoring → JVM Monitoring, xem heap/metaspace/direct/GC/threads.
-3. Trong Managed Service for Prometheus/ACK Monitoring, xem working set, RSS, CPU throttling, restart/OOM events.
-4. Chọn một request endpoint synthetic có RPS được giới hạn, xem p95/p99 của ARMS.
-5. Align timestamps/Pod UID/trace ID và giải thích vì sao số liệu JVM và Pod khác nhau.
-6. Không bật JVM attach debug hoặc download heap dump production nếu chưa được duyệt.
+1. Check namespace/Deployment/Pod versions and CPU/memory requests/limits.
+2. In ARMS → Application Monitoring → JVM Monitoring, inspect heap/metaspace/direct/GC/threads.
+3. In Managed Service for Prometheus / ACK Monitoring, inspect working set, RSS, CPU throttling, and restart/OOM events.
+4. Pick a synthetic request endpoint at bounded RPS and inspect ARMS p95/p99.
+5. Align timestamps, Pod UID, and trace IDs, and explain why JVM vs. Pod numbers differ.
+6. Never attach live debuggers or download production heap dumps without approval.
 
-Nếu không có account/role/ARMS, nộp **dashboard layout với dữ liệu giả lập** và đánh dấu **NOT RUN** cho cloud test, không tuyên bố đã đo live.
+Without cloud access/ARMS, submit a **dashboard layout with simulated data** marked **NOT RUN** for cloud tests; never claim live measurements.
 
-### 14.15. Nhiệm vụ N — Đánh giá chi phí và vận hành
+### 14.15. Task N — Cost and Operational Evaluation
 
-Lập bảng:
+Complete the table:
 
-| Phương án | Memory request/limit | GC p99 dự kiến | CPU/RPS | Chi phí ước tính | Giả thuyết |
+| Option | Memory Request/Limit | Expected GC p99 | CPU/RPS | Estimated Cost | Hypothesis |
 | --- | --- | --- | --- | --- | --- |
-| Baseline G1 | 1.5/2 GiB | Điền | Điền | Điền | Số đo |
-| Giảm allocations | 1.5/2 GiB | Điền | Điền | Điền | Code fix |
-| Tăng heap/Pod | 2/3 GiB | Điền | Điền | Điền | Chỉ nếu live set lớn |
-| Đổi ZGC | 1.5/2 GiB hoặc size phù hợp | Điền | Điền | Điền | CPU/memory trade-off |
-| Giảm native buffering | 1.5/2 GiB | Điền | Điền | Điền | Buffer pooling/backpressure |
+| Baseline G1 | 1.5/2 GiB | Fill in | Fill in | Fill in | Measured |
+| Reduce allocations | 1.5/2 GiB | Fill in | Fill in | Fill in | Code fix |
+| Increase heap/Pod | 2/3 GiB | Fill in | Fill in | Fill in | Only if live set is large |
+| Switch to ZGC | 1.5/2 GiB or suitable size | Fill in | Fill in | Fill in | CPU/memory trade-off |
+| Cut native buffering | 1.5/2 GiB | Fill in | Fill in | Fill in | Buffer pooling/backpressure |
 
-**Không tự bịa một giá Alibaba Cloud theo GiB**: giá phụ thuộc Region, ECS/ACK/SAE SKU, billing model, node capacity, ARMS/SLS và traffic. Nếu chưa có pricing calculator, ghi “estimate pending” với giả định rõ.
+**Never invent Alibaba Cloud per-GiB pricing**: prices vary by Region, ECS/ACK/SAE SKU, billing model, node capacity, ARMS/SLS, and traffic. Without a pricing calculator, enter "estimate pending" with explicit assumptions.
 
-### 14.16. Nhiệm vụ O — Kiểm chứng và cleanup
+### 14.16. Task O — Verification and Cleanup
 
-Trước khi kết thúc:
+Before wrapping up:
 
-- So GC logs/JFR/heap/NMT từ cùng test workload và version.
-- Ghi **heap after-GC, metaspace trend, direct pool, RSS, cgroup peak, GC STW p99, API p99**.
-- Không gọi kết quả PASS nếu memory giảm nhưng API success rate cũng giảm.
-- Dừng chương trình test; dọn JFR/HPROF/GC files an toàn theo retention.
-- Thu hồi quyền debug temporary/temporary ECS resources nếu có (chỉ resources thuộc quyền).
-- Không xóa shared ACK namespace/MSE/ARMS data của đội khác.
-- Ghi nhận những thử nghiệm **NOT RUN** để tránh nhầm mô phỏng với benchmark live.
+- Compare GC logs/JFR/heap/NMT from the same test workload and version.
+- Record **post-GC heap, metaspace trend, direct pool, RSS, cgroup peak, GC STW p99, and API p99**.
+- Never mark PASS if memory dropped while API success rate also fell.
+- Stop test programs and clean up JFR/HPROF/GC files securely per retention rules.
+- Revoke temporary debug permissions and remove owned temporary ECS resources if any.
+- Never delete shared ACK namespaces or another team's MSE/ARMS data.
+- Clearly mark **NOT RUN** tests so simulated exercises are never mistaken for live benchmarks.
 
-### 14.17. Báo cáo cần nộp
+### 14.17. Required Report Deliverables
 
-| Deliverable | Điều kiện đạt |
+| Deliverable | Pass Condition |
 | --- | --- |
 | Architecture | JVM memory regions → cgroup/Pod accounting |
-| JVM metadata | Vendor/JDK/GC/flags, Xmx, Pod memory/cpu limits |
-| GC evidence | Logs/JFR cùng timestamp, pause/throughput interpretation |
-| Heap analysis | Used vs committed vs max, post-GC trend |
-| Metaspace | Classloader/classes trends, VM.metaspace interpretation |
-| Native memory | NMT summary/diff, limitations và direct buffers |
-| Container | RSS/memory.current/stat/events, OOMKilled khác Java OOME |
-| Sizing | Memory budget có margin, không cộng trùng counters |
-| Observability | ARMS + Prometheus + SLS business SLO |
-| Safety | Không secrets/PII, không stress prod |
-| Cost | Tác động requests/limits, replicas, diagnostics |
-| Verification | Same workload before/after, explicit PASS/NOT RUN |
+| JVM metadata | Vendor/JDK/GC/flags, `Xmx`, Pod memory/CPU limits |
+| GC evidence | Time-aligned logs/JFR, pause/throughput interpretation |
+| Heap analysis | Used vs. committed vs. max, post-GC trend |
+| Metaspace | Classloader/class trends, `VM.metaspace` interpretation |
+| Native memory | NMT summary/diff, limitations, and direct buffers |
+| Container | RSS/`memory.current`/`stat`/`events`, `OOMKilled` vs. Java OOME |
+| Sizing | Memory budget with margin, no double-counted counters |
+| Observability | ARMS + Prometheus + SLS tied to business SLO |
+| Safety | Zero secrets/PII, no production stressing |
+| Cost | Impact of requests/limits, replicas, diagnostics |
+| Verification | Same workload before/after, explicit PASS / NOT RUN |
 
-**Đạt mục tiêu khi phân loại đúng nguyên nhân, có dữ liệu kiểm chứng và đề xuất thay đổi an toàn**. Không đạt nếu chỉ chạy `jcmd` rồi kết luận cứ tăng Xmx hoặc giảm -Xss là đủ.
+**Passes when root causes are properly classified with verified evidence and safe change proposals.** Fails if you merely run `jcmd` and conclude raising `Xmx` or cutting `-Xss` suffices.
 
-## 15. Những sai lầm phổ biến khi tối ưu JVM memory
+## 15. Common Mistakes in JVM Memory Optimization
 
-| Sai lầm | Hậu quả | Hướng đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Xem heap used là toàn bộ RAM JVM | Không thấy direct/JNI/metaspace/stacks | Kết hợp JMX, RSS, cgroup, NMT |
-| Xem NMT reserved = RAM thật | Dự toán cao giả vì virtual address space | Phân biệt reserved/committed/RSS |
-| Cộng NMT total committed + Java heap committed | Đếm trùng heap | Hiểu các vùng đã được NMT bao gồm |
-| ARMS heap + non-heap = process RSS | Bỏ qua native stacks/JNI/file caches | Đọc cgroup and process metrics |
-| Container working set là chính xác VmRSS | Scope/cgroup/cache khác nhau | Phân tích memory.current/stat/smaps |
-| Heap used trước GC cao → leak | Có thể chỉ là garbage chưa thu | So post-GC trend dưới cùng workload |
-| Young GC count cao → GC xấu | Có thể allocation bình thường với pauses ngắn | Đo p99, CPU, throughput |
-| Full GC ít → không có memory leak | Native/metaspace vẫn có thể leak | Quan sát toàn memory |
-| ZGC cycle duration = full application pause | Đánh giá sai STW | Tách cycles vs pauses |
-| G1 MaxGCPauseMillis là hard SLA | Không đạt 200 ms dù đặt flag | Dùng như soft tuning goal |
-| Đặt Xmn/NewRatio cố định cho G1 | Giảm khả năng tự tune young | Bắt đầu với defaults |
-| Chuyển sang ZGC mà không đo CPU | Tail latency/throughput có thể xấu | A/B benchmark p99 và cost |
-| Dùng `-XX:+ZGenerational` ở mọi JDK | Flag có thể không còn/khác semantics | Kiểm tra JDK 21 vs 24+ |
-| Dùng CMS trên Java 21 | Collector đã bị loại | Chọn collector supported |
-| Đặt Xmx bằng Pod limit | Native memory không còn chỗ | Lập budget và margin |
-| Xmx = 70% mọi nơi | Gây OOM với Netty hoặc lãng phí RAM | Theo workload và native metrics |
-| Tăng Xmx để chữa direct memory leak | Cgroup pressure cao hơn | Fix buffers/allocator/backpressure |
-| Tăng MaxMetaspaceSize vô hạn | Classloader leak vẫn còn | VM.metaspace + GC roots |
-| MetaspaceSize là memory cap | Hiểu sai GC threshold | Phân biệt MaxMetaspaceSize |
-| Compressed class reserved 1 GiB = resident 1 GiB | Dự toán RAM sai | Đọc committed/RSS |
-| Giảm Xss cực thấp cho 1000 threads | StackOverflowError, lỗi runtime | Bounded executors và profiling |
-| Virtual thread nào cũng giữ OS stack riêng | Đánh giá sai footprint | Phân biệt virtual/carrier threads |
-| MaxDirectMemorySize chặn mọi malloc | JNI/Unsafe allocator vẫn tăng | Inspect native allocator |
-| Xóa Buffer references → RSS phải giảm ngay | GC/Cleaner/allocator chưa release | Theo trend và lifecycle |
-| NMT thấy mọi JNI allocation | Miss third-party native leak | smaps/native profiler |
-| Bật NMT cho JVM đang chạy bằng jcmd | Không hoạt động khi NMT=off | Startup flag + canary restart |
-| Bật NMT detail trên mọi Pod production | Performance/cost overhead | Dùng summary/canary khi cần |
-| Heap dump không ảnh hưởng service | Pause, disk, PII, OOM risk | High-impact approval |
-| Heap dump không có = không OOM | Cgroup SIGKILL có thể không dump | Pod events/memory.events |
-| Heap dump đưa public OSS | Lộ PII/tokens | Private bucket, KMS, TTL/RAM |
-| Histogram shallow bytes = retained bytes | Tìm sai đối tượng giữ memory | MAT dominators/GC roots |
-| Dùng System.gc trong endpoint để giảm RSS | Có thể pause và không bảo đảm trả pages | Fix memory lifecycle |
-| Bật -Xlog:all=trace | Tăng CPU/disk/SLS bill | Targeted GC logs/rotation |
-| Chạy jcmd qua mọi minimal prod image bằng root | Tăng quyền/surface | Debug image/approval/ARMS |
-| Đọc /proc/1 luôn là Java PID | PID 1 có thể là shell | Xác định process đúng |
-| Chỉ xem Pod memory khi có Java OOME | Có thể heap OOME dưới limit | Kết hợp OOME type và cgroup |
-| Chỉ xem JVM heap khi Pod OOMKilled | Không thấy native/file cache | cgroup + native metrics |
-| Exit 137 = chắc chắn OOMKilled | SIGKILL nguyên nhân khác vẫn exit 137 | lastState/events/kernel logs |
-| Nâng HPA để sửa native leak | Leak nhân theo replicas | Fix leak, có limit/rollback |
-| Liveness fail khi heap gần cao | Restart storm | Alert/controlled readiness và SLO |
-| Tăng CPU/memory/GC flags cùng một PR | Khó xác định hiệu quả | Thay từng giả thuyết có canary |
-| So GC p99 khi RPS khác nhau | Benchmark không công bằng | Cùng load mix/CPU/JDK |
-| Không lưu JDK vendor/build | Flags/collectors khác nhau | Ghi runtime build trên dashboard |
-| Báo production PASS từ lab simulated | Dẫn đến quyết định sai | Ghi rõ NOT RUN/assumptions |
-| Không tính ARMS/SLS/dump storage | Bill tăng sau incident | Cost per request + retention |
-| Chỉ ưu tiên GC pause mà bỏ qua lỗi nghiệp vụ | Fail-fast/throughput xấu | Dùng SLO thành công end-to-end |
+| Treating `heap used` as total JVM RAM | Misses direct/JNI/metaspace/stacks | Combine JMX, RSS, cgroups, NMT |
+| Treating NMT `reserved` as real RAM | Inflated estimates from virtual address space | Separate reserved/committed/RSS |
+| Adding NMT total committed + Java heap committed | Double-counts heap | Know which regions NMT already includes |
+| ARMS heap + non-heap = process RSS | Omits native stacks/JNI/file caches | Read cgroup and process metrics |
+| Container working set equals exact `VmRSS` | Scopes/cgroups/caches differ | Analyze `memory.current`/`stat`/`smaps` |
+| High pre-GC heap used → leak | May just be uncollected garbage | Check post-GC trend under steady load |
+| High Young GC count → bad GC | May be healthy allocation with short pauses | Check p99, CPU, throughput |
+| Few Full GCs → no memory leak | Native/metaspace can still leak | Monitor all memory regions |
+| ZGC cycle duration = full app pause | Misreads STW impact | Separate cycles from pauses |
+| G1 `MaxGCPauseMillis` is a hard SLA | Expects <=200 ms unconditionally | Treat as a soft tuning goal |
+| Fixing `Xmn`/`NewRatio` on G1 | Breaks G1's young-gen self-tuning | Start with defaults |
+| Switching to ZGC without measuring CPU | Tail latency/throughput may regress | A/B benchmark p99 and cost |
+| Passing `-XX:+ZGenerational` on every JDK | Flag removed/changed across releases | Check JDK 21 vs. 24+ |
+| Using CMS on Java 21 | Collector removed | Choose a supported collector |
+| Setting `Xmx` equal to Pod limit | Leaves zero room for native memory | Build a budget with safety margin |
+| Setting `Xmx` = 70% everywhere | Triggers OOM on Netty or wastes RAM | Size by workload and native metrics |
+| Raising `Xmx` to fix a direct memory leak | Worsens cgroup pressure | Fix buffers/allocators/backpressure |
+| Raising `MaxMetaspaceSize` endlessly | Classloader leak persists | `VM.metaspace` + GC roots |
+| Treating `MetaspaceSize` as a memory cap | Misunderstands GC threshold | Distinguish from `MaxMetaspaceSize` |
+| 1 GiB compressed class reserved = 1 GiB resident | Wrong RAM sizing | Read committed and RSS |
+| Slashing `Xss` for 1,000 threads | `StackOverflowError` and runtime crashes | Bounded executors and profiling |
+| Assuming every virtual thread owns an OS stack | Misestimates footprint | Separate virtual vs. carrier threads |
+| Assuming `MaxDirectMemorySize` caps all `malloc` | JNI/`Unsafe` allocators bypass it | Inspect native allocators |
+| Expecting RSS to drop the instant Buffer refs clear | GC/Cleaner/allocator hasn't released yet | Track trends and lifecycles |
+| Expecting NMT to catch every JNI allocation | Misses third-party native leaks | `smaps` / native profilers |
+| Enabling NMT on a live JVM via `jcmd` | Fails when `NMT=off` | Startup flag + canary restart |
+| Enabling NMT `detail` on every prod Pod | Performance and cost overhead | Use `summary`/canary as needed |
+| Assuming heap dumps have no impact | Long pauses, disk, PII, OOM risk | Require high-impact approval |
+| No heap dump = no OOM | Cgroup SIGKILL skips dumping | Check Pod events/`memory.events` |
+| Uploading heap dumps to public OSS | Exposes PII and tokens | Private bucket, KMS, TTL/RAM |
+| Histogram shallow bytes = retained bytes | Misidentifies memory retainers | MAT dominators / GC roots |
+| Calling `System.gc()` in endpoints to shrink RSS | Pauses app without guaranteeing OS return | Fix memory lifecycles |
+| Enabling `-Xlog:all=trace` | CPU, disk, and SLS bill spikes | Targeted GC logs with rotation |
+| Running `jcmd` as root in minimal prod images | Expands privileges/attack surface | Debug images/approvals/ARMS |
+| Assuming `/proc/1` is always Java | PID 1 may be a shell | Find the actual Java PID |
+| Checking only Pod memory on Java OOME | Heap OOME can happen below Pod limit | Combine OOME type and cgroup |
+| Checking only JVM heap on Pod `OOMKilled` | Misses native memory/file cache | Inspect cgroup + native metrics |
+| Exit 137 = guaranteed `OOMKilled` | Other SIGKILL causes also exit 137 | Check `lastState`/events/kernel logs |
+| Scaling HPA to cure a native leak | Multiplies leak across replicas | Fix leak, add limits/rollback |
+| Failing liveness on high heap | Triggers restart storms | Alert/controlled readiness and SLOs |
+| Changing CPU/memory/GC flags in one PR | Impossible to isolate effects | Change one hypothesis via canary |
+| Comparing GC p99 across different RPS | Unfair benchmark | Match load mix, CPU, and JDK |
+| Omitting JDK vendor/build on dashboards | Flags/collectors differ | Record runtime build on dashboards |
+| Reporting prod PASS from simulated lab | Leads to bad capacity decisions | Label `NOT RUN`/assumptions clearly |
+| Ignoring ARMS/SLS/dump storage costs | Post-incident bill surprises | Track cost per request and retention |
+| Optimizing GC pause while ignoring business errors | Fail-fast/throughput degrades | Use end-to-end success SLOs |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Java heap là gì?**
+**1. What is the Java heap?**
 
-Đó là vùng managed memory chứa Java objects/arrays, được GC quản lý. Heap là **một phần** tổng bộ nhớ JVM/container, không bao gồm mọi cấp phát native.
+The managed memory region holding Java objects and arrays controlled by GC. Heap is **part** of total JVM/container memory and excludes many native allocations.
 
-**2. Heap used và committed khác nhau thế nào?**
+**2. How do heap used and committed differ?**
 
-Used biểu thị memory đang sử dụng trong heap; committed là dung lượng JVM đã cam kết dành cho heap và có thể lớn hơn used. Cả hai không đồng nghĩa trực tiếp process RSS.
+Used is memory currently occupied in the heap; committed is memory the JVM has reserved/committed from the OS for heap use and can exceed used. Neither directly equals process RSS.
 
-**3. Heap max có bằng giới hạn memory của Pod không?**
+**3. Does heap max equal the Pod memory limit?**
 
-Không. Heap max xác định bởi `-Xmx` hoặc ergonomics/MaxRAMPercentage; Pod limit còn chứa metaspace, stacks, direct, code, GC, agents và cgroup charges.
+No. Heap max is governed by `-Xmx` or ergonomics/`MaxRAMPercentage`; Pod limits also cover metaspace, stacks, direct buffers, code cache, GC, agents, and cgroup charges.
 
-**4. Reserved memory trong NMT có phải RAM đang dùng không?**
+**4. Is NMT reserved memory RAM currently in use?**
 
-Không. Reserved là không gian địa chỉ ảo được dành trước, chưa nhất thiết committed hoặc resident. Không cộng reserved vào Pod memory đang dùng.
+No. Reserved is virtual address space set aside ahead of time, not necessarily committed or resident. Never add reserved space into active Pod memory usage.
 
-**5. Tại sao ARMS heap + non-heap nhỏ hơn RSS?**
+**5. Why is ARMS heap + non-heap smaller than RSS?**
 
-JMX không đo toàn bộ VM thread stacks, JNI/native libraries, và RSS có scope/accounting khác; cần NMT, process/cgroup metrics để giải thích chênh lệch.
+JMX does not track all VM thread stacks or JNI/native libraries, and RSS uses different OS accounting; use NMT and process/cgroup metrics to explain the gap.
 
-**6. Used/committed/max của MemoryUsage có thể có max=-1 không?**
+**6. Can `MemoryUsage` have `max=-1`?**
 
-Có. `max=-1` nghĩa là giá trị tối đa không được định nghĩa; không tính usage percentage như thể -1 là limit hữu hạn.
+Yes. `max=-1` means no maximum limit is defined; never compute usage percentages as if `-1` were a finite cap.
 
-**7. Có phải heap 90% ngay trước GC là memory leak?**
+**7. Does 90% heap right before GC indicate a memory leak?**
 
-Không. Object chưa collected chiếm used. Cần so old/live occupancy **sau những GC cycles phù hợp** và workload qua thời gian.
+No. Uncollected garbage sits in `used`. Compare old/live occupancy **after relevant GC cycles** under steady workloads over time.
 
-**8. Young GC nhiều có xấu chắc chắn không?**
+**8. Are frequent Young GCs definitely bad?**
 
-Không. Ở allocation rate cao, nhiều young GCs ngắn có thể hoàn toàn chấp nhận được nếu API SLO, throughput và CPU vẫn đạt.
+No. Under high allocation rates, frequent short young GCs can be completely acceptable if API SLOs, throughput, and CPU remain healthy.
 
-**9. Tại sao G1 MaxGCPauseMillis=200 không bảo đảm mọi pause ≤200 ms?**
+**9. Why does G1 `MaxGCPauseMillis=200` not guarantee every pause is ≤200 ms?**
 
-Đó là mục tiêu mềm, collector phụ thuộc live set, object movement, CPU và nhiều điều kiện workload.
+It is a soft goal; actual pauses depend on live set size, object copying, CPU availability, and workload behavior.
 
-**10. G1 humongous object được xác định thế nào?**
+**10. How is a G1 humongous object defined?**
 
-Trong G1, object thường được xem là humongous khi kích thước **lớn hơn hoặc bằng khoảng nửa G1 region**, có allocation/reclamation đặc thù và có thể tăng fragmentation/mark pressure.
+In G1, an object is typically treated as humongous when its size is **greater than or equal to roughly half a G1 region**, triggering special allocation/reclamation and potential fragmentation/mark pressure.
 
-**11. Full GC có ý nghĩa gì trong điều tra G1?**
+**11. What does a Full GC mean in a G1 investigation?**
 
-Thường là stop-the-world toàn heap/compaction có thể tốn thời gian. Xem log nguyên nhân như evacuation failure, old occupancy và humongous, không mặc định tăng Xmx.
+Usually a stop-the-world whole-heap compaction that can take significant time. Inspect log causes like evacuation failure, old occupancy, and humongous objects rather than reflexively raising `Xmx`.
 
-**12. ZGC cycle duration có phải thời gian JVM ngừng xử lý request?**
+**12. Is ZGC cycle duration the time the JVM stopped handling requests?**
 
-Không. ZGC làm phần lớn việc concurrent. Phải tách cycles và STW pauses; quan sát thêm CPU và application latency.
+No. ZGC does most work concurrently. Separate cycles from STW pauses, and monitor CPU and application latency.
 
-**13. Java 21 muốn thử Generational ZGC dùng flags gì?**
+**13. Which flags test Generational ZGC on Java 21?**
 
-Với bản HotSpot hỗ trợ: `-XX:+UseZGC -XX:+ZGenerational`. Phải xác minh JDK vendor/build, không copy flag vào JDK24+.
+On supporting HotSpot builds: `-XX:+UseZGC -XX:+ZGenerational`. Verify JDK vendor/build and do not copy into JDK 24+.
 
-**14. Java 24+ khác Java 21 về ZGC điều gì quan trọng?**
+**14. What key ZGC change happened in Java 24+ compared to Java 21?**
 
-Non-generational ZGC đã bị loại theo JEP 490; generational là chế độ ZGC còn lại. Không giả định các flags cũ vẫn hợp lệ.
+Non-generational ZGC was removed under JEP 490; generational is the sole remaining ZGC mode. Do not assume old flags remain valid.
 
-**15. Tại sao GC throughput và STW pause fraction không phải cùng một con số?**
+**15. Why are GC throughput and STW pause fraction not the same number?**
 
-Concurrent GC dùng CPU đồng thời với application; STW fraction chỉ tính khoảng application dừng, không phản ánh toàn bộ GC CPU work.
+Concurrent GC uses CPU alongside the application; STW fraction counts only paused wall time, missing concurrent GC CPU work.
 
-**16. Heap histogram cho biết gì?**
+**16. What does a heap histogram show?**
 
-Số instances và shallow bytes theo class; không trực tiếp cho biết vì sao chúng còn reachable hoặc retained heap của root object.
+Instance counts and shallow bytes per class; it does not directly reveal why objects stay reachable or a root object's retained heap.
 
-**17. Dominator Tree và GC Roots dùng để làm gì?**
+**17. What are Dominator Tree and GC Roots used for?**
 
-Xác định cấu trúc giữ nhiều object sống và đường tham chiếu khiến GC không thể thu hồi, hữu ích khi tìm retention leak.
+Pinpointing structures keeping large heaps alive and the reference paths blocking reclamation—essential for finding retention leaks.
 
-**18. Vì sao heap dump có thể nguy hiểm trong production?**
+**18. Why can heap dumps be dangerous in production?**
 
-Có thể pause lâu, tiêu CPU/disk/memory, chứa PII/tokens/cache. Cần phê duyệt, storage/permission, encryption và retention.
+They can cause long pauses, spike CPU/disk/memory, and expose PII/tokens/caches. Require approval, proper storage/permissions, encryption, and retention limits.
 
-**19. HeapDumpOnOutOfMemoryError có luôn tạo dump khi ACK OOMKilled không?**
+**19. Does `HeapDumpOnOutOfMemoryError` always produce a dump on ACK `OOMKilled`?**
 
-Không. Cgroup OOM kill có thể SIGKILL JVM trước khi Java OOME hoặc dump handler chạy.
+No. A cgroup OOM kill can SIGKILL the JVM before Java throws an OOME or runs the dump handler.
 
-**20. Metaspace chứa gì?**
+**20. What does Metaspace store?**
 
-Class metadata trong native memory của HotSpot; tăng theo class loading và có thể không giải phóng nếu classloader vẫn reachable.
+Class metadata in HotSpot native memory; it grows with class loading and is not freed while classloaders remain reachable.
 
-**21. MetaspaceSize và MaxMetaspaceSize khác nhau như thế nào?**
+**21. How do `MetaspaceSize` and `MaxMetaspaceSize` differ?**
 
-`MetaspaceSize` liên quan ngưỡng kích hoạt GC/class unloading khi metadata pressure; `MaxMetaspaceSize` là giới hạn dành cho metaspace. Đặt giới hạn quá thấp có thể tạo OOME ngay cả khi ứng dụng chạy đúng.
+`MetaspaceSize` relates to the threshold triggering GC/class unloading on metadata pressure; `MaxMetaspaceSize` caps metaspace size. Setting the cap too low causes OOME even in healthy apps.
 
-**22. Metaspace used tăng đều và ClassLoader count tăng gợi ý điều gì?**
+**22. What do steadily climbing Metaspace used and `ClassLoader` counts suggest?**
 
-Có thể classloader retention leak hoặc dynamic class generation không có lifecycle đúng. Cần quan sát `VM.metaspace show-loaders` và heap GC roots, không kết luận chỉ từ một snapshot.
+Possible classloader retention leak or unmanaged dynamic class generation. Inspect `VM.metaspace show-loaders` and heap GC roots rather than concluding from a single snapshot.
 
-**23. Code cache dùng để lưu gì?**
+**23. What does Code Cache store?**
 
-Chủ yếu machine code do JIT compiler sinh; nằm ngoài Java heap. Chật code cache có thể ảnh hưởng compilation/throughput.
+Primarily JIT-compiled machine code outside the Java heap. Filling it degrades compilation and throughput.
 
-**24. ByteBuffer.allocateDirect nằm trong heap không?**
+**24. Does `ByteBuffer.allocateDirect` live in the heap?**
 
-Wrapper object nằm trong heap nhưng backing direct memory thường nằm ở native/off-heap region. Vì thế heap used có thể ổn định khi direct pool memory tăng.
+The wrapper object sits on the heap, while the backing buffer sits in native/off-heap memory. Thus heap used can remain flat while direct pool memory climbs.
 
-**25. MaxDirectMemorySize có giới hạn toàn bộ JNI malloc không?**
+**25. Does `MaxDirectMemorySize` bound all JNI `malloc` calls?**
 
-Không. Nó chỉ ràng buộc một số JDK NIO direct allocations; native libraries có allocator riêng có thể vượt phạm vi giới hạn này.
+No. It bounds only certain JDK NIO direct allocations; native libraries with their own allocators can exceed it.
 
-**26. Thread-per-request executor có thể gây native memory pressure thế nào?**
+**26. How can a thread-per-request executor cause native memory pressure?**
 
-Nhiều platform threads dùng stack reservations/committed pages và native thread resources; còn có pids/ulimit/cgroup constraints. Giới hạn executor và quan sát thread count.
+Many platform threads reserve/commit stack pages and native thread structures, constrained further by `pids`/ulimit/cgroup limits. Bound executors and monitor thread counts.
 
-**27. Có thể lấy -Xss nhân với số virtual threads để ra native memory không?**
+**27. Can you multiply `-Xss` by virtual thread count for native memory?**
 
-Không. Virtual threads không có OS stack riêng theo mô hình 1:1 như platform threads; carrier threads và heap continuations có chi phí khác.
+No. Virtual threads do not hold 1:1 OS stacks like platform threads; carrier threads and heap continuations have different costs.
 
-**28. Native Memory Tracking có thể bật sau khi JVM khởi động không?**
+**28. Can Native Memory Tracking be enabled after JVM startup?**
 
-NMT được bật bằng startup flag `-XX:NativeMemoryTracking=summary|detail`. Không thể khởi động tracking từ trạng thái off chỉ bằng `jcmd`; cần restart/canary với flag.
+NMT is enabled via startup flag `-XX:NativeMemoryTracking=summary|detail`. It cannot be turned on from `off` via `jcmd`; restart/canary with the flag.
 
-**29. NMT có thấy mọi native leak không?**
+**29. Does NMT detect every native leak?**
 
-Không. NMT theo dõi phần JVM/HotSpot quản lý và không bao quát đầy đủ native allocations của third-party code/JNI/JDK libraries. Dùng RSS/cgroup/smaps/allocator profiling bổ sung.
+No. NMT tracks HotSpot-managed memory and misses full allocations in third-party code, JNI, and some JDK libraries. Supplement with RSS/cgroup/smaps/allocator profiling.
 
-**30. NMT reserved 4 GiB, committed 1 GiB có nghĩa Pod đang dùng 4 GiB RAM không?**
+**30. If NMT shows reserved 4 GiB and committed 1 GiB, is the Pod using 4 GiB RAM?**
 
-Không. Reserved virtual address space không phải physical resident memory. Cần đo cgroup memory.current và process RSS.
+No. Reserved virtual address space is not physical resident memory. Check cgroup `memory.current` and process RSS.
 
-**31. NMT baseline và summary.diff giúp gì?**
+**31. What do NMT `baseline` and `summary.diff` help with?**
 
-Theo dõi mức thay đổi của memory categories kể từ baseline, hữu ích cho native footprint growth. Phải tạo baseline sau warm-up và so cùng workload.
+Tracking growth across memory categories since a baseline, useful for native footprint growth. Capture baselines after warm-up and compare under identical workloads.
 
-**32. Lệnh jcmd nào giúp xem metaspace theo classloader?**
+**32. Which `jcmd` command shows metaspace by classloader?**
 
-`jcmd <PID> VM.metaspace show-loaders`; với thêm `show-classes` dữ liệu chi tiết hơn nhưng có thể rất lớn và cần kiểm impact.
+`jcmd <PID> VM.metaspace show-loaders`; adding `show-classes` yields more detail with much larger output and impact.
 
-**33. Những gì khiến OOMKilled khác Java heap OOME?**
+**33. What separates `OOMKilled` from Java heap OOME?**
 
-OOMKilled là OS/cgroup kill khi memory pressure/limit; Java heap OOME là lỗi cấp phát trong managed heap. OOMKilled có thể không sinh Java stacktrace/heap dump.
+`OOMKilled` is an OS/cgroup kill due to memory pressure/limits; Java heap OOME is a managed-heap allocation failure. `OOMKilled` may leave no Java stacktrace or heap dump.
 
-**34. Khi thấy exit code 137, cần kiểm thêm gì?**
+**34. When seeing exit code 137, what else must you check?**
 
-Kubernetes lastState reason, Pod events, cgroup memory.events/kernel logs. Exit 137 không đủ một mình để chứng minh OOMKilled.
+Kubernetes `lastState` reason, Pod events, and cgroup `memory.events`/kernel logs. Exit 137 alone does not prove `OOMKilled`.
 
-**35. Memory request và memory limit của Kubernetes có giống nhau không?**
+**35. Are Kubernetes memory request and memory limit the same?**
 
-Không. Request là tài nguyên dùng cho scheduling/reservation; limit là hard memory cap liên quan cgroup. Cần định nghĩa cả hai theo SLA và node capacity.
+No. Request drives scheduling/reservation; limit is the cgroup hard cap. Define both based on SLAs and node capacity.
 
-**36. Nếu Pod có limit 2 GiB, có nên đặt Xmx 2 GiB?**
+**36. In a 2 GiB limit Pod, should you set `Xmx` to 2 GiB?**
 
-Không thông thường, vì metaspace, direct memory, thread stacks, GC/code cache, agent và cgroup overhead không có headroom. Sizing theo budget đo được.
+Usually no, as metaspace, direct memory, thread stacks, GC/code cache, agents, and cgroup overhead need headroom. Size from a measured budget.
 
-**37. Vì sao HPA scale nhiều Pods không luôn chữa memory leak?**
+**37. Why does HPA scaling out Pods not always cure a memory leak?**
 
-Nếu mỗi Pod đều có leak, tăng replicas chỉ nhân số tiến trình, memory/cost; source leak vẫn còn và có thể gây pressure trên node.
+If every Pod leaks, adding replicas multiplies processes, memory, and cost while the leak persists and stresses nodes.
 
-**38. Vì sao ARMS và Prometheus Pod memory có giá trị khác nhau?**
+**38. Why do ARMS and Prometheus Pod memory numbers differ?**
 
-ARMS JVM metrics chủ yếu dựa JMX, còn Prometheus/ACK container metrics lấy từ cgroup/cAdvisor, gồm thêm native/cache/kernel memory charges và có accounting khác.
+ARMS JVM metrics rely mainly on JMX, whereas Prometheus/ACK container metrics read from cgroup/cAdvisor, capturing native memory, caches, and kernel charges with different accounting.
 
-**39. Khi nào thay GC đáng làm?**
+**39. When is changing GC worthwhile?**
 
-Khi có baseline, cùng workload và benchmark cho thấy collector khác cải thiện **application SLO** (p95/p99/success) với CPU/RSS/throughput/cost chấp nhận được, không chỉ GC pause thấp.
+When baselines and controlled same-load benchmarks prove another collector improves **application SLOs** (p95/p99/success) with acceptable CPU/RSS/throughput/cost—not just shorter GC pauses.
 
-**40. Điều kiện hoàn thành một cuộc điều tra JVM memory là gì?**
+**40. What marks a JVM memory investigation complete?**
 
-Phân loại nguyên nhân theo heap/metaspace/native/container, có chứng cứ từ JVM và OS/cgroup, thay đổi an toàn và canary, SLO/GC/memory peak không còn regress, logs/dumps đã bảo mật và có runbook/rollback.
+Root cause classified across heap/metaspace/native/container, corroborated by JVM and OS/cgroup evidence, safe canary rollout, no SLO/GC/peak-memory regressions, secured logs/dumps, and documented runbook/rollback.
 
-## 17. Thuật ngữ
+## 17. Glossary
 
-| Thuật ngữ | Định nghĩa |
+| Term | Definition |
 | --- | --- |
-| **JVM** | Java Virtual Machine thực thi Java bytecode |
-| **HotSpot** | Implementation JVM phổ biến trong OpenJDK/Oracle JDK |
-| **JDK** | Java Development Kit, gồm compiler/runtime/diagnostic tools |
-| **JRE** | Java Runtime Environment; minimal images có thể không có jcmd |
-| **Java heap** | Memory region chứa Java objects/arrays do GC quản lý |
-| **Heap used** | Memory đã sử dụng trong heap, có thể gồm garbage chưa GC |
-| **Heap committed** | Heap bytes được JVM cam kết để dùng |
-| **Heap max / Xmx** | Giới hạn heap tối đa do JVM sizing |
-| **Xms** | Kích thước heap ban đầu theo JVM configuration |
-| **MaxRAMPercentage** | Phần trăm memory JVM nhận diện dùng để tính heap max |
-| **UseContainerSupport** | Tính năng JVM cân nhắc cgroup/container limits |
-| **Reserved memory** | Vùng virtual address space được giữ chỗ |
-| **Committed memory** | Memory JVM đã cam kết cấp phát cho vùng |
-| **RSS/RES** | Resident Set Size của process |
-| **PSS** | Proportional Set Size chia phần shared resident pages theo tỷ lệ |
-| **cgroup** | Linux resource control groups giới hạn/theo dõi processes |
-| **memory.current** | cgroup v2 current memory charge |
-| **memory.max** | cgroup v2 memory hard limit hoặc max |
-| **memory.stat** | cgroup v2 breakdown anon/file/slab/... |
-| **memory.events** | cgroup v2 events như high/oom/oom_kill |
-| **Working Set** | Container metric ước lượng memory đang hoạt động theo implementation |
-| **OOMKilled** | Process bị hệ điều hành/cgroup kill vì memory pressure/limit |
-| **OutOfMemoryError (OOME)** | Java error khi JVM không cấp phát được bộ nhớ/tài nguyên |
-| **Garbage Collection (GC)** | Reclaim Java objects không còn reachable |
-| **GC pause / STW** | Khoảng JVM threads bị dừng cho GC/safepoint |
-| **Safepoint** | Điểm JVM có thể dừng/đồng bộ threads để thực hiện VM operation |
-| **G1 GC** | Garbage First collector với heap regions |
-| **ZGC** | Low-latency collector làm phần lớn công việc concurrently |
-| **Generational ZGC** | ZGC dùng phân thế hệ young/old, theo phiên bản JDK |
-| **Parallel GC** | Collector ưu tiên throughput, dùng parallel worker threads |
-| **Serial GC** | Collector dùng một GC thread |
-| **Shenandoah** | Low-pause GC phụ thuộc availability theo JDK build |
-| **Eden/Survivor/Old** | Những vùng/nhóm tuổi object trong generational GC |
-| **Humongous Object** | Object lớn theo threshold G1 region |
-| **Mixed GC** | G1 collection của young và selected old regions |
-| **Full GC** | Whole-heap GC operation thường có pause lớn |
-| **Allocation rate** | Tốc độ cấp phát objects mới |
-| **Promotion rate** | Tốc độ objects chuyển young→old |
-| **Live set** | Objects còn reachable sau việc thu gom phù hợp |
-| **Post-GC occupancy** | Heap/old occupancy sau GC event |
-| **GC Roots** | Roots tham chiếu giữ objects alive |
-| **Dominator Tree** | Cấu trúc phân tích objects giữ phần lớn retained heap |
-| **Retained Heap** | Bytes có thể giải phóng nếu object và objects bị nó dominate được thu hồi |
-| **Heap Dump / HPROF** | Snapshot đối tượng Java heap để phân tích |
-| **Java Mission Control (JMC)** | Công cụ phân tích JFR và JVM profiling |
-| **JFR** | Java Flight Recorder, thu JVM runtime events |
-| **jcmd** | Diagnostic command gửi yêu cầu tới JVM có quyền attach |
-| **MemoryMXBean** | JMX API cho heap/non-heap usage |
-| **MemoryPoolMXBean** | JMX API cho từng vùng memory pool |
-| **BufferPoolMXBean** | API đo JDK buffer pools như direct/mapped |
-| **Native Memory Tracking (NMT)** | HotSpot tracking native/VM allocations |
-| **Metaspace** | Native memory giữ class metadata |
-| **Compressed Class Space** | Native/virtual memory space cho class pointers theo HotSpot configuration |
-| **ClassLoader Leak** | Classloader/classes còn được giữ references, không thể unload |
-| **Code Cache** | Native memory chứa JIT compiled machine code |
-| **JIT** | Just-in-Time compiler trong JVM |
-| **Direct Buffer** | ByteBuffer memory ngoài heap qua NIO |
-| **Mapped Buffer** | File-backed mapped memory qua OS virtual memory |
-| **JNI** | Java Native Interface để gọi native code |
-| **Platform Thread** | Java thread có OS/native thread tương ứng |
-| **Virtual Thread** | Java 21 lightweight thread, khác platform thread stack model |
-| **-Xss** | Java platform thread stack size request theo runtime |
-| **Netty Pooled Allocator** | Bộ cấp phát/reuse buffers cho Netty network I/O |
-| **CPU Throttling** | Cgroup CPU quota làm tasks bị hạn chế thời gian CPU |
+| **JVM** | Java Virtual Machine executing Java bytecode |
+| **HotSpot** | Dominant JVM implementation in OpenJDK/Oracle JDK |
+| **JDK** | Java Development Kit containing compiler, runtime, and diagnostic tools |
+| **JRE** | Java Runtime Environment; minimal images may omit `jcmd` |
+| **Java heap** | Managed memory region holding Java objects/arrays governed by GC |
+| **Heap used** | Occupied heap memory, which may include uncollected garbage |
+| **Heap committed** | Heap bytes committed by the JVM for use |
+| **Heap max / `Xmx`** | Maximum heap size configured via JVM sizing |
+| **`Xms`** | Initial heap size configured on JVM startup |
+| **`MaxRAMPercentage`** | Percentage of detected memory used to compute max heap |
+| **`UseContainerSupport`** | JVM feature honoring cgroup/container resource limits |
+| **Reserved memory** | Virtual address space set aside ahead of use |
+| **Committed memory** | Memory the JVM has committed/backed for a region |
+| **RSS/RES** | Resident Set Size of a process |
+| **PSS** | Proportional Set Size dividing shared resident pages proportionally |
+| **cgroup** | Linux control groups limiting and accounting process resources |
+| **`memory.current`** | cgroup v2 current memory charge |
+| **`memory.max`** | cgroup v2 hard memory limit or `max` |
+| **`memory.stat`** | cgroup v2 breakdown of `anon`/`file`/`slab`/... |
+| **`memory.events`** | cgroup v2 events such as `high`, `oom`, `oom_kill` |
+| **Working Set** | Container metric estimating active memory per exporter implementation |
+| **`OOMKilled`** | Process terminated by OS/cgroup due to memory pressure/limit |
+| **`OutOfMemoryError` (OOME)** | Java error thrown when JVM cannot allocate memory/resources |
+| **Garbage Collection (GC)** | Reclamation of unreachable Java objects |
+| **GC pause / STW** | Interval where JVM threads pause for GC/safepoints |
+| **Safepoint** | Point where JVM stops/synchronizes threads for a VM operation |
+| **G1 GC** | Garbage-First region-based collector |
+| **ZGC** | Low-latency collector executing most phases concurrently |
+| **Generational ZGC** | ZGC separating young/old generations, per JDK version |
+| **Parallel GC** | Throughput-oriented collector using parallel worker threads |
+| **Serial GC** | Single-threaded GC collector |
+| **Shenandoah** | Low-pause GC dependent on JDK build availability |
+| **Eden/Survivor/Old** | Regions/generations in generational garbage collectors |
+| **Humongous Object** | Large object exceeding G1 region size threshold |
+| **Mixed GC** | G1 collection of young and selected old regions |
+| **Full GC** | Whole-heap GC operation typically incurring long pauses |
+| **Allocation rate** | Rate of new object allocation |
+| **Promotion rate** | Rate of objects promoted young → old |
+| **Live set** | Reachable objects surviving relevant collections |
+| **Post-GC occupancy** | Heap/old occupancy immediately following a GC event |
+| **GC Roots** | Reference roots keeping objects alive |
+| **Dominator Tree** | Graph structure identifying objects retaining large heap subtrees |
+| **Retained Heap** | Bytes freed if an object and all objects it dominates are collected |
+| **Heap Dump / HPROF** | Snapshot of Java heap objects for offline analysis |
+| **Java Mission Control (JMC)** | Tool for inspecting JFR recordings and JVM profiling |
+| **JFR** | Java Flight Recorder, capturing JVM runtime events |
+| **`jcmd`** | Diagnostic command tool sending commands to attachable JVMs |
+| **`MemoryMXBean`** | JMX API for heap/non-heap memory usage |
+| **`MemoryPoolMXBean`** | JMX API per individual memory pool |
+| **`BufferPoolMXBean`** | API reporting JDK buffer pools like direct/mapped |
+| **Native Memory Tracking (NMT)** | HotSpot tracking of internal JVM/VM native allocations |
+| **Metaspace** | Native memory storing class metadata |
+| **Compressed Class Space** | Native/virtual space for class pointers under HotSpot config |
+| **ClassLoader Leak** | Retained references preventing classloaders/classes from unloading |
+| **Code Cache** | Native memory storing JIT-compiled machine code |
+| **JIT** | Just-in-Time compiler inside the JVM |
+| **Direct Buffer** | Off-heap `ByteBuffer` memory allocated via NIO |
+| **Mapped Buffer** | File-backed mapped memory via OS virtual memory |
+| **JNI** | Java Native Interface for calling native code |
+| **Platform Thread** | Java thread backed 1:1 by an OS/native thread |
+| **Virtual Thread** | Java 21 lightweight thread distinct from platform thread stacks |
+| **`-Xss`** | Requested stack size for Java platform threads |
+| **Netty Pooled Allocator** | Buffer allocator/reuser for Netty network I/O |
+| **CPU Throttling** | Cgroup CPU quota throttling tasks out of CPU time |
 | **ARMS** | Alibaba Cloud Application Real-Time Monitoring Service |
 | **SLS** | Alibaba Cloud Simple Log Service |
-| **Managed Service for Prometheus** | Managed metrics/alerting stack cho Alibaba Cloud/Kubernetes |
-| **CloudMonitor** | Dịch vụ giám sát resource Alibaba Cloud |
+| **Managed Service for Prometheus** | Managed metrics/alerting stack for Alibaba Cloud/Kubernetes |
+| **CloudMonitor** | Alibaba Cloud resource monitoring service |
 | **ACK** | Alibaba Cloud Container Service for Kubernetes |
 | **ECS** | Alibaba Cloud Elastic Compute Service |
 | **SAE** | Alibaba Cloud Serverless App Engine |
-| **RAM** | Resource Access Management, identity/permissions |
-| **OSS SSE/KMS** | Encryption at rest cho OSS với managed keys |
+| **RAM** | Resource Access Management for identity/permissions |
+| **OSS SSE/KMS** | Server-side encryption at rest for OSS with managed keys |
 | **HPA** | Kubernetes Horizontal Pod Autoscaler |
-| **Readiness/Liveness** | Probes cho tình trạng có thể phục vụ / process có cần restart |
-| **SLO/p95/p99** | Service objective và latency percentiles |
-| **Canary Release** | Rollout hạn chế để kiểm chứng thay đổi |
-| **Cost per Request** | Chi phí compute/monitoring trên mỗi yêu cầu thành công |
+| **Readiness/Liveness** | Probes indicating traffic eligibility vs. need to restart process |
+| **SLO/p95/p99** | Service objectives and tail latency percentiles |
+| **Canary Release** | Limited rollout validating changes before broad promotion |
+| **Cost per Request** | Compute/monitoring cost per successful request |
 
-## 18. Checklist triển khai và bàn giao cho đội vận hành
+## 18. Deployment and Operations Handoff Checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Pass Criteria |
 | --- | --- |
-| Runtime | JDK vendor/build/version, architecture và GC flags được lưu |
-| SLO | p95/p99 API và GC pause/throughput baseline ở traffic đại diện |
-| Memory limit | Cgroup/POD limit xác minh, có native headroom |
-| Heap | Xms/Xmx hoặc MaxRAMPercentage rõ, không trùng policy |
-| Non-heap | Metaspace, code cache, direct buffer, threads được đánh giá |
-| GC | G1/ZGC/collector đã benchmark cùng CPU/heap/workload |
-| Logs | GC log có rotation/retention, không quá mức verbose |
-| Diagnostics | JFR/NMT/heap dump có approval, duration, access control |
-| ACK | OOMKilled/events, memory.stat/working set/RSS có dashboard |
-| ARMS | Heap/metaspace/direct/GC/threads và request latency cùng timeline |
-| Security | HPROF/JFR được bảo vệ như dữ liệu nhạy cảm |
-| Capacity | Đã tính startup, peak, rolling update, HPA và sidecar |
-| Cost | Compute/memory/ARMS/SLS/OSS diagnostics được ước lượng |
-| Resilience | Readiness/liveness không tạo restart storm khi chỉ GC slow |
-| Release | Canary/rollback thresholds và owner rõ |
-| Evidence | Before/after metrics, artifacts đã redact, NOT RUN minh bạch |
+| Runtime | JDK vendor/build/version, architecture, and GC flags recorded |
+| SLO | API p95/p99 and GC pause/throughput baselines under representative load |
+| Memory limit | Cgroup/Pod limits verified with native memory headroom |
+| Heap | `Xms`/`Xmx` or `MaxRAMPercentage` clear with no conflicting policies |
+| Non-heap | Metaspace, code cache, direct buffers, and threads evaluated |
+| GC | G1/ZGC/collector benchmarked under matching CPU/heap/workload |
+| Logs | GC logs rotated with retention, not overly verbose |
+| Diagnostics | JFR/NMT/heap dumps have approval, bounded duration, access control |
+| ACK | `OOMKilled`/events, `memory.stat`/working set/RSS on dashboards |
+| ARMS | Heap/metaspace/direct/GC/threads correlated with request latency |
+| Security | HPROF/JFR protected as sensitive data |
+| Capacity | Accounts for startup, peak, rolling updates, HPA, and sidecars |
+| Cost | Compute/memory/ARMS/SLS/OSS diagnostic costs estimated |
+| Resilience | Readiness/liveness do not trigger restart storms on slow GC |
+| Release | Canary/rollback thresholds and owners defined |
+| Evidence | Before/after metrics, redacted artifacts, transparent `NOT RUN` markers |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các tài liệu sau được dùng để đối chiếu thuật ngữ và hành vi trên **HotSpot JDK 21** và Alibaba Cloud/Kubernetes, cập nhật được tra trong năm **2026**. **Mọi flag, tên metric, cgroup file, JVM collector, khả năng diagnostic và quy trình console phải xác minh theo JDK vendor/version, Linux kernel, Alibaba Cloud product/Region và phiên bản agent thực tế trước khi triển khai production.**
+The references below were used to verify terminology and behavior on **HotSpot JDK 21** and Alibaba Cloud/Kubernetes, reviewed in **2026**. **All flags, metric names, cgroup files, JVM collectors, diagnostic capabilities, and console procedures must be verified against your exact JDK vendor/version, Linux kernel, Alibaba Cloud product/Region, and agent version before production deployment.**
 
-### A. Oracle Java / HotSpot GC và bộ nhớ
+### A. Oracle Java / HotSpot GC and Memory
 
-1. [Oracle Java 21 – The java Command: heap, GC, container memory và serviceability flags](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
+1. [Oracle Java 21 – The java Command: heap, GC, container memory, and serviceability flags](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
 2. [Oracle Java 21 – The jcmd Command: GC.heap_info, histogram, heap_dump, VM.metaspace, VM.native_memory, JFR](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html).
-3. [Oracle Java 21 – Native Memory Tracking: summary, detail, baseline/diff và giới hạn](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html).
-4. [Oracle Java 21 – Diagnostic Tools: jcmd, JFR và heap dump](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html).
+3. [Oracle Java 21 – Native Memory Tracking: summary, detail, baseline/diff, and limitations](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html).
+4. [Oracle Java 21 – Diagnostic Tools: jcmd, JFR, and heap dump](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html).
 5. [Oracle Java 21 – Troubleshoot Memory Leaks, HotSpot NMT limitations](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html).
 6. [Oracle Java 21 – Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html).
 7. [Oracle Java 21 – Garbage-First GC Tuning](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html).
@@ -2122,23 +2122,23 @@ Các tài liệu sau được dùng để đối chiếu thuật ngữ và hành
 9. [Oracle Java 21 – MemoryMXBean heap and non-heap accounting](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/MemoryMXBean.html).
 10. [Oracle Java 21 – BufferPoolMXBean, direct/mapped buffer metrics](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html).
 
-### B. Phiên bản ZGC và thay đổi JDK
+### B. ZGC Versions and JDK Changes
 
 11. [OpenJDK JEP 439 – Generational ZGC, introduced in Java 21](https://openjdk.org/jeps/439).
 12. [OpenJDK JEP 474 – Generational ZGC default in Java 23](https://openjdk.org/jeps/474).
 13. [OpenJDK JEP 490 – Remove Non-Generational ZGC, Java 24](https://openjdk.org/jeps/490).
 14. [Oracle Java 24 Migration – Significant Changes, ZGC mode removal](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html).
 
-### C. Alibaba Cloud ARMS, CloudMonitor và ACK
+### C. Alibaba Cloud ARMS, CloudMonitor, and ACK
 
-15. [Alibaba Cloud ARMS – JVM Monitoring: heap, non-heap, metaspace, direct buffer, GC và threads](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/jvm-monitoring).
-16. [Alibaba Cloud ARMS – JVM metrics: source, metric names và labels (09/2026)](https://www.alibabacloud.com/help/en/arms/application-monitoring/developer-reference/jvm-metrics).
+15. [Alibaba Cloud ARMS – JVM Monitoring: heap, non-heap, metaspace, direct buffer, GC, and threads](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/jvm-monitoring).
+16. [Alibaba Cloud ARMS – JVM metrics: source, metric names, and labels (09/2026)](https://www.alibabacloud.com/help/en/arms/application-monitoring/developer-reference/jvm-metrics).
 17. [Alibaba Cloud ARMS – Common Application Monitoring metrics](https://www.alibabacloud.com/help/en/arms/application-monitoring/developer-reference/application-monitoring-metrics).
-18. [Alibaba Cloud Cloud Monitor – JVM memory details: vùng JMX không đo và khác biệt RSS/cgroup](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/developer-reference/jvm-monitoring-memory-details-1).
+18. [Alibaba Cloud Cloud Monitor – JVM memory details: unmeasured JMX regions and RSS/cgroup differences](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/developer-reference/jvm-monitoring-memory-details-1).
 19. [Alibaba Cloud ARMS – View monitoring details for each application instance](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/instance-monitoring).
-20. [Alibaba Cloud ACK – Pod troubleshooting, OOMKilled và node/cgroup OOM](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting).
+20. [Alibaba Cloud ACK – Pod troubleshooting, OOMKilled, and node/cgroup OOM](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting).
 
-### D. Kubernetes, Linux cgroups và Spring Boot
+### D. Kubernetes, Linux cgroups, and Spring Boot
 
 21. [Kubernetes – Resource management for Pods and containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 22. [Kubernetes – Debugging running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/).
@@ -2146,6 +2146,6 @@ Các tài liệu sau được dùng để đối chiếu thuật ngữ và hành
 24. [Spring Boot – Production-ready Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
 25. [Spring Boot – Production-ready Endpoints and exposure/security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-### Tổng kết
+### Summary
 
-**Đánh giá bộ nhớ Java phải bắt đầu bằng phân loại đúng vùng và thước đo.** Heap used, post-GC live occupancy, metaspace, direct/mapped buffers, thread stacks, code cache, NMT committed, process RSS và cgroup memory.current **không thể thay thế nhau**. Hãy sử dụng **GC logs/JFR** để thấy allocations, pause/throughput; **jcmd/heap dump/MAT** để tìm retained objects và classloader roots; **NMT** để hiểu những vùng native do HotSpot quản lý, đồng thời nhớ rằng NMT không bao phủ mọi JNI/native allocations. Trên **Alibaba Cloud ACK/ECS/SAE**, cần đặt JVM heap trong **memory budget của cả container/VM**, xác minh **OOMKilled khác Java OutOfMemoryError**, liên hệ ARMS với Prometheus/CloudMonitor/SLS và **user p95/p99**. Chỉ điều chỉnh GC/heap/metaspace/direct flags sau khi có baseline, canary, safety margin, chi phí dự kiến và phương án rollback; **giảm GC pause nhưng vẫn mất dữ liệu hoặc khiến Pod OOMKilled không phải một tối ưu thành công**.
+**Java memory evaluation must begin by separating regions and metrics properly.** Heap used, post-GC live occupancy, metaspace, direct/mapped buffers, thread stacks, code cache, NMT committed, process RSS, and cgroup `memory.current` **cannot substitute for one another**. Use **GC logs/JFR** for allocations and pauses/throughput; **`jcmd`/heap dumps/MAT** for retained objects and classloader roots; and **NMT** for HotSpot-managed native regions while remembering NMT misses third-party JNI/native allocations. On **Alibaba Cloud ACK/ECS/SAE**, size JVM heap within the **full container/VM memory budget**, verify **`OOMKilled` vs. Java `OutOfMemoryError`**, and correlate ARMS with Prometheus/CloudMonitor/SLS and **user p95/p99**. Adjust GC/heap/metaspace/direct flags only with a baseline, canary, safety margin, cost estimate, and rollback plan; **cutting GC pauses while losing data or triggering Pod `OOMKilled` is not a successful optimization**.

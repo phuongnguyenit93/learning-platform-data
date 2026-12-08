@@ -1,98 +1,98 @@
-# Chi phí lớp trung gian, ánh xạ dữ liệu và phối hợp thay đổi; điều kiện áp dụng
+# Indirection Cost, Data Mapping, and Coordinating Changes; Applicability Conditions
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Tổng quan kiến trúc phân tầng**. Module hướng tới việc tổ chức phần mềm theo kiến trúc phân tầng: mỗi phần có trách nhiệm rõ ràng, các phần cộng tác qua những ranh giới có chủ đích. Bài này tập trung vào ba hệ quả thực tế khi tạo các ranh giới đó: chi phí của lớp trung gian, công sức ánh xạ dữ liệu và việc phối hợp khi yêu cầu thay đổi.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Layered Architecture Overview** chapter. The module aims at organizing software with layered architecture: each part has clear responsibilities, and parts collaborate across intentional boundaries. This lesson focuses on three practical consequences of creating those boundaries: the cost of intermediate layers, the effort of data mapping, and coordinating changes when requirements evolve.
 
-Một lớp mới có thể làm mã dễ hiểu và dễ thay đổi hơn, nhưng cũng có thể thêm bước chuyển tiếp, thêm mô hình dữ liệu và thêm nơi phải cập nhật. Giá trị của kiến trúc phân tầng phụ thuộc vào việc lợi ích tách biệt trách nhiệm có lớn hơn chi phí ấy hay không.
+A new layer can make code easier to understand and change, yet it can also add forwarding steps, extra data models, and additional places to update. The value of layered architecture depends on whether the benefits of separating responsibilities outweigh those costs.
 
-## 1. Lớp trung gian mang lại giá trị gì?
+## 1. What Value Does an Intermediate Layer Bring?
 
-Trong một ứng dụng Java/Spring điển hình, một yêu cầu có thể đi qua controller, lớp điều phối ca sử dụng, mô hình nghiệp vụ và repository trước khi đọc hoặc ghi dữ liệu. Các phần này có mục đích khác nhau:
+In a typical Java/Spring application, a request may pass through a controller, a use-case orchestrator, a business model, and a repository before reading or writing data. These parts serve different purposes:
 
-- **Presentation** tiếp nhận giao thức bên ngoài, kiểm tra dữ liệu đầu vào ở mức phù hợp với giao thức và định dạng phản hồi.
-- **Application** điều phối một ca sử dụng: gọi các thành phần cần thiết, xác định ranh giới giao dịch và phối hợp các bước.
-- **Business/domain** biểu diễn quy tắc và trạng thái nghiệp vụ.
-- **Data access/infrastructure** chuyển yêu cầu lưu trữ thành thao tác với cơ sở dữ liệu hoặc hệ thống bên ngoài.
+- **Presentation** accepts external protocols, validates input at a level suited to the protocol, and formats responses.
+- **Application** orchestrates a use case: calls necessary components, defines transaction boundaries, and coordinates steps.
+- **Business/domain** expresses business rules and state.
+- **Data access/infrastructure** translates persistence requests into operations on a database or external system.
 
-Đây là những trách nhiệm logic. Chúng có thể nằm trong cùng một tiến trình và được triển khai thành các package hoặc module khác nhau. Không có yêu cầu rằng mỗi trách nhiệm phải là một ứng dụng hay một dịch vụ chạy riêng.
+These are logical responsibilities. They can reside in the same process and be arranged into different packages or modules. There is no requirement that each responsibility be a separate application or standalone running service.
 
-Một lớp trung gian đáng có khi nó tạo ra một ranh giới hữu ích. Chẳng hạn, application service có thể điều phối việc tạo đơn hàng: kiểm tra quyền thực hiện, tải dữ liệu cần thiết, gọi nghiệp vụ tạo đơn, lưu kết quả và phát sự kiện. Controller không cần biết thứ tự các bước đó; repository không cần quyết định quy trình nghiệp vụ.
+An intermediate layer earns its keep when it establishes a useful boundary. For instance, an application service can orchestrate order creation: check execution permissions, load required data, invoke order-creation business logic, save the result, and emit an event. The controller does not need to know the order of those steps; the repository does not need to decide the business workflow.
 
-Ngược lại, một lớp chỉ chuyển tiếp lời gọi mà không bổ sung chính sách, điều phối, chuyển đổi có ý nghĩa hoặc ranh giới phụ thuộc có thể làm đường đi của chương trình dài hơn mà không tăng khả năng bảo trì. Vì vậy, không nên đánh giá kiến trúc bằng số lượng lớp hay package. Hãy xem mỗi ranh giới có bảo vệ một trách nhiệm hoặc một quyết định có khả năng thay đổi độc lập hay không.
+Conversely, a layer that merely forwards calls without adding policy, orchestration, meaningful transformation, or a dependency boundary can lengthen execution paths without improving maintainability. Therefore, do not evaluate an architecture by the number of classes or packages. Check whether each boundary protects a responsibility or a decision likely to change independently.
 
-## 2. Các loại chi phí của lớp trung gian
+## 2. Types of Indirection Cost
 
-### 2.1. Chi phí khi chương trình chạy
+### 2.1. Runtime Cost
 
-Trong cùng một tiến trình JVM, một lời gọi phương thức qua thêm một lớp thường có chi phí rất nhỏ so với truy vấn cơ sở dữ liệu, gọi mạng hoặc xử lý tệp. Tuy vậy, nhiều tầng có thể tạo ra chi phí cộng dồn:
+Within the same JVM process, an extra method call through another layer usually has negligible cost compared to database queries, network calls, or file I/O. Still, many layers can accumulate overhead:
 
-- Tạo thêm đối tượng trung gian và tăng áp lực lên bộ nhớ, garbage collection.
-- Chuyển đổi cùng một dữ liệu nhiều lần giữa các cấu trúc gần như giống nhau.
-- Thực hiện truy vấn lặp lại vì trách nhiệm tải dữ liệu bị phân tán hoặc bị che khuất.
-- Thêm bước xác thực, chuẩn hóa hoặc tính toán trùng lặp.
-- Khó nhận ra thao tác nào thực sự tốn thời gian khi một yêu cầu đi qua quá nhiều điểm chuyển tiếp.
+- Creating extra intermediate objects and increasing memory and garbage-collection pressure.
+- Converting the same data multiple times between nearly identical structures.
+- Issuing duplicate queries because data-loading responsibilities are scattered or obscured.
+- Adding redundant validation, normalization, or calculation steps.
+- Making it hard to see which operation actually takes time when a request traverses too many hops.
 
-Ví dụ, một yêu cầu xem chi tiết đơn hàng có thể lần lượt gọi controller, facade, manager, service, helper và repository. Nếu các lớp ở giữa chỉ gọi tiếp lớp kế tiếp, chúng không làm giảm truy vấn hay đơn giản hóa quy tắc; chúng chỉ kéo dài luồng điều khiển.
+For example, a request to view order details might sequentially call controller, facade, manager, service, helper, and repository. If the middle classes simply call the next class in line, they neither reduce queries nor simplify rules; they only lengthen the control flow.
 
-Chi phí thay đổi rõ rệt nếu một ranh giới logic trở thành ranh giới mạng. Gọi một service khác qua HTTP hoặc messaging có thể thêm độ trễ mạng, timeout, lỗi kết nối, retry, xác thực giữa dịch vụ và yêu cầu quan sát phân tán. Đây là hệ quả của việc triển khai thành các tiến trình hoặc dịch vụ riêng, không phải chi phí mặc định của việc chia package trong một ứng dụng phân tầng.
+Cost changes dramatically if a logical boundary becomes a network boundary. Calling another service over HTTP or messaging can add network latency, timeouts, connection failures, retries, inter-service authentication, and distributed observability requirements. That is a consequence of deploying into separate processes or services, not the default cost of splitting packages in a layered application.
 
-### 2.2. Chi phí trong phát triển và vận hành
+### 2.2. Development and Operational Cost
 
-Mỗi lớp mới đều có thể làm tăng số nơi cần đọc, sửa và kiểm thử. Một luồng xử lý quá nhiều tầng khiến người bảo trì phải lần theo nhiều tệp để hiểu một hành vi đơn giản. Nếu mỗi tầng còn có interface, implementation, factory và mapper riêng nhưng không có nhu cầu thay thế thực tế, cấu trúc trở nên nặng nề.
+Every new layer can increase the number of places to read, edit, and test. An overly deep flow forces maintainers to trace through many files to understand a simple behavior. If every layer also has its own interface, implementation, factory, and mapper without a real need for substitution, the structure becomes heavy.
 
-Ranh giới giao dịch và xử lý lỗi cũng cần được đặt có chủ đích. Nếu nhiều tầng tự mở giao dịch hoặc tự bắt rồi bọc ngoại lệ, hành vi commit, rollback và thông tin lỗi có thể khó dự đoán. Thông thường, application service là nơi phù hợp để xác định phạm vi giao dịch của một ca sử dụng; repository tập trung vào thao tác lưu trữ và có thể chuyển ngoại lệ kỹ thuật thành kiểu lỗi phù hợp với hợp đồng của tầng gọi.
+Transaction boundaries and error handling must also be placed intentionally. If multiple layers open transactions or catch and wrap exceptions on their own, commit/rollback behavior and error details become unpredictable. Usually, the application service is the appropriate place to define a use case's transaction scope; the repository focuses on persistence operations and can translate technical exceptions into error types suited to the caller's contract.
 
-Một số dấu hiệu lớp trung gian đang tạo chi phí lớn hơn giá trị:
+Some signs that intermediate layers are costing more than they are worth:
 
-- Một lớp có tên như `Manager` hoặc `Helper` nhưng không có trách nhiệm cụ thể.
-- Nhiều phương thức chỉ gọi tiếp một phương thức cùng tham số và cùng kết quả.
-- Cùng một quy tắc nghiệp vụ được lặp lại ở controller, service và repository.
-- Một thay đổi nhỏ buộc phải sửa hàng loạt lớp có cấu trúc giống nhau.
-- Log và trace không cho biết rõ bước nào quyết định kết quả hoặc phát sinh truy vấn.
+- A class with names like `Manager` or `Helper` that has no concrete responsibility.
+- Many methods that merely forward to another method with identical parameters and return values.
+- The same business rule repeated across controller, service, and repository.
+- A minor change requiring edits across a string of similarly structured classes.
+- Logs and traces failing to clearly show which step decided the outcome or issued queries.
 
-Cách khắc phục không phải là gộp tất cả vào một lớp. Hãy giữ ranh giới có trách nhiệm rõ ràng, rồi loại bỏ những bước chuyển tiếp không bảo vệ được một quyết định hay hợp đồng nào.
+The fix is not to collapse everything into one class. Keep boundaries with clear responsibilities, then eliminate pass-through steps that protect neither a decision nor a contract.
 
-## 3. Ánh xạ dữ liệu giữa các tầng
+## 3. Data Mapping Across Layers
 
-### 3.1. Vì sao cần nhiều mô hình dữ liệu?
+### 3.1. Why Are Multiple Data Models Needed?
 
-Mỗi ranh giới có thể cần một hình dạng dữ liệu khác nhau:
+Each boundary may require a different data shape:
 
-| Mô hình | Mục đích | Ví dụ |
+| Model | Purpose | Example |
 |---|---|---|
-| Request/response DTO | Hợp đồng HTTP, giới hạn dữ liệu được gửi hoặc trả về | `CreateOrderRequest`, `OrderResponse` |
-| Command/query của application | Mô tả yêu cầu mà ca sử dụng cần xử lý | `CreateOrderCommand` |
-| Domain model | Biểu diễn trạng thái và quy tắc nghiệp vụ | `Order`, `OrderLine` |
-| Persistence model/entity | Phù hợp với cách lưu trữ và ánh xạ ORM | `OrderJpaEntity` |
+| Request/response DTO | HTTP contract, restricting what data is sent or returned | `CreateOrderRequest`, `OrderResponse` |
+| Application command/query | Describes the request a use case needs to process | `CreateOrderCommand` |
+| Domain model | Represents business state and rules | `Order`, `OrderLine` |
+| Persistence model/entity | Fits storage layout and ORM mapping | `OrderJpaEntity` |
 
-Các mô hình này không bắt buộc phải khác nhau trong mọi ứng dụng. Chúng nên tách ra khi mỗi bên có yêu cầu hoặc vòng đời thay đổi khác nhau.
+These models do not have to be different in every application. They should be separated when each side has different requirements or change lifecycles.
 
-Ví dụ, API có thể nhận `productId` và `quantity`, trong khi domain model cần một đối tượng dòng đơn hàng đã được kiểm tra số lượng hợp lệ. Entity JPA có thể cần khóa ngoại, cột phiên bản và quan hệ phục vụ lưu trữ. Dùng một đối tượng duy nhất cho cả ba mục đích có thể khiến thay đổi schema làm lộ ra API, hoặc khiến API vô tình cho phép client gán những trường nội bộ như `status`, `totalAmount` hay `createdAt`.
+For example, an API may accept `productId` and `quantity`, while the domain model needs an order-line object whose quantity has already been validated. A JPA entity may need foreign keys, version columns, and persistence relationships. Using a single object for all three purposes can cause schema changes to leak to the API, or inadvertently allow clients to populate internal fields such as `status`, `totalAmount`, or `createdAt`.
 
-Tách mô hình giúp:
+Separating models helps:
 
-- Giữ hợp đồng API ổn định khi cấu trúc lưu trữ thay đổi.
-- Chỉ nhận những trường mà người gọi được phép cung cấp.
-- Tránh để annotation hoặc quan hệ ORM chi phối mô hình nghiệp vụ.
-- Chuẩn hóa dữ liệu tại ranh giới, chẳng hạn định dạng ngày giờ hoặc mã định danh.
-- Biểu diễn rõ dữ liệu đầu vào, dữ liệu đã được kiểm tra và dữ liệu trả về.
+- Keep the API contract stable when the storage schema changes.
+- Accept only fields callers are permitted to provide.
+- Avoid letting ORM annotations or relationships dictate the business model.
+- Normalize data at the boundary, such as date/time formats or identifiers.
+- Clearly distinguish raw input, validated data, and returned data.
 
-### 3.2. Ánh xạ cũng có chi phí
+### 3.2. Mapping Also Has a Cost
 
-Mỗi lần chuyển đổi có thể cần tạo đối tượng, duyệt collection, xử lý giá trị null, chuyển enum, định dạng thời gian hoặc nạp quan hệ. Khi các mô hình gần như giống hệt nhau, việc duy trì nhiều bản sao có thể tạo ra mã lặp và rủi ro không đồng bộ.
+Each conversion may require object allocation, collection iteration, null handling, enum conversion, date/time formatting, or loading relationships. When models are nearly identical, maintaining multiple copies can introduce duplicate code and risk of drift.
 
-Một lỗi thường gặp là thêm trường vào một mô hình nhưng quên cập nhật mapper ở một ranh giới khác. Kết quả có thể là trường bị mất âm thầm, nhận giá trị mặc định sai hoặc không xuất hiện trong phản hồi. Các trường có ngữ nghĩa đặc biệt cần được chú ý:
+A common bug is adding a field to one model and forgetting to update the mapper at another boundary. The result can be a field silently dropped, initialized to a wrong default, or missing from responses. Fields with special semantics need careful attention:
 
-- **Null và trường bị bỏ qua:** trong API cập nhật một phần, không gửi trường có thể mang nghĩa “giữ nguyên”, còn gửi `null` có thể mang nghĩa “xóa giá trị”. Một phép ánh xạ đơn giản có thể làm mất khác biệt này.
-- **Tiền và số lượng:** cần giữ đúng độ chính xác, đơn vị và quy tắc làm tròn; không tùy tiện chuyển tiền sang `double`.
-- **Thời gian:** cần thống nhất múi giờ và ý nghĩa của thời điểm so với ngày lịch.
-- **Enum và trạng thái:** tên hoặc giá trị lưu trữ không nhất thiết trùng với mã công khai của API.
-- **Quan hệ ORM:** việc đọc thuộc tính lazy khi ánh xạ có thể kích hoạt truy vấn bổ sung, thậm chí tạo ra vấn đề N+1 nếu lặp qua nhiều entity.
+- **Null and omitted fields:** in partial-update APIs, omitting a field can mean "keep unchanged," while sending `null` can mean "clear the value." Naive mapping can erase this distinction.
+- **Money and quantities:** precision, currency/units, and rounding rules must be preserved; never convert money carelessly to `double`.
+- **Time:** time zones and the distinction between an instant and a calendar date must be consistent.
+- **Enums and statuses:** storage names or values do not necessarily match public API codes.
+- **ORM relationships:** accessing lazy properties during mapping can trigger extra queries, even causing an N+1 query problem when iterating over entities.
 
-Ánh xạ vì thế không chỉ là thao tác sao chép thuộc tính. Nó là nơi chuyển đổi giữa hai hợp đồng và cần được thiết kế, kiểm thử theo ngữ nghĩa của dữ liệu.
+Mapping is therefore not mere property copying. It is the translation between two contracts and must be designed and tested according to data semantics.
 
-### 3.3. Ví dụ ánh xạ ở ranh giới
+### 3.3. Mapping Example at Boundaries
 
-Giả sử API nhận yêu cầu tạo đơn hàng. Controller chuyển request DTO thành command mà ca sử dụng hiểu được. Application service gọi nghiệp vụ và trả kết quả dưới dạng response DTO:
+Suppose an API receives an order-creation request. The controller converts the request DTO into a command understood by the use case. The application service invokes business logic and returns the result as a response DTO:
 
 ```java
 public record CreateOrderLineRequest(
@@ -132,9 +132,9 @@ class OrderController {
 }
 ```
 
-Mapper có thể được viết thủ công hoặc sinh mã bằng một thư viện như MapStruct. Dù dùng cách nào, quy tắc chuyển đổi vẫn cần được xem xét: số lượng phải dương, mã sản phẩm phải được chuyển thành kiểu định danh phù hợp, và phản hồi chỉ nên chứa các trường được phép công khai. Kiểm tra cú pháp và cấu trúc đầu vào có thể đặt ở biên HTTP; quy tắc như “đơn hàng phải có ít nhất một dòng” hoặc “số lượng phải hợp lệ theo nghiệp vụ” cần được bảo vệ ở application/domain để không phụ thuộc vào một giao thức cụ thể.
+Mappers can be written by hand or generated with a library like MapStruct. Either way, conversion rules must still be reviewed: quantities must be positive, product codes must be converted into the proper identifier type, and responses should only contain fields allowed to be exposed. Syntax and structural checks can live at the HTTP boundary; rules such as "an order must have at least one line" or "quantities must satisfy business validity" must be enforced in application/domain so they do not depend on a specific protocol.
 
-Ở biên lưu trữ, adapter có thể chuyển domain model thành entity JPA và chuyển kết quả đã lưu trở lại mô hình mà tầng nghiệp vụ sử dụng:
+At the persistence boundary, the adapter can map the domain model to a JPA entity and map the saved result back into the model used by the business layer:
 
 ```java
 @Repository
@@ -159,58 +159,58 @@ class JpaOrderRepository implements OrderRepository {
 }
 ```
 
-Ví dụ này minh họa một lựa chọn kiến trúc, không phải quy tắc bắt buộc cho mọi dự án. Với ứng dụng CRUD nhỏ, ít quy tắc và ít khả năng thay đổi độc lập, dùng entity làm mô hình nội bộ có thể hợp lý. Khi domain có hành vi riêng, nhiều nguồn dữ liệu hoặc API cần ổn định qua các lần đổi schema, việc tách mô hình thường đem lại lợi ích rõ hơn.
+This example illustrates an architectural choice, not a mandatory rule for every project. In a small CRUD application with few rules and little likelihood of independent change, using the entity as an internal model can be reasonable. When the domain has its own behavior, multiple data sources, or an API that must remain stable across schema changes, separating models usually pays off more clearly.
 
-### 3.4. Chọn chiến lược ánh xạ
+### 3.4. Choosing a Mapping Strategy
 
-Có ba cách thường gặp:
+Three approaches are common:
 
-1. **Ánh xạ thủ công:** dễ thấy quy tắc và thuận tiện khi chuyển đổi có điều kiện hoặc xử lý ngữ nghĩa phức tạp. Nhược điểm là có thể lặp mã khi số trường lớn.
-2. **Thư viện sinh mapper:** giảm mã sao chép và phát hiện một số sai lệch lúc biên dịch. Cần cấu hình rõ các trường đặc biệt, tránh để mapper tự động che giấu chuyển đổi quan trọng.
-3. **Dùng chung một mô hình:** giảm số lần chuyển đổi và số kiểu dữ liệu. Cách này phù hợp khi các ranh giới thực sự có cùng ngữ nghĩa và cùng vòng đời; nó làm tăng liên kết nếu các bên cần thay đổi độc lập.
+1. **Manual mapping:** rules are easy to inspect and convenient when transformations are conditional or have complex semantics. The downside is repetitive code when field counts grow large.
+2. **Generated mappers:** reduce boilerplate and catch some mismatches at compile time. Special fields need explicit configuration to avoid letting auto-generated mapping hide important conversions.
+3. **Sharing one model:** reduces conversions and type counts. This fits when boundaries genuinely share the same semantics and lifecycle; it increases coupling if sides need to evolve independently.
 
-Hãy đặt mapper tại ranh giới mà nó chuyển đổi. Mapper HTTP không nên quyết định cách entity được lưu; mapper persistence không nên chứa quy tắc giá bán hay quyền đặt hàng. Cách đặt này giúp mỗi chuyển đổi có một chủ sở hữu rõ ràng.
+Place each mapper at the boundary it translates. An HTTP mapper should not decide how an entity is stored; a persistence mapper should not hold pricing rules or ordering permissions. This placement gives every translation a clear owner.
 
-## 4. Phối hợp thay đổi qua nhiều tầng
+## 4. Coordinating Changes Across Multiple Layers
 
-Một yêu cầu mới thường chạm đến nhiều phần, nhưng không phải yêu cầu nào cũng cần sửa tất cả các tầng. Phạm vi thay đổi phụ thuộc vào nơi có quyết định bị ảnh hưởng.
+A new requirement often touches several parts, but not every requirement needs edits in every layer. The scope of change depends on where affected decisions live.
 
-### 4.1. Xác định loại thay đổi
+### 4.1. Identifying the Kind of Change
 
-Giả sử sản phẩm cần bổ sung hướng dẫn giao hàng cho đơn hàng. Có thể có các tình huống khác nhau:
+Suppose the product needs to add delivery instructions to orders. Different scenarios can arise:
 
-- Nếu chỉ cần hiển thị thêm trường trong response, thay đổi có thể chủ yếu nằm ở hợp đồng API và mapper phản hồi.
-- Nếu người dùng được nhập hướng dẫn khi tạo đơn, request DTO, command và quy trình application có thể cần cập nhật.
-- Nếu hướng dẫn phải được lưu lâu dài, persistence model và schema cơ sở dữ liệu cũng cần thay đổi.
-- Nếu hướng dẫn có giới hạn hoặc quy tắc nghiệp vụ, domain model cần bảo vệ các bất biến đó.
+- If an existing field only needs to be shown in the response, changes may sit mainly in the API contract and response mapper.
+- If users can enter instructions when creating an order, the request DTO, command, and application flow may need updates.
+- If instructions must be stored long-term, the persistence model and database schema also need changes.
+- If instructions have limits or business rules, the domain model must protect those invariants.
 
-Không nên tự động thêm cùng một trường vào mọi lớp chỉ vì các lớp có tên tương ứng. Hãy lần theo dữ liệu và xác định nơi cần biết thông tin đó. Một tầng chỉ nên nhận thay đổi khi trách nhiệm hoặc hợp đồng của nó thực sự bị tác động.
+Do not automatically add the same field to every class simply because classes have matching names. Follow the data and determine which places actually need to know that information. A layer should only change when its responsibility or contract is genuinely affected.
 
-### 4.2. Giữ hợp đồng ổn định và quản lý phụ thuộc
+### 4.2. Keeping Contracts Stable and Managing Dependencies
 
-Phối hợp thay đổi dễ hơn khi mỗi tầng phụ thuộc vào hợp đồng phù hợp với trách nhiệm của nó. Presentation có thể phụ thuộc vào use case hoặc application contract; application gọi các abstraction cần thiết; adapter lưu trữ triển khai hợp đồng repository. Khi schema thay đổi nhưng hợp đồng repository và domain không đổi, thay đổi có thể được giới hạn trong adapter và migration.
+Coordinating changes is easier when each layer depends on contracts tailored to its responsibility. Presentation can depend on use cases or application contracts; application calls needed abstractions; persistence adapters implement repository contracts. When the schema changes while repository and domain contracts stay unchanged, edits can be isolated to the adapter and migration.
 
-Ngược lại, nếu controller trực tiếp phụ thuộc entity JPA, một thay đổi quan hệ hoặc tên cột có thể lan ra API. Nếu domain phụ thuộc repository cụ thể của Spring Data, việc đổi công nghệ lưu trữ sẽ tác động tới nghiệp vụ. Mục tiêu của ranh giới là hạn chế phạm vi lan truyền như vậy.
+Conversely, if the controller depends directly on a JPA entity, a relationship or column-name change can spill into the API. If domain depends on a specific Spring Data repository, switching storage technology impacts business logic. The purpose of boundaries is to restrict such propagation.
 
-Với API được nhiều client sử dụng, cần cân nhắc tương thích ngược. Thêm trường tùy chọn thường ít rủi ro hơn đổi tên hoặc đổi ý nghĩa trường hiện có. Thay đổi phá vỡ hợp đồng có thể cần phiên bản API, giai đoạn chuyển tiếp hoặc kế hoạch cập nhật client. Với schema, migration cần được sắp xếp theo thứ tự triển khai an toàn, đặc biệt khi ứng dụng cũ và mới có thể cùng chạy trong một khoảng thời gian.
+For APIs consumed by multiple clients, backward compatibility must be considered. Adding optional fields is usually less risky than renaming or changing the meaning of existing fields. Breaking contract changes may require API versioning, a deprecation window, or a client rollout plan. For schemas, migrations must be ordered for safe deployment, especially when old and new application versions can run concurrently for a period.
 
-### 4.3. Phối hợp giữa người và nhóm
+### 4.3. Coordinating Across People and Teams
 
-Khi nhiều người làm việc trên các tầng khác nhau, hợp đồng rõ ràng giúp giảm xung đột. Nhóm phụ trách API cần thống nhất cấu trúc request/response; nhóm nghiệp vụ cần thống nhất ý nghĩa của command và quy tắc; nhóm dữ liệu cần thống nhất migration và cách lưu. Những quyết định này nên được thể hiện bằng kiểu dữ liệu, tài liệu hợp đồng, ví dụ và kiểm thử, thay vì chỉ trao đổi miệng.
+When multiple people work on different layers, clear contracts reduce conflicts. The API team needs to agree on request/response structures; the business team needs to agree on command meanings and rules; the data team needs to agree on migrations and storage layout. These decisions should be captured in types, contract documentation, examples, and tests rather than informal conversations alone.
 
-Không cần tạo quy trình phê duyệt nặng cho mọi thay đổi nhỏ. Mức phối hợp nên tương xứng với phạm vi ảnh hưởng: một mapper nội bộ có thể do một người cập nhật; thay đổi API công khai hoặc schema dùng chung cần thông báo và phối hợp triển khai.
+There is no need to impose heavy approval processes for every minor edit. Coordination effort should match impact scope: an internal mapper can be updated by one person; changing a public API or shared schema requires notice and coordinated rollout.
 
-## 5. Kiểm thử để kiểm soát chi phí thay đổi
+## 5. Testing to Control the Cost of Change
 
-Kiến trúc phân tầng chỉ có ích khi ranh giới giúp kiểm tra hành vi dễ hơn. Nên đặt kiểm thử ở nơi có thể phát hiện sai lệch với chi phí hợp lý:
+Layered architecture only helps when boundaries make verifying behavior easier. Tests should be placed where discrepancies can be caught at reasonable cost:
 
-- **Unit test cho domain:** kiểm tra bất biến và quy tắc nghiệp vụ mà không cần khởi động Spring hoặc kết nối cơ sở dữ liệu.
-- **Unit test cho application service:** kiểm tra thứ tự điều phối, kết quả và cách xử lý các tình huống như không tìm thấy dữ liệu hoặc không đủ điều kiện thực hiện.
-- **Test cho mapper:** cần thiết khi có logic chuyển đổi, trường tùy chọn, enum, tiền, thời gian hoặc cấu trúc lồng nhau. Mapper chỉ sao chép trường đơn giản có thể được kiểm tra cùng với test hợp đồng thay vì tạo một bộ test trùng lặp.
-- **Integration test cho adapter/repository:** xác minh truy vấn, ánh xạ ORM, transaction và migration trên cơ sở dữ liệu phù hợp.
-- **Contract hoặc web-layer test:** xác minh request/response, mã trạng thái, validation và tính tương thích của API.
+- **Domain unit tests:** verify invariants and business rules without starting Spring or connecting to a database.
+- **Application service unit tests:** verify orchestration order, outcomes, and handling of cases such as missing data or unmet preconditions.
+- **Mapper tests:** needed when there is conversion logic, optional fields, enums, money, time, or nested structures. Simple field-copying mappers can be covered alongside contract tests instead of maintaining duplicate test suites.
+- **Adapter/repository integration tests:** verify queries, ORM mapping, transactions, and migrations against an appropriate database.
+- **Contract or web-layer tests:** verify request/response payloads, status codes, validation, and API compatibility.
 
-Ví dụ, unit test cho mapper nên kiểm tra trường hợp có ý nghĩa chứ không chỉ xác nhận rằng phương thức trả về một đối tượng:
+For example, a mapper unit test should verify meaningful cases rather than merely asserting that the method returns an object:
 
 ```java
 @Test
@@ -228,39 +228,38 @@ void mapsEachRequestedLineToApplicationCommand() {
 }
 ```
 
-Test này hữu ích nếu mapper có thể làm mất dòng, đổi nhầm mã hoặc sai số lượng. Nếu việc ánh xạ chỉ là phép gán hiển nhiên, giá trị của một test riêng có thể thấp; hãy ưu tiên kiểm tra hành vi ở ranh giới công khai và các quy tắc có rủi ro cao.
+This test is useful if the mapper could drop lines, swap IDs, or misread quantities. If mapping is trivial assignment, the value of a standalone test may be low; prioritize testing behavior at public boundaries and high-risk rules.
 
-Khi một thay đổi phải đi qua nhiều tầng, test ở các ranh giới giúp xác định lỗi nằm ở chuyển đổi, điều phối, nghiệp vụ hay lưu trữ. Tránh chỉ viết test kiểm tra từng lời gọi getter/setter; những test đó thường khóa chặt cách cài đặt mà không bảo vệ hành vi quan trọng.
+When a change spans multiple layers, tests at boundaries help pinpoint whether a failure lies in conversion, orchestration, business logic, or storage. Avoid writing tests that simply assert every getter/setter call; such tests tightly lock in implementation details without protecting important behavior.
 
-## 6. Khi nào nên chấp nhận thêm lớp và mô hình?
+## 6. When Should You Accept Extra Layers and Models?
 
-Việc tách lớp và ánh xạ thường đáng giá khi có một hoặc nhiều điều kiện sau:
+Separating layers and mapping is usually worthwhile when one or more of the following hold:
 
-- Các phần có lý do thay đổi khác nhau, ví dụ API thay đổi thường xuyên trong khi quy tắc nghiệp vụ cần ổn định.
-- Nhiều giao diện cùng sử dụng một ca sử dụng, chẳng hạn REST API, tác vụ nền và giao diện quản trị.
-- Nghiệp vụ có quy tắc hoặc trạng thái đủ phức tạp để cần mô hình riêng.
-- Cấu trúc lưu trữ có khả năng thay đổi hoặc cần được cô lập khỏi phần còn lại.
-- Nhiều nhóm cùng phát triển và cần hợp đồng rõ để làm việc độc lập.
-- Có yêu cầu bảo mật khiến dữ liệu công khai phải được kiểm soát khác với dữ liệu nội bộ.
+- Parts have different reasons to change—for instance, the API changes frequently while business rules need to remain stable.
+- Multiple interfaces share one use case, such as a REST API, background jobs, and an admin UI.
+- Business logic has rules or states complex enough to warrant a dedicated model.
+- Storage layout is likely to change or needs to be isolated from the rest of the system.
+- Multiple teams develop concurrently and need clear contracts to work independently.
+- Security requirements dictate that public data be controlled differently from internal data.
 
-Giữ cấu trúc đơn giản có thể phù hợp hơn khi ứng dụng nhỏ, chủ yếu CRUD, ít quy tắc, chỉ có một giao diện và các mô hình dữ liệu có cùng vòng đời. Trong trường hợp đó, controller, service và repository có thể đã đủ; không cần tạo thêm interface, command, domain object và mapper cho mọi thao tác nếu chúng chỉ lặp lại cùng một cấu trúc.
+Keeping a simpler structure can be more suitable when the application is small, mostly CRUD, has few rules, exposes one interface, and data models share the same lifecycle. In that case, controller, service, and repository may already suffice; there is no need to add interfaces, commands, domain objects, and mappers for every operation if they merely repeat the same structure.
 
-Có thể dùng các câu hỏi sau khi quyết định thêm một lớp hoặc mô hình:
+You can use these questions when deciding whether to add a layer or model:
 
-1. Lớp này sở hữu quyết định, quy tắc hoặc hợp đồng nào?
-2. Nếu bỏ lớp này, trách nhiệm nào sẽ bị trộn lẫn hoặc phụ thuộc sai hướng?
-3. Mô hình dữ liệu mới có ngữ nghĩa hoặc vòng đời khác mô hình hiện có không?
-4. Chi phí ánh xạ và kiểm thử có được bù lại bằng khả năng cô lập thay đổi không?
-5. Có bằng chứng về nhu cầu thay thế, tái sử dụng hoặc phối hợp độc lập hay chỉ đang tạo cấu trúc dự phòng?
+1. Which decision, rule, or contract does this class own?
+2. If this class were removed, which responsibilities would be mixed or depend in the wrong direction?
+3. Does the new data model have different semantics or lifecycle from existing models?
+4. Are the mapping and testing costs offset by change isolation?
+5. Is there evidence of a need for substitution, reuse, or independent coordination, or is this just speculative scaffolding?
 
-Nếu chưa có lợi ích cụ thể, hãy bắt đầu với cấu trúc nhỏ và tách thêm khi trách nhiệm hoặc áp lực thay đổi xuất hiện. Nếu đã có ranh giới rõ, đừng gộp chúng chỉ để giảm số tệp.
+Without concrete benefit, start with a small structure and split further when responsibilities or change pressure emerge. Where clear boundaries already exist, do not merge them just to reduce file count.
 
-## 7. Ghi nhớ
+## 7. Key Takeaways
 
-- Mỗi lớp trung gian cần có trách nhiệm hoặc hợp đồng đủ rõ để biện minh cho chi phí đọc, gọi và bảo trì.
-- Lời gọi giữa các lớp trong cùng JVM thường rẻ; truy vấn lặp, tạo đối tượng không cần thiết và ranh giới mạng mới là những nguồn chi phí cần đo lường kỹ.
-- DTO, command, domain model và entity có thể khác nhau vì phục vụ các hợp đồng khác nhau. Không bắt buộc phải tạo đủ tất cả cho mọi ứng dụng.
-- Ánh xạ là chuyển đổi ngữ nghĩa, cần chú ý null, tiền, thời gian, enum và quan hệ ORM.
-- Khi yêu cầu thay đổi, chỉ cập nhật những tầng có trách nhiệm hoặc hợp đồng bị ảnh hưởng; giữ phụ thuộc qua các hợp đồng ổn định để giới hạn phạm vi lan truyền.
-- Chọn mức phân tầng theo độ phức tạp nghiệp vụ, số giao diện, vòng đời dữ liệu, quy mô phối hợp và chi phí vận hành thực tế.
-
+- Every intermediate layer needs a clear enough responsibility or contract to justify its reading, invocation, and maintenance cost.
+- Calls between classes in the same JVM are usually cheap; duplicate queries, unnecessary object allocations, and network boundaries are the cost sources worth measuring carefully.
+- DTOs, commands, domain models, and entities can differ because they serve different contracts. Creating all of them for every application is not mandatory.
+- Mapping is semantic translation; pay attention to nulls, money, time, enums, and ORM relationships.
+- When requirements change, update only the layers whose responsibility or contract is affected; keep dependencies routed through stable contracts to limit propagation scope.
+- Choose the degree of layering based on business complexity, number of interfaces, data lifecycles, coordination scale, and actual operational cost.

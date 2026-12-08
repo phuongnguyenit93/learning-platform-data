@@ -1,44 +1,44 @@
-# Gắn công cụ sinh mã vào generate-sources hoặc generate-test-sources trong Maven
+# Binding Code Generation Tools to `generate-sources` or `generate-test-sources` in Maven
 
-## 1. Vì sao cần gắn code generator vào lifecycle?
+## 1. Why bind a code generator into the lifecycle?
 
-Một số dự án Java không viết tất cả mã nguồn bằng tay. Phần mã còn lại được sinh từ một nguồn mô tả có cấu trúc: OpenAPI specification, protobuf schema, XSD, cơ sở dữ liệu, DSL, hoặc một mô hình nghiệp vụ. Ngoài ra, dự án cũng có thể sinh những helper class **chỉ phục vụ kiểm thử**.
+Some Java projects do not hand-write all source code. The remaining code is generated from a structured specification: OpenAPI specifications, protobuf schemas, XSDs, databases, DSLs, or a domain model. Projects may also generate helper classes **solely for testing**.
 
-Vấn đề không nằm ở việc “có tạo được file `.java` không”. Muốn một clean build chạy được, Maven phải bảo đảm:
+The problem is not merely "can `.java` files be created." For a clean build to succeed, Maven must ensure:
 
-1. **Công cụ sinh mã chạy trước Java compiler** cần dùng output của nó.
-2. **Các file `.java` được tạo ở thư mục xác định**, thường dưới `target`, không làm bẩn source do con người quản lý.
-3. **Compiler biết source root chứa file mới sinh**. Chỉ tạo file không đủ nếu thư mục đó nằm ngoài các source root Maven nhận diện.
-4. **Mã chính và mã test được tách biệt**; class hỗ trợ test không bị đóng vào JAR ứng dụng.
-5. Lệnh chuẩn như `mvn clean test`, `mvn clean package` hoặc `mvn clean verify` tái tạo toàn bộ kết quả mà không cần chạy script thủ công trước.
+1. **The code generator runs before the Java compiler** that consumes its output.
+2. **`.java` files are created in a deterministic directory**, typically under `target`, without polluting human-maintained sources.
+3. **The compiler knows the source root containing newly generated files.** Simply creating files is insufficient if that directory lies outside the source roots Maven recognizes.
+4. **Main code and test code remain separated**; test helper classes must not be packaged into the application JAR.
+5. Standard commands such as `mvn clean test`, `mvn clean package`, or `mvn clean verify` reproduce the entire output without running manual scripts beforehand.
 
-Maven có hai phase phù hợp nhất để bắt đầu:
+Maven provides two best-suited phases to begin with:
 
-- **`generate-sources`**: sinh mã cần tham gia **main source set** và được biên dịch vào `target/classes`.
-- **`generate-test-sources`**: sinh mã chỉ cần cho **test source set** và được biên dịch vào `target/test-classes`.
+- **`generate-sources`**: generates code intended for the **main source set** and compiled into `target/classes`.
+- **`generate-test-sources`**: generates code needed only for the **test source set** and compiled into `target/test-classes`.
 
-Hai phase là **mốc thời gian** trong default lifecycle; chúng **không tự sinh bất kỳ mã nào**. Một plugin goal cụ thể phải được bind vào phase đó và có cấu hình hợp lệ.
+These two phases are **checkpoints** in the default lifecycle; they **do not generate any code by themselves**. A specific plugin goal must be bound to the phase with a valid configuration.
 
-## 2. Đặt hai phase vào đúng trình tự
+## 2. Placing the two phases in the right sequence
 
-Một phần default lifecycle trên Maven 3.x:
+Part of the default lifecycle in Maven 3.x:
 
 ~~~text
 validate
    |
-generate-sources          sinh mã Java chính
+generate-sources          generate main Java sources
    |
 process-sources
    |
 generate-resources
    |
-process-resources         copy/filter tài nguyên chính
+process-resources         copy/filter main resources
    |
-compile                   biên dịch main Java sources
+compile                   compile main Java sources
    |
 process-classes
    |
-generate-test-sources     sinh mã Java chỉ dành cho test
+generate-test-sources     generate test-only Java sources
    |
 process-test-sources
    |
@@ -46,31 +46,31 @@ generate-test-resources
    |
 process-test-resources
    |
-test-compile              biên dịch test Java sources
+test-compile              compile test Java sources
    |
 process-test-classes
    |
-test                      chạy unit tests
+test                      run unit tests
    |
-package                   tạo JAR/WAR...
+package                   build JAR/WAR...
    |
-verify                    chạy các kiểm chứng đã được bind
+verify                    run bound verification checks
 ~~~
 
-Maven còn những phase trung gian không hiển thị trong sơ đồ này. Điểm quan trọng là:
+Maven has intermediate phases not shown in this diagram. Key points:
 
-- `generate-sources` nằm **trước** `compile`.
-- `generate-test-sources` nằm **sau** main `compile` nhưng **trước** `test-compile`.
-- `test` chạy sau khi cả mã chính và mã test đã được biên dịch.
-- `package` và `verify` nằm quá muộn nếu mã sinh ra phải được dùng bởi compiler trong **cùng lần build**.
+- `generate-sources` runs **before** `compile`.
+- `generate-test-sources` runs **after** main `compile` yet **before** `test-compile`.
+- `test` runs after both main and test sources are compiled.
+- `package` and `verify` are too late if the generated code must be compiled during **the same build**.
 
-Một ví dụ dễ nhớ:
+An easy-to-remember flow:
 
 ~~~text
 input-schema.yaml
        |
        v
-generator bind tại generate-sources
+generator bound at generate-sources
        |
        v
 target/generated-sources/.../Client.java
@@ -82,53 +82,53 @@ main compiler (compile)
 target/classes/.../Client.class
        |
        v
-artifact JAR
+JAR artifact
 ~~~
 
-Nếu generator là loại phục vụ test, thay `generate-sources` bằng `generate-test-sources`, `compile` bằng `test-compile`, và đích class bằng `target/test-classes`.
+If the generator serves tests, replace `generate-sources` with `generate-test-sources`, `compile` with `test-compile`, and the class output directory with `target/test-classes`.
 
-## 3. Khi nào chọn generate-sources, khi nào generate-test-sources?
+## 3. When to choose `generate-sources` vs. `generate-test-sources`
 
-| Câu hỏi | `generate-sources` | `generate-test-sources` |
+| Question | `generate-sources` | `generate-test-sources` |
 | --- | --- | --- |
-| Mục đích | Sinh mã Java của ứng dụng/thư viện | Sinh mã Java phục vụ kiểm thử |
-| Ai sử dụng? | `src/main/java`, các class chính, có thể cả test | `src/test/java` và test runner |
-| Phase compile tiếp theo | `compile` | `test-compile` |
-| Source root điển hình | `target/generated-sources/<generator>` | `target/generated-test-sources/<generator>` |
-| Class output điển hình | `target/classes` | `target/test-classes` |
-| Được đóng vào JAR mặc định của project? | Class main được đóng gói thông thường | Không; test classes không nằm trong main JAR thông thường |
-| Chạy khi `mvn compile`? | Có, nếu execution được bind và active | Chưa, vì chưa tới phase sinh mã test |
-| Chạy khi `mvn test`? | Có | Có |
-| Ví dụ | OpenAPI client, generated DTO, protobuf main model | Test fixtures, mock schema bindings, generated test cases |
+| Purpose | Generate application/library Java code | Generate Java code for testing |
+| Who uses it? | `src/main/java`, main classes, and possibly tests | `src/test/java` and the test runner |
+| Next compile phase | `compile` | `test-compile` |
+| Typical source root | `target/generated-sources/<generator>` | `target/generated-test-sources/<generator>` |
+| Typical class output | `target/classes` | `target/test-classes` |
+| Packaged into default project JAR? | Main classes are packaged normally | No; test classes do not enter a standard main JAR |
+| Runs during `mvn compile`? | Yes, if the execution is bound and active | Not yet, because test generation phase has not run |
+| Runs during `mvn test`? | Yes | Yes |
+| Examples | OpenAPI clients, generated DTOs, protobuf main models | Test fixtures, mock schema bindings, generated test cases |
 
-**Không dùng `generate-test-sources` để sinh class mà `src/main/java` import.** Ở phase `compile`, file đó chưa được sinh/biên dịch; Java compiler sẽ báo `package ... does not exist` hoặc `cannot find symbol`.
+**Do not use `generate-test-sources` to generate a class imported by `src/main/java`.** During `compile`, that file has not been generated or compiled yet; the Java compiler will report `package ... does not exist` or `cannot find symbol`.
 
-**Không dùng `generate-sources` cho mã chỉ dùng trong unit test nếu không cần thiết.** Source được đăng ký làm main source có thể sinh ra class trong artifact phân phối, làm tăng API/footprint và có thể kéo dependency test vào mã chính.
+**Do not use `generate-sources` for code used solely in unit tests unless necessary.** Sources registered as main sources can produce classes inside the release artifact, expanding the API/footprint and potentially pulling test dependencies into main code.
 
-## 4. Phân biệt generator, source root và compiler
+## 4. Distinguishing generator, source root, and compiler
 
-Đây là ba trách nhiệm khác nhau:
+These are three distinct responsibilities:
 
-| Thành phần | Công việc | Điều nó không tự bảo đảm |
+| Component | Job | What it does not guarantee automatically |
 | --- | --- | --- |
-| **Code generator** | Tạo file `*.java` | Compiler sẽ tìm thấy thư mục chứa file |
-| **Source-root registration** | Thêm thư mục generator vào danh sách source roots của Maven project | File đã được generator tạo ra, Java hợp lệ |
-| **Maven Compiler Plugin** | Biên dịch các Java source mà nó nhận được | Tự chạy một generator riêng chưa được bind |
+| **Code generator** | Creates `*.java` files | That the compiler will find the directory containing the files |
+| **Source-root registration** | Adds the generator directory to the Maven project's source roots | That files were already generated or contain valid Java |
+| **Maven Compiler Plugin** | Compiles the Java sources it receives | Automatically running an unbound external generator |
 
-Maven Compiler Plugin thường biên dịch `src/main/java` và những source roots bổ sung được đăng ký. Thư mục dưới `target/generated-sources` **không nên được xem là tự động được Compiler Plugin quét trong mọi cấu hình**.
+The Maven Compiler Plugin typically compiles `src/main/java` and any registered additional source roots. Directories under `target/generated-sources` **should not be assumed to be scanned automatically by the Compiler Plugin in every configuration**.
 
-Có hai lựa chọn:
+There are two options:
 
-1. **Generator tự đăng ký source root** sau khi tạo mã. Nhiều plugin hiện đại cung cấp chức năng này.
-2. **Dùng Maven Build Helper Plugin** để đăng ký thư mục sau/đồng thời với generator:
-   - Goal `build-helper:add-source` cho main Java.
-   - Goal `build-helper:add-test-source` cho test Java.
+1. **The generator registers its own source root** after generating code. Many modern plugins provide this capability.
+2. **Use the Maven Build Helper Plugin** to register the directory after or alongside the generator:
+   - `build-helper:add-source` for main Java.
+   - `build-helper:add-test-source` for test Java.
 
-Chỉ dùng Build Helper **khi generator không tự làm việc này hoặc dự án cần đăng ký rõ ràng**. Đăng ký trùng source root thường không có ích và có thể gây nhầm khi chẩn đoán.
+Use Build Helper **only when the generator does not handle this itself or the project needs explicit registration**. Duplicate source-root registration rarely helps and can complicate diagnostics.
 
-## 5. Cú pháp bind goal vào một phase
+## 5. Syntax for binding a goal to a phase
 
-Một execution trong `pom.xml` mô tả phần “chạy goal nào, khi nào, với cấu hình gì”.
+An execution in `pom.xml` specifies "which goal to run, when, and with what configuration."
 
 ~~~xml
 <plugin>
@@ -143,25 +143,25 @@ Một execution trong `pom.xml` mô tả phần “chạy goal nào, khi nào, v
                 <goal>generate</goal>
             </goals>
             <configuration>
-                <!-- Tham số thật phụ thuộc plugin đang dùng -->
+                <!-- Actual parameters depend on the plugin used -->
             </configuration>
         </execution>
     </executions>
 </plugin>
 ~~~
 
-**Đây là đoạn cấu trúc minh họa, không phải plugin có thật được bảo đảm tồn tại trên Central.** Để sử dụng, cần thay bằng artifact/goal/parameter chính xác theo tài liệu plugin của công cụ sinh mã.
+**This is an illustrative structural snippet, not a real plugin guaranteed to exist on Maven Central.** To use it, substitute the exact coordinates, goal, and parameters from your code-generation plugin's documentation.
 
-Bốn phần quan trọng:
+Four key elements:
 
-- `<id>generate-main-model</id>`: tên execution, giúp nhận diện trong log.
-- `<phase>generate-sources</phase>`: gắn execution vào phase.
-- `<goals><goal>generate</goal></goals>`: chọn một goal của plugin.
-- `<configuration>`: đường dẫn schema, output directory, ngôn ngữ, template hoặc tùy chọn generator.
+- `<id>generate-main-model</id>`: execution name, helping identify it in logs.
+- `<phase>generate-sources</phase>`: binds the execution to a phase.
+- `<goals><goal>generate</goal></goals>`: selects a plugin goal.
+- `<configuration>`: schema path, output directory, language, templates, or generator options.
 
-Không đặt `<phase>generate-sources</phase>` trực tiếp dưới `<plugin>`; phase của một execution được khai báo **bên trong `<execution>`**.
+Do not place `<phase>generate-sources</phase>` directly under `<plugin>`; an execution's phase is declared **inside `<execution>`**.
 
-Một plugin có thể có hai executions:
+One plugin can have two executions:
 
 ~~~xml
 <executions>
@@ -178,23 +178,23 @@ Một plugin có thể có hai executions:
 </executions>
 ~~~
 
-Ở đây hai goal và ID chỉ là minh họa. **Không tự giả định cùng một plugin hỗ trợ cả hai output hoặc cùng cấu hình cho hai phase.** Cần kiểm tra tài liệu goal để chắc chắn.
+Here both goals and IDs are illustrative. **Do not assume every plugin supports both outputs or shares identical configuration across both phases.** Check the goal documentation to be certain.
 
-## 6. Thực hành đầy đủ Java 17: tạo hai class ở hai source set
+## 6. Complete Java 17 lab: generating two classes in two source sets
 
-Để tránh phụ thuộc vào OpenAPI server hoặc schema bên ngoài, bài thực hành dùng **Maven AntRun Plugin** sinh ra hai file Java một dòng bằng Ant `echo`. Đây là một *code generator tối giản* nhằm quan sát lifecycle; dự án sản xuất có thể thay AntRun bằng OpenAPI Generator, JAXB/XJC, protobuf compiler hoặc công cụ do tổ chức cung cấp.
+To avoid depending on an OpenAPI server or external schemas, this lab uses the **Maven AntRun Plugin** to generate two one-line Java files with Ant `echo`. This acts as a *minimal code generator* to observe the lifecycle; production projects can replace AntRun with OpenAPI Generator, JAXB/XJC, a protobuf compiler, or an internal tool.
 
-Ta tạo:
+We will create:
 
-- **Generated main class** `demo.generated.GeneratedGreeting` tại `generate-sources`.
-- **Generated test helper** `demo.generatedtest.ExpectedMessage` tại `generate-test-sources`.
-- **Main code do người viết** `demo.app.App` import/generated main class.
-- **Unit test do người viết** `demo.app.AppTest` import/generated test class.
-- **Build Helper Plugin** đăng ký source roots tương ứng, để compiler có thể nhìn thấy cả hai.
+- **Generated main class** `demo.generated.GeneratedGreeting` during `generate-sources`.
+- **Generated test helper** `demo.generatedtest.ExpectedMessage` during `generate-test-sources`.
+- **Hand-written main code** `demo.app.App` importing the generated main class.
+- **Hand-written unit test** `demo.app.AppTest` importing the generated test class.
+- **Build Helper Plugin** registering the corresponding source roots so the compiler sees both.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project structure
 
-Chỉ cần tạo các file do người viết:
+Create only the hand-written files:
 
 ~~~text
 maven-codegen-lab/
@@ -208,9 +208,9 @@ maven-codegen-lab/
             └── demo/app/AppTest.java
 ~~~
 
-**Không tạo bằng tay** `GeneratedGreeting.java` hay `ExpectedMessage.java`. Maven sẽ tạo chúng trong `target` khi chạy lifecycle.
+**Do not manually create** `GeneratedGreeting.java` or `ExpectedMessage.java`. Maven generates them inside `target` when executing the lifecycle.
 
-Sau build, một phần cấu trúc đầu ra dự kiến:
+After building, part of the expected output layout:
 
 ~~~text
 target/
@@ -229,9 +229,9 @@ target/
 └── maven-codegen-lab-1.0.0.jar
 ~~~
 
-Điểm cần chứng minh: **generated test helper nằm trong `target/test-classes`, không trong main JAR**.
+Point to prove: **the generated test helper resides in `target/test-classes`, not in the main JAR**.
 
-### 6.2. `pom.xml` hoàn chỉnh
+### 6.2. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -354,19 +354,19 @@ target/
 </project>
 ~~~
 
-**Giải thích kỹ cấu hình:**
+**Detailed configuration explanation:**
 
-1. **AntRun có hai executions cùng goal `run`** nhưng mỗi execution gắn vào một phase khác nhau. Cả hai không chạy ngay khi Maven đọc POM; chúng chạy khi lifecycle đi tới phase tương ứng.
-2. Ant `mkdir` tạo thư mục package, sau đó `echo` ghi nội dung file Java. Thuộc tính XML `message='...'` dùng dấu nháy đơn để nội dung Java được phép chứa dấu nháy kép `"generated-main"` mà không phá cú pháp XML.
-3. Bản Java main sinh dưới `target/generated-sources/tutorial`. Build Helper `add-source` đăng ký **thư mục source root** này để compiler có thể quét package `demo/generated`.
-4. Bản Java test sinh dưới `target/generated-test-sources/tutorial`. Build Helper `add-test-source` đăng ký nó làm **test source root**, không làm main source root.
-5. **Build Helper không sinh file**: nó chỉ đăng ký root. Nếu AntRun không được thực thi, đường dẫn có thể được đăng ký mà không có Java source cần dùng.
-6. AntRun được khai báo trước Build Helper trong phần `<plugins>`. Trên Maven 3, các executions cùng phase từ POM thường theo thứ tự khai báo; với ví dụ này, generator thực hiện trước bước đăng ký root. Dù compiler chỉ dùng source root ở phase sau, thứ tự rõ ràng giúp người học đọc log.
-7. Maven Compiler Plugin được ghim version và dùng `maven.compiler.release=17`. Java 17+ cần có trong môi trường build.
-8. JUnit Jupiter chỉ dùng cho test nên scope `test`. Surefire chạy test khi lifecycle tới phase `test`.
-9. Nếu thay AntRun bằng code generator chuyên dụng **tự đăng ký generated source roots**, không nhất thiết cần Build Helper nữa. Đọc tài liệu plugin trước khi nhân đôi cấu hình.
+1. **AntRun has two executions of the same `run` goal**, each bound to a different phase. Neither runs immediately when Maven parses the POM; they run when the lifecycle reaches their respective phases.
+2. Ant `mkdir` creates the package directory, and `echo` writes the Java file contents. The XML attribute `message='...'` uses single quotes so the Java code can contain double quotes `"generated-main"` without breaking XML syntax.
+3. The generated main Java file goes into `target/generated-sources/tutorial`. Build Helper `add-source` registers this **source root directory** so the compiler can scan package `demo/generated`.
+4. The generated test Java file goes into `target/generated-test-sources/tutorial`. Build Helper `add-test-source` registers it as a **test source root**, not a main source root.
+5. **Build Helper does not generate files**: it only registers roots. If AntRun fails to execute, the path may be registered without the needed Java source.
+6. AntRun is declared before Build Helper inside `<plugins>`. In Maven 3, executions in the same phase from a POM normally run in declaration order; here, the generator runs before root registration. Even though the compiler consumes source roots in a later phase, clear ordering makes logs easier to read.
+7. The Maven Compiler Plugin version is pinned and uses `maven.compiler.release=17`. Java 17+ must be present in the build environment.
+8. JUnit Jupiter is used only for tests, hence `test` scope. Surefire runs tests when the lifecycle reaches `test`.
+9. If you replace AntRun with a dedicated code generator that **automatically registers generated source roots**, Build Helper is no longer strictly necessary. Read the plugin documentation before duplicating configuration.
 
-Các phiên bản plugin trên là phiên bản ví dụ để thực hành ổn định, **không mang nghĩa mới nhất**.
+The plugin versions above are stable example versions for practice and **do not imply they are the latest**.
 
 ### 6.3. `src/main/java/demo/app/App.java`
 
@@ -389,9 +389,9 @@ public final class App {
 }
 ~~~
 
-Đây là class **do người viết**. Nó import `GeneratedGreeting`, trong khi class đó chưa tồn tại trước build. Vì thế dự án **phụ thuộc vào việc generator chạy trước compile**.
+This is a **hand-written** class. It imports `GeneratedGreeting`, which does not exist before the build. Therefore, the project **depends on the generator running before `compile`**.
 
-Nếu generator chỉ chạy ở `generate-test-sources`, `App.java` không thể compile tại phase `compile`. Đây là ví dụ trực quan về **vì sao main source phải dùng `generate-sources`**.
+If the generator ran only at `generate-test-sources`, `App.java` could not compile during `compile`. This clearly illustrates **why main sources must use `generate-sources`**.
 
 ### 6.4. `src/test/java/demo/app/AppTest.java`
 
@@ -416,20 +416,20 @@ class AppTest {
 }
 ~~~
 
-Bài kiểm thử thứ nhất xác nhận ứng dụng dùng được class main được sinh. Bài thứ hai xác nhận class `ExpectedMessage` thuộc generated **test** sources đã được Maven tạo và test compiler nhận thấy.
+The first test confirms the application can use the generated main class. The second confirms `ExpectedMessage` in generated **test** sources was created by Maven and seen by the test compiler.
 
-Điểm quan trọng: `ExpectedMessage` **không** được import ở `App.java`; chỉ code trong `src/test/java` sử dụng nó.
+Key point: `ExpectedMessage` is **not** imported in `App.java`; only code in `src/test/java` uses it.
 
-## 7. Chạy build từ trạng thái sạch
+## 7. Running a build from a clean state
 
-Từ thư mục chứa `pom.xml`, yêu cầu có JDK 17+ và Maven có quyền tải dependencies/plugins từ repository hợp lệ.
+From the directory containing `pom.xml`, requiring JDK 17+ and Maven with access to download dependencies/plugins from valid repositories:
 
 ~~~bash
 mvn -version
 mvn -B -ntp clean test
 ~~~
 
-Với project như trên, Maven đi qua các phase theo thứ tự:
+With the project above, Maven executes phases in order:
 
 ~~~text
 clean
@@ -447,146 +447,146 @@ test
   └─ surefire:test
 ~~~
 
-Mô tả này **chỉ nêu những bước quan trọng**; Maven còn qua các phase rỗng và các goal như `resources:resources`, `resources:testResources`. Output thực tế có version plugin, execution ID và log nhiều hơn.
+This description **highlights only key steps**; Maven also passes through empty phases and goals like `resources:resources` and `resources:testResources`. Actual output includes plugin versions, execution IDs, and additional logs.
 
-Nếu mọi file đúng, JUnit báo đại ý:
+If all files are right, JUnit reports roughly:
 
 ~~~text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Đây là trích đoạn rút gọn của báo cáo test. Một Maven build có thể in thêm thông tin về thời gian, paths, test class và plugin goals.
+This is an abbreviated excerpt of the test report. A Maven build prints additional details about timing, paths, test classes, and plugin goals.
 
-**Vì sao `mvn clean test` là thử nghiệm có ý nghĩa?** Nếu generator không được bind hoặc source roots không được đăng ký, project này sẽ compile/test fail từ `target` sạch; không có generated files cũ để vô tình che lỗi.
+**Why is `mvn clean test` a meaningful test?** If the generator is unbound or source roots are unregistered, this project fails compilation/tests from a clean `target`; no stale generated files remain to mask the error.
 
-## 8. Chạy ứng dụng và kiểm tra artifact
+## 8. Running the application and inspecting the artifact
 
-Để tạo JAR:
+To create the JAR:
 
 ~~~bash
 mvn -B -ntp clean package
 ~~~
 
-Sau lệnh này, JAR chính thông thường là:
+After this command, the standard main JAR is:
 
 ~~~text
 target/maven-codegen-lab-1.0.0.jar
 ~~~
 
-Chạy ứng dụng từ compiled classes:
+Run the application from compiled classes:
 
 ~~~bash
 java -cp target/classes demo.app.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello generated-main
 ~~~
 
-Không cần thêm runtime JAR cho class chính vì `App` và `GeneratedGreeting` chỉ dùng Java standard library. `JUnit` và các Maven plugins **không** cần nằm trên runtime classpath để chạy `App`.
+No extra runtime JAR is needed for the main class because `App` and `GeneratedGreeting` use only the Java standard library. `JUnit` and the Maven plugins do **not** need to be on the runtime classpath to run `App`.
 
-Kiểm tra JAR:
+Inspect the JAR:
 
 ~~~bash
 jar tf target/maven-codegen-lab-1.0.0.jar
 ~~~
 
-Trong danh sách entry, bạn phải thấy các class main:
+In the entry list, you should see the main classes:
 
 ~~~text
 demo/app/App.class
 demo/generated/GeneratedGreeting.class
 ~~~
 
-Nhưng **không** thấy:
+Yet **not** see:
 
 ~~~text
 demo/app/AppTest.class
 demo/generatedtest/ExpectedMessage.class
 ~~~
 
-Hai class test nằm trong `target/test-classes`, không thuộc main JAR mặc định. Nếu bạn chủ động dùng Maven Test JAR Plugin hoặc đóng gói đặc thù, artifact test riêng có thể chứa chúng; điều đó khác với JAR chính trong ví dụ.
+The two test classes reside in `target/test-classes`, not in the default main JAR. If you intentionally use the Maven Test JAR Plugin or custom packaging, a separate test artifact can include them; that differs from the main JAR in this example.
 
-### 8.1. Kiểm tra bằng javap
+### 8.1. Checking with `javap`
 
-Sau khi đã build:
+After building:
 
 ~~~bash
 javap -classpath target/classes demo.generated.GeneratedGreeting
 javap -classpath target/test-classes demo.generatedtest.ExpectedMessage
 ~~~
 
-Công cụ `javap` của JDK giúp xác định class đã được biên dịch đúng nơi. Nếu thử:
+The JDK's `javap` tool verifies that classes were compiled into the right locations. If you try:
 
 ~~~bash
 javap -classpath target/classes demo.generatedtest.ExpectedMessage
 ~~~
 
-thông thường sẽ không tìm thấy test class, vì class này chỉ nằm trong `target/test-classes`. Đó là kết quả **đúng**, không phải lỗi generator.
+it normally will not find the test class, because that class exists only in `target/test-classes`. That is the **expected** result, not a generator error.
 
-## 9. Ba lệnh Maven không tương đương
+## 9. Three non-equivalent Maven commands
 
-| Lệnh | Generator main | Generator test | Main compile | Test compile/run |
+| Command | Main generator | Test generator | Main compile | Test compile/run |
 | --- | :---: | :---: | :---: | :---: |
-| `mvn clean generate-sources` | Có | Không | Không | Không |
-| `mvn clean compile` | Có | Không | Có | Không |
-| `mvn clean test` | Có | Có | Có | Có |
-| `mvn clean package` | Có | Có | Có | Có, rồi đóng gói |
-| `mvn clean verify` | Có | Có | Có | Có, cùng các goal verify được bind |
+| `mvn clean generate-sources` | Yes | No | No | No |
+| `mvn clean compile` | Yes | No | Yes | No |
+| `mvn clean test` | Yes | Yes | Yes | Yes |
+| `mvn clean package` | Yes | Yes | Yes | Yes, then packages |
+| `mvn clean verify` | Yes | Yes | Yes | Yes, plus bound verify goals |
 
-Bảng đúng với **POM ví dụ** và các lifecycle bindings thông dụng. Chú ý: `mvn clean generate-test-sources` cũng đi qua `compile` trước khi tới `generate-test-sources`; không có chuyện “chạy generator test nhưng bỏ qua biên dịch main” khi gọi phase theo lifecycle thông thường.
+This table applies to the **example POM** and standard lifecycle bindings. Note: `mvn clean generate-test-sources` also passes through `compile` before reaching `generate-test-sources`; there is no "run the test generator while skipping main compilation" when invoking phases in the normal lifecycle.
 
-### 9.1. Nếu chỉ gọi compiler goal trực tiếp
+### 9.1. Calling only the compiler goal directly
 
 ~~~bash
 mvn -B -ntp clean compiler:compile
 ~~~
 
-Goal compiler được gọi trực tiếp, không đồng nghĩa đã chạy phase `generate-sources`. Từ trạng thái sạch, `App.java` import `demo.generated.GeneratedGreeting` nên compiler có thể báo:
+The compiler goal is invoked directly, which does not run the `generate-sources` phase. From a clean state, `App.java` imports `demo.generated.GeneratedGreeting`, so the compiler can report:
 
 ~~~text
 package demo.generated does not exist
 cannot find symbol
 ~~~
 
-Đây là lỗi **có chủ đích nếu bạn bỏ qua generator**, không phải Maven/Java 17 tự làm sai. Cách thông thường để build là gọi phase:
+This is an **expected error when skipping the generator**, not a Maven or Java 17 bug. The standard way to build is invoking the phase:
 
 ~~~bash
 mvn -B -ntp clean compile
 ~~~
 
-Maven sẽ chạy generator, Build Helper và compiler theo lifecycle.
+Maven then executes the generator, Build Helper, and compiler according to the lifecycle.
 
-Một số plugin goal có metadata fork lifecycle hoặc thực hiện chuẩn bị riêng; vì vậy không nói mọi direct goal *tuyệt đối* không chạy gì khác. Nhưng với ví dụ Compiler Plugin, không nên coi `compiler:compile` là tên khác của phase `compile`.
+Some plugin goals declare metadata to fork a lifecycle or perform their own preparation; thus we do not claim *no* direct goal ever triggers anything else. However, for the Compiler Plugin example, do not treat `compiler:compile` as an alias for the `compile` phase.
 
-### 9.2. Nếu chỉ gọi generate-test-sources
+### 9.2. Calling only `generate-test-sources`
 
 ~~~bash
 mvn -B -ntp clean generate-test-sources
 ~~~
 
-Lệnh chạy các phase đến `generate-test-sources`, bao gồm biên dịch main trước đó. Bản generated test source đã được tạo và đăng ký, nhưng phase `test-compile` **chưa chạy**; do đó chưa nên kỳ vọng có `ExpectedMessage.class` trong `target/test-classes`.
+This command runs phases up to `generate-test-sources`, including earlier main compilation. The generated test source is created and registered, yet `test-compile` **has not run**; therefore, do not expect `ExpectedMessage.class` to exist in `target/test-classes` yet.
 
-Muốn biên dịch test:
+To compile tests:
 
 ~~~bash
 mvn -B -ntp test-compile
 ~~~
 
-Muốn chạy test:
+To run tests:
 
 ~~~bash
 mvn -B -ntp test
 ~~~
 
-Để kiểm chứng từ đầu, nên dùng `mvn -B -ntp clean test` hoặc `clean verify` theo mục tiêu.
+To verify from scratch, use `mvn -B -ntp clean test` or `clean verify` depending on your objective.
 
-## 10. Vai trò của Build Helper Plugin
+## 10. Role of the Build Helper Plugin
 
-Maven Build Helper Plugin có nhiều goals. Hai goal quan trọng cho chủ đề này:
+The Maven Build Helper Plugin has many goals. Two key goals for this topic are:
 
 **`build-helper:add-source`**
 
@@ -622,53 +622,53 @@ Maven Build Helper Plugin có nhiều goals. Hai goal quan trọng cho chủ đ�
 </execution>
 ~~~
 
-Hai đoạn trên là **trích đoạn execution** thuộc `org.codehaus.mojo:build-helper-maven-plugin`, không phải POM độc lập.
+These two snippets are **execution fragments** of `org.codehaus.mojo:build-helper-maven-plugin`, not standalone POMs.
 
-Các đường dẫn phải trỏ đến **thư mục gốc của package hierarchy**, không phải chính file `.java`. Với `package demo.generated;`, source root là:
+The paths must point to the **root directory of the package hierarchy**, not to the `.java` file itself. For `package demo.generated;`, the source root is:
 
 ~~~text
 target/generated-sources/tutorial
 ~~~
 
-và file là:
+and the file is:
 
 ~~~text
 target/generated-sources/tutorial/demo/generated/GeneratedGreeting.java
 ~~~
 
-Nếu đặt source root thành `target/generated-sources/tutorial/demo/generated` thì package-relative path không còn đúng theo quy ước Java source layout, làm IDE hoặc compiler xử lý khó đoán.
+If you set the source root to `target/generated-sources/tutorial/demo/generated`, the package-relative path violates Java source layout conventions, causing unpredictable handling by IDEs or the compiler.
 
-**Lưu ý:** Goal Build Helper chỉ thêm source root vào Maven project model trong phiên build. Nó không tự tạo source, không tự biên dịch Java, và không biến generated main source thành test source chỉ vì tên file chứa từ “test”.
+**Note:** Build Helper goals only append source roots to the Maven project model for that build session. They do not create sources, compile Java, or turn a generated main source into a test source merely because its filename contains "test".
 
-## 11. Generator có thể tự đăng ký nguồn: khi nào bỏ Build Helper?
+## 11. Generators that register sources themselves: when to omit Build Helper
 
-Ví dụ các Maven plugins sinh mã thực tế thường có những tham số kiểu:
+Real-world code-generation Maven plugins often offer parameters like:
 
-- `outputDirectory` — nơi ghi file.
-- `sourceRoot` hoặc `generatedSourcesDirectory` — thư mục chứa mã Java sinh ra.
-- Cờ `addCompileSourceRoot`, `addTestCompileSourceRoot` hoặc tính năng tương tự, **tùy plugin**.
-- `skip`/`skipIfSpecIsUnchanged` để giảm chi phí sinh mã trong một số tình huống.
-- Đường dẫn schema, namespace/package name, generatorName hoặc template.
+- `outputDirectory` — where files are written.
+- `sourceRoot` or `generatedSourcesDirectory` — directory holding generated Java code.
+- Flags such as `addCompileSourceRoot`, `addTestCompileSourceRoot`, or similar, **depending on the plugin**.
+- `skip`/`skipIfSpecIsUnchanged` to reduce codegen overhead in certain cases.
+- Schema path, namespace/package name, `generatorName`, or templates.
 
-**Không giả định tất cả các plugin dùng cùng tên parameter.** Xem tài liệu và plugin descriptor của đúng goal/version:
+**Do not assume all plugins share the same parameter names.** Check the documentation and plugin descriptor of the exact goal and version:
 
 ~~~bash
 mvn -B -ntp help:describe -Dplugin=org.codehaus.mojo:build-helper-maven-plugin -Dgoal=add-source -Ddetail
 ~~~
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 mvn -B -ntp help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal=compile -Ddetail
 ~~~
 
-để xem parameters của Compiler Plugin.
+to inspect the Compiler Plugin's parameters.
 
-Nếu plugin tự thêm source root, giữ Build Helper có thể khiến danh sách root bị lặp hoặc log khó đọc. Cách chốt là kiểm tra **đường dẫn generated source có trong compile/testCompile source roots không**, rồi build từ clean.
+If a plugin adds the source root automatically, keeping Build Helper can duplicate root entries or clutter logs. The definitive check is verifying **whether the generated source path is in the compile/testCompile source roots**, then building from clean.
 
-## 12. Ví dụ gần thực tế: sinh OpenAPI client
+## 12. Near-real-world example: generating an OpenAPI client
 
-Một project dùng OpenAPI có thể cần client Java để `src/main/java` gọi API. Khi đó generator nên chạy **trước main compile**, thường ở `generate-sources`. Ví dụ đoạn plugin **chỉ mang tính minh họa cấu hình**, yêu cầu file OpenAPI spec thực tế tại `src/main/openapi/service.yaml`:
+A project using OpenAPI may need a Java client so `src/main/java` can call an API. In that case, the generator should run **before main compilation**, typically at `generate-sources`. Example plugin snippet **for configuration illustration only**, requiring an actual OpenAPI spec at `src/main/openapi/service.yaml`:
 
 ~~~xml
 <plugin>
@@ -694,49 +694,49 @@ Một project dùng OpenAPI có thể cần client Java để `src/main/java` g�
 </plugin>
 ~~~
 
-**Đây không phải bài thực hành có thể chạy độc lập như ở mục 6**: nó cần file OpenAPI spec có nội dung hợp lệ; generated client có thể cần các dependencies bổ sung tùy library, transport, serialization options và generator version. Cần đọc tài liệu OpenAPI Generator để biết source root thực tế của generated Java và cơ chế tự đăng ký nó.
+**This is not a standalone runnable lab like section 6**: it requires a valid OpenAPI spec file, and the generated client may need extra dependencies depending on library, transport, serialization options, and generator version. Read the OpenAPI Generator documentation to confirm the actual generated Java source root and self-registration behavior.
 
-Điểm muốn minh họa không phải mọi parameter của OpenAPI Generator, mà là **đúng phase**: client code được sinh trước khi compiler cần import và biên dịch nó. Nếu spec chỉ phục vụ test, cân nhắc một execution/generator phù hợp và phase `generate-test-sources`, với test source root rõ ràng.
+The point illustrated here is not every OpenAPI Generator parameter, but **the right phase**: client code is generated before the compiler needs to import and compile it. If the spec serves only tests, use an appropriate execution/generator and `generate-test-sources` with a clear test source root.
 
-## 13. JAXB, protobuf, database và annotation processing
+## 13. JAXB, protobuf, databases, and annotation processing
 
-Không phải mọi công cụ sinh Java nên được bind giống hệt.
+Not every Java code generator should be bound identically.
 
-- **JAXB/XJC** sinh classes từ XSD/schema: thường chạy ở `generate-sources` nếu main code cần dùng các class được sinh; hoặc sinh vào test source set nếu chỉ test.
-- **Protobuf** có compiler `protoc` và Maven plugin hỗ trợ main/test generation; cần cấu hình schema paths, output roots và platform/toolchain thích hợp.
-- **Database schema generator** có thể cần database/service đang chạy. Phải cân nhắc tái lập build, quyền truy cập CI, môi trường offline và tránh biến build thành phụ thuộc vào database production.
-- **Annotation processors** như một số công cụ sinh code qua javac có thể chạy **ngay trong phase compile hoặc testCompile**, theo Maven Compiler Plugin, không nhất thiết cần một execution riêng ở `generate-sources`. Không tự gắn annotation processor vào AntRun trước compiler nếu công cụ được thiết kế hoạt động như javac annotation processor.
-- **Generator sinh resource, không phải Java**: thường phù hợp `generate-resources` hoặc `generate-test-resources`, rồi được Resources Plugin copy vào classpath.
+- **JAXB/XJC** generates classes from XSD/schemas: typically runs in `generate-sources` if main code uses the generated classes, or outputs to the test source set if test-only.
+- **Protobuf** uses the `protoc` compiler and Maven plugins supporting main/test generation; configure schema paths, output roots, and platform/toolchains appropriately.
+- **Database schema generators** may require a live database/service. Consider build reproducibility, CI access, offline builds, and avoid tying builds to a production database.
+- **Annotation processors** that generate code via `javac` can run **directly during `compile` or `testCompile`** via the Maven Compiler Plugin, without needing a separate execution in `generate-sources`. Do not wrap an annotation processor in AntRun before compilation if the tool is designed as a `javac` annotation processor.
+- **Generators producing resources rather than Java**: typically belong in `generate-resources` or `generate-test-resources`, then copied onto the classpath by the Resources Plugin.
 
-Cần xác định **công cụ sinh ra file gì, vào lúc nào và plugin nào tiêu thụ nó**. Không ép mọi generator vào `generate-sources` chỉ vì có chữ “generate”.
+Identify **what files a tool produces, when, and which plugin consumes them**. Do not force every generator into `generate-sources` just because its name includes "generate".
 
-## 14. Thứ tự giữa generator và source-root registration
+## 14. Ordering between generator and source-root registration
 
-Hai executions có thể cùng phase `generate-sources`, nhưng thuộc hai plugin khác nhau:
+Two executions can share the `generate-sources` phase across two different plugins:
 
 ~~~text
 generate-sources:
-    1. antrun:run       → tạo GeneratedGreeting.java
-    2. build-helper:add-source → đăng ký generated-sources/tutorial
+    1. antrun:run       → creates GeneratedGreeting.java
+    2. build-helper:add-source → registers generated-sources/tutorial
 
 compile:
-    3. compiler:compile → nhận source và biên dịch
+    3. compiler:compile → receives sources and compiles
 ~~~
 
-Trong demo, thứ tự plugin declaration làm log dễ hiểu. Với Maven 3, các executions trong POM thường theo thứ tự khai báo trong cùng phase sau bindings mặc định từ packaging. Tuy vậy:
+In the demo, plugin declaration order makes the logs easy to follow. In Maven 3, POM executions within the same phase generally run in declaration order after packaging default bindings. However:
 
-- Nếu generator có **default phase khác**, cần bind tường minh.
-- Nếu parent POM/profile chèn execution, thứ tự hiệu lực có thể thay đổi.
-- Nếu Maven chạy Reactor song song, không để nhiều modules ghi vào **cùng một output directory**.
-- Nếu build cần thứ tự chặt chẽ, kiểm tra actual execution plan và log; đừng chỉ dựa vào việc folder đã tồn tại từ build trước.
+- If a generator has a **different default phase**, bind it explicitly.
+- If a parent POM or profile injects executions, effective ordering can shift.
+- If Maven runs a parallel Reactor build, never let multiple modules write to **the same output directory**.
+- If a build requires strict ordering, inspect the actual execution plan and logs rather than relying on folders left over from a previous build.
 
-Trong ví dụ, đăng ký source root ngay trước khi tạo file vẫn có thể hoạt động vì compiler chạy ở phase sau; nhưng việc thể hiện producer trước registration giúp dễ quan sát và giảm nhầm lẫn khi thay bằng generator phức tạp.
+In the example, registering the source root slightly before creating the file could still work because compilation happens in a later phase; nevertheless, placing the producer before registration improves observability and prevents confusion with more complex generators.
 
-Một **quy tắc thiết kế tốt hơn** là generator tự quản lý output/source roots khi nó hỗ trợ, hoặc ít nhất dùng những phase riêng phù hợp khi có producer/consumer khác nhau.
+A **better design rule** is letting the generator manage its own output/source roots when supported, or using distinct phases when producers and consumers differ.
 
-## 15. Chạy đúng trên một module trong multi-module reactor
+## 15. Running properly on one module in a multi-module reactor
 
-Giả sử project:
+Suppose a project layout is:
 
 ~~~text
 enterprise-system/
@@ -749,27 +749,27 @@ enterprise-system/
     └── pom.xml               (packaging jar)
 ~~~
 
-Nếu generator chỉ cần cho `api-client`, nên đặt execution ở module đó hoặc quản lý inheritance một cách có chủ đích. Đặt cùng execution trong parent `<build><plugins>` có thể khiến nó chạy cả trong module `service`, `tests` hoặc parent package `pom`.
+If the generator is needed only for `api-client`, place the execution in that module or manage inheritance intentionally. Putting the execution in the parent's `<build><plugins>` can make it run in `service`, `tests`, or the `pom`-packaged parent as well.
 
-Lựa chọn:
+Options:
 
-1. Dùng parent `<pluginManagement>` để ghim plugin version/configuration **mà không tự áp dụng execution lên mọi module**.
-2. Đặt `<build><plugins>` và execution thực ở các module cần generator.
-3. Nếu parent cần plugin nhưng không muốn child kế thừa, xem thuộc tính `<inherited>false</inherited>` theo vị trí phù hợp.
-4. Dùng `${project.build.directory}` để mỗi module ghi vào `target` của chính nó, không ghi chung một thư mục ở Reactor root trừ khi có cơ chế đồng bộ rõ ràng.
-5. Kiểm tra goal có phải aggregator hay cần chạy mỗi module; không suy ra từ tên plugin.
+1. Use parent `<pluginManagement>` to pin plugin versions/configurations **without applying executions to every module automatically**.
+2. Place `<build><plugins>` and actual executions only in modules needing the generator.
+3. If the parent needs a plugin without child inheritance, consider `<inherited>false</inherited>` where appropriate.
+4. Use `${project.build.directory}` so each module writes into its own `target`, instead of sharing one directory at the Reactor root unless explicitly synchronized.
+5. Verify whether a goal is an aggregator or runs per module; do not guess from the plugin name.
 
-Chạy một module cùng các dependency reactor cần thiết:
+Building a single module along with its needed reactor dependencies:
 
 ~~~bash
 mvn -B -ntp -pl :service -am clean test
 ~~~
 
-Đây là **lệnh mẫu** cho project có module artifactId `service`; không dùng nguyên lệnh này trong dự án một module ở mục 6. `-am` yêu cầu Maven chọn/build thêm các module dự án đang phụ thuộc khi phù hợp. Nó không tự sửa source root hoặc làm generator của module sai bỗng hoạt động đúng.
+This is a **sample command** for a project containing a module with `artifactId` `service`; do not run this exact command in the single-module project from section 6. `-am` instructs Maven to include upstream reactor dependencies as needed. It will not fix wrong source roots or broken generator setups in a module.
 
-## 16. Kết hợp với profiles và cấu hình theo môi trường
+## 16. Combining with profiles and environment-based configuration
 
-Có thể gắn generator vào profile nếu chỉ một số mục tiêu cần sinh mã:
+You can bind a generator inside a profile if code generation is needed only for certain targets:
 
 ~~~xml
 <profiles>
@@ -777,110 +777,111 @@ Có thể gắn generator vào profile nếu chỉ một số mục tiêu cần 
         <id>generate-client</id>
         <build>
             <plugins>
-                <!-- Khai báo plugin generator và execution phù hợp -->
+                <!-- Declare generator plugin and appropriate execution -->
             </plugins>
         </build>
     </profile>
 </profiles>
 ~~~
 
-Đây là **đoạn cấu trúc minh họa**, không phải POM hoàn chỉnh.
+This is an **illustrative structural snippet**, not a complete POM.
 
-Khi chạy:
+When running:
 
 ~~~bash
 mvn -B -ntp -Pgenerate-client clean compile
 ~~~
 
-profile góp cấu hình vào effective POM nếu được kích hoạt. Nhưng nếu mã chính **luôn** import generated class, generator không thể chỉ tồn tại trong profile được bật tùy ý trừ khi có giải pháp thay thế. Một lần CI quên `-Pgenerate-client` sẽ fail.
+the profile contributes its configuration to the effective POM when active. However, if main code **always** imports generated classes, the generator cannot live solely inside an optional profile unless an alternative exists. Any CI job that omits `-Pgenerate-client` will fail.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- Profile dùng để thay đổi **generator input/output hoặc tính năng tùy chọn**.
-- Execution cần thiết cho **mọi clean build** thường nên nằm trong POM nền, thay vì chỉ có trong profile ít người biết.
-- Nếu generator bị skip trên CI, cần kiểm tra cả profile activation và plugin-specific skip properties.
+- Use profiles to vary **generator inputs/outputs or optional features**.
+- Executions required for **every clean build** belong in the base POM, not hidden in a little-known profile.
 
-Khi so sánh local/CI, dùng cùng `-P`, `-D`, `-s`, JDK, Maven version và working directory. Đừng kết luận đơn giản rằng “trên IDE import được thì Maven CLI cũng thấy”.
+If a generator is skipped on CI, check both profile activation and plugin-specific skip properties.
 
-## 17. IDE và generated source roots
+When comparing local and CI builds, align `-P`, `-D`, `-s`, JDK, Maven version, and working directory. Never assume "if the IDE resolves imports, Maven CLI will see them too."
 
-IDE có thể nhận ra hoặc không nhận ra generated source roots ngay khi mở project. Có IDE chỉ đánh dấu thư mục sau khi Maven import hoặc chạy phase `generate-sources`/`generate-test-sources`.
+## 17. IDEs and generated source roots
 
-Một quy trình an toàn:
+IDEs may or may not immediately recognize generated source roots upon opening a project. Some IDEs mark those directories only after a Maven import or after running `generate-sources`/`generate-test-sources`.
 
-1. Chạy `mvn clean test` từ CLI để kiểm tra build **không phụ thuộc IDE**.
-2. Đồng bộ/reimport Maven project trong IDE.
-3. Kiểm tra thư mục generated main được đánh dấu như source root, generated test được đánh dấu test source root.
-4. Đảm bảo IDE không commit generated Java dưới `target` như mã viết tay.
-5. Nếu IDE báo lỗi đỏ nhưng CLI PASS, phân biệt vấn đề **project model trong IDE** với vấn đề Maven lifecycle.
-6. Nếu CLI FAIL, không chữa bằng cách chỉ “Mark Directory as Sources Root” trong IDE; POM/goal registration phải đúng để CI cũng thành công.
+A safe workflow:
 
-Một số generator plugins có tích hợp IDE qua lifecycle mapping đặc thù hoặc cần hỗ trợ IDE-specific configuration. Đó là lớp tích hợp bổ sung, không thay thế POM sạch và tái lập.
+1. Run `mvn clean test` from the CLI to verify the build **independently of the IDE**.
+2. Sync/reimport the Maven project in the IDE.
+3. Verify generated main folders are marked as source roots and generated test folders as test source roots.
+4. Ensure the IDE does not commit generated Java files under `target` as hand-written code.
+5. If the IDE shows red errors while CLI PASSES, distinguish an **IDE project model issue** from a Maven lifecycle bug.
+6. If CLI FAILS, never "fix" it merely by clicking "Mark Directory as Sources Root" in the IDE; POM/goal registration must work so CI passes too.
 
-## 18. Incremental build, cache và nguồn sinh cũ
+Some generator plugins integrate with IDEs via lifecycle mappings or require IDE-specific settings. Those are extra integration layers and do not replace a clean, reproducible POM.
 
-Một lỗi nguy hiểm: generator bị gắn sai phase nhưng developer vẫn build được vì file `GeneratedGreeting.java` hoặc `GeneratedGreeting.class` còn từ lần chạy trước.
+## 18. Incremental builds, caches, and stale generated sources
 
-Thực hành:
+A dangerous bug: a generator is bound to the wrong phase, yet the developer's build still succeeds because `GeneratedGreeting.java` or `GeneratedGreeting.class` remains from an earlier run.
+
+Practice:
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-là phép kiểm tra đơn giản để loại bỏ nhiều dạng stale output dưới `target`. Nếu cần chứng minh generator hoạt động đúng:
+is a straightforward check to eliminate many forms of stale output under `target`. To prove a generator works properly:
 
-- Kiểm tra log execution `generate-main-java` và `generate-test-java`.
-- Kiểm tra timestamp/hash của generated output.
-- Đảm bảo schema/template chính xác nằm trong source-controlled inputs.
-- Đảm bảo generator deterministic nếu build yêu cầu reproducible artifacts.
-- Xác định cơ chế skip hoặc incremental logic nếu plugin có hỗ trợ, kể cả cách nó phát hiện thay đổi schema.
-- Không sửa generated output bằng tay rồi dựa vào file đó để build.
+- Inspect execution logs for `generate-main-java` and `generate-test-java`.
+- Check timestamps or hashes of generated outputs.
+- Ensure exact schemas/templates live in source-controlled inputs.
+- Ensure the generator is deterministic if builds require reproducible artifacts.
+- Check skip or incremental mechanisms if the plugin supports them, including how it detects schema changes.
+- Do not hand-edit generated output and rely on that edited file for builds.
 
-Nếu plugin sinh mã từ nguồn bên ngoài không bất biến (database remote, API live, schema URL không khóa version), clean build vẫn có thể cho kết quả khác nhau. Muốn tái lập, quản lý inputs, version và mạng phù hợp.
+If a plugin generates code from mutable external sources (remote databases, live APIs, unversioned schema URLs), even clean builds can yield differing results. For reproducibility, control inputs, versions, and network dependencies.
 
-Maven Wrapper giúp khóa **Maven distribution** mà dự án dùng; nhưng bạn vẫn cần ghim **generator/plugin version**, compiler/JDK/toolchains và inputs cần thiết. Một wrapper không tự khóa mọi version của tất cả plugins.
+Maven Wrapper locks the **Maven distribution** a project uses, but you still must pin **generator/plugin versions**, compilers/JDKs/toolchains, and required inputs. A wrapper does not lock every plugin's version automatically.
 
-## 19. Có cần phân biệt skipTests với maven.test.skip?
+## 19. Do you need to distinguish `skipTests` from `maven.test.skip`?
 
-Có. Khi test generator được bind vào `generate-test-sources`:
+Yes. When a test generator is bound to `generate-test-sources`:
 
-- `-DskipTests` thường khiến Surefire **bỏ qua việc thực thi test**, nhưng vẫn cho phép Maven đi qua các phase và biên dịch test sources theo cấu hình bình thường.
-- `-Dmaven.test.skip=true` được một số plugins như Compiler/Surefire hỗ trợ để **bỏ qua cả biên dịch test** hoặc test execution; tuy vậy một generator tùy biến bind ở `generate-test-sources` **không tự biết** cờ này trừ khi bạn cấu hình skip cho chính goal/plugin ấy.
-- `-DskipTests` và `-Dmaven.test.skip=true` **không giống nhau**; cũng không nên dùng làm giải pháp “sửa” lỗi generator hoặc test.
-- Nếu code sinh ra chỉ phục vụ test nhưng quá tốn thời gian, hãy thiết kế skip riêng có cơ chế/flag thống nhất, thay vì ngầm cho rằng mọi plugin đều hiểu cờ của Surefire.
+- `-DskipTests` typically instructs Surefire to **skip test execution**, while still allowing Maven to run lifecycle phases and compile test sources normally.
+- `-Dmaven.test.skip=true` is honored by plugins such as Compiler and Surefire to **skip both test compilation and execution**; however, a custom generator bound at `generate-test-sources` **does not automatically honor this flag** unless you configure skip behavior for that plugin/goal itself.
+- `-DskipTests` and `-Dmaven.test.skip=true` **are not identical**, nor should they be used to "fix" generator or test errors.
+- If test code generation is genuinely slow and optional, design a dedicated skip flag with consistent semantics rather than assuming every plugin reads Surefire flags.
 
-Ví dụ so sánh:
+Comparison example:
 
 ~~~bash
 mvn -B -ntp clean package -DskipTests
 mvn -B -ntp clean package -Dmaven.test.skip=true
 ~~~
 
-Hai lệnh có thể tạo kết quả test-class/test-run khác nhau, tùy plugin và cấu hình. Trong bài lab, **hãy chạy không skip trước** để có bằng chứng hai loại source đều được tạo, biên dịch và kiểm thử.
+These two commands can yield different test-class and test-run outcomes depending on plugins and configuration. In this lab, **run without skipping first** to prove both source types are generated, compiled, and tested.
 
-## 20. Những lỗi thường gặp và cách sửa
+## 20. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/sửa |
+| Symptom | Possible cause | Check / fix |
 | --- | --- | --- |
-| `package demo.generated does not exist` khi compile | Generator chưa chạy, sai phase, bị skip hoặc main source root chưa đăng ký | Chạy `clean compile`; xem log `generate-sources` và `build-helper:add-source` |
-| `package demo.generatedtest does not exist` khi testCompile | Test generator/registration chưa chạy hoặc đường dẫn sai | Xem `generate-test-sources` và `add-test-source`; dùng `clean test` |
-| File `.java` tồn tại nhưng javac không nhìn thấy | Source root không đúng, package/path sai, plugin chưa đăng ký root | Kiểm tra root ở parent của `demo/...` và execution Build Helper |
-| Generated main class xuất hiện trong `target/test-classes` | Main generator bị gắn nhầm test phase/root | Chuyển sang `generate-sources` và `add-source` |
-| Generated test helper xuất hiện trong main JAR | Test code sinh dưới main source root | Đưa sang `generated-test-sources` và `add-test-source` |
-| `mvn compiler:compile` fail nhưng `mvn compile` PASS | Gọi trực tiếp compiler bỏ qua generator lifecycle | Gọi phase `compile`; đừng dùng direct goal thay toàn build |
-| CLI PASS, IDE báo thiếu class | IDE chưa import generated roots hoặc chưa chạy generator | Reimport Maven, chạy phase, kiểm tra IDE source-root model |
-| Chỉ build được khi không clean | Output cũ còn trong `target` | Rà lại binding/order, chạy clean build trên CI |
-| Maven báo `Failed to execute goal ... antrun:run` | Ant target không tạo được file, path/permissions sai | Đọc lỗi Ant đầu tiên, kiểm tra output directory |
-| Generator chạy nhiều lần trên reactor | Execution bị kế thừa vào nhiều modules | Đặt ở module phù hợp, quản lý inheritance |
-| Version generator khác giữa CI và local | Không ghim plugin, Maven/profile/settings khác nhau | Ghim version và đồng bộ môi trường |
-| Test generator bị bỏ qua ở lệnh `mvn compile` | `generate-test-sources` nằm sau `compile` | Dùng `mvn test` hoặc `test-compile` |
-| POM có `<pluginManagement>` nhưng không sinh file | Plugin chưa được áp dụng/executed | Khai báo plugin execution trong `<build><plugins>` |
-| Sinh source bị ghi thẳng vào `src/main/java` | Generator output đặt ở source tree | Dời về `target/generated-sources`; tránh ghi đè source thủ công |
-| Code sinh ra compile lỗi dù file có mặt | Generator sinh cú pháp Java sai hoặc thiếu dependency cho source mới | Đọc file sinh, dùng đúng generator version/options và dependencies |
+| `package demo.generated does not exist` during compile | Generator did not run, wrong phase, skipped, or main source root unregistered | Run `clean compile`; inspect `generate-sources` and `build-helper:add-source` logs |
+| `package demo.generatedtest does not exist` during testCompile | Test generator/registration did not run or wrong path | Check `generate-test-sources` and `add-test-source`; run `clean test` |
+| `.java` file exists, yet `javac` cannot see it | Wrong source root, package/path mismatch, or plugin didn't register root | Check root is parent of `demo/...` and check Build Helper execution |
+| Generated main class appears in `target/test-classes` | Main generator bound to test phase/root by mistake | Switch to `generate-sources` and `add-source` |
+| Generated test helper appears in main JAR | Test code generated under main source root | Move to `generated-test-sources` and `add-test-source` |
+| `mvn compiler:compile` fails, yet `mvn compile` PASSES | Direct compiler goal bypassed generator lifecycle | Invoke the `compile` phase; do not use direct goal instead of full build |
+| CLI PASSES, IDE reports missing class | IDE hasn't imported generated roots or run generator | Reimport Maven project, run phase, check IDE source-root model |
+| Only builds without `clean` | Stale output left in `target` | Review binding/order, run clean builds on CI |
+| Maven reports `Failed to execute goal ... antrun:run` | Ant target failed to create file, wrong path/permissions | Read the first Ant error, inspect output directory |
+| Generator runs repeatedly in reactor | Execution inherited across multiple modules | Place in the specific module, manage inheritance |
+| Generator version differs between CI and local | Unpinned plugin, differing Maven/profiles/settings | Pin versions and align environments |
+| Test generator skipped by `mvn compile` | `generate-test-sources` runs after `compile` | Use `mvn test` or `test-compile` |
+| POM has `<pluginManagement>` yet generates no files | Plugin not applied/executed | Declare plugin execution in `<build><plugins>` |
+| Generated sources written directly into `src/main/java` | Generator output points into source tree | Move to `target/generated-sources`; avoid overwriting manual code |
+| Generated code fails to compile even though file exists | Generator emitted invalid Java syntax or missing dependencies for new code | Inspect generated file, verify generator version/options and dependencies |
 
-**Đọc lỗi đầu tiên** trong log. Nếu lỗi là `PluginResolutionException`, Maven chưa tải được plugin; sửa `pluginRepositories`/repository/settings hoặc version. Nếu plugin chạy thành công nhưng compiler không thấy class, vấn đề thường là phase, source root, output hoặc code sinh ra. Đây là hai nhóm lỗi khác nhau.
+**Read the first error** in the log. If it is `PluginResolutionException`, Maven failed to download the plugin; fix `pluginRepositories`/repositories/settings or versions. If the plugin succeeded yet the compiler cannot see classes, the problem is usually phase, source root, output path, or generated code. These are two distinct failure categories.
 
-## 21. Cách kiểm tra cấu hình hiệu lực
+## 21. How to inspect the effective configuration
 
 ### 21.1. Effective POM
 
@@ -888,15 +889,15 @@ Hai lệnh có thể tạo kết quả test-class/test-run khác nhau, tùy plug
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Tìm:
+Look for:
 
-- `maven-antrun-plugin` và executions `generate-main-java`, `generate-test-java`.
-- `<phase>generate-sources</phase>` và `<phase>generate-test-sources</phase>`.
-- `build-helper-maven-plugin`, goals `add-source` và `add-test-source`.
-- Các output paths dưới `${project.build.directory}`.
-- Các parent/profile overrides có thể làm thay version, phase hoặc skip.
+- `maven-antrun-plugin` and executions `generate-main-java`, `generate-test-java`.
+- `<phase>generate-sources</phase>` and `<phase>generate-test-sources</phase>`.
+- `build-helper-maven-plugin` goals `add-source` and `add-test-source`.
+- Output paths under `${project.build.directory}`.
+- Parent/profile overrides that could change version, phase, or skip behavior.
 
-**Effective POM mô tả cấu hình**, không chứng minh goal đã chạy. Cần đối chiếu log và file output.
+**The effective POM describes configuration**, not whether goals actually ran. Cross-check logs and output files.
 
 ### 21.2. Maven build log
 
@@ -904,7 +905,7 @@ Tìm:
 mvn -B -ntp clean test
 ~~~
 
-Quan sát những execution IDs:
+Observe the execution IDs:
 
 ~~~text
 ... antrun:3.1.0:run (generate-main-java) ...
@@ -916,157 +917,157 @@ Quan sát những execution IDs:
 ... surefire:3.2.5:test (default-test) ...
 ~~~
 
-Đây chỉ là **trích đoạn log minh họa**, không phải transcript được chạy trên máy cụ thể. Maven có thể in version/format khác hoặc thông tin goal bổ sung. Hãy xem **thứ tự tương đối và ID**, không chỉ chuỗi text.
+This is only an **illustrative log excerpt**, not a transcript from a specific machine. Maven may print different versions/formatting or extra goal information. Focus on **relative order and IDs**, not exact text matching.
 
-### 21.3. Lệnh kiểm tra Java bytecode
+### 21.3. Checking Java bytecode
 
-Sau `mvn clean test`:
+After `mvn clean test`:
 
 ~~~bash
 javap -classpath target/classes demo.generated.GeneratedGreeting
 javap -classpath target/test-classes demo.generatedtest.ExpectedMessage
 ~~~
 
-Nếu class đầu chỉ có trong test-classes, bạn đã đăng ký sai source root. Nếu class thứ hai nằm trong main classes, bạn có thể đã làm lộ test helper vào artifact chính.
+If the first class exists only in `test-classes`, you registered the wrong source root. If the second class sits in `target/classes`, you may have leaked a test helper into the main artifact.
 
-### 21.4. Xem generated file và thông báo compiler
+### 21.4. Inspecting generated files and compiler messages
 
-Trong project thực, có thể bật chi tiết log Maven với `mvn -X` để điều tra source roots khi cần. Nhưng debug log có thể chứa URL repository, đường dẫn hoặc thông tin nhạy cảm; chỉ chia sẻ sau khi lọc. Với generated file, dùng IDE hoặc trình đọc text kiểm tra package declaration và tên class, không chỉ tin vào tên thư mục.
+In real projects, you can enable verbose Maven logs with `mvn -X` to inspect source roots when needed. However, debug logs can include repository URLs, paths, or sensitive information; redact before sharing. For generated files, use an IDE or text viewer to verify the `package` declaration and class name, rather than trusting folder names alone.
 
-## 22. Source generation không đồng nghĩa resource generation
+## 22. Source generation is not resource generation
 
-Một lỗi lập kế hoạch phổ biến là trộn file `.java` với `.properties` hoặc `.json`.
+A common planning mistake is mixing `.java` files with `.properties` or `.json` files.
 
-**Mã Java sinh ra** cần compiler xử lý:
+**Generated Java code** must be processed by the compiler:
 
 ~~~text
 generate-sources → compile
 generate-test-sources → test-compile
 ~~~
 
-**Resource sinh ra** cần được đưa vào resource/classpath:
+**Generated resources** must enter resources/classpath:
 
 ~~~text
 generate-resources → process-resources
 generate-test-resources → process-test-resources
 ~~~
 
-Nếu generator tạo file cấu hình `build-info.properties`, chạy ở `generate-sources` có thể vẫn tạo file nhưng không có nghĩa Resources Plugin biết để copy nó. Cần chọn phase và resource directory đúng. Ngược lại, một Java class không tự được biên dịch vì bạn đặt file trong `target/generated-resources`.
+If a generator creates `build-info.properties`, running it in `generate-sources` may still create the file, yet does not mean the Resources Plugin knows to copy it. Choose the right phase and resource directory. Conversely, a Java class will not be compiled just because you placed it under `target/generated-resources`.
 
-Không thể quyết định phase chỉ dựa vào tên plugin `generate`; phải biết **định dạng output và consumer tiếp theo**.
+You cannot choose a phase based merely on a plugin goal named `generate`; you must know the **output format and its downstream consumer**.
 
-## 23. Quản lý bảo mật và chất lượng của mã sinh
+## 23. Security and quality governance for generated code
 
-Generated source cũng là **mã sẽ được build/chạy**, nên không được xem nó là kết quả “vô hại” chỉ vì không do người viết trực tiếp.
+Generated source is still **code that gets built and executed**, so never treat it as "harmless" simply because a human did not type it directly.
 
-- **Nguồn schema/template** phải có nguồn gốc rõ ràng và version được kiểm soát.
-- **Generator plugin** là mã thực thi trên build runner; ghim phiên bản và dùng repository đáng tin.
-- **Không nhúng secret** như API token, password, private key vào Java source hoặc artifact.
-- **Không để generator ghi file tùy ý ngoài `target`** trừ khi đã review side effects.
-- **Không kéo schema sống từ production** trong mỗi build nếu có thể khiến build không tái lập hoặc lộ dữ liệu.
-- **Không commit generated files một cách thiếu quy tắc**; nếu tổ chức quyết định commit, phải có quy trình đồng bộ rõ ràng để tránh xung đột giữa source và generated output.
-- **Sử dụng namespace/package riêng** cho mã sinh để giảm trùng class với source viết tay.
-- **Kiểm tra lỗi compiler và test** trên generated code; output parse được chưa chắc dùng đúng API/runtime.
-- **Kiểm tra khác biệt giữa generator versions**, đặc biệt nếu serialization model hoặc API signatures thay đổi.
-- **Tái lập trong CI sạch** với JDK/toolchain, Maven và input files như build release.
+- **Schemas/templates** must have clear provenance and version control.
+- **Generator plugins** execute code on the build runner; pin versions and use trusted repositories.
+- **Never embed secrets** such as API tokens, passwords, or private keys in generated Java sources or artifacts.
+- **Never let generators write outside `target`** unless side effects are reviewed.
+- **Never pull live schemas from production** on every build if doing so makes builds non-reproducible or leaks data.
+- **Do not commit generated files inconsistently**; if an organization chooses to commit them, enforce a clear sync check to prevent drift between sources and generated output.
+- **Use dedicated namespaces/packages** for generated code to avoid class collisions with hand-written sources.
+- **Check compiler warnings and run tests** against generated code; parseable output does not guarantee correct API/runtime usage.
+- **Review diffs across generator version upgrades**, especially when serialization models or API signatures change.
+- **Reproduce in clean CI** using the same JDK/toolchain, Maven, and input files as release builds.
 
-Một hệ thống dùng OpenAPI, protobuf hoặc annotation processor cần xét thêm yêu cầu license, binary compatibility và bảo vệ thông tin nội bộ. Việc plugin generator chạy tại `generate-sources` không thay thế những bước đánh giá đó.
+Systems using OpenAPI, protobuf, or annotation processors must also evaluate licensing, binary compatibility, and protection of internal details. Running a generator plugin at `generate-sources` does not replace those checks.
 
-## 24. Bài tập thực hành có đáp án
+## 24. Practice exercises with answers
 
-1. **Ứng dụng import class được sinh từ OpenAPI schema. Chọn `generate-sources` hay `generate-test-sources`?**  
-   **Đáp án:** `generate-sources`, vì main compiler cần class trước `compile`.
+1. **The application imports a class generated from an OpenAPI schema. Choose `generate-sources` or `generate-test-sources`?**  
+   **Answer:** `generate-sources`, because the main compiler needs the class before `compile`.
 
-2. **Unit test cần helper class sinh từ test schema; ứng dụng không dùng class này. Chọn phase nào?**  
-   **Đáp án:** `generate-test-sources` và test source root, để helper đi vào `target/test-classes`.
+2. **Unit tests need a helper class generated from a test schema; the app does not use it. Which phase?**  
+   **Answer:** `generate-test-sources` and a test source root, so the helper goes into `target/test-classes`.
 
-3. **File Java được sinh dưới `target/generated-sources/custom` nhưng compiler báo không tìm thấy package. Kiểm tra gì?**  
-   **Đáp án:** Goal generator đã chạy chưa, path/package có khớp không và source root đã được đăng ký qua generator hoặc `build-helper:add-source` chưa.
+3. **A Java file is generated under `target/generated-sources/custom`, yet the compiler reports package not found. What do you check?**  
+   **Answer:** Whether the generator goal ran, whether the path/package match, and whether the source root was registered by the generator or `build-helper:add-source`.
 
-4. **`build-helper:add-source` có sinh file Java không?**  
-   **Đáp án:** Không, chỉ đăng ký thư mục nguồn bổ sung.
+4. **Does `build-helper:add-source` generate Java files?**  
+   **Answer:** No, it only registers additional source directories.
 
-5. **`build-helper:add-test-source` đưa file vào main JAR không?**  
-   **Đáp án:** Không theo packaging JAR thông thường; nó thêm test source root để test compiler biên dịch.
+5. **Does `build-helper:add-test-source` put files into the main JAR?**  
+   **Answer:** No under standard JAR packaging; it adds a test source root for the test compiler to compile.
 
-6. **`mvn clean compile` có chạy generator bind ở `generate-test-sources` không?**  
-   **Đáp án:** Không; phase ấy nằm sau `compile`.
+6. **Does `mvn clean compile` run a generator bound to `generate-test-sources`?**  
+   **Answer:** No; that phase runs after `compile`.
 
-7. **`mvn clean test` có chạy cả hai generator trong demo không?**  
-   **Đáp án:** Có, vì lifecycle đi qua cả `generate-sources` và `generate-test-sources`.
+7. **Does `mvn clean test` run both generators in the demo?**  
+   **Answer:** Yes, because the lifecycle passes through both `generate-sources` and `generate-test-sources`.
 
-8. **Vì sao `mvn clean compiler:compile` có thể fail trong demo?**  
-   **Đáp án:** Gọi riêng compiler goal không mặc nhiên chạy generator và source-root registration trước đó.
+8. **Why can `mvn clean compiler:compile` fail in the demo?**  
+   **Answer:** Invoking the compiler goal directly does not run the preceding generator and source-root registration phases.
 
-9. **Khi `GeneratedGreeting.java` được sinh ở `generate-test-sources` nhưng `App.java` import nó, lỗi gì dễ xảy ra?**  
-   **Đáp án:** Main compile thiếu class vì test generator chạy quá muộn.
+9. **If `GeneratedGreeting.java` is generated at `generate-test-sources` while `App.java` imports it, what error occurs?**  
+   **Answer:** Main compilation fails due to the missing class because the test generator runs too late.
 
-10. **Một generator đã tự add main source root. Có nhất thiết dùng Build Helper không?**  
-    **Đáp án:** Không. Tránh đăng ký trùng khi không cần.
+10. **A generator already adds the main source root itself. Do you still need Build Helper?**  
+    **Answer:** No. Avoid duplicate registration when unnecessary.
 
-11. **Generated test helper có thể chứa JUnit API mà không làm JUnit thành main runtime dependency không?**  
-    **Đáp án:** Có, nếu helper thuộc test source set và JUnit scope `test`; không đưa helper vào main source set.
+11. **Can a generated test helper use JUnit APIs without making JUnit a main runtime dependency?**  
+    **Answer:** Yes, provided the helper belongs to the test source set and JUnit has `test` scope; keep the helper out of the main source set.
 
-12. **Làm sao kiểm tra mã sinh chỉ dành cho test không vào main artifact?**  
-    **Đáp án:** Dùng `jar tf` xem main JAR; kiểm tra class có trong `target/test-classes` chứ không trong `target/classes`.
+12. **How do you verify test-only generated code did not enter the main artifact?**  
+    **Answer:** Run `jar tf` on the main JAR; confirm the class is in `target/test-classes` and not in `target/classes`.
 
-13. **Generator chạy được trên IDE nhưng CI không. Nên kiểm tra điều gì trước?**  
-    **Đáp án:** CLI clean build, POM execution phase, source root, plugin version, profiles và schema input.
+13. **The generator works in the IDE but fails in CI. What should you check first?**  
+    **Answer:** Clean CLI build, POM execution phases, source roots, plugin versions, profiles, and schema inputs.
 
-14. **Lệnh `mvn test-compile` có đi qua `generate-test-sources` không?**  
-    **Đáp án:** Có, khi gọi theo phase thông thường của default lifecycle.
+14. **Does `mvn test-compile` pass through `generate-test-sources`?**  
+    **Answer:** Yes, when invoked as a normal default-lifecycle phase.
 
-15. **Một plugin có goal `generate`. Có nên mặc định bind nó vào `generate-sources`?**  
-    **Đáp án:** Không. Cần biết nó tạo mã Java chính, mã test, resources hay thứ khác và xem defaultPhase của goal.
+15. **A plugin has a `generate` goal. Should you automatically bind it to `generate-sources`?**  
+    **Answer:** No. Determine whether it generates main Java, test Java, resources, or something else, and check the goal's `defaultPhase`.
 
-16. **Generator chỉ được khai báo trong `<pluginManagement>`. Điều gì xảy ra?**  
-    **Đáp án:** Nó không tự tạo một execution mới; phải được áp dụng qua plugin/lifecycle phù hợp.
+16. **A generator is declared only inside `<pluginManagement>`. What happens?**  
+    **Answer:** It does not create an execution by itself; it must be applied via a plugin declaration/lifecycle binding.
 
-17. **Thêm `-DskipTests` có chắc test generator không chạy?**  
-    **Đáp án:** Không. Cờ của test runner không tự là cờ skip của generator.
+17. **Does adding `-DskipTests` guarantee the test generator will not run?**  
+    **Answer:** No. The test runner's flag is not automatically the generator's skip flag.
 
-18. **Cách dễ nhất để phát hiện generated files cũ che lỗi phase?**  
-    **Đáp án:** Chạy `mvn clean test` từ output sạch và kiểm tra log/output của generator.
+18. **What is the easiest way to spot stale generated files masking a phase bug?**  
+    **Answer:** Run `mvn clean test` from a clean output directory and check generator logs/outputs.
 
-19. **Nếu generator thực sự là annotation processor chạy trong javac, có nhất thiết bind vào `generate-sources`?**  
-    **Đáp án:** Không. Dùng cấu hình annotation processing phù hợp của compiler plugin; tránh chạy generator sai thời điểm.
+19. **If a generator is actually an annotation processor running inside `javac`, must you bind it to `generate-sources`?**  
+    **Answer:** No. Use the Compiler Plugin's annotation processing configuration; avoid running it at the wrong stage.
 
-20. **Nếu generator tạo `.properties`, phase nào thích hợp?**  
-    **Đáp án:** Thường `generate-resources` hoặc `generate-test-resources`, cộng cấu hình Resources Plugin để copy vào classpath.
+20. **If a generator produces `.properties` files, which phase is appropriate?**  
+    **Answer:** Typically `generate-resources` or `generate-test-resources`, plus Resources Plugin configuration to copy them onto the classpath.
 
-## 25. Checklist khi thêm code generator vào Maven
+## 25. Checklist when adding a code generator to Maven
 
-- [ ] Tôi biết generator sinh **main Java**, **test Java** hay **resource**.
-- [ ] Tôi chọn `generate-sources` cho mã chính và `generate-test-sources` cho mã test khi phù hợp.
-- [ ] Tôi đã xác định schema, template và inputs mà generator cần.
-- [ ] Tôi đã ghim version Maven plugin/generator thích hợp.
-- [ ] Tôi đã khai báo plugin trong `<build><plugins>` và execution ID rõ ràng.
-- [ ] Tôi đã kiểm tra goal name, `<phase>` và plugin-specific parameters.
-- [ ] Tôi dùng output path dưới `${project.build.directory}`, tránh ghi vào source do con người quản lý.
-- [ ] Tôi đã xác định generator có tự đăng ký source root hay cần Build Helper.
-- [ ] Nếu cần, đã dùng `add-source` hoặc `add-test-source` đúng source set.
-- [ ] Source root trỏ tới thư mục cha của package hierarchy.
-- [ ] Tôi không vô tình làm test helper xuất hiện trong main artifact.
-- [ ] Tôi đã chạy `mvn clean test` từ trạng thái sạch và xem hai nguồn mã được compile.
-- [ ] Tôi đã kiểm tra output bằng `javap` hoặc `jar tf` khi cần.
-- [ ] Tôi không dùng direct `compiler:compile` thay cho phase `compile` nếu generator là prerequisite.
-- [ ] Tôi hiểu hành vi skip tests có thể khác hành vi skip generator.
-- [ ] Tôi đã kiểm tra profiles, plugin inheritance và module scope trong Reactor.
-- [ ] Tôi đã đồng bộ generated source roots với IDE theo project Maven.
-- [ ] Generator không dùng secret hoặc nguồn dữ liệu production không kiểm soát.
-- [ ] Tôi đã rà soát generated code/API compatibility và test thực tế.
-- [ ] Tôi đã xác minh build tái lập trên CI với JDK/Maven/settings thích hợp.
+- [ ] I know whether the generator produces **main Java**, **test Java**, or **resources**.
+- [ ] I chose `generate-sources` for main code and `generate-test-sources` for test code where appropriate.
+- [ ] I identified all schemas, templates, and inputs the generator requires.
+- [ ] I pinned the Maven plugin/generator version properly.
+- [ ] I declared the plugin under `<build><plugins>` with a clear execution ID.
+- [ ] I verified the goal name, `<phase>`, and plugin-specific parameters.
+- [ ] I write output under `${project.build.directory}`, avoiding human-maintained source trees.
+- [ ] I checked whether the generator self-registers its source root or needs Build Helper.
+- [ ] If needed, I used `add-source` or `add-test-source` on the right source set.
+- [ ] The source root points to the parent directory of the package hierarchy.
+- [ ] I avoided leaking test helpers into the main artifact.
+- [ ] I ran `mvn clean test` from a clean state and observed both source sets compile.
+- [ ] I verified output with `javap` or `jar tf` when needed.
+- [ ] I do not substitute direct `compiler:compile` for the `compile` phase when generators are prerequisites.
+- [ ] I understand test-skip flags can differ from generator-skip behavior.
+- [ ] I checked profiles, plugin inheritance, and module scope in the Reactor.
+- [ ] I synced generated source roots in the IDE from the Maven project.
+- [ ] The generator uses no secrets or uncontrolled production data sources.
+- [ ] I reviewed generated code/API compatibility and real tests.
+- [ ] I verified reproducible clean builds in CI with the right JDK/Maven/settings.
 
-## Tài liệu Maven chính thức và tài liệu plugin
+## Official Maven and plugin documentation
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): thứ tự `generate-sources`, `generate-test-sources`, `compile`, `test-compile`, và mối quan hệ phase/goal.
-- [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<executions>`, `<phase>`, plugin configuration và default phase.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `<build><plugins>`, pluginManagement, inheritance và build directories.
-- [Maven Build Helper Plugin — add-source](https://www.mojohaus.org/build-helper-maven-plugin/add-source-mojo.html): đăng ký source roots bổ sung cho main compile.
-- [Maven Build Helper Plugin — add-test-source](https://www.mojohaus.org/build-helper-maven-plugin/add-test-source-mojo.html): đăng ký test source roots bổ sung.
-- [Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): chạy Ant target trong Maven lifecycle.
-- [Maven Compiler Plugin — Examples](https://maven.apache.org/plugins/maven-compiler-plugin/examples/): cấu hình Java compiler và source/annotation processing.
-- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): chạy JUnit tests ở phase `test`.
-- [OpenAPI Generator — Maven Plugin](https://openapi-generator.tech/docs/plugins/): ví dụ cấu hình plugin sinh API client từ OpenAPI specs.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): ordering of `generate-sources`, `generate-test-sources`, `compile`, `test-compile`, and phase/goal relationships.
+- [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): `<executions>`, `<phase>`, plugin configuration, and default phases.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `<build><plugins>`, `pluginManagement`, inheritance, and build directories.
+- [Maven Build Helper Plugin — add-source](https://www.mojohaus.org/build-helper-maven-plugin/add-source-mojo.html): registering additional source roots for main compilation.
+- [Maven Build Helper Plugin — add-test-source](https://www.mojohaus.org/build-helper-maven-plugin/add-test-source-mojo.html): registering additional test source roots.
+- [Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): running Ant targets inside the Maven lifecycle.
+- [Maven Compiler Plugin — Examples](https://maven.apache.org/plugins/maven-compiler-plugin/examples/): configuring the Java compiler and source/annotation processing.
+- [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): running JUnit tests during `test`.
+- [OpenAPI Generator — Maven Plugin](https://openapi-generator.tech/docs/plugins/): example plugin configuration for generating API clients from OpenAPI specs.
 
-**Kết luận:** Việc gắn công cụ sinh mã vào Maven gồm **hai quyết định tách biệt**: **chọn phase đúng** để generator chạy trước consumer, và **đăng ký source root đúng** để compiler nhìn thấy Java được sinh. Dùng `generate-sources` cho mã chính, `generate-test-sources` cho mã chỉ phục vụ test; kiểm tra bằng một `mvn clean test` để loại trừ stale output. Khi hai phần này rõ ràng, IDE, CI và build phân phối sẽ dễ tái lập và chẩn đoán hơn.
+**Conclusion:** Integrating a code generator into Maven involves **two separate decisions**: **picking the right phase** so the generator runs before its consumer, and **registering the right source root** so the compiler sees the generated Java. Use `generate-sources` for main code and `generate-test-sources` for test-only code; verify with `mvn clean test` to rule out stale outputs. When both parts are clear, IDEs, CI, and release builds become far easier to reproduce and diagnose.

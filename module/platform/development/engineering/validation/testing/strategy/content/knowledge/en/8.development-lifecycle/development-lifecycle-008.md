@@ -1,432 +1,432 @@
-# Tích hợp hoạt động kiểm thử vào định nghĩa hoàn thành
+# Integrating Testing Activities into the Definition of Done
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), kiểm thử cần được tích hợp vào cách nhóm xác định một công việc đã hoàn thành. Nếu nhóm chỉ kiểm thử sau khi phát triển xong hoặc coi việc viết mã là dấu mốc kết thúc, lỗi có thể được phát hiện muộn, chi phí sửa tăng và quyết định phát hành thiếu bằng chứng.
+Within the validation testing strategy (**VALIDATION_TESTING_STRATEGY**), testing must be built into how a team defines when work is complete. If teams only test after development finishes or treat writing code as the completion milestone, defects are discovered late, repair costs climb, and release decisions lack evidence.
 
-**Định nghĩa hoàn thành (Definition of Done – DoD)** là thỏa thuận chung về những điều kiện chất lượng mà một hạng mục công việc phải đáp ứng trước khi được xem là hoàn tất. Khi hoạt động kiểm thử được đưa vào DoD, nhóm thống nhất từ đầu loại bằng chứng cần có, mức kiểm tra phù hợp với rủi ro, cách xử lý lỗi và trách nhiệm của từng vai trò. Nhờ đó, chất lượng trở thành một phần của quy trình phát triển hằng ngày.
+**Definition of Done (DoD)** is a shared agreement on the quality conditions a work item must satisfy before being considered complete. When testing activities are embedded in DoD, the team agrees upfront on required evidence, risk-appropriate check depth, defect handling, and role responsibilities. As a result, quality becomes part of daily development workflows.
 
-Bài học này trình bày cách xây dựng DoD có thể kiểm chứng, tích hợp kiểm thử theo từng giai đoạn, quản lý ngoại lệ và duy trì thỏa thuận khi sản phẩm thay đổi.
+This lesson presents how to construct a verifiable DoD, integrate testing by stage, manage exceptions, and maintain the agreement as the product evolves.
 
-## 1. Hiểu đúng về Definition of Done
+## 1. Understanding the Definition of Done
 
-### 1.1. DoD là tiêu chuẩn chung để xác nhận hoàn tất
+### 1.1. DoD Is a Shared Standard for Confirming Completion
 
-DoD mô tả trạng thái tối thiểu mà một hạng mục phải đạt để nhóm có thể gọi là hoàn thành. Đây là thỏa thuận áp dụng nhất quán cho các hạng mục thuộc phạm vi đã thống nhất, dù từng hạng mục có thể cần thêm tiêu chí riêng.
+DoD describes the minimum state an item must reach before the team can call it done. It is an agreement applied consistently to items within an agreed scope, though individual items may still require extra specific criteria.
 
-Ví dụ, một DoD có thể yêu cầu:
+For example, a DoD might require:
 
-- Thay đổi đáp ứng tiêu chí chấp nhận đã thống nhất.
-- Code review hoàn tất và các góp ý bắt buộc đã được xử lý.
-- Kiểm thử phù hợp với rủi ro đã chạy và có kết quả được ghi nhận.
-- Không còn lỗi nghiêm trọng chưa có quyết định xử lý.
-- Tài liệu, cấu hình và thông tin vận hành liên quan đã được cập nhật.
-- Thay đổi có thể tích hợp vào nhánh hoặc bản build mục tiêu mà không làm hỏng các kiểm tra bắt buộc.
+- Changes satisfy agreed acceptance criteria.
+- Code review is complete and mandatory comments are resolved.
+- Risk-appropriate tests have executed and results are recorded.
+- No unresolved critical defects remain without a handling decision.
+- Related documentation, configurations, and operational notes are updated.
+- Changes integrate into the target branch or build without breaking mandatory checks.
 
-Một điều kiện trong DoD cần đủ rõ để hai thành viên độc lập có thể đánh giá cùng một kết quả. Câu “đã kiểm thử đầy đủ” không cho biết cần chạy loại kiểm thử nào, với dữ liệu nào hoặc thế nào là đạt. Câu “unit test cho quy tắc mới và các trường hợp biên đã chạy thành công; integration test cho thay đổi schema đã chạy trên cơ sở dữ liệu thử nghiệm” có thể kiểm chứng tốt hơn.
+A condition in DoD must be clear enough for two independent members to evaluate the same outcome identically. "Thoroughly tested" does not specify which tests to run, with what data, or what passes. "Unit tests for new rules and boundary cases ran and passed; integration tests for schema changes ran against the test database" is far more verifiable.
 
-### 1.2. Phân biệt DoD với tiêu chí chấp nhận và Definition of Ready
+### 1.2. Distinguishing DoD from Acceptance Criteria and Definition of Ready
 
-Các khái niệm này hỗ trợ nhau nhưng có mục đích khác nhau:
+These concepts support one another yet serve distinct purposes:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Definition of Ready (DoR) | Hạng mục đã đủ rõ để bắt đầu chưa? | Yêu cầu có mục tiêu, tiêu chí chấp nhận, dữ liệu và phụ thuộc đã xác định. |
-| Tiêu chí chấp nhận (Acceptance Criteria) | Hành vi cụ thể nào phải đúng để hạng mục đáp ứng nhu cầu? | Khi mã giảm giá hết hạn, hệ thống từ chối và hiển thị thông báo phù hợp. |
-| Definition of Done (DoD) | Hạng mục cần đáp ứng những tiêu chuẩn chung nào trước khi được xem là hoàn tất? | Kiểm thử liên quan đã đạt, review hoàn tất, tài liệu được cập nhật và không còn lỗi nghiêm trọng chưa xử lý. |
+| Definition of Ready (DoR) | Is the item clear enough to begin? | Requirement has clear goals, acceptance criteria, data, and identified dependencies. |
+| Acceptance Criteria | Which specific behaviors must hold for the item to meet needs? | When a discount code is expired, the system rejects it and shows an appropriate message. |
+| Definition of Done (DoD) | What general standards must the item meet before being considered complete? | Relevant tests pass, review is complete, docs are updated, and no unresolved critical bugs remain. |
 
-DoR tập trung vào điều kiện bắt đầu; tiêu chí chấp nhận mô tả kết quả riêng của hạng mục; DoD xác định tiêu chuẩn chất lượng chung khi kết thúc. Không nên dùng DoD để thay thế các tiêu chí nghiệp vụ cụ thể.
+DoR focuses on starting conditions; acceptance criteria describe item-specific outcomes; DoD defines general quality standards at completion. Never use DoD to replace specific business acceptance criteria.
 
-### 1.3. DoD áp dụng ở cấp độ nào?
+### 1.3. At What Levels Does DoD Apply?
 
-Tùy cách tổ chức, DoD có thể được áp dụng ở nhiều cấp:
+Depending on organization, DoD can apply at multiple levels:
 
-- **Hạng mục hoặc user story:** xác nhận một thay đổi nhỏ đã đáp ứng tiêu chuẩn chung.
-- **Increment hoặc tính năng:** xác nhận nhiều hạng mục phối hợp thành một phần sản phẩm có thể sử dụng.
-- **Bản phát hành:** xác nhận các yêu cầu phát hành, kiểm thử hồi quy, vận hành, bảo mật và rủi ro còn lại đã được xem xét.
+- **Work item or user story:** confirms a small change satisfies shared standards.
+- **Increment or feature:** confirms multiple items work together as a usable product slice.
+- **Release:** confirms release requirements, regression tests, operations, security, and remaining risks have been reviewed.
 
-Các cấp này có thể có tiêu chuẩn bổ sung. Ví dụ, một story có thể hoàn tất unit test và integration test, trong khi bản phát hành còn cần kiểm thử tải, kiểm tra bảo mật, kế hoạch rollback và phê duyệt rủi ro. Hoàn thành một story không tự động có nghĩa là toàn bộ sản phẩm đã sẵn sàng phát hành.
+Higher levels can carry additional standards. For instance, a story might complete unit and integration tests, whereas a release also requires load testing, security checks, rollback plans, and risk sign-off. Completing a story does not automatically mean the entire product is ready to release.
 
-## 2. Vì sao cần đưa kiểm thử vào DoD?
+## 2. Why Embed Testing into DoD?
 
-Nếu kiểm thử chỉ diễn ra ở cuối dự án, nhóm dễ tích lũy nhiều thay đổi chưa được xác minh. Khi lỗi xuất hiện, việc tìm nguyên nhân trở nên khó khăn vì nhiều thành phần đã thay đổi cùng lúc.
+If testing happens only at project end, teams accumulate unverified changes. When defects appear, isolating root causes becomes difficult because many components changed together.
 
-Tích hợp kiểm thử vào DoD mang lại các lợi ích sau:
+Integrating testing into DoD yields the following benefits:
 
-- **Phát hiện lỗi sớm:** người viết mã kiểm tra hành vi trong lúc thay đổi còn nhỏ và dễ hiểu.
-- **Giảm chi phí sửa lỗi:** lỗi được xử lý gần thời điểm tạo ra, trước khi lan sang các thành phần khác.
-- **Tạo bằng chứng nhất quán:** mọi hạng mục đều có tiêu chuẩn tối thiểu về kết quả kiểm thử và review.
-- **Làm rõ trách nhiệm:** phát triển, kiểm thử, vận hành và sản phẩm cùng hiểu phần việc cần hoàn tất.
-- **Giảm công việc dồn cuối kỳ:** kiểm thử và cập nhật tài liệu diễn ra liên tục thay vì trở thành một đợt riêng sau khi phát triển.
-- **Hỗ trợ quyết định phát hành:** nhóm biết rõ điều gì đã được xác minh và khoảng trống nào vẫn còn.
+- **Early defect detection:** code authors verify behavior while changes are small and fresh.
+- **Lower fix costs:** bugs are fixed close to creation before spreading into other components.
+- **Consistent evidence:** every item meets baseline expectations for test results and reviews.
+- **Clear accountability:** development, testing, operations, and product align on completion work.
+- **Less end-of-cycle crunch:** testing and documentation updates happen continuously rather than in a separate phase after coding.
+- **Informed release decisions:** the team knows clearly what is verified and what gaps remain.
 
-DoD cũng giúp tránh cách hiểu khác nhau về từ “xong”. Một người có thể coi mã đã merge là hoàn tất; người khác chỉ coi hạng mục hoàn tất khi có kiểm thử, review và tài liệu. Thỏa thuận chung loại bỏ phần lớn sự mơ hồ đó.
+DoD also eliminates differing definitions of "done." One person may consider merged code done; another only considers an item done when tests, reviews, and docs exist. A shared agreement removes most of that ambiguity.
 
-## 3. Nguyên tắc xây dựng DoD có thể kiểm chứng
+## 3. Principles for Building a Verifiable DoD
 
-### 3.1. Mô tả điều kiện bằng kết quả quan sát được
+### 3.1. Describe Conditions Using Observable Outcomes
 
-Mỗi mục cần có cách xác nhận cụ thể. Ưu tiên câu mô tả kết quả hoặc bằng chứng, chẳng hạn:
+Each item needs a concrete verification method. Prefer phrasing describing outcomes or evidence, for example:
 
-| Diễn đạt mơ hồ | Diễn đạt có thể kiểm chứng |
+| Vague Phrasing | Verifiable Phrasing |
 |---|---|
-| Đã test. | Các unit test cho logic thay đổi và trường hợp biên đã chạy; kết quả CI được liên kết với pull request. |
-| Chất lượng tốt. | Code review hoàn tất; không còn góp ý bắt buộc chưa xử lý; quy tắc lint và phân tích tĩnh bắt buộc đạt. |
-| Không có bug. | Không còn lỗi mức nghiêm trọng đã biết trong phạm vi; lỗi còn lại có mức độ, người phụ trách và quyết định xử lý. |
-| Tài liệu đầy đủ. | Hướng dẫn sử dụng, API hoặc vận hành bị ảnh hưởng đã được cập nhật và review. |
-| Sẵn sàng triển khai. | Artifact đã được xác định phiên bản, cấu hình triển khai đã kiểm tra và có phương án rollback phù hợp. |
+| Tested. | Unit tests for changed logic and boundary cases ran; CI results are linked to the pull request. |
+| Good quality. | Code review completed; no unresolved mandatory comments; mandatory lint and static analysis rules pass. |
+| Bug-free. | No known critical defects in scope; remaining defects have severity, owner, and handling decisions. |
+| Documented. | Affected user, API, or operational guides are updated and reviewed. |
+| Ready to deploy. | Artifact is versioned, deployment config verified, and a suitable rollback plan exists. |
 
-Không nên viết DoD thành danh sách khẩu hiệu. Nếu không biết bằng chứng nào chứng minh một điều kiện đã đạt, điều kiện đó cần được viết lại.
+Do not write DoD as a list of slogans. If you cannot tell what evidence proves a condition is met, rewrite that condition.
 
-### 3.2. Chọn mức kiểm thử theo rủi ro
+### 3.2. Match Test Depth to Risk
 
-Không phải mọi thay đổi đều cần cùng một bộ kiểm thử. DoD nên xác định tiêu chuẩn nền áp dụng cho mọi hạng mục và yêu cầu bổ sung theo loại thay đổi hoặc mức rủi ro.
+Not every change needs the exact same test suite. DoD should set a baseline standard for all items plus incremental requirements by change type or risk level.
 
-Ví dụ:
+Examples:
 
-- Thay đổi thuật toán thuần cần unit test cho quy tắc và giá trị biên.
-- Thay đổi truy vấn hoặc migration cần integration test với cơ sở dữ liệu.
-- Thay đổi API cần kiểm tra hợp đồng, xác thực, phân quyền và tương thích.
-- Thay đổi giao diện cần kiểm tra hành vi người dùng và nền tảng được hỗ trợ.
-- Thay đổi ảnh hưởng hiệu năng hoặc bảo mật cần kiểm thử chuyên biệt trước mốc phát hành phù hợp.
+- Pure algorithm changes need unit tests for rules and boundary values.
+- Query or migration changes need database integration tests.
+- API changes need contract, authentication, authorization, and compatibility checks.
+- UI changes need key user behavior and supported-platform checks.
+- Changes affecting performance or security need specialized testing before appropriate release gates.
 
-Cách tiếp cận theo rủi ro giữ DoD đủ thực tế. Một hạng mục tài liệu nhỏ không cần chạy kiểm thử tải, nhưng một thay đổi ở luồng thanh toán không thể chỉ dựa vào unit test.
+A risk-based approach keeps DoD practical. A minor documentation fix does not need load testing, whereas a payment-flow change cannot rely on unit tests alone.
 
-### 3.3. Xác định rõ điều kiện đạt và cách xử lý thất bại
+### 3.3. Define Pass Criteria and Failure Handling Clearly
 
-DoD nên quy định kết quả nào được coi là đạt, điều gì xảy ra khi kiểm thử thất bại và ai có quyền quyết định ngoại lệ.
+DoD should specify what counts as passing, what happens on failure, and who can grant exceptions.
 
-Ví dụ, điều kiện có thể yêu cầu:
+For example, conditions may require:
 
-- Tất cả kiểm tra bắt buộc liên quan đến thay đổi đều đạt.
-- Kiểm tra thất bại được phân loại là lỗi sản phẩm, lỗi test hoặc lỗi môi trường.
-- Lỗi nghiêm trọng chặn hoàn tất cho đến khi sửa hoặc có quyết định chính thức theo quy trình.
-- Ca kiểm thử bị bỏ qua hoặc tạm vô hiệu hóa phải có lý do, người phụ trách và thời hạn xem xét.
-- Không được đổi trạng thái pipeline bằng cách bỏ qua kiểm tra bắt buộc mà không ghi nhận.
+- All mandatory checks relevant to the change pass.
+- Failed checks are triaged as product defects, test defects, or environment failures.
+- Critical defects block completion until fixed or formally waived per process.
+- Skipped or temporarily disabled test cases have a reason, owner, and review deadline.
+- Pipeline status must never be turned green by silently bypassing mandatory checks.
 
-Nếu một ca flaky, nhóm cần điều tra và ghi trạng thái rõ ràng. Một lần chạy lại thành công không tự động chứng minh lần thất bại trước là vô nghĩa.
+If a test is flaky, investigate and explicitly track its status. One passing rerun does not automatically prove the prior failure was meaningless.
 
-### 3.4. Giữ DoD ngắn gọn, ổn định và đủ bao quát
+### 3.4. Keep DoD Concise, Stable, and Comprehensive Enough
 
-DoD là thỏa thuận làm việc chung nên cần dễ hiểu và có thể áp dụng thường xuyên. Không nên đưa mọi chi tiết kiểm thử của từng tính năng vào danh sách chung. Những yêu cầu đặc thù nên nằm trong tiêu chí chấp nhận, kế hoạch kiểm thử hoặc checklist theo loại thay đổi.
+DoD is a shared working agreement and must stay easy to read and apply routinely. Do not cram every feature-specific test detail into the shared list. Feature-specific requirements belong in acceptance criteria, test plans, or change-type checklists.
 
-DoD cũng không nên quá dài đến mức nhóm chỉ đánh dấu cho xong. Mỗi điều kiện cần có lý do chất lượng rõ ràng và người có thể xác nhận.
+DoD should also not grow so long that the team treats it as rubber-stamp ticking. Each condition needs a clear quality rationale and an identifiable verifier.
 
-## 4. Tích hợp kiểm thử vào từng giai đoạn phát triển
+## 4. Integrating Testing Across Development Stages
 
-Kiểm thử hiệu quả khi được thực hiện xuyên suốt vòng đời thay đổi. Có thể tổ chức theo các giai đoạn sau.
+Testing works best when executed throughout a change's lifecycle. It can be structured across the following stages.
 
-### 4.1. Trước khi phát triển: làm rõ yêu cầu và khả năng kiểm thử
+### 4.1. Before Development: Clarifying Requirements and Testability
 
-Trong refinement hoặc lập kế hoạch, nhóm cần:
+During refinement or planning, the team must:
 
-- Làm rõ mục tiêu, người dùng và tiêu chí chấp nhận.
-- Xác định trường hợp thành công, lỗi, giá trị biên và trạng thái chuyển tiếp.
-- Nhận diện rủi ro về dữ liệu, tích hợp, bảo mật và hiệu năng.
-- Xác định phụ thuộc, môi trường và dữ liệu cần chuẩn bị.
-- Thống nhất loại kiểm thử và bằng chứng cần có để hoàn tất.
+- Clarify goals, users, and acceptance criteria.
+- Identify success cases, failure cases, boundary values, and state transitions.
+- Spot data, integration, security, and performance risks.
+- Identify dependencies, environments, and data to prepare.
+- Agree on required test types and evidence for completion.
 
-Ví dụ, story “người dùng đổi mật khẩu” cần làm rõ quy tắc mật khẩu, xác minh danh tính, vô hiệu hóa phiên cũ, giới hạn thử sai, thông báo và hành vi khi dịch vụ email không sẵn sàng. Nếu những điểm này chưa rõ, tiêu chí chấp nhận và kế hoạch kiểm thử sẽ thiếu cơ sở.
+For instance, the story "user changes password" requires clarifying password policies, identity verification, invalidating old sessions, failed-attempt lockouts, notifications, and behavior when the email service is unavailable. Without clarity on these points, acceptance criteria and test plans lack foundation.
 
-### 4.2. Trong khi phát triển: kiểm tra cùng với mã thay đổi
+### 4.2. During Development: Testing Alongside Code Changes
 
-Người phát triển nên thực hiện kiểm tra gần với nơi tạo ra hành vi:
+Developers should perform checks close to where behavior is created:
 
-- Viết hoặc cập nhật unit test cùng lúc với logic mới.
-- Kiểm tra component khi thay đổi một thành phần có phụ thuộc được kiểm soát.
-- Cập nhật contract test khi thay đổi giao diện hoặc schema.
-- Chạy kiểm tra định dạng, lint, phân tích tĩnh và các quy tắc bảo mật tự động.
-- Tạo dữ liệu kiểm thử và kiểm tra migration khi thay đổi cấu trúc dữ liệu.
+- Write or update unit tests alongside new logic.
+- Test components when modifying a unit with controlled dependencies.
+- Update contract tests when modifying interfaces or schemas.
+- Run formatting, linting, static analysis, and automated security checks.
+- Create test data and verify migrations when altering data structures.
 
-Khi kiểm thử được viết cùng mã, người phát triển có thể sửa nhanh và hiểu rõ lý do của assertion. Nhóm không phải chờ đến cuối sprint mới phát hiện rằng hành vi mới chưa có cách xác minh.
+Writing tests alongside code enables fast fixes and clear assertion intent. Teams avoid discovering at sprint end that new behavior cannot be verified.
 
-### 4.3. Khi review và tích hợp: xác nhận thay đổi trong bối cảnh chung
+### 4.3. During Review and Integration: Validating Changes in Shared Context
 
-Pull request hoặc merge request nên có các bằng chứng phù hợp:
+Pull requests or merge requests should attach suitable evidence:
 
-- Mục tiêu và phạm vi thay đổi rõ ràng.
-- Kết quả kiểm thử tự động liên quan.
-- Review mã và xử lý góp ý.
-- Kiểm tra tương thích API, schema và phụ thuộc khi cần.
-- Đánh giá ảnh hưởng đến dữ liệu, cấu hình, bảo mật và vận hành.
-- Hướng dẫn kiểm thử thủ công hoặc bằng chứng bổ sung nếu cần.
+- Clear change goal and scope.
+- Relevant automated test results.
+- Code review and resolved feedback.
+- API, schema, and dependency compatibility checks when applicable.
+- Assessment of impact on data, configuration, security, and operations.
+- Manual test instructions or supplementary evidence if needed.
 
-Pipeline CI có thể tự động chạy unit test, lint, phân tích tĩnh, contract test và một số integration test. Các kiểm tra chậm hơn có thể chạy theo lịch, trên môi trường chuyên dụng hoặc trước mốc phát hành. Điều quan trọng là các điều kiện chặn merge phải được xác định rõ và không bị bỏ qua tùy tiện.
+CI pipelines can automatically run unit tests, linters, static analysis, contract tests, and selected integration tests. Slower checks can run on a schedule, in dedicated environments, or before release milestones. What matters is defining merge-blocking conditions clearly and never bypassing them arbitrarily.
 
-### 4.4. Trước khi phát hành: xác minh sản phẩm tích hợp
+### 4.4. Before Release: Verifying the Integrated Product
 
-Khi nhiều thay đổi đã tích hợp, nhóm cần xác nhận các rủi ro ở cấp hệ thống:
+Once multiple changes are integrated, the team must confirm system-level risks:
 
-- Kiểm thử hồi quy cho luồng quan trọng.
-- Kiểm thử end-to-end cho hành trình người dùng đại diện.
-- Kiểm thử hiệu năng, tải, bảo mật hoặc khả năng phục hồi theo yêu cầu.
-- Kiểm tra cấu hình, feature flag, migration và artifact thực tế.
-- Xác nhận giám sát, cảnh báo, backup và phương án rollback.
-- Đánh giá lỗi còn mở và rủi ro còn lại.
+- Regression tests for critical flows.
+- End-to-end tests for representative user journeys.
+- Performance, load, security, or resilience testing per requirements.
+- Verification of configs, feature flags, migrations, and actual artifacts.
+- Confirmation of monitoring, alerts, backups, and rollback plans.
+- Review of open bugs and remaining risks.
 
-Các hoạt động này có thể thuộc DoD cấp release thay vì DoD của từng story. Nhóm cần nói rõ cấp nào chịu trách nhiệm để không có khoảng trống giữa “story đã xong” và “release đã sẵn sàng”.
+These activities may belong to a release-level DoD rather than individual story DoDs. Teams must explicitly assign which level owns what so no gap forms between "stories are done" and "the release is ready."
 
-### 4.5. Sau triển khai: xác nhận và học từ vận hành
+### 4.5. Post-Deployment: Verifying and Learning from Operations
 
-Với thay đổi có rủi ro cao, DoD cấp release có thể yêu cầu xác minh sau triển khai:
+For high-risk changes, release DoD may require post-deployment verification:
 
-- Health check và smoke test trên môi trường mục tiêu.
-- Theo dõi log, metrics, trace và cảnh báo.
-- Kiểm tra tỷ lệ lỗi, độ trễ và các chỉ số nghiệp vụ quan trọng.
-- Xác nhận feature flag và phân phối lưu lượng đúng.
-- Có người trực theo dõi và điều kiện rollback rõ ràng.
+- Health checks and smoke tests in the target environment.
+- Monitoring logs, metrics, traces, and alerts.
+- Checking error rates, latencies, and key business metrics.
+- Confirming feature flags and traffic routing behave accurately.
+- Having on-call coverage and clear rollback triggers.
 
-Kết quả production cung cấp bằng chứng bổ sung về môi trường thật. Nếu phát hiện lỗi, nhóm cần đưa bài học vào kiểm thử hồi quy và xem xét cập nhật DoD nếu đó là khoảng trống có tính hệ thống.
+Production outcomes supply additional real-world evidence. When defects appear, feed lessons into regression suites and consider updating DoD if a systemic gap is exposed.
 
-## 5. Xây dựng checklist DoD có phần kiểm thử
+## 5. Building a DoD Checklist with Testing Included
 
-Một checklist mẫu cho hạng mục phát triển có thể gồm các nhóm điều kiện sau. Đây là điểm khởi đầu; mỗi nhóm nên điều chỉnh theo kiến trúc và rủi ro sản phẩm.
+A sample checklist for development items may include the following categories. Use this as a starting point; tailor it to product architecture and risk.
 
-### 5.1. Yêu cầu và hành vi
+### 5.1. Requirements and Behavior
 
-- [ ] Hạng mục đáp ứng các tiêu chí chấp nhận đã thống nhất.
-- [ ] Trường hợp thành công, lỗi và giá trị biên quan trọng đã được xem xét.
-- [ ] Hành vi không mong muốn và quy tắc phân quyền được xác định khi liên quan.
-- [ ] Không còn điểm mơ hồ có ảnh hưởng đến kết quả cần xác minh.
+- [ ] Item meets agreed acceptance criteria.
+- [ ] Key success, failure, and boundary cases have been reviewed.
+- [ ] Unintended behaviors and authorization rules are verified where relevant.
+- [ ] No ambiguity remains that affects verifiable outcomes.
 
-### 5.2. Mã nguồn và review
+### 5.2. Source Code and Review
 
-- [ ] Mã thay đổi đã được review theo quy trình của nhóm.
-- [ ] Các góp ý bắt buộc đã được xử lý hoặc có quyết định rõ ràng.
-- [ ] Quy tắc lint, format và phân tích tĩnh bắt buộc đã đạt.
-- [ ] Không đưa bí mật, dữ liệu nhạy cảm hoặc cấu hình môi trường vào mã nguồn.
+- [ ] Changed code is reviewed per team process.
+- [ ] Mandatory review comments are resolved or have clear decisions.
+- [ ] Mandatory lint, formatting, and static analysis rules pass.
+- [ ] No secrets, sensitive data, or environment-specific configs are hardcoded in source code.
 
-### 5.3. Kiểm thử và bằng chứng
+### 5.3. Testing and Evidence
 
-- [ ] Unit test phù hợp với logic mới hoặc logic bị thay đổi đã chạy.
-- [ ] Kiểm thử component, integration hoặc contract đã được chọn theo ranh giới bị ảnh hưởng.
-- [ ] Kiểm thử hồi quy phù hợp với rủi ro đã chạy.
-- [ ] Kiểm thử thủ công hoặc exploratory test đã được ghi nhận nếu cần.
-- [ ] Kết quả đạt, thất bại, bỏ qua và flaky được phân biệt.
-- [ ] Các lỗi còn mở có mức độ, người phụ trách và quyết định xử lý.
-- [ ] Bằng chứng kiểm thử được liên kết với hạng mục hoặc pull request.
+- [ ] Unit tests covering new or modified logic have run.
+- [ ] Component, integration, or contract tests are selected per affected boundaries.
+- [ ] Risk-appropriate regression tests have run.
+- [ ] Manual or exploratory tests are logged if needed.
+- [ ] Passed, failed, skipped, and flaky results are clearly distinguished.
+- [ ] Open defects have severity, owner, and handling decisions.
+- [ ] Test evidence is linked to the work item or pull request.
 
-### 5.4. Dữ liệu, cấu hình và tài liệu
+### 5.4. Data, Configuration, and Documentation
 
-- [ ] Migration và khả năng tương thích dữ liệu đã được kiểm tra khi có thay đổi.
-- [ ] Cấu hình, feature flag và biến môi trường liên quan đã được xác minh.
-- [ ] API, tài liệu người dùng hoặc hướng dẫn vận hành bị ảnh hưởng đã được cập nhật.
-- [ ] Dữ liệu kiểm thử không chứa thông tin nhạy cảm không cần thiết.
+- [ ] Migrations and data compatibility are tested when changes exist.
+- [ ] Related configs, feature flags, and environment variables are verified.
+- [ ] Affected API docs, user guides, or operational runbooks are updated.
+- [ ] Test data contains no unnecessary sensitive information.
 
-### 5.5. Sẵn sàng tích hợp và phát hành
+### 5.5. Integration and Release Readiness
 
-- [ ] Thay đổi tích hợp được vào nhánh hoặc artifact mục tiêu theo quy trình.
-- [ ] Các kiểm tra CI bắt buộc đã đạt.
-- [ ] Rủi ro còn lại và phần chưa được xác minh đã được ghi nhận.
-- [ ] Điều kiện triển khai, giám sát và rollback được cập nhật khi cần.
+- [ ] Changes integrate cleanly into the target branch or artifact per process.
+- [ ] Mandatory CI checks pass.
+- [ ] Remaining risks and unverified portions are documented.
+- [ ] Deployment, monitoring, and rollback conditions are updated as needed.
 
-Không phải mọi hạng mục đều cần tất cả các mục trên. DoD chung nên ghi rõ các điều kiện bắt buộc và cách kích hoạt các yêu cầu bổ sung theo loại thay đổi.
+Not every item needs every box above. A general DoD should separate mandatory baseline rules from triggers for extra requirements by change type.
 
-## 6. Ví dụ DoD theo loại hạng mục
+## 6. Example DoDs by Work Item Type
 
-Một DoD chung cần đủ ổn định, nhưng nhóm có thể bổ sung checklist theo loại công việc. Ví dụ dưới đây minh họa cách áp dụng.
+A core DoD must stay stable, while teams can append checklists per work type. Examples below illustrate application.
 
-| Loại hạng mục | Bằng chứng kiểm thử cần thiết | Điều kiện hoàn tất bổ sung |
+| Item Type | Required Test Evidence | Additional Completion Conditions |
 |---|---|---|
-| Thay đổi logic tính toán | Unit test cho quy tắc, giá trị biên và trường hợp lỗi. | Kết quả tính toán được đối chiếu với ví dụ nghiệp vụ; không có assertion quan trọng bị bỏ qua. |
-| Thay đổi API | Contract test và integration test cho request/response, mã lỗi và xác thực. | Tài liệu API và khả năng tương thích consumer được xem xét. |
-| Thay đổi schema hoặc migration | Integration test với dữ liệu đại diện, kiểm tra nâng cấp và rollback nếu hỗ trợ. | Có kế hoạch triển khai migration và xử lý lỗi dữ liệu. |
-| Thay đổi giao diện | Kiểm tra hành vi chính, trạng thái lỗi và nền tảng hỗ trợ. | Accessibility và responsive được kiểm tra theo tiêu chuẩn sản phẩm. |
-| Thay đổi bảo mật | Kiểm thử quyền, xác thực, dữ liệu nhạy cảm và phân tích bảo mật phù hợp. | Lỗi bảo mật nghiêm trọng được xử lý hoặc có quyết định theo quy trình quản trị. |
-| Thay đổi hiệu năng | Benchmark hoặc load test với tải, dữ liệu và ngưỡng đã thống nhất. | Kết quả đo, giới hạn môi trường và xu hướng được lưu lại. |
-| Thay đổi cấu hình triển khai | Kiểm tra cấu hình, health check, khởi động và khả năng rollback. | Artifact và cấu hình đã được định danh đúng phiên bản. |
+| Calculation logic change | Unit tests for rules, boundary values, and error cases. | Calculated results cross-checked with business examples; no critical assertions skipped. |
+| API change | Contract and integration tests for request/response, error codes, and auth. | API documentation and consumer compatibility reviewed. |
+| Schema or migration change | Integration tests with representative data, verifying upgrade and rollback if supported. | Migration rollout plan and data-error handling exist. |
+| UI change | Checks for core behaviors, error states, and supported platforms. | Accessibility and responsiveness checked per product standards. |
+| Security change | Permission, auth, sensitive data tests, and appropriate security analysis. | Critical security flaws resolved or handled via governance workflow. |
+| Performance change | Benchmarks or load tests with agreed traffic, data, and thresholds. | Measurements, environment limits, and trends recorded. |
+| Deployment config change | Verification of configs, health checks, startup, and rollback capability. | Artifacts and configs properly version-identified. |
 
-### 6.1. Ví dụ cụ thể: story thay đổi quy tắc giảm giá
+### 6.1. Concrete Example: Story Changing Discount Rules
 
-Giả sử nhóm bổ sung quy tắc không cho phép áp dụng mã giảm giá đã hết hạn. Tiêu chí chấp nhận có thể gồm:
+Suppose a team adds a rule disallowing expired discount codes. Acceptance criteria may include:
 
-1. Mã còn hạn được áp dụng nếu đáp ứng điều kiện.
-2. Mã hết hạn bị từ chối.
-3. Thời điểm hết hạn được tính theo múi giờ đã quy định.
-4. Hệ thống hiển thị thông báo phù hợp và không thay đổi tổng tiền sai.
+1. Valid codes apply when conditions are met.
+2. Expired codes are rejected.
+3. Expiration time is evaluated in the specified timezone.
+4. The system displays a clear message without altering the total incorrectly.
 
-DoD áp dụng cho story này có thể yêu cầu:
+The DoD applied to this story may require:
 
-- Unit test cho thời điểm trước, đúng tại và sau thời điểm hết hạn.
-- Integration test xác minh API trả kết quả nghiệp vụ phù hợp.
-- Một kiểm thử giao diện đại diện xác nhận thông báo hiển thị đúng.
-- Code review hoàn tất và CI đạt.
-- Không còn lỗi nghiêm trọng liên quan đến tính toán hoặc thời gian.
-- Tài liệu quy tắc giảm giá được cập nhật nếu hành vi đã thay đổi.
+- Unit tests for timestamps before, exactly at, and after expiration.
+- Integration tests confirming the API returns the expected business result.
+- One representative UI test verifying the message renders accurately.
+- Completed code review and passing CI.
+- No open critical defects involving calculation or timing.
+- Discount rule documentation updated if behavior changed.
 
-Bộ kiểm thử chi tiết về múi giờ và giá trị biên nằm ở unit test. Integration test xác minh ranh giới API; kiểm thử giao diện xác minh cách người dùng nhận kết quả. Các tầng có mục tiêu riêng nên không phải lặp lại toàn bộ cùng một bộ dữ liệu.
+Detailed timezone and boundary cases live in unit tests. Integration tests check the API boundary; UI checks confirm user-facing display. Each layer has a distinct purpose so the exact same dataset need not be repeated everywhere.
 
-## 7. Vai trò và trách nhiệm trong việc thực hiện DoD
+## 7. Roles and Responsibilities in Executing DoD
 
-DoD là thỏa thuận của nhóm, không phải nhiệm vụ riêng của QA. Mỗi vai trò đóng góp bằng chứng trong phần việc mình kiểm soát.
+DoD is a team agreement, not QA's exclusive duty. Each role contributes evidence within its sphere of control.
 
-| Vai trò | Trách nhiệm liên quan đến DoD |
+| Role | Responsibility Related to DoD |
 |---|---|
-| Product owner / người đại diện sản phẩm | Làm rõ nhu cầu, tiêu chí chấp nhận và mức độ quan trọng của hành vi. |
-| Developer | Thiết kế thay đổi có thể kiểm tra, viết test phù hợp, xử lý lỗi và cập nhật tài liệu kỹ thuật. |
-| QA / test engineer | Hỗ trợ phân tích rủi ro, thiết kế kiểm thử, đánh giá bằng chứng và chỉ ra khoảng trống. |
-| Tech lead | Định hướng tiêu chuẩn kỹ thuật, review thiết kế và giải quyết vấn đề ảnh hưởng nhiều thành phần. |
-| DevOps / SRE | Hỗ trợ CI, môi trường, cấu hình, quan sát hệ thống và khả năng triển khai/rollback. |
-| Cả nhóm | Thống nhất DoD, tuân thủ, xem xét ngoại lệ và cải tiến dựa trên dữ liệu. |
+| Product owner / product representative | Clarifying needs, acceptance criteria, and behavioral criticality. |
+| Developer | Designing testable changes, writing appropriate tests, fixing bugs, and updating technical docs. |
+| QA / test engineer | Supporting risk analysis, designing tests, evaluating evidence, and highlighting gaps. |
+| Tech lead | Setting technical standards, reviewing design, and resolving cross-component issues. |
+| DevOps / SRE | Supporting CI, environments, configs, observability, and deploy/rollback readiness. |
+| Whole team | Agreeing on DoD, adhering to it, reviewing exceptions, and improving based on data. |
 
-QA có thể tư vấn và xác nhận chất lượng bằng chứng, nhưng không nên trở thành người duy nhất chịu trách nhiệm “làm cho story đạt DoD”. Người phát triển cần sở hữu kiểm thử cho thay đổi của mình; cả nhóm cùng chịu trách nhiệm về tiêu chuẩn hoàn tất.
+QA can advise on and verify evidence quality, yet must never become solely responsible for "getting stories to meet DoD." Developers must own tests for their changes; the entire team owns completion standards.
 
-## 8. Quản lý ngoại lệ và lỗi chưa xử lý
+## 8. Managing Exceptions and Unresolved Defects
 
-Trong thực tế, có thể xuất hiện một ca kiểm thử không chạy được do môi trường, một tích hợp chưa sẵn sàng hoặc một lỗi chưa thể sửa ngay. Nhóm cần quy trình minh bạch để xử lý mà không làm mất ý nghĩa của DoD.
+In practice, a test case may fail to run due to environments, an unready integration, or a defect that cannot be fixed immediately. Teams need a transparent process to handle these without hollowing out DoD.
 
-### 8.1. Phân loại nguyên nhân
+### 8.1. Classifying Causes
 
-Khi một điều kiện chưa đạt, hãy xác định đó là:
+When a condition is unmet, identify whether it is:
 
-- Lỗi sản phẩm.
-- Lỗi hoặc dữ liệu sai trong bộ kiểm thử.
-- Môi trường hoặc dịch vụ phụ thuộc không sẵn sàng.
-- Kiểm thử chưa thực hiện do thiếu thời gian hoặc quyền truy cập.
-- Điều kiện không áp dụng với loại thay đổi hiện tại.
+- A product defect.
+- A bug or wrong data in the test suite.
+- An unavailable environment or dependent service.
+- An unexecuted test due to time or access constraints.
+- A condition inapplicable to the current change type.
 
-Mỗi loại cần cách xử lý khác nhau. Ví dụ, lỗi môi trường có thể cần mở issue vận hành và chạy lại kiểm thử; lỗi sản phẩm cần sửa hoặc đánh giá rủi ro; một kiểm tra không áp dụng cần có lý do được thống nhất.
+Each cause requires different handling. For example, environment failures may require an operations ticket and retest; product defects need fixing or risk evaluation; an inapplicable check requires an agreed rationale.
 
-### 8.2. Không coi bỏ qua là đạt
+### 8.2. Never Treat Skipped Checks as Passing
 
-Nếu một kiểm tra bắt buộc không chạy, trạng thái phải thể hiện rõ là bị bỏ qua hoặc chưa xác minh. Không đánh dấu đạt chỉ vì pipeline không báo lỗi.
+If a mandatory check did not run, its status must explicitly show skipped or unverified. Never mark it passed merely because the pipeline reported no failure.
 
-Một ngoại lệ nên ghi:
+An exception record should capture:
 
-- Điều kiện DoD chưa đạt và lý do.
-- Phạm vi, phiên bản và rủi ro bị ảnh hưởng.
-- Người đề xuất và người có thẩm quyền phê duyệt.
-- Biện pháp giảm thiểu hoặc kiểm tra thay thế.
-- Người phụ trách và thời hạn hoàn tất.
-- Điều kiện xem xét lại hoặc thu hồi ngoại lệ.
+- The unmet DoD condition and rationale.
+- Affected scope, version, and risks.
+- Requester and authorized approver.
+- Mitigations or alternative checks.
+- Owner and completion deadline.
+- Conditions to re-evaluate or revoke the exception.
 
-### 8.3. Phân biệt ngoại lệ với thay đổi DoD
+### 8.3. Distinguishing Exceptions from DoD Changes
 
-Ngoại lệ là quyết định tạm thời cho một trường hợp cụ thể. Thay đổi DoD là điều chỉnh thỏa thuận chung và cần được cả nhóm xem xét. Không nên tạo ngoại lệ lặp đi lặp lại cho cùng một vấn đề; nếu tiêu chuẩn không còn phù hợp hoặc quy trình có lỗ hổng, hãy cải tiến DoD chính thức.
+An exception is a temporary decision for one specific case. Changing DoD alters the shared agreement and requires whole-team review. Never issue recurring exceptions for the same issue; if a standard no longer fits or the process has a gap, formally improve DoD.
 
-### 8.4. Quy định quyền chấp nhận rủi ro
+### 8.4. Defining Risk-Acceptance Authority
 
-Người có quyền chấp nhận rủi ro phụ thuộc vào chính sách và mức ảnh hưởng. Một developer không nên tự bỏ qua kiểm tra bảo mật bắt buộc chỉ để merge nhanh. QA cũng không nên tự chấp nhận rủi ro nghiệp vụ vượt thẩm quyền.
+Who may accept risk depends on policy and impact severity. A developer must not bypass a mandatory security check simply to merge faster. Likewise, QA must not accept business risks beyond its authority.
 
-Với rủi ro nghiêm trọng, cần chuyển đến người hoặc nhóm có thẩm quyền, ghi lại cơ sở quyết định và bảo đảm các bên liên quan hiểu phần chưa được xác minh.
+For severe risks, escalate to authorized owners or governance groups, document the decision basis, and ensure stakeholders understand what remains unverified.
 
-## 9. Tự động hóa DoD trong quy trình CI/CD
+## 9. Automating DoD in CI/CD Workflows
 
-Những điều kiện có thể kiểm tra bằng máy nên được tự động hóa để tạo kết quả nhất quán và giảm thao tác thủ công.
+Machine-checkable conditions should be automated for consistent results and reduced manual work.
 
-Ví dụ, pipeline có thể chạy:
+For example, pipelines can run:
 
-- Format, lint và static analysis.
-- Unit test và component test.
-- Contract test và integration test phù hợp.
-- Kiểm tra dependency, secret và lỗ hổng bảo mật.
-- Build artifact và xác nhận metadata phiên bản.
-- Smoke test hoặc end-to-end test cho các luồng quan trọng.
+- Formatting, linting, and static analysis.
+- Unit and component tests.
+- Appropriate contract and integration tests.
+- Dependency, secret, and vulnerability checks.
+- Artifact builds and version metadata verification.
+- Smoke or end-to-end tests for critical flows.
 
-Kết quả pipeline nên được lưu và liên kết với commit, pull request hoặc artifact tương ứng. Nếu artifact thay đổi sau khi kiểm thử, nhóm cần xác định bằng chứng nào phải chạy lại.
+Pipeline results should be retained and linked to corresponding commits, pull requests, or artifacts. If an artifact changes after testing, determine which evidence must be re-run.
 
-### 9.1. Phân biệt kiểm tra chặn và kiểm tra cung cấp thông tin
+### 9.1. Distinguishing Blocking vs. Informational Checks
 
-Không phải mọi kiểm tra đều cần chặn merge. Có thể phân loại:
+Not every check needs to block merges. Classify checks as:
 
-- **Gate bắt buộc:** thất bại thì không được hoàn tất bước tích hợp hoặc phát hành, trừ khi có ngoại lệ đúng thẩm quyền.
-- **Kiểm tra cảnh báo:** kết quả cung cấp thông tin để nhóm đánh giá, nhưng không tự động chặn.
-- **Kiểm tra theo lịch hoặc theo mốc:** chạy trên môi trường chuyên dụng, trước release hoặc sau triển khai.
+- **Mandatory gate:** failure blocks integration or release unless properly waived by authority.
+- **Warning check:** results provide visibility for team evaluation without automatic blocking.
+- **Scheduled or milestone check:** runs in dedicated environments, pre-release, or post-deployment.
 
-Việc phân loại phải dựa trên rủi ro và khả năng tin cậy của kiểm tra. Một gate flaky cần được xử lý để khôi phục độ tin cậy; không nên giữ một gate liên tục bị bỏ qua.
+Classification must follow risk and test reliability. Flaky gates must be fixed to restore trust; never keep a gate that is routinely bypassed.
 
-### 9.2. Tránh tự động hóa hình thức
+### 9.2. Avoiding Ceremonial Automation
 
-Pipeline xanh không chứng minh mọi mục tiêu chất lượng đều đạt. Nhóm cần xem xét test có kiểm tra đúng hành vi hay chỉ chạy qua mã; test có assertion có ý nghĩa hay chỉ xác nhận phản hồi tồn tại; và môi trường có đại diện cho điều kiện sử dụng hay không.
+A green pipeline does not prove every quality goal is met. Check whether tests verify actual behavior or just execute code lines; whether assertions are meaningful or merely check that a response exists; and whether environments represent real usage conditions.
 
-Các kiểm tra thủ công, exploratory test, đánh giá trải nghiệm, quyết định chấp nhận rủi ro và review nghiệp vụ vẫn có thể cần thiết. Hãy ghi nhận bằng chứng của chúng trong cùng luồng công việc.
+Manual checks, exploratory testing, UX evaluation, risk-acceptance decisions, and business reviews may still be essential. Record their evidence within the same workflow.
 
-## 10. Theo dõi hiệu quả của DoD
+## 10. Monitoring DoD Effectiveness
 
-Sau khi áp dụng DoD, nhóm cần đánh giá xem tiêu chuẩn có giúp tăng chất lượng và giảm công việc dồn cuối kỳ hay không.
+After adopting DoD, teams must evaluate whether standards improve quality and curb end-of-cycle crunch.
 
-Các tín hiệu có thể theo dõi:
+Signals to track:
 
-- Tỷ lệ hạng mục hoàn tất có đủ bằng chứng kiểm thử.
-- Số lỗi được phát hiện trước và sau khi tích hợp.
-- Số lỗi production liên quan đến khoảng trống trong DoD.
-- Thời gian từ khi bắt đầu đến khi hạng mục đạt DoD.
-- Tỷ lệ kiểm thử flaky hoặc gate bị bỏ qua.
-- Số ngoại lệ đang mở và thời gian tồn tại của chúng.
-- Tỷ lệ công việc phải mở lại do thiếu kiểm thử hoặc tài liệu.
-- Thời gian pipeline và mức độ ổn định của môi trường.
+- Percentage of completed items with complete test evidence.
+- Defects caught before versus after integration.
+- Production bugs linked to DoD gaps.
+- Time from start to meeting DoD.
+- Rate of flaky tests or bypassed gates.
+- Number and age of open exceptions.
+- Reopen rate due to missing tests or documentation.
+- Pipeline duration and environment stability.
 
-Không nên dùng các chỉ số này để thúc đẩy nhóm chạy theo số lượng test hoặc hoàn tất checklist một cách máy móc. Mục đích là tìm điểm nghẽn và khoảng trống. Ví dụ, nếu nhiều story phải mở lại do thiếu kiểm thử tích hợp, nhóm có thể bổ sung hướng dẫn và môi trường tích hợp vào quy trình phát triển.
+Never use these metrics to push test counts or mechanical checkbox ticking. The goal is spotting bottlenecks and gaps. For example, if many stories reopen due to missing integration tests, strengthen integration guidance and environments in the workflow.
 
-## 11. Duy trì và cải tiến DoD
+## 11. Maintaining and Improving DoD
 
-DoD cần được xem xét khi kiến trúc, mức rủi ro, công cụ hoặc yêu cầu sản phẩm thay đổi. Nhóm có thể rà soát trong retrospective, sau sự cố hoặc trước một giai đoạn phát hành lớn.
+DoD must be reviewed as architecture, risk levels, tools, or product requirements evolve. Teams can inspect it in retrospectives, after incidents, or before major release phases.
 
-Khi đề xuất thay đổi, hãy:
+When proposing changes:
 
-1. Nêu vấn đề hoặc khoảng trống đã quan sát.
-2. Đưa ra bằng chứng như lỗi lọt qua, ngoại lệ lặp lại hoặc thời gian chờ.
-3. Xác định điều kiện mới và cách kiểm chứng.
-4. Đánh giá chi phí thực hiện và tác động đến tốc độ phát triển.
-5. Thống nhất người chịu trách nhiệm và thời điểm áp dụng.
-6. Cập nhật tài liệu nhóm, pipeline và hướng dẫn liên quan.
-7. Theo dõi kết quả sau khi thay đổi.
+1. State the observed problem or gap.
+2. Provide evidence such as escaped defects, recurring exceptions, or wait times.
+3. Define the new condition and how to verify it.
+4. Evaluate implementation cost and velocity impact.
+5. Agree on owners and adoption timing.
+6. Update team documentation, pipelines, and related guides.
+7. Monitor outcomes after applying the change.
 
-Không nên thêm điều kiện vào DoD chỉ vì một lỗi đơn lẻ nếu điều kiện đó không giảm rủi ro có ý nghĩa. Ngược lại, một lỗi nghiêm trọng cho thấy khoảng trống lặp lại có thể là lý do cần bổ sung gate hoặc kiểm thử bắt buộc.
+Do not add a DoD rule for an isolated bug if it fails to meaningfully reduce risk. Conversely, a severe defect exposing a recurring gap justifies adding a mandatory gate or test.
 
-## 12. Mẫu Definition of Done có tích hợp kiểm thử
+## 12. Sample Definition of Done Integrating Testing
 
-Mẫu sau có thể được điều chỉnh theo dự án. Nhóm nên thống nhất mục nào áp dụng chung, mục nào chỉ kích hoạt khi loại thay đổi hoặc mức rủi ro yêu cầu.
+The template below can be adapted per project. Teams should agree on which items apply universally and which trigger only when change type or risk demands.
 
 ~~~text
-DEFINITION OF DONE - HẠNG MỤC
+DEFINITION OF DONE - WORK ITEM
 
-Yêu cầu và hành vi
-- Tiêu chí chấp nhận đã được đáp ứng.
-- Trường hợp lỗi và giá trị biên quan trọng đã được xem xét.
+Requirements and Behavior
+- Acceptance criteria are met.
+- Key failure cases and boundary values are reviewed.
 
-Mã nguồn và review
-- Code review hoàn tất.
-- Các kiểm tra format, lint và phân tích tĩnh bắt buộc đạt.
+Source Code and Review
+- Code review is complete.
+- Mandatory formatting, lint, and static analysis checks pass.
 
-Kiểm thử
-- Unit test phù hợp với thay đổi đã chạy.
-- Integration / contract / component test đã chạy khi ranh giới bị ảnh hưởng.
-- Kiểm thử hồi quy theo rủi ro đã hoàn tất.
-- Kiểm thử thủ công hoặc exploratory test có ghi nhận khi cần.
-- Kết quả thất bại, bỏ qua và flaky được phân loại rõ.
-- Bằng chứng được liên kết với hạng mục hoặc pull request.
+Testing
+- Unit tests matching changes have run.
+- Integration / contract / component tests ran where boundaries are affected.
+- Risk-based regression testing is complete.
+- Manual or exploratory testing is logged when needed.
+- Failed, skipped, and flaky results are clearly triaged.
+- Evidence is linked to the work item or pull request.
 
-Dữ liệu, cấu hình và tài liệu
-- Migration và dữ liệu được kiểm tra khi có thay đổi.
-- Cấu hình và feature flag liên quan đã được xác minh.
-- Tài liệu bị ảnh hưởng đã được cập nhật.
+Data, Configuration, and Documentation
+- Migrations and data are verified when modified.
+- Related configurations and feature flags are verified.
+- Affected documentation is updated.
 
-Lỗi và rủi ro
-- Không còn lỗi nghiêm trọng chưa có quyết định xử lý.
-- Ngoại lệ có người phê duyệt, phạm vi và thời hạn.
-- Rủi ro còn lại được ghi nhận và chuyển đúng người phụ trách.
+Defects and Risks
+- No unresolved critical defects remain without a handling decision.
+- Exceptions have approver, scope, and expiration date.
+- Remaining risks are logged and assigned to appropriate owners.
 
-Tích hợp / phát hành
-- CI bắt buộc đạt.
-- Artifact hoặc phiên bản mục tiêu được định danh.
-- Điều kiện triển khai, giám sát và rollback được cập nhật khi cần.
+Integration / Release
+- Mandatory CI passes.
+- Target artifact or version is identified.
+- Deployment, monitoring, and rollback conditions are updated as needed.
 ~~~
 
-Có thể dùng checklist ngắn hơn cho story và checklist mở rộng cho release. Điều quan trọng là người thực hiện biết rõ bằng chứng nào cần tạo và người review có thể xác nhận điều kiện hoàn tất.
+A shorter checklist can serve stories while an expanded one serves releases. What matters is that authors know what evidence to produce and reviewers can verify completion conditions.
 
-## 13. Danh sách rà soát trước khi áp dụng DoD
+## 13. Pre-Adoption Review Checklist for DoD
 
-- [ ] DoD được cả nhóm thống nhất và áp dụng nhất quán.
-- [ ] DoD được phân biệt với tiêu chí chấp nhận và Definition of Ready.
-- [ ] Mỗi điều kiện có kết quả quan sát được hoặc bằng chứng xác nhận.
-- [ ] Kiểm thử được chọn theo thay đổi và rủi ro.
-- [ ] Trách nhiệm kiểm thử được chia sẻ giữa phát triển, QA và các vai trò liên quan.
-- [ ] Kiểm tra tự động được tích hợp vào CI/CD với gate rõ ràng.
-- [ ] Kiểm tra thủ công và exploratory test có cách ghi nhận.
-- [ ] Lỗi, kiểm tra bỏ qua và flaky được phân loại minh bạch.
-- [ ] Ngoại lệ có người phê duyệt, lý do, thời hạn và rủi ro còn lại.
-- [ ] DoD cấp story được phân biệt với điều kiện hoàn tất cấp release.
-- [ ] Có cách đo hiệu quả và lịch xem xét cải tiến DoD.
+- [ ] DoD is agreed upon by the whole team and applied consistently.
+- [ ] DoD is clearly distinguished from acceptance criteria and Definition of Ready.
+- [ ] Every condition has an observable outcome or verifying evidence.
+- [ ] Testing is selected based on change scope and risk.
+- [ ] Testing responsibilities are shared across development, QA, and relevant roles.
+- [ ] Automated checks integrate into CI/CD with clear gates.
+- [ ] Manual and exploratory checks have a recording mechanism.
+- [ ] Defects, skipped checks, and flaky tests are triaged transparently.
+- [ ] Exceptions record approver, rationale, deadline, and remaining risk.
+- [ ] Story-level DoD is separated from release-level completion conditions.
+- [ ] Effectiveness metrics and a review cadence exist to improve DoD.
 
-## Kết luận
+## Conclusion
 
-Tích hợp kiểm thử vào Definition of Done giúp nhóm xác định rõ bằng chứng chất lượng cần có trước khi coi một hạng mục là hoàn tất. DoD hiệu quả mô tả điều kiện có thể kiểm chứng, chọn mức kiểm thử theo rủi ro, phân công trách nhiệm, quy định cách xử lý thất bại và ngoại lệ, đồng thời liên kết kết quả với CI/CD và quyết định phát hành. Khi cả nhóm cùng sở hữu thỏa thuận này và cải tiến dựa trên bằng chứng, kiểm thử trở thành hoạt động liên tục trong phát triển thay vì công việc dồn lại ở cuối vòng đời.
+Integrating testing into the Definition of Done lets teams clearly establish required quality evidence before calling work complete. An effective DoD expresses verifiable conditions, scales testing to risk, assigns clear responsibilities, defines failure and exception handling, and links results to CI/CD and release decisions. When the whole team owns this agreement and refines it using evidence, testing becomes a continuous part of development rather than work piled up at the end of the lifecycle.

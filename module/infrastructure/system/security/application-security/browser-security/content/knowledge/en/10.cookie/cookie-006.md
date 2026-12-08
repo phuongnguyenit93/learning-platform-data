@@ -1,40 +1,40 @@
-# Secure attribute: chỉ gửi cookie qua kết nối an toàn
+# Secure Attribute: Sending Cookies Only Over Secure Connections
 
-## 1. Secure attribute bảo vệ điều gì?
+## 1. What does the Secure attribute protect?
 
-Cookie thường lưu session ID, trạng thái đăng nhập hoặc dữ liệu mà ứng dụng dùng để nhận diện người dùng. Nếu trình duyệt gửi cookie qua kết nối HTTP không mã hóa, người có khả năng quan sát đường truyền có thể đọc giá trị cookie và sử dụng lại nó để chiếm phiên đăng nhập.
+Cookies often store session IDs, login state, or data that applications use to identify users. If a browser sends cookies over an unencrypted HTTP connection, anyone able to observe the network path can read the cookie value and reuse it to hijack the login session.
 
-Thuộc tính **`Secure`** yêu cầu trình duyệt chỉ gửi cookie trên kênh truyền tải được xem là an toàn, thông thường là HTTPS. Đây là một thuộc tính quan trọng để bảo vệ cookie phiên khỏi việc bị gửi qua HTTP không mã hóa.
+The **`Secure`** attribute instructs the browser to send the cookie only over a transport channel considered secure, typically HTTPS. This is an essential attribute for protecting session cookies from being transmitted over unencrypted HTTP.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: session=opaque-random-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trình duyệt lưu cookie cùng các thuộc tính của nó. Khi request sau này khớp phạm vi cookie, trình duyệt chỉ đính kèm cookie Secure nếu request đi qua kết nối an toàn. Nếu người dùng truy cập cùng host bằng HTTP, cookie Secure không được gửi trong request đó.
+The browser stores the cookie along with its attributes. When a later request matches the cookie scope, the browser attaches the Secure cookie only if the request goes over a secure connection. If the user visits the same host over HTTP, the Secure cookie is not sent in that request.
 
-Trong module bảo mật ứng dụng web, Secure cần được hiểu cùng với HTTPS/TLS, cookie scope, `HttpOnly`, `SameSite`, HSTS, SOP, CSRF và cách kiểm chứng header thực tế. Mỗi thuộc tính xử lý một khía cạnh riêng; không có một flag nào thay thế toàn bộ mô hình bảo mật phiên.
+Within the web application security module, Secure must be understood alongside HTTPS/TLS, cookie scope, `HttpOnly`, `SameSite`, HSTS, SOP, CSRF, and real header verification. Each attribute addresses a distinct aspect; no single flag replaces the entire session security model.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích hành vi gửi cookie có và không có `Secure`.
-- Cấu hình cookie phiên an toàn trên HTTPS.
-- Phân biệt Secure với `HttpOnly`, `SameSite` và HSTS.
-- Hiểu giới hạn về domain, path, port và subdomain.
-- Sử dụng các prefix `__Secure-` và `__Host-` để ràng buộc cookie.
-- Kiểm chứng việc gửi cookie bằng DevTools.
+- Explain cookie-sending behavior with and without `Secure`.
+- Configure secure session cookies over HTTPS.
+- Distinguish Secure from `HttpOnly`, `SameSite`, and HSTS.
+- Understand limitations regarding domain, path, port, and subdomains.
+- Use the `__Secure-` and `__Host-` prefixes to constrain cookies.
+- Verify cookie transmission using DevTools.
 
-## 2. Cách trình duyệt xử lý cookie Secure
+## 2. How browsers handle Secure cookies
 
-Cookie thường được server tạo bằng response header `Set-Cookie`:
+Cookies are normally created by the server using the `Set-Cookie` response header:
 
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: session=abc123; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Khi trình duyệt gửi request tới host và path phù hợp qua HTTPS, cookie có thể xuất hiện trong request header:
+When the browser sends a request to a matching host and path over HTTPS, the cookie can appear in the request header:
 
 ```http
 GET /account HTTP/1.1
@@ -42,226 +42,226 @@ Host: app.example.com
 Cookie: session=abc123
 ```
 
-Khi request tới cùng host qua HTTP:
+When requesting the same host over HTTP:
 
 ```http
 GET /account HTTP/1.1
 Host: app.example.com
 ```
 
-Cookie `session` có thuộc tính Secure sẽ không được đính kèm. Thuộc tính Secure **không xuất hiện trong request header Cookie**; trình duyệt chỉ gửi cặp tên/giá trị cookie. Server biết cookie đã được gửi, còn chính sách Secure được trình duyệt áp dụng ở phía client.
+The `session` cookie with the Secure attribute will not be attached. The Secure attribute **does not appear in the Cookie request header**; the browser sends only the cookie name/value pair. The server knows the cookie was sent, while the Secure policy is enforced by the browser on the client side.
 
-### 2.1 Secure không phải là mã hóa giá trị cookie trong kho lưu trữ
+### 2.1 Secure does not encrypt the cookie value in storage
 
-Secure kiểm soát **kênh truyền tải khi gửi cookie**. Nó không có nghĩa cookie được mã hóa trong cookie store của trình duyệt, cũng không làm cho giá trị cookie trở nên vô nghĩa nếu bị lộ qua một kênh khác.
+Secure controls the **transport channel when sending cookies**. It does not mean the cookie is encrypted in the browser's cookie store, nor does it make the cookie value meaningless if leaked through another channel.
 
-Ứng dụng nên dùng session ID ngẫu nhiên, khó đoán và không chứa dữ liệu nhạy cảm trực tiếp. Server lưu trạng thái phiên và có thể thu hồi session. Không dùng cookie Secure như một nơi lưu mật khẩu, access token dài hạn hoặc dữ liệu bí mật ở dạng rõ.
+Applications should use a random, unpredictable session ID that does not directly contain sensitive data. The server stores session state and can revoke sessions. Do not use Secure cookies as a place to store passwords, long-lived access tokens, or plaintext secrets.
 
-### 2.2 Secure áp dụng cho request phù hợp, không chỉ trang đăng nhập
+### 2.2 Secure applies to matching requests, not just login pages
 
-Nếu cookie có `Path=/` và host scope phù hợp, cookie có thể được gửi tới nhiều endpoint HTTPS trên host đó. Ví dụ trang đăng nhập và API tài khoản cùng host có thể nhận cookie. Thuộc tính Secure không giới hạn cookie chỉ cho một endpoint hoặc một route.
+If a cookie has `Path=/` and a matching host scope, the cookie can be sent to many HTTPS endpoints on that host. For example, both the login page and the account API on the same host can receive the cookie. The Secure attribute does not restrict a cookie to a single endpoint or route.
 
-## 3. Cấu hình cookie phiên an toàn
+## 3. Configuring secure session cookies
 
-Một cấu hình khởi đầu thường gặp cho cookie session:
+A common baseline configuration for a session cookie:
 
 ```http
 Set-Cookie: __Host-session=opaque-random-id; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 | --- | --- |
-| `Secure` | Chỉ gửi cookie qua kênh an toàn như HTTPS. |
-| `HttpOnly` | JavaScript không thể đọc cookie qua `document.cookie`. |
-| `SameSite=Lax` | Hạn chế gửi cookie trong nhiều ngữ cảnh cross-site, giúp giảm một số rủi ro CSRF. |
-| `Path=/` | Cookie áp dụng cho các path phù hợp trên host. |
-| `Max-Age=1800` | Thời hạn tồn tại tối đa được yêu cầu là 1.800 giây, nếu không bị xóa/ghi đè sớm hơn. |
-| Prefix `__Host-` | Ràng buộc thêm điều kiện Secure, Path và Domain. |
+| `Secure` | Sends the cookie only over a secure channel such as HTTPS. |
+| `HttpOnly` | JavaScript cannot read the cookie via `document.cookie`. |
+| `SameSite=Lax` | Restricts sending the cookie in many cross-site contexts, helping reduce some CSRF risks. |
+| `Path=/` | Cookie applies to matching paths on the host. |
+| `Max-Age=1800` | Requested maximum lifetime of 1,800 seconds, unless deleted/overwritten sooner. |
+| `__Host-` prefix | Enforces additional Secure, Path, and Domain constraints. |
 
-Các giá trị cụ thể cần phù hợp với luồng đăng nhập. Ví dụ, một ứng dụng nhúng trong ngữ cảnh cross-site có thể cần `SameSite=None; Secure`, nhưng còn chịu chính sách cookie bên thứ ba và partitioning của trình duyệt. Không đổi SameSite sang None chỉ để “sửa lỗi cookie” nếu chưa đánh giá mô hình CSRF và quyền truy cập.
+Specific values must align with the login flow. For instance, an application embedded in a cross-site context may need `SameSite=None; Secure`, though it remains subject to browser third-party cookie policies and partitioning. Do not switch SameSite to None just to "fix a cookie error" without evaluating the CSRF model and access controls.
 
-### 3.1 Không bỏ Secure trên cookie phiên trong production
+### 3.1 Do not omit Secure on production session cookies
 
-Một lỗi cấu hình phổ biến là server đặt cookie phiên không có Secure:
+A common misconfiguration is the server setting a session cookie without Secure:
 
 ```http
 Set-Cookie: session=opaque-random-id; Path=/; HttpOnly; SameSite=Lax
 ```
 
-Nếu ứng dụng hoặc người dùng còn truy cập được qua HTTP, trình duyệt có thể gửi cookie qua kết nối không mã hóa. Kẻ tấn công có khả năng quan sát mạng có thể đánh cắp session ID.
+If the application or users can still reach it over HTTP, the browser can send the cookie over an unencrypted connection. An attacker capable of observing network traffic can steal the session ID.
 
-Nên cấu hình Secure cho cookie phiên và chuyển toàn bộ website sang HTTPS. Trong môi trường phát triển, hãy dùng HTTPS cục bộ nếu có thể; một số trình duyệt có ngoại lệ cho localhost được xem là secure context, nhưng không nên dựa vào ngoại lệ đó để suy ra hành vi production.
+Configure Secure on session cookies and serve the entire website over HTTPS. In development environments, use local HTTPS if possible; some browsers have an exception treating `localhost` as a secure context, yet you should not rely on that exception to infer production behavior.
 
-## 4. Secure và phạm vi cookie: domain, host, path, port
+## 4. Secure and cookie scope: domain, host, path, port
 
-Secure chỉ quyết định cookie có được gửi qua kênh truyền tải an toàn hay không. Nó không thay đổi các quy tắc chọn cookie theo host/domain và path.
+Secure determines only whether a cookie is sent over a secure transport channel. It does not change cookie selection rules by host/domain and path.
 
-| Thành phần | Vai trò | Secure có thay đổi không? |
+| Component | Role | Does Secure change it? |
 | --- | --- | --- |
-| Host-only cookie | Nếu không có `Domain`, cookie chỉ áp dụng cho host đã đặt nó. | Không. |
-| `Domain` | Mở rộng cookie tới domain và các subdomain phù hợp. | Không. |
-| `Path` | Giới hạn request path phù hợp để gửi cookie. | Không. |
-| Port | Cookie không được phân vùng theo port như origin. | Không. |
-| Scheme/transport | Secure yêu cầu kênh an toàn khi gửi cookie. | Có; đây là mục đích chính. |
+| Host-only cookie | Without `Domain`, the cookie applies only to the host that set it. | No. |
+| `Domain` | Extends the cookie to the domain and matching subdomains. | No. |
+| `Path` | Limits matching request paths for sending the cookie. | No. |
+| Port | Cookies are not partitioned by port like origins. | No. |
+| Scheme/transport | Secure requires a secure channel when sending cookies. | Yes; this is its primary purpose. |
 
-### 4.1 Secure không tách cookie theo port
+### 4.1 Secure does not separate cookies by port
 
-Hai ứng dụng ở `https://app.example.com:443` và `https://app.example.com:8443` có thể là hai origin khác nhau vì port khác nhau, nhưng cookie không được phân chia theo port. Cookie phù hợp có thể được gửi tới request HTTPS trên cùng host ở các port khác nhau, tùy phạm vi và chính sách cookie.
+Two applications at `https://app.example.com:443` and `https://app.example.com:8443` can be two different origins because their ports differ, yet cookies are not split by port. Matching cookies can be sent to HTTPS requests on the same host across different ports, depending on cookie scope and policy.
 
-Vì vậy, không dùng port để cô lập session giữa nhiều ứng dụng trên cùng hostname. Nếu các ứng dụng cần ranh giới cookie riêng, cân nhắc dùng hostname riêng và cookie host-only với prefix `__Host-`.
+Therefore, do not use ports to isolate sessions between multiple applications on the same hostname. If applications need separate cookie boundaries, consider using separate hostnames and host-only cookies with the `__Host-` prefix.
 
-### 4.2 Domain rộng làm tăng phạm vi tin cậy
+### 4.2 Broad Domain expands the trust scope
 
-Cookie sau có thể được gửi tới nhiều subdomain phù hợp:
+The following cookie can be sent to many matching subdomains:
 
 ```http
 Set-Cookie: session=abc123; Domain=example.com; Path=/; Secure; HttpOnly
 ```
 
-Nếu một subdomain cũ, ứng dụng thử nghiệm hoặc dịch vụ do bên thứ ba quản lý bị chiếm quyền, phạm vi Domain rộng có thể làm tăng rủi ro cho cookie. Khi không cần chia sẻ cookie giữa subdomain, nên bỏ thuộc tính Domain để tạo **host-only cookie**.
+If a legacy subdomain, test application, or third-party-managed service is taken over, a broad Domain scope increases risk to the cookie. When subdomain cookie sharing is unnecessary, omit the Domain attribute to create a **host-only cookie**.
 
-`Secure` không biến cookie Domain rộng thành cookie chỉ dành cho một host. Prefix `__Host-` giúp ràng buộc cookie với host đã đặt nó.
+`Secure` does not turn a broad-Domain cookie into a single-host cookie. The `__Host-` prefix helps bind the cookie to the host that set it.
 
-## 5. Prefix __Secure- và __Host-
+## 5. The __Secure- and __Host- prefixes
 
-Cookie prefix là quy ước được trình duyệt hiện đại thực thi để ràng buộc cách cookie được tạo. Prefix có phân biệt chữ hoa/thường và phải được viết đúng.
+Cookie prefixes are conventions enforced by modern browsers to constrain how cookies are created. Prefixes are case-sensitive and must be written accurately.
 
-### 5.1 Prefix __Secure-
+### 5.1 The __Secure- prefix
 
-Cookie có tên bắt đầu bằng `__Secure-` phải được đặt với thuộc tính `Secure` và từ một origin được xem là secure theo quy tắc trình duyệt:
+A cookie whose name starts with `__Secure-` must be set with the `Secure` attribute and from an origin considered secure under browser rules:
 
 ```http
 Set-Cookie: __Secure-session=opaque-id; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-Prefix này giúp trình duyệt từ chối một số trường hợp cookie cùng tên được tạo không đáp ứng điều kiện Secure. Nó không tự yêu cầu cookie host-only, nên cookie vẫn có thể có `Domain` nếu được cấu hình.
+This prefix helps browsers reject certain cases where a same-named cookie is created without meeting the Secure condition. It does not automatically require the cookie to be host-only, so the cookie may still have `Domain` if configured.
 
-### 5.2 Prefix __Host-
+### 5.2 The __Host- prefix
 
-Cookie có tên bắt đầu bằng `__Host-` có các điều kiện chặt hơn:
+A cookie whose name starts with `__Host-` has stricter conditions:
 
-- Phải có `Secure`.
-- Phải có `Path=/`.
-- Không được có thuộc tính `Domain`.
-- Phải được đặt từ secure origin theo quy tắc trình duyệt.
+- Must have `Secure`.
+- Must have `Path=/`.
+- Must not have a `Domain` attribute.
+- Must be set from a secure origin under browser rules.
 
-Ví dụ:
-
-```http
-Set-Cookie: __Host-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
-```
-
-Trình duyệt sẽ từ chối cookie `__Host-session` nếu response cố đặt `Domain=example.com` hoặc dùng `Path=/account`. Nhờ không có Domain, cookie chỉ thuộc host đã thiết lập nó. Điều này giảm khả năng một subdomain khác tạo cookie cùng tên để gây nhầm lẫn hoặc can thiệp cookie scope.
-
-### 5.3 So sánh hai prefix
-
-| Điều kiện | `__Secure-` | `__Host-` |
-| --- | --- | --- |
-| Phải có Secure | Có | Có |
-| Phải từ secure origin | Có | Có |
-| Bắt buộc Path=/ | Không | Có |
-| Cấm Domain | Không | Có |
-| Ràng buộc host-only | Không bắt buộc | Có |
-
-Với session cookie chỉ dành cho một host, `__Host-` thường là lựa chọn tốt nếu ứng dụng và các trình duyệt mục tiêu hỗ trợ. Nếu cần cookie chia sẻ giữa subdomain, prefix này không phù hợp vì nó cấm Domain.
-
-## 6. Secure kết hợp với HttpOnly và SameSite
-
-Ba thuộc tính thường được cấu hình cùng nhau nhưng giải quyết các vấn đề khác nhau:
-
-| Thuộc tính | Bảo vệ chính | Không tự bảo vệ khỏi |
-| --- | --- | --- |
-| `Secure` | Ngăn cookie được gửi qua HTTP không an toàn. | JavaScript đọc cookie, XSS, CSRF hoặc lộ cookie qua log. |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua API như `document.cookie`. | Trình duyệt tự gửi cookie trong request; CSRF; XSS thao tác DOM/API. |
-| `SameSite` | Hạn chế gửi cookie trong một số ngữ cảnh cross-site. | Mọi CSRF, XSS hoặc truy cập cross-origin cùng site. |
-
-Một cookie session thường nên có cả ba thuộc tính:
+Example:
 
 ```http
 Set-Cookie: __Host-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-### 6.1 SameSite=None yêu cầu Secure
+Browsers will reject the `__Host-session` cookie if the response attempts to set `Domain=example.com` or use `Path=/account`. By omitting Domain, the cookie belongs strictly to the host that set it. This reduces the chance of another subdomain creating a cookie with the same name to cause confusion or interfere with cookie scope.
 
-Nếu cookie cần được gửi trong ngữ cảnh cross-site, ví dụ một số luồng đăng nhập/nhúng đối tác, cấu hình có thể cần:
+### 5.3 Comparing the two prefixes
+
+| Requirement | `__Secure-` | `__Host-` |
+| --- | --- | --- |
+| Must have Secure | Yes | Yes |
+| Must be from secure origin | Yes | Yes |
+| Requires Path=/ | No | Yes |
+| Forbids Domain | No | Yes |
+| Host-only constraint | Not required | Yes |
+
+For single-host session cookies, `__Host-` is generally a good choice if the application and target browsers support it. If cookies must be shared across subdomains, this prefix is unsuitable because it forbids Domain.
+
+## 6. Combining Secure with HttpOnly and SameSite
+
+These three attributes are commonly configured together yet solve different problems:
+
+| Attribute | Primary protection | Does not protect against on its own |
+| --- | --- | --- |
+| `Secure` | Prevents cookies from being sent over insecure HTTP. | JavaScript reading cookies, XSS, CSRF, or cookie leaks via logs. |
+| `HttpOnly` | Prevents JavaScript from reading cookies via APIs such as `document.cookie`. | Browser automatically sending cookies in requests; CSRF; XSS manipulating DOM/APIs. |
+| `SameSite` | Restricts cookie sending in certain cross-site contexts. | All CSRF, XSS, or same-site cross-origin access. |
+
+A session cookie should generally include all three attributes:
+
+```http
+Set-Cookie: __Host-session=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
+```
+
+### 6.1 SameSite=None requires Secure
+
+If a cookie must be sent in cross-site contexts, such as certain partner login or embedding flows, the configuration may need:
 
 ```http
 Set-Cookie: widget-session=opaque-id; SameSite=None; Secure; HttpOnly; Path=/
 ```
 
-Các trình duyệt hiện đại yêu cầu cookie `SameSite=None` phải có `Secure`; cookie thiếu Secure thường bị từ chối. Tuy nhiên, `SameSite=None; Secure` không bảo đảm cookie bên thứ ba luôn được chấp nhận: trình duyệt có thể chặn cookie bên thứ ba, phân vùng cookie hoặc áp dụng chính sách quyền riêng tư khác.
+Modern browsers require `SameSite=None` cookies to have `Secure`; cookies missing Secure are typically rejected. However, `SameSite=None; Secure` does not guarantee third-party cookies will always be accepted: browsers may block third-party cookies, partition cookies, or apply other privacy policies.
 
-### 6.2 HttpOnly không ngăn XSS thực hiện hành động
+### 6.2 HttpOnly does not stop XSS from performing actions
 
-Nếu trang có XSS, script độc hại có thể không đọc được cookie HttpOnly, nhưng vẫn có thể gọi API trong phiên người dùng vì trình duyệt tự gửi cookie phù hợp. Do đó, cần phòng vệ XSS bằng output encoding, DOM API an toàn, CSP và Trusted Types; đồng thời bảo vệ endpoint nhạy cảm ở server.
+If a page suffers from XSS, malicious scripts cannot read HttpOnly cookies, yet can still call APIs under the user's session because the browser automatically sends matching cookies. Therefore, defend against XSS with output encoding, safe DOM APIs, CSP, and Trusted Types, while protecting sensitive endpoints on the server.
 
-### 6.3 Secure không chống CSRF
+### 6.3 Secure does not prevent CSRF
 
-Cookie Secure vẫn có thể được gửi trong request HTTPS cross-site nếu các quy tắc cookie và credentials cho phép. Secure chỉ kiểm soát transport. Hãy dùng `SameSite` phù hợp, CSRF token hoặc cơ chế xác minh Origin/Referer theo mô hình ứng dụng, và không dùng GET để thay đổi trạng thái.
+Secure cookies can still be sent in cross-site HTTPS requests if cookie rules and credentials permit. Secure controls transport only. Use appropriate `SameSite`, CSRF tokens, or Origin/Referer verification matching the application model, and do not use GET to change state.
 
-## 7. Secure và HSTS: hai lớp bảo vệ bổ sung
+## 7. Secure and HSTS: two complementary defense layers
 
-Secure cookie yêu cầu trình duyệt chỉ gửi cookie qua kết nối an toàn. Nhưng nếu người dùng bắt đầu truy cập website bằng HTTP, họ có thể vẫn gặp một lần điều hướng không mã hóa trước khi được chuyển sang HTTPS. **HTTP Strict Transport Security (HSTS)** giúp trình duyệt ghi nhớ rằng host phải được truy cập bằng HTTPS.
+A Secure cookie instructs the browser to send the cookie only over a secure connection. However, if a user starts visiting a website over HTTP, they may still encounter an unencrypted navigation before being redirected to HTTPS. **HTTP Strict Transport Security (HSTS)** helps the browser remember that the host must be accessed over HTTPS.
 
-Server có thể gửi header qua một phản hồi HTTPS:
+The server can send the header over an HTTPS response:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-- `max-age` là thời gian (giây) trình duyệt ghi nhớ chính sách.
-- `includeSubDomains` áp dụng cho subdomain; chỉ bật khi mọi subdomain phù hợp đều hỗ trợ HTTPS.
-- `preload` chỉ có ý nghĩa khi domain đáp ứng điều kiện và được đưa vào danh sách preload của trình duyệt; thêm token vào header không tự đăng ký domain.
+- `max-age` is the duration (in seconds) the browser remembers the policy.
+- `includeSubDomains` applies to subdomains; enable only when all matching subdomains support HTTPS.
+- `preload` is meaningful only when the domain meets requirements and is submitted to browser preload lists; adding the token to the header does not register the domain automatically.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| Cookie `Secure` | Không gửi cookie qua HTTP không an toàn. |
-| HSTS | Yêu cầu trình duyệt nâng cấp truy cập tới host sang HTTPS trong thời gian chính sách còn hiệu lực. |
-| HTTPS/TLS | Mã hóa và xác thực kết nối tới server, bảo vệ dữ liệu truyền trên đường truyền. |
+| Cookie `Secure` | Do not send cookies over insecure HTTP. |
+| HSTS | Instructs the browser to upgrade accesses to the host to HTTPS while the policy is active. |
+| HTTPS/TLS | Encrypts and authenticates connections to the server, protecting data in transit. |
 
-Secure không tự chuyển URL HTTP thành HTTPS và HSTS không thay thế việc gắn Secure cho cookie. Nên dùng cả hai trong hệ thống production chỉ chạy HTTPS.
+Secure does not automatically upgrade HTTP URLs to HTTPS, and HSTS does not replace setting Secure on cookies. Both should be used in HTTPS-only production systems.
 
-## 8. Những điều Secure không làm
+## 8. What Secure does not do
 
-### 8.1 Không ngăn JavaScript đọc cookie
+### 8.1 Does not stop JavaScript from reading cookies
 
-Cookie có `Secure` nhưng không có `HttpOnly` vẫn có thể được JavaScript đọc từ document HTTPS nếu các điều kiện khác cho phép:
+A cookie with `Secure` but without `HttpOnly` can still be read by JavaScript from an HTTPS document if other conditions allow:
 
 ```javascript
-// Cookie Secure nhưng không HttpOnly có thể đọc được
-// qua document.cookie trong document phù hợp.
+// A Secure cookie without HttpOnly can be read
+// via document.cookie in a matching document.
 console.log(document.cookie);
 ```
 
-Không đặt token phiên có giá trị cao trong cookie có thể bị script đọc. Với cookie session, thường dùng `HttpOnly`.
+Do not put high-value session tokens in script-readable cookies. For session cookies, `HttpOnly` is normally used.
 
-### 8.2 Không mã hóa cookie trong mọi nơi
+### 8.2 Does not encrypt cookies everywhere
 
-Secure không mã hóa giá trị trong log ứng dụng, bản dump, công cụ giám sát hoặc kho lưu trữ. Không log session ID; che dữ liệu cookie trong hệ thống observability; bảo vệ quyền truy cập vào máy chủ và cookie store.
+Secure does not encrypt values in application logs, dumps, monitoring tools, or storage. Do not log session IDs; mask cookie data in observability systems; protect access to servers and cookie stores.
 
-### 8.3 Không thay thế xác thực và quản lý phiên
+### 8.3 Does not replace authentication and session management
 
-Cookie Secure chỉ là một phần của vận chuyển phiên. Backend vẫn cần:
+A Secure cookie is only part of session transport. The backend still needs:
 
-- Session ID ngẫu nhiên, khó đoán.
-- Hết hạn idle/absolute phù hợp và thu hồi khi logout.
-- Đổi session ID sau đăng nhập hoặc thay đổi đặc quyền.
-- Kiểm tra quyền trên từng request.
-- Phát hiện và xử lý phiên bị thu hồi hoặc có dấu hiệu bất thường.
+- Random, unpredictable session IDs.
+- Appropriate idle/absolute expiration and revocation upon logout.
+- Session ID rotation after login or privilege changes.
+- Per-request authorization checks.
+- Detection and handling of revoked sessions or anomalous activity.
 
-### 8.4 Không tách biệt các ứng dụng cùng host
+### 8.4 Does not separate applications on the same host
 
-Cookie không phân vùng theo port. Secure không giới hạn cookie cho một ứng dụng hoặc một process. Nếu nhiều ứng dụng không tin cậy nhau dùng chung host, cần thiết kế hostname/cookie scope riêng.
+Cookies are not partitioned by port. Secure does not restrict a cookie to a single application or process. If multiple mutually untrusted applications share a host, design separate hostnames/cookie scopes.
 
-## 9. Tạo và cập nhật cookie trong ứng dụng
+## 9. Creating and updating cookies in applications
 
-### 9.1 Tạo cookie bằng response header
+### 9.1 Creating cookies via response headers
 
-Server nên phát cookie phiên qua HTTPS:
+The server should issue session cookies over HTTPS:
 
 ```http
 HTTP/1.1 200 OK
@@ -269,54 +269,54 @@ Set-Cookie: __Host-session=opaque-random-id; Path=/; Secure; HttpOnly; SameSite=
 Cache-Control: no-store
 ```
 
-`Cache-Control: no-store` ở response đăng nhập là một ví dụ hữu ích để tránh cache response có nội dung liên quan phiên; chính sách thực tế cần theo dữ liệu trả về. Giá trị session ID nên là dữ liệu opaque, không chứa thông tin cá nhân ở dạng rõ.
+`Cache-Control: no-store` on login responses is a useful example to prevent caching responses with session-related content; actual policies must follow the returned data. Session ID values should be opaque data containing no plaintext personal information.
 
-### 9.2 JavaScript có thể đặt Secure nhưng không thể đặt HttpOnly
+### 9.2 JavaScript can set Secure but cannot set HttpOnly
 
-JavaScript trong document phù hợp có thể tạo cookie bằng `document.cookie`:
+JavaScript in a matching document can create a cookie using `document.cookie`:
 
 ```javascript
 document.cookie =
   "theme=dark; Path=/; Secure; SameSite=Lax";
 ```
 
-Nhưng JavaScript **không thể tạo cookie HttpOnly**. Thuộc tính HttpOnly phải được server đặt trong `Set-Cookie`. Ngoài ra, header `Set-Cookie` không được expose cho JavaScript thông qua `fetch` response headers; đây là header bị cấm truy cập từ frontend.
+However, JavaScript **cannot create an HttpOnly cookie**. The HttpOnly attribute must be set by the server in `Set-Cookie`. Moreover, the `Set-Cookie` header is not exposed to JavaScript through `fetch` response headers; it is a forbidden header inaccessible from the frontend.
 
-Với session cookie, nên để server quản lý cookie và gắn đầy đủ thuộc tính thay vì dựa vào JavaScript.
+For session cookies, let the server manage the cookie and attach full attributes rather than relying on JavaScript.
 
-### 9.3 Reverse proxy và TLS termination
+### 9.3 Reverse proxies and TLS termination
 
-Một hệ thống có thể kết thúc TLS ở load balancer hoặc reverse proxy rồi chuyển tiếp request nội bộ tới ứng dụng qua HTTP. Ở kiến trúc này, ứng dụng vẫn cần phát cookie có Secure vì kết nối **từ trình duyệt tới public endpoint** là HTTPS.
+A system may terminate TLS at a load balancer or reverse proxy and forward internal requests to the application over HTTP. In this architecture, the application must still issue cookies with Secure because the connection **from the browser to the public endpoint** is HTTPS.
 
-Nếu framework suy luận scheme từ header như `X-Forwarded-Proto`, chỉ tin header này khi request đến từ proxy được cấu hình tin cậy. Không bật trust proxy rộng tùy tiện; nếu client có thể giả mạo header, logic redirect, secure cookie hoặc nhận diện HTTPS có thể bị ảnh hưởng.
+If the framework infers the scheme from headers such as `X-Forwarded-Proto`, trust that header only when the request originates from a trusted configured proxy. Do not arbitrarily enable broad proxy trust; if clients can spoof headers, redirect logic, secure cookies, or HTTPS detection may be affected.
 
-Ưu tiên cấu hình cookie Secure tường minh trong production. Kiểm tra response `Set-Cookie` thực tế tại điểm kết thúc TLS thay vì chỉ nhìn cấu hình trong code.
+Prefer explicit Secure cookie configuration in production. Inspect the actual `Set-Cookie` response at the TLS termination point rather than looking only at source code configuration.
 
-## 10. Kiểm chứng Secure attribute bằng DevTools
+## 10. Verifying the Secure attribute with DevTools
 
-Thực hiện trong môi trường thử nghiệm do bạn kiểm soát, không dùng session thật.
+Perform this in a test environment you control, without using real sessions.
 
-### 10.1 Quan sát cookie được lưu
+### 10.1 Inspecting stored cookies
 
-1. Mở website thử nghiệm qua HTTPS.
-2. Mở DevTools → **Application** (Chrome/Chromium) → **Storage → Cookies**.
-3. Chọn host thử nghiệm và tìm cookie session.
-4. Kiểm tra cột **Secure**, **HttpOnly**, **SameSite**, **Domain** và **Path**.
-5. Nếu cookie dùng prefix `__Host-`, xác nhận Secure được bật, Path là `/` và Domain không được đặt.
+1. Open the test website over HTTPS.
+2. Open DevTools → **Application** (Chrome/Chromium) → **Storage → Cookies**.
+3. Select the test host and locate the session cookie.
+4. Inspect the **Secure**, **HttpOnly**, **SameSite**, **Domain**, and **Path** columns.
+5. If the cookie uses the `__Host-` prefix, confirm Secure is enabled, Path is `/`, and Domain is unset.
 
-### 10.2 So sánh request HTTPS và HTTP
+### 10.2 Comparing HTTPS and HTTP requests
 
-Trong Network panel:
+In the Network panel:
 
-1. Gửi request tới endpoint HTTPS phù hợp với domain/path cookie. Xem request header `Cookie`; cookie Secure có thể xuất hiện.
-2. Thử endpoint HTTP cùng host trong môi trường lab. Cookie Secure không được gửi qua request HTTP.
-3. Nếu browser tự nâng cấp URL HTTP vì HSTS hoặc localhost policy, hãy ghi nhận rằng request thực tế đã được nâng cấp; không kết luận Secure bị bỏ qua.
+1. Send a request to an HTTPS endpoint matching the cookie's domain/path. Check the `Cookie` request header; the Secure cookie should appear.
+2. Try an HTTP endpoint on the same host in the lab environment. The Secure cookie is not sent over HTTP requests.
+3. If the browser automatically upgrades HTTP URLs due to HSTS or localhost policy, note that the actual request was upgraded; do not conclude that Secure was bypassed.
 
-Không dùng DevTools để copy session ID vào nơi khác. Khi chia sẻ ảnh chụp hoặc log, che giá trị cookie.
+Do not use DevTools to copy session IDs elsewhere. When sharing screenshots or logs, mask cookie values.
 
-### 10.3 Kiểm tra prefix
+### 10.3 Testing prefixes
 
-Thử phát các response Set-Cookie trong môi trường lab:
+Try issuing these `Set-Cookie` responses in a lab environment:
 
 ```http
 Set-Cookie: __Host-demo=one; Path=/; Secure; HttpOnly
@@ -324,34 +324,34 @@ Set-Cookie: __Host-invalid=two; Path=/account; Secure
 Set-Cookie: __Host-invalid-domain=three; Domain=example.com; Path=/; Secure
 ```
 
-Cookie đầu tiên đáp ứng các điều kiện chính của prefix `__Host-`. Hai cookie sau vi phạm Path hoặc Domain nên trình duyệt hiện đại hỗ trợ prefix sẽ từ chối. Quan sát Console/Storage để kiểm tra kết quả.
+The first cookie meets the main conditions of the `__Host-` prefix. The next two violate Path or Domain, so modern prefix-supporting browsers will reject them. Observe Console/Storage to verify the outcome.
 
-## 11. Các lỗi cấu hình thường gặp
+## 11. Common misconfigurations
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Cookie session thiếu Secure | Cookie có thể được gửi qua HTTP. | Bật Secure trên cookie phiên production; triển khai HTTPS toàn site. |
-| Chỉ bật Secure mà thiếu HttpOnly | Script có thể đọc cookie nếu có XSS. | Dùng HttpOnly cho session cookie. |
-| Cho cookie Domain quá rộng | Cookie được chia sẻ tới nhiều subdomain hơn cần thiết. | Dùng host-only cookie; cân nhắc prefix __Host-. |
-| Dùng SameSite=None nhưng thiếu Secure | Trình duyệt hiện đại thường từ chối cookie. | Kết hợp SameSite=None; Secure khi thật sự cần cross-site. |
-| Cho rằng Secure thay HSTS | Lần truy cập HTTP đầu tiên vẫn có thể bị downgrade. | Triển khai HSTS sau khi HTTPS và subdomain đã sẵn sàng. |
-| Tin localhost tương đương production | Hành vi ngoại lệ của môi trường dev có thể khác production. | Kiểm tra bằng HTTPS và xác minh trên browser mục tiêu. |
-| Đặt Secure bằng JavaScript rồi cho rằng có HttpOnly | JS không thể đặt HttpOnly. | Phát session cookie bằng Set-Cookie từ server. |
-| Dùng chung host cho nhiều app và kỳ vọng port cô lập cookie | Cookie có thể được gửi tới nhiều port cùng host. | Tách hostname và scope cookie. |
+| Session cookie missing Secure | Cookie can be sent over HTTP. | Enable Secure on production session cookies; deploy site-wide HTTPS. |
+| Enabling Secure without HttpOnly | Scripts can read the cookie if XSS occurs. | Use HttpOnly for session cookies. |
+| Giving cookies an overly broad Domain | Cookie is shared with more subdomains than necessary. | Use host-only cookies; consider the `__Host-` prefix. |
+| Using SameSite=None without Secure | Modern browsers normally reject the cookie. | Combine `SameSite=None; Secure` when cross-site is truly needed. |
+| Assuming Secure replaces HSTS | Initial HTTP visits can still be downgraded. | Deploy HSTS once HTTPS and subdomains are ready. |
+| Trusting localhost as equivalent to production | Dev environment exceptions can differ from production. | Test with HTTPS and verify on target browsers. |
+| Setting Secure via JavaScript and assuming HttpOnly | JS cannot set HttpOnly. | Issue session cookies via server `Set-Cookie`. |
+| Sharing a host across apps and expecting port isolation | Cookies can be sent across multiple ports on the same host. | Separate hostnames and cookie scopes. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-1. Nếu cookie có `Secure` nhưng thiếu `HttpOnly`, JavaScript trên trang HTTPS có thể đọc cookie không? Giải thích.
-2. Vì sao cookie Secure không được gửi qua HTTP nhưng vẫn có thể được gửi tới nhiều port HTTPS trên cùng host?
-3. Sự khác nhau giữa prefix `__Secure-` và `__Host-` là gì?
-4. Vì sao `SameSite=None` cần đi cùng Secure trên trình duyệt hiện đại?
-5. Cookie Secure có ngăn CSRF không? Cần bổ sung cơ chế nào?
-6. HSTS và Secure giải quyết hai vấn đề gì khác nhau?
-7. Một ứng dụng đặt cookie `Domain=example.com` có thể làm tăng rủi ro gì nếu subdomain bị chiếm quyền?
-8. Vì sao reverse proxy TLS termination vẫn cần response Set-Cookie có Secure?
+1. If a cookie has `Secure` but lacks `HttpOnly`, can JavaScript on an HTTPS page read the cookie? Explain.
+2. Why is a Secure cookie not sent over HTTP yet can still be sent to multiple HTTPS ports on the same host?
+3. What is the difference between the `__Secure-` and `__Host-` prefixes?
+4. Why must `SameSite=None` be paired with Secure in modern browsers?
+5. Does a Secure cookie prevent CSRF? What mechanisms must be added?
+6. What two different problems do HSTS and Secure solve?
+7. What risk can an application setting `Domain=example.com` increase if a subdomain is taken over?
+8. Why does a reverse proxy terminating TLS still require `Set-Cookie` responses to include Secure?
 
-## 13. Tổng kết
+## 13. Summary
 
-**Secure attribute yêu cầu trình duyệt chỉ gửi cookie qua kết nối an toàn như HTTPS.** Nó giảm nguy cơ session cookie bị truyền qua HTTP không mã hóa, nhưng không mã hóa cookie trong mọi nơi, không ngăn JavaScript đọc cookie nếu thiếu HttpOnly, không tự chống CSRF và không phân tách cookie theo port.
+**The Secure attribute instructs the browser to send cookies only over secure connections such as HTTPS.** It reduces the risk of session cookies being transmitted over unencrypted HTTP, but does not encrypt cookies everywhere, does not stop JavaScript from reading cookies without HttpOnly, does not prevent CSRF on its own, and does not separate cookies by port.
 
-Với session cookie, cấu hình thường nên có `Secure`, `HttpOnly` và `SameSite` phù hợp. Prefix `__Host-` bổ sung ràng buộc host-only bằng cách yêu cầu Secure, Path=/ và không có Domain. Kết hợp Secure với HTTPS toàn site và HSTS; đồng thời giữ quản lý phiên, xác thực, phân quyền, chống XSS/CSRF và kiểm thử thực tế bằng DevTools.
+For session cookies, configurations should generally include `Secure`, `HttpOnly`, and an appropriate `SameSite`. The `__Host-` prefix adds host-only binding by requiring Secure, `Path=/`, and no Domain. Combine Secure with site-wide HTTPS and HSTS, while maintaining session management, authentication, authorization, XSS/CSRF defenses, and real-world verification in DevTools.

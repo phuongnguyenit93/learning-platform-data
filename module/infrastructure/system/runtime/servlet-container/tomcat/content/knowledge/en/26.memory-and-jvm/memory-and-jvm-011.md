@@ -1,153 +1,153 @@
-# Cạn file descriptor, socket và bộ nhớ native
+# File Descriptor, Socket, and Native Memory Exhaustion
 
-Một Apache Tomcat có thể vẫn còn Java heap trống nhưng ngừng chấp nhận request mới, báo **Too many open files**, không kết nối được database, hoặc bị hệ điều hành kết thúc mà không ghi được Java stack trace. Các triệu chứng này thường liên quan đến những tài nguyên **bên ngoài Java heap**: file descriptor (FD), TCP socket, native/direct memory, thread stack và giới hạn bộ nhớ của container. Tăng -Xmx hoặc maxThreads một cách máy móc không giải quyết được, thậm chí có thể làm sự cố nặng hơn.
+An Apache Tomcat instance can still have plenty of free Java heap yet stop accepting new requests, log **Too many open files**, fail to connect to the database, or be killed by the operating system without writing any Java stack trace. These symptoms usually point to resources **outside the Java heap**: file descriptors (FDs), TCP sockets, native/direct memory, thread stacks, and container memory limits. Mechanically raising `-Xmx` or `maxThreads` fails to fix them and can even make incidents worse.
 
-Bài thuộc chương **Bộ nhớ và JVM** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, với bối cảnh Tomcat là servlet container chạy ứng dụng web Java có Connector, triển khai WAR, JNDI, TLS, session, logging và workload production. Trọng tâm là **nhận diện đúng tài nguyên đã cạn, điều tra theo lớp OS → JVM → Tomcat → ứng dụng, giảm tác động an toàn và sửa nguyên nhân gốc**.
+This lesson belongs to the **Memory and JVM** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, set in the context of Tomcat operating as a servlet container running Java web applications with Connectors, WAR deployments, JNDI, TLS, sessions, logging, and production workloads. The emphasis is on **identifying the exact exhausted resource, investigating across OS → JVM → Tomcat → application layers, mitigating safely, and fixing root causes**.
 
-Phần thực hành dùng Linux/HotSpot hoặc OpenJDK làm ví dụ. Đường dẫn procfs, thuộc tính JVM, cgroup và số liệu chính xác tùy phiên bản, hệ điều hành, JDK vendor, Tomcat Connector và cách chạy như systemd/Docker/Kubernetes. Tất cả ví dụ cấu hình phải kiểm chứng trên môi trường thực; không dùng các ngưỡng minh họa như một tiêu chuẩn production mặc định.
+Hands-on examples use Linux and HotSpot/OpenJDK. Exact procfs paths, JVM properties, cgroups, and numbers vary by OS, version, JDK vendor, Tomcat Connector, and launch mechanism (systemd/Docker/Kubernetes). Always verify configuration examples against your real environment; never treat illustrative thresholds as production defaults.
 
-## 1. Ba nhóm tài nguyên liên quan nhưng không đồng nhất
+## 1. Three Related Yet Distinct Resource Groups
 
-| Tài nguyên | Đơn vị đo | Ai cấp phát/quản lý? | Dấu hiệu cạn điển hình |
+| Resource | Measurement unit | Who allocates/manages? | Typical exhaustion symptoms |
 |---|---|---|---|
-| File descriptor | Số FD mở của process | Linux kernel, process và thư viện | Too many open files, không mở được file hoặc accept socket |
-| TCP/Unix socket | Connection/socket theo trạng thái, cổng, queue | Kernel TCP/IP stack và ứng dụng | Connection refused/timeout/reset, CLOSE_WAIT tăng, không kết nối outbound |
-| Native memory | Byte resident/committed/reserved tùy counter | JVM, native libraries, kernel, cgroup | OOME native/direct/thread, RSS tăng, cgroup OOMKilled |
+| File descriptor | Open FD count per process | Linux kernel, process, and libraries | `Too many open files`, unable to open files or accept sockets |
+| TCP/Unix socket | Connections/sockets by state, port, queue | Kernel TCP/IP stack and application | Connection refused/timeout/reset, rising `CLOSE_WAIT`, outbound connect failures |
+| Native memory | Resident/committed/reserved bytes per counter | JVM, native libraries, kernel, cgroup | Native/direct/thread OOME, rising RSS, cgroup `OOMKilled` |
 
-Ba nhóm có giao điểm: một socket đang mở thường dùng **một FD** trong tiến trình sở hữu; mỗi socket có chi phí bộ nhớ tại JVM và kernel; mỗi thread cần stack và cấu trúc native; mỗi buffer/file mapping có thể tăng RSS hoặc cgroup memory. Nhưng:
+The three groups intersect: an open socket normally consumes **one FD** in its owning process; each socket incurs JVM and kernel memory costs; each thread requires a stack and native structures; buffers and file mappings raise RSS or cgroup memory. However:
 
-- **Mỗi FD không nhất thiết là socket.** File log, pipe, eventfd, epoll và file stream cũng dùng FD.
-- **Mỗi socket trong TIME_WAIT không nhất thiết còn FD của Tomcat.** Kernel có thể giữ trạng thái TCP sau khi ứng dụng đã đóng descriptor.
-- **Java heap không phản ánh toàn bộ native memory.** Metaspace, code cache, thread stacks, direct buffers và malloc của thư viện có thể làm RSS tăng.
-- **Native memory cao không đồng nghĩa FD leak.** Một workload có thể giữ số FD ổn định nhưng tích lũy direct buffers hoặc thread stacks.
-- **FD/socket còn dư không loại trừ network exhaustion.** NAT/conntrack, ephemeral port, backlog hoặc upstream service có thể là nút thắt.
+- **Not every FD is a socket.** Log files, pipes, `eventfd`, `epoll`, and file streams also use FDs.
+- **Not every socket in `TIME_WAIT` still holds a Tomcat FD.** The kernel retains TCP state after the application closes the descriptor.
+- **Java heap does not reflect total native memory.** Metaspace, code cache, thread stacks, direct buffers, and library `malloc`s all push RSS up.
+- **High native memory does not imply an FD leak.** A workload can hold constant FDs while accumulating direct buffers or thread stacks.
+- **Spare FDs/sockets do not rule out network exhaustion.** NAT/conntrack, ephemeral ports, listen backlogs, or upstream services can be the bottleneck.
 
-### Ví dụ sự cố kết hợp
+### Combined Incident Example
 
-Một API upload mở FileInputStream nhưng quên đóng trong nhánh exception. FD tăng theo request; log handler bắt đầu báo không mở được file; Tomcat không accept thêm socket; client thấy 502 từ proxy. Đồng thời heap usage vẫn bình thường, khiến dashboard chỉ theo heap cho cảm giác hệ thống khỏe. Trong một sự cố khác, số FD không đổi nhưng hàng nghìn connection được giữ với buffer quá lớn khiến container bị OOMKilled.
+An upload API opens a `FileInputStream` and forgets to close it on an exception path. Open FDs climb per failed request; log handlers start failing to open files; Tomcat stops accepting sockets; clients see proxy 502s. Meanwhile, heap usage looks normal, fooling heap-only dashboards into reporting green health. In another incident, FD counts stay flat while thousands of connections hold oversized buffers, getting the container `OOMKilled`.
 
-**Bước đầu tiên luôn là định danh tài nguyên thực sự hết**, không lựa chọn JVM option từ tên lỗi HTTP cuối cùng.
+**Step one is always identifying which resource actually ran out**, rather than picking JVM flags from the final HTTP error code.
 
-## 2. Tài nguyên được tiêu thụ ở những lớp nào?
+## 2. Which Layers Consume Resources?
 
 ~~~mermaid
 flowchart TD
     C["Clients / load balancer"] --> N["Kernel network stack: listen backlog, TCP state"]
-    N --> K["Socket FDs trong Tomcat process"]
+    N --> K["Socket FDs in Tomcat process"]
     K --> CO["Tomcat Connector: connections, buffers, worker threads"]
     CO --> S["Servlet / WebSocket / filters"]
     S --> O["Outbound HTTP / DB / cache / broker clients"]
-    S --> F["File stream / multipart temp / log / resource"]
+    S --> F["File streams / multipart temp / logs / resources"]
     O --> K
-    F --> D["FD table và filesystem"]
+    F --> D["FD table and filesystem"]
     CO --> M["Heap, direct/native buffers, thread stacks"]
     S --> M
-    M --> G["RSS và cgroup memory limit"]
+    M --> G["RSS and cgroup memory limit"]
     N --> G
     K --> L["RLIMIT_NOFILE"]
 ~~~
 
-Tomcat Connector có những giới hạn như **maxConnections**, **acceptCount** và **maxThreads/Executor**, nhưng chúng giới hạn **những phần khác nhau**:
+Tomcat Connectors expose limits like **`maxConnections`**, **`acceptCount`**, and **`maxThreads`/Executor**, yet they cap **different things**:
 
-| Giới hạn | Tác động chủ yếu | Không phải |
+| Limit | Primary effect | Is NOT |
 |---|---|---|
-| maxConnections | Số connection Connector có thể quản lý theo phiên bản/protocol | Toàn bộ FD của JVM |
-| acceptCount | Hàng đợi connection chờ được accept khi hệ thống bận theo ngữ nghĩa Connector/OS | Hàng đợi nghiệp vụ Servlet |
-| maxThreads hoặc Executor | Số thread xử lý công việc theo cấu hình | Số TCP connections |
-| connectionTimeout/keepAliveTimeout | Giới hạn thời gian theo giai đoạn connection/request | Deadline cho mọi giao dịch và socket outbound |
-| RLIMIT_NOFILE | Trần số FD process được phép mở | Giới hạn riêng HTTP client connections |
-| -Xmx | Giới hạn tối đa Java heap | Tổng giới hạn RAM của JVM/container |
-| memory.max của cgroup | Trần memory charge trong cgroup tương ứng | Java heap max |
+| `maxConnections` | Connections the Connector manages per version/protocol | Total JVM FDs |
+| `acceptCount` | OS connection backlog queue when busy per Connector/OS semantics | Servlet business queue |
+| `maxThreads` or `Executor` | Worker threads processing tasks per config | TCP connection count |
+| `connectionTimeout`/`keepAliveTimeout` | Timeouts per connection/request phase | Universal deadline for all transactions and outbound sockets |
+| `RLIMIT_NOFILE` | Maximum FDs a process is allowed to open | Limit solely for HTTP client connections |
+| `-Xmx` | Maximum Java heap size | Total JVM/container RAM limit |
+| cgroup `memory.max` | Memory charge ceiling for that cgroup | Java heap max |
 
-Trong HTTP/1.1 keep-alive, một connection nhàn rỗi thường không chiếm một worker thread liên tục; trong WebSocket, socket có thể tồn tại hàng giờ. HTTP/2 có multiplexing, nên **request count, stream count, connection count và FD count không đồng nhất**. Đối chiếu metrics thực tế thay vì quy đổi cố định một request thành một thread và một FD.
+With HTTP/1.1 keep-alive, an idle connection does not continuously occupy a worker thread; with WebSocket, sockets can persist for hours. HTTP/2 adds multiplexing, so **request count, stream count, connection count, and FD count are not 1:1**. Check real metrics rather than assuming one request = one thread = one FD.
 
-## 3. File descriptor là gì?
+## 3. What Is a File Descriptor?
 
-Trên Linux, một process tham chiếu tài nguyên đã mở bằng các số nguyên không âm như 0, 1, 2, 3... Trong đó 0/1/2 thường là stdin, stdout và stderr. Các FD khác có thể trỏ tới:
+On Linux, a process tracks open resources via non-negative integers like `0, 1, 2, 3...`, where `0/1/2` are normally `stdin`, `stdout`, and `stderr`. Other FDs may point to:
 
-- Socket TCP inbound của Tomcat HTTP/HTTPS Connector.
-- Socket outbound tới database, Redis, HTTP API, message broker.
-- File log của JULI, Logback, Log4j2 hoặc application.
-- File nội dung, temporary upload, thư viện/JAR hoặc file mmap.
-- Pipe, eventfd, epoll và các cơ chế runtime/event loop khác.
+- Inbound TCP sockets on Tomcat HTTP/HTTPS Connectors.
+- Outbound sockets to databases, Redis, HTTP APIs, message brokers.
+- Log files opened by JULI, Logback, Log4j2, or apps.
+- Content files, temp uploads, JARs/libraries, or mmap'd files.
+- Pipes, `eventfd`, `epoll`, and runtime/event-loop internals.
 
-Giới hạn **per-process** thường là RLIMIT_NOFILE, có *soft limit* hiện hành và *hard limit* cao nhất mà process có thể tự tăng soft trong phạm vi quyền. Linux còn có giới hạn file handles cấp hệ thống và áp lực tài nguyên kernel.
+The **per-process** cap is typically `RLIMIT_NOFILE`, split into an active *soft limit* and an upper *hard limit* up to which the process has authority to raise soft. Linux also enforces system-wide file-handle caps and kernel memory limits.
 
-### Đọc FD của đúng Tomcat PID
+### Checking FDs of the Exact Tomcat PID
 
 ~~~bash
-# Thay 12345 bằng PID Tomcat đã xác minh.
+# Replace 12345 with the verified Tomcat PID.
 ls -U /proc/12345/fd | wc -l
 grep 'Max open files' /proc/12345/limits
 grep -E 'FDSize|Threads|VmRSS|VmHWM' /proc/12345/status
 
-# Giới hạn/tổng file handles cấp hệ thống, đọc theo kernel version.
+# System-wide file handle limits/totals, interpreted per kernel version.
 cat /proc/sys/fs/file-max
 cat /proc/sys/fs/file-nr
 ~~~
 
-**FDSize không phải số FD đang mở**: đây là kích thước bảng descriptor đã cấp. Đếm các entry trong /proc/PID/fd mới gần với số descriptor đang mở tại thời điểm lấy mẫu; nó có thể dao động trong lúc liệt kê. Kết quả ulimit -n trong shell của người vận hành cũng **không chứng minh** soft limit của Tomcat service đã chạy.
+**`FDSize` is not the open FD count**: it is the size of the allocated descriptor table. Counting entries in `/proc/PID/fd` closely approximates open descriptors at sampling time; it may fluctuate during listing. Running `ulimit -n` in an operator shell also **does not prove** the soft limit of an already-running Tomcat service.
 
-Ví dụ nếu process có 7.600 FD đang mở trên soft limit 8.192:
+For example, if a process has 7,600 open FDs against a soft limit of 8,192:
 
 ~~~text
-7.600 / 8.192 x 100% = 92,77%
+7,600 / 8,192 x 100% = 92.77%
 ~~~
 
-Đây là tín hiệu nguy cơ hết headroom, **chưa phải bằng chứng leak**. Một Tomcat phục vụ nhiều WebSocket sessions có thể hợp lệ giữ nhiều FD. Cần phân loại FD, quan sát số connection, traffic và tốc độ tăng/giảm sau khi tải hạ.
+This signals shrinking headroom, **not yet proof of a leak**. A Tomcat serving many WebSocket sessions can legitimately hold many FDs. Classify FDs and monitor connection counts, traffic, and whether FDs drop when load subsides.
 
-### Xem loại FD
+### Inspecting FD Types
 
 ~~~bash
-# Output có thể lộ đường dẫn hoặc peer IP; xem tại môi trường có quyền.
+# Output can reveal paths or peer IPs; inspect only in authorized environments.
 ls -l /proc/12345/fd
 
-# Nếu lsof được cài đặt:
+# If lsof is installed:
 lsof -nP -p 12345
 ~~~
 
-Số dòng của lsof **không nhất thiết bằng số FD** vì công cụ có thể hiển thị memory mappings, cwd, root và các entry không phải numeric FD. Khi cần tỷ trọng socket/file/pipe, lọc đúng loại descriptor hoặc dùng exporter có phân loại rõ ràng.
+The line count of `lsof` **does not necessarily equal the FD count** because it lists memory mappings, `cwd`, `root`, and non-numeric FD entries. To break down sockets/files/pipes accurately, filter by descriptor type or use an exporter that classifies them cleanly.
 
-## 4. Các lỗi khi cạn FD: EMFILE và ENFILE
+## 4. Exhaustion Errors: `EMFILE` and `ENFILE`
 
-Lỗi kinh điển:
+Classic errors:
 
 ~~~text
 java.io.IOException: Too many open files
 java.net.SocketException: Too many open files
 ~~~
 
-Trên Linux, có hai lớp lỗi cần phân biệt:
+On Linux, distinguish two error classes:
 
-- **EMFILE:** process đã đạt giới hạn số descriptor nó được phép mở.
-- **ENFILE:** hệ thống đạt giới hạn open-file table/kernel file handles; nhiều process có thể cùng chịu ảnh hưởng.
+- **`EMFILE`:** the process hit its own allowed open descriptor limit.
+- **`ENFILE`:** the system hit the kernel-wide open-file table/file-handle limit; multiple processes can suffer together.
 
-Trong log Java, thông điệp không phải lúc nào cũng đủ để xác định errno cuối; dùng **/proc/PID/limits, open FD count và file-nr** cùng các process khác để điều tra.
+In Java logs, the exception message is not always enough to distinguish the final `errno`; inspect **`/proc/PID/limits`, open FD count, and `file-nr`** across processes.
 
-Hệ quả có thể lan rộng:
+Cascading consequences:
 
-1. Tomcat không accept được connection mới hoặc không tạo socket outbound.
-2. JDBC pool không mở được connection mới tới database.
-3. File log mới không mở được hoặc rotation thất bại.
-4. Upload parser không tạo được temporary file.
-5. Monitoring agent không truy cập được một số tài nguyên để phát metrics.
-6. Proxy trả 502/503/504 vì không kết nối được backend, dù Java heap còn trống.
+1. Tomcat fails to accept new connections or open outbound sockets.
+2. JDBC pools fail to open new database connections.
+3. New log files fail to open or log rotation breaks.
+4. Upload parsers fail to create temporary files.
+5. Monitoring agents fail to read resources needed to emit metrics.
+6. Proxies return 502/503/504 because they cannot reach the backend, even with spare Java heap.
 
-**Không phải HTTP 502 nào cũng do FD.** Proxy có thể gặp DNS/TLS/route/downstream timeout; cần bằng chứng từ Tomcat và hệ điều hành trước khi kết luận.
+**Not every HTTP 502 comes from FDs.** Proxies also hit DNS/TLS/routing/downstream timeouts; verify with Tomcat and OS evidence before concluding.
 
-## 5. Socket TCP và các trạng thái quan trọng
+## 5. TCP Sockets and Key States
 
-Socket là endpoint giao tiếp; với TCP, connection có vòng đời và trạng thái do kernel quản lý.
+A socket is a communication endpoint; for TCP, connections have lifecycles and states managed by the kernel.
 
-| Trạng thái | Ý nghĩa | Khi nào đáng chú ý? |
+| State | Meaning | When worth attention? |
 |---|---|---|
-| LISTEN | Server socket chờ kết nối đến | Port 8080/8443 có thực sự lắng nghe đúng interface? |
-| SYN_RECV | Đang ở giai đoạn TCP handshake phía server | Tăng bất thường cùng ListenDrops/retransmits |
-| ESTABLISHED | Đường TCP đã thiết lập | Bình thường với keep-alive, WebSocket và outbound pools |
-| CLOSE_WAIT | Peer gửi FIN, phía local chưa đóng socket xong | Tăng kéo dài theo PID có thể chỉ ra cleanup chậm/leak |
-| FIN_WAIT1/FIN_WAIT2 | Phía local đã bắt đầu đóng và chờ giai đoạn tiếp theo | Quan sát khi socket tồn lâu hơn kỳ vọng |
-| TIME_WAIT | Kernel giữ trạng thái sau close theo quy tắc TCP | Có thể cao mà không có FD leak |
-| LAST_ACK | Đang chờ ACK cuối trong close handshake | Tăng kéo dài cần xem peer/network |
+| `LISTEN` | Server socket awaiting incoming connections | Is port 8080/8443 listening on the right interface? |
+| `SYN_RECV` | Server-side TCP handshake in progress | Unusual spikes alongside `ListenDrops`/retransmits |
+| `ESTABLISHED` | Active TCP connection | Normal for keep-alive, WebSocket, and outbound pools |
+| `CLOSE_WAIT` | Peer sent FIN; local side hasn't closed socket yet | Sustained growth per PID suggests slow cleanup/leak |
+| `FIN_WAIT1`/`FIN_WAIT2` | Local side initiated close and awaits peer phase | Watch if sockets linger longer than expected |
+| `TIME_WAIT` | Kernel retains post-close state per TCP rules | Can be high without any FD leak |
+| `LAST_ACK` | Waiting for final ACK during close handshake | Prolonged growth warrants checking peer/network |
 
 ~~~bash
 ss -s
@@ -156,88 +156,88 @@ ss -tan '( sport = :8080 or dport = :8080 )'
 ss -tan state close-wait
 ss -tan state time-wait
 
-# Thêm tiến trình khi có quyền; tránh chia sẻ peer IP nhạy cảm.
+# Include processes where authorized; avoid sharing sensitive peer IPs.
 ss -tnp
 ~~~
 
-**CLOSE_WAIT lâu** thường có nghĩa local application vẫn cần đóng socket, nhưng một snapshot CLOSE_WAIT duy nhất chưa chứng minh leak. **TIME_WAIT** là trạng thái do kernel duy trì khi kết nối đã đóng theo quy tắc TCP; không tính toàn bộ TIME_WAIT của host thành FD của JVM. Phân biệt socket trên đúng network namespace, PID, cổng local/remote và thời điểm.
+**Prolonged `CLOSE_WAIT`** usually means the local application still needs to close sockets, though a single `CLOSE_WAIT` snapshot does not prove a leak. **`TIME_WAIT`** is kernel-maintained post-close state per TCP rules; never count host-wide `TIME_WAIT` sockets as JVM FDs. Filter sockets by network namespace, PID, local/remote port, and timestamp.
 
-### Nhìn từ Tomcat Connector
+### Seen from the Tomcat Connector
 
-Nếu HTTP Connector quản lý nhiều keep-alive connections, số ESTABLISHED có thể lớn hơn số request đang chạy. Với WebSocket, một kết nối ESTABLISHED dài hạn là bình thường nếu vẫn có heartbeat và memory/FD budget. Nếu ESTABLISHED tăng nhưng số sessions không tăng, kiểm tra HTTP keep-alive, outbound sockets, idle timeouts, authentication handshakes và cách exporter đo.
+If an HTTP Connector manages many keep-alive connections, `ESTABLISHED` counts can far exceed running requests. For WebSocket, long-lived `ESTABLISHED` sockets are normal given heartbeats and memory/FD budgets. If `ESTABLISHED` grows while sessions stay flat, inspect HTTP keep-alives, outbound sockets, idle timeouts, auth handshakes, and exporter definitions.
 
-## 6. Cạn ephemeral port, NAT/conntrack và connection churn
+## 6. Ephemeral Port Exhaustion, NAT/Conntrack, and Connection Churn
 
-Tomcat còn là **TCP client** khi truy cập database, Redis, HTTP API hoặc broker. Một outbound connection thường được nhận diện bởi:
+Tomcat also acts as a **TCP client** when calling databases, Redis, HTTP APIs, or brokers. An outbound connection is identified by the 4-tuple:
 
 ~~~text
 (source IP, source port, destination IP, destination port)
 ~~~
 
-Nếu ứng dụng mở/đóng quá nhiều TCP connections đến cùng đích, source ports trong một namespace/IP hoặc NAT mapping có thể trở thành giới hạn. TIME_WAIT và kết nối đang hoạt động ảnh hưởng khả năng tái sử dụng cổng theo quy tắc TCP/kernel.
+If an app rapidly opens and closes TCP connections to the same destination, source ports on a namespace/IP or NAT mappings can run out. `TIME_WAIT` and active connections constrain port reuse per TCP/kernel rules.
 
 ~~~bash
 cat /proc/sys/net/ipv4/ip_local_port_range
 
-# Ví dụ xem kết nối tới PostgreSQL ở cổng 5432.
+# Example checking connections to PostgreSQL on port 5432.
 ss -tan '( dport = :5432 or sport = :5432 )'
 
-# Kernel TCP counters; đối chiếu delta theo thời gian.
+# Kernel TCP counters; compare deltas over time.
 cat /proc/net/netstat
 cat /proc/net/snmp
 ~~~
 
-Số TIME_WAIT cao **không tự chứng minh** hết ephemeral ports. Cần xem local/remote 4-tuple, connection creation rate, dải cổng, NAT/conntrack capacity, lỗi connect thực và connection pool. Với hệ thống có proxy/Service Mesh/Kubernetes, conntrack hoặc NAT gateway có thể cạn trước cả FD của Tomcat.
+High `TIME_WAIT` **does not automatically prove** ephemeral port exhaustion. Inspect local/remote 4-tuples, connection creation rates, port ranges, NAT/conntrack capacity, real connect errors, and connection pools. Behind proxies/Service Meshes/Kubernetes, conntrack or NAT gateways often exhaust before Tomcat FDs do.
 
-Biện pháp thường hiệu quả hơn chỉnh sysctl TCP là **tái sử dụng HTTP/database connections**, đặt pool và concurrency hợp lý, tránh client tạo HttpClient mới mỗi request và dùng retry/backoff có giới hạn. Không chỉnh tcp_tw_reuse, tcp_fin_timeout hoặc ép tái sử dụng cổng theo hướng dẫn cũ khi chưa hiểu kernel version và tác động bảo mật/vận hành.
+Better remedies than tweaking TCP sysctls are **reusing HTTP/database connections**, sizing pools and concurrency sensibly, avoiding creating a fresh `HttpClient` per request, and bounding retries/backoff. Never tweak `tcp_tw_reuse`, `tcp_fin_timeout`, or force port reuse from legacy guides without understanding kernel versions and security/operational impacts.
 
-## 7. Bộ nhớ JVM nằm ở đâu ngoài Java heap?
+## 7. Where Does JVM Memory Live Outside the Java Heap?
 
-JVM dùng nhiều vùng bộ nhớ khác nhau. **Heap used thấp không chứng minh tổng bộ nhớ tiến trình còn an toàn**.
+The JVM uses multiple memory regions. **Low heap used does not mean total process memory is safe.**
 
-| Vùng | Chức năng | Chỉ số/công cụ thường dùng |
+| Region | Function | Common metrics/tools |
 |---|---|---|
-| Java heap | Các Java objects do GC quản lý | MemoryMXBean, GC metrics, JFR, jcmd |
-| Metaspace/class metadata | Metadata class/classloader và structures liên quan | JMX MemoryPool, NMT |
-| Code cache/JIT | Mã máy đã biên dịch và metadata | JIT/code cache metrics, NMT |
-| Java thread stacks và native thread data | Stack/cấu trúc hệ điều hành cho threads | Thread count, /proc, NMT |
-| Direct/native buffers | ByteBuffer.allocateDirect, NIO/TLS và native libraries | BufferPoolMXBean, NMT, RSS |
-| JNI và malloc ngoài JVM | Thư viện native hoặc framework có allocation riêng | Process RSS, smaps, native profilers |
-| Memory-mapped files/libraries | mmap và file-backed pages | /proc/PID/smaps_rollup, pmap |
-| Kernel socket memory | TCP buffers/state do kernel quản lý | Kernel/cgroup/network metrics |
+| Java heap | GC-managed Java objects | `MemoryMXBean`, GC metrics, JFR, `jcmd` |
+| Metaspace/class metadata | Class/classloader metadata and related structures | JMX `MemoryPool`, NMT |
+| Code cache/JIT | Compiled machine code and metadata | JIT/code cache metrics, NMT |
+| Java thread stacks & native thread data | Stacks/OS structures for threads | Thread count, `/proc`, NMT |
+| Direct/native buffers | `ByteBuffer.allocateDirect`, NIO/TLS, and native libraries | `BufferPoolMXBean`, NMT, RSS |
+| JNI and off-JVM `malloc` | Native libraries or frameworks with own allocators | Process RSS, `smaps`, native profilers |
+| Memory-mapped files/libraries | `mmap` and file-backed pages | `/proc/PID/smaps_rollup`, `pmap` |
+| Kernel socket memory | Kernel-managed TCP buffers/state | Kernel/cgroup/network metrics |
 
-### Ba đại lượng dễ bị nhầm
+### Three Easily Confused Quantities
 
-- **Reserved:** không gian địa chỉ hoặc vùng được đặt trước, chưa chắc đã dùng RAM.
-- **Committed:** bộ nhớ đã được JVM/OS cam kết theo một hình thức nào đó; không nhất thiết toàn bộ đang resident.
-- **Resident (RSS):** các physical pages của process hiện trong RAM; có thể gồm shared/file-backed pages.
+- **Reserved:** virtual address space or region set aside; may not consume RAM yet.
+- **Committed:** memory committed by JVM/OS in some form; not necessarily fully resident.
+- **Resident (RSS):** physical pages of the process currently in RAM; can include shared/file-backed pages.
 
-Do đó:
+Therefore:
 
 ~~~text
 RSS != Java heap used
-RSS != tổng NMT committed trong mọi trường hợp
-VSZ/VIRT != RAM thực đã tiêu thụ
+RSS != total NMT committed in all cases
+VSZ/VIRT != real RAM consumed
 ~~~
 
-Không lấy một phép trừ như RSS - heap used rồi gọi toàn bộ phần dư là memory leak. Hãy phân nhóm memory, so với baseline cùng workload và xem xu hướng sau khi request/connection giảm.
+Never subtract `RSS - heap used` and call the remainder a memory leak. Break down memory categories, compare against same-load baselines, and watch whether usage drops when requests/connections subside.
 
-## 8. Direct buffers và OutOfMemoryError ngoài heap
+## 8. Direct Buffers and Off-Heap `OutOfMemoryError`
 
-Tomcat dùng NIO/Connector, TLS và network buffers để vận chuyển dữ liệu. Application cũng có thể dùng ByteBuffer.allocateDirect hoặc thư viện native. Direct buffers dùng native memory, có thể bị giới hạn bởi policy như -XX:MaxDirectMemorySize theo HotSpot/JDK, và việc reclaim phụ thuộc cơ chế runtime, references cùng quá trình GC/cleanup.
+Tomcat uses NIO Connectors, TLS, and network buffers for transport. Applications may also call `ByteBuffer.allocateDirect` or native libraries. Direct buffers use native memory, can be capped by policies like `-XX:MaxDirectMemorySize` per HotSpot/JDK, and rely on runtime cleanup, references, and GC/cleaner cycles for reclamation.
 
-Thông điệp có thể gặp:
+Messages you may see:
 
 ~~~text
 java.lang.OutOfMemoryError: Cannot reserve ... bytes of direct buffer memory
 java.lang.OutOfMemoryError: Direct buffer memory
 ~~~
 
-Chữ lỗi phụ thuộc JDK, không dùng substring cố định để suy ra tất cả nguyên nhân. Một lỗi có thể xảy ra dù heap còn trống, vì native direct-buffer budget/available native memory đã thiếu.
+Exact wording varies by JDK; avoid matching fixed substrings to infer all causes. Errors can occur even with ample heap because direct-buffer budgets or available native memory ran dry.
 
-### Direct buffer pool metrics
+### Direct Buffer Pool Metrics
 
-JVM hỗ trợ BufferPoolMXBean trong nhiều runtime để quan sát số lượng buffer và memory used/capacity của các pools như direct hoặc mapped:
+Many JVMs expose `BufferPoolMXBean` to monitor buffer counts and used/capacity for pools like `direct` or `mapped`:
 
 ~~~java
 import java.lang.management.BufferPoolMXBean;
@@ -251,63 +251,63 @@ for (BufferPoolMXBean pool :
 }
 ~~~
 
-Đây là code quan sát, không phải định mức hoặc cảnh báo được cấu hình sẵn. Số liệu BufferPoolMXBean có thể **không bao trùm mọi native allocation** của Tomcat, TLS/JNI hoặc third-party library. Nếu direct pool used ổn định mà RSS vẫn tăng, cần điều tra các vùng khác thay vì khẳng định không có native-memory issue.
+This is observation code, not a preset budget or alert. `BufferPoolMXBean` metrics **may omit native allocations** from Tomcat, TLS/JNI, or third-party libraries. If direct pool used stays flat while RSS climbs, inspect other regions instead of declaring there is no native-memory issue.
 
-### Điều chỉnh MaxDirectMemorySize có an toàn?
+### Is Adjusting `MaxDirectMemorySize` Safe?
 
-Không đặt -XX:MaxDirectMemorySize bằng toàn bộ cgroup limit. Nếu cho direct buffers quá nhiều, cộng với heap, metaspace, threads và native allocations khác có thể khiến container bị OOMKilled. Nếu limit quá nhỏ, ứng dụng có thể bị Direct buffer memory trước khi RAM thực sự đầy. Hãy đo peak direct usage, số connections, message sizes và phần headroom, rồi thay đổi theo canary.
+Never set `-XX:MaxDirectMemorySize` equal to the entire cgroup limit. Giving direct buffers too much alongside heap, metaspace, threads, and other native allocations can get the container `OOMKilled`. Setting it too low triggers `Direct buffer memory` errors before RAM is truly full. Measure peak direct usage, connections, message sizes, and headroom, then roll out changes via canary.
 
-## 9. Thread stacks và lỗi không tạo được native thread
+## 9. Thread Stacks and Native Thread Creation Errors
 
-Mỗi Java platform thread thường có một OS/native thread cùng các resources liên quan. Khi tạo quá nhiều threads, hệ thống có thể hết memory cho stacks/structures hoặc chạm process/user/pids cgroup limits:
+Each Java platform thread normally maps to an OS/native thread with associated resources. Spawning too many threads exhausts stack/structure memory or hits process/user/pids cgroup caps:
 
 ~~~text
 java.lang.OutOfMemoryError: unable to create native thread
 pthread_create failed (EAGAIN)
 ~~~
 
-Nguyên nhân khả dĩ không chỉ là “thiếu heap”:
+Possible causes go beyond "heap shortage":
 
-- Thread pool tăng không giới hạn do application tạo thread mỗi request.
-- Các executor/background jobs không được shutdown khi redeploy.
-- Cgroup pids.max, RLIMIT_NPROC hoặc giới hạn số threads/tasks khác bị chạm.
-- Native memory cho thread stack và các cấu trúc liên quan bị thiếu.
-- Container/host memory pressure hoặc hạn chế quyền/cấu hình JVM.
+- Unbounded thread creation by application spawning threads per request.
+- Unstopped executors/background jobs after redeployments.
+- Hitting cgroup `pids.max`, `RLIMIT_NPROC`, or thread/task caps.
+- Insufficient native memory for thread stacks and structures.
+- Container/host memory pressure or JVM permission/config restrictions.
 
 ~~~bash
-# Số thread Linux của tiến trình.
+# Linux thread count of the process.
 grep -E '^Threads:' /proc/12345/status
 ls /proc/12345/task | wc -l
 
-# Cgroup v2 nếu áp dụng.
+# Cgroup v2 where applicable.
 cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 cat /sys/fs/cgroup/pids.events
 
-# Đọc JVM thread dump có kiểm soát.
+# Controlled JVM thread dump.
 jcmd 12345 Thread.print
 ~~~
 
-Các file cgroup phải thuộc **đúng cgroup của Tomcat**; không đọc root cgroup trên host rồi gán kết quả cho container. Những giới hạn thread theo JDK/platform khác nhau, và virtual threads (khi ứng dụng/JDK/Tomcat hỗ trợ) có mô hình khác platform threads; tuy vậy virtual threads **không xóa chi phí CPU, stack của carrier threads hoặc giới hạn socket/FD**.
+Cgroup files must belong to **Tomcat's exact cgroup**; never read host root cgroups and apply them to a container. Thread limits differ by JDK/platform, and virtual threads (where supported by app/JDK/Tomcat) differ from platform threads—though virtual threads **do not remove CPU costs, carrier thread stacks, or socket/FD limits**.
 
-**Giảm -Xss có thể giảm vùng stack reserve mỗi platform thread** nhưng có nguy cơ StackOverflowError đối với call stack sâu; không áp dụng một giá trị nhỏ tùy tiện để “tạo được nhiều thread hơn”. Tốt hơn là sửa việc tạo threads không giới hạn và quản lý Executor lifecycle.
+**Lowering `-Xss` reduces per-platform-thread stack reservation** yet increases `StackOverflowError` risk for deep call stacks; never shrink it recklessly just to fit more threads. Fix unbounded thread creation and manage Executor lifecycles instead.
 
-## 10. Container OOMKilled khác Java OutOfMemoryError
+## 10. Container `OOMKilled` vs Java `OutOfMemoryError`
 
-Trong Kubernetes, một Pod có thể bị kill bởi **kernel/cgroup OOM** mà JVM không kịp ném OutOfMemoryError hoặc viết heap dump. Phân biệt:
+In Kubernetes, a Pod can be killed by **kernel/cgroup OOM** before the JVM throws `OutOfMemoryError` or writes a heap dump. Distinguish:
 
-| Trường hợp | Bằng chứng | Phương pháp điều tra |
+| Case | Evidence | Investigation method |
 |---|---|---|
-| Java heap OOME | Java exception, heap used gần Xmx, GC pressure | Heap dump theo policy, allocation/class histogram, GC logs |
-| Direct memory OOME | Exception liên quan direct buffer | BufferPoolMXBean, MaxDirectMemorySize, native buffers |
-| Metaspace OOME | OutOfMemoryError: Metaspace | Class count, classloader lifecycle, NMT |
-| Native thread OOME | unable to create native thread, pthread_create failure | Thread count, pids cgroup, stacks, OS limits |
-| Kernel/cgroup OOM kill | Container báo OOMKilled/SIGKILL, memory.events oom_kill tăng | cgroup memory.current/max, RSS, kernel logs và đồng cư trú |
+| Java heap OOME | Java exception, heap used near `Xmx`, GC pressure | Policy-approved heap dump, allocation/class histogram, GC logs |
+| Direct memory OOME | Direct-buffer exception | `BufferPoolMXBean`, `MaxDirectMemorySize`, native buffers |
+| Metaspace OOME | `OutOfMemoryError: Metaspace` | Class count, classloader lifecycle, NMT |
+| Native thread OOME | `unable to create native thread`, `pthread_create` failure | Thread count, pids cgroup, stacks, OS limits |
+| Kernel/cgroup OOM kill | Container reports `OOMKilled`/SIGKILL, `memory.events` `oom_kill` climbs | cgroup `memory.current`/`max`, RSS, kernel logs, co-located processes |
 
-Ví dụ cgroup v2:
+Cgroup v2 example:
 
 ~~~bash
-# Đường dẫn minh họa khi đang ở cgroup tương ứng.
+# Illustrative paths inside the target cgroup.
 cat /proc/12345/cgroup
 cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.max
@@ -316,89 +316,89 @@ cat /sys/fs/cgroup/memory.stat
 cat /sys/fs/cgroup/memory.pressure
 ~~~
 
-**memory.current không phải Java heap used**; nó phản ánh cgroup accounting (có thể gồm anonymous memory, file cache, kernel memory và những process khác thuộc cgroup). **memory.max=max** chỉ cho thấy cgroup đó không có hard cap trực tiếp, không loại trừ cgroup tổ tiên hoặc giới hạn ở nơi khác.
+**`memory.current` is not Java heap used**; it reflects cgroup accounting (anonymous memory, file cache, kernel memory, and co-located cgroup processes). **`memory.max=max`** only shows that cgroup lacks a direct hard cap—ancestor cgroups or other caps may still apply.
 
-Không cấp Xmx bằng 100% memory limit container. Cần dự phòng memory cho direct buffers, metaspace, code cache, thread stacks, JVM native allocations, JNI, TLS, file-backed pages và các thành phần chạy trong cùng quota. Phần trăm headroom cần **đo theo workload**, không áp một con số cố định cho mọi Tomcat.
+Never assign 100% of container memory limit to `-Xmx`. Reserve room for direct buffers, metaspace, code cache, thread stacks, JVM native allocations, JNI, TLS, file-backed pages, and co-located consumers. Headroom percentages must be **measured per workload**, not guessed identically for every Tomcat.
 
-## 11. RSS, smaps và Native Memory Tracking
+## 11. RSS, `smaps`, and Native Memory Tracking
 
-Quan sát một process Linux:
+Observing a Linux process:
 
 ~~~bash
 ps -p 12345 -o pid,rss,vsz,%mem,nlwp,etime,cmd
 grep -E 'VmRSS|VmHWM|VmSwap|VmSize|Threads' /proc/12345/status
 
-# Nếu kernel/quyền cho phép.
+# If kernel/permissions allow.
 cat /proc/12345/smaps_rollup
 ~~~
 
-**VmHWM** là peak RSS quan sát được theo procfs. RSS có thể chứa cả trang file-backed/shared; không cộng RSS của nhiều JVM để suy ra chính xác physical RAM nếu có shared pages.
+**`VmHWM`** is peak RSS observed via procfs. RSS can include file-backed/shared pages; never sum RSS across multiple JVMs as exact physical RAM if pages are shared.
 
-### Bật Native Memory Tracking (NMT)
+### Enabling Native Memory Tracking (NMT)
 
-Với HotSpot/OpenJDK hỗ trợ, NMT giúp phân loại bộ nhớ mà JVM quản lý. Thường cần kích hoạt **trước khi JVM khởi động**:
+On supporting HotSpot/OpenJDK builds, NMT categorizes JVM-managed memory. It generally requires activation **at JVM startup**:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Khi đã bật:
+Once enabled:
 
 ~~~bash
-# Lấy snapshot tổng hợp.
+# Take a summary snapshot.
 jcmd 12345 VM.native_memory summary scale=MB
 
-# Thiết lập baseline để so sự thay đổi sau khoảng tải.
+# Set a baseline to compare deltas after a load window.
 jcmd 12345 VM.native_memory baseline
 
-# Đọc chênh lệch so với baseline.
+# Read delta against baseline.
 jcmd 12345 VM.native_memory summary.diff scale=MB
 ~~~
 
-NMT có overhead; mức detail còn tốn nhiều chi phí hơn summary. Nó **không thể hiện đầy đủ mọi native allocation từ thư viện ngoài JVM**, nên NMT reported committed không bắt buộc bằng RSS/cgroup memory. Không cố bật NMT động bằng một lệnh jcmd nếu runtime yêu cầu bật ở startup; điều đó có thể đòi restart có kế hoạch.
+NMT adds overhead; `detail` costs more than `summary`. It **cannot show all native allocations from off-JVM libraries**, so NMT committed need not equal RSS/cgroup memory. Do not try enabling NMT dynamically via `jcmd` if the runtime requires startup flags; schedule a controlled restart instead.
 
-### Đọc NMT đúng cách
+### Interpreting NMT Properly
 
-- Nếu Thread category tăng cùng thread count, xem Executor lifecycle và số thread hiện tại.
-- Nếu Class/Metaspace tăng sau mỗi redeploy, cân nhắc classloader leak và static references.
-- Nếu Arena/Internal/Other tăng, cần thêm số liệu cụ thể và profiler trước khi kết luận.
-- Nếu NMT tương đối ổn định nhưng RSS tiếp tục tăng, xem native libraries/JNI, mmap, page cache hoặc những loại memory NMT không theo dõi đầy đủ.
-- Nếu RSS tăng theo thời điểm nhiều WebSocket/TLS connections, xem buffer ownership và native/direct pools.
+- If `Thread` climbs alongside thread count, inspect Executor lifecycles and current threads.
+- If `Class`/Metaspace climbs after each redeploy, inspect classloader leaks and static references.
+- If `Arena`/`Internal`/`Other` climbs, gather targeted data and profilers before concluding.
+- If NMT is flat while RSS climbs, check native libraries/JNI, `mmap`, page cache, or memory outside NMT tracking.
+- If RSS climbs alongside WebSocket/TLS connections, check buffer ownership and native/direct pools.
 
-**NMT là công cụ đặt giả thuyết có bằng chứng**, không phải nút “chẩn đoán mọi memory leak”.
+**NMT is an evidence-driven hypothesis tool**, not a magic "diagnose every memory leak" button.
 
-## 12. Khi cạn tài nguyên, lỗi có thể lan từ native đến Java
+## 12. Resource Exhaustion Can Cascade from Native to Java
 
-Một chuỗi lỗi production dễ gặp:
+A common production failure chain:
 
 ~~~mermaid
 flowchart TD
-    A["Upload/stream hoặc outbound connection không đóng"] --> B["FD count và socket state tăng"]
-    B --> C["FD gần RLIMIT_NOFILE"]
-    C --> D["Tomcat accept/connect/open file thất bại"]
-    D --> E["HTTP errors, proxy 502/503, log handler lỗi"]
-    E --> F["Client retry gây thêm tải"]
+    A["Unclosed upload/stream or outbound connection"] --> B["FD count and socket states climb"]
+    B --> C["FDs approach RLIMIT_NOFILE"]
+    C --> D["Tomcat accept/connect/open file fails"]
+    D --> E["HTTP errors, proxy 502/503, log handler fails"]
+    E --> F["Client retries add more load"]
     F --> B
-    B --> G["Buffers/native memory/thread state tích lũy"]
-    G --> H["RSS/cgroup memory chạm limit"]
-    H --> I["OOMKilled hoặc JVM native allocation failure"]
+    B --> G["Buffers/native memory/thread state accumulate"]
+    G --> H["RSS/cgroup memory hits limit"]
+    H --> I["OOMKilled or JVM native allocation failure"]
 ~~~
 
-Chuỗi trên là một **kịch bản khả dĩ**, không phải mọi sự cố FD đều dẫn đến native OOM hoặc ngược lại. Điểm quan trọng là feedback loop: retries không giới hạn từ client, proxy hoặc application có thể tăng thêm connection churn và tải khi backend đã thiếu tài nguyên.
+This chain is one **possible scenario**; not every FD incident causes native OOM or vice versa. The key risk is the feedback loop: unbounded retries from clients, proxies, or apps multiply connection churn and load right when the backend is already starved.
 
-Các biện pháp bảo vệ phải phối hợp: admission control, bounded concurrency, timeouts có cơ sở, bounded queues, cleanup đúng lifecycle, circuit breaker, retries có backoff và metrics cảnh báo sớm.
+Combine defenses: admission control, bounded concurrency, grounded timeouts, bounded queues, proper lifecycle cleanup, circuit breakers, jittered/backoff retries, and early-warning metrics.
 
-## 13. Tránh leak file stream bằng quản lý vòng đời đúng
+## 13. Preventing File Stream Leaks via Proper Lifecycle Management
 
-Ví dụ code rủi ro:
+Risky code example:
 
 ~~~java
 InputStream in = Files.newInputStream(filePath);
-byte[] content = in.readAllBytes();   // Không đóng nếu exception xảy ra.
+byte[] content = in.readAllBytes();   // Never closes if an exception is thrown.
 return content;
 ~~~
 
-Ngoài nguy cơ stream không được đóng, readAllBytes còn có thể đưa toàn bộ file lớn vào heap. Cách viết an toàn hơn ở mức lifecycle:
+Besides leaking the stream on errors, `readAllBytes` pulls entire large files onto the heap. Safer lifecycle handling:
 
 ~~~java
 import java.io.IOException;
@@ -408,7 +408,7 @@ import java.nio.file.Path;
 
 public final class FileReader {
     public byte[] readSmallFile(Path filePath) throws IOException {
-        // Chỉ dùng readAllBytes cho file có size limit hợp lý.
+        // Use readAllBytes only for files with sensible size limits.
         try (InputStream input = Files.newInputStream(filePath)) {
             return input.readAllBytes();
         }
@@ -416,20 +416,20 @@ public final class FileReader {
 }
 ~~~
 
-try-with-resources sẽ gọi close kể cả khi đọc thất bại. **Ví dụ vẫn không phù hợp cho file không giới hạn kích thước**: cần size cap, streaming và kiểm soát quyền/path để bảo vệ heap và dữ liệu. Với multipart uploads, phải đảm bảo parser/temp file cleanup sau thành công, lỗi, cancel và timeout; không chỉ đóng stream thành công.
+`try-with-resources` calls `close` even when reading fails. **This example still does not fit unbounded files**: enforce size caps, streaming, and path/permission checks to protect heap and data. For multipart uploads, ensure parser/temp file cleanup runs on success, error, cancellation, and timeouts—not just happy paths.
 
-### Log appender và resource khi redeploy
+### Log Appenders and Resources on Redeploy
 
-Một WAR có thể tạo background logging appender, watcher hoặc thread riêng. Khi Context stop/redeploy, tài nguyên đó phải được shutdown theo framework lifecycle. Nếu một thread hoặc static registry giữ reference tới classloader cũ, file handlers/FD và native memory có thể tăng dần qua các lần deploy. Tomcat có một số cảnh báo leak, nhưng không thể bảo đảm đóng mọi tài nguyên mà code ứng dụng tự tạo.
+A WAR can create background logging appenders, watchers, or custom threads. On Context stop/redeploy, shut them down via framework lifecycle hooks. If a thread or static registry holds the old classloader, file handles/FDs and native memory climb across deployments. Tomcat warns on some leaks, yet cannot guarantee closing every app-created resource.
 
-## 14. Outbound HTTP, JDBC và connection pool leak
+## 14. Outbound HTTP, JDBC, and Connection Pool Leaks
 
-Một Servlet gọi nhiều dịch vụ downstream có thể làm tăng số socket outbound nhanh hơn số HTTP connections inbound. Hai nhóm lỗi phổ biến là:
+A Servlet calling multiple downstream services can multiply outbound sockets faster than inbound HTTP connections. Two common mistakes:
 
-1. **Tạo client/pool mới trên mỗi request**, bỏ qua connection reuse và lifecycle shutdown.
-2. **Lấy connection/stream từ pool nhưng không trả lại** khi exception hoặc timeout xảy ra.
+1. **Creating a new client/pool per request**, skipping connection reuse and shutdown lifecycles.
+2. **Borrowing a connection/stream from a pool without returning it** on exceptions or timeouts.
 
-### Ví dụ dùng HttpClient được tái sử dụng
+### Example Reusing `HttpClient`
 
 ~~~java
 import java.net.URI;
@@ -439,7 +439,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 
 public final class CatalogClient {
-    // Được tạo tại lifecycle của service, không tạo lại cho từng request.
+    // Created once per service lifecycle, not per request.
     private final HttpClient client = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(3))
         .build();
@@ -455,11 +455,11 @@ public final class CatalogClient {
 }
 ~~~
 
-Ví dụ giả định URL **đã được allowlist/kiểm soát**; không đưa URL tùy ý từ người dùng vào HttpClient vì có thể tạo SSRF. Nó cũng chưa bao gồm rate limit, metrics, retry budget và cách đóng client theo lifecycle/JDK cụ thể. Các client libraries có pool/cơ chế close khác nhau; cần dùng đúng API của library/version. Tái sử dụng client **không loại bỏ** nhu cầu giới hạn số request đồng thời và timeout.
+This example assumes URLs are **allowlisted/validated**; never pass raw user-controlled URLs into `HttpClient` (SSRF risk). It also omits rate limits, metrics, retry budgets, and JDK-specific client shutdown. Client libraries differ in pool/close APIs; follow the exact API for your library/version. Reusing clients **does not remove** the need for concurrency caps and timeouts.
 
-### JDBC pool
+### JDBC Pools
 
-Trong Tomcat, JDBC DataSource có thể được khai báo qua JNDI hoặc một framework. Đối tượng Connection lấy từ pool phải được **trả lại sau mỗi đơn vị công việc**, thường bằng close trong try-with-resources:
+In Tomcat, JDBC `DataSource`s may be configured via JNDI or frameworks. `Connection`s borrowed from a pool must be **returned after every unit of work**, typically via `close` inside `try-with-resources`:
 
 ~~~java
 import java.sql.Connection;
@@ -487,59 +487,59 @@ public final class OrderRepository {
 }
 ~~~
 
-Với pooled Connection, close thường **trả logical connection về pool** thay vì buộc đóng TCP ngay. Nếu quên close, pool có thể cạn và requests chờ, dù FD của JVM chưa đạt RLIMIT_NOFILE. Một số pool có leak detection và metrics riêng; cần đọc **active/idle/pending connections, max pool size, acquisition timeout** cùng socket count.
+With pooled connections, `close` typically **returns the logical connection to the pool** instead of forcing an immediate TCP close. Forgetting `close` exhausts the pool and stalls requests even before JVM FDs touch `RLIMIT_NOFILE`. Many pools expose leak detection and metrics; monitor **active/idle/pending connections, max pool size, and acquisition timeouts** alongside socket counts.
 
-Không tăng pool max vô hạn để chữa lỗi “Connection is not available”. Pool lớn hơn có thể làm database quá tải và tăng FD/native memory phía cả Tomcat lẫn database.
+Never raise pool max unboundedly to silence `"Connection is not available"`. Larger pools overload databases and grow FDs/native memory on both Tomcat and the DB.
 
-## 15. Servlet async, WebSocket và cancellation
+## 15. Servlet Async, WebSocket, and Cancellation
 
-Các workload dài hạn cần đặc biệt chú ý **đóng tài nguyên trên mọi nhánh kết thúc**:
+Long-lived workloads require special care to **close resources on every exit path**:
 
-- Servlet async phải gọi complete hoặc dispatch theo giao thức và cleanup khi timeout/error.
-- Stream upload phải đóng input/output và dọn temp files khi client hủy.
-- WebSocket Session cần được gỡ khỏi registry và queue; connection timeout/close/error phải được xử lý.
-- ScheduledExecutorService hoặc ExecutorService do WAR tạo cần shutdown khi Context dừng.
-- Listener, Timer, WatchService, file observer và driver/resource registry cần unregister.
-- Outbound HTTP/database calls phải có timeout/connection cleanup ngay cả khi caller đã hủy request.
+- Servlet async must call `complete` or `dispatch` per contract and clean up on timeouts/errors.
+- Streaming uploads must close inputs/outputs and purge temp files when clients cancel.
+- WebSocket `Session`s must be removed from registries and queues; handle timeout/close/error cleanly.
+- WAR-created `ScheduledExecutorService`/`ExecutorService`s must shut down on Context stop.
+- Listeners, `Timer`s, `WatchService`, file observers, and driver/resource registries must unregister.
+- Outbound HTTP/DB calls need timeouts/connection cleanup even when callers cancel requests.
 
-Một antipattern:
+Anti-pattern:
 
 ~~~text
-@OnOpen -> tạo Thread mới và mở socket outbound
-@OnClose -> không làm gì
-deploy lại WAR -> thread cũ và socket tiếp tục sống
+@OnOpen -> spawn new Thread and open outbound socket
+@OnClose -> do nothing
+redeploy WAR -> old threads and sockets stay alive
 ~~~
 
-Sau nhiều lần redeploy, số thread, FD và native memory có thể tăng; classloader cũ còn bị giữ nên metaspace cũng tăng. Nên quản lý resources bằng service có lifecycle rõ, bounded executors, explicit cancellation, close callbacks và metric active-resource-count.
+After repeated redeploys, threads, FDs, and native memory climb; old classloaders stay pinned so metaspace rises too. Manage resources via explicit lifecycle services, bounded executors, cancellation, close callbacks, and active-resource-count metrics.
 
-### Cẩn trọng với callback không chắc chắn chạy
+### Beware Callbacks Not Guaranteed to Run
 
-Mạng bị ngắt đột ngột, JVM bị SIGKILL hoặc container OOMKilled có thể khiến cleanup callback không chạy theo thứ tự mong đợi. Hệ thống phải chịu được việc peer mất kết nối, socket timeout và tài nguyên phân tán còn tồn một thời gian; đặt deadline/TTL/heartbeat tương ứng thay vì chỉ dựa vào một callback Java.
+Sudden network drops, JVM `SIGKILL`, or container `OOMKilled` can skip clean Java callback order. Design systems to tolerate dead peers, enforce socket timeouts, and bound distributed resource leases with deadlines/TTLs/heartbeats rather than relying solely on a Java callback.
 
-## 16. Backpressure: tránh tăng cả FD lẫn native memory
+## 16. Backpressure: Preventing Both FD and Native Memory Explosions
 
-Giới hạn request size và maxThreads không đủ khi quá nhiều request giữ socket lâu hoặc outbound retries tăng. Một kế hoạch bảo vệ cần phân biệt:
+Request size and `maxThreads` caps are not enough when requests hold sockets long or outbound retries surge. Defense layers separate:
 
-| Giới hạn | Mục tiêu | Ví dụ áp dụng |
+| Limit | Target | Example enforcement |
 |---|---|---|
-| Request rate | Số request mới theo thời gian | Edge/API gateway rate limit |
-| In-flight concurrency | Số công việc đồng thời | Semaphore, bounded executor, ingress limit |
-| Connection count | Số TCP/WebSocket connections sống | Connector maxConnections, per-user limits |
-| Queue depth/bytes | Số công việc/thông điệp đang chờ | Bounded queue, backpressure |
-| Request/message size | Byte một request/message | Proxy body cap, Servlet multipart, WS limits |
-| Timeout/deadline | Thời gian sống tối đa theo giai đoạn | Client connect/read, pool acquire, application processing |
-| Retries | Số lần thử lại và khoảng nghỉ | Exponential backoff + jitter + circuit breaker |
-| Resource quota | Tổng số byte/file/connection mỗi tenant | Application quota + atomic accounting |
+| Request rate | New requests over time | Edge/API gateway rate limits |
+| In-flight concurrency | Concurrent operations | Semaphores, bounded executors, ingress caps |
+| Connection count | Live TCP/WebSocket connections | Connector `maxConnections`, per-user caps |
+| Queue depth/bytes | Queued work/messages | Bounded queues, backpressure |
+| Request/message size | Bytes per request/message | Proxy body caps, Servlet multipart, WS limits |
+| Timeout/deadline | Max lifetime per stage | Client connect/read, pool acquire, app deadlines |
+| Retries | Retry count and spacing | Exponential backoff + jitter + circuit breakers |
+| Resource quota | Total bytes/files/connections per tenant | App quotas + atomic accounting |
 
-Nếu một downstream database chậm, tăng HTTP concurrency có thể khiến Tomcat giữ thêm threads, sockets và memory; sau đó retries khiến downstream càng chậm. Đây là **cascading failure**. Ưu tiên bounded concurrency và fail-fast có kiểm soát ở nơi hợp lý, cùng với bảo vệ cho downstream.
+If a downstream DB slows down, raising HTTP concurrency makes Tomcat hold more threads, sockets, and memory while retries slow the DB further—a **cascading failure**. Prefer bounded concurrency, controlled fail-fast where appropriate, and downstream protection.
 
-### Đừng đánh đồng thread và connection
+### Do Not Equate Threads and Connections
 
-NIO Connector có thể quản lý nhiều connections hơn số worker threads. Tuy nhiên mỗi connection vẫn có OS socket, FD và buffers. Với WebSocket/TLS, chi phí giữ connection có thể đáng kể dù callback threads không bận. Khi tăng maxConnections, phải kiểm tra **RLIMIT_NOFILE, native memory, TLS buffers, cgroup limit, proxy capacity và node failover headroom**.
+NIO Connectors manage far more connections than worker threads. Yet each connection still holds an OS socket, FD, and buffers. With WebSocket/TLS, connection overhead can be substantial even when callback threads are idle. Before raising `maxConnections`, check **`RLIMIT_NOFILE`, native memory, TLS buffers, cgroup limits, proxy capacity, and node failover headroom**.
 
-## 17. Tính ngân sách FD, socket và native memory
+## 17. Calculating FD, Socket, and Native Memory Budgets
 
-Một capacity budget cần bắt đầu từ workload thực tế:
+Capacity budgets start from real workloads:
 
 ~~~text
 FD budget ~ inbound connection FDs
@@ -556,62 +556,62 @@ Container total memory ~ heap resident + native resident
                        + other processes in the same cgroup
 ~~~
 
-Các công thức là **mô hình sizing thô**, không phải phép cộng chính xác do shared mappings, reserved vs committed, kernel ownership và từng loại connection khác nhau.
+These formulas are **rough sizing models**, not exact arithmetic due to shared mappings, reserved vs committed gaps, kernel ownership, and differing connection profiles.
 
-### Ví dụ ngân sách FD
+### FD Budget Example
 
-Giả sử một instance có:
+Suppose an instance serves:
 
-- 4.000 WebSocket connections.
+- 4,000 WebSocket connections.
 - 900 HTTP keep-alive connections.
 - 300 outbound database/HTTP/Redis sockets.
-- 200 FD cho log, files, temp, eventfd, epoll và thành phần khác.
+- 200 FDs for logs, files, temp, `eventfd`, `epoll`, and miscellaneous.
 
-Ước lượng sơ bộ:
-
-~~~text
-4.000 + 900 + 300 + 200 = 5.400 FD
-~~~
-
-Nếu soft RLIMIT_NOFILE là 8.192, còn khoảng 2.792 FD trước trần theo ước lượng; **đó chưa phải headroom đảm bảo** khi có TLS handshake burst, uploads, old connections chưa được đóng hoặc instance khác đang được drain. Một host phục vụ nhiều instance và proxy còn cần ngân sách FD riêng ở các process đó.
-
-### Ví dụ chi phí buffer theo connection
-
-Giả sử 4.000 connections giữ trung bình thêm **24 KiB native/user-space buffers mỗi connection** theo số liệu thử nghiệm:
+Rough estimate:
 
 ~~~text
-4.000 x 24 KiB = 96.000 KiB ~= 93,75 MiB
+4,000 + 900 + 300 + 200 = 5,400 FD
 ~~~
 
-Con số chỉ minh họa phép tính. **Không có quy tắc mỗi WebSocket/Tomcat connection luôn dùng 24 KiB**. Chi phí có thể khác theo HTTP/2, TLS, send/receive buffers, compressor, message queue, JDK và kernel. Phải đo thực tế bằng tăng connection có kiểm soát và quan sát RSS/direct pool/cgroup memory.
+Against a soft `RLIMIT_NOFILE` of 8,192, roughly 2,792 FDs remain in the estimate; **that is not guaranteed safe headroom** during TLS handshake bursts, uploads, lingering old connections, or draining sibling instances. Multi-instance hosts and proxies also need separate FD budgets per process.
 
-### Failover budget
+### Per-Connection Buffer Cost Example
 
-Nếu một node đang giữ 5.000 connections và cụm có ba node, khi node đó rời cluster, số clients reconnect có thể đẩy tải lên hai node còn lại. Headroom phải tính cho **reconnect storm, TLS handshakes, session rehydration và outbound pools**, không chỉ steady-state. Có thể cần connection admission, jittered reconnect và scale trước rolling deployment.
+Suppose 4,000 connections hold an average **24 KiB of native/user-space buffers per connection** from measurements:
 
-## 18. Cấu hình giới hạn tại systemd, container và Tomcat
+~~~text
+4,000 x 24 KiB = 96,000 KiB ~= 93.75 MiB
+~~~
 
-### systemd LimitNOFILE
+These numbers illustrate the math only. **There is no universal rule that each WebSocket/Tomcat connection takes 24 KiB.** Actual cost varies by HTTP/2, TLS, send/receive buffers, compression, message queues, JDK, and kernel. Measure by ramping connections safely while watching RSS, direct pools, and cgroup memory.
 
-Với Tomcat chạy dưới systemd, RLIMIT_NOFILE có thể đặt trong service unit hoặc override:
+### Failover Budget
+
+If one node in a 3-node cluster holds 5,000 connections and leaves the cluster, reconnecting clients surge onto the two remaining nodes. Headroom must cover **reconnect storms, TLS handshakes, session rehydration, and outbound pools**, not just steady state. Use connection admission control, jittered reconnects, and pre-scaling before rolling deploys.
+
+## 18. Configuring Limits in systemd, Containers, and Tomcat
+
+### systemd `LimitNOFILE`
+
+When Tomcat runs under systemd, `RLIMIT_NOFILE` can be set in the unit or drop-in:
 
 ~~~ini
 [Service]
 LimitNOFILE=65536
 ~~~
 
-Đây là trích đoạn cấu hình, không phải yêu cầu tăng mọi Tomcat lên 65.536. Sau thay đổi unit có thể cần daemon-reload và restart service theo runbook; **không** giả định ulimit -n trong shell đang mở tác động đến process đã chạy. Xác minh lại /proc/PID/limits.
+Configuration snippet only, not a mandate to set every Tomcat to 65,536. After editing a unit, run `daemon-reload` and restart the service per runbook; **never** assume `ulimit -n` in an open shell updates a live process. Verify `/proc/PID/limits`.
 
 ### Docker/Kubernetes
 
-Trong container, giới hạn FD có thể đến từ container runtime/OCI rlimits và chính sách host. Kubernetes không có một trường Pod spec phổ quát tên ulimit để tùy ý sửa RLIMIT_NOFILE ở mọi runtime; cách cấu hình phụ thuộc runtime, image/entrypoint và chính sách cluster. Kiểm tra trực tiếp giới hạn của PID bên trong container.
+In containers, FD limits come from container runtime/OCI rlimits and host policies. Kubernetes has no universal Pod-spec `ulimit` field to override `RLIMIT_NOFILE` across all runtimes; configuration depends on runtime, image/entrypoint, and cluster policies. Inspect the PID's actual limits inside the container.
 
-Giới hạn memory/CPU/pids của cgroup có thể thấp hơn khả năng host. Khi tăng FD ceiling hoặc maxConnections nhưng không tăng memory headroom, tiến trình có thể không còn báo EMFILE nhưng lại OOMKilled vì nhiều sockets/buffers hơn.
+Cgroup memory/CPU/pids caps can be tighter than host hardware. Raising FD caps or `maxConnections` without expanding memory headroom may stop `EMFILE` only to trigger `OOMKilled` from extra sockets/buffers.
 
 ### Tomcat Connector
 
 ~~~xml
-<!-- Ví dụ định hướng capacity, không phải preset production -->
+<!-- Capacity-oriented example, not a production preset -->
 <Connector port="8080"
            protocol="HTTP/1.1"
            maxConnections="4000"
@@ -620,28 +620,28 @@ Giới hạn memory/CPU/pids của cgroup có thể thấp hơn khả năng host
            keepAliveTimeout="15000" />
 ~~~
 
-Ví dụ không đặt maxThreads để tránh gợi ý rằng một con số thread luôn đúng; nếu dùng Executor chung, maxThreads ở từng Connector có thể không quyết định capacity như kỳ vọng. Tùy phiên bản/protocol, các thuộc tính và mặc định khác nhau.
+This example omits `maxThreads` to avoid implying one fixed thread number is always right; with a shared `Executor`, per-Connector `maxThreads` does not govern capacity as expected. Attributes and defaults vary by version/protocol.
 
-**Không có cấu hình duy nhất giải quyết FD, socket và native memory cùng lúc.** maxConnections và timeout hỗ trợ bảo vệ inbound; outbound pools, open files, worker threads và JNI allocations vẫn do ứng dụng/runtime khác quản lý.
+**No single setting solves FDs, sockets, and native memory at once.** `maxConnections` and timeouts guard inbound connections; outbound pools, open files, worker threads, and JNI allocations remain managed by applications and runtimes.
 
-## 19. Theo dõi chỉ số nào để phát hiện trước khi cạn?
+## 19. Which Metrics Catch Exhaustion Early?
 
-| Nhóm | Chỉ số | Điều cần quan sát |
+| Group | Metrics | What to observe |
 |---|---|---|
-| File descriptors | open FD count, soft/hard limit, tốc độ tăng | Headroom còn lại và leak trend |
-| Socket states | ESTABLISHED, CLOSE_WAIT, TIME_WAIT, LISTEN | Vòng đời connections theo PID/port |
-| Kernel networking | ListenDrops, ListenOverflows, TCP retransmits/resets | Backlog/network path pressure |
-| Outbound pools | Active/idle/pending, acquire timeout, connection errors | Pool saturation và leak |
-| Tomcat | maxConnections, current/busy threads, request/error rate | Nút thắt Connector/Executor |
-| JVM heap | Used/committed/max, GC pause, allocation rate | Heap pressure và GC |
-| Native/direct memory | Buffer pools, NMT categories, thread count | Tăng native allocations |
-| Process/OS | RSS, VmHWM, VmSwap, memory PSI, FD types | Tài nguyên thực của tiến trình |
-| Cgroup | memory.current/max/events, pids.current/max, CPU throttling | Limits và kernel OOM |
-| User impact | p95/p99 latency, 5xx/502, connect failures | Dịch vụ có bị ảnh hưởng không? |
+| File descriptors | Open FD count, soft/hard limit, growth rate | Remaining headroom and leak trends |
+| Socket states | `ESTABLISHED`, `CLOSE_WAIT`, `TIME_WAIT`, `LISTEN` | Connection lifecycles by PID/port |
+| Kernel networking | `ListenDrops`, `ListenOverflows`, TCP retransmits/resets | Backlog/network path pressure |
+| Outbound pools | Active/idle/pending, acquire timeouts, connect errors | Pool saturation and leaks |
+| Tomcat | `maxConnections`, current/busy threads, request/error rate | Connector/Executor bottlenecks |
+| JVM heap | Used/committed/max, GC pauses, allocation rate | Heap pressure and GC |
+| Native/direct memory | Buffer pools, NMT categories, thread counts | Rising native allocations |
+| Process/OS | RSS, `VmHWM`, `VmSwap`, memory PSI, FD types | Actual process footprint |
+| Cgroup | `memory.current`/`max`/`events`, `pids.current`/`max`, CPU throttling | Limits and kernel OOMs |
+| User impact | p95/p99 latency, 5xx/502, connect failures | Are users affected? |
 
-Các metrics cần gắn với **đúng PID, node, container, Context, ứng dụng và khung thời gian**. Nếu Pod restart, counters tích lũy reset; dashboard phải xử lý reset. Nếu chỉ có số FD toàn host mà Tomcat lỗi, chưa thể quy nguyên nhân cho JVM. Nếu process RSS tăng nhưng memory.current không tăng tương ứng, xem nguồn dữ liệu/cgroup, shared mappings và các process liên quan.
+Bind metrics to the **right PID, node, container, Context, application, and timeframe**. Pod restarts reset cumulative counters; dashboards must handle resets. Having only host-wide FD counts while Tomcat fails cannot isolate the JVM. If process RSS climbs while `memory.current` does not match, check metric/cgroup scopes, shared mappings, and sibling processes.
 
-### Một số tên metrics có thể gặp
+### Common Metric Names You May Encounter
 
 ~~~text
 process_open_fds
@@ -653,48 +653,48 @@ jvm_buffer_memory_used_bytes
 jvm_threads_live_threads
 ~~~
 
-**Tên metrics không được bảo đảm** ở mọi JMX exporter/Prometheus/Micrometer version. Ví dụ jvm_buffer_memory_used_bytes chỉ xuất hiện nếu instrumentation tương ứng được bật; process_open_fds trên Windows có thể không tồn tại hoặc có semantics khác. Luôn kiểm tra metric discovery và nhãn thực trước khi xây alert.
+**Metric names are not guaranteed** across every JMX exporter/Prometheus/Micrometer version. For instance, `jvm_buffer_memory_used_bytes` appears only when corresponding instrumentation is enabled; `process_open_fds` may not exist or may differ semantically on Windows. Verify metric discovery and real labels before writing alerts.
 
-### PromQL kiểm tra tỷ lệ FD đã dùng
+### PromQL Checking FD Usage Ratio
 
 ~~~promql
 100 * process_open_fds{job="tomcat"}
     / process_max_fds{job="tomcat"}
 ~~~
 
-Cần đảm bảo các vector khớp nhãn instance/process và mẫu số lớn hơn 0. Tỷ lệ FD gần 90% là một **tín hiệu capacity**, không phải kết luận leak. Ghép với FD growth rate, request/connection count và timeouts.
+Ensure vectors match instance/process labels and the denominator exceeds zero. Approaching 90% FDs is a **capacity signal**, not automatic proof of a leak. Pair it with FD growth rate, request/connection counts, and timeouts.
 
-### Tăng native memory nhưng throughput không tăng?
+### Native Memory Climbing While Throughput Stays Flat?
 
-Đặt đồ thị **process RSS + cgroup memory + JVM heap + BufferPool + thread count + WebSocket active sessions** cùng một trục thời gian. Nếu RSS tăng qua từng deploy trong khi load không đổi, tìm classloader/thread/resource leaks. Nếu native memory tăng cùng số active connections và giảm khi connections đóng, có thể là chi phí capacity dự kiến. Nếu RSS không giảm ngay sau GC, cũng chưa đủ chứng minh leak vì JVM allocator có thể giữ memory đã cấp phát để tái sử dụng.
+Plot **process RSS + cgroup memory + JVM heap + `BufferPool` + thread count + WebSocket active sessions** on one timeline. If RSS grows across deploys under steady load, hunt classloader/thread/resource leaks. If native memory tracks active connections and falls when connections close, it reflects expected capacity cost. If RSS does not drop immediately post-GC, that alone doesn't prove a leak because JVM allocators keep committed regions for reuse.
 
-## 20. Runbook 15 phút đầu: Tomcat đang không nhận kết nối
+## 20. First 15 Minutes Runbook: Tomcat Stops Accepting Connections
 
-### Bước 1: ghi nhận tác động và kiểm tra điều phối traffic
+### Step 1: Record Impact and Check Traffic Routing
 
-Ghi rõ thời gian UTC, service, instance/pod, đường dẫn, HTTP status/error từ proxy, request ID và thời điểm deploy mới nhất. Xem:
+Log UTC timestamp, service, instance/pod, route, HTTP status/errors from proxy, request IDs, and latest deployment time. Check:
 
-- Proxy có lỗi **upstream connect refused/timeout** hay Tomcat thực sự trả 503?
-- Sự cố chỉ ở một node, một route, một client subnet hay toàn cụm?
-- Số connection/requests, busy threads và p95/p99 latency thay đổi ra sao?
-- Có restart/OOMKilled, đứt kết nối database, thay đổi network policy hoặc certificates không?
+- Is the proxy logging **upstream connect refused/timeout**, or is Tomcat actually returning 503?
+- Is the failure isolated to one node, route, client subnet, or cluster-wide?
+- How did connection/request counts, busy threads, and p95/p99 latency shift?
+- Were there restarts/`OOMKilled`, DB disconnects, network policy changes, or certificate changes?
 
-Không suy một mã 502 đơn lẻ thành lỗi JVM. Nếu proxy không liên hệ được Tomcat, có thể là mạng, DNS, TLS, backend chưa listen, backlog hoặc cạn tài nguyên.
+Never equate a single 502 with a JVM bug. If the proxy cannot reach Tomcat, the cause could be networking, DNS, TLS, an unlistening backend, full backlog, or exhausted resources.
 
-### Bước 2: xác nhận đúng process
+### Step 2: Confirm the Right Process
 
 ~~~bash
-# Đọc danh sách Tomcat JVM nếu được phép.
+# List Tomcat JVMs if authorized.
 jcmd -l
 ps -eo pid,ppid,user,etime,%cpu,%mem,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
 
-# PID đã xác nhận là 12345 trong các ví dụ sau.
+# Assume verified PID is 12345 in subsequent examples.
 ps -p 12345 -o pid,ppid,stat,nlwp,%cpu,%mem,rss,vsz,etime
 ~~~
 
-Trong Kubernetes hoặc systemd, kiểm tra PID/process identity và CATALINA_BASE đúng instance. Các lệnh có thể hiện JVM options chứa secret nếu tổ chức cấu hình sai; **không dán raw process command line vào ticket công khai**.
+In Kubernetes or systemd, confirm PID/process identity and `CATALINA_BASE` for the target instance. Commands may reveal secrets in JVM options if poorly configured; **never paste raw process command lines into public tickets**.
 
-### Bước 3: chụp snapshot FD và socket
+### Step 3: Snapshot FDs and Sockets
 
 ~~~bash
 ls -U /proc/12345/fd | wc -l
@@ -703,275 +703,275 @@ ss -s
 ss -ltn '( sport = :8080 )'
 ss -tan state close-wait
 
-# Thống kê sockets theo PID khi có quyền và dữ liệu không nhạy cảm.
+# Socket stats per PID where authorized and non-sensitive.
 ss -tnp
 ~~~
 
-Nếu open FD gần soft limit, phân loại FD. Nếu CLOSE_WAIT tăng bền vững thuộc JVM, kiểm tra cleanup outbound. Nếu listener Recv-Q tăng, xem accept backlog và proxy upstream errors. Một snapshot không đủ; lấy mẫu lặp sau 30–60 giây để biết trend nếu môi trường cho phép.
+If open FDs near soft limits, classify FDs. If `CLOSE_WAIT` climbs steadily on the JVM, audit outbound cleanup. If listener `Recv-Q` grows, check accept backlog and proxy upstream errors. One snapshot isn't enough; re-sample after 30–60 seconds to see trends where permitted.
 
-### Bước 4: chụp snapshot memory và thread
+### Step 4: Snapshot Memory and Threads
 
 ~~~bash
 grep -E 'VmRSS|VmHWM|VmSwap|VmSize|Threads' /proc/12345/status
 grep -E 'MemAvailable|SwapFree' /proc/meminfo
 
-# Cgroup v2 nếu được mount và trỏ đúng cgroup.
+# Cgroup v2 if mounted and pointing to the right cgroup.
 cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 
-# Chỉ khi JDK tools và quyền phù hợp.
+# Only with JDK tools and appropriate permissions.
 jcmd 12345 VM.native_memory summary scale=MB
 ~~~
 
-Nếu NMT chưa được bật, lệnh NMT sẽ báo không khả dụng; **đó không phải lỗi cần sửa nóng bằng restart JVM giữa incident**. Khi thread count cao, xem pids cgroup/limits; khi memory.current gần max, đối chiếu RSS/heap/direct pools.
+If NMT wasn't enabled, NMT reports disabled; **that is not something to "fix" mid-incident by restarting the JVM**. When threads are high, inspect pids cgroup/limits; when `memory.current` hugs max, check RSS/heap/direct pools.
 
-### Bước 5: xác định hướng khắc phục trước khi chạm cấu hình
+### Step 5: Pick Remediation Direction Before Touching Config
 
-| Dấu hiệu chính | Hướng điều tra tiếp |
+| Primary signal | Next investigation step |
 |---|---|
-| FD gần limit và regular files tăng | Stream/temp/log/resource leak |
-| FD gần limit và socket CLOSE_WAIT tăng | Outbound socket/client cleanup |
-| FD cao nhưng ESTABLISHED khớp số online clients | Capacity/connect timeout, headroom và admission |
-| FD bình thường, listener backlog tăng | CPU/GC/Connector saturation hoặc burst traffic |
-| Heap bình thường, RSS + direct pool tăng | Native buffers/threads/classloader/JNI |
-| cgroup memory.events oom_kill tăng | Container memory pressure/OOM |
-| Native thread OOME và Threads/pids cao | Executor leak, stack/pids limit |
-| Connection errors outbound với TIME_WAIT cao | Client pooling, ephemeral port/NAT/conntrack |
+| FDs near limit and regular files growing | Stream/temp/log/resource leak |
+| FDs near limit and `CLOSE_WAIT` sockets growing | Outbound socket/client cleanup |
+| High FDs yet `ESTABLISHED` matches online clients | Capacity/connect timeouts, headroom, and admission control |
+| Normal FDs, growing listener backlog | CPU/GC/Connector saturation or traffic burst |
+| Normal heap, rising RSS + direct pool | Native buffers/threads/classloaders/JNI |
+| cgroup `memory.events` `oom_kill` climbs | Container memory pressure/OOM |
+| Native thread OOME and high Threads/pids | Executor leak, stack/pids limits |
+| Outbound connect errors with high `TIME_WAIT` | Client pooling, ephemeral ports/NAT/conntrack |
 
-### Bước 6: giảm tác động có kiểm soát
+### Step 6: Mitigate Impact Safely
 
-Cân nhắc rate/admission limit, tạm dừng traffic gây leak, cô lập một node lỗi, rollback deployment mới, scale trong phạm vi tài nguyên còn lại hoặc restart có **draining** sau khi thu thập đủ chứng cứ. Thay đổi phải có tiêu chí hồi phục, kế hoạch rollback và theo dõi metrics. **Không tăng toàn bộ FD/threads/connections/memory limits cùng lúc**, vì một loại tài nguyên được nới có thể đẩy tải sang loại khác.
+Consider rate/admission limits, pausing leaky traffic, isolating a single bad node, rolling back recent releases, scaling within remaining headroom, or restarting with **draining** after capturing evidence. Changes need recovery criteria, rollback plans, and metric tracking. **Never raise every FD/thread/connection/memory cap at once**, because relaxing one limit pushes load onto the next bottleneck.
 
-## 21. Tình huống A: Too many open files sau một đợt upload
+## 21. Scenario A: `Too many open files` After an Upload Surge
 
-**Bối cảnh:** API POST /documents/upload ở Tomcat nhận nhiều file. Sau khoảng một giờ, người dùng nhận 503, log báo Too many open files và file log mới không mở được.
+**Context:** Tomcat's `POST /documents/upload` receives many files. After an hour, users see 503s, logs print `Too many open files`, and new log files fail to open.
 
-Quan sát giả định:
+Hypothetical observations:
 
 ~~~text
-Tomcat process open FD      8.100
-Process soft RLIMIT_NOFILE  8.192
+Tomcat process open FD      8,100
+Process soft RLIMIT_NOFILE  8,192
 Active HTTP connections    400
-JVM heap used              vẫn bình thường
-Open regular file FDs      tăng sau mỗi upload fail
+JVM heap used              still normal
+Open regular file FDs      rising after every failed upload
 ~~~
 
-**Phân tích:** FD count cao không được giải thích bằng 400 HTTP connections; regular file descriptors tăng có thể do stream/parser/upload staging không được đóng ở nhánh exception.
+**Analysis:** 8,100 FDs cannot be explained by 400 HTTP connections; rising regular-file FDs indicate streams/parsers/upload staging are not closed on exception paths.
 
-**Các bước:**
+**Steps:**
 
-1. Xác định instance thật và timestamp sự cố; tránh xoá file/log ngay khi incident đang diễn ra.
-2. Đếm và phân loại FD theo PID trong môi trường được phép; tìm loại path/temp file nào tăng.
-3. Đối chiếu upload success/failure, cancellation và tần suất exception.
-4. Tìm trong code: stream không nằm trong try-with-resources, temp file không được dọn ở finally/onError, cleanup chỉ ở success.
-5. Giới hạn upload concurrent và tổng byte, giữ temp storage có quota.
-6. Sửa resource lifecycle, kiểm thử lỗi/cancel/timeout và xác nhận FD trở về baseline.
-7. Chỉ tăng RLIMIT_NOFILE nếu capacity còn thiếu sau khi đã xử lý leak và đo peak thật.
+1. Confirm target instance and incident start time; avoid deleting files/logs mid-incident.
+2. Count and classify FDs by PID in an authorized shell; spot which paths/temp files climb.
+3. Align with upload success/failure rates, cancellations, and exception spikes.
+4. Audit code: streams outside `try-with-resources`, temp files skipped in `finally`/`onError`, cleanup running only on success.
+5. Cap concurrent uploads and total bytes; keep temp storage under quotas.
+6. Fix resource lifecycles, test error/cancel/timeout paths, and verify FDs return to baseline.
+7. Raise `RLIMIT_NOFILE` only if legitimate capacity falls short after fixing leaks and measuring real peaks.
 
-**Không** cho rằng việc thêm 32 GiB heap sẽ giải quyết EMFILE. Heap và FD là giới hạn khác nhau.
+**Never** think adding 32 GiB of heap will cure `EMFILE`. Heap and FDs are completely separate limits.
 
-## 22. Tình huống B: CLOSE_WAIT tăng do outbound HTTP client
+## 22. Scenario B: Rising `CLOSE_WAIT` from an Outbound HTTP Client
 
-**Bối cảnh:** Một Servlet gọi dịch vụ thanh toán qua HTTP. Service phía xa thường đóng kết nối sau timeout; phía Tomcat tích lũy hàng nghìn CLOSE_WAIT.
+**Context:** A Servlet calls a payment service over HTTP. The remote service drops idle/timed-out connections while Tomcat accumulates thousands of `CLOSE_WAIT` sockets.
 
-Số liệu minh họa:
+Illustrative metrics:
 
 ~~~text
-Web traffic                      ổn định
-Tomcat FD count                  tăng đều
-Outbound socket CLOSE_WAIT       tăng trên cùng remote destination
-Connection pool active/pending   tăng bất thường
-Connector inbound connections    chưa chạm maxConnections
+Web traffic                      steady
+Tomcat FD count                  climbing steadily
+Outbound socket CLOSE_WAIT       rising toward same remote destination
+Connection pool active/pending   rising abnormally
+Connector inbound connections    well below maxConnections
 ~~~
 
-**Giả thuyết:** HTTP client/response stream chưa được đóng đúng trong nhánh error, hoặc pool không giải phóng connection. Nhưng phải xác minh PID/port và thư viện: CLOSE_WAIT ngắn có thể là trạng thái thoáng qua hoàn toàn hợp lệ.
+**Hypothesis:** HTTP client/response streams are not closed cleanly on error paths, or the pool fails to release connections. Verify PID/ports and library behavior first: brief `CLOSE_WAIT` can be normal transient state.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Phân loại sockets theo remote IP/port, trạng thái và tiến trình.
-2. Đọc pool active/idle/leased/pending metrics, timeout và request error rate.
-3. Kiểm tra response body/stream có được consume hoặc close đúng theo client library hay không.
-4. Xem code retry: có tạo request mới trước khi đóng response trước đó?
-5. Chuẩn hoá client lifecycle, timeout và bounded pool; thử dưới downstream failure injection.
-6. Theo dõi FD và CLOSE_WAIT sau khi traffic giảm, không chỉ sau một restart.
+1. Group sockets by remote IP/port, state, and PID.
+2. Check pool active/idle/leased/pending metrics, timeouts, and error rates.
+3. Verify response bodies/streams are consumed or closed properly per client library rules.
+4. Audit retry code: does it issue a new request without closing the prior response?
+5. Standardize client lifecycles, timeouts, and bounded pools; test under downstream fault injection.
+6. Monitor FDs and `CLOSE_WAIT` after traffic drops, not just right after a restart.
 
-Tăng maxConnections của Tomcat Connector **không giải quyết** leak outbound. Nếu phải giảm tác động bằng restart, thực hiện drain theo runbook vì có thể mất WebSocket sessions và các request đang chạy.
+Raising Tomcat Connector `maxConnections` **does not fix** outbound leaks. If mitigating via restart, drain gracefully per runbook so WebSocket sessions and in-flight requests are protected.
 
-## 23. Tình huống C: Direct buffer memory OOME khi heap còn trống
+## 23. Scenario C: Direct Buffer Memory OOME While Heap Has Space
 
-**Bối cảnh:** Một ứng dụng streaming qua Tomcat NIO, dùng direct ByteBuffers và WebSocket messages. Khi throughput tăng, log xuất hiện Direct buffer memory trong khi heap chỉ sử dụng 55% Xmx.
+**Context:** A Tomcat NIO streaming app uses direct `ByteBuffer`s and WebSocket messages. As throughput climbs, logs throw `Direct buffer memory` while heap sits at only 55% of `Xmx`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Heap max                   1.5 GiB
 Heap used                  0.8 GiB
-Direct pool used           tăng theo active streams
-RSS                        tăng nhanh
-Process FD                 dưới giới hạn
+Direct pool used           climbing with active streams
+RSS                        climbing rapidly
+Process FD                 below limit
 ~~~
 
-**Giải thích:** Direct buffer memory nằm ngoài Java heap. Nếu code/transport giữ buffer lâu hoặc số streams/messages đang chờ không giới hạn, direct pool hoặc native memory có thể cạn. FD dưới limit không loại trừ lỗi.
+**Explanation:** Direct buffer memory sits off-heap. If code/transport holds buffers too long or unbounded streams/messages queue up, the direct pool or native memory runs dry. Having spare FDs does not rule out this error.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Xác minh exception đầy đủ, JDK và chính sách direct memory hiện hành.
-2. Theo dõi BufferPoolMXBean, RSS, cgroup memory, active streams, send queue và message sizes.
-3. Tìm allocations hoặc buffer ownership; xác minh buffer được giải phóng khi connection close/failure.
-4. Đặt bounded in-flight messages/bytes và slow-consumer policy, giảm buffer retention.
-5. Kiểm thử MaxDirectMemorySize, Xmx và native headroom **cùng nhau** theo canary.
-6. Đo response latency và throughput để không sửa OOME bằng cách làm tất cả request chậm hơn.
+1. Inspect the full exception, JDK version, and active direct-memory settings.
+2. Monitor `BufferPoolMXBean`, RSS, cgroup memory, active streams, send queues, and message sizes.
+3. Trace buffer allocations/ownership; confirm release when connections close or fail.
+4. Enforce bounded in-flight messages/bytes and slow-consumer drop/close policies to cut buffer retention.
+5. Canary-test `MaxDirectMemorySize`, `Xmx`, and native headroom **together**.
+6. Measure response latency and throughput so you don't "fix" OOME by slowing every request.
 
-Đừng gọi System.gc() sau mỗi request để “giải phóng direct memory”; đó không phải chiến lược resource lifecycle và có thể gây latency/GC overhead lớn.
+Never call `System.gc()` after every request to "free direct memory"; it is not a lifecycle strategy and adds severe latency/GC overhead.
 
-## 24. Tình huống D: unable to create native thread sau redeploy
+## 24. Scenario D: `unable to create native thread` After Redeploys
 
-**Bối cảnh:** Sau vài lần redeploy WAR, Tomcat tạo thread mới thất bại. Heap và FD chưa quá cao, nhưng thread count tăng theo từng lần deploy.
+**Context:** After several WAR redeployments, Tomcat fails to spawn new threads. Heap and FDs aren't maxed out, yet thread counts climb with each deploy.
 
-**Giả thuyết:** Mỗi phiên bản WAR tạo ScheduledExecutorService hoặc thread nền mà không shutdown; classloader cũ bị giữ bởi thread còn sống. Ngoài ra pids cgroup có thể đã gần limit.
+**Hypothesis:** Each WAR spins up a `ScheduledExecutorService` or background thread without shutting it down; old classloaders stay pinned by live threads. Also cgroup `pids` may be nearing its limit.
 
-**Cách điều tra:**
+**Investigation:**
 
-1. So sánh thread count trước/sau deploy, chú ý thread names, stacks và lifecycle.
-2. Đọc /proc/PID/status, /proc/PID/task và pids.current/max của đúng cgroup.
-3. Dùng Thread.print/JFR có kiểm soát để xác định thread tạo bởi ứng dụng/libraries.
-4. Kiểm tra ContextListener/PreDestroy/managed lifecycle và executor shutdown/awaitTermination.
-5. Kiểm tra metaspace và NMT Thread/Class categories nếu đã bật.
-6. Đưa bản sửa vào staging và chạy nhiều chu kỳ deploy/redeploy với cùng số threads.
+1. Compare thread counts before/after deploys, checking names, stacks, and lifecycles.
+2. Inspect `/proc/PID/status`, `/proc/PID/task`, and `pids.current`/`max` of the exact cgroup.
+3. Run controlled `Thread.print`/JFR to identify threads spawned by apps/libraries.
+4. Audit `ContextListener`/`PreDestroy`/managed lifecycles and executor `shutdown`/`awaitTermination`.
+5. Check metaspace and NMT `Thread`/`Class` categories if enabled.
+6. Apply fixes in staging and run multiple deploy/redeploy cycles verifying flat thread counts.
 
-Không cố chữa bằng cách tăng maxThreads/Executor của Tomcat hoặc giảm -Xss cực thấp nếu nguồn tăng threads đến từ những executor mất kiểm soát.
+Do not patch this by raising Tomcat `maxThreads`/Executors or dropping `-Xss` ultra-low if runaway executors cause the thread climb.
 
-## 25. Tình huống E: JVM bị OOMKilled mà không có Java exception
+## 25. Scenario E: JVM `OOMKilled` Without Any Java Exception
 
-**Bối cảnh:** Pod Tomcat memory limit 2 GiB. Java heap used chỉ 850 MiB, nhưng Pod bị OOMKilled lúc traffic tăng. Log Java dừng đột ngột, không có OutOfMemoryError.
+**Context:** Tomcat Pod has a 2 GiB memory limit. Java heap used is only 850 MiB, yet the Pod gets `OOMKilled` under traffic spikes. Java logs stop abruptly with no `OutOfMemoryError`.
 
-Số liệu giả định:
+Hypothetical numbers:
 
 ~~~text
 memory.max               2 GiB
-memory.current           ~2 GiB trước kill
+memory.current           ~2 GiB before kill
 memory.events oom_kill   +1
 Process RSS              ~1.8 GiB
 Heap used                ~850 MiB
 Threads                  ~650
 ~~~
 
-**Nhận định:** Đây là dấu hiệu **kernel/cgroup OOM**, không phải chắc chắn heap leak. Phần ngoài heap có thể gồm direct buffers, metaspace, stacks, JVM internals, file-backed pages và memory của workload cùng cgroup.
+**Assessment:** Clear **kernel/cgroup OOM** signature, not necessarily a heap leak. Off-heap memory may include direct buffers, metaspace, stacks, JVM internals, file-backed pages, and co-located cgroup consumers.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Xác nhận Pod reason/OOMKilled và memory.events; kiểm tra restart timestamps.
-2. So sánh process RSS, heap/GC, direct pool, thread count và các native allocations khác.
-3. Kiểm tra memory.current/max/stat và cgroup có chứa process phụ hay sidecar không.
-4. Nếu NMT đã bật, so sánh Thread/Class/Other; chấp nhận rằng NMT không đo mọi vùng native.
-5. Giảm concurrency/buffer footprint hoặc tăng memory limit/headroom có căn cứ.
-6. Bảo đảm Xmx và phần native budget không cùng tiêu hết container limit.
-7. Chạy canary/soak test và kiểm tra memory.events không tăng dưới tải tương đương.
+1. Confirm Pod `OOMKilled` reason and `memory.events`; align restart timestamps.
+2. Compare process RSS, heap/GC, direct pools, thread counts, and native allocations.
+3. Check `memory.current`/`max`/`stat` and whether sidecars or helper processes share the cgroup.
+4. If NMT was enabled, check `Thread`/`Class`/`Other` while remembering NMT excludes some native memory.
+5. Reduce concurrency/buffer footprints or raise memory limits/headroom with evidence.
+6. Ensure `Xmx` plus the native budget never exhausts the container cap.
+7. Run canary/soak tests and confirm `memory.events` stays clean under matched load.
 
-Không kích hoạt heap dump hàng gigabyte trên mọi pod lúc CPU/disk đang bão hòa chỉ để tìm một lỗi có thể nằm ngoài Java heap.
+Never trigger multi-gigabyte heap dumps across every pod during CPU/disk saturation just to hunt an issue likely sitting off-heap.
 
-## 26. Tình huống F: resource leak xuất hiện sau nhiều lần reload WAR
+## 26. Scenario F: Resource Leaks Emerging After Repeated WAR Reloads
 
-**Bối cảnh:** Cùng một Tomcat instance chạy hàng tuần với lượng traffic tương đương. Mỗi lần redeploy /orders, RSS và số thread tăng một chút, trong khi heap used sau full GC có thể tăng hoặc không. Số socket outbound cũng tăng theo từng bản WAR.
+**Context:** One Tomcat instance runs weekly under steady traffic. Every `/orders` redeploy bumps RSS and thread counts slightly, while post-full-GC heap may or may not rise. Outbound sockets also climb per WAR version.
 
-**Giả thuyết:** Classloader của phiên bản cũ vẫn còn được tham chiếu bởi threads, JDBC drivers, timers, caches, static registries hoặc logging appenders. Một số object/tài nguyên tiếp tục tồn tại ngoài vòng đời Context.
+**Hypothesis:** Old-version classloaders stay referenced by threads, JDBC drivers, timers, caches, static registries, or logging appenders, keeping old objects/resources alive past Context lifetimes.
 
-**Cách kiểm chứng:**
+**Verification steps:**
 
-1. Lấy baseline trước deploy: thread count, FD count/type, BufferPool, heap/classes, RSS, cgroup memory.
-2. Deploy lại một lần trong staging, giữ traffic gần tương đương, đọc lại metrics.
-3. Lặp ba đến năm lần để xem mức tăng là một bước tạm thời hay **xu hướng tích lũy**.
-4. Đối chiếu Thread.print/NMT, warnings từ Tomcat liên quan webapp stop, classloader instances và application cleanup hooks.
-5. Xác định resources thuộc WAR cũ (classloader, thread name, logger, outbound pool); **không** lấy việc RSS không giảm ngay làm bằng chứng duy nhất.
-6. Bổ sung shutdown/close/unregister tại đúng lifecycle, xử lý exceptions khi dọn tài nguyên và có timeout cho background tasks.
-7. Chạy lại soak/redeploy test, xác nhận resource count ổn định và không ảnh hưởng những WAR khác trên cùng JVM.
+1. Capture pre-deploy baseline: thread count, FD count/types, `BufferPool`, heap/classes, RSS, cgroup memory.
+2. Redeploy once in staging under matching traffic and re-measure.
+3. Repeat 3–5 times to separate a one-time step from an **accumulating trend**.
+4. Cross-check `Thread.print`/NMT, Tomcat webapp-stop warnings, classloader instances, and app cleanup hooks.
+5. Pinpoint old-WAR resources (classloader, thread names, loggers, outbound pools); **never** rely on non-dropping RSS as sole proof.
+6. Add shutdown/close/unregister logic in proper lifecycle hooks, handle cleanup exceptions, and enforce task timeouts.
+7. Re-run soak/redeploy tests confirming flat resource counts without harming sibling WARs on the same JVM.
 
-**Giới hạn chẩn đoán:** Heap dump có thể hữu ích để xác định references giữ classloader nhưng không phản ánh toàn bộ native memory; NMT có thể chỉ ra tăng trong Class/Thread categories nhưng không tự xác định code nào giữ references. Hai nguồn dữ liệu bổ sung nhau.
+**Diagnostic limitation:** Heap dumps reveal references pinning classloaders yet miss full native memory; NMT flags rising `Class`/`Thread` categories yet cannot identify offending code paths. Both tools complement each other.
 
-## 27. Hướng sửa theo loại giới hạn, tránh chữa sai lớp
+## 27. Fix by Limit Type—Avoid Treating the Wrong Layer
 
-| Nguyên nhân đã xác minh | Can thiệp ưu tiên | Không nên làm như biện pháp duy nhất |
+| Verified root cause | Priority intervention | Do NOT rely on as sole fix |
 |---|---|---|
-| File/stream FD leak | Close/cleanup đúng nhánh success/error/cancel | Chỉ tăng ulimit |
-| Outbound pool leak | Trả connection/response về pool, bounded concurrency | Tăng Tomcat maxConnections |
-| Số WebSocket hợp lệ vượt capacity | Admission, per-user limit, scale và tăng FD/memory budget có kiểm chứng | Cấm đo socket, tăng mọi giới hạn |
-| Ephemeral ports/NAT cạn | Connection reuse/pool, hạn chế churn và retries, kiểm tra gateway | Chỉnh sysctl TIME_WAIT tùy tiện |
-| Accept backlog saturation | Kiểm tra capacity/CPU/GC, maxConnections/acceptCount và proxy limits | Tăng backlog vô hạn |
-| Direct buffers tăng | Bounded queues, đúng buffer lifecycle, cấu hình native headroom | Tăng -Xmx |
-| Nhiều native threads | Dọn Executor/threads, pids budget, thread-pool design | Hạ -Xss cực thấp |
-| Metaspace/classloader leak | Sửa lifecycle/references giữ WAR cũ | Chỉ tăng MaxMetaspaceSize |
-| cgroup OOMKilled | Phân loại heap/native/cache/process, thêm headroom hoặc giảm tải | Kết luận heap leak chỉ từ OOMKilled |
-| Log handler không mở file | Xem FD/disk/permissions và logger lifecycle | Tắt toàn bộ logging |
+| File/stream FD leak | Close/clean up on success/error/cancel paths | Only raising `ulimit` |
+| Outbound pool leak | Return connections/responses to pool; bound concurrency | Raising Tomcat `maxConnections` |
+| Valid WebSocket count exceeds capacity | Admission control, per-user limits, scaling, verified FD/memory budgets | Skipping socket measurements, raising all caps |
+| Ephemeral port/NAT exhaustion | Connection reuse/pooling, curbing churn and retries, checking gateways | Arbitrary `TIME_WAIT` sysctl tweaks |
+| Accept backlog saturation | Check CPU/GC/capacity, `maxConnections`/`acceptCount`, and proxy limits | Unbounded backlog increases |
+| Direct buffer growth | Bounded queues, proper buffer lifecycles, native headroom | Raising `-Xmx` |
+| Excessive native threads | Clean up Executors/threads, `pids` budgets, pool sizing | Dropping `-Xss` ultra-low |
+| Metaspace/classloader leak | Fix lifecycles/references retaining old WARs | Only raising `MaxMetaspaceSize` |
+| cgroup `OOMKilled` | Classify heap/native/cache/processes, add headroom or shed load | Assuming `OOMKilled` means heap leak |
+| Log handler fails to open files | Check FDs/disk/permissions and logger lifecycles | Disabling all logging |
 
-Một giải pháp tốt phải **giảm tốc độ tăng tài nguyên bất thường** hoặc chứng minh tài nguyên được tiêu thụ hợp lệ trong capacity budget. Restart chỉ làm giảm triệu chứng nhất thời nếu code tiếp tục leak. Ngược lại, không nên trì hoãn mitigation như drain/restart khi người dùng đang bị ảnh hưởng nghiêm trọng, miễn là đã lưu đủ chứng cứ theo chính sách.
+A solid fix **stops abnormal resource climb** or proves legitimate usage fits within capacity budgets. Restarts offer only fleeting relief if code keeps leaking. Conversely, never delay draining/restarting during severe customer impact once sufficient policy-compliant evidence is captured.
 
-## 28. Kiểm thử hồi quy và soak test có kiểm soát
+## 28. Controlled Regression and Soak Testing
 
-Các leak thường chỉ lộ sau hàng nghìn request, nhiều giờ giữ connection hoặc vài đợt redeploy. Unit test đóng stream là cần thiết nhưng **chưa đủ** để chứng minh toàn runtime không leak.
+Leaks often surface only after thousands of requests, hours of open connections, or multiple redeployments. Unit tests closing streams are necessary yet **insufficient** to prove a full runtime is leak-free.
 
-### Ma trận test
+### Test Matrix
 
-| Phép thử | Kịch bản | Điều kiện đạt |
+| Test | Scenario | Pass criteria |
 |---|---|---|
-| HTTP keep-alive | Nhiều clients gửi request lặp lại | FD/socket ổn định theo active connections |
-| WebSocket idle | Tăng số connection, giữ idle rồi đóng | FD/queues giảm sau đóng và timeout |
-| Upload success/failure | File nhỏ/lớn, parser reject, client cancel | Không còn open file/temp leak theo thời gian |
-| Outbound downstream timeout | DB/API giả lập chậm/lỗi | Pool active/pending trở lại baseline |
-| Exception path | Exception ở giữa đọc/ghi file hoặc JDBC | Các resources vẫn được close |
-| High connection churn | Nhiều kết nối ngắn có giới hạn | Không cạn ephemeral port/NAT và retry budget |
-| Native buffer stress | Streaming message lớn trong quota | Direct pool/RSS có trần kiểm soát |
-| Multi-redeploy | Nhiều vòng stop/start Context | Thread/FD/classloader không tăng tích lũy |
-| Rolling restart | Drain một node khi vẫn có traffic | Reconnect có backoff, node còn lại đủ headroom |
-| Memory pressure | Tăng tải đến ngưỡng được phép | Có backpressure thay vì OOMKilled |
+| HTTP keep-alive | Clients sending repeated requests | FDs/sockets stay steady with active connections |
+| WebSocket idle | Ramp connections, hold idle, then close | FDs/queues drop cleanly post-close and timeout |
+| Upload success/failure | Small/large files, parser rejects, client cancels | Zero lingering open file/temp leaks over time |
+| Outbound downstream timeout | Simulated slow/failing DB/API | Pool active/pending returns to baseline |
+| Exception paths | Faults injected mid-file read/write or JDBC call | Resources still close cleanly |
+| High connection churn | Bounded bursts of short-lived connections | Ephemeral ports/NAT and retry budgets hold up |
+| Native buffer stress | Large message streaming within quota | Direct pool/RSS stays under capped ceilings |
+| Multi-redeploy | Repeated Context stop/start cycles | Threads/FDs/classloaders do not accumulate |
+| Rolling restart | Drain one node under active traffic | Reconnects use backoff; remaining nodes keep headroom |
+| Memory pressure | Ramp load up to safe threshold | Graceful backpressure instead of `OOMKilled` |
 
-### Tiêu chí đo
+### Measurement Rules
 
-1. So sánh **cùng load profile và cùng phiên bản runtime**.
-2. Đọc open FD, các loại FD, socket states, count theo outbound destination.
-3. Đọc process RSS, direct BufferPool, JVM heap/GC, thread count, memory.events.
-4. Đọc Tomcat connections/busy threads, request p99 và 5xx.
-5. Sau khi dừng tải/đóng client, theo dõi đủ lâu để timeout/GC/cleanup có cơ hội hoạt động.
-6. Lặp lại ở nhiều vòng để phân biệt cache warm-up với leak bền vững.
-7. Không mặc định RSS phải về đúng số byte ban đầu: memory allocator/JVM có thể giữ committed regions để tái sử dụng.
-8. Nếu resource vẫn tăng không có giới hạn qua nhiều vòng, thu thập stack/heap/NMT theo quy trình và khoanh vùng component.
+1. Compare under **identical load profiles and runtime versions**.
+2. Track open FDs, FD types, socket states, and counts per outbound destination.
+3. Track process RSS, direct `BufferPool`, JVM heap/GC, thread counts, and `memory.events`.
+4. Track Tomcat connections/busy threads, request p99, and 5xx.
+5. After stopping load/closing clients, wait long enough for timeouts/GC/cleanup to execute.
+6. Repeat across multiple cycles to separate cache warm-up from sustained leaks.
+7. Never demand RSS return to the exact starting byte: allocators/JVMs retain committed regions for reuse.
+8. If resources climb unboundedly across cycles, capture stacks/heap/NMT per procedure to isolate the component.
 
-**Chỉ chạy load/soak test trên môi trường được cấp quyền, có quota và tiêu chí dừng.** Không gửi hàng vạn socket hoặc payload lớn vào production chỉ để tái hiện EMFILE/OOM.
+**Run load/soak tests strictly in authorized environments with quotas and stop criteria.** Never blast tens of thousands of sockets or huge payloads at production just to reproduce `EMFILE`/OOM.
 
-### Một phép đo giúp phân biệt leak và capacity
+### A Measurement Separating Leaks from Capacity
 
-Ví dụ tải tăng từ 1.000 lên 3.000 WebSocket connections, FD tăng gần tương ứng; sau khi disconnect, FD giảm về mức ban đầu trừ một số kết nối pool vẫn sống. Đây có thể là hành vi hợp lệ. Nếu sau mỗi chu kỳ open/close số FD “đáy” tăng từ 200 lên 400 rồi 600 dù không có connection đang chạy, đó là tín hiệu leak cần tìm nguyên nhân.
+Suppose traffic ramps from 1,000 to 3,000 WebSocket connections and FDs climb proportionally; after clients disconnect, FDs return near baseline aside from pooled connections. That looks like valid capacity scaling. If after every open/close cycle the "floor" FD count rises from 200 to 400 to 600 with zero active clients, that is a leak requiring root-cause tracing.
 
-## 29. Checklist production: bảo vệ FD, socket và native memory
+## 29. Production Checklist: Protecting FDs, Sockets, and Native Memory
 
-1. Xác định đúng Tomcat PID, CATALINA_BASE, Context, JVM vendor/version và node/container.
-2. Đo **số FD mở thực**, soft/hard RLIMIT_NOFILE và phân loại file/socket/pipe.
-3. Không dùng FDSize làm FD count hoặc dùng ulimit của shell thay cho limit của process.
-4. Phân biệt EMFILE với ENFILE qua số liệu process/system.
-5. Theo dõi socket states theo đúng network namespace và ownership, không nhầm TIME_WAIT với FD leak.
-6. Theo dõi CLOSE_WAIT dài hạn cùng lỗi downstream và pool active/leased/pending.
-7. Bảo vệ outbound clients bằng connection reuse, bounded pools, timeouts và retry budgets.
-8. Đặt admission/concurrency/connection limits cho HTTP, WebSocket và những route tốn tài nguyên.
-9. Tính headroom FD đủ cho peak, failover, TLS/reconnect burst và file/log/temp resources.
-10. Theo dõi RSS, VmHWM, cgroup memory.current/max/events song song với JVM heap/GC.
-11. Theo dõi direct buffer pools, thread count, metaspace và NMT nếu đã bật.
-12. Không cấp -Xmx hoặc direct memory budget bằng toàn bộ container memory limit.
-13. Xác minh pids cgroup và native thread budget trước khi tăng Executor/maxThreads.
-14. Đảm bảo stream, socket, JDBC Connection, AsyncContext và temporary resources được cleanup trên mọi nhánh lỗi.
-15. Đảm bảo logger, schedulers, background executors và classloader-dependent resources được shutdown khi redeploy.
-16. Giám sát ListenDrops/ListenOverflows, client resets, upstream connect failures và 5xx ở proxy.
-17. Kiểm tra connection churn, ephemeral port range và NAT/conntrack khi outbound connect lỗi.
-18. Có dashboard cùng nhãn/time cho user impact, Tomcat Connector, JVM, process và cgroup.
-19. Có cảnh báo dựa trên **xu hướng và headroom**, không chỉ một snapshot hoặc ngưỡng chung cho mọi service.
-20. Không bật remote JMX công khai để lấy metrics; bảo vệ endpoint giám sát và dữ liệu diagnostic.
-21. Hạn chế quyền truy cập lsof, /proc, JFR, heap dump và crash logs vì chúng có thể chứa thông tin nhạy cảm.
-22. Chạy test nhiều connection, cancel/upload error, downstream failure và redeploy nhiều vòng trong staging.
-23. Khi incident, thu thập bằng chứng nhẹ trước; không ép heap dump hoặc profiling nặng không có kế hoạch.
-24. Chọn một thay đổi mỗi lần, có canary, rollback và chứng minh sau sửa resource trend đã ổn định.
+1. Identify exact Tomcat PID, `CATALINA_BASE`, Context, JVM vendor/version, and node/container.
+2. Measure **actual open FDs**, soft/hard `RLIMIT_NOFILE`, and file/socket/pipe breakdown.
+3. Never treat `FDSize` as FD count or shell `ulimit` as the service process's limit.
+4. Distinguish `EMFILE` from `ENFILE` using process and system metrics.
+5. Track socket states within the exact network namespace and PID, never confusing `TIME_WAIT` with FD leaks.
+6. Track sustained `CLOSE_WAIT` alongside downstream errors and pool active/leased/pending counts.
+7. Protect outbound clients with connection reuse, bounded pools, timeouts, and retry budgets.
+8. Enforce admission/concurrency/connection caps for HTTP, WebSocket, and heavy routes.
+9. Budget FD headroom for peaks, failover, TLS/reconnect bursts, and file/log/temp handles.
+10. Monitor RSS, `VmHWM`, and cgroup `memory.current`/`max`/`events` alongside JVM heap/GC.
+11. Monitor direct buffer pools, thread counts, metaspace, and NMT if enabled.
+12. Never set `-Xmx` or direct-memory budgets equal to the entire container memory limit.
+13. Verify cgroup `pids` and native thread budgets before raising `Executor`/`maxThreads`.
+14. Ensure streams, sockets, JDBC `Connection`s, `AsyncContext`, and temp resources clean up on all error paths.
+15. Ensure loggers, schedulers, background executors, and classloader-bound resources shut down on redeploy.
+16. Monitor `ListenDrops`/`ListenOverflows`, client resets, upstream connect failures, and proxy 5xxs.
+17. Check connection churn, ephemeral port ranges, and NAT/conntrack when outbound connects fail.
+18. Share unified labels/time axes across user impact, Tomcat Connectors, JVM, process, and cgroups.
+19. Alert on **trends and headroom** rather than single snapshots or generic cluster-wide constants.
+20. Never expose public remote JMX for metrics; secure monitoring endpoints and diagnostic outputs.
+21. Restrict access to `lsof`, `/proc`, JFR, heap dumps, and crash logs due to sensitive data.
+22. Test high connections, canceled/errored uploads, downstream failures, and repeated redeploys in staging.
+23. During incidents, gather lightweight evidence first; never trigger heavy dumps/profiling recklessly.
+24. Change one variable at a time with canary, rollback, and proof that resource trends stabilized.
 
-## 30. Tài liệu tham khảo
+## 30. References
 
 - Apache Tomcat 10.1 — HTTP Connector Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
 - Apache Tomcat 10.1 — Executor Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html
@@ -979,18 +979,18 @@ Ví dụ tải tăng từ 1.000 lên 3.000 WebSocket connections, FD tăng gần
 - Apache Tomcat 10.1 — Monitoring and Management: https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html
 - Linux proc PID limits: https://man7.org/linux/man-pages/man5/proc_pid_limits.5.html
 - Linux proc PID fd: https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html
-- Linux ss manual: https://man7.org/linux/man-pages/man8/ss.8.html
-- Linux getrlimit/setrlimit: https://man7.org/linux/man-pages/man2/getrlimit.2.html
+- Linux `ss` manual: https://man7.org/linux/man-pages/man8/ss.8.html
+- Linux `getrlimit`/`setrlimit`: https://man7.org/linux/man-pages/man2/getrlimit.2.html
 - Linux socket TCP states: https://man7.org/linux/man-pages/man7/tcp.7.html
-- Linux cgroup v2 (memory, CPU và pids): https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html
+- Linux cgroup v2 (memory, CPU, and pids): https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html
 - Oracle Java 21 — Native Memory Tracking: https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html
-- Java SE — BufferPoolMXBean: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html
-- Java SE — java.net.http HttpClient: https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html
+- Java SE — `BufferPoolMXBean`: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html
+- Java SE — `java.net.http.HttpClient`: https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html
 
-Các đường dẫn là điểm bắt đầu tra cứu, không xác nhận môi trường đang chạy bản Tomcat/JDK/kernel tương ứng. Hãy đối chiếu tài liệu đúng nhánh/bản vá, Connector handler (NIO, HTTP/2, TLS), startup wrapper, cgroup v1/v2, container runtime và networking policy trước khi thay bất kỳ thông số nào.
+Links are starting points for verification and do not assert which Tomcat/JDK/kernel version you run. Always verify against your exact patch level, Connector handler (NIO, HTTP/2, TLS), startup wrapper, cgroup v1/v2, container runtime, and network policies before changing settings.
 
-## Kết luận
+## Conclusion
 
-**File descriptor, socket và native memory là những ngân sách riêng nhưng có thể làm nhau cạn nhanh hơn** trong một JVM Tomcat. Một socket thường cần FD và buffers; một workload nhiều connections có thể tăng cả FD, RSS và kernel memory; một executor tạo thread không giới hạn có thể chạm native/pids limit dù Java heap còn trống. Ngược lại, nhiều TIME_WAIT không tự chứng minh FD leak, và RSS cao không thể kết luận chỉ từ -Xmx.
+**File descriptors, sockets, and native memory are separate budgets that can accelerate each other's exhaustion** inside a Tomcat JVM. One socket typically consumes an FD and buffers; connection-heavy workloads climb in FDs, RSS, and kernel memory simultaneously; unbounded executors hit native/pids caps even with plenty of free heap. Conversely, high `TIME_WAIT` does not prove an FD leak, and high RSS cannot be diagnosed from `-Xmx` alone.
 
-Khi sự cố xảy ra, hãy xác nhận **đúng tài nguyên đã cạn**, đọc các giới hạn và số liệu thực ở **process, JVM, cgroup, Connector và network**, rồi phân biệt **tải hợp lệ vượt capacity** với **resource leak hoặc connection churn bất thường**. Giải pháp lâu dài là vòng đời đóng tài nguyên đúng, bounded concurrency, timeout, retries có kiểm soát, ngân sách native/FD có headroom và kiểm thử sau lỗi/redeploy. **Tăng limit chỉ có ý nghĩa khi nguyên nhân được hiểu và khả năng CPU/RAM/network đi kèm đã được tính đủ**.
+When incidents strike, verify **which resource actually ran out**, read real limits and metrics across **process, JVM, cgroup, Connector, and network**, and distinguish **legitimate load exceeding capacity** from **resource leaks or abnormal connection churn**. Durable fixes require proper close lifecycles, bounded concurrency, timeouts, controlled retries, headroom-backed native/FD budgets, and failure/redeploy testing. **Raising limits helps only when the cause is understood and supporting CPU/RAM/network capacity is accounted for.**

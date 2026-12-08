@@ -1,205 +1,205 @@
-# Đánh giá khả năng điều khiển đầu vào và quan sát kết quả
+# Evaluating Input Controllability and Result Observability
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích khả năng kiểm thử (testability) và vai trò của khả năng điều khiển (controllability) cùng khả năng quan sát (observability).
-- Đánh giá mức độ dễ dàng thiết lập đầu vào, trạng thái và điều kiện cần thiết để kích hoạt hành vi.
-- Đánh giá mức độ dễ dàng nhận biết kết quả, trạng thái cuối, lỗi và tác động phụ của một thao tác.
-- Xác định các rào cản testability trong thiết kế, API, dữ liệu, môi trường và quy trình vận hành.
-- Đề xuất cải tiến thiết kế để kiểm soát thời gian, dữ liệu, phụ thuộc và trạng thái một cách xác định.
-- Thiết kế điểm quan sát qua assertion, trạng thái dữ liệu, log, metric, trace và sự kiện phù hợp.
-- Cân bằng nhu cầu kiểm thử với bảo mật, quyền riêng tư và tính toàn vẹn của môi trường production.
-- Lập đánh giá testability có bằng chứng và chuyển kết quả thành hành động cải tiến cụ thể.
+- Explain testability and the roles of controllability and observability.
+- Evaluate how easily inputs, state, and conditions required to trigger behavior can be set up.
+- Evaluate how easily results, final state, errors, and side effects of an operation can be observed.
+- Identify testability barriers in design, APIs, data, environments, and operational processes.
+- Propose design improvements to control time, data, dependencies, and state deterministically.
+- Design observation points via assertions, data state, logs, metrics, traces, and appropriate events.
+- Balance testing needs with security, privacy, and production environment integrity.
+- Produce an evidence-based testability assessment and turn findings into concrete improvement actions.
 
-## 1. Khả năng kiểm thử là gì?
+## 1. What Is Testability?
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, khả năng kiểm thử (testability) mô tả mức độ dễ dàng và đáng tin cậy để thiết lập một điều kiện, kích hoạt hành vi của hệ thống, quan sát kết quả và xác định hành vi đó có đáp ứng mong đợi hay không. Một hệ thống có testability tốt giúp nhóm tạo được tình huống cần kiểm tra, tái hiện lỗi, thu thập bằng chứng và định vị nguyên nhân với chi phí hợp lý.
+Within the scope of **VALIDATION_TESTING_STRATEGY**, testability describes how easily and reliably a condition can be set up, system behavior triggered, results observed, and whether that behavior meets expectations determined. A system with good testability helps the team create scenarios to verify, reproduce bugs, collect evidence, and locate root causes at a reasonable cost.
 
-Testability không chỉ là việc có thể viết test tự động. Một chức năng có thể được kiểm tra thủ công nhưng rất khó tự động hóa nếu trạng thái ban đầu không thể thiết lập, kết quả không thể quan sát hoặc phụ thuộc vào thời gian và dịch vụ bên ngoài không thể kiểm soát. Ngược lại, một thiết kế có giao diện rõ, trạng thái xác định và điểm quan sát phù hợp thường hỗ trợ cả kiểm thử thủ công, tự động, kiểm thử tích hợp lẫn điều tra sự cố.
+Testability is not only about whether automated tests can be written. A feature might be testable manually yet very hard to automate if the initial state cannot be set up, results cannot be observed, or it depends on uncontrollable time and external services. Conversely, a design with clear interfaces, deterministic state, and appropriate observation points usually supports manual testing, automated testing, integration testing, and incident investigation alike.
 
-Hai khía cạnh cốt lõi là:
+The two core aspects are:
 
-- **Khả năng điều khiển (controllability)**: mức độ có thể đưa hệ thống vào trạng thái hoặc cung cấp đầu vào cần thiết để kích hoạt hành vi muốn kiểm tra.
-- **Khả năng quan sát (observability)**: mức độ có thể suy ra trạng thái và hành vi bên trong từ đầu ra, sự kiện hoặc dữ liệu quan sát được.
+- **Controllability**: the degree to which the system can be put into the state or given the inputs required to trigger the behavior to be tested.
+- **Observability**: the degree to which internal state and behavior can be inferred from observable outputs, events, or data.
 
-Ví dụ, muốn kiểm tra xử lý đơn hàng khi thanh toán bị từ chối, nhóm cần điều khiển được kết quả phản hồi của nhà cung cấp hoặc dùng sandbox có kịch bản từ chối. Sau thao tác, nhóm cần quan sát được trạng thái đơn hàng, giao dịch, thông điệp phát ra và phản hồi trả về. Nếu chỉ thấy giao diện hiện thông báo chung mà không biết đơn hàng đã được ghi hay chưa, bằng chứng chưa đủ để kết luận.
+For example, to test order processing when a payment is declined, the team needs to control the provider's response or use a sandbox with a decline scenario. After the operation, the team needs to observe the order state, transaction, emitted messages, and returned response. If the UI only shows a generic message without knowing whether the order was recorded, the evidence is insufficient to draw a conclusion.
 
-Testability tốt giúp:
+Good testability helps:
 
-- Tạo các trường hợp thành công, lỗi và biên một cách có chủ đích.
-- Giảm phụ thuộc vào dữ liệu hoặc trạng thái được chuẩn bị thủ công.
-- Làm test ổn định, lặp lại và dễ chạy song song.
-- Xác định chính xác bước và thành phần gây lỗi.
-- Rút ngắn thời gian điều tra và sửa lỗi.
-- Hỗ trợ kiểm tra các tình huống hiếm như timeout, retry, dữ liệu trùng hoặc phụ thuộc ngừng hoạt động.
-- Tạo bằng chứng rõ ràng cho quyết định chất lượng và phát hành.
+- Purposefully create success, error, and boundary cases.
+- Reduce reliance on manually prepared data or state.
+- Make tests stable, repeatable, and easy to run in parallel.
+- Pinpoint the exact step and component causing a failure.
+- Shorten investigation and bug-fixing time.
+- Support testing rare scenarios such as timeouts, retries, duplicate data, or unavailable dependencies.
+- Produce clear evidence for quality and release decisions.
 
-## 2. Khả năng điều khiển đầu vào (controllability)
+## 2. Input Controllability
 
-Khả năng điều khiển là khả năng thiết lập các đầu vào, trạng thái và điều kiện môi trường để hệ thống thực hiện đúng đường đi cần kiểm tra. Đầu vào không chỉ là dữ liệu gửi trong request. Nó còn bao gồm danh tính, quyền, dữ liệu tồn tại trước đó, thời gian, cấu hình, trạng thái phụ thuộc, thứ tự sự kiện và điều kiện lỗi.
+Controllability is the ability to set up inputs, state, and environmental conditions so the system executes the exact path to be tested. Inputs are not just data sent in a request. They also include identity, permissions, pre-existing data, time, configuration, dependency state, event ordering, and error conditions.
 
-### 2.1. Các loại đầu vào cần điều khiển
+### 2.1. Types of Inputs to Control
 
-| Loại đầu vào | Ví dụ | Câu hỏi đánh giá |
+| Input Type | Examples | Evaluation Question |
 |---|---|---|
-| Dữ liệu nghiệp vụ | Đơn hàng, tài khoản, số dư, sản phẩm | Có thể tạo dữ liệu hợp lệ và dữ liệu biên theo nhu cầu không? |
-| Danh tính và quyền | Người dùng, vai trò, tenant, token | Có thể tạo danh tính với quyền cụ thể và thu hồi quyền an toàn không? |
-| Trạng thái ban đầu | Đơn hàng đang chờ, giao dịch đã hoàn tất | Có thể đưa hệ thống vào trạng thái cần kiểm tra mà không phụ thuộc test khác không? |
-| Thời gian | Token sắp hết hạn, lịch chạy, thời điểm callback | Có thể kiểm soát đồng hồ hoặc thời điểm mà không phải chờ thời gian thật không? |
-| Phụ thuộc bên ngoài | Payment provider, email, API đối tác | Có thể mô phỏng phản hồi thành công, lỗi, chậm hoặc không sẵn sàng không? |
-| Tải và đồng thời | Nhiều request, tranh chấp cập nhật | Có thể tạo mức tải và thứ tự cạnh tranh có thể lặp lại không? |
-| Cấu hình | Feature flag, quota, giới hạn retry | Có thể đặt cấu hình rõ ràng cho test và khôi phục sau khi chạy không? |
-| Sự kiện và thông điệp | Webhook, message queue, event | Có thể phát sự kiện đúng schema, lặp, trễ hoặc sai thứ tự không? |
+| Business data | Orders, accounts, balances, products | Can valid and boundary data be created on demand? |
+| Identity and permissions | Users, roles, tenants, tokens | Can identities with specific permissions be created and revoked safely? |
+| Initial state | Pending order, completed transaction | Can the system be put into the required state without depending on another test? |
+| Time | Expiring token, schedules, callback timing | Can the clock or point in time be controlled without waiting for real time? |
+| External dependencies | Payment provider, email, partner APIs | Can success, error, slow, or unavailable responses be simulated? |
+| Load and concurrency | Multiple requests, update contention | Can repeatable load levels and contention orderings be created? |
+| Configuration | Feature flags, quotas, retry limits | Can configuration be set explicitly for a test and restored after running? |
+| Events and messages | Webhooks, message queues, events | Can events be emitted with valid schema, duplicated, delayed, or out of order? |
 
-Một hệ thống có controllability thấp thường khiến người kiểm thử phải chờ dữ liệu tự xuất hiện, dùng tài khoản chung, sửa trực tiếp database bằng thao tác thủ công hoặc phụ thuộc vào một dịch vụ bên ngoài không thể dự đoán. Những cách này làm test khó tái lập và tăng nguy cơ ảnh hưởng môi trường khác.
+A system with low controllability often forces testers to wait for data to appear naturally, use shared accounts, modify the database directly through manual operations, or depend on an unpredictable external service. These approaches make tests hard to reproduce and increase the risk of affecting other environments.
 
-### 2.2. Điều khiển qua giao diện công khai
+### 2.2. Controlling Through Public Interfaces
 
-Ưu tiên sử dụng các giao diện và cơ chế được thiết kế cho việc cấu hình hoặc tương tác hợp lệ:
+Prefer interfaces and mechanisms designed for valid configuration or interaction:
 
-- API tạo dữ liệu kiểm thử trong môi trường test.
-- Fixture hoặc factory tạo dữ liệu với trạng thái xác định.
-- Dependency injection để thay thế clock, gateway hoặc client bên ngoài.
-- Sandbox của nhà cung cấp với kịch bản phản hồi được tài liệu hóa.
-- Cấu hình riêng theo môi trường và feature flag có kiểm soát.
-- Công cụ quản lý dữ liệu test có quyền giới hạn và khả năng dọn dẹp.
+- APIs for creating test data in test environments.
+- Fixtures or factories that create data with deterministic state.
+- Dependency injection to replace clocks, gateways, or external clients.
+- Provider sandboxes with documented response scenarios.
+- Environment-specific configuration and controlled feature flags.
+- Test data management tools with restricted permissions and cleanup capabilities.
 
-Điều khiển qua giao diện công khai giúp test phản ánh cách hệ thống được sử dụng. Tuy nhiên, không phải mọi tình huống đều có thể tạo ra qua API người dùng. Một số trạng thái đặc biệt có thể cần test harness hoặc fixture nội bộ chỉ được bật trong môi trường kiểm thử.
+Controlling through public interfaces keeps tests aligned with how the system is used. However, not every scenario can be produced through user-facing APIs. Certain special states may require a test harness or internal fixture enabled only in test environments.
 
-### 2.3. Thiết lập trạng thái ban đầu một cách xác định
+### 2.3. Setting Up Initial State Deterministically
 
-Test nên tự chuẩn bị trạng thái cần thiết thay vì dựa vào trạng thái còn lại từ lần chạy trước. Ví dụ, test kiểm tra hoàn tiền cần tạo hoặc chọn một giao dịch đã thanh toán hợp lệ; không nên giả định một test thanh toán khác đã chạy trước đó.
+Tests should prepare the required state themselves rather than relying on leftover state from a previous run. For example, a refund test should create or select a valid paid transaction; it should not assume another payment test ran beforehand.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Mỗi test sở hữu dữ liệu mà nó tạo ra.
-- Dữ liệu có định danh riêng theo test hoặc lần chạy.
-- Trạng thái ban đầu được mô tả rõ trong phần setup.
-- Việc cleanup chỉ tác động đến tài nguyên do test sở hữu.
-- Test có thể chạy riêng, lặp lại và đảo thứ tự mà không đổi kết quả.
-- Các trạng thái khó tạo được cung cấp qua fixture hoặc API test có kiểm soát.
+- Each test owns the data it creates.
+- Data has identifiers scoped to the test or run.
+- Initial state is explicitly described in setup.
+- Cleanup affects only resources owned by the test.
+- Tests can run in isolation, repeatedly, and in any order without changing results.
+- Hard-to-create states are provided via controlled fixtures or test APIs.
 
-Không nên dùng một thao tác quản trị có quyền quá rộng để thiết lập trạng thái nếu có thể tạo dữ liệu bằng cơ chế giới hạn hơn. Nếu buộc phải thao tác trực tiếp với database trong kiểm thử tích hợp, cần quản lý schema, quyền, transaction và cleanup rõ ràng.
+Avoid using overly broad administrative operations to set up state if data can be created with a narrower mechanism. If direct database manipulation is unavoidable in integration tests, manage schemas, permissions, transactions, and cleanup explicitly.
 
-## 3. Khả năng quan sát kết quả (observability)
+## 3. Result Observability
 
-Khả năng quan sát là khả năng hiểu trạng thái và hành vi của hệ thống từ những tín hiệu mà hệ thống cung cấp. Đối với kiểm thử, observability giúp xác minh kết quả mong đợi và giải thích vì sao một test thất bại.
+Observability is the ability to understand the system's state and behavior from the signals the system provides. For testing, observability helps verify expected outcomes and explain why a test failed.
 
-Đầu ra quan sát được có thể gồm:
+Observable outputs may include:
 
-- Giá trị trả về, HTTP status, response body hoặc giao diện hiển thị.
-- Trạng thái dữ liệu trong database hoặc kho lưu trữ.
-- Sự kiện được phát ra hoặc thông điệp được đưa vào queue.
-- Log có cấu trúc và mã tương quan.
-- Metric về số lượng, độ trễ, tỷ lệ lỗi và trạng thái tài nguyên.
-- Distributed trace cho luồng đi qua nhiều thành phần.
-- Trạng thái của tác vụ nền hoặc tiến trình bất đồng bộ.
-- Audit record cho thao tác nhạy cảm hoặc thay đổi quan trọng.
+- Return values, HTTP status, response body, or UI display.
+- Data state in the database or storage.
+- Emitted events or enqueued messages.
+- Structured logs and correlation IDs.
+- Metrics on counts, latency, error rates, and resource status.
+- Distributed traces for flows spanning multiple components.
+- Status of background jobs or asynchronous processes.
+- Audit records for sensitive operations or critical changes.
 
-Một hệ thống có observability thấp có thể chỉ trả về “đã nhận yêu cầu” trong khi tác vụ nền vẫn đang chờ, thất bại hoặc bị xử lý hai lần. Nếu không có cách xác minh trạng thái cuối, test có thể kết luận quá sớm hoặc phải chờ thủ công.
+A system with low observability might return only "request received" while the background task is still pending, failed, or processed twice. Without a way to verify the final state, a test might conclude prematurely or require manual waiting.
 
-### 3.1. Phân biệt output, logging, monitoring và observability
+### 3.1. Distinguishing Output, Logging, Monitoring, and Observability
 
-- **Output** là kết quả trực tiếp của thao tác, chẳng hạn response hoặc trạng thái trả về.
-- **Logging** ghi lại sự kiện và thông tin xảy ra tại một thời điểm.
-- **Monitoring** theo dõi các chỉ số hoặc điều kiện đã xác định để phát hiện khi hệ thống lệch khỏi ngưỡng.
-- **Observability** là khả năng sử dụng các tín hiệu đầu ra, log, metric, trace và ngữ cảnh để suy luận trạng thái hoặc nguyên nhân của hành vi, kể cả tình huống chưa dự đoán trước.
+- **Output** is the direct result of an operation, such as a response or returned status.
+- **Logging** records events and information occurring at a point in time.
+- **Monitoring** tracks predefined metrics or conditions to detect when the system deviates from thresholds.
+- **Observability** is the ability to use output signals, logs, metrics, traces, and context to infer the state or cause of behavior, including unforeseen scenarios.
 
-Một hệ thống có nhiều log chưa chắc có observability tốt. Nếu log thiếu mã tương quan, thiếu thông tin trạng thái hoặc chứa quá nhiều thông tin không liên quan, người kiểm thử vẫn khó nối các sự kiện thành một luồng hoàn chỉnh.
+A system with extensive logs does not necessarily have good observability. If logs lack correlation IDs, lack state information, or contain too much irrelevant information, testers still struggle to connect events into a complete flow.
 
-### 3.2. Quan sát kết quả nghiệp vụ
+### 3.2. Observing Business Outcomes
 
-Không nên chỉ kiểm tra dấu hiệu kỹ thuật bề mặt. Ví dụ, HTTP 200 chỉ cho biết request được xử lý ở mức giao thức; nó không tự chứng minh đơn hàng đã được tạo đúng, tổng tiền chính xác hoặc giao dịch thanh toán chỉ xảy ra một lần.
+Do not check only superficial technical signals. For example, HTTP 200 only indicates the request was handled at the protocol level; it does not by itself prove the order was created properly, the total amount is accurate, or the payment transaction occurred only once.
 
-Hãy xác định hậu điều kiện (postcondition) của hành vi:
+Define the postconditions of the behavior:
 
-- Bản ghi nào phải được tạo, cập nhật hoặc giữ nguyên?
-- Trạng thái nào được phép xuất hiện?
-- Sự kiện nào phải được phát ra và với định danh nào?
-- Tác động phụ nào không được xảy ra?
-- Có bất biến nghiệp vụ nào phải giữ sau thao tác không?
+- Which records must be created, updated, or preserved unchanged?
+- Which states are allowed to appear?
+- Which events must be emitted and with which identifiers?
+- Which side effects must not occur?
+- Are there business invariants that must hold after the operation?
 
-Với thao tác thanh toán, có thể cần kiểm tra response, trạng thái giao dịch, trạng thái đơn hàng, số lần ghi nhận thanh toán và sự kiện phát ra. Chọn mức quan sát phù hợp với mục tiêu; không cần kiểm tra chi tiết nội bộ không liên quan nếu assertion ở ranh giới công khai đã đủ chứng minh hành vi.
+For a payment operation, it may be necessary to check the response, transaction state, order state, number of payment records, and emitted events. Choose the level of observation appropriate to the goal; do not assert on irrelevant internal details if assertions at public boundaries already sufficiently prove the behavior.
 
-## 4. Mối quan hệ giữa controllability và observability
+## 4. Relationship Between Controllability and Observability
 
-Hai khía cạnh bổ sung cho nhau. Controllability cho phép tạo điều kiện để hành vi xảy ra; observability cho phép biết điều gì đã xảy ra và kết quả có đúng không.
+The two aspects complement each other. Controllability enables creating the conditions for behavior to occur; observability enables knowing what happened and whether the outcome is correct.
 
 ```mermaid
 flowchart LR
-    A[Thiết lập đầu vào và trạng thái] --> B[Kích hoạt hành vi]
-    B --> C[Hệ thống xử lý]
-    C --> D[Thu thập đầu ra và tín hiệu]
-    D --> E[So sánh với kết quả mong đợi]
-    E --> F[Kết luận và bằng chứng]
+    A[Set up inputs and state] --> B[Trigger behavior]
+    B --> C[System processes]
+    C --> D[Collect outputs and signals]
+    D --> E[Compare against expected outcome]
+    E --> F[Conclusion and evidence]
     C --> G[Log / Metric / Trace / Event]
     G --> D
 ```
 
-Có thể gặp bốn tình huống:
+Four situations can occur:
 
-| Controllability | Observability | Hệ quả đối với kiểm thử |
+| Controllability | Observability | Implications for Testing |
 |---|---|---|
-| Cao | Cao | Dễ tạo tình huống, xác minh và chẩn đoán; phù hợp để xây dựng test ổn định. |
-| Cao | Thấp | Có thể kích hoạt hành vi nhưng khó biết trạng thái cuối hoặc nguyên nhân thất bại. |
-| Thấp | Cao | Có thể quan sát hệ thống nhưng khó tạo đúng điều kiện để kiểm tra một trường hợp cụ thể. |
-| Thấp | Thấp | Khó thiết lập, khó xác minh và khó tái hiện; chi phí kiểm thử và điều tra cao. |
+| High | High | Easy to create scenarios, verify, and diagnose; suitable for building stable tests. |
+| High | Low | Can trigger behavior, but hard to know the final state or cause of failure. |
+| Low | High | Can observe the system, but hard to create the exact conditions to test a specific case. |
+| Low | Low | Hard to set up, hard to verify, and hard to reproduce; high testing and investigation cost. |
 
-Ví dụ, nhóm có thể gửi một webhook thanh toán bất kỳ nhưng không thể yêu cầu sandbox trả về lỗi cụ thể. Observability của phản hồi có thể tốt, nhưng controllability đối với tình huống lỗi thấp. Ngược lại, một test harness có thể buộc service đi vào nhánh lỗi nhưng không cung cấp trạng thái, log hoặc mã giao dịch để xác minh; khi đó controllability cao nhưng observability thấp.
+For example, the team may be able to send an arbitrary payment webhook but cannot instruct the sandbox to return a specific error. Response observability may be good, yet controllability for error scenarios is low. Conversely, a test harness might force a service into an error branch without exposing state, logs, or a transaction ID for verification; in that case controllability is high while observability is low.
 
-## 5. Đánh giá testability theo hành trình kiểm thử
+## 5. Evaluating Testability Along the Testing Journey
 
-Để đánh giá có hệ thống, hãy đi qua một hành trình từ lúc chuẩn bị đến lúc kết luận.
+To evaluate systematically, walk through a journey from preparation to conclusion.
 
-### 5.1. Chuẩn bị điều kiện
+### 5.1. Preparing Conditions
 
-Hỏi:
+Ask:
 
-- Có thể tạo danh tính, quyền và dữ liệu cần thiết không?
-- Có thể thiết lập trạng thái ban đầu mà không chạy một test khác không?
-- Có thể điều khiển clock, random seed, feature flag và cấu hình không?
-- Phụ thuộc ngoài có thể được mô phỏng hoặc dùng sandbox không?
-- Môi trường và dữ liệu có thể được khôi phục sau test không?
+- Can the required identities, permissions, and data be created?
+- Can initial state be set up without running another test?
+- Can the clock, random seed, feature flags, and configuration be controlled?
+- Can external dependencies be simulated or used via a sandbox?
+- Can the environment and data be restored after the test?
 
-### 5.2. Kích hoạt hành vi
+### 5.2. Triggering Behavior
 
-Hỏi:
+Ask:
 
-- Có giao diện ổn định để kích hoạt hành vi không?
-- Có thể gửi dữ liệu biên, dữ liệu sai và yêu cầu lặp không?
-- Có thể tạo đồng thời hoặc thứ tự sự kiện cần thiết không?
-- Có thể mô phỏng timeout, lỗi mạng, phản hồi chậm hoặc dependency unavailable không?
-- Test có cần thao tác thủ công hoặc chờ một sự kiện bên ngoài không kiểm soát không?
+- Is there a stable interface to trigger the behavior?
+- Can boundary data, invalid data, and duplicate requests be sent?
+- Can required concurrency or event ordering be created?
+- Can timeouts, network errors, slow responses, or dependency unavailability be simulated?
+- Does the test require manual steps or waiting for an uncontrollable external event?
 
-### 5.3. Quan sát và xác minh
+### 5.3. Observing and Verifying
 
-Hỏi:
+Ask:
 
-- Có thể nhận biết kết quả cuối và trạng thái trung gian quan trọng không?
-- Có thể xác minh tác động đến dữ liệu và các dịch vụ liên quan không?
-- Log, metric và trace có nối được các bước của cùng một giao dịch không?
-- Test có phân biệt được lỗi sản phẩm, lỗi môi trường và timeout của test không?
-- Khi thất bại, có đủ bằng chứng để xác định bước và thành phần liên quan không?
+- Can the final outcome and key intermediate states be observed?
+- Can effects on data and related services be verified?
+- Do logs, metrics, and traces connect the steps of the same transaction?
+- Can the test distinguish product bugs, environment errors, and test timeouts?
+- When failing, is there enough evidence to identify the step and component involved?
 
-### 5.4. Tái lập và dọn dẹp
+### 5.4. Reproducing and Cleaning Up
 
-Hỏi:
+Ask:
 
-- Có thể chạy lại với cùng điều kiện và thu kết quả nhất quán không?
-- Test có độc lập với thứ tự chạy và test khác không?
-- Dữ liệu và tài nguyên có được dọn dẹp an toàn không?
-- Có thể chạy song song trong phạm vi tài nguyên được phân vùng không?
-- Kết quả có gắn với commit, phiên bản, cấu hình và dữ liệu đã dùng không?
+- Can it be rerun under the same conditions with consistent results?
+- Is the test independent of execution order and other tests?
+- Are data and resources cleaned up safely?
+- Can tests run in parallel within partitioned resource scopes?
+- Are results tied to the commit, version, configuration, and data used?
 
-## 6. Thiết kế để tăng khả năng điều khiển
+## 6. Designing to Increase Controllability
 
-Testability nên được xem xét trong thiết kế sản phẩm. Một số quyết định nhỏ có thể giảm đáng kể chi phí kiểm thử.
+Testability should be considered during product design. A few small decisions can significantly reduce testing costs.
 
-### 6.1. Dependency injection và thay thế phụ thuộc
+### 6.1. Dependency Injection and Dependency Substitution
 
-Thay vì để logic nghiệp vụ tự tạo kết nối hoặc gọi trực tiếp dịch vụ ngoài, hãy đưa phụ thuộc qua constructor hoặc giao diện rõ ràng. Test có thể cung cấp implementation giả để điều khiển phản hồi.
+Instead of letting business logic create connections itself or call external services directly, pass dependencies through constructors or clear interfaces. Tests can provide fake implementations to control responses.
 
 ```java
 interface PaymentGateway {
@@ -219,11 +219,11 @@ final class OrderService {
 }
 ```
 
-Trong unit/component test, có thể thay `PaymentGateway` bằng fake hoặc mock để mô phỏng thành công, từ chối, timeout hoặc exception. Integration test vẫn cần xác minh adapter thật và hợp đồng với môi trường phù hợp. Không nên dùng mock để thay thế toàn bộ bằng chứng tích hợp.
+In unit/component tests, `PaymentGateway` can be replaced by a fake or mock to simulate success, decline, timeout, or exception. Integration tests still need to verify the real adapter and contract with an appropriate environment. Do not use mocks to replace all integration evidence.
 
-### 6.2. Tiêm clock thay vì đọc giờ hệ thống trực tiếp
+### 6.2. Injecting a Clock Instead of Reading System Time Directly
 
-Logic hết hạn, lịch chạy hoặc thời gian chờ sẽ khó kiểm tra nếu gọi đồng hồ hệ thống ở nhiều nơi. Tiêm một abstraction thời gian giúp test điều khiển thời điểm.
+Expiration logic, schedules, or wait durations are hard to test if the system clock is called in many places. Injecting a time abstraction lets tests control points in time.
 
 ```java
 final class TokenPolicy {
@@ -245,47 +245,47 @@ Clock testClock = Clock.fixed(
 TokenPolicy policy = new TokenPolicy(testClock);
 ```
 
-Test có thể kiểm tra thời điểm ngay trước, đúng tại và ngay sau thời hạn mà không phải chờ thực tế. Cần xác định rõ múi giờ và quy tắc so sánh tại biên.
+Tests can check points immediately before, exactly at, and immediately after expiration without waiting in real time. Time zones and boundary comparison rules must be clearly defined.
 
-### 6.3. Điều khiển tính ngẫu nhiên
+### 6.3. Controlling Randomness
 
-Nếu thuật toán dùng random, hãy cung cấp seed hoặc abstraction tạo số ngẫu nhiên để test có thể tái hiện kết quả. Trong production, nguồn ngẫu nhiên vẫn phải đáp ứng yêu cầu bảo mật phù hợp; không dùng seed cố định cho mục đích bảo mật chỉ để dễ test.
+If an algorithm uses randomness, provide a seed or random-number abstraction so tests can reproduce results. In production, the randomness source must still meet appropriate security requirements; do not use a fixed seed for security purposes just to make testing easier.
 
-Với ID ngẫu nhiên, test có thể kiểm tra định dạng và tính duy nhất theo hợp đồng, không nên phụ thuộc vào một giá trị cụ thể trừ khi ID generator được thay thế có chủ đích trong test.
+For random IDs, tests can verify format and uniqueness per contract and should not depend on a specific value unless the ID generator is intentionally replaced in the test.
 
-### 6.4. Điều khiển phụ thuộc và lỗi
+### 6.4. Controlling Dependencies and Faults
 
-Đối với HTTP client, queue consumer hoặc storage adapter, cần có cách cấu hình endpoint, timeout và phản hồi trong môi trường test. Có thể sử dụng:
+For HTTP clients, queue consumers, or storage adapters, there should be a way to configure endpoints, timeouts, and responses in test environments. You can use:
 
-- Fake server hoặc stub HTTP.
-- Test container cho database, broker hoặc cache.
-- Sandbox do nhà cung cấp cung cấp.
-- Fault injection có kiểm soát để mô phỏng chậm, ngắt kết nối hoặc lỗi.
-- Adapter thay thế ở cấp unit/component.
+- Fake servers or HTTP stubs.
+- Test containers for databases, brokers, or caches.
+- Provider-supplied sandboxes.
+- Controlled fault injection to simulate slowness, disconnects, or errors.
+- Alternate adapters at the unit/component level.
 
-Phải xác định rõ phép test nào dùng phụ thuộc giả và phép test nào xác minh phụ thuộc thật. Nếu chỉ dùng fake, test không chứng minh cấu hình mạng, xác thực hoặc tương thích runtime với dịch vụ thật.
+It must be clear which tests use fake dependencies and which tests verify real dependencies. If only fakes are used, tests do not prove network configuration, authentication, or runtime compatibility with the real service.
 
-### 6.5. Cung cấp cơ chế tạo trạng thái và dữ liệu
+### 6.5. Providing Mechanisms to Create State and Data
 
-Factory, builder, fixture hoặc API test có thể tạo trạng thái phức tạp nhanh và nhất quán. Ví dụ, `OrderFixture.paidOrder()` có thể tạo đơn hàng đã thanh toán hợp lệ cho test hoàn tiền. Fixture nên mô tả trạng thái được tạo, không che giấu quá nhiều hành vi hoặc tạo dữ liệu dùng chung khó kiểm soát.
+Factories, builders, fixtures, or test APIs can create complex states quickly and consistently. For example, `OrderFixture.paidOrder()` can create a valid paid order for a refund test. Fixtures should describe the created state rather than hiding too much behavior or creating hard-to-control shared data.
 
-Nếu cần một endpoint chỉ dành cho test để tạo trạng thái, endpoint đó phải được giới hạn trong môi trường test hoặc được bảo vệ bằng cơ chế phân quyền chặt chẽ. Không để một đường truy cập đặc biệt có thể bị sử dụng trong production để bỏ qua quy trình nghiệp vụ.
+If a test-only endpoint is needed to create state, that endpoint must be restricted to test environments or protected by strict authorization. Never leave a special access path that could be used in production to bypass business workflows.
 
-## 7. Thiết kế để tăng khả năng quan sát
+## 7. Designing to Increase Observability
 
-Hệ thống nên cung cấp đủ tín hiệu để xác minh kết quả và điều tra khi có sai lệch.
+The system should provide sufficient signals to verify outcomes and investigate discrepancies.
 
-### 7.1. Trả về kết quả rõ ràng
+### 7.1. Returning Clear Results
 
-API nên có response và mã trạng thái phản ánh đúng kết quả theo hợp đồng. Với tác vụ bất đồng bộ, response “đã tiếp nhận” cần được phân biệt với “đã hoàn tất”. Có thể trả về operation ID hoặc resource ID để client và test truy vấn trạng thái sau đó.
+APIs should have responses and status codes that accurately reflect results per contract. For asynchronous tasks, an "accepted" response must be distinguished from "completed". An operation ID or resource ID can be returned so clients and tests can query status afterward.
 
-Không nên dùng HTTP 200 cho mọi tình huống nếu body không cho biết thao tác thành công, đang xử lý hay thất bại. Cũng không nên để test phụ thuộc vào thông báo lỗi nội bộ không ổn định; hãy xác minh hợp đồng lỗi công khai.
+Avoid using HTTP 200 for every case if the body does not indicate whether the operation succeeded, is in progress, or failed. Also avoid making tests depend on unstable internal error messages; verify the public error contract.
 
-### 7.2. Log có cấu trúc và correlation ID
+### 7.2. Structured Logs and Correlation IDs
 
-Log có cấu trúc giúp lọc theo trường thay vì phân tích chuỗi tự do. Một giao dịch đi qua nhiều service nên có correlation ID hoặc trace ID để nối các log và trace liên quan.
+Structured logs allow filtering by fields rather than parsing free-form text. A transaction traversing multiple services should carry a correlation ID or trace ID to link related logs and traces.
 
-Ví dụ một sự kiện log có thể chứa:
+For example, a log event may contain:
 
 ```json
 {
@@ -297,255 +297,255 @@ Ví dụ một sự kiện log có thể chứa:
 }
 ```
 
-Đây là dữ liệu minh họa. Không đưa token, thông tin thẻ, mật khẩu, secret hoặc dữ liệu cá nhân không cần thiết vào log. ID tương quan nên là định danh kỹ thuật, không chứa thông tin nhạy cảm.
+This is illustrative data. Do not put tokens, card details, passwords, secrets, or unnecessary personal data into logs. Correlation IDs should be technical identifiers without sensitive information.
 
-### 7.3. Metric và trạng thái có thể đo
+### 7.3. Measurable Metrics and State
 
-Metric hữu ích có thể gồm:
+Useful metrics may include:
 
-- Số yêu cầu thành công, thất bại và timeout.
-- Độ trễ theo endpoint hoặc loại giao dịch.
-- Số tác vụ đang chờ và tuổi của tác vụ cũ nhất.
-- Số lần retry, số lần mở circuit breaker và trạng thái dependency.
-- Tỷ lệ xử lý thông điệp, số thông điệp dead-letter.
-- Số bản ghi hoặc giao dịch được tạo theo loại kết quả.
+- Counts of successful, failed, and timed-out requests.
+- Latency by endpoint or transaction type.
+- Number of pending tasks and age of the oldest pending task.
+- Retry counts, circuit breaker openings, and dependency state.
+- Message processing rates and dead-letter message counts.
+- Number of records or transactions created by outcome type.
 
-Metric tổng hợp hỗ trợ đánh giá xu hướng, nhưng thường không đủ để xác minh một test case riêng. Để xác minh một giao dịch cụ thể, cần kết hợp ID, trạng thái dữ liệu, event hoặc trace tương ứng.
+Aggregated metrics support trend analysis, but are usually insufficient to verify an individual test case. To verify a specific transaction, combine the corresponding ID, data state, events, or traces.
 
-### 7.4. Distributed tracing
+### 7.4. Distributed Tracing
 
-Với luồng qua nhiều dịch vụ, trace cho biết các span và thời gian của từng bước. Nó giúp xác định một giao dịch dừng ở gateway, service, database hay nhà cung cấp. Để trace hữu ích, context cần được truyền xuyên các ranh giới và các span cần có tên, thuộc tính và trạng thái nhất quán.
+For flows crossing multiple services, traces show the spans and duration of each step. They help determine whether a transaction stopped at the gateway, service, database, or provider. For traces to be useful, context must propagate across boundaries and spans must have consistent names, attributes, and statuses.
 
-Trace không nên chứa payload nhạy cảm hoặc dữ liệu có thể định danh cá nhân nếu không cần thiết. Cần áp dụng chính sách lấy mẫu phù hợp để không tạo chi phí hoặc lưu trữ vượt mức.
+Traces should not contain sensitive payloads or unnecessary personally identifiable data. Apply appropriate sampling policies so as not to incur excessive cost or storage.
 
-### 7.5. Sự kiện và trạng thái cuối
+### 7.5. Events and Final State
 
-Với hệ thống bất đồng bộ, một sự kiện phát ra không đồng nghĩa nghiệp vụ đã hoàn tất. Test cần có cách truy vấn trạng thái cuối hoặc chờ điều kiện có giới hạn thời gian.
+In asynchronous systems, an emitted event does not mean the business operation has completed. Tests need a way to query final state or wait on a condition with a time bound.
 
-Ví dụ, sau khi gửi lệnh hoàn tiền, hệ thống có thể trả về trạng thái `PENDING`. Test cần chờ trạng thái chuyển sang `COMPLETED` hoặc `FAILED` theo thời hạn được định nghĩa. Không dùng sleep cố định rồi giả định công việc đã xong.
+For example, after submitting a refund command, the system may return `PENDING`. The test needs to wait for the status to transition to `COMPLETED` or `FAILED` within a defined deadline. Do not use a fixed sleep and assume the work is finished.
 
-## 8. Kiểm thử các tình huống khó điều khiển hoặc khó quan sát
+## 8. Testing Hard-to-Control or Hard-to-Observe Scenarios
 
-Một số tình huống cần thiết kế testability có chủ đích vì hiếm khi xảy ra hoặc khó tái hiện.
+Some scenarios require deliberate testability design because they occur rarely or are hard to reproduce.
 
-### 8.1. Timeout và lỗi mạng
+### 8.1. Timeouts and Network Errors
 
-Điều khiển timeout bằng fake server hoặc adapter có thể trì hoãn phản hồi, đóng kết nối hoặc trả lỗi. Quan sát cần xác minh:
+Control timeouts using a fake server or adapter capable of delaying responses, closing connections, or returning errors. Observation should verify:
 
-- Client có kết thúc trong timeout đã cấu hình không?
-- Có retry đúng số lần và đúng loại lỗi không?
-- Retry có dùng backoff hoặc jitter theo thiết kế không?
-- Thao tác có bị thực hiện lặp gây tác động phụ không?
-- Trạng thái cuối và thông báo cho người dùng có phù hợp không?
+- Does the client finish within the configured timeout?
+- Does it retry the right number of times and for the right error types?
+- Do retries use backoff or jitter as designed?
+- Is the operation executed repeatedly causing unintended side effects?
+- Are the final state and user-facing message appropriate?
 
-### 8.2. Thông điệp trùng hoặc sai thứ tự
+### 8.2. Duplicate or Out-of-Order Messages
 
-Với queue hoặc webhook, cần có cách phát lại cùng message ID, phát sự kiện đến trễ hoặc đảo thứ tự. Quan sát trạng thái cuối, số lần xử lý và các bất biến nghiệp vụ. Test cần chứng minh hệ thống xử lý idempotent hoặc từ chối sự kiện không hợp lệ theo hợp đồng.
+For queues or webhooks, there must be a way to replay the same message ID, deliver events late, or reorder events. Observe the final state, processing counts, and business invariants. Tests must prove the system handles events idempotently or rejects invalid events per contract.
 
-### 8.3. Cạnh tranh và cập nhật đồng thời
+### 8.3. Contention and Concurrent Updates
 
-Để kiểm tra race condition, cần điều khiển thời điểm hoặc điểm đồng bộ để hai thao tác cùng tranh chấp một tài nguyên. Có thể dùng barrier, latch hoặc test hook trong môi trường kiểm thử. Tránh dựa vào sleep ngẫu nhiên vì kết quả khó tái lập.
+To test race conditions, control timing or synchronization points so two operations contend for the same resource simultaneously. Barriers, latches, or test hooks in the test environment can be used. Avoid relying on random sleeps since results are hard to reproduce.
 
-Quan sát cần bao gồm trạng thái cuối, số bản ghi, ràng buộc duy nhất, lock hoặc version. Một test chỉ xác minh cả hai request đều nhận response thành công chưa chứng minh dữ liệu nhất quán.
+Observation should include final state, record counts, unique constraints, locks, or versions. A test that only verifies both requests received a success response does not prove data consistency.
 
-### 8.4. Dữ liệu hiếm và trạng thái lỗi
+### 8.4. Rare Data and Error States
 
-Factory và fixture nên tạo được dữ liệu sát giới hạn, dữ liệu thiếu, dữ liệu cũ, trạng thái bị khóa hoặc bản ghi liên quan không tồn tại. Nếu một trạng thái chỉ có thể xuất hiện sau hàng loạt bước phức tạp, hãy xem xét cung cấp fixture rõ ràng hoặc tách logic để kiểm tra ở cấp phù hợp.
+Factories and fixtures should be able to produce near-limit data, missing data, stale data, locked states, or missing related records. If a state can only arise after a complex sequence of steps, consider providing an explicit fixture or separating logic to test at the appropriate level.
 
-### 8.5. Lỗi trong tác vụ nền
+### 8.5. Failures in Background Jobs
 
-Job nền cần cung cấp trạng thái, thời điểm bắt đầu/kết thúc, số lần thử và kết quả cuối. Test có thể kích hoạt job với dữ liệu riêng, chờ operation ID hoặc trạng thái cụ thể, rồi xác minh tác động. Cần có cách làm sạch hàng đợi và ngăn job của test này xử lý dữ liệu của test khác.
+Background jobs should expose status, start/end timestamps, attempt count, and final result. Tests can trigger a job with isolated data, wait on a specific operation ID or status, and then verify effects. There must be a way to clean up queues and prevent one test's job from processing another test's data.
 
-## 9. Ví dụ xuyên suốt: đánh giá testability của luồng đặt hàng
+## 9. End-to-End Example: Evaluating Testability of an Order Placement Flow
 
-Giả sử người dùng gửi yêu cầu tạo đơn hàng. Order service kiểm tra tồn kho, gọi Payment service và phát sự kiện để Notification service gửi xác nhận.
+Suppose a user submits an order creation request. The Order service checks inventory, calls the Payment service, and emits an event for the Notification service to send a confirmation.
 
-### 9.1. Hành vi cần kiểm tra
+### 9.1. Behaviors to Verify
 
-- Đơn hàng được tạo với đúng sản phẩm, số lượng và tổng tiền.
-- Thanh toán thành công làm đơn hàng chuyển sang trạng thái phù hợp.
-- Thanh toán bị từ chối không tạo trạng thái đã thanh toán.
-- Yêu cầu gửi lặp không tạo đơn hoặc giao dịch trùng.
-- Notification được phát sau khi trạng thái nghiệp vụ phù hợp được ghi nhận.
-- Lỗi từ một dependency được xử lý theo quy tắc và có thể quan sát.
+- The order is created with the right product, quantity, and total amount.
+- A successful payment transitions the order to the appropriate state.
+- A declined payment does not create a paid state.
+- Duplicate requests do not create duplicate orders or transactions.
+- Notification is emitted after the appropriate business state is recorded.
+- Failure from a dependency is handled according to rules and is observable.
 
-### 9.2. Đánh giá controllability
+### 9.2. Controllability Assessment
 
-| Điều kiện cần tạo | Cơ chế hỗ trợ | Bằng chứng về khả năng điều khiển |
+| Condition to Create | Supporting Mechanism | Evidence of Controllability |
 |---|---|---|
-| Người mua và quyền phù hợp | API/fixture tạo user và role riêng | Có thể tạo người dùng ở tenant xác định. |
-| Sản phẩm còn hàng hoặc hết hàng | Product fixture hoặc API test | Có thể thiết lập tồn kho ở giá trị xác định. |
-| Payment thành công/từ chối/timeout | Fake gateway hoặc sandbox scenario | Có thể chọn kết quả phản hồi theo test case. |
-| Callback lặp | Webhook test client hoặc message fixture | Có thể gửi cùng event ID nhiều lần. |
-| Thời gian xử lý và hết hạn | Clock abstraction hoặc scheduler test | Có thể tiến thời gian có kiểm soát. |
-| Hai request đồng thời | Barrier hoặc load/concurrency harness | Có thể đồng bộ điểm bắt đầu để tạo tranh chấp. |
+| Buyer and appropriate permissions | API/fixture creating isolated users and roles | Can create users in a deterministic tenant. |
+| Product in stock or out of stock | Product fixture or test API | Can set inventory to a deterministic value. |
+| Payment success/decline/timeout | Fake gateway or sandbox scenario | Can select response outcome per test case. |
+| Duplicate callback | Webhook test client or message fixture | Can send the same event ID multiple times. |
+| Processing and expiration time | Clock abstraction or test scheduler | Can advance time in a controlled manner. |
+| Two concurrent requests | Barrier or load/concurrency harness | Can synchronize start points to create contention. |
 
-### 9.3. Đánh giá observability
+### 9.3. Observability Assessment
 
-| Kết quả cần biết | Điểm quan sát | Assertion hoặc bằng chứng |
+| Outcome to Know | Observation Point | Assertion or Evidence |
 |---|---|---|
-| Đơn hàng đã tạo | API response và order repository | Có đúng một order ID và đúng dữ liệu. |
-| Thanh toán đã hoàn tất | Payment state và order state | Trạng thái phù hợp với kết quả gateway. |
-| Callback được xử lý một lần | Payment record, event log hoặc audit | Không có giao dịch hoặc side effect trùng. |
-| Notification đã được phát | Queue/event test consumer | Có event đúng schema và correlation ID. |
-| Dependency thất bại | Error response, log, metric và trace | Có loại lỗi, số lần retry và trạng thái cuối rõ. |
-| Hành trình kết thúc | Trạng thái đơn hàng cuối | Trạng thái phù hợp với quy tắc nghiệp vụ. |
+| Order created | API response and order repository | Exactly one order ID and accurate data. |
+| Payment completed | Payment state and order state | State matches the gateway outcome. |
+| Callback processed once | Payment record, event log, or audit | No duplicate transactions or side effects. |
+| Notification emitted | Queue/event test consumer | Event with valid schema and correlation ID. |
+| Dependency failed | Error response, logs, metrics, and traces | Clear error type, retry count, and final state. |
+| Journey ended | Final order state | State conforms to business rules. |
 
-### 9.4. Nhận diện khoảng trống
+### 9.4. Identifying Gaps
 
-Nếu nhóm có thể giả lập Payment gateway nhưng không thể xác minh đơn hàng có bị tạo trước khi thanh toán thành công hay không, observability còn thiếu ở trạng thái dữ liệu. Nếu có thể đọc database nhưng không thể buộc gateway trả về timeout, controllability còn thiếu ở phụ thuộc ngoài. Cải tiến cần giải quyết đúng khoảng trống, chẳng hạn bổ sung fake gateway có kịch bản và truy vấn trạng thái đơn hàng qua repository hoặc API kiểm thử được kiểm soát.
+If the team can stub the Payment gateway yet cannot verify whether the order was created before payment succeeded, observability is lacking in data state. If they can read the database yet cannot force the gateway to return a timeout, controllability is lacking in external dependencies. Improvements should address the exact gap, such as adding a scenario-capable fake gateway and querying order state via a repository or controlled test API.
 
-## 10. Đánh giá testability theo các cấp kiểm thử
+## 10. Evaluating Testability Across Test Levels
 
-Mỗi cấp kiểm thử cần mức điều khiển và quan sát khác nhau.
+Each test level requires different levels of control and observation.
 
-| Cấp kiểm thử | Điều khiển cần có | Quan sát cần có |
+| Test Level | Controls Needed | Observations Needed |
 |---|---|---|
-| Unit | Đầu vào, clock, random, dependency giả | Giá trị trả về, exception, tương tác được kỳ vọng |
-| Component | Cấu hình thành phần, fixture, dependency ngoài ranh giới | Trạng thái thành phần, dữ liệu và sự kiện đầu ra |
-| Contract | Request, response, schema và phiên bản hợp đồng | Sai lệch schema, status, payload và compatibility result |
-| Integration | Database, queue, API, cấu hình và dữ liệu cô lập | Trạng thái lưu trữ, message, log, metric và trace |
-| System/E2E | Danh tính, dữ liệu, môi trường và các phụ thuộc trong hành trình | Kết quả cuối của người dùng và trạng thái xuyên hệ thống |
-| Performance | Workload, tốc độ đến, dữ liệu và thời gian chạy | Latency, throughput, lỗi, tài nguyên và kết quả nghiệp vụ |
-| Security | Vai trò, quyền, dữ liệu và điều kiện tấn công trong phạm vi được phép | Quyết định truy cập, audit, response và dấu hiệu vi phạm |
+| Unit | Inputs, clock, random, fake dependencies | Return values, exceptions, expected interactions |
+| Component | Component configuration, fixtures, out-of-boundary dependencies | Component state, output data, and emitted events |
+| Contract | Requests, responses, schemas, and contract versions | Schema mismatches, status, payload, and compatibility result |
+| Integration | Database, queue, API, configuration, and isolated data | Storage state, messages, logs, metrics, and traces |
+| System/E2E | Identities, data, environment, and dependencies across the journey | End-user outcome and cross-system state |
+| Performance | Workload, arrival rate, data, and run duration | Latency, throughput, errors, resources, and business outcomes |
+| Security | Roles, permissions, data, and attack conditions within authorized scope | Access decisions, audit, responses, and signs of violation |
 
-Không cần phơi bày mọi chi tiết nội bộ cho mọi test. Một test E2E nên ưu tiên giao diện và kết quả mà người dùng hoặc hệ thống tích hợp nhìn thấy. Test cấp thấp có thể quan sát chi tiết hơn để chẩn đoán logic. Cần chọn mức quan sát vừa đủ cho câu hỏi kiểm thử và tránh phụ thuộc vào implementation detail không ổn định.
+It is unnecessary to expose every internal detail to every test. An E2E test should prioritize interfaces and results visible to users or integrated systems. Lower-level tests can observe more detail to diagnose logic. Choose a level of observation sufficient for the test question and avoid coupling to unstable implementation details.
 
-## 11. Các mẫu thiết kế giúp tăng testability
+## 11. Design Patterns That Improve Testability
 
-### 11.1. Pure function và logic ít side effect
+### 11.1. Pure Functions and Low-Side-Effect Logic
 
-Logic nhận đầu vào và trả kết quả mà không đọc/ghi trạng thái toàn cục thường dễ kiểm tra. Tách phần tính toán thuần khỏi phần truy cập mạng, database hoặc đồng hồ giúp unit test xác định và nhanh.
+Logic that takes inputs and returns outputs without reading/writing global state is usually easy to test. Separating pure computation from network, database, or clock access keeps unit tests deterministic and fast.
 
-### 11.2. Ports and adapters
+### 11.2. Ports and Adapters
 
-Định nghĩa giao diện cho các phụ thuộc như payment gateway, email sender, clock hoặc storage. Logic nghiệp vụ sử dụng giao diện; adapter cụ thể đảm nhiệm giao tiếp với công nghệ. Test có thể thay adapter bằng fake ở cấp phù hợp và vẫn có integration test cho adapter thật.
+Define interfaces for dependencies such as payment gateway, email sender, clock, or storage. Business logic uses the interface; concrete adapters handle technology integration. Tests can swap adapters for fakes at the appropriate level while keeping integration tests for real adapters.
 
-### 11.3. API trạng thái và operation ID
+### 11.3. Status APIs and Operation IDs
 
-Với tác vụ bất đồng bộ, cung cấp định danh thao tác và một giao diện truy vấn trạng thái có quyền phù hợp. Điều này giúp client, test và vận hành biết công việc đang chờ, hoàn tất hay thất bại.
+For asynchronous tasks, provide an operation identifier and a status-query interface with appropriate permissions. This helps clients, tests, and operations know whether work is pending, completed, or failed.
 
-### 11.4. Correlation ID xuyên dịch vụ
+### 11.4. Cross-Service Correlation IDs
 
-Truyền một mã tương quan qua gateway, service, queue và worker để kết nối log và trace. Test có thể dùng mã riêng để tìm đúng sự kiện của lần chạy, tránh phải tìm bằng thời gian hoặc dữ liệu chung.
+Propagate a correlation ID through gateways, services, queues, and workers to connect logs and traces. Tests can use a dedicated ID to locate exact events from a run, avoiding searches by timestamp or shared data.
 
-### 11.5. Test fixture và factory có hợp đồng rõ
+### 11.5. Test Fixtures and Factories with Clear Contracts
 
-Fixture nên nêu trạng thái tạo ra và dữ liệu mặc định. Tránh factory ẩn nhiều side effect hoặc tự gọi dịch vụ thật. Các factory có thể cung cấp phương thức cụ thể như `pendingOrder()`, `paidOrder()` hoặc `customerWithoutPermission()` để test dễ đọc.
+Fixtures should state the produced state and default data. Avoid factories that hide many side effects or call real services automatically. Factories can provide specific methods such as `pendingOrder()`, `paidOrder()`, or `customerWithoutPermission()` to keep tests readable.
 
-### 11.6. Fault injection và test seam
+### 11.6. Fault Injection and Test Seams
 
-Test seam là điểm trong thiết kế cho phép thay đổi hoặc quan sát hành vi trong một phạm vi kiểm thử. Fault injection đưa vào lỗi có chủ đích như timeout, lỗi kết nối hoặc phản hồi sai định dạng. Các cơ chế này giúp kiểm tra nhánh lỗi mà không cần chờ sự cố thật.
+A test seam is a point in the design that allows changing or observing behavior within a testing scope. Fault injection introduces deliberate errors such as timeouts, connection failures, or malformed responses. These mechanisms allow testing error branches without waiting for real outages.
 
-Test seam phải được kiểm soát: chỉ hoạt động trong môi trường test hoặc qua quyền được giới hạn, có audit và không tạo đường bỏ qua bảo vệ trong production.
+Test seams must be controlled: active only in test environments or under restricted permissions, audited, and never creating a bypass around protections in production.
 
-## 12. Ranh giới an toàn khi tăng khả năng điều khiển và quan sát
+## 12. Safety Boundaries When Increasing Controllability and Observability
 
-Tăng testability không có nghĩa mở mọi trạng thái hoặc dữ liệu cho bất kỳ ai. Các cơ chế hỗ trợ kiểm thử cần tuân thủ nguyên tắc bảo mật và quyền riêng tư.
+Increasing testability does not mean exposing every state or piece of data to anyone. Testing support mechanisms must comply with security and privacy principles.
 
-- Không tạo endpoint production cho phép tùy ý đổi trạng thái thanh toán, quyền hoặc dữ liệu.
-- Không dùng credential production trong test nếu không có quy trình được phê duyệt.
-- Không ghi token, mật khẩu, dữ liệu thẻ hoặc payload nhạy cảm vào log và trace.
-- Dùng dữ liệu tổng hợp hoặc dữ liệu đã được xử lý phù hợp.
-- Cấp quyền tối thiểu cho test runner và tài khoản kiểm thử.
-- Giới hạn fault injection vào môi trường và thời gian đã cho phép.
-- Phân biệt rõ sandbox, fake, mock và dependency thật trong báo cáo.
-- Đảm bảo cleanup không xóa dữ liệu ngoài phạm vi của test.
-- Theo dõi các thao tác test có thể tạo side effect như email, SMS, thanh toán hoặc webhook.
+- Do not create production endpoints that allow arbitrarily changing payment status, permissions, or data.
+- Do not use production credentials in tests without an approved process.
+- Do not log tokens, passwords, card data, or sensitive payloads in logs and traces.
+- Use synthetic or appropriately sanitized data.
+- Grant least-privilege permissions to test runners and test accounts.
+- Restrict fault injection to authorized environments and time windows.
+- Clearly distinguish sandbox, fake, mock, and real dependencies in reports.
+- Ensure cleanup does not delete data outside the test's scope.
+- Monitor test operations that may produce side effects such as email, SMS, payments, or webhooks.
 
-Một điểm quan sát tốt cung cấp đủ bằng chứng mà không làm lộ dữ liệu không cần thiết. Một điểm điều khiển tốt tạo đúng điều kiện mà không bỏ qua các quy tắc bảo vệ đang được kiểm tra.
+A good observation point provides enough evidence without leaking unnecessary data. A good control point creates the right conditions without bypassing the protective rules under test.
 
-## 13. Đo lường và ghi nhận mức độ testability
+## 13. Measuring and Recording Testability
 
-Testability khó quy về một con số duy nhất. Có thể dùng đánh giá định tính kết hợp dữ liệu quan sát để so sánh giữa các thành phần hoặc theo dõi cải thiện qua thời gian.
+Testability is hard to reduce to a single number. Qualitative evaluation combined with observed data can be used to compare components or track improvements over time.
 
-### 13.1. Các chiều đánh giá
+### 13.1. Evaluation Dimensions
 
-| Chiều đánh giá | Câu hỏi | Ví dụ bằng chứng |
+| Dimension | Question | Evidence Examples |
 |---|---|---|
-| Khả năng thiết lập dữ liệu | Có thể tạo đầu vào và trạng thái cần thiết không? | Fixture, API test, thời gian chuẩn bị dữ liệu. |
-| Khả năng điều khiển phụ thuộc | Có thể mô phỏng phản hồi và lỗi của dependency không? | Fake server, sandbox scenario, test container. |
-| Khả năng điều khiển thời gian và đồng thời | Có thể tái hiện timeout, expiry và race condition không? | Clock abstraction, barrier, scheduler test. |
-| Khả năng quan sát kết quả | Có thể xác minh trạng thái cuối và tác động phụ không? | Assertion, repository/API query, event. |
-| Khả năng chẩn đoán | Có thể nối các bước và tìm nguyên nhân khi thất bại không? | Correlation ID, log có cấu trúc, trace. |
-| Khả năng tái lập | Test có chạy riêng và lặp lại ổn định không? | Kết quả nhiều lần chạy, order/parallel test. |
-| Khả năng dọn dẹp | Tài nguyên có được thu hồi an toàn không? | Cleanup hook, namespace, kiểm tra dữ liệu tồn. |
+| Data setup capability | Can required inputs and states be created? | Fixtures, test APIs, data preparation time. |
+| Dependency control | Can dependency responses and errors be simulated? | Fake servers, sandbox scenarios, test containers. |
+| Time and concurrency control | Can timeouts, expirations, and race conditions be reproduced? | Clock abstraction, barriers, test schedulers. |
+| Outcome observability | Can final state and side effects be verified? | Assertions, repository/API queries, events. |
+| Diagnosability | Can steps be linked and root causes found on failure? | Correlation IDs, structured logs, traces. |
+| Reproducibility | Do tests run independently and repeatably with stability? | Multi-run results, order/parallel tests. |
+| Cleanup capability | Are resources reclaimed safely? | Cleanup hooks, namespaces, leftover data checks. |
 
-### 13.2. Chỉ số hỗ trợ
+### 13.2. Supporting Indicators
 
-Nhóm có thể theo dõi:
+Teams can track:
 
-- Thời gian chuẩn bị dữ liệu và trạng thái ban đầu.
-- Tỷ lệ test có thể chạy độc lập.
-- Tỷ lệ test flaky hoặc phụ thuộc thứ tự.
-- Thời gian từ test Fail đến khi xác định nguyên nhân.
-- Tỷ lệ lỗi được phân loại rõ là lỗi sản phẩm, môi trường hay test.
-- Tỷ lệ hành vi quan trọng có điểm quan sát đủ để xác minh.
-- Thời gian tạo lại một tình huống lỗi đã biết.
-- Số thao tác setup/cleanup còn phải làm thủ công.
+- Time to prepare data and initial state.
+- Percentage of tests that can run independently.
+- Rate of flaky or order-dependent tests.
+- Time from test failure to root-cause identification.
+- Percentage of failures clearly classified as product bug, environment issue, or test issue.
+- Percentage of critical behaviors with sufficient observation points to verify.
+- Time to reproduce a known failure scenario.
+- Number of setup/cleanup steps still performed manually.
 
-Các chỉ số này phản ánh những khía cạnh khác nhau. Ví dụ, tỷ lệ test độc lập cao không chứng minh log và trace đủ tốt; thời gian điều tra thấp có thể do test đơn giản chứ không phải observability của cả hệ thống cao. Hãy đọc số liệu cùng bối cảnh và bằng chứng cụ thể.
+These indicators reflect different dimensions. For instance, a high rate of independent tests does not prove logs and traces are sufficient; low investigation time might stem from simple tests rather than high system-wide observability. Interpret metrics alongside context and concrete evidence.
 
-### 13.3. Hồ sơ đánh giá testability
+### 13.3. Testability Assessment Record
 
-Một hồ sơ ngắn có thể gồm:
+A concise assessment record can include:
 
-- Thành phần, hành trình hoặc API được đánh giá.
-- Hành vi và rủi ro cần kiểm thử.
-- Đầu vào/trạng thái cần thiết và cách tạo.
-- Phụ thuộc có thể điều khiển và phần chưa thể điều khiển.
-- Đầu ra, trạng thái và tín hiệu có thể quan sát.
-- Khó khăn khi tái hiện hoặc chẩn đoán.
-- Giới hạn bảo mật, quyền và môi trường.
-- Cải tiến đề xuất, người phụ trách và bằng chứng hoàn thành.
+- Component, journey, or API being evaluated.
+- Behaviors and risks to test.
+- Required inputs/states and how they are created.
+- Controllable dependencies and parts not yet controllable.
+- Observable outputs, states, and signals.
+- Difficulties in reproduction or diagnosis.
+- Security, permission, and environment constraints.
+- Proposed improvements, owners, and completion evidence.
 
-Không nên chấm điểm rồi kết luận một thành phần “testable” mà không nêu điều kiện. Hãy mô tả hành vi nào dễ kiểm tra, hành vi nào còn khó và rủi ro nào cần xử lý.
+Do not assign a score and declare a component "testable" without stating conditions. Describe which behaviors are easy to test, which remain difficult, and which risks need to be addressed.
 
-## 14. Quy trình cải thiện testability
+## 14. Process for Improving Testability
 
-Nhóm có thể áp dụng trình tự sau:
+Teams can follow this sequence:
 
-1. **Chọn hành vi quan trọng**: xác định yêu cầu, hành trình hoặc rủi ro cần kiểm thử.
-2. **Mô tả điều kiện đầu vào**: liệt kê dữ liệu, danh tính, quyền, thời gian, cấu hình, trạng thái và phụ thuộc.
-3. **Đánh giá controllability**: xác định cách tạo từng điều kiện và điểm nào còn phụ thuộc thủ công hoặc bên ngoài.
-4. **Mô tả kết quả cần quan sát**: xác định output, trạng thái cuối, dữ liệu, event và tác động phụ.
-5. **Đánh giá observability**: kiểm tra tín hiệu có đủ rõ, liên kết được và an toàn không.
-6. **Thử tái hiện**: chạy test riêng, lặp lại, đảo thứ tự hoặc tạo lỗi có kiểm soát để xác minh khả năng điều khiển và quan sát.
-7. **Xác định khoảng trống**: phân loại vấn đề do thiết kế, dữ liệu, môi trường, phụ thuộc hoặc thiếu điểm quan sát.
-8. **Đề xuất cải tiến nhỏ**: thêm fixture, dependency injection, clock, test seam, operation ID, assertion hoặc correlation ID phù hợp.
-9. **Kiểm tra ranh giới an toàn**: xác nhận cơ chế test không mở quyền hoặc làm lộ dữ liệu ngoài phạm vi.
-10. **Đo lại và ghi nhận**: so sánh thời gian chuẩn bị, độ ổn định, thời gian chẩn đoán và bằng chứng sau cải tiến.
+1. **Select critical behavior**: identify the requirement, journey, or risk to test.
+2. **Describe input conditions**: list data, identity, permissions, time, configuration, state, and dependencies.
+3. **Assess controllability**: determine how each condition is created and where manual or external dependencies remain.
+4. **Describe outcomes to observe**: identify outputs, final states, data, events, and side effects.
+5. **Assess observability**: check whether signals are clear, linkable, and safe.
+6. **Attempt reproduction**: run the test in isolation, repeatedly, in reverse order, or inject controlled faults to verify control and observation.
+7. **Identify gaps**: classify issues by design, data, environment, dependency, or missing observation points.
+8. **Propose small improvements**: add appropriate fixtures, dependency injection, clocks, test seams, operation IDs, assertions, or correlation IDs.
+9. **Verify safety boundaries**: confirm test mechanisms do not open permissions or expose out-of-scope data.
+10. **Re-measure and record**: compare setup time, stability, diagnosis time, and evidence after improvements.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-- **Chỉ nghĩ đầu vào là request**: bỏ qua trạng thái, quyền, thời gian và phụ thuộc. Hãy lập danh sách mọi điều kiện ảnh hưởng đến hành vi.
-- **Dùng dữ liệu chung**: test phụ thuộc thứ tự hoặc thay đổi kết quả. Hãy tạo dữ liệu riêng và quản lý ownership.
-- **Dựa vào thời gian thật**: test hết hạn hoặc bất đồng bộ phải chờ lâu và dễ flaky. Hãy điều khiển clock hoặc chờ điều kiện có timeout.
-- **Không thể mô phỏng lỗi dependency**: nhánh timeout và từ chối khó được kiểm tra. Hãy dùng fake, sandbox hoặc fault injection có kiểm soát.
-- **Chỉ kiểm tra HTTP status**: bỏ sót trạng thái dữ liệu và tác động phụ sai. Hãy xác minh hậu điều kiện nghiệp vụ.
-- **Log quá nhiều nhưng thiếu ngữ cảnh**: khó nối sự kiện của một giao dịch. Hãy dùng log có cấu trúc và correlation ID.
-- **Chỉ quan sát trạng thái nội bộ**: test bị gắn chặt với implementation detail. Hãy chọn ranh giới quan sát phù hợp với mục tiêu.
-- **Tạo test hook không được bảo vệ**: cơ chế kiểm thử có thể bị sử dụng để thay đổi trạng thái production. Hãy giới hạn môi trường và quyền.
-- **Dùng mock thay mọi tích hợp**: test không chứng minh cấu hình và hợp đồng thật. Hãy bổ sung contract/integration test cần thiết.
-- **Không kiểm tra cleanup**: dữ liệu và tài nguyên tồn tại gây ảnh hưởng test sau. Hãy giới hạn cleanup theo tài nguyên sở hữu.
-- **Đánh giá testability bằng cảm giác**: không có bằng chứng về thời gian chuẩn bị hoặc khả năng tái hiện. Hãy thử chạy và ghi nhận kết quả.
+- **Thinking of inputs only as requests**: ignoring state, permissions, time, and dependencies. List all conditions affecting behavior.
+- **Using shared data**: tests become order-dependent or alter results. Create isolated data and manage ownership.
+- **Relying on real time**: expiration or async tests wait too long and become flaky. Control the clock or wait on conditions with timeouts.
+- **Inability to simulate dependency failures**: timeout and decline branches go untested. Use fakes, sandboxes, or controlled fault injection.
+- **Checking only HTTP status**: missing corrupted data state and unintended side effects. Verify business postconditions.
+- **Excessive logging without context**: hard to connect events of a transaction. Use structured logs and correlation IDs.
+- **Observing only internal state**: tests become tightly coupled to implementation details. Choose observation boundaries aligned with the goal.
+- **Creating unprotected test hooks**: testing mechanisms can be abused to alter production state. Restrict environments and permissions.
+- **Using mocks to replace all integrations**: tests fail to prove real configuration and contracts. Add necessary contract/integration tests.
+- **Not verifying cleanup**: leftover data and resources affect subsequent tests. Scope cleanup to owned resources.
+- **Assessing testability by gut feel**: lacking evidence on setup time or reproducibility. Run experiments and record results.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Trước khi kết luận một thành phần có khả năng kiểm thử phù hợp, hãy tự hỏi:
+Before concluding that a component has adequate testability, ask yourself:
 
-- Có thể tạo mọi đầu vào, danh tính, quyền và trạng thái cần thiết không?
-- Có thể điều khiển thời gian, random, cấu hình và phụ thuộc bên ngoài không?
-- Có thể tạo timeout, lỗi, dữ liệu biên, thông điệp lặp và thao tác đồng thời không?
-- Mỗi test có tự chuẩn bị điều kiện và chạy độc lập không?
-- Có thể quan sát kết quả cuối và các tác động phụ quan trọng không?
-- Output, trạng thái, log, metric và trace có đủ ngữ cảnh để xác minh không?
-- Có thể liên kết các sự kiện của cùng một giao dịch không?
-- Khi test thất bại, có thể phân biệt lỗi sản phẩm với lỗi môi trường hoặc lỗi test không?
-- Dữ liệu và tài nguyên có được dọn dẹp an toàn không?
-- Các điểm điều khiển và quan sát có tuân thủ bảo mật, quyền riêng tư và phân quyền không?
-- Có bằng chứng trước/sau để xác nhận cải tiến testability có hiệu quả không?
+- Can all required inputs, identities, permissions, and states be created?
+- Can time, randomness, configuration, and external dependencies be controlled?
+- Can timeouts, errors, boundary data, duplicate messages, and concurrent operations be created?
+- Does each test prepare its own conditions and run independently?
+- Can final outcomes and important side effects be observed?
+- Do outputs, states, logs, metrics, and traces have enough context for verification?
+- Can events belonging to the same transaction be linked?
+- When a test fails, can product bugs be distinguished from environment or test failures?
+- Are data and resources cleaned up safely?
+- Do control and observation points comply with security, privacy, and authorization?
+- Is there before/after evidence confirming the testability improvement worked?
 
-## Kết luận
+## Conclusion
 
-Khả năng kiểm thử phụ thuộc vào việc nhóm có thể chủ động tạo điều kiện và quan sát kết quả một cách xác định hay không. Controllability giúp thiết lập dữ liệu, trạng thái, thời gian và phản hồi của phụ thuộc; observability giúp xác minh đầu ra, trạng thái cuối, sự kiện và nguyên nhân khi có lỗi. Khi thiết kế có giao diện phụ thuộc rõ, fixture tái lập, clock có thể điều khiển, điểm quan sát có ngữ cảnh và ranh giới bảo mật phù hợp, các cấp kiểm thử trở nên ổn định, dễ chẩn đoán và ít tốn công hơn. Đánh giá testability cần dựa trên hành vi cụ thể và bằng chứng, sau đó chuyển khoảng trống thành cải tiến thiết kế có thể kiểm chứng.
+Testability depends on whether the team can proactively create conditions and observe outcomes deterministically. Controllability helps set up data, state, time, and dependency responses; observability helps verify outputs, final states, events, and root causes when errors occur. When a design has clear dependency interfaces, repeatable fixtures, controllable clocks, contextual observation points, and appropriate security boundaries, test levels become stable, easy to diagnose, and less costly. Testability evaluations should rely on concrete behaviors and evidence, then translate gaps into verifiable design improvements.

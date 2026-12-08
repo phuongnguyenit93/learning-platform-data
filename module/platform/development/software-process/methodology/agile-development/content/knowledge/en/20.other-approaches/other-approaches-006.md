@@ -1,102 +1,102 @@
-# FDD: danh sách tính năng cùng lập kế hoạch, thiết kế và xây dựng theo tính năng
+# FDD: Features Lists with Feature-Based Planning, Design, and Building
 
-Một nhóm phát triển nền tảng học trực tuyến nhận yêu cầu “Học viên cần lưu tiến độ, tiếp tục học trên nhiều thiết bị và biết mình đã hoàn thành bao nhiêu phần trăm khóa học”. Nhóm có nhiều đối tượng nghiệp vụ liên quan như học viên, khóa học, bài học, đăng ký học, bản ghi tiến độ và quy tắc quyền truy cập. Nếu bắt đầu bằng danh sách hàng trăm task kỹ thuật, khó biết lúc nào người dùng thật sự nhận được một khả năng mới. Nếu cố thiết kế toàn bộ hệ thống đến từng chi tiết trước khi triển khai, nhóm cũng có nguy cơ học quá muộn về những giả định sai.
+An online learning platform team receives a request: "Learners must save progress, continue studying across multiple devices, and see what percentage of a course they have completed." The team faces interconnected business entities such as learners, courses, lessons, enrollments, progress records, and access rules. Starting with a list of hundreds of technical tasks makes it hard to tell when users actually gain a new capability. Trying to design the entire system down to every detail before coding also risks learning too late about wrong assumptions.
 
-**Feature-Driven Development (FDD)** là một cách tiếp cận phát triển phần mềm lặp và tăng dần, tổ chức công việc xung quanh **những tính năng nhỏ có giá trị đối với khách hàng/nghiệp vụ**. FDD kết hợp việc hiểu mô hình miền nghiệp vụ với **danh sách tính năng**, **kế hoạch theo tính năng**, **thiết kế theo tính năng** và **xây dựng theo tính năng**. Mỗi tính năng nên đủ nhỏ để được thiết kế, triển khai, kiểm thử và tích hợp trong một khoảng ngắn, thay vì đợi cả hệ thống hoàn tất.
+**Feature-Driven Development (FDD)** is an iterative and incremental software development approach organized around **small features valuable to the customer/business**. FDD combines domain-model understanding with a **features list**, **planning by feature**, **designing by feature**, and **building by feature**. Each feature should be small enough to design, implement, test, and integrate within a short window rather than waiting for the whole system to finish.
 
-Bài học thuộc chương **Các cách tiếp cận khác** của module **AGILE_DEVELOPMENT**. Mục tiêu là hiểu FDD như một lựa chọn trong bức tranh Agile: giao sản phẩm tăng dần, nhận phản hồi sớm và cải tiến liên tục, đồng thời biết cách kết hợp hay phân biệt với **user story, backlog, Scrum, Kanban, XP** và các phép đo dòng công việc. FDD không phải công thức bắt buộc cho mọi nhóm; giá trị của nó nằm ở cách làm rõ miền nghiệp vụ, biến nhu cầu thành các kết quả nhỏ và đưa các kết quả đó qua một quy trình kỹ thuật minh bạch.
+This lesson belongs to the **Other Approaches** chapter of the **AGILE_DEVELOPMENT** module. Its goal is understanding FDD as one option in the Agile landscape—delivering incrementally, getting early feedback, and improving continuously—while knowing how to combine or distinguish it from **user stories, backlogs, Scrum, Kanban, XP**, and flow metrics. FDD is not mandatory for every team; its value lies in clarifying the domain, turning needs into small outcomes, and moving them through a transparent engineering process.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích FDD là gì, giải quyết vấn đề nào và trong bối cảnh nào có thể hữu ích.
-2. Mô tả chính xác **năm hoạt động cốt lõi**: Develop an Overall Model, Build a Features List, Plan by Feature, Design by Feature và Build by Feature.
-3. Viết một **feature** nhỏ theo hành vi/nghiệp vụ, phân biệt feature với epic, user story, task kỹ thuật và yêu cầu phi chức năng.
-4. Tổ chức features thành **feature, feature set và major feature set**, làm rõ ranh giới, phụ thuộc và thứ tự ưu tiên.
-5. Hiểu trách nhiệm của **domain experts, chief programmer, class owner, Developers và các vai trò hỗ trợ** trong FDD cổ điển.
-6. Thực hiện một chu kỳ **thiết kế–xây dựng theo tính năng**, gồm làm rõ quy tắc, thiết kế, review, triển khai, kiểm thử và tích hợp.
-7. Lập kế hoạch theo tính năng với dữ liệu năng lực, rủi ro và các giới hạn về chất lượng, không coi ước lượng là lời hứa chắc chắn.
-8. Phân biệt FDD với Scrum, Kanban và XP; chọn thực hành bổ trợ mà không ghép các framework một cách máy móc.
-9. Nhận diện các phản mẫu như **feature quá lớn, mô hình hóa quá mức, hoàn thành từng lớp kỹ thuật, đo tiến độ sai và phụ thuộc vào một cá nhân**.
+1. Explain what FDD is, what problem it solves, and in which contexts it helps.
+2. Accurately describe the **five core activities**: Develop an Overall Model, Build a Features List, Plan by Feature, Design by Feature, and Build by Feature.
+3. Write a small **feature** phrased by behavior/business outcome, distinguishing features from epics, user stories, technical tasks, and non-functional requirements.
+4. Organize features into **feature, feature set, and major feature set**, clarifying boundaries, dependencies, and priority order.
+5. Understand responsibilities of **domain experts, chief programmer, class owner, Developers, and supporting roles** in classic FDD.
+6. Run a **design-and-build by feature** cycle covering rule clarification, design, review, implementation, testing, and integration.
+7. Plan by feature using capacity data, risks, and quality boundaries without treating estimates as guaranteed promises.
+8. Distinguish FDD from Scrum, Kanban, and XP; select complementary practices without mechanically gluing frameworks together.
+9. Spot anti-patterns such as **oversized features, over-modeling, completing technical layers separately, misreporting progress, and single-person dependencies**.
 
-## 2. FDD là gì và vì sao xuất hiện?
+## 2. What Is FDD and Why Did It Emerge?
 
-Feature-Driven Development được hình thành trong bối cảnh các dự án phần mềm có **miền nghiệp vụ nhiều quy tắc**, nhiều đối tượng liên quan và cần cách tổ chức công việc để triển khai tăng dần. Cách tiếp cận này gắn với công việc của **Jeff De Luca** và **Peter Coad** từ cuối thập niên 1990; các nguyên tắc và thực hành được trình bày trong tài liệu *Java Modeling in Color with UML* và *A Practical Guide to Feature-Driven Development*.
+Feature-Driven Development emerged for software projects with **rule-rich business domains**, many interacting entities, and a need to organize work for incremental delivery. It is associated with **Jeff De Luca** and **Peter Coad** from the late 1990s; principles and practices appear in *Java Modeling in Color with UML* and *A Practical Guide to Feature-Driven Development*.
 
-Khác với cách chỉ giao từng module hoặc từng thành phần kỹ thuật, FDD đặt một đơn vị nhỏ có ý nghĩa đối với người nhận giá trị làm trung tâm:
+Unlike delivering isolated modules or technical components, FDD centers on a small unit meaningful to whoever receives value:
 
-> **Một feature là một khả năng nhỏ, hữu ích theo góc nhìn khách hàng hoặc nghiệp vụ, có thể xác định và hoàn thành trong một khoảng thời gian tương đối ngắn.**
+> **A feature is a small, client- or business-valued capability that can be defined and completed within a relatively short time.**
 
-Ví dụ:
+Examples:
 
-- “Ghi nhận vị trí học cuối cùng của một học viên trong một bài học.”
-- “Hiển thị bài học đang dở cho học viên tại trang khóa học.”
-- “Từ chối truy cập bài học khi người dùng không còn quyền học.”
-- “Tính tỷ lệ hoàn thành khóa học từ các bài học đã đạt điều kiện hoàn tất.”
+- "Record a learner's latest position in a lesson."
+- "Display the in-progress lesson to a learner on the course page."
+- "Deny lesson access when the user no longer holds learning rights."
+- "Calculate course completion percentage from lessons meeting completion rules."
 
-Các feature trên biểu diễn **kết quả chức năng** chứ không phải các bước kỹ thuật riêng lẻ như “tạo bảng progress”, “viết endpoint” hay “thiết kế nút”. Trong quá trình thực hiện mỗi feature, nhóm vẫn cần làm công việc về giao diện, API, dữ liệu, bảo mật và kiểm thử.
+These features express **functional outcomes** rather than standalone engineering steps like "create progress table," "write endpoint," or "style button." While building each feature, the team still performs UI, API, data, security, and testing work.
 
-### Những vấn đề FDD muốn giải quyết
+### Problems FDD Aims to Solve
 
-| Vấn đề trong dự án | FDD đề xuất cách nhìn | Lợi ích kỳ vọng |
+| Project Problem | Perspective FDD Proposes | Expected Benefit |
 | --- | --- | --- |
-| Nhu cầu nghiệp vụ lớn, nhiều quan hệ | Xây dựng mô hình miền ở mức đủ hiểu | Nhóm có ngôn ngữ chung về đối tượng và quy tắc |
-| Danh sách việc chỉ gồm task kỹ thuật | Phân rã thành các feature có ý nghĩa nghiệp vụ | Dễ nhìn phần giá trị sẽ được giao |
-| Khó biết triển khai cái gì trước | Sắp xếp và lập kế hoạch theo feature | Thứ tự có cơ sở về giá trị, phụ thuộc và rủi ro |
-| Nhiều lập trình viên sửa cùng miền phức tạp | Phối hợp thiết kế theo feature, sử dụng vai trò kỹ thuật rõ | Giảm bất đồng về mô hình và giao diện tích hợp |
-| Tích hợp lớn ở cuối dự án | Xây và tích hợp các feature nhỏ thường xuyên | Nhận tín hiệu lỗi và tiến độ sớm hơn |
-| Báo cáo phần trăm hoàn thành thiếu cơ sở | Theo dõi milestone và số feature đạt chất lượng | Minh bạch hơn về trạng thái công việc thật |
+| Large business scope with many relationships | Build a just-enough domain model | Team shares common language on entities and rules |
+| Task lists made solely of tech chores | Break down into business-meaningful features | Clear visibility of value slices being delivered |
+| Hard to decide what to build first | Order and plan by feature | Sequencing grounded in value, dependencies, and risk |
+| Multiple developers editing a complex domain | Coordinate design by feature with clear tech roles | Fewer disagreements on models and integration interfaces |
+| Big-bang integration at project end | Build and integrate small features frequently | Earlier defect signals and realistic progress checks |
+| Unfounded % completion reports | Track milestones and quality-compliant feature counts | Greater transparency into true work status |
 
-Các lợi ích trên **không tự xuất hiện chỉ vì đổi tên ticket thành feature**. FDD chỉ phát huy tác dụng khi feature được chọn đúng kích thước, có mô hình nghiệp vụ đủ dùng, có kiểm thử và được giao/tích hợp thực sự.
+These benefits **do not appear merely by renaming tickets to features**. FDD works only when features are sized well, backed by an adequate domain model, tested, and genuinely integrated/delivered.
 
-## 3. Năm hoạt động cốt lõi của FDD
+## 3. Five Core Activities of FDD
 
-Tài liệu FDD cổ điển thường mô tả **năm quy trình/hoạt động** theo thứ tự sau:
+Classic FDD materials describe **five processes/activities** in this sequence:
 
-| Hoạt động | Tên tiếng Anh | Câu hỏi chính | Đầu ra quan trọng |
+| Activity | English Name | Key Question | Key Output |
 | --- | --- | --- | --- |
-| **1. Phát triển mô hình tổng thể** | Develop an Overall Model | Hệ thống cần hiểu những đối tượng, quan hệ và quy tắc miền nào? | Một mô hình miền tổng thể đủ để các bên thảo luận |
-| **2. Xây dựng danh sách tính năng** | Build a Features List | Khả năng nhỏ nào tạo giá trị cho khách hàng/nghiệp vụ? | Danh sách features được nhóm theo cấu trúc nghiệp vụ |
-| **3. Lập kế hoạch theo tính năng** | Plan by Feature | Feature nào cần trước, ai phụ trách phần việc và phụ thuộc gì? | Thứ tự, phân công trách nhiệm, dự báo và kế hoạch |
-| **4. Thiết kế theo tính năng** | Design by Feature | Một tập features nhỏ sẽ được hiện thực hóa bằng thiết kế nào? | Thiết kế chi tiết, thay đổi mô hình, kiểm tra thiết kế |
-| **5. Xây dựng theo tính năng** | Build by Feature | Làm cách nào triển khai, kiểm thử, review và tích hợp tính năng đã chọn? | Phần mềm được tích hợp, kiểm chứng theo từng feature |
+| **1. Develop an Overall Model** | Develop an Overall Model | Which domain objects, relationships, and rules must the system understand? | An overall domain model sufficient for team discussion |
+| **2. Build a Features List** | Build a Features List | Which small capabilities deliver client/business value? | Features list grouped by business structure |
+| **3. Plan by Feature** | Plan by Feature | Which features come first, who owns parts, and what are the dependencies? | Sequence, ownership assignments, forecasts, and plan |
+| **4. Design by Feature** | Design by Feature | Which design realizes a small set of features? | Detailed design, model updates, design inspection |
+| **5. Build by Feature** | Build by Feature | How do we implement, test, review, and integrate chosen features? | Integrated, verified software feature by feature |
 
 ~~~mermaid
 flowchart TD
-    A["1. Develop an Overall Model<br/>Hiểu miền nghiệp vụ"] --> B["2. Build a Features List<br/>Phân rã thành các giá trị nhỏ"]
-    B --> C["3. Plan by Feature<br/>Sắp xếp và dự báo"]
-    C --> D["4. Design by Feature<br/>Thiết kế nhóm features"]
-    D --> E["5. Build by Feature<br/>Mã hóa, kiểm thử, tích hợp"]
-    E --> F["Increment nhỏ<br/>và bằng chứng thực tế"]
-    F -. "Phản hồi thay đổi danh sách<br/>hoặc mô hình nếu cần" .-> A
-    F -. "Cập nhật ưu tiên<br/>và kế hoạch" .-> C
-    E -. "Tiếp tục feature kế tiếp" .-> D
+    A["1. Develop an Overall Model<br/>Understand business domain"] --> B["2. Build a Features List<br/>Decompose into small value slices"]
+    B --> C["3. Plan by Feature<br/>Sequence and forecast"]
+    C --> D["4. Design by Feature<br/>Design feature group"]
+    D --> E["5. Build by Feature<br/>Code, test, integrate"]
+    E --> F["Small Increment<br/>and real evidence"]
+    F -. "Feedback updates list<br/>or model as needed" .-> A
+    F -. "Update priorities<br/>and plan" .-> C
+    E -. "Continue to next feature" .-> D
 ~~~
 
-**Đừng hiểu sơ đồ như mô hình thác nước năm giai đoạn chỉ chạy đúng một lần.** Mô hình tổng thể và danh sách feature cung cấp định hướng ban đầu; hoạt động thiết kế và xây dựng theo tính năng **lặp lại nhiều lần**. Khi phát hiện hành vi, quy tắc hoặc dữ liệu mới, nhóm phải có khả năng cập nhật mô hình, danh sách features và kế hoạch tương ứng.
+**Do not read this diagram as a five-stage waterfall executed once.** The overall model and features list give initial orientation; designing and building by feature **repeat many times**. Whenever new behaviors, rules, or data emerge, the team must update the model, features list, and plan accordingly.
 
-FDD có xu hướng chú trọng **mô hình miền và cấu trúc tổ chức kỹ thuật** hơn nhiều phương pháp Agile khác. Điều đó có thể hữu ích trong hệ thống nghiệp vụ phức tạp nhưng cũng gây rủi ro nếu nhóm biến bước mô hình hóa thành một dự án dài không kiểm chứng bằng phần mềm.
+FDD emphasizes **domain modeling and technical organization** more than several other Agile methods. That helps in complex domains, yet creates risk if the team turns modeling into a long project unverified by working software.
 
-## 4. Hoạt động 1 — Develop an Overall Model: hiểu miền trước khi chia tính năng
+## 4. Activity 1 — Develop an Overall Model: Understand the Domain Before Splitting Features
 
-Trong FDD, người hiểu nghiệp vụ và những người kỹ thuật cùng xây **bức tranh tổng thể về miền**: đối tượng nào quan trọng, chúng có quan hệ gì và những quy tắc cốt lõi được áp dụng ra sao.
+In FDD, business experts and technical contributors jointly build a **shared big picture of the domain**: which entities matter, how they relate, and how core rules operate.
 
-### Ví dụ miền nền tảng học trực tuyến
+### Online Learning Platform Domain Example
 
-Một số khái niệm xuất hiện khi xây chức năng theo dõi học tập:
+Concepts appearing when building learning-progress tracking:
 
-| Khái niệm miền | Ý nghĩa nghiệp vụ | Quy tắc hoặc câu hỏi cần làm rõ |
+| Domain Concept | Business Meaning | Rule or Question to Clarify |
 | --- | --- | --- |
-| **Learner / học viên** | Người tham gia học | Một người có nhiều đăng ký khóa học không? |
-| **Course / khóa học** | Tập bài học có cấu trúc | Bài nào phải hoàn thành trước bài nào? |
-| **Lesson / bài học** | Đơn vị học tập | “Hoàn thành” được quyết định theo video, quiz hay bài tập? |
-| **Enrollment / đăng ký học** | Mối liên hệ giữa học viên và quyền học một khóa | Khi hết hạn đăng ký, tiến độ có được xem nhưng không mở nội dung không? |
-| **LearningProgress / tiến độ** | Trạng thái và vị trí học | Có lưu nhiều loại điểm dừng? Khi nào cập nhật là hợp lệ? |
-| **CompletionRule / quy tắc hoàn thành** | Chính sách xác định bài được tính xong | Có điều kiện về điểm quiz hoặc tỷ lệ xem video? |
-| **ProgressEvent / sự kiện tiến độ** | Một hành vi cập nhật hoặc quan sát | Làm sao tránh ghi đè dữ liệu khi có nhiều thiết bị? |
+| **Learner** | Person taking courses | Can one person hold multiple course enrollments? |
+| **Course** | Structured collection of lessons | Must certain lessons finish before others? |
+| **Lesson** | Unit of learning | Is "completed" judged by video, quiz, or assignment? |
+| **Enrollment** | Link between a learner and course access rights | When enrollment expires, is progress viewable while content stays locked? |
+| **LearningProgress** | Learning status and saved position | Are multiple checkpoint types saved? When is an update valid? |
+| **CompletionRule** | Policy deciding when a lesson counts as done | Are there quiz score thresholds or video watch percentages? |
+| **ProgressEvent** | An update or observation action | How do we prevent data overwrites across multiple devices? |
 
-Một mô hình khái niệm minh họa:
+An illustrative conceptual model:
 
 ~~~mermaid
 classDiagram
@@ -120,870 +120,870 @@ classDiagram
       position
       completionStatus
     }
-    Learner "1" --> "0..*" Enrollment : có
-    Course "1" --> "0..*" Enrollment : nhận đăng ký
-    Course "1" --> "1..*" Lesson : bao gồm
-    Enrollment "1" --> "0..*" LearningProgress : theo dõi
-    LearningProgress "*" --> "1" Lesson : của bài
+    Learner "1" --> "0..*" Enrollment : holds
+    Course "1" --> "0..*" Enrollment : receives
+    Course "1" --> "1..*" Lesson : contains
+    Enrollment "1" --> "0..*" LearningProgress : tracks
+    LearningProgress "*" --> "1" Lesson : for lesson
 ~~~
 
-**Đây là sơ đồ miền để trao đổi, không phải schema database hoặc kiến trúc triển khai bắt buộc.** Ví dụ, lưu tiến độ theo enrollment hay theo cặp learner–lesson phụ thuộc quy tắc thật của sản phẩm. Không nên sao chép mô hình minh họa vào code mà chưa kiểm tra nghiệp vụ.
+**This is a domain diagram for discussion, not a mandatory database schema or deployment architecture.** Storing progress per enrollment vs. per learner–lesson pair depends on actual product rules. Never copy an illustrative diagram straight into code without checking business rules.
 
-### Quy trình dựng mô hình ở mức đủ dùng
+### A Just-Enough Modeling Process
 
-1. **Domain walkthrough:** Người hiểu nghiệp vụ mô tả các hành trình thật, ví dụ học một bài, hoàn thành quiz, đổi thiết bị hoặc hết quyền học.
-2. **Nhận diện khái niệm chính:** Xác định các đối tượng, thuật ngữ và mối quan hệ có thể làm rõ bằng ví dụ.
-3. **Thảo luận phương án mô hình:** Kỹ thuật có thể đề xuất nhiều cách biểu diễn; kiểm tra với quy tắc nghiệp vụ thay vì mặc định phương án đầu đúng.
-4. **Chọn mô hình tổng thể đủ nhất quán:** Ghi các giả định, điều chưa biết và ranh giới cần kiểm chứng.
-5. **Giữ khả năng điều chỉnh:** Khi một feature bộc lộ trường hợp mới, cập nhật hiểu biết về miền và các phụ thuộc.
+1. **Domain walkthrough:** Business experts walk through real journeys—studying a lesson, passing a quiz, switching devices, or losing access.
+2. **Identify core concepts:** Clarify entities, terms, and relationships with concrete examples.
+3. **Discuss modeling options:** Engineers propose alternative representations and test them against business rules instead of assuming the first draft is right.
+4. **Pick a sufficiently coherent overall model:** Log assumptions, unknowns, and boundaries needing verification.
+5. **Stay adaptable:** When a feature exposes a new case, update domain understanding and affected dependencies.
 
-### Mức chi tiết đến đâu là hợp lý?
+### How Much Detail Is Appropriate?
 
-Mô hình phải đủ rõ để nhóm **xác định và phân nhóm tính năng**, không nhất thiết mô tả từng trường dữ liệu, từng bảng, từng endpoint và mọi ngoại lệ ngay từ đầu. Một mô hình quá sơ sài gây bất đồng khi chia feature; một mô hình quá chi tiết có thể khiến kế hoạch trở nên cứng nhắc trước khi có phản hồi.
+The model must be clear enough to **identify and group features**, without detailing every field, table, endpoint, and edge case up front. An overly sketchy model causes disputes while splitting features; an overly detailed model freezes plans before feedback arrives.
 
-**Mục tiêu của hoạt động đầu là tạo hiểu biết chung về miền, không phải chứng minh đội đã thiết kế đúng toàn bộ sản phẩm.**
+**Activity 1 aims to create shared domain understanding, not prove the team already designed the whole product.**
 
-## 5. Hoạt động 2 — Build a Features List: từ mô hình sang đơn vị giá trị
+## 5. Activity 2 — Build a Features List: From Model to Units of Value
 
-Sau khi có bức tranh nghiệp vụ, nhóm chuyển các hoạt động miền thành **danh sách feature**. Trong cách mô tả FDD cổ điển, một feature thường được diễn đạt theo khuôn **hành động – kết quả – đối tượng** (*action–result–object*), ví dụ tiếng Anh “Calculate the total of a sale”.
+After establishing the domain picture, the team translates domain activities into a **features list**. In classic FDD phrasing, a feature often follows **action – result – object**, such as "Calculate the total of a sale."
 
-Trong tiếng Việt, không cần ép đúng thứ tự từ nếu gây gượng; điều cần giữ là **động từ hành vi rõ, kết quả quan sát được và đối tượng nghiệp vụ cụ thể**.
+Do not force unnatural word order if it feels awkward; preserve **a clear behavioral verb, an observable outcome, and a concrete business entity**.
 
-| Cách diễn đạt | Ví dụ | Đánh giá |
+| Phrasing Style | Example | Assessment |
 | --- | --- | --- |
-| **Hành động + kết quả + đối tượng** | “Tính tỷ lệ hoàn thành của một khóa học từ các bài đã đạt điều kiện.” | Có hành vi, quy tắc và kết quả nghiệp vụ |
-| **Hành động người dùng + giá trị** | “Hiển thị bài đang học dở cho học viên tại trang khóa học.” | Có thể kiểm tra từ trải nghiệm người học |
-| **Quy tắc bảo vệ có kết quả** | “Từ chối truy cập nội dung của học viên không còn quyền học.” | Kết quả nghiệp vụ an toàn, có thể kiểm thử |
-| **Tên thành phần kỹ thuật** | “Tạo bảng progress trong database.” | Một task, chưa là feature có giá trị độc lập |
-| **Yêu cầu quá rộng** | “Xây toàn bộ hệ thống tiến độ đa thiết bị, offline, báo cáo và nhắc học.” | Quá lớn, cần phân rã |
-| **Nhãn mơ hồ** | “Nâng cấp trải nghiệm học.” | Chưa cho biết hành vi và điều kiện hoàn thành |
+| **Action + result + object** | "Calculate the completion rate of a course from lessons meeting rules." | Clear behavior, rule, and business outcome |
+| **User action + value** | "Display the in-progress lesson to the learner on the course page." | Verifiable from learner experience |
+| **Protective rule with outcome** | "Deny content access to a learner whose access rights expired." | Safe business outcome, testable |
+| **Technical component name** | "Create progress table in database." | A task, not an independently valuable feature |
+| **Overly broad request** | "Build full multi-device, offline, reporting, and reminder progress system." | Too big; needs splitting |
+| **Vague label** | "Improve learning experience." | Lacks observable behavior and completion criteria |
 
-### Ba cấp tổ chức thường gặp
+### Three Common Grouping Levels
 
-Trong FDD, danh sách có thể được tổ chức theo các cấp:
+In FDD, the list can be structured across three tiers:
 
-1. **Major feature set:** Nhóm năng lực lớn của miền, ví dụ “Quản lý hành trình học tập”.
-2. **Feature set:** Hoạt động con tạo một nhóm chức năng, ví dụ “Quản lý tiến độ từng bài”.
-3. **Feature:** Hành vi/kết quả nhỏ để thiết kế và xây, ví dụ “Lưu vị trí học gần nhất cho một bài”.
+1. **Major feature set:** Broad domain capability, e.g., "Learning Journey Management."
+2. **Feature set:** Sub-activity forming a group of capabilities, e.g., "Per-Lesson Progress Tracking."
+3. **Feature:** Small behavior/outcome to design and build, e.g., "Save latest study position for a lesson."
 
 ~~~text
-Major feature set: Quản lý hành trình học tập
+Major feature set: Learning Journey Management
 |
-|-- Feature set: Theo dõi tiến độ từng bài
-|   |-- F-01 Ghi nhận vị trí học hợp lệ của học viên
-|   |-- F-02 Hiển thị bài đang học dở trên trang khóa học
-|   |-- F-03 Đánh dấu bài hoàn thành khi đạt quy tắc
-|   '-- F-04 Từ chối sửa tiến độ khi không đủ quyền
+|-- Feature set: Per-Lesson Progress Tracking
+|   |-- F-01 Record valid study position for a learner
+|   |-- F-02 Display in-progress lesson on the course page
+|   |-- F-03 Mark lesson completed when rules are met
+|   '-- F-04 Reject progress updates without sufficient permission
 |
-|-- Feature set: Tổng hợp tiến độ khóa học
-|   |-- F-05 Tính số bài đã hoàn thành trong khóa học
-|   '-- F-06 Hiển thị tỷ lệ hoàn thành khóa học
+|-- Feature set: Course Progress Aggregation
+|   |-- F-05 Count completed lessons in a course
+|   '-- F-06 Display course completion percentage
 |
-'-- Feature set: Tiếp tục học giữa thiết bị
-    |-- F-07 Đọc tiến độ của cùng tài khoản từ thiết bị khác
-    '-- F-08 Giải quyết cập nhật tiến độ đồng thời
+'-- Feature set: Cross-Device Continuation
+    |-- F-07 Read progress for the same account from another device
+    '-- F-08 Resolve concurrent progress updates
 ~~~
 
-Cấu trúc trên **không nhất thiết trùng với cấu trúc package, microservice hoặc nhóm nhân sự**. Đây là cách phân loại khả năng nghiệp vụ; những feature trong các feature set khác nhau có thể cùng sử dụng một lớp dữ liệu hay dịch vụ kỹ thuật.
+This hierarchy **need not mirror packages, microservices, or team org charts**. It categorizes business capabilities; features across distinct feature sets can share data models or technical services.
 
-### Kích thước feature
+### Feature Sizing
 
-Trong mô tả FDD truyền thống, một feature thường được kỳ vọng có thể hoàn thành trong **khoảng hai tuần hoặc ít hơn**, và feature lớn hơn thường cần chia nhỏ. Đây là **quy tắc thực hành có tính lịch sử**, không phải tiêu chuẩn đo lường bắt buộc hoặc bảo đảm mọi nhóm sẽ hoàn thành đúng thời lượng.
+Classic FDD expects a feature to finish in **roughly two weeks or less**, splitting larger ones. This is a **historical rule of thumb**, not a mandatory metric or guarantee that every team finishes in that duration.
 
-Một feature đủ nhỏ cần:
+A small-enough feature should:
 
-- Có kết quả rõ để người hiểu nghiệp vụ xác nhận.
-- Được Developers hiểu tương đối đủ để thiết kế và triển khai.
-- Có kiểm thử/điều kiện hoàn tất phù hợp.
-- Không yêu cầu tất cả feature khác phải xong mới có thể kiểm tra.
-- Không được thu hẹp bằng cách bỏ qua quy tắc bảo mật hoặc tính đúng đắn bắt buộc.
+- Have a clear outcome domain experts can confirm.
+- Be understood well enough by Developers to design and implement.
+- Carry appropriate tests and completion conditions.
+- Not require all other features to finish before it can be tested.
+- Never shrink by skipping mandatory security or correctness rules.
 
-## 6. Feature khác epic, user story, task và yêu cầu chất lượng thế nào?
+## 6. How Features Differ from Epics, User Stories, Tasks, and Quality Constraints
 
-Các khái niệm có thể liên hệ nhau nhưng không đồng nhất:
+These units relate without being identical:
 
-| Đơn vị | Vai trò thường gặp | Ví dụ | Cách dùng cùng FDD |
+| Unit | Typical Role | Example | Use Alongside FDD |
 | --- | --- | --- | --- |
-| **Epic / nhu cầu lớn** | Mục tiêu hoặc khả năng lớn cần chia | “Học viên tiếp tục học xuyên thiết bị.” | Phân thành feature sets và features nhỏ |
-| **User story** | Lời mời trao đổi về nhu cầu, thường nêu vai trò – mong muốn – lợi ích | “Là học viên, tôi muốn quay lại đúng bài dở để không tìm thủ công.” | Có thể làm nguồn phân tích feature; không nhất thiết ánh xạ 1–1 |
-| **FDD feature** | Khả năng nhỏ có kết quả nghiệp vụ cụ thể | “Hiển thị bài dở mới nhất của học viên trên trang khóa học.” | Đơn vị dùng để lập kế hoạch, thiết kế và xây dựng tăng dần |
-| **Task kỹ thuật** | Bước thực hiện bên trong feature | “Thêm truy vấn tìm checkpoint hợp lệ.” | Là một phần Design/Build by Feature |
-| **Quality constraint** | Điều kiện cần bảo vệ xuyên nhiều feature | “Không cho đọc tiến độ tài khoản khác.” | Được tích hợp vào thiết kế, kiểm thử và điều kiện Done của các feature liên quan |
-| **Increment/release** | Phần sản phẩm sử dụng được hoặc được phát hành | “Học viên hợp lệ đã dùng được nút Học tiếp.” | Thường là kết quả tích hợp một hay nhiều features đạt chuẩn |
+| **Epic / large need** | Big goal or capability needing breakdown | "Learners resume studying across devices." | Split into feature sets and small features |
+| **User story** | Invitation to discuss a need: role – want – benefit | "As a learner, I want to jump back to my unfinished lesson so I avoid searching manually." | Source for deriving features; need not map 1–1 |
+| **FDD feature** | Small capability with concrete business outcome | "Display learner's most recent unfinished lesson on course page." | Unit for planning, designing, and incremental building |
+| **Technical task** | Implementation step inside a feature | "Add query for latest valid checkpoint." | Part of Design/Build by Feature |
+| **Quality constraint** | Cross-cutting condition protecting multiple features | "Never allow reading another account's progress." | Built into design, tests, and Done criteria of affected features |
+| **Increment / release** | Usable or released product slice | "Eligible learners can use the Continue Learning button." | Usually results from integrating one or more compliant features |
 
-### Feature có cần mẫu “Là người dùng...” không?
+### Do Features Need the "As a User..." Template?
 
-Không. Mẫu user story giúp giao tiếp nhu cầu, còn feature trong FDD thường nhấn mạnh **hành động và kết quả cụ thể trong miền**. Có thể dùng cả hai:
+No. User stories frame needs in conversation, whereas FDD features highlight **concrete domain actions and outcomes**. Teams can use both:
 
-> **Story:** “Là học viên đã đăng nhập, tôi muốn nhìn thấy bài đang học dở để tiếp tục nhanh.”
+> **Story:** "As a logged-in learner, I want to see my unfinished lesson so I can resume quickly."
 >
-> **Feature:** “Hiển thị bài học dở gần nhất của học viên trong trang khóa học.”
+> **Feature:** "Display the learner's latest unfinished lesson on the course page."
 
-Story tạo bối cảnh **vì sao**, còn feature giúp nhóm xác định **khả năng gì cần hiện thực hóa**. Hai bên phải cùng hiểu quy tắc và điều kiện chấp nhận; không nên dùng hai loại ticket trùng lặp chỉ để tạo thêm thủ tục quản lý.
+The story gives context on **why**; the feature clarifies **what capability to build**. Both sides must align on rules and acceptance criteria—avoid keeping duplicate tickets solely to add administrative overhead.
 
-### “Khách hàng có giá trị” không chỉ là màu nút
+### "Client-Valued" Means More Than Button Colors
 
-Một feature quan trọng có thể phục vụ **an toàn, tính chính xác, kiểm soát truy cập hoặc yêu cầu tuân thủ**, ngay cả khi người dùng không bấm thêm một nút mới. Nhưng cũng không nên gọi bất cứ task nội bộ nào là feature chỉ để dễ báo tiến độ. Cần chứng minh nó đem lại **một kết quả nghiệp vụ hoặc khả năng phục vụ có thể xác nhận**.
+Important features can serve **safety, correctness, access control, or compliance**, even when users do not click a new button. Equally, avoid calling every internal chore a feature just to inflate progress reports. Demonstrate that it delivers **a verifiable business outcome or enabling capability**.
 
-## 7. Ví dụ chi tiết: xây danh sách tính năng cho chức năng tiến độ học tập
+## 7. Detailed Example: Building a Features List for Learning Progress
 
-Giả sử Product Owner cùng chuyên gia nghiệp vụ và Developers xác nhận mục tiêu:
+Suppose Product Owner, domain experts, and Developers agree on the goal:
 
-> “Giúp học viên biết mình đã học tới đâu và quay lại đúng nội dung đã dừng, đồng thời bảo vệ dữ liệu tiến độ.”
+> "Help learners see where they stopped and resume cleanly, while protecting progress data."
 
-Danh sách tính năng minh họa:
+Illustrative features list:
 
-| Mã | Feature | Feature set | Giá trị/kết quả | Điều kiện liên quan |
+| Code | Feature | Feature Set | Value / Outcome | Related Conditions |
 | --- | --- | --- | --- | --- |
-| **F-01** | Ghi nhận vị trí học hợp lệ cho một bài | Theo dõi tiến độ | Có checkpoint để tiếp tục học | Quyền sửa, tính hợp lệ, chống mất dữ liệu |
-| **F-02** | Hiển thị bài đang dở trên trang khóa học | Theo dõi tiến độ | Học viên nhận ra điểm tiếp tục | Tài khoản, trạng thái bài, dữ liệu không hợp lệ |
-| **F-03** | Mở bài đang dở tại vị trí đã lưu | Theo dõi tiến độ | Học viên tiếp tục học nhanh | Quyền đọc nội dung, vị trí được phép |
-| **F-04** | Xác định một bài đã hoàn thành theo quy tắc loại bài | Hoàn tất bài học | Trạng thái hoàn thành nhất quán | Quy tắc video, quiz hoặc bài tập được làm rõ |
-| **F-05** | Tính tỷ lệ hoàn thành của một khóa học | Tổng hợp khóa học | Có tiến độ tổng quan | Mẫu số và điều kiện hoàn thành rõ |
-| **F-06** | Hiển thị tỷ lệ hoàn thành trong trang khóa học | Tổng hợp khóa học | Học viên nhìn thấy quá trình học | Không làm người học hiểu sai nếu dữ liệu chưa đủ |
-| **F-07** | Truy xuất checkpoint từ thiết bị khác cùng tài khoản | Nhiều thiết bị | Có thể quay lại hành trình giữa thiết bị | Xác thực, dữ liệu đồng bộ |
-| **F-08** | Bảo toàn checkpoint khi hai thiết bị cập nhật gần nhau | Nhiều thiết bị | Tránh ghi đè/mất tiến độ | Chính sách xung đột, thử tích hợp |
-| **F-09** | Thông báo trạng thái lưu khi mạng gián đoạn | Khả năng phục hồi | Người dùng biết dữ liệu đã/ chưa được lưu | Không hiển thị thành công giả |
-| **F-10** | Từ chối mở bài khi quyền học đã hết hạn | Quyền truy cập | Bảo vệ nội dung và dữ liệu | Quy tắc Enrollment bắt buộc |
+| **F-01** | Record valid study position for a lesson | Progress tracking | Checkpoint exists to resume study | Write permission, validity, anti-data-loss |
+| **F-02** | Display in-progress lesson on course page | Progress tracking | Learner spots resume point | Account, lesson status, invalid data |
+| **F-03** | Open unfinished lesson at saved position | Progress tracking | Learner resumes study quickly | Read permission, valid position bounds |
+| **F-04** | Mark lesson complete per lesson-type rule | Lesson completion | Consistent completion state | Video, quiz, or assignment rules clarified |
+| **F-05** | Calculate completion rate of a course | Course aggregation | Overall progress metric | Clear denominator and completion rules |
+| **F-06** | Display completion rate on course page | Course aggregation | Learner sees study progress | Avoid misleading display on sparse data |
+| **F-07** | Retrieve checkpoint from another device on same account | Multi-device | Resume journey across devices | Auth, synced data |
+| **F-08** | Preserve checkpoint under near-simultaneous updates | Multi-device | Prevent overwrites/lost progress | Conflict policy, integration testing |
+| **F-09** | Report save status during network drops | Resilience | Users know if data saved or not | Never display false success |
+| **F-10** | Deny lesson open when learning rights expire | Access control | Protect content and data | Mandatory Enrollment rules |
 
-**Thứ tự trong bảng không phải thứ tự triển khai bắt buộc.** Ví dụ F-10 là quy tắc bảo mật cần được đáp ứng **trong mọi lát cắt phát hành có truy cập nội dung**, chứ không phải “đợi tới feature cuối rồi mới khóa nội dung”. Nhóm có thể biểu diễn F-10 như một feature được xây/kiểm chứng sớm **và** một tiêu chuẩn áp dụng liên tục cho các feature sau.
+**Table order is not mandatory execution order.** For instance, F-10 is a security rule required **in every release slice exposing content**, not something "deferred until the final feature locks content down." Teams can represent F-10 both as an early verified feature **and** a continuous standard for later features.
 
-### Một lát cắt sản phẩm có thể cần vài features
+### One Product Slice May Need Several Features
 
-Để học viên thật sự dùng nút “Học tiếp”, sản phẩm có thể cần F-01 + F-02 + F-03 và kiểm soát quyền truy cập. Nếu chỉ giao F-01, khách hàng chưa chắc có trải nghiệm mới. Vì vậy, khi lập kế hoạch release, cần xác định **tập feature tối thiểu tạo ra hành vi end-to-end**, thay vì mặc định mỗi feature được tích hợp thì chắc chắn người dùng đã nhận đầy đủ giá trị.
+For learners to actually use a "Continue Learning" button, the product may need F-01 + F-02 + F-03 plus access controls. Shipping F-01 alone gives users no visible experience. When planning releases, define **the minimal feature bundle creating end-to-end behavior**, rather than assuming every integrated feature automatically delivers full user value.
 
-**Feature nhỏ là đơn vị lập kế hoạch và triển khai; Increment có giá trị là kết quả tích hợp phù hợp.** Nhận biết sự khác biệt này giúp áp dụng FDD mà không rơi vào việc chỉ đếm số feature hoàn tất.
+**Small features are units for planning and building; usable Increments are properly integrated outcomes.** Recognizing that difference keeps FDD from degenerating into mere feature counting.
 
-## 8. Phân rã feature lớn theo luồng, quy tắc và rủi ro
+## 8. Breaking Down Large Features by Flow, Rules, and Risk
 
-Một mục “Đồng bộ tiến độ trên mọi thiết bị trong mọi tình huống” quá lớn. Có thể tách theo ba góc nhìn:
+An item like "Sync progress across all devices in all conditions" is too large. Split along three lenses:
 
-| Góc nhìn | Cách tách | Ví dụ |
+| Lens | Splitting Angle | Example |
 | --- | --- | --- |
-| **Luồng sử dụng** | Từ hành trình phổ biến tới nhánh thay thế có giá trị | Tiếp tục trên một thiết bị → đọc checkpoint trên thiết bị thứ hai → xử lý kết nối lại |
-| **Quy tắc nghiệp vụ** | Theo trạng thái và điều kiện thay đổi hành vi | Bài đang học → bài đã hoàn thành → khóa hết quyền → điều kiện tiên quyết |
-| **Rủi ro** | Kiểm chứng sớm phần có hậu quả hoặc bất định cao | Xung đột ghi tiến độ, retry, quyền truy cập, migration |
+| **Usage flow** | From main path to valuable alternative paths | Resume on same device → load checkpoint on second device → handle reconnect |
+| **Business rules** | By state and behavior-changing conditions | In progress → completed → expired access → prerequisites |
+| **Risk** | Verify high-consequence or high-uncertainty parts early | Progress write conflicts, retries, permissions, migrations |
 
-### Ví dụ tách một feature quá lớn
+### Example Splitting an Oversized Feature
 
-**Quá lớn:** “Đồng bộ trạng thái toàn bộ khóa học giữa các thiết bị”.
+**Too big:** "Sync full course state across devices."
 
-**Các feature nhỏ hơn có thể kiểm chứng:**
+**Smaller verifiable features:**
 
-1. Truy xuất checkpoint hợp lệ của cùng tài khoản trên một thiết bị thứ hai.
-2. Hiển thị checkpoint vừa truy xuất để người học chọn bài cần tiếp tục.
-3. Ghi checkpoint mới với cơ chế kiểm tra phiên bản theo chính sách miền.
-4. Xử lý retry cho một cập nhật bị gián đoạn theo chính sách dữ liệu.
-5. Thông báo khi có xung đột không thể giải quyết tự động một cách an toàn.
+1. Retrieve valid checkpoint for the same account on a second device.
+2. Display retrieved checkpoint so learner picks the lesson to resume.
+3. Save new checkpoint with version checks per domain policy.
+4. Handle retries on interrupted updates per data policy.
+5. Notify when a conflict cannot be safely auto-resolved.
 
-Đây là cách phân chia *gợi ý*. Nếu feature (1) thiếu kiểm soát truy cập hoặc có thể ghi đè dữ liệu của phiên khác thì **chưa đủ an toàn để giao riêng**. Không biến việc chia nhỏ thành lý do trì hoãn chất lượng bắt buộc.
+This split is *illustrative*. If feature (1) lacks access controls or overwrites another session's data, it is **not safe to ship standalone**. Never use splitting as an excuse to postpone mandatory quality.
 
-### Kiểm tra từng feature bằng câu hỏi
+### Checking Each Feature with Questions
 
-- Hành vi này có kết quả nghiệp vụ cụ thể và quan sát được không?
-- Có thể thiết kế, xây, kiểm thử và tích hợp trong một khoảng ngắn theo năng lực nhóm không?
-- Cần đối tượng miền, lớp hoặc dịch vụ nào phối hợp?
-- Rủi ro/phụ thuộc quan trọng đã được nêu rõ?
-- Có thể đánh giá trạng thái Done thật, thay vì chỉ có tỷ lệ mã đã viết?
-- Nếu phát hành riêng, người dùng hiểu rõ ranh giới và không bị tổn hại?
+- Does this behavior produce a concrete, observable business outcome?
+- Can it be designed, built, tested, and integrated within a short window given team capacity?
+- Which domain entities, classes, or services must collaborate?
+- Are major risks and dependencies explicit?
+- Can true Done status be verified rather than counting lines coded?
+- If released standalone, are boundaries clear to users without causing harm?
 
-## 9. Hoạt động 3 — Plan by Feature: lập kế hoạch có căn cứ
+## 9. Activity 3 — Plan by Feature: Evidence-Based Planning
 
-Sau khi xây danh sách features, FDD tổ chức **thứ tự và trách nhiệm thực hiện theo feature**. Ở cách triển khai cổ điển, nhóm có thể gán **feature sets** cho những người dẫn dắt kỹ thuật và phân công trách nhiệm đối với các lớp trong mô hình. Kế hoạch phải xét **phụ thuộc, độ phức tạp, năng lực và giá trị**, không chỉ xếp theo mã số.
+After building the features list, FDD sequences **execution order and ownership by feature**. Classic implementations assign **feature sets** to technical leads and designate model class owners. Plans must weigh **dependencies, complexity, capacity, and value**, not ID order.
 
-### Những đầu vào cần có
+### Necessary Inputs
 
-| Đầu vào | Câu hỏi | Minh họa |
+| Input | Question | Illustration |
 | --- | --- | --- |
-| **Giá trị và mục tiêu sản phẩm** | Feature nào giúp người dùng nhận kết quả mong muốn sớm? | F-01/02/03 tạo luồng “Học tiếp” |
-| **Ưu tiên nghiệp vụ** | Trường hợp nào quan trọng cho phân khúc hiện tại? | Người học thường quay lại cùng thiết bị hay đổi thiết bị? |
-| **Phụ thuộc mô hình** | Feature nào cần cùng đối tượng miền hoặc API? | F-05 cần quy tắc xác định trạng thái bài từ F-04 |
-| **Rủi ro lớn** | Điều gì có thể gây hại nếu phát hiện muộn? | F-08 có thể ghi đè dữ liệu |
-| **Năng lực kỹ thuật** | Những lớp, kiến thức hoặc môi trường nào có giới hạn? | Một số thay đổi cùng tác động Enrollment |
-| **Dữ liệu hoàn tất trước đây** | Độ biến thiên của việc giao feature nhỏ là bao nhiêu? | Số feature Done và thời gian qua các bước |
-| **Điều kiện chất lượng** | Có yêu cầu gì không được hoãn? | Phân quyền, kiểm thử, tích hợp, xử lý dữ liệu sai |
+| **Value & product goal** | Which features bring users desired outcomes soonest? | F-01/02/03 enable the "Resume Study" flow |
+| **Business priority** | Which case matters most for the target segment? | Do learners mainly return on one device or switch devices? |
+| **Model dependencies** | Which features touch shared domain objects or APIs? | F-05 needs lesson completion rules from F-04 |
+| **Major risks** | What hurts badly if discovered late? | F-08 could silently overwrite data |
+| **Technical capacity** | Which classes, skills, or environments are constrained? | Multiple changes contend on `Enrollment` |
+| **Historical completion data** | How variable is delivering small features? | Done feature count and cycle times |
+| **Quality constraints** | What must never be deferred? | Permissions, tests, integration, corrupt-data handling |
 
-### Một kế hoạch minh họa
+### An Illustrative Plan
 
-| Đợt định hướng | Features ưu tiên | Kết quả có thể học | Rủi ro phải kiểm soát |
+| Planned Wave | Priority Features | What Can Be Learned | Risks to Control |
 | --- | --- | --- | --- |
-| **Đợt A — Học tiếp trong phạm vi hẹp** | F-01, F-02, F-03 và kiểm soát quyền bắt buộc | Người học có tìm và mở lại đúng bài không? | Dữ liệu tiến độ, quyền theo tài khoản |
-| **Đợt B — Tiến độ tổng quan** | F-04, F-05, F-06 | Tỷ lệ hoàn thành có giúp học viên hiểu lộ trình không? | Quy tắc hoàn thành theo loại bài |
-| **Đợt C — Nhiều thiết bị** | F-07, F-08 và kiểm chứng xung đột | Chuyển thiết bị có hữu ích và đáng tin không? | Đồng thời, dữ liệu phiên, nhất quán |
-| **Đợt D — Phục hồi** | F-09 và các mở rộng an toàn cần thiết | Người dùng mạng yếu có bớt mất tiến độ không? | Retry, thông báo trạng thái và mất dữ liệu |
+| **Wave A — Single-device resume** | F-01, F-02, F-03 + mandatory access control | Do learners find and reopen the right lesson? | Progress data, per-account permissions |
+| **Wave B — Course overview** | F-04, F-05, F-06 | Does completion % help learners track progress? | Completion rules by lesson type |
+| **Wave C — Multi-device** | F-07, F-08 + conflict verification | Is cross-device switching helpful and reliable? | Concurrency, session data, consistency |
+| **Wave D — Resilience** | F-09 + needed safety extensions | Do weak-network learners lose less progress? | Retries, status UI, data loss |
 
-Đây là **lộ trình dự kiến**, không phải hợp đồng khóa thứ tự hay ngày phát hành. Nếu nghiên cứu cho thấy học viên đổi thiết bị thường xuyên, nhóm có thể cần ưu tiên Đợt C sớm; nếu mô hình checkpoint chưa đủ an toàn, phải kiểm chứng trước khi mở rộng.
+This is an **expected roadmap**, not a frozen sequence or release contract. If research shows learners switch devices constantly, Wave C moves up; if the checkpoint model proves unsafe, verify it before expanding.
 
-### Lập kế hoạch theo feature không có nghĩa lên lịch từng phút
+### Planning by Feature Does Not Mean Minute-by-Minute Scheduling
 
-FDD cổ điển nhấn mạnh việc theo dõi các feature nhỏ, nhưng trong môi trường phức tạp, ước lượng cần được xem là **dự báo với giả định**. Không thể từ việc feature trước xong trong ba ngày suy ra mọi feature còn lại cũng xong đúng ba ngày, đặc biệt khi loại quy tắc, dữ liệu và phụ thuộc khác nhau.
+Classic FDD tracks small features closely, yet in complex environments estimates are **conditional forecasts**. Finishing the first feature in three days does not guarantee every remaining feature takes three days—especially as rules, data, and dependencies differ.
 
-Kế hoạch nên có **điểm cập nhật khi học được thông tin mới**: phát hiện lỗi mô hình, dữ liệu nghiệp vụ thay đổi, năng lực giảm hoặc phản hồi người dùng bác bỏ ưu tiên.
+Plans need **revision checkpoints when new evidence arrives**: model flaws, changed business rules, capacity drops, or user feedback invalidating priorities.
 
-## 10. Vai trò và cấu trúc tổ chức trong FDD cổ điển
+## 10. Roles and Organizational Structure in Classic FDD
 
-Một đặc điểm đáng chú ý của FDD là những vai trò kỹ thuật tương đối rõ. Tên gọi và phân công thực tế có thể thay đổi theo tổ chức; **không nên bê nguyên một sơ đồ chức danh vào nhóm nhỏ nếu không mang lại lợi ích phối hợp**.
+A distinctive aspect of FDD is relatively explicit technical roles. Titles and assignments vary across organizations; **never copy a full org chart into a small team unless it genuinely improves coordination**.
 
-| Vai trò thường thấy | Đóng góp chủ yếu | Điều cần hiểu đúng |
+| Common Role | Main Contribution | What to Understand Accurately |
 | --- | --- | --- |
-| **Domain expert** | Mô tả quy tắc, đối tượng và cách nghiệp vụ vận hành; xác nhận ví dụ | Không chỉ “ký duyệt tài liệu cuối cùng”; cần tham gia đủ sớm để giảm hiểu sai |
-| **Chief architect** | Hỗ trợ mô hình và sự nhất quán kiến trúc giữa nhiều feature sets | Không nên biến thành người duy nhất được phép quyết định mọi chi tiết |
-| **Chief programmer** | Dẫn dắt thiết kế/xây dựng một tập features và phối hợp feature team | Là vai trò điều phối kỹ thuật trong FDD cổ điển, không đồng nghĩa line manager |
-| **Class owner** | Chịu trách nhiệm chính với thiết kế, mã và chất lượng những lớp được giao | *Individual class ownership* có thể tạo nút thắt nếu chỉ một người biết lớp đó |
-| **Feature team** | Nhóm tạm thời tập hợp những người liên quan để thiết kế và xây feature | Có thể thay đổi theo feature, cần phối hợp tích hợp xuyên lớp |
-| **Development manager / project manager** | Điều phối năng lực, lịch và phụ thuộc ở cấp phù hợp | Không thay chuyên môn kỹ thuật hoặc quyết định giá trị của người chịu trách nhiệm sản phẩm |
-| **Vai trò hỗ trợ** | Kiểm thử, build, công cụ, triển khai, tài liệu và vận hành | Có thể được chia sẻ hoặc tích hợp trong team theo quy mô |
+| **Domain expert** | Explains real rules, entities, and operations; confirms examples | Not just "signing final specs"; must join early to cut misunderstandings |
+| **Chief architect** | Guides overall model and architectural consistency across feature sets | Should not become a bottleneck approving every tiny detail |
+| **Chief programmer** | Leads design/build of a feature batch and coordinates feature teams | Technical coordinator in classic FDD, not a line manager |
+| **Class owner** | Primary steward for design, code, and quality of assigned classes | *Individual class ownership* risks bottlenecks if only one person knows a class |
+| **Feature team** | Temporary team gathering owners needed to design and build a feature | Evolves per feature; must coordinate integration across classes |
+| **Development / Project manager** | Coordinates capacity, schedule, and dependencies at appropriate level | Never replaces technical expertise or product value authority |
+| **Supporting roles** | Testing, build, tooling, deployment, docs, and ops | Shared or embedded in teams depending on scale |
 
-### Chief programmer và class owner phối hợp ra sao?
+### How Do Chief Programmer and Class Owners Collaborate?
 
-Giả sử F-03 cần thay đổi các lớp liên quan:
+Suppose F-03 modifies related classes:
 
 ~~~text
-Feature F-03: Mở đúng bài đang dở tại vị trí đã lưu
+Feature F-03: Open unfinished lesson at saved position
 
 Chief programmer
   |
   +-- Class owner: Enrollment / AccessPolicy
   +-- Class owner: LearningProgress
   +-- Class owner: LessonNavigation
-  '-- Developers hỗ trợ kiểm thử, giao diện, tích hợp và review
+  '-- Developers supporting tests, UI, integration, and review
 ~~~
 
-Chief programmer tập hợp những người có liên quan, giúp làm rõ thiết kế và ranh giới tương tác. Class owners xem xét các thay đổi thuộc phần mình chịu trách nhiệm; nhóm cần bảo đảm feature **hoạt động end-to-end**, không chỉ từng lớp riêng rẽ.
+The chief programmer gathers needed contributors and clarifies design and interface boundaries. Class owners oversee edits in their areas; the whole group ensures the feature **works end-to-end**, not merely class by class.
 
-**Rủi ro:** nếu class owner nghỉ hoặc quá tải, công việc có thể bị chặn. Nhóm nên chia sẻ hiểu biết qua review, pair programming, tài liệu vừa đủ và thỏa thuận người thay thế. FDD cổ điển có **individual class ownership**, còn XP thường đề cao **collective code ownership**; đây là khác biệt thực sự cần cân nhắc, không nên nói hai thực hành giống nhau.
+**Risk:** if a class owner is away or overloaded, work stalls. Mitigate via reviews, pair programming, lean documentation, and designated backups. Classic FDD uses **individual class ownership**, whereas XP promotes **collective code ownership**; weigh that real difference carefully rather than pretending they are identical.
 
-### Feature team không nhất thiết là bộ phận tồn tại cố định
+### Feature Teams Need Not Be Permanent Departments
 
-Feature team theo FDD thường được **hình thành quanh công việc của một feature hoặc một nhóm nhỏ features**, gồm người sở hữu những lớp liên quan. Đó là một cách phối hợp xuyên thành phần; không nên mặc định mỗi feature tạo một phòng ban mới hoặc được gán cứng cho một cá nhân từ đầu đến cuối.
+FDD feature teams **form around a feature or small group of features**, uniting owners of affected classes. It is cross-component collaboration; never assume every feature spawns a new department or gets assigned to one solo developer from start to finish.
 
-## 11. Hoạt động 4 — Design by Feature: thiết kế một tập nhỏ để có thể xây ngay
+## 11. Activity 4 — Design by Feature: Designing a Small Set Ready to Build
 
-Sau khi chọn một nhóm features đủ nhỏ, **Design by Feature** tập trung vào giải pháp cho chính nhóm đó, dựa trên mô hình tổng thể đã có. Cách mô tả FDD cổ điển thường nhắc đến các bước như tập hợp feature team, walkthrough miền, nghiên cứu phương án, tạo **sequence diagram**, làm rõ các lớp liên quan và **design inspection**.
+After picking a small batch of features, **Design by Feature** crafts the solution for that batch grounded in the overall model. Classic FDD walks through forming the feature team, domain walkthrough, exploring options, drawing a **sequence diagram**, detailing affected classes, and holding a **design inspection**.
 
-### Một chu trình thiết kế minh họa
+### Illustrative Design Cycle
 
-1. **Chọn tập features nhỏ liên quan:** Ví dụ F-01 + F-03 cho lưu và mở lại tiến độ.
-2. **Tập hợp người cần thiết:** Chief programmer, class owners liên quan và domain expert khi cần làm rõ quy tắc.
-3. **Walkthrough bằng ví dụ nghiệp vụ:** Một học viên đã đăng nhập, có quyền học, checkpoint hợp lệ.
-4. **Thiết kế tương tác:** Những thành phần nào kiểm tra quyền, đọc checkpoint và điều hướng tới bài?
-5. **Kiểm tra các trường hợp khó:** Quyền học hết hạn, checkpoint cũ, cập nhật đồng thời.
-6. **Review/inspection thiết kế:** Kiểm tra tính nhất quán với mô hình miền và các giới hạn chất lượng.
-7. **Điều chỉnh mô hình hoặc kế hoạch nếu cần:** Không cố bảo vệ một sơ đồ khi bằng chứng chứng minh nó sai.
+1. **Select a small related feature group:** e.g., F-01 + F-03 to save and reopen progress.
+2. **Assemble needed participants:** Chief programmer, relevant class owners, and domain expert when clarifying rules.
+3. **Walk through business examples:** Logged-in learner, valid access, valid checkpoint.
+4. **Design interactions:** Which components check access, read checkpoints, and route to the lesson?
+5. **Check hard cases:** Expired access, stale checkpoints, concurrent updates.
+6. **Review / inspect design:** Verify alignment with the domain model and quality boundaries.
+7. **Adjust model or plan if needed:** Never defend a diagram disproven by evidence.
 
-### Sequence diagram đơn giản cho F-03
+### Simple Sequence Diagram for F-03
 
 ~~~mermaid
 sequenceDiagram
-    actor Learner as Học viên
-    participant UI as Trang khóa học
-    participant Access as Kiểm tra quyền học
-    participant Progress as Dịch vụ tiến độ
-    participant Lesson as Điều hướng bài
-    Learner->>UI: Chọn Học tiếp
-    UI->>Access: Kiểm tra quyền vào khóa học
-    alt Không có quyền
-        Access-->>UI: Từ chối
-        UI-->>Learner: Thông báo không thể truy cập
-    else Có quyền
-        Access-->>UI: Được phép
-        UI->>Progress: Lấy checkpoint hợp lệ
-        Progress-->>UI: Bài và vị trí được lưu
-        UI->>Lesson: Mở bài tại vị trí hợp lệ
-        Lesson-->>Learner: Nội dung đang học
+    actor Learner as Learner
+    participant UI as Course Page
+    participant Access as Access Check
+    participant Progress as Progress Service
+    participant Lesson as Lesson Navigation
+    Learner->>UI: Click Continue Learning
+    UI->>Access: Check course access rights
+    alt No access
+        Access-->>UI: Denied
+        UI-->>Learner: Show inaccessible notice
+    else Permitted
+        Access-->>UI: Allowed
+        UI->>Progress: Fetch valid checkpoint
+        Progress-->>UI: Saved lesson and position
+        UI->>Lesson: Open lesson at valid position
+        Lesson-->>Learner: Render study content
     end
 ~~~
 
-Sơ đồ chỉ phục vụ **thảo luận thiết kế**. Nó chưa mô tả đầy đủ xác thực, cache, thời hạn phiên, xử lý dữ liệu không hợp lệ hay cách API giao tiếp trong kiến trúc thực tế. Những ràng buộc ảnh hưởng tính an toàn phải được làm rõ và đưa vào kiểm thử, không được bỏ qua vì sơ đồ chỉ có “happy path”.
+This diagram serves **design discussion**. It omits auth, caching, session expiry, corrupt data, and real transport protocols. Constraints affecting safety must be clarified and tested rather than ignored because the diagram shows only the happy path.
 
-### Design inspection khác kéo dài thiết kế vô hạn
+### Design Inspection Is Not Endless Up-Front Design
 
-Một design inspection có mục tiêu rõ: người tham gia hiểu thiết kế có đáp ứng quy tắc và tích hợp được với mô hình hiện tại không. Nếu feature nhỏ mà cuộc review kéo dài nhiều tuần, nhóm cần xét có đang:
+A design inspection has a clear goal: verifying the design obeys domain rules and integrates cleanly with the current model. If inspection for a small feature drags on for weeks, check whether:
 
-- Chọn feature quá lớn hoặc phụ thuộc quá nhiều không?
-- Mô hình tổng thể quá cứng, không cho phép điều chỉnh?
-- Thiếu người có thẩm quyền làm rõ quy tắc?
-- Thiếu tiêu chí chất lượng và cách xác nhận?
+- The chosen feature is too large or overly coupled?
+- The overall model is too rigid to adapt?
+- Authorized rule-clarifiers are missing?
+- Quality bars and verification methods are unclear?
 
-**Thiết kế đủ để xây có trách nhiệm** là mục tiêu; không cần chứng minh mọi yêu cầu tương lai đã được giải quyết.
+**Designing just enough to build responsibly** is the goal—not proving every future requirement is solved.
 
-## 12. Hoạt động 5 — Build by Feature: từ thiết kế đến phần mềm đã tích hợp
+## 12. Activity 5 — Build by Feature: From Design to Integrated Software
 
-**Build by Feature** đưa thiết kế của tập features nhỏ vào mã, kiểm thử, review và build tích hợp. Trong FDD cổ điển, các mô tả thường nhắc tới **class ownership, code inspection, unit testing và promote to build**. Cách triển khai cụ thể khác nhau theo công nghệ; điều quan trọng là **feature phải hoạt động và được tích hợp**, không chỉ “code đã viết xong”.
+**Build by Feature** turns the small batch's design into code, tests, reviews, and an integrated build. Classic FDD highlights **class ownership, code inspection, unit testing, and promote to build**. Specific steps vary by tech stack; what matters is **the feature works and is integrated**, not merely "coding finished."
 
-### Các hoạt động thực hành
+### Practical Steps
 
-| Bước | Câu hỏi chất lượng | Ví dụ |
+| Step | Quality Question | Example |
 | --- | --- | --- |
-| **Viết/điều chỉnh mã theo feature** | Kết quả nghiệp vụ đã được hiện thực hóa chưa? | API lưu checkpoint đúng tài khoản và đúng bài |
-| **Kiểm thử đơn vị** | Quy tắc và điều kiện biên có đúng không? | Không chấp nhận vị trí học ngoài phạm vi hợp lệ |
-| **Kiểm tra mã / code inspection** | Thiết kế, tính dễ đọc, lỗi logic và rủi ro có được xem xét? | Review truy xuất dữ liệu và kiểm soát quyền |
-| **Kiểm thử tích hợp** | Các lớp/dịch vụ có phối hợp chính xác không? | UI–API–dữ liệu thực sự mở đúng bài |
-| **Promote/integrate to build** | Mã đạt điều kiện để đưa vào bản tích hợp chung chưa? | Pipeline CI xanh với tiêu chuẩn được thống nhất |
-| **Xác nhận feature hoàn tất** | Điều kiện chấp nhận và chất lượng đã đủ chưa? | Người học hợp lệ sử dụng được luồng đã hứa |
+| **Implement/update code per feature** | Is the business outcome realized? | API saves checkpoint for right account and lesson |
+| **Unit testing** | Are rules and boundary cases accurate? | Reject out-of-range study positions |
+| **Code review / inspection** | Are design, readability, logic, and risks checked? | Inspect data queries and permission enforcement |
+| **Integration testing** | Do classes/services collaborate accurately? | UI–API–DB opens the exact lesson |
+| **Promote / integrate to build** | Does code meet shared-build criteria? | CI pipeline passes agreed standards |
+| **Confirm feature completion** | Are acceptance and quality bars met? | Eligible learners successfully use promised flow |
 
-### Minh họa kịch bản chấp nhận
+### Illustrative Acceptance Scenarios
 
 ~~~gherkin
-Feature: Tiếp tục một bài học đang dở
+Feature: Resume an in-progress lesson
 
-  Scenario: Học viên có quyền tiếp tục bài học
-    Given học viên đã đăng nhập và còn quyền truy cập khóa học K
-      And học viên đang học dở bài B
-      And checkpoint của bài B có giá trị hợp lệ
-    When học viên chọn "Học tiếp" trên trang khóa học K
-    Then hệ thống mở bài B tại vị trí checkpoint
-      And không hiển thị tiến độ của tài khoản khác
+  Scenario: Learner with valid access resumes lesson
+    Given the learner is logged in with active access to course K
+      And the learner has lesson B in progress
+      And lesson B has a valid checkpoint
+    When the learner selects "Continue Learning" on course K's page
+    Then the system opens lesson B at the checkpoint position
+      And does not expose progress from any other account
 
-  Scenario: Học viên không còn quyền truy cập
-    Given học viên đã đăng nhập nhưng không còn quyền vào khóa học K
-    When học viên yêu cầu mở bài B bằng tiến độ đã lưu
-    Then hệ thống không trả nội dung được bảo vệ của bài B
-      And phản hồi rõ rằng nội dung hiện không thể truy cập
+  Scenario: Learner no longer has access rights
+    Given the learner is logged in but lacks access to course K
+    When the learner tries to open lesson B via saved progress
+    Then the system does not return protected content of lesson B
+      And clearly states the content is currently inaccessible
 ~~~
 
-**Kiểm thử chấp nhận không thay thế mọi kiểm thử kỹ thuật.** Với tiến độ học tập, kiểm thử concurrency, retry, migration, bảo mật và phục hồi có thể cần thiết dù không nằm trong hai kịch bản ngắn trên.
+**Acceptance tests do not replace all engineering tests.** For learning progress, concurrency, retry, migration, security, and recovery tests may be vital even though absent from those two short scenarios.
 
-### “Promoted to build” có phải đã phát hành không?
+### Does "Promoted to Build" Mean Released?
 
-Không nhất thiết. **Tích hợp thành công vào bản build chung** không đồng nghĩa tính năng đã được phát hành cho người dùng. Cần phân biệt:
+Not necessarily. **Integrating cleanly into the shared build** does not mean users already have access. Distinguish:
 
-- **Code complete:** người viết mã cho rằng phần thay đổi đã được triển khai.
-- **Integrated/build verified:** tính năng đã hòa vào hệ thống và vượt các kiểm tra kỹ thuật đã thỏa thuận.
-- **Feature Done:** đáp ứng điều kiện chức năng và chất lượng được định nghĩa.
-- **Released:** người dùng/đối tượng được phép đã có thể sử dụng.
-- **Outcome:** hành vi người dùng hoặc kết quả kinh doanh thực sự có thay đổi.
+- **Code complete:** developer believes changes are implemented.
+- **Integrated / build verified:** merged into system and passing agreed technical checks.
+- **Feature Done:** satisfies defined functional and quality criteria.
+- **Released:** permitted users can actually use it.
+- **Outcome:** user behavior or business results measurably improve.
 
-Một hệ thống có nhiều features “promoted to build” vẫn có thể chưa tạo **giá trị sử dụng được** nếu các chức năng chưa kết nối hoặc chưa được bật. Vì vậy, nhóm cần theo dõi cả **kết quả end-to-end**, không chỉ mốc kỹ thuật.
+A system with many features "promoted to build" may still deliver **zero usable value** if capabilities remain disconnected or disabled behind flags. Track **end-to-end outcomes**, not just engineering milestones.
 
-## 13. Một chu trình Design–Build by Feature thực tế
+## 13. A Realistic Design–Build by Feature Cycle
 
-Giả sử nhóm ưu tiên hai features F-01 và F-03 để tạo luồng “Học tiếp”. Một chu trình triển khai có thể diễn ra như sau:
+Suppose the team prioritizes F-01 and F-03 to enable "Continue Learning." One cycle may look like:
 
-| Giai đoạn | Hoạt động | Dấu hiệu hoàn tất |
+| Stage | Activity | Completion Cue |
 | --- | --- | --- |
-| **Làm rõ** | Domain expert nêu quy tắc quyền học, vị trí hợp lệ và trạng thái bài | Developers có ví dụ đúng/sai rõ |
-| **Thiết kế** | Feature team rà mô hình và tương tác UI–API–dữ liệu | Thiết kế được review, rủi ro lớn lộ ra |
-| **Xây lát cắt nhỏ** | Triển khai hành trình đầu-cuối tối thiểu | Học viên thử được luồng hợp lệ trên môi trường phù hợp |
-| **Kiểm thử và sửa** | Test đơn vị, tích hợp, phân quyền, dữ liệu lỗi | Không còn điều kiện chất lượng bắt buộc chưa đạt |
-| **Tích hợp** | CI và build chung được xác nhận | Tính năng không gây lỗi hồi quy đã biết |
-| **Phản hồi** | Demo/quan sát với người dùng hoặc bên hiểu nghiệp vụ | Có quyết định rõ về mở rộng, sửa hoặc thay ưu tiên |
+| **Clarify** | Domain expert states access rules, valid positions, lesson states | Developers have clear pass/fail examples |
+| **Design** | Feature team reviews model and UI–API–DB interactions | Design reviewed; major risks surfaced |
+| **Build small slice** | Implement minimum end-to-end journey | Learners can test valid path in suitable environment |
+| **Test and fix** | Unit, integration, permission, and bad-data tests | No mandatory quality conditions failing |
+| **Integrate** | CI and shared build verified | Feature introduces no known regressions |
+| **Feedback** | Demo/observe with users or business reps | Clear decision to expand, fix, or reprioritize |
 
-Những bước này **có thể lặp và chồng lấn**, không cần chờ mọi sơ đồ được “đóng dấu xong” trước khi bắt đầu kiểm chứng một phần code. Khi F-01 hoạt động, thiết kế của F-03 có thể được làm rõ dựa trên kết quả vừa học được.
+These steps **can iterate and overlap**, without waiting for every diagram to be rubber-stamped before testing code. Once F-01 runs, F-03's design sharpens from real feedback.
 
-### Điều gì được chuyển sang feature sau?
+### What Moves to Subsequent Features?
 
-Những phần **mở rộng phạm vi** có thể được lập kế hoạch ở feature tiếp theo, ví dụ đồng bộ offline hoặc lịch sử tiến độ nhiều khóa học. Nhưng những phần **bắt buộc để tính năng đang giao an toàn và đúng** không được hoãn:
+**Scope extensions**—such as offline sync or cross-course history—can wait for later features. Yet **essentials making the delivered slice safe and correct** must never wait:
 
-- Xác thực và quyền truy cập theo tài khoản.
-- Tính đúng đắn của checkpoint trong phạm vi hỗ trợ.
-- Xử lý dữ liệu sai, mất kết nối và lỗi theo cách không báo thành công giả.
-- Kiểm thử và yêu cầu chất lượng đã thỏa thuận.
+- Account-scoped authentication and authorization.
+- Checkpoint correctness within supported scope.
+- Safe handling of bad data, disconnects, and errors without false success.
+- Agreed testing and quality requirements.
 
-Đó là nguyên tắc giúp việc giao tăng dần không trở thành phát hành phần mềm thiếu tin cậy.
+That boundary keeps incremental delivery from turning into unreliable releases.
 
-## 14. Kiểm soát phụ thuộc khi nhiều feature dùng chung mô hình
+## 14. Managing Dependencies When Features Share the Model
 
-FDD có lợi thế khi làm rõ đối tượng miền, nhưng một feature có thể chạm nhiều lớp. Hai feature được phát triển song song cũng có thể thay đổi cùng một lớp hoặc chính sách dữ liệu.
+FDD clarifies domain objects well, yet one feature often touches multiple classes, and parallel features can edit the same class or data policy.
 
-### Ba kiểu phụ thuộc thường gặp
+### Three Common Dependency Types
 
-| Loại phụ thuộc | Ví dụ | Cách giảm rủi ro |
+| Dependency Type | Example | Risk Mitigation |
 | --- | --- | --- |
-| **Nghiệp vụ** | F-05 tỷ lệ hoàn thành cần quy tắc bài hoàn thành ở F-04 | Làm rõ quy tắc mẫu số và thứ tự phát hành |
-| **Mô hình/kỹ thuật** | F-01 và F-08 cùng sửa LearningProgress | Phối hợp class owners, kiểm thử tích hợp, contract rõ |
-| **Tổ chức** | Cần domain expert xác nhận quyền học trước khi tích hợp | Đặt nhịp trao đổi sớm, ghi câu hỏi và người quyết định |
+| **Business** | F-05 completion rate needs F-04 lesson completion rule | Clarify denominator rules and release sequence |
+| **Model / technical** | F-01 and F-08 both edit `LearningProgress` | Coordinate class owners, integration tests, clear contracts |
+| **Organizational** | Needs domain expert sign-off on access rule before integration | Set early sync cadences; log open questions and decision owners |
 
-### Quản lý công việc cùng chạm một lớp
+### Handling Contention on a Shared Class
 
-Nếu class owner của **LearningProgress** liên tục bị ba feature teams yêu cầu sửa cùng lúc, không thể chỉ “tăng số feature đang làm” để tăng tốc. Cần:
+If `LearningProgress`'s class owner gets pulled by three feature teams at once, simply "starting more features" slows everyone down. Instead:
 
-1. Quan sát số công việc cùng dở và thời gian chờ class owner.
-2. Ưu tiên feature tạo giá trị sớm hoặc rủi ro cần kiểm chứng.
-3. Làm rõ hợp đồng và các thay đổi tương thích.
-4. Chia sẻ kiến thức, review và thử pair programming để giảm phụ thuộc một người.
-5. Điều chỉnh thứ tự features và năng lực trước khi bắt đầu quá nhiều việc.
+1. Watch parallel WIP and wait time on the class owner.
+2. Prioritize the feature creating earliest value or testing top risk.
+3. Clarify contracts and backward-compatible changes.
+4. Spread knowledge via reviews and pairing to reduce single-person reliance.
+5. Adjust feature order and capacity before overloading the queue.
 
-Điều này nối FDD với tư duy **giới hạn WIP và quản lý flow trong Kanban**. Số lượng feature teams không phải chỉ số tốt nếu tất cả đều chờ một điểm nghẽn chung.
+This connects FDD with **Kanban's WIP limits and flow management**. Feature-team count means nothing if everyone queues behind one shared bottleneck.
 
-### “Class ownership” có cần giữ nguyên khi tích hợp XP?
+### Must "Class Ownership" Stay Rigid When Adding XP?
 
-Không có một câu trả lời áp dụng mọi nơi. **Individual class ownership** giúp rõ trách nhiệm về mô hình và thay đổi; **collective ownership** của XP giúp nhiều Developers có thể cải thiện mã khi cần. Khi kết hợp, nhóm cần một **chính sách ownership nhất quán**: ai được sửa, ai cần review, xử lý blocker ra sao và bằng chứng chất lượng nào bảo vệ các thay đổi.
+No universal rule fits everywhere. **Individual class ownership** clarifies model stewardship; XP's **collective ownership** lets multiple Developers improve code when needed. Combined, teams need a **consistent ownership policy**: who edits, who reviews, how blockers resolve, and what tests guard changes.
 
-Không nên tuyên bố vừa có “chỉ class owner được sửa mã” vừa có “mọi Developers được sửa mọi mã không cần phối hợp” mà không giải quyết xung đột chính sách.
+Never claim simultaneously "only class owners touch code" and "any Developer edits anything freely" without resolving the policy clash.
 
-## 15. Lập kế hoạch phát hành theo features, không nhầm với nhịp kỹ thuật
+## 15. Release Planning by Features Without Confusing It with Engineering Cadence
 
-FDD nhấn mạnh việc **thiết kế và xây các feature nhỏ**. Tuy nhiên, một feature hoàn tất **không tự bắt buộc** một lần deploy hoặc public release. Tùy bối cảnh, nhóm có thể tích hợp liên tục và phát hành nhiều features cùng tạo một hành vi.
+FDD highlights **designing and building small features**. Yet finishing one feature **does not force** a separate deploy or public release. Depending on context, teams can integrate continuously and release several features together once they form a complete behavior.
 
-### Bốn câu hỏi cho một đợt phát hành
+### Four Questions for a Release Wave
 
-1. **Người dùng nhận được điều gì?** Một thao tác có ích hay chỉ vài lớp kỹ thuật?
-2. **Chất lượng đã đủ chưa?** Feature đã tích hợp, kiểm thử, bảo vệ dữ liệu và giám sát phù hợp?
-3. **Phạm vi hỗ trợ là gì?** Có cần feature flag, thử với nhóm người dùng giới hạn hoặc thông báo giới hạn?
-4. **Sau phát hành ta học được gì?** Có dữ liệu hành vi, lỗi và phản hồi định tính đủ để điều chỉnh ưu tiên?
+1. **What do users gain?** A useful capability or just internal layers?
+2. **Is quality sufficient?** Are features integrated, tested, secured, and monitored?
+3. **What is the support scope?** Feature flag, pilot cohort, or documented limits?
+4. **What do we learn post-release?** Are telemetry, errors, and qualitative feedback ready to steer priorities?
 
-### Ví dụ các mốc độc lập
+### Example Independent Milestones
 
 ~~~text
-Feature F-01 được thiết kế + triển khai
+Feature F-01 designed + implemented
          |
          v
-Feature F-02 được tích hợp với F-01
+Feature F-02 integrated with F-01
          |
          v
-Kiểm thử hành trình "Học tiếp" + quyền truy cập
+Test "Continue Learning" journey + access control
          |
          v
-Increment đủ chất lượng để phát hành an toàn
+Increment meets quality for safe release
          |
          v
-Release cho nhóm học viên phù hợp
+Release to target learner cohort
          |
          v
-Quan sát giá trị và lỗi, cập nhật Features List
+Observe value and defects; update Features List
 ~~~
 
-Nếu dùng **feature flag**, nhóm có thể deploy code nhưng chưa bật tính năng cho người dùng. Do đó phải nói rõ **“tích hợp”, “deploy”, “release” và “đạt outcome”** là các sự kiện khác nhau.
+With **feature flags**, code can deploy without exposing unfinished behavior. Always distinguish **integration, deployment, release, and outcome achievement**.
 
-### Kiểm thử và vận hành không phải bước tùy chọn
+### Testing and Operations Are Never Optional
 
-Một lát cắt nhỏ có thể làm hỏng hệ thống lớn nếu thay đổi schema sai hoặc lộ dữ liệu. Kế hoạch phát hành phù hợp cần:
+One small slice can break a large system through bad schema migrations or data leaks. Sound release plans include:
 
-- Kiểm tra tương thích API và dữ liệu.
-- Xác định cách phát hiện lỗi ngay sau release.
-- Có phương án rollback hoặc roll-forward; lưu ý rollback code không luôn đảo được thay đổi dữ liệu.
-- Rõ người chịu trách nhiệm vận hành và xử lý sự cố.
-- Không công bố tính năng đã hỗ trợ những trường hợp mà thực tế chưa có.
+- Checking API and data backward compatibility.
+- Ways to catch defects right after release.
+- Rollback or roll-forward plans—noting code rollbacks do not always undo data migrations.
+- Clear operational and incident owners.
+- Honest scope communication without advertising unsupported cases.
 
-## 16. Đo tiến độ FDD: mốc kỹ thuật và kết quả hoàn tất
+## 16. Measuring FDD Progress: Technical Milestones vs. Completion Outcomes
 
-FDD được biết đến với các cơ chế **theo dõi tiến độ theo feature**. Những mô tả cổ điển có thể chia vòng đời feature thành các milestone như:
+FDD is known for **tracking progress by feature**. Classic texts break feature lifecycles into milestones like:
 
-1. **Domain walkthrough** — rà soát miền nghiệp vụ.
-2. **Design** — tạo thiết kế cho feature.
-3. **Design inspection** — kiểm tra thiết kế.
-4. **Code** — triển khai mã.
-5. **Code inspection** — kiểm tra mã.
-6. **Promote to build** — tích hợp vào bản build chung.
+1. **Domain walkthrough**
+2. **Design**
+3. **Design inspection**
+4. **Code**
+5. **Code inspection**
+6. **Promote to build**
 
-Đây là **cách biểu diễn tiến độ trong một số tài liệu FDD cổ điển**; không nên coi tên từng milestone hay trọng số phần trăm của chúng là quy tắc áp dụng cho mọi nhóm hiện đại.
+These are **progress representations from classic FDD texts**; never treat milestone names or fixed percentage weights as mandatory rules for modern teams.
 
-### Ví dụ trạng thái thực tế
+### Example Realistic Status View
 
-| Feature | Domain/design | Code/inspection | Tích hợp và kiểm thử | Trạng thái giá trị |
+| Feature | Domain / Design | Code / Inspection | Integration & Testing | Value Status |
 | --- | --- | --- | --- | --- |
-| **F-01 Lưu checkpoint** | Đã rà soát | Đã triển khai | Đạt kiểm thử theo phạm vi | Có khả năng lưu dữ liệu hợp lệ, cần tích hợp trải nghiệm |
-| **F-02 Hiển thị bài dở** | Đã rà soát | Đang review | Chưa có luồng hoàn chỉnh | Chưa Done |
-| **F-03 Mở bài tại checkpoint** | Đang thiết kế | Chưa triển khai | Chưa kiểm thử | Chưa Done |
-| **F-08 Tránh ghi đè cạnh tranh** | Rủi ro đã nhận diện | Chưa đủ phương án | Cần thử kỹ thuật trước | Chưa Done; nếu ảnh hưởng phạm vi hiện tại phải ưu tiên xử lý |
+| **F-01 Save checkpoint** | Walked through | Implemented | Passed scoped tests | Can persist valid data; needs UX integration |
+| **F-02 Show unfinished lesson** | Walked through | In review | Incomplete end-to-end flow | Not Done |
+| **F-03 Open lesson at checkpoint** | Designing | Not started | Untested | Not Done |
+| **F-08 Prevent concurrent overwrites** | Risk identified | Partial design | Needs technical spike first | Not Done; prioritize if blocking current scope |
 
-Mọi người có thể thấy tiến độ kỹ thuật nhưng không nên tuyên bố **“75% tính năng đã đem tới người dùng”** chỉ vì phần lớn milestone đã được đánh dấu. Một feature có thể hoàn thành 90% code và vẫn thiếu kiểm thử bảo mật quan trọng, khiến sản phẩm chưa thể dùng an toàn.
+Everyone sees engineering progress, yet nobody should declare **"75% of value delivered to users"** just because most milestone boxes are checked. A feature can be 90% coded while missing critical security checks that block safe usage.
 
-### Tiến độ theo feature cần gắn với kết quả
+### Tie Feature Progress to Outcomes
 
-Nên phân biệt:
+Distinguish four levels:
 
-- **Milestone kỹ thuật đã đạt:** cho biết công việc đang ở đâu.
-- **Feature Done theo chính sách chất lượng:** năng lực cụ thể đã hoàn thành.
-- **Tập features thành Increment sử dụng được:** có một hành vi đầu-cuối cho người nhận giá trị.
-- **Outcome:** thực tế người dùng có sử dụng và được lợi không.
+- **Technical milestones reached:** shows internal engineering step.
+- **Feature Done per quality policy:** concrete capability completed.
+- **Feature bundle forming a usable Increment:** end-to-end behavior for value recipients.
+- **Outcome:** users actually adopt and benefit from it.
 
-Một báo cáo tốt nên làm rõ cả bốn mức, thay vì đổi tên milestone kỹ thuật thành kết quả kinh doanh.
+Good reporting keeps all four distinct rather than relabeling technical milestones as business outcomes.
 
-## 17. Kết hợp dữ liệu flow với kế hoạch FDD
+## 17. Combining Flow Metrics with FDD Planning
 
-Khi một nhóm có hàng chục features, **chỉ nhìn số feature đang phát triển** chưa đủ. Những số đo dòng công việc của Kanban giúp nhận ra việc nào đang trì hoãn kết quả.
+With dozens of features, **counting in-progress features alone** falls short. Kanban flow metrics expose what delays outcomes.
 
-| Chỉ số | Câu hỏi | Lưu ý khi dùng trong FDD |
+| Metric | Question | Caution When Using in FDD |
 | --- | --- | --- |
-| **Throughput** | Bao nhiêu features đạt điểm kết thúc được định nghĩa trong mỗi tuần? | Chỉ so sánh khi kích thước/loại feature và tiêu chuẩn Done tương đối nhất quán |
-| **Cycle time** | Một feature từ lúc bắt đầu đến điểm Done mất bao lâu? | Không nhầm với chỉ số thời lượng code riêng lẻ |
-| **Work item age** | Feature nào chưa Done đã nằm trong workflow quá lâu? | Có thể chỉ ra chờ class owner, domain expert hoặc tích hợp |
-| **WIP** | Có bao nhiêu features đã bắt đầu nhưng chưa hoàn tất? | WIP quá lớn có thể làm mọi feature team dở dang |
-| **Defects / rework** | Có bao nhiêu phần bị sửa lại hoặc gây lỗi sau tích hợp? | Flow nhanh do bỏ quality gate có thể làm rủi ro tăng |
-| **Outcome metrics** | Khách hàng nhận giá trị mong muốn chưa? | Feature Done không tự chứng minh giá trị sản phẩm |
+| **Throughput** | How many features reach Done per week? | Valid for comparison only with consistent feature size and Done rules |
+| **Cycle time** | How long does one feature take from start to Done? | Do not confuse with solo coding hours |
+| **Work item age** | Which unfinished features have stayed in workflow too long? | Often flags waits on class owners, domain experts, or integration |
+| **WIP** | How many features are started yet unfinished? | High WIP stalls all feature teams simultaneously |
+| **Defects / rework** | How much work comes back or breaks post-integration? | Speed achieved by skipping quality gates raises risk |
+| **Outcome metrics** | Did customers receive desired value? | Done features do not prove product value |
 
-### Ví dụ diễn giải throughput
+### Example Interpreting Throughput
 
-Trong bốn tuần, nhóm hoàn thành các feature theo tuần: **3, 4, 2, 5**. Tổng throughput của bốn tuần là:
+Over four weeks, a team finishes features per week: **3, 4, 2, 5**. Four-week total throughput is:
 
 \[
 3+4+2+5=14\ \text{features}
 \]
 
-Throughput trung bình là:
+Average throughput is:
 
 \[
-\frac{14}{4}=3{,}5\ \text{features/tuần}
+\frac{14}{4}=3{,}5\ \text{features/week}
 \]
 
-Nếu còn 14 features, phép chia 14/3,5 cho một **ước lượng sơ bộ bốn tuần**, **không phải xác suất chắc chắn hoàn tất sau bốn tuần**. Sẽ sai nếu những feature còn lại khó hơn, có phụ thuộc API mới, nhiều người nghỉ hoặc scope tăng.
+With 14 features left, dividing 14 / 3.5 gives a **rough four-week estimate**, **not a guaranteed completion probability**. It breaks if remaining features are harder, depend on new APIs, lose capacity, or grow in scope.
 
-### Cách dùng số liệu có trách nhiệm
+### Responsible Metric Habits
 
-1. Ghi rõ **điểm bắt đầu, điểm kết thúc và điều kiện Done** của một feature.
-2. Xem phân bố thời gian, không chỉ một trung bình.
-3. Tách những loại feature rất khác nhau nếu dữ liệu quá không đồng dạng.
-4. Theo dõi blocked time và work item age để gỡ tắc trước khi quá muộn.
-5. Cập nhật dự báo khi mô hình, phạm vi, team hoặc năng lực thay đổi.
-6. Không dùng số feature hay số ticket để xếp hạng năng suất từng cá nhân.
+1. Define **start point, finish point, and Done criteria** for a feature.
+2. Inspect time distributions, not averages alone.
+3. Separate wildly different feature types if data is heterogeneous.
+4. Watch blocked time and work item age to clear jams before it is too late.
+5. Update forecasts when model, scope, team, or capacity shifts.
+6. Never use feature or ticket counts to rank individual productivity.
 
-**Các con số trên chỉ minh họa phép tính**, không phải dữ liệu thực nghiệm xác minh FDD sẽ đạt một mức throughput cụ thể.
+**Numbers above merely illustrate arithmetic**, not empirical claims about FDD throughput.
 
-## 18. Ví dụ xuyên suốt: áp dụng năm hoạt động FDD cho “Học tiếp”
+## 18. End-to-End Example: Applying FDD's Five Activities to "Continue Learning"
 
-Đây là **case study giả định** nhằm nối tất cả các phần của bài.
+This is a **hypothetical case study** tying together all parts of the lesson.
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một nền tảng có nhiều khóa học, mỗi khóa có thể có video và bài kiểm tra. Học viên phàn nàn mất nhiều thời gian tìm bài đang dở. Nhóm sản phẩm muốn học viên mở lại đúng vị trí nhanh hơn, nhưng chưa biết nhu cầu đồng bộ giữa thiết bị lớn đến đâu. Hệ thống có ràng buộc quan trọng: **không làm lộ dữ liệu tiến độ giữa tài khoản và không cho học nội dung hết quyền**.
+A platform hosts multi-lesson courses with videos and quizzes. Learners complain about wasting time finding where they stopped. Product wants faster resumption without knowing yet how high cross-device demand is. Key constraints: **never leak progress across accounts and never allow access to expired courses**.
 
-### 18.2. Hoạt động 1 — Develop an Overall Model
+### 18.2. Activity 1 — Develop an Overall Model
 
-Domain experts cùng Developers rà các khái niệm **Learner, Enrollment, Course, Lesson, LearningProgress** và quy tắc:
+Domain experts and Developers examine **Learner, Enrollment, Course, Lesson, LearningProgress** and rules:
 
-- Học viên có thể có nhiều khóa học.
-- Tiến độ được xác định cho bài và chủ thể học phù hợp.
-- Chỉ học viên có quyền mới được truy cập nội dung tương ứng.
-- Bài đã hoàn thành có hành vi khác với bài đang học.
-- Cần làm rõ cách chọn checkpoint khi có nhiều phiên cập nhật.
+- One learner can hold multiple enrollments.
+- Progress binds to the right lesson and learner/enrollment context.
+- Only authorized learners access corresponding content.
+- Completed lessons behave differently from in-progress ones.
+- Checkpoint selection across multiple concurrent sessions must be clarified.
 
-Đầu ra là **bức tranh miền đủ dùng** và danh sách câu hỏi còn thiếu, không phải cơ sở dữ liệu chi tiết đã đóng băng.
+Output is a **just-enough domain picture** plus open questions—not a frozen schema.
 
-### 18.3. Hoạt động 2 — Build a Features List
+### 18.3. Activity 2 — Build a Features List
 
-Nhóm phân thành các sets:
+The team groups feature sets:
 
-- **Theo dõi tiến độ:** lưu checkpoint, đọc checkpoint, hiển thị bài dở.
-- **Điều hướng học:** mở bài hợp lệ, xử lý bài đã hoàn thành.
-- **Kiểm soát truy cập:** bảo vệ quyền đọc nội dung và dữ liệu tiến độ.
-- **Đa thiết bị:** truy xuất xuyên thiết bị và bảo toàn cập nhật cạnh tranh.
+- **Progress tracking:** save checkpoint, read checkpoint, show unfinished lesson.
+- **Learning navigation:** open valid lesson, handle completed lesson.
+- **Access control:** guard content and progress reads.
+- **Cross-device:** cross-device fetch and concurrent update safety.
 
-Mỗi feature được viết bằng **kết quả**, không chia thành “tạo bảng – làm API – làm UI”.
+Each feature states an **outcome**, never splitting into "table – API – UI."
 
-### 18.4. Hoạt động 3 — Plan by Feature
+### 18.4. Activity 3 — Plan by Feature
 
-Người quyết định sản phẩm ưu tiên **luồng “Học tiếp” trực tuyến trên cùng thiết bị** nhằm kiểm chứng vấn đề. Developers chỉ ra phải kiểm tra phân quyền và tính nhất quán dữ liệu ngay. Nhóm chọn tập feature nhỏ tạo được luồng hoàn chỉnh, đánh dấu những feature đa thiết bị là phần mở rộng có rủi ro cao cần nghiên cứu sớm.
+Product prioritizes the **same-device online "Continue Learning" flow** to validate the problem. Developers insist on validating permissions and data consistency immediately. The team selects a small bundle forming the complete flow and marks multi-device sync as high-risk future scope needing early investigation.
 
-### 18.5. Hoạt động 4 — Design by Feature
+### 18.5. Activity 4 — Design by Feature
 
-Feature team đi qua kịch bản:
+The feature team walks through:
 
-> “Học viên đã đăng nhập, còn quyền vào khóa học và có checkpoint hợp lệ → chọn ‘Học tiếp’ → hệ thống mở đúng bài tại đúng vị trí.”
+> "Logged-in learner with valid course access and valid checkpoint → clicks Continue Learning → opens right lesson at right position."
 
-Họ xác định nơi kiểm tra quyền, cách lấy checkpoint và phản hồi khi không có checkpoint. Thiết kế được review cùng người hiểu quy tắc; phần mô hình phát hiện sai được điều chỉnh trước khi đầu tư lớn.
+They pinpoint where permissions check, how checkpoints load, and behavior when none exist. Domain experts review the design; flaws spotted in the model get corrected before heavy investment.
 
-### 18.6. Hoạt động 5 — Build by Feature
+### 18.6. Activity 5 — Build by Feature
 
-Developers triển khai một lát cắt end-to-end, kiểm thử, code review và tích hợp thường xuyên. Một kiểm thử phát hiện checkpoint có thể bị ghi đè khi người học mở hai tab đồng thời. Nhóm **không đợi feature “đồng bộ đa thiết bị” về sau mới xử lý** nếu lỗi có thể ảnh hưởng hành vi đã hứa. Họ thêm kiểm thử và giải pháp bảo toàn dữ liệu cần thiết, đồng thời làm rõ phạm vi thử nghiệm.
+Developers implement an end-to-end slice, test, review code, and integrate frequently. Testing uncovers checkpoint overwrites when two browser tabs stay open. The team **does not postpone fixing it until "multi-device sync"** since it corrupts promised behavior now. They add tests, safeguard persistence, and clarify experiment scope.
 
-### 18.7. Release và nhận phản hồi
+### 18.7. Release and Feedback
 
-Khi Increment đủ chất lượng, nhóm bật tính năng cho đối tượng học viên phù hợp, quan sát:
+Once the Increment meets quality, the team enables it for target learners and monitors:
 
-- Người học có tìm thấy nút và tiếp tục đúng bài không?
-- Thời gian để mở lại bài thay đổi thế nào?
-- Có lỗi mất checkpoint hoặc truy cập sai quyền không?
-- Những người đổi thiết bị có thực sự cần hỗ trợ tốt hơn không?
+- Do learners find the button and resume the right lesson?
+- How does time-to-resume change?
+- Are there lost checkpoints or permission leaks?
+- Do device-switching users genuinely need fuller support?
 
-Product Owner/người chịu trách nhiệm giá trị sử dụng bằng chứng đó cùng Developers để **cập nhật Features List và Plan by Feature**. Nếu dữ liệu chỉ ra bài kiểm tra không hỗ trợ checkpoint như video, nhóm có thể ưu tiên điều chỉnh mô hình và quy tắc thay vì tiếp tục theo thứ tự cũ.
+The Product Owner / value owner uses this evidence with Developers to **update the Features List and Plan by Feature**. If data reveals quizzes lack video-style timestamps, the team updates the model and rules rather than blindly sticking to old sequence plans.
 
-## 19. FDD và phản hồi sớm: điểm mạnh lẫn giới hạn
+## 19. FDD and Early Feedback: Strengths and Limits
 
-FDD có những lợi thế rõ trong hệ thống nghiệp vụ phức tạp, nhưng cần tránh xem “có danh sách feature” là tương đương “đã kiểm chứng giá trị”.
+FDD shines in complex domains, yet having a "features list" does not equal "validated value."
 
-### Những điểm có thể mạnh
+### Potential Strengths
 
-| Điểm mạnh | Ý nghĩa thực tế |
+| Strength | Practical Value |
 | --- | --- |
-| **Mô hình miền giúp giao tiếp** | Hệ thống có nhiều quy tắc được mô tả bằng ngôn ngữ chung, giảm hiểu nhầm giữa kinh doanh và kỹ thuật |
-| **Danh sách features có cấu trúc** | Dễ nhìn các năng lực nhỏ và mối quan hệ giữa chúng |
-| **Chu kỳ Design/Build by Feature** | Giảm kích thước lô thay đổi, giúp tích hợp và kiểm tra từng phần |
-| **Trách nhiệm kỹ thuật cụ thể** | Nhóm lớn có thể biết người liên quan tới lớp và nhóm feature nào |
-| **Milestone rõ** | Giúp phát hiện feature nào đang ở thiết kế, kiểm tra hay tích hợp |
+| **Domain model aids communication** | Rule-heavy domains share common terminology, cutting business–tech gaps |
+| **Structured features list** | Clarifies small capabilities and relationships |
+| **Design/Build by Feature cycles** | Shrinks batch sizes for incremental integration and checks |
+| **Concrete technical accountability** | Large groups know who stewards which classes and feature sets |
+| **Clear milestones** | Exposes which features sit in design, review, or integration |
 
-### Những điểm cần thận trọng
+### Cautions
 
-| Rủi ro | Hậu quả có thể xảy ra | Cách giảm thiểu |
+| Risk | Potential Consequence | Mitigation |
 | --- | --- | --- |
-| **Mô hình hóa quá lâu trước khi giao** | Phản hồi người dùng đến muộn, mô hình không được kiểm chứng | Đặt giới hạn cho mô hình ban đầu, thử lát cắt nhỏ sớm |
-| **Feature list bị đóng băng** | Kế hoạch không còn phản ánh nhu cầu | Đưa phản hồi vào list và thứ tự ưu tiên |
-| **Nhấn mạnh class ownership quá mức** | Nút thắt một người, silo kiến thức | Review, pairing, chia sẻ hiểu biết, chính sách ownership rõ |
-| **Đếm milestone thay vì giá trị** | Báo cáo “gần 100%” nhưng người dùng chưa dùng được | Theo dõi Increment, release và outcome riêng |
-| **Thiếu người đại diện khách hàng** | Feature đúng mô hình kỹ thuật nhưng sai nhu cầu | Tổ chức tiếp xúc domain experts và người dùng |
-| **Feature quá nhỏ thành task** | Throughput tăng giả, mất kết quả nghiệp vụ | Kiểm tra từng feature có hành vi/kết quả độc lập |
+| **Over-modeling before delivery** | Late user feedback; unvalidated model | Cap initial modeling; test small slices early |
+| **Frozen features list** | Plan drifts from real needs | Feed learnings back into list and priority order |
+| **Excessive class ownership** | Single-person bottlenecks and knowledge silos | Reviews, pairing, shared learning, explicit ownership policies |
+| **Counting milestones instead of value** | "Nearly 100%" reports while users have nothing usable | Track Increments, releases, and outcomes separately |
+| **Missing customer representation** | Code matches technical model yet misses user needs | Keep regular access to domain experts and users |
+| **Features shrunk into pure tasks** | Inflated throughput without business outcomes | Ensure every feature delivers verifiable behavior/outcome |
 
-**FDD không tự bảo đảm việc học nhanh từ thị trường.** Muốn thích ứng tốt, nhóm vẫn cần **phát hành các lát cắt sử dụng được, quan sát người dùng và sắp xếp lại thứ tự dựa trên bằng chứng**.
+**FDD does not automatically guarantee rapid market learning.** Staying adaptive requires **releasing usable slices, observing users, and reprioritizing from evidence**.
 
-## 20. So sánh FDD với Scrum, Kanban và XP
+## 20. Comparing FDD with Scrum, Kanban, and XP
 
-Các cách tiếp cận có trọng tâm khác nhau, có thể bổ trợ nhưng không nên đồng nhất:
+These approaches have distinct emphases; they can complement without being equated:
 
-| Khía cạnh | **FDD** | **Scrum** | **Kanban** | **XP** |
+| Aspect | **FDD** | **Scrum** | **Kanban** | **XP** |
 | --- | --- | --- | --- | --- |
-| **Đơn vị tổ chức nổi bật** | Feature nhỏ có ý nghĩa nghiệp vụ, gắn với mô hình miền | Product Backlog Items được chọn để đạt Sprint Goal | Work items qua Definition of Workflow | User stories/khả năng nhỏ và các thực hành kỹ thuật |
-| **Nhịp làm việc** | Design/Build theo từng feature; có thể lập lịch theo nhóm feature | Sprint timebox cố định, tối đa một tháng | Flow có thể liên tục, kéo theo năng lực | Các vòng phản hồi kỹ thuật và kế hoạch ngắn, small releases |
-| **Lập kế hoạch** | Plan by Feature sau mô hình và Features List | Sprint Planning: Why–What–How | Replenishment, chính sách pull/WIP, điều hành flow | Planning Game, cộng tác nghiệp vụ–kỹ thuật |
-| **Cách phản hồi** | Kiểm tra thiết kế, mã, tích hợp từng feature; cần bổ sung feedback người dùng | Daily Scrum, Sprint Review, Retrospective và phản hồi trong Sprint | WIP, cycle time, age, throughput, SLE và vòng phản hồi | TDD, CI, pair programming, phát hành nhỏ và khách hàng gần nhóm |
-| **Trách nhiệm kỹ thuật** | Chief programmer, feature teams, class owners trong FDD cổ điển | Developers tự quản; Scrum Guide không quy định class owner | Không quy định vai trò kỹ thuật cụ thể | Thường nhấn mạnh hợp tác và collective code ownership |
-| **Điểm dễ lạm dụng** | Mô hình và milestone trở thành mục đích | Sprint bị biến thành danh sách ticket cố định | Có bảng mà không có chính sách/flow | “Ra thật nhanh” nhưng bỏ kỷ luật kỹ thuật |
+| **Signature work unit** | Small domain-grounded business feature | Product Backlog Items selected toward Sprint Goal | Work items flowing through Definition of Workflow | User stories / small capabilities + engineering practices |
+| **Work cadence** | Design/Build per feature; scheduled by feature batch | Fixed Sprint timebox, max one month | Continuous flow, capacity-driven pull | Short planning and technical feedback loops, small releases |
+| **Planning** | Plan by Feature after modeling and Features List | Sprint Planning: Why–What–How | Replenishment, pull/WIP policies, flow governance | Planning Game, close business–tech collaboration |
+| **Feedback** | Design, code, integration checks per feature; add user feedback | Daily Scrum, Sprint Review, Retrospective, within-Sprint checks | WIP, cycle time, age, throughput, SLE, feedback loops | TDD, CI, pair programming, small releases, close customer |
+| **Technical ownership** | Chief programmer, feature teams, class owners in classic FDD | Self-managing Developers; Scrum Guide sets no class owners | No fixed technical roles | Emphasizes collaboration and collective code ownership |
+| **Common misuse** | Modeling and milestones become the goal | Sprints turn into fixed ticket lists | Board without policies or flow management | "Ship fast" while dropping engineering discipline |
 
-### Khi nhóm dùng Scrum muốn học từ FDD
+### When a Scrum Team Learns from FDD
 
-Một Scrum Team có thể sử dụng:
+A Scrum Team can use:
 
-- **Mô hình miền nhẹ** để làm rõ những quy tắc phức tạp của Product Backlog.
-- **Feature sets** để nhóm các PBIs theo khả năng nghiệp vụ.
-- **Design/Build by Feature** như cách Developers tổ chức kỹ thuật trong Sprint.
-- **Review mô hình và kiểm thử theo từng feature** để tăng tính nhất quán.
+- **Lightweight domain models** to clarify complex Product Backlog rules.
+- **Feature sets** to organize PBIs by business capability.
+- **Design/Build by Feature** as Developers' internal engineering workflow within a Sprint.
+- **Feature-level model reviews and tests** to strengthen consistency.
 
-Nhưng Scrum Team vẫn giữ **Product Goal, Sprint Goal, Sprint Backlog, Increment và Definition of Done**, cùng các trách nhiệm của Scrum. Không tự biến chief programmer thành người thay Product Owner quyết định ưu tiên.
+Yet the Scrum Team preserves **Product Goal, Sprint Goal, Sprint Backlog, Increment, and Definition of Done**, plus Scrum accountabilities—never letting a chief programmer replace the Product Owner on priority decisions.
 
-### Khi nhóm dùng Kanban muốn áp dụng FDD
+### When a Kanban Team Applies FDD
 
-Nhóm có thể định nghĩa **feature** là work item, sử dụng **Definition of Workflow, WIP và flow metrics** để giới hạn số feature đang làm, theo dõi tuổi việc và cải tiến tắc nghẽn giữa thiết kế–review–tích hợp.
+A team can define **features** as work items and apply **Definition of Workflow, WIP limits, and flow metrics** to cap active features, watch age, and fix design–review–integration jams.
 
-Không nhất thiết thêm Sprint hay một kế hoạch cố định hai tuần mới có thể áp dụng FDD. **FDD không thay thế việc quản lý luồng**; nó cung cấp cấu trúc feature và cách tổ chức xây dựng.
+You do not need Sprints or fixed two-week plans to apply FDD. **FDD does not replace flow management**; it provides feature structure and build organization.
 
-### Khi kết hợp XP
+### When Combining with XP
 
-TDD, CI, refactoring, pair programming và các kiểm thử chấp nhận có thể giúp **Build by Feature** diễn ra nhanh và an toàn hơn. Tuy nhiên, cần chủ động giải quyết khác biệt về **class ownership** và sự tự chủ của Developers.
+TDD, CI, refactoring, pair programming, and acceptance tests accelerate **Build by Feature** safely—provided the team resolves tensions between **class ownership** and Developer autonomy.
 
-## 21. Lựa chọn FDD khi nào: một khung quyết định
+## 21. When to Choose FDD: A Decision Framework
 
-FDD có thể đáng cân nhắc khi:
+FDD is worth considering when:
 
-- Miền nghiệp vụ có **nhiều đối tượng, quy tắc và tương tác** cần thống nhất ngôn ngữ.
-- Sản phẩm có thể chia thành **nhiều khả năng nhỏ có giá trị** và được tích hợp dần.
-- Nhóm có đủ người hiểu miền và năng lực kỹ thuật để review thiết kế, code và tích hợp thường xuyên.
-- Tổ chức muốn minh bạch tiến độ theo những tính năng nhỏ thay vì theo từng phòng ban.
-- Cần điều phối một số nhóm làm việc trên mô hình dùng chung, với chính sách ownership rõ.
+- The domain contains **rich entities, rules, and interactions** requiring shared language.
+- The product breaks down into **small, valuable capabilities** integrated progressively.
+- Domain experts and technical capacity support frequent design, code, and integration reviews.
+- The organization wants progress visibility by small capabilities rather than department silos.
+- Multiple groups coordinate around a shared model with clear ownership policies.
 
-FDD có thể không phải lựa chọn đầu tiên nếu:
+FDD may not be the top first choice if:
 
-- Sản phẩm chỉ là prototype rất nhỏ, miền đơn giản, giá trị cần kiểm chứng ngay với người dùng.
-- Người hiểu nghiệp vụ không sẵn sàng tham gia, khiến feature list được tạo từ suy đoán.
-- Phần lớn công việc là vận hành không dự báo được và không có các features nhỏ tương đối ổn định; một workflow Kanban rõ có thể phù hợp hơn làm khung chính.
-- Nhóm có năng lực triển khai nhỏ, dùng chức danh chief programmer/class owner riêng biệt sẽ tạo thêm thủ tục.
-- Tổ chức có xu hướng **đóng băng mô hình và kế hoạch**, biến FDD thành phân đoạn thác nước.
+- The product is a tiny prototype with simple rules needing immediate demand validation.
+- Domain experts are unavailable, leaving features lists built on guesses.
+- Most work is unpredictable operations/interrupts lacking stable small features; Kanban makes a stronger primary workflow.
+- A small team finds separate chief programmer/class owner titles pure overhead.
+- The organization tends to **freeze models and plans**, turning FDD into waterfall phases.
 
-### Các câu hỏi kiểm tra trước khi chọn
+### Diagnostic Questions Before Choosing
 
-1. Vấn đề lớn nhất của nhóm là **không hiểu miền**, **không biết ưu tiên**, **chậm tích hợp**, **WIP cao** hay **thiếu phản hồi người dùng**?
-2. Có thể định nghĩa đơn vị feature nhỏ mà **khách hàng nhận ra kết quả** không?
-3. Có người hiểu nghiệp vụ đủ gần để làm rõ quy tắc và xác nhận giả định không?
-4. Những vai trò và chính sách ownership nào **thực sự giảm phụ thuộc**, thay vì tạo thêm nút thắt?
-5. Nhóm có năng lực kiểm thử, tích hợp, release và đo outcome đủ để học từ feature không?
-6. Có cách **cập nhật Features List** khi phản hồi thực tế khác dự đoán không?
+1. Is the team's biggest problem **domain confusion**, **unclear priority**, **slow integration**, **high WIP**, or **missing user feedback**?
+2. Can work split into small features whose **outcome customers recognize**?
+3. Are domain experts close enough to clarify rules and test assumptions?
+4. Which roles and ownership rules **genuinely cut dependencies** rather than adding bottlenecks?
+5. Can the team test, integrate, release, and measure outcomes to learn from features?
+6. Is there a path to **update the Features List** when reality diverges from forecasts?
 
-**Chọn phương pháp vì loại vấn đề cần giải quyết, không vì nó có tên viết tắt hay sơ đồ quy trình đẹp.**
+**Choose an approach for the problem it solves, not for its acronym or tidy diagram.**
 
-## 22. Những phản mẫu phổ biến trong FDD
+## 22. Common Anti-Patterns in FDD
 
-### 22.1. Đổi tên mọi task thành feature
+### 22.1. Renaming Every Task a Feature
 
-“Tạo repository”, “viết DTO”, “thêm cột database” là công việc kỹ thuật cần thiết, nhưng nếu đứng riêng thường chưa có kết quả nghiệp vụ. Hãy nhóm task vào feature có hành vi và tiêu chí xác nhận rõ.
+"Create repository," "write DTO," "add DB column" are necessary engineering chores, yet standalone they rarely deliver business outcomes. Group tasks under features with clear behaviors and acceptance tests.
 
-### 22.2. Mô hình tổng thể phải hoàn hảo mới được viết mã
+### 22.2. Demanding a Perfect Overall Model Before Writing Code
 
-Đợi giải quyết mọi quy tắc và đối tượng có thể gặp trong ba năm tới khiến nhóm khó nhận phản hồi từ hệ thống thật. Hãy xây mô hình **đủ dùng**, thử một lát cắt nhỏ và cập nhật khi có bằng chứng.
+Trying to solve three years of future rules and entities blocks real-system feedback. Build a **just-enough** model, test a small slice, and update from evidence.
 
-### 22.3. Feature list không bao giờ đổi sau khi được phê duyệt
+### 22.3. Locking the Features List After Approval
 
-Nếu người dùng không cần tính năng dự đoán trước đó, tiếp tục xây chỉ để bảo vệ danh sách là đánh mất khả năng thích ứng. Cần cho phép **sắp xếp lại, tách, gộp, bổ sung hoặc bỏ feature** có lý do.
+If users do not need a previously predicted feature, building it anyway destroys adaptability. Allow **reordering, splitting, merging, adding, or dropping features** with clear rationale.
 
-### 22.4. Cứ đúng hai tuần là mọi feature phải hoàn thành
+### 22.4. Forcing Every Feature to Finish in Exactly Two Weeks
 
-Thời lượng hai tuần là heuristic lịch sử về **kích thước mục tiêu**, không phải giấy phép tuyên bố Done trước khi kiểm thử. Nếu quá lớn, chia nhỏ có giá trị và xử lý rủi ro; không hạ tiêu chuẩn chất lượng.
+Two weeks is a historical heuristic for **target sizing**, not permission to declare Done before testing. If too big, slice meaningfully and address risk; never lower quality bars.
 
-### 22.5. Chỉ giao các lớp kỹ thuật
+### 22.5. Delivering Only Technical Layers
 
-Một feature bị chia thành đợt database, đợt API, đợt UI nhưng chưa có hành trình người dùng có thể thử không tạo feedback sản phẩm sớm. Cần đưa một lát cắt **end-to-end** đến Done.
+Splitting a feature into database wave, API wave, and UI wave without a runnable user path delays product feedback. Drive an **end-to-end** slice to Done.
 
-### 22.6. Xem chief programmer là người duy nhất có quyền quyết định
+### 22.6. Treating the Chief Programmer as Sole Decision-Maker
 
-Vai trò kỹ thuật quan trọng không thay thế phản hồi khách hàng, sự phối hợp của các Developers hoặc trách nhiệm quản trị giá trị. Cần tránh mô hình “một người giao việc, những người còn lại chỉ thực hiện”.
+Technical leadership never replaces customer feedback, Developer collaboration, or value governance. Avoid "one person assigns tasks while everyone else obeys."
 
-### 22.7. Class owner là người duy nhất được phép hiểu hoặc sửa lớp
+### 22.7. Treating Class Owners as Sole Permitted Editors or Knowers
 
-Ownership quá chặt gây chờ đợi và silo kiến thức. Review, pairing, tài liệu vừa đủ và người thay thế giúp giảm rủi ro.
+Overly strict ownership breeds queues and knowledge silos. Reviews, pairing, lean docs, and backups lower risk.
 
-### 22.8. Đánh đồng % milestone với % giá trị đã giao
+### 22.8. Equating Milestone % with Value Delivered %
 
-Hoàn thành nhiều bước design/inspection nhưng chưa kiểm thử tích hợp không chứng minh hệ thống đã dùng được. Báo cáo riêng các mốc **technical, feature Done, release và outcome**.
+Passing design/inspection without integration testing proves nothing works. Report **technical milestones, feature Done, releases, and outcomes** separately.
 
-### 22.9. Làm thật nhiều feature cùng lúc để tận dụng nhân sự
+### 22.9. Running Many Features Simultaneously to Keep Everyone Busy
 
-WIP cao có thể khiến nhiều features chờ class owner và kiểm thử, cycle time kéo dài. Hãy ưu tiên hoàn tất công việc đã bắt đầu trước khi kéo thêm.
+High WIP queues features behind class owners and testers, inflating cycle time. Finish active work before pulling more.
 
-### 22.10. Dồn kiểm thử và tích hợp tới cuối chu kỳ
+### 22.10. Pushing Testing and Integration to Cycle End
 
-Nếu từng lớp chạy riêng nhưng cuối cùng mới tích hợp, lỗi quan hệ miền và API lộ ra muộn. CI, kiểm thử tự động, review và tích hợp thường xuyên giúp giảm rủi ro.
+Isolated layers merged late expose domain and API bugs too late. CI, automated tests, reviews, and frequent integration contain risk.
 
-### 22.11. Mở rộng chức năng trước khi xử lý an toàn bắt buộc
+### 22.11. Expanding Features Before Mandatory Safety Works
 
-Phân quyền và tính đúng đắn dữ liệu không phải “feature nâng cao có thể làm sau” nếu hệ thống đã cho phép truy cập dữ liệu thật. Những điều kiện bắt buộc phải được tích hợp từ lát cắt đầu.
+Access control and data integrity are never "advanced features for later" once real data is exposed. Mandatory safeguards belong in the very first slice.
 
-### 22.12. Dùng số feature đóng để xếp hạng từng người
+### 22.12. Ranking Individuals by Closed Feature Counts
 
-Số lượng feature Done phụ thuộc kích thước, rủi ro, phối hợp và cách chia. Đo cá nhân đơn giản khuyến khích chia vụn, né việc khó và che giấu lỗi. Nên dùng số liệu để **cải thiện hệ thống**, không làm chỉ tiêu thiếu bối cảnh.
+Done feature counts vary with size, risk, collaboration, and slicing. Individual quotas incentivize trivial splitting, dodging hard work, and hiding bugs. Use metrics to **improve the system**, never as context-free targets.
 
-### 22.13. Đã tích hợp là đã tạo giá trị khách hàng
+### 22.13. Assuming Integrated Means Customer Value Created
 
-Code có thể ở production sau feature flag mà chưa ai dùng, hoặc UI đã bật nhưng không giải quyết vấn đề. Cần theo dõi release thật và phản hồi người dùng.
+Code in production behind a flag serves nobody yet; live UI solving no problem fails too. Track real releases and user feedback.
 
-### 22.14. Sao chép nguyên mọi vai trò FDD vào nhóm nhỏ
+### 22.14. Copying Every Classic FDD Role into a Small Team
 
-Một nhóm năm người không nhất thiết cần nhiều chức danh chuyên biệt để thực hành feature list và design/build theo tính năng. Giữ **trách nhiệm rõ, chi phí điều phối thấp và phản hồi nhanh**.
+A five-person team rarely needs specialized titles to run a features list and design/build by feature. Keep **clear accountability, low coordination cost, and fast feedback**.
 
-## 23. Workshop thực hành: từ nhu cầu tới feature và kế hoạch
+## 23. Practice Workshop: From Need to Features and Plan
 
-Đây là **bài tập mô phỏng 60–90 phút** dành cho nhóm học Agile, không phải thời lượng bắt buộc trong FDD.
+This is a **60–90 minute simulation exercise** for Agile learners, not a mandatory FDD workshop duration.
 
-| Bước | Thời lượng tham khảo | Việc thực hiện | Sản phẩm đầu ra |
+| Step | Reference Duration | Activity | Output |
 | --- | --- | --- | --- |
-| **1. Hiểu mục tiêu** | 10 phút | Làm rõ người dùng, vấn đề và kết quả muốn có | Một câu mục tiêu giá trị |
-| **2. Domain walkthrough** | 15 phút | Vẽ các đối tượng miền và quy tắc quan trọng | Mô hình miền đơn giản và câu hỏi mở |
-| **3. Lập Features List** | 15–20 phút | Phân major feature set → feature set → features | Danh sách tính năng nhỏ theo kết quả |
-| **4. Plan by Feature** | 10–15 phút | Sắp theo giá trị, rủi ro, phụ thuộc và năng lực | Tập features ưu tiên, thứ tự có lý do |
-| **5. Design by Feature** | 10–15 phút | Chọn 1–2 features, lập sơ đồ tương tác và tình huống biên | Thiết kế đủ dùng, rủi ro cần kiểm chứng |
-| **6. Build/release plan** | 10–15 phút | Xác định kiểm thử, review, CI, Done và cách nhận phản hồi | Kế hoạch xây và giao lát cắt an toàn |
+| **1. Clarify goal** | 10 min | Identify users, problem, desired outcome | One-sentence value goal |
+| **2. Domain walkthrough** | 15 min | Sketch domain objects and core rules | Simple domain model and open questions |
+| **3. Build Features List** | 15–20 min | Split major feature set → feature set → features | Outcome-oriented small features list |
+| **4. Plan by Feature** | 10–15 min | Sequence by value, risk, dependencies, capacity | Prioritized batch with justified order |
+| **5. Design by Feature** | 10–15 min | Pick 1–2 features; sketch interactions and edge cases | Just-enough design, risks to verify |
+| **6. Build/release plan** | 10–15 min | Define tests, reviews, CI, Done, feedback path | Safe build and slice-delivery plan |
 
-### Tình huống cho workshop
+### Workshop Scenario
 
-> “Trung tâm đào tạo muốn học viên đăng ký khóa học, theo dõi tỷ lệ hoàn thành và nhận chứng nhận sau khi đạt điều kiện.”
+> "A training center wants learners to enroll in courses, track completion percentage, and earn a certificate once criteria are met."
 
-Hãy bắt đầu bằng các đối tượng **Learner, Course, Enrollment, Lesson, CompletionRule, Certificate**. Đừng viết code trước khi đã thống nhất ít nhất các quy tắc nền tảng:
+Start with **Learner, Course, Enrollment, Lesson, CompletionRule, Certificate**. Write zero code before aligning on foundational rules:
 
-- Đăng ký nào tạo quyền học?
-- Khi nào một bài được tính hoàn thành?
-- Có điều kiện tiên quyết, điểm trắc nghiệm và giới hạn thời gian không?
-- Khi nào được cấp chứng nhận và có thể bị thu hồi không?
-- Những dữ liệu cá nhân nào phải được bảo vệ?
+- Which enrollment grants study access?
+- When does a lesson count as completed?
+- Are prerequisites, quiz scores, and time limits enforced?
+- When is a certificate issued, and can it be revoked?
+- Which personal data must be protected?
 
-Sau đó thử tạo danh sách:
+Then sketch a list:
 
 ~~~text
-Major feature set: Quản lý hoàn thành khóa học
-  Feature set: Đánh giá hoàn tất bài học
-    - Xác định trạng thái hoàn tất của một bài theo loại bài
-    - Tổng hợp số bài đạt điều kiện trong khóa học
-  Feature set: Cấp chứng nhận
-    - Xác nhận học viên đạt điều kiện nhận chứng nhận
-    - Tạo chứng nhận cho một học viên đã đủ điều kiện
-    - Hiển thị chứng nhận cho đúng chủ tài khoản
+Major feature set: Course Completion Management
+  Feature set: Lesson Completion Evaluation
+    - Determine completion status of a lesson by lesson type
+    - Aggregate qualifying lessons within a course
+  Feature set: Certificate Issuance
+    - Verify learner satisfies certificate eligibility rules
+    - Issue certificate for an eligible learner
+    - Display certificate only to the rightful account owner
 ~~~
 
-**Câu hỏi cuối workshop:** Feature nào có thể phát triển đầu tiên để tạo giá trị nhỏ nhưng có thật? Nếu “Cấp chứng nhận” chưa thể thử vì quy tắc hoàn tất còn mơ hồ, nên làm rõ điều gì hoặc thử feature nào trước? Cần chính sách bảo mật nào ngay từ đầu?
+**Closing workshop questions:** Which feature can be built first for small yet real value? If "Certificate Issuance" cannot be tested while completion rules remain fuzzy, what should be clarified or built first? Which security rules apply from day one?
 
-## 24. Bài tập tự kiểm tra và gợi ý
+## 24. Self-Check Exercises and Hints
 
-### Bài tập A — Nhận diện năm hoạt động
+### Exercise A — Identifying the Five Activities
 
-Phân loại các mô tả:
+Classify each description:
 
-1. “Người hiểu nghiệp vụ và Developers xác định Enrollment liên quan Course và Learner thế nào.”
-2. “Nhóm viết ‘Tính tỷ lệ hoàn thành khóa học’ thay cho ‘Xây hệ thống tiến độ’.”
-3. “Nhóm chọn feature ưu tiên theo giá trị, phụ thuộc và năng lực của class owners.”
-4. “Feature team tạo sequence diagram và tổ chức design inspection.”
-5. “Developers triển khai, unit test, review và tích hợp vào build chung.”
+1. "Business experts and Developers determine how Enrollment relates to Course and Learner."
+2. "The team writes 'Calculate course completion rate' instead of 'Build progress system'."
+3. "The team sequences priority features by value, dependencies, and class-owner capacity."
+4. "The feature team draws a sequence diagram and runs a design inspection."
+5. "Developers implement, unit test, review, and integrate into the shared build."
 
-**Gợi ý:** (1) Develop an Overall Model; (2) Build a Features List; (3) Plan by Feature; (4) Design by Feature; (5) Build by Feature.
+**Hint:** (1) Develop an Overall Model; (2) Build a Features List; (3) Plan by Feature; (4) Design by Feature; (5) Build by Feature.
 
-### Bài tập B — Feature hay task kỹ thuật?
+### Exercise B — Feature or Technical Task?
 
-Phân loại:
+Classify:
 
-| Mục | Đề xuất |
+| Item | Proposal |
 | --- | --- |
-| A | “Tạo bảng progress và migration cho cơ sở dữ liệu.” |
-| B | “Hiển thị bài đang học dở trên trang khóa học cho học viên hợp lệ.” |
-| C | “Từ chối truy cập nội dung đã hết quyền.” |
-| D | “Refactor tên biến trong module tiến độ.” |
-| E | “Tính phần trăm hoàn thành dựa trên các bài đạt điều kiện.” |
-| F | “Làm lại toàn bộ nền tảng học trực tuyến.” |
+| A | "Create progress table and database migration." |
+| B | "Display in-progress lesson on course page for eligible learners." |
+| C | "Deny access to expired content." |
+| D | "Refactor variable names in progress module." |
+| E | "Calculate completion percentage from qualifying lessons." |
+| F | "Rebuild the entire online learning platform." |
 
-**Gợi ý:** B, C, E có thể là features với kết quả nghiệp vụ; A, D chủ yếu là task/công việc kỹ thuật; F là nhu cầu quá rộng cần phân rã. Công việc kỹ thuật vẫn quan trọng và có thể cần backlog item riêng, nhưng không nhất thiết là feature có giá trị độc lập.
+**Hint:** B, C, E can be features with business outcomes; A, D are mainly technical tasks; F is an oversized need requiring breakdown. Technical work still matters and may belong on a backlog, yet lacks standalone client value.
 
-### Bài tập C — Lập Features List cho thanh toán
+### Exercise C — Building a Features List for Checkout
 
-Yêu cầu lớn:
+Large need:
 
-> “Khách hàng có thể áp mã giảm giá khi thanh toán và hệ thống luôn tính đúng tổng tiền.”
+> "Customers can apply promo codes at checkout and the system always calculates the correct total."
 
-Hãy:
+Tasks:
 
-1. Xác định ít nhất **bốn khái niệm miền** như Customer, Cart, Promotion, Order.
-2. Tạo một **major feature set**, hai **feature sets** và ít nhất **năm features**.
-3. Chia theo **loại mã, điều kiện áp dụng và rủi ro tính tiền**.
-4. Xác định quy tắc nào **bắt buộc ngay từ release đầu**.
-5. Chọn 2–3 features đầu có thể kết hợp tạo trải nghiệm thanh toán an toàn.
+1. Identify at least **four domain concepts** such as Customer, Cart, Promotion, Order.
+2. Create one **major feature set**, two **feature sets**, and at least **five features**.
+3. Split by **code type, eligibility rules, and pricing risks**.
+4. Identify which rules are **mandatory from release one**.
+5. Pick the first 2–3 features combining into a safe checkout slice.
 
-**Lưu ý:** Không được “để sau” việc tránh tính tổng âm hoặc áp ưu đãi sai nếu release đầu đã có thể gây lỗi đó. Một feature quá rộng có thể cần tách, nhưng mọi phần được phát hành phải tính tiền đúng.
+**Note:** Never "defer" preventing negative totals or invalid discounts if release one can trigger them. Broad features may split, yet every released piece must calculate totals accurately.
 
-### Bài tập D — Kế hoạch khi có phụ thuộc class owner
+### Exercise D — Planning Around Class-Owner Dependencies
 
-Ba features cùng cần chỉnh lớp Enrollment, nhưng chỉ một người đang hiểu lớp này; người ấy còn trực sự cố.
+Three features all modify `Enrollment`, yet only one person knows it well—and also carries incident on-call duties.
 
-1. Điều gì xảy ra nếu nhóm bắt đầu đồng thời cả ba features?
-2. Có thể sắp xếp thứ tự dựa trên giá trị và rủi ro ra sao?
-3. Có nên dùng review/pair programming để chia sẻ hiểu biết?
-4. Cơ chế ownership có cần thay đổi không?
-5. Bạn đo điều gì để biết điểm nghẽn đã giảm?
+1. What happens if all three features start simultaneously?
+2. How can they be sequenced by value and risk?
+3. Should reviews/pair programming spread knowledge?
+4. Should ownership policy change?
+5. What do you measure to confirm the bottleneck eased?
 
-**Gợi ý:** WIP, thời gian chờ, work item age và cycle time có thể hữu ích. Không dùng tổng số người đang coding như chỉ số duy nhất cho khả năng giao feature.
+**Hint:** WIP, wait time, work item age, and cycle time help. Never use total active coders as the sole gauge of feature delivery capacity.
 
-### Bài tập E — Đọc tiến độ đúng
+### Exercise E — Reading Progress Accurately
 
-Một feature đã xong model walkthrough, design, design inspection và code, nhưng chưa code inspection, chưa kiểm thử tích hợp và chưa promote to build.
+A feature finished model walkthrough, design, design inspection, and coding, yet lacks code inspection, integration testing, and promote to build.
 
-1. Có thể báo đã Done không?
-2. Có thể phát hành cho người dùng không?
-3. Báo cáo tiến độ kỹ thuật nên diễn đạt thế nào?
-4. Nếu cần demo cho bên nghiệp vụ, có thể trình bày điều gì mà không gây hiểu nhầm?
+1. Can it be marked Done?
+2. Can it release to users?
+3. How should engineering progress be reported?
+4. If business wants a demo, what can be shown without misleading them?
 
-**Gợi ý:** Không được đánh đồng “đã làm phần lớn các bước kỹ thuật” với Done. Có thể minh bạch phần đã có và rủi ro còn lại; chưa tuyên bố tạo Increment sử dụng được khi điều kiện bắt buộc chưa đạt.
+**Hint:** Never equate "most technical steps done" with Done. Report transparently what exists and what risks remain; never claim a usable Increment until mandatory conditions pass.
 
-### Bài tập F — So sánh FDD, Scrum, Kanban và XP
+### Exercise F — Comparing FDD, Scrum, Kanban, and XP
 
-Một nhóm có 14 Developers và miền nghiệp vụ phức tạp, nhưng hiện sử dụng Scrum với Sprint hai tuần. Các PBIs thường bị chặn do không hiểu quy tắc và nhiều thay đổi cùng lớp dữ liệu.
+A 14-Developer team works in a complex domain using Scrum with two-week Sprints. PBIs stall over unclear rules and overlapping edits on data classes.
 
-Đề xuất **hai thực hành FDD** có thể bổ trợ Scrum mà không thay thế Sprint Goal, **một thực hành Kanban** để nhìn điểm nghẽn và **một thực hành XP** để giảm rủi ro kỹ thuật.
+Propose **two FDD practices** complementing Scrum without replacing the Sprint Goal, **one Kanban practice** to expose bottlenecks, and **one XP practice** to lower technical risk.
 
-**Gợi ý:** Mô hình miền được cập nhật theo ví dụ, nhóm feature theo những lớp liên quan, WIP/work item age và CI/TDD có thể phù hợp. Cần xác định ai phối hợp và bằng chứng cho thấy cách làm được cải thiện.
+**Hint:** Example-updated domain models, grouping features by touched classes, WIP/work item age, and CI/TDD fit well. Clarify coordination ownership and evidence proving improvement.
 
-## 25. Checklist áp dụng FDD có trách nhiệm
+## 25. Responsible FDD Practice Checklist
 
-- [ ] Đã xác định người dùng/người nhận giá trị và **vấn đề sản phẩm**, không chỉ module kỹ thuật.
-- [ ] Domain experts và Developers có **mô hình miền chung** đủ dùng, không biến mô hình thành vật bất biến.
-- [ ] Các thuật ngữ, đối tượng và quy tắc có ví dụ cụ thể để kiểm tra hiểu biết.
-- [ ] Danh sách được tổ chức theo **major feature set → feature set → feature** khi cách phân nhóm ấy hữu ích.
-- [ ] Mỗi feature diễn đạt một **hành động/kết quả nghiệp vụ rõ**, không chỉ là tên file, API hay bảng.
-- [ ] Feature đủ nhỏ để có thể thiết kế, xây, kiểm thử và tích hợp trong thời gian ngắn theo năng lực thực tế.
-- [ ] Không dùng quy tắc “hai tuần” làm cớ bỏ kiểm thử hoặc gắn Done giả.
-- [ ] Kế hoạch theo feature phản ánh **giá trị, rủi ro, phụ thuộc, năng lực và giới hạn chất lượng**.
-- [ ] Thứ tự được cập nhật khi phản hồi người dùng hoặc kỹ thuật làm thay đổi giả định.
-- [ ] Chief programmer, class owners, domain experts và Developers hiểu trách nhiệm, không biến ownership thành silo.
-- [ ] Feature team có những người cần thiết để thiết kế và xây một kết quả end-to-end.
-- [ ] Design by Feature có walkthrough, kiểm tra thiết kế và xem xét trường hợp biên.
-- [ ] Build by Feature có code review/inspection, kiểm thử, tích hợp và xác nhận điều kiện hoàn tất.
-- [ ] Phân quyền, dữ liệu, tính đúng đắn và quy định bắt buộc được bảo vệ từ phần mềm đầu tiên được giao.
-- [ ] Nhóm phân biệt **milestone kỹ thuật, feature Done, Increment, release và outcome**.
-- [ ] Nếu dùng chỉ số throughput/cycle time, định nghĩa work item và Done nhất quán.
-- [ ] Nhóm không kéo quá nhiều feature đồng thời khi class owner hoặc kiểm thử đang tắc.
-- [ ] Có cơ chế tiếp xúc bên nhận giá trị và đo phản hồi sau release.
-- [ ] Những thực hành Scrum/Kanban/XP được kết hợp có chủ đích, không xung đột trách nhiệm và ownership.
-- [ ] Nhóm có thể chỉ ra **một quyết định được thay đổi nhờ bằng chứng mới** và kết quả cải tiến tương ứng.
+- [ ] Users/value recipients and **product problems** identified, not just technical modules.
+- [ ] Domain experts and Developers share a **just-enough domain model**, never frozen permanently.
+- [ ] Terms, entities, and rules backed by concrete examples.
+- [ ] Features list structured as **major feature set → feature set → feature** when helpful.
+- [ ] Every feature expresses a **clear business action/outcome**, not merely a file, API, or table name.
+- [ ] Features are small enough to design, build, test, and integrate quickly within real capacity.
+- [ ] "Two-week" heuristic is never abused to skip tests or fake Done.
+- [ ] Feature plans reflect **value, risk, dependencies, capacity, and quality bounds**.
+- [ ] Sequencing adapts when user or technical feedback alters assumptions.
+- [ ] Chief programmer, class owners, domain experts, and Developers understand accountabilities without creating silos.
+- [ ] Feature teams include everyone needed to design and build an end-to-end outcome.
+- [ ] Design by Feature covers walkthroughs, design checks, and edge cases.
+- [ ] Build by Feature includes code review/inspection, testing, integration, and verified completion criteria.
+- [ ] Permissions, data integrity, correctness, and mandatory rules are protected from the very first slice.
+- [ ] Team distinguishes **technical milestones, feature Done, Increment, release, and outcome**.
+- [ ] If tracking throughput/cycle time, work items and Done follow consistent definitions.
+- [ ] Team avoids pulling parallel features while class owners or testing are backed up.
+- [ ] Mechanisms exist to reach value recipients and measure post-release feedback.
+- [ ] Borrowed Scrum/Kanban/XP practices align without conflicting accountabilities or ownership.
+- [ ] Team can point to **at least one decision changed by new evidence** and its resulting improvement.
 
-## 26. Tài liệu đọc tiếp và tổng kết
+## 26. Further Reading and Summary
 
-- Peter Coad, Eric Lefebvre và Jeff De Luca, *Java Modeling in Color with UML: Enterprise Components and Process* (1999): các ý tưởng mô hình miền và cách tiếp cận liên quan tới FDD.
-- Stephen R. Palmer và John M. Felsing, *A Practical Guide to Feature-Driven Development* (2002): năm quy trình, feature lists, vai trò, thiết kế và xây theo feature.
-- [Agile Manifesto](https://agilemanifesto.org/): các giá trị và nguyên tắc về giao phần mềm thường xuyên, cộng tác và thích ứng.
-- [The Scrum Guide](https://scrumguides.org/): Product Backlog, Sprint Goal, Sprint Backlog, Increment và Definition of Done khi nhóm muốn dùng một số kỹ thuật FDD bên trong Scrum.
-- [The Kanban Guide](https://kanbanguides.org/): workflow, WIP, throughput, cycle time, work item age và Service Level Expectation.
-- Kent Beck và Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004): test-first, refactoring, CI, pair programming và khả năng thay đổi mã an toàn.
-- Jeff Patton, *User Story Mapping* (2014): dùng hành trình người dùng để nhận diện lát cắt phát hành có giá trị.
+- Peter Coad, Eric Lefebvre, and Jeff De Luca, *Java Modeling in Color with UML: Enterprise Components and Process* (1999): domain modeling ideas and FDD foundations.
+- Stephen R. Palmer and John M. Felsing, *A Practical Guide to Feature-Driven Development* (2002): five processes, features lists, roles, designing and building by feature.
+- [Agile Manifesto](https://agilemanifesto.org/): values and principles on frequent software delivery, collaboration, and adaptation.
+- [The Scrum Guide](https://scrumguides.org/): Product Backlog, Sprint Goal, Sprint Backlog, Increment, and Definition of Done when pairing FDD techniques with Scrum.
+- [The Kanban Guide](https://kanbanguides.org/): workflow, WIP, throughput, cycle time, work item age, and Service Level Expectation.
+- Kent Beck and Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004): test-first, refactoring, CI, pair programming, and safe code change.
+- Jeff Patton, *User Story Mapping* (2014): using user journeys to spot valuable release slices.
 
-**Điểm cần nhớ:** FDD không đơn giản là viết một danh sách tính năng. Nó kết nối **mô hình miền** với **danh sách features nhỏ có giá trị**, rồi **lập kế hoạch, thiết kế và xây dựng theo từng feature**, kiểm tra và tích hợp liên tục. Cách làm này có ích khi tổ chức cần hiểu miền phức tạp và điều phối nhiều khả năng nghiệp vụ, nhưng phải tránh mô hình hóa quá mức, feature list đóng băng và báo cáo milestone thay cho giá trị thực tế. Chỉ khi các features dẫn đến **phần mềm sử dụng được, đúng chất lượng, có phản hồi từ người dùng và kế hoạch được điều chỉnh bằng bằng chứng**, FDD mới phát huy tinh thần Agile thích ứng.
+**Key point to remember:** FDD is not simply writing a feature list. It connects a **domain model** with a **list of small client-valued features**, then **plans, designs, and builds feature by feature** with continuous verification and integration. This works well when organizations must tame complex domains and coordinate many capabilities—provided they avoid over-modeling, frozen features lists, and milestone reporting detached from real value. Only when features yield **usable software at proper quality, real user feedback, and evidence-updated plans** does FDD fulfill adaptive Agile principles.

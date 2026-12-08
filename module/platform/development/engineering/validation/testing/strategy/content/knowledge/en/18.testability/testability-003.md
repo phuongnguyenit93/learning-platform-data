@@ -1,100 +1,100 @@
-# Tách phụ thuộc để kiểm soát thời gian, ngẫu nhiên và dịch vụ ngoài
+# Separating Dependencies to Control Time, Randomness, and External Services
 
-**Chương:** Khả năng kiểm thử  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Testability  
+**Module Scope:** `VALIDATION_TESTING_STRATEGY`
 
-Một thành phần phần mềm khó kiểm thử khi kết quả của nó phụ thuộc trực tiếp vào đồng hồ hệ thống, giá trị ngẫu nhiên, mạng hoặc dịch vụ bên ngoài. Cùng một đầu vào có thể cho kết quả khác nhau ở các lần chạy vì thời điểm thực khác nhau, dữ liệu ngẫu nhiên thay đổi, dịch vụ phản hồi chậm hoặc môi trường không sẵn sàng. Khi các phụ thuộc này bị gắn chặt vào logic nghiệp vụ, người kiểm thử khó tái hiện lỗi và khó xác định nguyên nhân.
+A software component is hard to test when its results depend directly on the system clock, random values, the network, or external services. The same input can yield different outcomes across runs because real wall-clock time differs, random data changes, services respond slowly, or environments are unavailable. When these dependencies are tightly embedded inside business logic, testers struggle to reproduce failures and identify root causes.
 
-Tách phụ thuộc (dependency separation) là thiết kế để logic cần kiểm tra nhận các khả năng bên ngoài thông qua giao diện hoặc tham số có thể thay thế. Trong môi trường thật, chương trình sử dụng đồng hồ, bộ sinh ngẫu nhiên và adapter kết nối dịch vụ thật. Trong kiểm thử, có thể cung cấp đồng hồ cố định, bộ sinh có seed xác định hoặc fake/stub có hành vi được kiểm soát. Nhờ vậy, test tập trung vào quy tắc cần xác minh và có thể tái lập điều kiện.
+Dependency separation is designing logic under test to receive external capabilities through substitutable interfaces or parameters. In real environments, the program uses the real clock, random generator, and adapters connected to real services. In testing, a fixed clock, deterministically seeded generator, or controlled fake/stub can be supplied. As a result, tests focus on the rules to verify and conditions can be reproduced reliably.
 
-Bài học này trình bày cách nhận diện phụ thuộc gây khó kiểm thử, tách thời gian, ngẫu nhiên và dịch vụ ngoài khỏi logic nghiệp vụ, lựa chọn cơ chế thay thế phù hợp và kiểm tra các ranh giới tích hợp. Trọng tâm là làm cho hành vi có thể điều khiển và quan sát được, đồng thời vẫn giữ kiểm thử với hệ thống thật ở những nơi cần bằng chứng tích hợp.
+This lesson explains how to identify dependencies that hinder testability, separate time, randomness, and external services from business logic, choose suitable substitutes, and test integration boundaries. The focus is making behavior controllable and observable while maintaining testing against real systems wherever integration evidence is required.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện phụ thuộc vào đồng hồ, nguồn ngẫu nhiên, mạng và dịch vụ ngoài.
-- Giải thích vì sao phụ thuộc trực tiếp làm test khó tái lập và khó chẩn đoán.
-- Thiết kế constructor injection, interface hoặc adapter để tách phụ thuộc.
-- Kiểm thử logic thời gian bằng `Clock` cố định và thời điểm được truyền vào.
-- Kiểm thử hành vi ngẫu nhiên bằng seed hoặc nguồn giá trị có thể điều khiển.
-- Dùng fake, stub và mock đúng mục tiêu khi kiểm thử dịch vụ ngoài.
-- Kết hợp unit test, contract test và integration test để xác minh cả logic lẫn ranh giới thực.
-- Tránh các cách tách phụ thuộc làm giảm tính thực tế, bảo mật hoặc khả năng bảo trì.
+- Identify dependencies on clocks, randomness sources, networks, and external services.
+- Explain why direct dependencies make tests hard to reproduce and diagnose.
+- Design constructor injection, interfaces, or adapters to separate dependencies.
+- Test time-dependent logic using a fixed `Clock` and injected timestamps.
+- Test random behavior using seeds or controllable value sources.
+- Use fakes, stubs, and mocks purposefully when testing external services.
+- Combine unit tests, contract tests, and integration tests to verify both logic and real boundaries.
+- Avoid dependency-separation approaches that degrade realism, security, or maintainability.
 
-## 1. Phụ thuộc bên ngoài ảnh hưởng đến khả năng kiểm thử
+## 1. External Dependencies That Affect Testability
 
-Một phụ thuộc là thành phần hoặc nguồn dữ liệu mà logic đang xét cần sử dụng để hoàn thành công việc. Phụ thuộc có thể nằm trong cùng tiến trình, cùng hệ thống hoặc ngoài quyền kiểm soát của ứng dụng.
+A dependency is a component or data source that the logic under consideration needs to complete its work. Dependencies may reside in the same process, the same system, or outside the application's control.
 
-Các phụ thuộc thường gây khó khăn cho kiểm thử gồm:
+Dependencies that commonly create testing challenges include:
 
-- **Thời gian hệ thống:** ngày hiện tại, thời điểm hiện tại, múi giờ, thời gian hết hạn hoặc lịch chạy.
-- **Nguồn ngẫu nhiên:** số ngẫu nhiên, UUID, token, lựa chọn ngẫu nhiên hoặc dữ liệu sinh tự động.
-- **Dịch vụ ngoài:** cổng thanh toán, dịch vụ định danh, email, SMS, vận chuyển, tỷ giá hoặc API đối tác.
-- **Tài nguyên môi trường:** hệ thống tệp, biến môi trường, cấu hình mạng, hàng đợi, cơ sở dữ liệu hoặc dịch vụ cloud.
-- **Tác nhân không đồng bộ:** bộ lập lịch, webhook, message broker và tiến trình nền.
+- **System time:** current date, current timestamp, time zone, expiration time, or schedules.
+- **Randomness sources:** random numbers, UUIDs, tokens, random selections, or auto-generated data.
+- **External services:** payment gateways, identity providers, email, SMS, shipping, exchange rates, or partner APIs.
+- **Environment resources:** filesystems, environment variables, network settings, queues, databases, or cloud services.
+- **Asynchronous actors:** schedulers, webhooks, message brokers, and background processes.
 
-Không phải mọi phụ thuộc đều cần bị thay thế trong mọi test. Câu hỏi cần trả lời là: test đang xác minh logic nào, phụ thuộc nào tạo ra biến thiên không liên quan đến mục tiêu, và ranh giới nào cần được kiểm tra thật?
+Not every dependency needs to be replaced in every test. The questions to answer are: which logic is the test verifying, which dependencies introduce variation unrelated to the goal, and which boundaries must be tested for real?
 
-### 1.1. Dấu hiệu thiết kế khó kiểm thử
+### 1.1. Signs of Hard-to-Test Design
 
-Một số dấu hiệu thường gặp:
+Common indicators include:
 
-- Hàm nghiệp vụ tự gọi `LocalDate.now()` hoặc `Instant.now()` ở nhiều vị trí.
-- Logic tạo mã ngẫu nhiên trực tiếp bằng `new Random()` hoặc UUID bên trong phương thức.
-- Quy tắc nghiệp vụ tự mở kết nối HTTP và phân tích response.
-- Test phải chờ một thời điểm thực hoặc phụ thuộc dịch vụ bên ngoài đang hoạt động.
-- Muốn kiểm tra một nhánh lỗi phải làm dịch vụ thật ngừng hoạt động.
-- Test chỉ chạy được trên máy của một người vì phụ thuộc cấu hình hoặc trạng thái cục bộ.
-- Không thể tái tạo chính xác dữ liệu đầu vào đã gây lỗi.
+- Business functions call `LocalDate.now()` or `Instant.now()` in multiple places.
+- Logic generates random codes directly via `new Random()` or UUID inside methods.
+- Business rules open HTTP connections and parse responses themselves.
+- Tests must wait for a real point in time or rely on an active external service.
+- Testing an error branch requires taking a real service offline.
+- Tests pass only on one person's machine due to local configuration or state.
+- The exact input data that triggered a failure cannot be recreated.
 
-Các dấu hiệu này không tự động chứng minh mã thiết kế sai. Chúng cho biết cần xem xét ranh giới phụ thuộc và mục tiêu của test.
+These signs do not automatically prove the code is poorly designed. They indicate a need to examine dependency boundaries and test objectives.
 
-### 1.2. Tách phụ thuộc không đồng nghĩa giả lập mọi thứ
+### 1.2. Separating Dependencies Does Not Mean Simulating Everything
 
-Một unit test cho quy tắc tính phí có thể thay thế dịch vụ tỷ giá bằng một giá trị cố định. Nhưng một contract test vẫn cần xác minh adapter gửi đúng request và đọc đúng response theo hợp đồng. Một integration test có thể gọi sandbox thật để kiểm tra xác thực, timeout hoặc định dạng dữ liệu.
+A unit test for a fee-calculation rule can replace an exchange-rate service with a fixed value. Yet a contract test still needs to verify that the adapter sends the right request and parses the right response per contract. An integration test may call a real sandbox to check authentication, timeouts, or data formats.
 
-Nếu mọi phụ thuộc đều bị mock, test có thể chạy nhanh nhưng không chứng minh các thành phần thực sự giao tiếp được. Nếu mọi test đều gọi dịch vụ thật, kết quả có thể phụ thuộc mạng và trạng thái nhà cung cấp, khiến lỗi khó tái hiện. Cần chọn mức thay thế theo câu hỏi kiểm thử.
+If every dependency is mocked, tests may run fast without proving components can actually communicate. If every test calls real services, outcomes depend on networks and provider state, making bugs hard to reproduce. Choose the level of substitution based on the testing question.
 
-## 2. Nguyên tắc thiết kế để kiểm soát phụ thuộc
+## 2. Design Principles for Controlling Dependencies
 
-### 2.1. Đưa phụ thuộc vào từ bên ngoài
+### 2.1. Supply Dependencies from Outside
 
-Dependency injection là cách cung cấp phụ thuộc cho đối tượng thay vì để đối tượng tự tạo hoặc tự tìm phụ thuộc bên trong. Có thể truyền qua constructor, phương thức hoặc cơ chế cấu hình. Constructor injection thường dễ nhận biết vì các yêu cầu cần thiết được thể hiện ngay khi tạo đối tượng.
+Dependency injection is passing dependencies to an object rather than letting the object construct or look them up internally. They can be passed via constructors, methods, or configuration mechanisms. Constructor injection is usually clearest because required collaborators are visible upon instantiation.
 
-Ví dụ, lớp xử lý đơn hàng nhận `Clock` và `PaymentGateway` từ bên ngoài. Khi chạy thật, cấu hình ứng dụng cung cấp implementation thật; khi kiểm thử, test cung cấp implementation có thể điều khiển.
+For example, an order-processing class receives `Clock` and `PaymentGateway` externally. In real execution, application configuration provides real implementations; in tests, the test provides controllable implementations.
 
-### 2.2. Phụ thuộc vào hợp đồng nhỏ và có ý nghĩa
+### 2.2. Depend on Small, Meaningful Contracts
 
-Interface nên mô tả khả năng mà logic cần, chẳng hạn `PaymentGateway.charge()` hoặc `ExchangeRateProvider.rateFor()`. Tránh tạo một interface khổng lồ bao trùm toàn bộ SDK của nhà cung cấp nếu logic chỉ cần một thao tác nhỏ.
+Interfaces should describe the capability the logic needs, such as `PaymentGateway.charge()` or `ExchangeRateProvider.rateFor()`. Avoid creating a massive interface wrapping a provider's entire SDK if the logic only needs a single operation.
 
-Hợp đồng nhỏ giúp:
+Small contracts help:
 
-- Thay implementation mà không sửa quy tắc nghiệp vụ.
-- Tạo fake đơn giản và dễ hiểu.
-- Xác định rõ dữ liệu vào, kết quả và lỗi có thể xảy ra.
-- Kiểm tra tương thích ở ranh giới.
-- Giảm việc logic nghiệp vụ phụ thuộc vào chi tiết thư viện hoặc giao thức.
+- Swap implementations without modifying business rules.
+- Build simple, understandable fakes.
+- Clearly define inputs, outcomes, and possible errors.
+- Test compatibility at boundaries.
+- Reduce coupling of business logic to library or protocol details.
 
-### 2.3. Tách logic quyết định khỏi thao tác I/O
+### 2.3. Separate Decision Logic from I/O Operations
 
-Logic quyết định nên nhận dữ liệu và trả kết quả càng thuần càng tốt. Các thao tác I/O như đọc đồng hồ, gọi HTTP, ghi cơ sở dữ liệu hoặc phát thông điệp nên nằm ở ranh giới phù hợp.
+Decision logic should take data and return results as purely as possible. I/O operations such as reading the clock, making HTTP calls, writing to databases, or publishing messages should sit at appropriate boundaries.
 
-Ví dụ, quy tắc xác định mã giảm giá còn hiệu lực chỉ cần nhận ngày đánh giá và khoảng thời gian hiệu lực. Thành phần điều phối có thể lấy ngày từ đồng hồ rồi truyền vào quy tắc. Nhờ đó, unit test không cần thay đổi ngày hệ thống.
+For example, a rule determining whether a promo code is active only needs the evaluation date and validity window. An orchestrating component can fetch the date from the clock and pass it to the rule. Unit tests then do not need to alter the system date.
 
-### 2.4. Giữ một nguồn sự thật cho mỗi phụ thuộc
+### 2.4. Keep a Single Source of Truth per Dependency
 
-Nếu một luồng đọc đồng hồ ở nhiều lớp khác nhau, việc cố định thời gian trong test có thể không đủ. Nếu mỗi lớp tự tạo `Random`, seed ở một nơi không kiểm soát được toàn bộ hành vi. Hãy xác định nơi tạo phụ thuộc và truyền nó đến các thành phần cần dùng.
+If a flow reads the clock across multiple classes, fixing time in one place in a test might not suffice. If each class creates its own `Random`, seeding one does not control overall behavior. Determine where dependencies are created and pass them to the components that need them.
 
-### 2.5. Làm rõ vòng đời và phạm vi chia sẻ
+### 2.5. Clarify Lifecycle and Sharing Scope
 
-Phụ thuộc có trạng thái cần được quản lý theo vòng đời. Một fake lưu lịch sử lời gọi có thể dùng cho một test, nhưng không nên chia sẻ giữa các test chạy song song nếu trạng thái của nó bị thay đổi. Đồng hồ cố định thường an toàn để chia sẻ nếu immutable; một generator ngẫu nhiên có trạng thái thì cần xác định rõ test nào sở hữu nó.
+Stateful dependencies must be lifecycle-managed. A fake recording call history can serve one test, yet should not be shared across parallel tests if its state mutates. A fixed clock is usually safe to share if immutable; a stateful random generator requires clear test ownership.
 
-## 3. Tách phụ thuộc vào thời gian
+## 3. Separating Time Dependencies
 
-Thời gian thực là một nguồn biến thiên phổ biến. Một test có thể đạt hôm nay nhưng thất bại ngày mai vì dữ liệu hết hạn, qua ngày mới hoặc rơi vào một ranh giới lịch khác.
+Wall-clock time is a common source of variation. A test can pass today and fail tomorrow because data expired, midnight passed, or a calendar boundary changed.
 
-### 3.1. Truyền thời điểm vào logic nghiệp vụ
+### 3.1. Pass Timestamps into Business Logic
 
-Ví dụ khó kiểm thử:
+Hard-to-test example:
 
 ```java
 public boolean isPromotionActive(Promotion promotion) {
@@ -104,9 +104,9 @@ public boolean isPromotionActive(Promotion promotion) {
 }
 ```
 
-Phương thức tự lấy ngày hiện tại. Test muốn kiểm tra ngày bắt đầu, ngày kết thúc hoặc ngày nằm ngoài khoảng phải phụ thuộc vào ngày chạy thực tế hoặc can thiệp đồng hồ toàn cục.
+The method fetches the current date itself. Tests verifying the start date, end date, or out-of-range dates must rely on the actual execution date or tamper with the global clock.
 
-Một cách đơn giản là truyền ngày đánh giá:
+A simple alternative is passing the evaluation date:
 
 ```java
 public boolean isPromotionActive(
@@ -117,7 +117,7 @@ public boolean isPromotionActive(
 }
 ```
 
-Giờ đây, unit test có thể cung cấp ngày cụ thể và kiểm tra ranh giới:
+Now unit tests can supply explicit dates and verify boundaries:
 
 ```java
 @Test
@@ -134,11 +134,11 @@ void promotionIsActiveOnBothBoundaryDates() {
 }
 ```
 
-Ví dụ giả định hai ngày biên đều được tính là hợp lệ. Nếu nghiệp vụ dùng khoảng nửa mở hoặc quy tắc khác, test phải phản ánh chính sách đã thống nhất.
+The example assumes both boundary dates are inclusive. If the business uses a half-open interval or another rule, tests must reflect the agreed policy.
 
-### 3.2. Dùng `java.time.Clock`
+### 3.2. Using `java.time.Clock`
 
-Trong ứng dụng Java, `Clock` là abstraction có sẵn để cung cấp thời gian hiện tại. Có thể truyền một `Clock` vào constructor và gọi `LocalDate.now(clock)` hoặc `Instant.now(clock)`.
+In Java applications, `Clock` is a built-in abstraction for providing the current time. You can pass a `Clock` into a constructor and call `LocalDate.now(clock)` or `Instant.now(clock)`.
 
 ```java
 import java.time.Clock;
@@ -159,7 +159,7 @@ public final class PromotionService {
 }
 ```
 
-Ở cấu hình chạy thật, có thể dùng `Clock.systemUTC()` hoặc clock theo múi giờ nghiệp vụ. Trong test, dùng `Clock.fixed()`:
+In production configuration, `Clock.systemUTC()` or a clock in the business time zone can be used. In tests, use `Clock.fixed()`:
 
 ```java
 @Test
@@ -174,26 +174,26 @@ void usesTheConfiguredEvaluationDate() {
 }
 ```
 
-Clock cố định làm cho mọi lần gọi trong test trả về cùng một thời điểm. Có thể tạo clock dịch chuyển bằng `Clock.offset()` để kiểm tra thời gian tăng theo một khoảng xác định mà không cần chờ thời gian thật.
+A fixed clock causes all calls in the test to return the same instant. An offset clock can be created with `Clock.offset()` to test time advancing by a fixed duration without waiting in real time.
 
-### 3.3. Phân biệt ngày nghiệp vụ, thời điểm và múi giờ
+### 3.3. Distinguishing Business Dates, Instants, and Time Zones
 
-Không nên dùng một kiểu thời gian cho mọi mục đích:
+Do not use one temporal type for every purpose:
 
-- `LocalDate` phù hợp với ngày lịch không gắn trực tiếp vào một thời điểm toàn cầu, ví dụ ngày sinh hoặc ngày hiệu lực theo lịch địa phương.
-- `Instant` biểu diễn một thời điểm trên trục thời gian UTC.
-- `ZonedDateTime` kết hợp thời điểm với múi giờ và quy tắc lịch.
-- `LocalDateTime` không chứa múi giờ hoặc offset; cần thận trọng khi chuyển đổi sang thời điểm toàn cầu.
+- `LocalDate` suits calendar dates not directly tied to a global instant, such as birth dates or local-calendar effective dates.
+- `Instant` represents a point on the UTC timeline.
+- `ZonedDateTime` combines an instant with a time zone and calendar rules.
+- `LocalDateTime` contains no time zone or offset; convert to global instants with care.
 
-Nếu quy tắc phụ thuộc ngày địa phương, cần xác định múi giờ nghiệp vụ. Không nên lấy `LocalDate.now()` theo múi giờ mặc định của máy chủ nếu khách hàng hoặc hợp đồng dùng múi giờ khác.
+If a rule depends on a local date, define the business time zone. Do not call `LocalDate.now()` using the server's default time zone if customers or contracts use another time zone.
 
-Ví dụ, một giao dịch hết hạn vào nửa đêm tại Việt Nam phải được diễn giải theo `Asia/Ho_Chi_Minh`, không phải tùy thuộc cấu hình của runner đặt ở vùng khác. Test nên cố định cả instant và zone để kiểm tra đúng ranh giới.
+For instance, a transaction expiring at midnight in Vietnam must be interpreted in `Asia/Ho_Chi_Minh` rather than depending on a CI runner located in another region. Tests should fix both the instant and the zone to check boundaries accurately.
 
-### 3.4. Dùng đồng hồ giả lập cho tiến trình và lịch chạy
+### 3.4. Using Simulated Clocks for Workflows and Schedules
 
-Với logic cần kiểm tra “sau 15 phút”, “đến hạn lúc 00:00” hoặc “đã quá thời gian chờ”, không nên bắt test ngủ thật trong nhiều phút. Hãy truyền clock hoặc abstraction thời gian vào logic, sau đó điều khiển thời điểm trong test.
+For logic testing "after 15 minutes", "due at 00:00", or "timed out", do not make tests sleep for minutes. Pass a clock or time abstraction into the logic, then control points in time in the test.
 
-Một ví dụ đơn giản:
+A simple example:
 
 ```java
 Clock start = Clock.fixed(
@@ -204,21 +204,21 @@ assertFalse(isWithinGracePeriod(start, Duration.ofMinutes(15)));
 assertTrue(isWithinGracePeriod(later, Duration.ofMinutes(15)));
 ```
 
-Trong thực tế, hàm cần nhận clock và mốc bắt đầu rõ ràng. Đoạn mã trên minh họa cách tạo hai mốc kiểm thử; không thay thế thiết kế cụ thể của ứng dụng.
+In practice, functions should accept the clock and explicit start timestamp. The snippet illustrates creating two test timestamps; it does not replace concrete application design.
 
-### 3.5. Dùng đồng hồ đơn điệu để đo thời lượng
+### 3.5. Using Monotonic Clocks to Measure Durations
 
-Đồng hồ lịch có thể được điều chỉnh bởi đồng bộ thời gian, thay đổi múi giờ hoặc thao tác quản trị. Khi đo thời lượng thực thi, timeout hoặc khoảng elapsed time, nên dùng nguồn thời gian đơn điệu như `System.nanoTime()` thay vì trừ hai timestamp lịch.
+Calendar clocks can be adjusted by time synchronization, time zone changes, or administrative actions. When measuring execution duration, timeouts, or elapsed time, use a monotonic time source such as `System.nanoTime()` rather than subtracting two calendar timestamps.
 
-Có thể tách nguồn đo thời lượng thành một abstraction riêng nếu logic timeout cần kiểm thử. Không nên dùng `Clock.fixed()` để mô phỏng thời gian trôi qua cho mọi trường hợp, vì clock lịch và đồng hồ đơn điệu phục vụ hai mục tiêu khác nhau.
+A duration source can be extracted into a separate abstraction if timeout logic needs testing. Do not use `Clock.fixed()` to simulate elapsed time for every scenario, because wall-clock time and monotonic clocks serve different purposes.
 
-## 4. Tách nguồn ngẫu nhiên
+## 4. Separating Sources of Randomness
 
-Ngẫu nhiên tạo ra biến thiên có chủ đích. Nếu test không kiểm soát nguồn ngẫu nhiên, lỗi có thể khó tái hiện vì mỗi lần chạy sinh dữ liệu khác nhau.
+Randomness introduces intentional variation. If tests do not control the randomness source, bugs can be hard to reproduce because each run generates different data.
 
-### 4.1. Truyền generator hoặc nguồn giá trị vào
+### 4.1. Passing a Generator or Value Source
 
-Ví dụ, logic chọn một phần tử ngẫu nhiên có thể nhận `RandomGenerator`:
+For example, logic picking a random element can accept `RandomGenerator`:
 
 ```java
 import java.util.random.RandomGenerator;
@@ -239,7 +239,7 @@ public final class PrizePicker {
 }
 ```
 
-Trong test, có thể truyền generator có seed cố định:
+In tests, a generator with a fixed seed can be passed:
 
 ```java
 @Test
@@ -251,11 +251,11 @@ void selectedIndexIsRepeatableForTheSameSeed() {
 }
 ```
 
-Hai generator độc lập cùng seed và cùng chuỗi lời gọi sẽ tạo cùng chuỗi kết quả theo thuật toán của generator. Điều này giúp tái lập test. Nếu test cần xác minh chính xác một giá trị, có thể dùng fake generator trả về giá trị được chỉ định để tránh phụ thuộc vào chi tiết thuật toán.
+Two independent generators with the same seed and identical call sequence produce the same sequence of values per the generator's algorithm. This aids test repeatability. If a test needs to verify an exact value, a fake generator returning a specified value can be used to avoid depending on algorithm internals.
 
-### 4.2. Dùng fake nguồn ngẫu nhiên khi cần điều khiển chính xác
+### 4.2. Using a Fake Randomness Source When Exact Control Is Needed
 
-Đôi khi mục tiêu là kiểm tra các nhánh: chọn phần tử đầu, phần tử cuối hoặc giá trị nằm ở biên. Khi đó, fake có thể trả về kết quả định trước:
+Sometimes the goal is testing branches: picking the first item, the last item, or a boundary value. A fake can return predetermined results:
 
 ```java
 final class FixedRandom implements RandomGenerator {
@@ -273,46 +273,46 @@ final class FixedRandom implements RandomGenerator {
         return nextIntValue;
     }
 
-    // Các phương thức khác cần được triển khai hoặc dùng interface hẹp hơn
-    // theo đúng nhu cầu của ứng dụng.
+    // Other methods must be implemented, or a narrower interface used
+    // matching the application's actual needs.
 }
 ```
 
-Trong mã thực tế, có thể định nghĩa interface nhỏ như `IndexSource` nếu chỉ cần một thao tác, để fake không phải triển khai toàn bộ `RandomGenerator`. Điều quan trọng là test có thể ép logic đi qua các trường hợp cần xác minh.
+In real code, you can define a small interface like `IndexSource` if only one operation is needed, so fakes do not have to implement all of `RandomGenerator`. What matters is that tests can force logic through the cases to verify.
 
-### 4.3. Seed cố định và test nhiều seed
+### 4.3. Fixed Seeds and Multi-Seed Testing
 
-Seed cố định phù hợp để tái lập một ca kiểm thử. Tuy nhiên, nếu chỉ dùng một seed, test có thể bỏ sót lỗi phụ thuộc vào một chuỗi giá trị khác.
+A fixed seed suits reproducing a specific test case. However, relying on only one seed can miss bugs dependent on a different sequence of values.
 
-Một chiến lược tốt là:
+A solid strategy:
 
-- Dùng seed cố định cho test hồi quy cần tái lập.
-- Chạy một tập seed được chọn trước để mở rộng dữ liệu trong một nhóm test riêng.
-- Khi phát hiện lỗi với seed bất kỳ, ghi seed vào báo cáo để tái hiện.
-- Giữ một test hồi quy với seed đã gây lỗi sau khi sửa.
-- Tránh dùng seed ngẫu nhiên không được ghi nhận trong pipeline quan trọng.
+- Use fixed seeds for regression tests requiring reproducibility.
+- Run a curated set of seeds to broaden data coverage in a separate test group.
+- When an arbitrary seed exposes a failure, log the seed in the report for reproduction.
+- Keep a regression test with the failing seed after fixing the bug.
+- Avoid unrecorded random seeds in critical pipelines.
 
-Nếu kiểm thử thuộc tính (property-based testing) sinh hàng nghìn đầu vào, framework thường hỗ trợ ghi seed và thu nhỏ trường hợp lỗi. Cần lưu thông tin này cùng kết quả chạy.
+If property-based testing generates thousands of inputs, frameworks usually support recording seeds and shrinking failing cases. Store this information alongside run results.
 
-### 4.4. Không làm yếu bảo mật khi kiểm soát ngẫu nhiên
+### 4.4. Do Not Weaken Security When Controlling Randomness
 
-Nguồn ngẫu nhiên dùng cho bảo mật, chẳng hạn sinh token xác thực, nonce hoặc khóa, cần có đặc tính mật mã phù hợp. Không thay `SecureRandom` bằng generator có seed cố định trong cấu hình sản xuất để làm test dễ lặp lại.
+Randomness used for security—such as generating authentication tokens, nonces, or keys—requires appropriate cryptographic properties. Never replace `SecureRandom` with a fixed-seed generator in production configurations just to make tests repeatable.
 
-Có thể tách một interface cung cấp khả năng tạo token để unit test kiểm tra luồng xử lý bằng fake. Sau đó, kiểm thử riêng adapter dùng `SecureRandom` và các yêu cầu bảo mật liên quan. Test không được làm lộ token thật hoặc khóa trong log.
+You can extract an interface providing token generation so unit tests check the workflow using a fake. Then separately test the adapter using `SecureRandom` and related security requirements. Tests must not expose real tokens or keys in logs.
 
-### 4.5. Phân biệt ngẫu nhiên nghiệp vụ và định danh duy nhất
+### 4.5. Distinguishing Business Randomness from Unique Identifiers
 
-UUID hoặc mã định danh sinh tự động cũng là một dạng phụ thuộc. Nếu logic chỉ cần một ID, có thể truyền `Supplier<UUID>` hoặc interface `IdGenerator`. Test dùng ID cố định để assertion dễ đọc và có thể tái lập.
+UUIDs or auto-generated identifiers are also a form of dependency. If logic simply needs an ID, `Supplier<UUID>` or an `IdGenerator` interface can be passed. Tests use fixed IDs to keep assertions readable and reproducible.
 
-Tuy nhiên, nếu mục tiêu là kiểm tra tính duy nhất hoặc va chạm, cần kiểm thử riêng với generator và kho lưu trữ phù hợp. Fake luôn trả về cùng một ID không chứng minh cơ chế sinh ID thật không va chạm.
+However, if the goal is checking uniqueness or collisions, test separately using the real generator and appropriate storage. A fake returning the same ID does not prove the real ID generator avoids collisions.
 
-## 5. Tách dịch vụ bên ngoài khỏi logic nghiệp vụ
+## 5. Separating External Services from Business Logic
 
-Gọi HTTP trực tiếp trong logic nghiệp vụ làm test phụ thuộc mạng, endpoint, xác thực và định dạng response. Một thay đổi nhỏ ở nhà cung cấp có thể khiến unit test thất bại dù quy tắc nghiệp vụ không thay đổi.
+Making direct HTTP calls inside business logic couples tests to networks, endpoints, authentication, and response formats. A minor provider change can break unit tests even when business rules remain unchanged.
 
-### 5.1. Tạo cổng giao tiếp (port) có ý nghĩa nghiệp vụ
+### 5.1. Creating Business-Meaningful Ports
 
-Ví dụ, thay vì để `OrderService` sử dụng SDK của cổng thanh toán trực tiếp, hãy định nghĩa một interface nhỏ:
+For example, instead of letting `OrderService` use a payment gateway SDK directly, define a small interface:
 
 ```java
 public interface PaymentGateway {
@@ -320,7 +320,7 @@ public interface PaymentGateway {
 }
 ```
 
-Logic nghiệp vụ phụ thuộc vào hợp đồng `PaymentGateway`, còn implementation cụ thể chịu trách nhiệm giao tiếp với nhà cung cấp:
+Business logic depends on the `PaymentGateway` contract, while the concrete implementation handles provider communication:
 
 ```java
 public final class OrderService {
@@ -345,36 +345,36 @@ public final class OrderService {
 }
 ```
 
-Ví dụ tập trung minh họa việc tách phụ thuộc. Trong hệ thống thật, cần xác định transaction, idempotency, trạng thái trung gian và cách xử lý timeout theo quy tắc nghiệp vụ. Không nên giả định lời gọi thanh toán đồng bộ luôn trả về kết quả cuối.
+The example focuses on illustrating dependency separation. In real systems, transactions, idempotency, intermediate states, and timeout handling must be defined per business rules. Never assume a synchronous payment call always returns a final outcome.
 
-### 5.2. Adapter kết nối nhà cung cấp
+### 5.2. Provider Adapters
 
-Adapter chuyển đổi hợp đồng nghiệp vụ nội bộ sang giao thức cụ thể như HTTP/JSON, SOAP hoặc SDK. Nó chịu trách nhiệm:
+Adapters translate internal business contracts into concrete protocols such as HTTP/JSON, SOAP, or SDKs. They handle:
 
-- Tạo request và ánh xạ trường dữ liệu.
-- Thiết lập endpoint, timeout, xác thực và header.
-- Gửi request và đọc response.
-- Chuyển mã lỗi nhà cung cấp thành lỗi nội bộ có ý nghĩa.
-- Áp dụng retry hoặc circuit breaker nếu chính sách cho phép.
-- Ghi log và trace theo quy tắc bảo mật.
+- Building requests and mapping data fields.
+- Configuring endpoints, timeouts, authentication, and headers.
+- Sending requests and parsing responses.
+- Translating provider error codes into meaningful internal errors.
+- Applying retries or circuit breakers if policy permits.
+- Logging and tracing per security rules.
 
-Logic nghiệp vụ không cần biết chi tiết HTTP status, tên header hoặc cấu trúc SDK. Điều này giúp unit test tập trung vào quyết định nghiệp vụ, trong khi adapter được kiểm tra riêng.
+Business logic does not need to know HTTP status codes, header names, or SDK structures. This lets unit tests focus on business decisions while adapters are tested separately.
 
-### 5.3. Chọn test double phù hợp
+### 5.3. Choosing the Right Test Double
 
-Test double là đối tượng thay thế một phụ thuộc thật trong kiểm thử. Các dạng phổ biến:
+A test double replaces a real dependency in a test. Common types:
 
-| Loại | Vai trò | Khi phù hợp |
+| Type | Role | When Appropriate |
 |---|---|---|
-| Dummy | Được truyền vào nhưng không dùng trong test | Thỏa mãn tham số bắt buộc không liên quan đến hành vi đang xét |
-| Stub | Trả về dữ liệu hoặc lỗi đã định trước | Điều khiển nhánh thành công, từ chối hoặc lỗi |
-| Fake | Implementation đơn giản có hành vi hoạt động, ví dụ repository trong bộ nhớ | Kiểm thử logic cần trạng thái nhưng không cần hạ tầng thật |
-| Mock | Ghi nhận hoặc xác minh tương tác mong đợi | Khi tương tác là một phần của hợp đồng cần xác minh |
-| Spy | Bao bọc hoặc theo dõi một đối tượng thật | Khi cần quan sát lời gọi mà vẫn dùng một phần hành vi thật |
+| Dummy | Passed in but unused in the test | Satisfying required parameters unrelated to target behavior |
+| Stub | Returns preset data or errors | Controlling success, decline, or error branches |
+| Fake | Lightweight working implementation, e.g. in-memory repository | Testing stateful logic without real infrastructure |
+| Mock | Records or verifies expected interactions | When interaction is part of a contract to verify |
+| Spy | Wraps or observes a real object | When observing calls while keeping partial real behavior |
 
-Không nên dùng mock cho mọi phụ thuộc. Nếu test chỉ xác minh một chuỗi lời gọi nội bộ, nó có thể trở nên mong manh khi refactor dù hành vi nghiệp vụ vẫn đúng. Ưu tiên kiểm tra kết quả có ý nghĩa; dùng xác minh tương tác khi việc gọi hay không gọi một dịch vụ thực sự là yêu cầu.
+Do not use mocks for every dependency. If a test merely verifies a long chain of internal calls, it can become brittle under refactoring even when business behavior stays valid. Prioritize checking meaningful results; use interaction verification when calling or not calling a service is genuinely a requirement.
 
-### 5.4. Ví dụ stub dịch vụ thanh toán
+### 5.4. Payment Service Stub Example
 
 ```java
 final class StubPaymentGateway implements PaymentGateway {
@@ -404,147 +404,147 @@ void rejectedPaymentDoesNotConfirmTheOrder() {
 }
 ```
 
-Stub giúp kiểm tra nhánh từ chối mà không cần gọi cổng thanh toán thật. Một test khác có thể dùng kết quả được duyệt để xác minh nhánh thành công.
+The stub enables testing the decline branch without calling a real payment gateway. Another test can supply an approved result to verify the success branch.
 
-### 5.5. Kiểm tra lỗi, timeout và phản hồi không hợp lệ
+### 5.5. Testing Errors, Timeouts, and Invalid Responses
 
-Dịch vụ ngoài không chỉ trả về thành công hoặc từ chối. Nó có thể timeout, mất kết nối, trả dữ liệu thiếu trường, lỗi xác thực hoặc phản hồi không đúng hợp đồng.
+External services do not merely return success or decline. They can time out, drop connections, return missing fields, fail authentication, or respond out of contract.
 
-Test double nên cho phép tạo các trường hợp này một cách có kiểm soát. Hãy xác minh:
+Test doubles should allow producing these cases in a controlled way. Verify:
 
-- Hệ thống có phân biệt từ chối nghiệp vụ với lỗi kỹ thuật không?
-- Timeout có dẫn đến trạng thái chưa xác định cần đối soát không?
-- Retry có tuân theo chính sách và có an toàn với tác dụng phụ không?
-- Lỗi từ nhà cung cấp có được ánh xạ thành thông tin phù hợp cho người dùng và log không?
-- Dữ liệu không hợp lệ có bị từ chối an toàn không?
+- Does the system distinguish business declines from technical errors?
+- Do timeouts lead to an undetermined state requiring reconciliation?
+- Do retries follow policy and remain safe against side effects?
+- Are provider errors mapped into suitable information for users and logs?
+- Is invalid data rejected safely?
 
-Với thao tác thanh toán, timeout không đồng nghĩa giao dịch chắc chắn thất bại. Nhà cung cấp có thể đã xử lý giao dịch nhưng phản hồi không đến được ứng dụng. Cần dùng mã định danh, idempotency và quy trình truy vấn/đối soát phù hợp thay vì gửi lại một khoản thu mới một cách mù quáng.
+For payment operations, a timeout does not mean the transaction definitely failed. The provider may have processed the transaction while the response never reached the application. Use identifiers, idempotency, and appropriate status-query/reconciliation workflows rather than blindly submitting a new charge.
 
-## 6. Kiểm thử các ranh giới tích hợp
+## 6. Testing Integration Boundaries
 
-Sau khi tách phụ thuộc, cần có chiến lược xác minh implementation thật và hợp đồng giao tiếp.
+After separating dependencies, establish a strategy to verify real implementations and communication contracts.
 
-### 6.1. Unit test cho logic nghiệp vụ
+### 6.1. Unit Tests for Business Logic
 
-Unit test dùng đồng hồ cố định, nguồn ngẫu nhiên có thể điều khiển và stub/fake cho dịch vụ ngoài. Nó kiểm tra quy tắc và nhánh một cách nhanh, ổn định.
+Unit tests use fixed clocks, controllable randomness sources, and stubs/fakes for external services. They check rules and branches quickly and reliably.
 
-Ví dụ câu hỏi:
+Example questions:
 
-- Mã giảm giá có hiệu lực đúng tại ngày bắt đầu và ngày kết thúc không?
-- Khi nguồn chọn trả về chỉ số cuối, logic có xử lý đúng không?
-- Khi cổng thanh toán từ chối, đơn hàng có giữ trạng thái phù hợp không?
-- Khi dịch vụ tỷ giá không có dữ liệu, nghiệp vụ có từ chối hoặc dùng chính sách dự phòng đúng không?
+- Is the promo code active right on the start date and end date?
+- When the selector returns the last index, does the logic handle it properly?
+- When the payment gateway declines, does the order remain in the appropriate state?
+- When the exchange-rate service has no data, does the business reject or apply the right fallback policy?
 
-### 6.2. Contract test cho adapter
+### 6.2. Contract Tests for Adapters
 
-Contract test xác minh hai phía thống nhất về request, response, schema, mã lỗi và quy tắc giao tiếp. Có thể dùng provider verification hoặc một bộ kiểm tra hợp đồng độc lập tùy kiến trúc.
+Contract tests verify both sides agree on requests, responses, schemas, error codes, and communication rules. Provider verification or an independent contract test suite can be used depending on architecture.
 
-Các nội dung nên kiểm tra:
+Items to verify:
 
-- Đường dẫn, method, header và trường bắt buộc.
-- Kiểu dữ liệu, định dạng ngày giờ và quy tắc tiền tệ.
-- Mã trạng thái và cấu trúc lỗi.
-- Hành vi khi trường tùy chọn vắng mặt hoặc có giá trị null.
-- Phiên bản API và khả năng tương thích.
-- Cách xử lý timeout, retry và idempotency nếu hợp đồng quy định.
+- Paths, methods, headers, and required fields.
+- Data types, timestamp formats, and currency rules.
+- Status codes and error structures.
+- Behavior when optional fields are absent or null.
+- API versioning and compatibility.
+- Handling of timeouts, retries, and idempotency if specified by the contract.
 
-Contract test giúp phát hiện lệch hợp đồng, nhưng không thay thế mọi kiểm tra vận hành với dịch vụ thật.
+Contract tests help catch contract drift, though they do not replace all operational checks against the real service.
 
-### 6.3. Integration test với adapter hoặc sandbox
+### 6.3. Integration Tests with Adapters or Sandboxes
 
-Integration test xác minh adapter kết nối đúng với hệ thống phụ thuộc trong môi trường kiểm soát. Có thể dùng sandbox của nhà cung cấp, server giả lập giao thức hoặc môi trường tích hợp.
+Integration tests verify the adapter connects properly with the dependent system in a controlled environment. Provider sandboxes, protocol mock servers, or integration environments can be used.
 
-Nên kiểm tra:
+Verify:
 
-- Cấu hình endpoint và xác thực.
-- Request thực tế được gửi và response được phân tích đúng.
-- Timeout và lỗi kết nối được xử lý theo chính sách.
-- Serialization/deserialization tương thích.
-- Log, trace và correlation ID hỗ trợ điều tra.
-- Tài nguyên và dữ liệu được dọn dẹp sau test.
+- Endpoint configuration and authentication.
+- Actual requests are sent and responses parsed accurately.
+- Timeouts and connection errors are handled per policy.
+- Serialization/deserialization compatibility.
+- Logs, traces, and correlation IDs support investigation.
+- Resources and data are cleaned up after tests.
 
-### 6.4. System/E2E test cho hành trình đại diện
+### 6.4. System/E2E Tests for Representative Journeys
 
-Một số luồng cần xác minh nhiều thành phần hoạt động cùng nhau. Giữ một tập E2E đại diện cho các hành trình quan trọng, chẳng hạn tạo đơn, thanh toán sandbox và nhận trạng thái cuối. Không cần lặp lại mọi tổ hợp lỗi ở E2E nếu chúng đã được kiểm tra chi tiết ở tầng thấp hơn.
+Some flows require verifying multiple components working together. Maintain a representative E2E suite for critical journeys, such as creating an order, paying via sandbox, and receiving final status. There is no need to repeat every error combination at E2E if it is already thoroughly tested at lower levels.
 
-### 6.5. Ma trận chọn tầng kiểm thử
+### 6.5. Test Level Selection Matrix
 
-| Câu hỏi cần trả lời | Tầng phù hợp | Phụ thuộc nên dùng |
+| Question to Answer | Appropriate Level | Dependencies to Use |
 |---|---|---|
-| Quy tắc ngày hết hạn có đúng không? | Unit | Clock cố định |
-| Mọi nhánh chọn phần thưởng có được xử lý không? | Unit | Generator seed cố định hoặc fake |
-| Khi cổng thanh toán từ chối, đơn hàng xử lý ra sao? | Unit | Stub PaymentGateway |
-| Adapter gửi đúng request theo hợp đồng không? | Contract | Contract fixture hoặc provider verification |
-| HTTP client xử lý response và timeout đúng không? | Integration | Server giả lập giao thức hoặc sandbox |
-| Luồng mua hàng hoàn tất với các thành phần tích hợp không? | System/E2E | Môi trường tích hợp và sandbox đại diện |
+| Is the expiration date rule accurate? | Unit | Fixed clock |
+| Are all prize-selection branches handled? | Unit | Fixed-seed generator or fake |
+| When the payment gateway declines, how does the order behave? | Unit | Stub PaymentGateway |
+| Does the adapter send requests conforming to the contract? | Contract | Contract fixture or provider verification |
+| Does the HTTP client handle responses and timeouts properly? | Integration | Protocol mock server or sandbox |
+| Does the checkout flow complete across integrated components? | System/E2E | Integration environment and representative sandbox |
 
-## 7. Thiết kế cấu hình để thay thế phụ thuộc an toàn
+## 7. Designing Configuration for Safe Dependency Substitution
 
-Tách phụ thuộc cần có điểm cấu hình rõ ràng để ứng dụng thật và test sử dụng implementation tương ứng.
+Separating dependencies requires clear configuration points so the real application and tests use their respective implementations.
 
-### 7.1. Cấu hình ở composition root
+### 7.1. Configure at the Composition Root
 
-Composition root là nơi ứng dụng tạo và kết nối các đối tượng chính. Đây là nơi phù hợp để chọn implementation thật, ví dụ `Clock.systemUTC()`, `SecureRandom` hoặc adapter HTTP. Test tạo đối tượng trực tiếp với fake hoặc stub.
+The composition root is where the application instantiates and wires primary objects. This is the right place to select real implementations such as `Clock.systemUTC()`, `SecureRandom`, or HTTP adapters. Tests instantiate objects directly with fakes or stubs.
 
-Tránh để lớp nghiệp vụ tự kiểm tra biến môi trường hoặc profile rồi tự quyết định tạo mock hay implementation thật. Cách đó làm logic khó hiểu và có thể khiến cấu hình test vô tình lọt vào môi trường sản xuất.
+Avoid letting business classes inspect environment variables or profiles to decide whether to create mocks or real implementations. That makes logic harder to follow and risks leaking test configuration into production.
 
-### 7.2. Không dùng service locator toàn cục cho test
+### 7.2. Do Not Use Global Service Locators for Tests
 
-Một registry hoặc singleton toàn cục cho phép bất kỳ lớp nào lấy clock, generator hoặc service từ nơi dùng chung. Cách này có thể tiện lúc đầu nhưng khiến phụ thuộc ẩn và làm test song song khó an toàn: một test thay fake có thể ảnh hưởng test khác.
+A global registry or singleton lets any class pull a clock, generator, or service from a shared place. While convenient initially, this hides dependencies and compromises parallel test safety: one test swapping a fake can affect another test.
 
-Ưu tiên truyền phụ thuộc rõ ràng. Nếu dùng container DI, hãy cấu hình binding ở composition root và giữ vòng đời phù hợp.
+Prefer explicit dependency passing. If using a DI container, configure bindings at the composition root and maintain appropriate lifecycles.
 
-### 7.3. Quản lý cấu hình và bí mật
+### 7.3. Managing Configuration and Secrets
 
-Endpoint, token, chứng thư và khóa cần được cấu hình qua cơ chế an toàn. Test dùng thông tin xác thực riêng của môi trường kiểm thử hoặc fake. Không đưa bí mật vào mã nguồn, fixture công khai, log hoặc báo cáo.
+Endpoints, tokens, certificates, and keys must be configured securely. Tests use credentials dedicated to the test environment or fakes. Never embed secrets in source code, public fixtures, logs, or reports.
 
-Đảm bảo test không thể vô tình gọi endpoint sản xuất khi đang chạy trong CI. Có thể dùng allowlist endpoint, cấu hình profile kiểm thử và kiểm tra trước khi thực hiện thao tác có tác dụng phụ.
+Ensure tests cannot accidentally call production endpoints while running in CI. Use endpoint allowlists, test profile configurations, and pre-checks before executing operations with side effects.
 
-### 7.4. Giữ implementation thật có thể quan sát
+### 7.4. Keep Real Implementations Observable
 
-Adapter thật cần log và trace đủ để phân biệt lỗi kết nối, lỗi xác thực, lỗi giao thức và lỗi nghiệp vụ. Dùng correlation ID xuyên các dịch vụ nếu có thể. Không ghi payload nhạy cảm nguyên vẹn khi không cần thiết.
+Real adapters need sufficient logging and tracing to distinguish connection errors, authentication errors, protocol errors, and business errors. Use correlation IDs across services whenever possible. Do not log full sensitive payloads unnecessarily.
 
-## 8. Các lỗi thiết kế khi tách phụ thuộc
+## 8. Design Mistakes When Separating Dependencies
 
-### 8.1. Tạo interface cho mọi lớp
+### 8.1. Creating Interfaces for Every Class
 
-Không phải mọi class đều cần interface chỉ để có thể mock. Interface nên thể hiện ranh giới có ý nghĩa, đặc biệt khi có nhiều implementation hoặc khi cần tách I/O khỏi logic. Tạo abstraction không cần thiết làm tăng số thành phần và chi phí bảo trì.
+Not every class needs an interface merely so it can be mocked. Interfaces should represent meaningful boundaries, especially when multiple implementations exist or I/O must be separated from logic. Unnecessary abstractions increase component count and maintenance cost.
 
-### 8.2. Mock quá sâu vào chi tiết nội bộ
+### 8.2. Mocking Too Deeply into Internal Details
 
-Nếu test phải mock nhiều phương thức nội bộ theo một chuỗi dài, nó có thể đang phụ thuộc vào cách triển khai hơn là hành vi. Hãy xem xét tách logic thuần, dùng fake ở ranh giới hoặc kiểm tra kết quả nghiệp vụ.
+If a test must mock multiple internal methods in a long chain, it may depend on implementation rather than behavior. Consider extracting pure logic, using fakes at boundaries, or asserting business outcomes.
 
-### 8.3. Dùng fake không tương thích với implementation thật
+### 8.3. Using Fakes Incompatible with Real Implementations
 
-Fake có thể đơn giản hóa hành vi và vô tình bỏ qua quy tắc quan trọng như transaction, unique constraint, timeout hoặc thứ tự sự kiện. Cần có contract test hoặc integration test để phát hiện khác biệt giữa fake và implementation thật.
+Fakes can oversimplify behavior and unintentionally omit critical rules like transactions, unique constraints, timeouts, or event ordering. Contract tests or integration tests are required to expose discrepancies between fakes and real implementations.
 
-### 8.4. Tạo một đồng hồ toàn cục có thể thay đổi
+### 8.4. Creating a Mutable Global Clock
 
-Clock toàn cục có thể khiến test chạy song song ảnh hưởng lẫn nhau. Ưu tiên truyền clock theo đối tượng hoặc phạm vi test. Nếu buộc phải dùng cơ chế toàn cục, cần reset an toàn và không chạy đồng thời các test thay đổi nó.
+A global clock can cause parallel tests to interfere with one another. Prefer passing clocks per object or test scope. If a global mechanism is unavoidable, reset it safely and do not run tests that mutate it concurrently.
 
-### 8.5. Dùng seed cố định trong môi trường thật
+### 8.5. Using Fixed Seeds in Real Environments
 
-Seed cố định phù hợp với kiểm thử tái lập, nhưng có thể làm mất tính khó đoán cần thiết của token bảo mật hoặc dữ liệu ngẫu nhiên trong sản xuất. Phải phân biệt nguồn ngẫu nhiên nghiệp vụ với nguồn ngẫu nhiên mật mã.
+Fixed seeds suit reproducible testing, yet they destroy the unpredictability required for security tokens or production random data. Business randomness must be separated from cryptographic randomness.
 
-### 8.6. Giả lập thời gian nhưng bỏ qua múi giờ
+### 8.6. Simulating Time While Ignoring Time Zones
 
-Clock cố định theo UTC không tự chứng minh logic ngày địa phương đúng. Cần xác định múi giờ nghiệp vụ và kiểm tra các thời điểm sát ranh giới ngày, giờ mùa hè nếu miền hoạt động có áp dụng.
+A fixed UTC clock does not by itself prove local-date logic works correctly. Define the business time zone and test timestamps near day boundaries and daylight saving transitions if applicable to the operating domain.
 
-### 8.7. Chỉ kiểm thử fake mà không kiểm thử adapter thật
+### 8.7. Testing Only Fakes Without Testing Real Adapters
 
-Unit test đạt với stub chỉ chứng minh logic xử lý kết quả giả lập. Cần contract/integration test để xác minh adapter và cấu hình thực sự giao tiếp đúng.
+Passing unit tests with stubs only prove the logic handles simulated responses. Contract/integration tests are necessary to confirm adapters and configurations actually communicate properly.
 
-## 9. Ví dụ tổng hợp: kiểm tra dịch vụ tính phí giao hàng
+## 9. Comprehensive Example: Testing a Delivery Fee Service
 
-Giả sử phí giao hàng phụ thuộc vào thời điểm đặt hàng, lựa chọn ngẫu nhiên một đối tác khi nhiều đối tác có cùng mức giá và dịch vụ định tuyến bên ngoài trả về khoảng cách.
+Suppose delivery fees depend on order timestamp, randomly picking a partner when multiple partners quote the same price, and an external routing service returning distance.
 
-### 9.1. Thiết kế ban đầu khó kiểm thử
+### 9.1. Hard-to-Test Initial Design
 
-Một lớp có thể trực tiếp gọi `Instant.now()`, `new Random()` và HTTP client trong cùng phương thức. Test phải chờ thời gian thật, không kiểm soát được đối tác được chọn và cần dịch vụ định tuyến đang hoạt động. Khi test thất bại, khó biết nguyên nhân nằm ở quy tắc tính phí hay dịch vụ ngoài.
+A single class might call `Instant.now()`, `new Random()`, and an HTTP client inside the same method. Tests must wait for real time, cannot control the chosen partner, and need a live routing service. When a test fails, it is hard to know whether the fault lies in fee rules or the external service.
 
-### 9.2. Tách các phụ thuộc
+### 9.2. Separating Dependencies
 
-Định nghĩa các hợp đồng nhỏ:
+Define small contracts:
 
 ```java
 public interface RouteDistanceProvider {
@@ -556,7 +556,7 @@ public interface PartnerSelector {
 }
 ```
 
-Dịch vụ tính phí nhận các phụ thuộc:
+The fee service receives dependencies:
 
 ```java
 public final class DeliveryFeeService {
@@ -586,63 +586,63 @@ public final class DeliveryFeeService {
 }
 ```
 
-Hàm `calculateFee` nên được tách thành quy tắc thuần nếu có thể. Ví dụ chỉ tập trung vào ranh giới phụ thuộc; việc chọn đối tác thực tế cần xử lý trường hợp danh sách rỗng, đối tác không khả dụng và chính sách ưu tiên.
+The `calculateFee` function should be extracted into a pure rule if possible. The example focuses purely on dependency boundaries; real partner selection must handle empty lists, unavailable partners, and priority policies.
 
-### 9.3. Kiểm thử logic với fake
+### 9.3. Testing Logic with Fakes
 
-- Cố định clock để kiểm tra bảng giá theo thời điểm.
-- Dùng fake route provider trả về khoảng cách đã biết.
-- Dùng selector giả lập trả về đối tác xác định.
-- Kiểm tra phí, đối tác và timestamp trong kết quả.
-- Kiểm tra các trường hợp khoảng cách biên và không có đối tác phù hợp.
+- Fix the clock to test time-based pricing tiers.
+- Use a fake route provider returning known distances.
+- Use a stub selector returning a deterministic partner.
+- Verify fee, partner, and timestamp in the result.
+- Test boundary distances and cases with no eligible partner.
 
-### 9.4. Kiểm thử adapter riêng
+### 9.4. Testing Adapters Separately
 
-Một integration test dùng server giả lập giao thức hoặc môi trường sandbox để xác minh adapter gửi đúng địa chỉ, xử lý đơn vị đo, parse response, timeout và lỗi. Contract test xác minh schema request/response. Một E2E đại diện xác minh hành trình đặt giao hàng trên môi trường tích hợp.
+An integration test uses a protocol mock server or sandbox environment to verify the adapter sends accurate addresses, handles units of measurement, parses responses, and handles timeouts and errors. Contract tests verify request/response schemas. A representative E2E test verifies the delivery booking flow in an integration environment.
 
-### 9.5. Bằng chứng và giới hạn
+### 9.5. Evidence and Limitations
 
-Test unit chứng minh quy tắc tính phí với đầu vào xác định. Contract test chứng minh cấu trúc giao tiếp theo hợp đồng. Integration test chứng minh adapter xử lý giao thức trong môi trường được chọn. E2E chứng minh các thành phần phối hợp trong một hành trình. Báo cáo phải nêu rõ phụ thuộc nào dùng fake, sandbox hay dịch vụ thật để tránh diễn giải quá mức phạm vi đã kiểm tra.
+Unit tests prove fee-calculation rules under deterministic inputs. Contract tests prove communication structure complies with the contract. Integration tests prove the adapter handles protocol in the chosen environment. E2E proves components coordinate within a journey. Reports must state which dependencies used fakes, sandboxes, or real services to avoid overstating tested scope.
 
-## 10. Quy trình áp dụng trong dự án
+## 10. Project Adoption Process
 
-Có thể áp dụng các bước sau khi một thành phần khó kiểm thử do phụ thuộc bên ngoài:
+Apply these steps when a component is hard to test due to external dependencies:
 
-1. **Xác định hành vi cần kiểm tra:** mô tả quy tắc, đầu vào, kết quả và rủi ro.
-2. **Liệt kê phụ thuộc:** thời gian, nguồn ngẫu nhiên, dịch vụ, dữ liệu, tài nguyên và môi trường.
-3. **Xác định điểm tạo phụ thuộc:** tìm nơi gọi đồng hồ, khởi tạo generator hoặc tạo client.
-4. **Chọn ranh giới phù hợp:** truyền tham số, dùng interface nhỏ hoặc adapter.
-5. **Cấu hình implementation thật:** kết nối clock, generator và adapter ở composition root.
-6. **Tạo test double có mục tiêu:** fixed clock, seeded/fake generator, stub hoặc fake service.
-7. **Viết unit test:** kiểm tra quy tắc và nhánh bằng điều kiện xác định.
-8. **Viết contract/integration test:** xác minh adapter và hợp đồng với phụ thuộc thật hoặc môi trường kiểm soát.
-9. **Kiểm tra an toàn cấu hình:** bảo đảm test không gọi nhầm production và không làm lộ bí mật.
-10. **Theo dõi sau triển khai:** quan sát lỗi môi trường, độ ổn định và sai lệch giữa fake với hệ thống thật.
+1. **Identify target behavior:** describe rules, inputs, results, and risks.
+2. **List dependencies:** time, randomness sources, services, data, resources, and environment.
+3. **Locate dependency creation points:** find where clocks are called, generators initialized, or clients built.
+4. **Choose appropriate boundaries:** pass parameters, use small interfaces, or introduce adapters.
+5. **Configure real implementations:** wire clocks, generators, and adapters at the composition root.
+6. **Build targeted test doubles:** fixed clocks, seeded/fake generators, stubs, or fake services.
+7. **Write unit tests:** verify rules and branches under deterministic conditions.
+8. **Write contract/integration tests:** verify adapters and contracts against real dependencies or controlled environments.
+9. **Check configuration safety:** ensure tests cannot call production accidentally and do not expose secrets.
+10. **Monitor post-deployment:** watch environment errors, stability, and discrepancies between fakes and real systems.
 
-Không cần tách mọi phụ thuộc cùng lúc. Ưu tiên nơi biến thiên đang gây test không ổn định, nơi có rủi ro cao hoặc nơi việc tái hiện lỗi đang tốn nhiều công sức.
+You do not need to separate every dependency at once. Prioritize areas where variation causes flaky tests, carries high risk, or makes bug reproduction expensive.
 
-## 11. Danh sách rà soát khả năng kiểm thử của phụ thuộc
+## 11. Dependency Testability Review Checklist
 
-Trước khi hoàn tất thiết kế hoặc review một thành phần, hãy kiểm tra:
+Before completing design or reviewing a component, check:
 
-- [ ] Logic nghiệp vụ không tự đọc thời gian hệ thống ở nhiều vị trí không kiểm soát.
-- [ ] Clock được truyền vào và có thể cố định trong test.
-- [ ] Múi giờ nghiệp vụ và kiểu dữ liệu thời gian được xác định.
-- [ ] Đo thời lượng dùng nguồn đơn điệu khi phù hợp.
-- [ ] Nguồn ngẫu nhiên có thể điều khiển và seed được lưu khi cần tái lập.
-- [ ] Nguồn ngẫu nhiên mật mã không bị thay bằng generator dễ đoán trong môi trường thật.
-- [ ] ID hoặc token có thể được tạo qua hợp đồng phù hợp khi cần test.
-- [ ] Dịch vụ ngoài được truy cập qua port/adapter có hợp đồng nhỏ.
-- [ ] Test double được chọn đúng mục tiêu và không thay thế bằng chứng tích hợp cần thiết.
-- [ ] Có contract test hoặc integration test cho adapter quan trọng.
-- [ ] Timeout, retry, lỗi và tác dụng phụ được kiểm tra theo chính sách.
-- [ ] Phụ thuộc có vòng đời và phạm vi chia sẻ rõ ràng.
-- [ ] Cấu hình test không thể vô tình gọi endpoint sản xuất.
-- [ ] Log và trace hỗ trợ chẩn đoán mà không lộ bí mật hoặc dữ liệu nhạy cảm.
-- [ ] Báo cáo nêu rõ phần nào dùng fake, sandbox và dịch vụ thật.
+- [ ] Business logic does not read system time in uncontrolled locations.
+- [ ] Clocks are injected and can be fixed in tests.
+- [ ] Business time zone and temporal data types are defined.
+- [ ] Duration measurements use monotonic sources where appropriate.
+- [ ] Randomness sources are controllable and seeds are saved when reproducibility is needed.
+- [ ] Cryptographic randomness is not replaced by predictable generators in real environments.
+- [ ] IDs or tokens can be generated via appropriate contracts when testing requires it.
+- [ ] External services are accessed through ports/adapters with small contracts.
+- [ ] Test doubles are selected purposefully and do not replace required integration evidence.
+- [ ] Contract tests or integration tests exist for critical adapters.
+- [ ] Timeouts, retries, errors, and side effects are tested per policy.
+- [ ] Dependencies have explicit lifecycles and sharing scopes.
+- [ ] Test configuration cannot accidentally call production endpoints.
+- [ ] Logs and traces support diagnosis without exposing secrets or sensitive data.
+- [ ] Reports clearly state which parts used fakes, sandboxes, and real services.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Tách phụ thuộc vào thời gian, ngẫu nhiên và dịch vụ ngoài giúp kiểm thử có thể điều khiển, tái lập và chẩn đoán tốt hơn. Logic nghiệp vụ nên nhận các khả năng bên ngoài qua tham số hoặc hợp đồng rõ ràng; cấu hình ứng dụng chọn implementation thật, còn test có thể dùng clock cố định, generator có seed hoặc fake/stub phù hợp.
+Separating dependencies on time, randomness, and external services makes tests more controllable, reproducible, and diagnosable. Business logic should receive external capabilities through explicit parameters or contracts; application configuration selects real implementations while tests use fixed clocks, seeded generators, or suitable fakes/stubs.
 
-Việc thay thế phụ thuộc trong unit test cần đi cùng contract test và integration test ở các ranh giới quan trọng. Clock lịch phải được phân biệt với đồng hồ đo thời lượng; seed cố định chỉ dùng cho kiểm thử tái lập, không làm suy yếu nguồn ngẫu nhiên bảo mật; fake phải được đối chiếu với implementation thật. Thiết kế tốt giúp test kiểm soát được biến thiên mà vẫn cung cấp bằng chứng đúng về cách hệ thống hoạt động khi tích hợp.
+Substituting dependencies in unit tests must go hand in hand with contract tests and integration tests at critical boundaries. Calendar clocks must be distinguished from duration clocks; fixed seeds belong strictly to reproducible testing and never weaken security randomness; fakes must be cross-checked against real implementations. Good design lets tests control variation while still providing valid evidence of how the system behaves when integrated.

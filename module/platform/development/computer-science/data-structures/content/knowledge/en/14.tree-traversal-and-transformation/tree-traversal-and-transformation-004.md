@@ -1,12 +1,12 @@
-# Duyệt không đệ quy bằng ngăn xếp tường minh
+# Non-Recursive Traversal Using an Explicit Stack
 
-Khi duyệt cây bằng **đệ quy**, chương trình thường viết rất ngắn: thăm nút hiện tại, gọi hàm trên cây con trái, rồi gọi hàm trên cây con phải. Tuy nhiên, mỗi lần gọi hàm cần một **khung ngăn xếp lời gọi** (*call frame*) để nhớ vị trí quay lại. Với cây rất sâu, ngăn xếp lời gọi có thể vượt giới hạn của runtime. Ta có thể thay việc gọi đệ quy bằng một **ngăn xếp tường minh** (*explicit stack*) chứa các nút hoặc các khung trạng thái cần xử lý.
+When traversing a tree **recursively**, the code is usually very short: visit the current node, call the function on the left subtree, and then call it on the right subtree. However, each function call requires a **call frame** to remember where to return. On very deep trees, the call stack can exceed the runtime's limit. We can replace recursive calls with an **explicit stack** holding the nodes or state frames to be processed.
 
-Bài thuộc chương **Duyệt và biến đổi cây** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Trọng tâm là duyệt cây theo **tiền tự (preorder)**, **trung tự (inorder)**, **hậu tự (postorder)** bằng vòng lặp và stack; mô phỏng trạng thái đệ quy, chứng minh bất biến, phân tích độ phức tạp, và sử dụng kết quả duyệt cho các phép biến đổi cây. Kiến thức này kết nối **cây** với **stack, queue, mảng, danh sách liên kết, bảng băm và đồ thị**, đồng thời chỉ ra khi nào DFS lặp phù hợp hơn DFS đệ quy hoặc BFS.
+This lesson belongs to the **Tree Traversal and Transformation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The focus is traversing trees in **preorder**, **inorder**, and **postorder** using loops and a stack; simulating recursion state, proving invariants, analyzing complexity, and using traversal results for tree transformations. This knowledge connects **trees** with **stacks, queues, arrays, linked lists, hash tables, and graphs**, while showing when iterative DFS is preferable to recursive DFS or BFS.
 
-## 1. Bài toán và ba thứ tự duyệt sâu
+## 1. The Problem and Three Depth-First Traversal Orders
 
-Xét một cây nhị phân (*binary tree*) hữu hạn:
+Consider a finite binary tree:
 
 ~~~text
                   A
@@ -16,23 +16,23 @@ Xét một cây nhị phân (*binary tree*) hữu hạn:
               D   E   F
 ~~~
 
-Mỗi nút có tối đa hai tham chiếu **left** và **right**. Duyệt cây nghĩa là **đến từng nút theo một quy tắc thứ tự**, có thể thu thập giá trị, tính toán hoặc thay đổi dữ liệu.
+Each node has at most two references, **left** and **right**. Traversing a tree means **visiting every node according to an ordering rule**, whether to collect values, compute results, or update data.
 
-Với cây trên:
+For the tree above:
 
-| Kiểu duyệt | Quy tắc ở mỗi nút | Dãy kết quả |
+| Traversal type | Rule at each node | Result sequence |
 | --- | --- | --- |
-| **Preorder (tiền tự)** | Nút hiện tại → cây con trái → cây con phải | **A, B, D, E, C, F** |
-| **Inorder (trung tự)** | Cây con trái → nút hiện tại → cây con phải | **D, B, E, A, C, F** |
-| **Postorder (hậu tự)** | Cây con trái → cây con phải → nút hiện tại | **D, E, B, F, C, A** |
+| **Preorder** | Current node → left subtree → right subtree | **A, B, D, E, C, F** |
+| **Inorder** | Left subtree → current node → right subtree | **D, B, E, A, C, F** |
+| **Postorder** | Left subtree → right subtree → current node | **D, E, B, F, C, A** |
 
-Quy tắc này áp dụng với cây nhị phân **bất kỳ**, không yêu cầu các giá trị đã được sắp xếp. Nếu cây là **cây tìm kiếm nhị phân (BST)** thỏa bất biến thứ tự khóa, inorder thường cho các khóa theo thứ tự không giảm; nhưng **inorder không tự sắp xếp dữ liệu của một cây bất kỳ**.
+These rules apply to **any** binary tree; values do not need to be sorted. If the tree is a **binary search tree (BST)** satisfying the key-ordering invariant, inorder typically yields keys in non-decreasing order; however, **inorder does not sort an arbitrary tree**.
 
-Cả ba kiểu là các hình thức của **duyệt theo chiều sâu (DFS, depth-first search)**. Khi chuyển từ đệ quy sang vòng lặp, điều quan trọng không phải chỉ thay một lệnh gọi hàm bằng một lần push, mà là giữ đúng **thứ tự xử lý và điểm quay lại**.
+All three are forms of **depth-first search (DFS)**. When converting from recursion to a loop, the crucial part is not merely swapping a function call for a push, but preserving the **processing order and return points**.
 
-## 2. Ngăn xếp tường minh thay thế điều gì trong đệ quy?
+## 2. What Does an Explicit Stack Replace in Recursion?
 
-Hãy nhìn phiên bản đệ quy của preorder:
+Look at the recursive version of preorder:
 
 ~~~python
 def preorder_recursive(node):
@@ -43,41 +43,41 @@ def preorder_recursive(node):
     preorder_recursive(node.right)
 ~~~
 
-Khi thực hiện lời gọi **preorder_recursive(B)**, chương trình cần nhớ rằng **sau khi duyệt xong B** phải quay về A để xử lý C. Trạng thái ấy được lưu trong **call stack** của runtime.
+When executing **preorder_recursive(B)**, the program must remember that **after finishing B** it must return to A to process C. That state is stored in the runtime's **call stack**.
 
-Ở phiên bản lặp, ta chủ động lưu những công việc còn chờ:
+In the iterative version, we explicitly store pending work:
 
 ~~~text
-Khởi đầu:
-    stack = [A]                  (đỉnh ở bên phải)
+Start:
+    stack = [A]                  (top is on the right)
 
-Lấy A ra, ghi A, đưa C rồi B:
+Pop A, record A, push C then B:
     stack = [C, B]
-                  ▲ sẽ xử lý B trước
+                  ▲ will process B next
 
-Lấy B ra, ghi B, đưa E rồi D:
+Pop B, record B, push E then D:
     stack = [C, E, D]
-                     ▲ sẽ xử lý D trước
+                     ▲ will process D next
 
-Lấy D ra, ghi D:
+Pop D, record D:
     stack = [C, E]
 ...
 ~~~
 
-**Stack là LIFO:** phần tử push cuối được pop trước. Vì muốn duyệt **trái trước phải**, ở preorder ta phải **push nút phải trước, push nút trái sau**.
+**A stack is LIFO:** the last element pushed is popped first. Because we want to traverse **left before right**, in preorder we must **push the right node first, and the left node second**.
 
-### Nút chờ và khung trạng thái khác nhau
+### Pending Nodes vs. State Frames
 
-Có hai cách lưu thông tin trong stack tường minh:
+There are two ways to store information on an explicit stack:
 
-1. **Chỉ lưu tham chiếu nút:** phù hợp khi đến nút là có thể xử lý ngay, ví dụ preorder.
-2. **Lưu khung (node, trạng thái):** cần khi phải nhớ đang ở giai đoạn **trước khi duyệt con trái**, **giữa hai cây con**, hay **sau khi duyệt con phải**. Cách này mô phỏng lời gọi đệ quy chính xác hơn.
+1. **Store only node references:** suitable when encountering a node means it can be processed immediately, as in preorder.
+2. **Store `(node, state)` frames:** needed when you must remember whether you are **before traversing the left child**, **between the two subtrees**, or **after traversing the right child**. This simulates recursive calls more directly.
 
-Khi học thuật toán, cần xác định **mỗi mục của stack có ý nghĩa gì**. Nếu chỉ lưu nút nhưng thuật toán đòi quay lại xử lý sau một cây con, sẽ thiếu thông tin để biết thời điểm thích hợp.
+When studying algorithms, clarify **what each stack entry represents**. If you store only nodes when the algorithm needs to return and process a node after a subtree, you will lack the state needed to know when it is ready.
 
-## 3. Mô hình dữ liệu, giả định và ký hiệu độ phức tạp
+## 3. Data Model, Assumptions, and Complexity Notation
 
-Ta dùng lớp Python tối giản:
+We use a minimal Python class:
 
 ~~~python
 class TreeNode:
@@ -98,49 +98,49 @@ def make_demo_tree():
 root = make_demo_tree()
 ~~~
 
-Một **cây nhị phân hợp lệ** trong bài có các bất biến:
+A **valid binary tree** in this lesson satisfies these invariants:
 
-- **root** là None nếu cây rỗng, hoặc tham chiếu tới một nút gốc.
-- Mỗi nút có **left/right** là None hoặc tham chiếu tới nút con.
-- Không có **chu trình** đi theo liên kết con.
-- Mỗi nút khác gốc có đúng **một cha**, và không chia sẻ cùng một nút con giữa nhiều nhánh.
-- Từ root có thể đi tới mọi nút thuộc cây, và mỗi nút được gặp đúng một lần trong duyệt đầy đủ.
+- **root** is None if the tree is empty, or references a root node.
+- Each node's **left/right** is None or references a child node.
+- There are no **cycles** along child links.
+- Every non-root node has exactly **one parent**, and no child node is shared across multiple branches.
+- Every node in the tree is reachable from root, and every node is encountered exactly once in a full traversal.
 
-Đặt:
+Let:
 
-- **n:** số nút thật sự thuộc cây.
-- **h:** số nút trên đường dài nhất từ gốc tới lá, tức **chiều cao tính bằng số nút**; cây rỗng có **h = 0**, một nút có **h = 1**.
-- **w:** số nút lớn nhất ở một mức, dùng khi so với BFS.
+- **n:** actual number of nodes in the tree.
+- **h:** number of nodes on the longest path from the root to a leaf, i.e., **height in number of nodes**; an empty tree has **h = 0**, a single node has **h = 1**.
+- **w:** maximum number of nodes at any level, used when comparing with BFS.
 
-Một cây cân bằng có h thường **O(log n)**; một cây lệch thành dây có thể có **h = n**. Các kết luận về bộ nhớ stack sẽ cần xét **h**, không chỉ n.
+A balanced tree typically has h **O(log n)**; a chain-skewed tree can have **h = n**. Stack space conclusions must account for **h**, not only n.
 
-**Lưu ý:** nếu các liên kết tạo **đồ thị có chu trình hoặc chia sẻ nút**, thuật toán cây không có tập visited có thể xử lý lặp, cho kết quả trùng hoặc không kết thúc. Ta sẽ phân biệt trường hợp đó ở phần kiểm thử và ứng dụng.
+**Note:** if links form a **graph with cycles or shared nodes**, a tree algorithm without a visited set can loop, duplicate outputs, or fail to terminate. We examine that case in the testing and applications sections.
 
-## 4. Tiền tự không đệ quy: stack lưu những nút sắp xử lý
+## 4. Iterative Preorder: The Stack Stores Nodes About to Be Processed
 
-**Preorder** có quy tắc **nút – trái – phải**. Vì xử lý nút ngay khi pop, ta chỉ cần lưu những nút còn chờ.
+**Preorder** follows the rule **node – left – right**. Since we process a node immediately upon popping it, we only need to store waiting nodes.
 
-### Thuật toán
+### Algorithm
 
 ~~~text
 preorder(root):
-    nếu root rỗng: trả kết quả rỗng
+    if root is empty: return empty result
     stack = [root]
     result = []
 
-    while stack không rỗng:
+    while stack is not empty:
         node = stack.pop()
         result.append(node.value)
 
-        nếu node.right tồn tại:
+        if node.right exists:
             stack.push(node.right)
-        nếu node.left tồn tại:
+        if node.left exists:
             stack.push(node.left)
 
     return result
 ~~~
 
-### Cài đặt Python
+### Python Implementation
 
 ~~~python
 def preorder_iterative(root):
@@ -168,51 +168,51 @@ assert preorder_iterative(make_demo_tree()) == [
 assert preorder_iterative(None) == []
 ~~~
 
-**Vì sao push phải trước trái?** Stack pop nút được đưa vào **gần nhất**. Nếu push trái trước phải, kết quả với cây ví dụ sẽ đi qua **A, C, F** trước khi tới B, tức không còn là preorder trái-trước-phải đã đặc tả.
+**Why push right before left?** The stack pops the **most recently pushed** node. If you push left before right, the example tree visits **A, C, F** before B, which is no longer the specified left-before-right preorder.
 
-### Bất biến của vòng lặp
+### Loop Invariant
 
-Trước mỗi lượt:
+Before each iteration:
 
-- Các nút đã đưa vào **result** đã được thăm đúng một lần theo tiền tự của phần cây đã hoàn tất.
-- **stack** chứa những gốc của các công việc/cây con chưa được xử lý; **đỉnh stack** là công việc tiếp theo theo thứ tự tiền tự.
-- Không có nút nào đã đưa vào result vẫn được xem là một công việc chưa xử lý.
+- Nodes already appended to **result** have been visited exactly once in preorder for the completed portion of the tree.
+- **stack** holds the roots of pending subtrees/tasks; the **top of the stack** is the next task in preorder.
+- No node already in `result` remains pending on the stack as an unprocessed task.
 
-Khi pop nút X, ghi X trước các hậu duệ; sau đó push phải rồi trái nên công việc kế tiếp là cây con trái. Như vậy quy tắc nút–trái–phải được giữ. Vì mỗi nút của cây hợp lệ được push và pop đúng một lần, vòng lặp kết thúc sau n lượt.
+When popping node X, we record X before its descendants; then pushing right and left places the left subtree next in line. Thus the node–left–right rule holds. Since every node of a valid tree is pushed and popped once, the loop finishes in n iterations.
 
-**Chi phí:** **O(n)** thời gian, vì mỗi nút được xử lý một lần. Bộ nhớ stack phụ **O(h)** đối với cây nhị phân, do mỗi mức trên đường đang xét có tối đa một nhánh anh em chờ; trong trường hợp cây lệch, h = n. Mảng **result** chứa n giá trị và tốn **O(n) bộ nhớ đầu ra** ngoài stack.
+**Cost:** **O(n)** time, because each node is processed once. Auxiliary stack memory is **O(h)** for a binary tree, since each level along the current path has at most one waiting sibling branch; for a skewed tree, h = n. The **result** array holds n values and uses **O(n) output memory** beyond the stack.
 
-## 5. Trung tự không đệ quy: đi hết nhánh trái rồi quay lại
+## 5. Iterative Inorder: Go All the Way Left, Then Backtrack
 
-**Inorder** theo quy tắc **trái – nút – phải**. Ta **không được xử lý nút ngay khi lần đầu gặp nó**, vì phải duyệt xong toàn bộ cây con trái.
+**Inorder** follows the rule **left – node – right**. We **cannot process a node when we first encounter it**, because we must finish its entire left subtree first.
 
-Ta dùng:
+We maintain:
 
-- **current:** nút đang đi xuống nhánh trái.
-- **stack:** các nút cần quay về sau khi hoàn thành nhánh trái.
+- **current:** the node currently descending down a left branch.
+- **stack:** nodes waiting to be revisited after their left branch finishes.
 
 ~~~text
-Với cây:
+Given tree:
        A
       / \
      B   C
     / \
    D   E
 
-Đi xuống nhánh trái:
+Go down left branch:
     push A
     push B
     push D
     current = null
 
-Pop D, thăm D.
-Pop B, thăm B, rồi chuyển sang E.
-Pop E, thăm E.
-Pop A, thăm A, rồi chuyển sang C.
+Pop D, visit D.
+Pop B, visit B, then move to E.
+Pop E, visit E.
+Pop A, visit A, then move to C.
 ...
 ~~~
 
-### Mã Python
+### Python Code
 
 ~~~python
 def inorder_iterative(root):
@@ -238,59 +238,59 @@ assert inorder_iterative(make_demo_tree()) == [
 assert inorder_iterative(None) == []
 ~~~
 
-**Vì sao điều kiện vòng ngoài dùng “current khác None HOẶC stack chưa rỗng”?** Khi current đi hết nhánh trái và thành None, vẫn còn các nút cha trong stack cần được xử lý. Nếu chỉ dùng điều kiện **current is not None**, thuật toán sẽ dừng quá sớm.
+**Why does the outer loop condition use "`current` is not None OR `stack` is not empty"?** When `current` reaches the end of a left branch and becomes None, parent nodes still wait in `stack`. Using only **current is not None** would stop the algorithm prematurely.
 
-### Bất biến của stack inorder
+### Inorder Stack Invariant
 
-Mỗi nút còn trong stack đang **chờ được thăm sau khi cây con trái của nó được hoàn tất**. Đỉnh stack là tổ tiên gần nhất cần quay lại. Sau khi pop và thăm nút X, ta đi sang X.right, vì theo inorder phải duyệt **cây con phải sau khi thăm X**.
+Every node remaining in `stack` is **waiting to be visited after its left subtree completes**. The top of the stack is the closest ancestor to return to. After popping and visiting node X, we move to `X.right`, because inorder must traverse the **right subtree after visiting X**.
 
-Không cần một cờ “đã thăm” riêng: sự kết hợp giữa **đi xuống trái**, **pop để xử lý**, rồi **chuyển sang phải** đã mã hóa đúng các giai đoạn.
+No separate "visited" flag is needed: alternating between **descending left**, **popping to process**, and **switching to right** encodes the stages cleanly.
 
-**Chi phí:** O(n) thời gian; mỗi nút được push và pop đúng một lần. Stack giữ nhiều nhất một đường tổ tiên, nên **O(h) bộ nhớ phụ**; ngoài ra result O(n). Với BST hợp lệ, kết quả inorder có thể kiểm tra quy tắc thứ tự khóa, nhưng không được dùng tính chất đó cho cây bất kỳ.
+**Cost:** O(n) time; each node is pushed and popped once. The stack holds at most one ancestor path, so **O(h) auxiliary memory**; `result` takes another O(n). On a valid BST, inorder output checks key ordering, though that property does not hold for arbitrary trees.
 
-## 6. Hậu tự: vì sao khó hơn tiền tự và trung tự?
+## 6. Postorder: Why Is It Harder Than Preorder and Inorder?
 
-**Postorder** có quy tắc **trái – phải – nút**. Ta chỉ xử lý một nút **sau khi cả hai cây con của nó đã được xử lý**.
+**Postorder** follows the rule **left – right – node**. A node is processed **only after both of its subtrees have been processed**.
 
 ~~~text
          A
         / \
        B   C
 
-Đúng postorder: B, C, A.
+Correct postorder: B, C, A.
 
-Nếu pop A rồi ghi A ngay như preorder:
-    A, ...              (sai)
+If we pop A and record A immediately like preorder:
+    A, ...              (wrong)
 
-Nếu đi trái, pop B, rồi pop A ngay:
-    B, A, C             (sai vì chưa xử lý C)
+If we go left, pop B, then pop A immediately:
+    B, A, C             (wrong because C has not been processed)
 ~~~
 
-Khi quay lại A sau nhánh trái, ta phải biết **nhánh phải đã được xử lý hay chưa**. Đây là trạng thái bổ sung so với cách inorder.
+When returning to A from the left branch, we must know **whether the right branch has already been processed**. That is extra state compared to inorder.
 
-Có ba hướng phổ biến:
+There are three common approaches:
 
-1. **Hai stack:** thao tác dễ hiểu, nhưng lưu thêm O(n) nút.
-2. **Một stack và last_visited:** chỉ giữ O(h) tham chiếu đang chờ, nhưng điều kiện đúng/sai tinh tế hơn.
-3. **Khung trạng thái (node, phase):** mô phỏng đệ quy trực tiếp; dễ dùng chung cho cả ba thứ tự.
+1. **Two stacks:** easy-to-follow operations, but stores an extra O(n) nodes.
+2. **One stack and `last_visited`:** keeps only O(h) pending references, though the condition is subtler.
+3. **State frames `(node, phase)`:** directly simulates recursion; easily unifies all three orders.
 
-Những cách này đều có thể đạt **O(n) thời gian** cho một cây có n nút, nhưng khác nhau về bộ nhớ, số thao tác và khả năng mở rộng sang biến đổi cây.
+All three can achieve **O(n) time** for an n-node tree, differing in space, operation count, and extensibility to tree transformations.
 
-## 7. Hậu tự bằng hai stack
+## 7. Postorder with Two Stacks
 
-Ý tưởng: stack thứ nhất sinh thứ tự **nút – phải – trái**, rồi đảo thứ tự này nhờ stack thứ hai để nhận **trái – phải – nút**.
+Idea: the first stack generates **node – right – left** order, and the second stack reverses that order to obtain **left – right – node**.
 
 ~~~text
-Cây: A(B(D,E), C(_,F))
+Tree: A(B(D,E), C(_,F))
 
-Stack thứ nhất tạo thứ tự lấy ra:
+First stack pop order:
     A, C, F, B, E, D
 
-Đảo thứ tự qua stack thứ hai:
+Reversed via second stack:
     D, E, B, F, C, A
 ~~~
 
-### Cài đặt Python
+### Python Implementation
 
 ~~~python
 def postorder_two_stacks(root):
@@ -304,8 +304,8 @@ def postorder_two_stacks(root):
         node = first.pop()
         second.append(node)
 
-        # Push trái trước, rồi phải:
-        # ở stack first, nhánh phải sẽ được xử lý trước.
+        # Push left first, then right:
+        # on the first stack, the right branch will be processed first.
         if node.left is not None:
             first.append(node.left)
         if node.right is not None:
@@ -322,24 +322,24 @@ assert postorder_two_stacks(make_demo_tree()) == [
 ]
 ~~~
 
-**Chứng minh ngắn:** first đi theo nút–phải–trái. second đảo hoàn toàn thứ tự đó khi pop, nên mỗi nút xuất hiện sau toàn bộ hai cây con và nhánh trái xuất hiện trước nhánh phải.
+**Short proof:** `first` visits in node–right–left order. `second` completely reverses that order when popped, so every node appears after both subtrees, and the left branch appears before the right branch.
 
-**Độ phức tạp:** O(n) thời gian, **O(n) bộ nhớ phụ** vì second có thể chứa toàn bộ n tham chiếu nút. Ưu điểm là đơn giản, ít rủi ro điều kiện hơn khi mới học hậu tự.
+**Complexity:** O(n) time, **O(n) auxiliary memory** because `second` holds all n node references. Its advantage is simplicity and fewer tricky conditions when first learning postorder.
 
-## 8. Hậu tự bằng một stack và con trỏ last_visited
+## 8. Postorder with One Stack and a `last_visited` Pointer
 
-Muốn giảm bộ nhớ stack phụ về **O(h)**, ta có thể giữ:
+To reduce auxiliary stack memory to **O(h)**, we can maintain:
 
-- **current:** nút đang tiến xuống nhánh trái.
-- **stack:** đường tổ tiên và các nút đang chờ xử lý.
-- **last_visited:** nút được **hoàn thành gần đây nhất**.
+- **current:** node descending down the left branch.
+- **stack:** ancestor path and pending nodes.
+- **last_visited:** the most recently **completed** node.
 
-Khi current đã là None, nhìn nút **peek** trên đỉnh stack:
+When `current` is None, inspect the node **peek** at the top of the stack:
 
-1. Nếu peek có **cây con phải chưa hoàn thành**, chuyển sang nhánh phải.
-2. Nếu peek **không có cây con phải**, hoặc nhánh phải **đã hoàn thành**, pop peek và ghi nó vào kết quả; cập nhật last_visited.
+1. If `peek` has an **unfinished right subtree**, move into the right branch.
+2. If `peek` **has no right subtree**, or its right branch **is already finished**, pop `peek`, record it in the result, and update `last_visited`.
 
-### Cài đặt Python
+### Python Implementation
 
 ~~~python
 def postorder_one_stack(root):
@@ -357,10 +357,10 @@ def postorder_one_stack(root):
 
             if (peek.right is not None
                     and last_visited is not peek.right):
-                # Cây con phải của peek chưa xử lý xong.
+                # peek's right subtree is not finished yet.
                 current = peek.right
             else:
-                # Cả hai cây con đã xong.
+                # Both subtrees are done.
                 result.append(peek.value)
                 last_visited = stack.pop()
 
@@ -374,48 +374,48 @@ assert postorder_one_stack(TreeNode("X")) == ["X"]
 assert postorder_one_stack(None) == []
 ~~~
 
-### Vì sao so sánh bằng định danh nút?
+### Why Compare by Node Identity?
 
-Điều kiện **last_visited is peek.right** hỏi liệu đối tượng nút bên phải đã là nút **hoàn thành gần nhất** hay chưa. Không nên thay bằng **last_visited.value == peek.right.value**: hai nút khác nhau hoàn toàn có thể chứa cùng một giá trị. Thuật toán dựa trên **danh tính nút**, không dựa vào tính duy nhất của nhãn.
+The condition **last_visited is peek.right** asks whether the right child object is the **most recently completed** node. Do not replace it with **last_visited.value == peek.right.value**: two distinct nodes can hold the exact same value. The algorithm relies on **node identity**, not label uniqueness.
 
 ~~~text
          A
         / \
        X   X
 
-Hai nút X có cùng value.
-Chúng vẫn là hai đối tượng khác nhau và đều phải được thăm.
+Two X nodes have the same value.
+They are still two distinct objects and both must be visited.
 ~~~
 
-### Vì sao không lặp vô hạn vào cây con phải?
+### Why Doesn't It Loop Infinitely Into the Right Subtree?
 
-Giả sử đã hoàn thành toàn bộ nhánh phải của peek. Nút gốc của nhánh phải là nút cuối cùng được thăm theo hậu tự trong nhánh đó, nên **last_visited chính là peek.right**. Điều kiện đi sang nhánh phải vì thế trở thành sai, cho phép pop và thăm peek. Trái lại, nếu nhánh phải chưa hoàn thành, thuật toán chuyển current sang đó để xử lý trước.
+Suppose `peek`'s entire right branch has finished. The root of the right branch is the last node visited in postorder within that branch, so **last_visited is literally peek.right**. The condition to enter the right branch therefore becomes false, allowing `peek` to be popped and visited. Conversely, if the right branch is not finished yet, the algorithm sets `current` to it to process it first.
 
-**Bộ nhớ phụ:** stack lưu các nút dọc theo đường đang duyệt và vài biến tham chiếu, tức **O(h)**. Với cây lệch h = n vẫn có thể tốn O(n), nhưng khác với đệ quy ở chỗ không dùng một lời gọi hàm mới cho từng nút.
+**Auxiliary memory:** the stack stores nodes along the current path plus a few pointer variables, i.e., **O(h)**. On a skewed tree h = n it still takes O(n), though unlike recursion it avoids creating a new function call per node.
 
-## 9. Mô phỏng đệ quy tổng quát bằng khung trạng thái
+## 9. General Recursion Simulation Using State Frames
 
-Thay vì viết ba thuật toán riêng, ta có thể lưu trong stack một **khung (node, phase)**. Với cây nhị phân, mỗi nút có ba thời điểm:
+Instead of writing three separate algorithms, we can store a **(node, phase)** frame on the stack. For a binary tree, each node has three moments:
 
 ~~~text
-phase 0: chưa xử lý cây con trái
-         ├─ nếu preorder: thăm node tại đây
-         └─ đi vào left
+phase 0: left subtree not yet processed
+         ├─ if preorder: visit node here
+         └─ enter left
 
-phase 1: đã xong left, chưa xử lý right
-         ├─ nếu inorder: thăm node tại đây
-         └─ đi vào right
+phase 1: left done, right not yet processed
+         ├─ if inorder: visit node here
+         └─ enter right
 
-phase 2: đã xong cả left và right
-         └─ nếu postorder: thăm node tại đây
+phase 2: both left and right done
+         └─ if postorder: visit node here
 ~~~
 
-Mỗi khung nhớ “**khi quay lại node, tiếp tục ở phase nào**”, tương tự thông tin mà call stack lưu khi đệ quy.
+Each frame remembers "**when returning to `node`, which phase to resume at**," matching what the call stack keeps during recursion.
 
 ~~~python
 def traverse_with_frames(root, order):
     if order not in ("pre", "in", "post"):
-        raise ValueError("order phải là pre, in hoặc post")
+        raise ValueError("order must be pre, in, or post")
 
     result = []
     stack = [] if root is None else [(root, 0)]
@@ -427,7 +427,7 @@ def traverse_with_frames(root, order):
             if order == "pre":
                 result.append(node.value)
 
-            # Khi quay lại, tiếp tục ở phase 1.
+            # When returning, resume at phase 1.
             stack.append((node, 1))
             if node.left is not None:
                 stack.append((node.left, 0))
@@ -459,19 +459,19 @@ assert traverse_with_frames(root, "post") == [
 ]
 ~~~
 
-### Bất biến của khung trạng thái
+### State-Frame Invariant
 
-Mỗi khung trong stack là **một lời hẹn quay lại** một nút ở một phase xác định. Khi xử lý phase 0, ta đặt khung phase 1 xuống dưới công việc cây con trái; khi cây con trái kết thúc, phase 1 lại nằm trên đỉnh. Tương tự, phase 2 được đặt dưới công việc cây con phải.
+Every frame on the stack is **a scheduled return** to a node at a specific phase. When processing phase 0, we place the phase 1 frame underneath the left subtree's work; once the left subtree finishes, phase 1 sits on top again. Likewise, phase 2 is placed underneath the right subtree's work.
 
-Vì thế tại bất kỳ thời điểm nào, **thứ tự công việc trong stack tương ứng với trình tự lời gọi đệ quy**. Một nút có thể xuất hiện dưới dạng khung ở các thời điểm khác nhau, nhưng chỉ được **ghi vào kết quả một lần** theo order đã chọn.
+Therefore at any moment, **the order of work on the stack matches the recursive call sequence**. A node can appear as frames at different moments, yet is **recorded in the result once** according to the chosen `order`.
 
-Mỗi nút đi qua tối đa ba phase, nên **O(n) thời gian**. Những khung chờ thuộc các đường tổ tiên trên hành trình DFS, nên **O(h) bộ nhớ stack** với cây nhị phân; result vẫn O(n).
+Each node passes through at most three phases, so **O(n) time**. Pending frames belong to ancestor paths along the DFS walk, so **O(h) stack memory** for binary trees; `result` remains O(n).
 
-**Đánh đổi:** phiên bản này có thêm tuple, nhánh phase và lần push/pop so với các thuật toán chuyên biệt. Đổi lại nó minh bạch khi cần mô phỏng **trạng thái quay về** của đệ quy, và rất hữu ích để cài các phép biến đổi sau khi đã xử lý con.
+**Tradeoff:** this version involves extra tuples, phase branches, and push/pop operations compared to specialized algorithms. In return, it is transparent when simulating the **return state** of recursion and very useful for implementing post-child transformations.
 
-## 10. Cây nhiều nhánh: push các con theo thứ tự ngược
+## 10. Multi-Way Trees: Push Children in Reverse Order
 
-Một **cây tổng quát (n-ary tree)** có thể có 0, 1 hoặc nhiều con, thường lưu các con trong một danh sách theo thứ tự đã quy định:
+A **general (n-ary) tree** can have 0, 1, or many children, usually stored in an ordered list:
 
 ~~~text
                A
@@ -481,7 +481,7 @@ Một **cây tổng quát (n-ary tree)** có thể có 0, 1 hoặc nhiều con, 
          E   F     G
 ~~~
 
-Nếu muốn **tiền tự trái sang phải**: A, B, E, F, C, D, G, ta phải push các con **từ phải sang trái** vì stack là LIFO.
+To achieve **left-to-right preorder**: A, B, E, F, C, D, G, we must push children **from right to left** because the stack is LIFO.
 
 ~~~python
 class NaryNode:
@@ -513,7 +513,7 @@ tree = NaryNode("A", [
 assert preorder_nary(tree) == ["A", "B", "E", "F", "C", "D", "G"]
 ~~~
 
-Để duyệt **hậu tự trên cây nhiều nhánh**, ta có thể lưu các công việc **chưa mở rộng/đã mở rộng**:
+For **postorder on a multi-way tree**, we can store **unexpanded/expanded** tasks:
 
 ~~~python
 def postorder_nary(root):
@@ -528,7 +528,7 @@ def postorder_nary(root):
         if expanded:
             result.append(node.value)
         else:
-            # Lượt hoàn thành node phải nằm dưới mọi con.
+            # Completion step for node must sit below all children.
             stack.append((node, True))
             for child in reversed(node.children):
                 stack.append((child, False))
@@ -539,18 +539,18 @@ def postorder_nary(root):
 assert postorder_nary(tree) == ["E", "F", "B", "C", "G", "D", "A"]
 ~~~
 
-**Độ phức tạp:** mỗi nút được xử lý hữu hạn lần, nên O(n) thời gian. Với số con tối đa **b**, stack frontier có thể tốn **O(bh)**; nếu không có giới hạn b, một nút có n−1 con có thể khiến stack chứa O(n) công việc. Có thể dùng **khung lưu iterator/index của con kế tiếp** để giữ chỉ O(h) khung đang hoạt động, đổi lại cần quản lý tiến độ từng nút.
+**Complexity:** each node is handled a finite number of times, so O(n) time. With maximum branching factor **b**, the frontier stack can take **O(bh)**; without a bound on b, a node with n−1 children can put O(n) tasks on the stack. You can use a **frame storing a next-child iterator/index** to keep only O(h) active frames, at the cost of managing per-node progress.
 
-**Trung tự không có một định nghĩa duy nhất cho cây nhiều nhánh** nếu chưa quy định điểm thăm nút nằm giữa những nhóm con nào. Preorder và postorder mở rộng khá tự nhiên; inorder cần đặc tả riêng cho loại cây.
+**Inorder has no single definition for multi-way trees** without specifying between which child groups the node is visited. Preorder and postorder extend naturally; inorder requires a tree-specific specification.
 
-## 11. Biến đổi cây tại chỗ: tạo cây gương bằng DFS lặp
+## 11. In-Place Tree Transformation: Mirroring with Iterative DFS
 
-Duyệt không nhất thiết chỉ dùng để **đọc**. Ta có thể cập nhật các liên kết của mỗi nút, miễn là giữ được đường đi tới các nút còn cần xử lý.
+Traversal does not have to be **read-only**. We can update each node's links, as long as we preserve paths to nodes that still need processing.
 
-Một ví dụ là **đảo trái/phải** của mọi nút để tạo **cây gương**:
+An example is **swapping left/right** at every node to produce a **mirror tree**:
 
 ~~~text
-Trước:                      Sau:
+Before:                     After:
 
        A                         A
       / \                       / \
@@ -559,9 +559,9 @@ Trước:                      Sau:
    D   E   F                 F   E   D
 ~~~
 
-Đây là phép **mirror** của một cây nhị phân bất kỳ, **không phải** phép cân bằng cây và cũng không phải một phép biến đổi giữ bất biến **BST** nói chung.
+This is a **mirror** operation on an arbitrary binary tree—**not** a tree-balancing operation and not a transformation that preserves **BST** invariants in general.
 
-### Cài đặt với stack tường minh
+### Implementation with an Explicit Stack
 
 ~~~python
 def mirror_in_place(root):
@@ -591,33 +591,33 @@ assert inorder_iterative(tree) == [
     "F", "C", "A", "E", "B", "D"
 ]
 
-# Đảo gương lần thứ hai khôi phục các liên kết ban đầu.
+# Mirroring a second time restores the original links.
 mirror_in_place(tree)
 assert preorder_iterative(tree) == [
     "A", "B", "D", "E", "C", "F"
 ]
 ~~~
 
-**Vì sao việc hoán đổi không làm mất nút?** Sau hoán đổi, cả hai tham chiếu con vẫn tồn tại ở hai trường của chính nút đó; ta chỉ đổi vị trí của chúng, không gán đè một liên kết rồi làm mất liên kết còn lại. Hai con được đưa vào stack sau khi hoán đổi, nên cả hai vẫn được duyệt.
+**Why does swapping not lose nodes?** After the swap, both child references still exist on the two fields of the same node; we only exchanged their slots rather than overwriting one link and losing the other. Both children are pushed onto the stack after swapping, so both are still traversed.
 
-**Chi phí:** mỗi nút được pop đúng một lần và đổi hai tham chiếu trong O(1), tổng **O(n)** thời gian, **O(h)** bộ nhớ stack cho cây nhị phân. Không cần tạo các nút dữ liệu mới.
+**Cost:** each node is popped once and swaps two references in O(1), totaling **O(n)** time and **O(h)** stack memory for binary trees. No new data nodes are allocated.
 
-Nếu muốn **cây gương độc lập** mà không sửa nguồn, phải tạo nút mới hoặc dùng một biểu diễn bất biến/persistent phù hợp. Khi đó chi phí cấp phát và bộ nhớ kết quả thường là **O(n)**.
+If you want an **independent mirrored tree** without mutating the source, you must allocate new nodes or use an appropriate immutable/persistent representation. Allocation and output space are then typically **O(n)**.
 
-## 12. Tính thông tin từ con lên cha: dùng hậu tự
+## 12. Computing Bottom-Up Information: Using Postorder
 
-Một số giá trị tại nút chỉ xác định được **sau khi biết kết quả của tất cả cây con**:
+Some values at a node can only be determined **after knowing the results of all its subtrees**:
 
-- **Số nút của cây con** tại X: \(size(X)=1+size(X.left)+size(X.right)\).
-- **Chiều cao** tại X: \(height(X)=1+\max(height(X.left),height(X.right))\).
-- **Tổng giá trị** tại X nếu các nút chứa số: \(sum(X)=value(X)+sum(left)+sum(right)\).
-- **Đánh giá cây biểu thức**: cần giá trị hai toán hạng trước khi tính toán tử cha.
+- **Subtree node count** at X: \(size(X)=1+size(X.left)+size(X.right)\).
+- **Height** at X: \(height(X)=1+\max(height(X.left),height(X.right))\).
+- **Sum of values** at X when nodes hold numbers: \(sum(X)=value(X)+sum(left)+sum(right)\).
+- **Expression tree evaluation**: requires both operand values before computing the parent operator.
 
-Đó là những phép tính **bottom-up**: hậu tự trái–phải–nút là một lựa chọn tự nhiên.
+These are **bottom-up** computations: left–right–node postorder is a natural fit.
 
-### Ví dụ tính kích thước từng cây con, không đệ quy
+### Non-Recursive Example Computing Subtree Sizes
 
-Ta dùng stack **(node, ready)**. Lượt đầu chưa sẵn sàng thì đẩy lại node với **ready=True** xuống dưới công việc hai con; lượt sau khi hai con đã hoàn thành mới tính kích thước:
+We use a **(node, ready)** stack. On the first pass (`ready=False`), push the node back with **ready=True** underneath the work for both children; on the later pass once both children are done, compute the size:
 
 ~~~python
 def subtree_sizes(root):
@@ -652,15 +652,15 @@ assert sizes[tree.right] == 2
 assert sizes[tree.left.left] == 1
 ~~~
 
-**Bất biến:** khi xử lý khung **(node, True)**, thông tin của mọi cây con trực tiếp đã được tính và lưu trong **sizes**. Bằng cách đặt khung hoàn thành xuống dưới các khung con, stack đảm bảo phép tính của cha không đến quá sớm.
+**Invariant:** when processing a **(node, True)** frame, results for every direct subtree have already been computed and stored in **sizes**. Placing the completion frame below the child frames ensures the parent's computation never runs too early.
 
-**Chi phí:** O(n) thời gian. Stack duyệt phụ O(h) trong cây nhị phân, nhưng dictionary **sizes** lưu một kết quả cho mỗi nút nên tốn **O(n) bộ nhớ bổ sung**. Nếu chỉ cần kích thước hoặc chiều cao của **toàn bộ cây** mà không cần kết quả từng nút, có thể chọn thuật toán khác để giảm bộ nhớ lưu kết quả.
+**Cost:** O(n) time. The traversal stack takes O(h) auxiliary space in binary trees, while the **sizes** dictionary stores one result per node and therefore takes **O(n) additional memory**. If you only need the size or height of the **entire tree** without per-node results, you can choose another algorithm to reduce result storage.
 
-**Giả định kiểu khóa:** lớp TreeNode trong bài không ghi đè equality/hash nên các đối tượng nút có thể dùng làm khóa dictionary theo định danh. Với một kiểu node tự định nghĩa có equality nhưng không hashable, cần lưu kết quả theo một **ID ổn định** hoặc dùng cấu trúc khác.
+**Key-type assumption:** `TreeNode` here does not override equality/hash, so node objects can serve as dictionary keys by identity. With a custom node type that defines equality without being hashable, store results by a **stable ID** or use another structure.
 
-## 13. Cây biểu thức: dùng hậu tự và một stack giá trị
+## 13. Expression Trees: Using Postorder and a Value Stack
 
-Một ứng dụng rõ ràng của **hậu tự** là đánh giá cây biểu thức số học. Nút lá chứa số; nút trong chứa toán tử cần **hai kết quả con**.
+A clear application of **postorder** is evaluating an arithmetic expression tree. Leaves hold numbers; internal nodes hold operators needing **two child results**.
 
 ~~~text
            *
@@ -669,16 +669,16 @@ Một ứng dụng rõ ràng của **hậu tự** là đánh giá cây biểu th
         / \ / \
        2  3 9  4
 
-Hậu tự: 2, 3, +, 9, 4, -, *
-Kết quả: (2 + 3) * (9 - 4) = 25.
+Postorder: 2, 3, +, 9, 4, -, *
+Result: (2 + 3) * (9 - 4) = 25.
 ~~~
 
-Với hai stack, một stack chứa **(node, ready)** để thực hiện hậu tự; stack kia giữ **các giá trị biểu thức con đã được tính**:
+Using two stacks, one holds **(node, ready)** to run postorder; the other holds **computed subexpression values**:
 
 ~~~python
 def evaluate_expression(root):
     if root is None:
-        raise ValueError("Cây biểu thức rỗng")
+        raise ValueError("Empty expression tree")
 
     work = [(root, False)]
     values = []
@@ -696,14 +696,14 @@ def evaluate_expression(root):
 
         if isinstance(node.value, (int, float)):
             if node.left is not None or node.right is not None:
-                raise ValueError("Nút số phải là lá")
+                raise ValueError("Numeric node must be a leaf")
             values.append(node.value)
         else:
             if (node.value not in ("+", "-", "*")
                     or node.left is None
                     or node.right is None
                     or len(values) < 2):
-                raise ValueError("Cây biểu thức không hợp lệ")
+                raise ValueError("Invalid expression tree")
 
             right = values.pop()
             left = values.pop()
@@ -715,7 +715,7 @@ def evaluate_expression(root):
                 values.append(left * right)
 
     if len(values) != 1:
-        raise ValueError("Biểu thức không hợp lệ")
+        raise ValueError("Invalid expression")
     return values[0]
 
 
@@ -727,31 +727,31 @@ expression = TreeNode(
 assert evaluate_expression(expression) == 25
 ~~~
 
-**Thứ tự pop toán hạng rất quan trọng:** stack giá trị chứa **kết quả trái rồi kết quả phải**; toán hạng phải được pop **trước**, rồi mới đến toán hạng trái. Với phép trừ hoặc chia, đảo thứ tự sẽ cho kết quả khác.
+**Operand pop order matters:** the value stack holds **the left result followed by the right result**; the right operand must be popped **first**, and then the left operand. For subtraction or division, reversing them gives a different result.
 
-Ví dụ chỉ xử lý toán tử nhị phân **+, −, ×** và lá số. Một cây biểu thức tổng quát cần hợp đồng rõ ràng về toán tử một ngôi, chia cho 0, kiểu dữ liệu, ưu tiên phép tính (đã được biểu diễn bằng cấu trúc cây) và quy tắc báo lỗi.
+The example handles only binary operators **+, −, ×** and numeric leaves. A general expression tree needs a clear contract for unary operators, division by zero, data types, operator precedence (already encoded by tree structure), and error reporting.
 
-Tổng thời gian O(n) khi mỗi phép toán số có chi phí O(1) theo mô hình; hai stack có thể dùng O(h) cho công việc duyệt nhị phân và **O(h)** cho số kết quả con đang chờ trong trường hợp cây nhị phân có các phép toán hai ngôi, nhưng bộ nhớ thực tế phụ thuộc kiểu và kích thước các giá trị trung gian.
+Total time is O(n) assuming O(1) numeric operations in the model; the two stacks take O(h) for binary traversal work and **O(h)** for pending subexpression values on binary operator trees, though real memory depends on the type and size of intermediate values.
 
-## 14. Đệ quy so với ngăn xếp tường minh
+## 14. Recursion vs. Explicit Stack
 
-Đệ quy thường dễ viết vì cấu trúc chương trình tương ứng trực tiếp với cấu trúc cây. Ngăn xếp tường minh làm lộ ra những trạng thái mà runtime vốn tự lưu.
+Recursion is often easy to write because program structure mirrors tree structure directly. An explicit stack reveals the state that the runtime would otherwise keep implicitly.
 
-| Tiêu chí | Duyệt đệ quy | Duyệt lặp với stack |
+| Criterion | Recursive traversal | Iterative traversal with stack |
 | --- | --- | --- |
-| Cách giữ trạng thái | Khung lời gọi của runtime | Các nút/khung do lập trình viên quản lý |
-| Thời gian duyệt n nút | O(n) | O(n), thường thêm thao tác push/pop rõ ràng |
-| Bộ nhớ đường sâu nhất | O(h) call stack | O(h) stack với thuật toán nhị phân phù hợp |
-| Cây lệch rất sâu | Có thể vượt giới hạn recursion/call stack | Không phụ thuộc giới hạn độ sâu lời gọi theo từng nút |
-| Dễ đọc khi bài toán đơn giản | Thường rất ngắn | Có thêm vòng lặp, trạng thái và điều kiện |
-| Dừng sớm / tạm dừng / duyệt tăng dần | Cần tổ chức trả về hoặc generator | Có thể nắm trực tiếp stack và trạng thái iterator |
-| Khả năng sai do thứ tự xử lý | Có thể sai nếu viết thứ tự lời gọi không đúng | Có thể sai do thứ tự push và thời điểm thăm |
+| How state is kept | Runtime call frames | Nodes/frames managed by the programmer |
+| Time to traverse n nodes | O(n) | O(n), often with explicit push/pop overhead |
+| Deepest-path memory | O(h) call stack | O(h) stack with a suitable binary algorithm |
+| Very deep skewed trees | May exceed recursion/call-stack limits | Does not depend on per-node call depth limits |
+| Readability on simple problems | Usually very concise | Adds loops, state variables, and branches |
+| Early stop / pause / incremental traversal | Needs return values or generators | Can directly hold the stack and iterator state |
+| Bugs from processing order | Wrong call order | Wrong push order or visit timing |
 
-**Không nên nói DFS lặp là O(1) bộ nhớ chỉ vì không gọi đệ quy.** Stack tường minh vẫn lưu đường đi và các công việc chưa hoàn thành. Với cây lệch h = n, nó vẫn có thể cần O(n) ô stack.
+**Do not call iterative DFS O(1) memory merely because it avoids recursion.** The explicit stack still stores paths and unfinished work. For a skewed tree with h = n, it can still require O(n) stack entries.
 
-**Không tự động kết luận vòng lặp luôn nhanh hơn đệ quy** trong mọi ngôn ngữ. Chi phí tạo frame, gọi hàm, cấp phát tuple, tối ưu trình biên dịch và bố trí bộ nhớ khác nhau. Lợi ích chắc chắn nhất là **chủ động quản lý trạng thái** và tránh giới hạn chiều sâu đệ quy ở các runtime có giới hạn như Python.
+**Do not automatically assume loops are always faster than recursion** in every language. Frame creation, function calls, tuple allocations, compiler optimizations, and memory layout vary. The clearest guaranteed benefit is **explicit control over state** and avoiding recursion depth limits in runtimes like Python.
 
-### Cây rất sâu
+### Very Deep Trees
 
 ~~~python
 def make_right_chain(length):
@@ -768,14 +768,14 @@ assert values[0] == 0
 assert values[-1] == 9_999
 ~~~
 
-Ví dụ này **không dùng đệ quy khi tạo hay duyệt cây**. Nó minh họa khả năng xử lý một chuỗi nút dài mà không cần 10.000 lời gọi hàm lồng nhau. Với n rất lớn, việc **lưu mảng kết quả có n giá trị** vẫn tốn O(n), dù stack frontier của preorder với dây đơn như ví dụ chỉ cần rất ít mục.
+This example **uses no recursion when building or traversing the tree**. It demonstrates handling a long chain of nodes without 10,000 nested function calls. For very large n, **storing an n-element result array** still takes O(n), even though the preorder frontier stack on a single chain holds very few items.
 
-## 15. DFS bằng stack và BFS bằng queue
+## 15. DFS with a Stack vs. BFS with a Queue
 
-**Stack** và **queue** quyết định thứ tự lấy công việc:
+A **stack** and a **queue** determine the order in which pending work is taken:
 
-- **Stack (LIFO)** làm DFS: đi sâu vào một nhánh trước, rồi quay lại nhánh khác.
-- **Queue (FIFO)** làm BFS: xử lý các nút theo từng tầng từ gốc xuống.
+- **Stack (LIFO)** performs DFS: go deep down one branch before returning to another.
+- **Queue (FIFO)** performs BFS: process nodes level by level from the root downward.
 
 ~~~text
                A
@@ -785,7 +785,7 @@ Ví dụ này **không dùng đệ quy khi tạo hay duyệt cây**. Nó minh h�
            D   E   F
 
 DFS preorder: A, B, D, E, C, F
-BFS theo tầng: A, B, C, D, E, F
+BFS level-order: A, B, C, D, E, F
 ~~~
 
 ~~~python
@@ -814,18 +814,18 @@ assert level_order(make_demo_tree()) == [
 ]
 ~~~
 
-| Tiêu chí | DFS lặp bằng stack | BFS bằng queue |
+| Criterion | Iterative DFS with stack | BFS with queue |
 | --- | --- | --- |
-| Thứ tự | Sâu trước, theo quy tắc push | Từng mức gần gốc trước |
-| Thời gian duyệt đủ n nút | O(n) | O(n) |
-| Bộ nhớ phụ cây nhị phân | O(h) với các thuật toán duyệt DFS ở bài này | O(w), với w là số nút của mức rộng nhất |
-| Phù hợp | Cấu trúc lồng nhau, duyệt hậu tự, thao tác cây con, đường sâu | Tìm mức, khoảng cách số cạnh, duyệt theo tầng |
+| Order | Depth first, governed by push order | Level by level, closest to root first |
+| Time to visit all n nodes | O(n) | O(n) |
+| Auxiliary memory on binary trees | O(h) for the DFS algorithms in this lesson | O(w), where w is node count of widest level |
+| Best fit | Nested structures, postorder, subtree operations, deep paths | Level queries, edge distances, level-by-level processing |
 
-Trong cây nhị phân cân bằng, **h = O(log n)** nhưng **w có thể O(n)**; DFS thường có lợi về bộ nhớ phụ nếu chỉ cần đi qua các nút. Trong cây dạng dây, **w = 1** còn h = n; BFS có thể giữ rất ít mục trong queue. Vì vậy **không phải DFS luôn tiết kiệm bộ nhớ hơn BFS** cho mọi hình dạng cây.
+In a balanced binary tree, **h = O(log n)** whereas **w can be O(n)**; DFS generally saves auxiliary memory when simply visiting nodes. In a chain tree, **w = 1** while h = n; BFS keeps very few entries in its queue. Thus **DFS is not always more memory-efficient than BFS** across all tree shapes.
 
-## 16. Duyệt lười và dừng sớm với generator
+## 16. Lazy Traversal and Early Stopping with Generators
 
-Không phải bài toán nào cũng cần tạo ngay một danh sách **n kết quả**. Nếu muốn tìm phần tử đầu tiên thỏa điều kiện, có thể **phát ra từng phần tử** bằng generator:
+Not every problem needs an array of **n results** allocated immediately. If you want the first element matching a condition, you can **yield one element at a time** with a generator:
 
 ~~~python
 def iter_preorder(root):
@@ -856,26 +856,26 @@ found = next(
 assert found == "E"
 ~~~
 
-**Lợi ích:** khi chỉ đọc vài nút đầu, không cần xây mảng toàn bộ kết quả. Bộ nhớ duyệt chủ yếu là **stack frontier O(h)** trong trường hợp cây nhị phân; phần tử được yield có thể xử lý ngay.
+**Benefit:** when reading only the first few nodes, you avoid allocating the full result array. Traversal memory is mainly the **O(h) frontier stack** for binary trees; yielded elements can be processed right away.
 
-**Chi phí trường hợp xấu:** nếu phần tử cần tìm nằm gần cuối hoặc không tồn tại, vẫn có thể phải duyệt O(n) nút. Generator giúp **không cấp phát sẵn n kết quả**, không tự làm thao tác tìm kiếm trở thành O(1).
+**Worst-case cost:** if the target element is near the end or absent, it may still traverse O(n) nodes. A generator **avoids pre-allocating n results**; it does not make search O(1).
 
-### Cần ổn định cấu trúc trong khi duyệt
+### Structural Stability During Traversal
 
-Nếu cây bị sửa **left/right** trong khi generator đã tạm dừng tại yield, kết quả tiếp tục có thể khác thứ tự mong đợi. Thậm chí một nút mới có thể bị bỏ qua vì nhánh cũ đã được đẩy vào stack. Không thể tự động coi generator là **snapshot bất biến** của cây.
+If the tree's **left/right** links are modified while a generator is paused at `yield`, subsequent outputs can deviate from the expected order. A newly attached node might even be skipped because old branches were already pushed onto the stack. Do not automatically treat a generator as an **immutable snapshot** of the tree.
 
-Với bộ duyệt chỉ đọc, nên quy định rằng cấu trúc không bị thay đổi trong suốt lượt duyệt; nếu cần thay đổi, phải thiết kế phiên bản hóa, snapshot, iterator có kiểm tra phiên bản hoặc chiến lược riêng cho phép sửa.
+For read-only traversals, document that the structure must remain unmodified throughout the traversal; if mutations are required, design versioning, snapshots, version-checking iterators, or an explicit mutation-safe strategy.
 
-## 17. Giữ đường dẫn gốc–lá bằng sự kiện vào/ra
+## 17. Tracking Root-to-Leaf Paths Using Enter/Exit Events
 
-Đôi khi kết quả không chỉ là một giá trị nút, mà là **đường dẫn từ gốc đến lá**. Ta có thể mô phỏng việc **vào nút** và **rời nút** bằng các khung trạng thái:
+Sometimes the output is not just node values, but **root-to-leaf paths**. We can simulate **entering a node** and **exiting a node** using state frames:
 
 ~~~text
 ENTER A -> path = [A]
 ENTER B -> path = [A,B]
-ENTER D -> path = [A,B,D] -> xuất đường gốc-lá
+ENTER D -> path = [A,B,D] -> emit root-to-leaf path
 EXIT  D -> path = [A,B]
-ENTER E -> path = [A,B,E] -> xuất đường gốc-lá
+ENTER E -> path = [A,B,E] -> emit root-to-leaf path
 EXIT  E -> path = [A,B]
 EXIT  B -> path = [A]
 ...
@@ -898,7 +898,7 @@ def root_to_leaf_paths(root):
             continue
 
         current_path.append(node.value)
-        stack.append((node, True))  # EXIT sau các con.
+        stack.append((node, True))  # EXIT after children.
 
         if node.left is None and node.right is None:
             paths.append(current_path.copy())
@@ -918,35 +918,35 @@ assert root_to_leaf_paths(make_demo_tree()) == [
 ]
 ~~~
 
-**Bất biến đường dẫn:** ở thời điểm ENTER của một nút, **current_path** chứa các tổ tiên từ gốc đến cha của nút. Ta thêm nút vào cuối; khung EXIT được đẩy **trước** các khung con nên chỉ chạy sau khi hoàn thành mọi cây con, rồi loại nút cuối ra khỏi đường đang hoạt động.
+**Path invariant:** upon ENTER of a node, **current_path** holds its ancestors from root down to its parent. We append the node; the EXIT frame was pushed **before** child frames so it only runs after all subtrees complete, then pops the last node off the active path.
 
-Stack trạng thái và **current_path** đều chỉ cần O(h) bộ nhớ phụ với cây nhị phân. Nhưng nếu cần **trả toàn bộ đường dẫn**, việc lưu các bản sao đường dẫn có chi phí theo **tổng độ dài các đường dẫn đầu ra**; một cây nhiều lá sâu có thể tạo kết quả lớn hơn O(n). Đây là chi phí do yêu cầu đầu ra, không phải do DFS lặp vốn có.
+Both the state stack and **current_path** require only O(h) auxiliary memory on binary trees. However, if you need to **return all paths**, storing copies of every path costs space proportional to the **total length of all output paths**; a tree with many deep leaves can yield output larger than O(n). That is an output-requirement cost, not inherent to iterative DFS.
 
-## 18. Khi dữ liệu không thực sự là cây
+## 18. When Data Is Not Truly a Tree
 
-Thuật toán ở các mục trên giả định cấu trúc **cây hữu hạn không có chu trình và không chia sẻ nút**. Nhưng trong dữ liệu thực tế có thể gặp:
+The algorithms above assume a **finite acyclic tree with no shared nodes**. In real data, however, you may encounter:
 
 ~~~text
-Chu trình lỗi:
+Erroneous cycle:
     A.left  -> B
     B.right -> A
 
-Chia sẻ nút (DAG):
+Shared node (DAG):
     A.left  -> B
     A.right -> C
     B.left  -> D
     C.left  -> D
 ~~~
 
-Với chu trình, DFS không dùng visited có thể đi mãi. Với DAG, cùng một nút D có thể được duyệt **hai lần** theo hai đường khác nhau, dù D chỉ là **một đối tượng**.
+With a cycle, DFS without `visited` can run forever. In a DAG, the same node D can be traversed **twice** along two different paths, even though D is **a single object**.
 
-### Khi nào cần visited?
+### When Is `visited` Needed?
 
-- Nếu đặc tả là **cây** và cấu trúc đã được xác thực, không cần visited; tiết kiệm được O(n) bộ nhớ phụ.
-- Nếu dữ liệu là **đồ thị có hướng/không hướng** và mỗi đỉnh chỉ được xử lý một lần, dùng **visited** theo định danh đỉnh/nút.
-- Nếu đang duyệt để liệt kê **mọi đường đi** của đồ thị, một visited toàn cục có thể làm mất các đường hợp lệ; cần quy tắc bài toán khác, chẳng hạn visited theo đường đi hiện hành để tránh chu trình.
+- If the spec guarantees a **tree** and structure is validated, `visited` is unnecessary, saving O(n) auxiliary memory.
+- If the data is a **directed/undirected graph** and each vertex should be processed once, use **visited** keyed by vertex/node identity.
+- If traversing to enumerate **all paths** in a graph, a global `visited` set can drop valid paths; use a different rule, such as tracking visited nodes on the current path to avoid cycles.
 
-Ví dụ DFS preorder trên cấu trúc có thể là đồ thị và muốn thăm mỗi nút đúng một lần:
+Example of preorder DFS on a potentially cyclic/graph structure visiting each node once:
 
 ~~~python
 def preorder_unique_nodes(root):
@@ -974,13 +974,13 @@ def preorder_unique_nodes(root):
     return result
 ~~~
 
-Đây là **DFS khám phá nút duy nhất**, không còn là định nghĩa preorder của cây có các cây con độc lập nếu các nút được chia sẻ. Bộ nhớ của seen_ids có thể O(n), và thuật toán cần định nghĩa rõ có cho phép nút xuất hiện ở hai nhánh hay không.
+This is **unique-node exploration DFS**, no longer tree preorder over independent subtrees if nodes are shared. `seen_ids` can take O(n) memory, and the algorithm must specify whether a node is allowed to appear in two branches.
 
-**Không dùng giá trị node.value làm visited** nếu các nút khác nhau có thể có cùng nhãn. Cần định danh nút hoặc ID nghiệp vụ ổn định tương ứng với khái niệm “cùng đỉnh”.
+**Do not use `node.value` for `visited`** when distinct nodes can share labels. Use node identity or a stable business ID matching "same vertex."
 
-## 19. Kiểm thử và các lỗi thường gặp
+## 19. Testing and Common Pitfalls
 
-### Một bộ kiểm thử nhỏ theo thứ tự duyệt
+### A Small Test Suite for Traversal Orders
 
 ~~~python
 cases = [
@@ -1009,73 +1009,73 @@ for tree, expected_pre, expected_in, expected_post in cases:
     assert traverse_with_frames(tree, "in") == expected_in
     assert traverse_with_frames(tree, "post") == expected_post
 
-# Trùng giá trị ở hai nút vẫn là hai lần thăm.
+# Duplicate values in distinct nodes still count as separate visits.
 same_values = TreeNode("X", TreeNode("X"), TreeNode("X"))
 assert postorder_one_stack(same_values) == ["X", "X", "X"]
 assert len(preorder_iterative(same_values)) == 3
 ~~~
 
-Với cây nhị phân hợp lệ, mỗi thứ tự duyệt phải trả **đúng n giá trị**, gồm cả các giá trị trùng. Đảo thứ tự duyệt không được xóa hay nhân bản nút. Nếu bài toán yêu cầu giữ **định danh nút**, kiểm thử thêm danh sách **đối tượng nút**, không chỉ các giá trị.
+For a valid binary tree, each traversal order must return **exactly n values**, including duplicate values. Reordering traversals must never drop or duplicate nodes. If the problem requires preserving **node identity**, also test lists of **node objects**, not only values.
 
-### Bảng lỗi và cách phòng tránh
+### Table of Pitfalls and How to Prevent Them
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Preorder push trái trước phải | Duyệt nhánh phải trước | Push **right** trước, **left** sau |
-| Inorder xử lý nút ngay khi vừa push | Trở thành preorder hoặc thứ tự lẫn lộn | Đi hết trái, **pop rồi mới thăm** |
-| Inorder chỉ lặp khi current khác None | Dừng khi vẫn còn tổ tiên trong stack | Lặp khi **current tồn tại hoặc stack chưa rỗng** |
-| Postorder xử lý cha trước cây con phải | Không còn là hậu tự | Lưu last_visited hoặc phase quay lại |
-| So sánh last_visited theo value | Nhầm hai nút trùng nhãn | So theo **định danh nút**, ví dụ is trong Python |
-| Quên nhánh None | Truy cập trường của None | Kiểm tra root và con trước khi push |
-| Dùng pop đầu danh sách thay pop cuối | Có thể mất O(n) do dịch phần tử | Stack bằng append/pop ở cuối |
-| Cho rằng stack lặp là O(1) bộ nhớ | Dự đoán sai khi cây sâu | Phân tích theo **h** và frontier |
-| Lưu tất cả kết quả nhưng chỉ tính bộ nhớ stack | Quên bộ nhớ đầu ra | Tách **auxiliary space** và **output space** |
-| Sửa liên kết con trong khi chưa giữ công việc cần xử lý | Mất một phần cây | Lưu tham chiếu hoặc hoán đổi an toàn |
-| Duyệt cấu trúc có chu trình như cây | Có thể lặp vô hạn | Xác thực cây hoặc dùng visited với ngữ nghĩa thích hợp |
-| Dùng visited theo giá trị | Bỏ sót các nút khác nhau nhưng trùng value | Dùng ID/danh tính nút |
-| Nghĩ inorder của mọi cây đều tăng dần | Kết luận sai về dữ liệu | Chỉ dùng khi BST thỏa bất biến khóa |
-| Cho rằng generator là snapshot | Kết quả sai khi cấu trúc đổi giữa các lần next | Quy định không sửa hoặc dùng snapshot/version |
+| Preorder pushes left before right | Traverses right branch first | Push **right** first, **left** second |
+| Inorder processes node immediately when pushed | Turns into preorder or mixed order | Go all the way left, **pop then visit** |
+| Inorder loops only while `current` is not None | Stops while ancestors remain on stack | Loop while **current exists or stack is non-empty** |
+| Postorder processes parent before right subtree | No longer postorder | Track `last_visited` or return phases |
+| Comparing `last_visited` by value | Confuses two nodes with identical labels | Compare by **node identity**, e.g. `is` in Python |
+| Forgetting `None` branches | Attribute error on `None` | Check root and children before pushing |
+| Popping from the front of a list instead of the end | Can cost O(n) due to shifting | Implement stack with `append`/`pop` at the end |
+| Assuming iterative stack is O(1) memory | Wrong estimates on deep trees | Analyze in terms of **h** and frontier |
+| Storing all results while counting only stack space | Forgets output space | Separate **auxiliary space** and **output space** |
+| Mutating child links before saving pending work | Loses part of the tree | Save references or swap safely |
+| Traversing a cyclic structure as a tree | May loop infinitely | Validate tree or use `visited` with proper semantics |
+| Using value-based `visited` | Skips distinct nodes with duplicate values | Use node ID/identity |
+| Thinking inorder of any tree is ascending | Wrong conclusions about data | Only holds when BST satisfies key invariant |
+| Thinking a generator is a snapshot | Wrong results if structure changes between `next` calls | Forbid mutations or use snapshot/versioning |
 
-### Kiểm thử thuộc tính
+### Property-Based Checks
 
-Ngoài so dãy kết quả, các thuộc tính sau giúp phát hiện lỗi:
+Beyond comparing output sequences, these properties help catch bugs:
 
-1. **Đúng số nút:** mỗi kiểu duyệt toàn cây trả đúng n mục (nếu tree hợp lệ).
-2. **Bảo toàn giá trị:** các kiểu duyệt có cùng multiset giá trị dù thứ tự khác nhau.
-3. **Đúng thứ tự tại lá:** với cây chỉ một nút, ba kết quả bằng nhau.
-4. **Đảo gương hai lần:** mirror(mirror(tree)) khôi phục cấu trúc liên kết ban đầu.
-5. **Kết quả tính bottom-up:** subtree_sizes(root) đúng n, mỗi lá có size = 1.
-6. **Lặp và đệ quy tương đương:** với cây nhỏ đã xác thực, đối chiếu hai phương pháp độc lập.
-7. **Thử độ sâu lớn:** dùng chuỗi trái hoặc phải dài hơn giới hạn đệ quy thông thường để kiểm tra thuật toán lặp không phụ thuộc call stack.
+1. **Exact node count:** every full-tree traversal returns n items (for a valid tree).
+2. **Value preservation:** all traversal orders produce the same multiset of values despite different orderings.
+3. **Single-node agreement:** on a one-node tree, all three outputs are identical.
+4. **Double mirror:** `mirror(mirror(tree))` restores the original link structure.
+5. **Bottom-up calculation:** `subtree_sizes(root)` equals n, and every leaf has `size = 1`.
+6. **Iterative–recursive equivalence:** on small validated trees, cross-check the two independent methods.
+7. **High-depth testing:** use a left or right chain longer than the standard recursion limit to verify iterative algorithms do not rely on the call stack.
 
-## 20. Quy trình chọn phương pháp và tự kiểm tra
+## 20. Selection Workflow and Self-Check
 
-Khi cần duyệt hoặc biến đổi cây, có thể theo quy trình:
+When you need to traverse or transform a tree, follow this process:
 
-1. **Xác định cấu trúc đầu vào:** cây nhị phân, cây nhiều nhánh hay đồ thị có thể chia sẻ nút? Cần kiểm tra chu trình không?
-2. **Chốt thứ tự xử lý:** nút trước con (preorder), giữa trái/phải (inorder), sau các con (postorder) hay theo tầng (BFS)?
-3. **Xác định đơn vị công việc trong stack:** chỉ nút, (node, phase), (node, expanded) hay khung chứa iterator của con?
-4. **Thiết kế thứ tự push:** nhớ **LIFO**; muốn duyệt con trái trước phải thì thường push phải trước.
-5. **Viết bất biến:** stack đang giữ những công việc chưa hoàn thành nào, mỗi nút được thăm khi nào, và khi quay lại cha thì cần biết gì?
-6. **Xác định tác động phụ:** chỉ đọc, cập nhật value, đổi liên kết hay tạo cây mới? Tránh làm mất đường đi tới các nút chưa duyệt.
-7. **Phân tích n, h, w và bộ nhớ kết quả:** riêng stack DFS, queue BFS, bảng giá trị subtree và dãy đầu ra.
-8. **Kiểm tra trường hợp biên:** rỗng, một nút, cây lệch, cây cân bằng, trùng giá trị, nhiều nhánh và cấu trúc không phải cây.
+1. **Identify input structure:** binary tree, multi-way tree, or graph with possible shared nodes? Is cycle checking needed?
+2. **Fix processing order:** node before children (preorder), between left/right (inorder), after children (postorder), or level by level (BFS)?
+3. **Define the stack work unit:** bare node, `(node, phase)`, `(node, expanded)`, or a frame holding a child iterator?
+4. **Design push order:** remember **LIFO**; to traverse left before right, usually push right first.
+5. **Write the invariant:** which unfinished tasks does the stack hold, when is each node visited, and what must be known upon returning to a parent?
+6. **Clarify side effects:** read-only, updating `value`, swapping links, or building a new tree? Avoid losing paths to untraversed nodes.
+7. **Analyze n, h, w, and output memory:** separate DFS stack, BFS queue, subtree value tables, and output sequences.
+8. **Test edge cases:** empty, single node, skewed, balanced, duplicate values, multi-way, and non-tree structures.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Với cây A(B(D,E),C(_,F)), thứ tự preorder, inorder và postorder lần lượt là gì?
-2. Vì sao preorder lặp phải **push right trước left** nếu muốn duyệt trái trước?
-3. Trong inorder lặp, vì sao phải lưu tổ tiên khi đi sâu sang nhánh trái? Khi nào được pop và thăm tổ tiên đó?
-4. Vì sao postorder khó hơn preorder khi chỉ dùng một stack? Vai trò của **last_visited** là gì?
-5. Với hai nút có **value bằng nhau**, dùng so sánh value để quyết định đã duyệt xong nhánh phải có thể gây lỗi nào?
-6. Trong khung **(node, phase)**, ba phase biểu diễn những thời điểm nào của lời gọi đệ quy?
-7. Một cây có n = 1.000.000 và chiều cao h = 30: preorder lặp cần tối đa bao nhiêu bậc bộ nhớ phụ theo h, và mảng kết quả cần bao nhiêu theo n?
-8. Vì sao hai-stack postorder có thể tốn O(n) bộ nhớ phụ còn phương pháp last_visited thường chỉ O(h)?
-9. Với cây nhiều nhánh, làm sao bảo đảm các con được duyệt theo đúng thứ tự đã cho? Khi nào cần khung iterator?
-10. Vì sao muốn tính kích thước cây con hoặc đánh giá biểu thức thường chọn hậu tự?
-11. Tạo cây gương tại chỗ có phải luôn bảo toàn bất biến BST không? Vì sao?
-12. Nếu hai nhánh cùng trỏ tới một đối tượng nút, thuật toán duyệt cây không visited có còn bảo đảm mỗi đối tượng chỉ được thăm một lần không?
-13. Khi nào BFS bằng queue thích hợp hơn DFS bằng stack, dù cả hai đều duyệt đủ n nút trong O(n)?
-14. Vì sao generator giúp giảm bộ nhớ đầu ra nhưng không tự giảm thời gian tìm kiếm trường hợp xấu dưới O(n)?
+1. For the tree `A(B(D,E),C(_,F))`, what are the preorder, inorder, and postorder sequences?
+2. Why must iterative preorder **push right before left** to visit left first?
+3. In iterative inorder, why must ancestors be saved while descending left? When are they popped and visited?
+4. Why is postorder harder than preorder when using a single stack? What is the role of **last_visited**?
+5. With two nodes having **equal values**, what bug occurs if you compare values to decide whether the right branch is finished?
+6. In a **(node, phase)** frame, what three points of a recursive call do the phases represent?
+7. A tree has n = 1,000,000 and height h = 30: what is the auxiliary space order in h for iterative preorder, and what is the result array size in n?
+8. Why can two-stack postorder take O(n) auxiliary memory while the `last_visited` method typically takes only O(h)?
+9. For multi-way trees, how do you ensure children are visited in their given order? When is an iterator frame needed?
+10. Why are subtree size calculations or expression evaluations usually done in postorder?
+11. Does in-place mirroring always preserve BST invariants? Why or why not?
+12. If two branches point to the same node object, does a tree traversal without `visited` still guarantee visiting that object only once?
+13. When is queue-based BFS preferable to stack-based DFS, even though both visit all n nodes in O(n)?
+14. Why does a generator reduce output memory without automatically reducing worst-case search time below O(n)?
 
-**Ghi nhớ:** **ngăn xếp tường minh** thay thế thông tin **công việc đang chờ và điểm quay lại** của lời gọi đệ quy. Với cây nhị phân, **preorder** thường chỉ cần stack nút và push phải trước trái; **inorder** cần đi hết nhánh trái rồi pop; **postorder** cần nhớ cây con phải đã hoàn thành hay dùng **khung trạng thái**. Cả ba đều có thể duyệt n nút trong **O(n) thời gian, O(h) bộ nhớ stack phụ** nếu chọn đúng biến thể (riêng phương pháp postorder hai stack dùng O(n) bộ nhớ phụ). Muốn biến đổi cây an toàn, luôn giữ các tham chiếu cần thiết và bất biến của cây, đồng thời tách rõ **chi phí ngăn xếp, dữ liệu kết quả và thông tin phụ**.
+**Takeaway:** an **explicit stack** replaces the **pending work and return points** of recursive calls. For binary trees, **preorder** usually needs only a node stack pushing right before left; **inorder** descends all the way left before popping; **postorder** tracks whether the right subtree is complete or uses **state frames**. All three can traverse n nodes in **O(n) time and O(h) auxiliary stack space** with the right variant (while two-stack postorder uses O(n) auxiliary space). To transform trees safely, always preserve required references and tree invariants, and account separately for **stack cost, output data, and auxiliary metadata**.

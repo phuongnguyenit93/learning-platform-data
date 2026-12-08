@@ -1,31 +1,31 @@
-# Khai báo liên kiểu và kiểm tra quy tắc ở bước xây dựng trong AspectJ
+# Inter-Type Declarations and Build-Time Rule Checking in AspectJ
 
-## 1. Vì sao AOP có thể thay đổi cả cấu trúc chương trình?
+## 1. Why Can AOP Change Program Structure Too?
 
-AOP thường được giới thiệu qua pointcut và advice: chọn một vị trí thực thi rồi chạy hành vi bổ sung trước, sau hoặc bao quanh vị trí đó. Đó là **crosscutting động** (*dynamic crosscutting*): chương trình có thêm xử lý khi chạy nhưng cấu trúc kiểu dữ liệu không nhất thiết thay đổi.
+AOP is commonly introduced through pointcuts and advice: selecting an execution point and running extra behavior before, after, or around it. That is **dynamic crosscutting**: the program executes additional logic at runtime without necessarily altering data type structures.
 
-**AspectJ** còn cung cấp **crosscutting tĩnh** (*static crosscutting*), thực hiện khi biên dịch hoặc weaving. Hai nhóm khả năng nổi bật:
+**AspectJ** also provides **static crosscutting**, performed during compilation or weaving. Two prominent capability groups:
 
-1. **Khai báo liên kiểu (inter-type declarations, ITD):** aspect có thể đưa method, field, constructor hoặc quan hệ kế thừa/triển khai interface vào kiểu khác. Các thành viên đó trở thành một phần của cấu trúc kiểu ở mã đã weave.
-2. **Khai báo quy tắc xây dựng (declare error / declare warning):** aspect mô tả những join point mà quá trình xây dựng phải cảnh báo hoặc từ chối, ví dụ tầng giao diện không được gọi trực tiếp API lưu trữ.
+1. **Inter-type declarations (ITDs):** an aspect can introduce methods, fields, constructors, or inheritance/interface-implementation relationships into other types. Those members become part of the type structure in the woven code.
+2. **Build-time rule declarations (`declare error` / `declare warning`):** an aspect describes join points that the build process must warn about or reject, such as forbidding the UI layer from calling storage APIs directly.
 
-Hai kỹ thuật này có mục đích khác nhau nhưng đều cho phép biểu đạt một quyết định kiến trúc tập trung. Advice chỉ chạy khi join point được thực thi; ITD và các kiểm tra declare error/warning tác động lên **kiểu hoặc quá trình build/weave**.
+These two techniques serve different purposes yet both allow expressing an architectural decision centrally. Advice runs only when a join point executes; ITDs and `declare error`/`warning` checks act on **types or the build/weave process**.
 
-Ví dụ, một lớp Shipment ban đầu không khai báo interface Described. Aspect có thể bổ sung việc implement Described và một method describe(), sau đó code đã weave có thể gọi qua interface. Ngược lại, nếu quy tắc kiến trúc cấm ViewLayer gọi trực tiếp Repository.save(), declare error có thể khiến build thất bại ngay khi mã chứa lời gọi không hợp lệ, không cần chạy nhánh ấy.
+For example, a `Shipment` class initially does not declare interface `Described`. An aspect can add `implements Described` and a `describe()` method, after which woven code can invoke it through the interface. Conversely, if an architectural rule forbids `ViewLayer` from calling `Repository.save()` directly, `declare error` can fail the build as soon as the code contains the invalid call, without needing to execute that branch.
 
-**Mục tiêu bài học:** hiểu cú pháp và ngữ nghĩa của inter-type field/method/constructor, declare parents, declare error và declare warning; biết giới hạn truy cập/kiểu; tổ chức quy tắc build dễ hiểu và kiểm thử; phân biệt bảo đảm build với kiểm tra runtime.
+**Lesson objectives:** understand the syntax and semantics of inter-type fields/methods/constructors, `declare parents`, `declare error`, and `declare warning`; know access/type limitations; organize clear, testable build rules; and distinguish build-time guarantees from runtime checks.
 
-## 2. Ôn lại các khái niệm AspectJ liên quan
+## 2. Review of Related AspectJ Concepts
 
-- **Aspect:** đơn vị chứa pointcut, advice và các khai báo tĩnh xuyên suốt.
-- **Join point:** vị trí được mô hình AOP nhận diện, như gọi hoặc thực thi phương thức.
-- **Pointcut:** biểu thức chọn tập join point, dùng cho advice hoặc khai báo kiểm tra.
-- **Advice:** đoạn mã chạy khi join point được chọn xảy ra.
-- **Inter-type declaration:** khai báo trong aspect bổ sung thành viên hoặc cấu trúc kiểu khác.
-- **Weaving:** bước hợp nhất aspect với các lớp liên quan, có thể tại compile time, sau compile hoặc load time tùy cơ chế.
-- **Build-time architecture rule:** ràng buộc được kiểm tra khi biên dịch/weaving trên những join point mà compiler có thể phân tích.
+- **Aspect:** unit containing pointcuts, advice, and static cross-cutting declarations.
+- **Join point:** a point recognized by the AOP model, such as calling or executing a method.
+- **Pointcut:** expression selecting a set of join points, used for advice or check declarations.
+- **Advice:** code executed when a selected join point occurs.
+- **Inter-type declaration:** a declaration inside an aspect adding members or structure to another type.
+- **Weaving:** step merging aspects with related classes, occurring at compile time, post-compile, or load time depending on mechanism.
+- **Build-time architecture rule:** a constraint checked at compile/weave time over join points analyzable by the compiler.
 
-Chẳng hạn:
+For instance:
 
 ~~~aspectj
 before(): execution(* Shipment.process(..)) {
@@ -33,9 +33,9 @@ before(): execution(* Shipment.process(..)) {
 }
 ~~~
 
-Đây là **mảnh aspect minh họa**, giả định tồn tại kiểu Shipment có method process. Nó thể hiện dynamic crosscutting: trước mỗi execution join point phù hợp, advice được chạy.
+This is an **illustrative aspect fragment**, assuming type `Shipment` has method `process`. It represents dynamic crosscutting: before each matching execution join point, advice runs.
 
-Ngược lại:
+By contrast:
 
 ~~~aspectj
 public String Shipment.describe() {
@@ -43,13 +43,13 @@ public String Shipment.describe() {
 }
 ~~~
 
-Đây là **inter-type method**, không phải advice. Nó khai báo thêm method trên Shipment ở chương trình đã weave. Muốn hoàn chỉnh cần đặt trong aspect và có lớp Shipment. Các ví dụ chạy đầy đủ ở phần sau.
+This is an **inter-type method**, not advice. It declares an added method on `Shipment` in the woven program. To be complete, it must sit inside an aspect with class `Shipment` available. Complete runnable examples appear later.
 
-## 3. Inter-type declarations thay đổi cấu trúc gì?
+## 3. What Structure Do Inter-Type Declarations Change?
 
-### 3.1. Thêm method vào kiểu khác
+### 3.1. Adding a Method to Another Type
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~aspectj
 [modifiers] ReturnType TargetType.methodName(Parameters) {
@@ -57,7 +57,7 @@ Cú pháp tổng quát:
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~aspectj
 public String Shipment.describe() {
@@ -65,31 +65,31 @@ public String Shipment.describe() {
 }
 ~~~
 
-Đây là mảnh mã phụ thuộc lớp Shipment có method id(). Sau weaving, Shipment có method describe() dùng được theo quy tắc visibility. Từ khóa **this** trong thân method liên kiểu chỉ instance Shipment nhận lời gọi, **không** phải instance của aspect.
+This is a snippet depending on class `Shipment` having method `id()`. After weaving, `Shipment` has a `describe()` method usable per visibility rules. The keyword **`this`** inside an inter-type method body refers to the `Shipment` instance receiving the call, **not** the aspect instance.
 
-Nếu introduced method trùng chữ ký một thành viên đã có hoặc xung đột với các introduced member khác, compiler/weaver có thể báo lỗi. Không coi ITD như cơ chế tự động ghi đè bất kỳ method nào.
+If an introduced method matches the signature of an existing member or conflicts with other introduced members, the compiler/weaver may report an error. Do not treat ITDs as a mechanism to arbitrarily override any existing method.
 
-### 3.2. Thêm field
+### 3.2. Adding a Field
 
-Cú pháp:
+Syntax:
 
 ~~~aspectj
 [modifiers] FieldType TargetType.fieldName = initialValue;
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~aspectj
 private int Shipment.readCounter = 0;
 ~~~
 
-Một field instance mới được đưa vào mỗi instance Shipment đã weave. Trong AspectJ, thành viên liên kiểu private này có phạm vi truy cập theo **aspect khai báo**, tức code trong aspect được phép dùng nó. Field không trở thành biến chia sẻ toàn cục giữa mọi Shipment chỉ vì khai báo trong aspect.
+A new instance field is introduced onto every woven `Shipment` instance. In AspectJ, this `private` inter-type member is scoped to the **declaring aspect**, meaning code in the aspect is allowed to access it. The field does not become a global variable shared across all `Shipment` objects merely because it was declared inside an aspect.
 
-Tuy nhiên, thêm state có thể ảnh hưởng bộ nhớ, thread-safety, serialization, thứ tự khởi tạo và bất biến của lớp. Với kiểu dữ liệu được chia sẻ qua nhiều luồng, một counter tăng bằng ++ không tự an toàn khi có cạnh tranh. Nên cân nhắc AtomicInteger hoặc thiết kế chuyên trách nếu cần số liệu đồng thời.
+However, adding state can affect memory, thread safety, serialization, initialization order, and class invariants. For types shared across threads, a counter incremented with `++` is not automatically safe under contention. Consider `AtomicInteger` or a dedicated design if concurrent metrics are needed.
 
-### 3.3. Thêm constructor
+### 3.3. Adding a Constructor
 
-Cú pháp:
+Syntax:
 
 ~~~aspectj
 [modifiers] TargetType.new(Parameters) {
@@ -97,7 +97,7 @@ Cú pháp:
 }
 ~~~
 
-Ví dụ **chỉ minh họa**:
+**Illustrative-only** example:
 
 ~~~aspectj
 public Tag.new(String text) {
@@ -105,22 +105,22 @@ public Tag.new(String text) {
 }
 ~~~
 
-Đoạn này giả định Tag là class có field có thể gán text và không có constructor xung đột. AspectJ không cho khai báo constructor liên kiểu cho interface. Constructor introduced không thể dùng để gán field final được khai báo trong chính target type; do đó phải xem lại bất biến khởi tạo thay vì dùng ITD để tùy ý dựng object.
+This snippet assumes `Tag` is a class with an assignable `text` field and no conflicting constructor. AspectJ does not allow declaring inter-type constructors for interfaces. An introduced constructor cannot be used to assign `final` fields declared inside the target type itself; therefore review initialization invariants rather than using ITDs to construct objects arbitrarily.
 
-Cũng cần chú ý constructor không đối số: một class không khai báo constructor có thể đã có default no-arg constructor do Java tạo. Thêm constructor liên kiểu không đối số có thể xung đột dù file nguồn không có dòng constructor tường minh.
+Also watch zero-argument constructors: a class declaring no constructors may already have an implicit default no-arg constructor generated by Java. Adding a zero-arg inter-type constructor can conflict even though the source file shows no explicit constructor line.
 
-### 3.4. Thay quan hệ type bằng declare parents
+### 3.4. Changing Type Relationships with `declare parents`
 
-Các dạng quan trọng:
+Key forms:
 
 ~~~aspectj
 declare parents: TargetTypePattern implements InterfaceType;
 declare parents: TargetTypePattern extends SuperclassType;
 ~~~
 
-**implements** dùng để làm một kiểu hoặc nhóm kiểu thực hiện thêm interface. **extends** thay đổi quan hệ superclass theo quy tắc và giới hạn hợp lệ của hệ thống kiểu Java/AspectJ; không thể tùy tiện phá bất biến kế thừa hoặc thêm nhiều superclass cho Java class.
+**`implements`** makes a type or group of types additionally implement an interface. **`extends`** modifies superclass relationships within valid Java/AspectJ type-system rules and limits; it cannot arbitrarily break inheritance invariants or give a Java class multiple superclasses.
 
-Một ví dụ:
+Example:
 
 ~~~aspectj
 declare parents: Shipment implements Described;
@@ -129,13 +129,13 @@ public String Shipment.describe() {
 }
 ~~~
 
-Sau khi weave, Shipment thỏa hợp đồng Described. Nếu declare parents thêm interface có method trừu tượng chưa được class hoặc ITD đáp ứng, compiler/weaver có thể báo lỗi. Các giới hạn kiểu, truy cập và tương thích vẫn phải được đáp ứng; declare parents không phải thao tác ép kiểu runtime tùy ý.
+After weaving, `Shipment` satisfies the `Described` contract. If `declare parents` adds an interface with abstract methods not yet fulfilled by the class or an ITD, the compiler/weaver may report an error. Type, access, and compatibility rules must still be met; `declare parents` is not an arbitrary runtime cast.
 
-## 4. Ví dụ chạy độc lập: thêm interface, field và method
+## 4. Standalone Runnable Example: Adding Interface, Field, and Method
 
-Ví dụ sau dùng **code-style AspectJ**, gồm một file Java thuần và một file .aj. Java class không biết đến interface bổ sung trong mã nguồn riêng, nhưng sau compile-time weaving có thể được sử dụng như một Described.
+The example below uses **code-style AspectJ**, consisting of one plain Java file and one `.aj` file. The Java class knows nothing about the added interface in its own source, yet after compile-time weaving it can be used as a `Described`.
 
-### Tệp IntroDemo.java
+### File `IntroDemo.java`
 
 ~~~java
 class Shipment {
@@ -164,7 +164,7 @@ public class IntroDemo {
 }
 ~~~
 
-### Tệp ShipmentIntroduction.aj
+### File `ShipmentIntroduction.aj`
 
 ~~~aspectj
 public aspect ShipmentIntroduction {
@@ -183,11 +183,11 @@ public aspect ShipmentIntroduction {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
-Cần JDK 17+ và bộ công cụ **AspectJ ajc** có hỗ trợ nguồn Java 17. Cần thêm thư viện runtime AspectJ (aspectjrt.jar) của bộ phân phối tương thích. Đặt IntroDemo.java, ShipmentIntroduction.aj, aspectjrt.jar cùng thư mục.
+Requires JDK 17+ and the **AspectJ `ajc`** toolset supporting Java 17 sources. Also requires the AspectJ runtime library (`aspectjrt.jar`) from a compatible distribution. Place `IntroDemo.java`, `ShipmentIntroduction.aj`, and `aspectjrt.jar` in the same directory.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 mkdir -p out
@@ -195,7 +195,7 @@ ajc -17 -classpath aspectjrt.jar -d out IntroDemo.java ShipmentIntroduction.aj
 java -cp out:aspectjrt.jar IntroDemo
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 mkdir out
@@ -203,91 +203,91 @@ ajc -17 -classpath aspectjrt.jar -d out IntroDemo.java ShipmentIntroduction.aj
 java -cp "out;aspectjrt.jar" IntroDemo
 ~~~
 
-**Kết quả chương trình dự kiến khi weaving thành công:**
+**Expected program output upon successful weaving:**
 
 ~~~text
 Shipment:S-7
 reads=1
 ~~~
 
-Giải thích:
+Explanation:
 
-1. File Java gốc chỉ khai báo Shipment, Described và IntroDemo, không khai báo implements hoặc describe() trên Shipment.
-2. Aspect thêm interface Described vào Shipment thông qua declare parents, rồi thêm implementation describe().
-3. Field readCounter được introduce riêng trên mỗi Shipment instance; mỗi lần gọi describe() tăng counter một đơn vị. readCount() trả số lượt đã gọi.
-4. Vì compile-time weaving xử lý cả .java và .aj, compiler có thể type-check phép gán Described described = shipment và lời gọi shipment.readCount().
-5. Nếu chỉ chạy javac trên tệp Java gốc mà không đưa aspect vào quá trình xây dựng, hai tham chiếu này không biên dịch được: Shipment chưa được Java thuần biết là Described và chưa có readCount().
+1. The original Java file declares only `Shipment`, `Described`, and `IntroDemo`, without declaring `implements` or `describe()` on `Shipment`.
+2. The aspect adds interface `Described` to `Shipment` via `declare parents`, then adds the `describe()` implementation.
+3. Field `readCounter` is introduced individually onto each `Shipment` instance; each call to `describe()` increments the counter by one. `readCount()` returns the call count.
+4. Because compile-time weaving processes both `.java` and `.aj`, the compiler can type-check the assignment `Described described = shipment` and the call `shipment.readCount()`.
+5. If `javac` is run on the original Java file alone without including the aspect in the build, these two references fail to compile: plain Java does not yet know `Shipment` is `Described` and does not have `readCount()`.
 
-**Giới hạn xác minh:** môi trường soạn nội dung hiện chưa có lệnh ajc, nên ví dụ và stdout được trình bày như kết quả dự kiến theo ngữ nghĩa AspectJ, không tuyên bố đã biên dịch/weave thực tế tại đây. Khi chạy bài thực hành, dùng ajc -version để xác nhận compiler và kiểm tra lỗi ở terminal trước khi đánh giá kết quả.
+**Verification limitation:** the authoring environment lacks the `ajc` command, so the example and stdout are presented as expected output according to AspectJ semantics, without claiming actual local compilation/weaving was executed here. When running the exercise, use `ajc -version` to confirm the compiler and inspect terminal errors before evaluating output.
 
-### Vì sao đây là static crosscutting?
+### Why Is This Static Crosscutting?
 
-Không có pointcut nào theo dõi thời điểm describe() được gọi để *tạo* method. Method và interface đã hiện diện trong cấu trúc type sau khi weave. Người đọc chỉ mở Shipment.java sẽ không thấy readCount() hoặc implements Described; để hiểu type thực tế phải xem cả ShipmentIntroduction.aj và cấu hình weave.
+No pointcut watches when `describe()` is called in order to *create* the method. The method and interface already exist in the type structure after weaving. A reader opening only `Shipment.java` will not see `readCount()` or `implements Described`; understanding the actual type requires reading both `ShipmentIntroduction.aj` and the weave configuration.
 
-Đây vừa là lợi ích mở rộng hành vi không sửa lớp gốc, vừa là chi phí cần kiểm soát khi thiết kế module.
+This is both the benefit of extending behavior without editing the original class and a cost that must be managed in module design.
 
-## 5. Giới hạn của inter-type declarations
+## 5. Limitations of Inter-Type Declarations
 
-### 5.1. Type phải thuộc tập code được weave
+### 5.1. Target Types Must Belong to the Woven Code Set
 
-Việc một aspect khai báo bổ sung member cho một type không có nghĩa mọi bản triển khai/lớp đã biên dịch đang tồn tại đều tự được sửa. Compiler hoặc weaver phải thật sự nhận và xử lý bytecode/mã của target. Nếu một module khác tải bản Shipment chưa weave, nó không có hợp đồng Described được thêm theo cùng cách.
+An aspect declaring an added member for a type does not mean every existing compiled class/copy automatically gets modified. The compiler or weaver must genuinely receive and process the target's bytecode/source. If another module loads an unwoven copy of `Shipment`, it will not have the `Described` contract added in the same way.
 
-Điều này quan trọng khi các module được build riêng, đóng gói thư viện riêng hoặc có class loader khác nhau. Khi inter-type interface liên quan các implementation, interface và các class triển khai cấp đầu phải nhất quán với bản weave để tránh lỗi runtime do thiếu member.
+This matters when modules are built separately, packaged as separate libraries, or loaded by different class loaders. When an inter-type interface affects implementations, the interface and top-level implementation classes must remain consistent with the woven build to prevent runtime missing-member errors.
 
-### 5.2. Visibility không như viết source trực tiếp trong class
+### 5.2. Visibility Is Not Identical to Writing Directly in Class Source
 
-Member ITD có thể được khai báo public, private hoặc mức mặc định theo các quy tắc AspectJ. Với member private, phạm vi truy cập tương ứng với aspect khai báo; không nên nhầm với private member xuất hiện trực tiếp trong Java source của target. AspectJ không hỗ trợ protected inter-type member theo cùng cú pháp thông thường.
+ITD members can be declared `public`, `private`, or default-package per AspectJ rules. For a `private` member, access scope belongs to the declaring aspect; do not confuse it with a `private` member appearing directly inside the target's Java source. AspectJ does not support `protected` inter-type members with the usual syntax.
 
-Tùy thiết kế, public introduced method sẽ xuất hiện trong API của type đã weave và có thể khiến client phụ thuộc vào aspect. Khi bỏ aspect, hợp đồng API này biến mất. Vì vậy, những API công khai cốt lõi nên được cân nhắc đặt trực tiếp trong module chủ sở hữu thay vì để một aspect tùy chọn introduce.
+Depending on design, a `public` introduced method becomes part of the woven type's API and can cause clients to depend on the aspect. Removing the aspect makes that API contract disappear. Therefore, core public APIs should generally be declared directly in the owning module rather than introduced by an optional aspect.
 
-### 5.3. Xung đột thành viên, kế thừa và metadata
+### 5.3. Member Collisions, Inheritance, and Metadata
 
-Nếu hai aspect introduce cùng public member hoặc một member trùng với target class, có thể phát sinh lỗi ambiguity/conflict. Với declare parents, Java chỉ có single inheritance cho class; quan hệ superclass/interface phải hợp lệ. Một interface mới cũng có thể thêm nghĩa vụ triển khai methods.
+If two aspects introduce the same `public` member or one colliding with the target class, ambiguity/conflict errors can occur. For `declare parents`, Java supports only single inheritance for classes; superclass/interface relationships must remain valid. Adding an interface may also introduce obligations to implement methods.
 
-Thêm field có state tạo trách nhiệm khởi tạo và thread-safety. Dữ liệu serialize từ class sau weave có thể khác so với class chưa weave. Những thay đổi như vậy cần được quản lý như thay đổi kiểu/API, có kiểm thử tương thích.
+Adding stateful fields creates initialization and thread-safety responsibilities. Serialized data from woven classes can differ from unwoven classes. Such changes must be managed like type/API changes, with compatibility testing.
 
-### 5.4. Không dùng ITD để che giấu thay đổi domain lớn
+### 5.4. Do Not Use ITDs to Hide Major Domain Changes
 
-Một introduced method tiện ích như describe() có thể giúp giảm boilerplate. Nhưng introduce các nghiệp vụ cốt lõi như calculateBalance(), transferOwnership() hoặc commitPayment() từ bên ngoài module domain có thể khiến bất biến bị phân tán. Người bảo trì khó biết logic quan trọng đang ở đâu và ai sở hữu nó.
+A utility introduced method like `describe()` can reduce boilerplate. However, introducing core business operations such as `calculateBalance()`, `transferOwnership()`, or `commitPayment()` from outside the domain module scatters invariants. Maintainers struggle to see where critical logic lives and who owns it.
 
-Cần cân nhắc trước khi dùng ITD:
+Consider before using ITDs:
 
-- Ai sở hữu contract mà member mới thực hiện?
-- Việc đổi hoặc bỏ aspect có phá API của module không?
-- Client có phải biết về kiểu đã weave để biên dịch không?
-- Có thể dùng một adapter/decorator hoặc interface khai báo trực tiếp dễ hiểu hơn không?
-- Mức độ truy cập vào state của type có tạo coupling với implementation nội bộ không?
+- Who owns the contract the new member implements?
+- Would changing or removing the aspect break a module's API?
+- Must clients know about the woven type just to compile?
+- Would an adapter/decorator or explicitly declared interface be clearer?
+- Does accessing the type's state create coupling to internal implementation?
 
-ITD phù hợp khi thay đổi cấu trúc thật sự là một chính sách crosscutting tĩnh, tập target được kiểm soát và quá trình weaving là phần bắt buộc của build.
+ITDs fit when structural change is genuinely a static cross-cutting policy, the target set is controlled, and weaving is a mandatory part of the build.
 
-## 6. Kiểm tra quy tắc kiến trúc trong bước xây dựng
+## 6. Checking Architectural Rules at Build Time
 
-AspectJ cung cấp hai khai báo:
+AspectJ provides two declarations:
 
 ~~~aspectj
 declare warning: PointcutExpression : "message";
 declare error: PointcutExpression : "message";
 ~~~
 
-Chúng yêu cầu compiler/weaver đưa ra cảnh báo hoặc lỗi khi phát hiện **join point có khả năng tồn tại** và khớp pointcut. Thay vì chờ đến runtime, build có thể phát hiện một đường phụ thuộc không hợp lệ trong mã.
+They instruct the compiler/weaver to emit a warning or error whenever a **potentially reachable join point** matches the pointcut. Rather than waiting until runtime, the build can detect an illegal dependency path in code.
 
-Ví dụ chính sách: tầng giao diện chỉ được gọi tầng use case; không được gọi trực tiếp Repository.save(). Nếu một vị trí gọi từ ViewLayer tới Repository.save() xuất hiện trong code được weave, declare error sẽ chặn build.
+Policy example: the UI layer may only call the use-case layer; it must not call `Repository.save()` directly. If a call site from `ViewLayer` to `Repository.save()` appears in woven code, `declare error` fails the build.
 
-### Điểm quan trọng về thời điểm kiểm tra
+### Key Points About Check Timing
 
-- **declare warning**: báo một vi phạm cần xem xét; chính sách build có thể quyết định cảnh báo có đủ để chặn pipeline không.
-- **declare error**: báo lỗi compile/weave đối với join point bị chọn; build phải được xem là không hợp lệ.
-- Pointcut kiểm tra được ở bước này phải dựa trên những yếu tố có thể quyết định tĩnh như kinded/scoping pointcuts: call(...), execution(...), within(...), withincode(...).
-- Không thể yêu cầu declare error/warning ra quyết định dựa vào các yếu tố hoàn toàn runtime như cflow, cflowbelow, this, target, args, if. Những điều kiện này chỉ biết khi chương trình chạy nên không phù hợp để làm căn cứ compile-time check.
-- Kiểm tra này chỉ bao phủ các join point **có mặt trong mã mà compiler/weaver nhìn thấy** và chọn được bằng pointcut. Nó không tự kiểm tra mọi module ngoài scope weaving hoặc lời gọi động/reflection tùy ý.
+- **`declare warning`**: reports a violation for review; build policy can decide whether warnings fail the pipeline.
+- **`declare error`**: reports a compile/weave error for selected join points; the build must be treated as invalid.
+- Pointcuts checked at this stage must rely on statically determinable factors such as kinded/scoping pointcuts: `call(...)`, `execution(...)`, `within(...)`, `withincode(...)`.
+- You cannot ask `declare error`/`warning` to decide based on purely runtime factors such as `cflow`, `cflowbelow`, `this`, `target`, `args`, or `if`. Those conditions are known only when the program runs and are unsuitable as compile-time checks.
+- These checks cover only join points **present in code seen by the compiler/weaver** and selectable by the pointcut. They do not automatically inspect modules outside weaving scope or arbitrary dynamic/reflective calls.
 
-Điều này là **ràng buộc cấu trúc** chứ không phải thay thế kiểm thử nghiệp vụ, kiểm soát truy cập runtime hay phân tích bảo mật toàn diện.
+This is a **structural constraint**, not a replacement for business testing, runtime access control, or comprehensive security analysis.
 
-## 7. Ví dụ quy tắc declare error: không đi tắt tầng kiến trúc
+## 7. `declare error` Rule Example: Preventing Architectural Layer Bypass
 
-Giả định hệ thống có ba kiểu: Repository, UseCase và ViewLayer. ViewLayer chỉ gọi UseCase; UseCase mới gọi Repository.
+Assume a system has three types: `Repository`, `UseCase`, and `ViewLayer`. `ViewLayer` calls only `UseCase`; `UseCase` calls `Repository`.
 
-### Tệp BoundaryDemo.java
+### File `BoundaryDemo.java`
 
 ~~~java
 class Repository {
@@ -330,7 +330,7 @@ public class BoundaryDemo {
 }
 ~~~
 
-### Tệp ArchitectureRules.aj
+### File `ArchitectureRules.aj`
 
 ~~~aspectj
 public aspect ArchitectureRules {
@@ -344,15 +344,15 @@ public aspect ArchitectureRules {
 }
 ~~~
 
-Giải thích các biểu thức:
+Explanation of the expressions:
 
-- **call(* Repository.save(..))** chọn các vị trí gọi bất kỳ phương thức save có bất kỳ danh sách tham số phù hợp trong kiểu Repository, với return type bất kỳ.
-- **within(ViewLayer)** yêu cầu vị trí gọi được khai báo trong mã của ViewLayer.
-- Phép **&&** bắt buộc cả hai điều kiện cùng đúng.
-- Vì mã hợp lệ chỉ gọi repository.save() từ UseCase.execute(), quy tắc cấm ở ViewLayer **không match**.
-- declare warning thứ hai cho biết cách biểu diễn cảnh báo, nhưng ở bản code hợp lệ BoundaryDemo không gọi trực tiếp Repository.save(), nên nó cũng không match.
+- **`call(* Repository.save(..))`** selects call sites to any method `save` with any matching parameter list on type `Repository`, with any return type.
+- **`within(ViewLayer)`** requires the call site to be declared inside `ViewLayer`'s code.
+- **`&&`** requires both conditions to hold together.
+- Because valid code calls `repository.save()` only from `UseCase.execute()`, the forbidden rule on `ViewLayer` **does not match**.
+- The second `declare warning` shows how to express a warning, yet in the valid code `BoundaryDemo` does not call `Repository.save()` directly, so it also does not match.
 
-### Biên dịch bản hợp lệ
+### Compiling the Valid Version
 
 ~~~bash
 mkdir -p out
@@ -360,13 +360,13 @@ ajc -17 -classpath aspectjrt.jar -d out BoundaryDemo.java ArchitectureRules.aj
 java -cp out:aspectjrt.jar BoundaryDemo
 ~~~
 
-**Stdout chương trình dự kiến:**
+**Expected program stdout:**
 
 ~~~text
 stored:OK
 ~~~
 
-Để minh họa quy tắc bị vi phạm, thay riêng thân ViewLayer.submit() bằng đoạn sau rồi biên dịch lại:
+To demonstrate rule violation, replace the body of `ViewLayer.submit()` with the following snippet and recompile:
 
 ~~~java
 void submit(String value) {
@@ -375,21 +375,21 @@ void submit(String value) {
 }
 ~~~
 
-Đây là **đoạn thay thế minh họa**, không phải một tệp đầy đủ. Khi compiler/weaver nhìn thấy lời gọi Repository.save() bên trong ViewLayer, điểm call khớp cả hai phần của declare error. Build phải thất bại với thông điệp được khai báo:
+This is an **illustrative replacement snippet**, not a complete file. When the compiler/weaver sees the `Repository.save()` call inside `ViewLayer`, the call site matches both parts of `declare error`. The build must fail with the declared message:
 
 ~~~text
 ViewLayer must call UseCase, not Repository.save
 ~~~
 
-**Không khẳng định toàn bộ console output đúng hệt một dòng:** định dạng thông báo lỗi, file/line, warning và mã lỗi phụ thuộc phiên bản/cấu hình ajc. Dòng trên là **phần thông điệp được khai báo**, không phải mô phỏng nguyên văn một phiên biên dịch đã chạy.
+**Do not assert the entire console output matches a single exact line:** error message formatting, file/line info, warnings, and exit codes depend on the `ajc` version/configuration. The line above is the **declared message portion**, not a verbatim transcript of an executed compiler session.
 
-Điểm nổi bật: dù submit() chưa được thực thi trong thử nghiệm, một **lời gọi vi phạm có khả năng tồn tại trong mã được weave** đã đủ để declare error phát hiện. Kiểm tra ở đây không phải đánh giá biến value có bằng "OK" hay không; nó đánh giá vị trí phụ thuộc cấu trúc.
+Notable point: even if `submit()` is never executed at runtime, a **violating call merely existing in woven code** suffices for `declare error` to detect it. The check does not evaluate whether `value` equals `"OK"`; it evaluates the structural dependency location.
 
-## 8. Viết pointcut kiến trúc chính xác và dễ duy trì
+## 8. Writing Accurate and Maintainable Architectural Pointcuts
 
-### 8.1. Chọn call thay vì execution để kiểm tra bên gọi
+### 8.1. Choose `call` Rather Than `execution` to Inspect Callers
 
-Nếu câu hỏi là “module A **có gọi** API của module B không?”, pointcut thường kết hợp **call(...)** với **within(...)** hoặc **withincode(...)** để xác định **vị trí bên gọi**.
+If the question is "does module A **call** module B's API?", pointcuts typically combine **`call(...)`** with **`within(...)`** or **`withincode(...)`** to identify the **caller side**.
 
 ~~~aspectj
 declare error:
@@ -398,130 +398,130 @@ declare error:
     : "UI must not call storage directly";
 ~~~
 
-Đây là **mảnh cú pháp minh họa** với package/kiểu giả định data.Repository và ui... Dấu **+** sau type pattern bao gồm các subtype tương ứng; cần kiểm tra pattern so với chữ ký thực của call join point. Đừng sử dụng riêng execution(* Repository.save(..)) để suy ra ai đã gọi; execution chọn thân phương thức, không chỉ ra đường phụ thuộc từ UI.
+This is an **illustrative syntax fragment** with hypothetical packages/types `data.Repository` and `ui..*`. The **`+`** after a type pattern includes corresponding subtypes; check the pattern against the actual signature of the call join point. Do not use `execution(* Repository.save(..))` alone to infer who called it; `execution` selects the method body, not the dependency path from UI.
 
-Nếu muốn cấm một method trong chính module B không được thực thi, execution và within có thể phù hợp hơn. Phải xác định trước **loại sự vi phạm muốn phát hiện**.
+If you want to forbid a method inside module B itself from being executed, `execution` and `within` may fit better. First identify **which kind of violation you want to detect**.
 
-### 8.2. Giới hạn theo module/package
+### 8.2. Restrict by Module/Package
 
-Một quy tắc chọn toàn bộ project có thể bắt cả test, công cụ quản trị hoặc package được phép có ngoại lệ. Dùng within(module..*) hoặc những kiểu được chỉ định rõ để mô tả đúng phạm vi. Nếu có ngoại lệ hợp lệ, biểu diễn chúng tường minh, ví dụ loại trừ package bootstrap có trách nhiệm ghép mô-đun. Nhưng ngoại lệ quá rộng làm quy tắc mất giá trị.
+A rule targeting the entire project might catch tests, admin tools, or packages allowed legitimate exceptions. Use `within(module..*)` or explicitly named types to describe exact scope. Where valid exceptions exist, express them explicitly—for example, excluding a bootstrap package responsible for wiring modules. Yet overly broad exceptions strip the rule of value.
 
-Thay đổi package, di chuyển lớp hoặc chuyển từ lời gọi trực tiếp sang reflection có thể thay đổi tập match mà không đổi mục đích của code. Vì vậy mỗi rule cần có kiểm thử dương và âm: một mẫu hợp lệ được chấp nhận, một mẫu sai bị phát hiện.
+Renaming packages, moving classes, or switching from direct calls to reflection can change the matched set without changing the code's intent. Therefore every rule needs positive and negative tests: a valid pattern is accepted, and an invalid pattern is caught.
 
-### 8.3. Quy tắc không nên dựa vào trạng thái runtime
+### 8.3. Rules Should Not Depend on Runtime State
 
-Ví dụ muốn cấm “người không có quyền ADMIN gọi save()” là **kiểm tra runtime authorization**; không thể dùng declare error để quyết định từ quyền của người dùng đang đăng nhập. Tương tự, liệu lời gọi xử lý sai dữ liệu, ghi trùng DB hay vượt hạn mức là câu hỏi runtime/domain.
+For instance, wanting to forbid "users without the ADMIN role from calling `save()`" is a **runtime authorization check**; `declare error` cannot decide based on the logged-in user's role. Similarly, whether a call handles bad data, writes duplicate DB rows, or exceeds a quota is a runtime/domain question.
 
-Có thể dùng declare error để cấm **cấu trúc truy cập** trực tiếp đến API lưu dữ liệu, còn policy và dữ liệu nghiệp vụ vẫn phải được kiểm tra ở ranh giới thực thi phù hợp.
+You can use `declare error` to forbid **structural access** directly to a persistence API, while policy and business data must still be checked at an appropriate execution boundary.
 
-## 9. Những điểm thường bị bỏ sót khi dùng ITD và declare rule
+## 9. Frequently Overlooked Points When Using ITDs and `declare` Rules
 
-### 9.1. Khả năng hiểu hành vi từ mã nguồn
+### 9.1. Understanding Behavior from Source Code
 
-Mở riêng Shipment.java không thấy interface/method mới; mở ViewLayer.java cũng chưa biết build bị chặn bởi quy tắc của ArchitectureRules. Muốn hiểu đầy đủ cần đọc thêm aspect và cấu hình build xác định tập weave.
+Opening `Shipment.java` alone does not show the new interface/method; opening `ViewLayer.java` alone does not show that the build is blocked by `ArchitectureRules`. Full understanding requires also reading the aspects and the build configuration defining the weave set.
 
-Nên lưu một **bản đồ khai báo tĩnh** ở nơi dễ tìm:
+Keep a **static declaration map** in an easy-to-find place:
 
-| Target / vùng mã | Aspect áp dụng | Thay đổi hoặc quy tắc | Bằng chứng cần kiểm thử |
+| Target / Code Region | Applied Aspect | Change or Rule | Verification Evidence Needed |
 | --- | --- | --- | --- |
-| Shipment | ShipmentIntroduction | Implements Described, describe(), readCounter, readCount() | Sau weaving có type/method và hành vi đúng |
-| ViewLayer -> Repository | ArchitectureRules | declare error nếu gọi save trực tiếp | Mẫu sai không biên dịch |
-| EntryPoint -> Repository | ArchitectureRules hoặc quy tắc tương tự | Có thể cảnh báo đường gọi cần xem xét | Mẫu hợp lệ và mẫu vi phạm đều được kiểm tra |
-| Type hierarchy | declare parents | Thêm superinterface/superclass hợp lệ | Không có xung đột kiểu và API |
+| `Shipment` | `ShipmentIntroduction` | Implements `Described`, `describe()`, `readCounter`, `readCount()` | After weaving, type/methods exist and behave right |
+| `ViewLayer -> Repository` | `ArchitectureRules` | `declare error` on direct `save` call | Invalid sample fails compilation |
+| `EntryPoint -> Repository` | `ArchitectureRules` or similar rule | May warn on call paths needing review | Both valid and violating samples tested |
+| Type hierarchy | `declare parents` | Adds valid superinterface/superclass | No type or API conflicts |
 
-Bảng chỉ là mô hình minh họa; project thực phải ghi đúng tên type, phạm vi weaving và điều kiện kích hoạt.
+The table is an illustrative template; real projects must record exact type names, weaving scope, and activation conditions.
 
-### 9.2. Compile-time weaving so với load-time weaving
+### 9.2. Compile-Time Weaving vs. Load-Time Weaving
 
-Các inter-type declarations và declare checks đòi hỏi compiler hoặc weaver thực sự nhìn thấy type/join point liên quan. Với **compile-time weaving**, nhiều vi phạm có thể được phát hiện trong quá trình build, phù hợp với mục tiêu chặn pull request sai kiến trúc. Với **load-time weaving**, một số thao tác phát hiện có thể xảy ra khi class được load; không được tự tuyên bố tất cả vi phạm đều đã được chứng minh ở bước build nếu chỉ weaving lúc runtime.
+Inter-type declarations and `declare` checks require the compiler or weaver to actually see the relevant types/join points. With **compile-time weaving**, many violations are caught during the build, fitting the goal of blocking architecturally invalid pull requests. With **load-time weaving**, some detections may happen only when classes load; do not claim all violations were proven at build time if weaving occurs only at runtime.
 
-Nếu yêu cầu “build xanh đồng nghĩa không tồn tại lời gọi cấm”, cần bảo đảm quy tắc và toàn bộ tập class liên quan được đưa vào bước kiểm tra lúc build, không chỉ phân phối aspect jar và chờ runtime.
+If the requirement is "a green build means no forbidden calls exist," ensure rules and the entire relevant class set participate in the build-time check, rather than just shipping an aspect JAR and waiting for runtime.
 
-### 9.3. Các đường ngoài phạm vi weaving
+### 9.3. Paths Outside Weaving Scope
 
-Compiler không thể kết luận mọi thứ về mã không được weave, class được tạo động, native call, reflection hoặc dịch vụ chạy ở nơi khác. Một policy về phụ thuộc xuyên module có thể cần thêm module dependency rules, code review hoặc static analysis phù hợp. Không dùng declare error như lời bảo đảm bảo mật tuyệt đối.
+The compiler cannot conclude everything about unwoven code, dynamically generated classes, native calls, reflection, or services running elsewhere. A cross-module dependency policy may also need module dependency rules, code reviews, or appropriate static analysis. Never treat `declare error` as an absolute security guarantee.
 
-### 9.4. Xung đột với Java type system
+### 9.4. Conflicts with the Java Type System
 
-ITD tạo thêm API phải hợp lệ với Java: kiểu tham số/return, visibility, interface contract, field/method conflict, kế thừa và initialization. Compiler là công cụ phản hồi sớm, nhưng vẫn cần kiểm thử hành vi và tương thích binary. Nếu dùng JPMS, exports/opens và class loading cũng ảnh hưởng phạm vi tích hợp; không mở bừa package riêng tư chỉ để weaving thuận tiện.
+ITDs adding APIs must be valid in Java: parameter/return types, visibility, interface contracts, field/method conflicts, inheritance, and initialization. The compiler provides early feedback, yet behavioral and binary compatibility tests are still needed. Under JPMS, `exports`/`opens` and class loading also affect integration scope; do not open private packages indiscriminately just for convenient weaving.
 
-### 9.5. Dùng warning có chủ đích
+### 9.5. Using Warnings Purposefully
 
-Warning thích hợp cho quá trình chuyển đổi một kiến trúc cũ, theo dõi API sắp loại bỏ hoặc báo đường gọi không mong muốn nhưng chưa thể sửa tất cả ngay. Error phù hợp với bất biến kiến trúc đã được thống nhất. Cần có chủ sở hữu rule, mô tả khắc phục rõ ràng, kiểm soát ngoại lệ và nâng warning thành error khi đủ điều kiện.
+Warnings suit migrating a legacy architecture, tracking soon-to-be-deprecated APIs, or flagging undesired call paths that cannot all be fixed immediately. Errors suit agreed architectural invariants. Each rule needs an owner, clear remediation guidance, controlled exceptions, and promotion from warning to error once ready.
 
-## 10. Thiết kế và kiểm thử các ràng buộc
+## 10. Designing and Testing Constraints
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định contract:** kiểu nào cần nhận member/interface mới? Biên giới module nào không được vượt?
-2. **Viết rule theo ngôn ngữ cấu trúc:** quan hệ type cho declare parents; điểm gọi/định nghĩa cụ thể cho declare error/warning.
-3. **Lắp đúng build:** compile/weave cả code cần sửa kiểu lẫn phần cần kiểm tra; xem thông báo compiler.
-4. **Kiểm thử mẫu hợp lệ:** class đã weave gọi được member ITD, luồng hợp lệ không bị declare error bắt nhầm.
-5. **Kiểm thử mẫu sai:** tạo một lời gọi trực tiếp bị cấm và bảo đảm bước build báo lỗi; tránh để mẫu sai nằm trong nguồn ứng dụng chính.
-6. **Kiểm tra API:** introduced members có visibility/kiểu ổn định, không xung đột với code đang có.
-7. **Kiểm tra runtime:** chức năng thật chạy đúng, aspect không đưa state nguy hiểm hoặc lỗi init.
-8. **Tự động hóa:** đưa bước weave/rule-check vào build/CI; nếu có module mới, phải biết nó có được bao phủ không.
-9. **Rà soát refactor:** đổi package, tên type hay dependency có làm pattern mất tác dụng hoặc chọn thêm type không mong muốn không?
-10. **Tài liệu hóa:** ghi owner, phạm vi, thông điệp lỗi và cách sửa vi phạm.
+1. **Define the contract:** which types need new members/interfaces? Which module boundaries must not be crossed?
+2. **Write rules in structural language:** type relationships for `declare parents`; specific call/definition points for `declare error`/`warning`.
+3. **Wire the build properly:** compile/weave both the code whose types change and the code to check; inspect compiler messages.
+4. **Test valid samples:** woven classes can call ITD members, and valid flows are not falsely flagged by `declare error`.
+5. **Test invalid samples:** create a forbidden direct call and verify the build fails; keep invalid samples out of main application sources.
+6. **Verify API:** introduced members have stable visibility/types and do not collide with existing code.
+7. **Test runtime:** real functionality works properly; aspects introduce no dangerous state or initialization bugs.
+8. **Automate:** put the weave/rule-check step into build/CI; when new modules are added, verify whether they are covered.
+9. **Audit refactors:** could package renames, type renames, or dependency changes break pattern matching or catch unwanted types?
+10. **Document:** record owner, scope, error message, and how to fix violations.
 
-Đối với mỗi declare error nên giữ một phép thử **negative compilation** riêng: nguồn sai phải bị compiler từ chối. Một bài kiểm thử chỉ chạy khi compile thành công không chứng minh rule sẽ chặn được vi phạm. Ngược lại, nếu compiler báo lỗi vì source Java sai cú pháp chứ không vì declare error, bài kiểm thử cũng chưa có giá trị; phải đối chiếu thông điệp mong đợi.
+For every `declare error`, maintain a dedicated **negative compilation** test: invalid source must be rejected by the compiler. A test that runs only when compilation succeeds does not prove the rule blocks violations. Conversely, if the compiler fails due to invalid Java syntax rather than `declare error`, the test is also invalid; match against the expected message.
 
-## 11. Phân biệt kiểm tra build với các chính sách runtime
+## 11. Distinguishing Build Checks from Runtime Policies
 
-| Nhu cầu | Công cụ/phạm vi thích hợp | Vì sao |
+| Need | Suitable Tool / Scope | Why |
 | --- | --- | --- |
-| Bổ sung method/interface cho một type được weave | Inter-type declaration, declare parents | Thay cấu trúc type tĩnh |
-| Cấm UI gọi Repository trực tiếp | declare error trên call + within | Vị trí gọi có thể nhận diện khi build |
-| Cảnh báo API cũ còn được gọi | declare warning | Nhắc refactor dần |
-| Kiểm tra quyền của người dùng đang đăng nhập | Runtime authorization/advice tại biên giới tin cậy | Chủ thể/quyền thay đổi ở runtime |
-| Đo thời gian của một lần gọi | Advice + đồng hồ monotonic | Duration chỉ tồn tại khi thực thi |
-| Quyết định đơn hàng có hợp lệ hay không | Domain logic | Phụ thuộc dữ liệu/trạng thái nghiệp vụ |
-| Kiểm tra mọi module tuân thủ dependency direction | Rule AspectJ nếu các join point được bao phủ; có thể thêm dependency/static checks | Không phải mọi phụ thuộc đều là method-call join point |
-| Đảm bảo code không lộ dữ liệu ở mọi nhánh | Kiểm thử bảo mật, policy và các kiểm soát khác | declare error không phân tích toàn bộ trạng thái runtime |
+| Add method/interface to a woven type | Inter-type declaration, `declare parents` | Alters static type structure |
+| Forbid UI from calling Repository directly | `declare error` on `call` + `within` | Call site can be identified at build time |
+| Warn on legacy API still being called | `declare warning` | Prompts gradual refactoring |
+| Check logged-in user's permission | Runtime authorization/advice at trusted boundary | Principal/permissions vary at runtime |
+| Measure duration of a call | Advice + monotonic clock | Duration exists only during execution |
+| Decide whether an order is valid | Domain logic | Depends on business data/state |
+| Verify all modules obey dependency direction | AspectJ rules if join points are covered; add dependency/static checks as needed | Not every dependency is a method-call join point |
+| Ensure code never leaks data on any branch | Security testing, policies, and other controls | `declare error` does not analyze full runtime state |
 
-Không dùng ITD để thêm “thành công nghiệp vụ” vào một kiểu mà không xác định owner và contract. Không dùng declare error để suy ra rằng một người dùng cụ thể có quyền cập nhật bản ghi cụ thể. Kỹ thuật tĩnh làm tốt việc mô tả **cấu trúc**, còn yêu cầu runtime cần điểm kiểm tra runtime tương ứng.
+Do not use ITDs to add "business success" to a type without defining owner and contract. Do not use `declare error` to infer that a specific user is authorized to update a specific record. Static techniques excel at describing **structure**, while runtime requirements need corresponding runtime checks.
 
-## 12. Các lỗi hay gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ ITD là advice chạy mỗi lần gọi | Hiểu sai khi nào method/field xuất hiện | Phân biệt thay đổi type tĩnh và chạy advice động |
-| Dùng javac thuần cho chương trình có .aj | Compiler không biết cú pháp/kết quả weave | Dùng ajc hoặc bước weaving tương đương |
-| Chỉ weave aspect, không weave target | Type triển khai không có member mới | Đưa target vào phạm vi weaving |
-| Introduce method trùng chữ ký | Lỗi thành viên hoặc ambiguity | Kiểm tra API và các aspect khác |
-| Thêm constructor không đối số trùng default | Xung đột constructor | Xem cả constructor do Java tạo ngầm |
-| Gán final field của target từ introduced constructor | Không hợp lệ | Khởi tạo trong owner hoặc dùng thiết kế khác |
-| Dùng private ITD như private của target source | Hiểu sai phạm vi truy cập | Đọc visibility theo aspect khai báo |
-| Dùng target/args/cflow trong declare error | Không thể quyết định thuần ở build time | Chọn PCD tĩnh: call/execution/within... |
-| Dùng execution để phát hiện “UI gọi DB” | Không biết nguồn lời gọi | Dùng call kết hợp within phía UI |
-| Để rule chỉ chạy ở load time nhưng khẳng định build chặn | Vi phạm có thể chỉ phát hiện khi chạy | Xác định compile-time weaving/check trong CI |
-| Rule match quá rộng | Vi phạm giả, build bị chặn không cần thiết | Giới hạn type/package và kiểm thử ngoại lệ |
-| Không có bài thử vi phạm | Rule có thể ngừng match sau refactor | Negative compilation test |
-| Introduce state không đồng bộ | Race trên field giữa nhiều luồng | Xem thread-safety của member mới |
-| Thay đổi public API qua aspect tùy chọn | Client phụ thuộc vào member có thể biến mất | Xem ITD là phần bắt buộc hoặc khai báo API trực tiếp |
+| Thinking ITD is advice running on every call | Misunderstands when methods/fields appear | Distinguish static type changes from dynamic advice execution |
+| Using plain `javac` for programs with `.aj` | Compiler lacks syntax/weave results | Use `ajc` or an equivalent weaving step |
+| Weaving only aspect, not target | Target type lacks new members | Include targets in weaving scope |
+| Introducing a method with a colliding signature | Member error or ambiguity | Inspect API and other aspects |
+| Adding zero-arg constructor colliding with default | Constructor conflict | Account for Java's implicit default constructor |
+| Assigning target's `final` field from introduced constructor | Invalid | Initialize in owner or use another design |
+| Treating `private` ITD like `private` in target source | Misunderstands access scope | Read visibility relative to declaring aspect |
+| Using `target`/`args`/`cflow` in `declare error` | Cannot be decided purely at build time | Choose static PCDs: `call`/`execution`/`within`... |
+| Using `execution` to detect "UI calling DB" | Does not identify caller source | Use `call` combined with `within` on UI side |
+| Running rules only at load time while claiming build blocks | Violations may appear only when run | Configure compile-time weaving/checks in CI |
+| Rule matches too broadly | False positives, needless build failures | Narrow types/packages and test exceptions |
+| Lacking violation tests | Rule may silently stop matching after refactor | Negative compilation test |
+| Introducing unsynchronized state | Races on field across threads | Address thread safety of new members |
+| Changing public API via optional aspect | Clients depend on members that can vanish | Treat ITD as mandatory or declare API directly |
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-**Bài 1.** Một class Report có code cũ, cần implement interface Identifiable và cung cấp method id(). Hãy nêu cách dùng declare parents và inter-type method; nếu Report đã có method id() không tương thích, điều gì có thể xảy ra?
+**Exercise 1.** A legacy class `Report` needs to implement interface `Identifiable` and provide method `id()`. Explain how to use `declare parents` and an inter-type method; if `Report` already has an incompatible `id()` method, what can happen?
 
-**Bài 2.** Một field counter được introduce dưới dạng private int Report.counter = 0. Field đó thuộc mỗi object Report hay là state chung của aspect? Khi nhiều luồng tăng counter, cần xét điều gì?
+**Exercise 2.** A counter field is introduced as `private int Report.counter = 0`. Does that field belong to each `Report` object or is it shared aspect state? When multiple threads increment `counter`, what must be considered?
 
-**Bài 3.** Tại sao dùng declare error: call(* Repository.save(..)) && within(ViewLayer) có thể chặn vi phạm trước lúc chạy, còn điều kiện “người gọi có role ADMIN” không thể được quyết định tương tự ở build time?
+**Exercise 3.** Why can `declare error: call(* Repository.save(..)) && within(ViewLayer)` block violations before runtime, whereas the condition "caller has role ADMIN" cannot be decided the same way at build time?
 
-**Bài 4.** Build chỉ sử dụng javac cho IntroDemo.java và không weave ShipmentIntroduction.aj. Dự đoán lỗi kiểu nào sẽ xảy ra, và vì sao?
+**Exercise 4.** A build uses only `javac` on `IntroDemo.java` without weaving `ShipmentIntroduction.aj`. Predict what kind of errors will occur, and why?
 
-**Bài 5.** Một thư viện thứ ba không được đưa vào compiler/weaver nhưng có đường gọi vi phạm. Build sạch có đủ chứng minh quy tắc kiến trúc toàn hệ thống đã đạt không? Nêu bước cần bổ sung.
+**Exercise 5.** A third-party library is not passed to the compiler/weaver yet contains a violating call path. Does a clean build suffice to prove the system-wide architectural rule is met? State what step must be added.
 
-**Định hướng trả lời:** (1) declare parents: Report implements Identifiable và method ITD tương thích hợp đồng; thành viên xung đột gây lỗi. (2) Field instance trên từng Report; ++ không tự an toàn với concurrency. (3) Quy tắc call/within là cấu trúc tĩnh, role của user là dữ liệu runtime. (4) Java thuần không biết các thành viên và quan hệ được introduce, nên các tham chiếu sẽ không compile. (5) Không; phải mở rộng phạm vi weaving/check hoặc dùng thêm công cụ phân tích phụ thuộc phù hợp.
+**Guided answers:** (1) `declare parents: Report implements Identifiable` and a contract-compatible ITD method; conflicting members cause an error. (2) Instance field per `Report` object; `++` is not automatically concurrency-safe. (3) The `call`/`within` rule is static structure, while user role is runtime data. (4) Plain Java does not know the introduced members and relationships, so those references fail to compile. (5) No; expand weaving/check scope or add an appropriate dependency-analysis tool.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Inter-type declarations** thay đổi cấu trúc type: method, field, constructor và quan hệ kế thừa/interface.
-- **declare parents** mô tả việc thêm extends/implements nhưng vẫn chịu ràng buộc của hệ thống kiểu.
-- **declare error/warning** mô tả quy tắc join point tĩnh để compiler/weaver cảnh báo hoặc chặn.
-- Với ranh giới **bên gọi -> bên nhận**, hãy xét **call(...) && within(...)** trước khi chọn execution(...).
-- Điều kiện phụ thuộc runtime như **this, target, args, cflow, if** không phù hợp làm bộ lọc của declare error/warning.
-- Tính hiệu lực phụ thuộc vào **tập class thực sự được weave** và thời điểm weaving; build rule chỉ mạnh bằng phạm vi kiểm tra của nó.
-- Mọi thay đổi API qua ITD và mọi rule build cần owner, kiểm thử dương/âm và tài liệu hóa.
+- **Inter-type declarations** alter type structure: methods, fields, constructors, and inheritance/interface relationships.
+- **`declare parents`** expresses adding `extends`/`implements` while remaining subject to type-system constraints.
+- **`declare error`/`warning`** express static join point rules for the compiler/weaver to warn on or block.
+- For **caller -> receiver** boundaries, consider **`call(...) && within(...)`** before choosing `execution(...)`.
+- Runtime-dependent conditions such as **`this`, `target`, `args`, `cflow`, `if`** are unsuitable as filters for `declare error`/`warning`.
+- Effectiveness depends on **which classes are actually woven** and when weaving occurs; a build rule is only as strong as its inspection scope.
+- Every API change via ITD and every build rule needs an owner, positive/negative tests, and documentation.
 
-**Kết luận:** AspectJ có thể tổ chức không chỉ hành vi xuyên suốt lúc chạy mà còn cấu trúc type và quy tắc kiến trúc tại thời điểm xây dựng. Dùng ITD khi cần một thay đổi cấu trúc được quản lý rõ, và dùng declare error/warning để chuyển những ranh giới phụ thuộc có thể xác định tĩnh thành phản hồi compiler. Kết hợp với kiểm thử và phạm vi weaving đầy đủ, chương trình dễ bảo trì hơn và lỗi kiến trúc được phát hiện sớm.
+**Conclusion:** AspectJ can organize not only cross-cutting runtime behavior but also type structure and architectural rules at build time. Use ITDs when a clearly governed structural change is needed, and use `declare error`/`warning` to turn statically determinable dependency boundaries into compiler feedback. Combined with testing and complete weaving scope, programs become easier to maintain and architectural violations are caught early.

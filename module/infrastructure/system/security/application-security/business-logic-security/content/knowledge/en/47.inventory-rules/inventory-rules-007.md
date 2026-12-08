@@ -1,54 +1,54 @@
-# Kiểm toán biến động tồn kho (Inventory movement audit)
+# Inventory movement audit
 
-Một hệ thống có thể xác thực đúng người dùng và vẫn bị lạm dụng nếu cho phép xuất hàng hai lần cho cùng một lệnh, giữ hàng của kho khác hoặc sửa trực tiếp số dư mà không để lại căn cứ. Kiểm toán biến động tồn kho giúp trả lời: **Tồn kho đã thay đổi thế nào, do nghiệp vụ nào, ai thực hiện và thay đổi đó có hợp lệ không?**
+A system can authenticate users accurately and still be abused if it lets stock be shipped twice for one order, reserves stock from another warehouse, or directly edits balances without leaving any basis. Inventory movement auditing answers: **How did inventory change, by which business operation, who performed it, and was that change valid?**
 
-Trong chương **Inventory Rules**, chủ đề này liên kết các quy tắc tồn kho với quyền theo đối tượng, state machine, transaction và idempotency. Đây là một phần của bảo mật logic nghiệp vụ: bảo vệ quá trình thay đổi hàng hóa và khả năng giải trình của hệ thống, thay vì chỉ ghi lại các yêu cầu HTTP.
+In the **Inventory Rules** chapter, this topic connects inventory rules with object-level permissions, state machines, transactions, and idempotency. It is part of business logic security: protecting how goods change and preserving system accountability, rather than merely logging HTTP requests.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định những bất biến cần giữ giữa số dư tồn kho và sổ biến động.
-- Thiết kế bản ghi biến động đủ để truy nguyên một nghiệp vụ mà không tin dữ liệu do client tự khai.
-- Đặt cập nhật số dư, ghi biến động và chống xử lý trùng vào cùng ranh giới transaction.
-- Kiểm tra quyền, trạng thái, phê duyệt và điều kiện bù trừ trước khi thay đổi tồn kho.
-- Đối soát và xây dựng các tình huống kiểm thử lạm dụng logic tồn kho.
+- Identify invariants to maintain between inventory balances and the movement ledger.
+- Design movement records sufficient to trace a business operation without trusting client-declared data.
+- Place balance updates, movement writes, and duplicate prevention inside the same transaction boundary.
+- Verify permissions, states, approvals, and reversal conditions before changing inventory.
+- Reconcile and build test cases for inventory logic abuse.
 
-## 1. Phân biệt số dư, sổ biến động và log kỹ thuật
+## 1. Distinguishing balances, the movement ledger, and technical logs
 
-**Số dư tồn kho** cho biết trạng thái hiện tại của một đối tượng tồn kho. **Sổ biến động** ghi lại các thay đổi nghiệp vụ đã được chấp nhận. **Log kỹ thuật** hỗ trợ tìm lỗi thực thi, chẳng hạn một API đã được gọi, truy vấn bị timeout hoặc consumer xử lý thất bại.
+**Inventory balances** show the current state of an inventory object. The **movement ledger** records accepted business changes. **Technical logs** assist troubleshooting execution errors, such as an API call made, a query timing out, or a consumer failing to process.
 
-| Thành phần | Câu hỏi chính | Ví dụ |
+| Component | Key question | Example |
 | --- | --- | --- |
-| Số dư | Hiện còn bao nhiêu hàng và bao nhiêu đã được giữ? | SKU-A ở kho W1: có 12, giữ 7 |
-| Sổ biến động | Thay đổi nào tạo nên số dư hiện tại? | Giữ thêm 4 đơn vị cho đơn O-C |
-| Dấu vết phê duyệt | Ai cho phép một thay đổi đặc biệt? | Quản lý duyệt điều chỉnh thiếu 2 đơn vị |
-| Log kỹ thuật | Yêu cầu được thực thi như thế nào? | Request timeout sau khi database đã commit |
+| Balance | How much stock currently exists and how much is held? | SKU-A in warehouse W1: 12 on hand, 7 reserved |
+| Movement ledger | Which changes produced the current balance? | Reserved 4 more units for order O-C |
+| Approval trail | Who authorized a special change? | Manager approved 2-unit shortage adjustment |
+| Technical log | How was the request executed? | Request timed out after database committed |
 
-Một dòng `POST /inventory/adjust returned 200` không chứng minh được lượng điều chỉnh, số dư trước và sau, căn cứ hay quyền phê duyệt. Ngược lại, một request bị từ chối không nên xuất hiện như một biến động tồn kho thành công.
+A log line `POST /inventory/adjust returned 200` does not prove the adjustment quantity, before/after balances, supporting basis, or approval authority. Conversely, a rejected request must never appear as a successful inventory movement.
 
-Có thể ghi nhận lần thử thất bại trong luồng sự kiện bảo mật riêng. Luồng đó phải phân biệt rõ `DENIED`, `FAILED` và `COMMITTED`; không được đưa sự kiện thất bại vào phép cộng tính tồn kho.
+Failed attempts can be recorded in a separate security event stream. That stream must clearly distinguish `DENIED`, `FAILED`, and `COMMITTED`; failed events must never enter inventory summation math.
 
-## 2. Chốt mô hình tồn kho trước khi thiết kế audit
+## 2. Fixing the inventory model before designing auditing
 
-### 2.1. Khóa đối tượng và đơn vị tính
+### 2.1. Object keys and units of measure
 
-Trong ví dụ của bài học, một đối tượng tồn kho được xác định bởi:
+In this lesson's example, an inventory object is identified by:
 
 ```text
 InventoryKey = (tenant_id, warehouse_id, sku_id)
 ```
 
-Nếu nghiệp vụ quản lý theo lô, hạn sử dụng, chủ sở hữu, trạng thái chất lượng hoặc số serial, các chiều đó phải xuất hiện trong mô hình khóa hoặc mô hình phân bổ tương ứng. Không cộng gộp hàng cách ly vào hàng có thể bán chỉ vì cùng SKU.
+If business rules manage by lot, expiration date, owner, quality status, or serial number, those dimensions must appear in the key model or corresponding allocation model. Never pool quarantined stock into sellable stock simply because they share a SKU.
 
-Các phép tính dưới đây dùng số nguyên theo đơn vị cơ sở. Nếu sản phẩm được đo theo khối lượng hoặc thể tích, dùng kiểu số thập phân chính xác và quy tắc làm tròn thống nhất. Không dùng số thực dấu phẩy động để quyết định đủ hàng.
+Calculations below use integers in base units. If products are measured by weight or volume, use exact decimal numeric types and consistent rounding rules. Never use binary floating-point numbers to decide stock sufficiency.
 
-### 2.2. Ba đại lượng cần phân biệt
+### 2.2. Three quantities to distinguish
 
-Với mỗi `InventoryKey`, đặt:
+For each `InventoryKey`, let:
 
 ```text
-H = on_hand       // số lượng đang được quản lý trong ngăn tồn kho này
-R = reserved      // phần đã được giữ cho các cam kết còn hiệu lực
-A = available     // phần có thể tiếp tục phân bổ
+H = on_hand       // quantity currently managed in this inventory bucket
+R = reserved      // portion held for active commitments
+A = available     // portion still allocatable
 
 A = H - R
 H >= 0
@@ -56,147 +56,147 @@ R >= 0
 R <= H
 ```
 
-Đây là chính sách của mô hình minh họa: chỉ giữ hàng đang có và không cho tồn kho âm. Hệ thống cho phép backorder phải mô hình hóa nhu cầu chưa được đáp ứng riêng; không tự bỏ kiểm tra `R <= H` rồi vẫn coi `available` là lượng hàng có thể giao ngay.
+This is the illustrative model's policy: reserve only existing stock and disallow negative inventory. Systems permitting backorders must model unfulfilled demand separately; never drop the `R <= H` check while still treating `available` as immediately shippable stock.
 
-`on_hand` ở đây là số lượng thuộc ngăn đang xét. Hàng đang vận chuyển giữa hai kho sẽ được mô hình hóa riêng ở phần chuyển kho.
+Here `on_hand` is the quantity belonging to the bucket under consideration. Goods in transit between two warehouses are modeled separately in the warehouse transfer section.
 
-### 2.3. Không phải biến động nào cũng làm thay đổi hàng vật lý
+### 2.3. Not every movement changes physical goods
 
-| Nghiệp vụ | Delta H | Delta R | Delta A | Điều kiện điển hình |
+| Business operation | Delta H | Delta R | Delta A | Typical condition |
 | --- | ---: | ---: | ---: | --- |
-| Nhập hàng `RECEIPT` | +q | 0 | +q | Có căn cứ nhập hợp lệ và chưa ghi nhận trùng |
-| Giữ hàng `RESERVE` | 0 | +q | -q | Đơn hợp lệ, còn đủ hàng có thể phân bổ |
-| Nhả giữ `RELEASE` | 0 | -q | +q | Đúng reservation còn hiệu lực, chưa nhả hoặc xuất hết |
-| Xuất hàng đã giữ `ISSUE_RESERVED` | -q | -q | 0 | Có allocation tương ứng, được phép xuất |
-| Điều chỉnh tăng `ADJUST_UP` | +q | 0 | +q | Đúng thẩm quyền và có căn cứ |
-| Điều chỉnh giảm `ADJUST_DOWN` | -q | 0 | -q | Không vi phạm phần đã giữ; có phê duyệt nếu cần |
+| Receiving `RECEIPT` | `+q` | 0 | `+q` | Valid receipt basis and not yet recorded |
+| Reserve `RESERVE` | 0 | `+q` | `-q` | Valid order, sufficient allocatable stock |
+| Release `RELEASE` | 0 | `-q` | `+q` | Valid active reservation, not fully released or shipped |
+| Issue reserved `ISSUE_RESERVED` | `-q` | `-q` | 0 | Matching allocation, authorized for shipment |
+| Upward adjustment `ADJUST_UP` | `+q` | 0 | `+q` | Proper authority and supporting basis |
+| Downward adjustment `ADJUST_DOWN` | `-q` | 0 | `-q` | Does not violate reserved portion; approved if needed |
 
-Bảng giả định `q > 0`. API nên nhận số lượng dương cùng loại thao tác, rồi server suy ra dấu của delta. Không để người gọi dùng `q = -5` để biến một thao tác xuất thành nhập.
+The table assumes `q > 0`. APIs should accept a positive quantity alongside an operation type, and let the server derive the delta sign. Never let callers pass `q = -5` to turn a shipment into a receipt.
 
-Nhả giữ hàng không làm tăng `on_hand`. Xuất hàng đã giữ phải giảm cả `on_hand` lẫn `reserved`; chỉ giảm một trong hai sẽ làm sai số lượng có thể phân bổ hoặc để lại reservation không còn hàng bảo đảm.
+Releasing a hold does not increase `on_hand`. Issuing reserved goods must reduce both `on_hand` and `reserved`; reducing only one corrupts allocatable quantities or leaves unbacked reservations.
 
-## 3. Những bất biến mà sổ biến động phải bảo vệ
+## 3. Invariants the movement ledger must protect
 
-### 3.1. Số dư bằng tổng các biến động được chấp nhận
+### 3.1. Balances equal the sum of accepted movements
 
-Nếu sổ bắt đầu từ trạng thái rỗng và có bản ghi mở đầu cho lượng hàng ban đầu:
-
-```text
-H hiện tại = SUM(delta_on_hand)
-R hiện tại = SUM(delta_reserved)
-```
-
-Nếu đối soát từ một checkpoint tại version `v0`:
+If the ledger starts from an empty state with an opening entry for initial stock:
 
 ```text
-H(v) = H(v0) + SUM(delta_on_hand của các entry có v0 < version <= v)
-R(v) = R(v0) + SUM(delta_reserved của các entry có v0 < version <= v)
+current H = SUM(delta_on_hand)
+current R = SUM(delta_reserved)
 ```
 
-Checkpoint phải gắn với vị trí cụ thể trong sổ và được tạo nhất quán với số dư. Một timestamp do client gửi không phải ranh giới đối soát đáng tin cậy: giao dịch có thể đến muộn, các máy có thể lệch giờ và nhiều entry có thể cùng timestamp.
+When reconciling from a checkpoint at version `v0`:
 
-### 3.2. Mỗi entry phải nối tiếp trạng thái trước đó
+```text
+H(v) = H(v0) + SUM(delta_on_hand of entries with v0 < version <= v)
+R(v) = R(v0) + SUM(delta_reserved of entries with v0 < version <= v)
+```
 
-Với mỗi đối tượng tồn kho:
+Checkpoints must bind to a specific ledger position and be created consistently with balances. A client-sent timestamp is not a reliable reconciliation boundary: transactions can arrive late, clocks can skew across machines, and multiple entries can share the same timestamp.
+
+### 3.2. Each entry must chain onto the prior state
+
+For each inventory object:
 
 ```text
 after_on_hand  = before_on_hand  + delta_on_hand
 after_reserved = before_reserved + delta_reserved
 
-before của entry tiếp theo = after của entry trước
-balance_version của entry tiếp theo = balance_version trước + 1
+before of next entry = after of previous entry
+balance_version of next entry = previous balance_version + 1
 ```
 
-Trong thiết kế minh họa, version thuộc **từng khóa tồn kho**, bắt đầu từ 0 và tăng trong cùng transaction cập nhật số dư. Mỗi operation chỉ tạo một entry đã tổng hợp cho mỗi khóa nó tác động. Vì vậy có thể đặt ràng buộc duy nhất trên:
+In the illustrative design, version belongs to **each inventory key**, starts at 0, and increments in the same transaction updating the balance. Each operation creates at most one aggregated entry per key it touches. Thus, a unique constraint can be placed on:
 
 ```text
 (tenant_id, warehouse_id, sku_id, balance_version)
 ```
 
-Không dùng sequence toàn hệ thống để suy luận rằng mỗi kho phải có dãy version liên tục. Cũng không dùng sequence cấp ngoài transaction làm bằng chứng rằng một khoảng trống chắc chắn tương ứng với entry bị xóa: một số cơ chế sequence vẫn tiêu thụ giá trị khi giao dịch rollback.
+Do not use a system-wide sequence to infer that each warehouse must have a gapless version sequence. Also do not use sequences allocated outside transactions as proof that a gap corresponds to a deleted entry: some sequence mechanisms consume values even when transactions roll back.
 
-Các trường `before` và `after` hữu ích cho điều tra nhưng cũng là dữ liệu do phần mềm ghi. Chúng phải được tạo từ số dư đã khóa và kiểm tra với delta; bản thân việc có đủ cột không bảo đảm dữ liệu đúng.
+`before` and `after` fields aid investigation, yet are also software-written data. They must be generated from locked balances and checked against deltas; merely having those columns does not guarantee data accuracy.
 
-### 3.3. Mỗi hiệu ứng nghiệp vụ chỉ được áp dụng một lần
+### 3.3. Each business effect is applied only once
 
-Cần phân biệt hai loại trùng:
+Distinguish two types of duplicates:
 
-- **Trùng yêu cầu:** client gửi lại cùng một command vì timeout. Khóa idempotency giúp trả lại kết quả đã commit.
-- **Trùng hiệu ứng nghiệp vụ:** client thay khóa idempotency rồi yêu cầu xuất lại cùng phần hàng của cùng chứng từ. Hệ thống vẫn phải phát hiện bằng định danh hiệu ứng nghiệp vụ và trạng thái chứng từ.
+- **Duplicate request:** client resends the same command after a timeout. Idempotency keys return the already-committed result.
+- **Duplicate business effect:** client rotates the idempotency key and requests shipping the same portion of the same document again. The system must still detect this via business effect identifiers and document state.
 
-Một `idempotency_key` mới không tạo ra quyền xuất thêm hàng. Với nghiệp vụ xuất từng phần, định danh hiệu ứng có thể dựa trên chứng từ xuất, dòng chứng từ, lần xuất được cấp hợp lệ và loại hiệu ứng. Không đặt unique chỉ trên mã đơn nếu đơn được phép xuất nhiều lần; cũng không tin một mã lần xuất tùy ý do client tự tạo.
+A new `idempotency_key` grants no right to ship extra goods. For partial-shipment workflows, effect identifiers can be based on the shipment document, document line, validly authorized issue sequence, and effect type. Do not place uniqueness solely on the order ID if orders allow multiple shipments; also never trust an arbitrary client-generated issue sequence ID.
 
-Ngoài tính duy nhất của từng hiệu ứng, tổng lượng giữ, xuất, nhả hoặc hoàn trả phải nằm trong lượng còn được phép của đối tượng nghiệp vụ. Đây là kiểm tra trạng thái và tổng lượng, không thể thay hoàn toàn bằng một unique constraint.
+Beyond individual effect uniqueness, total held, shipped, released, or returned quantities must stay within the business object's remaining permitted amount. This is a state and cumulative-quantity check that cannot be replaced solely by a unique constraint.
 
-### 3.4. Bất biến phải được kiểm tra trong cùng ranh giới nhất quán
+### 3.4. Invariants must be checked within the same consistency boundary
 
-Hai request đều đọc `available = 5` rồi mỗi request giữ 4 sẽ gây vượt tồn nếu chúng cùng quyết định trên dữ liệu cũ.
+Two requests both reading `available = 5` and each reserving 4 will oversell if they decide on stale data.
 
-Có thể dùng khóa hàng hoặc cập nhật có điều kiện kèm kiểm tra số hàng bị ảnh hưởng. Điều kiện đủ hàng, thay đổi số dư, thay đổi reservation và ghi entry phải cùng tham gia cơ chế cạnh tranh đó. Chỉ kiểm tra trước khi mở transaction không đủ.
+Row locking or conditional updates with affected-row-count checks can be used. Stock sufficiency checks, balance updates, reservation updates, and entry writes must all participate in that same concurrency mechanism. Checking only before opening a transaction is insufficient.
 
-## 4. Thiết kế một bản ghi biến động có thể truy nguyên
+## 4. Designing traceable movement records
 
-Nên tách **operation** đại diện cho một nghiệp vụ khỏi **movement entry** đại diện cho tác động lên một khóa tồn kho. Chuyển kho có thể là một operation tạo nhiều entry liên quan.
+Separate the **operation** representing a business action from the **movement entry** representing the effect on one inventory key. A warehouse transfer can be one operation producing multiple related entries.
 
-### 4.1. Dữ liệu ở cấp operation
+### 4.1. Operation-level data
 
-| Nhóm | Trường gợi ý | Ý nghĩa |
+| Group | Suggested fields | Meaning |
 | --- | --- | --- |
-| Định danh | `tenant_id`, `operation_id`, `operation_type` | Xác định phạm vi và nghiệp vụ |
-| Chống trùng | `caller_id`, `idempotency_key`, `request_fingerprint` | Ràng buộc một key với đúng nội dung yêu cầu |
-| Căn cứ | `source_type`, `source_id`, `source_line_id`, `effect_key` | Liên kết tới hiệu ứng nghiệp vụ cụ thể |
-| Chủ thể | `initiated_by`, `executed_by` | Phân biệt người khởi tạo với service thực thi |
-| Quyết định | `reason_code`, `approval_id`, `policy_version` khi cần | Giải thích vì sao thay đổi được chấp nhận |
-| Truy vết | `correlation_id`, `causation_id` | Nối luồng xử lý và nguyên nhân trực tiếp |
-| Kết quả | `completed_at`, `result` | Lưu kết quả nghiệp vụ dùng cho replay |
+| Identity | `tenant_id`, `operation_id`, `operation_type` | Identifies scope and business action |
+| Deduplication | `caller_id`, `idempotency_key`, `request_fingerprint` | Binds one key to exact request content |
+| Basis | `source_type`, `source_id`, `source_line_id`, `effect_key` | Links to specific business effect |
+| Actors | `initiated_by`, `executed_by` | Distinguishes initiator from executing service |
+| Decision | `reason_code`, `approval_id`, `policy_version` when needed | Explains why the change was accepted |
+| Tracing | `correlation_id`, `causation_id` | Links processing flow and direct cause |
+| Outcome | `completed_at`, `result` | Stores business result for replay |
 
-`policy_version` hữu ích nếu hệ thống cần giải thích một quyết định được đưa ra theo bộ quy tắc nào. Không cần lưu nguyên toàn bộ cấu hình hoặc dữ liệu nhạy cảm vào từng bản ghi.
+`policy_version` helps when the system needs to explain which ruleset governed a decision. There is no need to embed full configurations or sensitive data into every record.
 
-Phạm vi unique của idempotency phải được quy định rõ, ví dụ:
+Idempotency uniqueness scopes must be explicitly defined, for example:
 
 ```text
 UNIQUE (tenant_id, caller_id, idempotency_key)
 UNIQUE (tenant_id, effect_key)
 ```
 
-Phạm vi thứ hai chỉ phù hợp khi `effect_key` đã mô tả đúng một hiệu ứng duy nhất. Fingerprint được server tính từ nội dung nghiệp vụ đã chuẩn hóa: loại thao tác, kho, SKU, số lượng, căn cứ và các tham số ảnh hưởng kết quả. Không hash tùy tiện chuỗi JSON thô rồi để thứ tự field hoặc cách biểu diễn số quyết định hai yêu cầu có giống nhau hay không.
+The second scope fits only when `effect_key` accurately describes one unique effect. Fingerprints are computed by the server from normalized business content: action type, warehouse, SKU, quantity, basis, and outcome-affecting parameters. Never arbitrarily hash raw JSON strings where field order or number formatting decides whether two requests match.
 
-### 4.2. Dữ liệu ở cấp entry
+### 4.2. Entry-level data
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 | --- | --- |
-| `movement_id`, `operation_id` | Định danh entry và liên kết operation đã tạo ra nó |
-| Khóa tồn kho đầy đủ | Luôn bao gồm tenant và các chiều quản lý cần thiết |
-| `movement_type` | Loại thay đổi theo danh mục server kiểm soát |
-| `delta_on_hand`, `delta_reserved` | Dấu và lượng thay đổi được tính theo loại nghiệp vụ |
-| `before_on_hand`, `after_on_hand` | Trạng thái hàng trước và sau |
-| `before_reserved`, `after_reserved` | Trạng thái giữ hàng trước và sau |
-| `balance_version` | Thứ tự thay đổi của đúng đối tượng tồn kho |
-| `recorded_at` | Thời điểm server/database ghi nhận |
-| `effective_at` nếu cần | Thời điểm hiệu lực nghiệp vụ, phân biệt với thời điểm ghi |
-| `reversal_of` nếu có | Liên kết entry gốc khi thực hiện bù trừ |
+| `movement_id`, `operation_id` | Entry identifier and link to the operation that created it |
+| Full inventory key | Always includes tenant and necessary management dimensions |
+| `movement_type` | Change type from a server-controlled catalog |
+| `delta_on_hand`, `delta_reserved` | Signed change amounts computed by operation type |
+| `before_on_hand`, `after_on_hand` | Stock state before and after |
+| `before_reserved`, `after_reserved` | Held stock state before and after |
+| `balance_version` | Mutation sequence of that exact inventory object |
+| `recorded_at` | Server/database recording timestamp |
+| `effective_at` if needed | Business effective date, distinct from recording time |
+| `reversal_of` if applicable | Links original entry when offsetting |
 
-Nếu lưu `effective_at` để xử lý chứng từ đến muộn, không chèn lại version vào giữa lịch sử đã commit. Quy tắc tính báo cáo theo ngày hiệu lực phải tách khỏi thứ tự ghi nhận và phải nêu rõ cách xử lý kỳ đã khóa sổ.
+If storing `effective_at` to handle late documents, never insert versions retroactively into the middle of committed history. Reporting rules by effective date must stay separate from recording order and must specify how closed periods are handled.
 
-Các khóa ngoại liên quan tới tenant phải bảo đảm không thể liên kết một entry của tenant A với operation hoặc chứng từ của tenant B. Quyền theo đối tượng vẫn cần được kiểm tra; khóa ngoại không thay thế authorization.
+Foreign keys involving `tenant_id` must ensure an entry of tenant A cannot link to an operation or document of tenant B. Object-level permissions still need checking; foreign keys do not replace authorization.
 
-### 4.3. Dữ liệu nào không được lấy nguyên từ client?
+### 4.3. What data must never be taken verbatim from clients?
 
-Client có thể gửi ý định nghiệp vụ, chẳng hạn yêu cầu giữ 4 sản phẩm cho một dòng đơn. Server phải tự xác định hoặc xác minh:
+Clients may submit business intent, such as requesting to reserve 4 items for an order line. The server must determine or verify:
 
-- Tenant, người thao tác và quyền trên kho, SKU, đơn hàng.
-- Trạng thái chứng từ và lượng còn được phép thực hiện.
-- Delta, số dư trước/sau và version mới.
-- Bằng chứng phê duyệt còn hiệu lực, đúng nội dung và đúng đối tượng.
-- Định danh hiệu ứng và quan hệ với reservation hoặc allocation.
+- Tenant, acting user, and permissions on warehouse, SKU, and order.
+- Document state and remaining permitted quantity.
+- Deltas, before/after balances, and new version.
+- Valid approval evidence matching content and target object.
+- Effect identifier and relationship to reservation or allocation.
 
-Một field như `approved: true`, `actor_id: admin` hay `before_on_hand: 100` trong request không phải bằng chứng đáng tin cậy.
+Fields such as `approved: true`, `actor_id: admin`, or `before_on_hand: 100` in a request are not trustworthy evidence.
 
-## 5. Ghi số dư và movement trong cùng transaction
+## 5. Writing balances and movements in the same transaction
 
-### 5.1. Luồng giữ hàng minh họa
+### 5.1. Illustrative reservation flow
 
-Đoạn dưới là **mã giả**, nhấn mạnh thứ tự quyết định và ranh giới transaction, không phải API Java có thể chạy trực tiếp.
+The snippet below is **pseudocode**, emphasizing decision order and transaction boundaries, not runnable Java APIs.
 
 ```text
 reserve(authenticatedContext, command):
@@ -249,97 +249,97 @@ reserve(authenticatedContext, command):
     return result after successful commit
 ```
 
-Việc tạo reservation chưa tồn tại phải có khóa duy nhất và cách xử lý cạnh tranh phù hợp. Với nhiều dòng đơn hoặc nhiều khóa tồn kho, mọi luồng liên quan phải dùng cùng thứ tự khóa để giảm nguy cơ deadlock.
+Creating a non-existent reservation requires unique keys and proper contention handling. Across multiple order lines or inventory keys, all related flows must use the same lock order to reduce deadlock risk.
 
-Các điều kiện trạng thái có thể thay đổi đồng thời, như hủy đơn hoặc sửa lượng được phép giữ, phải được bảo vệ bằng cùng cơ chế khóa/version. Nếu quyền hoặc phê duyệt có thể bị thu hồi trong quá trình xử lý và nghiệp vụ yêu cầu thu hồi có hiệu lực ngay, thiết kế cũng phải có điểm kiểm tra nhất quán cho thay đổi đó.
+State conditions that can change concurrently, such as order cancellation or edits to reservable quantities, must be protected by the same lock/version mechanism. If permissions or approvals can be revoked during processing and business rules require immediate revocation effect, the design must also include a consistent check point for that change.
 
-### 5.2. Điều gì phải rollback cùng nhau?
+### 5.2. What must roll back together?
 
-Nếu không ghi được entry, transaction phải rollback cả số dư, reservation, dấu chống trùng và outbox tương ứng. Nếu transaction rollback, không trả kết quả như đã giữ hàng thành công.
+If writing the entry fails, the transaction must roll back the balance, reservation, deduplication markers, and corresponding outbox. If the transaction rolls back, never return a result indicating the reservation succeeded.
 
-Ngược lại, nếu commit thành công nhưng response bị mất, lần retry phải trả lại kết quả đã lưu. Không tự động tạo một thao tác nhả giữ chỉ vì tầng HTTP bị timeout: timeout không cho biết database đã commit hay chưa.
+Conversely, if commit succeeds but the response is lost, retries must return the saved result. Never automatically create a release operation merely because the HTTP layer timed out: timeouts do not tell whether the database committed.
 
-Ràng buộc duy nhất trong database giúp phân xử hai request đồng thời cùng key. Hàm `claimIdempotency` phải xử lý đúng transaction và cơ chế conflict của database được chọn. Không bắt một lỗi unique rồi tiếp tục dùng transaction đã bị database đánh dấu hỏng.
+Database unique constraints arbitrate two concurrent requests sharing a key. `claimIdempotency` must properly handle transactions and the chosen database's conflict mechanism. Never catch a unique violation and keep using a transaction already marked aborted by the database.
 
-Nếu cùng key nhưng fingerprint khác, trả lỗi xung đột theo hợp đồng API; không coi đó là retry hợp lệ. Nếu dùng key khác cho cùng hiệu ứng, kiểm tra `effect_key` và trạng thái nghiệp vụ vẫn phải chặn áp dụng lần hai. Cách trả lại kết quả cũ hoặc trả xung đột cho trường hợp này cần thống nhất trong hợp đồng nghiệp vụ.
+If the same key has a different fingerprint, return a conflict error per API contract; never treat it as a valid retry. If a different key is used for the same effect, `effect_key` checks and business state must still block double application. Whether to return the old result or a conflict in that case must be standardized in the business contract.
 
-Không giữ khóa database trong lúc gọi một dịch vụ bên ngoài chậm. Nếu cần phê duyệt từ dịch vụ khác, lưu một trạng thái chờ và chỉ áp dụng biến động sau khi có quyết định hợp lệ, được gắn với đúng nội dung cần phê duyệt.
+Never hold database locks while calling a slow external service. If approval from another service is needed, store a pending state and apply the movement only after receiving a valid decision bound to the exact content requiring approval.
 
-### 5.3. Vai trò của ràng buộc dữ liệu
+### 5.3. Role of data constraints
 
-Ở mức database, nên có các ràng buộc phù hợp với mô hình:
+At the database level, constraints matching the model should exist:
 
 ```text
 CHECK on_hand >= 0
 CHECK reserved >= 0
 CHECK reserved <= on_hand
-UNIQUE inventory_key + balance_version trong movement
+UNIQUE inventory_key + balance_version in movement
 UNIQUE idempotency_scope + idempotency_key
 UNIQUE tenant_id + effect_key
-FOREIGN KEY movement -> operation trong cùng tenant
+FOREIGN KEY movement -> operation within same tenant
 ```
 
-Những dòng này mô tả ý tưởng ràng buộc, không phải một đoạn DDL hoàn chỉnh. Các quy tắc liên quan nhiều hàng, như tổng reservation còn hiệu lực bằng `reserved`, vẫn cần transaction và cơ chế cạnh tranh đúng; một `CHECK` trên hàng số dư không kiểm tra được toàn bộ lịch sử hoặc tất cả reservation.
+These lines describe constraint concepts, not complete DDL. Multi-row rules, such as active reservations summing to `reserved`, still require transactions and proper concurrency controls; a `CHECK` on the balance row cannot inspect the whole history or all reservations.
 
-## 6. Đọc một chuỗi biến động cụ thể
+## 6. Reading a concrete movement sequence
 
-Giả sử SKU-A tại kho W1 có số dư đã đối soát ở version 20:
+Suppose SKU-A at warehouse W1 has a reconciled balance at version 20:
 
 ```text
 H = 12
-R = 3, gồm O-A giữ 2 và O-B giữ 1
+R = 3, consisting of O-A holding 2 and O-B holding 1
 A = 9
 ```
 
-Các operation tiếp theo diễn ra tuần tự:
+Subsequent operations happen sequentially:
 
-| Version | Nghiệp vụ | Delta H | Delta R | H sau | R sau | A sau |
+| Version | Business operation | Delta H | Delta R | H after | R after | A after |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 21 | Giữ 4 cho O-C | 0 | +4 | 12 | 7 | 5 |
-| 22 | Xuất đủ 4 đã giữ của O-C | -4 | -4 | 8 | 3 | 5 |
-| 23 | Hủy giữ 1 của O-B | 0 | -1 | 8 | 2 | 6 |
-| 24 | Điều chỉnh thiếu 2 sau kiểm kê, đã được duyệt | -2 | 0 | 6 | 2 | 4 |
+| 21 | Hold 4 for O-C | 0 | `+4` | 12 | 7 | 5 |
+| 22 | Issue all 4 held for O-C | `-4` | `-4` | 8 | 3 | 5 |
+| 23 | Cancel 1 held for O-B | 0 | `-1` | 8 | 2 | 6 |
+| 24 | Approved shortage adjustment of 2 after cycle count | `-2` | 0 | 6 | 2 | 4 |
 
-Các điểm cần đọc được từ sổ:
+Points readable from the ledger:
 
-- Version 22 phải trỏ tới allocation đã tạo cho O-C; không được tùy ý giảm reservation của đơn khác.
-- O-C đã được xuất hết, nên retry xuất phải replay hoặc bị từ chối, không tạo thêm version giảm tồn.
-- Version 23 chỉ nhả phần còn giữ của O-B; gọi lại bằng key khác cũng không được nhả thêm.
-- Version 24 hợp lệ về lượng vì sau điều chỉnh vẫn còn đủ 2 đơn vị bảo đảm cho O-A. Nó vẫn cần đúng quyền, căn cứ và phê duyệt theo chính sách.
+- Version 22 must point to the allocation created for O-C; never arbitrarily decrement another order's reservation.
+- O-C is fully issued, so shipping retries must replay or be rejected rather than creating another stock-reducing version.
+- Version 23 releases only O-B's remaining hold; re-calling with another key must not release more.
+- Version 24 is valid by quantity because 2 units remain after adjustment to back O-A. It still requires proper permissions, basis, and policy approval.
 
-Nếu đề nghị điều chỉnh giảm 7 ở trạng thái trước version 24, kết quả dự kiến là `H = 1`, `R = 2`, vi phạm bất biến. Hệ thống cần từ chối hoặc đi qua quy trình giải quyết thiếu hàng và phân bổ lại đã được định nghĩa. Không âm thầm xóa reservation để làm cho phép điều chỉnh vượt qua kiểm tra.
+If a downward adjustment of 7 were proposed before version 24, the projected result would be `H = 1`, `R = 2`, violating the invariant. The system must reject it or pass through a defined shortage-resolution and reallocation workflow. Never silently delete reservations to push an adjustment past checks.
 
-## 7. Chuyển kho: audit phải theo đúng mô hình vận chuyển
+## 7. Warehouse transfers: audits must follow the transport model
 
-### 7.1. Chuyển tức thời trong cùng hệ thống dữ liệu
+### 7.1. Instantaneous transfers within the same data system
 
-Nếu nghiệp vụ thật sự coi chuyển kho là một thao tác tức thời, chuyển `q` từ A sang B tạo các entry liên quan:
-
-```text
-Kho A: delta_on_hand = -q
-Kho B: delta_on_hand = +q
-Tổng delta_on_hand của operation = 0
-```
-
-Hai entry, hai số dư và trạng thái chứng từ chuyển phải commit cùng nhau. Mỗi kho có version riêng; không yêu cầu version của hai kho bằng nhau. Khóa các đối tượng theo thứ tự ổn định để giảm deadlock.
-
-Kho nguồn cũng phải thỏa điều kiện phân bổ. Không lấy hàng đã được giữ cho đơn khác để hoàn tất chuyển kho, trừ khi có quy trình chuyển allocation hợp lệ đi kèm.
-
-### 7.2. Chuyển có thời gian vận chuyển
-
-Nếu hàng rời A hôm nay và đến B ngày mai, cần một ngăn `in_transit` hoặc đối tượng tương đương:
+If the business genuinely treats transfers as instantaneous, moving `q` from A to B creates linked entries:
 
 ```text
-Lúc gửi:  A giảm q, in_transit tăng q
-Lúc nhận: in_transit giảm q, B tăng q
-
-H_A + H_B + in_transit được bảo toàn
-nếu không có nghiệp vụ mất hàng hoặc điều chỉnh riêng
+Warehouse A: delta_on_hand = -q
+Warehouse B: delta_on_hand = +q
+Sum of operation's delta_on_hand = 0
 ```
 
-Không áp điều kiện tổng delta của riêng `H_A + H_B` bằng 0 cho từng bước gửi hoặc nhận: hai bước tác động khác nhau lên hàng đang vận chuyển.
+Both entries, both balances, and the transfer document status must commit together. Each warehouse has its own version; do not require the two warehouses' versions to match. Lock objects in a stable order to reduce deadlocks.
 
-Chứng từ có thể đi qua các trạng thái như:
+The source warehouse must also satisfy allocation conditions. Do not take stock held for other orders to complete a transfer unless accompanied by a valid allocation-transfer workflow.
+
+### 7.2. Transfers with transit time
+
+If goods leave A today and arrive at B tomorrow, an `in_transit` bucket or equivalent object is required:
+
+```text
+At dispatch: A decreases by q, in_transit increases by q
+At receipt:  in_transit decreases by q, B increases by q
+
+H_A + H_B + in_transit is conserved
+unless separate shrinkage or adjustment operations occur
+```
+
+Do not enforce `sum of delta(H_A + H_B) = 0` on each individual dispatch or receipt step: the two steps interact differently with goods in transit.
+
+The document may move through states like:
 
 ```text
 DRAFT -> APPROVED -> DISPATCHED -> RECEIVED
@@ -347,84 +347,84 @@ DRAFT -> APPROVED -> DISPATCHED -> RECEIVED
                          +-> EXCEPTION_RESOLUTION
 ```
 
-Việc nhận từng phần cần theo dõi lượng đã gửi, đã nhận và còn đang vận chuyển. Retry sự kiện nhận không được cộng tồn kho lần nữa. Hủy một chứng từ đã gửi phải đi qua nghiệp vụ hoàn hoặc xử lý ngoại lệ; chỉ đổi trạng thái thành `CANCELLED` không đưa hàng quay lại kho nguồn.
+Partial receiving must track dispatched, received, and remaining in-transit quantities. Retrying a receipt event must not add stock a second time. Cancelling an already-dispatched document must pass through return or exception-handling workflows; merely flipping status to `CANCELLED` does not bring goods back to the source warehouse.
 
-Nếu hai kho thuộc các dịch vụ/database khác nhau, không giả định có transaction cục bộ bao phủ cả hai. Cần mô hình trạng thái, thông điệp bền vững, chống trùng và bước bù trừ phù hợp với từng chặng. Audit phải cho thấy trạng thái đang chờ để người vận hành phân biệt độ trễ với thất thoát.
+If the two warehouses live in separate services/databases, do not assume a local transaction spans both. State models, durable messaging, duplicate prevention, and stage-appropriate compensation steps are needed. Audits must expose pending states so operators can distinguish transit lag from shrinkage.
 
-## 8. Quyền, phê duyệt và sửa sai
+## 8. Permissions, approvals, and error correction
 
-### 8.1. Kiểm tra hành động trên đúng đối tượng
+### 8.1. Checking actions on exact objects
 
-Quyền chung `inventory:write` thường chưa đủ. Một quyết định cần xét ít nhất người thao tác có được thực hiện **hành động này**, trên **kho này**, trong **tenant này**, đối với **chứng từ này** và ở **trạng thái này** hay không.
+A broad `inventory:write` permission is rarely enough. Decisions must examine at least whether the actor may perform **this action**, on **this warehouse**, in **this tenant**, on **this document**, and in **this state**.
 
-| Vai trò minh họa | Có thể được phép | Điều kiện hoặc giới hạn |
+| Illustrative role | Potentially permitted | Conditions or limits |
 | --- | --- | --- |
-| Nhân viên kho | Nhập/xuất theo chứng từ | Chỉ kho được phân công, đúng lượng còn lại |
-| Dịch vụ đơn hàng | Giữ/nhả hàng | Đúng tenant, đúng đơn và reservation |
-| Người yêu cầu điều chỉnh | Tạo đề nghị | Có lý do và bằng chứng kiểm kê |
-| Người phê duyệt | Duyệt điều chỉnh theo hạn mức | Đúng phạm vi và điều kiện tách biệt trách nhiệm |
-| Kiểm toán viên | Xem, đối soát, xuất báo cáo | Dữ liệu trong phạm vi được cấp, không sửa movement |
+| Warehouse staff | Receive/issue per document | Only assigned warehouses, exact remaining quantity |
+| Order service | Reserve/release stock | Matching tenant, order, and reservation |
+| Adjustment requester | Create proposal | Requires reason and cycle-count evidence |
+| Approver | Approve adjustment within quota | Exact scope and separation-of-duties conditions |
+| Auditor | View, reconcile, export reports | Data within granted scope; cannot edit movements |
 
-Với điều chỉnh vượt ngưỡng, chính sách có thể yêu cầu người duyệt khác người đề nghị. Approval phải gắn với nội dung cụ thể: kho, SKU, lượng, chiều thay đổi và lý do. Sửa số lượng sau khi duyệt phải làm approval cũ mất hiệu lực hoặc cần phê duyệt lại theo quy định.
+For adjustments exceeding thresholds, policy may require an approver distinct from the proposer. Approvals must bind to specific content: warehouse, SKU, quantity, direction of change, and reason. Editing quantities after approval must invalidate the old approval or require re-approval per rules.
 
-### 8.2. Không sửa lịch sử để che một sai sót
+### 8.2. Never edit history to hide a mistake
 
-Một movement đã commit nên được giữ bất biến đối với các luồng ứng dụng thông thường. Nếu nhập nhầm, tạo operation sửa sai hoặc bù trừ có liên kết tới bản ghi gốc, lý do và chủ thể chịu trách nhiệm.
+Committed movements should remain immutable to normal application flows. If entered mistakenly, create a corrective or offsetting operation linked to the original record, reason, and responsible principal.
 
-Đảo dấu delta chỉ đúng khi thỏa các điều kiện nghiệp vụ hiện tại. Ví dụ, đã nhập 10 rồi xuất 8 thì không thể tự động trừ 10 để hủy phiếu nhập nếu việc đó làm tồn kho âm hoặc ảnh hưởng hàng đã phân bổ.
+Flipping the delta sign is valid only when current business conditions hold. For example, after receiving 10 and shipping 8, you cannot automatically subtract 10 to void the receipt if doing so drives stock negative or impacts allocated goods.
 
-Với bù trừ toàn phần một lần, có thể ràng buộc duy nhất quan hệ đảo giao dịch. Với bù trừ từng phần, phải kiểm tra tổng lượng đã bù không vượt phần được phép của entry gốc trong cùng cơ chế cạnh tranh. Một `reversal_of` có giá trị không tự chứng minh rằng lượng bù là hợp lệ.
+For one-time full offsets, the reversal relationship can be uniquely constrained. For partial offsets, verify that total offset quantities do not exceed the original entry's eligible portion under the same concurrency mechanism. A populated `reversal_of` field does not by itself prove the offset quantity is valid.
 
-Bản ghi giải thích cần đủ để người điều tra hiểu thay đổi nào sửa cho thay đổi nào. Không sửa `actor`, `reason` hoặc `quantity` của entry cũ để làm lịch sử khớp với kết quả mong muốn.
+Explanatory records must let investigators trace which change corrected which change. Never edit `actor`, `reason`, or `quantity` on an old entry to make history match a desired outcome.
 
-## 9. Bảo vệ tính toàn vẹn và khả năng cung cấp audit
+## 9. Protecting integrity and audit availability
 
-### 9.1. Append-only là chính sách cần được thực thi
+### 9.1. Append-only must be an enforced policy
 
-Phân quyền database nên ngăn tài khoản ứng dụng thông thường sửa hoặc xóa movement đã ghi. Có thể dùng stored procedure, trigger, quyền theo bảng và quy trình bảo trì được kiểm soát tùy kiến trúc. Nếu cần bảo đảm mọi thay đổi số dư đều đi qua đường ghi chuẩn, cũng phải giới hạn quyền cập nhật trực tiếp bảng số dư.
+Database permissions should prevent ordinary application accounts from updating or deleting recorded movements. Stored procedures, triggers, table-level privileges, and controlled maintenance procedures can be used depending on architecture. To ensure all balance changes follow standard write paths, restrict direct updates to balance tables as well.
 
-Chỉ cấm sửa bảng movement vẫn chưa ngăn được một đường ghi khác sửa số dư mà không tạo entry. Đối soát và kiểm soát quyền ghi phải hỗ trợ lẫn nhau.
+Blocking edits to the movement table alone does not stop another write path from altering balances without creating entries. Reconciliation and write-access controls must reinforce each other.
 
-Append-only ở cấp ứng dụng không bảo vệ tuyệt đối trước tài khoản quản trị database hoặc hạ tầng bị chiếm quyền. Nếu yêu cầu điều tra cần mức tin cậy cao hơn, có thể đưa bản sao audit sang nơi lưu trữ tách quyền quản trị, có chính sách lưu giữ và chống sửa phù hợp.
+Application-level append-only controls do not fully protect against compromised database admin or infrastructure accounts. When investigations require higher assurance, replicate audit copies to separate-privilege storage with retention and tamper-resistance policies.
 
-Chuỗi hash giúp phát hiện một số thay đổi nếu có checkpoint hoặc điểm neo tin cậy bên ngoài. Nếu kẻ sửa dữ liệu có thể tính lại cả chuỗi và thay checkpoint, chuỗi hash nội bộ không tự chứng minh được tính toàn vẹn. Nó cũng không chứng minh rằng mọi biến động hàng vật lý đã được nhập vào hệ thống.
+Hash chains help detect some tampering if external trusted anchors or checkpoints exist. If a data modifier can recompute the whole chain and swap checkpoints, an internal hash chain does not prove integrity. Nor does it prove all physical goods movements were entered into the system.
 
-### 9.2. Audit không được phụ thuộc vào thành công của log hoặc message broker
+### 9.2. Auditing must not depend on log or message broker success
 
-Một thiết kế dễ tạo khoảng trống:
+A gap-prone design:
 
 ```text
-1. Commit số dư vào database.
-2. Gửi message chứa movement.
-3. Consumer ghi sổ audit.
+1. Commit balance to database.
+2. Send message containing movement.
+3. Consumer writes audit ledger.
 ```
 
-Nếu tiến trình chết giữa bước 1 và 2, số dư đã đổi nhưng không có dấu vết bền vững để phục hồi việc gửi. Nếu consumer ghi trùng, báo cáo audit lại có thể đếm hai lần.
+If the process dies between steps 1 and 2, the balance changed with no durable trail to recover sending. If the consumer writes duplicates, audit reports can double-count.
 
-Với thiết kế của bài học, movement là dữ liệu bền vững được ghi cùng transaction với số dư. Nếu cần xuất bản sự kiện, ghi thêm **transactional outbox** trong cùng transaction, sau đó relay gửi ra ngoài.
+In this lesson's design, movements are durable data written in the same transaction as balances. If events must be published, write a **transactional outbox** in the same transaction, then let a relay deliver externally.
 
-Outbox không tự làm cho delivery chỉ xảy ra một lần. Consumer cần khóa chống trùng theo định danh sự kiện và cập nhật projection cùng dấu đã xử lý trong một transaction cục bộ. Không dùng `correlation_id` làm khóa chống trùng vì một luồng có thể tạo nhiều sự kiện hợp lệ.
+An outbox does not automatically yield once-only delivery. Consumers need deduplication keys by event ID and must update projections and processed markers in one local transaction. Never use `correlation_id` as a deduplication key because one flow can emit multiple valid events.
 
-Báo cáo trên projection hoặc replica có thể chậm hơn nguồn chính. Trước khi kết luận thiếu movement, cần xác định ranh giới dữ liệu và độ trễ của nơi đọc.
+Reports reading projections or replicas can lag behind the primary source. Before concluding a movement is missing, verify data boundaries and read lag.
 
-### 9.3. Giữ đủ thông tin mà không mở rộng lộ lọt dữ liệu
+### 9.3. Retain enough detail without widening data leaks
 
-Không ghi token, thông tin xác thực, bí mật hoặc toàn bộ request body vào movement. Dùng định danh tham chiếu và các trường nghiệp vụ cần thiết. Chuẩn hóa `reason_code`, giới hạn độ dài ghi chú và xử lý ghi chú như dữ liệu khi hiển thị.
+Do not write tokens, credentials, secrets, or entire request bodies into movements. Use reference identifiers and necessary business fields. Standardize `reason_code`, cap note lengths, and treat notes as untrusted data when rendering.
 
-API tra cứu audit phải kiểm tra tenant, kho và phạm vi quyền. Việc đoán được `operation_id` hoặc `movement_id` không được mở quyền đọc lịch sử của đơn vị khác. Endpoint export cũng phải áp dụng các điều kiện đó.
+Audit lookup APIs must check tenant, warehouse, and permission scopes. Guessing an `operation_id` or `movement_id` must not grant read access to another entity's history. Export endpoints must enforce the same conditions.
 
-Chính sách lưu giữ, backup và phục hồi phải bảo toàn liên kết giữa sổ, checkpoint và số dư. Nếu đã lưu trữ lịch sử cũ sang kho khác, truy vấn đối soát phải dùng checkpoint đã xác minh; không cộng phần lịch sử còn lại rồi so với toàn bộ số dư.
+Retention, backup, and recovery policies must preserve links among ledgers, checkpoints, and balances. If older history was archived elsewhere, reconciliation queries must start from verified checkpoints rather than summing partial remaining history against full balances.
 
-## 10. Đối soát: từ phát hiện lệch số đến điều tra nguyên nhân
+## 10. Reconciliation: from detecting drift to investigating root cause
 
-### 10.1. Truy vấn đối chiếu số dư với toàn bộ sổ
+### 10.1. Querying balances against the full ledger
 
-SQL dưới đây minh họa theo cú pháp PostgreSQL, với các giả định:
+The PostgreSQL-syntax SQL below assumes:
 
-- `inventory_movement` chứa đầy đủ lịch sử từ trạng thái 0, gồm cả entry mở đầu nếu có hàng ban đầu.
-- Mỗi khóa tồn kho có đúng một entry cho mỗi version, version bắt đầu từ 1 và không bị bỏ qua khi commit.
-- `inventory_balance.version` bắt đầu từ 0 và tăng cùng entry tương ứng.
-- Các cột định danh và số dư liên quan không nhận `NULL`; một hàng số dư mới ở version 0 được phép chưa có entry.
+- `inventory_movement` contains complete history from state 0, including opening entries if initial stock existed.
+- Each inventory key has exactly one entry per version, versions start at 1, and none are skipped upon commit.
+- `inventory_balance.version` starts at 0 and increments alongside its corresponding entry.
+- Relevant identifier and balance columns are `NOT NULL`; a new balance row at version 0 is allowed to have no entries yet.
 
 ```sql
 WITH ledger AS (
@@ -459,71 +459,71 @@ WHERE b.tenant_id IS NULL
    OR COALESCE(l.entry_count, 0) <> COALESCE(l.last_version, 0);
 ```
 
-`FULL OUTER JOIN` còn giúp thấy một khóa có movement nhưng thiếu hàng số dư. Điều kiện đếm entry chỉ có ý nghĩa cùng giả định version liên tục và ràng buộc duy nhất đã nêu. Nếu có thêm lô hoặc trạng thái hàng trong khóa, phải thêm đầy đủ vào `GROUP BY` và điều kiện nối.
+`FULL OUTER JOIN` also surfaces a key that has movements while missing a balance row. The entry-count check is valid only under the stated gapless-version and uniqueness assumptions. If lots or stock statuses are part of the key, include them in `GROUP BY` and join conditions.
 
-Đọc số dư và sổ tại cùng một snapshot nhất quán. Nếu đối soát nhiều truy vấn hoặc nhiều phân vùng, dùng cơ chế snapshot hoặc checkpoint thích hợp; ghép các lần đọc ở các thời điểm khác nhau có thể tạo sai lệch giả.
+Read balances and ledger at the same consistent snapshot. If reconciling across multiple queries or shards, use appropriate snapshot or checkpoint mechanisms; combining reads from different timestamps creates false drift.
 
-Truy vấn này phát hiện một nhóm bất nhất nội bộ. Nó không xác nhận hàng vật lý có thật, không kiểm tra được mọi quyền và cũng không phát hiện việc một bên sửa cả số dư lẫn sổ theo cùng một cách.
+This query detects a class of internal inconsistencies. It does not confirm physical stock exists, cannot check all permissions, and cannot detect someone altering both balance and ledger identically.
 
-### 10.2. Các lớp đối soát bổ sung
+### 10.2. Additional reconciliation layers
 
-| Lớp kiểm tra | Ví dụ sai lệch |
+| Check layer | Example discrepancy |
 | --- | --- |
-| Chuỗi trạng thái | `before` không bằng `after` của entry trước |
-| Số dư và reservation | `reserved = 8` nhưng các reservation còn hiệu lực cộng lại là 6 |
-| Chứng từ và hiệu ứng | Xuất kho không có phiếu xuất hợp lệ hoặc vượt lượng được duyệt |
-| Chuyển kho | Đã nhận nhiều hơn lượng đã gửi, hoặc tồn in-transit bị âm |
-| Phê duyệt | Điều chỉnh lớn thiếu approval hoặc dùng approval cho số lượng khác |
-| Kiểm kê vật lý | Số hệ thống khớp ledger nhưng thực tế thiếu hàng |
+| State chain | `before` does not equal `after` of prior entry |
+| Balance and reservations | `reserved = 8` while active reservations sum to 6 |
+| Document and effect | Shipment without valid shipment document or exceeding approved quantity |
+| Warehouse transfer | Received more than dispatched, or `in_transit` turned negative |
+| Approval | Large adjustment missing approval or using approval for a different quantity |
+| Physical cycle count | System matches ledger yet warehouse physically lacks stock |
 
-Đối soát kiểm kê cần mốc chốt và cách xử lý những nghiệp vụ đang diễn ra. Ví dụ, hàng vừa xuất khỏi kệ nhưng chưa hoàn thành bước ghi nhận có thể tạo chênh lệch theo thời điểm; cần điều tra quy trình, không tự động kết luận gian lận.
+Physical count reconciliation requires cutoff boundaries and handling for in-flight operations. For instance, stock picked from shelves before recording completes can create timing variance; investigate workflows rather than automatically assuming fraud.
 
-Khi có sai lệch, giữ lại bằng chứng và xác định phạm vi ảnh hưởng. Tùy mức độ, có thể chặn nghiệp vụ liên quan đến đúng kho/SKU đang lỗi, mở quy trình sửa sai có phê duyệt rồi đối soát lại. Không tự chèn một adjustment để làm báo cáo hết đỏ trước khi xác định căn cứ.
+When drift occurs, preserve evidence and scope the impact. Depending on severity, freeze related operations for the affected warehouse/SKU, open an approved remediation workflow, and re-reconcile. Never insert an adjustment just to turn reports green before establishing root cause.
 
-### 10.3. Tín hiệu cảnh báo có giá trị
+### 10.3. Valuable alert signals
 
-Một số tín hiệu nên theo dõi theo tenant, kho và loại nghiệp vụ:
+Monitor by tenant, warehouse, and operation type:
 
-- Chênh lệch giữa số dư và ledger hoặc giữa `reserved` và reservation.
-- Entry không có căn cứ hợp lệ, version bất thường hoặc hành vi sửa/xóa bị từ chối.
-- Điều chỉnh lặp lại ngay dưới ngưỡng phê duyệt; tần suất cao hơn mức bình thường của chủ thể.
-- Một actor liên tục đổi key để yêu cầu cùng hiệu ứng, hoặc thường xuyên gặp xung đột fingerprint.
-- Chuyển kho treo quá thời gian dự kiến, outbox bị dồn hoặc projection chậm vượt ngưỡng vận hành.
+- Drift between balances and ledger, or between `reserved` and reservations.
+- Entries lacking valid basis, anomalous versions, or blocked update/delete attempts.
+- Repeated adjustments just below approval thresholds; frequency above a principal's baseline.
+- An actor continually rotating keys for the same effect, or frequent fingerprint conflicts.
+- Warehouse transfers stuck past expected transit time, growing outbox backlogs, or lagging projections beyond operational thresholds.
 
-Không xem mọi retry là tấn công: mạng không ổn định cũng tạo retry hợp lệ. Cảnh báo cần đi kèm căn cứ, trạng thái commit và ngữ cảnh nghiệp vụ để người vận hành đánh giá.
+Do not treat every retry as an attack: flaky networks produce legitimate retries too. Alerts should carry evidence, commit status, and business context for operators to evaluate.
 
-## 11. Kiểm thử các tình huống lạm dụng logic
+## 11. Testing logic-abuse scenarios
 
-Các tình huống sau dùng cho kiểm thử trong môi trường được phép. Mỗi ca cần xác minh cả response, trạng thái nghiệp vụ, số dư và sổ biến động sau xử lý.
+The scenarios below are for testing in authorized environments. Each case must verify the response, business state, balances, and movement ledger after execution.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Giữ hàng với số lượng 0, âm hoặc vượt giới hạn kiểu dữ liệu | Từ chối trước khi thay đổi; không có movement thành công |
-| Hai request đồng thời cùng giữ 4 khi chỉ còn 5 | Chỉ lượng hợp lệ được giữ; tổng `reserved` không vượt `on_hand` |
-| Cùng key, cùng payload, gửi đồng thời hoặc retry sau timeout | Chỉ một hiệu ứng và một nhóm entry được commit; replay kết quả cũ |
-| Cùng key nhưng đổi số lượng hoặc đổi kho | Báo xung đột; không áp dụng payload mới |
-| Đổi key để xuất lại cùng phần hàng của một chứng từ | Không xuất thêm; kiểm tra effect và lượng còn được phép vẫn có hiệu lực |
-| Đổi tenant hoặc kho trong request | Không đọc hoặc thay đổi đối tượng ngoài quyền; không rò rỉ kết quả replay |
-| Nhả reservation đã được xuất hết | Không làm `reserved` âm và không tạo thêm hàng có thể bán |
-| Nhận hàng trước khi chứng từ chuyển ở trạng thái được phép | Từ chối chuyển trạng thái và không tăng số dư kho đích |
-| Sửa số lượng điều chỉnh sau khi đã được duyệt | Approval cũ không cho phép áp dụng nội dung đã thay đổi |
-| Người đề nghị tự duyệt khi chính sách cấm | Từ chối; không chỉ dựa vào field `approved` do client gửi |
-| Lỗi khi insert movement sau khi đã chạy lệnh update số dư | Toàn bộ transaction rollback, không có số dư thay đổi đơn lẻ |
-| Commit thành công rồi ngắt kết nối trước khi trả response | Retry trả kết quả đã lưu, không tạo biến động lần hai |
-| Bù trừ cùng entry hai lần hoặc bù từng phần vượt lượng gốc | Chặn phần vượt; giữ nguyên lịch sử lần đầu |
-| Cùng lúc hủy đơn và giữ hoặc xuất hàng cho đơn đó | Kết quả theo thứ tự hợp lệ của state machine; không có cam kết trái trạng thái |
-| Sự kiện outbox được giao lặp | Projection chỉ áp dụng hiệu ứng một lần nhờ cơ chế chống trùng của consumer |
-| Tài khoản ứng dụng thử sửa/xóa movement đã commit | Bị chặn theo quyền; có dấu vết vận hành để điều tra |
+| Reserve with 0, negative, or out-of-range quantity | Rejected before changes; no successful movement |
+| Two concurrent requests both reserving 4 when 5 remain | Only valid quantity reserved; total `reserved` does not exceed `on_hand` |
+| Same key, same payload, sent concurrently or retried after timeout | Only one effect and one entry group committed; replays old result |
+| Same key, changed quantity or warehouse | Reports conflict; new payload not applied |
+| Rotate key to re-ship same portion of a document | Does not ship more; effect and remaining-quantity checks still hold |
+| Change tenant or warehouse in request | Cannot read or modify out-of-scope objects; no replay result leakage |
+| Release already-fully-shipped reservation | Does not make `reserved` negative or invent sellable stock |
+| Receive goods before transfer document is in allowed state | Rejects transition and does not increment destination balance |
+| Edit adjustment quantity after approval | Old approval cannot apply modified content |
+| Proposer self-approves when policy forbids | Rejected; does not trust client-sent `approved` field |
+| Error inserting movement after running balance update | Whole transaction rolls back; no standalone balance mutation |
+| Commit succeeds then connection drops before response | Retry returns saved result, does not create a second movement |
+| Offset same entry twice or partial-offset past original amount | Blocks excess; preserves original history |
+| Concurrently cancel order and reserve or ship for that order | Follows valid state machine order; no state-violating commitments |
+| Outbox event delivered multiple times | Projection applies effect once via consumer deduplication |
+| Application account tries updating/deleting committed movements | Blocked by permissions; operational trail logged for investigation |
 
-Các ca cạnh tranh cần cho request chạm cùng điểm quyết định, thay vì chỉ gửi tuần tự rồi gọi đó là kiểm thử đồng thời. Khi chèn lỗi, cần có điểm lỗi trước commit và điểm mất response sau commit: hai trường hợp này có kỳ vọng idempotency khác nhau.
+Contention cases must drive requests to hit the same decision point rather than running sequentially and calling it concurrency testing. When injecting faults, include failures before commit and lost responses after commit: the two have different idempotency expectations.
 
-Ngoài các ca tấn công, cần kiểm tra đường nghiệp vụ hợp lệ như xuất từng phần, nhận từng phần và bù trừ từng phần. Một cơ chế chống trùng quá rộng có thể chặn thao tác hợp lệ, khiến người vận hành phải tìm đường vòng ngoài hệ thống.
+Beyond attack cases, test valid business paths such as partial shipping, partial receiving, and partial reversals. Overly broad deduplication can block legitimate work, forcing operators into out-of-system workarounds.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercises
 
-### Bài tập 1: Giải thích chênh lệch
+### Exercise 1: Explaining a discrepancy
 
-Tại checkpoint đã xác minh, SKU-X có `H = 20`, `R = 4`. Sau đó sổ ghi:
+At a verified checkpoint, SKU-X had `H = 20`, `R = 4`. Later the ledger recorded:
 
 ```text
 RECEIPT:        delta H = +5, delta R =  0
@@ -532,20 +532,20 @@ ISSUE_RESERVED: delta H = -2, delta R = -2
 ADJUST_DOWN:    delta H = -1, delta R =  0
 ```
 
-Bảng số dư hiện ghi `H = 24`, `R = 5`.
+The balance table currently shows `H = 24`, `R = 5`.
 
-Hãy tính trạng thái kỳ vọng, xác định phần sai lệch và nêu dữ liệu cần thu thập trước khi sửa.
+Calculate the expected state, identify the discrepancy, and list data to gather before fixing.
 
-**Gợi ý giải:** Theo sổ, `H = 20 + 5 - 2 - 1 = 22`, `R = 4 + 3 - 2 = 5`, nên `A = 17`. Bảng số dư thừa 2 ở `on_hand` so với sổ. Chỉ từ kết quả này chưa thể khẳng định nguyên nhân là thao tác xuất: có thể là cập nhật sai, sửa trực tiếp số dư, checkpoint sai hoặc dữ liệu audit thiếu/sai.
+**Solution hint:** Per the ledger, `H = 20 + 5 - 2 - 1 = 22`, `R = 4 + 3 - 2 = 5`, so `A = 17`. The balance table has 2 extra units in `on_hand` compared to the ledger. From this alone, you cannot conclude the cause is a shipment operation: it could be a buggy update, direct balance edit, bad checkpoint, or missing/corrupted audit data.
 
-Cần đối chiếu version, chuỗi before/after, chứng từ, reservation và các đường ghi liên quan tại cùng mốc dữ liệu. Nếu hệ thống thật sự ghi số dư và entry đúng trong cùng transaction, sai lệch như vậy là dấu hiệu cần điều tra cả logic ghi và khả năng ghi ngoài luồng chuẩn.
+Reconcile versions, before/after chains, documents, reservations, and related write paths at the same data boundary. If the system genuinely writes balances and entries together in one transaction, such drift signals a need to investigate both write logic and possible out-of-band writes.
 
-### Bài tập 2: Nhận diện audit chưa đủ an toàn
+### Exercise 2: Identifying an unsafe audit design
 
-Một service thực hiện ba bước: cập nhật số dư, ghi log JSON ra stdout, rồi gửi message để hệ thống báo cáo lưu movement. Client tự gửi `actor_id`, `approved` và `idempotency_key`.
+A service performs three steps: updates the balance, logs JSON to stdout, then sends a message for a reporting system to store the movement. The client directly supplies `actor_id`, `approved`, and `idempotency_key`.
 
-Hãy đề xuất cách sửa ranh giới transaction, nguồn dữ liệu tin cậy và chống trùng.
+Propose fixes for transaction boundaries, trusted data sources, and duplicate prevention.
 
-**Gợi ý giải:** Ghi movement cùng số dư và trạng thái nghiệp vụ vào database trong một transaction; ghi outbox nếu cần phát sự kiện. Lấy actor từ danh tính đã xác thực, xác minh approval ở server và ràng buộc approval với nội dung điều chỉnh. Dùng idempotency kèm fingerprint cho retry, đồng thời ràng buộc hiệu ứng và lượng còn được phép trên chứng từ. Stdout vẫn phục vụ chẩn đoán, còn báo cáo bên ngoài là nơi đọc dữ liệu được chuyển tiếp có kiểm soát trùng và độ trễ.
+**Solution hint:** Write movements alongside balances and business state into the database in one transaction; write an outbox if publishing events is needed. Obtain the actor from authenticated identity, verify approvals server-side, and bind approvals to adjustment content. Use idempotency with fingerprints for retries, while also enforcing effect uniqueness and remaining permitted quantities on documents. Stdout remains for diagnostics, whereas external reporting reads forwarded data with duplicate and lag controls.
 
-Một thiết kế inventory movement audit có giá trị khi cho phép lần ngược từ số dư đến nghiệp vụ hợp lệ, và từ nghiệp vụ đến toàn bộ tác động tồn kho của nó. Khi dữ liệu không khớp, hệ thống cần giữ được bằng chứng để điều tra và sửa sai bằng một nghiệp vụ có căn cứ.
+An inventory movement audit design succeeds when it lets you trace backward from balances to valid business operations, and forward from business operations to all their inventory effects. When data disagrees, the system must preserve evidence to investigate and remediate through substantiated business actions.

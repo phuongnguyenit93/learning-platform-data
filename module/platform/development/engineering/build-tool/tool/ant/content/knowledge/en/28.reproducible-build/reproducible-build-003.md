@@ -1,45 +1,45 @@
-# Cố định encoding, locale, múi giờ và xuống dòng trong Apache Ant
+# Pinning Encoding, Locale, Timezone, and Line Endings in Apache Ant
 
-## 1. Vì sao bốn yếu tố này quyết định tính tái lập?
+## 1. Why Do These Four Factors Determine Reproducibility?
 
-Một build được gọi là **tái lập (reproducible)** khi cùng một đầu vào, cùng bộ công cụ và cùng cấu hình tạo ra đầu ra giống nhau, bất kể ai chạy hay chạy ở máy nào. Với Apache Ant, kết quả không chỉ phụ thuộc vào nội dung `build.xml`. Những mặc định lấy từ hệ điều hành và JVM cũng có thể tác động trực tiếp đến byte của file được biên dịch, sao chép hoặc sinh ra.
+A build is called **reproducible** when the same inputs, the same toolchain, and the same configuration produce identical outputs, regardless of who runs it or which machine it runs on. With Apache Ant, the result does not depend solely on the contents of `build.xml`. Defaults inherited from the operating system and JVM can also directly affect the bytes of compiled, copied, or generated files.
 
-Ví dụ, hai lập trình viên có cùng mã nguồn nhưng:
+For example, two developers may have the exact same source code, yet:
 
-- Một máy đọc file theo UTF-8, máy khác dùng encoding mặc định khác: ký tự tiếng Việt có thể bị sai hoặc quá trình biên dịch thất bại.
-- Một JVM dùng locale `vi-VN`, JVM khác dùng `en-US`: số `12345.67` có thể được biểu diễn thành `12.345,67` hoặc `12,345.67`.
-- Một máy dùng múi giờ `Asia/Ho_Chi_Minh`, máy khác dùng `UTC`: cùng một thời điểm được ghi thành giờ hiển thị khác nhau.
-- Một môi trường ghi xuống dòng LF (`\n`), môi trường khác ghi CRLF (`\r\n`): nội dung nhìn giống nhau trong trình soạn thảo nhưng hash của file khác nhau.
+- One machine reads files as UTF-8 while the other uses a different default encoding: Vietnamese characters may become corrupted or compilation may fail.
+- One JVM uses locale `vi-VN` while the other uses `en-US`: the number `12345.67` may be formatted as `12.345,67` or `12,345.67`.
+- One machine uses timezone `Asia/Ho_Chi_Minh` while the other uses `UTC`: the same instant is written as different display times.
+- One environment writes LF (`\n`) line endings while the other writes CRLF (`\r\n`): the content looks identical in an editor, yet file hashes differ.
 
-| Yếu tố | Mặc định dễ gây khác biệt | Quy ước nên công bố |
+| Factor | Defaults Likely to Cause Drift | Recommended Convention to Declare |
 |---|---|---|
-| Encoding | Charset của trình biên dịch, API đọc/ghi file hoặc công cụ xử lý text | UTF-8 và charset được truyền tường minh tại từng điểm xử lý |
-| Locale | Ngôn ngữ, quốc gia hoặc quy tắc định dạng theo máy chạy | Locale cụ thể, ví dụ `vi-VN`; dùng `Locale.ROOT` cho dữ liệu máy đọc |
-| Múi giờ | Múi giờ mặc định của JVM/hệ điều hành | UTC cho dữ liệu thời gian và build; múi giờ nghiệp vụ phải được khai báo rõ |
-| Xuống dòng | LF trên nhiều môi trường Unix, CRLF trên Windows | LF cho text được phát hành, trừ file có yêu cầu nền tảng riêng |
+| Encoding | Charset of the compiler, file I/O APIs, or text tools | UTF-8 with charset passed explicitly at every processing point |
+| Locale | Language, country, or formatting rules per host machine | Specific locale, e.g., `vi-VN`; use `Locale.ROOT` for machine-readable data |
+| Timezone | Default timezone of the JVM/OS | UTC for timestamps and builds; business timezones must be declared explicitly |
+| Line endings | LF on many Unix environments, CRLF on Windows | LF for distributed text files, except files with platform-specific requirements |
 
-**Cố định bốn yếu tố trên là điều kiện quan trọng, nhưng chưa đủ để khẳng định toàn bộ JAR/ZIP có byte giống nhau.** Phiên bản JDK, phiên bản Ant, dependency, thứ tự đóng gói, timestamp của entry và dữ liệu biến đổi theo thời gian cũng phải được kiểm soát. Bài này tập trung vào nguồn sai khác đến từ text, định dạng và thời gian.
+**Pinning these four factors is essential, but it is not enough to guarantee byte-for-byte identical JAR/ZIP archives.** JDK version, Ant version, dependencies, archive entry order, entry timestamps, and time-varying data must also be controlled. This article focuses on discrepancies originating from text, formatting, and time.
 
-## 2. Phân biệt ba môi trường thực thi trong Ant
+## 2. Distinguishing Three Execution Environments in Ant
 
-Trước khi cấu hình, cần xác định thao tác được chạy ở đâu:
+Before configuring, determine where an operation actually executes:
 
-1. **JVM chạy Ant** thực thi các task như `loadfile`, `copy`, `tstamp` và nhiều tác vụ tiện ích. Mặc định của JVM này đến từ môi trường khởi động Ant.
-2. **Trình biên dịch Java** được gọi bởi `<javac>`. Tùy cấu hình, compiler có thể chạy trong JVM của Ant hoặc được fork ra một tiến trình khác. Thuộc tính `encoding` của `<javac>` áp dụng trực tiếp cho cách đọc mã nguồn.
-3. **Ứng dụng hoặc test được Ant chạy** qua `<java>`, `<junit>` hay `<exec>`. Khi `fork="true"`, tiến trình con có môi trường riêng; nên truyền các lựa chọn JVM hoặc tham số tương ứng vào chính tiến trình đó.
+1. **The JVM running Ant** executes tasks such as `loadfile`, `copy`, `tstamp`, and many utility tasks. Defaults for this JVM come from Ant's launch environment.
+2. **The Java compiler** invoked by `<javac>`. Depending on configuration, the compiler can run inside Ant's JVM or be forked into a separate process. `<javac>`'s `encoding` attribute applies directly to reading source code.
+3. **Applications or tests run by Ant** via `<java>`, `<junit>`, or `<exec>`. When `fork="true"`, the child process has its own environment; pass the appropriate JVM options or arguments directly to that process.
 
-Hai loại cú pháp dễ bị nhầm:
+Two types of syntax are easily confused:
 
-- `ant -Dbuild.timezone=UTC` đặt **Ant property** tên `build.timezone`; bản thân lệnh này không đổi múi giờ mặc định của mọi JVM.
-- `-Duser.timezone=UTC` là **JVM system property**. Nó chỉ có tác dụng đối với JVM thực sự nhận tùy chọn đó, chẳng hạn khi được truyền qua `<jvmarg>` của một task `<java fork="true">`.
+- `ant -Dbuild.timezone=UTC` sets an **Ant property** named `build.timezone`; this command by itself does not change the default timezone of any JVM.
+- `-Duser.timezone=UTC` is a **JVM system property**. It takes effect only for a JVM that actually receives that option, such as when passed via `<jvmarg>` in a `<java fork="true">` task.
 
-Các `<property>` của Ant thường được thiết lập một lần và không bị `<property>` sau đó ghi đè. Tuy nhiên, giá trị truyền trên dòng lệnh bằng `-D...` có thể ưu tiên hơn mặc định trong `build.xml`. Muốn so sánh hai lần build, phải dùng cùng bộ property đầu vào.
+Ant `<property>` definitions are normally set once and not overwritten by subsequent `<property>` declarations. However, values passed on the command line via `-D...` can take precedence over defaults in `build.xml`. To compare two builds, the exact same set of input properties must be used.
 
-## 3. Cố định encoding: UTF-8 ở cả đầu vào và đầu ra
+## 3. Pinning Encoding: UTF-8 on Both Input and Output
 
-### 3.1. Khai báo encoding cho mã nguồn Java
+### 3.1. Declaring Encoding for Java Source Code
 
-Với Ant, cách trực tiếp là đặt `encoding` trên task `<javac>`:
+In Ant, the direct approach is to set `encoding` on the `<javac>` task:
 
 ```xml
 <property name="text.encoding" value="UTF-8"/>
@@ -51,17 +51,17 @@ Với Ant, cách trực tiếp là đặt `encoding` trên task `<javac>`:
        includeantruntime="false"/>
 ```
 
-Ở đây:
+Here:
 
-- `encoding="UTF-8"` yêu cầu compiler đọc file `.java` theo UTF-8, kể cả khi máy chạy có mặc định khác.
-- `release="17"` minh họa cách khóa API/bytecode mục tiêu ở Java 17, với JDK hỗ trợ tùy chọn đó.
-- `includeantruntime="false"` ngăn các thư viện thuộc runtime của Ant tự động chen vào classpath biên dịch. Đây là một nguồn khác có thể gây khác biệt giữa các máy.
+- `encoding="UTF-8"` tells the compiler to read `.java` files as UTF-8, even when the host machine has a different default.
+- `release="17"` illustrates pinning the target API/bytecode to Java 17 on a JDK that supports that option.
+- `includeantruntime="false"` prevents Ant's runtime libraries from automatically entering the compile classpath—another source of differences across machines.
 
-Khai báo `<?xml version="1.0" encoding="UTF-8"?>` ở đầu `build.xml` cũng là thói quen tốt, nhưng **encoding của file XML không thay thế `encoding` của `<javac>`**. Hai thiết lập giải quyết hai điểm đọc dữ liệu riêng biệt.
+Declaring `<?xml version="1.0" encoding="UTF-8"?>` at the top of `build.xml` is also good practice, but **the XML file's encoding does not replace `<javac>`'s `encoding`**. The two settings govern two separate data-reading steps.
 
-### 3.2. Đọc và ghi file text phải truyền charset
+### 3.2. Reading and Writing Text Files Must Pass a Charset
 
-Với Java, ưu tiên những API nhận charset rõ ràng:
+In Java, prefer APIs that take an explicit charset:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -75,9 +75,9 @@ Path target = Path.of("output.txt");
 Files.writeString(target, content, StandardCharsets.UTF_8);
 ```
 
-Tránh các API phụ thuộc charset mặc định khi kết quả byte là một phần của artifact, ví dụ khởi tạo `InputStreamReader` hoặc `OutputStreamWriter` mà không truyền `Charset`. Từ Java 18, UTF-8 là charset mặc định trong đa số tình huống theo JEP 400; dù vậy, truyền tường minh `StandardCharsets.UTF_8` giúp hợp đồng của chương trình rõ ràng và ít phụ thuộc môi trường hơn.
+Avoid APIs that depend on the default charset when the resulting bytes become part of an artifact, such as instantiating `InputStreamReader` or `OutputStreamWriter` without passing a `Charset`. Since Java 18, UTF-8 has been the default charset in most scenarios under JEP 400; even so, explicitly passing `StandardCharsets.UTF_8` keeps the program's contract clear and less dependent on the environment.
 
-Với dữ liệu nạp bằng Ant, có thể đặt encoding cho `<loadfile>`:
+For data loaded by Ant, set encoding on `<loadfile>`:
 
 ```xml
 <loadfile property="readme.text"
@@ -85,7 +85,7 @@ Với dữ liệu nạp bằng Ant, có thể đặt encoding cho `<loadfile>`:
           encoding="UTF-8"/>
 ```
 
-Nếu thực hiện **sao chép có lọc hoặc chuyển đổi nội dung text** bằng `<copy>`, cần quan tâm cả encoding đầu vào và đầu ra:
+When performing **filtered copying or text transformation** with `<copy>`, specify both input and output encodings:
 
 ```xml
 <copy todir="build/resources"
@@ -96,11 +96,11 @@ Nếu thực hiện **sao chép có lọc hoặc chuyển đổi nội dung text
 </copy>
 ```
 
-Chỉ dùng cách xử lý text cho tài nguyên text thực sự. Ảnh, font, JAR và các file nhị phân cần được sao chép nguyên byte, không đi qua filter hoặc chuyển đổi encoding.
+Apply text processing only to genuine text resources. Images, fonts, JARs, and binary files must be copied byte-for-byte without going through filters or encoding conversions.
 
-### 3.3. Lưu ý riêng với file `.properties`
+### 3.3. Special Note on `.properties` Files
 
-Không thể suy ra rằng mọi API đọc `.properties` đều hiểu UTF-8 chỉ vì dự án đã chọn UTF-8. Ví dụ, `java.util.Properties.load(InputStream)` sử dụng quy tắc ISO-8859-1 truyền thống, còn overload `load(Reader)` sử dụng charset mà `Reader` cung cấp:
+Do not assume every API reading `.properties` understands UTF-8 merely because the project chose UTF-8. For instance, `java.util.Properties.load(InputStream)` uses traditional ISO-8859-1 rules, whereas the `load(Reader)` overload uses the charset provided by the `Reader`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -116,15 +116,15 @@ try (var reader = Files.newBufferedReader(
 }
 ```
 
-Cơ chế `ResourceBundle` trong các JDK hiện đại có quy tắc riêng cho properties; không nên áp dụng máy móc giả định của `Properties.load(InputStream)` lên mọi thư viện. Tương tự, khi Ant nạp file properties qua task `<property file="...">`, cần xem quy ước encoding của task/định dạng đó. Nếu chứa ký tự ngoài ASCII, có thể dùng Unicode escape theo quy ước properties truyền thống hoặc chọn cơ chế đọc UTF-8 tường minh.
+`ResourceBundle` in modern JDKs has its own rules for properties; do not blindly apply assumptions from `Properties.load(InputStream)` to every library. Similarly, when Ant loads a properties file via `<property file="...">`, check the encoding rules of that task/format. If it contains non-ASCII characters, you can use traditional properties Unicode escapes or choose an explicit UTF-8 reading mechanism.
 
-Đặt UTF-8 **không có BOM** là quy ước dễ quản lý cho mã nguồn và tài nguyên text thông thường, nhất là khi kết hợp nhiều parser và công cụ.
+Using UTF-8 **without BOM** is an easy-to-manage convention for source code and ordinary text resources, especially when combining multiple parsers and tools.
 
-## 4. Cố định locale: không để dữ liệu phụ thuộc ngôn ngữ của máy
+## 4. Pinning Locale: Never Let Data Depend on the Host Language
 
-Locale ảnh hưởng đến cách chương trình biểu diễn số, ngày giờ, tên tháng, so khớp/chuyển đổi chữ hoa chữ thường và thông điệp một số thư viện.
+Locale affects how a program formats numbers, dates/times, month names, case matching/conversion, and certain library messages.
 
-Ví dụ với Java:
+Example in Java:
 
 ```java
 import java.text.NumberFormat;
@@ -140,9 +140,9 @@ System.out.println(
 );
 ```
 
-Giá trị số không thay đổi; chuỗi biểu diễn của nó thì có thể khác. Điều này đặc biệt nguy hiểm khi chương trình ghi số vào CSV, JSON tự tạo, file báo cáo hoặc dữ liệu được hash.
+The numeric value does not change; its string representation can change. This is especially dangerous when a program writes numbers into CSV, hand-crafted JSON, report files, or hashed data.
 
-### 4.1. Khóa locale cho tiến trình Java do Ant chạy
+### 4.1. Pinning Locale for Java Processes Launched by Ant
 
 ```xml
 <java classname="org.example.ReportApp"
@@ -157,13 +157,13 @@ Giá trị số không thay đổi; chuỗi biểu diễn của nó thì có th�
 </java>
 ```
 
-Đặt `fork="true"` để các JVM argument được truyền tới một JVM mới. Tham số `user.language` và `user.country` chi phối locale mặc định mà JVM khởi tạo; nếu ứng dụng tự gọi `Locale.setDefault(...)`, ứng dụng có thể thay đổi mặc định này trong quá trình chạy.
+Set `fork="true"` so JVM arguments are passed to a fresh JVM. The parameters `user.language` and `user.country` govern the default locale initialized by the JVM; if the application itself calls `Locale.setDefault(...)`, it can alter that default during execution.
 
-Đối với test, áp dụng cấu hình tương tự cho **tiến trình test thật sự**. Nếu dùng task `<junit>` có fork, cấu hình các `<jvmarg>` tương ứng; nếu test chạy ngay trong JVM Ant, môi trường khởi động Ant và cơ chế test runner cần được kiểm soát.
+For tests, apply the same configuration to the **actual test process**. When using a forked `<junit>` task, configure the corresponding `<jvmarg>`s; if tests run directly inside Ant's JVM, Ant's launch environment and the test runner setup must be controlled.
 
-### 4.2. Khi nào nên dùng `Locale.ROOT`?
+### 4.2. When Should `Locale.ROOT` Be Used?
 
-Với đầu ra phục vụ **máy xử lý** như ID, tên khóa, định dạng số bất biến hoặc log có cấu trúc, truyền locale trực tiếp thường an toàn hơn so với trông chờ mặc định hệ thống:
+For **machine-processed** outputs such as IDs, key names, invariant number formatting, or structured logs, passing a locale directly is far safer than relying on system defaults:
 
 ```java
 import java.util.Locale;
@@ -174,17 +174,17 @@ String machineValue = String.format(Locale.ROOT, "%.2f", 12345.67);
 String stableKey = "TITLE".toLowerCase(Locale.ROOT);
 ```
 
-Với nội dung phục vụ người đọc tại Việt Nam, có thể dùng `Locale.forLanguageTag("vi-VN")`. Chọn locale theo **ý nghĩa của dữ liệu**, rồi cố định lựa chọn đó trong mã hoặc trong tham số đầu vào đã kiểm soát.
+For content intended for readers in Vietnam, `Locale.forLanguageTag("vi-VN")` can be used. Choose the locale according to the **semantics of the data**, then pin that choice in code or in controlled input parameters.
 
-Lưu ý: Cùng một locale vẫn có thể có khác biệt nhỏ về dữ liệu định dạng giữa các phiên bản JDK/CLDR. Nếu yêu cầu so sánh byte tuyệt đối, cần cố định phiên bản runtime và bộ dữ liệu định dạng được dùng.
+Note: The same locale can still exhibit minor formatting data differences across JDK/CLDR versions. If exact byte comparison is required, pin both the runtime version and the formatting data used.
 
-## 5. Cố định múi giờ: phân biệt thời điểm với giờ hiển thị
+## 5. Pinning Timezone: Distinguishing an Instant from Display Time
 
-`Instant` biểu diễn một thời điểm tuyệt đối; `LocalDateTime` không có thông tin múi giờ; `ZonedDateTime` chứa quy tắc vùng thời gian. Kết quả khác nhau thường xuất hiện khi một `Instant` bị chuyển thành chuỗi sử dụng `ZoneId.systemDefault()`.
+`Instant` represents an absolute point in time; `LocalDateTime` carries no timezone information; `ZonedDateTime` carries timezone rules. Discrepancies typically arise when an `Instant` is formatted as a string using `ZoneId.systemDefault()`.
 
-Ví dụ, cùng thời điểm `2024-01-02T03:04:05Z` sẽ có giờ hiển thị khác nhau khi trình bày theo UTC và theo `Asia/Ho_Chi_Minh`.
+For example, the same instant `2024-01-02T03:04:05Z` displays differently when formatted in UTC versus `Asia/Ho_Chi_Minh`.
 
-### 5.1. Khóa múi giờ cho chương trình fork từ Ant
+### 5.1. Pinning Timezone for Programs Forked by Ant
 
 ```xml
 <java classname="org.example.ReportApp"
@@ -198,9 +198,9 @@ Ví dụ, cùng thời điểm `2024-01-02T03:04:05Z` sẽ có giờ hiển th�
 </java>
 ```
 
-Tham số `-Duser.timezone=UTC` tác động tới múi giờ mặc định của JVM mới. Với tác vụ `<exec>` gọi lệnh ngoài, biến môi trường `TZ` có thể hữu ích trên những nền tảng và chương trình hỗ trợ nó; không nên giả định mọi công cụ hoặc Windows sẽ diễn giải `TZ` giống nhau.
+The `-Duser.timezone=UTC` flag controls the new JVM's default timezone. For `<exec>` tasks running external commands, the `TZ` environment variable can help on platforms and programs that support it; do not assume every tool or Windows interprets `TZ` identically.
 
-### 5.2. Ưu tiên chỉ định vùng thời gian trực tiếp trong Java
+### 5.2. Prefer Specifying the Timezone Directly in Java
 
 ```java
 import java.time.Instant;
@@ -220,25 +220,25 @@ String display = DateTimeFormatter
 // "2024-01-02 03:04:05"
 ```
 
-Không nên đưa `Instant.now()`, `new Date()` hay thời gian build thực tế vào artifact nếu mục tiêu là đầu ra byte giống nhau giữa các lần chạy. Khóa múi giờ chỉ khiến cách *diễn giải* thời gian nhất quán; nó không khiến **thời điểm hiện tại** trở thành một đầu vào cố định. Với build cần timestamp, hãy đưa timestamp vào như một đầu vào đã xác định trước (chẳng hạn mốc phát hành/commit được hệ thống cung cấp và ghi nhận), rồi format bằng vùng thời gian được chọn.
+Do not put `Instant.now()`, `new Date()`, or actual build wall-clock time into an artifact if byte-identical output across runs is the goal. Pinning the timezone makes *interpreting* time consistent; it does not turn **the current moment** into a fixed input. For builds that require a timestamp, pass the timestamp as a predetermined input (such as a release/commit timestamp supplied and recorded by the system), then format it using the chosen timezone.
 
-## 6. Cố định ký tự xuống dòng: LF, CRLF và file nhị phân
+## 6. Pinning Line Endings: LF, CRLF, and Binary Files
 
-Một dòng text có thể kết thúc bằng:
+A line of text can end with:
 
-| Kiểu | Byte thường gặp | Chú thích |
+| Style | Common Bytes | Notes |
 |---|---|---|
-| LF | `0A` | Quy ước phổ biến trong môi trường Unix và nhiều repository |
-| CRLF | `0D 0A` | Quy ước phổ biến với file text trên Windows |
-| CR | `0D` | Kiểu cũ, ít gặp |
+| LF | `0A` | Standard convention in Unix environments and many repositories |
+| CRLF | `0D 0A` | Common convention for text files on Windows |
+| CR | `0D` | Legacy style, rare |
 
-Đối với nội dung UTF-8, ký tự xuống dòng này có cách mã hóa như bảng trên. Hai file có cùng chữ nhưng khác LF/CRLF sẽ có SHA-256 khác nhau.
+For UTF-8 content, these line endings encode as shown in the table above. Two files with identical text but differing LF/CRLF have different SHA-256 hashes.
 
-**Chọn một chính sách theo loại file.** Ví dụ: Java, XML, YAML, Markdown, TXT và tài nguyên text phát hành dùng LF; script `.bat` có thể giữ CRLF nếu cần tương thích công cụ trên Windows.
+**Choose a policy by file type.** For example: Java, XML, YAML, Markdown, TXT, and distributed text resources use LF; `.bat` scripts may keep CRLF if needed for Windows tool compatibility.
 
-### 6.1. Chuẩn hóa tài nguyên text bằng `<fixcrlf>`
+### 6.1. Normalizing Text Resources with `<fixcrlf>`
 
-Ant có task `<fixcrlf>` để xử lý xuống dòng và một số chi tiết văn bản. Thực hiện trên thư mục staging giúp bảo toàn mã nguồn gốc:
+Ant provides the `<fixcrlf>` task to handle line endings and several text details. Running it on a staging directory preserves the original source files:
 
 ```xml
 <mkdir dir="build/normalized-resources"/>
@@ -254,30 +254,30 @@ Ant có task `<fixcrlf>` để xử lý xuống dòng và một số chi tiết 
          outputencoding="UTF-8"/>
 ```
 
-Ý nghĩa các lựa chọn:
+Meaning of the options:
 
-- `eol="lf"`: thống nhất dòng mới thành LF.
-- `tab="asis"`: không tự đổi tab thành dấu cách hoặc ngược lại.
-- `eof="remove"`: loại bỏ dấu EOF kiểu DOS khi có.
-- `fixlast="true"`: bảo đảm dòng cuối có dấu kết thúc dòng phù hợp nếu đang thiếu.
-- `encoding` và `outputencoding`: đọc và ghi theo UTF-8, tránh việc chuyển đổi dòng làm biến dạng ký tự.
+- `eol="lf"`: normalizes line endings to LF.
+- `tab="asis"`: does not convert tabs to spaces or vice versa.
+- `eof="remove"`: removes DOS-style EOF markers if present.
+- `fixlast="true"`: ensures the last line has the proper line terminator if missing.
+- `encoding` and `outputencoding`: read and write in UTF-8, preventing line-ending conversion from corrupting characters.
 
-Chỉ chọn mẫu file đã xác định là text. Không dùng `<fixcrlf>` cho `.png`, `.jpg`, `.zip`, `.jar` hoặc dữ liệu nhị phân khác.
+Select only file patterns confirmed to be text. Never run `<fixcrlf>` on `.png`, `.jpg`, `.zip`, `.jar`, or other binary data.
 
-### 6.2. Cố định dòng mới trong mã sinh file
+### 6.2. Pinning Newlines in File-Generating Code
 
-Trong Java:
+In Java:
 
 ```java
-String report = "first\nsecond\n"; // LF cố định
+String report = "first\nsecond\n"; // Fixed LF
 
-// Dễ phụ thuộc hệ điều hành nếu dùng cho artifact tái lập:
+// OS-dependent if used for reproducible artifacts:
 String platformDependent = "first" + System.lineSeparator() + "second";
 ```
 
-Dùng `\n` khi định dạng đầu ra yêu cầu LF. Với định dạng có quy tắc riêng (ví dụ giao thức mạng yêu cầu CRLF), phải theo **đặc tả của định dạng** thay vì áp dụng LF cho mọi thứ.
+Use `\n` when the output format requires LF. For formats with their own specifications (such as network protocols requiring CRLF), follow the **format's specification** instead of forcing LF everywhere.
 
-Có thể phối hợp thêm `.gitattributes` để Git thống nhất file text được checkout:
+You can also pair this with `.gitattributes` so Git standardizes checked-out text files:
 
 ```gitattributes
 *.java       text eol=lf
@@ -290,11 +290,11 @@ Có thể phối hợp thêm `.gitattributes` để Git thống nhất file text
 *.jar        binary
 ```
 
-Quy định Git giúp tránh thay đổi xuống dòng ngoài ý muốn khi người dùng checkout trên Windows hoặc Linux. Task Ant vẫn có trách nhiệm chuẩn hóa tài nguyên text phát hành từ những nguồn đầu vào mà nó xử lý.
+Git rules help prevent accidental line-ending changes when users check out on Windows or Linux. Ant tasks remain responsible for normalizing distributed text resources from the inputs they process.
 
-## 7. Ví dụ hoàn chỉnh: một build Ant sinh báo cáo text nhất quán
+## 7. Complete Example: An Ant Build Generating a Consistent Text Report
 
-Giả sử muốn tạo `build/reports/report.txt` với tiếng Việt, số, thời gian và dấu xuống dòng xác định. Cấu trúc dự án:
+Suppose we want to generate `build/reports/report.txt` containing Vietnamese text, numbers, timestamps, and deterministic line endings. Project structure:
 
 ```text
 ant-reproducible-demo/
@@ -307,7 +307,7 @@ ant-reproducible-demo/
             └── labels.txt
 ```
 
-Nội dung `src/main/resources/labels.txt` được lưu UTF-8:
+Contents of `src/main/resources/labels.txt` saved as UTF-8:
 
 ```text
 Xin chào
@@ -315,13 +315,13 @@ Xin chào
 
 ### 7.1. File `build.xml`
 
-Ví dụ dùng Ant 1.10.x và JDK 17 trở lên. Tất cả property liên quan đến văn bản và tiến trình chạy được khai báo tại một nơi:
+This example uses Ant 1.10.x and JDK 17 or later. All properties related to text and the runtime process are declared in one place:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-reproducible-demo" default="run" basedir=".">
 
-    <!-- Các đầu vào cấu hình được quản lý cùng build -->
+    <!-- Configuration inputs managed alongside the build -->
     <property name="src.dir" location="src/main/java"/>
     <property name="resources.dir" location="src/main/resources"/>
     <property name="build.dir" location="build"/>
@@ -354,7 +354,7 @@ Ví dụ dùng Ant 1.10.x và JDK 17 trở lên. Tất cả property liên quan 
                includeantruntime="false"/>
     </target>
 
-    <!-- Text được xử lý trong staging, không sửa tài nguyên gốc. -->
+    <!-- Text is processed in staging without modifying original resources. -->
     <target name="normalize-resources" depends="init">
         <fixcrlf srcdir="${resources.dir}"
                  destdir="${normalized.dir}"
@@ -371,7 +371,7 @@ Ví dụ dùng Ant 1.10.x và JDK 17 trở lên. Tất cả property liên quan 
         </copy>
     </target>
 
-    <!-- JVM được fork nên locale/timezone của ứng dụng có phạm vi rõ. -->
+    <!-- Forked JVM gives the application's locale/timezone a well-defined scope. -->
     <target name="run" depends="compile,normalize-resources">
         <java classname="org.example.ReportApp"
               fork="true"
@@ -393,13 +393,13 @@ Ví dụ dùng Ant 1.10.x và JDK 17 trở lên. Tất cả property liên quan 
 </project>
 ```
 
-Có ba luồng độc lập trong ví dụ:
+There are three independent flows in the example:
 
-1. `compile` buộc trình biên dịch đọc Java source bằng UTF-8.
-2. `normalize-resources` đưa text từ tài nguyên vào staging với LF rồi sao chép sang classpath.
-3. `run` khởi chạy JVM mới có locale `vi-VN`, múi giờ `UTC` và thời điểm báo cáo được truyền làm đầu vào.
+1. `compile` forces the compiler to read Java source files in UTF-8.
+2. `normalize-resources` stages text resources with LF and copies them onto the classpath.
+3. `run` launches a new JVM with locale `vi-VN`, timezone `UTC`, and the report instant passed as an input.
 
-Task `<copy>` ở đây sao chép **những file đã chuẩn hóa**; nó không cần filter và không thực hiện chuyển đổi charset lần thứ hai.
+The `<copy>` task here copies **already normalized files**; it needs no filter and performs no second charset conversion.
 
 ### 7.2. File `src/main/java/org/example/ReportApp.java`
 
@@ -453,7 +453,7 @@ public final class ReportApp {
                 .withZone(zone)
                 .format(snapshot);
 
-        // Dòng mới LF và charset UTF-8 không phụ thuộc hệ điều hành.
+        // LF line endings and UTF-8 charset independent of OS.
         String report = "Nhãn: " + label + "\n"
                 + "Ngôn ngữ: " + locale.toLanguageTag() + "\n"
                 + "Múi giờ: " + zone.getId() + "\n"
@@ -467,11 +467,11 @@ public final class ReportApp {
 }
 ```
 
-Code đọc tài nguyên bằng UTF-8, format dựa trên locale/timezone của JVM đã được Ant kiểm soát, dùng một `Instant` cố định và ghi UTF-8 với LF. Nếu muốn ứng dụng độc lập hoàn toàn khỏi cấu hình mặc định của JVM, có thể thay `Locale.getDefault()` và `ZoneId.systemDefault()` bằng `Locale.forLanguageTag("vi-VN")` và `ZoneOffset.UTC`. Lựa chọn đầu tiên trong ví dụ giúp quan sát được tác dụng của các tham số fork trong Ant.
+The code reads resources as UTF-8, formats using the JVM's Ant-controlled locale/timezone, uses a fixed `Instant`, and writes UTF-8 with LF. If you want the application completely independent of JVM defaults, you can replace `Locale.getDefault()` and `ZoneId.systemDefault()` with `Locale.forLanguageTag("vi-VN")` and `ZoneOffset.UTC`. The former choice in this example lets you observe the effect of Ant's fork arguments.
 
-### 7.3. Chạy trên máy phát triển hoặc CI
+### 7.3. Running on a Developer Machine or CI
 
-Ở thư mục chứa `build.xml`:
+In the directory containing `build.xml`:
 
 ```bash
 ant -version
@@ -479,7 +479,7 @@ java -version
 ant clean run
 ```
 
-File `build/reports/report.txt` sẽ có cấu trúc tương tự:
+The file `build/reports/report.txt` will have a structure like:
 
 ```text
 Nhãn: Xin chào
@@ -489,12 +489,12 @@ Số: 12.345,67
 Thời điểm: 02/01/2024 03:04:05
 ```
 
-Dấu phân tách số minh họa cách định dạng của locale `vi-VN`; chi tiết dữ liệu locale có thể phụ thuộc phiên bản JDK, vì vậy build cần ghim cùng bản JDK để so sánh byte tuyệt đối.
+The number separators illustrate `vi-VN` locale formatting; locale data details can depend on the JDK version, so builds must pin the same JDK version for exact byte comparison.
 
-Nếu lưu lại SHA-256 của `build/reports/report.txt` rồi chạy lại cùng đầu vào, phiên bản công cụ và cấu hình, hash cần giống nhau. Một số cách xem hash:
+If you record the SHA-256 of `build/reports/report.txt` and re-run with the same inputs, tool versions, and configuration, the hashes must match. Common ways to inspect the hash:
 
 ```bash
-# Linux/macOS khi có sha256sum
+# Linux/macOS when sha256sum is available
 sha256sum build/reports/report.txt
 ```
 
@@ -503,14 +503,14 @@ sha256sum build/reports/report.txt
 Get-FileHash -Algorithm SHA256 -Path .\build\reports\report.txt
 ```
 
-Không nên lấy hash của file log console làm bằng chứng tương đương: log có thể chứa đường dẫn tuyệt đối, thời điểm chạy hoặc thông tin từ Ant/JVM khác với nội dung báo cáo đã được kiểm soát.
+Do not use the hash of console log files as proof of equivalence: logs can contain absolute paths, execution timestamps, or Ant/JVM details distinct from the controlled report content.
 
-## 8. Kiểm soát chính JVM chạy Ant
+## 8. Controlling the JVM Running Ant Itself
 
-Cấu hình ở `<java fork="true">` giải quyết tiến trình ứng dụng, nhưng **không tự động đổi locale hay timezone của JVM Ant**. Nếu các task Ant khác lấy locale hoặc timezone mặc định, có thể khởi động Ant bằng `ANT_OPTS`:
+Configuration inside `<java fork="true">` handles the application process, but **it does not automatically change the locale or timezone of Ant's JVM**. If other Ant tasks rely on default locale or timezone, Ant can be launched with `ANT_OPTS`:
 
 ```bash
-# Bash / shell tương thích POSIX
+# Bash / POSIX-compatible shell
 ANT_OPTS="-Duser.language=vi -Duser.country=VN -Duser.timezone=UTC" ant clean run
 ```
 
@@ -520,24 +520,23 @@ $env:ANT_OPTS = "-Duser.language=vi -Duser.country=VN -Duser.timezone=UTC"
 ant clean run
 ```
 
-Cách dùng `ANT_OPTS` phụ thuộc script launcher của Ant; kiểm tra launcher thực tế trong môi trường CI. Biến môi trường này cấu hình JVM đang **chạy Ant**, còn `<jvmarg>` cấu hình JVM **do Ant fork ra**. Có trường hợp cần cả hai.
+How `ANT_OPTS` works depends on Ant's launcher script; verify the actual launcher in your CI environment. This environment variable configures the JVM **running Ant**, whereas `<jvmarg>` configures the JVM **forked by Ant**. In some cases, both are needed.
 
-Đừng dựa duy nhất vào `-Dfile.encoding=UTF-8` làm chiến lược chuẩn hóa. Giá trị này có lịch sử xử lý khác nhau theo JDK và không thay thế được encoding được truyền trực tiếp vào `<javac>`, `<loadfile>` hoặc các API đọc/ghi file. Các phiên bản JDK mới đã ưu tiên UTF-8, nhưng hợp đồng rõ ràng tại điểm đọc/ghi vẫn dễ kiểm chứng hơn.
+Do not rely solely on `-Dfile.encoding=UTF-8` as a normalization strategy. Its handling has varied historically across JDKs and does not replace passing encoding directly to `<javac>`, `<loadfile>`, or file I/O APIs. Modern JDKs default to UTF-8, yet an explicit contract at the point of reading and writing remains far easier to verify.
 
-Nếu Ant chạy một chương trình ngoài bằng `<exec>`, cần kiểm soát riêng chương trình đó: tham số charset/locale của công cụ, mã trang terminal khi thật sự liên quan, biến môi trường được hỗ trợ và quy ước dòng mới ở đầu ra. Chỉ đặt locale cho JVM Ant không bảo đảm một tiện ích bên ngoài viết cùng byte trên mọi hệ điều hành.
+If Ant invokes an external program via `<exec>`, control that program separately: its charset/locale flags, terminal code page when actually relevant, supported environment variables, and output newline convention. Setting the locale on Ant's JVM does not guarantee an external utility writes the same bytes across operating systems.
 
-## 9. Khi đầu ra vẫn khác: xác định đúng phạm vi sai khác
+## 9. When Outputs Still Differ: Pinpointing the Scope of Divergence
 
-| Biểu hiện | Nguồn cần xem xét | Hướng xử lý |
+| Symptom | Source to Inspect | Remediation |
 |---|---|---|
-| Ký tự tiếng Việt lỗi ở `.class`, báo cáo hoặc tài nguyên | Charset đọc source, resource, properties và charset khi ghi | Khai báo UTF-8 tại từng task/API; xem riêng cơ chế đọc `.properties` |
-| Số hoặc tên tháng khác nhau | Locale của tiến trình format, phiên bản JDK/CLDR | Truyền `Locale` rõ ràng, cố định runtime |
-| Báo cáo lệch giờ | JVM/process dùng zone mặc định khác hoặc thời điểm khác | Dùng UTC/zone chỉ định và timestamp đầu vào cố định |
-| Nội dung nhìn giống nhưng SHA-256 khác | LF/CRLF, BOM, khoảng trắng, dấu dòng cuối | So sánh byte; chuẩn hóa text trong staging bằng `<fixcrlf>` |
-| `report.txt` giống nhưng JAR khác | Timestamp của ZIP entry, manifest, thứ tự entry, nội dung sinh khác | Áp dụng thêm chính sách đóng gói tái lập, đồng bộ công cụ/dependency |
-| Chỉ CI khác máy cá nhân | JDK/Ant khác phiên bản, môi trường khởi chạy khác, property override | Ghim phiên bản, ghi nhận lệnh và cấu hình khởi chạy |
+| Corrupted Vietnamese characters in `.class`, reports, or resources | Charset used to read sources, resources, properties, and charset used when writing | Declare UTF-8 on every task/API; check `.properties` reading mechanics separately |
+| Differing numbers or month names | Formatting process's locale, JDK/CLDR version | Pass `Locale` explicitly, pin runtime |
+| Time offset in reports | JVM/process uses a different default zone or different instant | Use UTC/explicit zone and a fixed input timestamp |
+| Visually identical text but different SHA-256 | LF/CRLF, BOM, whitespace, trailing newline | Compare bytes; normalize text in staging using `<fixcrlf>` |
+| `report.txt` matches but JAR differs | ZIP entry timestamps, manifest, entry order, other generated content | Also apply reproducible packaging rules, align tools/dependencies |
+| CI differs only from local machine | Different JDK/Ant versions, different launch environment, property overrides | Pin versions, record launch commands and configuration |
 
-**Quy tắc thực hành:** Mỗi phép đọc text phải biết charset; mỗi phép định dạng cho dữ liệu phải biết locale; mỗi phép chuyển đổi thời gian phải biết zone và nguồn timestamp; mỗi file text phát hành phải có chính sách xuống dòng. Trong Ant, các quyết định đó cần được áp dụng đúng nơi công việc diễn ra: task Ant, compiler, JVM fork hoặc công cụ ngoài.
+**Practical rule:** Every text read must know its charset; every data format operation must know its locale; every time conversion must know its zone and timestamp source; every distributed text file must have a line-ending policy. In Ant, those decisions must be applied right where the work happens: the Ant task, compiler, forked JVM, or external tool.
 
-Khi các đầu vào này được cố định, sự khác biệt còn lại có thể được truy ngược đến những yếu tố khác như phiên bản toolchain, metadata hoặc logic sinh artifact. Đây là nền tảng thiết thực để xây dựng pipeline Ant có kết quả ổn định trên máy lập trình viên và CI.
-
+Once these inputs are pinned, any remaining discrepancy can be traced back to other factors such as toolchain versions, metadata, or artifact generation logic. This forms a practical foundation for building Ant pipelines with consistent outputs across developer machines and CI.

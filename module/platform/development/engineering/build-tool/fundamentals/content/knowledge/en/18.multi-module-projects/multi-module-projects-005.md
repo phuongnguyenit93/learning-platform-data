@@ -1,16 +1,16 @@
-﻿# Thứ tự build theo phụ thuộc và phát hiện vòng phụ thuộc
+﻿# Dependency-Based Build Order and Cycle Detection
 
-Trong một dự án Java nhiều mô-đun, các module thường sử dụng kết quả của nhau. Module `application` có thể cần thư viện `domain`; module `persistence` cũng có thể cần `domain`; một module `integration-test` có thể cần cả ứng dụng và cơ sở dữ liệu thử nghiệm. Khi build, Gradle phải xác định module nào cần được xử lý trước, task nào cần chạy để tạo artifact đầu vào và task nào có thể chạy độc lập.
+In a multi-module Java project, modules frequently consume one another's outputs. The `application` module may need the `domain` library; the `persistence` module may also need `domain`; an `integration-test` module may need both the application and a test database. When building, Gradle must determine which module needs to be processed first, which tasks need to run to produce input artifacts, and which tasks can run independently.
 
-Thứ tự đó được quyết định bởi **quan hệ phụ thuộc** trong project graph và task graph, không phải bởi thứ tự thư mục hay thứ tự người viết liệt kê module trong file settings. Khi các quan hệ tạo thành một chuỗi khép kín, Gradle có thể phát hiện **vòng phụ thuộc** (circular dependency). Vòng này thường cho thấy ranh giới module hoặc cách khai báo task chưa hợp lý.
+That order is determined by **dependency relationships** in the project graph and task graph, not by directory order or the order in which modules are listed in the settings file. When relationships form a closed loop, Gradle detects a **circular dependency**. Such cycles usually indicate poorly chosen module boundaries or task declarations.
 
-Hiểu cách Gradle lập kế hoạch build giúp tổ chức module thành một đồ thị có hướng không chu trình, tận dụng được thực thi song song và chẩn đoán lỗi vòng phụ thuộc nhanh hơn.
+Understanding how Gradle plans a build helps you organize modules into a directed acyclic graph, leverage parallel execution, and diagnose circular dependency errors more quickly.
 
-## 1. Dự án nhiều mô-đun và quan hệ giữa các project
+## 1. Multi-Module Projects and Inter-Project Relationships
 
-Một multi-project build là một build Gradle có nhiều project được khai báo trong settings. Mỗi project có thể có build script, source set, dependency và task riêng.
+A multi-project build is a Gradle build with multiple projects declared in settings. Each project can have its own build script, source sets, dependencies, and tasks.
 
-Ví dụ một hệ thống quản lý đơn hàng:
+Example of an order management system:
 
 ```text
 order-system/
@@ -26,7 +26,7 @@ order-system/
     └── build.gradle.kts
 ```
 
-Có thể khai báo project trong `settings.gradle.kts`:
+Projects can be declared in `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "order-system"
@@ -39,9 +39,9 @@ include(
 )
 ```
 
-Mỗi chuỗi như `:domain` hoặc `:application` là một project path trong build. Gradle mặc định ánh xạ project path tới thư mục tương ứng, nhưng có thể cấu hình `projectDir` nếu cấu trúc repository khác.
+Each string such as `:domain` or `:application` is a project path in the build. By default, Gradle maps a project path to a matching directory, though `projectDir` can be configured if the repository layout differs.
 
-Ví dụ:
+For example:
 
 ```kotlin
 include(":domain", ":application")
@@ -50,13 +50,13 @@ project(":domain").projectDir = file("modules/business-domain")
 project(":application").projectDir = file("services/order-api")
 ```
 
-Khai báo `include` giúp Gradle biết những project nào thuộc build. Nó không tự nói project nào phụ thuộc project nào. Quan hệ phụ thuộc cần được khai báo riêng trong dependency configuration hoặc task.
+Declaring `include` tells Gradle which projects belong to the build. It does not itself specify which project depends on which. Dependency relationships must be declared separately in dependency configurations or tasks.
 
-## 2. Khai báo project dependency
+## 2. Declaring Project Dependencies
 
-Khi một module cần sử dụng code của module khác, có thể khai báo project dependency.
+When a module needs to use code from another module, you declare a project dependency.
 
-Ví dụ `persistence` sử dụng các kiểu domain:
+For example, `persistence` uses domain types:
 
 ```kotlin
 // persistence/build.gradle.kts
@@ -69,7 +69,7 @@ dependencies {
 }
 ```
 
-Module `application` sử dụng cả domain và persistence:
+The `application` module uses both `domain` and `persistence`:
 
 ```kotlin
 // application/build.gradle.kts
@@ -83,9 +83,9 @@ dependencies {
 }
 ```
 
-Khai báo `project(":domain")` nói rằng dependency được cung cấp bởi project có path `:domain` trong cùng build. Gradle không cần tải module đó từ Maven repository; nó có thể lấy variant phù hợp do project producer cung cấp và lên kế hoạch chạy các task cần thiết để tạo artifact tương ứng.
+Declaring `project(":domain")` states that the dependency is provided by the project at path `:domain` in the same build. Gradle does not need to download that module from a Maven repository; it can retrieve the matching variant provided by the producer project and schedule the necessary tasks to produce the corresponding artifact.
 
-Với ví dụ trên, quan hệ phụ thuộc ở cấp module là:
+In the example above, module-level dependency relationships are:
 
 ```mermaid
 flowchart TD
@@ -94,9 +94,9 @@ flowchart TD
     A --> P
 ```
 
-Mũi tên trong sơ đồ này có nghĩa **module ở đầu mũi tên khai báo phụ thuộc vào module ở cuối mũi tên**. Do đó `application` cần `persistence`, còn `persistence` cần `domain`.
+An arrow in this diagram means **the module at the tail declares a dependency on the module at the head**. Therefore, `application` needs `persistence`, and `persistence` needs `domain`.
 
-Khi nói về thứ tự thực thi, chiều mũi tên thường được diễn giải ngược lại: producer phải tạo output trước consumer. Có thể vẽ theo thứ tự build:
+When talking about execution order, the arrow direction is often inverted: the producer must create its output before the consumer. You can draw it in build order:
 
 ```mermaid
 flowchart LR
@@ -104,58 +104,58 @@ flowchart LR
     P --> A[Build application]
 ```
 
-Phân biệt hai cách biểu diễn này tránh nhầm giữa chiều khai báo dependency và chiều thực hiện build.
+Distinguishing these two representations prevents confusing dependency declaration direction with build execution order.
 
-## 3. Project graph và task graph là hai lớp khác nhau
+## 3. Project Graph and Task Graph Are Two Different Layers
 
-Gradle làm việc với nhiều loại quan hệ. Trong bối cảnh multi-project, cần phân biệt:
+Gradle works with multiple kinds of relationships. In a multi-project context, distinguish:
 
-- **Project dependency graph:** thể hiện project nào sử dụng component/variant của project nào.
-- **Task graph:** thể hiện những task cụ thể cần chạy và quan hệ thực thi giữa chúng trong một build invocation.
+- **Project dependency graph:** shows which project uses which component/variant of another project.
+- **Task graph:** shows which concrete tasks need to run and the execution relationships between them in a single build invocation.
 
-Một project dependency không có nghĩa mọi task của project được phụ thuộc đều phải chạy. Gradle chỉ đưa vào task graph những task cần thiết để tạo variant hoặc artifact mà consumer yêu cầu, cùng các task phụ thuộc của chúng.
+A project dependency does not mean every task in the depended-upon project must run. Gradle only adds to the task graph those tasks needed to produce the variant or artifact requested by the consumer, along with their prerequisite tasks.
 
-Ví dụ, khi chạy:
+For example, when running:
 
 ```bash
 ./gradlew :application:compileJava
 ```
 
-Gradle cần resolve compile classpath của `:application`. Nếu classpath chứa project dependency từ `:domain` và `:persistence`, Gradle sẽ lên kế hoạch cho các task cần thiết để tạo những artifact/variant tương ứng trước khi biên dịch `:application`.
+Gradle needs to resolve `:application`'s compile classpath. If the classpath contains project dependencies from `:domain` and `:persistence`, Gradle will schedule the tasks required to produce those artifacts/variants before compiling `:application`.
 
-Nếu `:application` không phụ thuộc `:integration-test`, các task của module integration test không cần xuất hiện chỉ vì module đó có trong settings.
+If `:application` does not depend on `:integration-test`, tasks from the integration test module do not need to appear merely because that module is in settings.
 
-### Task graph được tạo từ task được yêu cầu
+### The Task Graph Is Built from Requested Tasks
 
-Task graph bắt đầu từ những task người dùng yêu cầu trên command line hoặc từ tooling. Gradle lần theo các quan hệ như `dependsOn`, các task dependency phát sinh từ input/output và những quan hệ khác để xác định công việc cần thực hiện.
+The task graph starts from the tasks the user requests on the command line or from tooling. Gradle follows relationships such as `dependsOn`, task dependencies derived from inputs/outputs, and other relationships to determine the work to perform.
 
-Ví dụ:
+For example:
 
 ```bash
 ./gradlew :application:build
 ```
 
-Lệnh này yêu cầu task `build` của project `:application`. Các task cần thiết cho build của application và project dependency của nó sẽ được đưa vào graph. Những module không liên quan không tự động phải build chỉ vì chúng nằm trong cùng repository.
+This command requests the `build` task of the `:application` project. The tasks required for building `application` and its project dependencies are placed into the graph. Unrelated modules do not automatically have to build just because they live in the same repository.
 
-Ngược lại:
+Conversely:
 
 ```bash
 ./gradlew build
 ```
 
-Task selector không ghi project path có thể chọn task cùng tên ở nhiều project trong build nơi task đó tồn tại. Nếu cần giới hạn phạm vi chính xác, hãy dùng đường dẫn đầy đủ như `:application:build` hoặc `:domain:jar`.
+A task selector without a project path can select tasks with the same name across multiple projects in the build where that task exists. When you need to limit scope precisely, use a full path such as `:application:build` or `:domain:jar`.
 
-## 4. Thứ tự build được xác định từ quan hệ phụ thuộc
+## 4. Build Order Is Determined by Dependency Relationships
 
-Nguyên tắc chung là **task tạo dữ liệu cần thiết phải hoàn thành trước task sử dụng dữ liệu đó**.
+The general rule is that **a task producing required data must complete before a task consuming that data**.
 
-Giả sử:
+Suppose:
 
-- `:domain` tạo class và JAR của domain model.
-- `:persistence` cần domain API để biên dịch và tạo persistence library.
-- `:application` cần persistence library và domain API để biên dịch ứng dụng.
+- `:domain` produces classes and the JAR for the domain model.
+- `:persistence` needs the domain API to compile and produce the persistence library.
+- `:application` needs the persistence library and domain API to compile the application.
 
-Một luồng build khái niệm:
+A conceptual build flow:
 
 ```mermaid
 flowchart TD
@@ -168,9 +168,9 @@ flowchart TD
     F --> G[application:jar]
 ```
 
-Sơ đồ đơn giản hóa task graph. Task thực tế phụ thuộc plugin, variant được chọn, resource processing, annotation processing và cấu hình của từng project. Điều cần nhớ là Gradle dùng dependency metadata để biết task producer nào cần chạy trước task consumer.
+This diagram simplifies the task graph. Actual tasks depend on plugins, selected variants, resource processing, annotation processing, and each project's configuration. The key point is that Gradle uses dependency metadata to know which producer tasks need to run before consumer tasks.
 
-Không cần tự viết một chuỗi lệnh thủ công kiểu:
+You do not need to write a manual sequence of commands like:
 
 ```bash
 ./gradlew :domain:build
@@ -178,13 +178,13 @@ Không cần tự viết một chuỗi lệnh thủ công kiểu:
 ./gradlew :application:build
 ```
 
-nếu project dependency đã được khai báo đúng. Có thể yêu cầu task ở consumer, và Gradle sẽ lên kế hoạch cho các task producer cần thiết. Chạy riêng từng lệnh có thể build lặp lại nhiều phần và làm mất lợi ích của một task graph thống nhất.
+if project dependencies are declared properly. You can request the task on the consumer, and Gradle will schedule the required producer tasks. Running separate commands manually can rebuild parts repeatedly and loses the benefits of a unified task graph.
 
-## 5. `api` và `implementation` trong project dependency
+## 5. `api` and `implementation` in Project Dependencies
 
-Với Java Library Plugin, `api` và `implementation` kiểm soát dependency nào được công khai cho consumer, đặc biệt là compile classpath của module sử dụng thư viện.
+With the Java Library Plugin, `api` and `implementation` control which dependencies are exposed to consumers, especially on the compile classpath of a module using the library.
 
-Ví dụ `persistence` dùng `domain` trong implementation nội bộ:
+For example, `persistence` uses `domain` in its internal implementation:
 
 ```kotlin
 plugins {
@@ -196,7 +196,7 @@ dependencies {
 }
 ```
 
-Consumer của `persistence` không nhất thiết cần nhìn thấy domain dependency trên compile classpath chỉ vì persistence dùng nó nội bộ. Nếu public API của persistence expose các kiểu từ domain và consumer cần compile với những kiểu đó, có thể cần khai báo `api(project(":domain"))`.
+Consumers of `persistence` do not necessarily need to see the `domain` dependency on their compile classpath simply because `persistence` uses it internally. If `persistence`'s public API exposes types from `domain` and consumers need to compile against those types, you may need to declare `api(project(":domain"))`.
 
 ```kotlin
 dependencies {
@@ -204,31 +204,31 @@ dependencies {
 }
 ```
 
-| Configuration | Ý nghĩa đối với project sử dụng thư viện |
+| Configuration | Meaning for consuming projects |
 |---|---|
-| `api` | Dependency thuộc public API của library và được công bố cho compile classpath của consumer |
-| `implementation` | Dependency phục vụ nội bộ implementation; không được đưa vào compile API của consumer theo cùng cách |
-| `compileOnly` | Cần khi biên dịch project hiện tại nhưng không tự đưa vào runtime dependency |
-| `runtimeOnly` | Cần khi chạy nhưng không cần để biên dịch source hiện tại |
+| `api` | Dependency is part of the library's public API and is exposed on the consumer's compile classpath |
+| `implementation` | Internal implementation dependency; not placed onto the consumer's compile API in the same way |
+| `compileOnly` | Needed when compiling the current project but not automatically included as a runtime dependency |
+| `runtimeOnly` | Needed at runtime but not needed to compile the current project's sources |
 
-`api` và `implementation` ảnh hưởng visibility và dependency metadata; chúng không phải công cụ sắp xếp thứ tự task. Cả hai loại project dependency đều có thể khiến Gradle phải build project producer khi variant của nó được consumer yêu cầu.
+`api` and `implementation` govern visibility and dependency metadata; they are not task ordering tools. Both kinds of project dependencies can cause Gradle to build the producer project when its variant is requested by a consumer.
 
-Không nên đổi `implementation` thành `api` chỉ để “ép module chạy trước”. Nếu mục tiêu là tạo quan hệ build, hãy khai báo đúng project dependency hoặc task dependency. Nếu mục tiêu là công khai kiểu dữ liệu, mới dùng `api`.
+Do not switch `implementation` to `api` just to "force a module to run first." If the goal is to establish a build relationship, declare the proper project dependency or task dependency. Use `api` only when the goal is to expose data types.
 
-## 6. Thứ tự trong task graph: dependency và ordering rule
+## 6. Ordering in the Task Graph: Dependencies and Ordering Rules
 
-Gradle có nhiều cơ chế liên kết task. Chúng không thể thay thế tùy tiện cho nhau.
+Gradle has several mechanisms for linking tasks. They are not arbitrarily interchangeable.
 
-| Cơ chế | Đưa task kia vào graph? | Ý nghĩa |
+| Mechanism | Adds the other task to the graph? | Meaning |
 |---|---|---|
-| `dependsOn` | Có | Task hiện tại cần task phụ thuộc hoàn thành trước |
-| `mustRunAfter` | Không | Nếu cả hai task đã nằm trong graph, task hiện tại phải chạy sau task được chỉ định |
-| `shouldRunAfter` | Không | Gợi ý thứ tự mềm; Gradle có thể bỏ qua trong một số tình huống |
-| `finalizedBy` | Có, như task kết thúc/finalizer | Đăng ký công việc cần chạy sau task được finalize |
+| `dependsOn` | Yes | The current task requires the target task to finish first |
+| `mustRunAfter` | No | If both tasks are already in the graph, the current task must run after the specified task |
+| `shouldRunAfter` | No | Soft ordering hint; Gradle may ignore it in certain situations |
+| `finalizedBy` | Yes, as a finalizing task | Registers work to run after the finalized task finishes |
 
-### `dependsOn`: dependency thực sự
+### `dependsOn`: True Dependency
 
-Dùng `dependsOn` khi task cần output hoặc điều kiện hoàn tất của task khác.
+Use `dependsOn` when a task needs the output or completion condition of another task.
 
 ```kotlin
 tasks.register("verifyDistribution") {
@@ -237,11 +237,11 @@ tasks.register("verifyDistribution") {
 }
 ```
 
-Khi chạy `verifyDistribution`, Gradle đưa các task JAR được chỉ định cùng prerequisite của chúng vào graph. Task `verifyDistribution` chỉ được thực hiện sau khi dependency task hoàn tất thành công theo graph.
+When running `verifyDistribution`, Gradle adds the specified JAR tasks and their prerequisites to the graph. The `verifyDistribution` task executes only after its dependency tasks complete successfully in the graph.
 
-### `mustRunAfter`: chỉ sắp xếp task đã được chọn
+### `mustRunAfter`: Ordering Only Already-Selected Tasks
 
-Ví dụ muốn integration test chạy sau unit test khi cả hai cùng được yêu cầu:
+For example, if you want integration tests to run after unit tests whenever both are requested:
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -249,15 +249,15 @@ tasks.named("integrationTest") {
 }
 ```
 
-Quan hệ này không khiến `test` tự chạy khi người dùng chỉ gọi:
+This relationship does not cause `test` to run automatically when a user only invokes:
 
 ```bash
 ./gradlew integrationTest
 ```
 
-Nếu `test` không được yêu cầu và cũng không được task khác đưa vào graph, nó không chạy. `mustRunAfter` không tạo prerequisite.
+If `test` is not requested and is not pulled into the graph by another task, it does not run. `mustRunAfter` does not create a prerequisite.
 
-### `shouldRunAfter`: thứ tự mong muốn
+### `shouldRunAfter`: Preferred Ordering
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -265,9 +265,9 @@ tasks.named("integrationTest") {
 }
 ```
 
-Đây là gợi ý. Gradle có thể không tuân theo nếu việc đó gây xung đột với các dependency/order rule khác hoặc cản trở thực thi song song. Không dùng `shouldRunAfter` khi task thực sự cần output của task kia.
+This is a hint. Gradle may disregard it if honoring it conflicts with other dependency/ordering rules or hinders parallel execution. Do not use `shouldRunAfter` when a task genuinely needs the output of the other task.
 
-### `finalizedBy`: công việc sau khi task kết thúc
+### `finalizedBy`: Work After a Task Completes
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -275,33 +275,33 @@ tasks.named("integrationTest") {
 }
 ```
 
-Finalizer phù hợp cho dọn dẹp hoặc thu thập kết quả sau task. Nó không thay thế dependency giữa producer và consumer.
+A finalizer is suited for cleanup or collecting results after a task. It does not replace dependencies between producers and consumers.
 
-## 7. Không dùng thứ tự khai báo module để điều khiển build
+## 7. Do Not Use Module Declaration Order to Control the Build
 
-Một hiểu lầm thường gặp là nghĩ project được liệt kê trước trong `settings.gradle` sẽ luôn build trước project được liệt kê sau.
+A common misconception is thinking that a project listed earlier in `settings.gradle` will always build before a project listed later.
 
-Ví dụ:
+For example:
 
 ```kotlin
 include(":application", ":domain", ":persistence")
 ```
 
-Thứ tự này không phải một quy tắc build order. Nếu `application` phụ thuộc `persistence`, và `persistence` phụ thuộc `domain`, Gradle dựa trên dependency graph để sắp xếp công việc theo quan hệ cần thiết.
+This order is not a build order rule. If `application` depends on `persistence`, and `persistence` depends on `domain`, Gradle uses the dependency graph to order the work according to actual requirements.
 
-Tương tự, thứ tự các dòng `dependencies` trong build script không phải cơ chế kiểm soát thứ tự task. Hãy mô tả dependency bằng project dependency hoặc task dependency phù hợp.
+Similarly, the order of lines inside `dependencies` in a build script is not a mechanism for controlling task order. Describe dependencies using proper project dependencies or task dependencies.
 
-### Project evaluation order không phải task execution order
+### Project Evaluation Order Is Not Task Execution Order
 
-Gradle có giai đoạn cấu hình (configuration) trước khi thực thi task. Một số API cũ như `evaluationDependsOn(":other")` ảnh hưởng thứ tự evaluate/configure project, không phải cách chuẩn để nói task nào cần chạy trước.
+Gradle has a configuration phase before task execution. Legacy APIs like `evaluationDependsOn(":other")` affect project evaluation/configuration order, not the standard way to declare which task runs first.
 
-Ví dụ:
+For example:
 
 ```groovy
 evaluationDependsOn(':domain')
 ```
 
-Dòng này không thay thế:
+This line does not replace:
 
 ```groovy
 dependencies {
@@ -309,13 +309,13 @@ dependencies {
 }
 ```
 
-Cấu hình project và thứ tự thực thi task là hai vấn đề khác nhau. Trong build hiện đại, nên dùng plugin, provider và dependency model thay vì dựa vào việc project nào được evaluate trước.
+Project configuration and task execution order are two separate concerns. In modern builds, use plugins, providers, and the dependency model rather than relying on which project is evaluated first.
 
-## 8. Thực thi song song trong dự án nhiều mô-đun
+## 8. Parallel Execution in Multi-Module Projects
 
-Khi Gradle biết rõ quan hệ phụ thuộc, những task không phụ thuộc lẫn nhau có thể được thực thi song song nếu build bật parallel execution và các task an toàn với cách thực thi đó.
+When Gradle has an accurate picture of dependency relationships, tasks that do not depend on one another can execute in parallel if parallel execution is enabled and the tasks are safe for parallel execution.
 
-Ví dụ `:domain:jar` và một task tạo tài liệu độc lập có thể chạy cùng lúc nếu không có dependency hoặc ordering constraint bắt buộc giữa chúng.
+For example, `:domain:jar` and an independent documentation generation task can run simultaneously if there is no required dependency or ordering constraint between them.
 
 ```mermaid
 flowchart TD
@@ -325,38 +325,38 @@ flowchart TD
     D --> E
 ```
 
-Trong graph trên, nhánh `domain` và `generateDocs` độc lập có thể tiến hành song song; task tổng hợp cuối chỉ chạy khi các prerequisite cần thiết hoàn tất.
+In the graph above, the `domain` branch and the independent `generateDocs` branch can proceed in parallel; the final aggregate task runs only after the required prerequisites finish.
 
-Có thể bật parallel execution bằng command line:
+Parallel execution can be enabled via the command line:
 
 ```bash
 ./gradlew build --parallel
 ```
 
-Hoặc cấu hình trong `gradle.properties`:
+Or configured in `gradle.properties`:
 
 ```properties
 org.gradle.parallel=true
 ```
 
-Gradle còn giới hạn số worker thực thi theo cấu hình hoặc tham số `--max-workers`. Việc bật parallel không có nghĩa tất cả task sẽ chạy đồng thời; dependency graph, loại task, tài nguyên và giới hạn worker quyết định mức song song thực tế.
+Gradle also limits the number of execution workers according to configuration or the `--max-workers` flag. Enabling parallel execution does not mean all tasks run concurrently; the dependency graph, task types, resources, and worker limits determine actual concurrency.
 
-### Điều kiện để parallel build an toàn
+### Conditions for Safe Parallel Builds
 
-- Task không ghi đè output của task khác.
-- Mỗi task sở hữu output directory rõ ràng.
-- Không dựa vào thứ tự tình cờ của task độc lập.
-- Không dùng file tạm chung mà không có cơ chế đồng bộ.
-- Không sửa cùng một trạng thái bên ngoài theo cách xung đột.
-- Custom task khai báo input/output và dependency chính xác.
+- Tasks do not overwrite each other's outputs.
+- Each task owns a distinct output directory.
+- Tasks do not rely on accidental execution order between independent tasks.
+- Tasks do not use shared temporary files without synchronization.
+- Tasks do not mutate the same external state in conflicting ways.
+- Custom tasks declare their inputs, outputs, and dependencies accurately.
 
-Nếu build chỉ chạy đúng khi tắt parallel, có thể có race condition hoặc output dùng chung. Tắt parallel có thể giúp khoanh vùng, nhưng cần sửa task hoặc dữ liệu dùng chung thay vì dựa lâu dài vào thứ tự tình cờ.
+If a build only succeeds when parallel execution is turned off, there may be a race condition or shared output. Disabling parallel execution can help isolate the issue, but you should fix the tasks or shared data instead of relying long-term on accidental ordering.
 
-## 9. Vòng phụ thuộc là gì?
+## 9. What Is a Circular Dependency?
 
-Một đồ thị dependency hợp lệ cần có thể sắp xếp các node sao cho mọi prerequisite được xử lý trước consumer. Nếu đi theo các cạnh và quay lại node ban đầu, ta có **cycle** (vòng phụ thuộc).
+A valid dependency graph must allow nodes to be ordered so that every prerequisite is processed before its consumer. If following edges leads back to the starting node, you have a **cycle** (circular dependency).
 
-Ví dụ hai project phụ thuộc lẫn nhau:
+Example of two projects depending on each other:
 
 ```mermaid
 flowchart LR
@@ -364,14 +364,14 @@ flowchart LR
     B --> A
 ```
 
-Theo chiều khai báo dependency:
+Following dependency declarations:
 
-- `project-a` khai báo phụ thuộc `project-b`.
-- `project-b` lại khai báo phụ thuộc `project-a`.
+- `project-a` declares a dependency on `project-b`.
+- `project-b` in turn declares a dependency on `project-a`.
 
-Không có điểm bắt đầu hợp lệ để tạo output cho một project trước project kia nếu các task compile/artifact của chúng cần kết quả của nhau.
+There is no valid starting point to produce outputs for one project before the other if their compile/artifact tasks require each other's results.
 
-Vòng phụ thuộc cũng có thể xuất hiện ở cấp task dù project graph không có cycle. Ví dụ:
+Circular dependencies can also appear at the task level even when the project graph has no cycle. For example:
 
 ```mermaid
 flowchart TD
@@ -379,11 +379,11 @@ flowchart TD
     B --> C[generateSchema]
 ```
 
-Task `generateSchema` cần output của `generateClient`, trong khi `generateClient` lại cần output của `generateSchema`. Gradle không thể thực hiện cả hai theo thứ tự prerequisite vì mỗi task chờ task còn lại.
+Task `generateSchema` needs the output of `generateClient`, while `generateClient` needs the output of `generateSchema`. Gradle cannot execute both in prerequisite order because each waits for the other.
 
-## 10. Vòng phụ thuộc giữa các project Java
+## 10. Circular Dependencies Between Java Projects
 
-Giả sử `service-a` cần class từ `service-b`:
+Suppose `service-a` needs classes from `service-b`:
 
 ```kotlin
 // service-a/build.gradle.kts
@@ -392,7 +392,7 @@ dependencies {
 }
 ```
 
-Sau đó `service-b` cũng khai báo:
+Then `service-b` also declares:
 
 ```kotlin
 // service-b/build.gradle.kts
@@ -401,9 +401,9 @@ dependencies {
 }
 ```
 
-Cả hai project có thể tạo ra một chuỗi phụ thuộc producer/consumer khép kín. Với Java Plugin, task biên dịch hoặc tạo variant của một project có thể cần artifact của project kia, dẫn tới task graph có vòng và Gradle báo circular dependency.
+Both projects can form a closed producer/consumer dependency loop. With the Java Plugin, compiling or producing variants for one project can require the artifact of the other, leading to a cycle in the task graph and Gradle reporting a circular dependency.
 
-Một dạng lỗi có thể hiển thị như:
+An error output might look like:
 
 ```text
 Circular dependency between the following tasks:
@@ -414,21 +414,21 @@ Circular dependency between the following tasks:
                \--- :service-a:compileJava
 ```
 
-Đây là log minh họa. Tên task thực tế phụ thuộc plugin và variant mà Gradle chọn.
+This is an illustrative log. Actual task names depend on the plugins and variants Gradle selects.
 
-### Vì sao vòng này khó giải quyết?
+### Why Is This Cycle Hard to Resolve?
 
-- `service-a` cần class từ `service-b` để compile.
-- `service-b` cần class từ `service-a` để compile.
-- Không module nào có thể hoàn thành prerequisite của module kia trước.
-- Đổi `implementation` thành `api` không loại bỏ quan hệ phụ thuộc.
-- Thêm `mustRunAfter` không giải quyết dependency cycle; nó chỉ đặt thứ tự cho task đã có trong graph.
+- `service-a` needs classes from `service-b` to compile.
+- `service-b` needs classes from `service-a` to compile.
+- Neither module can complete the other's prerequisite first.
+- Changing `implementation` to `api` does not remove the dependency relationship.
+- Adding `mustRunAfter` does not resolve a dependency cycle; it only orders tasks already in the graph.
 
-Vòng phụ thuộc thường là dấu hiệu hai module đang chia sẻ trách nhiệm không rõ ràng hoặc ranh giới module được tách sai.
+Circular dependencies are usually a sign that two modules share unclear responsibilities or that module boundaries were split improperly.
 
-## 11. Vòng phụ thuộc giữa các task trong cùng project
+## 11. Circular Dependencies Between Tasks in the Same Project
 
-Một task có thể được đăng ký với dependency tạo cycle trực tiếp:
+A task can be registered with dependencies that create a direct cycle:
 
 ```kotlin
 tasks.register("prepareReport") {
@@ -440,9 +440,9 @@ tasks.register("generateReport") {
 }
 ```
 
-Khi gọi một trong hai task, Gradle lần theo dependency và quay lại task ban đầu. Task graph không thể sắp xếp nên build thất bại với thông báo circular dependency.
+When invoking either task, Gradle traverses the dependencies and returns to the starting task. Because the task graph cannot be ordered, the build fails with a circular dependency message.
 
-Một vòng khác có thể xuất hiện gián tiếp qua nhiều task:
+Another cycle can appear indirectly through multiple tasks:
 
 ```text
 compileJava
@@ -452,33 +452,33 @@ compileJava
               -> compileJava
 ```
 
-Không nhất thiết hai task khai báo trực tiếp phụ thuộc nhau; cycle có thể đi qua nhiều tầng. Cần đọc toàn bộ chuỗi Gradle báo ra thay vì chỉ sửa cạnh cuối cùng nhìn thấy.
+Two tasks do not have to declare direct dependencies on each other; a cycle can span multiple hops. Read the full chain reported by Gradle rather than fixing only the last edge you notice.
 
-### Vòng qua input/output
+### Cycles via Inputs/Outputs
 
-Custom task có thể tạo cycle nếu:
+Custom tasks can create a cycle if:
 
-- Task A đọc output của B.
-- Task B đọc output của C.
-- Task C lại đọc output của A.
+- Task A reads the output of B.
+- Task B reads the output of C.
+- Task C reads the output of A.
 
-Khi nối provider/file collection, Gradle có thể suy ra task dependency từ output producer sang consumer. Đây là hành vi hữu ích khi graph đúng, nhưng nếu dữ liệu đầu vào/đầu ra tạo vòng thì task graph cũng có thể tạo vòng.
+When wiring providers/file collections, Gradle can infer task dependencies from producer outputs to consumers. This is helpful behavior when the graph is valid, but if input/output data forms a loop, the task graph can also form a cycle.
 
-## 12. Cách phát hiện vòng phụ thuộc
+## 12. How to Detect Circular Dependencies
 
-Gradle thường phát hiện task dependency cycle khi xây dựng task graph, trước khi thực thi những task bị mắc trong cycle. Thông báo lỗi thường chứa danh sách task tham gia vòng.
+Gradle typically detects task dependency cycles while building the task graph, before executing the tasks caught in the cycle. The error message usually lists the tasks involved in the loop.
 
-Một quy trình chẩn đoán:
+A diagnostic workflow:
 
-1. Đọc toàn bộ thông báo `Circular dependency` và ghi lại task path.
-2. Phân loại node thuộc project nào và task nào.
-3. Mở build script của các project liên quan, tìm project dependency và task `dependsOn`.
-4. Kiểm tra task input/output provider có tạo dependency ngầm không.
-5. Vẽ lại cạnh dependency theo một chiều thống nhất.
-6. Xác định module hoặc task nào đang gánh hai trách nhiệm cần tách.
-7. Sửa quan hệ và kiểm tra lại graph bằng `--dry-run` hoặc build phù hợp.
+1. Read the entire `Circular dependency` message and record the task paths.
+2. Categorize which project and task each node belongs to.
+3. Open the build scripts of the involved projects and check project dependencies and task `dependsOn` declarations.
+4. Check whether task input/output providers create implicit dependencies.
+5. Redraw the dependency edges in one consistent direction.
+6. Identify which module or task is carrying two responsibilities that need separating.
+7. Fix the relationship and re-verify the graph with `--dry-run` or a suitable build.
 
-Các lệnh hỗ trợ:
+Helpful commands:
 
 ```bash
 ./gradlew projects
@@ -487,31 +487,31 @@ Các lệnh hỗ trợ:
 ./gradlew :application:build --info
 ```
 
-- `projects` liệt kê project path trong build.
-- `tasks --all` giúp tìm task được đăng ký ở các project.
-- `--dry-run` hiển thị các task dự kiến chạy mà không thực thi action.
-- `--info` cung cấp thêm thông tin về quá trình cấu hình và thực thi.
+- `projects` lists project paths in the build.
+- `tasks --all` helps locate tasks registered across projects.
+- `--dry-run` shows planned tasks without executing actions.
+- `--info` provides additional detail about configuration and execution.
 
-Nếu graph có cycle, `--dry-run` vẫn có thể thất bại khi Gradle không thể tạo execution plan. Điều đó vẫn hữu ích vì lỗi graph được phát hiện trước khi chạy task action.
+If the graph has a cycle, `--dry-run` may still fail when Gradle cannot build an execution plan. That is still useful because the graph error is caught before running task actions.
 
-### Xem dependency của module
+### Viewing Module Dependencies
 
-Để hiểu một project lấy thư viện từ đâu, dùng:
+To understand where a project gets its libraries from, use:
 
 ```bash
 ./gradlew :application:dependencies --configuration compileClasspath
 ./gradlew :application:dependencyInsight --dependency domain --configuration compileClasspath
 ```
 
-Các lệnh này hiển thị dependency graph của configuration, không phải toàn bộ task graph. Chúng giúp tìm project/module dependency và version resolution, còn `--dry-run` giúp quan sát task execution graph.
+These commands display the dependency graph of a configuration, not the full task graph. They help trace project/module dependencies and version resolution, while `--dry-run` lets you inspect the task execution graph.
 
-## 13. Cách phá vòng phụ thuộc ở cấp kiến trúc module
+## 13. Breaking Circular Dependencies at the Module Architecture Level
 
-Cách sửa tốt thường là thay đổi ranh giới module để dependency chỉ đi theo một hướng.
+The right fix is usually to reshape module boundaries so dependencies flow in a single direction.
 
-### Tách hợp đồng dùng chung thành module thứ ba
+### Extracting Shared Contracts into a Third Module
 
-Nếu `service-a` và `service-b` cùng cần một số interface hoặc model, chuyển phần dùng chung vào module nhỏ hơn, ví dụ `service-contract`:
+If `service-a` and `service-b` both need certain interfaces or models, move the shared part into a smaller module, such as `service-contract`:
 
 ```mermaid
 flowchart TD
@@ -519,9 +519,9 @@ flowchart TD
     B[service-b] --> C[service-contract]
 ```
 
-Cả hai service phụ thuộc contract, không phụ thuộc trực tiếp lẫn nhau. Module contract chỉ chứa API ổn định, DTO hoặc interface cần thiết, không chứa implementation kéo ngược về hai service.
+Both services depend on the contract rather than directly on each other. The contract module holds only stable APIs, DTOs, or required interfaces, without implementations that pull dependencies back toward either service.
 
-Cấu trúc:
+Structure:
 
 ```text
 system/
@@ -530,7 +530,7 @@ system/
 └── service-b/
 ```
 
-Dependency:
+Dependencies:
 
 ```kotlin
 // service-a/build.gradle.kts
@@ -546,9 +546,9 @@ dependencies {
 }
 ```
 
-### Dependency inversion
+### Dependency Inversion
 
-Nếu `service-a` cần gọi chức năng của `service-b`, có thể đưa interface vào module contract hoặc domain abstraction. `service-a` phụ thuộc interface; implementation được cung cấp ở composition root hoặc module tích hợp.
+If `service-a` needs to call functionality in `service-b`, you can place an interface in a contract or domain abstraction module. `service-a` depends on the interface; the implementation is wired in a composition root or integration module.
 
 ```mermaid
 flowchart TD
@@ -558,11 +558,11 @@ flowchart TD
     C --> B
 ```
 
-Mục tiêu là module cấp thấp hoặc module contract không phụ thuộc ngược vào module triển khai cấp cao.
+The goal is for low-level or contract modules not to depend back on high-level implementation modules.
 
-### Tách module theo chiều trách nhiệm
+### Splitting Modules Along Responsibility Boundaries
 
-Một module có thể đang vừa chứa domain model, vừa chứa persistence implementation, vừa gọi service khác. Tách các phần đó thành module có trách nhiệm rõ giúp dependency chỉ đi theo hướng:
+A single module may be mixing domain models, persistence implementations, and calls to other services. Separating those parts into modules with clear responsibilities keeps dependencies flowing cleanly:
 
 ```text
 domain
@@ -572,23 +572,23 @@ persistence-adapter
 application
 ```
 
-Sơ đồ biểu diễn dependency theo chiều consumer phụ thuộc producer. Khi cần mô tả thứ tự build, producer được xử lý trước consumer.
+The diagram shows dependencies in the direction of consumer depending on producer. In terms of build order, the producer is processed before the consumer.
 
-### Không tạo module chung quá lớn
+### Do Not Create an Oversized Common Module
 
-Tách contract không có nghĩa gom mọi class vào một `common` module. Module contract nên nhỏ, có mục đích và API ổn định. Nếu nó phụ thuộc lại các implementation module, cycle chỉ được chuyển sang nơi khác.
+Extracting a contract does not mean dumping every class into a `common` module. A contract module should be small, focused, and have a stable API. If it depends back on implementation modules, the cycle has only been moved elsewhere.
 
-## 14. Cách phá vòng phụ thuộc ở cấp task
+## 14. Breaking Circular Dependencies at the Task Level
 
-Khi cycle nằm trong custom task graph, hãy xác định dữ liệu thực sự cần truyền và chia trách nhiệm.
+When a cycle lies inside a custom task graph, identify what data genuinely needs to be passed and split responsibilities.
 
-Giả sử:
+Suppose:
 
-- `generateSchema` tạo schema file.
-- `generateClient` đọc schema để sinh client source.
-- `validateSchema` cần kiểm tra schema trước khi generator chạy.
+- `generateSchema` produces a schema file.
+- `generateClient` reads the schema to generate client sources.
+- `validateSchema` needs to check the schema before the generator runs.
 
-Graph đúng có thể là:
+A valid graph can be:
 
 ```mermaid
 flowchart LR
@@ -597,98 +597,98 @@ flowchart LR
     C --> D[compileJava]
 ```
 
-Task `prepareSchema` không được phụ thuộc ngược vào `generateClient`. Nếu cần thông tin từ generated client để kiểm tra, hãy tách bước kiểm tra thành một task sau generation, hoặc thiết kế một input schema độc lập.
+The `prepareSchema` task must not depend back on `generateClient`. If information from the generated client is needed for a check, split that verification step into a post-generation task or design an independent schema input.
 
-Một số cách sửa:
+Several fixes:
 
-- Tách task có nhiều trách nhiệm thành các task nhỏ hơn.
-- Chọn một nguồn dữ liệu chuẩn, không để hai task cùng sinh output phụ thuộc lẫn nhau.
-- Dùng output provider của task producer làm input của consumer.
-- Tránh khai báo `dependsOn` chỉ để ép thứ tự khi không có quan hệ dữ liệu.
-- Không để hai task ghi chung một output directory.
-- Đưa thao tác dọn dẹp vào finalizer nếu nó phải chạy sau task chính.
+- Split a task with multiple responsibilities into smaller tasks.
+- Pick a single canonical data source instead of having two tasks generate mutually dependent outputs.
+- Feed the producer task's output provider into the consumer's input.
+- Avoid declaring `dependsOn` solely to force ordering when no data dependency exists.
+- Never let two tasks write to the same output directory.
+- Move cleanup actions into a finalizer if they must run after the main task.
 
-Nếu hai task chỉ cần chạy theo thứ tự khi cả hai cùng được yêu cầu, `mustRunAfter` có thể phù hợp. Nhưng nếu B cần output do A tạo ra, hãy dùng dependency và nối input/output rõ ràng.
+If two tasks only need to run in sequence when both are requested, `mustRunAfter` may be appropriate. However, if B needs an output produced by A, use a proper dependency and connect inputs/outputs explicitly.
 
-## 15. Phân biệt vòng project dependency với vòng ordering rule
+## 15. Distinguishing Project Dependency Cycles from Ordering Rule Cycles
 
-Không phải mọi quan hệ thứ tự vòng đều tương đương dependency cycle.
+Not every circular ordering relationship is equivalent to a dependency cycle.
 
-- `dependsOn` đưa task vào graph và tạo prerequisite. Vòng dependency là vấn đề khiến Gradle không thể xác định thứ tự thực thi.
-- `mustRunAfter` và `shouldRunAfter` không đưa task vào graph. Chúng chỉ tác động tới thứ tự khi task đã được yêu cầu.
-- `finalizedBy` đưa finalizer vào graph sau task được finalize.
+- `dependsOn` pulls tasks into the graph and creates a prerequisite. A dependency cycle prevents Gradle from determining an execution order.
+- `mustRunAfter` and `shouldRunAfter` do not add tasks to the graph. They only affect order when tasks have already been requested.
+- `finalizedBy` adds the finalizer to the graph after the finalized task.
 
-Ví dụ, nếu task A `mustRunAfter` B nhưng B không được yêu cầu, Gradle không tự chạy B. Vì vậy, không thể dùng ordering rule để thay thế prerequisite.
+For example, if task A `mustRunAfter` B, but B is not requested, Gradle does not automatically run B. Therefore, you cannot use an ordering rule to replace a prerequisite.
 
-Khi Gradle báo vòng, hãy xem các task path trong thông báo và xác định cạnh nào là dependency thật, cạnh nào là ordering constraint. Không xóa một dependency dữ liệu cần thiết chỉ để làm graph hết cycle; hãy sửa thiết kế dữ liệu hoặc tách trách nhiệm.
+When Gradle reports a cycle, inspect the task paths in the message and identify which edges are true dependencies and which are ordering constraints. Do not delete a required data dependency just to clear the cycle; fix the data design or split responsibilities instead.
 
-## 16. Composite build khác multi-project build như thế nào?
+## 16. How Does a Composite Build Differ from a Multi-Project Build?
 
-Multi-project build dùng một settings file để khai báo nhiều project thuộc cùng build:
+A multi-project build uses a single settings file to declare multiple projects belonging to the same build:
 
 ```kotlin
 include(":domain", ":application")
 ```
 
-Composite build đưa một build Gradle độc lập vào build khác bằng `includeBuild`:
+A composite build brings an independent Gradle build into another build using `includeBuild`:
 
 ```kotlin
 includeBuild("../shared-build-logic")
 ```
 
-Included build có settings, project graph và lifecycle riêng. Composite build thường dùng để phát triển plugin/build logic hoặc thay thế một external module bằng source build trong quá trình phát triển.
+An included build has its own settings, project graph, and lifecycle. Composite builds are commonly used to develop plugins/build logic or replace an external module with a source build during development.
 
-Không nên nhầm `includeBuild` với `include`:
+Do not confuse `includeBuild` with `include`:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `include(":domain")` | Thêm project `:domain` vào cùng multi-project build |
-| `includeBuild("../shared-library")` | Kết hợp một build độc lập vào composite build |
+| `include(":domain")` | Adds project `:domain` to the same multi-project build |
+| `includeBuild("../shared-library")` | Combines an independent build into a composite build |
 
-Composite build cũng có dependency substitution và quan hệ build riêng. Nó không phải cách tự động sửa mọi vòng phụ thuộc giữa các module trong cùng một multi-project build. Nếu hai module vẫn cần API của nhau theo vòng khép kín, cần sửa ranh giới hoặc dependency model.
+Composite builds also have their own dependency substitution and build relationship rules. They are not an automatic fix for circular dependencies between modules within a single multi-project build. If two modules still require each other's APIs in a closed loop, fix their boundaries or dependency model.
 
-## 17. Các lỗi thiết kế thường tạo cycle
+## 17. Common Design Mistakes That Create Cycles
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Hai project cùng khai báo `implementation(project(...))` về phía nhau | Module phụ thuộc lẫn nhau | Tách contract/API chung hoặc đảo dependency |
-| Task A và B `dependsOn` nhau | Khai báo task dependency hai chiều | Chọn một chiều prerequisite, tách task nếu cần |
-| Compile task của module A cần JAR B và compile B cần JAR A | Project dependency cycle lan xuống task graph | Chỉnh lại module boundaries |
-| Generator đọc output do chính nó hoặc task phụ thuộc tạo | Input/output dependency vòng | Chọn nguồn dữ liệu độc lập và tách giai đoạn |
-| Root task phụ thuộc subproject task, subproject lại phụ thuộc root task | Aggregate task bị nối ngược | Đặt aggregate ở một phía và không tạo dependency ngược |
-| Build chỉ chạy được khi tắt parallel | Có thể có output dùng chung hoặc race condition | Tách output, khai báo dependency và loại trạng thái dùng chung |
-| Thêm `mustRunAfter` nhưng task prerequisite vẫn không chạy | Nhầm ordering với dependency | Dùng `dependsOn` khi cần prerequisite thực sự |
-| Dùng `evaluationDependsOn` để cố điều khiển build order | Nhầm configuration order với task execution | Khai báo project/task dependency đúng nghĩa |
+| Two projects declare `implementation(project(...))` on each other | Modules depend on each other | Extract a shared contract/API or invert the dependency |
+| Tasks A and B `dependsOn` each other | Bidirectional task dependency declaration | Pick a single prerequisite direction, split tasks if needed |
+| Compile task of module A needs JAR B and compile B needs JAR A | Project dependency cycle propagates down to the task graph | Rework module boundaries |
+| Generator reads output produced by itself or a dependent task | Circular input/output dependency | Choose an independent data source and separate stages |
+| Root task depends on subproject task, subproject depends back on root task | Aggregate task wired backward | Keep aggregation on one side with no reverse dependency |
+| Build only succeeds with parallel disabled | Likely shared output or race condition | Separate outputs, declare dependencies, remove shared state |
+| Added `mustRunAfter` yet prerequisite task still does not run | Confused ordering with dependency | Use `dependsOn` when a real prerequisite is needed |
+| Used `evaluationDependsOn` to try to control build order | Confused configuration order with task execution | Declare proper project/task dependencies |
 
-## 18. Thực hành thiết kế dependency graph dễ bảo trì
+## 18. Practices for Designing a Maintainable Dependency Graph
 
-- **Giữ hướng phụ thuộc rõ ràng:** module ứng dụng có thể phụ thuộc domain và adapter; domain không phụ thuộc ngược vào ứng dụng.
-- **Tách API khỏi implementation:** interface/DTO dùng chung có thể nằm trong module contract nhỏ.
-- **Không để module cấp thấp biết module cấp cao:** áp dụng dependency inversion khi cần giao tiếp hai chiều về mặt nghiệp vụ.
-- **Dùng project dependency cho quan hệ giữa module:** để Gradle chọn variant và task producer phù hợp.
-- **Dùng task dependency cho công việc build riêng:** không dùng project dependency để thay cho quan hệ task không liên quan đến component.
-- **Chỉ thêm ordering rule khi cần:** dependency thừa làm graph phức tạp và hạn chế parallelism.
-- **Mỗi task sở hữu output riêng:** tránh nhiều task ghi chung một thư mục.
-- **Khai báo input/output chính xác:** Gradle có thể suy ra quan hệ producer/consumer và kiểm tra tính hợp lệ.
-- **Không dựa vào thứ tự include hoặc thứ tự dòng script:** graph phải mô tả đúng dependency thực tế.
-- **Giữ module contract nhỏ:** tránh biến module chung thành nơi chứa mọi loại code.
+- **Keep dependency direction clear:** application modules can depend on domain and adapters; domain does not depend back on applications.
+- **Separate API from implementation:** shared interfaces/DTOs can reside in a small contract module.
+- **Do not let low-level modules know about high-level modules:** apply dependency inversion when bidirectional business communication is needed.
+- **Use project dependencies for inter-module relationships:** let Gradle choose matching variants and producer tasks.
+- **Use task dependencies for build-specific work:** do not use project dependencies in place of task relationships unrelated to components.
+- **Add ordering rules only when needed:** unnecessary dependencies complicate the graph and restrict parallelism.
+- **Each task owns its own output:** avoid multiple tasks writing to the same directory.
+- **Declare inputs/outputs accurately:** Gradle can infer producer/consumer relationships and validate correctness.
+- **Do not rely on `include` order or script line order:** the graph must accurately describe real dependencies.
+- **Keep contract modules small:** avoid turning shared modules into dumping grounds for all kinds of code.
 
-## 19. Quy trình chẩn đoán và xử lý một vòng phụ thuộc
+## 19. Workflow for Diagnosing and Resolving a Circular Dependency
 
-Khi Gradle báo circular dependency, có thể làm theo quy trình:
+When Gradle reports a circular dependency, you can follow this workflow:
 
-1. **Đọc thông báo đầy đủ:** ghi lại tất cả project path và task path trong cycle.
-2. **Xác định tầng lỗi:** project dependency cycle, task dependency cycle hay quan hệ input/output tạo cycle.
-3. **Vẽ graph:** dùng mũi tên thống nhất, ghi rõ mũi tên biểu diễn “consumer depends on producer” hay “producer runs before consumer”.
-4. **Tìm cạnh tạo vòng:** xem `dependencies`, `dependsOn`, provider/output và custom plugin.
-5. **Xác định nhu cầu thật:** module/task nào thực sự cần dữ liệu nào?
-6. **Tách trách nhiệm:** tạo contract module, chuyển interface hoặc chia task thành các bước một chiều.
-7. **Xóa dependency không cần:** bỏ quan hệ được thêm chỉ để ép thứ tự nếu không có dữ liệu cần thiết.
-8. **Kiểm tra lại task graph:** dùng `--dry-run` hoặc chạy task nhỏ nhất liên quan.
-9. **Kiểm tra module khác:** build consumer và các project bị ảnh hưởng để bảo đảm thay đổi không làm mất dependency cần thiết.
-10. **Giữ graph có hướng và không chu trình:** mọi dependency phải có thể lần theo tới một producer nền tảng.
+1. **Read the full error message:** record all project paths and task paths in the cycle.
+2. **Identify the error layer:** project dependency cycle, task dependency cycle, or input/output cycle.
+3. **Draw the graph:** use consistent arrows and note explicitly whether arrows mean "consumer depends on producer" or "producer runs before consumer."
+4. **Find the cycle-forming edge:** inspect `dependencies`, `dependsOn`, providers/outputs, and custom plugins.
+5. **Identify true data needs:** which module/task actually needs which data?
+6. **Split responsibilities:** create a contract module, move interfaces, or break tasks into one-way steps.
+7. **Remove unnecessary dependencies:** drop relationships added solely to force ordering when no data dependency exists.
+8. **Re-verify the task graph:** use `--dry-run` or run the smallest relevant task.
+9. **Check other modules:** build consumers and affected projects to ensure changes did not drop needed dependencies.
+10. **Keep the graph directed and acyclic:** every dependency should trace back to a foundational producer.
 
-Lệnh thường dùng:
+Common commands:
 
 ```bash
 ./gradlew projects
@@ -698,11 +698,11 @@ Lệnh thường dùng:
 ./gradlew :application:dependencies --configuration compileClasspath
 ```
 
-Nếu cycle xuất hiện ở task cụ thể, hãy gọi đúng task path nhỏ nhất có thể để rút gọn graph cần phân tích. Nếu lỗi chỉ xảy ra khi chạy root `build`, kiểm tra aggregate task và các dependency được thêm ở root build script.
+If a cycle appears on a specific task, invoke the smallest possible task path to narrow the graph under analysis. If the error only occurs when running root `build`, check aggregate tasks and dependencies added in the root build script.
 
-## 20. Ví dụ tổng hợp: từ vòng phụ thuộc tới graph một chiều
+## 20. Comprehensive Example: From Circular Dependency to Unidirectional Graph
 
-Ban đầu, hai module phụ thuộc lẫn nhau:
+Initially, two modules depend on each other:
 
 ```mermaid
 flowchart LR
@@ -710,9 +710,9 @@ flowchart LR
     B --> A
 ```
 
-`order-service` cần `Customer` model từ `customer-service`, trong khi `customer-service` lại cần `OrderLookup` từ `order-service`. Cả hai module đang trộn domain model với service implementation.
+`order-service` needs the `Customer` model from `customer-service`, while `customer-service` needs `OrderLookup` from `order-service`. Both modules are mixing domain models with service implementations.
 
-Tách các hợp đồng dùng chung:
+Extracting shared contracts:
 
 ```text
 order-system/
@@ -722,7 +722,7 @@ order-system/
 └── order-service/
 ```
 
-Định hướng dependency mới:
+New dependency orientation:
 
 ```mermaid
 flowchart TD
@@ -733,12 +733,12 @@ flowchart TD
     E --> B
 ```
 
-`customer-contract` chứa kiểu dữ liệu/interface mà hai bên cần trao đổi. `order-domain` chứa mô hình nghiệp vụ order. `customer-service` và `order-service` triển khai các chức năng riêng. Module composition kết nối các implementation ở cấp ứng dụng.
+`customer-contract` holds the data types/interfaces both sides need to exchange. `order-domain` holds the order business model. `customer-service` and `order-service` implement their own features. The composition module wires implementations at the application level.
 
-Thứ tự build theo dependency mới có thể bắt đầu từ contract và domain, tiếp đến các service, rồi tới module composition. Mỗi consumer chỉ cần artifact của producer ở tầng thấp hơn.
+The build order under the new dependencies can start from the contract and domain, move to the services, and then reach the composition module. Each consumer only needs artifacts from lower-layer producers.
 
-## 21. Nguyên tắc cần ghi nhớ
+## 21. Key Principles to Keep in Mind
 
-Gradle không xây dựng module theo thứ tự xuất hiện trong settings hay thứ tự dòng dependency. Nó lập task graph từ task được yêu cầu, project dependency, task dependency và quan hệ input/output. Project dependency cho Gradle biết module consumer cần component của module producer; task graph sau đó xác định những task cần chạy để tạo component đó.
+Gradle does not build modules in the order they appear in settings or by the order of lines in `dependencies`. It constructs a task graph from requested tasks, project dependencies, task dependencies, and input/output relationships. A project dependency tells Gradle that a consumer module requires a producer module's component; the task graph then determines which tasks must run to produce that component.
 
-Một graph hợp lệ phải có thể sắp xếp prerequisite trước consumer. Nếu project hoặc task phụ thuộc lẫn nhau theo vòng khép kín, Gradle không thể tạo execution plan và sẽ báo circular dependency. Cách sửa bền vững là xác định dữ liệu thực sự cần chia sẻ, tách contract/API hoặc chia task thành các bước một chiều. Dùng `dependsOn` cho dependency thực sự, `mustRunAfter`/`shouldRunAfter` cho thứ tự giữa task đã được chọn và `finalizedBy` cho công việc sau task. Khi graph rõ ràng và output được tách riêng, Gradle có thể build đúng thứ tự, phát hiện lỗi sớm và chạy song song những phần độc lập.
+A valid graph must allow prerequisites to be ordered before consumers. If projects or tasks depend on each other in a closed loop, Gradle cannot create an execution plan and will report a circular dependency. The sustainable fix is to identify the data that truly needs sharing, extract contracts/APIs, or break tasks into one-way steps. Use `dependsOn` for genuine dependencies, `mustRunAfter`/`shouldRunAfter` for ordering between already-selected tasks, and `finalizedBy` for post-task work. When the graph is clear and outputs are kept separate, Gradle can build in the right order, detect errors early, and run independent parts in parallel.

@@ -1,8 +1,8 @@
-# Plugin management, plugin marker và nơi phân giải plugin trong Gradle
+# Plugin Management, Plugin Markers, and Where Gradle Resolves Plugins
 
-## 1. Plugin ID không phải là tên một file JAR
+## 1. A Plugin ID Is Not a JAR Filename
 
-Gradle plugin bổ sung khả năng cho build: tạo task, extension, conventions, kiểm thử, đóng gói, xuất bản hoặc tích hợp công cụ ngoài. Câu lệnh:
+Gradle plugins add capabilities to a build: creating tasks, extensions, conventions, testing, packaging, publishing, or integrating external tools. The statement:
 
 ```kotlin
 plugins {
@@ -10,27 +10,27 @@ plugins {
 }
 ```
 
-chỉ khai báo **plugin ID** và **version**. Nó không chỉ rõ Maven group, artifact name hay đường dẫn JAR chứa implementation. Vì vậy Gradle phải xác định plugin đến từ đâu và ánh xạ ID sang module thực sự chứa mã plugin.
+only declares the **plugin ID** and **version**. It does not specify the Maven group, artifact name, or path to the JAR containing the implementation. Therefore, Gradle must determine where the plugin comes from and map the ID to the actual module containing the plugin code.
 
-Ba khái niệm gắn liền với nhau:
+Three concepts are tightly connected:
 
-1. **Plugin management**: cấu hình trung tâm `pluginManagement { ... }`, thông thường nằm đầu `settings.gradle(.kts)`, cho biết nơi tìm plugin, version mặc định và quy tắc resolution.
-2. **Plugin marker artifact**: metadata/POM giúp ánh xạ `plugin ID + plugin version` sang **implementation module** khi giải quyết plugin từ Maven/Ivy plugin repository.
-3. **Plugin resolution sources**: core plugins của Gradle, Gradle Plugin Portal, private Maven/Ivy repositories, included plugin builds, hoặc plugin classes đã có trên build classpath.
+1. **Plugin management**: centralized `pluginManagement { ... }` configuration, normally placed at the top of `settings.gradle(.kts)`, specifying where to find plugins, default versions, and resolution rules.
+2. **Plugin marker artifact**: metadata/POM that maps `plugin ID + plugin version` to the **implementation module** when resolving a plugin from a Maven/Ivy plugin repository.
+3. **Plugin resolution sources**: Gradle core plugins, the Gradle Plugin Portal, private Maven/Ivy repositories, included plugin builds, or plugin classes already on the build classpath.
 
-Nguyên tắc quan trọng: **plugin repository và dependency repository của ứng dụng là hai ngữ cảnh khác nhau**. Thêm `mavenCentral()` vào `Project.repositories` không tự khiến một external Gradle plugin tìm được; tương tự `gradlePluginPortal()` trong `pluginManagement` không tự cung cấp dependency cho `implementation(...)`.
+Key principle: **plugin repositories and application dependency repositories are two separate contexts**. Adding `mavenCentral()` to `Project.repositories` does not automatically make an external Gradle plugin discoverable; similarly, `gradlePluginPortal()` in `pluginManagement` does not automatically supply dependencies for `implementation(...)`.
 
-Mục tiêu của bài: đọc và viết `pluginManagement` bằng Kotlin/Groovy DSL, hiểu marker GAV, tự làm một plugin Java 17 chạy được qua included build, publish plugin kèm marker ra local Maven repository, hiểu `useModule`/`useVersion` và chẩn đoán các lỗi plugin resolution.
+Goal of this lesson: read and write `pluginManagement` in Kotlin/Groovy DSL, understand marker GAVs, build a runnable Java 17 plugin via an included build, publish the plugin with its marker to a local Maven repository, understand `useModule`/`useVersion`, and diagnose plugin resolution errors.
 
-## 2. Phân biệt core plugin, external plugin và local plugin
+## 2. Distinguishing Core, External, and Local Plugins
 
-| Nhóm | Ví dụ | Cơ chế chính |
+| Category | Examples | Main Mechanism |
 | --- | --- | --- |
-| **Core plugin** | `java`, `java-library`, `application`, `maven-publish`, `java-gradle-plugin` | Có sẵn trong Gradle distribution, không cần download từ Plugin Portal khi apply. |
-| **External/community plugin** | `com.gradleup.shadow` (plugin ngoài, tùy version) | Yêu cầu ID/version, plugin repositories và metadata/implementation hợp lệ. |
-| **Private published plugin** | `com.acme.quality` (plugin minh họa) | Maven/Ivy nội bộ có marker và implementation, hoặc rule ánh xạ implementation. |
-| **Included plugin build** | `com.example.greeting` tự viết trong `plugin-build` | `pluginManagement.includeBuild(...)` đưa build cung cấp plugin vào quá trình resolution. |
-| **Plugin trên classpath khác** | buildscript/plugin từ build logic | Có thể apply theo ID/class nếu implementation đã ở classpath thích hợp; khác plugin DSL resolution thường. |
+| **Core plugin** | `java`, `java-library`, `application`, `maven-publish`, `java-gradle-plugin` | Bundled in the Gradle distribution; no download from the Plugin Portal needed on apply. |
+| **External/community plugin** | `com.gradleup.shadow` (external plugin, version-dependent) | Requires ID/version, plugin repositories, and valid metadata/implementation. |
+| **Private published plugin** | `com.acme.quality` (illustrative plugin) | Internal Maven/Ivy repository with marker and implementation, or an implementation mapping rule. |
+| **Included plugin build** | `com.example.greeting` self-written in `plugin-build` | `pluginManagement.includeBuild(...)` brings the plugin-providing build into resolution. |
+| **Plugin on another classpath** | buildscript/plugin from build logic | Can be applied by ID/class if implementation is already on the appropriate classpath; differs from regular plugin DSL resolution. |
 
 **Core plugin:**
 
@@ -48,9 +48,9 @@ plugins {
 }
 ```
 
-Vì plugin `java` đi kèm Gradle, việc đoạn này hoạt động khi offline **không chứng minh** plugin repositories đã cấu hình đúng cho third-party plugins.
+Because the `java` plugin ships with Gradle, the fact that this snippet works offline **does not prove** plugin repositories are configured properly for third-party plugins.
 
-Một ví dụ plugin ngoài từ tài liệu Gradle:
+An example external plugin from Gradle documentation:
 
 ```kotlin
 plugins {
@@ -58,18 +58,18 @@ plugins {
 }
 ```
 
-Đây là minh họa riêng; hãy kiểm tra plugin version tương thích với Gradle Wrapper/JDK của repository trước khi sử dụng trong sản phẩm. Bài tập plugin nội bộ ở phần sau **không cần tải plugin này**.
+This is a standalone illustration; verify plugin version compatibility with your repository's Gradle Wrapper/JDK before using it in production. The internal plugin exercise later **does not require downloading this plugin**.
 
-## 3. Bốn loại repository dễ bị đánh đồng
+## 3. Four Kinds of Repositories Commonly Conflated
 
-| Nơi cấu hình | Dùng cho | Không phải |
+| Where Configured | Used For | Not For |
 | --- | --- | --- |
-| `pluginManagement.repositories` trong Settings | Tìm plugin requests từ `plugins { id(...) version ... }`, plugin markers và implementation. | Repository cho `implementation("g:n:v")` của project. |
-| `repositories` trong Project hoặc `dependencyResolutionManagement.repositories` trong Settings | External dependencies của project như `implementation`, `testImplementation`. | Nguồn mặc định cho plugin DSL. |
-| `buildscript.repositories` | Dependency `classpath(...)` của chính build script; gặp trong legacy `apply(plugin=...)`. | Repository runtime/compile của mã ứng dụng. |
-| `publishing.repositories` | Đích **upload** artifact/plugin/marker khi publish. | Nơi download plugin hay project dependency. |
+| `pluginManagement.repositories` in Settings | Resolving plugin requests from `plugins { id(...) version ... }`, plugin markers, and implementations. | Repository for the project's `implementation("g:n:v")`. |
+| `repositories` in Project or `dependencyResolutionManagement.repositories` in Settings | External project dependencies such as `implementation`, `testImplementation`. | Default source for the plugin DSL. |
+| `buildscript.repositories` | `classpath(...)` dependencies of the build script itself; seen in legacy `apply(plugin=...)`. | Application code's compile/runtime repository. |
+| `publishing.repositories` | Target for **uploading** artifacts/plugins/markers when publishing. | Downloading plugins or project dependencies. |
 
-Ví dụ Kotlin có hai ngữ cảnh riêng:
+Kotlin example with two separate contexts:
 
 **`settings.gradle.kts`:**
 
@@ -101,13 +101,13 @@ dependencies {
 }
 ```
 
-`mavenCentral()` giải quyết Commons Lang3, còn `gradlePluginPortal()` dành cho plugin request ngoài. Dù cùng một Maven server có thể chứa cả plugin marker lẫn thư viện, Gradle **không tự gộp** các lists này.
+`mavenCentral()` resolves Commons Lang3, while `gradlePluginPortal()` serves external plugin requests. Even though the same Maven server might host both plugin markers and libraries, Gradle **does not automatically merge** these lists.
 
-Trong `build.gradle.kts`, `plugins` còn có cú pháp ràng buộc: nó phải ở đầu phần khai báo project, không thể tùy tiện đặt sau logic arbitrary. Việc đặt `repositories` của project trước `plugins` thường sai với constrained plugins block của Kotlin DSL.
+In `build.gradle.kts`, `plugins` also has syntax constraints: it must appear at the top of project declarations and cannot arbitrarily be placed after arbitrary logic. Putting project `repositories` before `plugins` usually violates the constrained plugins block of Kotlin DSL.
 
-## 4. pluginManagement phải xuất hiện sớm trong Settings
+## 4. `pluginManagement` Must Appear Early in Settings
 
-Với build thông thường, viết `pluginManagement` **đầu tiên** trong `settings.gradle.kts` hoặc `settings.gradle`. Gradle phải biết plugin repositories/rules trước khi xử lý các plugin requests trong Settings và Project scripts.
+For a standard build, write `pluginManagement` **first** in `settings.gradle.kts` or `settings.gradle`. Gradle must know plugin repositories/rules before processing plugin requests in Settings and Project scripts.
 
 **Kotlin:**
 
@@ -118,11 +118,11 @@ pluginManagement {
     }
 
     plugins {
-        // Plugin versions mặc định nếu cần.
+        // Default plugin versions if needed.
     }
 
     resolutionStrategy {
-        // Quy tắc cho từng request.
+        // Per-request rules.
     }
 }
 
@@ -139,7 +139,7 @@ pluginManagement {
     }
 
     plugins {
-        // Plugin versions mặc định nếu cần.
+        // Default plugin versions if needed.
     }
 
     resolutionStrategy {
@@ -151,13 +151,13 @@ rootProject.name = 'plugin-management-demo'
 include 'app'
 ```
 
-`pluginManagement` là **ngữ cảnh của Settings**, không phải một khối `repositories`/`dependencies` được phép đặt tùy ý vào từng Project. Với các included builds hoặc `buildSrc`, mỗi build có Settings riêng và có thể cần plugin management của chính nó.
+`pluginManagement` is a **Settings context**, not a `repositories`/`dependencies` block that can be placed arbitrarily inside individual Projects. For included builds or `buildSrc`, each build has its own Settings and may need its own plugin management.
 
-**Settings plugins block khác Project plugins block:** `plugins { ... }` trong Settings áp dụng `Plugin<Settings>` phù hợp, còn trong `build.gradle(.kts)` áp dụng `Plugin<Project>`. Một plugin chỉ hỗ trợ Project không tự chuyển sang Settings chỉ vì bạn đổi vị trí đặt `plugins`.
+**Settings `plugins` block differs from Project `plugins` block:** `plugins { ... }` in Settings applies a matching `Plugin<Settings>`, whereas in `build.gradle(.kts)` it applies a `Plugin<Project>`. A plugin that only supports Project does not magically convert to Settings just because you move where `plugins` is placed.
 
-## 5. Custom plugin repositories và Plugin Portal mặc định
+## 5. Custom Plugin Repositories and the Default Plugin Portal
 
-Gradle mặc định tìm plugins DSL ở **Gradle Plugin Portal** khi không có cấu hình custom thích hợp. Nhưng khi bạn **khai báo `pluginManagement.repositories`**, đừng mặc định Plugin Portal vẫn được tự động nối thêm. Nếu muốn dùng nó, thêm `gradlePluginPortal()` rõ ràng.
+Gradle searches the **Gradle Plugin Portal** by default for the plugins DSL when no custom configuration overrides it. However, once you **declare `pluginManagement.repositories`**, do not assume the Plugin Portal is still appended automatically. If you want to use it, explicitly add `gradlePluginPortal()`.
 
 Kotlin Settings:
 
@@ -185,9 +185,9 @@ pluginManagement {
 }
 ```
 
-`https://repo.example.org/gradle-plugins` là URL **giả định**, không phải repository thật. Cấu hình thường ưu tiên kho nội bộ rồi mới tới Plugin Portal. Plugin version/ID phải thực sự tồn tại và metadata phải đúng; thêm repo không thể tạo artifact chưa publish.
+`https://repo.example.org/gradle-plugins` is a **hypothetical** URL, not a real repository. Configurations typically prioritize internal repositories before the Plugin Portal. The plugin version/ID must actually exist and metadata must be valid; adding a repo cannot materialize an unpublished artifact.
 
-Có thể cấu hình Maven/Ivy hoặc file-based repo:
+You can configure Maven/Ivy or file-based repos:
 
 ```kotlin
 pluginManagement {
@@ -199,20 +199,20 @@ pluginManagement {
 }
 ```
 
-Trong settings, path tương đối ở đây phải trỏ đúng nơi kho Maven/Ivy với layout metadata thực. Không thể bỏ một JAR tùy ý vào một thư mục và coi nó là plugin repository hoàn chỉnh.
+In settings, relative paths here must point to a Maven/Ivy repository with real metadata layout. You cannot drop an arbitrary JAR into a folder and treat it as a complete plugin repository.
 
-### 5.1. Thứ tự, nội dung và bảo mật
+### 5.1. Ordering, Content, and Security
 
-- Repository thứ tự cao hơn thường được kiểm tra trước; Gradle có quy tắc metadata/nguồn artifact cụ thể. Không đoán kho tải thực tế chỉ từ việc build có cache.
-- Có thể dùng content filters, `exclusiveContent` hoặc mirror nội bộ nếu cần kiểm soát nguồn group/module.
-- Hạn chế `mavenLocal()` trong các build cần CI tái lập: máy dev có thể có artifact khác với máy CI.
-- Dùng HTTPS và credentials API/Gradle properties/CI secrets; không commit token vào `settings.gradle.kts`.
-- Chỉ áp dụng plugin từ nguồn được phê duyệt: code plugin chạy trong Gradle process với quyền của người dùng/CI.
-- Không thêm mọi kho công khai vào mọi Settings để “fix” nhanh một lỗi not-found; hãy xác định plugin ID, marker và nơi publisher thật.
+- Repositories listed earlier are usually checked first; Gradle has specific metadata/artifact source rules. Do not guess which repository was actually used just from a cached build.
+- Content filters, `exclusiveContent`, or internal mirrors can be used when you need to control group/module sources.
+- Avoid `mavenLocal()` in builds requiring reproducible CI: a developer machine may have different artifacts than the CI runner.
+- Use HTTPS and the credentials API/Gradle properties/CI secrets; never commit tokens into `settings.gradle.kts`.
+- Only apply plugins from approved sources: plugin code runs inside the Gradle process with user/CI permissions.
+- Do not add every public repository into every Settings just to quickly "fix" a not-found error; identify the plugin ID, marker, and actual publisher first.
 
-## 6. Plugin marker: ID và Maven module là hai thứ khác nhau
+## 6. Plugin Markers: ID and Maven Module Are Two Different Things
 
-Khi project viết:
+When a project writes:
 
 ```kotlin
 plugins {
@@ -220,13 +220,13 @@ plugins {
 }
 ```
 
-Gradle dùng cơ chế marker mặc định cho external plugins trên Maven/Ivy. **Plugin marker artifact** có GAV:
+Gradle uses the default marker mechanism for external plugins on Maven/Ivy. A **plugin marker artifact** has the GAV:
 
 ```text
 <plugin-id>:<plugin-id>.gradle.plugin:<plugin-version>
 ```
 
-Với ví dụ:
+For this example:
 
 ```text
 group   = com.example.greeting
@@ -234,19 +234,19 @@ name    = com.example.greeting.gradle.plugin
 version = 1.0.0
 ```
 
-Tọa độ hoàn chỉnh:
+Full coordinates:
 
 ```text
 com.example.greeting:com.example.greeting.gradle.plugin:1.0.0
 ```
 
-**Marker thường là POM/metadata**, chứa dependency trỏ đến module thực sự có JAR implementation. Giả sử producer được xuất bản thành:
+**The marker is normally a POM/metadata file**, containing a dependency pointing to the module that actually carries the implementation JAR. Suppose the producer is published as:
 
 ```text
 com.example.build:greeting-gradle-plugin:1.0.0
 ```
 
-thì plugin resolution về cơ bản đi qua:
+then plugin resolution essentially flows through:
 
 ```text
 plugins { id("com.example.greeting") version "1.0.0" }
@@ -272,18 +272,18 @@ plugins { id("com.example.greeting") version "1.0.0" }
               Plugin.apply(...)
 ```
 
-Quan trọng:
+Important points:
 
-1. **Plugin marker không phải implementation JAR**. Marker chỉ cho Gradle biết module nào mang plugin code.
-2. Plugin ID không phải lúc nào cũng trùng Maven implementation `group:name`.
-3. Plugin marker và implementation phải cùng được resolve từ plugin repositories có metadata/credentials phù hợp.
-4. Nếu kho có JAR implementation nhưng **không có marker**, `plugins { id(...) version ... }` có thể báo `Plugin ... was not found` dù implementation module tồn tại.
-5. Có hai giải pháp: **publish marker đúng chuẩn**, hoặc ánh xạ request sang module bằng `pluginManagement.resolutionStrategy.useModule(...)`.
-6. Core plugin hoặc plugin do `pluginManagement.includeBuild(...)` cung cấp không cần marker Maven để apply theo cơ chế riêng của chúng.
+1. **The plugin marker is not the implementation JAR.** The marker only tells Gradle which module carries the plugin code.
+2. A plugin ID does not always match the Maven implementation `group:name`.
+3. Both the plugin marker and the implementation must be resolvable from plugin repositories with matching metadata/credentials.
+4. If a repository has the implementation JAR **without the marker**, `plugins { id(...) version ... }` may report `Plugin ... was not found` even though the implementation module exists.
+5. There are two solutions: **publish the standard marker**, or map the request to the module via `pluginManagement.resolutionStrategy.useModule(...)`.
+6. Core plugins or plugins supplied by `pluginManagement.includeBuild(...)` do not need a Maven marker to apply under their own mechanisms.
 
-### 6.1. Hình dung cấu trúc file trong Maven repository
+### 6.1. Visualizing File Layout in a Maven Repository
 
-Marker POM theo Maven layout chuẩn:
+Marker POM in standard Maven layout:
 
 ```text
 com/example/greeting/
@@ -292,7 +292,7 @@ com/example/greeting/
       com.example.greeting.gradle.plugin-1.0.0.pom
 ```
 
-Implementation JAR/POM ở cây khác:
+Implementation JAR/POM in a different tree:
 
 ```text
 com/example/build/
@@ -302,34 +302,34 @@ com/example/build/
       greeting-gradle-plugin-1.0.0.pom
 ```
 
-Không nhầm file JAR implementation với file POM marker. Khi chẩn đoán mirror riêng, cần đối chiếu **cả hai publication**; việc chỉ tìm thấy JAR chưa đủ xác nhận plugin DSL hoạt động.
+Do not mistake the implementation JAR for the marker POM. When diagnosing a private mirror, inspect **both publications**; finding the JAR alone is not enough to confirm the plugins DSL will work.
 
-### 6.2. Ai tạo marker?
+### 6.2. What Generates the Marker?
 
-`java-gradle-plugin` kết hợp với `maven-publish` thường tự cấu hình:
+`java-gradle-plugin` combined with `maven-publish` normally configures automatically:
 
-- Publication chính `pluginMaven` cho implementation.
-- Marker publications, một cho mỗi plugin đăng ký qua `gradlePlugin.plugins`; tên kiểu `greetingPluginMarkerMaven` khi declaration name là `greeting`.
+- The main `pluginMaven` publication for the implementation.
+- Marker publications, one per plugin registered via `gradlePlugin.plugins`; named like `greetingPluginMarkerMaven` when the declaration name is `greeting`.
 
-Plugin development plugin cũng sinh descriptor để Gradle biết Plugin ID/implementation class. Nếu tắt automated publishing hoặc viết lại publication thủ công, hãy xác minh marker còn được tạo đầy đủ.
+The plugin development plugin also generates descriptors so Gradle knows the Plugin ID/implementation class. If you disable automated publishing or rewrite publications manually, verify that markers are still generated completely.
 
-## 7. Không phải mọi nguồn plugin đi qua marker theo cùng một đường
+## 7. Not Every Plugin Source Goes Through a Marker the Same Way
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Nguồn plugin | Ví dụ | Cần tải plugin marker trên Maven? |
+| Plugin Source | Example | Needs Maven Plugin Marker Download? |
 | --- | --- | --- |
-| Core plugin của Gradle | `id("java")` | Không. |
-| External plugin qua plugin repository mặc định | `id("x.y") version "1.0"` | Thường có marker, trừ khi resolution rule khác. |
-| Local plugin build do Settings include | `pluginManagement.includeBuild("plugin-build")` | Không cần Maven marker để dùng plugin local. |
-| Plugin đã có trên buildscript classpath | Legacy `buildscript.classpath` + `apply(plugin=...)` | Không phải cơ chế marker mặc định của plugins DSL. |
-| Private plugin chỉ có implementation module | `useModule("g:n:v")` | Bỏ mapping marker mặc định, nhưng phải tải được implementation. |
+| Gradle core plugin | `id("java")` | No. |
+| External plugin via default plugin repository | `id("x.y") version "1.0"` | Usually has a marker, unless another resolution rule applies. |
+| Local plugin build included by Settings | `pluginManagement.includeBuild("plugin-build")` | No Maven marker needed to use the local plugin. |
+| Plugin already on buildscript classpath | Legacy `buildscript.classpath` + `apply(plugin=...)` | Not the default plugins DSL marker mechanism. |
+| Private plugin with implementation module only | `useModule("g:n:v")` | Bypasses default marker mapping, but implementation must still be downloadable. |
 
-Đây là **mô hình khái niệm**, không phải thứ tự tuyến tính bắt buộc cho mọi Gradle version. Gradle cũng kiểm tra plugin request, version, classpath, included builds và đúng plugin type. Khi có lỗi, hãy xác định **ngữ cảnh request** và **nguồn plugin mà build thực tế đã cấu hình**.
+This is a **conceptual model**, not a mandatory linear sequence across every Gradle version. Gradle also checks the plugin request, version, classpath, included builds, and proper plugin type. When errors occur, identify the **request context** and the **plugin source actually configured by the build**.
 
-## 8. Đặt version mặc định qua pluginManagement.plugins
+## 8. Setting Default Versions via `pluginManagement.plugins`
 
-Thay vì lặp plugin version ở hàng chục modules, có thể khai báo version trong Settings.
+Instead of repeating plugin versions across dozens of modules, versions can be declared in Settings.
 
 **`gradle.properties`:**
 
@@ -365,7 +365,7 @@ plugins {
 }
 ```
 
-Với Groovy Settings:
+With Groovy Settings:
 
 ```groovy
 pluginManagement {
@@ -393,13 +393,13 @@ plugins {
 }
 ```
 
-Ở đây plugin ID/version **chỉ là ví dụ về một plugin đã publish**, repository giả định nên không thể chạy ngay khi chưa xuất bản plugin. `pluginManagement.plugins` định nghĩa version mặc định, **không tự apply plugin** vào mọi project. Nếu property không tồn tại, `.get()` có thể báo lỗi ngay khi xử lý Settings.
+Here the plugin ID/version **is only an example of a published plugin** and the repository is hypothetical, so it cannot run until a plugin is actually published. `pluginManagement.plugins` defines default versions; it **does not automatically apply plugins** to every project. If the property does not exist, `.get()` may fail right when Settings is evaluated.
 
-So sánh: root Project cũng có thể dùng `plugins { id("x.y") version "1.0" apply false }`, rồi module dùng `id("x.y")` không version. Nhưng đây là cách chia sẻ classpath/plugin version từ root, không đồng nghĩa `pluginManagement.plugins` và không thay thế việc cấu hình repository.
+Compare: root Project can also use `plugins { id("x.y") version "1.0" apply false }`, and modules then use `id("x.y")` without a version. However, that shares classpath/plugin version from root, is not identical to `pluginManagement.plugins`, and does not replace repository configuration.
 
-## 9. apply false và version catalog cho plugin ID/version
+## 9. `apply false` and Version Catalogs for Plugin ID/Version
 
-### 9.1. Dùng apply false ở root
+### 9.1. Using `apply false` at Root
 
 **Root `build.gradle.kts`:**
 
@@ -417,7 +417,7 @@ plugins {
 }
 ```
 
-`apply false` giúp root **không áp dụng** plugin vào root Project, dù plugin đã được yêu cầu trong phạm vi build. Module con có thể apply plugin phù hợp. Đây là **đoạn minh họa bổ sung**, dùng khi plugin đã publish và có repository đúng; không cần kết hợp với demo included build ở mục 11.
+`apply false` ensures root **does not apply** the plugin to the root Project, even though the plugin is requested in the build scope. Child modules can apply the plugin as needed. This is an **additional illustrative snippet**, used when the plugin is published and has a valid repository; it does not need to be combined with the included build demo in Section 11.
 
 Groovy:
 
@@ -435,7 +435,7 @@ plugins {
 }
 ```
 
-### 9.2. Alias từ version catalog
+### 9.2. Aliases from a Version Catalog
 
 **`gradle/libs.versions.toml`:**
 
@@ -463,16 +463,16 @@ plugins {
 }
 ```
 
-Catalog chỉ quản lý ID/version/alias, **không chứa repository**. Gradle vẫn dùng `pluginManagement.repositories` hoặc một nguồn plugin hợp lệ khác. `alias(libs.plugins...)` ở Project build script không áp dụng nguyên xi cho `plugins` block trong Settings hoặc precompiled script plugin do khác thời điểm/catalog/classpath.
+The catalog only manages ID/version/alias; it **contains no repositories**. Gradle still uses `pluginManagement.repositories` or another valid plugin source. `alias(libs.plugins...)` in a Project build script does not apply verbatim inside the `plugins` block of Settings or precompiled script plugins due to differences in timing/catalog/classpath.
 
-## 10. pluginManagement.resolutionStrategy — sửa plugin request
+## 10. `pluginManagement.resolutionStrategy` — Modifying Plugin Requests
 
-`pluginManagement.resolutionStrategy.eachPlugin` can thiệp vào từng request. Hai thao tác khác nhau:
+`pluginManagement.resolutionStrategy.eachPlugin` intercepts each request. Two distinct operations:
 
-- `useVersion("...")`: thay version sẽ dùng cho plugin ID, nhưng vẫn cần nguồn plugin/marker phù hợp.
-- `useModule("group:name:version")`: chỉ định **module implementation**, bỏ bước ánh xạ mặc định từ plugin ID sang marker coordinates; hữu ích với private/legacy plugin không có marker.
+- `useVersion("...")`: changes the version used for the plugin ID, while still needing an appropriate plugin/marker source.
+- `useModule("group:name:version")`: specifies the **implementation module**, bypassing the default mapping from plugin ID to marker coordinates; useful for private/legacy plugins without markers.
 
-### 10.1. useVersion
+### 10.1. `useVersion`
 
 **Kotlin Settings:**
 
@@ -510,17 +510,17 @@ pluginManagement {
 }
 ```
 
-Plugin `com.acme.quality` là ví dụ giả định. Nếu plugin ID/marker không có trong Plugin Portal, `useVersion` **không tự sửa** lỗi tìm plugin.
+Plugin `com.acme.quality` is a hypothetical example. If the plugin ID/marker does not exist on the Plugin Portal, `useVersion` **will not fix** the plugin lookup failure.
 
-### 10.2. useModule với plugin implementation nội bộ
+### 10.2. `useModule` with an Internal Plugin Implementation
 
-Giả sử kho Maven nội bộ chứa module:
+Suppose an internal Maven repository hosts the module:
 
 ```text
 com.acme.build:quality-gradle-plugin:2.1.0
 ```
 
-nhưng chưa publish marker cho `com.acme.quality`. Trong Settings:
+but has not published a marker for `com.acme.quality`. In Settings:
 
 **Kotlin:**
 
@@ -562,7 +562,7 @@ pluginManagement {
 }
 ```
 
-Project có thể khai báo request:
+The project can declare the request:
 
 ```kotlin
 plugins {
@@ -570,21 +570,21 @@ plugins {
 }
 ```
 
-**Giải thích giới hạn:**
+**Limitations explained:**
 
-1. Gradle resolve module `com.acme.build:quality-gradle-plugin:2.1.0` thay cho marker mặc định.
-2. Kho phải chứa module và dependencies của implementation.
-3. JAR phải thực sự chứa plugin ID descriptor/code phù hợp; `useModule` không biến JAR Java thông thường thành Gradle plugin.
-4. Version của mapping ở đây cố định có chủ đích; nếu muốn bám request, bạn có thể đọc `requested.version` và kiểm tra trường hợp không có version.
-5. Mapping này chỉ thuộc **plugin resolution**, không điều chỉnh module dependencies của `implementation(...)`.
+1. Gradle resolves module `com.acme.build:quality-gradle-plugin:2.1.0` instead of the default marker.
+2. The repository must contain both the module and the implementation's dependencies.
+3. The JAR must actually contain the matching plugin ID descriptor/code; `useModule` does not turn an ordinary Java JAR into a Gradle plugin.
+4. The version in the mapping above is intentionally fixed; if you want to follow the request, you can read `requested.version` and handle the case where no version was supplied.
+5. This mapping only applies to **plugin resolution**, and does not alter module dependencies of `implementation(...)`.
 
-Nếu kiểm soát publisher, **ưu tiên xuất bản marker chuẩn** thay vì dùng mapping đặc biệt cho mọi plugin.
+If you control the publisher, **prefer publishing standard markers** rather than relying on special mappings for every plugin.
 
-## 11. Bài thực hành A — plugin Java 17 local qua includeBuild
+## 11. Lab A — Local Java 17 Plugin via `includeBuild`
 
-Bài tập này là **một build chạy được**, không cần external Gradle plugins hoặc Maven server. Plugin viết bằng Java, Gradle biên dịch plugin nhờ core plugin `java-gradle-plugin`, rồi Project `:app` áp dụng plugin bằng ID.
+This exercise is a **runnable build**, needing no external Gradle plugins or Maven server. The plugin is written in Java, Gradle compiles the plugin via the core `java-gradle-plugin`, and Project `:app` applies the plugin by ID.
 
-### 11.1. Cấu trúc
+### 11.1. Structure
 
 ```text
 plugin-resolution-lab/
@@ -611,7 +611,7 @@ rootProject.name = "plugin-resolution-lab"
 include(":app")
 ```
 
-`includeBuild("plugin-build")` nằm trong `pluginManagement`, đăng ký included build là **nguồn cung cấp plugin** cho plugins DSL.
+`includeBuild("plugin-build")` sits inside `pluginManagement`, registering the included build as a **plugin supplier** for the plugins DSL.
 
 **`plugin-build/settings.gradle.kts`:**
 
@@ -639,7 +639,7 @@ gradlePlugin {
 }
 ```
 
-`java-gradle-plugin` thiết lập mã nguồn Gradle plugin, Gradle API classpath và descriptor. Plugin ID `com.example.greeting` khác tọa độ module implementation của project `greeting-gradle-plugin`; đây là điều chúng ta muốn quan sát.
+`java-gradle-plugin` configures Gradle plugin sources, the Gradle API classpath, and descriptors. Plugin ID `com.example.greeting` differs from the `greeting-gradle-plugin` project's implementation module coordinates; that is what we want to observe.
 
 **`plugin-build/src/main/java/demo/gradle/GreetingPlugin.java`:**
 
@@ -663,7 +663,7 @@ public final class GreetingPlugin implements Plugin<Project> {
 }
 ```
 
-Đây là class Java 17 triển khai `Plugin<Project>`, **không** phải chương trình Java độc lập có `main`. Nó được Gradle biên dịch thành plugin và gọi `apply` ở Project. Do đó không chạy bằng `java demo.gradle.GreetingPlugin`; để kiểm tra, hãy dùng Gradle task.
+This is a Java 17 class implementing `Plugin<Project>`, **not** a standalone Java program with `main`. It is compiled by Gradle into a plugin and invoked via `apply` on a Project. Therefore, do not run it with `java demo.gradle.GreetingPlugin`; to verify it, use a Gradle task.
 
 **`app/build.gradle.kts`:**
 
@@ -673,34 +673,34 @@ plugins {
 }
 ```
 
-Vì plugin ID đã có ở included plugin build, app không cần viết version trong request. Gradle tìm plugin registration từ included build và cung cấp mã plugin mà không cần marker Maven.
+Because the plugin ID is already available from the included plugin build, app does not need to specify a version in the request. Gradle finds the plugin registration from the included build and provides the plugin code without needing a Maven marker.
 
-### 11.2. Chạy và stdout chính xác
+### 11.2. Running and Exact Stdout
 
-Từ `plugin-resolution-lab` có Gradle Wrapper tương thích với JDK 17:
+From `plugin-resolution-lab` with a Gradle Wrapper compatible with JDK 17:
 
 ```bash
 ./gradlew -q :app:greet
 ```
 
-Kết quả do task in:
+Output printed by the task:
 
 ```text
 Hello from custom Gradle plugin
 ```
 
-Có thể kiểm tra task đã được đăng ký:
+You can inspect the registered task:
 
 ```bash
 ./gradlew :app:tasks --all
 ./gradlew :app:greet --info
 ```
 
-`--info` cho thêm log Gradle phụ thuộc version/cache; dòng output do action in vẫn cố định. Windows dùng `gradlew.bat`. Nếu project mới chưa có Gradle Wrapper nhưng máy đã cài Gradle, chạy `gradle wrapper` ở root để tạo wrapper, rồi dùng wrapper.
+`--info` prints extra Gradle logs depending on version/cache; the output line printed by the action stays fixed. On Windows, use `gradlew.bat`. If a new project lacks a Gradle Wrapper but Gradle is installed locally, run `gradle wrapper` at root to generate the wrapper, then use the wrapper.
 
-### 11.3. Cùng demo dưới Groovy DSL
+### 11.3. Same Demo in Groovy DSL
 
-Dùng **`settings.gradle`** thay cho Settings Kotlin:
+Use **`settings.gradle`** instead of Kotlin Settings:
 
 ```groovy
 pluginManagement {
@@ -748,19 +748,19 @@ plugins {
 }
 ```
 
-Java class `GreetingPlugin.java` giữ nguyên. Dùng **một** DSL cho mỗi script; không giữ cả `settings.gradle` và `settings.gradle.kts` rồi dựa vào Gradle tự chọn bản nào. Kết quả `:app:greet` vẫn là `Hello from custom Gradle plugin`.
+The Java class `GreetingPlugin.java` remains unchanged. Use **one** DSL per script; do not keep both `settings.gradle` and `settings.gradle.kts` and rely on Gradle choosing one. The `:app:greet` output remains `Hello from custom Gradle plugin`.
 
-### 11.4. Tại sao không cần plugin marker trong demo A?
+### 11.4. Why Is No Plugin Marker Needed in Demo A?
 
-`pluginManagement.includeBuild("plugin-build")` cho Gradle biết build này có plugin registrations. Nó có thể biên dịch plugin code từ source và nạp implementation trực tiếp. Plugin này **không cần xuất bản lên Maven repository**, không cần marker POM để cung cấp ID `com.example.greeting` trong composite. Nhưng nếu một Project ở repository độc lập muốn tải plugin từ Maven, ta cần mô hình published plugin của mục 12.
+`pluginManagement.includeBuild("plugin-build")` tells Gradle this build provides plugin registrations. It can compile the plugin code from source and load the implementation directly. This plugin **does not need to be published to a Maven repository** and needs no marker POM to provide ID `com.example.greeting` in the composite. However, if a Project in an independent repository wants to download the plugin from Maven, we need the published plugin model in Section 12.
 
-## 12. Bài thực hành B — publish plugin marker và implementation vào local Maven
+## 12. Lab B — Publishing the Plugin Marker and Implementation to Local Maven
 
-Tiếp tục từ demo A. Thay vì dùng included build cho consumer, chúng ta xuất bản plugin vào **file-based Maven repository**, rồi tạo consumer build khác chỉ biết plugin ID/version và repository. Như vậy hai phần đều có thể chạy mà không cần Maven server hay thư viện bên ngoài (ngoài Gradle distribution/JDK phù hợp).
+Continuing from Demo A. Instead of using an included build for the consumer, we publish the plugin to a **file-based Maven repository**, then create another consumer build that only knows the plugin ID/version and repository. Both parts can run without a Maven server or external libraries (beyond a compatible Gradle distribution/JDK).
 
-### 12.1. Thêm maven-publish vào plugin publisher
+### 12.1. Adding `maven-publish` to the Plugin Publisher
 
-Thay toàn bộ `plugin-build/build.gradle.kts` bằng:
+Replace the entire `plugin-build/build.gradle.kts` with:
 
 ```kotlin
 plugins {
@@ -789,7 +789,7 @@ publishing {
 }
 ```
 
-Publisher Groovy tương đương:
+Equivalent Groovy publisher:
 
 ```groovy
 plugins {
@@ -818,21 +818,21 @@ publishing {
 }
 ```
 
-`publishing.repositories` là **đích xuất bản**, không phải repository để consumer resolve plugin. `java-gradle-plugin` kết hợp `maven-publish` sẽ tạo publication implementation và marker. Không cần viết file marker POM bằng tay.
+`publishing.repositories` is the **publishing destination**, not the repository consumers resolve plugins from. `java-gradle-plugin` combined with `maven-publish` generates both implementation and marker publications. You do not need to write marker POM files by hand.
 
-Từ root có Wrapper:
+From root with the Wrapper:
 
 ```bash
 ./gradlew -p plugin-build publish
 ```
 
-Repository được tạo trong:
+The repository is generated at:
 
 ```text
 plugin-build/build/plugin-repo/
 ```
 
-Mong đợi metadata ở hai tọa độ:
+Expect metadata at two coordinates:
 
 ```text
 Marker:
@@ -842,11 +842,11 @@ Implementation:
 com.example.build:greeting-gradle-plugin:1.0.0
 ```
 
-Artifact thực tế có thể thêm Gradle module metadata và checksums. Tên `greeting-gradle-plugin` trong module GAV dựa trên tên project của publisher ở `plugin-build/settings.gradle.kts`, nếu không override artifactId.
+Actual artifacts may also include Gradle module metadata and checksums. The name `greeting-gradle-plugin` in the module GAV comes from the publisher's project name in `plugin-build/settings.gradle.kts`, unless `artifactId` is overridden.
 
-### 12.2. Tạo consumer riêng không dùng includeBuild
+### 12.2. Creating a Separate Consumer Without `includeBuild`
 
-Cấu trúc bổ sung (bên cạnh publisher):
+Additional structure (alongside the publisher):
 
 ```text
 plugin-resolution-lab/
@@ -881,9 +881,9 @@ plugins {
 }
 ```
 
-Đây là một **build độc lập**. Nó không có `pluginManagement.includeBuild("plugin-build")`, nên plugin request phải được resolve qua marker trong Maven repository.
+This is an **independent build**. It has no `pluginManagement.includeBuild("plugin-build")`, so the plugin request must be resolved via the marker in the Maven repository.
 
-Chạy từ root của repository lab sau khi đã publish:
+Run from the lab repository root after publishing:
 
 ```bash
 ./gradlew -p consumer-marker -q :app:greet
@@ -895,7 +895,7 @@ Stdout:
 Hello from custom Gradle plugin
 ```
 
-Dạng Groovy của consumer:
+Groovy form of the consumer:
 
 ```groovy
 // consumer-marker/settings.gradle
@@ -918,16 +918,16 @@ plugins {
 }
 ```
 
-Nếu chưa publish đủ marker/implementation hoặc path Settings trỏ sai, consumer sẽ lỗi. Nhờ vậy bài demo giúp thấy **sự khác nhau giữa local included plugin và published marker resolution**.
+If either the marker/implementation was not published or the Settings path points to the wrong location, the consumer will fail. Thus, the demo reveals **the difference between local included plugins and published marker resolution**.
 
-### 12.3. Marker và implementation là hai publications
+### 12.3. Marker and Implementation Are Two Publications
 
-`java-gradle-plugin` + `maven-publish` thường tạo:
+`java-gradle-plugin` + `maven-publish` typically creates:
 
-- `pluginMaven`: publication cho implementation JAR/POM.
-- `greetingPluginMarkerMaven`: marker POM cho ID `com.example.greeting`.
+- `pluginMaven`: publication for the implementation JAR/POM.
+- `greetingPluginMarkerMaven`: marker POM for ID `com.example.greeting`.
 
-Ví dụ đoạn XML minh họa **quan hệ** (không phải file POM đầy đủ để tự publish):
+Illustrative XML snippet showing **the relationship** (not a complete POM file for manual publishing):
 
 ```xml
 <project>
@@ -944,23 +944,23 @@ Ví dụ đoạn XML minh họa **quan hệ** (không phải file POM đầy đ�
 </project>
 ```
 
-POM Maven thật còn có schema, modelVersion và metadata hợp lệ; ở đây chỉ cần hiểu marker chỉ dẫn Gradle đến artifact implementation.
+A real Maven POM also has a valid schema, modelVersion, and metadata; here you only need to understand that the marker directs Gradle to the implementation artifact.
 
-| Included build A | Published plugin B |
+| Included Build A | Published Plugin B |
 | --- | --- |
 | `pluginManagement.includeBuild("plugin-build")` | `pluginManagement.repositories.maven` |
-| Plugin request `id("com.example.greeting")` không version | `id("com.example.greeting") version "1.0.0"` |
-| Gradle build/plugin source trực tiếp | Gradle tìm marker POM và JAR implementation |
-| Không cần publish | Phải publish đủ implementation và marker |
-| Phù hợp monorepo/convention plugin local | Phù hợp nhiều Git repos/builds độc lập |
+| Plugin request `id("com.example.greeting")` without version | `id("com.example.greeting") version "1.0.0"` |
+| Gradle builds/compiles plugin source directly | Gradle fetches marker POM and implementation JAR |
+| No publishing needed | Must publish both implementation and marker |
+| Fits monorepos/local convention plugins | Fits multiple independent Git repos/builds |
 
-## 13. Khi dùng buildSrc hoặc precompiled script plugin
+## 13. When Using `buildSrc` or Precompiled Script Plugins
 
-`buildSrc` và included `build-logic` là những build chứa logic tùy biến. Chúng **không tự kế thừa** tất cả plugin repositories/settings của main build.
+`buildSrc` and included `build-logic` are builds containing custom logic. They **do not automatically inherit** all plugin repositories/settings from the main build.
 
-Với precompiled script plugin, external plugin muốn áp dụng trong `plugins` block của script đó phải có **implementation JAR trên build-logic classpath**. Tài liệu Gradle lưu ý rằng cú pháp `version "..."` và `apply false` trong precompiled script plugin `plugins` block **không hỗ trợ như project build script thông thường**.
+With precompiled script plugins, an external plugin applied in the script's `plugins` block must have its **implementation JAR on the build-logic classpath**. Gradle documentation notes that `version "..."` and `apply false` syntax in a precompiled script plugin's `plugins` block **are not supported the way they are in regular project build scripts**.
 
-Ví dụ minh họa ý nghĩa (không phải plugin hoàn chỉnh; tọa độ chỉ giả định):
+Illustrative snippet showing the idea (not a complete plugin; coordinates are hypothetical):
 
 **`build-logic/build.gradle.kts`:**
 
@@ -987,13 +987,13 @@ plugins {
 }
 ```
 
-Cơ chế này khác việc `pluginManagement.repositories` tìm marker từ `plugins` request thông thường trong Project. Build logic phải tự resolve module implementation theo repositories của nó; plugin ID phải tồn tại trong metadata.
+This mechanism differs from `pluginManagement.repositories` finding markers from regular Project `plugins` requests. Build logic must resolve implementation modules from its own repositories, and the plugin ID must exist in the metadata.
 
-**Không giả định `alias(libs.plugins.somePlugin)` được hỗ trợ ở precompiled script plugin `plugins` block** như ở `build.gradle.kts` của một Project. Khi cần áp plugin ngoài, khai báo plugin implementation trên build-logic classpath rồi apply bằng plugin ID phù hợp.
+**Do not assume `alias(libs.plugins.somePlugin)` is supported in a precompiled script plugin's `plugins` block** as it is in a Project's `build.gradle.kts`. When you need to apply an external plugin, declare the plugin implementation on the build-logic classpath and apply it using the appropriate plugin ID.
 
-## 14. Legacy buildscript.repositories + apply(plugin)
+## 14. Legacy `buildscript.repositories` + `apply(plugin)`
 
-Build Gradle cũ có thể dùng:
+Older Gradle builds may use:
 
 **Groovy:**
 
@@ -1029,53 +1029,53 @@ buildscript {
 apply(plugin = "com.acme.quality")
 ```
 
-Đây là **buildscript classpath resolution**. Khi implementation có trên classpath đúng cách, Gradle có thể apply plugin bằng ID mà không cần marker POM của `plugins` DSL theo cơ chế mặc định.
+This is **buildscript classpath resolution**. Once the implementation is properly on the classpath, Gradle can apply the plugin by ID without needing the default `plugins` DSL marker POM mechanism.
 
-Tọa độ `com.acme.build:quality-gradle-plugin:2.1.0` và repo.example.org chỉ là ví dụ; phải có artifact thực mới chạy được. Không dùng `buildscript.repositories` để “chữa” lỗi `plugins { id(...) version ... }` một cách không có cơ sở. Nếu plugin đã hỗ trợ DSL hiện đại, ưu tiên `plugins` + `pluginManagement`.
+Coordinates `com.acme.build:quality-gradle-plugin:2.1.0` and repo.example.org are examples only; real artifacts are required for execution. Do not use `buildscript.repositories` to "fix" `plugins { id(...) version ... }` errors without reason. If a plugin supports the modern DSL, prefer `plugins` + `pluginManagement`.
 
-## 15. Chẩn đoán lỗi Plugin ... was not found
+## 15. Diagnosing `Plugin ... was not found` Errors
 
-Thông báo thường gặp:
+Common message:
 
 ```text
 Plugin [id: 'com.acme.quality', version: '2.1.0'] was not found
 ```
 
-Đây là **thông báo minh họa**; chi tiết lỗi thực tế phụ thuộc Gradle version và các nguồn resolution đã được kiểm tra.
+This is an **illustrative message**; exact error details depend on the Gradle version and which resolution sources were checked.
 
-### 15.1. Trình tự điều tra
+### 15.1. Investigation Order
 
-1. **Đúng plugin ID không?** Publisher phải đăng ký đúng ID; Maven group/name implementation có thể khác.
-2. **Version có tồn tại không?** Đừng dùng version catalog hoặc `useVersion` với một version chưa publish.
-3. **Nguồn plugin nằm ở đâu?** Plugin Portal, internal Maven/Ivy, included plugin build hay classpath?
-4. **`pluginManagement.repositories` có chứa nguồn đó không?** Đừng nhìn nhầm `Project.repositories`.
-5. **Marker POM có tồn tại?** Kiểm tra GAV `id:id.gradle.plugin:version`, không chỉ implementation JAR.
-6. **Implementation/module dependency có tải được không?** Marker POM có thể tồn tại nhưng trỏ vào JAR/phiên bản chưa publish.
-7. **Plugin descriptor/class đã đúng chưa?** Nếu resolve được nhưng apply lỗi, kiểm tra ID, implementation class, Gradle API/JDK compatibility.
-8. **Cache, proxy, credentials, offline mode?** Cache dev có thể làm plugin chạy dù CI fresh không truy cập được.
-9. **Bị trùng classpath/version?** Plugin đã có trên classpath có thể không chấp nhận thêm một version request khác.
+1. **Is the plugin ID correct?** The publisher must register the exact ID; Maven implementation group/name may differ.
+2. **Does the version exist?** Do not use a version catalog or `useVersion` with an unpublished version.
+3. **Where does the plugin live?** Plugin Portal, internal Maven/Ivy, included plugin build, or classpath?
+4. **Does `pluginManagement.repositories` include that source?** Do not look at `Project.repositories` by mistake.
+5. **Does the marker POM exist?** Check the `id:id.gradle.plugin:version` GAV, not only the implementation JAR.
+6. **Can the implementation/module dependencies be downloaded?** A marker POM may exist yet point to an unpublished JAR/version.
+7. **Are the plugin descriptor/class valid?** If it resolves but fails on apply, check the ID, implementation class, and Gradle API/JDK compatibility.
+8. **Cache, proxy, credentials, offline mode?** A developer cache can make a plugin work locally even though a fresh CI runner cannot access it.
+9. **Classpath/version conflict?** A plugin already on the classpath may reject another versioned request.
 
-### 15.2. Những lỗi tiêu biểu
+### 15.2. Typical Errors
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Có `mavenCentral()` trong project nhưng plugin ngoài not found | Project repository không phải plugin repository. | Kiểm tra `settings.pluginManagement.repositories`. |
-| Public plugin biến mất khi thêm kho private | Không khai báo `gradlePluginPortal()` trong custom plugin repo list. | Thêm portal nếu muốn tìm public plugins. |
-| Implementation JAR có nhưng marker thiếu | Chưa publish marker hoặc publisher không bật publication phù hợp. | `java-gradle-plugin` + `maven-publish` hoặc `useModule`. |
-| Marker POM có nhưng JAR không tải | POM marker trỏ module/version sai hoặc repo/quyền thiếu. | Kiểm tra POM, implementation GAV, authentication. |
-| `useVersion` không làm plugin xuất hiện | Version override không tạo repository/marker. | Kiểm tra nguồn thực, hoặc mapping `useModule`. |
-| Lỗi `Plugin already on classpath with an unknown version` | Plugin classpath được cung cấp từ nơi khác rồi yêu cầu version không phù hợp. | Rà root apply false, buildscript và convention plugins. |
-| Core `java` chạy offline nhưng plugin ngoài fail | Core plugin đi kèm Gradle, external plugin cần tải. | Kiểm tra portal/private repo và cache. |
-| Included build không cung cấp plugin ID | Sai `includeBuild` path, chưa đăng ký plugin ID hoặc implementation class sai. | Kiểm tra `pluginManagement.includeBuild` và `gradlePlugin.plugins`. |
-| `buildSrc` dùng được còn main build không, hoặc ngược lại | Hai build có Settings/classpath khác. | Cấu hình plugin resolution phù hợp tại từng build. |
-| Plugin được tải nhưng task không xuất hiện | Plugin có điều kiện apply/plugin ID khác hoặc task name khác. | Kiểm tra `tasks --all`, plugin docs và code `apply`. |
-| 401/403 khi CI tải plugin | Chưa có credentials hoặc không đủ quyền. | Dùng CI secrets và quyền đọc repo; không commit token. |
-| Plugin lỗi JVM/Gradle API | Plugin release không phù hợp Gradle Wrapper/JDK. | Đối chiếu compatibility/release notes và stacktrace. |
-| `--offline` lỗi nhưng online được | Artifact chưa có trong cache. | Cho môi trường được phép truy cập repository để populate cache. |
+| `mavenCentral()` in project, yet external plugin not found | Project repositories are not plugin repositories. | Check `settings.pluginManagement.repositories`. |
+| Public plugins disappear after adding a private repo | Forgot to add `gradlePluginPortal()` to custom plugin repo list. | Add the portal if public plugins are desired. |
+| Implementation JAR exists, marker missing | Marker was not published or publisher lacks proper publication config. | `java-gradle-plugin` + `maven-publish` or `useModule`. |
+| Marker POM exists, JAR fails to download | Marker POM points to wrong module/version or missing repo/permissions. | Check POM, implementation GAV, authentication. |
+| `useVersion` does not make plugin appear | Version override does not create repositories/markers. | Check actual source, or `useModule` mapping. |
+| `Plugin already on classpath with an unknown version` error | Plugin classpath provided elsewhere, followed by incompatible version request. | Audit root apply false, buildscript, and convention plugins. |
+| Core `java` works offline while external plugin fails | Core plugin ships with Gradle; external plugin must be downloaded. | Check portal/private repo and cache. |
+| Included build fails to supply plugin ID | Wrong `includeBuild` path, unregistered plugin ID, or wrong implementation class. | Check `pluginManagement.includeBuild` and `gradlePlugin.plugins`. |
+| `buildSrc` works while main build fails, or vice versa | The two builds have separate Settings/classpaths. | Configure plugin resolution properly in each build. |
+| Plugin downloads yet tasks do not appear | Conditional apply, different plugin ID, or different task name. | Check `tasks --all`, plugin docs, and `apply` code. |
+| 401/403 in CI when downloading plugin | Missing credentials or insufficient permissions. | Use CI secrets and read permissions; never commit tokens. |
+| Plugin fails with JVM/Gradle API error | Plugin release incompatible with Gradle Wrapper/JDK. | Check compatibility/release notes and stacktrace. |
+| `--offline` fails while online works | Artifact not yet cached. | Allow access to repositories in a valid environment to populate cache. |
 
-### 15.3. Công cụ dòng lệnh
+### 15.3. Command-Line Tools
 
-Với demo A/B:
+For demos A/B:
 
 ```bash
 ./gradlew --version
@@ -1088,50 +1088,50 @@ Với demo A/B:
 ./gradlew -p consumer-marker :app:greet --info
 ```
 
-`--info` cho thêm logs, `--stacktrace` giúp khi plugin classloading/apply lỗi. `--debug` chỉ nên dùng khi cần vì logs có thể chứa URL nội bộ/metadata nhạy cảm. `--refresh-dependencies` có thể làm Gradle kiểm tra lại metadata/cache, **không tạo ra marker/JAR chưa publish**. `--offline` chỉ cho phép dùng dữ liệu đã cache.
+`--info` provides extra logs, and `--stacktrace` helps when plugin classloading/apply fails. Use `--debug` only when necessary because logs may contain internal URLs/sensitive metadata. `--refresh-dependencies` makes Gradle re-check metadata/cache, **it does not create unpublished markers/JARs**. `--offline` only permits already-cached data.
 
-`dependencyInsight` trên `runtimeClasspath` của Java project phục vụ **module dependency graph**, không phải công cụ chuẩn duy nhất để xác nhận nơi plugin DSL đã tải marker. Khi điều tra plugin repository, dùng Settings, POM/marker GAV, log của Gradle và dữ liệu publisher.
+`dependencyInsight` on a Java project's `runtimeClasspath` serves the **module dependency graph**, not as the primary standalone tool for confirming where the plugins DSL fetched a marker. When investigating plugin repositories, inspect Settings, POM/marker GAVs, Gradle logs, and publisher metadata.
 
-## 16. Checklist dùng plugin an toàn, tái lập
+## 16. Checklist for Safe, Reproducible Plugin Usage
 
-- **Chốt phiên bản plugin** qua Settings `pluginManagement.plugins`, root `apply false`, project `plugins` hoặc alias catalog; tránh quản trị trùng nhiều nơi.
-- **Kiểm soát plugin repositories**, nội bộ mirror/Plugin Portal theo policy, không thêm kho không tin cậy.
-- **Không lộ secrets** trong script; dùng Gradle credentials/Gradle properties/CI secret store.
-- **Dùng HTTPS** khi phù hợp, kiểm soát token, review nguồn code/plugin publisher.
-- **Kiểm tra Gradle Wrapper và Java compatibility** của plugin, đặc biệt khi nâng major version.
-- **Không nhầm nơi publish và nơi resolve**; publisher `publishing.repositories`, consumer `pluginManagement.repositories`.
-- **Đảm bảo marker và implementation được publish cùng version**, và có test apply plugin từ repository thật.
-- **Không dựa vào cache cá nhân** để kiểm chứng permission trong CI; nên có bài kiểm tra từ môi trường sạch có kiểm soát.
-- **Phân biệt scope** main build, `buildSrc`, included builds; một Settings không tự điều khiển mọi build khác.
-- **Dùng `includeBuild` cho convention plugin nội bộ** khi cùng source tree và vòng đời phát triển; dùng publication marker khi chia sẻ giữa repositories độc lập.
-- **Không áp một plugin chỉ vì nó có tên quen thuộc**: Gradle plugin được chạy như code build logic với quyền truy cập môi trường build.
+- **Lock down plugin versions** via Settings `pluginManagement.plugins`, root `apply false`, project `plugins`, or catalog aliases; avoid redundant management in multiple places.
+- **Control plugin repositories**, internal mirrors/Plugin Portal per policy, and do not add untrusted repositories.
+- **Never expose secrets** in scripts; use Gradle credentials/Gradle properties/CI secret stores.
+- **Use HTTPS** where appropriate, control tokens, and review plugin source/publishers.
+- **Verify Gradle Wrapper and Java compatibility** of plugins, especially on major upgrades.
+- **Do not confuse publish destinations with resolution sources**; publishers use `publishing.repositories`, consumers use `pluginManagement.repositories`.
+- **Ensure markers and implementations are published with the same version**, and test applying the plugin from a real repository.
+- **Do not rely on personal caches** to validate permissions in CI; test in a controlled clean environment.
+- **Distinguish scopes** among main build, `buildSrc`, and included builds; one Settings does not automatically control other builds.
+- **Use `includeBuild` for internal convention plugins** sharing the same source tree and development lifecycle; use marker publications when sharing across independent repositories.
+- **Never apply a plugin merely because its name sounds familiar**: Gradle plugins execute as build logic code with access to the build environment.
 
-## 17. Bảng quyết định nhanh
+## 17. Quick Decision Table
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 | --- | --- |
-| Áp dụng core Java plugin | `plugins { id("java") }`, không cần external plugin repo. |
-| External plugin bằng ID/version | `plugins { id("x.y") version "1.0" }` với nguồn plugin phù hợp. |
-| Nơi tìm plugin ngoài | `settings.pluginManagement.repositories`. |
-| Muốn giữ Plugin Portal khi đã thêm custom repos | Viết `gradlePluginPortal()` rõ ràng. |
-| Quản lý plugin version cho nhiều modules | `pluginManagement.plugins`, alias catalog hoặc root apply false. |
-| Đổi version request | `resolutionStrategy.eachPlugin { useVersion(...) }`. |
-| Không có plugin marker nhưng có implementation module | `resolutionStrategy.eachPlugin { useModule("g:n:v") }` hoặc publish marker. |
+| Apply core Java plugin | `plugins { id("java") }`, no external plugin repo needed. |
+| External plugin by ID/version | `plugins { id("x.y") version "1.0" }` with proper plugin source. |
+| Where to find external plugins | `settings.pluginManagement.repositories`. |
+| Keep Plugin Portal after adding custom repos | Explicitly write `gradlePluginPortal()`. |
+| Manage plugin versions for many modules | `pluginManagement.plugins`, catalog aliases, or root apply false. |
+| Change requested version | `resolutionStrategy.eachPlugin { useVersion(...) }`. |
+| Missing plugin marker while implementation module exists | `resolutionStrategy.eachPlugin { useModule("g:n:v") }` or publish marker. |
 | Plugin marker GAV | `plugin.id:plugin.id.gradle.plugin:plugin.version`. |
-| Tạo marker publications tự động | `java-gradle-plugin` + `maven-publish` + `gradlePlugin.plugins`. |
-| Plugin local trong monorepo | `pluginManagement { includeBuild("plugin-build") }`. |
+| Generate marker publications automatically | `java-gradle-plugin` + `maven-publish` + `gradlePlugin.plugins`. |
+| Local plugin in a monorepo | `pluginManagement { includeBuild("plugin-build") }`. |
 | Legacy classpath plugin | `buildscript.repositories` + `classpath(...)` + `apply(plugin=...)`. |
-| Thư viện Java của project | `Project.repositories` / `dependencyResolutionManagement.repositories`, không phải plugin repos. |
-| Đích upload plugin | `publishing.repositories`. |
-| Chẩn đoán plugin not found | Kiểm tra ID/version, Settings, marker, implementation, repo/quyền/cache và logs. |
+| Project Java libraries | `Project.repositories` / `dependencyResolutionManagement.repositories`, not plugin repos. |
+| Plugin upload destination | `publishing.repositories`. |
+| Diagnose plugin not found | Check ID/version, Settings, marker, implementation, repo/permissions/cache, and logs. |
 
-**Kết luận:** `pluginManagement` giải quyết **plugin requests**, còn **plugin marker** nối ID/version với implementation module khi tìm plugin trên Maven/Ivy. Core plugins và plugin từ included build không cần marker Maven; private published plugins cần marker hoặc mapping khác. Nắm vững ranh giới plugin repositories, dependency repositories, legacy classpath repositories và publishing destinations giúp build đáng tin cậy, dễ chẩn đoán và an toàn hơn.
+**Conclusion:** `pluginManagement` handles **plugin requests**, while **plugin markers** connect ID/version to the implementation module when searching for plugins on Maven/Ivy. Core plugins and plugins from included builds do not need Maven markers; private published plugins require markers or alternative mappings. Mastering the boundaries between plugin repositories, dependency repositories, legacy classpath repositories, and publishing destinations makes builds more reliable, easier to diagnose, and more secure.
 
-### Tài liệu Gradle chính thức
+### Official Gradle Documentation
 
-- [Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html) — plugin DSL, pluginManagement, versions, repositories, resolution rules và marker.
-- [Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html) — phát triển plugin, marker publication, Maven/Ivy publishing.
-- [Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html) — buildSrc/build-logic và plugin classpath.
-- [Declaring Plugin Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html) — plugin repositories khác project dependency repositories.
-- [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html) — Settings/plugin resolution và Project configuration.
+- [Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html) — plugin DSL, pluginManagement, versions, repositories, resolution rules, and markers.
+- [Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html) — plugin development, marker publication, Maven/Ivy publishing.
+- [Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html) — buildSrc/build-logic and plugin classpath.
+- [Declaring Plugin Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html) — plugin repositories vs. project dependency repositories.
+- [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html) — Settings/plugin resolution and Project configuration.
 - [PluginManagementSpec API](https://docs.gradle.org/current/javadoc/org/gradle/plugin/management/PluginManagementSpec.html) — pluginManagement repositories, plugins, resolutionStrategy, includeBuild.

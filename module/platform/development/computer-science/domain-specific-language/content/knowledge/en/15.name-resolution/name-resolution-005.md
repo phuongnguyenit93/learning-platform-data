@@ -1,8 +1,8 @@
-# Che khuất tên
+# Name Shadowing
 
-Trong một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), người dùng đặt tên cho biến, thực thể, thuộc tính, kiểu dữ liệu, quy tắc, hàm và các thành phần khác. Khi nhiều khai báo có cùng tên xuất hiện trong các phạm vi khác nhau, bộ phân giải tên phải xác định tham chiếu đang chỉ đến khai báo nào. Một tình huống phổ biến là **che khuất tên** (*name shadowing*): một khai báo trong phạm vi gần hơn có cùng tên với khai báo ở phạm vi bên ngoài, khiến tham chiếu trong phạm vi gần hơn được liên kết đến khai báo mới thay vì khai báo bên ngoài.
+In a Domain-Specific Language (DSL), users name variables, entities, properties, data types, rules, functions, and other components. When multiple declarations share the same name across different scopes, the name resolver must determine which declaration a reference points to. A common situation is **name shadowing**: a declaration in a closer scope has the same name as a declaration in an outer scope, causing references in the closer scope to bind to the new declaration instead of the outer one.
 
-Ví dụ, DSL cho phép khai báo biến toàn cục `discountRate` và một biến cục bộ cùng tên trong một quy tắc:
+For example, a DSL allows declaring a global variable `discountRate` and a local variable with the same name inside a rule:
 
 ~~~text
 let discountRate = 0.05;
@@ -13,19 +13,19 @@ rule "special customer" {
 }
 ~~~
 
-Nếu DSL sử dụng phạm vi từ vựng lồng nhau và quy tắc tìm tên gần nhất, tham chiếu `discountRate` trong thân quy tắc sẽ chỉ đến biến cục bộ có giá trị `0.10`. Khai báo bên ngoài vẫn tồn tại, nhưng bị che khuất trong phạm vi bên trong.
+If the DSL uses nested lexical scopes and a nearest-match lookup rule, the `discountRate` reference in the rule body points to the local variable with value `0.10`. The outer declaration still exists, but is shadowed within the inner scope.
 
-Che khuất tên là một phần của thiết kế phạm vi và phân giải tên. Nó có thể giúp tái sử dụng tên quen thuộc trong một ngữ cảnh hẹp, nhưng cũng có thể khiến người đọc nhầm lẫn, làm thay đổi ý nghĩa khi thêm một khai báo mới hoặc che mất một hàm, kiểu hay thành phần tích hợp quan trọng. Vì vậy, đặc tả DSL cần quy định rõ tên nào có thể bị che khuất, phạm vi nào được phép, cách tham chiếu đến tên bên ngoài và cách công cụ thông báo khi có nguy cơ nhầm lẫn.
+Name shadowing is part of scope and name resolution design. It can help reuse familiar names in a narrow context, yet it can also confuse readers, change meaning when adding a new declaration, or hide an important function, type, or built-in component. Therefore, the DSL specification must clearly define which names can be shadowed, which scopes allow it, how to reference outer names, and how tooling warns when there is a risk of confusion.
 
-## 1. Khái niệm che khuất tên
+## 1. Concept of Name Shadowing
 
-### Phạm vi và khai báo
+### Scopes and Declarations
 
-**Khai báo** (*declaration*) giới thiệu một tên vào môi trường ngôn ngữ. Tùy DSL, khai báo có thể tạo ra biến, hằng, tham số, kiểu, thực thể, hàm, hành động, chính sách hoặc module.
+A **declaration** introduces a name into the language environment. Depending on the DSL, a declaration can create a variable, constant, parameter, type, entity, function, action, policy, or module.
 
-**Phạm vi** (*scope*) là vùng chương trình trong đó một khai báo có thể được tham chiếu theo quy tắc phân giải tên. Phạm vi có thể được tạo bởi module, khối, hàm, quy tắc, vòng lặp, biểu thức `let`, mẫu khớp hoặc một cấu trúc riêng của DSL.
+A **scope** is the program region in which a declaration can be referenced according to name resolution rules. A scope can be created by a module, block, function, rule, loop, `let` expression, match pattern, or a DSL-specific construct.
 
-Ví dụ:
+For example:
 
 ~~~text
 let taxRate = 0.08;
@@ -36,17 +36,17 @@ policy InvoicePolicy {
 }
 ~~~
 
-Trong ví dụ này, `taxRate` ở cấp chính sách có thể che khuất `taxRate` ở cấp module. Tên được tra cứu trong phạm vi gần nhất trước; nếu không tìm thấy, bộ phân giải mới tiếp tục tìm ở phạm vi bao quanh.
+In this example, `taxRate` at the policy level can shadow `taxRate` at the module level. Names are looked up in the nearest scope first; if not found, the resolver continues searching in enclosing scopes.
 
-### Định nghĩa name shadowing
+### Definition of Name Shadowing
 
-Một khai báo `D_inner` che khuất khai báo `D_outer` nếu:
+A declaration `D_inner` shadows a declaration `D_outer` if:
 
-1. Hai khai báo có cùng tên theo quy tắc so sánh tên của DSL.
-2. `D_inner` nằm trong phạm vi lồng bên trong phạm vi của `D_outer`, hoặc có độ ưu tiên tra cứu cao hơn theo quy tắc của DSL.
-3. Một tham chiếu trong vùng chịu ảnh hưởng được phân giải đến `D_inner` thay vì `D_outer`.
+1. Both declarations have the same name according to the DSL's name-comparison rules.
+2. `D_inner` resides in a scope nested inside `D_outer`'s scope, or has higher lookup precedence under DSL rules.
+3. A reference in the affected region resolves to `D_inner` instead of `D_outer`.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ~~~text
 outer scope:
@@ -57,13 +57,13 @@ outer scope:
         reference name -> declaration B
 ~~~
 
-Khai báo B che khuất A đối với các tham chiếu trong phạm vi bên trong có thể nhìn thấy B. Khi ra khỏi phạm vi bên trong, tham chiếu `name` lại có thể được phân giải đến A.
+Declaration B shadows A for references in the inner scope where B is visible. Upon leaving the inner scope, a reference `name` can once again resolve to A.
 
-### Che khuất có làm mất khai báo bên ngoài không?
+### Does Shadowing Erase the Outer Declaration?
 
-Không. Che khuất là quy tắc chọn khai báo khi phân giải một tham chiếu trong một ngữ cảnh. Nó không nhất thiết xóa, ghi đè hay thay đổi khai báo bên ngoài. Khai báo bên ngoài vẫn có thể được dùng ở các phạm vi khác, hoặc được tham chiếu bằng tên đầy đủ nếu DSL hỗ trợ qualified name.
+No. Shadowing is a rule for selecting a declaration when resolving a reference in a context. It does not necessarily delete, overwrite, or alter the outer declaration. The outer declaration can still be used in other scopes, or referenced by a qualified name if the DSL supports qualified names.
 
-Ví dụ:
+For example:
 
 ~~~text
 let mode = "production";
@@ -71,29 +71,29 @@ let mode = "production";
 workflow Deployment {
     let mode = "dry-run";
     log(mode);          // "dry-run"
-    log(root.mode);     // "production", nếu root là namespace gốc
+    log(root.mode);     // "production", if root is the root namespace
 }
 ~~~
 
-Cú pháp `root.mode` chỉ là ví dụ minh họa. DSL phải định nghĩa rõ cơ chế truy cập tên đã bị che khuất; không thể mặc định mọi ngôn ngữ đều có từ khóa `root` hoặc cú pháp tương tự.
+The syntax `root.mode` is only an illustrative example. A DSL must clearly define the mechanism for accessing shadowed names; one cannot assume every language has a `root` keyword or similar syntax.
 
-## 2. Cách phân giải tên trong các phạm vi lồng nhau
+## 2. How Names Resolve in Nested Scopes
 
-Che khuất thường gắn với phạm vi từ vựng (*lexical scope*). Khi gặp một tham chiếu, bộ phân giải bắt đầu từ phạm vi chứa tham chiếu rồi lần lượt đi ra các phạm vi bao quanh.
+Shadowing is typically tied to **lexical scope**. When encountering a reference, the resolver starts from the scope containing the reference and walks outward through enclosing scopes.
 
-### Quy tắc tìm tên gần nhất
+### Nearest-Name Lookup Rule
 
-Một thuật toán phổ biến:
+A common algorithm:
 
-1. Xác định phạm vi hiện tại của tham chiếu.
-2. Tìm khai báo phù hợp trong phạm vi hiện tại.
-3. Nếu có đúng một khai báo hợp lệ, chọn khai báo đó.
-4. Nếu không có, chuyển sang phạm vi cha.
-5. Lặp lại cho đến phạm vi gốc hoặc namespace được phép tra cứu.
-6. Nếu không tìm thấy, báo lỗi tên chưa được khai báo.
-7. Nếu có nhiều khai báo không thể phân biệt trong cùng mức ưu tiên, báo lỗi mơ hồ thay vì chọn tùy ý.
+1. Determine the current scope of the reference.
+2. Search for a matching declaration in the current scope.
+3. If there is a single valid declaration, select that declaration.
+4. If none, move to the parent scope.
+5. Repeat until the root scope or permitted lookup namespace is reached.
+6. If not found, report an undeclared name error.
+7. If there are multiple indistinguishable declarations at the same priority level, report an ambiguity error instead of choosing arbitrarily.
 
-Ví dụ:
+For example:
 
 ~~~text
 module Orders {
@@ -110,9 +110,9 @@ module Orders {
 }
 ~~~
 
-Trong `Validate`, `limit` được phân giải đến giá trị `20`. Nếu tham chiếu xuất hiện trong `ProcessOrder` nhưng bên ngoài `Validate`, nó được phân giải đến `50`. Nếu tham chiếu xuất hiện ở cấp module `Orders`, nó được phân giải đến `100`.
+In `Validate`, `limit` resolves to `20`. If the reference appears in `ProcessOrder` outside `Validate`, it resolves to `50`. If the reference appears at the `Orders` module level, it resolves to `100`.
 
-### Mô hình phạm vi
+### Scope Model
 
 ~~~mermaid
 flowchart TD
@@ -122,64 +122,64 @@ flowchart TD
     A --> B
     B --> C
     C --> D[Reference limit]
-    D --> E[Chọn khai báo gần nhất: 20]
+    D --> E[Select nearest declaration: 20]
 ~~~
 
-Sơ đồ thể hiện đường tìm kiếm từ phạm vi nhỏ nhất ra ngoài. Nếu phạm vi hiện tại có khai báo cùng tên, các khai báo bên ngoài không được chọn cho tham chiếu đó theo quy tắc tìm tên gần nhất.
+The diagram shows the search path from the innermost scope outward. If the current scope has a declaration with the same name, outer declarations are not selected for that reference under the nearest-name rule.
 
-### Ranh giới phạm vi
+### Scope Boundaries
 
-DSL cần xác định cấu trúc nào tạo phạm vi mới. Ví dụ, dấu ngoặc nhọn có thể tạo block scope; một `rule` có thể tạo scope riêng; tham số của lambda có thể chỉ có hiệu lực trong thân lambda; biến trong vòng lặp có thể chỉ có hiệu lực trong thân vòng lặp.
+The DSL must specify which constructs create a new scope. For example, curly braces may create a block scope; a `rule` may create its own scope; lambda parameters may be effective only inside the lambda body; loop variables may be effective only inside the loop body.
 
-Không nên suy luận rằng mọi cặp dấu ngoặc đều tạo phạm vi. Dấu ngoặc chỉ nhóm biểu thức có thể không tạo scope. Ví dụ:
+Do not assume every pair of parentheses or braces creates a scope. Parentheses merely grouping an expression may not create a scope. For example:
 
 ~~~text
 let rate = 0.1;
 let total = (subtotal + tax) * rate;
 ~~~
 
-Ngoặc quanh biểu thức chỉ thay đổi cách nhóm phép tính, không nhất thiết tạo phạm vi mới. Đặc tả phải phân biệt grouping syntax với scope-forming construct.
+Parentheses around an expression only change how operations are grouped, without necessarily creating a new scope. The specification must distinguish grouping syntax from scope-forming constructs.
 
-## 3. Các loại tên có thể bị che khuất
+## 3. Kinds of Names That Can Be Shadowed
 
-Che khuất không chỉ áp dụng cho biến. Tùy cách tổ chức namespace của DSL, nhiều loại khai báo có thể cùng tên hoặc có quy tắc ưu tiên riêng.
+Shadowing does not apply solely to variables. Depending on how the DSL organizes namespaces, many declaration kinds can share names or have separate precedence rules.
 
-| Loại tên | Ví dụ | Câu hỏi thiết kế |
+| Name Kind | Example | Design Question |
 |---|---|---|
-| Biến và hằng | `let amount = ...` | Biến cục bộ có được che khuất biến module không? |
-| Tham số | `rule(order) { ... }` | Tham số có che khuất biến cùng tên ở ngoài không? |
-| Hàm hoặc hành động | `approveOrder()` | Một hàm cục bộ có thể che khuất hàm tích hợp không? |
-| Kiểu và thực thể | `entity Customer` | Kiểu cục bộ có thể che khuất kiểu được import không? |
-| Thuộc tính | `order.status` | Thuộc tính có được tra cứu trong namespace riêng không? |
-| Quy tắc hoặc chính sách | `rule Discount` | Quy tắc cùng tên ở module con có che khuất quy tắc module cha không? |
-| Module hoặc namespace | `module Billing` | Alias module có thể che khuất tên module khác không? |
-| Tên sự kiện | `event OrderCreated` | Sự kiện cục bộ có được ưu tiên hơn sự kiện import không? |
-| Built-in | `now()`, `currentUser()` | Người dùng có thể khai báo tên trùng built-in không? |
+| Variables and constants | `let amount = ...` | Can a local variable shadow a module variable? |
+| Parameters | `rule(order) { ... }` | Does a parameter shadow an outer variable with the same name? |
+| Functions or actions | `approveOrder()` | Can a local function shadow a built-in function? |
+| Types and entities | `entity Customer` | Can a local type shadow an imported type? |
+| Properties | `order.status` | Are properties looked up in a separate namespace? |
+| Rules or policies | `rule Discount` | Does a same-named rule in a child module shadow a parent module rule? |
+| Modules or namespaces | `module Billing` | Can a module alias shadow another module name? |
+| Event names | `event OrderCreated` | Does a local event take precedence over an imported event? |
+| Built-ins | `now()`, `currentUser()` | Can users declare names colliding with built-ins? |
 
-Một DSL có thể dùng nhiều namespace độc lập: namespace biến, namespace kiểu, namespace hành động và namespace module. Khi đó, cùng một chuỗi tên có thể hợp lệ ở các namespace khác nhau. Ví dụ `Customer` có thể là tên kiểu và đồng thời là tên một biến nếu ngôn ngữ quy định hai namespace tách biệt. Nếu DSL chỉ có một namespace chung, trường hợp này có thể là khai báo trùng hoặc che khuất.
+A DSL can use multiple independent namespaces: variable namespace, type namespace, action namespace, and module namespace. In that case, the same name string can be valid in different namespaces. For example, `Customer` can simultaneously be a type name and a variable name if the language defines two separate namespaces. If the DSL has only one shared namespace, this case may be a duplicate declaration or shadowing.
 
-## 4. Phân biệt shadowing, hiding, overloading và overriding
+## 4. Distinguishing Shadowing, Hiding, Overloading, and Overriding
 
-Các thuật ngữ này thường bị dùng lẫn nhau trong tài liệu ngôn ngữ lập trình. Cách gọi cụ thể có thể khác giữa các ngôn ngữ, nhưng nên phân biệt theo bản chất để đặc tả DSL rõ ràng.
+These terms are often used interchangeably in programming language literature. Specific terminology can vary across languages, but they should be distinguished by nature to make the DSL specification clear.
 
 ### Shadowing
 
-Shadowing xảy ra khi một khai báo trong phạm vi gần hơn có cùng tên với khai báo ở phạm vi bao quanh, làm tham chiếu trong phạm vi gần hơn chọn khai báo gần nhất.
+Shadowing occurs when a declaration in a closer scope has the same name as a declaration in an enclosing scope, causing references in the closer scope to select the nearest declaration.
 
 ~~~text
 let status = "global";
 
 rule Process {
     let status = "local";
-    log(status); // tham chiếu đến status cục bộ
+    log(status); // references the local status
 }
 ~~~
 
 ### Hiding
 
-Hiding thường được dùng để mô tả một khai báo che khuất hoặc làm tên ở phạm vi khác không còn được nhìn thấy qua cách tra cứu thông thường. Trong một số ngôn ngữ hướng đối tượng, tên thành viên ở lớp con có thể hide thành viên cùng tên ở lớp cha, đặc biệt khi chữ ký không tương thích hoặc thành viên không phải phương thức được override.
+Hiding is often used to describe a declaration obscuring or making a name in another scope invisible through normal lookup. In some object-oriented languages, a member name in a subclass can hide a member of the same name in a superclass, especially when signatures are incompatible or the member is not an overridden method.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ~~~text
 type Base {
@@ -191,11 +191,11 @@ type Derived extends Base {
 }
 ~~~
 
-Nếu DSL hỗ trợ kế thừa mô hình và cho phép thành viên lớp con che khuất thành viên lớp cha, cần quy định cách truy cập thành viên gốc, kiểm tra kiểu và ảnh hưởng đến tính tương thích.
+If the DSL supports model inheritance and allows subclass members to hide superclass members, it must specify how to access the original member, type checking, and compatibility impact.
 
 ### Overloading
 
-Overloading là việc có nhiều khai báo cùng tên nhưng khác chữ ký, thường phân biệt bằng số lượng hoặc kiểu tham số. Bộ phân giải chọn phiên bản phù hợp dựa trên kiểu đối số và quy tắc overload resolution.
+Overloading is having multiple declarations with the same name but different signatures, typically distinguished by parameter count or types. The resolver chooses the matching version based on argument types and overload resolution rules.
 
 ~~~text
 function format(value: Money): Text;
@@ -205,11 +205,11 @@ format(order.total);
 format(order.createdAt);
 ~~~
 
-Hai hàm `format` không nhất thiết che khuất nhau. Chúng là các overload trong cùng một tập ứng viên. Nếu không có overload nào phù hợp hoặc có nhiều overload cùng phù hợp mà không có quy tắc ưu tiên, bộ phân giải phải báo lỗi mơ hồ.
+The two `format` functions do not necessarily shadow each other. They are overloads in the same candidate set. If no overload fits or multiple overloads fit equally well without a precedence rule, the resolver must report an ambiguity error.
 
 ### Overriding
 
-Overriding là việc một kiểu con cung cấp triển khai thay thế cho phương thức có thể override của kiểu cha, thường giữ hợp đồng chữ ký và tham gia cơ chế dispatch động.
+Overriding is when a subtype provides a replacement implementation for an overridable method of a supertype, usually preserving the signature contract and participating in dynamic dispatch.
 
 ~~~text
 type BaseNotifier {
@@ -221,24 +221,24 @@ type EmailNotifier extends BaseNotifier {
 }
 ~~~
 
-Ở đây, `EmailNotifier.send` thay thế hành vi của phương thức cha khi dispatch trên đối tượng có kiểu thực tế `EmailNotifier`. Đây là cơ chế đa hình, khác với việc một biến cục bộ che khuất biến bên ngoài.
+Here, `EmailNotifier.send` replaces the parent method's behavior when dispatched on an object whose actual type is `EmailNotifier`. This is a polymorphism mechanism, different from a local variable shadowing an outer variable.
 
-### Bảng đối chiếu
+### Comparison Table
 
-| Khái niệm | Điều kiện điển hình | Cách chọn hoặc hành vi |
+| Concept | Typical Condition | Selection or Behavior |
 |---|---|---|
-| Shadowing | Cùng tên ở các phạm vi lồng nhau. | Tham chiếu chọn khai báo có độ ưu tiên phạm vi cao nhất. |
-| Hiding | Một khai báo làm tên/thành viên khác không được thấy qua tra cứu thông thường. | Phụ thuộc quy tắc phạm vi hoặc kế thừa của ngôn ngữ. |
-| Overloading | Cùng tên trong một tập khai báo, khác chữ ký. | Chọn theo kiểu và quy tắc overload resolution. |
-| Overriding | Kiểu con triển khai lại phương thức có thể override của kiểu cha. | Dispatch theo kiểu thực tế của đối tượng. |
+| Shadowing | Same name in nested scopes. | Reference selects the declaration with the highest scope priority. |
+| Hiding | One declaration makes another name/member invisible via normal lookup. | Depends on the language's scoping or inheritance rules. |
+| Overloading | Same name in one declaration set, different signatures. | Selected by types and overload resolution rules. |
+| Overriding | Subtype re-implements an overridable method of supertype. | Dispatched according to the object's runtime type. |
 
-Một DSL có thể không hỗ trợ kế thừa, overloading hoặc overriding. Không cần đưa các cơ chế này vào chỉ vì chúng tồn tại trong ngôn ngữ chủ. Hãy dùng thuật ngữ phù hợp với tính năng thực tế mà DSL cung cấp.
+A DSL might not support inheritance, overloading, or overriding. There is no need to introduce these mechanisms merely because they exist in the host language. Use terminology that matches the actual features the DSL provides.
 
-## 5. Shadowing của biến, tham số và biến vòng lặp
+## 5. Shadowing of Variables, Parameters, and Loop Variables
 
-Biến và tham số là trường hợp che khuất dễ gặp nhất trong DSL biểu diễn biểu thức, quy tắc và quy trình.
+Variables and parameters are the most common cases of shadowing in DSLs expressing expressions, rules, and workflows.
 
-### Biến cục bộ che khuất biến bên ngoài
+### Local Variable Shadowing an Outer Variable
 
 ~~~text
 let threshold = 100;
@@ -249,9 +249,9 @@ rule LargeOrder {
 }
 ~~~
 
-Trong `LargeOrder`, ngưỡng `500` được sử dụng. Nếu người viết muốn dùng ngưỡng toàn cục `100`, DSL cần cung cấp qualified name hoặc một cơ chế truy cập rõ ràng.
+Inside `LargeOrder`, the threshold `500` is used. If the author wants to use the global threshold `100`, the DSL needs to provide a qualified name or an explicit access mechanism.
 
-### Tham số che khuất biến ngoài
+### Parameter Shadowing an Outer Variable
 
 ~~~text
 let customer = defaultCustomer;
@@ -261,9 +261,9 @@ function calculateDiscount(customer: Customer) {
 }
 ~~~
 
-Trong thân hàm, `customer` chỉ tham chiếu đến tham số. Biến ngoài cùng tên không được chọn qua tra cứu tên không định danh.
+Inside the function body, `customer` references only the parameter. The outer variable with the same name is not selected by unqualified name lookup.
 
-### Biến vòng lặp
+### Loop Variables
 
 ~~~text
 let item = defaultItem;
@@ -272,14 +272,14 @@ for each item in order.items {
     process(item);
 }
 
-process(item); // biến ngoài nếu scope của vòng lặp đã kết thúc
+process(item); // outer variable if loop scope has ended
 ~~~
 
-Nếu biến vòng lặp chỉ có hiệu lực trong thân vòng lặp, nó che khuất biến ngoài trong thân nhưng không thay đổi biến ngoài. DSL phải xác định biến vòng lặp có tồn tại sau vòng lặp hay không và mỗi lần lặp có tạo binding mới hay tái sử dụng cùng binding.
+If the loop variable is effective only inside the loop body, it shadows the outer variable inside the body without modifying the outer variable. The DSL must determine whether the loop variable persists after the loop and whether each iteration creates a new binding or reuses the same binding.
 
-### Pattern binding
+### Pattern Binding
 
-Một cấu trúc pattern matching có thể tạo biến mới:
+A pattern-matching construct can create new variables:
 
 ~~~text
 match payment {
@@ -288,13 +288,13 @@ match payment {
 }
 ~~~
 
-Các tên `amount` và `reason` chỉ có hiệu lực trong nhánh tương ứng. Nếu một biến bên ngoài cũng có tên `amount`, binding của pattern có thể che khuất nó trong nhánh. Phạm vi chính xác cần được đặc tả để tránh tham chiếu ngoài ý muốn.
+The names `amount` and `reason` are effective only in their respective branches. If an outer variable is also named `amount`, the pattern binding can shadow it within the branch. Exact scope must be specified to prevent unintended references.
 
-## 6. Shadowing trong biểu thức lồng nhau và lambda
+## 6. Shadowing in Nested Expressions and Lambdas
 
-DSL nhúng hoặc DSL có biểu thức hàm thường tạo nhiều phạm vi nhỏ. Lambda, closure và biểu thức truy vấn có thể khai báo tham số cùng tên với biến ở ngoài.
+Embedded DSLs or DSLs with function expressions often create many small scopes. Lambdas, closures, and query expressions can declare parameters with the same names as outer variables.
 
-Ví dụ:
+For example:
 
 ~~~text
 let threshold = 100;
@@ -305,11 +305,11 @@ orders.filter(order => {
 });
 ~~~
 
-Trong lambda, `threshold` cục bộ che khuất biến bên ngoài. Điều này có thể hợp lệ, nhưng nếu người đọc không nhận ra phạm vi lồng nhau, họ có thể nghĩ điều kiện đang dùng ngưỡng `100`.
+Inside the lambda, the local `threshold` shadows the outer variable. This can be valid, but if readers fail to notice the nested scope, they may think the condition uses the `100` threshold.
 
-### Capture và closure
+### Capture and Closures
 
-Một closure có thể tham chiếu đến biến từ phạm vi bên ngoài nếu không có khai báo cùng tên trong phạm vi bên trong.
+A closure can reference a variable from an outer scope if there is no declaration with the same name in the inner scope.
 
 ~~~text
 let minimum = 100;
@@ -317,7 +317,7 @@ let minimum = 100;
 let predicate = order => order.total >= minimum;
 ~~~
 
-`minimum` được capture từ phạm vi bao quanh. Nếu lambda khai báo một biến cục bộ cũng tên `minimum`, tham chiếu trong lambda có thể bị che khuất và không còn capture biến ngoài.
+`minimum` is captured from the enclosing scope. If the lambda declares a local variable also named `minimum`, the reference inside the lambda can be shadowed and no longer capture the outer variable.
 
 ~~~text
 let minimum = 100;
@@ -328,24 +328,24 @@ let predicate = order => {
 };
 ~~~
 
-Ở đây, `minimum` trong biểu thức cuối là biến cục bộ của lambda. Khi thiết kế DSL, cần phân biệt capture với shadowing và xác định biến capture được đọc theo giá trị tại thời điểm tạo closure hay theo binding có thể thay đổi.
+Here, `minimum` in the final expression is a local variable of the lambda. When designing a DSL, distinguish capture from shadowing and determine whether captured variables are read by value at closure creation time or via a mutable binding.
 
-### Shadowing và thời gian sống của binding
+### Shadowing and Binding Lifetime
 
-Scope quyết định nơi tên có thể được dùng; lifetime quyết định binding hoặc giá trị tồn tại trong thời gian nào. Hai khái niệm liên quan nhưng không giống nhau. Một biến có thể không còn nhìn thấy theo tên sau khi rời scope nhưng giá trị của nó vẫn tồn tại vì closure giữ tham chiếu đến binding đó.
+Scope determines where a name can be used; lifetime determines how long a binding or value exists. The two concepts are related but not identical. A variable may no longer be visible by name after leaving a scope while its value still persists because a closure holds a reference to that binding.
 
-DSL có closure cần quy định:
+A DSL with closures needs to specify:
 
-- Biến cục bộ được capture theo giá trị hay theo tham chiếu?
-- Binding có thể bị thay đổi sau khi closure được tạo không?
-- Nếu tên bị shadow trong scope con, closure được tạo trước đó có bị ảnh hưởng không?
-- Có cho phép capture biến chưa khởi tạo hoặc biến có vòng đời ngắn hơn closure không?
+- Are local variables captured by value or by reference?
+- Can a binding be mutated after the closure is created?
+- If a name is shadowed in a child scope, is a previously created closure affected?
+- Is capturing uninitialized variables or variables shorter-lived than the closure allowed?
 
-## 7. Shadowing giữa namespace, module và import
+## 7. Shadowing Across Namespaces, Modules, and Imports
 
-Một DSL có thể hỗ trợ module, package hoặc namespace để tổ chức khai báo. Khi nhiều module có cùng tên thành phần, bộ phân giải cần quy tắc ưu tiên và cú pháp định danh đầy đủ.
+A DSL may support modules, packages, or namespaces to organize declarations. When multiple modules have components with the same name, the resolver needs precedence rules and qualified identifier syntax.
 
-### Import và tên cục bộ
+### Imports and Local Names
 
 ~~~text
 import Finance.Payment;
@@ -357,20 +357,20 @@ module Checkout {
 }
 ~~~
 
-Trong ví dụ này, `Payment` có thể chỉ đến kiểu cục bộ `Checkout.Payment` thay vì kiểu được import `Finance.Payment`, nếu DSL ưu tiên khai báo cục bộ. Nếu không muốn hành vi này gây bất ngờ, DSL có thể báo lỗi xung đột hoặc yêu cầu tên đầy đủ.
+In this example, `Payment` may refer to the local type `Checkout.Payment` instead of the imported type `Finance.Payment`, if the DSL prioritizes local declarations. To prevent this behavior from causing surprises, the DSL can report a conflict error or require a qualified name.
 
-### Qualified name
+### Qualified Names
 
-Tên đầy đủ có thể loại bỏ sự mơ hồ:
+Qualified names can eliminate ambiguity:
 
 ~~~text
 let localPayment: Checkout.Payment;
 let externalPayment: Finance.Payment;
 ~~~
 
-Qualified name cũng hữu ích khi người dùng muốn truy cập một khai báo đã bị che khuất. DSL cần xác định namespace gốc, alias, cách phân tách thành phần và quy tắc phân giải từng phần.
+Qualified names are also useful when users want to access a declaration that has been shadowed. The DSL needs to specify the root namespace, aliases, segment separators, and segment-by-segment resolution rules.
 
-### Import alias
+### Import Aliases
 
 ~~~text
 import Finance.Payment as ExternalPayment;
@@ -378,26 +378,26 @@ import Finance.Payment as ExternalPayment;
 let payment: ExternalPayment;
 ~~~
 
-Alias tạo một tên mới trong phạm vi module. Nếu alias trùng với một khai báo cục bộ, DSL cần quy định lỗi trùng tên hay thứ tự ưu tiên. Không nên để thứ tự xử lý file quyết định alias nào được chọn.
+An alias creates a new name in the module scope. If an alias collides with a local declaration, the DSL must define whether that is a duplicate-name error or follows a precedence order. File processing order must never determine which alias is chosen.
 
-### Ưu tiên tra cứu đề xuất
+### Suggested Lookup Precedence
 
-Một DSL có thể chọn thứ tự tra cứu như sau:
+A DSL may choose a lookup order such as:
 
-1. Binding cục bộ trong biểu thức hoặc block hiện tại.
-2. Tham số của hàm, lambda hoặc rule.
-3. Khai báo trong module hiện tại.
-4. Khai báo được import tường minh.
-5. Khai báo trong namespace cha theo quy tắc được công bố.
-6. Built-in hoặc thư viện chuẩn.
+1. Local bindings in the current expression or block.
+2. Parameters of the function, lambda, or rule.
+3. Declarations in the current module.
+4. Explicitly imported declarations.
+5. Declarations in parent namespaces per published rules.
+6. Built-ins or the standard library.
 
-Đây chỉ là một thứ tự minh họa. Có DSL ưu tiên import, có DSL yêu cầu qualified name và có DSL tách namespace theo loại tên. Đặc tả phải công bố thứ tự thực tế và tránh các tầng ưu tiên ẩn.
+This is only an illustrative order. Some DSLs prioritize imports, some require qualified names, and some separate namespaces by name kind. The specification must publish the actual order and avoid hidden precedence tiers.
 
-## 8. Che khuất tên built-in và hàm tích hợp
+## 8. Shadowing Built-In Names and Built-In Functions
 
-DSL thường cung cấp các hàm hoặc giá trị tích hợp như `now`, `currentUser`, `sum`, `min`, `max`, `emit` hoặc `log`. Nếu người dùng được phép khai báo cùng tên, built-in có thể bị che khuất.
+DSLs often provide built-in functions or values such as `now`, `currentUser`, `sum`, `min`, `max`, `emit`, or `log`. If users are permitted to declare the same names, built-ins can be shadowed.
 
-Ví dụ:
+For example:
 
 ~~~text
 let now = "not-a-time";
@@ -407,21 +407,21 @@ rule Expiration {
 }
 ~~~
 
-Nếu `now` vốn là built-in trả về thời điểm hiện tại, khai báo cục bộ có thể làm tham chiếu trong rule chuyển sang chuỗi văn bản. Đây có thể là lỗi khó nhận ra vì cú pháp vẫn hợp lệ.
+If `now` is normally a built-in returning the current time, the local declaration can turn the reference inside the rule into a text string. This can be a subtle bug because the syntax remains valid.
 
-### Các chính sách có thể chọn
+### Possible Policy Choices
 
-- **Cấm shadow built-in:** tên dành riêng không thể được khai báo lại.
-- **Cho phép nhưng cảnh báo:** chương trình hợp lệ nhưng compiler phát warning.
-- **Cho phép với namespace:** built-in phải được gọi qua namespace như `std.now()`.
-- **Ưu tiên local:** khai báo cục bộ được chọn; built-in chỉ truy cập qua tên đầy đủ.
-- **Tách namespace:** biến và hàm có thể dùng cùng lexeme nếu DSL quy định hai không gian tên riêng.
+- **Forbid shadowing built-ins:** reserved names cannot be redeclared.
+- **Allow with warning:** the program is valid, yet the compiler emits a warning.
+- **Allow with namespace:** built-ins must be called via a namespace such as `std.now()`.
+- **Local takes precedence:** local declarations are chosen; built-ins are accessed only via qualified names.
+- **Separate namespaces:** variables and functions can use the same lexeme if the DSL specifies two separate namespaces.
 
-Đối với hàm tích hợp có tác dụng bảo mật hoặc kiểm soát quyền, nên tránh để shadowing âm thầm thay đổi ý nghĩa. Ví dụ, một hàm `authorize` hoặc `audit` bị che khuất có thể khiến quy tắc quan trọng không còn thực hiện hành vi dự kiến.
+For built-in functions with security or access-control effects, silent shadowing that alters meaning should be avoided. For instance, shadowing an `authorize` or `audit` function could prevent a critical rule from performing its intended behavior.
 
-## 9. Shadowing trong kế thừa mô hình
+## 9. Shadowing in Model Inheritance
 
-Một số DSL mô hình hóa kiểu, thực thể hoặc component có quan hệ kế thừa. Khi đó, tên thành viên của kiểu con có thể trùng tên thành viên kiểu cha.
+Some DSLs model types, entities, or components with inheritance relationships. Then, a member name of a child type can coincide with a member name of a parent type.
 
 ~~~text
 type BaseOrder {
@@ -434,29 +434,29 @@ type SpecialOrder extends BaseOrder {
 }
 ~~~
 
-Nếu DSL cho phép `SpecialOrder.status` che khuất `BaseOrder.status`, cần trả lời:
+If the DSL allows `SpecialOrder.status` to shadow `BaseOrder.status`, it must answer:
 
-- Truy cập `specialOrder.status` trả về kiểu nào?
-- Có thể truy cập trường gốc bằng cú pháp qualified hay `super` không?
-- Việc che khuất có tương thích với kiểu cha không?
-- Khi dùng đối tượng `SpecialOrder` qua tham chiếu `BaseOrder`, trường nào được nhìn thấy?
-- Nếu thành viên cùng tên nhưng khác kiểu, có cần cấm để tránh phá vỡ hợp đồng?
+- What type does accessing `specialOrder.status` return?
+- Can the original field be accessed using qualified syntax or `super`?
+- Is shadowing compatible with the parent type?
+- When using a `SpecialOrder` object through a `BaseOrder` reference, which field is seen?
+- If a member has the same name but a different type, must it be forbidden to avoid breaking the contract?
 
-### Trường dữ liệu và phương thức
+### Data Fields and Methods
 
-Trong nhiều ngôn ngữ, trường dữ liệu không có dispatch động như phương thức. Một trường cùng tên ở kiểu con có thể hide trường cha, còn phương thức có thể override và được chọn theo kiểu thực tế. Nếu DSL hỗ trợ cả hai, không nên dùng chung một quy tắc phân giải cho mọi loại thành viên.
+In many languages, data fields do not have dynamic dispatch like methods. A same-named field in a child type may hide the parent field, while a method can override and be selected according to runtime type. If the DSL supports both, do not use the same resolution rule for every member kind.
 
-### Thành viên tĩnh và thành viên instance
+### Static Members and Instance Members
 
-Tên thành viên tĩnh có thể được tra cứu theo kiểu hoặc namespace; thành viên instance được tra cứu trên kiểu của đối tượng. Việc cùng tên xuất hiện ở hai nơi có thể tạo sự mơ hồ nếu cú pháp không phân biệt. Cần quy định rõ quy tắc lookup và kiểm tra kiểu.
+Static member names can be looked up by type or namespace; instance members are looked up on the object's type. Having the same name in both places can create ambiguity if syntax does not distinguish them. Lookup and type-checking rules must be clearly specified.
 
-## 10. Shadowing và phạm vi từ vựng so với phạm vi động
+## 10. Shadowing in Lexical Scope vs. Dynamic Scope
 
-Trong **phạm vi từ vựng** (*lexical scoping*), việc phân giải tên được xác định dựa trên cấu trúc mã nguồn và các phạm vi bao quanh tại vị trí khai báo. Đây là mô hình phổ biến trong các ngôn ngữ hiện đại.
+In **lexical scoping**, name resolution is determined by source structure and enclosing scopes at the declaration site. This is the common model in modern languages.
 
-Trong **phạm vi động** (*dynamic scoping*), việc tìm biến có thể phụ thuộc vào chuỗi lời gọi đang hoạt động khi chương trình chạy. Khi đó, cùng một biểu thức có thể nhìn thấy binding khác nhau tùy đường gọi.
+In **dynamic scoping**, variable lookup can depend on the active call chain at runtime. Then the same expression can see different bindings depending on the call path.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 let rate = 0.05;
@@ -471,28 +471,28 @@ function execute() {
 }
 ~~~
 
-Với lexical scoping, `calculate` nhìn thấy `rate` ở phạm vi nơi nó được định nghĩa, nên trả về `0.05`. Với dynamic scoping, nếu lookup đi theo chuỗi lời gọi, nó có thể thấy `rate` cục bộ trong `execute` và trả về `0.10`.
+With lexical scoping, `calculate` sees `rate` in the scope where it was defined, so it returns `0.05`. With dynamic scoping, if lookup follows the call chain, it might see the local `rate` inside `execute` and return `0.10`.
 
-DSL cần công bố mô hình scoping. Nếu dùng lexical scoping, shadowing thường có thể xác định ngay trong giai đoạn phân giải tĩnh. Nếu dùng dynamic scoping, việc xác định binding có thể cần ngữ cảnh thực thi và khó phân tích trước hơn.
+A DSL must publish its scoping model. With lexical scoping, shadowing can usually be determined during static resolution. With dynamic scoping, determining bindings may require execution context and is harder to analyze ahead of time.
 
-## 11. Quy tắc khai báo trước và sau tham chiếu
+## 11. Rules for Declarations Before and After References
 
-Một câu hỏi quan trọng là khai báo có cần xuất hiện trước nơi dùng hay không.
+An important question is whether a declaration must appear before its usage site.
 
-### Declaration-before-use
+### Declaration-Before-Use
 
-Một DSL có thể yêu cầu khai báo xuất hiện trước tham chiếu:
+A DSL may require declarations to appear before references:
 
 ~~~text
 let threshold = 100;
 require order.total >= threshold;
 ~~~
 
-Nếu tham chiếu xuất hiện trước khai báo, bộ phân giải báo lỗi. Quy tắc này làm quá trình đọc tuần tự đơn giản hơn và hạn chế một số trường hợp shadowing khó hiểu.
+If a reference appears before its declaration, the resolver reports an error. This rule simplifies sequential reading and limits certain confusing shadowing cases.
 
-### Forward reference
+### Forward References
 
-DSL khác có thể cho phép tham chiếu đến khai báo ở phía sau:
+Another DSL may allow referencing declarations appearing later:
 
 ~~~text
 rule First {
@@ -504,11 +504,11 @@ rule Second {
 }
 ~~~
 
-Để hỗ trợ forward reference, compiler thường cần thu thập khai báo trước, xây dựng symbol table, rồi mới phân giải các tham chiếu. Khi nhiều phạm vi có cùng tên, cần xác định khai báo nào có hiệu lực tại vị trí tham chiếu.
+To support forward references, the compiler typically needs to collect declarations first, build the symbol table, and then resolve references. When multiple scopes share the same name, it must determine which declaration is effective at the reference site.
 
-### Khai báo che khuất xuất hiện giữa một phạm vi
+### Shadowing Declaration Appearing Mid-Scope
 
-Ví dụ:
+For example:
 
 ~~~text
 let mode = "outer";
@@ -518,26 +518,26 @@ let mode = "inner";
 log(mode);
 ~~~
 
-DSL cần quy định liệu khai báo thứ hai có được phép che khuất tên trong phần còn lại của block hay không. Một số ngôn ngữ cho phép shadowing theo vị trí; một số cấm khai báo trùng trong cùng scope; một số chỉ cho phép khai báo mới trong block con. Nếu cho phép, tham chiếu trước và sau khai báo có thể được phân giải khác nhau.
+The DSL needs to specify whether the second declaration is allowed to shadow the name for the remainder of the block. Some languages allow positional shadowing; some forbid duplicate declarations in the same scope; some allow new declarations only in child blocks. If allowed, references before and after the declaration may resolve differently.
 
-## 12. Symbol table và biểu diễn shadowing
+## 12. Symbol Tables and Representing Shadowing
 
-**Symbol table** là cấu trúc dữ liệu mà compiler hoặc interpreter dùng để quản lý các khai báo và thông tin liên quan. Nó là thành phần cốt lõi trong phân giải tên.
+A **symbol table** is the data structure a compiler or interpreter uses to manage declarations and related information. It is a core component of name resolution.
 
-Một symbol có thể lưu:
+A symbol can store:
 
-- Tên và loại symbol.
-- Kiểu dữ liệu hoặc chữ ký.
-- Phạm vi khai báo.
-- Vị trí nguồn khai báo.
-- ID ổn định của symbol.
-- Quyền truy cập hoặc visibility.
-- Symbol cha hoặc namespace chứa nó.
-- Trạng thái khởi tạo và các metadata khác.
+- Name and symbol kind.
+- Data type or signature.
+- Declaring scope.
+- Declaration source location.
+- Stable symbol ID.
+- Access permissions or visibility.
+- Parent symbol or containing namespace.
+- Initialization state and other metadata.
 
-### Scope tree
+### Scope Tree
 
-Một cách cài đặt phổ biến là tạo cây phạm vi. Mỗi scope có bảng symbol riêng và liên kết đến scope cha.
+A common implementation creates a scope tree. Each scope has its own symbol table and a link to its parent scope.
 
 ~~~text
 Scope(Module)
@@ -556,9 +556,9 @@ Scope(Module)
       parent: Workflow
 ~~~
 
-Khi phân giải `limit` trong `Step`, bộ phân giải tìm `Symbol#3` trước. Nếu không có, nó mới đi đến `Workflow`, rồi `Module`.
+When resolving `limit` in `Step`, the resolver finds `Symbol#3` first. If absent, it proceeds to `Workflow`, then `Module`.
 
-### Pseudocode phân giải tên
+### Name Resolution Pseudocode
 
 ~~~text
 resolve(name, currentScope):
@@ -575,28 +575,28 @@ resolve(name, currentScope):
     report UnknownName(name)
 ~~~
 
-Đối với DSL có nhiều namespace, `lookupLocal` cần nhận thêm loại tên hoặc namespace. Đối với overloading, hàm chọn ứng viên còn cần kiểu đối số và quy tắc overload resolution.
+For DSLs with multiple namespaces, `lookupLocal` also needs the name kind or namespace. For overloading, the candidate-selection function also needs argument types and overload resolution rules.
 
-### Không chỉ lưu tên đã phân giải
+### Do Not Store Only the Resolved Name
 
-Sau khi phân giải, AST nên liên kết tham chiếu đến symbol identity, không chỉ giữ chuỗi tên. Ví dụ `NameReference("limit")` có thể được gắn với `Symbol#3`. Điều này giúp các bước sau không phải phân giải lại bằng văn bản và tránh nhầm hai khai báo cùng tên ở hai scope.
+After resolution, the AST should link the reference to a symbol identity rather than holding only a name string. For example, `NameReference("limit")` can be attached to `Symbol#3`. This prevents subsequent passes from re-resolving textually and avoids confusing two same-named declarations in different scopes.
 
-## 13. Mô hình hóa kết quả phân giải
+## 13. Modeling Resolution Outcomes
 
-Một tham chiếu tên có thể ở một trong các trạng thái:
+A name reference can be in one of the following states:
 
-- **Resolved:** tìm được đúng một symbol phù hợp.
-- **Unresolved:** không có symbol phù hợp.
-- **Ambiguous:** có nhiều ứng viên cùng mức ưu tiên và không có quy tắc chọn duy nhất.
-- **Inaccessible:** có symbol nhưng tham chiếu không được phép truy cập do visibility hoặc quyền.
-- **Wrong kind:** có tên nhưng loại symbol không phù hợp, ví dụ dùng tên kiểu ở vị trí cần một giá trị.
-- **Shadowed:** có khai báo cùng tên ở phạm vi khác nhưng tham chiếu được chọn theo một khai báo gần hơn.
+- **Resolved:** exactly one matching symbol is found.
+- **Unresolved:** no matching symbol exists.
+- **Ambiguous:** multiple candidates have equal priority and there is no unique selection rule.
+- **Inaccessible:** a symbol exists, but the reference is disallowed due to visibility or permissions.
+- **Wrong kind:** a name exists, yet its symbol kind is unsuitable, such as using a type name where a value is needed.
+- **Shadowed:** a same-named declaration exists in another scope, yet the reference is selected according to a closer declaration.
 
-`Shadowed` thường là thông tin bổ sung về quan hệ giữa các khai báo, không nhất thiết là trạng thái lỗi. Compiler có thể ghi nhận khai báo bị che khuất để tạo cảnh báo hoặc hỗ trợ IDE.
+`Shadowed` is usually supplementary information about relationships between declarations, not necessarily an error state. The compiler can record shadowed declarations to generate warnings or support IDE features.
 
-### Thông tin shadowing trong symbol graph
+### Shadowing Information in the Symbol Graph
 
-Một symbol có thể lưu liên kết đến symbol bị nó che khuất:
+A symbol can store a link to the symbol it shadows:
 
 ~~~text
 Symbol#3
@@ -615,13 +615,13 @@ Symbol#1
   shadows: none
 ~~~
 
-Liên kết này không bắt buộc để phân giải tên, nhưng hữu ích cho cảnh báo, điều hướng và giải thích vì sao một tham chiếu chọn symbol cụ thể.
+This link is not strictly required for name resolution, yet it is useful for warnings, navigation, and explaining why a reference selects a specific symbol.
 
-## 14. Tác động của shadowing đến kiểu và kiểm tra ngữ nghĩa
+## 14. Impact of Shadowing on Types and Semantic Checking
 
-Khi một tên bị che khuất, kiểu của tham chiếu có thể thay đổi theo khai báo được chọn. Điều này có thể làm biểu thức trước đây hợp lệ trở thành sai kiểu hoặc thay đổi hành vi mà cú pháp vẫn không đổi.
+When a name is shadowed, the type of a reference can change according to the selected declaration. This can turn a previously valid expression into a type error or alter behavior while the syntax remains unchanged.
 
-Ví dụ:
+For example:
 
 ~~~text
 let status: OrderStatus = PAID;
@@ -632,65 +632,65 @@ rule Review {
 }
 ~~~
 
-Trong phạm vi `Review`, `status` là `Text`. Biểu thức `status == PAID` có thể sai kiểu nếu `PAID` là giá trị thuộc `OrderStatus`. Nếu người viết tưởng đang dùng biến ngoài, lỗi này rất dễ gây nhầm lẫn.
+Within the `Review` scope, `status` is `Text`. The expression `status == PAID` can be a type error if `PAID` is a value of `OrderStatus`. If the author thought they were using the outer variable, this error is very easy to misdiagnose.
 
-### Type checking sau name resolution
+### Type Checking After Name Resolution
 
-Một pipeline thường:
+A typical pipeline:
 
-1. Thu thập khai báo và tạo scope.
-2. Phân giải mỗi tham chiếu đến symbol cụ thể.
-3. Gán hoặc tra kiểu của symbol.
-4. Kiểm tra phép toán, đối số và kiểu kết quả.
+1. Collect declarations and create scopes.
+2. Resolve each reference to a concrete symbol.
+3. Assign or look up the symbol's type.
+4. Check operations, arguments, and result types.
 
-Không nên kiểm tra kiểu của tên dựa trên chuỗi lexeme mà chưa xác định symbol. Hai khai báo cùng tên có thể có kiểu khác nhau.
+Do not type-check a name based on its lexeme string before resolving its symbol. Two declarations with the same name can have different types.
 
-### Shadowing và type inference
+### Shadowing and Type Inference
 
-Nếu DSL suy luận kiểu, khai báo mới có thể có kiểu được suy luận từ biểu thức khởi tạo. Bộ phân giải phải xác định scope và binding trước khi suy luận những biểu thức tham chiếu đến tên đó. Với khai báo đệ quy hoặc forward reference, có thể cần tạo symbol tạm và giải quyết kiểu theo nhiều lượt.
+If the DSL infers types, a new declaration may have its type inferred from an initialization expression. The resolver must determine scopes and bindings before inferring expressions that reference that name. For recursive declarations or forward references, creating provisional symbols and resolving types across multiple passes may be necessary.
 
-## 15. Khi nào nên cho phép shadowing?
+## 15. When Should Shadowing Be Allowed?
 
-Cho phép shadowing có thể làm tên cục bộ ngắn gọn và giúp cấu trúc lồng nhau tự nhiên hơn. Tuy nhiên, lợi ích phụ thuộc vào người dùng và độ phức tạp của DSL.
+Allowing shadowing can keep local names concise and make nested structures feel more natural. However, the benefit depends on the audience and the complexity of the DSL.
 
-### Lợi ích
+### Benefits
 
-- Cho phép dùng tên quen thuộc trong ngữ cảnh hẹp mà không phải tạo nhiều tên dài.
-- Hỗ trợ tham số lambda như `order`, `item` hoặc `customer` trong các biểu thức lồng.
-- Giúp khối con độc lập hơn với chi tiết đặt tên ở bên ngoài.
-- Hỗ trợ cấu trúc lồng nhau có ý nghĩa miền riêng, chẳng hạn biến `status` trong từng bước workflow.
-- Cho phép module hoặc quy tắc chuyên biệt định nghĩa lại một tên trong phạm vi giới hạn.
+- Allows using familiar names in a narrow context without creating many long names.
+- Supports lambda parameters such as `order`, `item`, or `customer` in nested expressions.
+- Makes child blocks more independent of outer naming details.
+- Supports nested structures with distinct domain meaning, such as a `status` variable in each workflow step.
+- Allows specialized modules or rules to redefine a name within a limited scope.
 
-### Rủi ro
+### Risks
 
-- Người đọc có thể nhầm tham chiếu đang dùng khai báo nào.
-- Thêm một khai báo cục bộ có thể âm thầm đổi ý nghĩa chương trình.
-- Một hàm tích hợp hoặc tên chuẩn có thể bị che khuất.
-- Refactoring hoặc di chuyển đoạn mã có thể làm thay đổi scope và binding.
-- Lỗi kiểu có thể xuất hiện xa nơi khai báo che khuất.
-- Cấu trúc lồng sâu khiến việc tìm khai báo thực tế khó khăn.
+- Readers may mistake which declaration a reference uses.
+- Adding a local declaration can silently alter program meaning.
+- A built-in function or standard name might be shadowed.
+- Refactoring or moving code snippets can change scopes and bindings.
+- Type errors can surface far from the shadowing declaration.
+- Deeply nested structures make locating the actual declaration difficult.
 
-### Chính sách lựa chọn
+### Policy Choices
 
-Một DSL có thể chọn một trong các hướng:
+A DSL can choose one of these directions:
 
-| Chính sách | Mô tả | Đánh đổi |
+| Policy | Description | Trade-off |
 |---|---|---|
-| Cho phép shadowing tự do | Tên trong scope gần hơn luôn có thể che khuất tên ngoài. | Linh hoạt nhưng dễ che khuất ngoài ý muốn. |
-| Chỉ cho phép ở block con | Không cho khai báo trùng trong cùng scope, nhưng cho phép ở scope lồng. | Hạn chế xung đột cùng mức, vẫn giữ tính tiện dụng. |
-| Cấm shadowing | Mỗi tên không được lặp trong các scope đang nhìn thấy nhau. | Dễ đọc và ít bất ngờ, nhưng có thể buộc dùng tên dài. |
-| Cho phép với cảnh báo | Chương trình hợp lệ nhưng cảnh báo khi khai báo che khuất tên khác. | Cân bằng giữa linh hoạt và khả năng phát hiện rủi ro. |
-| Chỉ cho phép một số loại | Ví dụ biến được shadow, built-in và kiểu không được. | Kiểm soát tốt nhưng cần quy tắc chi tiết. |
+| Allow shadowing freely | Names in closer scopes can always shadow outer names. | Flexible but prone to accidental shadowing. |
+| Allow only in child blocks | Forbid duplicate declarations in the same scope, allow in nested scopes. | Limits same-level conflicts while keeping convenience. |
+| Forbid shadowing | No name can repeat across mutually visible scopes. | Easy to read with few surprises, but may force longer names. |
+| Allow with warnings | Valid program, yet emits warnings when shadowing another name. | Balances flexibility with risk detection. |
+| Allow only for certain kinds | E.g., variables may be shadowed, built-ins and types may not. | Good control, though requires detailed rules. |
 
-Với DSL hướng đến chuyên viên nghiệp vụ, quy tắc đơn giản và cảnh báo rõ thường quan trọng hơn khả năng biểu đạt tối đa. Với DSL hướng đến lập trình viên, shadowing có thể quen thuộc hơn, nhưng vẫn cần nhất quán.
+For DSLs aimed at business specialists, simple rules and clear warnings are often more important than maximum expressiveness. For DSLs aimed at programmers, shadowing may feel more familiar, yet still requires consistency.
 
-## 16. Thiết kế cảnh báo và lỗi liên quan đến shadowing
+## 16. Designing Warnings and Errors Related to Shadowing
 
-Không phải mọi trường hợp che khuất đều là lỗi. Compiler nên phân biệt trường hợp hợp lệ với trường hợp đáng ngờ.
+Not every case of shadowing is an error. The compiler should distinguish valid cases from suspicious ones.
 
-### Cảnh báo khi che khuất biến ngoài
+### Warning When Shadowing an Outer Variable
 
-Ví dụ:
+For example:
 
 ~~~text
 let amount = order.total;
@@ -701,7 +701,7 @@ rule Discount {
 }
 ~~~
 
-Compiler có thể cảnh báo:
+The compiler can warn:
 
 ~~~text
 Warning DSL-W102: 'amount' shadows a declaration in an outer scope.
@@ -710,34 +710,34 @@ Warning DSL-W102: 'amount' shadows a declaration in an outer scope.
   Consider using a more specific name such as 'discountAmount'.
 ~~~
 
-Cảnh báo nên cung cấp cả vị trí khai báo mới và khai báo bị che khuất. Người dùng có thể điều hướng đến cả hai để quyết định có cần đổi tên không.
+Warnings should provide both the new declaration location and the shadowed declaration location. Users can navigate to both to decide whether renaming is needed.
 
-### Cảnh báo khi che khuất built-in
+### Warning When Shadowing Built-Ins
 
-Nếu `now()` hoặc `currentUser()` là hàm chuẩn, việc khai báo tên trùng có thể đáng ngờ hơn. DSL có thể cấm hoàn toàn hoặc phát cảnh báo mức cao.
+If `now()` or `currentUser()` are standard functions, declaring a colliding name is more suspicious. The DSL can forbid it completely or emit a high-severity warning.
 
-### Lỗi khi không thể phân giải duy nhất
+### Error When Resolution Is Not Unique
 
-Nếu nhiều khai báo cùng tên xuất hiện trong cùng một namespace và cùng mức ưu tiên, không nên chọn dựa vào thứ tự file hoặc thứ tự duyệt. Hãy báo lỗi ambiguity và yêu cầu qualified name hoặc đổi tên.
+If multiple declarations with the same name appear in the same namespace at the same priority level, do not choose based on file order or traversal order. Report an ambiguity error and require a qualified name or renaming.
 
-### Diagnostic nên giải thích binding được chọn
+### Diagnostics Should Explain the Chosen Binding
 
-Khi có shadowing phức tạp, thông báo có thể nói:
+When complex shadowing occurs, a message might state:
 
 ~~~text
 Reference 'limit' resolves to the declaration in scope 'Validate'.
 The outer declaration in scope 'ProcessOrder' is shadowed here.
 ~~~
 
-Thông tin này hữu ích trong IDE, đặc biệt khi người dùng hover lên tên hoặc yêu cầu giải thích phân giải.
+This information is helpful in an IDE, especially when hovering over a name or asking for a resolution explanation.
 
-## 17. Shadowing, macro và hygiene
+## 17. Shadowing, Macros, and Hygiene
 
-Một DSL có macro hoặc template có thể sinh thêm tên và cấu trúc. Nếu macro tạo một biến tên `temp` trong phạm vi của người gọi, biến cùng tên của người dùng có thể bị che khuất hoặc bị tham chiếu nhầm. Đây là vấn đề **variable capture**.
+A DSL with macros or templates can generate additional names and constructs. If a macro creates a variable named `temp` in the caller's scope, a user variable with the same name can be shadowed or accidentally referenced. This is the **variable capture** problem.
 
-### Macro không hygienic
+### Unhygienic Macros
 
-Giả sử macro:
+Suppose a macro:
 
 ~~~text
 macro withTemporary(value, body) {
@@ -746,52 +746,52 @@ macro withTemporary(value, body) {
 }
 ~~~
 
-Người dùng gọi macro trong một scope đã có biến `temp`. Nếu macro mở rộng văn bản đơn giản và dùng cùng namespace, binding do macro tạo có thể xung đột với binding của người dùng.
+The user invokes the macro in a scope that already has a `temp` variable. If the macro performs simple textual expansion using the same namespace, the binding created by the macro can collide with the user's binding.
 
-### Macro hygiene
+### Macro Hygiene
 
-Macro hygienic giữ được ranh giới tên giữa mã macro và mã gọi. Các định danh được tạo tự động có thể được gắn mark hoặc symbol identity riêng để tránh capture ngoài ý muốn.
+Hygienic macros preserve name boundaries between macro code and caller code. Auto-generated identifiers can be tagged with distinct marks or symbol identities to avoid unintended capture.
 
-Các kỹ thuật thường gặp:
+Common techniques:
 
-- Sinh tên nội bộ duy nhất (*gensym*) cho biến tạm.
-- Giữ nguồn gốc và ngữ cảnh định danh của macro.
-- Phân giải tên theo môi trường định nghĩa hoặc môi trường gọi theo quy tắc rõ ràng.
-- Dùng macro expansion trên AST thay vì thay thế chuỗi văn bản.
-- Phân biệt định danh do macro tạo với định danh do người dùng viết.
+- Generate unique internal names (*gensym*) for temporary variables.
+- Preserve origin and identifier context of macros.
+- Resolve names in the definition environment or call environment according to clear rules.
+- Perform macro expansion on the AST rather than string text substitution.
+- Distinguish macro-generated identifiers from user-written identifiers.
 
-### Call-site và definition-site
+### Call-Site and Definition-Site
 
-Macro có thể được thiết kế để một số tên được phân giải theo nơi định nghĩa macro, còn tên khác theo nơi gọi. Đây là quyết định ngữ nghĩa quan trọng. Nếu không định nghĩa, cùng macro có thể hoạt động khác nhau tùy scope gọi và gây lỗi khó tái lập.
+Macros can be designed so some names resolve at the macro definition site while others resolve at the call site. This is an important semantic decision. If left undefined, the same macro may behave differently depending on the calling scope and cause hard-to-reproduce bugs.
 
-DSL không có macro vẫn có thể gặp vấn đề tương tự với template, snippet hoặc cú pháp rút gọn được mở rộng thành các khai báo tạm.
+DSLs without macros can still encounter similar issues with templates, snippets, or shorthand syntax expanded into temporary declarations.
 
-## 18. Shadowing và bảo mật
+## 18. Shadowing and Security
 
-Che khuất tên có thể tạo rủi ro nếu DSL cho phép người dùng định nghĩa tên trùng với các hàm tích hợp hoặc các thao tác nhạy cảm.
+Name shadowing can pose risks if a DSL allows users to define names coinciding with built-in functions or sensitive operations.
 
-Ví dụ, một chính sách kiểm soát truy cập có thể sử dụng:
+For example, an access-control policy might use:
 
 ~~~text
 require authorize(currentUser, resource);
 ~~~
 
-Nếu `authorize` hoặc `currentUser` có thể bị che khuất bởi một hàm hay biến do người dùng khai báo, ý nghĩa của quy tắc có thể thay đổi. Nếu bộ kiểm tra chỉ xác nhận cú pháp mà không kiểm tra symbol identity, một chính sách tưởng như đang gọi hàm bảo mật chuẩn có thể gọi một thành phần khác.
+If `authorize` or `currentUser` can be shadowed by a user-declared function or variable, the meaning of the rule can change. If a checker verifies only syntax without checking symbol identity, a policy appearing to call the standard security function might invoke a different component.
 
-Các biện pháp thiết kế:
+Design safeguards:
 
-- Đặt built-in nhạy cảm trong namespace dành riêng.
-- Cấm shadowing các tên liên quan đến phân quyền, kiểm toán hoặc sandbox.
-- Yêu cầu qualified name cho API bảo mật quan trọng.
-- Gắn tham chiếu đã phân giải với symbol identity và kiểm tra quyền trên symbol đó.
-- Hiển thị rõ nguồn gốc của hàm được gọi trong IDE và diagnostic.
-- Kiểm thử rằng khai báo cục bộ không thể thay thế cơ chế kiểm soát đặc quyền ngoài ý muốn.
+- Place sensitive built-ins in a dedicated namespace.
+- Forbid shadowing names related to authorization, auditing, or sandboxing.
+- Require qualified names for critical security APIs.
+- Attach resolved references to symbol identities and check permissions on that symbol.
+- Clearly display the origin of called functions in IDEs and diagnostics.
+- Test that local declarations cannot unintentionally replace privilege-control mechanisms.
 
-Không nên xem việc đổi tên hoặc che khuất một hàm là bằng chứng về quyền. Quyền phải được kiểm tra dựa trên danh tính và chính sách bảo mật thực tế, không dựa vào tên hiển thị.
+Renaming or shadowing a function should never be treated as proof of authorization. Permissions must be verified based on actual identity and security policies, not display names.
 
-## 19. Ví dụ tổng hợp: DSL xử lý đơn hàng
+## 19. Comprehensive Example: Order-Processing DSL
 
-Giả sử DSL cho phép khai báo chính sách ở cấp module, biến cục bộ trong workflow và tham số trong một rule.
+Suppose a DSL allows declaring policies at the module level, local variables inside workflows, and parameters in a rule.
 
 ~~~text
 module OrderProcessing {
@@ -810,62 +810,62 @@ module OrderProcessing {
 }
 ~~~
 
-Trong `CheckHighValue`, tham chiếu `approvalLimit` được phân giải đến khai báo ở scope rule với giá trị `2.000.000`. Khai báo trong workflow (`5.000.000`) và module (`10.000.000`) bị che khuất tại vị trí này.
+In `CheckHighValue`, the `approvalLimit` reference resolves to the declaration in the rule scope with value `2,000,000`. The declarations in the workflow (`5,000,000`) and module (`10,000,000`) are shadowed at this location.
 
-Ngoài ra, tham số `order` của rule che khuất tham số `order` của workflow. Nếu hai đối tượng không giống nhau, các tham chiếu trong rule sẽ sử dụng đối tượng được truyền vào `CheckHighValue`.
+In addition, the rule's `order` parameter shadows the workflow's `order` parameter. If the two objects are not identical, references inside the rule use the object passed into `CheckHighValue`.
 
-### Bảng phân giải
+### Resolution Table
 
-| Tham chiếu | Scope hiện tại | Các ứng viên theo đường tìm kiếm | Kết quả |
+| Reference | Current Scope | Candidates Along Search Path | Result |
 |---|---|---|---|
-| `approvalLimit` trong `CheckHighValue` | Rule | Rule → Workflow → Module | Khai báo trong Rule. |
-| `approvalLimit` trong phần khác của Workflow | Workflow | Workflow → Module | Khai báo trong Workflow. |
-| `approvalLimit` ở cấp module | Module | Module | Khai báo trong Module. |
-| `order` trong `CheckHighValue` | Rule | Rule parameter → Workflow parameter | Tham số của Rule. |
+| `approvalLimit` in `CheckHighValue` | Rule | Rule → Workflow → Module | Declaration in Rule. |
+| `approvalLimit` elsewhere in Workflow | Workflow | Workflow → Module | Declaration in Workflow. |
+| `approvalLimit` at module level | Module | Module | Declaration in Module. |
+| `order` in `CheckHighValue` | Rule | Rule parameter → Workflow parameter | Rule's parameter. |
 
-### Truy cập khai báo bên ngoài
+### Accessing Outer Declarations
 
-Nếu DSL cần dùng ngưỡng module trong rule, có thể yêu cầu tên đầy đủ:
+If the DSL needs to use the module threshold inside the rule, it can require a qualified name:
 
 ~~~text
 require order.total <= OrderProcessing.approvalLimit;
 ~~~
 
-Hoặc dùng một cơ chế truy cập scope cha đã được định nghĩa. Việc truy cập rõ ràng giúp người đọc biết đang dùng binding nào và giảm phụ thuộc vào shadowing.
+Or use a defined parent-scope access mechanism. Explicit access helps readers know which binding is used and reduces reliance on shadowing.
 
-### Chẩn đoán đề xuất
+### Suggested Diagnostics
 
-Compiler có thể phát cảnh báo cho hai khai báo `approvalLimit` ở các scope con:
+The compiler can emit warnings for the two `approvalLimit` declarations in child scopes:
 
 ~~~text
 Warning DSL-W102: 'approvalLimit' shadows a declaration in Workflow.
 Warning DSL-W102: 'approvalLimit' shadows a declaration in Module.
 ~~~
 
-Nếu chính sách dự án cho phép shadowing nhưng yêu cầu code dễ đọc, người dùng có thể đổi tên thành `ruleApprovalLimit`, `workflowApprovalLimit` và `moduleApprovalLimit`.
+If project policy permits shadowing yet requires readable code, users can rename them to `ruleApprovalLimit`, `workflowApprovalLimit`, and `moduleApprovalLimit`.
 
-## 20. Quy trình phân giải tên có xét shadowing
+## 20. Name Resolution Workflow Accounting for Shadowing
 
-Một quy trình compiler có thể thực hiện theo các bước sau:
+A compiler pipeline can execute the following steps:
 
-1. **Xác định cấu trúc tạo scope:** module, block, function, rule, lambda, loop, pattern hoặc namespace.
-2. **Thu thập khai báo:** tạo symbol cho mỗi biến, kiểu, hành động, module và thành phần được khai báo.
-3. **Xây dựng cây scope:** liên kết scope con với scope cha và xác định các namespace được nhìn thấy.
-4. **Phát hiện khai báo trùng:** phân biệt duplicate trong cùng scope với shadowing giữa các scope.
-5. **Phân giải từng tham chiếu:** tìm từ scope gần nhất ra ngoài theo thứ tự ưu tiên đã định nghĩa.
-6. **Xử lý overload và loại symbol:** nếu có nhiều ứng viên, áp dụng quy tắc chữ ký, kiểu và namespace; báo mơ hồ nếu không chọn được duy nhất.
-7. **Gắn symbol identity:** liên kết nút tham chiếu AST với khai báo đã chọn.
-8. **Ghi nhận quan hệ shadowing:** xác định khai báo bên ngoài bị che khuất nếu cần cho warning và IDE.
-9. **Kiểm tra kiểu và visibility:** xác nhận symbol được dùng đúng loại và có quyền truy cập.
-10. **Tạo diagnostic:** báo tên chưa khai báo, khai báo trùng, shadowing đáng ngờ hoặc tham chiếu mơ hồ.
+1. **Identify scope-creating constructs:** module, block, function, rule, lambda, loop, pattern, or namespace.
+2. **Collect declarations:** create symbols for each variable, type, action, module, and declared component.
+3. **Build the scope tree:** link child scopes to parent scopes and determine visible namespaces.
+4. **Detect duplicate declarations:** distinguish duplicates within the same scope from shadowing across scopes.
+5. **Resolve each reference:** search from the nearest scope outward according to the defined precedence order.
+6. **Handle overloads and symbol kinds:** if multiple candidates exist, apply signature, type, and namespace rules; report ambiguity if a unique match cannot be chosen.
+7. **Attach symbol identity:** link the AST reference node to the chosen declaration.
+8. **Record shadowing relationships:** identify shadowed outer declarations if needed for warnings and IDEs.
+9. **Check types and visibility:** verify that the symbol is used with the right kind and has access permissions.
+10. **Generate diagnostics:** report undeclared names, duplicate declarations, suspicious shadowing, or ambiguous references.
 
-Một số DSL cần thu thập toàn bộ khai báo của module trước khi phân giải vì hỗ trợ forward reference. Một số DSL xử lý tuần tự theo thứ tự văn bản. Dù chọn cách nào, kết quả không nên phụ thuộc vào thứ tự file hoặc thứ tự duyệt không được quy định.
+Some DSLs need to collect all declarations in a module before resolving because they support forward references. Other DSLs process sequentially in textual order. Whichever is chosen, results should not depend on unspecified file order or traversal order.
 
-## 21. Kiểm thử hành vi che khuất tên
+## 21. Testing Name Shadowing Behavior
 
-Kiểm thử cần xác nhận không chỉ tên nào được chọn mà còn scope, kiểu và vị trí nguồn của symbol được chọn.
+Tests should verify not only which name is chosen, but also the scope, type, and source location of the selected symbol.
 
-### Kiểm thử scope lồng nhau
+### Testing Nested Scopes
 
 ~~~text
 Input:
@@ -879,7 +879,7 @@ Expected:
     use(rate) resolves to inner declaration.
 ~~~
 
-### Kiểm thử khôi phục khai báo ngoài
+### Testing Outer Declaration Restoration
 
 ~~~text
 Input:
@@ -895,7 +895,7 @@ Expected:
     reference after block resolves to outer declaration.
 ~~~
 
-### Kiểm thử tham số che khuất biến
+### Testing Parameter Shadowing a Variable
 
 ~~~text
 Input:
@@ -906,7 +906,7 @@ Expected:
     reference inside function resolves to parameter.
 ~~~
 
-### Kiểm thử built-in
+### Testing Built-Ins
 
 ~~~text
 Input:
@@ -917,34 +917,34 @@ Expected:
     Either reject declaration, report shadowing, or resolve according to the documented namespace policy.
 ~~~
 
-### Kiểm thử ambiguity và duplicate
+### Testing Ambiguity and Duplicates
 
-Tạo hai khai báo cùng tên trong một scope, hoặc hai import cùng ưu tiên. Xác nhận compiler báo lỗi rõ ràng thay vì chọn theo thứ tự xử lý.
+Create two declarations with the same name in a single scope, or two imports with equal precedence. Verify that the compiler reports a clear error instead of selecting by processing order.
 
-### Kiểm thử macro hygiene
+### Testing Macro Hygiene
 
-Tạo macro dùng biến tạm có tên trùng biến ở call site. Xác nhận expansion không làm thay đổi binding của tham chiếu do người dùng viết.
+Create a macro using a temporary variable whose name matches a variable at the call site. Verify that expansion does not alter bindings of user-written references.
 
-### Kiểm thử refactoring
+### Testing Refactoring
 
-Đổi tên một symbol bị che khuất và xác nhận chỉ các tham chiếu đã liên kết đến symbol đó được cập nhật. Không thay tất cả chuỗi có cùng tên.
+Rename a shadowed symbol and verify that only references bound to that symbol are updated. Do not replace all strings sharing the same name.
 
-## 22. Hỗ trợ shadowing trong IDE
+## 22. IDE Support for Shadowing
 
-IDE có thể giúp người dùng hiểu rõ tham chiếu đang liên kết đến khai báo nào.
+An IDE can help users clearly understand which declaration a reference binds to.
 
-Các tính năng hữu ích:
+Useful features:
 
-- **Go to Definition:** đưa con trỏ đến đúng khai báo đã phân giải.
-- **Hover:** hiển thị tên, loại, kiểu, scope và vị trí khai báo.
-- **Find References:** liệt kê tham chiếu theo symbol identity, không chỉ theo văn bản.
-- **Highlight shadowed declaration:** làm nổi bật khai báo bị che khuất và khai báo đang che khuất.
-- **Rename:** đổi tên đúng một symbol và các tham chiếu tương ứng.
-- **Warning:** cảnh báo khi che khuất biến, tham số hoặc built-in đáng chú ý.
-- **Quick fix:** đề xuất tên cụ thể hơn hoặc qualified name.
-- **Explain resolution:** giải thích đường tìm kiếm và lý do một khai báo được chọn.
+- **Go to Definition:** jump the cursor to the exact resolved declaration.
+- **Hover:** display name, kind, type, scope, and declaration location.
+- **Find References:** list references by symbol identity, not merely by text.
+- **Highlight shadowed declaration:** highlight both the shadowed declaration and the shadowing declaration.
+- **Rename:** rename the exact symbol and its corresponding references.
+- **Warning:** warn when shadowing notable variables, parameters, or built-ins.
+- **Quick fix:** suggest a more specific name or qualified name.
+- **Explain resolution:** explain the search path and why a declaration was chosen.
 
-Ví dụ khi hover `limit`, IDE có thể hiển thị:
+For example, when hovering over `limit`, the IDE can display:
 
 ~~~text
 limit: Integer
@@ -952,73 +952,73 @@ Declared in: Rule CheckHighValue
 Shadows: Workflow.approvalLimit
 ~~~
 
-Thông tin này giảm thời gian tìm hiểu một tham chiếu trong chương trình có nhiều scope lồng nhau.
+This information reduces the time needed to understand a reference in programs with many nested scopes.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-**Không định nghĩa rõ scope.** Nếu người dùng không biết block, rule hoặc lambda nào tạo phạm vi mới, họ không thể dự đoán tên nào sẽ bị che khuất.
+**Failing to define scopes clearly.** If users do not know which blocks, rules, or lambdas create a new scope, they cannot predict which names will be shadowed.
 
-**Cho phép khai báo trùng trong cùng scope nhưng xử lý như shadowing.** Hai khai báo cùng namespace và cùng phạm vi thường cần được xem là duplicate hoặc overload theo chữ ký, không nên âm thầm chọn khai báo cuối.
+**Allowing duplicate declarations in the same scope and treating them as shadowing.** Two declarations in the same namespace and same scope usually need to be treated as duplicates or overloads by signature, rather than silently picking the last declaration.
 
-**Để thứ tự file quyết định binding.** Nếu import hoặc khai báo được xử lý theo thứ tự tình cờ, cùng dự án có thể phân giải khác nhau khi build hoặc tải module.
+**Letting file order determine bindings.** If imports or declarations are processed in an accidental order, the same project may resolve differently across builds or module loads.
 
-**Không phân biệt namespace.** Biến, kiểu, hành động và module có thể có quy tắc lookup khác nhau. Gộp chúng mà không có đặc tả sẽ tạo lỗi mơ hồ.
+**Failing to separate namespaces.** Variables, types, actions, and modules can have different lookup rules. Merging them without specification creates ambiguity errors.
 
-**Cho phép shadow built-in nhạy cảm mà không cảnh báo.** Các tên liên quan đến quyền, kiểm toán hoặc thời gian hệ thống có thể bị thay đổi ý nghĩa ngoài ý muốn.
+**Allowing silent shadowing of sensitive built-ins.** Names related to permissions, auditing, or system time can have their meaning altered unintentionally.
 
-**Chỉ lưu chuỗi tên trong AST.** Các bước sau có thể phân giải lại nhầm symbol khi nhiều khai báo cùng tên. Nên liên kết đến symbol identity.
+**Storing only name strings in the AST.** Subsequent passes may re-resolve to the wrong symbol when multiple declarations share the same name. Bind to symbol identity instead.
 
-**Nhầm shadowing với overriding hoặc overloading.** Các cơ chế này có quy tắc khác nhau về phạm vi, chữ ký và dispatch. Dùng sai thuật ngữ làm đặc tả khó hiểu.
+**Confusing shadowing with overriding or overloading.** These mechanisms have different rules regarding scope, signatures, and dispatch. Misusing terms makes the specification hard to understand.
 
-**Bỏ qua capture trong closure và macro.** Việc sinh hoặc di chuyển mã có thể làm tham chiếu liên kết sang biến khác nếu không bảo vệ binding.
+**Ignoring capture in closures and macros.** Generating or moving code can cause references to bind to a different variable if bindings are not protected.
 
-**Không cung cấp cách truy cập tên bị che khuất.** Nếu DSL cho phép shadowing nhưng không có qualified name hoặc cơ chế tương đương, người dùng có thể không truy cập được khai báo bên ngoài khi cần.
+**Providing no way to access shadowed names.** If a DSL allows shadowing without qualified names or an equivalent mechanism, users may be unable to access an outer declaration when needed.
 
-**Cảnh báo quá nhiều hoặc quá ít.** Cảnh báo mọi trường hợp hợp lệ có thể gây nhiễu; không cảnh báo các trường hợp che khuất built-in hoặc biến quan trọng có thể làm lỗi khó phát hiện.
+**Warning too much or too little.** Warning on every valid case creates noise; failing to warn on shadowing built-ins or critical variables makes bugs hard to spot.
 
-## 24. Hướng dẫn thiết kế chính sách shadowing cho DSL
+## 24. Guide to Designing a DSL Shadowing Policy
 
-Khi định nghĩa ngôn ngữ, nhóm nên quyết định rõ các điểm sau:
+When defining the language, the team should clearly decide the following points:
 
-1. **Mô hình scope:** những cấu trúc nào tạo phạm vi và phạm vi nào lồng nhau?
-2. **Namespace:** tất cả tên có dùng chung một không gian hay tách theo loại symbol?
-3. **Quy tắc lookup:** tìm từ scope hiện tại ra ngoài theo thứ tự nào?
-4. **Shadowing được phép:** loại khai báo nào có thể che khuất loại nào?
-5. **Duplicate:** khai báo trùng trong cùng scope được xử lý ra sao?
-6. **Built-in:** tên chuẩn có thể bị che khuất không?
-7. **Import và qualified name:** cách truy cập tên ngoài scope hoặc tên trùng giữa module?
-8. **Overload:** nếu có nhiều hàm cùng tên, cách chọn theo chữ ký và kiểu như thế nào?
-9. **Kế thừa:** thành viên kiểu con có thể hide hoặc override thành viên kiểu cha không?
-10. **Closure và macro:** binding được capture và hygiene được bảo đảm ra sao?
-11. **Diagnostic:** khi nào cảnh báo, khi nào lỗi và thông tin nào cần hiển thị?
-12. **IDE:** làm thế nào để điều hướng và rename theo symbol identity?
+1. **Scope model:** which constructs create scopes and which scopes nest?
+2. **Namespaces:** do all names share one space, or are they separated by symbol kind?
+3. **Lookup rules:** in what order does lookup proceed from the current scope outward?
+4. **Allowed shadowing:** which declaration kinds can shadow which?
+5. **Duplicates:** how are duplicate declarations in the same scope handled?
+6. **Built-ins:** can standard names be shadowed?
+7. **Imports and qualified names:** how are out-of-scope names or cross-module collisions accessed?
+8. **Overloads:** if multiple functions share a name, how is selection performed by signature and type?
+9. **Inheritance:** can child-type members hide or override parent-type members?
+10. **Closures and macros:** how are captured bindings and hygiene guaranteed?
+11. **Diagnostics:** when to warn, when to error, and what information to display?
+12. **IDE:** how to navigate and rename by symbol identity?
 
-### Một chính sách mặc định có thể cân nhắc
+### A Default Policy to Consider
 
-Với DSL nghiệp vụ, một chính sách tương đối dễ hiểu có thể là:
+For business-domain DSLs, a relatively easy-to-understand policy might be:
 
-- Cho phép biến hoặc tham số trong scope con che khuất biến ở scope cha.
-- Cấm hai khai báo cùng loại và cùng tên trong một scope, trừ overload được định nghĩa rõ.
-- Cấm hoặc cảnh báo mạnh khi che khuất built-in quan trọng.
-- Dùng qualified name để truy cập khai báo ở module hoặc namespace khác.
-- Phân giải tên theo lexical scope, không phụ thuộc thứ tự runtime.
-- Gắn mọi tham chiếu với symbol identity sau khi phân giải.
-- Cảnh báo khi một tên cục bộ che khuất một tên ngoài có thể gây nhầm lẫn.
+- Allow variables or parameters in child scopes to shadow variables in parent scopes.
+- Forbid two declarations of the same kind and name within one scope, except for clearly defined overloads.
+- Forbid or strongly warn when shadowing important built-ins.
+- Use qualified names to access declarations in other modules or namespaces.
+- Resolve names by lexical scope, independent of runtime order.
+- Attach every reference to a symbol identity after resolution.
+- Warn when a local name shadows an outer name in a potentially confusing way.
 
-Đây là một lựa chọn thiết kế, không phải quy tắc bắt buộc. DSL có thể chọn cấm shadowing hoàn toàn nếu người dùng không chuyên lập trình hoặc nếu việc nhầm lẫn có rủi ro nghiệp vụ cao.
+This is a design option, not a mandatory rule. A DSL can choose to forbid shadowing altogether if its users are non-programmers or if confusion carries high business risk.
 
-## 25. Kết quả cần có khi đặc tả che khuất tên
+## 25. Deliverables When Specifying Name Shadowing
 
-Một đặc tả phân giải tên hoàn chỉnh nên cung cấp:
+A complete name resolution specification should provide:
 
-- **Mô hình phạm vi:** danh sách cấu trúc tạo scope và quan hệ cha–con.
-- **Quy tắc tra cứu:** thứ tự tìm kiếm, namespace, import và qualified name.
-- **Chính sách shadowing:** loại tên được phép che khuất, trường hợp bị cấm và cách xử lý khai báo trùng.
-- **Phân biệt cơ chế tên:** quy tắc riêng cho shadowing, hiding, overloading và overriding nếu DSL hỗ trợ.
-- **Symbol model:** cách lưu khai báo, kiểu, scope, vị trí nguồn, symbol identity và quan hệ bị che khuất.
-- **Quy tắc closure/macro:** cách capture, expansion và tránh variable capture.
-- **Diagnostic:** mã lỗi, cảnh báo, vị trí khai báo và gợi ý sửa.
-- **Hỗ trợ công cụ:** điều hướng định nghĩa, tìm tham chiếu, rename và giải thích phân giải.
-- **Bộ kiểm thử:** scope lồng nhau, tham số, vòng lặp, import, built-in, ambiguity, macro và refactoring.
+- **Scope model:** list of scope-forming constructs and parent–child relationships.
+- **Lookup rules:** search order, namespaces, imports, and qualified names.
+- **Shadowing policy:** allowed name kinds, forbidden cases, and duplicate declaration handling.
+- **Distinction of name mechanisms:** separate rules for shadowing, hiding, overloading, and overriding if supported by the DSL.
+- **Symbol model:** how declarations, types, scopes, source locations, symbol identities, and shadowed relationships are stored.
+- **Closure/macro rules:** capture, expansion, and preventing variable capture.
+- **Diagnostics:** error codes, warnings, declaration locations, and fix suggestions.
+- **Tooling support:** go-to-definition, find-references, rename, and resolution explanation.
+- **Test suite:** nested scopes, parameters, loops, imports, built-ins, ambiguity, macros, and refactoring.
 
-Che khuất tên là kết quả trực tiếp của cách DSL tổ chức phạm vi và phân giải tên. Khi quy tắc được định nghĩa rõ, người dùng có thể dự đoán tham chiếu sẽ liên kết đến khai báo nào, còn compiler có thể kiểm tra kiểu, phát hiện xung đột và cung cấp thông tin hữu ích cho IDE. Một chính sách shadowing tốt cần cân bằng sự tiện dụng của tên cục bộ với khả năng đọc, an toàn và tính ổn định của chương trình DSL.
+Name shadowing is a direct consequence of how a DSL organizes scopes and name resolution. When rules are clearly defined, users can predict which declaration a reference binds to, while the compiler can check types, detect conflicts, and provide helpful information to IDEs. A good shadowing policy must balance the convenience of local names with the readability, safety, and stability of DSL programs.

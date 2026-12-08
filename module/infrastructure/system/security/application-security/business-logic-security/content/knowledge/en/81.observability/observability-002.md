@@ -1,70 +1,70 @@
-# Rule decision metric: đo quyết định của quy tắc nghiệp vụ
+# Rule decision metric: measuring business rule decisions
 
-## 1. Metric này trả lời câu hỏi gì?
+## 1. What questions does this metric answer?
 
-Trong chương **Observability**, *rule decision metric* là số đo tổng hợp về việc một quy tắc nghiệp vụ đã được đánh giá và cho ra quyết định nào. Nó giúp phát hiện thay đổi trong cách hệ thống cho phép hoặc chặn hoạt động như hoàn tiền vượt hạn mức, bỏ qua phê duyệt, sử dụng giá không hợp lệ hoặc thao tác trên đối tượng không thuộc quyền của người gọi.
+In the **Observability** chapter, a *rule decision metric* is an aggregate measurement of whether a business rule was evaluated and which decision it produced. It helps detect shifts in how the system permits or blocks activities such as refunding over limits, bypassing approvals, using invalid prices, or operating on objects outside the caller's authorization.
 
-Ví dụ, API hoàn tiền trả HTTP 409 cho nhiều nguyên nhân: đơn chưa đủ điều kiện, phiên bản dữ liệu đã thay đổi hoặc idempotency key bị dùng với payload khác. Chỉ nhìn HTTP status không biết quy tắc nào đang chặn yêu cầu. Metric theo rule có thể cho biết số quyết định từ chối của `refund_approval_required` tăng, trong khi `refund_object_access` vẫn ổn định.
+For example, a refund API returns HTTP 409 for multiple reasons: the order is ineligible, the data version changed, or an idempotency key was reused with a different payload. Looking only at the HTTP status does not reveal which rule blocked the request. Per-rule metrics can show that denials for `refund_approval_required` are spiking while `refund_object_access` remains steady.
 
-Một bộ metric hữu ích cần trả lời được:
+A useful metric set should answer:
 
-- Quy tắc nào đang được đánh giá, trong hoạt động và đường thực thi nào?
-- Có bao nhiêu lần cho phép, từ chối và không thể ra quyết định đáng tin cậy?
-- Lý do từ chối nào tăng hoặc giảm bất thường?
-- Việc đánh giá có chậm đi vì một dependency không?
-- Có khoảng cách đáng chú ý giữa quyết định cho phép và kết quả thực hiện nghiệp vụ không?
+- Which rules are being evaluated, and in which operations and execution paths?
+- How many times are rules allowing, denying, and unable to reach a reliable decision?
+- Which denial reasons are rising or falling anomalously?
+- Is evaluation slowing down because of a dependency?
+- Is there a notable gap between allow decisions and business execution outcomes?
 
-Metric là tín hiệu vận hành tổng hợp. Nó không tự chứng minh một người dùng đã gian lận, một thao tác đã commit hoặc một bất biến đã được giữ. Cần định nghĩa đúng sự kiện được đếm trước khi dùng số liệu để cảnh báo.
+Metrics are aggregate operational signals. They do not by themselves prove a user committed fraud, an operation committed, or an invariant held. Define exactly what events are counted before using numbers for alerting.
 
-## 2. Định nghĩa hợp đồng đo lường
+## 2. Defining the measurement contract
 
-### 2.1. Một đơn vị đếm là một lần đánh giá kết thúc
+### 2.1. One count unit is one completed evaluation
 
-Một hợp đồng dễ hiểu là:
+An easy-to-understand contract is:
 
-> Mỗi lần evaluator của một rule kết thúc bằng một kết quả hoặc ngoại lệ đã phân loại, instrumentation cố gắng ghi một quyết định cho lần đánh giá đó.
+> Each time a rule's evaluator finishes with a classified outcome or exception, instrumentation attempts to record one decision for that evaluation.
 
-Đơn vị này là **evaluation attempt**, không phải người dùng duy nhất, request duy nhất hay giao dịch nghiệp vụ duy nhất.
+This unit is an **evaluation attempt**, not a unique user, unique request, or unique business transaction.
 
-Ví dụ:
+For example:
 
 ```text
 Request A
-  → đánh giá quyền trên đối tượng
-  → đánh giá trạng thái phê duyệt
-  → đánh giá số tiền còn được hoàn
+  → evaluate object authorization
+  → evaluate approval state
+  → evaluate remaining refundable amount
 
-Request A được retry
-  → có thể đánh giá lại một hoặc nhiều rule
+Request A is retried
+  → may re-evaluate one or more rules
 ```
 
-Một request có thể tạo nhiều mẫu đếm thuộc nhiều rule. Retry thực sự đánh giá lại rule tạo thêm evaluation attempt, dù idempotency sau đó ngăn tạo giao dịch hoàn tiền thứ hai.
+One request can produce multiple count samples across multiple rules. A retry that actually re-evaluates rules produces additional evaluation attempts, even if idempotency later prevents creating a second refund transaction.
 
-Nếu luồng short-circuit dừng ở rule đầu tiên bị từ chối, các rule sau chưa chạy thì không có quyết định. Không được ghi `ALLOW` cho một rule chỉ vì evaluator của nó không được gọi.
+If a short-circuit flow stops at the first denied rule, subsequent rules that did not run have no decision. Do not record `ALLOW` for a rule merely because its evaluator was never called.
 
-Mục tiêu ở mức mã là ghi một lần cho mỗi lần đánh giá kết thúc. Tiến trình có thể chết trước khi ghi hoặc trước lần scrape tiếp theo, nên counter trong bộ nhớ không bảo đảm lưu được mọi sự kiện. Nếu cần bằng chứng đầy đủ hoặc đối soát chính xác, dùng dữ liệu giao dịch và cơ chế audit phù hợp.
+The code-level goal is to record once per completed evaluation. A process can crash before recording or before the next scrape, so in-memory counters cannot guarantee capturing every event. When complete evidence or exact reconciliation is needed, use transaction data and an appropriate audit mechanism.
 
-### 2.2. Tách ALLOW, DENY và ERROR
+### 2.2. Separating ALLOW, DENY, and ERROR
 
-| Quyết định | Ý nghĩa | Ví dụ |
+| Decision | Meaning | Example |
 |---|---|---|
-| `allow` | Dữ kiện tại điểm kiểm tra thỏa quy tắc | Số tiền yêu cầu nằm trong phần còn được hoàn |
-| `deny` | Đã xác định được điều kiện nghiệp vụ không thỏa | Đơn chưa được phê duyệt hoàn tiền |
-| `error` | Không thể đánh giá đáng tin cậy | Kho trạng thái lỗi, timeout hoặc evaluator phát sinh lỗi |
+| `allow` | Facts at the checkpoint satisfy the rule | Requested amount is within the remaining refundable balance |
+| `deny` | Determined that a business condition is not met | Order has not been approved for refund |
+| `error` | Unable to evaluate reliably | State store failure, timeout, or evaluator threw an error |
 
-`error` không đồng nghĩa `deny`, dù cả hai có thể làm hệ thống dừng thao tác được bảo vệ. Nếu gom timeout vào từ chối nghiệp vụ, dashboard sẽ che khuất sự cố dependency. Nếu gom từ chối hợp lệ vào lỗi hệ thống, cảnh báo khả dụng sẽ bị nhiễu.
+`error` is not synonymous with `deny`, even though both may halt the protected operation. Folding timeouts into business denials hides dependency incidents on dashboards. Folding valid denials into system errors adds noise to availability alerts.
 
-Một dữ kiện “thiếu” cần được hiểu theo hợp đồng rule:
+A "missing" fact must be interpreted per the rule contract:
 
-- Đọc thành công và xác định không có phê duyệt bắt buộc: `deny`.
-- Không đọc được kho phê duyệt nên chưa biết trạng thái: `error`.
-- Request sai cú pháp bị chặn trước evaluator: không tự ghi một quyết định cho rule chưa chạy.
+- Read succeeded and determined no mandatory approval exists: `deny`.
+- Could not read the approval store, so state is unknown: `error`.
+- Malformed request blocked before the evaluator: do not emit a decision for a rule that did not run.
 
-Không gán mặc định `allow` khi không phân loại được kết quả. Chính sách thực thi khi gặp `error` phải rõ ràng; với thao tác cần bảo vệ, thường cần dừng thay vì coi lỗi kiểm tra là sự cho phép.
+Do not default to `allow` when an outcome cannot be classified. Execution policy on `error` must be explicit; for protected actions, failing closed is usually required rather than treating a check failure as permission.
 
-### 2.3. Reason phải có nghĩa và có giới hạn
+### 2.3. Reasons must be meaningful and bounded
 
-Mỗi quyết định đi cùng một reason code thuộc tập đã định nghĩa:
+Each decision carries a reason code from a defined set:
 
 ```text
 allow: passed
@@ -79,69 +79,69 @@ error: dependency_unavailable
        unexpected_failure
 ```
 
-Danh sách trên là ví dụ, không phải mọi reason đều hợp lệ cho mọi rule. Rule kiểm tra quyền không nên phát reason `remaining_exceeded`. Bảng ánh xạ rule, quyết định và reason cần thuộc cấu hình hoặc mã do máy chủ quản lý.
+The list above is illustrative; not every reason is valid for every rule. An authorization rule should not emit `remaining_exceeded`. The mapping table between rules, decisions, and reasons should belong to server-managed configuration or code.
 
-Thông điệp lỗi tự do, nội dung request và `exception.getMessage()` không phải reason code. Nếu phát hiện reason ngoài hợp đồng, có thể chuẩn hóa về một mã hữu hạn như `other_denial` trong đúng nhóm quyết định, đồng thời ghi chẩn đoán đã lọc dữ liệu. Không đổi một quyết định từ chối thành cho phép chỉ vì reason chưa được nhận diện.
+Free-form error messages, request payloads, and `exception.getMessage()` are not reason codes. If an out-of-contract reason is encountered, normalize it to a bounded code such as `other_denial` in the right decision group while emitting sanitized diagnostics. Do not flip a denial decision into an allow simply because the reason was unrecognized.
 
-## 3. Phân biệt quyết định rule với kết quả nghiệp vụ
+## 3. Distinguishing rule decisions from business outcomes
 
-Một quyết định `allow` có phạm vi tại điểm kiểm tra và trên dữ kiện được dùng ở điểm đó. Nó không tự bảo đảm transaction sau đó sẽ commit.
+An `allow` decision is scoped to the checkpoint and the facts available at that point. It does not by itself guarantee the subsequent transaction will commit.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu] --> B[Xác thực và xác định đối tượng]
-    B --> C[Đánh giá các rule]
-    C -->|deny| D[Từ chối nghiệp vụ]
-    C -->|error| E[Dừng do không đánh giá được]
-    C -->|allow| F[Transaction và kiểm tra tại điểm ghi]
-    F -->|commit| G[Hoàn tất tác động nội bộ]
-    F -->|xung đột hoặc rollback| H[Không hoàn tất tác động]
+    A[Receive request] --> B[Authenticate and resolve trusted object]
+    B --> C[Evaluate rules]
+    C -->|deny| D[Business denial]
+    C -->|error| E[Halt due to inability to evaluate]
+    C -->|allow| F[Transaction and check at write point]
+    F -->|commit| G[Complete internal side effect]
+    F -->|conflict or rollback| H[Side effect not completed]
 ```
 
-Ví dụ hai yêu cầu đồng thời cùng đọc phần còn được hoàn là 1.000.000 đồng. Mỗi yêu cầu muốn hoàn 700.000 đồng. Cả hai có thể vượt qua bước kiểm tra sơ bộ, nhưng hệ thống chỉ được commit một yêu cầu nếu tổng hoàn tiền phải không vượt 1.000.000 đồng.
+For example, two concurrent requests both read a remaining refundable balance of 1,000,000 VND. Each wants to refund 700,000 VND. Both can pass the preliminary check, yet the system must commit at most one if total refunds must not exceed 1,000,000 VND.
 
-Cần phân biệt ít nhất ba tín hiệu:
+At least three signals must be distinguished:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 |---|---|
-| Quyết định evaluator | Rule đã cho phép, từ chối hay không đánh giá được? |
-| Xung đột thực thi | Điều kiện tại điểm ghi có còn thỏa không? |
-| Kết quả lần thử nghiệp vụ | Lần thử kết thúc bằng commit, từ chối, lỗi, xung đột hay trả kết quả idempotency? |
+| Evaluator decision | Did the rule allow, deny, or fail to evaluate? |
+| Enforcement conflict | Did conditions at the write point still hold? |
+| Business attempt outcome | Did the attempt end in commit, denial, error, conflict, or returning an idempotency result? |
 
-Nếu cùng một rule được kiểm tra ở nhiều thời điểm, phải định nghĩa cách phân biệt. Có thể dùng nhãn `phase` với tập nhỏ, cố định như `precheck` và `commit`, hoặc dùng rule ID mô tả rõ hai phép kiểm tra khác nhau.
+If the same rule is checked at multiple points, define how to distinguish them. You can use a `phase` label with a small fixed set such as `precheck` and `commit`, or use distinct rule IDs describing the two different checks.
 
-Các ví dụ bên dưới dùng `refund_remaining_precheck` cho phép kiểm tra sơ bộ. Xung đột tại điểm ghi được đo riêng. Không cộng chúng lại rồi gọi là số giao dịch hoàn tiền.
+The examples below use `refund_remaining_precheck` for the preliminary check. Conflicts at the write point are measured separately. Do not add them together and call that the number of refund transactions.
 
-## 4. Thiết kế các metric và nhãn
+## 4. Designing metrics and labels
 
-### 4.1. Một bộ metric khởi đầu
+### 4.1. A starter metric set
 
-Tên dưới đây là quy ước minh họa, cần thống nhất trong hệ thống trước khi triển khai:
+The names below are illustrative conventions and must be standardized across the system before implementation:
 
-| Metric | Loại | Nhãn ứng dụng | Ý nghĩa |
+| Metric | Type | Application labels | Meaning |
 |---|---|---|---|
-| `business_rule_decisions_total` | Counter | `rule`, `operation`, `entrypoint`, `decision`, `reason` | Số lần đánh giá kết thúc theo quyết định |
-| `business_rule_evaluation_duration_seconds` | Histogram | `rule`, `operation`, `entrypoint` | Thời gian đánh giá evaluator |
-| `business_rule_enforcement_conflicts_total` | Counter | `rule`, `operation`, `reason` | Số lần điều kiện thực thi tại điểm ghi không áp dụng được |
-| `business_operation_attempts_total` | Counter | `operation`, `entrypoint`, `outcome` | Số lần thử nghiệp vụ đã kết thúc theo kết quả |
+| `business_rule_decisions_total` | Counter | `rule`, `operation`, `entrypoint`, `decision`, `reason` | Completed evaluations by decision |
+| `business_rule_evaluation_duration_seconds` | Histogram | `rule`, `operation`, `entrypoint` | Evaluator execution duration |
+| `business_rule_enforcement_conflicts_total` | Counter | `rule`, `operation`, `reason` | Times enforcement conditions at the write point failed to apply |
+| `business_operation_attempts_total` | Counter | `operation`, `entrypoint`, `outcome` | Completed business attempts by outcome |
 
-Counter tăng theo sự kiện và có thể trở về đầu khi tiến trình khởi động lại. Dùng hàm xử lý counter khi truy vấn thay vì lấy hiệu tùy ý giữa hai tổng đã cộng nhiều instance.
+Counters increment per event and can reset to zero on process restart. Use counter-aware query functions rather than arbitrarily taking differences between sums across multiple instances.
 
-Histogram đo thời lượng từng evaluation, chẳng hạn từ trước khi evaluator bắt đầu đến khi nó trả kết quả hoặc ném ngoại lệ. Nếu evaluator gọi dependency, thời lượng đó bao gồm thời gian chờ dependency. Nó không phải toàn bộ thời gian request hoặc thời gian chờ trong hàng đợi, trừ khi hợp đồng đo cố ý bao gồm các bước đó.
+The histogram measures individual evaluation duration, such as from right before the evaluator starts until it returns a result or throws an exception. If the evaluator calls a dependency, that duration includes dependency wait time. It is not the total request time or queue wait time unless the measurement contract intentionally covers those steps.
 
-`entrypoint` nên là tập nhỏ như `api`, `worker`, `batch`. Tên class worker, URL chứa ID và tên tác vụ do người dùng nhập không phù hợp làm giá trị nhãn.
+`entrypoint` should be a small set like `api`, `worker`, `batch`. Worker class names, URLs containing IDs, and user-entered task names are unsuitable as label values.
 
-Với `business_operation_attempts_total`, một tập outcome có thể là:
+For `business_operation_attempts_total`, an outcome set might be:
 
 ```text
 accepted | committed | denied | conflict | error | replay
 ```
 
-API chỉ nhận và xếp hàng công việc ghi `accepted`, không ghi `committed` cho tác động mà worker chưa thực hiện. Worker ghi kết quả của lần thử xử lý riêng. Một lần trả lại receipt hoặc kết quả idempotency ghi `replay` theo hợp đồng, không giả vờ có thêm một commit mới.
+An API that only accepts and enqueues work records `accepted`, not `committed` for an effect a worker has not yet performed. The worker records the outcome of its own processing attempt. Returning a stored receipt or idempotency result records `replay` per the contract, rather than pretending a new commit occurred.
 
-Counter này vẫn là số lần thử đã quan sát được, không phải sổ giao dịch chính xác. Nếu tiến trình chết sau commit nhưng trước khi ghi counter, số liệu có thể thiếu một mẫu.
+This counter remains an observed attempt count, not an exact transaction ledger. If the process crashes after commit but before recording the counter, the count can miss a sample.
 
-### 4.2. Ví dụ một mẫu counter
+### 4.2. Example counter sample
 
 ```text
 business_rule_decisions_total{
@@ -153,48 +153,48 @@ business_rule_decisions_total{
 } 42
 ```
 
-Giá trị 42 biểu thị counter của chuỗi thời gian đó tại lần thu thập hiện tại. Nó không có nghĩa là 42 người dùng khác nhau, 42 đơn hàng khác nhau hoặc chắc chắn có 42 sự kiện trong 5 phút vừa qua.
+The value 42 represents the counter of that time series at the current collection scrape. It does not mean 42 distinct users, 42 distinct orders, or that 42 events definitely occurred in the last 5 minutes.
 
-Các nhãn hạ tầng như service, môi trường, instance hoặc vùng triển khai có thể được bổ sung ở tầng thu thập. Cần tính cả chúng khi ước lượng số chuỗi thời gian và chọn phạm vi truy vấn.
+Infrastructure labels such as service, environment, instance, or deployment region may be added at the collection layer. Account for them when estimating series counts and choosing query scopes.
 
-### 4.3. Kiểm soát cardinality
+### 4.3. Controlling cardinality
 
-Mỗi tổ hợp nhãn khác nhau tạo một chuỗi thời gian riêng. Cardinality cao làm tăng chi phí lưu trữ, bộ nhớ và độ khó truy vấn; kẻ lạm dụng còn có thể gây bùng nổ chuỗi nếu nhãn lấy từ input tùy ý.
+Each distinct label combination creates a separate time series. High cardinality increases storage, memory, and query difficulty; attackers can also cause series explosions if labels come from arbitrary input.
 
-| Nên dùng khi có tập giá trị hữu hạn | Tránh dùng làm nhãn metric |
+| Good for bounded value sets | Avoid as metric labels |
 |---|---|
-| Rule ID ổn định do máy chủ định nghĩa | `request_id`, `trace_id`, `order_id` |
-| Loại thao tác như `refund`, `change_price` | User ID, email, số điện thoại |
-| `api`, `worker`, `batch` | URL đầy đủ, query string |
-| Decision và reason enum | Nội dung exception hoặc request body |
-| Phase nhỏ, được quản lý | Tên rule tùy ý do client gửi |
+| Stable server-defined rule IDs | `request_id`, `trace_id`, `order_id` |
+| Operation types like `refund`, `change_price` | User IDs, emails, phone numbers |
+| `api`, `worker`, `batch` | Full URLs, query strings |
+| Decision and reason enums | Exception messages or request bodies |
+| Small, managed phases | Arbitrary client-supplied rule names |
 
-`tenant_id` cũng có thể tạo số lượng giá trị rất lớn. Không thêm nhãn này theo thói quen. Nếu cần điều tra theo tenant, thường phù hợp hơn khi dùng log có cấu trúc hoặc kho phân tích được kiểm soát; nhu cầu metric theo tenant phải có ngân sách và giới hạn rõ ràng.
+`tenant_id` can also produce a very large number of values. Do not add this label out of habit. If per-tenant investigation is needed, structured logs or a controlled analytics store are usually more suitable; any per-tenant metric requirement needs an explicit budget and cap.
 
-Ví dụ một cận trên đơn giản:
+Example of a simple upper bound:
 
 ```text
-30 rule × 4 operation × 3 entrypoint × 3 decision × 10 reason
-= 10.800 chuỗi counter trên một instance
+30 rules × 4 operations × 3 entrypoints × 3 decisions × 10 reasons
+= 10,800 counter series per instance
 
-10 instance → tối đa 108.000 chuỗi trước các chiều bổ sung khác
+10 instances → up to 108,000 series before additional dimensions
 ```
 
-Đây là tích lý thuyết khi mọi tổ hợp đều tồn tại. Trong thực tế, nhiều tổ hợp không hợp lệ và không nên được khởi tạo. Cần quản lý các tuple hợp lệ thay vì sinh toàn bộ tích Descartes.
+This is the theoretical product if all combinations exist. In practice, many combinations are invalid and should not be initialized. Manage valid tuples rather than generating the entire Cartesian product.
 
-Histogram còn có nhiều chuỗi bucket, cùng sum và count. Nếu cấu hình B ranh giới bucket hữu hạn, histogram cổ điển có B + 3 chuỗi cho mỗi tổ hợp nhãn: B bucket hữu hạn, bucket `+Inf`, sum và count. Vì vậy, không sao chép mọi nhãn decision/reason sang histogram nếu không thực sự cần phân tích thời lượng theo những chiều đó.
+Histograms also create multiple bucket series plus sum and count. With B finite bucket boundaries configured, a classic histogram has B + 3 series per label combination: B finite buckets, `+Inf`, sum, and count. Therefore, do not copy every decision/reason label onto the histogram unless analyzing duration across those dimensions is truly needed.
 
-Chọn bucket theo đơn vị giây và khoảng thời lượng cần quan sát, đặc biệt quanh ngưỡng mục tiêu. Mọi instance được gộp chung phải có ranh giới bucket tương thích.
+Choose buckets in seconds matching the duration range to observe, especially around target thresholds. All aggregated instances must have compatible bucket boundaries.
 
-## 5. Instrumentation trong dịch vụ Java
+## 5. Instrumentation in a Java service
 
-### 5.1. Đặt ở ranh giới evaluator
+### 5.1. Place at the evaluator boundary
 
-Nếu controller tự tăng counter rồi service hoặc worker cũng tăng cùng một counter cho cùng lần đánh giá, số liệu sẽ bị đếm trùng. Đặt instrumentation ở wrapper chung quanh evaluator giúp giữ nhất quán cho các đường gọi.
+If a controller increments a counter and a service or worker also increments the same counter for the same evaluation, numbers get double-counted. Placing instrumentation in a shared wrapper around the evaluator keeps call paths consistent.
 
-Rule ID, operation và entrypoint phải bắt nguồn từ mã hoặc ngữ cảnh nội bộ đã kiểm soát. Không lấy nguyên header `X-Rule-Name` hoặc query parameter từ client làm nhãn.
+Rule ID, operation, and entrypoint must originate from controlled code or internal context. Do not take an `X-Rule-Name` header or client query parameter as a label.
 
-Mã giả Java sau minh họa hợp đồng; các kiểu và recorder là thành phần giả định, không gắn với phiên bản thư viện cụ thể:
+The Java pseudocode below illustrates the contract; the types and recorder are hypothetical components not tied to any specific library version:
 
 ```java
 public RuleVerdict evaluateRefundRemaining(
@@ -207,7 +207,7 @@ public RuleVerdict evaluateRefundRemaining(
     try {
         RuleVerdict candidate = remainingRule.evaluate(context);
 
-        // Kiểm tra kết quả không null và đúng hợp đồng decision/reason.
+        // Verify result is non-null and satisfies the decision/reason contract.
         observedVerdict = verdictContract.requireValid(
             RuleId.REFUND_REMAINING_PRECHECK, candidate);
         return observedVerdict;
@@ -227,8 +227,8 @@ public RuleVerdict evaluateRefundRemaining(
             (System.nanoTime() - started) / 1_000_000_000.0;
 
         if (observedVerdict != null) {
-            // Chỉ cập nhật bộ đo cục bộ; không gọi mạng đồng bộ.
-            // Hợp đồng của phương thức: lỗi telemetry không ném ra ngoài.
+            // Update local meters only; no synchronous network calls.
+            // Method contract: telemetry errors are not thrown outward.
             telemetry.recordLocalNoThrow(
                 RuleId.REFUND_REMAINING_PRECHECK,
                 Operation.REFUND,
@@ -240,37 +240,37 @@ public RuleVerdict evaluateRefundRemaining(
 }
 ```
 
-Ở ví dụ này, `RuleDependencyUnavailable` là một ngoại lệ runtime được phân loại trước nhánh tổng quát. Một triển khai có thể bổ sung timeout hoặc các lỗi đã biết khác bằng tập reason hữu hạn.
+In this example, `RuleDependencyUnavailable` is a runtime exception classified ahead of the general branch. An implementation may add timeouts or other known errors using a bounded set of reasons.
 
-Những điểm cần giữ:
+Points to uphold:
 
-- Tăng counter quyết định tại một điểm duy nhất cho mỗi evaluation kết thúc, thay vì vừa tăng trong `catch` vừa tăng trong `finally`.
-- Dùng đồng hồ đơn điệu để đo khoảng thời gian; thời gian hệ thống thay đổi không làm thời lượng âm hoặc nhảy bất thường.
-- Giữ nguyên hành vi trả kết quả hoặc ném ngoại lệ của nghiệp vụ. Recorder không được biến lỗi thành `allow`, che lỗi gốc hoặc làm thay đổi giá trị giao dịch.
-- Cập nhật metric cục bộ với chi phí giới hạn. Exporter hoặc hệ thống thu thập lỗi không nên làm endpoint hoàn tiền chờ một lời gọi mạng phụ.
-- Mã không hứa ghi được metric khi tiến trình bị kill, hết bộ nhớ hoặc gặp lỗi nghiêm trọng trước khi hoàn tất. Cần quan sát sức khỏe telemetry bằng tín hiệu độc lập.
+- Increment the decision counter at a single point per completed evaluation, rather than incrementing in both `catch` and `finally`.
+- Use a monotonic clock to measure elapsed time; wall-clock adjustments will not cause negative durations or anomalous jumps.
+- Preserve business return and exception behavior. The recorder must never turn an error into `allow`, mask the original exception, or alter transaction values.
+- Update metrics locally with bounded overhead. A broken exporter or collector should not make a refund endpoint wait on an extra network call.
+- Code cannot promise metric recording if the process is killed, runs out of memory, or suffers a fatal error before completion. Monitor telemetry health via an independent signal.
 
-Counter quyết định và histogram không có tính nguyên tử giao dịch với nhau. Nếu recorder chỉ ghi được một phần rồi lỗi, chúng có thể lệch. Đừng dùng yêu cầu “hai metric luôn bằng nhau tuyệt đối” làm bất biến nghiệp vụ.
+Decision counters and histograms are not transactionally atomic with each other. If the recorder records partially and then fails, they can diverge. Never treat "two metrics are always strictly equal" as a business invariant.
 
-### 5.2. Kết quả rule vẫn phải được thực thi
+### 5.2. Rule results must still be enforced
 
-Instrumentation không tự chặn yêu cầu. Caller phải xử lý rõ từng nhánh:
+Instrumentation does not block requests by itself. Callers must handle each branch explicitly:
 
 ```text
-allow → tiếp tục đến bước thực thi có kiểm soát
- deny → dừng với lỗi nghiệp vụ phù hợp
-error → dừng hoặc xử lý theo chính sách lỗi đã xác định
+allow → proceed to controlled execution step
+ deny → halt with appropriate business error
+error → halt or handle per defined failure policy
 ```
 
-Một lỗi nguy hiểm là tăng counter `deny` rồi vẫn đi tiếp vì thiếu `return`, hoặc chuyển mọi ngoại lệ thành một giá trị mặc định cho phép. Dashboard có thể trông như đang phát hiện vi phạm trong khi tác động thực tế vẫn xảy ra.
+A dangerous bug is incrementing a `deny` counter and then continuing anyway due to a missing `return`, or converting all exceptions into a permissive default. Dashboards may appear to detect violations while unauthorized effects still take place.
 
-Với pipeline nhiều rule, chỉ ghi quyết định của các evaluator đã chạy. Nếu cần quan sát rule bị bỏ qua, dùng tín hiệu riêng với nghĩa `skipped` và lý do hữu hạn; không trộn nó vào `allow` hoặc `deny`.
+In multi-rule pipelines, record decisions only for evaluators that actually ran. If skipped rules need to be observed, use a separate signal meaning `skipped` with bounded reasons; do not mix it into `allow` or `deny`.
 
-## 6. Transaction, xung đột và idempotency ảnh hưởng số đếm
+## 6. How transactions, conflicts, and idempotency affect counts
 
-### 6.1. Hai lần ALLOW, một lần commit
+### 6.1. Two ALLOWs, one commit
 
-Với ví dụ hai yêu cầu hoàn tiền 700.000 đồng trên phần còn lại 1.000.000 đồng, điểm ghi có thể dùng khóa hoặc cập nhật có điều kiện để bảo vệ tổng tiền. Một câu lệnh minh họa:
+In the example of two 700,000 VND refund requests against 1,000,000 VND remaining, the write point can use locks or conditional updates to protect the total amount. An illustrative statement:
 
 ```sql
 UPDATE refund_budget
@@ -284,43 +284,43 @@ WHERE tenant_id = :tenant_id
   AND refunded_amount + :requested_amount <= refundable_amount;
 ```
 
-Các giá trị tiền phải dùng kiểu và đơn vị chính xác theo thiết kế; không dùng số thực gần đúng để bảo vệ hạn mức. Quyền theo đối tượng và các trạng thái liên quan cũng phải được bảo vệ bằng cơ chế nhất quán nếu chúng có thể thay đổi đồng thời.
+Monetary values must use exact types and units per design; do not use approximate floating-point numbers to protect limits. Object authorization and related state must also be protected consistently if they can change concurrently.
 
-Cập nhật budget, ghi bản ghi hoàn tiền và lưu kết quả idempotency cần được phối hợp trong transaction phù hợp. Nếu có gọi hệ thống thanh toán bên ngoài, transaction cục bộ không tự bảo đảm nguyên tử xuyên dịch vụ.
+Updating the budget, writing the refund record, and storing the idempotency result must be coordinated within an appropriate transaction. If calling an external payment system, a local transaction does not automatically guarantee cross-service atomicity.
 
-Nếu câu lệnh ảnh hưởng 0 hàng, chỉ biết điều kiện tổng hợp không được áp dụng. Không tự gắn reason `remaining_exceeded`: có thể revision đã đổi, phê duyệt đã bị thu hồi hoặc đối tượng không tồn tại trong phạm vi đó. Dùng reason như `conditional_update_not_applied`, hoặc phân loại bằng một cơ chế đọc/kiểm tra có thẩm quyền phù hợp.
+If the statement affects 0 rows, you only know the combined condition did not apply. Do not automatically assign `remaining_exceeded`: the revision may have changed, approval may have been revoked, or the object may not exist in that scope. Use a reason like `conditional_update_not_applied`, or classify via an authoritative read/check mechanism.
 
-Số liệu cho một lần chạy cạnh tranh có thể là:
+Observed counts for a racing run might be:
 
-| Metric | Mức tăng quan sát được |
+| Metric | Observed increment |
 |---|---|
 | Rule `refund_remaining_precheck`, decision `allow` | +2 |
 | Enforcement conflict, reason `conditional_update_not_applied` | +1 |
 | Operation attempt, outcome `committed` | +1 |
 | Operation attempt, outcome `conflict` | +1 |
 
-Đây không phải nghịch lý. Hai evaluation sơ bộ đã dùng cùng một trạng thái cũ; bất biến tiền được bảo vệ tại điểm ghi. Cần điều tra nếu cả hai transaction cùng commit vượt hạn mức, chứ không chỉ vì có hai mẫu `allow`.
+This is not a contradiction. Two preliminary evaluations used the same stale state; the monetary invariant was protected at the write point. Investigate if both transactions commit beyond the limit, not merely because there were two `allow` samples.
 
-### 6.2. Retry và idempotency
+### 6.2. Retries and idempotency
 
-Idempotency giúp một yêu cầu lặp không tạo tác động nghiệp vụ lặp. Nó không làm mọi counter tự trở thành số đếm duy nhất theo thao tác logic.
+Idempotency prevents a repeated request from creating repeated business effects. It does not automatically make every counter a unique count of logical operations.
 
-- Nếu retry đánh giá lại rule, metric evaluation tăng thêm là đúng theo hợp đồng.
-- Nếu trả kết quả idempotency trước evaluator, rule không được đếm là đã chạy.
-- Nếu cần kiểm tra lại quyền hoặc điều kiện hiện tại trước khi trả dữ liệu cũ, các evaluator thực sự chạy vẫn được đếm.
-- Hai consumer nhận cùng thông điệp có thể có nhiều lần thử, nhưng ràng buộc dữ liệu phải ngăn tác động lặp.
+- If a retry re-evaluates rules, increasing the evaluation metric is correct per contract.
+- If an idempotency result is returned before the evaluator, rules must not be counted as having run.
+- If authorization or current conditions must be re-checked before returning cached results, evaluators that actually run are still counted.
+- Two consumers receiving the same message can have multiple attempts, while data constraints must prevent duplicate effects.
 
-Đừng đưa idempotency key vào nhãn để khử trùng metric. Nếu cần biết số thao tác logic đã commit, truy vấn nguồn dữ liệu có định danh duy nhất hoặc xây dựng phép tổng hợp bền vững với hợp đồng chống trùng riêng.
+Do not place idempotency keys into labels to deduplicate metrics. If you need the count of committed logical operations, query a data source with unique identifiers or build durable aggregations with a dedicated deduplication contract.
 
-Ghi metric `committed` sau khi biết transaction đã commit; không tăng trước commit rồi cố giảm counter khi rollback. Dù ghi sau commit, vẫn có khoảng trống khi tiến trình chết trước khi counter được cập nhật. Counter chẩn đoán không thay thế sổ giao dịch.
+Record `committed` metrics after knowing the transaction committed; do not increment before commit and try to decrement on rollback. Even when recording after commit, a gap remains if the process crashes before updating the counter. Diagnostic counters do not replace a transaction ledger.
 
-## 7. Truy vấn PromQL theo đúng mẫu số
+## 7. PromQL queries with matching denominators
 
-Các truy vấn dưới đây minh họa mô hình Prometheus. Khi áp dụng, bổ sung selector môi trường/service phù hợp để không vô tình trộn dữ liệu của những hệ thống khác nhau.
+The queries below illustrate the Prometheus model. When applying them, add appropriate environment/service selectors so data from different systems is not accidentally mixed.
 
-Các tỷ lệ giả định những tuple quyết định hợp lệ đã được khởi tạo với giá trị 0, hoặc lớp truy vấn đã xử lý chuỗi tử số còn thiếu theo đúng tập nhãn. Một chuỗi chưa tồn tại không tự được hiểu là giá trị 0.
+Ratios assume valid decision tuples are initialized to 0, or that the query layer handles missing numerator series for the exact label set. An uncreated series is not automatically interpreted as 0.
 
-### 7.1. Lưu lượng đánh giá
+### 7.1. Evaluation rate
 
 ```promql
 sum by (rule, operation, entrypoint) (
@@ -328,9 +328,9 @@ sum by (rule, operation, entrypoint) (
 )
 ```
 
-Kết quả là số evaluation kết thúc mỗi giây trong cửa sổ quan sát, có xử lý reset counter. Tính `rate` trên từng chuỗi trước rồi mới cộng giúp giữ được thông tin reset của mỗi instance.
+The result is completed evaluations per second over the observation window, handling counter resets. Computing `rate` on each series before summing preserves per-instance reset information.
 
-### 7.2. Tỷ lệ từ chối trong các lần đánh giá ra quyết định được
+### 7.2. Denial share among decided evaluations
 
 ```promql
 sum by (rule, operation, entrypoint) (
@@ -342,13 +342,13 @@ sum by (rule, operation, entrypoint) (
 )
 ```
 
-Mẫu số ở đây là `allow + deny`, không bao gồm `error`. Tên dashboard cần thể hiện rõ ý nghĩa đó. Nếu có 60 allow, 20 deny và 20 error, tỷ lệ từ chối trong các quyết định hợp lệ là 25%, còn tỷ lệ lỗi đánh giá là 20%.
+The denominator here is `allow + deny`, excluding `error`. Dashboard titles should reflect that meaning clearly. With 60 allow, 20 deny, and 20 error, the denial share among valid decisions is 25%, while the evaluation error share is 20%.
 
-Không chỉ nhìn tỷ lệ deny rồi kết luận hệ thống khỏe; nhiều lỗi có thể làm phần mẫu số hợp lệ nhỏ đi. Luôn hiển thị lưu lượng và tỷ lệ error bên cạnh.
+Do not look solely at the deny ratio and conclude the system is healthy; high errors can shrink the valid decision denominator. Always display traffic volume and error rates alongside it.
 
-Khi mẫu số bằng 0, tỷ lệ không xác định. Không ép mọi trường hợp không có dữ liệu thành 0% hoặc 100%. Nếu dùng phép `or` để bổ sung tử số 0, cần khớp các nhãn còn lại và vẫn giữ nguyên tình huống không có lưu lượng ở mẫu số.
+When the denominator is 0, the ratio is undefined. Do not force all no-data cases to 0% or 100%. If using `or` to supply a 0 numerator, match the remaining labels and preserve the no-traffic denominator condition.
 
-### 7.3. Tỷ lệ lỗi đánh giá trên tất cả evaluation kết thúc
+### 7.3. Evaluation error share across all completed evaluations
 
 ```promql
 sum by (rule, operation, entrypoint) (
@@ -360,9 +360,9 @@ sum by (rule, operation, entrypoint) (
 )
 ```
 
-Tín hiệu này phản ánh khả năng evaluator hoạt động. Nó không thay thế kiểm tra tiến trình bị chết giữa chừng, vì một evaluation chưa ghi được kết quả sẽ không nằm trong cả tử số lẫn mẫu số.
+This signal reflects evaluator operability. It does not replace checks for mid-flight process crashes, since an evaluation that failed to record an outcome appears in neither the numerator nor the denominator.
 
-### 7.4. Các lý do từ chối nổi bật
+### 7.4. Top denial reasons
 
 ```promql
 topk(5,
@@ -372,11 +372,11 @@ topk(5,
 )
 ```
 
-Truy vấn cố ý gộp operation và entrypoint. Khi điều tra, tách lại các chiều đó để tránh nhầm thay đổi cơ cấu lưu lượng với thay đổi hành vi rule. `topk` lúc truy vấn không giảm cardinality đã được ghi vào hệ thống lưu trữ.
+The query intentionally aggregates across operation and entrypoint. During investigation, split those dimensions again to avoid confusing traffic-mix shifts with rule behavior changes. `topk` at query time does not reduce cardinality already written to storage.
 
-### 7.5. Phân vị thời gian đánh giá
+### 7.5. Evaluation latency quantiles
 
-Với histogram cổ điển:
+With classic histograms:
 
 ```promql
 histogram_quantile(0.95,
@@ -386,15 +386,15 @@ histogram_quantile(0.95,
 )
 ```
 
-Cần giữ nhãn `le` để tính phân vị từ bucket. Không lấy trung bình các giá trị p95 của từng instance rồi coi đó là p95 chung.
+The `le` label must be preserved to compute quantiles from buckets. Do not average per-instance p95 values and treat that as an overall p95.
 
-Phân vị được ước lượng từ bucket và chỉ hữu ích khi có đủ quan sát. Cần xem thêm count, lưu lượng và các bucket gần ngưỡng mục tiêu, nhất là khi rule ít chạy hoặc thời lượng vượt xa bucket hữu hạn lớn nhất.
+Quantiles are estimated from buckets and are only useful with enough observations. Also inspect counts, traffic rate, and buckets near target thresholds, especially when rules run infrequently or durations far exceed the largest finite bucket.
 
-## 8. Cảnh báo để phát hiện sự cố và lạm dụng
+## 8. Alerting to detect incidents and abuse
 
-### 8.1. Error tăng có đủ mẫu
+### 8.1. Error spikes with sufficient sample size
 
-Một biểu thức minh họa: tỷ lệ error vượt 2% và có ít nhất 100 evaluation trong 5 phút cho cùng rule, operation và entrypoint:
+An illustrative expression: error rate exceeds 2% with at least 100 evaluations in 5 minutes for the same rule, operation, and entrypoint:
 
 ```promql
 (
@@ -414,37 +414,37 @@ and on (rule, operation, entrypoint)
 )
 ```
 
-Có thể yêu cầu điều kiện duy trì, chẳng hạn 10 phút, trước khi gửi cảnh báo. Các số trên chỉ là ví dụ; cần chọn theo lưu lượng, mức độ quan trọng và thời gian phản ứng mong muốn.
+A sustained duration, such as 10 minutes, can be required before paging. These numbers are only examples; tune them to traffic volume, criticality, and desired response time.
 
-`increase` trên counter được tính theo dữ liệu scrape và có thể ngoại suy, không phải số sự kiện nguyên chính xác để đối soát. Ngưỡng tối thiểu giúp giảm nhiễu do quá ít mẫu, nhưng cũng có thể bỏ qua một sự cố ở rule hiếm chạy. Với thao tác rất quan trọng, cần tín hiệu audit hoặc cảnh báo riêng phù hợp với lưu lượng thấp.
+`increase` on a counter is calculated from scrape samples and may extrapolate; it is not an exact integer event count for reconciliation. Minimum thresholds reduce noise from tiny samples, but can also miss incidents on rarely invoked rules. For high-criticality operations, use audit signals or dedicated alerts suited to low traffic.
 
-### 8.2. Deny tăng không tự đồng nghĩa bị tấn công
+### 8.2. Rising denies do not automatically mean an attack
 
-Deny tăng có thể do:
+Rising denies can happen because:
 
-- Client gửi sai trạng thái sau một thay đổi giao diện.
-- Chính sách mới chặn đúng những trường hợp trước đây được cho phép.
-- Một job nội bộ đang retry dữ liệu cũ.
-- Hành vi dò đối tượng, bỏ qua phê duyệt hoặc thử vượt hạn mức.
+- Clients send invalid state after a UI change.
+- A new policy rightly blocks cases that were previously allowed.
+- An internal job is retrying stale records.
+- Object probing, approval bypassing, or limit-exceeding attempts.
 
-Cảnh báo nên kết hợp tỷ lệ, số lượng, reason và ngữ cảnh triển khai. Chẳng hạn `ownership_mismatch` tăng đột biến ở đường API đáng được điều tra khác với `invalid_state` tăng ở batch sau khi đổi quy trình.
+Alerts should combine ratio, count, reason, and deployment context. For example, a spike in `ownership_mismatch` on an API path warrants different investigation than `invalid_state` rising in a batch job after a workflow change.
 
-Deny là hành vi từ chối có thể hoàn toàn đúng. Không gộp mọi deny vào SLO lỗi hệ thống, và không tự nới rule chỉ để làm biểu đồ deny giảm.
+Deny can be completely expected blocking behavior. Do not lump all denies into system error SLOs, and do not loosen rules just to make deny graphs go down.
 
-### 8.3. Deny giảm bất thường cũng cần xem xét
+### 8.3. Unexplained drops in denies also warrant attention
 
-Nếu một rule thường chặn một phần lưu lượng bỗng không còn được đánh giá, trong khi thao tác nghiệp vụ vẫn diễn ra, các khả năng gồm:
+If a rule that normally blocks some traffic suddenly stops being evaluated while the business operation still proceeds, possibilities include:
 
-- Một đường thực thi mới bỏ qua evaluator.
-- Instrumentation bị hỏng hoặc rule ID đã bị đổi.
-- Cơ cấu traffic thay đổi hợp lệ.
-- Luồng short-circuit dừng trước rule đó.
+- A new execution path bypassed the evaluator.
+- Instrumentation broke or a rule ID was renamed.
+- Traffic composition legitimately changed.
+- Short-circuiting stopped at an earlier rule.
 
-Không thể kết luận bypass chỉ từ một đường biểu đồ. Cần đối chiếu kết quả nghiệp vụ, thay đổi triển khai và log/trace của các nhánh thực thi.
+You cannot conclude a bypass from a chart line alone. Cross-check business outcomes, deployment changes, and logs/traces of execution branches.
 
-### 8.4. Không có metric khác với không có vi phạm
+### 8.4. Missing metrics are not zero violations
 
-Cần quan sát riêng sức khỏe scrape, exporter, target và pipeline lưu trữ. Một ví dụ kiểm tra vắng chuỗi cho rule đã biết:
+Monitor scrape, exporter, target, and storage pipeline health separately. Example check for missing series of a known rule:
 
 ```promql
 absent_over_time(
@@ -456,31 +456,31 @@ absent_over_time(
 )
 ```
 
-Chỉ dùng cảnh báo này khi chuỗi đó được kỳ vọng luôn tồn tại, ví dụ đã được khởi tạo khi service khởi động. Với metric chỉ tạo khi có sự kiện, không có traffic cũng có thể làm chuỗi chưa từng tồn tại.
+Use this alert only when that series is expected to always exist, such as being initialized at service startup. For metrics created only on events, zero traffic can also mean the series never existed.
 
-Truy vấn trên phát hiện cả nhóm chuỗi đó vắng dữ liệu; nó không tự phát hiện một instance riêng bị mất nếu instance khác vẫn xuất metric. Cần kết hợp tín hiệu sức khỏe từng target và danh sách target được kỳ vọng.
+This query detects when the entire group of matching series is absent; it does not automatically detect a single missing instance if other instances still export metrics. Combine per-target health signals with expected target inventories.
 
-## 9. Đo độ phủ rule mà không tạo tỷ lệ sai
+## 9. Measuring rule coverage without creating false ratios
 
-Một ý tưởng dễ gây nhầm là chia tổng số quyết định rule cho tổng số request rồi mong kết quả bằng 1. Điều đó chỉ đúng nếu đã chứng minh mỗi request trong mẫu số phải đánh giá rule đó đúng một lần.
+A misleading idea is dividing total rule decisions by total requests and expecting 1. That only holds if you have proven every request in the denominator must evaluate that rule exactly once.
 
-Các lý do tỷ lệ khác 1 có thể hợp lệ:
+Valid reasons the ratio differs from 1:
 
-- Request sai định dạng bị từ chối trước evaluator.
-- Một request batch đánh giá rule cho nhiều đối tượng.
-- Một request bị chặn ở rule trước nên rule sau không chạy.
-- Retry nội bộ đánh giá lại rule.
-- Replay idempotency đi theo nhánh trả kết quả cũ.
+- Malformed requests rejected before the evaluator.
+- A batch request evaluating the rule across multiple objects.
+- A request blocked at an earlier rule so later rules do not run.
+- Internal retries re-evaluating the rule.
+- Idempotency replays taking a path that returns stored results.
 
-Muốn đo độ phủ, cần định nghĩa tập lần thử đủ điều kiện cho một gate cụ thể, đếm ở ranh giới độc lập, rồi xác định chính xác khi nào gate bắt buộc phải chạy. Không để cả “đã đi vào thao tác” và “đã kiểm tra rule” chỉ được tăng trong cùng wrapper; khi wrapper bị bỏ qua, cả hai cùng biến mất và tỷ lệ vẫn trông đẹp.
+To measure coverage, define the set of eligible attempts for a specific gate, count at an independent boundary, and determine exactly when the gate is mandatory. Do not increment both "entered operation" and "checked rule" inside the same wrapper; if the wrapper is bypassed, both disappear and the ratio still looks good.
 
-Nếu bổ sung counter bắt đầu đánh giá hoặc gauge đang xử lý, chúng có thể giúp phát hiện evaluation treo. Tuy nhiên, start và finish không nhất thiết bằng nhau ở một thời điểm: có công việc đang chạy, reset tiến trình và sai khác thời điểm scrape. Cần diễn giải theo cửa sổ và vòng đời, không ép chúng thành một phương trình tuyệt đối.
+Adding evaluation-started counters or in-progress gauges can help detect hung evaluations. However, starts and finishes need not match at any instant due to in-flight work, process resets, and scrape timing skew. Interpret over windows and lifecycles rather than forcing them into a strict equality.
 
-Metric độ phủ là tín hiệu phát hiện lệch, còn việc mọi đường nghiệp vụ phải giữ bất biến cần được bảo vệ bằng cấu trúc dịch vụ, ràng buộc dữ liệu và kiểm thử các đường vào.
+Coverage metrics are drift-detection signals; ensuring every business path upholds invariants must be protected via service structure, data constraints, and entry-path testing.
 
-## 10. Nối metric với log, trace và audit
+## 10. Linking metrics with logs, traces, and audits
 
-Metric giúp biết “đang có điều gì thay đổi”; log và trace giúp đi đến một lần thực thi cụ thể. Một log quyết định có cấu trúc có thể chứa:
+Metrics answer "what is changing"; logs and traces help reach a specific execution. A structured decision log may contain:
 
 ```json
 {
@@ -496,76 +496,76 @@ Metric giúp biết “đang có điều gì thay đổi”; log và trace giúp
 }
 ```
 
-`correlationId` và revision chi tiết hữu ích trong log, nhưng không cần trở thành nhãn metric. Cần kiểm soát định dạng, độ dài và nguồn tạo correlation ID; không ghi nguyên giá trị đầu vào tùy ý rồi coi nó là định danh tin cậy.
+`correlationId` and detailed revisions are useful in logs, without becoming metric labels. Validate format, length, and generation source for correlation IDs; do not record arbitrary raw inputs and treat them as trusted identifiers.
 
-Log có thể bổ sung định danh đối tượng đã giảm lộ lọt theo nhu cầu điều tra và chính sách truy cập. Không đưa token, mật khẩu, toàn bộ payload, thông tin thanh toán hoặc dữ liệu cá nhân không cần thiết vào log chỉ để giải thích một quyết định.
+Logs can add redacted object references per investigation needs and access policies. Do not include tokens, passwords, full payloads, payment details, or unnecessary personal data just to explain a decision.
 
-Một quy trình điều tra ví dụ:
+An illustrative investigation flow:
 
-1. Dashboard cho thấy `approval_missing` tăng ở operation `refund`.
-2. Tách theo entrypoint để nhận ra chỉ worker bị ảnh hưởng.
-3. Đối chiếu thời điểm triển khai và truy vết một số correlation ID phù hợp.
-4. Xác định worker mới đã enqueue tác vụ trước bước phê duyệt, hoặc đang retry bản ghi cũ.
-5. Kiểm tra dữ liệu nghiệp vụ để xác nhận không có khoản hoàn tiền chưa được phê duyệt đã commit.
+1. Dashboard shows `approval_missing` spiking on `refund` operation.
+2. Break down by entrypoint to see only `worker` is affected.
+3. Correlate deployment timestamps and trace several matching correlation IDs.
+4. Identify that a new worker enqueued tasks before the approval step, or is retrying old records.
+5. Inspect business data to confirm no unapproved refunds committed.
 
-Trace có thể bị sampling; log chẩn đoán có thể bị giới hạn tốc độ. Nếu cần bằng chứng truy vết bắt buộc, thiết kế audit bền vững với quyền truy cập và cơ chế giữ dữ liệu riêng. Không coi counter tổng hợp hoặc một trace được lấy mẫu là bản ghi chứng minh đầy đủ cho một khoản hoàn tiền cụ thể.
+Traces may be sampled; diagnostic logs may be rate-limited. If mandatory audit evidence is required, design durable audits with dedicated access control and retention. Do not treat aggregate counters or a sampled trace as complete proof for a specific refund.
 
-Nếu sửa đổi chính sách làm thay đổi ý nghĩa rule, cần quản lý khả năng so sánh trước/sau. Có thể chú thích thời điểm triển khai và tra revision trong log thay vì thêm một nhãn phiên bản không giới hạn vào mọi chuỗi metric.
+When policy edits change rule semantics, manage before/after comparability. Annotate deployment times and look up revisions in logs rather than adding an unbounded version label to every metric series.
 
-## 11. Bảo vệ chính hệ thống đo lường
+## 11. Protecting the measurement system itself
 
-Instrumentation có thể trở thành bề mặt lạm dụng nếu đưa dữ liệu không kiểm soát vào nhãn hoặc thực hiện quá nhiều việc trên mỗi yêu cầu bị chặn.
+Instrumentation can become an abuse surface if uncontrolled data enters labels or if blocked requests trigger heavy work.
 
-Các ràng buộc nên có:
+Recommended constraints:
 
-- Chỉ chấp nhận rule ID, operation, entrypoint và reason từ tập được quản lý.
-- Giới hạn số tuple được tạo động; không tạo rule mới theo ID do người dùng gửi.
-- Giữ chi phí ghi metric cục bộ nhỏ và ổn định ngay cả khi lưu lượng deny tăng mạnh.
-- Kiểm soát truy cập endpoint metric và dashboard vì chúng có thể tiết lộ cấu trúc nghiệp vụ và hoạt động của hệ thống.
-- Lọc dữ liệu trong log; tách chính sách sampling chẩn đoán khỏi audit cần độ đầy đủ cao hơn.
-- Quan sát sức khỏe thu thập bằng một kênh không phụ thuộc hoàn toàn vào chính recorder đang lỗi.
+- Accept rule IDs, operations, entrypoints, and reasons only from managed catalogs.
+- Bound dynamically created tuples; never create new rules from user-supplied IDs.
+- Keep local metric recording overhead small and constant even when deny traffic surges.
+- Control access to metric endpoints and dashboards because they can reveal business structure and system activity.
+- Sanitize data in logs; separate diagnostic sampling policies from higher-completeness audit requirements.
+- Monitor collection health via a channel not wholly dependent on the failing recorder itself.
 
-Không sampling tùy ý counter quyết định rồi vẫn trình bày như số đếm đầy đủ. Nếu phải ước lượng, cần mô tả phương pháp và sai số. Với phần lớn bộ rule có tập nhãn nhỏ, counter tổng hợp trên mỗi evaluation và log/trace có chọn lọc là hai việc khác nhau.
+Do not arbitrarily sample decision counters and still present them as full counts. If estimation is necessary, document the method and error bounds. For most rule sets with small label catalogs, aggregate counters per evaluation and selective logs/traces serve two different purposes.
 
-Một tỷ lệ deny cao cũng không đủ để tự khóa mọi người gọi. Quyết định phản ứng tự động cần thêm ngữ cảnh và một chính sách riêng; metric tổng hợp có thể bị tác động bởi việc ai đó cố tình tạo nhiều yêu cầu bị chặn.
+A high deny rate alone is also insufficient to automatically lock out callers. Automated response decisions need additional context and a dedicated policy; aggregate metrics can be skewed by someone intentionally generating many blocked requests.
 
-## 12. Kiểm thử hợp đồng metric và tình huống tấn công logic
+## 12. Testing metric contracts and logic attack scenarios
 
-Kiểm thử cần chứng minh cả ý nghĩa metric và tác động nghiệp vụ, không chỉ sự tồn tại của một tên counter.
+Tests must prove both counting semantics and business behavior, not just the existence of a counter name.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Rule cho phép | Một lần đánh giá kết thúc ghi `allow`, reason đúng; chưa tự coi là commit |
-| Rule từ chối thiếu phê duyệt | Ghi `deny/approval_missing`; thao tác được bảo vệ không diễn ra |
-| Dependency lỗi | Ghi `error` phù hợp; không đổi thành `deny` nghiệp vụ hoặc mặc định `allow` |
-| Evaluator trả kết quả không hợp lệ | Dừng an toàn, ghi lỗi theo hợp đồng; không phát nhãn tùy ý |
-| Request sai cú pháp trước evaluator | Không tạo quyết định cho rule chưa chạy |
-| Rule trước đã deny | Rule sau không được đếm như đã đánh giá |
-| Controller và worker gọi cùng wrapper | Mỗi evaluation chỉ được recorder ghi tại một ranh giới |
-| Retry thực sự đánh giá lại | Counter evaluation tăng theo số lần chạy, tác động nghiệp vụ vẫn được chống trùng |
-| Replay đi tắt không đánh giá | Outcome replay được ghi đúng; không bịa thêm decision |
-| Hai yêu cầu đồng thời vượt tổng hạn mức | Phân biệt allow sơ bộ, conflict và commit; dữ liệu không vượt bất biến |
-| Transaction rollback | Không ghi một commit chưa xảy ra; decision đã đánh giá vẫn có thể tồn tại |
-| Recorder hoặc exporter lỗi | Hành vi nghiệp vụ không bị telemetry làm cho phép sai hoặc che lỗi gốc |
-| Client gửi hàng nghìn reason/ID tùy ý | Tập nhãn không nở theo input; định danh nhạy cảm không xuất hiện |
-| Tiến trình restart | Dashboard dùng counter đúng cách, không báo tăng âm hoặc spike do phép cộng sai |
-| Không có lưu lượng và không có dữ liệu | Hai trường hợp được hiển thị và cảnh báo khác nhau |
+| Rule allows | One completed evaluation records `allow` with correct reason; not treated as committed |
+| Rule denies missing approval | Records `deny/approval_missing`; protected operation does not occur |
+| Dependency failure | Records appropriate `error`; not flipped to business `deny` or defaulted to `allow` |
+| Evaluator returns invalid result | Fails safely, records contract error; does not emit arbitrary labels |
+| Malformed request before evaluator | No decision created for rule that did not run |
+| Earlier rule denied | Later rules not counted as evaluated |
+| Controller and worker call same wrapper | Each evaluation recorded at only one boundary |
+| Retry actually re-evaluates | Evaluation counter increments per run, business effect remains deduplicated |
+| Replay short-circuits without evaluation | Replay outcome recorded properly; no fabricated decision |
+| Two concurrent requests exceed total limit | Distinguish preliminary allow, conflict, and commit; data does not violate invariant |
+| Transaction rollback | No uncommitted commit recorded; evaluated decision may still exist |
+| Recorder or exporter fails | Business behavior not falsely permitted or original error masked by telemetry |
+| Client sends thousands of arbitrary reasons/IDs | Label set does not grow with input; sensitive identifiers do not appear |
+| Process restarts | Dashboards handle counters properly without negative deltas or bad-addition spikes |
+| Zero traffic vs. missing data | Both states displayed and alerted differently |
 
-Với concurrency, dùng điều phối có kiểm soát giữa hai transaction để tái hiện việc cùng vượt qua precheck rồi tranh chấp tại điểm ghi. Đối chiếu cả counter và dữ liệu bền vững, không coi số `allow` lớn hơn số commit là bằng chứng hệ thống sai.
+For concurrency, use controlled coordination between two transactions to reproduce passing prechecks simultaneously and contending at the write point. Check both counters and durable data rather than treating `allow` counts exceeding commit counts as a system bug.
 
-Với truy vấn dashboard và cảnh báo, dùng dữ liệu mẫu có deny bằng 0, error tăng, mẫu số bằng 0, counter reset và chuỗi bị thiếu. Điều đó giúp phát hiện phép chia sai hoặc biểu thức vô tình biến mất, thay vì chỉ nhìn dashboard khi mọi chuỗi đều có dữ liệu.
+For dashboard and alert queries, test with sample data featuring zero denies, spiking errors, zero denominators, counter resets, and missing series. That catches bad divisions or disappearing expressions instead of only checking dashboards when every series has data.
 
-## 13. Các câu hỏi cần trả lời trước khi vận hành
+## 13. Questions to answer before operating
 
-1. Một mẫu metric đại diện evaluation attempt, request hay thao tác logic nào?
-2. `allow`, `deny`, `error` và từng reason có hợp đồng rõ ràng không?
-3. Có rule nào được kiểm tra nhiều phase nhưng đang bị gộp sai nghĩa không?
-4. Những nhãn nào do máy chủ kiểm soát, và ngân sách chuỗi thời gian là bao nhiêu?
-5. API, worker và batch có cùng ranh giới instrumentation không?
-6. Metric cho phép có bị hiểu nhầm thành số transaction commit không?
-7. Tỷ lệ deny và error đang dùng đúng mẫu số, đúng phạm vi service và đủ lưu lượng chưa?
-8. Có phát hiện được mất telemetry, thay vì diễn giải mất dữ liệu là không có vi phạm không?
-9. Khi xuất hiện bất thường, có đường đi từ metric đến dữ kiện điều tra và trạng thái nghiệp vụ không?
-10. Hệ thống vẫn giữ bất biến nếu metric bị chậm, mất hoặc recorder gặp lỗi chứ?
+1. Does one metric sample represent an evaluation attempt, a request, or a logical operation?
+2. Do `allow`, `deny`, `error`, and every reason have a clear contract?
+3. Are any rules checked across multiple phases being conflated under the same meaning?
+4. Which labels are server-controlled, and what is the time-series budget?
+5. Do API, worker, and batch share consistent instrumentation boundaries?
+6. Could an allow metric be mistaken for committed transaction counts?
+7. Are deny and error rates using matching denominators, service scopes, and sufficient traffic?
+8. Can telemetry loss be detected instead of interpreting missing data as zero violations?
+9. When anomalies appear, is there a path from metrics to investigative facts and business state?
+10. Does the system preserve invariants if metrics are delayed, lost, or the recorder fails?
 
-Rule decision metric có giá trị khi nó giúp quan sát một hợp đồng nghiệp vụ đã được thực thi rõ ràng. Số đo cần giữ đúng ý nghĩa của lần đánh giá, trong khi transaction, quyền theo đối tượng, state machine và idempotency tiếp tục chịu trách nhiệm ngăn tác động không hợp lệ.
+Rule decision metrics are valuable when they observe a clearly enforced business contract. Measurements must preserve evaluation semantics, while transactions, object-level authorization, state machines, and idempotency remain responsible for preventing invalid effects.

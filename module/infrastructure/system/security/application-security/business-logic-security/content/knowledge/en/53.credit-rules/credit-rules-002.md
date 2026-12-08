@@ -1,68 +1,68 @@
-# Credit allocation: phân bổ credit an toàn theo quy tắc nghiệp vụ
+# Credit allocation: safe credit allocation under business rules
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Credit Rules**, credit allocation là việc cấp một lượng credit từ nguồn có thẩm quyền cho một đối tượng được phép sử dụng. Credit có thể đại diện cho lượt gọi API, tài nguyên xử lý, lượt sử dụng tính năng hoặc đơn vị ưu đãi nội bộ. Một yêu cầu cấp phát thành công làm thay đổi quyền sử dụng tài nguyên, vì vậy đây là thao tác nhạy cảm về logic nghiệp vụ.
+In the **Credit Rules** chapter, credit allocation is the act of granting an amount of credits from an authoritative source to an authorized recipient. Credits may represent API calls, compute resources, feature uses, or internal promotional units. A successful allocation request changes resource usage entitlements, making it a sensitive business logic operation.
 
-Ví dụ xuyên suốt bài học: một tổ chức có ngân sách 10.000 credit cho một kỳ. Quản trị viên phân bổ credit cho các thành viên; thành viên dùng credit để chạy tác vụ. Mục tiêu là bảo đảm không ai tự cấp thêm credit, vượt hạn mức, nhận credit của tổ chức khác hoặc lợi dụng retry và yêu cầu đồng thời để được cấp nhiều lần.
+Running example throughout this lesson: an organization has a budget of 10,000 credits for a period. Administrators allocate credits to members; members spend credits to run tasks. The goal is to ensure nobody can grant themselves extra credits, exceed quotas, receive credits from another organization, or exploit retries and concurrent requests to be allocated multiple times.
 
-Bài học sử dụng credit như một đơn vị tài nguyên nội bộ, không mô hình hóa khoản vay, đánh giá tín dụng hay sản phẩm tài chính. Nếu credit quy đổi thành tiền hoặc tài nguyên có giá trị, mọi quy tắc cấp phát vẫn phải do phía máy chủ quyết định.
+This lesson treats credits as an internal resource unit, without modeling loans, credit scoring, or financial products. Even if credits convert into money or valuable resources, all allocation rules must still be decided server-side.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt cấp phát với giữ chỗ, sử dụng và thu hồi credit.
-- Viết các bất biến nghiệp vụ có thể kiểm tra tại thời điểm commit.
-- Gắn quyền cấp phát với tenant, nguồn ngân sách, người nhận và trạng thái phê duyệt.
-- Thiết kế transaction chống cấp vượt ngân sách khi có nhiều yêu cầu đồng thời.
-- Kết hợp idempotency với định danh nghiệp vụ để ngăn cấp lặp.
-- Xây dựng các tình huống kiểm thử theo hành vi lạm dụng.
+- Distinguish credit allocation from reservation, consumption, and reclamation.
+- Write business invariants verifiable at commit time.
+- Bind allocation permissions to tenant, budget source, recipient, and approval state.
+- Design transactions that prevent over-allocating the budget under concurrent requests.
+- Combine idempotency with business identifiers to prevent duplicate grants.
+- Build test scenarios targeting abuse behaviors.
 
-## 2. Phân biệt các thao tác trong vòng đời credit
+## 2. Distinguishing operations in the credit lifecycle
 
-### 2.1. Cấp phát không đồng nghĩa với tiêu thụ
+### 2.1. Allocation does not equal consumption
 
-Giả sử ngân sách chung còn 10.000 credit. Khi cấp 300 credit cho An, ngân sách chung còn 9.700 và An có 300 credit khả dụng. Khi An dùng 40 credit, ngân sách chung vẫn còn 9.700; trong phần đã cấp cho An có 260 khả dụng và 40 đã tiêu thụ.
+Suppose the shared budget has 10,000 credits remaining. When 300 credits are allocated to An, the shared budget has 9,700 left and An has 300 available credits. When An consumes 40 credits, the shared budget still has 9,700; within An's allocated portion, 260 are available and 40 are consumed.
 
-Nếu trừ ngân sách chung lần nữa khi sử dụng, hệ thống tính trùng. Nếu cộng trả ngân sách ngay sau khi cấp trong khi người nhận vẫn giữ quyền sử dụng, hệ thống tạo ra credit không có nguồn.
+Subtracting from the shared budget again upon consumption double-counts. Returning funds to the shared budget immediately after allocation while the recipient keeps usage rights creates unbacked credits out of thin air.
 
-| Thao tác | Ý nghĩa | Biến đổi trong ví dụ |
+| Operation | Meaning | Change in the example |
 | --- | --- | --- |
-| Allocate | Chuyển quyền sử dụng từ ngân sách chung sang người nhận | Chung −300, khả dụng của An +300 |
-| Reserve | Giữ chỗ cho một tác vụ chưa hoàn tất | Khả dụng −50, giữ chỗ +50 |
-| Consume | Xác nhận tác vụ đã tiêu thụ phần giữ chỗ | Giữ chỗ −40, đã dùng +40 |
-| Release | Hủy phần giữ chỗ chưa dùng | Giữ chỗ −10, khả dụng +10 |
-| Reclaim | Thu hồi phần đã cấp nhưng chưa bị ràng buộc | Khả dụng −100, ngân sách chung +100 |
-| Refund | Hoàn lại phần đã tiêu thụ theo chính sách | Phải xác định rõ hoàn về người nhận hay nguồn chung |
+| Allocate | Transfers usage rights from the shared budget to a recipient | Shared −300, An's available +300 |
+| Reserve | Holds credits for an unfinished task | Available −50, reserved +50 |
+| Consume | Confirms the task has consumed the reserved portion | Reserved −40, spent +40 |
+| Release | Cancels the unused reserved portion | Reserved −10, available +10 |
+| Reclaim | Reclaims allocated but unencumbered credits | Available −100, shared budget +100 |
+| Refund | Restores consumed credits per policy | Must clearly define whether it returns to recipient or shared pool |
 
-Refund không tự động có nghĩa là tạo thêm ngân sách. Nếu hoàn từ phần đã dùng về phần khả dụng, đó là chuyển credit giữa hai trạng thái trong cùng nguồn và cùng kỳ.
+A refund does not automatically mean creating new budget. Returning from the spent portion to the available portion transitions credits between two states within the same source and period.
 
-### 2.2. Xác định đơn vị và ranh giới ngân sách
+### 2.2. Defining units and budget boundaries
 
-Mỗi pool, tức nguồn ngân sách, phải có:
+Every pool—that is, budget source—must have:
 
-- Tenant sở hữu.
-- Kỳ ngân sách, chẳng hạn một mã kỳ bất biến.
-- Loại credit và đơn vị tính.
-- Tổng ngân sách, phần còn có thể phân bổ và trạng thái hoạt động.
-- Chính sách người nhận, hạn mức và phê duyệt.
+- Owning tenant.
+- Budget period, such as an immutable epoch code.
+- Credit type and unit of measure.
+- Total budget, remaining allocatable portion, and active status.
+- Recipient, quota, and approval policies.
 
-Không cộng credit của hai đơn vị khác nhau chỉ vì cùng là số nguyên. Credit chạy mô hình A và credit lưu trữ có thể có giá trị sử dụng khác nhau. Nếu có chuyển đổi, tỷ lệ và quy tắc làm tròn phải lấy từ cấu hình có thẩm quyền, được lưu cùng giao dịch.
+Do not add credits of two different units simply because both are integers. Model-A execution credits and storage credits may carry different usage values. If conversion exists, the rate and rounding rules must come from authoritative configuration and be persisted within the same transaction.
 
-Trong ví dụ này, credit là số nguyên dương. Java dùng `long`, PostgreSQL dùng `BIGINT`. Hệ thống phải từ chối số lẻ, số âm, số 0, giá trị ngoài miền cho phép và phép tính tràn số. Nếu nghiệp vụ cần phần lẻ, hãy định nghĩa đơn vị nhỏ nhất hoặc dùng kiểu thập phân chính xác; không dùng số thực dấu phẩy động cho số dư.
+In this example, credits are positive integers. Java uses `long`, and PostgreSQL uses `BIGINT`. The system must reject fractions, negative numbers, zero, out-of-range values, and arithmetic overflow. If the business requires fractional units, define a smallest unit or use an exact decimal type; never use floating-point numbers for balances.
 
-## 3. Viết business invariants trước khi viết API
+## 3. Write business invariants before writing APIs
 
-### 3.1. Bảo toàn ngân sách
+### 3.1. Budget conservation
 
-Xét một pool trong một tenant, một kỳ và một đơn vị:
+Consider one pool within one tenant, one period, and one unit:
 
-- `B`: ngân sách của pool.
-- `F`: credit còn tự do để phân bổ.
-- `A_i`: credit khả dụng của allocation thứ `i`.
-- `R_i`: credit đang giữ chỗ của allocation thứ `i`.
-- `C_i`: credit đã tiêu thụ của allocation thứ `i`.
+- `B`: total capacity of the pool.
+- `F`: free credits remaining for allocation.
+- `A_i`: available credits of the `i`-th allocation.
+- `R_i`: reserved credits of the `i`-th allocation.
+- `C_i`: consumed credits of the `i`-th allocation.
 
-Với tập allocation thuộc pool đó:
+Across the set of allocations belonging to that pool:
 
 ~~~text
 B = F + Σ(A_i + R_i + C_i)
@@ -74,79 +74,79 @@ R_i >= 0
 C_i >= 0
 ~~~
 
-Đây là mô hình ngân sách trong một kỳ cố định: credit đã dùng vẫn nằm trong tổng ngân sách đã được cam kết, nên không tự quay lại phần tự do.
+This is a fixed-period budget model: spent credits remain part of the committed total budget and do not automatically return to the free portion.
 
-Nếu allocation có `G_i` là lượng cấp ban đầu và `T_i` là lượng đã thu hồi về pool:
+If an allocation has `G_i` as its initially granted amount and `T_i` as the amount reclaimed back to the pool:
 
 ~~~text
 G_i = A_i + R_i + C_i + T_i
 T_i >= 0
 ~~~
 
-Khi cấp thêm `x`:
+When allocating `x` more:
 
 ~~~text
-Điều kiện: x > 0 và F >= x
+Condition: x > 0 and F >= x
 F' = F - x
-Tạo allocation: G = x, A = x, R = 0, C = 0, T = 0
+Create allocation: G = x, A = x, R = 0, C = 0, T = 0
 ~~~
 
-Khi thu hồi `x` credit khả dụng:
+When reclaiming `x` available credits:
 
 ~~~text
-Điều kiện: x > 0 và A_i >= x
+Condition: x > 0 and A_i >= x
 A_i' = A_i - x
 T_i' = T_i + x
 F' = F + x
 ~~~
 
-Không thu hồi trực tiếp credit đang giữ chỗ hoặc đã tiêu thụ. Muốn xử lý chúng phải đi qua quy trình hủy reservation hoặc refund có điều kiện riêng.
+Do not directly reclaim reserved or spent credits. Handling those must go through dedicated reservation cancellation or conditional refund workflows.
 
-### 3.2. Hạn mức của người nhận
+### 3.2. Recipient quota
 
-Giả sử người nhận có hạn mức `Q_u` trong pool này:
+Suppose a recipient has a quota cap `Q_u` in this pool:
 
 ~~~text
-U_u = Σ(A_i + R_i + C_i), với allocation i thuộc người nhận u
+U_u = Σ(A_i + R_i + C_i), across allocations i belonging to recipient u
 0 <= U_u <= Q_u
 ~~~
 
-Khi cấp `x`, điều kiện phải là `U_u + x <= Q_u`. Kiểm tra chỉ số dư khả dụng là sai vì phần đã dùng hoặc đang giữ chỗ vẫn chiếm hạn mức của kỳ.
+When allocating `x`, the condition must be `U_u + x <= Q_u`. Checking only the available balance is wrong because spent or reserved portions still count against the period's quota.
 
-Ví dụ người nhận có hạn mức 500, đã dùng 400 và còn 100 khả dụng. Nếu chỉ thấy số dư 100 rồi cấp thêm 400, tổng cam kết trở thành 900 dù hạn mức vẫn là 500.
+For example, a recipient has a quota of 500, has spent 400, and has 100 available. Seeing only the 100 balance and allocating 400 more makes total committed credits 900 even though the quota cap is still 500.
 
-Trong mô hình này, thu hồi phần chưa dùng làm giảm `U_u`. Nếu chính sách còn giới hạn **tổng cấp phát tích lũy** trong kỳ, phải có bộ đếm riêng chỉ tăng khi cấp. Không dùng `U_u` thay cho bộ đếm tích lũy, vì chuỗi cấp rồi thu hồi có thể lặp nhiều lần.
+In this model, reclaiming unused portions decreases `U_u`. If policy also caps **cumulative allocations** within the period, maintain a separate counter that increments only on allocation. Do not use `U_u` in place of a cumulative counter, because allocate-then-reclaim cycles could be repeated endlessly.
 
-### 3.3. Các bất biến về quyền và nguồn
+### 3.3. Authority and source invariants
 
-Mỗi giao dịch cấp phát phải đồng thời thỏa mãn:
+Every allocation transaction must simultaneously satisfy:
 
-1. Actor được xác thực và còn quyền cấp trên pool cụ thể.
-2. Pool, người nhận, bản ghi hạn mức và quyết định phê duyệt thuộc cùng tenant.
-3. Người nhận còn đủ điều kiện nhận loại credit này.
-4. Pool đang mở và nằm trong thời gian hiệu lực.
-5. Lượng cấp nằm trong giới hạn của actor, của người nhận và của ngân sách.
-6. Nếu phải phê duyệt, quyết định còn hiệu lực, khớp đúng nội dung yêu cầu và chưa được sử dụng.
-7. Một lệnh nghiệp vụ chỉ tạo một hiệu ứng cấp phát.
-8. Mọi thay đổi số dư có bằng chứng truy vết được ghi bền vững trong cùng transaction.
+1. The actor is authenticated and still holds permission to allocate from that specific pool.
+2. Pool, recipient, quota record, and approval decision belong to the same tenant.
+3. The recipient remains eligible to receive this credit type.
+4. The pool is open and within its effective time window.
+5. The allocation amount is within the actor's, the recipient's, and the budget's limits.
+6. If approval is required, the decision is still valid, matches the exact request contents, and has not been consumed.
+7. One business command produces only one allocation effect.
+8. Every balance change has traceable evidence durably recorded in the same transaction.
 
-Các bất biến phải đúng khi transaction commit. Một lần kiểm tra trước đó trong controller không bảo đảm chúng vẫn đúng sau khi chờ khóa hoặc sau khi trạng thái phê duyệt thay đổi.
+Invariants must hold when the transaction commits. Checking them earlier in a controller does not guarantee they remain true after waiting for locks or after approval state changes.
 
-### 3.4. Nạp thêm và chuyển kỳ là thao tác riêng
+### 3.4. Top-ups and period rollovers are separate operations
 
-Nếu cho phép tăng ngân sách, phải tăng `B` và `F` cùng lượng trong một transaction được ủy quyền và có chứng từ. Không chỉ sửa `F`.
+If increasing the budget is allowed, both `B` and `F` must increase by the same amount within an authorized and documented transaction. Never modify only `F`.
 
-Khi chuyển kỳ, tạo pool hoặc danh tính kỳ mới theo chính sách. Không sửa mã kỳ của pool cũ đang chứa allocation và reservation. Carry-over, nếu có, là giao dịch chuyển nguồn được ghi rõ; không âm thầm cộng số dư từ kỳ trước.
+When rolling over to a new period, create a new pool or period identity per policy. Do not mutate the epoch code of an old pool containing existing allocations and reservations. Carry-over, if supported, is an explicitly recorded source-transfer transaction; never silently add balances from the prior period.
 
-## 4. Mô hình đe dọa và ranh giới tin cậy
+## 4. Threat model and trust boundaries
 
-### 4.1. Những gì client không được quyết định
+### 4.1. What the client must never decide
 
-Client có thể gửi ý định “cấp 120 credit cho người nhận này”. Client không được tự xác nhận các dữ kiện sau:
+The client can send an intent "allocate 120 credits to this recipient". The client must never self-assert facts like:
 
 ~~~json
 {
-  "tenantId": "tenant-khac",
+  "tenantId": "another-tenant",
   "actorRole": "ADMIN",
   "approved": true,
   "poolRemaining": 999999,
@@ -156,9 +156,9 @@ Client có thể gửi ý định “cấp 120 credit cho người nhận này�
 }
 ~~~
 
-Các trường trên phải bị từ chối hoặc không có trong DTO của lệnh cấp phát. Tenant và actor lấy từ ngữ cảnh xác thực đã được kiểm chứng; ngân sách, hạn mức, vai trò và phê duyệt lấy từ dữ liệu có thẩm quyền.
+Those fields must be rejected or omitted from the allocation command DTO. Tenant and actor come from the verified authentication context; budget, quotas, roles, and approvals come from authoritative data.
 
-Một yêu cầu tối giản có thể là:
+A minimal request might look like:
 
 ~~~http
 POST /credit-pools/{poolId}/allocations
@@ -170,47 +170,47 @@ Content-Type: application/json
   "beneficiaryId": "user-123",
   "units": 120,
   "commandRef": "approved-request-456",
-  "reason": "Ngân sách chạy thử nghiệm"
+  "reason": "Trial execution budget"
 }
 ~~~
 
-`commandRef` là định danh của lệnh nghiệp vụ hoặc yêu cầu đã được hệ thống tạo và xác thực. Việc client gửi một chuỗi trông giống mã phê duyệt không chứng minh rằng phê duyệt tồn tại.
+`commandRef` is the identifier of a business command or request generated and validated by the system. A client sending a string that looks like an approval ID does not prove an approval exists.
 
-Với luồng cấp trực tiếp không cần phê duyệt, server vẫn cần quy tắc xác định danh tính của lần cấp nếu nghiệp vụ đòi hỏi chống lặp độc lập với khóa HTTP. Ví dụ cấp định kỳ có thể dùng danh tính duy nhất gồm pool, người nhận, kỳ và mã chương trình.
+For direct allocation flows that do not require approval, the server still needs a rule to identify the grant if the business requires deduplication independent of HTTP keys. For example, periodic grants can use a unique identity combining pool, recipient, period, and program code.
 
-### 4.2. Tấn công thường gặp
+### 4.2. Common attacks
 
-| Hành vi lạm dụng | Lỗ hổng thường gặp | Ràng buộc cần có |
+| Abuse behavior | Common vulnerability | Required constraint |
 | --- | --- | --- |
-| Đổi người nhận sang tài khoản thuộc tenant khác | Chỉ kiểm tra role chung | Phân quyền theo pool và người nhận; khóa ngoại cùng tenant |
-| Tự gửi `approved=true` | Tin trạng thái từ payload | Đọc và tiêu thụ quyết định phê duyệt tại server |
-| Cấp số âm để làm tăng nguồn chung | Không kiểm tra miền giá trị | Validate `units > 0` và constraint tại cơ sở dữ liệu |
-| Gửi hai lệnh cùng lúc | Đọc số dư rồi ghi mà không đồng bộ | Khóa hoặc cập nhật có điều kiện trong transaction |
-| Retry sau timeout | Mỗi lần gọi tạo một allocation | Idempotency bền vững |
-| Đổi idempotency key cho cùng lệnh đã duyệt | Chỉ chống lặp theo HTTP key | Unique theo định danh nghiệp vụ và tiêu thụ phê duyệt một lần |
-| Chia nhỏ lượng cấp để né phê duyệt | Ngưỡng chỉ xét từng request | Hạn mức tích lũy theo phạm vi và khoảng thời gian của chính sách |
-| Hủy rồi cấp lại liên tục để nhận thưởng | Gắn thưởng vào sự kiện cấp thô | Quy tắc thưởng theo quyền lợi thực và định danh chiến dịch |
-| Gọi endpoint nội bộ cũ | Chỉ endpoint mới có kiểm tra | Mọi đường ghi dùng chung ranh giới lệnh nghiệp vụ |
+| Changing recipient to an account in another tenant | Checking only a generic role | Authorize per pool and recipient; tenant-scoped foreign keys |
+| Sending `approved=true` | Trusting status from payload | Read and consume approval decision server-side |
+| Allocating negative units to inflate shared pool | Missing range validation | Validate `units > 0` and enforce database constraints |
+| Sending two concurrent commands | Reading balance then writing without synchronization | Lock or conditionally update inside a transaction |
+| Retrying after timeout | Every call creates a new allocation | Durable idempotency |
+| Changing idempotency key for the same approved command | Deduplicating only by HTTP key | Unique business identifier and single-use approval consumption |
+| Splitting allocations to bypass approval thresholds | Thresholds checked per request only | Cumulative limits per policy scope and time window |
+| Repeatedly canceling and re-allocating for rewards | Tying rewards to raw allocation events | Reward rules tied to net entitlement and campaign identity |
+| Calling legacy internal endpoints | Only new endpoints enforce checks | All write paths share the same business command boundary |
 
-Rate limiting hỗ trợ giảm lạm dụng nhưng không thay thế các ràng buộc về quyền, hạn mức và bảo toàn ngân sách. Hai request hợp lệ trong giới hạn tốc độ vẫn có thể gây cấp vượt nếu transaction sai.
+Rate limiting helps reduce abuse but does not replace authorization, quota, and budget-conservation constraints. Two valid requests well within rate limits can still cause over-allocation if transactions are wrong.
 
-## 5. Phân quyền theo đối tượng và phê duyệt
+## 5. Object-level authorization and approval
 
-### 5.1. Role là điều kiện đầu vào
+### 5.1. Roles are only an entry condition
 
-Một actor có role quản trị không mặc nhiên được cấp mọi loại credit cho mọi tổ chức.
+An actor holding an admin role is not automatically permitted to allocate every credit type to every organization.
 
-| Chủ thể | Khả năng điển hình | Điều kiện trên đối tượng |
+| Principal | Typical capabilities | Object-level conditions |
 | --- | --- | --- |
-| Thành viên | Xem credit của mình, yêu cầu được cấp | Là chủ sở hữu hoặc có quyền đọc được ủy quyền |
-| Người phân bổ | Cấp trong hạn mức được giao | Pool thuộc phạm vi quản lý; người nhận đủ điều kiện |
-| Người phê duyệt | Duyệt yêu cầu cần kiểm soát bổ sung | Có thẩm quyền với pool và mức cấp cụ thể |
-| Tác vụ tự động | Cấp theo chương trình định kỳ | Đúng service identity, tenant, kỳ và mã chương trình |
-| Kiểm toán viên | Đọc lịch sử và đối soát | Có quyền đọc phạm vi cần kiểm tra |
+| Member | View own credits, request allocation | Is owner or holds delegated read permission |
+| Allocator | Allocate within assigned limits | Pool is in managed scope; recipient is eligible |
+| Approver | Approve requests needing extra control | Has authority over the specific pool and allocation tier |
+| Automated job | Allocate by scheduled program | Valid service identity, tenant, period, and program code |
+| Auditor | Read history and reconcile | Has read permission for the scope under audit |
 
-Chính sách có thể cấm tự cấp hoặc cấm tự phê duyệt. Điều đó phải được kiểm tra bằng quan hệ giữa actor và người nhận hoặc người tạo yêu cầu, không chỉ bằng tên role.
+Policy may forbid self-allocation or self-approval. That must be checked via the relationship between the actor and the recipient or requester, not by role name alone.
 
-Mọi truy vấn lấy đối tượng bằng ID phải mang theo tenant hoặc một điều kiện phân quyền tương đương:
+Every query fetching an object by ID must include the tenant or an equivalent authorization predicate:
 
 ~~~sql
 SELECT *
@@ -219,92 +219,92 @@ WHERE tenant_id = :tenant_id
   AND pool_id = :pool_id;
 ~~~
 
-Không lấy pool theo `pool_id` rồi tin rằng UUID khó đoán sẽ ngăn truy cập sai đối tượng. UUID không thay thế kiểm tra quyền.
+Do not fetch a pool solely by `pool_id` and rely on an unguessable UUID to prevent cross-object access. UUIDs do not replace authorization checks.
 
-### 5.2. Ràng buộc nội dung đã duyệt
+### 5.2. Binding approved content
 
-Quyết định phê duyệt phải gắn với ít nhất:
+An approval decision must bind to at least:
 
-- Tenant, pool, kỳ và loại credit.
-- Người nhận hoặc tập người nhận đã xác định.
-- Lượng credit hoặc giới hạn được duyệt.
-- Phiên bản nội dung yêu cầu.
-- Người phê duyệt, thời hạn hiệu lực và trạng thái.
+- Tenant, pool, period, and credit type.
+- Specific recipient or defined recipient set.
+- Approved credit amount or ceiling.
+- Request content version.
+- Approver, expiration time, and status.
 
-Nếu sửa người nhận hoặc số lượng sau khi duyệt, yêu cầu phải quay lại trạng thái chờ duyệt hoặc tạo phiên bản mới. Không áp dụng dấu duyệt cũ cho nội dung đã đổi.
+If the recipient or amount is modified after approval, the request must return to pending approval or create a new version. Never apply an old approval stamp to modified content.
 
-Một mô hình tối giản:
+A minimal model:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING: Gửi yêu cầu
-    PENDING --> APPROVED: Người có thẩm quyền duyệt
-    PENDING --> REJECTED: Từ chối
-    APPROVED --> ALLOCATED: Cấp và tiêu thụ phê duyệt
-    APPROVED --> CANCELLED: Hủy trước khi cấp
-    APPROVED --> EXPIRED: Quá thời hạn
+    DRAFT --> PENDING: Submit request
+    PENDING --> APPROVED: Authorized user approves
+    PENDING --> REJECTED: Reject
+    APPROVED --> ALLOCATED: Allocate and consume approval
+    APPROVED --> CANCELLED: Cancel before allocation
+    APPROVED --> EXPIRED: Past expiration
     ALLOCATED --> [*]
     REJECTED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ~~~
 
-`ALLOCATED` có nghĩa hiệu ứng cấp phát đã commit. Nó không đồng nghĩa người nhận đã tiêu thụ credit.
+`ALLOCATED` means the allocation effect has committed. It does not mean the recipient has consumed the credits.
 
-Trong transaction cấp phát, khóa bản ghi phê duyệt, kiểm tra trạng thái và nội dung rồi chuyển `APPROVED → ALLOCATED` cùng lúc với cập nhật ngân sách. Một request khác không được dùng lại phê duyệt đó.
+Inside the allocation transaction, lock the approval record, verify state and contents, and transition `APPROVED → ALLOCATED` atomically with the budget update. Another request must never reuse that approval.
 
-Nếu chính sách cho phép phê duyệt một trần dùng nhiều lần, phải mô hình hóa `approved_units` và `consumed_units`, đồng thời kiểm tra phần còn được phép ngay trong transaction. Không dùng mô hình phê duyệt một lần rồi diễn giải tùy ý thành phê duyệt nhiều lần.
+If policy permits approving a reusable ceiling, explicitly model `approved_units` and `consumed_units` and check the remaining allowance inside the transaction. Never take a single-use approval model and loosely reinterpret it as multi-use.
 
-### 5.3. Quyền thay đổi trong khi giao dịch chạy
+### 5.3. Permissions changing while a transaction runs
 
-Kiểm tra quyền sớm giúp từ chối nhanh, nhưng quyết định cuối cùng phải xét trạng thái nghiệp vụ dưới cơ chế đồng bộ phù hợp.
+Early permission checks allow fast rejection, but the final decision must evaluate business state under an appropriate synchronization mechanism.
 
-Nếu yêu cầu “việc thu hồi quyền phải có hiệu lực trước mọi lần cấp tiếp theo”, thao tác thu hồi và cấp phát cần dùng chung một điểm đồng bộ, chẳng hạn khóa bản ghi quyền hoặc kiểm tra phiên bản chính sách theo một giao thức nhất quán. Chỉ gọi dịch vụ kiểm tra quyền trước transaction không tạo ra bảo đảm đó.
+If the requirement is "permission revocation must take effect before any subsequent allocation", revocation and allocation must share a synchronization point—such as locking the permission record or checking a policy version under a consistent protocol. Merely calling an authorization service prior to the transaction provides no such guarantee.
 
-Các thay đổi như đóng pool, hạ hạn mức hay thu hồi phê duyệt cũng phải tham gia giao thức khóa được chọn. Không thiết kế riêng endpoint cấp phát rồi để tác vụ quản trị bỏ qua cùng các điều kiện.
+Changes such as closing a pool, lowering quotas, or revoking approvals must also participate in the chosen locking protocol. Never design an allocation endpoint carefully while letting admin tasks bypass the same conditions.
 
-## 6. Trạng thái allocation, reservation và hết hạn
+## 6. Allocation state, reservation, and expiration
 
-### 6.1. Allocation có nhiều phần số dư
+### 6.1. Allocations have multiple balance components
 
-Một allocation có thể vừa có phần khả dụng, phần đang giữ chỗ và phần đã dùng. Vì vậy một trường trạng thái đơn giản như `ACTIVE/USED` không đủ thay cho các thành phần số dư.
+A single allocation can simultaneously have an available portion, a reserved portion, and a spent portion. Therefore, a simple status field like `ACTIVE/USED` cannot replace balance components.
 
-Bản ghi allocation nên giữ lượng cấp gốc và các thành phần `available`, `reserved`, `spent`, `returned`. Trạng thái phục vụ việc chặn thao tác mới hoặc mô tả vòng đời; số lượng vẫn là dữ liệu quyết định mức chuyển được phép.
+The allocation record should retain the original granted amount alongside `available`, `reserved`, `spent`, and `returned` components. Status serves to block new operations or describe lifecycle phase; quantities remain the data determining allowed transfers.
 
-Reservation có định danh riêng và chuyển trạng thái một chiều:
+Reservations have their own identities and transition unidirectionally:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: available sang reserved
-    HELD --> CONSUMED: reserved sang spent
-    HELD --> RELEASED: reserved sang available
-    HELD --> EXPIRED: Giải phóng theo chính sách
+    [*] --> HELD: available to reserved
+    HELD --> CONSUMED: reserved to spent
+    HELD --> RELEASED: reserved to available
+    HELD --> EXPIRED: Released per policy
     CONSUMED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Ví dụ trên mô hình hóa một reservation được quyết toán một lần. Nếu cho phép tiêu thụ từng phần, phải bổ sung bộ đếm và ràng buộc riêng cho tổng lượng đã quyết toán; không lặp lại chuyển toàn bộ `HELD → CONSUMED`.
+The example above models a reservation settled once. If partial consumption is allowed, add dedicated counters and constraints for the total settled amount; never repeat a full `HELD → CONSUMED` transition.
 
-Chỉ một trong các thao tác consume, release hoặc expire được thắng khi tranh chấp cùng reservation. Cần khóa hàng hoặc cập nhật có điều kiện theo trạng thái; handler không được cộng trả credit lần nữa sau khi reservation đã kết thúc.
+Only one of consume, release, or expire may win when contending on the same reservation. Use row locks or status-conditional updates; handlers must not credit funds back again after a reservation has already terminated.
 
-### 6.2. Hết hạn phải có ngữ nghĩa cụ thể
+### 6.2. Expiration must have concrete semantics
 
-Đối với bài này, chọn chính sách:
+For this lesson, adopt the following policy:
 
-1. Không tạo reservation mới sau thời hạn của allocation.
-2. Reservation phải được quyết toán hoặc giải phóng theo thời hạn đã được chốt khi giữ chỗ.
-3. Khi hết hạn, thu hồi phần khả dụng về đúng pool ban đầu.
-4. Chỉ hoàn tất đóng allocation sau khi không còn reservation mở.
+1. Do not create new reservations after the allocation's expiration.
+2. Reservations must be settled or released by the deadline fixed when reserved.
+3. Upon expiration, reclaim the available portion back to the exact original pool.
+4. Complete closing an allocation only once no open reservations remain.
 
-Nếu thời hạn dùng để quyết định có cho phép cấp hay giữ chỗ, phải dùng thời gian của server hoặc cơ sở dữ liệu ở thời điểm quyết định dưới khóa. Trong PostgreSQL, `CURRENT_TIMESTAMP` cố định theo thời điểm bắt đầu transaction; transaction chờ khóa lâu có thể cần lấy thời gian hiện tại bằng `clock_timestamp()` cho chính sách kiểm tra hạn tại lúc xử lý.
+When expiration determines whether allocation or reservation is allowed, use server or database time at the decision point under locks. In PostgreSQL, `CURRENT_TIMESTAMP` is fixed at transaction start; a transaction waiting long for a lock may need `clock_timestamp()` to check expiration at processing time.
 
-Một chương trình có thể chọn đốt credit hết hạn thay vì trả về pool. Khi đó cần thêm thành phần burned vào phương trình bảo toàn và ghi chuyển trạng thái tương ứng. Không xóa số dư rồi xem sai lệch là kết quả bình thường.
+A program might choose to burn expired credits instead of returning them to the pool. In that case, add a `burned` component to the conservation equation and record the corresponding state transition. Do not simply erase balances and treat the discrepancy as normal.
 
-## 7. Mô hình dữ liệu tối thiểu
+## 7. Minimal data model
 
-Ví dụ sau dùng PostgreSQL và tập trung vào cấp phát. Nó chưa bao gồm bảng thành viên, phân quyền, phê duyệt, reservation, ledger và outbox; các kiểm tra đó vẫn phải tồn tại trong triển khai đầy đủ.
+The following example uses PostgreSQL and focuses on allocation. It omits membership, authorization, approval, reservation, ledger, and outbox tables; those checks must still exist in a complete implementation.
 
 ~~~sql
 CREATE TABLE credit_pool (
@@ -354,24 +354,24 @@ CREATE TABLE credit_allocation (
 );
 ~~~
 
-Ý nghĩa của các ràng buộc:
+Purpose of these constraints:
 
-- Khóa ngoại ghép mang `tenant_id` giúp ngăn gắn allocation vào quota hoặc pool của tenant khác.
-- Bản ghi quota theo pool giúp các request khác nhau cùng tranh chấp một điểm kiểm soát hạn mức.
-- `command_ref` duy nhất ngăn cùng một lệnh nghiệp vụ tạo thêm allocation, kể cả khi HTTP key thay đổi.
-- Các `CHECK` bảo vệ miền giá trị trên từng hàng và một số quan hệ cục bộ.
+- Composite foreign keys carrying `tenant_id` prevent tying an allocation to a quota or pool in another tenant.
+- Per-pool quota records give concurrent requests a single contention point for quota enforcement.
+- Unique `command_ref` prevents the same business command from creating another allocation, even if the HTTP key changes.
+- `CHECK` constraints enforce per-row value domains and local relationships.
 
-`command_ref` ở đây xác định **một lần cấp cho một người nhận trong một pool**. Nếu một phê duyệt có nhiều dòng người nhận, dùng ID dòng hoặc khóa ghép có ý nghĩa tương đương, không dùng cùng một ID cho nhiều lần cấp rồi bỏ unique khi gặp xung đột.
+Here `command_ref` identifies **a single grant to one recipient within one pool**. If one approval covers multiple recipient lines, use the line ID or an equivalent composite key—do not reuse the same ID across multiple grants and drop the unique constraint when conflicts occur.
 
-Bản ghi quota phải được tạo qua luồng tin cậy; kèm kiểm tra người nhận thuộc tenant. Trong lược đồ đầy đủ, có thể thêm khóa ngoại ghép tới bảng thành viên. Việc có một quota không chứng minh thành viên vẫn đang hoạt động, nên trạng thái nhận credit vẫn cần kiểm tra tại thời điểm cấp.
+Quota records must be created through a trusted flow, with checks that the recipient belongs to the tenant. In a full schema, add a composite foreign key to the membership table. Having a quota row does not prove the member is still active, so credit eligibility must still be checked at allocation time.
 
-Constraint trên từng hàng không tự chứng minh phương trình bảo toàn qua nhiều bảng. Mọi đường ghi phải thực hiện đủ các thay đổi trong một transaction; cần ledger và đối soát để phát hiện sai lệch do lỗi triển khai hoặc thao tác vận hành.
+Per-row constraints do not automatically prove the conservation equation across multiple tables. Every write path must perform all changes in one transaction; a ledger and reconciliation are needed to detect drift caused by implementation bugs or operational actions.
 
-## 8. Transaction cấp phát và kiểm soát đồng thời
+## 8. Allocation transactions and concurrency control
 
-### 8.1. Vì sao kiểm tra rồi ghi dễ bị khai thác
+### 8.1. Why check-then-write is easily exploited
 
-Đoạn logic sau không an toàn khi nhiều transaction cùng chạy:
+The following logic is unsafe when multiple transactions run concurrently:
 
 ~~~java
 long free = poolRepository.readFreeUnits(poolId);
@@ -382,45 +382,45 @@ if (free >= requestedUnits) {
 }
 ~~~
 
-Giả sử pool còn 100, hai request đều muốn cấp 80:
+Suppose the pool has 100 remaining, and two requests both want to allocate 80:
 
 ~~~text
-T1 đọc free = 100
-T2 đọc free = 100
-T1 tạo allocation 80
-T2 tạo allocation 80
-T1 ghi free = 20
-T2 ghi free = 20
+T1 reads free = 100
+T2 reads free = 100
+T1 creates allocation 80
+T2 creates allocation 80
+T1 writes free = 20
+T2 writes free = 20
 
-Kết quả: cấp 160 và vẫn báo còn 20, trong khi ngân sách chỉ có 100.
+Result: 160 allocated and still reports 20 remaining, while the budget was only 100.
 ~~~
 
-Constraint `free_units >= 0` không phát hiện lỗi mất cập nhật này, vì số dư cuối vẫn dương. Nếu thay phép ghi bằng trừ tương đối nhưng không chặn kết quả âm, hai lần trừ có thể dẫn đến −60.
+The `free_units >= 0` constraint does not catch this lost-update bug because the final balance remains positive. Replacing absolute writes with relative subtraction without guarding against negative results could cause two subtractions to end at −60.
 
-Một khóa `synchronized` trong một tiến trình Java cũng không bảo vệ được các instance khác hoặc một tác vụ nền truy cập cùng dữ liệu.
+A `synchronized` lock inside one Java process also fails to protect against other application instances or background jobs accessing the same data.
 
-### 8.2. Một chiến lược dễ kiểm chứng: khóa theo pool
+### 8.2. A verifiable strategy: pool-level locking
 
-Trong mô hình tham chiếu của bài, các đường ghi số dư của cùng pool khóa hàng pool trước. Điều này tạo một điểm tuần tự hóa rõ ràng, đổi lại giới hạn khả năng xử lý song song trên một pool rất nóng.
+In this lesson's reference model, balance write paths on the same pool lock the pool row first. This establishes a clear serialization point, at the cost of limiting parallelism on a very hot pool.
 
-Thứ tự thực hiện:
+Execution order:
 
-1. Xác thực, parse và kiểm tra miền dữ liệu; xác định tenant từ ngữ cảnh tin cậy.
-2. Mở transaction.
-3. Nhận quyền xử lý idempotency key, hoặc xác định kết quả đã có.
-4. Khóa pool; kiểm tra trạng thái, đơn vị, kỳ và thời gian hiệu lực.
-5. Kiểm tra quyền hiện hành, trạng thái người nhận và phê duyệt dưới cơ chế đồng bộ đã chọn.
-6. Khóa quota của người nhận; kiểm tra phần hạn mức còn có thể cấp.
-7. Trừ nguồn chung, tăng tổng đã phân bổ cho người nhận và tạo allocation.
-8. Tiêu thụ phê duyệt nếu có; ghi ledger, kết quả idempotency và sự kiện outbox.
-9. Commit rồi mới trả thành công cho client.
+1. Authenticate, parse, and validate input domains; determine tenant from trusted context.
+2. Open transaction.
+3. Claim processing rights for the idempotency key, or resolve an existing outcome.
+4. Lock the pool; verify status, unit, period, and effective window.
+5. Verify current permissions, recipient status, and approval under the chosen synchronization mechanism.
+6. Lock the recipient's quota; verify remaining allocatable quota.
+7. Deduct from the shared pool, increment allocated total for the recipient, and create the allocation.
+8. Consume approval if applicable; write ledger, idempotency result, and outbox event.
+9. Commit before returning success to the client.
 
-Một thứ tự khóa có thể thống nhất là pool → dữ liệu quyền liên quan → phê duyệt → quota → allocation/reservation. Khi có nhiều pool hoặc nhiều người nhận, khóa theo thứ tự ID ổn định trong từng nhóm. Các luồng quản trị, thu hồi và quyết toán cũng phải tuân thủ cùng quy ước.
+A consistent lock order could be pool → related permission data → approval → quota → allocation/reservation. When multiple pools or recipients are involved, lock by stable ID order within each group. Administrative, reclamation, and settlement flows must also adhere to the same convention.
 
-Dưới đây là phần SQL cốt lõi bên trong transaction. Đây là đoạn minh họa cơ chế số dư, chưa phải một endpoint đầy đủ:
+Below is the core SQL inside the transaction. This illustrates balance mechanics, not a complete endpoint:
 
 ~~~sql
--- Chạy cùng transaction với idempotency, quyền và phê duyệt.
+-- Runs in the same transaction as idempotency, permissions, and approval.
 SELECT status, epoch_code, unit_code, capacity_units, free_units
 FROM credit_pool
 WHERE tenant_id = :tenant_id
@@ -434,7 +434,7 @@ WHERE tenant_id = :tenant_id
   AND beneficiary_id = :beneficiary_id
 FOR UPDATE;
 
--- Điều kiện bắt buộc ở tầng lệnh: :units là số nguyên dương hợp lệ.
+-- Enforced at the command layer: :units is a valid positive integer.
 UPDATE credit_pool
 SET free_units = free_units - :units
 WHERE tenant_id = :tenant_id
@@ -459,19 +459,19 @@ INSERT INTO credit_allocation (
     :units, :units, 0, 0, 0
 );
 
--- Tiếp theo: chuyển trạng thái phê duyệt, ghi ledger,
--- hoàn tất idempotency và ghi outbox, rồi mới COMMIT.
+-- Next: transition approval state, write ledger,
+-- complete idempotency and write outbox, then COMMIT.
 ~~~
 
-Mỗi `SELECT` bắt buộc phải tìm thấy đúng đối tượng; mỗi `UPDATE` phải trả đúng một hàng. Nếu thiếu pool, thiếu quota, hết ngân sách hoặc vượt hạn mức, toàn bộ transaction phải rollback. Không được bỏ qua số hàng ảnh hưởng và vẫn tạo allocation.
+Each `SELECT` must find the exact object; each `UPDATE` must return exactly one row. If the pool is missing, quota is missing, budget is exhausted, or quota is exceeded, the entire transaction must roll back. Never ignore affected row counts and proceed to create an allocation.
 
-Nếu bước cập nhật quota thất bại sau khi nguồn chung đã bị trừ, rollback sẽ khôi phục cả nguồn chung. Nếu insert allocation vi phạm unique của `command_ref`, rollback cũng phải hủy mọi thay đổi số dư trước đó.
+If the quota update fails after deducting from the shared pool, rollback restores the shared pool as well. If inserting the allocation violates the unique constraint on `command_ref`, rollback must likewise undo all prior balance changes.
 
-Trong Java, không bắt exception rồi trả kết quả thất bại bình thường bên trong transaction nếu việc đó khiến framework commit phần thay đổi đã thực hiện. Cơ chế báo lỗi phải thật sự đánh dấu rollback hoặc thoát khỏi ranh giới transaction bằng exception phù hợp.
+In Java, never catch an exception and return a normal failure result inside a transaction if doing so causes the framework to commit changes already made. Error handling must genuinely mark rollback or exit the transaction boundary with an appropriate exception.
 
-### 8.3. Phác thảo tầng lệnh Java
+### 8.3. Java command-layer sketch
 
-Đây là mã giả để thể hiện trách nhiệm và thứ tự; các repository là thành phần phải được triển khai theo cùng một giao thức khóa:
+This is pseudocode illustrating responsibilities and ordering; repositories must be implemented under the same locking protocol:
 
 ~~~java
 AllocationResult allocate(Actor actor, AllocateCommand cmd, String key) {
@@ -506,14 +506,14 @@ AllocationResult allocate(Actor actor, AllocateCommand cmd, String key) {
             tenant, pool.id(), cmd.beneficiaryId()
         );
 
-        // Lấy thời gian sau khi đã chờ các khóa cần thiết.
+        // Read time after acquiring required locks.
         Instant decisionTime = databaseClock.currentInstant();
         policy.requireAllocationAllowed(
             pool, quota, approval, cmd, decisionTime
         );
 
-        pools.decreaseFreeOrFail(pool, cmd.units());       // đúng 1 hàng
-        quotas.increaseAllocatedOrFail(quota, cmd.units()); // đúng 1 hàng
+        pools.decreaseFreeOrFail(pool, cmd.units());       // exactly 1 row
+        quotas.increaseAllocatedOrFail(quota, cmd.units()); // exactly 1 row
 
         Allocation allocation = allocations.insert(
             pool, cmd.beneficiaryId(), cmd.commandRef(), cmd.units()
@@ -530,62 +530,62 @@ AllocationResult allocate(Actor actor, AllocateCommand cmd, String key) {
 }
 ~~~
 
-`lockAndRequireAllocationPermission` và các tên tương tự biểu diễn cam kết đồng bộ, không phải chỉ là cách đặt tên. Nếu adapter thực tế chỉ đọc dữ liệu không khóa, bảo đảm của thiết kế chưa được thực hiện.
+`lockAndRequireAllocationPermission` and similar names represent synchronization commitments, not mere naming conventions. If the real adapter performs an unlocked read, the design's guarantee is not upheld.
 
-Ranh giới transaction phải được gọi qua cơ chế có hiệu lực của framework đang sử dụng. Ví dụ trong một số cấu hình Spring dựa trên proxy, gọi nội bộ một phương thức `@Transactional` từ cùng đối tượng không đi qua proxy. Cần kiểm chứng transaction thực sự bao trùm toàn bộ thay đổi.
+Transaction boundaries must be invoked through an effective mechanism of the framework in use. For example, in some proxy-based Spring configurations, calling a `@Transactional` method internally from the same object bypasses the proxy. Verify that the transaction genuinely spans all changes.
 
-### 8.4. Chọn cơ chế đồng thời phù hợp
+### 8.4. Choosing an appropriate concurrency mechanism
 
-| Cơ chế | Điều kiện để đúng | Điểm cần lưu ý |
+| Mechanism | Condition for correctness | Caveats |
 | --- | --- | --- |
-| Khóa bi quan trên pool và quota | Mọi đường ghi tuân thủ thứ tự khóa | Dễ lập luận, có thể nghẽn trên pool nóng |
-| Cập nhật có điều kiện | Mọi cập nhật liên quan nằm cùng transaction, kiểm tra số hàng | Một câu `UPDATE` thành công chưa chứng minh cả nghiệp vụ đã đúng |
-| Optimistic locking bằng version | Kiểm tra version trên mọi dữ liệu cần bảo vệ và xử lý retry toàn lệnh | Kiểm tra chỉ version của allocation không bảo vệ pool dùng chung |
-| Isolation serializable | Ranh giới transaction đầy đủ, xử lý serialization failure đúng | Không thay thế phân quyền, phê duyệt và idempotency |
+| Pessimistic locking on pool and quota | All write paths follow lock order | Easy to reason about; may bottleneck on hot pools |
+| Conditional updates | All related updates in one transaction, checking row counts | One successful `UPDATE` does not prove the whole business operation is valid |
+| Optimistic locking via version | Check version on all protected data and retry entire command | Checking only allocation version does not protect a shared pool |
+| Serializable isolation | Complete transaction boundaries, proper serialization-failure handling | Does not replace authorization, approval, or idempotency |
 
-Mô hình khóa pool trong bài có thể triển khai với PostgreSQL Read Committed khi tất cả đường ghi tuân thủ giao thức và các điều kiện quan trọng được đọc lại dưới khóa. Nếu đổi isolation hoặc bỏ khóa để tối ưu, phải phân tích lại các tương tác.
+The pool-locking model in this lesson can be implemented under PostgreSQL Read Committed when all write paths follow the protocol and critical conditions are re-read under locks. If you change isolation levels or remove locks for optimization, re-analyze all interactions.
 
-Với deadlock hoặc lỗi serialization, retry toàn transaction theo chính sách có giới hạn. Không chỉ chạy lại câu lệnh cuối. Các side effect ra ngoài cơ sở dữ liệu phải được trì hoãn hoặc có giao thức chống lặp; nếu không, retry transaction có thể gửi trùng thông báo hoặc cấp trùng ở hệ thống ngoài.
+On deadlocks or serialization failures, retry the entire transaction under a bounded policy. Do not re-run only the last statement. Side effects outside the database must be deferred or have deduplication protocols; otherwise transaction retries could send duplicate notifications or duplicate grants in external systems.
 
-## 9. Idempotency: một yêu cầu, một hiệu ứng
+## 9. Idempotency: one request, one effect
 
-### 9.1. Timeout không chứng minh giao dịch thất bại
+### 9.1. Timeouts do not prove a transaction failed
 
-Kịch bản điển hình:
+Typical scenario:
 
 ~~~text
-Client gửi lệnh cấp 120 credit.
-Server commit thành công.
-Kết nối đứt trước khi client nhận response.
-Client gửi lại lệnh.
+Client sends command to allocate 120 credits.
+Server commits successfully.
+Connection drops before client receives the response.
+Client resends the command.
 ~~~
 
-Nếu request thứ hai luôn tạo allocation mới, người nhận có 240 credit. Nếu client không được retry, một lỗi mạng có thể khiến họ không biết thao tác đã thành công hay chưa.
+If the second request always creates a new allocation, the recipient gets 240 credits. If the client is disallowed from retrying, a network glitch can leave them uncertain whether the operation succeeded.
 
-Idempotency cho phép gửi lại cùng một ý định mà không tạo thêm hiệu ứng nghiệp vụ đã commit.
+Idempotency allows re-sending the same intent without producing additional committed business effects.
 
-### 9.2. Phạm vi khóa và request fingerprint
+### 9.2. Key scope and request fingerprint
 
-Một phạm vi khóa hợp lý cho ví dụ:
+A reasonable key scope for the example:
 
 ~~~text
 (tenant_id, actor_id, operation_version, idempotency_key)
 ~~~
 
-Trong phạm vi đó, server lưu:
+Within that scope, the server stores:
 
-- Hash của nội dung yêu cầu đã được chuẩn hóa.
-- Định danh request và allocation đã tạo.
-- Mã HTTP và nội dung phản hồi nghiệp vụ cần phát lại.
-- Thời điểm xử lý và dữ liệu liên kết phục vụ truy vết.
+- Hash of the canonicalized request contents.
+- Request identifier and created allocation.
+- HTTP status and business response body to replay.
+- Processing timestamp and linkage data for tracing.
 
-Hash phải bao gồm các trường ảnh hưởng hiệu ứng: pool, người nhận, lượng credit, `commandRef` và nội dung nghiệp vụ khác. Cần quy định rõ thứ tự trường, giá trị mặc định và cách biểu diễn số; không lấy hash của JSON thô phụ thuộc khoảng trắng hoặc thứ tự thuộc tính.
+The hash must include fields affecting the outcome: pool, recipient, credit amount, `commandRef`, and other business fields. Explicitly specify field ordering, defaults, and numeric formatting; do not hash raw JSON that depends on whitespace or property ordering.
 
-Nếu `reason` là phần được ghi vào allocation và audit, hãy đưa dạng chuẩn hóa của nó vào fingerprint. Không để một lần retry thay lý do của hiệu ứng đã commit.
+If `reason` is recorded into the allocation and audit, include its canonical form in the fingerprint. Do not let a retry alter the reason of an already-committed effect.
 
-Cùng key, khác fingerprint phải bị từ chối, chẳng hạn `409 IDEMPOTENCY_KEY_REUSED`. Không thực hiện nội dung mới dưới key cũ.
+Same key with a different fingerprint must be rejected, such as `409 IDEMPOTENCY_KEY_REUSED`. Never execute new content under an old key.
 
-### 9.3. Bản ghi idempotency bền vững
+### 9.3. Durable idempotency records
 
 ~~~sql
 CREATE TABLE credit_idempotency (
@@ -610,82 +610,82 @@ CREATE TABLE credit_idempotency (
 );
 ~~~
 
-Trong thiết kế một transaction của bài, bản ghi được insert trước thay đổi nghiệp vụ và hoàn tất response trước commit:
+In this lesson's single-transaction design, the record is inserted before business mutations and the response is populated before commit:
 
-1. Thử `INSERT ... ON CONFLICT DO NOTHING` theo khóa phạm vi.
-2. Nếu insert thành công, transaction này là chủ xử lý.
-3. Nếu đã có bản ghi, đọc và khóa bản ghi đó, so fingerprint, rồi phát lại kết quả đã hoàn tất.
-4. Nếu có hai transaction cùng key, unique constraint làm transaction sau chờ quyết định của transaction trước.
-5. Nếu transaction trước rollback, không còn một hiệu ứng cấp phát đã commit gắn với lần thử đó.
-6. Nếu transaction trước commit, transaction sau thấy kết quả đã lưu.
+1. Attempt `INSERT ... ON CONFLICT DO NOTHING` by the scope key.
+2. If the insert succeeds, this transaction owns processing.
+3. If a record already exists, read and lock it, compare fingerprints, and replay the completed result.
+4. If two transactions arrive with the same key, the unique constraint makes the second wait for the first's decision.
+5. If the first transaction rolls back, no committed allocation effect remains tied to that attempt.
+6. If the first transaction commits, the second observes the stored result.
 
-Ở PostgreSQL Read Committed, bước đọc sau insert xung đột nên là một câu lệnh tiếp theo để có snapshot mới. Với isolation khác, cần xử lý khả năng lỗi serialization theo cơ chế đã chọn.
+Under PostgreSQL Read Committed, the read after an insert conflict should be a subsequent statement so it sees a fresh snapshot. Under other isolation levels, handle potential serialization failures according to the chosen mechanism.
 
-Không commit một hàng chưa có response rồi xử lý cấp phát ở transaction rời mà vẫn dùng thiết kế này. Nếu chọn xử lý bất đồng bộ, cần một state machine request riêng với trạng thái, cơ chế nhận việc và khôi phục; đó là thiết kế khác.
+Do not commit a row without a response and process the allocation in a separate transaction while still using this design. If choosing asynchronous processing, design a dedicated request state machine with statuses, claiming, and recovery; that is a different architecture.
 
-Một hàng idempotency đã commit mà không có kết quả hoàn chỉnh là vi phạm quy ước của luồng đồng bộ. Không tự xem nó là quyền cấp lại; phải chặn và điều tra hoặc khôi phục bằng quy trình đã thiết kế.
+A committed idempotency row without a complete result violates the synchronous flow's contract. Do not treat it as permission to allocate again; block it and investigate or recover through a designed procedure.
 
-Trong ví dụ này, **kết quả thành công** được lưu cùng hiệu ứng. Lỗi kiểm tra nghiệp vụ làm rollback cả bản ghi mới. Vì vậy, một lần thử lại sau khi điều kiện thay đổi có thể được đánh giá lại. Nếu sản phẩm muốn phát lại cả lỗi xác định, phải quy định thêm thời điểm và cách lưu lỗi; không hứa mọi response đều được ghi nhớ khi thiết kế chỉ lưu thành công.
+In this example, **successful outcomes** are stored alongside the effect. Business validation errors roll back the new record as well. Consequently, a retry after conditions change may be re-evaluated. If a product wants to replay deterministic errors too, specify when and how errors are stored; do not promise every response is remembered when the design only stores successes.
 
-### 9.4. Khóa HTTP và danh tính nghiệp vụ giải quyết hai lớp khác nhau
+### 9.4. HTTP keys and business identities solve two different layers
 
-Idempotency key xử lý retry của một client trong phạm vi đã định. Nó không chứng minh một người được phép tạo lần cấp mới.
+An idempotency key handles retries from a client within a defined scope. It does not prove a user is allowed to create a new grant.
 
-Ví dụ cùng một yêu cầu đã duyệt bị gửi qua hai actor khác nhau hoặc hai key khác nhau. Hai hàng idempotency đều có thể hợp lệ, nhưng chỉ được có một allocation cho `commandRef` đó. Cần kết hợp:
+For instance, the same approved request is submitted by two different actors or with two different keys. Both idempotency rows may be valid, yet only one allocation may exist for that `commandRef`. Combine:
 
-- Unique của định danh nghiệp vụ.
-- Chuyển trạng thái phê duyệt một lần.
-- Điều kiện hạn mức và nguồn ngân sách.
-- Kiểm tra nội dung của lệnh đã được duyệt.
+- Uniqueness of the business identifier.
+- One-time approval state transition.
+- Quota and budget conditions.
+- Verification of the approved command's contents.
 
-Trong mô hình một lệnh cho một allocation, xung đột `commandRef` phải rollback transaction mới. API có thể trả `409 COMMAND_ALREADY_ALLOCATED`, hoặc trả kết quả cũ nếu xác minh đầy đủ rằng đó là cùng lệnh và actor được đọc kết quả. Không bắt unique violation rồi tiếp tục dùng transaction PostgreSQL đang ở trạng thái lỗi.
+In a one-command-to-one-allocation model, a `commandRef` conflict must roll back the new transaction. The API can return `409 COMMAND_ALREADY_ALLOCATED`, or return the previous result if it fully verifies that it is the same command and the actor is authorized to read the result. Never catch a unique violation and continue using a PostgreSQL transaction that is in an aborted state.
 
-Khóa có thời hạn lưu cũng phải được thiết kế cẩn thận. Sau khi xóa bản ghi idempotency, một key cũ có thể xuất hiện như mới. Vì vậy không được xóa luôn bằng chứng duy nhất ngăn thực hiện lại quyền lợi nghiệp vụ còn hiệu lực. Danh tính nghiệp vụ và dấu đã tiêu thụ phê duyệt cần tồn tại theo vòng đời phù hợp của chương trình cấp phát.
+Key retention must also be designed carefully. After purging idempotency records, an old key can appear brand new. Therefore, never delete the sole proof preventing re-execution of an entitlement that is still valid. Business identities and consumed-approval markers must persist for the appropriate lifecycle of the allocation program.
 
-### 9.5. Phát lại kết quả vẫn cần phân quyền
+### 9.5. Replaying results still requires authorization
 
-Không tra key rồi trả response trước mọi kiểm tra quyền. Người dùng có thể đã bị thu hồi quyền hoặc chuyển tổ chức.
+Do not look up a key and return the response before performing permission checks. The user may have had permissions revoked or changed organizations.
 
-Một lần retry cần xác thực actor, tenant và quyền đọc kết quả tại thời điểm hiện tại. Nếu chính sách cho phép đọc lịch sử giao dịch đã tạo sau khi mất quyền cấp mới, quyền lịch sử đó phải được mô hình hóa riêng. Phát lại kết quả không được tạo thêm hiệu ứng hoặc khôi phục một quyền đã mất.
+A retry must verify the actor, tenant, and read permission for the result at the current time. If policy allows reading historical transactions created before losing allocation permission, model that history permission separately. Replaying a result must never create additional effects or restore a lost permission.
 
-## 10. Ledger, outbox và đối soát
+## 10. Ledger, outbox, and reconciliation
 
-### 10.1. Ghi bằng chứng cùng transaction
+### 10.1. Recording evidence in the same transaction
 
-Ledger biểu diễn các chuyển credit giữa tài khoản hoặc trạng thái. Một lần cấp 120 có thể được mô hình hóa:
+A ledger represents credit movements between accounts or states. An allocation of 120 can be modeled as:
 
 ~~~text
 Transfer:
   source = pool.free
   destination = allocation.available
   units = 120
-  tenant, pool, epoch, unit = cùng một phạm vi
+  tenant, pool, epoch, unit = same scope
   business_reference = commandRef
-  actor = người hoặc service đã thực hiện
+  actor = executing user or service
 ~~~
 
-Nguồn giảm và đích tăng cùng lượng. Nếu triển khai theo bút toán cân đối, cần định nghĩa dấu và tổng cân đối nhất quán; không để mỗi handler tự chọn cách ghi.
+The source decreases and destination increases by the same amount. If implementing balanced double-entry entries, define signs and balance-sum rules consistently; do not let each handler choose its own format.
 
-Ledger phục vụ bằng chứng nên có các đặc điểm:
+An evidentiary ledger should have these properties:
 
-- Không sửa hoặc xóa lịch sử để “sửa số dư”; dùng bút toán bù có tham chiếu.
-- Gắn định danh nghiệp vụ, allocation, actor, tenant và phiên bản chính sách cần truy vết.
-- Có khóa duy nhất phù hợp để một chuyển động không bị ghi lặp.
-- Được ghi cùng transaction với số dư được vật chất hóa.
+- Never modify or delete history to "fix balances"; use referencing offsetting entries.
+- Attach business identifier, allocation, actor, tenant, and policy version needed for tracing.
+- Have appropriate unique keys so one movement cannot be recorded twice.
+- Be written in the same transaction as materialized balances.
 
-Không cần lưu access token, thông tin bí mật hoặc toàn bộ payload chứa dữ liệu không cần thiết trong audit log.
+There is no need to store access tokens, secrets, or entire payloads containing unnecessary data in audit logs.
 
-### 10.2. Sự kiện không được đi trước commit
+### 10.2. Events must not precede commit
 
-Sai lầm thường gặp là phát `CreditAllocated` trước khi commit. Consumer có thể mở quyền sử dụng trong khi transaction cấp phát sau đó rollback.
+A common mistake is emitting `CreditAllocated` before commit. Consumers might unlock usage rights while the allocation transaction subsequently rolls back.
 
-Nếu cần gửi sự kiện ra broker, ghi outbox cùng transaction. Worker phát sự kiện sau commit và có thể phát lại khi retry. Consumer phải xử lý trùng theo event ID hoặc định danh nghiệp vụ trước khi tạo hiệu ứng.
+If events must go to a broker, write to an outbox in the same transaction. A worker publishes events after commit and may redeliver on retry. Consumers must deduplicate by event ID or appropriate business identifier before applying effects.
 
-Outbox hỗ trợ chuyển giao sự kiện đáng tin cậy, không tự làm cho toàn bộ hệ thống phân tán có “exactly once”. Nếu cấp credit ở một nhà cung cấp khác, cần giao thức riêng để liên kết lệnh, idempotency ở phía nhận và phục hồi khi kết quả không rõ ràng.
+An outbox supports reliable event delivery, not "exactly once" across the entire distributed system. If granting credits at an external provider, use a dedicated protocol for command correlation, receiver-side idempotency, and recovery when outcomes are ambiguous.
 
-### 10.3. Đối soát theo cùng phạm vi
+### 10.3. Reconciling within the same scope
 
-Các kiểm tra đối soát tối thiểu cho một pool:
+Minimum reconciliation checks for a pool:
 
 ~~~text
 pool.capacity_units
@@ -696,19 +696,19 @@ pool.capacity_units
 
 quota.allocated_units
   = SUM(available_units + reserved_units + spent_units)
-    theo đúng pool và beneficiary
+    for the exact pool and beneficiary
 
 allocation.granted_units
   = available_units + reserved_units + spent_units + returned_units
 ~~~
 
-Đọc các bảng trong một snapshot nhất quán để tránh báo sai do giao dịch đang commit giữa những lần đọc. Các truy vấn `SUM` cũng phải dùng kiểu đủ lớn để không tràn khi tổng nhiều hàng.
+Read the tables in a consistent snapshot to avoid false alarms from transactions committing between reads. `SUM` queries must also use wide enough types so summing many rows does not overflow.
 
-Đối soát là lớp phát hiện, không thay cho transaction bảo vệ lúc cấp. Nếu phát hiện sai lệch, không tự điều chỉnh giảm credit của người dùng để làm phương trình đẹp lại. Cần dừng hoặc hạn chế đường ghi có lỗi theo quy trình, xác định nguồn sai lệch và ghi điều chỉnh có thẩm quyền.
+Reconciliation is a detection layer, not a substitute for transaction protection during allocation. If discrepancies are found, do not automatically adjust a user's credits downward just to make the equation look clean. Follow a procedure to halt or restrict the faulty write path, identify the root discrepancy, and record an authorized adjustment.
 
-## 11. Thiết kế hợp đồng API và lỗi
+## 11. Designing API and error contracts
 
-Response thành công nên cho biết allocation cụ thể đã tạo, lượng credit, đơn vị và kỳ. Không chỉ trả một số dư tổng dễ bị hiểu là dữ liệu luôn mới nhất.
+Success responses should identify the specific allocation created, credit units, unit code, and period. Do not return only a total balance that is easily mistaken for always-current state.
 
 ~~~json
 {
@@ -722,167 +722,167 @@ Response thành công nên cho biết allocation cụ thể đã tạo, lượng
 }
 ~~~
 
-Nếu response gốc chứa số dư sau cấp, response được phát lại phản ánh thời điểm giao dịch gốc. Muốn xem số dư hiện tại, client gọi API đọc phù hợp.
+If the original response includes post-allocation balances, a replayed response reflects the time of the original transaction. To inspect current balances, the client calls the appropriate read API.
 
-Một hợp đồng lỗi minh họa:
+An illustrative error contract:
 
-| Tình huống | Phản hồi gợi ý | Hiệu ứng nghiệp vụ |
+| Scenario | Suggested response | Business effect |
 | --- | --- | --- |
-| Số lượng sai định dạng hoặc ngoài miền | `400 INVALID_UNITS` | Không có |
-| Không được phép truy cập đối tượng | `403` hoặc `404` theo chính sách che giấu tồn tại | Không có |
-| Pool đóng hoặc hết hạn | `409 POOL_NOT_ALLOCATABLE` | Không có |
-| Không đủ nguồn hoặc vượt hạn mức | `409 INSUFFICIENT_CREDIT` / `QUOTA_EXCEEDED` | Rollback toàn bộ |
-| Phê duyệt không còn hợp lệ | `409 APPROVAL_NOT_USABLE` | Rollback toàn bộ |
-| Cùng key, khác nội dung | `409 IDEMPOTENCY_KEY_REUSED` | Không thực hiện nội dung mới |
-| Lệnh nghiệp vụ đã được dùng | `409 COMMAND_ALREADY_ALLOCATED` hoặc phát lại có kiểm tra quyền | Không cấp thêm |
-| Không rõ kết quả do mất kết nối | Client retry cùng key và cùng nội dung | Tra hoặc hoàn tất đúng một hiệu ứng |
+| Malformed or out-of-range units | `400 INVALID_UNITS` | None |
+| Unauthorized object access | `403` or `404` per existence-hiding policy | None |
+| Pool closed or expired | `409 POOL_NOT_ALLOCATABLE` | None |
+| Insufficient budget or quota exceeded | `409 INSUFFICIENT_CREDIT` / `QUOTA_EXCEEDED` | Full rollback |
+| Approval no longer valid | `409 APPROVAL_NOT_USABLE` | Full rollback |
+| Same key, different content | `409 IDEMPOTENCY_KEY_REUSED` | Does not execute new content |
+| Business command already used | `409 COMMAND_ALREADY_ALLOCATED` or authorized replay | No extra grant |
+| Unknown result due to dropped connection | Client retries with same key and content | Resolves or completes exactly one effect |
 
-Đây là quy ước cho API ví dụ, không phải ánh xạ bắt buộc cho mọi hệ thống. Cần thống nhất ý nghĩa với client và không tiết lộ số dư hoặc sự tồn tại của đối tượng ngoài phạm vi quyền.
+This is a convention for the example API, not a mandatory mapping for every system. Agree on semantics with clients and avoid leaking balances or object existence outside authorized scope.
 
-Với batch allocation, phải định nghĩa rõ toàn bộ batch là nguyên tử hay từng dòng có kết quả riêng. Nếu xử lý từng dòng độc lập, mỗi dòng cần định danh nghiệp vụ và cơ chế chống lặp; retry cả batch không được cấp lại các dòng đã thành công.
+For batch allocations, explicitly define whether the entire batch is atomic or each line has an individual outcome. If lines are processed independently, each line needs its own business identifier and deduplication mechanism; retrying the whole batch must not re-allocate lines that already succeeded.
 
-## 12. Kiểm thử các tình huống tấn công logic
+## 12. Testing logic-attack scenarios
 
-Kiểm thử cần quan sát cả response và trạng thái đã commit. Một mã lỗi đúng nhưng nguồn chung đã bị trừ vẫn là thất bại.
+Tests must inspect both the response and committed state. Returning the right error code while the shared pool was still deducted is still a failure.
 
-### 12.1. Dữ liệu và quyền
+### 12.1. Data and authorization
 
-| Ca kiểm thử | Cách thực hiện | Kết quả cần chứng minh |
+| Test case | How to exercise | Result to prove |
 | --- | --- | --- |
-| Cấp số âm, 0, số lẻ, ngoài miền | Gửi trực tiếp payload, không qua giao diện | Từ chối; không tạo allocation hoặc ledger |
-| Tràn số | Dùng giá trị sát giới hạn kiểu, thử cộng vượt cap | Không wrap-around, không cấp credit ngoài chính sách |
-| Sửa pool sang tenant khác | Actor tenant A gọi pool tenant B | Không truy cập hoặc thay đổi dữ liệu tenant B |
-| Sửa người nhận sang tenant khác | Giữ pool hợp lệ nhưng đổi beneficiary | Từ chối trước hiệu ứng; không tự tạo quota cho người ngoài |
-| Tự nhận role hoặc phê duyệt | Thêm `actorRole`, `approved`, `skipApproval` | Không làm thay đổi quyết định của server |
-| Tự cấp khi bị cấm | Người phân bổ đặt beneficiary là chính mình | Bị chặn theo quan hệ actor–beneficiary |
-| Sửa yêu cầu sau duyệt | Đổi lượng, pool hoặc người nhận | Phê duyệt cũ không sử dụng được |
-| Chia nhỏ để né ngưỡng | Gửi nhiều lệnh dưới ngưỡng trong một kỳ | Áp dụng tổng tích lũy nếu chính sách yêu cầu |
-| Phát lại sau mất quyền | Hoàn tất giao dịch rồi thu hồi quyền trước retry | Không cấp thêm; quyền đọc lịch sử theo chính sách |
+| Negative, zero, fractional, out-of-range units | Send payload directly, bypassing UI | Rejected; no allocation or ledger created |
+| Integer overflow | Use values near type bounds, try overflowing cap | No wrap-around, no out-of-policy credit grant |
+| Switch pool to another tenant | Tenant A actor calls tenant B pool | Neither accesses nor modifies tenant B data |
+| Switch recipient to another tenant | Keep valid pool but swap beneficiary | Rejected before effects; does not auto-create quota for outsider |
+| Self-assert role or approval | Add `actorRole`, `approved`, `skipApproval` | Does not alter server decision |
+| Self-allocate when forbidden | Allocator sets beneficiary to themselves | Blocked per actor–beneficiary relationship |
+| Modify request after approval | Change units, pool, or recipient | Old approval cannot be used |
+| Split requests to evade threshold | Send multiple commands below threshold in one period | Cumulative total enforced if policy requires |
+| Replay after losing permission | Complete transaction then revoke permission before retry | No extra allocation; history access follows policy |
 
-### 12.2. Đồng thời và yêu cầu trùng
+### 12.2. Concurrency and duplicate requests
 
-Dùng cơ sở dữ liệu thật có hành vi khóa như môi trường triển khai. Mock repository thường không tái hiện được race condition.
+Use a real database with the same locking behavior as production. Mock repositories usually cannot reproduce race conditions.
 
-**Ca A — Hai key khác nhau tranh chấp nguồn chung**
+**Case A — Two different keys contending for the shared pool**
 
 ~~~text
-Ban đầu:
+Initial:
   Pool: capacity = 100, free = 100
-  Hai người nhận: quota đủ lớn
-  Hai commandRef khác nhau, mỗi lệnh cấp 80
+  Two recipients: quotas sufficiently large
+  Two distinct commandRefs, each allocating 80
 
-Chạy hai transaction đồng thời.
+Run two transactions concurrently.
 
-Kỳ vọng:
-  Đúng một lệnh cấp thành công.
-  Lệnh kia thất bại do nguồn chỉ còn 20.
-  Tổng allocation = 80.
+Expected:
+  Exactly one allocation succeeds.
+  The other fails because only 20 remains.
+  Total allocated = 80.
   free = 20.
-  Không còn ledger hoặc outbox của lệnh bị rollback.
+  No ledger or outbox remnants from the rolled-back command.
 ~~~
 
-**Ca B — Một người nhận tranh chấp hạn mức**
+**Case B — One recipient contending for quota**
 
 ~~~text
-Ban đầu:
-  Pool: free = 1.000
-  Người nhận: cap = 100, allocated = 0
-  Hai lệnh khác nhau, mỗi lệnh cấp 80
+Initial:
+  Pool: free = 1,000
+  Recipient: cap = 100, allocated = 0
+  Two distinct commands, each allocating 80
 
-Kỳ vọng:
-  Đúng một allocation 80.
+Expected:
+  Exactly one allocation of 80.
   quota.allocated = 80.
   pool.free = 920.
-  Lệnh thất bại không làm nguồn giảm thêm.
+  Failed command causes no additional pool reduction.
 ~~~
 
-**Ca C — Cùng key, cùng nội dung**
+**Case C — Same key, same content**
 
-Gửi nhiều request song song với cùng actor, tenant, operation, key và fingerprint. Sau khi xử lý hoặc retry các lỗi tạm thời theo hợp đồng:
+Send multiple parallel requests with the same actor, tenant, operation, key, and fingerprint. After handling or retrying transient errors per contract:
 
-- Chỉ có một allocation đã commit.
-- Chỉ có một hiệu ứng ledger cho lần cấp.
-- Mọi kết quả thành công trỏ cùng allocation.
-- Nguồn và quota chỉ thay đổi một lần.
+- Only one allocation is committed.
+- Only one ledger effect exists for the grant.
+- All successful responses point to the same allocation.
+- Pool and quota change only once.
 
-**Ca D — Cùng key, khác nội dung**
+**Case D — Same key, different content**
 
-Cho hai request tranh chấp cùng key nhưng khác người nhận hoặc lượng credit. Chỉ một fingerprint được gắn với hiệu ứng thành công; request có nội dung khác bị xung đột. Không có lần cấp thứ hai.
+Have two requests contend on the same key with different recipients or credit amounts. Only one fingerprint attaches to a successful effect; the request with differing content hits a conflict. No second grant occurs.
 
-**Ca E — Khác key, cùng commandRef**
+**Case E — Different keys, same commandRef**
 
-Gửi cùng lệnh đã duyệt với hai key, có thể qua hai actor đều có quyền. Kết quả phải chỉ có một allocation; phê duyệt chỉ được tiêu thụ một lần.
+Submit the same approved command with two keys, potentially via two authorized actors. The result must be a single allocation; approval is consumed only once.
 
-**Ca F — Phê duyệt hoặc pool thay đổi khi đang chờ**
+**Case F — Approval or pool changes while waiting**
 
-Cho lệnh cấp chờ khóa, rồi đóng pool hoặc làm hết hạn quyết định theo giao thức phù hợp. Khi lệnh lấy được các khóa cần thiết, nó phải đánh giá trạng thái và thời gian hiện tại theo chính sách, không dùng kết quả kiểm tra cũ trước lúc chờ.
+Make an allocation command wait on a lock, then close the pool or expire the decision via the appropriate protocol. Once the command acquires the required locks, it must evaluate current state and time per policy, not stale pre-wait check results.
 
-Dùng barrier hoặc latch để điều khiển các transaction đi đến điểm tranh chấp. Chỉ chạy tuần tự hoặc dùng `sleep` ngẫu nhiên không đủ chứng minh cơ chế đồng thời đúng.
+Use barriers or latches to steer transactions to the contention point. Sequential runs or random `sleep` calls do not prove concurrency correctness.
 
-### 12.3. Lỗi giữa các bước và khôi phục
+### 12.3. Mid-step failures and recovery
 
-Chèn lỗi tại các điểm có ý nghĩa:
+Inject faults at meaningful points:
 
-1. Sau khi trừ pool nhưng trước cập nhật quota.
-2. Sau khi tăng quota nhưng trước insert allocation.
-3. Sau khi tạo allocation nhưng trước tiêu thụ phê duyệt.
-4. Sau khi ghi ledger nhưng trước hoàn tất idempotency.
-5. Sau khi commit nhưng trước khi client nhận response.
-6. Sau khi outbox gửi sự kiện nhưng trước khi đánh dấu đã gửi.
+1. After deducting the pool but before updating quota.
+2. After increasing quota but before inserting the allocation.
+3. After creating the allocation but before consuming approval.
+4. After writing the ledger but before completing idempotency.
+5. After commit but before the client receives the response.
+6. After the outbox publishes an event but before marking it sent.
 
-Với các điểm 1–4, toàn bộ transaction phải rollback: không có thay đổi số dư, allocation, phê duyệt hoặc sự kiện bền vững rời rạc.
+For points 1–4, the entire transaction must roll back: no orphaned balance change, allocation, approval, or durable event remains.
 
-Với điểm 5, retry cùng key phải trả lại allocation đã commit. Với điểm 6, consumer nhận trùng sự kiện nhưng không tạo trùng hiệu ứng.
+For point 5, retrying with the same key must return the committed allocation. For point 6, the consumer receives a duplicate event without producing duplicate effects.
 
-Ngoài ra, cho release và consume cùng tranh chấp một reservation; chỉ một nhánh được thắng. Thử reclaim đồng thời với reserve để chứng minh một credit không vừa bị trả về pool vừa được giữ chỗ cho người dùng.
+In addition, pit release and consume against each other on the same reservation; only one branch may win. Test reclaim concurrently with reserve to prove a credit cannot simultaneously return to the pool and be reserved for a user.
 
-### 12.4. Kiểm tra bất biến theo chuỗi hành động
+### 12.4. Sequence-based invariant testing
 
-Thay vì chỉ kiểm tra một endpoint riêng lẻ, có thể sinh chuỗi hành động:
+Instead of testing single endpoints in isolation, generate action sequences:
 
 ~~~text
 allocate → reserve → release → reserve → consume → reclaim
 ~~~
 
-Sau mỗi bước đã commit, kiểm tra:
+After each committed step, verify:
 
-- Mọi thành phần số dư không âm.
-- Phương trình bảo toàn đúng theo pool, kỳ và đơn vị.
-- Quota khớp tổng cam kết của người nhận và không vượt cap.
-- Không có hai allocation cho cùng danh tính nghiệp vụ.
-- Không có phê duyệt một lần được tiêu thụ nhiều lần.
-- Lệnh thất bại không để lại thay đổi dở dang.
+- All balance components are non-negative.
+- The conservation equation holds per pool, period, and unit.
+- Quotas match total recipient commitments and never exceed cap.
+- No two allocations share the same business identity.
+- No single-use approval is consumed multiple times.
+- Failed commands leave no partial changes.
 
-Đây là kiểm thử theo mô hình hoặc thuộc tính. Nó đặc biệt hữu ích khi một chuỗi thao tác hợp lệ riêng lẻ tạo ra kết quả sai sau khi kết hợp, chẳng hạn release lặp rồi reclaim phần credit đã được trả trước đó.
+This is model-based or property-based testing. It is especially useful when individually valid operations produce invalid states in combination, such as repeated release followed by reclaiming credits that were already returned.
 
-## 13. Lỗi thiết kế cần nhận ra khi review
+## 13. Design flaws to catch during review
 
-| Thiết kế có vấn đề | Vì sao gây rủi ro | Hướng sửa |
+| Problematic design | Why it creates risk | Fix |
 | --- | --- | --- |
-| UI khóa nút cấp thêm nhưng API vẫn nhận | Client không phải ranh giới tin cậy | Bảo vệ lệnh tại server và cơ sở dữ liệu |
-| Đọc số dư, kiểm tra rồi lưu giá trị mới | Có thể mất cập nhật khi đồng thời | Khóa hoặc conditional update trong transaction |
-| Chỉ khóa hàng allocation vừa tạo | Không bảo vệ pool và quota dùng chung | Đồng bộ trên tài nguyên bị tranh chấp |
-| Tách trừ pool và tạo allocation thành hai transaction | Lỗi ở giữa phá bảo toàn | Một transaction cho hiệu ứng cục bộ đầy đủ |
-| Cache Redis là bằng chứng chống lặp duy nhất | Cache mất hoặc key hết hạn có thể cấp lại | Bằng chứng bền vững cùng transaction với hiệu ứng |
-| Tin JWT role để duyệt mọi pool | Role không mô tả đủ quan hệ đối tượng hiện tại | Kiểm tra phạm vi pool, tenant và chính sách |
-| Unique chỉ theo idempotency key | Hai key mới vẫn dùng lại cùng quyền lợi | Bổ sung định danh nghiệp vụ và trạng thái phê duyệt |
-| Ghi audit hoặc phát sự kiện trước commit | Có bằng chứng hoặc tác vụ của giao dịch thất bại | Ledger cùng transaction, outbox cho hệ thống ngoài |
-| “Sửa” số dư bằng cách xóa lịch sử | Mất khả năng truy vết và phục hồi | Bút toán điều chỉnh có thẩm quyền |
-| Tối ưu bỏ khóa pool nhưng không đổi mô hình kiểm chứng | Tăng song song đồng thời bỏ mất điểm bảo vệ | Thiết kế lại cơ chế nguyên tử và kiểm thử race |
+| UI disables allocate button while API still accepts | Client is not a trust boundary | Enforce command rules on server and database |
+| Read balance, check, then store new value | Lost updates under concurrency | Lock or conditional update in a transaction |
+| Lock only the newly created allocation row | Leaves shared pool and quota unprotected | Synchronize on contended resources |
+| Split pool deduction and allocation creation into two transactions | Mid-way failure breaks conservation | Single transaction for complete local effects |
+| Redis cache as sole deduplication proof | Cache loss or key expiry enables re-allocation | Durable proof in the same transaction as the effect |
+| Trust JWT role to approve every pool | Role does not describe current object relationships | Check pool scope, tenant, and policy |
+| Uniqueness only on idempotency key | Two new keys still reuse the same entitlement | Add business identifier and approval state |
+| Write audit or emit event before commit | Leaves evidence or side effects of failed transactions | Ledger in transaction, outbox for external systems |
+| "Fix" balances by deleting history | Destroys traceability and recovery | Authorized adjustment entries |
+| Optimize by removing pool locks without changing verification model | Increases parallelism while dropping safety point | Redesign atomic mechanism and test for races |
 
-## 14. Tiêu chí hoàn thành một luồng cấp phát
+## 14. Completion criteria for an allocation flow
 
-Trước khi xem luồng credit allocation là đủ điều kiện triển khai, cần trả lời rõ:
+Before considering a credit allocation flow production-ready, clearly answer:
 
-- Credit thuộc tenant, đơn vị, kỳ và nguồn nào?
-- Công thức bảo toàn và công thức hạn mức là gì?
-- Actor được cấp trên đối tượng nào, cho ai và đến mức nào?
-- Nội dung phê duyệt có khớp chính xác lệnh đang thực hiện không?
-- Một lần cấp nghiệp vụ được định danh thế nào khi client đổi key?
-- Hai request tranh chấp nguồn hoặc quota bị tuần tự hóa ở đâu?
-- Nếu bất kỳ bước ghi nào thất bại, toàn bộ hiệu ứng có rollback không?
-- Mất response sau commit thì client tìm lại kết quả bằng cách nào?
-- Reserve, consume, release, reclaim và expiry có giữ cùng bất biến không?
-- Ledger, sự kiện và số dư có thể đối soát trong một snapshot nhất quán không?
+- Which tenant, unit, period, and source do the credits belong to?
+- What are the conservation and quota formulas?
+- On which objects, for whom, and up to what limit can the actor allocate?
+- Does the approval content match the exact command being executed?
+- How is a business allocation identified when the client changes keys?
+- Where are two requests contending for pool or quota serialized?
+- If any write step fails, do all effects roll back?
+- If a response is lost after commit, how does the client retrieve the outcome?
+- Do reserve, consume, release, reclaim, and expiry uphold the same invariants?
+- Can ledger, events, and balances be reconciled in a consistent snapshot?
 
-Điểm cốt lõi của cấp phát an toàn là mỗi lần cấp phải có **nguồn hợp lệ, người nhận hợp lệ, thẩm quyền hợp lệ và hiệu ứng nguyên tử có thể truy vết**. Idempotency giải quyết retry; định danh nghiệp vụ ngăn dùng lại cùng quyền lợi; transaction giữ các bất biến đúng khi nhiều thao tác cùng chạy.
+The essence of safe allocation is that every grant must have **a valid source, a valid recipient, valid authority, and an atomic, traceable effect**. Idempotency handles retries; business identifiers prevent reusing the same entitlement; transactions keep invariants true when multiple operations run concurrently.

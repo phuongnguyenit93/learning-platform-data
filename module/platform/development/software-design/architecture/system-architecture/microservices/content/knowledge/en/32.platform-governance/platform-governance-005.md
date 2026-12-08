@@ -1,119 +1,119 @@
-# Chính sách tự động hóa thay cho xét duyệt thủ công mọi thay đổi
+# Automated Policy Enforcement Instead of Manual Approval for Every Change
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong tổ chức phát triển microservices, số lượng thay đổi có thể tăng từ vài lần mỗi tuần lên hàng trăm hoặc hàng nghìn lần mỗi ngày: thay đổi source code, version container, cấu hình, feature flag, hạ tầng, quyền truy cập, database schema và các chính sách vận hành. Nếu **mọi thay đổi**, kể cả bản vá nhỏ đã có test và rollback, đều phải chờ một hội đồng hoặc người quản trị bấm “Approve”, quá trình phát hành trở thành hàng đợi phụ thuộc con người. Nhóm dễ hình thành các thói quen nguy hiểm: gộp nhiều thay đổi để giảm số lần xin duyệt, triển khai ngoài giờ để tránh tắc nghẽn, dùng quyền admin để đi đường tắt hoặc chỉ hoàn thành chứng từ sau khi deploy.
+In an organization developing microservices, change volume can grow from a few releases a week to hundreds or thousands of changes per day: source code edits, container versions, configuration updates, feature flags, infrastructure, access permissions, database schemas, and operational policies. If **every change**—even a small, tested, rollback-ready patch—must wait for a board or administrator to click "Approve," delivery turns into a human-dependent queue. Teams quickly develop risky habits: batching many changes together to reduce approval rounds, deploying off-hours to dodge bottlenecks, using admin credentials as shortcuts, or backfilling paperwork only after deploying.
 
-Tuy nhiên, bỏ toàn bộ kiểm soát thủ công cũng không phải giải pháp. Thay đổi liên quan tới dữ liệu nhạy cảm, chính sách IAM toàn tổ chức, giao dịch tài chính, migration không thể đảo ngược hoặc xóa tài nguyên quan trọng có thể cần xét duyệt có trách nhiệm và kế hoạch can thiệp.
+Yet removing all manual controls is not the answer either. Changes affecting sensitive data, organization-wide IAM policies, financial transactions, irreversible migrations, or deleting critical resources may require accountable review and intervention plans.
 
-Cách tiếp cận tốt hơn là **quản trị dựa trên chính sách được thực thi tự động (policy-as-code, automated guardrails)**, kết hợp kiểm tra trong CI/CD, bảo vệ ở hạ tầng, observability sau triển khai và phê duyệt theo rủi ro. Mục đích không phải giảm an toàn để tăng tốc, mà là làm cho những thay đổi đã biết cách kiểm chứng **được kiểm chứng nhất quán, nhanh và có bằng chứng**, đồng thời giữ sự chú ý của con người cho những quyết định thực sự cần phán đoán.
+A better approach is **governance through automatically enforced policies (policy-as-code, automated guardrails)**, combining CI/CD checks, infrastructure protections, post-deploy observability, and risk-based approvals. The goal is not to trade safety for speed, but to ensure verifiable changes are **checked consistently, rapidly, and with audit evidence**, reserving human attention for decisions that genuinely require judgment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao “phê duyệt tất cả” không đồng nghĩa với quản trị tốt.
-2. Phân loại thay đổi theo phạm vi ảnh hưởng, độ đảo ngược, dữ liệu, quyền và bằng chứng kiểm thử.
-3. Thiết kế đường phát hành chuẩn tự động và đường ngoại lệ cho thay đổi rủi ro cao.
-4. Viết chính sách đơn giản dưới dạng code, kiểm trong pull request, pipeline và admission.
-5. Gắn ownership, segregation of duties, least privilege và audit evidence vào quy trình.
-6. Phân biệt kiểm soát prevent/detect/respond và guardrail tổ chức/runtime.
-7. Dùng progressive delivery, health checks, SLO và rollback để giảm rủi ro thay đổi.
-8. Thiết kế quy trình break-glass và exceptions có thời hạn, chủ sở hữu và kiểm toán.
-9. Đo lead time, change failure rate, review bottleneck, policy violations và developer experience.
-10. Lập lộ trình áp dụng mà không biến “tự động hóa” thành một bộ máy chặn thay đổi mới.
+1. Explain why "approving everything" does not equal good governance.
+2. Classify changes by blast radius, reversibility, data sensitivity, permissions, and test evidence.
+3. Design an automated standard release path alongside an exception path for high-risk changes.
+4. Write simple policies as code enforced in pull requests, pipelines, and admission control.
+5. Embed ownership, segregation of duties, least privilege, and audit evidence into workflows.
+6. Distinguish preventive/detective/responsive controls and organizational vs. runtime guardrails.
+7. Use progressive delivery, health checks, SLOs, and rollbacks to reduce change risk.
+8. Design break-glass and exception processes with expiration dates, owners, and audits.
+9. Measure lead time, change failure rate, review bottlenecks, policy violations, and developer experience.
+10. Build an adoption roadmap without turning "automation" into a new change-blocking bureaucracy.
 
-Ngữ cảnh xuyên suốt là một tổ chức triển khai nhiều Java/Spring Boot microservices trên container/Kubernetes hoặc một nền tảng được quản lý. Các ví dụ YAML, Rego, CEL, shell và policy DSL mang tính minh họa; cần điều chỉnh cho công cụ, phiên bản và quy định nội bộ.
+The overarching context is an organization running multiple Java/Spring Boot microservices on containers/Kubernetes or a managed platform. The YAML, Rego, CEL, shell, and policy DSL snippets are illustrative and must be adapted to actual tools, versions, and internal regulations.
 
-## 2. Xét duyệt thủ công có những vai trò nào?
+## 2. What Roles Does Manual Approval Serve?
 
-Một bước approve có thể đang thực hiện nhiều mục đích khác nhau:
+A single approval step often conflates several distinct purposes:
 
-- **Xác nhận nhu cầu:** thay đổi này có đúng ưu tiên sản phẩm không?
-- **Review kỹ thuật:** code có đúng, an toàn, dễ bảo trì không?
-- **Kiểm soát chất lượng:** tests, migrations, compatibility đã pass chưa?
-- **Phân quyền:** ai được thay production và theo phạm vi nào?
-- **Quản trị thay đổi:** có lịch, owner, blast radius, rollback và truyền thông không?
-- **Compliance:** có bằng chứng thay đổi được ghi nhận và người chịu trách nhiệm không?
-- **Điều phối:** nhiều service/release có gây xung đột tài nguyên hoặc schema không?
-- **Phê duyệt rủi ro:** tổ chức có chấp nhận một quyết định khó đảo ngược không?
+- **Need confirmation:** does this change align with product priorities?
+- **Technical review:** is the code correct, safe, and maintainable?
+- **Quality control:** did tests, migrations, and compatibility checks pass?
+- **Authorization:** who is allowed to change production and within what scope?
+- **Change management:** are schedule, owner, blast radius, rollback, and communication ready?
+- **Compliance:** is the change recorded with accountable sign-off and evidence?
+- **Coordination:** do multiple services or releases conflict on resources or schemas?
+- **Risk acceptance:** does the organization accept a hard-to-reverse decision?
 
-Không nên thay tất cả mục đích trên bằng một nút “green pipeline”. Nhưng cũng không nhất thiết cần con người xem **từng lần chạy** nếu cùng một bộ tiêu chí đã được phê duyệt, công cụ thực thi và lưu bằng chứng đúng.
+You should not replace all of those with a single "green pipeline" button. Equally, humans do not need to inspect **every single run** once the exact criteria are approved, automated by tooling, and backed by reliable evidence.
 
-Ví dụ: nhóm Security có thể phê duyệt **chính sách** rằng “image phải được scan, có provenance, không chạy root và chỉ được lấy từ registry cho phép”. Mỗi deployment thỏa chính sách này có thể đi qua tự động. Nhóm Security không cần bấm approve mỗi ngày chỉ để xác nhận lại các điều kiện máy đã kiểm được.
+For example, Security can approve the **policy** that "images must be scanned, carry provenance, run non-root, and come only from approved registries." Every deployment meeting that policy can proceed automatically. Security does not need to click approve daily just to re-confirm machine-verifiable checks.
 
-## 3. Quản trị theo policy, không theo thói quen xin phép
+## 3. Policy-Driven Governance, Not Permission-Asking Habits
 
-### 3.1. Quy tắc và bằng chứng
+### 3.1. Rules and Evidence
 
-Một kiểm soát tốt có năm phần:
+A sound control has five elements:
 
-1. **Mục đích:** rủi ro nào cần ngăn, ví dụ public database hoặc container đặc quyền.
-2. **Quy tắc có thể kiểm:** điều kiện rõ, có thể đánh giá pass/fail và phiên bản.
-3. **Điểm thực thi:** PR, pipeline, admission, cloud policy hoặc runtime monitor.
-4. **Bằng chứng:** artifact/commit, test report, quyết định policy, identity và timestamp.
-5. **Hành động khi vi phạm:** block, cảnh báo, ngoại lệ có hạn, rollback, incident.
+1. **Intent:** what risk is prevented, such as public databases or privileged containers.
+2. **Verifiable rule:** explicit pass/fail conditions with versioning.
+3. **Enforcement point:** PR, pipeline, admission, cloud policy, or runtime monitor.
+4. **Evidence:** artifact/commit, test reports, policy decision, identity, and timestamp.
+5. **Violation action:** block, warn, time-bound exception, rollback, or incident.
 
-Nếu policy chỉ ghi “triển khai an toàn” thì khó tự động hóa. Một chính sách có thể kiểm là: “Mọi workload production phải khai báo resource requests/limits phù hợp lớp workload, không bật privileged container, chỉ dùng registry tin cậy, có owner và incident contact”.
+A policy stating "deploy securely" cannot be automated. A verifiable rule reads: "All production workloads must declare resource requests/limits suited to their workload class, disallow privileged containers, pull only from trusted registries, and list an owner and incident contact."
 
-### 3.2. Chính sách phải đúng với risk model
+### 3.2. Policies Must Fit the Risk Model
 
-Không phải mọi quy tắc có thể kiểm đều đáng block. Ví dụ đặt liveness threshold chung cho tất cả container có thể khiến một Java service startup chậm liên tục restart. Policy cần phân biệt critical services, batch jobs, GPU workloads hoặc legacy exceptions; không đặt một ngưỡng tùy tiện rồi gây outage trên toàn tổ chức.
+Not every checkable rule deserves to block deployments. Applying one tight liveness threshold to every container can cause slow-starting Java services to crash-loop endlessly. Policies must differentiate critical services, batch jobs, GPU workloads, and legacy exceptions—never enforce arbitrary uniform thresholds that trigger org-wide outages.
 
-### 3.3. Cân bằng
+### 3.3. Balance
 
-- **Mặc định an toàn:** golden paths, secure templates, restricted permissions.
-- **Tự động ở rủi ro thấp:** build/test/scan/deploy với audit trail.
-- **Can thiệp con người ở quyết định không tự động đánh giá được:** thay đổi pháp lý, dữ liệu, chính sách quyền, chuyển đổi tiền tệ hoặc migration không hồi phục.
-- **Phát hiện sau thay đổi:** SLO alerts, anomaly detection, drift và compliance scan.
-- **Khả năng xử lý ngoại lệ:** khi guardrail sai hoặc yêu cầu đặc biệt, có owner, expiry và review.
+- **Safe defaults:** golden paths, secure templates, restricted permissions.
+- **Automate low risk:** build/test/scan/deploy with audit trails.
+- **Human judgment where automation falls short:** legal, data, permission-policy, monetary, or irreversible migration changes.
+- **Post-change detection:** SLO alerts, anomaly detection, drift, and compliance scans.
+- **Exception handling:** when a guardrail misfires or a special need arises, track owner, expiry, and review.
 
-## 4. Tại sao “approve mọi thay đổi” có thể phản tác dụng?
+## 4. Why "Approve Every Change" Backfires
 
-Giả sử 20 teams mỗi team triển khai 8 lần/tuần. Một nhóm phê duyệt trung tâm phải xem 160 requests/tuần. Nếu mỗi request mất 10 phút, riêng thời gian đọc đã gần 27 giờ, chưa tính context switching, follow-ups và sự cố. Khi volume tăng, hai vấn đề xuất hiện:
+Suppose 20 teams deploy 8 times a week each. A central approval group faces 160 requests per week. At 10 minutes per request, reading alone takes nearly 27 hours—before accounting for context switching, follow-ups, and incidents. As volume grows, two problems emerge:
 
-- **Queueing delay:** thời gian từ code hoàn tất đến deploy phụ thuộc lịch người duyệt.
-- **Review fatigue:** reviewer thấy quá nhiều thay đổi quen thuộc, dễ bấm approve theo thói quen mà không thực sự giảm rủi ro.
+- **Queueing delay:** time from code completion to deploy depends on approvers' calendars.
+- **Review fatigue:** overwhelmed reviewers rubber-stamp familiar changes without actually reducing risk.
 
-Các hành vi phát sinh:
+Resulting dysfunctions:
 
-1. Gộp 20 commits thành một release lớn để xin duyệt một lần, tăng blast radius và khó rollback.
-2. Dồn deployment vào một cửa sổ cố định, làm nhiều teams thay production cùng lúc.
-3. Tạo ngoại lệ tạm nhưng không hết hạn, trở thành bypass lâu dài.
-4. Đánh giá bằng việc “có approval record” thay vì kiểm outcome.
-5. Giữ kiến thức ở một số cá nhân, khiến vắng mặt là blocker.
-6. Cho phép admin override để xử lý nhanh, làm suy yếu separation of duties.
+1. Batching 20 commits into one massive release to get approved once, expanding blast radius and making rollback hard.
+2. Clustering deployments into fixed windows, causing many teams to mutate production simultaneously.
+3. Creating temporary exceptions that never expire, becoming permanent bypasses.
+4. Measuring "presence of an approval record" rather than actual outcomes.
+5. Concentrating knowledge in a few individuals, turning absences into blockers.
+6. Allowing admin overrides for speed, eroding separation of duties.
 
-Giải pháp không chỉ là loại approval mà là **chuẩn hóa những điều có thể xét tự động**, khiến mỗi lần deploy nhỏ, dễ theo dõi và dễ đảo ngược hơn.
+The fix is not simply deleting approvals, but **standardizing what can be verified automatically**, keeping each deployment small, traceable, and reversible.
 
-## 5. Phân loại thay đổi theo mức rủi ro
+## 5. Classifying Changes by Risk Level
 
-Một ma trận ban đầu:
+An initial matrix:
 
-| Nhóm | Ví dụ | Điều kiện thông thường | Hành động |
+| Tier | Examples | Typical preconditions | Action |
 |---|---|---|---|
-| **Standard / low-risk** | Bug fix trong service, config đã được giới hạn | Tests pass, scan pass, scope nhỏ, rollback rõ | Tự động hóa qua pipeline |
-| **Moderate** | Thay logic quan trọng, tăng traffic, thay feature flag | Contract tests, canary, SLO gate, owner | Tự động + giám sát/canary theo policy |
-| **High-risk** | Database migration có thể mất dữ liệu, public exposure, IAM rộng | Impact analysis, backup, owner/security review | Cần approval có trách nhiệm |
-| **Critical/exceptional** | Xóa production data, đổi payment settlement, disaster cutover | Kế hoạch khôi phục, người phê duyệt có quyền, thời gian | Multi-party approval, change window hoặc break-glass |
-| **Emergency** | Khắc phục outage và rủi ro khẩn | Incident ID, quyền tạm, audit | Luồng khẩn có kiểm soát và review hậu kỳ |
+| **Standard / low-risk** | Service bug fix, bounded config tweak | Tests pass, scans pass, small scope, clear rollback | Automated via pipeline |
+| **Moderate** | Core logic change, traffic shift, feature flag toggle | Contract tests, canary, SLO gate, owner | Automated + policy-driven canary/monitoring |
+| **High-risk** | Potentially destructive DB migration, public exposure, broad IAM | Impact analysis, backup, owner/security review | Requires accountable approval |
+| **Critical/exceptional** | Deleting production data, changing payment settlement, disaster cutover | Recovery plan, authorized approvers, change window | Multi-party approval, change window, or break-glass |
+| **Emergency** | Mitigating active outage or urgent risk | Incident ID, temporary scoped access, audit | Controlled emergency path + post-incident review |
 
-Một “standard change” nên được **phê duyệt trước theo loại**, không phải xem xét lại từng instance nếu cùng điều kiện. Khi một thay đổi không còn thỏa điều kiện (quy mô data migration lớn, nhiều regions, quyền mới, không có rollback), pipeline phải chuyển luồng hoặc block.
+A "standard change" should be **pre-approved by category**, not re-reviewed per instance when conditions hold. If a change ceases to meet those conditions (large data migration, multi-region blast, escalated permissions, no rollback), the pipeline routes or blocks it.
 
-### 5.1. Các chiều rủi ro
+### 5.1. Risk Dimensions
 
-- **Blast radius:** một instance, một service, một region hay toàn tổ chức?
-- **Business criticality:** ảnh hưởng checkout, payment, identity hay tác vụ nền ít quan trọng?
-- **Reversibility:** rollback code đơn giản, hay thay dữ liệu khó đảo ngược?
-- **Data sensitivity:** có PII, financial records, audit logs hoặc keys không?
-- **Permission expansion:** có thêm quyền, thay trust boundary, public exposure?
-- **Novelty:** đã từng triển khai theo mẫu này chưa; có test coverage đúng loại?
-- **Dependency impact:** schema, API/event contracts, shared database, shared ingress?
-- **Deployment mode:** full fleet hay canary, có kill switch và auto rollback?
-- **Change window:** giờ cao điểm, sự kiện khuyến mãi, disaster mode?
-- **Evidence quality:** tests, policy evaluation, provenance, baseline metrics đủ tin cậy?
+- **Blast radius:** single instance, one service, one region, or org-wide?
+- **Business criticality:** affects checkout, payment, identity, or low-impact background jobs?
+- **Reversibility:** simple code rollback vs. hard-to-reverse data mutation?
+- **Data sensitivity:** touches PII, financial records, audit logs, or keys?
+- **Permission expansion:** adds privileges, alters trust boundaries, or opens public exposure?
+- **Novelty:** deployed using this pattern before, with matching test coverage?
+- **Dependency impact:** affects schemas, API/event contracts, shared databases, or shared ingress?
+- **Deployment mode:** full fleet vs. canary, with kill switch and auto-rollback?
+- **Change window:** peak hours, promo events, or disaster mode?
+- **Evidence quality:** are tests, policy evaluations, provenance, and baseline metrics reliable?
 
-Có thể tạo risk score để hỗ trợ routing, nhưng **không biến một số điểm giả định thành quyết định tối hậu**. Một thay đổi tạo public access tới database có thể phải block dù tổng điểm thấp.
+A risk score can assist routing, but **never let an arbitrary numeric score override absolute gates**. Opening public database access may warrant blocking even if an aggregate score looks low.
 
-## 6. Sơ đồ luồng quyết định
+## 6. Decision Flow Diagram
 
 ~~~mermaid
 flowchart TD
@@ -134,75 +134,75 @@ flowchart TD
     L -->|Yes| N[Record deployment and evidence]
 ~~~
 
-Không thể dùng chart này thay state machine thực. Trong tổ chức thật, có thể có nhiều policy cùng áp dụng và exceptions độc lập; tất cả phải được liên kết với một change ID hoặc release record.
+Do not mistake this chart for a literal state machine. Real organizations may evaluate multiple overlapping policies and independent exceptions; all must link to a single change ID or release record.
 
-## 7. Mô hình kiểm soát nhiều tầng
+## 7. Multi-Layered Control Model
 
-Một pipeline chỉ scan code chưa đủ để bảo vệ một resource được tạo thủ công qua cloud console. Cần các điểm kiểm soát bổ trợ:
+Scanning code in a pipeline does not stop someone from creating an exposed resource manually in a cloud console. Complementary checkpoints are required:
 
-| Tầng | Kiểm soát | Ví dụ |
+| Layer | Control | Example |
 |---|---|---|
-| **Developer experience** | Golden path/templates, IDE, local lint | Service template có auth/tracing/secrets |
-| **Source control** | Branch protection, CODEOWNERS, review | Những file quyền/CI cần reviewer chuyên môn |
-| **CI** | Tests, SAST/SCA, IaC policy, secret scan | Chặn hardcoded keys, public buckets |
-| **Build** | SBOM, signed provenance, immutable artifacts | Chỉ deploy image từ trusted pipeline |
-| **CD** | Environment policy, change class, progressive rollout | Canary trước full rollout |
-| **Admission** | Guardrails ở cluster/cloud | Cấm privileged containers trong production |
-| **Runtime** | Drift detection, audit, security monitoring | Cảnh báo resource không theo Git state |
-| **Post-deploy** | SLO/error budget, anomaly detection, business checks | Rollback khi checkout failures tăng |
-| **Governance** | Exception registry, owners, periodic review | Temporary waiver có expiry |
+| **Developer experience** | Golden paths/templates, IDE, local linting | Service template with auth/tracing/secrets |
+| **Source control** | Branch protection, CODEOWNERS, reviews | Permission/CI files require specialist reviewers |
+| **CI** | Tests, SAST/SCA, IaC policies, secret scans | Block hardcoded keys, public buckets |
+| **Build** | SBOM, signed provenance, immutable artifacts | Deploy only images from trusted pipelines |
+| **CD** | Environment policies, change classes, progressive rollouts | Canary before full fleet rollout |
+| **Admission** | Cluster/cloud guardrails | Block privileged containers in production |
+| **Runtime** | Drift detection, auditing, security monitoring | Alert on resources diverging from Git state |
+| **Post-deploy** | SLO/error budgets, anomaly detection, business checks | Roll back when checkout failures rise |
+| **Governance** | Exception registry, owners, periodic reviews | Time-bound waivers with expiration dates |
 
-Đây là thiết kế **defense in depth**. Nếu một rule trong CI bị bypass do credential lộ hoặc pipeline bug, admission/runtime có thể vẫn chặn một phần tác động.
+This is **defense in depth**. If a CI check is bypassed via a leaked credential or pipeline bug, admission and runtime layers can still contain the impact.
 
-## 8. “Paved road”: làm đường an toàn thành đường dễ nhất
+## 8. "Paved Road": Making the Safe Way the Easiest Way
 
-Một chính sách tốt không chỉ nêu “cấm”. Nó cung cấp cách làm đúng:
+A good policy does not merely forbid; it supplies the right path:
 
-- Repository template cho Java/Spring Boot có health probes và structured logs.
-- Base image, dependency versions và security defaults được duy trì.
-- Build pipeline chuẩn có tests, SCA, scan image và publish immutable digest.
-- Artifact registry đã được phép dùng.
-- Deployment template với resource budgets, non-root, owner, telemetry và secret references.
-- Workload identity theo service, không dùng tài khoản cloud chung.
-- Managed database/queue theo mẫu có backup, encryption và network isolation.
-- Canary/rollback action được đặt ngay trong pipeline.
-- Documentation và runbook từ service template.
+- Java/Spring Boot repository templates with health probes and structured logs.
+- Maintained base images, dependency versions, and security defaults.
+- Standard build pipelines with tests, SCA, image scans, and immutable digest publishing.
+- Pre-approved artifact registries.
+- Deployment templates with resource budgets, non-root, owners, telemetry, and secret references.
+- Per-service workload identities instead of shared cloud accounts.
+- Templated managed databases/queues with backups, encryption, and network isolation.
+- Built-in canary/rollback actions in the pipeline.
+- Documentation and runbooks generated from the service template.
 
-Khi developer chọn golden path, phần lớn guardrails được đáp ứng ngay từ đầu. Nếu muốn một thứ khác (GPU job, multi-region, long-running worker), platform cung cấp đường mở rộng hoặc exception thay vì buộc đội phải lách policy.
+When developers pick the golden path, most guardrails pass automatically. If they need something non-standard (GPU jobs, multi-region, long-running workers), the platform offers extension paths or exceptions rather than forcing workarounds.
 
-### 8.1. Golden path không đồng nghĩa cưỡng ép tất cả workload
+### 8.1. Golden Paths Do Not Force Every Workload Into One Mold
 
-Một batch Job có lifecycle khác API lâu dài, liveness probe/rolling deployment có thể không áp dụng. Một GPU workload cần scheduling và resource profile riêng. Policy phải hiểu workload class và có validator phù hợp, tránh áp mặc định HTTP server cho mọi container.
+A batch Job has a different lifecycle from a long-lived API; liveness probes or rolling updates may not apply. A GPU workload needs distinct scheduling and resource profiles. Policies must recognize workload classes with tailored validators rather than imposing HTTP-server defaults on every container.
 
-## 9. Policy-as-code là gì?
+## 9. What Is Policy-as-Code?
 
-Policy-as-code diễn đạt yêu cầu thành điều kiện có thể version, test và thực thi tự động. Ví dụ:
+Policy-as-code expresses requirements as versioned, testable, automatically executable conditions. Examples:
 
-- Infrastructure as Code phải không mở DB tới §0.0.0.0/0§.
-- Kubernetes workloads production không được chạy §privileged: true§.
-- Image chỉ từ registries được phép và có provenance.
-- Service phải gắn owner, environment, cost center và data classification.
-- Thay đổi IAM wildcard cần security review hoặc bị chặn.
-- Rollout payment service cần canary và automated SLO gate.
-- Một DB deletion không được thực hiện nếu thiếu explicit recovery plan và approved change.
+- Infrastructure as Code must not open DBs to §0.0.0.0/0§.
+- Production Kubernetes workloads must not set §privileged: true§.
+- Images come only from approved registries and carry provenance.
+- Services declare owner, environment, cost center, and data classification.
+- Wildcard IAM changes require security review or are blocked.
+- Payment service rollouts require canary stages and automated SLO gates.
+- DB deletion cannot proceed without an explicit recovery plan and approved change.
 
-Policy có thể viết bằng OPA/Rego, Kubernetes CEL/ValidatingAdmissionPolicy, Kyverno policy, Terraform plan policy, rule engine của cloud hoặc CI check do tổ chức duy trì. Công cụ nào phù hợp phụ thuộc nguồn data, điểm thực thi và đội vận hành.
+Policies can be written in OPA/Rego, Kubernetes CEL/`ValidatingAdmissionPolicy`, Kyverno, Terraform plan policies, cloud rule engines, or custom CI checks. Tool selection depends on data sources, enforcement points, and operating teams.
 
-### 9.1. Rule phải kiểm được
+### 9.1. Rules Must Be Verifiable
 
-**Chưa đủ:** “ứng dụng nên an toàn”.
+**Insufficient:** "Applications should be secure."
 
-**Kiểm được:** “container thuộc production không được bật privileged, chạy UID khác root trừ exception đã đăng ký”.
+**Verifiable:** "Production containers must not enable `privileged` mode and must run with a non-root UID unless covered by a registered exception."
 
-**Chưa đủ:** “migration phải được quản lý”.
+**Insufficient:** "Migrations must be managed."
 
-**Kiểm được:** “migration có thao tác drop column hoặc table phải đi qua high-risk path và có backup/rollback plan được gắn với release record”.
+**Verifiable:** "Migrations dropping columns or tables must take the high-risk path with a backup/rollback plan attached to the release record."
 
-Không phải mọi rủi ro có thể nhận diện chính xác bằng pattern matching. Một migration §ALTER TABLE§ không có từ “DROP” vẫn có thể gây table lock kéo dài; nên dùng phân loại + test + review cho thay đổi rủi ro cao.
+Not every risk is accurately detected by regex/pattern matching. An §ALTER TABLE§ without "DROP" can still acquire a long table lock; combine classification, testing, and review for risky changes.
 
-## 10. Một rule Rego minh họa
+## 10. Illustrative Rego Rule
 
-Ví dụ đánh giá input đã được chuẩn hóa từ một manifest Kubernetes:
+Evaluating normalized input from a Kubernetes manifest:
 
 ~~~rego
 package deployment.guardrails
@@ -230,19 +230,19 @@ deny contains msg if {
 }
 ~~~
 
-Đây là **minh họa logic policy**, không phải package copy-paste vào Gatekeeper và chạy ngay. Input §environment§, §containers§ và §image_digest§ là mô hình chuẩn hóa giả định; cần adapter từ Kubernetes admission request/IaC plan và schema tests phù hợp. Cần kiểm behavior khi trường bị thiếu, kiểu dữ liệu sai và admission webhook mất kết nối.
+This is an **illustrative policy snippet**, not a copy-paste package ready to run in Gatekeeper. The inputs §environment§, §containers§, and §image_digest§ assume a normalized model; real deployments need adapters from Kubernetes admission requests or IaC plans plus schema tests. Also test missing fields, wrong types, and admission webhook disconnects.
 
-### 10.1. Fail-open hay fail-closed?
+### 10.1. Fail-Open vs. Fail-Closed?
 
-Với policy ngăn đặc quyền, public exposure và xóa dữ liệu, thường muốn fail-closed để tránh bypass khi validator lỗi, nhưng cần cân nhắc availability khi control plane hoặc webhook không hoạt động. Với rule chỉ thông tin như style lint, fail-open/soft warning có thể hợp lý.
+For policies blocking privilege escalation, public exposure, or data deletion, fail-closed prevents bypass when the validator errors—but weigh availability risks if the control plane or webhook goes down. For advisory/style lint rules, fail-open or soft warnings can make sense.
 
-Quyết định phải nằm trong **threat model và recovery plan**, không để default tùy tiện. Một admission service bị chết mà chặn mọi Pod mới có thể khiến autoscaling và disaster recovery thất bại; cần HA/monitoring của chính policy engine.
+The choice must sit inside a **threat model and recovery plan**, never left to arbitrary defaults. A dead admission webhook blocking all new Pods can break autoscaling and disaster recovery; ensure HA and monitoring for the policy engine itself.
 
-## 11. Kubernetes admission policy như một chốt chặn
+## 11. Kubernetes Admission Policies as a Backstop
 
-Một rule trong CI có thể bị bỏ qua nếu ai đó dùng §kubectl apply§ trực tiếp. Admission policies kiểm soát request tại thời điểm tạo/sửa Kubernetes resources, độc lập với pipeline.
+A CI rule can be bypassed if someone runs §kubectl apply§ directly. Admission policies inspect requests when Kubernetes resources are created or updated, independent of pipelines.
 
-Một ví dụ khái niệm theo CEL:
+Conceptual CEL example:
 
 ~~~yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -264,21 +264,21 @@ spec:
       message: "Deployment must declare an owner label"
 ~~~
 
-Để policy được thực thi còn cần binding và cấu hình phạm vi theo cluster/version, tránh áp vào toàn bộ namespaces ngoài ý muốn. Tên domain ví dụ là placeholder. Cú pháp/thế hệ API của công cụ thật phải được kiểm với phiên bản Kubernetes đang sử dụng. Một label có thể tồn tại nhưng chứa giá trị không hợp lệ; rule production nên kiểm owner trong registry và không cho dữ liệu giả.
+Enforcing this policy also requires a binding and scoping per cluster/version to avoid accidentally targeting system namespaces. Example domains are placeholders. Exact syntax/API versions must be verified against the target Kubernetes version. A label might exist yet contain bogus data; production rules should validate owners against a registry and reject dummy values.
 
-### 11.1. Scope quan trọng hơn “rule có chạy”
+### 11.1. Scope Matters More Than "Does the Rule Run?"
 
-- Namespace/environment nào nằm trong phạm vi?
-- Có loại trừ system namespaces không?
-- Ai được quyền sửa admission policy/binding?
-- Policy rule được release và rollback thế nào?
-- Nếu rule mới sai, có canary/audit mode trước khi enforce không?
-- Có monitoring số admission denied và lý do?
-- Có bảo vệ policy engine không bị sửa bởi workload identity thông thường?
+- Which namespaces/environments are in scope?
+- Are system namespaces excluded?
+- Who has permission to edit admission policies and bindings?
+- How are policy rules released and rolled back?
+- If a new rule has bugs, is there a canary/audit mode before enforcement?
+- Are admission denials and reasons monitored?
+- Is the policy engine protected from modification by normal workload identities?
 
-## 12. Infrastructure-as-Code guardrails
+## 12. Infrastructure-as-Code Guardrails
 
-Thay đổi IaC có thể mở port, thay route, xóa DB, cấp IAM rộng hoặc đổi backup policy. Một đường chuẩn:
+IaC changes can open ports, alter routes, delete DBs, widen IAM, or change backup policies. A standard path:
 
 ~~~text
 Pull request
@@ -291,46 +291,46 @@ Pull request
   -> post-apply drift and health checks
 ~~~
 
-### 12.1. Những rule thường có lợi
+### 12.1. High-Value Rules
 
-- Storage chứa dữ liệu người dùng không public.
-- Database production có encryption, backup retention và network boundary.
-- IAM không cấp wildcard actions/resources trừ exception.
-- Thay security group 0.0.0.0/0 tới database port bị block.
-- Resource có owner, environment, cost center và data classification.
-- Production deletion cần plan xác minh, backup và approval.
-- Không cho hạ retention log bắt buộc dưới minimum.
-- Cloud keys không lưu trực tiếp trong source/config.
-- Thay region hoặc residency yêu cầu review phù hợp.
+- Storage holding user data is not public.
+- Production databases enable encryption, backup retention, and network boundaries.
+- IAM grants no wildcard actions/resources without an exception.
+- Security group rules opening `0.0.0.0/0` to database ports are blocked.
+- Resources carry owner, environment, cost center, and data classification.
+- Production deletions require a verified plan, backup, and approval.
+- Mandatory log retention cannot be lowered below minimums.
+- Cloud keys are never stored directly in source/config.
+- Region or residency changes trigger appropriate reviews.
 
-### 12.2. Đừng tin IaC plan là ảnh toàn bộ hệ thống
+### 12.2. Do Not Treat an IaC Plan as the Whole Picture
 
-Plan có thể thiếu tác động runtime, data size, external dependencies hoặc resource được tạo ngoài IaC. Sau apply, cần drift detection, runtime inventory và policy checks trên live resources. Có thể có provider eventual consistency; tránh kết luận drift tức thì luôn là lỗi.
+Plans miss runtime effects, data volume, external dependencies, or out-of-band resources created outside IaC. Post-apply, run drift detection, runtime inventories, and live-resource policy checks. Account for provider eventual consistency so transient lag isn't immediately flagged as drift.
 
-## 13. Branch protection, CODEOWNERS và con người đúng chỗ
+## 13. Branch Protection, CODEOWNERS, and Humans in the Right Places
 
-Tự động hóa không loại review kỹ thuật có ý nghĩa. Thay vì yêu cầu platform team duyệt **mọi deployment**, hãy dùng code ownership có phạm vi:
+Automation does not eliminate meaningful technical review. Instead of asking the platform team to approve **every deployment**, apply scoped code ownership:
 
-- Source code domain: reviewer trong nhóm dịch vụ theo quy định.
-- Database migration có tác động lớn: database/data owner.
-- Auth/IAM/certificate/security policy: security/platform owners.
-- CI/CD pipeline và policy engine code: platform/security owner.
-- Shared library hoặc protocol contract: các consumer/producer owners liên quan.
-- SLO/incident routing: service owner và on-call stakeholder.
+- Domain source code: reviewers within the service team per repo rules.
+- Major database migrations: database/data owners.
+- Auth/IAM/certificates/security policies: security/platform owners.
+- CI/CD pipelines and policy engine code: platform/security owners.
+- Shared libraries or protocol contracts: affected consumer/producer owners.
+- SLO/incident routing: service owners and on-call stakeholders.
 
-Những thay đổi code đã được review/test trong Git không nhất thiết cần một approval thủ công thứ hai trước deploy nếu đường chuẩn đủ an toàn. Ngược lại, một thay đổi của chính **policy cho phép bypass** cần review mạnh hơn code ứng dụng thông thường.
+Code changes already reviewed and tested in Git do not necessarily need a second manual sign-off before deployment when the standard path is sufficiently safe. Conversely, changes to **policies that allow bypasses** require stricter review than ordinary app code.
 
-### 13.1. Separation of duties
+### 13.1. Separation of Duties
 
-Một số quy định hoặc rủi ro yêu cầu người viết thay đổi không phải người duyệt quyết định nhạy cảm. Có thể thực thi bằng CODEOWNERS, protected environments, signed approvals hoặc quyền scoped cho pipeline. Nhưng không nên buộc một hội đồng phải duyệt từng binary đã được ký khi yêu cầu thực sự chỉ là chứng minh quy trình có kiểm soát.
+Regulations or risk profiles may require that the author of a change cannot approve sensitive actions. Enforce this via `CODEOWNERS`, protected environments, signed approvals, or pipeline-scoped credentials. Never force a committee to manually approve every signed binary when the real requirement is simply proving a controlled process.
 
-### 13.2. Không dùng automation để tự phê duyệt ngoại lệ của chính nó
+### 13.2. Never Let Automation Self-Approve Its Own Exceptions
 
-Nếu cùng một admin có thể sửa policy, cho phép violation và triển khai thay đổi mà không có audit/independent control, separation of duties có thể chỉ tồn tại trên giấy. Policy changes, exception grants và emergency overrides cần quyền, review và log riêng.
+If the same admin can edit a policy, waive a violation, and deploy the change without auditing or independent checks, separation of duties exists only on paper. Policy edits, exception grants, and emergency overrides require distinct permissions, reviews, and audit logs.
 
-## 14. Tự động hóa trong CI
+## 14. Automation in CI
 
-Một pipeline mẫu cho Java microservice:
+A sample pipeline for a Java microservice:
 
 ~~~mermaid
 flowchart TD
@@ -350,13 +350,13 @@ flowchart TD
     M -->|No| O[Promote and record evidence]
 ~~~
 
-Các bước có thể thay đổi theo service và độ rủi ro. Một unit test không thay thế integration test, và SAST/scanner không chứng minh không có lỗ hổng. Mục tiêu là có bằng chứng đủ cho **loại thay đổi cụ thể**.
+Steps vary by service and risk level. Unit tests do not replace integration tests, and SAST scanners do not prove zero vulnerabilities. The goal is gathering sufficient evidence for **the specific class of change**.
 
-### 14.1. Artifact bất biến
+### 14.1. Immutable Artifacts
 
-Artifact deploy phải nhận diện được bằng image digest hoặc version không bị ghi đè. Nếu code được review ở commit A nhưng pipeline deploy image §latest§ đã bị thay, bằng chứng review không còn chứng minh nội dung chạy production.
+Deployed artifacts must be identified by image digest or non-overwritable version. If code was reviewed at commit A while the pipeline deploys a mutable §latest§ tag that changed underneath, review evidence no longer reflects what runs in production.
 
-Một chuỗi provenance nên liên kết:
+A provenance chain should connect:
 
 ~~~text
 Git commit
@@ -368,9 +368,9 @@ Git commit
   -> runtime instance
 ~~~
 
-### 14.2. Policy result phải nói cách sửa
+### 14.2. Policy Outputs Must Explain How to Fix Failures
 
-Thay vì “Policy failed: rule 42”, trả:
+Instead of "Policy failed: rule 42," return:
 
 ~~~text
 BLOCK: production deployment cannot use privileged=true.
@@ -381,149 +381,149 @@ Remediation: remove privileged or request time-limited exception
 Owner: platform-security
 ~~~
 
-Giảm mơ hồ và vòng hỏi đáp. Nếu policy khiến developer phải hỏi một người để hiểu vì sao fail, bottleneck chỉ chuyển từ approval sang troubleshooting.
+Reduce ambiguity and back-and-forth chats. If a policy forces developers to ask a human why a build failed, the bottleneck merely shifts from approvals to troubleshooting.
 
-## 15. Security supply chain là một phần của tự động hóa
+## 15. Software Supply Chain Security Is Part of Automation
 
-Các guardrails phổ biến:
+Common guardrails:
 
-- Dependency vulnerability scan có mức độ ưu tiên và exception rõ.
-- Secret scanning ngăn credential bị commit.
-- Container image scan với policy theo severity/exploitability.
-- SBOM/provenance đủ để điều tra nguồn thành phần.
-- Build pipeline chạy bằng workload identity, token ngắn hạn.
-- Artifact được ký hoặc xác thực nguồn theo chính sách tổ chức.
-- Registry allowlist và pin digest cho production.
-- Không dùng untrusted code với production deploy credentials.
-- Cô lập PR từ fork hoặc branch không tin cậy khỏi secrets.
-- Review riêng khi workflow pipeline hoặc permissions thay đổi.
+- Dependency vulnerability scans with clear severity thresholds and exceptions.
+- Secret scanning preventing committed credentials.
+- Container image scans with severity/exploitability policies.
+- SBOM/provenance sufficient to trace component origins.
+- Build pipelines using workload identities and short-lived tokens.
+- Signed or source-attested artifacts per org policy.
+- Registry allowlists and digest pinning in production.
+- Never run untrusted code with production deploy credentials.
+- Isolate PRs from forks or untrusted branches from secrets.
+- Dedicated reviews when pipeline workflows or permissions change.
 
-**Tự động hóa không thay threat modeling.** Một policy scanner có thể không hiểu rủi ro logic nghiệp vụ: API cho phép refund sai người dùng, race gây double charge hoặc data isolation theo tenant. Các lĩnh vực này cần test nghiệp vụ và security review có trọng tâm.
+**Automation does not replace threat modeling.** Scanners miss business logic flaws: APIs letting the wrong user trigger refunds, race conditions causing double charges, or broken tenant isolation. These require targeted business tests and security reviews.
 
-## 16. Policy cho database migrations
+## 16. Policies for Database Migrations
 
-Database thay đổi vừa cần tốc độ vừa có rủi ro lớn. Có thể tự động hóa nhiều migration nếu theo mẫu an toàn:
+Database changes demand both speed and caution. Many migrations can be automated if they follow safe patterns:
 
-### 16.1. Standard migration
+### 16.1. Standard Migrations
 
-- Thêm nullable column không phá compatibility.
-- Thêm index theo cơ chế online/concurrent thích hợp engine.
-- Thêm bảng mới không tác động đường đang phục vụ.
-- Expand schema để old/new application cùng chạy được.
-- Migrations có version, checksum và integration tests.
+- Adding nullable columns without breaking compatibility.
+- Adding indexes using engine-appropriate online/concurrent modes.
+- Creating new tables without impacting live query paths.
+- Expanding schemas so old and new app versions run concurrently.
+- Versioned, checksummed migrations with integration tests.
 
-Tuy nhiên, việc “thêm index” trên một bảng cực lớn có thể vẫn khóa/tốn tài nguyên. Cần hiểu engine, kích thước dữ liệu và load hiện tại, không phân loại hoàn toàn bằng cú pháp SQL.
+Still, "adding an index" on a massive table can lock or saturate resources. Account for engine behavior, data size, and live load rather than classifying solely by SQL syntax.
 
-### 16.2. High-risk migration
+### 16.2. High-Risk Migrations
 
-- Drop/truncate bảng hoặc cột đang dùng.
-- Đổi kiểu dữ liệu mất chính xác.
-- Backfill hàng tỷ bản ghi.
-- Thay primary keys/partitioning.
-- Thay dữ liệu tài chính hoặc quy tắc tiền tệ.
-- Thay retention/audit data.
-- Migration không có rollback hoặc ảnh hưởng schema giữa nhiều services.
+- Dropping/truncating live tables or columns.
+- Changing data types with precision loss.
+- Backfilling billions of rows.
+- Altering primary keys or partitioning.
+- Modifying financial records or monetary rules.
+- Altering retention or audit data.
+- Migrations without rollback or spanning multiple services' schemas.
 
-Các trường hợp này nên có data owner/DBA review, backup+restore plan, capacity simulation, change window và checkpoint/abort conditions.
+These warrant data owner/DBA review, backup+restore plans, capacity simulations, change windows, and checkpoint/abort conditions.
 
-### 16.3. Expand–migrate–contract
+### 16.3. Expand–Migrate–Contract
 
-Một cách giảm rủi ro:
+A risk-reducing sequence:
 
-1. Expand schema để old/new code đều hoạt động.
-2. Deploy code có thể đọc cả schema cũ/mới.
-3. Backfill dữ liệu theo batch có monitoring.
-4. Chuyển writes/reads theo feature flag hoặc dual-path có kiểm soát.
-5. Xác nhận data completeness và consumer compatibility.
-6. Contract bỏ schema cũ sau thời gian tương thích.
+1. Expand the schema so both old and new code work.
+2. Deploy code capable of reading both old and new schemas.
+3. Backfill data in monitored batches.
+4. Shift writes/reads via feature flags or controlled dual-paths.
+5. Verify data completeness and consumer compatibility.
+6. Contract by removing the legacy schema after the compatibility window.
 
-Policy có thể buộc chứng minh các giai đoạn và test compatibility. Nhưng không nên cho một scanner regex quyết định rằng mọi lệnh §ALTER TABLE§ đều safe hoặc unsafe.
+Policies can require proving these stages and compatibility tests. Never let a regex scanner decide whether every §ALTER TABLE§ statement is safe or unsafe.
 
-## 17. Policy cho quyền truy cập và secrets
+## 17. Policies for Access Permissions and Secrets
 
-Một số thay đổi ít nên đi tự động hoàn toàn nếu chưa có giới hạn được phê duyệt:
+Certain changes should rarely be fully automated without pre-approved boundaries:
 
-- Tăng quyền IAM theo wildcard trên production.
-- Cho workload access mới tới DB chứa PII hoặc ledger.
-- Mở public ingress/egress khác vùng tin cậy.
-- Vô hiệu hóa MFA, audit logging hoặc encryption.
-- Tạo long-lived access keys thay short-lived identity.
-- Thay quyền quản lý admission/policy engine.
-- Thay key management, encryption policies hoặc break-glass access.
+- Adding wildcard IAM permissions in production.
+- Granting a workload new access to PII or financial ledger DBs.
+- Opening public ingress/egress across trust zones.
+- Disabling MFA, audit logging, or encryption.
+- Creating long-lived access keys instead of short-lived identities.
+- Modifying permissions that govern admission/policy engines.
+- Changing key management, encryption policies, or break-glass access.
 
-Automation có thể **block rõ ràng** những cấu hình không hợp lệ, đồng thời route các trường hợp hợp pháp sang review có người chịu trách nhiệm.
+Automation should **explicitly block** invalid configs while routing legitimate requests to accountable reviewers.
 
-### 17.1. Approval cho “policy”, không cho mỗi request
+### 17.1. Approve the "Policy," Not Every Single Request
 
-Ví dụ: “Payment Service được đọc Secret A bằng workload identity P; chỉ network path tới PSP đã định; rotation không đổi quyền và được tự động rollout”. Khi policy đã được phê duyệt, những lần rotation bình thường có thể chạy tự động với test và audit. Nếu quyền chuyển sang đọc thêm toàn bộ customer secrets, đó là thay đổi risk class cần review.
+For example: "Payment Service may read Secret A via workload identity P; network path restricted to the designated PSP; rotations do not alter permissions and roll out automatically." Once that policy is approved, routine rotations automate with tests and audits. Expanding access to read all customer secrets changes the risk class and triggers review.
 
-## 18. Feature flags cũng là thay đổi production
+## 18. Feature Flags Are Also Production Changes
 
-Một flag có thể làm đổi nghiệp vụ ngay mà không deploy image. Vì vậy flag management cần chính sách:
+A flag can immediately alter business behavior without deploying a new image. Flag management therefore needs policy:
 
-- Owner và mô tả rủi ro.
-- Scope của flag theo tenant/region/cohort.
-- Default an toàn và kill switch.
-- Các ràng buộc không được phép vượt (ví dụ payment capture path).
-- Audit ai đổi, trước/sau, lý do, thời điểm.
-- Thử trên cohort nhỏ nếu có ảnh hưởng người dùng.
-- Automatic rollback trên SLO/business guardrails khi phù hợp.
-- Expiry/lifecycle để tránh flag tồn tại vĩnh viễn.
+- Owner and risk description.
+- Flag scope by tenant/region/cohort.
+- Safe defaults and a kill switch.
+- Inviolable guardrails (e.g., payment capture paths).
+- Audit trail of who changed what, before/after, why, and when.
+- Small-cohort rollout first when user impact exists.
+- Automatic rollback on SLO/business guardrails where appropriate.
+- Expiry/lifecycle to avoid flags lingering forever.
 
-Một flag bật UI theme có thể là standard; flag chuyển logic tính phí hoặc bypass fraud checks phải ở class rủi ro cao. Không tự đồng nhất “không có code change” với “low risk”.
+Toggling a UI theme flag may be standard; altering fee calculation or bypassing fraud checks belongs in the high-risk class. Never equate "no code change" with "low risk".
 
-## 19. Progressive delivery thay hội đồng phê duyệt mọi lần
+## 19. Progressive Delivery Replaces Approving Every Release by Committee
 
-Bước approve dựa trên việc người duyệt đoán rủi ro trước deploy. Progressive delivery đưa **bằng chứng khi thay đổi đang chạy thật trên phạm vi nhỏ**:
+Manual approval guesses risk before deployment. Progressive delivery provides **evidence while the change runs live on a small slice**:
 
-- Canary 1–5% traffic nếu đủ mẫu.
-- Blue-green với health/smoke gates.
-- Phân đoạn theo region/tenant/cohort có kiểm soát.
-- Read-only hoặc shadow mode cho phần chưa an toàn.
-- Feature flag để tắt nhanh một capability.
-- Automatic stop/rollback khi SLO và business metrics xấu đi.
+- 1–5% traffic canary when sample size is sufficient.
+- Blue-green with health/smoke gates.
+- Controlled segmentation by region/tenant/cohort.
+- Read-only or shadow mode for unverified paths.
+- Feature flags to disable a capability fast.
+- Automatic halt/rollback when SLOs and business metrics degrade.
 
-### 19.1. Gate trước và sau deploy
+### 19.1. Pre- and Post-Deploy Gates
 
-**Trước deploy:** tests, scan, schema compatibility, policy, artifact signature, owner, impact scope.
+**Pre-deploy:** tests, scans, schema compatibility, policies, artifact signatures, owners, impact scope.
 
-**Trong rollout:** request failure, latency good-event ratio, error budget burn, queue age, workflows stuck, payment integrity guardrail và resource saturation.
+**During rollout:** request failures, good-event latency ratios, error budget burn, queue age, stuck workflows, payment integrity guardrails, and resource saturation.
 
-**Sau rollout:** business completion, replay/reconciliation, data correctness, logging/audit và change record.
+**Post-rollout:** business completion, replay/reconciliation, data correctness, logging/auditing, and change records.
 
-Không có một SLI nào thay được kiểm soát business integrity. Một canary có 0,01% traffic vẫn có thể tạo một khoản charge sai; với thay đổi settlement, nên có preproduction financial invariants và human risk review phù hợp.
+No generic SLI replaces business integrity checks. A 0.01% canary can still trigger an erroneous financial charge; settlement changes need pre-production financial invariants and human risk reviews.
 
-### 19.2. Automated rollback có giới hạn
+### 19.2. Limits of Automated Rollback
 
-Không phải mọi thay đổi rollback được chỉ bằng đổi image. Database migration mất dữ liệu, external side effect, webhook phát ra hoặc schema đã thay có thể không đảo ngược. Policy engine cần phân biệt:
+Not every change rolls back by swapping container images. Destructive DB migrations, external side effects, emitted webhooks, or mutated schemas may be irreversible. Policy engines must distinguish:
 
-- Rollback code/config/flag khả thi.
-- Roll forward hoặc compensation cần thiết.
-- Restore backup có impact lên dữ liệu mới.
-- Freeze writes hoặc dừng promotion nếu không có phương án an toàn.
+- Feasible code/config/flag rollbacks.
+- Required roll-forward or compensating actions.
+- Backup restores impacting newer data.
+- Write freezes or halting promotion when no safe revert exists.
 
-Một rule “nếu 5xx tăng thì tự rollback hết” có thể nguy hiểm khi bản cũ không tương thích schema mới. Cần runbook theo loại thay đổi.
+A naive rule like "auto-rollback if 5xx rises" can be dangerous if the older version is incompatible with the new schema. Maintain change-type-specific runbooks.
 
-## 20. Mẫu risk-based release policy
+## 20. Sample Risk-Based Release Policy
 
-Một policy kỹ thuật có thể diễn đạt theo tiêu chí:
+A technical policy can be expressed by criteria:
 
-| Điều kiện | Low-risk auto | Medium-risk controlled | High-risk review |
+| Dimension | Low-risk auto | Medium-risk controlled | High-risk review |
 |---|---|---|---|
-| Binary/code change trong một service | Có nếu tests pass | Có canary/SLO gates | Nếu xử lý tiền, identity hoặc contract phá |
-| Config | Có trong khoảng đã duyệt | Bật flag cohort nhỏ | Thay secret scope/permissions |
-| Database | Migrations additive được kiểm | Backfill lớn có window | Drop dữ liệu, đổi kiểu mất dữ liệu |
-| Infra | Tag, resource requests trong mức | Scale/topology lớn | Public exposure, destructive action |
-| IAM | Rotation cùng scope | Role mới đã nằm trong template | Wildcard/sensitive data expansion |
-| Event contract | Backward-compatible | Versioned rollout nhiều consumer | Breaking schema không có migration |
-| Runtime | Rollout qua standard pipeline | Canary nhiều vòng | Thay policy cấp tổ chức |
-| Emergency | N/A | Incident response policy | Break-glass với audit/escalation |
+| Binary/code change in one service | Yes if tests pass | With canary/SLO gates | If handling money, identity, or breaking contracts |
+| Config | Within approved bounds | Small-cohort flag rollout | Changing secret scopes/permissions |
+| Database | Verified additive migrations | Windowed large backfills | Dropping data, lossy type changes |
+| Infra | Tags, in-range resource requests | Major scale/topology shifts | Public exposure, destructive actions |
+| IAM | Same-scope rotation | New role from approved template | Wildcards/sensitive data expansion |
+| Event contract | Backward-compatible | Multi-consumer versioned rollout | Breaking schema without migration |
+| Runtime | Standard pipeline rollout | Multi-stage canary | Org-wide policy changes |
+| Emergency | N/A | Incident response policy | Break-glass with audit/escalation |
 
-Đây là mẫu ra quyết định, không áp đặt lên mọi ngành. Định nghĩa **low-risk** phải được owner, Security/Compliance và domain experts cùng chấp nhận, có bằng chứng từ incidents và triển khai.
+This is a decision template, not universal across industries. **Low-risk** definitions must be agreed upon by owners, Security/Compliance, and domain experts, backed by incident and deployment evidence.
 
-## 21. Một policy file minh họa
+## 21. Illustrative Policy File
 
-Có thể lưu quy tắc dễ đọc để reviewer hiểu:
+Rules can be stored in a readable format for reviewers:
 
 ~~~yaml
 policyVersion: "1.0"
@@ -563,11 +563,11 @@ exception:
     - audit_record
 ~~~
 
-Đây là một **policy DSL minh họa**, không phải cấu hình được GitHub Actions, OPA hay Argo CD hiểu trực tiếp. Để thực thi, cần viết/duy trì adapter, schema validation, tests và xác định mỗi check được lấy từ đâu, ký xác nhận thế nào.
+This is an **illustrative policy DSL**, not native config understood directly by GitHub Actions, OPA, or Argo CD. Enforcing it requires writing and maintaining adapters, schema validation, tests, and specifying where each check is sourced and how it is signed.
 
-## 22. Ví dụ pipeline triển khai
+## 22. Example Deployment Pipeline
 
-Một đoạn CI/CD pseudocode:
+CI/CD pseudocode snippet:
 
 ~~~yaml
 pipeline:
@@ -600,11 +600,11 @@ pipeline:
     - record-audit-and-artifact-digest
 ~~~
 
-Ví dụ này mô tả flow, không phải workflow YAML thực thi bởi một sản phẩm cụ thể. Trong pipeline thật, cần phân biệt PR validation, trusted merge events, protected environment token và deploy credentials. Không để một PR chưa được tin cậy tự đặt §high_risk_trigger_detected=false§ rồi vượt gate.
+This example depicts control flow, not runnable YAML for a specific CI product. Real pipelines must separate PR validation, trusted merge events, protected environment tokens, and deploy credentials. Never let an untrusted PR set §high_risk_trigger_detected=false§ to bypass gates.
 
-### 22.1. Chứng cứ nên được sinh tự động
+### 22.1. Evidence Should Be Auto-Generated
 
-Mỗi release record nên chứa:
+Every release record should capture:
 
 ~~~json
 {
@@ -633,41 +633,41 @@ Mỗi release record nên chứa:
 }
 ~~~
 
-Giá trị là placeholder. Một release record cần provenance và integrity, không tự tin chỉ vì một JSON file có chữ “passed”; nên liên kết trực tiếp tới immutable logs/artifacts, được bảo vệ khỏi sửa bởi chính service account đang deploy nếu yêu cầu audit cao.
+Values are placeholders. Release records require provenance and integrity—never trust a JSON file merely because it says "passed"; link directly to immutable logs/artifacts protected from modification by the deploying service account when high audit assurance is needed.
 
-## 23. Automated approval không đồng nghĩa “để AI tự quyết”
+## 23. Automated Approval Does Not Mean "Let AI Decide"
 
-AI có thể giúp tóm tắt thay đổi, giải thích policy failure, viết test hoặc hỗ trợ review, nhưng các quyết định production nhạy cảm cần quy tắc có thể kiểm chứng và accountability. Không nên cho một model dự đoán “trông an toàn” thay thế một security policy deterministic mà không có validation, threat model, audit và cơ chế human override phù hợp.
+AI can help summarize changes, explain policy failures, draft tests, or assist reviews, yet sensitive production decisions require verifiable deterministic rules and accountability. Never replace deterministic security policies with a model predicting "looks safe" without validation, threat modeling, auditing, and proper human overrides.
 
-Có thể dùng AI ở các khâu **hỗ trợ**:
+AI can serve in **supporting** roles:
 
-- Tóm tắt IaC plan để reviewer xem nhanh.
-- Gợi ý runbook/rollout tests.
-- Nhóm các policy violations có cùng nguyên nhân.
-- Phân loại initial risk để gợi ý tuyến xử lý, sau đó kiểm bằng deterministic rules.
-- Gợi ý remediation cho linter/scan.
-- Phân tích incident trends để cải thiện rule.
+- Summarizing IaC plans for faster human review.
+- Suggesting runbook/rollout tests.
+- Grouping policy violations sharing a root cause.
+- Preliminary risk classification to suggest routing, verified afterward by deterministic rules.
+- Suggesting linter/scan remediations.
+- Analyzing incident trends to refine rules.
 
-Kết quả AI có thể sai; không coi nhận xét tự động là bằng chứng rằng critical action đã được kiểm soát.
+AI outputs can be wrong; never treat automated commentary as proof that a critical action is controlled.
 
-## 24. Exception có hạn thay vì bypass vĩnh viễn
+## 24. Time-Bound Exceptions Instead of Permanent Bypasses
 
-Không có policy set nào bao phủ mọi trường hợp. Một sản phẩm có thể cần privileged container cho driver đặc thù hoặc public endpoint cho dịch vụ đã được đánh giá. Quy trình ngoại lệ phải có:
+No policy set covers every edge case. A workload may need a privileged container for a specialized driver or a public endpoint for an evaluated service. Exception workflows require:
 
-- **Reason:** business/technical need và policy bị vi phạm.
-- **Owner:** người chịu trách nhiệm với rủi ro.
-- **Scope:** service, resource, namespace, region và thời gian cụ thể.
-- **Expiry:** ngày hết hạn, không mặc định vĩnh viễn.
-- **Compensating controls:** network isolation, enhanced monitoring, sandboxing...
-- **Approval:** người có thẩm quyền, độc lập nếu cần.
+- **Reason:** business/technical need and the violated policy.
+- **Owner:** person accountable for the risk.
+- **Scope:** exact service, resource, namespace, region, and timeframe.
+- **Expiry:** expiration date, never permanent by default.
+- **Compensating controls:** network isolation, enhanced monitoring, sandboxing, etc.
+- **Approval:** authorized, independent approver where required.
 - **Evidence:** ticket, threat assessment, tests.
-- **Review cadence:** trước khi gia hạn.
-- **Revocation:** cách rút ngoại lệ không làm hỏng production đột ngột.
-- **Audit:** ai tạo/sửa/gia hạn và vì sao.
+- **Review cadence:** prior to renewal.
+- **Revocation:** how to withdraw the exception without abruptly breaking production.
+- **Audit:** who created/modified/renewed it and why.
 
-### 24.1. Exception-as-code
+### 24.1. Exception-as-Code
 
-Một record minh họa:
+Illustrative record:
 
 ~~~yaml
 exceptionId: "exc-2026-042"
@@ -686,124 +686,124 @@ compensatingControls:
 reviewLink: "https://tickets.example.invalid/SEC-1234"
 ~~~
 
-Đây là ví dụ. Policy engine cần thực sự map exception ID vào đúng scope và kiểm expiry; một YAML chứa §expiresAt§ nhưng không có process tự thu hồi/gia hạn không tạo ra kiểm soát.
+This is an example. The policy engine must actually bind the exception ID to the exact scope and enforce expiration; a YAML containing §expiresAt§ without automated revocation/renewal checks creates zero real control.
 
-### 24.2. Đừng biến exception thành default
+### 24.2. Never Let Exceptions Become the Default
 
-Nếu 30% workloads có cùng exception, có thể policy không phù hợp hoặc platform thiếu supported path. Cần review policy design, workload types và remediation, không tiếp tục cấp exceptions thủ công vô tận.
+If 30% of workloads carry the same exception, either the policy is poorly calibrated or the platform lacks a supported path. Revisit policy design, workload classes, and remediation rather than endlessly granting manual waivers.
 
-## 25. Emergency change và break-glass
+## 25. Emergency Changes and Break-Glass
 
-Khi production outage lớn, không nên để một approval step bị kẹt vì người duyệt nghỉ làm. Nhưng break-glass cũng không phải “admin quyền vĩnh viễn”.
+During a major production outage, mitigation must not stall because an approver is offline. Yet break-glass does not mean "permanent admin rights".
 
-Một thiết kế cân bằng:
+A balanced design:
 
-1. Có incident ID và người chịu trách nhiệm.
-2. Quyền khẩn có giới hạn và TTL ngắn.
-3. Có strong authentication và audit độc lập.
-4. Phân quyền theo loại thao tác, không mặc định global admin.
-5. Hành động được log, đánh dấu khẩn và gửi notification.
-6. Có compensating controls, backup hoặc recovery point trước destructive action nếu khả thi.
-7. Sau incident, review trong thời gian đã quy định.
-8. Revoke quyền và kiểm không còn bypass.
-9. Đưa root cause vào cải thiện đường chuẩn nếu một guardrail không đáp ứng emergency.
-10. Không sửa lén evidence hoặc thay đổi lịch sử approval.
+1. Require an incident ID and accountable responder.
+2. Scoped emergency privileges with short TTLs.
+3. Strong authentication and independent auditing.
+4. Privileges scoped by operation class, never default global admin.
+5. Actions logged, flagged as emergency, and broadcast via notifications.
+6. Compensating controls, backups, or recovery points before destructive actions where feasible.
+7. Post-incident review within a fixed deadline.
+8. Revoke privileges and verify no lingering bypasses remain.
+9. Feed root causes back into golden path improvements if guardrails hindered legitimate recovery.
+10. Never tamper with evidence or alter approval history.
 
-### 25.1. Break-glass có thể là cách bảo vệ khả năng phục hồi
+### 25.1. Break-Glass Can Protect Resilience
 
-Trong một sự cố cluster policy engine ngừng hoạt động, admission fail-closed có thể chặn việc tạo Pod mới. Cần runbook phục hồi policy plane hoặc cơ chế exception có audit và giới hạn, không tắt mọi chính sách toàn cluster mà không ghi nhận.
+If a cluster policy engine goes down, fail-closed admission could block new Pod creation. Maintain a policy-plane recovery runbook or bounded, audited exception mechanism rather than disabling all cluster policies unrecorded.
 
-## 26. Policy engine cũng là hạ tầng quan trọng
+## 26. The Policy Engine Is Critical Infrastructure Too
 
-Nếu policy engine hoặc workflow checker lỗi, cả pipeline có thể dừng. Quản trị cần tính tới:
+If the policy engine or workflow evaluator fails, the entire pipeline can halt. Governance must plan for:
 
-- HA và capacity của admission webhooks/policy evaluators.
-- Caching/snapshot policy đã ký nếu có.
-- Version pinning và controlled rollout của rule changes.
-- Monitoring evaluation latency, deny rate, failures và availability.
-- Test behavior khi policy service timeout.
-- Khả năng rollback policy version.
-- Separation of duties khi sửa chính policy.
-- Cách phục hồi khi rule sai block hàng loạt deployments.
-- Log bằng chứng không bị xóa bởi actor thiếu quyền.
-- Compatibility giữa policy và công cụ IaC/deploy.
+- HA and capacity for admission webhooks/policy evaluators.
+- Signed policy caching/snapshots where supported.
+- Version pinning and controlled rollouts of rule changes.
+- Monitoring evaluation latency, deny rates, failures, and availability.
+- Testing behavior when the policy service times out.
+- Rollback capability for policy versions.
+- Separation of duties when modifying policies themselves.
+- Recovery procedures if a buggy rule blocks deployments fleet-wide.
+- Tamper-resistant evidence logs protected from unauthorized actors.
+- Compatibility between policies and IaC/deploy tools.
 
-**Một chính sách được thực thi sai có thể là một nguồn outage.** Vì vậy policy-as-code cần chính những thực hành SDLC: tests, staging, canary, monitoring, ownership, rollback.
+**A misconfigured policy can itself cause an outage.** Policy-as-code therefore requires standard SDLC practices: tests, staging, canaries, monitoring, ownership, and rollback.
 
-## 27. Kiểm thử chính sách
+## 27. Testing Policies
 
-### 27.1. Unit tests cho positive/negative cases
+### 27.1. Unit Tests for Positive and Negative Cases
 
-Với rule “production không có privileged container”, test:
+For "no privileged containers in production," test:
 
-- Production, privileged=true → deny.
-- Production, privileged=false → allow nếu các rule khác pass.
-- Staging, privileged=true → theo policy staging.
-- Field privileged không có → hiểu default và đánh giá an toàn.
-- Nhiều containers, một container vi phạm → deny.
-- Init containers có privileged=true → không bỏ sót.
-- Ephemeral containers hoặc resource kind khác → scope policy rõ.
-- Resource đang tồn tại và update hợp lệ → không bị chặn vô lý.
+- Production, `privileged=true` → deny.
+- Production, `privileged=false` → allow if other rules pass.
+- Staging, `privileged=true` → per staging policy.
+- Missing `privileged` field → verify defaults and evaluate safely.
+- Multiple containers with one violating → deny.
+- Init containers with `privileged=true` → do not miss them.
+- Ephemeral containers or other resource kinds → explicit policy scope.
+- Existing resources and valid updates → not blocked unreasonably.
 
-### 27.2. Property-based và mutation tests
+### 27.2. Property-Based and Mutation Tests
 
-Có thể sinh nhiều manifests hợp lệ/bất hợp lệ để tìm bypass khi field path khác, nulls, capitalization, schema khác phiên bản hoặc list containers nested. Mutation tests giúp biết test suite có phát hiện một rule bị sửa sai hay không.
+Generate diverse valid/invalid manifests to uncover bypasses via alternate field paths, nulls, casing, different schema versions, or nested container lists. Mutation tests verify your test suite actually catches broken rule edits.
 
-### 27.3. Integration test
+### 27.3. Integration Tests
 
-Chạy policy với admission/IaC provider phiên bản thật trong môi trường test. Kiểm error messages, latency, failure mode và các trường hợp policy engine unavailable. Không suy luận rule chạy đúng chỉ từ unit test trên input đã chuẩn hóa.
+Run policies against real admission/IaC provider versions in a test environment. Check error messages, latency, failure modes, and policy-engine-unavailable cases. Never assume a rule works solely from unit tests over normalized mocks.
 
 ### 27.4. Audit → Warn → Enforce
 
-Một policy mới có thể triển khai theo giai đoạn:
+Roll out new policies in stages:
 
-1. Audit mode: ghi số violations nhưng chưa block.
-2. Review false positives, workload classes và remediation.
-3. Warn mode: trả feedback rõ cho developer.
-4. Enforce ở staging hoặc nhóm namespaces nhỏ.
-5. Enforce production theo progressive rollout.
-6. Monitor deny rates, incident impacts và exceptions.
-7. Tối ưu rule và golden path khi phát hiện friction.
+1. Audit mode: log violations without blocking.
+2. Review false positives, workload classes, and remediation docs.
+3. Warn mode: surface clear developer feedback.
+4. Enforce in staging or a small namespace cohort.
+5. Enforce in production via progressive rollout.
+6. Monitor deny rates, incident impacts, and exceptions.
+7. Refine rules and golden paths where friction appears.
 
-Với vi phạm nghiêm trọng đã biết (ví dụ lộ secret hoặc public database), có thể cần enforce ngay theo policy tổ chức; quy trình rollout ở trên không thay thế emergency action.
+For severe known violations (such as leaked secrets or public databases), immediate enforcement may be required per org policy; the staged rollout above does not override emergency protections.
 
-## 28. Phê duyệt tập trung vào việc khó đánh giá tự động
+## 28. Focus Human Approvals on What Automation Cannot Judge
 
-Một số câu hỏi cần người hiểu context:
+Questions requiring human context:
 
-- Thay đổi chính sách tính phí có đáp ứng hợp đồng khách hàng không?
-- Tắt một kiểm soát fraud có được tổ chức chấp nhận?
-- Có cho phép dữ liệu khách hàng đi sang vùng pháp lý mới không?
-- Migration làm mất dữ liệu có phương án khôi phục/compensation không?
-- Đổi quy trình settlement có tạo rủi ro tiền hoặc audit không?
-- Chấp nhận lỗ hổng bảo mật chưa vá trong bao lâu và với compensating controls nào?
-- Có được deploy giữa sự kiện kinh doanh không thể chấp nhận downtime?
-- Khi công cụ quét đưa false positive, ai có quyền chấp nhận rủi ro?
+- Does a pricing logic change honor customer contracts?
+- Is disabling a fraud control acceptable to the business?
+- May customer data move into a new legal jurisdiction?
+- Does a potentially destructive migration have a sound recovery/compensation plan?
+- Does altering settlement create financial or audit risk?
+- How long can an unpatched vulnerability be accepted, and with what compensating controls?
+- Should a release proceed during a high-stakes business event banning downtime?
+- When a scanner reports a false positive, who is authorized to accept the risk?
 
-Những quyết định này có thể được **hỗ trợ bởi dữ liệu tự động** nhưng không nhất thiết được quyết định hoàn toàn bởi máy. Mục tiêu là giảm review của con người ở những thay đổi đã chuẩn hóa, dành thời gian cho ngoại lệ có tác động thật.
+These decisions can be **informed by automated data**, yet need not be decided purely by machines. The goal is removing human review from standardized changes while dedicating human time to high-impact exceptions.
 
-## 29. Governance cho microservices và shared interfaces
+## 29. Governance for Microservices and Shared Interfaces
 
-Microservices phân chia ownership, nhưng một thay đổi interface có thể ảnh hưởng nhiều team. Policy nên có contract rules:
+Microservices split ownership, yet interface changes affect multiple teams. Policies should include contract rules:
 
-- API backward compatibility theo cách đã thống nhất.
-- Event schema compatibility và versioning.
+- API backward compatibility per agreed conventions.
+- Event schema compatibility and versioning.
 - Consumer-driven contract tests.
-- Database schema evolution theo expand–migrate–contract.
-- Service ownership, dependency catalog và runbook links.
-- Deprecation window và migration notice.
+- Database schema evolution via expand–migrate–contract.
+- Service ownership, dependency catalogs, and runbook links.
+- Deprecation windows and migration notices.
 - Domain event PII classification.
-- SLO/SLI của capability xuyên service.
+- Cross-service capability SLIs/SLOs.
 
-Một producer có thể triển khai tự động nếu contract tests chứng minh không phá consumers. Nếu cố ý breaking change, cần migration plan và review từ các owner liên quan; không phải chỉ từ một central CAB.
+A producer can deploy automatically if contract tests prove no consumers break. Intentional breaking changes need migration plans and reviews from affected owners—not just a central CAB.
 
-### 29.1. Shared platform changes có blast radius lớn
+### 29.1. Shared Platform Changes Carry Large Blast Radii
 
-Thay một ingress controller, DNS policy, service mesh hoặc logging collector có thể ảnh hưởng hàng trăm service. Dù file diff nhỏ, risk class có thể cao. Policy phải xét **đối tượng bị ảnh hưởng**, không chỉ số dòng code.
+Modifying an ingress controller, DNS policy, service mesh, or logging collector can impact hundreds of services. Even a tiny diff can be high risk. Policies must evaluate **affected blast radius**, not just line counts.
 
-## 30. Quy trình thay đổi theo trạng thái
+## 30. State-Driven Change Workflows
 
-Một release record có thể theo state machine:
+A release record can follow a state machine:
 
 ~~~text
 PROPOSED
@@ -820,374 +820,374 @@ PROPOSED
   -> CLOSED
 ~~~
 
-Mỗi transition có actor, thời gian, evidence và rule version. Một bước bị đánh dấu pass nhưng artifact bị thay đổi sau đó phải khiến approvals/evidence không còn hiệu lực; pipeline cần bind evidence tới **exact artifact digest và deployment plan**.
+Each transition records actor, timestamp, evidence, and rule version. If an artifact changes after passing a step, prior approvals/evidence must be invalidated; pipelines should bind evidence to the **exact artifact digest and deployment plan**.
 
-### 30.1. Approval không nên là checkbox bất biến
+### 30.1. Approvals Must Not Be Immutable Checkboxes
 
-Nếu risk reviewer đã approve commit X, nhưng branch thay đổi thành commit Y hoặc Terraform plan đổi sau apply drift, cần tính lại policy và có thể xin review lại. Không dùng approval của một nội dung để hợp thức hóa nội dung khác.
+If a risk reviewer approved commit X, and the branch updates to commit Y or the Terraform plan shifts due to drift, re-evaluate policies and require fresh review if warranted. Never let approval of one payload validate a different payload.
 
-## 31. Kiểm soát môi trường khác nhau
+## 31. Differentiated Environment Controls
 
-| Môi trường | Mục tiêu | Chính sách phù hợp |
+| Environment | Goal | Appropriate policy |
 |---|---|---|
-| Local/dev | Feedback nhanh, tránh rò secrets | Lint, unit tests, secret scan, safe sandbox |
-| CI ephemeral | Tái hiện và chứng minh | Integration/contract tests, ephemeral credentials |
-| Staging | Kiểm tương thích và rollout | Full policy eval, migrations rehearsal, test identities |
-| Production | Bảo vệ users/data và availability | Trusted artifacts, strict IAM, progressive rollout, audit |
-| DR region | Phục hồi có giới hạn thời gian | Preapproved DR controls, isolated permissions, recovery runbooks |
+| Local/dev | Fast feedback, prevent secret leaks | Linting, unit tests, secret scans, safe sandboxes |
+| Ephemeral CI | Reproducibility and verification | Integration/contract tests, ephemeral credentials |
+| Staging | Compatibility and rollout checks | Full policy eval, migration rehearsals, test identities |
+| Production | Protect users/data and availability | Trusted artifacts, strict IAM, progressive rollout, audit |
+| DR region | Time-bounded recovery | Pre-approved DR controls, isolated permissions, recovery runbooks |
 
-Không nên để dev mở toàn quyền production chỉ vì cần “nhanh”. Ngược lại, không cần bắt developer chờ CAB để deploy vào một environment test hoàn toàn cô lập không có sensitive data.
+Never open full production access to dev just for "speed". Conversely, never force developers to wait for a CAB to deploy to a completely isolated test environment without sensitive data.
 
-## 32. Runtime enforcement và drift detection
+## 32. Runtime Enforcement and Drift Detection
 
-Thực thi ở PR/CI không ngăn người có quyền cloud console sửa resource production sau deploy. Tổ chức cần:
+PR/CI checks alone do not stop someone with cloud console access from editing production resources post-deploy. Organizations need:
 
-- Inventory và ownership các resources.
-- Periodic drift detection giữa IaC/Git và effective config.
-- Cloud audit logs, Kubernetes audit, IAM change events.
+- Resource inventories and ownership.
+- Periodic drift detection between IaC/Git and effective config.
+- Cloud audit logs, Kubernetes audit logs, and IAM change events.
 - Config compliance scanners.
-- Alerts khi public exposure, encryption disable hoặc wildcard IAM xuất hiện.
-- Tự động rollback/quarantine một số vi phạm nếu chắc chắn an toàn.
-- Review và exception cho những drift hợp lệ có thời hạn.
-- Chặn write trực tiếp bằng RBAC/identity khi có thể, thay vì chỉ dựa trên cảnh báo.
+- Alerts on public exposure, disabled encryption, or wildcard IAM.
+- Automated rollback/quarantine for specific violations when proven safe.
+- Review and time-bound exceptions for legitimate drift.
+- Blocking direct writes via RBAC/identity where feasible, rather than relying solely on alerts.
 
-### 32.1. Tự khôi phục cấu hình không phải lúc nào an toàn
+### 32.1. Auto-Reverting Config Drift Is Not Always Safe
 
-Một controller thấy config drift rồi lập tức revert có thể làm mất emergency mitigation đang giúp hệ thống phục hồi. Cần biết change freeze, incident override và ownership. Rule nên phân biệt vi phạm không thể chấp nhận với drift chưa rõ nguyên nhân và có quy trình can thiệp.
+A controller immediately reverting config drift can wipe out an emergency mitigation keeping a service alive during an outage. Respect change freezes, incident overrides, and ownership. Distinguish unacceptable violations from unexplained drift, with clear intervention workflows.
 
-## 33. SLO, error budget và policy phát hành
+## 33. SLOs, Error Budgets, and Release Policies
 
-Tự động hóa phải gắn với tác động người dùng, không chỉ pipeline xanh.
+Automation must tie to user impact, not just green pipelines.
 
-Ví dụ một nhóm Checkout có SLO 99,9% successful eligible workflows trong 30 ngày. Nếu error budget burn quá cao, policy có thể:
+Suppose Checkout has an SLO of 99.9% successful eligible workflows over 30 days. If error budget burn spikes, policy can:
 
-- Dừng tự động promote canary.
-- Tạm freeze các feature release không cần thiết.
-- Cho phép fix-forward/rollback với quyền kiểm soát phù hợp.
-- Đòi review owner trước thay đổi không liên quan sự cố.
-- Kiểm ongoing incident và critical business guardrails.
-- Mở lại standard path sau khi SLO khỏe và owner chấp thuận.
+- Halt automatic canary promotions.
+- Temporarily freeze non-essential feature releases.
+- Allow controlled fix-forward/rollbacks.
+- Require owner review before unrelated changes.
+- Check ongoing incidents and critical business guardrails.
+- Reopen standard paths once SLOs recover and owners sign off.
 
-### 33.1. Không khóa toàn bộ delivery khi cần sửa lỗi
+### 33.1. Do Not Lock Down All Delivery During Incidents
 
-Một quy tắc máy móc “error budget còn thấp → cấm mọi deploy” có thể ngăn bản vá khắc phục sự cố. Policy nên có **incident remediation path** và phân biệt risk-increasing changes với reliability improvements, cùng audit và guardrails đặc thù.
+A rigid rule like "low error budget → block all deploys" can block the very hotfix needed to restore service. Policies need an **incident remediation path** distinguishing risk-increasing changes from reliability fixes, backed by auditing and specific guardrails.
 
-### 33.2. Business guardrails
+### 33.2. Business Guardrails
 
-- Không duplicate charge.
-- Không oversell.
-- Không lost paid orders.
-- Không invalid state transitions.
-- Không cross-tenant data access.
-- Các workflow quan trọng đạt deadline.
-- Queue backlog drain được sau spike/dependency outage.
+- No duplicate charges.
+- No overselling.
+- No lost paid orders.
+- No invalid state transitions.
+- No cross-tenant data access.
+- Critical workflows finish within deadlines.
+- Queue backlogs drain after spikes or dependency outages.
 
-Một canary có low 5xx vẫn có thể vi phạm invariant tiền. Khi cần, policy gate phải có kiểm soát tính đúng vượt ngoài HTTP metrics.
+A canary with low 5xx rates can still violate financial invariants. Critical flows require correctness checks beyond HTTP status metrics.
 
-## 34. Đo hiệu quả của thay đổi quản trị
+## 34. Measuring Governance Change Effectiveness
 
-Không lấy “số approvals giảm 90%” làm thành công duy nhất. Cần đo cả tốc độ và an toàn:
+Never declare victory solely because "manual approvals dropped 90%". Measure both velocity and safety:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Lead time for changes | Từ commit tới production |
-| Deployment frequency | Khả năng release nhỏ thường xuyên |
-| Change failure rate | Tỷ lệ deploy gây incident/rollback |
-| Time to restore service | Khả năng phục hồi sau thay đổi lỗi |
-| Median approval wait | Chi phí hàng đợi do xét duyệt |
-| Policy false-positive rate | Guardrail chặn nhầm thay đổi |
-| Exception count/age | Mức policy đang cần bypass |
-| Unreviewed sensitive changes | Lỗ hổng quản trị |
-| Manual direct changes | Drift/ngoại lệ ngoài pipeline |
-| SLO/error budget | Tác động người dùng theo capability |
-| Security findings exposure | Rủi ro còn tồn tại và thời gian xử lý |
-| Developer onboarding time | Độ dễ sử dụng golden path |
-| Evidence completeness | Audit trace từ commit tới runtime |
-| On-call workload | Gánh nặng incident/alert do pipeline/policy |
+| Lead time for changes | From commit to production |
+| Deployment frequency | Ability to release small changes frequently |
+| Change failure rate | Percentage of deploys causing incidents/rollbacks |
+| Time to restore service | Recovery speed after bad changes |
+| Median approval wait | Queueing cost from reviews |
+| Policy false-positive rate | Guardrails wrongly blocking valid changes |
+| Exception count/age | How heavily policies require bypasses |
+| Unreviewed sensitive changes | Governance blind spots |
+| Manual direct changes | Out-of-pipeline drift/changes |
+| SLO/error budget | User impact per capability |
+| Security findings exposure | Open risks and remediation speed |
+| Developer onboarding time | Usability of golden paths |
+| Evidence completeness | Audit trace from commit to runtime |
+| On-call workload | Alert/incident load driven by pipelines/policies |
 
-Cần baseline trước khi tự động hóa; xem biến động theo service/risk class. Nếu lead time giảm nhưng change failure rate và incidents tăng, cần sửa policy/tests/rollout chứ không chỉ ăn mừng tốc độ.
+Establish baselines before automating and track shifts by service/risk class. If lead time drops while change failure rates and incidents rise, fix policies, tests, and rollouts rather than celebrating speed alone.
 
-### 34.1. Cẩn thận với định nghĩa
+### 34.1. Be Careful with Definitions
 
-- Một “deployment” có thể là một service image rollout, một flag change hay một full release; thống nhất đơn vị.
-- “Failure” phải có policy: rollback, hotfix, incident, SLO violation hay data correction.
-- “Approval wait” nên đo từ lúc evidence hoàn tất tới lúc được quyết định, không gộp thời gian developer còn viết code.
-- Chỉ số exception count tăng có thể do phát hiện tốt hơn, không hẳn rủi ro tăng.
-- Report tránh cho team “gaming” số liệu, ví dụ cố gộp thay đổi để tăng tỷ lệ successful approvals.
+- A "deployment" could mean a service image rollout, a flag flip, or a full release—standardize the unit.
+- "Failure" must be clearly defined: rollback, hotfix, incident, SLO breach, or data correction.
+- "Approval wait" should measure from complete evidence submission to decision, excluding coding time.
+- Rising exception counts can reflect better detection rather than higher risk.
+- Guard reports against metric gaming, such as batching changes to inflate approval success rates.
 
-## 35. Tổ chức sở hữu policy
+## 35. Organizing Policy Ownership
 
-Đề xuất vai trò:
+Suggested roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Platform Team | Golden path, CI/CD, admission, policy engine availability |
-| Security | Control objectives, threat model, permission/data policies |
-| SRE/Operations | SLO, rollout/recovery policies, incident playbooks |
-| Domain Owners | Business invariants, data contract, change impact |
+| Platform Team | Golden paths, CI/CD, admission control, policy engine availability |
+| Security | Control objectives, threat models, permission/data policies |
+| SRE/Operations | SLOs, rollout/recovery policies, incident playbooks |
+| Domain Owners | Business invariants, data contracts, change impacts |
 | Compliance/Risk | Evidence, regulated controls, exception accountability |
-| Developer Teams | Sửa violations, viết tests, duy trì runbook/service metadata |
-| Change Governance | Phê duyệt chính sách loại thay đổi, review rủi ro đặc biệt |
-| Audit | Kiểm evidence, độc lập với người tạo thay đổi theo yêu cầu |
+| Developer Teams | Fixing violations, writing tests, maintaining runbooks/metadata |
+| Change Governance | Approving change-class policies, reviewing exceptional risks |
+| Audit | Verifying evidence independently of change authors where required |
 
-### 35.1. Policy ownership không phải độc quyền sửa mọi repo
+### 35.1. Policy Ownership Does Not Mean Monopoly Over Repo Edits
 
-Mỗi policy có maintainer, approvers và review cadence. Team chịu trách nhiệm có thể đóng góp rule qua PR, nhưng các thay đổi mở rộng quyền hoặc làm yếu critical controls cần reviewer độc lập. Quy trình đó giúp policy-as-code được cải tiến cùng nhu cầu sản phẩm thay vì thành tài liệu “không ai dám sửa”.
+Each policy has maintainers, approvers, and a review cadence. Responsible teams can propose rules via PRs, while changes broadening privileges or weakening critical controls require independent reviewers. This lets policy-as-code evolve with product needs rather than becoming untouchable dogma.
 
-## 36. Migration từ xét duyệt thủ công sang policy-as-code
+## 36. Migrating from Manual Approvals to Policy-as-Code
 
-### Giai đoạn 1 — Kiểm kê quy trình hiện tại
+### Phase 1 — Inventory Current Workflows
 
-Thu thập:
+Collect:
 
-- Các loại thay đổi và volume mỗi tháng.
-- Những approval steps và thời gian chờ.
-- Những quyết định reviewer thực sự tạo ra giá trị.
-- Incident nào approval phát hiện/tránh được và incident nào vẫn xảy ra.
-- Policy nào hiện nằm trong checklist/email/wiki.
-- Exceptions, emergency changes và control gaps.
-- Công cụ CI/CD, IaC, cloud audit và identity có sẵn.
+- Change types and monthly volumes.
+- Approval steps and wait times.
+- Which reviewer decisions actually add value.
+- Which incidents approvals caught versus missed.
+- Policies currently living in checklists/emails/wikis.
+- Exceptions, emergency changes, and control gaps.
+- Available CI/CD, IaC, cloud audit, and identity tooling.
 
-Không tự động hóa một bước chưa hiểu mục đích. Một bước xét duyệt có thể đang che lấp dữ liệu/ownership thiếu, và xóa ngay sẽ làm lộ rủi ro.
+Never automate a step whose purpose you don't understand. An approval step may be compensating for missing data or ownership; removing it blindly exposes raw risk.
 
-### Giai đoạn 2 — Chuẩn hóa standard changes
+### Phase 2 — Standardize Low-Risk Changes
 
-Chọn một loại thay đổi ít rủi ro, lặp lại nhiều, có test và rollback. Ví dụ update Java service đã có CI, integration tests, signed image, canary và SLO dashboard. Định nghĩa tiêu chí để lần deploy tiếp theo không cần approval riêng.
+Pick one frequent, low-risk, tested, reversible change type—such as updating a Java service that already has CI, integration tests, signed images, canaries, and SLO dashboards. Define criteria allowing subsequent deploys to skip manual approval.
 
-### Giai đoạn 3 — Tự động sinh evidence
+### Phase 3 — Automate Evidence Generation
 
-Kết nối Git, build pipeline, scanner, IaC plan, deployment revision, test reports và runtime metrics. Dùng release record có stable ID. Tránh yêu cầu developer tự upload screenshot mỗi lần pipeline đã có dữ liệu.
+Connect Git, build pipelines, scanners, IaC plans, deployment revisions, test reports, and runtime metrics. Use release records with stable IDs. Stop asking developers to manually upload screenshots when pipelines already hold the data.
 
-### Giai đoạn 4 — Policy trong audit mode
+### Phase 4 — Run Policies in Audit Mode
 
-Chạy rule không block, đo false positives và loại workload đặc thù. Sửa lỗi rule, tạo remediation docs và cập nhật templates.
+Execute rules without blocking; measure false positives and special workload classes. Fix rule bugs, write remediation docs, and update templates.
 
-### Giai đoạn 5 — Enforce theo phạm vi
+### Phase 5 — Enforce by Scope
 
-Áp dụng cho một service/namespace/nhóm trước, theo dõi denied changes, lead time, incident và feedback. Mở rộng dần khi có bằng chứng.
+Enforce for one service/namespace/team first; track denials, lead time, incidents, and feedback. Expand gradually with evidence.
 
-### Giai đoạn 6 — Risk-based approval
+### Phase 6 — Risk-Based Approvals
 
-Chuyển CAB/human approval sang những hành động không thể tự đánh giá hoặc có impact đặc biệt. Có owner và SLA phản hồi, không tạo hàng đợi vô hạn.
+Limit CAB/human review to non-automatable judgments or high-impact changes. Set clear owners and response SLAs to avoid endless queues.
 
-### Giai đoạn 7 — Đánh giá và điều chỉnh
+### Phase 7 — Review and Tune
 
-Định kỳ review policy rules, exceptions, security incidents, developer friction và SLO. Loại rule không còn ý nghĩa, sửa defaults và nâng mức kiểm soát nếu rủi ro đã thay đổi.
+Periodically review policy rules, exceptions, security incidents, developer friction, and SLOs. Prune obsolete rules, refine defaults, and tighten controls where risk shifted.
 
-## 37. Case study: deploy Order Service không cần CAB từng lần
+## 37. Case Study: Deploying Order Service Without Per-Release CAB Approval
 
-### 37.1. Bối cảnh giả định
+### 37.1. Hypothetical Context
 
-Order Service triển khai 10 lần/tuần, mỗi lần thay bug fix nhỏ hoặc bổ sung validation. Trước đây phải chờ approval từ nhóm vận hành 1–2 ngày. Trong khi đó service có đủ unit/integration/contract tests, image versioning, metrics, SLO và canary.
+Order Service deploys 10 times a week for minor bug fixes or validation updates. Previously it waited 1–2 days for operations approval, despite having full unit/integration/contract tests, image versioning, metrics, SLOs, and canaries.
 
-### 37.2. Thiết kế standard change
+### 37.2. Standard Change Design
 
-Bước chuẩn:
+Standard flow:
 
-1. PR cần code owner review theo rule.
-2. CI chạy tests, dependency scan, secret scan.
-3. Build image immutable và provenance.
-4. Validate IaC/deployment policy: no privileged container, registry allowlist, resource budgets, owner labels.
-5. Deploy staging và smoke tests.
-6. Promote canary 5% production, theo dõi errors, latency và OrderCompletion SLI.
-7. Nếu canary khỏe và không có high-risk trigger, tăng traffic tự động theo bước.
-8. Nếu SLO bất thường, pause/rollback code theo điều kiện tương thích.
-9. Sinh release record và audit evidence.
+1. PR requires code owner review per repo rules.
+2. CI runs tests, dependency scans, and secret scans.
+3. Builds immutable image with provenance.
+4. Validates IaC/deployment policies: non-privileged, registry allowlist, resource budgets, owner labels.
+5. Deploys to staging with smoke tests.
+6. Promotes to 5% production canary, watching errors, latency, and `OrderCompletion` SLI.
+7. If canary is healthy and no high-risk trigger fires, progressively increases traffic automatically.
+8. If SLOs breach, pauses/rolls back code within compatibility bounds.
+9. Generates release record and audit evidence.
 
-Nếu PR đồng thời đổi logic capture tiền hoặc migration drop column, nó **không còn là standard change**; pipeline route sang high-risk review dù test unit pass.
+If a PR also changes payment capture logic or drops a DB column, it is **no longer a standard change**; the pipeline routes it to high-risk review even if unit tests pass.
 
-### 37.3. Lợi ích cần đo
+### 37.3. Benefits to Measure
 
-- Approval wait giảm.
-- Team deploy thay đổi nhỏ nhanh hơn.
+- Approval wait time drops.
+- Teams ship small changes faster.
 - Fewer large-batch releases.
-- Change failure rate không tăng.
-- RTO/rollback không xấu đi.
-- Evidence completeness tốt hơn.
-- Số policy violations và false positives nằm trong ngưỡng.
+- Change failure rate does not rise.
+- RTO/rollback speed does not degrade.
+- Higher evidence completeness.
+- Policy violations and false positives remain within bounds.
 
-Không tuyên bố cải thiện nếu thiếu baseline và monitoring sau áp dụng.
+Never claim improvement without a baseline and post-rollout monitoring.
 
-## 38. Case study: Kubernetes change policy tạo sự cố
+## 38. Case Study: A Kubernetes Change Policy Causes an Outage
 
-### 38.1. Tình huống
+### 38.1. Situation
 
-Platform team thêm rule bắt buộc mọi Pod có liveness probe ngưỡng ngắn. Một nhóm có startup 120 giây và GPU job không có HTTP server bị block hoặc restart liên tục khi rollout.
+The platform team added a rule requiring every Pod to have a tight liveness probe. A service with a 120-second startup and a GPU job without an HTTP server were blocked or stuck crash-looping on rollout.
 
-### 38.2. Nguyên nhân quản trị
+### 38.2. Governance Root Cause
 
-Policy không xét workload class, chưa thử trên staging tương tự và không có audit rollout. Rule đã được phê duyệt thủ công nhưng vẫn sai vì nội dung không phù hợp.
+The policy ignored workload classes, wasn't tested against representative staging apps, and skipped audit rollout. The rule was manually approved yet flawed in substance.
 
-### 38.3. Hành động
+### 38.3. Actions
 
-- Tạm dừng enforce/sửa policy theo runbook có audit.
-- Phân loại Deployment API, Job, CronJob và long-start workloads.
-- Dùng startupProbe và readiness/liveness phù hợp thay vì một quy tắc universal.
-- Test policy trên representative manifests và shadow evaluation.
-- Cập nhật golden path và remediation messages.
-- Triển khai lại theo namespace/canary; đo policy false positives và workload SLO.
+- Pause enforcement/patch the policy via an audited runbook.
+- Classify API Deployments, Jobs, CronJobs, and slow-start workloads.
+- Use `startupProbe` and tailored readiness/liveness rules rather than one universal rule.
+- Test policies on representative manifests with shadow evaluation.
+- Update golden paths and remediation messages.
+- Re-deploy gradually by namespace/canary; track policy false positives and workload SLOs.
 
-**Bài học:** policy-as-code cần được kiểm thử và rollout như ứng dụng. Tự động hóa giúp thực thi nhất quán cả rule đúng lẫn rule sai.
+**Lesson:** policy-as-code must be tested and rolled out like application code. Automation consistently enforces both good rules and bad rules.
 
-## 39. Case study: thay đổi IAM có tác động nhạy cảm
+## 39. Case Study: Sensitive IAM Expansion
 
-Một team muốn cho Notification Service đọc toàn bộ customer profile database để tạo chiến dịch. Pipeline phát hiện IAM scope mới mở rộng truy cập PII so với policy hiện hành.
+A team wants Notification Service to read the entire customer profile database for a campaign. The pipeline detects an IAM scope expansion exposing PII beyond active policy.
 
-Đây không phải một standard deployment dù file diff chỉ vài dòng. Cần:
+Even if the diff is only a few lines, this is not a standard deployment. Actions needed:
 
-- Data owner và Security đánh giá mục đích, minimization và quyền.
-- Xác định có thể cung cấp một API/data view giới hạn thay vì DB access rộng không.
-- Có threat model, audit, retention và privacy controls.
-- Nếu được chấp thuận, policy cập nhật scope rõ và tests.
-- Không cấp quyền wildcard chỉ để pipeline xanh.
-- Có expiry/review nếu quyền chỉ cần tạm.
-- Theo dõi data access audit sau triển khai.
+- Data owner and Security evaluate purpose, data minimization, and permissions.
+- Check whether a scoped API/data view can replace broad DB access.
+- Require threat model, auditing, retention, and privacy controls.
+- If approved, update policy with explicit scope and tests.
+- Never grant wildcard permissions just to turn the pipeline green.
+- Add expiry/review if access is temporary.
+- Monitor data access audits post-deploy.
 
-Automation ở đây **giúp dừng và định tuyến**, không nhất thiết tự approve.
+Here, automation **halts and routes** the change rather than auto-approving it.
 
-## 40. Case study: emergency fix giữa outage
+## 40. Case Study: Emergency Fix During an Outage
 
-Checkout bị lỗi nghiêm trọng sau khi cập nhật cấu hình. Service owner biết cách rollback nhưng production deploy đang yêu cầu CAB approval, người duyệt không online.
+Checkout fails severely after a config update. The service owner knows how to roll back, yet production deploys require CAB approval and no approver is online.
 
-Một thiết kế tốt có:
+A sound design provides:
 
-1. Preapproved incident rollback path.
-2. On-call identity có quyền rollback scoped, TTL và MFA.
-3. Incident ID, timestamp và audit tự động.
-4. Artifact rollback đã biết và tương thích.
-5. Sau rollback kiểm SLO và paid orders stuck, không chỉ Pod Ready.
-6. Notification tới Security/Platform theo policy.
-7. Post-incident review và revoke break-glass quyền tạm.
-8. Cập nhật gate/canary để phát hiện loại regression này sớm hơn.
+1. A pre-approved incident rollback path.
+2. On-call identities holding scoped rollback permissions with TTL and MFA.
+3. Automatic incident ID, timestamp, and audit logging.
+4. Known compatible rollback artifacts.
+5. Post-rollback checks on SLOs and stuck paid orders—not just Pod Ready status.
+6. Notifications to Security/Platform per policy.
+7. Post-incident review and revocation of temporary break-glass access.
+8. Updating gates/canaries to catch similar regressions earlier.
 
-Nếu rollback không an toàn do schema đã đổi, emergency path cần hướng dẫn mitigation/fix-forward; không tự động chọn “previous image” như một phép chữa chung.
+If rollback is unsafe due to an incompatible schema change, the emergency path must guide mitigation/fix-forward rather than blindly reverting to the "previous image".
 
-## 41. Các sai lầm thường gặp
+## 41. Common Mistakes
 
-1. **Giữ approval mọi deployment dù checks đã cố định.** Tạo queue và review fatigue.
-2. **Bỏ mọi approval và cho bot deploy tất cả.** Không phân biệt high-impact/irreversible changes.
-3. **Policy chỉ nằm trong wiki.** Không có enforcement/evidence.
-4. **Rule quá chung, không xét workload class.** Chặn service khỏe hoặc tạo outage.
-5. **Chỉ kiểm CI, không có admission/runtime checks.** Người dùng đường tắt vẫn thay production.
-6. **Chỉ dựa trên scanner.** Không hiểu lỗi logic tài chính/tenant.
-7. **Tự động rollback khi database đã đổi không tương thích.** Có thể gây hỏng dữ liệu.
-8. **Để developer sửa workflow rồi deploy với credentials nhạy cảm.** Mất trust boundary.
-9. **Dùng shared admin credentials.** Không thể truy trách nhiệm hoặc giới hạn blast radius.
-10. **Exception không expiry.** Bypass tạm trở thành vĩnh viễn.
-11. **Không kiểm policy engine availability.** Một webhook lỗi chặn deploy/scale-out.
-12. **Approval không bind vào commit/artifact digest.** Có thể phê duyệt một thứ, deploy thứ khác.
-13. **Để owner tự duyệt mở rộng quyền của mình.** Separation of duties chỉ trên giấy.
-14. **Không audit thay đổi feature flags.** Production thay đổi mà không có release record.
-15. **Chặn mọi deploy khi SLO xấu.** Ngăn cả bản vá phục hồi.
-16. **Chỉ đo deployment frequency.** Bỏ qua change failure rate và incident.
-17. **Chỉ đo policy deny count.** Không biết false positives và real prevented risks.
-18. **Không có remediation docs.** Developer mất giờ hỏi người duyệt rule.
-19. **Tự động apply IaC plan không kiểm drift/actual resources.** Evidence thiếu.
-20. **Không review exceptions và technical debt.** Policy hiệu lực giảm dần.
-21. **Không bảo vệ người sửa policy.** Một token có thể gỡ mọi kiểm soát.
-22. **Dùng AI nhận xét “safe” thay control objective.** Không có quyết định kiểm chứng.
-23. **Áp production policy y hệt vào local/dev.** Giảm tốc học tập mà không giảm rủi ro production.
-24. **Chạy quá nhiều tools chồng lấp, không rõ owner.** Tạo false positives và chi phí vận hành mới.
-25. **Xem automation là mục tiêu riêng.** Quên user impact, accountability và recovery.
+1. **Keeping manual approval on all deploys despite deterministic checks.** Causes queues and review fatigue.
+2. **Removing all approvals and letting bots deploy everything.** Fails to isolate high-impact/irreversible changes.
+3. **Leaving policies only in wikis.** Zero enforcement or evidence.
+4. **Overly generic rules ignoring workload classes.** Blocks healthy services or triggers outages.
+5. **Checking only CI with no admission/runtime enforcement.** Direct shortcuts mutate production unchecked.
+6. **Relying solely on scanners.** Misses financial/tenant business logic flaws.
+7. **Auto-rolling back after incompatible database changes.** Can corrupt data.
+8. **Letting PRs modify workflows while holding sensitive deploy credentials.** Breaks trust boundaries.
+9. **Using shared admin credentials.** Destroys accountability and blast-radius containment.
+10. **Exceptions without expirations.** Temporary bypasses become permanent.
+11. **Ignoring policy engine availability.** A failing webhook blocks deploys and autoscaling.
+12. **Not binding approvals to commit/artifact digests.** One change is approved while another deploys.
+13. **Letting owners self-approve privilege expansions.** Separation of duties on paper only.
+14. **Not auditing feature flag changes.** Production shifts without release records.
+15. **Blocking all deploys when SLOs dip.** Blocks recovery hotfixes.
+16. **Measuring deployment frequency alone.** Ignores change failure rates and incidents.
+17. **Counting only policy denials.** Ignores false positives and prevented risks.
+18. **Missing remediation docs.** Developers spend hours asking rule owners what went wrong.
+19. **Auto-applying IaC plans without checking drift/actual resources.** Leaves evidence gaps.
+20. **Never reviewing exceptions and technical debt.** Policy effectiveness erodes over time.
+21. **Failing to protect who can edit policies.** One compromised token disables all controls.
+22. **Using AI "looks safe" verdicts in place of control objectives.** Lacks verifiable decisions.
+23. **Applying identical production policies to local/dev.** Slows learning without lowering production risk.
+24. **Running overlapping tools with unclear ownership.** Creates duplicate false positives and maintenance toil.
+25. **Treating automation as an end in itself.** Forgets user impact, accountability, and recovery.
 
-## 42. Bài tập thực hành
+## 42. Practice Exercises
 
-### Bài A — Phân loại thay đổi
+### Exercise A — Classifying Changes
 
-Cho mười thay đổi: đổi README; sửa validation trong Order; tăng replica; bật feature flag làm tính phí khác; thêm nullable DB column; drop bảng cũ; cấp quyền đọc PII; rotate secret không đổi scope; mở DB port public; rollback trong incident.
+Given ten changes: editing README; fixing Order validation; scaling replicas; flipping a fee-calculation feature flag; adding a nullable DB column; dropping a legacy table; granting PII read access; rotating a secret within the same scope; opening a DB port publicly; rolling back during an incident.
 
-Hãy phân loại standard/controlled/high-risk/emergency, nêu automated gates, người chịu trách nhiệm, điều kiện escalation và evidence.
+Classify each as standard/controlled/high-risk/emergency, listing automated gates, accountable owners, escalation criteria, and evidence.
 
-### Bài B — Viết policy cho container
+### Exercise B — Writing Container Policies
 
-Thiết kế rule ngăn privileged containers, yêu cầu owner labels và image registry allowlist. Đề xuất input schema, test cases hợp lệ/không hợp lệ, admission scope và cách rollout audit→enforce.
+Design rules banning privileged containers, requiring owner labels, and enforcing an image registry allowlist. Specify input schemas, valid/invalid test cases, admission scope, and an audit-to-enforce rollout.
 
-### Bài C — Thiết kế pipeline
+### Exercise C — Designing a Pipeline
 
-Vẽ pipeline cho Spring Boot service: PR review, unit/integration tests, SBOM/secret scan, immutable image, policy eval, staging, canary, SLO gates, rollback và release record. Xác định điều kiện cho low-risk tự promote và high-risk phải review.
+Diagram a pipeline for a Spring Boot service: PR review, unit/integration tests, SBOM/secret scans, immutable images, policy eval, staging, canary, SLO gates, rollback, and release records. Define criteria for low-risk auto-promotion vs. high-risk review.
 
-### Bài D — Phân tích lỗ hổng trust
+### Exercise D — Trust Boundary Analysis
 
-Một pipeline cho phép PR từ fork thay CI YAML, đồng thời có production deployment token ở job test. Hãy giải thích trust boundary và thiết kế tách untrusted validation khỏi trusted deployment, dùng short-lived identities và protected environments.
+A pipeline lets forked PRs modify CI YAML while granting test jobs a production deployment token. Explain the trust boundary flaw and redesign it to isolate untrusted validation from trusted deployment using short-lived identities and protected environments.
 
-### Bài E — Exception registry
+### Exercise E — Exception Registry
 
-Một nhóm cần privileged GPU driver trong production đến ngày 15/12/2026. Hãy tạo exception có owner, resource scope, expiry, compensating controls, independent approval và cách thu hồi. Thiết kế alert khi exception sắp hết hạn.
+A team needs a privileged GPU driver in production until December 15, 2026. Draft an exception with owner, resource scope, expiry, compensating controls, independent approval, and revocation plan. Design pre-expiration alerts.
 
-### Bài F — Emergency rollback
+### Exercise F — Emergency Rollback
 
-Incident làm checkout thất bại 30% nhưng CAB không có người trực. Thiết kế preapproved rollback path có incident ID, quyền TTL, audit, SLO verification, payment reconciliation và post-incident review.
+An incident breaks 30% of checkouts while no CAB approver is online. Design a pre-approved rollback path with incident ID, TTL-scoped permissions, auditing, SLO checks, payment reconciliation, and post-incident review.
 
-### Bài G — Đo kết quả
+### Exercise G — Measuring Outcomes
 
-Một quý có 300 deployment requests, trung bình chờ approval 12 giờ. Sau tự động hóa, 260 standard changes không chờ approval, 40 high-risk vẫn review. Hãy ước lượng tổng thời gian chờ đã loại bỏ theo giả định rõ, và nêu ít nhất năm chỉ số cần theo dõi để chắc hệ thống không kém an toàn.
+A quarter sees 300 deployment requests averaging a 12-hour approval wait. After automation, 260 standard changes skip waiting while 40 high-risk changes still go to review. Estimate total wait time saved under stated assumptions, and list at least five metrics to ensure safety did not regress.
 
-### Bài H — Chính sách gây outage
+### Exercise H — Policy-Induced Outage
 
-Admission policy mới bắt buộc liveness probe trên mọi Job khiến 300 batch jobs fail. Hãy viết incident response, rollback policy, kiểm blast radius, sửa workload classification và canary strategy trước khi enforce lại.
+A new admission policy requires liveness probes on every Job, breaking 300 batch jobs. Outline the incident response, policy rollback, blast-radius check, workload classification fix, and canary strategy before re-enforcing.
 
-### Bài I — SLO và thay đổi
+### Exercise I — SLOs and Change Control
 
-Checkout SLO đang cháy error budget nhanh. Có một feature deployment bình thường và một hotfix giảm timeout. Bạn sẽ cho phép mỗi change ra sao? Thiết kế rule để không khóa bản vá cần thiết nhưng vẫn bảo vệ trạng thái người dùng.
+Checkout SLO is burning error budget rapidly. Two changes await: a routine feature deploy and a hotfix reducing timeouts. How should each be handled? Design rules protecting users without blocking needed fixes.
 
-### Bài J — ADR về governance
+### Exercise J — Governance ADR
 
-Viết một Architecture Decision Record ngắn: bối cảnh nhiều teams phải xin CAB mỗi deploy; lựa chọn (giữ approval, bỏ approval, risk-based policy-as-code); quyết định, tradeoffs, security obligations, exception path và trigger review.
+Write a brief Architecture Decision Record: context where teams wait on CAB for every deploy; options (keep approvals, drop approvals, risk-based policy-as-code); decision, tradeoffs, security obligations, exception path, and review triggers.
 
-## 43. Checklist thực thi
+## 43. Implementation Checklist
 
-### Chính sách và ownership
+### Policies and Ownership
 
-- [ ] Phân loại change theo impact, reversibility, permissions, data và domain risk.
-- [ ] Standard change criteria được phê duyệt trước theo loại.
-- [ ] High-risk trigger và independent reviewer rõ ràng.
-- [ ] Có policy owner, rule version và review cadence.
-- [ ] Có danh sách exceptions với scope, expiry và accountability.
-- [ ] Có break-glass path an toàn, TTL, audit và post-review.
-- [ ] Các rule không xung đột với compliance hoặc contractual obligations.
+- [ ] Classify changes by impact, reversibility, permissions, data, and domain risk.
+- [ ] Standard change criteria pre-approved by category.
+- [ ] High-risk triggers and independent reviewers explicitly defined.
+- [ ] Policy owners, rule versions, and review cadences established.
+- [ ] Exception registry includes scope, expiration, and accountability.
+- [ ] Safe break-glass path with TTL, auditing, and post-review.
+- [ ] Rules do not conflict with compliance or contractual obligations.
 
-### CI/CD và enforcement
+### CI/CD and Enforcement
 
-- [ ] Repository protection/CODEOWNERS theo phạm vi nhạy cảm.
-- [ ] Tests, security scans, IaC plan và contract checks theo workload.
-- [ ] Artifact digest/provenance được bind với release evidence.
-- [ ] Trusted deployment credentials không lộ cho untrusted PR.
-- [ ] Admission/cloud/runtime guardrails bổ trợ CI.
-- [ ] Policy engine HA, versioned rollout và rollback.
-- [ ] Rule errors có hướng sửa và owner.
-- [ ] Policy updates cũng được test, review và audit.
-- [ ] Feature flags/config changes có tracking/audit tương đương code.
+- [ ] Repository branch protection/CODEOWNERS aligned to sensitive paths.
+- [ ] Tests, security scans, IaC plans, and contract checks tailored by workload.
+- [ ] Artifact digests/provenance bound to release evidence.
+- [ ] Trusted deploy credentials isolated from untrusted PRs.
+- [ ] Admission/cloud/runtime guardrails complement CI.
+- [ ] Policy engine HA, versioned rollouts, and rollback ready.
+- [ ] Rule failures output remediation guidance and owners.
+- [ ] Policy updates themselves tested, reviewed, and audited.
+- [ ] Feature flags and config changes tracked/audited like code.
 
-### Triển khai và giám sát
+### Deployment and Monitoring
 
-- [ ] Canary/progressive rollout có health/SLO guardrails.
-- [ ] Business invariants được kiểm riêng cho luồng quan trọng.
-- [ ] Có đường rollback/fix-forward phù hợp database/data changes.
-- [ ] Runtime drift được phát hiện và xử lý.
-- [ ] Alerts phân biệt user impact và resource diagnostics.
-- [ ] Incident ownership, runbook và escalation rõ.
-- [ ] Release record liên kết commit, tests, policy, artifact và runtime.
-- [ ] Evidence có integrity, retention và least privilege.
+- [ ] Canary/progressive rollouts backed by health/SLO guardrails.
+- [ ] Business invariants verified independently for critical flows.
+- [ ] Rollback/fix-forward paths adapted to database/data changes.
+- [ ] Runtime drift detected and remediated.
+- [ ] Alerts distinguish user impact from resource diagnostics.
+- [ ] Clear incident ownership, runbooks, and escalation.
+- [ ] Release records link commits, tests, policies, artifacts, and runtime.
+- [ ] Evidence protected with integrity, retention, and least privilege.
 
-### Cải tiến liên tục
+### Continuous Improvement
 
-- [ ] Lead time và approval wait được đo trước/sau.
-- [ ] Change failure rate, recovery time và SLO không xấu đi.
-- [ ] Policy false positives được thu thập và khắc phục.
-- [ ] Exceptions không tích lũy vô thời hạn.
-- [ ] Developer feedback và onboarding time được theo dõi.
-- [ ] Golden paths phù hợp các workload classes.
-- [ ] Governance review dựa trên incident evidence và business risk.
+- [ ] Lead time and approval wait measured before/after.
+- [ ] Change failure rate, recovery time, and SLOs do not degrade.
+- [ ] Policy false positives collected and resolved.
+- [ ] Exceptions do not accumulate indefinitely.
+- [ ] Developer feedback and onboarding time tracked.
+- [ ] Golden paths fit diverse workload classes.
+- [ ] Governance reviews driven by incident evidence and business risk.
 
-## 44. Ghi nhớ cốt lõi
+## 44. Core Takeaways
 
-**Tự động hóa quản trị tốt không phải “không cần phê duyệt”, mà là “không cần phê duyệt lại bằng tay những điều đã có chính sách và bằng chứng kiểm chứng đáng tin”.** Hệ thống cần ranh giới rõ:
+**Good governance automation does not mean "no approvals"; it means "no repeated manual approval for changes already backed by approved policies and trustworthy verification evidence."** Systems need clear boundaries:
 
-- Những thay đổi tiêu chuẩn đi qua golden path, tests, policy-as-code, trusted artifacts, progressive rollout và audit tự động.
-- Những thay đổi nhạy cảm được định tuyến tới người có trách nhiệm, kèm đầy đủ impact analysis và evidence.
-- Những vi phạm bắt buộc bị chặn, không thể hợp thức hóa chỉ bằng một nút approve.
-- Những trường hợp đặc biệt có exception có thời hạn, compensating controls và quyền độc lập.
-- Những tình huống khẩn cấp có break-glass/rollback path đã được chuẩn bị, không làm mất audit.
-- Những kiểm soát tự động cũng phải được thử nghiệm, giám sát, triển khai có kiểm soát và cải tiến.
+- Standard changes flow automatically through golden paths, tests, policy-as-code, trusted artifacts, progressive rollouts, and automated audits.
+- Sensitive changes route to accountable reviewers with full impact analysis and evidence.
+- Mandatory violations are blocked and cannot be rubber-stamped via an approval button.
+- Special cases receive time-bound exceptions with compensating controls and independent sign-off.
+- Emergencies follow prepared break-glass/rollback paths without losing audit trails.
+- Automated controls themselves must be tested, monitored, safely rolled out, and improved.
 
-Mục tiêu cuối cùng là **thay hàng đợi approval bằng một hệ thống bảo đảm chất lượng và an toàn có thể lặp lại**, nơi developer đưa thay đổi nhỏ ra production nhanh hơn, Security có bằng chứng nhất quán hơn, và người dùng chịu ít sự cố hơn.
+The ultimate aim is to **replace approval queues with a repeatable safety and quality assurance system**, where developers ship small changes to production faster, Security receives more consistent evidence, and users experience fewer incidents.

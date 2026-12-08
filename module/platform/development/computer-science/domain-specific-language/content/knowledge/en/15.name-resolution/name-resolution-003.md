@@ -1,15 +1,15 @@
-# Namespace và import
+# Namespaces and Imports
 
-## 1. Namespace và import trong phân giải tên
+## 1. Namespaces and Imports in Name Resolution
 
-Trong một DSL (Domain-Specific Language), chương trình thường được chia thành nhiều tệp, module hoặc package. Mỗi phần có thể khai báo biến, hàm, kiểu dữ liệu, rule, schema hoặc thành phần cấu hình. Khi một phần của chương trình sử dụng tên được khai báo ở nơi khác, compiler cần xác định chính xác tên đó trỏ tới khai báo nào.
+In a DSL (Domain-Specific Language), programs are often divided into multiple files, modules, or packages. Each part can declare variables, functions, data types, rules, schemas, or configuration components. When one part of the program uses a name declared elsewhere, the compiler must determine precisely which declaration that name points to.
 
-Hai cơ chế thường dùng để tổ chức việc này là **namespace** và **import**:
+Two mechanisms commonly used to organize this are **namespaces** and **imports**:
 
-- **Namespace** tạo không gian tên để nhóm các khai báo và tránh trùng tên giữa những thành phần độc lập.
-- **Import** đưa một hoặc nhiều tên từ module hoặc namespace khác vào phạm vi hiện tại, giúp sử dụng chúng thuận tiện hơn.
+- A **namespace** creates a naming space to group declarations and avoid name collisions between independent components.
+- An **import** brings one or more names from another module or namespace into the current scope, making them more convenient to use.
 
-Ví dụ, một hệ thống bán hàng có thể có hai hàm cùng tên:
+For example, a sales system can have two functions with the same name:
 
 ~~~text
 namespace billing {
@@ -21,27 +21,27 @@ namespace shipping {
 }
 ~~~
 
-Hai hàm đều có tên calculateFee nhưng thuộc hai namespace khác nhau. Khi gọi, chương trình có thể chỉ rõ:
+Both functions are named `calculateFee` but belong to two different namespaces. When calling them, the program can specify:
 
 ~~~text
 billing.calculateFee(order)
 shipping.calculateFee(order)
 ~~~
 
-Namespace cung cấp ngữ cảnh để tên không bị nhập nhằng. Import cho phép chọn những khai báo cần dùng mà không phải viết đầy đủ đường dẫn namespace ở mọi chỗ.
+Namespaces provide context so names are not ambiguous. Imports allow selecting the declarations needed without writing full namespace paths everywhere.
 
-## 2. Vì sao DSL cần namespace?
+## 2. Why Does a DSL Need Namespaces?
 
-Trong một chương trình nhỏ, tên có thể được quản lý trong một phạm vi duy nhất. Nhưng khi hệ thống mở rộng, nhiều nhóm có thể cùng tạo các thành phần với tên tự nhiên giống nhau:
+In a small program, names can be managed in a single scope. However, as the system expands, multiple teams may create components with naturally similar names:
 
-- Module billing và module shipping đều có kiểu Address.
-- Nhiều nhóm có thể định nghĩa hàm validate hoặc normalize.
-- Các rule khác nhau có thể cùng dùng tên active hoặc eligible.
-- Một thư viện dùng tên Order trong khi ứng dụng có kiểu Order riêng.
+- Both the `billing` module and the `shipping` module have an `Address` type.
+- Multiple teams might define `validate` or `normalize` functions.
+- Different rules might both use the names `active` or `eligible`.
+- A library uses the name `Order` while the application has its own `Order` type.
 
-Nếu mọi khai báo đều nằm trong một không gian tên toàn cục, hệ thống dễ gặp xung đột tên. Người dùng phải tạo tên dài và khó hiểu như BillingOrderAddress hoặc ShippingOrderAddress để phân biệt.
+If all declarations reside in one global namespace, the system easily suffers from name conflicts. Users have to create long and awkward names like `BillingOrderAddress` or `ShippingOrderAddress` to distinguish them.
 
-Namespace giải quyết vấn đề bằng cách chia tên thành các nhóm:
+Namespaces solve this problem by dividing names into groups:
 
 ~~~text
 billing.Address
@@ -50,32 +50,32 @@ sales.Order
 warehouse.Order
 ~~~
 
-Nó mang lại các lợi ích:
+This brings the following benefits:
 
-1. **Tránh xung đột:** các module có thể dùng cùng tên ngắn mà vẫn phân biệt được.
-2. **Thể hiện quyền sở hữu:** đường dẫn cho biết thành phần thuộc miền hoặc module nào.
-3. **Tổ chức API:** người dùng tìm được các hàm, kiểu và rule theo nhóm chức năng.
-4. **Hỗ trợ mở rộng:** thư viện mới có thể thêm khai báo mà ít ảnh hưởng đến tên hiện có.
-5. **Tăng khả năng đọc:** tên đầy đủ cung cấp ngữ cảnh khi đọc chương trình lớn.
-6. **Hỗ trợ phân quyền và kiểm soát:** hệ thống có thể áp dụng chính sách theo module hoặc namespace.
+1. **Avoiding conflicts:** modules can use the same short names while remaining distinguishable.
+2. **Expressing ownership:** the path indicates which domain or module a component belongs to.
+3. **Organizing APIs:** users find functions, types, and rules by functional group.
+4. **Supporting extensibility:** new libraries can add declarations with minimal impact on existing names.
+5. **Improving readability:** qualified names provide context when reading large programs.
+6. **Supporting access control and governance:** the system can apply policies by module or namespace.
 
-Namespace là cơ chế tổ chức tên. Nó không nhất thiết tương ứng một-một với thư mục, tệp, package vật lý hoặc dịch vụ triển khai. Một namespace có thể trải trên nhiều tệp; một tệp có thể khai báo nhiều namespace nếu DSL cho phép.
+A namespace is a name-organization mechanism. It does not necessarily correspond one-to-one with directories, files, physical packages, or deployed services. One namespace can span multiple files; one file can declare multiple namespaces if the DSL permits.
 
-## 3. Namespace, module, package và scope khác nhau thế nào?
+## 3. How Do Namespaces, Modules, Packages, and Scopes Differ?
 
-Các khái niệm này liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Vai trò chính | Ví dụ |
+| Concept | Primary Role | Example |
 |---|---|---|
-| Namespace | Nhóm tên và tạo định danh đầy đủ | sales.Order |
-| Module | Đơn vị mã nguồn hoặc đơn vị biên dịch có giao diện và phụ thuộc | module sales.orders |
-| Package | Đơn vị phân phối hoặc tổ chức thư viện theo quy ước của hệ sinh thái | com.example.sales |
-| Scope | Xác định nơi một khai báo có hiệu lực | Biến cục bộ trong một hàm |
-| File | Đơn vị lưu trữ vật lý | orders.dsl |
+| Namespace | Groups names and creates qualified identifiers | sales.Order |
+| Module | Unit of source code or compilation with an interface and dependencies | module sales.orders |
+| Package | Unit of distribution or library organization by ecosystem convention | com.example.sales |
+| Scope | Determines where a declaration is effective | A local variable inside a function |
+| File | Physical storage unit | orders.dsl |
 
-Một module có thể khai báo một hoặc nhiều namespace. Một namespace có thể chứa nhiều module hoặc được mở rộng bởi nhiều tệp, tùy thiết kế ngôn ngữ. Scope thường nhỏ hơn và gắn với cấu trúc chương trình như block, hàm hoặc rule.
+A module can declare one or more namespaces. A namespace can contain multiple modules or be extended across multiple files, depending on the language design. Scope is usually smaller and tied to program constructs such as blocks, functions, or rules.
 
-Ví dụ:
+For example:
 
 ~~~text
 module sales.orders {
@@ -86,18 +86,18 @@ module sales.orders {
 }
 ~~~
 
-Trong ví dụ này, module sales.orders là đơn vị mã nguồn hoặc biên dịch; namespace sales.ordering là không gian tên mà các khai báo được đặt vào. Biến cục bộ bên trong submit vẫn có scope riêng.
+In this example, `module sales.orders` is the source or compilation unit; `namespace sales.ordering` is the naming space into which declarations are placed. Local variables inside `submit` still have their own scope.
 
-Khi thiết kế DSL, cần công bố rõ module và namespace có quan hệ thế nào. Nếu hai khái niệm bị dùng thay thế cho nhau mà không có quy tắc, người dùng sẽ khó hiểu cách import, quản lý phụ thuộc và phân quyền.
+When designing a DSL, the relationship between modules and namespaces should be clearly stated. If the two concepts are used interchangeably without rules, users will struggle to understand imports, dependency management, and access control.
 
-## 4. Tên đơn giản và tên đầy đủ
+## 4. Simple Names and Qualified Names
 
-Một định danh có thể được viết ở dạng tên đơn giản hoặc tên đầy đủ:
+An identifier can be written as a simple name or a qualified name:
 
-- **Tên đơn giản (simple name):** tên không chứa đường dẫn namespace, ví dụ Order hoặc calculateFee.
-- **Tên đầy đủ (qualified name):** tên kèm namespace hoặc module, ví dụ sales.orders.Order hoặc billing.calculateFee.
+- **Simple name:** a name without a namespace path, such as `Order` or `calculateFee`.
+- **Qualified name:** a name accompanied by a namespace or module, such as `sales.orders.Order` or `billing.calculateFee`.
 
-Ví dụ:
+For example:
 
 ~~~text
 namespace sales.orders {
@@ -107,9 +107,9 @@ namespace sales.orders {
 let current: sales.orders.Order;
 ~~~
 
-Tên đầy đủ luôn cho biết rõ nguồn gốc của khai báo nếu quy tắc namespace là duy nhất. Tên đơn giản ngắn hơn nhưng cần được phân giải dựa trên import và scope hiện tại.
+A qualified name always clearly indicates the origin of the declaration if namespace rules are unique. A simple name is shorter but must be resolved based on imports and the current scope.
 
-Một DSL cũng có thể hỗ trợ tên tương đối (relative name), được diễn giải dựa trên namespace hiện tại:
+A DSL can also support relative names, interpreted based on the current namespace:
 
 ~~~text
 namespace sales.checkout {
@@ -121,11 +121,11 @@ namespace sales.checkout {
 }
 ~~~
 
-Ở đây Order là tên đơn giản được import từ sales.orders. Nếu không có import, DSL có thể yêu cầu dùng tên đầy đủ hoặc tìm trong namespace hiện tại theo quy tắc đã định.
+Here `Order` is a simple name imported from `sales.orders`. Without an import, the DSL can require a qualified name or search in the current namespace according to defined rules.
 
-## 5. Khai báo namespace
+## 5. Declaring Namespaces
 
-Một DSL có thể dùng block namespace:
+A DSL can use a namespace block:
 
 ~~~text
 namespace inventory {
@@ -141,9 +141,9 @@ namespace inventory {
 }
 ~~~
 
-Các khai báo bên trong thuộc namespace inventory. Tên đầy đủ của kiểu Product là inventory.Product; tên đầy đủ của hàm canFulfill là inventory.canFulfill.
+Declarations inside belong to the `inventory` namespace. The qualified name of the `Product` type is `inventory.Product`; the qualified name of the `canFulfill` function is `inventory.canFulfill`.
 
-Một cú pháp khác dùng khai báo namespace ở đầu tệp:
+Another syntax uses a namespace declaration at the top of the file:
 
 ~~~text
 namespace inventory;
@@ -152,18 +152,18 @@ type Product { ... }
 function canFulfill(product: Product, quantity: Integer): Boolean { ... }
 ~~~
 
-Trong kiểu cú pháp này, mọi khai báo ở cấp tệp thuộc namespace inventory. Cách viết nào phù hợp phụ thuộc vào DSL, nhưng cần quy định:
+In this style, all file-level declarations belong to the `inventory` namespace. Which style is appropriate depends on the DSL, but it is necessary to specify:
 
-- Namespace có phân biệt chữ hoa và chữ thường không?
-- Các thành phần của namespace được phân tách bằng dấu chấm, dấu gạch chéo hay ký hiệu khác?
-- Namespace có thể lồng nhau không?
-- Một namespace có thể được khai báo ở nhiều tệp không?
-- Có cho phép namespace mặc định hoặc global namespace không?
-- Một module có thể export nhiều namespace không?
+- Are namespaces case-sensitive?
+- Are namespace segments separated by dots, slashes, or another symbol?
+- Can namespaces be nested?
+- Can a single namespace be declared across multiple files?
+- Is a default or global namespace allowed?
+- Can a module export multiple namespaces?
 
-### 5.1. Namespace lồng nhau
+### 5.1. Nested Namespaces
 
-Namespace có thể được phân cấp để thể hiện miền và chức năng:
+Namespaces can be hierarchical to reflect domains and capabilities:
 
 ~~~text
 namespace commerce.orders {
@@ -175,11 +175,11 @@ namespace commerce.payments {
 }
 ~~~
 
-Tên đầy đủ lần lượt là commerce.orders.Order và commerce.payments.Payment. Phân cấp namespace nên phản ánh cấu trúc có ý nghĩa đối với người sử dụng, không nhất thiết sao chép toàn bộ cấu trúc thư mục.
+The qualified names are `commerce.orders.Order` and `commerce.payments.Payment`, respectively. Namespace hierarchies should reflect a structure meaningful to users, rather than necessarily mirroring the entire directory structure.
 
-### 5.2. Namespace mở rộng qua nhiều tệp
+### 5.2. Namespaces Spanning Multiple Files
 
-Một số ngôn ngữ cho phép nhiều tệp cùng đóng góp khai báo vào một namespace:
+Some languages allow multiple files to contribute declarations to the same namespace:
 
 ~~~text
 // orders.dsl
@@ -193,11 +193,11 @@ namespace commerce.orders;
 function calculateTotal(order: Order): Money { ... }
 ~~~
 
-Nếu hỗ trợ cách tổ chức này, compiler phải kết hợp các khai báo và phát hiện tên trùng trong toàn bộ namespace sau khi nạp các tệp liên quan. Không nên để kết quả phụ thuộc thứ tự đọc tệp nếu ngôn ngữ không công bố quy tắc đó.
+If this organization is supported, the compiler must merge declarations and detect duplicate names across the entire namespace after loading the relevant files. Results should not depend on file reading order unless the language explicitly publishes such a rule.
 
-## 6. Import một khai báo cụ thể
+## 6. Importing a Specific Declaration
 
-Import cho phép dùng tên đơn giản của một khai báo thuộc namespace khác:
+An import enables using the simple name of a declaration belonging to another namespace:
 
 ~~~text
 import sales.orders.Order;
@@ -208,21 +208,21 @@ function invoice(order: Order): Money {
 }
 ~~~
 
-Compiler ghi nhận các import trong môi trường phân giải tên. Khi gặp Order, nó tìm khai báo tương ứng theo quy tắc import. Cách import cụ thể giúp người đọc biết chương trình phụ thuộc vào những thành phần nào.
+The compiler records imports in the name resolution environment. When encountering `Order`, it finds the corresponding declaration according to import rules. Specific imports help readers see which components a program depends on.
 
-Một import có thể trỏ đến:
+An import can point to:
 
-- Kiểu dữ liệu hoặc class.
-- Hàm hoặc method cấp module.
-- Hằng số hoặc enum.
-- Rule, policy hoặc schema.
-- Module con hoặc namespace.
+- Data types or classes.
+- Module-level functions or methods.
+- Constants or enums.
+- Rules, policies, or schemas.
+- Submodules or namespaces.
 
-Không phải DSL nào cũng cho phép import mọi loại khai báo. Chẳng hạn, một DSL cấu hình có thể chỉ import schema và function được phép, không cho import tùy ý mã thực thi.
+Not every DSL allows importing all kinds of declarations. For instance, a configuration DSL might only import schemas and permitted functions, disallowing arbitrary executable code imports.
 
-## 7. Import toàn bộ namespace và wildcard import
+## 7. Namespace Imports and Wildcard Imports
 
-Một số DSL cho phép import tất cả các khai báo được export từ namespace:
+Some DSLs allow importing all exported declarations from a namespace:
 
 ~~~text
 import sales.orders.*;
@@ -231,9 +231,9 @@ let order: Order;
 let result = calculateTotal(order);
 ~~~
 
-Wildcard import giúp giảm số dòng import khi sử dụng nhiều khai báo từ cùng namespace. Tuy nhiên, nó cũng làm nguồn gốc của tên trở nên kém rõ ràng. Nếu sau này namespace bổ sung một khai báo trùng tên với một tên đang được import từ nơi khác, chương trình có thể trở nên mơ hồ.
+Wildcard imports reduce the number of import lines when using many declarations from the same namespace. However, they also make the origin of names less obvious. If the namespace later adds a declaration whose name collides with a name imported from elsewhere, the program can become ambiguous.
 
-Ví dụ:
+For example:
 
 ~~~text
 import billing.*;
@@ -242,13 +242,13 @@ import shipping.*;
 let address: Address;
 ~~~
 
-Nếu cả hai namespace đều export Address, compiler cần phát hiện xung đột. Nó không nên âm thầm chọn một khai báo theo thứ tự import trừ khi quy tắc ưu tiên như vậy được thiết kế và công bố rõ.
+If both namespaces export `Address`, the compiler needs to detect the conflict. It should not silently pick one declaration based on import order unless such a precedence rule is explicitly designed and documented.
 
-Trong các DSL dùng cho cấu hình quan trọng, import tường minh thường dễ kiểm soát hơn wildcard import. Có thể giới hạn wildcard import chỉ trong một số ngữ cảnh hoặc không hỗ trợ.
+In DSLs used for critical configurations, explicit imports are usually easier to control than wildcard imports. Wildcard imports can be restricted to certain contexts or unsupported altogether.
 
-## 8. Import alias
+## 8. Import Aliases
 
-Alias đặt một tên thay thế cho khai báo hoặc namespace được import. Nó hữu ích khi tên dài hoặc có xung đột:
+An alias assigns an alternative name to an imported declaration or namespace. It is useful when names are long or collide:
 
 ~~~text
 import billing.Address as BillingAddress;
@@ -258,7 +258,7 @@ let invoiceAddress: BillingAddress;
 let deliveryAddress: ShippingAddress;
 ~~~
 
-Alias cũng có thể đặt cho toàn bộ namespace:
+Aliases can also be given to an entire namespace:
 
 ~~~text
 import commerce.orders as orders;
@@ -268,39 +268,39 @@ let current: orders.Order;
 let payment: payments.Payment;
 ~~~
 
-Alias giúp tên ngắn mà vẫn thể hiện nguồn gốc. Một DSL cần quyết định:
+Aliases keep names short while still showing their origin. A DSL must decide:
 
-- Alias có bắt buộc duy nhất trong scope hiện tại không?
-- Alias có thể trùng với tên khai báo cục bộ không?
-- Có cho phép import nhiều tên cùng alias không?
-- Alias có được export lại cho module khác không?
-- Tên đầy đủ gốc có còn truy cập được sau khi alias không?
+- Must an alias be unique within the current scope?
+- Can an alias collide with a locally declared name?
+- Is it allowed to import multiple names with the same alias?
+- Can an alias be re-exported to other modules?
+- Is the original qualified name still accessible after aliasing?
 
-Thông thường, alias chỉ có hiệu lực trong tệp hoặc module chứa import. Nó không tự động đổi tên khai báo trong module nguồn.
+Typically, an alias is effective only in the file or module containing the import. It does not automatically rename the declaration in the source module.
 
-## 9. Import có chọn lọc và đổi tên nhiều khai báo
+## 9. Selective Imports and Renaming Multiple Declarations
 
-Một cú pháp import có chọn lọc có thể gom các khai báo từ cùng namespace:
+A selective import syntax can group declarations from the same namespace:
 
 ~~~text
 from sales.orders import Order, OrderStatus, calculateTotal;
 ~~~
 
-Một số DSL cho phép alias từng tên:
+Some DSLs allow aliasing individual names:
 
 ~~~text
 from billing.money import Money as CurrencyAmount;
 ~~~
 
-Import có chọn lọc giúp danh sách phụ thuộc rõ ràng. Khi đọc đầu tệp, người bảo trì biết module sử dụng những thành phần nào. Nó cũng giúp compiler hoặc công cụ phân tích xác định chính xác các tên có thể xuất hiện trong scope.
+Selective imports make the dependency list clear. Reading the top of the file, maintainers know which components the module uses. It also helps compilers or analysis tools determine precisely which names can appear in scope.
 
-Nếu cú pháp hỗ trợ import nhiều tên, cần quy định cách xử lý khi một tên không tồn tại hoặc không được export. Thông thường, đó là lỗi phân giải tên tại vị trí import, kèm gợi ý các tên gần giống nếu compiler có thể tìm được.
+If the syntax supports importing multiple names, it must specify how to handle cases where a name does not exist or is not exported. Usually, this is a name resolution error at the import site, accompanied by suggestions of similar names if the compiler can find them.
 
-## 10. Visibility: public, private và protected
+## 10. Visibility: Public, Private, and Protected
 
-Namespace xác định nhóm tên; visibility (phạm vi truy cập) xác định nơi một khai báo có thể được sử dụng.
+Namespaces define name groups; visibility defines where a declaration may be used.
 
-Ví dụ:
+For example:
 
 ~~~text
 namespace billing {
@@ -316,34 +316,34 @@ namespace billing {
 }
 ~~~
 
-Module khác có thể import Money và calculateTax nếu chúng được export. Nó không thể import internalTaxFormula nếu khai báo này là private.
+Another module can import `Money` and `calculateTax` if they are exported. It cannot import `internalTaxFormula` if that declaration is private.
 
-Các mức truy cập phổ biến:
+Common access levels:
 
-| Mức truy cập | Phạm vi thường gặp |
+| Access Level | Typical Scope |
 |---|---|
-| public/exported | Module khác được phép sử dụng |
-| internal/module | Chỉ các thành phần trong cùng module |
-| private | Chỉ trong khai báo hoặc module hiện tại theo quy tắc DSL |
-| protected | Có thể truy cập trong kiểu hiện tại và kiểu mở rộng nếu DSL hỗ trợ kế thừa |
+| public/exported | Other modules are allowed to use it |
+| internal/module | Only components within the same module |
+| private | Only within the current declaration or module per DSL rules |
+| protected | Accessible in the current type and extending types if the DSL supports inheritance |
 
-Tên mức truy cập và phạm vi thực tế tùy ngôn ngữ. Một DSL có thể chỉ cần public và private để giữ mô hình đơn giản. Điều quan trọng là import không được vượt qua visibility: biết tên đầy đủ không đồng nghĩa có quyền sử dụng khai báo đó.
+Actual access-level names and scopes depend on the language. A DSL may need only `public` and `private` to keep the model simple. Importantly, imports must not bypass visibility: knowing a qualified name does not imply having permission to use that declaration.
 
-## 11. Quy tắc phân giải tên khi có nhiều nguồn
+## 11. Name Resolution Rules with Multiple Sources
 
-Khi compiler gặp một tên đơn giản, nó cần tìm đúng khai báo theo một thứ tự xác định. Một chiến lược minh họa:
+When the compiler encounters a simple name, it needs to find the right declaration in a deterministic order. An illustrative strategy:
 
-1. Tìm biến hoặc khai báo cục bộ trong scope gần nhất.
-2. Tìm các scope cha theo thứ tự lồng nhau.
-3. Tìm khai báo trong namespace hiện tại.
-4. Tìm các tên được import tường minh.
-5. Tìm tên từ import wildcard nếu DSL hỗ trợ.
-6. Tìm khai báo từ namespace mặc định hoặc thư viện chuẩn nếu được quy định.
-7. Nếu vẫn không tìm thấy, báo lỗi tên chưa xác định.
+1. Search local variables or declarations in the nearest scope.
+2. Search parent scopes in nesting order.
+3. Search declarations in the current namespace.
+4. Search explicitly imported names.
+5. Search names from wildcard imports if the DSL supports them.
+6. Search declarations from the default namespace or standard library if specified.
+7. If still not found, report an undefined name error.
 
-Đây chỉ là một chính sách ví dụ. DSL cần công bố thứ tự chính xác, đặc biệt khi cùng một tên có thể xuất hiện ở nhiều nguồn. Nếu có nhiều ứng viên cùng mức ưu tiên, compiler nên báo lỗi mơ hồ thay vì chọn ngẫu nhiên.
+This is only an example policy. The DSL must publish its exact order, especially when the same name can appear in multiple sources. If multiple candidates exist at the same priority level, the compiler should report an ambiguity error instead of choosing arbitrarily.
 
-Ví dụ:
+For example:
 
 ~~~text
 namespace sales {
@@ -361,13 +361,13 @@ namespace checkout {
 }
 ~~~
 
-Trong checkout, Order được import tường minh từ sales. Nếu đồng thời có import shipping.Order mà không có alias, tên Order có hai ứng viên và cần được xem là xung đột theo chính sách import.
+In `checkout`, `Order` is explicitly imported from `sales`. If `shipping.Order` is also imported without an alias, the name `Order` has two candidates and must be treated as a conflict under the import policy.
 
-### 11.1. Tên cục bộ và tên import
+### 11.1. Local Names and Imported Names
 
-Nếu một biến cục bộ trùng với tên được import, DSL cần xác định tên nào được ưu tiên. Một số ngôn ngữ cho phép local declaration che khuất import; một số khác báo lỗi để tránh nhầm lẫn.
+If a local variable collides with an imported name, the DSL needs to determine which name takes precedence. Some languages allow local declarations to shadow imports; others report an error to avoid confusion.
 
-Ví dụ:
+For example:
 
 ~~~text
 import sales.Order;
@@ -378,24 +378,24 @@ function process() {
 }
 ~~~
 
-Nếu cho phép shadowing, bên trong hàm Order có thể là biến chuỗi thay vì kiểu sales.Order. Điều này dễ gây nhầm lẫn. Với DSL miền nghiệp vụ, có thể cấm khai báo cục bộ che khuất kiểu hoặc hàm đã import.
+If shadowing is allowed, inside the function `Order` might be a string variable instead of the type `sales.Order`. This easily causes confusion. In business-domain DSLs, local declarations can be forbidden from shadowing imported types or functions.
 
-## 12. Symbol table và import graph
+## 12. Symbol Table and Import Graph
 
-Để phân giải tên trong chương trình nhiều module, compiler thường duy trì symbol table và đồ thị phụ thuộc.
+To resolve names in a multi-module program, the compiler typically maintains a symbol table and a dependency graph.
 
-**Symbol table** lưu thông tin về khai báo:
+The **symbol table** stores information about declarations:
 
-- Tên đơn giản và tên đầy đủ.
-- Loại symbol: type, function, variable, rule hoặc module.
-- Namespace sở hữu.
-- Visibility và trạng thái export.
-- Vị trí khai báo.
-- Kiểu hoặc chữ ký.
+- Simple name and qualified name.
+- Symbol kind: type, function, variable, rule, or module.
+- Owning namespace.
+- Visibility and export status.
+- Declaration location.
+- Type or signature.
 
-**Import graph** mô tả quan hệ phụ thuộc giữa các module. Nếu module A import B, đồ thị có một cạnh A -> B.
+The **import graph** describes dependency relationships between modules. If module A imports B, the graph has an edge A -> B.
 
-Ví dụ:
+For example:
 
 ~~~mermaid
 flowchart TD
@@ -405,9 +405,9 @@ flowchart TD
     C --> D
 ~~~
 
-Compiler có thể dùng đồ thị để xác định thứ tự nạp và biên dịch. Trong ví dụ, checkout phụ thuộc sales.orders và billing.money; cả hai cùng phụ thuộc common.types.
+The compiler can use the graph to determine loading and compilation order. In the example, `checkout` depends on `sales.orders` and `billing.money`; both depend on `common.types`.
 
-Nếu có vòng phụ thuộc:
+If there is a dependency cycle:
 
 ~~~mermaid
 flowchart LR
@@ -416,11 +416,11 @@ flowchart LR
     C --> A
 ~~~
 
-DSL cần quyết định có cho phép vòng import hay không. Nếu không, compiler phải phát hiện chu trình và báo lỗi. Nếu có, cần quy tắc xử lý khai báo tiến về phía trước, khởi tạo và liên kết symbol để tránh trạng thái chưa hoàn chỉnh.
+The DSL must decide whether circular imports are allowed. If not, the compiler must detect the cycle and report an error. If allowed, rules are needed to handle forward declarations, initialization, and symbol linking to avoid incomplete states.
 
-## 13. Import vòng và quản lý phụ thuộc
+## 13. Circular Imports and Dependency Management
 
-Import vòng có thể làm việc phân giải tên và biên dịch phức tạp:
+Circular imports can complicate name resolution and compilation:
 
 ~~~text
 // a.dsl
@@ -436,20 +436,20 @@ import a.A;
 type B { value: A; }
 ~~~
 
-Một số ngôn ngữ cho phép tham chiếu kiểu qua lại nếu chỉ cần biết tên và cấu trúc có thể được liên kết sau. Một số ngôn ngữ cấm vòng phụ thuộc để giữ thứ tự biên dịch đơn giản.
+Some languages allow mutual type references if only the name needs to be known and the structure can be linked later. Some languages forbid dependency cycles to keep compilation order simple.
 
-Các chiến lược thường gặp:
+Common strategies:
 
-- **Cấm chu trình:** import graph phải là DAG (directed acyclic graph). Compiler báo chu trình và chỉ ra đường đi gây vòng.
-- **Cho phép tham chiếu tiến:** tên có thể được đăng ký trước, sau đó mới phân tích đầy đủ định nghĩa.
-- **Tách interface và implementation:** module công bố chữ ký hoặc schema trước, phần triển khai được liên kết sau.
-- **Dùng module nền tảng:** chuyển các kiểu dùng chung sang module độc lập để giảm phụ thuộc vòng.
+- **Forbid cycles:** the import graph must be a DAG (directed acyclic graph). The compiler reports cycles and shows the path causing the cycle.
+- **Allow forward references:** names can be registered first, and full definitions analyzed afterward.
+- **Separate interface and implementation:** modules expose signatures or schemas first, while implementations are linked later.
+- **Use a foundational module:** move shared types to an independent module to reduce circular dependencies.
 
-Không nên giải quyết import vòng bằng cách bỏ qua lỗi hoặc nạp module theo thứ tự bất kỳ. Điều đó có thể làm kết quả phụ thuộc môi trường build.
+Circular imports should not be resolved by ignoring errors or loading modules in an arbitrary order. Doing so can make results depend on the build environment.
 
-## 14. Import và thư viện chuẩn
+## 14. Imports and the Standard Library
 
-DSL thường có một tập khai báo chuẩn như kiểu số, chuỗi, ngày giờ, hàm chuyển đổi hoặc thao tác collection. Chúng có thể được cung cấp trong namespace chuẩn:
+A DSL typically has a set of standard declarations such as numeric types, strings, dates/times, conversion functions, or collection operations. They can be provided in a standard namespace:
 
 ~~~text
 import std.time.Date;
@@ -457,21 +457,21 @@ import std.money.Money;
 import std.collections.List;
 ~~~
 
-Một DSL cũng có thể tự động đưa một số tên chuẩn vào scope mà không cần import. Cách này tiện cho người viết, nhưng có thể làm nguồn gốc tên kém rõ ràng và gây xung đột khi thư viện chuẩn bổ sung tên mới.
+A DSL can also automatically bring certain standard names into scope without requiring imports. This is convenient for authors, but can make name origins less clear and cause conflicts when the standard library adds new names.
 
-Nếu có namespace mặc định, cần quy định:
+If there is a default namespace, it is necessary to specify:
 
-- Những tên nào được đưa vào tự động?
-- Phiên bản thư viện chuẩn nào được sử dụng?
-- Người dùng có thể che khuất tên chuẩn không?
-- Có thể tắt namespace mặc định không?
-- Tên mới trong thư viện chuẩn có thể làm chương trình cũ mơ hồ không?
+- Which names are brought in automatically?
+- Which standard library version is used?
+- Can users shadow standard names?
+- Can the default namespace be disabled?
+- Could new names in the standard library make older programs ambiguous?
 
-Với các chương trình cần tái lập, nên gắn phiên bản DSL và thư viện chuẩn với môi trường biên dịch hoặc manifest phụ thuộc.
+For reproducible programs, the DSL version and standard library should be pinned to the compilation environment or dependency manifest.
 
-## 15. Import có điều kiện và import động
+## 15. Conditional Imports and Dynamic Imports
 
-Một số DSL có thể cho phép import phụ thuộc môi trường:
+Some DSLs may allow environment-dependent imports:
 
 ~~~text
 if environment == "production" {
@@ -481,81 +481,81 @@ if environment == "production" {
 }
 ~~~
 
-Cú pháp này chỉ là ví dụ minh họa; nhiều compiler không cho import nằm trong nhánh runtime vì import thường cần được giải quyết trước khi thực thi.
+This syntax is only an illustrative example; many compilers do not allow imports inside runtime branches because imports typically need to be resolved before execution.
 
-Nếu import phụ thuộc điều kiện, cần xác định điều kiện được biết lúc compile hay runtime. Import tĩnh thường được xử lý khi biên dịch, nhờ đó compiler có thể kiểm tra tên và kiểu đầy đủ. Import động có thể tải module khi chạy, nhưng khi đó lỗi thiếu module hoặc sai phiên bản có thể chỉ xuất hiện ở runtime.
+If an import depends on a condition, it must be determined whether the condition is known at compile time or runtime. Static imports are normally processed at compile time, allowing the compiler to fully check names and types. Dynamic imports can load modules at runtime, but missing module or version mismatch errors may only surface at runtime.
 
-Với DSL cấu hình và quy tắc quan trọng, import tĩnh thường dễ kiểm soát hơn. Nếu cần nạp module động, nên dùng API registry hoặc loader có hợp đồng rõ, xác thực nguồn gốc, kiểm tra phiên bản và giới hạn quyền.
+For critical configuration and rule DSLs, static imports are usually easier to control. If dynamic module loading is needed, use a registry API or loader with a clear contract, source verification, version checking, and permission restrictions.
 
-## 16. Namespace và import trong bảo mật
+## 16. Namespaces and Imports in Security
 
-Namespace và import không tự tạo ra ranh giới bảo mật. Chúng chủ yếu tổ chức định danh và phụ thuộc. Tuy vậy, hệ thống có thể kết hợp chúng với visibility và capability để giới hạn những gì chương trình được phép sử dụng.
+Namespaces and imports do not by themselves create security boundaries. They primarily organize identifiers and dependencies. However, the system can combine them with visibility and capabilities to restrict what a program is allowed to use.
 
-Ví dụ:
+For example:
 
 ~~~text
 import std.math.*;
 import approved.reporting.generateReport;
 
-// Không cho phép import trực tiếp namespace system.files
-// trong policy chạy ở môi trường không tin cậy.
+// Do not allow direct import of the system.files namespace
+// in policies running in an untrusted environment.
 ~~~
 
-Một runtime an toàn cần kiểm soát:
+A secure runtime needs to control:
 
-- Namespace nào được phép import trong từng môi trường.
-- Package hoặc module đến từ registry đáng tin cậy nào.
-- Hàm hoặc capability nào được export.
-- Phiên bản và chữ ký của package.
-- Quyền đọc dữ liệu, truy cập tệp hoặc mạng của module.
-- Cách audit module và hàm được gọi.
+- Which namespaces are allowed to be imported in each environment.
+- Which trusted registries packages or modules come from.
+- Which functions or capabilities are exported.
+- Package versions and signatures.
+- Permissions of modules to read data, access files, or access the network.
+- How imported modules and invoked functions are audited.
 
-Không nên xem việc ẩn tên bằng private là biện pháp bảo mật hoàn chỉnh. Quyền truy cập tài nguyên phải được kiểm soát tại runtime hoặc ranh giới thực thi có thẩm quyền.
+Hiding a name with `private` should not be treated as a complete security measure. Resource access permissions must be controlled at runtime or at an authoritative execution boundary.
 
-## 17. Phiên bản namespace, module và import
+## 17. Versioning Namespaces, Modules, and Imports
 
-Khi thư viện phát triển, cùng một tên đầy đủ có thể có hành vi khác giữa các phiên bản. Ví dụ, sales.orders.Order ở phiên bản 1 có thể có trường status, trong phiên bản 2 có thêm trạng thái mới hoặc thay đổi cấu trúc.
+As libraries evolve, the same qualified name can behave differently across versions. For example, `sales.orders.Order` in version 1 might have a `status` field, while in version 2 it adds new states or changes structure.
 
-Một DSL có thể quản lý phiên bản qua package:
+A DSL can manage versions via packages:
 
 ~~~text
 dependency sales.orders version "2.3.1";
 import sales.orders.Order;
 ~~~
 
-Hoặc qua alias có phiên bản:
+Or via versioned aliases:
 
 ~~~text
 import sales.orders.v2 as orders;
 ~~~
 
-Đây là các kiểu cú pháp minh họa. Dù chọn cách nào, hệ thống nên:
+These are illustrative syntax styles. Whichever approach is chosen, the system should:
 
-- Ghi rõ phiên bản phụ thuộc.
-- Khóa phiên bản trong môi trường build cần tái lập.
-- Phát hiện import tới package không tồn tại hoặc không tương thích.
-- Có chính sách tương thích và deprecation.
-- Tránh để tên cùng namespace trỏ tới nội dung khác nhau mà không có version metadata.
+- Explicitly record dependency versions.
+- Lock versions in reproducible build environments.
+- Detect imports to non-existent or incompatible packages.
+- Maintain compatibility and deprecation policies.
+- Avoid having names in the same namespace point to different contents without version metadata.
 
-Import một tên không nên ngầm lấy phiên bản mới nhất nếu điều đó làm chương trình đã triển khai thay đổi hành vi mà không qua review.
+Importing a name should not silently pull the latest version if doing so changes the behavior of deployed programs without review.
 
-## 18. Chẩn đoán lỗi namespace và import
+## 18. Diagnosing Namespace and Import Errors
 
-Compiler nên đưa ra thông báo lỗi cụ thể thay vì chỉ báo không thể tìm thấy tên.
+The compiler should provide specific error messages rather than merely reporting that a name could not be found.
 
-Một số lỗi thường gặp:
+Some common errors:
 
-| Mã lỗi minh họa | Nguyên nhân | Gợi ý xử lý |
+| Illustrative Error Code | Cause | Resolution Hint |
 |---|---|---|
-| NS001 | Namespace không tồn tại | Kiểm tra tên module hoặc package |
-| NS002 | Tên không được export | Kiểm tra visibility |
-| NS003 | Tên đơn giản mơ hồ | Dùng tên đầy đủ hoặc alias |
-| IM001 | Module được import không tồn tại | Kiểm tra dependency và registry |
-| IM002 | Import vòng bị cấm | Tách module hoặc chuyển kiểu dùng chung |
-| IM003 | Phiên bản module không tương thích | Chọn phiên bản hỗ trợ |
-| IM004 | Import trùng hoặc alias xung đột | Loại import dư hoặc đổi alias |
+| NS001 | Namespace does not exist | Check module or package name |
+| NS002 | Name is not exported | Check visibility |
+| NS003 | Ambiguous simple name | Use a qualified name or alias |
+| IM001 | Imported module does not exist | Check dependencies and registry |
+| IM002 | Circular import is forbidden | Split modules or move shared types |
+| IM003 | Incompatible module version | Choose a supported version |
+| IM004 | Duplicate import or conflicting alias | Remove redundant import or rename alias |
 
-Ví dụ diagnostic:
+Diagnostic example:
 
 ~~~text
 ERROR NS003: Ambiguous name 'Address'.
@@ -565,20 +565,20 @@ ERROR NS003: Ambiguous name 'Address'.
   Hint: Use a qualified name or import one candidate with an alias.
 ~~~
 
-Thông báo này cho biết tên nào bị mơ hồ và liệt kê các ứng viên. Người viết có thể sửa bằng:
+This message indicates which name is ambiguous and lists the candidates. The author can fix it with:
 
 ~~~text
 import billing.Address as BillingAddress;
 import shipping.Address as ShippingAddress;
 ~~~
 
-Compiler cũng nên báo vị trí của câu lệnh import sai và vị trí khai báo liên quan nếu có. Điều đó giúp xử lý lỗi nhanh hơn trong dự án có nhiều module.
+The compiler should also report the location of the invalid import statement and related declarations if available. That speeds up error resolution in multi-module projects.
 
-## 19. Ví dụ hoàn chỉnh: tổ chức một DSL bán hàng
+## 19. Complete Example: Organizing a Sales DSL
 
-Giả sử hệ thống có ba module: đơn hàng, thanh toán và giao hàng.
+Suppose a system has three modules: orders, payments, and shipping.
 
-Tệp khai báo đơn hàng:
+Orders declaration file:
 
 ~~~text
 namespace commerce.orders;
@@ -594,7 +594,7 @@ public function calculateTotal(order: Order): Money<VND> {
 }
 ~~~
 
-Tệp khai báo thanh toán:
+Payments declaration file:
 
 ~~~text
 namespace commerce.payments;
@@ -609,7 +609,7 @@ public function authorize(payment: Payment): AuthorizationResult {
 }
 ~~~
 
-Tệp khai báo giao hàng:
+Shipping declaration file:
 
 ~~~text
 namespace commerce.shipping;
@@ -618,7 +618,7 @@ public type Address { ... }
 public function estimate(address: Address): Duration { ... }
 ~~~
 
-Module checkout sử dụng các khai báo:
+The `checkout` module uses these declarations:
 
 ~~~text
 namespace commerce.checkout;
@@ -640,47 +640,47 @@ function checkout(order: Order, address: ShippingAddress) {
 }
 ~~~
 
-Compiler xử lý chương trình theo các bước khái quát:
+The compiler processes the program through the following high-level steps:
 
-1. Đọc namespace của module checkout.
-2. Tải và xác minh các module được import.
-3. Kiểm tra visibility của Order, calculateTotal, Payment, authorize, Address và estimate.
-4. Đăng ký tên import cùng alias ShippingAddress vào môi trường hiện tại.
-5. Phân giải các tên trong chữ ký hàm checkout và thân hàm.
-6. Kiểm tra kiểu đối số, kiểu trả về và các thuộc tính được truy cập.
-7. Báo lỗi nếu có tên không tồn tại, xung đột hoặc phụ thuộc không hợp lệ.
+1. Read the namespace of the `checkout` module.
+2. Load and verify the imported modules.
+3. Check the visibility of `Order`, `calculateTotal`, `Payment`, `authorize`, `Address`, and `estimate`.
+4. Register imported names along with the alias `ShippingAddress` into the current environment.
+5. Resolve names in the `checkout` function signature and function body.
+6. Check argument types, return types, and accessed properties.
+7. Report errors if there are missing names, conflicts, or invalid dependencies.
 
-Ví dụ cho thấy namespace giữ tên đầy đủ có cấu trúc, còn import cho phép mã checkout sử dụng các tên cần thiết mà không phải lặp lại toàn bộ đường dẫn.
+The example shows that namespaces keep qualified names structured, while imports let the `checkout` code use needed names without repeating the full path.
 
-## 20. Thực hành thiết kế namespace và import
+## 20. Practical Design of Namespaces and Imports
 
-Khi thiết kế một DSL mới hoặc tổ chức lại DSL hiện có, nên quyết định các điểm sau:
+When designing a new DSL or reorganizing an existing one, the following points should be decided:
 
-1. **Chọn quy ước đặt tên.** Namespace dùng phân cấp nào, có phân biệt hoa thường không và tên đầy đủ được viết ra sao?
-2. **Xác định đơn vị module.** Module có tương ứng tệp, package hay đơn vị biên dịch độc lập?
-3. **Quy định visibility.** Khai báo nào được export và khai báo nào chỉ dùng nội bộ?
-4. **Chọn dạng import.** Có import từng tên, import namespace, alias và wildcard không?
-5. **Định nghĩa thứ tự phân giải.** Local scope, namespace hiện tại và import được ưu tiên thế nào?
-6. **Xử lý xung đột.** Tên trùng hoặc alias trùng bị báo lỗi hay có quy tắc ưu tiên?
-7. **Quản lý phụ thuộc.** Import graph có được phép có chu trình không và cách phát hiện ra sao?
-8. **Quản lý phiên bản.** Package và thư viện chuẩn được khóa phiên bản thế nào?
-9. **Thiết kế diagnostics.** Lỗi thiếu namespace, thiếu export, mơ hồ và vòng phụ thuộc cần thông báo cụ thể.
-10. **Kết hợp bảo mật.** Chỉ cho phép import package, capability và nguồn phát hành được tin cậy.
+1. **Choose naming conventions.** What hierarchy do namespaces use, are they case-sensitive, and how are qualified names written?
+2. **Define the module unit.** Does a module correspond to a file, a package, or an independent compilation unit?
+3. **Specify visibility.** Which declarations are exported and which are internal only?
+4. **Choose import forms.** Are single-name imports, namespace imports, aliases, and wildcards supported?
+5. **Define resolution order.** How are local scope, current namespace, and imports prioritized?
+6. **Handle conflicts.** Do duplicate names or conflicting aliases produce errors or follow a precedence rule?
+7. **Manage dependencies.** Are cycles allowed in the import graph, and how are they detected?
+8. **Manage versions.** How are packages and the standard library version-pinned?
+9. **Design diagnostics.** Errors for missing namespaces, missing exports, ambiguity, and dependency cycles need specific messages.
+10. **Integrate security.** Only allow importing packages, capabilities, and release sources that are trusted.
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-- Ưu tiên tên đầy đủ khi cần loại bỏ sự mơ hồ.
-- Dùng import tường minh cho các phụ thuộc quan trọng.
-- Dùng alias khi hai khai báo có tên giống nhau hoặc namespace quá dài.
-- Hạn chế wildcard import ở module lớn.
-- Giữ namespace phản ánh miền nghiệp vụ ổn định, tránh thay đổi chỉ vì tái cấu trúc thư mục.
-- Tránh phụ thuộc vòng; chuyển kiểu hoặc hợp đồng dùng chung sang module nền tảng.
-- Ghi phiên bản dependency để build và runtime có thể tái lập.
+- Prefer qualified names when needed to eliminate ambiguity.
+- Use explicit imports for critical dependencies.
+- Use aliases when two declarations share the same name or namespaces are overly long.
+- Limit wildcard imports in large modules.
+- Keep namespaces reflecting a stable business domain; avoid changing them merely due to directory refactoring.
+- Avoid circular dependencies; move shared types or contracts to a foundational module.
+- Record dependency versions so builds and runtimes are reproducible.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Namespace và import là hai cơ chế cốt lõi để tổ chức tên trong một DSL có nhiều module. Namespace tạo định danh đầy đủ và tránh xung đột giữa các nhóm khai báo. Import cho phép sử dụng có chọn lọc những tên được export từ module khác, với các lựa chọn như import tường minh, wildcard hoặc alias.
+Namespaces and imports are two core mechanisms for organizing names in a multi-module DSL. Namespaces create qualified identifiers and prevent collisions between declaration groups. Imports allow selectively using names exported from other modules, with options such as explicit imports, wildcards, or aliases.
 
-Để phân giải tên dự đoán được, DSL cần định nghĩa rõ quan hệ giữa namespace, module và scope; quy tắc visibility; thứ tự tìm kiếm tên; cách xử lý xung đột; và chính sách phụ thuộc vòng. Compiler thường dùng symbol table cùng import graph để nạp module, kiểm tra quyền truy cập và liên kết các khai báo.
+For predictable name resolution, a DSL must clearly define the relationships between namespaces, modules, and scopes; visibility rules; name lookup order; conflict handling; and circular dependency policies. Compilers typically use a symbol table together with an import graph to load modules, check access permissions, and bind declarations.
 
-Khi thiết kế, hãy giữ tên đầy đủ ổn định, dùng import có chủ đích, báo lỗi mơ hồ rõ ràng và khóa phiên bản thư viện. Những quy tắc này giúp chương trình DSL dễ đọc, dễ mở rộng và ít bị ảnh hưởng bởi xung đột tên khi hệ thống phát triển.
+When designing, keep qualified names stable, use intentional imports, report ambiguity errors clearly, and lock library versions. These rules keep DSL programs readable, extensible, and less prone to name conflicts as the system grows.

@@ -1,109 +1,109 @@
-# Approval rejection handling: xử lý từ chối phê duyệt an toàn
+# Approval rejection handling: handling approval rejections safely
 
-Trong chương **Approval Workflows**, xử lý từ chối phê duyệt không chỉ là đặt `status = REJECTED` và gửi một thông báo. Quyết định từ chối phải chặn đúng hành động nghiệp vụ, áp dụng cho đúng vòng duyệt và đúng nội dung, đồng thời không bị một yêu cầu đến muộn hoặc một worker ghi đè.
+In the **Approval Workflows** chapter, handling an approval rejection is more than setting `status = REJECTED` and sending a notification. A rejection decision must block the right business action, apply to the exact round and exact content, and never be overwritten by a late request or a worker.
 
-Trong module bảo vệ logic nghiệp vụ, đây là điểm quan trọng để ngăn bỏ qua phê duyệt, sửa nội dung sau quyết định, thực hiện sai quyền hoặc gửi lặp để tạo kết quả khác. Một hệ thống có thể hiển thị “Đã từ chối” nhưng vẫn thực hiện chi tiền nếu cổng thực thi dựa vào dữ liệu cũ hoặc một thông điệp không được kiểm tra lại.
+In the business logic security module, this is a critical control to prevent approval bypass, post-decision content edits, unauthorized execution, and replayed requests that alter outcomes. A system might display "Rejected" in the UI yet still disburse funds if its execution gate relies on stale data or an unverified message.
 
-Bài học dùng đề nghị chi tiền có hai nhóm duyệt bắt buộc. Các mức tiền và quy tắc tổ chức phải do nghiệp vụ thực tế xác định; ví dụ tập trung vào cơ chế thực thi quyết định.
+This lesson uses a payment request with two mandatory approval groups. Actual monetary tiers and organizational rules must be defined by real business requirements; the example focuses on decision enforcement mechanics.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt từ chối nghiệp vụ với lỗi quyền, lỗi kỹ thuật và yêu cầu bổ sung thông tin.
-- Xác định hiệu lực của một quyết định từ chối trong quy trình nhiều người duyệt.
-- Gắn quyết định với vòng duyệt, bản nội dung và chủ thể có thẩm quyền.
-- Thiết kế từ chối, gửi lại và thực hiện trong các ranh giới transaction rõ ràng.
-- Kiểm thử thao tác đồng thời, yêu cầu lặp và sự kiện cũ sau khi bị từ chối.
+- Distinguish business rejections from authorization errors, technical failures, and requests for additional information.
+- Determine the effect of a rejection decision in multi-approver workflows.
+- Bind decisions to review rounds, content snapshots, and authorized subjects.
+- Design rejection, resubmission, and execution within explicit transaction boundaries.
+- Test concurrent operations, retried requests, and stale events after rejection.
 
-## 1. Từ chối phải tạo ra hệ quả nghiệp vụ xác định
+## 1. Rejections must produce deterministic business consequences
 
-Xét quy trình:
-
-```text
-Soạn đề nghị → Gửi duyệt → Duyệt nghiệp vụ và tài chính → Thực hiện chi
-```
-
-Giả sử người duyệt tài chính từ chối vì thông tin người nhận không khớp. Những hệ quả cần rõ ràng:
-
-- Đề nghị hiện tại không đủ điều kiện thực hiện chi.
-- Những nhiệm vụ duyệt chưa hoàn tất của cùng vòng được đóng theo chính sách.
-- Một quyết định đồng ý cũ không thể khôi phục quyền thực hiện.
-- Người tạo có thể đọc lý do được phép công bố và biết hành động tiếp theo.
-- Nếu được sửa và gửi lại, hệ thống mở một vòng duyệt mới với bằng chứng phù hợp.
-
-Nếu ứng dụng chỉ đổi nhãn trên giao diện nhưng để trường `approved=true`, giữ một lệnh chi đã lên lịch hoặc cho API cập nhật chung đặt lại `APPROVED`, quyết định từ chối chưa được thực thi đầy đủ.
-
-Câu hỏi thiết kế là:
-
-> Sau khi từ chối được commit, điều gì bảo đảm nội dung bị từ chối không thể tiếp tục qua cổng thực hiện của vòng đó?
-
-Câu trả lời phải nằm trong dữ liệu có thẩm quyền, điều kiện thực thi và cơ chế kiểm soát cạnh tranh, không chỉ trong email hoặc màn hình thông báo.
-
-## 2. Phân biệt các kết quả dễ bị gộp chung
-
-| Kết quả | Ý nghĩa | Cách xử lý trạng thái |
-| --- | --- | --- |
-| Từ chối nghiệp vụ | Người có thẩm quyền quyết định không chấp nhận nội dung đã xét | Ghi quyết định `REJECT` và kết thúc vòng theo chính sách |
-| Yêu cầu chỉnh sửa | Chưa chấp nhận; cho phép bổ sung theo một đường đi đã định nghĩa | Dùng trạng thái hoặc hành động riêng như `CHANGES_REQUESTED` |
-| Không có quyền từ chối | Người gọi không được đưa ra quyết định trên nhiệm vụ này | Từ chối request; không tạo quyết định nghiệp vụ |
-| Xung đột phiên bản | Người gọi đang quyết định trên dữ liệu không còn hiện hành | Không áp dụng quyết định vào bản mới; yêu cầu tải lại |
-| Hết hạn hoặc bị hủy | Vòng không còn mở theo một quy tắc khác | Ghi nguyên nhân kết thúc tương ứng, không giả thành người duyệt từ chối |
-| Lỗi kỹ thuật | Không xác định hoặc không lưu được kết quả | Rollback hoặc giữ trạng thái an toàn để retry, không bịa ra quyết định |
-
-Ví dụ, dịch vụ kiểm tra hạn mức không phản hồi không có nghĩa người duyệt đã từ chối. Hệ thống có thể chặn việc tiến tới thực hiện trong lúc thiếu dữ liệu, nhưng phải giữ nguyên ý nghĩa rằng kết quả nghiệp vụ chưa được xác lập.
-
-Tương tự, request từ chối thành công có thể nhận HTTP `200` với kết quả nghiệp vụ `REJECTED`. Nó không phải lỗi HTTP `403`: `403` thường biểu diễn người gọi không được phép thực hiện hành động. Cách dùng `404`, `409` hoặc mã lỗi khác cần nhất quán với hợp đồng API và chính sách tiết lộ tài nguyên.
-
-Không biến mọi lỗi thành “Từ chối thành công” để đơn giản hóa giao diện. Người dùng và tiến trình tự động cần phân biệt được quyết định đã commit với một lần thử chưa có hiệu lực.
-
-## 3. Xác định chính sách nhiều người duyệt trước khi viết mã
-
-Trong ví dụ, một đề nghị phải có hai nhiệm vụ:
-
-1. Duyệt nghiệp vụ, ký hiệu `BUSINESS`.
-2. Duyệt tài chính, ký hiệu `FINANCE`.
-
-Chính sách áp dụng cho mỗi vòng:
-
-- Cả hai nhiệm vụ đều phải đồng ý thì vòng mới `APPROVED`.
-- Một quyết định từ chối hợp lệ là đủ để kết thúc vòng thành `REJECTED`.
-- Người tạo không được tự duyệt hoặc tự từ chối với tư cách người duyệt.
-- Hai nhiệm vụ phải do hai người khác nhau thực hiện, kể cả khi một người có cả hai vai trò.
-- Mỗi nhiệm vụ chỉ có một quyết định có hiệu lực trong vòng đó.
-- Chỉ nhận quyết định mới khi vòng còn `OPEN` và nhiệm vụ còn `PENDING`.
-- Sau khi vòng kết thúc, không dùng thao tác từ chối thông thường để sửa lại quyết định đã chốt.
-
-Đây là chính sách có quyền phủ quyết trong khi vòng còn mở. Không nên mặc định mọi hệ thống đều như vậy. Quy trình khác có thể dùng số phiếu tối thiểu, thứ tự nhiều cấp hoặc một nhóm có quyền phủ quyết riêng.
-
-| Chính sách | Khi có một phiếu từ chối |
-| --- | --- |
-| Tất cả nhóm bắt buộc đồng ý, bất kỳ nhóm nào được phủ quyết | Kết thúc từ chối khi phiếu hợp lệ được commit |
-| Cần ít nhất một số lượng phiếu đồng ý | Cần quy tắc riêng về phiếu chống và số phiếu còn khả dụng |
-| Phải duyệt lần lượt theo cấp | Chỉ nhiệm vụ đang được mở ở cấp phù hợp mới được quyết định |
-| Có nhóm phủ quyết đặc biệt | Không thể chỉ đếm tổng số phiếu đồng ý và phiếu chống |
-
-Đặc biệt, “chưa có ai từ chối” không đồng nghĩa “đã được duyệt”. Nếu chưa có bất kỳ quyết định nào hoặc thiếu một nhóm bắt buộc, vòng vẫn chưa đủ điều kiện thực hiện.
-
-## 4. Vòng duyệt và bản nội dung là phạm vi của quyết định
-
-Một đề nghị có thể được gửi duyệt nhiều lần. Cần tách:
-
-- **Đề nghị**: đối tượng nghiệp vụ tồn tại xuyên suốt các lần sửa.
-- **Bản nội dung**: dữ liệu bất biến mà người duyệt thực sự đã xem.
-- **Vòng duyệt**: lần thu thập quyết định theo một chính sách cụ thể.
-- **Nhiệm vụ duyệt**: yêu cầu một nhóm hoặc người có thẩm quyền đưa ra quyết định.
-- **Quyết định**: sự kiện đồng ý hoặc từ chối của chủ thể hợp lệ trên nhiệm vụ đó.
-
-Ví dụ:
+Consider the flow:
 
 ```text
-Đề nghị PR-42
-  ├─ Nội dung S3, vòng R8: REJECTED vì sai người nhận
-  └─ Nội dung S4, vòng R9: OPEN sau khi sửa và gửi lại
+Draft request → Submit for approval → Business & finance approval → Execute payout
 ```
 
-Quyết định của R8 vẫn được giữ để giải thích lịch sử. Nó không được tính là phiếu của R9. Ngược lại, một phiếu đồng ý đến muộn từ R8 không được áp dụng cho S4.
+Suppose the finance reviewer rejects because payee details mismatch. Consequences must be clear:
 
-Một quyết định cần ràng buộc với:
+- The current request is ineligible for payout execution.
+- Unfinished approval tasks in the same round are closed per policy.
+- An older approval vote cannot restore execution authority.
+- The creator can read publishable reasons and know the next step.
+- If edited and resubmitted, the system opens a new review round with appropriate evidence.
+
+If the application only flips a UI label while leaving `approved=true`, keeping a scheduled payout command, or letting a generic update API flip status back to `APPROVED`, the rejection has not been properly enforced.
+
+The design question is:
+
+> Once a rejection is committed, what guarantees the rejected content cannot pass through that round's execution gate?
+
+The answer must reside in authoritative data, execution guards, and concurrency controls—not merely in emails or notification screens.
+
+## 2. Distinguishing outcomes often conflated
+
+| Outcome | Meaning | State handling |
+|---|---|---|
+| Business rejection | An authorized person decides not to accept the reviewed content | Record `REJECT` decision and close round per policy |
+| Change request | Not yet accepted; allows supplementation along a defined path | Use a separate state or action such as `CHANGES_REQUESTED` |
+| Unauthorized to reject | Caller is not permitted to decide on this task | Reject the request; do not create a business decision |
+| Version conflict | Caller is deciding on non-current data | Do not apply decision to new version; require reload |
+| Expired or cancelled | Round is no longer open under another rule | Record the corresponding closure cause, never fake a reviewer rejection |
+| Technical error | Outcome undetermined or could not be persisted | Roll back or preserve safe state for retry; never fabricate a decision |
+
+For example, a limit-checking service timing out does not mean a reviewer rejected. The system may block proceeding to execution while data is missing, while preserving the fact that no business decision has been established.
+
+Similarly, a successful rejection request may return HTTP `200` with business result `REJECTED`. It is not HTTP `403`: `403` typically indicates the caller is unauthorized to perform the action. Use of `404`, `409`, or other codes must align with the API contract and resource-disclosure policy.
+
+Never turn every error into "Rejected successfully" to simplify UI logic. Users and automated workers must distinguish a committed decision from an ineffective attempt.
+
+## 3. Define multi-approver policy before writing code
+
+In this example, a request requires two tasks:
+
+1. Business approval, denoted `BUSINESS`.
+2. Finance approval, denoted `FINANCE`.
+
+Policy for each round:
+
+- Both tasks must approve for the round to become `APPROVED`.
+- One valid rejection decision suffices to end the round as `REJECTED`.
+- Creators cannot approve or reject their own request as reviewers.
+- The two tasks must be decided by two distinct individuals, even if one person holds both roles.
+- Each task has at most one effective decision in that round.
+- New decisions are accepted only while the round is `OPEN` and the task is `PENDING`.
+- After a round ends, normal rejection commands cannot alter finalized outcomes.
+
+This is a veto policy while the round is open. Never assume every system works this way. Other workflows may use minimum vote counts, sequential tiers, or a designated group with exclusive veto rights.
+
+| Policy | When one rejection vote occurs |
+|---|---|
+| All required groups must agree; any group may veto | Round closes rejected when valid vote commits |
+| Minimum number of approvals required | Needs dedicated rules for opposing votes and remaining available votes |
+| Sequential approval by tiers | Only tasks currently open at the active tier may decide |
+| Designated special veto group | Cannot simply sum total yes and no votes |
+
+In particular, "nobody has rejected yet" does not equal "approved". If no decisions exist yet or a mandatory group is missing, the round remains ineligible for execution.
+
+## 4. Review round and content snapshot define decision scope
+
+A request can be submitted for approval multiple times. Separate:
+
+- **Request**: the business entity persisting across edits.
+- **Content snapshot**: immutable data that reviewers actually viewed.
+- **Review round**: a collection of decisions gathered under a specific policy.
+- **Approval task**: requirement for a designated group or authorized person to decide.
+- **Decision**: acceptance or rejection event by an eligible subject on that task.
+
+Example:
+
+```text
+Request PR-42
+  ├─ Content S3, round R8: REJECTED due to wrong payee
+  └─ Content S4, round R9: OPEN after edit and resubmission
+```
+
+R8's decision remains preserved to explain history. It is not counted toward R9. Conversely, a late approval vote from R8 must never apply to S4.
+
+A decision must bind to:
 
 ```text
 tenantId
@@ -113,44 +113,44 @@ approvalTaskId
 contentSnapshotId
 reviewerId
 outcome
-reasonCode và phần lý do phù hợp
-decidedAt do máy chủ ghi
+reasonCode and appropriate reason details
+server-recorded decidedAt
 ```
 
-Bản nội dung phải bao gồm các dữ liệu ảnh hưởng quyết định như số tiền, loại tiền, người nhận, tài khoản nhận, mục đích chi và đơn vị chịu chi theo mô hình của hệ thống. Không được đổi tài khoản nhận sau khi duyệt rồi giữ nguyên quyết định.
+The content snapshot must cover decision-affecting fields such as amount, currency, payee, receiving account, payment purpose, and cost center per the system model. Never alter the receiving account post-approval while preserving old decisions.
 
-ID snapshot chỉ có ý nghĩa nếu nội dung phía sau là bất biến hoặc được bảo vệ bằng cơ chế phiên bản tương đương. Client tự gửi `snapshotId` không chứng minh đã có người duyệt snapshot đó.
+A snapshot ID is meaningful only if backing content is immutable or protected by an equivalent versioning mechanism. A client sending `snapshotId` does not prove anyone approved that snapshot.
 
-## 5. Máy trạng thái cho nhánh từ chối
+## 5. State machine for the rejection branch
 
-Một luồng đơn giản:
+A simple flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: gửi nội dung và mở vòng
-    PENDING_APPROVAL --> REJECTED: một từ chối hợp lệ
-    PENDING_APPROVAL --> APPROVED: đủ mọi phê duyệt bắt buộc
-    REJECTED --> DRAFT: mở bản sửa theo quyền
-    APPROVED --> EXECUTION_QUEUED: qua cổng thực hiện
-    EXECUTION_QUEUED --> EXECUTING: nhận quyền thực hiện
-    EXECUTING --> EXECUTED: xác nhận thành công
+    DRAFT --> PENDING_APPROVAL: submit content and open round
+    PENDING_APPROVAL --> REJECTED: one valid rejection
+    PENDING_APPROVAL --> APPROVED: all mandatory approvals met
+    REJECTED --> DRAFT: open revision per permission
+    APPROVED --> EXECUTION_QUEUED: pass execution gate
+    EXECUTION_QUEUED --> EXECUTING: claim execution authority
+    EXECUTING --> EXECUTED: confirm success
 ```
 
-`REJECTED → DRAFT` ở đây là hành động chuẩn bị bản sửa của đề nghị. Nó không mở lại vòng đã từ chối. Khi gửi tiếp, hệ thống tạo vòng mới và tính lại những nhiệm vụ cần thiết theo chính sách áp dụng.
+`REJECTED → DRAFT` here is preparing a revision of the request. It does not reopen the rejected round. Upon resubmission, the system creates a new round and recomputes required tasks under the applicable policy.
 
-Những đường đi bị cấm trong mô hình:
+Forbidden transitions in this model:
 
-- `REJECTED → EXECUTION_QUEUED`: thực hiện nội dung chưa được duyệt lại.
-- `REJECTED → APPROVED` qua API sửa trạng thái: bỏ qua vòng duyệt.
-- `PENDING_APPROVAL → EXECUTING`: bỏ qua đủ phê duyệt và bước nhận quyền thực hiện.
-- Ghi `REJECTED` bằng lệnh từ chối thông thường khi đã `EXECUTING`: tạo một nhãn không phản ánh hiệu ứng đang xảy ra.
+- `REJECTED → EXECUTION_QUEUED`: executing content not re-approved.
+- `REJECTED → APPROVED` via status-edit API: bypassing the approval round.
+- `PENDING_APPROVAL → EXECUTING`: skipping full approvals and execution claim.
+- Writing `REJECTED` via normal rejection command once `EXECUTING`: creates a label contradicting active side effects.
 
-Nếu doanh nghiệp cần thu hồi phê duyệt sau `APPROVED`, hãy mô hình hóa `REVOKE_APPROVAL` hoặc yêu cầu dừng riêng, cùng ranh giới có thể dừng và các điều kiện bù trừ. Không âm thầm mở rộng `REJECT` thành hành động có thể đảo ngược mọi trạng thái.
+If the business needs to revoke approval after `APPROVED`, model `REVOKE_APPROVAL` or a dedicated stop request alongside stop boundaries and compensation rules. Never silently expand `REJECT` into an action capable of reversing every state.
 
-## 6. API từ chối thể hiện ý định, không cấp quyền sửa trạng thái
+## 6. Rejection APIs express intent, not permission to overwrite state
 
-Ví dụ:
+Example:
 
 ```http
 POST /payment-requests/pr-42/approval-rounds/r8/tasks/finance/reject
@@ -161,24 +161,24 @@ Content-Type: application/json
   "expectedRequestVersion": 17,
   "expectedRoundVersion": 4,
   "reasonCode": "PAYEE_MISMATCH",
-  "reviewerNote": "Thông tin người nhận không khớp hồ sơ đã đối chiếu"
+  "reviewerNote": "Payee details do not match reconciled records"
 }
 ```
 
-Máy chủ phải kiểm tra:
+The server must verify:
 
-1. Danh tính lấy từ ngữ cảnh đã xác thực, không lấy `reviewerId` do body khai báo.
-2. Đề nghị, vòng và nhiệm vụ thuộc cùng tổ chức và liên kết với nhau.
-3. R8 là vòng hiện tại được phép nhận quyết định của PR-42.
-4. Người gọi có quyền quyết định nhiệm vụ tài chính này, đủ phạm vi và không vi phạm phân tách trách nhiệm.
-5. Nhiệm vụ còn mở; người gọi chưa có quyết định loại trừ việc đưa ra quyết định mới theo chính sách.
-6. Bản nội dung gắn với nhiệm vụ khớp bản được xét ở vòng hiện tại.
-7. Phiên bản client đã xem còn phù hợp.
-8. Mã lý do và ghi chú đạt yêu cầu dữ liệu.
+1. Identity comes from the authenticated context, never `reviewerId` declared in the body.
+2. Request, round, and task belong to the same organization and link together.
+3. R8 is the current round eligible to accept decisions for PR-42.
+4. Caller holds permission to decide this finance task, within scope, without violating separation of duties.
+5. Task is still open; caller has no existing decision precluding a new one per policy.
+6. Content snapshot bound to the task matches the one under review in the current round.
+7. Client-viewed versions still match.
+8. Reason code and note meet data validation rules.
 
-Một người có thể được đọc đề nghị nhưng không được từ chối. Một người có vai trò tài chính cũng không mặc nhiên được xử lý mọi đề nghị ở mọi đơn vị hoặc tenant.
+Someone allowed to read a request is not necessarily allowed to reject it. Having a finance role likewise does not automatically grant access to every request in every unit or tenant.
 
-Phản hồi thành công có thể trả:
+A successful response may return:
 
 ```json
 {
@@ -191,55 +191,55 @@ Phản hồi thành công có thể trả:
 }
 ```
 
-Các giá trị này chỉ được trả là thành công sau commit. Nếu quyền bị từ chối, phiên bản xung đột hoặc lưu dữ liệu thất bại, không tạo một quyết định giả để có cùng cấu trúc phản hồi.
+These values are returned as success only after commit. If permission is denied, versions conflict, or persistence fails, never fabricate a dummy decision just to match response shape.
 
-## 7. Lưu quyết định và đóng vòng trong một transaction
+## 7. Persisting decision and closing the round in one transaction
 
-Một mô hình dữ liệu có thể gồm:
+A data model may include:
 
-| Thành phần | Trách nhiệm |
-| --- | --- |
-| `payment_request` | Trạng thái đề nghị, bản nội dung hiện tại, vòng hiện tại và version |
-| `approval_round` | Snapshot, phiên bản chính sách, trạng thái và thời điểm đóng vòng |
-| `approval_task` | Nhóm bắt buộc, phạm vi người được quyết định và trạng thái nhiệm vụ |
-| `approval_decision` | Quyết định đã ghi, chủ thể thực hiện và lý do |
-| `outbox` | Ý định phát sự kiện hoặc thông báo gắn với commit |
-| Bản ghi idempotency | Nhận diện một lệnh và kết quả đã commit |
+| Component | Responsibility |
+|---|---|
+| `payment_request` | Request state, current content snapshot, active round, and version |
+| `approval_round` | Snapshot, policy version, state, and round-closed timestamp |
+| `approval_task` | Required group, eligible deciders scope, and task state |
+| `approval_decision` | Persisted decision, acting subject, and reason |
+| `outbox` | Commit-bound intent to emit events or notifications |
+| Idempotency record | Identifies a command and its committed outcome |
 
-Quyết định đã ghi không nên bị sửa qua đường cập nhật thông thường. Nếu cần đính chính thông tin, lưu sự kiện đính chính có thẩm quyền và giữ được lịch sử; không thay trực tiếp người quyết định hoặc kết quả của vòng cũ.
+Recorded decisions should not be mutated via normal update paths. If corrections are needed, record an authoritative amendment event preserving history; never directly overwrite the decider or outcome of an old round.
 
-Luồng xử lý từ chối:
+Rejection processing flow:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý idempotency key
-  nếu đã hoàn tất cùng lệnh: kiểm tra quyền xem và trả kết quả cũ
+  claim idempotency key processing right
+  if same command already completed: verify read access and return prior result
 
-  tải và khóa đề nghị trong phạm vi truy cập
-  tải và khóa vòng hiện tại, sau đó nhiệm vụ theo thứ tự khóa thống nhất
-  kiểm tra quyền theo đối tượng và phân tách trách nhiệm
-  kiểm tra version, vòng OPEN, nhiệm vụ PENDING và snapshot
-  xác thực mã lý do, độ dài và dữ liệu ghi chú
+  load and lock request within access scope
+  load and lock current round, then tasks in consistent lock order
+  check object-level permission and separation of duties
+  verify versions, round OPEN, task PENDING, and snapshot
+  validate reason code, length, and note data
 
-  ghi quyết định REJECT cho nhiệm vụ
-  chuyển nhiệm vụ đó thành REJECTED
-  chuyển vòng thành REJECTED theo chính sách phủ quyết
-  chuyển đề nghị thành REJECTED nếu vẫn thuộc đúng vòng hiện tại
-  đóng các nhiệm vụ còn PENDING của vòng với lý do vòng đã kết thúc
-  xử lý phần giữ tài nguyên theo phạm vi và chính sách tương ứng
-  ghi audit, outbox và kết quả idempotency
+  record REJECT decision for the task
+  transition that task to REJECTED
+  transition round to REJECTED per veto policy
+  transition request to REJECTED if still on current round
+  close remaining PENDING tasks of the round as closed due to round end
+  handle resource holds per scope and applicable policy
+  write audit, outbox, and idempotency result
 COMMIT
 ```
 
-Nếu bước bắt buộc nào thất bại, rollback các thay đổi cục bộ. Không được có quyết định từ chối đã lưu nhưng đề nghị vẫn được coi là đủ điều kiện thực hiện vì một nửa cập nhật bị bỏ lại.
+If any mandatory step fails, roll back local changes. Never leave a saved rejection decision while the request remains eligible for execution because half the update was dropped.
 
-Các nhiệm vụ còn lại có thể mang trạng thái `CLOSED_BY_ROUND_REJECTION`. Không gán chúng thành `REJECTED` bởi những người chưa từng đưa ra quyết định. Lịch sử cần phản ánh đúng ai thực sự quyết định và ai chỉ có nhiệm vụ bị đóng.
+Remaining tasks can carry `CLOSED_BY_ROUND_REJECTION`. Never mark them `REJECTED` by people who never made a decision. History must accurately reflect who decided and whose task was simply closed.
 
-Ràng buộc duy nhất theo nhiệm vụ trong vòng giúp chặn hai quyết định có hiệu lực cho cùng nhiệm vụ. Các ràng buộc quan hệ cần ngăn liên kết chéo tổ chức, đề nghị hoặc vòng. Chúng bổ sung cho kiểm tra quyền, không thay thế nó.
+A unique constraint per task within a round prevents two valid decisions for the same task. Relational constraints must block cross-organization, cross-request, or cross-round references. They reinforce permission checks, never replace them.
 
-## 8. Minh họa Java: tổng hợp kết quả của vòng hiện tại
+## 8. Java illustration: resolving the current round's outcome
 
-Đoạn mã sau minh họa chính sách hai nhóm bắt buộc, bất kỳ từ chối hợp lệ nào cũng kết thúc vòng. Nó tổng hợp các quyết định đã được xác thực và tải từ dữ liệu máy chủ. Nó không phải API nhận phiếu trực tiếp từ client. Ví dụ dùng record của Java 16 trở lên.
+The code below illustrates the two-required-group policy where any valid rejection closes the round. It aggregates validated decisions loaded from server-side data. It is not a client-facing vote-intake API. The example uses Java 16+ records.
 
 ```java
 import java.util.HashMap;
@@ -321,208 +321,208 @@ final class RoundDecisionPolicy {
 }
 ```
 
-Trong ví dụ, `requiredTasks` được lấy từ chính sách đã gắn với vòng, chẳng hạn `Set.of("BUSINESS", "FINANCE")`. Không cho client gửi tập nhiệm vụ bắt buộc rỗng để biến một vòng chưa có phiếu thành được duyệt.
+In this example, `requiredTasks` comes from the policy bound to the round, such as `Set.of("BUSINESS", "FINANCE")`. Never let clients supply an empty set of required tasks to turn an unvoted round into approved.
 
-Đoạn mã có các giới hạn cần hiểu đúng:
+Understand the code's boundaries:
 
-- Nó không tự xác minh người ghi phiếu có quyền với nhóm nhiệm vụ. Việc đó phải được thực hiện trước khi ghi quyết định.
-- Nó không kiểm tra người duyệt khác người tạo vì chưa nhận dữ liệu người tạo; quy tắc đó thuộc bước nhận quyết định.
-- Nó chỉ tính trên quyết định của đúng vòng và snapshot. Dữ liệu chéo phạm vi gây lỗi thay vì bị tính nhầm.
-- Nó phát hiện dữ liệu cấu trúc không hợp lệ; ứng dụng phải rollback hoặc chặn thực hiện, không bắt lỗi rồi mặc định trả `APPROVED`.
-- Nó không ngăn cập nhật đồng thời. Việc nhận phiếu và ghi kết quả phải dùng transaction cùng cơ chế kiểm soát cạnh tranh.
+- It does not verify the voter holds permission for the task group. That must happen before recording the decision.
+- It does not verify reviewer != creator because it does not receive creator data; that rule belongs to decision acceptance.
+- It evaluates only decisions of the exact round and snapshot. Cross-scope data triggers an error rather than being miscounted.
+- It detects structurally invalid data; the application must roll back or block execution, never catch errors and default to `APPROVED`.
+- It does not prevent concurrent updates. Vote acceptance and outcome persistence must use transactions with concurrency control.
 
-Hàm tổng hợp không được dùng để mở lại một vòng đã đóng mỗi khi có sự kiện mới. Trạng thái kết thúc và việc nhận thêm quyết định vẫn do các guard của vòng kiểm soát.
+Aggregation functions must not reopen a closed round whenever a new event arrives. Terminal states and acceptance of further decisions remain governed by round guards.
 
-## 9. Cổng thực hiện phải kiểm tra kết quả có thẩm quyền
+## 9. Execution gates must check authoritative outcomes
 
-Một worker không được dựa vào những điều kiện yếu như:
-
-```text
-không tìm thấy phiếu REJECT
-hoặc đã từng nhận sự kiện Approved
-hoặc trường approved trên bản chiếu bằng true
-```
-
-Trước khi nhận quyền thực hiện, cần bảo đảm:
+A worker must never rely on weak conditions such as:
 
 ```text
-đề nghị đang APPROVED theo dữ liệu có thẩm quyền
-AND vòng được tham chiếu là vòng hiện tại của đề nghị
-AND vòng đó kết thúc APPROVED theo chính sách của nó
-AND snapshot thực hiện trùng snapshot đã duyệt
-AND đủ các nhiệm vụ bắt buộc, không có quyết định từ chối hiệu lực trong vòng
-AND không hết hiệu lực hoặc bị thu hồi theo quy tắc áp dụng
-AND chủ thể có quyền thực hiện trên đối tượng này
-AND các guard khác như ngân sách và chống thực hiện trùng vẫn đúng
+no REJECT vote found
+or previously received an Approved event
+or approved field in projection equals true
 ```
 
-Từ chối ở vòng cũ không làm mọi vòng sau vĩnh viễn bị chặn. Ngược lại, đồng ý ở vòng cũ cũng không cấp quyền cho vòng hiện tại. Truy vấn quyết định phải có phạm vi chính xác, không chỉ `WHERE request_id = ...` rồi đếm tất cả lịch sử.
-
-Việc kiểm tra và chuyển sang trạng thái đã nhận quyền thực hiện cần có một ranh giới nguyên tử phù hợp. Kiểm tra từ cache rồi gửi lệnh ra ngoài trước khi ghi nhận quyền thực hiện có thể cho phép một quyết định cũ gây hiệu ứng.
-
-Thông điệp chỉ nên chỉ ra đối tượng và định danh thao tác cần xử lý, không trở thành giấy phép vĩnh viễn để bỏ qua dữ liệu hiện tại. Worker cần xác minh message vẫn áp dụng cho đúng vòng và snapshot trước khi tạo hiệu ứng mới.
-
-## 10. Tranh chấp giữa đồng ý, từ chối và thực hiện
-
-### Hai quyết định cho cùng nhiệm vụ
-
-Người duyệt mở hai tab: một tab đồng ý, tab còn lại từ chối. Cả hai gửi gần như đồng thời. Theo chính sách ví dụ, chỉ một quyết định được commit cho nhiệm vụ đó; yêu cầu còn lại nhận xung đột hoặc kết quả của cùng ý định nếu thật sự là retry.
-
-Không dùng “lần ghi cuối thắng”. Nếu quyết định bị thay thế tùy thứ tự request tới, audit và trạng thái tổng hợp có thể không khớp nhau.
-
-### Từ chối trong khi nhóm khác đồng ý
-
-Nếu vòng còn mở và một từ chối hợp lệ được commit, vòng kết thúc `REJECTED`. Một request đồng ý của nhóm còn lại phải kiểm tra lại vòng sau khi giành quyền cập nhật và không được chuyển nó thành `APPROVED`.
-
-Nếu một quyết định cuối cùng đã chốt vòng trước, request đến sau không tự có quyền thay đổi kết quả. Trong mô hình hai nhiệm vụ, người đã đưa ra phiếu đồng ý không thể gửi một phiếu từ chối mới để thay thế sau khi vòng đóng. Nếu cần quyền thu hồi quyết định, phải có hành động và chính sách riêng.
-
-### Từ chối trong khi worker đang chuẩn bị chi
-
-Theo mô hình này, worker chỉ nhận quyền thực hiện từ một vòng đã `APPROVED`; lệnh từ chối thông thường chỉ nhận khi vòng còn `OPEN`. Các điều kiện trên cùng dữ liệu có thẩm quyền và giao thức transaction phải loại trừ việc cả hai cùng hợp lệ.
-
-Nếu hệ thống mở rộng để cho phép thu hồi sau duyệt, cần xác định điểm không còn có thể dừng. Trước điểm đó có thể chặn hoặc hủy ý định đang chờ bằng cập nhật nguyên tử. Sau khi tác dụng bên ngoài có thể đã xảy ra, phải đối soát hoặc bù trừ; không chỉ đổi nhãn thành `REJECTED`.
-
-Việc gửi thêm một message “đã từ chối” không bảo đảm message chi tiền trước đó chưa được xử lý. Thứ tự hàng đợi và thứ tự đến giữa các dịch vụ không thay thế cơ chế nhận quyền thực hiện.
-
-## 11. Lý do từ chối: đủ giải thích và đúng phạm vi xem
-
-Lý do nên có mã cấu trúc và phần giải thích phù hợp:
-
-| Thành phần | Ví dụ | Mục đích |
-| --- | --- | --- |
-| Mã lý do | `PAYEE_MISMATCH` | Xử lý nhất quán, thống kê và hướng dẫn sửa |
-| Ghi chú được phép chia sẻ | “Kiểm tra lại thông tin người nhận trong hồ sơ” | Giúp người tạo biết phải làm gì tiếp theo |
-| Ghi chú nội bộ nếu cần | Chi tiết đối chiếu chỉ nhóm có quyền được xem | Lưu căn cứ mà không công bố quá phạm vi |
-
-Máy chủ cần kiểm tra mã thuộc tập được hỗ trợ, phần giải thích bắt buộc khi chính sách yêu cầu và độ dài nằm trong giới hạn. Không để người gọi tự gán một mã đặc biệt có tác dụng miễn kiểm tra hoặc thay đổi người duyệt vòng sau.
-
-Văn bản tự do là dữ liệu, không phải HTML đáng tin cậy hay chỉ thị cho worker. Khi hiển thị ở web hoặc đưa vào thông báo, xử lý đầu ra theo ngữ cảnh để nội dung ghi chú không trở thành mã thực thi.
-
-Không đưa toàn bộ ghi chú nội bộ, dữ liệu nhạy cảm hoặc tín hiệu phát hiện lạm dụng vào phản hồi cho mọi người xem đề nghị. Quyền xem trạng thái không nhất thiết bao gồm quyền xem mọi căn cứ điều tra.
-
-Tách quyền đọc ghi chú ngay ở API và dữ liệu phản hồi. Chỉ ẩn một khối trên giao diện trong khi API vẫn trả đầy đủ không tạo ra giới hạn truy cập.
-
-## 12. Gửi lại sau từ chối mà không kế thừa sai quyền
-
-Một quy trình sửa và gửi lại có thể làm như sau:
-
-1. Giữ nguyên vòng đã từ chối và quyết định của nó để audit.
-2. Cho người có quyền tạo bản sửa nháp của đề nghị.
-3. Tính lại giá trị và kiểm tra nội dung phía máy chủ khi gửi.
-4. Tạo snapshot mới nếu nội dung thay đổi và mở vòng duyệt mới.
-5. Xác định lại nhóm, người duyệt và hạn mức theo chính sách được chọn cho lần gửi này.
-6. Tạo các nhiệm vụ mới; không sao chép phiếu đồng ý cũ thành phiếu có hiệu lực.
-7. Cập nhật vòng hiện tại cùng dữ liệu đề nghị trong transaction phù hợp.
-
-Ngay cả khi nội dung không đổi, mở một vòng mới không đồng nghĩa tự có phê duyệt. Chính sách phải quy định rõ ai được yêu cầu xem xét lại và có điều kiện gì để tránh gửi lặp nhằm tìm người duyệt dễ chấp nhận hơn.
-
-Nếu nghiệp vụ cho phép kế thừa một phần kiểm tra, phải nêu chính xác bằng chứng nào có thể dùng lại, phụ thuộc dữ liệu gì và còn hiệu lực bao lâu. Không dùng một cờ `keepPreviousApprovals=true` do client gửi để bỏ qua các nhóm bắt buộc.
-
-Những dữ liệu làm đổi tuyến duyệt như đơn vị, người nhận, số tiền hoặc phân loại chi cần được kiểm chứng. Hệ thống cũng nên xét các cách chia nhỏ hoặc liên tục sửa đề nghị nhằm né chính sách khi chúng nằm trong phạm vi quy tắc nghiệp vụ của sản phẩm.
-
-## 13. Idempotency và quyết định đến muộn
-
-Sau khi từ chối đã commit nhưng kết nối bị đứt, người duyệt có thể gửi lại cùng lệnh. Máy chủ cần trả kết quả cũ mà không tạo thêm một quyết định hoặc một lần thông báo thành công mới.
-
-| Tình huống | Xử lý mong muốn |
-| --- | --- |
-| Cùng key, cùng vòng, nhiệm vụ và payload có ý nghĩa | Trả quyết định đã ghi; không thực thi lại |
-| Cùng key nhưng đổi lý do, snapshot hoặc nhiệm vụ | Từ chối tái sử dụng key cho một ý định khác |
-| Key khác nhưng nhiệm vụ đã có quyết định | Quy tắc nhiệm vụ và ràng buộc duy nhất ngăn ghi quyết định mới trái chính sách |
-| Lệnh từ vòng cũ tới sau khi mở vòng mới | Không áp dụng vào vòng hiện tại; báo trạng thái hoặc xung đột phù hợp |
-| Sự kiện từ chối được gửi lại | Consumer không áp dụng hiệu ứng phụ lần nữa |
-
-Phạm vi key có thể gồm tổ chức, chủ thể và loại thao tác. Dấu vân tay phải ràng buộc với đề nghị, vòng, nhiệm vụ và dữ liệu có ý nghĩa. Việc nhận quyền xử lý key phải được bảo vệ bằng ràng buộc bền vững, không chỉ kiểm tra cache rồi chạy.
-
-Nhánh trả kết quả cũ vẫn phải kiểm tra chủ thể có quyền xem kết quả. Key không phải token cấp quyền. Khi bản ghi idempotency hết hạn, ràng buộc một quyết định cho một nhiệm vụ vẫn phải tồn tại theo mô hình dữ liệu và chính sách lưu trữ.
-
-Một sự kiện có thể gồm `decisionId`, `roundId`, `snapshotId`, `requestId` và phiên bản sự kiện. Consumer dùng các định danh đó để khớp phạm vi, chống lặp và phát hiện dữ liệu lỗi thời, không chỉ thấy tên `ApprovalRejected` rồi cập nhật bất kỳ vòng nào của đề nghị.
-
-## 14. Tài nguyên, thông báo và tác dụng phụ sau từ chối
-
-Một đề nghị có thể đã giữ ngân sách, tồn kho hoặc hạn mức trước khi hoàn tất duyệt. Từ chối cần xử lý những phần giữ đó theo quyền sở hữu và trạng thái thực tế.
-
-Nếu phần giữ và vòng duyệt cùng cơ sở dữ liệu, có thể giải phóng nguyên tử khi đóng vòng, với điều kiện chỉ giải phóng phần còn được giữ và thuộc đúng vòng. Nếu ở dịch vụ khác, ghi ý định giải phóng vào outbox và theo dõi đến khi được xác nhận.
-
-Đặc biệt, thông điệp giải phóng của R8 không được làm mất phần giữ mới của R9. Cần tham chiếu reservation hoặc định danh chủ sở hữu cụ thể, không chỉ một lệnh chung “trả toàn bộ tài nguyên của PR-42”.
-
-Thông báo từ chối nên được phát từ ý định đã commit. Nếu gửi trước commit rồi transaction rollback, người tạo có thể nhận email từ chối cho một quyết định chưa từng có hiệu lực. Nếu gửi thông báo thất bại sau commit, retry việc gửi mà không đảo ngược quyết định.
-
-Với inbox/outbox, ghi nhận sự kiện đã xử lý và cập nhật tác dụng phụ cục bộ trong ranh giới nguyên tử phù hợp. Outbox hỗ trợ độ bền của ý định gửi; bên nhận vẫn cần chống lặp cho hiệu ứng của nó.
-
-Nếu đã có tiền được chuyển hoặc một tác dụng không thể đảo ngược tức thời, xử lý bằng quy trình đối soát, hủy hoặc bù trừ riêng. Xóa phiếu duyệt và đặt `REJECTED` không hoàn tác được giao dịch bên ngoài.
-
-## 15. Kiểm thử quyết định từ chối như một ranh giới bảo vệ
-
-### Quyền, phạm vi và nội dung
-
-| Ca kiểm thử | Kết quả cần giữ |
-| --- | --- |
-| Người duyệt hợp lệ từ chối một nhiệm vụ đang mở | Có một quyết định, vòng và đề nghị kết thúc đúng chính sách |
-| Người tạo có thêm vai trò duyệt tự xử lý | Bị chặn theo phân tách trách nhiệm |
-| Người duyệt ở đơn vị hoặc tenant khác | Không ghi quyết định và không tiết lộ dữ liệu ngoài phạm vi |
-| Dùng task của R8 với route trỏ R9 | Bị từ chối vì quan hệ không khớp |
-| Body giả `reviewerId` hoặc trạng thái đích | Không điều khiển danh tính hay kết quả do máy chủ quản lý |
-| Đổi người nhận hoặc số tiền sau khi mở vòng | Không dùng snapshot hoặc phiếu cũ cho nội dung mới |
-| Thiếu nhóm duyệt bắt buộc nhưng không có phiếu chống | Vẫn chưa đủ điều kiện thực hiện |
-| Một người cố quyết định hai nhiệm vụ phải độc lập | Bị chặn, không tính thành hai người duyệt |
-
-### Đồng thời, lỗi và yêu cầu lặp
-
-| Kịch bản | Kết quả cần giữ |
-| --- | --- |
-| Đồng ý và từ chối cùng nhiệm vụ từ hai tab | Chỉ một quyết định hợp lệ được commit |
-| Nhóm A từ chối trong lúc nhóm B đồng ý | Không ghi đè vòng đã từ chối thành được duyệt |
-| Lỗi sau insert quyết định nhưng trước đóng đề nghị | Transaction rollback, không để dữ liệu nửa chừng |
-| Từ chối đã commit nhưng mất phản hồi | Retry cùng key trả quyết định cũ, không lặp hiệu ứng |
-| Cùng key đổi lý do hoặc nhiệm vụ | Không tạo quyết định khác dưới cùng key |
-| Đóng các nhiệm vụ còn lại | Không tạo phiếu từ chối giả cho người chưa quyết định |
-| Gửi lại sau từ chối | Vòng mới không tự có phiếu đồng ý của vòng cũ |
-| Message đồng ý cũ đến sau từ chối | Không mở lại hoặc phê duyệt vòng đã đóng |
-| Message giải phóng cũ đến sau vòng mới | Không trả nhầm tài nguyên của vòng mới |
-
-### Cổng thực hiện và hiển thị
-
-- Gọi trực tiếp API thực hiện trên đề nghị `REJECTED`: không có lệnh chi, outbox thực hiện hoặc quyền thực hiện mới được tạo.
-- Cho worker nhận message cũ sau khi vòng đã kết thúc: worker kiểm tra lại vòng và snapshot có thẩm quyền.
-- Làm chậm bản chiếu trạng thái: cổng thực hiện không dựa vào cờ cũ trong cache để cho qua.
-- Mô phỏng dịch vụ phê duyệt hoặc dữ liệu chính sách không khả dụng: không mặc định coi là đã duyệt.
-- Gửi callback hoặc kết quả ngoài đến muộn: không gán nhầm cho vòng hiện tại và không che giấu hiệu ứng thật đã xảy ra.
-- Xem đề nghị bằng người chỉ có quyền đọc trạng thái: không nhận ghi chú nội bộ ngoài quyền.
-- Gửi nội dung ghi chú chứa ký tự đặc biệt: nội dung được hiển thị như dữ liệu trong đúng ngữ cảnh.
-
-Kiểm tra cả dữ liệu phụ, không chỉ mã HTTP: quyết định, nhiệm vụ, trạng thái vòng, phần giữ tài nguyên, audit và outbox. Các ca cạnh tranh và rollback cần kiểm thử tích hợp với cơ sở dữ liệu phù hợp; mock cập nhật thành công không chứng minh ràng buộc hoặc khóa hoạt động.
-
-## 16. Audit và quan sát vận hành
-
-Một audit từ chối nên cho biết:
+Before claiming execution authority, ensure:
 
 ```text
-ai đưa ra quyết định và theo phạm vi quyền nào
-đề nghị, vòng, nhiệm vụ và snapshot nào được xét
-kết quả, mã lý do, thời điểm máy chủ và định danh quyết định
-phiên bản trước và sau của dữ liệu liên quan
-những nhiệm vụ nào bị đóng theo hệ quả của vòng
-tài nguyên nào đã giải phóng hoặc đang chờ giải phóng
-mã tương quan và định danh sự kiện hoặc thao tác liên quan
+request is APPROVED per authoritative data
+AND referenced round is the request's current round
+AND that round closed APPROVED under its policy
+AND execution snapshot matches approved snapshot
+AND all mandatory tasks met, with no valid rejection in the round
+AND not expired or revoked under applicable rules
+AND subject holds execution permission on this object
+AND other guards like budget and duplicate-execution prevention hold
 ```
 
-Phân biệt rõ “đã thử từ chối nhưng không có quyền”, “xung đột khi gửi quyết định” và “quyết định từ chối đã commit”. Chỉ loại cuối cùng mới là bằng chứng từ chối nghiệp vụ.
+Rejections in an old round do not permanently block future rounds. Conversely, approvals in an old round do not authorize the current round. Decision queries must be tightly scoped, never `WHERE request_id = ...` counting across all history.
 
-Các tín hiệu đáng quan sát gồm số lần cố thực hiện đề nghị bị từ chối, quyết định cũ đến sai vòng, nhiều lần gửi lại không đổi nội dung và chênh lệch giữa trạng thái đề nghị với trạng thái vòng. Những tín hiệu này phục vụ điều tra; chúng không thay thế điều kiện chặn ngay tại cổng thực hiện.
+Checking and transitioning into claimed-execution state requires an appropriate atomic boundary. Reading from cache and sending external commands before persisting claimed authority can allow a stale decision to cause side effects.
 
-Không ghi token, bí mật xác thực hoặc toàn bộ thông tin tài khoản nhận vào log chỉ để theo dõi quyết định. Giữ căn cứ cần thiết trong nơi lưu có quyền truy cập phù hợp và trả ra theo phạm vi người xem.
+Messages should only identify the target object and operation ID, never act as permanent passes bypassing current data. Workers must verify a message still applies to the right round and snapshot before producing new side effects.
 
-## 17. Cách thiết kế nhánh từ chối cho hệ thống của bạn
+## 10. Contention across approval, rejection, and execution
 
-1. Xác định từ chối kết thúc nhiệm vụ, cấp duyệt hay toàn bộ vòng; ghi rõ chính sách nhiều người duyệt.
-2. Phân biệt từ chối, yêu cầu sửa, hết hạn, hủy và lỗi kỹ thuật.
-3. Gắn mỗi quyết định với đúng tổ chức, đối tượng, vòng, nhiệm vụ và nội dung bất biến.
-4. Kiểm tra quyền theo đối tượng, phân tách trách nhiệm và trạng thái nhiệm vụ trước khi nhận quyết định.
-5. Đóng vòng, cập nhật đề nghị và các dữ liệu bắt buộc trong transaction hoặc quy trình nhất quán được xác định rõ.
-6. Thiết kế cổng thực hiện kiểm tra kết quả hiện hành, không dựa vào việc chưa thấy phiếu chống.
-7. Mở vòng mới khi gửi lại theo chính sách; giữ lịch sử và không tự kế thừa phê duyệt cũ.
-8. Bảo vệ retry, sự kiện muộn, giải phóng tài nguyên và thông báo bằng định danh cùng cơ chế chống lặp.
-9. Kiểm thử quyết định đồng thời với thay đổi nội dung, đóng vòng và nhận quyền thực hiện.
+### Two decisions for the same task
 
-Từ chối có hiệu lực khi nó thay đổi được những hành động hệ thống cho phép trên đúng phạm vi đã xét. Lưu đúng quyết định, đóng đúng vòng và kiểm tra đúng bằng chứng tại cổng thực hiện giúp kết quả đó tiếp tục được tôn trọng qua retry, gửi lại và xử lý bất đồng bộ.
+A reviewer opens two tabs: one approves, the other rejects. Both submit nearly simultaneously. Under the example policy, only one decision commits for that task; the other receives a conflict or the result of the same intent if truly a retry.
+
+Never use "last write wins". If decisions overwrite each other depending on request arrival order, audits and aggregate state can diverge.
+
+### Rejecting while another group approves
+
+If the round is open and a valid rejection commits, the round finishes `REJECTED`. An approval request from the other group must re-check the round upon acquiring the update lock and must not transition it to `APPROVED`.
+
+Once a final decision closes a round, late requests cannot automatically alter the outcome. In the two-task model, someone who already submitted an approval vote cannot send a new rejection vote to replace it after the round closes. If decision revocation is needed, provide a separate action and policy.
+
+### Rejecting while a worker prepares payout
+
+In this model, workers claim execution only from an `APPROVED` round; normal rejections are accepted only while the round is `OPEN`. Guards on the same authoritative data and transaction protocol must make both succeeding mutually exclusive.
+
+If extending the system to allow post-approval revocation, define a point of no return. Before that point, pending intents can be blocked or cancelled atomically. Once external effects may have occurred, reconcile or compensate; never just flip the label to `REJECTED`.
+
+Sending another "rejected" message does not guarantee an earlier payout message was not already processed. Queue ordering and arrival order between services do not replace execution-claim locking.
+
+## 11. Rejection reasons: explanatory enough and properly scoped
+
+Reasons should pair a structured code with appropriate explanation:
+
+| Component | Example | Purpose |
+|---|---|---|
+| Reason code | `PAYEE_MISMATCH` | Consistent handling, metrics, and fix guidance |
+| Shareable note | "Re-check payee details in record" | Helps creator know what to do next |
+| Internal note if needed | Reconciliation details visible only to authorized groups | Preserves basis without over-disclosing |
+
+The server must verify the code belongs to supported values, explanations are provided when policy requires, and lengths stay bounded. Never let callers inject a special code that waives checks or alters next-round reviewers.
+
+Free-form text is data, not trusted HTML or worker instructions. When displaying in web UIs or notifications, apply context-appropriate output encoding so note text cannot become executable code.
+
+Do not expose full internal notes, sensitive details, or abuse-detection signals to everyone viewing the request. Permission to view status does not automatically include permission to view all investigative bases.
+
+Enforce note visibility permissions directly in APIs and response payloads. Hiding a UI block while the API still returns full details provides no access boundary.
+
+## 12. Resubmitting after rejection without inheriting invalid approvals
+
+An edit-and-resubmit workflow may work as follows:
+
+1. Preserve the rejected round and its decisions for audit.
+2. Allow authorized users to create a draft edit of the request.
+3. Recompute values and validate content server-side upon submission.
+4. Create a new snapshot if content changed and open a new approval round.
+5. Re-determine required groups, reviewers, and limits per policy chosen for this submission.
+6. Create new tasks; never copy old approval votes over as valid votes.
+7. Update current round along with request data in an appropriate transaction.
+
+Even if content did not change, opening a new round does not automatically grant approvals. Policy must define who may request reconsideration and under what limits to prevent repeated submissions aimed at finding an easier reviewer.
+
+If business rules allow inheriting partial checks, specify exactly which evidence may be reused, what data it depends on, and how long it remains valid. Never accept a client-sent `keepPreviousApprovals=true` flag to bypass mandatory groups.
+
+Data affecting routing—such as unit, payee, amount, or spend category—must be verified. Systems should also watch for transaction splitting or repeated minor edits meant to evade policies when in product scope.
+
+## 13. Idempotency and late-arriving decisions
+
+After a rejection commits and the connection drops, the reviewer may retry the exact command. The server must return the old outcome without creating another decision or a second success notification.
+
+| Scenario | Desired handling |
+|---|---|
+| Same key, same round, task, and meaningful payload | Return recorded decision; do not re-execute |
+| Same key but altered reason, snapshot, or task | Reject key reuse for a different intent |
+| Different key while task already decided | Task rules and unique constraint block unauthorized new decision |
+| Command from old round arrives after new round opens | Do not apply to current round; report appropriate status or conflict |
+| Rejection event redelivered | Consumer does not re-apply side effects |
+
+Key scope may consist of organization, subject, and operation type. Fingerprints must bind to request, round, task, and meaningful data. Acquiring key-processing rights must be protected by durable constraints, not just a cache check before running.
+
+The replay branch must still verify the caller has permission to read the outcome. Keys are not authorization tokens. Once idempotency records expire, the one-decision-per-task constraint must still hold via the data model and retention policy.
+
+An event may carry `decisionId`, `roundId`, `snapshotId`, `requestId`, and event version. Consumers use those identifiers to match scope, deduplicate, and detect stale data—never merely reacting to `ApprovalRejected` by updating whichever round is on the request.
+
+## 14. Resources, notifications, and post-rejection side effects
+
+A request may have reserved budget, inventory, or limits prior to approval completion. Rejection must handle those holds per ownership and actual state.
+
+If holds and rounds share a database, release atomically upon round closure, provided only holds still active and bound to that exact round are released. In another service, write release intent to an outbox and track until acknowledged.
+
+Specifically, a release message from R8 must never wipe out a fresh hold created for R9. Reference exact reservations or owner identifiers rather than issuing a blanket "release all resources for PR-42".
+
+Rejection notifications should be emitted from committed intent. If sent before commit and the transaction rolls back, the creator could receive a rejection email for a decision that never took effect. If delivery fails after commit, retry sending without reverting the decision.
+
+With inbox/outbox, record processed events and update local side effects inside an appropriate atomic boundary. Outbox ensures sending-intent durability; receivers still need deduplication for their effects.
+
+If funds already moved or an irreversible side effect occurred, handle via dedicated reconciliation, cancellation, or compensation workflows. Deleting approval rows and setting `REJECTED` cannot undo external transactions.
+
+## 15. Testing rejection decisions as a security boundary
+
+### Permissions, scope, and content
+
+| Test case | Guarantee to uphold |
+|---|---|
+| Eligible reviewer rejects an open task | One decision exists; round and request end per policy |
+| Creator holding an extra approver role self-handles | Blocked by separation of duties |
+| Reviewer in another unit or tenant | No decision recorded and no out-of-scope data leaked |
+| Using R8's task on a route pointing to R9 | Rejected due to relationship mismatch |
+| Body spoofs `reviewerId` or target state | Cannot override server-managed identity or outcome |
+| Payee or amount edited after round opened | Cannot apply old snapshot or votes to new content |
+| Missing mandatory approval group despite zero rejections | Still ineligible for execution |
+| One person attempts to decide two independent tasks | Blocked; never counted as two approvers |
+
+### Concurrency, failures, and retries
+
+| Scenario | Guarantee to uphold |
+|---|---|
+| Approve and reject on same task from two tabs | At most one valid decision commits |
+| Group A rejects while group B approves | Rejected round is never overwritten as approved |
+| Error after decision insert before closing request | Transaction rolls back; no half-updated state left |
+| Rejection committed but response lost | Retry with same key returns old decision, no duplicate effects |
+| Same key with altered reason or task | Does not create another decision under same key |
+| Closing remaining tasks | Never creates fake rejection votes for undecided people |
+| Resubmission after rejection | New round does not automatically inherit old round approvals |
+| Old approval message arrives after rejection | Does not reopen or approve a closed round |
+| Old release message arrives after new round | Does not mistakenly release new round's resources |
+
+### Execution gate and display
+
+- Call execution API directly on a `REJECTED` request: no payout command, execution outbox entry, or new execution claim is created.
+- Deliver a stale message to a worker after round closure: worker re-checks authoritative round and snapshot.
+- Delay status projections: execution gate does not rely on stale cached flags to pass through.
+- Simulate approval service or policy data outage: never default to treating as approved.
+- Deliver late external callbacks or results: never misattribute to current round and never hide real effects that occurred.
+- View request as user with status-only read access: receives no restricted internal notes.
+- Submit note content containing special characters: rendered strictly as data in the appropriate context.
+
+Check secondary records, not just HTTP codes: decisions, tasks, round states, resource holds, audits, and outboxes. Concurrency and rollback tests require integration tests against an actual database; mocking successful updates does not prove constraints or locks work.
+
+## 16. Audit and operational observability
+
+A rejection audit should capture:
+
+```text
+who made the decision and under which permission scope
+which request, round, task, and snapshot were reviewed
+outcome, reason code, server timestamp, and decision ID
+before and after versions of relevant records
+which tasks were closed as a consequence of the round
+which resources were released or await release
+correlation ID and related event or operation identifiers
+```
+
+Clearly separate "attempted rejection without permission", "conflict when submitting decision", and "committed rejection decision". Only the last constitutes business rejection evidence.
+
+Observable signals include attempts to execute rejected requests, stale decisions targeting wrong rounds, repeated resubmissions with unchanged content, and mismatches between request state and round state. These aid investigation; they do not replace hard blocks right at the execution gate.
+
+Never log tokens, auth secrets, or full receiving account details merely to trace decisions. Keep necessary evidence in appropriately access-controlled storage and return fields matching viewer scope.
+
+## 17. Designing the rejection branch for your system
+
+1. Determine whether rejection closes the task, tier, or whole round; document multi-approver policy explicitly.
+2. Distinguish rejection, change request, expiration, cancellation, and technical error.
+3. Bind every decision to exact organization, object, round, task, and immutable content.
+4. Check object-level permission, separation of duties, and task status before accepting decisions.
+5. Close the round, update the request, and write mandatory records inside an explicit transaction or consistency flow.
+6. Design execution gates to check active authoritative outcomes rather than absence of rejections.
+7. Open a new round upon resubmission per policy; keep history and never automatically inherit old approvals.
+8. Guard retries, late events, resource releases, and notifications with identifiers and deduplication.
+9. Test decisions concurrently against content edits, round closure, and execution claims.
+
+A rejection is effective when it alters what actions the system permits on the exact reviewed scope. Persisting the right decision, closing the right round, and verifying the right evidence at execution gates ensure that outcome continues to be respected across retries, resubmissions, and asynchronous processing.

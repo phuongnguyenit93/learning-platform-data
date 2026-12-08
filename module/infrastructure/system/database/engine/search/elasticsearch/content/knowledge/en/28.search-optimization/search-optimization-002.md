@@ -1,51 +1,51 @@
-# Query cache, shard request cache và filesystem cache trong Elasticsearch
+# Query Cache, Shard Request Cache, and Filesystem Cache in Elasticsearch
 
-Một dashboard có thể lặp lại cùng bộ lọc trạng thái và khu vực trên hàng trăm nghìn đơn hàng. Một báo cáo khác có thể chạy lại cùng phép tổng hợp theo ngày mỗi phút. Một truy vấn tìm kiếm bất kỳ cũng phải đọc các segment Lucene từ storage. Elasticsearch và hệ điều hành có nhiều lớp cache để giảm phần công việc phải tính lại hoặc đọc lại.
+A dashboard may repeat the same status and region filters across hundreds of thousands of orders. Another report may run the same daily aggregation every minute. Any search query must also read Lucene segments from storage. Elasticsearch and the operating system provide multiple cache layers to reduce work that would otherwise be recomputed or re-read.
 
-Ba lớp thường được nhắc đến là **node query cache**, **shard request cache** và **filesystem cache**. Chúng lưu những thứ khác nhau: query cache giữ kết quả của các filter query theo segment; request cache giữ kết quả tìm kiếm ở cấp shard; filesystem cache giữ các trang dữ liệu của file index trong bộ nhớ do hệ điều hành quản lý.
+The three commonly discussed layers are the **node query cache**, **shard request cache**, and **filesystem cache**. They store different things: the query cache holds the results of filter queries per segment; the request cache holds search results at the shard level; and the filesystem cache holds data pages of index files in OS-managed memory.
 
-Bài học thuộc chương **Tối ưu tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào cách ba lớp cache hoạt động, chọn đúng loại cache cho workload, theo dõi hit/miss và tránh tuning làm giảm hiệu năng tổng thể.
+This lesson belongs to the **Search Optimization** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—along with shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This content focuses on how the three cache layers work, choosing the right cache for a workload, tracking hits/misses, and avoiding tuning that degrades overall performance.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt node query cache, shard request cache và filesystem cache.
-2. Giải thích query cache lưu kết quả filter theo Lucene segment.
-3. Nhận biết query context và filter context trong Query DSL.
-4. Giải thích request cache lưu kết quả search ở cấp shard.
-5. Dùng request_cache và preference cho dashboard có truy vấn lặp lại.
-6. Hiểu vì sao refresh có thể làm mất hiệu quả của request cache.
-7. Giải thích vai trò của OS page cache đối với Lucene index files.
-8. Đọc hit count, miss count, eviction và memory size.
-9. Tối ưu query shape, refresh interval và bộ nhớ theo workload.
-10. Thiết kế benchmark để xác định cache nào thực sự giúp ích.
+1. Distinguish the node query cache, shard request cache, and filesystem cache.
+2. Explain how the query cache stores filter results per Lucene segment.
+3. Identify query context vs. filter context in Query DSL.
+4. Explain how the request cache stores search results at the shard level.
+5. Use `request_cache` and `preference` for dashboards with repeated queries.
+6. Understand why refreshes can invalidate the effectiveness of the request cache.
+7. Explain the role of the OS page cache for Lucene index files.
+8. Interpret hit count, miss count, evictions, and memory size.
+9. Optimize query shape, refresh interval, and memory for your workload.
+10. Design benchmarks to determine which cache actually helps.
 
-## 2. Ba lớp cache giải quyết ba loại công việc
+## 2. Three Cache Layers Solve Three Kinds of Work
 
-Elasticsearch không có một cache duy nhất lưu mọi kết quả tìm kiếm. Mỗi lớp hoạt động ở phạm vi và lưu dữ liệu khác nhau.
+Elasticsearch does not have a single cache storing every search result. Each layer operates at a different scope and stores different data.
 
-| Cache | Lưu gì? | Phạm vi | Có ích nhất khi |
+| Cache | What Does It Store? | Scope | Most Useful When |
 |---|---|---|---|
-| Node query cache | Tập document khớp một filter query trên một segment | Node, với entry gắn với Lucene segment | Filter giống nhau được dùng lặp lại |
-| Shard request cache | Kết quả của một search request trên một shard | Shard copy trên node | Cùng request aggregation/search được chạy nhiều lần |
-| Filesystem cache | Các trang byte của file Lucene trên filesystem | Hệ điều hành và node | Nhiều truy vấn đọc lại cùng segment/index files |
+| Node query cache | Matching document set for a filter query on a segment | Node, with entries tied to Lucene segments | The same filter is reused repeatedly |
+| Shard request cache | Result of a search request on a shard | Shard copy on a node | The same aggregation/search request runs repeatedly |
+| Filesystem cache | Byte pages of Lucene files on the filesystem | Operating system and node | Multiple queries re-read the same segment/index files |
 
-Ví dụ:
+For example:
 
-- Query cache có thể giữ kết quả filter status=paid để nhiều truy vấn khác nhau dùng lại.
-- Request cache có thể giữ kết quả aggregation doanh thu theo category cho cùng một request.
-- Filesystem cache có thể giữ các trang của segment Lucene trong RAM để truy vấn khác không phải đọc lại từ storage.
+- The query cache can hold the result of the `status=paid` filter so many different queries can reuse it.
+- The request cache can hold the result of a revenue-by-category aggregation for the same request.
+- The filesystem cache can keep Lucene segment pages in RAM so other queries avoid reading from storage again.
 
-Các lớp có thể cùng hỗ trợ một workload. Nếu request cache hit, shard có thể trả kết quả đã lưu mà không cần thực thi lại toàn bộ search; nếu request cache miss, query cache và filesystem cache vẫn có thể giúp phần thực thi bên dưới.
+The layers can reinforce one another in the same workload. If the request cache hits, the shard can return the stored result without re-executing the entire search; if the request cache misses, the query cache and filesystem cache can still speed up the underlying execution.
 
-## 3. Node query cache là gì?
+## 3. What Is the Node Query Cache?
 
-Node query cache lưu kết quả của các query chạy trong **filter context**. Kết quả được biểu diễn theo tập document khớp trên từng Lucene segment. Query cache được quản lý ở cấp node và dùng chung cho các shard trên node đó.
+The node query cache stores the results of queries running in **filter context**. Results are represented as matching document sets per Lucene segment. The query cache is managed at the node level and shared across shards on that node.
 
-Khi một filter query đủ điều kiện được sử dụng lặp lại, Elasticsearch có thể lưu tập document khớp. Lần sau cùng filter đó được áp dụng lên segment tương ứng, Elasticsearch có thể dùng kết quả cache thay vì đánh giá lại query trên từng document.
+When an eligible filter query is used repeatedly, Elasticsearch can cache its matching document set. The next time that same filter is applied to the corresponding segment, Elasticsearch can reuse the cached result instead of re-evaluating the query against every document.
 
-Ví dụ một filter:
+Example filter:
 
 ~~~json
 {
@@ -55,41 +55,41 @@ Ví dụ một filter:
 }
 ~~~
 
-Nếu filter status=paid được dùng thường xuyên trên cùng các segment, query cache có thể giúp các truy vấn sau nhanh hơn.
+If the `status=paid` filter is used frequently on the same segments, the query cache can make subsequent queries faster.
 
-### 3.1. Query cache lưu kết quả theo segment
+### 3.1. The Query Cache Stores Results per Segment
 
-Lucene index được chia thành các segment. Query cache không lưu một tập document duy nhất cho toàn index; entry được gắn với segment mà nó mô tả.
+A Lucene index is divided into segments. The query cache does not store one single document set for the whole index; each entry is tied to the segment it describes.
 
-Điều này có một số hệ quả:
+This has several implications:
 
-- Cùng một filter có thể có entry riêng cho các segment khác nhau.
-- Segment mới chưa có cache entry và cần được đánh giá khi truy vấn.
-- Khi segment bị merge và bị loại bỏ, entry gắn với segment cũ cũng không còn hữu ích.
-- Cache được quản lý tự động; ứng dụng không cần tự tạo key theo segment.
+- The same filter can have separate entries for different segments.
+- New segments do not have cache entries yet and must be evaluated on query.
+- When segments are merged and removed, entries tied to the old segments are no longer useful.
+- The cache is managed automatically; the application does not build per-segment keys.
 
-### 3.2. Query cache không lưu toàn bộ search response
+### 3.2. The Query Cache Does Not Store Full Search Responses
 
-Query cache không lưu danh sách hit, aggregation tree hay JSON response hoàn chỉnh. Nó lưu kết quả của filter query để query execution có thể tái sử dụng.
+The query cache does not store hit lists, aggregation trees, or complete JSON responses. It stores filter query results so query execution can reuse them.
 
-Một request có thể dùng query cache cho filter clause, sau đó vẫn phải tính scoring, sort hoặc aggregation. Vì vậy query cache hit không đồng nghĩa toàn bộ request được trả về mà không xử lý thêm.
+A request can use the query cache for a filter clause and still need to compute scoring, sorting, or aggregations. Thus, a query cache hit does not mean the entire request returns without further processing.
 
-### 3.3. Cache admission và eviction
+### 3.3. Cache Admission and Eviction
 
-Elasticsearch tự quyết định query nào đáng cache dựa trên tần suất sử dụng và điều kiện của segment/query. Không phải mọi query filter đều được cache ngay lần đầu. Cache có giới hạn bộ nhớ và sử dụng cơ chế eviction để nhường chỗ cho entry khác.
+Elasticsearch automatically decides which queries are worth caching based on usage frequency and segment/query criteria. Not every filter query is cached on its very first run. The cache has a memory limit and uses eviction to make room for other entries.
 
-Các filter có giá trị thay đổi liên tục, ít được lặp lại hoặc chỉ chạy một lần thường không hưởng lợi nhiều. Cache không phải nơi để ép lưu mọi query.
+Filters whose values change constantly, repeat rarely, or run only once generally do not benefit much. The cache is not a place to force every query to be stored.
 
-## 4. Filter context giúp query cache phát huy tác dụng
+## 4. Filter Context Lets the Query Cache Take Effect
 
-Query DSL có hai ngữ cảnh quan trọng:
+Query DSL has two important contexts:
 
-- **Query context**: đánh giá document khớp đến mức nào và đóng góp vào _score.
-- **Filter context**: chỉ xác định document có khớp hay không; không tính relevance score cho điều kiện đó.
+- **Query context**: evaluates how well a document matches and contributes to `_score`.
+- **Filter context**: only determines whether a document matches; does not compute a relevance score for that clause.
 
-Query cache tập trung vào query chạy trong filter context.
+The query cache focuses on queries running in filter context.
 
-Ví dụ dùng bool.filter:
+Example using `bool.filter`:
 
 ~~~http
 GET /orders/_search
@@ -113,9 +113,9 @@ GET /orders/_search
 }
 ~~~
 
-Hai điều kiện status và region không cần tính relevance score, nên được đặt trong filter. Nếu chúng được dùng lặp lại, chúng có thể đủ điều kiện cho query cache.
+The two clauses `status` and `region` do not need relevance scoring, so they belong in `filter`. If they are used repeatedly, they can qualify for the query cache.
 
-Nếu cần xếp hạng văn bản, giữ phần tìm kiếm văn bản trong query context và đặt điều kiện giới hạn dữ liệu trong filter:
+If text ranking is needed, keep the text search in query context and place data-narrowing conditions in `filter`:
 
 ~~~http
 GET /orders/_search
@@ -146,30 +146,30 @@ GET /orders/_search
 }
 ~~~
 
-match đóng góp điểm số cho kết quả; status và region giới hạn tập document. Cách chia này vừa giữ relevance scoring đúng mục đích, vừa tạo cơ hội tái sử dụng filter.
+`match` contributes relevance scores to the results; `status` and `region` narrow the document set. This split preserves intended relevance scoring while enabling filter reuse.
 
-### 4.1. Không chuyển mọi query sang filter
+### 4.1. Do Not Move Every Query Into Filter
 
-Filter không tính điểm. Nếu ứng dụng cần relevance score để xếp hạng, không được chuyển phần tìm kiếm văn bản sang filter chỉ vì muốn cache. Hãy dùng query context cho điều kiện cần scoring và filter context cho điều kiện chỉ cần đúng/sai.
+Filters do not compute scores. If the application needs relevance scores for ranking, do not move text search clauses into `filter` merely for caching. Use query context for conditions needing scoring and filter context for purely boolean conditions.
 
-## 5. Shard request cache là gì?
+## 5. What Is the Shard Request Cache?
 
-Shard request cache lưu kết quả của search request ở cấp shard. Khi cùng một request được gửi lại tới cùng shard copy và cache entry còn hợp lệ, shard có thể trả kết quả đã lưu thay vì thực thi lại search trên dữ liệu.
+The shard request cache stores the results of search requests at the shard level. When the same request arrives at the same shard copy and the cache entry is still valid, the shard can return the cached result rather than re-executing the search over the data.
 
-Request cache đặc biệt hữu ích cho:
+The request cache is especially useful for:
 
-- Dashboard chạy lại cùng aggregation.
-- Báo cáo tổng hợp không cần trả danh sách hit.
-- Các truy vấn thống kê trên index ít thay đổi.
-- Search request có body và tham số ổn định.
+- Dashboards repeatedly running the same aggregations.
+- Summary reports that do not need a list of hits returned.
+- Statistical queries on indices that change infrequently.
+- Search requests with stable bodies and parameters.
 
-Khác với query cache, request cache lưu kết quả ở mức request/shard. Nó có thể tránh lặp lại nhiều bước xử lý query, aggregation và tính toán response trên shard.
+Unlike the query cache, the request cache stores results at the request/shard level. It can bypass repeating multiple steps of query processing, aggregations, and response calculation on the shard.
 
-### 5.1. Mặc định ưu tiên request size bằng 0
+### 5.1. Defaults Favor `size: 0` Requests
 
-Theo mặc định, Elasticsearch chỉ cache search request có size: 0. Request dạng này không yêu cầu trả danh sách hit, thường dùng cho aggregation hoặc thống kê.
+By default, Elasticsearch only caches search requests with `size: 0`. These requests do not return document hits and are typically used for aggregations or statistics.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders/_search
@@ -185,11 +185,11 @@ GET /orders/_search
 }
 ~~~
 
-Nếu request được lặp lại và shard chưa refresh kể từ lần chạy trước, request cache có thể trả kết quả aggregation đã lưu.
+If the request is repeated and the shard has not refreshed since the previous run, the request cache can return the stored aggregation result.
 
-### 5.2. Cache request có hit
+### 5.2. Caching Requests That Return Hits
 
-Có thể yêu cầu cache cả search request trả hit bằng tham số request_cache=true:
+You can request caching for search requests that return hits using the `request_cache=true` parameter:
 
 ~~~http
 GET /orders/_search?request_cache=true
@@ -210,16 +210,16 @@ GET /orders/_search?request_cache=true
 }
 ~~~
 
-Chỉ bật cho request có khả năng lặp lại với kết quả ổn định. Request trả hit có thể thay đổi thường xuyên, đặc biệt trên index đang ingest, nên cache có thể bị invalidation trước khi được tái sử dụng.
+Enable this only for requests likely to repeat with stable results. Requests returning hits can change frequently, especially on actively ingested indices, so the cache may be invalidated before it is reused.
 
-### 5.3. Bật hoặc tắt request cache
+### 5.3. Enabling or Disabling the Request Cache
 
-Tham số request:
+Request parameters:
 
-- request_cache=true: yêu cầu dùng request cache cho request.
-- request_cache=false: không dùng request cache cho request.
+- `request_cache=true`: request using the request cache for this request.
+- `request_cache=false`: do not use the request cache for this request.
 
-Có thể điều khiển ở cấp index bằng setting:
+You can also control it at the index level via settings:
 
 ~~~http
 PUT /orders/_settings
@@ -228,25 +228,25 @@ PUT /orders/_settings
 }
 ~~~
 
-Setting cấp index cho phép bật/tắt khả năng request cache của index. Request vẫn có thể chủ động tắt cache khi cần.
+The index-level setting enables or disables request caching capability for the index. Individual requests can still opt out when needed.
 
-## 6. Điều gì làm request cache hit hoặc miss?
+## 6. What Causes Request Cache Hits or Misses?
 
-Request cache chỉ hữu ích nếu request được lặp lại đủ giống nhau và shard copy có cache entry hợp lệ.
+The request cache is only useful if requests repeat closely enough and the shard copy holds a valid cache entry.
 
-Các yếu tố quan trọng:
+Key factors:
 
-- Request body ổn định: thay đổi query, aggregation, sort hoặc các giá trị trong body có thể tạo cache key khác.
-- Shard copy ổn định: request phải đến shard copy có cache entry.
-- Dữ liệu shard chưa refresh: refresh làm invalidation request cache của shard.
-- Request phải đủ điều kiện cache: một số dạng request, chẳng hạn dùng giá trị thời gian động now, không phù hợp để cache.
-- Cache entry chưa bị eviction do áp lực bộ nhớ.
+- Stable request body: changing queries, aggregations, sorts, or values in the body can produce a different cache key.
+- Stable shard copy: the request must land on a shard copy that holds the cache entry.
+- Shard data has not refreshed: a refresh invalidates the shard's request cache.
+- Cacheable request: certain request patterns, such as dynamic time expressions using `now`, are not suited for caching.
+- Entry has not been evicted due to memory pressure.
 
-### 6.1. Dùng mốc thời gian cố định
+### 6.1. Using Fixed Time Boundaries
 
-Một dashboard gửi gte: now-24h ở mỗi lần chạy sẽ có điều kiện thay đổi theo thời điểm. Request dùng now không được request cache lưu như một kết quả ổn định.
+A dashboard sending `gte: now-24h` on every run has a condition that changes with the current clock. Requests using `now` are not cached by the request cache as stable results.
 
-Nếu báo cáo có thể dùng cửa sổ thời gian cố định, hãy gửi giá trị tuyệt đối:
+If a report can use a fixed time window, send absolute values:
 
 ~~~http
 GET /orders/_search?request_cache=true&preference=orders-dashboard
@@ -277,33 +277,33 @@ GET /orders/_search?request_cache=true&preference=orders-dashboard
 }
 ~~~
 
-Khi gửi lại cùng body và cùng preference, request có cơ hội sử dụng cache entry nếu shard chưa refresh và entry còn tồn tại.
+When resending the same body and same `preference`, the request has a chance to hit the cache entry if the shard has not refreshed and the entry still exists.
 
-### 6.2. Dùng preference ổn định
+### 6.2. Using a Stable `preference`
 
-Search request mặc định có thể được phân phối tới các shard copy khác nhau. Cache request nằm ở shard copy trên node, vì vậy lần chạy sau đến replica khác có thể không thấy entry đã tạo ở lần trước.
+By default, search requests may be routed to different shard copies. The request cache lives on each shard copy on a node, so a subsequent run hitting another replica might not find the entry created earlier.
 
-Tham số preference với một chuỗi ổn định, ví dụ preference=orders-dashboard, giúp các request cùng preference thường được định tuyến tới cùng shard copies, trừ khi cluster state thay đổi. Điều này có thể tăng cache locality.
+A `preference` parameter with a stable string, such as `preference=orders-dashboard`, helps route requests sharing that preference to the same shard copies unless the cluster state changes. This can improve cache locality.
 
-Preference không làm dữ liệu bất biến và không ngăn refresh invalidation. Nó chỉ giúp request lặp lại có cơ hội đến đúng shard copy.
+`preference` does not make data immutable and does not prevent refresh invalidation. It only helps repeated requests reach the same shard copies.
 
-## 7. Refresh ảnh hưởng request cache như thế nào?
+## 7. How Does Refresh Affect the Request Cache?
 
-Request cache lưu kết quả dựa trên dữ liệu shard tại thời điểm request được thực thi. Khi shard refresh và searcher mới được mở, nội dung mà search có thể nhìn thấy thay đổi; Elasticsearch invalidates các entry request cache của shard đó.
+The request cache stores results based on shard data at the time the request ran. When a shard refreshes and opens a new searcher, the searchable content changes; Elasticsearch invalidates the request cache entries for that shard.
 
-Điều này đặc biệt quan trọng với index ghi liên tục:
+This is particularly important for continuously written indices:
 
-- Ingest thường xuyên tạo thay đổi mới.
-- Refresh làm request cache entry cũ không còn hợp lệ.
-- Dashboard có thể miss cache nhiều nếu request chạy giữa các lần refresh.
+- Frequent ingestion creates new changes.
+- Refreshes invalidate old request cache entries.
+- Dashboards may miss the cache heavily if requests arrive between refreshes.
 
-Với index ít thay đổi hoặc đã read-only, request cache thường có cơ hội hit cao hơn vì shard không refresh liên tục.
+On indices that change rarely or are read-only, the request cache typically has higher hit potential because shards do not refresh continuously.
 
-### 7.1. Điều chỉnh refresh interval
+### 7.1. Adjusting the Refresh Interval
 
-Có thể tăng refresh interval để giảm tần suất refresh, nhưng đổi lại document mới mất nhiều thời gian hơn mới xuất hiện trong search.
+You can increase `refresh_interval` to reduce refresh frequency, at the cost of new documents taking longer to become visible in search.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /orders/_settings
@@ -314,71 +314,71 @@ PUT /orders/_settings
 }
 ~~~
 
-Không áp dụng giá trị này cho mọi index. Chọn refresh interval theo yêu cầu search visibility, ingest throughput và tần suất dashboard. Với dữ liệu cần xuất hiện gần realtime, refresh interval dài có thể không chấp nhận được.
+Do not apply this value blindly to every index. Choose `refresh_interval` based on search visibility requirements, ingest throughput, and dashboard cadence. For data requiring near-real-time visibility, a long refresh interval may be unacceptable.
 
-### 7.2. Index read-only
+### 7.2. Read-Only Indices
 
-Index lịch sử đã ngừng ingest là ứng viên tốt cho request cache. Nếu không có refresh mới, cùng request có thể được tái sử dụng lâu hơn, miễn cache entry chưa bị eviction và request vẫn đến shard copy tương ứng.
+Historical indices that have stopped ingesting are strong candidates for the request cache. Without new refreshes, repeated requests can reuse cached entries longer, provided entries are not evicted and requests still route to the corresponding shard copies.
 
-## 8. Filesystem cache và OS page cache
+## 8. Filesystem Cache and OS Page Cache
 
-Elasticsearch sử dụng Lucene để lưu index. Lucene đọc các segment files từ filesystem; hệ điều hành có thể giữ các trang dữ liệu đã đọc trong **page cache** của RAM.
+Elasticsearch uses Lucene to store indices. Lucene reads segment files from the filesystem; the operating system can retain previously read data pages in RAM's **page cache**.
 
-Filesystem cache không lưu kết quả query hay aggregation. Nó lưu nội dung file để lần đọc tiếp theo có thể được phục vụ từ RAM thay vì storage.
+The filesystem cache does not store query or aggregation results. It caches file contents so subsequent reads can be served from RAM instead of storage.
 
-Ví dụ:
+For example:
 
-- Truy vấn A đọc term dictionary và postings từ segment.
-- Các trang file đó được hệ điều hành giữ trong page cache.
-- Truy vấn B đọc cùng vùng file có thể được phục vụ từ RAM.
-- Truy vấn C dùng điều kiện khác nhưng vẫn truy cập các segment đó cũng có thể hưởng lợi.
+- Query A reads the term dictionary and postings from a segment.
+- Those file pages are retained by the OS in the page cache.
+- Query B reading the same file regions can be served from RAM.
+- Query C with different conditions that still accesses those segments can also benefit.
 
-Đây là lý do filesystem cache có ích cho nhiều loại query, kể cả khi query body khác nhau.
+That is why the filesystem cache helps many query types even when query bodies differ.
 
-### 8.1. Page cache nằm ngoài JVM heap
+### 8.1. The Page Cache Lives Outside the JVM Heap
 
-Page cache do hệ điều hành quản lý, không phải heap cache do Elasticsearch trực tiếp cấp phát. RAM còn lại sau khi dành cho JVM heap có thể được dùng làm filesystem cache.
+The page cache is managed by the operating system, not allocated directly as heap cache by Elasticsearch. RAM left over after allocating the JVM heap is available for the filesystem cache.
 
-Nếu cấp gần hết RAM cho JVM heap, hệ điều hành sẽ thiếu bộ nhớ để cache index files. Khi đó truy vấn có thể phải đọc storage thường xuyên hơn.
+If nearly all RAM is assigned to the JVM heap, the OS lacks memory to cache index files. Queries may then have to read from storage far more often.
 
-Quy tắc khởi đầu phổ biến là dành khoảng một nửa RAM cho heap và phần còn lại cho hệ điều hành/page cache. Đây không phải tỷ lệ bắt buộc: cần xét container memory limit, workload, kích thước index, heap pressure và tài nguyên thực tế.
+A common starting rule of thumb is dedicating roughly half of RAM to the heap and the rest to the OS/page cache. This is not a mandatory ratio: consider container memory limits, workload, index size, heap pressure, and actual resources.
 
-### 8.2. Segment và page cache
+### 8.2. Segments and the Page Cache
 
-Lucene segment gần như bất biến sau khi được tạo. Các truy vấn đọc nhiều lần cùng segment có thể hưởng lợi từ page cache. Khi merge tạo segment mới, file cũ có thể được xóa sau khi không còn reader sử dụng; các trang của file cũ sẽ dần được hệ điều hành thu hồi.
+Lucene segments are largely immutable once created. Queries reading the same segments repeatedly can benefit from the page cache. When merges create new segments, old files can be deleted once no readers use them; pages of the old files are gradually reclaimed by the OS.
 
-Sau khi node restart hoặc shard relocation, page cache có thể lạnh. Truy vấn đầu tiên có thể chậm hơn các lần tiếp theo vì hệ điều hành cần đọc dữ liệu từ storage.
+After a node restart or shard relocation, the page cache may be cold. Initial queries can be slower than later ones as the OS reads data from storage.
 
-### 8.3. Không có API Elasticsearch để quản lý page cache như query cache
+### 8.3. No Elasticsearch API Manages the Page Cache Like the Query Cache
 
-Page cache được quản lý bởi OS. Elasticsearch không cung cấp một setting kiểu request_cache để bật/tắt page cache theo index. Cần theo dõi RAM, I/O và filesystem ở cấp hệ điều hành.
+The page cache is managed by the OS. Elasticsearch does not expose a setting like `request_cache` to toggle the page cache per index. You need to monitor RAM, I/O, and filesystems at the OS level.
 
-Trên Linux, các công cụ như free, vmstat, iostat hoặc công cụ giám sát hạ tầng giúp quan sát memory pressure và storage I/O. API Nodes Stats của Elasticsearch có thể cung cấp thông tin filesystem và I/O tổng quan:
+On Linux, tools such as `free`, `vmstat`, `iostat`, or infrastructure monitoring agents help inspect memory pressure and storage I/O. Elasticsearch's Nodes Stats API provides general filesystem and I/O visibility:
 
 ~~~http
 GET /_nodes/stats/fs,os,process
 ~~~
 
-Không suy ra page cache hit ratio chỉ từ một trường trong Elasticsearch node stats; kết hợp số liệu OS và benchmark truy vấn.
+Do not infer a page cache hit ratio from a single field in Elasticsearch node stats; combine OS metrics with query benchmarks.
 
-## 9. So sánh chi tiết ba cache
+## 9. Detailed Comparison of the Three Caches
 
-| Tiêu chí | Node query cache | Shard request cache | Filesystem cache |
+| Criterion | Node query cache | Shard request cache | Filesystem cache |
 |---|---|---|---|
-| Đơn vị cache | Kết quả filter trên segment | Kết quả search request trên shard | Trang dữ liệu của file |
-| Nội dung | Bitset/tập document khớp | Kết quả shard-level search | Byte của Lucene index files |
-| Quản lý | Elasticsearch | Elasticsearch | Hệ điều hành |
-| Phạm vi | Node, entry gắn với segment | Shard copy trên node | OS/node |
-| Điều kiện hưởng lợi | Filter context được dùng lặp lại và đủ điều kiện | Request giống nhau, shard chưa refresh | File pages được truy cập lại |
-| Invalidation thường gặp | Segment merge/đóng segment, eviction | Refresh, thay đổi liên quan shard, eviction | OS thu hồi trang do áp lực bộ nhớ, file bị xóa/không còn dùng hoặc node restart |
-| Workload phù hợp | Filter lặp lại | Dashboard/aggregation lặp lại | Truy vấn đọc cùng index files |
-| Cấu hình | Node/index settings liên quan query cache | Index/request settings | RAM và OS/storage |
+| Cache unit | Filter result per segment | Search request result per shard | File data pages |
+| Contents | Bitset/matching document set | Shard-level search result | Bytes of Lucene index files |
+| Managed by | Elasticsearch | Elasticsearch | Operating system |
+| Scope | Node, entries tied to segments | Shard copy on node | OS/node |
+| Benefit condition | Eligible filter context used repeatedly | Identical request, shard not refreshed | File pages accessed repeatedly |
+| Common invalidation | Segment merge/close, eviction | Refresh, shard/mapping changes, eviction | OS page reclaim under memory pressure, deleted/unused files, or node restart |
+| Ideal workload | Repeated filters | Repeated dashboards/aggregations | Queries reading the same index files |
+| Configuration | Node/index query cache settings | Index/request settings | RAM and OS/storage |
 
-Không nên so sánh hit ratio giữa ba loại cache như thể chúng đo cùng một thứ. Query cache hit có nghĩa filter result được tái sử dụng; request cache hit có nghĩa shard response được tái sử dụng; page cache hit có nghĩa dữ liệu file được phục vụ từ RAM.
+Do not compare hit ratios across the three caches as if they measure the same thing. A query cache hit means a filter result was reused; a request cache hit means a shard response was reused; a page cache hit means file bytes were served from RAM.
 
-## 10. Chuẩn bị index thực hành
+## 10. Preparing a Practice Index
 
-Tạo index orders với các field phù hợp cho filter, sort và aggregation:
+Create an `orders` index with fields suited for filtering, sorting, and aggregations:
 
 ~~~http
 PUT /orders
@@ -418,9 +418,9 @@ PUT /orders
 }
 ~~~
 
-Trong lab, refresh interval 30 giây giúp quan sát ảnh hưởng của refresh tới request cache. Với production, chỉ dùng interval phù hợp yêu cầu độ mới dữ liệu.
+In the lab, a 30-second refresh interval makes it easier to observe refresh effects on the request cache. In production, choose an interval matching data freshness requirements.
 
-Thêm dữ liệu mẫu:
+Add sample data:
 
 ~~~http
 POST /_bulk?refresh=true
@@ -436,11 +436,11 @@ POST /_bulk?refresh=true
 {"order_id":"o-104","status":"cancelled","region":"south","category":"accessories","amount":120000,"order_date":"2026-11-28T14:00:00Z","description":"Protective case"}
 ~~~
 
-Bulk request dùng refresh=true để lab nhìn thấy dữ liệu ngay sau khi nạp. Không dùng refresh=true cho từng document trong workload production có throughput cao.
+The bulk request uses `refresh=true` so the lab immediately sees the data after loading. Avoid using `refresh=true` per document in high-throughput production workloads.
 
-## 11. Thực hành query cache
+## 11. Practicing With the Query Cache
 
-Để quan sát query cache, chạy filter trong filter context nhiều lần trên cùng tập segment. Trong ví dụ, tắt request cache để tập trung quan sát query execution:
+To observe the query cache, run a filter in filter context multiple times on the same segments. In this example, disable the request cache to focus on query execution:
 
 ~~~http
 GET /orders/_search?request_cache=false
@@ -472,33 +472,33 @@ GET /orders/_search?request_cache=false
 }
 ~~~
 
-Chạy request lặp lại. Nếu filter đủ điều kiện cache, Elasticsearch có thể tái sử dụng filter result theo segment. Query cache là cơ chế tự động; không có lệnh riêng để bắt buộc một filter phải được lưu.
+Run the request repeatedly. If the filter qualifies for caching, Elasticsearch can reuse the filter result per segment. The query cache is automatic; there is no separate command to force a specific filter to be cached.
 
-### 11.1. Kiểm tra query cache của index
+### 11.1. Inspecting Index Query Cache Stats
 
 ~~~http
 GET /orders/_stats/query_cache
 ~~~
 
-### 11.2. Kiểm tra query cache của node
+### 11.2. Inspecting Node Query Cache Stats
 
 ~~~http
 GET /_nodes/stats/indices/query_cache
 ~~~
 
-Theo dõi các trường như:
+Inspect fields such as:
 
-- hit_count: số lần dùng cache thành công.
-- miss_count: số lần không tìm thấy entry phù hợp.
-- cache_size hoặc cache_count: số entry hiện tại tùy response/version.
-- memory_size_in_bytes: bộ nhớ đang dùng.
-- evictions: số entry bị loại khỏi cache.
+- `hit_count`: number of successful cache hits.
+- `miss_count`: number of lookups finding no matching entry.
+- `cache_size` or `cache_count`: current entry count depending on response/version.
+- `memory_size_in_bytes`: memory currently used.
+- `evictions`: number of entries evicted from the cache.
 
-Đọc số liệu theo khoảng thời gian và workload thực tế. Cache có thể không tăng hit count ngay trong lab nhỏ vì segment quá nhỏ, query chưa đủ lặp lại hoặc query không đủ điều kiện cache.
+Read stats over a time interval and realistic workload. In a tiny lab, hit counts might not rise immediately because segments are too small, queries have not repeated enough, or the query does not meet caching criteria.
 
-## 12. Thực hành shard request cache
+## 12. Practicing With the Shard Request Cache
 
-Tạo request aggregation với size bằng 0 và body ổn định:
+Create an aggregation request with `size: 0` and a stable body:
 
 ~~~http
 GET /orders/_search?request_cache=true&preference=orders-dashboard
@@ -529,78 +529,78 @@ GET /orders/_search?request_cache=true&preference=orders-dashboard
 }
 ~~~
 
-Gửi request nhiều lần với cùng body và preference. Khi cache entry còn hợp lệ, shard có thể trả kết quả đã cache.
+Send the request repeatedly with the same body and preference. While the cache entry stays valid, the shard can return the cached result.
 
-### 12.1. Kiểm tra request cache
+### 12.1. Inspecting the Request Cache
 
 ~~~http
 GET /orders/_stats/request_cache
 GET /_nodes/stats/indices/request_cache
 ~~~
 
-Các trường thường cần xem:
+Common fields to inspect:
 
-- hit_count: số lần request cache hit.
-- miss_count: số lần request cache miss.
-- memory_size_in_bytes: bộ nhớ đang dùng.
-- evictions: số entry bị loại khỏi cache.
+- `hit_count`: request cache hits.
+- `miss_count`: request cache misses.
+- `memory_size_in_bytes`: memory used.
+- `evictions`: entries evicted from the cache.
 
-Sau đó index thêm document hoặc để refresh diễn ra, rồi chạy lại request. Request cache entry của shard có thể bị invalidated nên miss tăng.
+Next, index another document or wait for a refresh, then run the request again. The shard's request cache entry may be invalidated, causing misses to rise.
 
-### 12.2. So sánh request_cache=true và false
+### 12.2. Comparing `request_cache=true` and `false`
 
-Chạy cùng một request với:
+Run the same request with:
 
-- request_cache=true
-- request_cache=false
+- `request_cache=true`
+- `request_cache=false`
 
-So sánh latency và cache stats qua nhiều lần chạy. Không kết luận từ một lần chạy đơn lẻ vì lần đầu còn chịu ảnh hưởng filesystem cache lạnh, JVM warm-up, shard relocation và các yếu tố hệ thống khác.
+Compare latency and cache stats over multiple iterations. Do not conclude from a single run because the first run is also affected by a cold filesystem cache, JVM warm-up, shard relocation, and other system factors.
 
-## 13. Theo dõi và diễn giải cache statistics
+## 13. Monitoring and Interpreting Cache Statistics
 
-Có thể xem cả hai cache của node:
+You can inspect both caches at the node level:
 
 ~~~http
 GET /_nodes/stats/indices/query_cache,request_cache
 ~~~
 
-Hoặc xem theo index:
+Or at the index level:
 
 ~~~http
 GET /orders/_stats/query_cache,request_cache
 ~~~
 
-### 13.1. Hit count và miss count
+### 13.1. Hit Count and Miss Count
 
-Hit count tăng khi request/query tìm được cache entry và tái sử dụng. Miss count tăng khi không có entry phù hợp hoặc entry không còn hợp lệ.
+`hit_count` increases when a request/query finds and reuses a cache entry. `miss_count` increases when no matching entry exists or the entry is invalid.
 
-Hit ratio có thể ước tính theo delta trong một khoảng quan sát:
+Hit ratio can be estimated using deltas over an observation interval:
 
 \[
 hit\ ratio = \frac{\Delta hits}{\Delta hits + \Delta misses}
 \]
 
-Dùng delta thay vì chia tổng số tích lũy từ lúc node khởi động, vì node restart hoặc cache clear có thể làm bộ đếm thay đổi/reset.
+Use deltas rather than dividing cumulative totals since node boot, because node restarts or cache clears can reset or alter counters.
 
 ### 13.2. Evictions
 
-Eviction tăng có thể cho thấy cache chịu áp lực bộ nhớ hoặc workload có nhiều entry cạnh tranh. Tuy nhiên, eviction không tự động chứng minh cần tăng cache size. Trước tiên xác định:
+Rising evictions can indicate memory pressure on the cache or many entries competing for space. However, evictions do not automatically prove you need to increase cache size. First determine:
 
-- Cache nào có eviction?
-- Workload có lặp lại đủ nhiều không?
-- Có nhiều query body/filter khác nhau không?
-- Node có heap pressure hay GC cao không?
-- Tăng cache có lấy RAM khỏi phần khác quan trọng hơn không?
+- Which cache is experiencing evictions?
+- Does the workload repeat enough?
+- Are there too many distinct query bodies/filters?
+- Is the node under heap pressure or high GC?
+- Would growing the cache take RAM away from something more important?
 
-### 13.3. Memory size
+### 13.3. Memory Size
 
-Memory size cho biết cache đang dùng bao nhiêu bộ nhớ tại thời điểm đo. So sánh với heap pressure, GC, request latency và số lượng shard trên node. Cache lớn hơn không luôn đồng nghĩa truy vấn nhanh hơn.
+`memory_size` shows how much memory the cache is consuming at the time of measurement. Compare it against heap pressure, GC, request latency, and the number of shards on the node. A larger cache does not always mean faster queries.
 
-## 14. Tối ưu query cache
+## 14. Optimizing the Query Cache
 
-### 14.1. Đặt điều kiện không cần scoring vào filter
+### 14.1. Put Non-Scoring Conditions in `filter`
 
-Dùng bool.filter cho status, tenant, region, category và khoảng thời gian khi các điều kiện đó chỉ giới hạn document.
+Use `bool.filter` for status, tenant, region, category, and time ranges when those clauses only narrow documents.
 
 ~~~http
 GET /orders/_search
@@ -631,29 +631,29 @@ GET /orders/_search
 }
 ~~~
 
-Không chuyển điều kiện cần relevance scoring sang filter chỉ để tăng cache.
+Do not move clauses that require relevance scoring into `filter` just to increase caching.
 
-### 14.2. Dùng mapping phù hợp
+### 14.2. Use Appropriate Mappings
 
-Filter thường dùng cho exact match nên các field như status, region và category thường phù hợp với keyword. Numeric/date field phù hợp với range filter. Tránh filter trên text field nếu semantics yêu cầu exact value; cân nhắc keyword multi-field và mapping rõ ràng.
+Filters are typically used for exact matches, so fields like `status`, `region`, and `category` are usually suited to `keyword`. Numeric/date fields suit range filters. Avoid filtering on `text` fields if semantics require exact values; consider a `keyword` multi-field and explicit mappings.
 
-### 14.3. Ưu tiên filter có khả năng tái sử dụng
+### 14.3. Favor Reusable Filters
 
-Filter trạng thái hoặc tenant cố định được dùng bởi nhiều request có cơ hội tái sử dụng tốt hơn filter chứa user ID ngẫu nhiên hoặc giá trị chỉ xuất hiện một lần.
+Filters on fixed statuses or tenants shared across many requests have better reuse potential than filters containing random user IDs or values appearing only once.
 
-Tuy nhiên, đừng thay đổi semantics nghiệp vụ để ép cache. Chỉ tối ưu những điều kiện thực sự có thể dùng lại.
+However, do not alter business semantics just to force caching. Optimize only conditions that are genuinely reusable.
 
-### 14.4. Không tăng query cache một cách mù quáng
+### 14.4. Do Not Increase the Query Cache Blindly
 
-Node setting indices.queries.cache.size điều khiển giới hạn kích thước query cache theo cấu hình Elasticsearch. Giá trị mặc định và hành vi có thể phụ thuộc phiên bản. Trước khi tăng:
+The node setting `indices.queries.cache.size` controls the query cache size limit per Elasticsearch configuration. Default values and behavior may vary by version. Before increasing it:
 
-1. Đo query cache hit/miss/evictions.
-2. Kiểm tra heap pressure và GC.
-3. Xác định workload có filter lặp lại hay không.
-4. Thay đổi từng bước trên môi trường thử nghiệm.
-5. So sánh latency và heap sau thay đổi.
+1. Measure query cache hits, misses, and evictions.
+2. Check heap pressure and GC.
+3. Verify whether the workload actually has repeated filters.
+4. Make incremental changes in a test environment.
+5. Compare latency and heap after the change.
 
-Có thể tắt query cache cho index cụ thể bằng setting index.queries.cache.enabled, nhưng chỉ làm vậy khi đã chứng minh cache không đem lại lợi ích hoặc gây chi phí không cần thiết:
+You can disable the query cache for a specific index using `index.queries.cache.enabled`, but do so only after proving the cache offers no benefit or incurs unnecessary overhead:
 
 ~~~http
 PUT /ephemeral-events/_settings
@@ -662,155 +662,155 @@ PUT /ephemeral-events/_settings
 }
 ~~~
 
-## 15. Tối ưu shard request cache
+## 15. Optimizing the Shard Request Cache
 
-### 15.1. Thiết kế request ổn định
+### 15.1. Design Stable Requests
 
-- Dùng body giống nhau giữa các lần chạy.
-- Dùng size: 0 cho dashboard chỉ cần aggregation.
-- Tránh now nếu cần cache kết quả.
-- Truyền time range cố định cho từng khoảng báo cáo.
-- Dùng preference ổn định để tăng khả năng đến cùng shard copies.
-- Tránh bật request_cache=true cho mọi truy vấn tùy biến.
+- Use identical bodies across runs.
+- Use `size: 0` for dashboards needing only aggregations.
+- Avoid `now` if results must be cached.
+- Pass fixed time boundaries for each reporting window.
+- Use a stable `preference` to improve routing to the same shard copies.
+- Avoid setting `request_cache=true` for arbitrary ad-hoc queries.
 
-### 15.2. Dùng request cache cho dashboard phù hợp
+### 15.2. Use the Request Cache for Suitable Dashboards
 
-Dashboard tổng hợp theo ngày, tuần hoặc tháng thường có request lặp lại. Nếu dữ liệu nguồn ít thay đổi, request cache có thể giảm thời gian tính aggregation.
+Daily, weekly, or monthly summary dashboards often issue repeated requests. If the source data changes infrequently, the request cache can reduce aggregation computation time.
 
-Với dashboard realtime, dữ liệu refresh liên tục và cửa sổ thời gian thay đổi từng giây, cache có thể miss thường xuyên. Cân nhắc tách phần thống kê lịch sử ổn định khỏi phần dữ liệu realtime.
+For real-time dashboards where data refreshes continuously and time windows shift every second, the cache may miss frequently. Consider separating stable historical statistics from real-time data.
 
-### 15.3. Giới hạn bộ nhớ request cache
+### 15.3. Request Cache Memory Limits
 
-Node setting indices.requests.cache.size điều khiển bộ nhớ dành cho request cache. Giá trị mặc định thường nhỏ so với heap; hãy kiểm tra mặc định của phiên bản đang chạy trước khi thay đổi.
+The node setting `indices.requests.cache.size` controls memory allocated to the request cache. The default is typically small relative to the heap; check your running version's default before tuning.
 
-Nếu request cache có nhiều eviction nhưng hit thấp, vấn đề có thể là request không lặp lại chứ không phải cache quá nhỏ. Tăng cache trong trường hợp đó chỉ làm tăng heap usage.
+If the request cache has many evictions alongside a low hit ratio, the issue may be non-repeating requests rather than an undersized cache. Growing the cache in that case only increases heap usage.
 
-### 15.4. Tần suất refresh và request cache
+### 15.4. Refresh Frequency and the Request Cache
 
-Tăng refresh interval có thể giúp request cache giữ entry lâu hơn, nhưng làm chậm khả năng search nhìn thấy document mới. Cần chọn cân bằng giữa freshness và cache reuse theo SLA của ứng dụng.
+Increasing `refresh_interval` helps the request cache retain entries longer, but slows how quickly new documents appear in search. Balance freshness against cache reuse according to your application's SLA.
 
-## 16. Tối ưu filesystem cache
+## 16. Optimizing the Filesystem Cache
 
-Filesystem cache không được điều khiển bằng setting query cache/request cache. Tối ưu chủ yếu thông qua tài nguyên node và hành vi truy cập index files.
+The filesystem cache is not controlled via query cache or request cache settings. Optimization primarily comes down to node resources and index file access patterns.
 
-### 16.1. Để đủ RAM cho OS
+### 16.1. Leave Enough RAM for the OS
 
-Không cấp toàn bộ RAM cho JVM heap. Heap cần đủ cho indexing, search, metadata và các cấu trúc trong JVM; phần RAM còn lại giúp OS cache Lucene files.
+Do not assign all RAM to the JVM heap. The heap needs enough room for indexing, search, metadata, and JVM structures; the remaining RAM lets the OS cache Lucene files.
 
-Tỷ lệ khoảng 50% RAM cho heap là điểm bắt đầu phổ biến, không phải công thức cứng. Khi chạy trong container, phải tính theo memory limit mà process thực sự được cấp, không chỉ RAM vật lý của host.
+Dedicating roughly 50% of RAM to the heap is a common starting point, not a rigid rule. In containers, calculate based on the memory limit actually granted to the process, not just the host's physical RAM.
 
-### 16.2. Storage và I/O
+### 16.2. Storage and I/O
 
-Filesystem cache không thể bù hoàn toàn cho storage chậm khi dữ liệu chưa có trong RAM. Theo dõi:
+The filesystem cache cannot fully compensate for slow storage when data is not yet in RAM. Monitor:
 
-- Read latency và IOPS của volume.
-- Throughput đọc segment.
-- Memory pressure và page reclaim.
-- Page fault và cache behavior của OS.
-- Search latency sau restart hoặc relocation.
+- Volume read latency and IOPS.
+- Segment read throughput.
+- Memory pressure and page reclaim.
+- Page faults and OS cache behavior.
+- Search latency after restarts or relocations.
 
-### 16.3. Warm-up sau restart
+### 16.3. Warm-Up After Restarts
 
-Sau khi node restart, page cache có thể chưa chứa các trang file thường dùng. Truy vấn đầu tiên có thể chậm hơn. Khi workload đọc lặp lại, OS dần đưa các trang cần thiết vào RAM.
+After a node restarts, the page cache may not hold frequently accessed file pages yet. Initial queries may be slower. As the workload reads repeatedly, the OS brings needed pages back into RAM.
 
-Không chạy một workload warm-up quá nặng làm ảnh hưởng production. Nếu cần warm-up, chọn query đại diện và tốc độ phù hợp.
+Do not run a heavy warm-up workload that disrupts production. If warm-up is needed, choose representative queries and a controlled rate.
 
-### 16.4. Không nhầm filesystem cache với fielddata
+### 16.4. Do Not Confuse the Filesystem Cache With Fielddata
 
-Fielddata là cấu trúc dữ liệu được Elasticsearch giữ trong heap để hỗ trợ một số hoạt động trên text field; filesystem/page cache là cache file ở tầng OS. Chúng khác phạm vi, mục đích và cách theo dõi.
+Fielddata is an in-heap data structure maintained by Elasticsearch to support certain operations on `text` fields; the filesystem/page cache is an OS-level file cache. They differ in scope, purpose, and monitoring.
 
-Không bật fielddata trên text field chỉ để cải thiện page cache hoặc request cache. Với aggregation/sort trên chuỗi, thường nên dùng keyword field phù hợp.
+Do not enable fielddata on `text` fields thinking it improves the page cache or request cache. For string aggregations or sorting, use an appropriate `keyword` field.
 
-## 17. Cache invalidation và clear cache
+## 17. Cache Invalidation and Clearing Caches
 
-Cache chỉ hữu ích nếu entry còn hợp lệ.
+Caches are only useful while entries remain valid.
 
-| Cache | Nguyên nhân entry không còn dùng được |
+| Cache | Common Reasons Entries Become Invalid |
 |---|---|
-| Query cache | Segment bị merge/đóng, entry bị eviction hoặc query/segment không còn phù hợp |
-| Request cache | Shard refresh, thay đổi liên quan mapping/shard hoặc entry bị eviction |
-| Filesystem cache | OS thu hồi trang do áp lực bộ nhớ, file bị xóa/không còn dùng hoặc node restart |
+| Query cache | Segment merged/closed, entry evicted, or query/segment no longer eligible |
+| Request cache | Shard refresh, mapping/shard changes, or entry evicted |
+| Filesystem cache | OS reclaims pages under memory pressure, files deleted/unused, or node restart |
 
-### 17.1. Refresh và segment merge
+### 17.1. Refresh and Segment Merge
 
-Refresh mở searcher mới để search nhìn thấy các thay đổi đã được refresh. Request cache của shard bị invalidated vì kết quả search trước đó không còn đại diện cho nội dung shard mới.
+A refresh opens a new searcher so searches see newly refreshed changes. The shard's request cache is invalidated because previous search results no longer represent the shard's updated contents.
 
-Query cache gắn với segment; khi segment merge và file segment cũ không còn được dùng, entry tương ứng cũng không còn hữu ích. Segment mới cần được đánh giá và có thể được cache sau khi query đủ thường xuyên.
+The query cache is tied to segments; when segments merge and old segment files are no longer used, corresponding entries lose usefulness. New segments must be evaluated and may be cached once queries run frequently enough.
 
-### 17.2. Clear Elasticsearch caches
+### 17.2. Clearing Elasticsearch Caches
 
-Elasticsearch có Clear Cache API cho một số cache do Elasticsearch quản lý. Ví dụ:
+Elasticsearch provides a Clear Cache API for certain Elasticsearch-managed caches. For example:
 
 ~~~http
 POST /orders/_cache/clear?query=true&request=true
 ~~~
 
-Chỉ dùng khi có mục tiêu kiểm thử hoặc xử lý vận hành cụ thể. Clear cache làm các request sau phải tính lại và có thể khiến latency tăng tạm thời.
+Use this only for targeted testing or specific operational tasks. Clearing caches forces subsequent requests to recompute and can cause temporary latency spikes.
 
-Clear Cache API không phải công cụ xóa OS page cache. Page cache do hệ điều hành quản lý.
+The Clear Cache API does not clear the OS page cache. The page cache is managed by the operating system.
 
-## 18. Benchmark cache đúng cách
+## 18. Benchmarking Caches Properly
 
-Không đánh giá cache chỉ bằng cách chạy một query hai lần rồi so thời gian. Kết quả còn chịu ảnh hưởng của JVM warm-up, filesystem cache, shard placement, network, concurrent load và refresh.
+Do not evaluate caching simply by running one query twice and comparing times. Results are also affected by JVM warm-up, filesystem cache, shard placement, network, concurrent load, and refreshes.
 
-Quy trình benchmark:
+Benchmarking workflow:
 
-1. Chọn workload đại diện: filter lặp lại, aggregation dashboard và truy vấn đọc segment.
-2. Ghi lại query body, index, shard count và request parameters.
-3. Đo baseline khi cache chưa được warm theo cách có thể tái lập.
-4. Chạy nhiều vòng lặp với cùng request.
-5. Theo dõi query cache/request cache hit, miss, eviction.
-6. Đo p50, p95, p99 latency, throughput, CPU, heap và disk I/O.
-7. Thử thay đổi một yếu tố mỗi lần: filter shape, preference, refresh interval hoặc cache size.
-8. Kiểm tra độ mới dữ liệu sau khi thay refresh interval.
-9. Lặp lại dưới concurrency gần với production.
-10. Giữ lại cấu hình chỉ khi cải thiện có thể đo được và không làm suy giảm chỉ số khác.
+1. Pick a representative workload: repeated filters, dashboard aggregations, and segment-reading queries.
+2. Record the query body, index, shard count, and request parameters.
+3. Measure a reproducible cold-cache baseline.
+4. Run multiple loops of the same requests.
+5. Track query cache/request cache hits, misses, and evictions.
+6. Measure p50, p95, p99 latency, throughput, CPU, heap, and disk I/O.
+7. Change one variable at a time: filter shape, preference, refresh interval, or cache size.
+8. Verify data freshness after changing `refresh_interval`.
+9. Repeat under production-like concurrency.
+10. Keep a configuration only when improvements are measurable and do not degrade other metrics.
 
-### 18.1. Đo delta thay vì tổng tích lũy
+### 18.1. Measure Deltas Instead of Cumulative Totals
 
-Lấy cache stats ở thời điểm bắt đầu và kết thúc benchmark. Tính delta hit/miss/eviction trong khoảng đo. Cách này tránh kết luận sai từ số liệu tích lũy qua nhiều giờ hoặc nhiều lần restart.
+Capture cache stats at the start and end of the benchmark. Compute hit/miss/eviction deltas over the measurement window. This avoids misleading conclusions from totals accumulated over hours or across restarts.
 
-### 18.2. Tách cache layers khi phân tích
+### 18.2. Isolate Cache Layers During Analysis
 
-Nếu request cache hit, không thể dùng kết quả đó để kết luận query cache nhanh hơn. Nếu page cache đã warm, không thể quy toàn bộ cải thiện cho query cache.
+If the request cache hits, you cannot use that result to claim the query cache is faster. If the page cache is already warm, you cannot credit the entire improvement to the query cache.
 
-Để cô lập một lớp:
+To isolate a layer:
 
-- Tắt request cache trong request benchmark query cache.
-- Giữ cùng shard copies và cùng dữ liệu khi so sánh.
-- Theo dõi query cache stats riêng.
-- Dùng workload đọc ổn định để quan sát filesystem cache.
-- Tránh clear tất cả cache giữa các lần đo nếu mục tiêu là mô phỏng workload thực.
+- Disable the request cache in queries benchmarking the query cache.
+- Keep shard copies and datasets identical across comparisons.
+- Track query cache stats separately.
+- Use a steady read workload to observe the filesystem cache.
+- Avoid clearing all caches between runs if your goal is simulating real workloads.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**Lỗi 1 — Nghĩ query cache lưu toàn bộ search response.** Nó lưu kết quả filter query theo segment; request cache mới lưu kết quả search ở cấp shard.
+**Mistake 1 — Thinking the query cache stores full search responses.** It stores filter query results per segment; the request cache stores shard-level search results.
 
-**Lỗi 2 — Đặt mọi điều kiện vào must.** Điều kiện không cần scoring nên nằm trong filter context nếu semantics cho phép.
+**Mistake 2 — Putting all conditions in `must`.** Clauses not needing scoring belong in filter context when semantics allow.
 
-**Lỗi 3 — Nghĩ mọi filter đều được cache.** Elasticsearch tự quyết định query/segment đủ điều kiện và có tần suất sử dụng phù hợp.
+**Mistake 3 — Thinking every filter is cached.** Elasticsearch decides whether a query/segment qualifies and has sufficient usage frequency.
 
-**Lỗi 4 — Dùng request cache cho request luôn thay đổi.** Body khác nhau, dùng now hoặc shard refresh thường xuyên làm giảm cache reuse.
+**Mistake 4 — Using the request cache for constantly changing requests.** Varying bodies, `now`, or frequent shard refreshes reduce cache reuse.
 
-**Lỗi 5 — Chỉ kiểm tra HTTP latency.** Cần xem hit/miss/eviction và p95/p99 trong cùng khoảng đo.
+**Mistake 5 — Checking only HTTP latency.** Inspect hits/misses/evictions and p95/p99 over the same window.
 
-**Lỗi 6 — Tăng cache size khi hit ratio thấp.** Nếu request không lặp lại, tăng bộ nhớ không tạo ra cache hit.
+**Mistake 6 — Increasing cache size when hit ratio is low.** If requests do not repeat, adding memory will not produce cache hits.
 
-**Lỗi 7 — Tăng JVM heap để cải thiện filesystem cache.** Heap lớn hơn có thể lấy RAM khỏi OS page cache.
+**Mistake 7 — Enlarging the JVM heap to help the filesystem cache.** A larger heap can steal RAM away from the OS page cache.
 
-**Lỗi 8 — Coi page cache là cache do Elasticsearch điều khiển.** OS quản lý page cache; Elasticsearch chỉ đọc file index thông qua filesystem.
+**Mistake 8 — Treating the page cache as controlled by Elasticsearch.** The OS manages the page cache; Elasticsearch simply reads index files through the filesystem.
 
-**Lỗi 9 — Tăng refresh interval mà quên freshness.** Request cache có thể hit tốt hơn nhưng document mới xuất hiện trong search chậm hơn.
+**Mistake 9 — Increasing `refresh_interval` while forgetting freshness.** The request cache may hit more often, but new documents appear later in search.
 
-**Lỗi 10 — Clear cache định kỳ như một cách tối ưu.** Clear cache thường làm mất lợi ích cache và gây tải lại.
+**Mistake 10 — Periodically clearing caches as an optimization.** Clearing caches usually destroys cache benefits and triggers reload spikes.
 
-**Lỗi 11 — Nhầm query cache với fielddata.** Hai cơ chế lưu dữ liệu khác nhau và có chi phí bộ nhớ khác nhau.
+**Mistake 11 — Confusing the query cache with fielddata.** They store different structures and carry different memory costs.
 
-**Lỗi 12 — Kết luận cache hiệu quả từ một lần chạy.** Cần benchmark nhiều vòng, có concurrency và theo dõi cả heap, CPU, disk.
+**Mistake 12 — Concluding cache effectiveness from a single run.** Benchmark across multiple iterations with concurrency while monitoring heap, CPU, and disk.
 
-## 20. Java API Client và Spring Data Elasticsearch
+## 20. Java API Client and Spring Data Elasticsearch
 
-Ứng dụng có thể truyền request cache và preference khi xây dựng Search request. Ví dụ với Java API Client:
+Applications can pass `requestCache` and `preference` when constructing search requests. Example with the Java API Client:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -843,108 +843,108 @@ public class OrderDashboardService {
 }
 ~~~
 
-Ví dụ minh họa cách truyền requestCache và preference cho Search request. Trong ứng dụng thực tế, cần thêm aggregation tương ứng và giữ time boundary ổn định nếu muốn cache request. Builder có thể khác giữa các phiên bản Java API Client; hãy compile với dependency dự án.
+This example shows passing `requestCache` and `preference` to a Search request. In a real application, add the corresponding aggregations and keep time boundaries stable if you want the request cached. Builders can differ across Java API Client versions; compile against your project dependencies.
 
-Với Spring Data Elasticsearch, có thể dùng NativeQuery/NativeQueryBuilder hoặc ElasticsearchOperations để tạo search request. Tùy phiên bản, abstraction có thể không expose mọi query parameter; khi cần kiểm soát request_cache hoặc preference chính xác, dùng Java API Client trực tiếp cho truy vấn dashboard.
+With Spring Data Elasticsearch, you can use `NativeQuery`/`NativeQueryBuilder` or `ElasticsearchOperations` to build search requests. Depending on the version, the abstraction may not expose every query parameter; when exact control over `request_cache` or `preference` is required, use the Java API Client directly for dashboard queries.
 
-Ứng dụng không cần tự quản lý node query cache hoặc OS page cache. Hãy tập trung tạo query ổn định, mapping đúng, filter context phù hợp và theo dõi hiệu năng qua metrics.
+Applications do not manage the node query cache or OS page cache directly. Focus on producing stable queries, proper mappings, appropriate filter contexts, and monitoring performance through metrics.
 
-## 21. Quy trình tối ưu cache cho một dashboard
+## 21. Cache Optimization Workflow for a Dashboard
 
-1. Xác định request nào chạy lặp lại và request nào thay đổi liên tục.
-2. Tách phần tìm kiếm cần scoring khỏi filter điều kiện.
-3. Dùng keyword/date/numeric mapping phù hợp.
-4. Chuyển dashboard aggregation sang size 0 nếu không cần hits.
-5. Dùng time boundary ổn định khi báo cáo không cần realtime.
-6. Dùng preference ổn định để tăng shard cache locality.
-7. Đo request cache hit/miss trước và sau thay đổi.
-8. Đo query cache stats cho filter lặp lại.
-9. Kiểm tra refresh interval và freshness SLA.
-10. Kiểm tra OS memory, heap pressure và storage I/O.
-11. Benchmark ở concurrency thực tế.
-12. Lưu cấu hình tốt nhất và tiếp tục theo dõi sau rollout.
+1. Identify which requests repeat and which change continuously.
+2. Separate scoring search clauses from filter conditions.
+3. Use appropriate keyword/date/numeric mappings.
+4. Set dashboard aggregations to `size: 0` when hits are unnecessary.
+5. Use stable time boundaries when reports do not require real-time windows.
+6. Use a stable `preference` to increase shard cache locality.
+7. Measure request cache hits/misses before and after changes.
+8. Measure query cache stats for repeated filters.
+9. Verify `refresh_interval` and freshness SLAs.
+10. Check OS memory, heap pressure, and storage I/O.
+11. Benchmark under realistic concurrency.
+12. Record the best configuration and continue monitoring after rollout.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1 — Phân biệt ba cache
+### Exercise 1 — Distinguishing the Three Caches
 
-Viết một ví dụ workload cho query cache, request cache và filesystem cache. Giải thích mỗi cache lưu loại dữ liệu nào.
+Write an example workload for the query cache, request cache, and filesystem cache. Explain what kind of data each cache stores.
 
-**Kết quả mong đợi:** không nhầm filter result, shard response và file page.
+**Expected outcome:** avoid confusing filter results, shard responses, and file pages.
 
-### Bài 2 — Filter context
+### Exercise 2 — Filter Context
 
-Chạy cùng filter status/region trong bool.filter nhiều lần. Theo dõi query cache stats.
+Run the same `status`/`region` filters in `bool.filter` multiple times. Monitor query cache stats.
 
-**Kết quả mong đợi:** nhận biết filter lặp lại có thể được cache theo segment.
+**Expected outcome:** observe that repeated filters can be cached per segment.
 
-### Bài 3 — Query cache và request cache
+### Exercise 3 — Query Cache and Request Cache
 
-Chạy query có request_cache=false nhưng giữ filter giống nhau. Quan sát query cache riêng.
+Run a query with `request_cache=false` while keeping the filter unchanged. Observe the query cache separately.
 
-**Kết quả mong đợi:** hiểu tắt request cache không đồng nghĩa tắt query cache.
+**Expected outcome:** understand that disabling the request cache does not disable the query cache.
 
-### Bài 4 — Request cache cho aggregation
+### Exercise 4 — Request Cache for Aggregations
 
-Chạy cùng aggregation với size=0 và request_cache=true nhiều lần. Theo dõi hit/miss.
+Run the same aggregation with `size=0` and `request_cache=true` multiple times. Track hits/misses.
 
-**Kết quả mong đợi:** quan sát cache hit cho request ổn định.
+**Expected outcome:** observe cache hits for a stable request.
 
-### Bài 5 — now và mốc thời gian cố định
+### Exercise 5 — `now` vs. Fixed Timestamps
 
-So sánh request dùng now-24h với request dùng hai timestamp tuyệt đối.
+Compare a request using `now-24h` against one using two absolute timestamps.
 
-**Kết quả mong đợi:** hiểu request động có thể không cache được và cách tạo request ổn định.
+**Expected outcome:** understand why dynamic requests are generally not cached and how to construct stable requests.
 
-### Bài 6 — Preference
+### Exercise 6 — Preference
 
-Chạy request dashboard với preference cố định và không có preference. Quan sát cache locality khi có nhiều replica.
+Run a dashboard request with a fixed `preference` and without `preference`. Observe cache locality when multiple replicas exist.
 
-**Kết quả mong đợi:** hiểu preference giúp request lặp lại đến cùng shard copies.
+**Expected outcome:** understand how `preference` helps repeated requests reach the same shard copies.
 
-### Bài 7 — Refresh invalidation
+### Exercise 7 — Refresh Invalidation
 
-Chạy request cache lặp lại, sau đó index thêm document và chờ refresh. Theo dõi request cache stats.
+Run a cached request repeatedly, then index an additional document and wait for a refresh. Monitor request cache stats.
 
-**Kết quả mong đợi:** nhận biết refresh làm request cache entry của shard mất hiệu lực.
+**Expected outcome:** recognize that refreshes invalidate the shard's request cache entries.
 
-### Bài 8 — Filesystem cache
+### Exercise 8 — Filesystem Cache
 
-Đo truy vấn sau node restart và sau khi workload đọc lặp lại. Theo dõi OS memory và storage I/O.
+Measure queries right after a node restart and again after a repeated read workload. Monitor OS memory and storage I/O.
 
-**Kết quả mong đợi:** quan sát khác biệt giữa page cache lạnh và ấm.
+**Expected outcome:** observe the difference between a cold and warm page cache.
 
-### Bài 9 — Benchmark
+### Exercise 9 — Benchmarking
 
-Đo p50/p95/p99 latency, throughput, hit/miss và eviction trước/sau một thay đổi cache.
+Measure p50/p95/p99 latency, throughput, hits/misses, and evictions before and after a cache change.
 
-**Kết quả mong đợi:** đưa ra quyết định tuning dựa trên số liệu.
+**Expected outcome:** make tuning decisions based on measured data.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Node query cache lưu dữ liệu gì?
-2. Vì sao query cache gắn với Lucene segment?
-3. Filter context khác query context thế nào?
-4. Vì sao bool.filter thường phù hợp với điều kiện không cần scoring?
-5. Query cache có lưu toàn bộ search response không?
-6. Shard request cache lưu dữ liệu ở cấp nào?
-7. Vì sao request cache mặc định ưu tiên size=0?
-8. request_cache=true có thể áp dụng cho request trả hits không?
-9. Refresh ảnh hưởng request cache như thế nào?
-10. Vì sao dùng now có thể làm request không cache được?
-11. preference ổn định giúp cache locality ra sao?
-12. Filesystem cache lưu dữ liệu gì?
-13. Page cache nằm trong JVM heap hay do OS quản lý?
-14. Vì sao không nên cấp toàn bộ RAM cho JVM heap?
-15. Query cache, request cache và page cache khác nhau về invalidation thế nào?
-16. Hit ratio nên tính theo delta hay tổng tích lũy?
-17. Eviction tăng có luôn có nghĩa cần tăng cache size không?
-18. Vì sao tăng refresh interval có thể cải thiện request cache nhưng ảnh hưởng freshness?
-19. Clear Cache API có xóa OS page cache không?
-20. Cần đo những chỉ số nào khi benchmark cache?
+1. What does the node query cache store?
+2. Why is the query cache tied to Lucene segments?
+3. How does filter context differ from query context?
+4. Why is `bool.filter` usually appropriate for non-scoring conditions?
+5. Does the query cache store entire search responses?
+6. At what level does the shard request cache store data?
+7. Why does the request cache favor `size=0` by default?
+8. Can `request_cache=true` apply to requests returning hits?
+9. How does a refresh affect the request cache?
+10. Why can using `now` prevent a request from being cached?
+11. How does a stable `preference` improve cache locality?
+12. What does the filesystem cache store?
+13. Does the page cache reside in the JVM heap or is it managed by the OS?
+14. Why shouldn't you allocate all RAM to the JVM heap?
+15. How do the query cache, request cache, and page cache differ in invalidation?
+16. Should hit ratio be computed from deltas or cumulative totals?
+17. Do rising evictions always mean you need to increase cache size?
+18. Why can increasing `refresh_interval` improve the request cache while hurting freshness?
+19. Does the Clear Cache API clear the OS page cache?
+20. Which metrics should be measured when benchmarking caches?
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Node query cache** tái sử dụng kết quả filter query theo Lucene segment; nó phù hợp với filter context được lặp lại. **Shard request cache** tái sử dụng kết quả search ở cấp shard; nó phù hợp với dashboard và aggregation có request ổn định, đặc biệt khi size bằng 0 và shard ít refresh. **Filesystem cache** do hệ điều hành quản lý, giữ các trang của Lucene files trong RAM để giảm đọc storage.
+The **node query cache** reuses filter query results per Lucene segment; it suits repeated filter contexts. The **shard request cache** reuses search results at the shard level; it suits dashboards and aggregations with stable requests, especially when `size` is 0 and shards refresh infrequently. The **filesystem cache** is managed by the operating system and keeps Lucene file pages in RAM to reduce storage reads.
 
-Hãy chọn đúng cache theo workload, theo dõi hit/miss/eviction và đo latency cùng tài nguyên. Dùng filter context cho điều kiện không cần scoring, request body ổn định và preference phù hợp cho dashboard, đồng thời dành đủ RAM cho OS page cache. Tăng cache size hoặc refresh interval chỉ sau khi benchmark và xác nhận không làm giảm freshness hay gây heap pressure.
+Choose the right cache for the workload, monitor hits/misses/evictions, and measure latency alongside resource usage. Use filter context for non-scoring conditions, stable request bodies and `preference` for dashboards, and leave sufficient RAM for the OS page cache. Increase cache sizes or refresh intervals only after benchmarking and confirming that neither freshness suffers nor heap pressure increases.

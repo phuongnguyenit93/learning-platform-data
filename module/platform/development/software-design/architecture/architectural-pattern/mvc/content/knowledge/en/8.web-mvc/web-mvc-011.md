@@ -1,61 +1,61 @@
-# Trả biểu diễn dữ liệu và quan hệ với API
+# Returning Data Representations and Relationship with APIs
 
-## Mục tiêu
+## Objectives
 
-Trong ứng dụng MVC trên web, Controller nhận HTTP request và quyết định cách trả kết quả cho client. Kết quả có thể là một trang HTML được render bằng View, một tài liệu JSON cho API, hoặc một biểu diễn khác theo hợp đồng HTTP. Dữ liệu nghiệp vụ và biểu diễn gửi ra ngoài có liên hệ với nhau, nhưng không nên bị đồng nhất.
+In a web MVC application, the Controller receives an HTTP request and decides how to return the result to the client. The result may be an HTML page rendered by a View, a JSON document for an API, or another representation per the HTTP contract. Business data and the representation sent externally are related, yet they should not be treated as identical.
 
-Bài học này giải thích cách chọn biểu diễn phản hồi, cách MVC phối hợp với API, cách thiết kế DTO và hợp đồng JSON, cũng như cách sử dụng status code, header, liên kết tài nguyên, phân trang, cache và xử lý lỗi. Các ví dụ dùng Spring MVC để minh họa.
+This lesson explains how to choose response representations, how MVC integrates with APIs, how to design DTOs and JSON contracts, and how to use status codes, headers, resource links, pagination, caching, and error handling. Examples use Spring MVC for illustration.
 
-Sau khi học, người học có thể:
+After studying this lesson, learners can:
 
-- Phân biệt dữ liệu miền nghiệp vụ với biểu diễn HTTP trả cho client.
-- Giải thích quan hệ giữa Controller, View, response DTO và API.
-- Chọn HTML hoặc JSON dựa trên mục đích request và hợp đồng endpoint.
-- Sử dụng Accept, Content-Type và content negotiation đúng cách.
-- Thiết kế response DTO ổn định, có giới hạn và an toàn.
-- Trả status code, header, lỗi và liên kết tài nguyên phù hợp.
-- Thiết kế danh sách có phân trang và cache HTTP.
-- Kiểm thử hợp đồng biểu diễn của endpoint.
+- Distinguish business domain data from HTTP representations returned to clients.
+- Explain the relationship between Controller, View, response DTO, and API.
+- Choose HTML or JSON based on request purpose and endpoint contract.
+- Use `Accept`, `Content-Type`, and content negotiation properly.
+- Design stable, bounded, and safe response DTOs.
+- Return appropriate status codes, headers, errors, and resource links.
+- Design paginated lists and HTTP caching.
+- Test the representation contract of an endpoint.
 
-## 1. Biểu diễn dữ liệu là gì?
+## 1. What Is a Data Representation?
 
-Biểu diễn dữ liệu (representation) là hình thức mà server dùng để truyền thông tin về một tài nguyên hoặc kết quả xử lý cho client. Cùng một dữ liệu nghiệp vụ có thể được trình bày theo nhiều cách tùy loại client và mục đích sử dụng.
+A data representation is the form the server uses to transmit information about a resource or processing outcome to a client. The same business data can be presented in multiple ways depending on client type and intended use.
 
-Ví dụ, một khóa học có mã, tên, mô tả, lịch học và số chỗ còn lại. Ứng dụng có thể trả:
+For example, a course has a code, title, description, schedule, and remaining seats. An application can return:
 
-- HTML để trình duyệt hiển thị trang chi tiết khóa học.
-- JSON để ứng dụng di động hoặc frontend đơn trang đọc dữ liệu.
-- CSV để người dùng tải danh sách.
-- Một định dạng khác nếu API có hợp đồng hỗ trợ rõ ràng.
+- HTML for a browser to display the course detail page.
+- JSON for a mobile app or single-page frontend to consume data.
+- CSV for a user to download a list.
+- Another format if the API explicitly supports it in its contract.
 
-Dữ liệu nghiệp vụ không thay đổi chỉ vì cách biểu diễn thay đổi. Một khóa học vẫn là cùng một khóa học dù được render thành HTML hay serialize thành JSON.
+Business data does not change simply because the representation changes. A course remains the same course whether rendered as HTML or serialized as JSON.
 
-### Phân biệt ba khái niệm
+### Distinguishing Three Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Domain model | Biểu diễn khái niệm, trạng thái và quy tắc nghiệp vụ | Course, Registration, Schedule |
-| View model / response DTO | Chọn và tổ chức dữ liệu phù hợp cho một màn hình hoặc hợp đồng API | CourseDetailsPage, CourseResponse |
-| HTTP representation | Dạng dữ liệu thực tế được gửi qua mạng, kèm media type | HTML với text/html, JSON với application/json |
+| Domain model | Represents business concepts, state, and rules | `Course`, `Registration`, `Schedule` |
+| View model / response DTO | Selects and structures data suited for a screen or API contract | `CourseDetailsPage`, `CourseResponse` |
+| HTTP representation | Actual data format sent over the network, accompanied by a media type | HTML with `text/html`, JSON with `application/json` |
 
-Không nên trả trực tiếp entity lưu trữ chỉ vì framework có thể serialize nó. Entity thường có quan hệ nội bộ, trạng thái quản lý bởi ORM và trường không dành cho client. Một DTO tạo ranh giới rõ ràng giữa mô hình bên trong và hợp đồng công khai.
+Never return persistence entities directly just because the framework can serialize them. Entities often carry internal relationships, ORM-managed state, and fields not meant for clients. A DTO creates a clear boundary between the internal model and the public contract.
 
-### View cũng là một cách tạo representation
+### Views Are Also a Way to Generate Representations
 
-Trong server-side rendering, View template nhận dữ liệu từ Controller và tạo HTML. Trong API, Controller có thể trả DTO để framework chuyển thành JSON. Cả hai đều tạo representation cho client, nhưng cách trình bày và hợp đồng khác nhau.
+In server-side rendering, View templates receive data from the Controller and produce HTML. In APIs, Controllers can return DTOs for the framework to turn into JSON. Both produce a representation for the client, though their presentation and contracts differ.
 
-View không nhất thiết luôn là một file template. Với REST API, phần tạo response body thường do message converter và serializer đảm nhiệm. Controller vẫn điều phối request và quyết định loại phản hồi.
+A View does not always have to be a template file. In REST APIs, producing the response body is typically handled by message converters and serializers. The Controller still orchestrates the request and chooses the response type.
 
-## 2. Quan hệ giữa MVC trên web và API
+## 2. Relationship Between Web MVC and APIs
 
-MVC và API giải quyết những câu hỏi khác nhau:
+MVC and APIs address different questions:
 
-- MVC phân chia trách nhiệm tiếp nhận tương tác, xử lý dữ liệu và tạo phản hồi.
-- API định nghĩa hợp đồng giao tiếp mà một client có thể gọi, gồm endpoint, method, request, response, status và quy tắc tương thích.
+- MVC separates responsibilities for handling interactions, processing data, and generating responses.
+- An API defines the communication contract a client can invoke, including endpoints, methods, requests, responses, statuses, and compatibility rules.
 
-Một API web có thể được triển khai bằng MVC. Controller ánh xạ endpoint, nhận request DTO, gọi application service rồi trả response DTO. Trong trường hợp đó, JSON là representation của API.
+A web API can be implemented using MVC. A Controller maps an endpoint, accepts a request DTO, invokes an application service, and returns a response DTO. In that case, JSON is the API's representation.
 
-Một ứng dụng cũng có thể cung cấp cả giao diện HTML và API JSON trên cùng miền nghiệp vụ:
+An application can also expose both an HTML interface and a JSON API over the same business domain:
 
     Browser
        |
@@ -63,7 +63,7 @@ Một ứng dụng cũng có thể cung cấp cả giao diện HTML và API JSON
        v
     CoursePageController
        |
-       | gọi query/application service
+       | call query/application service
        v
     CourseQueryService
        |
@@ -79,7 +79,7 @@ Một ứng dụng cũng có thể cung cấp cả giao diện HTML và API JSON
        v
     CourseApiController
        |
-       | gọi cùng query/application service
+       | call same query/application service
        v
     CourseQueryService
        |
@@ -89,81 +89,81 @@ Một ứng dụng cũng có thể cung cấp cả giao diện HTML và API JSON
        v
     CourseResponse DTO ------> JSON response
 
-Hai Controller có thể dùng chung ca truy vấn hoặc application service, nhưng mỗi bên tạo representation phù hợp. HTML có thể cần nhãn, văn bản định dạng và dữ liệu điều hướng; JSON API có thể cần mã định danh, timestamp chuẩn hóa và liên kết tài nguyên.
+Both Controllers can share the same query or application service, while each creates an appropriate representation. HTML may need labels, formatted text, and navigation data; a JSON API may need identifiers, standardized timestamps, and resource links.
 
-Không nên ép một DTO dùng cho mọi client nếu nhu cầu và vòng đời hợp đồng khác nhau. Chia sẻ logic nghiệp vụ và truy vấn khi phù hợp; thiết kế representation theo mục đích của client.
+Do not force a single DTO onto every client when their needs and contract lifecycles differ. Share business and query logic where appropriate; tailor representations to each client's purpose.
 
-### API không đồng nghĩa với JSON
+### API Does Not Mean JSON
 
-API là hợp đồng giao tiếp. JSON là một định dạng phổ biến để biểu diễn dữ liệu, nhưng không phải định nghĩa của API. API có thể trả HTML, XML, CSV, ảnh, tệp nhị phân hoặc các media type chuyên biệt. Điều cần thiết là client và server thống nhất cách trao đổi.
+An API is a communication contract. JSON is a popular data representation format, not the definition of an API. An API can return HTML, XML, CSV, images, binary files, or specialized media types. What matters is that client and server agree on how to exchange data.
 
-Tương tự, không phải mọi endpoint trả JSON đều tự động là RESTful. REST còn liên quan đến tài nguyên, method, representation, trạng thái giao tiếp và các ràng buộc kiến trúc khác. Trong thực tế, nhiều hệ thống được gọi là REST API nhưng chỉ áp dụng một phần các nguyên tắc REST; hãy mô tả chính xác hợp đồng thay vì dựa vào nhãn gọi.
+Similarly, not every endpoint returning JSON is automatically RESTful. REST also involves resources, methods, representations, communication state, and other architectural constraints. In practice, many systems called REST APIs apply only part of REST principles; describe the contract accurately rather than relying on labels.
 
-## 3. Chọn HTML hay JSON cho request
+## 3. Choosing HTML or JSON for a Request
 
-Một ứng dụng có thể thiết kế route riêng cho HTML và API:
+An application can design separate routes for HTML and APIs:
 
-- GET /courses/42 trả trang HTML.
-- GET /api/courses/42 trả JSON.
+- `GET /courses/42` returns an HTML page.
+- `GET /api/courses/42` returns JSON.
 
-Cách này dễ hiểu và thường phù hợp khi browser page và API có mục đích, quyền truy cập hoặc chu kỳ phát hành khác nhau.
+This approach is easy to understand and generally fits when browser pages and APIs have different purposes, access permissions, or release cycles.
 
-Một endpoint cũng có thể hỗ trợ nhiều representation dựa trên HTTP content negotiation. Client gửi header Accept để cho biết các media type có thể nhận. Server chọn một representation được hỗ trợ hoặc từ chối nếu không có lựa chọn phù hợp.
+An endpoint can also support multiple representations via HTTP content negotiation. The client sends an `Accept` header indicating acceptable media types. The server selects a supported representation or rejects the request if no suitable option exists.
 
-Ví dụ:
+Example:
 
     GET /courses/42
     Accept: text/html
 
-Server có thể trả:
+The server can return:
 
     HTTP/1.1 200 OK
     Content-Type: text/html; charset=UTF-8
 
-Nếu client gửi:
+If the client sends:
 
     GET /courses/42
     Accept: application/json
 
-Server có thể trả:
+The server can return:
 
     HTTP/1.1 200 OK
     Content-Type: application/json
 
-### Accept và Content-Type khác nhau
+### Accept and Content-Type Differ
 
-| Header | Hướng truyền | Ý nghĩa |
+| Header | Direction | Meaning |
 |---|---|---|
-| Accept | Client gửi lên | Client muốn nhận representation thuộc media type nào |
-| Content-Type | Gửi cùng body request hoặc response | Body hiện tại được mã hóa theo media type nào |
+| `Accept` | Sent by client | Which media types the client wants to receive as a representation |
+| `Content-Type` | Sent with request or response body | Which media type encodes the current body |
 
-Ví dụ, khi client gửi JSON trong request body:
+For example, when a client sends JSON in a request body:
 
     POST /api/registrations
     Content-Type: application/json
     Accept: application/json
 
-Content-Type mô tả body đăng ký mà client gửi. Accept mô tả kiểu response client muốn nhận.
+`Content-Type` describes the registration body the client is sending. `Accept` describes the response type the client wants to receive.
 
-Nếu server không hỗ trợ media type mà client yêu cầu qua Accept, response thường là 406 Not Acceptable. Nếu server không hỗ trợ định dạng body mà client gửi, server có thể trả 415 Unsupported Media Type.
+If the server does not support the media type requested via `Accept`, the response is usually `406 Not Acceptable`. If the server does not support the format of the body sent by the client, the server can return `415 Unsupported Media Type`.
 
-### Khi nào nên dùng route riêng?
+### When to Use Separate Routes
 
-Route riêng thường dễ quản lý hơn khi:
+Separate routes are usually easier to manage when:
 
-- HTML và API có mô hình xác thực khác nhau.
-- Hai nhóm client có hợp đồng và chu kỳ phát hành khác nhau.
-- API cần versioning hoặc giới hạn truy cập riêng.
-- Một representation cần dữ liệu hoàn toàn khác.
-- Đội phát triển muốn tài liệu hóa và giám sát API độc lập.
+- HTML and APIs have different authentication models.
+- The two client groups have different contracts and release cycles.
+- The API needs separate versioning or rate limits.
+- One representation requires completely different data.
+- The team wants to document and monitor the API independently.
 
-Content negotiation hữu ích khi nhiều representation thực sự là các dạng thay thế của cùng một tài nguyên và có thể chia sẻ cùng semantics. Không cần thêm độ phức tạp nếu chỉ có một kiểu phản hồi.
+Content negotiation is useful when multiple representations are genuinely alternative views of the same resource and can share the same semantics. Do not add complexity if only one response type is needed.
 
-## 4. Content negotiation trong Spring MVC
+## 4. Content Negotiation in Spring MVC
 
-Spring MVC hỗ trợ ánh xạ endpoint theo media type thông qua thuộc tính produces và consumes.
+Spring MVC supports mapping endpoints by media type via the `produces` and `consumes` attributes.
 
-Ví dụ một API chỉ trả JSON:
+Example of a JSON-only API:
 
     @RestController
     @RequestMapping("/api/courses")
@@ -183,9 +183,9 @@ Ví dụ một API chỉ trả JSON:
         }
     }
 
-@RestController kết hợp @Controller và @ResponseBody. Kết quả trả về được ghi vào HTTP response body qua cơ chế HttpMessageConverter; với JSON, converter thường dùng Jackson nếu dự án đã cấu hình thư viện tương ứng.
+`@RestController` combines `@Controller` and `@ResponseBody`. Return values are written to the HTTP response body via `HttpMessageConverter`; for JSON, converters typically use Jackson when the corresponding library is configured in the project.
 
-Ví dụ một controller HTML:
+Example of an HTML controller:
 
     @Controller
     @RequestMapping("/courses")
@@ -204,11 +204,11 @@ Ví dụ một controller HTML:
         }
     }
 
-Ở đây, chuỗi courses/detail là tên View template. Nó không phải response body JSON.
+Here, the string `courses/detail` is a View template name. It is not a JSON response body.
 
-### Một endpoint hỗ trợ nhiều media type
+### One Endpoint Supporting Multiple Media Types
 
-Nếu thực sự cần cùng route trả HTML hoặc JSON, có thể khai báo các handler theo produces:
+If the same route genuinely needs to return HTML or JSON, handlers can be declared using `produces`:
 
     @GetMapping(value = "/{id}", produces = MediaType.TEXT_HTML_VALUE)
     public String htmlDetail(@PathVariable UUID id, Model model) {
@@ -223,24 +223,24 @@ Nếu thực sự cần cùng route trả HTML hoặc JSON, có thể khai báo 
         return CourseResponse.from(courses.getDetails(id));
     }
 
-Spring chọn handler phù hợp với request mapping và media type. Cần kiểm tra cấu hình content negotiation và các mapping khác trong ứng dụng để tránh route trùng hoặc kết quả chọn handler khó dự đoán.
+Spring selects the handler matching the request mapping and media type. Inspect content negotiation settings and other mappings across the application to avoid duplicate routes or unpredictable handler selection.
 
-Không nên dùng tham số query tùy tiện như format=html hay format=json nếu ứng dụng đã có quy ước HTTP rõ ràng. Nếu phải hỗ trợ một cơ chế format riêng vì tương thích cũ, hãy ghi rõ trong hợp đồng.
+Do not use arbitrary query parameters like `format=html` or `format=json` when the application already has clear HTTP conventions. If a custom format mechanism must be supported for legacy compatibility, document it explicitly in the contract.
 
-## 5. Thiết kế response DTO thay vì trả entity
+## 5. Designing Response DTOs Instead of Returning Entities
 
-Response DTO là hợp đồng dữ liệu mà API công khai. DTO nên thể hiện thông tin client cần và tránh rò rỉ chi tiết nội bộ.
+A response DTO is the data contract exposed by the API. DTOs should present information the client needs while avoiding leaking internal details.
 
-Giả sử domain model có:
+Suppose the domain model has:
 
-- Mã khóa học.
-- Tên và mô tả.
-- Trạng thái mở đăng ký.
-- Sức chứa tối đa.
-- Danh sách học viên đã đăng ký.
-- Thông tin giảng viên và quan hệ đến các thực thể khác.
+- Course code.
+- Title and description.
+- Registration open status.
+- Maximum capacity.
+- List of enrolled students.
+- Instructor info and relationships to other entities.
 
-API công khai có thể chỉ cần một phần:
+The public API might only need a subset:
 
     public record CourseResponse(
             UUID id,
@@ -261,110 +261,110 @@ API công khai có thể chỉ cần một phần:
         }
     }
 
-Controller gọi query service và chuyển kết quả sang DTO. Client không cần biết entity lưu danh sách đăng ký bằng collection nào, dùng ORM nào hoặc có quan hệ nội bộ ra sao.
+The Controller calls the query service and converts the result to a DTO. Clients do not need to know which collection type the entity uses to store registrations, which ORM is used, or how internal relationships are structured.
 
-### Vì sao không nên serialize entity trực tiếp?
+### Why Avoid Serializing Entities Directly?
 
-Serialize entity có thể dẫn đến:
+Serializing entities directly can cause:
 
-- Lộ trường nội bộ như ghi chú quản trị, email riêng hoặc cờ vận hành.
-- Vòng lặp tham chiếu khi hai entity trỏ tới nhau.
-- Truy vấn bổ sung ngoài dự kiến khi serializer truy cập quan hệ lazy.
-- Phụ thuộc API vào tên cột hoặc cấu trúc entity.
-- Client bị ảnh hưởng khi schema lưu trữ thay đổi.
-- Khó kiểm soát chính xác trường nào được phép xuất hiện.
+- Exposure of internal fields such as admin notes, private emails, or operational flags.
+- Circular references when two entities point to each other.
+- Unexpected extra queries when the serializer traverses lazy relationships.
+- Coupling the API to column names or entity structure.
+- Breaking clients when the persistence schema changes.
+- Difficulty controlling exactly which fields are permitted to appear.
 
-DTO tạo một điểm kiểm soát rõ ràng. Mỗi endpoint chỉ trả dữ liệu cần thiết cho mục đích của nó.
+DTOs create an explicit control point. Each endpoint returns only the data required for its purpose.
 
-### DTO không phải nơi chứa nghiệp vụ
+### DTOs Are Not for Business Logic
 
-DTO có thể chứa thao tác chuyển đổi hoặc định dạng đơn giản, nhưng không nên trở thành nơi áp dụng quy tắc như tính quyền đăng ký, quyết định giá hoặc chuyển trạng thái đơn hàng. Các quyết định đó thuộc domain/application layer.
+DTOs may contain simple conversions or formatting, but they should not enforce rules such as checking enrollment eligibility, determining prices, or transitioning order state. Those decisions belong in the domain/application layer.
 
-Có thể tách:
+You can separate:
 
-- Domain model: quy tắc và trạng thái nghiệp vụ.
-- Query result: dữ liệu lấy ra từ các nguồn cần thiết.
-- Response DTO: hợp đồng JSON công khai.
-- View model: dữ liệu tối ưu cho một màn hình HTML.
+- Domain model: business rules and state.
+- Query result: data retrieved from required sources.
+- Response DTO: public JSON contract.
+- View model: data tailored for an HTML screen.
 
-Không nhất thiết phải có đủ bốn lớp trong mọi endpoint. Tạo lớp khi nó giúp phân định trách nhiệm và ổn định hợp đồng.
+You do not need all four classes on every endpoint. Introduce classes when they clarify responsibilities and stabilize contracts.
 
-## 6. JSON representation: kiểu dữ liệu, null và thời gian
+## 6. JSON Representation: Data Types, Null, and Time
 
-JSON có một số kiểu cơ bản: object, array, string, number, boolean và null. Khi thiết kế API, cần quy định rõ ý nghĩa của từng trường.
+JSON has a few primitive/composite types: object, array, string, number, boolean, and null. When designing an API, explicitly specify the meaning of every field.
 
-Ví dụ:
+Example:
 
     {
       "id": "2f3a5e2b-2b4d-4c1f-8b0a-5c92f2c43d11",
       "code": "JAVA-101",
-      "title": "Lập trình Java cơ bản",
+      "title": "Java Programming Fundamentals",
       "registrationOpen": true,
       "availableSeats": 12,
       "startsAt": "2026-12-01T09:00:00Z"
     }
 
-Đây là ví dụ minh họa cấu trúc, không phải dữ liệu từ một hệ thống thật.
+This is a structural illustration, not data from a real system.
 
-### Quy ước null và trường bị thiếu
+### Conventions for Null and Missing Fields
 
-Trường có giá trị null và trường không xuất hiện có thể mang ý nghĩa khác nhau:
+A field with a `null` value and an omitted field can carry different meanings:
 
-- null: thuộc tính được biết nhưng hiện không có giá trị.
-- Không xuất hiện: thuộc tính không được cung cấp, không áp dụng hoặc bị lược khỏi representation theo quy ước.
+- `null`: the property is known, currently having no value.
+- Omitted: the property was not supplied, does not apply, or was excluded from the representation per convention.
 
-Với API cập nhật một phần, sự khác biệt này có thể quan trọng: trường bị thiếu có thể có nghĩa “giữ nguyên”, trong khi null có thể có nghĩa “xóa giá trị”. Hãy định nghĩa semantics rõ ràng và kiểm thử chúng.
+For partial update APIs, this distinction can matter: an omitted field may mean "leave unchanged", whereas `null` may mean "clear value". Define clear semantics and test them.
 
-### Ngày giờ
+### Dates and Times
 
-Dùng format có quy ước rõ ràng, thường là ISO 8601/RFC 3339 cho timestamp. Phân biệt thời điểm tuyệt đối với ngày lịch:
+Use well-defined formats, typically ISO 8601/RFC 3339 for timestamps. Distinguish absolute instants from calendar dates:
 
-- Timestamp như 2026-12-01T09:00:00Z biểu diễn một thời điểm có múi giờ/offset.
-- Ngày như 2026-12-01 biểu diễn ngày lịch, không tự mang múi giờ.
-- Giờ địa phương của lớp học có thể cần timezone như Asia/Ho_Chi_Minh để chuyển đổi đúng.
+- A timestamp like `2026-12-01T09:00:00Z` represents an instant with a timezone/offset.
+- A date like `2026-12-01` represents a calendar date without an intrinsic timezone.
+- Local class schedules may require a timezone such as `Asia/Ho_Chi_Minh` for accurate conversion.
 
-Không nên trả ngày giờ dưới dạng chuỗi tùy biến như 01/12/26 9h trong API nếu client cần xử lý bằng máy. Format thân thiện với người dùng phù hợp hơn ở View HTML.
+Do not return dates/times as custom human strings like `01/12/26 9h` in an API if clients need machine-parseable values. Human-friendly formatting fits better in HTML Views.
 
-### Tiền và số thập phân
+### Money and Decimals
 
-Không dùng kiểu floating point để biểu diễn tiền trong nghiệp vụ nếu cần độ chính xác thập phân. API có thể biểu diễn số tiền bằng decimal JSON hoặc chuỗi decimal theo hợp đồng, kèm đơn vị tiền tệ:
+Never use floating-point types to represent money in business logic when decimal precision is required. APIs can represent monetary amounts as JSON decimals or decimal strings per contract, paired with currency:
 
     {
       "amount": "125000.00",
       "currency": "VND"
     }
 
-Dùng chuỗi giúp tránh việc client dùng kiểu số nhị phân làm tròn ngoài ý muốn, nhưng client cần parse theo quy ước đã công bố. Điều quan trọng là định nghĩa độ chính xác, scale và currency.
+Using strings prevents clients using binary floating-point numbers from introducing unintended rounding, though clients must parse per the published convention. The key is defining precision, scale, and currency.
 
-### Enum và giá trị trạng thái
+### Enums and Status Values
 
-Nếu trả enum thành chuỗi như PENDING, CONFIRMED, hãy xem tên đó là một phần của hợp đồng. Đổi tên enum nội bộ không nên vô tình làm hỏng client. Có thể dùng mapper để ánh xạ trạng thái domain sang giá trị API ổn định.
+If returning enums as strings like `PENDING`, `CONFIRMED`, treat those names as part of the contract. Renaming an internal enum must not accidentally break clients. A mapper can translate domain statuses to stable API values.
 
-## 7. Status code và header là một phần của representation
+## 7. Status Codes and Headers Are Part of the Representation
 
-Response không chỉ có body. Status code và header cung cấp ngữ cảnh để client hiểu kết quả và xử lý tiếp.
+A response is more than its body. Status codes and headers provide context so clients understand the outcome and decide how to proceed.
 
-### Các status thường gặp
+### Common Status Codes
 
-| Tình huống | Status thường dùng | Ý nghĩa |
+| Scenario | Common Status | Meaning |
 |---|---|---|
-| Đọc tài nguyên thành công | 200 OK | Có representation trả về |
-| Tạo tài nguyên thành công | 201 Created | Tài nguyên mới đã được tạo |
-| Tiếp nhận tác vụ bất đồng bộ | 202 Accepted | Đã nhận yêu cầu, xử lý chưa hoàn tất |
-| Cập nhật thành công không cần body | 204 No Content | Không có representation trong response |
-| Request sai cấu trúc hoặc dữ liệu | 400 Bad Request | Client cần sửa request |
-| Thiếu hoặc sai xác thực | 401 Unauthorized | Cần xác thực hợp lệ |
-| Không đủ quyền | 403 Forbidden | Client không được phép thực hiện |
-| Không tìm thấy tài nguyên | 404 Not Found | Tài nguyên không có hoặc không được tiết lộ |
-| Xung đột trạng thái | 409 Conflict | Request mâu thuẫn với trạng thái hiện tại |
-| Media type request không hỗ trợ | 415 Unsupported Media Type | Server không nhận định dạng body đó |
-| Media type response không đáp ứng Accept | 406 Not Acceptable | Server không có representation phù hợp |
+| Read resource successfully | `200 OK` | Representation returned |
+| Create resource successfully | `201 Created` | New resource was created |
+| Accept asynchronous job | `202 Accepted` | Request received, processing incomplete |
+| Update succeeds without body | `204 No Content` | No representation in response |
+| Malformed request structure or data | `400 Bad Request` | Client must fix the request |
+| Missing or invalid authentication | `401 Unauthorized` | Valid authentication required |
+| Insufficient permissions | `403 Forbidden` | Client is not allowed to perform action |
+| Resource not found | `404 Not Found` | Resource does not exist or is not disclosed |
+| State conflict | `409 Conflict` | Request conflicts with current state |
+| Unsupported request media type | `415 Unsupported Media Type` | Server does not accept that body format |
+| Response media type fails `Accept` | `406 Not Acceptable` | Server has no matching representation |
 
-Chọn status theo ngữ nghĩa và giữ nhất quán giữa các endpoint. Đừng trả 200 cho mọi tình huống chỉ để client dễ xử lý; status sai khiến cache, công cụ giám sát và client hiểu sai kết quả.
+Choose status codes by semantics and stay consistent across endpoints. Never return `200` for everything just to make client handling seem easier; wrong status codes mislead caches, monitoring tools, and clients.
 
-### Location khi tạo tài nguyên
+### Location When Creating Resources
 
-Khi tạo tài nguyên, response 201 Created thường kèm header Location chỉ đến URI của tài nguyên mới:
+When creating a resource, a `201 Created` response typically includes a `Location` header pointing to the URI of the newly created resource:
 
     @PostMapping
     public ResponseEntity<CourseResponse> create(
@@ -378,19 +378,19 @@ Khi tạo tài nguyên, response 201 Created thường kèm header Location ch�
         return ResponseEntity.created(location).body(body);
     }
 
-Client có thể dùng URI đó để đọc hoặc thao tác tiếp với tài nguyên vừa tạo. Trong ứng dụng thật, nên tạo URI theo cấu hình deployment và routing phù hợp thay vì giả định host hoặc context path cố định.
+Clients can use that URI to read or interact further with the newly created resource. In real applications, construct URIs using appropriate deployment and routing configuration instead of hardcoding fixed hosts or context paths.
 
-### Header Content-Type
+### Content-Type Header
 
-Server nên khai báo media type chính xác cho response body. Khi trả JSON, framework thường đặt Content-Type: application/json. Khi trả HTML, template rendering đặt Content-Type: text/html; charset=UTF-8.
+The server should declare an accurate media type for the response body. When returning JSON, frameworks typically set `Content-Type: application/json`. When returning HTML, template rendering sets `Content-Type: text/html; charset=UTF-8`.
 
-Không nên trả JSON với Content-Type: text/plain hoặc trả nội dung HTML dưới media type JSON.
+Never return JSON with `Content-Type: text/plain` or return HTML content under a JSON media type.
 
-## 8. Biểu diễn lỗi cho API
+## 8. Error Representations for APIs
 
-Lỗi cũng là một representation và cần có hợp đồng ổn định. Client cần biết lỗi thuộc nhóm nào, có thể sửa request hay cần thực hiện hành động khác, và có mã tham chiếu nào để hỗ trợ tra cứu.
+Errors are also representations and require a stable contract. Clients need to know which category an error falls into, whether to modify the request or take another action, and which reference ID helps with troubleshooting.
 
-Một cấu trúc lỗi tùy chỉnh có thể là:
+A custom error structure might be:
 
     public record ApiError(
             String code,
@@ -399,34 +399,34 @@ Một cấu trúc lỗi tùy chỉnh có thể là:
             String traceId) {
     }
 
-Ví dụ:
+Example:
 
     {
       "code": "VALIDATION_FAILED",
-      "message": "Dữ liệu gửi lên chưa hợp lệ",
+      "message": "Submitted data is invalid",
       "fieldErrors": {
-        "courseId": "Mã khóa học không được để trống"
+        "courseId": "Course ID must not be blank"
       },
       "traceId": "req-8f21"
     }
 
-Không trả stack trace, câu SQL, đường dẫn nội bộ hoặc nội dung exception thô cho client.
+Never return stack traces, SQL queries, internal paths, or raw exception messages to clients.
 
 ### Problem Details
 
-HTTP có định dạng Problem Details được chuẩn hóa trong RFC 9457, với media type application/problem+json. Nó cung cấp các trường phổ biến như type, title, status, detail và instance; ứng dụng có thể bổ sung extension member khi cần.
+HTTP defines the standardized Problem Details format in RFC 9457, with media type `application/problem+json`. It provides common fields such as `type`, `title`, `status`, `detail`, and `instance`; applications can add extension members when needed.
 
-Ví dụ:
+Example:
 
     {
       "type": "https://api.example.test/problems/registration-conflict",
       "title": "Registration conflict",
       "status": 409,
-      "detail": "Người học đã đăng ký khóa học này.",
+      "detail": "Learner is already enrolled in this course.",
       "instance": "/api/registrations"
     }
 
-Spring Framework 6 cung cấp ProblemDetail để xây dựng response theo định dạng này. Ví dụ:
+Spring Framework 6 provides `ProblemDetail` to construct responses in this format. Example:
 
     @ExceptionHandler(RegistrationConflictException.class)
     ResponseEntity<ProblemDetail> handleConflict(
@@ -434,7 +434,7 @@ Spring Framework 6 cung cấp ProblemDetail để xây dựng response theo đ�
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Người học đã đăng ký khóa học này.");
+                "Learner is already enrolled in this course.");
 
         problem.setTitle("Registration conflict");
         problem.setType(URI.create(
@@ -443,58 +443,58 @@ Spring Framework 6 cung cấp ProblemDetail để xây dựng response theo đ�
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
     }
 
-type nên là URI định danh loại vấn đề, không nhất thiết phải là endpoint trả tài liệu, nhưng nên ổn định và có tài liệu giải thích. Nếu dự án dùng Spring phiên bản cũ hơn, có thể cần DTO và exception handler riêng.
+`type` should be a URI identifying the problem type; it does not have to be an active documentation endpoint, though it should be stable and documented. If using an older Spring version, you may need custom DTOs and exception handlers.
 
-### Lỗi form HTML và lỗi API khác nhau
+### HTML Form Errors and API Errors Differ
 
-Form HTML thường cần trả lại template cùng lỗi cạnh trường nhập liệu để người dùng sửa ngay. API JSON thường trả status và error representation để client tự trình bày. Cả hai có thể xuất phát từ cùng một lỗi nghiệp vụ, nhưng representation cần phù hợp với client.
+HTML forms usually return the template along with errors next to input fields so users can correct them immediately. JSON APIs typically return a status code and error representation for the client to present. Both may originate from the same business error, yet each representation must suit its client.
 
-Không nên trả nguyên trang HTML lỗi cho một client API đang mong đợi JSON, trừ khi hợp đồng endpoint quy định như vậy.
+Never return a full HTML error page to an API client expecting JSON, unless the endpoint contract specifies doing so.
 
-## 9. Liên kết tài nguyên và quan hệ với API
+## 9. Resource Links and Relationship with APIs
 
-Một API không chỉ trả thuộc tính dữ liệu. Trong nhiều thiết kế, response còn có thể chứa liên kết giúp client tìm các tài nguyên hoặc hành động liên quan.
+An API does not return data attributes alone. In many designs, responses also contain links helping clients discover related resources or actions.
 
-Ví dụ, response khóa học có thể chứa:
+For example, a course response might include:
 
     {
       "id": "course-42",
-      "title": "Lập trình Java cơ bản",
+      "title": "Java Programming Fundamentals",
       "links": {
         "self": "/api/courses/course-42",
         "registrations": "/api/courses/course-42/registrations"
       }
     }
 
-Các liên kết cho client biết URI để truy cập tài nguyên liên quan. Cách tiếp cận hypermedia (HATEOAS) đi xa hơn bằng cách biểu diễn các hành động hoặc quan hệ có thể thực hiện trong response. Đây là một ràng buộc của REST theo nghĩa chặt; không phải mọi API JSON đều phải triển khai đầy đủ HATEOAS.
+Links tell clients the URIs to access related resources. The hypermedia approach (HATEOAS) goes further by representing available actions or relationships within the response. This is a strict REST constraint; not every JSON API needs full HATEOAS.
 
-### Header Link
+### Link Header
 
-HTTP cũng có header Link để cung cấp quan hệ liên kết. Ví dụ, một endpoint danh sách có thể trả liên kết đến trang kế tiếp hoặc trang trước. Nếu dùng header, cần tuân theo cú pháp và quan hệ đã quy định, tránh tự đặt một format không tương thích.
+HTTP also has the `Link` header to supply link relations. For instance, a list endpoint can return links to the next or previous page. If using headers, follow standard syntax and relation types instead of inventing an incompatible format.
 
-### Không nhầm link với quyền truy cập
+### Do Not Confuse Links with Access Permissions
 
-Việc response có chứa link không có nghĩa client chắc chắn được phép gọi endpoint đó. Server vẫn phải kiểm tra xác thực và phân quyền trên từng request. Link giúp khám phá tài nguyên hoặc hành động; nó không phải cơ chế bảo mật.
+A response containing a link does not guarantee the client is permitted to invoke that endpoint. The server must still verify authentication and authorization on every request. Links aid resource or action discovery; they are not a security mechanism.
 
-### API có thể dùng URI ổn định
+### APIs Should Use Stable URIs
 
-URI là một phần của hợp đồng. Hãy tránh để client phụ thuộc vào đường dẫn file nội bộ, tên bảng hoặc vị trí triển khai. Khi đổi cấu trúc bên trong, có thể giữ URI công khai hoặc cung cấp chiến lược chuyển phiên bản phù hợp.
+URIs are part of the contract. Avoid coupling clients to internal file paths, table names, or deployment locations. When changing internal structures, preserve public URIs or provide a clear versioning strategy.
 
-## 10. Phân trang, lọc và sắp xếp
+## 10. Pagination, Filtering, and Sorting
 
-Danh sách lớn không nên được trả toàn bộ trong một response. API thường cung cấp phân trang để giới hạn lượng dữ liệu và giúp client điều hướng kết quả.
+Large lists should not be returned in full in a single response. APIs typically provide pagination to bound payload size and help clients navigate results.
 
-Ví dụ:
+Example:
 
     GET /api/courses?page=0&size=20&sort=title,asc
 
-Response có thể gồm:
+The response might contain:
 
     {
       "items": [
         {
           "id": "course-42",
-          "title": "Lập trình Java cơ bản"
+          "title": "Java Programming Fundamentals"
         }
       ],
       "page": 0,
@@ -503,41 +503,41 @@ Response có thể gồm:
       "totalPages": 7
     }
 
-Cấu trúc cụ thể phụ thuộc hợp đồng. Một API khác có thể dùng cursor-based pagination với nextCursor thay vì số trang.
+Exact structure depends on the contract. Another API might use cursor-based pagination with `nextCursor` instead of page numbers.
 
-### Offset pagination
+### Offset Pagination
 
-Dạng page và size dễ hiểu và phù hợp với danh sách có thể truy cập theo trang. Tuy nhiên, nếu dữ liệu thay đổi thường xuyên, các bản ghi có thể dịch chuyển giữa các trang dẫn đến trùng hoặc bỏ sót khi người dùng đang duyệt.
+The `page` and `size` form is easy to understand and suits lists navigated by page number. However, if data changes frequently, records can shift between pages, causing duplicates or skipped entries while browsing.
 
-### Cursor pagination
+### Cursor Pagination
 
-Cursor dựa trên một khóa sắp xếp ổn định, thường hữu ích với danh sách lớn hoặc dữ liệu liên tục phát sinh. Client gửi cursor nhận được ở response trước để lấy phần tiếp theo. Cursor nên được tạo và kiểm tra ở server; không để client tùy ý thay đổi điều kiện truy vấn nội bộ.
+Cursors rely on a stable sort key and are useful for large lists or continuously arriving data. Clients pass the cursor from the previous response to fetch the next slice. Cursors should be generated and validated on the server; never let clients alter internal query conditions arbitrarily.
 
-### Lọc và sắp xếp
+### Filtering and Sorting
 
-Query parameter nên có tên và semantics rõ ràng, ví dụ status=OPEN, q=java, sort=startsAt,asc. Server cần giới hạn các trường được phép sort/filter, kiểm tra kiểu dữ liệu và áp dụng quyền truy cập trước khi trả kết quả.
+Query parameters should have clear names and semantics, such as `status=OPEN`, `q=java`, `sort=startsAt,asc`. The server must restrict which fields are allowed for sorting/filtering, validate data types, and apply access permissions before returning results.
 
-Phân trang là một phần của API representation: metadata và link điều hướng giúp client hiểu tập kết quả. Không nên để View hoặc client tự tải toàn bộ dữ liệu chỉ để chia trang tại chỗ.
+Pagination is part of the API representation: metadata and navigation links help clients interpret result sets. Never let a View or client fetch an entire dataset just to paginate locally.
 
-## 11. Cache HTTP và tính nhất quán của representation
+## 11. HTTP Caching and Representation Consistency
 
-Cache giúp giảm tải server và tăng tốc độ phản hồi, nhưng chỉ hiệu quả khi response có chính sách phù hợp.
+Caching reduces server load and speeds up responses, but only works safely when responses declare appropriate policies.
 
 ### Cache-Control
 
-Header Cache-Control mô tả cách response được cache. Ví dụ:
+The `Cache-Control` header describes how responses may be cached. Examples:
 
-- public, max-age=60: response có thể được cache công khai trong 60 giây nếu nội dung phù hợp.
-- private, max-age=60: chỉ cache riêng phía client.
-- no-store: không lưu response vào cache.
+- `public, max-age=60`: response may be cached publicly for 60 seconds if content is suitable.
+- `private, max-age=60`: cache privately on the client only.
+- `no-store`: do not store the response in any cache.
 
-Không dùng chính sách cache công khai cho dữ liệu cá nhân hoặc dữ liệu phụ thuộc quyền của người dùng. Cần xem xét cookie, authorization và các intermediary cache khi thiết kế.
+Never use public cache policies for personal data or data dependent on user permissions. Consider cookies, authorization, and intermediary caches when designing policies.
 
-### ETag và If-None-Match
+### ETag and If-None-Match
 
-ETag là validator đại diện cho một phiên bản của representation. Client có thể gửi If-None-Match ở request sau. Nếu representation chưa thay đổi, server có thể trả 304 Not Modified mà không cần gửi lại body.
+An `ETag` is a validator representing a version of a representation. Clients can send `If-None-Match` in a later request. If the representation has not changed, the server can return `304 Not Modified` without resending the body.
 
-Ví dụ về luồng:
+Flow example:
 
     Client                         Server
       |                               |
@@ -554,48 +554,48 @@ Ví dụ về luồng:
       | 304 Not Modified              |
       |<------------------------------|
 
-ETag phải được tính theo representation hoặc phiên bản dữ liệu mà server muốn xác nhận. Nếu cùng tài nguyên có nhiều representation, cần bảo đảm validator và cache key phản ánh đúng sự khác nhau; header Vary: Accept có thể cần thiết khi nội dung phụ thuộc Accept.
+`ETag` must be computed against the representation or data version the server intends to validate. If a resource has multiple representations, ensure validators and cache keys reflect those differences; `Vary: Accept` may be required when content depends on `Accept`.
 
-### Cache không thay thế phân quyền
+### Caching Does Not Replace Authorization
 
-Ngay cả khi response đã có ETag hoặc được cache, server vẫn cần thiết kế đúng quyền truy cập và chính sách cache. Một response cá nhân không được chia sẻ nhầm giữa các người dùng. Không dùng 304 để né kiểm tra quyền trên tài nguyên.
+Even when a response has an `ETag` or is cached, the server must design access controls and cache policies properly. A personalized response must never be shared across users. Never use `304` to skip resource permission checks.
 
-## 12. Bảo mật khi tạo representation
+## 12. Security When Producing Representations
 
-Mỗi response cần tuân theo nguyên tắc chỉ công khai dữ liệu mà client được phép biết.
+Every response must follow the principle of exposing only data the client is permitted to know.
 
-Một số điểm cần kiểm tra:
+Checklist items:
 
-- Chỉ đưa trường cần thiết vào DTO.
-- Áp dụng phân quyền trước khi tải hoặc trả dữ liệu của tài nguyên.
-- Không để client gửi trường nội bộ qua request DTO.
-- Escape nội dung khi render HTML.
-- Serialize JSON bằng thư viện/framework phù hợp, tránh tự nối chuỗi JSON.
-- Không trả mật khẩu, access token, secret, thông tin thanh toán nhạy cảm hoặc dữ liệu riêng tư không cần thiết.
-- Không tiết lộ stack trace, câu SQL và thông tin cấu hình trong error response.
-- Đánh giá chính sách CORS nếu API được gọi từ origin khác; CORS không thay thế xác thực và phân quyền.
-- Dùng HTTPS trong môi trường triển khai để bảo vệ dữ liệu trên đường truyền.
+- Include only necessary fields in DTOs.
+- Enforce authorization before loading or returning resource data.
+- Prevent clients from sending internal fields via request DTOs.
+- Escape content when rendering HTML.
+- Serialize JSON using an appropriate library/framework; never concatenate JSON strings manually.
+- Never return passwords, access tokens, secrets, sensitive payment data, or unneeded personal info.
+- Never expose stack traces, SQL queries, or configuration details in error responses.
+- Evaluate CORS policies if the API is called from other origins; CORS does not replace authentication and authorization.
+- Use HTTPS in deployed environments to protect data in transit.
 
-Đối với HTML, output encoding phải phù hợp ngữ cảnh như text, attribute, URL hoặc JavaScript. Đối với JSON, serializer giúp tạo cú pháp hợp lệ nhưng không thay thế việc lọc dữ liệu nhạy cảm và kiểm soát quyền.
+For HTML, output encoding must fit the context—text, attribute, URL, or JavaScript. For JSON, serializers guarantee valid syntax, not sensitive-data filtering or access control.
 
-## 13. Kiểm thử representation và hợp đồng API
+## 13. Testing Representations and API Contracts
 
-Kiểm thử API cần xác nhận không chỉ ca sử dụng chạy đúng mà cả representation được trả đúng theo hợp đồng.
+API tests must verify not only that the use case succeeds, but also that the returned representation matches the contract.
 
-| Trường hợp | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| GET endpoint JSON | Status 200, Content-Type đúng và body có các trường công khai |
-| GET endpoint HTML | Controller chọn đúng View và model có dữ liệu cần thiết |
-| Request có Accept không hỗ trợ | Server trả 406 theo cấu hình |
-| Request body có Content-Type không hỗ trợ | Server trả 415 theo cấu hình |
-| Tạo tài nguyên | Status 201 và Location trỏ đến tài nguyên mới |
-| Không tìm thấy tài nguyên | Status 404 và error representation nhất quán |
-| Vi phạm nghiệp vụ | Status và mã lỗi đúng với hợp đồng |
-| Dữ liệu riêng tư | Response không chứa trường không được phép |
-| Danh sách nhiều trang | Metadata, sort và link/cursor nhất quán |
-| Cache validator khớp | Server trả 304 khi representation chưa đổi |
+| GET JSON endpoint | Status `200`, right `Content-Type`, and body contains public fields |
+| GET HTML endpoint | Controller selects right View and model contains required data |
+| Request with unsupported `Accept` | Server returns `406` per configuration |
+| Request body with unsupported `Content-Type` | Server returns `415` per configuration |
+| Resource creation | Status `201` and `Location` points to new resource |
+| Resource not found | Status `404` and consistent error representation |
+| Business violation | Status and error code match the contract |
+| Private data | Response contains no unauthorized fields |
+| Paginated list | Metadata, sorting, and links/cursors are consistent |
+| Matching cache validator | Server returns `304` when representation is unchanged |
 
-Với Spring MVC, có thể dùng MockMvc để kiểm tra header và JSON:
+With Spring MVC, `MockMvc` can verify headers and JSON:
 
     mockMvc.perform(get("/api/courses/{id}", courseId)
             .accept(MediaType.APPLICATION_JSON))
@@ -605,7 +605,7 @@ Với Spring MVC, có thể dùng MockMvc để kiểm tra header và JSON:
         .andExpect(jsonPath("$.id").value(courseId.toString()))
         .andExpect(jsonPath("$.title").exists());
 
-Có thể kiểm thử HTML riêng bằng cách xác nhận tên View và model attribute:
+HTML can be tested separately by verifying the View name and model attributes:
 
     mockMvc.perform(get("/courses/{id}", courseId)
             .accept(MediaType.TEXT_HTML))
@@ -613,54 +613,54 @@ Có thể kiểm thử HTML riêng bằng cách xác nhận tên View và model 
         .andExpect(view().name("courses/detail"))
         .andExpect(model().attributeExists("page"));
 
-Các test này xác nhận hợp đồng ở ranh giới HTTP. Quy tắc nghiệp vụ như khóa học có được mở đăng ký hay không vẫn cần unit test hoặc application test riêng.
+These tests verify the contract at the HTTP boundary. Business rules such as whether a course is open for enrollment still need dedicated unit or application tests.
 
-### Contract test và tương thích client
+### Contract Tests and Client Compatibility
 
-Khi API được nhiều client sử dụng, có thể bổ sung contract test để kiểm tra cấu trúc response, kiểu trường và status theo hợp đồng đã công bố. Khi đổi tên trường, bỏ trường hoặc thay đổi semantics, cần đánh giá ảnh hưởng đến client hiện tại.
+When an API serves multiple clients, contract tests can verify response structure, field types, and status codes against the published contract. Whenever renaming fields, removing fields, or changing semantics, evaluate the impact on existing clients.
 
-Không nên xem việc test controller pass là bằng chứng mọi client sẽ tương thích. API cần tài liệu hóa và có chính sách thay đổi rõ ràng.
+Passing controller tests alone does not prove every client remains compatible. APIs require documentation and explicit change policies.
 
-## 14. Quản lý phiên bản và tiến hóa API
+## 14. Versioning and API Evolution
 
-Khi hợp đồng đã được client sử dụng, thay đổi response có thể ảnh hưởng đến các ứng dụng đang chạy ở phiên bản cũ.
+Once a contract is consumed by clients, response changes can affect applications running older versions.
 
-Một số thay đổi thường tương đối an toàn nếu được định nghĩa đúng:
+Relatively safe changes if properly defined:
 
-- Thêm trường tùy chọn mà client cũ bỏ qua.
-- Bổ sung một endpoint mới.
-- Thêm một loại liên kết mà client không bắt buộc phải sử dụng.
+- Adding optional fields ignored by older clients.
+- Adding a new endpoint.
+- Adding a new link relation that clients are not required to consume.
 
-Một số thay đổi có nguy cơ phá vỡ tương thích:
+Changes that risk breaking compatibility:
 
-- Xóa hoặc đổi tên trường.
-- Đổi kiểu dữ liệu.
-- Thay đổi ý nghĩa của null hoặc giá trị mặc định.
-- Đổi format timestamp.
-- Thay đổi status code hoặc error code mà client dựa vào.
-- Đổi URI hoặc semantics của endpoint.
+- Removing or renaming fields.
+- Changing field data types.
+- Changing the meaning of `null` or default values.
+- Changing timestamp formats.
+- Changing status codes or error codes clients rely on.
+- Changing endpoint URIs or semantics.
 
-Nếu cần thay đổi lớn, có thể dùng version trong path như /api/v2/courses hoặc một cơ chế versioning đã được thống nhất. Không có một chiến lược versioning phù hợp cho mọi hệ thống; hãy chọn cách client có thể phát hiện và chuyển đổi có kế hoạch.
+When breaking changes are necessary, path versioning like `/api/v2/courses` or another agreed versioning scheme can be used. No single versioning strategy suits every system; pick one clients can discover and migrate to on schedule.
 
-Hạn chế versioning không cần thiết. Trước khi tạo phiên bản mới, hãy xem có thể mở rộng hợp đồng theo cách tương thích hay không. Dù chọn chiến lược nào, hãy ghi rõ thời hạn hỗ trợ và cách chuyển client.
+Avoid unnecessary versioning. Before creating a new version, check whether the contract can be extended compatibly. Whichever strategy you choose, document support windows and migration paths clearly.
 
-## 15. Quy trình thiết kế response cho một endpoint
+## 15. Process for Designing an Endpoint Response
 
-Khi xây dựng endpoint mới, có thể thực hiện theo trình tự:
+When building a new endpoint, follow these steps:
 
-1. Xác định client và mục đích của request: browser page, frontend, mobile app hay tích hợp hệ thống.
-2. Chọn representation cần trả: HTML, JSON hoặc media type khác.
-3. Định nghĩa request contract và response contract độc lập với entity lưu trữ.
-4. Xác định application service/query service cung cấp dữ liệu và thực thi quy tắc.
-5. Chọn status code, Content-Type, Location và các header cần thiết.
-6. Thiết kế error representation cho các trường hợp thường gặp.
-7. Xác định phân trang, lọc, sắp xếp và cache nếu endpoint trả tập dữ liệu.
-8. Kiểm tra dữ liệu nhạy cảm, quyền truy cập và output encoding.
-9. Viết test cho status, headers, body, media type và các trường hợp lỗi.
-10. Tài liệu hóa hợp đồng và đánh giá ảnh hưởng khi thay đổi.
+1. Identify the client and request purpose: browser page, frontend, mobile app, or system integration.
+2. Choose the representation to return: HTML, JSON, or another media type.
+3. Define request and response contracts independent of persistence entities.
+4. Identify the application service/query service supplying data and enforcing rules.
+5. Choose status codes, `Content-Type`, `Location`, and required headers.
+6. Design error representations for common failure cases.
+7. Define pagination, filtering, sorting, and caching if the endpoint returns collections.
+8. Audit sensitive data, access permissions, and output encoding.
+9. Write tests covering status, headers, body, media types, and error cases.
+10. Document the contract and assess impact when evolving it.
 
-## Kết luận
+## Conclusion
 
-Trong MVC trên web, Controller chuyển kết quả xử lý thành representation mà client có thể hiểu. Với giao diện server-side, View tạo HTML; với API, response DTO được serialize thành JSON hoặc định dạng đã thỏa thuận. Cả hai có thể dùng chung application service và domain model, nhưng representation cần phù hợp với mục đích và hợp đồng của từng client.
+In web MVC, the Controller converts processing results into representations clients understand. For server-side UIs, Views produce HTML; for APIs, response DTOs are serialized to JSON or an agreed format. Both can share application services and domain models, while each representation matches its client's purpose and contract.
 
-Một API rõ ràng định nghĩa request, response, media type, status, header, lỗi, liên kết và chính sách tiến hóa. Dùng DTO để kiểm soát dữ liệu công khai, content negotiation khi thực sự cần nhiều representation, và kiểm thử hợp đồng HTTP giúp ứng dụng giữ được ranh giới ổn định khi giao diện, client và phần bên trong thay đổi.
+A clear API defines requests, responses, media types, status codes, headers, errors, links, and evolution policies. Using DTOs to govern public data, applying content negotiation only when multiple representations are truly needed, and testing HTTP contracts help applications maintain stable boundaries as interfaces, clients, and internals evolve.

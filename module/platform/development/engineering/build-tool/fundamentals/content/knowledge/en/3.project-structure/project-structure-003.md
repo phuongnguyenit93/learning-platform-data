@@ -1,26 +1,26 @@
-# Vai trò của tệp mô tả build, tệp cấu hình và build wrapper
+# Role of Build Descriptors, Configuration Files, and Build Wrappers
 
-Một dự án Java thường có nhiều tệp nằm ở thư mục gốc và các thư mục con. Một số tệp mô tả dự án cần được build như thế nào, một số tệp cung cấp các giá trị cấu hình, còn build wrapper giúp mọi thành viên sử dụng cùng phiên bản build tool. Hiểu đúng vai trò của từng tệp giúp ta biết nơi cần chỉnh sửa khi thêm dependency, thay đổi task, cấu hình phiên bản Java hoặc xử lý khác biệt giữa máy cá nhân và CI.
+A Java project usually has many files in its root directory and subdirectories. Some files describe how the project should be built, some provide configuration values, and the build wrapper ensures every team member uses the same version of the build tool. Understanding the exact role of each file helps you know where to make edits when adding dependencies, changing tasks, configuring the Java version, or resolving differences between a local machine and CI.
 
-Trong bài này, ta tập trung vào hai hệ sinh thái phổ biến là Gradle và Maven. Cả hai đều dùng cấu hình có thể được quản lý bằng mã nguồn, nhưng tên tệp, cách tổ chức và một số quy ước khác nhau.
+In this lesson, we focus on two popular ecosystems: Gradle and Maven. Both use configuration that can be managed in source control, though their filenames, organization, and conventions differ.
 
-## 1. Phân biệt ba nhóm tệp
+## 1. Distinguishing Three File Groups
 
-Trước tiên, cần tách ba trách nhiệm thường bị nhầm lẫn:
+First, separate three responsibilities that are often confused:
 
-| Nhóm | Câu hỏi mà nhóm tệp trả lời | Ví dụ |
+| Group | Question the File Group Answers | Examples |
 |---|---|---|
-| Tệp mô tả build | Dự án gồm những phần nào, cần plugin/dependency nào, và tạo artifact ra sao? | Gradle `build.gradle` / `build.gradle.kts`; Maven `pom.xml` |
-| Tệp cấu hình | Các giá trị, tùy chọn hoặc môi trường nào ảnh hưởng đến cách build được thực hiện? | Gradle `gradle.properties`, Maven `settings.xml`, `.mvn/maven.config`, `.mvn/jvm.config` |
-| Build wrapper | Dùng phiên bản build tool nào và khởi động nó bằng cách nào trên máy chưa cài build tool toàn cục? | Gradle Wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/`); Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/`) |
+| Build descriptor | What parts does the project consist of, which plugins/dependencies does it need, and how are artifacts produced? | Gradle `build.gradle` / `build.gradle.kts`; Maven `pom.xml` |
+| Configuration file | Which values, options, or environmental settings affect how the build is executed? | Gradle `gradle.properties`, Maven `settings.xml`, `.mvn/maven.config`, `.mvn/jvm.config` |
+| Build wrapper | Which version of the build tool should be used, and how is it launched on machines without a globally installed build tool? | Gradle Wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/`); Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/`) |
 
-Ba nhóm có liên quan nhưng không thay thế nhau. Tệp mô tả build định nghĩa cách dự án được xây dựng; tệp cấu hình điều chỉnh các tham số cho quá trình đó; wrapper chọn và khởi chạy phiên bản Gradle hoặc Maven đã được dự án chỉ định.
+The three groups are related, but they do not replace one another. The build descriptor defines how the project is built; configuration files tune parameters for that process; the wrapper selects and launches the Gradle or Maven version specified by the project.
 
-Ví dụ, thay phiên bản Gradle mà dự án sử dụng thường liên quan đến cấu hình wrapper. Thêm thư viện Java thường liên quan đến tệp mô tả build. Điều chỉnh bộ nhớ của Gradle daemon thường liên quan đến `gradle.properties`. Nếu nhầm ba trách nhiệm này, ta có thể sửa đúng cú pháp nhưng sai tệp nên hành vi không thay đổi như mong đợi.
+For example, changing the Gradle version a project uses typically involves the wrapper configuration. Adding a Java library typically involves the build descriptor. Adjusting the Gradle daemon's memory typically involves `gradle.properties`. If you confuse these three responsibilities, you may edit the right syntax in the wrong file and find that behavior does not change as expected.
 
-## 2. Các tệp thường gặp trong một dự án Gradle
+## 2. Common Files in a Gradle Project
 
-Một dự án Gradle đơn giản có thể có cấu trúc như sau:
+A simple Gradle project may have the following structure:
 
 ```text
 my-java-project/
@@ -39,20 +39,20 @@ my-java-project/
     └── test/java/
 ```
 
-Tên và số lượng tệp có thể khác nhau. Gradle hỗ trợ cả Groovy DSL (`.gradle`) và Kotlin DSL (`.gradle.kts`); một dự án thường chọn một kiểu cho các tệp build của mình.
+The names and number of files can vary. Gradle supports both Groovy DSL (`.gradle`) and Kotlin DSL (`.gradle.kts`); a project typically picks one style for its build files.
 
-### 2.1. `settings.gradle` hoặc `settings.gradle.kts`
+### 2.1. `settings.gradle` or `settings.gradle.kts`
 
-Tệp settings mô tả cấu trúc tổng thể của một Gradle build. Nó được đọc ở giai đoạn khởi tạo (initialization), trước khi Gradle cấu hình từng project.
+The settings file describes the overall structure of a Gradle build. It is read during the initialization phase, before Gradle configures each individual project.
 
-Các trách nhiệm thường gặp gồm:
+Common responsibilities include:
 
-- Đặt tên root project.
-- Khai báo những project con tham gia build nhiều project.
-- Chỉ định cách tìm plugin và dependency ở cấp build khi cần.
-- Cấu hình một số chính sách hoặc hành vi áp dụng cho toàn build.
+- Naming the root project.
+- Declaring subprojects participating in a multi-project build.
+- Specifying how to locate plugins and dependencies at the build level when needed.
+- Configuring certain policies or behaviors that apply to the entire build.
 
-Ví dụ `settings.gradle.kts`:
+Example `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "order-system"
@@ -62,9 +62,9 @@ include(":domain")
 include(":infrastructure")
 ```
 
-Với cấu hình này, Gradle nhận diện một root project tên `order-system` và ba project con. Mỗi project con có thể có thư mục và `build.gradle.kts` riêng.
+With this configuration, Gradle recognizes a root project named `order-system` and three subprojects. Each subproject can have its own directory and `build.gradle.kts`.
 
-Settings cũng có thể khai báo repository tìm plugin:
+Settings can also declare repositories for resolving plugins:
 
 ```kotlin
 pluginManagement {
@@ -75,15 +75,15 @@ pluginManagement {
 }
 ```
 
-Trong các build có quản lý repository dependency tập trung, settings còn có thể dùng `dependencyResolutionManagement` để quy định repository cho các project. Việc đặt repository ở settings hay build script phải nhất quán với chính sách của dự án.
+In builds with centralized dependency repository management, settings can also use `dependencyResolutionManagement` to define repositories for all projects. Whether repositories are placed in settings or build scripts must be consistent with the project's policy.
 
-**Khi nào sửa settings?** Khi thêm/bỏ project con, đổi tên root project hoặc thay đổi cách phân giải plugin/repository ở cấp toàn build. Thêm một thư viện chỉ dùng trong một module thường thuộc trách nhiệm của build file module đó.
+**When should you edit settings?** When adding/removing subprojects, renaming the root project, or changing build-wide plugin/repository resolution. Adding a library used only in a single module typically belongs in that module's build file.
 
-### 2.2. `build.gradle` hoặc `build.gradle.kts`
+### 2.2. `build.gradle` or `build.gradle.kts`
 
-Build file mô tả cách một project được xây dựng. Đây thường là nơi ta nhìn thấy plugin, dependency, cấu hình biên dịch, source set và task.
+The build file describes how a project is built. This is usually where you see plugins, dependencies, compilation settings, source sets, and tasks.
 
-Ví dụ `build.gradle.kts` cho một ứng dụng Java:
+Example `build.gradle.kts` for a Java application:
 
 ```kotlin
 plugins {
@@ -114,24 +114,24 @@ tasks.test {
 }
 ```
 
-Ví dụ này cho biết project áp dụng Java và Application plugin, dùng Maven Central để tìm dependency, khai báo thư viện cho mã nguồn chính và kiểm thử, chọn Java toolchain 21 và cấu hình JUnit Platform cho task test.
+This example shows that the project applies the Java and Application plugins, uses Maven Central to resolve dependencies, declares libraries for main source and testing, selects Java toolchain 21, and configures JUnit Platform for the test task.
 
-Các khối cấu hình quan trọng:
+Important configuration blocks:
 
-- `plugins`: áp dụng plugin bổ sung task và quy ước build, ví dụ Java, Application hoặc Spring Boot.
-- `repositories`: khai báo nơi Gradle tìm dependency.
-- `dependencies`: khai báo thư viện cần cho biên dịch, chạy và kiểm thử.
-- `java`: cấu hình liên quan đến Java, bao gồm toolchain và một số tùy chọn biên dịch.
-- `tasks`: cấu hình task có sẵn hoặc task do plugin cung cấp; cũng có thể đăng ký task mới.
-- `group`, `version`: thông tin nhận diện và phiên bản artifact của project.
+- `plugins`: applies plugins that add build tasks and conventions, such as Java, Application, or Spring Boot.
+- `repositories`: declares where Gradle looks for dependencies.
+- `dependencies`: declares libraries needed for compiling, running, and testing.
+- `java`: Java-related configuration, including toolchain and certain compiler options.
+- `tasks`: configures built-in or plugin-provided tasks; can also register new tasks.
+- `group`, `version`: identification and artifact version metadata for the project.
 
-Trong dự án nhiều module, root `build.gradle(.kts)` có thể chứa cấu hình dùng chung, còn build file trong từng module khai báo phần riêng của module. Không nên đặt dependency của mọi module vào root chỉ vì muốn gom các tệp lại; cấu hình cần phản ánh đúng quyền sở hữu và nhu cầu của từng project.
+In a multi-module project, the root `build.gradle(.kts)` may contain shared configuration, while each module's build file declares module-specific parts. Do not put every module's dependencies into the root just to consolidate files; configuration should accurately reflect each project's ownership and needs.
 
 ### 2.3. `gradle.properties`
 
-`gradle.properties` chứa các Gradle property và tùy chọn ảnh hưởng đến quá trình build. Tệp này thường được dùng để cấu hình Gradle daemon, hiệu năng, chế độ thực thi hoặc một số giá trị build có thể thay đổi theo môi trường.
+`gradle.properties` contains Gradle properties and options that affect the build process. This file is often used to configure the Gradle daemon, performance, execution modes, or build values that may vary by environment.
 
-Ví dụ:
+Example:
 
 ```properties
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
@@ -141,22 +141,22 @@ org.gradle.caching=true
 appVersion=1.4.0
 ```
 
-Một số điểm cần phân biệt:
+Several points to distinguish:
 
-- `org.gradle.jvmargs` cấu hình JVM chạy Gradle daemon. Nó không trực tiếp đặt heap cho ứng dụng Java được build hoặc ứng dụng được chạy bằng một task khác.
-- `org.gradle.parallel` cho phép Gradle thực hiện một số công việc song song khi build và cấu trúc build cho phép.
-- `org.gradle.caching` bật cơ chế build cache; hiệu quả phụ thuộc task có khai báo đầu vào/đầu ra phù hợp và có thể cache hay không.
-- `appVersion` là một Gradle project property tùy biến, có thể được build script đọc nếu dự án sử dụng nó.
+- `org.gradle.jvmargs` configures the JVM running the Gradle daemon. It does not directly set the heap for the Java application being built or an application launched by another task.
+- `org.gradle.parallel` allows Gradle to execute certain work in parallel when the build and build structure permit.
+- `org.gradle.caching` enables the build cache mechanism; effectiveness depends on whether tasks declare appropriate inputs/outputs and are cacheable.
+- `appVersion` is a custom Gradle project property, which can be read by build scripts if the project uses it.
 
-Gradle có thể đọc `gradle.properties` ở cấp project hoặc trong thư mục Gradle user home của người dùng. Giá trị cũng có thể được truyền từ dòng lệnh, ví dụ `-PappVersion=1.5.0`. Khi một property có nhiều nguồn, cần hiểu quy tắc ưu tiên của Gradle thay vì giả định mọi tệp cùng lúc có giá trị cuối cùng.
+Gradle can read `gradle.properties` at the project level or in the user's Gradle user home directory. Values can also be passed on the command line, for example `-PappVersion=1.5.0`. When a property comes from multiple sources, understand Gradle's precedence rules rather than assuming every file applies its value simultaneously.
 
-Không nên lưu mật khẩu, token hoặc khóa truy cập vào `gradle.properties` được commit lên Git. Hãy dùng biến môi trường, secret store của CI hoặc cấu hình cục bộ không được commit theo quy ước của dự án.
+Do not store passwords, tokens, or access keys in a `gradle.properties` file committed to Git. Use environment variables, CI secret stores, or uncommitted local configuration following project conventions.
 
 ### 2.4. `gradle/libs.versions.toml`
 
-Gradle Version Catalog cho phép khai báo tập trung phiên bản plugin và dependency trong tệp TOML, thường đặt tại `gradle/libs.versions.toml`.
+Gradle Version Catalog allows centralized declaration of plugin and dependency versions in a TOML file, typically located at `gradle/libs.versions.toml`.
 
-Ví dụ:
+Example:
 
 ```toml
 [versions]
@@ -170,7 +170,7 @@ guava = { module = "com.google.guava:guava", version.ref = "guava" }
 [plugins]
 ```
 
-Build script có thể tham chiếu catalog qua accessor được Gradle tạo, ví dụ:
+Build scripts can reference the catalog through accessors generated by Gradle, for example:
 
 ```kotlin
 dependencies {
@@ -179,22 +179,22 @@ dependencies {
 }
 ```
 
-Version Catalog giúp tránh lặp lại chuỗi tên và phiên bản dependency ở nhiều module. Nó là nơi quản lý danh mục phiên bản; việc khai báo dependency nào thực sự được một module sử dụng vẫn nằm trong build file hoặc cấu hình tương ứng của module đó.
+A Version Catalog helps avoid repeating dependency names and version strings across multiple modules. It is a place to manage the version catalog; declaring which dependencies a module actually uses still resides in that module's build file or corresponding configuration.
 
-## 3. Gradle Wrapper: dùng cùng phiên bản Gradle
+## 3. Gradle Wrapper: Using the Same Gradle Version
 
-Gradle Wrapper là tập script và tệp hỗ trợ để chạy Gradle theo phiên bản mà dự án đã cấu hình. Thành viên mới không cần tự cài đúng phiên bản Gradle toàn cục trước khi build.
+The Gradle Wrapper is a set of scripts and supporting files for running Gradle at the version configured by the project. New team members do not need to manually install the exact global Gradle version before building.
 
-Các tệp wrapper thường gặp:
+Common wrapper files:
 
-| Tệp | Vai trò |
+| File | Role |
 |---|---|
-| `gradlew` | Script khởi chạy wrapper trên Linux/macOS |
-| `gradlew.bat` | Script khởi chạy wrapper trên Windows |
-| `gradle/wrapper/gradle-wrapper.jar` | Mã khởi động wrapper, tải và gọi Gradle distribution được cấu hình |
-| `gradle/wrapper/gradle-wrapper.properties` | Cấu hình distribution Gradle mà wrapper cần sử dụng |
+| `gradlew` | Wrapper launch script on Linux/macOS |
+| `gradlew.bat` | Wrapper launch script on Windows |
+| `gradle/wrapper/gradle-wrapper.jar` | Wrapper bootstrap code that downloads and invokes the configured Gradle distribution |
+| `gradle/wrapper/gradle-wrapper.properties` | Configuration of the Gradle distribution the wrapper should use |
 
-Ví dụ `gradle-wrapper.properties`:
+Example `gradle-wrapper.properties`:
 
 ```properties
 distributionBase=GRADLE_USER_HOME
@@ -206,9 +206,9 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ```
 
-Thuộc tính quan trọng nhất là `distributionUrl`: nó chỉ ra bản phân phối Gradle wrapper sẽ tải và chạy. Các giá trị còn lại điều khiển nơi lưu distribution, timeout mạng và một số kiểm tra liên quan.
+The most important property is `distributionUrl`: it specifies the Gradle distribution the wrapper will download and run. The remaining values control where the distribution is stored, network timeouts, and related checks.
 
-Khi chạy:
+When running:
 
 ```bash
 # Linux/macOS
@@ -218,36 +218,36 @@ Khi chạy:
 gradlew.bat build
 ```
 
-wrapper kiểm tra distribution đã có trong Gradle user home hay chưa. Nếu chưa, nó tải distribution theo URL, sau đó khởi chạy Gradle bằng phiên bản đó. Những lần chạy tiếp theo thường tái sử dụng distribution đã tải.
+the wrapper checks whether the distribution already exists in Gradle user home. If not, it downloads the distribution from the URL, then launches Gradle using that version. Subsequent runs generally reuse the downloaded distribution.
 
-### Wrapper giải quyết và không giải quyết điều gì?
+### What Does the Wrapper Solve and What Does It Not Solve?
 
-Wrapper giúp thống nhất **phiên bản Gradle** giữa máy lập trình viên và CI. Điều này làm giảm lỗi do mỗi người dùng một bản Gradle khác nhau.
+The wrapper standardizes the **Gradle version** across developer machines and CI. This reduces errors caused by different people using different Gradle versions.
 
-Wrapper không tự bảo đảm mọi thành phần môi trường đều giống nhau:
+The wrapper does not automatically guarantee that all environment components are identical:
 
-- Nó không tự cài đặt hay pin phiên bản JDK mà Gradle cần để chạy.
-- Nó không tự bảo đảm dependency Maven bên ngoài luôn có sẵn hoặc repository luôn truy cập được.
-- Nó không thay thế cấu hình Java toolchain trong build.
-- Nó không bảo đảm hệ điều hành, biến môi trường, quyền truy cập hoặc dịch vụ bên ngoài giống nhau.
+- It does not install or pin the JDK version Gradle needs to run.
+- It does not guarantee that external Maven dependencies are always available or repositories are always reachable.
+- It does not replace Java toolchain configuration in the build.
+- It does not guarantee identical operating systems, environment variables, permissions, or external services.
 
-Vì vậy, một build ổn định thường kết hợp wrapper với Java toolchain, dependency được khai báo rõ ràng và cấu hình CI nhất quán.
+Therefore, a reliable build typically combines the wrapper with a Java toolchain, explicitly declared dependencies, and consistent CI configuration.
 
-### Cập nhật phiên bản Gradle Wrapper
+### Updating the Gradle Wrapper Version
 
-Khi dự án chủ động nâng cấp Gradle, có thể cập nhật wrapper bằng task `wrapper`:
+When the project intentionally upgrades Gradle, the wrapper can be updated using the `wrapper` task:
 
 ```bash
 ./gradlew wrapper --gradle-version 8.5
 ```
 
-Sau khi cập nhật, cần kiểm tra các tệp wrapper thay đổi, xác nhận `distributionUrl` trỏ đúng phiên bản mong muốn và build bằng wrapper mới. Nên commit cả script wrapper, wrapper JAR và tệp properties do dự án quản lý vào hệ thống kiểm soát phiên bản.
+After updating, inspect the changed wrapper files, verify that `distributionUrl` points to the desired version, and run a build using the new wrapper. Commit the wrapper scripts, wrapper JAR, and properties file managed by the project into version control.
 
-Nếu dự án sử dụng checksum cho Gradle distribution, cần cập nhật checksum tương ứng khi thay distribution. Không nên bỏ qua kiểm tra tính toàn vẹn chỉ để làm build chạy qua.
+If the project uses checksums for the Gradle distribution, update the corresponding checksum when changing distributions. Do not disable integrity checks just to get a build to pass.
 
-## 4. Các tệp thường gặp trong một dự án Maven
+## 4. Common Files in a Maven Project
 
-Một dự án Maven đơn giản thường có cấu trúc như sau:
+A simple Maven project typically has the following structure:
 
 ```text
 my-maven-project/
@@ -255,9 +255,9 @@ my-maven-project/
 ├── .mvn/
 │   ├── wrapper/
 │   │   ├── maven-wrapper.properties
-│   │   └── maven-wrapper.jar        # tùy kiểu wrapper
-│   ├── maven.config                 # tùy chọn
-│   └── jvm.config                   # tùy chọn
+│   │   └── maven-wrapper.jar        # depending on wrapper type
+│   ├── maven.config                 # optional
+│   └── jvm.config                   # optional
 ├── mvnw
 ├── mvnw.cmd
 └── src/
@@ -266,13 +266,13 @@ my-maven-project/
     └── test/java/
 ```
 
-Maven dùng Project Object Model (POM) để mô tả dự án. Các cấu hình người dùng/máy thường nằm ngoài POM.
+Maven uses a Project Object Model (POM) to describe the project. User/machine-level configurations typically live outside the POM.
 
 ### 4.1. `pom.xml`
 
-`pom.xml` là tệp mô tả chính của một Maven project. Nó chứa thông tin nhận diện project, quan hệ kế thừa/module, dependency, plugin và cấu hình build.
+`pom.xml` is the primary descriptor file of a Maven project. It contains project identification, inheritance/module relationships, dependencies, plugins, and build configuration.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -316,23 +316,23 @@ Ví dụ rút gọn:
 </project>
 ```
 
-Các thành phần quan trọng:
+Important elements:
 
-- `groupId`, `artifactId`, `version`: tọa độ định danh artifact Maven.
-- `packaging`: loại artifact được tạo, ví dụ `jar` hoặc `pom`.
-- `properties`: các giá trị có thể được tái sử dụng trong POM.
-- `dependencies`: thư viện project cần sử dụng, kèm scope như `compile`, `runtime`, `test` hoặc `provided`.
-- `build/plugins`: plugin thực hiện các bước build như compile, test, đóng gói hoặc kiểm tra.
-- `modules`: khai báo các module con trong một Maven reactor build.
-- `parent`: kế thừa cấu hình từ một POM cha.
+- `groupId`, `artifactId`, `version`: coordinates identifying the Maven artifact.
+- `packaging`: type of artifact produced, such as `jar` or `pom`.
+- `properties`: reusable values within the POM.
+- `dependencies`: libraries the project needs, along with scopes such as `compile`, `runtime`, `test`, or `provided`.
+- `build/plugins`: plugins performing build steps such as compiling, testing, packaging, or verification.
+- `modules`: declares child modules in a Maven reactor build.
+- `parent`: inherits configuration from a parent POM.
 
-Một POM có thể dài hơn đáng kể khi dự án cần cấu hình plugin, profile, quản lý dependency hoặc nhiều module. Không phải mọi giá trị đều phải lặp lại ở từng module: parent POM và `dependencyManagement`/`pluginManagement` có thể cung cấp cấu hình dùng chung.
+A POM can grow significantly longer when a project configures plugins, profiles, dependency management, or multiple modules. Not every value has to be repeated in each module: a parent POM and `dependencyManagement`/`pluginManagement` can provide shared configuration.
 
-### 4.2. Phân biệt `dependencies` và `dependencyManagement`
+### 4.2. Distinguishing `dependencies` and `dependencyManagement`
 
-Trong Maven, `dependencies` khai báo thư viện mà project thực sự sử dụng. `dependencyManagement` ở POM cha hoặc POM hiện tại quản lý phiên bản và cấu hình mặc định cho dependency khi các module khai báo sử dụng chúng.
+In Maven, `dependencies` declares libraries that the project actually uses. `dependencyManagement` in a parent POM or the current POM manages default versions and configurations for dependencies when modules declare that they use them.
 
-Ví dụ POM cha:
+Example parent POM:
 
 ```xml
 <dependencyManagement>
@@ -347,7 +347,7 @@ Ví dụ POM cha:
 </dependencyManagement>
 ```
 
-Module con muốn sử dụng thư viện vẫn cần khai báo dependency:
+A child module wanting to use the library still needs to declare the dependency:
 
 ```xml
 <dependencies>
@@ -358,28 +358,28 @@ Module con muốn sử dụng thư viện vẫn cần khai báo dependency:
 </dependencies>
 ```
 
-Khai báo trong `dependencyManagement` không tự đưa dependency vào mọi module. Nó cung cấp quy tắc quản lý để module dùng dependency có thể kế thừa phiên bản và thuộc tính đã định nghĩa.
+Declaring an item in `dependencyManagement` does not automatically add the dependency to every module. It provides management rules so that modules using that dependency can inherit the defined version and attributes.
 
-Tương tự, `pluginManagement` quản lý cấu hình mặc định cho plugin; plugin thường cần được khai báo trong phần `build/plugins` để được áp dụng vào build theo cách dự án mong muốn.
+Similarly, `pluginManagement` manages default plugin configurations; plugins typically still need to be declared under `build/plugins` to be applied to the build as the project intends.
 
 ### 4.3. `settings.xml`
 
-Maven `settings.xml` chứa cấu hình cho môi trường người dùng hoặc cài đặt Maven, ví dụ:
+Maven's `settings.xml` contains configuration for the user environment or Maven installation, for example:
 
-- Địa chỉ mirror thay thế repository.
-- Thông tin xác thực để truy cập repository riêng.
-- Proxy mạng.
-- Vị trí local repository.
-- Profile cấu hình dành cho môi trường người dùng.
+- Mirror URLs replacing repositories.
+- Credentials for accessing private repositories.
+- Network proxies.
+- Location of the local repository.
+- Configuration profiles for the user environment.
 
-Tệp thường nằm ở một trong hai vị trí:
+The file is usually located in one of two places:
 
 ```text
-${maven.home}/conf/settings.xml       # cấu hình ở cấp Maven installation
-${user.home}/.m2/settings.xml         # cấu hình người dùng
+${maven.home}/conf/settings.xml       # Maven installation-level configuration
+${user.home}/.m2/settings.xml         # user-level configuration
 ```
 
-Ví dụ cấu hình mirror:
+Example mirror configuration:
 
 ```xml
 <settings>
@@ -393,19 +393,19 @@ Ví dụ cấu hình mirror:
 </settings>
 ```
 
-`settings.xml` không phải nơi thay thế `pom.xml`. POM mô tả project và dependency mà project cần; settings điều chỉnh cách Maven của người dùng/máy truy cập repository và thực thi trong môi trường đó.
+`settings.xml` is not a replacement for `pom.xml`. The POM describes the project and the dependencies the project requires; settings adjust how the user's/machine's Maven accesses repositories and executes in that environment.
 
-Không commit mật khẩu hoặc token vào POM hay settings dùng chung. Thông tin xác thực nên được cung cấp bằng cơ chế an toàn của máy/CI; khi cấu hình `<server>`, giá trị `<id>` phải khớp với repository hoặc mirror tương ứng.
+Do not commit passwords or tokens into shared POMs or settings files. Credentials should be provided through secure machine/CI mechanisms; when configuring `<server>`, the `<id>` value must match the corresponding repository or mirror.
 
-### 4.4. Các tệp tùy chọn trong `.mvn/`
+### 4.4. Optional Files in `.mvn/`
 
-Maven hỗ trợ một số tệp cấu hình bổ sung trong thư mục `.mvn/` ở root dự án:
+Maven supports several additional configuration files in the `.mvn/` directory at the project root:
 
-- `maven.config`: chứa các tùy chọn dòng lệnh Maven mặc định cho build của dự án.
-- `jvm.config`: chứa các tùy chọn JVM dùng khi khởi chạy Maven, ví dụ giới hạn bộ nhớ hoặc encoding.
-- `wrapper/`: chứa cấu hình và các tệp hỗ trợ Maven Wrapper.
+- `maven.config`: contains default Maven command-line options for the project's build.
+- `jvm.config`: contains JVM options used when launching Maven, such as memory limits or encoding.
+- `wrapper/`: contains configuration and supporting files for the Maven Wrapper.
 
-Ví dụ `.mvn/jvm.config`:
+Example `.mvn/jvm.config`:
 
 ```text
 -Xms256m
@@ -413,31 +413,31 @@ Ví dụ `.mvn/jvm.config`:
 -Dfile.encoding=UTF-8
 ```
 
-Các tùy chọn trong `jvm.config` tác động đến JVM chạy Maven. Chúng không tự cấu hình heap cho ứng dụng được tạo ra từ Maven.
+Options in `jvm.config` affect the JVM running Maven. They do not automatically configure the heap for the application produced by Maven.
 
-## 5. Maven Wrapper: dùng Maven theo phiên bản của dự án
+## 5. Maven Wrapper: Using the Project's Maven Version
 
-Maven Wrapper có mục tiêu tương tự Gradle Wrapper: cho phép khởi chạy Maven theo phiên bản đã khai báo trong dự án mà không cần người dùng tự cài đúng phiên bản Maven toàn cục.
+The Maven Wrapper has a similar goal to the Gradle Wrapper: allowing Maven to be launched at the version declared in the project without requiring users to install the exact Maven version globally.
 
-Các tệp thường gặp:
+Common files:
 
-| Tệp | Vai trò |
+| File | Role |
 |---|---|
-| `mvnw` | Script khởi chạy trên Linux/macOS |
-| `mvnw.cmd` | Script khởi chạy trên Windows |
-| `.mvn/wrapper/maven-wrapper.properties` | Khai báo Maven distribution và một số tùy chọn wrapper |
-| `.mvn/wrapper/maven-wrapper.jar` | Thành phần hỗ trợ wrapper ở một số kiểu phân phối; không phải mọi kiểu wrapper đều dùng cùng tập tệp |
+| `mvnw` | Launch script on Linux/macOS |
+| `mvnw.cmd` | Launch script on Windows |
+| `.mvn/wrapper/maven-wrapper.properties` | Declares the Maven distribution and certain wrapper options |
+| `.mvn/wrapper/maven-wrapper.jar` | Wrapper supporting component in some distribution types; not every wrapper type uses the same set of files |
 
-Ví dụ `maven-wrapper.properties`:
+Example `maven-wrapper.properties`:
 
 ```properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 wrapperUrl=https://repo.maven.apache.org/maven2/org/apache/maven/wrapper/maven-wrapper/3.3.2/maven-wrapper-3.3.2.jar
 ```
 
-Tập thuộc tính cụ thể có thể khác theo phiên bản và kiểu Maven Wrapper được tạo. `distributionUrl` chỉ định Maven distribution mà wrapper sẽ sử dụng. Wrapper có thể tải distribution khi cần rồi chạy lệnh với phiên bản đó.
+The exact set of properties can vary depending on the version and type of Maven Wrapper generated. `distributionUrl` specifies the Maven distribution the wrapper will use. The wrapper can download the distribution when needed and run commands with that version.
 
-Chạy build:
+Running the build:
 
 ```bash
 # Linux/macOS
@@ -447,81 +447,81 @@ Chạy build:
 mvnw.cmd clean verify
 ```
 
-Khi thêm Maven Wrapper vào một dự án hoặc nâng phiên bản Maven, cần dùng cách tạo/cập nhật wrapper phù hợp với phiên bản Maven Wrapper của dự án, sau đó kiểm tra các script và tệp cấu hình được sinh ra. Hãy commit những tệp wrapper mà dự án sử dụng để mọi máy và CI có thể gọi cùng một entry point.
+When adding the Maven Wrapper to a project or upgrading the Maven version, use the wrapper generation/update method appropriate for the project's Maven Wrapper version, then inspect the generated scripts and configuration files. Commit the wrapper files used by the project so every machine and CI can invoke the same entry point.
 
-Maven Wrapper cũng không tự pin JDK. Phiên bản Maven và phiên bản Java chạy Maven là hai yếu tố riêng; dự án vẫn cần quy định và kiểm tra JDK phù hợp.
+The Maven Wrapper also does not pin the JDK automatically. The Maven version and the Java version running Maven are two separate factors; the project still needs to specify and verify a suitable JDK.
 
-## 6. Theo dõi một lần build từ lệnh đến artifact
+## 6. Tracing a Build from Command to Artifact
 
-Khi chạy build bằng wrapper, có thể lần theo các bước khái quát sau:
+When running a build via a wrapper, you can trace the high-level steps as follows:
 
 ```text
-Người dùng / CI
+User / CI
       |
       v
-gradlew hoặc mvnw
+gradlew or mvnw
       |
       v
-Đọc cấu hình wrapper
+Read wrapper configuration
       |
       v
-Chọn / tải đúng Gradle hoặc Maven distribution
+Select / download the right Gradle or Maven distribution
       |
       v
-Khởi chạy build tool bằng một JDK phù hợp
+Launch the build tool with a suitable JDK
       |
       v
-Đọc settings và build descriptor
+Read settings and build descriptor
       |
       v
-Phân giải plugin, dependency và cấu hình task/phase
+Resolve plugins, dependencies, and configure tasks/phases
       |
       v
-Biên dịch -> kiểm thử -> đóng gói
+Compile -> Test -> Package
       |
       v
-Artifact trong thư mục build hoặc target
+Artifacts in build or target directory
 ```
 
-Sơ đồ là mô hình khái quát. Gradle có các giai đoạn initialization, configuration và execution; Maven thực thi lifecycle phase cùng các goal của plugin. Tuy tên gọi khác nhau, cả hai đều cần đọc mô tả dự án và cấu hình trước khi thực hiện các bước tạo artifact.
+This diagram is a conceptual model. Gradle has initialization, configuration, and execution phases; Maven executes lifecycle phases along with plugin goals. Despite different terminology, both must read the project descriptor and configuration before executing the steps that produce artifacts.
 
-Một lệnh wrapper đơn giản:
+A simple wrapper command:
 
 ```bash
 ./gradlew clean build
 ```
 
-hoặc:
+or:
 
 ```bash
 ./mvnw clean verify
 ```
 
-cho phép người dùng bắt đầu build bằng phiên bản tool mà dự án đã chọn. `clean`, `build` và `verify` có ý nghĩa theo lifecycle/task model của từng hệ sinh thái; không nên mặc định hai lệnh trên thực hiện chính xác cùng một tập bước.
+allows the user to start the build with the tool version selected by the project. `clean`, `build`, and `verify` have meanings defined by each ecosystem's lifecycle/task model; do not assume the two commands perform the exact same set of steps.
 
-## 7. Dự án nhiều module: cấu hình ở cấp root và cấp module
+## 7. Multi-Module Projects: Root-Level vs. Module-Level Configuration
 
-Khi dự án có nhiều module, cần nhận diện phạm vi của từng tệp.
+When a project has multiple modules, identify the scope of each file.
 
-Với Gradle:
+With Gradle:
 
 ```text
 root/
-├── settings.gradle.kts          # khai báo các project tham gia build
-├── build.gradle.kts             # cấu hình dùng chung ở root nếu cần
-├── gradle.properties            # Gradle properties của build
+├── settings.gradle.kts          # declares projects participating in the build
+├── build.gradle.kts             # shared configuration at root if needed
+├── gradle.properties            # Gradle properties for the build
 ├── gradlew
 ├── gradlew.bat
-├── gradle/wrapper/               # phiên bản Gradle Wrapper
+├── gradle/wrapper/              # Gradle Wrapper version
 ├── api/
-│   └── build.gradle.kts         # cấu hình riêng của api
+│   └── build.gradle.kts         # configuration specific to api
 └── domain/
-    └── build.gradle.kts         # cấu hình riêng của domain
+    └── build.gradle.kts         # configuration specific to domain
 ```
 
-`settings.gradle.kts` quyết định project nào tham gia build. Build file root có thể áp dụng quy tắc chung; build file module mô tả plugin, dependency và task riêng của module. Một module không được tham gia build chỉ vì thư mục của nó tồn tại; trong multi-project Gradle, nó cần được include trong settings.
+`settings.gradle.kts` determines which projects participate in the build. The root build file can apply shared rules; a module's build file describes that module's specific plugins, dependencies, and tasks. A module does not participate in a build simply because its directory exists; in a Gradle multi-project build, it must be included in settings.
 
-Với Maven, root aggregator POM có thể khai báo:
+With Maven, a root aggregator POM can declare:
 
 ```xml
 <packaging>pom</packaging>
@@ -532,81 +532,81 @@ Với Maven, root aggregator POM có thể khai báo:
 </modules>
 ```
 
-Mỗi module thường có POM riêng. Root POM có thể vừa là aggregator (gom module vào reactor build), vừa là parent (cung cấp cấu hình được kế thừa), nhưng hai khái niệm này khác nhau. Một POM có thể làm một vai trò hoặc cả hai tùy cấu trúc dự án.
+Each module usually has its own POM. The root POM can act as both an aggregator (bringing modules into a reactor build) and a parent (providing inherited configuration), though these two concepts are distinct. A POM may serve one role or both depending on project structure.
 
-Khi sửa cấu hình, hãy xác định thay đổi thuộc toàn build, một nhóm module hay một module cụ thể. Đặt cấu hình ở đúng phạm vi giúp tránh làm các module không liên quan thay đổi hành vi.
+When editing configuration, determine whether the change applies to the entire build, a group of modules, or a specific module. Placing configuration at the right scope prevents unrelated modules from changing behavior.
 
-## 8. Cấu hình phiên bản Java và phiên bản build tool
+## 8. Java Version Configuration and Build Tool Version
 
-Đây là hai loại phiên bản thường bị nhầm:
+These are two types of versions that are frequently confused:
 
-**Phiên bản build tool** là phiên bản Gradle hoặc Maven mà wrapper khởi chạy. Gradle Wrapper lưu URL distribution trong `gradle-wrapper.properties`; Maven Wrapper lưu URL Maven distribution trong `maven-wrapper.properties`.
+**Build tool version** is the version of Gradle or Maven launched by the wrapper. The Gradle Wrapper stores the distribution URL in `gradle-wrapper.properties`; the Maven Wrapper stores the Maven distribution URL in `maven-wrapper.properties`.
 
-**Phiên bản Java** liên quan đến JVM chạy build tool và phiên bản Java mà mã nguồn được biên dịch/nhắm tới. Ví dụ với Gradle, Java toolchain có thể chọn compiler JDK cho task Java; với Maven, compiler plugin có thể cấu hình `release`. Build tool cũng có yêu cầu JDK tối thiểu riêng cho phiên bản của nó.
+**Java version** relates to the JVM running the build tool and the Java version that source code is compiled with/targeted for. For example, in Gradle, a Java toolchain can select the compiler JDK for Java tasks; in Maven, the compiler plugin can configure `release`. Build tools also have their own minimum JDK requirements for their version.
 
-Vì vậy, khi thấy thông báo lỗi tương thích, hãy xác định lỗi đang nói về:
+Therefore, when you see a compatibility error message, determine whether the error is saying:
 
-- JDK hiện tại không đủ mới để chạy Gradle/Maven.
-- Compiler đang dùng không hỗ trợ tùy chọn hoặc ngôn ngữ mục tiêu.
-- Bytecode được tạo bởi JDK mới hơn runtime mà ứng dụng đang dùng.
-- Plugin hoặc dependency yêu cầu một phiên bản Java khác.
+- The current JDK is not new enough to run Gradle/Maven.
+- The compiler in use does not support the target option or language level.
+- Bytecode was produced by a newer JDK than the runtime the application uses.
+- A plugin or dependency requires a different Java version.
 
-Chỉ thay `distributionUrl` của wrapper không tự giải quyết được mọi vấn đề liên quan đến JDK hoặc bytecode.
+Changing only the wrapper's `distributionUrl` will not automatically resolve every JDK- or bytecode-related issue.
 
-## 9. Quy ước quản lý các tệp build trong Git
+## 9. Conventions for Tracking Build Files in Git
 
-Thông thường, những tệp mô tả build và wrapper là một phần của mã nguồn dự án và nên được commit:
+Typically, build descriptors and wrappers are part of the project source and should be committed:
 
-- Gradle: `settings.gradle(.kts)`, `build.gradle(.kts)`, `gradle.properties` dùng chung, version catalog, wrapper scripts, wrapper JAR và wrapper properties.
-- Maven: `pom.xml`, các tệp `.mvn/` dùng chung và wrapper scripts/tệp hỗ trợ được dự án sử dụng.
+- Gradle: `settings.gradle(.kts)`, `build.gradle(.kts)`, shared `gradle.properties`, version catalog, wrapper scripts, wrapper JAR, and wrapper properties.
+- Maven: `pom.xml`, shared `.mvn/` files, and wrapper scripts/supporting files used by the project.
 
-Những đầu ra build có thể tái tạo như `build/` của Gradle hoặc `target/` của Maven thường không cần commit, trừ khi dự án có một quy ước đặc biệt.
+Reproducible build outputs such as Gradle's `build/` or Maven's `target/` generally do not need to be committed, unless the project has a special convention.
 
-Các tệp cấu hình cá nhân hoặc chứa thông tin nhạy cảm thường không được commit. Ví dụ, `~/.m2/settings.xml` thuộc môi trường người dùng; nó có thể chứa thông tin xác thực hoặc mirror nội bộ. Tương tự, cấu hình local và secret của CI cần được quản lý riêng.
+Personal configuration files or files containing sensitive data generally should not be committed. For example, `~/.m2/settings.xml` belongs to the user environment; it may contain credentials or internal mirrors. Likewise, local config and CI secrets must be managed separately.
 
-Wrapper script và wrapper JAR là thành phần có ảnh hưởng đến mã được thực thi trên máy build. Nên lấy chúng từ nguồn tin cậy, xem xét thay đổi khi nâng cấp và dùng checksum/verification phù hợp khi dự án hỗ trợ. Không nên chấp nhận thay đổi wrapper không rõ nguồn gốc chỉ vì build đang yêu cầu cập nhật.
+Wrapper scripts and wrapper JARs are components that affect code executed on build machines. Obtain them from trusted sources, review changes during upgrades, and use checksum/verification when supported by the project. Do not accept wrapper changes from unknown origins just because a build prompts for an update.
 
-## 10. Cách xác định đúng tệp cần sửa
+## 10. How to Identify the Right File to Edit
 
-Khi cần thay đổi một phần của build, có thể bắt đầu bằng cách xác định mục tiêu:
+When you need to change a part of the build, you can start by identifying the goal:
 
-| Nhu cầu | Tệp hoặc vị trí thường cần xem |
+| Need | File or Location Usually Inspected |
 |---|---|
-| Thêm dependency cho một Gradle module | `build.gradle(.kts)` của module hoặc catalog cùng build file sử dụng alias |
-| Thêm/bỏ Gradle subproject | `settings.gradle(.kts)` |
-| Đổi phiên bản Gradle | `gradle/wrapper/gradle-wrapper.properties` và các tệp wrapper được cập nhật |
-| Điều chỉnh JVM chạy Gradle daemon | `gradle.properties` hoặc cấu hình tương ứng của môi trường |
-| Quản lý phiên bản dependency tập trung trong Gradle | `gradle/libs.versions.toml` nếu dự án sử dụng Version Catalog |
-| Thêm dependency cho Maven project | `pom.xml` của project cần dependency |
-| Quản lý phiên bản dependency dùng chung giữa Maven modules | `dependencyManagement` trong parent/aggregator POM phù hợp |
-| Đổi phiên bản Maven Wrapper | `.mvn/wrapper/maven-wrapper.properties` và các tệp wrapper liên quan |
-| Cấu hình mirror hoặc thông tin xác thực Maven | `settings.xml` ở môi trường Maven/user/CI |
-| Điều chỉnh JVM chạy Maven | `.mvn/jvm.config` hoặc cấu hình môi trường tương ứng |
+| Add a dependency for a Gradle module | Module's `build.gradle(.kts)` or catalog alongside the build file using an alias |
+| Add/remove a Gradle subproject | `settings.gradle(.kts)` |
+| Change the Gradle version | `gradle/wrapper/gradle-wrapper.properties` and updated wrapper files |
+| Tune the JVM running the Gradle daemon | `gradle.properties` or corresponding environment configuration |
+| Centrally manage dependency versions in Gradle | `gradle/libs.versions.toml` if the project uses Version Catalog |
+| Add a dependency for a Maven project | `pom.xml` of the project needing the dependency |
+| Manage shared dependency versions across Maven modules | `dependencyManagement` in the appropriate parent/aggregator POM |
+| Change the Maven Wrapper version | `.mvn/wrapper/maven-wrapper.properties` and related wrapper files |
+| Configure Maven mirrors or credentials | `settings.xml` in the Maven/user/CI environment |
+| Tune the JVM running Maven | `.mvn/jvm.config` or corresponding environment configuration |
 
-Sau khi sửa, hãy chạy build bằng wrapper của dự án để xác nhận cấu hình thực sự được áp dụng. Nếu lỗi chỉ xảy ra trên CI hoặc một máy cụ thể, hãy so sánh JDK, biến môi trường, quyền truy cập repository và cấu hình người dùng trước khi kết luận POM/build script sai.
+After editing, run the build using the project's wrapper to verify the configuration actually took effect. If an error occurs only in CI or on a specific machine, compare the JDK, environment variables, repository access permissions, and user configuration before concluding the POM/build script is wrong.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Mistakes
 
-**Nhầm build file với wrapper properties.** Build file mô tả project cần làm gì; wrapper properties chọn phiên bản build tool. Thêm dependency vào wrapper properties sẽ không làm dependency xuất hiện trong project.
+**Confusing the build file with wrapper properties.** The build file describes what the project needs to do; wrapper properties select the build tool version. Adding a dependency to wrapper properties will not add that dependency to the project.
 
-**Nhầm wrapper với JDK toolchain.** Wrapper chọn Gradle/Maven. Toolchain hoặc cấu hình compiler xác định Java dùng để biên dịch. Cả hai có thể cần được cấu hình để build nhất quán.
+**Confusing the wrapper with the JDK toolchain.** The wrapper selects Gradle/Maven. The toolchain or compiler configuration specifies the Java used for compilation. Both may need to be configured for a consistent build.
 
-**Nhầm Gradle `settings.gradle` với `build.gradle`.** Settings xác định cấu trúc và chính sách cấp build; build file cấu hình project và task. Thêm một module vào thư mục nhưng không include trong settings sẽ không tự động khiến Gradle build nó.
+**Confusing Gradle `settings.gradle` with `build.gradle`.** Settings define build-level structure and policies; build files configure projects and tasks. Adding a module directory without including it in settings will not automatically make Gradle build it.
 
-**Nhầm Maven `settings.xml` với `pom.xml`.** POM mô tả project; settings điều chỉnh môi trường Maven của người dùng/máy. Dependency của ứng dụng thuộc POM, còn thông tin đăng nhập repository thuộc cấu hình an toàn của môi trường.
+**Confusing Maven `settings.xml` with `pom.xml`.** The POM describes the project; settings adjust the user's/machine's Maven environment. Application dependencies belong in the POM, whereas repository credentials belong in secure environment configuration.
 
-**Cho rằng có wrapper là build sẽ luôn chạy offline.** Wrapper có thể cần tải build tool distribution; dependency và plugin cũng có thể cần tải. Chỉ khi distribution và các dependency cần thiết đã được cache đầy đủ thì build mới có thể chạy offline.
+**Assuming having a wrapper means the build will always run offline.** The wrapper may need to download the build tool distribution; dependencies and plugins may also need to be downloaded. Only when the distribution and required dependencies are fully cached can a build run offline.
 
-**Commit secret trong tệp cấu hình dùng chung.** Những giá trị nhạy cảm phải đi qua secret management hoặc biến môi trường, không đưa vào build file hay tệp cấu hình được chia sẻ công khai.
+**Committing secrets in shared configuration files.** Sensitive values must go through secret management or environment variables, never into build files or publicly shared configuration files.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- Tệp mô tả build định nghĩa cấu trúc project, plugin, dependency, task hoặc lifecycle cần thực hiện.
-- Tệp cấu hình cung cấp giá trị và tùy chọn ảnh hưởng đến build, có thể ở phạm vi project, người dùng hoặc môi trường.
-- Build wrapper cung cấp entry point để mọi người và CI sử dụng cùng phiên bản Gradle/Maven đã được dự án chọn.
-- Gradle thường dùng `settings.gradle(.kts)`, `build.gradle(.kts)`, `gradle.properties`, version catalog và `gradle/wrapper/`.
-- Maven thường dùng `pom.xml`, `settings.xml`, các tệp tùy chọn trong `.mvn/` và `.mvn/wrapper/`.
-- Wrapper pin phiên bản build tool; cấu hình JDK/toolchain và phiên bản bytecode là trách nhiệm riêng cần được xác định rõ.
-- Hãy sửa tệp đúng phạm vi, không commit secret, và xác nhận thay đổi bằng lệnh wrapper của dự án.
+- Build descriptors define project structure, plugins, dependencies, tasks, or lifecycles to execute.
+- Configuration files supply values and options affecting the build, scoped at the project, user, or environment level.
+- Build wrappers provide an entry point so everyone and CI use the same Gradle/Maven version chosen by the project.
+- Gradle commonly uses `settings.gradle(.kts)`, `build.gradle(.kts)`, `gradle.properties`, version catalogs, and `gradle/wrapper/`.
+- Maven commonly uses `pom.xml`, `settings.xml`, optional files in `.mvn/`, and `.mvn/wrapper/`.
+- Wrappers pin the build tool version; JDK/toolchain and bytecode version configuration are separate responsibilities that must be clearly specified.
+- Edit files at the right scope, never commit secrets, and verify changes using the project's wrapper command.
 
-Khi mở một dự án Java mới, hãy tìm build file trước để hiểu project được tạo ra như thế nào, xem settings để biết cấu trúc module, kiểm tra tệp cấu hình để hiểu các tham số môi trường, rồi đọc wrapper properties để biết build tool nào sẽ được sử dụng. Trình tự đó giúp ta hình thành bức tranh rõ ràng về cấu trúc build trước khi thay đổi nó.
+When opening a new Java project, look at the build file first to understand how the project is built, check settings to see the module structure, inspect configuration files to understand environmental parameters, and read wrapper properties to see which build tool version will be used. That sequence gives you a clear picture of the build structure before modifying it.

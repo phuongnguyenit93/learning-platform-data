@@ -1,50 +1,50 @@
-# Geo Tile Grid, Geo Hash Grid và mức chi tiết bản đồ
+# Geo Tile Grid, Geo Hash Grid, and Map Detail Levels
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and context
 
-Bài thuộc chương **Dữ liệu địa lý** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Một ứng dụng bản đồ thường cần gom hàng nghìn hoặc hàng triệu vị trí thành các ô lưới để hiển thị mật độ cửa hàng, đơn hàng, chuyến xe, sự kiện hoặc điểm quan tâm. Nếu gửi từng điểm lên trình duyệt ở mức zoom toàn thành phố, bản đồ sẽ nặng, chồng lấn marker và khó đọc.
+This lesson belongs to the **Geospatial Data** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. A mapping application often needs to group thousands or millions of locations into grid cells to visualize the density of stores, orders, trips, events, or points of interest. Sending every individual point to the browser at a city-wide zoom level makes the map sluggish, clutters markers, and reduces readability.
 
-Elasticsearch cung cấp các bucket aggregation dạng lưới cho field địa lý kiểu geo_point. Hai loại quan trọng là **geotile_grid** và **geohash_grid**:
+Elasticsearch provides grid-based bucket aggregations for `geo_point` fields. Two key types are **`geotile_grid`** and **`geohash_grid`**:
 
-- geotile_grid chia bản đồ theo lưới tile Web Mercator, tương thích trực tiếp với hệ sinh thái bản đồ dạng XYZ/slippy map.
-- geohash_grid nhóm điểm theo tiền tố geohash, một mã không gian dạng chuỗi có cấu trúc phân cấp.
-- Cả hai trả về bucket cùng doc_count để ứng dụng tô màu, tạo heatmap hoặc biểu diễn cụm điểm.
+- `geotile_grid` partitions the map according to Web Mercator tiles, directly compatible with XYZ/slippy map ecosystems.
+- `geohash_grid` groups points by geohash prefix, a hierarchical string-based spatial encoding.
+- Both return buckets with `doc_count` so applications can color cells, generate heatmaps, or render clusters.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách một vị trí được ánh xạ vào tile hoặc geohash cell.
-2. Chọn geotile_grid hay geohash_grid theo hệ thống bản đồ và cách lưu khóa.
-3. Chọn precision theo zoom level, diện tích địa lý và mật độ dữ liệu.
-4. Dùng bounds, query filter, size và shard_size để giới hạn kết quả.
-5. Đọc bucket key và chuyển nó thành hình học hiển thị trên bản đồ.
-6. Hiểu doc_count, multi-valued geo_point, geo_shape và các giới hạn của bucket count.
-7. Kết hợp grid aggregation với metric sub-aggregation.
-8. Thiết kế API bản đồ có lọc thời gian, trạng thái, tenant và viewport.
-9. Tích hợp truy vấn vào Java/Spring Boot.
-10. Tối ưu số bucket, latency, memory và độ ổn định khi người dùng zoom/pan.
+1. Explain how a location is mapped into a tile or geohash cell.
+2. Choose `geotile_grid` or `geohash_grid` based on the mapping system and key storage approach.
+3. Choose `precision` according to zoom level, geographic area, and data density.
+4. Use `bounds`, query filters, `size`, and `shard_size` to limit results.
+5. Read bucket keys and convert them into geometries rendered on a map.
+6. Understand `doc_count`, multi-valued `geo_point`, `geo_shape`, and bucket count limits.
+7. Combine grid aggregations with metric sub-aggregations.
+8. Design map APIs supporting time, status, tenant, and viewport filtering.
+9. Integrate queries into Java/Spring Boot.
+10. Optimize bucket counts, latency, memory, and stability when users zoom and pan.
 
-> **Nguyên tắc:** Grid aggregation là cách gom các document theo ô không gian để hiển thị ở một mức chi tiết nhất định. Precision càng cao thì ô càng nhỏ và số bucket tiềm năng càng lớn. Chọn precision theo zoom và ngân sách truy vấn, không chọn mức cao nhất cho mọi request.
+> **Principle:** Grid aggregation is a way to group documents into spatial cells for display at a given level of detail. Higher precision produces smaller cells and more potential buckets. Choose precision based on zoom and query budget, not the highest level for every request.
 
-## 2. Từ tọa độ đến ô lưới
+## 2. From coordinates to grid cells
 
-Một document thường có field geo_point chứa tọa độ latitude/longitude. Khi chạy grid aggregation, Elasticsearch ánh xạ mỗi điểm vào một cell theo quy tắc của grid. Cả geotile_grid và geohash_grid cũng hỗ trợ field geo_shape; khi dùng shape, một hình có thể giao với nhiều cell và được tính vào từng cell giao nhau.
+A document typically has a `geo_point` field holding latitude/longitude coordinates. When running a grid aggregation, Elasticsearch maps each point to a cell according to the grid rules. Both `geotile_grid` and `geohash_grid` also support `geo_shape` fields; when using shapes, a single shape can intersect multiple cells and is counted in each intersecting cell.
 
 ~~~mermaid
 flowchart TD
-    DOC["Documents có geo_point / geo_shape"] --> FILTER["Query: thời gian, trạng thái, viewport"]
-    FILTER --> GRID["geotile_grid hoặc geohash_grid"]
+    DOC["Documents with geo_point / geo_shape"] --> FILTER["Query: time, status, viewport"]
+    FILTER --> GRID["geotile_grid or geohash_grid"]
     GRID --> BUCKET["Bucket key + doc_count"]
-    BUCKET --> API["API chuyển thành cell / center / bounds"]
-    API --> MAP["Bản đồ: cluster, heatmap hoặc polygon"]
+    BUCKET --> API["API converts to cell / center / bounds"]
+    API --> MAP["Map: cluster, heatmap, or polygon"]
 ~~~
 
-Một bucket không phải là một document. Nó đại diện cho một vùng không gian và chứa số document có vị trí rơi vào vùng đó.
+A bucket is not a document. It represents a spatial region and holds the count of documents whose positions fall into that region.
 
-Ví dụ, nếu bucket có doc_count = 42, có 42 document được aggregation đếm trong cell đó. Đây không nhất thiết là 42 người hoặc 42 địa điểm duy nhất; ý nghĩa phụ thuộc cách ứng dụng mô hình hóa document.
+For example, if a bucket has `doc_count = 42`, 42 documents were counted by the aggregation in that cell. This does not necessarily mean 42 distinct people or 42 distinct places; the meaning depends on how the application models documents.
 
-### 2.1. Chuẩn bị field geo_point
+### 2.1. Preparing the geo_point field
 
-Grid aggregation cần field địa lý được map rõ ràng là geo_point hoặc geo_shape. Ví dụ mapping cho các điểm dịch vụ dùng geo_point:
+Grid aggregation requires a geospatial field explicitly mapped as `geo_point` or `geo_shape`. Example mapping for service locations using `geo_point`:
 
 ~~~http
 PUT /service-locations
@@ -63,7 +63,7 @@ PUT /service-locations
 }
 ~~~
 
-Có thể index geo_point bằng object latitude/longitude:
+You can index a `geo_point` using a latitude/longitude object:
 
 ~~~http
 PUT /service-locations/_doc/store-001
@@ -81,21 +81,21 @@ PUT /service-locations/_doc/store-001
 }
 ~~~
 
-Elasticsearch hỗ trợ nhiều định dạng geo_point, bao gồm object lat/lon, chuỗi, geohash và mảng tọa độ. Với mảng, thứ tự là [longitude, latitude]. Với GeoJSON cũng dùng thứ tự kinh độ trước vĩ độ. Đây là nguồn lỗi phổ biến vì nhiều API khác nhận latitude trước longitude.
+Elasticsearch supports several `geo_point` formats, including `lat`/`lon` objects, strings, geohashes, and coordinate arrays. For arrays, the order is `[longitude, latitude]`. GeoJSON also uses longitude before latitude. This is a frequent source of bugs because many other APIs take latitude before longitude.
 
-### 2.2. Tọa độ và phạm vi hợp lệ
+### 2.2. Coordinates and valid ranges
 
-- Latitude nằm trong khoảng -90 đến +90 độ.
-- Longitude nằm trong khoảng -180 đến +180 độ.
-- Web Mercator dùng cho geotile không biểu diễn được hai cực; phạm vi vĩ độ hữu ích bị giới hạn xấp xỉ ±85.05112878 độ.
-- Không đổi thứ tự lat/lon giữa backend, GeoJSON, thư viện bản đồ và Elasticsearch.
-- Chuẩn hóa tọa độ ở tầng ingest và xác thực trước khi index.
+- Latitude is within -90 to +90 degrees.
+- Longitude is within -180 to +180 degrees.
+- Web Mercator used by `geotile` cannot represent the poles; the usable latitude range is bounded to approximately ±85.05112878 degrees.
+- Do not swap `lat`/`lon` order between backend, GeoJSON, mapping libraries, and Elasticsearch.
+- Normalize coordinates in the ingest layer and validate before indexing.
 
-Nếu ứng dụng nhận tọa độ từ thiết bị, hãy kiểm tra giá trị null, NaN, infinity và giá trị ngoài phạm vi. Không tự động hoán đổi lat/lon chỉ vì một cặp tọa độ trông có vẻ không hợp lệ; hãy từ chối hoặc đưa vào luồng quarantine để tránh sửa sai âm thầm.
+If the application receives coordinates from devices, check for null, NaN, infinity, and out-of-range values. Do not automatically swap `lat`/`lon` merely because a coordinate pair looks invalid; reject or quarantine it to avoid silently corrupting data.
 
-### 2.3. Khi nào dùng geo_shape?
+### 2.3. When to use geo_shape?
 
-Nếu document đại diện cho một vùng phủ dịch vụ, ranh giới quận hoặc khu vực giao hàng, có thể lưu hình học trong field geo_shape:
+If a document represents a service coverage area, district boundary, or delivery zone, the geometry can be stored in a `geo_shape` field:
 
 ~~~json
 {
@@ -107,46 +107,46 @@ Nếu document đại diện cho một vùng phủ dịch vụ, ranh giới qu�
 }
 ~~~
 
-Grid aggregation trên geo_shape đưa một shape vào mọi cell mà hình đó giao nhau. Vì vậy doc_count biểu thị số shape giao với cell, không phải số tâm hình học nằm trong cell. Khả năng aggregate geo_shape trong Elastic Stack phụ thuộc license; tài liệu hiện hành nêu các gói Gold, Platinum hoặc Enterprise. Hãy xác minh quyền sử dụng theo phiên bản và subscription của cluster. Nếu cần đếm điểm đại diện, index thêm một geo_point riêng và aggregate trên field đó.
+Grid aggregation on `geo_shape` assigns a shape to every cell it intersects. Thus `doc_count` represents the number of shapes intersecting the cell, not the number of geometric centers inside the cell. Aggregating `geo_shape` in the Elastic Stack depends on license; current documentation lists Gold, Platinum, or Enterprise tiers. Verify entitlement for your cluster's version and subscription. If you need to count a representative point, index a separate `geo_point` field and aggregate on that field.
 
-## 3. geotile_grid: lưới tile Web Mercator
+## 3. geotile_grid: Web Mercator tile grid
 
-geotile_grid chia thế giới thành các tile theo hệ thống Web Mercator thường dùng trong bản đồ web. Tile có khóa theo cấu trúc:
+`geotile_grid` partitions the world into tiles according to the Web Mercator system commonly used in web maps. Tiles have keys structured as:
 
 ~~~text
 zoom/x/y
 ~~~
 
-Trong đó:
+Where:
 
-- zoom là mức phóng đại.
-- x là chỉ số tile theo chiều ngang.
-- y là chỉ số tile theo chiều dọc.
-- Ở zoom z, lưới có 2^z cột và 2^z hàng trên toàn thế giới.
+- `zoom` is the magnification level.
+- `x` is the horizontal tile index.
+- `y` is the vertical tile index.
+- At zoom `z`, the grid has $2^z$ columns and $2^z$ rows globally.
 
-Ví dụ key 12/3412/2047 có nghĩa là tile ở zoom 12, cột 3412, hàng 2047.
+For example, key `12/3412/2047` means the tile at zoom 12, column 3412, row 2047.
 
-### 3.1. Precision và zoom level
+### 3.1. Precision and zoom level
 
-Tham số precision của geotile_grid chính là zoom level của tile. Giá trị được hỗ trợ từ 0 đến 29.
+The `precision` parameter of `geotile_grid` corresponds directly to the tile zoom level. Supported values range from 0 to 29.
 
-| Precision | Số tile mỗi chiều | Tổng tile tiềm năng | Kích thước ngang xấp xỉ tại xích đạo |
+| Precision | Tiles per dimension | Total potential tiles | Approximate horizontal width at Equator |
 |---:|---:|---:|---:|
-| 0 | 1 | 1 | 40.075 km |
-| 5 | 32 | 1.024 | 1.252 km |
-| 8 | 256 | 65.536 | 156,5 km |
-| 10 | 1.024 | 1.048.576 | 39,1 km |
-| 12 | 4.096 | 16.777.216 | 9,8 km |
-| 14 | 16.384 | 268 triệu | 2,45 km |
-| 16 | 65.536 | hơn 4,2 tỷ | 611 m |
-| 18 | 262.144 | hơn 68 tỷ | 153 m |
-| 20 | 1.048.576 | hơn 1 nghìn tỷ | 38 m |
+| 0 | 1 | 1 | 40,075 km |
+| 5 | 32 | 1,024 | 1,252 km |
+| 8 | 256 | 65,536 | 156.5 km |
+| 10 | 1,024 | 1,048,576 | 39.1 km |
+| 12 | 4,096 | 16,777,216 | 9.8 km |
+| 14 | 16,384 | 268 million | 2.45 km |
+| 16 | 65,536 | over 4.2 billion | 611 m |
+| 18 | 262,144 | over 68 billion | 153 m |
+| 20 | 1,048,576 | over 1 trillion | 38 m |
 
-Kích thước trong bảng là độ rộng tile gần xích đạo và chỉ mang tính xấp xỉ. Trong phép chiếu Web Mercator, kích thước mặt đất giảm theo cos(latitude); cùng một zoom, tile ở vĩ độ cao có diện tích mặt đất nhỏ hơn tile ở xích đạo.
+Widths in the table are approximate tile widths near the Equator. In Web Mercator projection, ground size shrinks by $\cos(\text{latitude})$; at the same zoom, a tile at high latitude covers less ground area than a tile at the Equator.
 
-Không cần tạo toàn bộ tile tiềm năng. Aggregation chỉ trả các bucket có dữ liệu và nằm trong giới hạn truy vấn. Tuy vậy, precision cao vẫn có thể tạo rất nhiều bucket khi dữ liệu phân bố rộng. Precision 29 có thể tạo tile nhỏ hơn 10 cm mỗi cạnh và tốn nhiều RAM/kích thước kết quả; chỉ dùng khi đã giới hạn vùng và có nhu cầu thật sự.
+Elasticsearch does not materialize all potential tiles. The aggregation only returns buckets containing data within query limits. Even so, high precision can still produce a very large number of buckets when data is widely distributed. Precision 29 creates tiles smaller than 10 cm per side and consumes substantial RAM and result size; use it only when bounded to a small area and genuinely required.
 
-### 3.2. Query geotile_grid cơ bản
+### 3.2. Basic geotile_grid query
 
 ~~~http
 GET /service-locations/_search
@@ -169,11 +169,11 @@ GET /service-locations/_search
 }
 ~~~
 
-Query lấy các bucket tile ở zoom 12 cho document đang mở. size là số bucket tối đa trả về ở kết quả cuối, không phải số document mỗi bucket.
+The query fetches tile buckets at zoom 12 for open documents. `size` is the maximum number of buckets returned in the final result, not the number of documents per bucket.
 
-### 3.3. Response và bucket key
+### 3.3. Response and bucket keys
 
-Response rút gọn:
+Condensed response:
 
 ~~~json
 {
@@ -194,11 +194,11 @@ Response rút gọn:
 }
 ~~~
 
-Ứng dụng có thể dùng key để tính bounds của tile rồi vẽ polygon hoặc đặt marker ở tâm tile. Không nên coi key là tọa độ latitude/longitude; nó là định danh tile theo zoom/x/y.
+Applications can use the key to compute tile bounds and then draw a polygon or place a marker at the tile center. Do not treat the key as a latitude/longitude coordinate; it is a `zoom/x/y` tile identifier.
 
-### 3.4. Giới hạn khu vực bằng bounds
+### 3.4. Restricting the area with bounds
 
-Nếu bản đồ chỉ hiển thị một viewport, hãy giới hạn grid bằng bounds:
+If the map only displays a viewport, restrict the grid using `bounds`:
 
 ~~~http
 GET /service-locations/_search
@@ -226,18 +226,18 @@ GET /service-locations/_search
 }
 ~~~
 
-bounds giới hạn vùng địa lý được aggregation xét. Đây là hình chữ nhật bao quanh viewport, không phải polygon tùy ý. Nếu vùng cần phân tích có hình dạng phức tạp, dùng geo_shape query trong query phase để lọc document, sau đó mới chạy grid aggregation.
+`bounds` limits the geographic area evaluated by the aggregation. It is a bounding rectangle around the viewport, not an arbitrary polygon. If the analysis area has a complex shape, use a `geo_shape` query in the query phase to filter documents before running the grid aggregation.
 
-### 3.5. Bounds trong aggregation và query filter
+### 3.5. Bounds in aggregation vs. query filter
 
-Hai cách giới hạn có mục đích khác nhau:
+The two limiting approaches serve different purposes:
 
-- bounds của grid aggregation giới hạn vùng bucket được tạo.
-- geo_bounding_box hoặc geo_shape trong query giới hạn tập document đầu vào cho cả hits và aggregation.
-- Nếu endpoint chỉ trả aggregation, có thể đặt size: 0 và dùng query filter để giảm tập dữ liệu.
-- Nếu cần bảo đảm document ngoài quyền truy cập không ảnh hưởng kết quả, authorization filter phải ở query/backend; bounds không phải cơ chế bảo mật.
+- `bounds` on the grid aggregation limits the region for which buckets are generated.
+- `geo_bounding_box` or `geo_shape` in the query limits the input document set for both hits and aggregations.
+- If the endpoint only returns aggregations, set `size: 0` and use query filters to narrow the dataset.
+- To ensure documents outside access permissions cannot influence results, authorization filters must live in the query/backend; `bounds` is not a security mechanism.
 
-Ví dụ lọc viewport và trạng thái cùng lúc:
+Example filtering both viewport and status simultaneously:
 
 ~~~http
 GET /service-locations/_search
@@ -276,75 +276,75 @@ GET /service-locations/_search
 }
 ~~~
 
-Khi query đã lọc viewport, bounds bổ sung trong aggregation có thể không cần thiết nếu cùng phạm vi. Chọn một nguồn phạm vi rõ ràng để tránh hai bộ bounds vô tình khác nhau.
+When the query already filters the viewport, extra `bounds` inside the aggregation may be unnecessary if the scope is identical. Choose one clear source of scope to prevent two sets of bounds from accidentally diverging.
 
-## 4. Chọn zoom theo mức chi tiết bản đồ
+## 4. Choosing zoom by map detail level
 
-Một bản đồ tương tác cần thay đổi precision theo zoom. Ở mức quốc gia, các tile lớn giúp tóm tắt mật độ. Khi người dùng zoom vào một quận hoặc khu phố, cần tile nhỏ hơn để phân biệt các cụm gần nhau.
+An interactive map needs to adjust `precision` according to zoom. At country scale, large tiles summarize density. As users zoom into a district or neighborhood, smaller tiles are needed to separate nearby clusters.
 
-Bảng khởi đầu tham khảo:
+Reference starting table:
 
-| Mức bản đồ | Zoom gợi ý | Mục tiêu |
+| Map scale | Suggested zoom | Goal |
 |---|---:|---|
-| Toàn quốc / vùng rộng | 4–6 | Mật độ tổng quát |
-| Thành phố / tỉnh | 7–9 | Cụm theo khu vực |
-| Quận / huyện | 10–12 | Phân bố địa phương |
-| Phường / khu dân cư | 13–15 | Cụm đường phố |
-| Khu vực nhỏ | 16–18 | Chi tiết cao, số bucket phải kiểm soát |
+| Country / wide region | 4–6 | Overall density |
+| City / province | 7–9 | Regional clusters |
+| District / county | 10–12 | Local distribution |
+| Ward / neighborhood | 13–15 | Street-level clusters |
+| Small area | 16–18 | High detail; bucket count must be controlled |
 
-Đây là điểm bắt đầu, không phải mapping bắt buộc. Chọn precision dựa trên kích thước viewport theo pixel, mật độ điểm, số bucket mong muốn và độ trễ API.
+This is a starting point, not a rigid mapping. Choose `precision` based on viewport pixel size, point density, target bucket count, and API latency.
 
-### 4.1. Không tăng precision tuyến tính theo zoom
+### 4.1. Do not scale precision linearly with zoom
 
-Số tile trên mỗi chiều tăng gấp đôi khi zoom tăng một bậc; tổng tile tiềm năng tăng gấp bốn. Nếu zoom tăng từ 10 lên 15, số tile tiềm năng trong cùng phạm vi toàn cầu tăng 1.024 lần.
+Tiles per dimension double when zoom increases by one; total potential tiles quadruple. Increasing zoom from 10 to 15 multiplies potential tiles over the same global area by 1,024.
 
-Do đó, tăng precision một hoặc hai mức có thể làm số bucket tăng mạnh. Luôn giới hạn size và bounds, sau đó đo số bucket thực tế.
+Consequently, raising `precision` by one or two levels can cause bucket counts to surge. Always bound `size` and `bounds`, then measure actual bucket counts.
 
-### 4.2. Chọn precision từ viewport
+### 4.2. Deriving precision from the viewport
 
-Một cách triển khai phổ biến:
+A common implementation pattern:
 
-1. Client gửi bounding box hiện tại và zoom level.
-2. Backend kiểm tra bounding box, tenant và quyền truy cập.
-3. Backend ánh xạ zoom vào precision được cho phép.
-4. Elasticsearch chạy geo filter và grid aggregation.
-5. Backend trả bucket key, doc_count và metadata cần cho bản đồ.
-6. Client vẽ tile/cell hoặc marker cụm.
+1. Client sends the current bounding box and zoom level.
+2. Backend validates bounding box, tenant, and access permissions.
+3. Backend maps zoom to an allowed precision.
+4. Elasticsearch executes the geo filter and grid aggregation.
+5. Backend returns bucket keys, `doc_count`, and metadata needed for the map.
+6. Client renders tiles/cells or cluster markers.
 
-Không cho client tùy ý yêu cầu precision 29. Backend nên giới hạn precision tối đa theo SLO và cấu hình vận hành.
+Never let clients freely request precision 29. The backend should enforce a maximum precision aligned with SLOs and operational configuration.
 
-## 5. geohash_grid: lưới theo geohash
+## 5. geohash_grid: geohash-based grid
 
-Geohash mã hóa vị trí thành chuỗi ký tự. Các ký tự đầu của geohash biểu diễn vùng rộng; càng thêm ký tự, cell càng nhỏ. Các điểm gần nhau thường chia sẻ tiền tố geohash dài hơn.
+Geohash encodes a location into a string of characters. Leading characters represent broad regions; adding more characters yields smaller cells. Nearby points typically share a longer geohash prefix.
 
-Ví dụ một geohash có dạng:
+Example of a geohash:
 
 ~~~text
 w3gvk
 ~~~
 
-geohash_grid gom document theo tiền tố geohash ở precision đã chọn. Khác geotile_grid, key là chuỗi geohash thay vì zoom/x/y.
+`geohash_grid` groups documents by geohash prefix at the selected `precision`. Unlike `geotile_grid`, keys are geohash strings instead of `zoom/x/y`.
 
-### 5.1. Precision theo số ký tự
+### 5.1. Precision by character length
 
-geohash_grid nhận precision theo số ký tự geohash trong khoảng 1 đến 12. API hiện hành cũng hỗ trợ chỉ định precision gần đúng bằng kích thước như 1km hoặc 10m; kiểm tra hỗ trợ của phiên bản Elasticsearch đang triển khai trước khi dùng dạng khoảng cách.
+`geohash_grid` accepts `precision` as a geohash character count from 1 to 12. Current APIs also support specifying approximate precision by distance size such as `1km` or `10m`; verify support in your deployed Elasticsearch version before using distance-based precision.
 
-| Precision | Rộng × cao xấp xỉ tại xích đạo | Mục đích thường gặp |
+| Precision | Approx. width × height at Equator | Common purpose |
 |---:|---:|---|
-| 1 | 5.009 km × 4.993 km | Vùng rất rộng |
-| 2 | 1.252 km × 624 km | Khu vực lớn |
-| 3 | 156,5 km × 156 km | Tỉnh/vùng đô thị lớn |
-| 4 | 39,1 km × 19,5 km | Thành phố/khu vực |
-| 5 | 4,9 km × 4,9 km | Quận hoặc cụm địa phương |
-| 6 | 1,2 km × 609 m | Khu vực nhỏ |
-| 7 | 153 m × 152 m | Khu phố |
-| 8 | 38,2 m × 19 m | Cụm đường phố |
-| 9 | 4,8 m × 4,8 m | Vị trí chi tiết |
-| 10–12 | Từ khoảng 1,2 m đến vài cm | Phân tích rất chi tiết, chi phí cao |
+| 1 | 5,009 km × 4,993 km | Very broad region |
+| 2 | 1,252 km × 624 km | Large region |
+| 3 | 156.5 km × 156 km | Province / major metro |
+| 4 | 39.1 km × 19.5 km | City / area |
+| 5 | 4.9 km × 4.9 km | District or local cluster |
+| 6 | 1.2 km × 609 m | Small area |
+| 7 | 153 m × 152 m | Neighborhood |
+| 8 | 38.2 m × 19 m | Street-level cluster |
+| 9 | 4.8 m × 4.8 m | Detailed location |
+| 10–12 | ~1.2 m down to a few cm | Ultra-detailed analysis, high cost |
 
-Kích thước thay đổi theo vĩ độ; bảng là số liệu xấp xỉ tại xích đạo, không phải diện tích cố định trên toàn cầu. Cell geohash không vuông tuyệt đối vì geohash chia xen kẽ bit longitude và latitude. Precision 12 tạo cell nhỏ hơn một mét vuông và có thể rất tốn RAM/kích thước kết quả; hãy lọc vùng trước khi yêu cầu mức chi tiết cao.
+Dimensions vary by latitude; the table shows approximations at the Equator, not fixed global areas. Geohash cells are not strictly square because geohash interleaves longitude and latitude bits. Precision 12 creates cells smaller than a square meter and can consume massive RAM and result size; filter the region before requesting high detail.
 
-### 5.2. Query geohash_grid
+### 5.2. geohash_grid query
 
 ~~~http
 GET /service-locations/_search
@@ -367,7 +367,7 @@ GET /service-locations/_search
 }
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -388,11 +388,11 @@ Response minh họa:
 }
 ~~~
 
-Key geohash có thể được giải mã thành bounding box bằng thư viện geohash. Không tự xem chuỗi key như tên địa điểm hoặc tọa độ chính xác của một điểm.
+Geohash keys can be decoded into bounding boxes using a geohash library. Do not treat the key string as a place name or an exact point coordinate.
 
-### 5.3. Giới hạn khu vực
+### 5.3. Restricting the area
 
-Có thể cung cấp bounds cho geohash_grid:
+You can supply `bounds` to `geohash_grid`:
 
 ~~~http
 GET /service-locations/_search
@@ -420,47 +420,47 @@ GET /service-locations/_search
 }
 ~~~
 
-Kết hợp bounds với query filter nếu cần giới hạn tập document đầu vào. Như với geotile_grid, bounds là hình chữ nhật địa lý.
+Combine `bounds` with query filters when restricting the input document set. As with `geotile_grid`, `bounds` is a geographic rectangle.
 
-## 6. So sánh geotile_grid và geohash_grid
+## 6. Comparing geotile_grid and geohash_grid
 
-| Tiêu chí | geotile_grid | geohash_grid |
+| Criterion | `geotile_grid` | `geohash_grid` |
 |---|---|---|
-| Hệ thống phân ô | Web Mercator XYZ tile | Geohash prefix |
-| Bucket key | zoom/x/y | Chuỗi geohash |
-| Precision | Zoom 0–29 | Số ký tự geohash |
-| Phù hợp | Bản đồ web dùng slippy tiles | Hệ thống dùng geohash hoặc cần mã cell dạng chuỗi |
-| Kích thước cell | Tile vuông trên mặt phẳng Web Mercator; kích thước mặt đất thay đổi theo vĩ độ | Cell hình chữ nhật, kích thước thay đổi theo precision và vị trí |
-| Chuyển thành bounds | Tính trực tiếp từ z/x/y | Giải mã geohash bằng thư viện |
-| Tích hợp client | Dễ ghép với XYZ tile scheme | Cần decode geohash hoặc thư viện hỗ trợ |
+| Cell partitioning | Web Mercator XYZ tiles | Geohash prefix |
+| Bucket key | `zoom/x/y` | Geohash string |
+| Precision | Zoom 0–29 | Number of geohash characters |
+| Best suited for | Web maps using slippy tiles | Systems using geohashes or string cell keys |
+| Cell shape/size | Square tiles in Web Mercator plane; ground size varies by latitude | Rectangular cells; size varies by precision and location |
+| Converting to bounds | Computed directly from `z/x/y` | Decoded via a geohash library |
+| Client integration | Easy to align with XYZ tile schemes | Requires geohash decoding or library support |
 
-Chọn geotile_grid khi frontend đã dùng bản đồ tile theo Web Mercator và cần gắn bucket với tile zoom/x/y. Chọn geohash_grid khi hệ thống đã lưu hoặc trao đổi geohash, hoặc cần một khóa cell phân cấp dạng chuỗi.
+Choose `geotile_grid` when the frontend already uses Web Mercator tile maps and needs buckets tied to `zoom/x/y` tiles. Choose `geohash_grid` when the system already stores or exchanges geohashes, or needs a hierarchical string cell key.
 
-Hai aggregation đều nhóm dữ liệu địa lý; chúng không thay thế geo_distance query hay geo_shape query. Grid trả lời câu hỏi “điểm phân bố trong các cell nào?”, còn geo query trả lời “document nào nằm trong vùng hoặc gần vị trí này?”.
+Both aggregations group geospatial data; they do not replace `geo_distance` or `geo_shape` queries. Grids answer "which cells contain how many points?", whereas geo queries answer "which documents lie within this region or near this location?".
 
-## 7. Tính bounds và tâm tile cho geotile key
+## 7. Computing tile bounds and center for geotile keys
 
-Để vẽ tile, client/backend cần chuyển key z/x/y thành bounds. Có thể dùng công thức Web Mercator.
+To render tiles, the client/backend must convert a `z/x/y` key into bounds using Web Mercator formulas.
 
-Với zoom z:
+For zoom `z`:
 
 \[
 n = 2^z
 \]
 
-Longitude của cạnh trái tile x:
+Longitude of the left edge of tile `x`:
 
 \[
 lon_{left} = \frac{x}{n}\times 360 - 180
 \]
 
-Longitude cạnh phải:
+Longitude of the right edge:
 
 \[
 lon_{right} = \frac{x+1}{n}\times 360 - 180
 \]
 
-Latitude cạnh trên tại hàng y:
+Latitude of the top edge at row `y`:
 
 \[
 lat_{top} =
@@ -468,7 +468,7 @@ lat_{top} =
 \times \frac{180}{\pi}
 \]
 
-Latitude cạnh dưới tại hàng y+1 được tính tương tự:
+Latitude of the bottom edge at row `y+1` is calculated similarly:
 
 \[
 lat_{bottom} =
@@ -476,11 +476,11 @@ lat_{bottom} =
 \times \frac{180}{\pi}
 \]
 
-Tâm tile được tính tại x+0.5 và y+0.5. Nếu dùng thư viện bản đồ hỗ trợ XYZ tile, hãy ưu tiên hàm chuyển tile/bounds có sẵn để tránh sai số và lỗi thứ tự trục.
+The tile center is computed at `x+0.5` and `y+0.5`. If using a mapping library supporting XYZ tiles, prefer its built-in tile/bounds conversion functions to avoid precision bugs and axis-order mistakes.
 
-### 7.1. Ví dụ JavaScript ở frontend
+### 7.1. Frontend JavaScript example
 
-Đây là hàm thuần để minh họa cách chuyển tile key thành bounds; có thể dùng thư viện bản đồ thay thế trong ứng dụng thực:
+This is a pure function illustrating how to convert a tile key to bounds; a mapping library can be used instead in a real application:
 
 ~~~javascript
 function tileBounds(z, x, y) {
@@ -503,21 +503,21 @@ function tileBounds(z, x, y) {
 }
 ~~~
 
-Hàm trả về west/east/north/south. Khi tạo GeoJSON polygon, tọa độ phải dùng [longitude, latitude] và vòng polygon phải đóng bằng cách lặp lại điểm đầu ở cuối.
+The function returns `west`/`east`/`north`/`south`. When creating a GeoJSON polygon, coordinates must use `[longitude, latitude]` and the polygon ring must be closed by repeating the first point at the end.
 
-## 8. Grid aggregation và số lượng document
+## 8. Grid aggregation and document counts
 
-### 8.1. doc_count có nghĩa gì?
+### 8.1. What does doc_count mean?
 
-doc_count là số document được aggregation đếm trong bucket. Nếu mỗi document biểu diễn một cửa hàng có một location, count gần với số cửa hàng trong cell. Nếu document biểu diễn sự kiện, count là số sự kiện.
+`doc_count` is the number of documents counted by the aggregation in that bucket. If each document represents one store with one `location`, the count corresponds to the number of stores in the cell. If documents represent events, the count is the number of events.
 
-Nếu document có nhiều geo_point trong cùng field, một document có thể đóng góp vào nhiều cell khác nhau. Vì vậy, tổng doc_count qua tất cả bucket không nhất thiết bằng số document duy nhất của query. Hãy xác định rõ document model trước khi gọi count là “số địa điểm”.
+If a document has multiple `geo_point` values in the same field, a single document can contribute to multiple different cells. Consequently, the sum of `doc_count` across all buckets does not necessarily equal the number of unique documents matched by the query. Clarify the document model before labeling the count as "number of places".
 
-Nếu field là geo_shape, một document được tính vào mỗi cell mà hình học của nó giao nhau. Một polygon trải qua nhiều tile có thể xuất hiện trong nhiều bucket; doc_count lúc này là số shape giao cell, không phải số tâm polygon nằm trong cell. Vì vậy, tổng count qua các cell cũng có thể lớn hơn số document duy nhất.
+If the field is `geo_shape`, a document is counted in every cell its geometry intersects. A polygon spanning multiple tiles can appear in multiple buckets; `doc_count` then represents the number of shapes intersecting the cell, not the number of polygon centers inside the cell. Thus, the sum of counts across cells can also exceed the number of unique documents.
 
-### 8.2. Một document, nhiều điểm
+### 8.2. One document, multiple points
 
-Ví dụ document chứa nhiều vị trí:
+Example document containing multiple locations:
 
 ~~~json
 {
@@ -530,19 +530,19 @@ Ví dụ document chứa nhiều vị trí:
 }
 ~~~
 
-Nếu field được map như geo_point multi-valued, một document có thể chạm nhiều cell. Nếu nghiệp vụ cần đếm checkpoint, tốt hơn mô hình hóa mỗi checkpoint thành document riêng hoặc dùng nested model và thiết kế phép đếm phù hợp.
+If the field is mapped as a multi-valued `geo_point`, one document can touch multiple cells. If business logic needs to count checkpoints, it is better to model each checkpoint as a separate document or use a `nested` model with an appropriate counting design.
 
-### 8.3. Không cộng count từ các zoom khác nhau
+### 8.3. Do not sum counts from different zoom levels
 
-Một tile ở zoom 10 chứa nhiều tile ở zoom 11. Count của tile cha và tổng count các tile con cùng mô tả dữ liệu trong các vùng lồng nhau. Không cộng kết quả ở nhiều precision với nhau vì sẽ đếm trùng.
+One tile at zoom 10 contains multiple tiles at zoom 11. The parent tile's count and the sum of its child tiles' counts describe data in overlapping regions. Do not sum results across multiple precisions, as that double-counts documents.
 
-Khi client zoom, hãy thay precision và chạy lại aggregation cho viewport mới. Không gộp bucket của hai mức zoom vào cùng một tập thống kê.
+When the client zooms, update `precision` and re-run the aggregation for the new viewport. Never merge buckets from two zoom levels into one statistical set.
 
-## 9. Kết hợp metric sub-aggregation
+## 9. Combining metric sub-aggregations
 
-Grid bucket có thể chứa metric aggregation để bổ sung thông tin ngoài số lượng document.
+Grid buckets can contain metric aggregations to provide insights beyond document counts.
 
-Ví dụ tính rating trung bình và tổng giá trị dịch vụ trong từng tile:
+Example computing average rating and service value count in each tile:
 
 ~~~http
 GET /service-locations/_search
@@ -577,20 +577,20 @@ GET /service-locations/_search
 }
 ~~~
 
-Có thể thêm sum, avg, min, max hoặc value_count tùy mô hình dữ liệu. Hãy nhớ:
+You can add `sum`, `avg`, `min`, `max`, or `value_count` depending on your data model. Remember:
 
-- doc_count đếm document trong bucket.
-- value_count đếm số giá trị có trong field, không phải distinct count.
-- cardinality là ước lượng số giá trị duy nhất.
-- avg chỉ tính trên document có giá trị field hợp lệ.
+- `doc_count` counts documents in the bucket.
+- `value_count` counts values present in the field, not distinct count.
+- `cardinality` estimates the number of unique values.
+- `avg` only evaluates documents containing a valid field value.
 
-Metric giúp tạo bản đồ theo chất lượng, doanh thu hoặc mức độ hoạt động thay vì chỉ tô màu theo mật độ.
+Metrics enable building maps colored by quality, revenue, or activity level rather than density alone.
 
-## 10. Lọc viewport, thời gian và loại dịch vụ
+## 10. Filtering viewport, time, and service type
 
-Một endpoint bản đồ thường nhận nhiều bộ lọc: viewport, thời gian, trạng thái, loại dịch vụ và tenant.
+A map endpoint often accepts multiple filters: viewport, time, status, service type, and tenant.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /service-locations/_search
@@ -639,49 +639,49 @@ GET /service-locations/_search
 }
 ~~~
 
-Đặt filter trong bool.filter để không cần tính relevance score. Tenant phải được xác định từ security context phía server; client không được tự ý thay tenant_id để đọc mật độ dữ liệu của tenant khác.
+Place filters inside `bool.filter` to skip relevance score computation. `tenant` must be derived from the server-side security context; clients must never be allowed to swap `tenant_id` arbitrarily to read another tenant's data density.
 
-Nếu viewport cắt qua đường đổi ngày quốc tế và longitude bounds đi qua kinh tuyến ±180, hãy kiểm thử cách biểu diễn bounding box theo API và phiên bản Elasticsearch. Không tự sắp xếp lại west/east nếu chưa xử lý trường hợp crossing dateline.
+If a viewport crosses the International Date Line and longitude bounds cross the ±180 meridian, test how bounding boxes are represented according to the API and Elasticsearch version. Do not blindly reorder `west`/`east` without handling date line crossing.
 
-## 11. size, shard_size và phân bố dữ liệu
+## 11. size, shard_size, and data distribution
 
-### 11.1. size giới hạn số bucket cuối cùng
+### 11.1. size caps the final bucket count
 
-size là số bucket tối đa trả về. Nếu có hàng chục nghìn cell nhưng size chỉ 1.000, response chỉ chứa số bucket được chọn theo cơ chế xếp hạng của aggregation. Các cell bị lược bỏ không có nghĩa là không có document.
+`size` is the maximum number of buckets returned. If there are tens of thousands of cells while `size` is only 1,000, the response contains only the buckets selected by the aggregation's ranking mechanism. Omitted cells do not mean zero documents exist there.
 
-Với geotile_grid và geohash_grid, kết quả thường ưu tiên bucket có doc_count lớn. Nếu bản đồ chỉ vẽ top populated cells, size nhỏ có thể chấp nhận. Nếu cần phủ đều viewport, size phải đủ lớn hoặc chia viewport thành nhiều truy vấn/partition có kiểm soát.
+For `geotile_grid` and `geohash_grid`, results usually prioritize buckets with higher `doc_count`. If the map only draws top populated cells, a small `size` may be acceptable. If full viewport coverage is needed, `size` must be large enough or the viewport must be partitioned into controlled sub-queries.
 
 ### 11.2. shard_size
 
-shard_size điều khiển số bucket candidate được lấy từ mỗi shard trước khi coordinator hợp nhất. Tăng shard_size có thể cải thiện khả năng giữ lại các bucket có dữ liệu rải rác nhưng làm tăng network và memory trung gian.
+`shard_size` controls how many candidate buckets are collected from each shard before the coordinator merges them. Increasing `shard_size` improves retention of sparse buckets but increases intermediate network and memory usage.
 
-Tuning theo thứ tự:
+Tune in order:
 
-1. Bắt đầu với size phù hợp UI.
-2. Đo số bucket thực tế và tỷ lệ viewport được phủ.
-3. Tăng shard_size nếu dữ liệu phân tán và bucket cần thiết bị bỏ qua.
-4. Đo heap coordinator, response time và network.
-5. Giữ giới hạn trên cho precision, size và shard_size.
+1. Start with a `size` suited to the UI.
+2. Measure actual bucket counts and viewport coverage ratio.
+3. Increase `shard_size` if data is dispersed and needed buckets are dropped.
+4. Measure coordinator heap, response time, and network traffic.
+5. Maintain upper caps for `precision`, `size`, and `shard_size`.
 
-Không mặc định tăng shard_size thật lớn để bù cho precision quá cao.
+Do not blindly raise `shard_size` sky-high to compensate for overly high `precision`.
 
-### 11.3. Đọc kết quả thiếu bucket
+### 11.3. Interpreting missing buckets
 
-Nếu một cell không xuất hiện trong response, có thể do:
+If a cell does not appear in the response, it may be because:
 
-- Không có document trong cell.
-- Cell nằm ngoài bounds hoặc query filter.
-- Bucket bị giới hạn bởi size/shard_size.
-- Document không có geo_point hợp lệ.
-- Shard có lỗi hoặc request timeout.
+- There are no documents in the cell.
+- The cell lies outside `bounds` or query filters.
+- The bucket was truncated by `size`/`shard_size`.
+- Documents lack valid `geo_point` values.
+- A shard errored or the request timed out.
 
-Kiểm tra timed_out và _shards.failed trước khi hiển thị kết quả như dữ liệu đầy đủ. Nếu response không đầy đủ, UI nên thể hiện trạng thái hoặc retry thay vì tô vùng thiếu như thể mật độ bằng 0.
+Check `timed_out` and `_shards.failed` before rendering results as complete data. If the response is incomplete, the UI should show a warning state or retry rather than coloring missing areas as zero density.
 
-## 12. Thiết kế API bản đồ theo zoom và viewport
+## 12. Designing a map API by zoom and viewport
 
-Một API tốt cần kiểm soát kích thước query và trả metadata đủ cho frontend.
+A well-designed API controls query size and returns sufficient metadata for the frontend.
 
-### 12.1. Hợp đồng request gợi ý
+### 12.1. Suggested request contract
 
 ~~~json
 {
@@ -703,18 +703,18 @@ Một API tốt cần kiểm soát kích thước query và trả metadata đủ
 }
 ~~~
 
-Backend xác thực:
+Backend validates:
 
-- Latitude/longitude nằm trong phạm vi hợp lệ.
-- topLeft thực sự ở phía trên và bên trái theo quy ước viewport thông thường.
-- from nhỏ hơn to và khoảng thời gian không vượt giới hạn.
-- serviceTypes thuộc danh sách cho phép.
-- zoom nằm trong khoảng được backend hỗ trợ.
-- Tenant/authorization đến từ security context.
+- Latitude/longitude fall within valid ranges.
+- `topLeft` is genuinely above and to the left under standard viewport conventions.
+- `from` is earlier than `to` and the time span does not exceed limits.
+- `serviceTypes` belong to the allowed list.
+- `zoom` is within the backend-supported range.
+- Tenant/authorization comes from the security context.
 
-### 12.2. Ánh xạ zoom sang precision
+### 12.2. Mapping zoom to precision
 
-Ví dụ chính sách backend:
+Example backend policy:
 
 ~~~java
 int precisionForZoom(int zoom) {
@@ -727,49 +727,49 @@ int precisionForZoom(int zoom) {
 }
 ~~~
 
-Các ngưỡng trên chỉ là ví dụ để bắt đầu benchmark. Không dùng zoom client trực tiếp làm precision mà không có giới hạn. Ứng dụng có thể chọn geohash precision thay vì geotile zoom nếu API trả geohash cells.
+These thresholds are only starting points for benchmarking. Never use client zoom directly as `precision` without bounds. Applications can select geohash precision instead of geotile zoom if the API returns geohash cells.
 
-### 12.3. Debounce và cache ở client
+### 12.3. Client-side debouncing and caching
 
-Khi người dùng kéo bản đồ liên tục, client có thể phát nhiều request. Dùng debounce/throttle để chỉ gọi sau khi viewport ổn định trong một khoảng ngắn. Có thể hủy request cũ nếu thư viện HTTP hỗ trợ cancellation.
+When users pan the map continuously, clients can fire bursts of requests. Use debounce/throttle to call only after the viewport settles briefly. Cancel stale in-flight requests if the HTTP library supports cancellation.
 
-Cache response theo các yếu tố:
+Cache responses keyed by:
 
-- Index/alias hoặc phiên bản dữ liệu.
-- Tenant và quyền truy cập.
-- Bounding box đã chuẩn hóa.
+- Index/alias or data version.
+- Tenant and access permissions.
+- Normalized bounding box.
 - Precision.
-- Filter thời gian, loại dịch vụ và trạng thái.
-- Phiên bản query/schema.
+- Time, service type, and status filters.
+- Query/schema version.
 
-Không dùng cache key thiếu tenant hoặc filter bảo mật. Không cache dữ liệu riêng tư ở tầng dùng chung giữa người dùng.
+Never use a cache key missing tenant or security filters. Never cache private data in a layer shared across users.
 
-## 13. GeoHash Grid và GeoTile Grid trong bản đồ nhiều mức
+## 13. GeoHash Grid and GeoTile Grid in multi-level maps
 
-### 13.1. Zoom out: gom cụm
+### 13.1. Zoom out: clustering
 
-Ở zoom thấp, nhiều điểm nằm gần nhau. Grid aggregation gom chúng thành cell lớn. Frontend có thể hiển thị:
+At low zoom, many points sit close together. Grid aggregation groups them into large cells. The frontend can render:
 
-- Circle có kích thước theo doc_count.
-- Màu theo mật độ.
-- Label số lượng.
-- Heatmap dựa trên trọng số bucket.
+- Circles sized by `doc_count`.
+- Colors scaled by density.
+- Count labels.
+- Heatmaps weighted by bucket counts.
 
-### 13.2. Zoom in: tăng chi tiết
+### 13.2. Zoom in: increasing detail
 
-Khi zoom vào, backend chọn precision cao hơn. Một bucket cha có thể tách thành nhiều bucket con. Không cần gửi tất cả marker thô ngay khi zoom vừa tăng; chỉ trả độ chi tiết cần thiết cho viewport hiện tại.
+When zooming in, the backend selects higher precision. A parent bucket splits into multiple child buckets. There is no need to send all raw markers the moment zoom increases; return only the granularity needed for the current viewport.
 
-### 13.3. Hysteresis để tránh nhấp nháy
+### 13.3. Hysteresis to prevent flicker
 
-Nếu precision thay đổi đúng tại một ngưỡng zoom, việc zoom lên/xuống quanh ranh giới có thể làm UI đổi chế độ liên tục. Có thể dùng hysteresis nhỏ hoặc debounce để ổn định việc đổi precision. Ví dụ chỉ tăng precision khi zoom vượt ngưỡng trên và chỉ giảm khi zoom xuống dưới ngưỡng thấp hơn một chút.
+If precision switches at a single hard zoom threshold, zooming slightly up and down around the boundary can cause the UI to flicker modes repeatedly. Use slight hysteresis or debouncing to stabilize precision transitions—for example, only stepping up precision when zoom exceeds an upper threshold and stepping down only when zoom drops slightly below a lower threshold.
 
-Đây là quyết định UX phía ứng dụng; Elasticsearch chỉ thực hiện aggregation theo precision được gửi.
+This is an application-side UX decision; Elasticsearch simply runs the aggregation at whichever precision is requested.
 
-## 14. Java và Spring Boot
+## 14. Java and Spring Boot
 
-### 14.1. Gửi geotile_grid bằng Java HttpClient và Jackson
+### 14.1. Sending geotile_grid with Java HttpClient and Jackson
 
-Dùng Map để xây dựng JSON DSL thay vì nối chuỗi. Ví dụ Java 17:
+Use Maps to construct JSON DSL instead of string concatenation. Java 17 example:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -856,9 +856,9 @@ public class MapTileAggregationClient {
 }
 ~~~
 
-Ví dụ minh họa cách tạo request. Production cần cấu hình TLS, timeout, connection pooling, credential từ secret manager và kiểm tra quyền truy cập. Các tham số topLat/leftLon/bottomLat/rightLon phải được validate trước khi đưa vào query.
+This example illustrates request construction. Production requires TLS, timeouts, connection pooling, credentials from a secret manager, and access control checks. Parameters `topLat`/`leftLon`/`bottomLat`/`rightLon` must be validated before placing them in the query.
 
-### 14.2. Parse bucket geotile
+### 14.2. Parsing geotile buckets
 
 ~~~java
 JsonNode root = mapper.readTree(responseBody);
@@ -871,16 +871,16 @@ for (JsonNode bucket : buckets) {
     String tileKey = bucket.path("key").asText();
     long count = bucket.path("doc_count").asLong();
 
-    // Parse tileKey theo cấu trúc zoom/x/y.
-    // Tạo DTO gồm key, count và bounds để trả cho frontend.
+    // Parse tileKey in zoom/x/y structure.
+    // Build DTO containing key, count, and bounds to return to frontend.
 }
 ~~~
 
-Nên giữ tileKey như một chuỗi opaque ở tầng API nếu frontend đã có thư viện giải mã XYZ. Nếu backend tự tính bounds, cần kiểm thử công thức ở nhiều zoom và vĩ độ.
+Keep `tileKey` as an opaque string in the API layer if the frontend already has an XYZ decoding library. If the backend computes bounds itself, test the formula across multiple zoom levels and latitudes.
 
 ### 14.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp GeoPoint để ánh xạ tọa độ trong document:
+Spring Data Elasticsearch provides `GeoPoint` to map coordinates in documents:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -915,148 +915,148 @@ public class ServiceLocation {
 }
 ~~~
 
-Có thể tạo GeoPoint bằng latitude và longitude theo constructor của phiên bản Spring Data đang dùng. Khi cần geotile_grid/geohash_grid, dùng NativeQuery/ElasticsearchOperations hoặc Java API Client để gửi aggregation DSL. Tên builder và cách đọc aggregation response thay đổi theo version; xác minh với dependency của dự án trước khi sao chép code vào production.
+You can instantiate `GeoPoint` with latitude and longitude using the constructor of your Spring Data version. When `geotile_grid`/`geohash_grid` is needed, use `NativeQuery`/`ElasticsearchOperations` or the Java API Client to send the aggregation DSL. Builder names and aggregation response parsing vary by version; verify against your project's dependencies before copying code to production.
 
-### 14.4. Tách DTO bản đồ khỏi document lưu trữ
+### 14.4. Separating map DTOs from stored documents
 
-Không trả toàn bộ _source của service location chỉ để vẽ grid. DTO phản hồi nên chứa những trường cần thiết như:
+Do not return the entire `_source` of service locations just to render a grid. Response DTOs should contain only necessary fields such as:
 
 - bucket key.
-- doc_count.
-- bounds hoặc center nếu frontend cần.
-- metric tổng hợp đã được cho phép hiển thị.
-- precision và timestamp/phiên bản dữ liệu nếu cần.
+- `doc_count`.
+- bounds or center if needed by the frontend.
+- aggregated metrics permitted for display.
+- precision and timestamp/data version if needed.
 
-Cách này giảm payload và tránh vô tình lộ thông tin địa điểm chi tiết khi người dùng chỉ cần mật độ theo cell.
+This reduces payload size and avoids accidentally leaking detailed location information when users only need cell density.
 
-## 15. Hiệu năng và vận hành
+## 15. Performance and operations
 
-### 15.1. Precision là núm điều khiển cardinality
+### 15.1. Precision is the cardinality knob
 
-Tăng precision làm cell nhỏ hơn và số bucket tiềm năng tăng nhanh. Hãy giới hạn:
+Increasing `precision` shrinks cells and rapidly increases potential bucket counts. Cap:
 
-- Precision tối đa.
-- size tối đa.
-- shard_size tối đa.
-- Diện tích viewport.
-- Khoảng thời gian query.
-- Số request bản đồ đồng thời.
+- Maximum `precision`.
+- Maximum `size`.
+- Maximum `shard_size`.
+- Viewport area.
+- Query time window.
+- Concurrent map requests.
 
-Nếu viewport rộng và precision cao, hãy yêu cầu client zoom vào hoặc hạ precision tự động.
+If the viewport is wide and precision is high, prompt the client to zoom in or automatically lower precision.
 
-### 15.2. Filter trước aggregation
+### 15.2. Filter before aggregating
 
-Dùng bool.filter để giới hạn tenant, status, service type và thời gian. Nếu chỉ cần grid, đặt size: 0 để bỏ hits. Geo bounding box query giúp giảm document đầu vào theo viewport.
+Use `bool.filter` to restrict tenant, status, service type, and time. If only grids are needed, set `size: 0` to omit hits. `geo_bounding_box` queries narrow input documents to the viewport.
 
-Filter sớm làm giảm số document cần aggregation xử lý, nhưng không loại bỏ chi phí tạo bucket. Hãy benchmark với mật độ dữ liệu thật.
+Early filtering reduces the number of documents the aggregation must process, though it does not eliminate bucket creation overhead. Benchmark against realistic data densities.
 
-### 15.3. Shard topology và phân bố dữ liệu
+### 15.3. Shard topology and data distribution
 
-Grid aggregation là distributed operation. Mỗi shard tạo bucket candidate rồi coordinator hợp nhất. Số shard quá lớn có thể tăng chi phí điều phối; phân bố dữ liệu lệch có thể khiến một số shard chịu nhiều công việc hơn.
+Grid aggregation is a distributed operation. Each shard produces candidate buckets which the coordinator merges. Too many shards increase coordination overhead; skewed data distribution can overload specific shards.
 
-Đo trên topology gần production. Không tăng primary shard chỉ để làm geospatial aggregation nhanh hơn nếu chưa có benchmark và đánh giá indexing/search trade-off.
+Measure on near-production topology. Do not increase primary shards solely to speed up geospatial aggregations without benchmarking and evaluating indexing/search trade-offs.
 
-### 15.4. Theo dõi
+### 15.4. Monitoring
 
-Theo dõi:
+Monitor:
 
 - Search latency P50/P95/P99.
-- CPU, heap, GC của data node và coordinator.
+- CPU, heap, and GC on data nodes and coordinators.
 - Search thread pool queue/rejections.
-- Số bucket trả về và precision.
-- Kích thước response.
-- Shard failures, timeout và số document đầu vào.
-- Tỷ lệ request bị giới hạn precision/size.
+- Returned bucket counts and precision.
+- Response size.
+- Shard failures, timeouts, and input document counts.
+- Rate of requests capped on precision/size.
 
-Dùng Profile API có kiểm soát khi điều tra truy vấn cụ thể. Profiling có overhead và không thay thế benchmark dưới tải đại diện.
+Use the Profile API selectively when investigating specific queries. Profiling adds overhead and does not replace benchmarking under representative load.
 
-## 16. Bảo mật và quyền riêng tư vị trí
+## 16. Security and location privacy
 
-Dữ liệu vị trí có thể nhạy cảm. Grid aggregation giảm độ chính xác hiển thị nhưng không tự động ẩn danh dữ liệu.
+Location data can be sensitive. Grid aggregation reduces display precision, yet does not automatically anonymize data.
 
-- Xác định tenant từ security context đã xác thực.
-- Áp dụng authorization filter trong query trước aggregation.
-- Không cho client tự chọn index, tenant hoặc field tùy ý.
-- Không trả bucket quá chi tiết khi số document trong cell quá ít.
-- Cân nhắc ngưỡng hiển thị tối thiểu (ví dụ chỉ hiển thị cell khi doc_count đạt ngưỡng nghiệp vụ).
-- Hạn chế precision cao cho dữ liệu nhạy cảm như vị trí thiết bị hoặc nơi ở.
-- Không log tọa độ chính xác, API key hoặc request chứa thông tin cá nhân nếu không cần.
-- Kiểm soát quyền export dữ liệu gốc riêng với quyền xem bản đồ mật độ.
+- Derive tenant from an authenticated security context.
+- Apply authorization filters in the query before aggregation.
+- Do not let clients arbitrarily choose index, tenant, or field.
+- Avoid returning overly detailed buckets when cell document counts are tiny.
+- Consider minimum display thresholds (e.g., only display cells when `doc_count` meets a business threshold).
+- Restrict high precision for sensitive data such as device locations or home addresses.
+- Do not log exact coordinates, API keys, or requests containing PII unnecessarily.
+- Gate raw data export permissions separately from viewing density maps.
 
-Ngưỡng doc_count ở UI là biện pháp giảm rò rỉ, không phải bảo đảm privacy tuyệt đối. Nếu dữ liệu có yêu cầu ẩn danh nghiêm ngặt, cần thiết kế phương pháp thống kê bảo vệ quyền riêng tư ở tầng dữ liệu và chính sách truy cập.
+A UI `doc_count` threshold reduces leakage risk, but is not a strict privacy guarantee. If data requires strict anonymization, design privacy-preserving statistical methods at the data layer and access policy level.
 
-## 17. Lỗi thường gặp và cách khắc phục
+## 17. Common errors and troubleshooting
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | Fix |
 |---|---|---|
-| Đảo latitude và longitude | Điểm xuất hiện sai quốc gia hoặc ngoài bản đồ | Thống nhất thứ tự; mảng geo_point và GeoJSON là [lon, lat] |
-| Dùng grid aggregation trên field không phải geo_point | Query lỗi hoặc không có kết quả đúng | Kiểm tra mapping |
-| Precision quá cao | Nhiều bucket, latency và memory tăng | Ánh xạ zoom sang precision có giới hạn |
-| size quá nhỏ | Mất các cell ít document | Tăng size hoặc chia viewport |
-| shard_size quá nhỏ | Candidate bucket bị bỏ ở shard | Benchmark và tăng có kiểm soát |
-| Nhầm bucket key với tọa độ | Marker đặt sai vị trí | Decode z/x/y hoặc geohash thành bounds |
-| Dùng bounds aggregation như authorization | Có thể lộ dữ liệu ngoài tenant | Lọc tenant ở query/backend |
-| Chỉ dùng bounds mà không query viewport | Hits hoặc aggregation khác nhau ngoài dự kiến | Xác định rõ query scope và aggregation scope |
-| Coi doc_count là số địa điểm duy nhất | Đếm sai với document multi-valued | Xem lại document model và field semantics |
-| Cộng bucket ở nhiều precision | Đếm trùng vùng cha/con | Chỉ cộng trong cùng grid/precision và scope |
-| Không kiểm tra timeout/shard failure | Bản đồ hiển thị thiếu cell như thể count bằng 0 | Kiểm tra response trước khi công bố |
-| Gọi API liên tục khi pan/zoom | Tăng tải và response cũ ghi đè response mới | Debounce, cancel và gắn request sequence |
-| Cache thiếu tenant/filter | Rò dữ liệu giữa người dùng | Cache key chứa toàn bộ scope và quyền |
-| Hiển thị cell có count quá thấp | Có thể suy luận vị trí cá nhân | Áp dụng ngưỡng và chính sách privacy |
+| Swapped latitude and longitude | Points appear in the wrong country or off the map | Standardize order; `geo_point` arrays and GeoJSON are `[lon, lat]` |
+| Running grid aggregation on a non-`geo_point` field | Query fails or yields incorrect results | Check mapping |
+| Precision too high | Many buckets, rising latency and memory | Map zoom to bounded precision |
+| `size` too small | Low-density cells are dropped | Increase `size` or partition the viewport |
+| `shard_size` too small | Candidate buckets dropped at shards | Benchmark and increase cautiously |
+| Confusing bucket key with coordinates | Markers placed in wrong locations | Decode `z/x/y` or geohash into bounds |
+| Using aggregation `bounds` as authorization | Risk of leaking cross-tenant data | Filter tenant in query/backend |
+| Using `bounds` without viewport query | Hits and aggregations differ unexpectedly | Define query scope and aggregation scope clearly |
+| Treating `doc_count` as unique places | Miscounts with multi-valued documents | Review document model and field semantics |
+| Summing buckets across multiple precisions | Double-counts parent/child cells | Sum only within the same grid/precision and scope |
+| Ignoring timeouts/shard failures | Map renders missing cells as zero count | Check response health before publishing |
+| Firing API on every pan/zoom frame | High load and stale responses overwrite newer ones | Debounce, cancel, and attach request sequence numbers |
+| Cache missing tenant/filters | Cross-user data leakage | Include full scope and permissions in cache keys |
+| Rendering cells with very low counts | Enables inferring individual locations | Apply minimum thresholds and privacy policies |
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài 1 — Tạo geo_point index
+### Exercise 1 — Create a geo_point index
 
-Tạo index service-locations với field location kiểu geo_point. Index ít nhất 1.000 điểm thuộc nhiều service type. Kiểm tra mapping và xác nhận tọa độ trên bản đồ.
+Create the `service-locations` index with a `location` field of type `geo_point`. Index at least 1,000 points across multiple service types. Verify mapping and confirm coordinates on a map.
 
-### Bài 2 — geotile_grid ở nhiều zoom
+### Exercise 2 — geotile_grid at multiple zoom levels
 
-Chạy geotile_grid với precision 8, 10, 12 và 14 trên cùng viewport. Ghi số bucket, tổng doc_count, latency và kích thước response. Giải thích sự thay đổi khi zoom.
+Run `geotile_grid` with precisions 8, 10, 12, and 14 on the same viewport. Record bucket count, total `doc_count`, latency, and response size. Explain how these change as zoom increases.
 
-### Bài 3 — geohash_grid
+### Exercise 3 — geohash_grid
 
-Chạy geohash_grid với precision 4, 5, 6 và 7. Dùng thư viện geohash để giải mã cell thành bounding box rồi hiển thị trên bản đồ. So sánh cell với geotile_grid ở khu vực tương đương.
+Run `geohash_grid` with precisions 4, 5, 6, and 7. Use a geohash library to decode cells into bounding boxes and plot them on a map. Compare cells with `geotile_grid` over a comparable area.
 
-### Bài 4 — Bounds và query filter
+### Exercise 4 — Bounds and query filters
 
-Chạy aggregation chỉ có bounds, sau đó thêm geo_bounding_box vào query. So sánh tập document, hits và bucket. Giải thích vì sao bounds của aggregation không thay thế query filter.
+Run an aggregation with only `bounds`, then add `geo_bounding_box` to the query. Compare document sets, hits, and buckets. Explain why aggregation `bounds` does not replace query filters.
 
-### Bài 5 — Metric trong cell
+### Exercise 5 — Metrics inside cells
 
-Lồng avg(rating), value_count(service_id) và một metric phù hợp vào grid bucket. Tạo heatmap theo count và một lớp màu khác theo rating trung bình.
+Nest `avg(rating)`, `value_count(service_id)`, and another suitable metric inside grid buckets. Create a heatmap by count and another color layer by average rating.
 
-### Bài 6 — Multi-valued geo_point
+### Exercise 6 — Multi-valued geo_point
 
-Index một document có nhiều checkpoint ở các cell khác nhau. Quan sát document có thể đóng góp vào nhiều bucket và giải thích vì sao tổng doc_count có thể vượt số document duy nhất.
+Index a document containing multiple checkpoints in different cells. Observe how one document can contribute to multiple buckets and explain why total `doc_count` can exceed unique documents.
 
-### Bài 7 — API theo viewport
+### Exercise 7 — Viewport-driven API
 
-Xây dựng endpoint nhận viewport, zoom, service type và thời gian. Backend validate tọa độ, giới hạn precision, thêm tenant filter từ security context và trả DTO bucket.
+Build an endpoint accepting viewport, zoom, service types, and time range. Backend validates coordinates, caps precision, injects tenant filters from security context, and returns bucket DTOs.
 
-### Bài 8 — Debounce và cache
+### Exercise 8 — Debounce and cache
 
-Mô phỏng người dùng pan bản đồ liên tục. Thêm debounce/cancel, bảo đảm response cũ không ghi đè response mới. Kiểm tra cache key có tenant, filter, bounds và precision.
+Simulate continuous map panning. Add debounce/cancellation, ensuring stale responses cannot overwrite newer ones. Verify cache keys include tenant, filters, bounds, and precision.
 
-### Bài 9 — Ngưỡng privacy
+### Exercise 9 — Privacy thresholds
 
-Tạo dữ liệu vị trí giả lập. Thử ẩn cell có doc_count dưới 3, 5 và 10. Đánh giá ảnh hưởng đến tính hữu ích của bản đồ và nguy cơ suy luận từ cell lân cận.
+Generate synthetic location data. Experiment with hiding cells with `doc_count` under 3, 5, and 10. Assess the impact on map utility and inference risks from neighboring cells.
 
-## 19. Kiến thức cần ghi nhớ
+## 19. Key takeaways
 
-- geotile_grid chia geo_point theo tile Web Mercator với key zoom/x/y; precision là zoom level từ 0 đến 29.
-- geohash_grid chia geo_point theo tiền tố geohash; precision là số ký tự, từ 1 đến 12; API hiện hành còn hỗ trợ precision xấp xỉ theo kích thước khoảng cách.
-- Cả hai grid aggregation cũng hỗ trợ geo_shape; một shape được tính vào các cell mà nó giao nhau. Kiểm tra license nếu aggregate geo_shape trong Elastic Stack.
-- geotile phù hợp với XYZ/slippy map; geohash phù hợp khi hệ thống dùng geohash cell hoặc khóa chuỗi phân cấp.
-- Precision càng cao, cell càng nhỏ và số bucket tiềm năng tăng nhanh; ánh xạ precision theo zoom và viewport.
-- bounds giới hạn vùng aggregation; geo_bounding_box/geo_shape query giới hạn document đầu vào.
-- size giới hạn bucket cuối; shard_size ảnh hưởng số candidate từ từng shard.
-- Bucket key không phải tọa độ; cần decode thành bounds hoặc center trước khi vẽ.
-- doc_count đếm document trong bucket; document multi-valued có thể đóng góp vào nhiều bucket.
-- Không cộng bucket ở nhiều precision vì các cell cha/con chồng lấn.
-- Kết hợp grid với metric sub-aggregation để tạo heatmap theo rating, doanh thu hoặc số lượng.
-- Validate tọa độ và thứ tự [longitude, latitude] ở ranh giới hệ thống.
-- Bảo vệ tenant và vị trí nhạy cảm bằng authorization query, giới hạn precision và ngưỡng hiển thị.
-- Theo dõi latency, bucket count, memory, shard failures và timeout dưới tải thực tế.
+- `geotile_grid` partitions `geo_point` data into Web Mercator tiles with `zoom/x/y` keys; precision is zoom level from 0 to 29.
+- `geohash_grid` partitions `geo_point` data by geohash prefix; precision is character count from 1 to 12; current APIs also support approximate precision by distance size.
+- Both grid aggregations also support `geo_shape`; a shape is counted in every cell it intersects. Check licensing if aggregating `geo_shape` in the Elastic Stack.
+- `geotile` fits XYZ/slippy maps; `geohash` fits systems using geohash cells or hierarchical string keys.
+- Higher precision shrinks cells and rapidly increases potential buckets; map precision to zoom and viewport.
+- `bounds` restricts the aggregation region; `geo_bounding_box`/`geo_shape` queries restrict input documents.
+- `size` caps final buckets; `shard_size` governs candidate counts per shard.
+- Bucket keys are not coordinates; decode them into bounds or centers before rendering.
+- `doc_count` counts documents in the bucket; multi-valued documents can contribute to multiple buckets.
+- Never sum buckets across different precisions because parent/child cells overlap.
+- Combine grids with metric sub-aggregations to create heatmaps by rating, revenue, or volume.
+- Validate coordinates and `[longitude, latitude]` order at system boundaries.
+- Protect tenants and sensitive locations via query authorization, precision caps, and display thresholds.
+- Monitor latency, bucket counts, memory, shard failures, and timeouts under realistic load.
 
-Grid aggregation giúp Elasticsearch biến dữ liệu vị trí lớn thành các ô có thể hiển thị và phân tích trên bản đồ. Chất lượng trải nghiệm phụ thuộc vào việc chọn đúng grid, precision, viewport, giới hạn bucket và chính sách bảo vệ dữ liệu vị trí.
+Grid aggregations enable Elasticsearch to turn massive location datasets into mappable, analyzable cells. User experience quality hinges on picking the right grid, precision, viewport, bucket limits, and location privacy controls.

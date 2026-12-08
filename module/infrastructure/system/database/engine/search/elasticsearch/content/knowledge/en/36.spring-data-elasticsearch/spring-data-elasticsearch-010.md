@@ -1,64 +1,64 @@
-# Kiểm thử tích hợp Spring với Elasticsearch qua Testcontainers
+# Integration Testing Spring with Elasticsearch via Testcontainers
 
-Spring Data Elasticsearch cung cấp repository, mapping và API thao tác với Elasticsearch cho ứng dụng Spring. Để kiểm tra các thành phần này hoạt động đúng khi kết nối với một cụm Elasticsearch thực, ta có thể khởi chạy Elasticsearch trong Docker bằng Testcontainers rồi chạy kiểm thử trên chính container đó.
+Spring Data Elasticsearch provides repositories, mappings, and APIs for working with Elasticsearch in Spring applications. To verify that these components behave properly when connected to a real Elasticsearch cluster, you can launch Elasticsearch in Docker using Testcontainers and run tests directly against that container.
 
-Bài học này thuộc chương **Spring Data Elasticsearch** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Phạm vi thực hành tập trung vào việc kiểm tra tích hợp giữa Spring Boot, Spring Data Elasticsearch và Elasticsearch: cấu hình kết nối, tạo index theo mapping, lưu và truy vấn document, cô lập dữ liệu giữa các test và xử lý những lỗi thường gặp.
+This lesson belongs to the **Spring Data Elasticsearch** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Its practical scope focuses on integration testing across Spring Boot, Spring Data Elasticsearch, and Elasticsearch: configuring connections, creating indices with mappings, saving and querying documents, isolating data across tests, and handling common errors.
 
-## 1. Vì sao cần kiểm thử tích hợp với Elasticsearch?
+## 1. Why is integration testing with Elasticsearch needed?
 
-Unit test phù hợp để kiểm tra logic thuần của một service. Khi mock `ElasticsearchRepository` hoặc `ElasticsearchOperations`, test có thể xác nhận service gọi đúng phương thức, nhưng không kiểm tra được việc Spring Data chuyển object thành document, gửi truy vấn đến Elasticsearch hay diễn giải kết quả trả về.
+Unit tests fit testing pure business logic inside a service. When mocking `ElasticsearchRepository` or `ElasticsearchOperations`, tests can verify that a service invokes the right methods, but cannot verify how Spring Data serializes objects into documents, sends queries to Elasticsearch, or interprets returned results.
 
-Một kiểm thử tích hợp với Testcontainers chạy Elasticsearch thật trong container. Nhờ vậy, test có thể phát hiện các lỗi mà mock thường bỏ qua:
+An integration test with Testcontainers runs a real Elasticsearch instance inside a container. As a result, tests can catch defects that mocks typically miss:
 
-- Mapping giữa class Java và document Elasticsearch không đúng.
-- Tên field, kiểu dữ liệu hoặc analyzer không khớp với truy vấn.
-- Derived query của repository tạo truy vấn không như mong đợi.
-- Cấu hình URI, xác thực hoặc phiên bản client không tương thích với server.
-- Test tìm kiếm ngay sau khi ghi nhưng chưa refresh index.
-- Index không được tạo hoặc mapping không được áp dụng như dự kiến.
+- Mismatched mappings between Java classes and Elasticsearch documents.
+- Field names, data types, or analyzers not matching queries.
+- Repository derived queries generating unexpected queries.
+- URI configurations, authentication, or client versions incompatible with the server.
+- Tests searching immediately after writing without refreshing the index.
+- Indices not created or mappings not applied as expected.
 
-Testcontainers giúp mỗi lần chạy test có một môi trường Elasticsearch có thể tạo và hủy tự động. Máy chạy test cần Docker hoặc một Docker-compatible runtime; ứng dụng không cần cài Elasticsearch cố định trên máy.
+Testcontainers gives each test run an Elasticsearch environment that can be spun up and torn down automatically. The test machine needs Docker or a Docker-compatible runtime; the application does not require a permanent local Elasticsearch installation.
 
-Nên phân biệt ba lớp kiểm thử:
+Three layers of testing should be distinguished:
 
-| Loại kiểm thử | Thành phần cần kiểm tra | Môi trường phù hợp |
+| Test Type | Components under test | Appropriate environment |
 |---|---|---|
-| Unit test | Quy tắc nghiệp vụ và xử lý dữ liệu của service | Mock dependency |
-| Test lát cắt (slice test) | Repository, mapping và cấu hình Spring Data Elasticsearch | `@DataElasticsearchTest` cùng container |
-| Integration test | Luồng từ Spring context hoặc service đến Elasticsearch | `@SpringBootTest` cùng container |
+| Unit test | Business rules and data processing in services | Mocked dependencies |
+| Slice test | Repositories, mappings, and Spring Data Elasticsearch configuration | `@DataElasticsearchTest` with container |
+| Integration test | End-to-end flow from Spring context or services to Elasticsearch | `@SpringBootTest` with container |
 
-Không cần đưa mọi trường hợp nghiệp vụ vào integration test. Hãy giữ phần lớn logic thuần ở unit test và dành integration test cho các điểm phụ thuộc vào hành vi thực tế của Elasticsearch.
+Do not push every business case into integration tests. Keep most pure logic in unit tests and reserve integration tests for touchpoints that depend on actual Elasticsearch behavior.
 
-## 2. Luồng hoạt động của Testcontainers
+## 2. How Testcontainers works
 
-Một test điển hình có trình tự sau:
+A typical test follows this sequence:
 
-1. JUnit khởi chạy Elasticsearch container.
-2. Testcontainers chờ Elasticsearch sẵn sàng nhận kết nối.
-3. `@DynamicPropertySource` đăng ký địa chỉ HTTP mà container đã được ánh xạ ra máy host.
-4. Spring Boot khởi tạo context và cấu hình Spring Data Elasticsearch bằng địa chỉ đó.
-5. Test tạo index, lưu document, refresh index và thực hiện truy vấn.
-6. Sau khi test kết thúc, Testcontainers dừng và loại bỏ container.
+1. JUnit starts the Elasticsearch container.
+2. Testcontainers waits until Elasticsearch is ready to accept connections.
+3. `@DynamicPropertySource` registers the HTTP address that the container mapped onto the host machine.
+4. Spring Boot initializes the context and configures Spring Data Elasticsearch using that address.
+5. The test creates the index, saves documents, refreshes the index, and executes queries.
+6. After tests complete, Testcontainers stops and removes the container.
 
-Có thể hình dung luồng này như sau:
+This flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["JUnit test"] --> B["Testcontainers khởi chạy Elasticsearch"]
-    B --> C["Container sẵn sàng"]
-    C --> D["@DynamicPropertySource đăng ký URI"]
-    D --> E["Spring Boot tạo ApplicationContext"]
+    A["JUnit test"] --> B["Testcontainers starts Elasticsearch"]
+    B --> C["Container ready"]
+    C --> D["@DynamicPropertySource registers URI"]
+    D --> E["Spring Boot creates ApplicationContext"]
     E --> F["Repository / ElasticsearchOperations"]
-    F --> G["Tạo index, ghi và truy vấn document"]
-    G --> H["Assertion"]
-    H --> I["Dừng container và dọn dữ liệu"]
+    F --> G["Create index, write and query documents"]
+    G --> H["Assertions"]
+    H --> I["Stop container and clean up data"]
 ```
 
-Địa chỉ và cổng của container thường được ánh xạ động. Vì vậy, không nên ghi cứng `localhost:9200` trong test. Hãy lấy địa chỉ từ `ElasticsearchContainer` rồi đưa vào cấu hình Spring.
+Container addresses and ports are usually dynamically mapped. Therefore, do not hardcode `localhost:9200` in tests. Retrieve the address from `ElasticsearchContainer` and supply it to Spring configuration.
 
-## 3. Khai báo dependency
+## 3. Declaring dependencies
 
-Ví dụ dưới đây dùng Maven với Spring Boot và JUnit Jupiter. Dependency chính của Spring Data Elasticsearch thường đã có trong ứng dụng; hai dependency Testcontainers chỉ cần ở phạm vi test.
+The example below uses Maven with Spring Boot and JUnit Jupiter. The core Spring Data Elasticsearch dependency is usually already in the application; the two Testcontainers dependencies are only needed in `test` scope.
 
 ```xml
 <dependencies>
@@ -87,15 +87,15 @@ Ví dụ dưới đây dùng Maven với Spring Boot và JUnit Jupiter. Dependen
 </dependencies>
 ```
 
-Nếu dự án dùng Spring Boot parent hoặc BOM có quản lý phiên bản Testcontainers, có thể bỏ version ở các dependency trên. Nếu dự án không quản lý các phiên bản này, hãy import `org.testcontainers:testcontainers-bom` và chọn một phiên bản Testcontainers tương thích với JUnit và Java của dự án.
+If the project uses a Spring Boot parent or BOM that manages Testcontainers versions, the version tags on the dependencies above can be omitted. If the project does not manage these versions, import `org.testcontainers:testcontainers-bom` and select a Testcontainers version compatible with the project's JUnit and Java versions.
 
-Cần giữ tương thích giữa phiên bản Elasticsearch server trong image và phiên bản Elasticsearch Java client do Spring Boot/Spring Data quản lý. Hãy chọn một phiên bản server nằm trong dải được phiên bản Spring Data Elasticsearch của dự án hỗ trợ. Không dùng tag `latest`, vì image có thể thay đổi mà không có thay đổi tương ứng trong mã test.
+Maintain compatibility between the Elasticsearch server version in the image and the Elasticsearch Java client version managed by Spring Boot/Spring Data. Choose a server version within the range supported by your project's Spring Data Elasticsearch version. Do not use the `latest` tag, as the image can change without corresponding changes in test code.
 
-## 4. Chuẩn bị document và repository
+## 4. Preparing documents and repositories
 
-Giả sử ứng dụng quản lý sản phẩm. Ta cần kiểm tra khả năng lưu một sản phẩm, đọc theo ID và tìm sản phẩm theo danh mục.
+Suppose an application manages products. We need to verify saving a product, reading by ID, and finding products by category.
 
-Khai báo document:
+Declare the document:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -146,15 +146,15 @@ public class ProductDocument {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `@Document` liên kết class với index `products-it`.
-- `@Id` ánh xạ thuộc tính `id` thành document ID.
-- `name` là trường `text`, phù hợp cho tìm kiếm toàn văn.
-- `category` là trường `keyword`, phù hợp cho lọc và so khớp chính xác.
-- `createIndex = false` cho phép test chủ động tạo index và mapping trong từng lần chạy.
+- `@Document` binds the class to the `products-it` index.
+- `@Id` maps the `id` property as the document ID.
+- `name` is a `text` field, suitable for full-text search.
+- `category` is a `keyword` field, suitable for filtering and exact matching.
+- `createIndex = false` lets the test explicitly create the index and mapping during each run.
 
-Trong ứng dụng thực tế, có thể bật cơ chế tạo index tự động nếu đó là lựa chọn của dự án. Trong test, chủ động tạo index giúp kiểm soát rõ thời điểm và cấu trúc dữ liệu được chuẩn bị.
+In a real application, automatic index creation may be enabled if that is the project's choice. In tests, explicitly creating the index provides clear control over timing and data structure setup.
 
 Repository:
 
@@ -169,11 +169,11 @@ public interface ProductRepository
 }
 ```
 
-`findByCategory` là derived query. Spring Data Elasticsearch phân tích tên phương thức để tạo truy vấn dựa trên thuộc tính `category`. Integration test bên dưới sẽ xác nhận phương thức này hoạt động với server thật.
+`findByCategory` is a derived query. Spring Data Elasticsearch parses the method name to build a query on the `category` property. The integration test below confirms this method works against a real server.
 
-## 5. Viết integration test
+## 5. Writing an integration test
 
-Ví dụ sử dụng `@SpringBootTest` để nạp Spring context của ứng dụng và `@Testcontainers` để quản lý vòng đời container.
+Example using `@SpringBootTest` to load the application's Spring context and `@Testcontainers` to manage the container lifecycle.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -240,7 +240,7 @@ class ProductRepositoryIntegrationTest {
 
         productRepository.save(product);
 
-        // Search cần thấy dữ liệu vừa ghi, vì vậy refresh index trước truy vấn.
+        // Search needs to see newly written data, so refresh the index before querying.
         operations.indexOps(ProductDocument.class).refresh();
 
         ProductDocument loaded = productRepository.findById("product-101")
@@ -256,121 +256,120 @@ class ProductRepositoryIntegrationTest {
 }
 ```
 
-Một số điểm cần chú ý trong test:
+Key points to note in the test:
 
-**Container được khai báo static.** Testcontainers khởi chạy một container cho class test và dừng nó sau khi class hoàn tất. Việc này tránh khởi chạy một Elasticsearch mới cho từng phương thức test.
+**Container is declared static.** Testcontainers starts one container for the test class and stops it after the class finishes. This avoids starting a new Elasticsearch instance for each test method.
 
-**URI được đăng ký động.** `getHttpHostAddress()` trả về địa chỉ HTTP có cổng được ánh xạ của container. Thuộc tính `spring.elasticsearch.uris` được Spring Boot dùng để cấu hình kết nối. Tên thuộc tính này áp dụng cho cấu hình Spring Boot 3.x; dự án dùng dòng Boot cũ cần đối chiếu tên thuộc tính theo phiên bản đang sử dụng.
+**URI is registered dynamically.** `getHttpHostAddress()` returns the HTTP address with the container's mapped port. The `spring.elasticsearch.uris` property is used by Spring Boot to configure the connection. This property name applies to Spring Boot 3.x configuration; projects using older Boot lines must check the property name for their version.
 
-**Index được tạo trước mỗi test.** Test xóa index cũ nếu tồn tại rồi tạo lại index cùng mapping từ `ProductDocument`. Mỗi test vì vậy bắt đầu với trạng thái dữ liệu xác định. Nếu chạy test song song hoặc nhiều tiến trình cùng dùng một Elasticsearch, nên tạo tên index riêng cho từng test run để tránh tranh chấp.
+**Index is recreated before each test.** The test deletes the old index if it exists and recreates it with the mapping from `ProductDocument`. Each test therefore starts with a deterministic data state. If running tests in parallel or sharing one Elasticsearch instance across multiple processes, generate a unique index name per test run to avoid contention.
 
-**Có lệnh refresh sau khi ghi.** Elasticsearch là hệ thống tìm kiếm near-real-time. Một thao tác ghi thành công không có nghĩa document lập tức xuất hiện trong kết quả tìm kiếm. `findById` dùng thao tác đọc theo ID, trong khi `findByCategory` là truy vấn tìm kiếm. Refresh index trước truy vấn giúp kết quả ổn định và tránh phải chờ refresh interval tự động.
+**Refresh command after writing.** Elasticsearch is a near-real-time search engine. A successful write operation does not mean the document appears immediately in search results. `findById` uses a get-by-ID operation, whereas `findByCategory` is a search query. Refreshing the index before querying keeps results deterministic and avoids waiting for the automatic refresh interval.
 
-Ví dụ trên cố ý tắt security trong container kiểm thử để tập trung vào mapping và repository. Nếu cần kiểm tra xác thực, hãy cấu hình container với thông tin đăng nhập kiểm thử và đăng ký cả username/password tương ứng trong `DynamicPropertyRegistry`. Không đưa thông tin xác thực của môi trường thật vào test.
+The example above intentionally disables security in the test container to focus on mappings and repositories. If authentication needs testing, configure the container with test credentials and register the corresponding username/password in `DynamicPropertyRegistry`. Never put real environment credentials in tests.
 
-## 6. Chọn @DataElasticsearchTest hay @SpringBootTest
+## 6. Choosing @DataElasticsearchTest vs @SpringBootTest
 
-Hai annotation phục vụ hai phạm vi khác nhau.
+The two annotations serve different scopes.
 
-`@DataElasticsearchTest` phù hợp khi chỉ cần kiểm tra lớp truy cập dữ liệu: repository, mapping và các thao tác Elasticsearch được Spring Boot tự cấu hình. Slice test khởi tạo ít bean hơn, thường chạy nhanh và giúp lỗi tập trung vào tầng dữ liệu.
+`@DataElasticsearchTest` fits when only testing the data access layer: repositories, mappings, and Elasticsearch operations auto-configured by Spring Boot. Slice tests initialize fewer beans, generally run faster, and keep failures focused on the data layer.
 
-`@SpringBootTest` phù hợp khi muốn kiểm tra một luồng xuyên suốt qua service hoặc các bean cấu hình của ứng dụng. Ví dụ, một service gọi repository, kết hợp dữ liệu trả về rồi xây dựng kết quả nghiệp vụ. Phạm vi context rộng hơn nên thời gian khởi tạo thường lâu hơn.
+`@SpringBootTest` fits when testing an end-to-end flow through services or application configuration beans. For example, a service calling a repository, combining returned data, and building a business result. The context scope is wider, so startup time is usually longer.
 
-Cả hai cách đều có thể dùng `@Testcontainers` và `@DynamicPropertySource` để trỏ Spring tới container. Hãy chọn phạm vi nhỏ nhất có thể chứng minh hành vi đang cần kiểm tra.
+Both approaches can use `@Testcontainers` and `@DynamicPropertySource` to point Spring at the container. Choose the smallest scope that proves the behavior under test.
 
-Một lưu ý về vòng đời: JUnit extension dừng static container sau class test, trong khi Spring TestContext có thể cache `ApplicationContext` để dùng lại giữa các class. Nếu nhiều class dùng chung context nhưng container của class đầu đã dừng, class tiếp theo có thể giữ cấu hình trỏ tới container cũ. Với bộ test lớn, nên quản lý container singleton ở một lớp nền dùng chung trong suốt test suite, hoặc thiết kế vòng đời context/container nhất quán. Không nên xử lý vấn đề này bằng cách thêm `Thread.sleep` hay khởi chạy container tùy tiện trong từng test method.
+One lifecycle note: the JUnit extension stops static containers after the test class, while Spring TestContext may cache `ApplicationContext` for reuse across classes. If multiple classes share a context while the first class's container has already stopped, subsequent classes may hold configuration pointing to the stopped container. For large test suites, manage a singleton container in a shared base class across the test suite, or design consistent context/container lifecycles. Do not address this by adding `Thread.sleep` or arbitrarily launching containers inside each test method.
 
-## 7. Mở rộng phạm vi kiểm thử
+## 7. Expanding test coverage
 
-Sau khi test CRUD và derived query hoạt động, có thể bổ sung các trường hợp phản ánh đúng cách ứng dụng sử dụng Elasticsearch.
+Once CRUD and derived query tests work, add cases reflecting how the application actually uses Elasticsearch.
 
-| Nội dung | Điều cần xác nhận |
+| Area | What to verify |
 |---|---|
-| Mapping | Kiểu `text`, `keyword`, số, ngày tháng và cấu trúc object được tạo đúng |
-| Derived query | Phương thức repository lọc, sắp xếp và phân trang trả về kết quả đúng |
-| Custom query | Query JSON hoặc query builder tạo kết quả đúng trên server |
-| Analyzer | Văn bản được phân tích theo analyzer đã khai báo |
-| Sorting và pagination | Thứ tự và giới hạn kết quả ổn định |
-| Serialization | Kiểu dữ liệu Java được ghi và đọc lại đúng |
-| Index lifecycle | Index, alias hoặc mapping được tạo và xóa đúng theo quy trình của ứng dụng |
-| Lỗi kết nối | Ứng dụng xử lý được tình huống Elasticsearch không sẵn sàng hoặc trả lỗi |
+| Mapping | `text`, `keyword`, numeric, date types, and object structures are created accurately |
+| Derived queries | Repository filtering, sorting, and pagination methods return accurate results |
+| Custom queries | JSON queries or query builders produce right results on the server |
+| Analyzers | Text is tokenized according to the declared analyzer |
+| Sorting and pagination | Result ordering and limits are deterministic |
+| Serialization | Java data types are written and read back accurately |
+| Index lifecycle | Indices, aliases, or mappings are created and deleted according to application workflow |
+| Connection errors | Application handles scenarios where Elasticsearch is unavailable or returns errors |
 
-Ví dụ, nếu ứng dụng dùng `@Query` để tìm theo nhiều điều kiện, hãy kiểm tra ít nhất một trường hợp khớp và một trường hợp không khớp. Với truy vấn toàn văn, dữ liệu test cần có những từ khóa đủ phân biệt để assertion phản ánh đúng analyzer và cách truy vấn.
+For example, if the application uses `@Query` to search with multiple conditions, test at least one matching case and one non-matching case. For full-text queries, test data should include sufficiently distinct keywords so assertions genuinely reflect the analyzer and query behavior.
 
-Đối với sorting, nên tạo nhiều document có giá trị sắp xếp khác nhau rồi xác nhận thứ tự ID. Đối với pagination, kiểm tra cả nội dung trang và tổng số phần tử nếu API của ứng dụng cần thông tin đó. Những assertion này giúp phát hiện lỗi mapping hoặc truy vấn mà test chỉ kiểm tra `isNotEmpty()` có thể bỏ sót.
+For sorting, create multiple documents with different sort values and assert the order of IDs. For pagination, check both page content and total element counts if the application API depends on them. These assertions catch mapping or query bugs that tests merely checking `isNotEmpty()` can miss.
 
-## 8. Cô lập dữ liệu và giữ test ổn định
+## 8. Isolating data and keeping tests stable
 
-Elasticsearch không cung cấp cơ chế rollback transaction giống cơ sở dữ liệu quan hệ. Vì vậy, không nên kỳ vọng `@Transactional` sẽ tự hoàn tác document được ghi trong một integration test.
+Elasticsearch does not provide relational-style transaction rollback. Therefore, do not expect `@Transactional` to automatically revert documents written during an integration test.
 
-Một số nguyên tắc giúp test có kết quả lặp lại:
+Several principles keep tests repeatable:
 
-- Tạo index riêng cho test hoặc xóa và tạo lại index trước mỗi test.
-- Không để một test phụ thuộc vào dữ liệu do test khác tạo.
-- Nếu truy vấn có sắp xếp, khai báo tiêu chí sort rõ ràng trước khi dùng `containsExactly`.
-- Refresh index khi cần kiểm tra kết quả search ngay sau thao tác ghi.
-- Dùng image có version cố định và tương thích với Spring Data Elasticsearch.
-- Không dùng chung index test với ứng dụng đang chạy hoặc dữ liệu của developer khác.
-- Tránh bật chế độ reuse container trên máy CI nếu không có quy trình quản lý trạng thái rõ ràng.
+- Create a dedicated index for tests, or delete and recreate the index before each test.
+- Never let one test depend on data created by another test.
+- If a query involves ordering, declare explicit sort criteria before using `containsExactly`.
+- Refresh the index when verifying search results immediately after write operations.
+- Use a pinned image version compatible with Spring Data Elasticsearch.
+- Do not share a test index with a running application or other developers' data.
+- Avoid enabling container reuse on CI machines without a clear state management process.
 
-Khi cần chạy test song song, việc chỉ dùng một tên index cố định có thể khiến hai test xóa hoặc ghi dữ liệu của nhau. Hãy đưa một hậu tố duy nhất theo test run vào tên index, hoặc tắt song song cho nhóm test dùng chung index.
+When running tests in parallel, using a single fixed index name can cause two tests to delete or overwrite each other's data. Append a unique per-run suffix to the index name, or disable parallelism for tests sharing an index.
 
-## 9. Chạy test trong môi trường phát triển và CI
+## 9. Running tests in development and CI
 
-Trước khi chạy, Docker daemon phải hoạt động và user chạy test phải có quyền truy cập Docker. Lần đầu chạy, Docker có thể cần tải image Elasticsearch nên thời gian thực thi lâu hơn những lần sau.
+Before running, the Docker daemon must be running and the user executing tests must have permission to access Docker. On the first run, Docker may need to pull the Elasticsearch image, making execution slower than subsequent runs.
 
-Với tên class `ProductRepositoryIntegrationTest`, Maven Surefire thường nhận diện class này như một test thông thường:
+With the class name `ProductRepositoryIntegrationTest`, Maven Surefire typically recognizes it as a standard test:
 
 ```bash
 ./mvnw -Dtest=ProductRepositoryIntegrationTest test
 ```
 
-Để chạy toàn bộ test:
+To run all tests:
 
 ```bash
 ./mvnw test
 ```
 
-Trên Windows PowerShell, có thể dùng wrapper tương ứng:
+On Windows PowerShell, use the corresponding wrapper:
 
 ```powershell
 mvnw.cmd -Dtest=ProductRepositoryIntegrationTest test
 ```
 
-Nếu dự án đặt tên integration test theo hậu tố `*IT`, hãy cấu hình Maven Failsafe để chạy nhóm đó trong pha `integration-test` và `verify`, sau đó dùng:
+If the project names integration tests with an `*IT` suffix, configure Maven Failsafe to run that group in the `integration-test` and `verify` phases, then use:
 
 ```bash
 ./mvnw verify
 ```
 
-Trong CI, runner cần có Docker hoặc dịch vụ container tương thích. Nên chạy nhóm integration test ở một job có tài nguyên phù hợp, vì Elasticsearch cần bộ nhớ và thời gian khởi động lớn hơn một mock thông thường. Giữ log container khi test thất bại sẽ giúp phân biệt lỗi khởi động server, lỗi kết nối và lỗi assertion.
+In CI, runners need Docker or a compatible container service. Run integration tests in a job with adequate resources, as Elasticsearch needs more memory and startup time than standard mocks. Preserving container logs on test failure helps distinguish server startup errors, connection errors, and assertion failures.
 
-## 10. Các lỗi thường gặp
+## 10. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to investigate |
 |---|---|---|
-| Không kết nối được Elasticsearch | Docker chưa chạy, container chưa sẵn sàng hoặc URI sai | Kiểm tra log container và giá trị `spring.elasticsearch.uris` |
-| Kết nối thất bại do xác thực | Server bật security nhưng test không gửi thông tin đăng nhập phù hợp | Kiểm tra cấu hình security của container và properties Spring |
-| Index không tồn tại | Index chưa được tạo hoặc tên index trong entity khác tên index test | Kiểm tra `@Document` và bước `createWithMapping()` |
-| Truy vấn không tìm thấy document vừa lưu | Index chưa refresh hoặc truy vấn không khớp mapping | Refresh index rồi kiểm tra kiểu field và điều kiện truy vấn |
-| Lỗi mapping khi tạo index | Annotation hoặc mapping không hợp lệ với phiên bản server | Kiểm tra phản hồi Elasticsearch và mapping được sinh ra |
-| Test chạy riêng thì qua, chạy cả suite thì lỗi | Dữ liệu hoặc index bị dùng chung; context cache trỏ tới container đã dừng | Kiểm tra vòng đời container, context và tên index |
-| Test lỗi sau khi nâng phiên bản image | Server mới không tương thích với client hoặc mapping hiện tại | Đối chiếu phiên bản Spring Data, Java client và Elasticsearch server |
+| Cannot connect to Elasticsearch | Docker not running, container not ready, or wrong URI | Check container logs and `spring.elasticsearch.uris` value |
+| Authentication connection failure | Server has security enabled while tests do not send matching credentials | Check container security settings and Spring properties |
+| Index does not exist | Index not created or entity index name differs from test index name | Check `@Document` and the `createWithMapping()` step |
+| Query does not find newly saved document | Index not refreshed or query mismatches mapping | Refresh index, then check field types and query conditions |
+| Mapping error when creating index | Annotations or mapping invalid for the server version | Check Elasticsearch response and generated mapping |
+| Test passes in isolation, fails in full suite | Shared data or index; cached context points to a stopped container | Check container lifecycle, context caching, and index names |
+| Test fails after upgrading image version | New server incompatible with current client or mappings | Cross-reference Spring Data, Java client, and Elasticsearch server versions |
 
-Không nên khắc phục lỗi kết nối bằng cách tăng timeout hoặc thêm thời gian chờ một cách máy móc. Trước tiên hãy xác định container đã sẵn sàng chưa, Spring đang nhận URI nào và Elasticsearch có chấp nhận giao thức/xác thực mà client sử dụng hay không.
+Do not fix connection errors by mechanically raising timeouts or adding waits. First determine whether the container is ready, which URI Spring is receiving, and whether Elasticsearch accepts the protocol/authentication used by the client.
 
-## 11. Quy trình thực hành đề xuất
+## 11. Recommended practice workflow
 
-Có thể triển khai bài kiểm thử theo trình tự sau:
+Integration tests can be implemented in the following sequence:
 
-1. Chọn phiên bản Elasticsearch tương thích với phiên bản Spring Data Elasticsearch của ứng dụng.
-2. Thêm dependency Testcontainers cho Elasticsearch và JUnit Jupiter.
-3. Khai báo một document và repository đại diện cho dữ liệu ứng dụng.
-4. Tạo container với image cố định, sau đó đăng ký URI bằng `@DynamicPropertySource`.
-5. Tạo index từ mapping của document trong bước chuẩn bị test.
-6. Kiểm tra ghi, đọc theo ID và một truy vấn tìm kiếm thực tế.
-7. Bổ sung refresh, dọn dữ liệu và chiến lược index riêng để test chạy độc lập.
-8. Chạy test trong CI có Docker và lưu log khi thất bại.
+1. Choose an Elasticsearch version compatible with the application's Spring Data Elasticsearch version.
+2. Add Testcontainers dependencies for Elasticsearch and JUnit Jupiter.
+3. Declare a representative document and repository for application data.
+4. Create a container with a pinned image version, then register the URI via `@DynamicPropertySource`.
+5. Create the index from the document's mapping during test setup.
+6. Verify writing, reading by ID, and a realistic search query.
+7. Add index refresh, data cleanup, and an isolated index strategy so tests run independently.
+8. Run tests in CI with Docker and retain logs on failure.
 
-Một bài integration test tốt phải chứng minh được hành vi mà ứng dụng phụ thuộc vào: Spring tạo đúng kết nối, mapping phù hợp, repository gửi truy vấn đúng và kết quả thực tế đáp ứng kỳ vọng. Testcontainers cung cấp Elasticsearch có thể tái tạo cho quá trình xác minh đó, giúp phát hiện lỗi tích hợp sớm trước khi triển khai ứng dụng.
-
+A solid integration test must prove the behaviors the application relies upon: Spring establishes the right connection, mappings align, repositories send the right queries, and real results match expectations. Testcontainers provides reproducible Elasticsearch instances for that verification, catching integration issues early before deployment.

@@ -1,23 +1,23 @@
-# Container là gì và phần công việc được tự động hóa
+# What a Container Is and What Work Is Automated
 
-Khi thực hành **Dependency Injection (DI)** bằng Java thuần, ta có thể tự tạo `OrderRepository`, `PaymentGateway`, rồi truyền chúng vào constructor của `CheckoutService`. Cách này giúp tách **mã sử dụng dependency** khỏi **mã chọn, tạo và lắp ghép dependency**, đúng tinh thần Inversion of Control (IoC). Tuy nhiên, khi ứng dụng có hàng trăm đối tượng, nhiều môi trường cấu hình và những vòng đời khác nhau, composition root có thể phải thực hiện rất nhiều bước lặp lại.
+When practicing **Dependency Injection (DI)** in plain Java, we can create `OrderRepository` and `PaymentGateway` ourselves and pass them into the constructor of `CheckoutService`. This approach separates **code that uses dependencies** from **code that selects, creates, and wires dependencies**, in line with Inversion of Control (IoC). However, when an application has hundreds of objects, multiple configuration environments, and different lifetimes, the composition root may have to perform many repetitive steps.
 
-**DI container** (bộ chứa Dependency Injection) là thành phần phần mềm **quản lý cách tạo, cung cấp, nối và thường cả vòng đời của các đối tượng** theo cấu hình hoặc quy tắc đăng ký. Một container có thể thay chúng ta thực hiện phần lớn những thao tác lắp ghép lặp lại; các class nghiệp vụ vẫn có thể nhận dependency qua constructor như khi dùng Java thuần.
+A **DI container** (Dependency Injection container) is a software component that **manages how objects are created, provided, wired, and often their lifecycle** according to configuration or registration rules. A container can handle most of these repetitive wiring operations for us; business classes can still receive dependencies via constructors just as in plain Java.
 
-Điểm cốt lõi của bài học thuộc chương **Bộ chứa DI** là nhận ra **container tự động hóa việc gì**, **cần cấu hình/hợp đồng gì để làm được**, và **những quyết định thiết kế nào vẫn thuộc trách nhiệm của lập trình viên**. Ta sẽ bắt đầu từ composition root thủ công, mô phỏng cơ chế của container bằng Java 17, rồi mới xem khái niệm tương ứng trong framework.
+The core goal of this lesson in the **DI Containers** chapter is to recognize **what a container automates**, **what configuration/contracts it needs to do so**, and **which design decisions remain the developer's responsibility**. We will start from a manual composition root, simulate a container's mechanism in Java 17, and only then look at corresponding concepts in a framework.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **DI**, **IoC**, **Dependency Inversion Principle (DIP)** và **DI container**.
-- Giải thích cơ chế **đăng ký (registration/binding)**, **giải quyết phụ thuộc (resolution)** và **lắp ghép đồ thị đối tượng (object graph)**.
-- Hiểu cách container có thể quản lý singleton, đối tượng tạo mới, scope theo request và lifecycle.
-- Chỉ ra những việc container **không** tự quyết định: ranh giới nghiệp vụ, interface, tính an toàn luồng, tính đúng của scope và giao dịch.
-- Chạy một ví dụ Java thuần mô phỏng container rất nhỏ để thấy rõ việc container gọi constructor và tái sử dụng đối tượng.
-- Nhận diện lỗi thiếu binding, binding mơ hồ, chu trình phụ thuộc và việc lạm dụng container như service locator.
+- Distinguish between **DI**, **IoC**, the **Dependency Inversion Principle (DIP)**, and a **DI container**.
+- Explain **registration/binding**, **resolution**, and **object graph** assembly mechanisms.
+- Understand how a container can manage singletons, newly created objects, request-scoped objects, and lifecycles.
+- Point out what a container does **not** decide on its own: business boundaries, interfaces, thread safety, scope correctness, and transactions.
+- Run a plain Java example simulating a minimal container to clearly see how the container invokes constructors and reuses objects.
+- Identify missing bindings, ambiguous bindings, circular dependencies, and misuse of a container as a service locator.
 
-## 1. Từ DI thủ công đến DI container
+## 1. From Manual DI to a DI Container
 
-Giả sử chức năng checkout cần repository và bộ gửi thông báo:
+Suppose a checkout feature needs a repository and a notification sender:
 
 ~~~java
 interface OrderRepository {
@@ -46,9 +46,9 @@ final class CheckoutService {
 }
 ~~~
 
-Bản thân `CheckoutService` chỉ mô tả **hợp đồng cần dùng**; nó không quan tâm repository dùng JDBC hay dữ liệu trong RAM, thông báo được gửi qua email hay in console.
+`CheckoutService` itself only describes the **contracts it needs**; it does not care whether the repository uses JDBC or in-memory data, or whether notifications are sent by email or printed to the console.
 
-Với DI thủ công, mã khởi động thực hiện:
+With manual DI, the startup code performs:
 
 ~~~java
 OrderRepository orders = new InMemoryOrderRepository();
@@ -56,7 +56,7 @@ NotificationSender sender = new ConsoleNotificationSender();
 CheckoutService checkout = new CheckoutService(orders, sender);
 ~~~
 
-Trong một DI container, thay vì tự viết toàn bộ chuỗi tạo đối tượng tại mọi entry point, ta **khai báo hoặc đăng ký** quy tắc tương tự:
+In a DI container, instead of writing the entire object-creation chain at every entry point, we **declare or register** equivalent rules:
 
 ~~~text
 OrderRepository       -> InMemoryOrderRepository
@@ -64,110 +64,110 @@ NotificationSender    -> ConsoleNotificationSender
 CheckoutService       -> constructor(OrderRepository, NotificationSender)
 ~~~
 
-Khi thành phần khởi động ứng dụng yêu cầu `CheckoutService`, container có thể:
+When the application's startup component requests `CheckoutService`, the container can:
 
-1. Xác định class/factory nào tạo `CheckoutService`.
-2. Đọc hoặc đã biết những dependency mà constructor cần.
-3. Tìm các binding tương ứng với `OrderRepository` và `NotificationSender`.
-4. Tạo hoặc lấy các dependency theo scope được cấu hình.
-5. Truyền chúng vào constructor và trả về instance `CheckoutService` hoàn chỉnh.
-6. Quản lý các hoạt động lifecycle cần thiết theo khả năng của container.
+1. Determine which class/factory creates `CheckoutService`.
+2. Read or already know the dependencies that the constructor needs.
+3. Look up the bindings corresponding to `OrderRepository` and `NotificationSender`.
+4. Create or retrieve the dependencies according to the configured scope.
+5. Pass them into the constructor and return the complete `CheckoutService` instance.
+6. Manage necessary lifecycle operations according to the container's capabilities.
 
-**Container không thay đổi ý nghĩa nghiệp vụ của `checkout()`.** Nó chịu trách nhiệm *cách có được đối tượng checkout hợp lệ*, còn service chịu trách nhiệm *thao tác checkout thực hiện gì*.
+**The container does not change the business meaning of `checkout()`.** It is responsible for *how to obtain a valid checkout object*, while the service is responsible for *what the checkout operation does*.
 
-### Một hình dung về điểm bàn giao
+### Visualizing the Handoff Point
 
 ~~~mermaid
 flowchart TD
-    Boot["Bootstrap / composition root"] --> Config["Đăng ký binding, scope, cấu hình"]
+    Boot["Bootstrap / composition root"] --> Config["Register bindings, scopes, configuration"]
     Config --> Container["DI container"]
-    Boot -->|"Yêu cầu CheckoutService"| Container
-    Container -->|"Tạo/lấy theo binding"| Repo["OrderRepository adapter"]
-    Container -->|"Tạo/lấy theo binding"| Sender["NotificationSender adapter"]
+    Boot -->|"Request CheckoutService"| Container
+    Container -->|"Create/get by binding"| Repo["OrderRepository adapter"]
+    Container -->|"Create/get by binding"| Sender["NotificationSender adapter"]
     Repo -->|"constructor argument"| Service["CheckoutService"]
     Sender -->|"constructor argument"| Service
-    Container -->|"Trả instance đã lắp ghép"| Service
-    Service -->|"Xử lý yêu cầu"| Behavior["Logic checkout"]
+    Container -->|"Return wired instance"| Service
+    Service -->|"Process request"| Behavior["Checkout logic"]
 ~~~
 
-Trong sơ đồ, các mũi tên dựng dependency thể hiện vai trò của container; lời gọi nghiệp vụ diễn ra sau khi service được cung cấp. Thứ tự khởi tạo cụ thể có thể khác nhau tùy container, factory và cơ chế eager/lazy.
+In the diagram, the arrows constructing dependencies show the container's role; the business call happens after the service is provided. The exact initialization order may vary depending on the container, factories, and eager/lazy mechanisms.
 
-## 2. Các thuật ngữ thường dùng
+## 2. Common Terminology
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Registration / binding** | Quy tắc liên kết một hợp đồng hoặc khóa đăng ký với cách cung cấp object | `OrderRepository -> JdbcOrderRepository` |
-| **Resolution** | Quá trình container tìm và cung cấp đối tượng theo binding | Resolve `CheckoutService` |
-| **Object graph** | Các instance và quan hệ phụ thuộc giữa chúng | Checkout → repository → data source |
-| **Factory / provider** | Hàm hoặc đối tượng tạo/lấy dependency khi được yêu cầu | `() -> new Repository(client)` |
-| **Scope** | Ranh giới tái sử dụng một instance | Một instance toàn ứng dụng hoặc một instance mỗi request |
-| **Lifecycle** | Quá trình tạo, chuẩn bị, sử dụng và giải phóng | Khởi tạo client, sử dụng, đóng khi ứng dụng dừng |
-| **Composition root** | Ranh giới nơi ứng dụng quyết định cách lắp ghép và bắt đầu sử dụng đồ thị | Main, bootstrap, cấu hình ứng dụng |
-| **Container-managed object** | Instance được container tạo/cung cấp và thường được quản lý theo quy tắc của nó | Một bean/service đăng ký trong container |
+| **Registration / binding** | A rule linking a contract or registration key to how an object is provided | `OrderRepository -> JdbcOrderRepository` |
+| **Resolution** | The process where the container finds and provides an object according to a binding | Resolve `CheckoutService` |
+| **Object graph** | The instances and the dependency relationships between them | Checkout → repository → data source |
+| **Factory / provider** | A function or object that creates/retrieves a dependency when requested | `() -> new Repository(client)` |
+| **Scope** | The reuse boundary of an instance | One instance application-wide or one instance per request |
+| **Lifecycle** | The process of creation, preparation, use, and disposal | Initialize client, use, close when application stops |
+| **Composition root** | The boundary where the application decides how to wire and begin using the graph | Main, bootstrap, application configuration |
+| **Container-managed object** | An instance created/provided by the container and usually managed according to its rules | A bean/service registered in the container |
 
-Tên gọi và API cụ thể có thể khác nhau: một framework dùng `bean`, framework khác dùng `component` hoặc `service`. Ý tưởng chung vẫn là container có **quy tắc cấp dependency** và dùng chúng để lắp ghép đồ thị.
+Specific names and APIs may differ: one framework uses `bean`, another uses `component` or `service`. The general idea remains that the container has **dependency-provisioning rules** and uses them to assemble the graph.
 
-## 3. Container thường tự động hóa những công việc nào?
+## 3. What Tasks Does a Container Typically Automate?
 
-Không phải mọi container có mọi tính năng dưới đây, nhưng đây là các nhóm chức năng quan trọng cần hiểu.
+Not every container has every feature below, but these are the important functional groups to understand.
 
-| Công việc | DI thủ công | Container thường hỗ trợ thế nào? |
+| Task | Manual DI | How a Container Typically Helps |
 | --- | --- | --- |
-| **Chọn implementation** | Tự `new JdbcOrderRepository(...)` trong bootstrap | Binding interface → implementation hoặc factory |
-| **Tạo đối tượng và truyền dependency** | Gọi từng constructor theo thứ tự | Resolve quan hệ phụ thuộc, gọi constructor/factory |
-| **Tái sử dụng instance** | Giữ tham chiếu và truyền lại thủ công | Cache theo singleton, request scope hoặc scope khác |
-| **Tạo mới khi cần** | Viết factory/Supplier và truyền vào | Binding transient, provider/factory do container cấp |
-| **Đọc cấu hình cho adapter** | Bootstrap tự chuyển giá trị cấu hình thành tham số | Một số container/framework hỗ trợ cấu hình được inject |
-| **Khởi tạo/giải phóng tài nguyên** | Tự quản lý `AutoCloseable` và trình tự đóng | Có thể quản lý lifecycle callback/disposal trong scope |
-| **Phát hiện lỗi lắp ghép** | Thường phát hiện lúc biên dịch/gọi constructor hoặc chạy startup | Có thể báo thiếu binding, vòng phụ thuộc, binding mơ hồ |
-| **Tích hợp entry point** | Mỗi main/handler tự nhận service từ bootstrap | Framework có thể cấp service đã lắp vào handler/controller |
+| **Choosing an implementation** | Manually `new JdbcOrderRepository(...)` in bootstrap | Binding interface → implementation or factory |
+| **Creating objects and passing dependencies** | Calling each constructor in order | Resolving dependency relationships, invoking constructors/factories |
+| **Reusing instances** | Holding references and passing them around manually | Caching by singleton, request scope, or other scopes |
+| **Creating new instances on demand** | Writing a factory/Supplier and passing it in | Transient bindings, container-provided providers/factories |
+| **Reading configuration for adapters** | Bootstrap converts config values into parameters manually | Some containers/frameworks support injected configuration |
+| **Initializing/releasing resources** | Managing `AutoCloseable` and closing order manually | Can manage lifecycle callbacks/disposal within scope |
+| **Detecting wiring errors** | Usually caught at compile time, constructor calls, or startup | Can report missing bindings, dependency cycles, ambiguous bindings |
+| **Integrating entry points** | Each main/handler manually obtains services from bootstrap | Framework can supply wired services to handlers/controllers |
 
-Câu “container tự động hóa” **không có nghĩa mọi thứ đều chạy mà không cần quyết định**. Lập trình viên vẫn phải chỉ ra **hợp đồng**, **implementation**, **scope**, **cấu hình**, **điểm khởi động** và **quy tắc sở hữu tài nguyên**. Framework có thể suy luận một phần thông tin qua annotation, reflection, convention hoặc mã được tạo lúc build, nhưng không thể suy ra toàn bộ ý định nghiệp vụ.
+Saying "the container automates it" **does not mean everything runs without decisions**. The developer still has to specify **contracts**, **implementations**, **scopes**, **configuration**, **startup entry points**, and **resource ownership rules**. A framework may infer part of this information via annotations, reflection, conventions, or build-time generated code, but it cannot infer the entire business intent.
 
-### Những công việc container không tự làm thay
+### Tasks the Container Does Not Do for You
 
-- Chọn ranh giới hợp lý giữa `CheckoutService`, `PaymentGateway` và `OrderRepository`.
-- Viết hợp đồng đúng về lỗi, retry, idempotency và tính nhất quán.
-- Bảo đảm adapter thread-safe chỉ vì nó được cấu hình singleton.
-- Bảo đảm transaction nguyên tử giữa gọi API thanh toán, lưu DB và gửi email.
-- Tự sửa vòng phụ thuộc vốn xuất phát từ trách nhiệm hai chiều không hợp lý.
-- Tự làm cho unit test nghiệp vụ chính xác khi fake không giữ đúng hợp đồng.
-- Quyết định một request có tương đương một unit of work hay không.
+- Choosing proper boundaries between `CheckoutService`, `PaymentGateway`, and `OrderRepository`.
+- Writing proper contracts for errors, retries, idempotency, and consistency.
+- Making an adapter thread-safe just because it is configured as a singleton.
+- Ensuring atomic transactions across payment API calls, DB saves, and sending emails.
+- Fixing a circular dependency that stems from poorly designed bidirectional responsibilities.
+- Making business unit tests accurate when a fake does not uphold the contract.
+- Deciding whether a request corresponds to a single unit of work.
 
-Những nội dung ấy thuộc **thiết kế kiến trúc, hợp đồng và yêu cầu vận hành**. Container chủ yếu giúp biến quyết định đã có thành quy trình tạo và cấp đối tượng nhất quán.
+Those responsibilities belong to **architectural design, contracts, and operational requirements**. A container mainly turns already-made decisions into a consistent process for creating and providing objects.
 
-## 4. Chu trình làm việc: đăng ký, resolve, sử dụng, đóng
+## 4. Workflow Cycle: Register, Resolve, Use, Close
 
-Có thể hình dung một ứng dụng theo các giai đoạn:
+An application can be envisioned across these stages:
 
 ~~~mermaid
 flowchart TD
-    A["1. Bootstrap"] --> B["2. Đăng ký binding và scope"]
-    B --> C["3. Validate cấu hình / đồ thị khi được hỗ trợ"]
+    A["1. Bootstrap"] --> B["2. Register bindings and scopes"]
+    B --> C["3. Validate configuration / graph when supported"]
     C --> D["4. Resolve entry service"]
-    D --> E["5. Lấy hoặc tạo dependency"]
+    D --> E["5. Retrieve or create dependencies"]
     E --> F["6. Constructor injection"]
-    F --> G["7. Thực hiện nghiệp vụ"]
-    G --> H["8. Kết thúc scope / ứng dụng"]
-    H --> I["9. Giải phóng tài nguyên thuộc quyền quản lý"]
+    F --> G["7. Execute business logic"]
+    G --> H["8. End scope / application"]
+    H --> I["9. Release managed resources"]
 ~~~
 
-Một số điểm cần phân biệt:
+A few points to distinguish:
 
-**Đăng ký không nhất thiết đồng nghĩa tạo object ngay.** Một container có thể lưu factory trước và chỉ gọi nó khi có lần resolve đầu tiên; container khác tạo sẵn một số singleton lúc startup. Điều đó phụ thuộc chế độ eager/lazy và cấu hình.
+**Registration does not necessarily mean immediate object creation.** One container may store the factory first and invoke it only on the first resolution; another creates certain singletons eagerly at startup. That depends on eager/lazy modes and configuration.
 
-**Resolve không nhất thiết tạo instance mới.** Cùng một yêu cầu có thể trả về singleton đã tạo, đối tượng thuộc request hiện tại hoặc instance mới, tùy scope.
+**Resolution does not necessarily create a new instance.** The same request may return an already-created singleton, an object belonging to the current request, or a brand-new instance, depending on the scope.
 
-**Validate không đồng nghĩa chạy thử toàn bộ nghiệp vụ.** Container có thể phát hiện lỗi binding hoặc chu trình phụ thuộc trong lúc khởi tạo, nhưng thường không biết nội dung SQL, tình trạng API bên ngoài hoặc quy tắc checkout có đúng không. Một số lỗi vẫn chỉ xuất hiện khi đường xử lý tương ứng được gọi.
+**Validation does not mean running all business logic.** A container can catch missing bindings or dependency cycles during initialization, but usually does not know whether SQL statements, external API health, or checkout rules are valid. Some errors still surface only when the corresponding execution path is invoked.
 
-**Đóng container không đồng nghĩa đóng mọi object từng được trả ra.** Chính sách disposal khác nhau theo framework, scope và ownership. Đối tượng tạo ngoài container, đối tượng được caller sở hữu hoặc đối tượng trong scope riêng có thể cần quy trình đóng khác. Phải đọc hợp đồng lifecycle của container cụ thể.
+**Closing the container does not mean closing every object ever returned.** Disposal policies vary by framework, scope, and ownership. Objects created outside the container, caller-owned objects, or objects in separate scopes may require different closing procedures. You must read the lifecycle contract of the specific container.
 
-## 5. Bắt đầu bằng Java thuần: một composition root rõ ràng
+## 5. Starting in Plain Java: An Explicit Composition Root
 
-Đây là phiên bản đơn giản không cần container; các lớp nhận dependency qua constructor. Nó là đường cơ sở để thấy những thao tác container sẽ thay ta thực hiện.
+Here is a simple version without a container; classes receive dependencies through constructors. It serves as a baseline to see the operations a container will perform for us.
 
 ~~~java
-// Các interface và adapter nằm trong ứng dụng.
+// Interfaces and adapters reside in the application.
 OrderRepository orders = new InMemoryOrderRepository();
 NotificationSender notifications = new ConsoleNotificationSender();
 
@@ -177,21 +177,21 @@ CheckoutService checkout =
 checkout.checkout(new Order("ORD-01", 125_000));
 ~~~
 
-Ngay cả khi đổi sang container, **chữ ký constructor của `CheckoutService` vẫn có thể giữ nguyên**. Điều thay đổi là nơi mô tả và thực thi wiring, không phải thuật toán checkout.
+Even when switching to a container, **the constructor signature of `CheckoutService` can remain unchanged**. What changes is where wiring is described and executed, not the checkout algorithm.
 
-Việc sử dụng interface ở đây phù hợp **Dependency Inversion Principle (DIP)**: phần nghiệp vụ phụ thuộc abstraction; adapter cụ thể thực hiện abstraction. **DI** là kỹ thuật cung cấp dependency từ bên ngoài; **IoC** mô tả quyền điều khiển quá trình tạo và lắp ghép được đưa ra khỏi service. **DI container** chỉ là công cụ tự động hóa việc cung cấp này.
+Using interfaces here aligns with the **Dependency Inversion Principle (DIP)**: business logic depends on abstractions; concrete adapters implement those abstractions. **DI** is the technique of supplying dependencies from outside; **IoC** describes moving control of creation and wiring out of the service. A **DI container** is simply a tool that automates this provisioning.
 
-## 6. Thực hành Java 17: mô phỏng một container rất nhỏ
+## 6. Java 17 Practice: Simulating a Minimal Container
 
-Để thấy chính xác container phải làm gì, ta viết một **MiniContainer** giáo dục chỉ có ba chức năng:
+To see exactly what a container must do, we will write an educational **MiniContainer** with only three features:
 
-1. Đăng ký factory theo một kiểu Java (`Class<T>`).
-2. Resolve dependency thông qua factory đã đăng ký.
-3. Tái sử dụng singleton hoặc tạo instance mới ở mỗi lần resolve, đồng thời phát hiện vòng lặp trực tiếp trong quá trình resolve.
+1. Registering a factory keyed by a Java type (`Class<T>`).
+2. Resolving dependencies through registered factories.
+3. Reusing singletons or creating a new instance on each resolution, while detecting direct cycles during resolution.
 
-Nó **không** phải container production: chưa có request scope, quản lý shutdown, đa luồng, annotation scanning, qualifier, cấu hình, graph validation toàn diện hay xử lý sự cố khởi tạo phức tạp. Việc tự viết lớp nhỏ này nhằm **minh họa cơ chế**, không phải đề xuất xây một DI framework riêng cho sản phẩm.
+It is **not** a production container: it lacks request scopes, shutdown management, concurrency safety, annotation scanning, qualifiers, configuration, comprehensive graph validation, or complex initialization failure handling. Writing this small class is meant to **illustrate the mechanism**, not to propose building a custom DI framework for production.
 
-Lưu toàn bộ đoạn sau vào `Main.java`. Ví dụ chạy với Java 17+ và không cần thư viện ngoài.
+Save the entire snippet below into `Main.java`. The example runs on Java 17+ with no external libraries.
 
 ~~~java
 import java.util.HashMap;
@@ -260,7 +260,7 @@ final class CheckoutService {
     }
 }
 
-// Container tối giản để quan sát registration và resolution.
+// Minimal container to observe registration and resolution.
 final class MiniContainer {
     private final Map<Class<?>, Supplier<?>> registrations =
             new HashMap<>();
@@ -324,7 +324,7 @@ public class Main {
     public static void main(String[] args) {
         MiniContainer container = new MiniContainer();
 
-        // Chỉ vùng bootstrap biết các implementation cụ thể.
+        // Only the bootstrap area knows the concrete implementations.
         container.singleton(
                 OrderRepository.class,
                 InMemoryOrderRepository::new);
@@ -332,7 +332,7 @@ public class Main {
                 NotificationSender.class,
                 ConsoleNotificationSender::new);
 
-        // Factory thể hiện constructor injection.
+        // Factory expresses constructor injection.
         container.transientType(
                 CheckoutService.class,
                 () -> new CheckoutService(
@@ -358,14 +358,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Different services: true
@@ -374,23 +374,23 @@ Confirmed: ORD-01
 Saved orders: 1
 ~~~
 
-### Vì sao code cho kết quả đó?
+### Why Does the Code Produce That Output?
 
-- `container.singleton(OrderRepository.class, ...)` **đăng ký** cách tạo repository và cách tái sử dụng. Lần resolve đầu tiên tạo object; lần sau trả đúng instance đã giữ.
-- `container.transientType(CheckoutService.class, ...)` yêu cầu **gọi factory mỗi lần resolve**; vì vậy hai `CheckoutService` là hai object khác nhau.
-- Factory của `CheckoutService` tự yêu cầu container resolve các dependency. Đây là cơ chế **đồ thị được dựng qua factory**, được khai báo ở bootstrap.
-- Khi `first.checkout(...)` chạy, nó gọi collaborator qua interface. Nó **không biết `MiniContainer` tồn tại**, nên vẫn test độc lập được bằng constructor.
-- Cặp `HashMap`/`HashSet` và thao tác `resolve` trong ví dụ **không an toàn cho concurrent access**. Nếu nhiều thread cùng resolve, có thể tạo sai số instance hoặc gây lỗi; một container thực tế phải có chính sách đồng thời phù hợp.
+- `container.singleton(OrderRepository.class, ...)` **registers** how to create the repository and how to reuse it. The first resolution creates the object; subsequent resolutions return the exact retained instance.
+- `container.transientType(CheckoutService.class, ...)` instructs the container to **invoke the factory on every resolution**; therefore the two `CheckoutService` objects are distinct instances.
+- The factory for `CheckoutService` asks the container to resolve its dependencies. This is a **factory-assembled graph** mechanism, declared at bootstrap.
+- When `first.checkout(...)` runs, it invokes collaborators through interfaces. It **does not know `MiniContainer` exists**, so it can still be tested independently via its constructor.
+- The `HashMap`/`HashSet` pair and `resolve` operation in the example are **not safe for concurrent access**. If multiple threads resolve simultaneously, it may create the wrong number of instances or fail; a real container must enforce an appropriate concurrency policy.
 
-### Vì sao không thể xem MiniContainer là production container?
+### Why Can't MiniContainer Be Considered a Production Container?
 
-Mục tiêu của `MiniContainer` chỉ là cho thấy logic cơ bản của registry, scope đơn giản và resolution. Một container thực tế có thể phải xử lý qualifier cho nhiều implementation cùng interface, vòng phụ thuộc phức tạp, constructor/factory discovery, lỗi khi tạo giữa chừng, scope lồng nhau, lifecycle callback, đóng tài nguyên và validation.
+The goal of `MiniContainer` is solely to show the basic logic of a registry, simple scopes, and resolution. A real container may have to handle qualifiers for multiple implementations of the same interface, complex dependency cycles, constructor/factory discovery, mid-creation failures, nested scopes, lifecycle callbacks, resource disposal, and validation.
 
-Ví dụ này cũng không tự quét annotation. Dù `CheckoutService` có constructor rõ ràng, factory vẫn được **đăng ký thủ công**. Những framework cung cấp component scanning hoặc constructor inspection có thể giảm phần boilerplate, nhưng mỗi framework có quy tắc riêng và vẫn cần cấu hình khi có nhiều lựa chọn.
+This example also does not scan annotations automatically. Even though `CheckoutService` has a clear constructor, the factory is still **registered manually**. Frameworks that provide component scanning or constructor inspection can reduce boilerplate, but each framework has its own rules and still requires configuration when multiple choices exist.
 
-## 7. Điều gì xảy ra khi có nhiều implementation?
+## 7. What Happens When There Are Multiple Implementations?
 
-Giả sử cả `EmailNotificationSender` và `SmsNotificationSender` cùng thực hiện `NotificationSender`:
+Suppose both `EmailNotificationSender` and `SmsNotificationSender` implement `NotificationSender`:
 
 ~~~java
 interface NotificationSender {
@@ -398,53 +398,53 @@ interface NotificationSender {
 }
 ~~~
 
-Container không thể tự suy ra người dùng muốn gửi email, SMS hay cả hai nếu không có quy tắc lựa chọn rõ ràng. Có thể chọn một trong những cách sau, tùy framework:
+A container cannot deduce whether the user wants email, SMS, or both without an explicit selection rule. One of the following approaches can be chosen, depending on the framework:
 
-- Khai báo một implementation mặc định.
-- Dùng **qualifier / named binding** để phân biệt các bản đăng ký.
-- Đăng ký một collection và để consumer nhận nhiều implementation nếu đó là hợp đồng cần thiết.
-- Dùng factory hoặc policy chọn adapter theo cấu hình tại bootstrap.
+- Declare a default implementation.
+- Use a **qualifier / named binding** to distinguish registrations.
+- Register a collection and let the consumer receive multiple implementations if that is the required contract.
+- Use a factory or policy that selects an adapter based on configuration at bootstrap.
 
-**Vấn đề thiếu/mơ hồ binding là vấn đề cấu hình của đồ thị, không phải lỗi mà service nghiệp vụ nên tự chữa.** Không nên để `CheckoutService` hỏi container có implementation nào, rồi tự quyết định chọn email/SMS. Quyết định đó thuộc về chính sách lắp ghép hoặc một hợp đồng nghiệp vụ cụ thể nếu nó thực sự thay đổi theo yêu cầu.
+**Missing or ambiguous bindings are graph configuration issues, not errors that a business service should fix itself.** `CheckoutService` should not ask the container what implementations exist and then decide between email/SMS on its own. That decision belongs to the wiring policy, or to a specific business contract if it genuinely varies per request.
 
-Một container có thể cho phép nhiều binding; cách chọn khi resolve interface cụ thể khác nhau theo sản phẩm. Không nên giả định rằng “lớp nào được đăng ký cuối sẽ thắng” là quy tắc chung.
+A container may allow multiple bindings; how one is selected when resolving a specific interface varies by product. Do not assume that "the last registered class wins" is a universal rule.
 
-## 8. Scope: container cung cấp cùng instance trong phạm vi nào?
+## 8. Scope: Within What Boundary Does the Container Provide the Same Instance?
 
-Khi học container, một hiểu nhầm phổ biến là “inject bằng container thì service là singleton”. Thực tế **scope là quyết định tách biệt với việc sử dụng DI**.
+When learning containers, a common misconception is "injecting via a container makes the service a singleton." In reality, **scope is a decision separate from using DI**.
 
-| Phạm vi | Ý nghĩa | Ví dụ phù hợp | Điều cần kiểm tra |
+| Scope | Meaning | Suitable Examples | What to Check |
 | --- | --- | --- | --- |
-| **Singleton / application** | Một instance tái sử dụng trong phạm vi container ứng dụng | Cấu hình bất biến, client dùng chung an toàn | Trạng thái mutable và thread safety |
-| **Transient / prototype** | Tạo instance mới theo quy tắc của container mỗi lần được yêu cầu | Đối tượng không có trạng thái dùng chung cần thiết | Chi phí tạo và quyền sở hữu khi được trả ra |
-| **Request-scoped** | Cùng instance trong một request; khác giữa các request | Request context, dữ liệu gắn với request | Không inject sai vào object sống lâu hơn request |
-| **Job / unit-of-work scope** | Cùng instance trong một công việc | Context giao dịch hoặc phiên xử lý | Ranh giới bắt đầu/kết thúc và commit/rollback |
-| **Custom scope** | Ứng dụng/framework định nghĩa miền tái sử dụng riêng | Session theo tenant hoặc workflow | Chính sách đóng, đồng thời và isolation |
+| **Singleton / application** | One instance reused within the application container | Immutable configuration, safe shared clients | Mutable state and thread safety |
+| **Transient / prototype** | Creates a new instance per container rules each time requested | Objects with no required shared state | Creation cost and ownership when returned |
+| **Request-scoped** | Same instance within one request; different across requests | Request context, per-request data | Not injecting it improperly into longer-lived objects |
+| **Job / unit-of-work scope** | Same instance within a single job | Transaction context or processing session | Start/end boundaries and commit/rollback |
+| **Custom scope** | Reuse domain defined by application/framework | Per-tenant session or workflow | Closing policy, concurrency, and isolation |
 
-Một số framework dùng tên khác nhau hoặc có thêm scope đặc thù. Đặc biệt, **các framework khác nhau có thể định nghĩa singleton theo phạm vi container/context riêng**, không có nghĩa mọi JVM đều có một object duy nhất.
+Some frameworks use different names or provide additional specialized scopes. In particular, **different frameworks may define singleton per container/context**, which does not mean there is only one object across the entire JVM.
 
-### Cẩn thận khi một singleton nhận dependency ngắn hạn
+### Be Careful When a Singleton Receives a Short-Lived Dependency
 
-Giả sử `ReportScheduler` là singleton nhưng constructor nhận `WorkContext` có scope mỗi job. Nếu container cung cấp một object job rồi singleton giữ nó mãi, các job sau có thể dùng trạng thái cũ.
+Suppose `ReportScheduler` is a singleton, but its constructor accepts a per-job `WorkContext`. If the container provides one job object and the singleton holds onto it forever, later jobs may read stale state.
 
-Có một số cách thiết kế:
+There are several design options:
 
-1. Truyền dữ liệu của job thành tham số phương thức nếu đây chỉ là thông tin của từng lần chạy.
-2. Inject **factory/provider** có hợp đồng rõ ràng để tạo/lấy `WorkContext` khi job bắt đầu.
-3. Tại composition root hoặc bộ điều phối, tạo một work scope rồi truyền cùng context cho những bước thuộc **cùng job**.
+1. Pass job data as method parameters if it is merely per-run information.
+2. Inject a **factory/provider** with an explicit contract to create/get a `WorkContext` when a job starts.
+3. At the composition root or orchestrator, create a work scope and pass the same context to steps belonging to the **same job**.
 
-Provider không mặc định tạo mới: `Provider.get()` có thể trả cùng instance trong scope hiện tại hoặc một instance mới tùy binding. Vì vậy khi dùng container, cần kiểm tra **scope của binding**, **đường đi của provider** và **quyền sở hữu tài nguyên**.
+A provider does not create new instances by default: `Provider.get()` may return the same instance in the current scope or a new instance depending on the binding. Therefore, when using a container, verify the **binding's scope**, **the provider's path**, and **resource ownership**.
 
-## 9. Lifecycle và sở hữu tài nguyên
+## 9. Lifecycle and Resource Ownership
 
-Ngoài việc tạo đối tượng, một số container còn quản lý callback chuẩn bị và hủy đối tượng. Ví dụ một gateway có thể sở hữu HTTP client, connection pool hoặc thread pool. Nếu đối tượng được container tạo và quản lý, framework có thể hỗ trợ giải phóng khi scope kết thúc.
+In addition to creating objects, some containers manage preparation and destruction callbacks. For example, a gateway might own an HTTP client, connection pool, or thread pool. If the object is created and managed by the container, the framework can help release it when the scope ends.
 
-Tuy nhiên, không được suy ra “mọi object implement `AutoCloseable` đều sẽ luôn được container đóng đúng lúc”. Quy tắc tùy container và cách đăng ký factory; đặc biệt object do caller tự tạo hoặc object trong scope tùy chỉnh có thể cần owner riêng.
+However, do not infer that "every object implementing `AutoCloseable` will always be closed by the container at the right time." Rules depend on the container and how factories are registered; in particular, caller-created objects or objects in custom scopes may need their own owner.
 
-Trong DI thủ công, quyền sở hữu thường hiện rõ:
+In manual DI, ownership is usually explicit:
 
 ~~~java
-// Minh họa: một dependency là tài nguyên do bootstrap sở hữu.
+// Illustration: a dependency that is a resource owned by bootstrap.
 try (ExternalClient client = new ExternalClient(/* config */)) {
     OrderRepository repo = new RemoteOrderRepository(client);
     CheckoutService service = new CheckoutService(repo, sender);
@@ -452,38 +452,38 @@ try (ExternalClient client = new ExternalClient(/* config */)) {
 }
 ~~~
 
-Đoạn trên là mã minh họa, chưa khai báo các class kỹ thuật. Khi dùng container, cần đạt **bảo đảm tương đương**: client được tạo/cấp theo đúng scope và được đóng bởi đúng chủ sở hữu khi không còn được sử dụng.
+The snippet above is illustrative code; the technical classes are not declared here. When using a container, you need an **equivalent guarantee**: the client is created/provided under the right scope and closed by the right owner when no longer in use.
 
-Đặc biệt, service chỉ được **inject một client dùng chung để sử dụng** không nên tự gọi `client.close()` sau mỗi request. Cách đóng đó có thể khiến các service khác sử dụng cùng client bị lỗi.
+In particular, a service that is only **injected with a shared client to use** should not call `client.close()` after every request. Closing it that way can cause other services using the same client to fail.
 
-### Nếu bootstrap thất bại giữa chừng?
+### What If Bootstrap Fails Mid-Way?
 
-Giả sử container tạo pool A thành công, rồi không tạo được gateway B do thiếu cấu hình. Một framework có thể hỗ trợ giải phóng tài nguyên đã khởi tạo theo lifecycle được quy định; không nên mặc định mọi trường hợp đều tự rollback hoàn hảo. Với nguồn lực đặc biệt hoặc factory tự viết, cần đọc quy tắc exception handling và shutdown, đồng thời có kiểm thử tích hợp phù hợp.
+Suppose the container creates pool A successfully, then fails to create gateway B due to missing configuration. A framework may help release already-initialized resources according to its defined lifecycle; do not assume every case rolls back cleanly on its own. For special resources or custom factories, read the exception-handling and shutdown rules and write appropriate integration tests.
 
-## 10. Phát hiện sớm lỗi cấu hình và đồ thị
+## 10. Early Detection of Configuration and Graph Errors
 
-Một ưu điểm tiềm năng của container là tập trung quy tắc lắp ghép ở một chỗ để phát hiện lỗi sớm hơn, tùy khả năng và cách khởi động của framework.
+One potential advantage of a container is centralizing wiring rules in one place to detect errors earlier, depending on the framework's capabilities and startup mode.
 
-| Lỗi | Triệu chứng | Kiểm tra nên thực hiện |
+| Error | Symptom | Check to Perform |
 | --- | --- | --- |
-| **Thiếu binding** | Không thể tạo `CheckoutService` vì thiếu `OrderRepository` | Khởi tạo/resolve entry service trong test khởi động |
-| **Binding mơ hồ** | Có nhiều implementation, không biết chọn cái nào | Chọn qualifier hoặc cấu hình rõ ràng |
-| **Vòng constructor** | A cần B, B cần A | Xem lại ranh giới trách nhiệm và hướng phụ thuộc |
-| **Scope không tương thích** | Singleton giữ request context, dữ liệu rò giữa yêu cầu | Kiểm tra lifetime của dependency và consumer |
-| **Factory trả null / sai kiểu** | Resolution lỗi lúc chạy | Đặt hợp đồng factory và validate khi phù hợp |
-| **Cấu hình chưa hợp lệ** | Gateway không tạo được do endpoint/secret thiếu | Xác thực cấu hình ở bootstrap, không đợi đến request hiếm gặp |
-| **Quản lý tài nguyên không đúng** | Client/pool bị rò hoặc đóng quá sớm | Xác định owner, scope và hành vi shutdown |
+| **Missing binding** | Cannot create `CheckoutService` because `OrderRepository` is missing | Instantiate/resolve entry services in a startup test |
+| **Ambiguous binding** | Multiple implementations exist, unclear which to pick | Choose a qualifier or explicit configuration |
+| **Constructor cycle** | A needs B, B needs A | Re-examine responsibility boundaries and dependency direction |
+| **Incompatible scope** | Singleton holds request context, data leaks between requests | Check lifetimes of dependencies and consumers |
+| **Factory returns null / wrong type** | Resolution fails at runtime | Define factory contracts and validate where appropriate |
+| **Invalid configuration** | Gateway cannot be created due to missing endpoint/secret | Validate configuration at bootstrap instead of waiting for a rare request |
+| **Improper resource management** | Client/pool leaks or closes too early | Define owner, scope, and shutdown behavior |
 
-**Không phải container nào cũng phát hiện tất cả lỗi ở startup.** Chẳng hạn binding lazy có thể chỉ được resolve khi dùng; provider có thể dời việc lấy dependency sang thời điểm runtime; lỗi kết nối tới hệ thống ngoài có thể xuất hiện sau khi container đã khởi động thành công.
+**Not every container detects all errors at startup.** For instance, lazy bindings may only be resolved when used; providers may defer fetching dependencies to runtime; connection errors to external systems may appear after the container has started successfully.
 
-Nếu cần bảo đảm một chức năng quan trọng thực sự lắp được, hãy có **smoke test khởi động** hoặc bài kiểm thử tích hợp resolve những entry service cần thiết theo đúng môi trường thử nghiệm.
+If you need to guarantee that a critical feature can actually be wired, add a **startup smoke test** or integration test that resolves the required entry services under the appropriate test environment.
 
-## 11. Vì sao không nên gọi container trực tiếp trong service nghiệp vụ?
+## 11. Why Shouldn't You Call the Container Directly Inside a Business Service?
 
-Một ứng dụng có thể cho lớp nghiệp vụ giữ tham chiếu đến container rồi tự gọi `resolve`:
+An application might give a business class a reference to the container and have it call `resolve` itself:
 
 ~~~java
-// Minh họa một kiểu thiết kế nên tránh trong service.
+// Illustration of a design pattern to avoid inside a service.
 final class CheckoutService {
     private final Container container;
 
@@ -499,14 +499,14 @@ final class CheckoutService {
 }
 ~~~
 
-Điều đó biến container thành **service locator** mà nghiệp vụ chủ động tra cứu dependency. Vấn đề là:
+That turns the container into a **service locator** where business logic actively looks up dependencies. The problems are:
 
-- Constructor không cho thấy `CheckoutService` thực sự cần `OrderRepository`.
-- Test phải chuẩn bị container hoặc giả lập cơ chế resolve, thay vì truyền fake repository thẳng vào constructor.
-- Logic nghiệp vụ bị ghép nối với API container.
-- Lỗi thiếu binding có thể dời đến đúng thời điểm phương thức được gọi.
+- The constructor does not reveal that `CheckoutService` actually needs `OrderRepository`.
+- Tests have to prepare a container or mock the resolution mechanism instead of passing a fake repository straight into the constructor.
+- Business logic becomes coupled to the container API.
+- Missing-binding errors may be deferred until the exact moment the method is called.
 
-Cách rõ hơn:
+A clearer approach:
 
 ~~~java
 final class CheckoutService {
@@ -522,11 +522,11 @@ final class CheckoutService {
 }
 ~~~
 
-Container chỉ xuất hiện tại vùng khởi động hoặc cấu hình để gọi constructor này. **Dùng DI container không đòi hỏi service biết container tồn tại**. Cách thiết kế đó giúp giữ unit test bằng Java thuần, ngay cả khi production dùng một framework lớn.
+The container only appears at the startup or configuration boundary to invoke this constructor. **Using a DI container does not require services to know the container exists.** This design keeps unit tests in plain Java, even when production uses a large framework.
 
-## 12. Liên hệ với framework: điều gì được khai báo thay cho mã `new`?
+## 12. Connecting to Frameworks: What Is Declared Instead of `new`?
 
-Các container có cơ chế đăng ký khác nhau. Có framework dùng configuration code, có framework dùng annotation/scanning, có framework sinh code ở thời điểm build. Ví dụ dưới đây minh họa *ý tưởng* cấu hình trong Spring; nó **cần Spring dependency và import phù hợp**, không phải chương trình Java thuần có thể biên dịch độc lập:
+Containers have different registration mechanisms. Some frameworks use configuration code, some use annotation/scanning, and some generate code at build time. The example below illustrates the *idea* of configuration in Spring; it **requires Spring dependencies and appropriate imports**, and is not a standalone compilable plain Java program:
 
 ~~~java
 @Configuration
@@ -550,21 +550,21 @@ class ApplicationWiring {
 }
 ~~~
 
-Các phương thức cấu hình cung cấp cách tạo đối tượng, còn framework điều phối và quản lý chúng theo quy tắc của container. Ví dụ Spring với `@Bean` thường dùng singleton scope theo mặc định trong một application context, nhưng có thể cấu hình scope khác khi cần. Các container khác có mặc định khác nhau.
+Configuration methods provide ways to create objects, while the framework orchestrates and manages them according to container rules. For example, Spring with `@Bean` typically uses singleton scope by default within an application context, though another scope can be configured when needed. Other containers have different defaults.
 
-Từ góc nhìn `CheckoutService`, không có thay đổi bắt buộc nào: class vẫn nhận interface qua constructor. Ta chỉ thay **cơ chế wiring** tại bootstrap.
+From `CheckoutService`'s perspective, no changes are forced: the class still accepts interfaces through its constructor. We only change the **wiring mechanism** at bootstrap.
 
-Điều này cũng giải thích tại sao DI container không đồng nghĩa annotation. **Annotation là một cách cung cấp metadata**, không phải bản chất của DI. Dù dùng Java configuration, XML, module registration hay code generation, trọng tâm vẫn là **đăng ký và cung cấp đúng dependency theo scope và lifecycle**.
+This also explains why a DI container is not synonymous with annotations. **Annotations are one way to provide metadata**, not the essence of DI. Whether using Java configuration, XML, module registration, or code generation, the focus remains **registering and providing the right dependencies with the right scope and lifecycle**.
 
-## 13. Kiểm thử: unit test không cần container, wiring test có thể cần
+## 13. Testing: Unit Tests Need No Container, Wiring Tests Might
 
-Có hai mức kiểm thử giải quyết hai loại câu hỏi riêng:
+There are two levels of testing answering two separate kinds of questions:
 
-**Unit test của `CheckoutService`:** Khi repository và notifier hành xử theo hợp đồng, service có gọi chúng đúng hay không? Ta truyền fake vào constructor, không phải khởi động container.
+**Unit testing `CheckoutService`:** When the repository and notifier behave according to their contracts, does the service call them properly? We pass fakes into the constructor rather than booting a container.
 
-**Wiring/boot test:** Container có được cấu hình đủ binding và scope để dựng service production hay không? Mức này có thể cần khởi động container với cấu hình kiểm thử tương ứng.
+**Wiring/boot testing:** Is the container configured with enough bindings and scopes to construct production services? This level may require booting the container with an appropriate test configuration.
 
-Ví dụ Java thuần dùng lại `Main.java` ở phần 6, đặt đoạn sau vào `CheckoutServiceTest.java` cùng thư mục:
+A plain Java example reusing `Main.java` from section 6—place the following in `CheckoutServiceTest.java` in the same directory:
 
 ~~~java
 import java.util.ArrayList;
@@ -609,19 +609,19 @@ public class CheckoutServiceTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java CheckoutServiceTest.java
 java CheckoutServiceTest
 ~~~
 
-Đầu ra kỳ vọng: `PASS`.
+Expected output: `PASS`.
 
-Test này **không kiểm tra container**, vì nó đang kiểm tra đúng trách nhiệm của service. Bổ sung một test riêng cho registry/configuration nếu cần xác nhận bootstrap:
+This test **does not test the container**, because it is testing the service's own responsibilities. Add a separate test for the registry/configuration if you need to verify bootstrap:
 
 ~~~java
-// Mã minh họa kiểm tra wiring qua container của phần 6.
+// Illustrative code checking wiring via the container from section 6.
 MiniContainer container = new MiniContainer();
 container.singleton(OrderRepository.class, InMemoryOrderRepository::new);
 container.singleton(NotificationSender.class, ConsoleNotificationSender::new);
@@ -635,58 +635,58 @@ if (container.resolve(CheckoutService.class) == null) {
 }
 ~~~
 
-Kiểm tra bootstrap thành công chỉ xác minh một phần cấu hình. Nó không thay thế unit test quy tắc nghiệp vụ, contract test cho adapter và kiểm thử tích hợp mạng/database.
+Verifying that bootstrap succeeds only checks part of the configuration. It does not replace unit tests for business rules, contract tests for adapters, or network/database integration tests.
 
-## 14. Khi nào nên cân nhắc một DI container?
+## 14. When Should You Consider a DI Container?
 
-**DI thủ công là đủ** khi ứng dụng có đồ thị nhỏ, composition root dễ đọc, scope và ownership có thể được thể hiện rõ ràng, và các thay đổi triển khai không đòi sửa nhiều điểm wiring.
+**Manual DI is sufficient** when an application has a small graph, a readable composition root, scopes and ownership can be expressed clearly, and implementation changes do not require editing many wiring sites.
 
-**DI container có thể đem lại lợi ích** khi:
+**A DI container can provide benefits** when:
 
-- Ứng dụng có nhiều đồ thị con, entry point và môi trường cấu hình.
-- Cùng quy tắc chọn và tạo adapter đang bị lặp lại.
-- Scope request/job/session hoặc lifecycle callback cần được quản lý thống nhất.
-- Việc resolve và kiểm tra binding trở thành công việc lặp đi lặp lại.
-- Framework hiện có đã cung cấp container và nhóm có kinh nghiệm dùng đúng phạm vi của nó.
+- The application has many subgraphs, entry points, and configuration environments.
+- The same adapter selection and creation rules are being repeated.
+- Request/job/session scopes or lifecycle callbacks need uniform management.
+- Resolving and validating bindings has become repetitive work.
+- An existing framework already provides a container and the team has experience using it within its proper boundaries.
 
-Một số đánh đổi cần tính đến là **chi phí học quy tắc framework**, cấu hình ẩn, lỗi có thể xảy ra ở runtime, khởi động và khả năng hiểu đồ thị khi số binding lớn. Các lựa chọn reflection, code generation và scanning cũng có đặc điểm triển khai riêng.
+Trade-offs to consider include the **cost of learning framework rules**, hidden configuration, errors that may occur at runtime, startup time, and graph comprehensibility as the number of bindings grows. Reflection, code generation, and scanning choices also carry their own implementation characteristics.
 
-Không có mốc cố định “sau N class phải dùng container”. Hãy đo **độ khó thực tế của việc lắp ghép, thay thế và kiểm thử**, thay vì chọn công cụ chỉ theo số lớp.
+There is no fixed threshold like "after N classes you must use a container." Measure the **actual difficulty of wiring, swapping, and testing**, rather than choosing a tool by class count alone.
 
-## 15. Quy trình chuyển từ DI thủ công sang container
+## 15. Process for Transitioning from Manual DI to a Container
 
-1. **Giữ dependency bắt buộc trong constructor.** Đảm bảo service không tự tạo adapter hoặc lấy từ global registry.
-2. **Xác định interface và hành vi contract.** Đừng để container trở thành giải pháp che một abstraction thiết kế sai.
-3. **Vẽ đồ thị và đánh dấu scope.** Chỉ rõ đối tượng dùng chung, per-request, per-job và tài nguyên cần đóng.
-4. **Tập trung cấu hình tại composition root.** Chọn implementation và chính sách môi trường ở bootstrap.
-5. **Chuyển từng nhóm wiring sang registration/binding.** Bắt đầu từ những phần ít rủi ro, giữ nguyên API service nếu có thể.
-6. **Kiểm tra lỗi thiếu/mơ hồ binding và chu trình.** Resolve các entry service quan trọng trong môi trường test.
-7. **Kiểm tra lifecycle.** Xác nhận ai tạo/đóng client, session, scheduler và cách scope kết thúc.
-8. **Giữ unit test dùng Java thuần.** Test service qua fake; chỉ dùng container trong test thật sự cần xác nhận wiring hoặc tích hợp.
-9. **Đọc quy tắc của framework cụ thể.** Mặc định scope, proxy, eager/lazy, injection order và disposal không hoàn toàn giống nhau giữa các container.
+1. **Keep required dependencies in constructors.** Ensure services do not instantiate adapters themselves or pull from a global registry.
+2. **Define interfaces and contract behaviors.** Do not let a container become a workaround hiding a poorly designed abstraction.
+3. **Draw the graph and mark scopes.** Identify shared, per-request, and per-job objects as well as resources needing disposal.
+4. **Centralize configuration at the composition root.** Choose implementations and environment policies at bootstrap.
+5. **Migrate wiring group by group into registrations/bindings.** Start with lower-risk areas and preserve service APIs where possible.
+6. **Check for missing/ambiguous bindings and cycles.** Resolve critical entry services in a test environment.
+7. **Verify lifecycles.** Confirm who creates/closes clients, sessions, and schedulers, and how scopes end.
+8. **Keep unit tests in plain Java.** Test services with fakes; use the container only in tests that genuinely need to verify wiring or integration.
+9. **Read the specific framework's rules.** Scope defaults, proxies, eager/lazy behavior, injection order, and disposal are not identical across containers.
 
-### Tự kiểm tra
+### Self-Check
 
-**Tình huống A:** `CheckoutService` nhận `OrderRepository` qua constructor. Chuyển từ `new CheckoutService(repo)` sang đăng ký binding rồi để container tạo service có thay đổi thuật toán checkout không?
+**Scenario A:** `CheckoutService` takes `OrderRepository` via its constructor. Does switching from `new CheckoutService(repo)` to registering a binding and letting a container construct the service change the checkout algorithm?
 
-**Không.** Đây chủ yếu là thay đổi cơ chế tạo/lắp ghép. Service vẫn dùng cùng hợp đồng và giữ quy tắc nghiệp vụ.
+**No.** That is mainly a change in the creation/wiring mechanism. The service still uses the same contract and preserves business rules.
 
-**Tình huống B:** Hai bean đều triển khai `PaymentGateway`, không có qualifier hay chính sách chọn. Container có tự biết bên nào là cổng sản xuất không?
+**Scenario B:** Two beans both implement `PaymentGateway`, with no qualifier or selection policy. Will the container automatically know which one is the production gateway?
 
-**Không thể dựa vào điều đó.** Phải cấu hình rõ lựa chọn hoặc cơ chế phân biệt theo API của container cụ thể.
+**You cannot rely on that.** You must explicitly configure the selection or disambiguation mechanism according to the specific container's API.
 
-**Tình huống C:** Một đối tượng singleton giữ `RequestContext` mutable của request đầu tiên. Có thể cho rằng container đã đảm bảo an toàn vì nó quản lý scope không?
+**Scenario C:** A singleton object holds the mutable `RequestContext` of the first request. Can we assume the container guarantees safety because it manages scopes?
 
-**Không.** Đây có thể là lỗi phạm vi và rò dữ liệu giữa các request. Cần thiết kế lại cách cấp context và kiểm tra tính an toàn đồng thời.
+**No.** This can be a scope mismatch and cause data leakage across requests. You need to redesign how the context is provided and verify concurrency safety.
 
-**Tình huống D:** Một service gọi `container.resolve(OrderRepository.class)` ngay trong `checkout()`. Đã áp dụng DI theo cách tường minh nhất chưa?
+**Scenario D:** A service calls `container.resolve(OrderRepository.class)` right inside `checkout()`. Is DI being applied in the most explicit way?
 
-**Chưa.** Đó là kiểu service locator khiến dependency bị ẩn. Constructor injection trực tiếp vào service giúp contract rõ và dễ kiểm thử hơn.
+**Not yet.** That is the service locator pattern, which hides dependencies. Direct constructor injection into the service makes the contract clear and easier to test.
 
-**Tình huống E:** Container khởi động thành công, nhưng một lần checkout thật vẫn gặp lỗi timeout database. Có mâu thuẫn không?
+**Scenario E:** The container starts up successfully, yet a real checkout still encounters a database timeout error. Is that a contradiction?
 
-**Không.** Container chỉ bảo đảm được những điều nằm trong phạm vi validation và lifecycle của nó. Tính sẵn sàng của hệ thống ngoài, quy tắc retry và tính nhất quán giao dịch cần thiết kế và kiểm thử riêng.
+**No.** A container can only guarantee what falls within its validation and lifecycle scope. External system availability, retry rules, and transactional consistency require separate design and testing.
 
-## Ghi nhớ
+## Takeaways
 
-**DI container tự động hóa việc đăng ký, tìm, tạo, nối và thường là quản lý scope/vòng đời của dependency trong object graph.** Container giúp composition root gọn và thống nhất khi ứng dụng phức tạp; nó không thay thế các quyết định về ranh giới nghiệp vụ, hợp đồng, danh tính đối tượng, giao dịch hay concurrency. Khi **constructor injection** và **DIP** đã rõ trong Java thuần, việc chuyển sang DI container chủ yếu là thay cách tổ chức wiring, còn mã nghiệp vụ vẫn có thể độc lập và kiểm thử trực tiếp.
+**A DI container automates registering, finding, creating, wiring, and often managing the scope/lifecycle of dependencies in an object graph.** A container keeps the composition root concise and consistent as an application grows in complexity; it does not replace decisions about business boundaries, contracts, object identity, transactions, or concurrency. Once **constructor injection** and **DIP** are clear in plain Java, moving to a DI container is mainly a change in how wiring is organized, while business code can remain independent and directly testable.

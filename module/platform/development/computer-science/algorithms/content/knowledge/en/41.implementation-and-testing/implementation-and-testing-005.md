@@ -1,98 +1,98 @@
-# Trạng thái dùng lại, dữ liệu đầu vào bị sửa và khả năng gọi nhiều lần
+# Reusable State, Mutated Inputs, and Multi-Call Safety
 
-Một thuật toán có thể cho đáp án đúng khi chạy **một lần**, nhưng lại sai khi dùng **cùng một đối tượng để gọi lần thứ hai**, khi người gọi **chỉnh sửa mảng đầu vào**, hoặc khi **hai luồng gọi đồng thời**. Đây là nhóm lỗi rất phổ biến trong cài đặt thuật toán: trạng thái `visited` không reset, bộ đệm dùng lại chứa dữ liệu cũ, cache không gắn với phiên bản input, đối tượng giữ tham chiếu tới mảng của người gọi, thao tác sort âm thầm thay đổi input, hoặc một hàm trả về chính mảng nội bộ để caller tùy ý sửa.
+An algorithm may return the right answer when executed **once**, yet fail when **the same object is called a second time**, when the caller **modifies an input array**, or when **two threads invoke it concurrently**. This is a very common class of implementation bugs: an unreset `visited` array, a reused buffer holding stale data, a cache not keyed to the input version, an object retaining a reference to a caller's array, an in-place sort silently altering the input, or a method returning its internal array directly for the caller to mutate.
 
-Bài Knowledge thuộc nhóm **Cài đặt và kiểm thử** của **Computer Science Algorithms**, với trọng tâm **trạng thái dùng lại, dữ liệu đầu vào bị sửa và khả năng gọi nhiều lần**. Người học sẽ hiểu:
-- Phân biệt **trạng thái của một lần gọi**, trạng thái **của đối tượng**, trạng thái **static/toàn cục**, **cache** và trạng thái thuộc **dữ liệu đầu vào**.
-- Cách quản lý **aliasing**, **shallow copy**, **deep copy**, **snapshot bất biến** và hợp đồng **in-place**.
-- Tại sao các hàm DFS/BFS, DP, DSU, prefix sum, memoization có thể trả sai sau khi được gọi lại hoặc khi input thay đổi.
-- Phân biệt **repeatability (gọi nhiều lần)**, **reentrancy (lời gọi chồng lấn)**, **thread safety** và **idempotency**; đây không phải bốn từ đồng nghĩa.
-- Thiết kế **bộ kiểm thử có chủ đích**, không chỉ thử một trường hợp: gọi lặp, đổi thứ tự lời gọi, sửa input trước/sau khi xây đối tượng, sửa kết quả trả về, xen kẽ nhiều instance, gọi song song, kiểm tra nguồn dữ liệu không bị tác động, kiểm tra biên và so với oracle độc lập.
+This lesson belongs to **Implementation and Testing** in **Computer Science Algorithms**, focusing on **reusable state, mutated inputs, and multi-call safety**. Learners will understand:
+- Distinguishing **per-call state**, **instance state**, **static/global state**, **caches**, and **input-owned state**.
+- Managing **aliasing**, **shallow copy**, **deep copy**, **immutable snapshots**, and **in-place** contracts.
+- Why DFS/BFS, DP, DSU, prefix sums, and memoized functions can return wrong answers after repeated calls or input mutations.
+- Distinguishing **repeatability (multi-call correctness)**, **reentrancy (overlapping calls)**, **thread safety**, and **idempotency**; these are not four synonyms.
+- Designing **purposeful test suites** rather than testing just one call: repeated calls, reordered calls, input mutations before/after object construction, output mutations, interleaved multiple instances, concurrent calls, asserting inputs remain untouched, boundary checks, and independent oracles.
 
-Bài có một chương trình **Java 17 chạy độc lập**, so sánh hai lỗi điển hình với cách sửa, rồi kiểm thử toàn bộ **33.867 đồ thị vô hướng nhỏ** (kể cả self-loop), tổng cộng **135.468 lời gọi lặp** và **33.864 tình huống chỉnh sửa ma trận đầu vào sau khi tạo bản chụp**. Các kết quả thuật toán được đối chiếu với một **oracle DSU độc lập**. Ví dụ được giải thích theo hợp đồng API, không khuyến khích cố tình làm sai input ngoài contract của thư viện.
+The lesson includes a **standalone Java 17** program contrasting two classic bugs with their fixes, then exhaustively testing all **33,867 small undirected graphs** (including self-loops), totaling **135,468 repeated calls** and **33,864 post-snapshot input matrix mutations**. Algorithmic results are cross-checked against an **independent DSU oracle**. Examples are explained per API contract without encouraging callers to intentionally violate library contracts.
 
-## 1. Trước khi viết hàm, xác định hợp đồng trạng thái
+## 1. Before Writing a Function, Define the State Contract
 
-Hãy đặt bốn câu hỏi:
+Ask four questions:
 
-1. **Input do ai sở hữu?** Hàm được phép sửa dữ liệu truyền vào không?
-2. **Kết quả có phụ thuộc lịch sử lời gọi trước không?** Cùng input và cùng điều kiện phải cho cùng kết quả chứ?
-3. **Input thay đổi sau khi tạo đối tượng thì điều gì phải xảy ra?** Đối tượng đại diện một **snapshot cố định** hay một **live view** đang thay đổi?
-4. **Có thể gọi đồng thời không?** Nếu nhiều thread gọi cùng instance, có trạng thái mutable chia sẻ không?
+1. **Who owns the input?** Is the function allowed to modify the passed data?
+2. **Does the result depend on prior call history?** Must identical inputs under identical conditions yield identical results?
+3. **If the input changes after object construction, what must happen?** Does the object represent a **fixed snapshot** or a changing **live view**?
+4. **Can it be called concurrently?** If multiple threads call the same instance, is there shared mutable state?
 
-Ví dụ contract dễ hiểu cho một bộ phân tích đồ thị:
+Example of a clear contract for a graph analyzer:
 
-> Tạo `SafeGraph` từ một ma trận kề vô hướng. Constructor chụp **bản sao sâu** của dữ liệu tại thời điểm khởi tạo. `components()` không thay đổi ma trận gốc và có thể gọi bao nhiêu lần cũng được, mỗi lần trả số thành phần của **bản chụp đã lưu**. Người gọi sửa ma trận gốc sau khi xây đối tượng không làm thay đổi kết quả của đối tượng cũ. Các lời gọi `components()` đồng thời trên cùng `SafeGraph` được phép vì mỗi lời gọi tạo bộ đệm tạm riêng.
+> Construct `SafeGraph` from an undirected adjacency matrix. The constructor takes a **deep copy** of the data at construction time. `components()` does not modify the original matrix and may be called any number of times, each returning the component count of the **stored snapshot**. Caller modifications to the original matrix after construction do not affect an existing instance's results. Concurrent `components()` calls on the same `SafeGraph` are permitted because each call allocates its own temporary buffers.
 
-Đây là một hợp đồng rõ ràng. Một hợp đồng khác — chẳng hạn `MutableGraph.addEdge/removeEdge` và `components()` phản ánh phiên bản **hiện tại** — cũng hợp lệ, nhưng phải quản lý **cập nhật + vô hiệu hóa cache + đồng bộ**. Lỗi nảy sinh khi code làm một kiểu mà người gọi hiểu kiểu kia.
+That is an unambiguous contract. Another contract — such as `MutableGraph.addEdge/removeEdge` where `components()` reflects the **current** version — is also valid, provided **updates + cache invalidation + synchronization** are properly managed. Bugs arise when the code implements one model while callers assume another.
 
-### Bảng chọn hợp đồng
+### Contract Selection Table
 
-| Mô hình | Ý nghĩa | Điều người dùng có thể mong đợi |
+| Model | Meaning | What Callers Can Expect |
 | --- | --- | --- |
-| Hàm thuần (*pure*) | Không thay đổi trạng thái quan sát được và phụ thuộc chỉ vào đối số | Cùng input bất biến ⇒ cùng output |
-| In-place | Chủ động thay đổi cấu trúc được truyền vào | Tên/API phải nói rõ và test mutation |
-| Snapshot | Sao chép thông tin cần thiết khi xây đối tượng | Caller sửa input cũ ⇒ kết quả snapshot giữ nguyên |
-| Live view | Tham chiếu dữ liệu caller đang sở hữu | Kết quả có thể thay đổi; cần quy tắc về sửa đồng thời |
-| Instance có scratch | Tái sử dụng bộ đệm trong một instance | Reset đủ mỗi lần, kiểm thread safety |
-| Cached/memoized | Dùng lại kết quả đã tính | Key/version phải phân biệt các input hợp lệ |
-| Static/global state | Trạng thái chung mọi instance | Phải kiểm test order, isolation, concurrency |
+| Pure function | Modifies no observable state and depends solely on arguments | Same immutable input ⇒ same output |
+| In-place | Intentionally modifies the passed structure | Name/API must state this clearly and test mutation |
+| Snapshot | Copies needed information upon construction | Caller mutates old input ⇒ snapshot result stays unchanged |
+| Live view | References caller-owned data | Results may change; requires rules on concurrent writes |
+| Instance with scratch | Reuses buffers inside an instance | Full reset on every call, verify thread safety |
+| Cached/memoized | Reuses previously computed results | Key/version must distinguish valid inputs |
+| Static/global state | State shared across all instances | Must test call order, isolation, concurrency |
 
-**Đầu vào cùng object không có nghĩa dữ liệu không đổi.** Ngược lại, hai mảng khác object nhưng có nội dung giống nhau có thể được xem là cùng input theo hợp đồng so sánh **bằng giá trị**. Phải chọn rõ cách định nghĩa “cùng đầu vào”.
+**Passing the same object reference does not mean the data has not changed.** Conversely, two distinct array objects with identical contents may count as the same input under a **value-equality** contract. Define "same input" explicitly.
 
-## 2. Phân biệt state cục bộ, state của instance và state dùng chung
+## 2. Distinguishing Local State, Instance State, and Shared State
 
-### 2.1. State cục bộ của mỗi lần gọi
+### 2.1. Per-Call Local State
 
-Một hàm BFS có thể cấp phát `boolean[] visited = new boolean[n]` ở **bên trong** hàm. Mảng này là của lời gọi hiện tại, mỗi lần gọi có state độc lập:
+A BFS method can allocate `boolean[] visited = new boolean[n]` **inside** the method. This array belongs solely to the current call, giving every call independent state:
 
 ~~~java
 int countComponents() {
-    boolean[] visited = new boolean[n]; // moi loi goi mot mang moi
+    boolean[] visited = new boolean[n]; // fresh array per call
     // BFS/DFS...
 }
 ~~~
 
-Ưu điểm: dễ chứng minh **không rò state giữa các lần gọi** và an toàn hơn khi nhiều thread cùng đọc dữ liệu bất biến. Nhược điểm: tạo bộ đệm mới mỗi lần, tăng allocation khi truy vấn liên tục trên đồ thị lớn.
+Pros: easy to prove **no state leaks across calls** and safer when multiple threads read immutable data concurrently. Cons: allocates a new buffer every call, increasing allocation overhead under frequent queries on large graphs.
 
-### 2.2. State lưu trong đối tượng
+### 2.2. Instance-Stored State
 
 ~~~java
 class ComponentCounter {
     boolean[] visited;
     int total;
-    // countComponents() su dung visited va total
+    // countComponents() uses visited and total
 }
 ~~~
 
-Nếu `visited` không được reset, lần gọi hai có thể thấy tất cả đỉnh đã thăm và trả **0 thành phần**. Nếu `total` là field mà không đặt về 0, lần gọi hai lại có thể bị **cộng dồn** thành phần sai.
+If `visited` is never reset, the second call sees every vertex already visited and returns **0 components**. If `total` is a field never reset to 0, the second call can **accumulate** bogus component counts.
 
-Với state trong instance, cần mô tả vòng đời:
-- Khởi tạo một lần trong constructor, rồi chỉ đọc;
-- Reset hoàn toàn tại đầu lời gọi;
-- Tái dùng có đồng bộ;
-- Hoặc từ chối tái dùng bằng một hợp đồng **single-use** rõ ràng.
+For instance-stored state, document its lifecycle:
+- Initialized once in the constructor, then read-only;
+- Fully reset at the start of each call;
+- Reused with synchronization;
+- Or explicitly single-use, rejecting reuse.
 
-### 2.3. State static/toàn cục
+### 2.3. Static/Global State
 
-Một `static boolean[] visited`, `static Map<Key,Value> memo`, `static int answer` hoặc singleton mutable sẽ được chia sẻ **giữa các instance**. Một test chạy riêng có thể pass, nhưng khi test suite chạy nhiều ca liên tiếp, ca sau nhận dữ liệu cũ.
+A `static boolean[] visited`, `static Map<Key,Value> memo`, `static int answer`, or mutable singleton is shared **across all instances**. An isolated test can pass, yet when a test suite runs multiple cases sequentially, later tests inherit stale data.
 
-Static **constant bất biến** thường ổn; static **mutable** cần lifecycle, isolation và đồng bộ rất cẩn thận. Không lấy `static` làm giải pháp “tiết kiệm tạo array” rồi bỏ qua test nhiều lần.
+Immutable `static` **constants** are generally fine; mutable `static` state requires strict lifecycle, isolation, and synchronization discipline. Never use `static` as a shortcut to "save array allocations" while skipping multi-call tests.
 
-### 2.4. Cache không phải dữ liệu gốc
+### 2.4. Caches Are Not Source Data
 
-Cache là một **trạng thái dẫn xuất**: prefix sums, DP table, memoized transitions, distances, số thành phần, sorted index... Nó chỉ đúng với **input và cấu hình mà nó được tính từ đó**. Nếu dữ liệu đổi, các giá trị cache có thể **stale**, dù bản thân code truy xuất cache không có data race.
+A cache is **derived state**: prefix sums, DP tables, memoized transitions, distances, component counts, sorted indices... It is valid only for **the exact input and configuration from which it was computed**. When source data changes, cached values become **stale**, even if cache access itself has no data race.
 
-## 3. Lỗi kinh điển: quên reset visited trong DFS/BFS
+## 3. Classic Bug: Forgetting to Reset `visited` in DFS/BFS
 
-Giả sử đồ thị có bốn đỉnh và hai cạnh `(0,1)`, `(2,3)`. Có hai thành phần liên thông:
+Suppose a graph has four vertices and two edges `(0,1)`, `(2,3)`. There are two connected components:
 
 ~~~text
 0 --- 1       2 --- 3
 components = 2
 ~~~
 
-Một bộ đếm có field `visited` tái sử dụng nhưng không reset:
+A counter reusing a `visited` field without resetting it:
 
 ~~~java
 class Buggy {
@@ -102,49 +102,49 @@ class Buggy {
         for (int u = 0; u < n; u++) {
             if (visited[u]) continue;
             result++;
-            dfs(u); // danh dau visited
+            dfs(u); // marks visited
         }
         return result;
     }
 }
 ~~~
 
-Lần đầu trả `2`. Tất cả `visited[u]` sau đó là true. Lần gọi thứ hai trên cùng instance trả **0**, dù đồ thị không đổi! Đây là **state leak** giữa các lời gọi, không phải lỗi BFS hay định nghĩa thành phần.
+The first call returns `2`. All `visited[u]` are now true. A second call on the same instance returns **0**, even though the graph never changed! This is a **state leak** across calls, not a bug in BFS or the definition of components.
 
-Các phương án đúng:
+Proper fixes:
 
-1. **Local state:** tạo `visited` mới trong mỗi lời gọi.
-2. **Reset scratch:** dùng `Arrays.fill(visited,false)` trước khi duyệt mọi đỉnh; cũng reset mọi accumulator khác.
-3. **Timestamp trick:** giữ mảng `seenEpoch[]` và tăng `epoch` cho mỗi lần gọi; một đỉnh đã thăm nếu `seenEpoch[v] == epoch`. Phải xử lý **epoch overflow** và thread safety; không được dùng epoch=0 mâu thuẫn với giá trị mặc định.
-4. **Immutable precomputation:** nếu đồ thị là snapshot bất biến và truy vấn chỉ hỏi số thành phần, tính một lần ở constructor và lưu một con số immutable. Nếu đồ thị có thể thay đổi, phải cập nhật hoặc invalidate.
+1. **Local state:** allocate a fresh `visited` array per call.
+2. **Reset scratch:** call `Arrays.fill(visited,false)` before traversing vertices; reset any other accumulators too.
+3. **Timestamp trick:** keep `seenEpoch[]` and increment `epoch` per call; a vertex is visited iff `seenEpoch[v] == epoch`. Must handle **epoch overflow** and thread safety; never let `epoch=0` collide with the default array value.
+4. **Immutable precomputation:** if the graph is an immutable snapshot and queries only ask for component count, compute it once in the constructor and store an immutable number. If the graph can mutate, update or invalidate accordingly.
 
-**Lưu ý hiệu năng:** `Arrays.fill` tốn O(n) mỗi lời gọi; timestamp có thể tránh reset O(n) ở các bài chỉ thăm một phần nhỏ. Nhưng với `countComponents` vốn duyệt mọi đỉnh, reset O(n) thường không thay đổi bậc độ phức tạp.
+**Performance note:** `Arrays.fill` takes O(n) per call; timestamps can avoid an O(n) reset when only a small fraction of vertices are visited. For `countComponents`, which already visits every vertex, an O(n) reset does not change the asymptotic complexity class.
 
-## 4. Aliasing: sửa một mảng làm thay đổi đối tượng nào?
+## 4. Aliasing: Modifying One Array Changes Which Object?
 
-Java **truyền giá trị của tham chiếu** tới object. Khi truyền một mảng vào constructor, không có bản sao tự động:
+Java **passes object references by value**. Passing an array into a constructor makes no automatic copy:
 
 ~~~java
 class UnsafeHolder {
     final boolean[][] matrix;
     UnsafeHolder(boolean[][] input) {
-        this.matrix = input; // cung ma tran voi caller
+        this.matrix = input; // same matrix as caller
     }
 }
 ~~~
 
-`final` ngăn gán lại **tham chiếu field**, không đóng băng nội dung mảng. Caller vẫn có thể sửa `input[1][2]`, và thuật toán đọc field `matrix` sẽ thấy giá trị mới. Với một đồ thị vô hướng, caller cần sửa cả `input[1][2]` và `input[2][1]`; nếu sửa một phía sẽ phá invariant đối xứng.
+`final` prevents reassigning **the field reference**, not freezing the array contents. The caller can still mutate `input[1][2]`, and the algorithm reading `matrix` observes the new value. For an undirected graph, the caller must update both `input[1][2]` and `input[2][1]`; updating only one breaks the symmetry invariant.
 
-**Giữ tham chiếu không mặc nhiên sai.** Nó hợp lệ nếu API công bố đây là **live view** với quy tắc owner/synchronization rõ. Vấn đề xảy ra khi API **ngụ ý snapshot** nhưng thực chất chỉ alias đầu vào.
+**Retaining a reference is not inherently wrong.** It is valid if the API declares a **live view** with clear ownership/synchronization rules. Trouble arises when an API **implies a snapshot** while merely aliasing the input.
 
-### 4.1. Copy một chiều không đủ cho mảng hai chiều
+### 4.1. One-Dimensional Copy Is Not Enough for 2D Arrays
 
 ~~~java
-boolean[][] shallow = original.clone(); // chi copy mang NGOAI
-shallow[0][1] = true;                    // sua ca original[0][1]
+boolean[][] shallow = original.clone(); // copies ONLY the outer array
+shallow[0][1] = true;                    // mutates original[0][1] too
 ~~~
 
-Mảng 2D Java là **mảng các tham chiếu tới mảng hàng**. Clone mảng ngoài không clone từng hàng. Bản sao sâu cho ma trận primitive:
+A Java 2D array is **an array of references to row arrays**. Cloning the outer array does not clone each row. Deep copy for a primitive matrix:
 
 ~~~java
 boolean[][] copy = new boolean[original.length][];
@@ -153,55 +153,55 @@ for (int i = 0; i < original.length; i++) {
 }
 ~~~
 
-Cần validate không có `null` row, đúng hình dạng và điều kiện đối xứng **trước** khi dùng cho thuật toán đồ thị vô hướng.
+Validate non-null rows, square shape, and symmetry **before** using it in an undirected graph algorithm.
 
-### 4.2. Bản sao có tính thời điểm
+### 4.2. Copies Are Point-in-Time
 
-Nếu `SafeGraph` tạo deep-copy lúc t0, caller sửa `input` ở t1:
+If `SafeGraph` takes a deep copy at t0 and the caller mutates `input` at t1:
 
 ~~~text
-t0: external graph co 2 components
-t0: SafeGraph snapshot chot 2 components
-t1: caller them (1,2) vao external graph
-t2: SafeGraph cu van tra 2
-t2: new SafeGraph(external) tra 1
+t0: external graph has 2 components
+t0: SafeGraph snapshot locks in 2 components
+t1: caller adds (1,2) to external graph
+t2: old SafeGraph still returns 2
+t2: new SafeGraph(external) returns 1
 ~~~
 
-Cả hai kết quả **đều đúng** theo hợp đồng snapshot. Sai là trả lời không nhất quán hoặc không giải thích có cần dựng lại object sau mutation hay không.
+Both results are **correct** under the snapshot contract. What is wrong is inconsistent answers or failing to clarify whether objects must be rebuilt after mutation.
 
-### 4.3. Shallow, read-only view và immutable sâu khác nhau
+### 4.3. Shallow Copies, Read-Only Views, and Deep Immutability Differ
 
-- `Arrays.copyOf`/`clone` trên `int[]` sao chép đầy đủ **các giá trị primitive**.
-- `matrix.clone()` trên `int[][]` chỉ sao chép **mảng ngoài**.
-- `new ArrayList<>(list)` và `List.copyOf(list)` sao chép cấu trúc danh sách nhưng **không clone mọi object phần tử**; đối tượng bên trong vẫn có thể mutable.
-- `Collections.unmodifiableList(list)` tạo **view không cho sửa qua wrapper**, nhưng **list gốc** vẫn có thể bị sửa và wrapper sẽ nhìn thấy cập nhật ấy.
-- `List.copyOf` tạo danh sách không cho sửa cấu trúc và không theo thay đổi cấu trúc từ list nguồn, nhưng nếu phần tử là `MutableRecord`, mutate record vẫn quan sát được qua phần tử chia sẻ.
-- `final` và `record` không mặc nhiên là **deeply immutable** nếu field trỏ tới array/list/map mutable.
+- `Arrays.copyOf`/`clone` on `int[]` fully copies **primitive values**.
+- `matrix.clone()` on `int[][]` copies only the **outer array**.
+- `new ArrayList<>(list)` and `List.copyOf(list)` copy the list structure without **cloning element objects**; inner objects can remain mutable.
+- `Collections.unmodifiableList(list)` creates a **view disallowing mutation through the wrapper**, yet **the backing list** can still be modified and changes become visible through the wrapper.
+- `List.copyOf` creates a structurally unmodifiable list unaffected by structural changes to the source list, yet if elements are `MutableRecord` instances, mutations to those shared elements remain observable.
+- `final` and `record` are not automatically **deeply immutable** if fields reference mutable arrays/lists/maps.
 
-**Ví dụ:** `record Path(int[] nodes) {}` vẫn chứa array có thể bị sửa. Muốn snapshot đúng, defensive-copy trong constructor và cả accessor nếu trả array.
+**Example:** `record Path(int[] nodes) {}` still wraps a mutable array. For a true snapshot, defensively copy in the constructor and also in the accessor when returning arrays.
 
-## 5. Trả kết quả cũng có thể làm lộ state
+## 5. Returning Results Can Also Expose Internal State
 
-Một phương thức trả về trực tiếp mảng nội bộ:
+A method returning an internal array directly:
 
 ~~~java
 int[] distances() {
-    return cachedDistances;  // caller sua duoc state noi bo!
+    return cachedDistances;  // caller can mutate internal state!
 }
 ~~~
 
-Khi caller làm `distances()[0] = -123`, lần gọi sau đọc cache có thể sai. Có ba lựa chọn tùy hợp đồng:
-- Trả **bản sao** `cachedDistances.clone()`;
-- Trả kiểu thật sự read-only/immutable, lưu ý phần tử bên trong;
-- Công bố và giới hạn quyền truy cập một **view mutable** có kiểm soát, ví dụ thông qua method update làm thay đổi version.
+Once a caller executes `distances()[0] = -123`, subsequent cache reads become wrong. Three options depending on contract:
+- Return a **copy** `cachedDistances.clone()`;
+- Return a genuinely read-only/immutable type, minding element mutability;
+- Expose and restrict access to a controlled **mutable view**, e.g. via versioned update methods.
 
-Dùng immutable primitive result/record chứa các số nguyên scalar thường đơn giản. Với object phức tạp, ranh giới ownership cần thể hiện ở cả **đầu vào và đầu ra**.
+Returning immutable primitives or records of scalar integers keeps things simple. For complex objects, ownership boundaries must be enforced on both **inputs and outputs**.
 
-**Defensive copy phải có ở hai hướng:** copy lúc nhận input để không bị caller sửa source về sau; copy lúc xuất output để caller không đổi state nội bộ.
+**Defensive copying applies in both directions:** copy on input so callers cannot alter source data later; copy on output so callers cannot corrupt internal state.
 
-## 6. In-place hay out-of-place: phải nói rõ
+## 6. In-Place vs. Out-of-Place: State It Explicitly
 
-Một số thuật toán được thiết kế để sửa input, ví dụ `Arrays.sort(int[])`, partition của quicksort, reverse array, thao tác matrix rotation, sắp xếp cạnh trước Kruskal. Điều này không xấu nếu hợp đồng nói rõ.
+Some algorithms are designed to mutate inputs, such as `Arrays.sort(int[])`, quicksort partitioning, array reversal, matrix rotation, or sorting edges before Kruskal's algorithm. That is fine when the contract states it clearly.
 
 ~~~java
 static int[] sortedCopy(int[] input) {
@@ -215,86 +215,86 @@ static void sortInPlace(int[] input) {
 }
 ~~~
 
-Với input `[3,1,2]`:
-- `sortedCopy(input)` trả `[1,2,3]` nhưng input **vẫn `[3,1,2]`**;
-- Sửa array **được trả về** cũng không làm input đổi, vì chúng là hai array khác nhau;
-- `sortInPlace(input)` chủ động đổi input thành `[1,2,3]`.
+With input `[3,1,2]`:
+- `sortedCopy(input)` returns `[1,2,3]` while input **remains `[3,1,2]`**;
+- Mutating the **returned** array does not alter input either, since they are distinct arrays;
+- `sortInPlace(input)` intentionally mutates input to `[1,2,3]`.
 
-Với `int[][]`, cần copy từng hàng nếu sorting hoặc thuật toán sửa nội dung hàng. Dùng `matrix.clone()` sẽ **không** đủ.
+For `int[][]`, clone every row if sorting or the algorithm mutates row contents; `matrix.clone()` alone is **not** enough.
 
-### 6.1. Mutation do iterator, sorting comparator hoặc backtracking
+### 6.1. Mutations from Iterators, Sorting Comparators, or Backtracking
 
-Không chỉ phép gán `a[i]` mới tính là mutation. Những thao tác dưới đây cũng cần được kiểm toán:
-- `Collections.sort(list)` đổi thứ tự list nguồn;
-- `PriorityQueue.poll()` làm thay đổi queue; dùng chung queue qua nhiều lời gọi có thể cạn dữ liệu;
-- `StringBuilder.append` làm thay đổi buffer, và builder dùng lại phải reset với `setLength(0)`;
-- `Map.computeIfAbsent` chèn cache key mới;
-- Đệ quy backtracking `path.add(x)` phải `path.remove(path.size()-1)` khi trở lui; quên pop làm nhánh sau nhìn thấy state của nhánh trước;
-- DSU `union` có mutation bền vững; không thể reuse cùng DSU cho một bộ graph mới mà không rebuild/rollback;
-- Biến `static` đếm số node DFS được thăm có thể tích lũy qua lần gọi, dù output chính nhìn có vẻ đúng.
+Direct `a[i]` assignment is not the only kind of mutation. Audit these operations as well:
+- `Collections.sort(list)` reorders the source list;
+- `PriorityQueue.poll()` drains the queue; sharing a queue across calls can exhaust data;
+- `StringBuilder.append` mutates the buffer, and a reused builder must be reset via `setLength(0)`;
+- `Map.computeIfAbsent` inserts new cache entries;
+- Backtracking `path.add(x)` must call `path.remove(path.size()-1)` when unwinding; forgetting to pop leaks prior-branch state into later branches;
+- DSU `union` performs persistent mutation; the same DSU cannot be reused for a new graph without rebuilding or rolling back;
+- A `static` counter tracking visited DFS nodes accumulates across calls even if the primary output looks right.
 
-## 7. Prefix sum và cache stale sau khi input thay đổi
+## 7. Prefix Sums and Stale Caches After Input Mutation
 
-Prefix sum trên dãy `a`:
+Prefix sums over sequence `a`:
 
 \[
 prefix[0]=0,\qquad
 prefix[i+1]=prefix[i]+a[i].
 \]
 
-Tổng đoạn nửa mở `[l,r)`:
+Sum of half-open range `[l,r)`:
 
 \[
 sum(l,r)=prefix[r]-prefix[l],\quad 0\le l\le r\le n.
 \]
 
-Nếu tạo `PrefixSumSnapshot` từ một mảng rồi giữ chỉ **prefix đã tính** (và không lưu tham chiếu input), đây là **snapshot bất biến theo input lúc xây dựng**.
+If `PrefixSumSnapshot` computes and stores only **the prefix array** (retaining no reference to input), it is an **immutable snapshot of the input at construction time**.
 
 ~~~text
 input=[2,-1,4,3]
 prefix=[0,2,1,5,8]
 sum(1,3)=(-1)+4=3
 
-caller sua input[1]=99
-input moi=[2,99,4,3]
+caller mutates input[1]=99
+new input=[2,99,4,3]
 
-PrefixSumSnapshot cu: sum(1,3)=3
-PrefixSumSnapshot moi: sum(1,3)=103
+old PrefixSumSnapshot: sum(1,3)=3
+new PrefixSumSnapshot: sum(1,3)=103
 ~~~
 
-Không thể gọi kết quả `3` là lỗi nếu contract snapshot; **sai** nếu API tuyên bố tự động phản ánh dữ liệu mới mà không rebuild/update. Cách xử lý:
-- Immutable snapshot + dựng lại khi input mới;
-- Mutable structure có phương thức `update(index,value)` và cập nhật Fenwick/segment tree cùng version;
-- Cache key bao gồm phiên bản input, không chỉ `System.identityHashCode` hay tham chiếu object.
+Returning `3` is not a bug under a snapshot contract; it is **wrong** only if the API claims to reflect new data automatically without rebuild/update. Approaches:
+- Immutable snapshot + rebuild on new input;
+- Mutable structure exposing `update(index,value)` that updates a Fenwick/segment tree and increments version;
+- Cache keys that include input version, not merely `System.identityHashCode` or object references.
 
-### 7.1. Cache key sai vì bỏ sót input
+### 7.1. Wrong Cache Keys Due to Omitted Inputs
 
-Giả sử memoization `Map<Integer,Long> memo` lưu đáp án `solve(x)` nhưng nội dung thực lại phụ thuộc thêm `graph`, `limit`, `mod`, `locale` hoặc chiến lược sắp xếp. Reuse memo qua hai lời gọi với graph khác dẫn đến **cache hit giả**.
+Suppose a memoization `Map<Integer,Long> memo` caches `solve(x)` while the real answer also depends on `graph`, `limit`, `mod`, `locale`, or sorting strategy. Reusing `memo` across two calls with different graphs produces **false cache hits**.
 
-Nếu `solve(graph,source,limit)` dùng cache, key đúng phải phân biệt mọi tham số có ảnh hưởng: graph snapshot/version, source, limit, cấu hình thuật toán và cả quan hệ thứ tự nếu cần. Nếu dữ liệu mutable và không có version đáng tin, lựa chọn an toàn là **xóa cache khi input đổi** hoặc dựng lại một memo scope riêng cho mỗi lời gọi.
+If `solve(graph,source,limit)` uses a cache, the key must distinguish every parameter affecting the output: graph snapshot/version, source, limit, algorithm configuration, and comparator order if relevant. If data is mutable without reliable versioning, the safe choice is to **clear the cache on input change** or allocate a fresh memo scope per call.
 
-**Hash của đối tượng mutable** trong HashMap cũng nguy hiểm nếu field tham gia `equals`/`hashCode` bị sửa sau khi chèn: tra lại key có thể thất bại. Ưu tiên key immutable theo giá trị.
+**Hashing mutable objects** in a `HashMap` is also hazardous if fields used in `equals`/`hashCode` are mutated after insertion: subsequent lookups can fail. Prefer value-immutable keys.
 
-## 8. Repeatability, reentrancy, thread safety và idempotency
+## 8. Repeatability, Reentrancy, Thread Safety, and Idempotency
 
-Bốn khái niệm liên quan nhưng khác nhau:
+Four related yet distinct concepts:
 
-| Thuật ngữ | Câu hỏi kiểm tra | Ví dụ |
+| Term | Test Question | Example |
 | --- | --- | --- |
-| **Repeatability** | Gọi cùng API nhiều lần trên dữ liệu không đổi có đúng như hợp đồng không? | `components()` lần 1 và lần 2 đều trả 2 |
-| **Reentrancy** | Một lời gọi có thể bị gọi chồng lấn/cắt ngang bởi lời gọi khác mà không phá state không? | Mỗi lời gọi BFS có visited cục bộ |
-| **Thread safety** | Các lời gọi từ nhiều thread có tránh data race và đáp ứng contract đồng bộ không? | SafeGraph immutable, mỗi query cấp scratch riêng |
-| **Idempotency** | Thực hiện phép biến đổi trạng thái hai lần có cùng hiệu ứng như một lần không? | `set(value)` có thể idempotent; `increment()` thường không |
+| **Repeatability** | Do multiple calls to the same API on unchanged data match the contract? | `components()` 1st and 2nd calls both return 2 |
+| **Reentrancy** | Can a call be overlapped/interrupted by another call without corrupting state? | Each BFS call allocates local `visited` |
+| **Thread safety** | Do concurrent calls from multiple threads avoid data races and uphold the concurrency contract? | Immutable `SafeGraph`, each query allocates local scratch |
+| **Idempotency** | Does applying a state transformation twice have the same effect as applying it once? | `set(value)` can be idempotent; `increment()` generally is not |
 
-Ví dụ, `sortInPlace(a)` với cùng comparator là thao tác **idempotent về nội dung sau khi đã sắp**: sort thêm lần nữa không đổi thứ tự giá trị. Nhưng nó vẫn **mutates input**, và không đồng nghĩa thread-safe nếu hai thread cùng sort một mảng.
+For example, `sortInPlace(a)` with the same comparator is **idempotent in content once sorted**: sorting a second time does not change value order. Yet it still **mutates input**, and is not automatically thread-safe if two threads sort the same array concurrently.
 
-Một `synchronized int countComponents()` có thể **thread-safe** nhờ chỉ một thread vào tại một thời điểm, song không phải cấu trúc **cho phép các lời gọi thực sự chạy song song** trên cùng scratch; hơn nữa, nếu lời gọi tự gọi lại cùng phương thức trong lúc scratch chưa được phục hồi, còn phải xét trạng thái tái nhập. Một hàm dùng **local visited** và đọc **snapshot immutable** dễ làm nhiều lời gọi chồng lấn độc lập hơn.
+A `synchronized int countComponents()` method can be **thread-safe** because only one thread enters at a time, yet it does not **allow truly parallel execution** on shared scratch; furthermore, if a call recursively re-enters the same method while scratch is mid-update, reentrancy still breaks. A method using **local `visited`** and reading an **immutable snapshot** supports independent overlapping calls much more cleanly.
 
-**Đặc biệt:** `volatile` trên cờ hoặc tham chiếu không biến một chuỗi `check-then-act` thành thao tác atomic; `synchronized`, lock, immutable state, atomic classes hoặc cấu trúc concurrent phù hợp cần được chọn theo invariant. Và defensive copy khi **caller đang sửa source đồng thời trong lúc copy** cũng không tự bảo đảm snapshot nhất quán; cần **không mutate đồng thời** hoặc một giao thức snapshot/lock/version riêng.
+**Crucially:** `volatile` on a flag or reference does not turn a `check-then-act` sequence into an atomic operation; choose `synchronized`, locks, immutable state, atomic classes, or concurrent structures per invariant. Similarly, defensive copying while **another thread concurrently mutates the source** does not guarantee a consistent snapshot; require **no concurrent mutation during construction** or use an explicit locking/versioned/copy-on-write snapshot protocol.
 
-## 9. Tái sử dụng scratch thế nào cho đúng?
+## 9. How to Reuse Scratch Buffers Safely
 
-Đôi khi hiệu năng đòi tái dùng mảng `visited`, queue, DP buffers thay vì tạo mới. Có thể dùng:
+Sometimes performance demands reusing `visited`, queues, or DP buffers rather than reallocating. One pattern:
 
 ~~~java
 final boolean[] seen = new boolean[n];
@@ -303,21 +303,21 @@ final int[] queue = new int[n];
 synchronized int components() {
     Arrays.fill(seen, false);
     int answer = 0;
-    // Xu ly va ghi cac gia tri vao seen/queue;
-    // khong de state trung gian anh huong lan goi sau.
+    // Process and write values into seen/queue;
+    // ensure no intermediate state leaks into later calls.
     return answer;
 }
 ~~~
 
-**Tính đúng sequential:** mọi field ảnh hưởng tới output phải được reset hoặc được **ghi đè hoàn toàn** trước khi đọc. Không nhất thiết mọi byte phải zero nếu thuật toán đảm bảo không đọc byte cũ; nhưng chứng minh và test điều đó khó hơn.
+**Sequential correctness:** every field affecting output must be reset or **completely overwritten** before being read. Not every byte must be zeroed if the algorithm proves it never reads uninitialized slots, though proving and testing that is harder.
 
-**Tính đúng khi exception:** nếu một lời gọi ném lỗi giữa chừng và để scratch dở dang, lần gọi tiếp phải reset trước khi đọc hoặc dùng `try/finally` khôi phục state. Với `synchronized`, JVM tự nhả monitor khi thoát vì exception, nhưng **không tự reset field** của bạn.
+**Exception safety:** if a call throws mid-execution leaving scratch half-populated, the next call must reset before reading, or use `try/finally` to restore state. With `synchronized`, the JVM releases the monitor on exception exit, yet **does not reset your fields**.
 
-**Giới hạn hiệu năng:** `synchronized` làm các call trên **cùng instance** phải lần lượt; tăng thread không giúp song song phần xử lý này. Nếu cần đọc song song thực sự, dùng local scratch hoặc cấu trúc per-worker/per-thread. `ThreadLocal` cũng có lifecycle và nguy cơ giữ bộ nhớ trong thread pool nếu dữ liệu lớn, nên không được coi là giải pháp miễn phí.
+**Performance trade-off:** `synchronized` serializes calls on **the same instance**; adding threads will not parallelize that work. For true concurrent reads, use local scratch or per-worker/per-thread buffers. `ThreadLocal` also has lifecycle and memory-retention risks in thread pools for large buffers, so it is not free.
 
-### 9.1. Dùng generation counter để giảm reset
+### 9.1. Using a Generation Counter to Reduce Resets
 
-Thay `boolean[] seen`, có thể có `int[] lastSeenEpoch`:
+Instead of `boolean[] seen`, maintain `int[] lastSeenEpoch`:
 
 ~~~text
 startCall:
@@ -330,54 +330,54 @@ visited(v)  <=> lastSeenEpoch[v] == epoch
 mark(v): lastSeenEpoch[v] = epoch
 ~~~
 
-Mỗi call dùng một epoch mới. Ưu điểm là không reset O(n) khi chỉ thăm vài đỉnh. Nhưng **epoch vẫn là shared mutable state**, không thread-safe tự động; phải đồng bộ hoặc cấp epoch riêng. Cũng phải xử lý overflow/giá trị mặc định cẩn thận.
+Each call uses a fresh epoch. This avoids O(n) resets when visiting only a few vertices. However, **`epoch` is still shared mutable state**, not automatically thread-safe; synchronize it or give each caller its own epoch array. Overflow and default-zero collisions must also be handled carefully.
 
-## 10. Bộ kiểm thử phải tạo ra điều kiện gây lỗi
+## 10. Test Suites Must Actively Trigger Failure Conditions
 
-Một test duy nhất kiểu `assertEquals(2,components(graph))` chỉ kiểm lần gọi đầu. Test tốt cần thay đổi **lịch sử lời gọi** và **ownership** một cách có chủ đích.
+A single test like `assertEquals(2,components(graph))` only checks the first call. Strong tests deliberately vary **call history** and **ownership**.
 
-| Nhóm test | Chuỗi thao tác nên thử | Lỗi có thể phát hiện |
+| Test Group | Operation Sequence to Try | Bugs Exposed |
 | --- | --- | --- |
-| **Repeat call** | `f(x); f(x); f(x)` | visited/total/stack chưa reset |
-| **A–B–A** | `f(A); f(B); f(A)` trên cùng service/cache | Key cache thiếu input, state leak |
-| **Multi-instance** | Tạo hai instance, gọi xen kẽ | static/global shared state |
-| **Input mutation** | Snapshot từ x; sửa x; hỏi snapshot cũ | Shallow copy, alias, stale-contract |
-| **Output mutation** | Lấy result; sửa result; gọi lại | Lộ internal array/list |
-| **Permutation of test order** | Đảo thứ tự các test case | Global state làm suite phụ thuộc thứ tự |
-| **Empty / singleton** | n=0, n=1, input rỗng | Sai khởi tạo/reset, chia 0 |
-| **Duplicate / self-loop** | Cạnh tự nối, cạnh trùng | Giả định sai về hình dạng input |
-| **Concurrent invocation** | Nhiều thread gọi cùng snapshot | Race trên scratch/cache |
-| **Failure recovery** | Invalid input hoặc exception rồi gọi case đúng | State không được khôi phục |
-| **Boundary / overflow** | Tổng lớn, negative values, chỉ số sai | Integer overflow, range |
-| **Differential oracle** | So BFS với DSU/DFS độc lập | Thuật toán tính toán sai |
-| **Mutation assertion** | Chụp input trước/sau | Hàm không được sửa input nhưng đã sửa |
-| **Contract-specific updates** | Cập nhật qua API rồi query | Cache không invalidate/version |
+| **Repeat call** | `f(x); f(x); f(x)` | Unreset `visited`/total/stack |
+| **A–B–A** | `f(A); f(B); f(A)` on same service/cache | Incomplete cache key, state leak |
+| **Multi-instance** | Create two instances, interleave calls | Static/global shared state |
+| **Input mutation** | Snapshot `x`; mutate `x`; query old snapshot | Shallow copy, alias, stale-contract |
+| **Output mutation** | Get result; mutate result; re-query | Exposed internal array/list |
+| **Permutation of test order** | Shuffle test-case execution order | Global state causing order dependency |
+| **Empty / singleton** | n=0, n=1, empty input | Bad init/reset, division by zero |
+| **Duplicate / self-loop** | Self-loops, parallel edges | False input-shape assumptions |
+| **Concurrent invocation** | Multiple threads calling same snapshot | Races on scratch/cache |
+| **Failure recovery** | Invalid input or exception then valid case | Unrestored state |
+| **Boundary / overflow** | Large sums, negative values, bad indices | Integer overflow, range bugs |
+| **Differential oracle** | Compare BFS against independent DSU/DFS | Algorithm logic bugs |
+| **Mutation assertion** | Snapshot input before/after | Function illegally mutates input |
+| **Contract-specific updates** | Update via API then query | Missing cache invalidation/versioning |
 
-**Đừng chỉ kiểm stdout một lần.** Cần kiểm invariant: input không đổi, snapshot vẫn đúng sau khi caller sửa, các lời gọi thứ hai/ba đúng, và kết quả không phụ thuộc thứ tự test.
+**Do not check stdout only once.** Assert invariants: input unchanged, snapshot unchanged after caller mutation, second/third calls match, and results are independent of test order.
 
-### 10.1. Khi nào nên random và khi nào vét cạn?
+### 10.1. When to Use Random vs. Exhaustive Testing?
 
-- **Vét cạn miền nhỏ:** tất cả graph nhỏ, mọi mảng ngắn hay mọi chuỗi thao tác ngắn; dễ tìm phản ví dụ và replay chính xác.
-- **Randomized differential tests:** tăng độ đa dạng về n, shape, mutation, call order, thread count; nên dùng seed xác định để tái hiện.
-- **Property-based tests:** kiểm quan hệ như `components(graph)` không đổi sau **gọi lặp**, snapshot không đổi sau external mutation, hoặc số component giảm tối đa 1 khi thêm một cạnh.
-- **Concurrency stress tests:** hữu ích để tìm race nhưng một lần pass **không chứng minh** thread safety; cần phân tích cấu trúc chia sẻ và memory model.
-- **Static review:** tìm alias, static state, missing reset, raw-array return và mutation không công bố.
+- **Small-domain exhaustive:** all small graphs, all short arrays, or all short operation sequences; easy to find minimal counterexamples and replay deterministically.
+- **Randomized differential tests:** broaden coverage across n, shapes, mutations, call orders, and thread counts; use a fixed seed for reproducibility.
+- **Property-based tests:** verify relationships such as `components(graph)` staying invariant across **repeated calls**, snapshot staying invariant after external mutation, or component count dropping by at most 1 when adding an edge.
+- **Concurrency stress tests:** useful for surfacing races, though passing once **never proves** thread safety; analyze shared structures and the memory model.
+- **Static review:** inspect for aliases, static mutable state, missing resets, raw-array returns, and undocumented mutations.
 
-Các test hữu hạn có thể phát hiện bug; **chứng minh bằng bất biến** xác nhận nguyên lý hoạt động với mọi input hợp lệ theo contract.
+Finite tests can uncover bugs; **invariant proofs** establish behavior across all valid inputs under the contract.
 
-## 11. Java 17: minh họa lỗi và bản cài đặt an toàn
+## 11. Java 17: Demonstrating Bugs and Safe Implementations
 
-Chương trình **StateReuseAndInputSafetyDemo.java** gồm:
+The program **StateReuseAndInputSafetyDemo.java** includes:
 
-1. `BuggyGraph` giữ **cùng ma trận đầu vào** và không reset `visited`: lần thứ hai sai.
-2. `SafeGraph` **deep-copy** ma trận và dùng **visited/queue cục bộ**: gọi lặp, sửa input bên ngoài, gọi đồng thời đều giữ kết quả cho snapshot.
-3. `ScratchGraph` cũng deep-copy nhưng tái dùng `seen` và `queue`: reset đúng mỗi call, dùng `synchronized` để không xảy ra tranh chấp giữa các call cùng instance.
-4. `PrefixSumSnapshot`: chụp prefix sums bằng `long[]`, kiểm chỉ số, dùng `Math.addExact`/`subtractExact` phát hiện tràn thay vì wrap.
-5. `sortedCopy` và `sortInPlace`: minh họa input ownership.
-6. Oracle **DSU khác thuật toán BFS** để kiểm toàn bộ 33.867 ma trận đồ thị nhỏ.
-7. Kiểm thử nhiều lần, thay đổi caller input, invalid matrix, tương tác nhiều instance và gọi đồng thời.
+1. `BuggyGraph` aliases **the caller's input matrix** and never resets `visited`: the second call fails.
+2. `SafeGraph` **deep-copies** the matrix and uses **local `visited`/queue**: repeated calls, external input mutation, and concurrent calls all preserve snapshot results.
+3. `ScratchGraph` also deep-copies but reuses `seen` and `queue`: resets completely each call and uses `synchronized` to prevent contention on the same instance.
+4. `PrefixSumSnapshot`: snapshots prefix sums in `long[]`, validates indices, and uses `Math.addExact`/`subtractExact` to catch overflow rather than wrap.
+5. `sortedCopy` and `sortInPlace`: demonstrate input ownership.
+6. An **independent DSU oracle** (different algorithm from BFS) verifying all 33,867 small graph matrices.
+7. Tests for repeated calls, caller input mutations, invalid matrices, multi-instance interaction, and concurrent calls.
 
-**Một lựa chọn có chủ đích:** chương trình cho phép graph kích thước n=0 và trả `components=0` cho graph rỗng; nhưng truy vấn `connected(u,v)` trên graph rỗng bị từ chối vì không có đỉnh hợp lệ.
+**An intentional design choice:** the program permits size n=0 graphs and returns `components=0` for an empty graph; however, querying `connected(u,v)` on an empty graph is rejected since no valid vertices exist.
 
 ~~~java
 import java.util.ArrayList;
@@ -391,8 +391,8 @@ import java.util.concurrent.Future;
 
 public class StateReuseAndInputSafetyDemo {
 
-    // Chi cho phep ma tran ke vuong, undirected.
-    // Clone tung hang de bo alias voi array cua caller.
+    // Allow only square, undirected adjacency matrices.
+    // Clone each row to break aliasing with caller's array.
     static boolean[][] snapshotMatrix(boolean[][] input) {
         Objects.requireNonNull(input, "matrix");
         int n = input.length;
@@ -427,7 +427,7 @@ public class StateReuseAndInputSafetyDemo {
                 "Vertex out of range: " + x);
     }
 
-    // HAI LOI: giu alias source + visited dung lai khong reset.
+    // TWO BUGS: aliases source + reuses visited without reset.
     static final class BuggyGraph {
         final boolean[][] graph;
         final boolean[] visited;
@@ -462,8 +462,8 @@ public class StateReuseAndInputSafetyDemo {
         }
     }
 
-    // Immutable by API. graph khong duoc expose.
-    // Moi method call tu tao visited/queue rieng.
+    // Immutable by API. graph is never exposed.
+    // Each method call allocates its own visited/queue.
     static final class SafeGraph {
         private final boolean[][] graph;
 
@@ -520,7 +520,7 @@ public class StateReuseAndInputSafetyDemo {
         }
     }
 
-    // Reuse buffer tiet kiem allocation nhung synchronized serialize call.
+    // Reuses buffers to avoid allocations, synchronized serializes calls.
     static final class ScratchGraph {
         private final boolean[][] graph;
         private final boolean[] seen;
@@ -587,8 +587,8 @@ public class StateReuseAndInputSafetyDemo {
         Arrays.sort(source);
     }
 
-    // Independent oracle: DSU union-by-size, khong BFS.
-    // Self-loop khong thay doi component.
+    // Independent oracle: DSU union-by-size, not BFS.
+    // Self-loops do not change components.
     static int oracleDsuComponents(boolean[][] matrix) {
         int n = matrix.length;
         int[] parent = new int[n];
@@ -740,7 +740,7 @@ public class StateReuseAndInputSafetyDemo {
         System.out.println("scratch.first=" + scratch.components());
         System.out.println("scratch.second=" + scratch.components());
 
-        // Thay doi input SAU khi tao hai snapshot.
+        // Mutate input AFTER creating both snapshots.
         callerMatrix[1][2] = true;
         callerMatrix[2][1] = true;
         System.out.println("safe.afterCallerMutation="
@@ -767,7 +767,7 @@ public class StateReuseAndInputSafetyDemo {
             + Arrays.toString(toSort));
         System.out.println("sort.sortedCopy="
             + Arrays.toString(sorted));
-        sorted[0] = 99; // sua output, khong sua source
+        sorted[0] = 99; // mutate output, not source
         System.out.println("sort.originalAfterOutputMutation="
             + Arrays.toString(toSort));
         sortInPlace(toSort);
@@ -812,16 +812,16 @@ public class StateReuseAndInputSafetyDemo {
 }
 ~~~
 
-### Lệnh chạy
+### Run Commands
 
-Lưu toàn bộ mã trên thành **StateReuseAndInputSafetyDemo.java**. Với JDK 17 trở lên:
+Save all code above as **StateReuseAndInputSafetyDemo.java**. With JDK 17 or higher:
 
 ~~~bash
 javac StateReuseAndInputSafetyDemo.java
 java StateReuseAndInputSafetyDemo
 ~~~
 
-### Đầu ra dự kiến
+### Expected Output
 
 ~~~text
 buggy.first=2
@@ -850,289 +850,289 @@ enumerated.callerMutations=33864
 verification=PASS
 ~~~
 
-**Ý nghĩa các dòng quan trọng:**
+**Meaning of Key Output Lines:**
 
-- `buggy.first=2` nhưng `buggy.second=0`: một instance giữ `visited` sau khi thăm tất cả đỉnh; lần hai không còn đỉnh nào được tính là “chưa thăm”.
-- `safe.first=2`, `safe.second=2`: local visited nên không bị rò trạng thái.
-- `scratch.first=2`, `scratch.second=2`: scratch dùng lại nhưng reset hoàn toàn và truy cập có `synchronized`.
-- Sau khi caller nối thêm cạnh 1–2, snapshot cũ vẫn 2 thành phần, còn instance mới từ input đã sửa có 1 thành phần.
-- `safe.connected(0,3)=false`: SafeGraph vẫn dựa trên snapshot cũ gồm hai thành phần.
-- Prefix sum cũ vẫn trả 3 trong khi prefix xây lại từ mảng đã sửa trả 103, thể hiện semantics snapshot rõ ràng.
-- `sortedCopy` không sửa source; sửa mảng kết quả cũng không sửa source; `sortInPlace` được chủ động định nghĩa để sửa source.
-- `sameInstance.parallelCallsPass=true` là **kiểm một số lời gọi thực tế**, không tự chứng minh chương trình không có race trong mọi lịch thread; bằng chứng thiết kế ở đây là `SafeGraph` chỉ đọc ma trận private snapshot và cấp bộ đệm local.
-- Ba ma trận không hợp lệ: một không đối xứng, một không vuông, một có `null` row; cả ba bị từ chối.
-- Các thống kê vét cạn là số **input/quan hệ kiểm thử** được chương trình dự kiến tự đếm. Trong quá trình biên soạn, thuật toán đã được kiểm tra bằng mô hình JavaScript độc lập; không ngụ ý đã thực thi `javac` ở đây.
+- `buggy.first=2` yet `buggy.second=0`: one instance retains `visited` after visiting all vertices; on the second call, no vertices count as "unvisited."
+- `safe.first=2`, `safe.second=2`: local `visited` prevents state leakage.
+- `scratch.first=2`, `scratch.second=2`: reused scratch is fully reset and accessed under `synchronized`.
+- After the caller adds edge 1–2, the old snapshot still reports 2 components, whereas a new instance built from the modified input has 1 component.
+- `safe.connected(0,3)=false`: `SafeGraph` remains bound to its original two-component snapshot.
+- Old prefix sum still returns 3 while a prefix rebuilt from the mutated array returns 103, showing clear snapshot semantics.
+- `sortedCopy` does not modify source; modifying the returned array does not modify source either; `sortInPlace` is explicitly defined to modify source.
+- `sameInstance.parallelCallsPass=true` checks **a set of actual calls**, not by itself proving race-freedom across all schedules; the design guarantee here is that `SafeGraph` only reads a private snapshot matrix and allocates local buffers.
+- Three invalid matrices: one asymmetric, one non-square, one with a `null` row; all three are rejected.
+- Exhaustive counts reflect **test inputs/relations** counted deterministically by the program itself. During authoring, the algorithms were verified with an independent JavaScript model; this does not imply `javac` was executed here.
 
-## 12. Vì sao phép kiểm thử 33.867 đồ thị có giá trị?
+## 12. Why Is Testing 33,867 Graphs Valuable?
 
-Đồ thị vô hướng n đỉnh cho phép self-loop có \(\frac{n(n+1)}2\) vị trí cạnh độc lập (n ô đường chéo và n(n−1)/2 cặp ngoài đường chéo). Mỗi vị trí có thể false/true, nên số ma trận đối xứng là:
+An n-vertex undirected graph allowing self-loops has \(\frac{n(n+1)}2\) independent edge positions (n diagonal entries and n(n−1)/2 off-diagonal pairs). Each entry can be false/true, so the number of symmetric matrices is:
 
 \[
 2^{n(n+1)/2}.
 \]
 
-Với n từ 0 đến 5:
+For n from 0 to 5:
 
-| n | Số đồ thị đối xứng |
+| n | Symmetric Graphs |
 | ---: | ---: |
 | 0 | 1 |
 | 1 | 2 |
 | 2 | 8 |
 | 3 | 64 |
-| 4 | 1.024 |
-| 5 | 32.768 |
-| **Tổng** | **33.867** |
+| 4 | 1,024 |
+| 5 | 32,768 |
+| **Total** | **33,867** |
 
-Mỗi đồ thị được kiểm:
-1. `SafeGraph.components()` hai lần;
-2. `ScratchGraph.components()` hai lần;
-3. Cả bốn kết quả đều phải bằng **oracle DSU độc lập**; input không được bị sửa bởi phép đếm;
-4. Nếu n≥2, sửa cạnh `(0,1)` trong **ma trận thuộc caller**, giữ đối xứng; hai snapshot cũ phải trả kết quả **như trước**, còn instance mới phải khớp oracle trên ma trận mới.
+Each graph is tested as follows:
+1. `SafeGraph.components()` twice;
+2. `ScratchGraph.components()` twice;
+3. All four results must match the **independent DSU oracle**; input must not be altered by counting;
+4. If n≥2, flip edge `(0,1)` in **the caller-owned matrix**, keeping symmetry; both old snapshots must return **the same result as before**, while a new instance must match the oracle on the modified matrix.
 
-Từ đó có **33.867 × 4 = 135.468 lần gọi** dùng để kiểm tra khả năng gọi lặp (chưa kể các lần gọi sau mutation). Có **33.864 input** với n≥2 được sửa sau khi chụp snapshot. Mọi phép so trong mô hình độc lập đều đạt.
+This produces **33,867 × 4 = 135,468 calls** checking repeatability (plus post-mutation calls). There are **33,864 inputs** with n≥2 mutated after snapshotting. All checks passed in the independent model.
 
-**Điều gì chưa được chứng minh bằng những con số này?** Không gian n lớn hơn 5, các chương trình sử dụng adjacency list khác contract, các kiểu dữ liệu Java khác, mọi lịch song song, và mọi biến thể cache. Vì vậy test phải đi cùng **proof/ownership contract**, không thay thế chúng.
+**What do these counts not prove?** Larger n>5, adjacency-list representations with different contracts, other Java data types, arbitrary concurrent interleavings, and all cache variants. Therefore tests must accompany **proofs and ownership contracts**, not replace them.
 
-### 12.1. Bằng chứng tính đúng cho graph snapshot
+### 12.1. Correctness Proof for Graph Snapshots
 
-- Constructor `snapshotMatrix` kiểm shape và đối xứng rồi clone **từng hàng**.
-- `graph` trong SafeGraph là private, không có API trả mảng hoặc sửa nó.
-- `components()` tạo `visited`/`queue` mới, BFS thăm mỗi đỉnh đúng một lần theo các cạnh đang có trong snapshot.
-- Mỗi BFS bắt đầu ở một đỉnh chưa thăm xác định đúng một thành phần liên thông; tổng lần bắt đầu BFS là số thành phần.
-- Hai lời gọi khác nhau không chia sẻ scratch, nên lần gọi cũ không thể đánh dấu `visited` của lần gọi mới.
-- Caller sửa ma trận ngoài không sửa clone bên trong, vì hai phía không chia sẻ row arrays; snapshot được giữ nguyên.
+- Constructor `snapshotMatrix` validates shape and symmetry, then clones **every row**.
+- `graph` inside `SafeGraph` is private, with no API returning or mutating it.
+- `components()` allocates fresh `visited`/`queue`, visiting each vertex once along snapshot edges.
+- Each BFS started from an unvisited vertex identifies one connected component; total BFS launches equal the component count.
+- Different calls share no scratch, so an earlier call cannot mark `visited` for a later call.
+- External caller mutations do not touch internal clones because neither side shares row arrays; the snapshot stays intact.
 
-**Giới hạn concurrent constructor:** nếu caller sửa input **đồng thời ngay trong lúc constructor kiểm tra/copy**, có thể nhận snapshot không nhất quán. API có thể yêu cầu caller **không mutate trong suốt quá trình tạo bản chụp**, hoặc dùng cơ chế copy đồng bộ/copy-on-write bất biến. Bản demo không hứa atomic snapshot từ một nguồn đang được ghi tự do.
+**Concurrent constructor limit:** if a caller mutates input **concurrently while the constructor is validating/copying**, an inconsistent snapshot can result. APIs can require callers **not to mutate during snapshot construction**, or use synchronized/copy-on-write immutable handoffs. The demo does not promise an atomic snapshot from a freely mutated source.
 
-## 13. Phân tích độ phức tạp và đánh đổi
+## 13. Complexity Analysis and Trade-Offs
 
-Với ma trận kề n×n:
-- Sao chép ma trận trong constructor: **O(n²)** thời gian và **O(n²)** bộ nhớ.
-- `SafeGraph.components()`: O(n²) thời gian do quét các cột của mỗi đỉnh một lần, O(n) bộ nhớ tạm cho `visited` và `queue`.
-- `SafeGraph.connected(u,v)`: O(n²) worst-case thời gian và O(n) bộ nhớ tạm.
-- `ScratchGraph.components()`: O(n²) thời gian, O(n) scratch giữ trong instance; `Arrays.fill` O(n) đầu mỗi lời gọi; các call trên cùng instance được serialize bởi `synchronized`.
-- Oracle DSU vét cạn: O(n² log n) worst-case với union by size **không path compression** ở bản oracle demo, nhưng test chỉ chạy n≤5; nó dùng cấu trúc khác BFS.
-- `PrefixSumSnapshot`: O(n) xây dựng, O(n) bộ nhớ; truy vấn range sum O(1) phép số nguyên sau khi kiểm biên.
-- `sortedCopy`: O(n log n) thời gian, O(n) mảng kết quả; `sortInPlace` sắp xếp trực tiếp source, không có bản sao full-size cho input primitive; chi tiết bộ nhớ tạm phụ thuộc triển khai sorting trong JDK.
-- `exhaustive()` chỉ dành cho dữ liệu rất nhỏ: số đồ thị đối xứng tăng **theo hàm mũ của n²**, không được chạy cho n lớn.
+For an n×n adjacency matrix:
+- Copying the matrix in the constructor: **O(n²)** time and **O(n²)** memory.
+- `SafeGraph.components()`: O(n²) time scanning each vertex's row once, O(n) temporary memory for `visited` and `queue`.
+- `SafeGraph.connected(u,v)`: O(n²) worst-case time and O(n) temporary memory.
+- `ScratchGraph.components()`: O(n²) time, O(n) scratch held on the instance; `Arrays.fill` O(n) at start of each call; calls on the same instance are serialized by `synchronized`.
+- Exhaustive DSU oracle: O(n² log n) worst-case with union-by-size **without path compression** in the demo oracle, though tests run only up to n≤5; it uses a different algorithm from BFS.
+- `PrefixSumSnapshot`: O(n) build, O(n) space; range sum query takes O(1) integer operations after bounds validation.
+- `sortedCopy`: O(n log n) time, O(n) result array; `sortInPlace` sorts the source directly without a full-size copy for primitive arrays; temporary sorting space depends on JDK sort implementation.
+- `exhaustive()` is strictly for tiny sizes: symmetric graph counts grow **exponentially in n²** and must not run for large n.
 
-**Trade-off giữa local scratch và shared scratch:** local scratch O(n) allocation mỗi call nhưng đơn giản và đồng thời tốt; shared scratch tránh allocation lặp nhưng cần reset và cách ly hoặc đồng bộ, có thể làm chậm khi thread contention. Chọn bằng benchmark trên workload thật, không tự giả định “tái sử dụng buffer luôn nhanh hơn”.
+**Trade-off between local scratch and shared scratch:** local scratch incurs O(n) allocation per call, yet stays simple and concurrent-friendly; shared scratch avoids repeated allocations, yet needs resets and isolation or synchronization, which can slow under thread contention. Choose via benchmarks on realistic workloads rather than assuming "buffer reuse is always faster."
 
-## 14. Nhiều test case, nhiều query và vòng đời đối tượng
+## 14. Multiple Test Cases, Multiple Queries, and Object Lifecycles
 
-Trong bài thi lập trình, một hàm `solve()` có thể được gọi một lần trên mỗi test case. Trong thư viện, service hoặc ứng dụng web, cùng instance có thể phục vụ **hàng nghìn request**. Khác biệt lifecycle này dễ biến code đúng ở bài thi thành bug production.
+In programming contests, `solve()` may run once per test case. In libraries, services, or web applications, the same instance can serve **thousands of requests**. This lifecycle difference easily turns contest-passing code into production bugs.
 
-### 14.1. Trạng thái DP bị mang qua case mới
+### 14.1. DP State Carried Over to New Cases
 
-Một `dp[n][state]` lưu kết quả của input cũ nhưng `solve(newInput)` chỉ cập nhật một phần khiến một số ô chưa ghi trong lần mới vẫn có giá trị cũ. Cách khắc phục là xác định các **reachable states** cần khởi tạo, reset đúng miền hoặc tạo DP table theo lần gọi. Nếu dùng memoization, key phải chứa mọi tham số và mọi thuộc tính input có ảnh hưởng đến đáp án.
+A `dp[n][state]` table holding results from an old input where `solve(newInput)` updates only a subset leaves stale values in unvisited cells. Fix this by identifying all **reachable states** needing initialization, resetting the exact domain, or allocating the DP table per call. With memoization, keys must include every parameter and input attribute influencing the answer.
 
-### 14.2. Graph search và visited
+### 14.2. Graph Search and `visited`
 
-BFS/DFS dùng `visited` có thể phải reset cho từng nguồn tìm kiếm, trừ khi đang cố tình tính reachability từ **tất cả nguồn trong một lần gọi** với cấu trúc riêng. Đừng mang visited của source A sang source B rồi tự coi “đã thăm” là “không cần đi nữa” nếu query mới cần tìm đường khác.
+BFS/DFS `visited` arrays may need resetting per source query, unless intentionally computing **multi-source reachability in one pass** with an appropriate structure. Never carry `visited` from source A into source B and treat "already visited" as "no need to explore" when the new query seeks a different path.
 
-### 14.3. DSU dùng qua nhiều đồ thị
+### 14.3. DSU Across Multiple Graphs
 
-Một DSU đã union cạnh của đồ thị A không thể thay bằng đồ thị B chỉ bằng `union` thêm: các tập đã gộp không tự tách. Nếu đồ thị mới khác, khởi tạo DSU mới hoặc sử dụng cơ chế rollback/persistence theo đúng timeline. Đừng lưu một singleton DSU phục vụ các query về nhiều graph ID mà không phân tách state.
+A DSU that has unioned edges of graph A cannot be repurposed for graph B simply by calling more `union`s: merged sets do not split on their own. For a different graph, allocate a fresh DSU or use rollback/persistence with explicit timelines. Never keep a singleton DSU across queries for distinct graph IDs without separating state.
 
-### 14.4. Duy trì prefix sums và sorted index
+### 14.4. Maintaining Prefix Sums and Sorted Indices
 
-Các cấu trúc này thường được tính một lần trên snapshot. Nếu source thay đổi qua API update, cần **cập nhật cấu trúc dẫn xuất** tương ứng hoặc invalidate/rebuild. Nếu source tự bị caller sửa “ngoài cửa sau”, hệ thống có thể không biết phải invalidate cache.
+These structures are typically computed once over a snapshot. If the source changes via an update API, **update the derived structure** accordingly or invalidate/rebuild. If a caller mutates the source "behind the back" of the object, the system may have no way to know cache invalidation is needed.
 
-### 14.5. Backtracking và mutable stack
+### 14.5. Backtracking and Mutable Stacks
 
-Trong backtracking, một nhánh thêm phần tử vào `path` rồi phải pop sau khi xong. Nếu ném exception và cần khôi phục state bất biến giữa các call, `try/finally` hoặc cấu trúc local giúp tránh state dở dang. Khi copy kết quả, phải copy `path`, không chỉ thêm **tham chiếu cùng list** vào danh sách answers; nếu không mọi đáp án cuối có thể trỏ cùng list bị thay đổi.
+In backtracking, a branch appends to `path` and must pop when finished. When exceptions can occur and state invariants must hold across calls, `try/finally` or local structures prevent half-unwound state. When recording answers, copy `path` instead of adding **a reference to the same mutable list** into `answers`; otherwise every recorded answer may end up pointing to one mutated list.
 
-## 15. Checklist kiểm toán code
+## 15. Code Audit Checklist
 
-1. **Khai báo rõ ownership:** hàm có sửa input hay không, ai giữ quyền mutate?
-2. **Xác định state lifecycle:** local, instance, static, ThreadLocal, cache hay external storage.
-3. **Dùng local scratch khi có thể** nếu muốn repeatable/reentrant và concurrent reads đơn giản.
-4. **Nếu reuse scratch:** reset đủ mọi field, tránh đọc phần tử cũ trước khi ghi mới.
-5. **Bảo đảm cleanup sau exception**, đặc biệt với buffer/stack mutable sống qua nhiều lời gọi.
-6. **Không tin `final` là deep immutability**; kiểm các phần tử array/list/map lồng nhau.
-7. **Copy từng hàng** khi cần snapshot ma trận Java 2D.
-8. **Không trả trực tiếp array mutable nội bộ** trừ khi contract cố ý.
-9. **Đặt tên API rõ:** `sortInPlace` và `sortedCopy` thay vì một tên `sort` nhập nhằng.
-10. **Ghi phiên bản input/cache key** nếu memoization phụ thuộc dữ liệu có thể thay đổi.
-11. **Không chia sẻ mutable state giữa case khác nhau** nếu không có isolation.
-12. **Phân biệt repeatability, reentrancy, thread safety và idempotency** khi thiết kế test.
-13. **Xác nhận shape/biên/giá trị hợp lệ** trước khi thuật toán đọc input.
-14. **Kiểm mutation có chủ đích**: assert trước/sau input theo hợp đồng.
-15. **Kiểm gọi lặp A–A–A và A–B–A**, xen kẽ nhiều instance và permutation test order.
-16. **Kiểm caller sửa source sau constructor**, rồi phân biệt snapshot cũ và instance dựng lại.
-17. **Kiểm caller sửa output được trả** có làm state của object đổi không.
-18. **Kiểm test đồng thời** trên immutable snapshot; không dựa một lần pass để chứng minh race-free.
-19. **Có oracle khác cấu trúc** cho dữ liệu nhỏ, ví dụ BFS so DSU.
-20. **Kiểm mô hình overflow, null, empty, ragged matrix, invalid indices và self-loop.**
-21. **Tách correctness khỏi tối ưu hóa allocation**; ưu tiên cách dễ chứng minh trước khi reuse buffer.
-22. **Benchmark thật khi tối ưu**, đo allocation/GC/CPU và throughput, không chỉ đo một lần chạy.
+1. **Declare ownership explicitly:** does the function modify input, and who retains mutation rights?
+2. **Identify state lifecycle:** local, instance, static, `ThreadLocal`, cache, or external storage.
+3. **Prefer local scratch when possible** for straightforward repeatability, reentrancy, and concurrent reads.
+4. **If reusing scratch:** reset all fields completely, never reading old entries before writing new ones.
+5. **Ensure cleanup after exceptions**, especially for mutable buffers/stacks outliving a single call.
+6. **Never mistake `final` for deep immutability**; inspect nested arrays/lists/maps.
+7. **Copy every row** when snapshotting Java 2D matrices.
+8. **Do not return raw internal mutable arrays** unless the contract explicitly intends it.
+9. **Name APIs clearly:** `sortInPlace` and `sortedCopy` instead of an ambiguous `sort`.
+10. **Include input version in cache keys** when memoization depends on mutable data.
+11. **Do not share mutable state across test cases** without strict isolation.
+12. **Distinguish repeatability, reentrancy, thread safety, and idempotency** when designing tests.
+13. **Validate shape, bounds, and valid values** before the algorithm reads input.
+14. **Verify intentional mutation**: assert input before and after per contract.
+15. **Test repeated calls A–A–A and A–B–A**, interleaved instances, and permuted test order.
+16. **Test caller source mutation after construction**, distinguishing the old snapshot from a rebuilt instance.
+17. **Test caller output mutation** to ensure internal object state cannot change.
+18. **Test concurrent calls** on immutable snapshots; never treat one passing run as proof of race freedom.
+19. **Use a structurally different oracle** on small data, such as BFS vs. DSU.
+20. **Check overflow, null, empty, ragged matrices, invalid indices, and self-loops.**
+21. **Separate correctness from allocation optimization**; prove correctness first before reusing buffers.
+22. **Benchmark realistically when optimizing**, measuring allocation/GC/CPU and throughput rather than a single run.
 
-## 16. Bài tập tự luyện có đáp án
+## 16. Practice Exercises with Answers
 
-**Bài 1.** Vì sao BFS đúng ở lần đầu nhưng trả 0 ở lần thứ hai khi đồ thị không đổi?
+**Exercise 1.** Why does BFS return the right answer on the first call yet 0 on the second call when the graph hasn't changed?
 
-*Đáp án:* `visited` lưu trong instance chưa reset, mọi đỉnh bị coi là đã thăm từ lần trước.
+*Answer:* `visited` is stored on the instance without resetting, so every vertex appears already visited from the first call.
 
-**Bài 2.** Hai cách sửa `visited` phổ biến?
+**Exercise 2.** Two common ways to fix `visited`?
 
-*Đáp án:* Tạo mảng local mỗi lời gọi hoặc reset hoàn toàn mảng dùng lại trước khi đọc.
+*Answer:* Allocate a local array per call, or fully reset the reused array before reading.
 
-**Bài 3.** `final int[] a` có ngăn `a[0]++` không?
+**Exercise 3.** Does `final int[] a` prevent `a[0]++`?
 
-*Đáp án:* Không. `final` chỉ cố định tham chiếu field/biến, không đóng băng phần tử.
+*Answer:* No. `final` only fixes the reference variable/field, not array elements.
 
-**Bài 4.** `boolean[][] copy = original.clone()` đã deep-copy toàn ma trận chưa?
+**Exercise 4.** Does `boolean[][] copy = original.clone()` deep-copy the entire matrix?
 
-*Đáp án:* Chưa. Chỉ clone mảng tham chiếu các hàng; cần clone từng `original[i]`.
+*Answer:* Not yet. It only clones the outer array of row references; each `original[i]` must also be cloned.
 
-**Bài 5.** Caller sửa ma trận gốc sau khi tạo snapshot an toàn thì kết quả snapshot cũ nên thế nào?
+**Exercise 5.** If the caller mutates the original matrix after building a safe snapshot, what should the old snapshot return?
 
-*Đáp án:* Giữ nguyên vì snapshot đã chốt dữ liệu tại thời điểm xây dựng, nếu caller không ghi đồng thời lúc copy.
+*Answer:* The original result, because the snapshot captured data at construction time (assuming no concurrent write during copying).
 
-**Bài 6.** Nếu muốn API phản ánh cập nhật input ngay, cần gì?
+**Exercise 6.** If an API must reflect input updates immediately, what is needed?
 
-*Đáp án:* Một hợp đồng mutable/live view và cơ chế update/invalidate/cache/version/synchronization rõ ràng.
+*Answer:* A mutable/live-view contract with clear update, invalidation, caching, versioning, and synchronization rules.
 
-**Bài 7.** Lỗi khi trả trực tiếp `cachedDistances` là gì?
+**Exercise 7.** What is the bug in returning `cachedDistances` directly?
 
-*Đáp án:* Caller sửa mảng trả về sẽ sửa luôn state nội bộ, có thể làm query sau sai.
+*Answer:* Callers mutating the returned array corrupt internal state, breaking future queries.
 
-**Bài 8.** `sortedCopy` khác `sortInPlace` như thế nào?
+**Exercise 8.** How does `sortedCopy` differ from `sortInPlace`?
 
-*Đáp án:* `sortedCopy` trả array mới và giữ input; `sortInPlace` cố ý sửa input.
+*Answer:* `sortedCopy` returns a new array leaving input intact; `sortInPlace` intentionally mutates input.
 
-**Bài 9.** `List.copyOf(list)` có deep-clone các phần tử mutable không?
+**Exercise 9.** Does `List.copyOf(list)` deep-clone mutable elements?
 
-*Đáp án:* Không. Nó sao chép cấu trúc và giữ tham chiếu tới các element object.
+*Answer:* No. It copies list structure and keeps references to the same element objects.
 
-**Bài 10.** `Collections.unmodifiableList(source)` có tự chụp snapshot source không?
+**Exercise 10.** Does `Collections.unmodifiableList(source)` take a snapshot of `source`?
 
-*Đáp án:* Không. Đây là read-only view; thay đổi source vẫn có thể hiện ra qua view.
+*Answer:* No. It is a read-only view; changes to `source` remain visible through the view.
 
-**Bài 11.** Một cache key chỉ dùng `source` nhưng kết quả còn phụ thuộc `limit` có ổn không?
+**Exercise 11.** Is a cache key using only `source` valid when the answer also depends on `limit`?
 
-*Đáp án:* Không. Cache phải phân biệt mọi tham số ảnh hưởng tới kết quả.
+*Answer:* No. The cache key must distinguish every parameter affecting the output.
 
-**Bài 12.** `solve(A); solve(B); solve(A)` là test cho lỗi gì?
+**Exercise 12.** What bug does `solve(A); solve(B); solve(A)` test for?
 
-*Đáp án:* Cache dùng lại sai ngữ cảnh, state leak hoặc cách ly instance không đúng.
+*Answer:* Mis-scoped cache reuse, state leaks, or broken instance isolation.
 
-**Bài 13.** `static visited` có thể khiến test order ảnh hưởng kết quả không?
+**Exercise 13.** Can `static visited` make test execution order affect results?
 
-*Đáp án:* Có. Mọi instance dùng chung state, ca sau có thể thấy dấu thăm của ca trước.
+*Answer:* Yes. All instances share the state, so later cases can see marks left by earlier cases.
 
-**Bài 14.** Repeatability có đồng nghĩa thread safety không?
+**Exercise 14.** Is repeatability synonymous with thread safety?
 
-*Đáp án:* Không. Hàm có thể đúng khi gọi tuần tự nhiều lần nhưng race khi gọi đồng thời.
+*Answer:* No. A function can work across sequential repeated calls yet race under concurrent calls.
 
-**Bài 15.** Reentrancy và thread safety có hoàn toàn đồng nghĩa không?
+**Exercise 15.** Are reentrancy and thread safety identical?
 
-*Đáp án:* Không. Reentrancy xét các lời gọi chồng lấn không làm hỏng state; thread safety xét hợp đồng khi nhiều thread truy cập và đồng bộ.
+*Answer:* No. Reentrancy concerns overlapping/interrupted invocations not corrupting state; thread safety concerns multi-threaded access contracts and synchronization.
 
-**Bài 16.** `synchronized` trên một phương thức reuse scratch đạt điều gì?
+**Exercise 16.** What does `synchronized` on a scratch-reusing method achieve?
 
-*Đáp án:* Ngăn các thread đồng thời đi vào phần method đó trên cùng instance; nó serialize lời gọi, không biến scratch thành immutable.
+*Answer:* Prevents concurrent threads from entering that method on the same instance simultaneously; it serializes calls, without making scratch immutable.
 
-**Bài 17.** `volatile` trên `boolean[]` có làm từng phần tử và nhiều cập nhật liên quan trở thành atomic không?
+**Exercise 17.** Does `volatile` on `boolean[]` make individual element accesses and compound updates atomic?
 
-*Đáp án:* Không; volatile reference không tự làm compound operations atomic.
+*Answer:* No; a `volatile` reference does not make array elements or compound operations atomic.
 
-**Bài 18.** Snapshot deep-copy một mảng đang được thread khác sửa đồng thời có tự bảo đảm nhất quán không?
+**Exercise 18.** Does deep-copying an array being concurrently modified by another thread guarantee consistency?
 
-*Đáp án:* Không. Cần hợp đồng không sửa đồng thời, lock, phiên bản hoặc cơ chế snapshot nguyên tử thích hợp.
+*Answer:* No. You need a no-concurrent-mutation contract, locking, versioning, or an atomic snapshot mechanism.
 
-**Bài 19.** Idempotency khác repeated deterministic output thế nào?
+**Exercise 19.** How does idempotency differ from repeated deterministic output?
 
-*Đáp án:* Idempotency hỏi hiệu ứng áp dụng thao tác hai lần bằng một lần; deterministic output hỏi cùng input cho cùng giá trị.
+*Answer:* Idempotency asks whether applying an operation twice has the same effect as once; deterministic output asks whether identical inputs give identical outputs.
 
-**Bài 20.** Trong ví dụ hai component `{0,1}`, `{2,3}`, buggy graph trả bao nhiêu ở hai lần gọi?
+**Exercise 20.** In the two-component example `{0,1}`, `{2,3}`, what does `BuggyGraph` return on its two calls?
 
-*Đáp án:* 2 ở lần đầu và 0 ở lần hai, vì visited không reset.
+*Answer:* 2 on the first call and 0 on the second, because `visited` is never reset.
 
-**Bài 21.** Sau khi thêm cạnh `(1,2)` vào ma trận của caller, SafeGraph snapshot cũ trả mấy component?
+**Exercise 21.** After adding edge `(1,2)` to the caller's matrix, how many components does the old `SafeGraph` snapshot return?
 
-*Đáp án:* 2.
+*Answer:* 2.
 
-**Bài 22.** Một instance SafeGraph mới được dựng sau khi thêm `(1,2)` trả mấy component?
+**Exercise 22.** How many components does a new `SafeGraph` built after adding `(1,2)` return?
 
-*Đáp án:* 1, cả bốn đỉnh đã nối.
+*Answer:* 1, since all four vertices are now connected.
 
-**Bài 23.** Prefix sum của `[2,-1,4,3]` có `sum(1,3)` bằng bao nhiêu?
+**Exercise 23.** For prefix sums of `[2,-1,4,3]`, what is `sum(1,3)`?
 
-*Đáp án:* −1+4=3, với đoạn nửa mở `[1,3)`.
+*Answer:* −1+4=3, over half-open range `[1,3)`.
 
-**Bài 24.** Sau khi caller thay `-1` thành `99`, snapshot prefix cũ và instance mới cho `sum(1,3)` thế nào?
+**Exercise 24.** After the caller changes `-1` to `99`, what do the old prefix snapshot and a new instance return for `sum(1,3)`?
 
-*Đáp án:* Snapshot cũ 3; snapshot mới 103.
+*Answer:* Old snapshot: 3; new snapshot: 103.
 
-**Bài 25.** Vì sao DP table reuse giữa hai input có thể sai?
+**Exercise 25.** Why can reusing a DP table across two inputs produce wrong answers?
 
-*Đáp án:* Các ô chưa được tính lại ở input mới vẫn chứa giá trị dẫn xuất từ input cũ.
+*Answer:* Cells not recomputed for the new input retain values derived from the previous input.
 
-**Bài 26.** Quên pop khỏi `path` khi backtracking gây hậu quả gì?
+**Exercise 26.** What goes wrong if you forget to pop from `path` during backtracking?
 
-*Đáp án:* Nhánh sau kế thừa trạng thái đường đi từ nhánh trước, có thể tạo lời giải sai.
+*Answer:* Later branches inherit partial paths from earlier branches, yielding invalid solutions.
 
-**Bài 27.** Nếu thêm `path` mutable trực tiếp vào `answers` nhiều lần mà không clone thì sao?
+**Exercise 27.** What happens if you add a mutable `path` directly to `answers` multiple times without cloning?
 
-*Đáp án:* Nhiều entry có thể tham chiếu cùng một list và bị thay đổi cùng nhau.
+*Answer:* Multiple entries reference the exact same list and mutate together.
 
-**Bài 28.** Một DSU đã union cho graph A có thể được dùng nguyên cho graph B khác không?
+**Exercise 28.** Can a DSU already unioned for graph A be reused directly for graph B?
 
-*Đáp án:* Không tự động; DSU không tách các union cũ, cần reset/rebuild hoặc rollback đúng thời điểm.
+*Answer:* Not automatically; DSU does not un-merge past unions, so it must be reset/rebuilt or rolled back properly.
 
-**Bài 29.** Đồ thị vô hướng n đỉnh cho phép self-loop có bao nhiêu cặp cạnh độc lập?
+**Exercise 29.** How many independent edge slots exist in an n-vertex undirected graph allowing self-loops?
 
-*Đáp án:* `n(n+1)/2` cặp `(i,j)` với `i≤j`.
+*Answer:* `n(n+1)/2` pairs `(i,j)` with `i≤j`.
 
-**Bài 30.** Có bao nhiêu ma trận kề đối xứng n=5 nếu mỗi cạnh/cạnh tự nối là boolean?
+**Exercise 30.** How many symmetric boolean adjacency matrices exist for n=5?
 
-*Đáp án:* `2^15=32.768`.
+*Answer:* `2^15=32,768`.
 
-**Bài 31.** Tổng số đồ thị n=0..5 như bài có bao nhiêu?
+**Exercise 31.** How many total graphs exist for n=0..5 in the lesson?
 
-*Đáp án:* 1+2+8+64+1.024+32.768=33.867.
+*Answer:* 1+2+8+64+1,024+32,768=33,867.
 
-**Bài 32.** Nếu kiểm bốn lần gọi cho mỗi đồ thị thì có bao nhiêu phép kiểm repeated call?
+**Exercise 32.** Checking four calls per graph produces how many repeated-call checks?
 
-*Đáp án:* 33.867×4=135.468.
+*Answer:* 33,867×4=135,468.
 
-**Bài 33.** Vì sao số ca mutation sau snapshot là 33.864 chứ không phải 33.867?
+**Exercise 33.** Why are there 33,864 post-snapshot mutation cases rather than 33,867?
 
-*Đáp án:* Chỉ sửa cạnh `(0,1)` khi n≥2; loại 1 đồ thị n=0 và 2 đồ thị n=1.
+*Answer:* Edge `(0,1)` is only toggled when n≥2, excluding 1 graph at n=0 and 2 graphs at n=1.
 
-**Bài 34.** Nếu một chương trình vượt qua 33.867 đồ thị nhỏ thì đã chứng minh mọi đồ thị lớn đúng chưa?
+**Exercise 34.** If a program passes all 33,867 small graphs, is every large graph proved correct?
 
-*Đáp án:* Chưa. Test hữu hạn bổ sung cho proof về ownership, BFS invariant và reset.
+*Answer:* Not yet. Finite tests complement proofs of ownership, BFS invariants, and resets.
 
-**Bài 35.** Test `result[0]=99` sau khi nhận mảng kết quả giúp phát hiện gì?
+**Exercise 35.** What does writing `result[0]=99` after receiving a result array help detect?
 
-*Đáp án:* API trả alias tới input/internal cache hoặc không có defensive copy.
+*Answer:* APIs returning aliases to input or internal caches without defensive copying.
 
-**Bài 36.** `Arrays.deepEquals` dùng để kiểm gì trong demo?
+**Exercise 36.** What does `Arrays.deepEquals` verify in the demo?
 
-*Đáp án:* Xác nhận ma trận caller không bị thuật toán phân tích sửa trong khi gọi `components()`.
+*Answer:* That the caller's matrix was not modified by `components()` during analysis.
 
-**Bài 37.** Vì sao không nên dùng epoch counter mà không xử lý overflow?
+**Exercise 37.** Why shouldn't an epoch counter be used without handling overflow?
 
-*Đáp án:* Epoch có thể quay vòng trùng dấu thăm cũ, khiến đỉnh bị coi là đã visited trong lời gọi mới.
+*Answer:* Epoch values can wrap around to collide with old visited marks, causing vertices to look visited in a new call.
 
-**Bài 38.** Cache dùng key là object mutable có thể thất bại như thế nào?
+**Exercise 38.** How can a cache keyed by mutable objects fail?
 
-*Đáp án:* Nếu field tham gia equals/hashCode bị sửa sau khi chèn, hash bucket tìm lại key có thể không khớp.
+*Answer:* If fields used in `equals`/`hashCode` mutate after insertion, subsequent bucket lookups can miss the key.
 
-**Bài 39.** Một hàm reuse scratch ném exception giữa chừng cần lưu ý gì cho lần gọi sau?
+**Exercise 39.** What must a scratch-reusing method watch out for if a previous call threw an exception midway?
 
-*Đáp án:* Phải reset trước khi dùng lại hoặc cleanup bằng finally; exception không tự reset field.
+*Answer:* It must reset before reuse or clean up in `finally`; an exception does not automatically reset fields.
 
-**Bài 40.** Khi nào nên ưu tiên local visited hơn shared visited?
+**Exercise 40.** When should local `visited` be preferred over shared `visited`?
 
-*Đáp án:* Khi cần correctness đơn giản, có nhiều lời gọi đồng thời, hoặc allocation chưa phải bottleneck đã đo.
+*Answer:* When simple correctness is desired, concurrent calls occur, or allocation has not been measured as a bottleneck.
 
-## Tổng kết
+## Summary
 
-**Thuật toán đúng không chỉ là trả đúng một lần.** Một API bền vững phải xác định **ai sở hữu input, trạng thái sống bao lâu, state dẫn xuất được cập nhật ra sao và nhiều lời gọi có được chồng lấn không**. Những lỗi như `visited` không reset, static state rò giữa test, deep-copy thiếu ở array lồng nhau, cache stale và kết quả trả về lộ internal buffer thường chỉ lộ ra khi viết test lặp, mutation hoặc multi-instance.
+**A correct algorithm is more than returning the right value once.** A robust API must define **who owns inputs, how long state lives, how derived state updates, and whether calls may overlap**. Bugs like unreset `visited`, static state leaking between tests, missing deep copies on nested arrays, stale caches, and returned internal buffers often surface only under repeated-call, mutation, or multi-instance tests.
 
-Hướng thiết kế an toàn là **snapshot sâu nếu contract không muốn input thay đổi**, **scratch cục bộ mỗi lời gọi nếu muốn gọi đồng thời**, và **reset có kiểm soát nếu tái sử dụng buffer**. Hàm in-place phải được đặt tên/ghi tài liệu rõ. Cache phải gắn với input version/configuration; snapshot cũ và instance mới sau mutation có thể cho **hai kết quả khác nhau mà đều đúng** theo hợp đồng đã tuyên bố.
+A safe design pattern is **deep snapshots when inputs must not appear to change**, **per-call local scratch when concurrent calls are supported**, and **controlled resets if buffers are reused**. In-place functions must be clearly named and documented. Caches must bind to input versions/configurations; an old snapshot and a post-mutation new instance can return **two different answers that are both correct** under the stated contract.
 
-Kết hợp **kiểm thử A–A–A, A–B–A, mutation trước/sau, output alias, concurrent calls**, cùng oracle khác cấu trúc và chứng minh bất biến sẽ giúp các thuật toán Java hoạt động tin cậy qua **nhiều test case, nhiều request và nhiều lần gọi** — thay vì chỉ đúng trong lần chạy đầu tiên.
+Combining **A–A–A, A–B–A, pre/post-mutation, output-aliasing, and concurrent-call tests** with structurally distinct oracles and invariant proofs ensures Java algorithms behave reliably across **many test cases, many requests, and many calls** — not just on their very first run.

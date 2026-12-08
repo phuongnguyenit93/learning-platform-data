@@ -1,14 +1,14 @@
-# Định danh artifact theo phiên bản và truy vết về mã nguồn
+# Identifying Artifacts by Version and Tracing Back to Source Code
 
-Khi một dự án Java được build và publish, kết quả thường là một hoặc nhiều artifact như JAR, WAR, thư viện nguồn hoặc tài liệu. Để những project khác có thể tìm và sử dụng đúng artifact, hệ sinh thái build cần một cách định danh ổn định. Với Maven và Gradle, định danh phổ biến của một module thư viện dựa trên **group**, **artifact/module name** và **version**.
+When a Java project is built and published, the output is typically one or more artifacts such as JARs, WARs, source archives, or documentation. So that other projects can locate and use the right artifact, the build ecosystem needs a stable identification scheme. In Maven and Gradle, a library module's standard identity is based on **group**, **artifact/module name**, and **version**.
 
-Định danh cho biết artifact thuộc nhóm nào, tên module gì và được phát hành dưới phiên bản nào. Tuy nhiên, chỉ nhìn vào tọa độ artifact chưa chắc biết được nó được tạo từ commit Git nào. Muốn truy vết từ một JAR đang chạy về mã nguồn, cần kết hợp tọa độ phiên bản với metadata build, mã commit, checksum và thông tin provenance của quá trình tạo artifact.
+The identifier tells you which group an artifact belongs to, its module name, and the version under which it was released. However, looking at artifact coordinates alone does not necessarily reveal which Git commit produced it. To trace a running JAR back to source code, you need to combine version coordinates with build metadata, commit hashes, checksums, and build provenance information.
 
-## 1. Artifact là gì và vì sao cần định danh?
+## 1. What Is an Artifact and Why Does It Need Identity?
 
-**Artifact** là sản phẩm được tạo ra hoặc phân phối bởi một quy trình build. Trong dự án Java, artifact thường là JAR hoặc WAR; ngoài ra có thể là JAR chứa mã nguồn, JAR chứa Javadoc, file ZIP, báo cáo, SBOM hoặc một gói được publish lên repository.
+An **artifact** is a product created or distributed by a build process. In a Java project, an artifact is typically a JAR or WAR; additionally, it can be a sources JAR, a Javadoc JAR, a ZIP file, a report, an SBOM, or a package published to a repository.
 
-Ví dụ, một thư viện xử lý đơn hàng có thể tạo ra:
+For example, an order-processing library might produce:
 
 ```text
 order-service-1.4.0.jar
@@ -17,42 +17,42 @@ order-service-1.4.0-javadoc.jar
 order-service-1.4.0.pom
 ```
 
-Các tệp này có liên hệ với cùng một module và phiên bản, nhưng nội dung và mục đích khác nhau. JAR chính chứa bytecode và tài nguyên của thư viện; `sources.jar` chứa mã nguồn để IDE hỗ trợ xem hoặc debug; `javadoc.jar` chứa tài liệu API; POM mô tả metadata và dependency theo định dạng Maven.
+These files are associated with the same module and version, yet their contents and purposes differ. The primary JAR contains the library's bytecode and resources; `sources.jar` holds source code so IDEs can support viewing or debugging; `javadoc.jar` contains API documentation; the POM describes metadata and dependencies in Maven format.
 
-Nếu repository chỉ lưu các tệp với tên tùy ý như `latest.jar` hoặc `final-new.jar`, consumer khó xác định chính xác artifact nào cần tải, phiên bản nào đang được dùng và liệu hai tệp cùng tên có cùng nội dung hay không. Tọa độ artifact giải quyết bài toán định danh ở cấp module và phiên bản.
+If a repository only stored files with arbitrary names like `latest.jar` or `final-new.jar`, consumers would struggle to know which exact artifact to download, which version is in use, and whether two files with the same name share identical content. Artifact coordinates solve the identification problem at the module and version level.
 
-## 2. Tọa độ artifact: group, artifact và version
+## 2. Artifact Coordinates: Group, Artifact, and Version
 
-Trong Maven, định danh cơ bản của một artifact là:
+In Maven, an artifact's basic identifier is:
 
 ```text
 groupId:artifactId:version
 ```
 
-Ví dụ:
+For example:
 
 ```text
 com.example.orders:order-service:1.4.0
 ```
 
-Ba thành phần có ý nghĩa:
+Meaning of the three components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `groupId` | Nhóm hoặc namespace tổ chức các module có liên quan. | `com.example.orders` |
-| `artifactId` | Tên module hoặc artifact trong group. | `order-service` |
-| `version` | Phiên bản được publish. | `1.4.0` |
+| `groupId` | Group or namespace organizing related modules. | `com.example.orders` |
+| `artifactId` | Name of the module or artifact within the group. | `order-service` |
+| `version` | Published version. | `1.4.0` |
 
-`groupId` thường được đặt theo namespace của tổ chức hoặc dự án. `artifactId` thường phản ánh tên module. Hai giá trị này không bắt buộc phải giống Java package. Ví dụ, artifact `com.example.orders:order-service` có thể chứa các package như `com.example.order.api` và `com.example.order.domain`.
+`groupId` is typically named after the organization's or project's namespace. `artifactId` typically reflects the module name. These two values do not have to match Java packages. For example, artifact `com.example.orders:order-service` can contain packages like `com.example.order.api` and `com.example.order.domain`.
 
-### 2.1. Classifier và extension
+### 2.1. Classifiers and Extensions
 
-Trong Maven repository, ngoài GAV còn có thể có **classifier** và **extension** để phân biệt các tệp artifact cùng tọa độ module/version.
+In Maven repositories, beyond GAV there can also be **classifier** and **extension** to distinguish artifact files sharing the same module/version coordinates.
 
-- **Extension** là phần mở rộng định dạng tệp, chẳng hạn `jar`, `war`, `pom`, `zip`.
-- **Classifier** phân biệt một biến thể hoặc nội dung bổ sung, chẳng hạn `sources`, `javadoc`, `tests`.
+- **Extension** is the file format suffix, such as `jar`, `war`, `pom`, `zip`.
+- **Classifier** distinguishes a variant or supplemental content, such as `sources`, `javadoc`, `tests`.
 
-Ví dụ các artifact cùng thuộc `com.example.orders:order-service:1.4.0`:
+Example artifacts belonging to `com.example.orders:order-service:1.4.0`:
 
 ```text
 order-service-1.4.0.jar
@@ -61,27 +61,27 @@ order-service-1.4.0-javadoc.jar
 order-service-1.4.0-tests.jar
 ```
 
-Trong các tên trên, `sources`, `javadoc` và `tests` là classifier; `jar` là extension. Cùng GAV nhưng khác classifier hoặc extension có thể đại diện cho các tệp khác nhau.
+In the names above, `sources`, `javadoc`, and `tests` are classifiers; `jar` is the extension. The same GAV with different classifiers or extensions can represent distinct files.
 
-Maven thường biểu diễn tọa độ đầy đủ theo dạng:
+Maven commonly represents full coordinates in the form:
 
 ```text
 groupId:artifactId:version[:extension[:classifier]]
 ```
 
-Trong khai báo dependency Maven, phần tử `<type>` thường được dùng để xác định loại artifact và được ánh xạ sang extension/handler tương ứng; classifier là trường riêng. Vì vậy, khi làm việc với artifact đặc biệt, cần xét cả type và classifier thay vì chỉ nhìn GAV.
+In Maven dependency declarations, the `<type>` element is typically used to specify the artifact kind and maps to the corresponding extension/handler; `classifier` is a separate field. Thus, when working with specialized artifacts, consider both `type` and `classifier` rather than looking only at GAV.
 
-### 2.2. Đường dẫn artifact trong Maven repository
+### 2.2. Artifact Path in a Maven Repository
 
-Maven repository tổ chức artifact theo group, artifact và version. Dấu chấm trong `groupId` được chuyển thành dấu `/` trong đường dẫn repository.
+A Maven repository organizes artifacts by group, artifact, and version. Dots in `groupId` are converted into `/` separators in the repository path.
 
-Với tọa độ:
+For coordinates:
 
 ```text
 com.example.orders:order-service:1.4.0
 ```
 
-đường dẫn repository dạng Maven thường là:
+the Maven repository path typically looks like:
 
 ```text
 com/example/orders/order-service/1.4.0/
@@ -91,25 +91,25 @@ com/example/orders/order-service/1.4.0/
 └── order-service-1.4.0-javadoc.jar
 ```
 
-Đường dẫn này giúp repository và build tool tìm đúng artifact khi consumer yêu cầu tọa độ tương ứng. Trong thực tế còn có thể có checksum, chữ ký, metadata và Gradle Module Metadata đi kèm.
+This layout enables repositories and build tools to locate the exact artifact when consumers request matching coordinates. In practice, checksums, signatures, repository metadata, and Gradle Module Metadata may also accompany them.
 
-## 3. Định danh module trong Gradle
+## 3. Module Identification in Gradle
 
-Gradle sử dụng định danh module dạng:
+Gradle uses module identifiers of the form:
 
 ```text
 group:name:version
 ```
 
-Ví dụ:
+For example:
 
 ```text
 com.example.orders:order-service:1.4.0
 ```
 
-Với dependency từ Maven repository, cách viết này tương thích trực tiếp với tọa độ GAV. Trong Gradle build, `group` và `version` là thuộc tính của project; tên project thường được dùng làm artifact/module name mặc định, nhưng có thể cấu hình riêng khi publish.
+For dependencies from Maven repositories, this notation aligns directly with GAV coordinates. In a Gradle build, `group` and `version` are project properties; the project name is typically used as the default artifact/module name, though it can be configured separately when publishing.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```groovy
 // build.gradle
@@ -125,11 +125,11 @@ base {
 }
 ```
 
-Các thuộc tính này giúp xác định tọa độ module khi sử dụng hoặc publish. `archivesName` điều khiển tên archive được tạo trong những trường hợp phù hợp; khi publish Maven, có thể đặt `artifactId` rõ ràng trong publication.
+These properties define the module coordinates when consuming or publishing. `archivesName` controls the generated archive filename where applicable; when publishing to Maven, `artifactId` can be set explicitly in the publication.
 
-### 3.1. Khai báo dependency Gradle bằng tọa độ
+### 3.1. Declaring Gradle Dependencies by Coordinates
 
-Một project khác có thể sử dụng thư viện đã publish:
+Another project can consume the published library:
 
 ```groovy
 repositories {
@@ -144,11 +144,11 @@ dependencies {
 }
 ```
 
-Gradle tìm module theo group, name và version trong các repository được cấu hình, sau đó phân giải metadata và artifact cần thiết cho configuration tương ứng.
+Gradle searches for the module by group, name, and version across configured repositories, then resolves the metadata and artifacts required for the corresponding configuration.
 
-### 3.2. Publish một Java component lên Maven repository
+### 3.2. Publishing a Java Component to a Maven Repository
 
-Gradle có `maven-publish` plugin để publish component theo định dạng Maven repository.
+Gradle includes the `maven-publish` plugin to publish components in Maven repository format.
 
 ```groovy
 plugins {
@@ -176,27 +176,27 @@ publishing {
 }
 ```
 
-Lệnh publish tới repository thử nghiệm cục bộ:
+Command to publish to the local test repository:
 
 ```bash
 ./gradlew publish
 ```
 
-Ví dụ này tạo publication từ Java component và publish vào thư mục `build/repo`. Với repository dùng chung, hãy cấu hình URL và thông tin xác thực qua biến môi trường hoặc secret của CI theo chính sách của tổ chức. Không đưa mật khẩu hoặc token vào build script đã commit.
+This example creates a publication from the Java component and publishes it to `build/repo`. For shared repositories, configure URLs and credentials via environment variables or CI secrets per organizational policy. Do not place passwords or tokens in committed build scripts.
 
-### 3.3. Gradle Module Metadata và POM
+### 3.3. Gradle Module Metadata and POM
 
-Khi publish qua Gradle, repository Maven có thể chứa POM và Gradle Module Metadata (`.module`). POM mô tả tọa độ, dependency và metadata theo mô hình Maven. Gradle Module Metadata có thể biểu diễn thêm thông tin variant, capability, attributes và dependency constraints mà mô hình POM không thể hiện đầy đủ.
+When publishing with Gradle, a Maven repository can contain both a POM and Gradle Module Metadata (`.module`). The POM describes coordinates, dependencies, and metadata under the Maven model. Gradle Module Metadata can additionally express variants, capabilities, attributes, and dependency constraints that the POM model cannot fully capture.
 
-Vì vậy, tọa độ `group:name:version` xác định module ở mức cơ bản; metadata giúp Gradle chọn biến thể phù hợp với nhu cầu consumer, chẳng hạn compile/runtime hoặc các attribute cụ thể.
+Thus, `group:name:version` coordinates identify the module at the baseline level; metadata enables Gradle to select the variant matching consumer needs, such as compile/runtime or specific attributes.
 
-## 4. Phiên bản artifact và ý nghĩa của version
+## 4. Artifact Versions and the Meaning of Version
 
-Version là phần quan trọng của định danh. Nó cho consumer biết module nào đang được yêu cầu. Tuy nhiên, Maven và Gradle không tự áp đặt một chính sách phát hành duy nhất cho mọi dự án. Nhóm phát triển cần chọn quy ước version và thực thi quy ước đó trong quy trình publish.
+Version is a crucial part of identity. It tells consumers which module release is being requested. However, Maven and Gradle do not enforce a single release policy across all projects. Development teams must choose a versioning convention and enforce it in the publishing workflow.
 
-### 4.1. Phiên bản release
+### 4.1. Release Versions
 
-Một version release thường là một giá trị ổn định, ví dụ:
+A release version is typically a stable value, for example:
 
 ```text
 1.4.0
@@ -204,21 +204,21 @@ Một version release thường là một giá trị ổn định, ví dụ:
 2.0.0
 ```
 
-Nhiều nhóm áp dụng Semantic Versioning:
+Many teams apply Semantic Versioning:
 
 ```text
 MAJOR.MINOR.PATCH
 ```
 
-- **MAJOR** tăng khi có thay đổi không tương thích theo chính sách API của dự án.
-- **MINOR** tăng khi thêm chức năng tương thích ngược.
-- **PATCH** tăng khi sửa lỗi tương thích ngược.
+- **MAJOR** increments for incompatible changes under the project's API policy.
+- **MINOR** increments when adding backward-compatible functionality.
+- **PATCH** increments for backward-compatible bug fixes.
 
-SemVer là quy ước mà dự án lựa chọn; chỉ vì version có ba phần số không có nghĩa công cụ build tự xác minh rằng thay đổi mã nguồn tuân theo đúng quy tắc tương thích.
+SemVer is a convention chosen by the project; simply having three numeric parts does not mean the build tool automatically verifies that source changes follow compatibility rules.
 
-### 4.2. Phiên bản pre-release
+### 4.2. Pre-Release Versions
 
-Trước khi phát hành chính thức, nhóm có thể publish bản thử nghiệm như:
+Before an official release, teams can publish test builds such as:
 
 ```text
 1.5.0-alpha.1
@@ -226,38 +226,38 @@ Trước khi phát hành chính thức, nhóm có thể publish bản thử nghi
 1.5.0-rc.1
 ```
 
-Những version này biểu thị trạng thái phát triển trước release. Cách so sánh thứ tự và lựa chọn version còn phụ thuộc quy tắc của công cụ, metadata repository và quy ước version mà dự án áp dụng. Không nên giả định mọi hệ thống đều diễn giải mọi chuỗi version giống hệt SemVer.
+These versions indicate development states prior to release. How they are ordered and selected still depends on tool rules, repository metadata, and the project's versioning conventions. Do not assume every system interprets every version string identically to SemVer.
 
-### 4.3. Snapshot và phiên bản phát triển
+### 4.3. Snapshots and In-Development Versions
 
-Maven thường dùng hậu tố `-SNAPSHOT` cho phiên bản đang phát triển:
+Maven commonly uses the `-SNAPSHOT` suffix for in-development versions:
 
 ```text
 1.5.0-SNAPSHOT
 ```
 
-Snapshot là một phiên bản phát triển có thể được publish lại khi mã nguồn thay đổi. Repository Maven có thể lưu artifact snapshot với tên có timestamp và build number, đồng thời cập nhật metadata để xác định snapshot mới nhất.
+A snapshot is a development version that can be republished as source code changes. Maven repositories can store snapshot artifacts under names containing timestamps and build numbers while updating metadata to locate the latest snapshot.
 
-Do snapshot có thể thay đổi nội dung trong khi tọa độ logic vẫn giữ nguyên, nó phù hợp cho tích hợp trong quá trình phát triển nhưng không nên được xem như một release bất biến. Với release chính thức, nên dùng version cố định và repository áp dụng chính sách không ghi đè artifact đã phát hành.
+Because snapshots can change content while logical coordinates remain identical, they are suitable for integration during development but should not be treated as immutable releases. For official releases, use fixed versions and repositories enforcing non-overwrite policies on published artifacts.
 
-Gradle có thể sử dụng version snapshot từ Maven repository và cũng hỗ trợ các selector động như `1.+` hoặc `latest.release`. Selector động làm kết quả phân giải có thể thay đổi theo thời điểm hoặc metadata repository. Chỉ dùng khi thực sự cần, đồng thời cân nhắc dependency locking và thời gian cache phù hợp.
+Gradle can consume snapshot versions from Maven repositories and also supports dynamic selectors such as `1.+` or `latest.release`. Dynamic selectors allow resolution results to change over time or as repository metadata changes. Use them only when truly needed, while considering dependency locking and appropriate cache durations.
 
-### 4.4. Version cố định, version động và dependency locking
+### 4.4. Fixed Versions, Dynamic Versions, and Dependency Locking
 
-| Cách khai báo | Ví dụ | Đặc điểm |
+| Declaration Style | Example | Characteristics |
 |---|---|---|
-| Version cố định | `1.4.0` | Yêu cầu đúng version logic đó. |
-| Snapshot | `1.5.0-SNAPSHOT` | Phiên bản phát triển có thể được cập nhật trong repository. |
-| Version động | `1.+` | Build tool chọn version phù hợp theo metadata và quy tắc resolution. |
-| Version range | `[1.2,2.0)` | Yêu cầu một version nằm trong khoảng theo cú pháp được công cụ hỗ trợ. |
+| Fixed version | `1.4.0` | Requests that exact logical version. |
+| Snapshot | `1.5.0-SNAPSHOT` | Development version that can be updated in the repository. |
+| Dynamic version | `1.+` | Build tool selects a matching version per metadata and resolution rules. |
+| Version range | `[1.2,2.0)` | Requests a version within a range using tool-supported syntax. |
 
-Trong Gradle, dependency locking có thể ghi lại phiên bản đã được phân giải để các lần build sau sử dụng cùng lựa chọn. Locking giúp ổn định lựa chọn version nhưng không tự bảo đảm một repository không ghi đè nội dung của artifact đã publish. Muốn tăng độ tin cậy, cần kết hợp release bất biến, checksum/verification và kiểm soát repository.
+In Gradle, dependency locking can record resolved versions so subsequent builds use the same selection. Locking stabilizes version selection, though it does not guarantee a repository cannot overwrite the content of an already published artifact. To increase reliability, combine immutable releases, checksums/verification, and repository controls.
 
-Trong Maven, dependency management và BOM giúp quản lý version giữa các module; Maven cũng có các cơ chế kiểm soát dependency khác. Dù dùng công cụ nào, cần biết version đã khai báo và version thực tế được phân giải có thể khác nhau khi dùng range, dynamic selector, parent hoặc BOM.
+In Maven, `dependencyManagement` and BOMs help manage versions across modules; Maven also provides other dependency control mechanisms. Regardless of the tool, understand that declared versions and actually resolved versions can differ when using ranges, dynamic selectors, parents, or BOMs.
 
-## 5. Khai báo tọa độ trong Maven
+## 5. Declaring Coordinates in Maven
 
-Trong `pom.xml`, project tự khai báo tọa độ của mình:
+In `pom.xml`, a project declares its own coordinates:
 
 ```xml
 <groupId>com.example.orders</groupId>
@@ -266,7 +266,7 @@ Trong `pom.xml`, project tự khai báo tọa độ của mình:
 <packaging>jar</packaging>
 ```
 
-Project consumer khai báo dependency:
+A consuming project declares the dependency:
 
 ```xml
 <dependencies>
@@ -278,7 +278,7 @@ Project consumer khai báo dependency:
 </dependencies>
 ```
 
-Nếu dependency cần classifier, có thể khai báo:
+If the dependency requires a classifier, you can declare:
 
 ```xml
 <dependency>
@@ -290,11 +290,11 @@ Nếu dependency cần classifier, có thể khai báo:
 </dependency>
 ```
 
-Ví dụ này yêu cầu test JAR được publish với classifier `tests`. Artifact test JAR cần được tạo và publish đúng cách; chỉ khai báo classifier ở consumer không tự tạo ra tệp đó.
+This example requests a test JAR published with classifier `tests`. The test JAR artifact must be produced and published properly; declaring a classifier on the consumer side alone does not create that file.
 
-### 5.1. Tọa độ Maven trong multi-module project
+### 5.1. Maven Coordinates in Multi-Module Projects
 
-Mỗi module Maven có thể khai báo `artifactId` riêng và kế thừa `groupId` hoặc version từ parent POM. Ví dụ:
+Each Maven module can declare its own `artifactId` and inherit `groupId` or `version` from a parent POM. For example:
 
 ```xml
 <parent>
@@ -306,65 +306,65 @@ Mỗi module Maven có thể khai báo `artifactId` riêng và kế thừa `grou
 <artifactId>order-service</artifactId>
 ```
 
-Tọa độ hiệu lực của module là `com.example.orders:order-service:1.4.0`. Khi parent version thay đổi, các module kế thừa có thể được cập nhật theo. Với release multi-module, cần đảm bảo các module liên quan được publish theo một bộ version nhất quán và dependency nội bộ trỏ tới đúng version.
+The module's effective coordinates are `com.example.orders:order-service:1.4.0`. When the parent version changes, inheriting modules can update accordingly. For multi-module releases, ensure related modules are published with a consistent set of versions and internal dependencies point to the right versions.
 
-## 6. Tọa độ artifact không phải là mã commit
+## 6. Artifact Coordinates Are Not a Commit Hash
 
-Một tọa độ như:
+Coordinates such as:
 
 ```text
 com.example.orders:order-service:1.4.0
 ```
 
-cho biết module và version được công bố. Nó không tự chứa thông tin commit Git đã tạo ra JAR.
+tell you the published module and version. They do not inherently contain information about the Git commit that produced the JAR.
 
-Ví dụ, một nhóm có thể build commit `abc1234`, publish `1.4.0`, sau đó vô tình build commit `def5678` và ghi đè cùng tọa độ `1.4.0` trong repository nội bộ cho phép overwrite. Tọa độ vẫn giống nhau nhưng nội dung JAR đã thay đổi. Khi đó, chỉ nhìn GAV không thể xác định chính xác source revision.
+For example, a team could build commit `abc1234`, publish `1.4.0`, and then accidentally build commit `def5678` and overwrite the exact same `1.4.0` coordinates in an internal repository that allows overwrites. The coordinates stay identical, yet the JAR contents have changed. In that situation, looking at GAV alone cannot pinpoint the exact source revision.
 
-Muốn truy vết đáng tin cậy, cần liên kết các thông tin:
+For reliable traceability, link these pieces of information:
 
 ```text
-Repository mã nguồn
+Source repository
        |
        v
-Git commit SHA và trạng thái source tree
+Git commit SHA and source tree state
        |
        v
-Build invocation / CI workflow / toolchain / dependency
+Build invocation / CI workflow / toolchain / dependencies
        |
        v
 Artifact coordinates (group:name:version)
        |
        v
-SHA-256 digest của artifact
+Artifact SHA-256 digest
        |
        v
-Repository URL và provenance/attestation
+Repository URL and provenance/attestation
 ```
 
-Mỗi thành phần trả lời một câu hỏi riêng:
+Each piece answers a specific question:
 
-- Tọa độ trả lời: module và version nào?
-- Commit SHA trả lời: mã nguồn ở revision nào?
-- Digest trả lời: tệp artifact cụ thể có byte content nào?
-- Provenance trả lời: artifact được tạo bởi builder/workflow nào, từ source và material nào?
-- Repository URL trả lời: artifact được lấy từ đâu?
+- Coordinates answer: which module and version?
+- Commit SHA answers: which source revision?
+- Digest answers: what exact byte content does this specific artifact file have?
+- Provenance answers: which builder/workflow produced it, and from which sources and materials?
+- Repository URL answers: where was the artifact retrieved from?
 
-## 7. Ghi metadata mã nguồn vào artifact
+## 7. Recording Source Metadata Inside Artifacts
 
-Một cách đơn giản để bắt đầu truy vết là ghi commit SHA và một số thông tin build vào metadata bên trong JAR. Java JAR hỗ trợ manifest tại `META-INF/MANIFEST.MF`.
+A straightforward way to start traceability is writing the commit SHA and build metadata inside the JAR. Java JARs support a manifest at `META-INF/MANIFEST.MF`.
 
-Các trường manifest thường dùng gồm:
+Commonly used manifest attributes include:
 
-- `Implementation-Title`: tên module hoặc thành phần.
-- `Implementation-Version`: version của artifact.
-- `Build-Revision`: commit SHA được dùng để build.
-- `Build-Source-Repository`: địa chỉ repository mã nguồn.
+- `Implementation-Title`: module or component name.
+- `Implementation-Version`: artifact version.
+- `Build-Revision`: commit SHA used for the build.
+- `Build-Source-Repository`: source code repository URL.
 
-`Build-Revision` và `Build-Source-Repository` là custom attributes do dự án tự quy ước; không phải trường bắt buộc mà mọi công cụ đều tự tạo.
+`Build-Revision` and `Build-Source-Repository` are custom attributes defined by project convention; they are not mandatory fields automatically generated by every tool.
 
-### 7.1. Ghi manifest bằng Gradle
+### 7.1. Writing the Manifest with Gradle
 
-CI thường cung cấp commit SHA qua biến môi trường. Ví dụ với Gradle Groovy DSL:
+CI typically supplies the commit SHA via an environment variable. Example with Gradle Groovy DSL:
 
 ```groovy
 plugins {
@@ -389,24 +389,24 @@ tasks.named('jar') {
 }
 ```
 
-Khi chạy CI, có thể truyền commit đầy đủ vào môi trường trước khi gọi Gradle. Ví dụ shell:
+When running in CI, pass the full commit hash into the environment before invoking Gradle. Shell example:
 
 ```bash
 GIT_COMMIT="$(git rev-parse HEAD)" ./gradlew clean jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:GIT_COMMIT = (git rev-parse HEAD).Trim()
 .\gradlew.bat clean jar
 ```
 
-Trong pipeline thật, nên dùng biến commit SHA mà hệ thống CI cung cấp cho đúng checkout đang build hoặc xác minh giá trị đó khớp `git rev-parse HEAD`. Không nên chỉ dùng tên branch vì branch có thể di chuyển theo thời gian.
+In real pipelines, use the commit SHA variable provided by the CI system for the exact checkout being built, or verify that it matches `git rev-parse HEAD`. Do not rely solely on a branch name, as branches move over time.
 
-### 7.2. Ghi manifest bằng Maven
+### 7.2. Writing the Manifest with Maven
 
-Với Maven Jar Plugin, có thể đưa revision vào manifest:
+With the Maven Jar Plugin, you can write the revision into the manifest:
 
 ```xml
 <properties>
@@ -433,29 +433,29 @@ Với Maven Jar Plugin, có thể đưa revision vào manifest:
 </build>
 ```
 
-CI có thể truyền revision khi chạy Maven:
+CI can pass the revision when invoking Maven:
 
 ```bash
 ./mvnw -Dscm.revision="$(git rev-parse HEAD)" clean package
 ```
 
-Giá trị mặc định `unknown` giúp build local không bị lỗi khi không có biến truyền vào, nhưng artifact release nên yêu cầu revision hợp lệ. Có thể cấu hình pipeline kiểm tra biến này trước khi publish để tránh phát hành artifact không truy vết được.
+The default `unknown` value prevents local builds from failing when no variable is passed, while release artifacts should require a valid revision. You can configure the pipeline to validate this variable before publishing to avoid releasing untraceable artifacts.
 
-### 7.3. Metadata trong JAR không thay thế provenance
+### 7.3. Metadata Inside a JAR Does Not Replace Provenance
 
-Manifest thuận tiện khi cần đọc nhanh version hoặc commit từ một JAR. Tuy nhiên, metadata bên trong artifact do chính quá trình build ghi vào; nếu builder hoặc nguồn build không đáng tin cậy, nội dung metadata cũng có thể sai.
+A manifest is convenient when needing to quickly inspect the version or commit inside a JAR. However, metadata inside the artifact is written by the build process itself; if the builder or build source is untrusted, manifest contents can also be inaccurate.
 
-Manifest không chứng minh rằng JAR thực sự được tạo từ commit được ghi. Để tăng độ tin cậy, cần kết hợp:
+A manifest does not prove that the JAR was genuinely built from the recorded commit. For stronger assurance, combine:
 
-- CI checkout commit cụ thể và lưu lại log của workflow.
-- Build sạch trong môi trường được kiểm soát.
-- Artifact digest được tính sau khi build.
-- Provenance/attestation ghi nhận source, builder, workflow và artifact digest.
-- Chữ ký hoặc cơ chế xác minh danh tính builder khi tổ chức yêu cầu.
+- CI checking out a specific commit and retaining workflow logs.
+- Clean builds in a controlled environment.
+- Artifact digests computed after building.
+- Provenance/attestations recording source, builder, workflow, and artifact digests.
+- Signatures or builder identity verification mechanisms when required by the organization.
 
-## 8. SCM metadata và liên kết với repository
+## 8. SCM Metadata and Repository Links
 
-Build metadata nên chỉ ra nơi chứa mã nguồn và revision chính xác. Maven POM hỗ trợ khai báo thông tin SCM:
+Build metadata should point to the source code repository and exact revision. Maven POMs support declaring SCM information:
 
 ```xml
 <scm>
@@ -466,163 +466,163 @@ Build metadata nên chỉ ra nơi chứa mã nguồn và revision chính xác. M
 </scm>
 ```
 
-Các giá trị URL ở trên là ví dụ minh họa. `connection` mô tả kết nối SCM, `developerConnection` thường dùng cho người có quyền ghi, `url` là trang repository và `tag` ghi nhận nhãn SCM gắn với release theo quy ước của dự án.
+The URLs above are illustrative examples. `connection` describes read SCM access, `developerConnection` is typically for write access, `url` is the repository web page, and `tag` records the SCM tag attached to the release per project convention.
 
-Thông tin SCM trong POM giúp người dùng tìm repository, nhưng tag vẫn có thể di chuyển hoặc bị thay đổi nếu repository cho phép. Commit SHA đầy đủ là định danh revision chắc chắn hơn. Với Git, nên lưu cả URL repository và SHA commit; nếu build từ source tree có thay đổi chưa commit, cần ghi nhận trạng thái dirty hoặc từ chối publish release theo chính sách.
+SCM metadata in the POM helps users locate the repository, yet tags can still move or be altered if the repository permits. A full commit SHA is a firmer revision identifier. With Git, store both the repository URL and commit SHA; if building from a source tree with uncommitted changes, record the dirty state or reject release publication per policy.
 
-## 9. Checksum: định danh nội dung chính xác của artifact
+## 9. Checksums: Identifying the Exact Content of an Artifact
 
-Tọa độ version cho biết artifact logic nào được yêu cầu. Checksum cho biết nội dung byte của tệp cụ thể.
+Version coordinates tell you which logical artifact was requested. Checksums identify the exact byte contents of a specific file.
 
-Ví dụ, sau khi tạo `order-service-1.4.0.jar`, có thể tính SHA-256:
+For example, after producing `order-service-1.4.0.jar`, you can compute its SHA-256:
 
 ```bash
 sha256sum order-service-1.4.0.jar
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash .\order-service-1.4.0.jar -Algorithm SHA256
 ```
 
-Giả sử kết quả là:
+Suppose the output is:
 
 ```text
-SHA256: 8f... (64 ký tự hex)
+SHA256: 8f... (64 hex characters)
 ```
 
-Digest đầy đủ có thể dùng để so sánh artifact tải từ repository với artifact đã được CI xác nhận. Nếu cùng tọa độ `1.4.0` nhưng digest khác nhau, hai tệp không có cùng nội dung byte.
+The full digest can be used to compare an artifact downloaded from a repository against the artifact verified by CI. If two files share coordinates `1.4.0` yet have different digests, they do not contain the same bytes.
 
-Checksum không chứng minh ai đã tạo artifact hoặc mã nguồn nào đã được dùng. Kẻ có quyền thay artifact cũng có thể thay file checksum nếu cả hai được lưu trong cùng một nơi không được bảo vệ. Vì vậy, checksum cần được lấy từ một kênh đáng tin cậy hoặc được ràng buộc trong chữ ký/attestation.
+Checksums do not prove who created the artifact or which source code was used. Anyone with permissions to replace the artifact could also replace the checksum file if both reside in the same unprotected location. Therefore, checksums must be obtained through a trusted channel or bound within a signature/attestation.
 
-## 10. Provenance và chuỗi truy vết nguồn gốc
+## 10. Provenance and Traceability Chains
 
-**Build provenance** là thông tin ghi nhận nguồn gốc và quá trình tạo ra một artifact. Một bản provenance hữu ích có thể bao gồm:
+**Build provenance** is information recording the origin and creation process of an artifact. A useful provenance record can include:
 
-- Repository và revision nguồn (commit SHA).
-- Builder, hệ thống CI và workflow đã chạy.
-- Tham số hoặc cấu hình quan trọng của build.
-- Các material đầu vào, chẳng hạn dependency hoặc source archive.
-- Tọa độ artifact được tạo.
-- Digest của artifact đầu ra.
-- Thời điểm hoặc định danh lần chạy build.
+- Source repository and revision (commit SHA).
+- Builder, CI system, and executed workflow.
+- Significant build parameters or configurations.
+- Input materials, such as dependencies or source archives.
+- Produced artifact coordinates.
+- Output artifact digests.
+- Timestamp or identifier of the build run.
 
-Provenance giúp trả lời câu hỏi: artifact này được tạo từ source nào, bởi hệ thống nào và có đúng là artifact đã được kiểm tra không? Các định dạng attestation phổ biến có thể biểu diễn thông tin theo một schema chuẩn và được ký để consumer xác minh.
+Provenance helps answer: from which source was this artifact built, by which system, and is it genuinely the artifact that passed verification? Common attestation formats can represent this data under a standardized schema and sign it for consumer verification.
 
-Trong quy trình bảo mật chuỗi cung ứng phần mềm, provenance thường đi cùng SBOM (Software Bill of Materials). SBOM liệt kê thành phần phần mềm được sử dụng trong sản phẩm; provenance mô tả nguồn gốc và cách artifact được tạo. Hai tài liệu bổ sung cho nhau nhưng không thay thế nhau.
+In software supply chain security workflows, provenance often accompanies an SBOM (Software Bill of Materials). An SBOM lists software components used inside the product; provenance describes the origin and how the artifact was produced. The two documents complement one another without replacing each other.
 
-Một chuỗi truy vết nên có thể đi theo cả hai chiều:
+A traceability chain should work in both directions:
 
 ```text
-Từ source đến artifact:
+From source to artifact:
   commit SHA
     → CI workflow run
-    → build metadata và dependency materials
+    → build metadata and dependency materials
     → artifact coordinate
     → artifact digest
 
-Từ artifact về source:
-  JAR / image đang triển khai
-    → đọc coordinate và digest
-    → tra provenance của digest
-    → xác minh builder và source revision
-    → mở đúng commit trong repository
+From artifact back to source:
+  deployed JAR / image
+    → read coordinate and digest
+    → look up provenance for digest
+    → verify builder and source revision
+    → open the exact commit in repository
 ```
 
-Nếu không có provenance, metadata trong manifest vẫn là đầu mối hữu ích, nhưng mức độ tin cậy thấp hơn vì nó không tự xác minh lịch sử tạo artifact.
+Without provenance, manifest metadata remains a useful clue, though with lower assurance because it cannot independently verify the artifact's creation history.
 
-## 11. Tính bất biến của release và quy tắc publish
+## 11. Release Immutability and Publishing Rules
 
-Một tọa độ release nên ánh xạ ổn định tới cùng nội dung artifact. Nếu repository cho phép ghi đè `1.4.0`, consumer có thể tải hai nội dung khác nhau ở hai thời điểm dù dependency declaration không đổi.
+Release coordinates should map stably to the same artifact content. If a repository allows overwriting `1.4.0`, consumers may download two different contents at two different times even though the dependency declaration never changed.
 
-Một chính sách publish đáng tin cậy thường gồm:
+A reliable publishing policy typically includes:
 
-1. Không tái sử dụng version release cho nội dung khác.
-2. Dùng version snapshot hoặc version pre-release cho quá trình phát triển cần cập nhật thường xuyên.
-3. Chỉ publish release sau khi test và các bước kiểm tra bắt buộc thành công.
-4. Lưu digest của mọi artifact đã publish.
-5. Lưu metadata commit và provenance gắn với digest.
-6. Giới hạn quyền ghi repository và bật chính sách chống overwrite nếu repository hỗ trợ.
+1. Never reuse a release version for different content.
+2. Use snapshot or pre-release versions for development requiring frequent updates.
+3. Publish releases only after tests and mandatory checks pass.
+4. Record the digest of every published artifact.
+5. Store commit metadata and provenance bound to the digest.
+6. Restrict repository write permissions and enable overwrite protection if supported by the repository.
 
-Nếu phát hiện lỗi trong `1.4.0`, cách xử lý thông thường là sửa mã, chạy kiểm tra và phát hành `1.4.1` hoặc version mới phù hợp với chính sách. Việc thay nội dung phía sau tọa độ `1.4.0` khiến lịch sử tiêu thụ và điều tra sự cố khó tin cậy.
+If a bug is found in `1.4.0`, the standard approach is to fix the code, run checks, and release `1.4.1` or a new version per policy. Swapping contents behind `1.4.0` coordinates makes consumption history and incident investigation unreliable.
 
-## 12. Tái lập build và truy vết là hai mục tiêu liên quan
+## 12. Reproducible Builds and Traceability Are Related Goals
 
-**Reproducible build** hướng đến việc tạo ra artifact giống nhau về byte khi build lại từ cùng source và cùng các đầu vào được kiểm soát trong môi trường tương đương. **Traceability** hướng đến việc biết artifact cụ thể đến từ source revision và quy trình nào.
+A **reproducible build** aims to produce byte-for-byte identical artifacts when rebuilt from the same source and controlled inputs in an equivalent environment. **Traceability** aims to know which source revision and process produced a specific artifact.
 
-Hai mục tiêu liên quan nhưng không giống nhau:
+The two goals are related yet distinct:
 
-| Mục tiêu | Câu hỏi | Thông tin/cơ chế hỗ trợ |
+| Goal | Question | Supporting Information / Mechanisms |
 |---|---|---|
-| Định danh | Đây là module và version nào? | Group, artifact/module name, version, classifier, extension |
-| Truy vết source | Được build từ commit nào? | Repository URL, commit SHA, trạng thái source tree |
-| Xác định nội dung | Đây chính xác là tệp nào? | SHA-256 digest |
-| Provenance | Ai/hệ thống nào tạo và từ những đầu vào nào? | CI workflow, builder identity, materials, attestation |
-| Tái lập | Có thể build lại ra cùng nội dung không? | Toolchain, dependency versions, lock state, cấu hình và quy trình xác định |
+| Identification | Which module and version is this? | Group, artifact/module name, version, classifier, extension |
+| Source traceability | Which commit was it built from? | Repository URL, commit SHA, source tree state |
+| Content identification | Which exact file is this? | SHA-256 digest |
+| Provenance | Who/which system built it, and from what inputs? | CI workflow, builder identity, materials, attestation |
+| Reproducibility | Can it be rebuilt to yield identical content? | Toolchain, dependency versions, lock state, deterministic configuration and workflow |
 
-Build có thể truy vết tốt nhưng không tái lập byte-for-byte nếu timestamp, thứ tự tệp hoặc thông tin môi trường được ghi vào archive theo cách không ổn định. Ngược lại, hai lần build có thể tạo cùng byte nhưng nếu không lưu commit và provenance thì vẫn khó biết artifact đến từ source revision nào.
+A build can be highly traceable yet fail byte-for-byte reproducibility if timestamps, file ordering, or environment details are written non-deterministically into the archive. Conversely, two builds might produce identical bytes yet still leave it unclear which source revision produced the artifact if commit and provenance are not recorded.
 
-Để cải thiện khả năng tái lập:
+To improve reproducibility:
 
-- Dùng Gradle Wrapper hoặc Maven Wrapper để khóa phiên bản build tool.
-- Khai báo version plugin và dependency rõ ràng.
-- Dùng dependency locking hoặc BOM/constraints theo nhu cầu.
-- Chọn JDK/toolchain rõ ràng.
-- Tránh dependency động trong release build.
-- Giữ build script và đầu vào sinh mã trong version control.
-- Tránh đưa thời gian hiện tại, đường dẫn tuyệt đối hoặc dữ liệu ngẫu nhiên vào artifact nếu không cần.
-- Dùng cấu hình archive hỗ trợ timestamp và thứ tự entry ổn định khi mục tiêu yêu cầu byte-for-byte reproducibility.
+- Use Gradle Wrapper or Maven Wrapper to pin the build tool version.
+- Declare plugin and dependency versions explicitly.
+- Use dependency locking or BOM/constraints as needed.
+- Select the JDK/toolchain explicitly.
+- Avoid dynamic dependencies in release builds.
+- Keep build scripts and code-generation inputs in version control.
+- Avoid embedding current timestamps, absolute paths, or random data into artifacts unnecessarily.
+- Use archive settings supporting stable timestamps and entry ordering when byte-for-byte reproducibility is required.
 
-## 13. Kiểm tra artifact sau khi publish
+## 13. Verifying Artifacts After Publishing
 
-Sau khi publish, không nên chỉ kiểm tra rằng lệnh `publish` kết thúc thành công. Hãy xác minh artifact thực tế trong repository.
+After publishing, do not stop at checking that the `publish` command succeeded. Verify the actual artifact in the repository.
 
-Với JAR, có thể:
+For a JAR, you can run:
 
 ```bash
-# Liệt kê nội dung JAR
+# List JAR contents
 jar tf order-service-1.4.0.jar
 
-# Đọc manifest
+# Read manifest
 unzip -p order-service-1.4.0.jar META-INF/MANIFEST.MF
 
-# Tính digest
+# Compute digest
 sha256sum order-service-1.4.0.jar
 ```
 
-Kiểm tra các điểm:
+Checks to perform:
 
-- Tọa độ và tên file có khớp version phát hành không?
-- Manifest có ghi đúng commit SHA và version không?
-- JAR có chứa bytecode và resource mong đợi không?
-- POM hoặc Gradle Module Metadata có dependency và variant đúng không?
-- Digest của artifact tải lại từ repository có khớp digest đã lưu sau build không?
-- Có provenance hoặc attestation liên kết digest với commit và workflow không?
+- Do coordinates and filename match the release version?
+- Does the manifest record the right commit SHA and version?
+- Does the JAR contain expected bytecode and resources?
+- Do the POM or Gradle Module Metadata list accurate dependencies and variants?
+- Does the digest of the artifact re-downloaded from the repository match the digest recorded after the build?
+- Is there provenance or an attestation linking the digest to the commit and workflow?
 
-Nếu publish sources JAR, hãy xác nhận nó được tạo từ cùng source revision với JAR chính. Việc hai artifact có cùng version không tự bảo đảm chúng được tạo từ cùng một checkout nếu pipeline bị cấu hình sai.
+If publishing a sources JAR, confirm it was built from the exact same source revision as the primary JAR. Two artifacts sharing the same version does not automatically guarantee they came from the same checkout if a pipeline is misconfigured.
 
-## 14. Ví dụ quy trình release có truy vết
+## 14. Example of a Traceable Release Workflow
 
-Giả sử nhóm phát hành thư viện `order-service` version `1.4.0`.
+Suppose a team releases library `order-service` version `1.4.0`.
 
-**Bước 1 — Chuẩn bị source revision.** Mã nguồn được commit vào Git. CI checkout commit đầy đủ `abc123...` và xác nhận working tree không có thay đổi ngoài dự kiến.
+**Step 1 — Prepare the source revision.** Source code is committed to Git. CI checks out the full commit `abc123...` and verifies the working tree has no unexpected modifications.
 
-**Bước 2 — Xác định build inputs.** CI dùng Gradle Wrapper đã commit trong repository, chọn Java toolchain 21, phân giải plugin và dependency theo cấu hình đã khóa.
+**Step 2 — Fix build inputs.** CI uses the Gradle Wrapper committed in the repository, selects Java toolchain 21, and resolves plugins and dependencies according to locked configurations.
 
-**Bước 3 — Build và kiểm tra.** CI chạy `clean build`, tạo JAR và các báo cáo test. Nếu một bước bắt buộc thất bại, pipeline không publish release.
+**Step 3 — Build and verify.** CI runs `clean build`, generating the JAR and test reports. If any mandatory check fails, the pipeline does not publish the release.
 
-**Bước 4 — Định danh artifact.** Publication được cấu hình với tọa độ `com.example.orders:order-service:1.4.0`. Repository nhận JAR, POM và có thể cả sources/Javadoc JAR.
+**Step 4 — Identify the artifact.** The publication is configured with coordinates `com.example.orders:order-service:1.4.0`. The repository receives the JAR, POM, and optionally sources/Javadoc JARs.
 
-**Bước 5 — Tính digest.** CI tính SHA-256 của từng tệp được publish và lưu digest trong metadata phát hành.
+**Step 5 — Compute digests.** CI computes the SHA-256 of each published file and stores the digests in release metadata.
 
-**Bước 6 — Ghi provenance.** Hệ thống tạo attestation liên kết source repository, commit SHA, workflow run, build materials và digest artifact.
+**Step 6 — Record provenance.** The system generates an attestation linking source repository, commit SHA, workflow run, build materials, and artifact digests.
 
-**Bước 7 — Xác minh.** Consumer hoặc bước phát hành kiểm tra tọa độ, digest và chữ ký/provenance theo chính sách. Khi cần điều tra lỗi runtime, đội phát triển đọc manifest, lấy digest rồi tra provenance để tìm đúng commit.
+**Step 7 — Verify.** Consumers or release gates verify coordinates, digests, and signatures/provenance per policy. When investigating runtime issues, developers read the manifest, obtain the digest, and look up provenance to find the exact commit.
 
-Ví dụ ánh xạ cuối cùng:
+Example final mapping:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 |---|---|
 | Group | `com.example.orders` |
 | Artifact | `order-service` |
@@ -631,52 +631,52 @@ Ví dụ ánh xạ cuối cùng:
 | Source revision | `abc123...` |
 | Build workflow | `release.yml`, run `8421` |
 | Artifact file | `order-service-1.4.0.jar` |
-| Artifact digest | SHA-256 được lưu trong release metadata |
+| Artifact digest | SHA-256 recorded in release metadata |
 
-Các giá trị trên chỉ minh họa cách ghi nhận. Trong hệ thống thực tế, hãy lấy revision, workflow run và digest từ chính lần build đã tạo artifact.
+The values above only illustrate how records are captured. In real systems, obtain revision, workflow run, and digest directly from the exact build that produced the artifact.
 
-## 15. Lỗi thường gặp khi định danh và truy vết
+## 15. Common Pitfalls in Identification and Traceability
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Consumer không tìm thấy artifact | Sai group, artifact, version, repository hoặc classifier | So sánh tọa độ trong dependency declaration với cấu trúc repository. |
-| Tải được JAR nhưng thiếu metadata dependency | POM không được publish hoặc publication thiếu metadata | Kiểm tra publication và tệp POM/`.module` trong repository. |
-| Cùng version nhưng JAR có nội dung khác | Repository cho phép overwrite hoặc version snapshot bị cập nhật | Dùng release bất biến, digest và chính sách repository. |
-| Không biết JAR đang chạy được build từ commit nào | Artifact không ghi source revision hoặc không có provenance | Ghi commit SHA vào manifest và lưu attestation liên kết digest. |
-| Manifest ghi sai commit | CI lấy SHA từ branch hoặc biến không khớp checkout | Dùng SHA của commit thực tế và xác minh với `git rev-parse HEAD`. |
-| Dependency resolution khác nhau giữa các máy | Dynamic version, snapshot, metadata cache hoặc repository khác nhau | Dùng version cố định, locking và kiểm soát repository. |
-| Sources JAR không khớp bytecode | Sources và binary được build từ checkout khác nhau | Publish chúng trong cùng pipeline và gắn chung revision/provenance. |
-| Checksum không xác minh được nguồn gốc | Checksum được tải từ cùng nơi không đáng tin cậy hoặc không có chữ ký | Xác minh digest qua kênh tin cậy và dùng attestation/chữ ký. |
+| Consumer cannot find artifact | Wrong group, artifact, version, repository, or classifier | Compare coordinates in dependency declarations with repository layout. |
+| JAR downloads but dependency metadata is missing | POM was not published or publication lacks metadata | Inspect the publication and POM/`.module` files in the repository. |
+| Same version yet JARs have different contents | Repository allows overwrites or a snapshot version was updated | Enforce immutable releases, digests, and repository policies. |
+| Unknown which commit built a running JAR | Artifact does not record source revision or lacks provenance | Write commit SHA into manifest and store attestations linking digests. |
+| Manifest records the wrong commit | CI took SHA from a branch or variable mismatched with checkout | Use the actual checked-out commit SHA and verify with `git rev-parse HEAD`. |
+| Dependency resolution differs across machines | Dynamic versions, snapshots, metadata caches, or differing repositories | Use fixed versions, locking, and controlled repositories. |
+| Sources JAR does not match bytecode | Sources and binary were built from different checkouts | Publish them in the same pipeline with shared revision/provenance. |
+| Checksum fails to verify origin | Checksum downloaded from same untrusted location or unsigned | Verify digests through a trusted channel and use attestations/signatures. |
 
-## 16. Thực hành: truy vết một JAR về commit
+## 16. Practice: Tracing a JAR Back to a Commit
 
-Trong một project Java Gradle có thể publish vào Maven repository thử nghiệm, hãy thực hiện:
+In a Gradle Java project that can publish to a test Maven repository, perform the following:
 
-1. Xác định `group`, tên project/artifact và `version` trong build script.
-2. Cấu hình `maven-publish` để publish Java component vào repository cục bộ.
-3. Truyền commit SHA vào biến môi trường `GIT_COMMIT` trước khi chạy build.
-4. Ghi `Implementation-Version` và `Build-Revision` vào JAR manifest.
-5. Chạy `./gradlew clean build publish`.
-6. Mở thư mục repository để tìm đường dẫn theo group/artifact/version.
-7. Đọc `META-INF/MANIFEST.MF` trong JAR để xác nhận version và revision.
-8. Tính SHA-256 của JAR và lưu kết quả cùng thông tin lần build.
-9. Tải lại artifact từ repository và so sánh digest.
-10. Thử thay đổi source, tăng version rồi publish lại; quan sát tọa độ và digest mới.
+1. Set `group`, project/artifact name, and `version` in the build script.
+2. Configure `maven-publish` to publish the Java component to a local repository.
+3. Pass the commit SHA into the `GIT_COMMIT` environment variable before running the build.
+4. Write `Implementation-Version` and `Build-Revision` into the JAR manifest.
+5. Run `./gradlew clean build publish`.
+6. Open the repository directory and locate the path by group/artifact/version.
+7. Read `META-INF/MANIFEST.MF` inside the JAR to confirm version and revision.
+8. Compute the JAR's SHA-256 and store the result alongside build run info.
+9. Re-download the artifact from the repository and compare digests.
+10. Modify the source, bump the version, republish, and observe the new coordinates and digest.
 
-Với Maven, có thể làm tương tự bằng cách khai báo GAV trong POM, cấu hình `maven-jar-plugin` để ghi `Build-Revision`, chạy `clean verify` rồi `deploy` tới repository thử nghiệm.
+With Maven, you can do the same by declaring GAV in the POM, configuring `maven-jar-plugin` to write `Build-Revision`, running `clean verify`, and then `deploy` to a test repository.
 
-Sau khi thực hành, hãy tự trả lời:
+After practicing, answer these questions for yourself:
 
-- Tọa độ GAV xác định những gì và không xác định được điều gì?
-- Classifier `sources` khác version của artifact như thế nào?
-- Vì sao version release không nên bị ghi đè?
-- Commit SHA và SHA-256 artifact trả lời hai câu hỏi khác nhau ra sao?
-- Manifest có đủ để chứng minh nguồn gốc artifact không? Vì sao?
-- Dependency locking có bảo đảm byte của artifact bên ngoài không bao giờ thay đổi không?
-- Provenance giúp nối source revision với artifact digest như thế nào?
+- What do GAV coordinates identify, and what do they leave unspecified?
+- How does the `sources` classifier differ from an artifact's version?
+- Why should release versions never be overwritten?
+- How do commit SHA and artifact SHA-256 answer two different questions?
+- Is a manifest enough to prove an artifact's origin? Why or why not?
+- Does dependency locking guarantee that bytes of external artifacts never change?
+- How does provenance connect a source revision to an artifact digest?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Artifact được định danh bằng tọa độ module và version. Với Maven, tọa độ cơ bản là `groupId:artifactId:version`, có thể mở rộng bằng extension và classifier. Gradle dùng `group:name:version` cho module và có thể publish Java component thành Maven publication kèm metadata phù hợp.
+Artifacts are identified by module coordinates and versions. In Maven, baseline coordinates are `groupId:artifactId:version`, extendable with extensions and classifiers. Gradle uses `group:name:version` for modules and can publish Java components as Maven publications with appropriate metadata.
 
-Tọa độ version giúp consumer yêu cầu đúng module, nhưng không tự cho biết JAR được tạo từ commit nào hoặc nội dung byte chính xác ra sao. Để truy vết, hãy ghi source repository và commit SHA, tính digest artifact, lưu build metadata và provenance liên kết source, builder, materials với output. Kết hợp version bất biến, wrapper, toolchain và dependency management giúp artifact vừa dễ sử dụng, vừa có thể kiểm chứng và điều tra khi cần.
+Version coordinates let consumers request the right module, yet they do not automatically reveal which commit produced the JAR or its exact byte contents. For traceability, record the source repository and commit SHA, compute artifact digests, and store build metadata and provenance linking source, builder, and materials to outputs. Combining immutable versions, wrappers, toolchains, and dependency management makes artifacts both easy to consume and verifiable when investigation is needed.

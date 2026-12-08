@@ -1,102 +1,102 @@
-# Điểm, hộp bao và truy vấn trên dữ liệu nhiều chiều
+# Points, Bounding Boxes, and Queries on Multi-Dimensional Data
 
-## 1. Vì sao cần chỉ mục không gian?
+## 1. Why Do We Need Spatial Indexes?
 
-Nhiều bài toán lưu dữ liệu có vị trí hoặc tọa độ:
+Many problems store data with positions or coordinates:
 
-- Bản đồ lưu tọa độ của cửa hàng, trạm xe buýt và giao lộ.
-- Hệ thống ảnh lưu vị trí của vùng phát hiện trong ảnh.
-- Ứng dụng CAD lưu điểm, đoạn thẳng và hình chữ nhật trong bản vẽ.
-- Hệ thống phân tích lưu điểm dữ liệu có nhiều thuộc tính số.
-- Trò chơi lưu vị trí nhân vật và vật thể trong không gian 2D hoặc 3D.
+- Maps store coordinates of stores, bus stops, and intersections.
+- Image systems store positions of detected regions in images.
+- CAD applications store points, line segments, and rectangles in drawings.
+- Analytics systems store data points with multiple numeric attributes.
+- Games store positions of characters and objects in 2D or 3D space.
 
-Nếu cần tìm mọi điểm nằm trong một vùng, cách đơn giản là duyệt toàn bộ n điểm và kiểm tra từng điểm. Một truy vấn như vậy tốn O(n) phép kiểm tra. Khi số điểm lớn và truy vấn lặp lại thường xuyên, ta cần một **chỉ mục không gian (spatial index)** để loại bỏ sớm những vùng chắc chắn không chứa kết quả.
+If we need to find all points inside a region, the simple approach is to iterate through all n points and check each point. Such a query costs O(n) checks. When the number of points is large and queries repeat frequently, we need a **spatial index** to eliminate regions that are guaranteed to contain no results early.
 
-Hai khái niệm nền tảng là:
+Two foundational concepts are:
 
-- **Điểm nhiều chiều:** một vị trí được mô tả bởi d tọa độ.
-- **Hộp bao (bounding box):** một vùng hình chữ nhật trong 2D hoặc hình hộp trong d chiều, bao phủ một tập điểm hay một đối tượng.
+- **Multi-dimensional point:** a position described by d coordinates.
+- **Bounding box:** a rectangular region in 2D or a box in d dimensions that encloses a set of points or an object.
 
-Chỉ mục lưu các điểm hoặc nhóm đối tượng cùng với hộp bao của chúng. Khi truy vấn, ta so sánh vùng cần tìm với các hộp bao; nếu hai vùng không giao nhau, có thể bỏ qua toàn bộ nhóm tương ứng.
+The index stores points or groups of objects together with their bounding boxes. When querying, we compare the search region with the bounding boxes; if two regions do not intersect, the entire corresponding group can be skipped.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Chỉ mục không gian** này giới thiệu điểm, hộp bao và cách dùng chúng để tổ chức truy vấn trên dữ liệu nhiều chiều.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to choose the appropriate structure. This lesson in the **Spatial Indexes** chapter introduces points, bounding boxes, and how to use them to organize queries on multi-dimensional data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Biểu diễn điểm trong không gian d chiều.
-2. Xây dựng hộp bao trục song song (AABB) cho tập điểm hoặc đối tượng.
-3. Kiểm tra điểm nằm trong hộp và hai hộp có giao nhau hay không.
-4. Mô tả truy vấn vùng (range query) và truy vấn láng giềng gần nhất.
-5. Giải thích cách hộp bao giúp cắt tỉa nhánh trong chỉ mục.
-6. Cài đặt KD-tree đơn giản có hộp bao ở mỗi nút.
-7. Phân tích chi phí truy vấn, giới hạn trong trường hợp xấu nhất và ảnh hưởng của số chiều.
+1. Represent points in d-dimensional space.
+2. Construct an axis-aligned bounding box (AABB) for a set of points or an object.
+3. Check whether a point lies inside a box and whether two boxes intersect.
+4. Describe range queries and nearest-neighbor queries.
+5. Explain how bounding boxes help prune branches in an index.
+6. Implement a simple KD-tree with a bounding box at each node.
+7. Analyze query cost, worst-case bounds, and the effect of dimensionality.
 
-## 2. Điểm trong không gian d chiều
+## 2. Points in d-Dimensional Space
 
-Một điểm d chiều là bộ có thứ tự gồm d tọa độ:
+A d-dimensional point is an ordered tuple of d coordinates:
 
 \[
 p=(x_1,x_2,\ldots,x_d).
 \]
 
-Ví dụ:
+Examples:
 
-| Không gian | Điểm | Ý nghĩa |
+| Space | Point | Meaning |
 | --- | --- | --- |
-| 1D | (7) | Một vị trí trên trục số |
-| 2D | (3, 5) | Vị trí trên mặt phẳng |
-| 3D | (2, 4, 1) | Vị trí trong không gian |
-| 4D | (0.2, 0.8, 12, 5) | Bốn thuộc tính số của một bản ghi |
+| 1D | (7) | A position on a number line |
+| 2D | (3, 5) | Position on a plane |
+| 3D | (2, 4, 1) | Position in space |
+| 4D | (0.2, 0.8, 12, 5) | Four numeric attributes of a record |
 
-Các tọa độ không nhất thiết là vị trí địa lý. Chúng có thể là thuộc tính đã được chuẩn hóa, đặc trưng của ảnh hoặc các đại lượng đo được.
+Coordinates do not have to be geographic locations. They can be normalized attributes, image features, or measured quantities.
 
-### 2.1. Thứ tự tọa độ là một phần của dữ liệu
+### 2.1. Coordinate Order Is Part of the Data
 
-Điểm (2, 7) khác điểm (7, 2). Mọi thao tác phải dùng cùng thứ tự chiều:
+The point (2, 7) is different from the point (7, 2). All operations must use the same dimension order:
 
-- Chiều 0 có thể là x hoặc longitude.
-- Chiều 1 có thể là y hoặc latitude.
-- Các chiều tiếp theo phải có ý nghĩa và đơn vị được xác định.
+- Dimension 0 could be x or longitude.
+- Dimension 1 could be y or latitude.
+- Subsequent dimensions must have defined meanings and units.
 
-Nếu lúc xây chỉ mục dùng (longitude, latitude) nhưng lúc truy vấn lại dùng (latitude, longitude), kết quả có thể sai dù mỗi giá trị đều hợp lệ.
+If (longitude, latitude) is used when building the index, but (latitude, longitude) is used when querying, the results may be wrong even though every value is valid.
 
-### 2.2. Các điểm phải cùng số chiều
+### 2.2. Points Must Have the Same Number of Dimensions
 
-Một chỉ mục d chiều yêu cầu mọi điểm có đúng d tọa độ. Không thể so sánh trực tiếp điểm 2D với điểm 3D nếu chưa định nghĩa phép ánh xạ hoặc quy tắc chuyển đổi.
+A d-dimensional index requires every point to have exactly d coordinates. A 2D point cannot be compared directly with a 3D point unless a mapping or conversion rule is defined.
 
-Một chiều có thể là số nguyên hoặc số thực. Trong ví dụ Python, tọa độ được chuyển thành float và phải là số hữu hạn; NaN và vô cực bị từ chối để phép so sánh có hành vi nhất quán.
+A dimension can be an integer or a floating-point number. In the Python example, coordinates are converted to float and must be finite numbers; NaN and infinity are rejected so that comparisons behave consistently.
 
-### 2.3. Điểm trùng tọa độ
+### 2.3. Coincident Points
 
-Hai bản ghi có thể có cùng tọa độ:
+Two records can have the same coordinates:
 
 ~~~text
 P1 = (4, 6)
 P2 = (4, 6)
 ~~~
 
-Chúng có thể là hai đối tượng khác nhau ở cùng vị trí. Chỉ mục điểm có thể lưu cả hai bản ghi. Nếu ứng dụng cần phân biệt chúng, hãy lưu thêm ID bản ghi bên cạnh tọa độ.
+They may be two different objects at the same location. A point index can store both records. If the application needs to distinguish them, store an additional record ID alongside the coordinates.
 
-## 3. Hộp bao trục song song (AABB)
+## 3. Axis-Aligned Bounding Box (AABB)
 
-**Axis-aligned bounding box (AABB)** là hộp bao có các cạnh song song với các trục tọa độ. Trong d chiều, hộp được xác định bởi hai vector:
+An **axis-aligned bounding box (AABB)** is a bounding box whose edges are parallel to the coordinate axes. In d dimensions, a box is defined by two vectors:
 
-- **lower = (l1, l2, ..., ld):** tọa độ nhỏ nhất theo từng chiều.
-- **upper = (u1, u2, ..., ud):** tọa độ lớn nhất theo từng chiều.
+- **lower = (l1, l2, ..., ld):** the minimum coordinate along each dimension.
+- **upper = (u1, u2, ..., ud):** the maximum coordinate along each dimension.
 
-Điều kiện hợp lệ:
-
-\[
-l_i\le u_i\quad\text{với mọi }i.
-\]
-
-Một điểm p nằm trong hộp đóng B khi:
+Validity condition:
 
 \[
-l_i\le p_i\le u_i\quad\text{với mọi }i.
+l_i\le u_i\quad\text{for all }i.
 \]
 
-Ví dụ hộp 2D:
+A point p lies inside the closed box B when:
+
+\[
+l_i\le p_i\le u_i\quad\text{for all }i.
+\]
+
+2D box example:
 
 ~~~text
 y
@@ -110,18 +110,18 @@ y
 +--------------------> x
 ~~~
 
-Hộp bao có thể chỉ chứa một điểm; khi đó lower = upper = điểm đó. Nó cũng có thể có độ rộng bằng 0 ở một số chiều.
+A bounding box may contain only a single point; in that case lower = upper = that point. It can also have width 0 along some dimensions.
 
-### 3.1. Hộp bao của một tập điểm
+### 3.1. Bounding Box of a Set of Points
 
-Với tập điểm S, hộp bao nhỏ nhất song song trục được tính độc lập trên từng chiều:
+For a set of points S, the smallest axis-aligned bounding box is computed independently along each dimension:
 
 \[
 l_i=\min_{p\in S}p_i,\qquad
 u_i=\max_{p\in S}p_i.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 P1 = (1, 4)
@@ -133,100 +133,100 @@ lower = (1, 2)
 upper = (7, 8)
 ~~~
 
-Hộp này chứa tất cả bốn điểm. Nó có thể chứa thêm nhiều vị trí không có điểm dữ liệu; đó là vùng trống bên trong hộp bao.
+This box contains all four points. It may also contain many positions that have no data points; that is the empty space inside the bounding box.
 
-### 3.2. Hộp bao của đối tượng hình học
+### 3.2. Bounding Box of Geometric Objects
 
-Một đoạn thẳng, polygon hoặc hình phức tạp cũng có thể được bao bởi AABB. Với polygon, chỉ cần lấy min/max của tất cả tọa độ đỉnh để tạo hộp bao.
+A line segment, polygon, or complex shape can also be enclosed by an AABB. For a polygon, we simply take the min/max of all vertex coordinates to form the bounding box.
 
-Hộp bao thường lớn hơn hoặc bằng vùng thật của đối tượng. Vì vậy, hộp bao phù hợp để **lọc ứng viên nhanh**, nhưng không phải lúc nào cũng đủ để kết luận hai hình học thật sự giao nhau.
+The bounding box is usually larger than or equal to the true region of the object. Therefore, bounding boxes are suitable for **fast candidate filtering**, though they are not always sufficient to conclude that two geometries actually intersect.
 
-## 4. Hộp bao trong d chiều
+## 4. Bounding Boxes in d Dimensions
 
-Trong 3D, AABB là hình hộp chữ nhật có sáu mặt song song với các mặt phẳng tọa độ. Trong d chiều, nó là tích Descartes của d đoạn:
+In 3D, an AABB is a rectangular cuboid with six faces parallel to the coordinate planes. In d dimensions, it is the Cartesian product of d intervals:
 
 \[
 B=[l_1,u_1]\times[l_2,u_2]\times\cdots\times[l_d,u_d].
 \]
 
-Mỗi chiều đóng góp một khoảng độc lập. Điểm thuộc hộp khi nó thuộc tất cả d khoảng.
+Each dimension contributes an independent interval. A point belongs to the box when it belongs to all d intervals.
 
-Ví dụ 3D:
+3D example:
 
 ~~~text
 lower = (0, 2, 1)
 upper = (5, 8, 4)
 
-P = (3, 5, 2)  -> nằm trong hộp
-Q = (3, 9, 2)  -> nằm ngoài hộp vì chiều thứ hai vượt 8
+P = (3, 5, 2)  -> inside the box
+Q = (3, 9, 2)  -> outside the box because the second dimension exceeds 8
 ~~~
 
-Số chiều d ảnh hưởng trực tiếp đến chi phí:
+The number of dimensions d directly affects the cost:
 
-- Kiểm tra một điểm trong hộp cần O(d).
-- Kiểm tra hai hộp giao nhau cần O(d).
-- Tính khoảng cách từ điểm tới hộp cần O(d).
+- Checking whether a point is in a box takes O(d).
+- Checking whether two boxes intersect takes O(d).
+- Computing the distance from a point to a box takes O(d).
 
-Khi d là hằng số nhỏ như 2 hoặc 3, các phép này rất rẻ. Khi d tăng cao, chi phí tính toán và hiệu quả cắt tỉa đều có thể thay đổi đáng kể.
+When d is a small constant such as 2 or 3, these operations are very cheap. As d grows high, both computation cost and pruning effectiveness can change significantly.
 
-## 5. Quy ước biên: hộp đóng và hộp nửa mở
+## 5. Boundary Conventions: Closed and Half-Open Boxes
 
-Trong bài này, AABB mặc định là **hộp đóng**:
+In this lesson, an AABB defaults to a **closed box**:
 
 \[
 [l_i,u_i].
 \]
 
-Điểm nằm đúng trên biên được xem là thuộc hộp. Hai hộp chỉ chạm cạnh hoặc chạm góc cũng được xem là giao nhau.
+Points lying exactly on the boundary are considered to belong to the box. Two boxes that only touch at an edge or a corner are also considered to intersect.
 
-Ví dụ hai hộp 1D:
+Example of two 1D boxes:
 
 ~~~text
 A = [1, 4]
 B = [4, 7]
 ~~~
 
-Theo quy ước đóng, chúng giao nhau tại điểm 4.
+Under the closed convention, they intersect at point 4.
 
-Một số ứng dụng như phân vùng ô lưới dùng hộp nửa mở [lower, upper) để tránh một điểm trên ranh giới thuộc đồng thời hai ô kề nhau. Cả hai quy ước đều có thể dùng, nhưng phải thống nhất giữa:
+Some applications, such as grid-cell partitioning, use half-open boxes [lower, upper) to avoid a point on a boundary belonging to two adjacent cells simultaneously. Both conventions can be used, but they must be consistent across:
 
-- Xây hộp.
-- Kiểm tra điểm thuộc hộp.
-- Kiểm tra giao nhau.
-- Chia vùng và phân trang.
+- Constructing boxes.
+- Checking point-in-box containment.
+- Checking intersection.
+- Partitioning and pagination.
 
-Không trộn điều kiện < với <= tùy tiện.
+Do not mix `<` and `<=` conditions arbitrarily.
 
-## 6. Kiểm tra điểm nằm trong hộp
+## 6. Checking Point-in-Box Containment
 
-Với hộp đóng B và điểm p, điều kiện là:
+For a closed box B and a point p, the condition is:
 
 \[
 contains(B,p)=
 \bigwedge_{i=1}^{d}(l_i\le p_i\le u_i).
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 B = [(2, 2), (7, 8)]
-P = (7, 8) -> nằm trong hộp vì biên được tính
-Q = (7.1, 8) -> nằm ngoài hộp
+P = (7, 8) -> inside the box because boundaries are included
+Q = (7.1, 8) -> outside the box
 ~~~
 
-Thuật toán duyệt từng chiều và trả False ngay khi phát hiện một tọa độ vượt biên. Nếu mọi chiều đều hợp lệ, trả True.
+The algorithm iterates through each dimension and returns False immediately when it detects a coordinate out of bounds. If all dimensions are valid, it returns True.
 
-## 7. Kiểm tra hai hộp có giao nhau
+## 7. Checking Whether Two Boxes Intersect
 
-Hai hộp đóng A và B giao nhau khi các khoảng chiếu của chúng giao nhau trên **mọi chiều**.
+Two closed boxes A and B intersect when their projected intervals intersect along **every dimension**.
 
-Trên chiều i, hai khoảng [a_i, A_i] và [b_i, B_i] không giao nhau nếu:
+Along dimension i, two intervals [a_i, A_i] and [b_i, B_i] do not intersect if:
 
 \[
-A_i < b_i\quad\text{hoặc}\quad B_i < a_i.
+A_i < b_i\quad\text{or}\quad B_i < a_i.
 \]
 
-Vì vậy, hai hộp giao nhau khi không có chiều nào tách rời:
+Therefore, two boxes intersect when no dimension is separated:
 
 \[
 intersects(A,B)=
@@ -234,97 +234,97 @@ intersects(A,B)=
 (a_i\le B_i\land b_i\le A_i).
 \]
 
-Ví dụ 2D:
+2D example:
 
 ~~~text
 A = [(1,1), (5,5)]
-B = [(4,3), (7,6)]  -> giao nhau
-C = [(6,1), (8,4)]  -> không giao nhau với A
+B = [(4,3), (7,6)]  -> intersect
+C = [(6,1), (8,4)]  -> does not intersect with A
 ~~~
 
-Hộp A và C tách rời theo chiều x vì 5 < 6. Chỉ cần một chiều tách rời là đủ kết luận hai hộp không giao nhau.
+Boxes A and C are separated along the x dimension because 5 < 6. Separation along a single dimension is sufficient to conclude that two boxes do not intersect.
 
-## 8. Chứa hộp và hợp hai hộp
+## 8. Box Containment and Union of Two Boxes
 
-### 8.1. Hộp A chứa hộp B
+### 8.1. Box A Contains Box B
 
-Với hộp đóng, A chứa B khi:
+For closed boxes, A contains B when:
 
 \[
-a_i\le b_i\quad\text{và}\quad B_i\le A_i
+a_i\le b_i\quad\text{and}\quad B_i\le A_i
 \]
 
-ở mọi chiều i.
+for every dimension i.
 
-Điều này hữu ích khi một nút chỉ mục có hộp bao của toàn bộ các nút con. Nếu hộp truy vấn chứa trọn hộp của nút, mọi điểm trong nút đều thỏa truy vấn vùng; ta có thể thu nhận toàn bộ nhóm mà không cần kiểm tra từng điểm.
+This is useful when an index node has a bounding box covering all child nodes. If the query box completely contains the node's box, every point in the node satisfies the range query; we can collect the entire group without checking each point individually.
 
-### 8.2. Hộp bao của hai hộp
+### 8.2. Bounding Box of Two Boxes
 
-Hộp bao nhỏ nhất song song trục chứa A và B có:
+The smallest axis-aligned bounding box containing A and B has:
 
 \[
 lower_i=\min(a_i,b_i),\qquad
 upper_i=\max(A_i,B_i).
 \]
 
-Đây là phép hợp hộp (bounding-box union). Nó không có nghĩa vùng hình học bên trong là hợp chính xác của A và B; nó chỉ là hộp chữ nhật nhỏ nhất bao phủ cả hai.
+This is the bounding-box union operation. It does not mean the interior geometric region is the exact union of A and B; it is only the smallest rectangular box covering both.
 
-## 9. Khoảng cách từ điểm tới điểm
+## 9. Point-to-Point Distance
 
-Với hai điểm p và q trong không gian Euclid d chiều, khoảng cách Euclid:
+For two points p and q in d-dimensional Euclidean space, the Euclidean distance is:
 
 \[
 dist(p,q)=\sqrt{\sum_{i=1}^{d}(p_i-q_i)^2}.
 \]
 
-Trong thuật toán so sánh khoảng cách, có thể dùng bình phương khoảng cách:
+In distance-comparison algorithms, squared distance can be used:
 
 \[
 dist^2(p,q)=\sum_{i=1}^{d}(p_i-q_i)^2.
 \]
 
-Không cần căn bậc hai cho tới khi trả kết quả cuối cùng, vì căn bậc hai là hàm tăng trên các số không âm.
+No square root is needed until returning the final result, because square root is an increasing function on non-negative numbers.
 
-### 9.1. Ví dụ 2D
+### 9.1. 2D Example
 
-Với p=(1,2), q=(4,6):
+With p=(1,2), q=(4,6):
 
 \[
 dist^2=3^2+4^2=25,\qquad dist=5.
 \]
 
-### 9.2. Chuẩn hóa đơn vị
+### 9.2. Unit Normalization
 
-Nếu một chiều đo bằng mét còn chiều kia đo bằng mili giây, khoảng cách Euclid trực tiếp có thể không mang ý nghĩa. Cần chuẩn hóa hoặc định nghĩa trọng số cho từng chiều trước khi dùng nearest-neighbor.
+If one dimension is measured in meters and another in milliseconds, direct Euclidean distance may not be meaningful. Dimensions need to be normalized or assigned weights before using nearest-neighbor search.
 
-Với dữ liệu địa lý latitude/longitude, khoảng cách Euclid trên độ kinh/vĩ không phải khoảng cách mặt đất chính xác. Ứng dụng địa lý cần phép chiếu phù hợp hoặc công thức khoảng cách địa cầu và chỉ mục phải dùng cận bao tương thích với metric đó.
+For geographic latitude/longitude data, Euclidean distance on degrees of longitude/latitude is not accurate ground distance. Geographic applications require an appropriate projection or spherical distance formula, and the index must use bounding bounds compatible with that metric.
 
-## 10. Khoảng cách tối thiểu từ điểm tới hộp
+## 10. Minimum Distance from a Point to a Box
 
-Đây là phép tính quan trọng để cắt tỉa truy vấn láng giềng gần nhất.
+This is an essential calculation for pruning nearest-neighbor queries.
 
-Với điểm q và hộp B, ở mỗi chiều:
+Given a point q and a box B, along each dimension:
 
-- Nếu q_i nằm trong [l_i,u_i], độ lệch ở chiều đó bằng 0.
-- Nếu q_i < l_i, độ lệch là l_i − q_i.
-- Nếu q_i > u_i, độ lệch là q_i − u_i.
+- If q_i lies within [l_i,u_i], the deviation in that dimension is 0.
+- If q_i < l_i, the deviation is l_i − q_i.
+- If q_i > u_i, the deviation is q_i − u_i.
 
-Đặt:
+Let:
 
 \[
 \delta_i=
 \max(l_i-q_i,\ 0,\ q_i-u_i).
 \]
 
-Khi đó:
+Then:
 
 \[
 dist^2(q,B)=\sum_{i=1}^{d}\delta_i^2.
 \]
 
-Đây là cận dưới của khoảng cách từ q tới mọi điểm nằm trong B. Không điểm nào trong hộp có thể gần q hơn khoảng cách tối thiểu từ q tới hộp.
+This is a lower bound on the distance from q to any point inside B. No point inside the box can be closer to q than the minimum distance from q to the box.
 
-### 10.1. Ví dụ
+### 10.1. Example
 
 ~~~text
 B = [(2, 3), (6, 7)]
@@ -336,96 +336,96 @@ delta_y = 0
 distance_squared(q, B) = 2^2 + 0^2 = 4
 ~~~
 
-Mọi điểm trong B cách q ít nhất 2 đơn vị. Nếu ta đã tìm được một điểm cách q chỉ 1.5 đơn vị, có thể bỏ qua toàn bộ hộp B.
+Every point in B is at least 2 units away from q. If we have already found a point only 1.5 units away from q, the entire box B can be skipped.
 
-## 11. Truy vấn vùng (range query)
+## 11. Range Query
 
-Range query nhận một hộp truy vấn Q và trả về mọi điểm nằm trong Q:
+A range query takes a query box Q and returns all points lying inside Q:
 
 \[
 R(Q)=\{p\in S\mid contains(Q,p)\}.
 \]
 
-Cách duyệt brute force:
+Brute-force approach:
 
-1. Duyệt mọi điểm p.
-2. Kiểm tra p có nằm trong Q không.
-3. Nếu có, thêm p vào kết quả.
+1. Iterate over every point p.
+2. Check whether p lies inside Q.
+3. If so, add p to the result.
 
-Chi phí O(nd), với n điểm d chiều. Chỉ mục không gian cố gắng bỏ qua những nhóm điểm có hộp bao không giao Q.
+The cost is O(nd) for n d-dimensional points. A spatial index tries to skip groups of points whose bounding boxes do not intersect Q.
 
-### 11.1. Ba quan hệ giữa hộp nút và hộp truy vấn
+### 11.1. Three Relationships Between a Node Box and a Query Box
 
-Với hộp bao N của một nhóm điểm và hộp truy vấn Q:
+For a bounding box N of a group of points and a query box Q:
 
-- **Không giao nhau:** bỏ qua toàn bộ nhóm.
-- **Q chứa N:** mọi điểm trong nhóm đều nằm trong vùng truy vấn; có thể thu nhận toàn bộ nhóm.
-- **Giao một phần:** cần xét các nút con hoặc kiểm tra điểm ở lá.
+- **Disjoint:** skip the entire group.
+- **Q contains N:** every point in the group lies inside the query region; the entire group can be collected.
+- **Partial intersection:** child nodes must be examined or points at the leaf must be checked.
 
-Đây là nguyên tắc cắt tỉa (pruning) cơ bản.
+This is the basic **pruning** principle.
 
-### 11.2. Hộp bao không phải kết quả chính xác cho mọi hình học
+### 11.2. Bounding Boxes Are Not Exact Results for All Geometries
 
-Nếu chỉ mục lưu polygon hoặc đường, giao giữa AABB của đối tượng và Q chỉ cho biết đối tượng có thể liên quan. Khi hộp bao giao nhau, vẫn cần kiểm tra hình học chính xác nếu truy vấn yêu cầu polygon/đường thật sự nằm trong hoặc cắt vùng Q.
+If the index stores polygons or lines, intersection between an object's AABB and Q only indicates that the object may be relevant. When bounding boxes intersect, an exact geometric check is still required if the query demands that the polygon/line truly lies inside or intersects region Q.
 
-Đối với tập điểm, hộp truy vấn và kiểm tra điểm trong hộp là điều kiện chính xác.
+For a set of points, the query box and the point-in-box check form the exact condition.
 
-## 12. Truy vấn láng giềng gần nhất (nearest neighbor)
+## 12. Nearest-Neighbor Query
 
-Nearest-neighbor query nhận điểm q và tìm điểm dữ liệu p có khoảng cách nhỏ nhất tới q:
+A nearest-neighbor query takes a point q and finds the data point p with the smallest distance to q:
 
 \[
 NN(q)=\arg\min_{p\in S}dist(q,p).
 \]
 
-Brute force tính khoảng cách tới mọi điểm, chi phí O(nd). Một chỉ mục có hộp bao có thể loại bỏ nhóm mà cận dưới khoảng cách của nó lớn hơn khoảng cách tốt nhất đã tìm được.
+Brute force computes the distance to every point, costing O(nd). An index with bounding boxes can eliminate groups whose distance lower bound is greater than the best distance found so far.
 
-### 12.1. Quy trình cắt tỉa
+### 12.1. Pruning Procedure
 
-1. Bắt đầu từ gốc chỉ mục.
-2. Tính khoảng cách tối thiểu từ q tới hộp bao của nút.
-3. Nếu cận dưới lớn hơn khoảng cách tốt nhất hiện tại, bỏ qua nút.
-4. Nếu là nút lá, tính khoảng cách tới từng điểm trong lá.
-5. Nếu là nút trong, thăm con có hộp gần q hơn trước để sớm có ứng viên tốt.
-6. Cập nhật kết quả tốt nhất khi tìm thấy điểm gần hơn.
+1. Start from the index root.
+2. Compute the minimum distance from q to the node's bounding box.
+3. If the lower bound is greater than the current best distance, skip the node.
+4. If it is a leaf node, compute the distance to each point in the leaf.
+5. If it is an internal node, visit the child whose box is closer to q first to obtain a good candidate early.
+6. Update the best result when a closer point is found.
 
-So sánh bình phương khoảng cách giúp tránh căn bậc hai trong vòng lặp.
+Comparing squared distances avoids taking square roots inside the loop.
 
-### 12.2. Điều kiện prune phải an toàn
+### 12.2. The Pruning Condition Must Be Safe
 
-Nếu cận dưới của hộp **lớn hơn** khoảng cách tốt nhất, chắc chắn không có điểm trong hộp cải thiện kết quả.
+If the box's lower bound is **greater than** the best distance, it is guaranteed that no point in the box improves the result.
 
-Nếu cận dưới bằng khoảng cách tốt nhất, hộp có thể chứa một điểm đồng hạng. Nếu API cần trả tất cả điểm đồng hạng hoặc có quy tắc tie-break, không được bỏ qua trường hợp bằng nhau một cách tùy tiện.
+If the lower bound equals the best distance, the box may contain a tied point. If the API needs to return all tied points or has a tie-breaking rule, the equality case must not be skipped arbitrarily.
 
-Trong ví dụ Python bên dưới, ta chỉ prune khi cận dưới lớn hơn best distance và chọn điểm có tuple tọa độ nhỏ hơn khi khoảng cách bằng nhau. Vì vậy, các nhánh có thể chứa kết quả đồng hạng vẫn được xét.
+In the Python example below, we only prune when the lower bound is strictly greater than the best distance and choose the point with the smaller coordinate tuple when distances are tied. Therefore, branches that could contain tied results are still examined.
 
-## 13. Các họ chỉ mục không gian
+## 13. Families of Spatial Indexes
 
-Hộp bao xuất hiện trong nhiều cấu trúc, nhưng cách chia dữ liệu khác nhau:
+Bounding boxes appear in many structures, though how they partition data differs:
 
-| Cấu trúc | Cách tổ chức | Phù hợp |
+| Structure | Organization | Suitable for |
 | --- | --- | --- |
-| Uniform grid | Chia không gian thành ô có kích thước cố định | Dữ liệu phân bố tương đối đều, truy vấn cục bộ |
-| Quadtree | Chia vùng 2D thành bốn vùng con | Bản đồ, ảnh, dữ liệu 2D phân bố không đều |
-| Octree | Chia vùng 3D thành tám vùng con | Không gian 3D, mô hình vật thể |
-| KD-tree | Chia điểm theo các trục tọa độ luân phiên hoặc được chọn | Tập điểm, nearest-neighbor và range query ở số chiều thấp |
-| R-tree | Nhóm đối tượng bằng các hộp bao có thể chồng lấn | Đối tượng hình học có extent như đường, polygon, vùng |
+| Uniform grid | Partitions space into fixed-size cells | Relatively uniform data distribution, local queries |
+| Quadtree | Divides a 2D region into four subregions | Maps, images, non-uniform 2D data |
+| Octree | Divides a 3D region into eight subregions | 3D space, object models |
+| KD-tree | Splits points along alternating or chosen coordinate axes | Point sets, nearest-neighbor and range queries in low dimensions |
+| R-tree | Groups objects using potentially overlapping bounding boxes | Geometric objects with extent such as lines, polygons, regions |
 
 ### 13.1. KD-tree
 
-KD-tree thường phân chia điểm theo một chiều tại mỗi nút. Một nút có thể lưu trục chia và giá trị chia; các điểm được đưa sang nhánh trái/phải theo tọa độ ở trục đó.
+A KD-tree typically partitions points along one dimension at each node. A node may store a splitting axis and a split value; points are routed to the left/right branch based on their coordinate along that axis.
 
-Biến thể leaf-oriented trong bài này lưu điểm ở các nút lá. Mỗi nút lưu AABB bao phủ toàn bộ điểm trong cây con. Khi range query hoặc nearest-neighbor, AABB giúp cắt tỉa nhánh.
+The leaf-oriented variant in this lesson stores points at leaf nodes. Each node stores an AABB covering all points in its subtree. During range queries or nearest-neighbor queries, the AABB helps prune branches.
 
 ### 13.2. R-tree
 
-R-tree được thiết kế cho các đối tượng có diện tích/thể tích như hộp, đường và polygon. Mỗi nút trong lưu hộp bao của các nút con. Các hộp có thể chồng lấn, vì vậy một truy vấn có thể phải thăm nhiều nhánh.
+An R-tree is designed for objects with area/volume such as boxes, lines, and polygons. Each internal node stores the bounding boxes of its child nodes. Boxes may overlap, so a query may need to visit multiple branches.
 
-R-tree dùng hộp bao để tạo tập ứng viên; các phép hình học chính xác vẫn được thực hiện ở bước lọc cuối nếu cần.
+An R-tree uses bounding boxes to produce a candidate set; exact geometric checks are still performed in the final filtering step if needed.
 
-## 14. Cài đặt hộp bao trong Python
+## 14. Implementing Bounding Boxes in Python
 
-Ta dùng hộp đóng với hai tuple lower và upper. Ví dụ này yêu cầu tọa độ số hữu hạn và cùng số chiều.
+We use closed boxes with two tuples lower and upper. This example requires finite numeric coordinates and matching dimensions.
 
 ~~~python
 import math
@@ -434,9 +434,9 @@ import math
 def coordinates(values):
     result = tuple(float(value) for value in values)
     if not result:
-        raise ValueError("điểm phải có ít nhất một chiều")
+        raise ValueError("point must have at least one dimension")
     if not all(math.isfinite(value) for value in result):
-        raise ValueError("tọa độ phải hữu hạn")
+        raise ValueError("coordinates must be finite")
     return result
 
 
@@ -445,9 +445,9 @@ class Box:
         self.lower = coordinates(lower)
         self.upper = coordinates(upper)
         if len(self.lower) != len(self.upper):
-            raise ValueError("lower và upper phải cùng số chiều")
+            raise ValueError("lower and upper must have the same number of dimensions")
         if any(lo > hi for lo, hi in zip(self.lower, self.upper)):
-            raise ValueError("mỗi lower phải nhỏ hơn hoặc bằng upper")
+            raise ValueError("each lower must be less than or equal to upper")
 
     @property
     def dimensions(self):
@@ -456,7 +456,7 @@ class Box:
     def contains_point(self, point):
         point = coordinates(point)
         if len(point) != self.dimensions:
-            raise ValueError("số chiều không khớp")
+            raise ValueError("dimension mismatch")
         return all(
             lo <= value <= hi
             for lo, value, hi in zip(self.lower, point, self.upper)
@@ -464,7 +464,7 @@ class Box:
 
     def intersects(self, other):
         if self.dimensions != other.dimensions:
-            raise ValueError("số chiều không khớp")
+            raise ValueError("dimension mismatch")
         return all(
             a_lo <= b_hi and b_lo <= a_hi
             for a_lo, a_hi, b_lo, b_hi in zip(
@@ -474,7 +474,7 @@ class Box:
 
     def contains_box(self, other):
         if self.dimensions != other.dimensions:
-            raise ValueError("số chiều không khớp")
+            raise ValueError("dimension mismatch")
         return all(
             a_lo <= b_lo and b_hi <= a_hi
             for a_lo, a_hi, b_lo, b_hi in zip(
@@ -485,7 +485,7 @@ class Box:
     def distance_squared_to_point(self, point):
         point = coordinates(point)
         if len(point) != self.dimensions:
-            raise ValueError("số chiều không khớp")
+            raise ValueError("dimension mismatch")
 
         total = 0.0
         for value, lo, hi in zip(point, self.lower, self.upper):
@@ -502,17 +502,17 @@ class Box:
     def from_points(cls, points):
         points = [coordinates(point) for point in points]
         if not points:
-            raise ValueError("cần ít nhất một điểm")
+            raise ValueError("at least one point is required")
         dimensions = len(points[0])
         if any(len(point) != dimensions for point in points):
-            raise ValueError("các điểm phải cùng số chiều")
+            raise ValueError("points must have the same number of dimensions")
 
         lower = tuple(min(p[i] for p in points) for i in range(dimensions))
         upper = tuple(max(p[i] for p in points) for i in range(dimensions))
         return cls(lower, upper)
 ~~~
 
-### 14.1. Ví dụ kiểm tra hộp
+### 14.1. Box Check Example
 
 ~~~python
 box = Box((2, 2), (7, 8))
@@ -524,50 +524,50 @@ assert not box.contains_point((7.1, 8))
 touching = Box((7, 3), (9, 6))
 separate = Box((8, 3), (9, 6))
 
-assert box.intersects(touching)  # Chạm biên tại x = 7.
+assert box.intersects(touching)  # Touches boundary at x = 7.
 assert not box.intersects(separate)
 assert box.distance_squared_to_point((9, 5)) == 4
 ~~~
 
-## 15. KD-tree tăng cường bằng hộp bao
+## 15. KD-Tree Augmented with Bounding Boxes
 
-Ta xây một KD-tree dạng leaf-oriented:
+We build a leaf-oriented KD-tree:
 
-- Nút trong lưu trục chia, giá trị chia và hai nút con.
-- Nút lá lưu một nhóm điểm nhỏ.
-- Mỗi nút, cả trong lẫn lá, lưu AABB bao phủ toàn bộ điểm trong cây con.
+- Internal nodes store the splitting axis, split value, and two child nodes.
+- Leaf nodes store a small group of points.
+- Every node, both internal and leaf, stores an AABB covering all points in its subtree.
 
-Khi truy vấn vùng, nếu AABB của nút không giao hộp truy vấn, toàn bộ cây con có thể bị bỏ qua. Khi truy vấn nearest-neighbor, nếu khoảng cách tối thiểu tới AABB lớn hơn kết quả tốt nhất, cũng có thể bỏ qua cây con.
+During a range query, if a node's AABB does not intersect the query box, the entire subtree can be skipped. During a nearest-neighbor query, if the minimum distance to the AABB is greater than the best result, the subtree can also be skipped.
 
-### 15.1. Chọn trục và chia điểm
+### 15.1. Choosing the Axis and Splitting Points
 
-Ở mỗi nút, chọn chiều có độ trải lớn nhất:
+At each node, choose the dimension with the largest spread:
 
 \[
 axis=\arg\max_i(upper_i-lower_i).
 \]
 
-Sắp điểm theo tọa độ trên trục đó rồi chia tại trung vị. Cách chia theo median giúp số điểm ở hai nhánh gần bằng nhau, tránh cây lệch chỉ vì dữ liệu đã có thứ tự.
+Sort the points by their coordinate along that axis and split at the median. Splitting at the median keeps the number of points in both branches nearly equal, avoiding an unbalanced tree simply because the data was already ordered.
 
-Nếu số điểm không vượt leaf_size, tạo nút lá. Nếu mọi điểm có cùng tọa độ, cũng giữ chúng trong một lá vì chia tiếp không tạo ra phân hoạch không gian hữu ích.
+If the number of points does not exceed leaf_size, create a leaf node. If all points have the same coordinates, also keep them in a single leaf because further splitting does not produce a useful spatial partition.
 
-### 15.2. Cấu trúc nút
+### 15.2. Node Structure
 
 ~~~text
 KDNode
-  box          # AABB của toàn bộ điểm trong cây con
-  axis         # trục chia tại nút trong
-  split        # tọa độ chia
+  box          # AABB of all points in the subtree
+  axis         # splitting axis at internal node
+  split        # split coordinate
   left
   right
-  points       # chỉ có ở nút lá
+  points       # present only at leaf nodes
 ~~~
 
-Hộp bao ở nút cha chứa hộp bao của hai nút con. Đây là bất biến giúp thuật toán truy vấn an toàn khi cắt tỉa.
+The parent node's bounding box contains the bounding boxes of its two child nodes. This is the invariant that keeps the query algorithm safe when pruning.
 
-## 16. Cài đặt KD-tree trong Python
+## 16. Implementing the KD-Tree in Python
 
-Ví dụ dưới đây là chỉ mục tĩnh cho điểm số thực d chiều. Mỗi điểm được chuẩn hóa thành tuple float; các điểm trùng tọa độ vẫn được giữ thành nhiều phần tử.
+The example below is a static index for d-dimensional real-valued points. Each point is normalized into a float tuple; points with duplicate coordinates are still kept as separate elements.
 
 ~~~python
 class KDNode:
@@ -595,13 +595,13 @@ class KDNode:
 class KDTree:
     def __init__(self, points, leaf_size=8):
         if type(leaf_size) is not int or leaf_size < 1:
-            raise ValueError("leaf_size phải là số nguyên dương")
+            raise ValueError("leaf_size must be a positive integer")
 
         normalized = [coordinates(point) for point in points]
         if normalized:
             dimensions = len(normalized[0])
             if any(len(point) != dimensions for point in normalized):
-                raise ValueError("các điểm phải cùng số chiều")
+                raise ValueError("points must have the same number of dimensions")
         else:
             dimensions = None
 
@@ -637,11 +637,11 @@ class KDTree:
 
     def range_query(self, query_box):
         if not isinstance(query_box, Box):
-            raise TypeError("query_box phải là Box")
+            raise TypeError("query_box must be a Box")
         if self.root is None:
             return []
         if query_box.dimensions != self.dimensions:
-            raise ValueError("số chiều không khớp")
+            raise ValueError("dimension mismatch")
 
         result = []
 
@@ -667,7 +667,7 @@ class KDTree:
 
         query_point = coordinates(query_point)
         if len(query_point) != self.dimensions:
-            raise ValueError("số chiều không khớp")
+            raise ValueError("dimension mismatch")
 
         best_point = None
         best_distance_squared = math.inf
@@ -711,22 +711,22 @@ class KDTree:
         return best_point, math.sqrt(best_distance_squared)
 ~~~
 
-### 16.1. Vì sao lưu hộp ở mỗi nút?
+### 16.1. Why Store a Box at Every Node?
 
-Range query có thể kiểm tra hộp truy vấn với hộp nút trước khi đi sâu. Nearest query có thể tính cận dưới tới hộp nút mà không cần xem từng điểm trong cây con.
+A range query can check the query box against the node box before going deeper. A nearest query can compute a lower bound to the node box without inspecting every point in the subtree.
 
-Nếu hộp không giao vùng truy vấn hoặc cận dưới khoảng cách đã lớn hơn kết quả tốt nhất, ta loại được cả nhóm bằng một phép kiểm tra O(d).
+If the box does not intersect the query region or its distance lower bound is already greater than the best result, we eliminate the entire group with a single O(d) check.
 
-### 16.2. Nút lá và leaf_size
+### 16.2. Leaf Nodes and leaf_size
 
-leaf_size điều khiển số điểm tối đa trong một lá, ngoại trừ trường hợp mọi điểm trùng tọa độ thì lá có thể lớn hơn ngưỡng để tránh chia vô ích.
+leaf_size controls the maximum number of points in a leaf, except when all points share identical coordinates, in which case a leaf may exceed the threshold to avoid pointless splitting.
 
-- Lá nhỏ: hộp bao chi tiết hơn, có thể cắt tỉa tốt hơn nhưng cây có nhiều nút.
-- Lá lớn: cây ít nút hơn, nhưng mỗi truy vấn phải kiểm tra nhiều điểm hơn trong lá.
+- Small leaves: tighter bounding boxes, potentially better pruning, but the tree has more nodes.
+- Large leaves: fewer nodes in the tree, but each query must check more points inside a leaf.
 
-Không có leaf_size tốt nhất cho mọi phân phối dữ liệu; cần đo trên workload thực tế.
+There is no single best leaf_size for every data distribution; it must be measured on the actual workload.
 
-## 17. Ví dụ range query và nearest neighbor
+## 17. Range Query and Nearest-Neighbor Examples
 
 ~~~python
 points = [
@@ -754,11 +754,11 @@ assert nearest_point == (5.0, 4.0)
 assert math.isclose(distance, math.sqrt(2))
 ~~~
 
-Điểm (5,4) và (7,2) cùng cách (6,3) một khoảng sqrt(2). Cài đặt dùng quy tắc tie-break từ điển trên tuple tọa độ, nên chọn (5,4).
+Points (5,4) and (7,2) are both at distance sqrt(2) from (6,3). The implementation uses lexicographical tie-breaking on the coordinate tuple, so (5,4) is selected.
 
-Thứ tự các điểm trong kết quả range query phụ thuộc thứ tự duyệt cây; nếu API cần thứ tự xác định, hãy sort kết quả theo khóa hoặc ID ở bước cuối.
+The order of points in a range query result depends on the tree traversal order; if the API requires deterministic ordering, sort the result by key or ID at the final step.
 
-### 17.1. Chỉ mục rỗng
+### 17.1. Empty Index
 
 ~~~python
 empty_index = KDTree([])
@@ -767,11 +767,11 @@ assert empty_index.range_query(Box((0, 0), (1, 1))) == []
 assert empty_index.nearest((0, 0)) is None
 ~~~
 
-Với chỉ mục rỗng, không có số chiều để kiểm tra truy vấn; ví dụ trả kết quả rỗng/None mà không cần biết chiều của truy vấn.
+For an empty index, there is no dimension to validate the query against; the example returns an empty result/None without needing to know the query's dimensionality.
 
-### 17.2. Đối chiếu với brute force
+### 17.2. Cross-Checking Against Brute Force
 
-Trong kiểm thử, brute force là oracle đơn giản để đối chiếu kết quả chỉ mục:
+In testing, brute force is a simple oracle to verify index results:
 
 ~~~python
 expected_range = [
@@ -791,11 +791,11 @@ assert nearest_point == expected_nearest
 assert index.validate()
 ~~~
 
-Brute force chỉ dùng để kiểm thử hoặc cho tập dữ liệu nhỏ; nó không phải cách truy vấn mà chỉ mục đang tối ưu.
+Brute force is only for testing or small datasets; it is not the query method the index is optimizing.
 
-### 17.3. Kiểm tra bất biến của KD-tree
+### 17.3. Validating KD-Tree Invariants
 
-Thêm phương thức sau vào class KDTree:
+Add the following method to the KDTree class:
 
 ~~~python
     def validate(self):
@@ -805,25 +805,25 @@ Thêm phương thức sau vào class KDTree:
         def inspect(node):
             if node.is_leaf:
                 if not node.points:
-                    raise AssertionError("nút lá không có điểm")
+                    raise AssertionError("leaf node has no points")
                 exact_box = Box.from_points(node.points)
                 if (
                     node.box.lower != exact_box.lower
                     or node.box.upper != exact_box.upper
                 ):
-                    raise AssertionError("hộp lá không khớp các điểm")
+                    raise AssertionError("leaf box does not match points")
                 return
 
             if node.left is None or node.right is None:
-                raise AssertionError("nút trong phải có hai con")
+                raise AssertionError("internal node must have two children")
             if not node.box.contains_box(node.left.box):
-                raise AssertionError("hộp cha không chứa hộp trái")
+                raise AssertionError("parent box does not contain left box")
             if not node.box.contains_box(node.right.box):
-                raise AssertionError("hộp cha không chứa hộp phải")
+                raise AssertionError("parent box does not contain right box")
             if node.left.box.upper[node.axis] > node.split:
-                raise AssertionError("điểm nhánh trái vượt mặt phẳng chia")
+                raise AssertionError("left branch point exceeds split plane")
             if node.right.box.lower[node.axis] < node.split:
-                raise AssertionError("điểm nhánh phải nằm trước mặt phẳng chia")
+                raise AssertionError("right branch point precedes split plane")
 
             inspect(node.left)
             inspect(node.right)
@@ -832,15 +832,15 @@ Thêm phương thức sau vào class KDTree:
         return True
 ~~~
 
-Validator kiểm tra hộp lá khớp các điểm, hộp cha chứa hộp con và hai nhánh tôn trọng mặt phẳng chia. Nó duyệt mọi nút nên tốn O(n) thời gian và chỉ nên dùng trong test/debug.
+The validator checks that leaf boxes match their points, parent boxes contain child boxes, and both branches respect the split plane. It traverses every node so it takes O(n) time and should only be used in tests/debugging.
 
-## 18. Cách range query cắt tỉa nhánh
+## 18. How Range Query Prunes Branches
 
-Giả sử gốc có hộp bao N chứa toàn bộ điểm trong cây. Truy vấn Q:
+Suppose the root has bounding box N covering all points in the tree. Query Q:
 
-1. Nếu N không giao Q, trả về ngay.
-2. Nếu N giao Q và là nút trong, xét hai nút con.
-3. Nếu N giao Q và là nút lá, kiểm tra từng điểm trong lá.
+1. If N does not intersect Q, return immediately.
+2. If N intersects Q and is an internal node, examine both child nodes.
+3. If N intersects Q and is a leaf node, check each point in the leaf.
 
 ~~~text
                  Root box
@@ -849,193 +849,193 @@ Giả sử gốc có hộp bao N chứa toàn bộ điểm trong cây. Truy vấ
            /   \          /   \
          leaf  leaf     leaf  leaf
 
-Query box chỉ giao Right box
-=> bỏ toàn bộ Left box
-=> chỉ xét các lá bên phải có hộp giao query
+Query box only intersects Right box
+=> skip entire Left box
+=> only examine leaves on the right whose box intersects query
 ~~~
 
-Hộp bao của nút là cận bao ngoài. Nếu không giao Q thì chắc chắn không có điểm con nào thuộc Q. Nếu có giao Q thì chưa chắc có điểm nào thuộc Q; cần đi sâu hoặc kiểm tra điểm.
+A node's bounding box is an outer bound. If it does not intersect Q, it is guaranteed that no descendant point lies in Q. If it does intersect Q, it is not yet guaranteed that any point lies in Q; we must descend further or check points.
 
-## 19. Cách nearest-neighbor cắt tỉa nhánh
+## 19. How Nearest-Neighbor Prunes Branches
 
-Giả sử đã tìm được ứng viên tốt nhất cách q một khoảng bình phương D. Với nút có hộp bao B:
+Suppose the best candidate found so far is at squared distance D from q. For a node with bounding box B:
 
 \[
 LB^2=dist^2(q,B).
 \]
 
-Nếu LB² > D, mọi điểm trong B đều cách q xa hơn ứng viên tốt nhất; có thể bỏ qua nút.
+If LB² > D, every point in B is farther from q than the best candidate; the node can be skipped.
 
-Nếu LB² ≤ D, nút vẫn có thể chứa điểm tốt hơn hoặc đồng hạng; cần xét tiếp.
+If LB² ≤ D, the node may still contain a better or tied point; it must be examined further.
 
-### 19.1. Vì sao thăm con gần hơn trước?
+### 19.1. Why Visit the Closer Child First?
 
-Thăm hộp có cận dưới nhỏ hơn trước thường giúp tìm ứng viên tốt sớm. D càng nhỏ thì càng nhiều hộp ở xa có thể bị cắt tỉa.
+Visiting the box with the smaller lower bound first often helps find a good candidate early. The smaller D becomes, the more distant boxes can be pruned.
 
-Đây là heuristic cải thiện hiệu năng; tính đúng đắn đến từ cận dưới của hộp và điều kiện prune an toàn, không phụ thuộc vào việc chọn nhánh gần trước.
+This is a performance-improving heuristic; correctness comes from the box lower bound and the safe pruning condition, not from choosing the closer branch first.
 
-## 20. Độ phức tạp và giới hạn của chỉ mục không gian
+## 20. Complexity and Limitations of Spatial Indexes
 
-Gọi:
+Let:
 
-- n: số điểm.
-- d: số chiều.
-- k: số điểm được trả về.
-- v: số nút chỉ mục được thăm trong truy vấn.
+- n: number of points.
+- d: number of dimensions.
+- k: number of returned points.
+- v: number of index nodes visited during a query.
 
-### 20.1. Xây KD-tree
+### 20.1. Building a KD-Tree
 
-Cài đặt ở bài này sort điểm tại mỗi mức đệ quy để chia median. Với d cố định:
+The implementation in this lesson sorts points at each recursive level to split at the median. For fixed d:
 
 \[
 T_{build}=O(n\log^2 n).
 \]
 
-Mỗi mức xử lý tổng cộng O(n log n) do sắp xếp các nhóm; cây có O(log n) mức khi chia cân bằng. Các phép tạo hộp tốn thêm O(d n log n), nằm trong cận trên khi d cố định.
+Each level processes O(n log n) total work from sorting groups; the tree has O(log n) levels when split evenly. Creating boxes takes an additional O(d n log n), which is absorbed into the upper bound for fixed d.
 
-Có thể giảm chi phí xây bằng selection tuyến tính kỳ vọng hoặc duy trì danh sách đã sắp theo từng trục, nhưng đổi lại thuật toán phức tạp hơn.
+Build cost can be reduced using expected linear-time selection or maintaining pre-sorted lists along each axis, at the expense of a more complex algorithm.
 
-### 20.2. Range query
+### 20.2. Range Query
 
-Chi phí phụ thuộc số nút và số điểm thực sự được xét:
+Cost depends on the number of nodes and points actually examined:
 
 \[
 O(dv+d\,c),
 \]
 
-trong đó c là số điểm nằm trong các lá đã thăm. Cận trên vẫn O(nd) nếu hộp bao không cắt tỉa được.
+where c is the number of points in the visited leaves. The upper bound remains O(nd) if bounding boxes fail to prune.
 
-Không nên khẳng định range query luôn O(log n + k). Với dữ liệu phân bố bất lợi hoặc hộp truy vấn lớn, KD-tree có thể phải thăm gần như toàn bộ cây.
+One should not claim that range queries are always O(log n + k). With unfavorable data distributions or large query boxes, a KD-tree may have to visit almost the entire tree.
 
-### 20.3. Nearest neighbor
+### 20.3. Nearest Neighbor
 
-Nearest-neighbor query có thể nhanh hơn brute force đáng kể khi hộp bao cắt tỉa tốt. Tuy nhiên, trường hợp xấu nhất vẫn O(nd), vì thuật toán có thể phải kiểm tra mọi điểm.
+Nearest-neighbor queries can be significantly faster than brute force when bounding boxes prune well. However, the worst case remains O(nd), as the algorithm may have to check every point.
 
-### 20.4. Bộ nhớ
+### 20.4. Memory
 
-Mỗi điểm được lưu trong một lá. Các nút chỉ mục lưu hộp bao có d cặp min/max, cùng liên kết và metadata chia. Với leaf_size cố định và d cố định, tổng bộ nhớ là O(nd) tọa độ cộng O(n) nút; có thể viết gọn O(nd+n).
+Each point is stored in a leaf. Index nodes store a bounding box with d min/max pairs, along with links and split metadata. With fixed leaf_size and fixed d, total memory is O(nd) coordinates plus O(n) nodes; this can be written concisely as O(nd+n).
 
-## 21. Lời nguyền số chiều (curse of dimensionality)
+## 21. Curse of Dimensionality
 
-KD-tree thường hiệu quả nhất ở số chiều thấp hoặc vừa. Khi d tăng:
+KD-trees are typically most effective in low or moderate dimensions. As d increases:
 
-- Chi phí kiểm tra hộp tăng theo d.
-- Hộp bao của nhiều nhóm có thể giao vùng truy vấn.
-- Cận dưới khoảng cách tới hộp có thể kém chặt.
-- Nhiều nhánh không thể bị cắt tỉa, khiến truy vấn gần với brute force.
+- Box checks increase in cost with d.
+- Bounding boxes of many groups may intersect the query region.
+- Distance lower bounds to boxes may become loose.
+- Many branches cannot be pruned, making queries approach brute force.
 
-Đây là một biểu hiện của **curse of dimensionality**: không gian nhiều chiều trở nên thưa theo trực giác hình học, và các chỉ mục dựa trên phân vùng không gian khó loại bỏ ứng viên.
+This is a manifestation of the **curse of dimensionality**: high-dimensional space becomes sparse relative to geometric intuition, and space-partitioning indexes struggle to eliminate candidates.
 
-Nếu d cao, cân nhắc:
+When d is high, consider:
 
-- Giảm chiều bằng PCA hoặc embedding phù hợp.
-- Dùng approximate nearest neighbor (ANN) nếu chấp nhận kết quả gần đúng.
-- Dùng vector index chuyên dụng theo metric và workload.
-- So sánh với brute force được tối ưu bằng vectorization.
+- Reducing dimensionality with PCA or an appropriate embedding.
+- Using approximate nearest neighbor (ANN) if approximate results are acceptable.
+- Using a specialized vector index suited to the metric and workload.
+- Comparing against brute force optimized with vectorization.
 
-Luôn đo recall, latency và bộ nhớ trên dữ liệu thật trước khi chọn.
+Always measure recall, latency, and memory on real data before choosing.
 
-## 22. Hộp bao của hình học và lọc hai giai đoạn
+## 22. Geometry Bounding Boxes and Two-Phase Filtering
 
-Với đối tượng phức tạp như polygon, một truy vấn không gian thường có hai giai đoạn:
+For complex objects such as polygons, a spatial query typically has two phases:
 
-1. **Filter:** dùng AABB để lấy các đối tượng có hộp bao giao vùng truy vấn.
-2. **Refine:** kiểm tra hình học chính xác trên tập ứng viên.
+1. **Filter:** use AABBs to retrieve objects whose bounding boxes intersect the query region.
+2. **Refine:** perform exact geometric checks on the candidate set.
 
-Ví dụ, hai polygon có hộp bao giao nhau nhưng phần polygon thật có thể không chạm nhau. AABB giúp không bỏ sót kết quả, nhưng có thể trả về false positive.
+For example, two polygons may have intersecting bounding boxes while the actual polygons do not touch. AABBs prevent missing results, but can return false positives.
 
-Với truy vấn điểm trong hộp, bước filter chính là phép kiểm tra chính xác. Với giao polygon, containment đường hoặc khoảng cách tới hình, cần phép hình học tương ứng ở bước refine.
+For point-in-box queries, the filter step is the exact check. For polygon intersection, line containment, or distance to a shape, the corresponding geometric predicate is needed in the refine step.
 
-### 22.1. Hộp bao lỏng và hộp bao chặt
+### 22.1. Tight and Loose Bounding Boxes
 
-Hộp bao chặt (tight bounding box) vừa khít các tọa độ min/max. Hộp bao lỏng (loose bounding box) lớn hơn để hỗ trợ cập nhật hoặc nhóm các đối tượng chuyển động.
+A tight bounding box fits the min/max coordinates snugly. A loose bounding box is larger to support updates or group moving objects.
 
-Hộp bao lỏng vẫn an toàn nếu luôn chứa toàn bộ đối tượng, nhưng thường làm tăng số ứng viên và giảm hiệu quả cắt tỉa.
+A loose bounding box remains safe as long as it always contains the entire object, though it usually increases candidate counts and reduces pruning effectiveness.
 
-## 23. Hệ tọa độ, metric và dữ liệu thực tế
+## 23. Coordinate Systems, Metrics, and Real-World Data
 
-Trước khi xây chỉ mục, xác định:
+Before building an index, specify:
 
-- Hệ tọa độ và thứ tự trục.
-- Đơn vị đo của từng chiều.
-- Phép biến đổi hoặc chuẩn hóa dữ liệu.
-- Metric dùng cho nearest-neighbor.
-- Quy ước biên đóng/nửa mở.
-- Cách xử lý dữ liệu thiếu và giá trị không hữu hạn.
+- Coordinate system and axis order.
+- Units of measurement for each dimension.
+- Data transformations or normalization.
+- Metric used for nearest-neighbor search.
+- Closed or half-open boundary convention.
+- How missing data and non-finite values are handled.
 
-### 23.1. Dữ liệu địa lý
+### 23.1. Geographic Data
 
-Latitude/longitude thường biểu diễn góc, không phải tọa độ phẳng theo mét. Một hộp kinh/vĩ độ gần cực hoặc băng qua kinh tuyến 180 độ cần quy tắc riêng; không nên áp dụng trực tiếp công thức Euclid phẳng mà không xét hệ tọa độ.
+Latitude/longitude typically represent angles, not planar coordinates in meters. A longitude/latitude box near the poles or crossing the 180-degree meridian requires special rules; flat Euclidean formulas should not be applied directly without considering the coordinate system.
 
-### 23.2. Dữ liệu có thang đo khác nhau
+### 23.2. Data with Different Scales
 
-Giả sử chiều thứ nhất nằm trong [0, 1] còn chiều thứ hai nằm trong [0, 1.000.000]. Khoảng cách Euclid sẽ bị chiều thứ hai chi phối. Nếu cả hai chiều quan trọng như nhau, cần chuẩn hóa trước khi index và truy vấn.
+Suppose the first dimension lies in [0, 1] while the second lies in [0, 1,000,000]. Euclidean distance will be dominated by the second dimension. If both dimensions are equally important, normalize before indexing and querying.
 
-### 23.3. Cập nhật dữ liệu
+### 23.3. Data Updates
 
-KD-tree trong bài là chỉ mục tĩnh: dữ liệu được chia khi xây cây. Nếu điểm thay đổi liên tục, hộp bao và vị trí phân hoạch có thể không còn phù hợp.
+The KD-tree in this lesson is a static index: data is partitioned when the tree is built. If points change continuously, bounding boxes and split positions may become outdated.
 
-Các lựa chọn:
+Options include:
 
-- Xây lại chỉ mục theo batch.
-- Dùng cấu trúc hỗ trợ insert/delete như một số biến thể R-tree.
-- Giữ buffer cho dữ liệu mới và định kỳ merge/rebuild.
+- Rebuilding the index in batches.
+- Using a structure that supports insert/delete, such as certain R-tree variants.
+- Keeping a buffer for new data and periodically merging/rebuilding.
 
-Không sửa tọa độ của điểm trong cây mà không cập nhật lại các hộp bao liên quan.
+Never modify a point's coordinates inside the tree without updating the relevant bounding boxes.
 
-## 24. So sánh brute force, grid, KD-tree và R-tree
+## 24. Comparing Brute Force, Grid, KD-Tree, and R-Tree
 
-| Cấu trúc | Điểm mạnh | Hạn chế |
+| Structure | Strengths | Limitations |
 | --- | --- | --- |
-| Brute force | Đơn giản, không tốn chi phí build index | Mỗi truy vấn xét O(n) điểm |
-| Uniform grid | Truy vấn cục bộ nhanh khi phân bố đều | Nhạy với kích thước ô và mật độ không đều |
-| KD-tree | Tốt cho điểm nhiều chiều thấp, range/nearest query | Worst-case O(n), giảm hiệu quả khi d cao |
-| R-tree | Hợp với hình học có extent và truy vấn giao nhau | Hộp có thể chồng lấn, truy vấn có thể thăm nhiều nhánh |
-| Quadtree/Octree | Chia không gian phân cấp trực quan | Có thể sâu/lệch nếu phân bố hoặc quy tắc chia bất lợi |
+| Brute force | Simple, no index build cost | Examines O(n) points per query |
+| Uniform grid | Fast local queries under uniform distribution | Sensitive to cell size and non-uniform density |
+| KD-tree | Good for low-dimensional points, range/nearest queries | Worst-case O(n), effectiveness degrades at high d |
+| R-tree | Suited to geometry with extent and intersection queries | Boxes may overlap, queries may visit many branches |
+| Quadtree/Octree | Intuitive hierarchical space partitioning | Can become deep/skewed under unfavorable distributions or split rules |
 
-Không có cấu trúc nào tốt nhất cho mọi loại dữ liệu. Hãy chọn theo kiểu đối tượng (điểm hay hình học), số chiều, tần suất cập nhật và loại truy vấn.
+No single structure is best for every data type. Choose based on object type (points vs. geometry), dimensionality, update frequency, and query types.
 
-## 25. Các lỗi thường gặp
+## 25. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Đảo thứ tự trục khi xây và truy vấn | Kết quả vùng sai | Ghi rõ schema tọa độ |
-| Trộn điểm khác số chiều | Phép so sánh không hợp lệ | Kiểm tra dimension ở đầu vào |
-| Không thống nhất biên đóng/nửa mở | Bỏ sót hoặc trả trùng điểm trên biên | Chọn một quy ước cho toàn hệ thống |
-| Kiểm tra giao hộp chỉ trên một chiều | Có thể báo giao sai | Phải kiểm tra tất cả d chiều |
-| Xem AABB giao nhau là hai polygon giao nhau | False positive | Thêm bước kiểm tra hình học chính xác |
-| Không cập nhật hộp bao sau khi đổi điểm | Pruning có thể loại nhầm kết quả | Cập nhật/rebuild chỉ mục |
-| Dùng Euclid trực tiếp cho latitude/longitude | Khoảng cách sai về địa lý | Dùng projection hoặc metric địa cầu |
-| Không chuẩn hóa chiều khác đơn vị | Một chiều lấn át các chiều khác | Chuẩn hóa hoặc đặt trọng số |
-| Prune khi lower bound bằng best distance | Có thể bỏ sót điểm đồng hạng | Chỉ prune theo quy tắc tie-break đã chứng minh |
-| Cho rằng KD-tree luôn O(log n) | Đánh giá quá cao hiệu năng | Nêu expected/practical và worst-case O(n) |
-| Dùng KD-tree ở số chiều quá cao mà không đo | Hầu như không cắt tỉa | Benchmark và cân nhắc ANN/vector index |
-| Bỏ qua điểm trùng tọa độ | Mất bản ghi khác nhau | Lưu ID hoặc giữ nhiều điểm trong lá |
+| Swapping axis order between build and query | Wrong region results | Document coordinate schema explicitly |
+| Mixing points with different dimensions | Invalid comparisons | Validate dimension at input |
+| Inconsistent closed/half-open boundary rules | Missing or duplicate boundary points | Pick one convention system-wide |
+| Checking box intersection on only one dimension | False intersection results | Must check all d dimensions |
+| Treating intersecting AABBs as intersecting polygons | False positives | Add exact geometric refinement step |
+| Not updating bounding boxes after changing points | Pruning may drop valid results | Update/rebuild the index |
+| Using Euclidean directly on latitude/longitude | Geographically inaccurate distances | Use projection or spherical metric |
+| Not normalizing dimensions with different units | One dimension dominates the others | Normalize or weight dimensions |
+| Pruning when lower bound equals best distance | May miss tied points | Prune only according to a proven tie-break rule |
+| Assuming KD-tree is always O(log n) | Overestimating performance | State expected/practical and worst-case O(n) |
+| Using KD-tree at very high dimensions without measuring | Almost no pruning | Benchmark and consider ANN/vector indexes |
+| Ignoring duplicate coordinates | Loss of distinct records | Store IDs or keep multiple points in leaves |
 
-## 26. Mini project: tìm địa điểm trong vùng và điểm gần nhất
+## 26. Mini Project: Finding Places in a Region and Nearest Place
 
-**Bối cảnh:** Một ứng dụng bản đồ lưu tọa độ các điểm dịch vụ trong mặt phẳng đã chiếu. Người dùng có thể chọn một vùng trên bản đồ để liệt kê điểm dịch vụ bên trong và tìm điểm gần vị trí hiện tại nhất.
+**Context:** A map application stores coordinates of service locations in a projected plane. Users can select a region on the map to list service locations inside it and find the place closest to their current position.
 
-### 26.1. Yêu cầu
+### 26.1. Requirements
 
-- Mỗi địa điểm có ID, tên và tọa độ 2D.
-- Xây KD-tree từ tọa độ.
-- Nhận AABB do người dùng chọn.
-- Trả mọi điểm nằm trong AABB.
-- Trả địa điểm gần một điểm truy vấn nhất.
-- Xử lý điểm trùng tọa độ.
-- Nêu rõ hệ tọa độ và đơn vị.
+- Each place has an ID, name, and 2D coordinates.
+- Build a KD-tree from the coordinates.
+- Accept an AABB selected by the user.
+- Return all points inside the AABB.
+- Return the place closest to a query point.
+- Handle duplicate coordinates.
+- Clearly state the coordinate system and units.
 
-### 26.2. Bất biến
+### 26.2. Invariants
 
-- Tất cả điểm có cùng số chiều.
-- Hộp của mỗi nút chứa mọi điểm thuộc cây con.
-- Hộp con nằm trong hộp cha.
-- Range query chỉ loại một nút khi hộp nút không giao hộp truy vấn.
-- Nearest query chỉ loại một nút khi cận dưới lớn hơn best distance theo quy tắc tie-break.
-- Mỗi bản ghi địa điểm được giữ, kể cả khi hai địa điểm cùng tọa độ.
+- All points have the same dimensionality.
+- Every node's box contains all points in its subtree.
+- Child boxes lie within the parent box.
+- Range queries only skip a node when the node's box does not intersect the query box.
+- Nearest queries only skip a node when the lower bound is greater than the best distance under the tie-breaking rule.
+- Every place record is preserved, even when two places share the same coordinates.
 
-### 26.3. Dữ liệu thử
+### 26.3. Test Data
 
 ~~~python
 places = [
@@ -1051,7 +1051,7 @@ for place_id, point in places:
     coordinate = tuple(float(value) for value in point)
     ids_by_point.setdefault(coordinate, []).append(place_id)
 
-# Gộp tọa độ trùng trong index; map phụ vẫn giữ mọi ID bản ghi.
+# Merge duplicate coordinates in the index; auxiliary map still keeps all record IDs.
 place_index = KDTree(ids_by_point.keys(), leaf_size=2)
 map_window = Box((106.695, 10.768), (106.708, 10.778))
 
@@ -1070,166 +1070,166 @@ assert set(nearest_ids) == {"p-01", "p-05"}
 assert place_index.validate()
 ~~~
 
-Ví dụ tọa độ chỉ minh họa cách dùng AABB trên mặt phẳng số. Một hệ thống địa lý thực tế cần xác định CRS, phép chiếu và metric khoảng cách phù hợp trước khi dùng chỉ mục.
+The coordinate example only illustrates how to use AABBs on a numeric plane. A real geographic system must specify the CRS, projection, and appropriate distance metric before indexing.
 
-### 26.4. Tiêu chí hoàn thành
+### 26.4. Completion Criteria
 
-Project đạt yêu cầu khi range query không bỏ sót điểm trong hộp, nearest trả về điểm gần nhất theo metric đã chọn, các điểm trùng vẫn được giữ, và báo cáo nêu rõ độ phức tạp tốt/xấu nhất cùng giới hạn theo số chiều.
+The project meets requirements when range queries do not miss points inside the box, nearest returns the closest point under the chosen metric, duplicate points are preserved, and the report clearly states best/worst-case complexities along with dimensionality limits.
 
-## 27. Bài tập tự luyện và gợi ý
+## 27. Practice Exercises and Hints
 
-### Bài 1 — Điểm 3D
+### Exercise 1 — 3D Point
 
-Điểm (2, 5, 7) có bao nhiêu chiều?
+How many dimensions does the point (2, 5, 7) have?
 
-**Gợi ý:** 3 chiều.
+**Hint:** 3 dimensions.
 
-### Bài 2 — Hộp bao
+### Exercise 2 — Bounding Box
 
-Với hai điểm (1, 4) và (6, 2), AABB nhỏ nhất có lower và upper là gì?
+For two points (1, 4) and (6, 2), what are lower and upper of the smallest AABB?
 
-**Gợi ý:** lower = (1, 2), upper = (6, 4).
+**Hint:** lower = (1, 2), upper = (6, 4).
 
-### Bài 3 — Kiểm tra điểm
+### Exercise 3 — Point Check
 
-Điểm (3, 8) có thuộc hộp [(2, 2), (7, 8)] theo quy ước đóng không?
+Does point (3, 8) belong to box [(2, 2), (7, 8)] under the closed convention?
 
-**Gợi ý:** Có, điểm nằm trên biên trên theo chiều y.
+**Hint:** Yes, the point lies on the upper boundary along the y dimension.
 
-### Bài 4 — Giao hộp
+### Exercise 4 — Box Intersection
 
-Hai hộp [1,4] và [4,7] có giao nhau theo quy ước đóng không?
+Do the two boxes [1,4] and [4,7] intersect under the closed convention?
 
-**Gợi ý:** Có, chúng chạm tại 4.
+**Hint:** Yes, they touch at 4.
 
-### Bài 5 — Không giao nhau
+### Exercise 5 — Disjoint Boxes
 
-Nếu hai hộp tách nhau trên một chiều nhưng chồng lấn ở các chiều còn lại, chúng có giao nhau không?
+If two boxes are separated along one dimension but overlap along the remaining dimensions, do they intersect?
 
-**Gợi ý:** Không; chỉ cần một chiều tách rời.
+**Hint:** No; separation along a single dimension is enough.
 
-### Bài 6 — Hộp chứa hộp
+### Exercise 6 — Box Containment
 
-Điều kiện để A chứa B trong d chiều là gì?
+What is the condition for A to contain B in d dimensions?
 
-**Gợi ý:** Mỗi lower của A không lớn hơn lower của B và upper của B không lớn hơn upper của A.
+**Hint:** Each lower of A is less than or equal to the corresponding lower of B, and each upper of B is less than or equal to the corresponding upper of A.
 
-### Bài 7 — Khoảng cách
+### Exercise 7 — Distance
 
-Khoảng cách Euclid giữa (1,2) và (4,6) là bao nhiêu?
+What is the Euclidean distance between (1,2) and (4,6)?
 
-**Gợi ý:** 5.
+**Hint:** 5.
 
-### Bài 8 — Bình phương khoảng cách
+### Exercise 8 — Squared Distance
 
-Vì sao nearest-neighbor có thể so sánh bình phương khoảng cách?
+Why can nearest-neighbor search compare squared distances?
 
-**Gợi ý:** Căn bậc hai đơn điệu tăng trên số không âm nên không đổi thứ tự.
+**Hint:** Square root is monotonically increasing on non-negative numbers, so it preserves order.
 
-### Bài 9 — Cận dưới tới hộp
+### Exercise 9 — Lower Bound to a Box
 
-q=(8,5), hộp có upper=(6,7) và q nằm ngoài theo chiều x. Bình phương khoảng cách tối thiểu là bao nhiêu?
+q=(8,5), the box has upper=(6,7), and q lies outside along the x dimension. What is the minimum squared distance?
 
-**Gợi ý:** (8−6)^2 = 4.
+**Hint:** (8−6)^2 = 4.
 
-### Bài 10 — Range query
+### Exercise 10 — Range Query
 
-Vì sao hộp nút không giao hộp truy vấn cho phép bỏ qua cả cây con?
+Why does a node box not intersecting the query box allow skipping the entire subtree?
 
-**Gợi ý:** Mọi điểm trong cây con đều nằm trong hộp nút; nếu hộp nút không giao query thì không điểm nào thuộc query.
+**Hint:** Every point in the subtree lies inside the node box; if the node box does not intersect the query, no point belongs to the query.
 
-### Bài 11 — False positive
+### Exercise 11 — False Positive
 
-Hai AABB giao nhau có chứng minh hai polygon bên trong giao nhau không?
+Does the intersection of two AABBs prove that the two polygons inside them intersect?
 
-**Gợi ý:** Không; cần bước refine bằng phép kiểm tra polygon chính xác.
+**Hint:** No; a refine step using an exact polygon check is required.
 
-### Bài 12 — KD-tree
+### Exercise 12 — KD-Tree
 
-Vì sao chia median thường giúp cây cân bằng hơn chia theo một giá trị cố định?
+Why does median splitting usually keep the tree more balanced than splitting at a fixed value?
 
-**Gợi ý:** Hai nhánh có số điểm gần bằng nhau.
+**Hint:** Both branches receive nearly equal numbers of points.
 
-### Bài 13 — Leaf size
+### Exercise 13 — Leaf Size
 
-Leaf size quá lớn ảnh hưởng thế nào?
+What is the effect of a leaf size that is too large?
 
-**Gợi ý:** Ít nút hơn nhưng phải kiểm tra nhiều điểm hơn trong mỗi lá.
+**Hint:** Fewer nodes, but more points must be checked inside each leaf.
 
-### Bài 14 — Nearest pruning
+### Exercise 14 — Nearest Pruning
 
-Khi nào có thể prune một nút trong nearest-neighbor?
+When can a node be pruned in nearest-neighbor search?
 
-**Gợi ý:** Khi cận dưới khoảng cách tới hộp lớn hơn best distance hiện tại.
+**Hint:** When the distance lower bound to the box is greater than the current best distance.
 
-### Bài 15 — Tie
+### Exercise 15 — Tie
 
-Nếu cận dưới bằng best distance, có thể bỏ qua nút không?
+If the lower bound equals the best distance, can the node be skipped?
 
-**Gợi ý:** Không nếu cần bảo toàn kết quả đồng hạng hoặc tie-break chưa loại trừ nút đó.
+**Hint:** No, if tied results must be preserved or tie-breaking has not ruled out that node.
 
-### Bài 16 — Worst-case
+### Exercise 16 — Worst-Case
 
-Range query trên KD-tree có thể tốn O(nd) trong trường hợp nào?
+In what situation can a range query on a KD-tree take O(nd)?
 
-**Gợi ý:** Khi hộp truy vấn giao nhiều hộp nút hoặc dữ liệu khiến pruning không hiệu quả.
+**Hint:** When the query box intersects many node boxes or the data renders pruning ineffective.
 
-### Bài 17 — Số chiều
+### Exercise 17 — Dimensionality
 
-Vì sao KD-tree thường kém hiệu quả khi số chiều tăng cao?
+Why does a KD-tree often become less effective when the number of dimensions grows high?
 
-**Gợi ý:** Hộp bao chồng lấn nhiều và cận dưới khoảng cách kém chặt, nên ít nhánh bị cắt.
+**Hint:** Bounding boxes overlap heavily and distance lower bounds become loose, so few branches are pruned.
 
-### Bài 18 — Đối tượng hình học
+### Exercise 18 — Geometric Objects
 
-Muốn truy vấn polygon giao một vùng, AABB dùng ở bước nào?
+When querying polygons intersecting a region, at which step is the AABB used?
 
-**Gợi ý:** Filter ứng viên; sau đó refine bằng phép giao polygon chính xác.
+**Hint:** Candidate filtering; then refine with an exact polygon intersection check.
 
-### Bài 19 — Dữ liệu địa lý
+### Exercise 19 — Geographic Data
 
-Vì sao không nên mặc định dùng Euclidean distance trực tiếp trên latitude/longitude?
+Why should you not default to using Euclidean distance directly on latitude/longitude?
 
-**Gợi ý:** Độ kinh/vĩ là góc, thang đo thay đổi theo vị trí; cần projection hoặc metric địa cầu.
+**Hint:** Latitude/longitude are angles whose scale varies with position; a projection or spherical metric is required.
 
-### Bài 20 — Cập nhật
+### Exercise 20 — Updates
 
-Nếu tọa độ điểm thay đổi sau khi xây KD-tree, cần làm gì?
+If a point's coordinates change after building a KD-tree, what must be done?
 
-**Gợi ý:** Cập nhật chỉ mục đúng cách hoặc rebuild; không để hộp bao cũ.
+**Hint:** Update the index properly or rebuild; do not leave stale bounding boxes.
 
-## 28. Checklist và tổng kết
+## 28. Checklist and Summary
 
-Trước khi xây chỉ mục không gian, hãy kiểm:
+Before building a spatial index, check:
 
-1. **Dimension:** mọi điểm và truy vấn có cùng số chiều?
-2. **Axis order:** thứ tự trục có nhất quán?
-3. **Units:** các chiều có đơn vị tương thích?
-4. **Bounds:** lower có luôn nhỏ hơn hoặc bằng upper?
-5. **Boundary:** dùng hộp đóng hay nửa mở?
-6. **Containment:** điểm thuộc hộp đã kiểm tra đủ mọi chiều?
-7. **Intersection:** hai hộp đã kiểm tra tách rời trên mọi chiều?
-8. **Union:** hộp cha có bao phủ tất cả hộp con?
-9. **Range query:** chỉ prune khi hộp nút không giao query?
-10. **Nearest:** cận dưới tới hộp có hợp lệ với metric?
-11. **Ties:** có quy tắc xử lý điểm đồng hạng?
-12. **Geometry:** có bước refine sau lọc AABB khi cần?
-13. **Duplicates:** có giữ các bản ghi trùng tọa độ?
-14. **Dimension curse:** đã benchmark trên số chiều thực tế?
-15. **Updates:** hộp bao có được cập nhật khi dữ liệu đổi?
-16. **Complexity:** có nêu rõ worst-case O(nd)?
+1. **Dimension:** do all points and queries have the same number of dimensions?
+2. **Axis order:** is the axis order consistent?
+3. **Units:** do the dimensions have compatible units?
+4. **Bounds:** is lower always less than or equal to upper?
+5. **Boundary:** are closed or half-open boxes used?
+6. **Containment:** does point-in-box check all dimensions?
+7. **Intersection:** do two boxes check separation across all dimensions?
+8. **Union:** does the parent box cover all child boxes?
+9. **Range query:** do you prune only when the node box does not intersect the query?
+10. **Nearest:** is the lower bound to the box valid for the metric?
+11. **Ties:** is there a rule for handling tied points?
+12. **Geometry:** is there a refine step after AABB filtering when needed?
+13. **Duplicates:** are records with duplicate coordinates preserved?
+14. **Dimension curse:** have you benchmarked on the actual dimensionality?
+15. **Updates:** are bounding boxes updated when data changes?
+16. **Complexity:** is the worst-case O(nd) stated clearly?
 
-### Những điểm cần nhớ
+### Key Takeaways
 
-- Điểm d chiều là một bộ có thứ tự gồm d tọa độ.
-- AABB được xác định bởi vector lower và upper.
-- Điểm thuộc hộp khi mọi tọa độ đều nằm trong khoảng tương ứng.
-- Hai hộp giao nhau khi các khoảng chiếu giao nhau trên mọi chiều.
-- Khoảng cách tối thiểu từ điểm tới hộp là cận dưới để prune nearest-neighbor.
-- Range query bỏ qua cây con nếu hộp bao không giao hộp truy vấn.
-- AABB của hình học thường chỉ lọc ứng viên; cần refine để xác nhận quan hệ hình học chính xác.
-- KD-tree dùng hộp bao để tăng tốc truy vấn điểm ở số chiều thấp, nhưng worst-case vẫn O(n).
-- Số chiều cao có thể làm giảm hiệu quả cắt tỉa.
-- Hệ tọa độ, metric, đơn vị và quy ước biên phải nhất quán.
+- A d-dimensional point is an ordered tuple of d coordinates.
+- An AABB is defined by lower and upper vectors.
+- A point lies inside a box when all coordinates lie within their corresponding intervals.
+- Two boxes intersect when their projected intervals intersect along every dimension.
+- The minimum distance from a point to a box is a lower bound for pruning nearest-neighbor queries.
+- A range query skips a subtree if its bounding box does not intersect the query box.
+- AABBs of geometries typically only filter candidates; refinement is needed to confirm exact geometric relationships.
+- A KD-tree uses bounding boxes to speed up point queries in low dimensions, but its worst case remains O(n).
+- High dimensionality can reduce pruning effectiveness.
+- Coordinate systems, metrics, units, and boundary conventions must be consistent.
 
-**Kết luận:** Điểm và hộp bao là nền tảng của chỉ mục không gian. Hộp bao tóm tắt phạm vi của một điểm, nhóm điểm hoặc đối tượng hình học bằng min/max theo từng chiều. Các phép kiểm tra containment, intersection và khoảng cách tới hộp cho phép range query và nearest-neighbor loại bỏ sớm những vùng không thể chứa kết quả. KD-tree minh họa cách lưu AABB ở mỗi nút để cắt tỉa truy vấn; hiệu quả thực tế phụ thuộc phân bố dữ liệu và số chiều, còn trường hợp xấu nhất vẫn có thể phải xét mọi điểm.
+**Conclusion:** Points and bounding boxes are the foundation of spatial indexes. A bounding box summarizes the extent of a point, group of points, or geometric object via per-dimension min/max values. Containment, intersection, and point-to-box distance checks enable range and nearest-neighbor queries to eliminate regions that cannot contain results early. A KD-tree illustrates how storing an AABB at each node supports query pruning; practical performance depends on data distribution and dimensionality, while the worst case may still require examining every point.

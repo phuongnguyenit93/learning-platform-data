@@ -1,28 +1,28 @@
-# Timeout nhàn rỗi và phát hiện kết nối không còn hoạt động
+# Idle Timeouts and Dead Connection Detection
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-WebSocket tạo một kênh giao tiếp hai chiều, tồn tại lâu hơn một HTTP request thông thường. Sau HTTP Upgrade, Tomcat giữ kết nối để client và server gửi các WebSocket frame bất cứ lúc nào. Nếu điện thoại mất mạng, browser bị treo, proxy thu hồi kết nối hoặc một node Tomcat bị restart, cả hai bên có thể không biết ngay kết nối đã không còn sử dụng được.
+WebSocket creates a bidirectional communication channel that outlives a typical HTTP request. After HTTP Upgrade, Tomcat holds the connection open so client and server can send WebSocket frames at any time. If a phone loses connectivity, a browser hangs, a proxy reclaims the connection, or a Tomcat node restarts, both sides might not immediately realize the connection is no longer usable.
 
-Bài này nghiên cứu **timeout nhàn rỗi (idle timeout)**, **heartbeat/Ping-Pong** và **phát hiện kết nối chết** trong Apache Tomcat, trong bối cảnh vận hành Servlet container cho ứng dụng Java. Trọng tâm là phân biệt chính sách đóng kết nối khi không có lưu lượng với việc xác minh peer thực sự còn phản hồi.
+This lesson examines **idle timeouts**, **heartbeats/Ping-Pong**, and **dead connection detection** in Apache Tomcat within the context of operating a Servlet container for Java applications. The focus is distinguishing policies that close connections when idle from verifying that the peer actually remains responsive.
 
-Sau khi học, người đọc có thể:
+After studying this, readers will be able to:
 
-- Phân biệt HTTP keep-alive, Servlet HttpSession timeout và WebSocket Session idle timeout.
-- Sử dụng Jakarta WebSocket Session.setMaxIdleTimeout(long), WebSocketContainer default idle timeout và các user properties đặc thù của Tomcat.
-- Nắm rõ READ_IDLE_TIMEOUT_MS và WRITE_IDLE_TIMEOUT_MS khác nhau thế nào với timeout tổng.
-- Giải thích Ping/Pong control frames theo RFC 6455 và thiết kế heartbeat có deadline phản hồi.
-- Phân biệt protocol Ping/Pong với JSON heartbeat do ứng dụng tự định nghĩa.
-- Biết giới hạn của browser WebSocket API: không trực tiếp gửi control-frame Ping bằng JavaScript.
-- Nhận diện half-open TCP connection và lý do Session.isOpen() không chứng minh peer còn online.
-- Thiết lập các timeout trên Tomcat, proxy/load balancer và client một cách nhất quán.
-- Thiết kế cleanup scheduler, backpressure, reconnect và resubscribe khi mất kết nối.
-- Kiểm thử mất kết nối bằng đóng browser, ngắt mạng, proxy idle timeout hoặc restart node trong môi trường được phép.
-- Giám sát close codes, heartbeat latency, số kết nối, reconnect rate và các lỗi liên quan.
+- Distinguish HTTP keep-alive, Servlet HttpSession timeout, and WebSocket Session idle timeout.
+- Use Jakarta WebSocket Session.setMaxIdleTimeout(long), WebSocketContainer default idle timeout, and Tomcat-specific user properties.
+- Understand clearly how READ_IDLE_TIMEOUT_MS and WRITE_IDLE_TIMEOUT_MS differ from overall idle timeout.
+- Explain Ping/Pong control frames per RFC 6455 and design heartbeats with response deadlines.
+- Distinguish protocol Ping/Pong from application-defined JSON heartbeats.
+- Know the limitation of the browser WebSocket API: inability to directly send control-frame Pings from JavaScript.
+- Identify half-open TCP connections and why Session.isOpen() does not prove the peer is still online.
+- Configure timeouts consistently across Tomcat, proxies/load balancers, and clients.
+- Design cleanup schedulers, backpressure, reconnect, and resubscribe on disconnect.
+- Test disconnections via browser closure, network drops, proxy idle timeouts, or node restarts in authorized environments.
+- Monitor close codes, heartbeat latency, connection counts, reconnect rates, and related errors.
 
-Các ví dụ dùng **Tomcat 10.1 và Jakarta WebSocket API 2.1** với package jakarta.websocket. Với Tomcat 9 dùng package javax.websocket; không sao chép nguyên import từ ví dụ này sang Tomcat 9. Tên miền, port và đường dẫn là giá trị minh họa.
+Examples use **Tomcat 10.1 and Jakarta WebSocket API 2.1** with the jakarta.websocket package. For Tomcat 9 use the javax.websocket package; do not copy imports unchanged from these examples into Tomcat 9. Domain names, ports, and paths are illustrative values.
 
-## 2. Vòng đời một kết nối WebSocket
+## 2. Lifecycle of a WebSocket connection
 
 ~~~mermaid
 sequenceDiagram
@@ -33,98 +33,98 @@ sequenceDiagram
     P->>T: Forward HTTP Upgrade
     T-->>P: HTTP 101 Switching Protocols
     P-->>B: HTTP 101 Switching Protocols
-    B->>T: WebSocket data frames qua proxy
+    B->>T: WebSocket data frames via proxy
     T-->>B: WebSocket data frames
-    Note over B,T: Không phải HTTP request mới cho mỗi message
-    T->>B: WebSocket Ping (có thể theo lịch)
-    B-->>T: WebSocket Pong tương ứng
-    Note over B,T: Close handshake hoặc kết nối biến mất bất thường
+    Note over B,T: Not a new HTTP request per message
+    T->>B: WebSocket Ping (may be scheduled)
+    B-->>T: Corresponding WebSocket Pong
+    Note over B,T: Close handshake or abnormal connection loss
 ~~~
 
-Tomcat xử lý HTTP Upgrade ban đầu qua Connector, rồi duy trì WebSocket Session bên trong ứng dụng. Một kết nối có thể kết thúc theo các cách:
+Tomcat handles the initial HTTP Upgrade via its Connector, then maintains the WebSocket Session inside the application. A connection can end in several ways:
 
-1. **Đóng chủ động:** client hoặc server gửi Close frame và thực hiện close handshake.
-2. **Hết hạn nhàn rỗi:** container áp dụng timeout vì không có hoạt động theo điều kiện đã đặt.
-3. **Không phản hồi heartbeat:** ứng dụng kết luận peer không còn phản hồi và chủ động đóng/giải phóng kết nối.
-4. **Lỗi mạng/TLS/proxy:** socket nhận FIN, RST hoặc lỗi I/O; đôi khi thông tin đến trễ.
-5. **Thay đổi vòng đời:** Context reload, WAR redeploy, Tomcat shutdown, pod restart hoặc scale-down.
+1. **Intentional close:** client or server sends a Close frame and completes the close handshake.
+2. **Idle expiration:** container applies timeout because there was no activity matching configured conditions.
+3. **Heartbeat unresponsiveness:** application concludes the peer is no longer responding and proactively closes/releases the connection.
+4. **Network/TLS/proxy error:** socket receives FIN, RST, or an I/O error; sometimes notice arrives late.
+5. **Lifecycle changes:** Context reload, WAR redeploy, Tomcat shutdown, pod restart, or scale-down.
 
-Những trường hợp này tạo tín hiệu khác nhau trong log. Không nên xem mọi lần @OnClose là lỗi hoặc mọi lần không thấy @OnClose tức là socket vẫn khỏe mạnh.
+These cases produce different signals in logs. Do not treat every @OnClose as an error, nor assume the absence of @OnClose means the socket is healthy.
 
-### 2.1. HTTP 101 không có nghĩa WebSocket tồn tại mãi
+### 2.1. HTTP 101 does not mean WebSocket lives forever
 
-HTTP 101 chứng minh server đã chấp nhận Upgrade ở thời điểm handshake. Nó không bảo đảm đường truyền luôn tồn tại, thời gian đóng sẽ vô hạn, hoặc authentication/session sẽ luôn hợp lệ. Kết nối còn chịu chính sách của browser, proxy, OS, Tomcat và ứng dụng.
+HTTP 101 proves the server accepted the Upgrade at handshake time. It does not guarantee the link will stay up forever, that close duration is infinite, or that authentication/sessions remain valid indefinitely. Connections remain subject to browser, proxy, OS, Tomcat, and application policies.
 
-### 2.2. Ba đối tượng được gọi là session
+### 2.2. Three objects called "session"
 
-| Đối tượng | Thuộc lớp nào | Timeout có ý nghĩa gì? |
+| Object | Layer | What does its timeout mean? |
 |---|---|---|
-| HTTP keep-alive connection | HTTP Connector | Thời gian chờ request HTTP tiếp theo trên kết nối HTTP |
-| HttpSession | Jakarta Servlet | Thời gian phiên ứng dụng HTTP không hoạt động; thường tính theo phút |
-| jakarta.websocket.Session | Jakarta WebSocket | Kênh WebSocket đã nâng cấp, được tính idle theo hoạt động WebSocket |
+| HTTP keep-alive connection | HTTP Connector | Wait time for the next HTTP request on an HTTP connection |
+| HttpSession | Jakarta Servlet | HTTP application session inactivity duration; usually measured in minutes |
+| jakarta.websocket.Session | Jakarta WebSocket | Upgraded WebSocket channel, idleness tracked by WebSocket activity |
 
-Không mặc định rằng HttpSession.setMaxInactiveInterval(1800) có nghĩa WebSocket sẽ bị đóng sau 30 phút. Một số Tomcat version/cấu hình có cơ chế theo dõi WebSocket gắn với authenticated HTTP session, nhưng đó là hành vi cụ thể cần kiểm tra; không đồng nhất hai timeout ở tầng ứng dụng.
+Do not assume HttpSession.setMaxInactiveInterval(1800) means WebSockets will be closed after 30 minutes. Some Tomcat versions/configurations have mechanisms tracking WebSockets bound to an authenticated HTTP session, but that is specific behavior to verify; do not equate the two timeouts at the application layer.
 
-Tương tự, Connector connectionTimeout hoặc keepAliveTimeout dùng cho những trạng thái HTTP/Connector tương ứng, **không phải** nút cấu hình chung của mọi WebSocket Session đã Upgrade. Đối với idle WebSocket, sử dụng WebSocket API và kiểm tra các proxy/network timeouts.
+Similarly, Connector connectionTimeout or keepAliveTimeout applies to the corresponding HTTP/Connector states, **not** as a universal configuration knob for every upgraded WebSocket Session. For WebSocket idleness, use the WebSocket API and check proxy/network timeouts.
 
-## 3. Phân biệt idle, liveness và sức khỏe nghiệp vụ
+## 3. Distinguishing idle, liveness, and business health
 
-Ba khái niệm liên quan nhưng không đồng nhất:
+Three related yet non-identical concepts:
 
-- **Idle:** không có hoạt động gửi/nhận được tính vào bộ đếm trong một khoảng thời gian.
-- **Liveness:** peer và đường truyền có còn phản hồi các thông điệp kiểm tra hay không?
-- **Application readiness:** ứng dụng đối diện có còn xử lý nghiệp vụ đúng hạn không?
+- **Idle:** no send/receive activity counted toward the timer for a duration.
+- **Liveness:** whether the peer and path still respond to probe messages.
+- **Application readiness:** whether the remote application is still processing business work on time.
 
-Ví dụ server đẩy dữ liệu liên tục cho client nhưng client đã không xử lý được:
+For example, if the server continuously pushes data to a client that can no longer process it:
 
-- Write activity có thể vẫn xuất hiện một thời gian do buffer của OS.
-- Read activity có thể bằng 0 nếu client không gửi gì.
-- TCP socket có thể chưa báo lỗi.
-- Application-level acknowledgement có thể đã ngừng.
+- Write activity may still appear briefly due to OS buffers.
+- Read activity may be 0 if the client sends nothing.
+- The TCP socket might not report an error yet.
+- Application-level acknowledgements may have already stopped.
 
-Do đó, **có dữ liệu được gửi không chứng minh client thực sự xử lý dữ liệu**. Nếu nghiệp vụ yêu cầu xác nhận đã nhận/đã xử lý, cần application acknowledgement riêng; Pong chỉ chứng minh WebSocket peer phản hồi control frame tại thời điểm kiểm tra.
+Thus, **sending data does not prove the client is actually processing data**. If business rules require confirmation of receipt/processing, use a separate application acknowledgement; Pong only proves the WebSocket peer answered a control frame at probe time.
 
-### 3.1. Half-open connection
+### 3.1. Half-open connections
 
-Một bên mất mạng mà không gửi FIN/Close frame có thể để bên còn lại nhìn thấy socket ở trạng thái đang mở. Đây là dạng kết nối half-open hoặc kết nối chết chưa được phát hiện.
+One side losing connectivity without sending a FIN/Close frame can leave the other side seeing the socket as open. This is a half-open or undetected dead connection.
 
-Ví dụ:
+Example:
 
 ~~~text
-12:00:00  Browser ↔ Tomcat: kết nối hoạt động
-12:00:15  Điện thoại mất mạng đột ngột
-12:00:16  Tomcat Session.isOpen() vẫn có thể trả true
-12:00:30  Tomcat gửi Ping
-12:00:40  Không có Pong đến hạn
-12:00:40  Ứng dụng chủ động đóng và giải phóng tài nguyên
+12:00:00  Browser ↔ Tomcat: connection active
+12:00:15  Phone suddenly loses network
+12:00:16  Tomcat Session.isOpen() may still return true
+12:00:30  Tomcat sends Ping
+12:00:40  No Pong arrives by deadline
+12:00:40  Application proactively closes and frees resources
 ~~~
 
-Đây là thời gian giả định để minh họa. Không có cam kết rằng Tomcat hoặc OS luôn phát hiện mất mạng sau đúng 25 giây.
+These are hypothetical timestamps for illustration. There is no guarantee Tomcat or the OS will always detect network loss in exactly 25 seconds.
 
-### 3.2. Session.isOpen không phải health check từ xa
+### 3.2. Session.isOpen is not a remote health check
 
-Session.isOpen() phản ánh trạng thái local mà Jakarta WebSocket runtime đang biết. Khi đường truyền bất ngờ mất, trạng thái local có thể chưa cập nhật. Vì vậy không dùng:
+Session.isOpen() reflects the local state known to the Jakarta WebSocket runtime. When connectivity drops abruptly, local state may lag behind. Therefore do not write:
 
 ~~~java
 if (session.isOpen()) {
-    // Sai nếu kết luận peer chắc chắn còn phản hồi
+    // Wrong to conclude the peer is definitely still responsive
 }
 ~~~
 
-Thay vào đó, kết hợp isOpen với ping/pong hoặc heartbeat có deadline, lỗi send và sự kiện OnClose/OnError.
+Instead, combine isOpen with ping/pong or deadline-driven heartbeats, send errors, and OnClose/OnError events.
 
 ## 4. Jakarta WebSocket Session.setMaxIdleTimeout
 
-Jakarta WebSocket Session có phương thức:
+Jakarta WebSocket Session provides:
 
 ~~~java
 void setMaxIdleTimeout(long milliseconds);
 long getMaxIdleTimeout();
 ~~~
 
-Theo Jakarta WebSocket API 2.1, timeout mô tả thời gian trước khi container đóng Session vì không hoạt động, tức không có message **gửi hoặc nhận** trong khoảng đó. Đơn vị là **mili giây**.
+Per Jakarta WebSocket API 2.1, the timeout specifies the duration before the container closes the Session due to inactivity, i.e., no messages **sent or received** during that period. Units are **milliseconds**.
 
-Ví dụ:
+Example:
 
 ~~~java
 @OnOpen
@@ -133,57 +133,57 @@ public void onOpen(jakarta.websocket.Session session) {
 }
 ~~~
 
-Ý nghĩa: nếu Tomcat coi session không có hoạt động theo quy tắc của nó trong khoảng 60 giây, container có thể đóng kết nối. Một session liên tục gửi/nhận dữ liệu có thể không hết hạn theo bộ đếm idle tổng, ngay cả khi client không phản hồi một heartbeat kỳ vọng.
+Meaning: if Tomcat considers the session inactive per its rules for around 60 seconds, the container may close the connection. A session continuously sending/receiving data may not expire under the overall idle counter, even if the client stops answering an expected heartbeat.
 
-### 4.1. Không nhầm với timeout kết nối ban đầu
+### 4.1. Do not confuse with initial connection timeouts
 
-| Cấu hình | Áp dụng | Ví dụ |
+| Configuration | Applies to | Example |
 |---|---|---|
-| Session.setMaxIdleTimeout | WebSocket đã kết nối, chờ hoạt động | 60_000L |
-| WebSocketContainer.setDefaultMaxSessionIdleTimeout | Giá trị mặc định cho các Session thuộc container | 120_000L |
-| RemoteEndpoint.Async.setSendTimeout | Giới hạn gửi asynchronous message | 10_000L |
-| Tomcat BLOCKING_SEND_TIMEOUT | Giới hạn thời gian gửi blocking | 20.000 ms mặc định ở Tomcat 10.1 |
-| Tomcat IO_TIMEOUT_MS ở ClientEndpointConfig | I/O trong quá trình thiết lập **client** WebSocket connection | 5.000 ms mặc định |
-| Reverse proxy idle timeout | Thời gian proxy chờ hoạt động theo hướng/cấu hình proxy | Phụ thuộc nhà cung cấp |
+| Session.setMaxIdleTimeout | Connected WebSocket waiting for activity | 60_000L |
+| WebSocketContainer.setDefaultMaxSessionIdleTimeout | Default value for container's Sessions | 120_000L |
+| RemoteEndpoint.Async.setSendTimeout | Asynchronous message send deadline | 10_000L |
+| Tomcat BLOCKING_SEND_TIMEOUT | Blocking send deadline | 20,000 ms default in Tomcat 10.1 |
+| Tomcat IO_TIMEOUT_MS on ClientEndpointConfig | I/O during **client** WebSocket connection setup | 5,000 ms default |
+| Reverse proxy idle timeout | Duration proxy waits for activity per direction/config | Provider-dependent |
 
-Đặt setMaxIdleTimeout không làm handshake timeout, async send timeout và proxy timeout thay đổi theo.
+Setting setMaxIdleTimeout does not alter handshake timeouts, async send timeouts, or proxy timeouts.
 
-### 4.2. Giá trị không dương
+### 4.2. Non-positive values
 
-Với Jakarta WebSocket API, giá trị 0 hoặc âm cho maxIdleTimeout có nghĩa cơ chế timeout này không được dùng. Không dùng 0 để biểu thị “đóng ngay”; hành vi thực tế ngược lại.
+Under the Jakarta WebSocket API, a value of 0 or negative for maxIdleTimeout disables this timeout mechanism. Do not pass 0 to mean “close immediately”; the actual behavior is the opposite.
 
-Một WebSocket Session có idle timeout vô hạn vẫn có thể bị đóng bởi proxy, lỗi I/O, restart hoặc ứng dụng. “Không có idle timeout ở container” khác “kết nối bất tử”.
+A WebSocket Session with infinite idle timeout can still be closed by proxies, I/O errors, restarts, or the application. “No container idle timeout” does not mean “immortal connection.”
 
-### 4.3. Set ở đâu?
+### 4.3. Where to set it?
 
-Giá trị mặc định có thể được cấu hình qua WebSocketContainer hoặc server-specific cơ chế trước khi tạo Session. Với một endpoint cụ thể, thiết lập ngay trong @OnOpen thường dễ hiểu và tránh tác động đến những endpoint có lưu lượng khác:
+Defaults can be configured via WebSocketContainer or server-specific mechanisms before Sessions are created. For a specific endpoint, setting it directly inside @OnOpen is usually clear and avoids affecting endpoints with different traffic profiles:
 
 ~~~java
 session.setMaxIdleTimeout(90_000L);
 ~~~
 
-Khi nhiều endpoint có mô hình hoạt động khác nhau, không nên đặt một timeout cực ngắn ở phạm vi toàn ứng dụng mà không đánh giá ảnh hưởng. Một kênh chat, streaming dữ liệu thị trường và kênh thông báo ít gửi message có nhu cầu khác nhau.
+When multiple endpoints have distinct activity patterns, do not apply an ultra-short timeout application-wide without assessing the impact. A chat channel, market-data streaming, and low-frequency notification channels have different needs.
 
-### 4.4. Việc kiểm tra hết hạn không nhất thiết chính xác từng mili giây
+### 4.4. Expiration checks are not millisecond-exact
 
-Tomcat có background processing định kỳ để kiểm tra WebSocket session expiration. Trong Tomcat 10.1, WsWebSocketContainer có process period mặc định liên quan đến chu kỳ kiểm tra khoảng 10 giây; chính sách scheduler và thời điểm load có thể làm thời gian đóng xảy ra sau ngưỡng đã đặt.
+Tomcat runs periodic background processing to check WebSocket session expiration. In Tomcat 10.1, WsWebSocketContainer has a default process period tied to roughly a 10-second check cycle; scheduler policy and load timing can cause closure to occur after the configured threshold.
 
-Do đó, setMaxIdleTimeout(60_000L) **không phải một SLA đóng socket chính xác ở mốc 60.000 ms**. Nếu có yêu cầu liveness deadline chặt, ứng dụng cần thêm heartbeat deadline và thiết kế xử lý sai lệch scheduler phù hợp.
+Therefore, setMaxIdleTimeout(60_000L) is **not an SLA closing the socket at exactly 60,000 ms**. If strict liveness deadlines are required, add application heartbeat deadlines and handle scheduler jitter appropriately.
 
-## 5. Timeout đọc và ghi riêng của Tomcat
+## 5. Tomcat-specific read and write timeouts
 
-Tomcat 10.1 cung cấp hai user properties đặc thù cho từng WebSocket Session:
+Tomcat 10.1 provides two specific user properties per WebSocket Session:
 
 ~~~text
 org.apache.tomcat.websocket.READ_IDLE_TIMEOUT_MS
 org.apache.tomcat.websocket.WRITE_IDLE_TIMEOUT_MS
 ~~~
 
-Chúng nằm trong session.getUserProperties(), giá trị phải có kiểu phù hợp, thông thường Long tính bằng mili giây.
+They reside in session.getUserProperties(), and values must be of the proper type, typically Long in milliseconds.
 
 ### 5.1. READ_IDLE_TIMEOUT_MS
 
-Đóng WebSocket nếu không có WebSocket message được nhận trong thời gian đặt:
+Closes the WebSocket if no WebSocket message is received within the configured duration:
 
 ~~~java
 session.getUserProperties().put(
@@ -192,13 +192,13 @@ session.getUserProperties().put(
 );
 ~~~
 
-Đây là một bộ đếm theo **hướng đọc**. Nếu server gửi dữ liệu liên tục nhưng client không gửi message nào, read idle vẫn có thể hết hạn. Điều này có thể được mong muốn khi thiết kế client bắt buộc gửi heartbeat.
+This is a **read-direction** timer. If the server sends data continuously while the client sends no messages, read idle can still expire. This may be desirable when designing clients required to send heartbeats.
 
-Ngược lại, nếu client chỉ nhận tin push mà không được yêu cầu gửi gì, read idle ngắn có thể đóng những kết nối vẫn hợp lệ theo thiết kế. Cần tránh áp dụng tùy tiện cho endpoint một chiều.
+Conversely, if the client only receives push messages and is not required to send anything, a short read idle can close legitimately functioning connections. Avoid applying it indiscriminately to unidirectional push endpoints.
 
 ### 5.2. WRITE_IDLE_TIMEOUT_MS
 
-Đóng WebSocket nếu không có WebSocket message được gửi trong thời gian đặt:
+Closes the WebSocket if no WebSocket message is sent within the configured duration:
 
 ~~~java
 session.getUserProperties().put(
@@ -207,40 +207,40 @@ session.getUserProperties().put(
 );
 ~~~
 
-Write idle hữu ích khi kỳ vọng server phải đẩy dữ liệu định kỳ. Nếu ứng dụng chỉ nhận dữ liệu và không gửi response, đặt write idle ngắn có thể làm kết nối bị đóng dù client vẫn gửi bình thường.
+Write idle is useful when the server is expected to push data periodically. If the application only receives data and sends no responses, a short write idle can close connections even while the client sends steadily.
 
-### 5.3. Dùng kết hợp với timeout tổng
+### 5.3. Combining with overall idle timeout
 
-Tomcat cho phép dùng READ_IDLE_TIMEOUT_MS và WRITE_IDLE_TIMEOUT_MS riêng hoặc đồng thời, có hoặc không kèm Session.setMaxIdleTimeout().
+Tomcat allows using READ_IDLE_TIMEOUT_MS and WRITE_IDLE_TIMEOUT_MS individually or together, with or without Session.setMaxIdleTimeout().
 
-| Hoạt động trên kết nối | Timeout tổng | Read idle | Write idle |
+| Connection activity | Overall timeout | Read idle | Write idle |
 |---|---|---|---|
-| Không có gửi và nhận | Có thể kích hoạt | Có thể kích hoạt | Có thể kích hoạt |
-| Chỉ server gửi liên tục | Thường được làm mới theo hoạt động gửi | Có thể kích hoạt | Thường được làm mới |
-| Chỉ client gửi liên tục | Thường được làm mới theo hoạt động nhận | Thường được làm mới | Có thể kích hoạt |
-| Hai chiều đều có hoạt động | Thường chưa kích hoạt | Phụ thuộc tần suất nhận | Phụ thuộc tần suất gửi |
+| Neither send nor receive | May trigger | May trigger | May trigger |
+| Only server sends continuously | Usually refreshed by send activity | May trigger | Usually refreshed |
+| Only client sends continuously | Usually refreshed by receive activity | Usually refreshed | May trigger |
+| Bidirectional activity | Usually not triggered | Depends on receive frequency | Depends on send frequency |
 
-Bảng mô tả ý tưởng, không thay thế kiểm thử phiên bản Tomcat cụ thể với Ping/Pong, fragmentation và background processing. “Message” ở đây cần được kiểm tra theo cách runtime thực sự cập nhật bộ đếm; đừng coi mọi byte TCP đều chắc chắn làm mới tất cả idle timers.
+The table describes the concept, not a substitute for testing your specific Tomcat version with Ping/Pong, fragmentation, and background processing. Verify how “message” updates the timers in your runtime; do not assume every TCP byte resets all idle timers.
 
-### 5.4. Không dùng read idle để thay cho Pong deadline
+### 5.4. Do not use read idle as a substitute for a Pong deadline
 
-Read idle kiểm tra sự xuất hiện của hoạt động đọc; nó không tự xác minh một Pong có đúng payload của Ping vừa gửi hay không. Một client vẫn gửi các message khác nhưng không phản hồi Ping có thể làm read idle không hết hạn theo cách mong đợi.
+Read idle checks for the occurrence of read activity; it does not verify that a Pong matches the payload of the Ping just sent. A client still sending other messages while failing to reply to Pings can keep read idle from expiring as expected.
 
-Khi muốn xác định peer có đáp ứng kiểm tra liveness cụ thể, hãy lưu nonce/timestamp cho từng Ping và kiểm tra Pong trả về trong khoảng deadline.
+When you want to verify a peer answers a specific liveness probe, store a nonce/timestamp for each Ping and check that the matching Pong returns within the deadline.
 
-## 6. Các timeout WebSocket khác không phải idle timeout
+## 6. Other WebSocket timeouts that are not idle timeouts
 
-Tomcat WebSocket How-To còn ghi nhận:
+The Tomcat WebSocket How-To also documents:
 
-| Property/API | Chức năng | Điểm cần nhớ |
+| Property/API | Function | Key point to remember |
 |---|---|---|
-| org.apache.tomcat.websocket.BLOCKING_SEND_TIMEOUT | Chặn quá lâu khi gửi blocking | Mặc định 20.000 ms ở Tomcat 10.1; giá trị Long |
-| org.apache.tomcat.websocket.SESSION_CLOSE_TIMEOUT | Chờ peer gửi Close frame sau khi phía Tomcat đã gửi Close | Mặc định 30.000 ms |
-| org.apache.tomcat.websocket.ABNORMAL_SESSION_CLOSE_SEND_TIMEOUT | Giới hạn thời gian gửi Close frame trong abnormal close | Mặc định 50 ms |
-| jakarta.websocket.RemoteEndpoint.Async.setSendTimeout | Giới hạn asynchronous send | Không phải idle receive timeout |
-| org.apache.tomcat.websocket.IO_TIMEOUT_MS (Tomcat WebSocket client) | I/O trong bước thiết lập kết nối | Giá trị String, mặc định 5.000 ms |
+| org.apache.tomcat.websocket.BLOCKING_SEND_TIMEOUT | Blocking send wait limit | Default 20,000 ms in Tomcat 10.1; Long value |
+| org.apache.tomcat.websocket.SESSION_CLOSE_TIMEOUT | Waiting for peer's Close frame after Tomcat sends Close | Default 30,000 ms |
+| org.apache.tomcat.websocket.ABNORMAL_SESSION_CLOSE_SEND_TIMEOUT | Limit for sending Close frame during abnormal close | Default 50 ms |
+| jakarta.websocket.RemoteEndpoint.Async.setSendTimeout | Asynchronous send limit | Not an idle receive timeout |
+| org.apache.tomcat.websocket.IO_TIMEOUT_MS (Tomcat WebSocket client) | I/O during connection establishment | String value, default 5,000 ms |
 
-Ví dụ giới hạn send blocking:
+Example limiting blocking sends:
 
 ~~~java
 session.getUserProperties().put(
@@ -249,21 +249,21 @@ session.getUserProperties().put(
 );
 ~~~
 
-Nếu write bị chặn vì peer không đọc, đây có thể là backpressure chứ không phải idle. Đặt blocking send timeout hữu hạn và xử lý IOException/close phù hợp sẽ tránh giữ mãi worker thread.
+If a write blocks because the peer stops reading, that may be backpressure rather than idleness. Setting a finite blocking send timeout and handling IOException/close prevents holding worker threads forever.
 
-Không giả định tăng BLOCKING_SEND_TIMEOUT sẽ chữa kết nối bị proxy đóng vì idle. Ngược lại, tăng READ_IDLE_TIMEOUT_MS không giải quyết write treo khi buffer/đường truyền đầy.
+Do not assume increasing BLOCKING_SEND_TIMEOUT fixes connections closed by a proxy due to idleness. Conversely, increasing READ_IDLE_TIMEOUT_MS does not solve blocked writes when buffers/links are full.
 
-## 7. Ping và Pong ở tầng giao thức WebSocket
+## 7. Ping and Pong at the WebSocket protocol layer
 
-RFC 6455 định nghĩa ba loại control frame quan trọng:
+RFC 6455 defines three important control frame types:
 
-| Opcode | Control frame | Mục đích |
+| Opcode | Control frame | Purpose |
 |---|---|---|
-| 0x8 | Close | Thương lượng đóng kết nối |
-| 0x9 | Ping | Kiểm tra peer hoặc tạo lưu lượng keepalive |
-| 0xA | Pong | Phản hồi Ping hoặc unsolicited heartbeat |
+| 0x8 | Close | Negotiate connection closure |
+| 0x9 | Ping | Probe peer or generate keepalive traffic |
+| 0xA | Pong | Reply to Ping or unsolicited heartbeat |
 
-Khi nhận Ping và chưa nhận Close frame, WebSocket endpoint phải gửi Pong có cùng application data, thực hiện sớm nhất có thể theo yêu cầu giao thức. Những WebSocket implementation tuân thủ chuẩn thường thực hiện **việc đáp Pong tự động**. Ứng dụng không nên tự gửi thêm một Pong trùng lặp chỉ vì thấy Ping khi runtime đã làm điều đó.
+Upon receiving a Ping and before receiving a Close frame, a WebSocket endpoint must send a Pong containing the same application data as soon as practicable per protocol requirements. Spec-compliant WebSocket implementations typically handle **automatic Pong replies**. The application should not manually send a duplicate Pong upon seeing a Ping when the runtime already does so.
 
 ~~~mermaid
 sequenceDiagram
@@ -271,22 +271,22 @@ sequenceDiagram
     participant C as WebSocket client
     S->>C: Ping(payload=42)
     C-->>S: Pong(payload=42)
-    S->>S: Đối chiếu payload và deadline
-    Note over S,C: Nếu không có Pong đúng hạn thì nghi ngờ liveness
+    S->>S: Match payload and deadline
+    Note over S,C: If Pong does not arrive on time, suspect liveness issue
 ~~~
 
-### 7.1. Payload và giới hạn control frame
+### 7.1. Control frame payload and limits
 
-Theo RFC 6455:
+Per RFC 6455:
 
-- Control frame không được fragmented.
-- Payload control frame tối đa 125 byte.
-- Pong phản hồi Ping phải mang cùng application data như Ping đã nhận.
-- Pong được gửi không cần Ping trước đó cũng hợp lệ, nhưng không nên coi đó là phản hồi cho một Ping đang chờ.
+- Control frames must not be fragmented.
+- Control frame payload is at most 125 bytes.
+- A Pong replying to a Ping must carry the exact same application data as the received Ping.
+- An unsolicited Pong without a prior Ping is valid, but should not be treated as a reply to a pending Ping.
 
-Nên gửi payload nhỏ chứa nonce hoặc sequence/timestamp để liên hệ từng Pong với Ping trước đó. Không đưa token truy cập, session ID, thông tin khách hàng hoặc mật khẩu vào Ping.
+Send a small payload containing a nonce or sequence/timestamp to correlate each Pong with its prior Ping. Do not put access tokens, session IDs, customer details, or passwords into Pings.
 
-Ví dụ:
+Example:
 
 ~~~text
 Ping #45: sequence 45, sentAt monotonicTime
@@ -294,11 +294,11 @@ Pong #45: same payload
 Round trip time = now - sentAt
 ~~~
 
-Round trip time phản ánh độ trễ kiểm tra peer; nó không đại diện chính xác cho latency xử lý nghiệp vụ của ứng dụng.
+Round trip time reflects peer probe latency; it does not accurately represent the application's business processing latency.
 
-### 7.2. Jakarta WebSocket API gửi Ping
+### 7.2. Jakarta WebSocket API sending Ping
 
-Trên server dùng Jakarta WebSocket:
+On the server using Jakarta WebSocket:
 
 ~~~java
 import jakarta.websocket.Session;
@@ -322,13 +322,13 @@ public final class PingSender {
 }
 ~~~
 
-Ví dụ là helper gửi một Ping, **không phải một heartbeat scheduler hoàn chỉnh**. Ứng dụng phải gọi theo lịch phù hợp, ghi nhận Ping đang chờ, xử lý Pong và đóng khi quá deadline.
+This example is a helper sending a single Ping, **not a complete heartbeat scheduler**. The application must invoke it on an appropriate schedule, track pending Pings, handle Pongs, and close when deadlines expire.
 
-RemoteEndpoint.Basic có thể chặn trong khi gửi. Không đồng thời gọi nhiều phương thức gửi blocking trên một WebSocket session từ các thread không được đồng bộ; có trường hợp runtime báo IllegalStateException khi đang có một message send khác chưa xong. Với lượng kết nối lớn, nên thiết kế điều phối/serialization của sends, timeout và backpressure, không tạo riêng một thread vô hạn cho từng socket.
+RemoteEndpoint.Basic can block during sends. Do not concurrently call blocking send methods on one WebSocket session from unsynchronized threads; the runtime may report IllegalStateException when another message send is still in progress. At high connection counts, coordinate/serialize sends, enforce timeouts, and manage backpressure rather than spawning an unbounded thread per socket.
 
-### 7.3. Nhận Pong trong Jakarta WebSocket endpoint
+### 7.3. Receiving Pong in a Jakarta WebSocket endpoint
 
-Jakarta WebSocket hỗ trợ nhận PongMessage bằng MessageHandler hoặc phương thức @OnMessage có tham số kiểu PongMessage.
+Jakarta WebSocket supports receiving PongMessage via MessageHandler or an `@OnMessage` method with a PongMessage parameter.
 
 ~~~java
 import jakarta.websocket.OnMessage;
@@ -341,92 +341,92 @@ public class PongReceiverExample {
     public void onPong(PongMessage pong, Session session) {
         ByteBuffer payload = pong.getApplicationData();
         if (payload.remaining() != Long.BYTES) {
-            return; // Không phải payload của protocol heartbeat này
+            return; // Not a payload from this heartbeat protocol
         }
 
         long sequence = payload.getLong();
-        // Tìm đúng pending Ping của session + sequence.
-        // Ghi nhận round-trip time và xóa deadline đã chờ.
-        // Phần lưu trạng thái phải thread-safe.
+        // Look up the pending Ping for this session + sequence.
+        // Record round-trip time and clear the pending deadline.
+        // State storage must be thread-safe.
     }
 }
 ~~~
 
-Đoạn trên minh họa phương thức handler và logic kiểm tra payload; khi sử dụng thật, đặt handler trong một @ServerEndpoint hoặc đăng ký MessageHandler theo API. Không kết luận session khỏe chỉ vì nhận một Pong bất kỳ: cần đối chiếu **đúng session, đúng nonce/sequence, đúng hạn**.
+The snippet illustrates the handler method and payload-checking logic; in actual use, place the handler inside a `@ServerEndpoint` or register a MessageHandler per API. Do not declare a session healthy simply because any Pong arrived: verify **matching session, matching nonce/sequence, and timeliness**.
 
-### 7.4. Những gì Ping/Pong chứng minh và không chứng minh
+### 7.4. What Ping/Pong proves and does not prove
 
-Pong đúng hạn cho biết WebSocket stack phía đối diện có khả năng phản hồi control frame qua đường truyền tại thời điểm đo. Nó **không** tự đảm bảo:
+A timely Pong shows the remote WebSocket stack can respond to control frames over the link at the moment of measurement. It does **not** automatically guarantee:
 
-- Người dùng còn nhìn màn hình.
-- Browser JavaScript đang xử lý sự kiện đúng hạn.
-- Dữ liệu nghiệp vụ đã được ghi vào database.
-- Authorization/session xác thực vẫn còn hợp lệ.
-- Client sẽ tiếp tục sống trong giây tiếp theo.
+- The user is still looking at the screen.
+- Browser JavaScript is processing events on time.
+- Business data was written to the database.
+- Authentication/session authorization is still valid.
+- The client will stay alive in the next second.
 
-Nếu nghiệp vụ yêu cầu client application thật sự còn xử lý, hãy dùng application-level heartbeat/acknowledgement hoặc message sequence acknowledgement.
+If business logic requires verifying the client application itself is still processing, use application-level heartbeats/acknowledgements or message sequence acknowledgements.
 
-## 8. Heartbeat ở tầng ứng dụng
+## 8. Application-layer heartbeats
 
-Ngoài protocol control frames, ứng dụng có thể định nghĩa message:
+Beyond protocol control frames, an application can define messages:
 
 ~~~json
 {"type":"ping","id":"h-45"}
 ~~~
 
-và response:
+and responses:
 
 ~~~json
 {"type":"pong","id":"h-45"}
 ~~~
 
-Đây là **WebSocket text data message**, không phải Ping/Pong control frame của RFC 6455. Cùng tên ping/pong nhưng xử lý và semantics khác nhau.
+These are **WebSocket text data messages**, not RFC 6455 Ping/Pong control frames. They share the ping/pong naming, yet their handling and semantics differ.
 
-### 8.1. Browser WebSocket API không phát control Ping
+### 8.1. Browser WebSocket API cannot emit control Pings
 
-JavaScript chạy trong browser với WebSocket API truyền thống có:
+JavaScript running in a browser with the standard WebSocket API has:
 
 ~~~javascript
 const socket = new WebSocket("wss://example.internal/shop/presence");
 socket.send("hello"); // Text/Binary message
 ~~~
 
-Browser tự xử lý protocol Ping/Pong control frames; ứng dụng JavaScript không có phương thức WebSocket.sendPing hoặc callback riêng để nhận Pong control frame. Do đó, nếu muốn JavaScript chủ động kiểm tra liveness của server, cần một message text/binary heartbeat ứng dụng và response tương ứng.
+Browsers handle protocol Ping/Pong control frames internally; JavaScript applications have no WebSocket.sendPing method or callback to receive Pong control frames. Hence, if JavaScript needs to actively check server liveness, an application text/binary heartbeat message and matching response are needed.
 
-Ngược lại, một client Jakarta WebSocket, Node.js WebSocket library hoặc các công cụ WebSocket chuyên dụng có thể cho phép gửi/nhận control frames trực tiếp.
+Conversely, a Jakarta WebSocket client, Node.js WebSocket library, or specialized WebSocket tool may allow sending/receiving control frames directly.
 
-### 8.2. Dùng JSON heartbeat khi cần kiểm tra application path
+### 8.2. Using JSON heartbeats when checking the application path
 
-Thiết kế message có thể gồm:
+Message design might include:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| type | Phân biệt heartbeat với message nghiệp vụ |
-| id | Nonce/sequence để ghép response |
-| sentAt | Timestamp phục vụ quan sát, không dùng làm nguồn xác thực |
-| version | Tùy chọn cho protocol versioning |
+| type | Distinguishes heartbeat from business messages |
+| id | Nonce/sequence to pair responses |
+| sentAt | Timestamp for observability; never use as an authentication source |
+| version | Optional for protocol versioning |
 
-Một heartbeat request nên nhỏ, không chứa thông tin cá nhân. Server phải xác thực/authorize kết nối theo chính sách, không coi việc client gửi ping là bằng chứng danh tính hợp lệ.
+A heartbeat request should be small and contain no personal information. The server must authenticate/authorize the connection per policy, never treating a client's ping as proof of valid identity.
 
-### 8.3. Heartbeat ứng dụng cần timeout độc lập
+### 8.3. Application heartbeats need an independent timeout
 
-Ví dụ thiết kế:
+Design example:
 
 ~~~text
-t = 00s: client gửi ping id=41
-t = 03s: server trả pong id=41 => healthy
-t = 25s: client gửi ping id=42
-t = 35s: chưa thấy pong id=42 => unhealthy
-t = 36s: client bỏ connection cũ, bắt đầu reconnect có backoff
+t = 00s: client sends ping id=41
+t = 03s: server returns pong id=41 => healthy
+t = 25s: client sends ping id=42
+t = 35s: no pong id=42 yet => unhealthy
+t = 36s: client abandons old connection, starts reconnect with backoff
 ~~~
 
-Nếu server vẫn gửi các thông báo khác nhưng không trả pong của heartbeat mới, ứng dụng nên quyết định dựa trên **điều kiện liveness đã cam kết**, không tự xóa pending chỉ vì có bất kỳ message nào.
+If the server continues sending other notifications yet fails to return the new heartbeat's pong, the application should decide based on **the committed liveness condition**, rather than clearing pending solely because some other message arrived.
 
-Nếu event loop của browser bị throttled khi tab nền hoặc thiết bị sleep, timer có thể chạy trễ. Dùng các mốc thời gian monotonic như performance.now() để đo deadline giữa các tick; không giả định setInterval luôn kích hoạt đúng từng giây.
+If the browser's event loop is throttled in a background tab or sleeping device, timers may fire late. Use monotonic clocks such as performance.now() to measure elapsed deadlines across ticks; do not assume setInterval always fires accurately every second.
 
-## 9. Ví dụ Jakarta WebSocket endpoint trên Tomcat 10.1
+## 9. Jakarta WebSocket endpoint example on Tomcat 10.1
 
-Một endpoint tối giản minh họa cấu hình idle timeout và phản hồi heartbeat message do browser gửi:
+A minimal endpoint illustrating idle timeout configuration and responding to browser-sent heartbeat messages:
 
 ~~~java
 package com.example.shop.websocket;
@@ -445,17 +445,17 @@ public class PresenceEndpoint {
 
     @OnOpen
     public void onOpen(Session session) {
-        // Tổng thời gian không có message gửi hoặc nhận.
+        // Total time without any sent or received messages.
         session.setMaxIdleTimeout(90_000L);
 
-        // Client mẫu gửi heartbeat mỗi 25 giây;
-        // timeout đọc kiểm tra hoạt động gửi từ client.
+        // Sample client sends heartbeat every 25 seconds;
+        // read timeout checks incoming activity from client.
         session.getUserProperties().put(
                 "org.apache.tomcat.websocket.READ_IDLE_TIMEOUT_MS",
                 Long.valueOf(75_000L));
 
-        // Nếu ứng dụng còn dùng gửi blocking, đặt giới hạn
-        // cho thao tác send để tránh chờ vô hạn.
+        // If the application also uses blocking sends, bound
+        // the send operation to avoid waiting indefinitely.
         session.getUserProperties().put(
                 "org.apache.tomcat.websocket.BLOCKING_SEND_TIMEOUT",
                 Long.valueOf(10_000L));
@@ -464,7 +464,7 @@ public class PresenceEndpoint {
     @OnMessage
     public String onText(String text, Session session) {
         // Demo protocol: ping:<id> -> pong:<id>.
-        // Giới hạn độ dài để tránh lạm dụng và xử lý input tùy ý.
+        // Bound length to prevent abuse and arbitrary input handling.
         if (text != null && text.length() <= 80
                 && text.matches("ping:[A-Za-z0-9-]{1,64}")) {
             return "pong:" + text.substring(5);
@@ -474,28 +474,28 @@ public class PresenceEndpoint {
 
     @OnMessage
     public void onPong(PongMessage message, Session session) {
-        // Chỉ cần xử lý nếu server thật sự gửi protocol Ping.
-        // Ghép nonce đúng nếu có heartbeat scheduler phía server.
+        // Only needed if the server actually sends protocol Pings.
+        // Match the nonce properly if using a server-side heartbeat scheduler.
     }
 
     @OnClose
     public void onClose(Session session, CloseReason reason) {
-        // Hủy subscriptions, pending heartbeats, references.
-        // Không giả định close reason luôn đủ xác định nguyên nhân.
+        // Cancel subscriptions, pending heartbeats, references.
+        // Do not assume close reason always suffices to determine root cause.
     }
 
     @OnError
     public void onError(Session session, Throwable error) {
-        // Ghi log có kiểm soát; không log token, cookie hay payload riêng tư.
+        // Log in a controlled manner; never log tokens, cookies, or private payloads.
     }
 }
 ~~~
 
-Đây là ví dụ học tập: text protocol chưa phải schema production và còn thiếu authentication, rate limit, backpressure, message limit, metrics, reconnect protocol và state synchronization. Không triển khai public endpoint này trước khi bổ sung kiểm soát origin, xác thực/ủy quyền và giới hạn tài nguyên.
+This is a learning example: the text protocol is not a production schema and lacks authentication, rate limits, backpressure, message limits, metrics, a reconnect protocol, and state synchronization. Do not deploy this public endpoint before adding origin checks, authentication/authorization, and resource limits.
 
-Đặc biệt, **không đặt READ_IDLE_TIMEOUT_MS ngắn** trên một endpoint chỉ nhận tin push mà client không có nghĩa vụ gửi heartbeat. Chọn các giá trị theo contract của từng loại WebSocket endpoint.
+Specifically, **do not set a short READ_IDLE_TIMEOUT_MS** on a push-only endpoint where the client is not obligated to send heartbeats. Choose values matching each WebSocket endpoint's contract.
 
-### 9.1. Cấu trúc WAR mẫu
+### 9.1. Sample WAR structure
 
 ~~~text
 shop.war
@@ -505,33 +505,33 @@ shop.war
     ├── classes/
     │   └── com/example/shop/websocket/PresenceEndpoint.class
     └── lib/
-        └── [Các dependency runtime nếu ứng dụng cần]
+        └── [Runtime dependencies if required by the application]
 ~~~
 
-Với Tomcat 10.1, Jakarta WebSocket API được container cung cấp, nên dependency jakarta.websocket-api khi build WAR thường có Maven scope provided. Đừng đóng gói một bản API không tương thích để cố ghi đè container runtime.
+With Tomcat 10.1, the Jakarta WebSocket API is provided by the container, so the jakarta.websocket-api dependency during WAR builds normally uses Maven scope provided. Do not package an incompatible API version attempting to override the container runtime.
 
-### 9.2. Endpoint @ServerEndpoint dùng instance theo kết nối
+### 9.2. `@ServerEndpoint` endpoints use a per-connection instance
 
-Jakarta WebSocket thường tạo endpoint instance riêng cho một WebSocket kết nối theo mô hình annotation endpoint. Dù vậy, callback và các tác vụ bên ngoài vẫn có thể truy cập state từ nhiều thread; các biến trạng thái dùng chung, registry session và heartbeat metadata phải được thiết kế thread-safe.
+Jakarta WebSocket normally creates a separate endpoint instance per WebSocket connection under the annotated endpoint model. Even so, callbacks and external tasks may access state from multiple threads; shared state variables, session registries, and heartbeat metadata must be thread-safe.
 
-Không giả định method @OnMessage luôn chạy cùng thread với một scheduler tự tạo. Tránh dùng Map không đồng bộ để lưu pending heartbeat của nhiều session.
+Do not assume `@OnMessage` always runs on the same thread as a custom scheduler. Avoid unsynchronized Maps to track pending heartbeats across sessions.
 
-### 9.3. Khi cần gửi protocol Ping từ server
+### 9.3. When the server needs to send protocol Pings
 
-PresenceEndpoint trên chỉ **nhận** Pong nếu server có gửi Ping. Muốn có heartbeat Ping do server khởi tạo:
+PresenceEndpoint above only **receives** Pong if the server sends Ping. To have server-initiated Ping heartbeats:
 
-1. Tạo **một scheduler cấp ứng dụng** hoặc service có lifecycle rõ ràng, không tạo một thread riêng cho mỗi WebSocket.
-2. Đăng ký Session vào registry lúc @OnOpen, gỡ khỏi registry khi @OnClose hoặc @OnError.
-3. Khi đến kỳ, nếu Session còn open và không có Ping chờ quá hạn, gửi Ping với nonce/sequence.
-4. Lưu thời điểm gửi bằng monotonic clock và đối chiếu Pong tương ứng qua handler.
-5. Nếu quá deadline hoặc send thất bại, đánh dấu kết nối không khỏe, đóng và gỡ tài nguyên.
-6. Khi Context dừng, shutdown scheduler, hủy futures và giải phóng tham chiếu tới WebSocket Session.
+1. Create **one application-level scheduler** or service with a clear lifecycle; never create one thread per WebSocket.
+2. Register the Session in a registry at `@OnOpen`, and remove it at `@OnClose` or `@OnError`.
+3. On each tick, if the Session is still open and has no overdue pending Ping, send a Ping with a nonce/sequence.
+4. Record the send timestamp using a monotonic clock and match the corresponding Pong in the handler.
+5. If the deadline expires or sending fails, mark the connection unhealthy, close, and release resources.
+6. When the Context stops, shut down the scheduler, cancel futures, and release references to WebSocket Sessions.
 
-Việc gửi Ping và ghi nhận pending state phải được thiết kế chống race condition với @OnClose, @OnError và các send đồng thời. Tách scheduler khỏi per-session threads giúp tránh hàng chục nghìn thread khi số kết nối lớn.
+Sending Pings and recording pending state must guard against race conditions with `@OnClose`, `@OnError`, and concurrent sends. Decoupling the scheduler from per-session threads avoids tens of thousands of threads at high connection counts.
 
-## 10. Ví dụ browser heartbeat và reconnect
+## 10. Browser heartbeat and reconnect example
 
-Browser không gửi protocol Ping trực tiếp, nên đoạn JavaScript dưới đây dùng cặp message ping:id và pong:id mà server mẫu ở mục 9 xử lý.
+Browsers cannot send protocol Pings directly, so the JavaScript below uses the ping:id and pong:id message pair handled by the sample server in section 9.
 
 ~~~javascript
 (() => {
@@ -578,11 +578,11 @@ Browser không gửi protocol Ping trực tiếp, nên đoạn JavaScript dướ
         function declareUnhealthy() {
             if (ws !== socket) return;
             clearHeartbeat();
-            ws = null; // Bỏ tham chiếu kết nối cũ ngay.
+            ws = null; // Drop reference to old connection immediately.
             try {
                 socket.close();
             } catch (ignored) {
-                // Socket đã lỗi/đang đóng.
+                // Socket already errored/closing.
             }
             scheduleReconnect();
         }
@@ -626,12 +626,12 @@ Browser không gửi protocol Ping trực tiếp, nên đoạn JavaScript dướ
                 return;
             }
 
-            // Xử lý message nghiệp vụ ở nhánh riêng.
+            // Handle business messages in a separate branch.
         };
 
         socket.onerror = () => {
-            // Browser thường không tiết lộ chi tiết lỗi mạng.
-            // Sự kiện close có thể đến sau; không reconnect trùng tại đây.
+            // Browsers usually do not expose detailed network error info.
+            // A close event may follow; do not schedule duplicate reconnect here.
         };
 
         socket.onclose = event => {
@@ -656,66 +656,66 @@ Browser không gửi protocol Ping trực tiếp, nên đoạn JavaScript dướ
 })();
 ~~~
 
-Đây là ví dụ thực hành cho một trang web đơn giản, chưa phải client library hoàn chỉnh. Trong ứng dụng SPA, còn phải chủ động dừng client khi component unmount, khi logout hoặc khi route không còn cần WebSocket. Việc xử lý pagehide ở ví dụ chỉ nhằm tránh reconnect khi trang rời đi; cần quản lý riêng vòng đời khi dùng bfcache, background page hoặc lifecycle của framework.
+This is a practical example for a simple web page, not a full client library. In an SPA, you must also stop the client when a component unmounts, on logout, or when the route no longer needs WebSocket. The pagehide handler here only prevents reconnecting when navigating away; manage lifecycle separately for bfcache, background pages, or framework lifecycles.
 
-### 10.1. Tại sao mã kiểm tra cả websocket instance?
+### 10.1. Why does the code check the websocket instance?
 
-Kết nối cũ có thể phát event close hoặc message **sau khi kết nối mới đã được tạo**. Điều kiện:
+An old connection can fire close or message events **after a new connection has been created**. The guard:
 
 ~~~javascript
 if (ws !== socket) return;
 ~~~
 
-giúp callback của kết nối cũ không vô tình dọn timer hoặc thay trạng thái của kết nối mới.
+prevents callbacks from the old socket from accidentally clearing timers or mutating state of the new connection.
 
-### 10.2. Pending heartbeat không được tự xóa khi có message khác
+### 10.2. Pending heartbeats must not be cleared by other messages
 
-Trong ví dụ, chỉ response pong có **đúng id** mới xóa pending. Một message nghiệp vụ bất kỳ, một Pong cũ hoặc một message từ socket cũ đều không đủ để xác minh liveness.
+In the example, only a pong response with the **matching id** clears pending. An arbitrary business message, an old Pong, or a message from an old socket is insufficient to prove liveness.
 
-Với heartbeat interval 20 giây và deadline 10 giây, đoạn mã kiểm tra deadline ở lần tick tiếp theo, vì vậy **thời điểm phát hiện thực tế có thể trễ hơn 10 giây**. Nếu cần kiểm tra chính xác hơn, dùng timer riêng cho pending Pong hoặc tick kiểm tra ngắn hơn; vẫn phải chấp nhận browser timer throttling.
+With a 20-second heartbeat interval and 10-second deadline, the code checks the deadline on the next tick, so **actual detection time can exceed 10 seconds**. If tighter precision is needed, use a dedicated timer for pending Pongs or a shorter check tick; still accept browser timer throttling.
 
-### 10.3. Browser timer không phải đồng hồ SLA
+### 10.3. Browser timers are not SLA clocks
 
-Khi tab ở nền, thiết bị sleep hoặc ứng dụng di động bị đóng băng, setInterval có thể bị trì hoãn đáng kể. Khi hoạt động lại:
+When a tab is in the background, a device sleeps, or a mobile app is frozen, setInterval can be significantly delayed. Upon resuming:
 
-- Client nên xác nhận connection state trước khi gửi nghiệp vụ.
-- Nếu heartbeat cũ đã quá hạn, có thể bỏ kết nối và reconnect.
-- Không giả định một sự kiện online của browser chứng minh WebSocket đã dùng được.
-- Tránh reconnect đồng loạt hàng nghìn client bằng exponential backoff + jitter.
+- The client should verify connection state before sending business traffic.
+- If an old heartbeat already expired, abandon the connection and reconnect.
+- Do not assume a browser online event proves the WebSocket is usable.
+- Prevent thousands of clients reconnecting in lockstep with exponential backoff + jitter.
 
-### 10.4. Reconnect chưa đồng nghĩa đã phục hồi trạng thái nghiệp vụ
+### 10.4. Reconnecting does not restore business state
 
-Sau reconnect, server thường tạo một WebSocket Session **mới**. Client có thể phải:
+After reconnecting, the server typically creates a **new** WebSocket Session. The client may have to:
 
-1. Xác thực lại với session/token hợp lệ.
-2. Khôi phục subscription topics/rooms.
-3. Gửi last received event ID hoặc sequence.
-4. Nhận snapshot và bù dữ liệu đã mất nếu protocol hỗ trợ.
-5. Loại trùng các event được gửi lại.
+1. Re-authenticate with a valid session/token.
+2. Restore topic/room subscriptions.
+3. Send the last received event ID or sequence.
+4. Receive a snapshot and catch up on missed data if supported by the protocol.
+5. Deduplicate resent events.
 
-WebSocket không tự bảo đảm durable message delivery hoặc replay qua một lần reconnect. Với hệ thống yêu cầu không mất tin, cần sequence, acknowledgement và lưu trữ message/event stream ở tầng ứng dụng.
+WebSocket does not automatically provide durable message delivery or replay across a reconnect. For systems requiring zero message loss, implement sequences, acknowledgements, and event stream storage at the application layer.
 
-## 11. Server-side scheduler và phát hiện heartbeat quá hạn
+## 11. Server-side scheduler and detecting overdue heartbeats
 
-Khi server cần chủ động kiểm tra client, mô hình thường dùng là một service heartbeat cấp ứng dụng:
+When the server needs to proactively probe clients, a common pattern is an application-level heartbeat service:
 
 ~~~mermaid
 flowchart TD
-    A["Scheduled heartbeat tick"] --> B["Lấy snapshot các sessions đang quản lý"]
-    B --> C{"Session còn open?"}
-    C -->|Không| D["Gỡ registry và cleanup"]
-    C -->|Có| E{"Có Ping chờ quá deadline?"}
-    E -->|Có| F["Đánh dấu unhealthy, close, cleanup"]
-    E -->|Không| G{"Có Ping đang chờ?"}
-    G -->|Có| H["Đợi phản hồi; không gửi dồn"]
-    G -->|Không| I["Gửi Ping nonce mới, lưu sentAt"]
-    I --> J["On Pong: kiểm tra nonce và đo RTT"]
-    J --> K["Xóa pending Ping đúng session"]
+    A["Scheduled heartbeat tick"] --> B["Take snapshot of managed sessions"]
+    B --> C{"Is Session still open?"}
+    C -->|No| D["Remove from registry and cleanup"]
+    C -->|Yes| E{"Pending Ping past deadline?"}
+    E -->|Yes| F["Mark unhealthy, close, cleanup"]
+    E -->|No| G{"Ping currently pending?"}
+    G -->|Yes| H["Wait for reply; do not pile up"]
+    G -->|No| I["Send Ping with new nonce, record sentAt"]
+    I --> J["On Pong: verify nonce and measure RTT"]
+    J --> K["Clear pending Ping for matching session"]
 ~~~
 
-### 11.1. Các cấu trúc dữ liệu tối thiểu
+### 11.1. Minimal data structures
 
-Một heartbeat manager cần giữ trạng thái riêng cho từng WebSocket Session:
+A heartbeat manager needs per-WebSocket-Session state:
 
 ~~~text
 sessionId -> {
@@ -728,49 +728,49 @@ sessionId -> {
 }
 ~~~
 
-Đây là dữ liệu trong bộ nhớ server phục vụ kết nối đang hoạt động. Không nhất thiết phải lưu mỗi Pong vào database. Session ID ở đây là định danh WebSocket Session trong JVM, không phải HttpSession ID và không nên được dùng làm token xác thực.
+This is in-memory server data serving active connections. There is no need to persist every Pong to a database. Session ID here is the WebSocket Session identifier inside the JVM, not an HttpSession ID, and should not be used as an authentication token.
 
-### 11.2. Tạo một scheduler dùng chung, không tạo một thread mỗi socket
+### 11.2. Create one shared scheduler, not one thread per socket
 
-Thiết kế không nên làm:
+Design to avoid:
 
 ~~~text
 @OnOpen:
   new Thread(() -> while connectionOpen: sleep(20s); sendPing())
 ~~~
 
-Với 50.000 kết nối, một thread riêng cho mỗi socket gây tiêu hao bộ nhớ và scheduler overhead nghiêm trọng. Thay vào đó sử dụng ScheduledExecutorService với một số worker giới hạn hoặc event-loop/timer service phù hợp.
+With 50,000 connections, a separate thread per socket causes severe memory and scheduler overhead. Instead, use a ScheduledExecutorService with a bounded number of workers or an appropriate event-loop/timer service.
 
-Cần lập kế hoạch tránh việc một Ping blocking kéo dài làm chậm tất cả các session trong cùng scheduler thread. Có thể phân tách điều phối deadline và thao tác I/O, đặt send timeout, giới hạn số Ping in-flight và tránh buffer vô hạn.
+Plan to prevent one long-blocking Ping from stalling all sessions on the same scheduler thread. Separate deadline evaluation from I/O operations, set send timeouts, bound in-flight Pings, and avoid unbounded buffers.
 
-### 11.3. Cleanup khi đóng hoặc redeploy
+### 11.3. Cleanup on close or redeploy
 
-Với @OnClose/@OnError:
+On `@OnClose`/`@OnError`:
 
-- Gỡ session khỏi registry.
-- Hủy pending heartbeat/deadline và subscription.
-- Dọn mọi reference tới Session, Endpoint hoặc object do webapp classloader tạo.
-- Không retry một session đã đóng như thể nó vẫn có thể gửi được.
+- Remove the session from the registry.
+- Cancel pending heartbeats/deadlines and subscriptions.
+- Clean up all references to Session, Endpoint, or objects created by the webapp classloader.
+- Never retry a closed session as though it could still send.
 
-Khi Context dừng, một ServletContextListener hoặc lifecycle service phải shutdown scheduler dùng chung, cancel các task và giải phóng registry. Nếu không, thread còn sống có thể giữ Webapp ClassLoader cũ và gây leak qua nhiều lần WAR redeploy.
+When the Context stops, a ServletContextListener or lifecycle service must shut down the shared scheduler, cancel tasks, and release the registry. Otherwise, live threads can retain the old Webapp ClassLoader and cause leaks across WAR redeploys.
 
-### 11.4. Deadline và race condition
+### 11.4. Deadlines and race conditions
 
-Có thể xảy ra thứ tự:
+This sequence can occur:
 
 ~~~text
-t0: Deadline checker quyết định Pong quá hạn
-t0+1ms: Pong đến ngay khi đang close
+t0: Deadline checker decides Pong is overdue
+t0+1ms: Pong arrives just as close begins
 t0+2ms: @OnClose cleanup
 ~~~
 
-Vì vậy state transition cần được đồng bộ hoặc dùng các cấu trúc concurrent/atomic; mục tiêu không phải ngăn mọi close đã quyết định, mà là đảm bảo chỉ cleanup một lần và không hồi sinh một kết nối đã bị đánh dấu terminal.
+Therefore state transitions must be synchronized or use concurrent/atomic structures; the goal is not preventing an already-decided close, but ensuring cleanup runs once and never revives a connection already marked terminal.
 
-Đừng ghi log một heartbeat bị trễ là “client cố ý ngắt kết nối”. Có thể là network partition, thread starvation, GC pause, proxy timeout hoặc scheduler delay.
+Do not log a late heartbeat as “client intentionally disconnected.” It could be a network partition, thread starvation, GC pause, proxy timeout, or scheduler delay.
 
-## 12. Timeout của proxy và load balancer
+## 12. Proxy and load balancer timeouts
 
-Một WebSocket đi qua reverse proxy có thể bị đóng bởi thành phần trung gian **trước** khi Tomcat idle timeout hoặc heartbeat deadline của ứng dụng kích hoạt.
+A WebSocket passing through a reverse proxy can be closed by an intermediary **before** Tomcat's idle timeout or the application's heartbeat deadline triggers.
 
 ~~~mermaid
 flowchart LR
@@ -781,20 +781,20 @@ flowchart LR
     P <-->|"HTTP Upgrade + WebSocket frames"| T
 ~~~
 
-Mỗi thành phần có thể đếm “idle” khác nhau:
+Each component may measure “idle” differently:
 
-| Lớp | Idle timeout có thể dựa trên | Hậu quả |
+| Layer | What idle timeout may be based on | Consequence |
 |---|---|---|
-| Tomcat WebSocket Session | Message được gửi/nhận theo Jakarta API | Container đóng Session |
-| Tomcat read/write idle | Message nhận hoặc gửi theo từng chiều | Đóng nếu một hướng ngừng |
-| Nginx proxy_read_timeout | Không nhận dữ liệu từ upstream server trong một khoảng | Nginx đóng kết nối proxy |
-| Load balancer/ingress | TCP flow/connection idle hoặc timeout do nhà cung cấp định nghĩa | Kết nối được thu hồi |
-| Firewall/NAT | Không thấy lưu lượng/không còn state trong bảng NAT | Kết nối có thể trở thành half-open |
-| Browser/OS | Network switch, sleep, power saving | Client bị ngắt hoặc timer chậm |
+| Tomcat WebSocket Session | Sent/received messages per Jakarta API | Container closes Session |
+| Tomcat read/write idle | Received or sent messages per direction | Closes if one direction stops |
+| Nginx proxy_read_timeout | No data received from upstream server within window | Nginx closes proxy connection |
+| Load balancer/ingress | TCP flow/connection idle or provider-defined timeout | Connection reclaimed |
+| Firewall/NAT | No traffic seen/state evicted from NAT table | Connection can become half-open |
+| Browser/OS | Network switch, sleep, power saving | Client disconnected or timers throttled |
 
-Theo tài liệu Nginx WebSocket proxying, proxy đọc từ upstream có timeout mặc định 60 giây. Nếu server không truyền dữ liệu trong thời gian đó, proxy có thể đóng kết nối; server gửi WebSocket Ping frame định kỳ là một cách làm mới bộ đếm phù hợp.
+Per Nginx WebSocket proxying docs, reading from upstream defaults to a 60-second timeout. If the server transmits no data during that window, the proxy may close the connection; the server sending periodic WebSocket Ping frames is an appropriate way to refresh that timer.
 
-### 12.1. Ví dụ Nginx proxy WebSocket
+### 12.1. Example Nginx WebSocket proxy
 
 ~~~nginx
 map $http_upgrade $connection_upgrade {
@@ -819,60 +819,60 @@ server {
 }
 ~~~
 
-Đây là **đoạn cấu hình minh họa**, chưa khai báo upstream và certificates/TLS policy, chưa đủ để triển khai production. Thuộc tính proxy_http_version 1.1 được khai báo tường minh để tương thích với nhiều phiên bản Nginx; WebSocket proxy cần các header Upgrade/Connection đúng.
+This is an **illustrative configuration snippet**, omitting upstream and certificate/TLS policy declarations, and is insufficient for production deployment. `proxy_http_version 1.1` is explicitly declared for compatibility across Nginx versions; WebSocket proxying requires proper Upgrade/Connection headers.
 
-### 12.2. Chọn heartbeat interval nhỏ hơn proxy idle
+### 12.2. Choose heartbeat interval smaller than proxy idle
 
-Một cấu hình tham khảo cho endpoint app-level heartbeat:
+Reference configuration for an app-level heartbeat endpoint:
 
 ~~~text
-Client application ping:       mỗi 20 giây
-Expected application pong:     trong 10 giây
-Tomcat READ_IDLE_TIMEOUT_MS:   75 giây
-Tomcat max idle tổng:          90 giây
-Nginx proxy_read_timeout:     100 giây
+Client application ping:       every 20 seconds
+Expected application pong:     within 10 seconds
+Tomcat READ_IDLE_TIMEOUT_MS:   75 seconds
+Tomcat overall max idle:       90 seconds
+Nginx proxy_read_timeout:     100 seconds
 ~~~
 
-Nếu server phản hồi pong ứng dụng sau mỗi ping, các response server→proxy đủ thường xuyên để tránh proxy_read_timeout 100 giây trong điều kiện bình thường. Tuy nhiên thứ tự ngưỡng không tự đảm bảo mọi trường hợp: cần dự phòng trễ mạng, JVM GC pauses, event-loop scheduling và browser background throttling.
+If the server replies with an application pong after each ping, server→proxy responses occur often enough to avoid the 100-second proxy_read_timeout under normal conditions. However, threshold ordering alone does not guarantee every case: allow headroom for network jitter, JVM GC pauses, event-loop scheduling, and browser background throttling.
 
-Với **server protocol Ping** mỗi 25 giây, Nginx có thể quan sát dữ liệu server→proxy và làm mới proxy_read_timeout, theo hướng dẫn WebSocket proxying của Nginx. Nếu chỉ **client gửi text message** nhưng server không phản hồi, lưu lượng client→proxy có thể không làm mới bộ đếm proxy_read_timeout theo hướng đọc từ upstream.
+With **server protocol Pings** every 25 seconds, Nginx observes server→proxy data and refreshes proxy_read_timeout per Nginx's WebSocket proxying guide. If only **the client sends text messages** while the server never responds, client→proxy traffic might not reset proxy_read_timeout's upstream read timer.
 
-### 12.3. LB idle timeout không có một con số chung
+### 12.3. LB idle timeouts have no universal number
 
-Cloud LB, API gateway, ingress controller, service mesh và CDN có những giá trị mặc định, giới hạn và cách áp dụng timeout riêng. Không giả định “mọi load balancer đều 60 giây”. Kiểm tra đúng sản phẩm, phiên bản, cài đặt listener/route và thời điểm thay đổi configuration.
+Cloud LBs, API gateways, ingress controllers, service meshes, and CDNs have their own defaults, caps, and timeout enforcement rules. Never assume “every load balancer is 60 seconds.” Verify the exact product, version, listener/route settings, and configuration change timing.
 
-Nếu một LB không hỗ trợ WebSocket lâu dài hoặc có idle timeout không thể tăng, tăng Tomcat Session.setMaxIdleTimeout sẽ không giúp giữ kết nối qua LB đó.
+If an LB does not support long-lived WebSockets or has an unraisable idle timeout, increasing Tomcat Session.setMaxIdleTimeout will not keep connections open through that LB.
 
-### 12.4. Timeout không phải giải pháp cho NAT/đường truyền quá tải
+### 12.4. Timeouts do not fix NAT/congested links
 
-Nếu NAT/firewall thu hồi state, heartbeat tạo lưu lượng có thể giúp giữ đường truyền. Nhưng nếu kết nối thật sự bị mất, heartbeat chỉ **phát hiện** và giúp khởi động reconnect; nó không hồi sinh socket TCP cũ.
+If NAT/firewalls drop state, heartbeat traffic can help keep the path alive. Yet if the connection is genuinely broken, heartbeats only **detect** it and trigger reconnect; they cannot resurrect a dead TCP socket.
 
-Chọn interval quá ngắn sẽ tăng traffic/CPU và có thể làm pin thiết bị di động hao nhanh. Chọn interval quá dài tạo thời gian phát hiện mất mạng lâu, làm UI hiển thị online sai hoặc giữ resource server không cần thiết.
+Choosing an overly short interval increases traffic/CPU and can drain mobile device batteries quickly. Choosing an overly long interval delays network-loss detection, shows stale online UI state, or retains unnecessary server resources.
 
-## 13. TCP keepalive và WebSocket heartbeat khác nhau
+## 13. TCP keepalive and WebSocket heartbeats differ
 
-TCP có cơ chế keepalive ở hệ điều hành, nhưng không nên đồng nhất nó với WebSocket Ping/Pong:
+TCP has OS-level keepalive, but it should not be equated with WebSocket Ping/Pong:
 
-| Cơ chế | Tầng | Đang kiểm tra điều gì? | Giới hạn |
+| Mechanism | Layer | What is being checked? | Limitations |
 |---|---|---|---|
-| TCP keepalive | OS / TCP stack | Khả năng phản hồi của TCP peer theo probes | Chu kỳ OS có thể rất dài; không chứng minh WebSocket handler khỏe |
-| WebSocket protocol Ping/Pong | RFC 6455 | WebSocket peer phản hồi control frame | Không chứng minh nghiệp vụ đã xử lý |
-| Application-level ping/pong | Protocol của app | App handler và event loop có thể phản hồi message | Cần tự viết, giám sát và bảo vệ |
-| Application acknowledgement | Protocol của app | Message nghiệp vụ đã được nhận/xử lý theo định nghĩa | Đòi hỏi lưu trạng thái/idempotency/replay |
+| TCP keepalive | OS / TCP stack | TCP peer responsiveness to probes | OS intervals can be very long; does not prove WebSocket handler health |
+| WebSocket protocol Ping/Pong | RFC 6455 | WebSocket peer responds to control frames | Does not prove business logic processed data |
+| Application-level ping/pong | App protocol | App handler and event loop can answer messages | Must be written, monitored, and protected manually |
+| Application acknowledgement | App protocol | Business message was received/processed per definition | Requires state storage/idempotency/replay |
 
-TCP keepalive có thể hỗ trợ phát hiện một số kết nối chết ở tầng mạng nhưng mặc định thường không đủ nhanh cho yêu cầu cập nhật presence theo giây. Mức thời gian phụ thuộc OS và Connector; đừng dựa vào “TCP tự biết” để đảm bảo UI cập nhật nhanh sau khi người dùng mất mạng.
+TCP keepalive can help detect some dead connections at the network layer, but its defaults are usually too slow for second-level presence updates. Timings depend on OS and Connector; do not rely on “TCP automatically knowing” to ensure rapid UI updates when a user loses connectivity.
 
-Trong nhiều hệ thống, **protocol Ping/Pong** phù hợp để duy trì connection liveness với overhead thấp; **application heartbeat** phù hợp khi cần biết browser JavaScript hoặc logic client thực sự đáp ứng. Có thể dùng một hoặc cả hai, nhưng cần tránh gửi dư nhiều loại Ping dẫn đến tải không cần thiết.
+In many systems, **protocol Ping/Pong** fits low-overhead connection liveness; **application heartbeats** fit verifying browser JavaScript or client logic is responsive. Either or both can be used, while avoiding redundant pings that cause needless load.
 
-### 13.1. Một người dùng có nhiều kết nối
+### 13.1. One user can have multiple connections
 
-Người dùng có thể mở nhiều tab, điện thoại và máy tính cùng lúc. Một WebSocket connection đã timeout không đồng nghĩa tài khoản đã offline hoàn toàn.
+A user can open multiple tabs, a phone, and a desktop at once. One WebSocket connection timing out does not mean the account is completely offline.
 
-Presence nên được thiết kế dựa trên tập connection của người dùng, có TTL/liveness cho từng connection, rồi tổng hợp trạng thái online. Không xóa trạng thái online toàn bộ tài khoản khi chỉ một tab phát sự kiện @OnClose.
+Presence should be modeled over the user's set of connections, with per-connection TTL/liveness aggregated into overall online status. Do not clear online status for the entire account when only one tab fires `@OnClose`.
 
-## 14. Close frame, close codes và lý do đóng
+## 14. Close frames, close codes, and close reasons
 
-Khi một phía muốn đóng kết nối một cách lịch sự, nó gửi Close control frame. Peer có thể trả Close, sau đó TCP connection được giải phóng theo RFC 6455.
+When a side wishes to close gracefully, it sends a Close control frame. The peer may return Close, and the TCP connection is then closed per RFC 6455.
 
 ~~~mermaid
 sequenceDiagram
@@ -880,42 +880,42 @@ sequenceDiagram
     participant B as Endpoint B
     A->>B: Close(code=1000, reason)
     B-->>A: Close(code=1000)
-    Note over A,B: Hoàn tất close handshake và kết thúc TCP
+    Note over A,B: Close handshake completes and TCP ends
 ~~~
 
-Một số close codes thường gặp:
+Common close codes:
 
-| Code | Ý nghĩa theo giao thức | Khi gặp |
+| Code | Protocol meaning | When encountered |
 |---|---|---|
-| 1000 | Normal Closure | Kết nối đóng chủ động, đúng quy trình |
-| 1001 | Going Away | Peer rời đi, server shutdown hoặc page navigation |
-| 1002 | Protocol Error | Frame không tuân thủ giao thức |
-| 1003 | Unsupported Data | Peer nhận loại dữ liệu không hỗ trợ |
-| 1006 | Abnormal Closure (reserved) | Chỉ báo quan sát cục bộ khi không có Close frame hợp lệ |
-| 1008 | Policy Violation | Ứng dụng hoặc endpoint từ chối theo policy |
-| 1009 | Message Too Big | Message vượt kích thước cho phép |
-| 1011 | Unexpected Condition | Server gặp tình trạng bất ngờ, không thể tiếp tục |
+| 1000 | Normal Closure | Intentional, orderly connection close |
+| 1001 | Going Away | Peer leaving, server shutdown, or page navigation |
+| 1002 | Protocol Error | Non-compliant frame |
+| 1003 | Unsupported Data | Peer received an unsupported data type |
+| 1006 | Abnormal Closure (reserved) | Local-only observation when no valid Close frame arrived |
+| 1008 | Policy Violation | Application or endpoint rejected per policy |
+| 1009 | Message Too Big | Message exceeded permitted size |
+| 1011 | Unexpected Condition | Server hit an unexpected condition preventing continuation |
 
-**Không gửi code 1006 trong Close frame**. Theo RFC 6455, 1006 dành để mô tả trường hợp đóng bất thường khi không có close status từ peer. Browser onclose có thể thấy event.code=1006 nhưng application không được gọi socket.close(1006).
+**Do not send code 1006 in a Close frame**. Per RFC 6455, 1006 represents abnormal closure when no close status was received from the peer. Browser onclose may observe event.code=1006, but applications must never call socket.close(1006).
 
-### 14.1. 1000 và 1006 không thể hiện toàn bộ nguyên nhân
+### 14.1. 1000 and 1006 do not reveal the full cause
 
-1000 có thể đến từ logout hoặc tab rời đi; 1006 có thể do Wi-Fi mất, proxy cắt, crash hoặc TLS/socket error. Dựa vào close code đơn lẻ không phân biệt được root cause.
+1000 can come from logout or tab navigation; 1006 can result from Wi-Fi loss, proxy cutoffs, crashes, or TLS/socket errors. You cannot determine root cause from a close code alone.
 
-Cần bổ sung:
+Supplement with:
 
-- Context path, instance/node và connection ID tạm thời.
-- Thời gian kết nối được mở.
-- Last inbound/outbound message timestamp.
-- Last Ping/Pong timestamp và RTT (nếu có).
-- Có heartbeat quá deadline hay send failure không.
-- Proxy/server deployment event gần thời điểm đóng.
+- Context path, instance/node, and ephemeral connection ID.
+- Connection open duration.
+- Last inbound/outbound message timestamps.
+- Last Ping/Pong timestamp and RTT (if any).
+- Whether a heartbeat exceeded its deadline or a send failed.
+- Proxy/server deployment events near close time.
 
-Không log raw cookie, authorization header hay payload có thông tin riêng tư chỉ để tìm nguyên nhân close.
+Never log raw cookies, authorization headers, or private payloads just to trace close causes.
 
-### 14.2. Thao tác close từ server
+### 14.2. Closing from the server
 
-Trong Jakarta WebSocket:
+In Jakarta WebSocket:
 
 ~~~java
 import jakarta.websocket.CloseReason;
@@ -935,333 +935,333 @@ public final class SessionCloser {
 }
 ~~~
 
-Close reason theo RFC 6455 phải ngắn và hợp lệ với encoding UTF-8; không đưa exception stack trace, session ID hoặc secret vào reason. Nếu kết nối đã chết ở tầng transport, gửi Close frame có thể thất bại; application phải sẵn sàng cleanup ngay cả khi không nhận được Close từ peer.
+Per RFC 6455, close reasons must be short and valid UTF-8; never include exception stack traces, session IDs, or secrets. If the transport connection is already dead, sending a Close frame can fail; the application must still clean up even without receiving a Close from the peer.
 
-### 14.3. @OnClose, @OnError và sự kiện bất thường
+### 14.3. `@OnClose`, `@OnError`, and abnormal events
 
-@OnClose là điểm thích hợp để cleanup khi runtime biết Session đóng; @OnError hữu ích để ghi nhận lỗi WebSocket runtime. Tuy nhiên:
+`@OnClose` is the right place for cleanup when the runtime learns the Session closed; `@OnError` is useful for recording WebSocket runtime errors. However:
 
-- Một số mất mạng đột ngột không tạo sự kiện ngay.
-- @OnError không phải một event bắt buộc cho mọi tình huống close bình thường.
-- Lỗi có thể xảy ra trong scheduler/send trước khi @OnClose chạy.
-- Context shutdown có thể dọn Session theo trình tự khác với client nhấn Disconnect.
+- Some abrupt network drops do not trigger events immediately.
+- `@OnError` is not guaranteed to fire on every normal close scenario.
+- Errors may happen inside schedulers/sends before `@OnClose` runs.
+- Context shutdown may tear down Sessions in a different sequence from a user clicking Disconnect.
 
-Thiết kế cleanup **idempotent**: gọi hai lần không gây lỗi, không để lại registry hoặc pending task.
+Design cleanup to be **idempotent**: calling it twice causes no errors and leaves no leaked registry entries or pending tasks.
 
-## 15. Authentication, session hết hạn và security
+## 15. Authentication, session expiration, and security
 
-Kết nối WebSocket thường khởi tạo qua HTTP Upgrade, có thể nhận cookie hoặc credential theo chính sách ứng dụng. Sau khi Upgrade, không có nghĩa mỗi WebSocket message sẽ đi qua lại mọi Filter hoặc interceptor của HTTP Servlet stack.
+WebSocket connections typically start via HTTP Upgrade and may carry cookies or credentials per application policy. After Upgrade, subsequent WebSocket messages do not necessarily re-traverse every HTTP Servlet Filter or interceptor.
 
-Các tình huống cần xét:
+Scenarios to consider:
 
-- Người dùng logout ở một tab nhưng WebSocket tab khác vẫn đang mở.
-- HttpSession hết hạn, nhưng WebSocket Session chưa bị đóng ngay do idle timeout dài.
-- Access token hết hạn giữa phiên WebSocket.
-- Quyền người dùng bị thu hồi trong khi connection vẫn hoạt động.
-- Reverse proxy đổi node sau sự cố và client reconnect.
+- User logs out in one tab while another tab's WebSocket stays open.
+- HttpSession expires, yet the WebSocket Session is not closed immediately due to a long idle timeout.
+- Access token expires mid-WebSocket-session.
+- User permissions are revoked while the connection remains active.
+- Reverse proxy switches nodes after an outage and the client reconnects.
 
-Không xem Ping/Pong là chứng minh authentication còn hiệu lực. Heartbeat chỉ giúp kiểm tra đường truyền hoặc khả năng phản hồi.
+Do not treat Ping/Pong as proof that authentication remains valid. Heartbeats only check the transport or responsiveness.
 
-### 15.1. Liên hệ HttpSession và WebSocket Session
+### 15.1. Relationship between HttpSession and WebSocket Session
 
-Jakarta Servlet HttpSession lưu trạng thái phiên HTTP; jakarta.websocket.Session đại diện WebSocket connection. Tomcat có cơ chế riêng trong một số trường hợp để theo dõi WebSocket connections liên quan authenticated HTTP session, nhưng behavior cần kiểm tra theo bản Tomcat và security configuration.
+Jakarta Servlet HttpSession stores HTTP session state; jakarta.websocket.Session represents the WebSocket connection. Tomcat has specific mechanisms in certain cases to track WebSocket connections linked to an authenticated HTTP session, but behavior must be verified for your Tomcat version and security configuration.
 
-Nếu nghiệp vụ yêu cầu đóng WebSocket ngay khi logout hoặc khóa tài khoản:
+If business requires closing WebSockets immediately on logout or account lock:
 
-1. Lưu mapping account/session → tập WebSocket connection có kiểm soát.
-2. Khi logout/revoke, gửi close hoặc thông báo reauthentication, rồi dọn mapping.
-3. Với cluster, phát thông điệp thu hồi sang các node đang giữ WebSocket tương ứng.
-4. Không coi việc xóa browser cookie là tự đóng socket đã Upgrade.
+1. Maintain a controlled mapping of account/session → set of WebSocket connections.
+2. On logout/revocation, send close or a reauthentication notice, then clean up the mapping.
+3. In a cluster, propagate revocation messages to nodes holding matching WebSockets.
+4. Never assume deleting a browser cookie automatically closes an upgraded socket.
 
-### 15.2. Origin, WSS và rate limit
+### 15.2. Origin, WSS, and rate limits
 
-Một endpoint WebSocket công khai cần:
+A public WebSocket endpoint needs:
 
-- Dùng wss:// khi trang chạy HTTPS; tránh mixed content hoặc ws:// trên mạng không tin cậy.
-- Xác minh Origin theo các origin được phép với browser clients. CORS thông thường cho fetch không tự bảo vệ WebSocket handshake theo cùng cách.
-- Xác thực và phân quyền connection lẫn message nghiệp vụ quan trọng.
-- Giới hạn số connection theo người dùng/IP/tenant, kích thước message và tần suất heartbeat.
-- Tránh làm lộ session ID hoặc bearer token qua URL/log.
-- Kiểm tra idle connection cleanup sau khi authentication không hợp lệ.
+- `wss://` when pages run over HTTPS; avoid mixed content or `ws://` on untrusted networks.
+- Origin verification against allowed origins for browser clients. Regular fetch CORS does not automatically protect WebSocket handshakes the same way.
+- Authentication and authorization for both the connection and critical business messages.
+- Limits on connections per user/IP/tenant, message sizes, and heartbeat frequency.
+- Avoiding leaking session IDs or bearer tokens in URLs/logs.
+- Verifying idle connection cleanup after invalid authentication.
 
-Nếu dùng cookie xác thực và không kiểm tra Origin, ứng dụng có thể đối mặt với cross-site WebSocket hijacking trong một số kịch bản. SameSite có thể giúp giảm rủi ro nhưng không nên là lớp bảo vệ duy nhất.
+If using cookie authentication without checking Origin, the application may face cross-site WebSocket hijacking in certain scenarios. SameSite helps mitigate risk but should not be the sole defense layer.
 
-### 15.3. Không dùng heartbeat để vượt qua chính sách hết hạn
+### 15.3. Do not use heartbeats to bypass expiration policies
 
-Một heartbeat đều đặn có thể giữ kết nối khỏi idle timeout, nhưng **không nên tự gia hạn session xác thực vô hạn**. Cần phân biệt thời hạn truy cập logic, TTL đăng nhập và liveness của kết nối.
+Regular heartbeats can keep connections from hitting idle timeouts, yet **must not extend authentication sessions indefinitely**. Distinguish logical access lifetime, login TTL, and connection liveness.
 
-Ví dụ nếu chính sách yêu cầu người dùng đăng nhập lại sau 8 giờ, việc browser gửi ping cứ 20 giây không được vô hiệu hóa chính sách này. Ứng dụng phải đánh giá authentication expiry độc lập với heartbeat.
+For instance, if policy requires users to re-authenticate after 8 hours, a browser sending pings every 20 seconds must not bypass that rule. Evaluate authentication expiry independently of heartbeats.
 
-## 16. Backpressure, heartbeat và quá tải
+## 16. Backpressure, heartbeats, and overload
 
-Khi server gửi nhanh hơn mức client tiêu thụ, buffer và hàng đợi gửi có thể tăng. WebSocket frame gửi thành công ở phía server có thể chỉ có nghĩa dữ liệu đã đi vào buffer local/network stack; nó không đảm bảo client đã xử lý.
+When the server sends faster than a client consumes, buffers and outbound queues can grow. A server-side WebSocket send succeeding may only mean data entered local/network-stack buffers; it does not ensure the client processed it.
 
-Các dấu hiệu:
+Signs:
 
-- blocking send lâu hoặc timeout.
-- Async send future/callback có lỗi hoặc chậm.
-- Hàng đợi outbound ngày càng lớn.
-- Heap/direct memory tăng theo số kết nối.
-- Heartbeat Ping bị chậm vì nhiều message đang chờ.
-- Tỷ lệ Pong timeout tăng khi CPU/GC hoặc I/O bị quá tải.
+- Blocking sends take long or time out.
+- Async send futures/callbacks error or lag.
+- Outbound queues grow steadily.
+- Heap/direct memory rises with connection count.
+- Heartbeat Pings fall behind because many messages are queued.
+- Pong timeout rate rises under CPU/GC or I/O overload.
 
-### 16.1. Liveness false positive khi server bị nghẽn
+### 16.1. Liveness false positives when the server is congested
 
-Nếu server không có thời gian chạy scheduler hoặc không gửi Ping đúng kỳ, một thuật toán kiểm tra deadline chỉ dựa trên wall-clock có thể đánh dấu nhiều kết nối khỏe là đã chết.
+If the server lacks time to run its scheduler or fails to emit Pings on cadence, a deadline checker using only wall-clock time can falsely mark healthy connections as dead.
 
-Để giảm false positive:
+To reduce false positives:
 
-- Dùng monotonic clock như System.nanoTime() để đo elapsed time.
-- Theo dõi scheduler delay và JVM GC pauses.
-- Phân biệt deadline tính từ lúc **Ping đã gửi thành công** với thời điểm scheduler định gửi.
-- Có ngưỡng grace phù hợp với latency/GC thực tế.
-- Tránh gửi Ping mới khi Ping cũ còn chờ.
-- Giới hạn số send đang chờ và đóng slow consumers theo chính sách rõ ràng.
+- Use a monotonic clock like System.nanoTime() to measure elapsed time.
+- Monitor scheduler lag and JVM GC pauses.
+- Measure deadlines from when the **Ping was actually sent successfully**, not when the scheduler intended to send it.
+- Allow grace headroom matching real latency/GC.
+- Avoid sending a new Ping while an older Ping is still pending.
+- Bound pending sends and close slow consumers per an explicit policy.
 
-### 16.2. Blocking send và async send
+### 16.2. Blocking send and async send
 
-RemoteEndpoint.Basic.sendText thường chặn tới khi message được ghi vào underlying connection; khi socket đang busy, send đồng thời có thể gặp IllegalStateException. RemoteEndpoint.Async hỗ trợ gửi không đồng bộ, có SendHandler/Future và send timeout.
+RemoteEndpoint.Basic.sendText usually blocks until the message is written to the underlying connection; when the socket is busy, concurrent sends can throw IllegalStateException. RemoteEndpoint.Async supports asynchronous sending with SendHandler/Future and send timeouts.
 
-Với nhiều kết nối, chọn model gửi phù hợp, đặt giới hạn queue và đảm bảo scheduler heartbeat không bị khóa bởi I/O chậm. Thử kịch bản client cố tình không đọc message để xem hệ thống giải phóng resource đúng cách.
+With many connections, choose the right sending model, bound queues, and ensure heartbeat schedulers are not blocked by slow I/O. Test scenarios where clients intentionally stop reading to verify resource release works cleanly.
 
-### 16.3. Không tăng timeout vô hạn để che backpressure
+### 16.3. Do not set infinite timeouts to mask backpressure
 
-Nếu một kết nối mất mạng, không có Pong và mọi write đều bị kẹt, tăng mọi timeout lên hàng giờ chỉ giữ thêm memory/queues/FD. Trước tiên tìm nguyên nhân và xử lý slow consumer, send timeout, heartbeat deadline, connection cleanup.
+If a connection loses connectivity, stops sending Pongs, and all writes stall, raising every timeout to hours merely retains more memory/queues/FDs. Find the root cause first and handle slow consumers, send timeouts, heartbeat deadlines, and connection cleanup.
 
-## 17. Monitoring và phân tích kết nối bất thường
+## 17. Monitoring and analyzing abnormal connections
 
-WebSocket thường có số lượng kết nối đồng thời lớn, thời gian sống dài và message rate biến động. Chỉ giám sát HTTP 101 hoặc tổng request HTTP là không đủ.
+WebSockets often have high concurrent connection counts, long lifetimes, and variable message rates. Monitoring only HTTP 101 or total HTTP requests is insufficient.
 
-Các chỉ số nên thiết kế ở tầng WebSocket:
+Suggested metrics at the WebSocket layer:
 
-| Metric gợi ý | Kiểu | Ý nghĩa |
+| Suggested metric | Type | Meaning |
 |---|---|---|
-| websocket_connections_active | Gauge | Kết nối đang được server registry quản lý |
-| websocket_connections_opened_total | Counter | Tổng số connection mới |
-| websocket_connections_closed_total | Counter | Tổng số connection được cleanup |
-| websocket_close_abnormal_total | Counter | Close không có handshake bình thường hoặc failure |
-| websocket_idle_timeout_total | Counter | Kết nối hết hạn idle do policy |
-| websocket_heartbeat_sent_total | Counter | Tổng heartbeat/Ping đã gửi |
-| websocket_heartbeat_pong_total | Counter | Số response Pong hợp lệ đã nhận |
-| websocket_heartbeat_timeout_total | Counter | Số kiểm tra liveness thất bại |
-| websocket_heartbeat_rtt_seconds | Histogram | Phân bố RTT của heartbeat |
-| websocket_reconnect_total | Counter phía client | Số lần client phải reconnect |
-| websocket_send_failures_total | Counter | Lỗi gửi/backpressure |
-| websocket_send_queue_depth | Gauge | Số message chờ gửi nếu có queue |
-| websocket_heartbeat_scheduler_lag_seconds | Gauge/Histogram | Độ trễ chạy heartbeat tick |
+| websocket_connections_active | Gauge | Connections currently tracked in server registry |
+| websocket_connections_opened_total | Counter | Total new connections |
+| websocket_connections_closed_total | Counter | Total cleaned-up connections |
+| websocket_close_abnormal_total | Counter | Closes without normal handshake or due to failure |
+| websocket_idle_timeout_total | Counter | Connections expired due to idle policy |
+| websocket_heartbeat_sent_total | Counter | Total heartbeats/Pings sent |
+| websocket_heartbeat_pong_total | Counter | Valid Pong responses received |
+| websocket_heartbeat_timeout_total | Counter | Failed liveness checks |
+| websocket_heartbeat_rtt_seconds | Histogram | Heartbeat RTT distribution |
+| websocket_reconnect_total | Client-side Counter | Times clients had to reconnect |
+| websocket_send_failures_total | Counter | Send/backpressure failures |
+| websocket_send_queue_depth | Gauge | Messages awaiting send if queued |
+| websocket_heartbeat_scheduler_lag_seconds | Gauge/Histogram | Delay in running heartbeat ticks |
 
-Các tên là quy ước minh họa, không phải metric chuẩn mặc định mà Tomcat tự cung cấp. Khi triển khai, chọn tên/đơn vị phù hợp hệ thống metrics đang dùng.
+Names are illustrative conventions, not built-in metrics automatically provided by Tomcat. When implementing, pick names/units matching your metrics system.
 
-### 17.1. Phân biệt close bình thường và mất mạng
+### 17.1. Distinguishing normal closes from network loss
 
-Một connection có thể được dọn khi:
+A connection can be cleaned up when:
 
-- User đóng tab.
-- Server chủ động ngắt do authorization expiry.
-- Proxy đóng vì idle.
+- User closes tab.
+- Server disconnects proactively due to authorization expiry.
+- Proxy closes due to idleness.
 - Heartbeat timeout.
 - Tomcat context reload.
-- Lỗi send.
+- Send failure.
 
-Ghi một reason code nội bộ có cardinality thấp, chẳng hạn normal, idle, heartbeat_timeout, send_failure, shutdown, auth_expired, transport_error. Không dùng raw exception text hoặc user ID làm nhãn metrics.
+Record a low-cardinality internal reason code, such as normal, idle, heartbeat_timeout, send_failure, shutdown, auth_expired, transport_error. Never use raw exception text or user IDs as metric labels.
 
-### 17.2. Ước lượng tỷ lệ heartbeat lỗi
+### 17.2. Estimating heartbeat failure ratio
 
-Ví dụ trong cửa sổ 5 phút:
+Example over a 5-minute window:
 
 ~~~text
-heartbeat sent delta   = 100000
+heartbeat sent delta    = 100000
 heartbeat timeout delta = 320
 heartbeat timeout ratio = 320 / 100000 = 0.32%
 ~~~
 
-Chỉ số này có ý nghĩa nếu xác định rõ một heartbeat request chỉ sinh tối đa một kết quả success/timeout và xử lý pending heartbeat khi đóng kết nối. Nếu một session bị đóng trước khi hết hạn, cần quyết định cách gán kết quả để không đếm sai.
+This ratio is meaningful only if each heartbeat request produces at most one success/timeout outcome and pending heartbeats are reconciled when connections close. If a session closes before expiring, decide how to account for it so counts stay accurate.
 
-Theo dõi theo cụm node, endpoint class, client version, vùng mạng nếu phù hợp; không gắn tên tài khoản hay IP cá nhân trực tiếp vào metric label có cardinality cao.
+Slice by node cluster, endpoint class, client version, or network region where appropriate; avoid attaching account names or individual IPs directly as high-cardinality metric labels.
 
-### 17.3. Phân biệt downtime với lượng kết nối ít
+### 17.3. Distinguishing downtime from low connection volume
 
-websocket_connections_active giảm có thể do traffic giảm tự nhiên, deployment drain hoặc lỗi hạ tầng. Kết hợp:
+A drop in websocket_connections_active may reflect natural traffic dips, deployment draining, or infrastructure failure. Combine with:
 
-- số request WebSocket Upgrade thành công/thất bại;
-- thời gian kết nối trung vị và phân vị;
-- tỷ lệ Close 1006/heartbeat timeout;
-- số client reconnect;
-- error rate/latency của API HTTP liên quan;
-- trạng thái proxy và node Tomcat.
+- Successful/failed WebSocket Upgrade request counts;
+- Median and percentile connection durations;
+- Close 1006/heartbeat timeout rates;
+- Client reconnect counts;
+- Error rate/latency of related HTTP APIs;
+- Proxy and Tomcat node health.
 
-Không báo động ngay khi có 1006 đơn lẻ; cần tần suất/tỷ lệ và bối cảnh. Ngược lại, nhiều kết nối đứng yên mãi không có Pong có thể là leak chứ không phải “ổn định”.
+Do not page on a single 1006; examine frequency/ratios and context. Conversely, many connections sitting completely silent forever without Pongs can signal a leak rather than “stability.”
 
-## 18. Bộ kiểm thử thực tế
+## 18. Practical test suite
 
-Nên thực hành ở staging với quyền vận hành, client test và dữ liệu thử nghiệm. Tránh ngắt mạng hoặc restart production chỉ để kiểm tra heartbeat.
+Practice in staging with operational permissions, test clients, and synthetic data. Avoid cutting networks or restarting production just to test heartbeats.
 
-### 18.1. Kiểm tra idle timeout khi không có lưu lượng
+### 18.1. Testing idle timeout without traffic
 
-1. Tạo endpoint thử nghiệm có setMaxIdleTimeout(30_000L).
-2. Kết nối một WebSocket client không gửi/nhận message sau handshake.
-3. Quan sát thời điểm @OnClose và metric idle.
-4. Đối chiếu khoảng trễ với chu kỳ background expiration của Tomcat.
-5. Lặp lại khi không có reverse proxy để xác định container behavior.
+1. Create a test endpoint with setMaxIdleTimeout(30_000L).
+2. Connect a WebSocket client sending/receiving no messages after handshake.
+3. Observe `@OnClose` timing and idle metrics.
+4. Compare the lag against Tomcat's background expiration cycle.
+5. Repeat without a reverse proxy to isolate container behavior.
 
-Kỳ vọng: phiên có thể được Tomcat đóng khi không hoạt động, nhưng không nhất thiết đúng từng mili giây; đừng định nghĩa test là phải close đúng ở t=30.000ms.
+Expectation: Tomcat closes the inactive session, though not necessarily to the exact millisecond; do not assert the test must close at exactly t=30,000ms.
 
-### 18.2. Test read idle và write idle riêng
+### 18.2. Testing read idle and write idle independently
 
-**Case A: server chỉ gửi dữ liệu.** Nếu đặt READ_IDLE_TIMEOUT_MS ngắn mà client không gửi, kết nối có thể bị đóng mặc dù server vẫn push. Đây là dấu hiệu policy sai nếu mô hình ứng dụng chỉ yêu cầu client nhận.
+**Case A: server-only push.** If READ_IDLE_TIMEOUT_MS is short while the client never sends, the connection may close even though the server keeps pushing. This indicates a mismatched policy if the app model only expects clients to receive.
 
-**Case B: client chỉ gửi dữ liệu.** Nếu đặt WRITE_IDLE_TIMEOUT_MS ngắn và server không có nhiệm vụ gửi, kết nối có thể bị đóng dù client gửi đều.
+**Case B: client-only push.** If WRITE_IDLE_TIMEOUT_MS is short and the server has no obligation to send, connections may close even while the client sends steadily.
 
-**Case C: hai chiều có hoạt động.** Nếu cả read và write idle được cấu hình, xác minh không một hướng nào vượt ngưỡng.
+**Case C: bidirectional activity.** When both read and write idle are configured, verify neither direction exceeds its threshold.
 
-Mục đích kiểm thử là chứng minh chính sách phù hợp **mô hình lưu lượng**, không phải tối thiểu hóa mọi con số timeout.
+Testing aims to prove policies fit the **traffic pattern**, not to minimize every timeout number.
 
-### 18.3. Test protocol Ping/Pong
+### 18.3. Testing protocol Ping/Pong
 
-Dùng client library/công cụ hỗ trợ WebSocket control frames để:
+Use a client library/tool supporting WebSocket control frames to:
 
-1. Kết nối và nhận Ping từ server.
-2. Xác minh client trả Pong với cùng payload.
-3. Cố tình ngăn phản hồi Pong trong một client test được kiểm soát.
-4. Quan sát pending heartbeat timeout, close/cleanup và reconnect.
-5. Kiểm tra ứng dụng không gửi vô hạn Ping mới khi một Ping chưa được phản hồi.
+1. Connect and receive Pings from the server.
+2. Verify the client returns Pong with identical payload.
+3. Intentionally block Pong replies in a controlled test client.
+4. Observe pending heartbeat timeout, close/cleanup, and reconnect.
+5. Verify the app does not fire unbounded new Pings while one Ping remains unanswered.
 
-Browser DevTools có thể hiển thị các WebSocket messages/frames tùy trình duyệt, nhưng JavaScript WebSocket API không cho phép phát protocol Ping trực tiếp. Đối với browser, dùng application ping/pong như ví dụ mục 10.
+Browser DevTools can show WebSocket messages/frames depending on the browser, yet the JavaScript WebSocket API does not allow emitting protocol Pings directly. For browsers, test application ping/pong as shown in section 10.
 
-### 18.4. Test mất mạng không có Close frame
+### 18.4. Testing network loss without a Close frame
 
-Trong môi trường kiểm thử:
+In a test environment:
 
-- Ngắt mạng của client khi session đang mở, không gọi WebSocket.close().
-- Quan sát local readyState và @OnClose/@OnError từ hai phía.
-- Đo thời gian tới khi deadline heartbeat phát hiện không có phản hồi.
-- Khôi phục mạng, kiểm tra reconnect và resubscribe.
+- Cut the client's network while the session is open without calling WebSocket.close().
+- Observe local readyState and `@OnClose`/`@OnError` on both sides.
+- Measure time until the heartbeat deadline detects unresponsiveness.
+- Restore network; verify reconnect and resubscribe.
 
-Kỳ vọng: không có đảm bảo hai bên nhận close event ngay thời điểm mạng mất. Ứng dụng phải dựa trên timeout và reconnect policy chứ không chỉ sự kiện Close được truyền đúng cách.
+Expectation: there is no guarantee both sides receive close events the instant connectivity drops. Applications must rely on timeouts and reconnect policies rather than assuming clean Close delivery.
 
-### 18.5. Test proxy idle timeout
+### 18.5. Testing proxy idle timeouts
 
-1. Kết nối qua Nginx/ingress, ghi lại proxy_read_timeout đang áp dụng.
-2. Tạm thời tắt server heartbeat trong môi trường test và không gửi message outbound.
-3. Quan sát proxy đóng kết nối theo timeout tương ứng.
-4. Bật server protocol Ping hoặc application response định kỳ với interval nhỏ hơn timeout.
-5. Xác minh kết nối hoạt động lâu hơn mà không làm tăng heartbeat timeout bất thường.
+1. Connect through Nginx/ingress and note the active proxy_read_timeout.
+2. Temporarily disable server heartbeats in the test environment and send no outbound messages.
+3. Observe the proxy closing the connection at its timeout.
+4. Enable periodic server protocol Pings or application replies at an interval shorter than the timeout.
+5. Verify connections stay open longer without spurious heartbeat timeouts.
 
-Đừng thay đổi proxy toàn cụm production chỉ để xác minh một endpoint thử nghiệm; ưu tiên route staging riêng.
+Never alter cluster-wide production proxy settings just to verify a test endpoint; use a dedicated staging route.
 
-### 18.6. Test restart, redeploy và scale-down
+### 18.6. Testing restarts, redeploys, and scale-down
 
-Khi Context reload hoặc node bị drain:
+When Context reloads or a node drains:
 
-- Server nên gửi close reason phù hợp khi có điều kiện, không hứa luôn gửi được nếu process bị kill.
-- Client nhận onclose hoặc heartbeat timeout nếu đường truyền mất đột ngột.
-- Reconnect không đổ đồng loạt vào một node (có jitter).
-- Client khôi phục subscriptions, authorization và dữ liệu chưa đồng bộ.
-- Registry/scheduler trên node cũ giải phóng tài nguyên.
+- The server should send an appropriate close reason when possible, without promising delivery if the process is killed.
+- Clients observe onclose or heartbeat timeout if the link drops abruptly.
+- Reconnects spread out instead of slamming one node (jitter).
+- Clients restore subscriptions, authorization, and unsynchronized data.
+- Registries/schedulers on the old node release resources.
 
-Nếu load balancer có sticky sessions, cần kiểm tra kế hoạch reconnect khi node cũ đã bị xóa; session stickiness không đảm bảo client tiếp tục tới node cũ mãi mãi.
+If the load balancer uses sticky sessions, verify the reconnect plan when the old node disappears; session stickiness cannot keep clients on a dead node forever.
 
-### 18.7. Test browser background và thiết bị di động
+### 18.7. Testing browser backgrounding and mobile devices
 
-Đưa tab vào background, khóa màn hình và cho máy sleep. Khi resume:
+Put tabs in the background, lock screens, and sleep machines. On resume:
 
-1. Kiểm tra timer bị trễ bao lâu.
-2. Đảm bảo heartbeat deadline không gây loop reconnect liên tục.
-3. Nếu socket vẫn mở nhưng ứng dụng cần tính chính xác trạng thái, yêu cầu xác minh lại.
-4. Giới hạn retry để tránh bão kết nối khi hàng nghìn client online cùng lúc.
+1. Check how long timers were delayed.
+2. Ensure expired heartbeat deadlines do not trigger continuous reconnect loops.
+3. If the socket stayed open yet the app needs exact state, require re-verification.
+4. Cap retries to avoid connection storms when thousands of clients come online together.
 
-Không giả định số giây đặt trong setInterval luôn được thực thi đúng trên mọi trình duyệt và hệ điều hành.
+Never assume setInterval fires at the exact specified seconds across all browsers and operating systems.
 
-### 18.8. Chọn công cụ kiểm tra
+### 18.8. Choosing test tools
 
-- Browser DevTools: xem WebSocket handshake, Frames/Messages, close codes và headers.
-- JDK Jakarta WebSocket client: gửi/nhận protocol Ping/Pong, mô phỏng timeout có kiểm soát.
-- WebSocket CLI như wscat/websocat: kết nối, gửi text heartbeat hoặc giả lập một số kịch bản tùy chức năng cụ thể.
-- Proxy log: xem thời điểm Upgrade, upstream disconnect và timeout.
-- Tomcat application log: ghi @OnOpen, @OnClose, @OnError và cleanup reason với connection ID đã ẩn danh.
-- Metrics/trace: đo heartbeat RTT, reconnect và tần suất close.
+- Browser DevTools: inspect WebSocket handshakes, Frames/Messages, close codes, and headers.
+- JDK Jakarta WebSocket client: send/receive protocol Ping/Pong, simulate controlled timeouts.
+- WebSocket CLI tools like wscat/websocat: connect, send text heartbeats, or script scenarios depending on tool capabilities.
+- Proxy logs: inspect Upgrade timing, upstream disconnects, and timeouts.
+- Tomcat application logs: log `@OnOpen`, `@OnClose`, `@OnError`, and cleanup reasons with anonymized connection IDs.
+- Metrics/traces: measure heartbeat RTT, reconnects, and close rates.
 
-Lệnh curl -I/GET đơn giản không thay thế một WebSocket client có khả năng thực hiện Upgrade và trao đổi frames sau HTTP 101. Để chẩn đoán đầy đủ, dùng công cụ hiểu giao thức WebSocket.
+Simple `curl -I`/GET commands do not replace a WebSocket client capable of completing Upgrade and exchanging frames after HTTP 101. Use WebSocket-aware tools for complete diagnostics.
 
-## 19. Troubleshooting theo triệu chứng
+## 19. Troubleshooting by symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/xử lý |
+| Symptom | Common cause | How to verify/resolve |
 |---|---|---|
-| Kết nối đóng gần đúng mỗi 60 giây | Nginx proxy_read_timeout mặc định hoặc middlebox timeout tương tự | Kiểm tra proxy config và server→proxy frames |
-| Tomcat đóng dù server vẫn push đều | READ_IDLE_TIMEOUT_MS đặt ngắn, client không gửi | Kiểm tra hướng inbound, heartbeat contract |
-| Tomcat đóng dù client vẫn gửi đều | WRITE_IDLE_TIMEOUT_MS đặt ngắn, server không gửi | Kiểm tra outbound policy |
-| Kết nối không bao giờ tự hết hạn | maxIdleTimeout không dương, không có read/write timeout | Đặt timeout theo nghiệp vụ, thêm heartbeat nếu cần |
-| Kết nối mất mạng nhưng isOpen vẫn true | Half-open TCP chưa được phát hiện | Ping/Pong có deadline, theo dõi send failure |
-| Browser không thấy Ping control frame trong JS | WebSocket browser API không expose protocol Ping | Dùng application-level heartbeat |
-| Nhận Pong nhưng client UI vẫn treo | Protocol Pong do runtime trả, app event loop không khỏe | Dùng application ack/heartbeat cho kiểm tra ứng dụng |
-| Nhiều kết nối timeout cùng lúc | JVM GC pause, scheduler lag, proxy/LB restart | Quan sát GC/scheduler/infra events, tăng grace hợp lý |
-| onclose có code 1006 | Đóng bất thường không nhận Close frame hợp lệ | So proxy logs, network, node restart; không gửi 1006 |
-| Reconnect storm sau lỗi mạng diện rộng | Client retry ngay, không có backoff/jitter | Exponential backoff, jitter, retry budget |
-| Sau reconnect không nhận topic cũ | Subscription state gắn WebSocket Session cũ | Resubscribe và sync message offsets |
-| Memory tăng theo lần redeploy | Scheduler/session registry không shutdown | Dọn trong contextDestroyed, @OnClose, hủy futures |
-| Heartbeat làm CPU tăng cao | Tick quá dày, một task mỗi connection, log quá nhiều | Một scheduler dùng chung, lấy mẫu metrics, giới hạn tần suất |
-| Send Ping có IOException hoặc IllegalStateException | Socket lỗi hoặc send đồng thời | Serialize sends, timeout, close & cleanup |
-| Client bị nhận 401/403 trước khi mở WebSocket | Authentication/authorization handshake bị từ chối | Kiểm tra HTTP Upgrade auth và Origin |
-| Server trả 101 nhưng client lập tức lỗi | Proxy không forward frames đúng, TLS/network hoặc protocol failure | Xem WS Frames và log cả hai phía |
-| Phiên đã logout nhưng socket vẫn nhận dữ liệu | WebSocket Session không bị revoke đồng bộ | Mapping session–connection, close khi logout/revoke |
-| App ping không được coi là Pong | Protocol mismatch: ping:id vs JSON, id không khớp | Đối chiếu message schema/correlation ID |
-| Proxy gửi client→server liên tục nhưng vẫn đóng | proxy_read_timeout đo upstream→proxy | Server trả heartbeat hoặc protocol Ping phù hợp |
+| Connections close almost every 60 seconds | Default Nginx proxy_read_timeout or similar middlebox timeout | Inspect proxy config and server→proxy frames |
+| Tomcat closes even though server pushes steadily | Short READ_IDLE_TIMEOUT_MS, client sends nothing | Check inbound direction, heartbeat contract |
+| Tomcat closes even though client sends steadily | Short WRITE_IDLE_TIMEOUT_MS, server sends nothing | Check outbound policy |
+| Connections never expire | Non-positive maxIdleTimeout, no read/write timeouts | Set timeouts per business needs, add heartbeats if needed |
+| Network lost yet isOpen remains true | Undetected half-open TCP | Deadline-bound Ping/Pong, track send failures |
+| Browser JS sees no Ping control frames | Browser WebSocket API does not expose protocol Pings | Use application-level heartbeats |
+| Pong received yet client UI frozen | Runtime replied to protocol Pong, app event loop unhealthy | Use application acks/heartbeats to check app health |
+| Many connections time out simultaneously | JVM GC pause, scheduler lag, proxy/LB restart | Correlate GC/scheduler/infra events, add appropriate grace |
+| onclose reports code 1006 | Abnormal closure without valid Close frame | Check proxy logs, network, node restarts; never send 1006 |
+| Reconnect storm after wide network outage | Clients retry immediately without backoff/jitter | Exponential backoff, jitter, retry budgets |
+| After reconnect, old topics not received | Subscription state tied to old WebSocket Session | Resubscribe and sync message offsets |
+| Memory grows across redeploys | Schedulers/session registries not shut down | Clean up in contextDestroyed, `@OnClose`, cancel futures |
+| Heartbeats spike CPU | Too-frequent ticks, one task/thread per connection, excessive logging | Single shared scheduler, sampled metrics, rate limits |
+| Send Ping throws IOException or IllegalStateException | Broken socket or concurrent sends | Serialize sends, timeouts, close & cleanup |
+| Client receives 401/403 before WebSocket opens | Handshake authentication/authorization rejected | Check HTTP Upgrade auth and Origin |
+| Server returns 101 then client immediately fails | Proxy not forwarding frames properly, TLS/network, or protocol failure | Inspect WS Frames and logs on both sides |
+| Session logged out yet socket still receives data | WebSocket Session not revoked synchronously | Session–connection mapping, close on logout/revocation |
+| App ping not recognized as Pong | Protocol mismatch: ping:id vs JSON, mismatched id | Compare message schema/correlation IDs |
+| Client→server sends steadily yet proxy closes | proxy_read_timeout measures upstream→proxy | Server sends heartbeats or protocol Pings |
 
-### 19.1. Thứ tự tìm nguyên nhân
+### 19.1. Root-cause isolation order
 
-1. Xác định có HTTP 101 thành công không.
-2. Xác định disconnect xảy ra trước hay sau Upgrade.
-3. Ghi thời gian kết nối sống được và close code.
-4. Đối chiếu idle timeout ở Tomcat và proxy/LB.
-5. Xem có protocol Ping/Pong hay application heartbeat không.
-6. Xem last inbound/outbound activity và pending Ping deadline.
-7. Kiểm tra scheduler lag, GC pauses, blocked send, backpressure.
-8. Kiểm tra restart/redeploy, proxy failover và mạng của client.
-9. Xem reconnect state machine và cleanup old sessions.
-10. Điều chỉnh **một** tham số/lớp một lần và kiểm chứng lại.
+1. Confirm whether HTTP 101 succeeded.
+2. Determine if disconnect occurred before or after Upgrade.
+3. Record connection lifetime and close code.
+4. Compare idle timeouts on Tomcat and proxy/LB.
+5. Check whether protocol Ping/Pong or application heartbeats exist.
+6. Inspect last inbound/outbound activity and pending Ping deadlines.
+7. Check scheduler lag, GC pauses, blocked sends, and backpressure.
+8. Check restarts/redeploys, proxy failovers, and client network conditions.
+9. Inspect reconnect state machine and old session cleanup.
+10. Adjust **one** parameter/layer at a time and re-verify.
 
-### 19.2. Không ghi log làm lộ thông tin nhạy cảm
+### 19.2. Do not log sensitive information
 
-Log điều tra nên có connection ID tạm, endpoint, node, close reason nội bộ và thời gian. Không ghi đầy đủ cookie, session token, access token, dữ liệu cá nhân hoặc body message. Heartbeat payload nên không mang secret để việc trace/debug an toàn hơn.
+Diagnostic logs should contain ephemeral connection ID, endpoint, node, internal close reason, and timestamp. Never log full cookies, session tokens, access tokens, personal data, or message bodies. Heartbeat payloads should carry no secrets so tracing/debugging stays safe.
 
-## 20. Checklist triển khai production
+## 20. Production deployment checklist
 
-1. Đã xác định rõ WebSocket endpoint hai chiều, chỉ nhận hay chỉ gửi.
-2. Có Session.setMaxIdleTimeout hữu hạn phù hợp hoặc lý do rõ nếu dùng vô hạn.
-3. Nếu dùng READ_IDLE_TIMEOUT_MS/WRITE_IDLE_TIMEOUT_MS, đã thử với traffic thực tế của từng hướng.
-4. Đã kiểm tra timeout cấp Tomcat, Nginx, ingress, LB, service mesh và firewall/NAT.
-5. Interval heartbeat có khoảng đệm so với timeout của proxy.
-6. Protocol Ping có payload ngắn, nonce đối chiếu và deadline hợp lý.
-7. Nếu client là browser, dùng application heartbeat khi cần JS xác minh phản hồi.
-8. Không đánh dấu peer healthy chỉ dựa vào isOpen hoặc vừa gọi send thành công.
-9. Không có nhiều pending Ping chồng chất vô hạn trên cùng Session.
-10. Có send timeout, backpressure handling và giới hạn message queues.
-11. Không tạo một thread riêng cho mỗi WebSocket connection.
-12. Scheduler/registry được hủy sạch lúc đóng kết nối và khi Context shutdown.
-13. Cleanup idempotent, thread-safe trước callback trễ và reconnect trùng.
-14. Không gửi reserved close code 1006 trong Close frame.
-15. Client có retry exponential backoff, jitter và giới hạn tần suất.
-16. Sau reconnect, client xác thực lại, resubscribe và khôi phục missed messages khi cần.
-17. Authentication/session expiry được đánh giá độc lập với heartbeat.
-18. Endpoint dùng WSS, kiểm tra Origin, authorization và giới hạn resource.
-19. Có metrics connection active, timeout, close, RTT, reconnect và scheduler lag.
-20. Alert kết hợp nhiều tín hiệu, không chỉ một lỗi 1006 hoặc một số busy connection.
-21. Đã thử mất Wi-Fi, browser background, proxy idle, node restart và client chậm trên staging.
-22. Đã kiểm tra từng node/backend sau deploy và có quy trình rollback.
-23. Không công khai URL debug, raw payload hoặc secret trong log/metrics.
-24. Đã xác nhận cấu hình tương thích đúng nhánh Tomcat/Jakarta WebSocket API.
+1. Clearly classify each WebSocket endpoint as bidirectional, receive-only, or send-only.
+2. Configure an appropriate finite Session.setMaxIdleTimeout or document why infinite is used.
+3. If using READ_IDLE_TIMEOUT_MS/WRITE_IDLE_TIMEOUT_MS, test against real traffic in each direction.
+4. Verify timeouts across Tomcat, Nginx, ingress, LB, service mesh, and firewalls/NAT.
+5. Heartbeat interval leaves margin below proxy timeouts.
+6. Protocol Pings have short payloads, matching nonces, and reasonable deadlines.
+7. If clients are browsers, use application heartbeats when JS needs to verify responsiveness.
+8. Never mark a peer healthy solely from isOpen or a successful send call.
+9. Never allow multiple pending Pings to pile up on the same Session.
+10. Configure send timeouts, backpressure handling, and bounded message queues.
+11. Never spawn a dedicated thread per WebSocket connection.
+12. Schedulers/registries are cleanly torn down on connection close and Context shutdown.
+13. Cleanup is idempotent and thread-safe against late callbacks and duplicate reconnects.
+14. Never send reserved close code 1006 in a Close frame.
+15. Clients use exponential backoff, jitter, and retry rate limits.
+16. After reconnecting, clients re-authenticate, resubscribe, and recover missed messages when needed.
+17. Authentication/session expiry is evaluated independently of heartbeats.
+18. Endpoints use WSS, check Origin, enforce authorization, and limit resources.
+19. Track metrics for active connections, timeouts, closes, RTT, reconnects, and scheduler lag.
+20. Alerts combine multiple signals, not just a single 1006 or busy-connection count.
+21. Tested Wi-Fi drops, browser backgrounding, proxy idleness, node restarts, and slow clients on staging.
+22. Verified each node/backend after deployment with a rollback plan.
+23. Do not expose debug URLs, raw payloads, or secrets in logs/metrics.
+24. Confirmed configurations match the exact Tomcat/Jakarta WebSocket API branch.
 
-## 21. Kết luận
+## 21. Conclusion
 
-WebSocket kết nối lâu dài cần **hai chính sách độc lập**: một chính sách quản lý tài nguyên khi nhàn rỗi và một cơ chế kiểm tra peer vẫn còn phản hồi khi cần. Trong Tomcat, Jakarta WebSocket Session.setMaxIdleTimeout cho phép đặt timeout tổng; hai user properties READ_IDLE_TIMEOUT_MS và WRITE_IDLE_TIMEOUT_MS bổ sung kiểm soát cho từng hướng.
+Long-lived WebSocket connections require **two independent policies**: one to manage resources when idle, and one to probe whether the peer remains responsive when needed. In Tomcat, Jakarta WebSocket Session.setMaxIdleTimeout configures overall idle timeout; the two user properties READ_IDLE_TIMEOUT_MS and WRITE_IDLE_TIMEOUT_MS add per-direction controls.
 
-Để phát hiện kết nối chết, Ping/Pong theo RFC 6455 hoặc heartbeat do ứng dụng tự định nghĩa cần có nonce/sequence, deadline và cleanup. Browser WebSocket API không phát protocol Ping trực tiếp; JavaScript cần application message ping/pong nếu muốn đo liveness ở cấp browser.
+To detect dead connections, RFC 6455 Ping/Pong or application-defined heartbeats require nonces/sequences, deadlines, and cleanup. Browser WebSocket APIs do not emit protocol Pings directly; JavaScript needs application ping/pong messages to measure browser-level liveness.
 
-Kết nối có thể bị proxy thu hồi trước Tomcat, đặc biệt khi phía server không gửi dữ liệu đủ thường xuyên. Vì vậy cấu hình timeout phải được kiểm tra trên **toàn đường đi từ browser qua proxy/LB tới Tomcat**, không chỉ trong @OnOpen. Hệ thống production còn cần chống reconnect storm, quản lý session/authorization, giới hạn send queue và dọn sạch scheduler khi WAR redeploy.
+Connections can be reclaimed by proxies before Tomcat, especially if the server does not transmit frequently enough. Timeout configurations must therefore be verified along **the entire path from browser through proxy/LB to Tomcat**, not only inside `@OnOpen`. Production systems must also prevent reconnect storms, manage session/authorization lifecycles, bound send queues, and shut down schedulers cleanly on WAR redeploy.
 
-Một thiết kế đúng không cố làm WebSocket tồn tại mãi; nó **phát hiện hỏng đủ nhanh, đóng và giải phóng đúng cách, rồi tái kết nối và khôi phục trạng thái có kiểm soát**.
+A sound design does not try to keep WebSockets alive forever; it **detects failures fast enough, closes and releases resources properly, and reconnects and recovers state in a controlled manner**.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official references
 
 - Apache Tomcat 10.1 - WebSocket How-To: https://tomcat.apache.org/tomcat-10.1-doc/web-socket-howto.html
 - Apache Tomcat 10.1 - WsWebSocketContainer API: https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/tomcat/websocket/WsWebSocketContainer.html

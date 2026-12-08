@@ -1,103 +1,103 @@
-# Kiểm tra output khi object có trạng thái đặc biệt
+# Check output when objects have special states
 
-Một object có thể được truy cập hợp lệ nhưng không phải mọi thuộc tính của nó đều được phép xuất hiện trong response ở mọi trạng thái. Ví dụ, khách hàng có quyền xem đơn hàng của mình, nhưng khi đơn đang bị điều tra gian lận, API không nên trả ghi chú nội bộ của đội risk; khi tài liệu đang chờ phê duyệt, người gửi có thể xem nội dung nhưng không được thấy nhận xét riêng của người duyệt; khi tài khoản bị khóa, một số thông tin hỗ trợ có thể được hiển thị nhưng token khôi phục hoặc dữ liệu xác minh phải được giữ kín.
+An object may be legitimately accessible, yet not every attribute of it is permitted to appear in responses in every state. For example, a customer has permission to view their own order, yet when the order is under fraud investigation, the API must not return internal notes from the risk team; when a document is pending approval, the submitter can view its content but must not see the reviewer's private remarks; when an account is locked, some support information can be displayed while recovery tokens or verification data must remain confidential.
 
-Vì vậy, lọc output cần xét cả danh tính người xem, quyền trên object, quyền trên property và trạng thái hiện tại của object. Đây là **state-aware output filtering**: quyết định response projection theo trạng thái và ngữ cảnh nghiệp vụ, thay vì serialize toàn bộ entity hoặc dùng một DTO cố định cho mọi trường hợp.
+Therefore, output filtering must evaluate the viewer's identity, object permissions, property permissions, and the object's current state. This is **state-aware output filtering**: determining the response projection based on state and business context rather than serializing the entire entity or using one fixed DTO for every case.
 
-Trong API Security, việc object có trạng thái đặc biệt không tự động có nghĩa mọi truy cập đều bị cấm. Có thể vẫn cho phép đọc một phần dữ liệu, trả trạng thái tổng quát hoặc chỉ cho một nhóm chuyên trách xem một số trường. Điều quan trọng là chính sách phải rõ ràng, được thực thi ở server và nhất quán trên detail, list, search, export, cache và các API khác cùng truy cập object.
+In API Security, an object having a special state does not automatically mean all access is prohibited. Partial data may still be readable, a generic status may be returned, or only a specialized group may view certain fields. What matters is that the policy is explicit, enforced on the server, and consistent across detail, list, search, export, cache, and other APIs accessing the same object.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Nhận diện những trạng thái object làm thay đổi quyền hiển thị dữ liệu.
-- Phân biệt quyền truy cập object với quyền đọc từng property theo trạng thái.
-- Thiết kế response DTO/projection phù hợp với viewer và trạng thái hiện tại.
-- Tránh rò rỉ dữ liệu qua list, search, export, cache, lỗi và side channel.
-- Xử lý trạng thái thay đổi đồng thời để response không dùng policy cũ.
-- Viết test xác minh cả field được phép, field bị ẩn và hành vi khi object chuyển trạng thái.
+- Identify object states that alter data visibility permissions.
+- Distinguish object access permissions from state-dependent per-property read permissions.
+- Design response DTOs/projections suited to the viewer and current state.
+- Avoid data leaks through list, search, export, cache, error, and side-channel paths.
+- Handle concurrent state changes so responses do not use stale policies.
+- Write tests verifying permitted fields, hidden fields, and behavior across state transitions.
 
-## 1. Vì sao trạng thái object ảnh hưởng đến output?
+## 1. Why does object state affect output?
 
-Trạng thái mô tả vị trí hiện tại của object trong vòng đời nghiệp vụ. Cùng một object có thể hiển thị các thuộc tính khác nhau tùy trạng thái và người xem.
+State describes an object's current position in its business lifecycle. The same object can display different attributes depending on its state and the viewer.
 
-Ví dụ các trạng thái thường gặp:
+Examples of common states:
 
-| Trạng thái | Ví dụ | Rủi ro khi trả output không phù hợp |
+| State | Example | Risk when returning inappropriate output |
 |---|---|---|
-| `DRAFT` | Hồ sơ hoặc báo cáo chưa gửi | Lộ nội dung chưa được công bố hoặc bản nháp nội bộ |
-| `PENDING_REVIEW` | Đơn đang chờ phê duyệt | Lộ nhận xét nội bộ, danh tính người duyệt hoặc dữ liệu chưa xác minh |
-| `SUSPENDED` / `LOCKED` | Tài khoản bị tạm khóa | Lộ tín hiệu risk, thông tin điều tra hoặc chi tiết cơ chế bảo vệ |
-| `UNDER_INVESTIGATION` | Giao dịch đang được điều tra | Lộ cờ gian lận, bằng chứng hoặc quy tắc phát hiện |
-| `ARCHIVED` | Hồ sơ đã lưu trữ | Trả dữ liệu quá thời hạn hoặc cho người không còn quyền truy cập |
-| `DELETED` / `SOFT_DELETED` | Object đã xóa logic | Làm lộ dữ liệu mà policy yêu cầu ẩn hoặc xóa khỏi API thông thường |
-| `QUARANTINED` | Tệp bị cách ly | Cho phép tải nội dung có mã độc hoặc nội dung chưa quét |
-| `LEGAL_HOLD` | Dữ liệu đang được giữ theo yêu cầu pháp lý | Tiết lộ thông tin pháp lý hoặc cho phép thao tác xóa trái phép |
-| `EXPIRED` | Token, phiên hoặc ưu đãi hết hạn | Tiếp tục trả dữ liệu/quyền lợi đã hết hiệu lực |
+| `DRAFT` | Unsubmitted profile or report | Exposes unpublished content or internal drafts |
+| `PENDING_REVIEW` | Submission awaiting approval | Exposes internal remarks, reviewer identity, or unverified data |
+| `SUSPENDED` / `LOCKED` | Temporarily locked account | Exposes risk signals, investigation details, or defense mechanism specifics |
+| `UNDER_INVESTIGATION` | Transaction under investigation | Exposes fraud flags, evidence, or detection rules |
+| `ARCHIVED` | Archived record | Returns expired data or serves data to users who no longer have access |
+| `DELETED` / `SOFT_DELETED` | Soft-deleted object | Exposes data that policy requires hiding or removing from normal APIs |
+| `QUARANTINED` | Quarantined file | Allows downloading malware or unscanned content |
+| `LEGAL_HOLD` | Data held under legal order | Exposes legal details or permits unauthorized deletion |
+| `EXPIRED` | Expired token, session, or offer | Continues returning expired data or entitlements |
 
-Không phải mọi trạng thái đặc biệt đều yêu cầu che giấu toàn bộ object. Ví dụ, khách hàng có thể cần biết đơn hàng đang bị tạm giữ và mã hỗ trợ, nhưng không được xem ghi chú điều tra nội bộ. Với tệp bị cách ly, API có thể trả metadata an toàn như tên hiển thị và trạng thái `UNAVAILABLE`, nhưng không cấp URL tải xuống.
+Not every special state requires hiding the entire object. For example, a customer may need to know their order is on hold along with a support code, without seeing internal investigation notes. For a quarantined file, the API might return safe metadata such as display name and `UNAVAILABLE` status while withholding the download URL.
 
-## 2. Bốn lớp cần kiểm tra trước khi tạo response
+## 2. Four layers to check before building a response
 
-Một response an toàn cần đánh giá ít nhất bốn yếu tố:
+A secure response must evaluate at least four factors:
 
-1. **Subject/viewer:** ai đang xem, thuộc tenant nào, có role/scope hoặc quan hệ nào?
-2. **Object authorization:** người xem có quyền truy cập object này không? Object có thuộc owner, tenant, nhóm hoặc phạm vi được giao không?
-3. **Property authorization:** người xem được đọc những thuộc tính nào? Quyền đọc có khác nhau giữa dữ liệu công khai, dữ liệu cá nhân và dữ liệu nội bộ không?
-4. **Object state/context:** trạng thái hiện tại có làm thay đổi tập thuộc tính được phép trả, điều kiện hiển thị hoặc khả năng truy cập không?
+1. **Subject/viewer:** who is viewing, which tenant do they belong to, and what roles/scopes or relationships do they hold?
+2. **Object authorization:** is the viewer allowed to access this object? Does the object belong to the owner, tenant, group, or assigned scope?
+3. **Property authorization:** which attributes may the viewer read? Do read permissions differ among public, personal, and internal data?
+4. **Object state/context:** does the current state alter the set of permitted attributes, display conditions, or accessibility?
 
-Có thể mô tả quyết định như sau:
+The decision can be described as:
 
 ```text
 response = project(object, viewer, action, context)
 
-1. Xác thực viewer.
-2. Kiểm tra viewer có quyền đọc object.
-3. Đọc trạng thái và các thuộc tính cần cho policy.
-4. Xác định field mask theo viewer + object + state.
-5. Tạo response chỉ từ field được phép.
-6. Kiểm tra cache/audit và trả kết quả.
+1. Authenticate viewer.
+2. Verify viewer has permission to read the object.
+3. Read state and attributes needed for policy.
+4. Determine field mask from viewer + object + state.
+5. Build response solely from permitted fields.
+6. Check cache/audit and return result.
 ```
 
-Trạng thái object không thay thế quyền người xem. Một tài liệu ở trạng thái `PUBLISHED` vẫn có thể chỉ được xem bởi một nhóm người dùng; một đơn ở trạng thái `PENDING_REVIEW` có thể được người gửi xem nhưng không được người ngoài tenant xem.
+Object state does not replace viewer permissions. A document in `PUBLISHED` state may still be visible only to a specific user group; an order in `PENDING_REVIEW` state may be visible to the submitter yet hidden from users outside the tenant.
 
-| Viewer | Object/state | Output có thể được phép |
+| Viewer | Object/state | Potentially permitted output |
 |---|---|---|
-| Chủ đơn hàng | `PROCESSING` | Thông tin đơn, sản phẩm, tổng tiền và tiến độ giao hàng |
-| Chủ đơn hàng | `UNDER_INVESTIGATION` | Trạng thái tổng quát và hướng dẫn liên hệ; ẩn risk score/ghi chú điều tra |
-| Nhân viên risk được phân công | `UNDER_INVESTIGATION` | Bằng chứng, cờ risk và ghi chú theo quyền chuyên trách |
-| Người gửi tài liệu | `PENDING_REVIEW` | Nội dung đã gửi và trạng thái chờ; ẩn nhận xét riêng của reviewer |
-| Reviewer được phân công | `PENDING_REVIEW` | Nội dung, lịch sử review và nhận xét trong phạm vi được cấp |
-| Người dùng bất kỳ | `QUARANTINED` file không thuộc phạm vi | Không tiết lộ metadata riêng tư hoặc nội dung file |
+| Order owner | `PROCESSING` | Order details, items, total, and delivery progress |
+| Order owner | `UNDER_INVESTIGATION` | Generic status and contact instructions; hide risk score/investigation notes |
+| Assigned risk analyst | `UNDER_INVESTIGATION` | Evidence, risk flags, and notes per specialized permissions |
+| Document submitter | `PENDING_REVIEW` | Submitted content and pending status; hide reviewer's private comments |
+| Assigned reviewer | `PENDING_REVIEW` | Content, review history, and comments within granted scope |
+| Any user | `QUARANTINED` file outside scope | Do not expose private metadata or file content |
 
-## 3. Xác định field mask theo trạng thái
+## 3. Determine field masks by state
 
-Field mask là tập thuộc tính được phép xuất hiện trong một response cụ thể. Một cách thực tế là phân loại property trước khi viết mapper:
+A field mask is the set of attributes permitted to appear in a specific response. A practical approach is to classify properties before writing mappers:
 
-- **Public:** có thể hiển thị cho mọi người có quyền truy cập endpoint, ví dụ mã đơn rút gọn hoặc trạng thái công khai.
-- **Owner-visible:** chỉ chủ thể hoặc người được chia sẻ object mới xem, ví dụ địa chỉ giao hàng hoặc ghi chú cá nhân.
-- **Role-restricted:** chỉ role/nhóm chuyên trách được xem, ví dụ nhận xét kiểm duyệt hoặc thông tin xử lý nội bộ.
-- **State-restricted:** chỉ hiển thị ở một số trạng thái, ví dụ `publishedAt` khi đã công bố hoặc `reviewComment` sau khi review hoàn tất và theo policy.
-- **Never-return:** không được trả trực tiếp qua API thông thường, ví dụ password hash, secret, reset token hoặc khóa mã hóa.
+- **Public:** visible to anyone authorized to access the endpoint, such as a short order code or public status.
+- **Owner-visible:** visible only to the owner or shared users, such as shipping address or personal notes.
+- **Role-restricted:** visible only to specialized roles/groups, such as moderation comments or internal processing details.
+- **State-restricted:** displayed only in certain states, such as `publishedAt` once published or `reviewComment` after review completion and per policy.
+- **Never-return:** never returned directly over normal APIs, such as password hashes, secrets, reset tokens, or encryption keys.
 
-Ví dụ object đơn hàng:
+Example order object:
 
-| Property | `PROCESSING` - chủ đơn | `UNDER_INVESTIGATION` - chủ đơn | `UNDER_INVESTIGATION` - risk analyst |
+| Property | `PROCESSING` - owner | `UNDER_INVESTIGATION` - owner | `UNDER_INVESTIGATION` - risk analyst |
 |---|---|---|---|
-| `orderNumber` | Có | Có | Có |
-| `items` | Có | Có theo policy | Có |
-| `total` | Có | Có thể có | Có |
-| `deliveryStatus` | Có | Có thể chỉ hiển thị trạng thái tổng quát | Có |
-| `riskScore` | Không | Không | Có nếu được cấp quyền |
-| `investigationNotes` | Không | Không | Có nếu được phân công |
-| `internalRuleId` | Không | Không | Chỉ khi thật sự cần cho tác vụ chuyên trách |
-| `paymentToken` | Không | Không | Không trả trực tiếp |
+| `orderNumber` | Yes | Yes | Yes |
+| `items` | Yes | Yes per policy | Yes |
+| `total` | Yes | Potentially yes | Yes |
+| `deliveryStatus` | Yes | Potentially only generic status | Yes |
+| `riskScore` | No | No | Yes if authorized |
+| `investigationNotes` | No | No | Yes if assigned |
+| `internalRuleId` | No | No | Only when genuinely needed for specialized work |
+| `paymentToken` | No | No | Never return directly |
 
-Không nên dùng một boolean chung như `isAdmin` để quyết định mọi field. Có thể cần quyền chuyên biệt như `risk:case:read`, quan hệ assignment và tenant scope. Quyền xem một trường cũng có thể phụ thuộc trạng thái xử lý và mục đích sử dụng.
+Do not use a single broad boolean like `isAdmin` to decide every field. Specialized permissions such as `risk:case:read`, assignment relationships, and tenant scope may be required. Permission to view a field can also depend on processing state and intended purpose.
 
-## 4. Tạo response DTO thay vì serialize entity
+## 4. Create response DTOs instead of serializing entities
 
-Serialize trực tiếp entity là cách dễ làm lộ field khi model phát triển. Entity có thể chứa quan hệ lazy, cờ nội bộ, ghi chú, token hoặc field mới được thêm cho một luồng quản trị. Nếu response tự động phản ánh entity, thay đổi ở persistence model có thể vô tình thay đổi public API.
+Serializing entities directly makes it easy to leak fields as models evolve. Entities can contain lazy relationships, internal flags, notes, tokens, or new fields added for an admin flow. When responses automatically mirror entities, persistence model changes can accidentally alter the public API.
 
-Hãy dùng DTO/projection riêng cho từng mục đích response. Ví dụ:
+Use dedicated DTOs/projections for each response purpose. Example:
 
 ```java
 public record OrderCustomerResponse(
@@ -119,9 +119,9 @@ public record OrderRiskResponse(
 }
 ```
 
-Hai DTO có thể dùng chung một số field nhưng có mục đích và quyền đọc khác nhau. `OrderRiskResponse` chỉ được tạo sau khi kiểm tra quyền của risk analyst trên đúng case; không trả DTO này cho khách hàng rồi trông chờ frontend ẩn các field.
+Both DTOs may share some fields yet serve different purposes and read permissions. `OrderRiskResponse` is constructed only after verifying the risk analyst's permission on that specific case; never return this DTO to a customer expecting the frontend to hide fields.
 
-Service có thể tạo projection dựa trên policy:
+The service can construct a projection based on policy:
 
 ```java
 public Object getOrderResponse(UUID orderId, ApiPrincipal viewer) {
@@ -140,11 +140,11 @@ public Object getOrderResponse(UUID orderId, ApiPrincipal viewer) {
 }
 ```
 
-Đây là ví dụ rút gọn. Trong ứng dụng thực tế nên dùng kiểu response rõ ràng, chẳng hạn một DTO chung với field mask hoặc một sealed response hierarchy, thay vì trả `Object` nếu client cần contract ổn định. Điểm cốt lõi là kiểm tra quyền trên object trước, sau đó mới chọn projection; điều kiện trạng thái không được cấp quyền thay cho authorization.
+This is a condensed example. Real applications should use explicit response types, such as a shared DTO with a field mask or a sealed response hierarchy, rather than returning `Object` when clients need a stable contract. The core principle is checking object permissions first and only then selecting the projection; state conditions must never grant access in place of authorization.
 
-### 4.1. DTO chung với field mask
+### 4.1. Shared DTO with a field mask
 
-Khi API cần một schema response ổn định, có thể dùng một DTO chung và chỉ điền field được phép:
+When an API requires one stable response schema, a shared DTO can be used and populated only with permitted fields:
 
 ```java
 public record OrderResponse(
@@ -158,7 +158,7 @@ public record OrderResponse(
 }
 ```
 
-Mapper nhận policy result đã được tính:
+The mapper accepts the evaluated policy result:
 
 ```java
 OrderResponse toResponse(Order order, OrderViewPolicy policy) {
@@ -175,103 +175,103 @@ OrderResponse toResponse(Order order, OrderViewPolicy policy) {
 }
 ```
 
-Nếu dùng `null` để biểu thị field bị ẩn, contract cần phân biệt rõ giữa “không được phép xem”, “giá trị thật sự null” và “field không áp dụng”. Một số API nên bỏ hẳn field qua `JsonView`/serializer hoặc dùng DTO riêng; tuy nhiên việc điều khiển serializer phải được kiểm thử để không vô tình lộ field qua một đường response khác.
+If `null` is used to indicate a hidden field, the contract must clearly distinguish among "not permitted to view", "truly null value", and "field not applicable". Some APIs should omit fields entirely via `JsonView`/serializers or separate DTOs; however, serializer controls must be tested so fields do not accidentally leak through another response path.
 
-### 4.2. Không để mapper quyết định quyền bằng role đơn giản
+### 4.2. Do not let mappers decide permissions via simple roles
 
-Mapper nên nhận policy result hoặc field mask được tạo từ authorization layer. Tránh viết logic rải rác như `if (user.isAdmin()) includeEverything`. Admin của một tenant có thể không được xem object tenant khác; một nhân viên risk có thể chỉ xem case được phân công; một số secret không nên xuất hiện ngay cả với admin.
+Mappers should accept a policy result or field mask produced by the authorization layer. Avoid scattering logic such as `if (user.isAdmin()) includeEverything`. A tenant admin may not view objects in another tenant; a risk analyst may view only assigned cases; certain secrets must never appear even to admins.
 
-## 5. Trạng thái đặc biệt và cách phản hồi an toàn
+## 5. Special states and safe response patterns
 
-### 5.1. Draft và pending review
+### 5.1. Draft and pending review
 
-Với object chưa công bố, người tạo có thể xem bản nháp của mình, reviewer được phân công có thể xem nội dung để đánh giá, còn người dùng khác không nên tìm thấy object qua list hoặc search.
+For unpublished objects, the creator can view their draft, assigned reviewers can view content for evaluation, and other users must not discover the object via list or search.
 
-Khi object ở `PENDING_REVIEW`, response cho người gửi có thể chứa `status`, thời điểm gửi và hướng dẫn sửa nếu bị trả lại. Nhận xét riêng của reviewer, điểm đánh giá nội bộ hoặc ghi chú moderation cần field policy riêng. Nếu nghiệp vụ cho phép công khai nhận xét sau khi hoàn tất, chỉ trả khi trạng thái và quyền phù hợp.
+When an object is in `PENDING_REVIEW`, responses to the submitter can include `status`, submission timestamp, and revision instructions if returned. Private reviewer remarks, internal scores, or moderation notes require a separate field policy. If business rules allow publishing remarks upon completion, return them only when both state and permissions align.
 
-### 5.2. Locked, suspended và under investigation
+### 5.2. Locked, suspended, and under investigation
 
-Với tài khoản bị khóa hoặc giao dịch đang điều tra, API có thể trả trạng thái tổng quát để người dùng biết cần liên hệ hỗ trợ. Không nên trả nguyên nhân nội bộ như risk score, rule ID, tín hiệu thiết bị hoặc bằng chứng có thể giúp attacker điều chỉnh hành vi để né phát hiện.
+For locked accounts or transactions under investigation, the API can return a generic status so users know to contact support. Do not return internal reasons such as risk scores, rule IDs, device signals, or evidence that could help attackers adjust behavior to evade detection.
 
-Thông báo cần đủ hữu ích nhưng không tiết lộ cơ chế phòng vệ. Ví dụ `ACCOUNT_RESTRICTED` và mã hỗ trợ có thể phù hợp hơn việc trả `blocked because device fingerprint matched rule R-17`.
+Messages should be helpful without disclosing defensive mechanisms. For instance, `ACCOUNT_RESTRICTED` with a support code is preferable to returning `blocked because device fingerprint matched rule R-17`.
 
-### 5.3. Archived và soft-deleted
+### 5.3. Archived and soft-deleted
 
-Object đã lưu trữ có thể chỉ được truy cập qua endpoint archive hoặc bởi nhóm có quyền retention. Object soft-deleted cần được loại khỏi list/search mặc định; endpoint detail phải áp dụng chính sách ẩn/hiển thị phù hợp. Không để export, autocomplete hoặc count vô tình trả dữ liệu đã xóa.
+Archived objects may be accessible only through archive endpoints or by groups holding retention permissions. Soft-deleted objects must be excluded from default list/search queries; detail endpoints must enforce the appropriate hide/show policy. Never let exports, autocomplete, or counts accidentally return deleted data.
 
-Nếu hệ thống cho phép khôi phục, response có thể chỉ hiển thị metadata cần thiết cho người có quyền restore. Không trả toàn bộ nội dung đã xóa cho user thông thường chỉ vì bản ghi vẫn còn trong database.
+If restoration is supported, responses may show only metadata needed by users authorized to restore. Do not return full deleted content to ordinary users merely because the record still exists in the database.
 
-### 5.4. Quarantined file hoặc nội dung chưa quét
+### 5.4. Quarantined files or unscanned content
 
-Với file ở trạng thái `QUARANTINED`, có thể trả metadata an toàn như `status: UNAVAILABLE` và hướng dẫn liên hệ hỗ trợ. Không trả download URL, signed URL, nội dung preview hoặc thumbnail có thể chứa nội dung chưa được kiểm tra. Endpoint tải file cần kiểm tra lại trạng thái ngay trước khi stream.
+For files in `QUARANTINED` state, safe metadata such as `status: UNAVAILABLE` and support instructions can be returned. Do not return download URLs, signed URLs, preview content, or thumbnails that could contain unverified content. File download endpoints must re-verify state immediately before streaming.
 
-Khi scan hoàn tất và file chuyển sang `AVAILABLE`, việc tải vẫn cần xác thực và object authorization. Trạng thái sạch không có nghĩa mọi người đều được quyền đọc file.
+Once scanning completes and the file transitions to `AVAILABLE`, downloads still require authentication and object authorization. A clean scan status does not mean everyone is authorized to read the file.
 
-### 5.5. Legal hold và trạng thái retention
+### 5.5. Legal hold and retention states
 
-Object ở `LEGAL_HOLD` có thể bị cấm xóa hoặc sửa, nhưng một số người vẫn được xem theo nhiệm vụ. Output không nên tiết lộ chi tiết pháp lý hoặc danh tính người yêu cầu giữ dữ liệu nếu không có quyền. Endpoint export/restore/delete phải tuân thủ cùng policy và audit đầy đủ.
+Objects under `LEGAL_HOLD` may be barred from deletion or modification, while certain personnel can still view them per duty. Output should not disclose legal details or the identity of the hold requester without permission. Export/restore/delete endpoints must enforce the same policy and audit thoroughly.
 
-## 6. Trả trạng thái hay che giấu object?
+## 6. Return the state or conceal the object?
 
-Đôi khi API cần quyết định người dùng có được biết object tồn tại hay không. Ví dụ, user A gọi ID của một hồ sơ thuộc user B. Nếu trả `403`, response xác nhận object có tồn tại. Nếu chính sách yêu cầu không tiết lộ, có thể trả `404` như trường hợp không tìm thấy.
+Sometimes an API must decide whether a user is allowed to know an object exists. For instance, user A calls the ID of a record belonging to user B. Returning `403` confirms the object exists. If policy requires non-disclosure, returning `404` matches the not-found case.
 
-Với trạng thái đặc biệt, cũng cần quyết định mức độ tiết lộ:
+For special states, the disclosure level must also be decided:
 
-- **Hiển thị trạng thái tổng quát:** phù hợp khi người dùng là chủ thể có quyền biết object đang tạm giữ hoặc chờ xử lý.
-- **Ẩn sự tồn tại:** phù hợp khi việc xác nhận object tồn tại cũng là dữ liệu nhạy cảm.
-- **Hiển thị trạng thái chi tiết theo role:** dành cho nhân viên chuyên trách hoặc người được phân công.
+- **Show generic status:** appropriate when the user is a subject entitled to know the object is on hold or pending processing.
+- **Hide existence:** appropriate when confirming the object exists is itself sensitive data.
+- **Show detailed state by role:** intended for specialized staff or assigned personnel.
 
-Hãy áp dụng nhất quán cho detail, list, search, count, export, webhook và lỗi. Nếu detail trả `404` nhưng search trả tên object hoặc count tăng lên, chính sách che giấu đã bị phá vỡ.
+Apply this consistently across detail, list, search, count, export, webhooks, and errors. If detail returns `404` while search returns the object name or count increments, the concealment policy has been broken.
 
-## 7. Tránh rò rỉ qua list, search, export và API phụ
+## 7. Avoid leaks through list, search, export, and secondary APIs
 
-Output filtering cần được áp dụng ở mọi cách truy cập cùng dữ liệu:
+Output filtering must be applied across every access path to the same data:
 
-- **Detail:** lọc field theo viewer và state.
-- **List:** chỉ đưa object vào tập kết quả nếu viewer được phép biết sự tồn tại; áp dụng field mask cho từng item.
-- **Search/filter/sort:** không cho suy luận giá trị field ẩn qua điều kiện lọc, thứ tự hoặc facet nếu policy không cho phép.
-- **Count/aggregation:** không tính object bị ẩn vào tổng số hiển thị cho viewer.
-- **Export/report:** dùng cùng policy hoặc một quyền export riêng; không xuất entity đầy đủ.
-- **Nested resource:** kiểm tra quyền trên cả object cha và con, trạng thái của cả hai nếu ảnh hưởng đến output.
-- **GraphQL:** mỗi resolver/field nhạy cảm phải áp dụng policy; DataLoader không được dùng cache chung làm lộ field giữa viewer.
-- **Webhook/event:** chỉ phát các field được phép cho subscriber; trạng thái nội bộ không mặc nhiên được gửi ra đối tác.
+- **Detail:** filter fields by viewer and state.
+- **List:** include an object in results only if the viewer is allowed to know it exists; apply field masks to each item.
+- **Search/filter/sort:** do not allow inferring hidden field values via filter conditions, ordering, or facets unless policy permits.
+- **Count/aggregation:** do not include hidden objects in totals shown to the viewer.
+- **Export/report:** use the same policy or a dedicated export permission; never export full entities.
+- **Nested resources:** check permissions on both parent and child objects, as well as the states of both when they affect output.
+- **GraphQL:** every sensitive resolver/field must apply policy; DataLoaders must not use shared caches that leak fields across viewers.
+- **Webhooks/events:** emit only fields permitted for the subscriber; internal states must not be sent to partners by default.
 
-Ví dụ, một tài liệu `DRAFT` không được trả trong danh sách public. Việc lọc sau khi phân trang có thể làm lộ số lượng bản ghi hoặc tạo trang rỗng bất thường; tốt hơn là đưa điều kiện quyền và trạng thái vào query trước khi phân trang.
+For example, a `DRAFT` document must not appear in public lists. Filtering after pagination can expose record counts or produce abnormal empty pages; it is better to put permission and state conditions into the query before pagination.
 
-## 8. Cache và response theo trạng thái
+## 8. Caching and state-dependent responses
 
-Cache có thể gây rò rỉ nếu response được tạo cho viewer hoặc trạng thái này lại được trả cho viewer khác hoặc trạng thái mới.
+Caching can cause leaks when a response built for one viewer or state is served to another viewer or after a state change.
 
-Ví dụ:
+Example:
 
-1. Risk analyst đọc case `UNDER_INVESTIGATION`, response có `riskScore` và `investigationNotes` được cache theo URL `/orders/42`.
-2. Khách hàng đọc cùng URL.
-3. Nếu cache không phân biệt principal/policy, khách hàng có thể nhận response quản trị.
+1. A risk analyst reads an `UNDER_INVESTIGATION` case, and the response containing `riskScore` and `investigationNotes` is cached under URL `/orders/42`.
+2. The customer reads the same URL.
+3. If the cache does not distinguish principals/policies, the customer can receive the administrative response.
 
-Hoặc object chuyển từ `DRAFT` sang `PUBLISHED`, nhưng cache vẫn giữ response cũ hoặc ngược lại. Cần cân nhắc:
+Or an object transitions from `DRAFT` to `PUBLISHED` while the cache retains the old response, or vice versa. Consider:
 
-- Response riêng tư dùng `Cache-Control: private` hoặc `no-store` theo độ nhạy cảm.
-- Cache key phải phản ánh mọi yếu tố làm thay đổi response, như viewer/tenant/role hoặc policy version; tránh đưa token thô vào cache key/log.
-- Cache authorization decision cần TTL và invalidation khi owner, assignment, role, share hoặc state thay đổi.
-- Khi object chuyển trạng thái, vô hiệu hóa cache của các representation bị ảnh hưởng.
-- Kiểm tra quyền trước khi trả dữ liệu từ cache nếu quyền có thể thay đổi nhanh.
-- Không cache response lỗi hoặc dữ liệu nhạy cảm theo cách dùng chung giữa các caller.
+- Private responses use `Cache-Control: private` or `no-store` depending on sensitivity.
+- Cache keys must reflect every factor that changes the response, such as viewer/tenant/role or policy version; avoid putting raw tokens into cache keys/logs.
+- Cached authorization decisions require TTLs and invalidation when owners, assignments, roles, shares, or states change.
+- When an object changes state, invalidate caches for affected representations.
+- Check permissions before returning cached data if permissions can change rapidly.
+- Never cache error responses or sensitive data in a way shared across callers.
 
-ETag/conditional GET cũng phải đại diện cho representation mà viewer được phép thấy. Nếu cùng object có nhiều projection, ETag dùng chung có thể khiến client nhận `304 Not Modified` dù representation theo quyền đã thay đổi. Tạo validator theo representation/policy scope hoặc tắt cache cho response nhạy cảm.
+`ETag`/conditional GET must also represent the projection the viewer is allowed to see. If the same object has multiple projections, a shared ETag can cause clients to receive `304 Not Modified` even when their authorized representation has changed. Generate validators per representation/policy scope or disable caching for sensitive responses.
 
-## 9. Trạng thái thay đổi đồng thời khi tạo response
+## 9. Concurrent state changes while building a response
 
-Một lỗi tinh vi xảy ra khi ứng dụng đọc state, tính field mask rồi object đổi trạng thái trước khi dữ liệu được trả. Ví dụ file đang `AVAILABLE` khi kiểm tra, nhưng scanner chuyển sang `QUARANTINED` ngay trước khi download bắt đầu.
+A subtle bug occurs when the application reads state, computes the field mask, and the object changes state before data is returned. For example, a file is `AVAILABLE` when checked, yet the scanner flips it to `QUARANTINED` right before download begins.
 
-Với output nhạy cảm, cần xác định thời điểm quyết định quyền và tính nhất quán cần bảo đảm:
+For sensitive output, establish the decision point and consistency guarantees needed:
 
-- Đọc state và dữ liệu trong cùng transaction/snapshot phù hợp khi tạo response.
-- Với download/stream dài, kiểm tra trạng thái trước khi cấp quyền và cân nhắc khả năng thu hồi URL/stream nếu trạng thái đổi.
-- Dùng version/ETag hoặc điều kiện truy vấn để phát hiện object thay đổi giữa kiểm tra và sử dụng.
-- Với thao tác quan trọng, query chỉ lấy dữ liệu khi state và quyền thỏa điều kiện.
-- Nếu không xác định được state hiện tại hoặc policy service lỗi, không trả field nhạy cảm theo quyết định cũ.
+- Read state and data within the same appropriate transaction/snapshot when constructing responses.
+- For long downloads/streams, check state before granting access and consider revoking URLs/streams if state changes.
+- Use versions/ETags or query predicates to detect object changes between check and use.
+- For critical operations, let queries fetch data only when both state and permissions satisfy conditions.
+- If current state cannot be determined or the policy service fails, never return sensitive fields using stale decisions.
 
-Ví dụ truy vấn chỉ lấy file được phép tải:
+Example query fetching only downloadable files:
 
 ```sql
 SELECT f.id, f.storage_key, f.content_type
@@ -282,65 +282,65 @@ WHERE f.id = :fileId
   AND f.status = 'AVAILABLE';
 ```
 
-Query này giới hạn owner, tenant và state cho một chính sách đơn giản. Nếu có quyền chia sẻ hoặc assignment, cần bổ sung quan hệ được phép. Không dùng query này thay cho authorization tổng thể nếu policy phức tạp hơn.
+This query scopes owner, tenant, and state for a simple policy. If sharing or assignment permissions exist, add the permitted relationship predicates. Do not use this query in place of overall authorization if the policy is more complex.
 
-## 10. Không để output tạo side channel
+## 10. Do not let output create side channels
 
-Ngay cả khi field nhạy cảm bị loại khỏi JSON, API vẫn có thể tiết lộ thông tin qua:
+Even when sensitive fields are omitted from JSON, the API can still disclose information via:
 
-- Khác biệt rõ rệt về response time giữa object tồn tại và không tồn tại.
-- Khác biệt status code hoặc thông báo lỗi làm lộ trạng thái điều tra, khóa hoặc xóa.
-- Count, pagination, facet hoặc kết quả search.
-- Header, ETag, filename, content length, redirect URL hoặc metadata tệp.
-- Log, trace, metric label hoặc thông báo webhook gửi tới bên không phù hợp.
-- Cache hit/miss hoặc kích thước response có thể suy luận field ẩn.
+- Significant differences in response time between existing and non-existent objects.
+- Differences in status codes or error messages revealing investigation, lock, or deletion states.
+- Counts, pagination, facets, or search results.
+- Headers, ETags, filenames, content length, redirect URLs, or file metadata.
+- Logs, traces, metric labels, or webhook notifications sent to inappropriate recipients.
+- Cache hits/misses or response sizes that allow inferring hidden fields.
 
-Không phải mọi khác biệt đều cần làm bằng nhau về thời gian; mục tiêu là tránh tín hiệu ngoài ý muốn có thể tiết lộ dữ liệu nhạy cảm trong threat model. Có thể dùng response lỗi tổng quát, query có scope, cache policy phù hợp và giới hạn metadata. Đừng đưa `riskScore`, `internalStatus` hoặc rule name vào header chỉ vì không muốn đặt chúng trong body.
+Not every timing difference needs to be equalized; the goal is avoiding unintended signals that leak sensitive data within the threat model. Use generic error responses, scoped queries, proper cache policies, and bounded metadata. Never put `riskScore`, `internalStatus`, or rule names into headers merely to keep them out of the body.
 
-## 11. Audit và giám sát quyết định output
+## 11. Auditing and monitoring output decisions
 
-Với dữ liệu nhạy cảm, nên ghi nhận ai đã xem object, loại dữ liệu được trả và quyết định policy ở mức cần thiết:
+For sensitive data, record who viewed an object, what category of data was returned, and the policy decision at the needed level:
 
-- Actor/viewer đã được xác thực và tenant scope.
-- Object ID/type và trạng thái tại thời điểm truy cập.
-- Action như `read`, `download`, `export`.
-- Policy/field mask version hoặc nhóm field được phép.
-- Allow/deny và request ID để liên kết các tầng.
+- Authenticated actor/viewer and tenant scope.
+- Object ID/type and state at access time.
+- Action such as `read`, `download`, or `export`.
+- Policy/field mask version or permitted field group.
+- Allow/deny and request ID to correlate across layers.
 
-Không ghi toàn bộ response hoặc giá trị secret vào audit log. Nếu cần chứng minh một trường đã được truy cập, ghi tên nhóm dữ liệu hoặc event phù hợp, giới hạn quyền đọc log và bảo vệ tính toàn vẹn của audit trail.
+Do not record full responses or secret values in audit logs. If you need to prove a field was accessed, log the data category or appropriate event, restrict log read permissions, and protect audit trail integrity.
 
-Theo dõi các dấu hiệu như user liên tục dò object ở trạng thái ẩn, tải file vừa chuyển sang quarantine, export có số field bất thường, response cache trả khác nhau giữa viewer, hoặc tỷ lệ `403`/`404` tăng đột biến. Cảnh báo nên gắn với actor, endpoint, tenant và loại dữ liệu, nhưng tránh dùng dữ liệu cá nhân/secret làm metric label.
+Monitor indicators such as users repeatedly probing hidden objects, downloads of files that just moved to quarantine, exports with unusual field counts, cached responses differing across viewers, or spikes in `403`/`404` rates. Alerts should correlate with actor, endpoint, tenant, and data category, while avoiding personal data/secrets as metric labels.
 
-## 12. Kiểm thử output khi object có trạng thái đặc biệt
+## 12. Testing output when objects have special states
 
-Test phải bao gồm nhiều viewer và nhiều trạng thái của cùng object. Đừng chỉ kiểm tra một response cho một role.
+Tests must cover multiple viewers and multiple states of the same object. Do not test only one response for one role.
 
-| Object/state | Viewer | Kiểm tra output mong đợi |
+| Object/state | Viewer | Expected output check |
 |---|---|---|
-| `DRAFT` | Người tạo | Được xem field bản nháp cần thiết; không lộ secret hệ thống |
-| `DRAFT` | Người dùng khác | Không tìm thấy object hoặc bị từ chối theo policy |
-| `PENDING_REVIEW` | Người gửi | Thấy trạng thái chờ; không thấy reviewer private note |
-| `PENDING_REVIEW` | Reviewer được phân công | Thấy nội dung và trường review được cấp quyền |
-| `UNDER_INVESTIGATION` | Chủ giao dịch | Chỉ thấy trạng thái/hướng dẫn tổng quát |
-| `UNDER_INVESTIGATION` | Risk analyst không được phân công | Không thấy case detail nếu assignment là điều kiện |
-| `UNDER_INVESTIGATION` | Risk analyst được phân công | Thấy field risk theo scope |
-| `QUARANTINED` | Chủ file | Có thể thấy metadata an toàn; không có download URL/nội dung |
-| `QUARANTINED` | Người khác | Không lộ sự tồn tại hoặc metadata nếu policy yêu cầu |
-| `ARCHIVED` | User thông thường | Không xuất hiện trong list/search mặc định |
-| `LEGAL_HOLD` | Admin không có quyền retention | Không được xem field pháp lý hoặc thao tác trái policy |
+| `DRAFT` | Creator | Sees needed draft fields; no system secrets exposed |
+| `DRAFT` | Other user | Object not found or denied per policy |
+| `PENDING_REVIEW` | Submitter | Sees pending status; does not see reviewer private notes |
+| `PENDING_REVIEW` | Assigned reviewer | Sees content and authorized review fields |
+| `UNDER_INVESTIGATION` | Transaction owner | Sees only generic status/instructions |
+| `UNDER_INVESTIGATION` | Unassigned risk analyst | Does not see case details if assignment is required |
+| `UNDER_INVESTIGATION` | Assigned risk analyst | Sees risk fields within scope |
+| `QUARANTINED` | File owner | May see safe metadata; no download URL/content |
+| `QUARANTINED` | Others | Existence or metadata not disclosed if policy requires |
+| `ARCHIVED` | Regular user | Does not appear in default list/search |
+| `LEGAL_HOLD` | Admin without retention permission | Cannot view legal fields or act against policy |
 
-Các nhóm test nên có:
+Required test categories:
 
-1. **Field allowlist:** xác minh field được phép có mặt và field cấm vắng mặt.
-2. **State transition:** thay state rồi gọi lại API, xác minh projection thay đổi đúng.
-3. **Object authorization:** dùng ID object của user/tenant khác và xác minh không rò rỉ.
-4. **List/search/export:** xác minh object ẩn không xuất hiện qua đường phụ và count không tiết lộ.
-5. **Cache isolation:** đọc cùng URL bằng hai viewer khác quyền; không nhận response của nhau.
-6. **Race condition:** đổi state trong lúc tạo response/download; xác minh không trả dữ liệu theo policy cũ.
-7. **Error/side channel:** kiểm tra status, body, header, filename, ETag và metadata.
-8. **Regression:** giữ test cho từng trường hợp rò rỉ đã phát hiện.
+1. **Field allowlist:** verify permitted fields are present and prohibited fields are absent.
+2. **State transition:** change state and call the API again, verifying the projection updates properly.
+3. **Object authorization:** use object IDs from other users/tenants and verify no leakage.
+4. **List/search/export:** verify hidden objects do not appear through secondary paths and counts do not leak.
+5. **Cache isolation:** read the same URL with two differently privileged viewers; neither receives the other's response.
+6. **Race condition:** change state during response/download creation; verify data is not returned under a stale policy.
+7. **Error/side channel:** check status, body, headers, filename, ETag, and metadata.
+8. **Regression:** maintain tests for every previously discovered leak.
 
-Ví dụ MockMvc kiểm tra file quarantine không trả URL tải:
+Example MockMvc test verifying a quarantined file does not return a download URL:
 
 ```java
 @Test
@@ -355,23 +355,23 @@ void quarantinedFileDoesNotExposeDownloadLocation() throws Exception {
 }
 ```
 
-Ví dụ giả định owner được xem metadata an toàn của file quarantine. Nếu policy yêu cầu che giấu cả object, test phải mong đợi `404` và kiểm tra list/search cũng không tiết lộ file. Test cần đọc fixture đúng trạng thái và xác minh response thực tế, không chỉ dựa vào mapper unit test.
+The example assumes the owner may view safe metadata for a quarantined file. If policy requires concealing the entire object, the test must expect `404` and verify list/search also do not disclose the file. Tests should load fixtures in the exact state and verify actual responses rather than relying solely on mapper unit tests.
 
-## 13. Checklist review trước khi phát hành
+## 13. Pre-release review checklist
 
-- [ ] Đã liệt kê các trạng thái object làm thay đổi khả năng hiển thị dữ liệu.
-- [ ] Quyền truy cập object được kiểm tra trước khi tạo response.
-- [ ] Field mask xét viewer, tenant, action, object state và quan hệ được phép.
-- [ ] DTO/projection tách khỏi entity; không serialize entity trực tiếp.
-- [ ] Secret và field never-return không xuất hiện trong response kể cả với admin thông thường.
-- [ ] Detail, list, search, count, export, GraphQL, download và webhook áp dụng cùng policy.
-- [ ] Trạng thái đặc biệt chỉ tiết lộ mức thông tin cần thiết cho từng viewer.
-- [ ] Cache key, TTL, invalidation và ETag không làm lộ projection của viewer khác.
-- [ ] State và dữ liệu được đọc nhất quán; xử lý race khi object đổi trạng thái.
-- [ ] Error, header, filename, metadata và timing không tạo side channel ngoài ý muốn.
-- [ ] Audit ghi nhận subject, object, state và action ở mức cần thiết mà không lưu secret.
-- [ ] Có test nhiều viewer, nhiều state, list/search/export, cache và race condition.
+- [ ] Object states that alter data visibility have been cataloged.
+- [ ] Object access permissions are verified before constructing responses.
+- [ ] Field masks evaluate viewer, tenant, action, object state, and permitted relationships.
+- [ ] DTOs/projections are separated from entities; entities are not serialized directly.
+- [ ] Secrets and never-return fields do not appear in responses even for ordinary admins.
+- [ ] Detail, list, search, count, export, GraphQL, download, and webhook paths enforce the same policy.
+- [ ] Special states disclose only the information level needed for each viewer.
+- [ ] Cache keys, TTLs, invalidation, and ETags do not expose another viewer's projection.
+- [ ] State and data are read consistently; races during state transitions are handled.
+- [ ] Errors, headers, filenames, metadata, and timing do not create unintended side channels.
+- [ ] Audits record subject, object, state, and action as needed without storing secrets.
+- [ ] Tests cover multiple viewers, multiple states, list/search/export, caching, and race conditions.
 
-## Kết luận
+## Conclusion
 
-Khi object có trạng thái đặc biệt, API cần quyết định không chỉ người gọi có được xem object hay không mà còn field nào được phép xuất hiện ở thời điểm đó. Kết hợp object authorization, property authorization và state-aware response projection giúp giữ output phù hợp với vai trò và quy trình nghiệp vụ. DTO riêng, cache isolation, kiểm soát side channel và test theo ma trận viewer/state giúp tránh việc một endpoint an toàn nhưng một đường truy cập khác lại làm lộ dữ liệu.
+When objects have special states, the API must decide not only whether the caller may view the object, but also which fields are permitted to appear at that moment. Combining object authorization, property authorization, and state-aware response projection keeps output aligned with roles and business workflows. Dedicated DTOs, cache isolation, side-channel controls, and viewer/state matrix testing prevent a secure primary endpoint from being undermined by another access path leaking data.

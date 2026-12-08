@@ -1,56 +1,56 @@
-# Chi phí thay đổi lịch sử, xây lại projection và vận hành
+# Costs of Changing History, Rebuilding Projections, and Operations
 
-CQRS và Event Sourcing có thể giúp một hệ thống biểu diễn lịch sử nghiệp vụ rõ ràng, xây nhiều mô hình đọc và tái tạo trạng thái từ những sự kiện đã xảy ra. Nhưng các khả năng đó đi kèm chi phí dài hạn. Khi event đã được ghi và trở thành dữ liệu có thẩm quyền, cấu trúc và ý nghĩa của nó có thể được nhiều phiên bản ứng dụng, projection và consumer sử dụng trong nhiều năm. Thay đổi một quy tắc hoặc schema vì vậy không đơn giản là sửa một class rồi triển khai lại.
+CQRS and Event Sourcing can help a system represent business history clearly, build multiple read models, and reconstruct state from events that occurred. Yet those capabilities carry long-term costs. Once an event has been written and becomes authoritative data, its structure and meaning may be used by multiple application versions, projections, and consumers for many years. Changing a rule or schema is therefore not as simple as editing a class and redeploying.
 
-Một hệ thống Event Sourcing cần giải quyết những câu hỏi như: event cũ được đọc bằng code mới thế nào, khi nào cần upcast hoặc migration, snapshot có thực sự cần thiết không, projection có thể rebuild trong bao lâu, replay có gây gửi email hoặc thu tiền lần nữa không, dữ liệu cá nhân trong lịch sử được lưu và xóa theo chính sách nào, và đội vận hành phát hiện event stream bị lỗi bằng cách nào?
+An Event Sourcing system must resolve questions such as: how are old events read by new code, when are upcasting or migrations needed, are snapshots truly necessary, how long does a projection rebuild take, will replay cause emails to be sent or payments charged again, under what policy is personal data in history stored and deleted, and how do operations detect a corrupted event stream?
 
-Bài học này tập trung vào **chi phí thay đổi lịch sử, xây lại projection và vận hành**. Mục tiêu là giúp bạn đánh giá tổng chi phí vòng đời trước khi chọn Event Sourcing, thiết kế đường tiến hóa dữ liệu và chuẩn bị quy trình phục hồi. Event Store không chỉ là một database khác; nó trở thành một phần quan trọng của hợp đồng nghiệp vụ và năng lực vận hành của hệ thống.
+This lesson focuses on the **costs of changing history, rebuilding projections, and operations**. The goal is to help you evaluate total lifecycle cost before choosing Event Sourcing, design a data-evolution path, and prepare recovery procedures. An Event Store is not just another database; it becomes a critical part of the system's business contract and operational capability.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Phân biệt CQRS với Event Sourcing và nhận biết khi nào chỉ cần một trong hai.
-- Giải thích vì sao event đã ghi không nên bị sửa hoặc xóa tùy tiện.
-- Chọn chiến lược tiến hóa event schema: tương thích ngược, upcasting hoặc migration.
-- Hiểu vai trò và giới hạn của snapshot.
-- Xây lại projection an toàn, có checkpoint và có khả năng chuyển đổi không gián đoạn.
-- Ngăn replay tạo lại side effect như gửi email, thu tiền hoặc phát Integration Event.
-- Thiết kế idempotency, thứ tự event và xử lý stream version.
-- Đánh giá chi phí lưu trữ, truy vấn, backup, restore, privacy và retention.
-- Theo dõi event store, projection lag, dead-letter và khả năng phục hồi.
-- Quyết định có nên dùng Event Sourcing dựa trên giá trị nghiệp vụ và chi phí sở hữu.
+- Distinguish CQRS from Event Sourcing and recognize when only one is needed.
+- Explain why already-written events must not be arbitrarily edited or deleted.
+- Choose an event schema evolution strategy: backward compatibility, upcasting, or migration.
+- Understand the role and limitations of snapshots.
+- Rebuild projections safely with checkpoints and zero-downtime cutovers.
+- Prevent replay from re-triggering side effects such as sending emails, charging payments, or emitting Integration Events.
+- Design idempotency, event ordering, and stream version handling.
+- Evaluate storage, querying, backup, restore, privacy, and retention costs.
+- Monitor event stores, projection lag, dead-letters, and recovery readiness.
+- Decide whether to adopt Event Sourcing based on business value and cost of ownership.
 
-## 1. CQRS và Event Sourcing giải quyết hai vấn đề khác nhau
+## 1. CQRS and Event Sourcing Solve Two Different Problems
 
-Hai khái niệm thường được triển khai cùng nhau nhưng không đồng nghĩa.
+The two concepts are frequently implemented together, yet they are not synonymous.
 
-**CQRS (Command Query Responsibility Segregation)** tách trách nhiệm xử lý thay đổi và truy vấn. Command side xử lý ý định thay đổi trạng thái; query side trả dữ liệu theo nhu cầu đọc. Hai phía có thể dùng cùng database, cùng ứng dụng và cùng mô hình lưu trữ.
+**CQRS (Command Query Responsibility Segregation)** separates the responsibilities of handling changes and querying. The command side handles intents to change state; the query side returns data tailored to read needs. Both sides can share the same database, the same application, and the same storage model.
 
-**Event Sourcing** lưu các sự kiện đã xảy ra làm nguồn dữ liệu có thẩm quyền của aggregate. Trạng thái hiện tại được tái dựng bằng cách áp dụng chuỗi event theo thứ tự. Một lần ghi thường append event mới vào stream thay vì ghi đè toàn bộ trạng thái hiện tại.
+**Event Sourcing** stores events that occurred as an aggregate's authoritative data source. Current state is reconstructed by applying the event sequence in order. A write typically appends new events to a stream instead of overwriting the entire current state.
 
-| Câu hỏi | CQRS | Event Sourcing |
+| Question | CQRS | Event Sourcing |
 | --- | --- | --- |
-| Tách đọc và ghi? | Có, đó là trọng tâm. | Không bắt buộc. |
-| Lưu lịch sử thay đổi? | Không bắt buộc. | Có, event stream là nguồn sự thật. |
-| Có thể dùng database quan hệ thông thường? | Có. | Có thể, nếu thiết kế được append-only event store phù hợp. |
-| Có cần projection? | Có thể có. | Thường có để phục vụ truy vấn, nhưng không phải mọi query đều cần read database riêng. |
-| Có cần replay? | Không nhất thiết. | Có thể replay event để dựng lại state hoặc projection. |
-| Chi phí chính | Tách handler, mapping và có thể tách read model. | Thêm event schema evolution, replay, snapshot, event-store operations và data governance. |
+| Separates reads and writes? | Yes, that is the focus. | Not mandatory. |
+| Persists change history? | Not mandatory. | Yes, the event stream is the source of truth. |
+| Can use a regular relational database? | Yes. | Yes, if a suitable append-only event store can be designed. |
+| Needs projections? | Possibly yes. | Usually yes to serve queries, though not every query needs a separate read database. |
+| Needs replay? | Not necessarily. | Can replay events to rebuild state or projections. |
+| Main cost | Separating handlers, mappings, and potentially read models. | Adds event schema evolution, replay, snapshots, event-store operations, and data governance. |
 
-Có thể dùng CQRS mà không dùng Event Sourcing: command handler cập nhật aggregate vào bảng trạng thái hiện tại, query handler đọc projection. Cũng có thể dùng Event Sourcing nhưng chưa cần tách dịch vụ đọc và ghi thành hai hệ thống riêng.
+You can use CQRS without Event Sourcing: command handlers update aggregates in current-state tables, and query handlers read projections. You can also use Event Sourcing without separating read and write services into two distinct systems.
 
-### Đừng chọn Event Sourcing chỉ vì muốn có audit log
+### Do Not Choose Event Sourcing Just to Have an Audit Log
 
-Nếu mục tiêu chỉ là biết ai đã sửa một số trường và vào lúc nào, audit table hoặc change log có thể đủ. Event Sourcing phù hợp hơn khi lịch sử các sự kiện có ý nghĩa nghiệp vụ, có thể tái dựng trạng thái, cần xem lại quyết định theo thời gian hoặc cần nhiều projection độc lập.
+If the goal is solely knowing who modified certain fields and when, an audit table or change log may suffice. Event Sourcing is better suited when a history of business-meaningful events is needed, state can be reconstructed, decisions need to be reviewed over time, or multiple independent projections are needed.
 
-Event log kỹ thuật và event stream nghiệp vụ cũng khác nhau. Log ghi thông tin phục vụ chẩn đoán; event nghiệp vụ phải có tên, ngữ nghĩa, identity và quy tắc tiến hóa rõ ràng.
+Technical event logs and business event streams also differ. Logs record diagnostic information; business events must have clear names, semantics, identities, and evolution rules.
 
-## 2. Event history trở thành dữ liệu có thẩm quyền
+## 2. Event History Becomes Authoritative Data
 
-Trong mô hình lưu trạng thái thông thường, một bản ghi Order có thể được cập nhật từ ACCEPTED sang CONFIRMED. Giá trị trước đó có thể không còn trong bảng chính. Với Event Sourcing, hệ thống append event như OrderPlaced, StockReserved và OrderConfirmed. Trạng thái hiện tại được dựng từ lịch sử đó.
+In a traditional state-based storage model, an Order record might be updated from ACCEPTED to CONFIRMED. The prior value may no longer exist in the main table. With Event Sourcing, the system appends events such as OrderPlaced, StockReserved, and OrderConfirmed. Current state is built from that history.
 
-Ví dụ một stream:
+Example of a stream:
 
 ~~~text
 Order-1042
@@ -60,56 +60,56 @@ Order-1042
   version 4: OrderConfirmed
 ~~~
 
-Event stream có identity và thứ tự. Version thường tăng theo từng event trong stream. Việc append thường yêu cầu expected version để ngăn hai command cùng ghi dựa trên một trạng thái cũ.
+An event stream has identity and order. Version usually increments with each event in the stream. Appending typically requires an expected version to prevent two commands from writing simultaneously based on the same stale state.
 
-### Tại sao lịch sử không nên bị sửa tùy tiện?
+### Why Should History Not Be Arbitrarily Modified?
 
-Event mô tả một sự thật đã được ghi nhận. Nếu thay đổi payload hoặc xóa event cũ mà không có quy trình, bạn có thể:
+An event describes a recorded fact. Modifying payloads or deleting old events without a proper process can:
 
-- Làm mất bằng chứng về quyết định đã xảy ra.
-- Khiến projection mới tính ra kết quả khác projection cũ mà không giải thích được.
-- Làm sai dữ liệu đã được consumer bên ngoài xử lý.
-- Khiến audit, báo cáo và đối soát không còn tái hiện được.
-- Làm snapshot không còn khớp với stream.
+- Destroy evidence of decisions that occurred.
+- Cause new projections to compute different results than old projections without explanation.
+- Corrupt data already processed by external consumers.
+- Break reproducibility for audits, reports, and reconciliations.
+- Cause snapshots to fall out of sync with the stream.
 
-Nếu một sự kiện trước đây sai, thông thường hãy ghi một event điều chỉnh hoặc bù trừ diễn đạt sự thật mới. Ví dụ, nếu đã ghi PaymentCaptured với số tiền sai, nghiệp vụ có thể cần PaymentRefunded hoặc PaymentAdjustmentRecorded theo quy trình được phê duyệt. Không nên sửa lịch sử như thể khoản thu sai chưa từng xảy ra.
+If a prior event was erroneous, normally write an adjusting or compensating event expressing the new fact. For instance, if PaymentCaptured was recorded with the wrong amount, the business may need PaymentRefunded or PaymentAdjustmentRecorded under an approved process. Do not alter history as if the erroneous charge never happened.
 
-### Event sourcing không có nghĩa mọi thứ đều bất biến tuyệt đối
+### Event Sourcing Does Not Mean Everything Is Strictly Immutable Forever
 
-Hệ thống vẫn cần xử lý retention, dữ liệu cá nhân, yêu cầu pháp lý, lỗi ghi nhận và migration. Nhưng việc thay đổi event đã ghi phải là quy trình được kiểm soát, có audit và đánh giá ảnh hưởng đến consumer, projection, snapshot và bản sao lưu. “Append-only” là nguyên tắc thiết kế cho lịch sử nghiệp vụ, không phải lý do để bỏ qua nghĩa vụ quản trị dữ liệu.
+Systems still must address retention, personal data, legal requirements, recording mistakes, and migrations. However, modifying recorded events must be a controlled, audited process that assesses impact on consumers, projections, snapshots, and backups. "Append-only" is a design principle for business history, not an excuse to ignore data governance obligations.
 
-## 3. Chi phí thay đổi quy tắc nghiệp vụ
+## 3. Costs of Changing Business Rules
 
-Giả sử phiên bản đầu của hệ thống chỉ cho phép một lần xác nhận đơn. Sau đó doanh nghiệp bổ sung xác nhận từng phần, hoặc cho phép hủy một dòng hàng sau khi các dòng khác đã được giao.
+Suppose version 1 of the system only allowed confirming an order once. Later, the business adds partial confirmations, or allows canceling a single line item after other lines have already been delivered.
 
-Với database trạng thái hiện tại, có thể thêm cột, bảng hoặc cập nhật quy tắc ghi. Với Event Sourcing, cần xác định:
+With a current-state database, you can add columns, tables, or update write rules. With Event Sourcing, you must determine:
 
-- Event cũ có còn mang ý nghĩa đúng không?
-- Aggregate mới có thể replay chuỗi event cũ không?
-- Quy tắc mới cần thêm event type hay chỉ thay đổi cách xử lý command?
-- Projection cũ có cần tính lại không?
-- Consumer tích hợp có hiểu event mới không?
-- Snapshot cũ có còn sử dụng được không?
-- Báo cáo lịch sử phải phản ánh quy tắc tại thời điểm xảy ra hay quy tắc hiện tại?
+- Do old events still carry accurate meaning?
+- Can the new aggregate replay the old event sequence?
+- Do the new rules require new event types or only changes to command handling?
+- Do old projections need recalculating?
+- Do integration consumers understand the new events?
+- Are old snapshots still usable?
+- Should historical reports reflect rules in effect at the time of occurrence or current rules?
 
-### Không được áp dụng quy tắc hiện tại một cách mù quáng lên quá khứ
+### Do Not Blindly Apply Current Rules to the Past
 
-Một event ghi nhận sự thật theo ngữ cảnh và chính sách có hiệu lực tại thời điểm đó. Nếu chính sách hoàn tiền thay đổi từ 30 ngày thành 14 ngày, replay một event OrderPlaced của hai năm trước không nên tự diễn giải lại điều kiện đủ hạn hoàn tiền theo quy tắc hiện tại rồi làm biến đổi lịch sử.
+An event records a fact under the context and policy in effect at that time. If a refund policy changes from 30 days to 14 days, replaying an OrderPlaced event from two years ago should not reinterpret refund eligibility under current rules and retroactively alter history.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Sự thật lịch sử:** điều gì đã xảy ra và dữ liệu nào được ghi nhận.
-- **Quy tắc hiện hành:** command mới được chấp nhận theo chính sách hiện tại.
-- **Quy tắc diễn giải lịch sử:** cách projection hoặc báo cáo đọc event cũ.
-- **Quy tắc điều chỉnh:** cách sửa một sai lệch đã phát hiện sau đó.
+- **Historical facts:** what happened and which data was recorded.
+- **Current rules:** new commands evaluated under current policy.
+- **History-interpretation rules:** how projections or reports read old events.
+- **Adjustment rules:** how discrepancies discovered later are corrected.
 
-Nếu kết quả phụ thuộc chính sách tại thời điểm giao dịch, event có thể cần lưu policy version, rate, giá trị đã chốt hoặc các dữ kiện đầu vào quan trọng. Không nên chỉ lưu reference đến cấu hình hiện tại rồi kỳ vọng có thể tái hiện quyết định cũ.
+If an outcome depends on the policy at transaction time, the event may need to store the policy version, rate, finalized values, or key inputs. Do not store only a reference to current configuration and expect to reproduce past decisions.
 
-## 4. Tiến hóa event schema
+## 4. Event Schema Evolution
 
-Event schema (cấu trúc sự kiện) là hợp đồng giữa code hiện tại và lịch sử đã lưu. Khi schema thay đổi, hệ thống phải tiếp tục đọc được event cũ hoặc có một quy trình chuyển đổi rõ ràng.
+An event schema (event structure) is a contract between current code and stored history. When a schema changes, the system must continue reading old events or have an explicit conversion process.
 
-Ví dụ phiên bản đầu:
+Initial version example:
 
 ~~~json
 {
@@ -120,7 +120,7 @@ Ví dụ phiên bản đầu:
 }
 ~~~
 
-Sau này, doanh nghiệp cần lưu loại tiền:
+Later, the business needs to store currency:
 
 ~~~json
 {
@@ -134,17 +134,17 @@ Sau này, doanh nghiệp cần lưu loại tiền:
 }
 ~~~
 
-Đổi total từ số đơn giản sang object Money làm thay đổi schema và có thể phá vỡ code đọc phiên bản cũ.
+Changing total from a simple number to a Money object breaks the schema and can break code reading old versions.
 
-### Chiến lược 1: thêm trường tương thích
+### Strategy 1: Adding Compatible Fields
 
-Nếu có thể, bổ sung trường optional với default có ý nghĩa rõ ràng và giữ nguyên ý nghĩa trường cũ. Đây thường là cách ít rủi ro nhất, nhưng không phải thay đổi nào cũng tương thích.
+Where possible, add optional fields with clearly meaningful defaults while preserving old field meanings. This is usually the lowest-risk option, though not every change is compatible.
 
-Không nên thêm default tùy tiện. Ví dụ, thiếu currency không có nghĩa luôn là VND nếu hệ thống từng hỗ trợ nhiều loại tiền. Nếu không thể xác định đúng, cần migration hoặc xử lý event cũ bằng một chính sách được xác nhận.
+Do not add arbitrary defaults. For instance, missing currency does not always mean VND if the system previously supported multiple currencies. If the right value cannot be determined, migrate or handle old events under a confirmed policy.
 
-### Chiến lược 2: upcasting
+### Strategy 2: Upcasting
 
-Upcaster chuyển event cũ sang một biểu diễn mới trong lúc đọc, mà không sửa bytes/event gốc trong event store. Ví dụ:
+An upcaster converts old events into a new representation on read without modifying original bytes/events in the event store. Example:
 
 ~~~java
 public OrderPlacedV2 upcast(OrderPlacedV1 oldEvent) {
@@ -155,60 +155,60 @@ public OrderPlacedV2 upcast(OrderPlacedV1 oldEvent) {
 }
 ~~~
 
-Đây là ví dụ chỉ đúng nếu nghiệp vụ xác nhận tất cả event V1 đều dùng VND. Upcaster cần xác định được phiên bản và ý nghĩa dữ liệu cũ; không được tự suy đoán giá trị bị thiếu.
+This example is only valid if the business confirms all V1 events used VND. An upcaster must identify the version and meaning of old data; it must never guess missing values.
 
-Ưu điểm:
+Advantages:
 
-- Giữ nguyên lịch sử vật lý.
-- Consumer mới có thể làm việc với một biểu diễn chuẩn hóa.
-- Có thể triển khai từng bước mà không sửa event store ngay.
+- Preserves physical history untouched.
+- New consumers can work with a standardized representation.
+- Can be deployed incrementally without modifying the event store immediately.
 
-Chi phí:
+Costs:
 
-- Phải duy trì và kiểm thử chuỗi upcaster.
-- Đọc stream có thể cần nhiều bước chuyển đổi.
-- Lỗi trong upcaster có thể ảnh hưởng mọi aggregate/projection đọc event cũ.
-- Nhiều phiên bản schema làm tăng độ phức tạp vận hành.
+- Must maintain and test upcaster chains.
+- Reading streams may require multiple conversion steps.
+- A bug in an upcaster can affect every aggregate/projection reading old events.
+- Many schema versions increase operational complexity.
 
-### Chiến lược 3: migration event store
+### Strategy 3: Event Store Migration
 
-Một số trường hợp cần chuyển đổi dữ liệu lưu trữ vật lý. Đây là migration có rủi ro cao hơn vì có thể ảnh hưởng snapshot, backup, consumer và hệ thống đang đọc lịch sử.
+Some cases require transforming physically stored data. This migration carries higher risk because it can impact snapshots, backups, consumers, and systems actively reading history.
 
-Trước migration cần:
+Before migrating:
 
-1. Xác định event type/version và số lượng bản ghi bị ảnh hưởng.
-2. Xác định ngữ nghĩa chuyển đổi và dữ liệu không thể suy ra.
-3. Kiểm thử trên bản sao dữ liệu đại diện.
-4. Lưu backup và kế hoạch rollback/restore.
-5. Xác định cách đồng bộ khi hệ thống vẫn nhận ghi.
-6. Kiểm tra snapshot, projection và consumer.
-7. Có báo cáo đối soát trước và sau.
+1. Identify affected event types/versions and record counts.
+2. Define transformation semantics and non-inferable data.
+3. Test on a representative data copy.
+4. Retain backups and a rollback/restore plan.
+5. Define synchronization while the system still accepts writes.
+6. Verify snapshots, projections, and consumers.
+7. Produce before-and-after reconciliation reports.
 
-Không nên dùng migration vật lý chỉ để tránh viết upcaster nếu lợi ích không bù được rủi ro.
+Do not use physical migrations just to avoid writing upcasters if the benefits do not outweigh the risks.
 
-### So sánh chiến lược tiến hóa
+### Comparing Evolution Strategies
 
-| Chiến lược | Khi phù hợp | Chi phí/rủi ro |
+| Strategy | When Suitable | Cost/Risk |
 | --- | --- | --- |
-| Thay đổi tương thích | Thêm trường optional hoặc metadata có default chắc chắn | Không giải quyết được thay đổi ngữ nghĩa lớn. |
-| Upcasting | Cần đọc nhiều phiên bản cũ theo mô hình mới | Chuỗi chuyển đổi tích lũy, chi phí replay và kiểm thử. |
-| Migration vật lý | Cần chuẩn hóa dữ liệu lưu trữ hoặc loại bỏ định dạng cũ | Rủi ro cao, cần backup, cutover và đối soát. |
-| Event type/version mới | Ngữ nghĩa mới khác đáng kể, cần phân biệt rõ | Consumer phải hỗ trợ nhiều event type hoặc có adapter chuyển đổi. |
+| Compatible changes | Adding optional fields or metadata with certain defaults | Does not solve major semantic changes. |
+| Upcasting | Need to read multiple old versions under a new model | Accumulated conversion chains, replay and testing costs. |
+| Physical migration | Need to standardize stored data or retire old formats | High risk; requires backups, cutover, and reconciliation. |
+| New event type/version | New semantics differ significantly and require clear distinction | Consumers must support multiple event types or use translation adapters. |
 
-## 5. Version hóa event và aggregate stream
+## 5. Versioning Events and Aggregate Streams
 
-Không nên nhầm các loại version:
+Do not confuse types of versions:
 
-- **Event schema version:** phiên bản cấu trúc của một loại event.
-- **Stream version/sequence:** vị trí event trong stream của aggregate.
-- **Aggregate model version:** phiên bản logic của mô hình code nếu đội có quy ước riêng.
-- **Projection version:** phiên bản cấu trúc hoặc logic của read model.
+- **Event schema version:** structural version of an event type.
+- **Stream version/sequence:** position of an event within an aggregate's stream.
+- **Aggregate model version:** logic version of the code model if the team has its own convention.
+- **Projection version:** structural or logic version of a read model.
 
-Một event có schema version 2 vẫn có thể là event thứ 17 trong stream của aggregate. Hai con số phục vụ mục đích khác nhau.
+An event at schema version 2 can still be the 17th event in an aggregate's stream. The two numbers serve different purposes.
 
-### Expected version bảo vệ ghi đồng thời
+### Expected Version Protects Concurrent Writes
 
-Khi load aggregate, hệ thống biết stream đang ở version 12. Sau khi xử lý command, nó append event mới với điều kiện expected version vẫn là 12. Nếu một request khác đã append event 13 trước đó, thao tác append phải thất bại do conflict.
+When loading an aggregate, the system knows the stream is at version 12. After handling a command, it appends the new event on condition that the expected version is still 12. If another request has already appended event 13, the append operation must fail with a conflict.
 
 ~~~text
 Load stream at version 12
@@ -218,17 +218,17 @@ Append event with expectedVersion = 12
   -> conflict if another writer has advanced the stream
 ~~~
 
-Application có thể tải lại stream, đánh giá lại command và thử lại nếu an toàn. Không được tự động áp dụng event đã tính từ trạng thái cũ lên stream mới mà không chạy lại logic nghiệp vụ.
+The application can reload the stream, re-evaluate the command, and retry if safe. Do not automatically apply events computed from stale state onto the newer stream without re-running business logic.
 
-### Một aggregate stream cần thứ tự rõ ràng
+### An Aggregate Stream Needs Clear Ordering
 
-Event trong một stream phải được áp dụng theo thứ tự nghiệp vụ đã ghi. Nếu event store phân vùng theo aggregate ID hoặc stream ID, cần bảo đảm sequence trong stream không bị đảo. Không nhất thiết phải có thứ tự toàn cục giữa mọi aggregate; yêu cầu thứ tự nên được xác định theo consistency boundary.
+Events in a stream must be applied in the recorded business order. If an event store partitions by aggregate ID or stream ID, sequence order within the stream must not be inverted. Global ordering across all aggregates is not necessarily required; ordering requirements should be determined by consistency boundaries.
 
-## 6. Snapshot: tăng tốc khôi phục aggregate
+## 6. Snapshots: Speeding Up Aggregate Recovery
 
-Nếu một aggregate có hàng chục nghìn event, mỗi lần tải có thể phải replay toàn bộ stream. Snapshot lưu trạng thái đã dựng tại một version để giảm số event cần đọc.
+If an aggregate has tens of thousands of events, each load may require replaying the entire stream. A snapshot stores the built state at a given version to reduce the number of events read.
 
-Ví dụ:
+Example:
 
 ~~~text
 Event stream:
@@ -243,49 +243,49 @@ Rehydrate:
   -> current aggregate state
 ~~~
 
-### Snapshot không thay thế event history
+### Snapshots Do Not Replace Event History
 
-Snapshot là dữ liệu dẫn xuất để tăng tốc. Event stream vẫn là nguồn lịch sử có thẩm quyền. Nếu snapshot hỏng hoặc không tương thích, có thể bỏ và tạo lại từ event history.
+A snapshot is derived data for acceleration. The event stream remains the authoritative history. If a snapshot is corrupted or incompatible, it can be discarded and regenerated from event history.
 
-Không nên xem snapshot là bản backup duy nhất. Snapshot thường không chứa đầy đủ lịch sử, lý do và dữ liệu cần để dựng các projection khác.
+Do not treat snapshots as the sole backup. Snapshots usually lack full history, reasons, and data needed to build other projections.
 
-### Khi nào cần snapshot?
+### When Are Snapshots Needed?
 
-Snapshot có thể hữu ích khi:
+Snapshots can be useful when:
 
-- Stream của một aggregate dài và tải thường xuyên.
-- Replay từ đầu gây độ trễ đáng kể.
-- Có yêu cầu latency rõ cho command cần tải aggregate.
-- Chi phí đọc event vượt ngưỡng vận hành chấp nhận được.
+- An aggregate's stream is long and frequently loaded.
+- Replaying from the start causes significant latency.
+- Commands loading aggregates have strict latency requirements.
+- Event-reading costs exceed acceptable operational thresholds.
 
-Không cần snapshot cho mọi aggregate. Stream ngắn hoặc tải hiếm có thể replay trực tiếp đơn giản hơn.
+Not every aggregate needs snapshots. Short streams or rarely loaded aggregates are simpler to replay directly.
 
-### Snapshot phải gắn với version và schema
+### Snapshots Must Be Tied to Version and Schema
 
-Snapshot nên lưu:
+Snapshots should store:
 
 - Aggregate/stream ID.
-- Stream version đã áp dụng.
+- Applied stream version.
 - Snapshot schema/model version.
-- Payload trạng thái.
-- Thời điểm tạo và metadata cần thiết.
+- State payload.
+- Creation timestamp and required metadata.
 
-Khi load, hệ thống phải xác nhận snapshot tương thích với mô hình hiện tại. Nếu không, cần upcast/migrate snapshot hoặc bỏ snapshot và replay từ event history.
+On load, the system must verify the snapshot is compatible with the current model. If not, upcast/migrate the snapshot or discard it and replay from event history.
 
-### Snapshot không sửa được projection
+### Snapshots Cannot Fix Projections
 
-Snapshot aggregate dùng để tăng tốc tái dựng một aggregate. Nó không tự động thay thế dữ liệu đầu vào để rebuild mọi read projection. Projection có thể tổng hợp dữ liệu từ nhiều aggregate và cần xử lý event theo quy tắc riêng. Muốn rebuild projection, thông thường phải đọc event history liên quan hoặc một nguồn dữ liệu đầy đủ khác.
+Aggregate snapshots speed up reconstructing one aggregate. They do not automatically replace input data for rebuilding every read projection. Projections may aggregate across multiple aggregates and must process events under their own rules. Rebuilding projections typically requires reading relevant event history or another complete data source.
 
-## 7. Projection là dữ liệu dẫn xuất
+## 7. Projections Are Derived Data
 
-Projection là mô hình đọc được tạo từ event hoặc từ nguồn dữ liệu khác. Ví dụ:
+A projection is a read model created from events or another data source. Examples:
 
-- OrderSummary cho màn hình danh sách đơn.
-- CustomerOrderHistory cho hồ sơ khách hàng.
-- DailySalesTotals cho báo cáo doanh thu.
-- InventoryAvailabilityView cho trang tra cứu hàng.
+- OrderSummary for order list screens.
+- CustomerOrderHistory for customer profiles.
+- DailySalesTotals for revenue reports.
+- InventoryAvailabilityView for stock lookup pages.
 
-Một event có thể cập nhật nhiều projection. Mỗi projection phục vụ một câu hỏi đọc khác nhau và có thể có cấu trúc riêng.
+One event can update multiple projections. Each projection serves a different read question and can have its own structure.
 
 ~~~mermaid
 flowchart TD
@@ -301,69 +301,69 @@ flowchart TD
     E --> P3 --> R3
 ~~~
 
-Projection không phải nguồn sự thật. Nếu projection bị sai hoặc schema thay đổi, có thể rebuild từ event history nếu event còn đủ dữ liệu và logic chuyển đổi được kiểm soát.
+Projections are not the source of truth. If a projection is wrong or its schema changes, it can be rebuilt from event history if events still retain enough data and conversion logic is controlled.
 
-### Projection có thể được tạo theo hai cách
+### Projections Can Be Built in Two Ways
 
-**Inline projection** cập nhật cùng luồng xử lý ghi hoặc cùng transaction. Cách này có thể giảm độ trễ nhưng làm write path phụ thuộc vào projection.
+**Inline projections** update in the same write flow or transaction. This can lower latency, yet couples the write path to the projection.
 
-**Async projection** tiêu thụ event sau commit. Cách này tách tải đọc/ghi và cho phép retry độc lập, nhưng tạo eventual consistency và cần theo dõi lag.
+**Async projections** consume events after commit. This decouples read/write loads and enables independent retries, yet introduces eventual consistency and requires monitoring lag.
 
-Đừng mặc định projection nào cũng phải async. Chọn theo yêu cầu độ trễ, khả năng chịu lỗi và mức độ độc lập mong muốn.
+Do not assume every projection must be async. Choose based on latency requirements, fault tolerance, and desired independence.
 
-## 8. Vì sao phải rebuild projection?
+## 8. Why Must Projections Be Rebuilt?
 
-Projection có thể cần xây lại khi:
+Projections may need to be rebuilt when:
 
-- Logic tính toán bị sai và đã được sửa.
-- Bổ sung field hoặc thay đổi cấu trúc read model.
-- Cần một màn hình/báo cáo mới.
-- Dữ liệu projection bị hỏng hoặc mất.
-- Thay đổi quy tắc tổng hợp.
-- Cần kiểm tra lại lịch sử theo một phiên bản logic đã được phê duyệt.
+- Calculation logic had a bug that was fixed.
+- Fields are added or the read model structure changes.
+- A new screen or report is needed.
+- Projection data is corrupted or lost.
+- Aggregation rules change.
+- History needs to be re-verified under an approved logic version.
 
-Rebuild là khả năng quan trọng của Event Sourcing, nhưng không miễn phí. Nếu event history lớn, projection cần nhiều thời gian đọc, CPU, network và ghi dữ liệu. Trong lúc rebuild, hệ thống còn phải xử lý event mới để không bị tụt mãi phía sau.
+Rebuilding is an important capability of Event Sourcing, yet it is not free. When event history is large, projections require substantial read time, CPU, network, and data writes. During rebuilds, the system must also keep processing new events so it does not fall behind indefinitely.
 
-### Tách replay để dựng projection khỏi side effect
+### Separating Projection-Building Replay from Side Effects
 
-Một projector chỉ nên cập nhật read model và checkpoint. Replay không được gửi email, thu tiền, gọi API đối tác hoặc phát Integration Event như thể nghiệp vụ vừa xảy ra.
+A projector should only update read models and checkpoints. Replays must not send emails, charge money, call partner APIs, or emit Integration Events as if business facts just happened.
 
-Nếu một event handler vừa cập nhật projection vừa gọi dịch vụ ngoài, rebuild có thể tạo hàng nghìn tác động lặp. Hãy tách:
+If an event handler both updates a projection and calls external services, a rebuild can trigger thousands of duplicate actions. Separate:
 
-- Projection handler: tính dữ liệu dẫn xuất, có thể chạy lại.
-- Domain/application workflow: xử lý command mới và side effect thật.
-- Integration publisher: gửi event đã được ghi bền vững qua outbox theo luồng live.
+- Projection handlers: compute derived data; safely re-runnable.
+- Domain/application workflows: handle new commands and real side effects.
+- Integration publishers: send durably recorded events via outbox along the live flow.
 
-### Replay phải xác định rõ nguồn và phạm vi
+### Replays Must Clearly Define Source and Scope
 
-Trước khi rebuild, xác định:
+Before rebuilding, determine:
 
-- Event store/stream nào là nguồn dữ liệu có thẩm quyền?
-- Có cần replay toàn bộ stream hay chỉ một nhóm aggregate?
-- Có cần lọc event type hoặc thời gian không?
-- Event nào bị bỏ qua và vì sao?
-- Projection logic version nào đang được dùng?
-- Dữ liệu nào cần giữ để đối soát với projection hiện tại?
+- Which event store/stream is the authoritative data source?
+- Do all streams need replay or only a group of aggregates?
+- Are event type or time filters needed?
+- Which events are skipped and why?
+- Which projection logic version is being used?
+- Which data must be kept to reconcile against the current projection?
 
-Không nên replay một phần tùy ý nếu projection phụ thuộc vào thứ tự hoặc tổng hợp toàn cục mà phần event còn lại không đủ để tính đúng.
+Do not arbitrarily run a partial replay if the projection depends on ordering or global aggregations where remaining events are insufficient to calculate accurately.
 
-## 9. Checkpoint và xử lý event lặp
+## 9. Checkpoints and Duplicate Event Handling
 
-Projector thường lưu checkpoint để biết đã xử lý đến vị trí nào. Checkpoint có thể là global position của event store, partition offset hoặc stream version tùy cơ chế.
+Projectors usually store a checkpoint to track how far they have processed. A checkpoint can be the event store's global position, a partition offset, or a stream version depending on the mechanism.
 
-Điểm quan trọng là cập nhật projection và checkpoint phải nhất quán. Nếu checkpoint được ghi trước khi projection commit, event có thể bị bỏ qua sau khi restart. Nếu projection commit nhưng checkpoint chưa cập nhật, event có thể được xử lý lại.
+Crucially, projection updates and checkpoint updates must remain consistent. If the checkpoint is saved before the projection commits, events may be skipped after a restart. If the projection commits yet the checkpoint fails to update, events may be reprocessed.
 
-### Idempotent projection
+### Idempotent Projections
 
-Một projector nên có khả năng áp dụng event lặp mà không làm sai dữ liệu. Có thể dùng:
+A projector should be able to apply duplicate events without corrupting data. You can use:
 
-- Event ID đã xử lý.
-- Aggregate stream version.
-- Upsert theo khóa nghiệp vụ.
-- Cập nhật projection và checkpoint trong cùng transaction.
-- Tính lại giá trị từ event thay vì cộng dồn không kiểm soát.
+- Processed event IDs.
+- Aggregate stream versions.
+- Upserts by business key.
+- Updating projection and checkpoint in the same transaction.
+- Recomputing values from events instead of blindly incrementing.
 
-Ví dụ projector:
+Projector example:
 
 ~~~java
 public void apply(OrderConfirmed event) {
@@ -382,336 +382,336 @@ public void apply(OrderConfirmed event) {
 }
 ~~~
 
-Đây là ví dụ minh họa. Ba cập nhật projection, event marker và checkpoint cần cùng transactional boundary nếu chúng được lưu trong một database. Nếu checkpoint nằm ở broker riêng, cần thiết kế ack/commit và deduplication tương ứng.
+This is an illustrative example. All three updates—projection, event marker, and checkpoint—must share a transactional boundary if stored in the same database. If checkpoints reside in a separate broker, design ack/commit and deduplication accordingly.
 
-### Event đến sai thứ tự
+### Out-of-Order Events
 
-Nếu projection nhận event version 8 trước version 7, cách xử lý phụ thuộc projection:
+If a projection receives version 8 before version 7, handling depends on the projection:
 
-- Nếu cần thứ tự tuyệt đối theo aggregate, giữ lại hoặc retry event 8 cho đến khi version 7 được áp dụng.
-- Nếu event chứa state đủ để upsert và version lớn hơn, có thể chỉ áp dụng version mới hơn.
-- Nếu projection là phép cộng dồn, bỏ event 7 có thể làm sai tổng; cần xử lý gap hoặc rebuild.
+- If strict per-aggregate ordering is needed, park or retry event 8 until version 7 is applied.
+- If events carry sufficient state to upsert and version is higher, you can apply only newer versions.
+- If the projection is cumulative addition, skipping event 7 will corrupt totals; handle gaps or rebuild.
 
-Không thể chọn một chiến lược chung cho mọi projection. Hãy xác định tính chất phép chiếu và yêu cầu thứ tự.
+No single strategy fits every projection. Determine projection properties and ordering requirements.
 
-## 10. Rebuild an toàn với blue-green projection
+## 10. Safe Rebuilds with Blue-Green Projections
 
-Không nên xóa projection đang phục vụ người dùng rồi rebuild trực tiếp nếu quá trình mất nhiều thời gian. Một chiến lược phổ biến là tạo projection phiên bản mới song song.
+Do not delete an active user-facing projection and rebuild in place if the process takes a long time. A common strategy is building a new projection version in parallel.
 
 ~~~mermaid
 flowchart TD
     A[Live Event Stream]
-    B[Projection V1 - đang phục vụ]
-    C[Projection V2 - đang rebuild]
-    D[Replay lịch sử vào V2]
-    E[Catch up event mới]
-    F{V2 đã bắt kịp và đối soát đạt?}
-    G[Chuyển read traffic sang V2]
-    H[Giữ V1 tạm thời để rollback]
+    B[Projection V1 - currently serving]
+    C[Projection V2 - rebuilding]
+    D[Replay history into V2]
+    E[Catch up new events]
+    F{Has V2 caught up and reconciled?}
+    G[Switch read traffic to V2]
+    H[Keep V1 temporarily for rollback]
     A --> B
     A --> C
     D --> C
     A --> E --> C
     C --> F
-    F -->|Có| G --> H
-    F -->|Chưa| E
+    F -->|Yes| G --> H
+    F -->|Not yet| E
 ~~~
 
-Một quy trình triển khai có thể gồm:
+A deployment workflow can include:
 
-1. Tạo read store hoặc namespace projection V2.
-2. Chốt một event position làm mốc bắt đầu.
-3. Replay lịch sử đến mốc đó vào V2.
-4. Đồng thời lưu hoặc tiêu thụ các event phát sinh sau mốc.
-5. Catch up V2 đến gần live head.
-6. Đối soát số lượng, tổng hợp và các invariant của projection.
-7. Chuyển read traffic sang V2 bằng cấu hình/alias có kiểm soát.
-8. Theo dõi lỗi và độ trễ sau cutover.
-9. Giữ V1 trong thời gian rollback đã định rồi mới dọn.
+1. Create a V2 read store or projection namespace.
+2. Pin an event position as the starting mark.
+3. Replay history up to that mark into V2.
+4. Simultaneously store or consume events occurring after the mark.
+5. Catch V2 up near the live head.
+6. Reconcile counts, totals, and projection invariants.
+7. Switch read traffic to V2 via controlled configuration/alias.
+8. Monitor errors and lag after cutover.
+9. Retain V1 for the defined rollback window before cleaning up.
 
-Chi tiết cách đồng bộ live event phụ thuộc event store và broker. Cần tránh gap giữa mốc replay và luồng mới, cũng như tránh áp dụng trùng mà không idempotent.
+Details of synchronizing live events depend on the event store and broker. Avoid gaps between the replay mark and the live stream, as well as non-idempotent duplicate application.
 
-### Rebuild projection không nên ảnh hưởng write path
+### Rebuilding Projections Must Not Impact the Write Path
 
-Replay có thể tạo tải đọc rất lớn. Cần giới hạn tốc độ, chạy theo batch, ưu tiên tài nguyên cho command path và theo dõi database/broker. Nếu rebuild làm chậm thao tác ghi quan trọng, phải có throttle hoặc chạy trên bản sao dữ liệu phù hợp.
+Replays can create heavy read load. Rate-limit, run in batches, prioritize resources for the command path, and monitor databases/brokers. If rebuilding slows down critical writes, throttle or run against an appropriate data replica.
 
-### Đối soát trước cutover
+### Reconcile Before Cutover
 
-Không chỉ so sánh số dòng. Cần so sánh các chỉ số nghiệp vụ quan trọng:
+Do not compare only row counts. Compare key business metrics:
 
-- Tổng số đơn theo trạng thái.
-- Tổng tiền theo currency và kỳ.
-- Số lượng khách hàng có giao dịch.
-- Tổng reservation đang mở.
-- Số event đã xử lý và checkpoint cuối.
-- Một tập mẫu aggregate được tính lại độc lập.
+- Total orders by status.
+- Total amounts by currency and period.
+- Number of customers with transactions.
+- Total open reservations.
+- Number of processed events and final checkpoint.
+- A sample set of aggregates recalculated independently.
 
-Nếu V1 và V2 khác nhau, cần xác định đó là lỗi cũ được sửa, thay đổi định nghĩa nghiệp vụ hay bug mới. Không nên chuyển traffic chỉ vì rebuild đã chạy đến cuối stream.
+If V1 and V2 differ, verify whether it is an old bug being fixed, a business definition change, or a new bug. Do not switch traffic merely because the rebuild reached the end of the stream.
 
-## 11. Projection versioning và thay đổi logic
+## 11. Projection Versioning and Logic Changes
 
-Khi cấu trúc hoặc cách tính read model thay đổi, nên nhận diện version của projection. Ví dụ OrderSummaryV1 có trường total, còn V2 tách subtotal, tax và shippingFee.
+When a read model's structure or calculation changes, identify the projection version. For example, OrderSummaryV1 has a total field, while V2 splits subtotal, tax, and shippingFee.
 
-Không nên ghi đè projection hiện tại trong lúc chưa xác định consumer nào đang phụ thuộc schema cũ. Có thể:
+Do not overwrite the active projection before identifying which consumers depend on the old schema. You can:
 
-- Tạo bảng/namespace V2 và chuyển traffic sau khi rebuild.
-- Duy trì song song V1/V2 trong thời gian chuyển đổi.
-- Dùng adapter chuyển đổi giữa projection nội bộ và API DTO.
-- Version hóa API response nếu hợp đồng bên ngoài thực sự thay đổi.
+- Create a V2 table/namespace and switch traffic after rebuilding.
+- Maintain V1/V2 in parallel during the transition.
+- Use an adapter converting between internal projections and API DTOs.
+- Version API responses if external contracts genuinely change.
 
-### Thay đổi định nghĩa nghiệp vụ cần giải thích
+### Changes in Business Definitions Must Be Explained
 
-Giả sử báo cáo “doanh thu ngày” trước đây tính theo thời điểm đặt đơn, sau này đổi sang thời điểm thu tiền. Rebuild projection sẽ tạo ra số liệu khác. Đây không chỉ là migration schema; đó là thay đổi định nghĩa chỉ số.
+Suppose a "daily revenue" report previously counted revenue at order placement time, and later changed to payment capture time. Rebuilding the projection will yield different figures. This is not merely a schema migration; it is a metric definition change.
 
-Hãy lưu projection logic version, tài liệu định nghĩa chỉ số và thời điểm áp dụng. Báo cáo lịch sử có thể cần phân biệt số liệu được tính theo quy tắc cũ và quy tắc mới.
+Store the projection logic version, metric definition documentation, and effective date. Historical reports may need to distinguish figures calculated under old rules from new rules.
 
-## 12. Side effect và replay an toàn
+## 12. Side Effects and Safe Replay
 
-Replay là chạy lại event qua một phần logic. Nếu logic đó có side effect, replay có thể làm lặp tác động.
+Replay runs events through a portion of logic again. If that logic has side effects, replay can repeat impacts.
 
-Ví dụ nguy hiểm:
+Dangerous examples:
 
-- Replay OrderPlaced rồi gửi email xác nhận lần nữa.
-- Replay PaymentCaptured rồi gọi payment provider capture thêm lần nữa.
-- Replay ShipmentRequested rồi tạo shipment mới ở đối tác.
-- Replay CustomerRegistered rồi gửi welcome reward lần nữa.
+- Replaying OrderPlaced and sending confirmation emails again.
+- Replaying PaymentCaptured and calling the payment provider to capture again.
+- Replaying ShipmentRequested and creating a new shipment at the partner.
+- Replaying CustomerRegistered and granting welcome rewards again.
 
-### Tách handler theo mục đích
+### Separating Handlers by Purpose
 
-Một cách tổ chức:
+One organization:
 
-| Handler | Mục đích | Có nên chạy khi rebuild? |
+| Handler | Purpose | Should Run During Rebuild? |
 | --- | --- | --- |
-| Aggregate rehydration | Tái dựng trạng thái aggregate từ event stream | Có |
-| Projection handler | Tạo read model/checkpoint | Có |
-| Audit/report projection | Tính dữ liệu dẫn xuất | Có, nếu replay được kiểm soát |
-| Email/notification handler | Gửi thông báo thật | Không tự động |
-| Payment/shipping integration handler | Gọi hệ thống ngoài | Không tự động |
-| Live process manager | Điều phối command mới và bước tiếp theo | Chỉ chạy theo cơ chế workflow, không bật side effect khi replay projection |
+| Aggregate rehydration | Reconstruct aggregate state from event stream | Yes |
+| Projection handler | Build read models/checkpoints | Yes |
+| Audit/report projection | Compute derived data | Yes, if replay is controlled |
+| Email/notification handler | Send real notifications | Not automatically |
+| Payment/shipping integration handler | Call external systems | Not automatically |
+| Live process manager | Coordinate new commands and next steps | Run only in workflow mode; do not enable side effects during projection rebuild |
 
-### Chế độ replay phải rõ ràng
+### Replay Mode Must Be Explicit
 
-Không nên chỉ truyền một boolean replayMode khắp code rồi hy vọng mọi handler kiểm tra đúng. Tốt hơn là tách pipeline và quyền thực thi:
+Do not pass a boolean replayMode flag everywhere and hope every handler checks it properly. Better to separate pipelines and execution permissions:
 
-- Projection rebuild chạy bằng consumer/handler chỉ có quyền ghi read store.
-- Live integration workflow chạy bằng worker có quyền gửi command hoặc gọi hệ thống ngoài.
-- Replay job không có credential cần thiết để thu tiền hoặc gửi thông báo.
-- Nếu cần phát lại Integration Event, dùng một quy trình replay riêng có phê duyệt, idempotency và phạm vi cụ thể.
+- Projection rebuilds run via consumers/handlers authorized only to write to the read store.
+- Live integration workflows run via workers authorized to send commands or call external systems.
+- Replay jobs do not possess credentials to charge payments or send notifications.
+- If Integration Events must be re-emitted, use a dedicated replay process with approval, idempotency, and specific scope.
 
-### Replay event không có nghĩa phát lại mọi Integration Event
+### Replaying Events Does Not Mean Re-Emitting Every Integration Event
 
-Một Integration Event đã được công bố có thể đã được consumer bên ngoài xử lý. Rebuild projection nội bộ không nên phát lại event đó. Nếu cần consumer mới nhận lịch sử, hãy cung cấp event archive/replay channel riêng hoặc tạo snapshot/export có version và thông báo rõ semantics cho consumer.
+An already-published Integration Event may have been processed by external consumers. Rebuilding internal projections must not re-publish that event. If a new consumer needs history, provide a dedicated event archive/replay channel or a versioned snapshot/export and communicate semantics clearly to consumers.
 
-## 13. Chi phí lưu trữ và truy vấn Event Store
+## 13. Storage and Querying Costs of an Event Store
 
-Event Store thường tăng trưởng theo số lượng sự kiện, không chỉ theo số lượng aggregate hiện tại. Một aggregate hoạt động lâu có thể có stream dài; một hệ thống giao dịch lớn có thể tạo lượng event rất lớn mỗi ngày.
+Event Stores typically grow with event count, not merely current aggregate count. A long-lived active aggregate can have a long stream; a high-volume transaction system can generate massive daily event volume.
 
-Các chi phí cần tính:
+Costs to account for:
 
-- Dung lượng payload và metadata.
-- Index theo stream ID, event type, global position và thời gian.
-- Chi phí replication, backup và restore.
-- Chi phí đọc stream để tái dựng aggregate.
-- Chi phí chạy projection và replay.
-- Chi phí lưu schema, upcaster và tooling tương thích.
-- Chi phí vận hành, cảnh báo, xử lý lỗi và đối soát.
+- Payload and metadata storage size.
+- Indexes by stream ID, event type, global position, and time.
+- Replication, backup, and restore costs.
+- Stream read costs to reconstruct aggregates.
+- Projection and replay execution costs.
+- Schema storage, upcasters, and compatibility tooling costs.
+- Operations, alerting, error handling, and reconciliation costs.
 
-### Không phải mọi thay đổi kỹ thuật đều cần thành domain event
+### Not Every Technical Change Needs to Be a Domain Event
 
-Nếu một field cache, heartbeat hoặc telemetry thay đổi liên tục nhưng không có ý nghĩa nghiệp vụ, không nên đưa nó vào event stream chỉ vì hệ thống đang dùng Event Sourcing. Event cần diễn đạt sự thật nghiệp vụ có giá trị và có vòng đời rõ.
+If a cache field, heartbeat, or telemetry changes continuously without business meaning, do not put it in the event stream just because the system uses Event Sourcing. Events must express valuable business facts with clear lifecycles.
 
-### Phân vùng và truy vấn
+### Partitioning and Querying
 
-Event Store thường tối ưu cho đọc stream theo aggregate ID và append event theo thứ tự. Truy vấn dạng “tìm mọi đơn của khách hàng X có trạng thái Y” có thể không phù hợp với event store thuần. Read model/projection được thiết kế cho truy vấn đó.
+Event Stores are usually optimized for reading streams by aggregate ID and appending events in order. Queries like "find all orders of customer X with status Y" may not suit a pure event store. Read models/projections are designed for those queries.
 
-Không nên coi event store là database báo cáo tổng quát. Việc scan toàn bộ event history cho mỗi màn hình sẽ làm tăng độ trễ và tải.
+Do not treat the event store as a general reporting database. Scanning full event history for every screen increases latency and load.
 
-### Stream dài và aggregate nóng
+### Long Streams and Hot Aggregates
 
-Stream quá dài làm tải aggregate tốn thời gian. Một aggregate có tần suất ghi rất cao có thể trở thành điểm nóng do các command phải tuần tự hóa theo stream version. Snapshot có thể giảm chi phí đọc nhưng không giải quyết được contention khi ghi.
+Overly long streams make loading aggregates slow. An aggregate with very high write frequency can become a hotspot because commands serialize on stream version. Snapshots reduce read cost, yet do not solve write contention.
 
-Nếu aggregate liên tục bị ghi đồng thời, cần xem lại consistency boundary, cách phân chia trách nhiệm hoặc mô hình command. Không nên chỉ thêm snapshot để giải quyết vấn đề ghi.
+If an aggregate suffers constant concurrent writes, review consistency boundaries, responsibility splitting, or command design. Do not simply add snapshots to solve a write problem.
 
-## 14. Backup, restore và disaster recovery
+## 14. Backup, Restore, and Disaster Recovery
 
-Event Store là nguồn dữ liệu có thẩm quyền nên backup và phục hồi cần được kiểm thử kỹ.
+Because the Event Store is an authoritative data source, backups and recovery must be tested thoroughly.
 
-Một kế hoạch cần xác định:
+A plan needs to define:
 
-- Backup event store, metadata, schema registry và cấu hình liên quan.
-- Mức replication và vùng lỗi được bảo vệ.
-- Recovery Point Objective (RPO): có thể mất tối đa bao nhiêu dữ liệu đã commit?
-- Recovery Time Objective (RTO): hệ thống cần phục hồi trong bao lâu?
-- Cách khôi phục checkpoint của projector.
-- Cách xác minh stream sequence không bị thiếu hoặc trùng.
-- Cách rebuild projection sau restore.
-- Cách phối hợp với outbox, broker và consumer offset.
+- Backing up the event store, metadata, schema registry, and related configuration.
+- Replication level and protected failure domains.
+- Recovery Point Objective (RPO): what is the maximum acceptable loss of committed data?
+- Recovery Time Objective (RTO): how fast must the system recover?
+- How projector checkpoints are restored.
+- How stream sequences are verified free of gaps or duplicates.
+- How projections are rebuilt after restore.
+- How outbox, brokers, and consumer offsets are coordinated.
 
-### Restore event store và projection
+### Restoring Event Stores and Projections
 
-Nếu event store được restore về thời điểm T nhưng read store hoặc broker offset ở thời điểm T+1, có thể xuất hiện trạng thái không đồng bộ. Cần xác định nguồn nào được xem là có thẩm quyền và cách đưa projection/checkpoint về vị trí tương thích.
+If the event store is restored to time T while the read store or broker offset sits at time T+1, out-of-sync states can appear. Determine which source is authoritative and how to align projections/checkpoints to a compatible position.
 
-Một cách an toàn là phục hồi event store, xác minh stream, tạo projection mới từ nguồn đã phục hồi, sau đó bắt kịp event mới và chuyển traffic. Quy trình cụ thể phụ thuộc RPO/RTO và kiến trúc lưu trữ.
+A safe approach is restoring the event store, verifying streams, building new projections from the restored source, catching up on new events, and switching traffic. Exact procedures depend on RPO/RTO and storage architecture.
 
-### Backup phải được kiểm thử bằng restore
+### Backups Must Be Tested via Restores
 
-Backup thành công không chứng minh có thể phục hồi. Cần chạy diễn tập restore định kỳ, đo thời gian, kiểm tra checksum/sequence và đối soát các aggregate/projection mẫu.
+A successful backup does not prove recoverability. Run periodic restore drills, measure duration, verify checksums/sequences, and reconcile sample aggregates/projections.
 
-## 15. Privacy, retention và yêu cầu xóa dữ liệu
+## 15. Privacy, Retention, and Data Deletion Requirements
 
-Event history có thể chứa dữ liệu cá nhân hoặc dữ liệu nhạy cảm. Vì event thường được lưu lâu và sao chép qua backup, broker, projection và log, việc xóa dữ liệu sau này phức tạp hơn một bảng CRUD thông thường.
+Event history can contain personal or sensitive data. Because events are typically kept long-term and replicated across backups, brokers, projections, and logs, deleting data later is more complex than in a regular CRUD table.
 
-Ngay từ thiết kế cần:
+From initial design, ensure:
 
-- Chỉ ghi dữ liệu thực sự cần để tái hiện nghiệp vụ.
-- Hạn chế đưa thông tin nhạy cảm trực tiếp vào event payload.
-- Dùng reference đến hồ sơ được quản lý riêng khi phù hợp.
-- Xác định retention theo loại event và nghĩa vụ pháp lý.
-- Kiểm soát quyền đọc event store và log.
-- Mã hóa dữ liệu khi lưu và khi truyền.
-- Có quy trình xử lý yêu cầu xóa/ẩn danh theo luật và chính sách áp dụng.
+- Record only data truly necessary to reproduce business facts.
+- Limit placing sensitive information directly into event payloads.
+- Use references to separately managed profiles when appropriate.
+- Define retention per event type and legal obligations.
+- Control read access to the event store and logs.
+- Encrypt data at rest and in transit.
+- Have procedures for deletion/anonymization requests under applicable laws and policies.
 
-### Tách dữ liệu định danh khỏi event khi có thể
+### Separating Identifying Data from Events When Possible
 
-Thay vì ghi tên, email và số điện thoại vào mọi event, event có thể chứa CustomerId. Hồ sơ cá nhân được lưu trong context có quyền quản lý và có chính sách xóa riêng. Tuy nhiên, cách này chỉ phù hợp nếu event vẫn có thể được diễn giải đúng sau khi hồ sơ bị xóa hoặc ẩn danh.
+Instead of storing name, email, and phone number in every event, events can contain CustomerId. Personal profiles live in a context with authority to manage them and dedicated deletion policies. However, this works only if events can still be interpreted properly after the profile is erased or anonymized.
 
-### Crypto-shredding và giới hạn của nó
+### Crypto-Shredding and Its Limitations
 
-Một số hệ thống mã hóa phần dữ liệu cá nhân bằng khóa riêng theo subject/customer. Khi cần xóa theo chính sách, có thể hủy khóa để dữ liệu đã mã hóa không còn giải mã được. Đây là kỹ thuật có thể hỗ trợ privacy, nhưng cần thiết kế từ đầu và được đánh giá pháp lý/bảo mật.
+Some systems encrypt personal data sections using per-subject/per-customer keys. When deletion is required by policy, the key can be destroyed so encrypted data can no longer be decrypted. This technique can support privacy, yet must be designed from the start and reviewed legally and for security.
 
-Crypto-shredding không tự động xóa mọi bản sao plaintext, log, cache, export hoặc backup đã giải mã. Cũng cần xem xét metadata còn có thể nhận diện cá nhân hay không. Không nên coi đây là giải pháp thay thế toàn diện cho retention và data deletion policy.
+Crypto-shredding does not automatically remove plaintext copies, logs, caches, exports, or already-decrypted backups. Also check whether metadata can still identify individuals. Do not treat it as a complete substitute for retention and data deletion policies.
 
-### Tombstone hoặc event xóa
+### Tombstones or Erasure Events
 
-Có thể ghi event như CustomerPersonalDataErased để các projection và consumer biết cần xóa/ẩn danh dữ liệu liên quan. Event này không nhất thiết xóa mọi event lịch sử; cách xử lý phải phù hợp nghĩa vụ pháp lý và chính sách lưu trữ. Một số dữ liệu giao dịch có thể phải giữ vì yêu cầu kế toán/pháp lý, trong khi thông tin liên hệ có thể cần xóa.
+Events such as CustomerPersonalDataErased can be recorded so projections and consumers know to delete/anonymize related data. This event does not necessarily erase all historical events; handling must comply with legal obligations and retention policies. Certain transaction data may need to be kept for accounting/legal reasons while contact information may need deletion.
 
-### Backup và bản sao
+### Backups and Copies
 
-Chính sách xóa phải tính đến backup, replica, event archive, data warehouse, message retention và dead-letter queue. Cần xác định thời hạn dữ liệu được loại khỏi bản sao lưu theo vòng đời backup và cách ngăn dữ liệu bị phục hồi trở lại sau khi đã xử lý yêu cầu xóa.
+Deletion policies must account for backups, replicas, event archives, data warehouses, message retention, and dead-letter queues. Define how long data takes to age out of backups under the backup lifecycle and how to prevent erased data from being resurrected after deletion requests are fulfilled.
 
-## 16. Vận hành Event Store và projection
+## 16. Operating Event Stores and Projections
 
-Event Sourcing làm tăng số thành phần cần quan sát. Ngoài database, hệ thống có thể có event store, projection workers, checkpoint store, schema registry, outbox/inbox, broker và read database.
+Event Sourcing increases the number of components requiring observability. Beyond the database, the system may include an event store, projection workers, checkpoint stores, schema registries, outboxes/inboxes, brokers, and read databases.
 
-### Các chỉ số cần theo dõi
+### Metrics to Monitor
 
-| Khu vực | Chỉ số/quan sát | Điều cần phát hiện |
+| Area | Metrics / Observations | What to Detect |
 | --- | --- | --- |
-| Event Store | Append latency, read latency, lỗi expected-version, stream growth | Ghi chậm, conflict tăng, stream bất thường. |
-| Projection | Lag, processing rate, lỗi theo event type, checkpoint age | Read model bị trễ hoặc dừng. |
-| Replay | Số event đã xử lý, tốc độ, ETA, lỗi upcast | Rebuild không tiến triển hoặc quá tải. |
-| Outbox | Số message pending và tuổi message lâu nhất | Event chưa được publish. |
-| Inbox/consumer | Duplicate count, retry, dead-letter | Consumer lỗi hoặc message không hợp lệ. |
-| Storage | Dung lượng, tăng trưởng, index, backup age | Hết dung lượng hoặc không đáp ứng retention. |
-| Workflow | Process pending quá hạn, compensation thất bại | Quy trình liên context bị kẹt. |
+| Event Store | Append latency, read latency, expected-version errors, stream growth | Slow writes, rising conflicts, abnormal streams. |
+| Projection | Lag, processing rate, errors by event type, checkpoint age | Read models lagging or stalled. |
+| Replay | Processed event count, rate, ETA, upcast errors | Rebuilds stalled or overloaded. |
+| Outbox | Pending message count and oldest message age | Events not yet published. |
+| Inbox/consumer | Duplicate count, retries, dead-letters | Failing consumers or invalid messages. |
+| Storage | Capacity, growth, indexes, backup age | Running out of space or failing retention. |
+| Workflow | Overdue pending processes, failed compensations | Cross-context workflows stuck. |
 
-Không chỉ đo số event mỗi giây. Cần đo độ trễ từ lúc event xảy ra đến khi read model hoặc workflow hoàn tất, vì đó là điều người dùng và nghiệp vụ cảm nhận.
+Do not measure only events per second. Measure end-to-end latency from when an event occurs to when read models or workflows complete, as that is what users and the business experience.
 
-### Cảnh báo cần gắn với hành động
+### Alerts Must Be Actionable
 
-Một alert hữu ích phải chỉ rõ:
+A useful alert should specify:
 
-- Projection nào đang trễ và checkpoint cuối là gì?
-- Event type nào gây lỗi?
-- Có bao nhiêu message trong dead-letter?
-- Stream/aggregate nào gặp expected-version conflict bất thường?
-- Rebuild job đang ở batch nào?
-- Có quy trình nghiệp vụ nào pending quá deadline?
-- Ai sở hữu context cần xử lý?
+- Which projection is lagging and what is its last checkpoint?
+- Which event type is causing errors?
+- How many messages are in the dead-letter queue?
+- Which stream/aggregate is hitting abnormal expected-version conflicts?
+- Which batch is the rebuild job currently on?
+- Which business workflow is pending past its deadline?
+- Who owns the context that needs action?
 
-Alert chỉ báo “consumer lag cao” nhưng không có runbook hoặc owner sẽ khó giúp đội phục hồi.
+An alert merely reporting "consumer lag high" without a runbook or owner makes recovery difficult for the team.
 
-## 17. Runbook cho replay và rebuild
+## 17. Runbook for Replay and Rebuild
 
-Một quy trình rebuild có thể được chuẩn hóa:
+A rebuild process can be standardized:
 
-1. Xác định mục tiêu: sửa bug, thay schema hay tạo read model mới.
-2. Xác định projection version và phạm vi event cần replay.
-3. Kiểm tra event history, upcaster và snapshot tương thích.
-4. Ước lượng dung lượng, thời gian và tải đọc/ghi.
-5. Tạo projection store mới hoặc namespace riêng.
-6. Chọn event position bắt đầu và lưu checkpoint ban đầu.
-7. Chạy replay theo batch có giới hạn tài nguyên.
-8. Theo dõi lỗi event, duplicate, lag và tốc độ xử lý.
-9. Catch up event mới trong khi replay.
-10. Đối soát các chỉ số và mẫu dữ liệu.
-11. Chuyển traffic bằng cutover có kiểm soát.
-12. Giữ bản projection cũ theo thời hạn rollback.
-13. Ghi lại kết quả, version logic và các sai lệch đã xử lý.
+1. Identify the goal: bug fix, schema change, or new read model.
+2. Identify the projection version and scope of events to replay.
+3. Verify event history, upcasters, and snapshot compatibility.
+4. Estimate storage, duration, and read/write load.
+5. Create a new projection store or dedicated namespace.
+6. Choose the starting event position and save the initial checkpoint.
+7. Run replay in resource-bounded batches.
+8. Monitor event errors, duplicates, lag, and processing rate.
+9. Catch up on new events during replay.
+10. Reconcile metrics and data samples.
+11. Shift traffic via controlled cutover.
+12. Keep the old projection for the rollback window.
+13. Document results, logic version, and reconciled discrepancies.
 
-### Khi replay thất bại giữa chừng
+### When Replay Fails Mid-Way
 
-Không cần bắt đầu lại từ đầu nếu projector có checkpoint đáng tin cậy và thao tác idempotent. Có thể tiếp tục từ vị trí cuối đã commit. Nhưng nếu logic projector thay đổi hoặc dữ liệu đã được ghi sai, cần tạo namespace mới hoặc xóa/rebuild projection trong phạm vi an toàn; không chỉ tiếp tục checkpoint cũ với logic mới mà không đánh giá.
+You do not need to restart from scratch if the projector has reliable checkpoints and idempotent operations. You can resume from the last committed position. However, if projector logic changed or bad data was written, create a new namespace or wipe/rebuild within a safe scope; do not simply resume an old checkpoint with new logic without evaluation.
 
-### Khi cần replay một phần
+### When Partial Replay Is Needed
 
-Replay một aggregate stream có thể phù hợp để kiểm tra hoặc tái dựng aggregate. Projection tổng hợp nhiều aggregate có thể cần toàn bộ event liên quan. Phải hiểu projection dependency trước khi chọn phạm vi.
+Replaying a single aggregate stream can work for inspecting or reconstructing an aggregate. Projections aggregating multiple aggregates may require all related events. Understand projection dependencies before selecting a scope.
 
-## 18. Chi phí phát triển và kiểm thử
+## 18. Development and Testing Costs
 
-Event Sourcing đòi hỏi nhiều năng lực ngoài việc viết aggregate:
+Event Sourcing demands capabilities beyond writing aggregates:
 
-- Event contract và versioning.
-- Event store adapter và concurrency control.
-- Aggregate rehydration và snapshot.
-- Upcaster và kiểm thử lịch sử cũ.
-- Projection handler và checkpoint.
-- Outbox/inbox, retry và dead-letter.
-- Replay tooling và reconciliation.
-- Backup/restore, retention và privacy.
-- Monitoring, alert và runbook.
+- Event contracts and versioning.
+- Event store adapters and concurrency control.
+- Aggregate rehydration and snapshots.
+- Upcasters and testing old history.
+- Projection handlers and checkpoints.
+- Outbox/inbox, retries, and dead-letters.
+- Replay tooling and reconciliation.
+- Backup/restore, retention, and privacy.
+- Monitoring, alerting, and runbooks.
 
-Mỗi event type mới có thể trở thành một hợp đồng tồn tại lâu. Đội cần xem xét event name, payload, semantics, version và consumer trước khi ghi event vào production.
+Every new event type can become a long-lived contract. The team must review event names, payloads, semantics, versions, and consumers before writing events to production.
 
-### Bộ kiểm thử nên bao gồm
+### Test Suite Should Include
 
-- Unit test cho command decision và aggregate invariant.
-- Test rehydrate từ stream có event cũ.
-- Test upcaster với từng schema version được hỗ trợ.
-- Test snapshot tại nhiều stream version.
-- Test projection replay và idempotency.
-- Test checkpoint crash giữa lúc cập nhật projection.
-- Test event đến trùng hoặc sai thứ tự.
-- Test side effect không chạy trong replay.
-- Test rebuild song song và cutover.
-- Test backup/restore và reconciliation.
-- Test retention, masking hoặc xóa dữ liệu theo chính sách.
+- Unit tests for command decisions and aggregate invariants.
+- Rehydration tests from streams containing old events.
+- Upcaster tests for every supported schema version.
+- Snapshot tests across multiple stream versions.
+- Projection replay and idempotency tests.
+- Crash tests between updating projections and checkpoints.
+- Duplicate and out-of-order event tests.
+- Tests verifying side effects do not run during replay.
+- Parallel rebuild and cutover tests.
+- Backup/restore and reconciliation tests.
+- Policy tests for retention, masking, or data deletion.
 
-Không nên chỉ test luồng command mới nhất trên database trống. Lỗi thường xuất hiện khi đọc lịch sử nhiều năm hoặc khi replay qua các phiên bản event khác nhau.
+Do not test only the latest command flow on an empty database. Bugs often surface when reading multi-year history or replaying across differing event versions.
 
-## 19. Khi nào Event Sourcing không đáng với chi phí?
+## 19. When Is Event Sourcing Not Worth the Cost?
 
-Event Sourcing có giá trị khi lịch sử nghiệp vụ là tài sản quan trọng và cần được diễn giải, tái dựng hoặc khai thác theo nhiều cách. Nhưng không phải hệ thống nào cũng cần.
+Event Sourcing has value when business history is a vital asset that needs explaining, reconstructing, or mining in multiple ways. Yet not every system needs it.
 
-| Điều kiện | Event Sourcing có thể phù hợp | CRUD/audit log có thể đủ |
+| Condition | Event Sourcing May Fit | CRUD/Audit Log May Suffice |
 | --- | --- | --- |
-| Cần lịch sử nghiệp vụ đầy đủ và có ý nghĩa | Rất phù hợp | Audit log có thể thiếu ngữ nghĩa để tái dựng. |
-| Cần nhiều projection từ cùng lịch sử | Phù hợp | Có thể dùng CDC hoặc query projection nếu yêu cầu đơn giản. |
-| Cần tái hiện trạng thái tại thời điểm trước | Phù hợp nếu event đủ dữ liệu và semantics ổn định | Có thể dùng temporal table/version history. |
-| Quy tắc và schema thay đổi thường xuyên | Chi phí versioning/replay cao | CRUD thường dễ migration hơn. |
-| Đội chưa có năng lực vận hành event store | Rủi ro cao | Bắt đầu với transaction database và audit phù hợp. |
-| Dữ liệu chỉ là cấu hình CRUD đơn giản | Thường không cần | CRUD đơn giản phù hợp. |
-| Side effect và workflow phân tán phức tạp | Có thể hữu ích nếu event là sự thật nghiệp vụ | Outbox + trạng thái hiện tại cũng có thể đáp ứng. |
+| Need complete, meaningful business history | Very suitable | Audit logs may lack semantics to reconstruct. |
+| Need multiple projections from the same history | Suitable | Can use CDC or query projections if requirements are simple. |
+| Need to reconstruct state at an earlier point in time | Suitable if events hold sufficient data and stable semantics | Can use temporal tables/version history. |
+| Rules and schemas change frequently | High versioning/replay cost | CRUD is usually easier to migrate. |
+| Team lacks capacity to operate an event store | High risk | Start with transactional databases and appropriate auditing. |
+| Data is simple CRUD configuration | Usually unnecessary | Simple CRUD fits well. |
+| Complex side effects and distributed workflows | Can help if events are business facts | Outbox + current state can also satisfy this. |
 
-### Tính tổng chi phí sở hữu
+### Calculate Total Cost of Ownership
 
-Không chỉ tính chi phí triển khai ban đầu. Hãy tính:
+Do not count only initial implementation cost. Count:
 
-- Chi phí phát triển event schema và upcaster.
-- Chi phí lưu trữ và backup lịch sử.
-- Chi phí rebuild projection và phục hồi.
-- Chi phí kiểm thử tương thích nhiều phiên bản.
-- Chi phí hỗ trợ privacy/retention.
-- Chi phí vận hành consumer, dead-letter và reconciliation.
-- Chi phí onboarding để đội hiểu semantics và quy trình.
+- Developing event schemas and upcasters.
+- Storing and backing up history.
+- Rebuilding projections and recovering.
+- Testing multi-version compatibility.
+- Supporting privacy/retention.
+- Operating consumers, dead-letters, and reconciliation.
+- Onboarding costs for the team to understand semantics and processes.
 
-Nếu lợi ích audit/replay/projection không đủ bù, một mô hình trạng thái hiện tại cùng audit log có thể là lựa chọn tốt hơn.
+If audit/replay/projection benefits do not offset these costs, a current-state model paired with an audit log may be the better choice.
 
-## 20. Ví dụ xuyên suốt: thay đổi cách tính doanh thu
+## 20. End-to-End Example: Changing How Revenue Is Calculated
 
-Giả sử hệ thống ban đầu tính doanh thu khi đơn được xác nhận. Sau một thời gian, doanh nghiệp quyết định chỉ tính doanh thu khi thanh toán được capture, đồng thời tách thuế và phí vận chuyển.
+Suppose the system initially counted revenue when an order was confirmed. Later, the business decides to count revenue only when payment is captured, while also separating tax and shipping fees.
 
-### Lịch sử event
+### Event History
 
 ~~~text
 OrderPlaced
@@ -723,89 +723,89 @@ PaymentRefunded
 
 ### Projection V1
 
-V1 cộng total khi nhận OrderConfirmed. V2 chỉ ghi nhận doanh thu khi PaymentCaptured, trừ các khoản refund và phân tách tax/shipping theo dữ liệu có trong event.
+V1 adds total upon receiving OrderConfirmed. V2 only recognizes revenue upon PaymentCaptured, subtracts refunds, and separates tax/shipping using data present in the events.
 
-Đội cần xác định:
+The team must verify:
 
-1. Event PaymentCaptured cũ có chứa đủ amount, currency và thời điểm không?
-2. Refund event có reference đến capture gốc không?
-3. Event lịch sử có chứa tax/shipping breakdown hay phải lấy từ snapshot khác?
-4. Doanh thu được tính theo thời điểm capture hay theo ngày hạch toán?
-5. Báo cáo cũ cần giữ nguyên hay được thay bằng định nghĩa mới?
+1. Do old PaymentCaptured events contain sufficient amount, currency, and timestamps?
+2. Do refund events reference the original capture?
+3. Does historical event data include tax/shipping breakdowns, or must it come from another snapshot?
+4. Is revenue recognized by capture timestamp or accounting date?
+5. Should historical reports stay unchanged or be replaced with the new definition?
 
-Nếu dữ liệu cũ không đủ để tính V2 chính xác, không nên tự suy ra. Có thể cần migration/backfill từ nguồn có thẩm quyền, đánh dấu dữ liệu chưa đầy đủ hoặc duy trì hai định nghĩa báo cáo.
+If old data is insufficient to compute V2 accurately, do not guess. You may need migration/backfill from an authoritative source, marking incomplete data, or maintaining both report definitions.
 
-### Rebuild V2
+### Rebuilding V2
 
-1. Tạo SalesRevenueProjectionV2 riêng.
-2. Replay event history bằng projector V2.
-3. Dùng upcaster nếu schema event cũ có thể chuyển đổi an toàn.
-4. Catch up event mới trong khi replay.
-5. Đối soát với dữ liệu payment ledger có thẩm quyền.
-6. Phân tích các chênh lệch và ghi nhận nguyên nhân.
-7. Chuyển dashboard sang V2 sau khi owner nghiệp vụ phê duyệt.
-8. Giữ V1 trong thời gian cần thiết để so sánh hoặc rollback.
+1. Create a separate SalesRevenueProjectionV2.
+2. Replay event history with projector V2.
+3. Use upcasters if old event schemas can be converted safely.
+4. Catch up on new events during replay.
+5. Reconcile against the authoritative payment ledger data.
+6. Analyze discrepancies and document their causes.
+7. Switch dashboards to V2 after business owner sign-off.
+8. Keep V1 as long as needed for comparison or rollback.
 
-Ví dụ này cho thấy thay đổi projection có thể là thay đổi định nghĩa nghiệp vụ, không chỉ là thêm một cột database.
+This example shows that changing a projection can be a change in business definition, not merely adding a database column.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-- **Coi event history như bảng có thể update tùy ý:** làm mất khả năng giải thích lịch sử.
-- **Dùng Event Sourcing chỉ để có audit:** tạo chi phí replay/versioning không cần thiết.
-- **Nhầm CQRS với Event Sourcing:** tách read/write không bắt buộc phải lưu event làm nguồn sự thật.
-- **Thay đổi schema mà không version:** code mới có thể không đọc được lịch sử cũ.
-- **Upcast bằng default suy đoán:** làm sai dữ liệu lịch sử.
-- **Replay handler có side effect:** gửi lại email, thu tiền hoặc tạo shipment ngoài ý muốn.
-- **Dùng snapshot thay event history:** snapshot không đủ để tái tạo mọi projection hoặc audit.
-- **Không gắn snapshot với stream version/schema:** khôi phục từ snapshot sai mô hình.
-- **Rebuild trực tiếp projection đang phục vụ:** gây downtime hoặc dữ liệu nửa cũ nửa mới.
-- **Không đồng bộ checkpoint với projection:** bỏ sót hoặc áp dụng lặp event sau crash.
-- **Không xử lý event sai thứ tự:** projection tổng hợp có thể sai dù từng event hợp lệ.
-- **Replay toàn bộ lịch sử mà không giới hạn tải:** làm ảnh hưởng command path và database.
-- **Không có backup/restore diễn tập:** event store có thể không phục hồi được khi sự cố.
-- **Ghi quá nhiều dữ liệu cá nhân vào event:** khó đáp ứng retention và deletion.
-- **Không có reconciliation:** projection hoặc workflow sai lệch tồn tại lâu.
-- **Không version hóa định nghĩa chỉ số:** báo cáo lịch sử thay đổi mà không giải thích.
-- **Không tính chi phí vận hành:** đội chỉ nhìn lợi ích kỹ thuật ban đầu mà bỏ qua chi phí vòng đời.
+- **Treating event history like a freely updatable table:** destroys historical explainability.
+- **Using Event Sourcing solely for auditing:** introduces unnecessary replay/versioning costs.
+- **Confusing CQRS with Event Sourcing:** separating reads/writes does not require storing events as the source of truth.
+- **Changing schemas without versioning:** new code may fail to read old history.
+- **Upcasting with guessed defaults:** corrupts historical data.
+- **Replay handlers having side effects:** resends emails, charges money, or creates shipments unintentionally.
+- **Replacing event history with snapshots:** snapshots are insufficient to rebuild all projections or audits.
+- **Not tying snapshots to stream version/schema:** restores state from the wrong model version.
+- **Rebuilding active projections in-place:** causes downtime or half-old, half-new data.
+- **Not syncing checkpoints with projections:** drops or double-applies events after crashes.
+- **Not handling out-of-order events:** aggregated projections can be wrong even when each event is valid.
+- **Replaying entire history without throttling:** impacts the command path and databases.
+- **No rehearsed backup/restore:** event stores may be unrecoverable during incidents.
+- **Writing excessive personal data into events:** makes retention and deletion hard to satisfy.
+- **No reconciliation:** projection or workflow drift persists undetected.
+- **Not versioning metric definitions:** historical reports change without explanation.
+- **Ignoring operational costs:** teams look only at initial technical benefits while overlooking lifecycle costs.
 
-## 22. Quy trình thiết kế khả năng tiến hóa và vận hành
+## 22. Process for Designing Evolvability and Operations
 
-Khi chọn Event Sourcing hoặc thay đổi một hệ thống đang dùng nó, hãy thực hiện theo các bước:
+When adopting Event Sourcing or changing a system using it, follow these steps:
 
-1. **Xác nhận giá trị nghiệp vụ:** vì sao cần event history và khả năng replay?
-2. **Xác định nguồn có thẩm quyền:** stream nào sở hữu sự thật và aggregate nào ghi event?
-3. **Định nghĩa event contract:** tên, semantics, identity, schema version và metadata.
-4. **Đặt quy tắc tiến hóa:** thay đổi tương thích, upcast hay migration; ai phê duyệt?
-5. **Thiết kế rehydration:** aggregate đọc event cũ và snapshot theo version nào?
-6. **Thiết kế projection:** mỗi read model có mục đích, schema version và owner rõ.
-7. **Thiết kế replay an toàn:** projector không gọi side effect; checkpoint và idempotency được bảo vệ.
-8. **Thiết kế rebuild/cutover:** chạy song song, catch up, đối soát và rollback.
-9. **Đánh giá dữ liệu:** retention, PII, encryption, backup, archive và deletion.
-10. **Đánh giá năng lực vận hành:** event-store growth, replay capacity, monitoring và runbook.
-11. **Kiểm thử lịch sử:** event nhiều phiên bản, snapshot cũ, duplicate, ordering và crash recovery.
-12. **Tính tổng chi phí sở hữu:** so sánh với CRUD, audit log hoặc outbox trước khi mở rộng.
+1. **Confirm business value:** why are event history and replayability needed?
+2. **Identify authoritative sources:** which stream owns truth and which aggregate writes events?
+3. **Define event contracts:** names, semantics, identity, schema version, and metadata.
+4. **Establish evolution rules:** compatible changes, upcasting, or migration; who approves?
+5. **Design rehydration:** how do aggregates read old events and snapshots by version?
+6. **Design projections:** each read model has a clear purpose, schema version, and owner.
+7. **Design safe replay:** projectors trigger no side effects; checkpoints and idempotency are protected.
+8. **Design rebuild/cutover:** run in parallel, catch up, reconcile, and roll back.
+9. **Assess data governance:** retention, PII, encryption, backup, archiving, and deletion.
+10. **Assess operational capacity:** event-store growth, replay capacity, monitoring, and runbooks.
+11. **Test history:** multi-version events, old snapshots, duplicates, ordering, and crash recovery.
+12. **Calculate total cost of ownership:** compare against CRUD, audit logs, or outbox before expanding.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Đã xác định rõ lý do nghiệp vụ cần Event Sourcing.
-- [ ] Không nhầm CQRS với Event Sourcing.
-- [ ] Event history được coi là nguồn dữ liệu có thẩm quyền và không sửa tùy tiện.
-- [ ] Event có semantics, identity và schema version rõ.
-- [ ] Có chiến lược tương thích, upcasting hoặc migration cho event cũ.
-- [ ] Không áp dụng quy tắc hiện tại lên quá khứ mà thiếu chính sách.
-- [ ] Snapshot có stream version và schema version; có thể bỏ và tạo lại.
-- [ ] Projection có version, owner và nguồn rebuild rõ.
-- [ ] Replay không kích hoạt side effect hoặc Integration Event ngoài ý muốn.
-- [ ] Projection update và checkpoint có cơ chế nhất quán.
-- [ ] Consumer/projector idempotent và xử lý event sai thứ tự theo semantics.
-- [ ] Rebuild có namespace mới, catch-up, đối soát và cutover có kiểm soát.
-- [ ] Có giới hạn tài nguyên để replay không ảnh hưởng write path.
-- [ ] Backup/restore đã được diễn tập và có RPO/RTO.
-- [ ] Privacy, retention, deletion và backup copies được quản lý.
-- [ ] Có monitoring cho event store, projection lag, outbox, dead-letter và workflow.
-- [ ] Có runbook cho replay, rebuild, reconciliation và phục hồi.
-- [ ] Tổng chi phí vòng đời đã được so sánh với phương án đơn giản hơn.
+- [ ] Business reasons for needing Event Sourcing are clearly defined.
+- [ ] CQRS is not confused with Event Sourcing.
+- [ ] Event history is treated as authoritative data and not arbitrarily altered.
+- [ ] Events have clear semantics, identity, and schema versions.
+- [ ] A strategy exists for compatibility, upcasting, or migration of old events.
+- [ ] Current rules are not applied retroactively to the past without a policy.
+- [ ] Snapshots include stream version and schema version; they are discardable and regenerable.
+- [ ] Projections have clear versions, owners, and rebuild sources.
+- [ ] Replay does not trigger unintended side effects or Integration Events.
+- [ ] Projection updates and checkpoints have a consistency mechanism.
+- [ ] Consumers/projectors are idempotent and handle out-of-order events per semantics.
+- [ ] Rebuilds use a new namespace, catch-up, reconciliation, and controlled cutover.
+- [ ] Resource throttling prevents replay from impacting the write path.
+- [ ] Backup/restore has been rehearsed with defined RPO/RTO.
+- [ ] Privacy, retention, deletion, and backup copies are managed.
+- [ ] Monitoring covers event store, projection lag, outbox, dead-letters, and workflows.
+- [ ] Runbooks exist for replay, rebuild, reconciliation, and recovery.
+- [ ] Total lifecycle cost has been compared against simpler alternatives.
 
-## Kết luận
+## Conclusion
 
-Event Sourcing mang lại lịch sử nghiệp vụ có thể tái dựng và tạo nhiều projection, nhưng lịch sử đó trở thành hợp đồng dữ liệu dài hạn. Thay đổi event cần chiến lược tương thích, upcasting hoặc migration; snapshot chỉ tăng tốc rehydration và không thay thế event history; projection cần checkpoint, idempotency, replay an toàn và quy trình rebuild có đối soát. Vận hành còn bao gồm backup/restore, privacy, retention, monitoring và runbook. Chỉ nên chọn Event Sourcing khi giá trị của lịch sử và khả năng tái dựng đủ lớn để bù chi phí phát triển và vận hành trong suốt vòng đời hệ thống.
+Event Sourcing delivers reconstructible business history and supports multiple projections, yet that history becomes a long-lived data contract. Changing events requires compatibility, upcasting, or migration strategies; snapshots only accelerate rehydration and do not replace event history; projections need checkpoints, idempotency, safe replay, and reconciled rebuild workflows. Operations also encompass backup/restore, privacy, retention, monitoring, and runbooks. Adopt Event Sourcing only when the value of history and reconstructibility is large enough to offset development and operational costs across the entire system lifecycle.

@@ -1,77 +1,77 @@
-# Giữ ranh giới họ sản phẩm đủ gắn kết để tránh factory ôm nhiều trách nhiệm
+# Keeping Product Family Boundaries Cohesive to Avoid Overloaded Factories
 
-**Chương:** Họ sản phẩm  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Product Families  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about the Abstract Factory design pattern.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **Abstract Factory** nên đại diện cho một **họ sản phẩm có quan hệ thực sự**, thay vì trở thành nơi tạo mọi đối tượng trong ứng dụng.
-- Xác định ranh giới họ dựa vào **các sản phẩm cần thay đổi cùng nhau**, **quy tắc tương thích** và **lý do thay đổi**.
-- Phát hiện dấu hiệu một factory đang ôm nhiều trách nhiệm: phương thức tạo thuộc những miền không liên quan, các trục cấu hình độc lập và việc thêm một biến thể gây sửa mã lan rộng.
-- Tách một `MegaFactory` thành các factory hoặc dependency thích hợp mà vẫn giữ khả năng thay cả một họ sản phẩm một cách nhất quán.
-- Đánh giá chi phí của việc tách quá nhỏ, tạo factory không cần thiết và xử lý các trường hợp thật sự cần phối hợp nhiều họ.
+- Explain why an **Abstract Factory** should represent a **genuinely related product family**, rather than becoming a central creator for every object in the application.
+- Define family boundaries based on **products that must change together**, **compatibility rules**, and **reasons to change**.
+- Spot signs that a factory is taking on too many responsibilities: creation methods from unrelated domains, independent configuration axes, and widespread code edits when adding a single variant.
+- Refactor a `MegaFactory` into appropriate factories or dependencies while preserving the ability to swap an entire product family consistently.
+- Evaluate the cost of over-splitting into unnecessary tiny factories and handle cases that genuinely need multiple families coordinated together.
 
-## 1. “Họ sản phẩm” phải là một nhóm có ý nghĩa
+## 1. A "product family" must be a meaningful group
 
-Trong mẫu thiết kế **Abstract Factory**, một factory cung cấp các phương thức tạo **nhiều loại sản phẩm liên quan**, còn một concrete factory tạo **những biến thể tương thích** của các loại sản phẩm đó. Một ứng dụng Java có thể có hai loại thành phần giao diện:
+In the **Abstract Factory** pattern, a factory provides methods to create **multiple related product types**, while a concrete factory creates **compatible variants** of those product types. A Java application might have two UI component types:
 
-- `Button`: nút bấm.
-- `Checkbox`: ô chọn.
+- `Button`: a clickable button.
+- `Checkbox`: a selection box.
 
-Các thành phần này tồn tại ở hai họ giao diện:
+These components exist in two UI families:
 
-| Họ | Sản phẩm `Button` | Sản phẩm `Checkbox` | Concrete factory |
+| Family | `Button` Product | `Checkbox` Product | Concrete Factory |
 | --- | --- | --- | --- |
 | Light | `LightButton` | `LightCheckbox` | `LightUiFactory` |
 | Dark | `DarkButton` | `DarkCheckbox` | `DarkUiFactory` |
 
-Ở đây, **Light/Dark là chiều biến thiên của cả bộ giao diện**. Khi màn hình chọn họ Dark, cả hai thành phần cần cùng tuân thủ quy ước của Dark. Việc gọi một `UiFactory` đã chọn để tạo cả `Button` và `Checkbox` có ý nghĩa: các sản phẩm cùng phục vụ giao diện và cần được thay thế như **một bộ nhất quán**.
+Here, **Light/Dark is the variation dimension of the entire UI suite**. When a screen selects the Dark family, both components must follow Dark conventions. Calling a chosen `UiFactory` to create both `Button` and `Checkbox` makes sense: both products serve the UI and must be swapped as **a consistent suite**.
 
-Giả sử ứng dụng còn phải gửi thông báo bằng **email** hoặc **SMS**. Hai kênh này có thể được cấu hình độc lập với Light/Dark. Nếu người dùng đổi từ Light sang Dark, hệ thống không có lý do tự đổi kênh gửi thông báo. Ngược lại, chuyển từ email sang SMS không nhất thiết làm thay đổi màu nút bấm.
+Suppose the application also needs to send notifications via **email** or **SMS**. These two channels can be configured independently of Light/Dark. If a user switches from Light to Dark, the system has no reason to automatically switch the notification channel. Conversely, switching from email to SMS does not require changing button colors.
 
-Đó là dấu hiệu cho thấy **kênh thông báo không thuộc cùng họ sản phẩm giao diện**. Ta cần phân biệt:
+That signals **notification channels do not belong to the UI product family**. We need to distinguish:
 
-- **Quan hệ thuộc cùng họ:** hai loại sản phẩm có một nhóm quy tắc tương thích hoặc lựa chọn biến thể chung cần được thực hiện đồng bộ.
-- **Quan hệ chỉ cùng xuất hiện trong ứng dụng:** hai dependency được một màn hình hoặc use case dùng chung, nhưng có thể thay thế độc lập.
+- **Same-family relationship:** two product types share compatibility rules or a common variant selection that must be applied together.
+- **Co-occurrence in the application:** two dependencies are both used by a screen or use case, yet can be swapped independently.
 
-Một factory ôm cả hai nhóm chỉ vì chúng cùng xuất hiện trong một màn hình là **gộp theo nơi sử dụng**, không phải **gộp theo tính gắn kết của họ sản phẩm**.
+A factory bundling both groups merely because they appear on the same screen is **grouping by call site**, not **grouping by product-family cohesion**.
 
-## 2. Nhìn vào các trục biến thiên độc lập
+## 2. Looking at independent axes of variation
 
-Để xác định ranh giới, hãy lập bảng các lựa chọn của ứng dụng:
+To determine boundaries, tabulate the application's configuration choices:
 
-| Trục thay đổi | Lựa chọn | Những sản phẩm thực sự liên quan |
+| Axis of Change | Options | Truly Related Products |
 | --- | --- | --- |
-| Theme giao diện | `light` / `dark` | `Button`, `Checkbox` |
-| Kênh thông báo | `email` / `sms` | `NotificationSender` |
+| UI Theme | `light` / `dark` | `Button`, `Checkbox` |
+| Notification Channel | `email` / `sms` | `NotificationSender` |
 
-Hai trục trên độc lập. Có bốn cấu hình hợp lệ:
+These two axes are independent. There are four valid configurations:
 
-| Cấu hình | Họ giao diện | Kênh thông báo |
+| Configuration | UI Family | Notification Channel |
 | --- | --- | --- |
 | A | Light | Email |
 | B | Light | SMS |
 | C | Dark | Email |
 | D | Dark | SMS |
 
-Nếu gom hai trục vào một `ApplicationFactory` cho từng cấu hình, ta có nguy cơ phải duy trì bốn biến thể như `LightEmailFactory`, `LightSmsFactory`, `DarkEmailFactory`, `DarkSmsFactory`. Khi tăng lên **m** theme và **n** kênh, việc mô hình hóa mọi cặp thành một loại factory có thể dẫn đến **m × n tổ hợp**. Đây là hệ quả của cách thiết kế gom các trục vào một họ, **không phải** yêu cầu của Abstract Factory.
+If you merge both axes into a single `ApplicationFactory` per configuration, you risk maintaining four variants like `LightEmailFactory`, `LightSmsFactory`, `DarkEmailFactory`, and `DarkSmsFactory`. As this grows to **m** themes and **n** channels, modeling every pair as a factory class can lead to **m × n combinations**. This is a consequence of merging independent axes into one family, **not** a requirement of Abstract Factory.
 
-Giải pháp tự nhiên hơn là:
+A more natural solution is:
 
-1. Chọn **một** `UiFactory` cho theme đã yêu cầu.
-2. Chọn **một** `NotificationSender` phù hợp kênh thông báo.
-3. Lắp hai dependency vào client tại **composition root**.
+1. Select **one** `UiFactory` for the requested theme.
+2. Select **one** `NotificationSender` matching the notification channel.
+3. Wire both dependencies into the client at the **composition root**.
 
-Lưu ý: `NotificationSender` chỉ có **một loại sản phẩm** trong ví dụ, nên không nhất thiết phải tạo thêm một Abstract Factory cho nó. Chọn trực tiếp implementation ở composition root hoặc qua một factory method nhỏ có thể đơn giản và rõ hơn.
+Note: `NotificationSender` only has **one product type** in this example, so creating an additional Abstract Factory for it is unnecessary. Picking the implementation directly at the composition root or through a small factory method can be simpler and clearer.
 
-## 3. Phản ví dụ: `MegaFactory` và những thay đổi lan rộng
+## 3. Anti-example: `MegaFactory` and cascading changes
 
-Giả sử ứng dụng khai báo một factory tạo đủ loại đối tượng:
+Suppose an application declares a factory that creates all kinds of objects:
 
 ```java
-// Phản ví dụ: một interface ôm các trục thay đổi độc lập.
+// Anti-example: one interface spanning independent axes of change.
 interface ApplicationFactory {
     Button createButton();
     Checkbox createCheckbox();
@@ -81,61 +81,61 @@ interface ApplicationFactory {
 }
 ```
 
-Thoạt nhìn, mọi client đều có thể gọi `factory.create...()`, nhưng interface này đang gộp:
+At first glance, any client can call `factory.create...()`, yet this interface merges:
 
-| Nhóm phương thức | Lý do có thể thay đổi |
+| Method Group | Reason to Change |
 | --- | --- |
-| `createButton()` và `createCheckbox()` | Thay theme, style, quy ước UI |
-| `createNotificationSender()` | Thay kênh thông báo, nhà cung cấp gửi |
-| `createOrderRepository()` và `createAuditTrail()` | Thay cơ chế lưu dữ liệu, audit, giao dịch |
+| `createButton()` and `createCheckbox()` | Changing theme, styling, UI conventions |
+| `createNotificationSender()` | Changing notification channel, delivery provider |
+| `createOrderRepository()` and `createAuditTrail()` | Changing persistence mechanism, auditing, transactions |
 
-Khi có yêu cầu thay SMS provider, một factory vốn chỉ quan tâm UI cũng có thể bị kéo vào thay đổi. Khi thêm một sản phẩm UI, mọi concrete factory của “toàn ứng dụng” có thể phải bổ sung phương thức dù chúng không liên quan đến giao diện. Số lượng tổ hợp và sự phụ thuộc ngày càng khó hiểu.
+When a request arrives to change the SMS provider, a factory that ought to care only about UI may get dragged into edits. When a new UI product is added, every "application-wide" concrete factory may have to add a method even though it is unrelated to UI. The number of combinations and dependencies becomes increasingly hard to reason about.
 
-Đây là một biến thể của vấn đề **thiếu tính gắn kết** và **một thành phần có quá nhiều lý do thay đổi**. Tuy nhiên, cũng không nên nhìn số phương thức rồi kết luận ngay factory là sai. Một factory tạo năm loại thành phần thuộc **cùng bộ giao diện nhất quán** có thể gắn kết tốt hơn factory tạo hai sản phẩm thuộc hai miền hoàn toàn độc lập.
+This is a variant of **low cohesion** and **a component having too many reasons to change**. However, you should not look at method count alone and conclude a factory is wrong. A factory creating five component types belonging to **the same consistent UI suite** can be far more cohesive than a factory creating two products from two completely independent domains.
 
-### Dấu hiệu nhận diện ở code review
+### Code review warning signs
 
-- Một yêu cầu thay đổi chỉ liên quan đến **kênh email/SMS** nhưng phải sửa hoặc kiểm thử nhiều factory chuyên về theme.
-- Tên concrete factory nối nhiều chiều lựa chọn: `DarkEmailFileFactory`.
-- Nhiều factory triển khai các phương thức không thuộc trách nhiệm của chúng, trả giá trị mặc định, ném `UnsupportedOperationException` hoặc ủy quyền vòng vèo.
-- Client cần `UiFactory` nhưng buộc nhìn thấy `createOrderRepository()` và `createNotificationSender()` trong cùng interface.
-- Việc thêm một loại sản phẩm ít liên quan khiến mọi concrete factory của hệ thống phải được chỉnh sửa để biên dịch.
+- A change affecting only the **email/SMS channel** forces editing or retesting multiple theme-focused factories.
+- Concrete factory names concatenate multiple selection dimensions: `DarkEmailFileFactory`.
+- Several factories implement methods outside their responsibility by returning default stubs, throwing `UnsupportedOperationException`, or delegating awkwardly.
+- A client needing `UiFactory` is forced to see `createOrderRepository()` and `createNotificationSender()` on the same interface.
+- Adding an unrelated product type forces every concrete factory across the system to be updated just to compile.
 
-Một vài dấu hiệu này không tự chứng minh thiết kế sai, nhưng là lời nhắc cần **xác định lại ranh giới trách nhiệm**.
+A few of these symptoms do not automatically prove a design is broken, but they are reminders to **re-examine responsibility boundaries**.
 
-## 4. Năm câu hỏi để quyết định có cùng họ hay không
+## 4. Five questions to decide whether products belong to the same family
 
-Trước khi thêm một phương thức `createX()` vào Abstract Factory, hãy kiểm tra:
+Before adding a `createX()` method to an Abstract Factory, check:
 
-| Câu hỏi | Nếu “có” | Nếu “không” |
+| Question | If "Yes" | If "No" |
 | --- | --- | --- |
-| **1. Sản phẩm có cần được chọn theo cùng một biến thể?** | Có lý do để tạo chúng từ cùng factory. | Có thể thuộc hai trục cấu hình độc lập. |
-| **2. Có quy tắc tương thích giữa chúng?** | Factory có thể bảo đảm lựa chọn bộ thích hợp. | Chỉ cùng là dependency không đủ để gộp. |
-| **3. Chúng thường thay đổi hoặc được phát hành cùng nhau?** | Có thể là một đơn vị thay đổi ổn định. | Việc gộp dễ tăng phạm vi ảnh hưởng. |
-| **4. Các client có thường cần đúng bộ đó?** | Có thể truyền một factory hoặc bộ sản phẩm đã lắp ráp. | Nên cân nhắc interface/factory nhỏ hơn. |
-| **5. Khi thêm một biến thể, mọi loại sản phẩm hiện có đều cần biến thể tương ứng?** | Ma trận Abstract Factory có ý nghĩa. | Có thể đang buộc những sản phẩm không liên quan cùng tiến hóa. |
+| **1. Must the products be selected along the same variant?** | Good reason to create them from the same factory. | They may belong to two independent configuration axes. |
+| **2. Are there compatibility rules between them?** | The factory can enforce selecting a compatible suite. | Merely being co-used dependencies is not enough to merge. |
+| **3. Do they typically change or ship together?** | They may form a stable unit of change. | Merging them tends to widen blast radius. |
+| **4. Do clients typically need that exact suite?** | Passing a single factory or assembled suite makes sense. | Consider smaller interfaces or factories. |
+| **5. When adding a variant, do all existing product types need corresponding variants?** | The Abstract Factory matrix makes sense. | You may be forcing unrelated products to evolve together. |
 
-**Không nên dùng một câu hỏi như tiêu chí máy móc.** Chẳng hạn, một bộ sản phẩm có thể cần được chọn đồng bộ nhưng các nhóm phát triển lại phát hành mã nguồn theo lịch khác nhau. Hãy tìm **ràng buộc tương thích có thể diễn đạt rõ ràng**, rồi đánh giá khả năng duy trì ràng buộc đó theo thời gian.
+**Do not apply any single question mechanically.** For instance, a suite of products might need to be selected together even if different teams release source code on different schedules. Look for **explicitly expressible compatibility constraints**, then assess how maintainable those constraints are over time.
 
-### Ví dụ về ràng buộc đủ mạnh
+### Example of a sufficiently strong constraint
 
-Một họ UI có thể quy định: `LightButton` và `LightCheckbox` cùng tuân thủ bộ design tokens Light, còn `DarkButton` và `DarkCheckbox` cùng tuân thủ bộ tokens Dark. Nếu phải chuyển theme cả màn hình, việc tạo tất cả sản phẩm từ `DarkUiFactory` giảm nguy cơ phối trộn.
+A UI family may specify: `LightButton` and `LightCheckbox` both adhere to the Light design tokens, while `DarkButton` and `DarkCheckbox` both adhere to the Dark tokens. When switching the theme of an entire screen, creating all products from `DarkUiFactory` reduces the risk of mismatches.
 
-Ngược lại, `EmailNotificationSender` và `DarkButton` không có một bộ quy tắc chung cần bảo toàn chỉ vì chúng cùng xuất hiện trong trang cài đặt. Đổi theme không đòi hỏi đổi kênh thông báo.
+Conversely, `EmailNotificationSender` and `DarkButton` share no common set of rules that must be preserved simply because both appear on the settings page. Changing the theme does not require changing the notification channel.
 
-## 5. Cách phân chia trách nhiệm
+## 5. How to separate responsibilities
 
-Sơ đồ sau cho thấy ranh giới sau khi tách:
+The diagram below shows the boundaries after splitting:
 
 ```mermaid
 flowchart TD
-    Config["Cấu hình theme và kênh thông báo"] --> Root["Composition root"]
-    Root --> Theme{"Chọn theme"}
+    Config["Theme and notification channel config"] --> Root["Composition root"]
+    Root --> Theme{"Select theme"}
     Theme --> Light["LightUiFactory"]
     Theme --> Dark["DarkUiFactory"]
     Light --> Ui["UiFactory: Button + Checkbox"]
     Dark --> Ui
-    Root --> Channel{"Chọn kênh"}
+    Root --> Channel{"Select channel"}
     Channel --> Email["EmailNotificationSender"]
     Channel --> Sms["SmsNotificationSender"]
     Ui --> Page["PreferencesPage"]
@@ -143,29 +143,29 @@ flowchart TD
     Sms --> Page
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `UiFactory` quản lý **một nhóm sản phẩm có quan hệ theme**. Concrete factory tạo nút và ô chọn đúng họ.
-- `NotificationSender` là một abstraction **độc lập**; kênh email/SMS không nằm trong interface `UiFactory`.
-- **Composition root** là nơi duy nhất chọn các implementation và truyền chúng cho `PreferencesPage`. Nó có thể biết nhiều miền, vì trách nhiệm của nó chính là **lắp ráp hệ thống**, khác với trách nhiệm của một factory chuyên tạo một họ sản phẩm.
-- Client sử dụng abstraction, không cần biết Light/Dark hay Email/SMS được chọn bằng cách nào.
+- `UiFactory` manages **a theme-related group of products**. Concrete factories create buttons and checkboxes of the right family.
+- `NotificationSender` is an **independent** abstraction; email/SMS channels do not sit inside the `UiFactory` interface.
+- **Composition root** is the single place that picks implementations and passes them into `PreferencesPage`. It can know about multiple domains because its responsibility is precisely **wiring the system**, unlike a factory dedicated to creating one product family.
+- The client works against abstractions and does not need to know how Light/Dark or Email/SMS were chosen.
 
-## 6. Ví dụ Java hoàn chỉnh: giữ một factory gắn kết
+## 6. Complete Java example: keeping a factory cohesive
 
-Để quan sát tính độc lập giữa hai trục cấu hình, ví dụ dùng:
+To observe the independence between the two configuration axes, this example uses:
 
-- `UiFactory`: abstract factory tạo `Button` và `Checkbox` thuộc họ Light/Dark.
-- `NotificationSender`: một interface gửi thông báo với hai implementation Email/SMS.
-- `PreferencesPage`: client chỉ biết abstraction, hiển thị màn hình và gửi thông báo khi lưu cài đặt.
-- `CompositionRoot`: chọn theme và kênh **riêng biệt**, sau đó lắp ráp client.
+- `UiFactory`: an abstract factory creating Light/Dark `Button` and `Checkbox`.
+- `NotificationSender`: a notification-sending interface with Email/SMS implementations.
+- `PreferencesPage`: a client that knows only abstractions, renders the screen, and sends a notification when saving settings.
+- `CompositionRoot`: selects theme and channel **independently**, then assembles the client.
 
-Mã in chuỗi ra console; Email/SMS là **mô phỏng**, không gửi tin thật. Lưu toàn bộ đoạn sau vào tệp **`CohesiveProductFamiliesDemo.java`** và chạy với Java 8 trở lên:
+The code prints strings to the console; Email/SMS are **simulated** and do not send real messages. Save the full listing into **`CohesiveProductFamiliesDemo.java`** and run on Java 8 or newer:
 
 ```java
 import java.util.Locale;
 import java.util.Objects;
 
-// 1. Hai abstract products cần nhất quán theme.
+// 1. Two abstract products that must remain theme-consistent.
 interface Button {
     String render(String label);
 }
@@ -174,13 +174,13 @@ interface Checkbox {
     String render(String label, boolean checked);
 }
 
-// 2. Abstract Factory chỉ lo họ UI.
+// 2. Abstract Factory focused solely on the UI family.
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// 3. Họ sản phẩm Light.
+// 3. Light product family.
 final class LightButton implements Button {
     @Override
     public String render(String label) {
@@ -208,7 +208,7 @@ final class LightUiFactory implements UiFactory {
     }
 }
 
-// 4. Họ sản phẩm Dark.
+// 4. Dark product family.
 final class DarkButton implements Button {
     @Override
     public String render(String label) {
@@ -236,7 +236,7 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// 5. Một abstraction độc lập với theme.
+// 5. An abstraction independent of theme.
 interface NotificationSender {
     String send(String recipient, String message);
 }
@@ -255,7 +255,7 @@ final class SmsNotificationSender implements NotificationSender {
     }
 }
 
-// 6. Client nhận đúng những dependency nó cần.
+// 6. Client receives only the dependencies it needs.
 final class PreferencesPage {
     private final Button saveButton;
     private final Checkbox alertsCheckbox;
@@ -271,18 +271,18 @@ final class PreferencesPage {
     }
 
     String render() {
-        return alertsCheckbox.render("Nhận thông báo", true)
+        return alertsCheckbox.render("Receive notifications", true)
                 + System.lineSeparator()
-                + saveButton.render("Lưu");
+                + saveButton.render("Save");
     }
 
     String saveSettings(String recipient) {
-        // Logic nghiệp vụ/màn hình không cần biết kênh cụ thể.
-        return notifier.send(recipient, "Cài đặt đã lưu");
+        // Screen/business logic does not need to know the concrete channel.
+        return notifier.send(recipient, "Settings saved");
     }
 }
 
-// 7. Composition root quyết định hai trục cấu hình độc lập.
+// 7. Composition root decides two independent configuration axes.
 final class CompositionRoot {
     private CompositionRoot() { }
 
@@ -303,7 +303,7 @@ final class CompositionRoot {
                 return new DarkUiFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Theme không hỗ trợ: " + theme);
+                        "Unsupported theme: " + theme);
         }
     }
 
@@ -318,12 +318,12 @@ final class CompositionRoot {
                 return new SmsNotificationSender();
             default:
                 throw new IllegalArgumentException(
-                        "Kênh không hỗ trợ: " + channel);
+                        "Unsupported channel: " + channel);
         }
     }
 }
 
-// 8. Chương trình chính.
+// 8. Main program.
 public final class CohesiveProductFamiliesDemo {
     public static void main(String[] args) {
         String theme = args.length > 0 ? args[0] : "light";
@@ -336,7 +336,7 @@ public final class CohesiveProductFamiliesDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and run
 
 ```bash
 javac -encoding UTF-8 CohesiveProductFamiliesDemo.java
@@ -344,57 +344,57 @@ java CohesiveProductFamiliesDemo light email
 java CohesiveProductFamiliesDemo dark sms
 ```
 
-Đầu ra với `light email`:
+Output for `light email`:
 
 ```text
-[Light] Checkbox: Nhận thông báo [x]
-[Light] Button: Lưu
-EMAIL -> user@example.test: Cài đặt đã lưu
+[Light] Checkbox: Receive notifications [x]
+[Light] Button: Save
+EMAIL -> user@example.test: Settings saved
 ```
 
-Đầu ra với `dark sms`:
+Output for `dark sms`:
 
 ```text
-[Dark] Checkbox: Nhận thông báo [x]
-[Dark] Button: Lưu
-SMS -> user@example.test: Cài đặt đã lưu
+[Dark] Checkbox: Receive notifications [x]
+[Dark] Button: Save
+SMS -> user@example.test: Settings saved
 ```
 
-Trong bản demo, chuỗi `user@example.test` chỉ là **dữ liệu minh họa**, không phải số điện thoại dùng để gửi SMS thực; implementation `SmsNotificationSender` chỉ trả về chuỗi. Nếu triển khai thật, kênh SMS cần định dạng địa chỉ đích, hợp đồng xử lý lỗi và kiểm tra dữ liệu phù hợp.
+In this demo, the string `user@example.test` is purely **illustrative data**, not a phone number used to send real SMS messages; the `SmsNotificationSender` implementation simply returns a string. In a real implementation, the SMS channel would require destination address formatting, an error-handling contract, and proper input validation.
 
-Hãy thử `light sms` hoặc `dark email`: các cấu hình này vẫn hợp lệ và chạy độc lập. Khi chuyển `light` sang `dark`, chỉ dòng thể hiện các thành phần giao diện đổi họ; kênh gửi vẫn giữ nguyên nếu đối số `channel` không đổi. Khi chuyển `email` sang `sms`, cách hiển thị UI không đổi.
+Try running `light sms` or `dark email`: those configurations remain valid and run independently. When switching `light` to `dark`, only the lines displaying UI components change family; the delivery channel stays the same if the `channel` argument is unchanged. When switching `email` to `sms`, UI rendering does not change.
 
-Chương trình từ chối theme hoặc channel chưa được hỗ trợ bằng `IllegalArgumentException` ở composition root. Điều này tránh âm thầm tạo một bộ UI thiếu nhất quán hoặc gán nhầm kênh thông báo.
+The program rejects unsupported themes or channels with `IllegalArgumentException` at the composition root. This avoids silently creating an inconsistent UI suite or assigning the wrong notification channel.
 
-### Điều gì thực sự cần thay đổi khi mở rộng?
+### What actually changes when extending?
 
-| Yêu cầu mới | Lớp/nhóm cần bổ sung hoặc sửa | Những phần không phải thay đổi |
+| New Requirement | Classes/Groups to Add or Edit | Parts Untouched |
 | --- | --- | --- |
-| Thêm họ `HighContrast` | `HighContrastButton`, `HighContrastCheckbox`, `HighContrastUiFactory`; nhánh chọn theme | `NotificationSender`, các sender, `PreferencesPage` |
-| Thêm kênh `push` | `PushNotificationSender`; nhánh chọn kênh | `UiFactory`, tất cả factory Light/Dark, các sản phẩm UI |
-| Thêm một loại sản phẩm UI `Dialog` | Interface `Dialog`, `UiFactory.createDialog()`, sản phẩm Dialog tương ứng ở các họ, các client cần Dialog | Các sender thông báo |
-| Thay cách xử lý SMS | `SmsNotificationSender` hoặc adapter hạ tầng của nó | `UiFactory` và các sản phẩm của UI |
+| Add `HighContrast` family | `HighContrastButton`, `HighContrastCheckbox`, `HighContrastUiFactory`; theme selection branch | `NotificationSender`, senders, `PreferencesPage` |
+| Add `push` channel | `PushNotificationSender`; channel selection branch | `UiFactory`, all Light/Dark factories, UI products |
+| Add a UI product type `Dialog` | `Dialog` interface, `UiFactory.createDialog()`, corresponding Dialog products in each family, clients needing Dialog | Notification senders |
+| Change SMS handling | `SmsNotificationSender` or its infrastructure adapter | `UiFactory` and UI products |
 
-**Lợi ích của ranh giới rõ:** một thay đổi thường chỉ lan đến **nhóm phụ thuộc vào trục biến thiên liên quan**. Abstract Factory không tự bảo đảm mọi thay đổi nằm trong một file: khi thêm **loại sản phẩm mới vào một họ**, hợp đồng chung và mọi concrete factory thuộc họ đó vẫn phải cập nhật.
+**Benefit of clear boundaries:** a change typically propagates only to **the group depending on the relevant axis of variation**. Abstract Factory does not guarantee every change stays in one file: when adding a **new product type to a family**, the shared contract and every concrete factory in that family still must be updated.
 
-## 7. Đánh giá tính gắn kết bằng những thay đổi thực tế
+## 7. Evaluating cohesion using realistic change scenarios
 
-Một cách hữu ích để đánh giá factory hiện tại là thử mô phỏng ba yêu cầu trong tương lai:
+A useful way to evaluate an existing factory is to simulate three future change requests:
 
-**Yêu cầu A: thêm theme HighContrast.** Nếu một `UiFactory` đúng ranh giới, ta phải thêm cặp sản phẩm UI và factory tương ứng. Nếu phải sửa `EmailNotificationSender` hoặc các factory thông báo chỉ để hỗ trợ theme mới, đó là dấu hiệu hai trục đang bị ghép chặt không cần thiết.
+**Request A: add a HighContrast theme.** With a properly scoped `UiFactory`, you add the matching UI product pair and factory. If you have to modify `EmailNotificationSender` or notification factories just to support the new theme, that is a sign two axes are unnecessarily coupled.
 
-**Yêu cầu B: thay SMS provider.** Nếu yêu cầu này buộc sửa `DarkUiFactory`, ranh giới họ sản phẩm có thể bị mở rộng quá mức. Kênh thông báo và kiểu dáng UI không có quan hệ tương thích trong đặc tả hiện tại.
+**Request B: switch the SMS provider.** If this request forces modifying `DarkUiFactory`, the product family boundary has likely expanded too far. Notification channels and UI styling have no compatibility relationship in the current specification.
 
-**Yêu cầu C: bổ sung tooltip cho mọi theme.** Nếu tooltip thực sự cần tuân thủ Light/Dark cùng Button/Checkbox, việc thêm `createTooltip()` vào `UiFactory` có thể hợp lý: đây là một **loại sản phẩm cùng họ UI**, không phải một trách nhiệm ngoài miền.
+**Request C: add a tooltip for all themes.** If the tooltip genuinely needs to follow Light/Dark alongside Button/Checkbox, adding `createTooltip()` to `UiFactory` can make sense: this is a **product type in the same UI family**, not an out-of-domain responsibility.
 
-Từ đó có thể đặt câu hỏi khi code review: *“Nếu chỉ có yêu cầu này thay đổi, những phương thức nào trong factory bị ảnh hưởng, và vì sao?”* Nếu nhiều phương thức không có chung lý do thay đổi, chúng có thể thuộc các họ hoặc abstraction khác nhau.
+From this, you can ask during code review: *"If only this requirement changes, which methods in the factory are affected, and why?"* If several methods do not share a common reason to change, they may belong to different families or abstractions.
 
-## 8. Tách factory quá nhỏ cũng có vấn đề
+## 8. Splitting factories too finely also causes problems
 
-Tránh `MegaFactory` **không có nghĩa** mỗi loại sản phẩm phải có một factory riêng. Ví dụ:
+Avoiding a `MegaFactory` **does not mean** every product type needs its own factory. For example:
 
 ```java
-// Hai factory độc lập làm client tự phối hợp theme.
+// Two independent factories force the client to coordinate the theme manually.
 interface ButtonFactory {
     Button createButton();
 }
@@ -404,18 +404,18 @@ interface CheckboxFactory {
 }
 ```
 
-Nếu toàn bộ màn hình cần cùng một theme, client hoặc composition root có thể vô tình nhận `DarkButtonFactory` và `LightCheckboxFactory`. Khi đó, quy tắc **chọn cả bộ Light/Dark** bị phân tán hoặc phải được quản lý ở một lớp ghép nối khác.
+If the whole screen must use the same theme, the client or composition root could accidentally receive `DarkButtonFactory` and `LightCheckboxFactory`. When that happens, the rule **"select the entire Light/Dark suite"** becomes scattered or must be managed by yet another assembly layer.
 
-Trong trường hợp theme là ràng buộc chung, `UiFactory` tạo **cả hai** loại sản phẩm là thiết kế gắn kết hơn. Ranh giới tốt không nhất thiết là **nhỏ nhất**, mà là nhóm các sản phẩm thực sự cần đi cùng nhau.
+Where theme is a shared constraint, a `UiFactory` creating **both** product types is a more cohesive design. Good boundaries are not necessarily the **smallest** ones, but rather the group of products that genuinely belong together.
 
-Ngược lại, một `InfrastructureFactory` tạo `Repository` và `AuditTrail` chỉ hợp lý nếu hai adapter đó cần được chọn/cấu hình như **một bộ hạ tầng**. Nếu chúng vận hành độc lập, chỉ vì cùng liên quan hạ tầng chưa đủ để xem chúng là cùng họ.
+Conversely, an `InfrastructureFactory` creating `Repository` and `AuditTrail` makes sense only if those two adapters must be chosen/configured as **a single infrastructure suite**. If they operate independently, both being infrastructure-related is not enough to treat them as the same family.
 
-## 9. Khi nào cần phối hợp nhiều họ ở cấp ứng dụng?
+## 9. When do multiple families need to be coordinated at the application level?
 
-Có những use case dùng đồng thời một factory UI và một factory hạ tầng. **Composition root** có thể quản lý cả hai lựa chọn mà không phải ép chúng trở thành một họ sản phẩm:
+Some use cases use both a UI factory and an infrastructure factory simultaneously. The **composition root** can manage both selections without forcing them into one product family:
 
 ```java
-// Sơ đồ ý tưởng, các kiểu OrderRepository/AuditTrail chưa khai báo ở ví dụ.
+// Conceptual sketch; OrderRepository/AuditTrail types are not declared in the demo.
 UiFactory ui = chooseUiFactory(config.theme);
 InfrastructureFactory storage = chooseInfrastructureFactory(config.storage);
 
@@ -424,66 +424,66 @@ Checkbox checkbox = ui.createCheckbox();
 OrderRepository orders = storage.createOrderRepository();
 AuditTrail audit = storage.createAuditTrail();
 
-// Lắp các dependency vào những client cần chúng.
+// Wire dependencies into the clients that need them.
 ```
 
-Đoạn trên là **mã minh họa kiến trúc** để diễn đạt ranh giới; nó không thuộc file Java hoàn chỉnh của mục 6. Các factory có thể dùng chung một giá trị cấu hình khi yêu cầu nghiệp vụ thực sự đòi hỏi, nhưng điều đó không mặc nhiên biến các sản phẩm của chúng thành một họ duy nhất.
+The snippet above is **architectural illustrative code** to convey boundaries; it is not part of the complete Java file in Section 6. Factories can share a configuration value when business requirements genuinely call for it, but that does not automatically turn their products into a single family.
 
-Nếu bắt buộc có các cặp kết hợp được chứng nhận như `Dark + EncryptedStorage`, hãy thể hiện điều kiện này thành **chính sách phối hợp ở nơi lắp ráp hoặc validator**, và chỉ cho phép các tổ hợp hợp lệ. Không nhất thiết phải tạo một factory riêng cho mọi tổ hợp chéo.
+If certified combinations like `Dark + EncryptedStorage` are mandatory, express that condition as a **coordination policy in the assembly layer or validator**, allowing only valid combinations. You do not necessarily have to create a dedicated factory for every cross-product combination.
 
-### Chú ý về vòng đời và tính tương thích
+### Notes on lifecycle and compatibility
 
-- Abstract Factory giúp **tập trung lựa chọn họ**, nhưng type system Java không tự bảo đảm concrete factory trả đúng mọi thành viên của họ; cần kiểm tra hợp đồng khi có yêu cầu.
-- Nếu tạo UI tại các thời điểm khác nhau trong khi theme đổi, việc có một interface factory không tự bảo đảm mọi thành phần hiện có đồng bộ. Cần chiến lược cập nhật toàn bộ phạm vi giao diện.
-- Các factory khác miền có thể chia sẻ resource nếu được thiết kế có chủ đích; khi đó composition root phải xác định vòng đời, thứ tự khởi tạo và cách giải phóng tài nguyên.
-- Không nên đưa một tên miền quá rộng như `EverythingFactory` hoặc `ApplicationObjectFactory` vào core chỉ để giảm số constructor; điều đó che mờ dependency thật.
+- Abstract Factory helps **centralize family selection**, yet the Java type system does not automatically guarantee a concrete factory returns every member from the right family; verify contracts when required.
+- If UI components are created at different times while the theme changes, having a factory interface does not automatically synchronize existing components. You need a strategy to refresh the entire UI scope.
+- Factories across domains may share resources if intentionally designed to do so; in that case, the composition root must define lifecycle, initialization order, and resource cleanup.
+- Do not introduce overly broad names like `EverythingFactory` or `ApplicationObjectFactory` into the core just to reduce constructor parameters; doing so obscures real dependencies.
 
-## 10. Cách kiểm tra sau khi tái cấu trúc
+## 10. How to verify after refactoring
 
-Sau khi tách `MegaFactory` thành `UiFactory` và `NotificationSender`, nên xác nhận:
+After splitting `MegaFactory` into `UiFactory` and `NotificationSender`, verify:
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| Tạo màn hình Light có cả `LightButton` và `LightCheckbox` | Factory UI tuân thủ quy tắc cùng họ |
-| Tạo màn hình Dark có cả `DarkButton` và `DarkCheckbox` | Concrete factory Dark không phối trộn Light |
-| Thay email thành SMS trong cùng theme | Kênh thông báo không kéo theo việc thay UI |
-| Thay Light thành Dark với cùng kênh | Theme không kéo theo việc thay kênh |
-| Cấu hình theme/channel sai bị từ chối | Composition root không tạo bộ dependency không xác định |
-| Test `PreferencesPage` với fake `UiFactory` và fake `NotificationSender` | Client chỉ phụ thuộc abstraction và dễ kiểm thử |
+| Build Light screen with both `LightButton` and `LightCheckbox` | UI factory obeys the same-family rule |
+| Build Dark screen with both `DarkButton` and `DarkCheckbox` | Dark concrete factory does not mix in Light |
+| Switch email to SMS under the same theme | Notification channel does not trigger UI changes |
+| Switch Light to Dark with the same channel | Theme does not trigger channel changes |
+| Invalid theme/channel config is rejected | Composition root does not assemble undefined dependencies |
+| Test `PreferencesPage` with fake `UiFactory` and fake `NotificationSender` | Client depends only on abstractions and is easy to test |
 
-Kiểm tra độc lập hai chiều theme và channel qua các cấu hình `light/email`, `light/sms`, `dark/email` và `dark/sms` giúp phát hiện ràng buộc ngầm. Không cần tạo bốn concrete factory tương ứng với bốn tổ hợp chỉ để chạy các test đó.
+Testing both theme and channel dimensions independently across `light/email`, `light/sms`, `dark/email`, and `dark/sms` helps uncover hidden coupling. You do not need four concrete factories corresponding to those four combinations just to run those tests.
 
-Trong dự án lớn, có thể theo dõi sự thay đổi qua nhiều yêu cầu: nếu các phương thức tạo luôn được sửa cùng nhau vì **cùng một quy tắc tương thích**, chúng có lý do nằm chung. Nếu chúng liên tục thay đổi độc lập, nên cân nhắc chia lại. Đây là một **bằng chứng thiết kế**, không phải công thức cứng dựa trên số lần sửa commit.
+In large projects, you can observe change history across multiple requirements: if creation methods are consistently modified together for **the same compatibility rule**, they have a reason to stay together. If they repeatedly change independently, consider splitting them. This is **design evidence**, not a rigid formula based on commit counts.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**Câu 1.** Một `UiFactory` tạo `Button`, `Checkbox` và `Dialog` cho hai theme Light/Dark. Có nên tách thành ba factory vì có ba phương thức tạo?
+**Question 1.** A `UiFactory` creates `Button`, `Checkbox`, and `Dialog` for Light/Dark themes. Should it be split into three factories because it has three creation methods?
 
-**Gợi ý đáp án:** Không nhất thiết. Nếu các sản phẩm đều phải theo cùng theme và các quy tắc UI, chúng tạo thành một họ gắn kết. Số phương thức không phải tiêu chí quyết định.
+**Suggested answer:** Not necessarily. If all those products must follow the same theme and UI rules, they form a cohesive family. Method count is not the deciding criterion.
 
-**Câu 2.** Một `ApplicationFactory` tạo cả `DarkButton` và `SmsNotificationSender`. Vì sao cách tổ chức này đáng nghi?
+**Question 2.** An `ApplicationFactory` creates both `DarkButton` and `SmsNotificationSender`. Why is this structure questionable?
 
-**Gợi ý đáp án:** Theme và kênh thông báo là hai trục cấu hình độc lập nếu không có quy tắc ràng buộc. Gộp chúng dễ làm nổ số tổ hợp và tăng lý do thay đổi của factory.
+**Suggested answer:** Theme and notification channel are two independent configuration axes unless a constraint binds them. Merging them easily explodes combination counts and increases the factory's reasons to change.
 
-**Câu 3.** Nếu ứng dụng thêm một kênh thông báo Push, `UiFactory` có cần cập nhật không?
+**Question 3.** If the application adds a Push notification channel, does `UiFactory` need to be updated?
 
-**Gợi ý đáp án:** Không, theo thiết kế ở mục 6. Thêm `PushNotificationSender` và cách chọn ở composition root; giữ nguyên hợp đồng và concrete factory UI.
+**Suggested answer:** No, under the Section 6 design. Add `PushNotificationSender` and the selection logic in the composition root; keep the UI contract and concrete factories untouched.
 
-**Câu 4.** Nếu chỉ có một `NotificationSender` với các implementation Email/SMS, có bắt buộc tạo thêm `NotificationAbstractFactory` không?
+**Question 4.** If there is only one `NotificationSender` with Email/SMS implementations, is it mandatory to add a `NotificationAbstractFactory`?
 
-**Gợi ý đáp án:** Không. Một abstraction hoặc một factory method để chọn implementation có thể là đủ. Chỉ cân nhắc Abstract Factory nếu xuất hiện **một bộ các loại sản phẩm liên quan** cần được tạo/đổi như một họ.
+**Suggested answer:** No. A single abstraction or a factory method for choosing the implementation may suffice. Consider Abstract Factory only when **a suite of related product types** must be created/swapped as a family.
 
-**Câu 5.** Khi nào nhóm `OrderRepository` và `AuditTrail` vào một factory hạ tầng là hợp lý?
+**Question 5.** When does grouping `OrderRepository` and `AuditTrail` into an infrastructure factory make sense?
 
-**Gợi ý đáp án:** Khi chúng thực sự được chọn/cấu hình cùng nhau và có các điều kiện tương thích chung cần duy trì. Nếu hai adapter được chọn độc lập thì nên để composition root lắp ghép theo nhu cầu.
+**Suggested answer:** When they are genuinely selected/configured together and share common compatibility conditions that must be preserved. If the two adapters are selected independently, let the composition root wire them as needed.
 
-**Bài thực hành.** Mở rộng ví dụ `CohesiveProductFamiliesDemo`:
+**Practice exercise.** Extend the `CohesiveProductFamiliesDemo` example:
 
-1. Thêm `HighContrastButton`, `HighContrastCheckbox` và `HighContrastUiFactory`.
-2. Thêm nhánh `high-contrast` vào `selectUiFactory()`.
-3. Chạy `high-contrast email` và `high-contrast sms`.
-4. Xác nhận chỉ phần UI đổi họ, còn sender được chọn độc lập; `PreferencesPage` không thêm một nhánh theme nào.
+1. Add `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastUiFactory`.
+2. Add the `high-contrast` branch to `selectUiFactory()`.
+3. Run `high-contrast email` and `high-contrast sms`.
+4. Confirm only the UI part changes family while the sender is selected independently; `PreferencesPage` adds no theme branches.
 
-## Kết luận
+## Conclusion
 
-Trong **Abstract Factory**, ranh giới họ sản phẩm tốt được quyết định bằng **tính gắn kết của các sản phẩm cần tương thích và thay thế cùng nhau**. `Button` và `Checkbox` cùng tuân thủ Light/Dark là một họ UI hợp lý; kênh gửi email/SMS là trục thay đổi độc lập nếu không có ràng buộc liên quan. Tránh biến factory thành một nơi tạo đủ thứ vì điều đó làm tăng trách nhiệm, phạm vi ảnh hưởng và số tổ hợp phải duy trì. Đồng thời, đừng tách một họ thật sự gắn kết thành quá nhiều factory nhỏ khiến client phải tự đảm bảo tính nhất quán. Hãy để mỗi factory đại diện cho **một bộ sản phẩm có lý do thay đổi chung**, rồi để composition root phối hợp các bộ đó thành ứng dụng hoàn chỉnh.
+In **Abstract Factory**, good product family boundaries are determined by **the cohesion of products that must be compatible and replaced together**. `Button` and `Checkbox` adhering to Light/Dark form a reasonable UI family; email/SMS channels are an independent axis of variation unless coupled by specific constraints. Avoid turning a factory into a catch-all creator because that increases responsibilities, blast radius, and the number of combinations to maintain. At the same time, do not split a genuinely cohesive family into too many tiny factories that force clients to enforce consistency themselves. Let each factory represent **a product suite with a shared reason to change**, and let the composition root coordinate those suites into a complete application.

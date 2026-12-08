@@ -1,121 +1,121 @@
-# Tài nguyên dùng chung và tài nguyên theo instance
+# Shared Resources and Per-Instance Resources
 
-Một ứng dụng Netty thường phục vụ nhiều kết nối, nhiều cổng lắng nghe hoặc nhiều client logic trong cùng một tiến trình. Nếu mỗi client tự tạo thread pool, ứng dụng có thể tăng số luồng rất nhanh. Nếu tất cả cùng dùng một pool nhưng bất kỳ client nào cũng được phép đóng pool đó, việc dừng một client có thể làm mất kết nối của mọi client còn lại.
+A Netty application often serves multiple connections, multiple listening ports, or multiple logical clients within the same process. If every client creates its own thread pool, the application can grow its thread count very quickly. If all of them share one pool yet any client is allowed to close that pool, stopping one client can drop connections for every remaining client.
 
-Vì vậy, thiết kế vòng đời cần trả lời riêng hai câu hỏi: **tài nguyên có được dùng chung không** và **thành phần nào có quyền kết thúc tài nguyên đó**. Hai câu hỏi liên quan nhưng không đồng nhất. Một `EventLoopGroup` có thể được nhiều instance sử dụng, trong khi chỉ thành phần khởi động ứng dụng sở hữu quyền shutdown.
+Therefore, lifecycle design must answer two separate questions: **is the resource shared**, and **which component has the authority to terminate that resource**. These two questions are related but not identical. An `EventLoopGroup` can be used by multiple instances, while only the application startup component owns shutdown authority.
 
-Trong bài này, **instance** là một đối tượng hoặc đơn vị nghiệp vụ có vòng đời độc lập, chẳng hạn một client kết nối tới dịch vụ ngoài, một server lắng nghe trên một cổng, hoặc một kết nối đang hoạt động. Khi đọc thiết kế, cần nói rõ đang dùng nghĩa nào; một server instance có thể sở hữu hàng nghìn connection instance.
+In this lesson, an **instance** is an object or business unit with an independent lifecycle—for example, a client connecting to an external service, a server listening on a port, or an active connection. When reading a design, specify which meaning is intended; a single server instance may own thousands of connection instances.
 
-## 1. Mô hình sở hữu trước khi chọn cách chia sẻ
+## 1. Ownership Model Before Choosing a Sharing Strategy
 
-Với mỗi tài nguyên, hãy xác định bốn điều:
+For each resource, determine four things:
 
-1. **Phạm vi sử dụng:** một thao tác, một channel, một client/server instance hay toàn ứng dụng.
-2. **Chủ sở hữu vòng đời:** ai tạo và bảo đảm cleanup sau cùng.
-3. **Người mượn:** ai được dùng nhưng không được tự shutdown hoặc giải phóng quyền sở hữu của người khác.
-4. **Điều kiện kết thúc:** tài nguyên phụ thuộc nào phải ngừng sử dụng trước khi tài nguyên này được đóng.
+1. **Usage scope:** a single operation, a channel, a client/server instance, or the entire application.
+2. **Lifecycle owner:** who creates it and ensures final cleanup.
+3. **Borrowers:** who may use it without shutting it down or releasing another party's ownership.
+4. **Termination conditions:** which dependent resources must stop using it before this resource is closed.
 
-Ví dụ, ứng dụng tạo một `EventLoopGroup`, rồi truyền nó cho hai client A và B. A và B mượn group, nhưng sở hữu các channel do chúng tạo. Dừng A nghĩa là chặn các yêu cầu mới của A, hủy reconnect của A và đóng channel của A. Group vẫn phải hoạt động để phục vụ B.
+For example, the application creates an `EventLoopGroup` and passes it to two clients A and B. A and B borrow the group, while owning the channels they create. Stopping A means rejecting new requests to A, canceling A's reconnects, and closing A's channels. The group must remain active to serve B.
 
 ```mermaid
 flowchart TD
-    APP[Application runtime: sở hữu vòng đời] --> ELG[EventLoopGroup dùng chung]
+    APP[Application runtime: owns lifecycle] --> ELG[Shared EventLoopGroup]
     APP --> A[Client instance A]
     APP --> B[Client instance B]
-    A --> CA[Channel của A]
-    B --> CB[Channel của B]
-    CA -. sử dụng .-> ELG
-    CB -. sử dụng .-> ELG
-    CA --> PA[Pipeline và trạng thái kết nối A]
-    CB --> PB[Pipeline và trạng thái kết nối B]
+    A --> CA[Channel of A]
+    B --> CB[Channel of B]
+    CA -. uses .-> ELG
+    CB -. uses .-> ELG
+    CA --> PA[Pipeline and connection state A]
+    CB --> PB[Pipeline and connection state B]
 ```
 
-Mũi tên sử dụng không tự động trao quyền đóng. API và tên biến nên thể hiện điều này, ví dụ `borrowedEventLoops`, `ownedChannels` hoặc một lớp `SharedTransport` do application runtime quản lý.
+A usage arrow does not automatically grant closing authority. APIs and variable names should reflect this—for example, `borrowedEventLoops`, `ownedChannels`, or a `SharedTransport` class managed by the application runtime.
 
-### Chia sẻ, an toàn luồng và sở hữu là ba thuộc tính khác nhau
+### Sharing, Thread Safety, and Ownership Are Three Distinct Properties
 
-- **Có thể dùng chung:** thiết kế cho phép nhiều đối tượng sử dụng cùng một tài nguyên.
-- **An toàn luồng:** thao tác đồng thời không gây lỗi trạng thái theo hợp đồng của tài nguyên.
-- **Sở hữu:** có trách nhiệm cleanup, hoặc đang giữ một đơn vị reference cần giải phóng.
+- **Sharable:** the design allows multiple objects to use the same resource.
+- **Thread-safe:** concurrent operations do not corrupt state according to the resource's contract.
+- **Ownership:** bears responsibility for cleanup, or holds a reference unit that must be released.
 
-Một allocator có thể được dùng chung giữa nhiều channel, nhưng điều đó không biến mọi `ByteBuf` do allocator tạo ra thành dữ liệu an toàn cho truy cập đồng thời. Một handler có annotation `@Sharable` vẫn có thể sai nếu tác giả để trạng thái mutable không được bảo vệ trong nó.
+An allocator can be shared across multiple channels, but that does not turn every `ByteBuf` produced by the allocator into data safe for concurrent access. A handler annotated with `@Sharable` can still be broken if the author stores unprotected mutable state inside it.
 
-## 2. Bản đồ tài nguyên trong một ứng dụng Netty
+## 2. Resource Map in a Netty Application
 
-| Tài nguyên | Phạm vi thường gặp | Trách nhiệm kết thúc |
+| Resource | Typical Scope | Termination Responsibility |
 |---|---|---|
-| `EventLoopGroup` | Một runtime hoặc nhóm dịch vụ có chính sách vận hành chung | Chủ sở hữu group gọi `shutdownGracefully()` sau khi các bên mượn đã dừng |
-| Boss/acceptor group của TCP server | Có thể phục vụ nhiều listener | Thành phần tạo group; dừng một listener không đồng nghĩa shutdown group |
-| `ByteBufAllocator` | Dùng chung rộng rãi nếu cấu hình phù hợp | Quản lý vòng đời allocator theo cách triển khai; từng buffer vẫn có nghĩa vụ release riêng |
-| `Bootstrap` / `ServerBootstrap` | Cấu hình khởi tạo cho một loại client/server | Không phải thread pool; channel và group tham chiếu bên trong có vòng đời riêng |
-| `Channel` TCP hoặc UDP | Một kết nối, một listener hoặc một socket datagram | Instance sở hữu channel gọi `close()` và theo dõi hoàn tất |
-| `ChannelPipeline` và handler có trạng thái | Theo channel | Channel/pipeline quản lý việc gắn, gỡ handler; tài nguyên ngoài của handler cần cleanup rõ ràng |
-| `ChannelGroup` | Tập channel thuộc một server/client instance | Instance đóng các channel trong tập; group không thay thế ownership của event loop |
-| `SslContext` | Thường dùng chung giữa các channel có cùng chính sách TLS | Thành phần tạo context, theo quy tắc của TLS provider |
-| `SslHandler` và `SSLEngine` | Một kết nối TLS | Theo kết nối; không chia sẻ một handler/engine cho nhiều channel |
-| Executor xử lý nghiệp vụ | Theo ứng dụng hoặc một miền cần cách ly | Chủ sở hữu executor dừng sau khi các tác vụ phụ thuộc đã kết thúc |
-| Reconnect timer, heartbeat và request đang chờ | Theo instance hoặc channel | Instance/channel phải hủy, hoàn tất hoặc thất bại hóa khi dừng |
+| `EventLoopGroup` | A runtime or service group sharing operational policy | Group owner calls `shutdownGracefully()` after borrowers have stopped |
+| TCP server boss/acceptor group | May serve multiple listeners | Component that created the group; stopping one listener does not mean shutting down the group |
+| `ByteBufAllocator` | Widely shared if configured appropriately | Allocator lifecycle managed by implementation; each buffer still carries its own release obligation |
+| `Bootstrap` / `ServerBootstrap` | Initialization configuration for one type of client/server | Not a thread pool; referenced channels and groups have their own lifecycles |
+| TCP or UDP `Channel` | One connection, one listener, or one datagram socket | Instance owning the channel calls `close()` and tracks completion |
+| `ChannelPipeline` and stateful handlers | Per channel | Channel/pipeline manages attaching and detaching handlers; external handler resources need explicit cleanup |
+| `ChannelGroup` | Set of channels belonging to a server/client instance | Instance closes channels in the set; group does not replace event loop ownership |
+| `SslContext` | Usually shared among channels with the same TLS policy | Component that created the context, per TLS provider rules |
+| `SslHandler` and `SSLEngine` | One TLS connection | Per connection; do not share one handler/engine across multiple channels |
+| Business processing executor | Per application or an isolated domain | Executor owner stops it after dependent tasks have finished |
+| Reconnect timers, heartbeats, and pending requests | Per instance or channel | Instance/channel must cancel, complete, or fail them upon stopping |
 
-Đây là các lựa chọn thông thường, không phải luật rằng mọi group hay executor đều phải là singleton. Phạm vi chia sẻ cần phù hợp với mức cách ly, loại transport và ngân sách tài nguyên.
+These are typical choices, not a rule that every group or executor must be a singleton. Sharing scope must match isolation requirements, transport type, and resource budget.
 
-## 3. EventLoopGroup: chia sẻ luồng, giữ riêng vòng đời instance
+## 3. EventLoopGroup: Share Threads, Keep Instance Lifecycles Separate
 
-`EventLoopGroup` quản lý các event loop. Một channel đã đăng ký được gắn với một event loop; một event loop có thể phục vụ nhiều channel. Việc mở thêm một kết nối vì vậy không yêu cầu tạo thêm một group.
+`EventLoopGroup` manages event loops. A registered channel is bound to an event loop; one event loop can serve many channels. Opening an additional connection therefore does not require creating an additional group.
 
-Tạo một `NioEventLoopGroup` cho từng request hoặc từng connection thường là lựa chọn tốn kém. Group có luồng, hàng đợi tác vụ và các cấu trúc phục vụ transport. Khi số client instance tăng, mô hình này có thể kéo theo nhiều luồng, tăng chuyển ngữ cảnh và làm khó việc giới hạn tổng tài nguyên.
+Creating a `NioEventLoopGroup` per request or per connection is usually an expensive choice. A group owns threads, task queues, and transport support structures. As the number of client instances grows, this pattern can spawn many threads, increase context switching, and make bounding total resources difficult.
 
-### Khi nên chia sẻ group
+### When to Share a Group
 
-Chia sẻ hợp lý khi các instance:
+Sharing makes sense when instances:
 
-- Dùng loại channel tương thích với group, ví dụ `NioSocketChannel` với `NioEventLoopGroup`.
-- Có yêu cầu về độ trễ và mức tin cậy đủ gần nhau.
-- Đều tuân thủ nguyên tắc không chặn event loop.
-- Có cơ chế giới hạn công việc riêng để một instance không tạo lượng tác vụ vô hạn.
+- Use a channel type compatible with the group, e.g., `NioSocketChannel` with `NioEventLoopGroup`.
+- Have sufficiently close latency and reliability requirements.
+- All follow the rule of not blocking the event loop.
+- Have their own work-bounding mechanisms so one instance cannot generate an unbounded number of tasks.
 
-Không thể thay `NioEventLoopGroup` bằng group của transport khác mà vẫn mặc nhiên giữ nguyên channel class. Ví dụ, cấu hình native epoll cần bộ channel và group tương thích, đồng thời môi trường phải hỗ trợ transport đó.
+You cannot swap `NioEventLoopGroup` for a different transport's group while assuming the same channel class still works. For example, native epoll configuration requires a compatible channel and group pair, and the environment must support that transport.
 
-### Khi nên tách group
+### When to Separate Groups
 
-Tách group có thể cần thiết khi một nhóm kết nối cần cách ly về độ trễ, có đặc tính tải rất khác, cần transport khác, hoặc cần được shutdown độc lập. Tuy nhiên, group riêng chỉ tách một phần tài nguyên. Hai group vẫn có thể dùng chung CPU, direct memory, executor nghiệp vụ hoặc kết nối cơ sở dữ liệu.
+Separating groups may be necessary when one set of connections requires latency isolation, has very different load characteristics, needs a different transport, or must be shut down independently. However, separate groups only isolate part of the resources. Two groups can still contend for CPU, direct memory, business executors, or database connections.
 
-Dù chia sẻ hay tách, không thực hiện thao tác chặn như truy vấn JDBC đồng bộ, đọc file lớn, `Thread.sleep()` hay chờ `Future.get()` trên event loop. Khi một event loop bị chặn, nhiều channel gắn với nó có thể cùng bị trì hoãn.
+Whether sharing or separating, never perform blocking operations such as synchronous JDBC queries, large file reads, `Thread.sleep()`, or waiting on `Future.get()` on an event loop. When an event loop is blocked, many channels bound to it can be delayed together.
 
-### Server có nhiều lớp ownership
+### Servers Have Multiple Ownership Layers
 
-Một TCP server thường có:
+A TCP server typically has:
 
-- Listener channel để nhận kết nối mới.
-- Các accepted channel để trao đổi dữ liệu với client.
-- Boss group phục vụ accept và worker group phục vụ I/O của accepted channel.
+- A listener channel to accept new connections.
+- Accepted channels to exchange data with clients.
+- A boss group serving accept and a worker group serving I/O of accepted channels.
 
-Đóng listener chỉ ngừng nhận kết nối mới; các accepted channel đang tồn tại có vòng đời riêng. Nếu server instance cần dừng hoàn toàn, phải quản lý cả hai loại channel. Nếu boss/worker group được nhiều server dùng chung, chúng chỉ được shutdown khi tất cả server mượn chúng đã dừng.
+Closing the listener only stops accepting new connections; existing accepted channels have their own lifecycles. If a server instance needs to stop completely, both channel types must be managed. If boss/worker groups are shared by multiple servers, they may only be shut down once all borrowing servers have stopped.
 
-Với UDP, một datagram channel không đại diện cho một TCP connection. Nếu nhiều bên sử dụng cùng một UDP socket, đóng channel đó ảnh hưởng đến toàn bộ bên dùng socket. Bảng ánh xạ peer hoặc phiên logic theo địa chỉ từ xa cần có vòng đời riêng và giới hạn kích thước.
+For UDP, a datagram channel does not represent a single TCP connection. If multiple parties use the same UDP socket, closing that channel affects everyone using the socket. Peer mapping tables or logical sessions keyed by remote address need their own lifecycle and size bounds.
 
-## 4. Bootstrap là cấu hình; clone không tạo tài nguyên độc lập
+## 4. Bootstrap Is Configuration; Cloning Does Not Create Independent Resources
 
-`Bootstrap` và `ServerBootstrap` mô tả cách tạo channel: loại channel, group, option, handler, địa chỉ và các thuộc tính ban đầu. Chúng không phải chính connection, cũng không phải chủ sở hữu mặc định của mọi tài nguyên được truyền vào.
+`Bootstrap` and `ServerBootstrap` describe how to create channels: channel class, group, options, handlers, addresses, and initial attributes. They are neither the connection itself nor the default owner of every resource passed into them.
 
-`Bootstrap.clone()` có thể giúp tạo cấu hình riêng từ một cấu hình mẫu. Tuy nhiên, clone không tạo event loop group mới và không sao chép sâu mọi đối tượng handler hay tài nguyên được tham chiếu. Hai bootstrap có thể khác địa chỉ đích nhưng vẫn dùng cùng group, allocator và một số đối tượng cấu hình.
+`Bootstrap.clone()` can help create a separate configuration from a template. However, cloning does not create a new event loop group and does not deep-copy every handler object or referenced resource. Two bootstraps may target different destinations while still sharing the same group, allocator, and some configuration objects.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Hoàn tất cấu hình trước khi đưa bootstrap vào sử dụng đồng thời.
-- Tránh sửa một bootstrap dùng chung để thay đích, thay handler hoặc thay option trong lúc các luồng khác đang kết nối.
-- Dùng bootstrap riêng hoặc clone cấu hình khi từng instance cần thay đổi cấu hình độc lập.
-- Tạo handler có trạng thái mới cho từng channel trong `ChannelInitializer`.
-- Khi đóng một channel được tạo từ bootstrap, không suy ra rằng group trong bootstrap cũng cần đóng.
+- Finish configuration before putting a bootstrap into concurrent use.
+- Avoid mutating a shared bootstrap to change destination, handlers, or options while other threads are connecting.
+- Use separate bootstraps or clone configurations when individual instances need independent config changes.
+- Create fresh stateful handlers per channel inside `ChannelInitializer`.
+- When closing a channel created from a bootstrap, do not infer that the group inside the bootstrap also needs closing.
 
-Với `ServerBootstrap`, phân biệt option/handler của listener với `childOption`/`childHandler` của accepted channel. Ownership cũng phải phản ánh sự phân biệt đó.
+With `ServerBootstrap`, distinguish listener options/handlers from `childOption`/`childHandler` for accepted channels. Ownership must reflect that distinction as well.
 
-## 5. Handler dùng chung và trạng thái theo kết nối
+## 5. Shared Handlers and Per-Connection State
 
-Pipeline tồn tại theo channel. Một đối tượng handler chỉ được gắn vào nhiều pipeline khi nó đáp ứng hợp đồng chia sẻ của Netty; thông thường handler đó được khai báo `@ChannelHandler.Sharable`.
+A pipeline exists per channel. A handler instance may only be attached to multiple pipelines when it satisfies Netty's sharing contract; normally such a handler is annotated with `@ChannelHandler.Sharable`.
 
-Annotation thể hiện cam kết của tác giả. Nó không khóa dữ liệu, không biến field mutable thành an toàn luồng và không bảo đảm thứ tự toàn cục giữa nhiều channel.
+The annotation expresses the author's promise. It does not lock data, does not make mutable fields thread-safe, and does not guarantee global ordering across channels.
 
-### Handler có trạng thái nên được tạo theo channel
+### Stateful Handlers Should Be Created Per Channel
 
 ```java
 final class SessionHandler extends ChannelInboundHandlerAdapter {
@@ -130,7 +130,7 @@ final class SessionHandler extends ChannelInboundHandlerAdapter {
     }
 }
 
-// Một đối tượng mới cho mỗi channel.
+// A new instance for each channel.
 ChannelInitializer<SocketChannel> initializer =
         new ChannelInitializer<SocketChannel>() {
     @Override
@@ -140,56 +140,56 @@ ChannelInitializer<SocketChannel> initializer =
 };
 ```
 
-Các field ở đây thuộc một phiên kết nối. Nếu vô tình dùng một `SessionHandler` chung, việc đăng nhập hoặc mất kết nối của một channel có thể ảnh hưởng đến trạng thái channel khác.
+The fields here belong to one connection session. If a single `SessionHandler` is accidentally shared, login or disconnect on one channel can affect another channel's state.
 
-Nhiều codec còn giữ dữ liệu giữa các lần đọc, ví dụ decoder ghép một frame từ nhiều lần nhận TCP. Không chia sẻ một decoder có trạng thái tích lũy giữa nhiều channel. Hãy tạo decoder mới trong initializer trừ khi API của decoder cụ thể cho phép chia sẻ.
+Many codecs also hold state across reads—for example, a decoder assembling one frame from multiple TCP reads. Do not share a decoder with accumulated state across channels. Create a new decoder inside the initializer unless the specific decoder's API permits sharing.
 
-### Handler dùng chung cần giới hạn trạng thái
+### Shared Handlers Must Restrict State
 
-Một handler ghi metric có thể được chia sẻ nếu cấu hình của nó immutable và bộ đếm dùng cơ chế an toàn luồng. Trạng thái riêng của channel có thể đặt trong handler riêng hoặc `Attribute` của channel.
+A metrics handler can be shared if its configuration is immutable and counters use thread-safe mechanisms. Per-channel state can live in a per-channel handler or in a channel `Attribute`.
 
-Dùng cùng một `AttributeKey` không làm giá trị của các channel trở thành một biến toàn cục. Tuy nhiên, nếu gán cùng một đối tượng mutable làm giá trị cho nhiều channel, đối tượng đó vẫn bị chia sẻ và cần cơ chế đồng bộ phù hợp.
+Using the same `AttributeKey` does not turn channel values into a single global variable. However, if you assign the same mutable object as the attribute value across multiple channels, that object is still shared and requires appropriate synchronization.
 
-Tương tự, không giữ một `ChannelHandlerContext` duy nhất trong field của handler dùng chung để đại diện cho “kết nối hiện tại”. Handler có thể được gọi cho nhiều context thuộc nhiều channel khác nhau.
+Similarly, do not store a single `ChannelHandlerContext` in a field of a shared handler to represent the "current connection." The handler can be invoked for many contexts belonging to different channels.
 
-## 6. Allocator dùng chung; ByteBuf có quyền sở hữu cụ thể
+## 6. Shared Allocator; ByteBuf Has Specific Ownership
 
-Một allocator như `PooledByteBufAllocator.DEFAULT` có thể phục vụ nhiều channel. Việc dùng chung allocator giúp tái sử dụng cơ chế cấp phát, nhưng không có nghĩa mọi buffer đều có chung một chủ sở hữu hoặc được giữ mãi đến khi ứng dụng tắt.
+An allocator such as `PooledByteBufAllocator.DEFAULT` can serve many channels. Sharing an allocator allows reusing the allocation mechanism, but it does not mean all buffers share one owner or stay alive until application shutdown.
 
-Với buffer có reference counting, mỗi đường đi cần xác định:
+For reference-counted buffers, every path must identify:
 
-- Ai đang giữ reference hợp lệ.
-- Khi nào ownership được chuyển sang pipeline hoặc một thành phần khác.
-- Khi nào cần `retain()` vì tạo thêm một bên giữ dữ liệu.
-- Nhánh thành công, thất bại và hủy tác vụ nào thực hiện `release()` tương ứng.
+- Who currently holds a valid reference.
+- When ownership is transferred to the pipeline or another component.
+- When `retain()` is required because an additional holder is created.
+- Which success, failure, and cancellation branches perform the corresponding `release()`.
 
-Ví dụ, `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release message sau khi `channelRead0()` kết thúc. Đọc đồng bộ bên trong callback không cần tự release thêm. Nếu muốn giữ buffer để xử lý sau callback, phải thiết kế thêm ownership cho công việc bất đồng bộ, bao gồm cả trường hợp executor từ chối hoặc tác vụ bị hủy.
+For instance, `SimpleChannelInboundHandler<ByteBuf>` automatically releases the message by default after `channelRead0()` finishes. Reading synchronously inside the callback requires no extra release. If you want to retain the buffer for processing after the callback, you must design ownership for the async work, including when the executor rejects or cancels the task.
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-    // Chỉ dùng trong callback; handler sẽ auto-release msg khi callback kết thúc.
+    // Used only inside the callback; handler auto-releases msg when callback returns.
     int size = msg.readableBytes();
     recordMessageSize(size);
 }
 ```
 
-Khi chuyển một buffer outbound bằng `writeAndFlush()`, hãy coi việc ghi là một lần chuyển ownership theo hợp đồng pipeline. Không gọi `release()` thêm trên cùng reference chỉ vì future ghi đã hoàn tất. Nếu cần giữ dữ liệu cho retry hoặc logging bất đồng bộ, bên giữ thêm phải có reference và chính sách giải phóng riêng.
+When handing an outbound buffer to `writeAndFlush()`, treat the write as a transfer of ownership per the pipeline contract. Do not call `release()` again on the same reference just because the write future completed. If data must be kept for retries or asynchronous logging, the additional holder must acquire its own reference and release policy.
 
-`retain()` tăng reference count; nó không khóa vùng nhớ và không bảo vệ `readerIndex`, `writerIndex` hoặc nội dung trước truy cập đồng thời. `slice()` và `duplicate()` cũng có thể chia sẻ vùng nhớ với buffer gốc. Các biến thể `retainedSlice()`/`retainedDuplicate()` giữ thêm reference nhưng vẫn không tạo một bản sao dữ liệu độc lập.
+`retain()` increments the reference count; it does not lock memory and does not protect `readerIndex`, `writerIndex`, or contents against concurrent access. `slice()` and `duplicate()` can also share underlying memory with the original buffer. Variants `retainedSlice()`/`retainedDuplicate()` acquire an extra reference but still do not create an independent copy of the data.
 
-Không lưu một `ByteBuf` vào cache cấp ứng dụng chỉ vì allocator là tài nguyên cấp ứng dụng. Buffer có vòng đời riêng, còn cache phải có quy tắc eviction và release rõ ràng.
+Do not store a `ByteBuf` in an application-level cache just because the allocator is an application-level resource. Buffers have individual lifecycles, and caches must have clear eviction and release rules.
 
-Sau khi đóng channel, direct memory do pool quản lý có thể vẫn được giữ để tái sử dụng. Số bộ nhớ của tiến trình chưa giảm ngay không đủ để kết luận rò rỉ. Cần kết hợp leak detector, số buffer còn giữ, tải thực tế và xu hướng sử dụng bộ nhớ qua nhiều chu kỳ hoạt động.
+After closing channels, pool-managed direct memory may remain retained for reuse. The process memory figure not dropping immediately is insufficient to conclude a leak. Combine the leak detector, count of retained buffers, actual load, and memory usage trends across multiple operational cycles.
 
-## 7. TLS, executor và các tài nguyên phụ thuộc
+## 7. TLS, Executors, and Dependent Resources
 
 ### TLS
 
-Các channel có cùng chính sách TLS thường có thể dùng chung một `SslContext`. Mỗi kết nối cần `SslHandler` riêng và trạng thái `SSLEngine` riêng.
+Channels sharing the same TLS policy can usually share one `SslContext`. Each connection needs its own `SslHandler` and `SSLEngine` state.
 
 ```java
-// sslContext được chuẩn bị và quản lý ở phạm vi phù hợp.
+// sslContext is prepared and managed at the appropriate scope.
 @Override
 protected void initChannel(SocketChannel ch) {
     ch.pipeline().addLast(
@@ -198,30 +198,30 @@ protected void initChannel(SocketChannel ch) {
 }
 ```
 
-Cùng chia sẻ context chỉ hợp lý khi cấu hình chứng chỉ, trust, giao thức và các chính sách liên quan phù hợp. Các tenant có yêu cầu bảo mật khác nhau có thể cần context riêng. Việc kiểm tra danh tính hostname cho TLS client cần được cấu hình đúng; truyền host/port cho `newHandler()` không tự thay thế toàn bộ chính sách xác minh danh tính.
+Sharing a context is only appropriate when certificates, trust settings, protocols, and related policies align. Tenants with different security requirements may need separate contexts. Hostname identity verification for TLS clients must be configured properly; passing host/port to `newHandler()` does not replace full identity verification policy on its own.
 
-Một số triển khai OpenSSL có tài nguyên native và cơ chế reference counting. Chủ sở hữu cần tuân thủ API giải phóng của triển khai đang dùng. Không release phần ownership của context dùng chung khi những thành phần phụ thuộc vẫn cần tạo hoặc sử dụng kết nối theo vòng đời đã thiết kế.
+Some OpenSSL implementations carry native resources and reference counting. The owner must follow the release API of the implementation in use. Do not release the ownership reference of a shared context while dependent components still need to create or use connections under the designed lifecycle.
 
-### Executor nghiệp vụ
+### Business Executors
 
-Đưa công việc nặng ra ngoài event loop có thể bảo vệ luồng I/O, nhưng executor đó cũng là tài nguyên cần quản lý. Nếu các instance dùng chung executor:
+Offloading heavy work off the event loop protects I/O threads, but that executor is also a resource requiring management. If instances share an executor:
 
-- Dừng một instance không được shutdown executor chung.
-- Hàng đợi cần có giới hạn và chính sách khi quá tải.
-- Tác vụ của instance đã dừng phải được hủy hoặc có kiểm tra trạng thái trước khi tạo tác động mới.
-- Tác vụ giữ buffer hoặc tài nguyên ngoài phải có đường cleanup khi bị từ chối, thất bại và hủy.
+- Stopping one instance must not shut down the shared executor.
+- Queues must have bounds and an overload policy.
+- Tasks belonging to a stopped instance must be canceled or check state before producing new side effects.
+- Tasks holding buffers or external resources must have cleanup paths on rejection, failure, and cancellation.
 
-Nếu tác vụ hoàn thành ngoài event loop và cần cập nhật trạng thái chỉ được truy cập trên event loop, hãy đưa cập nhật về executor của channel, đồng thời xử lý trường hợp channel/runtime đã đóng hoặc không còn nhận tác vụ.
+If a task finishes off the event loop and needs to update state accessible only on the event loop, submit the update back to the channel's executor while handling the case where the channel/runtime is closed or no longer accepts tasks.
 
-### Timer và reconnect
+### Timers and Reconnects
 
-Timer có thể dùng hạ tầng scheduler chung, nhưng `ScheduledFuture` của mỗi heartbeat hoặc reconnect vẫn thuộc instance đã tạo nó. Một instance bị dừng cần hủy lịch của mình và vô hiệu hóa việc lên lịch tiếp.
+Timers can use a shared scheduler infrastructure, but each heartbeat's or reconnect's `ScheduledFuture` still belongs to the instance that created it. A stopped instance must cancel its schedules and disable further scheduling.
 
-Chỉ gọi `cancel()` là chưa đủ nếu callback đã bắt đầu chạy. Callback phải kiểm tra trạng thái dừng trước khi tạo kết nối mới hoặc đặt lịch tiếp. Những thao tác như kiểm tra trạng thái, tạo kết nối và ghi nhận channel cần được phối hợp để không lọt một kết nối ngoài danh sách cleanup.
+Simply calling `cancel()` is not enough if the callback has already begun running. The callback must check stopping state before opening a new connection or scheduling the next attempt. Operations such as checking state, initiating a connection, and registering the channel must be coordinated so no connection slips past the cleanup list.
 
-## 8. Ví dụ: hai client mượn cùng transport
+## 8. Example: Two Clients Borrowing the Same Transport
 
-Ví dụ dưới đây dùng Netty 4.1 và Java. Mỗi client instance sở hữu các channel do chính nó mở. `SharedTransport` sở hữu event loop group. Allocator mặc định được tham chiếu như tài nguyên dùng chung, không được coi là allocator riêng cần đóng theo client.
+The example below uses Netty 4.1 and Java. Each client instance owns the channels it opens. `SharedTransport` owns the event loop group. The default allocator is referenced as a shared resource, not treated as a per-client allocator requiring closing.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -247,7 +247,7 @@ import java.util.concurrent.TimeUnit;
 final class SharedTransport {
     final NioEventLoopGroup eventLoops = new NioEventLoopGroup();
 
-    // Chỉ application owner gọi sau khi các client đã dừng.
+    // Only called by the application owner after clients have stopped.
     Future<?> shutdown() {
         return eventLoops.shutdownGracefully(2, 15, TimeUnit.SECONDS);
     }
@@ -296,7 +296,7 @@ final class ClientInstance {
         }
 
         ChannelFuture attempt = bootstrap.connect(host, port);
-        // Ghi nhận cả channel đang connect, không đợi connect thành công.
+        // Track connecting channels immediately; do not wait for connect success.
         ownedChannels.add(attempt.channel());
         return attempt;
     }
@@ -313,17 +313,17 @@ final class ClientInstance {
 }
 ```
 
-Những điểm quyết định trong ví dụ:
+Key design decisions in this example:
 
-- Mỗi `ClientInstance` có bootstrap và tập channel riêng, còn group được truyền từ ngoài vào.
-- Decoder, encoder và inbound handler được tạo mới cho từng channel.
-- `connect()` và `close()` dùng cùng khóa để `close()` không bỏ lọt khoảng giữa việc tạo channel và ghi nhận channel.
-- Channel được ghi nhận ngay cả khi đang kết nối; chỉ theo dõi kết nối thành công có thể bỏ sót lần connect đang chờ.
-- `DefaultChannelGroup` được tạo với `stayClosed = true`, nên channel được thêm sau khi group đã đóng cũng bị đóng. Đây là lớp bảo vệ bổ sung, không thay thế việc điều phối trạng thái.
-- `close()` trả lại cùng future cho các lần gọi sau và không shutdown group dùng chung.
-- `GlobalEventExecutor.INSTANCE` được mượn để phục vụ cơ chế của `ChannelGroup`; client không tự shutdown executor dùng chung này.
+- Each `ClientInstance` has its own bootstrap and channel set, while the group is injected from outside.
+- Decoder, encoder, and inbound handler are instantiated fresh for every channel.
+- `connect()` and `close()` share a lock so `close()` cannot miss the window between creating a channel and recording it.
+- Channels are recorded even while connecting; tracking only succeeded connections can miss pending connect attempts.
+- `DefaultChannelGroup` is created with `stayClosed = true`, so channels added after the group has closed are also closed. This is an extra safeguard, not a replacement for state coordination.
+- `close()` returns the same future on subsequent calls and does not shut down the shared group.
+- `GlobalEventExecutor.INSTANCE` is borrowed to power `ChannelGroup`'s mechanism; the client does not shut down this shared executor.
 
-Ở luồng quản lý độc lập với event loop, trình tự cleanup có thể là:
+On a management thread independent of the event loop, the cleanup sequence can be:
 
 ```java
 SharedTransport transport = new SharedTransport();
@@ -333,7 +333,7 @@ ClientInstance clientB = new ClientInstance(transport);
 try {
     clientA.connect("127.0.0.1", 9001).sync();
     clientB.connect("127.0.0.1", 9002).sync();
-    // Chạy ứng dụng; hai client sử dụng chung transport.
+    // Run application; both clients share the transport.
 } finally {
     ChannelGroupFuture closingA = clientA.close();
     ChannelGroupFuture closingB = clientB.close();
@@ -346,94 +346,94 @@ try {
 }
 ```
 
-Đoạn gọi `sync()` này chỉ minh họa một luồng điều phối có thể chờ. Trong callback của Netty, hãy phối hợp bằng listener hoặc future bất đồng bộ; không chờ chính event loop thực hiện tác vụ mà callback đang giữ luồng của nó.
+This `sync()` snippet only illustrates a coordinating thread that is allowed to wait. Inside Netty callbacks, coordinate via listeners or asynchronous futures; never block the event loop that executes the task the callback is waiting on.
 
-Ví dụ tập trung vào ownership channel và event loop. Một client thực tế còn phải theo dõi request promise, tác vụ nghiệp vụ, deadline và reconnect. Future đóng channel không tự chứng minh các công việc đó đã kết thúc. API `stop()` cấp ứng dụng cần chỉ báo hoàn tất sau khi toàn bộ điều kiện dừng đã được đáp ứng.
+The example focuses on channel and event loop ownership. A real client must also track request promises, business tasks, deadlines, and reconnects. A channel close future does not by itself prove that those tasks have ended. An application-level `stop()` API should signal completion only after all stopping conditions are met.
 
-## 9. Trình tự dừng theo quan hệ phụ thuộc
+## 9. Dependency-Ordered Shutdown Sequence
 
-Tài nguyên cấp dưới phải ngừng tạo việc mới trước khi hạ tầng dùng chung được tắt. Một quy trình thường phù hợp là:
+Lower-level resources must stop generating new work before shared infrastructure is turned off. A generally suitable sequence is:
 
-1. **Đổi trạng thái sang dừng:** từ chối yêu cầu mới và vô hiệu hóa reconnect/heartbeat tạo thêm công việc.
-2. **Ngừng nhận đầu vào mới:** với server, đóng listener; với client, chặn connect và gửi request mới theo chính sách đã chọn.
-3. **Xử lý công việc đang chạy:** cho phép hoàn tất trong thời hạn hoặc chủ động thất bại hóa request; không để promise chờ vô hạn.
-4. **Đóng channel thuộc instance:** gồm kết nối đã hoạt động, kết nối đang tạo và accepted channel liên quan.
-5. **Hoàn tất cleanup của instance:** hủy lịch, xử lý tác vụ còn lại, release reference còn giữ và tài nguyên riêng.
-6. **Dừng hạ tầng dùng chung:** sau khi mọi bên mượn đã dừng, chủ sở hữu shutdown group/executor và chờ termination theo chính sách.
+1. **Transition state to stopping:** reject new requests and disable reconnects/heartbeats that create more work.
+2. **Stop accepting new inputs:** for servers, close listeners; for clients, block connects and new request submissions per chosen policy.
+3. **Handle in-flight work:** allow completion within a deadline or actively fail requests; do not leave promises waiting indefinitely.
+4. **Close channels owned by the instance:** including active connections, pending connections, and associated accepted channels.
+5. **Complete instance cleanup:** cancel schedules, handle remaining tasks, release retained references, and clean up private resources.
+6. **Stop shared infrastructure:** after all borrowers have stopped, the owner shuts down groups/executors and awaits termination per policy.
 
-Nếu muốn drain kết nối trước khi đóng, cần giao thức hoặc điều kiện ứng dụng cụ thể. `shutdownGracefully()` của event loop group không tự biết request nghiệp vụ nào đã hoàn thành, và không thay thế việc quản lý các channel đang hoạt động.
+If connections need to be drained before closing, protocol or application-specific conditions are required. `EventLoopGroup.shutdownGracefully()` does not know which business requests are done and does not replace managing active channels.
 
-Thứ tự giữa executor nghiệp vụ và event loop còn phụ thuộc chiều callback. Nếu một tác vụ nghiệp vụ vẫn cần đưa kết quả về event loop, hãy hoàn tất hoặc hủy nó trước khi làm event loop không còn nhận tác vụ. Nếu một listener cleanup cần dùng executor khác, executor đó cũng phải tồn tại đủ lâu. Có thể vẽ đồ thị phụ thuộc để xác định thứ tự thay vì chỉ shutdown các field theo thứ tự khai báo.
+Ordering between a business executor and an event loop also depends on callback direction. If a business task still needs to post results back to an event loop, complete or cancel it before the event loop stops accepting tasks. If a cleanup listener needs another executor, that executor must also stay alive long enough. Draw a dependency graph to determine order rather than shutting down fields in declaration order.
 
-### Khởi tạo thất bại một phần
+### Partial Initialization Failures
 
-Ownership phải đúng cả khi ứng dụng chưa khởi động xong. Ví dụ, bind server A thành công nhưng bind server B thất bại:
+Ownership must still hold even when the application has not finished starting up. For example, binding server A succeeds while binding server B fails:
 
-- Nếu cả hai thuộc cùng một quá trình khởi động toàn ứng dụng, application owner có thể cần đóng A và shutdown group do nó đã tạo.
-- Nếu B là một instance được thêm vào runtime đã hoạt động, B chỉ cleanup tài nguyên của B; A và group chung phải tiếp tục phục vụ.
+- If both belong to the same full-application startup, the application owner may need to close A and shut down the group it created.
+- If B is an instance added to an already-running runtime, B only cleans up B's resources; A and the shared group must keep serving.
 
-Đừng đặt `group.shutdownGracefully()` trong mọi nhánh lỗi của một client chỉ vì nhánh đó nhìn thấy biến `group`. Nhìn thấy tài nguyên không đồng nghĩa sở hữu tài nguyên.
+Do not place `group.shutdownGracefully()` in every error branch of a client simply because that branch has visibility of the `group` variable. Seeing a resource does not mean owning that resource.
 
-## 10. Backpressure cần xét cả phạm vi riêng và tổng
+## 10. Backpressure Must Account for Both Per-Instance and Global Scope
 
-Các channel dùng chung event loop không dùng chung một outbound queue duy nhất. Mỗi channel có tình trạng ghi và mức tích lũy riêng. Tuy nhiên, tổng số channel, số buffer chờ ghi và số task vẫn cạnh tranh bộ nhớ, CPU và thời gian event loop.
+Channels sharing an event loop do not share a single outbound queue. Each channel has its own write state and accumulation level. However, total channels, queued write buffers, and tasks still contend for memory, CPU, and event loop time.
 
-`WriteBufferWaterMark` cùng `isWritable()` cung cấp tín hiệu cho phía sản xuất dữ liệu. Vượt high watermark không tự biến `write()` thành thao tác bị từ chối hoặc thành một giới hạn cứng về bộ nhớ. Ứng dụng phải dừng/giảm sản xuất hoặc áp dụng chính sách giới hạn phù hợp.
+`WriteBufferWaterMark` together with `isWritable()` provides signals for data producers. Exceeding the high watermark does not automatically turn `write()` into a rejected operation or enforce a hard memory cap. The application must pause/throttle production or apply an appropriate bounding policy.
 
-Ví dụ, nếu mỗi client có thể giữ hàng nghìn message chờ ghi, tăng số client gấp nhiều lần sẽ tăng tổng nhu cầu bộ nhớ dù mỗi client vẫn nằm trong “giới hạn riêng”. Vì vậy cần kiểm soát cả:
+For example, if each client can hold thousands of queued messages, multiplying the number of clients increases total memory demand even though every client stays within its "individual limit." Therefore control both:
 
-- Số kết nối và lượng dữ liệu đang chờ theo instance.
-- Số request đang xử lý và hàng đợi nghiệp vụ theo tenant hoặc client.
-- Tổng direct memory, tổng task chờ và khả năng phục vụ của transport chung.
+- Connection count and queued data volume per instance.
+- In-flight request count and business queues per tenant or client.
+- Total direct memory, total pending tasks, and service capacity of the shared transport.
 
-Dùng group riêng cho từng instance không tự giải quyết outbound queue vô hạn hoặc buffer bị giữ quá lâu. Cơ chế chia sẻ phải đi cùng ngân sách và phản ứng khi quá tải.
+Using separate groups per instance does not automatically solve unbounded outbound queues or buffers held too long. Sharing mechanisms must go hand-in-hand with budgets and overload responses.
 
-## 11. Kiểm chứng ownership và quan sát vận hành
+## 11. Verifying Ownership and Operational Observability
 
-Một thiết kế vòng đời tốt cần có các tình huống kiểm chứng cụ thể:
+A sound lifecycle design needs concrete verification scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Dừng client A khi B vẫn chạy | Channel của A đóng; B vẫn kết nối, đọc và ghi được; group chung chưa shutdown |
-| Gọi stop nhiều lần | Không tạo thêm cleanup xung đột; kết quả hoàn tất nhất quán |
-| Stop đồng thời với connect | Không còn channel của instance bị bỏ ngoài quản lý |
-| Callback reconnect chạy sát lúc stop | Không tạo chu kỳ reconnect mới sau khi instance đã dừng |
-| Bind/connect thất bại | Tài nguyên do lần khởi tạo đó tạo ra được cleanup đúng phạm vi |
-| Công việc giữ buffer bị từ chối/hủy | Reference thuộc công việc đó được release đúng một lần |
-| Dừng toàn ứng dụng | Các instance kết thúc, sau đó group và executor do ứng dụng sở hữu terminate |
+| Stop client A while B continues running | A's channels close; B remains connected, able to read and write; shared group has not shut down |
+| Call stop multiple times | Does not trigger conflicting cleanup; completion result is consistent |
+| Stop concurrent with connect | No instance channel is left outside management |
+| Reconnect callback fires right around stop | No new reconnect cycle is created after the instance has stopped |
+| Bind/connect fails | Resources created by that initialization attempt are cleaned up within the proper scope |
+| Task holding buffer is rejected/canceled | Reference owned by that task is released exactly once |
+| Full application stop | Instances terminate, then application-owned groups and executors terminate |
 
-`EmbeddedChannel` hữu ích để kiểm chứng pipeline, codec và đường release của handler. Khi kết thúc kiểm thử, cần xử lý các message còn trong inbound/outbound queue; `finishAndReleaseAll()` là công cụ phù hợp trong nhiều kiểm thử như vậy. Tuy nhiên, `EmbeddedChannel` không chứng minh group dùng chung của một ứng dụng thật đã terminate hoặc rằng kết nối TCP thật không bị bỏ sót. Các kết luận về runtime cần tình huống tích hợp tương ứng.
+`EmbeddedChannel` is useful for verifying pipeline logic, codecs, and handler release paths. At the end of a test, handle remaining messages in inbound/outbound queues; `finishAndReleaseAll()` is an appropriate tool in many such tests. However, `EmbeddedChannel` does not prove that a real application's shared group has terminated or that real TCP connections were not leaked. Runtime claims require corresponding integration scenarios.
 
-Metric cũng nên phân biệt phạm vi:
+Metrics should also distinguish scope:
 
-- **Theo instance:** trạng thái vòng đời, số channel, số connect đang chờ, số request đang xử lý, số reconnect đã lên lịch, byte chờ gửi nếu ứng dụng có thống kê tương ứng.
-- **Theo runtime:** số group và luồng, độ trễ tác vụ trên event loop, lượng bộ nhớ allocator, mức sử dụng executor chung và thời gian shutdown.
+- **Per instance:** lifecycle state, channel count, pending connect count, in-flight request count, scheduled reconnect count, queued outbound bytes if tracked by the application.
+- **Per runtime:** group and thread counts, event loop task latency, allocator memory usage, shared executor utilization, and shutdown duration.
 
-Nếu chỉ nhìn metric toàn cục, khó biết instance nào đang giữ tài nguyên. Nếu chỉ nhìn từng instance, có thể bỏ qua quá tải tổng trên hạ tầng chung.
+Looking only at global metrics makes it hard to tell which instance is holding resources. Looking only at individual instances can miss aggregate overload on shared infrastructure.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi request tạo `EventLoopGroup` | Tăng số luồng và chi phí khởi tạo/cleanup | Tạo group ở phạm vi runtime phù hợp và truyền vào bên sử dụng |
-| Client đóng group được truyền từ ngoài | Các client khác mất hạ tầng I/O | Quy định rõ tài nguyên mượn; client chỉ đóng phần nó sở hữu |
-| Một handler mutable phục vụ nhiều kết nối | Lẫn session, race và dữ liệu sai | Handler theo channel hoặc thiết kế trạng thái chia sẻ an toàn |
-| Clone bootstrap rồi coi group là tài nguyên riêng | Shutdown nhầm group đang phục vụ nơi khác | Xem clone là clone cấu hình, rà lại các reference được giữ chung |
-| Chỉ đóng listener TCP | Accepted channel vẫn sống | Quản lý và đóng cả tập kết nối theo chính sách dừng |
-| Chỉ quản lý channel sau khi connect thành công | Bỏ lọt connect đang chờ khi stop | Ghi nhận channel/attempt ngay từ lúc khởi tạo và phối hợp race |
-| Hủy timer nhưng không kiểm tra trạng thái callback | Reconnect tái xuất hiện sau stop | Callback kiểm tra trạng thái và thao tác tạo việc mới được điều phối |
-| `retain()` rồi coi buffer là an toàn luồng | Lỗi index, dữ liệu hoặc race | Tách ownership khỏi đồng bộ; copy hoặc giới hạn quyền truy cập khi cần |
-| Shutdown event loop trước công việc phụ thuộc | Callback bị từ chối, promise hoặc cleanup không hoàn tất | Dừng theo đồ thị phụ thuộc và theo dõi future hoàn tất |
-| Chờ `sync()` trong callback event loop | Chặn I/O hoặc gây deadlock | Dùng listener/future bất đồng bộ trong luồng I/O |
+| Creating `EventLoopGroup` per request | Excess threads and initialization/cleanup overhead | Create group at the appropriate runtime scope and inject it into users |
+| Client closes externally passed group | Other clients lose I/O infrastructure | Clearly define borrowed resources; client closes only what it owns |
+| One mutable handler serving multiple connections | Mixed sessions, races, and corrupted data | Per-channel handler or safely designed shared state |
+| Cloning bootstrap and treating group as private | Accidentally shutting down a group serving elsewhere | Treat clone as config cloning; audit shared references |
+| Closing only the TCP listener | Accepted channels stay alive | Manage and close the connection set per stop policy |
+| Managing channels only after connect succeeds | Misses pending connects during stop | Register channel/attempt at initiation and coordinate races |
+| Canceling timer without checking callback state | Reconnect reappears after stop | Callback checks state and new-work creation is coordinated |
+| Calling `retain()` and assuming buffer is thread-safe | Index errors, data corruption, or races | Separate ownership from synchronization; copy or restrict access when needed |
+| Shutting down event loop before dependent tasks | Rejected callbacks, incomplete promises or cleanup | Stop according to dependency graph and track completion futures |
+| Waiting via `sync()` inside an event loop callback | Blocks I/O or causes deadlock | Use async listeners/futures on I/O threads |
 
-## Tự kiểm tra
+## Self-Check
 
-1. Một client nhận `EventLoopGroup` qua constructor. Điều gì trong hợp đồng API cho biết nó được mượn hay sở hữu group? Khi client dừng, những tài nguyên nào được phép đóng?
-2. Hai bootstrap được clone từ cùng một mẫu. Vì sao chưa thể kết luận chúng có vòng đời hạ tầng độc lập?
-3. Một handler có `@Sharable` nhưng giữ `currentUserId` trong field. Những channel nào có thể đọc hoặc ghi field đó, và việc đánh dấu annotation có giải quyết được vấn đề không?
-4. Một `ByteBuf` có reference count lớn hơn một. Vì sao vẫn chưa đủ bằng chứng rằng hai luồng có thể sửa nó đồng thời?
-5. Đóng listener, đóng accepted channel và shutdown worker group khác nhau thế nào trong một runtime phục vụ nhiều server?
-6. Nếu `stop()` đã đóng hết channel hiện biết nhưng reconnect callback vừa được kích hoạt, cần cơ chế nào để chứng minh instance không tạo thêm kết nối?
-7. Khi dừng A, làm thế nào kiểm chứng B vẫn hoạt động để phát hiện lỗi ownership mà việc chỉ kiểm tra “A đã đóng” không phát hiện được?
+1. A client receives an `EventLoopGroup` via its constructor. What in the API contract indicates whether it borrows or owns the group? When the client stops, which resources is it allowed to close?
+2. Two bootstraps are cloned from the same template. Why can you not yet conclude they have independent infrastructure lifecycles?
+3. A handler is annotated `@Sharable` but keeps `currentUserId` in a field. Which channels can read or write that field, and does the annotation solve the problem?
+4. A `ByteBuf` has a reference count greater than one. Why is that still not proof that two threads can modify it concurrently?
+5. How do closing a listener, closing accepted channels, and shutting down a worker group differ in a runtime serving multiple servers?
+6. If `stop()` has already closed all currently known channels just as a reconnect callback fires, what mechanism is needed to prove the instance does not create additional connections?
+7. When stopping A, how do you verify B still works to catch ownership bugs that merely checking "A is closed" would miss?
 
-Một ranh giới ownership rõ ràng cho phép ứng dụng tái sử dụng hạ tầng Netty hiệu quả mà vẫn dừng từng instance độc lập. Mỗi tài nguyên cần có chủ sở hữu được chỉ định, mỗi reference cần có đường giải phóng, và mỗi future hoàn tất cần mang một ý nghĩa vòng đời cụ thể.
+Clear ownership boundaries allow an application to reuse Netty infrastructure efficiently while still stopping individual instances independently. Every resource needs a designated owner, every reference needs a release path, and every completion future needs a clear lifecycle meaning.

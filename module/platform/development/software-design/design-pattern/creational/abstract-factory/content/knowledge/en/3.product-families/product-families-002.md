@@ -1,39 +1,39 @@
-# Lập ma trận loại sản phẩm và biến thể để xác định phạm vi factory
+# Building a Product Type and Variant Matrix to Define Factory Scope
 
-Khi thiết kế **Abstract Factory**, câu hỏi đầu tiên không nên là “cần tạo bao nhiêu lớp factory?”, mà là: **những loại đối tượng nào cần phối hợp với nhau, và chúng thay đổi theo những họ biến thể nào?** Một ma trận *loại sản phẩm × biến thể* giúp trả lời câu hỏi này trước khi viết interface hoặc concrete factory.
+When designing an **Abstract Factory**, the first question should not be "how many factory classes do we need?", but rather: **which types of objects need to collaborate, and across which variant families do they change?** A *product type × variant* matrix helps answer this question before writing any interfaces or concrete factories.
 
-Trong chủ đề **Họ sản phẩm**, ma trận đóng vai trò bản thiết kế: mỗi **hàng** là một loại sản phẩm trừu tượng mà client cần; mỗi **cột** là một biến thể hoặc họ có thể được chọn nhất quán; mỗi **ô** là một cách triển khai cụ thể của loại sản phẩm đó trong biến thể tương ứng. Từ các cột của ma trận, ta xác định các concrete factory; từ các hàng, ta xác định các phương thức tạo của abstract factory.
+In the **Product Families** topic, the matrix serves as a design blueprint: each **row** is an abstract product type that the client needs; each **column** is a variant or family that can be consistently selected; each **cell** is a concrete implementation of that product type for the corresponding variant. From the columns of the matrix, we identify concrete factories; from the rows, we identify the creation methods of the abstract factory.
 
-## 1. Hiểu đúng ba khái niệm trước khi lập ma trận
+## 1. Understanding the three concepts before building the matrix
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ trong giao diện người dùng |
+| Concept | Question to Answer | UI Example |
 | --- | --- | --- |
-| **Loại sản phẩm** (*product type*) | Client cần những vai trò đối tượng nào? | `Button`, `Dialog`, `Checkbox` |
-| **Biến thể** (*variant*) | Cùng một vai trò có những cách triển khai nào? | `LightButton`, `DarkButton` là hai biến thể của `Button` |
-| **Họ sản phẩm** (*product family*) | Tổ hợp những biến thể nào được thiết kế để làm việc cùng nhau? | Bộ `LightButton`, `LightDialog`, `LightCheckbox` |
+| **Product type** | Which object roles does the client need? | `Button`, `Dialog`, `Checkbox` |
+| **Variant** | What implementations exist for the same role? | `LightButton`, `DarkButton` are two variants of `Button` |
+| **Product family** | Which combination of variants is designed to work together? | The `LightButton`, `LightDialog`, `LightCheckbox` suite |
 
-Một **loại sản phẩm** thường được biểu diễn bằng interface hoặc abstract class. Một **họ sản phẩm** là tập hợp các triển khai cho **nhiều loại sản phẩm** nhưng cùng tuân thủ một quyết định biến thể, chẳng hạn chủ đề giao diện, nhà cung cấp dịch vụ, giao thức hoặc môi trường triển khai.
+A **product type** is usually represented by an interface or abstract class. A **product family** is a set of implementations for **multiple product types** that adhere to a shared variant decision, such as UI theme, service provider, protocol, or deployment environment.
 
-Vì vậy, “ba lớp Button” chỉ là ba biến thể của **một loại**. Muốn áp dụng Abstract Factory một cách có ý nghĩa, cần nhận diện thêm những **loại sản phẩm khác** có quan hệ phối hợp và được chọn cùng một biến thể. Nếu chỉ có một loại sản phẩm độc lập, Factory Method hoặc một factory đơn giản thường đã đủ.
+Therefore, "three Button classes" are only three variants of **one type**. To apply Abstract Factory meaningfully, you need to identify other **product types** that collaborate and are selected along the same variant axis. If there is only a single independent product type, Factory Method or a simple factory is usually sufficient.
 
-## 2. Ví dụ: lập ma trận cho bộ thành phần giao diện
+## 2. Example: building a matrix for a UI component suite
 
-Giả sử ứng dụng hiển thị một biểu mẫu. Biểu mẫu cần nút xác nhận (`Button`), hộp thoại (`Dialog`) và ô chọn (`Checkbox`). Người dùng có thể chọn chủ đề **Light** hoặc **Dark**; ba thành phần trong cùng một biểu mẫu phải đi theo chủ đề đã chọn.
+Suppose an application displays a form. The form needs a confirmation button (`Button`), a dialog (`Dialog`), and a checkbox (`Checkbox`). Users can choose between the **Light** or **Dark** theme; all three components within the same form must follow the selected theme.
 
-| Loại sản phẩm ↓ / Họ → | **Light** | **Dark** |
+| Product Type ↓ / Family → | **Light** | **Dark** |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` |
 | `Checkbox` | `LightCheckbox` | `DarkCheckbox` |
 
-Đọc ma trận theo **hàng** để biết các interface sản phẩm và những lớp triển khai tương ứng. Đọc theo **cột** để thấy một **bộ sản phẩm hoàn chỉnh** mà một concrete factory phải cung cấp.
+Read the matrix by **row** to see the product interfaces and their corresponding implementations. Read by **column** to see a **complete product suite** that a concrete factory must provide.
 
-Từ bảng trên có thể suy ra thiết kế:
+From the table above, we can derive the design:
 
 - **Abstract products:** `Button`, `Dialog`, `Checkbox`.
-- **Abstract factory:** `UiFactory` với `createButton()`, `createDialog()`, `createCheckbox()`.
-- **Concrete factories:** `LightUiFactory` và `DarkUiFactory`; mỗi factory tạo đúng ba sản phẩm trong một cột.
-- **Client:** `FormScreen` nhận một `UiFactory` và sử dụng các sản phẩm tạo từ factory đó.
+- **Abstract factory:** `UiFactory` with `createButton()`, `createDialog()`, `createCheckbox()`.
+- **Concrete factories:** `LightUiFactory` and `DarkUiFactory`; each factory creates the exact three products in one column.
+- **Client:** `FormScreen` receives a `UiFactory` and uses the products created by that factory.
 
 ```mermaid
 flowchart TB
@@ -41,8 +41,8 @@ flowchart TB
     AF --> M1[createButton]
     AF --> M2[createDialog]
     AF --> M3[createCheckbox]
-    L[LightUiFactory] -. thực thi .-> AF
-    D[DarkUiFactory] -. thực thi .-> AF
+    L[LightUiFactory] -. implements .-> AF
+    D[DarkUiFactory] -. implements .-> AF
     L --> L1[LightButton]
     L --> L2[LightDialog]
     L --> L3[LightCheckbox]
@@ -51,59 +51,59 @@ flowchart TB
     D --> D3[DarkCheckbox]
 ```
 
-Mỗi concrete factory tương ứng với **một cột**, còn các phương thức của `UiFactory` tương ứng với **các hàng**. Đây là quy tắc ánh xạ dễ kiểm tra nhất khi chuyển từ phân tích yêu cầu sang cấu trúc lớp.
+Each concrete factory corresponds to **one column**, while the methods of `UiFactory` correspond to **the rows**. This is the easiest mapping rule to verify when translating requirements analysis into class structure.
 
-## 3. Quy trình lập ma trận từ yêu cầu nghiệp vụ
+## 3. Process for building the matrix from business requirements
 
-### Bước 1 — Liệt kê các loại sản phẩm mà client thực sự dùng chung
+### Step 1 — List the product types that the client actually uses together
 
-Bắt đầu từ một tác vụ cụ thể, chẳng hạn *hiển thị và xác nhận biểu mẫu*. Ghi lại những vai trò đối tượng mà tác vụ cần tạo và các tương tác giữa chúng:
+Start from a concrete task, such as *displaying and confirming a form*. Record the object roles the task needs to create and the interactions among them:
 
-| Vai trò | Vì sao cần? | Quan hệ với sản phẩm khác |
+| Role | Why is it needed? | Relationship with other products |
 | --- | --- | --- |
-| `Button` | Cung cấp hành động xác nhận | Có thể nằm trong `Dialog` |
-| `Dialog` | Hiển thị thông báo và hành động | Chứa hoặc gọi `Button` |
-| `Checkbox` | Nhận lựa chọn của người dùng | Phải có giao diện thống nhất với biểu mẫu |
-| `AnalyticsClient` | Ghi sự kiện sử dụng | Không phụ thuộc vào chủ đề giao diện |
+| `Button` | Provides the confirmation action | May reside inside `Dialog` |
+| `Dialog` | Displays messages and actions | Contains or invokes `Button` |
+| `Checkbox` | Captures user selection | Must share a consistent look with the form |
+| `AnalyticsClient` | Logs usage events | Independent of the UI theme |
 
-`AnalyticsClient` có thể được biểu mẫu sử dụng, nhưng **không cần** nằm trong `UiFactory`: thay đổi Light ↔ Dark không đòi hỏi thay đổi cách triển khai analytics. Ma trận nên chứa những loại sản phẩm cùng một **trục biến thể có ý nghĩa**, không phải mọi dependency của client.
+`AnalyticsClient` may be used by the form, but it **does not need** to be inside `UiFactory`: switching Light ↔ Dark does not require changing how analytics is implemented. The matrix should contain product types that share a **meaningful variant axis**, not every dependency of the client.
 
-### Bước 2 — Xác định trục biến thể chung
+### Step 2 — Identify the shared variant axis
 
-Hỏi: “Nếu chọn một biến thể, những loại sản phẩm nào phải thay đổi đồng bộ?”. Trong ví dụ này, trục biến thể là **chủ đề** (`Light`, `Dark`). Điều quan trọng là cùng một lựa chọn chủ đề áp dụng cho cả `Button`, `Dialog` và `Checkbox` trong phạm vi biểu mẫu.
+Ask: "If a variant is chosen, which product types must change together?" In this example, the variant axis is **theme** (`Light`, `Dark`). The key point is that the same theme selection applies to `Button`, `Dialog`, and `Checkbox` within the scope of the form.
 
-Những thuộc tính thay đổi độc lập như ngôn ngữ (`vi`, `en`), quyền truy cập hay kích thước cửa sổ **chưa chắc** là các cột mới. Chỉ gộp chúng vào cùng một trục khi thực sự có ràng buộc cần thay thế cả một bộ sản phẩm theo tổ hợp đó.
+Attributes that vary independently—such as language (`vi`, `en`), access permissions, or window size—are **not necessarily** new columns. Combine them onto the same axis only when there is a real constraint requiring an entire product suite to be swapped per combination.
 
-### Bước 3 — Điền từng ô bằng triển khai cụ thể
+### Step 3 — Fill each cell with a concrete implementation
 
-Với mỗi cặp *(loại sản phẩm, biến thể)*, xác định lớp hoặc thành phần triển khai và quy ước mà nó phải tuân theo. Đừng chỉ đặt tên lớp: cần biết mỗi ô có thực sự giải quyết được vai trò ở hàng đó không.
+For each *(product type, variant)* pair, identify the concrete class or component and the conventions it must follow. Do not just invent class names: check whether each cell truly fulfills the role in that row.
 
-Nếu một ô chưa có triển khai, hãy đánh dấu rõ là **chưa hỗ trợ**. Đó là thông tin thiết kế quan trọng, không nên che giấu bằng cách tự ý lấy sản phẩm của họ khác.
+If a cell does not yet have an implementation, explicitly mark it as **unsupported**. That is critical design information and should not be masked by arbitrarily borrowing a product from another family.
 
-### Bước 4 — Kiểm tra tính đầy đủ và tương thích của từng cột
+### Step 4 — Verify completeness and compatibility of each column
 
-Một cột được coi là ứng viên concrete factory khi nó cung cấp **đủ các loại sản phẩm mà hợp đồng factory yêu cầu** và các sản phẩm đó phối hợp đúng. Cần kiểm tra hai khía cạnh:
+A column qualifies as a concrete factory candidate when it provides **all product types required by the factory contract** and those products collaborate properly. Check two aspects:
 
-1. **Đầy đủ:** Mỗi phương thức của abstract factory đều có triển khai hợp lệ trong họ này.
-2. **Nhất quán:** Các sản phẩm cùng cột chia sẻ những quy ước cần thiết, chẳng hạn theme, giao thức, định dạng dữ liệu, phiên bản API hoặc ngữ cảnh phiên làm việc.
+1. **Completeness:** Every method on the abstract factory has a valid implementation in this family.
+2. **Consistency:** Products in the same column share the necessary conventions, such as theme, protocol, data format, API version, or session context.
 
-Ma trận có đủ tên lớp mới cho ta thấy **độ phủ về cấu trúc**; tính tương thích về hành vi vẫn cần được xác nhận bằng thiết kế hợp đồng và kiểm thử.
+A matrix filled with class names only shows **structural coverage**; behavioral compatibility still needs to be confirmed through contract design and testing.
 
-### Bước 5 — Chọn phạm vi sống và điểm lựa chọn factory
+### Step 5 — Choose the lifecycle scope and factory selection point
 
-Xác định thời điểm client chọn cột và phạm vi cần giữ lựa chọn ấy. Với biểu mẫu theo chủ đề, factory có thể được chọn khi dựng một màn hình, sau đó được truyền vào `FormScreen`. Mọi thành phần trong màn hình dùng factory này để tạo sản phẩm cùng họ.
+Determine when the client selects a column and the scope over which that choice must hold. For a themed form, the factory can be chosen when constructing a screen and then passed into `FormScreen`. Every component on the screen uses this factory to create same-family products.
 
-Không bắt buộc cả ứng dụng dùng một singleton factory. Hai cửa sổ có thể sử dụng hai chủ đề khác nhau, miễn là **mỗi cửa sổ giữ nhất quán lựa chọn factory trong phạm vi các sản phẩm cần cộng tác**.
+The entire application does not have to use a single global singleton factory. Two windows can use two different themes, as long as **each window maintains a consistent factory choice across the scope of products that must collaborate**.
 
-## 4. Từ ma trận sang code Java
+## 4. From matrix to Java code
 
-Ví dụ dưới đây ánh xạ trực tiếp ba hàng và hai cột của ma trận vào Java. Để giữ trọng tâm vào Abstract Factory, hành vi render được mô phỏng bằng `System.out.println`.
+The example below maps the three rows and two columns of the matrix directly into Java. To keep the focus on Abstract Factory, rendering behavior is simulated with `System.out.println`.
 
 ```java
 public class ProductFamilyMatrixDemo {
     enum Theme { LIGHT, DARK }
 
-    // Ba hàng của ma trận: ba loại sản phẩm trừu tượng.
+    // Three rows of the matrix: three abstract product types.
     interface Button {
         Theme theme();
         void render();
@@ -119,14 +119,14 @@ public class ProductFamilyMatrixDemo {
         void render();
     }
 
-    // Hợp đồng factory: một phương thức cho mỗi hàng.
+    // Factory contract: one method per row.
     interface UiFactory {
         Button createButton();
         Dialog createDialog();
         Checkbox createCheckbox();
     }
 
-    // Cột Light.
+    // Light column.
     static final class LightButton implements Button {
         public Theme theme() { return Theme.LIGHT; }
         public void render() { System.out.println("Button: Light"); }
@@ -145,7 +145,7 @@ public class ProductFamilyMatrixDemo {
         public void render() { System.out.println("Checkbox: Light"); }
     }
 
-    // Cột Dark.
+    // Dark column.
     static final class DarkButton implements Button {
         public Theme theme() { return Theme.DARK; }
         public void render() { System.out.println("Button: Dark"); }
@@ -164,7 +164,7 @@ public class ProductFamilyMatrixDemo {
         public void render() { System.out.println("Checkbox: Dark"); }
     }
 
-    // Mỗi concrete factory triển khai một cột hoàn chỉnh.
+    // Each concrete factory implements a complete column.
     static final class LightUiFactory implements UiFactory {
         public Button createButton() { return new LightButton(); }
         public Dialog createDialog() { return new LightDialog(); }
@@ -179,11 +179,11 @@ public class ProductFamilyMatrixDemo {
 
     static void requireSameTheme(Theme expected, Button button) {
         if (button == null || button.theme() != expected) {
-            throw new IllegalArgumentException("Button và Dialog khác chủ đề");
+            throw new IllegalArgumentException("Button and Dialog have different themes");
         }
     }
 
-    // Client chỉ biết abstract factory và abstract products.
+    // Client only knows the abstract factory and abstract products.
     static final class FormScreen {
         private final UiFactory factory;
 
@@ -196,10 +196,10 @@ public class ProductFamilyMatrixDemo {
             Dialog dialog = factory.createDialog();
             Checkbox acceptTerms = factory.createCheckbox();
 
-            // Kiểm tra hợp đồng của ví dụ, phòng khi factory lỗi.
+            // Contract check for this example, in case of a buggy factory.
             if (confirm.theme() != acceptTerms.theme()
                     || dialog.theme() != acceptTerms.theme()) {
-                throw new IllegalStateException("Factory tạo sản phẩm khác họ");
+                throw new IllegalStateException("Factory created products from different families");
             }
 
             confirm.render();
@@ -220,14 +220,14 @@ public class ProductFamilyMatrixDemo {
 }
 ```
 
-Lưu mã vào `ProductFamilyMatrixDemo.java`, biên dịch và chạy:
+Save the code to `ProductFamilyMatrixDemo.java`, compile, and run:
 
 ```bash
 javac -encoding UTF-8 ProductFamilyMatrixDemo.java
 java ProductFamilyMatrixDemo dark
 ```
 
-Kết quả với biến thể Dark:
+Output for the Dark variant:
 
 ```text
 Button: Dark
@@ -235,65 +235,65 @@ Checkbox: Dark
 Dialog: Dark
 ```
 
-Để chọn Light, chạy `java ProductFamilyMatrixDemo`. Điểm đáng chú ý là `FormScreen` không chứa nhánh `if` cho từng loại sản phẩm. Quyết định Light hay Dark được thực hiện **một lần** tại điểm tạo `UiFactory`, sau đó cả ba sản phẩm được lấy qua cùng một interface factory.
+To select Light, run `java ProductFamilyMatrixDemo`. Notably, `FormScreen` contains no `if` branches per product type. The Light or Dark decision is made **once** where `UiFactory` is created, and then all three products are obtained through the same factory interface.
 
-## 5. Xử lý những ô trống và các trường hợp ma trận không đều
+## 5. Handling empty cells and uneven matrices
 
-Giả sử một tính năng mới cần `Tooltip`, nhưng hiện tại chỉ có `LightTooltip`:
+Suppose a new feature requires `Tooltip`, but currently only `LightTooltip` exists:
 
-| Loại sản phẩm ↓ / Họ → | Light | Dark |
+| Product Type ↓ / Family → | Light | Dark |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` |
 | `Checkbox` | `LightCheckbox` | `DarkCheckbox` |
-| `Tooltip` | `LightTooltip` | **Chưa hỗ trợ** |
+| `Tooltip` | `LightTooltip` | **Unsupported** |
 
-Ma trận giúp phát hiện ngay rằng **hợp đồng factory mới chưa thể được triển khai đầy đủ cho cả hai họ**. Cách xử lý phụ thuộc vào yêu cầu:
+The matrix immediately reveals that **the new factory contract cannot yet be fully implemented for both families**. How to handle this depends on the requirements:
 
-- Nếu mọi màn hình Light và Dark **đều phải có Tooltip**, cần triển khai `DarkTooltip` theo hợp đồng trước khi đưa `createTooltip()` vào `UiFactory` chung.
-- Nếu Tooltip là tính năng **chỉ tồn tại ở một nhóm màn hình**, cân nhắc đặt nó sau một interface năng lực riêng hoặc một factory khác có phạm vi nhỏ hơn.
-- Nếu Tooltip thực sự **không phụ thuộc chủ đề** và có thể dùng cùng cách trong mọi màn hình, không nhất thiết phải đưa nó vào `UiFactory`. Có thể inject riêng một dịch vụ hoặc đối tượng độc lập.
-- Nếu một tổ hợp là **không hợp lệ theo nghiệp vụ**, biểu diễn rõ giới hạn hỗ trợ ở tầng chọn tính năng/biến thể thay vì trả `null`, tự ý lấy sản phẩm của họ khác hoặc ném `UnsupportedOperationException` từ một phương thức mà client mặc định luôn dùng được.
+- If every Light and Dark screen **must have a Tooltip**, implement `DarkTooltip` according to the contract before adding `createTooltip()` to the shared `UiFactory`.
+- If Tooltip is a feature that **only exists on a subset of screens**, consider placing it behind a separate capability interface or another factory with a narrower scope.
+- If Tooltip is truly **theme-independent** and can behave the same across all screens, it does not need to go into `UiFactory`. An independent service or object can be injected separately.
+- If a combination is **invalid by business rules**, explicitly represent support limits at the feature/variant selection layer rather than returning `null`, borrowing a product from another family, or throwing `UnsupportedOperationException` from a method that clients assume always works.
 
-Một ô trống không luôn đồng nghĩa với việc phải tạo thêm lớp. Đôi khi nó cho thấy **ranh giới của abstract factory đang quá rộng** và các hàng không thực sự thuộc cùng một họ.
+An empty cell does not always mean you should create another class. Sometimes it indicates that **the abstract factory boundary is too broad** and the rows do not genuinely belong to the same family.
 
-## 6. Khi có nhiều trục biến thể, đừng vội nhân tất cả thành một ma trận lớn
+## 6. When multiple variant axes exist, do not rush to multiply everything into one huge matrix
 
-Giả sử ứng dụng có hai chủ đề (`Light`, `Dark`), hai ngôn ngữ (`vi`, `en`) và hai nền tảng (`Desktop`, `Mobile`). Nếu gộp tất cả vào một họ sản phẩm duy nhất, có thể xuất hiện **2 × 2 × 2 = 8** cột cấu hình. Khi số lựa chọn tăng, việc tạo một factory cho mọi tổ hợp sẽ phình nhanh.
+Suppose an application has two themes (`Light`, `Dark`), two languages (`vi`, `en`), and two platforms (`Desktop`, `Mobile`). Combining them all into a single product family could yield **2 × 2 × 2 = 8** configuration columns. As options grow, creating a factory for every combination explodes quickly.
 
-Hãy kiểm tra xem các trục có **thực sự cần thay đổi cùng nhau** hay không:
+Check whether the axes **genuinely need to vary together**:
 
-| Trục thay đổi | Tác động chính | Gợi ý phạm vi |
+| Axis of Change | Primary Impact | Suggested Scope |
 | --- | --- | --- |
-| Chủ đề Light/Dark | Màu sắc và trạng thái của Button, Dialog, Checkbox | `UiFactory` theo chủ đề |
-| Ngôn ngữ vi/en | Nội dung thông báo và bản dịch | Dịch vụ `Localization` độc lập nếu không ràng buộc cấu trúc UI |
-| Nền tảng Desktop/Mobile | Bố cục, tương tác, khả năng của thiết bị | Thành phần nền tảng hoặc factory riêng nếu cần cả một bộ sản phẩm đặc thù |
+| Light/Dark theme | Colors and states of Button, Dialog, Checkbox | Theme-based `UiFactory` |
+| vi/en language | Message copy and translations | Independent `Localization` service if not tied to UI structure |
+| Desktop/Mobile platform | Layout, interaction, device capabilities | Platform components or separate factory if an entire platform-specific suite is needed |
 
-**Chỉ tạo factory theo tổ hợp biến thể** khi các thành phần của tổ hợp đó thực sự có ràng buộc và phải được triển khai, kiểm thử, phát hành như một bộ. Nếu các trục độc lập, có thể kết hợp những abstraction nhỏ ở tầng composition. Cách này giữ ma trận phản ánh **quan hệ tương thích thật**, tránh tạo hàng loạt concrete factory chỉ để biểu diễn mọi hoán vị.
+**Create a factory per variant combination only** when the components of that combination are genuinely coupled and must be implemented, tested, and released as a unit. If the axes are independent, small abstractions can be composed at the composition layer. This keeps the matrix reflective of **real compatibility relationships**, avoiding a proliferation of concrete factories just to represent every permutation.
 
-## 7. Dùng ma trận để quyết định biên giới của Abstract Factory
+## 7. Using the matrix to decide Abstract Factory boundaries
 
-Không phải cứ có một bảng nhiều hàng và cột là nên sử dụng Abstract Factory. Trước khi chốt thiết kế, tự trả lời các câu hỏi sau:
+Having a table with many rows and columns does not automatically mean you should use Abstract Factory. Before locking down the design, ask yourself the following questions:
 
-| Câu hỏi kiểm tra | Tín hiệu nên gom vào một factory | Tín hiệu nên tách phạm vi |
+| Check Question | Signal to Group into One Factory | Signal to Split Scope |
 | --- | --- | --- |
-| Các loại sản phẩm có được **sử dụng hoặc phối hợp trong cùng một tác vụ** không? | Button, Dialog và Checkbox cùng tạo nên biểu mẫu | Analytics hoạt động độc lập với chủ đề UI |
-| Chúng có cùng **trục lựa chọn biến thể** không? | Cả ba đều đổi Light/Dark | Một loại đổi theo nhà cung cấp, loại khác đổi theo ngôn ngữ |
-| Có cần **chọn và thay cả bộ** không? | Đổi chủ đề màn hình phải đổi đồng bộ ba loại | Từng loại được lựa chọn độc lập mà không ảnh hưởng nhau |
-| Mỗi cột có **đủ triển khai hợp lệ** không? | Mọi phương thức factory đều tạo được sản phẩm tương thích | Một số biến thể thiếu sản phẩm bắt buộc |
-| Factory có **phạm vi sống và cấu hình rõ ràng** không? | Một màn hình dùng một cấu hình chủ đề | Factory toàn cục bị đổi cấu hình trong lúc nhiều màn hình đang dùng |
+| Are the product types **used or coordinated in the same task**? | Button, Dialog, and Checkbox together form a screen | Analytics operates independently of UI theme |
+| Do they share the **same variant selection axis**? | All three switch between Light/Dark | One type varies by provider, another by language |
+| Do you need to **select and swap the whole suite**? | Changing screen theme must switch all three types in sync | Each type is chosen independently without affecting others |
+| Does every column have **complete valid implementations**? | Every factory method produces a compatible product | Some variants lack required products |
+| Does the factory have a **clear lifecycle scope and configuration**? | One screen uses one theme configuration | A global factory has its config mutated while multiple screens use it |
 
-Ba kết luận thiết kế có thể rút ra từ ma trận:
+Three design conclusions can be drawn from the matrix:
 
-1. **Nhiều hàng, nhiều cột, cần thay đồng bộ:** Đây là ứng viên điển hình cho Abstract Factory.
-2. **Một hàng, nhiều cột:** Có thể phù hợp hơn với Factory Method hoặc factory đơn giản; chưa có nhu cầu quản lý cả họ sản phẩm.
-3. **Nhiều hàng nhưng biến thể độc lập hoặc không cần cộng tác:** Nên cân nhắc các factory nhỏ hoặc dependency injection riêng cho từng nhóm.
+1. **Multiple rows, multiple columns, must swap together:** A classic candidate for Abstract Factory.
+2. **One row, multiple columns:** May fit Factory Method or a simple factory better; there is no need to manage a family yet.
+3. **Multiple rows, but independent variants or no collaboration needed:** Consider smaller factories or separate dependency injection per group.
 
-## 8. Kiểm chứng ma trận sau khi triển khai
+## 8. Verifying the matrix after implementation
 
-Ma trận nên trở thành căn cứ cho các kiểm thử hợp đồng. Với mỗi **cột**, tạo tất cả sản phẩm và xác nhận chúng có cùng quy ước, đồng thời thử những luồng cộng tác thực tế. Với mỗi **hàng**, xác nhận các biến thể đều tuân thủ interface mà client sử dụng.
+The matrix should serve as the basis for contract tests. For each **column**, create all products and verify that they share the same conventions, while exercising realistic collaboration flows. For each **row**, verify that variants adhere to the interface the client uses.
 
-Đối với ví dụ Java trên, có thể thêm đoạn kiểm tra trong một phương thức chạy thử của `ProductFamilyMatrixDemo`:
+For the Java example above, you can add a check inside a test runner method of `ProductFamilyMatrixDemo`:
 
 ```java
 UiFactory[] factories = {
@@ -308,34 +308,34 @@ for (UiFactory factory : factories) {
 
     if (button.theme() != dialog.theme()
             || button.theme() != checkbox.theme()) {
-        throw new AssertionError("Một cột có sản phẩm khác họ");
+        throw new AssertionError("A column contains products from different families");
     }
 
-    dialog.open(button); // Kiểm tra một tương tác thực tế.
+    dialog.open(button); // Verify a real interaction.
 }
 ```
 
-Trong hệ thống thực, kiểm tra cùng `theme()` chỉ là ví dụ đơn giản. Hợp đồng tương thích có thể gồm phiên bản giao thức, cấu hình kết nối, ngữ nghĩa lỗi, vòng đời đối tượng hoặc quyền truy cập. **Abstract Factory định hướng cách tạo bộ sản phẩm nhất quán, nhưng không tự động chứng minh mọi cặp sản phẩm hoạt động đúng** nếu concrete factory hoặc hợp đồng của chúng bị triển khai sai.
+In a real system, checking the same `theme()` is only a simple example. Compatibility contracts may include protocol version, connection configuration, error semantics, object lifecycle, or access permissions. **Abstract Factory structures how consistent product suites are created, but it does not automatically prove every pair of products works properly** if concrete factories or their contracts are implemented incorrectly.
 
-Khi thêm một hàng mới vào abstract factory, hãy kiểm tra **mọi cột**; khi thêm một cột mới, hãy kiểm tra **mọi hàng**. Quy tắc này giúp phát hiện những thay đổi ảnh hưởng nhiều triển khai trước khi mã được đưa vào sử dụng.
+When adding a new row to the abstract factory, test **every column**; when adding a new column, test **every row**. This rule helps catch changes affecting multiple implementations before code reaches production.
 
-## 9. Bài tập thiết kế: ma trận tích hợp thanh toán
+## 9. Design exercise: payment integration matrix
 
-Một hệ thống thanh toán cần tạo yêu cầu **thu tiền** và **hoàn tiền** qua hai nhà cung cấp A và B. Hai thao tác phải sử dụng đúng định dạng giao dịch và mã tham chiếu của cùng nhà cung cấp.
+A payment system needs to create **charge** and **refund** requests across two providers, A and B. Both operations must use the transaction format and reference identifiers of the same provider.
 
-Hãy tự phác thảo ma trận:
+Sketch the matrix yourself:
 
-| Loại sản phẩm ↓ / Nhà cung cấp → | Provider A | Provider B |
+| Product Type ↓ / Provider → | Provider A | Provider B |
 | --- | --- | --- |
 | `ChargeService` | `AChargeService` | `BChargeService` |
 | `RefundService` | `ARefundService` | `BRefundService` |
 
-Từ đó hãy xác định `PaymentFactory` có hai phương thức `createChargeService()` và `createRefundService()`, cùng hai triển khai `ProviderAPaymentFactory` và `ProviderBPaymentFactory`. Chú ý rằng mỗi cột còn có thể cần chia sẻ **tài khoản merchant**, **môi trường sandbox/production** và **ngữ cảnh giao dịch**. Chỉ cùng tên nhà cung cấp chưa bảo đảm rằng hai đối tượng đang làm việc trên cùng một tài khoản hoặc môi trường.
+From this, define `PaymentFactory` with two methods `createChargeService()` and `createRefundService()`, along with two implementations `ProviderAPaymentFactory` and `ProviderBPaymentFactory`. Note that each column may also need to share a **merchant account**, **sandbox/production environment**, and **transaction context**. Simply having the same provider name does not guarantee that two objects are operating on the same account or environment.
 
-**Câu hỏi tự kiểm tra:** Nếu bổ sung `NotificationSender` gửi email sau thanh toán, có nên thêm `createNotificationSender()` vào `PaymentFactory` không? Thông thường không, nếu hệ thống gửi email như nhau bất kể nhà cung cấp thanh toán. Nó không cùng trục biến thể với các bộ xử lý thu và hoàn tiền; hãy giữ nó là dependency độc lập, trừ khi có yêu cầu thực sự buộc nó thay đổi theo từng provider.
+**Self-check question:** If you add a `NotificationSender` to email after payment, should you add `createNotificationSender()` to `PaymentFactory`? Usually not, if the system sends emails the same way regardless of payment provider. It does not share the same variant axis as the charge and refund processors; keep it as an independent dependency unless a real requirement forces it to vary per provider.
 
-## Tổng kết
+## Summary
 
-Để xác định phạm vi Abstract Factory, hãy bắt đầu từ **những sản phẩm cần cộng tác**, đặt chúng thành **các hàng**, xác định **trục biến thể dùng chung** làm **các cột**, rồi kiểm tra từng ô về khả năng triển khai và tính tương thích. Một abstract factory có phương thức tương ứng với các hàng; mỗi concrete factory chịu trách nhiệm cung cấp **một cột hoàn chỉnh**.
+To define the scope of an Abstract Factory, start from **the products that need to collaborate**, place them as **rows**, identify the **shared variant axis** as **columns**, and inspect each cell for feasibility and compatibility. An abstract factory has methods corresponding to the rows; each concrete factory is responsible for providing **one complete column**.
 
-Ma trận là công cụ thiết kế ranh giới: nó cho biết sản phẩm nào nên đi cùng nhau, sản phẩm nào độc lập, biến thể nào còn thiếu và factory nên được chọn tại phạm vi nào. Khi ranh giới đúng, client có thể chuyển giữa các họ bằng cách thay factory mà không phải tự phối hợp từng lớp triển khai cụ thể.
+The matrix is a boundary-design tool: it reveals which products belong together, which are independent, which variants are missing, and at what scope the factory should be selected. When boundaries are right, clients can switch between families by swapping the factory without manually coordinating concrete implementation classes.

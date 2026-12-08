@@ -1,61 +1,61 @@
-# Giới hạn truy cập và xung đột tên khi bổ sung thành phần trong Aspect/AOP
+# Access Limits and Name Collisions When Adding Members in Aspect/AOP
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), một số cơ chế ngoài advice trước/sau/quanh còn hỗ trợ **thay đổi cấu trúc kiểu** (*structural crosscutting*): bổ sung phương thức, trường dữ liệu, constructor, giao diện triển khai hoặc quan hệ kế thừa cho những lớp đã tồn tại. Trong các mô hình như AspectJ, khả năng này thường được mô tả bằng **inter-type declarations (ITD)** hoặc *introductions*. Một hướng khác là **mixin qua adapter/proxy**, chỉ đưa thêm khả năng khi đi qua đối tượng thích nghi, không nhất thiết sửa cấu trúc lớp đích.
+In Aspect-Oriented Programming (**AOP**), beyond before/after/around advice, some mechanisms also support **changing type structure** (*structural crosscutting*): adding methods, data fields, constructors, implemented interfaces, or inheritance relationships to existing classes. In models such as AspectJ, this capability is commonly described using **inter-type declarations (ITD)** or *introductions*. Another approach is **mixin via adapter/proxy**, which only exposes added capabilities when going through an adapting object, without necessarily modifying the target class's structure.
 
-Khả năng “bổ sung thành phần” rất mạnh, nhưng có những câu hỏi quan trọng:
+The ability to "add members" is powerful, but raises important questions:
 
-1. Thành phần mới có **quyền truy cập** tới dữ liệu `private`, `protected`, package-private và public của lớp đích hay không?
-2. Nếu lớp đã có phương thức/trường **cùng tên** hoặc nhiều aspect cùng bổ sung một thành phần, ai sở hữu tên đó?
-3. Thêm một interface có method trùng chữ ký hoặc nhiều `default` methods thì compiler/weaver giải quyết thế nào?
-4. Nếu class dùng generics, overload, inheritance, static members hoặc final modifiers, có lỗi **signature clash**, erasure hay thay nghĩa dispatch không?
-5. Nếu lớp ở một module/package/class loader khác, cơ chế AOP có thật sự được phép **weave hoặc tiếp cận** thành phần cần dùng không?
-6. Nếu không thể bổ sung an toàn, nên đổi tên, dùng interface hợp đồng, adapter, composition hay bỏ việc can thiệp cấu trúc?
+1. Does the new member have **access permissions** to `private`, `protected`, package-private, and `public` data of the target class?
+2. If the class already has a method/field **with the same name**, or multiple aspects add the same member, who owns that name?
+3. If an added interface has a method with a matching signature or multiple `default` methods, how do the compiler/weaver resolve it?
+4. If the class uses generics, overloading, inheritance, static members, or final modifiers, are there **signature clash**, erasure, or dispatch-meaning changes?
+5. If the class is in another module/package/class loader, is the AOP mechanism actually permitted to **weave or access** the needed member?
+6. If it cannot be added safely, should you rename, use a contract interface, adapter, composition, or drop structural intervention?
 
-**Nguyên tắc cốt lõi:** AOP không tự cấp “quyền truy cập mọi thứ” và cũng không bảo đảm hai khai báo trùng nhau được kết hợp theo thứ tự ưu tiên một cách an toàn. **Luật của Java, của bytecode, của ngôn ngữ AOP và của cơ chế weaver/proxy phải được xem riêng.**
+**Core principle:** AOP does not automatically grant "access to everything," nor does it guarantee two colliding declarations will be safely combined in priority order. **The rules of Java, of bytecode, of the AOP language, and of the weaver/proxy mechanism must each be examined separately.**
 
-Bài này nói về **Aspect/AOP nói chung, từ cơ bản tới nâng cao**, không gắn với một framework ứng dụng cụ thể. Những đoạn có cú pháp AspectJ được đánh dấu là **minh họa cho ngôn ngữ hỗ trợ ITD**, không phải cú pháp Java thông thường. Chương trình Java 17 chạy được ở phần thực hành minh họa **interface mixin qua proxy và xung đột phương thức**, đồng thời nêu rõ những điều mà proxy *không* thực hiện được.
+This lesson discusses **general Aspect/AOP, from fundamentals to advanced topics**, without tying itself to a specific application framework. Snippets with AspectJ syntax are marked as **illustrative of a language supporting ITD**, not ordinary Java syntax. The runnable Java 17 program in the practice section illustrates **interface mixin via proxy and method collisions**, while clearly stating what a proxy does *not* do.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thay đổi cấu trúc lớp bằng **inter-type declaration** với **advice** và với mixin qua **adapter/proxy**.
-- Hiểu các mức visibility của Java: `public`, `protected`, **package-private**, `private`; tránh diễn giải quyền của ITD theo trực giác đơn giản.
-- Nhận diện xung đột **cùng tên, cùng chữ ký, cùng field, overload, inheritance, default interface methods và generic erasure**.
-- Nêu được vì sao **field hiding** không giống method overriding, và vì sao một member mới không tự thay thế member cũ.
-- Kiểm tra `final`, `static`, bridge methods, constructor và những ràng buộc từ class/interface contract.
-- Hiểu giới hạn của **JPMS module**, **reflection**, **class-loader identity**, phạm vi weaving và chế độ proxy.
-- Thiết kế bổ sung thành phần có **tên ổn định, ownership rõ ràng và khả năng tương thích** với phiên bản thư viện thay đổi.
-- Chạy ví dụ Java 17 có `default` method conflict, interface adapter qua JDK proxy và hai giao diện trùng chữ ký.
-- Lập ma trận test để phát hiện xung đột tại **compile time, weaving time, class loading time và runtime**.
+- Distinguish modifying class structure via **inter-type declaration** from **advice** and from mixins via **adapter/proxy**.
+- Understand Java's visibility levels: `public`, `protected`, **package-private**, `private`; avoid interpreting ITD permissions by naive intuition.
+- Identify **same-name, same-signature, same-field, overload, inheritance, interface default method, and generic erasure** collisions.
+- Explain why **field hiding** is not method overriding, and why a new member does not automatically replace an old member.
+- Check `final`, `static`, bridge methods, constructors, and constraints from class/interface contracts.
+- Understand limitations of **JPMS modules**, **reflection**, **class-loader identity**, weaving scope, and proxy modes.
+- Design member additions with **stable names, clear ownership, and compatibility** as library versions evolve.
+- Run a Java 17 example featuring a `default` method conflict, an interface adapter via JDK proxy, and two interfaces with colliding signatures.
+- Build a test matrix to catch conflicts at **compile time, weaving time, class loading time, and runtime**.
 
-## 2. Nhắc lại: thay đổi hành vi khác thay đổi cấu trúc
+## 2. Recap: changing behavior differs from changing structure
 
-Trong AOP, hai nhóm chức năng dễ bị trộn lẫn:
+In AOP, two categories of functionality are easily mixed up:
 
-| Nhóm | Tác động điển hình | Ví dụ |
+| Category | Typical impact | Example |
 | --- | --- | --- |
-| **Behavioral crosscutting** | Chọn join point rồi chạy advice | Trước khi gọi `pay()` thì kiểm tra quyền |
-| **Structural crosscutting** | Bổ sung thành viên hoặc quan hệ kiểu nếu ngôn ngữ/công cụ hỗ trợ | Thêm `traceId()` cho `Order` |
-| **Adapter/mixin proxy** | Đối tượng bọc biểu lộ thêm một interface hoặc hành vi | Proxy vừa là `OrderView` vừa là `Auditable` |
-| **Composition thông thường** | Một object dùng object khác qua field/interface | `OrderAuditAdapter` chứa `Order` |
-| **Inheritance thông thường** | Thay đổi hoặc mở rộng lớp con theo Java | `AuditedOrder extends Order` nếu được phép |
+| **Behavioral crosscutting** | Selects join points and runs advice | Checking permissions before calling `pay()` |
+| **Structural crosscutting** | Adds members or type relationships if language/tool supports it | Adding `traceId()` to `Order` |
+| **Adapter/mixin proxy** | Wrapper object exposes an additional interface or behavior | Proxy is both `OrderView` and `Auditable` |
+| **Ordinary composition** | One object uses another object via field/interface | `OrderAuditAdapter` holds `Order` |
+| **Ordinary inheritance** | Subclassing or extending per Java rules | `AuditedOrder extends Order` if permitted |
 
-**Advice** không đồng nghĩa class thực sự có thêm method. Một around advice có thể thay hành vi khi gọi `save()`, nhưng không khiến compiler Java cho phép gọi `order.traceId()` nếu type của `order` không khai báo phương thức đó và chưa có cơ chế introduction hợp lệ.
+**Advice** does not mean the class actually gained a method. An around advice can alter behavior when calling `save()`, but does not allow the Java compiler to accept `order.traceId()` if `order`'s type does not declare that method and no valid introduction mechanism exists.
 
-**Proxy adapter** khác ITD thật: đối tượng proxy có thể triển khai interface mới, nhưng **target gốc** không vì thế được bổ sung field/method vào class file. Nếu một người giữ tham chiếu gốc, họ vẫn thấy API cũ. Nếu weaver sửa cấu trúc kiểu theo hợp đồng của ngôn ngữ AOP, API của artifact được weave có thể khác API trước weaving.
+A **proxy adapter** differs from true ITD: the proxy object can implement a new interface, yet **the original target** does not thereby gain fields/methods in its class file. Anyone holding the original reference still sees the old API. If a weaver modifies type structure per the AOP language's contract, the woven artifact's API can differ from the pre-weaving API.
 
-### 2.1. Ba cấp tác động cần kiểm chứng
+### 2.1. Three levels of impact to verify
 
-- **Source-level visibility:** compiler đang biên dịch trên những khai báo nào, classpath/modulepath nào?
-- **Bytecode/runtime structure:** class file nạp thực tế có field/method/interface mới không?
-- **Call-site behavior:** caller có gọi qua proxy, adapter hay woven class mà mong đợi không?
+- **Source-level visibility:** which declarations and classpath/modulepath is the compiler compiling against?
+- **Bytecode/runtime structure:** does the actually loaded class file have the new field/method/interface?
+- **Call-site behavior:** are callers invoking through the expected proxy, adapter, or woven class?
 
-Một chương trình thành công khi dùng IDE plugin đặc biệt không bảo đảm chương trình **biên dịch bằng javac đơn thuần**, hay bản triển khai cuối cùng đã chứa những introduction.
+A program succeeding with a special IDE plugin does not guarantee it **compiles with plain `javac`**, or that the final deployment artifact contains the introductions.
 
-## 3. Inter-type declarations và mixin thực chất làm gì?
+## 3. What do inter-type declarations and mixins actually do?
 
-Một ngôn ngữ AOP hỗ trợ ITD có thể cho phép khai báo bên ngoài class đích rằng class ấy có thêm thành viên hoặc quan hệ kiểu. Mô hình ý tưởng:
+An AOP language supporting ITD can allow declaring outside a target class that the class has additional members or type relationships. Conceptual model:
 
 ```text
 Original class:
@@ -70,9 +70,9 @@ Woven result (conceptually):
   Order is assignable to Auditable
 ```
 
-Đây là sơ đồ khái niệm. Cách tạo bytecode, quyền truy cập, tên bridge/synthetic method và thời điểm weave phụ thuộc công cụ.
+This is a conceptual diagram. How bytecode is generated, access permissions, bridge/synthetic method names, and weaving time depend on the tool.
 
-Nếu thay bằng một proxy:
+If replaced with a proxy:
 
 ```text
 Order target { id(), total() }
@@ -84,30 +84,30 @@ Adapter/Proxy implements OrderView, Auditable
        +--> implements auditTag() itself
 ```
 
-Target `Order` không nhất thiết implements `Auditable`. **Chỉ proxy** có thể mang interface mới; `order instanceof Auditable` vẫn có thể false trong khi `proxy instanceof Auditable` là true.
+Target `Order` does not necessarily implement `Auditable`. **Only the proxy** may carry the new interface; `order instanceof Auditable` can remain false while `proxy instanceof Auditable` is true.
 
-### 3.1. Không phải mọi bộ AOP cho phép structural introduction
+### 3.1. Not every AOP suite permits structural introduction
 
-Một số công cụ chỉ hỗ trợ **method execution interception** hoặc một tập join point giới hạn; không thể thêm field, constructor hay sửa class hierarchy. Có công cụ cho phép **declare parents**, có công cụ chỉ cho phép **thêm interface qua proxy**, và cũng có công cụ không hỗ trợ gì ngoài advice.
+Some tools only support **method execution interception** or a limited set of join points; they cannot add fields, constructors, or modify the class hierarchy. Some tools allow **`declare parents`**, some only allow **adding interfaces via proxy**, and some support nothing beyond advice.
 
-Trước khi thiết kế, phải tra cứu khả năng thực tế: **ngôn ngữ AOP**, thời điểm weaving, loại class đích, bytecode format, phiên bản JDK, giới hạn loader/module và những thành phần được weave.
+Before designing, verify actual capabilities: **AOP language**, weaving time, target class kind, bytecode format, JDK version, loader/module restrictions, and which components are woven.
 
-## 4. Giới hạn truy cập trong Java
+## 4. Access limits in Java
 
-Bốn mức kiểm soát truy cập cho members thường gặp:
+Four common member access control levels:
 
-| Modifier | Cùng class khai báo | Cùng package | Lớp con khác package | Code khác package không kế thừa |
+| Modifier | Same declaring class | Same package | Subclass in different package | Non-inheriting code in different package |
 | --- | --- | --- | --- | --- |
-| `public` | Có | Có | Có | Có, nếu class/package/module cũng cho truy cập |
-| `protected` | Có | Có | Có theo các quy tắc subclass và qualifier của Java | Không |
-| Không ghi modifier (**package-private**) | Có | Có theo runtime/compiler package phù hợp | Không chỉ vì là subclass khác package | Không |
-| `private` | Có trong phạm vi quyền private/nestmate theo Java | Không chỉ vì cùng package | Không chỉ vì kế thừa | Không |
+| `public` | Yes | Yes | Yes | Yes, if class/package/module also grants access |
+| `protected` | Yes | Yes | Yes per Java subclass and qualifier rules | No |
+| No modifier (**package-private**) | Yes | Yes per matching runtime/compiler package | Not merely because it is a different-package subclass | No |
+| `private` | Yes within private/nestmate rules in Java | Not merely because same package | Not merely because of inheritance | No |
 
-Đây là **tóm lược**: member public trong một class không thể truy cập từ chỗ mà **class khai báo không accessible**, và module mạnh có thể giới hạn việc liên kết class/package qua biên module. Với `protected` ở khác package, Java còn quy định **kiểu của expression dùng làm receiver** đối với instance members; không thể tóm thành “subclass ở đâu cũng gọi trên mọi instance”.
+This is a **summary**: a `public` member in a class cannot be accessed where **the declaring class is inaccessible**, and strong modules can restrict linking classes/packages across module boundaries. For `protected` in another package, Java also regulates **the type of expression used as the receiver** for instance members; it cannot be simplified to "subclasses anywhere can call it on any instance."
 
-### 4.1. `private` không biến thành public vì có aspect
+### 4.1. `private` does not become public because of an aspect
 
-Nếu một lớp có:
+If a class has:
 
 ```java
 public class Account {
@@ -116,27 +116,27 @@ public class Account {
 }
 ```
 
-Một phần code ngoài lớp **không tự được phép** đọc `balance` chỉ vì nó nằm trong một aspect. Một ngôn ngữ AOP có **cơ chế được cấp quyền đặc biệt**, hoặc weaver có thể chèn những phương thức truy cập, có thể cung cấp khả năng riêng — nhưng đó là **hợp đồng mở rộng của ngôn ngữ/công cụ**, không phải luật của Java thông thường.
+External code **does not automatically gain permission** to read `balance` just because it resides in an aspect. An AOP language with **special privileged mechanisms**, or a weaver able to insert accessor methods, may offer specific capabilities — yet that is an **extension contract of the language/tool**, not standard Java rules.
 
-Ở mức thiết kế, ưu tiên **public hoặc package-facing API ổn định** phù hợp quyền hạn. Không đưa ITD vào chỉ để phá encapsulation của một lớp không sở hữu, nhất là khi chứa thông tin nhạy cảm.
+At the design level, prefer **stable public or package-facing APIs** aligned with permissions. Do not bring in ITD just to break encapsulation of a class you do not own, especially when it holds sensitive data.
 
-### 4.2. `protected` có quy tắc receiver
+### 4.2. `protected` has receiver rules
 
-Giả sử subclass ở package khác thừa hưởng method protected. Quyền truy cập có thể hợp lệ với `this` hoặc một receiver có kiểu subclass phù hợp, nhưng không mặc định hợp lệ với một biểu thức có kiểu base tùy ý. Code aspect/ITD có thể được biên dịch trong ngữ cảnh khác ngữ cảnh của subclass, nên không được suy quá mức từ tên modifier.
+Suppose a subclass in another package inherits a protected method. Access can be valid on `this` or a receiver of an appropriate subclass type, but is not automatically valid on an expression of an arbitrary base type. Aspect/ITD code may be compiled in a context different from the subclass's context, so do not over-infer from the modifier name.
 
-### 4.3. Package-private phụ thuộc ranh giới package/module và loader
+### 4.3. Package-private depends on package/module and loader boundaries
 
-Hai lớp có tên package chữ giống nhau không chắc có quyền package-private với nhau trong runtime nếu được nạp dưới **những class loader khác nhau**. Trên JVM, runtime package identity liên quan tới **tên package và defining class loader**, còn JPMS bổ sung những quy tắc về named modules và đóng gói.
+Two classes with identical literal package names are not guaranteed to have package-private access to each other at runtime if loaded under **different class loaders**. On the JVM, runtime package identity involves **package name and defining class loader**, and JPMS adds rules regarding named modules and encapsulation.
 
-Vì vậy một introduction/proxy vào lớp ở loader khác có thể thất bại do **inaccessible type**, kiểm tra liên kết hoặc quy tắc module, dù người viết thấy package name giống nhau.
+Hence, an introduction/proxy on a class in another loader can fail due to **inaccessible type**, linkage checks, or module rules, even when the author sees identical package names.
 
-### 4.4. Visibility của thành phần *được bổ sung*
+### 4.4. Visibility of *added* members
 
-Một ITD tạo method `public` có ý nghĩa API công khai của artifact đã weave, còn method `private`/package-private có phạm vi sử dụng hẹp theo semantics công cụ. Không mặc định một member private được “thêm vào target” sẽ dùng đúng những luật lexical của mã khai báo trực tiếp trong target; các compiler AOP có thể áp những quy tắc riêng về **ai sở hữu, ai thấy và body được biên dịch trong ngữ cảnh nào**.
+An ITD creating a `public` method carries public API significance on the woven artifact, while a `private`/package-private method has narrow usage scope per tool semantics. Do not assume a private member "added to the target" follows the exact lexical rules of code declared directly inside the target; AOP compilers can enforce distinct rules on **who owns, who sees, and in what context the body is compiled**.
 
-## 5. `public` của interface là một hợp đồng không thể hạ cấp
+## 5. Interface `public` is an un-downgradable contract
 
-Method abstract của interface trong Java thường là **public**. Nếu lớp hoặc ITD được dùng để đáp ứng interface:
+Abstract methods of a Java interface are normally **public**. If a class or ITD is used to satisfy an interface:
 
 ```java
 interface Identifiable {
@@ -144,54 +144,54 @@ interface Identifiable {
 }
 ```
 
-thì implementation tương ứng phải accessible công khai theo hợp đồng interface. Không thể triển khai bằng `private String id()` hay package-private method rồi kỳ vọng compiler coi đó là một implementation hợp lệ.
+then the corresponding implementation must be publicly accessible per the interface contract. You cannot implement it with a `private String id()` or package-private method and expect the compiler to accept it as a valid implementation.
 
-Một lỗi hay gặp là code của class đã có `String id()` package-private, sau đó aspect “giới thiệu” `implements Identifiable`. Có một method **trùng tên và tham số** nhưng thiếu visibility không làm interface tự được thực hiện hợp lệ. Phải có một implementation đúng signature/access, theo khả năng mà công nghệ cho phép.
+A common mistake is when a class already has a package-private `String id()`, and then an aspect "introduces" `implements Identifiable`. Having a method **with matching name and parameters** but lacking visibility does not automatically fulfill the interface validly. There must be an implementation with the proper signature/access, per what the technology allows.
 
-## 6. Xung đột tên: phân loại chính xác
+## 6. Name collisions: classifying accurately
 
-Tên giống nhau chưa đủ kết luận lỗi. Cần xem:
+Having the same name is not enough to conclude an error. Check:
 
-1. Thành phần là **field, method, constructor, nested type hay interface**?
-2. Cùng tên trong **cùng lớp** hay được thừa hưởng từ superclass/interface?
-3. Với method: cùng **parameter types** sau erasure không, return types có tương thích không?
-4. Thành phần **instance** hay **static**?
-5. Accessibility và override/hide có hợp lệ không?
-6. Member đã có trong class gốc hay do **nhiều aspect khác nhau** giới thiệu?
-7. Việc biên dịch/weaving có tạo **synthetic hoặc bridge methods** không?
-8. Có nhiều **default methods** với cùng chữ ký không?
-9. Có artifact/thư viện phiên bản mới thêm member trùng với introduction cũ không?
+1. Is the member a **field, method, constructor, nested type, or interface**?
+2. Same name in the **same class** or inherited from a superclass/interface?
+3. For methods: same **parameter types** after erasure, and are return types compatible?
+4. Is the member **instance** or **static**?
+5. Are accessibility and overriding/hiding valid?
+6. Was the member already in the original class or introduced by **multiple different aspects**?
+7. Does compilation/weaving generate **synthetic or bridge methods**?
+8. Are there multiple **`default` methods** with the same signature?
+9. Did a newer library/artifact version add a member colliding with an old introduction?
 
-| Tình huống | Rủi ro | Hướng xử lý |
+| Situation | Risk | Direction to handle |
 | --- | --- | --- |
-| Hai ITD cùng bổ sung `auditTag()` vào một target | Tranh chấp cùng signature | Chọn một owner, đổi API, bỏ một introduction |
-| Class gốc đã có `auditTag()` | Thay đổi/đè/hide không như dự kiến hoặc bị từ chối | Tôn trọng thành phần gốc và kiểm tra luật precedence/collision |
-| ITD thêm `id(String)`, lớp có `id()` | Có thể chỉ là overload hợp lệ | Đánh giá ambiguity và binary compatibility |
-| Hai method khác generic type argument nhưng cùng erasure | Name clash | Đổi tên/thiết kế type-safe API khác |
-| Two interfaces có `default label()` | Không có default duy nhất | Class phải resolve rõ theo luật Java |
-| Field cùng tên ở lớp cha/con | Field hiding, không dynamic dispatch | Dùng accessor có hợp đồng thay vì dựa field name |
-| Một interface cần method public, class chỉ có method package-private | Không đáp ứng contract | Bổ sung public implementation hợp lệ |
-| Static và instance method cùng signature | Không thể xem static hiding như instance overriding | Đổi thiết kế/tên |
-| `final` method bị cố override | Không hợp lệ | Chuyển sang composition hoặc API khác |
-| Proxy thêm interface duplicate signature | Handler có thể không phân biệt view bằng Method | Thiết lập một behavior thống nhất |
+| Two ITDs both add `auditTag()` to one target | Contention over the same signature | Pick one owner, change API, drop one introduction |
+| Original class already has `auditTag()` | Unexpected change/override/hiding or rejection | Respect original member and check precedence/collision rules |
+| ITD adds `id(String)`, class has `id()` | May simply be a valid overload | Evaluate ambiguity and binary compatibility |
+| Two methods differ only in generic type arguments, same erasure | Name clash | Rename/design a different type-safe API |
+| Two interfaces have `default label()` | No unique default | Class must explicitly resolve per Java rules |
+| Same-named field in parent/child class | Field hiding, no dynamic dispatch | Use contracted accessors instead of relying on field names |
+| Interface needs public method, class only has package-private method | Contract not satisfied | Add a valid public implementation |
+| Static and instance methods with same signature | Static hiding cannot be treated as instance overriding | Change design/names |
+| Attempt to override a `final` method | Invalid | Switch to composition or a different API |
+| Proxy adds interface with duplicate signature | Handler cannot distinguish views by `Method` | Establish a unified behavior |
 
-**Cấu hình thứ tự aspect không phải cách “giải quyết” mọi trùng member.** Thứ tự advice/precedence về hành vi **khác** quy tắc xung đột declarations ở type system.
+**Configuring aspect ordering is not a way to "resolve" all member duplicates.** Behavioral advice ordering/precedence **differs** from declaration collision rules in the type system.
 
-## 7. Method signature, overload và xung đột do erasure
+## 7. Method signatures, overloading, and erasure collisions
 
-Trong Java, hai method có thể overload hợp lệ khi **danh sách kiểu tham số** khác nhau. Nhưng chỉ khác **return type** thì không tạo overload hợp lệ:
+In Java, two methods can validly overload when their **parameter type lists** differ. However, differing only in **return type** does not create a valid overload:
 
 ```java
-// CỐ Ý KHÔNG BIÊN DỊCH: không được overload chỉ theo return type.
+// INTENTIONALLY DOES NOT COMPILE: cannot overload solely by return type.
 int size() { return 1; }
 String size() { return "one"; }
 ```
 
-Đây là hai phương thức giả định đặt trong cùng lớp. Một ITD thêm method cùng tên/tham số nhưng return type khác vào class đã có member cũng có thể không hợp lệ hoặc tạo collision theo quy tắc công cụ; không được mặc định “compiler chọn theo ngữ cảnh trả về”.
+These are two hypothetical methods placed in the same class. An ITD adding a method with the same name/parameters but a different return type to a class that already has that member can also be invalid or cause a collision per tool rules; never assume "the compiler chooses from the return context."
 
-### 7.1. Generic erasure gây name clash
+### 7.1. Generic erasure causes name clashes
 
-Đoạn dưới đây **cố ý không biên dịch**:
+The snippet below **intentionally does not compile**:
 
 ```java
 import java.util.List;
@@ -202,11 +202,11 @@ class ErasureClash {
 }
 ```
 
-Sau *type erasure*, cả hai có parameter type `List`, nên không thể tạo hai overload chỉ dựa vào type argument `String` và `Integer`. Nếu một aspect thêm method `inspect(List<Integer>)` vào một class đã có `inspect(List<String>)`, cần tính cả **erasure và các phương thức bridge/synthetic có thể được sinh**, không chỉ nhìn source generic signature.
+After *type erasure*, both have parameter type `List`, so two overloads cannot be created solely from type arguments `String` and `Integer`. If an aspect adds `inspect(List<Integer>)` to a class that already has `inspect(List<String>)`, account for **erasure and any bridge/synthetic methods that may be generated**, not just the source generic signature.
 
-### 7.2. Covariant return và override
+### 7.2. Covariant returns and overriding
 
-Một override có thể thu hẹp **reference return type** theo luật covariant return:
+An override can narrow the **reference return type** per covariant return rules:
 
 ```java
 class Base {
@@ -217,15 +217,15 @@ class Child extends Base {
 }
 ```
 
-Đây là snippet Java minh họa. Không được thay đổi return type tùy ý: ví dụ `String` không phải subtype của `Number`. Khi compiler tạo **bridge method**, bytecode có thể có member bổ sung để giữ compatibility. Một weaver/ITD phải xử lý xung đột ở cấp bytecode và type system, không chỉ ở hình thức chữ ký nguồn.
+This is an illustrative Java snippet. Return types cannot be changed arbitrarily: for instance, `String` is not a subtype of `Number`. When the compiler generates a **bridge method**, bytecode can contain an extra member to preserve compatibility. A weaver/ITD must handle conflicts at the bytecode and type-system levels, not merely at the surface source signature.
 
-### 7.3. Varargs và arrays
+### 7.3. Varargs and arrays
 
-Trong Java, `String...` là cú pháp khai báo tham số varargs dựa trên `String[]`. Nếu method đã có `log(String[])`, không thể giới thiệu một method `log(String...)` vào cùng class rồi coi đó là một overload khác. Nhiều biểu diễn nhìn khác nhau ở source vẫn có **cùng descriptor**.
+In Java, `String...` is varargs parameter syntax backed by `String[]`. If a method `log(String[])` already exists, you cannot introduce a method `log(String...)` into the same class and treat it as a distinct overload. Representations that look different in source still share the **same descriptor**.
 
-## 8. Field hiding không phải method overriding
+## 8. Field hiding is not method overriding
 
-Field resolution trong Java khác virtual method dispatch. Ví dụ:
+Field resolution in Java differs from virtual method dispatch. Example:
 
 ```java
 class Parent {
@@ -238,27 +238,27 @@ class Child extends Parent {
 }
 ```
 
-Đây là snippet minh họa. Nếu `Parent p = new Child()`, biểu thức `p.label` tham chiếu field của `Parent` theo **kiểu compile-time của expression**, còn `p.label()` gọi method override của `Child` bằng dispatch động.
+This is an illustrative snippet. If `Parent p = new Child()`, the expression `p.label` references `Parent`'s field according to the **compile-time type of the expression**, whereas `p.label()` calls `Child`'s overridden method via dynamic dispatch.
 
-Do đó, khi ITD thêm **field cùng tên với field được thừa hưởng**, không nên coi nó như “override state”. Nó có thể **hide** một field và tạo hai vùng dữ liệu khác nhau trên một object. Điều này dễ làm advice đọc một giá trị trong khi code nghiệp vụ đọc giá trị khác.
+Therefore, when ITD adds a **field with the same name as an inherited field**, do not treat it as "state overriding." It can **hide** a field and create two separate storage locations on one object. That easily leads to advice reading one value while business code reads another.
 
-### 8.1. Tên field và method có thể trùng
+### 8.1. Field and method names can coincide
 
-Java cho phép field và method có cùng tên trong một class ở những dạng hợp lệ, vì ngữ cảnh cú pháp truy cập khác nhau (`obj.value` và `obj.value()`). Nhưng điều đó **không có nghĩa thiết kế API dễ hiểu**; một ITD thêm method trùng tên field có thể làm người đọc khó xác định mục đích.
+Java allows a field and a method to share the same name in a class in valid forms, because access syntax contexts differ (`obj.value` vs `obj.value()`). However, that **does not make the API design easy to understand**; an ITD adding a method with the same name as a field can confuse readers about intent.
 
-Tên bổ sung nên mô tả **hợp đồng** và tránh những thành phần có sẵn, không tận dụng mọi khe hở pháp lý của cú pháp.
+Added names should describe the **contract** and avoid existing members rather than exploiting every legal loophole of syntax.
 
-### 8.2. Static hiding và giới hạn của `final`
+### 8.2. Static hiding and `final` restrictions
 
-Một static method không được override theo nghĩa dispatch động của instance method; nó có cơ chế **hiding** riêng. Một method `final` không được override trong Java thông thường. Một class `final` không được subclass, dù một adapter hoặc proxy giao diện có thể được xây bên cạnh nó.
+A static method is not overridden in the dynamic-dispatch sense of instance methods; it has its own **hiding** mechanism. A `final` method cannot be overridden in standard Java. A `final` class cannot be subclassed, though an adapter or interface proxy can be built alongside it.
 
-Với ITD/weaving, khả năng thay đổi cấu trúc hoặc thêm method mới cho class final **phụ thuộc công cụ**; không từ đó suy ra được phép override method final hoặc vi phạm ràng buộc bytecode. Khi gặp final/binary library, luôn xác minh khả năng hỗ trợ thay vì phỏng đoán.
+With ITD/weaving, the ability to modify structure or add new methods to a final class **depends on the tool**; do not infer from that permission to override final methods or violate bytecode constraints. When dealing with final/binary libraries, always verify tool support rather than guessing.
 
-## 9. Nhiều interface và `default` method collision
+## 9. Multiple interfaces and `default` method collisions
 
-Java cho phép interface khai báo `default` methods. Nếu một class triển khai **hai interface độc lập có cùng default signature**, Java không thể chọn ngầm một nhánh. Class cần cung cấp override giải quyết.
+Java allows interfaces to declare `default` methods. If a class implements **two independent interfaces with the same default signature**, Java cannot silently pick one branch. The class must supply a resolving override.
 
-Ví dụ:
+Example:
 
 ```java
 interface Left {
@@ -274,26 +274,26 @@ final class Combined implements Left, Right {
 }
 ```
 
-Đoạn này có thể biên dịch khi đặt trong đúng file/class hoặc các top-level package-private classes hợp lệ. Phương thức override biểu thị quyết định **tường minh của chủ class**. Một introduction làm class implements thêm interface có default method có thể khiến **xung đột mới** xuất hiện, dù class không đổi source.
+This snippet can compile when placed inside the right file/class or valid top-level package-private classes. The overridden method expresses the **class owner's explicit decision**. An introduction making a class implement an extra interface with a default method can cause **new collisions** to appear, even if the class source did not change.
 
-### 9.1. Quy tắc cần nhớ
+### 9.1. Rules to remember
 
-- **Class method hợp lệ** thường có ưu tiên hơn interface default tương ứng theo luật Java.
-- Hai default từ những interface không có quan hệ ưu tiên có thể bắt buộc class resolve bằng override.
-- Một abstract method của interface khác có thể ảnh hưởng quy tắc kế thừa và lỗi compile nếu class chưa đáp ứng hợp đồng.
-- Khi introduction thêm nhiều interface, phải kiểm tra **toàn bộ tập members được kế thừa**, không chỉ những method của interface mới được thêm.
-- Nếu interface thay đổi từ phiên bản thư viện A sang B và bổ sung default method mới, source trước đây hợp lệ có thể gặp conflict hoặc thay đổi dispatch khi rebuild.
+- A **valid class method** normally takes precedence over a corresponding interface default per Java rules.
+- Two defaults from interfaces with no priority relationship can force the class to resolve via an override.
+- An abstract method from another interface can affect inheritance rules and cause compile errors if the class does not yet satisfy the contract.
+- When an introduction adds multiple interfaces, check the **entire inherited member set**, not just the methods of the newly added interface.
+- If an interface evolves from library version A to B and adds a new default method, previously valid source may encounter conflicts or changed dispatch on rebuild.
 
-Không giải quyết default collision chỉ bằng “aspect nào chạy trước”, vì đây là vấn đề **type/interface contract**, không phải thứ tự chạy advice.
+Do not try to solve default collisions merely by "which aspect runs first," because this is a **type/interface contract** issue, not advice execution order.
 
-## 10. Cú pháp structural introduction đặc thù của AspectJ
+## 10. AspectJ-specific structural introduction syntax
 
-Ví dụ chỉ minh họa **cú pháp AspectJ**, không phải Java tiêu chuẩn; cần compiler/weaver hiểu ngôn ngữ này và lớp/interface đích tương ứng:
+The example illustrates **AspectJ syntax** only, not standard Java; it requires a compiler/weaver that understands this language and the corresponding target class/interface:
 
 ```java
-// File: TagIntroduction.aj (minh họa ngôn ngữ AspectJ)
-// Giả sử demo.Order đã tồn tại, và demo.TraceTag là interface
-// có phương thức: String traceTag();
+// File: TagIntroduction.aj (AspectJ language illustration)
+// Assume demo.Order exists, and demo.TraceTag is an interface
+// with method: String traceTag();
 
 public aspect TagIntroduction {
     declare parents: demo.Order implements demo.TraceTag;
@@ -304,66 +304,66 @@ public aspect TagIntroduction {
 }
 ```
 
-Ý tưởng: phần `declare parents` bổ sung quan hệ implements interface cho target, còn **inter-type method** cung cấp implementation của `traceTag()` ở class được áp dụng theo khả năng của công cụ.
+Idea: the `declare parents` part adds the interface-implementation relationship for the target, while the **inter-type method** provides the `traceTag()` implementation on the applied class per tool capabilities.
 
-Đây là mã **không chạy độc lập** với `javac`; muốn thực thi cần các lớp đích, interface tương ứng và đúng toolchain AspectJ. Không nên lấy ví dụ này làm bằng chứng mọi weaver hay proxy đều có quyền thay đổi quan hệ implements của class.
+This code is **not standalone runnable** with `javac`; executing it requires the target classes, corresponding interfaces, and the right AspectJ toolchain. Do not cite this example as proof that every weaver or proxy has the authority to alter a class's `implements` relationships.
 
-### 10.1. Ví dụ về xung đột *không dùng để biên dịch*
+### 10.1. Conflict example *not meant for compilation*
 
-Giả sử hai aspect cùng muốn giới thiệu một method có cùng signature:
+Suppose two aspects both want to introduce a method with the same signature:
 
 ```java
-// Hai declarations MÔ TẢ XUNG ĐỘT (không ghép để biên dịch).
+// Two declarations DESCRIBING A CONFLICT (do not combine to compile).
 public String demo.Order.traceTag() { return "A"; }
 public String demo.Order.traceTag() { return "B"; }
 ```
 
-Không thể thiết kế API chỉ dựa vào kỳ vọng “weaver sẽ chọn B vì chạy sau”. Công nghệ có thể báo conflict, có quy tắc precedence hạn chế hoặc hạn chế introduction dựa vào class hierarchy. Phải dựa trên tài liệu và kiểm thử **toolchain/version** cụ thể, rồi sửa thiết kế để **một chủ sở hữu** chịu trách nhiệm mỗi member.
+You cannot design an API expecting "the weaver will pick B because it runs later." The technology may report a conflict, enforce restrictive precedence rules, or limit introductions based on class hierarchy. Rely on documentation and testing for your specific **toolchain/version**, and fix the design so **one owner** is responsible for each member.
 
 ### 10.2. Private inter-type state
 
-Một ITD có thể giới thiệu state riêng trong những mô hình hỗ trợ. Nhưng field đó được **khai báo ở đâu**, ai có thể đọc, compiler có phát sinh helper method/field synthetic nào và object lifetime thế nào đều cần xác minh theo luật AspectJ/weaver thực tế.
+An ITD can introduce private state in supporting models. Yet **where** that field is declared, who can read it, which synthetic helper methods/fields the compiler generates, and object lifetime all require verification against actual AspectJ/weaver rules.
 
-Một field `private` được giới thiệu không có nghĩa mọi đoạn source Java của target được phép truy cập nó như một field viết trực tiếp trong target. Ngược lại, một aspect đặc quyền trong công nghệ hỗ trợ có thể có quyền đặc biệt, nhưng không nên biến cơ chế ấy thành **phụ thuộc ngầm vào internals** của thư viện không thuộc quyền sở hữu.
+An introduced `private` field does not mean arbitrary Java source in the target can access it like a field written directly in the target. Conversely, a privileged aspect in a supporting technology may have special access, yet that mechanism should not become an **implicit dependency on internals** of an unowned library.
 
-## 11. JPMS, reflection và class-loader boundaries
+## 11. JPMS, reflection, and class-loader boundaries
 
-Từ Java 9, **Java Platform Module System (JPMS)** bổ sung các ranh giới đóng gói. Một module có thể **exports** package để code module khác truy cập public types, trong khi **opens** cho một số dạng reflection truy cập member không public. Hai khái niệm có mục đích và tác dụng khác nhau.
+Since Java 9, the **Java Platform Module System (JPMS)** adds encapsulation boundaries. A module can **`exports`** a package so other modules' code can access public types, while **`opens`** permits certain forms of reflection to access non-public members. The two concepts have different purposes and effects.
 
-Một chương trình dùng reflection có thể thử:
+A program using reflection might try:
 
 ```java
 field.setAccessible(true);
 ```
 
-Nhưng trong môi trường module mạnh, thao tác đó có thể thất bại, chẳng hạn với `InaccessibleObjectException`, nếu package/module không cho phép deep reflection phù hợp. Cũng không có luật rằng thêm một tùy chọn mở package sẽ tự giải quyết mọi xung đột ITD hoặc cấp quyền cho mọi hình thức bytecode rewriting.
+However, in a strong-module environment, that operation can fail—for instance with `InaccessibleObjectException`—if the package/module does not grant appropriate deep reflection. Nor is there any rule that adding an option to open a package will automatically resolve all ITD conflicts or authorize every form of bytecode rewriting.
 
-### 11.1. Kiểm tra phân biệt `exports` và `opens`
+### 11.1. Distinguishing `exports` and `opens`
 
-| Cần làm | Yêu cầu cần xem |
+| Goal | Requirement to check |
 | --- | --- |
-| Code module khác gọi public API | Exports, khả năng đọc module, accessibility |
-| Reflection đến nonpublic member | Opens/deep-reflection permission nếu áp dụng |
-| Bổ sung member bằng weaving | Công cụ hỗ trợ module/class loading và cấu trúc bytecode |
-| Proxy triển khai interface nonpublic | Giới hạn về package/module và interface list của JDK Proxy |
-| Nạp class cùng tên từ hai loader | Runtime type identity và cast/linkage |
-| Hot reload thư viện | Cache/proxy/weaver có giữ class loader cũ hay không |
+| Code in another module calls public API | `exports`, module readability, accessibility |
+| Reflection to non-public member | `opens`/deep-reflection permission where applicable |
+| Adding members via weaving | Tool support for modules/class loading and bytecode structure |
+| Proxy implements non-public interface | Package/module and interface-list constraints of JDK Proxy |
+| Loading same-named class from two loaders | Runtime type identity and cast/linkage |
+| Hot-reloading a library | Whether caches/proxies/weavers retain old class loaders |
 
-**Hai `Class` object có binary name giống nhau nhưng thuộc defining class loader khác nhau có thể là hai runtime types khác nhau.** Một method signature trên object của loader A không tự đáp ứng interface có tên giống hệt từ loader B.
+**Two `Class` objects with the same binary name belonging to different defining class loaders can be two distinct runtime types.** A method signature on an object from loader A does not automatically satisfy an identically named interface from loader B.
 
-### 11.2. Không dùng `setAccessible` như một thiết kế mặc định
+### 11.2. Do not use `setAccessible` as a default design
 
-Reflection mở quyền riêng tư có thể gây lỗi module, khó bảo trì và làm yếu encapsulation. Nếu muốn thêm một hành vi đọc trạng thái, ưu tiên **API công khai tối thiểu** hoặc phối hợp giữa các module qua interface ổn định. Chỉ dùng quyền truy cập đặc biệt khi có lý do và hợp đồng hỗ trợ rõ.
+Opening private access via reflection can cause module errors, hinder maintainability, and weaken encapsulation. To add state-reading behavior, prefer a **minimal public API** or coordinate across modules through stable interfaces. Only use special access privileges when justified with an explicit support contract.
 
-## 12. Java 17 runnable: mixin proxy và va chạm phương thức
+## 12. Runnable Java 17: mixin proxy and method collisions
 
-Chương trình sau không dùng AOP compiler. Nó minh họa ba tình huống:
+The following program uses no AOP compiler. It illustrates three situations:
 
-1. **Hai default methods trùng chữ ký** được giải bằng override tường minh.
-2. **JDK dynamic proxy** bổ sung một interface quan sát cho **đối tượng proxy**, nhưng không sửa class target gốc.
-3. **Hai interface khai báo cùng method signature** trên một proxy: handler không thể biết lời gọi được thực hiện qua kiểu tham chiếu nào chỉ từ `Method.getDeclaringClass()`; JDK Proxy dùng một `Method` tương ứng interface ưu tiên theo danh sách trong tình huống trùng method.
+1. **Two default methods with matching signatures** resolved by an explicit override.
+2. **JDK dynamic proxy** adding an observation interface onto **the proxy object**, without modifying the original target class.
+3. **Two interfaces declaring the same method signature** on one proxy: the handler cannot tell which reference type the call came through solely from `Method.getDeclaringClass()`; JDK Proxy passes a `Method` belonging to the priority interface in the list when methods overlap.
 
-Đặt toàn bộ trong file `StructuralMixinDemo.java`:
+Put everything in the file `StructuralMixinDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -468,14 +468,14 @@ public class StructuralMixinDemo {
 }
 ```
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or higher:
 
 ```bash
 javac -encoding UTF-8 StructuralMixinDemo.java
 java StructuralMixinDemo
 ```
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ```text
 DOMAIN order-7
@@ -488,252 +488,252 @@ DUP_FIRST FirstCode
 DUP_SECOND FirstCode
 ```
 
-### 12.1. Vì sao target vẫn không có `AuditTag`?
+### 12.1. Why does the target still lack `AuditTag`?
 
-`adapt(target)` tạo ra một **đối tượng proxy khác** triển khai `Named` và `AuditTag`. Invocation handler chuyển `name()` về target và tự cung cấp `auditTag()`. Vì class `Order` gốc **không implements AuditTag**, dòng `TARGET_TAG false` đúng; riêng object proxy mới in `PROXY_TAG true`.
+`adapt(target)` creates **another proxy object** implementing `Named` and `AuditTag`. The invocation handler delegates `name()` to the target and supplies `auditTag()` itself. Because the original `Order` class **does not implement `AuditTag`**, `TARGET_TAG false` is right; only the proxy object prints `PROXY_TAG true`.
 
-**Không được kết luận AOP qua proxy đã “thêm method vào class Order”.** Nó tạo một view/adapter khác. Người giữ target gốc vẫn không gọi được `target.auditTag()` ở Java compile time.
+**Do not conclude that proxy-based AOP "added a method to the `Order` class."** It creates another view/adapter. Anyone holding the original target still cannot call `target.auditTag()` at Java compile time.
 
-### 12.2. Vì sao `Combined` cần override?
+### 12.2. Why does `Combined` need an override?
 
-`Left` và `Right` đều cung cấp `default String label()`. Class `Combined` không thể im lặng dùng một trong hai. Nó override và lựa chọn kết hợp `Left.super.label()` với `Right.super.label()`, tạo `left+right`.
+`Left` and `Right` both supply `default String label()`. Class `Combined` cannot silently pick one of the two. It overrides and chooses to combine `Left.super.label()` with `Right.super.label()`, producing `left+right`.
 
-Một introduction thêm interface có default method vào class đang có interface khác phải tính các xung đột tương tự.
+An introduction adding an interface with a default method to a class that already has another interface must account for similar conflicts.
 
-### 12.3. Vì sao hai kiểu tham chiếu đều nhận `FirstCode`?
+### 12.3. Why do both reference types receive `FirstCode`?
 
-Hai interface `FirstCode` và `SecondCode` đều khai báo `String code()`. Proxy thực thi một implementation cho signature trùng nhau; khi handler nhận `Method`, nó không có thông tin “caller đã cast sang SecondCode rồi gọi”. Trong JDK Proxy, `Method` cho signature duplicate được lấy theo quy tắc về **interface xuất hiện trước** trong danh sách interface của proxy.
+Both interfaces `FirstCode` and `SecondCode` declare `String code()`. The proxy executes one implementation for overlapping signatures; when the handler receives `Method`, it has no information that "the caller cast to `SecondCode` before calling." In JDK Proxy, the `Method` for duplicate signatures is chosen per the rule for **the interface appearing first** in the proxy's interface list.
 
-Bởi `FirstCode.class` đứng trước `SecondCode.class`, handler trả `"FirstCode"` cho cả hai lượt. Đây là lý do **không dùng `getDeclaringClass()` để quyết định quyền/nghĩa khác nhau cho hai view có cùng signature trên một proxy**.
+Because `FirstCode.class` precedes `SecondCode.class`, the handler returns `"FirstCode"` for both calls. This is why you **must not use `getDeclaringClass()` to decide different permissions/meanings for two views sharing the same signature on one proxy**.
 
-### 12.4. Hạn chế và an toàn của ví dụ
+### 12.4. Limitations and safety of the example
 
-- Proxy ở đây chỉ hỗ trợ hai methods `name()` và `auditTag()` cùng `toString()` ở handler; mọi method khác (chẳng hạn `equals`, `hashCode`) cố ý chưa có chính sách xử lý. **Không dùng làm adapter sản xuất chưa hoàn thiện**.
-- Vì mọi interface được chọn là public, ví dụ không cần xử lý đặc thù về interface package-private từ nhiều package/module.
-- Ví dụ không có ITD, không thay bytecode và không mở quyền truy cập `private` của target; `id` chỉ được sử dụng nội bộ qua `name()`.
-- Không có field được bổ sung vào `Order`; nếu cần trạng thái per-proxy, handler/coordinator phải quản lý vòng đời, đồng thời và cleanup của state ấy.
-- Nếu hai interface có cùng tên/parameters nhưng return type không tương thích, JDK Proxy có ràng buộc tạo proxy và có thể báo lỗi; chương trình minh họa dùng cùng `String` để có kết quả xác định.
-- Caller phải thật sự dùng **proxy instance**, không dùng target gốc, thì phần bổ sung mới có mặt.
+- The proxy here only supports the two methods `name()` and `auditTag()` plus `toString()` in the handler; any other method (such as `equals`, `hashCode`) intentionally has no handling policy. **Do not use as an incomplete production adapter**.
+- Because all selected interfaces are public, the example avoids special handling for package-private interfaces from multiple packages/modules.
+- The example has no ITD, does not alter bytecode, and does not open `private` access on the target; `id` is used internally only via `name()`.
+- No fields are added to `Order`; if per-proxy state is needed, the handler/coordinator must manage its lifecycle, concurrency, and cleanup.
+- If two interfaces share a name/parameters with incompatible return types, JDK Proxy has creation restrictions and may throw an error; the demo program uses the same `String` for deterministic output.
+- Callers must actually use the **proxy instance**, not the original target, for the additions to be present.
 
-## 13. Kiểm soát tên và khả năng tương thích khi nâng cấp
+## 13. Controlling names and compatibility during upgrades
 
-Giả sử thư viện `Order` ở phiên bản 1 chưa có `auditTag()`. Một aspect giới thiệu method đó thành công. Ở phiên bản 2, tác giả thư viện **tự thêm** `auditTag()` với cùng signature hoặc nghĩa khác. Giờ xuất hiện nguy cơ xung đột source, bytecode hoặc ngữ nghĩa.
+Suppose the `Order` library in version 1 lacks `auditTag()`. An aspect successfully introduces that method. In version 2, the library author **adds** `auditTag()` themselves with the same signature or a different meaning. Now there is a risk of source, bytecode, or semantic conflict.
 
-Để tránh:
+To avoid this:
 
-1. Ưu tiên bổ sung những **interface có owner riêng** và tên method đặc trưng, chẳng hạn `AuditTraceView.traceTag()`, thay vì thêm những tên phổ biến như `getId`, `status`, `save`.
-2. Công bố **API contract**: ai sở hữu, có thể sửa tên/kiểu không, bảo đảm về return/throw và thread-safety.
-3. Kiểm tra **collision với cả class hierarchy**, kể cả members được kế thừa.
-4. Kiểm tra **generics erasure, overload, bridge methods** và static/instance.
-5. Có **binary compatibility test** với các artifact được weave, không chỉ unit test trên source.
-6. Đánh giá kết quả khi thư viện nâng cấp: member mới ở target có trùng với introduction không?
-7. Không phát tán một “public synthetic feature” vô tình trở thành API mà các module khác phụ thuộc nếu chưa cam kết duy trì.
-8. Khi cần không làm thay đổi API target, ưu tiên **composition hoặc adapter**.
+1. Prefer adding **interfaces with dedicated ownership** and distinctive method names, such as `AuditTraceView.traceTag()`, rather than generic names like `getId`, `status`, `save`.
+2. Publish the **API contract**: who owns it, whether names/types may change, return/throw guarantees, and thread safety.
+3. Check **collisions across the entire class hierarchy**, including inherited members.
+4. Check **generics erasure, overloads, bridge methods**, and static/instance.
+5. Include **binary compatibility tests** on woven artifacts, not just unit tests on source.
+6. Evaluate results when libraries upgrade: do new members on the target collide with existing introductions?
+7. Do not leak a "public synthetic feature" that other modules accidentally depend on as an API before committing to maintain it.
+8. When you need to avoid changing the target's API, prefer **composition or adapters**.
 
-### 13.1. Binary compatibility không bằng source compatibility
+### 13.1. Binary compatibility does not equal source compatibility
 
-Một class đã weave có thêm method và interface có thể thay đổi kết quả reflection, dispatch và kiểm tra `instanceof`. Caller đã biên dịch với API được giới thiệu có thể cần artifact **được weave phù hợp** lúc chạy. Nếu runtime nạp bản chưa weave, có thể gặp `NoSuchMethodError`, `ClassCastException` hoặc lỗi linking khác, tùy hình thức dùng.
+A woven class gaining methods and interfaces can alter reflection results, dispatch, and `instanceof` checks. Callers compiled against the introduced API may require an **appropriately woven** artifact at runtime. If runtime loads an unwoven version, `NoSuchMethodError`, `ClassCastException`, or other linking errors can occur depending on usage.
 
-Không đánh giá bằng một lệnh `javac` chạy trên lớp chưa weave rồi suy rằng introduction vô dụng. Ngược lại, không dùng một bản woven artifact làm bằng chứng mọi môi trường classpath/modulepath đều nhìn thấy cùng API.
+Do not judge by running a `javac` command on unwoven classes and concluding introductions are useless. Conversely, do not take one woven artifact as proof that every classpath/modulepath environment sees the same API.
 
-## 14. Kế thừa, constructor và hạn chế của cấu trúc đích
+## 14. Inheritance, constructors, and target structure constraints
 
-Một introduction có thể nhắm class hoặc interface theo mô hình công cụ, nhưng những trường hợp sau cần thận trọng:
+An introduction can target classes or interfaces per the tool model, yet the following cases require caution:
 
-- Target là **final class**: không thể subclass thông thường, nhưng một weaver có thể có khả năng thêm một số members mà không subclass; phải xác nhận cụ thể.
-- Target có **final method**: không được override theo Java như method thông thường; nếu cần đổi hành vi, advice khác override.
-- Target có constructor bắt buộc bất biến: thêm field mới không đồng nghĩa field được gán đúng cho mọi đường khởi tạo/deserialization.
-- Target dùng reflection/serialization: field bổ sung có thể ảnh hưởng quan sát cấu trúc, chiến lược serialize hoặc layout.
-- Target là record/sealed class: JVM và Java có ràng buộc đặc biệt về state, inheritance và permitted subclasses; không suy một ITD tùy ý được phép phá các ràng buộc ấy.
-- Target interface có private/default/static members: mỗi loại có luật thừa kế/truy cập khác nhau.
-- Target được nạp trước khi cơ chế weaving tương ứng áp dụng: khả năng thêm thành phần có thể bị giới hạn bởi **thời điểm load/redefine/retransform**.
+- Target is a **`final` class**: cannot be subclassed normally, though a weaver may be able to add certain members without subclassing; verify specifically.
+- Target has a **`final` method**: cannot be overridden in Java like an ordinary method; if behavior needs changing, advice differs from overriding.
+- Target has constructors enforcing invariants: adding a new field does not mean the field is assigned properly across all construction/deserialization paths.
+- Target uses reflection/serialization: added fields can affect structural inspection, serialization strategies, or layout.
+- Target is a record/sealed class: the JVM and Java enforce special constraints on state, inheritance, and permitted subclasses; do not assume an arbitrary ITD is allowed to break those constraints.
+- Target interface has private/default/static members: each kind has different inheritance/access rules.
+- Target is loaded before the corresponding weaving mechanism applies: member-addition capabilities may be restricted by **load/redefine/retransform timing**.
 
-### 14.1. Trạng thái bổ sung phải có vòng đời
+### 14.1. Added state must have a lifecycle
 
-Nếu aspect giới thiệu một field mới cho mỗi target, phải hỏi:
+If an aspect introduces a new field per target, ask:
 
-- Field khởi tạo lúc nào và mặc định có ý nghĩa không?
-- Object target có thể được tạo bằng reflection, deserialization, factory hoặc bytecode instrumentation không?
-- Nhiều thread có thể ghi field được giới thiệu không?
-- Field giữ request/context sống quá lâu không?
-- Nếu target được clone hoặc serialize, giá trị field mới phải được xử lý ra sao?
-- Có phương thức cleanup/close phù hợp không?
+- When is the field initialized, and is its default meaningful?
+- Can the target object be created via reflection, deserialization, factory, or bytecode instrumentation?
+- Can multiple threads write to the introduced field?
+- Does the field retain request/context objects for too long?
+- If the target is cloned or serialized, how must the new field's value be handled?
+- Is there an appropriate cleanup/close method?
 
-ITD không tự làm field mới **thread-safe** và cũng không tự giải phóng tài nguyên ngoài heap.
+ITD does not automatically make new fields **thread-safe**, nor does it automatically release off-heap resources.
 
-## 15. Xung đột khi nhiều aspect cùng mở rộng một kiểu
+## 15. Conflicts when multiple aspects extend the same type
 
-Một codebase có thể có hai module AOP khác nhau:
+A codebase can have two different AOP modules:
 
 ```text
 AuditAspect  -> introduces Order.trace()
 MetricAspect -> introduces Order.trace()
 ```
 
-Nếu hai chức năng muốn nghĩa khác nhau nhưng dùng cùng signature, việc chúng nằm ở hai file không làm xung đột biến mất. Một bản build có thể thất bại, một cơ chế có thể yêu cầu precedence, hoặc một số tổ hợp không được phép; **không có quy tắc chung “aspect mới nhất thắng”**.
+If two features want different meanings yet use the same signature, sitting in two separate files does not make the conflict disappear. A build may fail, a mechanism may require precedence, or certain combinations may be disallowed; **there is no universal rule that "the latest aspect wins."**
 
-Cách giải hợp lý:
+Sensible resolutions:
 
-1. Tìm **hợp đồng thực tế** cả hai thành phần muốn cung cấp.
-2. Nếu cùng một khả năng, hợp nhất **một interface/owner**, không tạo hai thực thể tranh chấp.
-3. Nếu là hai khả năng khác nhau, **đặt tên khác** phù hợp ngữ cảnh (ví dụ `auditTraceId` và `metricSeriesId`).
-4. Nếu một khả năng cần tái sử dụng kết quả của khả năng kia, chuyển sang **API phối hợp tường minh**.
-5. Nếu không sở hữu target hoặc thư viện thay đổi nhiều, dùng **adapter/composition** để tránh chiếm namespace của target.
-6. Kiểm thử kết quả trên artifact thực sau weaving và khi cả hai aspect cùng bật.
+1. Identify the **actual contract** both components intend to provide.
+2. If it is the same capability, unify under **one interface/owner** instead of creating two competing entities.
+3. If they are two different capabilities, **choose distinct context-appropriate names** (e.g., `auditTraceId` and `metricSeriesId`).
+4. If one capability needs to reuse the other's result, switch to an **explicit coordinating API**.
+5. If you do not own the target or the library changes often, use **adapter/composition** to avoid occupying the target's namespace.
+6. Test results on the real post-weaving artifact with both aspects enabled together.
 
-Việc đặt tên có prefix/suffix ngẫu nhiên để tránh lỗi compiler không giải quyết **semantic collision** nếu cùng một method name thật sự cần hai loại hành vi trái nhau.
+Adding random prefixes/suffixes to avoid compiler errors does not fix a **semantic collision** if one method name genuinely demands two conflicting behaviors.
 
-## 16. Checklist trước khi bổ sung member bằng AOP
+## 16. Checklist before adding members with AOP
 
-| Câu hỏi | Cần xác nhận |
+| Question | What to confirm |
 | --- | --- |
-| Công cụ có hỗ trợ **structural introduction** không? | ITD, declare parents, interface introduction hay chỉ proxy adapter |
-| Target class có nằm trong phạm vi được xử lý? | Build, weaver, loader, module, package, artifact |
-| Có member trùng ở target hoặc superclass không? | Field/method signatures, static, return types |
-| Có nhiều aspect cùng mở rộng target không? | Conflict/owner/precedence nếu có |
-| Có interface default trùng method không? | Java multiple-inheritance resolution |
-| Member có thỏa visibility và interface contract không? | Public/protected/package/private, accessible types |
-| Có generic erasure/bridge clash không? | Erased signatures và binary descriptors |
-| Có final, sealed, record, constructor constraint không? | Ràng buộc class/bytecode được hỗ trợ |
-| Có module/classloader boundary không? | Exports/opens, defining loader, runtime package |
-| Caller dùng đúng object/artifact không? | Proxy vs original target; woven vs unwoven class |
-| Có đường bypass hoặc khác compiler không? | Direct target call, self-invocation, build cache |
-| Member mới có giữ state/resource không? | Thread-safety, lifetime, cleanup, serialization |
-| Nâng cấp thư viện thì sao? | API collisions và binary compatibility |
-| Có phương án ít can thiệp hơn không? | Public API, adapter, decorator, composition |
+| Does the tool support **structural introduction**? | ITD, `declare parents`, interface introduction, or proxy adapter only |
+| Is the target class within processing scope? | Build, weaver, loader, module, package, artifact |
+| Are there colliding members in target or superclasses? | Field/method signatures, static, return types |
+| Do multiple aspects extend the target? | Conflicts/owner/precedence if any |
+| Are there overlapping interface default methods? | Java multiple-inheritance resolution |
+| Does the member satisfy visibility and interface contracts? | Public/protected/package/private, accessible types |
+| Are there generic erasure/bridge clashes? | Erased signatures and binary descriptors |
+| Are there `final`, sealed, record, constructor constraints? | Supported class/bytecode constraints |
+| Are there module/classloader boundaries? | `exports`/`opens`, defining loader, runtime package |
+| Do callers use the right object/artifact? | Proxy vs original target; woven vs unwoven class |
+| Are there bypass paths or different compilers? | Direct target calls, self-invocation, build cache |
+| Does the new member hold state/resources? | Thread safety, lifetime, cleanup, serialization |
+| What about library upgrades? | API collisions and binary compatibility |
+| Is there a less invasive option? | Public API, adapter, decorator, composition |
 
-## 17. Kiểm thử ở những giai đoạn khác nhau
+## 17. Testing at different stages
 
-| Thời điểm | Ví dụ lỗi cần bắt |
+| Stage | Examples of errors to catch |
 | --- | --- |
-| **Compile source** | Method duplicate, generic erasure, thiếu public implementation |
-| **Aspect compilation** | ITD conflict hoặc target name/signature sai |
-| **Weaving** | Không thể sửa class structure, incompatibility, thiếu class |
-| **Class loading/linking** | Loader mismatch, module access, VerifyError/LinkageError |
-| **Runtime calling** | `ClassCastException`, method không tồn tại, proxy view không đúng |
-| **Reflection** | `getDeclaredMethods` khác mong đợi giữa woven/unwoven |
-| **Concurrency** | Field bổ sung bị ghi đồng thời, race và retention |
-| **Serialization** | State được bổ sung không khớp policy phiên bản |
-| **Library upgrade** | API gốc mới chiếm tên introduction |
-| **Regression** | Hai aspect cùng khai báo member, thứ tự/coverage thay đổi |
+| **Compile source** | Duplicate methods, generic erasure, missing public implementation |
+| **Aspect compilation** | ITD conflicts or wrong target name/signature |
+| **Weaving** | Unable to alter class structure, incompatibilities, missing classes |
+| **Class loading/linking** | Loader mismatch, module access, `VerifyError`/`LinkageError` |
+| **Runtime calling** | `ClassCastException`, nonexistent method, wrong proxy view |
+| **Reflection** | `getDeclaredMethods` differs from expectations between woven/unwoven |
+| **Concurrency** | Added fields written concurrently, races, and retention |
+| **Serialization** | Added state mismatches version policy |
+| **Library upgrade** | New original API claims the introduction's name |
+| **Regression** | Two aspects declare the same member, ordering/coverage changes |
 
-### 17.1. Test thuận và test nghịch
+### 17.1. Positive and negative testing
 
-Không chỉ kiểm tra “gọi method mới được”. Cần kiểm tra:
+Do not only test "calling the new method works." Verify:
 
-- Không có **hai definitions** không tương thích trong artifact.
-- Caller qua interface mới nhìn đúng implementation/return/throw.
-- Caller giữ target gốc trong mô hình proxy **không giả nhận** API mới.
-- Một method `private` trong target vẫn giữ đúng ranh giới truy cập đã thiết kế.
-- Xung đột `default` được resolve tường minh.
-- Phiên bản thư viện mới có hoặc không có member trùng được phát hiện sớm.
-- Module khác/class loader khác không được cấp quyền “tình cờ”.
-- Một lời gọi tại nhánh exception không giữ state/resource ngoài vòng đời.
-- Nếu thay đổi cấu trúc là tính năng bắt buộc, bản triển khai **chưa weave** bị phát hiện thay vì âm thầm chạy thiếu tính năng.
+- There are no **two incompatible definitions** in the artifact.
+- Callers through the new interface see the right implementation/return/throw.
+- Callers holding the original target in a proxy model **do not falsely receive** the new API.
+- A `private` method in the target preserves its designed access boundary.
+- `default` conflicts are explicitly resolved.
+- New library versions with or without colliding members are caught early.
+- Another module/class loader is not granted "accidental" access.
+- A call on an exception path does not hold state/resources past its lifecycle.
+- If the structural change is a required feature, an **unwoven** deployment is detected rather than silently running missing the feature.
 
-### 17.2. Verify artifact cuối
+### 17.2. Verify the final artifact
 
-Một bản build có thể biên dịch thành công nhưng chương trình thực tế nạp artifact khác (ví dụ class gốc chưa weave). Khi đó các test chạy trong IDE có thể pass nhưng deployment lỗi ở `instanceof` hoặc gọi method được giới thiệu.
+A build can compile successfully while the actual program loads a different artifact (e.g., the original unwoven class). Then tests running in the IDE may pass while deployment fails on `instanceof` or calling the introduced method.
 
-Hãy kiểm tra đúng **artifact runtime**, classpath/modulepath, phiên bản JVM và thứ tự class loader. Nếu cần, kiểm tra public API qua reflection **một cách có kiểm soát** và chạy end-to-end tests trên chính artifact dự kiến triển khai.
+Check the exact **runtime artifact**, classpath/modulepath, JVM version, and class loader order. If needed, inspect the public API via reflection **in a controlled way** and run end-to-end tests on the exact artifact intended for deployment.
 
-## 18. Sai lầm phổ biến
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 | --- | --- | --- |
-| Coi ITD là tính năng mặc định của mọi AOP | Viết mã không được công cụ hỗ trợ | Xác minh khả năng toolchain |
-| Nghĩ aspect đọc mọi private field | Vi phạm encapsulation hoặc compile/access fail | Dùng API/hợp đồng hoặc quyền đặc biệt khi được hỗ trợ |
-| Nhầm `protected` với “mọi subclass gọi được trên mọi object” | Illegal access | Áp đúng luật subclass/receiver |
-| Cùng package name là đủ package-private | Classloader/runtime package mismatch | Kiểm tra loader và module |
-| ITD thêm method trùng method gốc | Collision/đổi hành vi | Một owner, rename, adapter |
-| Chỉ khác return type mà gọi là overload | Compile conflict | Đổi params hoặc tên theo contract |
-| `List<String>` vs `List<Integer>` coi là overload | Generic erasure clash | Thiết kế interface/type-safe API khác |
-| Coi field hiding như override | Đọc hai state khác nhau | Dùng accessor rõ |
-| Trộn static method với instance override | Dispatch sai | Tách chiến lược, đổi tên |
-| Hai default methods cùng chữ ký không resolve | Compile conflict | Override tường minh |
-| Đoán Proxy handler biết interface của caller | Sai với duplicate method | Quy định một behavior thống nhất |
-| Nghĩ proxy đã sửa target class | `instanceof`/method call gốc thất bại | Dùng đúng proxy hoặc woven artifact |
-| Dựa vào `setAccessible(true)` trong mọi module | Có thể InaccessibleObjectException | Exports/opens theo hợp đồng hoặc API công khai |
-| Không test khi nâng cấp thư viện | New member collision/binary break | Compatibility matrix |
-| Không kiểm tra bytecode đã weave | Runtime không có member | Artifact-level validation |
-| Thêm field giữ request lâu dài | Memory retention/race | Scoped state, owner/cleanup |
+| Treating ITD as a default feature of all AOP | Writing code unsupported by tools | Verify toolchain capabilities |
+| Thinking aspects read any private field | Breaks encapsulation or compile/access fails | Use API/contracts or special privileges when supported |
+| Confusing `protected` with "any subclass calls on any object" | Illegal access | Apply exact subclass/receiver rules |
+| Same package name suffices for package-private | Classloader/runtime package mismatch | Check loaders and modules |
+| ITD adds method colliding with original method | Collision/altered behavior | Single owner, rename, adapter |
+| Differing only in return type called an overload | Compile conflict | Change params or name per contract |
+| Treating `List<String>` vs `List<Integer>` as an overload | Generic erasure clash | Design a different interface/type-safe API |
+| Treating field hiding like overriding | Reading two different states | Use clear accessors |
+| Mixing static methods with instance overriding | Wrong dispatch | Separate strategies, rename |
+| Two default methods with same signature left unresolved | Compile conflict | Explicit override |
+| Guessing Proxy handler knows caller's interface | Wrong for duplicate methods | Specify unified behavior |
+| Thinking proxy modified target class | `instanceof`/original method calls fail | Use right proxy or woven artifact |
+| Relying on `setAccessible(true)` across all modules | Possible `InaccessibleObjectException` | Contracted `exports`/`opens` or public API |
+| Not testing on library upgrades | New member collision/binary break | Compatibility matrix |
+| Not checking woven bytecode | Runtime lacks member | Artifact-level validation |
+| Adding fields that hold requests long-term | Memory retention/races | Scoped state, owner/cleanup |
 
-## 19. Bài tập vận dụng có đáp án
+## 19. Practice exercises with answers
 
-### Bài 1 — Hai aspect trùng tên
+### Exercise 1 — Two aspects with the same name
 
-AuditAspect và TraceAspect đều giới thiệu `Order.traceId()` với những ý nghĩa khác nhau. Có thể để cả hai rồi dùng advice precedence chọn phiên bản không?
+`AuditAspect` and `TraceAspect` both introduce `Order.traceId()` with different meanings. Can both be kept and advice precedence used to pick a version?
 
-**Đáp án:** Không được mặc định. Đây là **structural member collision**, không chỉ vấn đề thứ tự advice. Nên xác định owner hoặc tách thành những hợp đồng/names rõ ràng.
+**Answer:** Do not assume so. This is a **structural member collision**, not merely an advice-ordering issue. Identify an owner or separate into distinct contracts/names.
 
-### Bài 2 — Package-private và module
+### Exercise 2 — Package-private and modules
 
-Một ITD được biên dịch ở package chữ giống target, nhưng code nạp từ class loader khác. Có thể tự cho rằng field package-private truy cập được không?
+An ITD is compiled in a package with the same literal name as the target, yet code loads from a different class loader. Can you assume package-private fields are accessible?
 
-**Đáp án:** Không. Runtime package và module/class-loader identity phải được xem cụ thể; tên package dạng chuỗi giống nhau không đủ bảo đảm quyền.
+**Answer:** No. Runtime package and module/class-loader identity must be examined specifically; identical string package names do not guarantee permission.
 
-### Bài 3 — Generic erasure
+### Exercise 3 — Generic erasure
 
-Target đã có `inspect(List<String>)`. Aspect muốn thêm `inspect(List<Integer>)`. Vì sao rủi ro?
+Target already has `inspect(List<String>)`. Aspect wants to add `inspect(List<Integer>)`. Why is this risky?
 
-**Đáp án:** Cùng erasure `inspect(List)`, không phải hai overload hợp lệ dựa trên generic type arguments. Đổi tên hoặc xây một API khác.
+**Answer:** Same erasure `inspect(List)`; not two valid overloads based on generic type arguments. Rename or build a different API.
 
-### Bài 4 — Return type
+### Exercise 4 — Return type
 
-Một class đã có `int count()`; aspect bổ sung `String count()`. Compiler có chọn method theo nơi gán kết quả không?
+A class already has `int count()`; an aspect adds `String count()`. Does the compiler pick the method based on the assignment target?
 
-**Đáp án:** Không. Java không overload chỉ theo return type. Bổ sung cần tên/chữ ký hợp lệ theo type system và toolchain.
+**Answer:** No. Java does not overload solely on return type. Additions need valid names/signatures per the type system and toolchain.
 
-### Bài 5 — Default methods
+### Exercise 5 — Default methods
 
-Class implements cả `Left` và `Right`, mỗi interface có `default label()`. Làm sao giải quyết?
+A class implements both `Left` and `Right`, each interface having `default label()`. How to resolve?
 
-**Đáp án:** Cung cấp override `label()` rõ, có thể gọi `Left.super.label()` và `Right.super.label()` theo điều kiện Java cho phép.
+**Answer:** Provide an explicit `label()` override, optionally calling `Left.super.label()` and `Right.super.label()` as Java allows.
 
-### Bài 6 — Proxy và target
+### Exercise 6 — Proxy and target
 
-Từ chương trình runnable, tại sao `AuditTag.class.isInstance(target)` là false nhưng proxy trả true?
+From the runnable program, why is `AuditTag.class.isInstance(target)` false while the proxy returns true?
 
-**Đáp án:** Proxy là **một object khác** triển khai giao diện bổ sung; nó không mutate class `Order` gốc.
+**Answer:** The proxy is **a different object** implementing the extra interface; it does not mutate the original `Order` class.
 
-### Bài 7 — Duplicate proxy methods
+### Exercise 7 — Duplicate proxy methods
 
-Vì sao `((SecondCode) duplicate).code()` vẫn in `FirstCode`?
+Why does `((SecondCode) duplicate).code()` still print `FirstCode`?
 
-**Đáp án:** Hai interfaces có signature giống nhau và proxy implementation không biết caller cast view nào. `Method` handler nhận được gắn với interface đầu tiên theo quy tắc JDK Proxy đối với duplicate methods.
+**Answer:** Both interfaces have the same signature and the proxy implementation does not know which view the caller cast to. The `Method` passed to the handler is bound to the first interface per JDK Proxy rules for duplicate methods.
 
-### Bài 8 — Public interface contract
+### Exercise 8 — Public interface contract
 
-Một interface yêu cầu `public String id()`; class có method cùng chữ ký nhưng package-private. Chỉ declare implements interface đã đủ chưa?
+An interface requires `public String id()`; a class has a method with the same signature that is package-private. Is merely declaring `implements` on the interface enough?
 
-**Đáp án:** Chưa. Implementation phải đáp ứng visibility và contract; cần một phương thức public hợp lệ theo khả năng công cụ.
+**Answer:** Not yet. The implementation must satisfy visibility and the contract; a valid public method is required per tool capabilities.
 
-### Bài 9 — Field vs method
+### Exercise 9 — Field vs method
 
-Khi subclass có field cùng tên superclass, tại sao `Parent p = new Child(); p.label` và `p.label()` có thể khác?
+When a subclass has a field with the same name as the superclass, why can `Parent p = new Child(); p.label` and `p.label()` differ?
 
-**Đáp án:** Field access liên kết theo kiểu compile-time của expression, còn instance method override dùng dynamic dispatch.
+**Answer:** Field access binds according to the expression's compile-time type, whereas overridden instance methods use dynamic dispatch.
 
-### Bài 10 — Artifact
+### Exercise 10 — Artifact
 
-Code dùng method được ITD thêm chạy khi build bằng AOP compiler, nhưng gặp lỗi khi deployment. Nguyên nhân cần kiểm tra trước?
+Code using a method added by ITD runs when built with the AOP compiler, yet fails on deployment. What cause should be checked first?
 
-**Đáp án:** Bản triển khai có nạp **woven class đúng** không, classpath/modulepath/class loader có trộn woven và unwoven hay không, và runtime API thật có method/implements interface như dự kiến không.
+**Answer:** Whether deployment loads the **right woven class**, whether classpath/modulepath/class loaders mix woven and unwoven classes, and whether the actual runtime API has the expected method/implemented interface.
 
-### Bài 11 — Private field
+### Exercise 11 — Private field
 
-Một aspect muốn đọc dữ liệu nhạy cảm từ `private` field của target. Có nên coi đó là quyền mặc định của AOP?
+An aspect wants to read sensitive data from a `private` field of the target. Should this be treated as a default right of AOP?
 
-**Đáp án:** Không. Phải xem cơ chế access cụ thể và trách nhiệm bảo mật; thường nên cung cấp API tối thiểu được chủ lớp cho phép thay vì phá encapsulation.
+**Answer:** No. Check the specific access mechanism and security responsibility; generally, expose a minimal API permitted by the class owner instead of breaking encapsulation.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- **Structural introduction khác advice**: thêm method/field/interface không giống chạy trước/sau một join point.
-- **ITD/weaving khác proxy mixin**: proxy thường chỉ làm object bọc mang thêm interface, không sửa class target gốc.
-- Quyền truy cập `public/protected/package-private/private` còn chịu luật **class accessibility, modules, loaders và compiler AOP**; aspect không tự là ngoại lệ cho mọi giới hạn.
-- **Xung đột tên** phải xét member kind, method signature, static/instance, inheritance, generic erasure và default interface methods; không thể giải tất cả bằng advice precedence.
-- **Field hiding không phải overriding**, **return type khác không tạo overload**, và **default method conflict** cần giải quyết tường minh.
-- Interface introduction phải thỏa **public method contract**; private state được giới thiệu không tự trở thành public API.
-- **JPMS exports khác opens**; reflection hoặc weaving chỉ hoạt động khi quyền/toolchain hỗ trợ, không dựa vào tên package giống nhau.
-- Tên introduction phải có owner rõ và chịu được **library upgrade**; ưu tiên adapter/composition khi không cần đổi bytecode của target.
-- Kiểm thử trên **artifact đã weave hoặc proxy đúng** với các đường lỗi, modules, loader, collision và runtime behavior, không chỉ happy path.
+- **Structural introduction differs from advice**: adding methods/fields/interfaces is not the same as running before/after a join point.
+- **ITD/weaving differs from proxy mixins**: a proxy usually only makes a wrapper object carry an extra interface without modifying the original target class.
+- Access permissions `public/protected/package-private/private` are also subject to rules of **class accessibility, modules, loaders, and the AOP compiler**; aspects are not automatic exceptions to every limit.
+- **Name collisions** must consider member kind, method signature, static/instance, inheritance, generic erasure, and interface default methods; not everything can be solved by advice precedence.
+- **Field hiding is not overriding**, **different return types do not create overloads**, and **default method conflicts** require explicit resolution.
+- Interface introduction must satisfy **public method contracts**; introduced private state does not automatically become public API.
+- **JPMS `exports` differs from `opens`**; reflection or weaving only works when permissions/toolchain support it, not based on matching package names.
+- Introduction names must have clear owners and survive **library upgrades**; prefer adapters/composition when changing target bytecode is unnecessary.
+- Test on the **exact woven artifact or proxy** across error paths, modules, loaders, collisions, and runtime behavior, not just the happy path.

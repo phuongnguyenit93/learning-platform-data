@@ -1,59 +1,59 @@
-# Kết hợp Wrapper checksum, dependency verification và locking trong Gradle
+# Combining Wrapper Checksums, Dependency Verification, and Locking in Gradle
 
-## 1. Mục tiêu: vừa đúng phiên bản, vừa đúng dữ liệu, vừa đúng công cụ
+## 1. Goal: Right Version, Right Data, Right Tool
 
-Một Gradle build Java có thể bị thay đổi từ ba hướng độc lập:
+A Java Gradle build can be altered from three independent directions:
 
-1. **Build tool bị đổi**: Gradle Wrapper tải một distribution ZIP khác với release bạn định sử dụng; hoặc file `gradle-wrapper.jar` bị sửa ngay trong repository.
-2. **Artifact bị thay bytes**: Maven repository, proxy hoặc cache trả một JAR/POM khác, nhưng cùng group:name:version.
-3. **Version graph thay đổi**: dynamic version, version range, platform/BOM, constraint hoặc transitive dependency khiến cùng source code resolve phiên bản khác ở thời điểm khác.
+1. **The build tool is changed**: the Gradle Wrapper downloads a different distribution ZIP than the release you intended to use; or `gradle-wrapper.jar` is modified directly inside the repository.
+2. **Artifact bytes are swapped**: a Maven repository, proxy, or cache returns a different JAR/POM under the exact same `group:name:version`.
+3. **The version graph shifts**: dynamic versions, version ranges, platforms/BOMs, constraints, or transitive dependencies cause the same source code to resolve different versions over time.
 
-Ba biện pháp bổ sung nhau:
+Three complementary controls:
 
-- **Gradle Wrapper checksum** ghim release Gradle cụ thể, dùng `distributionSha256Sum` để kiểm tra **downloaded Gradle distribution ZIP**. Phải **kiểm tra riêng Wrapper JAR** vì JAR này chạy trước Gradle.
-- **Dependency verification** so các checksums SHA-256 hoặc chữ ký PGP của external dependency artifacts/metadata với giá trị được review trong `gradle/verification-metadata.xml`.
-- **Dependency locking** ghi versions thực sự resolve vào `gradle.lockfile` và buộc những lần resolution sau tôn trọng lock state tương ứng.
+- **Gradle Wrapper checksum** pins a specific Gradle release, using `distributionSha256Sum` to verify the **downloaded Gradle distribution ZIP**. You must **separately verify the Wrapper JAR** because this JAR runs before Gradle.
+- **Dependency verification** compares SHA-256 checksums or PGP signatures of external dependency artifacts/metadata against reviewed values in `gradle/verification-metadata.xml`.
+- **Dependency locking** records actually resolved versions in `gradle.lockfile` and forces subsequent resolutions to honor that lock state.
 
-Nếu một JAR giữ nguyên version nhưng bytes bị thay, **locking không phát hiện**. Nếu một dynamic selector chọn version mới với JAR checksum hợp lệ, **verification không thay locking**. Nếu chính `gradle-wrapper.jar` độc hại, các bước trên chạy *sau* nó không đủ bảo vệ.
+If a JAR keeps the same version while its bytes are replaced, **locking will not detect it**. If a dynamic selector picks a new version with a valid JAR checksum, **verification does not replace locking**. If `gradle-wrapper.jar` itself is malicious, controls running *after* it cannot sufficiently protect you.
 
-Bài học thuộc **Build Tool Gradle → An toàn build**. Bạn sẽ học cách triển khai ba lớp từ đầu trên project Java 17+ bằng Gradle Groovy DSL, review trust metadata, commit files, nâng cấp an toàn và chẩn đoán lỗi supply chain.
+This lesson belongs to **Build Tool Gradle → Build Security**. You will learn how to implement all three layers from scratch on a Java 17+ project using Gradle Groovy DSL, review trust metadata, commit files, upgrade safely, and diagnose supply-chain errors.
 
-### 1.1. Bản đồ các lớp bảo vệ
+### 1.1. Map of Protection Layers
 
-| Biện pháp | File/trạng thái chính | Đối tượng cần kiểm tra | Thời điểm | Giới hạn |
+| Control | Primary File/State | What Is Verified | When | Limitations |
 | --- | --- | --- | --- | --- |
-| Wrapper ZIP checksum | `gradle/wrapper/gradle-wrapper.properties` | Gradle distribution `gradle-9.9.0-bin.zip` | Khi distribution chưa được download và Wrapper cần tải mới | Không tự rehash cached distribution mỗi lần, không xác minh Wrapper JAR |
-| Wrapper JAR validation | Hash/signature từ Gradle release chính thức và CI check | `gradle/wrapper/gradle-wrapper.jar` | **Trước** khi chạy untrusted Wrapper; khi JAR thay đổi | Không đánh giá build scripts/plugins |
-| Dependency verification | `gradle/verification-metadata.xml` | JARs, POMs, module metadata, plugin artifacts theo Gradle engine | Khi resolved artifact được dùng/kiểm tra | Không pin version graph, không thay CVE scanning |
-| Dependency locking | `gradle.lockfile` theo project | Resolved versions của modules và transitive graph | Khi resolve configurations có locking | Không hash artifact bytes, không tự lock mọi plugin DSL request |
+| Wrapper ZIP checksum | `gradle/wrapper/gradle-wrapper.properties` | Gradle distribution `gradle-9.9.0-bin.zip` | When the distribution is not yet downloaded and the Wrapper fetches it | Does not automatically rehash cached distributions every run; does not verify the Wrapper JAR |
+| Wrapper JAR validation | Hash/signature from official Gradle release and CI check | `gradle/wrapper/gradle-wrapper.jar` | **Before** running an untrusted Wrapper; when the JAR changes | Does not evaluate build scripts/plugins |
+| Dependency verification | `gradle/verification-metadata.xml` | JARs, POMs, module metadata, plugin artifacts resolved via Gradle engine | When resolved artifacts are used/checked | Does not pin version graph; does not replace CVE scanning |
+| Dependency locking | Per-project `gradle.lockfile` | Resolved versions of modules and transitive graph | When resolving configurations with locking enabled | Does not hash artifact bytes; does not automatically lock every plugin DSL request |
 
-**Quy tắc bảo mật:** một checksum chỉ có giá trị nếu **expected checksum lấy từ nguồn đã xác thực và được review**. Tự lấy hash từ artifact đã bị compromise rồi tự chấp nhận sẽ tạo ra một baseline độc hại “hợp lệ”.
+**Security rule:** a checksum is only valuable if the **expected checksum comes from an authenticated source and has been reviewed**. Generating a hash from an already-compromised artifact and accepting it creates a "valid" malicious baseline.
 
-## 2. Threat model: vì sao cần cả ba
+## 2. Threat Model: Why All Three Are Needed
 
-### 2.1. Tấn công vào Gradle distribution
+### 2.1. Attack on the Gradle Distribution
 
-Trong `gradle-wrapper.properties`:
+In `gradle/wrapper/gradle-wrapper.properties`:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.0-bin.zip
 ```
 
-URL này pin một release, nhưng nếu traffic hoặc mirror bị can thiệp, ZIP nhận được có thể không đúng bytes. `distributionSha256Sum` giúp Wrapper từ chối downloaded ZIP khác SHA-256 đã pin.
+This URL pins a release, but if traffic or a mirror is tampered with, the received ZIP may not have the right bytes. `distributionSha256Sum` makes the Wrapper reject a downloaded ZIP whose SHA-256 differs from the pinned value.
 
-**Lưu ý:** `distributionSha256Sum` chỉ kiểm tra distribution ZIP **khi cần download**. Nếu máy đã có distribution cached được Wrapper đánh dấu hợp lệ, nó không hứa rehash toàn bộ installed files ở mỗi invocation. Bảo vệ Gradle User Home và CI caches vẫn quan trọng.
+**Note:** `distributionSha256Sum` only checks the distribution ZIP **when downloading is needed**. If the machine already has a cached distribution marked valid by the Wrapper, it does not promise to rehash every installed file on each invocation. Protecting Gradle User Home and CI caches remains important.
 
-### 2.2. Tấn công vào Wrapper JAR
+### 2.2. Attack on the Wrapper JAR
 
-`gradle-wrapper.jar` là executable Java code chạy **trước** phiên bản Gradle ZIP. Nếu attacker thay JAR, JAR độc hại có thể tìm credentials, thực thi code ngoài ý muốn, thậm chí bỏ qua kiểm tra ZIP. Vì thế phải validate JAR **độc lập** với distribution checksum.
+`gradle-wrapper.jar` is executable Java code running **before** the Gradle ZIP version. If an attacker replaces the JAR, the malicious JAR can search for credentials, execute unintended code, or even bypass the ZIP check. Therefore, you must validate the JAR **independently** of the distribution checksum.
 
-### 2.3. Artifact bị thay nhưng version giữ nguyên
+### 2.3. Artifact Swapped While Version Remains Unchanged
 
-Giả sử team đã lock `org.apache.commons:commons-lang3:3.17.0`. Nếu repository hoặc cache trả một JAR khác với coordinate y hệt, lockfile vẫn thấy version `3.17.0`, nên **không phát hiện nội dung thay đổi**. Verification metadata lưu approved SHA/PGP giúp so bytes.
+Suppose the team locked `org.apache.commons:commons-lang3:3.17.0`. If a repository or cache returns a different JAR under the exact same coordinates, the lockfile still sees version `3.17.0` and **does not detect altered contents**. Verification metadata storing approved SHA/PGP allows comparing bytes.
 
-### 2.4. Dynamic version đổi dù JAR hợp lệ
+### 2.4. Dynamic Version Changes Despite a Valid JAR
 
-Ví dụ (chỉ để giải thích version selector, không phải một module có thật):
+Example (only to explain version selectors, not a real module):
 
 ```groovy
 dependencies {
@@ -61,22 +61,22 @@ dependencies {
 }
 ```
 
-Hôm nay resolve `2.4`, ngày mai `2.5`. Hai JAR đều có thể được ký/chứa checksum đúng. Lockfile quyết định version nào đã được chấp thuận cho mỗi configuration. Đừng trộn vấn đề **“đúng bytes của version X”** với **“có được nâng X lên Y hay không”**.
+Today this resolves `2.4`; tomorrow `2.5`. Both JARs may be signed or have valid checksums. The lockfile decides which version has been approved for each configuration. Do not conflate **"right bytes for version X"** with **"whether X may be upgraded to Y."**
 
-### 2.5. Giới hạn bao phủ
+### 2.5. Coverage Limits
 
-Ba cơ chế không tự loại mọi rủi ro:
+These three mechanisms do not eliminate all risks on their own:
 
-- Một publisher có thể phát hành JAR chính chủ nhưng vẫn có lỗ hổng CVE.
-- Chữ ký PGP đúng về mật mã không bảo đảm signing key không bị lộ.
-- Một PR độc hại có thể sửa cả dependency coordinate và expected hash trong XML nếu code review yếu.
-- Build scripts, init scripts, `buildSrc`, included builds và plugins được tin tưởng có thể chạy code tùy ý ở configuration time.
-- Source code review, CI isolation, dependency vulnerability scanning, repository allowlists, secrets protection và SBOM vẫn cần thiết theo mức độ rủi ro.
+- A publisher can release an authentic JAR that still contains a CVE.
+- A cryptographically valid PGP signature does not guarantee the signing key was not compromised.
+- A malicious PR can edit both dependency coordinates and expected hashes in the XML if code review is weak.
+- Trusted build scripts, init scripts, `buildSrc`, included builds, and plugins can run arbitrary code at configuration time.
+- Source code review, CI isolation, dependency vulnerability scanning, repository allowlists, secrets protection, and SBOMs remain necessary depending on risk level.
 
-## 3. Thứ tự triển khai: bảo vệ trước khi chạy
+## 3. Implementation Order: Protect Before Running
 
 ```text
-Checkout / pull request mới
+New checkout / pull request
        |
        +-- Review gradlew + gradlew.bat
        +-- Review gradle-wrapper.properties: distributionUrl, pinned SHA
@@ -99,11 +99,11 @@ Gradle resolves plugin and project dependencies
 Compile, test, package, release according to CI policy
 ```
 
-**Không chạy `./gradlew` của một untrusted checkout chỉ để “tạo checksum cho nó”.** Đối với repository từ bên ngoài, hãy kiểm tra Wrapper trước khi IDE tự import/sync, vì IDE sync cũng có thể thực thi Gradle build logic.
+**Do not run `./gradlew` on an untrusted checkout just to "generate a checksum for it."** For external repositories, inspect the Wrapper before letting an IDE auto-import/sync, since IDE sync can also execute Gradle build logic.
 
-## 4. Wrapper files và cách pin distribution SHA-256
+## 4. Wrapper Files and Pinning the Distribution SHA-256
 
-### 4.1. Những file cần commit
+### 4.1. Files to Commit
 
 ```text
 project/
@@ -115,13 +115,13 @@ project/
         └── gradle-wrapper.properties
 ```
 
-- `gradlew` và `gradlew.bat` gọi Wrapper JAR.
-- `gradle-wrapper.jar` bootstrap distribution.
-- `gradle-wrapper.properties` chứa URL, base directories và SHA-256 nếu đã cấu hình.
-- Distribution ZIP được cache trong Gradle User Home (`~/.gradle/wrapper/dists` theo cấu hình thông dụng), không phải JAR ứng dụng.
-- Người dùng và CI nên dùng **Wrapper đã xác minh** thay vì một Gradle global không rõ version/provenance.
+- `gradlew` and `gradlew.bat` invoke the Wrapper JAR.
+- `gradle-wrapper.jar` bootstraps the distribution.
+- `gradle-wrapper.properties` holds the URL, base directories, and SHA-256 if configured.
+- The distribution ZIP is cached in Gradle User Home (`~/.gradle/wrapper/dists` in common configurations), not in the application JAR.
+- Developers and CI should use the **verified Wrapper** rather than an arbitrary global Gradle installation of unknown version/provenance.
 
-Một file properties sau khi chạy wrapper task sẽ chứa những thuộc tính kiểu:
+A properties file after running the `wrapper` task contains properties like:
 
 ```properties
 distributionBase=GRADLE_USER_HOME
@@ -131,20 +131,20 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ```
 
-Đây **chưa phải cấu hình cuối cùng** vì không có SHA. Phải thêm thuộc tính `distributionSha256Sum` với đúng **64 ký tự hex** được lấy từ publisher trusted. Ví dụ bài dùng Gradle **9.9.0-bin.zip**; bản `all.zip` là file khác với checksum khác.
+This is **not yet the final configuration** because it has no SHA. You must add `distributionSha256Sum` with the exact **64 hex characters** obtained from the trusted publisher. This lesson uses Gradle **9.9.0-bin.zip**; `all.zip` is a different file with a different checksum.
 
-### 4.2. Nguồn SHA chính thức
+### 4.2. Official SHA Sources
 
-Gradle công bố hashes ở:
+Gradle publishes hashes at:
 
 - https://gradle.org/release-checksums/
 - https://services.gradle.org/distributions/gradle-9.9.0-bin.zip.sha256
 
-Checksum trả về thường là một dòng SHA-256. Nếu môi trường có threat model cao, đối chiếu hash với **release checksums được xác thực độc lập**, chữ ký release và trusted source control. Chỉ tải artifact và hash từ cùng nguồn vừa bị compromise không tự tạo niềm tin.
+The returned checksum is typically a single-line SHA-256. In high-threat-model environments, cross-check the hash against **independently verified release checksums**, release signatures, and trusted source control. Fetching an artifact and its hash from the same compromised source does not establish trust on its own.
 
-### 4.3. Tạo Wrapper từ trusted Gradle trên Linux/macOS
+### 4.3. Generating the Wrapper from Trusted Gradle on Linux/macOS
 
-Dưới đây là command **thật** lấy checksum, kiểm tra định dạng và chuyển vào `gradle wrapper`. Nó cần một installation `gradle` đã được team tin cậy, chứ không dùng JAR của checkout chưa kiểm tra.
+Below is a **real** command that fetches the checksum, validates its format, and passes it to `gradle wrapper`. It requires a `gradle` installation already trusted by the team, rather than using the JAR from an unverified checkout.
 
 ```bash
 sha=$(curl -fsSL \
@@ -152,23 +152,23 @@ sha=$(curl -fsSL \
   tr -d '\r\n')
 printf '%s\n' "$sha" | grep -Eq '^[0-9a-fA-F]{64}$' || exit 1
 
-# Cross-check checksum với official release checksums trước khi dùng.
+# Cross-check the checksum with official release checksums before using.
 gradle wrapper \
   --gradle-version 9.9.0 \
   --distribution-type bin \
   --gradle-distribution-sha256-sum "$sha"
 ```
 
-Sau lệnh, kiểm tra file thật:
+After the command, verify the actual file:
 
 ```bash
 grep -E '^(distributionUrl|distributionSha256Sum)=' \
   gradle/wrapper/gradle-wrapper.properties
 ```
 
-**Không có checksum bịa trong bài**: giá trị thật được lấy và ghi bởi command. Đừng tự copy một hash “gần giống” hoặc lấy SHA của ZIP khác.
+**There are no fabricated checksums in this lesson**: the real value is fetched and written by the command. Never copy a "similar-looking" hash or take the SHA of a different ZIP.
 
-Nếu Gradle cài sẵn là version cũ, Gradle Wrapper docs giải thích có thể cần chạy wrapper task lần thứ hai để đồng bộ Wrapper JAR/scripts khi nâng cấp. Cách an toàn nhất là dùng một **trusted Gradle 9.9.0 installation** và validate JAR sau khi tạo.
+If the pre-installed Gradle is an older version, the Gradle Wrapper docs explain that you may need to run the `wrapper` task a second time to synchronize the Wrapper JAR/scripts when upgrading. The safest approach is to use a **trusted Gradle 9.9.0 installation** and validate the JAR afterward.
 
 ### 4.4. Windows PowerShell
 
@@ -182,24 +182,24 @@ if ($sha -notmatch '^[0-9a-fA-F]{64}$') {
 gradle wrapper --gradle-version 9.9.0 --distribution-type bin --gradle-distribution-sha256-sum $sha
 ```
 
-`$sha` là PowerShell variable; command khác lệnh Bash `sha=$(...)`. Chạy tại root project đã được review.
+`$sha` is a PowerShell variable; the command differs from Bash `sha=$(...)`. Run it at the reviewed project root.
 
-### 4.5. Phân biệt download checksum và JAR checksum
+### 4.5. Distinguishing Download Checksum vs. JAR Checksum
 
-`distributionSha256Sum` của ZIP **không phải** hash của `gradle-wrapper.jar`. Hai tệp có định dạng/đường dẫn khác nhau:
+The `distributionSha256Sum` of the ZIP is **not** the hash of `gradle-wrapper.jar`. The two files have different formats/paths:
 
-| Artifact | Checksum official |
+| Artifact | Official Checksum |
 | --- | --- |
 | `gradle-9.9.0-bin.zip` | `gradle-9.9.0-bin.zip.sha256` |
 | `gradle-9.9.0-wrapper.jar` | `gradle-9.9.0-wrapper.jar.sha256` |
 
-Cần kiểm tra **cả hai**. Wrapper JAR không tự xác minh chính nó trước khi chạy.
+**Both** must be checked. The Wrapper JAR does not self-verify before running.
 
-## 5. Kiểm tra gradle-wrapper.jar trước khi dùng
+## 5. Checking `gradle-wrapper.jar` Before Use
 
 ### 5.1. Linux/macOS
 
-Ví dụ với Wrapper JAR của Gradle 9.9.0 đúng release:
+Example for the Wrapper JAR of the exact Gradle 9.9.0 release:
 
 ```bash
 expected=$(curl -fsSL \
@@ -219,13 +219,13 @@ fi
 echo 'Wrapper JAR checksum OK'
 ```
 
-Khi expected và actual khớp, command in:
+When `expected` and `actual` match, the command prints:
 
 ```text
 Wrapper JAR checksum OK
 ```
 
-Đây là output **có điều kiện**, không phải bằng chứng bạn đã chạy validation trên repository thật. Nếu JAR khác version, so với official checksum của version tương ứng trước khi thay đổi.
+This is a **conditional** output, not proof you already ran validation on a real repository. If the JAR is from a different version, compare against the official checksum of that corresponding version before changing anything.
 
 ### 5.2. PowerShell
 
@@ -239,34 +239,34 @@ if ($expected -ne $actual) {
 Write-Output 'Wrapper JAR checksum OK'
 ```
 
-Nếu JAR hash không khớp, **không tự sửa expected hash sang actual**. Kiểm tra version mismatch, JAR release signatures, binary provenance và trusted source.
+If the JAR hash does not match, **do not change `expected` to `actual`**. Check for version mismatches, JAR release signatures, binary provenance, and trusted sources.
 
-### 5.3. CI validation và chữ ký PGP
+### 5.3. CI Validation and PGP Signatures
 
-Gradle công bố Wrapper JAR signatures và SHA checksums. Có thể đối chiếu detached PGP signature với release signing key đã xác minh fingerprint. Không tin một public key chỉ vì tải nó từ key server với một tên giống publisher.
+Gradle publishes Wrapper JAR signatures and SHA checksums. You can verify the detached PGP signature against a release signing key whose fingerprint you have verified. Never trust a public key merely because you downloaded it from a key server with a name resembling the publisher.
 
-Trong GitHub Actions, **`gradle/actions/setup-gradle` v4+** thực hiện Wrapper JAR validation theo Gradle docs. Dù vậy reviewer vẫn cần xem `gradlew`, `gradlew.bat`, `gradle-wrapper.properties` và các build scripts: CI JAR validation không review mọi đoạn code khác.
+In GitHub Actions, **`gradle/actions/setup-gradle` v4+** performs Wrapper JAR validation per the Gradle docs. Even so, reviewers must inspect `gradlew`, `gradlew.bat`, `gradle-wrapper.properties`, and build scripts: CI JAR validation does not review any other code.
 
-### 5.4. Điều kiện first-download
+### 5.4. First-Download Condition
 
-Gradle Wrapper chỉ kiểm tra SHA ZIP khi distribution chưa được download/cached theo cơ chế Wrapper. Nếu distribution đã được xác minh và giải nén trước đó, nó được reuse trong các invocation sau; vì thế:
+The Gradle Wrapper only checks the ZIP SHA when the distribution is not yet downloaded/cached according to the Wrapper mechanism. Once a distribution has been verified and extracted, it is reused in subsequent invocations; therefore:
 
-- Không hiểu `distributionSha256Sum` là “rehash mọi file distribution ở mọi build”.
-- Bảo vệ Gradle User Home và remote/shared CI caches.
-- Không sửa/xóa toàn bộ machine caches chỉ để chứng minh command đã chạy; khi muốn kiểm tra bootstrap trong CI, dùng fresh/isolated Gradle User Home có policy phù hợp.
-- Nếu Wrapper báo distribution checksum mismatch, điều tra mirror/network/URL và expected hash từ trusted channel, không vô hiệu check.
+- Do not think `distributionSha256Sum` means "rehash every distribution file on every build."
+- Protect Gradle User Home and remote/shared CI caches.
+- Do not modify/delete all machine caches just to prove a command ran; when testing bootstrap in CI, use a fresh/isolated Gradle User Home with an appropriate policy.
+- If the Wrapper reports a distribution checksum mismatch, investigate the mirror/network/URL and expected hash via a trusted channel; do not disable the check.
 
-## 6. Dependency verification — bảo vệ artifacts và metadata
+## 6. Dependency Verification — Protecting Artifacts and Metadata
 
 ### 6.1. Scope
 
-Gradle dependency verification kiểm tra artifacts từ dependency engine, gồm JAR, ZIP, POM, Gradle Module Metadata, Ivy descriptors, plugin artifacts (bao gồm plugins trong plugin DSL, theo scope resolution) và một số advanced resolution APIs.
+Gradle dependency verification checks artifacts from the dependency engine, including JARs, ZIPs, POMs, Gradle Module Metadata, Ivy descriptors, plugin artifacts (including plugins in the plugin DSL, per resolution scope), and some advanced resolution APIs.
 
-Một external module có thể có nhiều artifacts/metadata. Một Maven POM bị sửa có thể làm graph chứa transitive dependencies mới dù main JAR không đổi; metadata verification vì thế có giá trị thực.
+An external module can have multiple artifacts/metadata. A modified Maven POM can introduce new transitive dependencies into the graph even if the main JAR has not changed; metadata verification therefore has real value.
 
-**Giới hạn theo tài liệu Gradle:** locally generated artifacts và changing dependencies như SNAPSHOT không được bảo vệ theo cách tương tự immutable artifacts. Đừng nói dependency verification kiểm tra mọi file mà Gradle chạm đến.
+**Limitation per Gradle docs:** locally generated artifacts and changing dependencies like SNAPSHOTs are not protected the same way as immutable artifacts. Do not claim dependency verification checks every file Gradle touches.
 
-### 6.2. Đặt verification-metadata.xml ở đâu?
+### 6.2. Where Does `verification-metadata.xml` Live?
 
 ```text
 project/
@@ -279,23 +279,23 @@ project/
         └── gradle-wrapper.jar
 ```
 
-Một khi `gradle/verification-metadata.xml` tồn tại, Gradle tự bật verification. Mode mặc định theo docs là **strict**: nếu artifact thiếu expected metadata hoặc checksum/signature sai, build có thể fail.
+Once `gradle/verification-metadata.xml` exists, Gradle enables verification automatically. The default mode per docs is **strict**: if an artifact lacks expected metadata or has a wrong checksum/signature, the build can fail.
 
-Trong một multi-project Gradle build, verification metadata ở root áp dụng cho các subprojects và `buildSrc`. Khi main build dùng `includeBuild`, docs nêu current/main build verification metadata chi phối invocation composite; verification metadata riêng của included build có thể bị bỏ qua khi nó là included build, nhưng dùng khi chạy build đó **độc lập**.
+In a multi-project Gradle build, verification metadata at the root applies to subprojects and `buildSrc`. When the main build uses `includeBuild`, the docs state that the current/main build's verification metadata governs the composite invocation; an included build's own verification metadata may be ignored when included, though used when running that build **standalone**.
 
-### 6.3. SHA-256 và PGP khác nhau
+### 6.3. How SHA-256 and PGP Differ
 
-| Phương pháp | Chứng minh | Không chứng minh |
+| Method | Proves | Does Not Prove |
 | --- | --- | --- |
-| SHA-256 | Bytes artifact khớp một approved digest. | Baseline SHA ban đầu đến từ nguồn tốt hay publisher đáng tin. |
-| PGP signature | File có signature tương ứng với một public key được trust. | Key không bị compromise; người ký không thể publish mã có lỗ hổng. |
-| Cả hai | Integrity và provenance có thể được kiểm tra bổ sung. | Artifact an toàn tuyệt đối hoặc không có CVE. |
+| SHA-256 | Artifact bytes match an approved digest. | That the initial baseline SHA came from a good source or trusted publisher. |
+| PGP signature | File has a signature matching a trusted public key. | That the key was not compromised; that the signer could not publish vulnerable code. |
+| Both | Integrity and provenance can be cross-checked in layers. | That the artifact is completely safe or CVE-free. |
 
-Ưu tiên SHA-256/SHA-512 thay MD5/SHA-1. Với PGP phải review key fingerprint/publisher identity, không auto-trust chỉ vì signature cryptographically valid.
+Prefer SHA-256/SHA-512 over MD5/SHA-1. With PGP, review the key fingerprint/publisher identity; never auto-trust simply because a signature is cryptographically valid.
 
-### 6.4. Bootstrap checksum metadata
+### 6.4. Bootstrapping Checksum Metadata
 
-Sau khi xác minh Wrapper, chạy:
+After verifying the Wrapper, run:
 
 ```bash
 ./gradlew help --write-verification-metadata sha256 \
@@ -308,81 +308,81 @@ Windows:
 .\gradlew.bat help --write-verification-metadata sha256 --console=plain
 ```
 
-Gradle tạo/cập nhật `gradle/verification-metadata.xml`. Generation có thể resolve artifacts của root/subprojects/plugins/buildSrc/included builds theo cơ chế Gradle; những artifact thực tế có mặt phụ thuộc build/plugins/configuration và invocation. Kiểm tra file kết quả, không suy đoán mọi dependency ở mọi task execution đã được bao phủ nếu cấu hình đặc biệt chưa được resolve.
+Gradle creates/updates `gradle/verification-metadata.xml`. Generation can resolve artifacts of root/subprojects/plugins/`buildSrc`/included builds via Gradle's mechanism; which artifacts actually appear depends on the build/plugins/configuration and invocation. Inspect the resulting file rather than assuming every dependency in every task execution is covered if special configurations were not resolved.
 
-Khi muốn thêm signature metadata:
+To include signature metadata:
 
 ```bash
 ./gradlew help --write-verification-metadata sha256,pgp \
   --console=plain
 ```
 
-Gradle có thể ghi trusted/ignored signing keys trong bootstrap. Nếu signature không sẵn, checksum fallback có thể được dùng. **Không tự chấp thuận một signing key chỉ vì Gradle tìm thấy nó trên public key server.**
+Gradle can record trusted/ignored signing keys during bootstrap. If signatures are unavailable, checksum fallback may be used. **Never automatically trust a signing key just because Gradle found it on a public key server.**
 
-### 6.5. Trust-on-first-use — sai lầm nguy hiểm nhất
+### 6.5. Trust-on-First-Use — The Most Dangerous Mistake
 
-`--write-verification-metadata` ghi lại trạng thái những artifact bytes tại **thời điểm bootstrap**. Nếu repository đã compromised, tool cũng có thể ghi checksum **của artifact bị thay**. Vì vậy generation **không phải chứng nhận an toàn**.
+`--write-verification-metadata` records the state of artifact bytes at **bootstrap time**. If a repository is already compromised, the tool can record the checksum **of the tampered artifact**. Hence generation **is not a security certification**.
 
-Quy trình review sau generation:
+Post-generation review process:
 
-1. Liệt kê direct/transitive artifacts mới, plugin artifacts/metadata.
-2. Đối chiếu repositories với allowlist và mirror đã tin.
-3. Kiểm tra hashes đối với các release quan trọng qua publisher checksums/signatures được xác minh độc lập.
-4. Nếu dùng PGP, xác minh signing key fingerprint; không trust keys chỉ qua email hiển thị.
-5. Review `git diff -- gradle/verification-metadata.xml`, gồm cả changes ở trusted keys, ignored keys, trust regex và metadata policy.
-6. Không thêm `trusted-artifacts` wildcard rộng để tắt failures hàng loạt.
-7. Chỉ commit sau khi reviewer hiểu provenance; CI chỉ **enforce**, không tự approve baseline mới.
+1. List newly added direct/transitive artifacts and plugin artifacts/metadata.
+2. Check repositories against the allowlist and trusted mirrors.
+3. Verify hashes of critical releases against independently verified publisher checksums/signatures.
+4. When using PGP, verify the signing key fingerprint; do not trust keys by displayed email alone.
+5. Review `git diff -- gradle/verification-metadata.xml`, including changes to trusted keys, ignored keys, trust regexes, and metadata policy.
+6. Do not add broad `trusted-artifacts` wildcards to silence failures en masse.
+7. Commit only after the reviewer understands provenance; CI only **enforces**, it does not auto-approve new baselines.
 
-### 6.6. Verification modes
+### 6.6. Verification Modes
 
-| Mode | Behavior | Khuyến nghị |
+| Mode | Behavior | Recommendation |
 | --- | --- | --- |
-| `strict` (mặc định) | Verification failure dừng build càng sớm càng tốt. | Default cho CI/release. |
-| `lenient` | Ghi lỗi nhưng cho phép build tiếp tục. | Chỉ diagnostic ngắn hạn có kiểm soát. |
-| `off` | Bỏ qua verification. | Không dùng để sửa supply-chain incident. |
+| `strict` (default) | Verification failure stops the build as early as possible. | Default for CI/release. |
+| `lenient` | Logs errors but allows the build to continue. | Controlled short-term diagnostics only. |
+| `off` | Skips verification. | Never use to "fix" a supply-chain incident. |
 
-Command check strict:
+Strict check command:
 
 ```bash
 ./gradlew build --dependency-verification strict \
   --console=plain
 ```
 
-Fragment khi điều tra tạm (không nên dùng làm release gate):
+Fragment during temporary investigation (should not be used as a release gate):
 
 ```bash
 ./gradlew build --dependency-verification lenient \
   --console=plain
 ```
 
-Muốn lỗi verification hiển thị chi tiết hơn, có thể thêm vào `gradle.properties`:
+To show more detailed verification errors, you can add to `gradle.properties`:
 
 ```properties
 org.gradle.dependency.verification.console=verbose
 ```
 
-Báo cáo HTML verification có thể xuất hiện khi fail, đường dẫn sẽ được Gradle thông báo. Đừng in secrets hoặc nội dung private artifacts vào public CI logs khi chia sẻ báo cáo.
+An HTML verification report may be generated on failure, with the path printed by Gradle. Do not print secrets or private artifact contents into public CI logs when sharing reports.
 
-### 6.7. Các exception/điểm cần tránh
+### 6.7. Exceptions and Pitfalls to Avoid
 
-- Tắt metadata verification làm giảm bảo vệ trước POM/module metadata bị thay.
-- Mark một group artifact là fully trusted có thể bỏ qua checksum cả nhóm.
-- `--dependency-verification off` hoặc ignored keys/wide trusted rules làm an toàn giả.
-- Không tự tin `--refresh-dependencies` giải quyết checksum mismatch; flag này recheck remote metadata/artifacts, **không chứng minh remote là trusted**.
-- Dependency verification không thay vulnerability/license scanning hoặc source review.
-- Một dependency cố định version nhưng artifact corrupt vẫn fail nếu expected hash khác; đó là **tính năng**, không phải “cache hỏng cần tắt verification”.
+- Disabling metadata verification weakens defense against modified POM/module metadata.
+- Marking an entire artifact group as fully trusted can bypass checksums for the whole group.
+- `--dependency-verification off`, ignored keys, or broad trusted rules create false security.
+- Do not assume `--refresh-dependencies` resolves checksum mismatches; that flag rechecks remote metadata/artifacts, **it does not prove the remote is trusted**.
+- Dependency verification does not replace vulnerability/license scanning or source review.
+- A dependency with a fixed version whose artifact is corrupt will fail if the expected hash differs; that is a **feature**, not a "broken cache requiring disabling verification."
 
-## 7. Dependency locking — khóa resolved version graph
+## 7. Dependency Locking — Fixing the Resolved Version Graph
 
-### 7.1. Vì sao khai báo version chưa đủ?
+### 7.1. Why Declaring Versions Is Not Enough
 
-Gradle resolve một cấu hình từ direct dependencies, BOM/platform constraints, transitive dependencies, dependency substitutions và conflict resolution. Version catalog chỉ tập trung **declared coordinates**, không tự persist phiên bản thực tế của mọi transitive artifact.
+Gradle resolves a configuration from direct dependencies, BOM/platform constraints, transitive dependencies, dependency substitutions, and conflict resolution. A version catalog only centralizes **declared coordinates**; it does not persist the actual resolved versions of every transitive artifact.
 
-Locking ghi **selected versions** theo resolvable configuration để một build khác ở cùng lock state không âm thầm chọn graph mới.
+Locking records **selected versions** per resolvable configuration so a subsequent build under the same lock state cannot silently pick a new graph.
 
-### 7.2. Bật locking bằng Groovy DSL
+### 7.2. Enabling Locking in Groovy DSL
 
-Trong `build.gradle`:
+In `build.gradle`:
 
 ```groovy
 dependencyLocking {
@@ -390,36 +390,36 @@ dependencyLocking {
 }
 ```
 
-Điều này áp dụng cho **project đang cấu hình**. Những configuration buckets không thể resolve như `implementation` không có lock state độc lập; `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath` là ví dụ resolvable configurations.
+This applies to **the project being configured**. Unresolvable dependency buckets like `implementation` have no standalone lock state; `compileClasspath`, `runtimeClasspath`, and `testRuntimeClasspath` are examples of resolvable configurations.
 
-Trong multi-project, phải apply locking cho từng project cần bảo vệ qua convention plugin hoặc cấu hình có chủ đích. Không giả định root `lockAllConfigurations()` tự lan vào mọi included builds.
+In a multi-project build, apply locking to each project needing protection via a convention plugin or explicit configuration. Do not assume root `lockAllConfigurations()` automatically propagates into all included builds.
 
-### 7.3. Tạo gradle.lockfile
+### 7.3. Generating `gradle.lockfile`
 
 ```bash
 ./gradlew dependencies --write-locks --console=plain
 ```
 
-Command ghi lock state cho các configurations có locking và đã resolve. Trong single-project, file thường là:
+This command writes lock state for configurations that have locking enabled and were resolved. In a single-project build, the file is typically:
 
 ```text
 project/
 └── gradle.lockfile
 ```
 
-Trong multi-project, mỗi project có lockfile riêng như `app/gradle.lockfile`, `core/gradle.lockfile`. `./gradlew dependencies` ở root **không tự chạy** task `:app:dependencies` và `:core:dependencies`; cần resolve từng project/configuration theo scope.
+In a multi-project build, each project has its own lockfile such as `app/gradle.lockfile` and `core/gradle.lockfile`. Running `./gradlew dependencies` at the root **does not automatically run** `:app:dependencies` and `:core:dependencies`; you must resolve each project/configuration in scope.
 
-Một dòng trong generated lockfile có **dạng**:
+A line in a generated lockfile has the **form**:
 
 ```text
 org.apache.commons:commons-lang3:3.17.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 ```
 
-Đây là ví dụ **một dòng cấu trúc**, không phải cam kết toàn bộ file thực có đúng thứ tự/tập configuration như vậy. Gradle ghi transitive/JUnit entries khác theo actual graph. Lockfile **không ghi SHA-256 của JAR**.
+This is an example of **one structural line**, not a guarantee that the entire real file has that exact order/set of configurations. Gradle writes other transitive/JUnit entries per the actual graph. The lockfile **does not record the JAR's SHA-256**.
 
-### 7.4. STRICT locking sau khi bootstrap
+### 7.4. STRICT Locking After Bootstrapping
 
-Có thể thay block ở mục 7.2 bằng:
+You can replace the block in Section 7.2 with:
 
 ```groovy
 dependencyLocking {
@@ -428,17 +428,17 @@ dependencyLocking {
 }
 ```
 
-`STRICT` yêu cầu locked configuration có lock state; nếu chưa khởi tạo state thì failure là hợp lý. Chỉ bật trên CI sau khi relevant lockfiles đã được tạo và reviewed.
+`STRICT` requires a locked configuration to have lock state; if state has not been initialized yet, failing is expected. Enable this on CI only after the relevant lockfiles have been generated and reviewed.
 
-- Default lock mode enforce các lockfiles đã có.
-- STRICT còn fail khi một marked locked configuration thiếu state.
-- LENIENT linh hoạt hơn khi thử versions, không phải release gate phù hợp.
+- The default lock mode enforces existing lockfiles.
+- `STRICT` also fails when a configuration marked as locked lacks state.
+- `LENIENT` is more flexible when testing versions, not an appropriate release gate.
 
-**Đừng dán hai blocks locking với hai chính sách khác nhau**; phần trên là **biến thể thay thế**.
+**Do not paste both locking blocks with two different policies**; the snippet above is an **alternative variant**.
 
-### 7.5. Buildscript/plugin versions không tự được khóa toàn bộ
+### 7.5. Buildscript/Plugin Versions Are Not Fully Locked Automatically
 
-`lockAllConfigurations()` trong project không tự lock legacy `buildscript classpath`. Khi còn dùng `buildscript { dependencies { classpath ... } }`, có thể thêm:
+`lockAllConfigurations()` in a project does not automatically lock the legacy `buildscript classpath`. When still using `buildscript { dependencies { classpath ... } }`, you can add:
 
 ```groovy
 buildscript {
@@ -448,17 +448,17 @@ buildscript {
 }
 ```
 
-Lock state tương ứng có thể nằm ở `buildscript-gradle.lockfile`. Gradle `plugins { id 'plugin.id' version '...' }` có plugin resolution/version policy riêng; project lockfile **không thay** việc pin plugin IDs/versions hoặc kiểm tra plugin artifacts.
+The corresponding lock state may live in `buildscript-gradle.lockfile`. Gradle `plugins { id 'plugin.id' version '...' }` has its own plugin resolution/version policy; a project lockfile **does not replace** pinning plugin IDs/versions or verifying plugin artifacts.
 
-### 7.6. Selective vs full lockfile updates
+### 7.6. Selective vs. Full Lockfile Updates
 
-Cập nhật các configurations được resolve:
+Update resolved configurations:
 
 ```bash
 ./gradlew dependencies --write-locks --console=plain
 ```
 
-Cập nhật chọn lọc một module:
+Selectively update a single module:
 
 ```bash
 ./gradlew dependencies \
@@ -466,19 +466,19 @@ Cập nhật chọn lọc một module:
   --console=plain
 ```
 
-`--update-locks` giữ lại lock state khác làm input và cho phép modules được nêu cập nhật. Nhưng transitive graph/constraints có thể khiến nhiều dòng thay đổi; luôn review diff.
+`--update-locks` keeps other lock states as inputs and allows the named modules to update. However, transitive graphs/constraints can cause multiple lines to change; always review the diff.
 
-**Không chỉnh tay lockfile để che build failure**. Gradle docs khuyên commit lockfiles vào version control và cập nhật qua resolution commands.
+**Do not hand-edit a lockfile to hide a build failure.** Gradle docs recommend committing lockfiles to version control and updating them via resolution commands.
 
-### 7.7. SNAPSHOT và changing modules
+### 7.7. SNAPSHOTs and Changing Modules
 
-Lockfile cố định **version coordinates**, không cố định bytes. Module `1.0-SNAPSHOT` có thể bị republish cùng coordinate, làm build nhận binary khác dù file `gradle.lockfile` không đổi. Gradle docs khuyến cáo không dùng dependency locking với changing modules như một cam kết reproducibility. Ưu tiên immutable releases cho builds phát hành.
+Lockfiles fix **version coordinates**, not bytes. A `1.0-SNAPSHOT` module can be republished at the same coordinate, causing the build to pull a different binary even though `gradle.lockfile` did not change. Gradle docs advise against using dependency locking with changing modules as a reproducibility guarantee. Prefer immutable releases for published builds.
 
-## 8. Lab Java 17+ có đủ ba lớp bảo vệ
+## 8. Java 17+ Lab with All Three Protection Layers
 
-### 8.1. Kết quả mong muốn
+### 8.1. Desired Outcome
 
-Tạo ứng dụng Java sử dụng Apache Commons Lang 3.17.0 và 2 JUnit Jupiter tests. Sau khi khởi tạo, project có:
+Create a Java application using Apache Commons Lang 3.17.0 and 2 JUnit Jupiter tests. Once initialized, the project contains:
 
 ```text
 trusted-build-lab/
@@ -497,7 +497,7 @@ trusted-build-lab/
     └── test/java/demo/AppTest.java
 ```
 
-Cần Java 17+ compiler, Gradle 9.9.0 Wrapper được tạo và JAR được validate như mục 4–5, Internet/trusted Maven Central trong bước bootstrap ban đầu. Các bước **không cần tự bịa hoặc điền một SHA-256 bằng tay**.
+Requires a Java 17+ compiler, a Gradle 9.9.0 Wrapper created and JAR validated as in Sections 4–5, and Internet/trusted Maven Central during the initial bootstrap step. The steps **do not require fabricating or manually typing any SHA-256**.
 
 ### 8.2. settings.gradle
 
@@ -505,7 +505,7 @@ Cần Java 17+ compiler, Gradle 9.9.0 Wrapper được tạo và JAR được va
 rootProject.name = 'trusted-build-lab'
 ```
 
-### 8.3. build.gradle đầy đủ
+### 8.3. Complete build.gradle
 
 ```groovy
 plugins {
@@ -544,14 +544,14 @@ dependencyLocking {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `application` dùng Gradle core plugin, cung cấp `run` và JavaCompile/Test tasks.
-- `commons-lang3` là dependency external, giúp minh họa dependency verification trên artifact thật.
-- `junit-bom` đồng bộ JUnit versions nhưng không thay lock state của resolved configurations.
-- `junit-jupiter` chứa API/engine, `junit-platform-launcher` hỗ trợ Gradle Test task chạy JUnit Platform.
-- `options.release=17` target Java 17; không tự cài JDK.
-- `lockAllConfigurations()` bật khóa resolvable configurations của **project đơn này**.
+- `application` uses a Gradle core plugin, providing `run` and `JavaCompile`/`Test` tasks.
+- `commons-lang3` is an external dependency, demonstrating dependency verification on a real artifact.
+- `junit-bom` aligns JUnit versions without replacing the lock state of resolved configurations.
+- `junit-jupiter` contains the API/engine; `junit-platform-launcher` lets the Gradle `Test` task run JUnit Platform.
+- `options.release=17` targets Java 17; it does not install a JDK automatically.
+- `lockAllConfigurations()` enables locking on resolvable configurations of **this single project**.
 
 ### 8.4. src/main/java/demo/App.java
 
@@ -577,7 +577,7 @@ public final class App {
 }
 ```
 
-`StringUtils.capitalize("secure")` trả `Secure`, nên `App.message("Team")` trả `Secure, Team!`. App source không đọc trực tiếp XML/lockfile: chính Gradle resolver sử dụng chúng trước khi compile/test/run.
+`StringUtils.capitalize("secure")` returns `Secure`, so `App.message("Team")` returns `Secure, Team!`. The app source does not read the XML/lockfile directly: Gradle's resolver uses them before compiling/testing/running.
 
 ### 8.5. src/test/java/demo/AppTest.java
 
@@ -603,13 +603,13 @@ class AppTest {
 }
 ```
 
-**Hai JUnit tests**. Nhánh `test` còn resolve các JUnit artifacts/metadata, giúp verification/lockfiles bao phủ cả test dependency graph.
+**Two JUnit tests.** The `test` branch also resolves JUnit artifacts/metadata, ensuring verification/lockfiles cover the test dependency graph as well.
 
-### 8.6. Quy trình bootstrap từng bước
+### 8.6. Step-by-Step Bootstrap Process
 
-**Bước 1 — Wrapper trust.** Dùng một trusted Gradle installation để tạo Wrapper 9.9.0 với official checksum bằng command mục 4.3/4.4. Kiểm tra `distributionSha256Sum` đã được ghi và validate `gradle-wrapper.jar` theo mục 5. **Chỉ sau đó** mới dùng Wrapper cho bước tiếp.
+**Step 1 — Wrapper trust.** Use a trusted Gradle installation to generate the 9.9.0 Wrapper with official checksums using the command in Section 4.3/4.4. Verify `distributionSha256Sum` was written and validate `gradle-wrapper.jar` per Section 5. **Only afterward** use the Wrapper for the next steps.
 
-**Bước 2 — Tạo lock state.**
+**Step 2 — Generate lock state.**
 
 Linux/macOS:
 
@@ -623,9 +623,9 @@ Windows:
 .\gradlew.bat dependencies --write-locks --console=plain
 ```
 
-Sau bước này `gradle.lockfile` được sinh cho configurations đã resolve. Review contents, không giả định mọi task-specific configuration đã covered nếu command chưa resolve chúng.
+After this step, `gradle.lockfile` is generated for resolved configurations. Review the contents; do not assume every task-specific configuration is covered if the command did not resolve them.
 
-**Bước 3 — Tạo verification metadata.**
+**Step 3 — Generate verification metadata.**
 
 Linux/macOS:
 
@@ -640,9 +640,9 @@ Windows:
 .\gradlew.bat help --write-verification-metadata sha256 --console=plain
 ```
 
-Gradle tạo `gradle/verification-metadata.xml`. **Đây là bootstrap, không phải kết quả một security audit**. Review checksum entries/metadata/repository provenance trước khi commit. Nếu policy yêu cầu signature verification, cân nhắc `sha256,pgp` với PGP key fingerprint review theo mục 6.
+Gradle creates `gradle/verification-metadata.xml`. **This is bootstrapping, not the result of a security audit.** Review checksum entries/metadata/repository provenance before committing. If policy requires signature verification, consider `sha256,pgp` with PGP key fingerprint review per Section 6.
 
-**Bước 4 — Review và commit.**
+**Step 4 — Review and commit.**
 
 ```bash
 git status --short
@@ -651,9 +651,9 @@ git diff -- gradle/verification-metadata.xml
 git diff -- gradle/wrapper/gradle-wrapper.properties
 ```
 
-Các files mới **chưa tracked** không hiển thị đầy đủ trong `git diff` mặc định; dùng `git status` và mở file mới hoặc `git add -N` khi cần so diff. Commit Wrapper scripts/JAR/properties, verification metadata, lockfile và build files sau khi approved.
+New **untracked** files do not show fully in default `git diff`; use `git status` and open new files or use `git add -N` when comparing diffs. Commit the Wrapper scripts/JAR/properties, verification metadata, lockfile, and build files once approved.
 
-**Bước 5 — Chạy build/test dưới chế độ bảo vệ.**
+**Step 5 — Run build/tests under protection.**
 
 ```bash
 ./gradlew clean test run --dependency-verification strict \
@@ -668,21 +668,21 @@ Windows:
 .\gradlew.bat -q run --args="Team"
 ```
 
-Stdout riêng của **Java main** trong lần chạy đầu không args:
+Stdout of **Java main** on the first run with no args:
 
 ```text
 Secure, Gradle!
 ```
 
-Stdout Java main ở invocation có `--args="Team"`:
+Stdout of Java main on the invocation with `--args="Team"`:
 
 ```text
 Secure, Team!
 ```
 
-Đây là hai **invocations riêng**; Gradle còn in task logs/test outcomes. Dựa trên code, hai tests được kỳ vọng PASS nếu dependencies và môi trường hợp lệ; chỉ tuyên bố đã chạy thành công khi có kết quả Gradle thực tế.
+These are two **separate invocations**; Gradle also prints task logs/test outcomes. Based on the code, the two tests are expected to PASS when dependencies and environment are valid; only claim a successful run after observing actual Gradle output.
 
-### 8.7. Kiểm tra version đã resolve
+### 8.7. Checking the Resolved Version
 
 ```bash
 ./gradlew dependencyInsight \
@@ -691,11 +691,11 @@ Secure, Team!
   --console=plain
 ```
 
-`dependencyInsight` giải thích version selection; nó không tự chứng minh JAR bytes đáng tin. Đọc lockfile và verification-metadata.xml để kiểm tra **version** và **expected hash** tương ứng.
+`dependencyInsight` explains version selection; it does not prove the JAR bytes are trustworthy. Inspect the lockfile and `verification-metadata.xml` to check the corresponding **version** and **expected hash**.
 
-### 8.8. Bật STRICT locking khi bootstrap đủ
+### 8.8. Enabling STRICT Locking Once Bootstrapped
 
-Thay block `dependencyLocking` bằng:
+Replace the `dependencyLocking` block with:
 
 ```groovy
 dependencyLocking {
@@ -704,219 +704,219 @@ dependencyLocking {
 }
 ```
 
-Chỉ làm sau khi các configurations cần giải quyết đã có lock state; STRICT sẽ fail nếu marked locked configuration thiếu state. Đừng thêm đoạn này **bên cạnh** block cũ như hai policy khác nhau.
+Do this only after the configurations that need resolving have lock state; `STRICT` will fail if any configuration marked locked lacks state. Do not add this block **alongside** the old block as two competing policies.
 
-## 9. Cập nhật dependencies mà không tự làm yếu security gate
+## 9. Updating Dependencies Without Weakening Security Gates
 
-Giả sử team duyệt nâng Commons Lang lên một release khác thật sự có trên trusted repository.
+Suppose the team approves upgrading Commons Lang to another release actually hosted on the trusted repository.
 
-1. Tạo PR/branch, ghi lý do nâng và version mới.
-2. Sửa dependency declaration hoặc version catalog (nếu dự án dùng catalog).
-3. Resolve/update lock state qua `--write-locks` hoặc `--update-locks org.apache.commons:commons-lang3`.
-4. Generate verification metadata mới qua `--write-verification-metadata sha256`; đối chiếu checksum/PGP/repository publisher.
-5. Review **direct và transitive changes**. Một cập nhật direct module có thể đổi nhiều transitive versions.
-6. Chạy strict verification/locking và test/build. Kiểm tra CVEs/license theo policy.
-7. Commit cả dependency declaration, lockfiles và verification metadata **sau review**, không auto-merge changes do tool sinh.
+1. Create a PR/branch documenting the reason for the upgrade and the new version.
+2. Update the dependency declaration or version catalog (if the project uses a catalog).
+3. Resolve/update lock state via `--write-locks` or `--update-locks org.apache.commons:commons-lang3`.
+4. Generate updated verification metadata via `--write-verification-metadata sha256`; cross-check checksums/PGP/repository publisher.
+5. Review **direct and transitive changes**. Updating one direct module can change many transitive versions.
+6. Run strict verification/locking and tests/build. Check CVEs/licenses per policy.
+7. Commit the dependency declaration, lockfiles, and verification metadata **after review**; never auto-merge tool-generated changes.
 
-Nếu lock state cũ từ chối version mới, dùng targeted update có mục đích. Nếu verification cũ từ chối artifact mới, bootstrap thêm hashes rồi **review**. Không sửa bằng cách vĩnh viễn đặt `--dependency-verification off` hoặc xoá `gradle.lockfile`.
+If the old lock state rejects the new version, use a deliberate targeted update. If the old verification rejects the new artifact, bootstrap the added hashes and **review**. Never "fix" it by permanently setting `--dependency-verification off` or deleting `gradle.lockfile`.
 
-### 9.1. --write-locks và --write-verification-metadata không giống nhau
+### 9.1. `--write-locks` and `--write-verification-metadata` Are Not the Same
 
-| Command | Thay đổi gì? |
+| Command | What Does It Change? |
 | --- | --- |
-| `--write-locks` | Ghi lại resolved module versions cho configurations bật locking. |
-| `--update-locks group:module` | Selectively update allowed modules trong lock state. |
-| `--write-verification-metadata sha256` | Bổ sung/cập nhật expected artifact/metadata hashes. |
-| `--write-verification-metadata sha256,pgp` | Bootstrap hashes/signatures, có thể tạo trusted/ignored key metadata cần review. |
-| `--refresh-dependencies` | Recheck remote dependency resolution/metadata, **không tự là trust audit**. |
+| `--write-locks` | Rewrites resolved module versions for configurations with locking enabled. |
+| `--update-locks group:module` | Selectively updates allowed modules in lock state. |
+| `--write-verification-metadata sha256` | Adds/updates expected artifact/metadata hashes. |
+| `--write-verification-metadata sha256,pgp` | Bootstraps hashes/signatures; may add trusted/ignored key metadata needing review. |
+| `--refresh-dependencies` | Rechecks remote dependency resolution/metadata; **not a trust audit**. |
 
-**Quan trọng:** `--refresh-dependencies` không bắt buộc tải lại mọi JAR bytes nếu remote metadata/checksum cho thấy artifact không đổi. Nếu artifact cùng immutable version có bytes mới bất thường, ưu tiên điều tra repository/supply-chain thay vì chấp nhận một hash mới ngay.
+**Important:** `--refresh-dependencies` does not force re-downloading all JAR bytes if remote metadata/checksums indicate the artifact is unchanged. If an artifact at the same immutable version unexpectedly has new bytes, investigate the repository/supply chain rather than immediately accepting a new hash.
 
-### 9.2. PGP key rotation
+### 9.2. PGP Key Rotation
 
-Khi publisher đổi signing key, verify fingerprint qua nguồn publisher chính thức, không chỉ dựa vào email/user ID trên key server. Gradle hỗ trợ keyrings/__`--export-keys` để hạn chế key server lookup khi kiểm tra, nhưng public keyring không tự chứng minh key owner trusted. Các trusted/ignored key entries trong XML phải có lý do và review.
+When a publisher rotates signing keys, verify the fingerprint via an official publisher source rather than relying solely on an email/user ID on a key server. Gradle supports keyrings/`--export-keys` to avoid key server lookups during verification, though a public keyring does not by itself prove the key owner is trusted. Trusted/ignored key entries in the XML must have documented justification and review.
 
-## 10. Nâng cấp Gradle Wrapper an toàn
+## 10. Upgrading the Gradle Wrapper Safely
 
-Khi team quyết định nâng từ Gradle 9.9.0 lên một phiên bản khác:
+When the team decides to upgrade from Gradle 9.9.0 to another version:
 
-1. Đọc release notes, JDK/Gradle/plugin compatibility và migration guide.
-2. Lấy SHA-256 đúng **version + distribution type** từ official Gradle release checksums.
-3. Tạo/nâng Wrapper bằng **trusted Gradle**, không dùng JAR chưa verify từ untrusted checkout.
-4. Đảm bảo `distributionUrl` pin đúng bản ZIP và `distributionSha256Sum` khớp.
-5. Verify `gradle-wrapper.jar` theo checksum/signature cho version tương ứng; review scripts.
-6. Kiểm tra `./gradlew --version` chỉ sau bước validate ban đầu.
-7. Chạy build/test với strict verification và lock state. Nếu Gradle version đổi resolution behavior, review files cần update.
-8. Commit các Wrapper files trong PR có reviewer hiểu security impact.
+1. Read the release notes, JDK/Gradle/plugin compatibility, and migration guide.
+2. Obtain the SHA-256 for the exact **version + distribution type** from official Gradle release checksums.
+3. Generate/upgrade the Wrapper using **trusted Gradle**, not an unverified JAR from an untrusted checkout.
+4. Ensure `distributionUrl` pins the right ZIP and `distributionSha256Sum` matches.
+5. Verify `gradle-wrapper.jar` against checksums/signatures for the corresponding version; review scripts.
+6. Run `./gradlew --version` only after initial validation.
+7. Run build/tests with strict verification and lock state. If the Gradle version changes resolution behavior, review files needing updates.
+8. Commit the Wrapper files in a PR with a reviewer who understands the security impact.
 
-Nếu `wrapper` task báo checksum mismatch sau khi đổi distribution, kiểm tra xem phiên bản ZIP/JAR có được cập nhật đồng bộ chưa. Đừng lấy một JAR hash không rõ nguồn và thêm vào allowlist cho nhanh.
+If the `wrapper` task reports a checksum mismatch after changing distributions, check whether the ZIP and JAR versions were updated in sync. Do not grab an unverified JAR hash and add it to an allowlist for convenience.
 
-**Lưu ý:** `distributionSha256Sum` của Wrapper không phải cùng giá trị với SHA của downloaded Maven JAR; không copy giữa hai hệ thống.
+**Note:** the Wrapper's `distributionSha256Sum` is not the same value as the SHA of a downloaded Maven JAR; do not copy between the two systems.
 
-## 11. Version catalog, BOM, locking và verification
+## 11. Version Catalogs, BOMs, Locking, and Verification
 
-| Công cụ | Quản lý cái gì? | Đã cố định resolved graph? | Verify artifact bytes? |
+| Tool | What Does It Manage? | Fixes Resolved Graph? | Verifies Artifact Bytes? |
 | --- | --- | --- | --- |
-| `libs.versions.toml` Version Catalog | Aliases và requested versions. | Không. | Không. |
-| BOM/platform | Version constraints/alignment. | Không lưu lock graph. | Không. |
-| Dependency constraints | Quy tắc lựa chọn version. | Không tự persist resolved versions. | Không. |
-| Dependency locking | Resolved versions của configurations đã khóa. | Có, trong phạm vi lock state. | Không. |
-| Dependency verification | Approved SHA-256/PGP cho artifacts/metadata. | Không. | Có cho supported artifacts. |
-| Wrapper checksum | Expected Gradle distribution ZIP SHA-256. | Không liên quan module versions. | Verify Gradle ZIP khi downloaded. |
+| `libs.versions.toml` Version Catalog | Aliases and requested versions. | No. | No. |
+| BOM/platform | Version constraints/alignment. | Does not store lock graph. | No. |
+| Dependency constraints | Version selection rules. | Does not persist resolved versions. | No. |
+| Dependency locking | Resolved versions of locked configurations. | Yes, within lock state scope. | No. |
+| Dependency verification | Approved SHA-256/PGP for artifacts/metadata. | No. | Yes, for supported artifacts. |
+| Wrapper checksum | Expected Gradle distribution ZIP SHA-256. | Unrelated to module versions. | Verifies Gradle ZIP when downloaded. |
 
-Ví dụ một catalog khai báo Commons Lang 3.17.0, nhưng một platform/constraint có thể ảnh hưởng actual resolver choice. Lockfile lưu version **được chọn thật**, còn verification metadata kiểm tra bytes của artifact tương ứng.
+For example, a catalog may declare Commons Lang 3.17.0, while a platform/constraint influences the actual resolver choice. The lockfile stores the **actually selected** version, whereas verification metadata checks the bytes of the corresponding artifact.
 
-### 11.1. Plugin resolution và included builds
+### 11.1. Plugin Resolution and Included Builds
 
-Các plugin IDs trong `plugins { id '...' version '...' }` cần version policy riêng; project `lockAllConfigurations()` không thay pinning plugin versions.
+Plugin IDs in `plugins { id '...' version '...' }` require their own version policy; project `lockAllConfigurations()` does not replace pinning plugin versions.
 
-Dependency verification có thể kiểm tra plugin artifacts/metadata tải qua Gradle dependency management; nhưng plugin build local, init script hoặc source code đã được review vẫn có thể chạy executable build logic. Nếu dùng included builds trong composite, review verification configuration context (main/current build áp dụng theo Gradle docs), còn **lock state** lưu theo project/configuration, không tự tập trung vào một file toàn cục.
+Dependency verification can verify plugin artifacts/metadata downloaded via Gradle dependency management; however, local plugin builds, init scripts, or reviewed source code can still execute build logic. When using included builds in a composite build, review the verification configuration context (the main/current build governs per Gradle docs), while **lock state** is stored per project/configuration rather than centralized in a single global file.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước xử lý |
+| Symptom | Common Cause | Troubleshooting Step |
 | --- | --- | --- |
-| Wrapper ZIP SHA mismatch | Chọn sai `bin/all`, wrong version, mirror cung cấp bytes khác hoặc tampering. | Kiểm official checksums/URL; không chấp nhận actual hash chưa xác thực. |
-| Wrapper JAR checksum mismatch | JAR còn version cũ, bị sửa hoặc được tạo từ untrusted Gradle. | Xem provenance/version, tạo lại từ trusted Gradle, validate với official JAR checksum. |
-| `distributionSha256Sum` tồn tại nhưng cached distribution bị thay | Wrapper không rehash từng invocation. | Harden Gradle User Home/CI caches; isolate/hardened runner. |
-| `verification-metadata.xml` không sinh | Chưa dùng write-verification command hoặc build fail trước generation. | Xem logs/Gradle invocation, chạy trên trusted Wrapper. |
-| Verification reports missing metadata | Dependency/plugin artifacts mới chưa trong approved XML. | Review coordinate/repository và bootstrap entry mới có kiểm soát. |
-| Verification reports incorrect checksum | Bytes đổi hoặc baseline sai. | Dừng, kiểm provenance/mirror/cache/incident; không tắt verification. |
-| PGP key untrusted/absent | Signer key chưa trust hoặc signature unavailable. | Verify publisher fingerprint, checksum fallback khi phù hợp. |
-| CI strict fail nhưng local lenient PASS | Local đã nới mode. | Đồng bộ strict policy, xử lý root cause thay vì downgrade CI. |
-| Lockfile không được tạo | Chưa bật locking hoặc chưa resolve configuration với write-locks. | Bật scope đúng, chạy resolution task phù hợp. |
-| STRICT locking báo missing state | Configuration chưa được bootstrap. | Khởi tạo lockfile cho relevant configurations. |
-| Version conflict so với lock state | Direct version/BOM/constraint/transitive graph thay đổi. | dependencyInsight + approved update-locks, review diff. |
-| Lockfile không bao phủ `:app` | Chỉ root được bật/resolve. | Apply project-level policy, chạy `:app:dependencies` tương ứng. |
-| Lockfile không chặn SNAPSHOT republish | Coordinate không đổi nhưng binary có thể đổi. | Immutable releases/verification/trusted repositories. |
-| buildscript plugin không locked | Project lockAll không áp legacy buildscript classpath. | Activate classpath locking riêng, review buildscript lockfile. |
-| Plugin marker version khác mong muốn | Plugin management/version policy khác project dependencies. | Pin plugin requests và review plugin artifacts. |
-| CI `--offline` thiếu dependency | Chưa có artifacts trong cache; offline không tự tải. | Warm trusted cache/artifact repo, không xóa verification. |
-| Verification passes nhưng CVE vẫn tồn tại | Integrity khác vulnerability. | Chạy vulnerability scanning và dependency upgrade policy. |
-| XML có `trusted-artifacts` wildcard quá rộng | Exception bỏ qua verification trên nhiều artifacts. | Thu hẹp exception và review owner/lý do. |
+| Wrapper ZIP SHA mismatch | Wrong `bin/all`, wrong version, mirror returning different bytes, or tampering. | Check official checksums/URL; never accept an unverified actual hash. |
+| Wrapper JAR checksum mismatch | JAR still on an old version, modified, or generated from untrusted Gradle. | Check provenance/version, regenerate from trusted Gradle, validate against official JAR checksum. |
+| `distributionSha256Sum` present yet cached distribution altered | Wrapper does not rehash on every invocation. | Harden Gradle User Home/CI caches; isolate/harden runners. |
+| `verification-metadata.xml` not generated | Write-verification command not used or build failed before generation. | Check logs/Gradle invocation; run on a trusted Wrapper. |
+| Verification reports missing metadata | New dependency/plugin artifacts absent from approved XML. | Review coordinates/repository and bootstrap new entries in a controlled manner. |
+| Verification reports incorrect checksum | Bytes changed or wrong baseline. | Stop; inspect provenance/mirror/cache/incident; do not disable verification. |
+| PGP key untrusted/absent | Signer key not yet trusted or signature unavailable. | Verify publisher fingerprint; use checksum fallback where appropriate. |
+| Strict CI fails while local lenient PASSES | Local mode was relaxed. | Align on strict policy; fix root cause instead of downgrading CI. |
+| Lockfile not created | Locking not enabled or configuration not resolved with `write-locks`. | Enable in the right scope; run appropriate resolution task. |
+| STRICT locking reports missing state | Configuration not bootstrapped yet. | Initialize lockfiles for relevant configurations. |
+| Version conflict against lock state | Direct version/BOM/constraint/transitive graph changed. | `dependencyInsight` + approved `update-locks`; review diff. |
+| Lockfile does not cover `:app` | Only root enabled/resolved. | Apply project-level policy; run `:app:dependencies` accordingly. |
+| Lockfile does not block SNAPSHOT republish | Coordinate unchanged while binary can change. | Immutable releases/verification/trusted repositories. |
+| Buildscript plugin not locked | Project `lockAll` does not cover legacy `buildscript` classpath. | Activate classpath locking separately; review buildscript lockfile. |
+| Plugin marker version differs from expected | Plugin management/version policy differs from project dependencies. | Pin plugin requests and review plugin artifacts. |
+| CI `--offline` missing dependency | Artifacts not yet in cache; offline does not download. | Warm trusted cache/artifact repo; do not remove verification. |
+| Verification passes yet CVEs still exist | Integrity differs from vulnerability. | Run vulnerability scanning and dependency upgrade policy. |
+| XML has overly broad `trusted-artifacts` wildcard | Exception skips verification across many artifacts. | Narrow the exception and review owner/reason. |
 
-### 12.1. Chẩn đoán theo lớp
+### 12.1. Diagnosing by Layer
 
-**Wrapper failure:** trước hết xét distribution URL, SHA, trusted JAR và Gradle User Home. **Dependency verification failure:** xem artifact/metadata/version/repository/hash/signature và XML entry. **Locking failure:** xem resolver selected version, constraints và lock state. **Java compiler/test failure:** kiểm JDK/source/dependency graph, đừng sửa checksum một cách vô cớ.
+**Wrapper failure:** check distribution URL, SHA, trusted JAR, and Gradle User Home first. **Dependency verification failure:** inspect artifact/metadata/version/repository/hash/signature and the XML entry. **Locking failure:** inspect the resolver's selected version, constraints, and lock state. **Java compiler/test failure:** check JDK/source/dependency graph; never modify checksums arbitrarily.
 
-Khi có nhiều lỗi, xử lý **theo thứ tự trust chain**: Wrapper → Gradle/plugin resolution → external dependency verification → version locking → task compilation/tests.
+When multiple errors occur, handle them **in trust-chain order**: Wrapper → Gradle/plugin resolution → external dependency verification → version locking → task compilation/tests.
 
-## 13. CI và code review: bảo vệ nguồn dữ liệu tin cậy
+## 13. CI and Code Review: Protecting Trusted Inputs
 
-### 13.1. Pre-execution gate trên pull request
+### 13.1. Pre-Execution Gate on Pull Requests
 
-Trước khi chạy build logic của PR không tin cậy:
+Before running build logic from an untrusted PR:
 
-1. Checkout repository bằng job có **quyền tối thiểu**, không cấp production signing/deploy credentials.
-2. Validate Wrapper JAR từ trusted tooling/action độc lập; kiểm cả `gradlew`/`gradlew.bat` và pinned distribution URL/SHA.
-3. Review settings/build scripts, `buildSrc`, included builds, init scripts và plugin repositories.
-4. Chỉ sau validation mới chạy `./gradlew`. IDE imports và CI plugins cũng có thể execute Gradle code.
+1. Check out the repository in a **least-privilege** job without production signing/deploy credentials.
+2. Validate the Wrapper JAR via an independent trusted tool/action; inspect `gradlew`/`gradlew.bat` and pinned distribution URL/SHA.
+3. Review settings/build scripts, `buildSrc`, included builds, init scripts, and plugin repositories.
+4. Only after validation, run `./gradlew`. IDE imports and CI plugins can also execute Gradle code.
 
-### 13.2. Build execution gate
+### 13.2. Build Execution Gate
 
-1. Chạy Wrapper/JVM version đã pin.
-2. Enforce dependency verification `strict` với committed XML.
-3. Resolve locked configurations; dùng STRICT lock mode khi organization đã bootstrap đủ.
-4. Chạy `test`/`build` và các quality tasks thực tế.
-5. Chạy vulnerability scanning/secret scanning/SBOM theo policy.
-6. Fail release nếu có unexpected lockfile/XML/JAR changes chưa được reviewed.
-7. Không cho CI tự generate verification metadata rồi tự merge PR.
+1. Run the pinned Wrapper/JVM version.
+2. Enforce `strict` dependency verification with committed XML.
+3. Resolve locked configurations; use `STRICT` lock mode once the organization is fully bootstrapped.
+4. Run `test`/`build` and real quality tasks.
+5. Run vulnerability scanning/secret scanning/SBOM per policy.
+6. Fail release if unexpected unreviewed lockfile/XML/JAR changes exist.
+7. Never let CI auto-generate verification metadata and auto-merge PRs.
 
-### 13.3. Review matrix
+### 13.3. Review Matrix
 
-| Changed file | Câu hỏi reviewer cần trả lời |
+| Changed File | Questions Reviewers Must Answer |
 | --- | --- |
-| `gradle-wrapper.properties` | URL/pinned ZIP/version/SHA official đúng? |
-| `gradle-wrapper.jar` | Binary checksum/signature thuộc release thật? |
-| `gradlew`, `gradlew.bat` | Không có executable code lạ? |
-| `build.gradle`/version catalog | Dependency/plugin version mới đã approved? |
-| `gradle.lockfile` | Direct/transitive resolved versions đổi thế nào? |
-| `gradle/verification-metadata.xml` | New hashes/keys có publisher provenance? Exceptions có quá rộng? |
-| `settings.gradle`/plugin repos | Repositories, included build code, settings plugins được trust? |
+| `gradle-wrapper.properties` | Are URL/pinned ZIP/version/official SHA accurate? |
+| `gradle-wrapper.jar` | Does the binary checksum/signature belong to a real release? |
+| `gradlew`, `gradlew.bat` | Is there any unfamiliar executable code? |
+| `build.gradle`/version catalog | Are new dependency/plugin versions approved? |
+| `gradle.lockfile` | How did direct/transitive resolved versions change? |
+| `gradle/verification-metadata.xml` | Do new hashes/keys have publisher provenance? Are exceptions too broad? |
+| `settings.gradle`/plugin repos | Are repositories, included build code, and settings plugins trusted? |
 
-**Không** coi một PR “chỉ đổi checksum/XML” là vô hại. Attacker có thể cập nhật cả artifact coordinate và trust metadata nếu review không kiểm tra.
+**Never** treat a PR that "only updates checksums/XML" as harmless. An attacker can update both artifact coordinates and trust metadata if review does not check.
 
-### 13.4. Cache và credentials không được bảo vệ tự động
+### 13.4. Caches and Credentials Are Not Automatically Protected
 
-Các cơ chế trên không ngăn untrusted Gradle plugin truy cập environment/file permissions được runner cấp. Bảo vệ Gradle User Home, remote build cache, CI toolchains và network egress. Không commit credentials vào `gradle.properties`; sử dụng CI secrets, credential providers và least privilege. Với untrusted PR/forks, dùng isolated runner không có secrets.
+The controls above do not prevent an untrusted Gradle plugin from accessing environment/file permissions granted by the runner. Protect Gradle User Home, remote build caches, CI toolchains, and network egress. Do not commit credentials to `gradle.properties`; use CI secrets, credential providers, and least privilege. For untrusted PRs/forks, use isolated runners with no secrets.
 
-## 14. Bài tập thực hành
+## 14. Practical Exercises
 
-**Bài 1 — ZIP vs JAR.** `distributionSha256Sum` kiểm tra Gradle ZIP hay Wrapper JAR? **ZIP**. Phải verify JAR riêng trước khi chạy code chưa trust.
+**Exercise 1 — ZIP vs. JAR.** Does `distributionSha256Sum` verify the Gradle ZIP or the Wrapper JAR? **ZIP**. You must verify the JAR separately before running untrusted code.
 
-**Bài 2 — Checksum nguồn chính thức.** Vì sao không lấy SHA từ ZIP đã bị nghi compromise rồi commit? Vì sẽ hợp thức hóa chính bytes độc hại.
+**Exercise 2 — Official Checksum Source.** Why not take the SHA from a ZIP suspected of compromise and commit it? Because that validates the malicious bytes themselves.
 
-**Bài 3 — Bản bin/all.** Tại sao SHA của `gradle-9.9.0-all.zip` không hợp cho `gradle-9.9.0-bin.zip`? Vì bytes khác nhau.
+**Exercise 3 — bin vs. all.** Why does the SHA of `gradle-9.9.0-all.zip` not work for `gradle-9.9.0-bin.zip`? Because their bytes differ.
 
-**Bài 4 — Cached distribution.** Wrapper có rehash toàn bộ installed ZIP mỗi build không? Không theo cơ chế first-download, nên cần bảo vệ Gradle User Home.
+**Exercise 4 — Cached Distribution.** Does the Wrapper rehash the entire installed ZIP on every build? No, under first-download verification, so Gradle User Home must be protected.
 
-**Bài 5 — Bootstrap XML.** Chạy `--write-verification-metadata sha256` có chứng minh publisher trusted chưa? Chưa, cần review nguồn.
+**Exercise 5 — Bootstrap XML.** Does running `--write-verification-metadata sha256` prove the publisher is trusted? No; source review is required.
 
-**Bài 6 — Same version, different bytes.** Lockfile phát hiện không? Không; dependency verification kiểm hash/signature.
+**Exercise 6 — Same Version, Different Bytes.** Does the lockfile detect it? No; dependency verification checks hashes/signatures.
 
-**Bài 7 — New dynamic version.** Nếu selector đổi resolved version, lớp nào giữ graph? Dependency locking.
+**Exercise 7 — New Dynamic Version.** If a selector changes the resolved version, which layer holds the graph? Dependency locking.
 
-**Bài 8 — POM metadata.** POM bị thay transitive graph dù JAR chính không đổi. Vì sao metadata verification hữu ích? Vì POM cũng là input resolution có thể bị can thiệp.
+**Exercise 8 — POM Metadata.** A POM's transitive graph is altered even though the main JAR is unchanged. Why is metadata verification useful? Because POMs are also resolution inputs that can be tampered with.
 
-**Bài 9 — PGP key.** Signature đúng nhưng key không trusted. Có auto-trust không? Không, xác minh fingerprint publisher.
+**Exercise 9 — PGP Key.** The signature is valid, yet the key is untrusted. Should it be auto-trusted? No; verify the publisher's fingerprint.
 
-**Bài 10 — STRICT mode.** Vì sao `LockMode.STRICT` fail khi configuration thiếu lock state? Bởi chính sách yêu cầu lock state trước resolution.
+**Exercise 10 — STRICT Mode.** Why does `LockMode.STRICT` fail when a configuration lacks lock state? Because policy requires lock state before resolution.
 
-**Bài 11 — Version catalog.** `libs.versions.toml` có thay gradle.lockfile không? Không, aliases/declared versions khác resolved graph.
+**Exercise 11 — Version Catalog.** Does `libs.versions.toml` replace `gradle.lockfile`? No; aliases/declared versions differ from the resolved graph.
 
-**Bài 12 — BOM.** JUnit BOM 5.11.4 có pin hết transitive versions ở mọi module không? Không; locking vẫn hữu ích.
+**Exercise 12 — BOM.** Does JUnit BOM 5.11.4 pin all transitive versions across every module? No; locking remains useful.
 
-**Bài 13 — Update dependency.** Sau khi nâng Commons Lang, review ít nhất ba files nào? `build.gradle`/catalog, `gradle.lockfile`, `gradle/verification-metadata.xml`.
+**Exercise 13 — Updating Dependencies.** After upgrading Commons Lang, which at least three files should be reviewed? `build.gradle`/catalog, `gradle.lockfile`, `gradle/verification-metadata.xml`.
 
-**Bài 14 — Included build.** Vì sao verification metadata của root composite cần review khi include plugin build mới? Vì included build có thể mang dependency/plugin artifacts mới vào invocation.
+**Exercise 14 — Included Build.** Why must the root composite's verification metadata be reviewed when including a new plugin build? Because an included build can bring new dependency/plugin artifacts into the invocation.
 
-**Bài 15 — Multi-project.** Chỉ lock root có bảo vệ `:app` không? Không tự động; cần policy/project-level lock state.
+**Exercise 15 — Multi-Project.** Does locking only the root protect `:app`? Not automatically; project-level policy/lock state is needed.
 
-**Bài 16 — Buildscript classpath.** Project `lockAllConfigurations()` đã tự khóa legacy buildscript plugin deps chưa? Chưa.
+**Exercise 16 — Buildscript Classpath.** Does project `lockAllConfigurations()` lock legacy buildscript plugin deps? Not yet.
 
-**Bài 17 — SNAPSHOT.** Vì sao lockfile không bảo đảm binary immutable? SNAPSHOT cùng coordinate có thể republish.
+**Exercise 17 — SNAPSHOT.** Why does a lockfile not guarantee immutable binaries? A SNAPSHOT at the same coordinate can be republished.
 
-**Bài 18 — Version conflict.** Tool nào giúp giải thích selected module version? `dependencyInsight`, sau đó review lock/constraints.
+**Exercise 18 — Version Conflict.** Which tool helps explain the selected module version? `dependencyInsight`, followed by reviewing locks/constraints.
 
-**Bài 19 — CI.** Vì sao không auto-merge generated verification-metadata.xml từ PR? Vì baseline mới có thể là poisoned artifact hash.
+**Exercise 19 — CI.** Why not auto-merge generated `verification-metadata.xml` from a PR? Because the new baseline could be a poisoned artifact's hash.
 
-**Bài 20 — Security.** Ba layers pass nhưng JAR vẫn có CVE. Điều đó có hợp lý không? Có; integrity/version locking khác vulnerability scanning.
+**Exercise 20 — Security.** All three layers pass, yet a JAR still has a CVE. Is that possible? Yes; integrity/version locking differs from vulnerability scanning.
 
-### Tự kiểm tra
+### Self-Check
 
 1. **Wrapper ZIP checksum property?** `distributionSha256Sum`.
-2. **Wrapper JAR auto self-verifies?** Không.
+2. **Does the Wrapper JAR self-verify automatically?** No.
 3. **Gradle checksum release page?** `https://gradle.org/release-checksums/`.
 4. **Verification metadata file?** `gradle/verification-metadata.xml`.
 5. **Bootstrap checksum flag?** `--write-verification-metadata sha256`.
 6. **Bootstrap PGP flag?** `--write-verification-metadata sha256,pgp`.
-7. **Verification mode mặc định?** Strict.
-8. **Lenient là release gate an toàn?** Không.
+7. **Default verification mode?** Strict.
+8. **Is lenient a safe release gate?** No.
 9. **Locking activation?** `dependencyLocking { lockAllConfigurations() }`.
 10. **Write lock state?** `--write-locks`.
 11. **Selective update?** `--update-locks group:module`.
 12. **Project lockfile?** `gradle.lockfile`.
-13. **Buildscript lockfile?** `buildscript-gradle.lockfile` nếu classpath locking được bật.
-14. **STRICT tăng gì?** Fail nếu locked configuration chưa có state.
-15. **Version catalog có lock transitive graph không?** Không.
-16. **SHA-256 có xác nhận artifact không có CVE?** Không.
-17. **Version lock có nhận biết JAR bị republish không?** Không.
-18. **Cần commit generated files?** Có, sau provenance review.
-19. **CI untrusted PR có nên được cấp signing key?** Không.
-20. **Ba lớp có thay thế code review không?** Không.
+13. **Buildscript lockfile?** `buildscript-gradle.lockfile` when classpath locking is enabled.
+14. **What does STRICT add?** Fails if a locked configuration lacks state.
+15. **Does a version catalog lock the transitive graph?** No.
+16. **Does SHA-256 confirm an artifact has no CVEs?** No.
+17. **Does a version lock detect a republished JAR?** No.
+18. **Should generated files be committed?** Yes, after provenance review.
+19. **Should CI untrusted PRs receive signing keys?** No.
+20. **Do the three layers replace code review?** No.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- **Gradle Wrapper:** distribution SHA-256, wrapper tasks, JAR validation và first-download behavior: https://docs.gradle.org/current/userguide/gradle_wrapper.html
-- **Securing the Build Tool:** trust boundaries của Wrapper, init scripts, untrusted checkouts và Gradle User Home: https://docs.gradle.org/current/userguide/securing_build_tool.html
-- **Official Gradle Release Checksums:** SHA của distribution ZIP và Wrapper JAR: https://gradle.org/release-checksums/
-- **Gradle Dependency Verification:** checksum/PGP, XML, bootstrap, modes, scope và failure handling: https://docs.gradle.org/current/userguide/dependency_verification.html
-- **Gradle Dependency Locking:** --write-locks, --update-locks, lockAllConfigurations, lock modes, per-project files: https://docs.gradle.org/current/userguide/dependency_locking.html
+- **Gradle Wrapper:** distribution SHA-256, wrapper tasks, JAR validation, and first-download behavior: https://docs.gradle.org/current/userguide/gradle_wrapper.html
+- **Securing the Build Tool:** trust boundaries of the Wrapper, init scripts, untrusted checkouts, and Gradle User Home: https://docs.gradle.org/current/userguide/securing_build_tool.html
+- **Official Gradle Release Checksums:** SHA of distribution ZIPs and Wrapper JAR: https://gradle.org/release-checksums/
+- **Gradle Dependency Verification:** checksum/PGP, XML, bootstrap, modes, scope, and failure handling: https://docs.gradle.org/current/userguide/dependency_verification.html
+- **Gradle Dependency Locking:** `--write-locks`, `--update-locks`, `lockAllConfigurations`, lock modes, per-project files: https://docs.gradle.org/current/userguide/dependency_locking.html
 - **Gradle Dependency Caching:** cached metadata/artifacts, dynamic/changing module TTL: https://docs.gradle.org/current/userguide/dependency_caching.html
-- **Gradle Version Catalogs:** aliases khác selected graph: https://docs.gradle.org/current/userguide/version_catalogs.html
+- **Gradle Version Catalogs:** aliases vs. selected graph: https://docs.gradle.org/current/userguide/version_catalogs.html
 - **Gradle Dependency Constraints:** version conflict/resolution: https://docs.gradle.org/current/userguide/dependency_constraints.html
 - **Gradle Security Best Practices:** Wrapper checksums, validation, trust/repository hygiene: https://docs.gradle.org/current/userguide/best_practices_security.html
 - **Gradle Command-Line Interface:** dependency/locking/diagnostic CLI flags: https://docs.gradle.org/current/userguide/command_line_interface.html
 - **Gradle Java Testing:** Java/JUnit Platform Test task: https://docs.gradle.org/current/userguide/java_testing.html
 
-**Kết luận:** Hãy **xác minh Gradle Wrapper scripts/JAR và pin distribution SHA-256 trước khi chạy**, **xác minh bytes/metadata của external dependencies bằng verification-metadata.xml** rồi **khóa resolved module versions bằng gradle.lockfile**. Một lớp bảo vệ công cụ, một lớp bảo vệ nội dung artifact, một lớp bảo vệ version graph. Security phụ thuộc cả trust source, code review, immutable versions, strict CI enforcement và việc không tự chấp nhận generated hashes chưa được review.
+**Conclusion:** **Verify the Gradle Wrapper scripts/JAR and pin the distribution SHA-256 before running**, **verify external dependency bytes/metadata using `verification-metadata.xml`**, and **lock resolved module versions using `gradle.lockfile`**. One layer protects the tool, one layer protects artifact contents, and one layer protects the version graph. Security also depends on trusted sources, code review, immutable versions, strict CI enforcement, and never auto-accepting unreviewed generated hashes.

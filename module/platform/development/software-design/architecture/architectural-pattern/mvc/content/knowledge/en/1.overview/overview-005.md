@@ -1,74 +1,74 @@
-# Nguồn gốc MVC và sự thay đổi khi áp dụng trên web
+# Origins of MVC and How It Changed on the Web
 
-## 1. Vì sao MVC ra đời?
+## 1. Why Was MVC Created?
 
-Model–View–Controller (MVC) là một mẫu kiến trúc dùng để tổ chức ứng dụng thành ba phần có trách nhiệm khác nhau: **Model** quản lý dữ liệu và quy tắc nghiệp vụ, **View** trình bày thông tin, còn **Controller** tiếp nhận và điều phối tương tác. Mục tiêu là giúp trạng thái và nghiệp vụ, giao diện, cùng cách người dùng điều khiển ứng dụng có thể thay đổi tương đối độc lập.
+Model–View–Controller (MVC) is an architectural pattern used to organize an application into three parts with distinct responsibilities: the **Model** manages data and business rules, the **View** presents information, and the **Controller** receives and coordinates interactions. The goal is to allow state and business logic, the user interface, and how users control the application to change relatively independently.
 
-Ý tưởng MVC xuất hiện trong bối cảnh các hệ thống giao diện đồ họa tương tác, trước khi web phổ biến. Trong những ứng dụng này, một đối tượng nghiệp vụ có thể được trình bày theo nhiều cách: cùng một tài liệu có thể xuất hiện trong cửa sổ soạn thảo, danh sách tài liệu và bảng thuộc tính. Nếu dữ liệu, cách hiển thị và xử lý thao tác bị trộn lẫn trong một khối mã, việc thêm một cách trình bày mới hoặc thay đổi một thao tác dễ ảnh hưởng đến những phần còn lại.
+The idea of MVC emerged in the context of interactive graphical user interface systems before the web became widespread. In those applications, a business object could be presented in multiple ways: the same document could appear in an editing window, a document list, and a properties panel. If data, display logic, and action handling were mixed inside one block of code, adding a new presentation or changing an action could easily affect the remaining parts.
 
-MVC đưa ra cách phân chia trách nhiệm để giải quyết vấn đề đó. Dữ liệu và quy tắc cốt lõi được giữ trong Model; View chịu trách nhiệm thể hiện trạng thái; Controller chuyển thao tác của người dùng thành hành động trên Model hoặc điều khiển cách View phản hồi. Nhờ vậy, nhiều View có thể cùng làm việc với một Model, và cách tương tác có thể thay đổi mà không cần viết lại toàn bộ nghiệp vụ.
+MVC introduced a division of responsibilities to solve that problem. Core data and rules are kept in the Model; the View is responsible for rendering state; the Controller translates user actions into operations on the Model or directs how the View responds. As a result, multiple Views can work with one Model, and interactions can change without rewriting all business logic.
 
-## 2. Bối cảnh lịch sử
+## 2. Historical Context
 
-MVC thường được gắn với công trình của **Trygve Reenskaug** tại Xerox PARC vào cuối thập niên 1970, trong quá trình phát triển môi trường Smalltalk. Reenskaug tìm cách tổ chức các ứng dụng tương tác sao cho người dùng có thể làm việc với các mô hình dữ liệu thông qua những cách trình bày và điều khiển khác nhau. Các ý tưởng này được phát triển trong hệ sinh thái Smalltalk và được biết đến rộng rãi hơn qua Smalltalk-80.
+MVC is commonly associated with the work of **Trygve Reenskaug** at Xerox PARC in the late 1970s during the development of the Smalltalk environment. Reenskaug sought ways to organize interactive applications so users could work with data models through different presentations and controls. These ideas evolved within the Smalltalk ecosystem and became more widely known through Smalltalk-80.
 
-Điều cần ghi nhớ về lịch sử MVC không phải là một mốc năm duy nhất, mà là vấn đề thiết kế mà nó giải quyết: **tách mô hình của miền bài toán khỏi cách trình bày và cách tiếp nhận thao tác**. MVC được hình thành cho ứng dụng có giao diện tương tác và vòng đời chạy liên tục. Khi chuyển sang web, kiến trúc vẫn giữ mục tiêu phân tách trách nhiệm nhưng phải thích nghi với HTTP, trình duyệt và máy chủ.
+What matters in the history of MVC is not a single calendar year, but the design problem it solves: **separating the domain model of a problem from its presentation and input handling**. MVC was conceived for applications with interactive GUIs and a continuous runtime lifecycle. When moving to the web, the architecture retained the goal of separating responsibilities but had to adapt to HTTP, browsers, and servers.
 
-## 3. Ba thành phần trong MVC cổ điển
+## 3. Three Components in Classic MVC
 
-### Model — trạng thái và quy tắc của miền bài toán
+### Model — State and Rules of the Problem Domain
 
-Model biểu diễn thông tin mà ứng dụng cần quản lý và các quy tắc chi phối thông tin đó. Tùy hệ thống, Model có thể bao gồm đối tượng miền, logic nghiệp vụ, trạng thái và các cơ chế truy cập dữ liệu.
+The Model represents the information the application must manage and the rules governing that information. Depending on the system, the Model may include domain objects, business logic, state, and data access mechanisms.
 
-Ví dụ trong ứng dụng quản lý sách, các khái niệm như Sách, Tác giả, trạng thái mượn và quy tắc không cho mượn một cuốn sách đã được mượn thuộc miền nghiệp vụ. Model không nên phụ thuộc vào màu sắc nút bấm hay cấu trúc HTML của một trang cụ thể.
+For example, in a book management application, concepts such as Book, Author, borrowing status, and the rule forbidding lending an already-borrowed book belong to the business domain. The Model should not depend on button colors or the HTML structure of a specific page.
 
-Model không đồng nghĩa với một lớp ánh xạ cơ sở dữ liệu. Một entity chỉ chứa các trường dữ liệu có thể là một phần của Model, nhưng quy tắc nghiệp vụ và các hành vi của miền cũng cần được đặt ở vị trí phù hợp trong mô hình hoặc lớp dịch vụ miền.
+The Model is not synonymous with a database mapping class. An entity holding only data fields may be part of the Model, but business rules and domain behaviors must also be placed appropriately in the model or a domain service layer.
 
-### View — cách trình bày trạng thái
+### View — Presentation of State
 
-View chịu trách nhiệm chuyển dữ liệu cần thiết thành thứ người dùng có thể quan sát, chẳng hạn cửa sổ, bảng, biểu mẫu hoặc trang HTML. Một Model có thể có nhiều View: danh sách sách, trang chi tiết sách và báo cáo tồn kho có thể trình bày cùng dữ liệu theo các mục đích khác nhau.
+The View is responsible for turning necessary data into something the user can observe, such as a window, table, form, or HTML page. One Model can have multiple Views: a book list, a book detail page, and an inventory report can present the same data for different purposes.
 
-View nên tập trung vào trình bày. Nếu View tự quyết định một giao dịch có hợp lệ hay không, hoặc tự thực hiện quy tắc nghiệp vụ quan trọng, trách nhiệm sẽ bị phân tán và khó kiểm thử.
+The View should focus on presentation. If the View decides on its own whether a transaction is valid, or executes critical business rules itself, responsibilities become scattered and hard to test.
 
-### Controller — tiếp nhận và điều phối tương tác
+### Controller — Receiving and Coordinating Interactions
 
-Controller diễn giải thao tác từ người dùng, xác định hành động cần thực hiện và điều phối Model cùng View. Trong ứng dụng đồ họa cổ điển, Controller có thể nhận sự kiện chuột hoặc bàn phím. Trong ứng dụng web, Controller thường nhận một HTTP request đã được định tuyến.
+The Controller interprets actions from the user, determines the action to take, and coordinates the Model and View. In classic graphical applications, the Controller might receive mouse or keyboard events. In web applications, the Controller typically receives a routed HTTP request.
 
-Controller có thể đọc dữ liệu đầu vào, gọi nghiệp vụ, xử lý kết quả và chọn phản hồi. Controller nên giữ vai trò điều phối; những quy tắc phức tạp nên được đặt trong Model hoặc lớp nghiệp vụ phù hợp để có thể tái sử dụng và kiểm thử độc lập.
+The Controller can read input data, invoke business logic, handle results, and select a response. The Controller should keep a coordinating role; complex rules should reside in the Model or an appropriate business layer so they can be reused and tested independently.
 
-### Mối quan hệ giữa ba thành phần
+### Relationship Among the Three Components
 
-Có thể hình dung trách nhiệm cơ bản như sau:
+The basic responsibilities can be pictured as follows:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] -->|Thao tác| C[Controller]
-    C -->|Gọi hành vi / cập nhật| M[Model]
-    M -->|Trạng thái hoặc dữ liệu| V[View]
-    V -->|Hiển thị| U
+    U[User] -->|Action| C[Controller]
+    C -->|Invoke behavior / update| M[Model]
+    M -->|State or data| V[View]
+    V -->|Display| U
 ~~~
 
-Đây là sơ đồ khái niệm, không phải quy định rằng mọi triển khai MVC đều phải có đúng một chiều gọi như hình. Trong các biến thể khác nhau, View có thể quan sát thay đổi của Model, Controller có thể chọn View, hoặc framework có thể đảm nhận một phần điều phối. Điều quan trọng là ranh giới trách nhiệm vẫn rõ ràng.
+This is a conceptual diagram, not a rule that every MVC implementation must have the exact single call direction shown. In different variants, the View may observe changes in the Model, the Controller may select the View, or the framework may take over part of the coordination. What matters is that responsibility boundaries remain clear.
 
-## 4. Vì sao MVC phải thay đổi khi đi lên web?
+## 4. Why Did MVC Have to Change on the Web?
 
-Ứng dụng desktop cổ điển thường chạy trong một tiến trình liên tục. Giao diện có thể giữ trạng thái trong bộ nhớ, nhận sự kiện rồi cập nhật ngay trên màn hình. Ứng dụng web truyền thống lại hoạt động qua mô hình request–response:
+Classic desktop applications usually run in a continuous process. The UI can keep state in memory, receive events, and update immediately on screen. Traditional web applications instead operate via a request–response model:
 
-1. Trình duyệt gửi một HTTP request đến máy chủ.
-2. Máy chủ định tuyến request đến thành phần xử lý phù hợp.
-3. Ứng dụng đọc dữ liệu đầu vào, thực hiện nghiệp vụ và có thể truy cập cơ sở dữ liệu.
-4. Máy chủ trả về HTTP response, thường là HTML, redirect hoặc dữ liệu JSON.
-5. Trình duyệt nhận response và cập nhật trang hoặc giao diện.
+1. The browser sends an HTTP request to the server.
+2. The server routes the request to the appropriate handler component.
+3. The application reads input data, executes business logic, and may access the database.
+4. The server returns an HTTP response, usually HTML, a redirect, or JSON data.
+5. The browser receives the response and updates the page or UI.
 
-HTTP về cơ bản là giao thức không lưu trạng thái giữa các request. Máy chủ không thể mặc định rằng request tiếp theo đến từ cùng người dùng sẽ tiếp tục trong cùng một luồng xử lý hay cùng một đối tượng Controller còn nằm trong bộ nhớ. Vì thế, MVC trên web phải xác định rõ dữ liệu nào nằm trong request, dữ liệu nào được lưu bền vững, dữ liệu nào thuộc session hoặc cookie, và dữ liệu nào do trình duyệt quản lý.
+HTTP is fundamentally stateless between requests. The server cannot assume that the next request from the same user will continue in the same execution thread or the same Controller object still sitting in memory. Therefore, MVC on the web must explicitly determine which data lives in the request, which data is stored persistently, which data belongs to sessions or cookies, and which data is managed by the browser.
 
-Sự thay đổi này tạo ra khác biệt quan trọng: Controller web thường xử lý một request hoặc một hành động cụ thể rồi kết thúc. Trạng thái cần tồn tại lâu hơn phải được lưu ở nơi có chủ đích, ví dụ cơ sở dữ liệu, session, token hoặc phía client. Không nên dùng biến instance của Controller làm nơi giữ trạng thái riêng cho từng người dùng nếu framework có thể dùng chung Controller giữa nhiều request.
+This shift creates an important difference: a web Controller typically handles one specific request or action and then finishes. State that needs to live longer must be stored deliberately—for example in a database, session, token, or on the client side. You should not use Controller instance variables to store per-user state if the framework can share a Controller instance across multiple requests.
 
-## 5. MVC trong ứng dụng web phía máy chủ
+## 5. MVC in Server-Side Web Applications
 
-Trong mô hình web phía máy chủ, trình duyệt gửi request và máy chủ tạo response. Các framework web thường cung cấp router, cơ chế ánh xạ request đến Controller, công cụ binding dữ liệu, validation và bộ máy render View.
+In the server-side web model, the browser sends requests and the server generates responses. Web frameworks typically provide a router, request-to-Controller mapping mechanisms, data binding tools, validation, and a View rendering engine.
 
-Một luồng đọc danh sách sách có thể diễn ra như sau:
+A flow for reading a book list can proceed as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -79,22 +79,22 @@ sequenceDiagram
     participant D as Repository
     participant V as View
     B->>R: GET /books
-    R->>C: Gọi action list
-    C->>S: Yêu cầu danh sách sách
-    S->>D: Truy vấn dữ liệu
-    D-->>S: Các bản ghi sách
-    S-->>C: Dữ liệu cần trình bày
-    C->>V: Render view với model dữ liệu
+    R->>C: Invoke action list
+    C->>S: Request book list
+    S->>D: Query data
+    D-->>S: Book records
+    S-->>C: Data to present
+    C->>V: Render view with data model
     V-->>B: HTML response
 ~~~
 
-Trong ví dụ này, **Router** chọn Controller/action dựa trên URL và HTTP method. Router là cơ chế định tuyến của ứng dụng, không phải thành phần thứ tư bắt buộc của định nghĩa MVC cổ điển. **BookController** tiếp nhận request và điều phối use case. **BookService** chứa hoặc gọi các quy tắc nghiệp vụ của trường hợp sử dụng. **Repository** chịu trách nhiệm truy cập dữ liệu; đây là cách tổ chức thường gặp trong ứng dụng web, không phải một trong ba thành phần gốc của MVC. **View** kết hợp dữ liệu với mẫu trình bày để tạo HTML.
+In this example, the **Router** selects the Controller/action based on URL and HTTP method. The Router is the application's routing mechanism, not a mandatory fourth component of the classic MVC definition. **BookController** receives the request and coordinates the use case. **BookService** holds or invokes the business rules of the use case. **Repository** is responsible for data access; this is a common organizational choice in web applications, not one of the three original MVC components. **View** combines data with a presentation template to generate HTML.
 
-Việc có thêm Service và Repository không làm mất MVC. Đây là cách phân chia sâu hơn bên trong phần xử lý và dữ liệu để Controller không phải chứa toàn bộ logic.
+Adding Service and Repository does not eliminate MVC. It is a deeper division inside processing and data handling so that the Controller does not have to contain all the logic.
 
-### Ví dụ: xử lý một biểu mẫu tạo sách
+### Example: Handling a Book Creation Form
 
-Khi người dùng gửi biểu mẫu tạo sách, trình duyệt có thể gửi:
+When a user submits a book creation form, the browser may send:
 
 ~~~http
 POST /books
@@ -103,7 +103,7 @@ Content-Type: application/x-www-form-urlencoded
 title=Clean+Architecture&author=Robert+Martin
 ~~~
 
-Một Controller có thể được tổ chức ở mức khái niệm như sau:
+A Controller can be organized conceptually as follows:
 
 ~~~java
 @Controller
@@ -129,73 +129,73 @@ public class BookController {
 }
 ~~~
 
-Đây là ví dụ theo phong cách Spring MVC. `@Controller` đánh dấu thành phần tiếp nhận request; `@PostMapping` ánh xạ HTTP POST; `@Valid` kích hoạt kiểm tra dữ liệu theo các ràng buộc đã khai báo; `BindingResult` chứa lỗi binding và validation. Khi dữ liệu không hợp lệ, Controller trả lại View biểu mẫu để người dùng sửa. Khi hợp lệ, Controller gọi nghiệp vụ và chuyển hướng đến danh sách.
+This is a Spring MVC-style example. `@Controller` marks the request-receiving component; `@PostMapping` maps HTTP POST; `@Valid` triggers data validation against declared constraints; `BindingResult` holds binding and validation errors. When data is invalid, the Controller returns the form View so the user can fix it. When valid, the Controller calls business logic and redirects to the list.
 
-Ví dụ này cũng cho thấy MVC web phải xử lý những việc ít nổi bật trong ứng dụng desktop: binding dữ liệu từ request, kiểm tra đầu vào, chọn status hoặc redirect phù hợp, và tránh xử lý lại biểu mẫu khi người dùng tải lại trang. Quy tắc nghiệp vụ như kiểm tra mã sách có bị trùng hay không vẫn cần được thực thi ở lớp nghiệp vụ hoặc miền, kể cả khi dữ liệu đã vượt qua validation ở biểu mẫu.
+This example also shows that web MVC must handle tasks less prominent in desktop applications: binding data from requests, validating input, choosing appropriate statuses or redirects, and avoiding re-processing a form when the user reloads the page. Business rules such as checking whether a book code is duplicated still need to be enforced in the business or domain layer, even when data passes form validation.
 
-## 6. Các cách triển khai MVC trên web
+## 6. Ways of Implementing MVC on the Web
 
-MVC trên web không chỉ có một hình thức. Cùng một mục tiêu phân tách trách nhiệm có thể được triển khai theo nhiều cách.
+MVC on the web does not have just one form. The same goal of separating responsibilities can be implemented in several ways.
 
-| Cách triển khai | Cách tổ chức | Đặc điểm |
+| Implementation Approach | Organization | Characteristics |
 |---|---|---|
-| MVC phía máy chủ với trang render | Controller xử lý request, Model cung cấp dữ liệu, View template tạo HTML | Máy chủ trả về trang HTML hoàn chỉnh hoặc một phần HTML |
-| Model 2 với Servlet/JSP | Servlet thường đóng vai trò Controller; JavaBean hoặc lớp miền giữ dữ liệu; JSP trình bày | Cách tổ chức phổ biến trong ứng dụng Java web truyền thống |
-| Front Controller | Nhiều request đi qua một điểm vào chung rồi được định tuyến đến handler phù hợp | Tập trung xử lý chung như xác thực, logging và điều phối |
-| MVC ở phía trình duyệt | JavaScript quản lý Model, View và Controller trong ứng dụng chạy ở client | Giao diện có thể cập nhật mà không tải lại toàn bộ trang |
-| Ứng dụng kết hợp | Máy chủ render trang ban đầu, client xử lý một số tương tác và gọi API | Phân chia trách nhiệm giữa server và browser tùy nhu cầu |
+| Server-side MVC with page rendering | Controller handles request, Model provides data, View template generates HTML | Server returns a full HTML page or HTML fragment |
+| Model 2 with Servlet/JSP | Servlet typically acts as Controller; JavaBean or domain classes hold data; JSP presents | Common organization in traditional Java web applications |
+| Front Controller | Multiple requests pass through a common entry point and are routed to the appropriate handler | Centralizes cross-cutting handling such as auth, logging, and dispatch |
+| Browser-side MVC | JavaScript manages Model, View, and Controller in a client-running application | UI can update without reloading the entire page |
+| Hybrid application | Server renders initial page, client handles some interactions and calls APIs | Splits responsibilities between server and browser as needed |
 
-Trong Java web, mô hình Model 2 thường được nhắc đến khi giải thích MVC phía máy chủ: Servlet xử lý request và điều phối, còn JSP hiển thị kết quả. Các framework hiện đại có thể cung cấp một Front Controller chung, sau đó định tuyến đến Controller chuyên biệt. Nhờ đó, xử lý xuyên suốt như xác thực, logging và xử lý ngoại lệ có thể được tổ chức tập trung.
+In Java web development, the Model 2 pattern is often mentioned when explaining server-side MVC: Servlets handle requests and coordination, while JSP displays results. Modern frameworks may provide a common Front Controller and then route to specialized Controllers. As a result, cross-cutting concerns such as authentication, logging, and exception handling can be organized centrally.
 
-Ở ứng dụng một trang (Single-Page Application — SPA), trình duyệt tải ứng dụng JavaScript và quản lý nhiều trạng thái giao diện ở phía client. Các thành phần giao diện có thể đóng vai trò View, phần quản lý trạng thái đóng vai trò Model theo cách hiểu của ứng dụng, còn event handler hoặc controller điều phối tương tác. Tuy vậy, nhiều framework frontend hiện đại dùng component, unidirectional data flow hoặc các mô hình khác thay vì MVC cổ điển. Không nên gọi mọi ứng dụng có Model và View là MVC nếu không có ranh giới và cơ chế điều phối tương ứng.
+In a Single-Page Application (SPA), the browser loads a JavaScript application and manages substantial UI state on the client side. UI components can act as the View, state management acts as the Model in the application's view, and event handlers or controllers coordinate interactions. However, many modern frontend frameworks use components, unidirectional data flow, or other models instead of classic MVC. One should not call every application that has a Model and a View "MVC" if it lacks corresponding boundaries and coordination mechanisms.
 
-## 7. So sánh MVC cổ điển và MVC web
+## 7. Comparing Classic MVC and Web MVC
 
-| Khía cạnh | Ứng dụng tương tác cổ điển | Ứng dụng web phía máy chủ |
+| Aspect | Classic Interactive Application | Server-Side Web Application |
 |---|---|---|
-| Đầu vào | Sự kiện chuột, bàn phím và sự kiện giao diện | HTTP request, URL, query, path và body |
-| Vòng đời xử lý | Tiến trình chạy liên tục, nhận nhiều sự kiện | Mỗi request được tiếp nhận và tạo một response |
-| Trạng thái | Thường có thể giữ trong bộ nhớ của tiến trình | Phải xác định rõ trạng thái trong DB, session, cookie, token hoặc client |
-| View | Cửa sổ, widget, bảng và biểu mẫu | HTML template, JSON hoặc nội dung phản hồi khác |
-| Controller | Điều phối sự kiện giao diện | Điều phối request, nghiệp vụ và response |
-| Cập nhật giao diện | Có thể cập nhật trực tiếp khi Model đổi | Thường gửi response mới; AJAX hoặc client rendering có thể cập nhật một phần |
-| Điều hướng | Chuyển cửa sổ hoặc chế độ xem | URL, HTTP method, redirect và lịch sử trình duyệt |
+| Input | Mouse, keyboard, and UI events | HTTP request, URL, query, path, and body |
+| Processing lifecycle | Continuous process receiving many events | Each request is received and produces one response |
+| State | Can often be held in process memory | Must explicitly manage state in DB, session, cookie, token, or client |
+| View | Windows, widgets, tables, and forms | HTML templates, JSON, or other response payloads |
+| Controller | Coordinates UI events | Coordinates requests, business logic, and responses |
+| UI updates | Can update directly when the Model changes | Usually sends a new response; AJAX or client rendering can update partially |
+| Navigation | Switching windows or view modes | URLs, HTTP methods, redirects, and browser history |
 
-Có thể thấy MVC không được bê nguyên xi từ desktop sang web. Ý tưởng phân tách vẫn còn, nhưng cách tiếp nhận tương tác, vòng đời Controller và quản lý trạng thái đã thay đổi theo đặc điểm của môi trường HTTP.
+Clearly, MVC was not copied verbatim from desktop to the web. The separation idea remains, but interaction reception, Controller lifecycle, and state management changed according to the nature of the HTTP environment.
 
-## 8. MVC, REST và kiến trúc nhiều tầng có liên quan thế nào?
+## 8. How Do MVC, REST, and Layered Architecture Relate?
 
-MVC là mẫu tổ chức trách nhiệm trong ứng dụng. REST là một phong cách kiến trúc để thiết kế hệ thống phân tán dựa trên tài nguyên và giao thức như HTTP. Một API REST có thể được tổ chức bằng Controller, Model và các lớp nghiệp vụ, nhưng REST không đồng nghĩa với MVC.
+MVC is a pattern for organizing responsibilities inside an application. REST is an architectural style for designing distributed systems based on resources and protocols like HTTP. A REST API can be organized using Controllers, Models, and business layers, but REST is not synonymous with MVC.
 
-Tương tự, kiến trúc nhiều tầng thường chia hệ thống thành các tầng như presentation, application, domain và infrastructure. MVC chủ yếu giúp tổ chức phần tương tác và trình bày; nó có thể được sử dụng bên trong một hệ thống nhiều tầng. Không nên xem Model, View và Controller là ba tầng triển khai tương đương một cách máy móc với mọi sơ đồ layered architecture.
+Similarly, layered architecture often divides a system into layers such as presentation, application, domain, and infrastructure. MVC mainly helps organize the interaction and presentation portion; it can be used inside a layered system. You should not mechanically treat Model, View, and Controller as three deployment layers equivalent to every layered architecture diagram.
 
-Một ứng dụng web có thể đồng thời dùng MVC cho lớp giao diện, Service để điều phối use case, Repository để truy cập dữ liệu, và API theo nguyên tắc REST để giao tiếp với client. Các khái niệm này giải quyết những vấn đề khác nhau và có thể kết hợp.
+A web application can simultaneously use MVC for the interface layer, Services to coordinate use cases, Repositories to access data, and REST-principled APIs to communicate with clients. These concepts solve different problems and can be combined.
 
-## 9. Những nguyên tắc cần giữ khi áp dụng MVC trên web
+## 9. Principles to Preserve When Applying MVC on the Web
 
-**Giữ Controller tập trung vào điều phối.** Controller nên chuyển request thành lời gọi nghiệp vụ, sau đó chuyển kết quả thành response. Nếu một action chứa hàng loạt quy tắc nghiệp vụ, truy vấn dữ liệu, định dạng HTML và xử lý quyền truy cập, nó đang gánh quá nhiều trách nhiệm.
+**Keep the Controller focused on coordination.** The Controller should turn a request into a business call, then turn the result into a response. If an action contains a series of business rules, data queries, HTML formatting, and access-control logic, it is taking on too many responsibilities.
 
-**Đặt quy tắc nghiệp vụ ở nơi có thể dùng lại.** Quy tắc như giới hạn số sách được mượn cần được thực thi dù thao tác đến từ biểu mẫu web, API hay tác vụ nền. Không đặt quy tắc quan trọng chỉ trong View hoặc JavaScript phía trình duyệt.
+**Put business rules where they can be reused.** Rules such as limiting the number of borrowed books must be enforced whether the action comes from a web form, an API, or a background job. Do not put critical rules only in the View or browser-side JavaScript.
 
-**Xác định ranh giới dữ liệu rõ ràng.** Dữ liệu nhận từ request cần được binding và validation. Dữ liệu trả cho View nên là dữ liệu cần thiết cho mục đích trình bày; không mặc định đưa toàn bộ entity hoặc trường nhạy cảm ra ngoài.
+**Define clear data boundaries.** Data received from requests must undergo binding and validation. Data returned to the View should be only the data needed for presentation; do not expose full entities or sensitive fields by default.
 
-**Xử lý lỗi theo từng lớp.** Lỗi đầu vào có thể được trả về biểu mẫu cùng thông báo phù hợp. Lỗi nghiệp vụ cần được biểu diễn đủ rõ để Controller chọn response phù hợp. Lỗi hệ thống cần được ghi nhận và xử lý tập trung, tránh làm lộ stack trace hoặc thông tin nội bộ cho người dùng.
+**Handle errors layer by layer.** Input errors can be returned to the form with appropriate messages. Business errors need to be represented clearly enough for the Controller to pick an appropriate response. System errors need to be logged and handled centrally, avoiding exposing stack traces or internal info to users.
 
-**Bảo vệ request và dữ liệu.** Việc chia Controller, Model, View không tự động tạo ra bảo mật. Ứng dụng vẫn phải xác thực người dùng, kiểm tra quyền trên từng tài nguyên, chống CSRF với biểu mẫu phù hợp, mã hóa đầu ra để hạn chế XSS, và không tin dữ liệu do client gửi lên.
+**Protect requests and data.** Splitting Controller, Model, and View does not automatically create security. The application must still authenticate users, check per-resource permissions, defend against CSRF for appropriate forms, encode output to mitigate XSS, and distrust client-submitted data.
 
-**Kiểm thử theo trách nhiệm.** Kiểm thử Model hoặc Service cho quy tắc nghiệp vụ; kiểm thử Controller cho binding, điều phối và response; kiểm thử View cho cấu trúc trình bày khi cần; và kiểm thử tích hợp cho luồng request thực tế. Ranh giới MVC rõ ràng giúp xác định kiểm thử nên đặt ở đâu.
+**Test by responsibility.** Test the Model or Service for business rules; test the Controller for binding, coordination, and responses; test the View for presentation structure when needed; and run integration tests for realistic request flows. Clear MVC boundaries help determine where tests belong.
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-- **“Model chỉ là bảng dữ liệu.”** Model đại diện cho trạng thái và khái niệm của miền bài toán; nó có thể bao gồm hành vi và quy tắc nghiệp vụ.
-- **“Controller phải chứa toàn bộ logic.”** Controller là nơi tiếp nhận và điều phối. Logic phức tạp nên được đặt trong thành phần nghiệp vụ có trách nhiệm phù hợp.
-- **“View có thể quyết định nghiệp vụ.”** View có thể định dạng hoặc ẩn/hiện phần trình bày, nhưng không phải nơi duy nhất thực thi quy tắc quan trọng.
-- **“Mỗi URL bắt buộc phải có một Controller riêng.”** Router có thể ánh xạ nhiều route đến các action trong một Controller; cách chia phụ thuộc vào phạm vi trách nhiệm.
-- **“MVC và REST là một.”** MVC tổ chức mã ứng dụng; REST định hướng cách thiết kế giao tiếp tài nguyên.
-- **“Dùng framework MVC là tự động có kiến trúc tốt.”** Framework cung cấp cơ chế và quy ước. Chất lượng kiến trúc vẫn phụ thuộc vào cách đặt ranh giới, quản lý trạng thái, bảo vệ dữ liệu và kiểm thử.
+- **"The Model is just a data table."** The Model represents state and domain concepts; it can include behavior and business rules.
+- **"The Controller must contain all logic."** The Controller is where requests are received and coordinated. Complex logic belongs in business components with the right responsibility.
+- **"The View can decide business logic."** The View can format or show/hide presentation elements, but it is not the sole place to enforce important rules.
+- **"Every URL must have its own Controller."** A router can map multiple routes to actions within one Controller; how they are divided depends on responsibility scope.
+- **"MVC and REST are the same thing."** MVC organizes application code; REST guides how resource communication is designed.
+- **"Using an MVC framework automatically gives a good architecture."** Frameworks provide mechanisms and conventions. Architectural quality still depends on how boundaries are placed, how state is managed, how data is protected, and how code is tested.
 
-## 11. Kết luận
+## 11. Conclusion
 
-MVC bắt nguồn từ nhu cầu tổ chức ứng dụng tương tác sao cho mô hình dữ liệu, cách trình bày và cách tiếp nhận thao tác có thể phát triển độc lập ở mức hợp lý. Khi áp dụng vào web, MVC thích nghi với giao thức HTTP bằng cách đưa request vào vai trò đầu vào, response vào vai trò đầu ra, và định tuyến vào quá trình chọn Controller. Vòng đời xử lý theo request khiến việc quản lý trạng thái, validation, lỗi, bảo mật và kiểm thử trở thành những phần thiết yếu của thiết kế.
+MVC originated from the need to organize interactive applications so that data models, presentation, and input handling could evolve relatively independently. When applied to the web, MVC adapted to the HTTP protocol by putting requests in the input role, responses in the output role, and routing into Controller selection. The per-request processing lifecycle makes state management, validation, error handling, security, and testing essential parts of the design.
 
-Khi học MVC trong phát triển phần mềm web, hãy luôn lần theo một luồng hoàn chỉnh: request đến từ đâu, thành phần nào tiếp nhận, quy tắc nghiệp vụ được thực thi ở đâu, dữ liệu được lấy hoặc cập nhật thế nào, View hoặc response được tạo ra ra sao, và lỗi được phản hồi như thế nào. Hiểu được luồng này giúp áp dụng MVC có chủ đích thay vì chỉ chia mã thành ba thư mục mang tên Model, View và Controller.
+When learning MVC in web software development, always trace a complete flow: where the request comes from, which component receives it, where business rules are enforced, how data is retrieved or updated, how the View or response is generated, and how errors are reported back. Understanding this flow helps you apply MVC intentionally rather than merely splitting code into three folders named Model, View, and Controller.

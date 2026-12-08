@@ -1,65 +1,65 @@
-# Initial domain state — Trạng thái nghiệp vụ ban đầu
+# Initial Domain State
 
-Một đơn hàng mới có thể bắt đầu với `status = DRAFT` nhưng vẫn không an toàn nếu `approved = true` được lấy từ request, chủ sở hữu thuộc tổ chức khác hoặc một sự kiện thanh toán được phát ngay khi lưu. Ngược lại, một đơn nháp chưa có dòng hàng không nhất thiết là dữ liệu lỗi nếu sản phẩm cho phép soạn nội dung từng bước.
+A newly created order can start with `status = DRAFT` and still be unsafe if `approved = true` is accepted from the request, the owner belongs to a different tenant, or a payment event is published immediately upon saving. Conversely, a draft order without line items is not necessarily invalid data if the product allows composing content step by step.
 
-**Initial domain state** là trạng thái nghiệp vụ đầu tiên mà hệ thống chấp nhận cho một đối tượng trong một luồng tạo cụ thể. Nó bao gồm danh tính, quan hệ, dữ liệu, quyền và tác động ban đầu, chứ không chỉ một giá trị enum.
+**Initial domain state** is the first business state the system accepts for an object in a specific creation flow. It encompasses identity, relationships, data, authority, and initial side effects—not just an enum value.
 
-Trong chương **Domain State**, bài học này tập trung vào cách xác lập trạng thái đầu tiên hợp lệ và an toàn. Mục tiêu là giữ business invariant ngay từ lúc tạo, ngăn tự gán trạng thái hoặc thẩm quyền, đồng thời xử lý đúng transaction, idempotency, tác vụ nền và các luồng khôi phục dữ liệu.
+Within the **Domain State** chapter, this lesson focuses on establishing a valid and secure initial state. The goal is to uphold business invariants from the moment of creation, prevent self-assigned state or authority, and properly handle transactions, idempotency, background jobs, and data rehydration flows.
 
-## 1. Trạng thái ban đầu là điểm xuất phát của các bảo đảm
+## 1. Initial State Is the Starting Point for Guarantees
 
-Với một đơn hàng, trạng thái nghiệp vụ có thể gồm:
+For an order, initial business state may include:
 
-- Định danh của đơn và tổ chức.
-- Người tạo, chủ sở hữu hoặc người mua.
-- Trạng thái quy trình.
-- Nội dung, revision và nguồn giá.
-- Quyết định phê duyệt đang có hiệu lực, nếu có.
-- Nghĩa vụ hoặc intent thanh toán liên quan.
-- Các phần tài nguyên đang giữ chỗ.
-- Mốc thời gian và nguồn tạo đối tượng.
-- Các sự kiện hoặc công việc được phép phát sinh từ việc tạo.
+- Identifiers of the order and tenant.
+- Creator, owner, or buyer.
+- Workflow state.
+- Content, revision, and pricing source.
+- Active approval decision, if any.
+- Related payment obligations or intents.
+- Resource reservations currently held.
+- Timestamps and creation source.
+- Events or jobs permitted to originate from creation.
 
-Một quy tắc như “chỉ thanh toán nội dung đã duyệt” phụ thuộc vào việc đối tượng mới không tự có thẩm quyền duyệt từ dữ liệu client.
+A rule like "only pay for approved content" depends on new objects never gaining approval authority from client-supplied data.
 
-Có thể diễn đạt ý tưởng bằng hai phần:
+This idea can be expressed in two parts:
 
 ```text
-Bước tạo:
-  Trạng thái đầu tiên S0 phải thỏa các invariant áp dụng cho nó.
+Creation step:
+  Initial state S0 must satisfy all invariants applicable to it.
 
-Các bước tiếp theo:
-  Từ một trạng thái hợp lệ,
-  mỗi hành động được phép phải giữ các invariant liên quan.
+Subsequent steps:
+  From a valid state,
+  every permitted action must preserve the relevant invariants.
 ```
 
-Đây là cơ sở để suy luận về tính an toàn của vòng đời. Nếu trạng thái đầu tiên đã sai, việc các phương thức chuyển trạng thái sau đó có guard không tự sửa được mọi hậu quả.
+This is the basis for reasoning about lifecycle safety. If the initial state is already invalid, having guards on subsequent transition methods will not automatically undo all consequences.
 
-Phạm vi suy luận vẫn phụ thuộc vào các đường tạo, đường ghi và giả định đã xét. Một constructor hợp lệ không chứng minh script nhập dữ liệu hoặc writer khác cũng giữ quy tắc.
+The scope of such reasoning still depends on all creation paths, write paths, and assumptions examined. A valid constructor does not prove that an import script or another writer also respects the rules.
 
-## 2. Phân biệt không tồn tại, chưa khởi tạo và trạng thái đầu hợp lệ
+## 2. Distinguishing Non-Existence, Uninitialized State, and Valid Initial State
 
-| Tình huống | Ý nghĩa | Cách xử lý cần rõ |
-| --- | --- | --- |
-| Đối tượng chưa tồn tại | Chưa có aggregate nghiệp vụ tương ứng | Không coi là đã đủ điều kiện thực hiện hành động |
-| Đối tượng trong bộ nhớ đang được xây dựng | Chưa chắc đã sẵn sàng công bố hoặc lưu | Không để lộ trạng thái dở dang ngoài hợp đồng |
-| Trạng thái khởi tạo đã được chấp nhận | Đã có đối tượng hợp lệ ở giai đoạn đầu | Chỉ cho phép những hành động phù hợp giai đoạn đó |
-| Trạng thái khởi tạo bất đồng bộ | Một phần điều kiện cần chờ công việc nền | Biểu diễn bằng trạng thái có ngữ nghĩa và quyền rõ ràng |
-| Dữ liệu không đọc hiểu được | Thiếu trường, trạng thái lạ hoặc schema không phù hợp | Không mặc định biến thành một đối tượng mới an toàn |
+| Situation | Meaning | Required Handling |
+|---|---|---|
+| Object does not exist | No corresponding business aggregate exists | Do not treat as eligible to execute actions |
+| In-memory object under construction | May not yet be ready to publish or persist | Do not expose partial state outside the contract |
+| Accepted initial state | Valid object exists at its starting stage | Allow only actions appropriate for that stage |
+| Asynchronous initialization state | Some prerequisites await background work | Represent with a state carrying clear semantics and permissions |
+| Unreadable data | Missing fields, unknown state, or incompatible schema | Do not default into a safe new object |
 
-Một `null` không có ý nghĩa chung cho mọi trường. Ví dụ:
+A `null` does not share one universal meaning across all fields. For example:
 
-- `activeApprovalId = null` có thể nghĩa là chưa có quyết định duyệt đang hiệu lực.
-- `status = null` có thể là dữ liệu không hợp lệ.
-- `paymentResult = null` có thể không phân biệt được chưa gửi với đã gửi nhưng chưa rõ kết quả.
+- `activeApprovalId = null` may mean there is no currently effective approval decision.
+- `status = null` may be invalid data.
+- `paymentResult = null` may fail to distinguish "not sent" from "sent with outcome unknown."
 
-Các ý nghĩa này phải được mô hình hóa cụ thể. Nếu một tác động bên ngoài có thể đã xảy ra, không nên đưa đối tượng về trạng thái “chưa bắt đầu” chỉ vì chưa nhận được kết quả.
+These meanings must be explicitly modeled. If an external side effect might already have occurred, do not reset the object to "not started" simply because a result has not arrived.
 
-## 3. Ví dụ xuyên suốt: tạo một đơn nháp
+## 3. Running Example: Creating a Draft Order
 
-Giả sử nền tảng bán hàng cho tổ chức cho phép người mua mở đơn nháp rồi thêm nội dung sau.
+Suppose an enterprise purchasing platform allows buyers to open a draft order and add content later.
 
-Quy trình chính:
+Main workflow:
 
 ```text
 DRAFT
@@ -69,84 +69,84 @@ DRAFT
 → PAID
 ```
 
-Chính sách minh họa khi tạo đơn nháp:
+Illustrative policy when creating a draft order:
 
-1. Chủ thể phải được phép tạo đơn trong tổ chức hiện hành.
-2. Tổ chức và người tạo lấy từ ngữ cảnh đã được máy chủ xác minh.
-3. Đơn bắt đầu ở `DRAFT`.
-4. Đơn có revision nội dung ban đầu theo quy ước hệ thống.
-5. Chưa có quyết định phê duyệt đang hiệu lực.
-6. Chưa có intent hoặc tác động thanh toán do việc mở nháp tạo ra.
-7. Tiền tệ thuộc phạm vi sản phẩm cho phép.
-8. Retry của cùng thao tác tạo không sinh thêm đơn theo hợp đồng idempotency.
+1. The principal must be authorized to create orders in the current tenant.
+2. Tenant and creator come from server-verified context.
+3. The order starts in `DRAFT`.
+4. The order receives an initial content revision per system convention.
+5. No active approval decision exists yet.
+6. No payment intent or payment side effect is created by opening a draft.
+7. The currency is within the product's allowed scope.
+8. Retries of the same creation operation do not produce duplicate orders per the idempotency contract.
 
-Một trạng thái ban đầu có thể là:
+An initial state might look like:
 
-| Thuộc tính | Giá trị minh họa | Ý nghĩa |
-| --- | --- | --- |
-| `tenantId` | Tổ chức đã được xác minh | Phạm vi nghiệp vụ của đơn |
-| `createdBy` | Principal của người thực hiện | Danh tính tạo được máy chủ ghi nhận |
-| `buyerId` | Người mua phù hợp chính sách | Có thể trùng người tạo trong luồng thông thường |
-| `status` | `DRAFT` | Nội dung còn được soạn |
-| `contentRevision` | `1` | Revision đầu theo quy ước đã chọn |
-| `items` | Danh sách rỗng | Hợp lệ với chức năng mở nháp |
-| `total` | Giá trị 0 với tiền tệ rõ ràng | Tổng nội dung hiện có, chưa phải thẩm quyền thu tiền |
-| `activeApprovalId` | Không có | Chưa có quyết định đang hiệu lực |
-| `paymentStage` | `NOT_STARTED` | Chưa khởi tạo thực thi thanh toán |
-| `createdAt` | Thời điểm do máy chủ ghi nhận | Không lấy thời gian client làm mốc có thẩm quyền |
+| Attribute | Illustrative Value | Meaning |
+|---|---|---|
+| `tenantId` | Verified tenant | Business scope of the order |
+| `createdBy` | Acting principal | Server-recorded creator identity |
+| `buyerId` | Policy-compliant buyer | Usually equals creator in normal flows |
+| `status` | `DRAFT` | Content can still be edited |
+| `contentRevision` | `1` | First revision by chosen convention |
+| `items` | Empty list | Valid for draft-opening functionality |
+| `total` | Value 0 with explicit currency | Sum of current content, not payment capture authority |
+| `activeApprovalId` | None | No active decision yet |
+| `paymentStage` | `NOT_STARTED` | Payment execution not yet initiated |
+| `createdAt` | Server-recorded timestamp | Never use client time as authoritative |
 
-Các con số phiên bản là quy ước của ví dụ. Phiên bản kỹ thuật do ORM hoặc cơ sở dữ liệu quản lý có thể khác revision nội dung; không nên dùng hai khái niệm thay nhau.
+The version numbers are conventions of the example. Technical versions managed by an ORM or database may differ from content revision; the two concepts must not be used interchangeably.
 
-### 3.1. Giá trị 0 không đồng nghĩa đã hoàn thành nghĩa vụ
+### 3.1. Zero Value Does Not Mean Obligations Are Fulfilled
 
-Đơn nháp rỗng có tổng 0 không có nghĩa đã được duyệt hoặc được phép thanh toán. Guard ở các bước sau vẫn phải kiểm tra nội dung và thẩm quyền phù hợp.
+An empty draft with total 0 does not mean it has been approved or is authorized for payment. Guards on later steps must still validate content and proper authority.
 
-Một sản phẩm có thể có đơn hàng miễn phí hợp lệ. Khi đó cần định nghĩa riêng cách hoàn tất nghĩa vụ và cấp quyền lợi; không nên suy ra từ phép so sánh `total == 0` rằng mọi bước đều được bỏ qua.
+A product may legitimately support free orders. In that case, define explicitly how obligations are fulfilled and entitlements granted; do not infer from `total == 0` that all workflow steps may be skipped.
 
-## 4. Chọn trạng thái đầu theo ý nghĩa nghiệp vụ
+## 4. Choose Initial State by Business Semantics
 
-Không phải mọi aggregate đều phải bắt đầu bằng `DRAFT`. Trạng thái đầu phụ thuộc vào cam kết của hành động tạo.
+Not every aggregate must begin in `DRAFT`. The initial state depends on the commitment made by the creation action.
 
-| Đối tượng hoặc luồng | Trạng thái đầu có thể phù hợp | Điều cần bảo đảm |
-| --- | --- | --- |
-| Mở đơn để soạn | `DRAFT` | Chưa tạo thẩm quyền duyệt hoặc thanh toán |
-| Gửi hồ sơ hoàn chỉnh ngay | `PENDING_APPROVAL` | Toàn bộ điều kiện gửi đã được kiểm tra nguyên tử theo hợp đồng |
-| Tạo tài khoản cần xác minh | `PENDING_VERIFICATION` | Chưa có quyền chỉ dành cho tài khoản đã xác minh |
-| Đặt chỗ có cam kết | `RESERVED` | Tài nguyên thực sự đã được cấp và giữ đúng cách |
-| Tạo công việc bất đồng bộ | `QUEUED` | Job và dữ liệu cần thực thi đã được chấp nhận bền vững |
-| Khởi tạo cần nhiều bước | `INITIALIZING` | Chỉ cho phép hành động phù hợp khi điều kiện còn thiếu |
+| Object or Flow | Potentially Suitable Initial State | What Must Be Guaranteed |
+|---|---|---|
+| Open order for editing | `DRAFT` | No approval or payment authority created yet |
+| Submit complete application immediately | `PENDING_APPROVAL` | All submission preconditions checked atomically per contract |
+| Create account requiring verification | `PENDING_VERIFICATION` | No privileges reserved solely for verified accounts |
+| Committed reservation | `RESERVED` | Resources have actually been allocated and held properly |
+| Create asynchronous job | `QUEUED` | Job and required execution data are durably accepted |
+| Multi-step initialization | `INITIALIZING` | Allow only actions appropriate while prerequisites are incomplete |
 
-Chọn tên trạng thái để diễn đạt sự thật đã được xác lập. Nếu chưa kiểm tra hoặc chưa tạo được cam kết, tên như `APPROVED` hoặc `RESERVED` có thể tạo niềm tin sai ở thành phần khác.
+Choose state names that express established truth. If checks have not run or commitments have not been made, names like `APPROVED` or `RESERVED` can create false confidence in downstream components.
 
-### 4.1. Nhiều luồng tạo cần hợp đồng riêng
+### 4.1. Multiple Creation Flows Need Separate Contracts
 
-Sản phẩm có thể hỗ trợ cả “mở nháp” và “tạo rồi gửi duyệt”. Đây là hai lệnh nghiệp vụ có tiền điều kiện và hậu điều kiện khác nhau.
+A product might support both "open draft" and "create and submit for approval." These are two distinct business commands with different preconditions and postconditions.
 
-Không nên cho client truyền một `initialStatus` tùy ý rồi dùng chung một hàm ghi dữ liệu không kiểm soát. Máy chủ phải chọn trạng thái theo luồng đã được cấp quyền và các điều kiện thực sự hoàn thành.
+Never allow clients to pass an arbitrary `initialStatus` into a shared, unchecked write routine. The server must select the state according to the authorized flow and the conditions actually completed.
 
-Nếu một vai trò có thể tạo đơn thay người khác, cần quyền trên đúng tổ chức và đối tượng, đồng thời giữ được người thực hiện và người được đại diện. Quyền tạo thay không tự bao gồm quyền tự duyệt.
+If a role may create orders on behalf of someone else, require permission in the right tenant and scope while preserving both actor and represented subject. Delegation to create does not imply permission to self-approve.
 
-## 5. Viết invariant cho trạng thái mới
+## 5. Writing Invariants for Newly Created State
 
-| Mã | Invariant trong luồng mở nháp | Rủi ro khi thiếu |
-| --- | --- | --- |
-| I0-1 | Đơn thuộc tổ chức mà chủ thể được phép tạo | Tạo dữ liệu hoặc chiếm tài nguyên ở tổ chức khác |
-| I0-2 | Danh tính người thực hiện được ghi từ nguồn xác thực | Client tự nhận là quản trị hoặc người duyệt |
-| I0-3 | Trạng thái đầu phản ánh đúng công việc đã hoàn thành | Đơn mới được coi là đã duyệt hoặc đã trả tiền |
-| I0-4 | Dữ liệu ban đầu hợp lệ cho giai đoạn nháp | Giá trị không thể xử lý lan sang các bước sau |
-| I0-5 | Không có thẩm quyền phê duyệt tự phát | Bỏ qua quy trình tách người tạo và người duyệt |
-| I0-6 | Các cam kết tài nguyên phản ánh tác động thật | Giữ chỗ giả, cấp quyền lợi hoặc tạo nợ không có căn cứ |
-| I0-7 | Tạo mới và kết quả idempotency nhất quán | Một thao tác tạo nhiều đơn hoặc nhiều quyền lợi |
-| I0-8 | Đối tượng chỉ được công bố theo hợp đồng đã commit | Consumer xử lý một đối tượng sau đó bị rollback |
-| I0-9 | Mọi đường tạo bình thường giữ cùng quy tắc áp dụng | Batch hoặc worker tạo được trạng thái vượt quyền |
+| Code | Invariant in Draft Creation Flow | Risk If Missing |
+|---|---|---|
+| I0-1 | Order belongs to a tenant where the principal is authorized to create | Creating data or claiming resources in another tenant |
+| I0-2 | Acting identity is recorded from authenticated source | Client claims to be an admin or approver |
+| I0-3 | Initial state accurately reflects completed work | New order treated as already approved or paid |
+| I0-4 | Initial data is valid for the draft stage | Unprocessable values propagate into later steps |
+| I0-5 | No self-granted approval authority | Bypassing creator/approver separation |
+| I0-6 | Resource commitments reflect actual side effects | Phantom holds, unearned entitlements, or unbacked debt |
+| I0-7 | Creation and idempotency results stay consistent | One operation creates multiple orders or entitlements |
+| I0-8 | Object is published only per committed contract | Consumers process an object that later rolls back |
+| I0-9 | All normal creation paths enforce the same applicable rules | Batch jobs or workers create over-privileged states |
 
-“Hợp lệ cho giai đoạn nháp” không đồng nghĩa “đủ điều kiện gửi duyệt”. Các trạng thái có thể cho phép mức hoàn thiện dữ liệu khác nhau.
+"Valid for draft stage" is not synonymous with "eligible to submit for approval." Different states allow different levels of data completeness.
 
-Ví dụ, đơn nháp có thể chưa có địa chỉ giao hàng, nhưng một khi gửi duyệt hoặc cấp lệnh thực thi, địa chỉ và các điều khoản liên quan phải đáp ứng chính sách.
+For example, a draft may lack a shipping address, whereas upon submission for approval or execution release, the address and related terms must satisfy policy.
 
-## 6. Dữ liệu client được đề xuất và dữ liệu máy chủ quyết định
+## 6. Client-Proposed Data vs. Server-Decided Data
 
-Một request mở nháp tối giản có thể là:
+A minimal draft-opening request might be:
 
 ```json
 {
@@ -155,34 +155,34 @@ Một request mở nháp tối giản có thể là:
 }
 ```
 
-Máy chủ vẫn phải kiểm tra tiền tệ được hỗ trợ và phạm vi khóa thao tác. Các trường không có trong hợp đồng không được tự trở thành thẩm quyền nếu client cố gửi thêm.
+The server must still verify that the currency is supported and validate the operation key scope. Fields absent from the contract must never automatically become authoritative if a client attempts to inject them.
 
-| Trường | Cách xử lý có thể phù hợp |
-| --- | --- |
-| `tenantId` | Xác định hoặc đối chiếu với phạm vi đã được xác minh |
-| `createdBy` | Ghi từ principal thực hiện, không tin giá trị tự khai |
-| `buyerId` | Chỉ cho chọn theo quyền tạo thay hoặc quan hệ hợp lệ |
-| `status` | Máy chủ chọn theo lệnh nghiệp vụ |
-| `approvedBy`, `activeApprovalId` | Không nhận như bằng chứng duyệt trong luồng mở nháp |
-| `unitPrice`, `total` | Không dùng làm giá có thẩm quyền nếu chỉ là đề xuất client |
-| `createdAt` | Ghi mốc có thẩm quyền theo chính sách máy chủ |
-| `operationKey` | Ràng buộc với chủ thể, hành động, phạm vi và nội dung phù hợp |
+| Field | Potentially Suitable Handling |
+|---|---|
+| `tenantId` | Derived from or matched against verified scope |
+| `createdBy` | Recorded from acting principal, never trusted from self-report |
+| `buyerId` | Selectable only under delegation rights or valid relationship |
+| `status` | Selected by server per business command |
+| `approvedBy`, `activeApprovalId` | Never accepted as approval evidence in draft creation |
+| `unitPrice`, `total` | Never used as authoritative price if only client-proposed |
+| `createdAt` | Recorded authoritatively per server policy |
+| `operationKey` | Bound to principal, action, scope, and relevant payload |
 
-### 6.1. Tránh gán hàng loạt vào entity
+### 6.1. Avoid Mass Assignment into Entities
 
-Ánh xạ trực tiếp toàn bộ request thành entity có thể làm những trường nhạy cảm bị thiết lập ngoài ý muốn. Một trường mới thêm vào entity cũng có thể vô tình trở thành đầu vào được chấp nhận.
+Binding an entire request directly onto an entity can cause sensitive fields to be populated unintentionally. Adding a new field to an entity can also inadvertently turn it into an accepted input.
 
-Nên dùng hợp đồng đầu vào rõ ràng và ánh xạ có chủ đích. Tùy API, trường không được hỗ trợ có thể bị từ chối hoặc bỏ qua; điều quan trọng là nó không được tạo quyền hoặc trạng thái trái hợp đồng.
+Use explicit input contracts and intentional mapping. Depending on the API, unsupported fields may be rejected or ignored; what matters is that they never create authority or states violating the contract.
 
-### 6.2. ID không phải bằng chứng quyền
+### 6.2. IDs Are Not Proof of Authorization
 
-Một ID do máy chủ tạo giúp nhận diện đối tượng. Dù ID khó đoán, các thao tác tiếp theo vẫn phải kiểm tra quyền theo đối tượng.
+A server-generated ID identifies an object. Even if IDs are hard to guess, subsequent operations must still enforce object-level authorization.
 
-Ngược lại, nếu dùng định danh nghiệp vụ bên ngoài để chống tạo trùng, phải giữ phạm vi nguồn và tổ chức. Một mã do client gửi không được tự cho phép ghi đè đối tượng đã có.
+Conversely, if an external business identifier is used for deduplication, preserve source and tenant scope. A client-supplied ID must never allow overwriting an existing object.
 
-## 7. Khởi tạo qua factory có hợp đồng rõ ràng
+## 7. Initializing Through Factories with Explicit Contracts
 
-Một factory hoặc constructor có kiểm soát giúp tập trung quy tắc của trạng thái đầu. Ví dụ Java rút gọn:
+A controlled factory or constructor centralizes initial state rules. Condensed Java example:
 
 ```java
 public static Order openDraft(
@@ -210,25 +210,25 @@ public static Order openDraft(
 }
 ```
 
-Ví dụ dùng `null` cho tham chiếu approval không tồn tại theo hợp đồng nội bộ. Một ứng dụng có thể dùng kiểu hoặc phương thức truy cập khác để thể hiện sự vắng mặt rõ ràng hơn.
+The example uses `null` for an absent approval reference per its internal contract. An application may use another type or accessor to represent absence more explicitly.
 
-Factory này thể hiện trạng thái được chọn, nhưng không tự xác minh người gọi có quyền tạo trong tổ chức. Tầng phối hợp phải dựng đầu vào có thẩm quyền.
+This factory expresses the chosen state, but it does not by itself verify that the caller has permission to create in that tenant. The orchestration layer must assemble authoritative inputs.
 
-Nếu luồng cho phép có sẵn dòng hàng khi tạo, factory hoặc lệnh tương ứng cần kiểm tra nội dung và tính giá theo chính sách. Không nên tạm tạo một trạng thái sai rồi kỳ vọng một bước gọi tiếp theo chắc chắn sửa lại trước khi ai quan sát.
+If a flow allows line items at creation time, the factory or corresponding command must validate content and calculate prices per policy. Never temporarily create an invalid state expecting a later call to fix it before anyone observes it.
 
-### 7.1. Kiểu dữ liệu có ý nghĩa nhưng không tự tạo ranh giới bảo mật
+### 7.1. Types Express Meaning but Do Not Create Security Boundaries by Themselves
 
-Các kiểu như `TenantId`, `UserId` hoặc `CreationScope` giúp tránh nhầm lẫn và diễn đạt hợp đồng. Nếu chúng được dựng trực tiếp từ dữ liệu client mà không kiểm tra, tên kiểu không làm dữ liệu trở nên đáng tin.
+Types such as `TenantId`, `UserId`, or `CreationScope` prevent mix-ups and express contracts. If they are constructed directly from client input without verification, type names do not make the data trustworthy.
 
-### 7.2. Không công bố đối tượng trước khi đủ điều kiện
+### 7.2. Do Not Publish Objects Before They Are Ready
 
-Một builder hoặc ORM có thể cần thiết lập nhiều trường. Cần bảo đảm trạng thái đang xây dựng không bị đưa vào cache, phát sự kiện hoặc trả ra ngoài như một aggregate đã được chấp nhận.
+A builder or ORM may need to populate multiple fields. Ensure an object under construction is never placed into cache, emitted as an event, or returned externally as an accepted aggregate.
 
-Nếu trạng thái dở dang cần tồn tại bền vững, hãy mô hình hóa nó thành một trạng thái nghiệp vụ rõ ràng với giới hạn hành động, thay vì để người dùng thấy một đối tượng thiếu ngữ nghĩa.
+If an incomplete state must persist durably, model it as an explicit domain state with action restrictions rather than exposing an object with broken semantics.
 
-## 8. Application service: quyền, tạo mới và transaction
+## 8. Application Service: Authorization, Creation, and Transactions
 
-Một luồng mở nháp có thể phối hợp như sau:
+A draft-opening flow may coordinate as follows:
 
 ```java
 @Transactional
@@ -263,75 +263,75 @@ public OrderCreated createDraft(
 }
 ```
 
-Đoạn mã minh họa hợp đồng service, không phải bản cài đặt hoàn chỉnh. Các repository phải cùng tham gia transaction phù hợp; lỗi cần rollback phải có hành vi đúng theo cấu hình ứng dụng.
+This snippet illustrates a service contract, not a complete implementation. Repositories must participate in the appropriate transaction; errors requiring rollback must behave properly under application configuration.
 
-Những điều cần triển khai phía sau:
+Requirements underneath:
 
-- `CreationScope` được tạo sau khi kiểm tra quyền và tổ chức.
-- Replay chỉ trả kết quả đúng phạm vi và đúng nội dung thao tác theo hợp đồng.
-- Hai request tranh cùng khóa được xử lý bằng cơ chế nguyên tử, không chỉ đọc trước rồi cùng ghi.
-- Lưu đơn, ghi nhận kết quả tạo, audit bắt buộc và outbox nhất quán với nhau.
-- Thông điệp tạo nháp không được consumer diễn giải thành quyết định duyệt hoặc yêu cầu thu tiền.
-- Nếu có quota tạo mới hoặc giữ tài nguyên, chúng phải được phối hợp theo nguồn và ranh giới thực tế.
+- `CreationScope` is constructed after checking permissions and tenant.
+- Replay returns results only within matching scope and operation payload per contract.
+- Two requests racing on the same key are handled atomically, not via read-then-write.
+- Persisting the order, recording creation result, mandatory audit, and outbox stay consistent.
+- Draft-creation messages must not be interpreted by consumers as approval decisions or payment requests.
+- If creation consumes quotas or reserves resources, those must be coordinated with the real source and boundaries.
 
-### 8.1. Quan hệ con và trạng thái được commit
+### 8.1. Child Relationships and Committed State
 
-Nếu một lệnh tạo bao gồm cả đơn, dòng hàng và dữ liệu liên quan, cần xác định tính nguyên tử của lệnh đó.
+If a creation command includes an order, line items, and related data, define the command's atomicity.
 
-Một đơn nháp rỗng có thể hợp lệ, nhưng việc lệnh tạo đầy đủ bị lỗi giữa chừng rồi âm thầm trả thành công một nháp thiếu dòng hàng có thể trái hợp đồng. Phải phân biệt tính hợp lệ của trạng thái với việc hoàn thành đúng lệnh đã nhận.
+An empty draft may be valid on its own, yet having a full-order creation command fail midway and silently return success with a line-item-less draft can violate the contract. Distinguish state validity from fulfilling the received command properly.
 
-### 8.2. Tác động khởi tạo không nhất thiết bằng không
+### 8.2. Initial Side Effects Do Not Have to Be Zero
 
-Một nghiệp vụ đặt chỗ có thể bắt đầu bằng việc giữ năng lực; một lệnh tạo job có thể bắt đầu bằng việc chiếm quota. Đây có thể là hành vi đúng nếu được cấp và ghi nhận phù hợp.
+A reservation workflow may begin by holding capacity; a job creation command may begin by consuming quota. That can be valid behavior if properly authorized and recorded.
 
-Với luồng mở nháp trong ví dụ, hợp đồng không tạo thẩm quyền thanh toán. Nếu việc tạo nháp phát sinh tác động khác như giữ quota, tác động đó cần được mô tả và kiểm soát riêng.
+In our draft-opening example, the contract creates no payment authority. If draft creation produces other effects such as consuming quota, those effects must be specified and controlled separately.
 
-## 9. Idempotency và cạnh tranh tại thời điểm tạo
+## 9. Idempotency and Concurrency at Creation Time
 
-Hai request tạo giống nhau có thể đến gần nhau do double click, timeout hoặc retry của client.
+Two identical creation requests may arrive close together due to double clicks, timeouts, or client retries.
 
 ```text
-Request A kiểm tra: chưa có operationKey.
-Request B kiểm tra: chưa có operationKey.
-A tạo đơn 1.
-B tạo đơn 2.
+Request A checks: operationKey does not exist yet.
+Request B checks: operationKey does not exist yet.
+A creates order 1.
+B creates order 2.
 ```
 
-Nếu hợp đồng nói cùng thao tác phải trả cùng kết quả, chỉ kiểm tra sự tồn tại trước khi ghi là chưa đủ. Cần ràng buộc hoặc cơ chế nhận quyền xử lý nguyên tử trong đúng phạm vi.
+If the contract states that the same operation must return the same result, checking existence before writing is insufficient. An atomic claim mechanism or uniqueness constraint within the proper scope is required.
 
-Có thể xác định phạm vi theo tổ chức, chủ thể và loại lệnh, kèm dấu vết nội dung có ý nghĩa. Cùng khóa nhưng khác tham số phải được phát hiện theo hợp đồng.
+Scope can be keyed by tenant, principal, and command type, paired with a fingerprint of meaningful parameters. Same key with different parameters must be detected per contract.
 
-### 9.1. Đổi khóa không thay thế quota
+### 9.1. Rotating Keys Does Not Replace Quotas
 
-Một người có thể tạo nhiều đơn nháp hợp lệ bằng các thao tác khác nhau. Idempotency không nhằm ngăn mọi trường hợp payload giống nhau.
+A user may validly create multiple draft orders via distinct operations. Idempotency is not intended to block every case of identical payloads.
 
-Nếu cần giới hạn số nháp hoặc chi phí tạo mới, phải có quota và vòng đời tương ứng. Không nên mặc định mọi yêu cầu cùng nội dung là trùng trái phép, cũng không nên để đổi khóa thành cách nhận lại quyền lợi dùng một lần.
+If you need to cap draft count or creation cost, enforce quotas and lifecycle limits. Never assume all requests with matching content are illegal duplicates, nor let changing an idempotency key grant one-time perks repeatedly.
 
-### 9.2. Consumer và nguồn ngoài có thể giao lại lệnh tạo
+### 9.2. Consumers and External Sources Can Redeliver Creation Commands
 
-Nếu đối tượng được tạo từ message hoặc tích hợp, có thể cần định danh nguồn và thao tác bên ngoài để chống tạo lại.
+If an object is created from messages or integrations, external source and operation identifiers may be required to prevent duplicates.
 
-UUID mới cho mỗi lần xử lý không tự chống trùng; nó chỉ tạo thêm những định danh khác nhau. Tính duy nhất cần gắn với nghĩa vụ hoặc lệnh nguồn mà sản phẩm muốn nhận diện là cùng một thao tác.
+Generating a new UUID on each processing attempt does not prevent duplicates; it merely generates distinct IDs. Uniqueness must attach to the source obligation or command the product treats as one operation.
 
-### 9.3. Mất response không làm trạng thái trở lại chưa tồn tại
+### 9.3. Lost Responses Do Not Revert State to Non-Existent
 
-Đối tượng có thể đã commit dù client không nhận được phản hồi. Client hoặc hệ thống tích hợp cần có cách truy xuất kết quả theo hợp đồng, thay vì luôn tạo lại từ đầu.
+An object may have committed even though the client never received the response. Clients or integrating systems need a contract-defined way to retrieve the result instead of always creating anew.
 
-Audit có thể ghi nhiều lần tiếp nhận, nhưng số đối tượng và quyền lợi được tạo phải phản ánh thao tác thật đã được chấp nhận.
+Audit logs may record multiple receipts, but the count of created objects and entitlements must reflect the actual accepted operation.
 
-## 10. Giá trị mặc định ở code và cơ sở dữ liệu
+## 10. Defaults in Code and Database
 
-Giá trị mặc định có ích để giảm thiếu sót, nhưng không thay thế hợp đồng tạo.
+Default values help reduce omissions, but they do not replace a creation contract.
 
-### 10.1. Mặc định trong class
+### 10.1. Defaults in Classes
 
-Một field initializer đặt `status = DRAFT` không chứng minh mọi đối tượng đọc từ JSON, dựng qua constructor khác, khôi phục từ dữ liệu hoặc cập nhật bằng SQL đều giữ đúng quy tắc.
+A field initializer setting `status = DRAFT` does not prove that objects deserialized from JSON, built via another constructor, rehydrated from storage, or updated via SQL follow the rules.
 
-Cần xem các đường tạo thực tế và quyền truy cập vào những trường nhạy cảm. Nếu có một constructor công khai nhận trạng thái tùy ý, factory an toàn không tự làm đường đó biến mất.
+Inspect all actual creation paths and write access to sensitive fields. If a public constructor accepts arbitrary states, having a safe factory does not remove that path.
 
-### 10.2. Mặc định khi insert
+### 10.2. Defaults on Insert
 
-Một đường ghi có thể chọn rõ giá trị ban đầu:
+A write path can explicitly specify initial values:
 
 ```sql
 INSERT INTO orders (
@@ -357,169 +357,169 @@ INSERT INTO orders (
 );
 ```
 
-Các tên tham số nhấn mạnh nguồn dữ liệu phải được xác định ở máy chủ. Truy vấn cần được thực hiện bằng cơ chế bind tham số phù hợp.
+Parameter names emphasize that data origins must be established server-side. Queries must be executed using proper parameter binding.
 
-Một `DEFAULT 'DRAFT'` chỉ phục vụ những lần insert dùng ngữ nghĩa mặc định tương ứng; nó không tự ngăn writer truyền giá trị khác. Cũng không tự kiểm tra quyền tổ chức hoặc nguồn phê duyệt.
+A `DEFAULT 'DRAFT'` serves only inserts relying on default semantics; it does not stop a writer from passing another value. Nor does it verify tenant permissions or approval provenance.
 
-### 10.3. Constraint bảo vệ điều gì?
+### 10.3. What Do Constraints Protect?
 
-`NOT NULL` và ràng buộc miền giá trị giúp chặn một số trạng thái không hợp lệ. Ràng buộc tham chiếu và tính duy nhất có thể bảo vệ quan hệ, phạm vi và chống trùng.
+`NOT NULL` and domain check constraints block certain invalid states. Foreign keys and uniqueness constraints protect relationships, scopes, and duplicate prevention.
 
-Tuy nhiên, một `CHECK` cho phép các trạng thái `DRAFT`, `APPROVED` và `PAID` chưa chứng minh một insert ban đầu được phép chọn `PAID`. Ngược lại, ràng buộc mọi bản ghi luôn phải là `DRAFT` sẽ chặn cả chuyển trạng thái hợp lệ sau đó.
+However, a `CHECK` permitting `DRAFT`, `APPROVED`, and `PAID` does not prove an initial insert is allowed to pick `PAID`. Conversely, constraining every row to always be `DRAFT` would block legitimate subsequent transitions.
 
-Cần kết hợp quyền ghi, đường tạo có kiểm soát và các constraint phù hợp với vòng đời thật. Không nên giao toàn bộ quy tắc khởi tạo cho một danh sách giá trị enum.
+Combine write permissions, controlled creation paths, and lifecycle-appropriate constraints. Never outsource all initialization rules to an enum value list.
 
-## 11. Khởi tạo bất đồng bộ cần trạng thái trung gian rõ ràng
+## 11. Asynchronous Initialization Needs Clear Intermediate States
 
-Có những đối tượng chỉ sẵn sàng sau khi tạo tài nguyên bên ngoài hoặc hoàn tất một số bước.
+Some objects become ready only after provisioning external resources or completing multiple steps.
 
-Một mô hình có thể là:
+One model might be:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> INITIALIZING: Tiếp nhận yêu cầu và dữ liệu tối thiểu
-    INITIALIZING --> DRAFT: Điều kiện tạo nháp đã hoàn tất
-    INITIALIZING --> CREATION_FAILED: Không thể hoàn tất theo hợp đồng
-    DRAFT --> PENDING_APPROVAL: Gửi nội dung hợp lệ
+    [*] --> INITIALIZING: Accept request and minimal data
+    INITIALIZING --> DRAFT: Draft prerequisites completed
+    INITIALIZING --> CREATION_FAILED: Cannot complete per contract
+    DRAFT --> PENDING_APPROVAL: Submit valid content
 ```
 
-Trong `INITIALIZING`, cần quy định:
+During `INITIALIZING`, specify:
 
-- Người dùng được xem thông tin nào.
-- Có được sửa, gửi duyệt hoặc thực thi tác động không.
-- Job nào có quyền hoàn tất khởi tạo.
-- Điều kiện nào xác nhận thành công.
-- Thời hạn, retry và trạng thái chưa rõ được xử lý ra sao.
-- Tài nguyên hoặc quota đã giữ có thể giải phóng khi nào.
+- What information users may view.
+- Whether editing, submitting, or triggering side effects is allowed.
+- Which job is authorized to finalize initialization.
+- Which conditions confirm success.
+- How timeouts, retries, and unknown outcomes are handled.
+- When held resources or quotas may be released.
 
-Không nên coi `INITIALIZING` như một trạng thái mà mọi hành động đều được phép vì “chưa có dữ liệu để kiểm tra”.
+Never treat `INITIALIZING` as a state where every action is allowed because "there is not enough data yet to check."
 
-### 11.1. Hết thời gian chờ không tự chứng minh chưa có tài nguyên
+### 11.1. Timeouts Do Not Prove No Resource Was Created
 
-Nếu một hệ thống ngoài có thể đã tạo tài nguyên nhưng phản hồi bị mất, thử lại bằng một nghĩa vụ mới có thể tạo trùng.
+If an external system may have provisioned a resource while the response was lost, retrying under a new obligation can create duplicates.
 
-Cần liên kết định danh thao tác, tra cứu kết quả và đối soát theo giao thức. Việc rollback bản ghi cục bộ không tự xóa được tác động ngoài.
+Correlate operation identifiers, query outcomes, and reconcile per protocol. Rolling back a local record does not undo external side effects.
 
-### 11.2. Consumer chỉ làm đúng ý nghĩa sự kiện
+### 11.2. Consumers Must Act Only on Event Meaning
 
-`OrderDraftOpened` có thể kích hoạt lập chỉ mục hoặc cập nhật danh sách. Nó không phải bằng chứng cho phép giao hàng hoặc thu tiền.
+`OrderDraftOpened` may trigger indexing or list updates. It is not proof authorizing shipment or payment capture.
 
-Tên sự kiện, payload và hợp đồng consumer cần phân biệt việc đối tượng đã tồn tại với việc nó đã đạt các trạng thái tiếp theo.
+Event names, payloads, and consumer contracts must distinguish an object's existence from having reached subsequent states.
 
-## 12. Tạo mới, sao chép, nhập và khôi phục không cùng một thao tác
+## 12. Creating, Copying, Importing, and Rehydrating Are Distinct Operations
 
-### 12.1. Sao chép để tạo đơn mới
+### 12.1. Copying to Create a New Order
 
-Khi người dùng sao chép một đơn cũ, có thể tái sử dụng nội dung được phép, nhưng không được tự sao chép thẩm quyền hoặc lịch sử như thể đối tượng mới đã trải qua các quyết định cũ.
+When a user duplicates an old order, permitted content may be reused, but authority or history must not be copied as though the new object underwent the old decisions.
 
-Cần quyết định rõ:
+Explicitly decide:
 
-- Những trường nội dung nào được sao chép.
-- Giá có phải tính lại hoặc liên kết báo giá mới không.
-- Danh tính, tổ chức và người tạo của đơn mới.
-- Revision ban đầu và nguồn tham chiếu đến bản cũ.
-- Việc bỏ các tham chiếu duyệt, thanh toán và giữ chỗ không còn áp dụng.
+- Which content fields are copied.
+- Whether pricing must be recalculated or bound to a new quote.
+- Identity, tenant, and creator of the new order.
+- Initial revision and reference back to the source order.
+- Stripping inapplicable approval, payment, and reservation references.
 
-Một đơn mới có nội dung giống đơn đã duyệt không tự thừa hưởng quyết định đó nếu chính sách không cấp phạm vi như vậy.
+A new order with content identical to an approved order does not automatically inherit that decision unless policy grants such scope.
 
-### 12.2. Nhập dữ liệu đã có lịch sử
+### 12.2. Importing Historical Data
 
-Import một đơn lịch sử đã thanh toán khác với tạo một đơn mới qua luồng mở nháp. Dữ liệu có thể cần giữ trạng thái thực tế, nhưng phải có nguồn, quyền nhập và bằng chứng phù hợp.
+Importing a historically paid order differs from creating a new order via draft creation. Data may need to retain its factual state, yet it requires provenance, import authorization, and appropriate evidence.
 
-Không nên tin cột `status=PAID` trong một tệp như xác nhận thanh toán. Nếu chưa đủ bằng chứng, cần trạng thái hoặc quy trình đối soát phù hợp, thay vì tự gán hoàn tất.
+Never trust a `status=PAID` column in a file as payment confirmation. Without sufficient evidence, assign an appropriate state or reconciliation workflow instead of automatically marking it complete.
 
-Nếu import được phép bảo tồn trạng thái lịch sử, cần ngăn nó kích hoạt lại các tác động vốn đã xảy ra, chẳng hạn thu tiền hoặc cấp quyền lợi lần nữa.
+If an import is permitted to preserve historical states, prevent it from re-triggering side effects that already occurred, such as capturing funds or granting entitlements again.
 
-### 12.3. Khôi phục đối tượng đã lưu
+### 12.3. Rehydrating Persisted Objects
 
-Khi đọc một đơn `APPROVED` từ nơi lưu, không được dùng factory mở nháp để đặt lại trạng thái và mất lịch sử. Đây là tái dựng trạng thái đã có, không phải tạo một aggregate nghiệp vụ mới.
+When reading an `APPROVED` order from storage, never pass it through the draft-opening factory, resetting its state and erasing history. This is reconstructing an existing state, not creating a new business aggregate.
 
-Đồng thời, dữ liệu khôi phục vẫn phải được kiểm tra tính đọc hiểu và nhất quán theo mô hình. Thiếu trường hoặc trạng thái lạ không được âm thầm diễn giải thành một nháp hợp lệ rồi tiếp tục ghi đè lịch sử.
+At the same time, rehydrated data must still be checked for readability and model consistency. Missing fields or unknown states must never be silently interpreted as a valid draft and used to overwrite history.
 
-### 12.4. Hủy, mở lại và tạo lại
+### 12.4. Cancelling, Reopening, and Recreating
 
-Mở lại một quy trình có thể cần vòng xử lý hoặc revision mới. Không nên reset những bộ đếm quyền lợi, quota hoặc quyết định đã tiêu thụ chỉ vì đối tượng được đưa về trạng thái đầu của một nhánh.
+Reopening a workflow may require a new processing round or revision. Do not reset benefit counters, quotas, or consumed decisions simply because the object returned to the start of a branch.
 
-Điểm bắt đầu của một vòng mới không nhất thiết là điểm bắt đầu của toàn bộ nghĩa vụ nghiệp vụ.
+The start of a new round is not necessarily the start of all business obligations.
 
-## 13. Các tình huống lạm dụng liên quan đến trạng thái đầu
+## 13. Abuse Scenarios Related to Initial State
 
-| Tình huống | Invariant bị đe dọa | Điều cần kiểm tra |
-| --- | --- | --- |
-| Gửi `status=APPROVED` khi tạo | Không tự tạo thẩm quyền duyệt | Trạng thái và quyết định được máy chủ xác lập |
-| Gửi người tạo hoặc tổ chức khác | Quyền theo đối tượng và quy kết | Nguồn principal và phạm vi tạo |
-| Gửi tổng tiền thấp hơn | Nguồn giá có thẩm quyền | Luồng mở nháp và bước chốt điều khoản |
-| Tạo đơn rỗng rồi gọi thanh toán | Không bỏ bước bằng dữ liệu mặc định | Guard nội dung, duyệt và intent |
-| Sao chép approval của đơn cũ | Quyết định gắn đúng đối tượng | Phạm vi và nguồn quyết định |
-| Import trạng thái hoàn tất | Kết quả phải có bằng chứng | Quyền import và cơ chế đối soát |
-| Retry nhiều lần sau mất response | Một thao tác không tạo nhiều đối tượng | Idempotency và transaction |
-| Tạo lại sau xóa để nhận ưu đãi | Quyền lợi thuộc đúng chủ thể và vòng đời | Lịch sử sử dụng và phạm vi quota |
-| Worker tạo trực tiếp với quyền rộng | Không mở rộng thẩm quyền qua tác vụ nền | Nguồn lệnh và factory hoặc quy tắc tương ứng |
-| Đặt dữ liệu thiếu thành mặc định cho qua | Không biến chưa biết thành được phép | Ngữ nghĩa thiếu dữ liệu và trạng thái lỗi |
-| Phát sự kiện trước commit | Không cho consumer tin đối tượng chưa được chấp nhận | Giao thức lưu và chuyển tiếp |
-| Khôi phục thành đối tượng mới | Không mất lịch sử hoặc thực thi lại | Tách create với rehydrate |
+| Scenario | Threatened Invariant | What to Verify |
+|---|---|---|
+| Sending `status=APPROVED` on creation | No self-granted approval authority | State and decisions are established server-side |
+| Sending another creator or tenant | Object-level authorization and attribution | Principal provenance and creation scope |
+| Sending a lower total amount | Authoritative pricing source | Draft flow and terms-locking step |
+| Creating an empty draft then calling payment | No skipping steps via defaults | Content, approval, and intent guards |
+| Copying an old order's approval | Decisions bind to the right object | Decision scope and provenance |
+| Importing completed status | Outcomes require evidence | Import privileges and reconciliation mechanism |
+| Multiple retries after lost response | One operation creates at most one object | Idempotency and transactions |
+| Recreating after deletion to claim perks | Entitlements belong to subject and lifecycle | Usage history and quota scope |
+| Worker creates directly with broad privileges | No privilege escalation via background jobs | Command provenance and factory/rules |
+| Defaulting missing data to pass checks | Do not turn unknown into permitted | Missing-data semantics and error states |
+| Publishing events before commit | Consumers never trust uncommitted objects | Persistence and forwarding protocol |
+| Rehydrating as a new object | Do not lose history or replay effects | Separate creation from rehydration |
 
-Các dòng trên là tình huống để xác minh trong phạm vi kiểm thử. Chúng không tự là kết luận rằng một ứng dụng cụ thể có lỗ hổng.
+These rows are scenarios to verify during testing. They do not by themselves imply that a given application is vulnerable.
 
-## 14. Kiểm thử hợp đồng khởi tạo và hành động đầu tiên
+## 14. Testing Creation Contracts and First Actions
 
-Kiểm tra getter trả về `DRAFT` là hữu ích nhưng chưa đủ. Cần chứng minh trạng thái đầu không cho tạo tác động mà nó chưa có thẩm quyền.
+Verifying that a getter returns `DRAFT` is helpful but insufficient. You must prove the initial state cannot trigger side effects it lacks authority for.
 
-| Tình huống | Kết quả cần quan sát |
-| --- | --- |
-| Người có quyền mở nháp | Có đối tượng đúng tổ chức, principal và trạng thái |
-| Tài khoản không có quyền tạo | Không có đối tượng hoặc tác động dở dang ngoài hợp đồng |
-| Payload tự gán trạng thái, role hoặc approval | Không tạo thẩm quyền từ dữ liệu tự khai |
-| Tiền tệ không được hỗ trợ | Không lưu trạng thái mơ hồ về tiền |
-| Nháp rỗng | Hợp lệ nếu chính sách cho phép, nhưng không tự được thanh toán |
-| Gọi gửi duyệt khi thiếu dữ liệu bắt buộc | Không chuyển trạng thái trước khi đủ điều kiện |
-| Gọi thanh toán ngay sau tạo | Không có intent hoặc lời gọi thu tiền trái phép |
-| Hai request tranh cùng khóa | Một kết quả tạo theo hợp đồng, không nhân đôi quyền lợi |
-| Cùng khóa nhưng nội dung khác | Phát hiện xung đột hoặc xử lý đúng hợp đồng đã công bố |
-| Lỗi sau insert nhưng trước ghi kết quả bắt buộc | Rollback các thay đổi thuộc cùng transaction |
-| Message tạo được giao lại | Không tạo aggregate thứ hai cho cùng nghĩa vụ nguồn |
-| Khởi tạo bất đồng bộ chưa xong | Không mở hành động yêu cầu đối tượng sẵn sàng |
-| Sao chép hoặc import | Không kế thừa thẩm quyền ngoài chính sách hoặc phát lại tác động cũ |
-| Khôi phục từ nơi lưu | Giữ đúng trạng thái, lịch sử và quan hệ hiện có |
+| Scenario | Observable Outcome |
+|---|---|
+| Authorized user opens draft | Object created with correct tenant, principal, and state |
+| Account lacks creation permission | No partial object or side effect outside contract |
+| Payload self-assigns state, role, or approval | No authority granted from self-asserted input |
+| Unsupported currency | No ambiguous monetary state persisted |
+| Empty draft | Valid if policy permits, yet cannot be paid directly |
+| Submitting for approval missing required fields | No transition before prerequisites are met |
+| Invoking payment immediately after creation | No unauthorized payment intent or capture call |
+| Two requests race on same key | Single creation outcome per contract; no doubled perks |
+| Same key with different payload | Conflict detected or handled per published contract |
+| Error after insert before mandatory record write | Changes within same transaction roll back |
+| Creation message redelivered | No second aggregate created for same source obligation |
+| Asynchronous initialization incomplete | Actions requiring ready state remain blocked |
+| Copying or importing | No unauthorized inheritance or replay of old side effects |
+| Rehydrating from storage | Preserves existing state, history, and relationships |
 
-Một kịch bản quan trọng có thể được mô tả:
+An important scenario can be written as:
 
 ```text
 Given:
-  Người mua hợp lệ được phép mở đơn nháp.
-  Luồng mở nháp không tạo phê duyệt hoặc thẩm quyền thanh toán.
+  A valid buyer is authorized to open a draft order.
+  The draft-opening flow grants no approval or payment authority.
 
 When:
-  Người mua tạo nháp, kể cả khi payload cố gửi trường phê duyệt.
-  Sau đó gọi trực tiếp hành động thanh toán.
+  The buyer creates a draft, even if the payload attempts to send approval fields.
+  Then directly invokes the payment action.
 
 Then:
-  Không có quyết định duyệt hợp lệ được tạo từ payload đó.
-  Không có intent hoặc tác động thu tiền trái phép.
-  Trạng thái đã commit và audit phản ánh đúng việc mở nháp.
+  No valid approval decision is created from that payload.
+  No unauthorized payment intent or capture effect occurs.
+  Committed state and audit accurately reflect draft opening.
 ```
 
-Unit test phù hợp với factory và guard. Integration test cần cho quyền, transaction, ràng buộc duy nhất và ánh xạ request. Luồng bất đồng bộ cần kiểm tra cả consumer, retry và ý nghĩa sự kiện.
+Unit tests suit factories and guards. Integration tests are needed for authorization, transactions, uniqueness constraints, and request mapping. Asynchronous flows also require testing consumers, retries, and event semantics.
 
-Ngoài response, cần quan sát bản ghi đã commit, tác động ra ngoài, số lần tạo và tài nguyên đã giữ. Một API trả lỗi không tự chứng minh chưa có thay đổi.
+Beyond responses, inspect committed records, external side effects, creation counts, and held resources. An API returning an error does not by itself prove no mutation occurred.
 
-## 15. Cách thiết kế trạng thái đầu có thể bảo vệ
+## 15. How to Design a Defensible Initial State
 
-Với một aggregate hoặc luồng tạo mới, có thể đi theo trình tự:
+For an aggregate or creation flow, you can follow this sequence:
 
-1. **Chọn ý nghĩa lệnh tạo:** mở nháp, gửi hồ sơ, giữ chỗ hay tiếp nhận công việc.
-2. **Liệt kê dữ liệu và quan hệ ban đầu:** tổ chức, chủ thể, nội dung, revision, giá và tài nguyên.
-3. **Phát biểu invariant tại thời điểm công bố hoặc commit.**
-4. **Tách trường client đề xuất khỏi trường máy chủ có thẩm quyền.**
-5. **Thiết kế factory và đường phối hợp có kiểm soát.**
-6. **Giữ nguyên tử các thay đổi và bằng chứng bắt buộc trong phạm vi thực tế.**
-7. **Xác định idempotency, quota và tác động của retry.**
-8. **Mô hình trạng thái trung gian khi cần xử lý bất đồng bộ.**
-9. **Tách tạo mới khỏi sao chép, import và khôi phục.**
-10. **Kiểm thử những hành động nhạy cảm ngay sau khởi tạo.**
+1. **Choose the creation command's semantics:** open draft, submit application, reserve capacity, or enqueue job.
+2. **List initial data and relationships:** tenant, principal, content, revision, pricing, and resources.
+3. **State invariants at publication or commit time.**
+4. **Separate client-proposed fields from server-authoritative fields.**
+5. **Design controlled factories and orchestration paths.**
+6. **Keep mutations and mandatory evidence atomic within practical boundaries.**
+7. **Define idempotency, quotas, and retry behavior.**
+8. **Model intermediate states when asynchronous processing is needed.**
+9. **Separate creation from copying, importing, and rehydration.**
+10. **Test sensitive actions immediately after initialization.**
 
-Một hợp đồng cụ thể có thể là:
+A concrete contract might state:
 
-> Lệnh mở nháp chỉ tạo đơn trong tổ chức mà chủ thể được phép đại diện. Đơn bắt đầu ở DRAFT với nội dung và tiền tệ hợp lệ cho giai đoạn đó, không có phê duyệt đang hiệu lực hay intent thanh toán. Các trường thẩm quyền không lấy từ payload. Retry của cùng thao tác trả cùng kết quả theo hợp đồng, và các hành động sau vẫn phải đi qua guard phù hợp.
+> The open-draft command creates an order only in a tenant the principal is authorized to represent. The order begins in DRAFT with valid content and currency for that stage, and with no active approval or payment intent. Authoritative fields are never taken from the payload. Retries of the same operation return the same result per contract, and subsequent actions must pass appropriate guards.
 
-Trạng thái đầu an toàn tạo nền cho toàn bộ vòng đời. Khi dữ liệu, quyền, cam kết và sự kiện ban đầu đều phản ánh đúng điều đã được xác lập, các bước tiếp theo có thể dựa vào một điểm xuất phát rõ ràng để giữ quy tắc nghiệp vụ.
+A secure initial state lays the foundation for the entire lifecycle. When initial data, permissions, commitments, and events accurately reflect what has been established, subsequent steps can rely on a clear starting point to preserve business rules.

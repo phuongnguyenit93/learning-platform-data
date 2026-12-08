@@ -1,122 +1,122 @@
-# PID 1, truyền tín hiệu, thu hồi tiến trình con và tắt container
+# PID 1, Signal Forwarding, Child Process Reaping, and Container Shutdown
 
-Container thường được khởi chạy như một nhóm tiến trình nằm trong các namespace và cgroup riêng. Trong PID namespace của container, tiến trình đầu tiên nhận PID 1. Tiến trình này có vai trò đặc biệt trong nhân Linux: nó là gốc của cây tiến trình trong namespace, nhận các tiến trình mồ côi khi không còn tiến trình cha phù hợp và phải thu hồi trạng thái của những tiến trình con đã kết thúc. Khi container được yêu cầu dừng, runtime thường gửi tín hiệu đến tiến trình chính này trước.
+A container is typically launched as a group of processes running inside dedicated namespaces and cgroups. Within the container's PID namespace, the first process receives PID 1. This process plays a special role in the Linux kernel: it is the root of the process tree in that namespace, adopts orphaned processes when no suitable parent remains, and must reap the exit status of terminated child processes. When a container is asked to stop, the runtime usually sends a signal to this main process first.
 
-Nếu PID 1 không xử lý tín hiệu đúng cách hoặc không thu hồi tiến trình con, container có thể mất nhiều thời gian để dừng, bỏ qua bước dọn dẹp hoặc tích lũy tiến trình zombie. Hiểu vòng đời của PID 1 giúp thiết kế image, entrypoint và ứng dụng có thể khởi động, giám sát và kết thúc ổn định.
+If PID 1 does not handle signals properly or fails to reap child processes, the container can take a long time to stop, skip cleanup steps, or accumulate zombie processes. Understanding PID 1's lifecycle helps design images, entrypoints, and applications that start, monitor, and shut down reliably.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích PID 1 trong PID namespace khác PID 1 trên máy host như thế nào.
-- Mô tả vai trò của PID 1 trong việc nhận tín hiệu và thu hồi tiến trình con.
-- Phân biệt tiến trình mồ côi với tiến trình zombie.
-- Giải thích cách Docker và Kubernetes yêu cầu container tắt, cùng ý nghĩa của SIGTERM và SIGKILL.
-- Chọn cách chạy ứng dụng, shell wrapper hoặc init nhỏ để truyền tín hiệu và dọn dẹp tiến trình đúng cách.
+- Explain how PID 1 inside a PID namespace differs from PID 1 on the host machine.
+- Describe PID 1's role in receiving signals and reaping child processes.
+- Distinguish orphaned processes from zombie processes.
+- Explain how Docker and Kubernetes request container shutdown, and the meaning of `SIGTERM` and `SIGKILL`.
+- Choose how to run an application, shell wrapper, or minimal init to forward signals and clean up processes properly.
 
-## 1. PID 1 trong PID namespace
+## 1. PID 1 in a PID Namespace
 
-PID (process identifier) là mã định danh một tiến trình trong một PID namespace. Một container thông thường có PID namespace riêng, vì vậy tiến trình chính của nó nhìn thấy mình là PID 1. Trên máy host, cùng tiến trình đó có thể mang một PID khác. PID 1 trong container không phải PID 1 của toàn bộ hệ thống Linux.
+A PID (process identifier) identifies a process within a PID namespace. A typical container has its own PID namespace, so its main process sees itself as PID 1. On the host machine, that same process carries a different PID. PID 1 in a container is not PID 1 of the entire Linux system.
 
-Ví dụ, tiến trình máy chủ có thể có PID 24870 trên host nhưng nhìn thấy PID 1 bên trong container. Một tiến trình worker con có thể có PID 24891 trên host và PID 7 trong container. Hai cách đánh số cùng mô tả các tiến trình đó ở hai namespace khác nhau.
+For example, a server process might have PID 24870 on the host while seeing PID 1 inside the container. A child worker process might have PID 24891 on the host and PID 7 inside the container. Both numberings describe the exact same processes across two different namespaces.
 
 ~~~text
-PID namespace của host
+Host PID namespace
   PID 1       systemd
-  PID 24870   tiến trình chính của container
-  PID 24891     worker con
+  PID 24870   container main process
+  PID 24891     child worker
 
-PID namespace của container
-  PID 1       tiến trình chính của container
-  PID 7         worker con
+Container PID namespace
+  PID 1       container main process
+  PID 7         child worker
 ~~~
 
-PID 1 là gốc của cây tiến trình trong namespace. Nó thường đảm nhiệm ba việc:
+PID 1 is the root of the process tree inside the namespace. It typically handles three responsibilities:
 
-1. Chạy chương trình chính hoặc một init nhỏ làm tiến trình trung gian.
-2. Nhận và xử lý tín hiệu dừng do runtime gửi đến tiến trình chính.
-3. Thu hồi trạng thái của tiến trình con khi chúng kết thúc, kể cả những tiến trình mồ côi được chuyển quyền quản lý về PID 1.
+1. Running the main program or a lightweight init as an intermediary process.
+2. Receiving and handling stop signals sent by the runtime to the main process.
+3. Reaping exit statuses of child processes when they terminate, including orphaned processes reparented to PID 1.
 
-Container không bị giới hạn chỉ có một tiến trình. Một ứng dụng có thể tạo worker, subprocess hoặc tiến trình phụ trợ. Tuy vậy, container thường được tổ chức quanh một dịch vụ chính; các tiến trình còn lại phải có cơ chế quản lý vòng đời rõ ràng.
+Containers are not limited to a single process. An application can spawn workers, subprocesses, or helper processes. However, a container is normally structured around one primary service, and remaining processes must have clear lifecycle management.
 
-## 2. Vì sao PID 1 có hành vi đặc biệt?
+## 2. Why Does PID 1 Behave Specially?
 
-Trên Linux, tiến trình PID 1 trong một PID namespace đóng vai trò init của namespace đó. Một số hành vi mặc định của tín hiệu đối với PID 1 khác với tiến trình thông thường. Chẳng hạn, nếu PID 1 chưa cài trình xử lý cho SIGTERM, hành động mặc định vốn thường kết thúc tiến trình có thể không làm PID 1 thoát. SIGKILL và SIGSTOP là ngoại lệ: chúng vẫn có hiệu lực và không thể bị bắt hoặc bỏ qua.
+On Linux, PID 1 in a PID namespace acts as the `init` of that namespace. Some default signal behaviors for PID 1 differ from ordinary processes. For instance, if PID 1 has not installed a handler for `SIGTERM`, the default action that normally terminates a process may not cause PID 1 to exit. `SIGKILL` and `SIGSTOP` are exceptions: they still take effect and cannot be caught or ignored.
 
-Điều này giải thích một lỗi phổ biến: ứng dụng được khởi chạy trực tiếp làm PID 1 nhưng không cài handler cho SIGTERM. Khi người vận hành chạy lệnh dừng container, runtime gửi SIGTERM, ứng dụng tiếp tục chạy vì không xử lý tín hiệu đó. Hết thời gian chờ, runtime phải gửi SIGKILL để buộc container kết thúc.
+This explains a common bug: an application is launched directly as PID 1 without registering a `SIGTERM` handler. When an operator stops the container, the runtime sends `SIGTERM`, and the application keeps running because it ignores that signal. Once the timeout expires, the runtime must send `SIGKILL` to force the container to exit.
 
-PID 1 cũng có trách nhiệm thu hồi tiến trình con. Khi một tiến trình con kết thúc, kernel giữ lại một phần thông tin của nó, bao gồm mã thoát, cho đến khi tiến trình cha đọc trạng thái đó bằng một lời gọi như wait() hoặc waitpid(). Trong khoảng thời gian này, tiến trình đã kết thúc được gọi là zombie. Việc đọc trạng thái và giải phóng mục thông tin còn lại được gọi là reaping (thu hồi tiến trình con).
+PID 1 is also responsible for reaping child processes. When a child process exits, the kernel retains part of its information—including its exit code—until the parent reads that status using a call such as `wait()` or `waitpid()`. During this interval, the terminated process is called a zombie. Reading the status and freeing the remaining process table entry is called **reaping**.
 
-### Tiến trình mồ côi và tiến trình zombie
+### Orphaned Processes vs. Zombie Processes
 
-Hai khái niệm này mô tả hai trạng thái khác nhau:
+These two concepts describe two distinct states:
 
-| Khái niệm | Ý nghĩa | Điều xảy ra tiếp theo |
+| Concept | Meaning | What happens next |
 |---|---|---|
-| Tiến trình mồ côi (orphan) | Tiến trình vẫn đang chạy nhưng tiến trình cha đã kết thúc | Kernel chuyển nó cho tiến trình nhận nuôi phù hợp, thường là PID 1 trong namespace nếu không có child subreaper gần hơn |
-| Tiến trình zombie | Tiến trình con đã kết thúc nhưng cha chưa đọc trạng thái thoát | Tiến trình cha phải gọi wait()/waitpid() để thu hồi |
+| Orphaned process (orphan) | A process still running whose parent has exited | The kernel reparents it to an appropriate reaper, usually PID 1 in the namespace unless a closer child subreaper exists |
+| Zombie process | A child process that has exited but whose parent has not read its exit status | The parent must call `wait()`/`waitpid()` to reap it |
 
-Một tiến trình mồ côi vẫn thực thi bình thường. Một zombie đã ngừng thực thi; nó chỉ còn giữ một mục trạng thái trong bảng tiến trình để cha có thể đọc kết quả kết thúc. Zombie thường không chiếm bộ nhớ của chương trình như một tiến trình đang chạy, nhưng vẫn giữ PID và tài nguyên quản lý của kernel. Nếu tích lũy quá nhiều zombie, hệ thống có thể cạn chỗ cấp PID.
+An orphaned process continues executing normally. A zombie has stopped executing; it only holds a status entry in the process table so the parent can read its termination status. Zombies do not typically consume program memory like running processes, yet they hold PID slots and kernel management entries. If too many zombies accumulate, the system can exhaust PIDs.
 
-Khi tiến trình cha kết thúc, kernel gán các tiến trình con còn sống cho một tiến trình nhận nuôi. Trong một PID namespace, đích nhận nuôi thường là PID 1. Một tiến trình được cấu hình làm child subreaper có thể nhận các tiến trình mồ côi trước PID 1. Dù được chuyển cho ai, tiến trình nhận nuôi phải thu hồi các tiến trình con đã kết thúc.
+When a parent process exits, the kernel reassigns surviving child processes to an adoptive reaper. Within a PID namespace, the target is usually PID 1. A process configured as a child subreaper can adopt orphans before PID 1. Whichever process adopts them must reap exited children.
 
 ~~~mermaid
 flowchart TD
-    A[PID 1 trong container] --> B[Tiến trình cha]
-    B --> C[Tiến trình con đang chạy]
-    B --> D[Tiến trình con đã kết thúc]
-    C -->|Cha kết thúc trước| E[Tiến trình mồ côi]
-    E -->|Được nhận nuôi| A
-    D -->|Chưa được wait| F[Zombie]
-    A -->|wait hoặc waitpid| G[Đã thu hồi]
-    F -->|Cha hoặc tiến trình nhận nuôi thu hồi| G
+    A[PID 1 in container] --> B[Parent process]
+    B --> C[Running child process]
+    B --> D[Exited child process]
+    C -->|Parent exits first| E[Orphaned process]
+    E -->|Adopted| A
+    D -->|Not yet waited| F[Zombie]
+    A -->|wait or waitpid| G[Reaped]
+    F -->|Parent or reaper reaps| G
 ~~~
 
-### Thu hồi bằng wait và waitpid
+### Reaping with `wait` and `waitpid`
 
-Một tiến trình cha thường gọi wait() hoặc waitpid() để lấy trạng thái kết thúc của con. Nếu ứng dụng tự tạo và quản lý các tiến trình con trực tiếp, ứng dụng phải chờ chúng kết thúc và thu hồi trạng thái của chúng. Nếu ứng dụng có thể nhận các tiến trình mồ côi khác, nó cần cơ chế thu hồi mọi tiến trình con đã được chuyển đến mình, thay vì chỉ chờ một PID đã biết.
+A parent process normally calls `wait()` or `waitpid()` to retrieve a child's exit status. If an application spawns and manages child processes directly, it must wait for them to exit and reap their statuses. If an application can receive other orphaned processes, it needs a mechanism to reap all reparented children rather than waiting only on a known PID.
 
-Ở mức C trên Linux, waitpid(-1, &status, WNOHANG) có thể được gọi lặp lại để thu hồi tất cả tiến trình con đã kết thúc mà không chặn luồng thực thi. Khi không có con nào sẵn sàng thu hồi, lời gọi trả về 0; khi không còn tiến trình con nào, nó trả về -1 và errno là ECHILD. Mã thực tế còn phải xử lý EINTR và phối hợp vòng lặp này với logic của ứng dụng.
+At the C level on Linux, `waitpid(-1, &status, WNOHANG)` can be called in a loop to reap all exited child processes without blocking execution. When no child is ready to be reaped, it returns 0; when no children remain, it returns -1 with `errno` set to `ECHILD`. Real-world code must also handle `EINTR` and coordinate this loop with application logic.
 
-Không nên giả định rằng chỉ cần nhận SIGCHLD là kernel tự xóa zombie. SIGCHLD thông báo rằng trạng thái của một tiến trình con đã thay đổi; tiến trình cha vẫn cần thực hiện thao tác chờ phù hợp, hoặc chủ động cấu hình chính sách SIGCHLD/SA_NOCLDWAIT theo đúng yêu cầu của chương trình.
+Do not assume simply receiving `SIGCHLD` makes the kernel automatically remove zombies. `SIGCHLD` notifies the parent that a child's status changed; the parent still needs to perform the appropriate wait operation, or explicitly configure `SIGCHLD`/`SA_NOCLDWAIT` semantics per program requirements.
 
-## 3. Tín hiệu và cách truyền tín hiệu trong container
+## 3. Signals and Signal Propagation in Containers
 
-Signal (tín hiệu) là cơ chế Linux dùng để thông báo một sự kiện hoặc yêu cầu tiến trình thực hiện hành động. Runtime container thường gửi tín hiệu đến tiến trình chính của container. Tín hiệu đó không mặc nhiên được chuyển tiếp đến mọi tiến trình con hoặc mọi tiến trình hậu duệ.
+A signal is a Linux mechanism used to notify a process of an event or request an action. Container runtimes normally send signals to the container's main process. That signal is not automatically forwarded to every child or descendant process.
 
-| Tín hiệu | Ý nghĩa thường gặp | Lưu ý khi chạy container |
+| Signal | Common meaning | Notes when running containers |
 |---|---|---|
-| SIGTERM | Yêu cầu tiến trình kết thúc có trật tự | Ứng dụng nên cài handler để ngừng nhận việc mới và dọn dẹp |
-| SIGINT | Yêu cầu ngắt, thường phát sinh từ thao tác tương tác | Có thể dùng chung logic dừng với SIGTERM |
-| SIGCHLD | Báo trạng thái tiến trình con đã thay đổi | Tiến trình cha dùng wait()/waitpid() để thu hồi |
-| SIGKILL | Buộc tiến trình kết thúc ngay | Không thể bắt, chặn hoặc bỏ qua; không có cơ hội chạy cleanup handler |
-| SIGSTOP | Tạm dừng tiến trình | Không thể bắt, chặn hoặc bỏ qua; đây không phải tín hiệu kết thúc |
+| `SIGTERM` | Requests orderly process termination | Application should register a handler to stop accepting new work and clean up |
+| `SIGINT` | Interrupt request, often from interactive input | Can share shutdown logic with `SIGTERM` |
+| `SIGCHLD` | Notifies that a child process state changed | Parent uses `wait()`/`waitpid()` to reap |
+| `SIGKILL` | Forces immediate termination | Cannot be caught, blocked, or ignored; no chance to run cleanup handlers |
+| `SIGSTOP` | Pauses a process | Cannot be caught, blocked, or ignored; this is not a termination signal |
 
-Khi PID 1 nhận SIGTERM, nó cần xử lý tín hiệu và quyết định cách dừng các tiến trình con. Nếu PID 1 là ứng dụng, ứng dụng chịu trách nhiệm cho việc này. Nếu PID 1 là một init nhỏ, init có thể chuyển tiếp tín hiệu đến tiến trình ứng dụng chính và thu hồi các tiến trình con mồ côi.
+When PID 1 receives `SIGTERM`, it must handle the signal and decide how to stop child processes. If PID 1 is the application, the application owns this responsibility. If PID 1 is a minimal init, the init can forward signals to the main application process and reap orphaned children.
 
-### Chạy ứng dụng trực tiếp bằng exec form
+### Running the Application Directly with Exec Form
 
-Dockerfile hỗ trợ hai cách viết ENTRYPOINT và CMD. Dạng shell form chạy lệnh thông qua shell, thường là /bin/sh -c. Khi đó shell có thể trở thành PID 1 và ứng dụng là tiến trình con. Shell wrapper không nhất thiết chuyển tiếp tín hiệu đến ứng dụng theo cách ứng dụng cần.
+A Dockerfile supports two ways to write `ENTRYPOINT` and `CMD`. Shell form runs the command via a shell, typically `/bin/sh -c`. In that case, the shell may become PID 1 and the application becomes a child process. A shell wrapper does not necessarily forward signals to the application the way the application expects.
 
-Ví dụ shell form:
+Shell form example:
 
 ~~~dockerfile
 ENTRYPOINT python -m myapp
 ~~~
 
-Ví dụ exec form:
+Exec form example:
 
 ~~~dockerfile
 ENTRYPOINT ["python", "-m", "myapp"]
 ~~~
 
-Với exec form, Docker chạy ứng dụng trực tiếp làm tiến trình chính trong container. Ứng dụng nhận tín hiệu từ runtime và có thể xử lý shutdown của chính nó.
+With exec form, Docker runs the application directly as the main process in the container. The application receives signals from the runtime and can handle its own shutdown.
 
-Nếu cần script khởi tạo, script có thể chuẩn bị cấu hình rồi thay thế chính nó bằng ứng dụng bằng lệnh exec:
+If an initialization script is needed, the script can prepare configuration and then replace itself with the application using `exec`:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
-# Chuẩn bị cấu hình hoặc quyền truy cập cần thiết tại đây.
+# Prepare required configuration or permissions here.
 exec "$@"
 ~~~
 
@@ -127,13 +127,13 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["python", "-m", "myapp"]
 ~~~
 
-Lệnh exec thay tiến trình shell hiện tại bằng ứng dụng. Vì vậy, ứng dụng trở thành PID 1 và nhận tín hiệu trực tiếp. Cách này phù hợp khi script chỉ cần khởi tạo môi trường rồi khởi chạy một chương trình chính.
+`exec` replaces the current shell process with the application. Thus, the application becomes PID 1 and receives signals directly. This works well when a script only needs to initialize the environment and launch a single main program.
 
-### Khi ứng dụng tạo tiến trình con
+### When an Application Spawns Child Processes
 
-Nếu ứng dụng tạo subprocess, ứng dụng cần có trách nhiệm quản lý chúng. Khi nhận SIGTERM, ứng dụng nên dừng nhận yêu cầu mới, gửi tín hiệu phù hợp đến các tiến trình con, chờ chúng kết thúc và thu hồi trạng thái. Nếu tiến trình con tạo thêm hậu duệ rồi thoát, các tiến trình mồ côi có thể được chuyển về PID 1; ứng dụng phải có khả năng thu hồi chúng hoặc dùng một init chuyên trách.
+If an application spawns subprocesses, it is responsible for managing them. Upon receiving `SIGTERM`, the application should stop accepting new requests, send appropriate signals to child processes, wait for them to exit, and reap their statuses. If a child spawns further descendants and exits, orphaned processes may be reparented to PID 1; the application must be able to reap them or rely on a dedicated init.
 
-Một ví dụ Python minh họa cách biến SIGTERM thành yêu cầu dừng để luồng chính thực hiện cleanup:
+A Python example illustrating turning `SIGTERM` into a stop flag so the main thread performs cleanup:
 
 ~~~python
 import signal
@@ -161,54 +161,54 @@ if __name__ == "__main__":
     main()
 ~~~
 
-Các hàm start_server(), process_background_work() và cleanup trong ví dụ đại diện cho logic của ứng dụng. Handler chỉ ghi nhận yêu cầu dừng; phần công việc dọn dẹp được thực hiện trong luồng chính để dễ phối hợp với trạng thái của dịch vụ. Nếu ứng dụng tạo subprocess, phần cleanup còn phải terminate/kill khi cần và gọi wait() cho từng tiến trình con do ứng dụng quản lý.
+`start_server()`, `process_background_work()`, and cleanup represent application logic. The handler merely records the shutdown request; cleanup runs in the main thread to coordinate cleanly with service state. If the application spawns subprocesses, cleanup must also terminate/kill them as needed and call `wait()` on every child managed by the application.
 
-## 4. Vòng đời tắt container
+## 4. Container Shutdown Lifecycle
 
-Tắt container có hai giai đoạn chính: yêu cầu dừng có trật tự và buộc dừng nếu hết thời gian chờ.
+Stopping a container has two main phases: requesting an orderly shutdown and forcing termination if a timeout expires.
 
-Với Docker, lệnh docker stop mặc định gửi SIGTERM đến tiến trình chính của container. Image có thể khai báo tín hiệu dừng khác bằng chỉ thị STOPSIGNAL. Runtime chờ trong khoảng thời gian cho phép; nếu tiến trình vẫn chưa kết thúc, runtime gửi SIGKILL. Có thể đặt thời gian chờ bằng tùy chọn -t:
+With Docker, `docker stop` sends `SIGTERM` by default to the container's main process. An image can declare another stop signal using `STOPSIGNAL`. The runtime waits for a grace period; if the process has not exited, the runtime sends `SIGKILL`. You can set the wait timeout with `-t`:
 
 ~~~sh
 docker stop -t 30 my-container
 ~~~
 
-Lệnh này cho tiến trình chính tối đa 30 giây để hoàn tất quá trình dừng. Tín hiệu đầu tiên chỉ đến tiến trình chính; việc truyền tiếp cho worker và thu hồi tiến trình con phụ thuộc vào ứng dụng hoặc init đang chạy trong container.
+This gives the main process up to 30 seconds to complete shutdown. The initial signal reaches only the main process; propagating it to workers and reaping children depends on the application or init running in the container.
 
-Lệnh docker kill có hành vi khác: nếu không chỉ định tín hiệu, nó mặc định gửi SIGKILL. Có thể chỉ định tín hiệu khác, nhưng để dừng có trật tự, docker stop thường diễn đạt đúng ý định hơn.
+`docker kill` behaves differently: without a specified signal, it defaults to `SIGKILL`. Another signal can be specified, yet for orderly shutdown, `docker stop` usually expresses the intent better.
 
-Với Kubernetes, khi container bị kết thúc, kubelet có thể chạy lifecycle hook preStop trước, sau đó runtime gửi tín hiệu dừng (thường là SIGTERM) đến tiến trình chính. Container được cấp thời gian trong terminationGracePeriodSeconds để kết thúc. Khi thời gian này hết, các tiến trình còn lại bị buộc dừng bằng SIGKILL. Thời gian chạy preStop được tính trong khoảng thời gian kết thúc đó.
+In Kubernetes, when a container is terminated, `kubelet` may run a `preStop` lifecycle hook first, after which the runtime sends the termination signal (typically `SIGTERM`) to the main process. The container is granted `terminationGracePeriodSeconds` to exit. Once that period expires, remaining processes are forcibly terminated with `SIGKILL`. `preStop` execution time counts toward that grace period.
 
-Một quy trình shutdown có trật tự thường gồm:
+An orderly shutdown flow typically involves:
 
-1. Nhận SIGTERM hoặc tín hiệu dừng đã cấu hình.
-2. Ngừng nhận kết nối hoặc công việc mới.
-3. Hoàn tất hoặc hủy có kiểm soát các yêu cầu đang xử lý.
-4. Yêu cầu các tiến trình con dừng và chờ chúng kết thúc.
-5. Đóng kết nối mạng, flush dữ liệu cần ghi và giải phóng tài nguyên.
-6. Thoát trước khi runtime hết thời gian chờ.
+1. Receiving `SIGTERM` or the configured stop signal.
+2. Stopping acceptance of new connections or tasks.
+3. Completing or gracefully canceling in-flight requests.
+4. Instructing child processes to stop and waiting for them to exit.
+5. Closing network connections, flushing buffered writes, and releasing resources.
+6. Exiting before the runtime timeout expires.
 
-SIGKILL không cho tiến trình cơ hội chạy handler hay hoàn tất các bước trên. Vì vậy, dữ liệu cần được ghi an toàn trong quá trình hoạt động bình thường; không thể dựa vào cleanup khi bị buộc dừng.
+`SIGKILL` gives a process no opportunity to run handlers or finish those steps. Therefore, important data must be persisted safely during normal operation rather than relying on cleanup during forced termination.
 
-## 5. Chọn PID 1 phù hợp
+## 5. Choosing an Appropriate PID 1
 
-Có ba mẫu triển khai thường gặp:
+There are three common deployment patterns:
 
-| Mẫu | Khi phù hợp | Trách nhiệm chính |
+| Pattern | When suitable | Key responsibilities |
 |---|---|---|
-| Ứng dụng chạy trực tiếp làm PID 1 | Container chỉ chạy một ứng dụng và ứng dụng xử lý tín hiệu, tiến trình con đúng cách | Ứng dụng xử lý SIGTERM, cleanup và wait() |
-| Shell entrypoint rồi exec ứng dụng | Cần bước chuẩn bị ngắn trước khi chạy ứng dụng | Script phải dùng exec để ứng dụng thay thế shell |
-| Init nhỏ như tini hoặc dumb-init | Ứng dụng không được thiết kế để làm init, hoặc có tiến trình con mồ côi cần thu hồi | Init chuyển tiếp tín hiệu và thu hồi tiến trình con mồ côi |
+| Application runs directly as PID 1 | Container runs a single app that handles signals and children properly | App handles `SIGTERM`, cleanup, and `wait()` |
+| Shell entrypoint then `exec` app | Short preparation step needed before running app | Script must end with `exec` so app replaces the shell |
+| Minimal init like `tini` or `dumb-init` | App is not designed to act as init, or orphaned children need reaping | Init forwards signals and reaps orphaned children |
 
-Docker có tùy chọn --init để chèn một init nhỏ làm PID 1:
+Docker provides `--init` to insert a minimal init as PID 1:
 
 ~~~sh
 docker run --init --name my-app my-image
 ~~~
 
-Init nhỏ như tini có thể chuyển tiếp tín hiệu đến tiến trình ứng dụng chính và thu hồi tiến trình con đã được nhận nuôi. Ứng dụng vẫn phải xử lý shutdown của chính nó và quản lý các subprocess mà nó tạo ra. Init không thay thế logic đóng giao dịch, flush dữ liệu hay hoàn tất yêu cầu đang xử lý của ứng dụng.
+A minimal init such as `tini` forwards signals to the main application process and reaps adopted child processes. The application must still handle its own shutdown and manage subprocesses it creates. An init does not replace application logic for closing transactions, flushing buffers, or finishing in-flight requests.
 
-Nếu dùng Docker Compose, tùy chọn init: true có thể bật init cho service:
+If using Docker Compose, `init: true` enables an init for a service:
 
 ~~~yaml
 services:
@@ -217,11 +217,11 @@ services:
     init: true
 ~~~
 
-Nếu một container cần vận hành nhiều dịch vụ dài hạn, cần một process supervisor có khả năng giám sát, khởi động lại và dừng các dịch vụ theo thứ tự. Trong kiến trúc container, cũng nên cân nhắc tách các dịch vụ độc lập thành các container riêng để mỗi container có vòng đời dễ quản lý.
+If a single container must run multiple long-lived services, use a process supervisor capable of monitoring, restarting, and stopping services in order. In container architectures, also consider separating independent services into separate containers so each has a straightforward lifecycle.
 
-## 6. Ví dụ cấu hình và kiểm tra
+## 6. Configuration and Inspection Examples
 
-Một image chạy ứng dụng Python trực tiếp bằng exec form có thể viết như sau:
+An image running a Python application directly in exec form can be written as:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -231,18 +231,18 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["python", "-m", "myapp"]
 ~~~
 
-Ứng dụng là PID 1 trong PID namespace. Khi nhận SIGTERM, ứng dụng cần thực hiện shutdown có trật tự. Nếu ứng dụng tạo tiến trình con, nó phải quản lý và chờ các tiến trình đó.
+The application is PID 1 in the PID namespace. Upon receiving `SIGTERM`, it must execute an orderly shutdown. If it spawns child processes, it must manage and wait for them.
 
-Có thể quan sát cây tiến trình trong container bằng:
+You can inspect the process tree inside a container using:
 
 ~~~sh
 docker exec my-container ps -o pid,ppid,stat,comm -e
 docker top my-container
 ~~~
 
-Các cột PID và PPID lần lượt cho biết PID và PID của tiến trình cha trong namespace mà lệnh đang quan sát. Cột STAT có ký tự Z nếu tiến trình đang ở trạng thái zombie. Khi thấy nhiều zombie có PPID là 1, cần kiểm tra tiến trình PID 1 có thu hồi tiến trình con hay không.
+The `PID` and `PPID` columns show each process's PID and parent PID in the observed namespace. The `STAT` column contains `Z` if a process is in the zombie state. When seeing many zombies with `PPID` equal to 1, check whether PID 1 is reaping child processes.
 
-Thử dừng container với khoảng chờ đủ dài và xem log:
+Test stopping a container with a generous timeout and check logs:
 
 ~~~sh
 docker stop -t 30 my-container
@@ -250,38 +250,38 @@ docker logs my-container
 docker inspect --format "{{.State.ExitCode}} {{.State.OOMKilled}}" my-container
 ~~~
 
-Mã thoát 143 thường tương ứng quy ước tiến trình kết thúc do SIGTERM (128 + 15); mã 137 thường tương ứng SIGKILL (128 + 9). Đây là quy ước phổ biến, không phải bằng chứng duy nhất về nguyên nhân. Mã 137 cũng có thể xuất hiện khi tiến trình bị hệ thống kết thúc do thiếu bộ nhớ. Hãy kiểm tra thêm trạng thái OOMKilled, log và sự kiện của runtime trước khi kết luận.
+Exit code 143 conventionally corresponds to a process exiting from `SIGTERM` (`128 + 15`); exit code 137 conventionally corresponds to `SIGKILL` (`128 + 9`). These are common conventions, not sole proof of cause. Exit code 137 can also occur when a process is killed by the system due to out-of-memory conditions. Check `OOMKilled`, logs, and runtime events before concluding.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Container chỉ dừng sau khi hết timeout | PID 1 bỏ qua SIGTERM mặc định hoặc không xử lý tín hiệu | Cài handler cho tín hiệu dừng và kiểm tra logic shutdown |
-| Ứng dụng không nhận SIGTERM | Shell đang làm PID 1 và không chuyển tiếp tín hiệu | Dùng exec form hoặc kết thúc script entrypoint bằng exec |
-| Worker vẫn chạy trong lúc ứng dụng dừng | PID 1 chỉ nhận tín hiệu nhưng không chuyển tiếp cho tiến trình con | Quản lý subprocess, gửi tín hiệu cho chúng và chờ kết thúc |
-| Số lượng zombie tăng dần | Tiến trình cha không gọi wait()/waitpid() | Sửa logic thu hồi hoặc dùng init nhỏ để nhận nuôi và thu hồi tiến trình mồ côi |
-| Dữ liệu chưa được flush khi container kết thúc | Ứng dụng bị SIGKILL trước khi cleanup hoàn tất | Rút ngắn shutdown, đặt timeout phù hợp và ghi dữ liệu an toàn trong quá trình hoạt động |
+| Container stops only after timeout | PID 1 ignores default `SIGTERM` or lacks a signal handler | Register a stop-signal handler and verify shutdown logic |
+| Application does not receive `SIGTERM` | A shell is PID 1 and does not forward signals | Use exec form or end entrypoint scripts with `exec` |
+| Workers keep running during app shutdown | PID 1 catches signal but does not propagate to children | Track subprocesses, signal them, and wait for exit |
+| Zombie count keeps rising | Parent does not call `wait()`/`waitpid()` | Fix reaping logic or use a minimal init to adopt and reap orphans |
+| Data not flushed on container exit | App gets `SIGKILL` before cleanup finishes | Shorten shutdown, set appropriate timeouts, and persist safely during normal operation |
 
-Khi điều tra, nên kiểm tra theo thứ tự: xác định tiến trình có PID 1; xác nhận runtime gửi tín hiệu nào; xem ứng dụng có handler tương ứng không; kiểm tra shell wrapper có dùng exec không; sau đó quan sát các tiến trình con và trạng thái zombie. Cách kiểm tra này giúp khoanh vùng vấn đề ở khâu nhận tín hiệu, chuyển tiếp tín hiệu hay thu hồi tiến trình.
+When investigating, check in order: identify which process is PID 1; confirm which signal the runtime sends; verify whether the application registers a handler; check whether shell wrappers use `exec`; then inspect child processes and zombie states. This narrows the issue down to signal reception, signal forwarding, or process reaping.
 
-## 8. Những điểm cần nhớ
+## 8. Key Takeaways
 
-- PID 1 trong container thuộc PID namespace của container; PID trên host có thể khác.
-- PID 1 có vai trò init của namespace và cần xử lý tín hiệu dừng cũng như thu hồi tiến trình con.
-- Tiến trình mồ côi vẫn đang chạy và cần được nhận nuôi; zombie đã kết thúc nhưng chưa được cha thu hồi bằng wait()/waitpid().
-- Runtime thường gửi tín hiệu dừng đến tiến trình chính. Tín hiệu không tự động lan đến mọi tiến trình hậu duệ.
-- Exec form giúp ứng dụng trở thành tiến trình chính và nhận tín hiệu trực tiếp.
-- SIGTERM cho phép shutdown có trật tự; SIGKILL buộc kết thúc và không chạy cleanup handler.
-- Init nhỏ hữu ích khi cần chuyển tiếp tín hiệu và thu hồi tiến trình mồ côi, nhưng ứng dụng vẫn phải tự dọn dẹp tài nguyên của nó.
+- PID 1 inside a container belongs to the container's PID namespace; its PID on the host may differ.
+- PID 1 acts as the namespace's init and must handle stop signals as well as reap child processes.
+- An orphaned process is still running and needs adoption; a zombie has exited but has not yet been reaped by its parent via `wait()`/`waitpid()`.
+- Runtimes normally send stop signals to the main process. Signals do not automatically propagate to all descendants.
+- Exec form makes the application the main process so it receives signals directly.
+- `SIGTERM` allows orderly shutdown; `SIGKILL` forces termination without running cleanup handlers.
+- A minimal init helps forward signals and reap orphans, yet applications must still clean up their own resources.
 
-## 9. Tự kiểm tra cách hiểu
+## 9. Self-Check
 
-Hãy thử giải thích các tình huống sau:
+Try explaining these scenarios:
 
-1. Một ứng dụng chạy làm PID 1 không cài handler SIGTERM. Vì sao docker stop có thể chờ đến timeout rồi mới kết thúc container?
-2. Một tiến trình cha kết thúc trong khi worker của nó vẫn chạy. Worker đó trở thành loại tiến trình nào, và ai có thể nhận nuôi nó?
-3. Một tiến trình con đã thoát nhưng vẫn xuất hiện với trạng thái Z. Lời gọi hệ thống nào giúp thu hồi nó?
-4. Vì sao ENTRYPOINT ["python", "-m", "myapp"] thường xử lý tín hiệu rõ ràng hơn ENTRYPOINT python -m myapp?
-5. Nếu container thường xuyên thoát với mã 137, cần kiểm tra thêm thông tin nào trước khi kết luận ứng dụng bị timeout khi shutdown?
+1. An application running as PID 1 does not register a `SIGTERM` handler. Why might `docker stop` wait until the timeout expires before terminating the container?
+2. A parent process exits while its worker is still running. What kind of process does that worker become, and who can adopt it?
+3. A child process has exited yet still appears in state `Z`. Which system calls reap it?
+4. Why does `ENTRYPOINT ["python", "-m", "myapp"]` usually handle signals more cleanly than `ENTRYPOINT python -m myapp`?
+5. If a container repeatedly exits with code 137, what additional information should you check before concluding the app timed out during shutdown?
 
-Một hệ thống container ổn định cần có đường đi rõ ràng từ tín hiệu dừng của runtime đến handler của ứng dụng, từ handler đến các tiến trình con, rồi đến thao tác wait() thu hồi trạng thái. Khi mỗi bước có chủ thể chịu trách nhiệm, container có thể dừng nhanh, giải phóng tài nguyên và tránh để lại tiến trình zombie.
+A reliable container system requires a clear path from the runtime's stop signal to the application's handler, from that handler to child processes, and finally to `wait()` reaping exit statuses. When each step has clear ownership, containers stop quickly, free resources, and avoid leaving zombie processes behind.

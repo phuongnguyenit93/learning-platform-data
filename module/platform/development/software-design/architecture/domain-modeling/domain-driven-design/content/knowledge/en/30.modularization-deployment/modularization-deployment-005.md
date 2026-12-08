@@ -1,132 +1,132 @@
-# Chi phí vận hành và phối hợp khi tách triển khai
+# Operational and Coordination Costs When Splitting Deployment
 
-Một hệ thống bán hàng ban đầu có thể được tổ chức thành các module Sales, Inventory, Payment và Fulfillment trong cùng một ứng dụng. Khi cần mở rộng, đội phát triển cân nhắc tách mỗi module thành một service và triển khai độc lập. Cách làm này có thể giúp từng năng lực nghiệp vụ mở rộng, phát hành và được sở hữu độc lập. Nhưng ngay khi các module chạy ở những tiến trình khác nhau, một lời gọi nội bộ trở thành giao tiếp qua mạng; một transaction cục bộ có thể trở thành quy trình nhiều bước; việc debug một request cần theo dõi qua nhiều service; và một thay đổi contract có thể cần phối hợp nhiều nhóm.
+A sales system can initially be organized into Sales, Inventory, Payment, and Fulfillment modules inside a single application. When scaling is needed, the development team considers extracting each module into a separate service and deploying them independently. This approach can allow each business capability to scale, release, and be owned independently. Yet as soon as modules run in separate processes, an in-process call becomes network communication; a local transaction can become a multi-step workflow; debugging a request requires tracing across multiple services; and a contract change may require coordinating multiple teams.
 
-**Tách triển khai làm tăng quyền tự chủ ở một số ranh giới, đồng thời tạo thêm chi phí vận hành và phối hợp.** Vì vậy, quyết định tách service phải dựa trên lợi ích có thể đo được như tốc độ phát hành, khả năng mở rộng độc lập, cô lập lỗi, quyền sở hữu dữ liệu và sự phù hợp với cấu trúc team. Chỉ chia code thành nhiều repository hoặc container không tự động tạo ra các service độc lập.
+**Splitting deployment increases autonomy at certain boundaries while introducing operational and coordination costs.** Therefore, the decision to extract a service must be grounded in measurable benefits such as release velocity, independent scalability, fault isolation, data ownership, and alignment with team structure. Merely splitting code into multiple repositories or containers does not automatically produce independent services.
 
-Trong Domain-Driven Design (DDD), Bounded Context giúp xác định ranh giới mô hình và ngôn ngữ nghiệp vụ; modularization biến ranh giới đó thành module có API và quyền sở hữu rõ; deployment topology quyết định module nào chạy cùng tiến trình, module nào được triển khai riêng. Ba quyết định này liên quan nhưng không đồng nhất. Một Bounded Context có thể bắt đầu trong modular monolith và chỉ tách triển khai khi có lý do đủ mạnh.
+In Domain-Driven Design (DDD), Bounded Contexts define model and business language boundaries; modularization turns those boundaries into modules with clear APIs and ownership; deployment topology decides which modules run in the same process and which are deployed separately. These three decisions are related but not identical. A Bounded Context can start inside a modular monolith and only split deployment when a sufficiently strong reason arises.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt module boundary, Bounded Context, process boundary và deployment boundary.
-- Giải thích các chi phí phát sinh khi chuyển từ modular monolith sang distributed services.
-- Đánh giá lợi ích của triển khai độc lập so với chi phí hạ tầng, quan sát, bảo mật và hỗ trợ vận hành.
-- Nhận diện network latency, partial failure, distributed transaction và eventual consistency.
-- Thiết kế data ownership và contract để các service có thể tiến hóa độc lập.
-- Ước lượng chi phí phối hợp giữa các team và ảnh hưởng của team topology.
-- Xác định tín hiệu cho thấy một module nên được tách thành service.
-- Lập lộ trình tách service từng bước và kiểm tra readiness trước production.
+- Distinguish module boundaries, Bounded Contexts, process boundaries, and deployment boundaries.
+- Explain the costs incurred when moving from a modular monolith to distributed services.
+- Weigh the benefits of independent deployment against infrastructure, observability, security, and operational support costs.
+- Recognize network latency, partial failures, distributed transactions, and eventual consistency.
+- Design data ownership and contracts so services can evolve independently.
+- Estimate cross-team coordination costs and the impact of team topology.
+- Identify signals indicating a module should be extracted into a service.
+- Plan a step-by-step service extraction roadmap and verify production readiness.
 
-## 1. Phân biệt module, Bounded Context và service triển khai
+## 1. Distinguishing modules, Bounded Contexts, and deployable services
 
-Các khái niệm này thường bị dùng thay thế cho nhau, nhưng chúng mô tả những ranh giới khác nhau.
+These concepts are often used interchangeably, yet they describe different boundaries.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Module | Mã nguồn và trách nhiệm nào được nhóm lại? | Package hoặc Gradle module Sales |
-| Bounded Context | Mô hình và ngôn ngữ nghiệp vụ nào có hiệu lực trong ranh giới này? | Sales quản lý Order; Inventory quản lý Stock |
-| Process boundary | Thành phần nào chạy trong cùng tiến trình? | Một JVM chạy Sales và Inventory |
-| Deployment boundary | Thành phần nào được build, phát hành, cấu hình và rollback độc lập? | sales-service và inventory-service |
-| Team ownership boundary | Nhóm nào chịu trách nhiệm thiết kế, phát hành và vận hành? | Sales team, Inventory team |
+| Module | Which source code and responsibilities are grouped together? | Sales package or Gradle module |
+| Bounded Context | Which model and business language apply within this boundary? | Sales manages Order; Inventory manages Stock |
+| Process boundary | Which components run in the same process? | One JVM running Sales and Inventory |
+| Deployment boundary | Which components are built, released, configured, and rolled back independently? | sales-service and inventory-service |
+| Team ownership boundary | Which team is responsible for design, releases, and operations? | Sales team, Inventory team |
 
-Một modular monolith có thể có nhiều Bounded Context và module nội bộ, nhưng tất cả vẫn được build và triển khai như một ứng dụng. Một microservice thường là một đơn vị triển khai độc lập, có dữ liệu và trách nhiệm vận hành riêng. Tuy nhiên, một service không tự động tương ứng chính xác với một Bounded Context; đôi khi một service phục vụ nhiều module nhỏ, hoặc một Bounded Context lớn cần nhiều process vì lý do kỹ thuật.
+A modular monolith can have multiple Bounded Contexts and internal modules, yet everything is still built and deployed as a single application. A microservice is typically an independent deployment unit with its own data and operational responsibilities. However, a service does not automatically map one-to-one with a Bounded Context; sometimes one service hosts several small modules, or a large Bounded Context requires multiple processes for technical reasons.
 
-### Vì sao nên tách ranh giới theo từng bước?
+### Why split boundaries step by step?
 
-Nếu code chưa có module boundary rõ, việc tách process sẽ mang nguyên trạng dependency rối sang mạng. Khi đó, thay vì gọi một class nội bộ, service A gọi service B qua HTTP nhưng vẫn phải biết nhiều chi tiết nội bộ của B. Hệ thống có thêm network, deployment và failure mode mà chưa có quyền tự chủ thực sự.
+If the code lacks clear module boundaries, splitting processes transfers the tangled dependencies directly onto the network. Instead of calling an internal class, service A calls service B over HTTP while still needing to know many of B's internal details. The system takes on networking, deployment, and failure modes without gaining real autonomy.
 
-Một lộ trình thường hợp lý:
+A usually sensible path:
 
 ~~~text
-Monolith khó phân chia
+Hard-to-divide monolith
         |
         v
 Modular Monolith
-  - module ownership rõ
-  - public API nội bộ
-  - data access có chủ
+  - clear module ownership
+  - internal public API
+  - owned data access
         |
         v
-Service Boundary được kiểm chứng
-  - contract ổn định
+Validated Service Boundary
+  - stable contract
   - data ownership
   - failure behavior
         |
         v
 Independent Deployment
-  - pipeline riêng
+  - dedicated pipeline
   - observability
-  - on-call và vận hành
+  - on-call and operations
 ~~~
 
-Modular monolith là một lựa chọn kiến trúc có chủ đích, không phải giai đoạn tạm bợ bắt buộc phải loại bỏ. Nó có thể đáp ứng lâu dài nếu nhu cầu mở rộng và phát hành không đòi hỏi tách process.
+A modular monolith is an intentional architectural choice, not a temporary phase that must be eliminated. It can serve long-term if scaling and release needs do not require splitting processes.
 
-## 2. Tách triển khai đem lại lợi ích gì?
+## 2. What benefits does splitting deployment bring?
 
-Tách service có thể tạo ra các lợi ích sau, nhưng mỗi lợi ích cần gắn với một vấn đề thực tế.
+Extracting services can deliver the following benefits, though each benefit must connect to a real problem.
 
-### Mở rộng độc lập
+### Independent scaling
 
-Nếu Inventory nhận tải lớn vào mùa khuyến mại còn Reporting ít tải, có thể cấp thêm tài nguyên cho Inventory mà không phải scale toàn bộ ứng dụng. Lợi ích rõ nhất khi workload, tài nguyên hoặc profile hiệu năng của các năng lực khác nhau đáng kể.
+If Inventory receives heavy load during promotional campaigns while Reporting has light load, additional resources can be allocated to Inventory without scaling the entire application. The benefit is clearest when workloads, resources, or performance profiles differ significantly across capabilities.
 
-### Phát hành độc lập
+### Independent releases
 
-Một thay đổi trong Payment có thể được build, kiểm thử và phát hành mà không phải triển khai lại Sales nếu contract tương thích. Điều này hữu ích khi các năng lực có nhịp phát hành khác nhau và team đủ khả năng sở hữu pipeline riêng.
+A change in Payment can be built, tested, and released without redeploying Sales as long as contracts remain compatible. This helps when capabilities have different release cadences and teams are capable of owning separate pipelines.
 
-### Cô lập lỗi và giới hạn tài nguyên
+### Fault isolation and resource limits
 
-Process boundary giúp đặt giới hạn CPU, memory, thread pool và restart policy riêng. Một memory leak trong Reporting không nhất thiết làm sập toàn bộ Sales nếu hệ thống được thiết kế để xử lý phụ thuộc bị lỗi.
+Process boundaries allow separate CPU, memory, thread pool, and restart policies. A memory leak in Reporting does not necessarily crash all of Sales if the system is designed to handle failing dependencies.
 
-Tuy nhiên, cô lập process không tự tạo ra resilience. Nếu Sales đồng bộ gọi Reporting trong mọi request, Reporting ngừng hoạt động vẫn có thể làm Sales thất bại.
+However, process isolation does not automatically create resilience. If Sales calls Reporting synchronously on every request, Reporting going down can still cause Sales to fail.
 
-### Quyền sở hữu dữ liệu và công nghệ
+### Data ownership and technology choices
 
-Service có thể sở hữu schema, database và lựa chọn công nghệ phù hợp với workload của mình. Ví dụ, Transaction History có thể dùng storage tối ưu đọc lịch sử, trong khi Inventory dùng relational database với transaction và locking.
+A service can own its schema, database, and technology choices suited to its workload. For example, Transaction History can use storage optimized for reading history, while Inventory uses a relational database with transactions and locking.
 
-Lợi ích này chỉ xuất hiện khi quyền sở hữu thực sự rõ. Nếu nhiều service vẫn ghi trực tiếp vào cùng database, deployment độc lập chỉ là hình thức.
+This benefit only materializes when ownership is genuinely clear. If multiple services still write directly to the same database, independent deployment is in name only.
 
-### Phù hợp với cấu trúc team
+### Alignment with team structure
 
-Một team có thể sở hữu một năng lực nghiệp vụ từ thiết kế đến vận hành, giảm việc chờ team khác sửa code hoặc phát hành. Nhưng nếu tổ chức có quá nhiều service nhỏ so với số team, chi phí phối hợp có thể tăng thay vì giảm.
+One team can own a business capability from design through operations, reducing waits on other teams to edit code or release. Yet if the organization has too many small services relative to the number of teams, coordination costs may increase rather than decrease.
 
-## 3. Chi phí ẩn của mỗi deployment boundary
+## 3. Hidden costs of each deployment boundary
 
-Một service độc lập cần nhiều thứ hơn một project build được. Nó cần cấu hình runtime, triển khai, mạng, bảo mật, quan sát, backup, cảnh báo, tài liệu vận hành và người chịu trách nhiệm khi xảy ra sự cố.
+An independent service needs far more than a buildable project. It needs runtime configuration, deployment, networking, security, observability, backups, alerting, operational documentation, and people accountable when incidents happen.
 
-| Nhóm chi phí | Khi chạy cùng tiến trình | Khi tách triển khai |
+| Cost category | Running in the same process | Splitting deployment |
 |---|---|---|
-| Giao tiếp | Method call hoặc in-process messaging | HTTP/gRPC/message broker, serialization và network |
-| Dữ liệu | Có thể cùng transaction resource | Database ownership, replication và consistency |
-| Deployment | Một pipeline và một release unit | Pipeline, artifact, config và rollback riêng |
-| Observability | Log/trace trong một process | Correlation và tracing xuyên service |
-| Security | Boundary trong ứng dụng | Service identity, token, TLS, secret và policy mạng |
-| Reliability | Một số lỗi cùng process | Timeout, retry, circuit breaker, partial failure |
-| Testing | Test trong một runtime | Contract, integration và distributed test |
-| On-call | Một ứng dụng và nhóm hỗ trợ | Nhiều SLO, dashboard, alert và runbook |
-| Phối hợp team | Có thể sửa cùng codebase | Contract, lịch phát hành và ownership liên nhóm |
-| Hạ tầng | Ít runtime unit hơn | Container, orchestration, network và telemetry tăng |
+| Communication | Method calls or in-process messaging | HTTP/gRPC/message broker, serialization, and network |
+| Data | Can share transactional resource | Database ownership, replication, and consistency |
+| Deployment | Single pipeline and single release unit | Dedicated pipelines, artifacts, configs, and rollbacks |
+| Observability | Logs/traces in a single process | Cross-service correlation and distributed tracing |
+| Security | In-application boundaries | Service identity, tokens, TLS, secrets, and network policies |
+| Reliability | Some failures within the same process | Timeouts, retries, circuit breakers, partial failures |
+| Testing | Testing in a single runtime | Contract, integration, and distributed testing |
+| On-call | One application and support group | Multiple SLOs, dashboards, alerts, and runbooks |
+| Team coordination | Can edit the same codebase | Contracts, release schedules, and cross-team ownership |
+| Infrastructure | Fewer runtime units | Increased containers, orchestration, networking, and telemetry |
 
-Chi phí không chỉ là tiền cloud. Nó còn gồm thời gian kỹ sư, thời gian điều tra incident, số cuộc phối hợp, độ trễ phát hành và rủi ro khi thay đổi contract.
+Cost is not only cloud billing. It also includes engineering time, incident investigation time, coordination meetings, release delays, and the risk of contract changes.
 
-### Một service nhỏ vẫn có chi phí nền
+### Even a small service carries baseline overhead
 
-Service chỉ có một endpoint và rất ít traffic vẫn cần:
+A service with a single endpoint and very low traffic still requires:
 
-- Build và dependency management.
-- Image/container và runtime configuration.
+- Build and dependency management.
+- Image/container and runtime configuration.
 - Health/readiness checks.
-- Authentication và authorization.
+- Authentication and authorization.
 - Logging, metrics, tracing.
-- Deployment, rollback và secret rotation.
-- Backup/restore nếu có dữ liệu.
-- Alert, dashboard và runbook.
-- Owner chịu trách nhiệm.
+- Deployment, rollback, and secret rotation.
+- Backup/restore if it holds data.
+- Alerts, dashboards, and runbooks.
+- An accountable owner.
 
-Nếu chi phí nền lớn hơn lợi ích độc lập, module nên tiếp tục chạy trong modular monolith.
+If the baseline overhead outweighs the independence benefits, the module should continue running inside the modular monolith.
 
-## 4. Network call thay thế method call
+## 4. Network calls replace method calls
 
-Trong cùng JVM, một method call thường có latency nhỏ, truyền object trực tiếp và có thể chia sẻ transaction/context. Khi tách service, giao tiếp cần serialize request, đi qua network, được xác thực, xử lý ở process khác rồi serialize response.
+Inside the same JVM, a method call typically has tiny latency, passes objects directly, and can share a transaction/context. When services are split, communication must serialize requests, traverse the network, authenticate, execute in another process, and serialize responses.
 
 ~~~text
 In-process:
@@ -143,11 +143,11 @@ Distributed:
       -> response over network
 ~~~
 
-Một network call có thể thất bại vì DNS, connection timeout, TLS, load balancer, process restart, network partition hoặc service quá tải. Caller không thể giả định rằng request đã gửi thì callee chắc chắn nhận, hoặc timeout nghĩa là callee chưa thực hiện.
+A network call can fail due to DNS, connection timeout, TLS, load balancers, process restarts, network partitions, or service overload. The caller cannot assume that sending a request means the callee definitely received it, or that a timeout means the callee did not execute it.
 
-### Latency cộng dồn
+### Cumulative latency
 
-Giả sử một request đồng bộ gọi lần lượt Sales, Inventory, Pricing và Payment. Thời gian tổng có thể gần bằng tổng latency của từng bước, cộng serialization, network và queueing.
+Suppose a synchronous request calls Sales, Inventory, Pricing, and Payment in sequence. Total time can approach the sum of each step's latency, plus serialization, networking, and queueing.
 
 ~~~text
 Client
@@ -167,51 +167,51 @@ Payment (120 ms)
 Approximate critical path = 220 ms + network/queue overhead
 ~~~
 
-Nếu các call chạy tuần tự, một dependency chậm có thể kéo dài toàn bộ request. Nếu chạy song song, latency có thể giảm nhưng việc timeout, hủy tác vụ và xử lý partial result phức tạp hơn.
+If calls run sequentially, one slow dependency prolongs the entire request. If run in parallel, latency may decrease, though timeouts, cancellation, and partial results become more complex to handle.
 
-Không nên đặt một chuỗi dài synchronous calls trong đường request quan trọng nếu nghiệp vụ có thể chuyển thành workflow bất đồng bộ.
+Avoid placing a long chain of synchronous calls on the critical request path if the business can move to an asynchronous workflow.
 
 ### Tail latency
 
-Latency trung bình có thể trông tốt nhưng một tỷ lệ nhỏ request rất chậm. Khi một request phụ thuộc nhiều service, xác suất gặp một dependency ở tail latency tăng lên. Hãy đo percentile như p50, p95 và p99 cho từng hop và cho toàn hành trình, không chỉ nhìn average.
+Average latency may look fine while a small fraction of requests are very slow. When a request depends on multiple services, the probability of hitting tail latency on at least one dependency rises. Measure percentiles such as p50, p95, and p99 per hop and end-to-end, rather than looking only at averages.
 
-## 5. Partial failure và timeout
+## 5. Partial failures and timeouts
 
-Trong distributed system, một phần hệ thống có thể hoạt động trong khi phần khác gặp lỗi. Đây là partial failure.
+In a distributed system, part of the system can function normally while another part encounters errors. This is a partial failure.
 
-Ví dụ:
+Examples:
 
-- Sales ghi Order thành công nhưng Inventory không phản hồi.
-- Payment provider đã capture tiền nhưng response bị mất.
-- Broker nhận message nhưng publisher không nhận được xác nhận.
-- Service đã deploy phiên bản mới nhưng một số instance cũ vẫn đang chạy.
+- Sales writes the Order successfully, but Inventory does not respond.
+- The Payment provider captures funds, but the response is lost.
+- The broker receives the message, but the publisher never gets an acknowledgment.
+- A new service version is deployed, yet some old instances are still running.
 
-Timeout chỉ cho biết caller không nhận response trong thời hạn. Nó không chứng minh thao tác ở phía server chưa xảy ra.
+A timeout only tells the caller it did not receive a response within the deadline. It does not prove the server-side operation did not occur.
 
-### Đặt timeout cho mọi network dependency
+### Set timeouts for every network dependency
 
-Không nên để request chờ vô hạn. Cần timeout kết nối, timeout đọc và deadline tổng cho use case. Timeout của các hop nên phù hợp với deadline của caller; nếu caller chỉ còn 500 ms thì không nên gửi một request downstream có timeout 5 giây.
+Never let requests wait indefinitely. Set connection timeouts, read timeouts, and an overall deadline for the use case. Downstream hop timeouts should fit the caller's remaining deadline; if the caller only has 500 ms left, do not send a downstream request with a 5-second timeout.
 
-### Retry có điều kiện
+### Conditional retries
 
-Retry có thể giúp với lỗi tạm thời, nhưng retry không an toàn có thể tạo tác dụng phụ lặp:
+Retries can help with transient errors, yet unsafe retries can cause duplicate side effects:
 
-- Charge thẻ hai lần.
-- Tạo hai Order.
-- Giữ hàng hai lần.
-- Gửi hai email.
+- Charging a card twice.
+- Creating two Orders.
+- Reserving stock twice.
+- Sending two emails.
 
-Retry cần idempotency key, giới hạn số lần, exponential backoff, jitter và phân loại lỗi. Với unknown outcome, cần tra cứu trạng thái hoặc dùng cùng idempotency key thay vì tạo command mới.
+Retries require idempotency keys, retry limits, exponential backoff, jitter, and error classification. For unknown outcomes, query status or reuse the same idempotency key instead of issuing a brand-new command.
 
-### Circuit breaker và bulkhead
+### Circuit breakers and bulkheads
 
-Circuit breaker tạm ngừng gọi dependency đang thất bại liên tục, giúp tránh làm cạn thread/connection pool. Bulkhead giới hạn tài nguyên dành cho từng dependency để một service chậm không chiếm hết tài nguyên của caller.
+A circuit breaker temporarily stops calling a dependency that fails repeatedly, preventing thread/connection pool exhaustion. A bulkhead limits resources dedicated to each dependency so one slow service does not consume all of the caller's resources.
 
-Đây là cơ chế bảo vệ kỹ thuật; chúng không thay thế quyết định nghiệp vụ về việc có thể tiếp tục ở trạng thái Pending hay phải từ chối.
+These are technical protective mechanisms; they do not replace business decisions about whether to proceed in a Pending state or reject the operation.
 
-## 6. Distributed transaction và ranh giới nhất quán
+## 6. Distributed transactions and consistency boundaries
 
-Trong modular monolith, một transaction database có thể cập nhật Order và Reservation nếu chúng cùng transactional resource. Khi tách Sales và Inventory thành hai service có database riêng, không còn một transaction cục bộ bao trùm cả hai.
+In a modular monolith, a database transaction can update Order and Reservation if they share a transactional resource. When Sales and Inventory are split into two services with separate databases, there is no longer a single local transaction spanning both.
 
 ~~~text
 One database transaction:
@@ -229,109 +229,109 @@ Two independent services:
   StockReserved / StockUnavailable
 ~~~
 
-Nếu Sales commit Order rồi Inventory không giữ được hàng, hệ thống phải xử lý trạng thái trung gian. Có thể giữ Order ở PendingInventory, phát lệnh reserve, chờ kết quả rồi chuyển sang Accepted hoặc Rejected.
+If Sales commits an Order and Inventory then fails to reserve stock, the system must handle the intermediate state. Sales can keep the Order in PendingInventory, issue the reserve command, wait for the outcome, and transition to Accepted or Rejected.
 
-### Saga và compensation
+### Sagas and compensation
 
-Saga mô hình hóa quy trình nhiều bước, mỗi bước commit trong transaction cục bộ của service sở hữu. Khi một bước thất bại, workflow có thể thực hiện compensation cho các bước đã thành công.
+A Saga models a multi-step workflow where each step commits inside the owning service's local transaction. When a step fails, the workflow can perform compensation for steps that already succeeded.
 
-Ví dụ:
+Example:
 
-1. Sales tạo Order ở trạng thái Pending.
-2. Inventory giữ hàng.
-3. Payment authorize thanh toán.
-4. Sales chuyển Order sang Confirmed.
-5. Nếu Payment thất bại, Inventory giải phóng reservation và Sales hủy Order theo policy.
+1. Sales creates an Order in Pending state.
+2. Inventory reserves stock.
+3. Payment authorizes payment.
+4. Sales transitions the Order to Confirmed.
+5. If Payment fails, Inventory releases the reservation and Sales cancels the Order per policy.
 
-Compensation là một hành động nghiệp vụ mới, ví dụ StockReservationReleased hoặc PaymentVoided. Nó không phải rollback vật lý một transaction đã commit từ service khác.
+Compensation is a new business action, such as StockReservationReleased or PaymentVoided. It is not a physical rollback of a transaction already committed in another service.
 
 ### Eventual consistency
 
-Sau khi một service phát event, read model hoặc service khác có thể cập nhật trễ. UI có thể tạm thời hiển thị trạng thái cũ. Thiết kế phải quyết định:
+After a service emits an event, read models or other services may update with delay. The UI may temporarily show stale state. The design must decide:
 
-- Trạng thái trung gian nào được phép xuất hiện?
-- Caller được thông báo đã nhận yêu cầu hay đã hoàn tất?
-- Người dùng có thể retry hoặc hủy không?
-- Bao lâu thì workflow được coi là quá hạn?
-- Ai xử lý message thất bại hoặc quy trình bị kẹt?
+- Which intermediate states are allowed to appear?
+- Is the caller told the request was received or completed?
+- Can the user retry or cancel?
+- After how long is a workflow considered overdue?
+- Who handles failed messages or stuck workflows?
 
-Không nên hứa với người dùng rằng đơn đã xác nhận nếu mới chỉ lưu yêu cầu đặt hàng.
+Do not promise the user an order is confirmed if only the placement request has been saved.
 
-## 7. Data ownership khi tách service
+## 7. Data ownership when splitting services
 
-Một service cần sở hữu dữ liệu mà nó chịu trách nhiệm bảo vệ. Ví dụ:
+A service must own the data it is responsible for protecting. Example:
 
-| Context/service | Dữ liệu sở hữu | Quy tắc sở hữu |
+| Context/service | Owned data | Ownership rules |
 |---|---|---|
-| Sales | Order, OrderLine, trạng thái chấp nhận đơn | Khi nào Order được tạo, sửa, xác nhận hoặc hủy |
-| Inventory | Stock, Reservation | Số lượng khả dụng và quy tắc giữ/giải phóng hàng |
-| Payment | PaymentAttempt, Authorization, Capture | Trạng thái thanh toán và đối soát provider |
-| Fulfillment | Shipment, Pick/Pack, Delivery | Quy trình chuẩn bị và giao hàng |
+| Sales | Order, OrderLine, order acceptance status | When an Order is created, edited, confirmed, or canceled |
+| Inventory | Stock, Reservation | Available quantity and rules for reserving/releasing stock |
+| Payment | PaymentAttempt, Authorization, Capture | Payment status and provider reconciliation |
+| Fulfillment | Shipment, Pick/Pack, Delivery | Preparation and delivery workflow |
 
-Các service khác không nên ghi trực tiếp vào bảng nội bộ của owner. Nếu Sales cần biết Reservation đã thành công, nó gọi contract của Inventory hoặc nhận event StockReserved.
+Other services should not write directly to the owner's internal tables. If Sales needs to know whether a Reservation succeeded, it calls Inventory's contract or receives a StockReserved event.
 
-### Database per service là một nguyên tắc ownership
+### Database per service is an ownership principle
 
-Database per service không nhất thiết có nghĩa mỗi service phải có một máy database riêng. Nhiều service có thể dùng chung một database cluster hoặc instance vật lý, nhưng schema/credential/quyền ghi cần bảo vệ ownership. Mục tiêu là không để service khác phụ thuộc vào cấu trúc lưu trữ nội bộ.
+Database per service does not necessarily mean each service must have its own physical database machine. Multiple services can share a database cluster or physical instance, provided schemas/credentials/write permissions enforce ownership. The goal is preventing other services from depending on internal storage structures.
 
-### Không dùng shared database để né contract
+### Do not use a shared database to bypass contracts
 
-Nếu Reporting đọc trực tiếp mọi bảng, schema migration của Sales có thể làm Reporting hỏng. Hãy cung cấp read model, event stream hoặc data pipeline có contract rõ. Với báo cáo phân tích, có thể xây data warehouse/lakehouse được quản lý riêng thay vì biến database giao dịch thành API công khai.
+If Reporting reads all tables directly, Sales's schema migrations can break Reporting. Provide read models, event streams, or data pipelines with explicit contracts. For analytical reporting, build a separately managed data warehouse/lakehouse instead of turning the transactional database into a public API.
 
-### Dữ liệu trùng lặp có thể là lựa chọn hợp lý
+### Duplicated data can be a sensible choice
 
-Một service có thể lưu bản sao tên khách hàng hoặc địa chỉ giao hàng để phục vụ nghiệp vụ của mình. Điều đó tạo duplication nhưng giảm coupling runtime. Cần xác định bản sao là snapshot tại thời điểm nào, nguồn sự thật ở đâu và khi dữ liệu thay đổi có cần đồng bộ hay không.
+A service can store a copy of customer name or shipping address to serve its business logic. That introduces duplication while reducing runtime coupling. Clarify at what point in time the copy is a snapshot, where the source of truth lives, and whether changes need synchronization.
 
-Đừng đồng bộ mọi field chỉ vì có thể. Chỉ sao chép dữ liệu cần cho use case và định nghĩa semantics của snapshot.
+Do not sync every field just because you can. Copy only data needed for the use case and define snapshot semantics.
 
-## 8. API và event contract trở thành sản phẩm nội bộ
+## 8. API and event contracts become internal products
 
-Khi một module được triển khai độc lập, contract của nó là ranh giới giữa các team. Contract cần được thiết kế và quản lý như một sản phẩm:
+When a module is deployed independently, its contracts become boundaries between teams. Contracts should be designed and managed like products:
 
-- Có owner.
-- Có tài liệu và ví dụ.
-- Có schema/type rõ ràng.
-- Có semantics, error behavior và retry policy.
-- Có compatibility policy.
-- Có quy trình deprecation.
-- Có contract test hoặc consumer-driven test phù hợp.
+- Have an owner.
+- Have documentation and examples.
+- Have clear schemas/types.
+- Have semantics, error behavior, and retry policies.
+- Have a compatibility policy.
+- Have a deprecation process.
+- Have contract tests or consumer-driven tests as appropriate.
 
-### Contract không nên phơi bày domain object nội bộ
+### Contracts should not expose internal domain objects
 
-Không trả toàn bộ ORM entity hoặc Aggregate qua REST. Tạo request/response DTO hoặc Integration Event chỉ chứa thông tin consumer cần. Nếu consumer phụ thuộc vào object graph nội bộ, thay đổi persistence hoặc domain model sẽ làm contract vỡ.
+Do not return full ORM entities or Aggregates over REST. Create request/response DTOs or Integration Events containing only the information consumers need. If consumers depend on internal object graphs, persistence or domain model changes will break the contract.
 
 ### Versioning
 
-Thêm field tùy chọn thường có thể tương thích nếu consumer cũ bỏ qua được. Đổi ý nghĩa field, đổi đơn vị, xóa field hoặc thay enum có thể là breaking change.
+Adding optional fields is often compatible if old consumers ignore unknown fields. Changing field semantics, changing units, removing fields, or altering enums can be breaking changes.
 
-Một quy trình thay đổi contract:
+A contract change workflow:
 
-1. Xác định consumer đang dùng contract.
-2. Đánh giá tương thích với consumer cũ.
-3. Thêm field hoặc version mới nếu cần.
-4. Triển khai consumer hỗ trợ cả hai dạng.
-5. Triển khai producer theo thứ tự tương thích.
-6. Theo dõi usage và lỗi.
-7. Chỉ ngừng contract cũ khi đã xác nhận không còn consumer.
+1. Identify consumers using the contract.
+2. Assess compatibility with old consumers.
+3. Add fields or new versions if needed.
+4. Deploy consumers supporting both forms.
+5. Deploy producers in compatible order.
+6. Monitor usage and errors.
+7. Retire the old contract only after confirming no consumers remain.
 
-Trong môi trường rolling deployment, phiên bản cũ và mới có thể cùng chạy. Contract cần hỗ trợ giai đoạn chuyển tiếp này.
+In rolling deployments, old and new versions can run concurrently. Contracts must support this transition window.
 
-## 9. Chi phí của event-driven integration
+## 9. Costs of event-driven integration
 
-Event giúp producer không cần biết trực tiếp từng consumer, nhưng tạo thêm trách nhiệm:
+Events free producers from knowing every consumer directly, yet add responsibilities:
 
-- Message có thể được giao nhiều lần.
-- Consumer có thể xử lý chậm hoặc ngừng hoạt động.
-- Event có thể đến trễ hoặc sai thứ tự.
-- Schema có thể thay đổi.
-- Queue có thể tích tụ backlog.
-- Poison message có thể làm consumer kẹt.
-- Cần dead-letter queue và quy trình replay.
-- Cần correlation ID và tracing xuyên message.
+- Messages can be delivered multiple times.
+- Consumers can process slowly or go down.
+- Events can arrive late or out of order.
+- Schemas can evolve.
+- Queues can accumulate backlogs.
+- Poison messages can stall consumers.
+- Dead-letter queues and replay procedures are needed.
+- Correlation IDs and cross-message tracing are needed.
 
 ### Outbox
 
-Nếu service cập nhật database rồi publish event qua broker, có khoảng trống giữa hai thao tác. Database commit thành công nhưng publish thất bại có thể làm mất event. Transactional Outbox ghi thay đổi domain và outbox record trong cùng transaction; relay gửi message sau đó.
+If a service updates its database and then publishes an event to a broker, there is a gap between the two actions. A successful database commit followed by a failed publish can lose events. Transactional Outbox writes domain changes and the outbox record in the same transaction; a relay sends the message afterward.
 
 ~~~text
 Local transaction:
@@ -348,21 +348,21 @@ Outbox Relay
 Consumer (idempotent)
 ~~~
 
-Outbox không bảo đảm consumer xử lý đúng một lần. Relay có thể publish lại nếu crash sau khi broker nhận message nhưng trước khi ghi nhận đã gửi. Consumer vẫn cần idempotency/deduplication.
+Outbox does not guarantee exactly-once processing by consumers. The relay may republish if it crashes after the broker accepts the message but before recording delivery. Consumers still need idempotency/deduplication.
 
-### Theo dõi backlog và dead letter
+### Monitoring backlogs and dead letters
 
-Đừng chỉ giám sát broker còn sống hay không. Cần theo dõi message age, queue depth, retry count, dead-letter count và thời gian xử lý. Một queue có thể đang hoạt động nhưng backlog tăng liên tục khiến nghiệp vụ không hoàn tất đúng hạn.
+Do not only monitor whether the broker is alive. Monitor message age, queue depth, retry count, dead-letter count, and processing duration. A queue can be running while a growing backlog prevents business workflows from completing on time.
 
-## 10. Observability tăng theo số process
+## 10. Observability grows with the number of processes
 
-Trong một ứng dụng, log và stack trace thường nằm trong cùng process. Khi một request đi qua Sales, Inventory, Payment và Fulfillment, việc tìm nguyên nhân cần nối các dấu vết qua nhiều hệ thống.
+In a single application, logs and stack traces typically live in the same process. When a request traverses Sales, Inventory, Payment, and Fulfillment, root-cause investigation requires linking traces across multiple systems.
 
-Ba trụ cột thường dùng:
+Three commonly used pillars:
 
-- **Logs:** sự kiện có ngữ cảnh, error code, service, correlation/trace ID.
+- **Logs:** structured events with context, error codes, service, correlation/trace IDs.
 - **Metrics:** latency, throughput, error rate, saturation, queue backlog.
-- **Distributed traces:** các span thể hiện request đi qua những service nào và mất thời gian ở đâu.
+- **Distributed traces:** spans showing which services the request visited and where time was spent.
 
 ~~~text
 Client request
@@ -378,73 +378,73 @@ Sales span
                  +--> Provider HTTP span
 ~~~
 
-Không nên log toàn bộ payload nếu có thông tin cá nhân hoặc thanh toán. Hãy chuẩn hóa field, redaction và retention. Trace context cần được truyền qua HTTP và message headers nếu công cụ hỗ trợ.
+Avoid logging full payloads containing personal or payment information. Standardize fields, redaction, and retention. Propagate trace context across HTTP and message headers when tooling supports it.
 
-### Mỗi service cần dashboard và alert có ý nghĩa
+### Every service needs meaningful dashboards and alerts
 
-Ví dụ:
+Example:
 
-| Service | Metric quan trọng |
+| Service | Key metrics |
 |---|---|
-| Sales | Order acceptance latency, tỷ lệ Order Pending quá hạn |
-| Inventory | Reservation success rate, conflict, stock update latency |
-| Payment | Authorization/capture success, unknown outcome, reconciliation backlog |
-| Fulfillment | Shipment creation delay, pick/pack backlog, delivery exception |
+| Sales | Order acceptance latency, rate of overdue Pending Orders |
+| Inventory | Reservation success rate, conflicts, stock update latency |
+| Payment | Authorization/capture success, unknown outcomes, reconciliation backlog |
+| Fulfillment | Shipment creation delay, pick/pack backlog, delivery exceptions |
 
-Một alert tốt gắn với ảnh hưởng nghiệp vụ và có runbook. Cảnh báo CPU tăng nhưng không có tác động user có thể không cần đánh thức on-call.
+A good alert ties to business impact and has a runbook. A CPU spike with no user impact may not need to page on-call.
 
-## 11. Reliability và SLO
+## 11. Reliability and SLOs
 
-Khi có nhiều service, độ sẵn sàng của một hành trình nghiệp vụ phụ thuộc vào các dependency. Nếu tất cả service phải cùng sẵn sàng trong một request đồng bộ, availability của hành trình có thể thấp hơn từng service riêng.
+With multiple services, the availability of a business journey depends on its dependencies. If all services must be available simultaneously for a synchronous request, the journey's availability can be lower than each individual service's.
 
-Ví dụ minh họa: nếu ba dependency độc lập đều có availability 99,9% và request bắt buộc cả ba cùng thành công, availability lý thuyết của critical path xấp xỉ:
+Illustrative example: if three independent dependencies each have 99.9% availability and a request requires all three to succeed, theoretical critical-path availability is approximately:
 
 ~~~text
 0.999 × 0.999 × 0.999 ≈ 0.997
 ~~~
 
-Tức khoảng 99,7% trước khi tính lỗi của caller và các yếu tố khác. Giả định độc lập thường không hoàn toàn đúng trong thực tế, nhưng phép tính cho thấy thêm dependency bắt buộc có thể làm giảm độ tin cậy của hành trình.
+That is around 99.7% before factoring in caller failures and other variables. Independence assumptions rarely hold strictly in practice, yet the calculation shows how adding mandatory dependencies can reduce journey reliability.
 
-### Đặt SLI/SLO theo hành trình nghiệp vụ
+### Set SLIs/SLOs around business journeys
 
-Không chỉ đặt SLO cho từng service. Hãy xác định:
+Do not set SLOs only for individual services. Define:
 
-- Tỷ lệ khách tạo được Order hợp lệ.
-- Thời gian từ PlaceOrder đến Confirmed.
-- Tỷ lệ payment được xác định kết quả trong thời hạn.
-- Tỷ lệ reservation hoàn tất hoặc được giải phóng đúng hạn.
-- Số workflow ở trạng thái Pending quá SLA.
+- Percentage of customers able to place a valid Order.
+- Time from PlaceOrder to Confirmed.
+- Percentage of payments with a resolved outcome within deadline.
+- Percentage of reservations completed or released on time.
+- Number of workflows stuck in Pending beyond SLA.
 
-SLO cần phản ánh điều người dùng cần. Một service có uptime 99,99% nhưng mọi Order vẫn mắc kẹt do consumer backlog không phải kết quả tốt.
+SLOs should reflect what users need. A service with 99.99% uptime while all Orders remain stuck due to consumer backlog is not a good outcome.
 
-### Error budget và release
+### Error budgets and releases
 
-Nếu service liên tục vi phạm SLO, team cần dành thời gian cải thiện reliability trước khi tăng tốc phát hành tính năng. Error budget giúp thảo luận dựa trên dữ liệu thay vì chỉ tranh luận giữa tốc độ và ổn định.
+If a service repeatedly violates its SLO, the team needs to invest time in reliability before accelerating feature releases. Error budgets ground discussions in data instead of endless debate between speed and stability.
 
-## 12. Bảo mật và quản lý quyền truy cập
+## 12. Security and access management
 
-Trong monolith, một số lời gọi nội bộ có thể dựa vào trust trong process. Khi tách service, mỗi request qua mạng cần identity và policy rõ.
+In a monolith, some internal calls can rely on in-process trust. When splitting services, every network request needs explicit identity and policies.
 
-Các việc phát sinh:
+Additional tasks:
 
 - Service-to-service authentication.
-- TLS và certificate rotation.
+- TLS and certificate rotation.
 - Token audience/scope.
-- Authorization theo capability.
+- Capability-based authorization.
 - Secret management.
-- Network policy và ingress/egress control.
-- Audit log cho hành động nhạy cảm.
-- Quản lý quyền truy cập database riêng.
+- Network policies and ingress/egress controls.
+- Audit logs for sensitive actions.
+- Separate database access permissions.
 
-Không nên dùng một credential dùng chung cho mọi service. Nếu một service bị xâm nhập, quyền của nó nên bị giới hạn ở đúng dữ liệu và API cần thiết.
+Do not share one credential across all services. If one service is compromised, its permissions should be limited to the exact data and APIs it requires.
 
-### Trust boundary thay đổi
+### Trust boundaries shift
 
-Ngay cả trong cùng cluster, request từ service khác vẫn cần xác thực và kiểm tra quyền. Không nên coi network nội bộ là đáng tin tuyệt đối. Cần tránh để API quản trị hoặc endpoint debug mở ra ngoài phạm vi cho phép.
+Even inside the same cluster, requests from other services still require authentication and authorization checks. Do not treat internal networks as implicitly trustworthy. Ensure admin APIs or debug endpoints are never exposed outside permitted scopes.
 
-## 13. Deployment pipeline và release coordination
+## 13. Deployment pipelines and release coordination
 
-Triển khai độc lập có thể giảm phạm vi release, nhưng mỗi service cần pipeline riêng:
+Independent deployment can shrink release scope, yet each service needs its own pipeline:
 
 ~~~text
 Source
@@ -459,191 +459,191 @@ Source
   -> Monitor SLO
 ~~~
 
-Các chiến lược rollout:
+Rollout strategies:
 
-- Rolling deployment: thay instance dần.
-- Blue/green: chuyển traffic giữa hai môi trường.
-- Canary: gửi một phần traffic vào phiên bản mới trước khi mở rộng.
-- Feature flag: bật hành vi mới theo nhóm hoặc điều kiện.
+- Rolling deployment: replacing instances gradually.
+- Blue/green: switching traffic between two environments.
+- Canary: routing a slice of traffic to the new version before expanding.
+- Feature flags: enabling new behavior by cohort or condition.
 
-Mỗi cách có chi phí và yêu cầu hạ tầng khác nhau. Quan trọng là service phải hỗ trợ coexistence giữa phiên bản cũ và mới khi cần.
+Each approach has different costs and infrastructure requirements. Crucially, the service must support coexistence of old and new versions when needed.
 
-### Database migration phải tương thích với rolling deployment
+### Database migrations must be compatible with rolling deployments
 
-Nếu phiên bản cũ vẫn chạy trong lúc phiên bản mới đã deploy, migration phá vỡ schema có thể làm phiên bản cũ lỗi. Mẫu expand-and-contract thường gồm:
+If the old version is still running while the new version has deployed, breaking schema migrations can crash the old version. The expand-and-contract pattern typically includes:
 
-1. Expand: thêm cột/bảng mới theo cách code cũ vẫn chạy.
-2. Deploy code mới có thể đọc/ghi dạng cũ và mới.
-3. Backfill dữ liệu.
-4. Chuyển hoàn toàn sang cấu trúc mới.
-5. Contract: xóa field cũ sau khi mọi instance/consumer đã chuyển.
+1. Expand: add new columns/tables in a way old code can still run.
+2. Deploy new code capable of reading/writing old and new forms.
+3. Backfill data.
+4. Switch completely to the new structure.
+5. Contract: drop old fields after all instances/consumers have switched.
 
-Không nên gộp đổi schema phá vỡ tương thích và deploy code mới vào một bước không có đường rollback.
+Never combine a compatibility-breaking schema change and new code deployment into a single step without a rollback path.
 
-## 14. Rollback khó hơn khi có side effect
+## 14. Rollbacks are harder when side effects exist
 
-Trong monolith, rollback binary có thể tương đối đơn giản nếu database schema tương thích. Trong distributed system, một phiên bản có thể đã:
+In a monolith, rolling back a binary can be relatively straightforward if the database schema is compatible. In a distributed system, a version may have already:
 
-- Phát event mới mà consumer cũ không hiểu.
-- Ghi dữ liệu theo schema mới.
-- Gọi payment provider hoặc gửi email.
-- Kích hoạt workflow ở service khác.
+- Published a new event that old consumers do not understand.
+- Written data under a new schema.
+- Called a payment provider or sent emails.
+- Triggered workflows in other services.
 
-Rollback binary không thể thu hồi side effect đã xảy ra. Cần forward fix, compensation hoặc xử lý dữ liệu có kiểm soát.
+Rolling back a binary cannot undo side effects that already occurred. You need forward fixes, compensation, or controlled data repair.
 
-Thiết kế release nên ưu tiên backward/forward compatibility, feature flag và rollout từng bước. Với event schema, giữ consumer có thể đọc event cũ và mới trong giai đoạn chuyển tiếp.
+Release design should favor backward/forward compatibility, feature flags, and gradual rollouts. For event schemas, keep consumers able to read both old and new events during transition periods.
 
-## 15. Chi phí kiểm thử distributed system
+## 15. Testing costs in distributed systems
 
-Một modular monolith có thể test module bằng unit test và integration test trong một runtime. Khi tách service, phạm vi test mở rộng:
+A modular monolith can test modules with unit and integration tests inside one runtime. When splitting services, the testing scope expands:
 
-| Loại test | Mục tiêu |
+| Test type | Objective |
 |---|---|
-| Unit test | Domain rule và logic cục bộ |
-| Module test | Public API và module boundary |
-| Adapter integration test | Database, broker, HTTP adapter |
-| Contract test | Producer và consumer tương thích |
-| Component test | Service chạy cùng dependency giả lập/thật |
-| End-to-end test | Hành trình qua nhiều service |
-| Resilience test | Timeout, retry, dependency unavailable |
-| Migration test | Nâng schema khi phiên bản cũ/mới cùng tồn tại |
+| Unit test | Domain rules and local logic |
+| Module test | Public API and module boundaries |
+| Adapter integration test | Database, broker, HTTP adapters |
+| Contract test | Producer and consumer compatibility |
+| Component test | Service running against mocked/real dependencies |
+| End-to-end test | Journeys spanning multiple services |
+| Resilience test | Timeouts, retries, unavailable dependencies |
+| Migration test | Schema upgrades while old/new versions coexist |
 
-Không nên dùng end-to-end test để kiểm tra mọi nhánh. Chúng chậm, dễ flaky và khó xác định lỗi thuộc service nào. Hãy giữ phần lớn quy tắc trong unit test, kiểm tra adapter/contract ở boundary và chỉ dùng một số end-to-end test cho hành trình quan trọng.
+Do not rely on end-to-end tests to verify every branch. They are slow, prone to flakiness, and make it hard to tell which service failed. Keep most rules in unit tests, verify adapters/contracts at boundaries, and reserve a few end-to-end tests for critical journeys.
 
-### Contract test giảm rủi ro phối hợp
+### Contract tests reduce coordination risk
 
-Consumer-driven contract test ghi nhận cách consumer sử dụng API của provider. Provider chạy kiểm tra để xác nhận thay đổi vẫn đáp ứng contract. Điều này giúp phát hiện breaking change trước khi deploy production.
+Consumer-driven contract tests capture how consumers use a provider's API. The provider runs checks to verify changes still satisfy contracts. This catches breaking changes before production deployment.
 
-Với event, cần test schema và semantics, không chỉ JSON parse thành công. Hai field có cùng kiểu string vẫn có thể khác nghĩa nghiệp vụ.
+For events, test both schema and semantics, not just whether JSON parses successfully. Two fields with the same string type can still have different business meanings.
 
-## 16. Chi phí phối hợp giữa các team
+## 16. Coordination costs across teams
 
-Tách service thường đi kèm việc tách ownership. Nếu nhiều team cùng sửa một luồng, cần phối hợp:
+Extracting services often accompanies splitting ownership. If multiple teams modify the same flow, they must coordinate on:
 
-- Thiết kế và thay đổi API/event contract.
-- Lịch deploy và thứ tự rollout.
-- Quyền truy cập môi trường và dữ liệu.
-- Incident response xuyên service.
-- Thay đổi schema và backfill.
-- SLO và trách nhiệm xử lý backlog.
-- Version compatibility và deprecation.
+- Designing and changing API/event contracts.
+- Deployment schedules and rollout order.
+- Environment and data access permissions.
+- Cross-service incident response.
+- Schema changes and backfills.
+- SLOs and backlog handling responsibilities.
+- Version compatibility and deprecation.
 
-Nếu một thay đổi thường xuyên phải sửa đồng thời Sales, Inventory và Payment, có thể ranh giới chưa đúng hoặc workflow cần được thiết kế lại. Nếu một team sở hữu quá nhiều service, họ có thể mất thời gian vận hành hơn là phát triển năng lực nghiệp vụ.
+If a change frequently requires simultaneous edits to Sales, Inventory, and Payment, boundaries may be wrong or the workflow needs redesigning. If one team owns too many services, they may spend more time operating infrastructure than developing business capabilities.
 
 ### Team topology
 
-Một ranh giới service tốt thường có một team đủ năng lực sở hữu từ đầu đến cuối: code, pipeline, dashboard, alert và on-call. Platform team có thể cung cấp nền tảng chung như deployment templates, logging, secrets và observability để giảm việc mỗi team tự xây lại.
+A good service boundary typically has one capable team owning it end-to-end: code, pipeline, dashboards, alerts, and on-call. A platform team can provide shared foundations like deployment templates, logging, secrets, and observability so each team does not rebuild them from scratch.
 
-Platform team không nên trở thành bottleneck phải phê duyệt mọi thay đổi nhỏ. Nền tảng tốt tạo self-service với guardrail rõ.
+The platform team should not become a bottleneck that must approve every minor change. A good platform offers self-service with clear guardrails.
 
 ### Conway's Law
 
-Kiến trúc giao tiếp thường phản ánh cấu trúc giao tiếp của tổ chức. Nếu team bị chia theo technical layer như database, backend, frontend và operations, mỗi thay đổi nghiệp vụ có thể phải đi qua nhiều handoff. Team theo năng lực nghiệp vụ có thể giảm phối hợp, nhưng chỉ khi họ có quyền quyết định và khả năng vận hành thực tế.
+Communication architectures often mirror organizational communication structures. If teams are divided by technical layers such as database, backend, frontend, and operations, every business change may cross multiple handoffs. Capability-aligned or value-stream teams can reduce coordination, provided they have real decision authority and operational capability.
 
-Không nên tách service chỉ để vẽ sơ đồ team. Ranh giới cần phù hợp với domain, ownership và nhu cầu triển khai.
+Do not split services solely to draw a neat team org chart. Boundaries must fit domain, ownership, and deployment needs.
 
-## 17. Chi phí trực tiếp và chi phí cơ hội
+## 17. Direct costs and opportunity costs
 
-Khi đánh giá tách service, hãy tính cả chi phí trực tiếp và thời gian bị lấy khỏi hoạt động phát triển sản phẩm.
+When evaluating service extraction, count both direct costs and engineering time diverted from product development.
 
-| Chi phí | Ví dụ cần tính |
+| Cost | Examples to account for |
 |---|---|
-| Compute | CPU, memory, replica, autoscaling |
-| Network | Load balancer, egress, service mesh, DNS |
-| Storage | Database, backup, log, trace, metric retention |
-| Platform | Kubernetes/containers, registry, secrets, CI/CD |
-| Reliability | On-call, incident, disaster recovery, SLO work |
-| Security | Identity, certificate, scanning, policy, audit |
-| Engineering | Contract, integration, test, migration |
-| Coordination | Review liên team, release scheduling, incident handoff |
-| Cognitive load | Số codebase, pipeline, dashboard và runtime cần hiểu |
+| Compute | CPU, memory, replicas, autoscaling |
+| Network | Load balancers, egress, service mesh, DNS |
+| Storage | Databases, backups, log, trace, and metric retention |
+| Platform | Kubernetes/containers, registries, secrets, CI/CD |
+| Reliability | On-call, incidents, disaster recovery, SLO engineering |
+| Security | Identities, certificates, scanning, policies, audits |
+| Engineering | Contracts, integrations, testing, migrations |
+| Coordination | Cross-team reviews, release scheduling, incident handoffs |
+| Cognitive load | Number of codebases, pipelines, dashboards, and runtimes to understand |
 
-Chi phí cơ hội là phần quan trọng: thời gian xây dashboard, xử lý certificate, nâng cluster hoặc điều tra distributed trace là thời gian chưa dành cho quy tắc nghiệp vụ mới.
+Opportunity cost is critical: time spent building dashboards, rotating certificates, upgrading clusters, or investigating distributed traces is time not spent on new business rules.
 
-### Ước lượng chi phí theo service
+### Estimating cost per service
 
-Không có một con số cố định cho mọi tổ chức. Có thể tạo bảng ước lượng theo tháng hoặc theo quý:
+There is no fixed number for every organization. You can create a monthly or quarterly estimation sheet:
 
-| Hạng mục | Câu hỏi |
+| Item | Questions |
 |---|---|
-| Runtime | Có bao nhiêu replica tối thiểu, peak và staging? |
-| Database | Có cần database riêng hay schema/credential riêng là đủ? |
-| Telemetry | Bao nhiêu log, trace và metric cần giữ? |
-| On-call | Ai nhận alert ngoài giờ và có runbook chưa? |
-| Pipeline | Có template tự phục vụ hay phải tạo thủ công? |
-| Integration | Có bao nhiêu upstream/downstream và contract cần duy trì? |
-| Change coordination | Một thay đổi thường cần bao nhiêu team? |
-| Failure handling | Ai chịu trách nhiệm khi workflow bị kẹt? |
+| Runtime | How many minimum, peak, and staging replicas are needed? |
+| Database | Does it need a separate database, or are separate schema/credentials enough? |
+| Telemetry | How much log, trace, and metric volume must be retained? |
+| On-call | Who receives after-hours alerts and are runbooks ready? |
+| Pipeline | Are self-service templates available, or must pipelines be built manually? |
+| Integration | How many upstreams/downstreams and contracts must be maintained? |
+| Change coordination | How many teams does a typical change require? |
+| Failure handling | Who is accountable when a workflow gets stuck? |
 
-Ước lượng nên dùng số liệu hiện tại hoặc giả định được ghi rõ. Không nên quyết định chỉ bằng số container hoặc chi phí CPU.
+Estimates should use current numbers or explicitly documented assumptions. Do not decide solely based on container count or CPU cost.
 
-## 18. Khi nào nên giữ modular monolith?
+## 18. When should you keep a modular monolith?
 
-Modular monolith thường phù hợp khi:
+A modular monolith is usually suitable when:
 
-- Domain và ranh giới module vẫn đang được khám phá.
-- Các module thay đổi cùng nhau thường xuyên.
-- Nhu cầu scale chưa khác biệt đáng kể.
-- Một team hoặc một nhóm nhỏ có thể sở hữu toàn ứng dụng.
-- Transaction xuyên module cần tính nhất quán mạnh.
-- Hạ tầng distributed operation chưa sẵn sàng.
-- Chi phí vận hành service độc lập lớn hơn lợi ích hiện tại.
+- The domain and module boundaries are still being discovered.
+- Modules frequently change together.
+- Scaling needs do not yet differ significantly.
+- One team or a small group can own the whole application.
+- Cross-module transactions require strong consistency.
+- Distributed operational infrastructure is not ready.
+- Operational costs of independent services outweigh current benefits.
 
-Có thể tăng khả năng thay đổi bằng:
+You can improve evolvability through:
 
-- Package/module theo Bounded Context.
-- Public API nội bộ.
-- Không truy cập trực tiếp bảng của module khác.
-- Dependency rule và architecture tests.
-- Module ownership và code review.
-- Outbox nội bộ hoặc event dispatcher khi cần tách tác vụ.
-- Pipeline và cấu hình có thể tách sau này.
+- Packages/modules aligned to Bounded Contexts.
+- Internal public APIs.
+- No direct access to another module's tables.
+- Dependency rules and architecture tests.
+- Module ownership and code reviews.
+- An internal outbox or event dispatcher when decoupling tasks.
+- Pipelines and configurations structured for future separation.
 
-Giữ cùng process không có nghĩa là bỏ qua ranh giới.
+Running in the same process does not mean ignoring boundaries.
 
-## 19. Khi nào một module đáng được tách?
+## 19. When is a module worth extracting?
 
-Một module có thể đáng tách khi nhiều tín hiệu cùng xuất hiện:
+A module may be worth extracting when multiple signals appear together:
 
-- Có nhu cầu scale khác biệt và đo được.
-- Cần phát hành độc lập thường xuyên.
-- Có team owner ổn định, đủ năng lực on-call.
-- Dữ liệu và invariant có thể sở hữu trong một boundary.
-- Contract giữa module đã tương đối ổn định.
-- Có thể chấp nhận consistency model sau khi tách.
-- Failure behavior và workflow đã được thiết kế.
-- Có observability, security và deployment automation.
-- Chi phí coupling hiện tại lớn hơn chi phí distributed operation.
+- There is a distinct, measurable scaling need.
+- Frequent independent releases are required.
+- There is a stable owning team capable of on-call support.
+- Data and invariants can be owned inside a single boundary.
+- Contracts between modules are relatively stable.
+- The resulting consistency model after extraction is acceptable.
+- Failure behavior and workflows have been designed.
+- Observability, security, and deployment automation are in place.
+- Current coupling cost exceeds distributed operational cost.
 
-Một lý do đơn lẻ như muốn dùng microservices hoặc codebase lớn chưa đủ. Codebase lớn có thể cần modularization, refactor hoặc build optimization mà không cần tách process.
+A single reason like wanting to use microservices or having a large codebase is not enough. A large codebase may need modularization, refactoring, or build optimization without splitting processes.
 
-### Một ma trận đánh giá
+### An evaluation matrix
 
-Chấm từng tiêu chí theo mức thấp/trung bình/cao và ghi bằng chứng:
+Score each criterion as low/medium/high and record evidence:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to answer |
 |---|---|
-| Business autonomy | Năng lực có vòng đời và quyết định riêng không? |
-| Change independence | Có thường xuyên phát hành mà không cần module khác không? |
-| Scale independence | Workload có khác biệt đủ lớn để scale riêng không? |
-| Data ownership | Có thể sở hữu dữ liệu và invariant riêng không? |
-| Consistency tolerance | Nghiệp vụ có chấp nhận trạng thái trung gian không? |
-| Operational readiness | Có monitoring, SLO, runbook và on-call không? |
-| Team ownership | Có team đủ năng lực chịu trách nhiệm không? |
-| Cost benefit | Lợi ích dự kiến có vượt chi phí runtime và phối hợp không? |
+| Business autonomy | Does the capability have its own lifecycle and decisions? |
+| Change independence | Does it frequently release without other modules? |
+| Scale independence | Is the workload distinct enough to scale separately? |
+| Data ownership | Can it own its data and invariants independently? |
+| Consistency tolerance | Does the business accept intermediate states? |
+| Operational readiness | Are monitoring, SLOs, runbooks, and on-call in place? |
+| Team ownership | Is there a capable team to take responsibility? |
+| Cost benefit | Do expected benefits exceed runtime and coordination costs? |
 
-Nếu nhiều câu trả lời còn mơ hồ, hãy tiếp tục modularize trong cùng process và thu thập dữ liệu trước khi tách.
+If many answers remain vague, continue modularizing within the same process and gather data before splitting.
 
-## 20. Tránh distributed monolith
+## 20. Avoiding a distributed monolith
 
-Distributed monolith là hệ thống có nhiều service nhưng vẫn phụ thuộc chặt:
+A distributed monolith is a system with many services that remain tightly coupled:
 
-- Một request phải gọi đồng bộ qua nhiều service.
-- Một thay đổi yêu cầu deploy nhiều service cùng lúc.
-- Các service dùng chung database và sửa bảng của nhau.
-- Không có contract compatibility.
-- Service không thể hoạt động khi một dependency nhỏ bị lỗi.
-- Team không thể release độc lập dù có pipeline riêng.
+- A single request must synchronously call across many services.
+- A change requires deploying multiple services simultaneously.
+- Services share a database and modify each other's tables.
+- There is no contract compatibility.
+- A service cannot function when a minor dependency fails.
+- Teams cannot release independently despite having separate pipelines.
 
 ~~~text
 Service A <--> Service B <--> Service C
@@ -652,37 +652,37 @@ Service A <--> Service B <--> Service C
        shared database / shared release assumptions
 ~~~
 
-Hệ thống có chi phí distributed nhưng không nhận được autonomy tương ứng. Hãy giảm dependency cycle, làm rõ ownership, thiết kế contract và loại bỏ synchronous call chain không cần thiết.
+The system pays distributed costs without receiving corresponding autonomy. Eliminate dependency cycles, clarify ownership, design contracts, and remove unnecessary synchronous call chains.
 
-## 21. Lộ trình tách service từng bước
+## 21. Step-by-step service extraction roadmap
 
-Một quy trình an toàn thường bắt đầu từ một năng lực có ranh giới tốt và ít rủi ro hơn.
+A safe process usually starts with a well-bounded, lower-risk capability.
 
-**Bước 1: Chọn động lực cụ thể.** Ví dụ Inventory cần scale riêng vì lượng reservation tăng mạnh, hoặc Payment cần team và release cadence độc lập.
+**Step 1: Pick a concrete driver.** For example, Inventory needs independent scaling due to surging reservation traffic, or Payment needs an independent team and release cadence.
 
-**Bước 2: Xác nhận Bounded Context và ownership.** Xác định model, Aggregate, dữ liệu và quy tắc nào thuộc module được chọn.
+**Step 2: Confirm Bounded Context and ownership.** Identify which models, Aggregates, data, and rules belong to the chosen module.
 
-**Bước 3: Làm sạch module boundary.** Tách public API, loại bỏ import nội bộ và truy cập database chéo.
+**Step 3: Clean up module boundaries.** Separate public APIs, eliminate internal imports, and remove cross-database accesses.
 
-**Bước 4: Xác định contract giao tiếp.** Chọn API hoặc event, định nghĩa schema, error, timeout, idempotency và compatibility.
+**Step 4: Define communication contracts.** Choose APIs or events, specifying schemas, errors, timeouts, idempotency, and compatibility.
 
-**Bước 5: Chọn data migration strategy.** Quyết định ai là owner dữ liệu, cách backfill, dual-read/dual-write nếu thật sự cần và thời điểm chuyển nguồn sự thật.
+**Step 5: Choose a data migration strategy.** Decide the data owner, backfill method, dual-read/dual-write if truly unavoidable, and when to switch the source of truth.
 
-**Bước 6: Thiết kế consistency và failure handling.** Xác định trạng thái Pending, retry, compensation, reconciliation và dead-letter.
+**Step 6: Design consistency and failure handling.** Define Pending states, retries, compensation, reconciliation, and dead letters.
 
-**Bước 7: Chuẩn bị vận hành.** Pipeline, secrets, TLS, dashboard, tracing, SLO, alert, runbook, backup và on-call.
+**Step 7: Prepare operations.** Pipelines, secrets, TLS, dashboards, tracing, SLOs, alerts, runbooks, backups, and on-call.
 
-**Bước 8: Tách bằng Strangler pattern.** Chuyển một luồng hoặc endpoint sang service mới, giữ đường cũ có kiểm soát trong giai đoạn chuyển đổi.
+**Step 8: Extract via Strangler pattern.** Route a flow or endpoint to the new service, keeping the old path controlled during transition.
 
-**Bước 9: Chuyển dữ liệu và traffic có kiểm chứng.** So sánh kết quả, theo dõi lỗi và có cách dừng rollout.
+**Step 9: Shift data and traffic with verification.** Compare outcomes, monitor errors, and have a way to halt rollout.
 
-**Bước 10: Xóa đường cũ.** Chỉ khi đã xác nhận traffic và dữ liệu không còn phụ thuộc implementation cũ.
+**Step 10: Remove the old path.** Only once traffic and data are confirmed no longer dependent on the old implementation.
 
-Không nên dual-write tùy tiện vào hai database vì lỗi giữa hai lần ghi có thể làm dữ liệu lệch. Nếu cần migration phức tạp, hãy thiết kế source of truth, outbox/CDC và reconciliation trước khi thực hiện.
+Avoid arbitrary dual-writes to two databases because failures between the two writes cause data drift. For complex migrations, design the source of truth, outbox/CDC, and reconciliation upfront.
 
-## 22. Strangler pattern và chuyển traffic
+## 22. Strangler pattern and traffic shifting
 
-Strangler pattern cho phép thay thế từng phần của hệ thống cũ bằng service mới. Một gateway hoặc routing layer chuyển các request được chọn sang implementation mới.
+The Strangler pattern lets you replace parts of a legacy system incrementally with new services. A gateway or routing layer directs selected requests to the new implementation.
 
 ~~~text
 Client
@@ -695,177 +695,177 @@ API Gateway / Router
   +--> New Inventory Service (extracted capability)
 ~~~
 
-Giai đoạn đầu có thể chỉ chuyển một endpoint hoặc một nhóm tenant. Cần xác định rõ dữ liệu nào là nguồn sự thật ở mỗi giai đoạn, tránh cả legacy và service mới cùng ghi một nghiệp vụ.
+Initially you may route just one endpoint or a group of tenants. Clearly designate which data is the source of truth at each stage, avoiding both legacy and new services writing to the same business fact.
 
-Một số kỹ thuật:
+Techniques include:
 
-- Route theo endpoint hoặc capability.
-- Route theo tenant/percentage có kiểm soát.
-- Shadow traffic để so sánh read result, không thực hiện side effect hai lần.
-- Backfill dữ liệu trước khi chuyển write owner.
-- Reconciliation để phát hiện sai lệch.
-- Rollback route nếu metric vượt ngưỡng.
+- Routing by endpoint or capability.
+- Controlled routing by tenant/percentage.
+- Shadow traffic to compare read results without duplicating side effects.
+- Backfilling data before switching the write owner.
+- Reconciliation to detect discrepancies.
+- Rolling back routing if metrics cross thresholds.
 
-Shadow traffic chỉ phù hợp cho request an toàn hoặc được thiết kế để không gây tác dụng phụ. Không gửi lệnh charge/cancel thật hai lần chỉ để so sánh.
+Shadow traffic is only suitable for safe requests or requests designed to avoid side effects. Never issue real charge/cancel commands twice just to compare outputs.
 
-## 23. Ví dụ quyết định tách Inventory
+## 23. Example decision: extracting Inventory
 
-Một nền tảng thương mại điện tử có bốn module:
+An e-commerce platform has four modules:
 
-| Module | Tải | Nhịp thay đổi | Đặc điểm |
+| Module | Load | Rate of change | Characteristics |
 |---|---|---|---|
-| Sales | Cao | Nhiều thay đổi nghiệp vụ | Điều phối Order |
-| Inventory | Rất cao vào chiến dịch | Quy tắc reservation riêng | Cần concurrency và scale theo SKU |
-| Payment | Trung bình | Phụ thuộc provider | Yêu cầu bảo mật, đối soát |
-| Reporting | Batch/read-heavy | Phát hành ít hơn | Có thể chạy tác vụ dài |
+| Sales | High | Frequent business changes | Orchestrates Order |
+| Inventory | Very high during campaigns | Distinct reservation rules | Needs SKU-level concurrency and scaling |
+| Payment | Medium | Dependent on providers | Security and reconciliation requirements |
+| Reporting | Batch/read-heavy | Releases less often | Can run long-running jobs |
 
-Inventory có lý do đáng xem xét tách vì workload reservation khác biệt, cần tối ưu concurrency và có team sở hữu. Nhưng trước khi tách, cần giải quyết:
+Inventory has a compelling case for extraction due to its distinct reservation workload, concurrency optimization needs, and dedicated owning team. Yet before extracting, resolve:
 
-- Sales không còn cập nhật bảng stock.
-- Inventory có API/command giữ hàng và event kết quả.
-- Reservation có idempotency reference để retry an toàn.
-- Sales có trạng thái PendingInventory.
-- Có timeout và quy trình giải phóng reservation hết hạn.
-- Event được publish đáng tin cậy.
-- Dashboard đo reservation latency, conflict và backlog.
-- Team Inventory có on-call và runbook.
+- Sales no longer updates the stock table.
+- Inventory exposes a reservation API/command and outcome events.
+- Reservations carry an idempotency reference for safe retries.
+- Sales models a PendingInventory state.
+- Timeouts and expiration cleanup exist for expired reservations.
+- Events are published reliably.
+- Dashboards measure reservation latency, conflicts, and backlogs.
+- The Inventory team has on-call rotation and runbooks.
 
-Nếu các điều kiện này chưa sẵn sàng, hãy trước hết làm Inventory thành module nội bộ có API rõ trong modular monolith. Sau khi đo tải và xác nhận boundary, việc tách process sẽ ít rủi ro hơn.
+If these prerequisites are not ready, first make Inventory an internal module with a clean API inside the modular monolith. After measuring load and validating boundaries, splitting the process becomes much lower risk.
 
-## 24. Các câu hỏi vận hành cần trả lời trước production
+## 24. Operational questions to answer before production
 
-Một service chưa sẵn sàng chỉ vì container chạy được. Trước khi tách triển khai, cần có câu trả lời:
+A service is not ready merely because its container runs. Before splitting deployment, answer:
 
 ### Ownership
 
-- Team nào chịu trách nhiệm?
-- Ai nhận alert ngoài giờ?
-- Ai phê duyệt contract và migration?
-- Ai xử lý dữ liệu sai hoặc workflow bị kẹt?
+- Which team is accountable?
+- Who receives after-hours alerts?
+- Who approves contracts and migrations?
+- Who handles corrupted data or stuck workflows?
 
 ### Deployment
 
-- Có pipeline độc lập và artifact bất biến không?
-- Có health/readiness/liveness probe phù hợp không?
-- Có rollout và rollback strategy không?
-- Phiên bản cũ/mới có thể chạy đồng thời không?
+- Is there an independent pipeline and immutable artifact?
+- Are health/readiness/liveness probes properly configured?
+- Are rollout and rollback strategies in place?
+- Can old and new versions run concurrently?
 
 ### Data
 
-- Service sở hữu schema/table nào?
-- Backup và restore đã được thử chưa?
-- Có migration và backfill plan không?
-- Có retention và privacy policy không?
+- Which schemas/tables does the service own?
+- Have backups and restores been tested?
+- Is there a migration and backfill plan?
+- Are retention and privacy policies defined?
 
 ### Reliability
 
-- Timeout/deadline đã đặt chưa?
-- Retry có idempotent và có giới hạn không?
-- Có circuit breaker/bulkhead khi cần không?
-- Partial failure được biểu diễn bằng trạng thái nghiệp vụ nào?
+- Are timeouts/deadlines set?
+- Are retries idempotent and bounded?
+- Are circuit breakers/bulkheads in place where needed?
+- How are partial failures represented as business states?
 
 ### Observability
 
-- Có structured logs và trace propagation không?
-- Có metric theo hành trình nghiệp vụ không?
-- Alert có owner và runbook không?
-- Có dashboard cho dependency và backlog không?
+- Are structured logs and trace propagation configured?
+- Are there metrics aligned with business journeys?
+- Do alerts have owners and runbooks?
+- Are there dashboards for dependencies and backlogs?
 
 ### Security
 
-- Service identity và secret rotation đã sẵn sàng chưa?
-- TLS và authorization policy có rõ không?
-- Credential database có giới hạn quyền không?
-- Payload/log có được redaction không?
+- Are service identities and secret rotation ready?
+- Are TLS and authorization policies clear?
+- Are database credentials scoped by least privilege?
+- Are payloads/logs properly redacted?
 
-## 25. Những sai lầm thường gặp
+## 25. Common mistakes
 
-**Tách service theo class hoặc package.** Một class không phải đơn vị triển khai. Hãy tách theo năng lực, ownership và nhu cầu độc lập.
+**Splitting services by class or package.** A class is not a deployment unit. Split by capability, ownership, and independence needs.
 
-**Coi mỗi Bounded Context bắt buộc là một microservice.** Bounded Context là ranh giới mô hình; nó có thể cùng process với context khác.
+**Assuming every Bounded Context must be a microservice.** A Bounded Context is a model boundary; it can share a process with other contexts.
 
-**Tách trước khi có module boundary.** Dependency rối sẽ chuyển thành network call và shared database coupling.
+**Splitting before establishing module boundaries.** Tangled dependencies turn into network calls and shared database coupling.
 
-**Đếm container như thước đo tiến bộ.** Nhiều container không đồng nghĩa autonomy, khả năng mở rộng hay tốc độ phát hành tốt hơn.
+**Counting containers as a measure of progress.** More containers do not equate to autonomy, scalability, or faster releases.
 
-**Dùng shared database để giữ transaction cũ.** Service vẫn phụ thuộc schema và ownership của nhau. Hãy quyết định consistency và data ownership một cách có chủ đích.
+**Using a shared database to preserve old transactions.** Services remain coupled to each other's schemas and ownership. Decide consistency and data ownership deliberately.
 
-**Giữ synchronous call chain dài.** Một dependency chậm hoặc lỗi có thể kéo sập toàn hành trình.
+**Keeping long synchronous call chains.** One slow or failing dependency can bring down the entire journey.
 
-**Retry mọi timeout.** Timeout có thể là unknown outcome; side effect có thể đã xảy ra.
+**Retrying every timeout.** A timeout can mean an unknown outcome; the side effect may already have occurred.
 
-**Giả định exactly-once message delivery.** Consumer cần idempotency và xử lý duplicate.
+**Assuming exactly-once message delivery.** Consumers need idempotency and duplicate handling.
 
-**Phát event trước khi dữ liệu commit.** Consumer có thể nhận sự việc chưa được ghi nhận. Dùng outbox hoặc subscription bền vững.
+**Publishing events before data commits.** Consumers may receive facts that were never persisted. Use outbox or durable subscriptions.
 
-**Không có contract compatibility.** Rolling deployment có thể làm phiên bản cũ và mới không tương thích.
+**Lacking contract compatibility.** Rolling deployments can break incompatible old and new versions.
 
-**Không tính chi phí on-call.** Service cần người chịu trách nhiệm, dashboard, alert và runbook.
+**Ignoring on-call costs.** Services require accountable people, dashboards, alerts, and runbooks.
 
-**Tách service nhưng team vẫn phải phối hợp cho mọi thay đổi.** Có thể ranh giới ownership hoặc contract chưa đúng.
+**Splitting services yet teams still coordinate every change.** Ownership boundaries or contracts may be misplaced.
 
-**Dùng microservices để né modularization.** Chia process không sửa được domain model, dependency cycle hoặc trách nhiệm không rõ.
+**Using microservices to avoid modularization.** Splitting processes does not fix domain models, dependency cycles, or unclear responsibilities.
 
-## 26. Checklist quyết định và readiness
+## 26. Decision and readiness checklist
 
-- [ ] Có lý do kinh doanh/kỹ thuật cụ thể để tách.
-- [ ] Lợi ích độc lập được mô tả và có thể đo.
-- [ ] Module có cohesion cao và public API rõ.
-- [ ] Bounded Context, Aggregate và data ownership được xác định.
-- [ ] Không có ghi trực tiếp vào dữ liệu nội bộ của service khác.
-- [ ] Contract có semantics, version và compatibility policy.
-- [ ] Timeout, retry, idempotency và unknown outcome được thiết kế.
-- [ ] Consistency model và trạng thái trung gian được chấp nhận bởi nghiệp vụ.
-- [ ] Saga/compensation có owner nếu workflow đi qua nhiều service.
-- [ ] Outbox hoặc cơ chế publish bền vững đã được chọn.
-- [ ] Logs, metrics, traces và correlation được thiết lập.
-- [ ] SLO, alert, dashboard và runbook đã có.
-- [ ] Service identity, secret, TLS và authorization đã sẵn sàng.
-- [ ] CI/CD, migration, rollout và rollback được tự động hóa.
-- [ ] Team owner có khả năng hỗ trợ production.
-- [ ] Chi phí hạ tầng, phối hợp và cognitive load đã được ước lượng.
-- [ ] Có kế hoạch chuyển traffic/dữ liệu và loại bỏ đường cũ.
-- [ ] Đã cân nhắc giữ modular monolith như một phương án hợp lệ.
+- [ ] Concrete business/technical reason for splitting exists.
+- [ ] Independence benefits are described and measurable.
+- [ ] Module has high cohesion and a clear public API.
+- [ ] Bounded Context, Aggregates, and data ownership are defined.
+- [ ] No direct writes into another service's internal data.
+- [ ] Contracts define semantics, versions, and compatibility policies.
+- [ ] Timeouts, retries, idempotency, and unknown outcomes are designed.
+- [ ] Consistency model and intermediate states are accepted by the business.
+- [ ] Saga/compensation has an owner if workflows span multiple services.
+- [ ] Outbox or durable publishing mechanism is chosen.
+- [ ] Logs, metrics, traces, and correlation are established.
+- [ ] SLOs, alerts, dashboards, and runbooks exist.
+- [ ] Service identities, secrets, TLS, and authorization are ready.
+- [ ] CI/CD, migrations, rollouts, and rollbacks are automated.
+- [ ] Owning team has capacity to support production.
+- [ ] Infrastructure, coordination, and cognitive load costs are estimated.
+- [ ] Plan exists to migrate traffic/data and retire the old path.
+- [ ] Keeping a modular monolith was evaluated as a valid alternative.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-check exercise
 
-Một công ty đang vận hành modular monolith gồm Sales, Inventory, Payment và Reporting. Ban lãnh đạo đề xuất tách cả bốn thành microservice trong một quý. Hiện trạng:
+A company operates a modular monolith comprising Sales, Inventory, Payment, and Reporting. Leadership proposes splitting all four into microservices within one quarter. Current state:
 
-- Sales và Inventory cùng ghi bảng Stock.
-- Payment được gọi đồng bộ trong request tạo Order.
-- Reporting truy vấn trực tiếp tất cả bảng.
-- Một team gồm sáu người đang phát triển và on-call toàn hệ thống.
-- Inventory có tải tăng đột biến trong các chiến dịch.
-- Mọi release hiện tại đều cần deploy toàn ứng dụng.
+- Sales and Inventory both write to the Stock table.
+- Payment is called synchronously during the Order creation request.
+- Reporting queries all tables directly.
+- One six-person team develops and handles on-call for the entire system.
+- Inventory experiences traffic spikes during campaigns.
+- Every release currently requires deploying the whole application.
 
-Hãy phân tích:
+Analyze:
 
-1. Những lợi ích nào có thể đạt được khi tách Inventory?
-2. Những chi phí và rủi ro nào sẽ xuất hiện ngay?
-3. Có nên tách cả bốn module cùng lúc không? Vì sao?
-4. Trước khi tách, cần thay đổi ownership của bảng Stock thế nào?
-5. Nếu Payment timeout sau khi provider đã capture tiền, Sales cần biểu diễn kết quả ra sao?
-6. Reporting nên lấy dữ liệu bằng cách nào để tránh coupling vào schema nội bộ?
-7. Team sáu người có thể sở hữu bốn service độc lập và on-call hiệu quả không?
-8. Metric nào chứng minh việc tách Inventory đem lại lợi ích?
-9. Lộ trình nào giảm rủi ro nhất?
-10. Điều kiện nào cho thấy nên dừng ở modular monolith?
+1. What benefits could be achieved by extracting Inventory?
+2. What immediate costs and risks would appear?
+3. Should all four modules be extracted at the same time? Why or why not?
+4. Before extraction, how must ownership of the Stock table change?
+5. If Payment times out after the provider has already captured funds, how should Sales represent the outcome?
+6. How should Reporting obtain data to avoid coupling to internal schemas?
+7. Can a six-person team effectively own four independent services and on-call duties?
+8. Which metrics would prove that extracting Inventory delivered real benefits?
+9. Which roadmap carries the lowest risk?
+10. What conditions would indicate staying with a modular monolith?
 
-Gợi ý:
+Hints:
 
-| Vấn đề | Hướng phân tích |
+| Issue | Analysis direction |
 |---|---|
-| Inventory scale | Có tín hiệu workload khác biệt; đo reservation throughput, latency và saturation |
-| Shared Stock table | Inventory trở thành owner; Sales dùng reservation contract |
-| Payment timeout | Unknown outcome; dùng idempotency/reference và reconciliation, không tạo payment mới mù quáng |
-| Reporting | Read model/data pipeline riêng với contract và retention rõ |
-| Team ownership | Sáu người có thể chưa đủ để vận hành bốn service cùng lúc; đánh giá on-call và cognitive load |
-| Thứ tự tách | Modularize và làm rõ ownership trước; ưu tiên Inventory nếu lợi ích được đo; giữ các module khác trong monolith |
-| Đo lợi ích | Tần suất deploy độc lập, reservation p95/p99, scale cost, incident blast radius, thời gian chờ team khác |
-| Dừng tách | Nếu workload/ownership chưa khác biệt hoặc chi phí distributed operation vượt lợi ích, giữ modular monolith |
+| Inventory scaling | Clear signal of distinct workload; measure reservation throughput, latency, and saturation |
+| Shared Stock table | Inventory becomes owner; Sales uses reservation contract |
+| Payment timeout | Unknown outcome; use idempotency/references and reconciliation instead of blindly creating a new payment |
+| Reporting | Separate read model/data pipeline with clear contracts and retention |
+| Team ownership | Six people may be insufficient to operate four services simultaneously; assess on-call and cognitive load |
+| Extraction order | Modularize and clarify ownership first; prioritize Inventory if benefits are measurable; keep other modules in monolith |
+| Measuring benefits | Independent deployment frequency, reservation p95/p99, scaling cost, incident blast radius, wait time on other teams |
+| Stop splitting | If workload/ownership do not yet diverge or distributed operational costs exceed benefits, keep the modular monolith |
 
-## Kết luận
+## Conclusion
 
-Tách triển khai có thể tạo khả năng scale, release, cô lập lỗi và ownership độc lập. Đổi lại, hệ thống phải trả chi phí network, partial failure, distributed consistency, contract versioning, observability, security, deployment automation, on-call và phối hợp team. Các chi phí này xuất hiện ngay cả với service nhỏ và ít traffic.
+Splitting deployment can enable independent scaling, releases, fault isolation, and ownership. In return, the system pays costs in networking, partial failures, distributed consistency, contract versioning, observability, security, deployment automation, on-call, and team coordination. These costs arise even for small, low-traffic services.
 
-DDD giúp tìm ranh giới mô hình và trách nhiệm; modularization làm ranh giới đó rõ trong code; chỉ khi có nhu cầu độc lập đủ mạnh mới nên chuyển thành deployment boundary. Hãy bắt đầu bằng modular monolith có module ownership rõ, đo vấn đề thực tế, chuẩn bị contract và vận hành, rồi tách từng năng lực theo lộ trình kiểm chứng được. Một hệ thống ít service nhưng có ranh giới tốt thường dễ tiến hóa hơn một distributed monolith có nhiều process nhưng vẫn phụ thuộc chặt.
+DDD helps locate model and responsibility boundaries; modularization makes those boundaries explicit in code; only when sufficiently strong independence needs exist should they become deployment boundaries. Start with a modular monolith with clear module ownership, measure actual bottlenecks, prepare contracts and operations, and extract capabilities one by one along a verifiable path. A system with fewer services and well-defined boundaries is usually far easier to evolve than a distributed monolith with many processes that remain tightly coupled.

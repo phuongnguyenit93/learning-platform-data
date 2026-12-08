@@ -1,49 +1,49 @@
-# SimpleChannelInboundHandler và kiểu thông điệp nhận
+# SimpleChannelInboundHandler and Accepted Message Types
 
-## 1. Vì sao kiểu thông điệp quyết định thiết kế Handler?
+## 1. Why Does Message Type Shape Handler Design?
 
-Trong chương **Thiết kế Handler**, một câu hỏi rất thực tế khi xây dựng server Netty là: *“Nếu handler chỉ xử lý `String`, tại sao trên đường truyền lại là `ByteBuf`? Handler có tự giải mã không? Và khi xử lý xong ai giải phóng dữ liệu?”*
+In the **Handler Design** chapter, a very practical question when building a Netty server is: *"If the handler only processes `String`, why is `ByteBuf` on the wire? Does the handler decode it automatically? And who releases the data once processing finishes?"*
 
-`SimpleChannelInboundHandler<I>` là một lớp cơ sở cho **inbound handler chỉ quan tâm tới kiểu message `I`**. Nó hỗ trợ hai hành vi quan trọng:
+`SimpleChannelInboundHandler<I>` is a base class for **an inbound handler that only cares about messages of type `I`**. It provides two important behaviors:
 
-1. **Lọc kiểu nhận:** message phù hợp kiểu `I` được chuyển tới `channelRead0(ctx, I msg)`; message **không phù hợp** được chuyển tiếp tới inbound handler kế tiếp.
-2. **Quản lý vòng đời input được chấp nhận:** theo cấu hình mặc định, sau khi `channelRead0` kết thúc, handler tự gọi cơ chế release cho message đầu vào đã được nó xử lý.
+1. **Inbound type filtering:** messages matching type `I` are routed to `channelRead0(ctx, I msg)`; messages **not matching** are forwarded to the next inbound handler.
+2. **Lifecycle management for accepted input:** by default, after `channelRead0` completes, the handler automatically invokes release for the input message it handled.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, điều này liên kết trực tiếp với `EventLoop`, `Channel`, `ChannelPipeline`, codec cho TCP/UDP, `ByteBuf`, reference counting, TLS, backpressure và kiểm thử `EmbeddedChannel`. Một handler chọn đúng kiểu và quản lý ownership đúng sẽ giúp tránh lỗi *message chưa decode*, *memory leak* và *use-after-release*.
+In module **RUNTIME_NETWORK_ENGINE_NETTY**, this ties directly to `EventLoop`, `Channel`, `ChannelPipeline`, TCP/UDP codecs, `ByteBuf`, reference counting, TLS, backpressure, and `EmbeddedChannel` testing. A handler that picks the right type and manages ownership properly avoids *undecoded message*, *memory leak*, and *use-after-release* bugs.
 
-Sau khi học, bạn cần:
+After this lesson, you should be able to:
 
-- Giải thích chính xác `SimpleChannelInboundHandler<String>` nhận gì và **không** nhận gì.
-- Phân biệt `SimpleChannelInboundHandler<I>` với `ChannelInboundHandlerAdapter`.
-- Dự đoán sự kiện `channelRead` khi message khớp hoặc không khớp kiểu.
-- Sử dụng `autoRelease`, `retain()`, `copy()` và `ReferenceCountUtil.release()` đúng vòng đời.
-- Thiết kế pipeline TCP, UDP, HTTP và WebSocket với kiểu message ở mỗi tầng.
-- Kiểm thử dispatch, forwarding và reference count bằng `EmbeddedChannel`.
+- Explain accurately what `SimpleChannelInboundHandler<String>` receives and what it does **not** receive.
+- Distinguish `SimpleChannelInboundHandler<I>` from `ChannelInboundHandlerAdapter`.
+- Predict `channelRead` behavior when a message matches or does not match the type.
+- Use `autoRelease`, `retain()`, `copy()`, and `ReferenceCountUtil.release()` with proper lifecycle ownership.
+- Design TCP, UDP, HTTP, and WebSocket pipelines with clear message types at each layer.
+- Test dispatch, forwarding, and reference counts using `EmbeddedChannel`.
 
-## 2. `SimpleChannelInboundHandler<I>` hoạt động ở tầng nào?
+## 2. At Which Layer Does `SimpleChannelInboundHandler<I>` Operate?
 
-### 2.1. Kiểu Java của message khác với byte trên đường truyền
+### 2.1. The Java Message Type Differs from Wire Bytes
 
-TCP chỉ cung cấp **luồng byte**. Khi Netty nhận dữ liệu, message ban đầu thường là `ByteBuf`. Muốn nghiệp vụ nhận `String`, ta cần một decoder đặt trước handler:
+TCP provides only a **byte stream**. When Netty receives data, the initial message is typically a `ByteBuf`. For business logic to receive a `String`, a decoder must sit before the handler:
 
 ```mermaid
 flowchart LR
-    A["TCP socket<br/>byte stream"] --> B["ByteBuf thô"]
+    A["TCP socket<br/>byte stream"] --> B["Raw ByteBuf"]
     B --> C["LineBasedFrameDecoder"]
-    C --> D["ByteBuf của một frame"]
+    C --> D["Single-frame ByteBuf"]
     D --> E["StringDecoder UTF-8"]
     E --> F["String"]
     F --> G["SimpleChannelInboundHandler<String>"]
-    G --> H["Xử lý nghiệp vụ và phản hồi"]
+    G --> H["Business processing and response"]
 ```
 
-`SimpleChannelInboundHandler<String>` **không tự biến `ByteBuf` thành `String`**. Nó chỉ kiểm tra **đối tượng Java đã đến vị trí của nó**. Nếu pipeline thiếu `StringDecoder` hoặc đặt sai thứ tự, message vẫn có thể là `ByteBuf` và **không được xử lý** bởi `channelRead0(ctx, String)`.
+`SimpleChannelInboundHandler<String>` **does not automatically convert a `ByteBuf` into a `String`**. It only inspects **the Java object arriving at its position**. If the pipeline lacks `StringDecoder` or orders handlers incorrectly, the message may still be a `ByteBuf` and will **not be handled** by `channelRead0(ctx, String)`.
 
-Với UDP, message có thể là `DatagramPacket`. Với HTTP, sau codec/aggregator, message có thể là `HttpRequest`, `HttpContent` hoặc `FullHttpRequest`. Với WebSocket, message có thể là `TextWebSocketFrame` hay `BinaryWebSocketFrame`. **Kiểu generic phải khớp với kiểu phát ra từ các handler phía trước.**
+For UDP, the message can be a `DatagramPacket`. For HTTP, after codecs/aggregators, the message can be `HttpRequest`, `HttpContent`, or `FullHttpRequest`. For WebSocket, it can be `TextWebSocketFrame` or `BinaryWebSocketFrame`. **The generic type must match the type emitted by upstream handlers.**
 
-### 2.2. Cú pháp và vai trò
+### 2.2. Syntax and Role
 
-Ví dụ handler chỉ xử lý chuỗi:
+Example handler that only processes strings:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -60,34 +60,34 @@ public final class EchoStringHandler
 }
 ```
 
-Ở đây:
+Here:
 
-- `<String>` là **kiểu message được handler chấp nhận**, không phải kiểu của Channel.
-- `channelRead0(...)` chỉ chạy khi input được `acceptInboundMessage(...)` chấp nhận.
-- Vì handler xử lý `String` (không triển khai `ReferenceCounted`), tác động của auto-release lên String về cơ bản không có gì để giải phóng.
-- Lệnh `ctx.writeAndFlush(String)` cần **outbound encoder** như `StringEncoder` ở phía HEAD so với context của handler, nếu gửi lên TCP socket thật.
-- Handler chạy trên executor gắn với context; khi không gán executor khác, với NIO server thường là `EventLoop` của Channel. Không gọi blocking JDBC, `Thread.sleep()` hay `Future.get()` tại đây.
+- `<String>` is **the message type accepted by the handler**, not the Channel type.
+- `channelRead0(...)` runs only when the input is accepted by `acceptInboundMessage(...)`.
+- Because the handler processes `String` (which does not implement `ReferenceCounted`), auto-release on `String` effectively has nothing to release.
+- `ctx.writeAndFlush(String)` requires an **outbound encoder** such as `StringEncoder` closer to HEAD relative to this handler's context when writing to a real TCP socket.
+- The handler runs on the executor attached to its context; when no separate executor is assigned, on an NIO server this is typically the Channel's `EventLoop`. Do not invoke blocking JDBC, `Thread.sleep()`, or `Future.get()` here.
 
-### 2.3. Đặc điểm của kiểu `I`
+### 2.3. Characteristics of Type `I`
 
-Kiểu `I` quyết định **phạm vi nhận của handler**:
+Type `I` defines **the handler's acceptance scope**:
 
-| Handler | Một số message được chấp nhận | Message không khớp |
+| Handler | Accepted message examples | Non-matching messages |
 | --- | --- | --- |
 | `SimpleChannelInboundHandler<String>` | `String` | `ByteBuf`, `Integer`, `DatagramPacket` |
-| `SimpleChannelInboundHandler<ByteBuf>` | Các đối tượng implement `ByteBuf` | `String`, `FullHttpRequest` |
-| `SimpleChannelInboundHandler<FullHttpRequest>` | `FullHttpRequest` và lớp triển khai phù hợp | `HttpRequest` thường, `HttpContent` rời |
-| `SimpleChannelInboundHandler<DatagramPacket>` | `DatagramPacket` phù hợp | `ByteBuf` trần, `String` |
-| `SimpleChannelInboundHandler<WebSocketFrame>` | Các subtype của `WebSocketFrame` | `HttpRequest`, `String` |
+| `SimpleChannelInboundHandler<ByteBuf>` | Objects implementing `ByteBuf` | `String`, `FullHttpRequest` |
+| `SimpleChannelInboundHandler<FullHttpRequest>` | `FullHttpRequest` and conforming implementations | Plain `HttpRequest`, standalone `HttpContent` |
+| `SimpleChannelInboundHandler<DatagramPacket>` | Conforming `DatagramPacket` | Raw `ByteBuf`, `String` |
+| `SimpleChannelInboundHandler<WebSocketFrame>` | Subtypes of `WebSocketFrame` | `HttpRequest`, `String` |
 | `SimpleChannelInboundHandler<TextWebSocketFrame>` | `TextWebSocketFrame` | `BinaryWebSocketFrame` |
 
-Netty kiểm tra **quan hệ kiểu lúc runtime**, không đối chiếu tên class thành chuỗi. Khi `I` là interface hoặc superclass, đối tượng là subtype phù hợp vẫn được chấp nhận. Chẳng hạn, một handler nhận `WebSocketFrame` có thể nhận nhiều loại frame; một handler nhận riêng `TextWebSocketFrame` sẽ không mặc nhiên nhận frame nhị phân.
+Netty checks **type relationships at runtime**, not by matching class names as strings. When `I` is an interface or superclass, objects of a matching subtype are still accepted. For example, a handler accepting `WebSocketFrame` can receive multiple frame types; one accepting specifically `TextWebSocketFrame` will not implicitly receive binary frames.
 
-## 3. Cơ chế dispatch: `channelRead`, `acceptInboundMessage` và `channelRead0`
+## 3. Dispatch Mechanism: `channelRead`, `acceptInboundMessage`, and `channelRead0`
 
-### 3.1. Luồng xử lý trong lớp cơ sở
+### 3.1. Processing Flow in the Base Class
 
-Về mặt ý tưởng, `SimpleChannelInboundHandler<I>` thực hiện logic tương đương:
+Conceptually, `SimpleChannelInboundHandler<I>` performs logic equivalent to:
 
 ```java
 @Override
@@ -96,10 +96,10 @@ public void channelRead(ChannelHandlerContext ctx, Object msg)
     boolean release = true;
     try {
         if (acceptInboundMessage(msg)) {
-            // Chuyển msg đã khớp sang I và gọi callback nghiệp vụ.
+            // Cast matching msg to I and invoke the business callback.
             channelRead0(ctx, (I) msg);
         } else {
-            // Handler này không nhận: đưa cho inbound handler kế tiếp.
+            // This handler does not accept it: pass to next inbound handler.
             release = false;
             ctx.fireChannelRead(msg);
         }
@@ -111,34 +111,34 @@ public void channelRead(ChannelHandlerContext ctx, Object msg)
 }
 ```
 
-Đây là **mã giải thích nguyên lý**, không sao chép nguyên văn implementation của một phiên bản Netty. Cơ chế đáng nhớ:
+This is **conceptual code illustrating the principle**, not a verbatim copy of a specific Netty version's implementation. Key mechanics to remember:
 
-1. Netty gọi `channelRead(ctx, Object msg)` theo luồng inbound.
-2. `acceptInboundMessage(msg)` xem handler có nhận kiểu object hay không.
-3. **Nếu khớp:** chạy `channelRead0(ctx, I msg)`.
-4. **Nếu không khớp:** gọi `ctx.fireChannelRead(msg)`, để handler sau có cơ hội xử lý; handler này **không release** message vừa forward.
-5. **Nếu khớp và bật auto-release:** sau callback (kể cả đường exception), giải phóng reference đầu vào theo quy tắc `ReferenceCountUtil.release`.
+1. Netty invokes `channelRead(ctx, Object msg)` along the inbound path.
+2. `acceptInboundMessage(msg)` checks whether the handler accepts the object's type.
+3. **If matched:** runs `channelRead0(ctx, I msg)`.
+4. **If unmatched:** calls `ctx.fireChannelRead(msg)` so downstream handlers have a chance to process it; this handler **does not release** the forwarded message.
+5. **If matched and auto-release is enabled:** after the callback (even on the exception path), releases the input reference according to `ReferenceCountUtil.release` semantics.
 
-**Điểm dễ nhầm nhất:** message không khớp **không bị SimpleChannelInboundHandler tự động drop hay release**. Nó được chuyển tiếp. Nếu đến tận cuối pipeline mà không ai xử lý, Netty có thể báo message không được xử lý và giải phóng nếu reference-counted theo cơ chế pipeline; điều đó vẫn là lỗi thiết kế luồng dữ liệu nếu ứng dụng mong handler nhận message này.
+**Most common misconception:** an unmatched message is **not automatically dropped or released by `SimpleChannelInboundHandler`**. It is forwarded. If it reaches the end of the pipeline unhandled, Netty may log an unhandled message and release it if reference-counted under pipeline mechanics; that still represents a data-flow design bug if the application expected the handler to process it.
 
-### 3.2. Sơ đồ quyết định
+### 3.2. Decision Diagram
 
 ```mermaid
 flowchart TD
     A["channelRead(ctx, Object msg)"] --> B{"acceptInboundMessage(msg)?"}
-    B -->|Có| C["channelRead0(ctx, I msg)"]
+    B -->|Yes| C["channelRead0(ctx, I msg)"]
     C --> D{"autoRelease?"}
-    D -->|true, mặc định| E["ReferenceCountUtil.release(msg)"]
-    D -->|false| F["Handler/consumer tự quản lý ownership"]
-    B -->|Không| G["ctx.fireChannelRead(msg)"]
-    G --> H["Inbound handler kế tiếp"]
+    D -->|true, default| E["ReferenceCountUtil.release(msg)"]
+    D -->|false| F["Handler/consumer manages ownership itself"]
+    B -->|No| G["ctx.fireChannelRead(msg)"]
+    G --> H["Next inbound handler"]
 ```
 
-Không suy từ việc handler khai báo `<String>` rằng **mọi message được đưa qua pipeline đều là String**. Kiểu `Object` là giao diện đầu vào chung của `channelRead`; handler chỉ lựa chọn một tập message nhất định.
+Do not infer from a handler declaring `<String>` that **every message flowing through the pipeline is a String**. `Object` is the common input signature of `channelRead`; the handler simply selects a specific subset of messages.
 
-### 3.3. Khi nào cần can thiệp `acceptInboundMessage`?
+### 3.3. When Should You Override `acceptInboundMessage`?
 
-Phần lớn trường hợp **không cần override**: generic `I` đã biểu diễn kiểu muốn xử lý. Nếu handler cần lọc thêm điều kiện ứng dụng, có thể override và kết hợp phép lọc kiểu ban đầu:
+In most cases you **do not need to override it**: generic `I` already expresses the type to handle. If a handler needs to filter by an additional application condition, you can override it and combine with the original type check:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -161,13 +161,13 @@ public final class CommandHandler
 }
 ```
 
-Nếu input là `String` nhưng **không** bắt đầu bằng `CMD:`, handler sẽ forward input như một message không được chấp nhận. Do đó, phải **có handler phía sau xử lý message còn lại** hoặc chủ ý kết thúc xử lý ở một nơi xác định. Nếu muốn **từ chối và hủy** một request sai định dạng, hãy chọn chiến lược tiêu thụ, báo lỗi và giải phóng phù hợp; đơn thuần return `false` không đồng nghĩa gửi lỗi cho client.
+If the input is a `String` that does **not** start with `CMD:`, the handler forwards it as an unaccepted message. Therefore, there must **be a downstream handler that processes remaining messages** or intentionally terminates handling at a defined point. If you want to **reject and discard** a malformed request, choose an explicit strategy to consume, report an error, and release; merely returning `false` does not send an error to the client.
 
-Không override `acceptInboundMessage` để luôn trả true mà không kiểm tra kiểu, vì `channelRead0(ctx, String)` có thể nhận đối tượng không thực sự là String qua cast, dẫn đến `ClassCastException`. Phép lọc phải giữ đúng contract kiểu `I`.
+Do not override `acceptInboundMessage` to always return true without checking the type, because `channelRead0(ctx, String)` could receive a non-String object via casting, causing a `ClassCastException`. Filtering must uphold the contract of type `I`.
 
-### 3.4. Generic ở runtime: những điều cần thận trọng
+### 3.4. Runtime Generics: Things to Watch Out For
 
-Netty sử dụng cơ chế matcher kiểu để tìm tham số generic của handler cụ thể. Cách đơn giản và dễ dự đoán nhất là khai báo **subclass cụ thể**:
+Netty uses a type matcher mechanism to resolve the generic parameter of a concrete handler. The simplest and most predictable approach is declaring a **concrete subclass**:
 
 ```java
 public final class PingHandler
@@ -175,39 +175,39 @@ public final class PingHandler
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, String msg) {
-        // Chỉ nhận String.
+        // Accepts String only.
     }
 }
 ```
 
-Dùng anonymous class với generic cụ thể cũng rõ ràng:
+Using an anonymous class with a concrete generic type is also clear:
 
 ```java
 new SimpleChannelInboundHandler<ByteBuf>() {
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, ByteBuf msg) {
-        // Xử lý ByteBuf.
+        // Processes ByteBuf.
     }
 };
 ```
 
-Ngược lại, cấu trúc `class GenericHandler<T> extends SimpleChannelInboundHandler<T>` rồi khởi tạo `new GenericHandler<String>()` có thể khiến việc suy ra `T` ở runtime không đúng như kỳ vọng vì **type erasure**. Hãy sử dụng subclass đóng kiểu cụ thể hoặc constructor/matcher phù hợp API của phiên bản Netty khi cần thiết kế generic sâu hơn. Không dùng raw type `SimpleChannelInboundHandler` vì dễ đánh mất tính an toàn kiểu.
+Conversely, a structure like `class GenericHandler<T> extends SimpleChannelInboundHandler<T>` instantiated via `new GenericHandler<String>()` can prevent runtime inference of `T` from working as expected due to **type erasure**. Use concrete closed-type subclasses or a Netty-API-compatible constructor/matcher when deeper generic designs are needed. Do not use the raw type `SimpleChannelInboundHandler`, as it forfeits type safety.
 
-## 4. Phân biệt với `ChannelInboundHandlerAdapter`
+## 4. Distinguishing from `ChannelInboundHandlerAdapter`
 
-Hai lớp thường dùng nhưng **không thay thế lẫn nhau một cách máy móc**.
+These two classes are both common, but **are not mechanically interchangeable**.
 
-| Tiêu chí | `SimpleChannelInboundHandler<I>` | `ChannelInboundHandlerAdapter` |
+| Criterion | `SimpleChannelInboundHandler<I>` | `ChannelInboundHandlerAdapter` |
 | --- | --- | --- |
-| Cách nhận message | Lọc kiểu `I` và gọi `channelRead0`. | Nhận `Object` trong `channelRead`. |
-| Khi không khớp kiểu | Tự forward bằng `fireChannelRead`. | Handler tự quyết định logic; mặc định của adapter là forward. |
-| Khi đã nhận và xử lý | Có thể tự release input (mặc định true). | **Không** tự release input đã bị override và tiêu thụ. |
-| Chuyển tiếp message | Cần chú ý retain nếu accepted input reference-counted sẽ auto-release. | Nếu forward ownership bằng `fireChannelRead(msg)`, không tự release lại. |
-| Phù hợp | Terminal consumer của một kiểu message cụ thể, protocol handler. | Logging/filter tổng quát, handler muốn quản lý mọi kiểu và ownership. |
-| Rủi ro điển hình | Use-after-release khi giữ `ByteBuf` sang async task. | Memory leak khi tiêu thụ `ByteBuf` mà quên release. |
+| How messages are received | Filters by type `I` and invokes `channelRead0`. | Receives `Object` in `channelRead`. |
+| On type mismatch | Automatically forwards via `fireChannelRead`. | Handler decides logic; adapter default forwards. |
+| When accepted and handled | Can auto-release input (default true). | Does **not** auto-release input once overridden and consumed. |
+| Forwarding messages | Must pay attention to `retain()` if accepted reference-counted input auto-releases. | If forwarding ownership via `fireChannelRead(msg)`, do not release again. |
+| Best suited for | Terminal consumer of a specific message type, protocol handlers. | General logging/filtering, handlers managing multiple types and ownership directly. |
+| Typical risk | Use-after-release when passing `ByteBuf` to async tasks. | Memory leak when consuming `ByteBuf` and forgetting to release. |
 
-Ví dụ observer chỉ ghi metric và forward:
+Example observer that only records metrics and forwards:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -218,13 +218,13 @@ public final class MessageCountHandler
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
-        // Đếm/instrument nhẹ, không giữ reference đến msg.
-        ctx.fireChannelRead(msg); // Chuyển ownership, không release lại.
+        // Lightweight counting/instrumentation, do not retain a reference to msg.
+        ctx.fireChannelRead(msg); // Transfer ownership, do not release again.
     }
 }
 ```
 
-Ví dụ handler chủ đích tiêu thụ mọi input và không forward:
+Example handler that intentionally consumes every input without forwarding:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -237,8 +237,8 @@ public final class ConsumeAndDropHandler
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
         try {
-            // Chính sách minh họa: không forward msg.
-            // Xử lý nhẹ hoặc đếm loại message được hủy.
+            // Illustrative policy: do not forward msg.
+            // Lightweight processing or counting discarded message types.
         } finally {
             ReferenceCountUtil.release(msg);
         }
@@ -246,26 +246,26 @@ public final class ConsumeAndDropHandler
 }
 ```
 
-Nếu quên `ReferenceCountUtil.release(msg)` trong ví dụ thứ hai, dữ liệu có reference counting có thể bị leak. Nếu thêm release vào ví dụ thứ nhất sau `fireChannelRead`, consumer phía sau có thể nhận dữ liệu đã bị giải phóng.
+If you forget `ReferenceCountUtil.release(msg)` in the second example, reference-counted data can leak. If you add a release in the first example after `fireChannelRead`, the downstream consumer can receive an already-released buffer.
 
-## 5. Ví dụ TCP server: từ ByteBuf sang String rồi xử lý theo kiểu
+## 5. TCP Server Example: From ByteBuf to String and Typed Processing
 
-### 5.1. Mô hình pipeline
+### 5.1. Pipeline Model
 
-Với TCP line protocol, mỗi message được kết thúc bằng newline `\n`:
+With a TCP line protocol, each message is terminated by a newline `\n`:
 
 ```text
 HEAD
-  LineBasedFrameDecoder(8192)       ByteBuf -> ByteBuf một dòng
+  LineBasedFrameDecoder(8192)       ByteBuf -> single-line ByteBuf
   StringDecoder(UTF-8)             ByteBuf -> String
   StringEncoder(UTF-8)             String  -> ByteBuf (outbound)
-  EchoStringHandler                nhận String, trả String
+  EchoStringHandler                receives String, replies String
 TAIL
 ```
 
-**Inbound** đi từ HEAD tới TAIL; **outbound** đi từ vị trí write ngược về HEAD. Ở đây `StringEncoder` nằm trước `EchoStringHandler`, vì vậy `ctx.writeAndFlush(String)` từ handler sẽ gặp encoder khi đi ngược pipeline.
+**Inbound** travels from HEAD to TAIL; **outbound** travels from the write location backward toward HEAD. Here `StringEncoder` sits before `EchoStringHandler`, so `ctx.writeAndFlush(String)` from the handler hits the encoder as it travels back up the pipeline.
 
-### 5.2. Code TCP echo hoàn chỉnh
+### 5.2. Complete TCP Echo Code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -330,7 +330,7 @@ public final class TypedEchoServer {
                     }
                 })
                 .bind("127.0.0.1", 8080)
-                .sync()               // Chỉ trong main thread.
+                .sync()               // Only on main thread.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:8080");
@@ -344,77 +344,77 @@ public final class TypedEchoServer {
 }
 ```
 
-Với một TCP client gửi byte UTF-8 `hi\n`, pipeline tạo `String "hi"` cho `EchoHandler`, rồi gửi `ACK:hi\n`. Nếu client gửi `h`, sau đó `i\n` thành hai chunk TCP, `LineBasedFrameDecoder` đợi đủ delimiter trước khi `StringDecoder` phát ra chuỗi.
+When a TCP client sends UTF-8 bytes `hi\n`, the pipeline produces `String "hi"` for `EchoHandler`, which sends `ACK:hi\n`. If the client sends `h` and then `i\n` in two TCP chunks, `LineBasedFrameDecoder` waits for the full delimiter before `StringDecoder` emits the string.
 
-**Giới hạn demo:** chỉ chạy trên loopback, chưa có TLS, xác thực, giới hạn request in-flight, idle timeout hoặc chính sách bảo vệ khi producer/consumer quá tải. `LineBasedFrameDecoder(8192)` giới hạn kích thước frame theo điều kiện của codec, nhưng không thay thế quota connection, queue và memory. Không đặt JDBC blocking, `Thread.sleep()` hay `ChannelFuture.sync()` trong `EchoHandler`.
+**Demo limitations:** runs on loopback only, with no TLS, authentication, in-flight request limits, idle timeouts, or overload protection for slow producers/consumers. `LineBasedFrameDecoder(8192)` caps frame size per codec configuration, but does not replace connection, queue, and memory quotas. Do not place blocking JDBC, `Thread.sleep()`, or `ChannelFuture.sync()` inside `EchoHandler`.
 
-### 5.3. Điều gì xảy ra khi thiếu StringDecoder?
+### 5.3. What Happens When StringDecoder Is Missing?
 
-Xóa `StringDecoder` nhưng vẫn giữ `EchoHandler extends SimpleChannelInboundHandler<String>`:
+Remove `StringDecoder` while keeping `EchoHandler extends SimpleChannelInboundHandler<String>`:
 
 ```text
 TCP bytes -> LineBasedFrameDecoder -> ByteBuf
                                     |
                                     +-> EchoHandler<String>
-                                            Không khớp kiểu.
-                                            Forward tới handler sau.
+                                            Type mismatch.
+                                            Forwards to next handler.
 ```
 
-Khi đó `channelRead0(ctx, String)` **không chạy**. Đây không phải lỗi do UTF-8, cũng không phải bằng chứng TCP chưa nhận byte; là **sai kiểu Java tại điểm vào handler**. Nếu không có handler phía sau, tail pipeline sẽ xử lý message không được tiêu thụ theo chính sách Netty. Cần **thêm decoder hoặc đổi kiểu generic và logic handler**, không ép cast `(String) msg`.
+Then `channelRead0(ctx, String)` **never runs**. This is neither a UTF-8 error nor evidence that TCP failed to receive bytes; it is a **Java type mismatch at the handler entry point**. If there is no handler downstream, the pipeline tail handles the unconsumed message according to Netty policy. You must **add the decoder or change the generic type and handler logic**, never force-cast `(String) msg`.
 
-## 6. Auto-release và ReferenceCounted: quy tắc sở hữu đầu vào
+## 6. Auto-release and ReferenceCounted: Input Ownership Rules
 
-### 6.1. Mặc định `autoRelease = true`
+### 6.1. Default `autoRelease = true`
 
-Constructor thông thường của `SimpleChannelInboundHandler<I>` dùng auto-release. Sau khi handler **chấp nhận** message và `channelRead0` kết thúc, Netty thực hiện tương đương `ReferenceCountUtil.release(msg)`.
+The standard constructor of `SimpleChannelInboundHandler<I>` enables auto-release. Once the handler **accepts** a message and `channelRead0` finishes, Netty executes the equivalent of `ReferenceCountUtil.release(msg)`.
 
-- Với `String`, lệnh release không có tác dụng vì String không implement `ReferenceCounted`.
-- Với `ByteBuf`, nếu không có reference khác đang giữ hợp lệ, `refCnt` giảm về 0 và buffer **không còn được truy cập**.
-- Với `DatagramPacket`, `FullHttpRequest`, `WebSocketFrame` có nội dung reference-counted, việc release wrapper có thể giải phóng nội dung byte bên trong theo contract của loại message.
-- Nếu `channelRead0` ném exception, auto-release input đã được chấp nhận vẫn được thực hiện qua đường `finally` của lớp cơ sở.
+- For `String`, the release call has no effect because `String` does not implement `ReferenceCounted`.
+- For `ByteBuf`, if no other valid references are held, `refCnt` drops to 0 and the buffer **must no longer be accessed**.
+- For `DatagramPacket`, `FullHttpRequest`, or `WebSocketFrame` with reference-counted contents, releasing the wrapper can release the underlying byte content per the message type's contract.
+- If `channelRead0` throws an exception, auto-release of the accepted input still executes via the base class's `finally` path.
 
-Vì thế, **auto-release là hành vi theo đối tượng được chấp nhận**, không đồng nghĩa tự đóng Channel, đóng TCP connection hay release tất cả buffer ứng dụng đã cấp phát.
+Thus, **auto-release applies to the accepted input object**; it does not close the Channel, close the TCP connection, or release all application-allocated buffers.
 
-### 6.2. Sơ đồ quyền sở hữu
+### 6.2. Ownership Sequence Diagram
 
 ```mermaid
 sequenceDiagram
     participant P as Pipeline
     participant H as SimpleChannelInboundHandler<ByteBuf>
-    participant N as Handler tiếp theo / outbound
+    participant N as Next handler / outbound
     P->>H: channelRead(ByteBuf refCnt=1)
     H->>H: acceptInboundMessage = true
     H->>H: channelRead0(ctx, msg)
-    alt chỉ tiêu thụ tại H
-        H->>H: xử lý trong callback
-        Note over H: Callback kết thúc
+    alt consumed only at H
+        H->>H: process within callback
+        Note over H: Callback finishes
         H->>H: autoRelease -> refCnt=0
-    else chuyển msg sang N
+    else forward msg to N
         H->>H: msg.retain() -> refCnt=2
-        H->>N: fireChannelRead(msg) hoặc writeAndFlush(msg)
-        Note over H: Callback kết thúc
+        H->>N: fireChannelRead(msg) or writeAndFlush(msg)
+        Note over H: Callback finishes
         H->>H: autoRelease -> refCnt=1
-        Note over N: N có trách nhiệm chuyển tiếp/giải phóng reference còn lại
+        Note over N: N is responsible for forwarding/releasing the remaining reference
     end
 ```
 
-**Một biến Java giữ `ByteBuf` không đồng nghĩa giữ một reference count mới.** `ByteBuf other = msg` không tăng `refCnt`; nếu cần message sống sau callback, phải copy hoặc retain theo thiết kế ownership.
+**A Java variable holding a `ByteBuf` does not hold a new reference count.** `ByteBuf other = msg` does not increment `refCnt`; if the message must outlive the callback, you must copy or retain according to your ownership design.
 
-### 6.3. Bảng contract theo trường hợp
+### 6.3. Ownership Contract by Case
 
-| Handler nhận message | Xử lý | Ai release? |
+| Handler & message received | Action | Who releases? |
 | --- | --- | --- |
-| `SimpleChannelInboundHandler<String>` chấp nhận String | Chỉ đọc chuỗi và trả lời | Auto-release là no-op cho String. |
-| `SimpleChannelInboundHandler<ByteBuf>` chấp nhận ByteBuf, chỉ đọc trong callback | Không forward | Lớp cơ sở auto-release input sau callback. |
-| `SimpleChannelInboundHandler<ByteBuf>` chấp nhận và forward cùng buffer | `ctx.fireChannelRead(msg.retain())` | Lớp cơ sở release reference ban đầu; consumer sau release reference đã retain. |
-| `SimpleChannelInboundHandler<ByteBuf>` chấp nhận và echo cùng buffer | `ctx.writeAndFlush(msg.retain())` | Lớp cơ sở release inbound; outbound pipeline/receiver tiếp quản reference còn lại. |
-| `SimpleChannelInboundHandler<String>` nhận ByteBuf không khớp | Tự forward không gọi `channelRead0` | Handler sau hoặc tail chịu ownership; handler hiện tại **không** release. |
-| `ChannelInboundHandlerAdapter` tiêu thụ ByteBuf, không forward | Xử lý rồi bỏ | Handler hiện tại phải release bằng `ReferenceCountUtil.release`. |
-| `SimpleChannelInboundHandler<ByteBuf>(false)` tiêu thụ ByteBuf | Đã tắt auto-release | Chính handler có trách nhiệm release hoặc chuyển ownership đúng contract. |
+| `SimpleChannelInboundHandler<String>` accepts String | Reads string and replies | Auto-release is a no-op for String. |
+| `SimpleChannelInboundHandler<ByteBuf>` accepts ByteBuf, reads only in callback | Does not forward | Base class auto-releases input after callback. |
+| `SimpleChannelInboundHandler<ByteBuf>` accepts and forwards same buffer | `ctx.fireChannelRead(msg.retain())` | Base class releases original reference; downstream consumer releases retained reference. |
+| `SimpleChannelInboundHandler<ByteBuf>` accepts and echoes same buffer | `ctx.writeAndFlush(msg.retain())` | Base class releases inbound; outbound pipeline/receiver takes over remaining reference. |
+| `SimpleChannelInboundHandler<String>` receives mismatched ByteBuf | Auto-forwards without calling `channelRead0` | Downstream handler or tail owns it; current handler does **not** release. |
+| `ChannelInboundHandlerAdapter` consumes ByteBuf without forwarding | Processes and drops | Current handler must release via `ReferenceCountUtil.release`. |
+| `SimpleChannelInboundHandler<ByteBuf>(false)` consumes ByteBuf | Auto-release disabled | Handler itself must release or transfer ownership per contract. |
 
-### 6.4. Tắt autoRelease khi thực sự cần
+### 6.4. Disabling autoRelease When Actually Needed
 
-Constructor cho phép lựa chọn `false`:
+The constructor allows passing `false`:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -425,7 +425,7 @@ public final class ManuallyReleasingHandler
         extends SimpleChannelInboundHandler<ByteBuf> {
 
     public ManuallyReleasingHandler() {
-        super(false); // Không tự release input đã chấp nhận.
+        super(false); // Do not auto-release accepted input.
     }
 
     @Override
@@ -433,7 +433,7 @@ public final class ManuallyReleasingHandler
             ChannelHandlerContext ctx, ByteBuf msg) {
         try {
             int size = msg.readableBytes();
-            // Xử lý ByteBuf hoàn toàn trong callback.
+            // Process ByteBuf completely inside the callback.
         } finally {
             msg.release();
         }
@@ -441,26 +441,26 @@ public final class ManuallyReleasingHandler
 }
 ```
 
-Tắt auto-release **không giúp một ByteBuf tự sống mãi**; nó chuyển hoàn toàn trách nhiệm release sang code ứng dụng. Khi đã dùng `super(false)`, phải quyết định rõ mọi nhánh success, exception, task rejection và forwarding. Không tắt chế độ này chỉ vì không hiểu vì sao buffer bị giải phóng: trước tiên hãy xác định đúng ownership.
+Disabling auto-release **does not make a ByteBuf live forever**; it transfers full release responsibility to application code. When using `super(false)`, you must account for every success, exception, task rejection, and forwarding branch. Do not disable this mode merely because you do not understand why a buffer was freed: clarify ownership first.
 
-## 7. Forward message từ `channelRead0`: khi nào cần retain?
+## 7. Forwarding Messages from `channelRead0`: When Is retain Needed?
 
-Một `SimpleChannelInboundHandler<I>` thường được dùng làm terminal consumer. Nhưng đôi khi handler muốn quan sát rồi chuyển một message đã nhận đến handler kế tiếp.
+A `SimpleChannelInboundHandler<I>` is typically a terminal consumer. Sometimes, however, a handler wants to inspect and pass an accepted message to the next handler.
 
-### 7.1. Forward sai: thông điệp có thể bị release sau callback
+### 7.1. Incorrect Forwarding: Message May Be Released After Callback
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf msg) {
-    // SAI: lớp cơ sở sẽ auto-release input khi callback kết thúc.
+    // WRONG: base class will auto-release input when callback returns.
     ctx.fireChannelRead(msg);
 }
 ```
 
-Nếu handler sau nhận message một cách bất đồng bộ, nó có thể đụng vào buffer đã về `refCnt=0`. Ngay cả khi có vẻ chạy được khi test đơn giản, đây là **vi phạm contract ownership**, dễ tạo bug phụ thuộc lịch thực thi.
+If a downstream handler processes the message asynchronously, it may hit a buffer already at `refCnt=0`. Even if it appears to work in simple tests, this **violates the ownership contract** and creates schedule-dependent bugs.
 
-### 7.2. Forward đúng: giữ một reference cho người nhận tiếp
+### 7.2. Correct Forwarding: Retain a Reference for the Next Receiver
 
 ```java
 @Override
@@ -470,14 +470,14 @@ protected void channelRead0(
 }
 ```
 
-- `retain()` tăng `refCnt` từ 1 lên 2 trong trường hợp thông thường.
-- `fireChannelRead(...)` đưa ownership của reference bổ sung tới handler inbound kế tiếp.
-- Sau callback, lớp cơ sở auto-release reference đầu vào, đưa `refCnt` về 1.
-- Handler nhận tiếp phải forward, consume và release, hoặc chuyển ownership hợp lệ; nếu không sẽ leak.
+- `retain()` increments `refCnt` from 1 to 2 in the normal case.
+- `fireChannelRead(...)` transfers ownership of the additional reference to the next inbound handler.
+- After the callback, the base class auto-releases the input reference, bringing `refCnt` back to 1.
+- The receiving handler must forward, consume and release, or validly transfer ownership; otherwise it leaks.
 
-**Khác biệt quan trọng:** khi message **không khớp `I`**, `SimpleChannelInboundHandler` đã tự forward mà **không auto-release nó**; vì vậy không cần tự retain chỉ để “sửa” đường chuyển tiếp mặc định này.
+**Important distinction:** when a message **does not match `I`**, `SimpleChannelInboundHandler` forwards it automatically **without auto-releasing it**; thus you do not need to retain manually just to "fix" this default forwarding path.
 
-### 7.3. Echo ByteBuf ra outbound
+### 7.3. Echoing a ByteBuf Outbound
 
 ```java
 public final class EchoBytesHandler
@@ -486,45 +486,45 @@ public final class EchoBytesHandler
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, ByteBuf inbound) {
-        // Một reference sống cho outbound.
+        // Keep one reference alive for outbound.
         ctx.writeAndFlush(inbound.retain());
     }
 }
 ```
 
-Ở đây `ctx.writeAndFlush` gửi dữ liệu từ context hiện tại **về phía HEAD** qua các outbound encoder phía trước. Nếu cần encoder hoặc `SslHandler`, hãy bảo đảm chúng thực sự nằm trên đường outbound; `ctx.channel().writeAndFlush` lại bắt đầu từ TAIL và có thể đi qua thêm outbound handler phía sau context.
+Here `ctx.writeAndFlush` sends data from the current context **toward HEAD** through upstream outbound encoders. If encoders or `SslHandler` are needed, ensure they sit along that outbound path; `ctx.channel().writeAndFlush` starts from TAIL and may pass through additional outbound handlers behind the context.
 
-Không gọi `inbound.release()` thêm một lần trong callback mặc định, vì lớp cơ sở sẽ tự release reference inbound. Với `EmbeddedChannel`, khi test đọc buffer outbound bằng `readOutbound()`, chính test phải release buffer đó sau khi sử dụng.
+Do not call `inbound.release()` an extra time in the default callback, because the base class automatically releases the inbound reference. With `EmbeddedChannel`, when a test retrieves an outbound buffer via `readOutbound()`, the test itself must release that buffer after use.
 
-## 8. Giữ message cho công việc bất đồng bộ: copy hoặc retain
+## 8. Retaining Messages for Asynchronous Work: Copy or Retain
 
-Đây là nơi lỗi `IllegalReferenceCountException` xuất hiện thường xuyên nhất.
+This is where `IllegalReferenceCountException` appears most frequently.
 
-### 8.1. Anti-pattern: đưa input vào executor mà không giữ ownership
+### 8.1. Anti-Pattern: Submitting Input to an Executor Without Retaining Ownership
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf msg) {
-    executor.execute(() -> parseAndStore(msg)); // SAI!
+    executor.execute(() -> parseAndStore(msg)); // WRONG!
 }
 ```
 
-Callback trả về nhanh, lớp cơ sở release message đã được chấp nhận. Worker có thể chạy muộn và truy cập bộ nhớ không còn thuộc nó.
+The callback returns quickly and the base class releases the accepted message. The worker may run later and touch memory it no longer owns.
 
-### 8.2. Cách đơn giản: copy dữ liệu có lifetime riêng
+### 8.2. Simple Approach: Copy Data with an Independent Lifetime
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf msg) {
     byte[] snapshot = new byte[msg.readableBytes()];
-    msg.getBytes(msg.readerIndex(), snapshot); // Không dịch readerIndex.
+    msg.getBytes(msg.readerIndex(), snapshot); // Does not advance readerIndex.
 
     try {
         workers.execute(() -> {
-            // Snapshot độc lập với vòng đời ByteBuf inbound.
-            // Công việc này chạy trên bounded worker executor.
+            // Snapshot is independent of the inbound ByteBuf lifecycle.
+            // This work runs on a bounded worker executor.
             try {
                 String result = blockingLookup(snapshot);
                 ctx.executor().execute(() -> {
@@ -546,11 +546,11 @@ protected void channelRead0(
 }
 ```
 
-Đây là **snippet phương pháp**: `workers` là executor **có queue hữu hạn**, `blockingLookup(byte[])` và encoder phản hồi `String` phải được ứng dụng cung cấp. Code production còn cần xử lý executor shutdown, request deadline, timeout, kết quả hoàn thành sai thứ tự, queue giới hạn theo client và lỗi write. Các lệnh `ctx.executor().execute` nên được bảo vệ khi executor đang shutting down. Không dùng `Thread.sleep()` hoặc `Future.get()` trong `channelRead0`.
+This is a **methodological snippet**: `workers` is a **bounded-queue** executor, and `blockingLookup(byte[])` plus the `String` response encoder must be supplied by the application. Production code must also handle executor shutdown, request deadlines, timeouts, out-of-order completions, per-client queue caps, and write failures. Calls to `ctx.executor().execute` should be guarded when the executor is shutting down. Never use `Thread.sleep()` or `Future.get()` inside `channelRead0`.
 
-Ưu điểm: không cần giữ `ByteBuf` qua callback; nhược điểm: tốn bộ nhớ heap và chi phí sao chép. Cần đặt **frame size limit** trước khi copy.
+Pros: no need to hold `ByteBuf` across callbacks; cons: heap allocation and copy cost. Enforce a **frame size limit** before copying.
 
-### 8.3. Retain để tránh copy khi ownership đã rõ
+### 8.3. Retaining to Avoid Copies When Ownership Is Clear
 
 ```java
 @Override
@@ -572,33 +572,33 @@ protected void channelRead0(
 }
 ```
 
-`retainedDuplicate()` tạo một view có chỉ số riêng, **chia sẻ vùng nhớ** và tăng reference count. Nó không bảo đảm an toàn khi nhiều thread cùng sửa vùng byte chung. Bên nhận phải release đúng một lần theo ownership đã nhận, kể cả nhánh lỗi. Nếu xử lý nhiều request trên một connection bằng executor song song, phải giải quyết **thứ tự phản hồi** khi protocol yêu cầu.
+`retainedDuplicate()` creates a view with independent indices that **shares the underlying memory** and increments the reference count. It does not guarantee safety if multiple threads concurrently mutate the shared bytes. The receiver must release exactly once per owned reference, including on failure paths. If multiple requests on one connection are processed in parallel by an executor, **response ordering** must be handled when required by the protocol.
 
-### 8.4. Không nên dùng auto-release làm cơ chế backpressure
+### 8.4. Do Not Use Auto-release as a Backpressure Mechanism
 
-Auto-release chỉ giải phóng **input mà handler đã xử lý**; nó không giới hạn queue công việc, số message đang chờ, số byte outbound hay bộ nhớ do application tự copy. Khi producer nhanh hơn consumer, cần admission control, bounded queue, in-flight limit, timeout và phản ứng với `Channel.isWritable()`.
+Auto-release only frees **the input the handler just processed**; it does not limit task queues, pending messages, outbound bytes, or application-copied memory. When producers outpace consumers, you need admission control, bounded queues, in-flight limits, timeouts, and reactions to `Channel.isWritable()`.
 
-## 9. Các kiểu message cụ thể trong TCP, UDP, HTTP và WebSocket
+## 9. Specific Message Types in TCP, UDP, HTTP, and WebSocket
 
-### 9.1. TCP: ByteBuf và message framing
+### 9.1. TCP: ByteBuf and Message Framing
 
-Trong pipeline TCP:
+In a TCP pipeline:
 
 ```text
 TCP socket
-  -> ByteBuf từ transport
+  -> ByteBuf from transport
   -> LengthFieldBasedFrameDecoder
-  -> ByteBuf một frame (đã loại header nếu cấu hình)
-  -> MessageToMessageDecoder<ByteBuf> hoặc StringDecoder
+  -> Single-frame ByteBuf (header stripped if configured)
+  -> MessageToMessageDecoder<ByteBuf> or StringDecoder
   -> String / Request object
   -> SimpleChannelInboundHandler<Request>
 ```
 
-TCP **không giữ ranh giới message**. Một lần `channelRead` có thể nhận nửa frame hoặc hai frame nối liền; vì vậy handler kiểu `String`, `Request` không nên tự suy ranh giới chỉ từ chunk byte thô. Decoder đặt trước giúp tránh đọc thiếu header, vượt `readableBytes` và cấp phát không giới hạn.
+TCP **does not preserve message boundaries**. A single `channelRead` can receive half a frame or two concatenated frames; therefore `String` or `Request` handlers must not infer boundaries from raw byte chunks alone. An upstream decoder prevents short header reads, reading past `readableBytes`, and unbounded allocations.
 
-Đối với một protocol nhị phân, có thể viết một `MessageToMessageDecoder<ByteBuf>` chuyển frame thành `Request` và tiếp theo là `SimpleChannelInboundHandler<Request>`. Nếu `Request` chứa giữ lại `ByteBuf` thay vì copy payload, decoder phải chuyển ownership đúng; tránh release input của decoder rồi để `Request` trỏ vào vùng dữ liệu đã giải phóng.
+For a binary protocol, you can write a `MessageToMessageDecoder<ByteBuf>` that turns a frame into a `Request`, followed by `SimpleChannelInboundHandler<Request>`. If `Request` retains a `ByteBuf` rather than copying the payload, the decoder must transfer ownership properly; avoid letting the decoder release the input while `Request` points to freed memory.
 
-### 9.2. UDP: nhận DatagramPacket, không phải String tự động
+### 9.2. UDP: Receiving DatagramPacket, Not Automatic Strings
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -616,7 +616,7 @@ public final class UdpEchoHandler
         String message = packet.content()
             .toString(StandardCharsets.UTF_8);
 
-        // Response có buffer ĐỘC LẬP để auto-release input an toàn.
+        // Response uses an INDEPENDENT buffer so input auto-releases safely.
         ByteBuf response = ctx.alloc().buffer();
         response.writeCharSequence("ACK:" + message,
                                    StandardCharsets.UTF_8);
@@ -627,11 +627,11 @@ public final class UdpEchoHandler
 }
 ```
 
-`DatagramPacket` gồm `content(): ByteBuf` và địa chỉ. Input packet được handler mặc định auto-release sau callback; response sử dụng buffer mới, chuyển ownership cho outbound. UDP không có TCP accept/stream framing; các datagram có ranh giới riêng nhưng **không bảo đảm đến nơi, đúng thứ tự hay không bị lặp**.
+`DatagramPacket` contains `content(): ByteBuf` and an address. The input packet is auto-released by the default handler after the callback; the response allocates a new buffer and transfers ownership outbound. UDP has no TCP accept or stream framing; datagrams carry their own boundaries but **do not guarantee delivery, ordering, or deduplication**.
 
-Nếu chỉ khai báo `SimpleChannelInboundHandler<String>` cho một UDP channel chưa có decoder tương ứng, nó sẽ không tự đọc chuỗi từ `DatagramPacket`.
+Simply declaring `SimpleChannelInboundHandler<String>` on a UDP channel without an appropriate decoder will not automatically extract strings from `DatagramPacket`.
 
-### 9.3. HTTP: FullHttpRequest cần codec/aggregator phù hợp
+### 9.3. HTTP: FullHttpRequest Requires an Appropriate Codec/Aggregator
 
 ```text
 TCP socket -> HttpServerCodec -> HttpRequest + HttpContent chunks
@@ -640,32 +640,32 @@ TCP socket -> HttpServerCodec -> HttpRequest + HttpContent chunks
            -> SimpleChannelInboundHandler<FullHttpRequest>
 ```
 
-Một handler `SimpleChannelInboundHandler<FullHttpRequest>` chỉ nhận **full request** khi pipeline đã tạo kiểu đó; nó không tự tập hợp các chunk. `HttpObjectAggregator` giúp đơn giản hóa API nhưng có thể tăng lượng bộ nhớ giữ theo connection; phải đặt `maxContentLength` hợp lý. Với body lớn hoặc streaming, nên thiết kế handler xử lý `HttpContent` theo từng chunk và quản lý reference count tương ứng.
+A `SimpleChannelInboundHandler<FullHttpRequest>` receives a **full request** only when the pipeline produces that type; it does not aggregate chunks on its own. `HttpObjectAggregator` simplifies the API but can increase per-connection buffered memory; set a sensible `maxContentLength`. For large bodies or streaming, design handlers that process `HttpContent` chunk by chunk and manage reference counts accordingly.
 
-`FullHttpRequest` là message reference-counted. Đoạn code sau chỉ đọc body **trong callback**, nên không cần retain:
+`FullHttpRequest` is a reference-counted message. The code below reads the body **only inside the callback**, so no retain is required:
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, FullHttpRequest request) {
     int bodyBytes = request.content().readableBytes();
-    // Parse và validate có giới hạn; tạo FullHttpResponse riêng.
-    // Không giữ request.content() để chạy sau callback khi chưa retain/copy.
+    // Parse and validate with bounds; build an independent FullHttpResponse.
+    // Do not keep request.content() beyond the callback without retaining/copying.
 }
 ```
 
-Khi tạo `FullHttpResponse` mới có `ByteBuf` body, response chuyển ownership cho outbound pipeline qua `writeAndFlush`. Nếu cần offload nội dung request, phải xử lý lifetime của `request` hoặc `request.content()` trước khi callback kết thúc.
+When creating a new `FullHttpResponse` with a `ByteBuf` body, the response transfers ownership to the outbound pipeline via `writeAndFlush`. If offloading request content, manage the lifetime of `request` or `request.content()` before the callback ends.
 
-### 9.4. WebSocket: subtype frame quyết định handler nhận
+### 9.4. WebSocket: Frame Subtypes Determine Handler Matching
 
-Sau HTTP upgrade, pipeline có thể tạo các `WebSocketFrame`:
+After an HTTP upgrade, the pipeline can emit `WebSocketFrame` subtypes:
 
-- `TextWebSocketFrame` chứa payload văn bản.
-- `BinaryWebSocketFrame` chứa byte nhị phân.
-- `PingWebSocketFrame`, `PongWebSocketFrame`, `CloseWebSocketFrame` mang semantics điều khiển.
-- Một số handler WebSocket của Netty xử lý/control frame hoặc fragmentation theo pipeline; ứng dụng phải tuân contract protocol chứ không giả định mọi frame đều là text.
+- `TextWebSocketFrame` carries text payloads.
+- `BinaryWebSocketFrame` carries binary bytes.
+- `PingWebSocketFrame`, `PongWebSocketFrame`, and `CloseWebSocketFrame` carry control semantics.
+- Certain Netty WebSocket handlers handle control frames or fragmentation in the pipeline; the application must obey protocol contracts rather than assuming every frame is text.
 
-Ví dụ handler chỉ xử lý text:
+Example handler for text only:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -678,29 +678,29 @@ public final class TextFrameHandler
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, TextWebSocketFrame frame) {
-        // frame.text() sử dụng nội dung của frame trong callback.
+        // frame.text() accesses the frame content within the callback.
         ctx.writeAndFlush(new TextWebSocketFrame(
             "ACK:" + frame.text()
         ));
-        // Input frame được auto-release sau callback.
+        // Input frame is auto-released after the callback.
     }
 }
 ```
 
-Handler này không xử lý trực tiếp `BinaryWebSocketFrame`; message không khớp sẽ được forward qua pipeline. Đừng để control frame không có đường xử lý phù hợp. Nếu giữ `frame.content()` cho một tác vụ async, cần retain/copy và release đúng.
+This handler does not directly process `BinaryWebSocketFrame`; unmatched messages are forwarded down the pipeline. Do not leave control frames without a proper handling path. If keeping `frame.content()` for an async task, retain/copy and release properly.
 
-### 9.5. TLS không làm handler tự nhận sai kiểu
+### 9.5. TLS Does Not Make a Handler Receive the Wrong Type on Its Own
 
-`SslHandler` giải mã TLS và đưa plaintext byte vào các tầng tiếp theo trên inbound, nhưng **không tự biến byte ứng dụng thành `String` hay `FullHttpRequest`**. Vẫn phải có decoder protocol tương ứng. `channelActive` phản ánh vòng đời transport, không tự chứng minh TLS handshake đã thành công; nếu cần gửi dữ liệu sau handshake, xử lý `SslHandler.handshakeFuture()` hoặc state ứng dụng đúng cách.
+`SslHandler` decrypts TLS and passes plaintext bytes downstream on inbound, but **does not turn application bytes into `String` or `FullHttpRequest`**. You still need the corresponding protocol decoders. `channelActive` reflects transport lifecycle, not proof that the TLS handshake succeeded; if you need to send data after handshake completion, handle `SslHandler.handshakeFuture()` or application state appropriately.
 
-## 10. Cách bố trí Pipeline để không bỏ nhầm kiểu
+## 10. Pipeline Layout to Avoid Mismatched Types
 
-### 10.1. Thứ tự codec là một phần của contract kiểu
+### 10.1. Codec Order Is Part of the Type Contract
 
-Một pipeline length-prefixed TCP có thể được thiết kế như sau:
+A length-prefixed TCP pipeline can be laid out as follows:
 
 ```java
-// Giả định ch là SocketChannel đang được init.
+// Assume ch is a SocketChannel being initialized.
 ch.pipeline().addLast(
     new LengthFieldBasedFrameDecoder(
         65_540, 0, 4, 0, 4
@@ -726,63 +726,63 @@ ch.pipeline().addLast(
 );
 ```
 
-Inbound: `ByteBuf` → `LengthFieldBasedFrameDecoder` → `ByteBuf` payload → `StringDecoder` → `String`.
+Inbound: `ByteBuf` → `LengthFieldBasedFrameDecoder` → payload `ByteBuf` → `StringDecoder` → `String`.
 
-Outbound từ context handler: `String` → `StringEncoder` → `ByteBuf` → `LengthFieldPrepender` → bytes có header → socket.
+Outbound from the handler context: `String` → `StringEncoder` → `ByteBuf` → `LengthFieldPrepender` → header-prefixed bytes → socket.
 
-**Chú ý hai điểm độc lập:**
+**Note two independent facts:**
 
-1. `SimpleChannelInboundHandler<String>` lọc kiểu inbound, **không** quyết định outbound encoder có nhận `String` hay không.
-2. `ctx.writeAndFlush` đi **ngược về HEAD từ context hiện tại**; các outbound handler đặt về phía TAIL so với context bị bỏ qua. `channel.writeAndFlush` bắt đầu từ TAIL, có thể đi qua tập handler khác.
+1. `SimpleChannelInboundHandler<String>` filters inbound types; it does **not** decide whether an outbound encoder accepts `String`.
+2. `ctx.writeAndFlush` travels **backward toward HEAD from the current context**; outbound handlers placed toward TAIL relative to the context are skipped. `channel.writeAndFlush` starts from TAIL and may traverse a different set of handlers.
 
-Giới hạn `65_540` ở ví dụ bằng header 4 byte + payload tối đa 65.536 byte; cần thêm kiểm tra outbound payload để không gửi vượt chính sách protocol.
+The `65_540` limit in the example equals a 4-byte header + up to 65,536 bytes of payload; outbound payload checks must also be added so the protocol policy is not violated when sending.
 
-### 10.2. Một pipeline có thể có nhiều typed handlers
+### 10.2. A Pipeline Can Have Multiple Typed Handlers
 
 ```text
 HEAD
   ProtocolFrameDecoder                  ByteBuf -> Command / Event
-  SimpleChannelInboundHandler<Command>  xử lý Command
-  SimpleChannelInboundHandler<Event>    xử lý Event
-  FallbackInboundHandler                xử lý/trả lỗi kiểu chưa hỗ trợ
+  SimpleChannelInboundHandler<Command>  handles Command
+  SimpleChannelInboundHandler<Event>    handles Event
+  FallbackInboundHandler                handles/returns error for unsupported types
 TAIL
 ```
 
-Nếu đầu vào là `Command`, handler thứ nhất chấp nhận và mặc định tiêu thụ message; handler `Event` **không nhận** trừ khi handler `Command` chủ động forward. Nếu là `Event`, handler `Command` forward và handler `Event` nhận.
+If the input is a `Command`, the first handler accepts and consumes it by default; the `Event` handler **does not receive it** unless the `Command` handler explicitly forwards it. If it is an `Event`, the `Command` handler forwards and the `Event` handler receives it.
 
-**Thứ tự có tác dụng.** Một handler kiểu rộng như `SimpleChannelInboundHandler<Object>` đặt trước những handler chuyên biệt có thể chấp nhận gần như mọi message và chặn chúng lại, khiến các handler phía sau không bao giờ được gọi. Nên đặt handler **chuyên biệt trước**, fallback cuối, và quy định rõ message nào được tiêu thụ/forward.
+**Ordering matters.** A broad handler like `SimpleChannelInboundHandler<Object>` placed before specialized handlers can accept almost every message and consume them, preventing downstream handlers from ever being invoked. Place **specialized handlers first**, fallback last, and clearly define which messages are consumed vs. forwarded.
 
-### 10.3. Không ép kiểu trực tiếp khi Netty đã lọc kiểu
+### 10.3. Do Not Cast Directly When Netty Already Filters Types
 
-Không làm điều này:
+Do not do this:
 
 ```java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    String request = (String) msg; // Dễ ClassCastException.
+    String request = (String) msg; // Prone to ClassCastException.
 }
 ```
 
-Thay bằng typed handler, hoặc dùng `instanceof` với `ChannelInboundHandlerAdapter` khi cần xử lý nhiều kiểu và kiểm soát ownership. Nếu override `channelRead` trong một lớp kế thừa `SimpleChannelInboundHandler`, có thể **bỏ qua toàn bộ logic lọc kiểu và auto-release của lớp cơ sở**; không override trừ khi nắm rõ contract, và nếu thực sự cần thì phải gọi/duy trì đúng hành vi của `super.channelRead`.
+Instead use a typed handler, or `instanceof` with `ChannelInboundHandlerAdapter` when multiple types must be handled with manual ownership control. Overriding `channelRead` in a subclass of `SimpleChannelInboundHandler` can **bypass the base class's entire type-filtering and auto-release logic**; do not override it unless you fully understand the contract, and if truly needed, call/preserve `super.channelRead` behavior.
 
-## 11. Thiết kế handler an toàn với EventLoop và trạng thái dùng chung
+## 11. EventLoop-Safe Handler Design and Shared State
 
-### 11.1. Typed handler không tạo thread riêng
+### 11.1. Typed Handlers Do Not Create Dedicated Threads
 
-`SimpleChannelInboundHandler<String>` chỉ lọc message; nó **không cấp thread riêng cho từng message**. Callback thường chạy trên `EventLoop` của Channel. Một EventLoop có thể phục vụ hàng trăm hoặc hàng nghìn Channel, nên callback phải ngắn và không blocking.
+`SimpleChannelInboundHandler<String>` only filters messages; it **does not allocate a thread per message**. Callbacks usually run on the Channel's `EventLoop`. One EventLoop can serve hundreds or thousands of Channels, so callbacks must be short and non-blocking.
 
-Tránh:
+Avoid:
 
-- `Thread.sleep()`, `Future.get()`, `CompletableFuture.join()` hoặc `ChannelFuture.sync()` trong callback.
-- JDBC/HTTP client đồng bộ hoặc I/O file chậm trên EventLoop.
-- Vòng lặp CPU dài, log synchronous quá nhiều, lock tranh chấp.
-- Queue unbounded cho worker hoặc outbound khi downstream chậm.
+- `Thread.sleep()`, `Future.get()`, `CompletableFuture.join()`, or `ChannelFuture.sync()` inside callbacks.
+- Synchronous JDBC/HTTP clients or slow file I/O on the EventLoop.
+- Long CPU loops, excessive synchronous logging, or contended locks.
+- Unbounded queues for workers or outbound traffic when downstream is slow.
 
-Dùng API async thật sự hoặc executor **có giới hạn** cho việc buộc phải blocking, kèm deadline, admission control và xử lý kết quả về đúng context khi cần duy trì trạng thái per-channel.
+Use genuinely asynchronous APIs or a **bounded** executor for unavoidable blocking work, with deadlines, admission control, and result dispatching back to the proper context when maintaining per-channel state.
 
-### 11.2. Một instance handler có thể bị dùng bởi nhiều Channel không?
+### 11.2. Can One Handler Instance Be Used by Multiple Channels?
 
-Mỗi `Channel` có `ChannelPipeline` riêng. Thông thường, tạo handler mới trong `ChannelInitializer.initChannel` giúp state theo connection tách biệt:
+Each `Channel` has its own `ChannelPipeline`. Typically, creating a fresh handler in `ChannelInitializer.initChannel` keeps per-connection state isolated:
 
 ```java
 @Override
@@ -791,69 +791,69 @@ protected void initChannel(SocketChannel ch) {
 }
 ```
 
-Nếu handler chứa mutable state theo session (ví dụ `StringBuilder`, request count từng client, pending request map), **không chia sẻ cùng một instance** giữa nhiều pipeline.
+If a handler holds mutable per-session state (e.g., `StringBuilder`, per-client request count, pending request map), **do not share the same instance** across multiple pipelines.
 
-Netty hỗ trợ `@ChannelHandler.Sharable` cho handler thực sự có thể dùng chung; annotation này **không tự làm code thread-safe**. Khi đánh dấu sharable, handler phải không giữ mutable per-channel state hoặc phải quản lý chia sẻ state an toàn. Nhiều Channel có thể chạy trên nhiều EventLoop thread. Generic type matching và auto-release **không** giải quyết race condition trong fields.
+Netty supports `@ChannelHandler.Sharable` for handlers genuinely designed to be shared; this annotation **does not make code thread-safe by itself**. When marked sharable, a handler must hold no mutable per-channel state or must manage shared state safely. Multiple Channels can execute on multiple EventLoop threads. Generic type matching and auto-release do **not** prevent race conditions in fields.
 
-### 11.3. Ordering khi offload
+### 11.3. Ordering When Offloading
 
-Nếu request A và B trên cùng TCP Channel được xử lý qua worker pool song song, B có thể hoàn thành trước A. Nếu giao thức yêu cầu thứ tự, dùng request ID, per-channel sequential queue hoặc reorder buffer có giới hạn. Thêm executor không tự bảo đảm thứ tự kết quả, ngay cả khi inbound `channelRead0` trên EventLoop ban đầu có thứ tự.
+If requests A and B on the same TCP Channel are executed in parallel on a worker pool, B may finish before A. When the protocol requires ordering, use request IDs, a per-channel sequential queue, or a bounded reorder buffer. Adding an executor does not preserve result ordering, even when inbound `channelRead0` on the EventLoop was originally ordered.
 
-## 12. Backpressure, giới hạn tài nguyên và xử lý lỗi
+## 12. Backpressure, Resource Limits, and Error Handling
 
-### 12.1. Auto-release không phải giới hạn bộ nhớ
+### 12.1. Auto-Release Is Not a Memory Limit
 
-Một handler có thể auto-release `ByteBuf` ngay sau callback nhưng vẫn tạo hàng chục nghìn `String`, copy payload vào `byte[]` hoặc tạo outbound `ByteBuf` giữ trong pending queue. Vẫn phải có:
+A handler can auto-release `ByteBuf` immediately after a callback yet still allocate tens of thousands of `String`s, copy payloads into `byte[]`, or enqueue outbound `ByteBuf`s in pending queues. You still need:
 
-- Giới hạn frame/HTTP body và số request đang xử lý.
-- Executor bounded khi offload nghiệp vụ.
-- `WriteBufferWaterMark`, `isWritable()` và `channelWritabilityChanged()` khi peer đọc chậm.
-- Timeout/idle handling và cleanup per-channel, cả trên nhánh lỗi.
-- Giám sát heap/direct memory, pending writes, event loop lag, p95/p99 và error rate.
+- Limits on frames/HTTP bodies and in-flight request counts.
+- Bounded executors when offloading business work.
+- `WriteBufferWaterMark`, `isWritable()`, and `channelWritabilityChanged()` for slow peers.
+- Timeouts/idle handling and per-channel cleanup, including on error paths.
+- Monitoring heap/direct memory, pending writes, event loop lag, p95/p99 latency, and error rates.
 
 ```mermaid
 flowchart LR
     A["Inbound ByteBuf"] --> B["Frame / codec"]
     B --> C["Typed handler"]
-    C --> D{"Worker/producer còn khả năng?"}
-    D -->|Có| E["Xử lý và tạo response"]
-    D -->|Không| F["Giảm đọc / từ chối / timeout"]
+    C --> D{"Worker/producer capacity available?"}
+    D -->|Yes| E["Process and build response"]
+    D -->|No| F["Throttle reads / reject / timeout"]
     E --> G["Outbound Buffer"]
     G --> H{"Channel writable?"}
-    H -->|Có| I["Flush / socket"]
-    H -->|Không| J["Điều tiết producer, bounded queue"]
+    H -->|Yes| I["Flush / socket"]
+    H -->|No| J["Throttle producer, bounded queue"]
 ```
 
-`WriteBufferWaterMark` chỉ phát tín hiệu dựa trên pending outbound, **không** tự chặn mọi write hoặc giới hạn tổng direct memory. Nếu dùng `AUTO_READ=false` để điều tiết TCP inbound, phải có cơ chế bật lại an toàn. Với UDP, cần rate limit/drop/feedback ở tầng protocol vì không có TCP flow control.
+`WriteBufferWaterMark` only signals pending outbound volume; it **does not automatically block writes or cap total direct memory**. If using `AUTO_READ=false` to throttle inbound TCP, ensure a safe re-enable mechanism. For UDP, enforce rate limiting/dropping/feedback at the protocol layer since TCP flow control does not exist.
 
-### 12.2. Exception trong `channelRead0`
+### 12.2. Exceptions in `channelRead0`
 
-Nếu logic nghiệp vụ ném exception:
+If business logic throws an exception:
 
-- Input đã được handler chấp nhận vẫn thường được auto-release nhờ đường `finally` của lớp cơ sở.
-- Exception được chuyển theo cơ chế xử lý ngoại lệ của pipeline, có thể tới `exceptionCaught`.
-- **Netty không mặc nhiên bảo đảm mọi exception sẽ đóng Channel**; ứng dụng cần định nghĩa policy: response lỗi, close, retry có giới hạn hoặc báo metrics.
-- Không giữ reference đến input đã release trong callback lỗi hoặc logging async nếu chưa copy dữ liệu cần giữ.
+- Accepted input is still normally auto-released via the base class's `finally` path.
+- The exception propagates through the pipeline's exception handling mechanism and can reach `exceptionCaught`.
+- **Netty does not automatically close a Channel on every exception**; the application must define a policy: error response, close, bounded retry, or metric emission.
+- Do not retain references to already-released input in error callbacks or async logging without copying the data to keep.
 
-Ví dụ chính sách đơn giản:
+Simple policy example:
 
 ```java
 @Override
 public void exceptionCaught(
         ChannelHandlerContext ctx, Throwable cause) {
-    // Log có kiểm soát, không gửi thông tin nội bộ nhạy cảm cho client.
+    // Log safely with rate/size control; do not expose internal details to clients.
     cause.printStackTrace();
-    ctx.close(); // Chính sách demo: kết thúc connection lỗi.
+    ctx.close(); // Demo policy: terminate the failing connection.
 }
 ```
 
-Khi phục vụ public API, giới hạn khối lượng log và lỗi từ client (frame quá dài, input malformed) để tránh log flooding. Không trộn lỗi parse/cấu trúc protocol với lỗi downstream một cách thiếu kiểm soát.
+When serving a public API, bound log volume and client-triggered errors (oversized frames, malformed input) to prevent log flooding. Do not conflate protocol parsing/framing errors with downstream infrastructure failures indiscriminately.
 
-## 13. Kiểm thử loại message và auto-release bằng EmbeddedChannel
+## 13. Testing Message Types and Auto-Release with EmbeddedChannel
 
-`EmbeddedChannel` cho phép chạy pipeline in-memory, đẩy inbound message và đọc outbound/inbound ở cuối pipeline mà không mở port mạng. Điều này phù hợp để kiểm tra **handler nào nhận message** và **refCnt trước/sau callback**.
+`EmbeddedChannel` runs a pipeline in-memory, allowing you to push inbound messages and read outbound/inbound outputs at the ends of the pipeline without opening network ports. This is ideal for verifying **which handler accepts a message** and **`refCnt` before/after callbacks**.
 
-### 13.1. Kiểm thử loại String được xử lý, ByteBuf được forward
+### 13.1. Testing That String Is Handled and ByteBuf Is Forwarded
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -893,16 +893,16 @@ public class TypedHandlerTest {
             channel.writeInbound("hello");
             assertEquals(1, accepted.get());
             assertEquals("ACK:hello", channel.readOutbound());
-            assertNull(channel.readInbound()); // String đã được tiêu thụ.
+            assertNull(channel.readInbound()); // String was consumed.
 
-            channel.writeInbound(raw); // Không khớp <String>.
-            assertEquals(1, accepted.get()); // channelRead0 không tăng.
-            ByteBuf forwarded = channel.readInbound(); // Đến TAIL.
+            channel.writeInbound(raw); // Does not match <String>.
+            assertEquals(1, accepted.get()); // channelRead0 did not increment.
+            ByteBuf forwarded = channel.readInbound(); // Reached TAIL.
             try {
-                assertSame(raw, forwarded); // Không bị decoder tự biến đổi.
+                assertSame(raw, forwarded); // Not auto-transformed by a decoder.
                 assertEquals(1, forwarded.refCnt());
             } finally {
-                forwarded.release(); // Test sở hữu object readInbound().
+                forwarded.release(); // Test owns the object from readInbound().
             }
         } finally {
             channel.finishAndReleaseAll();
@@ -911,14 +911,14 @@ public class TypedHandlerTest {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `String` khớp kiểu nên được xử lý bởi `channelRead0` và response được đưa vào outbound queue.
-- `ByteBuf` không khớp nên `SimpleChannelInboundHandler<String>` gọi `fireChannelRead`; cuối cùng test có thể đọc `ByteBuf` trong inbound queue.
-- Input `ByteBuf` **chưa bị SimpleChannelInboundHandler tự release**, vì handler đã forward. Test phải release reference đã nhận qua `readInbound()`.
-- Không có socket/codec: `EmbeddedChannel` cho phép outbound `String` được giữ như object; với TCP thật, cần `StringEncoder`.
+- `String` matches the type, so it is handled by `channelRead0` and the response goes into the outbound queue.
+- `ByteBuf` does not match, so `SimpleChannelInboundHandler<String>` calls `fireChannelRead`; ultimately the test reads the `ByteBuf` from the inbound queue.
+- The input `ByteBuf` was **not auto-released by `SimpleChannelInboundHandler`**, because the handler forwarded it. The test must release the reference retrieved via `readInbound()`.
+- Without a socket or codec, `EmbeddedChannel` lets the outbound `String` remain as an object; over real TCP, `StringEncoder` is required.
 
-### 13.2. Kiểm thử auto-release với ByteBuf đã được chấp nhận
+### 13.2. Testing Auto-Release on Accepted ByteBuf
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -939,7 +939,7 @@ class ByteBufAutoReleaseTest {
                 @Override
                 protected void channelRead0(
                         ChannelHandlerContext ctx, ByteBuf msg) {
-                    // Chỉ đọc trong callback, không forward.
+                    // Read only within callback, do not forward.
                     assertEquals(3, msg.readableBytes());
                 }
             }
@@ -952,7 +952,7 @@ class ByteBufAutoReleaseTest {
         try {
             channel.writeInbound(input);
             assertNull(channel.readInbound());
-            assertEquals(0, input.refCnt()); // Đã auto-release.
+            assertEquals(0, input.refCnt()); // Auto-released.
         } finally {
             channel.finishAndReleaseAll();
         }
@@ -960,9 +960,9 @@ class ByteBufAutoReleaseTest {
 }
 ```
 
-Test không release input thêm lần nữa, vì sau callback `refCnt=0`. Với `SimpleChannelInboundHandler<ByteBuf>(false)`, test phải tự release hoặc kiểm tra việc handler đã release để không tạo leak.
+The test does not release `input` again, because after the callback `refCnt=0`. With `SimpleChannelInboundHandler<ByteBuf>(false)`, the test must release manually or verify the handler released it to avoid leaks.
 
-### 13.3. Kiểm thử retained forwarding an toàn
+### 13.3. Testing Safe Retained Forwarding
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -1007,58 +1007,58 @@ class RetainForwardTest {
 }
 ```
 
-Nếu test bỏ `retain()` ở handler đầu, reference còn lại có thể đã về 0 trước khi consumer nhận message. Nếu test bỏ `forwarded.release()`, nó để lại reference gây leak.
+If the test omits `retain()` in the first handler, the remaining reference count may drop to 0 before the consumer receives the message. If the test omits `forwarded.release()`, it leaves a dangling reference that leaks.
 
-### 13.4. Những test khác nên bổ sung
+### 13.4. Additional Tests Worth Adding
 
-| Ca kiểm thử | Điều xác minh |
+| Test case | What it verifies |
 | --- | --- |
-| Pipeline nhận hai TCP chunk của cùng frame | Framing decoder tích lũy đủ rồi mới phát message đúng kiểu. |
-| Một chunk chứa hai frame | Handler typed được gọi hai lần với hai message. |
-| Input sai kiểu, có handler kế tiếp | Message được chuyển tiếp không mất hoặc release sớm. |
-| Input sai kiểu, không handler nào xử lý | Quan sát cảnh báo/hành vi tail, tránh leak và sai kỳ vọng. |
-| Accepted input autoRelease true/false | Reference count theo contract mong muốn. |
-| Handler nhận `FullHttpRequest`/`DatagramPacket` | Wrapper và `content()` được giải phóng hợp lý. |
-| Async executor reject/timeout | Không để retained/copy buffer tồn tại vô hạn. |
-| Outbound encoder bị đặt sai vị trí | Phát hiện write failure hoặc message chưa encode. |
-| Channel đóng trước khi async result hoàn tất | Không gửi response sai và cleanup idempotent. |
-| EventLoop có tải | Không có blocking callback, p99 và pending queue được đo. |
+| Pipeline receives two TCP chunks of the same frame | Framing decoder accumulates until complete before emitting the typed message. |
+| Single chunk contains two frames | Typed handler is invoked twice with two messages. |
+| Wrong input type with a downstream handler present | Message is forwarded without loss or premature release. |
+| Wrong input type with no handler accepting it | Observe tail warning/behavior to prevent leaks and mismatched assumptions. |
+| Accepted input with `autoRelease` true/false | Reference counts follow the intended contract. |
+| Handler receives `FullHttpRequest`/`DatagramPacket` | Wrapper and `content()` are released appropriately. |
+| Async executor rejects/times out | Retained/copied buffers do not remain alive indefinitely. |
+| Outbound encoder placed in wrong position | Detect write failures or unencoded messages. |
+| Channel closes before async result completes | Does not emit invalid responses and cleanup is idempotent. |
+| EventLoop under load | No blocking callbacks; p99 latency and pending queues measured. |
 
-`EmbeddedChannel` không thay thế socket integration test: nó không mô phỏng đầy đủ NIO selector, TCP packet fragmentation thực tế từ OS, retransmission, UDP loss, TLS handshake hoặc backpressure ở NIC. Khi cần xác minh tính đúng đắn với hệ thống mạng thật, bổ sung loopback/integration test và kiểm thử tải.
+`EmbeddedChannel` does not replace socket integration tests: it does not fully simulate NIO selectors, real OS TCP packet fragmentation, retransmissions, UDP packet loss, TLS handshakes, or NIC-level backpressure. When verifying correctness over real networks, add loopback/integration tests and load tests.
 
-## 14. Những lỗi thiết kế thường gặp và cách chẩn đoán
+## 14. Common Design Mistakes and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng sửa |
+| Symptom | Possible cause | Fix direction |
 | --- | --- | --- |
-| `channelRead0(String)` không bao giờ chạy | Input thực tế là `ByteBuf`, thiếu `StringDecoder` hoặc decoder sai thứ tự. | Vẽ kiểu message tại từng handler; thêm framing + decoder phù hợp. |
-| Handler nhận kiểu rộng nuốt mất message chuyên biệt | `SimpleChannelInboundHandler<Object>` đặt trước handler hẹp. | Sắp xếp chuyên biệt trước hoặc forward có chủ đích. |
-| Input `ByteBuf` bị leak | Handler adapter consume nhưng không release hoặc `super(false)` quên xử lý. | Dùng `ReferenceCountUtil.release` đúng ownership. |
-| `IllegalReferenceCountException` sau callback | Lưu ByteBuf trong async task hoặc forward mà không retain/copy. | Giữ reference hợp lệ trước khi callback kết thúc. |
-| Double-release | Đã auto-release còn tự release input trong `channelRead0`. | Chỉ một chủ sở hữu giải phóng mỗi reference; không release trùng. |
-| Input wrapper HTTP/UDP còn data sau callback bị hỏng | Lưu `request.content()` hoặc `packet.content()` mà không retain/copy. | Copy/retain trước, release ở consumer. |
-| Không gửi response dù handler có chạy | Thiếu outbound encoder; `ctx.write` bỏ qua encoder phía TAIL; quên flush. | Kiểm tra pipeline HEAD/TAIL, type outbound và future failure. |
-| Exception xảy ra, Channel vẫn mở | Chưa định nghĩa `exceptionCaught`/policy close. | Xử lý lỗi phù hợp protocol, timeout và metrics. |
-| Một handler dùng chung gây lẫn session | Instance có mutable state được share qua nhiều Channel. | Tạo handler mới per-channel hoặc bảo đảm sharable/thread-safe. |
-| Latency p99 cao | Handler typed có blocking I/O, CPU work hoặc queue quá lớn. | Profile EventLoop lag, offload bounded, thêm backpressure. |
-| Dữ liệu xử lý sai thứ tự sau offload | Worker tasks hoàn tất không theo thứ tự nhận. | Request ID, per-channel sequencing/reorder có giới hạn. |
-| UDP string handler không nhận packet | Input là `DatagramPacket` chứ không phải String. | Dùng handler đúng kiểu hoặc decoder UDP rõ ràng. |
+| `channelRead0(String)` never runs | Actual input is `ByteBuf`, missing `StringDecoder` or wrong decoder order. | Trace message types at each handler; add proper framing + decoder. |
+| Broad handler swallows specialized messages | `SimpleChannelInboundHandler<Object>` placed before narrower handlers. | Put specialized handlers first or forward intentionally. |
+| Input `ByteBuf` leaks | Adapter consumes without releasing or `super(false)` forgets to release. | Use `ReferenceCountUtil.release` matching ownership. |
+| `IllegalReferenceCountException` after callback | Stored `ByteBuf` in async task or forwarded without `retain`/copy. | Retain a valid reference or copy before callback ends. |
+| Double-release | Auto-released and manually released again in `channelRead0`. | Exactly one owner releases each reference; never release twice. |
+| HTTP/UDP wrapper data corrupted after callback | Kept `request.content()` or `packet.content()` without retaining/copying. | Copy/retain first, release in consumer. |
+| No response sent even though handler ran | Missing outbound encoder; `ctx.write` skipped TAIL-side encoder; forgot flush. | Check pipeline HEAD/TAIL, outbound types, and write future failures. |
+| Exception occurs, Channel stays open | No `exceptionCaught`/close policy defined. | Handle errors per protocol, timeouts, and metrics. |
+| Shared handler mixes sessions | Instance has mutable state shared across Channels. | Create per-channel instances or make sharable/thread-safe. |
+| High p99 latency | Typed handler performs blocking I/O, heavy CPU work, or unbounded queuing. | Profile EventLoop lag, offload boundedly, add backpressure. |
+| Responses arrive out of order after offload | Worker tasks complete out of arrival order. | Use request IDs, per-channel sequencing/bounded reordering. |
+| UDP string handler receives no packets | Input is `DatagramPacket`, not `String`. | Use matching handler type or explicit UDP decoder. |
 
-Một quy trình debug ngắn nhưng hiệu quả:
+A short but effective debugging checklist:
 
-1. In/quan sát **kiểu Java** message tại điểm vào pipeline (có giới hạn logging).
-2. Kiểm tra vị trí các decoder inbound trước `SimpleChannelInboundHandler<I>`.
-3. Kiểm tra `acceptInboundMessage` và generic `I` cụ thể.
-4. Quan sát message có được forward hay đã bị handler tiêu thụ.
-5. Đối với reference-counted, kiểm tra `refCnt()` tại điểm nhận/chuyển giao/release.
-6. Kiểm tra code offload, exception, shutdown và thời điểm Channel đóng.
-7. Kiểm tra kiểu outbound, đường `ctx.write`, encoder, TLS và future.
-8. Dùng `EmbeddedChannel` viết lại một test nhỏ tái hiện hành vi, sau đó mới benchmark qua socket thật.
+1. Print/observe the **Java type** of messages entering the pipeline (with bounded logging).
+2. Verify inbound decoder placement before `SimpleChannelInboundHandler<I>`.
+3. Check `acceptInboundMessage` and the concrete generic `I`.
+4. Observe whether messages are forwarded or consumed by handlers.
+5. For reference-counted types, inspect `refCnt()` at receive, handoff, and release points.
+6. Check offload code, exceptions, shutdown, and Channel closure timing.
+7. Check outbound types, `ctx.write` paths, encoders, TLS, and futures.
+8. Write a minimal `EmbeddedChannel` test to reproduce the behavior, then benchmark over real sockets.
 
-## 15. Bài thực hành và câu hỏi tự kiểm tra
+## 15. Practice Exercises and Self-Check Questions
 
-### 15.1. Bài tập A — phân luồng nhiều kiểu message
+### 15.1. Exercise A — Routing Multiple Message Types
 
-Giả sử một decoder đưa ra hai loại object `Command` và `Event`. Tạo pipeline gồm:
+Suppose a decoder emits two object types: `Command` and `Event`. Build a pipeline:
 
 ```text
 HEAD
@@ -1069,53 +1069,53 @@ HEAD
 TAIL
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Khi decoder phát `Command`, chỉ handler Command tăng counter và tiêu thụ message.
-2. Khi decoder phát `Event`, handler Command tự động forward; handler Event nhận.
-3. Khi decoder phát một kiểu không hỗ trợ, fallback quyết định trả lỗi hoặc drop với cleanup đúng.
-4. Thử đảo thứ tự và thêm handler kiểu `Object` đầu pipeline; giải thích vì sao handler hẹp phía sau có thể không nhận message.
+1. When the decoder emits `Command`, only the Command handler increments a counter and consumes the message.
+2. When the decoder emits `Event`, the Command handler automatically forwards; the Event handler receives it.
+3. When the decoder emits an unsupported type, the fallback decides to reply with an error or drop with proper cleanup.
+4. Try reversing the order and adding an `Object` handler at the front of the pipeline; explain why narrower downstream handlers may never receive messages.
 
-### 15.2. Bài tập B — chứng minh reference counting
+### 15.2. Exercise B — Proving Reference Counting
 
-Tạo `SimpleChannelInboundHandler<ByteBuf>` với ba chế độ:
+Create a `SimpleChannelInboundHandler<ByteBuf>` in three modes:
 
-- Chế độ 1: đọc xong, không forward — xem `refCnt=0` sau callback.
-- Chế độ 2: `ctx.fireChannelRead(msg.retain())` — handler sau nhận reference còn sống.
-- Chế độ 3: `super(false)` và release thủ công — xác nhận không double-release.
+- Mode 1: read and do not forward — observe `refCnt=0` after the callback.
+- Mode 2: `ctx.fireChannelRead(msg.retain())` — downstream handler receives a live reference.
+- Mode 3: `super(false)` with manual release — verify no double-release.
 
-Thử thêm async task nhận buffer. So sánh trường hợp sai không retain/copy với trường hợp đúng bằng `retainedDuplicate()` hoặc `copy()`. **Chỉ chạy các lỗi cố ý trong unit test**, không triển khai leak ở production.
+Try adding an async task receiving the buffer. Compare the wrong case (no retain/copy) with the correct case using `retainedDuplicate()` or `copy()`. **Run intentional bugs in unit tests only**; never deploy leaks to production.
 
-### 15.3. Bài tập C — TCP, HTTP và UDP
+### 15.3. Exercise C — TCP, HTTP, and UDP
 
-Thiết kế một handler nhận `String` cho TCP line protocol, một handler nhận `FullHttpRequest` cho HTTP request có body nhỏ và một handler nhận `DatagramPacket` cho UDP. Với mỗi handler, ghi rõ **decoder/aggregator đứng trước, kiểu Java đầu vào, kiểu outbound, chỗ release input và quy tắc giới hạn payload**. Dùng `EmbeddedChannel` kiểm tra từng kiểu và integration test khi cần socket thật.
+Design a handler accepting `String` for a TCP line protocol, one accepting `FullHttpRequest` for small-body HTTP requests, and one accepting `DatagramPacket` for UDP. For each handler, document the **preceding decoder/aggregator, Java input type, outbound type, where input is released, and payload size limits**. Use `EmbeddedChannel` to test each type and integration tests where real sockets are required.
 
-### 15.4. Bài tập D — overload và EventLoop
+### 15.4. Exercise D — Overload and EventLoop
 
-Tạo server nhận nhiều connection, mỗi request gọi một service có độ trễ giả lập. So sánh:
+Create a server accepting multiple connections where each request calls a service with simulated latency. Compare:
 
-1. Handler chặn EventLoop bằng `Thread.sleep()` (chỉ trong thí nghiệm).
-2. Handler copy dữ liệu, gửi sang executor bounded rồi xử lý kết quả bất đồng bộ.
-3. Thêm request in-flight limit, timeout và phản ứng với `isWritable()`.
+1. Handler blocking the EventLoop with `Thread.sleep()` (experiment only).
+2. Handler copying data, submitting to a bounded executor, and handling results asynchronously.
+3. Adding an in-flight request limit, timeout, and reaction to `isWritable()`.
 
-Đo success throughput, p50/p95/p99, EventLoop lag, queue depth, memory và tỷ lệ lỗi. Giải thích vì sao **chọn đúng generic `I` và auto-release vẫn không thay thế backpressure**.
+Measure success throughput, p50/p95/p99 latency, EventLoop lag, queue depth, memory, and error rate. Explain why **choosing the right generic `I` and auto-release still do not replace backpressure**.
 
-### 15.5. Câu hỏi tự kiểm tra
+### 15.5. Self-Check Questions
 
-1. `SimpleChannelInboundHandler<String>` có tự decode `ByteBuf` thành String không?
-2. Handler có gọi `channelRead0` khi nhận kiểu không tương thích không? Message đó đi đâu?
-3. `acceptInboundMessage` đóng vai trò gì? Override sai có thể gây lỗi nào?
-4. Vì sao `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release input sau callback?
-5. Khi input là `String`, auto-release có giải phóng bộ nhớ String như `ByteBuf` không?
-6. `ChannelInboundHandlerAdapter` tiêu thụ `ByteBuf` mà không forward thì ai release?
-7. Vì sao `ctx.fireChannelRead(msg)` từ `channelRead0` không đủ an toàn với `ByteBuf` nếu auto-release đang bật?
-8. `retain()` và `copy()` khác nhau thế nào về bộ nhớ, chi phí và ownership?
-9. Vì sao không được giữ `FullHttpRequest.content()` sau callback mà không giữ reference?
-10. Một `DatagramPacket` gồm dữ liệu và metadata gì? Nó có phải String không?
-11. Tại sao `SimpleChannelInboundHandler<TextWebSocketFrame>` không tự xử lý `BinaryWebSocketFrame`?
-12. `@Sharable` có làm mutable state của handler tự động thread-safe không?
-13. Vì sao `ctx.writeAndFlush(String)` còn phụ thuộc vị trí `StringEncoder` outbound?
-14. Nếu decoder phát `Command` và `Event`, thứ tự các typed handler ảnh hưởng ra sao?
-15. Vì sao `EmbeddedChannel` rất hữu ích để test reference count nhưng không chứng minh latency TCP thật?
+1. Does `SimpleChannelInboundHandler<String>` automatically decode `ByteBuf` into `String`?
+2. Does the handler invoke `channelRead0` on an incompatible type? Where does that message go?
+3. What role does `acceptInboundMessage` play? What bugs can an incorrect override cause?
+4. Why does `SimpleChannelInboundHandler<ByteBuf>` auto-release input after the callback by default?
+5. When input is `String`, does auto-release free String memory the same way it does for `ByteBuf`?
+6. If `ChannelInboundHandlerAdapter` consumes a `ByteBuf` without forwarding, who releases it?
+7. Why is `ctx.fireChannelRead(msg)` from `channelRead0` unsafe for `ByteBuf` when auto-release is enabled?
+8. How do `retain()` and `copy()` differ in memory usage, cost, and ownership?
+9. Why must you not keep `FullHttpRequest.content()` past the callback without retaining/copying?
+10. What data and metadata does a `DatagramPacket` contain? Is it a `String`?
+11. Why does `SimpleChannelInboundHandler<TextWebSocketFrame>` not handle `BinaryWebSocketFrame` automatically?
+12. Does `@Sharable` automatically make a handler's mutable state thread-safe?
+13. Why does `ctx.writeAndFlush(String)` still depend on the outbound placement of `StringEncoder`?
+14. If a decoder emits `Command` and `Event`, how does the order of typed handlers affect behavior?
+15. Why is `EmbeddedChannel` great for testing reference counts yet unable to prove real TCP latency?
 
-**Kết luận:** `SimpleChannelInboundHandler<I>` đơn giản hóa thiết kế vì **chỉ nhận các message phù hợp kiểu `I`** rồi thực thi `channelRead0`. Tuy nhiên, sự đơn giản đó dựa trên một hợp đồng quan trọng: **message phải được decoder đưa về đúng kiểu, input được chấp nhận thường bị auto-release, input không khớp được forward, và mọi reference giữ lại phải có người sở hữu/release rõ ràng**. Kết hợp typed handler với pipeline đúng thứ tự, EventLoop không chặn và backpressure có giới hạn là nền tảng để xây dựng dịch vụ Netty an toàn, dễ kiểm thử và ổn định.
+**Conclusion:** `SimpleChannelInboundHandler<I>` simplifies design by **accepting only messages matching type `I`** and running `channelRead0`. However, that simplicity relies on an important contract: **messages must be decoded to the right type first, accepted inputs are normally auto-released, mismatched inputs are forwarded, and any retained reference must have a clear owner/releaser**. Combining typed handlers with properly ordered pipelines, non-blocking EventLoops, and bounded backpressure is the foundation for safe, testable, and stable Netty services.

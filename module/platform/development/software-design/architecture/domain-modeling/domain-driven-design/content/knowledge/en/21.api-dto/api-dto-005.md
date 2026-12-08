@@ -1,58 +1,58 @@
-# Ánh xạ lỗi nghiệp vụ thành phản hồi có thể hiểu và xử lý
+# Mapping Business Errors to Understandable and Actionable Responses
 
-Một hệ thống có thể từ chối một yêu cầu vì nhiều lý do: đơn hàng đã được xác nhận, số dư không đủ, phiên bản dữ liệu đã thay đổi, người gọi không có quyền hoặc dịch vụ lưu trữ đang tạm thời không khả dụng. Những tình huống này không cùng một loại lỗi và không nên được trả về bằng một thông báo chung như “Request failed”.
+A system may reject a request for many reasons: the order has already been confirmed, the balance is insufficient, the data version has changed, the caller lacks permission, or the storage service is temporarily unavailable. These situations are not the same kind of error and should not be returned with a generic message like "Request failed".
 
-Trong Domain-Driven Design (DDD), mô hình miền chịu trách nhiệm nhận biết và diễn đạt các quy tắc nghiệp vụ. Application layer điều phối use case và xác định kết quả của thao tác. API adapter chuyển kết quả đó thành giao thức mà client hiểu được, chẳng hạn HTTP status, error code và cấu trúc Problem Details.
+In Domain-Driven Design (DDD), the domain model is responsible for recognizing and expressing business rules. The Application layer orchestrates the use case and determines the outcome of the operation. The API adapter translates that outcome into a protocol the client understands, such as an HTTP status, an error code, and a Problem Details structure.
 
-Mục tiêu của việc ánh xạ là giúp client hiểu điều gì đã xảy ra, có thể làm gì tiếp theo và có thể xử lý kết quả bằng máy. Hợp đồng lỗi cần ổn định, không để lộ chi tiết nội bộ và không biến lỗi kỹ thuật thành một quyết định nghiệp vụ giả.
+The goal of this mapping is to help clients understand what happened, what they can do next, and handle the outcome programmatically. The error contract must be stable, avoid leaking internal details, and avoid turning technical failures into fake business decisions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi nghiệp vụ, lỗi đầu vào, lỗi quyền truy cập, xung đột đồng thời và lỗi kỹ thuật.
-- Đặt trách nhiệm phát hiện và chuyển đổi lỗi ở đúng layer.
-- Thiết kế error code ổn định và thông tin lỗi hữu ích cho client.
-- Ánh xạ kết quả miền sang HTTP status và Problem Details.
-- Phân biệt 400, 401, 403, 404, 409, 412, 422 và 5xx theo ngữ nghĩa.
-- Trả lỗi validation theo từng field mà không làm lộ dữ liệu nhạy cảm.
-- Xử lý localization, correlation ID, retry và idempotency.
-- Kiểm thử mapping lỗi và tính tương thích của API contract.
+- Distinguish business errors, input errors, access control errors, concurrency conflicts, and technical errors.
+- Place error detection and translation responsibilities in the right layer.
+- Design stable error codes and useful error information for clients.
+- Map domain outcomes to HTTP statuses and Problem Details.
+- Distinguish `400`, `401`, `403`, `404`, `409`, `412`, `422`, and `5xx` semantically.
+- Return per-field validation errors without exposing sensitive data.
+- Handle localization, correlation IDs, retries, and idempotency.
+- Test error mapping and API contract compatibility.
 
-## 1. Không phải mọi lỗi đều giống nhau
+## 1. Not All Errors Are the Same
 
-Một request không thành công có thể xuất phát từ nhiều nguyên nhân:
+An unsuccessful request can stem from several causes:
 
-- **Lỗi đầu vào:** request thiếu trường bắt buộc, sai định dạng hoặc vi phạm giới hạn của hợp đồng API.
-- **Lỗi nghiệp vụ:** yêu cầu hợp lệ về cú pháp nhưng không được phép theo quy tắc miền, ví dụ đơn đã giao không thể bị hủy.
-- **Lỗi quyền truy cập:** actor chưa đăng nhập hoặc không được phép thực hiện hành động.
-- **Xung đột trạng thái/đồng thời:** dữ liệu đã thay đổi kể từ lúc client đọc hoặc một thao tác cạnh tranh đã thắng.
-- **Lỗi phụ thuộc bên ngoài:** database, broker hoặc payment provider tạm thời không khả dụng.
-- **Lỗi hệ thống không dự kiến:** bug, vi phạm giả định nội bộ hoặc lỗi lập trình.
+- **Input error:** the request is missing required fields, has an invalid format, or violates API contract limits.
+- **Business error:** the request is syntactically valid but not allowed by domain rules—for example, a delivered order cannot be cancelled.
+- **Access control error:** the actor is unauthenticated or not permitted to perform the action.
+- **State/concurrency conflict:** the data has changed since the client read it, or a competing operation won.
+- **External dependency failure:** the database, broker, or payment provider is temporarily unavailable.
+- **Unexpected system error:** a bug, violated internal assumption, or programming error.
 
-Nếu tất cả đều được chuyển thành HTTP 400 với thông báo “Invalid request”, client không thể phân biệt trường hợp nào cần sửa dữ liệu, trường hợp nào cần đăng nhập, trường hợp nào nên tải lại và trường hợp nào có thể thử lại sau.
+If all of these are converted into HTTP `400` with the message "Invalid request", clients cannot tell when to fix input, when to log in, when to reload, or when to retry later.
 
-| Loại lỗi | Ví dụ | Hướng xử lý của client |
+| Error Type | Example | Client's Next Step |
 | --- | --- | --- |
-| Đầu vào | Thiếu orderId hoặc quantity âm | Sửa request |
-| Nghiệp vụ | Đơn đã giao nên không thể hủy | Hiển thị lý do hoặc chọn hành động khác |
-| Quyền | Người dùng không có quyền xác nhận đơn | Đăng nhập hoặc yêu cầu quyền phù hợp |
-| Xung đột | Version đã cũ | Tải lại và quyết định lại |
-| Phụ thuộc ngoài | Payment provider timeout | Thử lại theo chính sách hoặc kiểm tra trạng thái |
-| Lỗi bất ngờ | Null pointer hoặc lỗi lập trình | Báo lỗi chung và cung cấp mã truy vết |
+| Input | Missing `orderId` or negative quantity | Fix the request |
+| Business | Order already delivered so cannot be cancelled | Display reason or choose another action |
+| Permission | User lacks permission to confirm order | Log in or request appropriate permission |
+| Conflict | Version is stale | Reload and decide again |
+| External dependency | Payment provider timeout | Retry according to policy or check status |
+| Unexpected failure | Null pointer or programming error | Show generic error and provide trace ID |
 
-Một thông báo lỗi hữu ích trả lời ba câu hỏi: điều gì đã xảy ra, nó được nhận diện bằng mã nào và bên gọi có thể làm gì tiếp theo.
+A useful error message answers three questions: what happened, what code identifies it, and what the caller can do next.
 
-## 2. Phân chia trách nhiệm giữa Domain, Application và API
+## 2. Dividing Responsibilities Between Domain, Application, and API
 
-Không nên để Entity hoặc Domain Service phụ thuộc HTTP status hay cấu trúc JSON. Một quy tắc như “đơn đã giao không thể hủy” vẫn đúng dù use case được gọi từ REST API, message handler, CLI hay một tác vụ nền.
+Entities or Domain Services should not depend on HTTP statuses or JSON structures. A rule like "a delivered order cannot be cancelled" holds true whether the use case is called from a REST API, a message handler, a CLI, or a background job.
 
-Có thể phân chia trách nhiệm như sau:
+Responsibilities can be divided as follows:
 
-- **Domain Model:** phát hiện vi phạm bất biến hoặc trả kết quả nghiệp vụ có ý nghĩa, ví dụ OrderCannotBeCancelled.
-- **Application Service:** điều phối use case, tải Aggregate, kiểm tra quyền ứng dụng, xử lý kết quả miền và phân biệt lỗi phụ thuộc.
-- **API Adapter:** ánh xạ kết quả ứng dụng sang HTTP status, response body, header và định dạng lỗi của API.
-- **Infrastructure Adapter:** chuyển lỗi kỹ thuật của database/provider thành lỗi tích hợp có ngữ nghĩa đủ an toàn để application xử lý.
+- **Domain Model:** detects invariant violations or returns meaningful domain outcomes, such as `OrderCannotBeCancelled`.
+- **Application Service:** orchestrates the use case, loads the Aggregate, checks application permissions, processes domain outcomes, and distinguishes dependency failures.
+- **API Adapter:** maps application outcomes to HTTP status, response body, headers, and the API's error format.
+- **Infrastructure Adapter:** translates database/provider technical errors into integration errors with safe semantics for Application to handle.
 
 ```mermaid
 flowchart TD
@@ -66,9 +66,9 @@ flowchart TD
     Infra -->|"Technical failure"| App
 ```
 
-### Domain không nên biết HTTP
+### The Domain Should Not Know About HTTP
 
-Không viết logic như:
+Do not write logic like:
 
 ```java
 if (order.isDelivered()) {
@@ -79,9 +79,9 @@ if (order.isDelivered()) {
 }
 ```
 
-Đoạn code trên buộc mô hình miền phụ thuộc Spring Web. Nếu cùng quy tắc được gọi từ message consumer hoặc batch job, lớp miền vẫn mang khái niệm HTTP dù không có HTTP request nào.
+The code above forces the domain model to depend on Spring Web. If the same rule is invoked from a message consumer or batch job, the domain layer still carries HTTP concepts even though there is no HTTP request.
 
-Thay vào đó, miền diễn đạt lỗi bằng một kiểu miền:
+Instead, the domain expresses the error using a domain type:
 
 ```java
 public final class OrderCannotBeCancelled
@@ -92,17 +92,17 @@ public final class OrderCannotBeCancelled
 }
 ```
 
-Hoặc trả một kết quả nghiệp vụ tường minh nếu việc từ chối là nhánh bình thường của use case. Application layer hoặc adapter sẽ quyết định cách biểu diễn ra bên ngoài.
+Or it returns an explicit domain outcome if rejection is a normal branch of the use case. The Application layer or adapter then decides how to represent it externally.
 
-Thông điệp exception trong ví dụ chỉ phục vụ nội bộ. Không nên mặc định trả nguyên văn nó cho client vì có thể chứa ID nội bộ, dữ liệu nhạy cảm hoặc chi tiết triển khai.
+The exception message in the example is for internal use only. Do not return it verbatim to clients by default, as it may contain internal IDs, sensitive data, or implementation details.
 
-## 3. Chọn giữa Domain Exception và Result Type
+## 3. Choosing Between Domain Exceptions and Result Types
 
-Có hai cách thường gặp để diễn đạt một hành vi không thể thực hiện.
+There are two common ways to express an action that cannot be performed.
 
-### Dùng exception cho vi phạm hoặc tình huống bất thường theo luồng gọi
+### Using Exceptions for Violations or Exceptional Situations in the Call Flow
 
-Exception có thể phù hợp khi một hành vi được yêu cầu nhưng vi phạm điều kiện miền và caller không thể tiếp tục luồng hiện tại:
+Exceptions can fit when an action is requested that violates domain preconditions and the caller cannot continue the current flow:
 
 ```java
 public void cancel(CancellationReason reason) {
@@ -115,11 +115,11 @@ public void cancel(CancellationReason reason) {
 }
 ```
 
-Exception mang ý nghĩa miền, không phải mã HTTP. Nó không nên được dùng cho mọi nhánh điều khiển thông thường nếu việc từ chối là kết quả dự kiến và xảy ra thường xuyên.
+The exception carries domain meaning, not an HTTP code. It should not be used for every normal control branch if rejection is an expected, frequent outcome.
 
-### Dùng Result Type cho các kết quả nghiệp vụ có thể dự đoán
+### Using Result Types for Predictable Business Outcomes
 
-Nếu use case có nhiều kết quả bình thường, có thể biểu diễn bằng kiểu kết quả:
+If a use case has multiple normal outcomes, it can be expressed with a result type:
 
 ```java
 public sealed interface CancelOrderOutcome
@@ -136,104 +136,104 @@ public record OrderNotFound(OrderId orderId)
     implements CancelOrderOutcome {}
 ```
 
-Application Service có thể trả các kết quả này để API adapter ánh xạ. Không cần dùng exception để biểu diễn một nhánh đã được mô tả trong hợp đồng use case.
+The Application Service can return these outcomes for the API adapter to map. There is no need to use exceptions to represent a branch already described in the use-case contract.
 
-### Chọn cách nào?
+### Which Should You Choose?
 
-| Tiêu chí | Domain Exception | Result Type |
+| Criterion | Domain Exception | Result Type |
 | --- | --- | --- |
-| Cách diễn đạt | Luồng hiện tại bị gián đoạn | Kết quả là một nhánh tường minh |
-| Phù hợp khi | Vi phạm điều kiện hoặc không thể tiếp tục | Nhiều kết quả nghiệp vụ dự kiến |
-| Caller | Bắt exception có kiểu ở ranh giới phù hợp | Pattern matching hoặc kiểm tra kiểu kết quả |
-| Chi phí | Cần quản lý exception mapping | Cần định nghĩa các variant |
-| Lưu ý | Không dùng exception chung chung cho mọi thứ | Không biến mọi lỗi kỹ thuật thành result nghiệp vụ |
+| Expression | Current flow is interrupted | Outcome is an explicit branch |
+| Fits when | Precondition violation or inability to continue | Multiple expected business outcomes |
+| Caller | Catches typed exceptions at the right boundary | Uses pattern matching or checks the result type |
+| Cost | Requires managing exception mapping | Requires defining variants |
+| Caveat | Do not use generic exceptions for everything | Do not turn every technical error into a business result |
 
-Hai cách có thể cùng tồn tại trong một hệ thống. Điều quan trọng là domain không trả HTTP response và API adapter không phải đoán ý nghĩa từ chuỗi thông báo.
+Both approaches can coexist in the same system. What matters is that the domain does not return HTTP responses and the API adapter does not have to guess meaning from message strings.
 
-## 4. Thiết kế error code ổn định
+## 4. Designing Stable Error Codes
 
-Client cần một mã lỗi ổn định để xử lý bằng chương trình. Không nên yêu cầu client so sánh nội dung message vì message có thể được dịch, chỉnh sửa hoặc thay đổi cách diễn đạt.
+Clients need a stable error code to handle errors programmatically. Do not require clients to compare message text, because messages may be translated, edited, or rephrased.
 
-Ví dụ các mã lỗi:
+Example error codes:
 
-| Error code | Ý nghĩa | Có thể hành động tiếp? |
+| Error code | Meaning | Next Action Possible? |
 | --- | --- | --- |
-| ORDER_NOT_FOUND | Không tìm thấy đơn | Kiểm tra ID hoặc quyền truy cập |
-| ORDER_ALREADY_CONFIRMED | Đơn đã được xác nhận | Không gửi lại cùng hành động |
-| ORDER_CANNOT_BE_CANCELLED | Trạng thái hiện tại không cho phép hủy | Chọn hành động khác |
-| ORDER_VERSION_CONFLICT | Dữ liệu đã thay đổi | Tải lại và đánh giá lại |
-| PAYMENT_PROVIDER_UNAVAILABLE | Nhà cung cấp thanh toán tạm thời không khả dụng | Có thể retry theo chính sách |
-| REQUEST_VALIDATION_FAILED | Input không đáp ứng hợp đồng | Sửa field được chỉ ra |
+| `ORDER_NOT_FOUND` | Order not found | Check ID or access permissions |
+| `ORDER_ALREADY_CONFIRMED` | Order is already confirmed | Do not resend the same action |
+| `ORDER_CANNOT_BE_CANCELLED` | Current state does not allow cancellation | Choose another action |
+| `ORDER_VERSION_CONFLICT` | Data has changed | Reload and re-evaluate |
+| `PAYMENT_PROVIDER_UNAVAILABLE` | Payment provider is temporarily unavailable | Can retry per policy |
+| `REQUEST_VALIDATION_FAILED` | Input does not satisfy the contract | Fix the indicated fields |
 
-Một error code tốt có các đặc điểm:
+A good error code has these characteristics:
 
-- Ổn định giữa các phiên bản API tương thích.
-- Không phụ thuộc vào ngôn ngữ hiển thị.
-- Có ý nghĩa rõ ràng và không quá tổng quát.
-- Không chứa ID người dùng, token hoặc dữ liệu nhạy cảm.
-- Có thể được ghi log, đo lường và tìm kiếm.
-- Có thể được tài liệu hóa để client biết cách xử lý.
+- Stable across compatible API versions.
+- Independent of display language.
+- Clear in meaning and not overly generic.
+- Free of user IDs, tokens, or sensitive data.
+- Suitable for logging, metrics, and searching.
+- Documented so clients know how to handle it.
 
-Không dùng tên class Java làm public error code. Việc đổi tên class nội bộ không nên buộc client thay đổi. Cũng không dùng mã lỗi database như SQLSTATE hoặc tên exception của provider làm hợp đồng công khai.
+Do not use Java class names as public error codes. Renaming an internal class should not force clients to change. Nor should you expose database error codes like SQLSTATE or provider exception names as public contracts.
 
-### Tách code, message và detail
+### Separating Code, Message, and Detail
 
-- **code:** mã máy đọc ổn định, ví dụ ORDER_VERSION_CONFLICT.
-- **title:** mô tả ngắn cho con người, có thể được dịch.
-- **detail:** giải thích cụ thể trong phạm vi an toàn.
-- **instance:** URI hoặc định danh của lần xảy ra lỗi nếu cần.
-- **correlationId/traceId:** mã để tìm log nội bộ, nếu chính sách cho phép công khai.
+- **code:** a stable machine-readable code, e.g., `ORDER_VERSION_CONFLICT`.
+- **title:** a short human-readable summary, which may be localized.
+- **detail:** a specific explanation within safe bounds.
+- **instance:** URI or identifier of the specific error occurrence if needed.
+- **correlationId/traceId:** an ID for looking up internal logs, if policy allows exposing it.
 
-Code phục vụ logic của client; message phục vụ người đọc. Không nên dùng message làm khóa điều khiển chương trình.
+Codes serve client logic; messages serve human readers. Do not use messages as programmatic control keys.
 
-## 5. Ánh xạ sang HTTP status code
+## 5. Mapping to HTTP Status Codes
 
-HTTP status thể hiện loại kết quả ở cấp giao thức. Nó không phải bản sao trực tiếp của domain error code.
+HTTP status codes express the outcome category at the protocol level. They are not a one-to-one mirror of domain error codes.
 
-| HTTP status | Ngữ nghĩa | Ví dụ |
+| HTTP status | Semantics | Example |
 | --- | --- | --- |
-| 400 Bad Request | Request không hợp lệ ở mức cú pháp hoặc hợp đồng | JSON sai, thiếu tham số bắt buộc |
-| 401 Unauthorized | Thiếu hoặc không hợp lệ thông tin xác thực | Token hết hạn |
-| 403 Forbidden | Đã nhận diện caller nhưng không cho phép hành động | Không có quyền xác nhận đơn |
-| 404 Not Found | Không tìm thấy tài nguyên hoặc không tiết lộ sự tồn tại | Order ID không tồn tại |
-| 409 Conflict | Xung đột với trạng thái hiện tại của tài nguyên | Đơn đã được xác nhận, version xung đột |
-| 412 Precondition Failed | Điều kiện HTTP được gửi qua request header không thỏa | If-Match ETag không còn khớp |
-| 422 Unprocessable Content | Nội dung hiểu được nhưng không thể xử lý theo ngữ nghĩa/hợp đồng | Field hợp lệ về cú pháp nhưng vi phạm quy tắc xử lý |
-| 429 Too Many Requests | Vượt giới hạn tần suất | Rate limit |
-| 500 Internal Server Error | Lỗi server không dự kiến | Bug hoặc lỗi không phân loại |
-| 502/503/504 | Lỗi gateway hoặc dịch vụ tạm thời | Upstream lỗi, unavailable hoặc timeout |
+| `400 Bad Request` | Request is invalid at the syntax or contract level | Malformed JSON, missing required parameter |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Expired token |
+| `403 Forbidden` | Caller is identified but not permitted to perform the action | Lacks permission to confirm order |
+| `404 Not Found` | Resource not found or its existence is hidden | Order ID does not exist |
+| `409 Conflict` | Conflict with the resource's current state | Order already confirmed, version conflict |
+| `412 Precondition Failed` | HTTP condition sent via request header is not met | `If-Match` ETag no longer matches |
+| `422 Unprocessable Content` | Content is understood but cannot be processed semantically/by contract | Syntactically valid field violates processing rules |
+| `429 Too Many Requests` | Rate limit exceeded | Rate limit |
+| `500 Internal Server Error` | Unexpected server failure | Bug or unclassified error |
+| `502/503/504` | Gateway or temporary service failure | Upstream error, unavailable, or timeout |
 
-### Phân biệt 400 và 422
+### Distinguishing 400 and 422
 
-Một quy ước phổ biến là dùng 400 cho lỗi parse hoặc cấu trúc request và 422 cho nội dung có cấu trúc hợp lệ nhưng không thể xử lý. Tuy nhiên, một API có thể chọn 400 cho cả validation errors nếu hợp đồng đã định nghĩa nhất quán. Điều quan trọng là client có thể nhận diện chi tiết field và error code.
+A common convention uses `400` for parse or request structure errors and `422` for structurally valid content that cannot be processed. However, an API may choose `400` for all validation errors if the contract defines it consistently. What matters is that clients can identify field details and error codes.
 
-### Phân biệt 409 và 412
+### Distinguishing 409 and 412
 
-Nếu client gửi version trong body và ứng dụng phát hiện xung đột trạng thái, 409 thường phù hợp. Nếu client dùng HTTP conditional request như If-Match và ETag không còn khớp, 412 diễn đạt chính xác việc precondition của giao thức thất bại.
+If the client sends a version in the body and the application detects a state conflict, `409` is usually appropriate. If the client uses HTTP conditional requests such as `If-Match` and the ETag no longer matches, `412` accurately expresses that the protocol precondition failed.
 
-Không trả 412 chỉ vì database optimistic lock thất bại nếu request không hề có precondition HTTP. Hãy ánh xạ theo hợp đồng mà client đã sử dụng.
+Do not return `412` just because a database optimistic lock failed when the request had no HTTP precondition. Map according to the contract the client used.
 
-### 401 và 403
+### 401 and 403
 
-401 có nghĩa request thiếu hoặc có credentials không hợp lệ; response thường cần challenge phù hợp với cơ chế xác thực. 403 có nghĩa server hiểu caller nhưng từ chối quyền thực hiện. Trong một số hệ thống, 404 được dùng thay 403 để không tiết lộ tài nguyên có tồn tại hay không. Đây là chính sách bảo mật cần được áp dụng nhất quán.
+`401` means the request lacks credentials or has invalid credentials; the response typically includes a challenge matching the authentication scheme. `403` means the server recognizes the caller but denies permission to act. In some systems, `404` is used instead of `403` to avoid disclosing whether a resource exists. This is a security policy that must be applied consistently.
 
-### Không dùng 200 cho mọi lỗi
+### Do Not Use 200 for Every Error
 
-Trả HTTP 200 với body chứa `success=false` hoặc `error=true` làm client khó sử dụng semantics HTTP, middleware, cache và monitoring. Chỉ dùng kiểu response như vậy nếu giao thức cấp cao hơn có hợp đồng riêng và được thiết kế rõ ràng; với REST/HTTP thông thường, hãy dùng status phù hợp.
+Returning HTTP `200` with a body containing `success=false` or `error=true` makes it hard for clients to leverage HTTP semantics, middleware, caching, and monitoring. Only use such a response pattern if a higher-level protocol has its own explicitly designed contract; for standard REST/HTTP, use appropriate status codes.
 
-## 6. Dùng Problem Details cho response lỗi HTTP
+## 6. Using Problem Details for HTTP Error Responses
 
-RFC 9457 định nghĩa Problem Details cho HTTP APIs. Response thường dùng media type `application/problem+json` và cung cấp các trường chuẩn:
+RFC 9457 defines Problem Details for HTTP APIs. Responses typically use the `application/problem+json` media type and provide standard fields:
 
-- type: URI nhận diện loại vấn đề.
-- title: tên ngắn của vấn đề.
-- status: HTTP status.
-- detail: mô tả cụ thể cho lần xảy ra lỗi.
-- instance: định danh lần xảy ra lỗi.
+- `type`: a URI identifying the problem type.
+- `title`: a short summary of the problem.
+- `status`: the HTTP status.
+- `detail`: a specific explanation for this occurrence.
+- `instance`: an identifier for this specific occurrence.
 
-API có thể thêm extension members như code, errors hoặc correlationId. Các extension cần được tài liệu hóa và giữ tương thích. Giá trị status trong body phải khớp với HTTP status thực tế của response; không chỉ đặt status trong JSON rồi gửi HTTP 200.
+An API can add extension members such as `code`, `errors`, or `correlationId`. Extensions must be documented and kept compatible. The `status` value in the body must match the actual HTTP status of the response; do not put a status inside JSON while sending HTTP `200`.
 
-Ví dụ response khi đơn không thể hủy:
+Example response when an order cannot be cancelled:
 
 ```json
 {
@@ -247,11 +247,11 @@ Ví dụ response khi đơn không thể hủy:
 }
 ```
 
-URI type nên ổn định và có thể trỏ tới tài liệu mô tả loại lỗi. Không cần tạo một trang riêng cho từng lần xảy ra lỗi; type định danh loại vấn đề, còn instance nhận diện lần xảy ra cụ thể nếu API có nhu cầu.
+The `type` URI should be stable and can point to documentation describing the error type. You do not need a separate page for every single occurrence; `type` identifies the problem category, while `instance` identifies the specific occurrence if the API needs it.
 
-### Lỗi validation theo field
+### Per-Field Validation Errors
 
-Một lỗi validation có thể chỉ ra nhiều field cùng lúc:
+A validation error can indicate multiple fields at once:
 
 ```json
 {
@@ -274,11 +274,11 @@ Một lỗi validation có thể chỉ ra nhiều field cùng lúc:
 }
 ```
 
-Tên field phải khớp với API contract, không nhất thiết trùng tên property trong Domain Model. Không trả giá trị nhạy cảm đã nhận trong request nếu nó có thể chứa thông tin cá nhân hoặc bí mật.
+Field names must match the API contract, not necessarily the property names in the Domain Model. Do not echo back sensitive values received in the request if they could contain personal information or secrets.
 
-## 7. Tạo một error contract trong Java
+## 7. Creating an Error Contract in Java
 
-Có thể chuẩn hóa lỗi ở application boundary bằng một kiểu dữ liệu không phụ thuộc HTTP:
+Errors at the application boundary can be standardized using an HTTP-independent data type:
 
 ```java
 public record ApplicationError(
@@ -299,9 +299,9 @@ public enum ErrorCategory {
 }
 ```
 
-Domain có thể dùng các exception có kiểu hoặc domain result. Application layer chuyển chúng thành ApplicationError hoặc outcome tương ứng. API adapter ánh xạ ApplicationError sang HTTP status và Problem Details.
+The Domain can use typed exceptions or domain results. The Application layer translates them into `ApplicationError` or corresponding outcomes. The API adapter maps `ApplicationError` to HTTP status and Problem Details.
 
-Ví dụ mapper:
+Example mapper:
 
 ```java
 public final class HttpErrorMapper {
@@ -324,11 +324,11 @@ public final class HttpErrorMapper {
 }
 ```
 
-Đây là chính sách ví dụ ánh xạ theo public error code và ngữ nghĩa của API. ErrorCategory vẫn hữu ích để phân nhóm log và metric, nhưng quá rộng để tự quyết định status cho mọi trường hợp: một BUSINESS_RULE có thể là 409 hoặc 422 tùy ý nghĩa và hợp đồng. Các code chưa được ánh xạ tường minh cần đi qua fallback an toàn và được ghi log để đội phát triển bổ sung mapping.
+This is an example policy mapping by public error code and API semantics. `ErrorCategory` remains useful for grouping logs and metrics, yet is too broad to automatically dictate status codes for all cases: a `BUSINESS_RULE` may be `409` or `422` depending on meaning and contract. Codes not explicitly mapped should pass through a safe fallback and be logged so developers can add a mapping.
 
-### Giữ mapping ở adapter
+### Keep Mapping in the Adapter
 
-Controller advice hoặc exception handler có thể tập trung việc chuyển application outcomes thành HTTP:
+Controller advice or an exception handler can centralize converting application outcomes to HTTP:
 
 ```java
 @RestControllerAdvice
@@ -356,37 +356,37 @@ public final class ApiExceptionHandler {
 }
 ```
 
-Handler không trả trực tiếp exception.getMessage(). Nó chọn error code công khai và nội dung đã được kiểm soát. Nếu Application Service đã trả Result Type thay vì ném exception, presenter/controller có thể pattern-match các variant và dùng cùng một ProblemDetailsFactory.
+The handler does not return `exception.getMessage()` directly. It selects the public error code and controlled text. If the Application Service returns a Result Type instead of throwing an exception, the presenter/controller can pattern-match the variants and use the same `ProblemDetailsFactory`.
 
-## 8. Thông điệp lỗi, localization và tính ổn định
+## 8. Error Messages, Localization, and Stability
 
-Message có thể được dịch theo ngôn ngữ của người dùng. Error code cần ổn định để client không phải thay đổi logic khi message thay đổi.
+Messages can be translated into the user's language. Error codes must remain stable so clients do not have to alter logic when messages change.
 
-Một hợp đồng có thể chứa messageKey nội bộ như `order.cannot-cancel`. API adapter dùng locale đã được xác định để chọn nội dung phù hợp. Tuy nhiên, không bắt client phải dịch messageKey nội bộ nếu API không công bố nó như hợp đồng.
+A contract may include an internal `messageKey` such as `order.cannot-cancel`. The API adapter uses the resolved locale to pick the appropriate text. However, do not force clients to translate internal `messageKey` values unless the API publishes them as part of the contract.
 
-Nên phân biệt:
+Distinguish between:
 
-- **Public error code:** ổn định, dành cho client.
-- **Localized message:** dành cho người dùng.
-- **Internal exception message:** phục vụ debug, không tự động công khai.
-- **Log detail:** thông tin vận hành, có thể chứa dữ liệu nhạy cảm nên cần chính sách bảo vệ.
+- **Public error code:** stable, intended for the client.
+- **Localized message:** intended for the human user.
+- **Internal exception message:** intended for debugging, not automatically made public.
+- **Log detail:** operational information, which may contain sensitive data and thus requires protection policies.
 
-Nếu client cần hành động theo lỗi, hãy dùng code và extension field có cấu trúc, không parse câu tiếng Việt hoặc tiếng Anh.
+If the client needs to branch on an error, use `code` and structured extension fields—do not parse Vietnamese or English sentences.
 
-## 9. Không làm lộ thông tin nội bộ hoặc nhạy cảm
+## 9. Do Not Leak Internal or Sensitive Information
 
-Response lỗi là một bề mặt API và cần được kiểm soát như response thành công. Không trả:
+Error responses are an API surface and must be controlled just like success responses. Never return:
 
-- Stack trace hoặc tên package/class nội bộ.
-- SQL, tên bảng, connection string hoặc thông tin database.
-- Access token, API key, password hoặc secret.
-- Dữ liệu cá nhân của người khác.
-- Thông tin cho phép đoán sự tồn tại của tài nguyên khi chính sách yêu cầu che giấu.
-- Chi tiết cấu hình hoặc topology của hạ tầng.
+- Stack traces or internal package/class names.
+- SQL, table names, connection strings, or database details.
+- Access tokens, API keys, passwords, or secrets.
+- Other people's personal data.
+- Information that reveals a resource's existence when policy requires hiding it.
+- Infrastructure configuration details or topology.
 
-Trong môi trường production, lỗi không dự kiến thường trả một thông báo chung và correlationId. Log nội bộ lưu exception gốc với trace phù hợp và quyền truy cập được kiểm soát.
+In production, unexpected errors typically return a generic message and a `correlationId`. Internal logs record the original exception with an appropriate trace and controlled access permissions.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -398,159 +398,159 @@ Ví dụ:
 }
 ```
 
-Client có thể cung cấp correlationId khi liên hệ hỗ trợ. Không dùng correlationId thay thế authentication hoặc authorization.
+Clients can provide the `correlationId` when contacting support. Do not use `correlationId` as a substitute for authentication or authorization.
 
-## 10. Retry và hướng dẫn hành động tiếp theo
+## 10. Retries and Guidance on Next Actions
 
-Một response lỗi nên giúp client biết có nên thử lại hay không. Tuy nhiên, không phải lỗi nào cũng có thể retry an toàn.
+An error response should help clients know whether to retry. However, not every error can be retried safely.
 
-| Trường hợp | Retry? | Gợi ý |
+| Situation | Retry? | Guidance |
 | --- | --- | --- |
-| Validation failed | Không | Sửa dữ liệu |
-| Business rule rejected | Thường không | Thay đổi điều kiện hoặc chọn hành động khác |
-| 401 | Sau khi xác thực lại | Làm mới credentials theo flow |
-| 403 | Không tự retry | Yêu cầu quyền phù hợp |
-| 409 conflict | Không retry nguyên request mù quáng | Tải trạng thái mới và quyết định lại |
-| 412 precondition failed | Không retry với ETag cũ | Đọc representation mới |
-| 429 rate limit | Có thể | Tuân thủ Retry-After |
-| 503 temporary unavailable | Có thể | Backoff, jitter và giới hạn số lần |
-| Timeout không rõ kết quả | Cần kiểm tra | Dùng idempotency key hoặc truy vấn trạng thái |
+| Validation failed | No | Fix the data |
+| Business rule rejected | Usually no | Change conditions or choose another action |
+| `401` | After re-authenticating | Refresh credentials per auth flow |
+| `403` | Do not auto-retry | Request appropriate permissions |
+| `409` conflict | Do not blindly retry the same request | Load latest state and decide again |
+| `412` precondition failed | Do not retry with stale ETag | Read the new representation |
+| `429` rate limit | Yes, possibly | Honor `Retry-After` |
+| `503` temporary unavailable | Yes, possibly | Backoff, jitter, and retry cap |
+| Timeout with unknown outcome | Must verify | Use idempotency key or query status |
 
 ### Retry-After
 
-Với rate limit hoặc dịch vụ tạm thời không khả dụng, server có thể trả Retry-After để gợi ý thời điểm thử lại. Client nên tôn trọng giá trị này, dùng exponential backoff và jitter khi phù hợp, đồng thời giới hạn số lần retry.
+For rate limits or temporarily unavailable services, the server can return `Retry-After` to suggest when to try again. Clients should respect this value, use exponential backoff and jitter where appropriate, and cap the number of retries.
 
-### Không retry tự động lỗi nghiệp vụ
+### Do Not Automatically Retry Business Errors
 
-Nếu OrderCannotBeCancelled vì đơn đã giao, retry sau một giây không làm điều kiện thay đổi. Client nên hiển thị lý do hoặc hướng dẫn chọn hành động khác.
+If `OrderCannotBeCancelled` occurs because the order is already delivered, retrying one second later will not change the condition. Clients should show the reason or guide the user to choose another action.
 
-### Timeout có thể không biết tác động đã xảy ra chưa
+### Timeouts May Leave Outcome Unknown
 
-Nếu client gọi xác nhận thanh toán và timeout trước khi nhận response, server có thể đã thực hiện giao dịch. Client không nên tạo một request mới với idempotency key khác. Hãy gửi lại cùng key hoặc truy vấn trạng thái theo operation/payment reference.
+If a client calls payment confirmation and times out before receiving a response, the server may have already executed the transaction. The client should not create a new request with a different idempotency key. Resend with the same key or query the status via an operation/payment reference.
 
-## 11. Correlation ID, logging và observability
+## 11. Correlation ID, Logging, and Observability
 
-Correlation ID liên kết request với log, event và các bước xử lý tiếp theo. Nó giúp đội vận hành tìm nguyên nhân mà không cần đưa stack trace ra public API.
+A Correlation ID links a request with logs, events, and downstream processing steps. It helps operations teams find root causes without exposing stack traces in the public API.
 
-Một error response có thể trả correlationId hoặc traceId nếu chính sách bảo mật cho phép. Giá trị này cần được tạo hoặc xác thực ở middleware/gateway, không nên tin một giá trị tùy ý do client gửi rồi dùng làm định danh nội bộ mà không kiểm tra.
+An error response can return `correlationId` or `traceId` if security policy allows. This value should be generated or validated at the middleware/gateway, rather than blindly trusting an arbitrary client-supplied value as an internal identifier.
 
-Log nên ghi:
+Logs should record:
 
-- Error code và loại lỗi.
+- Error code and error category.
 - Correlation/trace ID.
-- Use case hoặc operation name.
-- Aggregate/resource identifier ở dạng được phép.
-- Kết quả và thời gian xử lý.
-- Thông tin dependency khi lỗi kỹ thuật.
+- Use case or operation name.
+- Aggregate/resource identifier in an allowed format.
+- Outcome and processing duration.
+- Dependency information on technical failures.
 
-Tránh ghi toàn bộ request body, token, password hoặc dữ liệu cá nhân vào log. Cần phân biệt lỗi nghiệp vụ thường gặp với lỗi hệ thống để monitoring không tạo cảnh báo sai.
+Avoid logging full request bodies, tokens, passwords, or personal data. Distinguish routine business errors from system failures so monitoring does not fire false alerts.
 
-## 12. Giữ error contract tương thích theo thời gian
+## 12. Keeping the Error Contract Compatible Over Time
 
-Client có thể phụ thuộc vào error code và extension fields. Vì vậy, thay đổi hợp đồng lỗi cũng cần quản lý như thay đổi response thành công.
+Clients may depend on error codes and extension fields. Therefore, error contract changes must be managed just like success response changes.
 
-Các nguyên tắc:
+Principles:
 
-- Không đổi ý nghĩa một error code đã công bố.
-- Không tái sử dụng code cũ cho một tình huống khác.
-- Có thể bổ sung extension field tùy chọn nếu client cũ bỏ qua field lạ.
-- Không xóa field bắt buộc hoặc đổi kiểu mà không có kế hoạch versioning.
-- Tài liệu hóa status, code, điều kiện xuất hiện và hướng xử lý.
-- Duy trì mapping nhất quán giữa các endpoint có cùng ngữ nghĩa.
+- Do not change the meaning of a published error code.
+- Do not reuse an old code for a different situation.
+- Optional extension fields can be added if older clients ignore unknown fields.
+- Do not remove required fields or change types without a versioning plan.
+- Document statuses, codes, trigger conditions, and handling guidance.
+- Maintain consistent mappings across endpoints that share the same semantics.
 
-Nếu một lỗi cũ được chia thành nhiều trường hợp chi tiết hơn, có thể bổ sung code mới trong khi giữ code cũ cho những client chưa cần phân biệt. Tránh làm client cũ hỏng chỉ vì message được diễn đạt lại.
+If an old error is split into more granular cases, new codes can be added while retaining the old code for clients that do not yet distinguish them. Avoid breaking older clients merely because messages were reworded.
 
-## 13. Kiểm thử error mapping
+## 13. Testing Error Mapping
 
-Kiểm thử cần bao gồm cả ngữ nghĩa miền và hợp đồng giao tiếp.
+Tests must cover both domain semantics and the communication contract.
 
-### Kiểm thử Domain Model
+### Domain Model Tests
 
-- Order đã giao từ chối cancel với đúng domain error hoặc result.
-- Order hợp lệ có thể cancel.
-- Domain Model không import HTTP hoặc framework web.
-- Exception không chứa dữ liệu bí mật trong public contract.
+- Delivered orders reject cancellation with the right domain error or result.
+- Valid orders can be cancelled.
+- The Domain Model does not import HTTP or web frameworks.
+- Exceptions do not expose secrets in the public contract.
 
-### Kiểm thử Application Service
+### Application Service Tests
 
-- Domain rejection được chuyển thành application outcome đúng.
-- NotFound, Forbidden và Conflict được phân biệt.
-- Lỗi database/provider không bị chuyển nhầm thành lỗi nghiệp vụ.
-- Transaction rollback khi thao tác ghi thất bại.
-- Idempotency giữ nguyên kết quả khi request được gửi lại.
+- Domain rejections are translated into the right application outcome.
+- `NotFound`, `Forbidden`, and `Conflict` are distinguished.
+- Database/provider errors are not misclassified as business errors.
+- Transactions roll back when write operations fail.
+- Idempotency preserves the original outcome when requests are resent.
 
-### Kiểm thử API Adapter
+### API Adapter Tests
 
-- Domain/application error ánh xạ đúng HTTP status.
-- Problem Details có type, title, status, code và correlationId theo hợp đồng.
-- Validation error chỉ ra field và code phù hợp.
-- Response không chứa stack trace hoặc thông tin nội bộ.
-- Localization không làm thay đổi error code.
-- Header Retry-After được trả khi chính sách yêu cầu.
+- Domain/application errors map to the right HTTP status.
+- Problem Details contain `type`, `title`, `status`, `code`, and `correlationId` per contract.
+- Validation errors indicate the right fields and codes.
+- Responses contain no stack traces or internal details.
+- Localization does not alter error codes.
+- `Retry-After` headers are returned when policy requires.
 
-### Bảng kiểm thử mẫu
+### Sample Test Matrix
 
 | Scenario | Expected status | Expected code |
 | --- | ---: | --- |
-| JSON không hợp lệ | 400 | REQUEST_MALFORMED |
-| Thiếu trường bắt buộc | 400 hoặc 422 | REQUEST_VALIDATION_FAILED |
-| Chưa xác thực | 401 | AUTHENTICATION_REQUIRED |
-| Không có quyền | 403 hoặc 404 theo policy | ACCESS_DENIED |
-| Không tìm thấy Order | 404 | ORDER_NOT_FOUND |
-| Không thể hủy do trạng thái | 409 | ORDER_CANNOT_BE_CANCELLED |
-| If-Match không còn khớp | 412 | PRECONDITION_FAILED |
-| Rate limit | 429 | RATE_LIMIT_EXCEEDED |
-| Provider tạm ngừng | 503 | PAYMENT_PROVIDER_UNAVAILABLE |
-| Lỗi không dự kiến | 500 | INTERNAL_ERROR |
+| Invalid JSON | 400 | `REQUEST_MALFORMED` |
+| Missing required field | 400 or 422 | `REQUEST_VALIDATION_FAILED` |
+| Unauthenticated | 401 | `AUTHENTICATION_REQUIRED` |
+| Unauthorized | 403 or 404 per policy | `ACCESS_DENIED` |
+| Order not found | 404 | `ORDER_NOT_FOUND` |
+| Cannot cancel due to state | 409 | `ORDER_CANNOT_BE_CANCELLED` |
+| `If-Match` no longer matches | 412 | `PRECONDITION_FAILED` |
+| Rate limit | 429 | `RATE_LIMIT_EXCEEDED` |
+| Provider temporarily down | 503 | `PAYMENT_PROVIDER_UNAVAILABLE` |
+| Unexpected failure | 500 | `INTERNAL_ERROR` |
 
-Các status và code trong bảng là ví dụ cho một API contract. Hệ thống cần công bố và duy trì quy ước nhất quán.
+The statuses and codes in the table are examples for an API contract. A system must publish and maintain a consistent convention.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Trả mọi lỗi bằng 400:** client không phân biệt validation, quyền, xung đột và lỗi server.
-- **Trả 200 cho lỗi:** làm sai semantics HTTP và gây khó khăn cho middleware/monitoring.
-- **Trả exception message nguyên văn:** có thể lộ thông tin nội bộ hoặc dữ liệu nhạy cảm.
-- **Dùng message làm error code:** thay đổi ngôn ngữ làm hỏng logic client.
-- **Để Domain Model biết HTTP status:** mô hình miền bị phụ thuộc adapter.
-- **Ánh xạ lỗi chỉ theo tên class:** cùng một exception có thể cần cách xử lý khác tùy use case hoặc giao thức.
-- **Gộp business rejection với infrastructure failure:** client có thể retry một hành động vốn không bao giờ hợp lệ.
-- **Dùng 409 và 412 tùy tiện:** client không biết conflict thuộc trạng thái miền hay HTTP precondition.
-- **Công khai stack trace và SQL:** làm tăng nguy cơ lộ thông tin.
-- **Không có correlation ID:** khó truy tìm lỗi qua nhiều service.
-- **Không quản lý error code theo version:** client phụ thuộc vào một hợp đồng không ổn định.
-- **Retry mọi 5xx hoặc timeout vô hạn:** có thể lặp tác động và gây quá tải hệ thống.
+- **Returning 400 for every error:** clients cannot distinguish validation, permissions, conflicts, and server errors.
+- **Returning 200 for errors:** violates HTTP semantics and complicates middleware/monitoring.
+- **Returning exception messages verbatim:** can leak internal information or sensitive data.
+- **Using messages as error codes:** changing wording or language breaks client logic.
+- **Letting the Domain Model know HTTP statuses:** couples the domain model to adapters.
+- **Mapping errors solely by class name:** the same exception may need different handling depending on the use case or protocol.
+- **Lumping business rejections with infrastructure failures:** clients might retry an action that can never succeed.
+- **Using 409 and 412 arbitrarily:** clients cannot tell whether the conflict stems from domain state or an HTTP precondition.
+- **Exposing stack traces and SQL:** increases information disclosure risks.
+- **Omitting correlation IDs:** makes tracing failures across multiple services difficult.
+- **Not versioning error codes:** clients rely on an unstable contract.
+- **Infinitely retrying every 5xx or timeout:** can duplicate side effects and overload the system.
 
-## 15. Quy trình thiết kế và review error contract
+## 15. Error Contract Design and Review Workflow
 
-Khi thiết kế một API hoặc use case, có thể thực hiện theo thứ tự:
+When designing an API or use case, follow this sequence:
 
-1. Liệt kê các kết quả thất bại có thể dự đoán từ nghiệp vụ.
-2. Phân loại từng kết quả: validation, authorization, business rule, conflict hay technical failure.
-3. Định nghĩa error code công khai, ổn định và có tài liệu.
-4. Đặt domain error/result trong mô hình miền mà không phụ thuộc HTTP.
-5. Chuyển kết quả qua application boundary với ngữ nghĩa rõ ràng.
-6. Ánh xạ sang HTTP status và Problem Details tại adapter.
-7. Xác định field-level errors, localization và correlation metadata.
-8. Quy định retry, Retry-After, idempotency và hành động tiếp theo.
-9. Kiểm tra dữ liệu có thể bị lộ trong detail, log và trace.
-10. Viết contract test cho từng error scenario.
-11. Review tính tương thích trước khi đổi code hoặc cấu trúc response đã công bố.
+1. List predictable failure outcomes from the business domain.
+2. Classify each outcome: validation, authorization, business rule, conflict, or technical failure.
+3. Define public, stable, documented error codes.
+4. Place domain errors/results inside the domain model without HTTP dependencies.
+5. Pass outcomes across the application boundary with clear semantics.
+6. Map to HTTP status and Problem Details at the adapter.
+7. Define field-level errors, localization, and correlation metadata.
+8. Specify retry rules, `Retry-After`, idempotency, and next actions.
+9. Audit what data could leak in `detail`, logs, and traces.
+10. Write contract tests for each error scenario.
+11. Review compatibility before changing published codes or response structures.
 
 Checklist:
 
-- [ ] Domain Model không phụ thuộc HTTP hoặc JSON.
-- [ ] Lỗi nghiệp vụ được phân biệt với lỗi kỹ thuật.
-- [ ] Error code ổn định và không phụ thuộc message.
-- [ ] HTTP status phản ánh đúng ngữ nghĩa của giao thức.
-- [ ] Problem Details có cấu trúc nhất quán.
-- [ ] Validation error chỉ rõ field và code phù hợp.
-- [ ] Response không chứa stack trace, SQL hoặc secret.
-- [ ] Correlation ID có thể liên kết với log nội bộ.
-- [ ] Retry policy phù hợp với khả năng idempotent.
-- [ ] Error contract có tài liệu và kiểm thử tương thích.
+- [ ] Domain Model does not depend on HTTP or JSON.
+- [ ] Business errors are distinguished from technical errors.
+- [ ] Error codes are stable and independent of messages.
+- [ ] HTTP statuses reflect protocol semantics accurately.
+- [ ] Problem Details follow a consistent structure.
+- [ ] Validation errors clearly indicate appropriate fields and codes.
+- [ ] Responses contain no stack traces, SQL, or secrets.
+- [ ] Correlation IDs can be linked to internal logs.
+- [ ] Retry policy matches idempotency capabilities.
+- [ ] Error contracts are documented and tested for compatibility.
 
-## Kết luận
+## Conclusion
 
-Ánh xạ lỗi nghiệp vụ thành phản hồi API là trách nhiệm ở ranh giới ứng dụng, không phải lý do để đưa HTTP vào Domain Model. Domain diễn đạt quy tắc và kết quả miền; Application Service điều phối use case; API adapter chuyển chúng thành status, error code và Problem Details phù hợp với giao thức.
+Mapping business errors to API responses is a responsibility at the application boundary, not a reason to bring HTTP into the Domain Model. The Domain expresses rules and domain outcomes; the Application Service orchestrates the use case; the API adapter translates them into status codes, error codes, and Problem Details suited to the protocol.
 
-Một error contract tốt giúp client phân biệt điều cần sửa, điều bị từ chối, xung đột cần tải lại và lỗi có thể thử lại. Hãy giữ error code ổn định, message an toàn và có thể dịch, cung cấp correlation ID để truy vết, đồng thời kiểm soát retry và idempotency theo tác động thực tế. Khi đó, lỗi trở thành một phần có thể dự đoán và kiểm thử của API thay vì một thông báo bất ngờ khó xử lý.
+A good error contract helps clients distinguish what needs fixing, what was rejected, conflicts requiring a reload, and errors that can be retried. Keep error codes stable, messages safe and localizable, provide correlation IDs for tracing, and govern retries and idempotency based on real side effects. When done well, errors become a predictable and testable part of the API rather than unexpected messages that are hard to handle.

@@ -1,51 +1,51 @@
-# Luân chuyển bí mật, chứng chỉ và thông tin kết nối
+# Rotating Secrets, Certificates, and Connection Details
 
-## 1. Vì sao rotation là yêu cầu kiến trúc của microservices?
+## 1. Why Is Rotation an Architectural Requirement in Microservices?
 
-Một microservice thường kết nối nhiều hệ thống: database, cache, message broker, hệ thống định danh, API bên thứ ba và những service nội bộ. Những kết nối này dùng mật khẩu, API key, OAuth client secret, private key, TLS certificate, token, hoặc định danh workload. Ngoài bí mật, ứng dụng cần endpoint, hostname, port, truststore và các thuộc tính kết nối.
+A microservice typically connects to many systems: databases, caches, message brokers, identity providers, third-party APIs, and internal services. These connections rely on passwords, API keys, OAuth client secrets, private keys, TLS certificates, tokens, or workload identities. Beyond secrets, applications require endpoints, hostnames, ports, truststores, and connection properties.
 
-**Rotation (luân chuyển)** là quá trình thay thế phiên bản credential, key, certificate hoặc cấu hình kết nối đang dùng bằng phiên bản mới, chuyển consumer sang phiên bản mới và ngừng chấp nhận phiên bản cũ. Rotation xảy ra định kỳ hoặc khẩn cấp khi credential bị lộ, bị thu hồi quyền, sắp hết hạn, khi đổi provider hoặc thay hạ tầng.
+**Rotation** is the process of replacing an active version of a credential, key, certificate, or connection configuration with a new version, migrating consumers to the new version, and ceasing acceptance of the old version. Rotation happens periodically or urgently when credentials leak, permissions are revoked, expirations approach, providers change, or infrastructure is replaced.
 
-Một thay đổi tưởng đơn giản có thể khiến hệ thống gián đoạn:
+A seemingly simple change can cause an outage:
 
-- Database đã đổi password, nhưng các instance còn dùng giá trị cũ.
-- Chứng chỉ TLS mới đã triển khai, nhưng client chưa tin CA mới.
-- Identity Provider ký JWT bằng khóa mới, nhưng service kiểm tra token còn cache public key cũ.
-- DNS trỏ sang database mới, nhưng connection pool vẫn giữ phiên TCP tới máy cũ.
-- Secret Manager cập nhật version mới, nhưng biến môi trường JVM chỉ được nạp lúc khởi động.
-- Một batch job chạy hàng tuần vẫn cần key cũ và chỉ phát hiện lỗi sau khi key bị revoke.
+- The database password changed, while running instances still use the old value.
+- A new TLS certificate was deployed, while clients do not yet trust the new CA.
+- The Identity Provider signed JWTs with a new key, while verifying services still cache old public keys.
+- DNS points to a new database, while connection pools still hold TCP sessions to the old host.
+- Secret Manager updated to a new version, while JVM environment variables are loaded only at startup.
+- A weekly batch job still relies on the old key and breaks only after that key is revoked.
 
-**Mục tiêu của rotation tốt:** giảm thời gian credential cũ có thể bị lợi dụng, giữ đúng quyền hạn và duy trì khả năng phục vụ trong phạm vi SLO đã cam kết.
+**Goal of good rotation:** reduce the window during which old credentials can be abused, preserve correct permissions, and maintain service availability within committed SLOs.
 
-Sau bài học, bạn có thể lập inventory bí mật, chọn cách chuyển đổi có hoặc không có thời gian chồng lấn, xử lý reload của connection pool/TLS/JWKS, thiết kế giám sát và khôi phục, và phân biệt rotation định kỳ với ứng phó lộ credential.
+After this lesson, you will be able to inventory secrets, choose transitions with or without overlap windows, handle reloads for connection pools/TLS/JWKS, design monitoring and recovery, and distinguish scheduled rotation from credential compromise response.
 
-## 2. Phân loại thứ cần luân chuyển
+## 2. Classifying What Needs Rotation
 
-| Loại | Ví dụ | Điểm đặc biệt |
+| Category | Examples | Special Considerations |
 | --- | --- | --- |
-| Password/secret truy cập | PostgreSQL password, Redis ACL secret | Consumer cần dùng version mới khi mở kết nối mới |
-| API key | Key của payment provider, webhook sender | Provider có thể chỉ hỗ trợ một key hoặc nhiều key |
-| OAuth client credential | Client secret, private key JWT, mTLS client cert | Phụ thuộc chính sách đăng ký client của IdP |
-| TLS leaf certificate | Cert HTTPS của ingress hoặc service | SAN, chain, private key, expiry và reload |
-| Root/intermediate CA | Trust bundle của client/service mesh | Phải phối hợp trust cả hai bên trước cutover |
-| Signing key | JWT issuer key, webhook HMAC key | Verifier phải biết key mới; key cũ cần thời gian hết hiệu lực |
-| Encryption key | KMS key, data-encryption key | Dữ liệu cũ có thể vẫn cần key cũ để giải mã |
-| Workload identity | Chứng chỉ/token ngắn hạn của service | Gia hạn tự động, gắn với trust domain và identity |
-| Connection configuration | DB hostname, broker endpoints, DNS, port | DNS cache, pool, ACL, TLS hostname và dữ liệu di trú |
+| Access passwords/secrets | PostgreSQL password, Redis ACL secret | Consumers must use the new version when opening new connections |
+| API keys | Payment provider keys, webhook sender keys | Providers may support only one key or multiple concurrent keys |
+| OAuth client credentials | Client secret, `private_key_jwt`, mTLS client cert | Depends on the IdP's client registration policies |
+| TLS leaf certificates | Ingress or service HTTPS certs | SANs, chains, private keys, expiry, and reload behavior |
+| Root/intermediate CAs | Client/service-mesh trust bundles | Must coordinate trust on both sides before cutover |
+| Signing keys | JWT issuer keys, webhook HMAC keys | Verifiers must know the new key; old keys need an expiration window |
+| Encryption keys | KMS keys, data-encryption keys | Historical data may still need old keys for decryption |
+| Workload identities | Short-lived service certs/tokens | Automated renewal tied to trust domains and identities |
+| Connection configuration | DB hostnames, broker endpoints, DNS, ports | DNS caches, pools, ACLs, TLS hostnames, and data migration |
 
-**Certificate công khai không phải secret**, nhưng private key tương ứng là secret. **Endpoint không nhất thiết là secret**, nhưng thay endpoint có thể tác động nghiêm trọng như thay credential vì client tiếp tục giữ kết nối hoặc xác minh hostname sai.
+**Public certificates are not secrets**, though their corresponding private keys are secrets. **Endpoints are not necessarily secrets**, yet changing an endpoint can be as disruptive as rotating credentials because clients retain open connections or fail hostname verification.
 
-Renewal, rotation và revocation khác nhau:
+Renewal, rotation, and revocation are distinct:
 
-- **Renewal:** gia hạn credential/certificate; đôi khi giữ cùng key material.
-- **Rotation:** chuyển sang một phiên bản hoặc khóa/danh tính mới.
-- **Revocation:** làm bản cũ mất hiệu lực trước hoặc khi hết hạn; có thể gây lỗi cho consumer chưa chuyển.
+- **Renewal:** extending the lifetime of a credential/certificate, sometimes keeping the same key material.
+- **Rotation:** transitioning to a new version, key, or identity.
+- **Revocation:** invalidating an older version before or at expiration; can break unmigrated consumers.
 
-Không dùng một quy trình chung mà bỏ qua các khác biệt này.
+Never apply one generic procedure while ignoring these differences.
 
-## 3. Inventory, chủ sở hữu và ranh giới phụ thuộc
+## 3. Inventory, Ownership, and Dependency Boundaries
 
-Trước khi rotate, cần biết credential thuộc về ai, được cấp ở đâu và ai đang tiêu thụ.
+Before rotating, know who owns each credential, where it is issued, and who consumes it.
 
 ```text
 Checkout Service
@@ -57,41 +57,41 @@ Checkout Service
      +--> Orders Service: mTLS certificate
 ```
 
-Với từng dependency, inventory tối thiểu nên ghi:
+For each dependency, a minimal inventory should record:
 
-| Thuộc tính | Nội dung |
+| Attribute | Details |
 | --- | --- |
-| Credential ID/version | Định danh không chứa giá trị secret; trạng thái active/retiring |
-| Owner | Nhóm chịu trách nhiệm cấp, phân quyền, revoke, phê duyệt |
-| Consumer | Service instances, worker, cron, DR, environment, partner |
+| Credential ID/version | Identifier containing no secret value; state (`active`/`retiring`) |
+| Owner | Team responsible for issuance, permissions, revocation, and approval |
+| Consumers | Service instances, workers, cron jobs, DR, environments, partners |
 | Storage | Secret Manager, Vault, mounted secret file, KMS, workload identity |
-| Access scope | Principal, role, tenant, allowed endpoints, ACL |
-| Expiry/TTL | Hạn dùng, thời điểm rotate tiếp theo, thời gian grace |
+| Access scope | Principal, role, tenant, allowed endpoints, ACLs |
+| Expiry/TTL | Expiration, next rotation timestamp, grace period |
 | Distribution | SDK fetch, volume, environment variable, agent, sidecar |
 | Reload | Hot reload, close/recreate pool, rolling restart |
-| Overlap | Provider có chấp nhận đồng thời old và new không? |
-| Evidence | Audit/metrics xác nhận consumer chuyển sang version mới |
-| Recovery | Bước dừng an toàn; cách tái cấp nếu old bị revoke |
+| Overlap | Does the provider accept old and new concurrently? |
+| Evidence | Audit/metrics proving consumers switched to the new version |
+| Recovery | Safe halt steps; how to reissue if old was revoked |
 
-Inventory cần bao gồm các job ít chạy, instance dự phòng, hệ thống đối tác và các replica chưa nâng cấp. Một secret không còn được khai báo trong cấu hình hiện tại vẫn có thể còn xuất hiện trong connection, cache hoặc một worker chưa restart.
+The inventory must include infrequent batch jobs, standby instances, partner integrations, and un-upgraded replicas. A secret removed from current configs may still linger in active connections, caches, or un-restarted workers.
 
-## 4. Vòng đời và chiến lược chuyển phiên bản
+## 4. Lifecycle and Version Transition Strategies
 
-Một vòng đời phù hợp có bốn trạng thái:
+A clean lifecycle has four states:
 
 ```text
 STAGED   → ACTIVE   → RETIRING   → REVOKED
-đã cấp     đang dùng   còn overlap  không được chấp nhận
+issued     in use     overlap      rejected
 ```
 
-Nếu nhà cung cấp hỗ trợ đồng thời hai credential, quy trình **expand → switch → contract** thường ít gián đoạn hơn cutover tức thời:
+When a provider supports two concurrent credentials, **expand → switch → contract** is far less disruptive than an instant cutover:
 
-1. **Prepare:** tạo credential mới với quyền cần thiết, bảo vệ tại Secret Manager/PKI, kiểm tra cấu trúc/expiry.
-2. **Expand:** cấu hình bên xác thực chấp nhận old và new trong khoảng chuyển tiếp hữu hạn.
-3. **Canary:** một số consumer dùng new, xác minh tạo kết nối mới và thực hiện thao tác nghiệp vụ.
-4. **Switch:** rollout mọi consumer; drain pool hoặc session cũ; quan sát lỗi và usage version.
-5. **Contract:** thu hồi old khi các consumer liên quan không còn cần nó.
-6. **Post-check:** old bị từ chối, new tiếp tục hoạt động, inventory và audit được cập nhật.
+1. **Prepare:** issue the new credential with least privilege, store it securely in Secret Manager/PKI, and validate structure/expiry.
+2. **Expand:** configure the verifier/server to accept both old and new during a bounded transition window.
+3. **Canary:** move a subset of consumers to new; verify new connection creation and real business operations.
+4. **Switch:** roll out all consumers, drain old pools/sessions, and monitor errors and version usage.
+5. **Contract:** revoke old once no relevant consumers still require it.
+6. **Post-check:** verify old is rejected, new continues working, and inventory/audits are updated.
 
 ```text
 Old accepted  ─────────────────┐
@@ -100,76 +100,76 @@ New accepted       ────────────────────�
               publish    canary+rollout  revoke old
 ```
 
-**Khoảng chồng lấn không nên kéo dài vô hạn.** Nó giúp chuyển đổi an toàn nhưng cũng đồng nghĩa cả hai credential cùng có thể bị lợi dụng nếu bị lộ.
+**Overlap windows must not stretch indefinitely.** Overlap enables safe transitions, yet also means both credentials could be abused if compromised.
 
-Nếu provider chỉ cho phép một key active, không có overlap thực sự. Khi đó cần chuẩn bị cutover, kiểm tra khả năng cập nhật đồng thời, đường truyền cấu hình, thời gian downtime được phép và phương án khôi phục. Không giả định hai credential luôn có thể cùng tồn tại.
+If the provider allows only one active key, true overlap does not exist. Plan a coordinated cutover, verify simultaneous update capability, config propagation speed, permitted downtime, and recovery procedures. Never assume two credentials can always coexist.
 
-## 5. Rotation database password và các connection đang sống
+## 5. Rotating Database Passwords and Active Connections
 
-Giả sử Orders Service kết nối PostgreSQL bằng tài khoản `orders_app_v1`. Nếu server thay password trước khi tất cả consumer cập nhật, connection đã xác thực có thể còn sống, trong khi **connection mới** dùng password cũ sẽ bị từ chối. Pool có thể che lỗi đến khi autoscale, restart hoặc mất kết nối.
+Suppose Orders Service connects to PostgreSQL as `orders_app_v1`. If the server changes the password before all consumers update, already-authenticated connections may stay alive while **new connections** using the old password fail. Connection pools can mask the issue until autoscaling, restarts, or connection drops occur.
 
-### Cách an toàn khi DB cho phép hai principal
+### Safe Approach When the DB Allows Two Principals
 
-1. Tạo `orders_app_v2`, gán đúng quyền tối thiểu.
-2. Lưu credential mới vào Secret Manager, không ghi trong repository.
-3. Kiểm tra kết nối mới và quyền đọc/ghi cần thiết từ canary.
-4. Deploy từng instance dùng v2, xác nhận readiness rồi chuyển traffic.
-5. Để instance v1 hoàn tất request đang chạy, đóng/drain pool.
-6. Theo dõi session v1, job nền và consumer ít chạy.
-7. Revoke account v1 khi không còn nhu cầu.
+1. Create `orders_app_v2` with exact least-privilege permissions.
+2. Store the new credential in Secret Manager—never in repositories.
+3. Verify new connections and required read/write permissions from a canary.
+4. Roll out instances using v2, confirm readiness, and shift traffic.
+5. Allow v1 instances to finish in-flight requests and close/drain pools.
+6. Monitor v1 sessions, background jobs, and infrequent consumers.
+7. Revoke `orders_app_v1` once no longer needed.
 
-Ví dụ SQL minh họa vai trò, không chứa mật khẩu thật:
+Illustrative SQL showing role separation without real passwords:
 
 ```sql
 CREATE ROLE orders_app_v2 LOGIN;
 
--- Gán role nghiệp vụ theo chính sách quyền tối thiểu.
+-- Grant the business role per least-privilege policy.
 GRANT orders_application_role TO orders_app_v2;
 ```
 
-Cú pháp và khả năng cấp quyền thay đổi theo DBMS. Cần kiểm tra cả quyền schema, bảng, sequence, default privilege, row-level security và connection limit; không nhân bản một role admin cho tiện.
+Exact syntax and privilege models vary by DBMS. Verify schema, table, sequence, default privilege, row-level security, and connection limit grants; never clone an admin role for convenience.
 
-### Nếu DB chỉ hỗ trợ đổi password cùng principal
+### If the DB Only Supports Changing Passwords on the Same Principal
 
-Khả năng zero-downtime phụ thuộc DBMS: một số hệ hỗ trợ dual passwords hoặc grace period, một số không. Nếu không có overlap, phải thiết kế cutover theo môi trường thực tế và có thể cần bảo trì ngắn. Không tự khẳng định một DB nào đó chấp nhận mật khẩu cũ sau khi đã thay.
+Zero-downtime capability depends on the DBMS: some support dual passwords or grace periods, while others do not. Without overlap, design a cutover tailored to your environment, potentially requiring a brief maintenance window. Never assume a database accepts old passwords after a change without checking.
 
-### Connection pool và Java
+### Connection Pools and Java
 
-HikariCP và các pool khác có thể giữ connection cũ; thay secret trong một store không buộc pool tự đổi password. Cần trả lời:
+HikariCP and other pools hold long-lived connections; updating a secret in a store does not automatically change passwords inside existing pools. Answer:
 
-- Pool tạo connection mới bằng nguồn credential hiện tại hay giá trị cố định từ startup?
-- Có hỗ trợ reload DataSource thật sự không?
-- Khi thay DataSource, các giao dịch đang chạy được drain thế nào?
-- Connection timeout, idle/max lifetime và retry có làm bão reconnect khi backend chuyển không?
+- Does the pool open new connections using a live credential supplier or a fixed value read at startup?
+- Is true `DataSource` reload actually supported?
+- When replacing a `DataSource`, how are in-flight transactions drained?
+- Will connection timeouts, idle/max lifetimes, and retries cause reconnect storms during backend transitions?
 
-Trong nhiều hệ thống Spring Boot, **rolling restart** với readiness/drain dễ kiểm soát hơn thay trực tiếp DataSource đang hoạt động. Hot reload chỉ nên dùng khi đã kiểm chứng lifecycle của pool và thư viện.
+In many Spring Boot systems, a **rolling restart** with readiness checks and draining is more predictable than swapping a live `DataSource` in place. Use hot reloads only after verifying pool and library lifecycles.
 
-## 6. API keys và OAuth client secret
+## 6. API Keys and OAuth Client Secrets
 
-API key có thể bị gắn với account, phạm vi API, IP allowlist, quota hoặc một merchant cụ thể. Một key mới không mặc nhiên có cùng quyền và quota.
+API keys can be bound to accounts, API scopes, IP allowlists, quotas, or specific merchants. A newly issued key does not automatically inherit identical permissions or quotas.
 
-Quy trình:
-- Nếu provider cho phép, tạo second key và bật cả old/new.
-- Cấp key mới qua secret store; một canary dùng key mới gọi thao tác an toàn.
-- Kiểm tra 401/403, rate-limit, callback và chức năng thật sự.
-- Rollout theo consumer; ghi nhận key/version nào còn traffic.
-- Disable key cũ và xác nhận nó không còn hoạt động.
+Workflow:
+- If supported by the provider, create a second key and keep both old and new enabled.
+- Distribute the new key via the secret store; have a canary use it for safe operations.
+- Monitor `401`/`403` errors, rate limits, callbacks, and actual business functionality.
+- Roll out across consumers and track which key/version still receives traffic.
+- Disable the old key and confirm it is rejected.
 
-Đối với OAuth client secret, Client ID có thể giữ nguyên nhưng secret thay đổi; các chi tiết overlap/rotation do IdP quy định. Nếu client xác thực bằng `private_key_jwt` hoặc mTLS, rotation liên quan signing key hoặc client certificate thay vì chuỗi password.
+For OAuth client secrets, the Client ID may remain unchanged while the secret rotates; overlap/rotation details are dictated by the IdP. When clients authenticate with `private_key_jwt` or mTLS, rotation involves signing keys or client certificates rather than secret strings.
 
-Trong trường hợp provider không hỗ trợ dual keys, cần bản đồ consumer đầy đủ và điều phối cutover. Không đưa credential mới vào CI log, ticket, email, command history hoặc tham số URL để thuận tiện cho quá trình chuyển đổi.
+When providers do not support dual keys, map every consumer thoroughly and coordinate cutover. Never pass new credentials through CI logs, tickets, emails, shell history, or URL parameters for convenience during transition.
 
-## 7. TLS certificate rotation: leaf cert khác CA rotation
+## 7. TLS Certificate Rotation: Leaf Certs vs. CA Rotation
 
-Kết nối TLS dùng:
-- Certificate và private key của server.
-- Truststore/CA bundle của client.
-- Thông tin hostname/SAN và thuật toán được hỗ trợ.
-- Với mTLS, thêm certificate client và truststore phía server.
+TLS connections depend on:
+- Server certificate and private key.
+- Client truststore/CA bundle.
+- Hostname/SAN metadata and supported algorithms.
+- For mTLS, client certificates and server-side truststores as well.
 
-### Đổi leaf certificate nhưng giữ CA
+### Rotating Leaf Certificates While Keeping the Same CA
 
-Nếu CA không đổi và client vẫn tin chain, thường có thể cấp leaf mới rồi reload ingress/server:
+If the CA stays the same and clients already trust the chain, you can typically issue a new leaf certificate and reload ingress/servers:
 
 ```text
 Trusted CA
@@ -177,52 +177,52 @@ Trusted CA
     └── new leaf (valid, correct SAN)
 ```
 
-Kiểm tra: SAN hợp hostname thực, chain đầy đủ, private key khớp certificate, key usage/EKU, hạn dùng và cấu hình TLS. Với Java service tự sở hữu SSLContext, đừng mặc định tiến trình sẽ đọc lại file chứng chỉ trên đĩa; có thể cần tạo client/server context mới hoặc rolling restart.
+Verify: SAN matches real hostnames, full chain is served, private key matches the certificate, key usage/EKU are valid, expiry is accurate, and TLS configuration is intact. For Java services managing their own `SSLContext`, never assume processes re-read certificate files on disk automatically; you may need to recreate client/server contexts or perform a rolling restart.
 
-Client đang giữ connection TLS cũ có thể tiếp tục dùng session trước cutover. Phải kiểm tra **handshake của connection mới**, không chỉ request qua connection có sẵn.
+Clients holding open TLS connections may continue using pre-cutover sessions. Explicitly test **new connection handshakes**, not just requests over existing pooled connections.
 
-### Đổi root/intermediate CA
+### Rotating Root or Intermediate CAs
 
-Chuyển trusted root cần phối hợp hai phía:
+Transitioning trust roots requires two-sided coordination:
 
 ```text
-Bước 1: Client tin Old CA
-Bước 2: Client tin Old CA + New CA
-Bước 3: Server trình certificate chain từ New CA
-Bước 4: Client chỉ tin New CA
-Bước 5: Retire Old CA
+Step 1: Client trusts Old CA
+Step 2: Client trusts Old CA + New CA
+Step 3: Server presents certificate chain from New CA
+Step 4: Client trusts New CA only
+Step 5: Retire Old CA
 ```
 
-Nếu server chuyển ở bước 3 trước khi client hoàn tất bước 2, lỗi `unknown_ca` xảy ra. Nếu dùng certificate pinning, phải triển khai pin mới hoặc pin dự phòng trước cutover. Không tắt xác minh certificate/hostname để “chữa” lỗi chuyển CA.
+If the server switches in Step 3 before clients finish Step 2, `unknown_ca` errors occur. When using certificate pinning, deploy new or backup pins prior to cutover. Never disable certificate or hostname verification to "work around" CA transition errors.
 
-Theo dõi `tls_handshake_failures`, `certificate_expiry_seconds`, serial/issuer an toàn trong audit và kết quả handshake từ các client ở từng region/mạng.
+Monitor `tls_handshake_failures`, `certificate_expiry_seconds`, non-sensitive serial/issuer audit fields, and handshake results from clients across every region and network.
 
-## 8. mTLS, certificate workload và rotation tự động
+## 8. mTLS, Workload Certificates, and Automated Rotation
 
-Trong service mesh, workload identity có thể được cấp certificate ngắn hạn và tự gia hạn. Điều này giảm phụ thuộc vào mật khẩu tĩnh, nhưng tạo trách nhiệm vận hành:
+In a service mesh, workload identities receive short-lived certificates with automated renewal. This reduces reliance on static passwords while introducing operational responsibilities:
 
-- CA/issuer và agent có sẵn để renew trước expiry.
-- Workload lấy đúng danh tính service/namespace/trust domain.
-- Peer nhận được trust bundle mới đủ sớm.
-- Policy service-to-service vẫn phân quyền theo workload identity.
-- Hệ thống biết phải làm gì khi cert hết hạn hoặc control plane tạm mất.
-- Thu hồi một workload bị xâm nhập không dựa duy nhất vào chờ cert tự hết hạn nếu rủi ro quá cao.
+- The CA/issuer and agent remain available to renew before expiry.
+- Workloads receive the right service/namespace/trust-domain identity.
+- Peers receive updated trust bundles early enough.
+- Service-to-service policies still enforce authorization by workload identity.
+- Behavior is defined when certificates expire or the control plane is temporarily unreachable.
+- Compromised workloads are not mitigated solely by waiting for certificates to expire if risk is high.
 
-Ví dụ `spiffe://prod.example/ns/orders/sa/orders-service` là identity của workload. Nó **không thay thế** quyền của người dùng cuối đối với hóa đơn, tài khoản hay dữ liệu nghiệp vụ.
+For example, `spiffe://prod.example/ns/orders/sa/orders-service` identifies the workload. It **does not replace** end-user authorization on invoices, accounts, or business data.
 
-Nếu TLS được terminate ở sidecar, service mesh có thể sở hữu vòng đời certificate. Nếu ứng dụng Java tự làm TLS, nhóm phát triển phải xác minh cách nạp lại keystore/truststore và close/recreate connection theo phiên bản chứng chỉ mới.
+If TLS terminates at a sidecar, the service mesh can own the certificate lifecycle. If the Java application terminates TLS itself, engineers must verify how keystores/truststores reload and how connections close and reopen under the new certificate version.
 
-## 9. Signing key rotation cho JWT và JWKS
+## 9. Signing Key Rotation for JWTs and JWKS
 
-Đổi signing key có thêm một chiều thời gian: token cũ có thể **chưa hết hạn**, nên consumer vẫn cần khả năng kiểm tra chữ ký old trong khoảng hợp lệ.
+Rotating signing keys adds a time dimension: existing tokens may **not have expired yet**, so consumers must still verify signatures from the old key during the validity window.
 
-Với JWT chữ ký bất đối xứng, Identity Provider thường công bố public keys qua JWKS; header token có `kid` để chọn key. Một quy trình định kỳ điển hình:
+For asymmetrically signed JWTs, Identity Providers typically publish public keys via JWKS, and token headers carry `kid` to select the key. Typical scheduled workflow:
 
-1. Publish `NEW` public key vào JWKS cùng `OLD`.
-2. Chờ/cưỡng chế resource servers cập nhật cache và thử xác minh bằng new key.
-3. Issuer bắt đầu ký JWT mới bằng `NEW`, có `kid` thích hợp.
-4. Chờ token ký bằng `OLD` hết hạn, tính cả clock skew và cache.
-5. Gỡ `OLD` khỏi JWKS theo chính sách.
+1. Publish the `NEW` public key in JWKS alongside `OLD`.
+2. Wait for or force resource servers to refresh caches and verify using the new key.
+3. Switch the issuer to sign new JWTs with `NEW` and the corresponding `kid`.
+4. Wait until tokens signed by `OLD` expire, accounting for clock skew and cache TTLs.
+5. Remove `OLD` from JWKS per policy.
 
 ```text
 JWKS:       [OLD] → [OLD, NEW] ──────────→ [NEW]
@@ -230,33 +230,33 @@ JWT signer:  OLD ──────────────→ NEW ────�
 Consumer:   refresh keys, verify both during overlap
 ```
 
-Lỗi điển hình: issuer ký với new trước khi verifier có thể tải new, gây 401 hàng loạt. Lỗi đối xứng: gỡ old khỏi JWKS quá sớm khiến token chưa hết hạn bị từ chối.
+Classic failure: issuer signs with `NEW` before verifiers can fetch `NEW`, triggering mass `401`s. Symmetric failure: removing `OLD` from JWKS too early rejects still-unexpired tokens.
 
-Đừng tin tùy ý URL hay thuật toán tự khai từ token để tải key. Verifier phải ràng buộc issuer, audience, thuật toán và nguồn JWKS tin cậy. Khi private signing key bị compromise, có thể cần vô hiệu hóa ngay token đã ký bằng key đó; không giữ overlap dài chỉ để tránh gián đoạn.
+Never trust arbitrary URLs or algorithms self-declared inside a token to fetch keys. Verifiers must pin expected issuer, audience, allowed algorithms, and trusted JWKS endpoints. If a private signing key is compromised, tokens signed with it may need immediate invalidation rather than keeping a long overlap for convenience.
 
-Webhook HMAC secret rotation cũng cần old/new verifier trong giai đoạn chuyển nếu provider hỗ trợ. So sánh chữ ký bằng thao tác constant-time, giới hạn số key được thử và không log raw secret.
+Webhook HMAC secret rotation likewise requires supporting both old and new verifiers during transition if the provider supports it. Compare signatures using constant-time operations, cap the number of keys tried, and never log raw secrets.
 
-## 10. Encryption key rotation và dữ liệu lịch sử
+## 10. Encryption Key Rotation and Historical Data
 
-Mật khẩu mới dùng cho kết nối mới; nhưng **encryption key mới không tự giải mã được ciphertext cũ**.
+New passwords work for new connections, whereas **a new encryption key cannot automatically decrypt older ciphertext**.
 
-Với envelope encryption:
+With envelope encryption:
 
 ```text
 KMS Key Encryption Key (KEK)
        |
-       +-- bọc Data Encryption Key (DEK)
+       +-- wraps Data Encryption Key (DEK)
                      |
-                     +-- DEK mã hóa dữ liệu
+                     +-- DEK encrypts data
 ```
 
-Khi rotate KEK, phiên bản cũ có thể vẫn phải tồn tại để unwrap DEK cũ. Nếu cần hủy key cũ, phải rewrap hoặc re-encrypt dữ liệu được bảo vệ, cả backup/snapshot/DR nếu áp dụng. Lưu key ID/version cùng metadata ciphertext để biết key nào dùng giải mã.
+When rotating a KEK, older versions may still be needed to unwrap older DEKs. If an old key must be destroyed, rewrap DEKs or re-encrypt protected data—including backups, snapshots, and DR copies where applicable. Store key ID/version metadata alongside ciphertext so readers know which key decrypts it.
 
-Đổi alias active trên KMS **không có nghĩa** dữ liệu lịch sử đã được mã hóa lại. Xóa key version đang cần giải mã có thể khiến dữ liệu mất khả năng khôi phục. Rotation key phải có kế hoạch khôi phục dữ liệu và quy trình kiểm chứng riêng, không chỉ kiểm tra application đang chạy.
+Switching an active KMS alias **does not mean** historical data has been re-encrypted. Deleting a key version still needed for decryption can render data unrecoverable. Key rotation requires its own data recovery plan and verification steps beyond checking that the running app stays up.
 
-## 11. Đổi hostname, port và endpoint kết nối
+## 11. Changing Hostnames, Ports, and Connection Endpoints
 
-Một thay đổi DB primary hay broker cũng ảnh hưởng rotation:
+Changing a database primary or broker endpoint also affects rotation:
 
 ```text
 old-db.internal:5432 → new-db.internal:5432
@@ -268,33 +268,33 @@ old-db.internal:5432 → new-db.internal:5432
                   +--> DB users / roles / data replication
 ```
 
-Những điểm phải kiểm tra:
+Items to verify:
 
-- **DNS TTL/cache:** record đổi không bảo đảm mọi JVM, proxy và SDK lập tức giải lại tên.
-- **Connection pool:** connection cũ tiếp tục tới IP cũ; cần drain/reconnect.
-- **TLS:** certificate endpoint mới phải hợp lệ cho hostname mà client yêu cầu.
-- **Networking:** route và ACL đến địa chỉ mới đã được cấp trước cutover.
-- **Credential:** database hoặc broker đích có principal và quyền tương ứng.
-- **Data:** trạng thái replication, transaction và failover đã an toàn.
-- **Rollback:** quay lại primary cũ có thể gây split-brain hoặc mất write sau cutover.
+- **DNS TTL/caching:** updating DNS records does not ensure every JVM, proxy, and SDK resolves the new IP immediately.
+- **Connection pools:** existing connections remain pinned to the old IP and require draining/reconnecting.
+- **TLS:** the new endpoint's certificate must match the hostname requested by clients.
+- **Networking:** routes and ACLs to the new address are provisioned before cutover.
+- **Credentials:** the target database or broker has matching principals and grants.
+- **Data:** replication, transactions, and failover state are safe.
+- **Rollback:** reverting to the old primary risks split-brain or lost writes after cutover.
 
-Đối với Kafka, bootstrap servers là nơi lấy metadata; client còn kết nối đến `advertised.listeners` của broker. Chỉ đổi bootstrap hostname đôi khi chưa đủ.
+For Kafka, `bootstrap.servers` only provides initial metadata; clients subsequently connect to brokers' `advertised.listeners`. Updating only the bootstrap hostname is sometimes insufficient.
 
-Nên tách đổi endpoint và đổi credential thành các change riêng nếu deadline/kiến trúc cho phép, để dễ khoanh vùng lỗi.
+When timelines and architecture permit, separate endpoint changes from credential rotations into distinct changes to simplify fault isolation.
 
-## 12. Đưa secret mới tới microservice
+## 12. Delivering New Secrets to Microservices
 
-| Cơ chế | Đặc tính | Chú ý |
+| Mechanism | Characteristics | Caveats |
 | --- | --- | --- |
-| Secret Manager SDK | IAM, audit, version, lấy khi cần | TTL cache, mạng, quota và bootstrap |
-| Mounted file/CSI | Có thể thay dữ liệu file mà không rebuild image | App phải reload; atomic update và quyền file |
-| Environment variable | Dễ cấu hình cho ứng dụng cũ | Tiến trình đang chạy thường không tự nhận giá trị mới |
-| Vault/sidecar agent | Agent renew và phân phối credential | Agent availability, file ownership, reload |
-| Workload identity ngắn hạn | Giảm password tĩnh | Renewal, clock skew, token cache, trust boundary |
+| Secret Manager SDK | IAM, auditing, versioning, on-demand fetch | Cache TTLs, networking, quotas, and bootstrap |
+| Mounted file / CSI | Updates file contents without rebuilding images | App must reload; watch atomic updates and file permissions |
+| Environment variables | Easy setup for legacy apps | Running processes generally do not pick up new values |
+| Vault/sidecar agent | Agent renews and writes credentials | Agent availability, file ownership, app reload |
+| Short-lived workload identity | Minimizes static passwords | Renewal, clock skew, token caching, trust boundaries |
 
-Không đưa secret vào Git, Docker image, static build artifact hoặc log. Nếu dùng Kubernetes, `Secret` là đối tượng chứa dữ liệu nhạy cảm nhưng cần cấu hình thêm RBAC, encryption at rest và audit phù hợp. Environment variables lấy từ Kubernetes Secret thường chỉ phản ánh giá trị lúc container khởi động; mounted volume có thể cập nhật nhưng ứng dụng phải đọc lại. Cấu hình mount theo `subPath` có đặc điểm cập nhật riêng.
+Never store secrets in Git, Docker images, static build artifacts, or logs. On Kubernetes, `Secret` holds sensitive data yet still requires RBAC, encryption at rest, and proper auditing. Environment variables sourced from Kubernetes Secrets reflect values at container start; mounted volumes can update asynchronously, though apps must re-read them. `subPath` mounts follow different update semantics.
 
-Ví dụ Spring Boot nhận credential khi startup:
+Example of Spring Boot receiving credentials at startup:
 
 ```yaml
 spring:
@@ -304,13 +304,13 @@ spring:
     password: REPLACE_WITH_ENV_ORDERS_DB_PASSWORD
 ```
 
-Các placeholder trên minh họa **những giá trị cần được cấu hình từ secret store hoặc environment**, không phải YAML dành để deploy nguyên văn. Việc map property từ environment và xử lý injection phụ thuộc cơ chế triển khai.
+These placeholders illustrate **values supplied from a secret store or environment**, not literal YAML to deploy verbatim. How properties map from environment variables and get injected depends on your deployment mechanism.
 
-Thay nội dung trong Secret Manager không làm bean Spring hoặc HikariCP tự động dùng version mới nếu application chưa hỗ trợ reload. Với phần lớn ứng dụng, rollout mới theo secret version rõ ràng là lựa chọn dự đoán được.
+Updating a value in Secret Manager does not automatically cause Spring beans or HikariCP to switch versions unless the app supports reloading. For most applications, triggering a rollout pinned to an explicit secret version is the most predictable option.
 
-## 13. Rolling deployment, readiness và kết nối mới
+## 13. Rolling Deployment, Readiness, and New Connections
 
-Một quy trình cập nhật workload:
+A workload update workflow:
 
 ```text
 New secret version available
@@ -334,70 +334,70 @@ Old replicas drain → close old pools
 Old credential usage reaches zero
 ```
 
-Phân biệt:
-- **Liveness:** process còn hoạt động, không nhất thiết chứng minh mọi credential đã cập nhật.
-- **Readiness:** instance có đủ điều kiện nhận request; cần kiểm tra đường kết nối liên quan mà không gây tải nguy hiểm.
-- **Synthetic test/canary:** xác minh **mở kết nối mới** và thực hiện operation nghiệp vụ, không chỉ kiểm tra một HTTP 200 của health endpoint.
+Distinguish:
+- **Liveness:** process is alive; does not prove all credentials have updated.
+- **Readiness:** instance is fit to accept requests; should verify critical connections safely without overloading backends.
+- **Synthetic test/canary:** verifies **opening new connections** and running a real business operation, not just receiving HTTP 200 from a health endpoint.
 
-Tránh rollout đồng loạt khiến hàng trăm pool mở lại connection cùng lúc; dùng cadence, concurrency limits và backoff/jitter cho reconnect. Khi ứng dụng có giao dịch dài, cần preStop/drain và timeout hợp lý thay vì đóng pool ngay khi service vừa bị rút khỏi load balancer.
+Avoid rolling out all replicas simultaneously, which can cause hundreds of pools to reconnect at once; pace rollouts with concurrency limits and backoff/jitter on reconnects. For long-running transactions, configure `preStop`/graceful drain timeouts instead of tearing down pools the instant a Pod leaves the load balancer.
 
-## 14. Metrics, audit và chứng cứ hoàn tất
+## 14. Metrics, Auditing, and Completion Evidence
 
-Theo dõi tối thiểu theo dependency, service và credential version không nhạy cảm:
+Monitor at least the following non-sensitive dimensions by dependency, service, and credential version:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `credential_age_days` / `rotation_last_success` | Tuổi và lần rotate gần nhất |
-| `certificate_expiry_seconds` | Thời gian còn lại trước khi cert hết hạn |
-| `auth_failures_total` | DB auth, SASL, OAuth 401/403 và credential reject |
-| `tls_handshake_failures_total` | CA/hostname/certificate mismatch |
-| `new_connections_total` | Kiểm tra tạo connection mới sau khi đổi |
-| `connection_pool_active` / `pending` | Nghẽn pool và reconnect storm |
-| `old_credential_usage` | Consumer chưa chuyển sang bản mới |
-| `rotation_phase_failures_total` | Lỗi ở prepare, canary, switch, revoke |
-| `request_error_rate` và `p95_latency` | Tác động tới người dùng cuối |
+| `credential_age_days` / `rotation_last_success` | Credential age and timestamp of last successful rotation |
+| `certificate_expiry_seconds` | Time remaining before certificate expiration |
+| `auth_failures_total` | DB auth, SASL, OAuth `401`/`403`, and credential rejections |
+| `tls_handshake_failures_total` | CA, hostname, or certificate mismatches |
+| `new_connections_total` | Confirms new connections are created after rotation |
+| `connection_pool_active` / `pending` | Pool saturation and reconnect storms |
+| `old_credential_usage` | Consumers still not migrated to the new version |
+| `rotation_phase_failures_total` | Failures in prepare, canary, switch, or revoke phases |
+| `request_error_rate` and `p95_latency` | Impact on end users |
 
-Tên metric là ví dụ; implementation thật có thể khác. Không đặt password, private key, bearer token hoặc connection string chứa secret vào metrics labels, spans hay log. Nếu dùng key ID/certificate serial để đo version, cần kiểm soát cardinality và quyền xem telemetry.
+Metric names are illustrative; real implementations may vary. Never put passwords, private keys, bearer tokens, or connection strings with secrets into metric labels, spans, or logs. If recording key IDs or certificate serials for version tracking, control label cardinality and telemetry access.
 
-**Rotation hoàn tất khi:** mọi consumer cần thiết tạo connection mới bằng credential mới, chức năng thực tế vẫn chạy, old không còn usage trong khoảng quan sát phù hợp, old đã bị vô hiệu hóa và thử nghiệm tiêu cực xác nhận old bị từ chối. Chỉ nhìn trạng thái “new version created” của secret store chưa đủ.
+**Rotation is complete only when:** all required consumers open new connections with the new credential, real functionality passes, old credential usage stays zero over a sufficient observation window, the old credential is disabled, and negative testing confirms the old credential is rejected. Seeing `"new version created"` in the secret store is not enough.
 
-## 15. Rollback khác incident response
+## 15. Rollback vs. Incident Response
 
-### Rotation định kỳ
+### Scheduled Rotation
 
-Trong giai đoạn overlap, nếu canary thất bại, có thể dừng rollout và tạm quay về old khi old còn an toàn. Sau khi revoke, việc “bật lại old” có thể trái chính sách hoặc không còn khả thi; nên cấp phiên bản mới phù hợp thay vì khôi phục secret đã bị hủy.
+During the overlap window, if the canary fails, halt rollout and temporarily revert to the old credential while it remains safe. Once revoked, "re-enabling old" may violate policy or be impossible; issue a fresh valid version instead of resurrecting a destroyed secret.
 
-### Secret hoặc private key bị lộ
+### Compromised Secret or Private Key
 
-Khi có bằng chứng compromise:
-1. Khoanh vùng credential, consumer, quyền và khả năng truy cập trái phép.
-2. Ưu tiên giảm thời gian old có thể bị sử dụng: revoke/disable khẩn cấp nếu rủi ro yêu cầu, ngay cả khi gián đoạn có kiểm soát.
-3. Cấp secret/key mới từ môi trường tin cậy và phân phối lại cho các consumer.
-4. Kiểm tra access audit, thao tác bất thường và thay đổi quyền/persistence.
-5. Tìm bản sao bị lộ ở Git history, CI logs, tickets, backup, container layer, crash dump.
-6. Ghi rõ phạm vi ảnh hưởng, bước khôi phục và cập nhật kế hoạch phòng ngừa.
+When compromise is evidenced:
+1. Scope the credential, consumers, permissions, and potential unauthorized access.
+2. Prioritize shrinking the window in which the old credential can be abused: emergency-revoke/disable if risk demands, even at the cost of controlled disruption.
+3. Issue a new secret/key from a trusted environment and redistribute to consumers.
+4. Inspect access audits, anomalous operations, and any privilege/persistence changes.
+5. Hunt for leaked copies in Git history, CI logs, tickets, backups, container layers, and crash dumps.
+6. Document blast radius, recovery steps, and preventive updates.
 
-Với JWT signing key bị lộ, tokens ký bằng old có thể không còn tin cậy; cần phương án hủy hiệu lực, bắt đăng nhập lại hoặc kiểm tra bổ sung. Với encryption key bị lộ, cần đánh giá và có thể re-encrypt dữ liệu; chỉ tạo key mới không bảo vệ lại ciphertext đã bị sao chép.
+If a JWT signing key is compromised, tokens signed with the old key may no longer be trustworthy; prepare invalidation, forced re-login, or extra verification. If an encryption key is compromised, evaluate and re-encrypt affected data as needed; merely generating a new key does not protect ciphertext already copied.
 
-**Lưu ý rollback dữ liệu:** sau khi đổi database primary, quay connection về primary cũ có thể mất transaction đã ghi vào primary mới. Khôi phục connection và khôi phục tính nhất quán là hai bài toán khác nhau.
+**Data rollback warning:** after switching database primaries, pointing connections back to the old primary can lose transactions written to the new primary. Restoring connectivity and restoring consistency are separate problems.
 
-## 16. Failure modes thường gặp
+## 16. Common Failure Modes
 
-| Triệu chứng | Nguyên nhân gốc hay gặp | Phòng ngừa |
+| Symptom | Common Root Cause | Prevention |
 | --- | --- | --- |
-| Service chỉ lỗi sau restart | Connection cũ còn sống, password mới chưa được nạp | Canary thử startup và tạo connection mới |
-| 401 sau đổi JWT signing key | JWKS cache chưa có public key mới | Publish new key trước khi đổi signer |
-| Token cũ bị từ chối dù chưa hết hạn | Gỡ old key quá sớm | Đo TTL token, skew và cache |
-| TLS handshake `unknown_ca` | Client chưa có new root CA | Dual trust trước server cutover |
-| TLS hostname mismatch | Endpoint mới có SAN sai | Kiểm tra certificate theo hostname thực |
-| Pool cạn connection sau deploy | Reconnect đồng loạt/credential mới bị reject | Progressive rollout và pool sizing |
-| Batch job hỏng một tuần sau | Consumer ít chạy bị bỏ khỏi inventory | Inventory mọi consumer và kiểm tra định kỳ |
-| Đổi KMS key rồi mất dữ liệu | Old key bị hủy trước khi rewrap ciphertext | Giữ key giải mã cho dữ liệu cũ |
-| Secret file cập nhật nhưng app dùng cũ | Không có reload contract | Hot reload kiểm chứng hoặc rolling restart |
-| Kafka client không nối được broker mới | Advertised endpoint/ACL sai | Kiểm tra bootstrap và broker endpoints |
-| Secret mới lộ trong log | Debug dump/cấu hình in credential | Redaction, access control, secret handling |
+| Service fails only after restart | Existing connections survived; new password not loaded | Canary tests fresh startup and new connections |
+| `401` after JWT signing key change | JWKS cache lacks new public key | Publish new key before switching signer |
+| Valid unexpired tokens rejected | Old key removed too early | Factor in token TTL, skew, and cache TTLs |
+| TLS handshake `unknown_ca` | Clients lack new root CA | Dual trust before server cutover |
+| TLS hostname mismatch | New endpoint has wrong SAN | Validate certificates against actual hostnames |
+| Pools exhaust after deploy | Simultaneous reconnects or rejected new credentials | Progressive rollout and pool sizing |
+| Batch job breaks a week later | Infrequent consumer omitted from inventory | Inventory all consumers and run periodic checks |
+| Data lost after KMS key change | Old key destroyed before rewrapping ciphertext | Retain decryption keys for historical data |
+| Secret file updates but app uses old value | No reload contract | Verified hot reload or rolling restart |
+| Kafka client fails to reach new brokers | Wrong `advertised.listeners` or ACLs | Validate bootstrap and broker endpoints |
+| New secret leaks in logs | Debug dumps or config printers include credentials | Redaction, access controls, proper secret handling |
 
-## 17. Workflow automation an toàn
+## 17. Safe Workflow Automation
 
 ```text
 Discover consumers + owner
@@ -427,43 +427,43 @@ Revoke OLD, negative test
 Audit + schedule next rotation
 ```
 
-Automation cần các đặc tính:
-- **Idempotent:** chạy lại không tạo vô hạn credential hoặc revoke nhầm bản active.
-- **Version-aware:** mọi bước gắn ID/version, không dựa mù vào “latest”.
-- **Least privilege:** controller chỉ có quyền cần để issue/revoke loại secret được giao.
-- **Time-bound:** overlap có giới hạn; báo động khi quá deadline.
-- **Recoverable:** dừng an toàn tại canary/rollout; không tự revoke khi migration chưa xác minh.
-- **Concurrency-safe:** không cho hai workflow cùng rotate một principal mà không điều phối.
-- **Observable:** event từng phase, chủ thể thay đổi và kết quả, không log secret.
-- **Failure-aware:** Secret Manager/CA outage cần chính sách rõ cho service đang phục vụ và credential sắp hết hạn.
+Automation requires these properties:
+- **Idempotent:** re-runs do not spawn infinite credentials or revoke the active version.
+- **Version-aware:** every step pins IDs/versions rather than blindly referencing `"latest"`.
+- **Least privilege:** the controller holds only permissions needed to issue/revoke its assigned secret types.
+- **Time-bound:** overlap windows have deadlines and alert when exceeded.
+- **Recoverable:** halts safely during canary/rollout; never auto-revokes without verifying migration.
+- **Concurrency-safe:** prevents two workflows from rotating the same principal uncoordinatedly.
+- **Observable:** emits per-phase events, actors, and outcomes without logging secrets.
+- **Failure-aware:** Secret Manager/CA outages have clear policies for running services and expiring credentials.
 
-Mỗi provider phải có adapter theo semantics của nó. Đừng áp cùng một tác vụ “set password, restart all, revoke” cho DB credential, CA và signing key.
+Each provider needs an adapter matching its semantics. Never force the exact same `"set password, restart all, revoke"` workflow onto DB credentials, CAs, and signing keys.
 
-## 18. Bài tập áp dụng
+## 18. Practice Exercises
 
-**Bài 1 — Inventory.** Vẽ kiến trúc Checkout gọi PostgreSQL, Kafka và Payment Provider. Với mỗi đường, ghi owner, credential type, storage, consumer, TTL và cách reload. Bổ sung ít nhất một cron/worker ít chạy.
+**Exercise 1 — Inventory.** Diagram Checkout calling PostgreSQL, Kafka, and Payment Provider. For each path, list owner, credential type, storage, consumers, TTL, and reload method. Include at least one infrequent cron/worker.
 
-**Bài 2 — Database credential.** Thiết kế rotation từ `orders_app_v1` sang `orders_app_v2` bằng rolling deployment. Ghi tiêu chí canary, cách drain HikariCP, cách nhận diện connection cũ và thời điểm thu hồi v1.
+**Exercise 2 — Database credentials.** Design a rotation from `orders_app_v1` to `orders_app_v2` via rolling deployment. Specify canary criteria, HikariCP draining, how to identify old connections, and when to revoke v1.
 
-**Bài 3 — Root CA.** Một nửa client vẫn chỉ tin old CA trong khi server định triển khai cert từ new CA. Hãy sắp thứ tự update truststore, server cert và retire root. Nêu phép thử handshake từ client thực.
+**Exercise 3 — Root CA.** Half of the clients still trust only the old CA while the server plans to serve certs from a new CA. Order the steps for updating truststores, server certs, and retiring the old root. Specify real client handshake tests.
 
-**Bài 4 — JWT key.** Token sống tối đa 30 phút, JWKS cache 10 phút. Hãy lập timeline publish new key, đổi signer, chờ token cũ hết hạn rồi gỡ old key. Trình bày khác biệt khi old key bị lộ.
+**Exercise 4 — JWT keys.** Tokens live up to 30 minutes and JWKS caches for 10 minutes. Build a timeline to publish the new key, switch the signer, wait for old tokens to expire, and remove the old key. Explain how the timeline changes if the old key is compromised.
 
-**Bài 5 — Endpoint.** Database chuyển sang hostname mới. Phân tích DNS/JVM cache, connection pool, TLS SAN, firewall, replication và rollback không gây split-brain.
+**Exercise 5 — Endpoints.** The database moves to a new hostname. Analyze DNS/JVM caching, connection pools, TLS SANs, firewalls, replication, and rolling back without split-brain.
 
-**Bài 6 — Automation.** Xây state machine `STAGED → ACTIVE → RETIRING → REVOKED` và điều kiện chuyển trạng thái. Cho biết khi nào phải dừng và gọi operator thay vì tự động revoke.
+**Exercise 6 — Automation.** Design a `STAGED → ACTIVE → RETIRING → REVOKED` state machine and transition guards. Specify when automation must pause and page an operator instead of auto-revoking.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Rotation là một thay đổi xuyên nhiều thành phần**, từ issuer/provider, secret store tới service, connection pool và audit.
-- **Expand → switch → contract** chỉ thực hiện được khi old+new có thể cùng được chấp nhận; nếu không, thiết kế cutover có chủ đích.
-- **Chứng chỉ leaf, CA root, JWT signing key và encryption key có vòng đời khác nhau**; đặc biệt dữ liệu cũ có thể cần key cũ để giải mã.
-- **DNS, TLS truststore, JWKS cache, JVM configuration và connection pool** có thể giữ trạng thái cũ sau khi cấu hình trung tâm đã thay.
-- **Kiểm tra kết nối mới và restart/canary**, không chỉ dựa vào kết nối đang sống hoặc trạng thái secret store.
-- **Không revoke credential cũ khi chưa có bằng chứng migration đủ**, trừ khi sự cố bảo mật yêu cầu cắt quyền khẩn cấp.
-- **Không lộ secret** qua Git, image, CI logs, diagnostics, telemetry hoặc tài liệu hướng dẫn triển khai.
+- **Rotation is a cross-component change**, spanning issuers/providers, secret stores, services, connection pools, and audits.
+- **Expand → switch → contract** works only when old and new can be accepted concurrently; otherwise, plan an explicit cutover.
+- **Leaf certificates, root CAs, JWT signing keys, and encryption keys have distinct lifecycles**; historical data in particular may require older keys for decryption.
+- **DNS, TLS truststores, JWKS caches, JVM configs, and connection pools** can retain stale state after central configuration updates.
+- **Verify new connections and fresh startups/canaries**, not merely surviving connections or secret store status.
+- **Never revoke old credentials without sufficient migration evidence**, unless a security incident demands emergency revocation.
+- **Never leak secrets** via Git, images, CI logs, diagnostics, telemetry, or deployment runbooks.
 
-### Đọc thêm
+### Further Reading
 
 - NIST SP 800-57 Part 1 — Recommendation for Key Management: https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final
 - RFC 5280 — X.509 Certificate and CRL Profile: https://www.rfc-editor.org/rfc/rfc5280
@@ -473,4 +473,4 @@ Mỗi provider phải có adapter theo semantics của nó. Đừng áp cùng m�
 - OWASP Secrets Management Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html
 - SPIFFE Concepts: https://spiffe.io/docs/latest/spiffe-about/overview/
 
-Tham số và cơ chế reload/revocation cụ thể phụ thuộc DBMS, Identity Provider, Secret Manager, service mesh và thư viện đang chạy. Cần đối chiếu tài liệu triển khai hiện tại trước khi áp dụng vào production.
+Exact parameters and reload/revocation mechanics depend on your DBMS, Identity Provider, Secret Manager, service mesh, and runtime libraries. Verify against current implementation documentation before applying to production.

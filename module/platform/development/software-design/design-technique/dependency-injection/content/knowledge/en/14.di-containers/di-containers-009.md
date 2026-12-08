@@ -1,44 +1,44 @@
-# Giới hạn của container đối với đối tượng tự tạo ngoài phạm vi quản lý
+# Container Limitations for Self-Created Objects Outside Managed Scope
 
-> **Chương:** Bộ chứa DI  
-> **Phạm vi:** Dependency Injection (DI), Inversion of Control (IoC), constructor injection, composition root, scope và vòng đời đối tượng trong Java thuần; từ đó hiểu đúng vai trò của DI container.
+> **Chapter:** DI Containers  
+> **Scope:** Dependency Injection (DI), Inversion of Control (IoC), constructor injection, composition root, object scope and lifecycle in plain Java; from there, accurately understanding the role of a DI container.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt đối tượng **được DI container quản lý** và đối tượng **được tạo bên ngoài container**, kể cả khi chúng có cùng kiểu Java.
-2. Giải thích vì sao dùng `new` trực tiếp ở bên ngoài cơ chế tạo/đăng ký của container thường không kích hoạt tự động inject, callback vòng đời hay proxy của framework.
-3. Nhận biết rằng **được truyền dependency** không đồng nghĩa với **được container quản lý toàn bộ vòng đời**.
-4. Chọn cách tích hợp đối tượng do scheduler, parser, ORM, thư viện callback hoặc mã nghiệp vụ tạo ra với dependency đã được chuẩn bị từ bootstrap.
-5. Viết **factory có hợp đồng rõ**, dùng constructor injection và kiểm thử bằng **Java thuần**, không phụ thuộc vào framework.
-6. Xác định ai sở hữu dependency dùng chung, ai đóng tài nguyên và scope nào phù hợp khi đối tượng do thành phần ngoài tạo.
+1. Distinguish between objects **managed by a DI container** and objects **created outside the container**, even when they share the same Java type.
+2. Explain why calling `new` directly outside the container's creation/registration mechanism typically does not trigger automatic injection, lifecycle callbacks, or framework proxies.
+3. Recognize that **being passed dependencies** does not mean **having the entire lifecycle managed by the container**.
+4. Choose how to integrate objects created by schedulers, parsers, ORMs, callback libraries, or business code with dependencies prepared at bootstrap.
+5. Write **factories with explicit contracts**, use constructor injection, and test in **plain Java** without depending on a framework.
+6. Identify who owns shared dependencies, who closes resources, and which scope fits when objects are created by external components.
 
-## 2. Container quản lý những gì?
+## 2. What Does a Container Manage?
 
-**Dependency Injection (DI)** là kỹ thuật cung cấp những cộng tác viên mà một đối tượng cần từ bên ngoài, thay vì để nó tự tìm hoặc tự tạo mọi dependency. **Inversion of Control (IoC)** là ý tưởng rộng hơn về việc chuyển trách nhiệm điều khiển, trong đó có trách nhiệm lắp ghép, ra khỏi đối tượng sử dụng.
+**Dependency Injection (DI)** is the technique of supplying the collaborators an object needs from outside, rather than letting it look up or instantiate all dependencies itself. **Inversion of Control (IoC)** is the broader idea of shifting control responsibilities, including wiring, out of the consuming object.
 
-Một **DI container** hỗ trợ tự động hóa phần lắp ghép: tìm cấu hình/binding, tạo instance, giải quyết các dependency được khai báo và quản lý những chính sách scope, vòng đời mà framework hỗ trợ. Tuy nhiên, container chỉ có thể thực hiện những việc đó cho **đối tượng nằm trong cơ chế quản lý của nó**, theo cách thức cụ thể của framework.
+A **DI container** helps automate wiring: reading configuration/bindings, creating instances, resolving declared dependencies, and managing the scope and lifecycle policies supported by the framework. However, a container can only do those things for **objects inside its management mechanism**, in the specific way defined by the framework.
 
-Để hiểu ranh giới, hãy phân biệt:
+To understand the boundary, distinguish:
 
-| Vai trò | Câu hỏi | Ví dụ |
+| Role | Question | Example |
 | --- | --- | --- |
-| **Container quản lý** | Instance này được container tạo/đăng ký và xử lý theo lifecycle nào? | Một bean do Spring tạo từ cấu hình component hoặc phương thức `@Bean`. |
-| **Đối tượng tự tạo** | Ai dùng `new` hoặc API thư viện để tạo instance này? | Một `ImportTask` do scheduler, test hoặc một factory ứng dụng tự tạo. |
-| **Dependency được inject** | Instance này nhận cộng tác viên qua cách nào? | Constructor `ImportTask(AuditSink sink)`. |
-| **Owner tài nguyên** | Ai có trách nhiệm gọi `close()`/`shutdown()`? | Composition root sở hữu HTTP client dùng chung; task chỉ sử dụng. |
+| **Container-managed** | Which lifecycle did the container create/register and process this instance under? | A bean created by Spring from component configuration or a `@Bean` method. |
+| **Self-created object** | Who called `new` or a library API to create this instance? | An `ImportTask` created by a scheduler, test, or application factory. |
+| **Injected dependency** | How did this instance receive its collaborators? | Constructor `ImportTask(AuditSink sink)`. |
+| **Resource owner** | Who is responsible for calling `close()`/`shutdown()`? | The composition root owns the shared HTTP client; the task merely uses it. |
 
-Các câu hỏi này **liên quan nhưng không tương đương**. Một đối tượng được tạo ngoài container vẫn có thể sử dụng **constructor injection hợp lệ**. Ngược lại, một đối tượng được tạo bằng `new` trong một phương thức cấu hình rồi **trả về và đăng ký** thành bean có thể trở thành đối tượng do container quản lý.
+These questions are **related but not equivalent**. An object created outside the container can still use **valid constructor injection**. Conversely, an object created with `new` inside a configuration method and then **returned and registered** as a bean can become a container-managed object.
 
-> **Điểm cốt lõi:** Từ khóa `new` không tự quyết định trạng thái quản lý. Điều quyết định là instance đó **có được đưa vào cơ chế tạo/đăng ký và lifecycle của container hay không**.
+> **Core takeaway:** The `new` keyword does not determine managed status on its own. What decides it is **whether the instance passes through the container's creation/registration and lifecycle mechanism**.
 
-## 3. Tình huống phổ biến: dùng `new` rồi mong framework tự inject
+## 3. Common Scenario: Calling `new` and Expecting the Framework to Inject Automatically
 
-Giả sử ứng dụng có một lớp nhận phụ thuộc bằng field injection. Đoạn sau dùng **cú pháp minh họa theo Spring**, cần thư viện tương ứng mới biên dịch được:
+Suppose an application has a class receiving dependencies via field injection. The snippet below uses **Spring-style illustrative syntax** and requires the corresponding libraries to compile:
 
 ```java
-// Ví dụ minh họa Spring, không phải ví dụ Java thuần độc lập.
+// Spring illustrative example, not a standalone plain Java example.
 @Component
 class ReportJob {
     @Autowired
@@ -49,47 +49,47 @@ class ReportJob {
     }
 }
 
-// Code bên ngoài container:
+// Code outside the container:
 ReportJob job = new ReportJob();
-job.run(); // repository thường vẫn null -> NullPointerException.
+job.run(); // repository typically remains null -> NullPointerException.
 ```
 
-Việc khai báo `@Component` trên **kiểu `ReportJob`** không biến mọi đối tượng `new ReportJob()` thành bean của Spring. Các annotation injection thường được xử lý đối với những instance mà container **thực sự tạo hoặc tiếp nhận thông qua cơ chế đã cấu hình**.
+Declaring `@Component` on the **type `ReportJob`** does not turn every `new ReportJob()` instance into a Spring bean. Injection annotations are typically processed for instances that the container **actually constructs or receives through its configured mechanism**.
 
-Trong ví dụ trên, lệnh `new` do caller thực hiện trực tiếp; instance ấy **không được đăng ký** và không đi qua quy trình inject thông thường. Vì thế `repository` không được gán chỉ bởi việc trường có `@Autowired`.
+In the example above, `new` is called directly by the caller; that instance **is not registered** and does not go through the normal injection pipeline. Therefore `repository` is not populated merely because the field carries `@Autowired`.
 
-Một ngộ nhận tương tự:
+A similar misconception:
 
 ```java
-// Minh họa một lớp công việc bị tạo trực tiếp.
+// Illustrating a job class instantiated directly.
 ReportJob job = new ReportJob();
-// Giả định container đang chạy ở cùng JVM.
-// Sự tồn tại của container không tự động nhận diện và quản lý job này.
+// Suppose a container is running in the same JVM.
+// The container's existence does not automatically detect and manage this job.
 ```
 
-**Không có một cơ chế phổ quát trong Java tự động áp DI cho mọi object vừa được tạo trên heap.** Framework có thể cung cấp API bổ sung để inject vào instance có sẵn, hỗ trợ bytecode weaving hoặc factory tích hợp, nhưng phải **chủ động sử dụng và cấu hình** những khả năng đó. Không nên suy luận chúng mặc nhiên hoạt động cho mọi lệnh `new`.
+**There is no universal mechanism in Java that automatically applies DI to every object allocated on the heap.** Frameworks may provide supplemental APIs to inject into existing instances, bytecode weaving, or integrated factories, yet those capabilities must be **actively used and configured**. Never assume they automatically operate on every `new` expression.
 
-## 4. Những ranh giới quản lý thường gặp
+## 4. Common Management Boundaries
 
-| Nguồn tạo instance | Có thuộc DI container không? | Điều cần hiểu |
+| Instance Creation Source | Belongs to DI Container? | What to Understand |
 | --- | --- | --- |
-| Bean được container phát hiện và tạo theo cấu hình hợp lệ | **Thường có** | Constructor/member injection và lifecycle phụ thuộc framework, cấu hình, scope. |
-| Đối tượng `new` rồi **trả về từ phương thức `@Bean`** trong cấu hình Spring | **Có, với instance được đăng ký làm bean đó** | Dùng `new` không ngăn Spring quản lý giá trị trả về theo hợp đồng bean. |
-| Đối tượng `new` bên trong method nghiệp vụ, không đăng ký | **Thông thường không** | Không tự nhận member injection, interceptor hoặc callback hủy từ container. |
-| Một factory là bean, nhưng phương thức `create()` của nó tự `new Task(...)` | **Factory: có; Task trả về: thường không** | Quản lý factory không tự đồng nghĩa quản lý từng sản phẩm của factory. |
-| Một scheduler hoặc thư viện ngoài tạo callback/task của riêng nó | **Không mặc nhiên** | Framework ngoài có thể quản lý vòng đời của task, nhưng DI container không tự sở hữu instance đó. |
-| Instance có sẵn được đăng ký/đưa qua API tích hợp của container | **Tùy API và cấu hình** | Cần xác minh cả injection, post-processing, proxy và destruction; không mặc định được hỗ trợ đầy đủ. |
-| Container cấp một bean có scope ngắn hoặc prototype | **Có thể do container tạo** | Không đồng nghĩa mọi instance được tự động dọn dẹp khi không còn dùng; quy tắc destruction tùy scope và framework. |
+| Bean discovered and created by the container per valid config | **Usually yes** | Constructor/member injection and lifecycle depend on framework, config, and scope. |
+| Object created with `new` and **returned from a `@Bean` method** in Spring config | **Yes, for the instance registered as that bean** | Using `new` does not prevent Spring from managing the returned value under the bean contract. |
+| Object created with `new` inside a business method, unregistered | **Normally no** | Does not automatically receive member injection, interceptors, or destroy callbacks from the container. |
+| A factory is a bean, yet its `create()` method calls `new Task(...)` itself | **Factory: yes; returned Task: usually no** | Managing a factory does not automatically mean managing every product of that factory. |
+| A scheduler or external library constructs its own callback/task | **Not by default** | The external framework may manage the task's lifetime, yet the DI container does not automatically own that instance. |
+| Existing instance registered/passed via a container integration API | **Depends on API and config** | Must verify injection, post-processing, proxies, and destruction; do not assume full support by default. |
+| Container provides a short-scoped or prototype bean | **Can be created by the container** | Does not mean every instance is automatically cleaned up when unused; destruction rules vary by scope and framework. |
 
-Ví dụ, trong Spring, bean scope `prototype` có thể được container tạo và khởi tạo dependency mỗi lần yêu cầu, nhưng container **không tự động quản lý đầy đủ quá trình hủy từng instance prototype sau khi cấp cho caller**. Vì thế không nên đánh đồng “đã được container tạo” với “mọi tài nguyên luôn được container tự đóng”.
+For instance, in Spring, a `prototype`-scoped bean can be created and have its dependencies initialized by the container on each request, yet the container **does not automatically manage full destruction of each prototype instance after handing it to the caller**. Therefore, do not equate "created by the container" with "every resource is always closed automatically by the container."
 
-## 5. Những khả năng nào mất đi ở đối tượng ngoài container?
+## 5. Which Capabilities Are Missing on Unmanaged Objects?
 
-Khi một instance được tạo ngoài cơ chế quản lý, các chức năng sau **không tự phát sinh**:
+When an instance is created outside the management mechanism, the following capabilities **do not appear automatically**:
 
-### 5.1. Tự động wiring
+### 5.1. Automatic Wiring
 
-Một field/ setter cần injector gán giá trị sẽ không được tự động xử lý nếu đối tượng chưa từng đi qua cơ chế injection. **Constructor injection** giúp tránh trạng thái thiếu dependency bằng cách yêu cầu dependency ngay lúc tạo:
+A field or setter expecting an injector to assign a value will not be populated automatically if the object never goes through the injection mechanism. **Constructor injection** prevents missing-dependency states by requiring dependencies at creation time:
 
 ```java
 final class ReportJob {
@@ -101,47 +101,47 @@ final class ReportJob {
 }
 ```
 
-`ReportRepository` ở đây là hợp đồng giả định của ứng dụng. Dù ai tạo `ReportJob`, constructor vẫn buộc họ cung cấp dependency hợp lệ, không phụ thuộc annotation injection.
+`ReportRepository` here is a hypothetical application contract. Regardless of who creates `ReportJob`, the constructor forces them to provide a valid dependency without relying on annotation injection.
 
-### 5.2. Callback khởi tạo và hủy
+### 5.2. Initialization and Destruction Callbacks
 
-Annotation như `@PostConstruct` hoặc `@PreDestroy`, hay hook khởi tạo/hủy do framework cung cấp, cần đối tượng đi qua **lifecycle phù hợp**. Một instance tạo độc lập thường không được container tự gọi các hook ấy.
+Annotations such as `@PostConstruct` or `@PreDestroy`, or framework-provided init/destroy hooks, require the object to pass through the **appropriate lifecycle**. A standalone created instance usually does not have those hooks invoked by the container.
 
-Đặc biệt, nếu task được tạo ngoài container nhận một client do container quản lý, **task không nên tự đóng client** chỉ vì nó không được container quản lý. Hai bên có quyền sở hữu riêng:
+In particular, if a task created outside the container receives a container-managed client, **the task should not close the client itself** just because the task is unmanaged. Both sides have separate ownership:
 
-- Container hoặc composition root có thể sở hữu client.
-- Task mượn client để hoàn thành công việc.
-- Thành phần tạo task quản lý thời gian sống của task, kể cả việc hủy task nếu cần.
+- The container or composition root may own the client.
+- The task borrows the client to finish its work.
+- The component that created the task manages the task's lifetime, including canceling the task if necessary.
 
-### 5.3. Proxy và interceptor
+### 5.3. Proxies and Interceptors
 
-Một số tính năng framework như transaction, caching, security hoặc method interception được áp dụng thông qua **proxy hoặc cơ chế xử lý đặc biệt**. Đối tượng tự tạo ngoài container không mặc nhiên được bọc bằng proxy đúng cấu hình, ngay cả khi trên lớp hoặc method có annotation.
+Some framework features such as transactions, caching, security, or method interception are applied via **proxies or special processing mechanisms**. An object created manually outside the container is not automatically wrapped in a properly configured proxy, even if annotations sit on the class or method.
 
-Ví dụ, việc đặt `@Transactional` trên một method **không bảo đảm** mọi lời gọi vào một instance tạo bằng `new` đều đi qua interceptor quản lý transaction. Hành vi cụ thể phụ thuộc framework, cách tạo proxy và đường gọi thực tế.
+For example, putting `@Transactional` on a method **does not guarantee** every call to an instance created with `new` passes through a transaction-managing interceptor. Exact behavior depends on the framework, proxy creation, and actual call path.
 
 ### 5.4. Scope
 
-Container có thể cấp object theo application, request hoặc scope tùy biến. Một task chạy sau khi request kết thúc có thể giữ tham chiếu đến dependency chỉ hợp lệ trong request cũ, hoặc truy cập provider khi scope không còn hoạt động.
+A container can provide objects per application, request, or custom scope. A task running after a request finishes may retain a reference to a dependency valid only during the old request, or access a provider when the scope is no longer active.
 
-Tạo task bên ngoài container không xóa những ràng buộc scope của dependency được cấp từ container. Cần kiểm tra **thời gian sống của mỗi bên** và thời điểm resolve chúng.
+Creating the task outside the container does not erase the scope constraints of container-supplied dependencies. You must check **each side's lifetime** and when resolution occurs.
 
-## 6. Ví dụ Java thuần: công việc do hệ thống ngoài tạo
+## 6. Plain Java Example: Jobs Created by an External System
 
-Ta mô phỏng một scheduler do thư viện khác quản lý. Scheduler chỉ biết giao diện `Runnable` và được cấu hình bằng một callback/factory tạo task. Dependency `AuditSink` được chuẩn bị tại composition root và truyền vào task qua constructor.
+We simulate a scheduler managed by an external library. The scheduler only knows the `Runnable` interface and is configured with a task-creating callback/factory. The `AuditSink` dependency is prepared at the composition root and passed into the task via its constructor.
 
-Các lớp `ImportTask` do factory tạo **không phải bean của DI container**; ví dụ thuần Java này cho thấy object vẫn được nhận dependency đúng cách.
+`ImportTask` instances created by the factory **are not DI container beans**; this plain Java example shows the objects still receive dependencies properly.
 
-Tạo file `Main.java`:
+Create `Main.java`:
 
 ```java
 import java.util.Objects;
 
-// Consumer chỉ cần khả năng ghi audit, không có quyền đóng sink.
+// Consumer only needs audit recording capability, not permission to close the sink.
 interface AuditSink {
     void record(String taskId, String event);
 }
 
-// Adapter tài nguyên do composition root sở hữu.
+// Resource adapter owned by the composition root.
 final class ConsoleAuditSink implements AuditSink, AutoCloseable {
     private boolean closed;
 
@@ -162,7 +162,7 @@ final class ConsoleAuditSink implements AuditSink, AutoCloseable {
     }
 }
 
-// Một task không biết container; dependency bắt buộc được inject.
+// A task unaware of any container; required dependency is injected.
 final class ImportTask implements Runnable {
     private final String taskId;
     private final AuditSink auditSink;
@@ -182,7 +182,7 @@ final class ImportTask implements Runnable {
     }
 }
 
-// Hợp đồng hẹp: scheduler chỉ xin tạo một Runnable theo taskId.
+// Narrow contract: the scheduler only asks to create a Runnable by taskId.
 interface ImportTaskFactory {
     Runnable create(String taskId);
 }
@@ -200,7 +200,7 @@ final class DefaultImportTaskFactory implements ImportTaskFactory {
     }
 }
 
-// Mô phỏng hệ thống ngoài: biết callback tạo task, không biết DI.
+// Simulates an external system: knows the task-creation callback, unaware of DI.
 final class ExternalScheduler {
     void execute(String taskId, ImportTaskFactory taskFactory) {
         Runnable task = taskFactory.create(taskId);
@@ -210,7 +210,7 @@ final class ExternalScheduler {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root tạo, lắp ghép và sở hữu AuditSink.
+        // Composition root creates, wires, and owns AuditSink.
         try (ConsoleAuditSink auditSink = new ConsoleAuditSink()) {
             ImportTaskFactory taskFactory =
                     new DefaultImportTaskFactory(auditSink);
@@ -223,14 +223,14 @@ public class Main {
 }
 ```
 
-Biên dịch, chạy bằng JDK (không cần thư viện DI):
+Compile and run with the JDK (no DI library required):
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 TASK-101 | import started
@@ -240,7 +240,7 @@ TASK-102 | import completed
 CLOSE audit sink
 ```
 
-### 6.1. Vì sao ví dụ này giải quyết đúng ranh giới?
+### 6.1. Why Does This Example Resolve the Boundary Properly?
 
 ```mermaid
 flowchart TD
@@ -251,45 +251,45 @@ flowchart TD
     Task1["ImportTask #101"]
     Task2["ImportTask #102"]
 
-    Root -->|"tạo và sở hữu"| Sink
+    Root -->|"creates and owns"| Sink
     Root -->|"constructor injection"| Factory
-    Sink -->|"được factory mượn"| Factory
-    Root -->|"tạo"| Scheduler
-    Scheduler -->|"gọi create(taskId)"| Factory
-    Factory -->|"new, truyền AuditSink"| Task1
-    Factory -->|"new, truyền AuditSink"| Task2
+    Sink -->|"borrowed by factory"| Factory
+    Root -->|"creates"| Scheduler
+    Scheduler -->|"calls create(taskId)"| Factory
+    Factory -->|"new, passes AuditSink"| Task1
+    Factory -->|"new, passes AuditSink"| Task2
     Task1 -->|"record(...)"| Sink
     Task2 -->|"record(...)"| Sink
-    Root -.->|"close() khi không còn task chạy"| Sink
+    Root -.->|"close() when no tasks remain running"| Sink
 ```
 
-Mỗi task do factory tạo bằng `new ImportTask(taskId, auditSink)`. **Không cần container “nhận biết” instance task** để task sử dụng đúng dependency. Constructor mô tả rõ yêu cầu; factory cung cấp đúng đối tượng mà composition root đã lắp ghép.
+Each task is created by the factory via `new ImportTask(taskId, auditSink)`. **The container does not need to "know about" the task instance** for the task to use the right dependency. The constructor states the requirement clearly; the factory supplies the exact object wired by the composition root.
 
-Task không gọi `close()` vì `AuditSink` thuộc về root và có thể được dùng chung. Trong ví dụ, scheduler chạy **đồng bộ**, nên tất cả công việc hoàn tất trước khi `try-with-resources` đóng sink. Nếu dùng scheduler bất đồng bộ, root phải đợi hoặc dừng những task đang dùng sink **trước khi đóng**.
+The task does not call `close()` because `AuditSink` belongs to the root and can be shared. In this example, the scheduler runs **synchronously**, so all work finishes before `try-with-resources` closes the sink. If using an asynchronous scheduler, the root must wait for or stop tasks still using the sink **before closing it**.
 
-### 6.2. Một factory là bean có tự khiến mọi sản phẩm thành bean?
+### 6.2. Does a Factory Bean Automatically Make Every Product a Bean?
 
-**Không mặc nhiên.** Giả sử `DefaultImportTaskFactory` được đăng ký làm bean của Spring. Trong method `create(...)`, nó vẫn gọi `new ImportTask(...)` như Java bình thường. Instance task trả về không tự động có đầy đủ bean lifecycle hoặc proxy của Spring chỉ vì factory là bean.
+**Not by default.** Suppose `DefaultImportTaskFactory` is registered as a Spring bean. Inside `create(...)`, it still calls `new ImportTask(...)` like ordinary Java. The returned task instance does not automatically gain full Spring bean lifecycle or proxies merely because the factory is a bean.
 
-Một số framework hỗ trợ **assisted injection**, factory được container tạo, scoped proxy hoặc đăng ký thủ công các sản phẩm. Đó là những cơ chế riêng cần học hợp đồng của framework. Chúng không làm mất nguyên tắc: **phải biết instance nào do bên nào quản lý**.
+Some frameworks support **assisted injection**, container-generated factories, scoped proxies, or manual registration of products. Those are specific mechanisms requiring knowledge of the framework's contract. They do not eliminate the principle: **you must know which party manages which instance**.
 
-## 7. Nếu thư viện ngoài không nhận factory thì làm gì?
+## 7. What If an External Library Does Not Accept a Factory?
 
-Một thư viện có thể tự gọi constructor rỗng để tạo callback, entity hoặc listener. Khi ta **không kiểm soát nơi tạo object**, vẫn có các lựa chọn thiết kế:
+A library might invoke an empty constructor itself to create callbacks, entities, or listeners. When you **do not control where the object is instantiated**, design options still exist:
 
-1. **Ưu tiên điểm mở rộng chính thức:** xem thư viện có hỗ trợ factory, callback khởi tạo, service injection hook hoặc adapter được cung cấp từ ngoài không.
-2. **Đưa logic thực vào một service được inject:** object do thư viện tạo chỉ làm nhiệm vụ chuyển dữ liệu vào một service đã được chuẩn bị, khi API tích hợp cho phép truyền service vào adapter.
-3. **Truyền dependency tường minh qua method hoặc context:** hợp lý nếu dependency chỉ cần tại thời điểm xử lý và API cung cấp context thích hợp.
-4. **Dùng cơ chế member injection vào instance có sẵn nếu framework thực sự hỗ trợ:** đây là phương án có điều kiện, cần kiểm chứng phạm vi callback, proxy và destruction, không nên giả định tương đương managed bean.
-5. **Thiết kế ranh giới tích hợp riêng:** khi không thể thay cách tạo instance, giữ việc truy cập container (nếu thật sự cần) trong adapter tích hợp, không rải trong nghiệp vụ.
+1. **Prefer official extension points:** check whether the library supports a factory, initialization callback, service injection hook, or externally supplied adapter.
+2. **Place real logic inside an injected service:** the library-created object simply forwards data into a prepared service when the integration API allows passing a service to the adapter.
+3. **Pass dependencies explicitly via methods or context:** sensible if dependencies are only needed at processing time and the API provides a suitable context.
+4. **Use member injection on existing instances if the framework genuinely supports it:** this is a conditional option requiring verification of callback scope, proxies, and destruction; do not assume parity with managed beans.
+5. **Design a dedicated integration boundary:** when instance creation cannot be changed, isolate container access (if genuinely required) inside the integration adapter rather than scattering it across business logic.
 
-Ví dụ, một parser có thể gọi callback `onRecord(String line)` trên object do nó tạo. Nếu parser hỗ trợ đăng ký một listener **được caller đưa vào**, composition root có thể tự xây listener bằng constructor injection rồi đăng ký nó. Nếu parser buộc tự tạo listener, cần tìm cơ chế tích hợp thích hợp thay vì trông chờ annotation field injection tự hoạt động.
+For example, a parser may invoke `onRecord(String line)` on an object it instantiates. If the parser supports registering a **caller-supplied** listener, the composition root can construct the listener using constructor injection and register it. If the parser insists on instantiating the listener itself, look for a proper integration mechanism instead of expecting field-injection annotations to work automatically.
 
-**Không nên** đưa `ApplicationContext` hoặc một `ServiceLocator` tổng quát vào từng entity/task để chúng tự `getBean(...)` lúc chạy. Cách đó làm dependency bị che khuất và gắn logic nghiệp vụ vào container.
+**Do not** pass `ApplicationContext` or a general `ServiceLocator` into every entity/task so they call `getBean(...)` at runtime. That obscures real dependencies and binds business logic to the container.
 
-## 8. Kiểm thử bằng Java thuần
+## 8. Testing in Plain Java
 
-Giữ `Main.java` của mục 6; tạo thêm file `ImportTaskTest.java`:
+Keep `Main.java` from section 6; create `ImportTaskTest.java`:
 
 ```java
 final class RecordingAuditSink implements AuditSink, AutoCloseable {
@@ -366,104 +366,104 @@ javac -encoding UTF-8 Main.java ImportTaskTest.java
 java ImportTaskTest
 ```
 
-Kết quả mong đợi: `PASS`. Đoạn test dùng `try (sink)`, hợp lệ từ **Java 9** khi biến `sink` là final hoặc effectively final. Với Java 8, khai báo resource ngay trong `try` và sử dụng biến resource ở bên trong.
+Expected output: `PASS`. The test uses `try (sink)`, valid since **Java 9** when `sink` is final or effectively final. For Java 8, declare the resource inside `try` and use the resource variable within the block.
 
-Test chứng minh task nhận dependency do factory truyền, có thể chạy độc lập với container, **không tự đóng** dependency dùng chung và root đóng sau khi xử lý xong. Nó không chứng minh hook lifecycle của Spring hay một scheduler production sẽ hoạt động; những phần đó cần integration test đúng framework.
+The test proves the task receives dependencies passed by the factory, runs independently of any container, **does not close** shared dependencies itself, and the root closes the sink after processing finishes. It does not prove Spring lifecycle hooks or a production scheduler will work; those parts require framework-appropriate integration tests.
 
-## 9. Scope: điều gì xảy ra khi thời gian sống không khớp?
+## 9. Scope: What Happens When Lifetimes Do Not Match?
 
-Ranh giới managed/unmanaged làm vấn đề scope dễ bị bỏ sót:
+The managed/unmanaged boundary makes scoping bugs easy to overlook:
 
-| Tình huống | Rủi ro | Cách thiết kế |
+| Scenario | Risk | How to Design |
 | --- | --- | --- |
-| Task tạo ngoài container giữ một bean **singleton** dùng chung | Có thể an toàn hoặc không, tùy contract thread safety và shutdown. | Kiểm tra khả năng chia sẻ; dừng task trước khi đóng bean. |
-| Task chạy lâu hơn request nhưng giữ bean **request-scoped** | Sau request, dependency có thể không còn hợp lệ hoặc scope không còn hoạt động. | Truyền dữ liệu cần thiết, tạo scope đúng hoặc dùng factory với lifecycle phù hợp. |
-| Factory bean trả **object mới** có tài nguyên mỗi lần | Container có thể không biết để đóng từng sản phẩm. | Công bố caller hay factory là owner; dùng `try-with-resources`/lifecycle manager. |
-| Task được xử lý đồng thời và giữ một mutable collaborator | Race condition, dữ liệu bị ghi đè. | Dùng dependency thread-safe, tạo instance riêng hoặc đồng bộ hóa. |
-| Application shutdown nhưng scheduler vẫn còn task | Task dùng bean đã đóng. | Ngừng nhận việc, đợi/cancel việc còn chạy, rồi mới đóng dependency nền. |
+| Task created outside the container holds a shared **singleton** bean | May be safe or unsafe depending on thread-safety and shutdown contracts. | Verify shareability; stop tasks before closing the bean. |
+| Task outlives the request while holding a **request-scoped** bean | After the request, the dependency may become invalid or the scope inactive. | Pass needed data, create an explicit scope, or use a factory with an appropriate lifecycle. |
+| Factory bean returns a **new object** with resources each time | Container may not know to close each individual product. | Document caller or factory as owner; use `try-with-resources`/lifecycle manager. |
+| Tasks execute concurrently while holding a mutable collaborator | Race conditions, overwritten data. | Use thread-safe dependencies, create per-task instances, or synchronize. |
+| Application shuts down while scheduler still has running tasks | Tasks use already-closed beans. | Stop accepting work, wait/cancel running jobs, then close underlying dependencies. |
 
-**Inject được một dependency chưa đủ để dùng nó đúng scope.** Ví dụ provider trả về bean request-scoped có thể chỉ hoạt động khi có request scope đang kích hoạt. Worker bất đồng bộ không tự thừa hưởng đầy đủ ngữ cảnh request chỉ vì nó được tạo trong request đó.
+**Injecting a dependency is not enough to use it in the right scope.** For example, a provider returning a request-scoped bean may only work when a request scope is active. Asynchronous workers do not automatically inherit full request context merely because they were spawned inside that request.
 
-### 9.1. Khác biệt giữa “được cấp” và “được sở hữu”
+### 9.1. Difference Between "Supplied" and "Owned"
 
-Nếu factory tạo một `ReportSession` ngắn hạn và contract nói caller phải đóng, code có thể là:
+If a factory creates a short-lived `ReportSession` and the contract states the caller must close it, the code might look like:
 
 ```java
-// ReportSessionFactory và ReportSession là các hợp đồng minh họa.
+// ReportSessionFactory and ReportSession are illustrative contracts.
 try (ReportSession session = sessionFactory.open()) {
     session.export(reportId);
 }
 ```
 
-Caller sở hữu **session được trả về**, nhưng chỉ mượn `sessionFactory` đã inject. Một container quản lý factory không nhất thiết quản lý mỗi session. Tương tự, bên nhận `Connection` từ pool thường phải `close()` để trả lease về pool; owner của pool có trách nhiệm shutdown pool theo API của nó.
+The caller owns the **returned session**, while merely borrowing the injected `sessionFactory`. A container managing the factory does not necessarily manage each session. Similarly, a caller receiving a `Connection` from a pool usually must call `close()` to return the lease to the pool; the pool's owner is responsible for shutting down the pool via its API.
 
-### 9.2. Callback hủy không thay thế trách nhiệm dọn dẹp
+### 9.2. Destroy Callbacks Do Not Replace Cleanup Responsibility
 
-Một bean có hook hủy không đảm bảo mọi object nó từng tạo cũng được dọn dẹp. Nếu factory sinh task, socket hoặc phiên có vòng đời riêng, factory hoặc caller phải có chiến lược đóng. Trách nhiệm dọn dẹp cần nêu rõ khi thiết kế API, kể cả đối với instance do container tạo nhưng scope có chính sách hủy đặc biệt.
+A bean having a destroy hook does not guarantee every object it ever created gets cleaned up. If a factory spawns tasks, sockets, or sessions with independent lifecycles, the factory or caller must have a closing strategy. Cleanup responsibility must be stated explicitly in the API design, even for container-created instances in scopes with special destruction policies.
 
-## 10. Constructor injection giúp giảm phụ thuộc vào cơ chế tạo
+## 10. Constructor Injection Reduces Coupling to the Creation Mechanism
 
-Với dependency bắt buộc, constructor injection có hai lợi ích quan trọng:
+For required dependencies, constructor injection provides two major benefits:
 
-- **Đối tượng hợp lệ ngay khi tạo thành công:** không có khoảng thời gian chờ framework gán field. `Objects.requireNonNull` giúp phát hiện cấu hình thiếu sớm.
-- **Dễ kiểm thử và dùng ở nhiều môi trường:** task có thể được tạo bởi composition root, factory ngoài thư viện, test hoặc container, miễn caller truyền đúng dependency.
+- **Object is valid immediately upon construction:** no gap waiting for a framework to assign fields. `Objects.requireNonNull` catches missing configuration early.
+- **Easy to test and use across environments:** tasks can be instantiated by a composition root, external library factory, test, or container, provided the caller passes valid dependencies.
 
-Điều này **không có nghĩa mọi đối tượng phải được container quản lý**. Những value object, DTO hoặc object ngắn hạn có thể dùng `new` bình thường. Với các collaborator quan trọng, việc dùng constructor rõ ràng giúp cấu trúc DI của ứng dụng không phụ thuộc hoàn toàn vào annotation.
+This **does not mean every object must be managed by a container**. Value objects, DTOs, or short-lived objects can use `new` normally. For key collaborators, clear constructors keep the application's DI structure from depending entirely on annotations.
 
-Ngược lại, **constructor injection không tự thêm proxy hoặc callback của container**. Nếu một object cần transaction interceptor hay resource scope đặc biệt, cần bảo đảm nó được tạo/sử dụng qua cơ chế framework phù hợp hoặc giao việc đó cho một managed service được gọi từ object ngoài.
+Conversely, **constructor injection does not automatically add container proxies or callbacks**. If an object requires transaction interceptors or special resource scopes, ensure it is created/used through the appropriate framework mechanism or delegate that work to a managed service called from the unmanaged object.
 
-## 11. Cách kiểm tra một đối tượng có thực sự được quản lý
+## 11. How to Verify Whether an Object Is Truly Managed
 
-Đừng suy từ annotation hoặc tên class. Khi rà soát lỗi injection/lifecycle, hãy lần theo:
+Do not guess from annotations or class names. When investigating injection/lifecycle bugs, trace:
 
-1. **Ai gọi constructor hoặc factory?** Container, composition root, scheduler, ORM, parser hay test?
-2. **Instance nào được đăng ký?** Một bean do `@Bean` trả về khác với object phụ được `new` bên trong method đó.
-3. **Ai inject các dependency?** Constructor do code gọi, container xử lý member injection hay API inject vào instance có sẵn?
-4. **Caller nhận bean gốc hay proxy?** Tính năng interception có đi qua đường gọi thực tế không?
-5. **Scope có còn hiệu lực không?** Task chạy trong request hiện tại hay sau khi request kết thúc?
-6. **Ai đóng tài nguyên?** Container, task factory, scheduler hay caller theo contract?
-7. **Có kiểm thử đường lỗi không?** Khởi tạo thiếu binding, task chạy sau shutdown, đóng trùng và thất bại giữa quá trình tạo.
+1. **Who calls the constructor or factory?** Container, composition root, scheduler, ORM, parser, or test?
+2. **Which instance is registered?** A bean returned by `@Bean` differs from auxiliary objects `new`-ed inside that method.
+3. **Who injects dependencies?** Code calling the constructor, container performing member injection, or an API injecting into an existing instance?
+4. **Does the caller receive the raw bean or a proxy?** Do interception features go through the actual call path?
+5. **Is the scope still active?** Does the task run during the current request or after the request ends?
+6. **Who closes resources?** Container, task factory, scheduler, or caller per contract?
+7. **Were failure paths tested?** Missing-binding construction, tasks running after shutdown, duplicate closes, and mid-creation failures.
 
-Nếu một instance tạo ngoài container vẫn chạy đúng nhờ được truyền dependency trong constructor, đó là một thiết kế hợp lệ. Nếu code kỳ vọng `@Autowired` tự tác động lên mọi instance hoặc `@PreDestroy` được gọi dù object chưa từng được quản lý, cần sửa giả định về ranh giới.
+If an instance created outside the container still operates properly because its dependencies were passed via constructor, that is a valid design. If code expects `@Autowired` to apply to every instance or `@PreDestroy` to run on an unmanaged object, fix the assumption about boundaries.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-**“Lớp có `@Component` thì bất kỳ `new` nào cũng được inject.”** Sai theo cơ chế bean thông thường. Annotation cho phép framework phát hiện/đăng ký kiểu phù hợp; nó không tự đăng ký mọi instance được tạo thủ công.
+**"If a class has `@Component`, any `new` call gets injected."** False under standard bean mechanisms. The annotation lets the framework discover/register the type; it does not register every manually constructed instance.
 
-**“Có chữ `new` nghĩa là đối tượng chắc chắn ngoài container.”** Không chính xác. Một phương thức `@Bean` có thể trả về đối tượng được tạo với `new` và đăng ký nó làm bean; hoặc một API container có thể tiếp nhận instance tùy theo contract.
+**"Seeing `new` means the object is definitely outside the container."** Inaccurate. A `@Bean` method can return an object created with `new` and register it as a bean; or a container API may adopt an existing instance per its contract.
 
-**“Factory được container quản lý thì sản phẩm của nó cũng luôn được quản lý.”** Không. Trả `new SomeTask(...)` từ một bean factory không mặc nhiên đăng ký task vào container.
+**"If a factory is container-managed, its products are always managed too."** No. Returning `new SomeTask(...)` from a factory bean does not automatically register the task in the container.
 
-**“Chỉ cần gán dependency thủ công là mọi annotation khác sẽ hoạt động.”** Không. Injection thủ công có thể đủ cho nghiệp vụ, nhưng transaction, proxy, callback vòng đời hoặc các interceptor cần cơ chế riêng của framework.
+**"Just assigning dependencies manually makes every other annotation work."** No. Manual injection may suffice for business logic, yet transactions, proxies, lifecycle callbacks, or interceptors require specific framework mechanisms.
 
-**“Container sẽ đóng tất cả object mà nó từng cung cấp.”** Không thể kết luận như vậy cho mọi scope, API và đối tượng được tạo ngoài. Phải xác định ownership và destruction semantics cụ thể.
+**"The container will close every object it ever provided."** You cannot draw that conclusion for all scopes, APIs, and externally created objects. Specific ownership and destruction semantics must be determined.
 
-**“Mọi object nên được biến thành bean.”** Không cần. Dữ liệu, DTO, value object và task ngắn hạn thường có vòng đời tự nhiên ngoài container; nhiệm vụ của DI là tạo ranh giới phụ thuộc rõ ràng.
+**"Every object should be turned into a bean."** Unnecessary. Data, DTOs, value objects, and short-lived tasks usually have natural lifecycles outside the container; DI's job is to establish clear dependency boundaries.
 
-**“Nếu cần dependency, cứ đưa toàn bộ `ApplicationContext` vào task.”** Cách này dễ biến task thành Service Locator client và làm mờ dependency thực. Ưu tiên constructor injection hoặc factory có hợp đồng hẹp.
+**"If dependencies are needed, just pass the whole `ApplicationContext` into the task."** This easily turns the task into a Service Locator client and obscures real dependencies. Prefer constructor injection or a factory with a narrow contract.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-**Tình huống A — Hai instance cùng lớp.** Spring quản lý một bean `EmailService`. Ở nơi khác, code gọi `new EmailService()` để tạo instance thứ hai. Instance thứ hai có tự nhận field injection và callback hủy như bean không? Điều gì có thể khiến câu trả lời khác đi?
+**Scenario A — Two instances of the same class.** Spring manages an `EmailService` bean. Elsewhere, code calls `new EmailService()` to create a second instance. Will the second instance automatically receive field injection and destroy callbacks like the bean? What could make the answer differ?
 
-**Tình huống B — Bean factory tạo task.** Một bean `ImportTaskFactory` có phương thức `create(id)` trả `new ImportTask(id, auditSink)`. Task dùng `auditSink` bình thường. Điều đó chứng minh task đã được container quản lý không? Ai có trách nhiệm đóng `auditSink`?
+**Scenario B — Bean factory creates tasks.** An `ImportTaskFactory` bean has `create(id)` returning `new ImportTask(id, auditSink)`. The task uses `auditSink` normally. Does that prove the task is container-managed? Who is responsible for closing `auditSink`?
 
-**Tình huống C — Request scope.** Một task được tạo trong HTTP request rồi đưa vào executor chạy sau khi response đã gửi. Task giữ một dependency chỉ hợp lệ trong request. Nêu hai rủi ro và một cách thiết kế lại.
+**Scenario C — Request scope.** A task is created during an HTTP request and submitted to an executor that runs after the response is sent. The task holds a dependency valid only during the request. Name two risks and one way to redesign it.
 
-**Tình huống D — Transaction.** Một lớp có annotation `@Transactional` trên method nhưng được tạo thủ công, không đi qua proxy framework. Vì sao việc gán đủ các field dependency chưa chắc khiến method có transaction?
+**Scenario D — Transactions.** A class has `@Transactional` on a method, yet is instantiated manually without going through a framework proxy. Why does manually populating all dependency fields not guarantee the method runs in a transaction?
 
-**Tình huống E — Refactor.** Một thư viện cho phép truyền `Supplier<Runnable>` để tạo công việc. Hãy dùng ý tưởng ở mục 6 viết một factory nhận `AuditSink` qua constructor, sau đó cung cấp task mà không phải gọi `container.getBean(...)` ở từng task.
+**Scenario E — Refactoring.** A library accepts a `Supplier<Runnable>` to create jobs. Using the idea from section 6, write a factory accepting `AuditSink` via constructor that supplies tasks without calling `container.getBean(...)` inside each task.
 
-**Gợi ý đối chiếu:**
+**Comparison Hints:**
 
-1. A: Không tự động theo cơ chế bean thông thường; chỉ khác nếu instance được đưa qua API tích hợp/injection/lifecycle riêng đã cấu hình.
-2. B: Không. Task được inject tường minh qua constructor nhưng không mặc nhiên thành bean; owner của `auditSink` (thường root/container quản lý adapter) đóng khi hết scope.
-3. C: Dependency hết hiệu lực và worker có thể thiếu request context; chuyển dữ liệu cần thiết vào task hoặc tạo resource đúng scope trong worker, quản lý đóng rõ ràng.
-4. D: Interceptor/proxy cần đường gọi được framework quản lý; gán field không tự thay đổi cơ chế gọi method.
-5. E: Composition root tạo `AuditSink`, inject vào factory; supplier/factory trả `new ImportTask(id, sink)`, còn task chỉ sử dụng sink.
+1. A: Not automatically under standard bean mechanisms; differs only if the instance is passed through a specifically configured integration/injection/lifecycle API.
+2. B: No. The task is explicitly constructor-injected yet not automatically a bean; the owner of `auditSink` (typically the root/container managing the adapter) closes it when the scope ends.
+3. C: The dependency expires and the worker may lack request context; pass the needed data into the task or create appropriately scoped resources inside the worker with clear closing management.
+4. D: Interceptors/proxies require a framework-managed call path; assigning fields does not alter method-invocation dispatch.
+5. E: The composition root creates `AuditSink` and injects it into the factory; the supplier/factory returns `new ImportTask(id, sink)`, while the task only uses the sink.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**Container chỉ tự động tiêm phụ thuộc và xử lý vòng đời cho những đối tượng đi qua cơ chế quản lý tương ứng.** Một object do `new` ở code ngoài tạo vẫn có thể áp dụng Dependency Injection đúng cách bằng constructor, nhưng không mặc nhiên nhận field injection, lifecycle callback, proxy hay scope của framework. Khi tích hợp với scheduler, ORM, parser hoặc một thư viện ngoài, hãy dùng factory/adapter rõ ràng tại composition root và xác định quyền sở hữu tài nguyên.
+**A container only injects dependencies and handles lifecycles automatically for objects passing through its corresponding management mechanism.** An object created via `new` in external code can still apply Dependency Injection properly through constructors, yet does not automatically gain field injection, lifecycle callbacks, proxies, or framework scopes. When integrating with schedulers, ORMs, parsers, or external libraries, use explicit factories/adapters at the composition root and define resource ownership.
 
-Nắm ranh giới này từ **Java thuần** giúp bạn dùng DI container chính xác hơn: biết **ai tạo, ai lắp ghép, ai sử dụng, ai đóng**, và biết lúc nào một đối tượng cần được đăng ký thành bean, lúc nào chỉ cần được truyền các dependency cần thiết.
+Grasping this boundary from **plain Java** helps you use a DI container accurately: knowing **who creates, who wires, who uses, who closes**, and knowing when an object needs to be registered as a bean versus simply passed the dependencies it requires.

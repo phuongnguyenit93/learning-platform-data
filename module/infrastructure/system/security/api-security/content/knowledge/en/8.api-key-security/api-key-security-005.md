@@ -1,60 +1,60 @@
-# Rotation với overlap và migration
+# Rotation with Overlap and Migration
 
-API key là một credential dạng bearer: bất kỳ bên nào sở hữu key hợp lệ đều có thể gửi request trong phạm vi quyền mà key được cấp. Vì vậy, key cần có vòng đời rõ ràng, được giới hạn quyền và có khả năng thay thế khi đến hạn, khi thay đổi chủ sở hữu hoặc khi nghi ngờ bị lộ. Nếu thay key đồng loạt mà không có kế hoạch chuyển đổi, client đang chạy có thể bị gián đoạn. Nếu giữ key cũ vô thời hạn để tránh gián đoạn, rủi ro từ credential cũ cũng tồn tại vô thời hạn.
+An API key is a bearer credential: any party possessing a valid key can send requests within the scope of permissions granted to that key. Therefore, a key needs a clear lifecycle, restricted permissions, and the ability to be replaced when due, when ownership changes, or when exposure is suspected. Replacing keys all at once without a transition plan can disrupt running clients. Keeping old keys indefinitely to avoid disruption leaves the risk of old credentials open indefinitely as well.
 
-Chiến lược **rotation với overlap** giải quyết bài toán chuyển đổi bằng cách cho phép key cũ và key mới cùng hợp lệ trong một khoảng thời gian được kiểm soát. Client được chuyển dần sang key mới; hệ thống quan sát mức sử dụng của từng key; sau khi xác nhận migration hoàn tất, key cũ được thu hồi. Overlap phải có thời hạn và điều kiện kết thúc cụ thể. Khi key bị xâm phạm, cần thu hồi khẩn cấp thay vì duy trì overlap để chờ client chuyển đổi.
+The **rotation with overlap** strategy solves the transition problem by allowing both the old key and the new key to remain valid during a controlled time window. Clients gradually migrate to the new key; the system observes usage of each key; after confirming migration is complete, the old key is revoked. Overlap must have a specific expiration and completion criteria. When a key is compromised, perform an emergency revocation rather than maintaining overlap to wait for clients to switch.
 
-## 1. API key và lý do phải rotation
+## 1. API keys and why rotation is necessary
 
-API key thường xác định một ứng dụng, integration hoặc workload gọi API. Nó có thể đại diện cho một khách hàng kỹ thuật hoặc một service account, nhưng không nên mặc định rằng nó chứng minh danh tính của một con người cụ thể.
+An API key typically identifies an application, integration, or workload calling an API. It can represent a technical client or a service account, but it should not be assumed to prove the identity of a specific human user.
 
-Một API key tốt có các đặc điểm:
+A good API key has these characteristics:
 
-- Được sinh bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG), có entropy đủ lớn.
-- Gắn với một integration/service account và một tập quyền cụ thể.
-- Có trạng thái, thời điểm tạo, thời hạn, lần sử dụng gần nhất và thông tin người sở hữu.
-- Có thể thu hồi độc lập mà không phải thay mọi credential khác của integration.
-- Chỉ được hiển thị secret đầy đủ khi tạo; sau đó hệ thống không thể đọc lại secret gốc.
-- Được truyền qua TLS và nằm trong header, không nằm trong URL hoặc log.
+- Generated using a Cryptographically Secure Pseudorandom Number Generator (CSPRNG), with sufficiently large entropy.
+- Bound to an integration/service account and a specific set of permissions.
+- Has status, creation time, expiration, last-used timestamp, and owner information.
+- Can be revoked independently without replacing every other credential of the integration.
+- Only displays the full secret upon creation; afterward the system cannot read the original secret back.
+- Transmitted over TLS and placed in headers, not in URLs or logs.
 
-Rotation giúp giảm thời gian một secret có thể bị lạm dụng nếu đã bị sao chép, lưu nhầm hoặc lộ ra ngoài. Nó cũng hỗ trợ thay đổi nhân sự vận hành, chuyển môi trường, thay nhà cung cấp, thay chính sách mật mã hoặc đáp ứng quy định về tuổi credential.
+Rotation reduces the time window during which a secret can be abused if it was copied, misstored, or exposed. It also supports operations staff changes, environment migrations, provider changes, cryptographic policy changes, or compliance requirements on credential age.
 
-Rotation không thay thế các kiểm soát khác. Một key còn mới nhưng có quyền quản trị toàn hệ thống vẫn nguy hiểm. Mỗi key cần có scope, tenant, quota, giới hạn tài nguyên và quyền trên dữ liệu phù hợp với workload sử dụng nó.
+Rotation does not replace other controls. A newly issued key with system-wide admin privileges is still dangerous. Each key needs scope, tenant, quota, resource limits, and data permissions appropriate to the workload using it.
 
-## 2. Phân biệt rotation định kỳ, migration và thu hồi khẩn cấp
+## 2. Distinguishing scheduled rotation, migration, and emergency revocation
 
-Ba hoạt động này có mục tiêu và cách xử lý khác nhau:
+These three activities have different goals and handling procedures:
 
-| Hoạt động | Mục tiêu | Cách xử lý key cũ |
+| Activity | Goal | How the old key is handled |
 |---|---|---|
-| Rotation định kỳ | Thay credential theo lịch hoặc chính sách tuổi key | Cho overlap ngắn, có hạn kết thúc và theo dõi migration |
-| Migration | Chuyển client sang cơ chế/key mới hoặc phiên bản API mới | Có thể duy trì key cũ trong cửa sổ chuyển đổi được phê duyệt |
-| Thu hồi khẩn cấp | Chặn credential bị lộ, bị đánh cắp hoặc bị lạm dụng | Thu hồi ngay; không chờ overlap nếu việc tiếp tục chấp nhận key tạo rủi ro |
+| Scheduled rotation | Replace credentials on a schedule or key-age policy | Provide a short overlap with an end deadline and track migration |
+| Migration | Move clients to a new mechanism/key or new API version | Old key may be maintained during an approved transition window |
+| Emergency revocation | Block a leaked, stolen, or abused credential | Revoke immediately; do not wait for overlap if continuing to accept the key creates risk |
 
-Không nên dùng một quy trình rotation định kỳ để xử lý sự cố key bị xâm phạm. Overlap trong tình huống đó đồng nghĩa với việc tiếp tục chấp nhận credential mà attacker có thể đang sở hữu.
+Do not use a scheduled rotation process to handle a compromised-key incident. Overlap in that situation means continuing to accept a credential that an attacker may already possess.
 
-## 3. Mô hình dữ liệu và trạng thái của API key
+## 3. Data model and state of an API key
 
-Không nên ghi đè secret cũ trong cùng một bản ghi rồi mất khả năng xác định key nào đang được client sử dụng. Mỗi lần phát hành key mới nên tạo một bản ghi credential độc lập, liên kết về cùng integration hoặc service account.
+Do not overwrite the old secret in the same record and lose the ability to determine which key a client is using. Each new key issuance should create an independent credential record linked to the same integration or service account.
 
-Một bản ghi key có thể lưu các metadata sau:
+A key record can store the following metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `key_id` | Định danh công khai để tra cứu key; không phải secret |
-| `integration_id` | Chủ sở hữu kỹ thuật của key |
-| `secret_verifier` | Giá trị kiểm chứng một chiều, không lưu secret gốc |
-| `status` | Trạng thái như `PENDING`, `ACTIVE`, `RETIRING`, `REVOKED`, `EXPIRED` |
-| `scopes` | Quyền chức năng của key |
-| `created_at` | Thời điểm phát hành |
-| `not_before` | Thời điểm bắt đầu có hiệu lực nếu có lịch kích hoạt |
-| `expires_at` | Thời điểm hết hạn tối đa |
-| `retire_at` | Hạn cuối của overlap cho key cũ |
-| `last_used_at` | Lần sử dụng gần nhất đã quan sát |
-| `revoked_at` | Thời điểm thu hồi |
-| `created_by` | Actor đã yêu cầu phát hành key |
+| `key_id` | Public identifier for looking up the key; not a secret |
+| `integration_id` | Technical owner of the key |
+| `secret_verifier` | One-way verification value; never store the original secret |
+| `status` | Status such as `PENDING`, `ACTIVE`, `RETIRING`, `REVOKED`, `EXPIRED` |
+| `scopes` | Functional permissions of the key |
+| `created_at` | Issuance timestamp |
+| `not_before` | Timestamp when validity starts if scheduled for activation |
+| `expires_at` | Maximum expiration timestamp |
+| `retire_at` | Overlap deadline for the old key |
+| `last_used_at` | Most recent observed usage |
+| `revoked_at` | Revocation timestamp |
+| `created_by` | Actor who requested key issuance |
 
-Trạng thái nên có quy tắc chuyển rõ ràng:
+States should have clear transition rules:
 
 ```mermaid
 stateDiagram-v2
@@ -71,27 +71,27 @@ stateDiagram-v2
     EXPIRED --> [*]
 ```
 
-Đây là mô hình tham khảo. Nếu một key bị thu hồi vì sự cố, không cho phép chuyển ngược từ `REVOKED` về `ACTIVE`. Khi cần credential khác, hãy tạo key mới. Trạng thái `RETIRING` có nghĩa key vẫn được chấp nhận trong một cửa sổ kết thúc đã xác định; nó không có nghĩa key được giữ hoạt động vô thời hạn.
+This is a reference model. If a key is revoked due to an incident, never allow transitioning backward from `REVOKED` to `ACTIVE`. When another credential is needed, create a new key. The `RETIRING` state means the key is still accepted within a defined ending window; it does not mean the key stays active indefinitely.
 
-### 3.1. Định dạng key và lưu trữ secret
+### 3.1. Key format and secret storage
 
-Có thể dùng định dạng giúp nhận diện môi trường và tra cứu bản ghi:
+A format that helps identify the environment and look up the record can be used:
 
 ```text
 ak_live_kid_7Qp...secret-random...
 ```
 
-Trong đó:
+Where:
 
-- `ak_live` là prefix cho biết loại key hoặc môi trường.
-- `kid_7Qp...` là key ID/prefix tra cứu, không phải phần bí mật.
-- Phần secret được sinh ngẫu nhiên với entropy cao.
+- `ak_live` is a prefix indicating key type or environment.
+- `kid_7Qp...` is the lookup key ID/prefix, not the secret part.
+- The secret part is generated randomly with high entropy.
 
-Định dạng thực tế cần tránh để lộ thông tin nhạy cảm trong prefix. Prefix giúp phát hiện key trong log hoặc kho mã mà không phải in toàn bộ secret, nhưng log vẫn phải được kiểm soát.
+Actual formats must avoid exposing sensitive information in prefixes. Prefixes help detect keys in logs or code repositories without printing the full secret, though logs still must be controlled.
 
-Vì API key được sinh ngẫu nhiên với entropy cao, hệ thống có thể lưu verifier bằng HMAC-SHA-256 với một pepper nằm ngoài database, chẳng hạn trong KMS hoặc secret manager. Khi xác minh, tra cứu bằng `key_id`, tính HMAC trên secret được gửi lên và so sánh verifier bằng phép so sánh constant-time. Không lưu secret gốc, không trả lại secret qua API list/detail và không ghi nó vào log.
+Because API keys are randomly generated with high entropy, the system can store the verifier using HMAC-SHA-256 with a pepper located outside the database, such as in a KMS or secret manager. When verifying, look up by `key_id`, compute HMAC over the submitted secret, and compare verifiers using constant-time comparison. Never store the original secret, never return the secret via list/detail APIs, and never write it to logs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 byte[] createVerifier(String secret, SecretKey pepper) {
@@ -105,295 +105,295 @@ boolean matches(byte[] expected, byte[] supplied) {
 }
 ```
 
-Đoạn code chỉ minh họa phép tạo verifier và so sánh; triển khai cần quản lý pepper, encoding, lỗi mật mã, version của verifier và luân chuyển pepper. Không dùng một secret hard-code trong source code. Nếu pepper bị thay, phải có kế hoạch chuyển verifier hoặc phát hành lại key vì hệ thống không thể khôi phục secret gốc từ verifier.
+This snippet only illustrates verifier creation and comparison; actual implementations must manage peppers, encoding, cryptographic errors, verifier versions, and pepper rotation. Never hard-code a secret in source code. If the pepper is changed, there must be a plan to migrate verifiers or reissue keys because the system cannot recover original secrets from verifiers.
 
-### 3.2. Hiển thị secret một lần
+### 3.2. Display the secret once
 
-Khi tạo key mới, API quản trị có thể trả secret đầy đủ đúng một lần. Người quản trị phải chuyển nó vào secret manager hoặc cấu hình bảo mật của workload. Các lần đọc metadata sau chỉ trả `key_id`, trạng thái, scope, thời hạn và thời điểm sử dụng; không trả secret.
+When creating a new key, the admin API can return the full secret exactly once. The administrator must transfer it into a secret manager or secure workload configuration. Subsequent metadata reads return only `key_id`, status, scopes, expiration, and usage timestamps; never return the secret.
 
-Nếu client làm mất secret trước khi cài đặt, tạo key mới và thu hồi key chưa dùng. Không có chức năng “xem lại key” từ database verifier. Cơ chế này giảm hậu quả nếu database metadata bị truy cập trái phép.
+If a client loses the secret before installation, create a new key and revoke the unused key. There is no "view key again" feature from database verifiers. This mechanism reduces the impact if the metadata database is accessed without authorization.
 
-## 4. Overlap là gì và tại sao cần giới hạn?
+## 4. What is overlap and why must it be bounded?
 
-Overlap là khoảng thời gian mà cả key cũ và key mới đều được API chấp nhận. Trong thời gian này, workload có đủ thời gian cập nhật cấu hình, triển khai phiên bản mới và xác nhận request đã chuyển sang key mới.
+Overlap is the period during which both the old key and the new key are accepted by the API. During this time, workloads have enough time to update configuration, deploy new versions, and confirm requests have switched to the new key.
 
-Ví dụ timeline:
+Example timeline:
 
 ```mermaid
 gantt
-    title Rotation API key với overlap
+    title API Key Rotation with Overlap
     dateFormat YYYY-MM-DD
     axisFormat %d/%m
     section Server
-    Phát hành key mới và chấp nhận cả hai :a1, 2026-11-18, 3d
-    Theo dõi key cũ trong overlap       :a2, after a1, 7d
-    Thu hồi key cũ                     :milestone, a3, after a2, 0d
+    Issue new key and accept both       :a1, 2026-11-18, 3d
+    Monitor old key during overlap      :a2, after a1, 7d
+    Revoke old key                      :milestone, a3, after a2, 0d
     section Client
-    Cài key mới vào secret manager     :b1, 2026-11-18, 2d
-    Triển khai và xác minh             :b2, after b1, 4d
+    Install new key in secret manager   :b1, 2026-11-18, 2d
+    Deploy and verify                   :b2, after b1, 4d
 ```
 
-Ngày trong sơ đồ chỉ là ví dụ. Cửa sổ overlap phải dựa trên thời gian triển khai thực tế, số lượng client, khả năng rollback và mức độ nhạy cảm của key. Cửa sổ càng dài thì nguy cơ key cũ tiếp tục bị sử dụng càng lâu; cửa sổ quá ngắn có thể gây gián đoạn cho client chưa kịp cập nhật.
+Dates in the diagram are only examples. The overlap window must be based on actual deployment times, number of clients, rollback capability, and key sensitivity. The longer the window, the longer the old key can continue to be used; too short a window can disrupt clients that have not yet updated.
 
-Các nguyên tắc:
+Principles:
 
-- Có `retire_at` cụ thể cho key cũ ngay khi bắt đầu rotation.
-- Cả key cũ và key mới vẫn phải tuân thủ scope, quota, tenant và expiry riêng.
-- Chỉ key mới được phân phối cho workload mới sau thời điểm migration bắt đầu.
-- Client chuyển sang key mới và không gửi đồng thời cả hai key trong cùng request.
-- Quan sát mức sử dụng theo key ID để biết client nào còn dùng key cũ.
-- Hết overlap, server thu hồi key cũ tự động hoặc theo bước xác nhận đã định nghĩa.
-- Nếu key cũ có dấu hiệu bị lộ, thu hồi ngay và xử lý client chưa migrate bằng quy trình sự cố.
+- Set a specific `retire_at` for the old key as soon as rotation begins.
+- Both the old key and new key must still obey their respective scopes, quotas, tenants, and expiries.
+- Only the new key is distributed to new workloads after migration starts.
+- Clients switch to the new key and do not send both keys simultaneously in the same request.
+- Observe usage by key ID to see which clients are still using the old key.
+- When overlap ends, the server revokes the old key automatically or through a defined confirmation step.
+- If the old key shows signs of exposure, revoke it immediately and handle unmigrated clients using the incident procedure.
 
-## 5. Quy trình rotation định kỳ không gián đoạn
+## 5. Zero-downtime scheduled rotation procedure
 
-### Bước 1: Lập danh sách client và phạm vi ảnh hưởng
+### Step 1: Inventory clients and blast radius
 
-Trước khi phát hành key mới, xác định:
+Before issuing a new key, identify:
 
-- Integration/service account đang dùng key cũ.
-- Các workload, môi trường và phiên bản ứng dụng đang tiêu thụ key.
-- Chủ sở hữu kỹ thuật và kênh liên hệ của từng client.
-- Scope, tenant, IP/network restriction và quota hiện tại.
-- Tần suất gọi API, thời điểm deploy và khả năng cập nhật cấu hình không restart.
-- Thời gian overlap tối đa được phép và cách xử lý client offline.
+- The integration/service account using the old key.
+- Workloads, environments, and application versions consuming the key.
+- Technical owners and contact channels for each client.
+- Current scopes, tenants, IP/network restrictions, and quotas.
+- API call frequency, deployment windows, and ability to update config without restarting.
+- Maximum allowed overlap duration and how offline clients are handled.
 
-Nếu một key được chia sẻ cho nhiều ứng dụng không liên quan, hãy xem đó là vấn đề thiết kế cần xử lý. Mỗi workload nên có credential riêng để có thể migrate, giới hạn quyền và thu hồi độc lập.
+If one key is shared across multiple unrelated applications, treat that as a design flaw to fix. Each workload should have its own credential so it can be migrated, permission-scoped, and revoked independently.
 
-### Bước 2: Tạo key mới
+### Step 2: Create the new key
 
-Tạo secret mới bằng CSPRNG, gắn với cùng integration và chỉ cấp đúng scope cần thiết. Key mới nên có `key_id` riêng, thời điểm tạo, expiry và trạng thái ban đầu theo quy trình. Ghi nhận ai đã tạo và lý do rotation.
+Generate a new secret with a CSPRNG, attach it to the same integration, and grant only the needed scopes. The new key should have its own `key_id`, creation time, expiry, and initial status per workflow. Record who created it and the reason for rotation.
 
-Không tái sử dụng secret cũ, không tạo key từ timestamp, tên ứng dụng, UUID dễ đoán hoặc dữ liệu có thể suy ra. Nếu key cũ có quyền quá rộng, đây là thời điểm thu hẹp scope với kế hoạch migration rõ ràng. Tuy nhiên, không âm thầm thay đổi quyền của client đang chạy nếu điều đó có thể phá vỡ hợp đồng nghiệp vụ; cần đánh giá và thông báo trước.
+Do not reuse the old secret, and do not generate keys from timestamps, application names, predictable UUIDs, or derivable data. If the old key had overly broad permissions, this is the time to narrow scopes with a clear migration plan. However, do not silently alter permissions of running clients if that could break business contracts; evaluate and notify in advance.
 
-### Bước 3: Bật overlap ở phía server
+### Step 3: Enable overlap on the server side
 
-Lưu key mới như một credential độc lập. Đặt key cũ sang `RETIRING` với `retire_at`, nhưng vẫn cho phép xác thực đến hạn cuối. Server phải xác minh từng key theo trạng thái và thời hạn của chính key đó.
+Store the new key as an independent credential. Transition the old key to `RETIRING` with `retire_at`, while still allowing authentication until the deadline. The server must verify each key against that key's own status and expiration.
 
-Ví dụ trạng thái trong thời gian overlap:
+Example state during the overlap window:
 
-| Key | Trạng thái | `retire_at` | Được chấp nhận? |
+| Key | Status | `retire_at` | Accepted? |
 |---|---|---|---|
-| Key cũ | `RETIRING` | 2026-11-28T00:00Z | Có, đến hạn cuối nếu chưa bị thu hồi |
-| Key mới | `ACTIVE` | Không áp dụng | Có, đến `expires_at` |
+| Old key | `RETIRING` | 2026-11-28T00:00Z | Yes, until the deadline if not yet revoked |
+| New key | `ACTIVE` | Not applicable | Yes, until `expires_at` |
 
-Không lưu một giá trị `current_api_key` duy nhất trên integration nếu thiết kế đó khiến key mới phải ghi đè key cũ. Một integration có thể có nhiều key đang hợp lệ trong một khoảng thời gian, nhưng số lượng phải có giới hạn và mọi key phải được quản lý riêng.
+Do not store a single `current_api_key` value on the integration if that design forces the new key to overwrite the old key. An integration can have multiple valid keys for a period, though the count must be capped and every key managed separately.
 
-### Bước 4: Phân phối key mới an toàn
+### Step 4: Distribute the new key securely
 
-Chuyển secret đến đúng người hoặc workload qua secret manager, kênh phân phối bí mật hoặc cơ chế provisioning đã được phê duyệt. Tránh gửi qua chat thường, ticket công khai, email không mã hóa, query string hoặc log CI/CD.
+Deliver the secret to the right person or workload via a secret manager, secure distribution channel, or approved provisioning mechanism. Avoid sending via regular chat, public tickets, unencrypted email, query strings, or CI/CD logs.
 
-Client nên lưu key trong secret manager hoặc hệ thống quản lý cấu hình bí mật của nền tảng. Không commit secret vào Git, Docker image, file cấu hình mẫu, frontend bundle hoặc biến môi trường được in ra log. Quyền đọc secret phải giới hạn cho workload cần dùng.
+Clients should store keys in a secret manager or the platform's secret config management system. Do not commit secrets to Git, Docker images, sample config files, frontend bundles, or environment variables printed to logs. Secret read permissions must be restricted to the workloads that need them.
 
-### Bước 5: Chuyển client sang key mới
+### Step 5: Switch clients to the new key
 
-Client cập nhật secret theo quy trình triển khai của mình. Trong lúc overlap, server chấp nhận cả hai key, nhưng mỗi request chỉ gửi một credential. Cách này giúp theo dõi chính xác key nào được dùng và tránh hành vi mơ hồ khi cả hai cùng xuất hiện.
+Clients update their secrets according to their deployment procedures. During overlap, the server accepts both keys, but each request sends only one credential. This allows accurate tracking of which key is used and avoids ambiguous behavior when both appear together.
 
-Ví dụ header:
+Example header:
 
 ```http
 GET /api/v1/orders
 X-API-Key: ak_live_kid_new_...secret...
 ```
 
-Tên header là ví dụ theo hợp đồng API. Có thể dùng một scheme riêng trong `Authorization`, nhưng phải nhất quán. Không đặt API key trong URL query hoặc path vì URL thường xuất hiện trong access log, browser history, proxy log, analytics và hệ thống quan sát.
+Header names are examples per the API contract. A custom scheme in `Authorization` can be used, but it must be consistent. Do not place API keys in URL queries or paths because URLs often appear in access logs, browser history, proxy logs, analytics, and observability systems.
 
-Nếu client hỗ trợ cập nhật secret không restart, vẫn cần bảo đảm thay đổi được áp dụng nguyên tử: request mới dùng key mới, request đang chạy có thể hoàn tất theo giới hạn timeout. Nếu phải restart hoặc rolling deploy, triển khai từng instance để tránh toàn bộ workload ngừng cùng lúc.
+If a client supports updating secrets without restarting, still ensure changes are applied atomically: new requests use the new key, and in-flight requests can complete within timeout limits. If a restart or rolling deploy is required, roll out instance by instance to prevent all workloads from stopping simultaneously.
 
-### Bước 6: Theo dõi migration bằng key ID
+### Step 6: Track migration by key ID
 
-Mỗi lần xác thực thành công, hệ thống nên ghi nhận `key_id`, integration, endpoint/action và thời điểm ở mức cần thiết. Không ghi secret. Từ dữ liệu này, đội vận hành biết client nào đã chuyển sang key mới và key cũ còn được sử dụng ở đâu.
+On every successful authentication, the system should record `key_id`, integration, endpoint/action, and timestamp at the necessary level. Never log the secret. From this data, operations teams know which clients have switched to the new key and where the old key is still used.
 
-Có thể theo dõi:
+Things to track:
 
-- Số request thành công theo key ID và theo client.
-- `last_used_at` của từng key.
-- Tỷ lệ request từ key mới so với key cũ.
-- Endpoint hoặc workload còn dùng key cũ.
-- Lỗi xác thực sau thời điểm client thông báo đã chuyển đổi.
-- Lưu lượng bất thường từ key cũ trong overlap.
+- Successful requests by key ID and by client.
+- `last_used_at` of each key.
+- Ratio of requests from the new key versus the old key.
+- Endpoints or workloads still using the old key.
+- Authentication errors after the client reported completing the switchover.
+- Abnormal traffic from the old key during overlap.
 
-Không nên ghi database mỗi request chỉ để cập nhật `last_used_at` nếu lưu lượng lớn. Có thể cập nhật theo cửa sổ thời gian, sampling hoặc pipeline metrics riêng; nhưng phải giữ đủ độ chính xác để quyết định khi nào thu hồi key cũ.
+Avoid writing to the database on every single request just to update `last_used_at` under heavy traffic. Updates can be batched by time window, sampled, or sent via a separate metrics pipeline, while retaining sufficient accuracy to decide when to revoke the old key.
 
-Một key không có `last_used_at` gần đây chưa chắc đã có thể thu hồi ngay. Client có thể là job theo tháng, hệ thống dự phòng hoặc workload chỉ chạy khi có sự kiện. Cần đối chiếu lịch vận hành và chủ sở hữu trước khi kết thúc overlap.
+A key without a recent `last_used_at` is not necessarily safe to revoke immediately. The client could be a monthly job, a standby system, or an event-triggered workload. Reconcile with operating schedules and owners before ending overlap.
 
-### Bước 7: Xác nhận và thu hồi key cũ
+### Step 7: Confirm and revoke the old key
 
-Trước hạn cuối, tổng hợp usage theo key ID, xác nhận với owner của các workload còn hoạt động và thông báo mốc thu hồi. Nếu client không còn dùng key cũ và đã xác minh key mới hoạt động ổn định, có thể thu hồi sớm.
+Before the deadline, summarize usage by key ID, confirm with owners of remaining active workloads, and announce the revocation milestone. If clients are no longer using the old key and the new key is verified stable, revocation can happen earlier.
 
-Khi đến hạn:
+When the deadline arrives:
 
-1. Chuyển key cũ sang `REVOKED` hoặc trạng thái cuối tương đương.
-2. Vô hiệu key ở mọi node/gateway và xóa cache xác thực theo SLA thu hồi.
-3. Kiểm tra request sử dụng key cũ bị từ chối.
-4. Theo dõi lỗi ở client và xác nhận không còn workload hợp lệ bị ảnh hưởng.
-5. Giữ metadata phục vụ audit theo chính sách lưu trữ, nhưng xóa verifier khi hết nhu cầu vận hành/pháp lý.
+1. Transition the old key to `REVOKED` or an equivalent terminal status.
+2. Invalidate the key across all nodes/gateways and purge authentication caches per the revocation SLA.
+3. Verify requests using the old key are rejected.
+4. Monitor client errors and confirm no legitimate workloads remain impacted.
+5. Retain metadata for auditing per retention policy, while deleting verifiers once operational/legal needs expire.
 
-Thu hồi key cũ là một thay đổi bảo mật cần được xác minh bằng request thực tế, không chỉ dựa vào việc cập nhật trạng thái trong database.
+Revoking the old key is a security change that must be verified with real requests, not merely assumed complete after updating status in the database.
 
-## 6. Ví dụ trạng thái trong thời gian migration
+## 6. Example state progression during migration
 
-Giả sử integration `warehouse-sync` đang dùng key `key-2026-01`. Hệ thống phát hành `key-2026-02` và cho phép overlap 10 ngày.
+Suppose integration `warehouse-sync` is using key `key-2026-01`. The system issues `key-2026-02` and allows a 10-day overlap.
 
-| Thời điểm | Key cũ | Key mới | Hành động |
+| Time | Old key | New key | Action |
 |---|---|---|---|
-| Ngày 0 | `ACTIVE` | Chưa có | Trạng thái ban đầu |
-| Ngày 1 | `RETIRING` | `ACTIVE` | Phát hành và phân phối key mới; đặt hạn retire ngày 11 |
-| Ngày 2-5 | `RETIRING` | `ACTIVE` | Client rolling deploy sang key mới; theo dõi usage |
-| Ngày 6-10 | `RETIRING` | `ACTIVE` | Xác minh chỉ còn workload dự phòng dùng key cũ; nhắc hạn cuối |
-| Ngày 11 | `REVOKED` | `ACTIVE` | Thu hồi key cũ và xác minh bị từ chối |
+| Day 0 | `ACTIVE` | None yet | Initial state |
+| Day 1 | `RETIRING` | `ACTIVE` | Issue and distribute new key; set retire deadline Day 11 |
+| Days 2–5 | `RETIRING` | `ACTIVE` | Client rolling-deploys new key; monitor usage |
+| Days 6–10 | `RETIRING` | `ACTIVE` | Verify only standby workloads remain on old key; remind of deadline |
+| Day 11 | `REVOKED` | `ACTIVE` | Revoke old key and verify rejection |
 
-Trong suốt quá trình, hai key thuộc cùng integration nên có thể có scope giống nhau. Nếu key mới cần scope khác, hãy coi đó là một thay đổi quyền riêng và kiểm thử trước khi migration. Đừng dùng rotation để vô tình mở rộng quyền.
+Throughout the process, two keys belonging to the same integration can share identical scopes. If the new key needs different scopes, treat that as a separate permission change and test before migration. Never use rotation to accidentally expand permissions.
 
-## 7. Xử lý rollback khi migration gặp lỗi
+## 7. Handling rollback when migration fails
 
-Rollback cần được thiết kế trước khi bắt đầu. Nếu client mới không thể kết nối do cấu hình sai, certificate, network hoặc lỗi deploy, có thể cần quay lại cấu hình cũ trong thời gian overlap.
+Rollback needs to be designed before starting. If the new client cannot connect due to misconfiguration, certificates, network issues, or deployment errors, falling back to the old config during the overlap window may be necessary.
 
-Một quy trình rollback có kiểm soát:
+A controlled rollback procedure:
 
-1. Dừng rollout client mới và xác định nguyên nhân lỗi.
-2. Kiểm tra key cũ còn trong thời hạn, chưa bị thu hồi và không có dấu hiệu xâm phạm.
-3. Nếu an toàn, đưa workload bị lỗi trở lại key cũ trong cửa sổ overlap.
-4. Giữ key mới ở trạng thái `ACTIVE` hoặc `PENDING` tùy thiết kế; không phát hành lại secret cũ.
-5. Sửa lỗi, triển khai lại key mới và tiếp tục migration.
-6. Cập nhật mốc kết thúc overlap theo phê duyệt, không tự động kéo dài vô hạn.
+1. Halt the new client rollout and determine the root cause.
+2. Verify the old key is still within its validity window, unrevoked, and shows no signs of compromise.
+3. If safe, revert affected workloads to the old key within the overlap window.
+4. Keep the new key in `ACTIVE` or `PENDING` depending on design; do not reissue the old secret.
+5. Fix the issue, redeploy the new key, and resume migration.
+6. Update the overlap end date per approval; never extend automatically forever.
 
-Nếu key cũ đã bị thu hồi vì bị lộ, không kích hoạt lại key đó để rollback. Hãy phát hành một key mới khác và xử lý client theo quy trình sự cố. Nếu key mới bị lộ trong lúc migration, thu hồi key mới, tạo key khác và đánh giá liệu key cũ còn đủ an toàn để tiếp tục tạm thời hay không.
+If the old key was already revoked due to exposure, never reactivate that key for rollback. Issue another new key and handle clients under the incident procedure. If the new key is exposed during migration, revoke the new key, create another key, and assess whether the old key remains safe enough to continue temporarily.
 
-## 8. Rotation khẩn cấp khi key bị lộ
+## 8. Emergency rotation when a key is leaked
 
-Khi nghi ngờ key bị lộ, ưu tiên chặn khả năng sử dụng tiếp. Không duy trì overlap chỉ để có thời gian migration nếu attacker có thể đang dùng key cũ.
+When key exposure is suspected, prioritize blocking further use. Do not maintain overlap just to allow migration time if an attacker could be using the old key.
 
-Quy trình xử lý sự cố có thể gồm:
+An incident handling procedure can include:
 
-1. Xác định `key_id`, integration, scope và tài nguyên key có thể truy cập.
-2. Thu hồi key ngay ở nguồn xác thực và gateway; vô hiệu cache theo SLA khẩn cấp.
-3. Phát hành key mới qua kênh an toàn cho workload hợp lệ.
-4. Thu hẹp scope, quota, network restriction hoặc quyền object nếu cần.
-5. Kiểm tra log sử dụng trước và sau thời điểm nghi lộ; tìm hành vi truy cập, export hoặc thay đổi bất thường.
-6. Xoay các secret khác nếu có bằng chứng chúng cũng bị lộ trong cùng môi trường.
-7. Thông báo owner, lưu bằng chứng và hoàn tất báo cáo sự cố theo quy trình.
+1. Identify `key_id`, integration, scopes, and resources the key can access.
+2. Revoke the key immediately at the authentication source and gateways; invalidate caches per the emergency SLA.
+3. Issue a new key over a secure channel for legitimate workloads.
+4. Narrow scopes, quotas, network restrictions, or object permissions if needed.
+5. Inspect usage logs before and after the suspected leak time; look for abnormal access, exports, or modifications.
+6. Rotate other secrets if there is evidence they were also exposed in the same environment.
+7. Notify owners, preserve evidence, and complete the incident report per procedure.
 
-Nếu API key được dùng bởi nhiều workload, thu hồi có thể ảnh hưởng diện rộng. Đây là lý do mỗi workload nên có key riêng và metadata owner đầy đủ. Không thể biết client nào bị ảnh hưởng nếu tất cả cùng dùng một secret.
+If an API key is shared by multiple workloads, revocation can have wide impact. This is why every workload should have its own key and complete owner metadata. You cannot know which client is affected if everyone shares one secret.
 
-## 9. API và cơ chế vận hành hỗ trợ rotation
+## 9. APIs and operational mechanisms supporting rotation
 
-Một API quản lý key nên cung cấp các thao tác rõ ràng, được bảo vệ bằng danh tính quản trị riêng và audit trail. Ví dụ thiết kế:
+A key management API should provide clear operations protected by dedicated administrative identities and audit trails. Illustrative design:
 
-| Endpoint minh họa | Mục đích | Kiểm soát |
+| Illustrative endpoint | Purpose | Controls |
 |---|---|---|
-| `POST /admin/integrations/{id}/keys` | Tạo key mới | Admin có quyền quản lý integration; xác minh bổ sung cho thao tác nhạy cảm |
-| `GET /admin/integrations/{id}/keys` | Liệt kê metadata key | Không bao giờ trả secret hoặc verifier |
-| `POST /admin/integrations/{id}/keys/{keyId}/retire` | Đặt hạn kết thúc key cũ | Yêu cầu `retire_at`, audit actor và lý do |
-| `POST /admin/integrations/{id}/keys/{keyId}/revoke` | Thu hồi key | Kiểm tra quyền, audit và vô hiệu cache |
-| `GET /admin/integrations/{id}/key-usage` | Xem mức sử dụng theo key ID | Giới hạn dữ liệu theo tenant và vai trò |
+| `POST /admin/integrations/{id}/keys` | Create new key | Admin authorized to manage the integration; extra verification for sensitive actions |
+| `GET /admin/integrations/{id}/keys` | List key metadata | Never return secrets or verifiers |
+| `POST /admin/integrations/{id}/keys/{keyId}/retire` | Set end deadline for old key | Require `retire_at`, audit actor and reason |
+| `POST /admin/integrations/{id}/keys/{keyId}/revoke` | Revoke key | Permission check, audit, and cache invalidation |
+| `GET /admin/integrations/{id}/key-usage` | View usage by key ID | Restrict data by tenant and role |
 
-Các endpoint này là ví dụ về hợp đồng; tên và method cần phù hợp với API thực tế. Không cho API key đang được rotate tự cấp key mới hoặc thu hồi key khác nếu điều đó tạo vòng tin cậy không kiểm soát. Quản lý credential nên dùng kênh quản trị có xác thực mạnh, quyền hẹp và có thể yêu cầu MFA/step-up authentication.
+These endpoints are contract examples; names and methods must match the actual API. Do not let an API key being rotated issue new keys for itself or revoke other keys if doing so creates an uncontrolled trust loop. Credential management should use an administrative channel with strong authentication, narrow permissions, and optionally MFA/step-up authentication.
 
-### 9.1. Xử lý đồng thời và idempotency
+### 9.1. Concurrency handling and idempotency
 
-Hai quản trị viên có thể cùng bấm rotate, hoặc request tạo key bị timeout sau khi server đã tạo key. API quản lý cần xử lý trường hợp này:
+Two administrators might click rotate at the same time, or a key-creation request might time out after the server already created the key. The management API needs to handle these cases:
 
-- Dùng idempotency key hoặc operation ID cho yêu cầu tạo rotation để retry không phát hành nhiều key ngoài ý muốn.
-- Ràng buộc số lượng key `ACTIVE`/`RETIRING` tối đa trên mỗi integration.
-- Dùng transaction hoặc optimistic locking để không có hai quy trình cùng đặt lịch retire mâu thuẫn.
-- Lưu audit event cho create, activate, retire, revoke và thay đổi hạn overlap.
-- Trả trạng thái operation để client quản trị biết rotation đã hoàn tất đến đâu.
+- Use an idempotency key or operation ID for rotation creation requests so retries do not unintentionally issue multiple keys.
+- Enforce a maximum cap on `ACTIVE`/`RETIRING` keys per integration.
+- Use transactions or optimistic locking so two processes cannot schedule conflicting retirement deadlines.
+- Store audit events for create, activate, retire, revoke, and overlap deadline changes.
+- Return operation status so admin clients know how far rotation has progressed.
 
-Nếu secret chỉ hiển thị một lần, một retry sau khi response đầu tiên bị mất không được làm lộ lại secret. API có thể trả trạng thái đã tạo và yêu cầu phát hành key mới nếu secret không được lưu an toàn ở client.
+If the secret is displayed only once, a retry after the first response is lost must not expose the secret again. The API can return the created status and require issuing a new key if the secret was not safely saved on the client.
 
-### 9.2. Cache và thời gian thu hồi
+### 9.2. Caching and revocation propagation time
 
-API gateway hoặc service có thể cache kết quả xác minh để giảm truy vấn database. Tuy nhiên, cache làm chậm hiệu lực thu hồi. Hãy xác định rõ SLA, ví dụ key bị thu hồi phải bị từ chối trong một khoảng thời gian tối đa, sau đó cấu hình TTL, cache invalidation hoặc push event phù hợp.
+API gateways or services may cache verification results to reduce database queries. However, caching delays revocation effectiveness. Define a clear SLA—for example, a revoked key must be rejected within a maximum timeframe—then configure TTLs, cache invalidation, or push events accordingly.
 
-Không chỉ cập nhật database rồi giả định mọi node đã biết key bị thu hồi. Với hệ thống nhiều region, cần kiểm tra replication lag, cache ở gateway, sidecar và service. Khi có sự cố, có thể cần cơ chế denylist/kill switch được phân phối nhanh hơn cache thông thường.
+Do not just update the database and assume every node knows the key is revoked. In multi-region systems, check replication lag, gateway caches, sidecars, and services. During an incident, a denylist/kill-switch mechanism distributed faster than regular caches may be needed.
 
-Nếu kho dữ liệu xác thực không sẵn sàng, không chấp nhận một key chưa từng được xác minh. Chính sách sử dụng verifier đã cache phải có thời hạn, phạm vi và đánh giá rủi ro rõ ràng. Không biến lỗi dependency thành mặc định cho phép mọi request.
+If the authentication datastore is unavailable, do not accept a key that has never been verified. Policies for using cached verifiers must have clear time bounds, scope, and risk assessment. Never turn a dependency failure into a default-allow for all requests.
 
-## 10. Kiểm thử rotation và migration
+## 10. Testing rotation and migration
 
-Kiểm thử cần xác minh cả tính liên tục của dịch vụ lẫn việc key cũ thực sự bị loại bỏ đúng hạn.
+Testing needs to verify both service continuity and that the old key is genuinely eliminated on schedule.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Key mới được tạo | Secret chỉ hiển thị một lần; metadata được lưu đúng |
-| Key mới chưa kích hoạt | Bị từ chối nếu trạng thái là `PENDING` |
-| Key cũ trong overlap | Vẫn hoạt động trong `retire_at` và trước expiry |
-| Key mới trong overlap | Hoạt động theo scope và expiry mới |
-| Key cũ quá `retire_at` | Bị từ chối dù trạng thái cache chưa được làm mới theo lịch bình thường; cơ chế phải bảo đảm hạn cuối |
-| Key cũ đã `REVOKED` | Bị từ chối ở mọi node sau SLA thu hồi |
-| Key hết hạn | Bị từ chối |
-| Secret sai nhưng key ID đúng | Bị từ chối; response không phân biệt chi tiết verifier |
-| Key ID không tồn tại | Bị từ chối với lỗi xác thực chung |
-| Client gửi đồng thời hai key | Request bị từ chối hoặc xử lý theo hợp đồng rõ ràng; không chọn ngẫu nhiên |
-| Hai admin cùng rotate | Không tạo trạng thái chồng lấn ngoài giới hạn |
-| Retry request tạo key | Idempotency tránh tạo key trùng ngoài ý muốn |
-| Client rollback trong overlap | Key cũ chỉ dùng được nếu còn hợp lệ và chưa bị xâm phạm |
-| Key cũ bị thu hồi khẩn cấp | Không thể kích hoạt lại qua luồng rollback thông thường |
-| Cache/gateway nhiều node | Tất cả node áp dụng trạng thái trong SLA đã định nghĩa |
-| Log và metrics | Có key ID và kết quả xác thực, không có secret gốc |
+| New key created | Secret displayed only once; metadata stored properly |
+| New key not yet activated | Rejected if status is `PENDING` |
+| Old key during overlap | Continues working within `retire_at` and before expiry |
+| New key during overlap | Works with new scopes and expiry |
+| Old key past `retire_at` | Rejected even if cache status has not refreshed on its normal schedule; mechanism must enforce the deadline |
+| Old key `REVOKED` | Rejected at all nodes after revocation SLA |
+| Expired key | Rejected |
+| Wrong secret with valid key ID | Rejected; response does not distinguish verifier details |
+| Nonexistent key ID | Rejected with generic authentication error |
+| Client sends two keys simultaneously | Request rejected or handled per clear contract; never picked randomly |
+| Two admins rotate concurrently | Does not create overlapping states exceeding limits |
+| Retry key-creation request | Idempotency avoids creating duplicate keys unintentionally |
+| Client rolls back during overlap | Old key works only if still valid and uncompromised |
+| Old key emergency-revoked | Cannot be reactivated via normal rollback flow |
+| Multi-node caches/gateways | All nodes apply state within the defined SLA |
+| Logs and metrics | Contain key ID and authentication result, never original secrets |
 
-### 10.1. Kiểm thử migration không gián đoạn
+### 10.1. Testing zero-downtime migration
 
-Mô phỏng ít nhất một client có nhiều instance:
+Simulate at least one client with multiple instances:
 
-1. Instance A vẫn dùng key cũ.
-2. Instance B được triển khai cấu hình key mới.
-3. Cả hai tiếp tục gọi API trong overlap và không tạo lỗi xác thực ngoài dự kiến.
-4. Quan sát metrics xác nhận request từ B dùng key mới, A vẫn dùng key cũ.
-5. Triển khai key mới cho A.
-6. Sau khi không còn request từ key cũ trong thời gian quan sát đủ dài, thu hồi key cũ.
-7. Gửi request thử bằng key cũ để xác nhận bị từ chối và bằng key mới để xác nhận vẫn hoạt động.
+1. Instance A still uses the old key.
+2. Instance B is deployed with the new key configuration.
+3. Both continue calling the API during overlap without generating unexpected authentication errors.
+4. Observe metrics confirming requests from B use the new key while A still uses the old key.
+5. Deploy the new key to A.
+6. After no requests from the old key appear over a sufficiently long observation window, revoke the old key.
+7. Send test requests with the old key to confirm rejection and with the new key to confirm continued operation.
 
-Kiểm thử cả các job không chạy liên tục, workload theo lịch, worker bất đồng bộ và môi trường disaster recovery. Một client không có request trong vài ngày không đồng nghĩa đã migrate thành công.
+Also test intermittent jobs, scheduled workloads, asynchronous workers, and disaster recovery environments. A client sending no requests for a few days does not mean it has migrated successfully.
 
-## 11. Giám sát và chỉ số vận hành
+## 11. Monitoring and operational metrics
 
-Rotation cần dữ liệu quan sát đủ để biết migration đã đến đâu. Một dashboard hoặc báo cáo có thể hiển thị:
+Rotation requires sufficient observability data to know how migration is progressing. A dashboard or report can show:
 
-- Tổng số integration đang có key `ACTIVE` hoặc `RETIRING`.
-- Số key sắp hết hạn hoặc đã quá `retire_at` nhưng chưa thu hồi.
-- Request thành công theo `key_id`, integration và endpoint.
-- Thời điểm sử dụng gần nhất của key cũ.
-- Tỷ lệ request bằng key mới so với tổng request của integration.
-- Số lỗi xác thực do key hết hạn, bị thu hồi, sai secret hoặc key ID không tồn tại.
-- Thời gian từ lúc phát hành key mới đến khi client chuyển hoàn toàn.
-- Số lượng rotation bị rollback hoặc phải gia hạn overlap.
+- Total integrations currently holding `ACTIVE` or `RETIRING` keys.
+- Count of keys nearing expiration or past `retire_at` but not yet revoked.
+- Successful requests by `key_id`, integration, and endpoint.
+- Last-used timestamp of the old key.
+- Percentage of requests using the new key versus total integration requests.
+- Count of authentication failures due to expired key, revoked key, wrong secret, or nonexistent key ID.
+- Time elapsed from issuing the new key until clients fully switch over.
+- Number of rotations rolled back or requiring overlap extensions.
 
-Đặt cảnh báo cho key sắp đến hạn, overlap sắp kết thúc nhưng key cũ còn traffic, key cũ tiếp tục được dùng sau khi client báo migrate, hoặc một key xuất hiện ở nhiều nguồn bất thường. Các chỉ số không nên chứa secret; dùng `key_id` và integration ID đã được kiểm soát truy cập.
+Set alerts for keys nearing expiration, overlaps nearing completion with traffic still on the old key, old keys still used after clients report migration, or a key appearing from multiple unusual sources. Metrics should not contain secrets; use access-controlled `key_id` and integration ID.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghi đè key cũ bằng key mới trong một trường duy nhất | Client chưa cập nhật bị gián đoạn | Lưu nhiều credential riêng theo key ID |
-| Cho overlap không có hạn cuối | Key cũ tiếp tục có thể bị lạm dụng | Bắt buộc `retire_at` và cảnh báo |
-| Thu hồi key cũ trước khi client cập nhật | Downtime | Có migration plan, quan sát và xác nhận trước khi revoke |
-| Giữ key cũ khi đã bị lộ để chờ client | Attacker tiếp tục truy cập | Thu hồi khẩn cấp, cấp key mới qua kênh an toàn |
-| Dùng chung một key cho nhiều workload | Không thể migrate/thu hồi riêng | Tách key theo workload và owner |
-| Trả secret trong API list hoặc log | Database/log leak làm lộ credential | Chỉ hiển thị một lần; lưu verifier |
-| Không theo dõi key ID | Không biết client nào còn dùng key cũ | Metrics và audit theo key ID |
-| Cache không được invalidation khi revoke | Key cũ còn hoạt động trên một số node | SLA thu hồi, TTL và kiểm thử nhiều node |
-| Rollback bằng cách kích hoạt lại key đã lộ | Mở lại đường tấn công | Không khôi phục key bị compromise; phát hành key mới |
-| Cấp scope rộng hơn trong lúc rotate | Migration làm tăng quyền | Giữ hoặc thu hẹp scope theo thay đổi đã phê duyệt |
+| Overwriting old key with new key in a single field | Unupdated clients suffer downtime | Store multiple separate credentials by key ID |
+| Allowing overlap with no deadline | Old key remains abusable | Enforce `retire_at` and alerts |
+| Revoking old key before clients update | Downtime | Have a migration plan, monitor, and confirm before revoking |
+| Keeping compromised key to wait for clients | Attacker retains access | Emergency revoke, issue new key via secure channel |
+| Sharing one key across multiple workloads | Cannot migrate/revoke independently | Separate keys by workload and owner |
+| Returning secrets in list APIs or logs | Database/log leaks expose credentials | Display only once; store verifiers |
+| Not tracking key ID | Do not know which clients still use old keys | Metrics and auditing by key ID |
+| Cache not invalidated on revocation | Old key remains active on some nodes | Revocation SLA, TTL, and multi-node testing |
+| Rolling back by reactivating a leaked key | Reopens attack vector | Never restore compromised keys; issue new keys |
+| Granting broader scopes during rotation | Migration increases privileges | Maintain or narrow scopes per approved change |
 
-## 13. Checklist review quy trình rotation
+## 13. Rotation process review checklist
 
-- [ ] Mỗi workload có API key riêng và có owner chịu trách nhiệm.
-- [ ] Key được sinh bằng CSPRNG, entropy cao và có key ID độc lập.
-- [ ] Database chỉ lưu verifier; secret chỉ hiển thị một lần và không xuất hiện trong log/URL.
-- [ ] Key có scope, tenant, expiry, quota và trạng thái rõ ràng.
-- [ ] Rotation tạo key mới độc lập, không ghi đè secret cũ.
-- [ ] Key cũ có trạng thái `RETIRING` và `retire_at` cụ thể trong overlap.
-- [ ] Client nhận key mới qua kênh phân phối secret được bảo vệ.
-- [ ] Client chỉ gửi một key trong mỗi request và có thể rolling deploy.
-- [ ] Metrics theo key ID chứng minh client đã chuyển sang key mới.
-- [ ] Workload theo lịch và disaster recovery được tính đến trước khi kết thúc overlap.
-- [ ] Key cũ được thu hồi và cache/gateway/node áp dụng thu hồi trong SLA.
-- [ ] Rollback chỉ dùng key cũ khi key đó còn an toàn và chưa bị thu hồi.
-- [ ] Key bị compromise được thu hồi ngay; không kéo dài overlap.
-- [ ] API quản trị key có authorization mạnh, idempotency và audit trail.
-- [ ] Có test cho overlap, expiry, revoke, cache, nhiều node, rollback và request retry.
-- [ ] Có cảnh báo key sắp hết hạn, overlap sắp kết thúc và key cũ còn traffic.
+- [ ] Each workload has its own API key and a responsible owner.
+- [ ] Keys are generated with a CSPRNG, high entropy, and independent key IDs.
+- [ ] Database stores only verifiers; secrets are displayed once and never appear in logs/URLs.
+- [ ] Keys have clear scopes, tenants, expiry, quotas, and statuses.
+- [ ] Rotation creates an independent new key without overwriting the old secret.
+- [ ] Old key enters `RETIRING` status with a concrete `retire_at` during overlap.
+- [ ] Clients receive the new key via a protected secret distribution channel.
+- [ ] Clients send only one key per request and support rolling deployment.
+- [ ] Metrics by key ID prove clients have switched to the new key.
+- [ ] Scheduled workloads and disaster recovery are accounted for before ending overlap.
+- [ ] Old key is revoked and caches/gateways/nodes enforce revocation within SLA.
+- [ ] Rollback uses the old key only when it remains safe and unrevoked.
+- [ ] Compromised keys are revoked immediately; never extend overlap.
+- [ ] Key management API has strong authorization, idempotency, and audit trails.
+- [ ] Tests exist for overlap, expiry, revocation, caching, multi-node, rollback, and request retries.
+- [ ] Alerts exist for keys nearing expiration, overlaps nearing completion, and old keys still carrying traffic.
 
-Rotation an toàn là một quá trình có thể quan sát và kiểm chứng: phát hành key mới, cho phép hai key cùng hoạt động trong thời gian giới hạn, chuyển từng workload, xác nhận không còn sử dụng key cũ rồi thu hồi. Khi mỗi workload có credential riêng, quyền được giới hạn, secret không thể đọc lại và trạng thái thu hồi được phân phối nhất quán, hệ thống có thể thay key mà không phải đánh đổi giữa tính liên tục của dịch vụ và khả năng kiểm soát bảo mật.
+Safe rotation is an observable and verifiable process: issue a new key, allow two keys to operate concurrently for a bounded window, migrate each workload, confirm no remaining usage of the old key, and then revoke it. When each workload has its own credential, permissions are restricted, secrets cannot be read back, and revocation state propagates consistently, the system can replace keys without trading off service continuity for security control.

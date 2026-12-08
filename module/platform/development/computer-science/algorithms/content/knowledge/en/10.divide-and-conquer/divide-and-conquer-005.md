@@ -1,75 +1,75 @@
-# Đếm nghịch thế bằng phép trộn (Counting Inversions with Merge Sort)
+# Counting Inversions with Merge Sort
 
-**Nghịch thế (inversion)** là một cặp vị trí có thứ tự trong dãy mà thứ tự giá trị của chúng bị đảo so với thứ tự tăng dần. Cho mảng `a` dài `n`, một cặp chỉ số `(i,j)` là nghịch thế khi và chỉ khi:
+An **inversion** is an ordered pair of positions in a sequence whose values are out of ascending order. Given an array `a` of length `n`, an index pair `(i, j)` is an inversion if and only if:
 
 \[
-0 \le i < j < n \quad \text{và} \quad a[i] > a[j].
+0 \le i < j < n \quad \text{and} \quad a[i] > a[j].
 \]
 
-**Bài toán:** đếm **tổng số cặp chỉ số** thỏa điều kiện trên. Cần trả **một số lượng**, không phải danh sách tất cả các cặp. Các phần tử bằng nhau **không tạo nghịch thế** vì dấu so sánh là `>`, không phải `>=`. Các lần xuất hiện khác nhau của cùng một giá trị vẫn là các phần tử ở vị trí khác nhau, vì vậy phải đếm theo **cặp vị trí**, không đếm theo cặp giá trị phân biệt.
+**Problem:** count the **total number of index pairs** satisfying the condition above. Return **a single count**, not a list of all pairs. Equal elements **do not form an inversion** because the comparison is `>`, not `>=`. Different occurrences of the same value are still distinct elements at different positions, so count by **index pairs**, not by distinct value pairs.
 
-Ví dụ:
+Example:
 
 ```text
-Chỉ số:  0  1  2  3  4
-Mảng:   [2, 4, 1, 3, 5]
+Index:  0  1  2  3  4
+Array: [2, 4, 1, 3, 5]
 
-Các cặp nghịch thế (giá trị):
-  (2,1)  từ chỉ số (0,2)
-  (4,1)  từ chỉ số (1,2)
-  (4,3)  từ chỉ số (1,3)
+Inversion pairs (by value):
+  (2,1)  from indices (0,2)
+  (4,1)  from indices (1,2)
+  (4,3)  from indices (1,3)
 
-Tổng = 3.
+Total = 3.
 ```
 
-Nếu thử toàn bộ `n(n-1)/2` cặp chỉ số, ta có cách làm `O(n²)` rất dễ hiểu. Nhưng với `n` lớn, có thể đếm nhanh hơn bằng **chia để trị (divide and conquer)** kết hợp **bước trộn của Merge Sort**, đạt `O(n log n)` thời gian.
+Testing all `n(n - 1) / 2` index pairs yields a straightforward `O(n²)` approach. For large `n`, however, we can count faster using **divide and conquer** combined with the **merge step of Merge Sort**, achieving `O(n log n)` time.
 
-Điểm then chốt là: khi **hai nửa đã được sắp tăng dần**, một phép so sánh có thể xác định ngay **nhiều cặp nghịch thế cùng lúc**, không cần duyệt từng cặp.
+The key insight is: when **both halves are sorted in ascending order**, a single comparison can count **many inversions at once**, without iterating over every pair.
 
-## 1. Hiểu đúng “nghịch thế”
+## 1. Understanding "Inversion" Accurately
 
-Xét một vài trường hợp để xác định rõ hợp đồng bài toán:
+Consider several cases to pin down the problem contract:
 
-| Dãy ban đầu | Số nghịch thế | Giải thích |
+| Initial Sequence | Inversion Count | Explanation |
 |---|---:|---|
-| `[]` | 0 | Không có cặp chỉ số |
-| `[7]` | 0 | Một phần tử không tạo cặp |
-| `[1,2,3,4]` | 0 | Đã không giảm |
-| `[4,3,2,1]` | 6 | Mọi cặp `i<j` đều có `a[i]>a[j]` |
-| `[2,4,1,3,5]` | 3 | Các cặp `(2,1)`, `(4,1)`, `(4,3)` |
-| `[3,3,2,2]` | 4 | Mỗi trong hai số `3` đứng trước mỗi trong hai số `2` |
-| `[2,2,2]` | 0 | Các giá trị bằng nhau không tính |
-| `[-1,-3,2]` | 1 | Chỉ `-1 > -3` |
-| `[2,1,2,1]` | 3 | Hai bản sao `2` tạo ba cặp với các số `1` phía sau |
+| `[]` | 0 | No index pairs |
+| `[7]` | 0 | Single element forms no pairs |
+| `[1,2,3,4]` | 0 | Already non-decreasing |
+| `[4,3,2,1]` | 6 | Every pair `i < j` satisfies `a[i] > a[j]` |
+| `[2,4,1,3,5]` | 3 | Pairs `(2,1)`, `(4,1)`, `(4,3)` |
+| `[3,3,2,2]` | 4 | Each of the two `3`s precedes each of the two `2`s |
+| `[2,2,2]` | 0 | Equal values are not counted |
+| `[-1,-3,2]` | 1 | Only `-1 > -3` |
+| `[2,1,2,1]` | 3 | Two copies of `2` form three pairs with trailing `1`s |
 
-Đếm nghịch thế có thể diễn giải như một thước đo **độ lệch khỏi thứ tự không giảm**. Số nghịch thế bằng `0` khi và chỉ khi dãy đã không giảm. Số lớn nhất trên `n` phần tử là:
+Inversion count can be interpreted as a measure of **how far a sequence is from non-decreasing order**. The inversion count is `0` if and only if the sequence is already non-decreasing. The maximum count over `n` elements is:
 
 \[
 \frac{n(n-1)}{2},
 \]
 
-đạt được khi tất cả phần tử **phân biệt** và được sắp giảm nghiêm ngặt. Nếu có các giá trị trùng nhau, một số cặp sẽ không thể là nghịch thế, nên mức tối đa trên chính đa tập giá trị đó có thể thấp hơn công thức trên.
+achieved when all elements are **distinct** and strictly decreasing. With duplicate values, some pairs cannot be inversions, so the maximum for that multiset can be lower than the formula above.
 
-**Lưu ý:** nghịch thế không nhất thiết là hai phần tử **kề nhau**. Trong `[3,1,2]` có hai nghịch thế `(3,1)` và `(3,2)`, dù chỉ có một cặp kề nhau sai thứ tự ở mảng ban đầu. Chỉ đếm các cặp kề nhau không giải quyết được bài toán.
+**Note:** inversions do not have to be **adjacent** elements. In `[3, 1, 2]` there are two inversions, `(3, 1)` and `(3, 2)`, even though only one adjacent pair is out of order in the original array. Counting only adjacent inversions does not solve the problem.
 
-## 2. Chia bài toán thành ba loại cặp
+## 2. Splitting the Problem into Three Pair Categories
 
-Giả sử đang xử lý đoạn chỉ số nửa mở `[lo,hi)` của mảng, chọn vị trí giữa:
+Suppose we are processing the half-open index range `[lo, hi)` of the array, choosing the midpoint:
 
 ```text
 mid = lo + (hi - lo) / 2
 
-Đoạn trái:  [lo, mid)
-Đoạn phải: [mid, hi)
+Left range:  [lo, mid)
+Right range: [mid, hi)
 ```
 
-Mỗi cặp nghịch thế trong đoạn thuộc **đúng một** trong ba loại:
+Every inversion pair in the range belongs to **exactly one** of three categories:
 
-1. **Nghịch thế ở nửa trái:** cả `i` và `j` đều thuộc `[lo,mid)`.
-2. **Nghịch thế ở nửa phải:** cả hai chỉ số đều thuộc `[mid,hi)`.
-3. **Nghịch thế cắt qua ranh giới (cross inversion):** `i` thuộc nửa trái và `j` thuộc nửa phải. Vì mọi chỉ số bên trái nhỏ hơn mọi chỉ số bên phải, điều kiện `i<j` tự động đúng; chỉ cần xét `a[i]>a[j]`.
+1. **Left-half inversions:** both `i` and `j` lie in `[lo, mid)`.
+2. **Right-half inversions:** both indices lie in `[mid, hi)`.
+3. **Cross inversions:** `i` lies in the left half and `j` lies in the right half. Because every left index is smaller than every right index, `i < j` holds automatically; we only need `a[i] > a[j]`.
 
-Do ba loại **không giao nhau và bao phủ tất cả cặp**, ta có:
+Since these three categories are **disjoint and cover all pairs**, we have:
 
 \[
 \text{inv}(lo,hi)
@@ -78,79 +78,79 @@ Do ba loại **không giao nhau và bao phủ tất cả cặp**, ta có:
 + \text{cross}(lo,mid,hi).
 \]
 
-Ta đệ quy tính nghịch thế của từng nửa, đồng thời **sắp xếp từng nửa** để bước trộn có thể đếm nhanh những nghịch thế cắt qua ranh giới.
+We recursively count inversions in each half while **sorting each half** so that the merge step can quickly count cross inversions.
 
-Đây là sự kết hợp của hai công việc trong một hàm:
+This combines two tasks in one function:
 
-- Trả về **số nghịch thế** của đoạn theo trạng thái trước khi sắp.
-- Biến đoạn đó thành **dãy không giảm** để lần trộn ở cấp trên xử lý hiệu quả.
+- Return the **inversion count** of the range in its pre-sorted state.
+- Rearrange that range into **non-decreasing order** so higher-level merges run efficiently.
 
-Cần hiểu rằng sắp xếp là **công cụ phụ trợ** để đếm; nó không phải đáp án chính. Nếu API yêu cầu giữ nguyên đầu vào, hãy đếm trên một bản sao.
+Understand that sorting is an **auxiliary mechanism** for counting; it is not the primary answer. If the API requires preserving the input, count on a copy.
 
-## 3. Mấu chốt: đếm các cặp cắt ngang trong lúc trộn
+## 3. The Core Insight: Counting Cross Pairs During Merge
 
-Giả sử hai nửa đã được sắp tăng:
+Suppose both halves are sorted in ascending order:
 
 ```text
-Trái:  [2, 4]
-Phải: [1, 3, 5]
+Left:  [2, 4]
+Right: [1, 3, 5]
 
-Khi trộn tăng dần:
-  2 > 1  → chọn 1 từ nửa phải; cộng 2 nghịch thế
-           vì cả 2 và 4 còn lại bên trái đều > 1.
-  2 <= 3 → chọn 2 từ nửa trái; không cộng.
-  4 > 3  → chọn 3 từ nửa phải; cộng 1 nghịch thế
-           vì chỉ còn 4 bên trái và 4 > 3.
-  4 <= 5 → chọn 4 từ nửa trái; không cộng.
-  Sau đó lấy 5.
+While merging in ascending order:
+  2 > 1  → take 1 from right half; add 2 inversions
+           since both remaining 2 and 4 on the left are > 1.
+  2 <= 3 → take 2 from left half; add nothing.
+  4 > 3  → take 3 from right half; add 1 inversion
+           since only 4 remains on the left and 4 > 3.
+  4 <= 5 → take 4 from left half; add nothing.
+  Then take 5.
 
-Mảng sau trộn: [1, 2, 3, 4, 5]
-Số nghịch thế cắt ngang: 2 + 1 = 3.
+Merged array: [1, 2, 3, 4, 5]
+Cross inversions: 2 + 1 = 3.
 ```
 
-Trong bước trộn, ta có:
+During the merge step, we maintain:
 
-- `i` trỏ tới phần tử chưa xử lý đầu tiên ở nửa trái `[lo,mid)`.
-- `j` trỏ tới phần tử chưa xử lý đầu tiên ở nửa phải `[mid,hi)`.
-- `write` trỏ vị trí tiếp theo trong mảng tạm.
-- Hai nửa đã sắp theo thứ tự **không giảm**.
+- `i` pointing to the first unprocessed element of the left half `[lo, mid)`.
+- `j` pointing to the first unprocessed element of the right half `[mid, hi)`.
+- `write` pointing to the next position in the temporary array.
+- Both halves sorted in **non-decreasing** order.
 
-Ở mỗi lượt:
+At each step:
 
-**Trường hợp A — `a[i] <= a[j]`**
+**Case A — `a[i] <= a[j]`**
 
-Chọn `a[i]` vào mảng tạm và tăng `i`. Vì `a[j]` là giá trị **nhỏ nhất còn lại** của nửa phải và `a[i] <= a[j]`, phần tử `a[i]` không lớn hơn bất cứ phần tử nào còn lại bên phải. Vậy **không có nghịch thế cắt ngang** bắt đầu bằng `a[i]` với các phần tử chưa xử lý của nửa phải. Không cộng gì.
+Copy `a[i]` into the temporary array and increment `i`. Because `a[j]` is the **smallest remaining** value in the right half and `a[i] <= a[j]`, `a[i]` is not greater than any remaining element on the right. Thus **no cross inversions** start at `a[i]` with unprocessed right elements. Add nothing.
 
-Dấu **`<=`** là quan trọng: nếu bằng nhau, ta lấy từ trái trước để không đếm nhầm phần tử bằng nhau thành nghịch thế. Việc này cũng giúp phép trộn ổn định theo thứ tự xuất hiện, dù việc ổn định không phải yêu cầu để trả về số lượng.
+The **`<=`** comparison is critical: on ties, take from the left first so equal elements are not miscounted as inversions. This also makes the merge stable with respect to original order, though stability is not required solely to return the count.
 
-**Trường hợp B — `a[i] > a[j]`**
+**Case B — `a[i] > a[j]`**
 
-Chọn `a[j]` vào mảng tạm và tăng `j`. Vì nửa trái đã sắp, mọi phần tử còn lại ở các chỉ số `i,i+1,...,mid-1` đều thỏa:
+Copy `a[j]` into the temporary array and increment `j`. Because the left half is sorted, every remaining element at indices `i, i + 1, ..., mid - 1` satisfies:
 
 \[
 a[i] \le a[i+1] \le \cdots \le a[mid-1],
 \]
 
-nên khi `a[i] > a[j]`, **toàn bộ `mid-i` phần tử chưa xử lý của nửa trái cũng lớn hơn `a[j]`**. Mỗi phần tử ấy nằm trước `a[j]` theo vị trí ở hai nửa gốc, nên tạo một nghịch thế cắt ngang.
+so whenever `a[i] > a[j]`, **all `mid - i` unprocessed elements of the left half are also greater than `a[j]`**. Each of those elements originally appeared before `a[j]` across the two halves, forming a cross inversion.
 
-Vì vậy, cộng **`mid - i`** ngay trong một bước, không phải cộng `1`.
+Therefore, add **`mid - i`** in a single step, not `1`.
 
 ```java
 if (a[i] <= a[j]) {
     temp[write++] = a[i++];
 } else {
-    inversions += mid - i;   // Đếm tất cả phần tử trái còn lại > a[j].
+    inversions += mid - i;   // Count all remaining left elements > a[j].
     temp[write++] = a[j++];
 }
 ```
 
-Sau khi một bên đã hết phần tử, sao chép toàn bộ phần còn lại của bên kia. Không cộng thêm nghịch thế tại bước sao chép phần dư vì **mọi cặp cắt ngang cần đếm đều đã được xử lý** khi phần tử bên phải được đưa vào trộn trước những phần tử lớn hơn còn lại bên trái.
+Once one side runs out of elements, copy the remaining elements from the other side. Do not add any more inversions when copying the remainder, because **every cross pair that needed counting was already accounted for** when the right element was merged ahead of larger remaining left elements.
 
-Cuối cùng, sao chép đoạn đã trộn từ mảng tạm về mảng chính để đoạn `[lo,hi)` có thứ tự, chuẩn bị cho cấp đệ quy phía trên.
+Finally, copy the merged segment from the temporary array back into the main array so `[lo, hi)` is sorted for the parent recursion level.
 
-## 4. Ví dụ cụ thể: chia và trộn `[2,4,1,3,5]`
+## 4. Concrete Walkthrough: Splitting and Merging `[2, 4, 1, 3, 5]`
 
-Ta chia theo ranh giới giữa hai nửa:
+We split along the midpoint boundary:
 
 ```text
                         [2,4,1,3,5]
@@ -162,31 +162,31 @@ Ta chia theo ranh giới giữa hai nửa:
                                         [3] [5]
 ```
 
-Ở cấp thấp nhất, đoạn một phần tử có **0 nghịch thế** và tự nó đã được sắp.
+At the lowest level, single-element ranges have **0 inversions** and are already sorted.
 
-- Trộn `[2]` với `[4]`: không có nghịch thế cắt ngang; đoạn trái trở thành `[2,4]`.
-- Trộn `[3]` với `[5]`: không có nghịch thế; đoạn trở thành `[3,5]`.
-- Trộn `[1]` với `[3,5]`: không có nghịch thế; đoạn phải trở thành `[1,3,5]`.
-- Trộn `[2,4]` với `[1,3,5]`:
-  - `2>1`, cộng `2`;
-  - `2<=3`, không cộng;
-  - `4>3`, cộng `1`;
-  - các phần tử còn lại không tạo thêm nghịch thế cắt ngang.
+- Merge `[2]` with `[4]`: no cross inversions; left becomes `[2, 4]`.
+- Merge `[3]` with `[5]`: no cross inversions; segment becomes `[3, 5]`.
+- Merge `[1]` with `[3, 5]`: no cross inversions; right becomes `[1, 3, 5]`.
+- Merge `[2, 4]` with `[1, 3, 5]`:
+  - `2 > 1`, add `2`;
+  - `2 <= 3`, add nothing;
+  - `4 > 3`, add `1`;
+  - remaining elements produce no further cross inversions.
 
-Tổng từ hai nửa là `0+0`, số cặp cắt ngang là `3`, vậy kết quả cuối cùng là **`3`**.
+The sum from both halves is `0 + 0`, cross pairs are `3`, so the final answer is **`3`**.
 
-Điều quan trọng là đếm theo **vị trí gốc tương ứng với mỗi nửa đệ quy**, không đếm các cặp của mảng đã sắp ở cuối. Bản thân việc sắp làm mọi nghịch thế biến mất, nhưng **biến đếm** đã lưu lại chính xác số cặp nghịch thế của đầu vào trước khi sắp.
+The key point is that we count relative to the **original relative positions between recursive halves**, not pairs in the sorted array at the end. Sorting eliminates all inversions as a side effect, while the **accumulator variable** has preserved the exact inversion count of the initial input.
 
-## 5. Chương trình Java 17+ chạy được
+## 5. Runnable Java 17+ Program
 
-Ví dụ dưới đây có hai API có chủ đích khác nhau:
+The example below intentionally provides two distinct APIs:
 
-- `countInversions(input)`: **không sửa mảng gốc**; sao chép trước khi đếm và sắp.
-- `countAndSort(a)`: đếm nghịch thế của thứ tự ban đầu rồi **sắp xếp trực tiếp mảng được truyền vào**. Phương pháp này vẫn dùng một **mảng tạm `O(n)`**, nên không gọi nó là “sắp xếp tại chỗ với bộ nhớ phụ `O(1)`”.
+- `countInversions(input)`: **leaves the original array unchanged**; copies before counting and sorting.
+- `countAndSort(a)`: counts inversions in the initial order and **sorts the passed array in place**. This still allocates an **`O(n)` temporary array**, so do not describe it as "in-place sort with `O(1)` auxiliary space".
 
-Cả hai trả `long` để giữ số cặp có thể vượt phạm vi `int`. Đầu vào `null` bị từ chối bằng `IllegalArgumentException`; mảng rỗng, một phần tử và giá trị trùng đều hợp lệ.
+Both return `long` to hold counts that can exceed `int` range. `null` input is rejected with `IllegalArgumentException`; empty arrays, single elements, and duplicates are all valid.
 
-Lưu toàn bộ chương trình vào **`InversionCountDemo.java`**:
+Save the complete program to **`InversionCountDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -195,7 +195,7 @@ public final class InversionCountDemo {
     private InversionCountDemo() {
     }
 
-    // Giữ nguyên mảng đầu vào; trả số nghịch thế của mảng đó.
+    // Preserves the input array; returns its inversion count.
     public static long countInversions(int[] input) {
         if (input == null) {
             throw new IllegalArgumentException("input must not be null");
@@ -204,8 +204,8 @@ public final class InversionCountDemo {
         return countAndSort(copy);
     }
 
-    // Trả số nghịch thế của a ở thời điểm gọi,
-    // đồng thời sắp xếp a tăng dần khi hoàn thành.
+    // Returns the inversion count of a as passed in,
+    // and sorts a in ascending order upon completion.
     public static long countAndSort(int[] a) {
         if (a == null) {
             throw new IllegalArgumentException("array must not be null");
@@ -214,8 +214,8 @@ public final class InversionCountDemo {
         return sortAndCount(a, temp, 0, a.length);
     }
 
-    // Đoạn nửa mở [lo, hi): lo được lấy, hi không được lấy.
-    // Khi trả về: a[lo..hi) đã được sắp và số nghịch thế là chính xác.
+    // Half-open range [lo, hi): lo is inclusive, hi is exclusive.
+    // Upon return: a[lo..hi) is sorted and the inversion count is exact.
     private static long sortAndCount(
             int[] a, int[] temp, int lo, int hi) {
         if (hi - lo <= 1) {
@@ -227,17 +227,17 @@ public final class InversionCountDemo {
         long count = sortAndCount(a, temp, lo, mid);
         count += sortAndCount(a, temp, mid, hi);
 
-        // Hai nửa [lo,mid) và [mid,hi) hiện đã có thứ tự.
+        // Both halves [lo,mid) and [mid,hi) are now sorted.
         int i = lo;
         int j = mid;
         int write = lo;
 
         while (i < mid && j < hi) {
             if (a[i] <= a[j]) {
-                // Bằng nhau không là nghịch thế.
+                // Equal values are not inversions.
                 temp[write++] = a[i++];
             } else {
-                // a[i], ..., a[mid-1] đều > a[j].
+                // a[i], ..., a[mid-1] are all > a[j].
                 count += (long) (mid - i);
                 temp[write++] = a[j++];
             }
@@ -250,7 +250,7 @@ public final class InversionCountDemo {
             temp[write++] = a[j++];
         }
 
-        // Chỉ sao chép lại đoạn [lo,hi) vừa trộn.
+        // Copy back only the just-merged [lo,hi) range.
         System.arraycopy(temp, lo, a, lo, hi - lo);
         return count;
     }
@@ -283,7 +283,7 @@ public final class InversionCountDemo {
         System.out.println("Singleton: "
                 + countInversions(new int[] {42}));
 
-        // Cần long: 100000 * 99999 / 2 > Integer.MAX_VALUE.
+        // Requires long: 100000 * 99999 / 2 > Integer.MAX_VALUE.
         int n = 100_000;
         int[] reverse = new int[n];
         for (int index = 0; index < n; index++) {
@@ -295,14 +295,14 @@ public final class InversionCountDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac InversionCountDemo.java
 java InversionCountDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 Sample count: 3
@@ -319,161 +319,161 @@ Singleton: 0
 Reverse 100000: 4999950000
 ```
 
-Giải thích các kết quả đáng chú ý:
+Explanation of notable results:
 
-- `countInversions(sample)` trả `3` nhưng **`sample` vẫn là `[2,4,1,3,5]`**, vì thuật toán tạo bản sao trước khi xử lý.
-- `countAndSort(work)` trả cùng số `3` và làm `work` trở thành `[1,2,3,4,5]`. Chạy lại `countAndSort(work)` ngay sau đó sẽ trả `0`, vì **thứ tự đầu vào của lần gọi thứ hai đã thay đổi**.
-- `[3,3,2,2]` có bốn nghịch thế: hai vị trí chứa `3` đều đứng trước hai vị trí chứa `2`. Hai số `3` bằng nhau không tạo nghịch thế với nhau, hai số `2` cũng vậy.
-- `[7,7,7]` và `[1,2,2,3]` có `0` nghịch thế vì không có cặp chỉ số trước–sau nào thỏa `a[i]>a[j]`.
-- Dãy đảo ngược gồm 100.000 giá trị phân biệt có `100000 × 99999 / 2 = 4.999.950.000` nghịch thế, lớn hơn giới hạn `2.147.483.647` của `int`; `long` mới giữ được kết quả này.
+- `countInversions(sample)` returns `3` while **`sample` remains `[2, 4, 1, 3, 5]`**, because the method copies first.
+- `countAndSort(work)` returns the same `3` and turns `work` into `[1, 2, 3, 4, 5]`. Calling `countAndSort(work)` again right afterward returns `0`, because the **input order changed on the second call**.
+- `[3, 3, 2, 2]` has four inversions: both positions holding `3` precede both positions holding `2`. The two equal `3`s do not form an inversion with each other, nor do the two `2`s.
+- `[7, 7, 7]` and `[1, 2, 2, 3]` have `0` inversions because no pair of indices satisfies `a[i] > a[j]`.
+- A reversed sequence of `100,000` distinct values has `100000 × 99999 / 2 = 4,999,950,000` inversions, exceeding `int`'s limit of `2,147,483,647`; `long` is required to store this result.
 
-### Tại sao dùng `long` thay vì `int`?
+### Why Use `long` Instead of `int`?
 
-Số cặp chỉ số nhiều nhất là `n(n-1)/2`. Với `n=65.537`, giá trị đó đã là `2.147.516.416`, vượt `Integer.MAX_VALUE=2.147.483.647`. Nếu dùng biến đếm `int`, tổng có thể **tràn số và cho kết quả sai** dù logic phân hoạch/trộn hoàn toàn đúng.
+The maximum number of index pairs is `n(n - 1) / 2`. Even at `n = 65,537`, that reaches `2,147,516,416`, exceeding `Integer.MAX_VALUE = 2,147,483,647`. Using an `int` counter will **overflow and produce wrong answers** even if partitioning and merging logic are completely sound.
 
-Trong mã, `count` là `long` và phép tăng sử dụng `(long)(mid-i)`. Không cần dùng kiểu số thực. Nếu muốn tự tính giới hạn lý thuyết cho một kích thước `n` kiểu `int`, nên thực hiện ép kiểu **trước phép nhân**:
+In the code, `count` is `long` and incrementing casts `(long) (mid - i)`. Floating-point types are unnecessary. If you compute the theoretical upper bound for an `int` length `n`, cast **before multiplying**:
 
 ```java
 long maxPossible = (long) n * (n - 1) / 2;
 ```
 
-Nếu viết `n*(n-1)` trong `int` rồi mới gán sang `long`, kết quả có thể đã tràn trước khi gán.
+Writing `n * (n - 1)` in `int` before assigning to `long` can already overflow before the assignment occurs.
 
-Đối với mảng Java mà độ dài `n` là `int`, số cặp toán học tối đa `n(n-1)/2` vẫn nằm trong giới hạn `long`. Bộ nhớ để thực sự cấp một mảng rất lớn là vấn đề độc lập với kiểu trả về.
+For Java arrays whose length `n` fits in `int`, the mathematical maximum pair count `n(n - 1) / 2` still fits comfortably inside `long`. Memory required to actually allocate a huge array is separate from the return type.
 
-## 6. Chứng minh tính đúng bằng quy nạp
+## 6. Proving Correctness by Induction
 
-Ta chứng minh hợp đồng của `sortAndCount(a,temp,lo,hi)`:
+We prove the contract of `sortAndCount(a, temp, lo, hi)`:
 
-> Khi hàm kết thúc, đoạn `a[lo..hi)` được sắp **không giảm**, chứa đúng các phần tử của đoạn tại thời điểm gọi, và giá trị trả về là **số nghịch thế trong thứ tự của đoạn trước lời gọi**.
+> Upon return, `a[lo..hi)` is sorted in **non-decreasing** order, contains the exact multiset of elements present at the time of call, and the return value equals the **inversion count of the range as ordered before the call**.
 
-**Cơ sở quy nạp:** nếu đoạn có độ dài `0` hoặc `1`, không tồn tại cặp `i<j`. Hàm trả `0L` và đoạn vốn đã được sắp; hợp đồng đúng.
+**Base case:** if the range has length `0` or `1`, no pairs `i < j` exist. The method returns `0L` and the range is already sorted; the contract holds.
 
-**Giả thiết quy nạp:** với hai nửa nhỏ hơn, lời gọi đệ quy đã trả đúng số nghịch thế **nội bộ** của mỗi nửa và biến từng nửa thành dãy không giảm, không thay đổi đa tập giá trị của nửa đó.
+**Inductive hypothesis:** for both smaller halves, the recursive calls return the exact **internal** inversion counts of each half and leave each half sorted non-decreasingly without altering its multiset of values.
 
-**Bước trộn:**
+**Merge step:**
 
-1. Mọi nghịch thế của đoạn nằm hoàn toàn ở trái, hoàn toàn ở phải, hoặc cắt ngang. Ba tập cặp này phân biệt nên có thể cộng số lượng mà không đếm trùng.
-2. Các nghịch thế nội bộ của trái và phải đã được đệ quy đếm đúng theo giả thiết.
-3. Khi `a[i]<=a[j]`, phần tử trái hiện tại không tạo nghịch thế với phần tử phải chưa xử lý nào; không tăng bộ đếm là đúng.
-4. Khi `a[i]>a[j]`, mọi phần tử trái từ `i` đến `mid-1` đều lớn hơn `a[j]`; chúng tạo **chính xác `mid-i` cặp cắt ngang** mới được phát hiện khi lấy `a[j]`. Mỗi phần tử phải được lấy đúng một lần, nên mỗi cặp cắt ngang được đếm đúng một lần.
-5. Việc luôn lấy phần tử nhỏ hơn (ưu tiên bên trái khi bằng nhau) tạo mảng tạm không giảm. Sao chép lại đoạn bảo toàn các giá trị ban đầu, chỉ thay thứ tự.
+1. Every inversion in the range lies wholly in the left half, wholly in the right half, or crosses between them. These three sets of pairs are disjoint, so their counts sum without double-counting.
+2. Internal inversions of the left and right halves were counted accurately by the inductive hypothesis.
+3. When `a[i] <= a[j]`, the current left element forms no inversions with any remaining right element; leaving the counter unchanged is correct.
+4. When `a[i] > a[j]`, every left element from `i` to `mid - 1` exceeds `a[j]`; they form **exactly `mid - i` cross pairs** discovered when `a[j]` is placed. Each right element is placed once, so each cross inversion is counted exactly once.
+5. Always taking the smaller element (preferring left on ties) produces a non-decreasing temporary array. Copying back preserves all original values, changing only their order.
 
-Vì thế tổng `leftCount+rightCount+crossCount` bằng đúng tổng số nghịch thế, còn đoạn được sắp chính xác. Hợp đồng đúng cho đoạn đang xét. Theo quy nạp, lời gọi ở gốc `[0,n)` trả số nghịch thế của toàn mảng ban đầu.
+Hence `leftCount + rightCount + crossCount` equals the exact total inversion count, and the range is properly sorted. The contract holds for the current range. By induction, the root call `[0, n)` returns the inversion count of the entire original array.
 
-### Bất biến trong lúc trộn
+### Merge Loop Invariant
 
-Trước mỗi lần lặp:
+Before each iteration:
 
-- `temp[lo..write)` đã chứa những phần tử nhỏ nhất trong hai nửa ở số lượng tương ứng, theo thứ tự không giảm.
-- `a[i..mid)` và `a[j..hi)` là phần chưa lấy của hai nửa đã sắp.
-- `count` đã ghi nhận tất cả cặp cắt ngang mà **phần tử phải** của cặp đã được đưa vào mảng tạm trước một phần tử trái lớn hơn đang chờ.
+- `temp[lo..write)` holds the smallest elements from the two halves in their proper multiplicities, in non-decreasing order.
+- `a[i..mid)` and `a[j..hi)` are the unconsumed tails of the two sorted halves.
+- `count` has recorded every cross inversion whose **right element** has already been written to the temporary array ahead of larger waiting left elements.
 
-Nếu một nửa hết, phần còn lại đã có thứ tự và không tạo thêm cặp cắt ngang chưa ghi nhận. Sau khi sao chép, `write=hi` và toàn bộ đoạn được trộn xong.
+If one half runs out, the remaining tail is already ordered and introduces no uncounted cross inversions. Afterward, `write = hi` and the entire range is merged.
 
-Sự chính xác này phụ thuộc vào hai điều: **các nửa phải được sắp trước khi trộn**, và **điều kiện nghịch thế phải là lớn hơn nghiêm ngặt**. Nếu bỏ một điều, phép cộng `mid-i` có thể không còn chính xác.
+This correctness relies on two conditions: **both halves must be sorted before merging**, and **the inversion condition must be strict greater-than**. Dropping either condition invalidates adding `mid - i`.
 
-## 7. Độ phức tạp: vì sao nhanh hơn hai vòng lặp?
+## 7. Complexity: Why Is This Faster Than Two Nested Loops?
 
-Gọi `T(n)` là số công việc cho một đoạn dài `n`. Hai nửa có tổng kích thước `n`; bước trộn chỉ duyệt mỗi phần tử một số lần hằng số, nên tốn `Θ(n)`. Ta có truy hồi gần đúng:
+Let `T(n)` be the work for a range of length `n`. The two halves have total size `n`; the merge step visits each element a constant number of times, taking `Θ(n)`. This yields the approximate recurrence:
 
 \[
 T(n)=2T(n/2)+\Theta(n),
 \]
 
-suy ra bằng định lý Master hoặc xét cây đệ quy:
+which solves via the Master theorem or recursion tree to:
 
 \[
 T(n)=\Theta(n\log n) \quad (n\ge 2).
 \]
 
-Với `n` không phải lũy thừa của hai, hai nửa có thể chênh nhau một phần tử; kết quả tiệm cận vẫn như vậy.
+When `n` is not a power of two, the halves can differ by one element; the asymptotic bound remains identical.
 
-**Trực giác theo các tầng trộn:** có khoảng `log₂n` tầng phân chia. Ở một tầng, tổng độ dài các đoạn cần trộn không vượt `n`; do đó tổng công việc là khoảng `n×log₂n`. Cách làm này không tạo ra một vòng lặp riêng cho từng cặp nghịch thế. Một bước `count += mid-i` có thể đếm hàng nghìn cặp khi các phần tử của nửa trái đều lớn hơn phần tử phải đang xét.
+**Level-by-level intuition:** there are about `log₂ n` splitting levels. Across any single level, the total length of all merged ranges is at most `n`; thus total work is roughly `n × log₂ n`. Unlike brute force, this approach never loops separately for every individual inversion pair. A single `count += mid - i` step can count thousands of pairs at once when all remaining left elements exceed the current right element.
 
-| Phương pháp | Thời gian | Bộ nhớ phụ | Ghi chú |
+| Approach | Time | Auxiliary Space | Notes |
 |---|---|---|---|
-| Thử mọi cặp `i<j` | `Θ(n²)` | `O(1)` | Đơn giản, tốt để đối chiếu đầu vào nhỏ |
-| Đếm bằng trộn như chương trình | `Θ(n log n)` với `n≥2` | `Θ(n)` mảng tạm; `O(log n)` ngăn xếp | Vừa đếm vừa sắp, hoạt động tốt với số âm và trùng |
-| Đếm trên bản sao `countInversions` | `Θ(n log n)` với `n≥2` | `Θ(n)` cho bản sao và mảng tạm | Giữ nguyên thứ tự mảng người gọi |
-| Fenwick Tree + nén tọa độ | Thường `O(n log n)` | `O(n)` | Phương án khác khi cần thống kê tần suất theo thứ hạng |
+| Test all pairs `i < j` | `Θ(n²)` | `O(1)` | Simple, great as a small-input oracle |
+| Merge-based counting as shown | `Θ(n log n)` for `n ≥ 2` | `Θ(n)` temp array; `O(log n)` stack | Counts while sorting; handles negatives and duplicates |
+| Counting on a copy (`countInversions`) | `Θ(n log n)` for `n ≥ 2` | `Θ(n)` for copy and temp array | Preserves caller's array order |
+| Fenwick Tree + coordinate compression | Typically `O(n log n)` | `O(n)` | Alternative when rank-based frequency queries are needed |
 
-**Bộ nhớ:** mã tạo một `temp[]` dài `n` đúng một lần cho toàn bộ cây đệ quy, không tạo mảng mới trong mỗi bước trộn. Mức sâu đệ quy khoảng `O(log n)`, nên bộ nhớ ngoài mảng đầu vào là **`Θ(n)`**, bị chi phối bởi mảng tạm. API không sửa mảng gốc còn tạo thêm một bản sao dài `n`; tổng vẫn là `Θ(n)` nhưng hệ số bộ nhớ lớn hơn.
+**Space:** the code allocates one `temp[]` of length `n` once for the entire recursion tree rather than allocating per merge. Recursion depth is `O(log n)`, so space beyond the input array is **`Θ(n)`**, dominated by `temp[]`. The non-mutating API also clones an `n`-element copy; asymptotically still `Θ(n)` with a larger constant factor.
 
-**Không phải sắp xếp tại chỗ `O(1)` bộ nhớ phụ:** dù `countAndSort` sắp trực tiếp trong mảng được truyền vào, nó vẫn dùng `temp[]`. “Có sửa mảng đầu vào” và “sắp xếp in-place với bộ nhớ phụ hằng số” là hai khái niệm khác nhau.
+**Not an in-place `O(1)` auxiliary-space sort:** although `countAndSort` mutates the passed array directly, it still uses `temp[]`. "Mutates the input array" and "in-place with constant extra space" are two distinct concepts.
 
-### Tính toán theo giới hạn thời gian
+### Time Budget Considerations
 
-Với `n=100.000`, số cặp có thể lên tới khoảng **5 tỷ**. Thử mọi cặp cần khoảng `5×10^9` lần kiểm tra trong trường hợp tệ, dễ quá chậm. Đếm bằng trộn chỉ xử lý khoảng `n log₂n` bước ở mức tiệm cận. Không suy ra thời gian chạy chính xác theo giây từ ký hiệu Big-O; thời gian còn phụ thuộc JVM, CPU, bộ nhớ và dữ liệu.
+At `n = 100,000`, the number of pairs can reach roughly **5 billion**. Checking every pair requires roughly `5 × 10^9` checks in the worst case, easily timing out. Merge-based counting takes asymptotically `n log₂ n` steps. Never translate Big-O directly into exact seconds; actual runtime depends on JVM, CPU, memory, and data.
 
-## 8. Cách đếm khác và các tình huống thực tế
+## 8. Alternative Counting Approaches and Practical Scenarios
 
-### 8.1. Hai vòng lặp: chuẩn đối chiếu dễ kiểm tra
+### 8.1. Nested Loops: An Easy-to-Verify Baseline
 
-Mã giả:
+Pseudocode:
 
 ```text
 answer = 0
-for i từ 0 đến n-1:
-    for j từ i+1 đến n-1:
+for i from 0 to n-1:
+    for j from i+1 to n-1:
         if a[i] > a[j]:
             answer++
 ```
 
-Cách này dùng `O(1)` bộ nhớ phụ, dễ chứng minh đúng vì xét mọi cặp `i<j` đúng một lần, nhưng có `Θ(n²)` thời gian. Hữu ích khi `n` nhỏ hoặc để **kiểm thử đối chứng** thuật toán chia để trị.
+This uses `O(1)` auxiliary space and is trivial to prove correct because it visits every `i < j` pair once, yet takes `Θ(n²)` time. Useful for small `n` or for **differential testing** against divide and conquer.
 
-Nếu viết thành Java, biến `answer` vẫn nên là `long` ngay cả khi hai vòng lặp đủ đơn giản về mặt logic.
+If written in Java, `answer` should still be `long` even when the nested loops are simple.
 
 ### 8.2. Fenwick Tree (Binary Indexed Tree)
 
-Một hướng khác là duyệt dãy **từ phải sang trái**, lưu số lần xuất hiện của các giá trị đã thấy. Khi đang ở `a[i]`, số nghịch thế có đầu trái `i` chính là số phần tử **đã gặp ở bên phải có giá trị nhỏ hơn nghiêm ngặt `a[i]`**.
+Another approach scans the sequence **from right to left**, recording counts of values seen so far. At `a[i]`, the number of inversions starting at `i` is simply how many elements **already seen on the right are strictly smaller than `a[i]`**.
 
-Nếu nén các giá trị phân biệt thành thứ hạng `1..U` theo thứ tự tăng, Fenwick Tree có thể:
+After coordinate-compressing distinct values into ascending ranks `1..U`, a Fenwick Tree can:
 
-1. Truy vấn tổng số phần tử đã gặp có thứ hạng **nhỏ hơn `rank(a[i])`**, tức `prefixSum(rank-1)`.
-2. Cộng số đó vào `answer`.
-3. Tăng tần suất tại `rank(a[i])` lên `1`.
+1. Query the count of seen elements with rank **smaller than `rank(a[i])`**, i.e., `prefixSum(rank - 1)`.
+2. Add that count to `answer`.
+3. Increment the frequency at `rank(a[i])` by `1`.
 
-Mỗi truy vấn/cập nhật mất `O(log U)`; nén tọa độ thường cần sắp các giá trị và tổng thời gian thành `O(n log n)`. **Nhớ dùng `rank-1`**, không phải `rank`, nếu cần loại các giá trị bằng nhau khỏi số nghịch thế.
+Each query/update takes `O(log U)`; coordinate compression usually sorts values first, yielding `O(n log n)` total time. **Remember to query `rank - 1`**, not `rank`, to exclude equal values from inversions.
 
-Fenwick Tree có giá trị khi bài toán mở rộng sang các truy vấn đếm tần suất; còn với một mảng tĩnh cần một tổng nghịch thế, phép trộn là cách diễn giải rất tự nhiên của **chia để trị**.
+Fenwick Trees shine when the problem extends to dynamic frequency queries; for a static array needing a single inversion count, merging is a natural expression of **divide and conquer**.
 
-### 8.3. Quan hệ với số lần hoán đổi kề nhau
+### 8.3. Relationship to Adjacent Swaps
 
-Mỗi lần đổi chỗ **hai phần tử kề nhau đang sai thứ tự** sẽ giảm số nghịch thế đi đúng `1`. Vì vậy, số nghịch thế bằng số lần **hoán đổi kề nhau tối thiểu** để đưa mảng về thứ tự không giảm. Đó cũng là số lần đổi chỗ mà phiên bản Bubble Sort chuẩn thực hiện nếu chỉ đổi khi phần tử trái lớn hơn phần tử phải.
+Every swap of **two out-of-order adjacent elements** reduces the inversion count by exactly `1`. Therefore, the inversion count equals the **minimum number of adjacent swaps** needed to sort the array into non-decreasing order. It is also the number of swaps standard Bubble Sort performs when swapping only when the left element strictly exceeds the right.
 
-Nhưng số nghịch thế **không** bằng số lần hoán đổi tối thiểu khi cho phép đổi **hai vị trí bất kỳ**; một phép đổi xa có thể sửa nhiều nghịch thế cùng lúc. Đừng nhầm hai loại thao tác.
+However, the inversion count does **not** equal the minimum number of swaps when **arbitrary** positions may be swapped; a long-distance swap can fix many inversions simultaneously. Do not confuse the two operations.
 
-### 8.4. Khi bài toán thay đổi định nghĩa cặp
+### 8.4. When the Problem Changes the Pair Definition
 
-Điều kiện chuẩn là `i<j` và `a[i]>a[j]`. Nếu đề thay thành `a[i]>=a[j]`, hoặc một bất đẳng thức tỷ lệ như `a[i]>2a[j]`, đó là **bài toán đếm cặp khác**. Tư duy chia để trị có thể vẫn hữu ích, nhưng phép so sánh và cách đếm chéo phải được thiết kế lại; không thể tự đổi `<=` thành `<` trong phép trộn rồi coi mọi logic vẫn đúng mà không chứng minh.
+The standard condition is `i < j` and `a[i] > a[j]`. Changing it to `a[i] >= a[j]`, or a scaled inequality like `a[i] > 2 * a[j]`, creates a **different pair-counting problem**. Divide and conquer may still help, yet the comparison and cross-counting step must be redesigned; you cannot just flip `<=` to `<` inside merge and assume everything holds without proof.
 
-Ví dụ, với điều kiện **`>=`**, hai giá trị bằng nhau có thể được tính; nhưng nếu phép trộn đặt bằng nhau theo một phía khác, cần kiểm tra rằng mọi cặp cắt ngang bằng nhau được đếm **đúng một lần**. Các biến thể đặc biệt nên được mô tả và chứng minh riêng.
+For example, under **`>=`**, equal values count; if merging handles ties on the opposite side, you must verify every equal cross pair is counted **exactly once**. Special variants should be specified and proved individually.
 
-## 9. Lỗi phổ biến
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Viết `a[i]>=a[j]` để đếm nghịch thế chuẩn | Đếm thừa các cặp giá trị bằng nhau | Dùng điều kiện nghiêm ngặt `a[i]>a[j]`; trong trộn ưu tiên trái khi `a[i]<=a[j]` |
-| Khi `a[i]>a[j]` chỉ cộng `1` | Bỏ sót những phần tử trái còn lại cũng lớn hơn `a[j]` | Cộng **`mid-i`** |
-| Cộng `hi-j` thay vì `mid-i` | Đếm sai vì số phần tử còn lại bên phải không phải số phần tử trái lớn hơn | Hiểu rõ chỉ số `mid` là cuối nửa trái và `i` là con trỏ trái |
-| Đếm các cặp trước khi hai nửa được sắp | Không có cơ sở kết luận tất cả phần tử trái còn lại đều lớn hơn | Đệ quy sắp **cả hai nửa trước** khi trộn |
-| Dùng biến kết quả `int` | Tràn số với khoảng trên 65 nghìn phần tử đảo ngược | Trả `long`, cộng bằng `long` |
-| Tính `n*(n-1)/2` bằng `int` trước khi ép kiểu | Phép nhân đã tràn trước khi gán | Dùng `(long)n*(n-1)/2` |
-| Sai quy ước đoạn `[lo,hi)` | Bỏ sót hoặc đọc vượt phần tử cuối | Giữ `mid` là đầu nửa phải, `hi` là cận không lấy |
-| Quên sao chép `temp[lo..hi)` về `a` | Lần trộn cấp trên nhận nửa chưa được sắp | Sao chép chính xác đoạn đã trộn sau mỗi lần xử lý |
-| Tạo mảng tạm mới trong từng lời gọi | Cấp phát dư, ảnh hưởng hiệu năng và bộ nhớ | Tạo một `temp` chung và truyền xuống đệ quy |
-| Quên rằng API đếm có thể sắp lại mảng | Làm thay đổi dữ liệu người gọi không mong muốn | Phân biệt bản sao `countInversions` và bản sửa `countAndSort` |
-| Chỉ đếm các cặp kề nhau | Bỏ sót nghịch thế không kề | Đếm các cặp bất kỳ `i<j` |
-| Kiểm thử chỉ với phần tử phân biệt | Không thấy lỗi xử lý bằng nhau | Thử dãy toàn bằng nhau, nhiều bản sao xen kẽ |
-| So sánh số nguyên bằng `a[i]-a[j]` | Có thể tràn số nguyên và đảo dấu | Dùng toán tử `<`, `>`, `<=` trực tiếp |
+| Writing `a[i] >= a[j]` for standard inversions | Overcounts equal pairs | Enforce strict `a[i] > a[j]`; favor left on `a[i] <= a[j]` during merge |
+| Adding `1` instead of `mid - i` when `a[i] > a[j]` | Misses remaining left elements also greater than `a[j]` | Add **`mid - i`** |
+| Adding `hi - j` instead of `mid - i` | Wrong count because remaining right length is not left elements exceeding `a[j]` | Track that `mid` ends left half and `i` is left pointer |
+| Counting pairs before halves are sorted | Cannot deduce all remaining left elements exceed `a[j]` | Recursively sort **both halves before** merging |
+| Using `int` for the accumulator | Overflows past roughly 65k reversed elements | Return `long` and accumulate in `long` |
+| Computing `n * (n - 1) / 2` in `int` before casting | Product overflows before assignment | Use `(long) n * (n - 1) / 2` |
+| Wrong `[lo, hi)` bounds | Skips elements or reads out of bounds | Keep `mid` as start of right half, `hi` exclusive |
+| Forgetting to copy `temp[lo..hi)` back to `a` | Parent merge receives an unsorted half | Copy back the merged range after each step |
+| Allocating a new temp array per call | Excessive allocations hurting speed and memory | Allocate one shared `temp` and pass it down |
+| Forgetting that counting API mutates array | Unexpectedly reorders caller's data | Separate non-mutating `countInversions` from `countAndSort` |
+| Counting only adjacent pairs | Misses non-adjacent inversions | Count all pairs `i < j` |
+| Testing only distinct elements | Hides equality-handling bugs | Test all-equal sequences and interleaved duplicates |
+| Comparing ints via `a[i] - a[j]` | Can integer-overflow and flip sign | Use `<`, `>`, `<=` directly |
 
-## 10. Kiểm thử đối chứng có hệ thống
+## 10. Systematic Differential Testing
 
-Có thể xác nhận thuật toán bằng cách viết một hàm đơn giản thử tất cả các cặp cho `n` nhỏ, rồi so với kết quả đếm bằng trộn:
+You can verify the algorithm by writing a simple brute-force checker over all pairs for small `n`, then comparing against merge-based counting:
 
 ```java
-// Mã minh họa đối chứng, không phải chương trình độc lập.
+// Reference snippet for differential testing, not a standalone program.
 static long countBruteForce(int[] a) {
     long total = 0L;
     for (int i = 0; i < a.length; i++) {
@@ -487,50 +487,50 @@ static long countBruteForce(int[] a) {
 }
 ```
 
-Kiểm thử nên có:
+Tests should cover:
 
-1. **Biên:** mảng rỗng, một phần tử, hai phần tử theo cả hai thứ tự.
-2. **Đã tăng / đã giảm:** kết quả `0` và `n(n-1)/2` nếu các giá trị phân biệt.
-3. **Giá trị trùng:** toàn bằng nhau, cặp trùng ở mỗi nửa, nhiều bản sao ở hai nửa khác nhau.
-4. **Số âm và số cực trị:** thử `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, `-1`, `0` để tránh lỗi so sánh.
-5. **Không làm hỏng đầu vào:** sau `countInversions`, mảng ban đầu phải giữ nguyên từng phần tử.
-6. **Có sắp ở API sửa mảng:** sau `countAndSort`, mảng phải không giảm và chứa đúng **đa tập giá trị** ban đầu.
-7. **Tràn số đếm:** mảng giảm dần dài `100.000` phải có `4.999.950.000` nghịch thế.
+1. **Boundaries:** empty array, one element, two elements in both orders.
+2. **Ascending / descending:** returns `0` and `n(n - 1) / 2` when values are distinct.
+3. **Duplicates:** all equal, duplicate pairs within one half, multiple copies spanning both halves.
+4. **Negative and extreme values:** test `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, `-1`, `0` to catch comparison bugs.
+5. **Non-mutation:** after `countInversions`, every element of the original array must remain untouched.
+6. **Sorting on mutating API:** after `countAndSort`, the array must be non-decreasing and preserve the original **multiset of values**.
+7. **Count overflow:** a reversed array of length `100,000` must report `4,999,950,000` inversions.
 
-Với mỗi mảng nhỏ được sinh ngẫu nhiên, so kết quả hàm `countInversions` với `countBruteForce`; nếu lệch, in cả mảng và các giá trị dự kiến/nhận được. Phép kiểm tra đối chứng đặc biệt hữu ích để bắt lỗi ở chỉ số `mid`, lỗi `<=` và lỗi sao chép mảng tạm. Tuy nhiên, **chứng minh bằng quy nạp và bất biến trộn** mới là cơ sở tổng quát cho mọi đầu vào hợp lệ.
+For randomly generated small arrays, compare `countInversions` against `countBruteForce`; on mismatch, print the array alongside expected and actual counts. Differential testing excels at catching off-by-one errors in `mid`, `<=` mistakes, and `temp` copy bugs. Still, **induction proofs and merge invariants** remain the general foundation for all valid inputs.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Liệt kê cặp.** Với `a=[4,1,3,2]`, hãy liệt kê toàn bộ nghịch thế, không chỉ số lượng.
+**Exercise 1 — List all pairs.** For `a = [4, 1, 3, 2]`, list every inversion explicitly, not just the count.
 
-*Đáp án:* `(4,1)`, `(4,3)`, `(4,2)`, `(3,2)`, tổng **`4`**.
+*Answer:* `(4, 1)`, `(4, 3)`, `(4, 2)`, `(3, 2)`, total **`4`**.
 
-**Bài 2 — Giá trị trùng.** Với `a=[2,2,1,1]`, có bao nhiêu nghịch thế? Hai phần tử bằng nhau có tạo cặp không?
+**Exercise 2 — Duplicates.** For `a = [2, 2, 1, 1]`, how many inversions exist? Do equal elements form pairs?
 
-*Đáp án:* hai số `2` đứng trước hai số `1`, nên có `2×2=4` nghịch thế; không đếm `(2,2)` hay `(1,1)`.
+*Answer:* both `2`s precede both `1`s, giving `2 × 2 = 4` inversions; `(2, 2)` and `(1, 1)` are not counted.
 
-**Bài 3 — Đếm khi trộn.** Hai nửa đã sắp là `L=[1,5,8]` và `R=[2,3,9]`. Hãy ghi các thời điểm cần cộng vào `count` khi trộn.
+**Exercise 3 — Counting during merge.** Given sorted halves `L = [1, 5, 8]` and `R = [2, 3, 9]`, record every point where `count` increases during merge.
 
-*Đáp án:* khi lấy `2` từ nửa phải, còn `5,8` ở nửa trái nên cộng `2`; khi lấy `3`, vẫn còn `5,8` nên cộng `2`; tổng nghịch thế cắt ngang là **`4`**.
+*Answer:* when placing `2` from right, `5, 8` remain on left so add `2`; when placing `3`, `5, 8` still remain so add `2`; total cross inversions **`4`**.
 
-**Bài 4 — Phân tích thời gian.** Vì sao hai lời gọi đệ quy cộng với một vòng trộn tuyến tính tạo `O(n log n)` chứ không phải `O(n²)`? Nêu số tầng và tổng số phần tử được xử lý ở một tầng.
+**Exercise 4 — Time analysis.** Why do two recursive calls plus a linear merge produce `O(n log n)` rather than `O(n²)`? State the number of levels and total elements processed per level.
 
-*Gợi ý:* có khoảng `log₂n` tầng. Tổng độ dài các đoạn trộn trong cùng tầng là `O(n)`; nhân hai đại lượng cho `O(n log n)`.
+*Hint:* there are roughly `log₂ n` levels. Total length of merged ranges within a single level is `O(n)`; multiplying gives `O(n log n)`.
 
-**Bài 5 — Kiểm tra miền số.** Tính số nghịch thế lớn nhất của dãy gồm `100.000` số nguyên phân biệt. Nó có vừa `int` không?
+**Exercise 5 — Numeric range check.** Compute the maximum inversion count for `100,000` distinct integers. Does it fit in an `int`?
 
-*Đáp án:* `100000×99999/2=4.999.950.000`, vượt `Integer.MAX_VALUE`, phải dùng `long`.
+*Answer:* `100000 × 99999 / 2 = 4,999,950,000`, which exceeds `Integer.MAX_VALUE` and requires `long`.
 
-**Bài 6 — Phân biệt hợp đồng.** Giải thích sự khác nhau giữa `countInversions(a)` và `countAndSort(a)` trong chương trình. Nếu gọi `countAndSort(a)` hai lần liên tiếp trên cùng một mảng, lần thứ hai trả gì?
+**Exercise 6 — Distinguishing contracts.** Explain the difference between `countInversions(a)` and `countAndSort(a)` in the program. If `countAndSort(a)` is called twice in a row on the same array, what does the second call return?
 
-*Đáp án:* hàm đầu tạo bản sao nên giữ nguyên `a`; hàm sau sửa `a` thành dãy không giảm. Sau lần đầu, mảng đã được sắp nên lần gọi thứ hai trả **`0`**.
+*Answer:* the first clones the array so `a` stays unchanged; the second sorts `a` in non-decreasing order. After the first call, the array is sorted, so the second call returns **`0`**.
 
-**Bài 7 — Liên hệ hoán đổi.** Với dãy `[3,1,2]` có `2` nghịch thế, hãy tìm một chuỗi hoán đổi **kề nhau** ngắn nhất để sắp tăng.
+**Exercise 7 — Connection to swaps.** Given `[3, 1, 2]` with `2` inversions, find a shortest sequence of **adjacent** swaps to sort it ascending.
 
-*Đáp án:* đổi `[3,1,2] → [1,3,2] → [1,2,3]`, đúng **2** hoán đổi kề nhau.
+*Answer:* swap `[3, 1, 2] → [1, 3, 2] → [1, 2, 3]`, exactly **2** adjacent swaps.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Nghịch thế là cặp chỉ số `i<j` có `a[i]>a[j]`; dấu lớn hơn nghiêm ngặt loại các cặp bằng nhau.** Khi chia dãy thành hai nửa, mọi cặp nghịch thế nằm **trong trái, trong phải hoặc cắt qua hai nửa**. Đệ quy đếm và sắp từng nửa; trong lúc trộn, nếu `a[i]>a[j]` thì **cộng ngay `mid-i`** vì toàn bộ phần trái chưa xử lý đều lớn hơn phần tử phải đang xét.
+**An inversion is an index pair `i < j` with `a[i] > a[j]`; strict greater-than excludes equal pairs.** Splitting into two halves partitions all inversions into **left-internal, right-internal, or cross pairs**. Recursively count and sort each half; during merge, whenever `a[i] > a[j]`, **immediately add `mid - i`** because all remaining unprocessed left elements exceed the current right element.
 
-Nhờ vậy, phép trộn vừa bảo toàn thứ tự cần cho cấp trên vừa đếm số cặp cắt ngang, cho tổng thời gian **`Θ(n log n)`**, bộ nhớ phụ **`Θ(n)`** và kết quả kiểu **`long`** đủ chứa số cặp lớn. Hãy kiểm tra kỹ **ranh giới nửa mở, xử lý dấu bằng, sao chép mảng tạm và tác dụng của việc sắp xếp lên dữ liệu đầu vào**.
+In this way, merging both maintains the sorted order needed by parent levels and counts cross pairs, yielding **`Θ(n log n)`** time, **`Θ(n)`** auxiliary space, and a **`long`** result wide enough for large pair counts. Double-check **half-open bounds, equality handling, temporary array copying, and whether sorting mutates the caller's input**.

@@ -1,40 +1,40 @@
-# Ý nghĩa của việc tạo đối tượng qua interface thay vì phụ thuộc lớp triển khai
+# The Significance of Creating Objects Through Interfaces Instead of Depending on Concrete Classes
 
-## 1. Vì sao đây là ý tưởng quan trọng của Abstract Factory?
+## 1. Why Is This a Key Idea of Abstract Factory?
 
-Trong một ứng dụng có nhiều cách hiển thị giao diện, lớp màn hình cần một nút bấm và một hộp thoại. Có thể viết mã tạo trực tiếp:
+In an application with multiple ways of displaying the UI, a screen class needs a button and a dialog. Direct creation code could be written as:
 
 ~~~java
 Button button = new DesktopButton();
 Dialog dialog = new DesktopDialog();
 ~~~
 
-Giả sử sau đó sản phẩm phải chạy trên thiết bị di động. Nếu mỗi màn hình đều tự gọi `new DesktopButton()` và `new DesktopDialog()`, các màn hình ấy phải được sửa để chọn lớp tương ứng với môi trường mới. Khi thêm nhiều thành phần, số vị trí cần sửa và nguy cơ phối hợp nhầm biến thể càng tăng.
+Suppose later the product must run on mobile devices. If every screen calls `new DesktopButton()` and `new DesktopDialog()` itself, those screens have to be modified to choose the classes corresponding to the new environment. As more components are added, the number of places needing modification and the risk of mixing incompatible variants increase.
 
-**Ý tưởng cốt lõi của Abstract Factory:** mã sử dụng yêu cầu sản phẩm **thông qua một interface của factory**, nhận kết quả **dưới dạng interface sản phẩm**, còn factory cụ thể chịu trách nhiệm chọn và khởi tạo các lớp triển khai.
+**Core idea of Abstract Factory:** consuming code requests products **through a factory interface**, receives the results **as product interfaces**, and the concrete factory is responsible for choosing and instantiating the implementation classes.
 
 ~~~java
 Button button = factory.createButton();
 Dialog dialog = factory.createDialog();
 ~~~
 
-Lớp màn hình không phải biết `DesktopButton`, `MobileButton` hay constructor của chúng. Nó chỉ cần biết có thể gọi `createButton()`, `createDialog()` và làm việc với kết quả theo hợp đồng `Button`, `Dialog`.
+The screen class does not need to know `DesktopButton`, `MobileButton`, or their constructors. It only needs to know that it can call `createButton()`, `createDialog()`, and work with the results via the `Button` and `Dialog` contracts.
 
-Trong bài học về **Abstract Factory** thuộc nhóm **Creational Design Patterns**, đây là cơ chế giúp cùng một mã sử dụng làm việc với **nhiều họ sản phẩm liên quan** (ví dụ bộ giao diện Desktop và bộ giao diện Mobile) mà không gắn chặt với từng lớp cụ thể.
+In this lesson on **Abstract Factory** in the **Creational Design Patterns** group, this is the mechanism that allows the same consuming code to work with **multiple families of related products** (for example, a Desktop UI suite and a Mobile UI suite) without being tightly coupled to individual concrete classes.
 
-## 2. Phân biệt interface, lớp triển khai và đối tượng thực
+## 2. Distinguishing Interface, Implementation Class, and Runtime Object
 
-Một số thuật ngữ cần tách bạch:
+Several terms need to be kept distinct:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Interface sản phẩm** (*Abstract Product*) | Cam kết về những thao tác mà client được sử dụng | `Button` có `draw()`; `Dialog` có `open()` |
-| **Lớp triển khai sản phẩm** (*Concrete Product*) | Cài đặt hành vi của một biến thể | `DesktopButton`, `MobileDialog` |
-| **Interface factory** (*Abstract Factory*) | Hợp đồng về các loại sản phẩm có thể tạo | `WidgetFactory` với `createButton()`, `createDialog()` |
-| **Lớp triển khai factory** (*Concrete Factory*) | Tạo những lớp sản phẩm cụ thể thuộc cùng họ | `DesktopWidgetFactory`, `MobileWidgetFactory` |
-| **Đối tượng runtime** | Instance thật nhận được từ factory; luôn có một lớp triển khai cụ thể | Một instance `MobileButton` được giữ trong biến kiểu `Button` |
+| **Product interface** (*Abstract Product*) | A commitment about the operations the client is allowed to use | `Button` has `draw()`; `Dialog` has `open()` |
+| **Product implementation class** (*Concrete Product*) | Implements the behavior of a variant | `DesktopButton`, `MobileDialog` |
+| **Factory interface** (*Abstract Factory*) | A contract on the product types that can be created | `WidgetFactory` with `createButton()`, `createDialog()` |
+| **Factory implementation class** (*Concrete Factory*) | Creates concrete product classes belonging to the same family | `DesktopWidgetFactory`, `MobileWidgetFactory` |
+| **Runtime object** | The actual instance obtained from the factory; always has a concrete implementation class | A `MobileButton` instance held in a variable of type `Button` |
 
-Ví dụ:
+Example:
 
 ~~~java
 interface Button {
@@ -44,7 +44,7 @@ interface Button {
 class MobileButton implements Button {
     @Override
     public void draw() {
-        System.out.println("Vẽ nút cho điện thoại");
+        System.out.println("Drawing button for mobile");
     }
 }
 
@@ -52,22 +52,22 @@ Button button = new MobileButton();
 button.draw();
 ~~~
 
-Biến `button` có **kiểu khai báo** là `Button`, nhưng đối tượng được tạo có **kiểu runtime** là `MobileButton`. Khi gọi `draw()`, Java thực thi phương thức tương ứng với đối tượng thật (*đa hình*).
+The variable `button` has **declared type** `Button`, while the created object has **runtime type** `MobileButton`. When `draw()` is called, Java executes the method corresponding to the actual object (*polymorphism*).
 
-**Interface không trực tiếp khởi tạo đối tượng.** Ví dụ, không thể viết `new Button()` để tạo instance của một interface theo cách thông thường. Đâu đó trong chương trình vẫn phải có mã tạo đối tượng cụ thể (chẳng hạn `new MobileButton()`). Abstract Factory **chuyển trách nhiệm đó sang concrete factory**, để phần lớn mã sử dụng không phải biết những constructor này.
+**Interfaces do not directly instantiate objects.** For instance, you cannot write `new Button()` to create an instance of an interface in the usual way. Somewhere in the program there must still be code creating concrete objects (such as `new MobileButton()`). Abstract Factory **moves that responsibility into the concrete factory**, so most consuming code does not need to know those constructors.
 
-### 2.1. Có hai lớp trừu tượng cùng tham gia
+### 2.1. Two Abstraction Layers Participate Together
 
-Abstract Factory thường dùng **hai tầng interface**, mỗi tầng giải quyết một câu hỏi riêng:
+Abstract Factory usually uses **two layers of interfaces**, each answering a separate question:
 
-1. **Interface factory:** *Làm thế nào tôi yêu cầu một bộ sản phẩm?* Ví dụ `WidgetFactory.createButton()`.
-2. **Interface sản phẩm:** *Sau khi nhận sản phẩm, tôi được làm gì với nó?* Ví dụ `Button.draw()`.
+1. **Factory interface:** *How do I request a set of products?* For example, `WidgetFactory.createButton()`.
+2. **Product interface:** *After receiving a product, what am I allowed to do with it?* For example, `Button.draw()`.
 
-Chỉ có interface sản phẩm chưa đủ để che giấu khâu khởi tạo nếu client vẫn viết `new DesktopButton()`. Ngược lại, chỉ có interface factory cũng chưa giải phóng client khỏi lớp cụ thể nếu phương thức factory trả về trực tiếp `DesktopButton` và client phụ thuộc vào các API riêng của lớp đó.
+Having only the product interface is not enough to hide instantiation if the client still writes `new DesktopButton()`. Conversely, having only the factory interface also fails to free the client from concrete classes if the factory method returns `DesktopButton` directly and the client depends on APIs specific to that class.
 
-## 3. So sánh hai cách thiết kế phụ thuộc
+## 3. Comparing Two Dependency Designs
 
-### 3.1. Client phụ thuộc trực tiếp vào lớp triển khai
+### 3.1. Client Directly Depends on Implementation Classes
 
 ~~~java
 class CheckoutPage {
@@ -81,11 +81,11 @@ class CheckoutPage {
 }
 ~~~
 
-*Đoạn mã trên minh họa thiết kế phụ thuộc trực tiếp; giả sử `DesktopButton` và `DesktopDialog` đã được định nghĩa.*
+*The snippet above illustrates a directly coupled design; assume `DesktopButton` and `DesktopDialog` are already defined.*
 
-`CheckoutPage` vừa quyết định **tạo lớp nào**, vừa quyết định **sử dụng sản phẩm thế nào**. Nó phải sửa khi lựa chọn lớp thay đổi; khó dùng lại nguyên vẹn cho nền tảng khác. Nếu một lớp cụ thể đòi hỏi thêm tham số khởi tạo, constructor đó cũng có thể kéo thay đổi vào nhiều màn hình.
+`CheckoutPage` decides both **which classes to create** and **how to use the products**. It must be modified whenever class selection changes, making it hard to reuse unchanged on another platform. If a concrete class requires extra constructor parameters, that constructor can also pull changes into many screens.
 
-### 3.2. Client phụ thuộc vào hợp đồng
+### 3.2. Client Depends on Contracts
 
 ~~~java
 class CheckoutPage {
@@ -105,9 +105,9 @@ class CheckoutPage {
 }
 ~~~
 
-Client không gọi constructor của concrete product. Một đối tượng `WidgetFactory` được **truyền từ bên ngoài** qua constructor (*constructor injection*), cho phép cùng một `CheckoutPage` sử dụng bất kỳ factory nào tuân thủ hợp đồng.
+The client does not call concrete product constructors. A `WidgetFactory` object is **passed in from the outside** via the constructor (*constructor injection*), allowing the same `CheckoutPage` to use any factory that adheres to the contract.
 
-Điểm thay đổi then chốt là **hướng phụ thuộc trong mã nguồn**:
+The pivotal shift is **the direction of dependencies in source code**:
 
 ~~~mermaid
 flowchart TB
@@ -120,21 +120,21 @@ flowchart TB
     MobileFactory --> MobileProducts["MobileButton + MobileDialog"]
 ~~~
 
-`CheckoutPage` chỉ biết các interface; lớp factory cụ thể và các lớp sản phẩm cụ thể nằm ở phía triển khai. Một phần khác của ứng dụng chịu trách nhiệm **chọn và cung cấp** concrete factory cho `CheckoutPage`.
+`CheckoutPage` knows only the interfaces; the concrete factory classes and concrete product classes reside on the implementation side. Another part of the application is responsible for **selecting and providing** the concrete factory to `CheckoutPage`.
 
-## 4. Ví dụ Java tự chạy: một client, hai họ sản phẩm
+## 4. Self-Contained Java Example: One Client, Two Product Families
 
-Ứng dụng minh họa có hai loại widget (`Button`, `Dialog`) và hai họ triển khai:
+The demonstration application has two widget types (`Button`, `Dialog`) and two implementation families:
 
 - **Desktop:** `DesktopButton`, `DesktopDialog`.
 - **Mobile:** `MobileButton`, `MobileDialog`.
 
-Mọi phương thức tạo sản phẩm nằm trong interface `WidgetFactory`. Mỗi concrete factory triển khai đầy đủ phương thức đó cho **cùng một họ**.
+All product creation methods reside in the `WidgetFactory` interface. Each concrete factory implements those methods completely for **the same family**.
 
-Lưu toàn bộ mã sau trong tệp `InterfaceFactoryDemo.java`:
+Save all of the following code in `InterfaceFactoryDemo.java`:
 
 ~~~java
-// Hai giao diện sản phẩm: hành vi client cần dùng.
+// Two product interfaces: behaviors the client needs to use.
 interface Button {
     void draw();
 }
@@ -143,43 +143,43 @@ interface Dialog {
     void open();
 }
 
-// Interface factory: client không cần biết class nào được new.
+// Factory interface: client does not need to know which class is instantiated with new.
 interface WidgetFactory {
     Button createButton();
     Dialog createDialog();
 }
 
-// Họ sản phẩm Desktop.
+// Desktop product family.
 class DesktopButton implements Button {
     @Override
     public void draw() {
-        System.out.println("Nút dành cho Desktop");
+        System.out.println("Button for Desktop");
     }
 }
 
 class DesktopDialog implements Dialog {
     @Override
     public void open() {
-        System.out.println("Hộp thoại dành cho Desktop");
+        System.out.println("Dialog for Desktop");
     }
 }
 
-// Họ sản phẩm Mobile.
+// Mobile product family.
 class MobileButton implements Button {
     @Override
     public void draw() {
-        System.out.println("Nút dành cho Mobile");
+        System.out.println("Button for Mobile");
     }
 }
 
 class MobileDialog implements Dialog {
     @Override
     public void open() {
-        System.out.println("Hộp thoại dành cho Mobile");
+        System.out.println("Dialog for Mobile");
     }
 }
 
-// Mỗi factory chịu trách nhiệm tạo trọn họ tương ứng.
+// Each factory is responsible for creating the entire corresponding family.
 class DesktopWidgetFactory implements WidgetFactory {
     @Override
     public Button createButton() {
@@ -204,7 +204,7 @@ class MobileWidgetFactory implements WidgetFactory {
     }
 }
 
-// Client chỉ biết WidgetFactory, Button và Dialog.
+// Client only knows WidgetFactory, Button, and Dialog.
 class CheckoutPage {
     private final WidgetFactory factory;
 
@@ -223,7 +223,7 @@ class CheckoutPage {
 
 public class InterfaceFactoryDemo {
     public static void main(String[] args) {
-        // Nơi lắp ghép ứng dụng: chọn lớp cụ thể một lần.
+        // Application assembly point: choose concrete classes once.
         boolean useMobile =
                 args.length > 0 && "mobile".equalsIgnoreCase(args[0]);
 
@@ -237,7 +237,7 @@ public class InterfaceFactoryDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 InterfaceFactoryDemo.java
@@ -245,64 +245,64 @@ java InterfaceFactoryDemo
 java InterfaceFactoryDemo mobile
 ~~~
 
-Kết quả của hai lệnh chạy, theo thứ tự:
+Output of the two commands, in order:
 
 ~~~text
-Nút dành cho Desktop
-Hộp thoại dành cho Desktop
+Button for Desktop
+Dialog for Desktop
 
-Nút dành cho Mobile
-Hộp thoại dành cho Mobile
+Button for Mobile
+Dialog for Mobile
 ~~~
 
-### 4.1. Chính xác điều gì diễn ra lúc chạy?
+### 4.1. What Exactly Happens at Runtime?
 
-1. `main()` xem tham số để chọn `DesktopWidgetFactory` hoặc `MobileWidgetFactory`.
-2. Biến `factory` có kiểu khai báo là `WidgetFactory`, dù instance thật thuộc một trong hai lớp triển khai.
-3. `CheckoutPage` nhận factory qua constructor. Phần này không kiểm tra `if (mobile)` và không tham chiếu tới `DesktopButton` hay `MobileDialog`.
-4. Lệnh `factory.createButton()` được thực thi bởi **concrete factory thực tế** và trả về một instance cụ thể.
-5. `CheckoutPage` giữ sản phẩm dưới kiểu interface `Button` rồi gọi `draw()`; Java chọn cách thực thi tương ứng với concrete product.
-6. `createDialog()` hoạt động tương tự. Vì cả hai sản phẩm được lấy qua **cùng một factory** đúng quy ước, chúng thuộc cùng họ.
+1. `main()` inspects the argument to select `DesktopWidgetFactory` or `MobileWidgetFactory`.
+2. The `factory` variable has declared type `WidgetFactory`, even though the real instance belongs to one of the two implementation classes.
+3. `CheckoutPage` receives the factory via its constructor. This part neither checks `if (mobile)` nor references `DesktopButton` or `MobileDialog`.
+4. `factory.createButton()` is executed by the **actual concrete factory** and returns a concrete instance.
+5. `CheckoutPage` holds the product under the `Button` interface type and calls `draw()`; Java selects the implementation corresponding to the concrete product.
+6. `createDialog()` works the same way. Because both products are obtained through **the same factory** by convention, they belong to the same family.
 
-Lưu ý: `new MobileWidgetFactory()` và `new DesktopWidgetFactory()` vẫn xuất hiện trong `main()`. Đó là điều bình thường. **Việc chọn implementation phải diễn ra ở một ranh giới nào đó**, thường là nơi lắp ghép ứng dụng (*composition root*) hoặc cấu hình dependency injection.
+Note: `new MobileWidgetFactory()` and `new DesktopWidgetFactory()` still appear in `main()`. That is normal. **Selecting the implementation must happen at some boundary**, usually the application assembly point (*composition root*) or dependency injection configuration.
 
-### 4.2. Vì sao interface của factory nên trả về interface sản phẩm?
+### 4.2. Why Should the Factory Interface Return Product Interfaces?
 
-Hãy so sánh hai chữ ký:
+Compare these two signatures:
 
 ~~~java
-// Phụ thuộc vào implementation trong API.
+// Coupled to the implementation in the API.
 MobileButton createButton();
 
-// Che giấu implementation trong API.
+// Hides the implementation in the API.
 Button createButton();
 ~~~
 
-Nếu API công khai trả về `MobileButton`, phần gọi có thể bắt đầu sử dụng những tính năng chỉ có trên lớp Mobile. Khi đổi sang Desktop, mã đó sẽ gặp vấn đề. Trả về `Button` giúp client chỉ sử dụng hành vi **chung, ổn định và cần thiết**. Phương thức trong concrete factory vẫn có thể trả về `new MobileButton()` vì `MobileButton` triển khai `Button`.
+If the public API returns `MobileButton`, callers may start using features only present on the Mobile class. When switching to Desktop, that code will break. Returning `Button` ensures the client only uses **common, stable, and necessary** behavior. The method inside the concrete factory can still return `new MobileButton()` because `MobileButton` implements `Button`.
 
-## 5. Những lợi ích thực tế của việc phụ thuộc vào interface
+## 5. Practical Benefits of Depending on Interfaces
 
-### 5.1. Đổi họ sản phẩm mà không viết lại client
+### 5.1. Switching Product Families Without Rewriting the Client
 
-Khi chuyển Desktop sang Mobile, sự thay đổi nằm ở nơi chọn concrete factory. Miễn là `CheckoutPage` dùng đúng các phương thức trong hợp đồng, mã màn hình không cần biết chọn biến thể nào.
+When moving from Desktop to Mobile, the change lies where the concrete factory is selected. As long as `CheckoutPage` uses the methods in the contract, the screen code does not need to know which variant is chosen.
 
-Đây là cách áp dụng ý tưởng **lập trình hướng tới interface, không hướng tới implementation**: phần sử dụng mô tả *cần những khả năng gì*, phần triển khai quyết định *thực hiện khả năng ấy bằng cách nào*.
+This is an application of **programming to an interface, not an implementation**: the consumer describes *what capabilities are needed*, and the implementation decides *how those capabilities are carried out*.
 
-### 5.2. Giảm lan truyền thay đổi và tập trung quy tắc khởi tạo
+### 5.2. Reducing Change Propagation and Centralizing Initialization Rules
 
-Giả sử `MobileButton` có constructor mới cần các thông số về màu sắc hoặc kích thước. Với factory, có thể điều chỉnh `MobileWidgetFactory.createButton()` để cung cấp tham số phù hợp. Client không phải biết chi tiết khởi tạo đó, miễn là giao diện công khai giữ nguyên.
+Suppose `MobileButton` gets a new constructor requiring color or size parameters. With a factory, you can adjust `MobileWidgetFactory.createButton()` to supply suitable arguments. The client does not have to know those initialization details, provided the public interface stays unchanged.
 
-Nếu client gọi constructor trực tiếp ở nhiều nơi, cùng một thay đổi có thể phải sửa nhiều màn hình. Factory giúp **cô lập thay đổi trong cách tạo đối tượng**.
+If clients called constructors directly in many places, the same change might require editing many screens. A factory helps **isolate changes in how objects are created**.
 
-### 5.3. Phối hợp sản phẩm liên quan nhất quán hơn
+### 5.3. Coordinating Related Products More Consistently
 
-Đôi khi một nút Desktop cần đi cùng hộp thoại Desktop, hoặc hai client của cùng một dịch vụ phải dùng chung cấu hình. Một concrete factory có thể tập trung quy tắc **tạo đúng những biến thể thuộc cùng họ**.
+Sometimes a Desktop button must go with a Desktop dialog, or two clients of the same service must share the same configuration. A concrete factory can centralize the rule of **creating the right variants belonging to the same family**.
 
-Tuy nhiên, đây là tính nhất quán **do thiết kế và cách sử dụng factory bảo đảm**, không phải do interface tự chứng minh. Nếu ai đó cài đặt `MobileWidgetFactory.createDialog()` bằng `new DesktopDialog()`, Java vẫn có thể biên dịch vì kiểu trả về vẫn là `Dialog`. Do đó, các ràng buộc tương thích quan trọng nên được kiểm tra bằng test hoặc bằng các cấu trúc kiểu chặt chẽ hơn khi cần.
+However, this is consistency **ensured by design and proper factory usage**, not something the interface proves on its own. If someone implements `MobileWidgetFactory.createDialog()` with `new DesktopDialog()`, Java will still compile because the return type is still `Dialog`. Therefore, important compatibility constraints should be verified with tests or stronger type structures when needed.
 
-### 5.4. Dễ thay thế dependency khi kiểm thử
+### 5.4. Easier Dependency Replacement During Testing
 
-Vì `CheckoutPage` nhận một `WidgetFactory`, có thể truyền một fake factory để quan sát xem nó yêu cầu những sản phẩm nào. Ví dụ, cùng với các interface ở trên, có thể thêm:
+Because `CheckoutPage` accepts a `WidgetFactory`, you can pass a fake factory to observe which products it requests. For example, alongside the interfaces above, you can add:
 
 ~~~java
 class CountingWidgetFactory implements WidgetFactory {
@@ -312,103 +312,103 @@ class CountingWidgetFactory implements WidgetFactory {
     @Override
     public Button createButton() {
         buttonsCreated++;
-        return () -> {}; // Button giả: không vẽ thật.
+        return () -> {}; // Fake button: does not actually draw.
     }
 
     @Override
     public Dialog createDialog() {
         dialogsCreated++;
-        return () -> {}; // Dialog giả: không mở thật.
+        return () -> {}; // Fake dialog: does not actually open.
     }
 }
 ~~~
 
-Một tình huống kiểm thử minh họa:
+An illustrative test scenario:
 
 ~~~java
 CountingWidgetFactory fake = new CountingWidgetFactory();
 new CheckoutPage(fake).render();
 
 if (fake.buttonsCreated != 1 || fake.dialogsCreated != 1) {
-    throw new AssertionError("CheckoutPage phải tạo đủ hai widget");
+    throw new AssertionError("CheckoutPage must create both widgets");
 }
 ~~~
 
-Ở đây có thể xác minh **hành vi tương tác của client với factory** mà không cần tạo widget Desktop/Mobile thật. Cách làm này hữu ích khi concrete product có phụ thuộc phức tạp như hệ điều hành, cơ sở dữ liệu hoặc kết nối mạng. Trong dự án thực, test vẫn phải chọn các khẳng định phù hợp với hành vi cần bảo đảm; chỉ đếm số lượt tạo không thay thế kiểm thử tích hợp.
+Here you can verify **the client's interaction behavior with the factory** without creating real Desktop/Mobile widgets. This is useful when concrete products have complex dependencies like the operating system, database, or network connections. In a real project, tests must still choose assertions matching the behavior that needs to be guaranteed; merely counting creations does not replace integration testing.
 
-### 5.5. Hỗ trợ Dependency Inversion
+### 5.5. Supporting Dependency Inversion
 
-Theo **Dependency Inversion Principle (DIP)**, phần logic cấp cao nên phụ thuộc vào các trừu tượng phù hợp thay vì vào chi tiết triển khai cấp thấp. Trong ví dụ:
+According to the **Dependency Inversion Principle (DIP)**, high-level logic should depend on appropriate abstractions rather than low-level implementation details. In the example:
 
-- `CheckoutPage` là client cần vẽ widget.
-- `WidgetFactory`, `Button` và `Dialog` là các hợp đồng client cần.
-- `DesktopWidgetFactory`, `MobileWidgetFactory` và sản phẩm cụ thể là phần chi tiết có thể thay thế.
+- `CheckoutPage` is the client that needs to render widgets.
+- `WidgetFactory`, `Button`, and `Dialog` are the contracts the client needs.
+- `DesktopWidgetFactory`, `MobileWidgetFactory`, and the concrete products are the replaceable details.
 
-Cả client và các concrete factory cùng tuân theo các hợp đồng. Việc **truyền factory qua constructor** là một kỹ thuật *dependency injection* giúp nối chúng lại; còn DIP là **nguyên tắc thiết kế quan hệ phụ thuộc**. Hai khái niệm liên quan nhưng không đồng nghĩa, và Abstract Factory không bắt buộc phải dùng framework dependency injection.
+Both the client and the concrete factories adhere to the contracts. **Passing the factory via constructor** is a *dependency injection* technique that wires them together; DIP is a **design principle for dependency relationships**. The two concepts are related but not synonymous, and Abstract Factory does not require a dependency injection framework.
 
-## 6. Những thay đổi nào dễ, những thay đổi nào vẫn khó?
+## 6. Which Changes Are Easy, Which Changes Remain Hard?
 
-| Tình huống thay đổi | Ảnh hưởng khi dùng Abstract Factory qua interface |
+| Change scenario | Impact when using Abstract Factory via interfaces |
 | --- | --- |
-| Đổi Desktop thành Mobile | Thay factory được cung cấp cho client; client giữ nguyên nếu hợp đồng giữ nguyên |
-| Thêm một họ Tablet | Thêm `TabletButton`, `TabletDialog`, `TabletWidgetFactory` và cách chọn factory; client thường giữ nguyên |
-| Đổi constructor của `MobileButton` | Thường chỉ cần sửa logic tạo trong `MobileWidgetFactory` |
-| Thêm một loại sản phẩm `Checkbox` | Cần thêm interface `Checkbox`, phương thức `createCheckbox()` vào factory interface và triển khai ở các concrete factory |
-| Client cần tính năng đặc thù chỉ có trên Mobile | Có thể phải thay đổi thiết kế hợp đồng, tách chức năng, hoặc chấp nhận sự phụ thuộc riêng ở phạm vi hợp lý |
-| Muốn widget đã tạo tự đổi giao diện khi đổi factory | Factory không tự cập nhật instance cũ; cần tạo lại widget hoặc thiết kế cơ chế cập nhật riêng |
+| Switch Desktop to Mobile | Swap the factory provided to the client; client stays unchanged if the contract holds |
+| Add a Tablet family | Add `TabletButton`, `TabletDialog`, `TabletWidgetFactory`, and factory selection logic; client usually stays unchanged |
+| Change `MobileButton`'s constructor | Usually only requires editing creation logic inside `MobileWidgetFactory` |
+| Add a `Checkbox` product type | Requires adding the `Checkbox` interface, `createCheckbox()` to the factory interface, and implementing it in all concrete factories |
+| Client needs a Mobile-specific feature | May require redesigning the contract, separating functionality, or accepting a specific dependency within a reasonable scope |
+| Want already-created widgets to switch themes when switching factories | The factory does not automatically update old instances; widgets must be recreated or a separate update mechanism designed |
 
-**Điểm đánh đổi:** Abstract Factory thường hỗ trợ **mở rộng theo họ sản phẩm** tốt hơn **mở rộng theo loại sản phẩm**. Khi thêm `createCheckbox()` vào interface, tất cả concrete factory đang triển khai interface đó phải cung cấp phương thức mới.
+**Trade-off:** Abstract Factory generally supports **extending by product family** better than **extending by product type**. When adding `createCheckbox()` to the interface, all concrete factories implementing that interface must supply the new method.
 
-Interface tạo ra một **ranh giới thay đổi hữu ích**, nhưng không biến mọi thay đổi thành miễn phí.
+Interfaces establish a **useful boundary of change**, but they do not make every change free.
 
-## 7. Khi nào tạo qua interface đem lại giá trị?
+## 7. When Does Creation Through Interfaces Deliver Value?
 
-Cách tiếp cận này đặc biệt phù hợp khi có các đặc điểm sau:
+This approach is particularly fitting when the following characteristics are present:
 
-- Cùng một logic cần hoạt động với **nhiều biến thể triển khai** theo môi trường, cấu hình hoặc nền tảng.
-- Có **nhiều loại đối tượng liên quan** và yêu cầu sử dụng các biến thể tương thích như một bộ.
-- Chi tiết khởi tạo phức tạp, thay đổi tương đối độc lập với hành vi mà client cần.
-- Cần cung cấp triển khai giả hoặc thay thế dependency trong kiểm thử.
-- Muốn một interface ổn định đóng vai trò ranh giới giữa logic nghiệp vụ và hệ thống bên ngoài.
+- The same logic must operate with **multiple implementation variants** based on environment, configuration, or platform.
+- There are **multiple related object types** and a requirement to use compatible variants as a suite.
+- Initialization details are complex and change relatively independently of the behavior the client needs.
+- There is a need to supply fake implementations or swap dependencies in tests.
+- You want a stable interface acting as a boundary between business logic and external systems.
 
-Ví dụ ứng dụng khác: một dịch vụ báo cáo có thể chọn bộ `ReportWriter` và `ReportReader` cùng dùng định dạng JSON hoặc XML; một ứng dụng đa nền tảng có thể chọn bộ nút bấm, hộp thoại và thanh điều hướng của Windows hoặc macOS. Quan trọng là nhu cầu **thay trọn một họ có cùng tập vai trò**.
+Other application examples: a reporting service might choose a pair of `ReportWriter` and `ReportReader` that both use JSON or XML format; a cross-platform app might choose the Windows or macOS suite of buttons, dialogs, and navigation bars. What matters is the need to **swap an entire family sharing the same set of roles**.
 
-Nếu chương trình nhỏ, chỉ có một lớp đơn giản và không cần biến thể, việc tạo interface cùng nhiều factory có thể làm tăng số lượng mã và khó đọc hơn. **Không có quy tắc rằng mọi câu lệnh `new` đều phải được thay bằng factory.**
+If a program is small, has only one simple class, and needs no variants, creating interfaces along with multiple factories can increase code volume and reduce readability. **There is no rule that every `new` statement must be replaced by a factory.**
 
-## 8. Những nhầm lẫn dễ gặp
+## 8. Common Confusions
 
-**Nhầm lẫn 1 — «Dùng interface nghĩa là không còn lớp cụ thể».** Sai. Runtime luôn cần instance của lớp triển khai. Interface chỉ giới hạn điều client cần biết và cách client tương tác.
+**Confusion 1 — "Using interfaces means there are no more concrete classes."** False. Runtime always needs instances of implementation classes. Interfaces only limit what the client needs to know and how the client interacts.
 
-**Nhầm lẫn 2 — «Có interface sản phẩm là đã dùng Abstract Factory».** Chưa đủ. Nếu client vẫn tự quyết định `new DesktopButton()`, nó vẫn phụ thuộc vào chi tiết khởi tạo. Cấu trúc Abstract Factory cần thêm hợp đồng tạo **các loại sản phẩm trong một họ** và những concrete factory triển khai hợp đồng đó.
+**Confusion 2 — "Having product interfaces means you are already using Abstract Factory."** Not enough. If the client still decides `new DesktopButton()` itself, it still depends on instantiation details. The Abstract Factory structure also requires a contract to create **the product types in a family** and concrete factories implementing that contract.
 
-**Nhầm lẫn 3 — «Interface bảo đảm các sản phẩm chắc chắn tương thích».** Không tự động. `Button` và `Dialog` chỉ mô tả hành vi. Factory cần được triển khai nhất quán; các quy tắc mạnh hơn về khả năng kết hợp đôi khi cần kiểm tra bổ sung.
+**Confusion 3 — "Interfaces guarantee the products are definitely compatible."** Not automatically. `Button` and `Dialog` only describe behavior. Factories must be implemented consistently; stronger rules on combinability sometimes require additional checks.
 
-**Nhầm lẫn 4 — «Mọi nơi trong ứng dụng đều tuyệt đối không được thấy class cụ thể».** Không cần thiết. Nơi lắp ghép ứng dụng phải biết chọn implementation nào hoặc phải ủy quyền việc này cho cấu hình/DI container. Trọng tâm là **giới hạn phạm vi phần mã phụ thuộc vào implementation**.
+**Confusion 4 — "Nowhere in the application may ever see concrete classes."** Unnecessary. The application assembly layer must know which implementation to choose or delegate that choice to configuration/a DI container. The focus is on **limiting the scope of code that depends on implementations**.
 
-**Nhầm lẫn 5 — «Interface giúp thay đổi implementation ngay trên object đang tồn tại».** Không. Đổi concrete factory chỉ ảnh hưởng các lần tạo sản phẩm tiếp theo, trừ khi ứng dụng chủ động thay thế các instance cũ hoặc xây dựng cơ chế cập nhật riêng.
+**Confusion 5 — "Interfaces allow changing the implementation on existing objects immediately."** No. Switching the concrete factory only affects subsequent product creations, unless the application actively replaces old instances or builds its own update mechanism.
 
-**Nhầm lẫn 6 — «Interface luôn tốt hơn abstract class».** Không phải trong mọi trường hợp. Interface phù hợp khi cần cam kết khả năng và nhiều implementation độc lập; abstract class có thể hữu ích khi các triển khai cần chia sẻ trạng thái hoặc hành vi. Java cho phép một factory contract dùng interface hoặc abstract class tùy yêu cầu cụ thể.
+**Confusion 6 — "An interface is always better than an abstract class."** Not in every case. Interfaces fit when capability contracts and multiple independent implementations are needed; abstract classes can be useful when implementations need to share state or behavior. Java allows a factory contract to use an interface or an abstract class depending on specific requirements.
 
-## 9. Tự kiểm tra mức hiểu
+## 9. Self-Check Questions
 
-**Câu hỏi 1:** Nếu `WidgetFactory.createButton()` trả về kiểu `Button`, liệu factory có thể tạo `new DesktopButton()` không?
+**Question 1:** If `WidgetFactory.createButton()` returns type `Button`, can the factory create `new DesktopButton()`?
 
-**Trả lời:** Có, vì `DesktopButton implements Button`. Kiểu công khai cho client là `Button`, còn kiểu đối tượng thực là `DesktopButton`.
+**Answer:** Yes, because `DesktopButton implements Button`. The public type exposed to the client is `Button`, while the actual object type is `DesktopButton`.
 
-**Câu hỏi 2:** Khi muốn chạy `CheckoutPage` trên Mobile, có bắt buộc sửa class `CheckoutPage` không?
+**Question 2:** When wanting to run `CheckoutPage` on Mobile, is it mandatory to edit the `CheckoutPage` class?
 
-**Trả lời:** Không, miễn là nó chỉ sử dụng hợp đồng `WidgetFactory`/`Button`/`Dialog`. Phần khởi tạo ứng dụng chỉ cần truyền `MobileWidgetFactory` thay cho `DesktopWidgetFactory`.
+**Answer:** No, as long as it only uses the `WidgetFactory`/`Button`/`Dialog` contracts. The application startup code only needs to pass `MobileWidgetFactory` instead of `DesktopWidgetFactory`.
 
-**Câu hỏi 3:** Vì sao không để `CheckoutPage` tự chọn `MobileWidgetFactory` bằng câu lệnh `if`?
+**Question 3:** Why not let `CheckoutPage` select `MobileWidgetFactory` itself using an `if` statement?
 
-**Trả lời:** Làm vậy vẫn có thể chạy nhưng sẽ đưa chi tiết lựa chọn implementation trở lại client. Nếu nhiều client cùng cần lựa chọn này, logic cấu hình dễ bị lặp và khó thay đổi. Truyền factory từ ngoài giúp giữ trách nhiệm lắp ghép tại một vị trí phù hợp.
+**Answer:** Doing so would still run, but it brings implementation selection details back into the client. If many clients need this choice, configuration logic easily gets duplicated and becomes hard to change. Passing the factory from outside keeps assembly responsibility in an appropriate place.
 
-**Câu hỏi 4:** Thêm phương thức `createCheckbox()` vào `WidgetFactory` có hoàn toàn không ảnh hưởng mã cũ không?
+**Question 4:** Is adding a `createCheckbox()` method to `WidgetFactory` completely free of impact on existing code?
 
-**Trả lời:** Không. Các concrete factory triển khai `WidgetFactory` sẽ phải bổ sung phương thức mới. Những client không dùng checkbox thường không cần sửa, nhưng hợp đồng tạo sản phẩm đã thay đổi.
+**Answer:** No. Concrete factories implementing `WidgetFactory` will have to add the new method. Clients that do not use checkboxes usually do not need edits, yet the product creation contract has changed.
 
-## 10. Ghi nhớ
+## 10. Remember
 
-Tạo đối tượng **qua interface trong Abstract Factory** có nghĩa là client **yêu cầu sản phẩm bằng các phương thức trừu tượng** và **sử dụng sản phẩm thông qua hợp đồng chung**. Concrete factory vẫn trực tiếp tạo các instance cụ thể, nhưng giữ quyết định khởi tạo đó khỏi mã client.
+Creating objects **through interfaces in Abstract Factory** means the client **requests products via abstract methods** and **uses products through shared contracts**. Concrete factories still directly instantiate concrete objects, but keep those instantiation decisions out of client code.
 
-Giá trị thực tế nằm ở ba mối quan hệ: **client phụ thuộc vào hợp đồng**, **concrete factory quyết định cách tạo**, và **một factory lựa chọn các sản phẩm thuộc cùng họ**. Cách tổ chức này cho phép thay đổi biến thể có kiểm soát, hạn chế lan truyền chi tiết triển khai và hỗ trợ kiểm thử, với chi phí là thêm tầng trừu tượng và phải cập nhật các factory khi mở rộng tập loại sản phẩm.
+The practical value lies in three relationships: **the client depends on contracts**, **the concrete factory decides how to create**, and **a single factory selects products belonging to the same family**. This organization allows controlled variant switching, limits the spread of implementation details, and supports testing—at the cost of adding an abstraction layer and needing to update factories when expanding the set of product types.

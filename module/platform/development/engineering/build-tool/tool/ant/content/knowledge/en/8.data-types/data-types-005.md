@@ -1,16 +1,16 @@
-# PropertySet và lựa chọn nhóm property
+# PropertySet and Selecting Groups of Properties
 
-Trong Apache Ant, `PropertySet` là datatype dùng để chọn một nhóm property đã tồn tại trong build. Thay vì truyền hoặc hiển thị từng property riêng lẻ, bạn có thể chọn theo tên, tiền tố, biểu thức chính quy hoặc nhóm property dựng sẵn, rồi dùng tập kết quả ở những task hỗ trợ `propertyset`.
+In Apache Ant, `PropertySet` is a data type used to select a group of existing properties in a build. Instead of passing or displaying each property individually, you can select by name, prefix, regular expression, or built-in property group, and then use the resulting set in tasks that support `propertyset`.
 
-PropertySet hữu ích khi một build file có nhiều cấu hình nhưng mỗi bước chỉ cần một phần trong số đó. Ví dụ, build cha có thể chuyển nhóm property `app.*` sang build con, hoặc task `<echoproperties>` chỉ in những property liên quan đến cấu hình build để hỗ trợ chẩn đoán.
+PropertySet is useful when a build file has many configurations, yet each step needs only a subset of them. For example, a parent build can pass the `app.*` property group to a child build, or the `<echoproperties>` task can print only properties related to build configuration to assist diagnostics.
 
-## 1. PropertySet là gì?
+## 1. What is PropertySet?
 
-Ant property lưu các giá trị cấu hình như tên ứng dụng, thư mục đầu ra, phiên bản, cờ build hoặc đường dẫn công cụ. Khi số lượng property tăng lên, việc chọn đúng các giá trị cần dùng trở nên quan trọng.
+Ant properties store configuration values such as application name, output directory, version, build flags, or tool paths. As the number of properties grows, selecting the right values to use becomes important.
 
-`<propertyset>` mô tả một tập hợp property được lựa chọn từ những property hiện có. Nó không phải task thực thi công việc và cũng không tự tạo ra property mới. PropertySet cung cấp một cách nhóm và lọc tên property để task nhận nó quyết định cách sử dụng tập hợp đó.
+`<propertyset>` describes a set of properties selected from existing properties. It is not a task that executes work, nor does it create new properties on its own. PropertySet provides a way to group and filter property names so the receiving task decides how to use that set.
 
-Ví dụ, giả sử build có các property:
+For example, suppose the build has the properties:
 
 ```xml
 <property name="app.name" value="inventory"/>
@@ -20,7 +20,7 @@ Ví dụ, giả sử build có các property:
 <property name="database.url" value="jdbc:example://localhost/app"/>
 ```
 
-Bạn có thể tạo một PropertySet chỉ chọn nhóm `app.*`:
+You can create a PropertySet that selects only the `app.*` group:
 
 ```xml
 <propertyset id="application.properties">
@@ -28,13 +28,13 @@ Bạn có thể tạo một PropertySet chỉ chọn nhóm `app.*`:
 </propertyset>
 ```
 
-Tập hợp `application.properties` chọn `app.name` và `app.version`. Các property `build.dir`, `build.profile` và `database.url` không thuộc tập hợp này.
+The `application.properties` set selects `app.name` and `app.version`. The properties `build.dir`, `build.profile`, and `database.url` do not belong to this set.
 
-## 2. Khai báo PropertySet và PropertyRef
+## 2. Declaring PropertySet and PropertyRef
 
-Một PropertySet được khai báo bằng phần tử `<propertyset>`. Các phần tử `<propertyref>` bên trong mô tả điều kiện chọn property.
+A PropertySet is declared using the `<propertyset>` element. The `<propertyref>` elements inside describe property-selection conditions.
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```xml
 <propertyset id="my.properties">
@@ -43,13 +43,13 @@ Cấu trúc cơ bản:
 </propertyset>
 ```
 
-Trong ví dụ, tập hợp chọn property có tên chính xác `app.version` và tất cả property có tên bắt đầu bằng `build.`.
+In this example, the set selects the property with the exact name `app.version` and all properties whose names start with `build.`.
 
-Các `<propertyref>` trong cùng PropertySet được kết hợp để tạo tập hợp kết quả. Một property khớp nhiều điều kiện vẫn là một property trong tập hợp, không tạo ra nhiều bản sao.
+`<propertyref>` elements within the same PropertySet are combined to form the resulting set. A property matching multiple conditions still remains a single property in the set and does not produce duplicates.
 
-### 2.1. Chọn một property bằng `name`
+### 2.1. Selecting a single property with `name`
 
-Thuộc tính `name` chọn một property có tên chính xác:
+The `name` attribute selects a property with an exact name:
 
 ```xml
 <propertyset id="release.version">
@@ -57,13 +57,13 @@ Thuộc tính `name` chọn một property có tên chính xác:
 </propertyset>
 ```
 
-Tập hợp trên chỉ chọn property `app.version` nếu property đó đã tồn tại. Nếu tên không tồn tại, không có property nào được chọn bởi điều kiện này.
+The set above selects only the `app.version` property if that property already exists. If the name does not exist, no property is selected by this condition.
 
-Chọn theo tên phù hợp khi task chỉ cần một vài property cụ thể và bạn muốn danh sách được kiểm soát rõ ràng.
+Selecting by name is appropriate when a task only needs a few specific properties and you want the list explicitly controlled.
 
-### 2.2. Chọn theo tiền tố bằng `prefix`
+### 2.2. Selecting by prefix with `prefix`
 
-Thuộc tính `prefix` chọn những property có tên bắt đầu bằng tiền tố được chỉ định:
+The `prefix` attribute selects properties whose names begin with the specified prefix:
 
 ```xml
 <propertyset id="database.properties">
@@ -71,13 +71,13 @@ Thuộc tính `prefix` chọn những property có tên bắt đầu bằng ti�
 </propertyset>
 ```
 
-Nếu build có `database.url`, `database.user` và `database.timeout`, cả ba property được chọn. Property `app.name` không khớp với tiền tố `database.`.
+If the build has `database.url`, `database.user`, and `database.timeout`, all three properties are selected. The `app.name` property does not match the `database.` prefix.
 
-Tiền tố nên có dấu chấm cuối khi tên property được tổ chức theo namespace dạng `database.url`, `database.user`. Việc dùng `database.` giúp tránh vô tình chọn những tên chỉ bắt đầu bằng chuỗi `database` nhưng thuộc một nhóm khác, chẳng hạn `databaseBackup.dir`.
+Prefixes should include a trailing dot when property names are organized in namespaces such as `database.url`, `database.user`. Using `database.` avoids accidentally selecting names that merely start with `database` yet belong to another group, such as `databaseBackup.dir`.
 
-### 2.3. Chọn theo biểu thức chính quy bằng `regex`
+### 2.3. Selecting by regular expression with `regex`
 
-Thuộc tính `regex` chọn tên property khớp với biểu thức chính quy:
+The `regex` attribute selects property names matching a regular expression:
 
 ```xml
 <propertyset id="version.properties">
@@ -85,24 +85,24 @@ Thuộc tính `regex` chọn tên property khớp với biểu thức chính quy
 </propertyset>
 ```
 
-Biểu thức trên chọn tên bắt đầu bằng `app.`, theo sau là bất kỳ chuỗi ký tự nào và kết thúc bằng `version`, chẳng hạn `app.version` hoặc `app.client.version`.
+The expression above selects names starting with `app.`, followed by any sequence of characters, and ending with `version`, such as `app.version` or `app.client.version`.
 
-`regex` phù hợp khi quy tắc chọn phức tạp hơn một tiền tố đơn giản. Biểu thức chính quy cần được viết đúng cú pháp mà Ant sử dụng cho việc so khớp tên property. Trong XML, dấu nháy của thuộc tính vẫn phải được giữ đúng; ký tự `\` trong ví dụ là một phần của biểu thức chính quy.
+`regex` is suitable when selection rules are more complex than a simple prefix. The regular expression must follow the syntax Ant uses for matching property names. In XML, attribute quotes must still be preserved properly; the `\` character in the example is part of the regular expression.
 
-Không nên dùng regex quá rộng nếu tập hợp sẽ được chuyển sang build con hoặc ghi ra log. Một biểu thức như `.*` có thể chọn gần như toàn bộ property và làm lộ những cấu hình không liên quan.
+Do not use overly broad regexes if the set will be passed to a child build or written to logs. An expression like `.*` could select almost every property and expose unrelated configurations.
 
-### 2.4. Chọn nhóm dựng sẵn bằng `builtin`
+### 2.4. Selecting built-in groups with `builtin`
 
-`propertyref` cũng hỗ trợ thuộc tính `builtin` để chọn một nhóm property dựng sẵn của Ant. Các nhóm thường dùng gồm:
+`propertyref` also supports the `builtin` attribute to select one of Ant's built-in property groups. Common groups include:
 
-| Giá trị `builtin` | Nhóm property được chọn |
+| `builtin` value | Property group selected |
 |---|---|
-| `all` | Tất cả property hiện có |
-| `system` | Các property hệ thống của Java |
-| `commandline` | Các property được truyền qua dòng lệnh |
-| `env` | Các property được nhập từ biến môi trường |
+| `all` | All existing properties |
+| `system` | Java system properties |
+| `commandline` | Properties passed via the command line |
+| `env` | Properties imported from environment variables |
 
-Ví dụ:
+Example:
 
 ```xml
 <propertyset id="system.properties">
@@ -110,13 +110,13 @@ Ví dụ:
 </propertyset>
 ```
 
-Nếu trước đó build đã nhập biến môi trường bằng:
+If the build previously imported environment variables using:
 
 ```xml
 <property environment="env"/>
 ```
 
-thì nhóm môi trường có thể được chọn bằng:
+then the environment group can be selected using:
 
 ```xml
 <propertyset id="environment.properties">
@@ -124,13 +124,13 @@ thì nhóm môi trường có thể được chọn bằng:
 </propertyset>
 ```
 
-Nhóm dựng sẵn giúp tránh phải viết nhiều điều kiện chọn. Tuy nhiên, `all`, `system` hoặc `env` có thể chứa nhiều giá trị không cần thiết. Hãy chọn phạm vi nhỏ nhất đáp ứng mục tiêu của task.
+Built-in groups avoid writing many selection conditions. However, `all`, `system`, or `env` may contain many unnecessary values. Choose the smallest scope that satisfies the task's goal.
 
-## 3. Kết hợp nhiều điều kiện lựa chọn
+## 3. Combining multiple selection conditions
 
-Một PropertySet có thể chứa nhiều `propertyref`. Điều này cho phép chọn một số property riêng lẻ và đồng thời chọn các nhóm theo tiền tố hoặc regex.
+A PropertySet can contain multiple `propertyref` elements. This allows selecting several individual properties while simultaneously selecting groups by prefix or regex.
 
-Ví dụ:
+Example:
 
 ```xml
 <propertyset id="build.configuration">
@@ -140,19 +140,19 @@ Ví dụ:
 </propertyset>
 ```
 
-Tập hợp trên bao gồm:
+The set above includes:
 
-- Property có tên chính xác `app.version`.
-- Mọi property có tên bắt đầu bằng `build.`.
-- Mọi property có tên bắt đầu bằng `feature.`.
+- The property with exact name `app.version`.
+- All properties whose names start with `build.`.
+- All properties whose names start with `feature.`.
 
-Các điều kiện được kết hợp theo phép hợp: một property được chọn nếu nó khớp với ít nhất một `propertyref`. Đây là cách tạo allowlist theo nhiều nhóm cấu hình.
+Conditions are combined by union: a property is selected if it matches at least one `propertyref`. This is a way to build an allowlist across multiple configuration groups.
 
-### 3.1. Phủ định bằng `negate`
+### 3.1. Negating with `negate`
 
-Thuộc tính `negate="true"` đảo ngược kết quả lựa chọn: PropertySet chứa các property không được chọn bởi những điều kiện đã khai báo.
+The `negate="true"` attribute inverts the selection result: the PropertySet contains the properties not selected by the declared conditions.
 
-Ví dụ:
+Example:
 
 ```xml
 <propertyset id="properties-except-debug" negate="true">
@@ -160,13 +160,13 @@ Ví dụ:
 </propertyset>
 ```
 
-Tập hợp này chọn các property không thuộc nhóm `debug.`. `negate` hữu ích khi cần loại trừ một nhóm khỏi tập hợp lớn.
+This set selects properties that do not belong to the `debug.` group. `negate` is useful when excluding one group from a larger set.
 
-Hãy cẩn thận khi dùng phủ định để chuyển property sang build con hoặc in log. Khi dự án thêm property mới, property đó có thể tự động lọt vào tập hợp phủ định dù chưa được xem xét. Với dữ liệu nhạy cảm hoặc giao tiếp giữa các build, một allowlist cụ thể thường an toàn và dễ kiểm soát hơn.
+Be careful when using negation to pass properties to child builds or print logs. When the project adds a new property, that property may automatically fall into the negated set even before being reviewed. For sensitive data or communication between builds, an explicit allowlist is usually safer and easier to control.
 
-### 3.2. Kết hợp các PropertySet lồng nhau
+### 3.2. Combining nested PropertySets
 
-PropertySet có thể tham chiếu hoặc lồng một tập hợp khác để tái sử dụng quy tắc lựa chọn:
+A PropertySet can reference or nest another set to reuse selection rules:
 
 ```xml
 <propertyset id="application.properties">
@@ -179,17 +179,17 @@ PropertySet có thể tham chiếu hoặc lồng một tập hợp khác để t
 </propertyset>
 ```
 
-`release.properties` kết hợp các property trong `application.properties` với những property có tiền tố `release.`. Khi quy tắc chọn của nhóm ứng dụng thay đổi, tập hợp tham chiếu có thể được tái sử dụng ở những vị trí khác.
+`release.properties` combines the properties in `application.properties` with those having the `release.` prefix. When the application group's selection rules change, the referenced set can be reused in other places.
 
-Thuộc tính `refid` tham chiếu một datatype đã được khai báo bằng `id`. Đảm bảo ID tồn tại và thuộc đúng loại trước khi tham chiếu. Không khai báo các tập hợp lồng tham chiếu vòng lẫn nhau vì cấu trúc như vậy không tạo được một lựa chọn hữu ích.
+The `refid` attribute references a data type previously declared with `id`. Ensure the ID exists and belongs to the right type before referencing it. Do not declare nested sets with circular references because such a structure cannot produce a useful selection.
 
-## 4. Sử dụng PropertySet với task Ant
+## 4. Using PropertySet with Ant tasks
 
-PropertySet chỉ có tác dụng tại những vị trí mà task hỗ trợ datatype này. Hai ví dụ phổ biến là `<echoproperties>` để hiển thị một nhóm property và task `<ant>` để truyền một nhóm property sang build con.
+PropertySet only takes effect in places where a task supports this data type. Two common examples are `<echoproperties>` to display a group of properties and the `<ant>` task to pass a group of properties to a child build.
 
-### 4.1. Hiển thị một nhóm property bằng `echoproperties`
+### 4.1. Displaying a group of properties with `echoproperties`
 
-Task `<echoproperties>` có thể nhận nested `<propertyset>`. Ví dụ:
+The `<echoproperties>` task can accept a nested `<propertyset>`. Example:
 
 ```xml
 <project name="propertyset-demo" default="show-app-properties">
@@ -212,21 +212,21 @@ Task `<echoproperties>` có thể nhận nested `<propertyset>`. Ví dụ:
 </project>
 ```
 
-Khi chạy:
+When run:
 
 ```bash
 ant show-app-properties
 ```
 
-Ant chỉ hiển thị những property thuộc nhóm `app.` thông qua PropertySet đã khai báo. Property `build.dir` và `build.profile` không được chọn bởi tập hợp này.
+Ant displays only the properties belonging to the `app.` group via the declared PropertySet. The `build.dir` and `build.profile` properties are not selected by this set.
 
-`echoproperties` hữu ích khi cần chẩn đoán cấu hình, nhưng đầu ra vẫn có thể chứa thông tin nội bộ. Tránh đưa password, token hoặc thông tin kết nối nhạy cảm vào nhóm được in.
+`echoproperties` is useful when diagnosing configuration, though output may still contain internal information. Avoid including passwords, tokens, or sensitive connection details in the printed group.
 
-### 4.2. Truyền property sang build con bằng task `ant`
+### 4.2. Passing properties to a child build with the `ant` task
 
-Khi một build file gọi build file khác bằng task `<ant>`, nested `<propertyset>` cho phép chọn property được chuyển sang project con.
+When one build file invokes another using the `<ant>` task, a nested `<propertyset>` allows choosing which properties are transferred to the child project.
 
-Ví dụ build cha:
+Parent build example:
 
 ```xml
 <project name="parent-build" default="run-child" basedir=".">
@@ -250,7 +250,7 @@ Ví dụ build cha:
 </project>
 ```
 
-Build con `child-build.xml`:
+Child build `child-build.xml`:
 
 ```xml
 <project name="child-build" default="show-config">
@@ -261,21 +261,21 @@ Build con `child-build.xml`:
 </project>
 ```
 
-Build cha chọn `app.name` và `app.version` rồi chuyển chúng cho build con. `build.dir` và `internal.debug` không được chọn bởi PropertySet. Thuộc tính `inheritAll="false"` hạn chế việc tự động kế thừa toàn bộ property thông thường của project cha; các property được truyền tường minh bằng nested `propertyset` vẫn được cung cấp cho project con. Các user property có quy tắc kế thừa riêng của task Ant.
+The parent build selects `app.name` and `app.version` and passes them to the child build. `build.dir` and `internal.debug` are not selected by the PropertySet. The `inheritAll="false"` attribute restricts automatic inheritance of all regular properties from the parent project; properties explicitly passed via nested `propertyset` are still provided to the child project. User properties follow the Ant task's own inheritance rules.
 
-Ví dụ này thể hiện lợi ích của PropertySet: build con nhận đúng nhóm cấu hình cần thiết mà không phải phụ thuộc vào mọi property nội bộ của build cha.
+This example demonstrates the benefit of PropertySet: the child build receives the exact group of configuration it needs without depending on every internal property of the parent build.
 
-### 4.3. Không phải task nào cũng nhận PropertySet
+### 4.3. Not every task accepts PropertySet
 
-PropertySet là datatype, không phải cú pháp có thể đặt tùy ý vào mọi phần tử Ant. Task phải công bố hỗ trợ nested `propertyset` thì cấu trúc đó mới hợp lệ.
+PropertySet is a data type, not syntax that can be placed arbitrarily inside any Ant element. A task must advertise support for nested `propertyset` for that structure to be valid.
 
-Ví dụ, task `<exec>` thường nhận các phần tử `<env>` để đặt biến cho tiến trình con; không thể giả định rằng có thể đặt một `<propertyset>` trực tiếp vào `<exec>`. Hãy đọc tài liệu của task cụ thể trước khi thêm nested element.
+For example, the `<exec>` task typically accepts `<env>` elements to set variables for the child process; you cannot assume a `<propertyset>` can be placed directly inside `<exec>`. Read the specific task's documentation before adding nested elements.
 
-## 5. Thay đổi tên property bằng mapper
+## 5. Renaming properties with a mapper
 
-Trong một số tình huống, build con cần cùng giá trị nhưng dùng namespace tên khác. PropertySet hỗ trợ nested mapper để ánh xạ tên property được chọn.
+In some scenarios, a child build needs the same values under a different naming namespace. PropertySet supports a nested mapper to map selected property names.
 
-Ví dụ, đổi tiền tố `legacy.` thành `app.`:
+For example, changing the `legacy.` prefix to `app.`:
 
 ```xml
 <propertyset id="mapped.application.properties">
@@ -284,15 +284,15 @@ Ví dụ, đổi tiền tố `legacy.` thành `app.`:
 </propertyset>
 ```
 
-Nếu có property `legacy.name=inventory`, mapper tạo tên đích `app.name` cho property được ánh xạ. Giá trị được giữ nguyên, còn tên property được chuyển theo quy tắc mapper.
+If there is a property `legacy.name=inventory`, the mapper produces the target name `app.name` for the mapped property. The value is preserved, while the property name is transformed according to the mapper rule.
 
-Mapper hữu ích khi tích hợp build file cũ với một quy ước tên mới hoặc khi build con mong đợi namespace khác. Cần chọn mapper phù hợp với mẫu tên thực tế và tránh để nhiều property ánh xạ thành cùng một tên đích ngoài ý muốn.
+Mappers are useful when integrating legacy build files with a new naming convention or when a child build expects a different namespace. Choose a mapper suited to the actual naming pattern and avoid unintentionally mapping multiple properties to the same target name.
 
-## 6. Thời điểm đánh giá PropertySet
+## 6. Evaluation timing of PropertySet
 
-PropertySet có thuộc tính `dynamic` để điều khiển thời điểm đánh giá tập hợp. Mặc định `dynamic="true"`, nghĩa là các điều kiện lựa chọn được đánh giá khi tập hợp được sử dụng. Nếu đặt `dynamic="false"`, tập hợp được đánh giá khi nó được tạo.
+PropertySet has a `dynamic` attribute to control when the set is evaluated. By default `dynamic="true"`, meaning selection conditions are evaluated when the set is used. If `dynamic="false"` is set, the set is evaluated when it is created.
 
-Ví dụ:
+Example:
 
 ```xml
 <propertyset id="dynamic.properties" dynamic="true">
@@ -300,64 +300,64 @@ Ví dụ:
 </propertyset>
 
 <propertyset id="snapshot.properties" dynamic="false">
-    <propertyref prefix="app."/>
+    <propertyset prefix="app."/>
 </propertyset>
 ```
 
-Với tập hợp động, những property phù hợp được thêm sau thời điểm khai báo vẫn có thể được chọn khi tập hợp được dùng. Với tập hợp không động, kết quả lựa chọn được cố định tại thời điểm tạo tập hợp.
+With a dynamic set, matching properties added after the declaration time can still be selected when the set is used. With a non-dynamic set, the selection result is fixed at the time the set is created.
 
-Hãy chọn theo cách property được thiết lập trong build:
+Choose according to how properties are established in the build:
 
-- Dùng mặc định `dynamic="true"` khi property có thể được khai báo sau PropertySet nhưng trước lúc task sử dụng nó.
-- Dùng `dynamic="false"` khi muốn cố định nhóm tên được chọn ngay tại thời điểm khai báo.
+- Use the default `dynamic="true"` when properties may be declared after the PropertySet yet before the task uses it.
+- Use `dynamic="false"` when you want to freeze the selected group of names right at declaration time.
 
-`dynamic` điều khiển thời điểm đánh giá lựa chọn; nó không làm cho Ant property trở thành mutable và cũng không cho phép ghi đè giá trị của property đã thiết lập.
+`dynamic` controls when selection is evaluated; it does not make Ant properties mutable, nor does it allow overwriting values of already-set properties.
 
-## 7. Phân biệt PropertySet với các cơ chế property khác
+## 7. Distinguishing PropertySet from other property mechanisms
 
-Ant có nhiều cơ chế liên quan đến property, nhưng mỗi cơ chế giải quyết một việc khác nhau:
+Ant has several mechanisms related to properties, yet each solves a different task:
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| `<property>` | Khai báo hoặc nạp giá trị property | `<property name="app.version" value="2.4.0"/>` |
-| `<property environment="env"/>` | Nhập biến môi trường thành property có prefix | `${env.JAVA_HOME}` |
-| `<propertyset>` | Chọn một nhóm property đã tồn tại | `<propertyref prefix="app."/>` |
-| `<propertyfile>` | Đọc/ghi dữ liệu dạng properties trong tệp theo chức năng của task | Cập nhật file cấu hình phiên bản |
-| `<filterset>` | Khai báo các bộ lọc token khi sao chép hoặc xử lý tệp bằng task hỗ trợ | Thay `@VERSION@` trong tài nguyên |
+| `<property>` | Declares or loads property values | `<property name="app.version" value="2.4.0"/>` |
+| `<property environment="env"/>` | Imports environment variables as properties with a prefix | `${env.JAVA_HOME}` |
+| `<propertyset>` | Selects a group of existing properties | `<propertyref prefix="app."/>` |
+| `<propertyfile>` | Reads/writes properties-formatted data in a file according to task functionality | Updating a version configuration file |
+| `<filterset>` | Declares token filters when copying or processing files with supporting tasks | Replacing `@VERSION@` in resources |
 
-PropertySet không thay thế `<property>`: nó không phải cơ chế khai báo giá trị. Nó cũng không giống `filterset`, vì filterset thay thế token trong nội dung tệp còn PropertySet chọn các property để truyền hoặc sử dụng.
+PropertySet does not replace `<property>`: it is not a value-declaration mechanism. Nor is it the same as `filterset`, because filterset replaces tokens in file contents while PropertySet selects properties to pass or use.
 
-## 8. Lựa chọn PropertySet an toàn và dễ bảo trì
+## 8. Selecting PropertySets safely and maintainably
 
-Khi chọn property, hãy bắt đầu từ nhu cầu của task nhận tập hợp:
+When selecting properties, start from the needs of the receiving task:
 
-- Nếu task chỉ cần vài giá trị đã biết, dùng `name` để chọn tường minh.
-- Nếu các property được tổ chức theo namespace, dùng `prefix`.
-- Nếu quy tắc tên có cấu trúc phức tạp, dùng `regex` và giữ biểu thức dễ đọc.
-- Nếu thật sự cần một nhóm dựng sẵn, cân nhắc `builtin` và kiểm tra phạm vi property được chọn.
-- Nếu cần loại trừ, dùng `negate` với hiểu biết rõ về các property có thể được thêm trong tương lai.
-- Nếu cần chuyển tên sang namespace khác, dùng mapper và kiểm tra ánh xạ đích.
+- If the task only needs a few known values, use `name` for explicit selection.
+- If properties are organized by namespace, use `prefix`.
+- If naming rules have complex structure, use `regex` and keep the expression readable.
+- If a built-in group is genuinely needed, consider `builtin` and inspect the scope of selected properties.
+- If exclusion is needed, use `negate` with clear awareness of properties that may be added in the future.
+- If renaming to another namespace is needed, use a mapper and verify target names.
 
-Với cấu hình nhạy cảm, nên chọn allowlist bằng các tên hoặc prefix cụ thể. Đừng chuyển tất cả property chỉ vì build con hiện tại chưa dùng hết; property mới được thêm vào build cha trong tương lai có thể vô tình bị chuyển theo.
+For sensitive configuration, prefer an allowlist with specific names or prefixes. Do not pass all properties merely because the child build does not currently use them all; new properties added to the parent build in the future could be inadvertently passed along.
 
-Nếu PropertySet được dùng để ghi log, chỉ chọn những property được phép hiển thị. Một nhóm có tiền tố `database.` hoặc `deploy.` có thể chứa thông tin xác thực tùy cách dự án đặt tên; tên prefix không đảm bảo giá trị bên trong không nhạy cảm.
+If PropertySet is used for logging, select only properties allowed to be displayed. A group prefixed with `database.` or `deploy.` might contain credentials depending on project naming conventions; a prefix name does not guarantee the values inside are non-sensitive.
 
-## 9. Lỗi thường gặp
+## 9. Common errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| PropertySet không chọn property mong muốn | Tên, prefix hoặc regex không khớp tên property thực tế | Kiểm tra chính xác tên property và quy tắc so khớp |
-| Tập hợp rỗng | Property chưa được khai báo hoặc chưa được nạp khi tập hợp được đánh giá | Kiểm tra thứ tự khai báo và thuộc tính `dynamic` |
-| Không nhận diện `refid` | ID chưa được khai báo hoặc tham chiếu sai tên | Khai báo PropertySet có `id` trước khi dùng và kiểm tra chính tả |
-| Nested `propertyset` không được hỗ trợ | Task nhận nó không hỗ trợ datatype này hoặc đặt sai vị trí | Kiểm tra tài liệu task và chỉ đặt nested element tại vị trí được hỗ trợ |
-| Regex chọn quá nhiều property | Mẫu biểu thức quá rộng | Giới hạn biểu thức theo namespace và hậu tố cần chọn |
-| Build con nhận nhiều property ngoài dự kiến | Dùng `builtin="all"`, `negate` hoặc prefix quá rộng | Chuyển sang allowlist, xem lại `inheritAll` và phạm vi truyền property |
-| Giá trị property không thay đổi dù khai báo lại | Ant property dùng quy tắc first definition wins | Kiểm tra nguồn và thứ tự thiết lập property; không xem PropertySet là cơ chế ghi đè |
-| Log vô tình chứa thông tin bí mật | PropertySet chọn cả property nhạy cảm và được đưa vào `echoproperties` | Thu hẹp tập hợp, loại bỏ secret và không in toàn bộ môi trường |
+| PropertySet does not select the desired property | Name, prefix, or regex does not match the actual property name | Verify exact property names and matching rules |
+| Empty set | Properties have not been declared or loaded when the set is evaluated | Check declaration order and the `dynamic` attribute |
+| `refid` not recognized | ID has not been declared or misspelled reference name | Declare the PropertySet with `id` before using it and check spelling |
+| Nested `propertyset` not supported | Receiving task does not support this data type or it is placed in the wrong location | Check task documentation and place nested elements only where supported |
+| Regex selects too many properties | Expression pattern is too broad | Restrict the expression by namespace and required suffix |
+| Child build receives unexpected properties | Using `builtin="all"`, `negate`, or an overly broad prefix | Switch to an allowlist, review `inheritAll` and property-passing scope |
+| Property value does not change despite redeclaration | Ant properties follow the first-definition-wins rule | Check property sources and setup order; do not treat PropertySet as an override mechanism |
+| Log accidentally contains secret information | PropertySet selected sensitive properties and was passed to `echoproperties` | Narrow the set, exclude secrets, and do not print the entire environment |
 
-## 10. Ví dụ tổng hợp: chuyển cấu hình có chọn lọc sang build con
+## 10. Combined example: selectively passing configuration to a child build
 
-Ví dụ sau minh họa cách tổ chức property theo namespace, chọn nhóm cần thiết và truyền chúng sang build con:
+The following example illustrates organizing properties by namespace, selecting the needed group, and passing them to a child build:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -384,7 +384,7 @@ Ví dụ sau minh họa cách tổ chức property theo namespace, chọn nhóm 
 </project>
 ```
 
-Build con:
+Child build:
 
 ```xml
 <project name="child" default="show-config">
@@ -396,27 +396,27 @@ Build con:
 </project>
 ```
 
-PropertySet `application.config` chọn hai property thuộc `app.` và property `build.profile`. Nó không chọn `build.output` hoặc `internal.debug`. Task `<ant>` chuyển đúng tập hợp đã chọn sang build con. Build con có thể sử dụng các property được chuyển mà không cần biết build cha đã khai báo những property nội bộ nào khác.
+The `application.config` PropertySet selects two properties under `app.` and the `build.profile` property. It does not select `build.output` or `internal.debug`. The `<ant>` task passes the exact selected set to the child build. The child build can use the transferred properties without needing to know what other internal properties the parent build declared.
 
-Để thử nghiệm, đặt hai file build cạnh nhau trong một thư mục, sau đó chạy:
+To test, place both build files side by side in a directory, then run:
 
 ```bash
 ant invoke-child
 ```
 
-Ant chạy target `invoke-child`, gọi build con và in ba giá trị cấu hình. Nếu đổi tên property ở build cha hoặc build con, hãy cập nhật quy tắc chọn và các tham chiếu tương ứng.
+Ant runs the `invoke-child` target, invokes the child build, and prints the three configuration values. If you rename properties in the parent or child build, update the selection rules and corresponding references.
 
-## 11. Checklist sử dụng PropertySet
+## 11. Checklist for using PropertySet
 
-- [ ] Các property cần chọn đã được khai báo hoặc nạp trước khi PropertySet được sử dụng.
-- [ ] Đã chọn đúng phương thức `name`, `prefix`, `regex` hoặc `builtin`.
-- [ ] Các điều kiện chọn trong cùng tập hợp phản ánh đúng nhóm property cần dùng.
-- [ ] Đã cân nhắc `negate` và phạm vi property mới có thể xuất hiện trong tương lai.
-- [ ] Các PropertySet lồng và `refid` tham chiếu đúng ID.
-- [ ] Chỉ dùng nested PropertySet trong task có hỗ trợ datatype này.
-- [ ] Đã cấu hình `dynamic` phù hợp với thời điểm property được thiết lập.
-- [ ] Nếu dùng mapper, đã kiểm tra tên đích và tránh trùng lặp ngoài ý muốn.
-- [ ] Khi gọi build con, đã xác định rõ property nào cần truyền và cách kế thừa property.
-- [ ] Không đưa secret hoặc cấu hình nhạy cảm vào log hay tập hợp truyền không cần thiết.
+- [ ] Required properties are declared or loaded before PropertySet is used.
+- [ ] The appropriate method (`name`, `prefix`, `regex`, or `builtin`) has been chosen.
+- [ ] Selection conditions within the same set accurately reflect the required property group.
+- [ ] `negate` and future properties that may be introduced have been considered.
+- [ ] Nested PropertySets and `refid` reference valid IDs.
+- [ ] Nested PropertySet is used only in tasks that support this data type.
+- [ ] `dynamic` is configured appropriately for when properties are established.
+- [ ] If using a mapper, target names have been checked to avoid unintended collisions.
+- [ ] When invoking a child build, which properties to pass and property inheritance behavior are clearly defined.
+- [ ] Secrets or sensitive configurations are not printed to logs or transferred unnecessarily.
 
-PropertySet giúp build file Ant quản lý các nhóm cấu hình có chủ đích. Khi tổ chức property theo namespace, chọn bằng `propertyref` và sử dụng tập hợp ở task phù hợp, bạn có thể giảm việc truyền cấu hình dư thừa, tái sử dụng quy tắc lựa chọn và giữ ranh giới rõ ràng giữa các build.
+PropertySet helps Ant build files manage configuration groups intentionally. By organizing properties by namespace, selecting them with `propertyref`, and using the set in appropriate tasks, you can reduce redundant configuration passing, reuse selection rules, and maintain clear boundaries between builds.

@@ -1,32 +1,32 @@
-# Phân biệt build tool, trình biên dịch, trình quản lý dependency và CI server
+# Distinguishing Build Tools, Compilers, Dependency Managers, and CI Servers
 
-Khi phát triển Java, ta thường thấy các lệnh như `javac`, `./gradlew build` và một workflow GitHub Actions cùng xuất hiện trong một dự án. Chúng liên quan với nhau nhưng giải quyết **bốn trách nhiệm khác nhau**. Phân biệt đúng giúp chọn công cụ, thiết kế quy trình build và khoanh vùng lỗi nhanh hơn.
+When developing in Java, we often see commands like `javac`, `./gradlew build`, and a GitHub Actions workflow appearing together in a single project. They are related, yet they address **four distinct responsibilities**. Distinguishing them properly helps you choose tools, design build pipelines, and isolate errors faster.
 
-Sau bài này, bạn có thể giải thích ai biên dịch mã nguồn, ai tải thư viện, ai điều phối các bước tạo sản phẩm và ai tự động chạy những bước đó khi mã nguồn thay đổi; đồng thời chỉ ra vai trò cụ thể của **Gradle** trong một dự án Java.
+After this lesson, you will be able to explain who compiles source code, who downloads libraries, who orchestrates the steps to produce artifacts, and who automatically runs those steps when code changes; and pinpoint the specific role of **Gradle** in a Java project.
 
-## 1. Bốn vai trò trong một bảng
+## 1. Four Roles in One Table
 
-| Vai trò | Câu hỏi mà nó trả lời | Ví dụ | Kết quả hoặc trách nhiệm chính |
+| Role | Question It Answers | Example | Primary Output or Responsibility |
 | --- | --- | --- | --- |
-| **Trình biên dịch (compiler)** | “Mã nguồn biến thành thứ có thể thực thi như thế nào?” | `javac` của JDK | Kiểm tra cú pháp, kiểu và biên dịch `.java` thành bytecode `.class`. |
-| **Trình quản lý dependency** | “Dự án dùng thư viện nào, phiên bản nào và lấy chúng ở đâu?” | Cơ chế dependency management của Gradle; Maven cũng có cơ chế này | Giải quyết dependency trực tiếp/bắc cầu, chọn phiên bản, tải và đưa thư viện vào các classpath thích hợp. |
-| **Build tool** | “Các việc để kiểm tra và tạo sản phẩm được tổ chức, chạy theo thứ tự nào?” | **Gradle**, Maven, Ant | Điều phối task như biên dịch, xử lý tài nguyên, chạy test, đóng gói JAR/WAR và xuất bản artifact khi được cấu hình. |
-| **CI server / nền tảng CI** | “Khi có push/pull request, ai cấp môi trường và tự chạy các bước kiểm tra?” | Jenkins, GitHub Actions, GitLab CI | Nhận sự kiện, cấp runner/agent, chạy workflow và thu kết quả/log; gọi build tool hoặc script để thực hiện công việc. |
+| **Compiler** | "How does source code turn into executable form?" | JDK's `javac` | Checks syntax and types, and compiles `.java` into `.class` bytecode. |
+| **Dependency manager** | "Which libraries and versions does the project use, and where do they come from?" | Gradle's dependency management mechanism; Maven also has this mechanism | Resolves direct/transitive dependencies, selects versions, downloads artifacts, and places libraries onto appropriate classpaths. |
+| **Build tool** | "In what order are tasks organized and run to verify and produce artifacts?" | **Gradle**, Maven, Ant | Orchestrates tasks such as compilation, resource processing, running tests, packaging JAR/WAR files, and publishing artifacts when configured. |
+| **CI server / CI platform** | "On a push/pull request, who provisions the environment and automatically runs checks?" | Jenkins, GitHub Actions, GitLab CI | Receives events, provisions runners/agents, runs workflows, and collects results/logs; invokes the build tool or scripts to perform work. |
 
-**Điểm then chốt:** đây là **vai trò**, không nhất thiết là bốn phần mềm độc lập. Gradle vừa là build tool, vừa cung cấp cơ chế quản lý dependency. Ngược lại, `javac` chủ yếu là compiler; GitHub Actions chủ yếu là nền tảng tự động hóa CI. Maven cũng kết hợp chức năng build và dependency management.
+**Key point:** these are **roles**, not necessarily four separate pieces of software. Gradle acts as both a build tool and a dependency management mechanism. By contrast, `javac` is primarily a compiler; GitHub Actions is primarily a CI automation platform. Maven likewise combines build and dependency management functions.
 
-Hãy nhớ bốn câu ngắn:
+Remember these four short sentences:
 
-- **Compiler** dịch mã nguồn.
-- **Dependency manager** cung cấp và kết nối thư viện.
-- **Build tool** điều phối quy trình tạo sản phẩm.
-- **CI** chạy quy trình ấy tự động, có ghi nhận kết quả.
+- **Compiler** translates source code.
+- **Dependency manager** provides and wires libraries.
+- **Build tool** orchestrates the artifact-creation pipeline.
+- **CI** runs that pipeline automatically and records results.
 
-## 2. Trình biên dịch Java: `javac` làm gì?
+## 2. The Java Compiler: What Does `javac` Do?
 
-Với Java truyền thống, trình biên dịch `javac` nhận file `.java` cùng các thư viện trên **compile classpath** và tạo file `.class` chứa bytecode. JVM thực thi bytecode khi chạy ứng dụng; trong quá trình chạy, JVM có thể dùng thêm các cơ chế như diễn dịch hoặc JIT, nhưng đó không phải nhiệm vụ của `javac`.
+In traditional Java, the `javac` compiler takes `.java` files along with libraries on the **compile classpath** and produces `.class` files containing bytecode. The JVM executes bytecode when running the application; during execution, the JVM may use mechanisms like interpretation or JIT compilation, which are not `javac`'s job.
 
-Ví dụ một lớp độc lập, không dùng thư viện ngoài:
+Example of a standalone class with no external libraries:
 
 ```java
 // src/main/java/demo/App.java
@@ -43,7 +43,7 @@ public class App {
 }
 ```
 
-Trên Linux/macOS, tại thư mục gốc dự án:
+On Linux/macOS, from the project root directory:
 
 ```bash
 mkdir -p out
@@ -51,23 +51,23 @@ javac -d out src/main/java/demo/App.java
 java -cp out demo.App
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Hello, Gradle!
 ```
 
-`javac -d out` ghi `out/demo/App.class`; `java -cp out demo.App` khởi động chương trình. Trên Windows có thể tạo thư mục bằng `mkdir out`, rồi dùng hai lệnh `javac` và `java` tương tự.
+`javac -d out` writes `out/demo/App.class`; `java -cp out demo.App` launches the program. On Windows, you can create the directory with `mkdir out`, then run the same `javac` and `java` commands.
 
-`javac` **không tự đọc** cấu hình `build.gradle`, không tự truy cập Maven Central để tìm thư viện và không tự tạo một pipeline kiểm thử/phát hành. Nếu file Java import một thư viện ngoài, bạn phải đưa JAR phù hợp vào `-classpath`/`-cp` hoặc để build tool thiết lập classpath. Một lỗi `package ... does not exist` có thể là do thiếu classpath, không có nghĩa cú pháp Java sai.
+`javac` **does not read** `build.gradle` configuration, does not query Maven Central to locate libraries, and does not create a testing or release pipeline. If a Java file imports an external library, you must pass the appropriate JARs via `-classpath`/`-cp` or let a build tool set up the classpath. An error like `package ... does not exist` may indicate a missing classpath rather than invalid Java syntax.
 
-> **JDK, compiler và JVM khác nhau:** JDK là bộ công cụ phát triển có `javac`, `java` và các tiện ích khác; `javac` là compiler; JVM là môi trường thực thi bytecode. Cài JDK không đồng nghĩa đã có một build workflow hoặc CI server.
+> **JDK, compiler, and JVM are distinct:** the JDK is the development kit containing `javac`, `java`, and other utilities; `javac` is the compiler; the JVM is the runtime environment executing bytecode. Installing the JDK does not mean you have a build workflow or CI server.
 
-## 3. Trình quản lý dependency: tìm đúng thư viện và tạo classpath
+## 3. Dependency Manager: Finding the Right Libraries and Building Classpaths
 
-Dự án thực tế thường phụ thuộc vào thư viện như JUnit để kiểm thử hoặc thư viện JSON để xử lý dữ liệu. Ta cần mô tả **tọa độ dependency**, **repository**, **phạm vi sử dụng** và đôi khi chính sách phiên bản.
+Real-world projects typically depend on libraries such as JUnit for testing or JSON libraries for data processing. We need to describe **dependency coordinates**, **repositories**, **usage scopes**, and sometimes version policies.
 
-Ví dụ cấu hình Gradle DSL Groovy:
+Example Gradle Groovy DSL configuration:
 
 ```groovy
 repositories {
@@ -79,67 +79,67 @@ dependencies {
 }
 ```
 
-Dòng `testImplementation` khai báo dependency trực tiếp JUnit Jupiter chỉ dành cho phần test. Tọa độ `org.junit.jupiter:junit-jupiter:5.10.2` gồm `group:artifact:version`. `mavenCentral()` khai báo kho để Gradle tra cứu artifact và metadata; **Maven Central là repository, không phải compiler hay CI server**.
+The `testImplementation` line declares a direct dependency on JUnit Jupiter solely for tests. The coordinates `org.junit.jupiter:junit-jupiter:5.10.2` consist of `group:artifact:version`. `mavenCentral()` declares the repository where Gradle looks up artifacts and metadata; **Maven Central is a repository, not a compiler or CI server**.
 
-Khi một task cần dependency, Gradle sẽ giải quyết đồ thị phụ thuộc, bao gồm **dependency bắc cầu (transitive)** mà thư viện yêu cầu, áp dụng các quy tắc chọn phiên bản xung đột, lấy artifact từ kho hoặc cache và lập classpath cho task. Khai báo dependency không có nghĩa mọi file JAR đều phải được tải ngay lúc Gradle đọc `build.gradle`; quá trình resolution thường xảy ra khi một cấu hình được tiêu thụ.
+When a task needs dependencies, Gradle resolves the dependency graph—including **transitive dependencies** required by those libraries—applies conflict resolution rules to select versions, fetches artifacts from repositories or caches, and builds the classpath for the task. Declaring a dependency does not mean every JAR must be downloaded immediately when Gradle reads `build.gradle`; resolution usually occurs when a configuration is consumed.
 
-Các cấu hình thường gặp với Gradle Java plugin:
+Common configurations in the Gradle Java plugin:
 
-| Cấu hình | Khi nào dùng |
+| Configuration | When to Use |
 | --- | --- |
-| `implementation` | Thư viện cần trong mã ứng dụng; thường có mặt ở compile/runtime classpath tương ứng. |
-| `compileOnly` | Chỉ cần để biên dịch, không được tự động thêm vào runtime classpath của ứng dụng. |
-| `runtimeOnly` | Cần lúc chạy nhưng không cần khi biên dịch. |
-| `testImplementation` | Thư viện mà mã kiểm thử cần để biên dịch/chạy, như JUnit. |
-| `testRuntimeOnly` | Chỉ cần ở runtime của test. |
-| `api` | Công khai dependency trên API của thư viện; dùng với plugin `java-library`, không mặc định có từ plugin `java` đơn thuần. |
+| `implementation` | Libraries needed in application code; typically present on the corresponding compile/runtime classpaths. |
+| `compileOnly` | Needed only to compile, not automatically added to the application's runtime classpath. |
+| `runtimeOnly` | Needed at runtime but not at compile time. |
+| `testImplementation` | Libraries that test code needs to compile/run, such as JUnit. |
+| `testRuntimeOnly` | Needed only at test runtime. |
+| `api` | Exposes a dependency in a library's public API; provided by the `java-library` plugin, not available by default from the plain `java` plugin. |
 
-Các cấu hình này phản ánh **mục đích dùng**; chúng không phải tên các giai đoạn trong CI. Gradle cũng quản lý plugin bằng cơ chế riêng; dependency dành cho mã ứng dụng và plugin dành cho logic build là hai khái niệm cần phân biệt.
+These configurations reflect **usage intent**; they are not stage names in CI. Gradle also manages plugins through its own mechanism; dependencies for application code and plugins for build logic are two concepts to keep separate.
 
-Ví dụ hai lệnh hữu ích để điều tra dependency:
+Two useful commands for inspecting dependencies:
 
 ```bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --dependency junit-jupiter --configuration testRuntimeClasspath
 ```
 
-Lệnh thứ nhất trình bày cây dependency của cấu hình; lệnh thứ hai giải thích vì sao một module/phiên bản được chọn. Classpath và phiên bản thực tế phụ thuộc cấu hình của dự án. Đối với build cần tái lập ổn định, có thể cân nhắc version locking, dependency verification và quy định về phiên bản; chúng thuộc chính sách dependency/build, không phải trách nhiệm tự nhiên của `javac`.
+The first command displays the dependency tree of the configuration; the second explains why a given module/version was selected. Actual classpaths and versions depend on the project's configuration. For builds requiring stable reproducibility, consider version locking, dependency verification, and version policies; these belong to dependency/build policy, not `javac`'s built-in responsibilities.
 
-## 4. Build tool: Gradle điều phối công việc như thế nào?
+## 4. Build Tool: How Does Gradle Orchestrate Work?
 
-Gradle đọc mô hình dự án và cấu hình build, xây dựng **đồ thị task** với các dependency giữa task, sau đó chỉ thực thi những task cần thiết cho yêu cầu. Java plugin cung cấp các task và vòng đời quy ước, ví dụ:
+Gradle reads the project model and build configuration, builds a **task graph** with inter-task dependencies, and then executes only the tasks needed for the request. The Java plugin provides standard tasks and lifecycle conventions, such as:
 
-- `compileJava`: biên dịch nguồn ứng dụng, sử dụng Java compiler và compile classpath.
-- `processResources` và `classes`: chuẩn bị tài nguyên, các lớp ứng dụng.
-- `compileTestJava`, `test`: biên dịch và chạy kiểm thử.
-- `jar`: đóng gói class/resource thành JAR.
-- `assemble`: tạo các artifact được cấu hình.
-- `check`: chạy các bước xác minh, thường bao gồm `test`.
-- `build`: task vòng đời phụ thuộc vào `assemble` và `check`.
+- `compileJava`: compiles application sources using the Java compiler and compile classpath.
+- `processResources` and `classes`: prepares resources and application classes.
+- `compileTestJava`, `test`: compiles and runs tests.
+- `jar`: packages classes/resources into a JAR.
+- `assemble`: builds configured artifacts.
+- `check`: runs verification steps, usually including `test`.
+- `build`: lifecycle task depending on `assemble` and `check`.
 
-Như vậy `./gradlew build` không phải một compiler mới. Nó yêu cầu **Gradle** lập kế hoạch và thực hiện chuỗi task; trong task biên dịch Java, Gradle dùng công cụ của JDK; trong task cần thư viện, Gradle sử dụng cơ chế dependency resolution. Với plugin khác, Gradle có thể điều phối Kotlin, tài nguyên frontend, code generation, container hoặc các loại đóng gói khác.
+Thus `./gradlew build` is not a new compiler. It asks **Gradle** to plan and execute a chain of tasks; during Java compilation tasks, Gradle invokes the JDK's compiler; during tasks requiring libraries, Gradle uses dependency resolution. With other plugins, Gradle can orchestrate Kotlin, frontend assets, code generation, containers, or other packaging formats.
 
-**Task graph không nhất thiết chạy tuần tự từng dòng** như một shell script. Gradle bảo đảm quan hệ phụ thuộc giữa task, đồng thời có thể bỏ qua task đã up-to-date, dùng build cache hoặc thực thi song song khi cấu hình thích hợp. `clean` chủ yếu xóa đầu ra build; không phải bước bắt buộc trong mọi lần build. Dùng `clean build` khi muốn chủ động dựng lại đầu ra, và dùng `build` trong vòng lặp phát triển khi cơ chế incremental/caching có ích.
+**The task graph does not necessarily execute line by line sequentially** like a shell script. Gradle enforces inter-task dependency relationships while skipping up-to-date tasks, using the build cache, or executing tasks in parallel when appropriately configured. `clean` mainly deletes build outputs; it is not mandatory in every build. Use `clean build` when intentionally rebuilding outputs from scratch, and use `build` in the development loop when incremental builds and caching help.
 
-Gradle Wrapper gồm `gradlew`, `gradlew.bat` và các file trong `gradle/wrapper/`. Wrapper cho phép thành viên nhóm và CI dùng phiên bản Gradle đã cấu hình trong dự án. Wrapper **không thay thế JDK**: máy chạy vẫn phải có JDK/toolchain đáp ứng yêu cầu hoặc cấu hình cơ chế cấp phát toolchain phù hợp. Gradle daemon chỉ là quá trình hỗ trợ chạy build, không phải CI server.
+The Gradle Wrapper consists of `gradlew`, `gradlew.bat`, and files in `gradle/wrapper/`. The Wrapper lets team members and CI use the Gradle version configured in the project. The Wrapper **does not replace the JDK**: the host machine still needs a matching JDK/toolchain or configured toolchain provisioning. The Gradle daemon is only a helper background process for running builds, not a CI server.
 
-## 5. CI server: tự động gọi build khi có sự kiện
+## 5. CI Server: Automatically Invoking Builds on Events
 
-CI (Continuous Integration) nhằm kiểm tra thường xuyên các thay đổi được tích hợp vào nhánh chung. Một nền tảng CI điển hình:
+CI (Continuous Integration) aims to regularly verify changes integrated into a shared branch. A typical CI platform:
 
-1. Nhận sự kiện `push`, `pull_request` hoặc lịch chạy.
-2. Chọn runner/agent và môi trường hệ điều hành, JDK, biến cấu hình.
-3. Checkout mã nguồn, lấy các công cụ và bộ nhớ đệm nếu được cấu hình.
-4. **Gọi** `./gradlew test` hoặc `./gradlew build`.
-5. Thu exit code, log và báo cáo kiểm thử; đánh dấu job thành công/thất bại, có thể giữ artifact hoặc chuyển sang bước triển khai theo workflow.
+1. Receives a `push`, `pull_request`, or scheduled trigger.
+2. Selects a runner/agent along with OS environment, JDK, and configuration variables.
+3. Checks out source code, restores tools and caches if configured.
+4. **Invokes** `./gradlew test` or `./gradlew build`.
+5. Captures exit codes, logs, and test reports; marks the job passed/failed, optionally archives artifacts, or proceeds to deployment steps per workflow.
 
-CI không tự hiểu dependency graph hoặc cú pháp Java chỉ vì nó là CI. Nó có thể gọi `javac` trực tiếp trong job, nhưng với dự án có nhiều nguồn, test và phụ thuộc, việc gọi build tool đã được cấu hình trong repository thường tạo kết quả nhất quán hơn giữa máy nhà phát triển và CI.
+CI does not inherently understand dependency graphs or Java syntax simply by being CI. It could call `javac` directly in a job, but for projects with multiple sources, tests, and dependencies, invoking the build tool configured in the repository usually yields more consistent results between developer machines and CI.
 
-Phân biệt thêm: **CI** là hoạt động tích hợp/kiểm tra tự động; **CD** là continuous delivery hoặc deployment theo thiết kế pipeline. `build` không tự đồng nghĩa với deploy, và một pipeline CI thành công không mặc nhiên chứng minh hệ thống chạy đúng ngoài môi trường kiểm thử.
+Further distinction: **CI** is automated integration and verification; **CD** is continuous delivery or deployment depending on pipeline design. `build` does not automatically mean deploy, and a green CI pipeline does not by itself prove the system behaves properly outside the test environment.
 
-## 6. Một dự án Java 17 minh họa cả bốn vai trò
+## 6. A Java 17 Project Illustrating All Four Roles
 
-Giả sử có cấu trúc:
+Suppose we have the following structure:
 
 ```text
 tool-roles-demo/
@@ -153,7 +153,7 @@ tool-roles-demo/
 └── src/test/java/demo/AppTest.java
 ```
 
-`App.java` dùng đúng lớp ở mục 2. Hai file Gradle còn lại:
+`App.java` uses the exact class from section 2. The other two Gradle files:
 
 ```groovy
 // settings.gradle
@@ -188,7 +188,7 @@ test {
 }
 ```
 
-Tạo bài kiểm thử:
+Create the test class:
 
 ```java
 // src/test/java/demo/AppTest.java
@@ -205,13 +205,13 @@ class AppTest {
 }
 ```
 
-Trên máy đã cài Gradle và JDK phù hợp, nếu project chưa có Wrapper, tạo Wrapper một lần:
+On a machine with Gradle and a compatible JDK installed, if the project does not yet have a Wrapper, generate the Wrapper once:
 
 ```bash
 gradle wrapper --gradle-version 8.5
 ```
 
-Sau đó lưu vào version control cả script Wrapper, `gradle-wrapper.properties` và `gradle-wrapper.jar` được tạo. Đảm bảo có JDK 17 để đáp ứng Java toolchain của ví dụ. Trong dự án có Wrapper, các lệnh phổ biến trên Linux/macOS:
+Then commit the Wrapper scripts, `gradle-wrapper.properties`, and generated `gradle-wrapper.jar` into version control. Ensure JDK 17 is available to satisfy the example's Java toolchain. In a project with the Wrapper, common commands on Linux/macOS are:
 
 ```bash
 ./gradlew clean build
@@ -219,23 +219,23 @@ Sau đó lưu vào version control cả script Wrapper, `gradle-wrapper.properti
 java -cp build/libs/tool-roles-demo-1.0.0.jar demo.App
 ```
 
-Trên Windows, thay `./gradlew` bằng `gradlew.bat`; câu lệnh `java -cp ...` vẫn dùng được. Sau khi build thành công, lệnh `java -cp ... demo.App` ở trên in:
+On Windows, replace `./gradlew` with `gradlew.bat`; the `java -cp ...` command remains usable. After a successful build, the `java -cp ... demo.App` command above prints:
 
 ```text
 Hello, Gradle!
 ```
 
-JAR ở ví dụ là **JAR Java thông thường**, không đặt `Main-Class` trong manifest. Vì vậy hãy chạy bằng `java -cp ... demo.App`; không được suy ra `java -jar ...` sẽ hoạt động chỉ từ việc task `jar` thành công. Output console của Gradle (`BUILD SUCCESSFUL`, số task, tình trạng cache...) phụ thuộc môi trường và lần chạy, nên không giả định một log cố định.
+The JAR in this example is a **standard Java JAR**, without `Main-Class` set in its manifest. Therefore run it with `java -cp ... demo.App`; do not assume `java -jar ...` will work merely because the `jar` task succeeded. Gradle's console output (`BUILD SUCCESSFUL`, task counts, cache statuses...) depends on the environment and run, so do not assume a fixed log output.
 
-Lúc chạy `./gradlew clean build`, từng trách nhiệm xuất hiện rõ:
+When running `./gradlew clean build`, each responsibility becomes clear:
 
-1. **Build tool (Gradle):** đọc `settings.gradle`/`build.gradle`, xác định `build` phụ thuộc các task cần thiết.
-2. **Dependency management (trong Gradle):** giải quyết JUnit từ Maven Central cho classpath của test.
-3. **Compiler (`javac` qua task JavaCompile):** tạo `App.class` và `AppTest.class` từ mã Java theo cấu hình.
-4. **Các công cụ thực thi/test và đóng gói:** Gradle chạy test qua JUnit Platform và tạo JAR; compiler không tự làm hai việc này.
-5. **CI (nếu có):** kích hoạt đúng lệnh build trên runner và thông báo kết quả.
+1. **Build tool (Gradle):** reads `settings.gradle`/`build.gradle` and determines the tasks required by `build`.
+2. **Dependency management (inside Gradle):** resolves JUnit from Maven Central for the test classpath.
+3. **Compiler (`javac` via the JavaCompile task):** produces `App.class` and `AppTest.class` from Java sources according to configuration.
+4. **Execution/test and packaging tools:** Gradle runs tests via JUnit Platform and builds the JAR; the compiler does neither of these automatically.
+5. **CI (if configured):** triggers the same build command on a runner and reports the outcome.
 
-Mẫu GitHub Actions tối giản trong `.github/workflows/ci.yml`:
+Minimal GitHub Actions example in `.github/workflows/ci.yml`:
 
 ```yaml
 name: Java CI
@@ -256,64 +256,64 @@ jobs:
         run: bash ./gradlew --no-daemon clean build
 ```
 
-Ở đây GitHub Actions là **nền tảng CI**, runner cài JDK 17 và thực thi script. `gradlew` chọn phiên bản Gradle; Gradle thực hiện task và resolution; Java compiler kiểm tra/biên dịch source. Workflow chỉ chạy được nếu các file Wrapper thực sự có mặt trong repository. Nếu job cần secret, artifact upload hoặc release, phải cấu hình thêm; ví dụ này chỉ build và test.
+Here GitHub Actions is the **CI platform**; the runner installs JDK 17 and executes the script. `gradlew` selects the Gradle version; Gradle executes tasks and resolution; the Java compiler checks and compiles sources. The workflow only works if the Wrapper files are actually present in the repository. If a job needs secrets, artifact uploads, or releases, additional configuration is needed; this example only builds and tests.
 
-## 7. Sơ đồ mối quan hệ
+## 7. Relationship Diagram
 
 ```mermaid
 flowchart TD
-    Dev["Lập trình viên push / tạo pull request"] --> CI["CI server / runner"]
-    CI --> Cmd["Chạy ./gradlew build"]
-    Local["Lập trình viên chạy build tại máy"] --> Cmd
-    Cmd --> Gradle["Gradle: task graph và vòng đời build"]
-    Gradle --> Deps["Dependency resolution: kho, phiên bản, classpath"]
+    Dev["Developer pushes / opens pull request"] --> CI["CI server / runner"]
+    CI --> Cmd["Runs ./gradlew build"]
+    Local["Developer runs build locally"] --> Cmd
+    Cmd --> Gradle["Gradle: task graph and build lifecycle"]
+    Gradle --> Deps["Dependency resolution: repos, versions, classpath"]
     Gradle --> Compile["compileJava / compileTestJava"]
     Compile --> Javac["javac: .java → .class"]
-    Gradle --> Test["test: chạy bộ kiểm thử"]
-    Gradle --> Pack["jar: đóng gói artifact"]
-    Test --> Result["Kết quả build / test"]
+    Gradle --> Test["test: runs test suite"]
+    Gradle --> Pack["jar: packages artifact"]
+    Test --> Result["Build / test result"]
     Pack --> Result
     Result --> CI
 ```
 
-Sơ đồ minh họa **quan hệ trách nhiệm**, không khẳng định mọi nhánh task chạy theo thứ tự tuyến tính. Developer cũng có thể dùng Gradle hoàn toàn trên máy cá nhân khi không có CI.
+The diagram illustrates **responsibility relationships**, not an assertion that every task branch executes strictly linearly. A developer can also use Gradle entirely on a local machine without CI.
 
-## 8. Phân biệt qua tình huống thực tế
+## 8. Distinguishing Through Practical Scenarios
 
-| Tình huống | Tầng nên kiểm tra đầu tiên | Vì sao |
+| Scenario | Layer to Check First | Why |
 | --- | --- | --- |
-| `javac` không tồn tại trong terminal | Cài đặt JDK/PATH | Chưa gọi được compiler. |
-| `error: cannot find symbol` trong Java | Source code, import, compile classpath | Compiler chưa tìm được tên/kiểu cần thiết; cần xét log để phân biệt lỗi code và dependency. |
-| Gradle báo `Could not resolve ...` | Tọa độ dependency, repository, mạng, credential hoặc quy tắc phiên bản | Dependency resolution không lấy được artifact. |
-| Gradle báo không tìm thấy JDK 17 cho toolchain | JDK/toolchain configuration | Build yêu cầu môi trường biên dịch mà máy/runner chưa cung cấp. |
-| `compileJava` thành công nhưng `test` thất bại | Test, hành vi chương trình, fixture và môi trường | Biên dịch thành công không có nghĩa logic đúng. |
-| JAR tạo ra nhưng `java -jar` báo thiếu Main manifest | Cách đóng gói / lệnh khởi động | JAR thường không mặc định là executable JAR. |
-| Chạy máy cá nhân được nhưng CI thất bại | Log của job cụ thể; JDK, OS, path, biến môi trường và nguồn dependency | CI chạy trong môi trường khác; phải xác định task lỗi trước khi quy cho nền tảng CI. |
-| Muốn mọi pull request được kiểm tra tự động | Cấu hình workflow CI gọi Gradle | Build tool không tự lắng nghe pull request trên dịch vụ Git. |
+| `javac` not found in terminal | JDK/PATH installation | The compiler cannot be invoked yet. |
+| `error: cannot find symbol` in Java | Source code, imports, compile classpath | The compiler cannot find a required name/type; check logs to distinguish code errors from dependency issues. |
+| Gradle reports `Could not resolve ...` | Dependency coordinates, repositories, network, credentials, or version rules | Dependency resolution could not retrieve the artifact. |
+| Gradle reports no JDK 17 found for toolchain | JDK/toolchain configuration | The build requires a compilation environment that the machine/runner has not provided. |
+| `compileJava` succeeds but `test` fails | Tests, program behavior, fixtures, and environment | Successful compilation does not mean the logic is correct. |
+| JAR is produced, but `java -jar` reports missing Main manifest | Packaging configuration / launch command | Standard JARs are not executable JARs by default. |
+| Works on local machine but fails on CI | Specific job logs; JDK, OS, paths, environment variables, and dependency sources | CI runs in a different environment; identify the failing task before blaming the CI platform. |
+| Want every pull request checked automatically | CI workflow configuration invoking Gradle | A build tool does not automatically listen to pull requests on Git hosting services. |
 
-**Chiến lược đọc log:** hỏi “lỗi xuất hiện ở task hay bước nào?” trước. Nếu bước setup JDK thất bại, xem runner/toolchain. Nếu `compileJava` thất bại, đọc thông báo từ compiler. Nếu `compileTestJava` không tìm được JUnit, xem `testImplementation` và classpath. Nếu `test` thất bại, xem test report. Nếu job không hề khởi chạy, xem trigger/quyền/cấu hình CI.
+**Log-reading strategy:** ask "which task or step failed?" first. If the JDK setup step failed, check the runner/toolchain. If `compileJava` failed, read the compiler output. If `compileTestJava` cannot find JUnit, inspect `testImplementation` and classpaths. If `test` failed, check the test report. If the job never started at all, inspect CI triggers, permissions, and configuration.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Common Misconceptions to Avoid
 
-**“Gradle là trình biên dịch Java.”** Sai về trách nhiệm: Gradle điều phối task JavaCompile dùng compiler được chọn. Gradle có thể xây dựng nhiều loại dự án không phải Java; `javac` không biết cách đọc các task Gradle.
+**"Gradle is a Java compiler."** Wrong about responsibilities: Gradle orchestrates `JavaCompile` tasks using the selected compiler. Gradle can build many non-Java project types; `javac` does not know how to read Gradle tasks.
 
-**“Chỉ CI mới build được.”** Sai: cùng `./gradlew build` chạy tại terminal local, trong IDE hoặc trên runner. CI thêm cơ chế kích hoạt, môi trường, kiểm soát và báo cáo tự động.
+**"Only CI can build."** False: the same `./gradlew build` runs in a local terminal, inside an IDE, or on a runner. CI adds automated triggers, clean environments, governance, and reporting.
 
-**“Thêm dependency là chắc chắn chương trình chạy được.”** Không đúng: cấu hình có thể sai scope, phiên bản xung đột, artifact không tồn tại hoặc thư viện chỉ có ở compile classpath. Phân biệt **compile classpath**, **runtime classpath** và **test classpath** để điều tra.
+**"Adding a dependency guarantees the program will run."** Incorrect: the configuration scope could be wrong, versions could conflict, the artifact may not exist, or a library may only be on the compile classpath. Distinguish **compile classpath**, **runtime classpath**, and **test classpath** when investigating.
 
-**“Maven Central, Maven và Gradle là cùng một thứ.”** Maven Central là kho artifact; Apache Maven và Gradle là build tool có khả năng quản lý dependency. Một dự án Gradle vẫn có thể sử dụng artifact phát hành theo chuẩn Maven từ Maven Central.
+**"Maven Central, Maven, and Gradle are the same thing."** Maven Central is an artifact repository; Apache Maven and Gradle are build tools with dependency management capabilities. A Gradle project can still consume Maven-formatted artifacts published to Maven Central.
 
-**“Build thành công tức đã deploy.”** `build` thường biên dịch, test và đóng gói. Publish/deploy là hành động thêm, chỉ xảy ra khi task hoặc pipeline cấu hình và gọi đến.
+**"Build succeeded means it's deployed."** `build` typically compiles, tests, and packages. Publishing and deploying are additional actions that occur only when tasks or pipelines configure and invoke them.
 
-**“Luôn cần chạy `clean`.”** Không bắt buộc. Chạy `clean` xóa output cục bộ, có thể tăng thời gian build; Gradle hỗ trợ incremental build và caching khi đầu vào/đầu ra được khai báo đúng.
+**"You always need to run `clean`."** Not mandatory. Running `clean` deletes local outputs and can increase build times; Gradle supports incremental builds and caching when inputs and outputs are declared properly.
 
-## 10. Tự kiểm tra hiểu bài
+## 10. Check Your Understanding
 
-1. Có file `App.java` không dùng thư viện ngoài: muốn tạo `.class` thủ công nên dùng công cụ gì? **`javac`**.
-2. Dự án có JUnit và nhiều thư viện bắc cầu: ai giải quyết artifact và classpath trong ví dụ? **Cơ chế dependency management của Gradle**.
-3. Muốn chạy biên dịch, test và đóng gói qua một lệnh: chọn gì? **Gradle với `./gradlew build` và các task đã cấu hình**.
-4. Muốn mọi pull request tự chạy lệnh ấy: cấu hình ở đâu? **Workflow CI**, ví dụ GitHub Actions.
-5. `build.gradle` có `testImplementation` mà `javac` chạy trực tiếp vẫn không import được JUnit: vì sao? **`javac` không tự giải quyết dependency từ Gradle; lệnh trực tiếp cần classpath tương ứng hoặc dùng task Gradle**.
-6. `./gradlew build` thành công nhưng `java -jar file.jar` không chạy: có phải compiler hỏng? **Không nhất thiết; kiểm tra manifest/entry point và kiểu JAR trước**.
+1. You have an `App.java` file using no external libraries and want to create `.class` manually—which tool should you use? **`javac`**.
+2. A project uses JUnit and many transitive libraries—who resolves artifacts and classpaths in the example? **Gradle's dependency management mechanism**.
+3. You want to compile, test, and package with one command—what do you choose? **Gradle with `./gradlew build` and the configured tasks**.
+4. You want every pull request to run that command automatically—where do you configure it? **A CI workflow**, such as GitHub Actions.
+5. `build.gradle` has `testImplementation`, yet running `javac` directly still cannot import JUnit—why? **`javac` does not resolve Gradle dependencies; direct invocation requires the appropriate classpath or using a Gradle task**.
+6. `./gradlew build` succeeds, but `java -jar file.jar` does not run—is the compiler broken? **Not necessarily; check the manifest/entry point and JAR type first**.
 
-Tóm lại, trong dự án Java dùng Gradle, **CI quyết định khi nào và ở đâu chạy**, **Gradle quyết định chạy các task nào**, **bộ quản lý dependency cung cấp classpath**, còn **`javac` dịch mã Java thành bytecode**. Phân chia trách nhiệm này giúp chọn đúng nơi cấu hình và đúng nơi sửa lỗi.
+In summary, in a Java project using Gradle, **CI decides when and where to run**, **Gradle decides which tasks to run**, **the dependency manager provides classpaths**, and **`javac` compiles Java code into bytecode**. Separating these responsibilities helps you configure the right place and fix errors at the right layer.

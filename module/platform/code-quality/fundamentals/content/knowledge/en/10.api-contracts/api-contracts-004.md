@@ -1,109 +1,109 @@
-# Hậu điều kiện và bảo đảm sau khi thao tác thất bại
+# Postconditions and Guarantees After an Operation Fails
 
-Một API chuyển tiền trả về lỗi. Người gọi thử lại vì tin rằng giao dịch đầu tiên chưa thực hiện, nhưng số dư lại bị trừ hai lần. Ở tình huống khác, một phương thức Java ném ngoại lệ “không đủ tiền” sau khi đã trừ số dư nguồn. Cả hai trường hợp cho thấy **biết thao tác thất bại chưa đủ**; bên gọi còn cần biết **điều gì đã thay đổi, điều gì được bảo toàn và có an toàn khi thử lại không**.
+A money-transfer API returns an error. The caller retries because it believes the first transaction did not run, yet the balance gets deducted twice. In another scenario, a Java method throws an "insufficient funds" exception after already subtracting from the source balance. Both cases show that **knowing an operation failed is not enough**; the caller also needs to know **what changed, what was preserved, and whether retrying is safe**.
 
-Trong chương **Hợp đồng API** của module **CODE_QUALITY_FUNDAMENTALS**, việc diễn đạt hậu điều kiện và bảo đảm khi thất bại giúp xây dựng mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Một hợp đồng tốt không chỉ mô tả kết quả lúc thành công. Nó còn làm rõ **trạng thái và tác dụng phụ có thể quan sát được sau từng loại lỗi**.
+In the **API Contracts** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, expressing postconditions and failure guarantees helps build source code that is **reliable, understandable, and easy to change**. A good contract does not describe only the happy-path result. It also clarifies the **observable state and side effects after each kind of failure**.
 
-## 1. Hợp đồng API phải mô tả cả hai đường đi
+## 1. An API Contract Must Describe Both Paths
 
-**Tiền điều kiện** (*precondition*) là điều kiện đầu vào và trạng thái cần thỏa trước khi thực hiện thao tác hợp lệ. **Hậu điều kiện** (*postcondition*) là điều được bảo đảm sau khi thao tác kết thúc theo cách đã quy định. **Bất biến** (*invariant*) là quan hệ về trạng thái phải được giữ tại những ranh giới đã xác định.
+A **precondition** is an input and state condition that must hold before executing a valid operation. A **postcondition** is what is guaranteed once the operation terminates in a specified way. An **invariant** is a state relationship that must hold at defined boundaries.
 
-Ví dụ, xét `transfer(amount)` chuyển một số tiền giữa hai số dư do cùng đối tượng quản lý. Hợp đồng minh họa:
+For example, consider `transfer(amount)` moving an amount between two balances managed by the same object. Illustrative contract:
 
-- **Tiền điều kiện cho thành công:** `amount > 0`, số dư nguồn đủ tiền và phép cộng vào số dư đích không vượt giới hạn kiểu số.
-- **Hậu điều kiện khi thành công:** số dư nguồn giảm đúng `amount`; số dư đích tăng đúng `amount`.
-- **Bất biến:** hai số dư đều không âm, không có tiền tự sinh ra hay mất đi do thao tác chuyển nội bộ.
-- **Bảo đảm khi bị từ chối:** nếu số tiền không hợp lệ, không đủ tiền hoặc vượt miền số, **cả hai số dư giữ nguyên**.
+- **Preconditions for success:** `amount > 0`, source balance has sufficient funds, and adding to target balance does not overflow the numeric type.
+- **Postconditions on success:** source balance decreases by exact `amount`; target balance increases by exact `amount`.
+- **Invariants:** both balances are non-negative; no money is created or lost by an internal transfer.
+- **Guarantee on rejection:** if the amount is invalid, funds are insufficient, or numeric bounds are exceeded, **both balances remain unchanged**.
 
-Viết theo ký hiệu, với `S` là số dư nguồn, `T` là số dư đích, `a` là số tiền, và `old(x)` biểu thị giá trị ngay trước lời gọi:
+In notation, with `S` as source balance, `T` as target balance, `a` as amount, and `old(x)` representing the value immediately before the call:
 
 ```text
-Thành công:
+Success:
     S_after = old(S) - a
     T_after = old(T) + a
 
-Thất bại thuộc các trường hợp đã định nghĩa:
+Failure in defined cases:
     S_after = old(S)
     T_after = old(T)
 ```
 
-Ký hiệu `old` chỉ dùng để giải thích hợp đồng, **không phải cú pháp Java**. Trong hệ thống thật, hợp đồng cũng cần xác định “trạng thái quan sát được” gồm những gì: số dư trong bộ nhớ, bản ghi cơ sở dữ liệu, sự kiện đã phát, khoản tiền đã thu ở đối tác hay chỉ kết quả API.
+The `old` notation is only used to explain the contract, **not Java syntax**. In a real system, the contract must also define what "observable state" includes: in-memory balances, database records, emitted events, funds captured at a partner, or solely the API result.
 
-### 1.1. Vì sao “ném ngoại lệ” chưa nói đủ?
+### 1.1. Why "Throws an Exception" Does Not Say Enough
 
-Hai phương thức cùng ném `IllegalStateException` có thể để lại hai trạng thái khác nhau:
+Two methods that both throw `IllegalStateException` can leave behind two different states:
 
-| Kết quả khi lỗi | Điều bên gọi biết | Điều còn phải được xác định |
+| Outcome on Error | What the Caller Knows | What Remains Unspecified |
 | --- | --- | --- |
-| Kiểm tra đầu vào rồi ném lỗi | Yêu cầu không hợp lệ | Có chắc không có cập nhật nào trước khi kiểm tra? |
-| Đã sửa một trường rồi ném lỗi | Một phần thao tác có thể đã diễn ra | Bất biến nào còn đúng; có thể thử lại không? |
-| Gửi lệnh đến dịch vụ ngoài rồi timeout | Không nhận được kết quả cuối cùng | Dịch vụ ngoài đã thực hiện lệnh chưa? |
-| Cập nhật DB thành công, gửi thông báo thất bại | Dữ liệu chính đã đổi, tác dụng phụ phụ thất bại | Trả trạng thái nào; gửi lại thế nào để tránh lặp? |
+| Checks input then throws | Request is invalid | Are we sure no updates occurred before the check? |
+| Mutated one field then threw | Part of the operation may have happened | Which invariants still hold; can it be retried? |
+| Sent command to external service then timed out | Did not receive a final result | Did the external service execute the command? |
+| Updated DB successfully, sending notification failed | Primary data changed, secondary side effect failed | Which status to return; how to resend without duplicates? |
 
-**Ngoại lệ, mã HTTP hay thông báo lỗi** là một phần của hợp đồng, nhưng **không tự chứng minh trạng thái đã được hoàn nguyên**. Tên lỗi càng chung chung, người dùng API càng khó quyết định bước xử lý tiếp theo.
+**Exceptions, HTTP status codes, or error messages** are part of the contract, yet **do not by themselves prove state was rolled back**. The more generic the error name, the harder it is for API consumers to decide the next step.
 
-### 1.2. Tách hậu điều kiện thành công và thất bại
+### 1.2. Separating Success and Failure Postconditions
 
-Có thể ghi hợp đồng theo cấu trúc:
+A contract can be written in a structured form:
 
 ```text
 Operation: reserveStock(orderId, quantity)
 
 Input:
-    orderId hợp lệ, quantity > 0
+    valid orderId, quantity > 0
 
 Success:
-    orderId có đúng một reservation mới với quantity đã yêu cầu;
-    lượng hàng sẵn giảm tương ứng; trả reservationId.
+    orderId has exactly one new reservation with requested quantity;
+    available stock decreases accordingly; returns reservationId.
 
-Rejected (không đủ hàng):
-    không tạo reservation; lượng hàng sẵn không đổi;
-    trả mã INSUFFICIENT_STOCK.
+Rejected (insufficient stock):
+    no reservation created; available stock unchanged;
+    returns code INSUFFICIENT_STOCK.
 
-Unknown (timeout sau khi gửi lệnh):
-    chưa thể xác nhận reservation đã tạo hay chưa;
-    dùng requestId để tra trạng thái, không tự tạo lệnh mới.
+Unknown (timeout after sending command):
+    cannot yet confirm whether reservation was created;
+    use requestId to look up status, do not automatically issue a new command.
 ```
 
-Ba kết quả này mang **nghĩa khác nhau**. Nếu không phân biệt, client có thể hiểu “không nhận được phản hồi” thành “chưa có tác dụng phụ”, dẫn đến đặt giữ hàng trùng.
+These three outcomes carry **different meanings**. Without distinguishing them, clients may interpret "received no response" as "no side effect occurred," leading to duplicate stock reservations.
 
-## 2. Các mức bảo đảm khi thao tác thất bại
+## 2. Guarantee Levels When an Operation Fails
 
-Trong lập trình có ngoại lệ, người ta thường dùng các mức **exception safety guarantees** để mô tả hậu quả của lỗi. Đây là khung tư duy hữu ích cho API, nhưng tên gọi này **không phải các mã trạng thái HTTP chuẩn** và cần được cụ thể hóa theo từng hệ thống.
+In programming with exceptions, **exception safety guarantees** are often used to describe the consequences of errors. This is a useful mental framework for APIs, though these names **are not standard HTTP status codes** and must be concretized per system.
 
-| Mức bảo đảm | Sau khi thất bại, bên gọi được tin điều gì? | Ví dụ |
+| Guarantee Level | After Failure, What Can the Caller Trust? | Example |
 | --- | --- | --- |
-| **Không có bảo đảm trạng thái rõ ràng** | Trạng thái có thể bị thay đổi hoặc hỏng; khó đoán các bước tiếp theo | Trừ tiền nguồn rồi lỗi trước khi cộng tiền đích |
-| **Cơ bản** (*basic guarantee*) | Bất biến được giữ, tài nguyên được quản lý hợp lệ; **một phần trạng thái có thể đã thay đổi** | Một batch nhập thành công 4/10 bản ghi, còn 6 bản ghi bị từ chối; dữ liệu vẫn nhất quán |
-| **Mạnh** (*strong guarantee*) | Trong phạm vi đã cam kết, lỗi để lại trạng thái **quan sát được như trước lời gọi** | Chuyển tiền bị từ chối: cả hai số dư không đổi |
-| **Không ném lỗi** (*no-throw guarantee*) | Thao tác hoàn tất mà không phát sinh ngoại lệ trong mô hình lỗi và phạm vi đã quy định | Phương thức trả về trạng thái tại chỗ đã được thiết kế để không thất bại trong điều kiện dự kiến |
+| **No clear state guarantee** | State may be altered or corrupted; next steps hard to predict | Deducted source funds then failed before crediting target |
+| **Basic** (*basic guarantee*) | Invariants hold, resources remain validly managed; **part of the state may have changed** | A batch import succeeds on 4/10 records and rejects 6; data remains consistent |
+| **Strong** (*strong guarantee*) | Within the committed scope, failure leaves **observable state as before the call** | Transfer rejected: both balances remain unchanged |
+| **No-throw** (*no-throw guarantee*) | Operation completes without raising exceptions within the specified error model and scope | In-place status-returning method designed never to fail under expected conditions |
 
-**Bảo đảm cơ bản không có nghĩa là thao tác “chắc chắn chưa làm gì”.** Nó chỉ bảo đảm các bất biến đã nêu vẫn đúng. Một API xử lý batch có thể cho phép **thành công một phần** nếu kết quả chỉ ra chính xác phần đã hoàn tất và phần chưa hoàn tất.
+**The basic guarantee does not mean the operation "definitely did nothing."** It only guarantees the stated invariants still hold. A batch API may permit **partial success** if the result indicates exactly which items completed and which did not.
 
-**Bảo đảm mạnh cần có phạm vi.** Chẳng hạn, thay đổi số dư giao dịch có thể được hoàn nguyên khi thất bại, nhưng log kiểm toán vẫn ghi nhận một lần thử bị từ chối. Nếu log nằm ngoài trạng thái được cam kết “không đổi”, hợp đồng phải nói rõ. Một API phát email trước khi lỗi sẽ khó bảo đảm “không có tác dụng phụ” vì không thể thu hồi email đã gửi.
+**The strong guarantee needs a defined scope.** For instance, transaction balance changes can roll back on failure, while an audit log still records a rejected attempt. If logs lie outside the "unchanged" committed state, the contract must state so. An API that sends an email before failing can hardly guarantee "no side effects" because a sent email cannot be recalled.
 
-**Không ném ngoại lệ cũng không đồng nghĩa luôn thành công.** Một API trả `Result.failure(...)` có thể không ném lỗi nhưng vẫn biểu diễn thất bại nghiệp vụ; nó vẫn cần quy định trạng thái còn lại. Các sự cố nghiêm trọng như mất điện hoặc hỏng tiến trình nằm ngoài giả định của nhiều bảo đảm cấp phương thức.
+**Not throwing exceptions also does not mean always succeeding.** An API returning `Result.failure(...)` may throw no exceptions yet still represent a business failure; it still needs to specify remaining state. Severe incidents like power loss or process crashes lie outside the assumptions of many method-level guarantees.
 
-### 2.1. Bảo đảm nào phù hợp với loại thao tác nào?
+### 2.1. Which Guarantee Fits Which Operation?
 
-| Loại thao tác | Hợp đồng thường hữu ích | Ranh giới cần lưu ý |
+| Operation Type | Typically Useful Contract | Boundary to Note |
 | --- | --- | --- |
-| Phép tính thuần | Đầu vào sai bị từ chối, không có trạng thái ngoài bị thay đổi | Không che giấu mutable global state hoặc I/O |
-| Cập nhật một đối tượng trong bộ nhớ | Bảo đảm mạnh cho các lỗi dự kiến | Khóa và khả năng quan sát từ nhiều luồng |
-| Import hàng loạt | Bảo đảm cơ bản với kết quả từng bản ghi, **hoặc** mạnh với toàn batch | Phải chọn và công bố chính sách partial success |
-| Thao tác trong một giao dịch DB | All-or-nothing đối với các thay đổi **thuộc đúng giao dịch đó** | Side effect ngoài DB không tự được rollback |
-| Gọi dịch vụ ngoài | Hợp đồng về trạng thái thành công/thất bại/chưa rõ và cách đối soát | Timeout không xác định thành công hay thất bại |
+| Pure computation | Invalid input rejected, no external state modified | Do not hide mutable global state or I/O |
+| Updating one in-memory object | Strong guarantee for expected errors | Locking and visibility across threads |
+| Bulk import | Basic guarantee with per-record results, **or** strong for entire batch | Must choose and publish partial-success policy |
+| Operation in one DB transaction | All-or-nothing for changes **within that transaction** | Side effects outside the DB do not auto-rollback |
+| Calling external service | Contract on success/failure/unknown states and reconciliation | Timeout determines neither success nor failure |
 
-Khi thiết kế, hãy chọn mức bảo đảm mà **người gọi thực sự cần**. Một API chỉ đọc dữ liệu thường dễ cam kết không thay đổi trạng thái hơn một quy trình nhiều dịch vụ; cố áp dụng cùng một khẩu hiệu “mọi lỗi đều rollback toàn bộ” sẽ làm sai lệch kỳ vọng.
+When designing, choose the guarantee level that **callers genuinely need**. A read-only API is far easier to guarantee unchanged state for than a multi-service workflow; forcing a blanket slogan like "every error rolls everything back" creates false expectations.
 
-## 3. Ví dụ Java: một thao tác chuyển số dư phải giữ bất biến
+## 3. Java Example: A Balance Transfer That Must Preserve Invariants
 
-Xét mô hình học tập gồm **hai số dư không âm nằm trong cùng một đối tượng Java**. Ta chưa xét ngân hàng thật, cơ sở dữ liệu hoặc cổng thanh toán. Mô hình này giúp kiểm tra trực tiếp hậu điều kiện và bảo đảm mạnh đối với các lỗi được định nghĩa.
+Consider a learning model consisting of **two non-negative balances inside one Java object**. We are not yet dealing with real banks, databases, or payment gateways. This model lets us directly inspect postconditions and the strong guarantee for defined errors.
 
-### 3.1. Một cách cài đặt sai: cập nhật từng phần
+### 3.1. A Broken Implementation: Partial Update
 
 ```java
-// Ví dụ lỗi: KHÔNG dùng trong triển khai thật.
+// Broken example: DO NOT use in real implementations.
 void transferBroken(long amount) {
     sourceBalance -= amount;
     if (amount > sourceBalance) {
@@ -113,13 +113,13 @@ void transferBroken(long amount) {
 }
 ```
 
-Vấn đề: điều kiện được kiểm tra **sau khi đã trừ**. Với số dư nguồn ban đầu 100 và `amount = 70`, sau phép trừ `sourceBalance = 30` rồi điều kiện `70 > 30` khiến phương thức ném ngoại lệ. Kết quả là **đã mất 70 từ nguồn nhưng đích chưa nhận gì**. Ngoài ra mã chưa xét số tiền âm hay tràn số ở đích.
+Problem: the condition is checked **after subtracting**. With an initial source balance of 100 and `amount = 70`, after subtraction `sourceBalance = 30`, and then `70 > 30` causes the method to throw an exception. The result is **70 lost from source while target received nothing**. Moreover, the code checks neither negative amounts nor overflow on target.
 
-Sửa mỗi thông báo lỗi không giải quyết hậu quả. Cần **xác định hết điều kiện có thể từ chối trước khi cập nhật**, sau đó thực hiện phần cập nhật như một thao tác có ranh giới rõ.
+Fixing only the error message does not solve the aftermath. You must **check all rejection conditions before mutating**, then perform the mutation as a clearly bounded operation.
 
-### 3.2. Triển khai có bảo đảm mạnh cho lỗi dự kiến
+### 3.2. Implementation With Strong Guarantee for Expected Errors
 
-Ví dụ chạy với Java 17 hoặc phiên bản mới hơn, tệp `TransferLedger.java`:
+Example for Java 17 or newer, file `TransferLedger.java`:
 
 ```java
 package com.example.contracts;
@@ -150,7 +150,7 @@ public final class TransferLedger {
             throw new IllegalStateException("insufficient funds");
         }
 
-        // Tính hết giá trị mới trước khi sửa các trường.
+        // Compute all new values before mutating fields.
         long nextSource = sourceBalance - amount;
         long nextTarget = Math.addExact(targetBalance, amount);
 
@@ -160,37 +160,37 @@ public final class TransferLedger {
 }
 ```
 
-Lập luận về tính đúng đắn:
+Correctness reasoning:
 
-1. Constructor từ chối số dư âm, vì vậy hai số dư ban đầu không âm.
-2. `transfer` kiểm tra `amount > 0` và `amount <= sourceBalance`. Do đó `sourceBalance - amount` không âm.
-3. `Math.addExact` kiểm tra tràn số khi cộng vào đích. Nếu vượt `Long.MAX_VALUE`, Java ném `ArithmeticException` **trước khi có gán trạng thái nào**.
-4. Sau khi có đủ hai giá trị mới hợp lệ, hai phép gán primitive `long` không ném các lỗi nghiệp vụ vừa nêu.
-5. `synchronized` khiến các lời gọi `transfer` và `snapshot` trên **chính đối tượng đó** không xen kẽ nhau; người đọc không nhận ảnh chụp trạng thái ở giữa hai phép gán khi chỉ truy cập qua các phương thức được cung cấp.
+1. The constructor rejects negative balances, so both initial balances are non-negative.
+2. `transfer` checks `amount > 0` and `amount <= sourceBalance`. Hence `sourceBalance - amount` is non-negative.
+3. `Math.addExact` checks overflow when adding to target. If it exceeds `Long.MAX_VALUE`, Java throws `ArithmeticException` **before any state assignment**.
+4. Once both valid new values exist, the two primitive `long` assignments do not throw the business errors mentioned above.
+5. `synchronized` prevents `transfer` and `snapshot` calls on **that same object** from interleaving; readers never observe a mid-assignment snapshot when accessing solely through the provided methods.
 
-Với `S`, `T` là các số dư trước lời gọi, và `a` là số tiền hợp lệ:
+With `S`, `T` as balances before the call, and `a` as a valid amount:
 
 ```text
-Khi thành công:
+On success:
     source_after = S - a
     target_after = T + a
     source_after >= 0, target_after >= 0
-    (source_after + target_after) trong số học chính xác
+    (source_after + target_after) in exact arithmetic
         = S + T
 
-Khi lỗi IllegalArgumentException, IllegalStateException,
-hoặc ArithmeticException trong Math.addExact:
+On IllegalArgumentException, IllegalStateException,
+or ArithmeticException in Math.addExact:
     source_after = S
     target_after = T
 ```
 
-Dòng “tổng không đổi” được hiểu theo **số học chính xác**, vì `S + T` có thể lớn hơn `Long.MAX_VALUE` dù mỗi số dư riêng vẫn biểu diễn được trong `long`. Không nên dùng phép cộng `long` thông thường để kiểm thử tổng nếu chưa bảo đảm nó không tràn số.
+The "constant sum" line is interpreted in **exact arithmetic**, because `S + T` can exceed `Long.MAX_VALUE` even when each individual balance fits in `long`. Do not use ordinary `long` addition to test the sum without ensuring it does not overflow.
 
-**Giới hạn:** mô hình này chỉ bảo vệ hai số dư nằm trong **một đối tượng của một tiến trình JVM** và các lỗi dự kiến đã liệt kê. Nó không đảm bảo giao dịch bền vững sau mất điện, không bảo vệ cùng một tài khoản được lưu ở nhiều tiến trình, và không biểu diễn các sự cố ngoài mô hình như tiến trình bị kết thúc giữa thao tác. Bảo đảm đã tuyên bố không mở rộng vô điều kiện đến toàn hệ thống.
+**Limitation:** this model protects only two balances residing in **one object of a single JVM process** and the listed expected errors. It does not guarantee durable transactions across power loss, does not protect the same account stored across multiple processes, and does not cover out-of-model failures such as process termination mid-operation. Stated guarantees do not extend unconditionally to the entire system.
 
-### 3.3. Kiểm thử cả đường thành công và đường lỗi
+### 3.3. Testing Both Success and Failure Paths
 
-Tệp `TransferLedgerTest.java` cùng package, dùng JUnit 5:
+File `TransferLedgerTest.java` in the same package, using JUnit 5:
 
 ```java
 package com.example.contracts;
@@ -258,97 +258,97 @@ class TransferLedgerTest {
 }
 ```
 
-Kiểm thử `assertEquals(before, ledger.snapshot())` là một cách trực tiếp để kiểm tra **bảo đảm trạng thái không đổi khi lỗi**. Kiểm thử chỉ xem `assertThrows(...)` có thành công hay không sẽ bỏ lỡ lỗi cập nhật dở dang. Các ví dụ trên là mã học tập; chưa có kết quả chạy JUnit trong dự án thực tế và chưa bao phủ kiểm thử tranh chấp luồng hoặc lỗi hạ tầng.
+Checking `assertEquals(before, ledger.snapshot())` is a direct way to test the **unchanged-state-on-error guarantee**. Tests that only check whether `assertThrows(...)` succeeded will miss partial-update bugs. The examples above are learning code; there are no JUnit execution results from a real project here, and they do not cover thread-contention or infrastructure-failure tests.
 
-## 4. Bảo đảm ở cấp cơ sở dữ liệu: rollback có phạm vi
+## 4. Database-Level Guarantees: Scoped Rollback
 
-Với cơ sở dữ liệu quan hệ, chuyển tiền giữa hai bản ghi thường cần thực hiện trong **một giao dịch phù hợp**, cùng kiểm tra điều kiện và kiểm soát truy cập đồng thời.
+With relational databases, transferring funds between two records typically needs to run inside **an appropriate transaction**, along with condition checks and concurrency control.
 
-Sơ đồ ý tưởng:
+Conceptual flow diagram:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu giao dịch"] --> B["Đọc/khóa hoặc cập nhật có điều kiện số dư nguồn"]
-    B --> C{"Số dư nguồn đủ và dữ liệu hợp lệ?"}
-    C -- "Không" --> R["ROLLBACK, trả kết quả bị từ chối"]
-    C -- "Có" --> D["Kiểm tra miền số đích và cập nhật hai bản ghi"]
-    D --> E{"Mọi thao tác trong giao dịch thành công?"}
-    E -- "Không" --> R
-    E -- "Có" --> F["COMMIT"]
-    F --> G["Trả kết quả thành công sau khi biết commit hoàn tất"]
+    A["Begin transaction"] --> B["Read/lock or conditionally update source balance"]
+    B --> C{"Source balance sufficient and data valid?"}
+    C -- "No" --> R["ROLLBACK, return rejected result"]
+    C -- "Yes" --> D["Check target numeric range and update both records"]
+    D --> E{"All operations in transaction succeeded?"}
+    E -- "No" --> R
+    E -- "Yes" --> F["COMMIT"]
+    F --> G["Return success after commit is confirmed complete"]
 ```
 
-Giao dịch tạo ranh giới cho các cập nhật **thuộc giao dịch đó**. Muốn bảo đảm hai số dư nhất quán dưới nhiều yêu cầu đồng thời, còn phải chọn cơ chế thích hợp: khóa hàng, cập nhật có điều kiện kèm kiểm tra số dòng bị ảnh hưởng, mức cô lập hoặc kiểm tra phiên bản. Một cặp `SELECT` và `UPDATE` rời rạc không tự bảo vệ khỏi hai giao dịch cùng thấy số dư cũ.
+A transaction establishes a boundary for the updates **belonging to that transaction**. To keep two balances consistent under concurrent requests, you must also choose appropriate mechanisms: row locks, conditional updates checking affected row counts, isolation levels, or version checks. A separate `SELECT` and `UPDATE` pair does not protect against two transactions both reading the old balance.
 
-Một ví dụ SQL **mang tính ý tưởng**, không gắn với một hệ quản trị cụ thể:
+A **conceptual SQL example**, not tied to a specific DBMS:
 
 ```sql
--- Trong một transaction; cả hai update phải thành công
--- và thỏa các điều kiện hợp lệ trước khi COMMIT.
+-- Inside one transaction; both updates must succeed
+-- and satisfy validity conditions before COMMIT.
 UPDATE wallet
 SET balance = balance - :amount
 WHERE wallet_id = :source_id
   AND balance >= :amount;
 
--- Kiểm tra số dòng được cập nhật đúng bằng 1.
--- Kiểm tra khả năng cộng ở đích theo kiểu dữ liệu/schema.
+-- Verify updated row count equals exactly 1.
+-- Verify target addition fits data type/schema limits.
 UPDATE wallet
 SET balance = balance + :amount
 WHERE wallet_id = :target_id;
 
--- Nếu bất cứ điều kiện nào không đạt: ROLLBACK.
--- Nếu mọi điều kiện đều đạt: COMMIT.
+-- If any condition fails: ROLLBACK.
+-- If all conditions pass: COMMIT.
 ```
 
-Đoạn trên **chưa phải mã SQL đầy đủ để chạy độc lập**: còn cần kiểm tra `amount > 0`, nguồn/đích khác nhau, tồn tại của đích, khả năng chống tràn, kiểm tra số dòng cập nhật cả hai phía, cách bắt lỗi, giao dịch và mức cô lập đúng cho DBMS. Nếu không đáp ứng, tuyên bố “mọi lỗi đều rollback” chưa được chứng minh.
+The snippet above **is not standalone runnable SQL**: it still needs checks for `amount > 0`, distinct source/target, target existence, overflow protection, updated row count checks on both sides, error handling, transaction boundaries, and the right isolation level for the DBMS. Without those, the claim "all errors roll back" is unproven.
 
-### 4.1. Khi ngoại lệ xảy ra trước hoặc sau commit
+### 4.1. When Exceptions Occur Before or After Commit
 
-| Thời điểm phát hiện lỗi | Trạng thái có thể còn lại | Bảo đảm nên ghi |
+| Point Error Is Detected | Possible Remaining State | Guarantee to Document |
 | --- | --- | --- |
-| Kiểm tra đầu vào trước giao dịch | Chưa có cập nhật nào | Từ chối; không thay đổi dữ liệu |
-| Trong giao dịch trước commit | Có các thay đổi chưa commit | Rollback các thay đổi thuộc giao dịch, nếu rollback hoàn tất |
-| Sau khi DB đã commit nhưng trước khi phản hồi tới client | DB đã đổi, client có thể không biết | Cần truy vấn trạng thái theo định danh thao tác |
-| Ghi DB xong nhưng gửi email ngoài DB thất bại | DB đã đổi; email chưa gửi hoặc trạng thái chưa rõ | Nêu rõ email được gửi lại thế nào; rollback DB không thu hồi email |
-| Tiến trình chết khi commit đang diễn ra | Phản hồi có thể không cho biết DB đã commit hay chưa | Khôi phục bằng tra cứu kết quả bền vững, không suy đoán |
+| Input validation before transaction | No updates yet | Reject; data unchanged |
+| Inside transaction before commit | Uncommitted changes exist | Roll back changes belonging to the transaction, if rollback completes |
+| After DB committed but before responding to client | DB changed, client may not know | Need status lookup by operation identifier |
+| DB write succeeded but external email notification failed | DB changed; email unsent or unknown | State how email is retried; DB rollback does not recall email |
+| Process crashed while commit was in progress | Response may not indicate whether DB committed | Recover via durable result lookup, do not guess |
 
-Ngay cả khi một lệnh `COMMIT` trả lỗi hoặc kết nối bị cắt, client **không nên mặc nhiên kết luận** giao dịch chắc chắn chưa diễn ra. Có hệ thống cần tra trạng thái hoặc đối soát bằng một mã yêu cầu ổn định. Bảo đảm mạnh trong nội bộ một transaction không tự trở thành bảo đảm mạnh đối với toàn bộ yêu cầu HTTP.
+Even when a `COMMIT` command returns an error or a connection drops, the client **must not assume** the transaction definitely did not happen. Some systems require querying status or reconciling using a stable request identifier. A strong guarantee inside a single transaction does not automatically become a strong guarantee for the entire HTTP request.
 
-## 5. API mạng: phân biệt bị từ chối, đã thành công và chưa biết
+## 5. Network APIs: Distinguishing Rejected, Succeeded, and Unknown
 
-Trong hệ thống nhiều thành phần, phản hồi mạng không phải lúc nào cũng phản ánh kết quả cuối cùng. Ví dụ trình tự:
+In multi-component systems, network responses do not always reflect the final outcome. Sequence example:
 
 ```mermaid
 sequenceDiagram
     participant Client
     participant API
-    participant Store as Kho dữ liệu
+    participant Store as Data Store
     Client->>API: POST /transfers (requestId=R42)
-    API->>Store: Ghi nhận chuyển tiền R42
-    Store-->>API: COMMIT thành công
-    Note over API,Client: Kết nối đứt trước khi client nhận phản hồi
-    API--xClient: Không gửi được phản hồi thành công
+    API->>Store: Record transfer R42
+    Store-->>API: COMMIT succeeded
+    Note over API,Client: Connection drops before client receives response
+    API--xClient: Failed to deliver success response
     Client->>API: GET /transfers/R42
-    API->>Store: Tra trạng thái R42
+    API->>Store: Look up status of R42
     Store-->>API: SUCCEEDED
-    API-->>Client: R42 đã hoàn tất
+    API-->>Client: R42 completed
 ```
 
-Từ phía client, **timeout nghĩa là không nhận được phản hồi đúng hạn**. Nó không chứng minh lệnh đã thất bại; server có thể chưa nhận, đang xử lý, đã commit hoặc đã trả phản hồi nhưng phản hồi bị mất.
+From the client's perspective, **a timeout means not receiving a response in time**. It does not prove the command failed; the server may not have received it, may still be processing it, may have committed, or may have sent a response that was lost.
 
-Vì vậy một API thao tác có tác dụng phụ thường cần ba nhóm kết quả logic:
+Therefore, an API operation with side effects often needs three logical outcome categories:
 
-| Nhóm | Ý nghĩa | Hành động an toàn cho bên gọi |
+| Category | Meaning | Safe Action for Caller |
 | --- | --- | --- |
-| **SUCCEEDED** | Hệ thống đã xác nhận hậu điều kiện thành công | Nhận kết quả và không tạo lại thao tác tương đương |
-| **REJECTED / FAILED với trạng thái rõ** | Hệ thống xác nhận không áp dụng thay đổi đã cam kết, hoặc công bố rõ phần đã thực hiện | Sửa đầu vào, xử lý lỗi hoặc thử lại theo chính sách |
-| **PENDING / UNKNOWN** | Chưa có kết quả cuối cùng đáng tin cậy | Tra trạng thái/đối soát theo mã yêu cầu; tránh sinh thao tác mới |
+| **SUCCEEDED** | System confirmed success postconditions | Accept result and do not recreate an equivalent operation |
+| **REJECTED / FAILED with clear state** | System confirmed committed changes were not applied, or explicitly reports what was executed | Fix input, handle error, or retry per policy |
+| **PENDING / UNKNOWN** | No reliable final outcome yet | Query status / reconcile by request ID; avoid spawning a new operation |
 
-Đây là **nhóm ý nghĩa nghiệp vụ**, không phải bộ mã HTTP bắt buộc. Có thể dùng `201 Created` khi tài nguyên tạo thành công, `202 Accepted` khi yêu cầu mới được nhận và đang xử lý, mã `4xx` cho lỗi đầu vào/trạng thái nghiệp vụ phù hợp, hoặc `5xx` cho lỗi hạ tầng. Nhưng **mã trạng thái không đủ**; phần mô tả API phải quy định dữ liệu trả về và ý nghĩa tác dụng phụ.
+These are **business-meaning categories**, not mandatory HTTP status sets. You can use `201 Created` when a resource is created, `202 Accepted` when a request is accepted for processing, `4xx` for appropriate input/business-state errors, or `5xx` for infrastructure failures. Yet **status codes are not enough**; the API specification must define the returned payload and side-effect semantics.
 
-### 5.1. Ví dụ hợp đồng HTTP rõ về hậu quả khi lỗi
+### 5.1. Example HTTP Contract Clear About Failure Consequences
 
-Giả sử API tạo chuyển tiền trả thông tin ở dạng sau:
+Suppose the create-transfer API returns information in the following form:
 
 ```json
 {
@@ -356,13 +356,13 @@ Giả sử API tạo chuyển tiền trả thông tin ở dạng sau:
   "status": "REJECTED",
   "error": {
     "code": "INSUFFICIENT_FUNDS",
-    "message": "Số dư nguồn không đủ"
+    "message": "Insufficient source balance"
   },
   "balanceChangeApplied": false
 }
 ```
 
-Trường `balanceChangeApplied: false` chỉ được trả khi **server xác minh chắc chắn** chưa thực hiện thay đổi tương ứng. Nếu kết quả chưa rõ, phản hồi phải diễn đạt trạng thái chưa rõ và cung cấp cách đối soát, ví dụ:
+`balanceChangeApplied: false` may only be returned when the **server has positively verified** the corresponding change did not happen. If the outcome is unknown, the response must express the unknown state and provide a way to reconcile, for example:
 
 ```json
 {
@@ -372,84 +372,84 @@ Trường `balanceChangeApplied: false` chỉ được trả khi **server xác m
 }
 ```
 
-Không nên trả `balanceChangeApplied: false` chỉ vì tầng API bắt được `TimeoutException`. Nếu không có dữ liệu đáng tin cậy, trường ấy sẽ hứa một điều mà triển khai không thể bảo đảm.
+Do not return `balanceChangeApplied: false` merely because the API layer caught a `TimeoutException`. Without reliable data, that field promises something the implementation cannot guarantee.
 
-### 5.2. Idempotency giúp giảm nguy cơ xử lý lặp
+### 5.2. Idempotency Reduces the Risk of Duplicate Processing
 
-**Idempotency** là tính chất mà việc áp dụng một thao tác nhiều lần có **tác dụng đã cam kết tương đương một lần**. Ví dụ, một yêu cầu chuyển tiền gắn `requestId` hoặc khóa idempotency ổn định để server nhận ra những lần gửi lại cùng thao tác logic.
+**Idempotency** is the property that applying an operation multiple times has the **same committed effect as applying it once**. For example, a transfer request attaches a stable `requestId` or idempotency key so the server recognizes resends of the same logical operation.
 
-Một hợp đồng đủ rõ cần quy định:
+A sufficiently clear contract must specify:
 
-1. **Phạm vi khóa:** khóa là duy nhất trên người dùng, tài khoản hay toàn hệ thống?
-2. **Ràng buộc payload:** gửi lại cùng khóa nhưng dữ liệu khác bị từ chối hay được xử lý theo chính sách nào?
-3. **Lưu trữ kết quả:** trạng thái `PENDING`/`SUCCEEDED`/`REJECTED` được ghi bền vững và liên kết với hiệu ứng chính ra sao?
-4. **Thời gian duy trì:** kết quả và khóa có hiệu lực bao lâu; sau khi hết hạn bên gọi phải làm gì?
-5. **Cạnh tranh đồng thời:** hai yêu cầu cùng khóa đến cùng lúc có thể cùng thực hiện hay không?
+1. **Key scope:** is the key unique per user, per account, or system-wide?
+2. **Payload binding:** is resending the same key with different data rejected or handled by a defined policy?
+3. **Result persistence:** how are `PENDING`/`SUCCEEDED`/`REJECTED` statuses durably recorded and linked to the primary effect?
+4. **Retention period:** how long are results and keys valid; after expiration, what must the caller do?
+5. **Concurrent contention:** can two simultaneous requests with the same key execute together?
 
-Chỉ thêm header `Idempotency-Key` mà không triển khai cơ chế ghi nhận, khóa tranh chấp và truy hồi kết quả thì **chưa tạo ra bảo đảm không thực hiện lặp**.
+Merely adding an `Idempotency-Key` header without implementing persistence, contention locking, and result retrieval **creates no duplicate-prevention guarantee**.
 
-Phân biệt thêm: một phương thức HTTP `GET` được thiết kế không thay đổi tài nguyên theo hợp đồng HTTP, trong khi `POST` thường có tác dụng phụ. Nhưng việc retry có an toàn trong từng tình huống còn phụ thuộc **ngữ nghĩa cụ thể và cơ chế xử lý**; không suy đoán chỉ từ động từ HTTP.
+Distinguish further: HTTP `GET` is designed not to mutate resources under the HTTP contract, whereas `POST` typically has side effects. Yet whether a retry is safe in any specific situation still depends on **concrete semantics and handling mechanisms**; do not infer it solely from the HTTP verb.
 
-## 6. Tác dụng phụ bên ngoài: không phải thứ gì cũng hoàn tác được
+## 6. External Side Effects: Not Everything Can Be Undone
 
-Một nghiệp vụ tạo đơn có thể cần lưu đơn, giữ hàng, thu tiền và gửi thông báo. Khi có lỗi sau bước thứ ba, “rollback” có thể chỉ hoàn tác phần dữ liệu cục bộ, còn **lệnh thu tiền ở nhà cung cấp đã hoàn tất**.
+An order-creation workflow may need to save the order, reserve stock, capture payment, and send a notification. When an error occurs after step three, a "rollback" may only undo local data, while **the payment charge at the provider has already completed**.
 
 ```text
-Bước 1: Tạo đơn                 -> thành công
-Bước 2: Giữ tồn kho             -> thành công
-Bước 3: Thu/ủy quyền thanh toán  -> thành công
-Bước 4: Ghi CONFIRMED           -> thất bại
+Step 1: Create order            -> succeeded
+Step 2: Reserve stock           -> succeeded
+Step 3: Capture/authorize pay   -> succeeded
+Step 4: Write CONFIRMED         -> failed
 ```
 
-Nếu trả lời “giao dịch hoàn toàn thất bại, không có gì xảy ra”, client có thể thử thanh toán lại và tạo thêm tác dụng phụ. Một hợp đồng thực tế phải có cách biểu diễn trạng thái trung gian, đối soát khoản đã thu, lệnh bù trừ khi cần và cơ chế không thực hiện lặp.
+If the API replies "the transaction completely failed, nothing happened," the client might retry payment and cause extra side effects. A realistic contract must have ways to represent intermediate states, reconcile captured funds, issue compensating commands when needed, and prevent duplicate execution.
 
-**Compensation** (thao tác bù trừ) có thể là nhả giữ hàng hoặc yêu cầu hoàn khoản thanh toán. Nó **không giống rollback nguyên tử**: thao tác bù trừ chạy sau, có thể thất bại, và những tác dụng phụ đã quan sát được (ví dụ email đã gửi) không thể biến mất. Vì vậy cần theo dõi và đối soát cho đến khi đạt trạng thái cuối cùng.
+**Compensation** may be releasing stock holds or requesting a payment refund. It **is not the same as an atomic rollback**: compensating actions run later, can fail themselves, and already-observed side effects (such as a sent email) cannot vanish. Therefore, tracking and reconciliation are required until a terminal state is reached.
 
-### 6.1. Trách nhiệm theo từng ranh giới
+### 6.1. Responsibilities at Each Boundary
 
-| Thành phần | Hợp đồng cần làm rõ |
+| Component | Contract to Clarify |
 | --- | --- |
-| Hàm tính phí thuần | Kết quả chính xác, đầu vào hợp lệ; không có side effect |
-| Đối tượng đơn hàng | Trạng thái hợp lệ và chuyển trạng thái cho phép |
-| Kho dữ liệu | Điều kiện commit/rollback, khóa và tính bền vững |
-| Dịch vụ thanh toán ngoài | Mã yêu cầu, kết quả đã biết/chưa rõ, đối soát và thử lại |
-| Điều phối nghiệp vụ | Thứ tự bước, trạng thái trung gian, phương án bù trừ và khôi phục |
-| API phục vụ client | Kết quả có ý nghĩa, cách tra cứu, hành động được phép khi lỗi |
+| Pure fee calculation function | Accurate result, valid inputs; no side effects |
+| Order entity | Valid states and allowed state transitions |
+| Data store | Commit/rollback conditions, locking, and durability |
+| External payment service | Request ID, known/unknown outcomes, reconciliation, and retries |
+| Business orchestrator | Step ordering, intermediate states, compensation and recovery plans |
+| Client-facing API | Meaningful outcomes, lookup mechanism, allowed actions on error |
 
-Nếu một thành phần chỉ đảm bảo “lưu một hàng vào DB”, bên gọi không thể tự suy ra rằng “đặt hàng đã hoàn tất ở mọi dịch vụ”. Mỗi tầng cần **công bố bảo đảm đúng phạm vi** và tầng điều phối phải xác định cách kết hợp chúng.
+If a component only guarantees "saving one row to the DB," the caller cannot infer that "the order is completed across all services." Each layer must **publish guarantees matching its scope**, and the orchestration layer must define how they compose.
 
-## 7. Thiết kế bảng hậu điều kiện trước khi cài đặt
+## 7. Design a Postcondition Table Before Implementing
 
-Với một API có tác dụng phụ, có thể lập bảng gồm **tình huống, tác dụng phụ, phản hồi, hành động tiếp theo**. Ví dụ minh họa cho thao tác đặt giữ tồn kho:
+For an API with side effects, you can build a table with **situation, side effects, response, next action**. Illustrative example for stock reservation:
 
-| Tình huống | Hậu điều kiện / trạng thái sau thao tác | Phản hồi có thể dùng | Cách xử lý |
+| Situation | Postcondition / State After Operation | Possible Response | How to Handle |
 | --- | --- | --- | --- |
-| Số lượng âm hoặc bằng 0 | Không tạo reservation | Lỗi đầu vào, có thể là `400` | Gửi yêu cầu đúng |
-| Không đủ tồn kho trước khi giữ | Không thay đổi hàng đã giữ | Kết quả từ chối nghiệp vụ, có thể là `409` | Điều chỉnh số lượng hoặc chờ hàng |
-| Giữ hàng thành công | Có reservation ứng với `requestId`; tồn kho được trừ một lần | `201` hoặc kết quả thành công | Tiếp tục quy trình |
-| Đã tiếp nhận, xử lý bất đồng bộ | Chưa cam kết đã hoàn tất | `202` kèm URL trạng thái | Tra cứu thay vì tạo yêu cầu mới |
-| Timeout trên đường gọi | Trạng thái **chưa xác định** từ phía bên gọi | Không có phản hồi hoặc phản hồi báo chưa rõ | Tra cứu bằng mã idempotency |
-| Gọi lại với khóa đã thành công | Không tạo reservation thứ hai | Trả lại trạng thái/kết quả đã ghi | Dùng kết quả trước |
-| Gọi lại cùng khóa nhưng payload khác | Không được âm thầm tái sử dụng kết quả cho nghiệp vụ khác | Lỗi xung đột theo hợp đồng | Tạo khóa mới khi thực sự là thao tác mới |
+| Negative or zero quantity | No reservation created | Input error, e.g., `400` | Send a valid request |
+| Insufficient stock before reserving | Reserved stock unchanged | Business rejection, e.g., `409` | Adjust quantity or wait for stock |
+| Reservation succeeded | Reservation exists for `requestId`; stock deducted once | `201` or success outcome | Continue workflow |
+| Accepted, processing asynchronously | Completion not yet committed | `202` with status URL | Poll status instead of creating a new request |
+| Timeout on the call path | State **indeterminate** from caller's view | No response or unknown status response | Look up using idempotency key |
+| Retried with already-succeeded key | No second reservation created | Return recorded status/result | Use previous result |
+| Retried with same key but different payload | Must not silently reuse result for another business action | Conflict error per contract | Generate a new key when genuinely a new operation |
 
-Các mã HTTP trên là **ví dụ lựa chọn phổ biến tùy thiết kế**, không phải công thức bắt buộc. Quan trọng hơn mã số là bảo đảm nào được công bố và liệu server có dữ liệu để thực hiện bảo đảm đó hay không.
+The HTTP codes above are **common design examples**, not mandatory formulas. More important than the status numbers are which guarantees are published and whether the server has the data to uphold them.
 
-## 8. Cách kiểm thử hậu điều kiện khi thất bại
+## 8. How to Test Postconditions on Failure
 
-Đừng chỉ kiểm tra **thao tác đã báo lỗi**. Cần kiểm tra **trạng thái sau lỗi** và **khả năng khôi phục**:
+Do not test only that **the operation reported an error**. Verify **the state after failure** and **recoverability**:
 
-| Mức kiểm thử | Kiểm tra nên có | Loại lỗi phát hiện |
+| Test Level | Checks to Include | Bugs Detected |
 | --- | --- | --- |
-| **Unit test** | Đầu vào sai; không đủ số dư; tràn số; snapshot trước/sau | Cập nhật dở dang và vi phạm bất biến trong một đối tượng |
-| **Integration test** | Lỗi trong giao dịch; một lệnh update thất bại; rollback; xung đột đồng thời | Dữ liệu bị commit một phần hoặc giao dịch cách ly không phù hợp |
-| **Contract/API test** | Mã lỗi, body, `requestId`, giá trị trạng thái được xác nhận | Response hứa sai về tác dụng phụ |
-| **Retry/idempotency test** | Gửi lại cùng khóa, payload giống/khác, hai request cạnh tranh | Áp dụng tác dụng phụ hai lần |
-| **Failure injection** | Ngắt kết nối trước/sau commit, timeout khi gọi dịch vụ ngoài | Nhầm trạng thái không rõ thành thất bại chắc chắn |
-| **End-to-end test** | Thanh toán xong nhưng ghi đơn lỗi; đối soát và bù trừ | Không có đường xử lý sau lỗi giữa nhiều dịch vụ |
+| **Unit test** | Invalid inputs; insufficient balance; overflow; before/after snapshots | Partial updates and invariant violations inside one object |
+| **Integration test** | Mid-transaction errors; one update failing; rollback; concurrent conflicts | Partially committed data or unsuitable transaction isolation |
+| **Contract/API test** | Error codes, body, `requestId`, confirmed status values | Responses promising false facts about side effects |
+| **Retry/idempotency test** | Resending same key, identical/different payloads, two competing requests | Applying side effects twice |
+| **Failure injection** | Dropping connection before/after commit, timeouts calling external services | Confusing unknown state with definite failure |
+| **End-to-end test** | Payment completed yet order write failed; reconciliation and compensation | Missing failure-recovery paths across multiple services |
 
-### 8.1. Dùng ảnh chụp trạng thái để kiểm thử bảo đảm mạnh
+### 8.1. Using State Snapshots to Test the Strong Guarantee
 
-Mẫu kiểm thử:
+Test pattern:
 
 ```java
 var before = ledger.snapshot();
@@ -460,63 +460,63 @@ assertThrows(IllegalStateException.class,
 assertEquals(before, ledger.snapshot());
 ```
 
-Khi dữ liệu có nhiều bảng hoặc nhiều bản ghi, ảnh chụp cần bao phủ **mọi trạng thái thuộc phạm vi đã cam kết**. So sánh chỉ một trường có thể bỏ sót lỗi thay đổi ở trường khác.
+When data spans multiple tables or records, the snapshot must cover **all state within the committed scope**. Comparing only one field can miss unwanted mutations in another field.
 
-### 8.2. Kiểm thử bảo đảm cơ bản khác bảo đảm mạnh
+### 8.2. Testing Basic Guarantee vs. Strong Guarantee
 
-Với API nhập batch được phép **thành công một phần**, yêu cầu có thể là “bốn bản ghi đầu đã lưu và sáu bản ghi còn lại chưa được xử lý, không có bản ghi trùng, báo cáo chỉ rõ từng kết quả”. Kiểm thử phải kiểm tra **bất biến và báo cáo chính xác**, không ép toàn bộ batch giữ nguyên sau một lỗi.
+For a batch import API permitting **partial success**, the requirement might be "the first four records are saved and the remaining six are unprocessed, no duplicates exist, and the report specifies each result." Tests must verify **invariants and accurate reporting**, rather than forcing the entire batch to stay unchanged after one error.
 
-Với API hứa **all-or-nothing**, chính bài kiểm thử tương tự phải xác nhận **không bản ghi nào** được commit nếu một phần thất bại. Chọn kỳ vọng sai có thể biến một triển khai đúng hợp đồng thành “lỗi giả”.
+For an API promising **all-or-nothing**, that same test must verify **zero records** are committed if any part fails. Choosing the wrong expectation can turn a contract-compliant implementation into a "false failure."
 
-### 8.3. Chú ý các ranh giới thời điểm
+### 8.3. Watch Timing Boundaries
 
-Các điểm cần chủ động thử: trước khi sửa trạng thái; sau cập nhật thứ nhất nhưng trước cập nhật thứ hai; ngay trước commit; sau commit nhưng trước phản hồi; ngay sau gửi lệnh dịch vụ ngoài; và khi thao tác khôi phục thất bại. Lỗi xảy ra ở các thời điểm này thường làm lộ ra **chỗ hợp đồng chưa định nghĩa trạng thái trung gian**.
+Points to actively test: before mutating state; after the first update but before the second; right before commit; after commit but before response; right after sending an external service command; and when recovery itself fails. Errors at these points often expose **places where the contract left intermediate states undefined**.
 
-Nếu quy trình cho phép nhiều thao tác đồng thời, thêm kiểm thử hai yêu cầu cùng số dư hoặc cùng mã idempotency. Kiểm thử đơn luồng thành công **không đủ** để khẳng định tính nguyên tử dưới cạnh tranh.
+If the workflow allows concurrent operations, add tests with two requests targeting the same balance or same idempotency key. Single-threaded success tests **are not enough** to claim atomicity under contention.
 
-## 9. Những ngộ nhận phổ biến
+## 9. Common Misconceptions
 
-| Ngộ nhận | Vì sao nguy hiểm | Cách sửa cách nghĩ |
+| Misconception | Why It Is Dangerous | Corrected Thinking |
 | --- | --- | --- |
-| “Có exception nghĩa là không thay đổi gì.” | Có thể đã ghi DB, gọi dịch vụ khác hoặc cập nhật một phần | Đọc và kiểm chứng hậu điều kiện cho từng đường lỗi |
-| “Rollback DB sẽ hoàn tác mọi thứ.” | Email, HTTP call và cập nhật hệ thống ngoài không thuộc giao dịch cục bộ | Xác định ranh giới transaction và phương án đối soát |
-| “Timeout chắc chắn là thất bại.” | Yêu cầu có thể đã được xử lý, phản hồi bị mất | Dùng mã yêu cầu để tra cứu kết quả |
-| “Thêm idempotency key là đủ.” | Server có thể chưa lưu kết quả hoặc chưa chống xử lý cạnh tranh | Thiết kế lưu trạng thái bền vững và chống thực hiện trùng |
-| “Tất cả API phải có bảo đảm mạnh.” | Batch hoặc luồng nhiều bước có thể công bố kết quả một phần hợp lệ | Chọn mức bảo đảm theo trách nhiệm và nhu cầu bên gọi |
-| “Không ném lỗi nghĩa là không thể thất bại.” | Có thể trả giá trị `Failure` hoặc trạng thái chưa rõ | Phân biệt kênh báo lỗi với hậu quả trạng thái |
-| “Kiểm thử thấy lỗi là đủ.” | Không đo được dữ liệu còn lại sau lỗi | Chụp trạng thái trước/sau và kiểm tra bất biến |
-| “Thử lại an toàn với mọi lỗi 5xx.” | Server có thể đã commit trước khi mất kết nối | Xác định retry policy và cách tra cứu kết quả |
+| "An exception means nothing changed." | May have written to DB, called another service, or partially updated | Read and verify postconditions for every failure path |
+| "DB rollback undoes everything." | Emails, HTTP calls, and external system updates are outside local transactions | Identify transaction boundaries and reconciliation plans |
+| "Timeout definitely means failure." | Request may have been processed and response lost | Use request ID to look up outcome |
+| "Adding an idempotency key is enough." | Server may not persist results or guard against concurrent processing | Design durable state persistence and deduplication locks |
+| "All APIs must have the strong guarantee." | Batches or multi-step flows may publish valid partial outcomes | Choose guarantee level based on responsibility and caller needs |
+| "Not throwing errors means it cannot fail." | Can return a `Failure` value or unknown state | Separate the error-reporting channel from state consequences |
+| "Testing that an error occurred is enough." | Does not check remaining data after the error | Snapshot state before/after and check invariants |
+| "Retrying is safe for all 5xx errors." | Server may have committed before dropping the connection | Define retry policies and result lookup mechanisms |
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-**Tình huống:** API `POST /enrollments` đăng ký một học viên vào lớp còn chỗ. Nghiệp vụ yêu cầu một học viên chỉ có **một đăng ký hợp lệ** cho mỗi lớp; lớp không được vượt số chỗ. API lần lượt kiểm tra còn chỗ, tạo bản ghi đăng ký, trừ số chỗ rồi gửi email.
+**Scenario:** An API `POST /enrollments` enrolls a student into a class with remaining seats. Business rules require a student to have **at most one valid enrollment** per class; the class must not exceed its capacity. In sequence, the API checks seat availability, creates an enrollment record, decrements remaining seats, and sends an email.
 
-Một số tình huống xảy ra:
+Several situations occur:
 
-1. Học viên gửi số lượng chỗ không hợp lệ.
-2. Hai học viên cùng đăng ký **suất cuối**.
-3. Tạo đăng ký thành công nhưng trừ số chỗ thất bại.
-4. Cơ sở dữ liệu commit thành công nhưng phản hồi HTTP bị mất.
-5. Email xác nhận thất bại sau khi đăng ký thành công.
-6. Client gửi lại cùng yêu cầu với cùng mã idempotency, và sau đó thử cùng mã nhưng đổi học viên.
+1. A student submits an invalid seat count.
+2. Two students simultaneously enroll for the **last spot**.
+3. Creating the enrollment succeeds, yet decrementing seats fails.
+4. The database commits successfully, yet the HTTP response is lost.
+5. Confirmation email fails after enrollment succeeds.
+6. The client resends the same request with the same idempotency key, and later tries the same key with a different student.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết **hậu điều kiện thành công** cho đăng ký và bất biến về sức chứa, tính duy nhất.
-2. Với mỗi tình huống, nêu **trạng thái có thể quan sát**, phản hồi phù hợp và liệu thao tác có thể thử lại ngay hay phải tra cứu.
-3. Xác định những cập nhật nào bắt buộc nằm **trong cùng một giao dịch hoặc cập nhật có điều kiện** để giữ số chỗ và đăng ký nhất quán.
-4. Chọn nơi sở hữu mã idempotency, cách lưu kết quả, cách chống hai request cùng khóa chạy đồng thời.
-5. Đề xuất ít nhất **sáu kiểm thử** bao gồm đầu vào sai, đăng ký trùng, tranh chấp suất cuối, rollback, timeout sau commit và email gửi lại.
+1. Write the **success postconditions** for enrollment and invariants on capacity and uniqueness.
+2. For each situation, state the **observable state**, suitable response, and whether the operation can be retried directly or must be queried.
+3. Identify which updates must reside **in the same transaction or conditional update** to keep seat counts and enrollments consistent.
+4. Choose where the idempotency key is owned, how results are stored, and how to prevent two requests with the same key from running concurrently.
+5. Propose at least **six tests** covering invalid input, duplicate enrollment, last-spot contention, rollback, post-commit timeout, and email resend.
 
-**Gợi ý tự đối chiếu:** Nếu đăng ký và trừ chỗ nằm trong cùng transaction phù hợp, lỗi trước commit có thể hoàn nguyên các thay đổi DB. Sau commit nhưng trước HTTP response, client cần **tra cứu bằng mã yêu cầu**, không gửi một thao tác mới với khóa mới. Email có thể được phát qua outbox hoặc một cơ chế gửi lại bền vững; lỗi email không nên tự động làm mất đăng ký đã hoàn tất nếu hợp đồng không quy định như vậy. Với suất cuối, phải bảo vệ **điều kiện còn chỗ tại thời điểm cập nhật** và ràng buộc duy nhất trên dữ liệu, thay vì chỉ đọc số chỗ rồi kiểm tra bằng `if` ở tầng Java.
+**Self-check hint:** If enrollment and seat decrement are inside an appropriate transaction, errors before commit can roll back DB changes. After commit but before HTTP response, the client needs to **look up by request ID**, not submit a new operation with a new key. Emails can be dispatched via an outbox or durable retry mechanism; an email failure should not automatically erase a completed enrollment unless the contract specifies so. For the last spot, enforce the **availability condition at update time** and a unique constraint in data storage, rather than reading the count and checking with `if` in Java alone.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Hậu điều kiện thành công** cho biết kết quả chính xác và tác dụng phụ được phép khi thao tác hoàn tất.
-- **Bảo đảm khi thất bại** cho biết trạng thái nào phải giữ nguyên, trạng thái nào có thể đã đổi, và bên gọi nên xử lý ra sao.
-- **Bảo đảm mạnh** là trạng thái thuộc phạm vi cam kết không đổi sau lỗi đã xác định; **bảo đảm cơ bản** vẫn cho phép thay đổi một phần nhưng giữ bất biến.
-- **Rollback có giới hạn** trong giao dịch và hệ thống cụ thể; API có tác dụng phụ ngoài ranh giới đó cần chính sách khôi phục, đối soát và idempotency.
-- **Không nhận được phản hồi không chứng minh thao tác chưa xảy ra**. Trạng thái chưa rõ là một kết quả cần được thiết kế rõ.
-- **Kiểm thử phải kiểm tra hậu quả sau lỗi**, không chỉ kiểm tra mã lỗi hoặc ngoại lệ.
+- **Success postconditions** specify the exact result and allowed side effects upon completion.
+- **Failure guarantees** specify which state must remain unchanged, which state may have changed, and how callers should react.
+- **Strong guarantee** means state within the committed scope is unchanged after defined errors; **basic guarantee** permits partial changes while preserving invariants.
+- **Rollback is bounded** to specific transactions and systems; APIs with side effects outside that boundary need recovery, reconciliation, and idempotency policies.
+- **Receiving no response does not prove an operation did not occur.** Unknown state is an outcome that must be designed explicitly.
+- **Tests must verify post-failure state**, not merely error codes or exceptions.
 
-Một hợp đồng API đáng tin cậy giúp người gọi trả lời ba câu hỏi sau mọi lời gọi: **đã hoàn tất điều gì, còn điều gì chưa chắc chắn, và bước tiếp theo nào an toàn?** Khi câu trả lời được đặc tả và kiểm chứng, thay đổi triển khai sẽ ít tạo ra lỗi khó phát hiện ở các đường thất bại.
+A reliable API contract helps callers answer three questions after every call: **what completed, what remains uncertain, and what next step is safe?** When answers are specified and verified, implementation changes are far less likely to introduce hard-to-detect bugs on failure paths.

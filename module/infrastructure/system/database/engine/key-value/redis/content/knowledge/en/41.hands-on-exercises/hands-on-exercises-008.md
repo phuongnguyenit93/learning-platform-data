@@ -1,74 +1,74 @@
-# Xây hàng đợi Streams có xác nhận và xử lý lại
+# Building a Streams Queue with Acknowledgment and Reprocessing
 
-## Mục tiêu bài tập
+## Exercise Objective
 
-Trong chương **Bài tập tổng hợp**, bạn sẽ xây một hàng đợi công việc bằng Redis Streams, có consumer group, xác nhận sau xử lý và thu hồi công việc bị bỏ dở.
+In the **Hands-On Exercises** chapter, you will build a job queue using Redis Streams with consumer groups, post-processing acknowledgment, and recovery of abandoned work.
 
-Bài không dừng ở việc đọc được message. Bạn cần chứng minh:
+The exercise does not stop at reading messages. You must prove:
 
-- Message đã giao nhưng chưa hoàn tất vẫn có thể được tìm lại.
-- Worker khác có thể xử lý công việc của worker đã dừng.
-- Crash sau tác động nghiệp vụ nhưng trước ACK không làm tác động bị nhân đôi trong mô hình lab.
-- Message lỗi không bị ACK như thành công.
-- Retry, dead-letter và retention có policy rõ ràng.
+- Delivered but unfinished messages can still be found again.
+- Another worker can handle work from a stopped worker.
+- Crashing after the business effect yet before ACK does not duplicate the effect in the lab model.
+- Failed messages are not ACKed as successful.
+- Retries, dead-lettering, and retention have explicit policies.
 
-Ví dụ dùng Redis Open Source 7.2 làm mốc; XAUTOCLAIM có từ 6.2 và response có phần deleted IDs từ Redis 7. Phần Java dùng Java 17, Spring Data Redis 3.5 và StringRedisTemplate đã cấu hình cho Redis lab.
+Examples use Redis Open Source 7.2 as the baseline; XAUTOCLAIM has been available since 6.2 and responses include the deleted IDs section since Redis 7. The Java section uses Java 17, Spring Data Redis 3.5, and StringRedisTemplate configured for the lab Redis.
 
-Toàn bộ ID, report và timestamp là dữ liệu giả. Dùng instance/namespace riêng; các lệnh seed/reset không áp dụng lên queue đang có dữ liệu thật.
+All IDs, reports, and timestamps are dummy data. Use a dedicated instance/namespace; seed/reset commands must not be run on queues holding real data.
 
-## 1. Chọn hợp đồng giao nhận
+## 1. Choosing the Delivery Contract
 
-Hàng đợi của bài xử lý job build_report. Mỗi job có business ID ổn định, có thể được giao lại nhiều lần.
+The exercise queue processes `build_report` jobs. Each job has a stable business ID and may be delivered multiple times.
 
-Mô hình mục tiêu là **xử lý có thể lặp, tác động phải được kiểm soát**:
+The target model is **repeatable processing, controlled effects**:
 
 ```text
-producer ghi message
-    -> worker nhận trong consumer group
-    -> message nằm trong pending entries list
-    -> tác động nghiệp vụ được commit hoặc xác minh đã commit
-    -> worker XACK
+producer writes message
+    -> worker receives within consumer group
+    -> message sits in pending entries list
+    -> business effect is committed or verified committed
+    -> worker calls XACK
 ```
 
-Nếu worker chết trước ACK, công việc có thể được giao lại. Vì vậy, đây không phải lời hứa rằng handler chỉ chạy đúng một lần.
+If a worker dies before ACK, work may be redelivered. Therefore, this is not a promise that the handler executes only once.
 
-### 1.1. Tác động nghiệp vụ của lab
+### 1.1. The Lab's Business Effect
 
-Để có thể kiểm chứng hoàn chỉnh trên Redis, tác động lab được định nghĩa rất nhỏ: tạo một bản kết quả có khóa job_id trong một Hash kết quả.
+To allow complete verification on Redis, the lab effect is defined minimally: creating one result record keyed by `job_id` in a results Hash.
 
 ```text
 job-001 -> report:r-001
 ```
 
-HSETNX tạo đúng một field theo job_id; field kết quả **chính là tác động lab**, không phải một cờ done được đặt trước một tác động khác.
+HSETNX creates a single field by `job_id`; the result field **is the lab effect itself**, not a "done" flag placed in front of another effect.
 
-Khi xử lý lại, worker kiểm tra kết quả đã có có cùng ý nghĩa hay không rồi mới ACK. Với render file, gửi email hoặc gọi dịch vụ bên ngoài, cần cơ chế idempotency/transaction của hệ đích; mẫu Hash này không tự bao phủ các tác động đó.
+When reprocessing, the worker checks whether an existing result has the same meaning before calling ACK. For rendering files, sending emails, or calling external services, you need the target system's idempotency/transaction mechanism; this Hash pattern does not automatically cover those effects.
 
-### 1.2. Những điều không được gộp
+### 1.2. Concepts Not to Conflate
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Stream entry ID | Định danh một entry trong log Redis |
-| job_id | Định danh công việc nghiệp vụ/idempotency |
-| Consumer group | Theo dõi giao nhận cho một nhóm xử lý |
-| Consumer name | Danh tính một worker trong group |
-| PEL | Những entry đã giao nhưng chưa ACK |
-| XACK | Xóa entry khỏi PEL của group, không chứng minh tác động ngoài Redis |
-| Retention | Quyết định giữ/xóa payload trong Stream |
+| Stream entry ID | Identifier of an entry in the Redis log |
+| job_id | Business/idempotency job identifier |
+| Consumer group | Tracks delivery for a processing group |
+| Consumer name | Identity of one worker within the group |
+| PEL | Entries delivered but not yet ACKed |
+| XACK | Removes entry from the group's PEL, does not prove external effects |
+| Retention | Decides keeping/deleting payloads in the Stream |
 
-Hai entry khác nhau có thể cùng job_id nếu producer retry. Một job có thể được handler chạy nhiều lần, nhưng tác động lab chỉ được tạo một lần.
+Two different entries can share the same `job_id` if the producer retries. A job's handler may run multiple times, yet the lab effect is created only once.
 
-## 2. Thiết kế key và message
+## 2. Key and Message Design
 
 ### 2.1. Namespace
 
 ```text
-lab:jobs:{reports}:main       Stream chính
-lab:jobs:{reports}:effects    Hash kết quả lab
-lab:jobs:{reports}:dlq        Stream dead-letter khi mở rộng
+lab:jobs:{reports}:main       Main Stream
+lab:jobs:{reports}:effects    Lab effects Hash
+lab:jobs:{reports}:dlq        Dead-letter Stream in extensions
 ```
 
-Tag {reports} giúp các key liên quan cùng slot nếu triển khai thao tác nhiều key trên Cluster. Nó cũng đặt queue này trên một slot; không tự chia tải toàn bộ công việc.
+The `{reports}` tag puts related keys in the same slot if deploying multi-key operations on Cluster. It also places this queue on a single slot; it does not automatically split load across the whole workload.
 
 Consumer group:
 
@@ -76,26 +76,26 @@ Consumer group:
 report-workers
 ```
 
-Hai worker lab:
+Two lab workers:
 
 ```text
 worker-a
 worker-b
 ```
 
-Trong triển khai thật, consumer name nên phân biệt các instance đang chạy đồng thời, chẳng hạn kèm instance ID. Dùng cùng tên cho nhiều process làm khó quan sát ownership và phục hồi.
+In a real deployment, consumer names should distinguish concurrently running instances, such as including an instance ID. Reusing the same name across multiple processes makes ownership and recovery hard to observe.
 
-### 2.2. Schema message
+### 2.2. Message Schema
 
-| Field | Hợp đồng |
+| Field | Contract |
 |---|---|
-| schema_version | Text 1 cho schema của bài |
-| job_id | ID nghiệp vụ ổn định, không đổi khi retry cùng job |
+| schema_version | Text 1 for this exercise's schema |
+| job_id | Stable business ID, unchanged when retrying the same job |
 | job_type | build_report |
-| report_id | ID báo cáo giả cần tạo |
-| created_at_ms | Unix milliseconds dạng text |
+| report_id | Dummy report ID to create |
+| created_at_ms | Unix milliseconds as text |
 
-Ví dụ:
+Example:
 
 ```text
 schema_version 1
@@ -105,25 +105,25 @@ report_id r-001
 created_at_ms 1795900000000
 ```
 
-Không dùng Stream entry ID làm khóa idempotency nếu producer có thể tạo lại một entry cho cùng công việc. Nếu cùng job_id nhưng report_id khác, đó là collision/hợp đồng sai, không được coi là duplicate thành công.
+Do not use the Stream entry ID as the idempotency key if the producer can create a new entry for the same job. If the same `job_id` appears with a different `report_id`, that is a collision/contract error, not a successful duplicate.
 
-## 3. Khởi tạo group đúng điểm bắt đầu
+## 3. Initializing the Group at the Right Starting Point
 
-Trên Redis lab trống:
+On an empty lab Redis:
 
 ```text
 XGROUP CREATE lab:jobs:{reports}:main report-workers 0-0 MKSTREAM
 ```
 
-0-0 có nghĩa group sẽ nhận cả các entry có sẵn sau mốc đó. MKSTREAM tạo Stream rỗng khi chưa có key.
+`0-0` means the group will receive entries already present after that point as well. MKSTREAM creates an empty Stream if the key does not exist yet.
 
-Nếu dùng $, group bắt đầu tại cuối Stream hiện tại; các entry đã tồn tại trước lúc tạo group không tự trở thành backlog của group mới. Đó là lựa chọn có chủ đích, không phải default vô hại. Xem [XGROUP CREATE](https://redis.io/docs/latest/commands/xgroup-create/).
+Using `$` starts the group at the current end of the Stream; entries existing before group creation do not automatically become the new group's backlog. That is an intentional choice, not a harmless default. See [XGROUP CREATE](https://redis.io/docs/latest/commands/xgroup-create/).
 
-Nếu group đã tồn tại, xác minh đúng môi trường và cấu hình. Không DESTROY rồi tạo lại chỉ để bỏ lỗi BUSYGROUP; thao tác đó làm thay đổi trạng thái giao nhận.
+If the group already exists, verify the environment and configuration. Do not DESTROY and recreate merely to bypass a BUSYGROUP error; that resets delivery state.
 
-### 3.1. Seed có ID cố định để dễ theo dõi
+### 3.1. Seeding Fixed IDs for Easy Tracking
 
-Chỉ dùng các ID dưới đây trên fixture Stream mới:
+Use the IDs below only on a fresh Stream fixture:
 
 ```text
 XADD lab:jobs:{reports}:main 1000-0 schema_version 1 job_id job-001 job_type build_report report_id r-001 created_at_ms 1795900000000
@@ -132,19 +132,19 @@ XADD lab:jobs:{reports}:main 1002-0 schema_version 1 job_id job-003 job_type bui
 XLEN lab:jobs:{reports}:main
 ```
 
-XLEN trả 3. ID 1000-0 trong lab là ID chủ động để transcript dễ đọc, không đại diện thời gian hiện tại. Không tính tuổi công việc thật từ các ID giả này.
+XLEN returns 3. ID `1000-0` in the lab is chosen intentionally to make transcripts easy to read, and does not represent current time. Do not calculate real job age from these dummy IDs.
 
-Producer bình thường có thể dùng * và giữ ID server trả về:
+Normal producers can use `*` and keep the server-returned ID:
 
 ```text
 XADD lab:jobs:{reports}:main * schema_version 1 job_id job-004 job_type build_report report_id r-004 created_at_ms 1795900003000
 ```
 
-Không cần chạy dòng job-004 trong transcript ba job cơ bản. XADD append một entry; timeout khi ghi có thể để kết quả chưa rõ. Với mốc Redis 7.2, retry XADD * có thể tạo entry khác cho cùng job_id. Xem [XADD](https://redis.io/docs/latest/commands/xadd/).
+There is no need to run the `job-004` line during the basic three-job transcript. XADD appends an entry; a timeout while writing can leave an indeterminate outcome. At the Redis 7.2 baseline, retrying `XADD *` can create a second entry for the same `job_id`. See [XADD](https://redis.io/docs/latest/commands/xadd/).
 
-## 4. Nhận, xử lý và ACK một job
+## 4. Receiving, Processing, and ACKing a Job
 
-### 4.1. Nhận việc mới
+### 4.1. Receiving New Work
 
 Worker A:
 
@@ -152,27 +152,27 @@ Worker A:
 XREADGROUP GROUP report-workers worker-a COUNT 1 STREAMS lab:jobs:{reports}:main >
 ```
 
-Kỳ vọng nhận 1000-0. Dấu > yêu cầu những entry chưa được giao cho group, không phải mọi entry chưa ACK.
+Expect to receive `1000-0`. The `>` symbol requests entries never yet delivered to the group, not all unACKed entries.
 
-Sau khi nhận:
+After receiving:
 
 ```text
 XPENDING lab:jobs:{reports}:main report-workers
 XPENDING lab:jobs:{reports}:main report-workers - + 10
 ```
 
-1000-0 đang pending, thuộc worker-a. Chưa ACK không có nghĩa message bị xóa khỏi Stream.
+`1000-0` is pending, owned by `worker-a`. Not being ACKed does not mean the message was deleted from the Stream.
 
-### 4.2. Thực hiện tác động lab
+### 4.2. Executing the Lab Effect
 
 ```text
 HSETNX lab:jobs:{reports}:effects job-001 report:r-001
 HGET lab:jobs:{reports}:effects job-001
 ```
 
-Lần đầu HSETNX trả 1. Nếu trả 0, phải đọc field đang có và xác minh nó đúng bằng kết quả mong muốn của cùng công việc.
+The first time HSETNX returns 1. If it returns 0, read the existing field and verify it matches the expected result for the same job.
 
-Chỉ sau khi tác động đã tồn tại đúng hợp đồng:
+Only after the effect exists per contract:
 
 ```text
 XACK lab:jobs:{reports}:main report-workers 1000-0
@@ -180,31 +180,31 @@ XPENDING lab:jobs:{reports}:main report-workers
 XLEN lab:jobs:{reports}:main
 ```
 
-Kỳ vọng pending về 0, nhưng XLEN vẫn 3. ACK không xóa payload Stream. XACK trả số entry đã bỏ khỏi PEL; gọi lại cùng ID có thể trả 0 vì không còn pending. Xem [XACK](https://redis.io/docs/latest/commands/xack/).
+Expect pending to drop to 0, while XLEN stays 3. ACK does not delete the Stream payload. XACK returns the number of entries removed from PEL; calling again with the same ID can return 0 since it is no longer pending. See [XACK](https://redis.io/docs/latest/commands/xack/).
 
-### 4.3. Không dùng NOACK cho hợp đồng này
+### 4.3. Do Not Use NOACK for This Contract
 
-NOACK bỏ theo dõi pending cho entry nhận được. Nếu handler chết, bạn mất đường phục hồi dựa trên PEL như bài đang thiết kế.
+NOACK skips pending tracking for delivered entries. If the handler crashes, you lose the PEL-based recovery path designed here.
 
-Không chọn NOACK hoặc một API auto-ack chỉ để giảm thao tác rồi vẫn hứa xử lý lại khi worker chết. Xem [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/).
+Do not pick NOACK or an auto-ack API just to reduce operations while still promising reprocessing when a worker dies. See [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/).
 
-## 5. Tái hiện worker dừng trước tác động
+## 5. Reproducing a Worker Stopping Before the Effect
 
-Worker A nhận job tiếp:
+Worker A takes the next job:
 
 ```text
 XREADGROUP GROUP report-workers worker-a COUNT 1 STREAMS lab:jobs:{reports}:main >
 ```
 
-Kỳ vọng nhận 1001-0. Bây giờ dừng A hoặc chủ động không xử lý/không ACK trong lab.
+Expect to receive `1001-0`. Now stop A or intentionally neither process nor ACK in the lab.
 
-Worker B đọc việc mới:
+Worker B reads new work:
 
 ```text
 XREADGROUP GROUP report-workers worker-b COUNT 1 STREAMS lab:jobs:{reports}:main >
 ```
 
-B nhận 1002-0, không tự nhận 1001-0 đang pending của A. B hoàn tất job-003:
+B receives `1002-0`, not `1001-0` which is pending under A. B completes `job-003`:
 
 ```text
 HSETNX lab:jobs:{reports}:effects job-003 report:r-003
@@ -212,51 +212,51 @@ XACK lab:jobs:{reports}:main report-workers 1002-0
 XPENDING lab:jobs:{reports}:main report-workers - + 10
 ```
 
-Kỳ vọng còn 1001-0 ở PEL của A.
+Expect `1001-0` to remain in A's PEL.
 
-Đây là lỗi thiết kế thường gặp: worker chỉ liên tục XREADGROUP với >, còn pending cũ không bao giờ được thu hồi. Queue vẫn nhận job mới nhưng job của worker chết bị treo.
+This is a common design mistake: workers only keep calling XREADGROUP with `>`, so old pending items are never reclaimed. The queue keeps accepting new jobs while dead workers' jobs hang indefinitely.
 
-## 6. Đọc lại pending của chính consumer
+## 6. Re-reading a Consumer's Own Pending Entries
 
-Nếu A khởi động lại với cùng consumer name và có policy tiếp tục pending của mình:
+If A restarts with the same consumer name and has a policy to resume its own pending work:
 
 ```text
 XREADGROUP GROUP report-workers worker-a COUNT 10 STREAMS lab:jobs:{reports}:main 0-0
 ```
 
-Dùng ID lịch sử thay > để đọc các pending entry của **consumer đó**. Nó không tự lấy pending của mọi consumer trong group.
+Using a historical ID instead of `>` reads pending entries belonging to **that consumer**. It does not automatically fetch pending entries for all consumers in the group.
 
-Đọc lại có thể làm thay đổi idle/delivery metadata. Nếu chạy bước quan sát này trước bài claim tiếp theo, hãy tính thời gian idle lại từ lần giao/đọc gần nhất.
+Re-reading can alter idle/delivery metadata. If you run this observation step before the next claim step, measure idle time from the most recent delivery/read.
 
-### 6.1. Đừng lặp vô hạn trên message lỗi đầu tiên
+### 6.1. Do Not Loop Infinitely on the First Failing Message
 
-Nếu luôn đọc từ 0-0, gặp một entry lỗi và không ACK, rồi quay lại ngay từ 0-0, worker có thể xử lý nóng cùng entry đó.
+If you always read from `0-0`, hit a failing entry without ACKing it, and immediately jump back to `0-0`, the worker can hot-loop on the same entry.
 
-Một vòng đọc lịch sử cần cursor/progress theo lượt, giới hạn batch và policy retry. Khi hoàn tất một lượt, có thể quay lại sau khoảng thời gian thích hợp. Đừng để recovery chặn hoàn toàn việc mới hoặc để việc mới làm recovery bị bỏ quên.
+A history-reading loop needs a per-pass cursor/progress, batch limits, and a retry policy. Once a pass completes, it can return after an appropriate interval. Do not let recovery completely starve new work, nor let new work leave recovery neglected.
 
-Đối với worker mới có tên mới, dùng claim để nhận pending từ consumer cũ thay vì giả định đổi tên là tự kế thừa PEL.
+For a new worker with a new name, use claim to take over pending entries from old consumers rather than assuming renaming inherits PEL automatically.
 
-## 7. Thu hồi bằng XAUTOCLAIM
+## 7. Reclaiming with XAUTOCLAIM
 
-### 7.1. Claim job của A về B
+### 7.1. Claiming A's Job onto B
 
-Trong lab, chọn min-idle-time là 1000 milliseconds. Sau khi 1001-0 đã idle ít nhất thời gian đó:
+In the lab, choose `min-idle-time` of 1000 milliseconds. Once `1001-0` has been idle for at least that long:
 
 ```text
 XAUTOCLAIM lab:jobs:{reports}:main report-workers worker-b 1000 0-0 COUNT 10
 ```
 
-Với fixture còn một pending hợp lệ, response ở Redis 7.x có ba phần:
+With one valid pending entry remaining, the response in Redis 7.x has three parts:
 
 ```text
 next cursor
-claimed entries với ID và field/value
-deleted IDs đã bị loại khỏi PEL vì payload không còn
+claimed entries with ID and field/value
+deleted IDs removed from PEL because payload no longer exists
 ```
 
-Kỳ vọng claimed entries có 1001-0, owner chuyển sang worker-b. Nếu chưa đủ idle, danh sách claimed có thể rỗng.
+Expect claimed entries to contain `1001-0`, with ownership transferred to `worker-b`. If not yet idle long enough, the claimed list can be empty.
 
-Xử lý tác động rồi ACK:
+Execute the effect and then ACK:
 
 ```text
 HSETNX lab:jobs:{reports}:effects job-002 report:r-002
@@ -266,109 +266,109 @@ XPENDING lab:jobs:{reports}:main report-workers
 HLEN lab:jobs:{reports}:effects
 ```
 
-Sau khi cả ba job hoàn tất: pending=0 và HLEN effects=3.
+After all three jobs finish: `pending=0` and `HLEN effects=3`.
 
-### 7.2. Cursor không phải trang kết quả có kích thước cố định
+### 7.2. The Cursor Is Not a Fixed-Size Result Page
 
-Vòng reaper phải dùng cursor server trả làm start cho lần tiếp. Danh sách claim rỗng chưa đồng nghĩa đã quét hết nếu cursor còn khác 0-0.
+The reaper loop must pass the server-returned cursor as the start for the next pass. An empty claimed list does not mean scanning finished if the cursor is still not `0-0`.
 
-Khi cursor về 0-0, lượt quét đã hết. Vẫn cần bắt đầu lượt mới sau khoảng chờ vì các entry chưa đủ idle lúc trước có thể đủ điều kiện sau đó.
+When the cursor returns `0-0`, that scan pass is done. You still need to start a new pass after a wait interval because entries not idle enough earlier may qualify later.
 
-COUNT là ngân sách claim/scan theo semantics command, không hứa luôn trả đủ số lượng. Đặt batch nhỏ, giới hạn công việc mỗi lượt và tránh busy-loop. Xem [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/).
+COUNT is a claim/scan budget per command semantics, not a promise to always return that many items. Keep batches small, bound work per pass, and avoid busy-looping. See [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/).
 
-### 7.3. Deleted IDs là tín hiệu mất payload
+### 7.3. Deleted IDs Signal Lost Payloads
 
-Ở Redis 7+, XAUTOCLAIM có thể gặp ID còn trong PEL nhưng payload đã bị XDEL/trim. Nó dọn tham chiếu PEL đó và trả ID trong phần deleted.
+In Redis 7+, XAUTOCLAIM can encounter IDs still in PEL whose payloads were removed via XDEL/trimming. It clears that PEL reference and returns the ID in the deleted section.
 
-Đừng đếm những ID này như job xử lý thành công. Bạn không còn payload để chạy lại từ Stream; cần cảnh báo, đối soát nguồn và sửa retention.
+Do not count those IDs as successfully processed jobs. You no longer have the payload to rerun from the Stream; alert, reconcile with the source, and fix retention.
 
-Nếu dùng Redis 6.2 hoặc client adapter khác, response shape có thể khác; parser phải theo phiên bản, không hard-code ba phần cho mọi server.
+If using Redis 6.2 or another client adapter, the response shape may differ; parsers must match the server version rather than hardcoding three parts for every server.
 
-### 7.4. XCLAIM khi đã có danh sách ID
+### 7.4. XCLAIM When You Already Have an ID List
 
-Một cách khác là XPENDING có phân trang/chọn idle rồi XCLAIM:
+Another approach is paginated/idle-filtered XPENDING followed by XCLAIM:
 
 ```text
 XPENDING lab:jobs:{reports}:main report-workers IDLE 1000 - + 10
 XCLAIM lab:jobs:{reports}:main report-workers worker-b 1000 1001-0
 ```
 
-XCLAIM kiểm tra điều kiện idle tại thời điểm claim. Danh sách XPENDING thu trước đó không phải khóa giữ công việc.
+XCLAIM checks the idle condition at claim time. The XPENDING list fetched earlier is not a lock holding the work.
 
-Không dùng FORCE như cách mặc định để “lấy cho được” một entry, vì nó thay đổi điều kiện thông thường của giao thức. Xem [XCLAIM](https://redis.io/docs/latest/commands/xclaim/).
+Do not use FORCE as a default way to "grab an entry at all costs", as it alters the normal protocol condition. See [XCLAIM](https://redis.io/docs/latest/commands/xclaim/).
 
-## 8. min-idle-time không phải khóa thực thi
+## 8. min-idle-time Is Not an Execution Lock
 
-Claim thay ownership trong PEL; nó không giết thread cũ hoặc hủy RPC mà worker A đã gửi.
+Claiming changes ownership in PEL; it does not kill the old thread or cancel an RPC that worker A already sent.
 
-Timeline có thể xảy ra:
+Possible timeline:
 
 ```text
-A nhận job, bắt đầu tác động chậm
-idle vượt ngưỡng
-B claim cùng job
-A và B đều tiếp tục chạy
+A receives job, starts slow effect
+idle exceeds threshold
+B claims the same job
+A and B both continue running
 ```
 
-Nếu tác động không idempotent hoặc không có cơ chế kiểm soát cạnh tranh ở hệ đích, hai worker vẫn có thể tạo hai tác động.
+If the effect is not idempotent or lacks concurrency control at the target system, two workers can still produce two effects.
 
-XACK cũng không nhận consumer name như điều kiện owner. Một worker cũ có thể gửi ACK cho entry của group; không coi ownership PEL là fencing token nghiệp vụ.
+XACK also does not take consumer name as an ownership condition. An old worker can still send ACK for a group entry; do not treat PEL ownership as a business fencing token.
 
-### 8.1. Chọn ngưỡng có tính tới công việc đang chờ
+### 8.1. Choosing a Threshold Accounting for Queued Work
 
-min-idle phải xét:
+min-idle must consider:
 
-- Thời gian xử lý và timeout nghiệp vụ.
-- Thời gian một entry nằm trong batch đã được giao nhưng chưa bắt đầu.
-- Network pause, GC pause và thời gian shutdown.
-- Tần suất reaper và giới hạn tài nguyên.
+- Processing time and business timeouts.
+- Time an entry sits in a delivered batch before starting.
+- Network pauses, GC pauses, and shutdown duration.
+- Reaper frequency and resource limits.
 
-COUNT lớn cộng xử lý tuần tự có thể làm entry cuối batch trông “idle lâu” dù worker chưa chết. Không chọn ngưỡng chỉ dựa trên thời gian xử lý một job ngắn.
+A large COUNT plus sequential processing can make the last entry in a batch look "idle for a long time" even though the worker is alive. Do not choose a threshold based solely on one short job's processing time.
 
-Ngưỡng 1 giây của lab chỉ để quan sát nhanh, không phải khuyến nghị production.
+The lab's 1-second threshold is only for fast observation, not a production recommendation.
 
-### 8.2. Tác động ngoài Redis
+### 8.2. Effects Outside Redis
 
-Các cách có thể phù hợp tùy hệ đích:
+Appropriate approaches depend on the target system:
 
-| Hệ đích | Cơ chế cần xem |
+| Target System | Mechanism to Consider |
 |---|---|
-| Database nghiệp vụ | Transaction chứa thay đổi và khóa unique theo job_id |
-| API bên ngoài | Idempotency key và cách truy vấn kết quả request chưa rõ |
-| Object/file output | Tên/version có kiểm soát, commit/replace và đối soát |
-| Tài nguyên có lease | Fencing/version được hệ đích thực sự kiểm tra |
+| Business database | Transaction containing the change and a unique constraint on `job_id` |
+| External API | Idempotency key and a way to query indeterminate request results |
+| Object/file output | Controlled naming/versioning, atomic commit/replace, and reconciliation |
+| Leased resource | Fencing/version actually checked by the target system |
 
-Mẫu “SET NX done trước, sau đó gọi API” có khoảng crash làm mất tác động. Mẫu “gọi API xong rồi SET done” có khoảng crash làm lặp tác động. Không dùng một cờ Redis đơn giản để tuyên bố exactly-once cho hệ thống ngoài.
+The pattern "SET NX done first, then call API" has a crash window that loses the effect. The pattern "call API then SET done" has a crash window that duplicates the effect. Do not use a simple Redis flag to claim exactly-once for external systems.
 
-## 9. Crash sau tác động nhưng trước ACK
+## 9. Crash After Effect but Before ACK
 
-Dùng một job lab mới hoặc reset fixture riêng. Worker thực hiện:
+Use a new lab job or reset the dedicated fixture. The worker runs:
 
 ```text
 HSETNX lab:jobs:{reports}:effects job-002 report:r-002
 ```
 
-Sau đó dừng trước XACK. Reaper claim và gọi lại cùng tác động.
+Then stop before XACK. The reaper claims and invokes the same effect again.
 
-HSETNX lần sau trả 0; HGET trả đúng report:r-002. Handler coi tác động đã có đúng nghĩa rồi ACK. HLEN không tăng cho job đó.
+The next HSETNX returns 0; HGET returns the matching `report:r-002`. The handler treats the effect as already validly present and calls ACK. HLEN does not increase for that job.
 
-Nếu field đã có report:r-other, handler phải báo idempotency conflict, không ACK như thành công. Business ID tái sử dụng với nội dung khác cần được điều tra.
+If the field already holds `report:r-other`, the handler must report an idempotency conflict and not ACK as success. Business ID reuse with different content must be investigated.
 
-### 9.1. Duplicate từ producer cũng cần cùng quy tắc
+### 9.1. Producer Duplicates Need the Same Rule
 
-Producer có thể XADD hai entry khác ID nhưng cùng job_id/report_id. Cả hai entry vẫn cần được xử lý/ACK theo group, trong khi kết quả nghiệp vụ chỉ có một.
+A producer can XADD two entries with different IDs yet the same `job_id`/`report_id`. Both entries still need to be processed/ACKed for the group, while the business result exists only once.
 
-Nếu muốn ngăn duplicate ngay ở đường xuất bản, cần giao thức dedup/outbox phù hợp với nguồn dữ liệu. Có consumer idempotent không tự bảo đảm producer không bỏ mất một job trước XADD.
+If you want to prevent duplicates right on the publish path, a deduplication/outbox protocol matched to the data source is required. Having an idempotent consumer does not guarantee the producer never dropped a job before XADD.
 
-### 9.2. Giữ dữ liệu idempotency đủ lâu
+### 9.2. Keep Idempotency Data Long Enough
 
-Nếu xóa kết quả/marker idempotency trước cửa sổ có thể replay, một job cũ có thể tạo tác động lần nữa.
+If idempotency results/markers are deleted before the possible replay window closes, an old job can recreate the effect.
 
-Retention của kết quả, backup, redrive DLQ và tuổi replay phải được thiết kế cùng nhau. Không đặt TTL tùy tiện lên cả effects Hash rồi vẫn hứa chống trùng lâu dài.
+Retention of results, backups, DLQ redrives, and replay age must be designed together. Do not set an arbitrary TTL on the entire `effects` Hash and still promise long-term deduplication.
 
-## 10. Java worker có ACK thủ công
+## 10. Java Worker with Manual ACK
 
-Ví dụ sau hiện thực tác động nhỏ của lab. Group phải được khởi tạo trước. Consumer name do ứng dụng truyền vào và phải riêng cho worker đang chạy.
+The following example implements the lab's minimal effect. The group must be initialized beforehand. Consumer name is supplied by the application and must be unique per running worker.
 
 ```java
 import java.time.Duration;
@@ -500,150 +500,150 @@ public final class ReportWorker {
 }
 ```
 
-### 10.1. Những điều đoạn code bảo đảm trong lab
+### 10.1. What the Code Guarantees in the Lab
 
-- Validate hợp đồng trước tác động.
-- Cùng job_id/report_id không tạo thêm field kết quả.
-- Kết quả đã có phải đúng nghĩa trước ACK.
-- Không ACK khi validation/tác động ném lỗi trước bước ACK.
-- Entry được claim dùng lại cùng handler, không có một handler recovery bỏ qua kiểm tra.
+- Validates contract before executing the effect.
+- Same `job_id`/`report_id` does not create another result field.
+- Existing result must match expected meaning before ACK.
+- Does not ACK when validation/effect throws before the ACK step.
+- Claimed entries go through the same handler, without a recovery handler skipping validation.
 
-FailureSink phải ghi nhận lỗi với correlation phù hợp, không chỉ bỏ qua. Nó không phải kho retry bền và không tự chuyển DLQ. Không log payload nhạy cảm hoặc credential.
+`FailureSink` must record failures with proper correlation rather than silently ignoring them. It is not a durable retry store and does not automatically move entries to DLQ. Do not log sensitive payloads or credentials.
 
-Nếu ACK ném lỗi do mất phản hồi, trạng thái ACK có thể chưa rõ; tác động đã có và lần xử lý lại vẫn dùng cùng giao thức idempotency. ACK trả 0 cũng cần được quan sát trong bối cảnh đã ACK/không còn pending, không tự suy tác động thất bại.
+If ACK throws due to a lost response, ACK state may be indeterminate; the effect already exists and reprocessing still uses the same idempotency protocol. ACK returning 0 must also be observed in the context of already-ACKed/no-longer-pending, rather than inferring the effect failed.
 
-### 10.2. Phạm vi recovery của Java ví dụ
+### 10.2. Recovery Scope of the Example Java Code
 
-recoverSelectedOnce dùng XCLAIM cho danh sách ID do reaper chọn. Nó không tự quét toàn bộ PEL. Triển khai reaper cần XPENDING có phân trang/chọn idle hoặc adapter XAUTOCLAIM theo driver đang dùng.
+`recoverSelectedOnce` uses XCLAIM for a reaper-selected list of IDs. It does not scan the entire PEL automatically. A reaper implementation needs paginated/idle-filtered XPENDING or an XAUTOCLAIM adapter matching the driver in use.
 
-Không chỉ lấy một trang đầu cố định mãi, vì các pending phía sau có thể bị bỏ đói. CLI ở phần trước cung cấp quy trình XAUTOCLAIM hoàn chỉnh theo cursor.
+Do not keep fetching only a fixed first page forever, as pending entries further back can starve. The CLI section earlier provides the full cursor-based XAUTOCLAIM flow.
 
-Các API Java được mô tả tại [StreamOperations 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.x/api/org/springframework/data/redis/core/StreamOperations.html). Không suy ra rằng mọi wrapper Spring/driver đều có cùng một method auto-claim.
+The Java APIs are documented at [StreamOperations 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.x/api/org/springframework/data/redis/core/StreamOperations.html). Do not assume every Spring/driver wrapper exposes the exact same auto-claim method.
 
-### 10.3. Quản lý vòng poll và connection
+### 10.3. Managing the Poll Loop and Connections
 
-Ví dụ dùng count 1 để hạn chế số entry đã giao nhưng chưa bắt đầu. Ứng dụng có thể tăng batch sau khi đo và điều chỉnh idle threshold.
+The example uses `count 1` to limit entries delivered before starting. Applications can increase batch size after measuring and tuning the idle threshold.
 
-BLOCK có timeout hữu hạn giúp worker kiểm tra shutdown giữa các lượt. Không chia sẻ tùy tiện một connection đang block với các tác vụ cần phản hồi ngay; cấu hình connection/thread theo client và tải thực.
+`BLOCK` with a finite timeout lets workers check shutdown between polls. Do not arbitrarily share a blocking connection with tasks needing immediate responses; configure connections/threads per client and real load.
 
-Nếu dùng listener container, chọn chế độ ACK thủ công và gọi ACK sau kết quả nghiệp vụ. Đọc tài liệu để phân biệt receive với receiveAutoAck; không mặc định tên listener đồng nghĩa xử lý an toàn. Xem [Spring Data Redis Streams](https://docs.spring.io/spring-data/redis/reference/3.5/redis/redis-streams.html).
+If using a listener container, choose manual ACK mode and call ACK after the business outcome. Read the docs to distinguish `receive` from `receiveAutoAck`; do not assume the listener name automatically implies safe handling. See [Spring Data Redis Streams](https://docs.spring.io/spring-data/redis/reference/3.5/redis/redis-streams.html).
 
-## 11. Retry, backoff và poison message
+## 11. Retries, Backoff, and Poison Messages
 
-### 11.1. Phân loại lỗi
+### 11.1. Error Classification
 
-| Loại | Ví dụ | Hướng xử lý |
+| Type | Example | Handling Direction |
 |---|---|---|
-| Tạm thời | Hệ đích timeout, tài nguyên tạm thiếu | Giữ pending, thử lại theo policy |
-| Vĩnh viễn theo payload | Schema không hỗ trợ, thiếu ID | Quarantine/DLQ có bằng chứng |
-| Kết quả chưa rõ | Mất phản hồi sau commit | Truy vấn/idempotency, không đoán chưa chạy |
-| Lỗi hạ tầng queue | Redis mất kết nối, NOGROUP, WRONGTYPE | Điều tra cấu hình/trạng thái; không ACK giả |
+| Transient | Target timeout, temporary resource shortage | Keep pending, retry per policy |
+| Permanent per payload | Unsupported schema, missing ID | Quarantine/DLQ with evidence |
+| Indeterminate outcome | Lost response after commit | Query/idempotency, do not guess not run |
+| Queue infrastructure error | Redis connection loss, NOGROUP, WRONGTYPE | Investigate config/state; no fake ACK |
 
-Không retry nóng một payload sai schema. Không ACK mọi exception để PEL đẹp hơn.
+Do not hot-retry a malformed-schema payload. Do not ACK every exception just to keep the PEL looking clean.
 
-### 11.2. Delivery count không bằng số lần nghiệp vụ thất bại
+### 11.2. Delivery Count Is Not Business Failure Count
 
-XPENDING extended cho biết owner, idle và số lần giao. Đọc lại pending/claim có thể tăng delivery count; XAUTOCLAIM JUSTID lại có semantics counter khác.
+Extended XPENDING reports owner, idle time, and delivery count. Re-reading pending entries or claiming can increment delivery count; `XAUTOCLAIM JUSTID` has different counter semantics.
 
-Vì vậy, delivery count là tín hiệu quan sát, không phải sổ đếm chính xác của mọi lần gọi hệ đích thất bại. Nếu policy cần “tối đa 5 lần xử lý thực sự”, phải có attempt state được định nghĩa và lưu phù hợp. Xem [XPENDING](https://redis.io/docs/latest/commands/xpending/).
+Therefore, delivery count is an observational signal, not an exact ledger of failed target calls. If policy requires "at most 5 actual processing attempts", explicit attempt state must be defined and stored appropriately. See [XPENDING](https://redis.io/docs/latest/commands/xpending/).
 
-### 11.3. Backoff cần trạng thái hoặc lịch
+### 11.3. Backoff Needs State or Scheduling
 
-min-idle-time cố định giúp tránh claim ngay, nhưng không tự tạo exponential backoff theo từng job.
+Fixed `min-idle-time` prevents immediate reclaiming, yet does not automatically create per-job exponential backoff.
 
-Một thiết kế mở rộng có thể giữ next_retry_at và attempt metadata, hoặc dùng cấu trúc scheduling riêng. Khi reaper chưa tới hạn, nó không nên liên tục claim rồi bỏ qua, vì claim lại đổi idle/ownership và gây nhiễu.
+An extended design can store `next_retry_at` and attempt metadata, or use a separate scheduling structure. When a job is not yet due, the reaper should not keep claiming and skipping it, because claiming mutates idle/ownership and adds noise.
 
-Cần ngân sách cho việc mới và việc retry, giới hạn concurrency và cách xử lý downstream outage. Không tăng số worker vô hạn khi hệ đích đang lỗi.
+You need budgets for new work and retry work, concurrency caps, and handling for downstream outages. Do not scale workers up unboundedly while the target system is failing.
 
-## 12. Dead-letter và xử lý lại có chủ đích
+## 12. Dead-Lettering and Intentional Reprocessing
 
-DLQ là nơi giữ những job cần phân tích hoặc can thiệp, không phải thùng rác để bỏ lỗi.
+A DLQ is a place to hold jobs requiring analysis or intervention, not a trash bin to discard errors.
 
-Một entry DLQ nên chứa:
+A DLQ entry should contain:
 
 ```text
 source_stream
 source_group
 source_entry_id
-job_id nếu đọc được
-schema_version và payload gốc được bảo toàn
-error_code có kiểm soát
-attempt metadata theo policy
-thời điểm chuyển và correlation
+job_id if readable
+preserved schema_version and original payload
+controlled error_code
+attempt metadata per policy
+move timestamp and correlation
 ```
 
-### 12.1. Thứ tự quyết định quan trọng
+### 12.1. Decision Ordering Matters
 
-Không ACK nguồn rồi mới thử ghi DLQ: crash ở giữa làm mất cả đường retry lẫn bằng chứng.
+Do not ACK the source and then try writing to DLQ: crashing in between loses both the retry path and the evidence.
 
-Ghi DLQ trước rồi ACK nguồn tránh khoảng mất đó nhưng có khoảng tạo DLQ trùng nếu crash trước ACK. Cần dedup/handoff protocol theo source_stream + group + entry ID.
+Writing to DLQ first and then ACKing the source avoids that loss gap, yet has a window creating duplicate DLQ entries if crashing before ACK. A handoff/deduplication protocol keyed by `source_stream + group + entry ID` is needed.
 
-Nếu gom vào Lua hoặc transaction, phải xử lý type, group/pending, payload và các lỗi có thể xảy ra. Redis không có rollback chung cho mọi runtime error. Đừng coi XADD DLQ; XACK trong MULTI là bằng chứng tự động không thể mất/trùng dưới mọi loại lỗi.
+If bundling into Lua or a transaction, you must handle types, group/pending state, payloads, and possible errors. Redis has no general rollback for runtime errors. Do not treat `XADD DLQ; XACK` inside MULTI as automatic proof against loss/duplication under all error types.
 
-Một giao thức tham khảo cho bài mở rộng:
+A reference protocol for the extension exercise:
 
 ```text
-kiểm tra key/type và entry đang pending theo policy
-    -> kiểm tra bản handoff đã có
-    -> ghi DLQ có định danh/dedup rõ
-    -> lưu quyết định handoff
-    -> ACK nguồn
-    -> trả kết quả có thể đối soát khi retry
+verify key/type and pending entry per policy
+    -> check existing handoff record
+    -> write DLQ with clear identifier/dedup
+    -> save handoff decision
+    -> ACK source
+    -> return reconcilable outcome on retry
 ```
 
-Các key tham gia cần đúng slot trong Cluster. Nếu kiểm tra owner để tránh worker cũ chuyển DLQ, việc kiểm tra và handoff phải được bảo vệ; một XPENDING trước đó không giữ owner cố định.
+Participating keys must satisfy slot constraints in Cluster. If checking owner to prevent an old worker from dead-lettering, check and handoff must be protected; an earlier XPENDING does not lock ownership.
 
-### 12.2. Redrive không chỉ copy rồi quên
+### 12.2. Redrive Is Not Copy-and-Forget
 
-Khi lỗi đã được sửa:
+Once the bug is fixed:
 
-1. Chọn đúng phạm vi DLQ và lưu quyết định xử lý.
-2. Giữ business job_id nếu vẫn là cùng tác động cần hoàn tất.
-3. Có thể tạo Stream entry ID mới cho lần redrive.
-4. Bảo toàn liên kết tới entry lỗi trước đó.
-5. Kiểm tra idempotency ở hệ đích.
-6. Theo dõi thành công/thất bại và cập nhật trạng thái DLQ theo giao thức.
+1. Select the exact DLQ scope and record the processing decision.
+2. Keep the business `job_id` if it is still the same effect to complete.
+3. A new Stream entry ID can be generated for the redrive.
+4. Preserve a link back to the prior failed entry.
+5. Check idempotency at the target system.
+6. Track success/failure and update DLQ status per protocol.
 
-Đổi job_id tùy ý khi redrive có thể làm mất bảo vệ chống trùng. Giữ job_id nhưng đổi ý nghĩa payload cũng không an toàn; cần một nghiệp vụ/version mới được định nghĩa rõ.
+Arbitrarily changing `job_id` during redrive can defeat duplicate protection. Keeping `job_id` while changing payload semantics is also unsafe; a clearly defined new business operation/version is needed.
 
-## 13. Retention, payload và PEL
+## 13. Retention, Payloads, and PEL
 
-### 13.1. ACK không làm Stream nhỏ đi
+### 13.1. ACK Does Not Shrink the Stream
 
-XLEN đếm entry còn giữ trong Stream, gồm cả entry đã ACK. PEL chỉ là trạng thái giao nhận của một group.
+XLEN counts entries still kept in the Stream, including ACKed entries. PEL is only one group's delivery state.
 
-Không dùng XLEN làm số job chưa xử lý. Cũng không dùng pending=0 để kết luận queue hết việc; có thể còn các entry mới chưa giao cho group.
+Do not use XLEN as the count of unprocessed jobs. Nor use `pending=0` to conclude the queue has no work left; new entries undelivered to the group may still exist.
 
-### 13.2. Trim không được thiết kế chỉ theo kích thước đẹp
+### 13.2. Trimming Must Not Be Designed Around Pretty Sizes Alone
 
-Với mốc Redis 7.2, MAXLEN/MINID thông thường không tự biết mọi tác động của mọi group đã hoàn tất. Trim payload đang pending làm recovery không còn dữ liệu.
+At the Redis 7.2 baseline, regular MAXLEN/MINID does not automatically know every group's effects have finished. Trimming payloads that are still pending leaves recovery without data.
 
-Retention cần đủ cho:
+Retention must cover:
 
-- Thời gian ngừng worker/reaper.
-- Retry/backoff và thời gian điều tra.
-- Các group khác đang tiêu thụ cùng Stream.
-- Khả năng replay/redrive theo cam kết.
+- Worker/reaper downtime.
+- Retry/backoff and investigation time.
+- Other groups consuming the same Stream.
+- Committed replay/redrive capability.
 
-MAXLEN xấp xỉ cũng không phải giới hạn bộ nhớ byte tuyệt đối; số entry và kích thước payload đều quan trọng. Xem [XTRIM](https://redis.io/docs/latest/commands/xtrim/).
+Approximate MAXLEN is also not an absolute byte memory cap; entry count and payload size both matter. See [XTRIM](https://redis.io/docs/latest/commands/xtrim/).
 
-Nếu payload đã bị xóa nhưng ID còn pending, deleted IDs khi claim là cảnh báo mất khả năng phục hồi, không phải công cụ hoàn tất job.
+If payloads were deleted while IDs remain pending, deleted IDs during claim warn of lost recoverability, not a job-completion tool.
 
-### 13.3. Không xóa consumer còn pending để làm sạch danh sách
+### 13.3. Do Not Delete Consumers with Pending Entries to Tidy Lists
 
-XGROUP DELCONSUMER có thể ảnh hưởng đường xử lý các pending thuộc consumer đó. Trước khi dọn consumer, phải chuyển/xử lý pending theo quy trình. Xem [XGROUP DELCONSUMER](https://redis.io/docs/latest/commands/xgroup-delconsumer/).
+`XGROUP DELCONSUMER` can affect the processing path of pending entries belonging to that consumer. Before cleaning up a consumer, transfer/handle its pending entries per procedure. See [XGROUP DELCONSUMER](https://redis.io/docs/latest/commands/xgroup-delconsumer/).
 
-Không destroy group hoặc SETID tùy ý để bỏ backlog trong incident; đó là thay đổi semantics replay/giao nhận cần được đánh giá riêng.
+Do not destroy groups or arbitrarily SETID to skip backlogs during incidents; that alters replay/delivery semantics and must be evaluated separately.
 
-### 13.4. Queue cần sống qua sự cố node
+### 13.4. Queues Must Survive Node Failures
 
-Stream, group và PEL vẫn phụ thuộc persistence/replication/failover của Redis. ACK hoặc XADD thành công không tự là cam kết không mất dữ liệu dưới mọi sự cố.
+Streams, groups, and PEL still depend on Redis persistence/replication/failover. Successful ACK or XADD is not an automatic guarantee against data loss under all failures.
 
-Nếu queue giữ công việc không tái tạo được, cần policy bộ nhớ không âm thầm eviction, persistence/backup và RPO/RTO phù hợp. Không đặt TTL ngắn lên cả main Stream để dọn message đã xử lý.
+If a queue holds non-recreatable work, you need a memory policy without silent eviction, appropriate persistence/backups, and matching RPO/RTO. Do not put a short TTL on the entire main Stream to clean up processed messages.
 
-## 14. Quan sát và điều phối vận hành
+## 14. Observability and Operational Coordination
 
-Các command có mục tiêu:
+Targeted inspection commands:
 
 ```text
 XINFO STREAM lab:jobs:{reports}:main
@@ -653,64 +653,64 @@ XPENDING lab:jobs:{reports}:main report-workers
 XPENDING lab:jobs:{reports}:main report-workers IDLE 30000 - + 20
 ```
 
-Theo dõi:
+Monitor:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Group lag khi có nghĩa | Có nhiều entry mới chưa được giao không? |
-| Pending count | Có nhiều công việc đã giao chưa hoàn tất không? |
-| Pending age/idle | Có job bị bỏ lâu hoặc threshold không phù hợp không? |
-| Delivery/claim count | Có retry loop hoặc worker thường chết không? |
-| Processing latency | Job thực tế mất bao lâu, kể cả downstream? |
-| Effect dedup hit/conflict | Duplicate bình thường hay collision business ID? |
-| ACK result/error | Có mất phản hồi hoặc ACK không còn pending không? |
-| Deleted pending IDs | Retention có làm mất payload cần retry không? |
-| DLQ rate/age | Lỗi có được xử lý hay đang tích tụ? |
+| Group lag when meaningful | Are many new entries waiting undelivered? |
+| Pending count | Is much delivered work unfinished? |
+| Pending age/idle | Are jobs stuck long or is the threshold mis-tuned? |
+| Delivery/claim count | Are there retry loops or frequent worker crashes? |
+| Processing latency | How long do jobs actually take, including downstream? |
+| Effect dedup hit/conflict | Normal duplicates or business ID collisions? |
+| ACK result/error | Lost responses or ACKing entries no longer pending? |
+| Deleted pending IDs | Is retention dropping payloads needed for retries? |
+| DLQ rate/age | Are errors being resolved or piling up? |
 
-Lag và pending là hai phần khác nhau; last-delivered-id không phải mốc “đã xử lý xong”. Một số trạng thái có thể làm lag không xác định, cần đọc theo tài liệu/version. Xem [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/) và [XINFO CONSUMERS](https://redis.io/docs/latest/commands/xinfo-consumers/).
+Lag and pending are two distinct things; `last-delivered-id` is not a "finished processing" marker. Some states can make lag indeterminate, so read docs per server version. See [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/) and [XINFO CONSUMERS](https://redis.io/docs/latest/commands/xinfo-consumers/).
 
-Không log toàn payload để làm metric. Dùng ID/correlation trong log có kiểm soát, không đưa từng job_id thành label metric cardinality cao.
+Do not log full payloads as metrics. Use controlled IDs/correlation in logs, and do not make individual `job_id` values high-cardinality metric labels.
 
-Worker cần graceful shutdown: dừng nhận mới, cho công việc đang chạy thời gian hoàn tất trong deadline, ACK những tác động đã xác nhận, để phần chưa rõ còn có đường đối soát/retry.
+Workers need graceful shutdown: stop accepting new work, give in-flight jobs time to finish within a deadline, ACK confirmed effects, and leave indeterminate items available for reconciliation/retry.
 
-## 15. Kiểm tra thứ tự và khả năng mở rộng
+## 15. Testing Ordering and Scalability
 
-Trong một group, các worker chia việc; không phải mỗi worker đều nhận mọi entry. Muốn một nhóm độc lập khác nhận cùng log, dùng group khác với trạng thái ACK riêng.
+Within a group, workers share work; not every worker receives every entry. When another independent group needs the same log, use a separate group with its own ACK state.
 
-Nhiều worker và retry không bảo đảm thứ tự hoàn tất theo Stream ID. Job 1002-0 có thể hoàn tất trước 1001-0 như transcript.
+Multiple workers and retries do not guarantee completion order matches Stream ID order. Job `1002-0` can finish before `1001-0`, as seen in the transcript.
 
-Nếu cần thứ tự theo report/account/entity, phải có partition/sequence guard phù hợp ở hệ đích. Một Stream toàn cục với nhiều worker không tự cho FIFO hoàn tất của từng nghiệp vụ.
+If ordering per report/account/entity is required, appropriate partitioning/sequence guards are needed at the target system. A single global Stream with multiple workers does not provide per-entity completion FIFO.
 
-Một Stream key thuộc một slot. Khi chia nhiều Stream để tăng tải, cần thiết kế routing, số group/consumer, reaper và metric theo partition. Không chỉ thêm consumer rồi suy mọi bottleneck sẽ giảm.
+One Stream key belongs to one slot. When splitting across multiple Streams to scale load, design routing, group/consumer counts, reapers, and per-partition metrics. Do not merely add consumers and assume every bottleneck disappears.
 
-## 16. Bộ kiểm tra nghiệm thu
+## 16. Acceptance Test Suite
 
-### 16.1. Các ca bắt buộc
+### 16.1. Required Cases
 
-| Ca | Điều cần chứng minh |
+| Case | What to Prove |
 |---|---|
-| Nhận job mới | Entry vào PEL đúng group/consumer |
-| Xử lý rồi ACK | Tác động có trước ACK; pending giảm |
-| ACK lặp | Không tạo lại tác động |
-| Worker chết trước tác động | Reaper claim và hoàn tất được |
-| Worker chết sau tác động, trước ACK | Replay không tạo thêm tác động lab |
-| Hai entry cùng job_id/report_id | Cả hai được giải quyết, một kết quả nghiệp vụ |
-| Cùng job_id khác report_id | Báo collision, không ACK giả thành công |
-| Schema/payload sai | Không tạo tác động hoặc ACK như thành công |
-| Claim quá sớm | Entry chưa đủ idle không bị lấy theo đường bình thường |
-| Worker cũ tiếp tục sau claim | Hệ đích vẫn chống trùng; không dựa vào owner như khóa |
-| Cursor có trang claim rỗng | Không kết luận hết nếu cursor còn tiếp |
-| Payload đã trim nhưng PEL còn | Báo mất payload, không đếm thành công |
-| DLQ write lỗi | Không làm mất đường xử lý nguồn |
-| Downstream lỗi kéo dài | Backoff/budget, không retry nóng vô hạn |
+| Receive new job | Entry enters PEL for the right group/consumer |
+| Process then ACK | Effect exists before ACK; pending decreases |
+| Duplicate ACK | Does not recreate the effect |
+| Worker dies before effect | Reaper claims and completes it |
+| Worker dies after effect, before ACK | Replay does not create another lab effect |
+| Two entries with same `job_id`/`report_id` | Both resolved, single business result |
+| Same `job_id`, different `report_id` | Reports collision, does not falsely ACK as success |
+| Malformed schema/payload | Neither creates effect nor ACKs as success |
+| Claim too early | Entry not idle enough is not taken on normal path |
+| Old worker continues after claim | Target system still deduplicates; does not rely on owner as lock |
+| Cursor has empty claim page | Does not stop if cursor still continues |
+| Payload trimmed while PEL remains | Reports lost payload, not counted as success |
+| DLQ write failure | Does not lose source processing path |
+| Prolonged downstream error | Backoff/budget, no unbounded hot retries |
 
-Dùng fault injection hoặc điểm dừng có chủ đích giữa các bước. Không chỉ kill ngẫu nhiên rồi suy rằng không gặp duplicate nghĩa là thiết kế đúng.
+Use fault injection or intentional pause points between steps. Do not merely kill randomly and conclude that observing no duplicates means the design is sound.
 
-Kiểm tra riêng số lần handler chạy và số tác động commit. Hai con số có thể khác nhau một cách hợp lệ.
+Check handler execution count and committed effect count separately. The two numbers can legitimately differ.
 
-### 16.2. Transcript kết thúc lab cơ bản
+### 16.2. Basic Lab End Transcript
 
-Với ba job ban đầu, sau khi A/B và recovery hoàn tất:
+With the initial three jobs, after A/B and recovery complete:
 
 ```text
 XPENDING lab:jobs:{reports}:main report-workers
@@ -719,37 +719,37 @@ HGETALL lab:jobs:{reports}:effects
 XLEN lab:jobs:{reports}:main
 ```
 
-Kỳ vọng:
+Expectations:
 
 ```text
 pending = 0
-effects có job-001, job-002, job-003 với đúng report tương ứng
+effects contains job-001, job-002, job-003 with matching reports
 HLEN effects = 3
-XLEN main = 3 nếu chưa trim/xóa
+XLEN main = 3 if not yet trimmed/deleted
 ```
 
-Nếu đã chạy phần producer duplicate/job-004, phải điều chỉnh fixture và kỳ vọng theo những entry đã thêm; không so mù với con số của transcript ba job.
+If you ran the producer-duplicate/`job-004` section, adjust fixtures and expectations for the added entries; do not blindly compare against the three-job transcript numbers.
 
-### 16.3. Bài nộp
+### 16.3. Deliverables
 
-Người học cung cấp:
+Learners provide:
 
-- Key/message schema và hợp đồng ACK.
-- Transcript PEL, claim, replay và trạng thái cuối.
-- Java handler/worker với ACK thủ công.
-- Bằng chứng crash trước/sau tác động không làm mất hoặc nhân đôi tác động lab.
-- Policy min-idle, retry, DLQ, retention và idempotency.
-- Phân tích giới hạn đối với tác động ngoài Redis và sự cố persistence/failover.
+- Key/message schema and ACK contract.
+- Transcript of PEL, claim, replay, and final state.
+- Java handler/worker with manual ACK.
+- Evidence that crashes before/after the effect neither lose nor duplicate the lab effect.
+- Policies for min-idle, retry, DLQ, retention, and idempotency.
+- Analysis of limitations for effects outside Redis and persistence/failover failures.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao chỉ XREADGROUP với > không phục hồi job của worker chết?
-2. PEL khác payload Stream như thế nào?
-3. Claim có ngăn worker cũ tiếp tục tác động không?
-4. Vì sao không đặt done trước khi gọi dịch vụ ngoài?
-5. Delivery count có bằng số lần xử lý nghiệp vụ lỗi không?
-6. Vì sao ACK rồi mới ghi DLQ nguy hiểm?
-7. Khi nào trim làm mất khả năng retry?
-8. Vì sao group lag bằng 0 vẫn có thể còn việc chưa hoàn tất?
+1. Why does using only XREADGROUP with `>` fail to recover jobs of dead workers?
+2. How does PEL differ from Stream payloads?
+3. Does claiming prevent an old worker from continuing its effect?
+4. Why not set "done" before calling an external service?
+5. Does delivery count equal the number of failed business processing attempts?
+6. Why is ACKing first and then writing DLQ dangerous?
+7. When does trimming destroy retry capability?
+8. Why can group lag equal 0 while unfinished work still remains?
 
-Bài đạt yêu cầu phải chứng minh được vòng đời công việc qua những điểm ngắt, cùng cách phân biệt giao lại với tác động trùng. Đọc được message và gửi ACK mới chỉ là phần dễ của hàng đợi.
+A satisfactory submission must prove the job lifecycle across interruption points, along with how redelivery is distinguished from duplicate effects. Reading messages and sending ACK is only the easy part of a queue.

@@ -1,149 +1,149 @@
-# Phê duyệt security requirement cho endpoint mới
+# Approving Security Requirements for New Endpoints
 
-Trước khi một endpoint mới được triển khai hoặc đưa lên production, nhóm phát triển cần thống nhất endpoint đó phải bảo vệ dữ liệu và luồng nghiệp vụ như thế nào. Việc thống nhất này được thực hiện bằng cách xác định, xem xét và phê duyệt các *security requirement* (yêu cầu bảo mật) có thể kiểm chứng.
+Before a new endpoint is deployed or promoted to production, the development team needs to agree on how that endpoint must protect its data and business flows. This alignment is achieved by defining, reviewing, and approving verifiable *security requirements*.
 
-Phê duyệt security requirement là một cổng trong vòng đời API. Kết quả của cổng này phải cho biết endpoint phục vụ ai, thao tác trên dữ liệu nào, những tình huống lạm dụng nào cần ngăn chặn, hệ thống phải thực thi những kiểm soát gì và bằng chứng nào chứng minh các kiểm soát đó hoạt động. Một câu xác nhận chung như “endpoint đã bảo mật” không đủ để triển khai hoặc nghiệm thu.
+Security requirement approval is a gate in the API lifecycle. The output of this gate must state whom the endpoint serves, what data it operates on, which abuse scenarios must be prevented, what controls the system must enforce, and what evidence proves those controls work. A generic statement such as "the endpoint is secure" is not sufficient for deployment or acceptance.
 
-## 1. Phê duyệt security requirement nằm ở đâu trong vòng đời API?
+## 1. Where Does Security Requirement Approval Sit in the API Lifecycle?
 
-Yêu cầu bảo mật nên được xem xét khi API còn ở giai đoạn thiết kế, lúc thay đổi vẫn dễ và ít tốn kém. Nếu đợi đến khi code hoàn tất mới hỏi endpoint có cần phân quyền theo object hay giới hạn dữ liệu không, nhóm có thể phải thay đổi hợp đồng API, mô hình dữ liệu hoặc cả luồng nghiệp vụ.
+Security requirements should be reviewed while the API is still in the design phase, when changes are still easy and inexpensive. Waiting until code is complete to ask whether an endpoint needs object-level authorization or data limits may force the team to change the API contract, data model, or entire business flow.
 
 ```mermaid
 flowchart TD
-    A[Đề xuất endpoint hoặc thay đổi API] --> B[Thu thập phạm vi và dữ liệu]
-    B --> C[Phân tích actor, trust boundary và abuse case]
-    C --> D[Viết security requirement có tiêu chí kiểm chứng]
-    D --> E[Review cùng owner và reviewer liên quan]
-    E --> F{Quyết định}
-    F -->|Approved| G[Thiết kế và triển khai]
-    F -->|Conditional| H[Đóng điều kiện hoặc ghi nhận ngoại lệ]
-    F -->|Rejected| I[Sửa thiết kế và gửi review lại]
+    A[Propose endpoint or API change] --> B[Gather scope and data]
+    B --> C[Analyze actors, trust boundaries, and abuse cases]
+    C --> D[Write verifiable security requirements]
+    D --> E[Review with relevant owners and reviewers]
+    E --> F{Decision}
+    F -->|Approved| G[Design and implement]
+    F -->|Conditional| H[Close conditions or document exception]
+    F -->|Rejected| I[Revise design and re-submit for review]
     H --> G
-    G --> J[Kiểm thử và thu thập evidence]
+    G --> J[Test and collect evidence]
     J --> K[Release gate]
-    K --> L[Giám sát và review khi có thay đổi]
+    K --> L[Monitor and review on changes]
 ```
 
-Phê duyệt yêu cầu là thống nhất về điều endpoint phải đáp ứng. Nó chưa chứng minh implementation đã đáp ứng. Sau khi triển khai, nhóm vẫn phải kiểm thử, review code và xác minh cấu hình trước release.
+Approving requirements means agreeing on what the endpoint must satisfy. It does not yet prove that the implementation satisfies them. After implementation, the team still has to test, review code, and verify configuration before release.
 
-## 2. Khi nào cần mở một lượt security requirement review?
+## 2. When Should a Security Requirement Review Be Opened?
 
-Nên tạo hoặc cập nhật yêu cầu bảo mật khi có một endpoint mới, hoặc khi thay đổi làm thay đổi bề mặt tấn công hay quyền truy cập. Các trường hợp thường gặp gồm:
+Security requirements should be created or updated whenever there is a new endpoint or a change that alters the attack surface or access permissions. Common cases include:
 
-- Thêm method hoặc thao tác mới, ví dụ từ chỉ đọc sang cập nhật, xóa, hoàn tiền hoặc xuất dữ liệu.
-- Thêm loại caller, client, role, scope, service account hoặc cơ chế xác thực mới.
-- Thay đổi dữ liệu request/response, đặc biệt khi thêm dữ liệu cá nhân, thông tin tài chính, định danh hoặc trường nội bộ.
-- Thay đổi cách xác định owner, tenant, quan hệ ủy quyền hoặc phạm vi truy cập của object.
-- Thêm upload/download, import/export, webhook, callback hoặc chức năng để service gọi URL do người dùng cung cấp.
-- Thêm tích hợp với service, nhà cung cấp hoặc hệ thống lưu trữ bên ngoài.
-- Thay đổi giới hạn lưu lượng, kích thước payload, batch, phân trang hoặc tác vụ tốn tài nguyên.
-- Mở endpoint cho internet, đối tác hoặc client mới; thay đổi gateway, network route hay trust boundary.
-- Sửa luồng nghiệp vụ có ảnh hưởng đến thanh toán, phê duyệt, trạng thái tài khoản hoặc quyền quản trị.
+- Adding a new method or operation, such as moving from read-only to update, delete, refund, or data export.
+- Adding a new caller type, client, role, scope, service account, or authentication mechanism.
+- Changing request/response data, especially when adding personal data, financial information, identifiers, or internal fields.
+- Changing how an object's owner, tenant, delegation relationship, or access scope is determined.
+- Adding upload/download, import/export, webhook, callback, or functionality where the service calls a user-supplied URL.
+- Adding integrations with external services, providers, or storage systems.
+- Changing rate limits, payload sizes, batching, pagination, or resource-intensive tasks.
+- Exposing an endpoint to the Internet, partners, or new clients; changing gateways, network routes, or trust boundaries.
+- Modifying business flows that affect payments, approvals, account status, or administrative privileges.
 
-Một thay đổi chỉ sửa lỗi chính tả trong mô tả và không tác động đến hợp đồng, dữ liệu, quyền hay hành vi có thể được xử lý theo quy trình thay đổi thông thường. Nếu chưa rõ thay đổi có ảnh hưởng bảo mật hay không, API owner cần ghi nhận phạm vi thay đổi và nhờ security reviewer phân loại, thay vì tự kết luận rằng review không cần thiết.
+A change that only fixes typos in descriptions and does not affect the contract, data, permissions, or behavior can be handled through the standard change process. If it is unclear whether a change has security impact, the API owner should document the change scope and ask a security reviewer to classify it, rather than concluding on their own that a review is unnecessary.
 
-## 3. Thu thập thông tin đầu vào trước khi viết yêu cầu
+## 3. Gathering Input Information Before Writing Requirements
 
-Không thể phê duyệt một endpoint chỉ dựa vào tên và URL. Người đề xuất cần mô tả đủ ngữ cảnh để reviewer hiểu chức năng, dữ liệu và rủi ro. Bộ thông tin đầu vào tối thiểu nên có:
+An endpoint cannot be approved based solely on its name and URL. The proposer needs to provide enough context for reviewers to understand the functionality, data, and risks. The minimum input set should include:
 
-| Nhóm thông tin | Nội dung cần cung cấp | Ví dụ |
+| Information group | Details to provide | Example |
 |---|---|---|
-| Định danh API | Service, method, path, phiên bản, môi trường | `POST /api/orders/{orderId}/cancel`, v1 |
-| Mục đích nghiệp vụ | Endpoint giải quyết nhu cầu gì, ai khởi tạo | Khách hàng yêu cầu hủy đơn trước khi giao |
-| Caller | Người dùng, ứng dụng, đối tác hay service account | Mobile app và web app đã đăng nhập |
-| Đối tượng dữ liệu | Bản ghi, tenant, trường dữ liệu được đọc hoặc ghi | Order, trạng thái, lý do hủy |
-| Phạm vi truy cập | Owner, tenant, vai trò, ủy quyền | Chủ đơn hoặc nhân viên hỗ trợ có quyền phù hợp |
-| Luồng xử lý | Các bước trước và sau endpoint, trạng thái liên quan | Kiểm tra trạng thái, ghi yêu cầu hủy, thông báo service thanh toán |
-| Kết nối phụ thuộc | Database, message broker, service ngoài, URL đích | Order Service, Payment Service |
-| Mức độ phơi lộ | Internet, mạng nội bộ, partner, loại client | Public API qua gateway |
-| Tác động khi bị lạm dụng | Thiệt hại dữ liệu, tiền, tính sẵn sàng hoặc vận hành | Hủy đơn trái phép, hoàn tiền sai, dò đơn hàng |
+| API identifier | Service, method, path, version, environment | `POST /api/orders/{orderId}/cancel`, v1 |
+| Business purpose | What need the endpoint solves, who initiates it | Customer requests order cancellation before delivery |
+| Caller | User, application, partner, or service account | Authenticated mobile app and web app |
+| Data objects | Records, tenants, data fields read or written | Order, status, cancellation reason |
+| Access scope | Owner, tenant, role, delegation | Order owner or support staff with appropriate permission |
+| Processing flow | Steps before and after the endpoint, related states | Check status, record cancellation request, notify payment service |
+| Dependencies | Database, message broker, external service, target URL | Order Service, Payment Service |
+| Exposure level | Internet, internal network, partner, client types | Public API behind gateway |
+| Impact of abuse | Data loss, financial loss, availability, or operational impact | Unauthorized cancellation, improper refund, order probing |
 
-Hợp đồng API, chẳng hạn OpenAPI, nên được đính kèm hoặc tham chiếu. Hợp đồng cần thể hiện schema request/response, mã trạng thái, cơ chế xác thực, giới hạn và mô tả các trường có ý nghĩa bảo mật. Những thông tin chưa biết phải được ghi là câu hỏi mở hoặc giả định cần xác nhận; không biến giả định thành sự thật trong quyết định phê duyệt.
+The API contract, such as OpenAPI, should be attached or referenced. The contract needs to show request/response schemas, status codes, authentication mechanisms, limits, and descriptions of security-relevant fields. Unknown information must be recorded as open questions or assumptions to confirm; do not turn assumptions into facts in approval decisions.
 
-## 4. Phân loại dữ liệu và xác định mức ảnh hưởng
+## 4. Classifying Data and Determining Impact Level
 
-Trước khi chọn kiểm soát, hãy xác định dữ liệu endpoint có thể đọc, tạo, sửa, xóa hoặc chuyển tiếp. Có thể dùng hệ phân loại của tổ chức; nếu chưa có, cần thống nhất một cách phân loại tối thiểu, chẳng hạn:
+Before selecting controls, identify what data the endpoint can read, create, update, delete, or forward. You can use the organization's classification scheme; if none exists, agree on a minimal classification, such as:
 
-- **Public:** dữ liệu được phép công khai.
-- **Internal:** dữ liệu vận hành nội bộ, không dành cho công chúng.
-- **Confidential:** dữ liệu kinh doanh hoặc dữ liệu cá nhân cần giới hạn người truy cập.
-- **Restricted:** bí mật xác thực, dữ liệu tài chính nhạy cảm hoặc dữ liệu có hậu quả nghiêm trọng nếu lộ hay bị sửa.
+- **Public:** data permitted to be publicly available.
+- **Internal:** internal operational data, not intended for the public.
+- **Confidential:** business data or personal data requiring restricted access.
+- **Restricted:** authentication secrets, sensitive financial data, or data with severe consequences if exposed or altered.
 
-Tên nhãn không quan trọng bằng việc xác định hậu quả thực tế. Với từng loại dữ liệu, xem xét ba khía cạnh:
+Label names matter less than determining real-world consequences. For each type of data, examine three aspects:
 
-1. **Confidentiality:** nếu người không có quyền đọc được dữ liệu thì hậu quả là gì?
-2. **Integrity:** nếu dữ liệu bị sửa hoặc trạng thái bị chuyển trái phép thì hậu quả là gì?
-3. **Availability:** nếu endpoint bị gọi quá mức hoặc phụ thuộc bị làm quá tải thì hoạt động nào bị gián đoạn?
+1. **Confidentiality:** what is the consequence if an unauthorized party reads the data?
+2. **Integrity:** what is the consequence if the data is altered or state is transitioned unlawfully?
+3. **Availability:** what operations are disrupted if the endpoint is called excessively or dependencies are overloaded?
 
-Đồng thời xác định yêu cầu về lưu giữ, xóa, che dữ liệu, vị trí lưu trữ và quyền truy cập theo chính sách áp dụng. Nếu endpoint trả dữ liệu tổng hợp, cần kiểm tra liệu kết quả có thể tiết lộ dữ liệu cá nhân khi kết hợp với bộ lọc hoặc truy vấn lặp lại hay không.
+At the same time, identify requirements for retention, deletion, data masking, storage location, and access rights under applicable policies. If the endpoint returns aggregated data, check whether results could reveal personal data when combined with filters or repeated queries.
 
-Phân loại dữ liệu ảnh hưởng trực tiếp đến mức xác thực, phân quyền, mã hóa, logging, kiểm thử và cấp độ phê duyệt. Không nên áp dụng cùng một bộ yêu cầu cho endpoint đọc danh sách nội dung công khai và endpoint xuất hồ sơ khách hàng hoặc thực hiện hoàn tiền.
+Data classification directly affects the required level of authentication, authorization, encryption, logging, testing, and approval. The same set of requirements should not be applied to an endpoint reading a public content list and an endpoint exporting customer profiles or issuing refunds.
 
-## 5. Xác định actor, trust boundary và tình huống lạm dụng
+## 5. Identifying Actors, Trust Boundaries, and Abuse Scenarios
 
-Hãy lập danh sách các chủ thể có thể gọi endpoint và những thành phần tham gia vào luồng dữ liệu. Với mỗi actor, trả lời họ cần làm gì, trên đối tượng nào và trong phạm vi nào. Bao gồm cả actor hợp lệ lẫn nguồn gọi có thể bị xâm nhập hoặc giả mạo.
+Make a list of principals that can call the endpoint and components participating in the data flow. For each actor, answer what they need to do, on which objects, and within what scope. Include both legitimate actors and call sources that could be compromised or spoofed.
 
-Vẽ luồng dữ liệu đơn giản để xác định ranh giới giữa client, API gateway, service, database, message broker và hệ thống bên ngoài. Đánh dấu dữ liệu đi qua từng ranh giới, thông tin xác thực được sử dụng và nơi quyết định phân quyền được thực thi. Một service nằm trong mạng nội bộ vẫn cần xác thực caller và giới hạn quyền.
+Draw a simple data flow to identify boundaries between clients, API gateway, services, databases, message brokers, and external systems. Mark data crossing each boundary, the credentials used, and where authorization decisions are enforced. A service located on an internal network still needs to authenticate callers and restrict permissions.
 
-Tiếp theo, viết các *abuse case* cụ thể. Với endpoint hủy đơn hàng, ví dụ:
+Next, write concrete *abuse cases*. For the order cancellation endpoint, examples include:
 
-- Người dùng A thay `orderId` để hủy đơn hàng của người dùng B.
-- Người dùng gửi request trực tiếp dù giao diện đã ẩn nút hủy.
-- Người dùng thêm trường `refundAmount` hoặc `status` vào body để tự quyết định số tiền và trạng thái.
-- Người dùng gửi lặp request hoặc gửi đồng thời để tạo nhiều yêu cầu hoàn tiền.
-- Một service account bị lộ được dùng để gọi endpoint với quyền rộng hơn nhu cầu.
-- Attacker dò nhiều ID để tìm đơn hàng tồn tại hoặc suy ra hoạt động của khách hàng.
+- User A changes `orderId` to cancel User B's order.
+- A user sends the request directly even though the UI hides the cancel button.
+- A user adds `refundAmount` or `status` to the body to decide the amount and status themselves.
+- A user sends repeated or concurrent requests to trigger multiple refund requests.
+- A compromised service account is used to call the endpoint with broader permissions than needed.
+- An attacker probes multiple IDs to discover existing orders or infer customer activity.
 
-Không cần viết một danh sách đe dọa dài không liên quan. Hãy ưu tiên tình huống có đường đi thực tế từ đầu vào đến dữ liệu hoặc hành động quan trọng, rồi xác định kiểm soát ngăn chặn hoặc phát hiện tình huống đó.
+There is no need to write a long list of unrelated threats. Prioritize scenarios with a realistic path from input to sensitive data or critical actions, then define controls to prevent or detect those scenarios.
 
-## 6. Chuyển rủi ro thành security requirement có thể kiểm chứng
+## 6. Turning Risks into Verifiable Security Requirements
 
-Một security requirement tốt mô tả hành vi bắt buộc, phạm vi áp dụng và cách xác minh. Tránh các câu mơ hồ như “phải an toàn”, “phải validate kỹ” hoặc “chỉ người phù hợp được truy cập”. Hãy viết sao cho developer có thể triển khai và tester có thể tạo test pass/fail.
+A good security requirement describes mandatory behavior, applicable scope, and how to verify it. Avoid vague statements like "must be secure," "must validate thoroughly," or "only authorized people can access." Write so that developers can implement it and testers can create pass/fail tests.
 
-Mỗi yêu cầu nên có mã định danh ổn định, ví dụ `SEC-ORD-CAN-01`, cùng các trường:
+Each requirement should have a stable identifier, such as `SEC-ORD-CAN-01`, along with these fields:
 
-- **Requirement:** hệ thống bắt buộc phải làm gì.
-- **Rationale:** rủi ro hoặc quy tắc nghiệp vụ mà yêu cầu xử lý.
-- **Scope:** endpoint, actor, dữ liệu và luồng áp dụng.
-- **Verification:** test, review hoặc bằng chứng cấu hình dùng để xác minh.
-- **Owner:** người chịu trách nhiệm triển khai và duy trì.
-- **Status:** proposed, approved, implemented, verified hoặc exception.
+- **Requirement:** what the system must do.
+- **Rationale:** the risk or business rule the requirement addresses.
+- **Scope:** applicable endpoints, actors, data, and flows.
+- **Verification:** test, review, or configuration evidence used to verify compliance.
+- **Owner:** the person responsible for implementing and maintaining it.
+- **Status:** proposed, approved, implemented, verified, or exception.
 
-Các nhóm yêu cầu thường cần xem xét:
+Common requirement categories to consider:
 
-| Nhóm | Câu hỏi cần chuyển thành yêu cầu | Ví dụ tiêu chí kiểm chứng |
+| Category | Question to turn into a requirement | Example verification criteria |
 |---|---|---|
-| Authentication | Caller phải được xác thực bằng cơ chế nào? | Token thiếu, sai chữ ký, hết hạn hoặc sai audience đều bị từ chối |
-| Function authorization | Ai được gọi chức năng này? | Caller thiếu scope/authority không thể gọi thao tác hủy |
-| Object authorization | Caller được thao tác trên object nào? | Chủ đơn A không thể hủy đơn của B; kiểm tra được áp dụng ở service hoặc truy vấn |
-| Tenant isolation | Dữ liệu được giới hạn theo tenant ra sao? | Thay tenant ID trong request không mở rộng phạm vi truy cập |
-| Input validation | Trường, kiểu, giới hạn và trạng thái hợp lệ là gì? | Body ngoài schema hoặc lý do vượt giới hạn bị xử lý theo hợp đồng |
-| Property authorization | Caller được phép sửa trường nào? | `status`, `ownerId` và `refundAmount` do server quản lý không thể bị ghi đè từ request |
-| Data exposure | Response được phép chứa trường nào? | Response không trả token, dữ liệu thanh toán hoặc trường nội bộ không cần thiết |
-| Abuse/resource control | Giới hạn và chống gọi lặp thế nào? | Có rate limit, timeout và idempotency cho thao tác có tác dụng phụ |
-| Outbound calls | Service được gọi đích nào và bằng quyền gì? | Kết nối chỉ tới dependency đã duyệt; URL đầu vào không thể truy cập mạng nội bộ |
-| Logging/monitoring | Cần ghi nhận và cảnh báo điều gì? | Có audit event cho thao tác nhạy cảm, không ghi token hoặc payload nhạy cảm |
-| Error handling | Lỗi được trả và ghi nhận ra sao? | Response không lộ stack trace, SQL hay bí mật cấu hình |
+| Authentication | By what mechanism must callers be authenticated? | Missing, invalid-signature, expired, or wrong-audience tokens are all rejected |
+| Function authorization | Who is allowed to invoke this function? | Callers lacking the required scope/authority cannot invoke the cancel operation |
+| Object authorization | Which objects can the caller operate on? | Order owner A cannot cancel B's order; check is enforced in the service or query |
+| Tenant isolation | How is data scoped by tenant? | Changing tenant ID in the request does not expand access scope |
+| Input validation | What are valid fields, types, limits, and states? | Out-of-schema bodies or out-of-range reasons are handled per contract |
+| Property authorization | Which fields may the caller modify? | Server-managed `status`, `ownerId`, and `refundAmount` cannot be overwritten via request |
+| Data exposure | Which fields are allowed in the response? | Response does not return tokens, payment details, or unnecessary internal fields |
+| Abuse/resource control | What are limits and replay protections? | Rate limits, timeouts, and idempotency exist for operations with side effects |
+| Outbound calls | Which destinations and permissions may the service use? | Connections go only to approved dependencies; input URLs cannot reach internal networks |
+| Logging/monitoring | What must be recorded and alerted on? | Audit events exist for sensitive operations; tokens or sensitive payloads are not logged |
+| Error handling | How are errors returned and logged? | Responses do not expose stack traces, SQL, or configuration secrets |
 
-Không phải endpoint nào cũng cần tất cả kiểm soát ở mức như nhau. Reviewer cần ghi rõ yêu cầu nào áp dụng, yêu cầu nào không áp dụng và lý do. “Không áp dụng” phải có căn cứ từ thiết kế hoặc dữ liệu, không chỉ vì nhóm chưa triển khai.
+Not every endpoint needs every control at the same level. Reviewers should document which requirements apply, which do not apply, and why. "Not applicable" must be justified by design or data, not simply because the team has not implemented it yet.
 
-## 7. Lập ma trận quyền cho endpoint
+## 7. Building an Endpoint Permission Matrix
 
-Đối với endpoint thao tác trên object, hãy thể hiện quyền theo actor, action và object. Ví dụ dưới đây là ma trận ban đầu cho `POST /api/orders/{orderId}/cancel`; quyền thực tế phải khớp với chính sách nghiệp vụ của sản phẩm:
+For endpoints operating on objects, express permissions by actor, action, and object. Below is an initial matrix for `POST /api/orders/{orderId}/cancel`; actual permissions must match the product's business policy:
 
-| Actor | Object | Điều kiện | Quyết định |
+| Actor | Object | Condition | Decision |
 |---|---|---|---|
-| Khách hàng | Đơn của chính họ | Đơn ở trạng thái cho phép hủy và chưa vượt thời hạn | Cho phép |
-| Khách hàng | Đơn của người khác | Bất kỳ trạng thái nào | Từ chối |
-| Nhân viên hỗ trợ | Đơn trong phạm vi được giao | Có quyền hỗ trợ và lý do thao tác được ghi nhận | Cho phép theo chính sách |
-| Service account thanh toán | Đơn được xử lý trong luồng thanh toán | Đúng workload identity và quyền service được cấp | Chỉ cho phép thao tác được định nghĩa trong hợp đồng service |
-| Caller chưa xác thực | Bất kỳ đơn nào | Không có principal hợp lệ | Từ chối |
+| Customer | Their own order | Order is in a cancellable state and within the cancellation deadline | Allow |
+| Customer | Another person's order | Any state | Deny |
+| Support staff | Order within assigned scope | Has support permission and action reason is recorded | Allow per policy |
+| Payment service account | Order processed in payment flow | Valid workload identity and granted service permission | Allow only operations defined in the service contract |
+| Unauthenticated caller | Any order | No valid principal | Deny |
 
-Ma trận này giúp phát hiện các trường hợp chưa được mô tả như quyền của nhân viên hỗ trợ, quyền truy cập được ủy quyền hoặc hành động từ service-to-service. Không nên dùng một role tổng quát như `USER` để thay thế kiểm tra owner và trạng thái của từng đơn hàng.
+This matrix helps uncover unspecified cases such as support staff permissions, delegated access, or service-to-service actions. Do not use a generic role like `USER` to replace checking ownership and state for each individual order.
 
-## 8. Ví dụ bộ requirement cho endpoint hủy đơn
+## 8. Example Requirement Set for the Order Cancellation Endpoint
 
-Giả sử sản phẩm muốn cung cấp:
+Suppose the product wants to provide:
 
 ```http
 POST /api/orders/{orderId}/cancel
@@ -156,125 +156,125 @@ Idempotency-Key: 7a9d...
 }
 ```
 
-Endpoint cho phép khách hàng yêu cầu hủy đơn của họ khi trạng thái nghiệp vụ còn cho phép. Service có thể phát sinh sự kiện để Payment Service xử lý hoàn tiền theo chính sách. Body không cho phép client quyết định `customerId`, `status` hay `refundAmount`.
+The endpoint allows customers to request cancellation of their order while the business state still permits it. The service may emit an event for the Payment Service to process a refund per policy. The body does not allow the client to decide `customerId`, `status`, or `refundAmount`.
 
-Một bộ yêu cầu có thể được viết như sau:
+A set of requirements can be written as follows:
 
-| ID | Security requirement | Bằng chứng xác minh |
+| ID | Security requirement | Verification evidence |
 |---|---|---|
-| SEC-ORD-CAN-01 | Request phải có access token hợp lệ do issuer được tin cậy phát hành, đúng audience và còn hiệu lực | Test token thiếu, sai chữ ký, sai audience và hết hạn |
-| SEC-ORD-CAN-02 | Caller phải có authority `orders:cancel` hoặc quyền tương đương được quy định trong policy | Test caller thiếu authority và caller hợp lệ |
-| SEC-ORD-CAN-03 | Khách hàng chỉ được hủy đơn thuộc tài khoản của mình; kiểm tra owner phải được thực thi phía server | Test user A hủy đơn của B và kiểm tra không có thay đổi dữ liệu |
-| SEC-ORD-CAN-04 | Chỉ cho phép hủy khi trạng thái đơn và thời điểm hiện tại thỏa mãn quy tắc nghiệp vụ | Test đơn đã giao, đã hủy hoặc đã qua hạn hủy |
-| SEC-ORD-CAN-05 | Request chỉ nhận `reason` thuộc enum cho phép; server bỏ qua hoặc từ chối các trường do server quản lý như `status`, `customerId`, `refundAmount` theo hợp đồng đã công bố | Test thêm trường ngoài schema và xác minh không thay đổi dữ liệu nhạy cảm |
-| SEC-ORD-CAN-06 | Thao tác lặp với cùng idempotency key và cùng nội dung không tạo thêm yêu cầu hủy hoặc hoàn tiền | Test retry và request đồng thời |
-| SEC-ORD-CAN-07 | Response chỉ chứa mã đơn, trạng thái phù hợp và thông tin cần thiết; không trả dữ liệu thanh toán hoặc dữ liệu nội bộ | Contract test và response inspection |
-| SEC-ORD-CAN-08 | Mọi lần hủy thành công hoặc bị từ chối vì lý do phân quyền phải có audit event với actor, order reference, thời điểm và correlation ID; không ghi token hoặc payload nhạy cảm | Test audit event và kiểm tra nội dung log |
-| SEC-ORD-CAN-09 | Lời gọi sang Payment Service dùng danh tính service đã xác thực và quyền tối thiểu; client không được chỉ định URL đích | Integration test và kiểm tra cấu hình outbound |
-| SEC-ORD-CAN-10 | Endpoint có rate limit và timeout phù hợp; vượt ngưỡng được xử lý có kiểm soát | Test giới hạn request và hành vi khi dependency chậm |
+| SEC-ORD-CAN-01 | Request must include a valid access token issued by a trusted issuer, matching audience, and not expired | Tests for missing, invalid-signature, wrong-audience, and expired tokens |
+| SEC-ORD-CAN-02 | Caller must have `orders:cancel` authority or equivalent permission defined in policy | Tests for callers lacking authority and valid callers |
+| SEC-ORD-CAN-03 | Customers may only cancel orders belonging to their account; ownership check must be enforced server-side | Test User A canceling User B's order and verify no data changes |
+| SEC-ORD-CAN-04 | Cancellation is allowed only when order status and current time satisfy business rules | Tests for delivered, already canceled, or past-deadline orders |
+| SEC-ORD-CAN-05 | Request accepts only `reason` within the allowed enum; server ignores or rejects server-managed fields like `status`, `customerId`, `refundAmount` per published contract | Test adding extra out-of-schema fields and verify sensitive data does not change |
+| SEC-ORD-CAN-06 | Repeated operations with the same idempotency key and payload do not create additional cancellation or refund requests | Tests for retries and concurrent requests |
+| SEC-ORD-CAN-07 | Response contains only order ID, appropriate status, and necessary info; does not return payment data or internal fields | Contract tests and response inspection |
+| SEC-ORD-CAN-08 | Every successful cancellation or authorization-denied attempt emits an audit event with actor, order reference, timestamp, and correlation ID; no tokens or sensitive payloads logged | Audit event tests and log content inspection |
+| SEC-ORD-CAN-09 | Calls to Payment Service use an authenticated service identity and least privilege; clients cannot specify target URLs | Integration tests and outbound configuration checks |
+| SEC-ORD-CAN-10 | Endpoint has appropriate rate limits and timeouts; threshold breaches are handled in a controlled manner | Request limit tests and behavior tests when dependencies are slow |
 
-Các mã requirement được giữ ổn định để liên kết với ticket, test case, pull request và kết quả kiểm thử. Nếu yêu cầu thay đổi, cập nhật nội dung và lịch sử quyết định thay vì tái sử dụng cùng một mã cho ý nghĩa khác.
+Requirement IDs are kept stable to link with tickets, test cases, pull requests, and test results. If a requirement changes, update its content and decision history instead of reusing the same ID for a different meaning.
 
-## 9. Review và ra quyết định phê duyệt
+## 9. Review and Approval Decision-Making
 
-Thành phần tham gia phụ thuộc vào mức ảnh hưởng của endpoint. Một mô hình trách nhiệm thường dùng gồm:
+Participants depend on the endpoint's impact level. A common responsibility model includes:
 
-- **API/product owner:** xác nhận mục đích, actor, quy tắc nghiệp vụ và phạm vi dữ liệu.
-- **Engineering/API owner:** xác nhận thiết kế khả thi, vị trí thực thi kiểm soát và người chịu trách nhiệm triển khai.
-- **Security reviewer:** xem xét threat model, yêu cầu bảo mật, tính đầy đủ của kiểm soát và cách kiểm chứng.
-- **Data owner hoặc privacy reviewer:** tham gia khi endpoint xử lý dữ liệu thuộc phạm vi quản lý hoặc dữ liệu cá nhân nhạy cảm.
-- **Platform/operations owner:** tham gia khi thiết kế phụ thuộc gateway, network egress, secret, logging, rate limit hoặc khả năng vận hành.
+- **API/product owner:** confirms purpose, actors, business rules, and data scope.
+- **Engineering/API owner:** confirms design feasibility, where controls are enforced, and who is responsible for implementation.
+- **Security reviewer:** reviews threat model, security requirements, completeness of controls, and verification methods.
+- **Data owner or privacy reviewer:** participates when the endpoint handles regulated data or sensitive personal data.
+- **Platform/operations owner:** participates when the design depends on gateway, network egress, secrets, logging, rate limits, or operability.
 
-Một người có thể giữ nhiều vai trò trong nhóm nhỏ, nhưng trách nhiệm phê duyệt và người chấp nhận rủi ro cần được ghi rõ. Người đề xuất thay đổi không nên tự phê duyệt ngoại lệ rủi ro của chính thay đổi đó nếu tổ chức yêu cầu người có thẩm quyền độc lập.
+One person may hold multiple roles in small teams, but approval responsibility and risk acceptance authority must be clearly documented. The proposer of a change should not self-approve risk exceptions for that same change if the organization requires an independent authority.
 
-Trong buổi review, kiểm tra lần lượt:
+During the review session, check sequentially:
 
-1. Phạm vi endpoint, actor, object và luồng dữ liệu có rõ ràng, nhất quán với hợp đồng API không?
-2. Dữ liệu và hậu quả khi lộ, sửa hoặc làm gián đoạn đã được phân loại chưa?
-3. Abuse case quan trọng có kiểm soát tương ứng không?
-4. Requirement có đủ cụ thể để developer triển khai và tester xác minh không?
-5. Quyền trên object, tenant và thuộc tính có được mô tả theo chính sách nghiệp vụ không?
-6. Dependency, quyền service-to-service, outbound connection và giới hạn tài nguyên có được xem xét không?
-7. Có owner, kế hoạch kiểm thử, log/metric và điều kiện release cho từng yêu cầu quan trọng không?
-8. Các giả định, điểm chưa giải quyết và rủi ro còn lại có được ghi nhận không?
+1. Are the endpoint scope, actors, objects, and data flows clear and consistent with the API contract?
+2. Have data and consequences of disclosure, tampering, or disruption been classified?
+3. Do significant abuse cases have corresponding controls?
+4. Are requirements specific enough for developers to implement and testers to verify?
+5. Are permissions on objects, tenants, and properties described according to business policy?
+6. Have dependencies, service-to-service permissions, outbound connections, and resource limits been reviewed?
+7. Are there owners, test plans, logs/metrics, and release conditions for every critical requirement?
+8. Are assumptions, unresolved items, and residual risks documented?
 
-Kết quả review nên thuộc một trong các trạng thái sau:
+Review outcomes should fall into one of the following statuses:
 
-| Trạng thái | Ý nghĩa | Việc tiếp theo |
+| Status | Meaning | Next step |
 |---|---|---|
-| Approved | Phạm vi và requirement đủ rõ; rủi ro còn lại nằm trong mức được chấp nhận theo chính sách | Chuyển sang thiết kế/triển khai và giữ requirement làm tiêu chí nghiệm thu |
-| Conditional approval | Có thể tiếp tục một phần công việc, nhưng còn điều kiện bắt buộc trước release | Ghi rõ điều kiện, owner, deadline và người xác minh; chưa release khi điều kiện chưa đóng |
-| Rejected / Needs redesign | Có rủi ro trọng yếu chưa được kiểm soát hoặc thiết kế chưa đủ thông tin | Sửa thiết kế hoặc bổ sung thông tin rồi review lại |
-| Exception accepted | Một yêu cầu không thể đáp ứng được chấp nhận có giới hạn bởi người có thẩm quyền | Ghi phạm vi, lý do, kiểm soát bù, thời hạn và kế hoạch xử lý |
+| Approved | Scope and requirements are clear; residual risk is within policy-acceptable levels | Proceed to design/implementation and keep requirements as acceptance criteria |
+| Conditional approval | Part of the work can proceed, but mandatory conditions remain before release | Document conditions, owners, deadlines, and verifiers; do not release until conditions are closed |
+| Rejected / Needs redesign | Uncontrolled material risk exists or design lacks sufficient information | Revise design or add information and re-review |
+| Exception accepted | An unmeetable requirement is granted a scoped acceptance by an authorized person | Document scope, rationale, compensating controls, expiration date, and remediation plan |
 
-Không dùng conditional approval như một cách bỏ qua release gate. Điều kiện nào ảnh hưởng trực tiếp đến quyền truy cập dữ liệu nhạy cảm, giao dịch tài chính hoặc khả năng thực thi hành động trái phép phải được đóng trước khi endpoint được mở cho caller thực tế.
+Do not use conditional approval as a way to bypass the release gate. Any condition directly affecting access to sensitive data, financial transactions, or the ability to execute unauthorized actions must be closed before the endpoint is opened to real callers.
 
-## 10. Ghi nhận ngoại lệ và rủi ro còn lại
+## 10. Documenting Exceptions and Residual Risk
 
-Không phải lúc nào cũng có thể đáp ứng ngay mọi yêu cầu. Nếu cần ngoại lệ, hồ sơ phải chỉ rõ:
+It is not always possible to satisfy every requirement immediately. When an exception is needed, the record must clearly specify:
 
-- Requirement nào được ngoại lệ và endpoint/version/phạm vi nào bị ảnh hưởng.
-- Lý do nghiệp vụ và lý do kỹ thuật; vì sao không thể đáp ứng yêu cầu hiện tại.
-- Tình huống rủi ro còn lại và hậu quả có thể xảy ra.
-- Kiểm soát bù đang áp dụng, ví dụ giới hạn caller, giới hạn mạng, giám sát tăng cường hoặc quy trình xử lý thủ công.
-- Người có thẩm quyền chấp nhận rủi ro và người chịu trách nhiệm khắc phục.
-- Ngày hết hạn hoặc ngày review lại, cùng điều kiện đóng ngoại lệ.
+- Which requirement is granted an exception and which endpoints/versions/scopes are affected.
+- Business and technical rationale; why the current requirement cannot be met.
+- Residual risk scenario and potential consequences.
+- Compensating controls in place, such as caller restrictions, network restrictions, enhanced monitoring, or manual handling procedures.
+- The authorized person accepting the risk and the person responsible for remediation.
+- Expiration date or re-review date, along with criteria to close the exception.
 
-Ngoại lệ không nên được ghi dưới dạng câu chung “đã được Security đồng ý”. Một ngoại lệ không có owner hoặc thời hạn dễ trở thành trạng thái vĩnh viễn. Khi hết hạn, cần đóng ngoại lệ, gia hạn qua review mới hoặc ngừng chức năng liên quan theo quyết định của owner.
+An exception should not be recorded as a vague sentence like "agreed by Security." An exception without an owner or deadline easily becomes permanent. Upon expiration, the exception must be closed, renewed through a new review, or have the related functionality retired as decided by the owner.
 
-## 11. Lưu evidence và liên kết requirement với triển khai
+## 11. Storing Evidence and Linking Requirements to Implementation
 
-Sau khi approved, mỗi requirement cần được liên kết với công việc implementation và cách xác minh. Một bộ evidence có thể gồm:
+Once approved, each requirement needs to be linked to implementation work and verification methods. An evidence package can include:
 
-- Hợp đồng API đã review và sơ đồ luồng dữ liệu.
-- Bảng phân loại dữ liệu, actor/object matrix và abuse case.
-- Security requirement có ID, owner và trạng thái.
-- Pull request hoặc thay đổi cấu hình thể hiện nơi kiểm soát được thực thi.
-- Unit/integration/contract test cho trường hợp được phép và bị từ chối.
-- Kết quả kiểm tra dependency, secret, cấu hình gateway và outbound policy khi phù hợp.
-- Audit event, dashboard hoặc alert chứng minh khả năng giám sát hành vi nhạy cảm.
-- Quyết định phê duyệt, điều kiện còn mở và hồ sơ ngoại lệ nếu có.
+- Reviewed API contract and data flow diagram.
+- Data classification table, actor/object matrix, and abuse cases.
+- Security requirements with IDs, owners, and statuses.
+- Pull requests or configuration changes showing where controls are enforced.
+- Unit/integration/contract tests for both allowed and denied cases.
+- Dependency, secret, gateway configuration, and outbound policy check results where appropriate.
+- Audit events, dashboards, or alerts demonstrating monitoring capability for sensitive behavior.
+- Approval decisions, open conditions, and exception records if any.
 
-Ví dụ liên kết truy vết:
+Traceability link example:
 
 ```text
 SEC-ORD-CAN-03
-  -> Ticket: kiểm tra owner của order
+  -> Ticket: check order ownership
   -> Implementation: OrderService.cancelForCustomer(...)
-  -> Test: user A không thể hủy order của user B
-  -> Evidence: kết quả integration test trong CI
-  -> Release gate: bắt buộc PASS
+  -> Test: user A cannot cancel user B's order
+  -> Evidence: CI integration test results
+  -> Release gate: mandatory PASS
 ```
 
-Hãy lưu phiên bản requirement cùng phiên bản API hoặc bản thay đổi tương ứng. Nếu chỉ lưu một tài liệu được ghi đè, nhóm sẽ khó biết release cũ đã được phê duyệt theo yêu cầu nào và tại sao quyết định được đưa ra.
+Store requirement versions alongside the corresponding API version or change set. If only a single overwritten document is kept, the team will struggle to know under which requirements an older release was approved and why decisions were made.
 
-## 12. Release gate và review sau khi phát hành
+## 12. Release Gate and Post-Release Review
 
-Trước release, API owner cần xác minh các requirement đã approved được triển khai và kiểm chứng. Tối thiểu cần:
+Before release, the API owner needs to verify that approved requirements are implemented and verified. At a minimum:
 
-- Tất cả requirement bắt buộc có trạng thái implemented và verified.
-- Test quyền chức năng, quyền object, tenant isolation và các trường hợp từ chối đã pass.
-- Validation, giới hạn tài nguyên, idempotency và kiểm soát outbound đã được xác minh nếu áp dụng.
-- Cấu hình xác thực, gateway, secret và quyền service-to-service khớp thiết kế đã review.
-- Log/audit/metric cần thiết hoạt động và không ghi dữ liệu nhạy cảm ngoài chính sách.
-- Điều kiện conditional approval đã đóng; ngoại lệ còn hiệu lực có người chấp nhận và ngày review rõ ràng.
-- Có phương án rollback hoặc disable endpoint nếu phát hiện hành vi nguy hiểm sau release.
+- All mandatory requirements have implemented and verified status.
+- Function-level, object-level, tenant isolation, and denial test cases pass.
+- Validation, resource limits, idempotency, and outbound controls are verified if applicable.
+- Authentication, gateway, secret, and service-to-service permission configurations match the reviewed design.
+- Required logs/audits/metrics operate and do not record sensitive data outside policy.
+- Conditional approval conditions are closed; active exceptions have clear approvers and review dates.
+- A rollback or endpoint disable plan exists if dangerous behavior is detected post-release.
 
-Sau release, theo dõi các chỉ dấu liên quan như số lần truy cập bị từ chối, lỗi phân quyền, request vượt rate limit, lỗi dependency và thao tác nhạy cảm bất thường. Một sự cố, thay đổi nghiệp vụ hoặc thay đổi dữ liệu có thể khiến giả định ban đầu không còn đúng. Khi đó cần mở lại review.
+Post-release, monitor relevant signals such as denied access counts, authorization errors, rate-limit breaches, dependency errors, and unusual sensitive actions. An incident, business change, or data change can invalidate initial assumptions. When that happens, reopen the review.
 
-Các thay đổi sau thường yêu cầu đánh giá lại security requirement:
+The following changes typically require re-evaluating security requirements:
 
-- Thêm caller, role, scope hoặc loại credential.
-- Thêm trường response hoặc trường có thể ghi, đặc biệt là trường nhạy cảm.
-- Thay đổi owner, tenant, quy tắc ủy quyền hoặc trạng thái được phép thao tác.
-- Thêm dependency, webhook, callback, URL đầu vào hoặc quyền truy cập mạng mới.
-- Thay đổi rate limit, kích thước request, batch size hoặc cách xử lý tác vụ bất đồng bộ.
-- Thay đổi mục đích nghiệp vụ, mức độ phơi lộ hoặc phân loại dữ liệu.
-- Phát hiện lỗ hổng, sự cố hoặc abuse case mới liên quan đến endpoint.
+- Adding callers, roles, scopes, or credential types.
+- Adding response fields or writable fields, especially sensitive ones.
+- Changing owner, tenant, delegation rules, or allowed operating states.
+- Adding dependencies, webhooks, callbacks, URL inputs, or new network access permissions.
+- Changing rate limits, request sizes, batch sizes, or asynchronous task handling.
+- Changing business purpose, exposure level, or data classification.
+- Discovering new vulnerabilities, incidents, or abuse cases related to the endpoint.
 
-## 13. Mẫu hồ sơ review ngắn
+## 13. Short Review Record Template
 
-Có thể dùng mẫu sau để bắt đầu một lượt review. Những mục không áp dụng cần ghi lý do; không để trống khiến reviewer phải đoán.
+You can use the following template to start a review. Items that do not apply must include a reason; do not leave them blank and force reviewers to guess.
 
 ```text
 API / Version:
@@ -297,19 +297,19 @@ Risk approver (if exception):
 Review date / API version:
 ```
 
-## 14. Checklist trước khi chốt phê duyệt
+## 14. Pre-Approval Checklist
 
-- [ ] Endpoint, version, caller và mục đích nghiệp vụ đã được xác định.
-- [ ] Object, tenant, trường dữ liệu và mức độ nhạy cảm đã được phân loại.
-- [ ] Luồng dữ liệu, trust boundary và dependency đã được mô tả.
-- [ ] Abuse case phù hợp với chức năng và hậu quả đã được phân tích.
-- [ ] Quyền xác thực, quyền chức năng, quyền object và quyền thuộc tính đã được làm rõ.
-- [ ] Validation, giới hạn tài nguyên, outbound call và xử lý lỗi đã được xem xét.
-- [ ] Mỗi requirement có phạm vi, owner và cách kiểm chứng.
-- [ ] Reviewer và người có thẩm quyền chấp nhận rủi ro đã được xác định.
-- [ ] Quyết định, điều kiện, ngoại lệ và thời hạn được lưu cùng phiên bản API.
-- [ ] Release gate có test và evidence tương ứng; có kế hoạch giám sát sau release.
+- [ ] Endpoint, version, caller, and business purpose have been identified.
+- [ ] Objects, tenants, data fields, and sensitivity levels have been classified.
+- [ ] Data flows, trust boundaries, and dependencies have been described.
+- [ ] Abuse cases matching functionality and consequences have been analyzed.
+- [ ] Authentication, function-level, object-level, and property-level permissions have been clarified.
+- [ ] Validation, resource limits, outbound calls, and error handling have been reviewed.
+- [ ] Each requirement has scope, an owner, and a verification method.
+- [ ] Reviewers and authorized risk approvers have been identified.
+- [ ] Decisions, conditions, exceptions, and deadlines are stored alongside the API version.
+- [ ] The release gate has corresponding tests and evidence; a post-release monitoring plan exists.
 
-## Kết luận
+## Conclusion
 
-Phê duyệt security requirement là bước biến rủi ro của một endpoint thành những điều kiện kỹ thuật và nghiệp vụ có thể kiểm chứng. Nhóm cần bắt đầu từ caller, dữ liệu, object và luồng xử lý; phân tích tình huống lạm dụng; viết yêu cầu cụ thể; review với đúng owner; rồi liên kết quyết định với implementation, test và release gate. Khi endpoint hoặc bối cảnh sử dụng thay đổi, requirement và quyết định phê duyệt cũng cần được xem xét lại. Nhờ đó, bảo mật API trở thành một phần có thể truy vết của vòng đời phát triển và vận hành endpoint.
+Security requirement approval is the step that turns an endpoint's risks into verifiable technical and business conditions. Teams need to start from callers, data, objects, and processing flows; analyze abuse scenarios; write specific requirements; review with the right owners; and link decisions to implementation, tests, and release gates. When the endpoint or usage context changes, requirements and approval decisions must also be revisited. As a result, API security becomes a traceable part of the endpoint development and operations lifecycle.

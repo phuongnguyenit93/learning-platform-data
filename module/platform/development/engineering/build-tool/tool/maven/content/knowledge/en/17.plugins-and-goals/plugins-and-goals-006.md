@@ -1,72 +1,72 @@
-# Cố định phiên bản Maven Plugin để kiểm soát thay đổi build
+# Pinning Maven Plugin Versions to Control Build Changes
 
-## 1. Tại sao phải cố định phiên bản plugin?
+## 1. Why Must Plugin Versions Be Pinned?
 
-Trong Maven, **plugin** là thành phần thực thi các tác vụ của quá trình build: xóa output cũ, copy resources, biên dịch Java, chạy test, đóng gói JAR, tạo báo cáo, cài artifact vào local repository hoặc triển khai lên remote repository. Mỗi plugin có các **goal**; Maven gọi goal theo dòng lệnh trực tiếp hoặc thông qua **lifecycle phase**.
+In Maven, **plugins** are the components that execute build tasks: cleaning old outputs, copying resources, compiling Java, running tests, packaging JARs, generating reports, installing artifacts into a local repository, or deploying to a remote repository. Each plugin has **goals**; Maven invokes goals via the command line directly or through **lifecycle phases**.
 
-Ví dụ:
+For example:
 
 ```bash
 mvn clean verify
 ```
 
-Một build Java kiểu `jar` thường liên quan đến nhiều plugin: Maven Clean Plugin, Resources Plugin, Compiler Plugin, Surefire Plugin, JAR Plugin... Nếu nhóm không chốt phiên bản plugin, cùng POM có thể sử dụng plugin version khác khi Maven runtime, metadata hoặc cấu hình phân giải thay đổi. Điều này có thể kéo theo thay đổi:
+A `jar`-type Java build typically involves multiple plugins: Maven Clean Plugin, Resources Plugin, Compiler Plugin, Surefire Plugin, JAR Plugin, and so on. If a team does not lock plugin versions, the same POM can end up using different plugin versions when the Maven runtime, metadata, or resolution configuration changes. This can introduce changes to:
 
-- Mặc định của một plugin: cách phát hiện unit test, các tham số compiler, kiểu xử lý resource, nội dung manifest hoặc báo cáo.
-- Khả năng tương thích JDK/Maven: phiên bản plugin mới có thể yêu cầu runtime tối thiểu khác.
-- Hành vi lỗi: bản plugin mới có thể kiểm tra chặt hơn, bỏ một tùy chọn đã deprecated hoặc thay đổi cách báo lỗi.
-- Artifact đầu ra: cùng source code có thể tạo JAR hoặc báo cáo khác ở các máy/CI.
-- An toàn vận hành: plugin có thể đọc file, chạy lệnh, tải artifact hoặc triển khai bản phát hành; không nên để phiên bản thay đổi ngoài quy trình review.
+- A plugin's defaults: how unit tests are discovered, compiler flags, resource handling, manifest contents, or reports.
+- JDK/Maven compatibility: a newer plugin version may require a different minimum runtime.
+- Failure behavior: a newer plugin release may enforce stricter checks, drop a deprecated option, or alter error reporting.
+- Output artifacts: the same source code can produce different JARs or reports across machines or CI.
+- Operational safety: plugins can read files, execute commands, download artifacts, or deploy releases; versions should not change outside a review process.
 
-**Cố định phiên bản plugin (plugin version pinning)** nghĩa là dự án chọn **phiên bản cụ thể, có thể kiểm chứng** của những plugin mà build sử dụng, ghi nhận lựa chọn trong POM/parent POM và chỉ nâng cấp qua một thay đổi có chủ đích.
+**Plugin version pinning** means the project selects **specific, verifiable versions** of the plugins used by the build, records those choices in the POM/parent POM, and upgrades only through deliberate changes.
 
-Theo hướng dẫn chính thức của Apache Maven, các plugin nên có `groupId`, `artifactId` và `version`; Maven khuyến nghị quản lý version build plugins trong `<build><pluginManagement>`, thường đặt tại parent POM.
+According to official Apache Maven guidance, plugins should have `groupId`, `artifactId`, and `version`; Maven recommends managing build plugin versions in `<build><pluginManagement>`, typically placed in the parent POM.
 
-Pinning **không tự bảo đảm kết quả build giống byte tuyệt đối**: còn cần kiểm soát Maven/JDK version, plugin configuration, dependency, profile, encoding, thời gian build, môi trường, nguồn repository và tính ổn định của plugin. Nhưng nó loại bỏ một biến quan trọng mà dự án hoàn toàn có thể quản lý.
+Pinning **does not by itself guarantee byte-for-byte identical builds**: you also need to control Maven/JDK versions, plugin configurations, dependencies, profiles, encoding, build timestamps, environment, repository sources, and plugin determinism. However, it eliminates an important variable that the project can fully control.
 
-## 2. Ba thành phần dễ nhầm: Maven, plugin và dependency
+## 2. Three Easily Confused Components: Maven, Plugins, and Dependencies
 
-| Thành phần | Ví dụ | Chức năng | Cách kiểm soát |
+| Component | Example | Function | How to control |
 | --- | --- | --- | --- |
-| Maven runtime | Maven 3.9.x | Đọc POM, tạo project model, điều phối lifecycle/Reactor, chạy plugin | Dùng Maven Wrapper hoặc yêu cầu phiên bản Maven được duyệt |
-| Build plugin | `maven-compiler-plugin:3.13.0` | Chạy goal `compile`/`testCompile` và các tác vụ liên quan | Pin `<version>` trong `<build><plugins>` hoặc `<pluginManagement>` |
-| Project dependency | `junit-jupiter:5.10.2` | Cấp thư viện cho compile/runtime/test classpath | Pin `<dependencies>`/`<dependencyManagement>` |
-| Plugin dependency | Artifact trong `<plugin><dependencies>` | Cấp thư viện cho chính plugin ở plugin realm | Kiểm tra cấu hình plugin và các version phụ thuộc liên quan |
-| Reporting plugin | `maven-javadoc-plugin` khi dùng cho site report | Tạo báo cáo dự án | Pin version trong `<reporting><plugins>`; quản lý riêng nếu gọi như build plugin |
+| Maven runtime | Maven 3.9.x | Reads POMs, builds project model, orchestrates lifecycle/Reactor, runs plugins | Use Maven Wrapper or require an approved Maven version |
+| Build plugin | `maven-compiler-plugin:3.13.0` | Runs `compile`/`testCompile` goals and related tasks | Pin `<version>` in `<build><plugins>` or `<pluginManagement>` |
+| Project dependency | `junit-jupiter:5.10.2` | Provides libraries for compile/runtime/test classpaths | Pin in `<dependencies>`/`<dependencyManagement>` |
+| Plugin dependency | Artifact inside `<plugin><dependencies>` | Provides libraries for the plugin itself in the plugin realm | Inspect plugin configuration and related dependency versions |
+| Reporting plugin | `maven-javadoc-plugin` when used for site reports | Generates project reports | Pin version in `<reporting><plugins>`; manage separately if invoked as a build plugin |
 
-**Không nhầm hai kiểu version:**
+**Do not confuse the two types of versions:**
 
-- `<dependencies><dependency><version>...` quyết định **version thư viện của project**; nó không pin version của Maven Compiler Plugin.
-- `<build><plugins><plugin><version>...` hoặc `<build><pluginManagement>` quyết định **version build plugin**; nó không tự nâng cấp JUnit/Jackson/Commons Lang trong classpath của ứng dụng.
+- `<dependencies><dependency><version>...` determines the **project's library version**; it does not pin the Maven Compiler Plugin version.
+- `<build><plugins><plugin><version>...` or `<build><pluginManagement>` determines the **build plugin version**; it does not automatically upgrade JUnit/Jackson/Commons Lang on the application classpath.
 
-Tương tự, Maven Wrapper chỉ chốt **bản phân phối Maven** khi chạy bằng script Wrapper; nó **không thay thế** việc pin version plugin được thực thi bởi Maven đó.
+Similarly, Maven Wrapper only locks **the Maven distribution** when invoked via the Wrapper script; it **does not substitute** for pinning the versions of plugins executed by that Maven installation.
 
-## 3. Plugin goal khác lifecycle phase
+## 3. Plugin Goals Differ from Lifecycle Phases
 
-Maven cung cấp các phase như `validate`, `compile`, `test`, `package` và `verify`. Khi người dùng gọi phase, Maven sẽ chạy những goal đã được **gắn** (*bound*) vào các phase trong lifecycle của project, bao gồm các binding mặc định theo `packaging` và những execution do POM bổ sung.
+Maven provides phases such as `validate`, `compile`, `test`, `package`, and `verify`. When a user invokes a phase, Maven runs the goals **bound** to the phases in the project's lifecycle, including default bindings for the `packaging` and executions added by the POM.
 
 ```text
-mvn verify              → chạy lifecycle tới phase verify
-mvn compiler:compile    → gọi goal compile qua tiền tố plugin compiler
+mvn verify              → runs lifecycle up to the verify phase
+mvn compiler:compile    → invokes the compile goal via the compiler plugin prefix
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
-                        → gọi đích danh goal compile với plugin version 3.13.0
+                        → invokes the exact compile goal with plugin version 3.13.0
 ```
 
-Ba lệnh này **không tương đương**:
+These three commands are **not equivalent**:
 
-- `verify` chạy chuỗi phase và các goal tương ứng; có thể gồm resources, compile, test, package...
-- `compiler:compile` trực tiếp gọi một goal; không tự bảo đảm đã chạy mọi phase cần thiết trước đó.
-- Tọa độ đầy đủ nêu rõ version cho **lời gọi plugin cụ thể**. Các plugin khác trong build vẫn phải được quản lý bằng cách riêng.
+- `verify` runs a sequence of phases and corresponding goals; this may include resources, compile, test, package, and more.
+- `compiler:compile` directly invokes one goal; it does not automatically ensure all necessary preceding phases ran.
+- Full coordinates state the version for **that specific plugin invocation**. Other plugins in the build still must be managed separately.
 
-Ví dụ khi module có `packaging=jar`, goal của Compiler Plugin và Surefire Plugin thường đã được Maven lifecycle gắn vào phase mặc định. Nếu parent POM quản lý version Compiler Plugin, Maven có thể dùng version đó cho goal compile được lifecycle gọi, dù con không cần tự thêm một execution mới.
+For example, when a module has `packaging=jar`, the Compiler Plugin and Surefire Plugin goals are already bound to default phases by Maven's lifecycle. If the parent POM manages the Compiler Plugin version, Maven can apply that version to the lifecycle-bound compile goal without the child adding a new execution.
 
-**`pluginManagement` không tự kích hoạt một goal tùy ý.** Quản lý version của một plugin là một việc; bảo Maven chạy goal đó ở phase nào là một việc khác.
+**`pluginManagement` does not automatically activate arbitrary goals.** Managing a plugin's version is one thing; telling Maven which phase to run that goal in is another.
 
-## 4. Pin plugin trong POM: hai vị trí dùng đúng mục đích
+## 4. Pinning Plugins in the POM: Two Places Used Properly
 
-### 4.1. `<build><plugins>` — khai báo plugin được project sử dụng
+### 4.1. `<build><plugins>` — Declaring Plugins Used by the Project
 
-Ví dụ một project khai báo trực tiếp Maven Compiler Plugin:
+Example of a project directly declaring Maven Compiler Plugin:
 
 ```xml
 <build>
@@ -83,13 +83,13 @@ Ví dụ một project khai báo trực tiếp Maven Compiler Plugin:
 </build>
 ```
 
-Đây là **đoạn POM**, cần đặt trong `<project>` hợp lệ. Plugin có tọa độ `org.apache.maven.plugins:maven-compiler-plugin:3.13.0`. Module dùng cùng version khi Maven thực thi plugin trong các ngữ cảnh áp dụng.
+This is a **POM snippet**, which must sit inside a valid `<project>`. The plugin has coordinates `org.apache.maven.plugins:maven-compiler-plugin:3.13.0`. The module uses that version when Maven executes the plugin in applicable contexts.
 
-Ưu điểm của `<build><plugins>` là dễ thấy plugin nào đang được project cấu hình và execution nào đang dùng. Hạn chế là nếu có nhiều module và mỗi module copy/paste một version, việc nâng cấp dễ bị lệch.
+The advantage of `<build><plugins>` is visibility into which plugins and executions the project configures. The drawback is that across many modules, copy-pasting versions per module easily leads to version drift during upgrades.
 
-### 4.2. `<build><pluginManagement>` — quản lý version và cấu hình tập trung
+### 4.2. `<build><pluginManagement>` — Centralized Version and Configuration Management
 
-Ví dụ parent POM:
+Example parent POM:
 
 ```xml
 <build>
@@ -113,7 +113,7 @@ Ví dụ parent POM:
 </build>
 ```
 
-Với module khai báo `<parent>` trỏ tới parent này, version/configuration được **quản lý** cho plugin tương ứng theo quy tắc Maven. Nếu module cần thêm cấu hình Surefire:
+For a module declaring `<parent>` pointing to this parent, versions/configurations are **managed** for the corresponding plugins per Maven rules. If the module needs to add Surefire configuration:
 
 ```xml
 <build>
@@ -129,18 +129,18 @@ Với module khai báo `<parent>` trỏ tới parent này, version/configuration
 </build>
 ```
 
-Module **không cần lặp lại `<version>3.2.5</version>`** nếu version đã được quản lý ở parent. Maven kết hợp khai báo với quản lý version/configuration theo mô hình hiệu lực.
+The module **does not need to repeat `<version>3.2.5</version>`** if the version is already managed in the parent. Maven merges the declaration with managed version/configuration in the effective model.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Một mục trong `pluginManagement` là **chính sách cho plugin khi nó được sử dụng**, không tự ràng buộc mọi goal tùy ý vào build.
-- Đối với plugin **đã được lifecycle mặc định gọi**, quản lý version có thể áp dụng mà module không cần khai báo lại plugin trong `<plugins>` chỉ để chạy goal mặc định.
-- Đối với plugin **không có binding mặc định**, project muốn chạy một goal ở phase cụ thể cần khai báo `<build><plugins>` và `<executions>` phù hợp, hoặc gọi trực tiếp trên CLI.
-- Parent POM chỉ cung cấp chính sách này cho những project **thật sự kế thừa** parent qua `<parent>`. Việc root liệt kê một module bằng `<modules>` không tự tạo quan hệ kế thừa.
+- An entry in `pluginManagement` is **a policy for the plugin when used**; it does not automatically bind arbitrary goals to the build.
+- For plugins **already invoked by the default lifecycle**, version management can take effect without the module needing to re-declare the plugin in `<plugins>` just to run default goals.
+- For plugins **without default bindings**, a project wanting to run a goal in a specific phase must declare `<build><plugins>` and `<executions>`, or invoke it directly on the CLI.
+- A parent POM only provides this policy to projects that **actually inherit** from the parent via `<parent>`. The root listing a module in `<modules>` does not create an inheritance relationship.
 
-### 4.3. Không đưa plugin version vào dependencyManagement
+### 4.3. Do Not Put Plugin Versions into `dependencyManagement`
 
-Đoạn sau **không phải** cách quản lý build plugin:
+The following is **not** a way to manage build plugins:
 
 ```xml
 <dependencyManagement>
@@ -154,38 +154,38 @@ Các điểm cần nhớ:
 </dependencyManagement>
 ```
 
-`dependencyManagement` quản lý **dependency của project**, không phải version plugin mà Maven chọn để thực thi compile. Đặt GAV plugin ở đây không giải quyết mục tiêu pinning build plugin, lại dễ gây hiểu nhầm về project classpath.
+`dependencyManagement` manages **project dependencies**, not the plugin version Maven chooses when running compilation. Putting plugin GAV coordinates here does not achieve build plugin pinning and risks confusion about the project classpath.
 
-## 5. Những plugin nào cần pin trong một build Java thông thường?
+## 5. Which Plugins Need Pinning in a Typical Java Build?
 
-Với project `jar`, nên kiểm kê cả plugin **hiện rõ trong `<build><plugins>`** và plugin **được lifecycle mặc định gọi**. Ví dụ danh mục để review:
+For a `jar` project, audit both plugins **explicitly listed in `<build><plugins>`** and plugins **invoked by the default lifecycle**. Example review checklist:
 
-| Plugin | Goal/phase điển hình | Tại sao version thay đổi có thể đáng chú ý |
+| Plugin | Typical goal/phase | Why version changes can matter |
 | --- | --- | --- |
-| Maven Clean Plugin | `clean:clean` khi chạy `mvn clean` | Cách xóa output và một số tùy chọn xử lý file |
-| Maven Resources Plugin | `resources:resources` ở `process-resources`; `testResources` | Encoding, filtering, copy tài nguyên |
+| Maven Clean Plugin | `clean:clean` when running `mvn clean` | Output deletion behavior and file-handling options |
+| Maven Resources Plugin | `resources:resources` at `process-resources`; `testResources` | Encoding, filtering, resource copying |
 | Maven Compiler Plugin | `compiler:compile`, `compiler:testCompile` | Java release, compiler options, incremental compilation |
-| Maven Surefire Plugin | `surefire:test` ở `test` | Phát hiện/chạy test, JUnit Platform, fork và report |
-| Maven JAR Plugin | `jar:jar` ở `package` cho `jar` | Manifest, metadata và cấu trúc JAR |
-| Maven Install Plugin | `install:install` ở `install` | Cài artifact vào local repository |
-| Maven Deploy Plugin | `deploy:deploy` ở `deploy` | Publish artifact lên remote repository |
-| Maven Failsafe Plugin | `integration-test`/`verify` khi đã cấu hình | Phát hiện/chạy và kiểm tra kết quả integration test |
-| Maven Dependency Plugin | `dependency:tree`, `copy-dependencies`... | Phân tích graph và thao tác artifact |
-| Maven Shade Plugin / Assembly Plugin | Goal đóng gói khi dự án khai báo | Fat JAR, relocate, file layout |
-| Maven Enforcer Plugin | `enforce` theo execution POM | Chính sách kiểm tra dependency/plugin/JDK |
-| Reporting plugins | Goals sinh site/report | Định dạng và nội dung báo cáo |
+| Maven Surefire Plugin | `surefire:test` at `test` | Test discovery/execution, JUnit Platform, forking, and reports |
+| Maven JAR Plugin | `jar:jar` at `package` for `jar` | Manifest, metadata, and JAR structure |
+| Maven Install Plugin | `install:install` at `install` | Installing artifacts into the local repository |
+| Maven Deploy Plugin | `deploy:deploy` at `deploy` | Publishing artifacts to a remote repository |
+| Maven Failsafe Plugin | `integration-test`/`verify` when configured | Integration test discovery/execution and result verification |
+| Maven Dependency Plugin | `dependency:tree`, `copy-dependencies`... | Graph analysis and artifact manipulation |
+| Maven Shade Plugin / Assembly Plugin | Packaging goals when declared by project | Fat JARs, relocation, file layout |
+| Maven Enforcer Plugin | `enforce` per POM execution | Policies checking dependencies/plugins/JDK |
+| Reporting plugins | Site/report generation goals | Report format and content |
 
-Đây là **checklist theo nhu cầu**, không có nghĩa mọi project phải cài tất cả plugin. Ví dụ nếu project không bao giờ gọi `deploy` thì việc pin Maven Deploy Plugin chưa phải phần cốt lõi của bài demo `verify`; nhưng **trước khi đưa `deploy` vào CI**, cần chốt và kiểm chứng plugin version tương ứng.
+This is an **as-needed checklist**, meaning not every project must configure all of these plugins. For example, if a project never invokes `deploy`, pinning Maven Deploy Plugin is not essential to a `verify` demo; however, **before introducing `deploy` into CI**, pin and verify that plugin version.
 
-Các version trong ví dụ dưới đây là **mốc đã được chọn để minh họa**, không tự nhận là bản mới nhất. Khi nâng cấp thực tế, phải đánh giá compatibility với JDK/Maven, security advisory và nhu cầu dự án.
+The versions in the examples below are **milestones chosen for illustration**, not claims of being the latest releases. When upgrading in practice, evaluate JDK/Maven compatibility, security advisories, and project needs.
 
-## 6. Ví dụ hoàn chỉnh Java 17 + JUnit 5: parent POM quản lý plugin version
+## 6. Complete Java 17 + JUnit 5 Example: Parent POM Managing Plugin Versions
 
-Ta xây một repository Maven hai cấp: root parent/aggregator và module `app`. Dự án **pin những plugin được dùng trong `clean verify`**, dùng JDK 17, JUnit Jupiter 5.10.2 và kiểm tra bằng lệnh Maven/Java.
+We build a two-level Maven repository: a root parent/aggregator and an `app` module. The project **pins the plugins used in `clean verify`**, uses JDK 17 and JUnit Jupiter 5.10.2, and verifies with Maven/Java commands.
 
-Điều kiện: đã cài JDK 17+; Maven tương thích; được phép tải plugin/JUnit từ repository hợp lệ. Có thể thay `mvn` bằng Maven Wrapper tương ứng nếu project đã có Wrapper được kiểm chứng.
+Prerequisites: JDK 17+ installed; compatible Maven; permission to download plugins/JUnit from a valid repository. You may substitute the matching Maven Wrapper for `mvn` if the project already has a verified Wrapper.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ```text
 pinned-plugin-demo/
@@ -197,9 +197,9 @@ pinned-plugin-demo/
         └── test/java/edu/demo/app/PinnedAppTest.java
 ```
 
-### 6.2. Root pom.xml — nơi quản lý tập trung phiên bản plugin
+### 6.2. Root `pom.xml` — Centralized Plugin Version Management
 
-Tệp `pinned-plugin-demo/pom.xml`:
+File `pinned-plugin-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -272,18 +272,18 @@ Tệp `pinned-plugin-demo/pom.xml`:
 </project>
 ```
 
-Mục tiêu của POM này:
+Purpose of this POM:
 
-- `<modules>` cho Maven Reactor biết module `app` cần được thu thập khi chạy từ root.
-- `<dependencyManagement>` quản lý version JUnit, **khác** khu vực quản lý plugin.
-- `<pluginManagement>` pin version một số plugin lifecycle cho build `clean verify`, và pin Dependency Plugin để dùng khi phân tích.
-- `maven.compiler.release=17` đặt ngôn ngữ/bytecode mục tiêu cho compiler plugin, không tự cài JDK 17.
+- `<modules>` tells the Maven Reactor to collect the `app` module when running from root.
+- `<dependencyManagement>` manages the JUnit version, **separate** from the plugin management area.
+- `<pluginManagement>` pins lifecycle plugins for the `clean verify` build, and pins Dependency Plugin for analysis use.
+- `maven.compiler.release=17` sets the language/bytecode target for the compiler plugin; it does not install JDK 17 itself.
 
-Vì root `packaging=pom`, nó không tự biên dịch lớp Java thành JAR ứng dụng. Module `app` sẽ sử dụng POM cha để nhận chính sách version và được Maven xây thành JAR thông thường.
+Because root has `packaging=pom`, it does not compile Java classes into an application JAR itself. The `app` module uses the parent POM to inherit version policies and is built by Maven as a regular JAR.
 
-### 6.3. app/pom.xml — module kế thừa version nhưng chỉ kích hoạt plugin cần thiết
+### 6.3. `app/pom.xml` — Module Inheriting Versions While Activating Only Needed Plugins
 
-Tệp `pinned-plugin-demo/app/pom.xml`:
+File `pinned-plugin-demo/app/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -325,15 +325,15 @@ Tệp `pinned-plugin-demo/app/pom.xml`:
 </project>
 ```
 
-`app` khai báo JUnit test dependency nhưng **không cần tự ghi version 5.10.2**, vì version lấy từ `dependencyManagement` của parent. `maven-surefire-plugin` được cấu hình `failIfNoTests=true` và cũng **không cần lặp version** vì `pluginManagement` của parent đã pin `3.2.5`.
+`app` declares the JUnit test dependency **without repeating version 5.10.2**, because the version comes from the parent's `dependencyManagement`. `maven-surefire-plugin` configures `failIfNoTests=true` and likewise **does not repeat the version** because the parent's `pluginManagement` pins `3.2.5`.
 
-Các plugin khác như Resources, Compiler và JAR Plugin được lifecycle của project `jar` gọi theo binding mặc định phù hợp. Parent quản lý version của chúng để tránh để version do Maven/Super POM hoặc metadata quyết định ngoài chủ đích.
+Other plugins such as Resources, Compiler, and JAR Plugin are invoked by the `jar` project's lifecycle under standard default bindings. The parent manages their versions to avoid leaving versions to Maven/Super POM or metadata implicitly.
 
-**Quan trọng:** không suy ra việc khai báo Dependency Plugin ở `pluginManagement` tự chạy `dependency:tree` ở mỗi build. Nó chỉ được dùng khi goal được gọi hoặc gắn execution thông qua `plugins` ở đúng phase.
+**Important:** do not infer that declaring Dependency Plugin in `pluginManagement` automatically runs `dependency:tree` on every build. It is used only when the goal is invoked or bound via an execution in `plugins` at the right phase.
 
-### 6.4. Mã Java 17 sản phẩm
+### 6.4. Production Java 17 Code
 
-Tệp `pinned-plugin-demo/app/src/main/java/edu/demo/app/PinnedApp.java`:
+File `pinned-plugin-demo/app/src/main/java/edu/demo/app/PinnedApp.java`:
 
 ```java
 package edu.demo.app;
@@ -355,11 +355,11 @@ public final class PinnedApp {
 }
 ```
 
-`String.isBlank()` và `String.strip()` có trong Java 11 trở lên, vì vậy mã hợp lệ với Java 17. Chương trình không dùng thư viện runtime bên ngoài, giúp kiểm tra việc Maven biên dịch và đóng gói mà không cần bổ sung classpath JAR cho `java` ở bước chạy.
+`String.isBlank()` and `String.strip()` exist in Java 11 and later, so the code is valid on Java 17. The program uses no external runtime libraries, letting us test Maven compilation and packaging without adding classpath JARs to `java` when running.
 
-### 6.5. Test JUnit Jupiter
+### 6.5. JUnit Jupiter Test
 
-Tệp `pinned-plugin-demo/app/src/test/java/edu/demo/app/PinnedAppTest.java`:
+File `pinned-plugin-demo/app/src/test/java/edu/demo/app/PinnedAppTest.java`:
 
 ```java
 package edu.demo.app;
@@ -384,59 +384,59 @@ class PinnedAppTest {
 }
 ```
 
-File này dùng JUnit Jupiter 5.10.2 (qua `dependencyManagement`) và Surefire Plugin 3.2.5 (qua `pluginManagement`). Nếu bỏ JUnit dependency nhưng chỉ để JUnit trong management, test không có JUnit trên test classpath và không thể compile.
+This file uses JUnit Jupiter 5.10.2 (via `dependencyManagement`) and Surefire Plugin 3.2.5 (via `pluginManagement`). If you remove the JUnit dependency while keeping JUnit only in management, tests will lack JUnit on the test classpath and fail to compile.
 
-### 6.6. Build toàn Reactor và kiểm tra kết quả
+### 6.6. Build the Full Reactor and Verify Results
 
-Tại thư mục `pinned-plugin-demo/`:
+In `pinned-plugin-demo/`:
 
 ```bash
 mvn -version
 mvn -B clean verify
 ```
 
-Nếu Maven/JDK/repository phù hợp:
+With compatible Maven/JDK/repository:
 
-1. Maven Clean Plugin phiên bản được quản lý xóa output ở `target` cho lượt build này.
-2. Resources Plugin xử lý tài nguyên theo lifecycle; module không có resource riêng thì plugin có thể báo không có gì để copy.
-3. Compiler Plugin biên dịch `PinnedApp.java` ở Java release 17.
-4. Compiler Plugin biên dịch `PinnedAppTest.java` trong test sources.
-5. Surefire Plugin chạy **2 test, 0 failures, 0 errors**, nếu không có cờ skip/profile thay đổi.
-6. JAR Plugin tạo `app/target/app-1.0.0.jar` cho module.
+1. The managed Maven Clean Plugin removes outputs in `target` for this build run.
+2. Resources Plugin handles resources per lifecycle; when a module has no dedicated resources, it may report nothing to copy.
+3. Compiler Plugin compiles `PinnedApp.java` at Java release 17.
+4. Compiler Plugin compiles `PinnedAppTest.java` in test sources.
+5. Surefire Plugin runs **2 tests, 0 failures, 0 errors**, assuming no skip flags or overriding profiles.
+6. JAR Plugin produces `app/target/app-1.0.0.jar` for the module.
 
-Để xác minh test thực sự chạy, kiểm tra báo cáo:
+To verify tests actually ran, check the reports:
 
 ```text
 app/target/surefire-reports/
 ```
 
-Không chỉ đọc dòng `BUILD SUCCESS`: nếu test bị bỏ qua, build có thể xanh nhưng mục tiêu kiểm thử không được chứng minh. Thuộc tính `failIfNoTests=true` trong app giúp phát hiện tình huống plugin không tìm thấy test; nó **không** thay thế việc xem report khi có cờ skip hoặc cấu hình khác.
+Do not read only `BUILD SUCCESS`: if tests were skipped, the build can be green without proving test verification. Setting `failIfNoTests=true` in `app` helps catch cases where the plugin finds no tests; it **does not** replace checking reports when skip flags or other configurations exist.
 
-Chạy chương trình trên Linux/macOS từ root:
+Run the program on Linux/macOS from root:
 
 ```bash
 java -cp app/target/classes edu.demo.app.PinnedApp
 ```
 
-Với class được biên dịch như mã mẫu, **stdout của riêng lệnh Java này** là:
+With the sample code compiled as written, the **stdout of this Java command alone** is:
 
 ```text
 Build pinned: Maven
 ```
 
-Trên Windows PowerShell có thể gọi cùng classpath tương đối bằng:
+On Windows PowerShell, you can pass the same relative classpath with:
 
 ```powershell
 java -cp app\target\classes edu.demo.app.PinnedApp
 ```
 
-JAR của app là **JAR thường**, chưa cấu hình manifest `Main-Class`, nên không mặc định chạy được với `java -jar app/target/app-1.0.0.jar`. Điều đó độc lập với việc plugin version đã được pin.
+The `app` JAR is a **plain JAR** without a `Main-Class` manifest entry configured, so it will not run directly with `java -jar app/target/app-1.0.0.jar` by default. That is independent of plugin version pinning.
 
-## 7. Kiểm tra phiên bản plugin thực sự được Maven chọn
+## 7. Verifying Which Plugin Versions Maven Actually Selected
 
-### 7.1. Đọc output của build
+### 7.1. Reading Build Output
 
-Khi thực thi `mvn -B clean verify`, Maven thông thường in tên/plugin version ở đầu từng goal. Một số thông tin cần quan sát:
+When executing `mvn -B clean verify`, Maven normally prints plugin name/version at the start of each goal. Items to observe:
 
 ```text
 maven-clean-plugin:3.3.2:clean
@@ -447,71 +447,71 @@ maven-surefire-plugin:3.2.5:test
 maven-jar-plugin:3.4.2:jar
 ```
 
-Đây là **danh sách các plugin/goal và version kỳ vọng**, không phải log Maven được chép nguyên từng dòng. Output thật còn có execution id, artifactId, thứ tự lifecycle, project root và các goal khác. Nếu Maven in version khác, phải điều tra vì sao cấu hình quản lý version không được áp dụng cho project đang xét.
+This is a **list of expected plugins/goals and versions**, not verbatim Maven log lines. Real output also contains execution ids, artifactIds, lifecycle ordering, project roots, and other goals. If Maven prints a different version, investigate why version management did not apply to that project.
 
-### 7.2. Xem effective POM
+### 7.2. Viewing the Effective POM
 
-Maven Help Plugin có goal `effective-pom` để xem cấu hình sau khi kết hợp Super POM, parent, profile và POM con. Có thể gọi với version Help Plugin cụ thể:
+Maven Help Plugin has the `effective-pom` goal to inspect the configuration after combining Super POM, parents, profiles, and child POMs. You can invoke it with a specific Help Plugin version:
 
 ```bash
 mvn -B -pl :app org.apache.maven.plugins:maven-help-plugin:3.4.0:effective-pom -Doutput=target/effective-pom.xml
 ```
 
-Với goal và output path tương đối, kiểm tra vị trí file **theo basedir của project app**. Mục đích là xem các mục `pluginManagement` được kế thừa, khai báo `plugins` hiệu lực và version plugin mà model công bố.
+With a relative goal and output path, check the file location **relative to the `app` project's basedir**. The aim is to inspect inherited `pluginManagement` entries, effective `plugins` declarations, and the plugin versions published by the model.
 
-Khi cần đọc trực tiếp trên console:
+To read directly on the console:
 
 ```bash
 mvn -B -pl :app org.apache.maven.plugins:maven-help-plugin:3.4.0:effective-pom
 ```
 
-Chú ý: **effective POM không phải log thực thi mọi goal**. Nó cho biết cấu hình hiệu lực, còn bằng chứng goal nào **thực sự chạy** đến từ log build và báo cáo/test/artifact. Khi kiểm tra một plugin được gọi trực tiếp trên CLI bằng tọa độ đầy đủ, version trên CLI là một đầu vào riêng cần được ghi nhận.
+Note: **the effective POM is not an execution log of every goal**. It shows the effective configuration, while evidence of which goals **actually ran** comes from build logs and reports/tests/artifacts. When inspecting a plugin invoked directly on the CLI by full coordinates, the CLI version is a separate input that must be recorded.
 
-### 7.3. Dùng plugin version cố định cho công cụ chẩn đoán
+### 7.3. Using Pinned Plugin Versions for Diagnostic Tools
 
-Trong ví dụ, muốn phân tích dependency graph một cách nhất quán:
+In the example, to analyze the dependency graph consistently:
 
 ```bash
 mvn -B -pl :app org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Tọa độ đầy đủ `org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree` pin version cho **goal được gọi ở CLI**, không cần dựa vào prefix metadata để chọn version.
+Full coordinates `org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree` pin the version for **the CLI-invoked goal**, avoiding reliance on prefix metadata to pick a version.
 
-Nếu chỉ gọi:
+If you only run:
 
 ```bash
 mvn dependency:tree
 ```
 
-Maven cần giải quyết prefix/plugin/version theo POM hiệu lực và cơ chế phân giải phù hợp. Khi parent quản lý Dependency Plugin, version quản lý thường là đầu vào cho việc chọn plugin nếu plugin được áp dụng đúng ngữ cảnh; nhưng **dùng tọa độ đầy đủ có version rõ ràng nhất trong script cần kiểm chứng độc lập**.
+Maven must resolve prefix/plugin/version using the effective POM and appropriate resolution rules. When the parent manages Dependency Plugin, the managed version usually feeds into plugin selection when applicable; however, **using full coordinates with an explicit version is clearest in scripts needing independent verification**.
 
-Không ghép nhiều giá trị vào một `<version>` theo kiểu `LATEST` hoặc `RELEASE` để “luôn mới nhất”. Cần dùng một release version cụ thể đã được review.
+Do not plug dynamic placeholders like `LATEST` or `RELEASE` into `<version>` to "always stay newest." Use a specific reviewed release version.
 
-## 8. Parent POM và Reactor: quản lý tập trung không phụ thuộc vào vị trí module
+## 8. Parent POM and Reactor: Central Management Independent of Module Location
 
-Một cấu trúc nhiều module thường trông như:
+A multi-module layout often looks like:
 
 ```text
 workspace/
-├── pom.xml              parent + aggregator (có thể cùng file)
+├── pom.xml              parent + aggregator (may be the same file)
 ├── api/pom.xml
 ├── service/pom.xml
 └── cli/pom.xml
 ```
 
-Root có thể vừa là **parent** chứa `pluginManagement` vừa là **aggregator** chứa `modules`. Nhưng hai cơ chế độc lập:
+The root can be both a **parent** holding `pluginManagement` and an **aggregator** listing `modules`. Yet the two mechanisms are independent:
 
-- POM của `service` khai báo `<parent>...` mới nhận các version plugin quản lý từ parent.
-- Root khai báo `<module>service</module>` chỉ đưa project vào Maven Reactor để build cùng lượt; không tự làm service kế thừa cấu hình.
-- Nếu `cli` có parent khác, cần đặt/chia sẻ pluginManagement qua đúng chuỗi parent của `cli` hoặc pin riêng; chỉ vì cùng root aggregator không có nghĩa mọi module dùng cùng compiler plugin version.
+- `service`'s POM must declare `<parent>...` to inherit managed plugin versions from the parent.
+- Root declaring `<module>service</module>` only adds the project to the Maven Reactor to build in the same run; it does not make `service` inherit configuration.
+- If `cli` has a different parent, `pluginManagement` must be placed/shared via `cli`'s actual parent chain or pinned separately; sharing the same root aggregator does not imply every module uses the same compiler plugin version.
 
-Khi nâng plugin version tại parent, mọi module kế thừa và thực sự sử dụng plugin đó có thể bị ảnh hưởng. Hãy chạy test cho các module tương ứng, không chỉ chạy một module dễ nhất.
+When upgrading a plugin version in the parent, every module that inherits and actually uses that plugin can be affected. Run tests across all affected modules, not just the easiest module.
 
-Một version trong parent `pluginManagement` có thể bị **ghi đè** bởi khai báo version cụ thể ở `<build><plugins>` của POM con, hoặc bị ảnh hưởng cấu hình/profile có hiệu lực. Vì vậy phải kiểm tra effective POM **từng module quan trọng** trước khi khẳng định toàn bộ Reactor dùng cùng version.
+A version in parent `pluginManagement` can be **overridden** by an explicit `<version>` in a child POM's `<build><plugins>`, or affected by active profiles/configurations. Therefore, check the effective POM of **each important module** before asserting the entire Reactor uses the same version.
 
-## 9. Pin version không tự kích hoạt plugin: một ví dụ goal tùy chỉnh
+## 9. Pinning Versions Does Not Activate Plugins: A Custom Goal Example
 
-Giả sử một project muốn chạy Maven Dependency Plugin để sao chép runtime libraries vào thư mục phân phối. Parent chỉ có:
+Suppose a project wants to run Maven Dependency Plugin to copy runtime libraries into a distribution directory. The parent only has:
 
 ```xml
 <pluginManagement>
@@ -525,7 +525,7 @@ Giả sử một project muốn chạy Maven Dependency Plugin để sao chép r
 </pluginManagement>
 ```
 
-Khai báo này **không tự làm `copy-dependencies` chạy ở mọi lần `mvn package`**. Module muốn goal đó tự chạy trong một phase phải khai báo execution:
+This declaration **does not make `copy-dependencies` run on every `mvn package`**. A module wanting that goal to run in a phase must declare an execution:
 
 ```xml
 <build>
@@ -551,50 +551,50 @@ Khai báo này **không tự làm `copy-dependencies` chạy ở mọi lần `mv
 </build>
 ```
 
-Đây là **đoạn POM bổ sung cho một module** có parent đang quản lý version Dependency Plugin 3.6.1. Execution được gắn vào `prepare-package`, nên Maven chạy goal đó khi lifecycle đi qua phase ấy.
+This is an **additional POM snippet for a module** whose parent manages Dependency Plugin version 3.6.1. The execution is bound to `prepare-package`, so Maven runs that goal when the lifecycle passes through that phase.
 
-Trong Maven Dependency Plugin, `includeScope=runtime` lọc các dependency phù hợp cho runtime, gồm những dependency có scope compile/runtime theo ngữ nghĩa goal. Nó **không** copy các dependency chỉ có scope test vào thư mục runtime này.
+In Maven Dependency Plugin, `includeScope=runtime` filters dependencies suitable for runtime, including compile/runtime scope dependencies per goal semantics. It **does not** copy test-only dependencies into this runtime directory.
 
-Phân biệt rõ ba câu hỏi:
+Clearly distinguish three questions:
 
-1. **Plugin version nào?** Parent quản lý `3.6.1`.
-2. **Goal nào chạy?** `copy-dependencies` trong execution.
-3. **Khi nào chạy?** Phase `prepare-package` do `<phase>` quy định.
+1. **Which plugin version?** Parent manages `3.6.1`.
+2. **Which goal runs?** `copy-dependencies` in the execution.
+3. **When does it run?** The `prepare-package` phase specified by `<phase>`.
 
-Đừng nhầm việc pin version với việc tự tạo execution. Đồng thời, plugin mặc định được lifecycle gắn sẽ hoạt động theo quy tắc riêng của packaging, không cần project tự tạo execution trùng lặp.
+Do not confuse version pinning with creating executions. At the same time, default lifecycle-bound plugins operate per packaging rules and do not need the project to create duplicate executions.
 
-## 10. CLI đầy đủ và prefix: tránh version ngoài ý muốn trong script
+## 10. Full CLI Coordinates vs. Prefix: Avoiding Unintended Versions in Scripts
 
-Maven hỗ trợ gọi plugin bằng tiền tố ngắn:
+Maven supports invoking plugins with short prefixes:
 
 ```bash
 mvn dependency:tree
 mvn compiler:help -Ddetail
 ```
 
-Trong nhiều trường hợp, Maven giải quyết group/artifact/version qua cấu hình project, plugin groups và metadata repository. Nếu phụ thuộc vào metadata chọn plugin version hoặc cấu hình trên từng máy, script có thể thiếu tính rõ ràng.
+In many cases, Maven resolves group/artifact/version via project configuration, plugin groups, and repository metadata. Relying on metadata or per-machine settings for plugin version selection can make scripts ambiguous.
 
-Cách gọi có version:
+Versioned invocation:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:help -Ddetail
 ```
 
-**Pin version trên CLI** hữu ích cho một lần chạy công cụ chẩn đoán hoặc script đặc thù. Nhưng không nên thay thế hoàn toàn `pluginManagement` bằng việc viết hàng chục tọa độ plugin trong mọi job CI: lifecycle vẫn có nhiều goal được gắn tự động, và người dùng IDE có thể chạy `mvn verify` mà không truyền toàn bộ các version vào lệnh.
+**Pinning versions on the CLI** is useful for one-off diagnostic runs or specialized scripts. However, you should not replace `pluginManagement` entirely by writing dozens of plugin coordinates in every CI job: the lifecycle still invokes many bound goals automatically, and IDE users may run `mvn verify` without passing every version on the command line.
 
-Thực tế nên kết hợp:
+In practice, combine:
 
-- **POM/parent:** pin version của mọi plugin thực sự tham gia lifecycle build và các plugin custom được sử dụng.
-- **CLI:** dùng tọa độ đầy đủ có version khi gọi plugin trực tiếp độc lập với version của POM, nhất là khi chẩn đoán hay nâng cấp.
-- **Maven Wrapper/JDK:** chốt môi trường công cụ theo tiêu chuẩn nhóm.
-- **CI:** chạy những phase được duyệt và ghi nhận chính xác command/plugin versions trong log.
+- **POM/parent:** pin versions of all plugins participating in lifecycle builds and custom plugins used.
+- **CLI:** use full coordinates with version when invoking plugins directly independent of POM versions, especially during diagnostics or upgrades.
+- **Maven Wrapper/JDK:** lock tooling environment to team standards.
+- **CI:** run approved phases and log exact commands and plugin versions.
 
-## 11. Phân biệt pin plugin version với reporting plugins
+## 11. Distinguishing Build Plugin Version Pinning from Reporting Plugins
 
-Maven có **build plugins** trong `<build>` và **reporting plugins** trong `<reporting>`, được dùng khi tạo site/báo cáo theo cơ chế phù hợp.
+Maven has **build plugins** in `<build>` and **reporting plugins** in `<reporting>`, used when generating sites/reports via the appropriate mechanism.
 
-Ví dụ một report plugin:
+Example of a report plugin:
 
 ```xml
 <reporting>
@@ -608,17 +608,17 @@ Ví dụ một report plugin:
 </reporting>
 ```
 
-Đây là đoạn POM minh họa cho dự án có nhu cầu báo cáo Javadoc, không phải phần bắt buộc của ví dụ Java chạy được bên trên.
+This is an illustrative POM snippet for a project needing Javadoc reporting, not a required part of the runnable Java example above.
 
-Theo Apache Maven, reporting plugin nên có version trong `<reporting><plugins>`; khi cùng plugin cũng được dùng như build plugin, quản lý version tương ứng trong `<build><pluginManagement>` là thực hành phù hợp. **Không giả định** pin một plugin trong `<reporting>` sẽ tự động pin mọi lần goal đó được gọi trực tiếp trong build lifecycle theo cách riêng.
+Per Apache Maven, reporting plugins should specify versions in `<reporting><plugins>`; when the same plugin is also used as a build plugin, managing its version in `<build><pluginManagement>` is appropriate practice. **Do not assume** pinning a plugin in `<reporting>` automatically pins every direct invocation of that goal in the build lifecycle.
 
-Nếu CI chỉ chạy `mvn clean verify` mà không chạy site/reporting, đừng khẳng định report đã được tạo. Cần phân biệt tập plugin thực sự chạy với tập được khai báo để sử dụng về sau.
+If CI only runs `mvn clean verify` without running site/reporting, do not claim reports were generated. Distinguish the set of plugins that actually execute from those declared for later use.
 
-## 12. Thêm Maven Enforcer để ngăn plugin thiếu version
+## 12. Adding Maven Enforcer to Prevent Unpinned Plugins
 
-Để biến khuyến nghị thành một kiểm tra tự động, có thể dùng **Maven Enforcer Plugin** với rule `requirePluginVersions`. Rule này yêu cầu plugin có version được định nghĩa trong chính POM hoặc trong `pluginManagement` của POM/parent theo ngữ nghĩa rule, và có các lựa chọn cấm `LATEST`, `RELEASE` hoặc snapshot plugin.
+To turn this recommendation into an automated check, you can use **Maven Enforcer Plugin** with the `requirePluginVersions` rule. This rule requires plugins to have versions defined in the POM itself or in `pluginManagement` of the POM/parent per rule semantics, with options to ban `LATEST`, `RELEASE`, or snapshot plugins.
 
-Ví dụ **đoạn plugin** bổ sung vào `<build><plugins>` tại POM muốn kiểm tra:
+Example **plugin snippet** added to `<build><plugins>` in a POM you want checked:
 
 ```xml
 <plugin>
@@ -647,25 +647,25 @@ Ví dụ **đoạn plugin** bổ sung vào `<build><plugins>` tại POM muốn k
 </plugin>
 ```
 
-Đây là **đoạn cấu hình nâng cao**, không được gắn mặc định vào POM runnable ở phần 6. Với `banMavenDefaults=true`, rule có thể yêu cầu project kiểm soát thêm plugin version từ default lifecycle bindings, kể cả những plugin bạn chưa gọi tới trong `clean verify`. Vì vậy phải kiểm kê và pin đầy đủ theo policy trước khi bật chốt kiểm soát này trong CI.
+This is an **advanced configuration snippet**, not attached by default to the runnable POM in Section 6. With `banMavenDefaults=true`, the rule can require the project to explicitly control additional plugin versions from default lifecycle bindings, even plugins you have not invoked in `clean verify`. Therefore, inventory and pin everything per policy before enabling this gate in CI.
 
-Tài liệu rule nêu những tùy chọn quan trọng:
+Rule documentation lists key options:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `banLatest` | Chặn dùng version `LATEST` cho plugin |
-| `banRelease` | Chặn dùng version `RELEASE` cho plugin |
-| `banSnapshots` | Chặn snapshot plugin theo quy tắc của rule |
-| `banMavenDefaults` | Khi true, không xem version từ Super POM/default lifecycle như thay thế cho khai báo version thuộc project/parent |
-| `banTimestamps` | Kiểm soát timestamped snapshots trong các điều kiện được rule hỗ trợ |
+| `banLatest` | Bans using the `LATEST` version for plugins |
+| `banRelease` | Bans using the `RELEASE` version for plugins |
+| `banSnapshots` | Bans snapshot plugins per rule logic |
+| `banMavenDefaults` | When true, does not treat versions from Super POM/default lifecycle as a substitute for project/parent version declarations |
+| `banTimestamps` | Controls timestamped snapshots under conditions supported by the rule |
 
-Một phương án chuyển đổi là tạm để `banMavenDefaults=false` để chấp nhận một số version mặc định của Maven trong lúc rà soát; nhưng đây là **nới lỏng** chính sách, không đạt mức tự kiểm soát toàn bộ plugin version như `true`.
+A transitional option is temporarily setting `banMavenDefaults=false` to accept certain Maven default versions during an audit; however, this **relaxes** the policy and does not achieve full explicit control over all plugin versions like `true`.
 
-**Enforcer không thay thế test.** Rule có thể phát hiện plugin chưa pin hoặc version format vi phạm policy, nhưng không bảo đảm một plugin version đã pin là tương thích, an toàn hay tạo artifact đúng yêu cầu sản phẩm.
+**Enforcer does not replace tests.** The rule can detect unpinned plugins or policy-violating version formats, but it cannot guarantee a pinned plugin version is compatible, secure, or produces valid product artifacts.
 
-## 13. Không dùng các version động cho plugin quan trọng
+## 13. Do Not Use Dynamic Versions for Critical Plugins
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```xml
 <plugin>
@@ -675,98 +675,98 @@ Ví dụ cần tránh:
 </plugin>
 ```
 
-Version động như `LATEST` hoặc `RELEASE` là lựa chọn không phù hợp cho build cần tái lập; một plugin version mới có thể được chọn ở lần chạy khác dù POM không thay đổi. Maven/Enforcer cũng có thể từ chối hoặc cảnh báo một số kiểu version không được khuyến khích này.
+Dynamic versions like `LATEST` or `RELEASE` are unsuitable for reproducible builds; a newer plugin version may be chosen on a different run even though the POM did not change. Maven/Enforcer may also reject or warn on these discouraged version forms.
 
-Tránh tiếp tục bằng:
+Also avoid:
 
 ```xml
 <version>3.2-SNAPSHOT</version>
 ```
 
-khi mục tiêu là release build ổn định. Snapshot plugin có thể thay đổi nội dung với cùng base version, phụ thuộc metadata và update policy; đây là điểm rủi ro tương tự dependency snapshot.
+when targeting stable release builds. Snapshot plugins can change contents under the same base version depending on metadata and update policies; this carries the same risk as snapshot dependencies.
 
-Một plugin version đã pin cũng cần được **phân giải từ repository được kiểm soát và đáng tin**. Nếu repository cho phép overwrite artifact đã release dưới cùng tọa độ, pin GAV một mình chưa chứng minh byte đã bất biến. Với yêu cầu audit cao, ghi nhận checksums, provenance, artifact manifest/SBOM và policy repository.
+A pinned plugin version must also be **resolved from a controlled, trusted repository**. If a repository allows overwriting released artifacts under the same coordinates, pinning GAV alone does not prove bytes are immutable. For high-audit environments, record checksums, provenance, artifact manifests/SBOMs, and repository immutability policies.
 
-## 14. Nâng cấp plugin có kiểm soát thay vì giữ mãi một bản
+## 14. Controlled Plugin Upgrades Rather Than Freezing Forever
 
-Pinning không có nghĩa **không bao giờ nâng version**. Nó có nghĩa mọi lần nâng cấp là **thay đổi có review**, có thể rollback và xác minh hồi quy.
+Pinning does not mean **never upgrading versions**. It means every upgrade is a **reviewed change** that can be rolled back and regression-verified.
 
-Một quy trình nâng cấp an toàn:
+A safe upgrade workflow:
 
-1. **Kiểm kê plugin đang dùng** từ root/parent và các module: cả lifecycle-bound plugins, custom executions, reporting plugins và plugin được gọi trực tiếp trong CI.
-2. **Ghi baseline** Maven/JDK version, effective POM và log goal/version thực tế.
-3. **Đọc changelog của phiên bản đích**: phiên bản Maven/JDK tối thiểu, tham số bị thay đổi, hành vi mặc định, lỗi đã sửa và cảnh báo tương thích.
-4. **Thay version trong một nguồn quản lý chính** (thường parent `pluginManagement`), hạn chế phân tán version trùng lặp.
-5. **Kiểm tra cấu hình plugin**: flag, parameter name, execution id, phase binding, default behavior, dependencies của plugin khi cần.
-6. **Chạy build sạch** `mvn -B clean verify` và xem báo cáo test thật, không chỉ dòng `BUILD SUCCESS`.
-7. **Kiểm tra artifact đầu ra**: class file target release, JAR manifest, resource filtering, Surefire/Failsafe reports, binary compatibility theo nhu cầu.
-8. **Chạy trên CI môi trường chuẩn**: cùng Wrapper/JDK, không dựa vào plugin cached chỉ có trên laptop.
-9. **Ghi kết quả trong PR**: plugin GAV trước/sau, lý do nâng, ảnh hưởng, test đã chạy và cách rollback.
-10. **Sau khi merge**: theo dõi pipeline/phát hành để phát hiện lỗi chỉ xuất hiện ở packaging, deployment hoặc runtime.
+1. **Inventory active plugins** across root/parent and modules: lifecycle-bound plugins, custom executions, reporting plugins, and plugins invoked directly in CI.
+2. **Record the baseline**: Maven/JDK versions, effective POM, and actual goal/version logs.
+3. **Read the target version's changelog**: minimum Maven/JDK versions, changed parameters, default behavior changes, bug fixes, and compatibility notes.
+4. **Update the version in a single primary management location** (usually parent `pluginManagement`), avoiding scattered duplicate versions.
+5. **Verify plugin configuration**: flags, parameter names, execution ids, phase bindings, default behaviors, and plugin dependencies as needed.
+6. **Run a clean build** `mvn -B clean verify` and inspect actual test reports, not just `BUILD SUCCESS`.
+7. **Inspect output artifacts**: class target release, JAR manifest, resource filtering, Surefire/Failsafe reports, and binary compatibility as required.
+8. **Run in standard CI**: same Wrapper/JDK, not relying on locally cached plugins.
+9. **Document results in the PR**: before/after plugin GAVs, rationale, impact, tests run, and rollback steps.
+10. **After merging**: monitor pipelines/releases for issues appearing only during packaging, deployment, or runtime.
 
-Ví dụ sửa:
+Example edit:
 
 ```xml
 <!-- Before -->
 <version>3.2.5</version>
 
-<!-- After: release version mới đã được kiểm tra -->
+<!-- After: newly verified release version -->
 <version>3.5.3</version>
 ```
 
-Đây chỉ là **đoạn minh họa thay version của một plugin đã được xác định**; không phải chỉ dẫn thay mọi `<version>` trong POM bằng 3.5.3. Trước khi dùng bản mới, xem tài liệu của chính plugin và yêu cầu Maven/JDK của phiên bản đó.
+This is only an **illustrative version change for an identified plugin**; it is not an instruction to replace every `<version>` in the POM with 3.5.3. Before adopting a new release, check that specific plugin's documentation and Maven/JDK requirements.
 
-Có thể dùng **Maven Versions Plugin** để hỗ trợ phát hiện bản cập nhật plugin, nhưng công cụ báo có bản mới **không tự chứng minh nên nâng ngay**. Bản nâng cần qua review và test; nếu gọi Versions Plugin trực tiếp trên CLI, nên chọn version của Versions Plugin rõ ràng thay vì dùng prefix không kiểm soát trong quy trình quan trọng.
+You can use **Maven Versions Plugin** to help detect plugin updates, though a tool reporting a newer version **does not automatically prove you should upgrade right away**. Upgrades still require review and testing; if invoking Versions Plugin directly on the CLI, pin the Versions Plugin version explicitly instead of using an uncontrolled prefix in critical workflows.
 
-## 15. Vì sao đã pin plugin nhưng build vẫn khác nhau?
+## 15. Why Do Builds Still Differ Even After Pinning Plugins?
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Local dùng Surefire version đúng, CI dùng bản khác | CI chạy khác POM/parent, khác profile, version bị override ở module | Effective POM của module + log goal/version CI |
-| `pluginManagement` có plugin nhưng goal không chạy | Plugin không có binding mặc định và chưa khai báo execution | Kiểm tra `<build><plugins><executions>` hoặc lệnh CLI |
-| Parent pin version nhưng một module vẫn dùng bản khác | Module không kế thừa đúng parent hoặc có `<version>` ghi đè | `<parent>`, effective POM của module |
-| Test chạy khác sau nâng Surefire | Thay đổi provider, fork, phát hiện test hoặc cấu hình | Surefire changelog, plugin version và report |
-| Compiler pin rồi vẫn compile Java release khác | `JAVA_HOME`/Toolchains, `maven.compiler.release` hoặc profile khác | `mvn -version`, effective POM, target bytecode |
-| CI dùng plugin mới dù POM không đổi | Maven/runtime khác, plugin invocation không có version, repository metadata thay đổi | Wrapper/version, CLI GAV, effective POM và log |
-| Plugin download lỗi | Repository/mirror/proxy, pluginRepositories hoặc quyền credential | Effective settings, pluginRepositories, HTTP status |
-| Build xanh nhưng không có test | Cờ skip, không tìm test, profile/Surefire config | Surefire reports, `failIfNoTests` |
-| Dependency đúng version nhưng JAR khác | Plugin dùng packaging, shading/repackaging khác hoặc thời điểm build | Artifact manifest, checksums, plugin config và logs |
-| Enforcer yêu cầu thêm plugin version | `banMavenDefaults=true` hoặc plugin lifecycle chưa được khai báo trong project | Danh sách plugin rule nêu, pin ở parent |
-| Pin plugin đầy đủ mà build không tái lập byte | Timestamp, thứ tự entry, filesystem, encoding, nondeterminism | Cấu hình reproducible builds và so artifact/checksum |
-| Chỉ lỗi khi `mvn site` hoặc `deploy` | Các plugin đó không nằm trong tập plugin `verify` đã review | Pin và test plugin reporting/deploy cho phase tương ứng |
-| Maven Wrapper đổi nhưng plugin version không đổi | Maven runtime mới có khác biệt nội bộ; plugin API cần tương thích | Matrix Maven/Java/plugin và test trên CI |
-| Plugin version được pin nhưng bị thay artifact ở repository | Release artifact bị overwrite hoặc kho không tin cậy | Checksum/provenance và policy bất biến repository |
+| Local uses right Surefire version, CI uses another | CI runs a different POM/parent, profile, or module override | Module effective POM + CI goal/version logs |
+| `pluginManagement` lists plugin but goal never runs | Plugin has no default binding and lacks execution | Check `<build><plugins><executions>` or CLI command |
+| Parent pins version yet one module uses another | Module does not inherit right parent or has `<version>` override | `<parent>`, module effective POM |
+| Tests behave differently after Surefire upgrade | Provider, forking, test discovery, or configuration changes | Surefire changelog, plugin version, and reports |
+| Compiler pinned yet compiles for a different Java release | Different `JAVA_HOME`/Toolchains, `maven.compiler.release`, or profile | `mvn -version`, effective POM, target bytecode |
+| CI uses new plugin despite unchanged POM | Different Maven/runtime, unversioned CLI invocation, metadata change | Wrapper/version, CLI GAV, effective POM, and logs |
+| Plugin download error | Repository/mirror/proxy, `pluginRepositories`, or credentials | Effective settings, `pluginRepositories`, HTTP status |
+| Green build with no tests run | Skip flags, missing tests, profile/Surefire config | Surefire reports, `failIfNoTests` |
+| Same dependency versions yet different JAR | Different packaging/shading/repackaging plugin or build timestamps | Artifact manifest, checksums, plugin config, and logs |
+| Enforcer demands more plugin versions | `banMavenDefaults=true` or lifecycle plugin undeclared in project | List of plugins flagged by rule; pin in parent |
+| Plugins fully pinned yet build not byte-reproducible | Timestamps, entry order, filesystem, encoding, nondeterminism | Reproducible builds config and artifact/checksum diff |
+| Fails only on `mvn site` or `deploy` | Those plugins were outside the reviewed `verify` plugin set | Pin and test reporting/deploy plugins for those phases |
+| Maven Wrapper updated while plugin versions stayed same | New Maven runtime has internal differences; plugin API compatibility needed | Maven/Java/plugin matrix and CI tests |
+| Pinned plugin version yet artifact changed in repository | Release artifact overwritten or untrusted repo | Checksums/provenance and immutable repo policy |
 
-### 15.1. Phân biệt lỗi dependency và lỗi plugin
+### 15.1. Distinguishing Dependency Errors from Plugin Errors
 
-Nếu log có `Plugin ... could not be resolved`, Maven không tải được **build plugin hoặc thành phần của plugin**. Cần xem `pluginRepositories`, mirror, credentials và version được khai báo.
+If logs show `Plugin ... could not be resolved`, Maven could not download a **build plugin or plugin component**. Inspect `pluginRepositories`, mirrors, credentials, and declared versions.
 
-Nếu log có `Could not resolve dependencies for project ...`, vấn đề thường thuộc **project dependency graph**. Nó có thể gián tiếp làm một goal plugin thất bại, nhưng không phải bằng chứng version plugin thiếu pin. Đọc nguyên nhân gốc thay vì thay plugin version tùy tiện.
+If logs show `Could not resolve dependencies for project ...`, the issue belongs to the **project dependency graph**. It may indirectly cause a plugin goal to fail, but it is not evidence of missing plugin version pinning. Diagnose the root cause instead of changing plugin versions arbitrarily.
 
-### 15.2. Không dùng `-U` như chiến lược quản lý version
+### 15.2. Do Not Use `-U` as a Version Management Strategy
 
-`mvn -U` yêu cầu Maven kiểm tra cập nhật snapshot/missing releases theo cơ chế phù hợp; nó không thay đổi `<version>` trong POM và không bảo đảm tự chọn plugin release mới nhất.
+`mvn -U` instructs Maven to check for updated snapshots/missing releases per update rules; it does not alter `<version>` in the POM and does not guarantee picking the latest plugin release.
 
-Ngược lại, nếu plugin không pin và được phân giải qua repository metadata, chính sách cập nhật/cache có thể ảnh hưởng lựa chọn phiên bản trên từng máy. Cách giải quyết chính là pin GAV và quản lý nguồn artifact, **không phải chỉ thêm `-U` hoặc xóa local repository mỗi khi CI khác kết quả**.
+Conversely, if an unpinned plugin resolves via repository metadata, update/cache policies can influence version selection per machine. The real fix is pinning GAVs and controlling artifact sources, **not merely adding `-U` or wiping the local repository whenever CI differs**.
 
-## 16. Checklist triển khai trên một dự án thật
+## 16. Implementation Checklist for a Real Project
 
-- [ ] Đã liệt kê các plugin thực sự chạy ở `clean`, `compile`, `test`, `package`, `verify` và các phase `install`/`deploy`/`site` nếu có?
-- [ ] Mỗi build plugin quan trọng có **version release cụ thể** được khai báo trong `plugins` hoặc `pluginManagement` từ project/parent?
-- [ ] Các module kế thừa parent đúng và không override plugin version ngoài ý muốn?
-- [ ] Đã phân biệt **pluginManagement quản lý version** với **plugins/executions kích hoạt goal**?
-- [ ] Những plugin được gọi trực tiếp trong CI có tọa độ/version rõ ràng?
-- [ ] Reporting plugins và plugin phục vụ các stage CI khác đã được pin riêng khi dùng?
-- [ ] Maven Wrapper và JDK phù hợp đã được chốt, không giả định Wrapper pin luôn plugin?
-- [ ] Có chính sách về `LATEST`, `RELEASE`, snapshot plugin và repository bất biến?
-- [ ] Build sạch và unit/integration test liên quan được chạy thật, không bị skip?
-- [ ] Effective POM và log build chứng minh plugin version đúng ở **từng module quan trọng**?
-- [ ] Artifact đầu ra được kiểm tra sau nâng plugin (JAR, manifest, classpath, reports)?
-- [ ] Có quy trình review, kiểm thử, rollback và theo dõi cập nhật bảo mật của plugin?
+- [ ] Inventoried plugins actually running in `clean`, `compile`, `test`, `package`, `verify`, and `install`/`deploy`/`site` if used?
+- [ ] Every critical build plugin has a **specific release version** declared in `plugins` or `pluginManagement` in the project/parent?
+- [ ] Modules properly inherit from the parent without unintended plugin version overrides?
+- [ ] Distinguished **`pluginManagement` managing versions** from **`plugins`/`executions` activating goals**?
+- [ ] Plugins invoked directly in CI specify clear coordinates/versions?
+- [ ] Reporting plugins and plugins used in other CI stages are pinned separately when used?
+- [ ] Maven Wrapper and appropriate JDK are locked, without assuming Wrapper pins plugins too?
+- [ ] Policies exist for `LATEST`, `RELEASE`, snapshot plugins, and immutable repositories?
+- [ ] Clean builds and relevant unit/integration tests actually execute without being skipped?
+- [ ] Effective POM and build logs confirm exact plugin versions in **each key module**?
+- [ ] Output artifacts are inspected after plugin upgrades (JAR, manifest, classpath, reports)?
+- [ ] Review, testing, rollback, and plugin security update tracking processes are in place?
 
-**Kết luận:** để kiểm soát thay đổi build trong Maven, hãy pin version plugin bằng tọa độ rõ ràng, ưu tiên quản lý tập trung ở `<build><pluginManagement>` của parent cho dự án nhiều module, khai báo execution khi cần chạy goal tùy chỉnh và kiểm tra hiệu lực qua **effective POM, log goal/version, test report và artifact đầu ra**. Pinning tạo nền tảng cho khả năng tái lập nhưng phải đi cùng Maven Wrapper, JDK, repository policy và quy trình nâng cấp có kiểm chứng.
+**Conclusion:** to control build changes in Maven, pin plugin versions using explicit coordinates, prefer centralized management in the parent's `<build><pluginManagement>` for multi-module projects, declare executions when custom goals must run, and verify effective behavior through **effective POM, goal/version logs, test reports, and output artifacts**. Pinning forms the foundation for reproducibility, alongside Maven Wrapper, JDK, repository policies, and verified upgrade workflows.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)

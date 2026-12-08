@@ -1,17 +1,17 @@
-# Nhầm Abstract Factory với một lớp gom các phương thức static tạo đối tượng
+# Confusing Abstract Factory with a Class Grouping Static Creation Methods
 
-## 1. Nhầm lẫn xuất phát từ đâu?
+## 1. Where Does the Confusion Come From?
 
-Khi mới học **Abstract Factory**, nhiều người nhận thấy mẫu này có các phương thức như `createButton()` và `createCheckbox()`, rồi kết luận: “Chỉ cần viết một class có các hàm `static create...` để tạo đối tượng là đã áp dụng Abstract Factory”.
+When first learning **Abstract Factory**, many developers notice that the pattern has methods such as `createButton()` and `createCheckbox()`, and conclude: “Just write a class with `static create...` methods to instantiate objects and you have applied Abstract Factory.”
 
-Ví dụ, ứng dụng có hai kiểu giao diện: **Classic** và **High Contrast** (tương phản cao). Mỗi kiểu gồm một nút bấm và một ô chọn tương ứng:
+For example, an application has two UI themes: **Classic** and **High Contrast**. Each theme consists of a corresponding button and checkbox:
 
-| Vai trò sản phẩm | Họ Classic | Họ High Contrast |
+| Product Role | Classic Family | High Contrast Family |
 | --- | --- | --- |
 | `Button` | `ClassicButton` | `ContrastButton` |
 | `Checkbox` | `ClassicCheckbox` | `ContrastCheckbox` |
 
-Lập trình viên có thể tạo một lớp tiện ích:
+A developer might create a utility class:
 
 ```java
 final class WidgetUtils {
@@ -29,15 +29,15 @@ final class WidgetUtils {
 }
 ```
 
-Đoạn mã trên **có thể tạo đúng các sản phẩm** và có thể hoàn toàn phù hợp với ứng dụng đơn giản. Tuy nhiên, riêng việc gom các hàm tạo vào một lớp `static` **chưa thể hiện đầy đủ cơ chế của Abstract Factory**: một *hợp đồng tạo nhiều vai trò sản phẩm*, được các *concrete factory* hiện thực khác nhau, để client có thể sử dụng một factory đã chọn mà không phải mang theo quyết định về họ tại từng lời gọi.
+The snippet above **can create the right products** and may be completely adequate for a simple application. However, merely grouping creation functions into a `static` class **does not capture the full mechanism of Abstract Factory**: a *contract for creating multiple product roles*, implemented differently by *concrete factories*, so the client can use a chosen factory without carrying the family decision into every call site.
 
-Khác biệt trọng tâm nằm ở **ranh giới phụ thuộc và khả năng thay thế cả bộ sản phẩm**, chứ không nằm ở việc tên phương thức có chữ `create`, tên lớp có chữ `Factory` hay sử dụng từ khóa `static`.
+The core difference lies in **dependency boundaries and the ability to swap an entire set of products**, not in whether method names start with `create`, whether a class name contains `Factory`, or whether the `static` keyword is used.
 
-## 2. Phân biệt ba khái niệm thường cùng được gọi là “factory”
+## 2. Distinguishing Three Concepts Often Called “Factory”
 
-### 2.1. Phương thức tạo tĩnh (static factory method)
+### 2.1. Static Factory Method
 
-Trong Java, một phương thức `static` có thể trả về đối tượng thay cho việc client gọi constructor trực tiếp:
+In Java, a `static` method can return an object instead of having clients call the constructor directly:
 
 ```java
 class UserId {
@@ -56,21 +56,21 @@ class UserId {
 }
 ```
 
-`UserId.of(...)` là một **static factory method** trong cách đặt tên API Java. Nó giúp kiểm tra đầu vào và đặt tên rõ cho thao tác tạo một đối tượng. **Chỉ có một phương thức `static` như vậy không đồng nghĩa với mẫu GoF Abstract Factory**.
+`UserId.of(...)` is a **static factory method** in Java API naming conventions. It helps validate inputs and give a clear name to creating an object. **Simply having such a `static` method does not equate to the GoF Abstract Factory pattern.**
 
-### 2.2. Lớp tiện ích gom các phương thức tạo
+### 2.2. A Utility Class Grouping Creation Methods
 
-`WidgetUtils.createButton(theme)` và `WidgetUtils.createCheckbox(theme)` tập trung các lệnh `new` vào một nơi. Cách này có thể giảm mã lặp và dễ gọi ở quy mô nhỏ, nhưng client thường:
+`WidgetUtils.createButton(theme)` and `WidgetUtils.createCheckbox(theme)` centralize `new` expressions in one place. This can reduce boilerplate and be convenient at small scale, yet clients typically:
 
-- Gọi trực tiếp lớp tiện ích cụ thể `WidgetUtils`.
-- Chọn hoặc truyền `theme` riêng cho từng thao tác tạo.
-- Không có một đối tượng `WidgetFactory` đại diện cho **quyết định chọn cả họ** mà client có thể nhận qua constructor.
+- Call the concrete utility class `WidgetUtils` directly.
+- Choose or pass `theme` separately on every creation call.
+- Lack a `WidgetFactory` object representing **the decision to pick an entire family** that the client can receive via its constructor.
 
-Nếu mọi nơi đều truyền cùng `theme` và thực hiện đúng, hệ thống vẫn có thể cho kết quả nhất quán. Lỗi không phải do `static` tự nó sai, mà do **kiến trúc chưa buộc các sản phẩm liên quan đi qua cùng một lựa chọn họ**.
+If every site passes the same `theme` and stays consistent, the system can still produce consistent results. The flaw is not that `static` itself is wrong, but that **the architecture does not funnel related products through a single family choice**.
 
-### 2.3. Abstract Factory theo GoF
+### 2.3. GoF Abstract Factory
 
-Abstract Factory công bố một *interface hoặc lớp trừu tượng* cho các thao tác tạo nhiều vai trò sản phẩm liên quan, chẳng hạn:
+Abstract Factory declares an *interface or abstract class* for operations that create multiple related product roles, such as:
 
 ```java
 interface WidgetFactory {
@@ -79,7 +79,7 @@ interface WidgetFactory {
 }
 ```
 
-Các factory cụ thể hiện thực cùng hợp đồng:
+Concrete factories implement the same contract:
 
 ```java
 final class ClassicFactory implements WidgetFactory {
@@ -103,28 +103,28 @@ final class ContrastFactory implements WidgetFactory {
 }
 ```
 
-Client nhận một `WidgetFactory` và yêu cầu cả `Button` lẫn `Checkbox` từ **chính đối tượng factory đó**. Khi đổi `ClassicFactory` thành `ContrastFactory`, cách client gọi hai phương thức không thay đổi.
+The client receives a `WidgetFactory` and requests both `Button` and `Checkbox` from **that very factory object**. When swapping `ClassicFactory` for `ContrastFactory`, how the client invokes those two methods does not change.
 
-## 3. Bảng so sánh: tạo được đối tượng và quản lý được cả họ
+## 3. Comparison Table: Creating Objects vs. Managing an Entire Family
 
-| Tiêu chí | Lớp tiện ích các phương thức `static` | Abstract Factory |
+| Criterion | Utility class of `static` methods | Abstract Factory |
 | --- | --- | --- |
-| Mục đích trực tiếp | Gom logic khởi tạo và cung cấp API gọi đơn giản | Trừu tượng hóa **tập thao tác tạo các vai trò sản phẩm cùng họ** |
-| Điểm phụ thuộc của client | Thường gọi tên lớp cụ thể như `WidgetUtils` | Phụ thuộc `WidgetFactory` |
-| Chọn biến thể | Thường truyền `theme` trong từng lời gọi hoặc đọc cấu hình bên trong | Chọn **concrete factory** một lần cho một ngữ cảnh sử dụng |
-| Khả năng thay thế hành vi tạo | Có thể cần sửa lời gọi, cấu hình hoặc dùng wrapper | Truyền một triển khai `WidgetFactory` khác qua đa hình |
-| Đảm bảo cùng họ | Phụ thuộc sự nhất quán của mọi lời gọi `static` | Tập trung lựa chọn họ trong một factory; triển khai vẫn phải đúng |
-| Thêm họ mới | Có thể phải mở rộng nhánh trong lớp tiện ích | Thêm concrete products và một concrete factory mới; hợp đồng thường giữ nguyên |
-| Kiểm thử client độc lập với việc tạo sản phẩm | Thường cần giả lập hoặc tách điểm gọi tiện ích | Truyền `FakeFactory` hoặc `StubFactory` qua interface |
-| Phù hợp khi | Cơ chế tạo đơn giản, ít biến thể, không có nhu cầu thay cả họ | Nhiều vai trò sản phẩm có biến thể đồng bộ và client cần cách tạo ổn định |
+| Direct purpose | Group instantiation logic and offer a simple call API | Abstract **a set of operations creating product roles of one family** |
+| Client dependency point | Usually calls a concrete class name like `WidgetUtils` | Depends on `WidgetFactory` |
+| Variant selection | Typically passes `theme` per call or reads internal config | Picks a **concrete factory** once for a usage context |
+| Swapping creation behavior | May require editing call sites, config, or wrappers | Pass another `WidgetFactory` implementation via polymorphism |
+| Ensuring same family | Relies on consistency across all `static` calls | Centralizes family selection in one factory; implementation must still be right |
+| Adding a new family | May require extending branches inside the utility class | Add concrete products and a new concrete factory; contract usually stays intact |
+| Testing client independently of product creation | Often needs mocking or isolating utility call sites | Pass a `FakeFactory` or `StubFactory` through the interface |
+| Suitable when | Creation is simple, few variants, no need to swap whole families | Multiple product roles have synchronized variants and clients need a stable creation contract |
 
-**Không suy luận quá mức:** Abstract Factory cũng không có phép màu kiểm tra tương thích ở thời gian biên dịch. `ClassicFactory` vẫn có thể bị viết sai để trả về `ContrastCheckbox`. Trách nhiệm ánh xạ đúng họ thuộc về concrete factory và cần kiểm thử.
+**Do not overclaim:** Abstract Factory also has no compile-time magic for checking compatibility. `ClassicFactory` can still be miswritten to return `ContrastCheckbox`. Correctly mapping the family remains the concrete factory's responsibility and requires testing.
 
-## 4. Vì sao `static` không thay thế được đa hình của factory?
+## 4. Why `static` Cannot Replace Factory Polymorphism
 
-Trong Java, phương thức `static` thuộc về **lớp khai báo**, được gọi như `WidgetUtils.createButton()`. Phương thức `static` không hiện thực hay ghi đè một **phương thức instance trừu tượng** của interface theo cơ chế đa hình thông thường.
+In Java, a `static` method belongs to **the declaring class**, invoked like `WidgetUtils.createButton()`. A `static` method does not implement or override an **abstract instance method** of an interface via normal polymorphism.
 
-Ngược lại, với hợp đồng:
+Conversely, with the contract:
 
 ```java
 interface WidgetFactory {
@@ -132,42 +132,42 @@ interface WidgetFactory {
 }
 ```
 
-biến `WidgetFactory factory` có thể tham chiếu đến `ClassicFactory`, `ContrastFactory` hoặc một `StubFactory` trong kiểm thử. Lời gọi `factory.createButton()` được định tuyến theo đối tượng triển khai thực tế.
+a `WidgetFactory factory` variable can reference `ClassicFactory`, `ContrastFactory`, or a `StubFactory` in tests. Calling `factory.createButton()` dispatches to the actual implementation object.
 
-Điều này tạo ra một ranh giới thiết kế:
+This establishes a clear design boundary:
 
-- **Mã khởi động** biết cần chọn factory nào.
-- **Client** biết rằng nó có thể tạo những vai trò sản phẩm nào, không cần biết có những concrete factory nào.
-- **Concrete factory** biết constructor hoặc quy trình tạo các concrete product thuộc họ mình.
+- **Startup code** knows which factory to choose.
+- **The client** knows which product roles it can create without knowing which concrete factories exist.
+- **Each concrete factory** knows the constructors or creation steps for concrete products in its own family.
 
 ```mermaid
 flowchart LR
-    subgraph Static["Gọi trực tiếp lớp tiện ích"]
+    subgraph Static["Calling a utility class directly"]
         SClient["Client"] -->|"WidgetUtils.createButton(theme)"| Utils["WidgetUtils (static)"]
         SClient -->|"WidgetUtils.createCheckbox(theme)"| Utils
-        Utils --> SProducts["Các concrete product"]
+        Utils --> SProducts["Concrete products"]
     end
 
-    subgraph Abstract["Nhận một Abstract Factory"]
-        Root["Composition root"] -->|"chọn một họ"| Concrete["ClassicFactory hoặc ContrastFactory"]
+    subgraph Abstract["Receiving an Abstract Factory"]
+        Root["Composition root"] -->|"chooses one family"| Concrete["ClassicFactory or ContrastFactory"]
         Concrete -. "implements" .-> Contract["WidgetFactory"]
         AClient["Client"] -->|"factory.create...()"| Contract
-        Concrete --> AProducts["Bộ concrete product cùng họ"]
+        Concrete --> AProducts["Same-family concrete product set"]
     end
 ```
 
-Trong nhánh `static`, tham số `theme` có thể bị truyền khác nhau giữa hai lời gọi; trong nhánh Abstract Factory, client làm việc thông qua một đối tượng factory đã được chọn cho cả bộ. **Vẫn cần giả định rằng factory được giữ ổn định trong lần tạo và mỗi concrete factory thực hiện đúng hợp đồng.**
+In the `static` branch, the `theme` argument can be passed differently between two calls; in the Abstract Factory branch, the client works through one chosen factory object for the entire set. **It still assumes the factory stays stable during creation and each concrete factory honors the contract.**
 
-## 5. Ví dụ Java hoàn chỉnh: từ tiện ích static đến Abstract Factory
+## 5. Complete Java Example: From Static Utility to Abstract Factory
 
-Chương trình sau minh họa cả hai hướng tạo trên cùng các concrete product. Các phương thức `render()` trả về chuỗi để có thể chạy mà không cần thư viện giao diện.
+The following program demonstrates both creation styles over the same concrete products. `render()` methods return strings so it runs without a GUI library.
 
 ```java
-// Lưu thành StaticVsAbstractFactoryDemo.java
+// Save as StaticVsAbstractFactoryDemo.java
 public class StaticVsAbstractFactoryDemo {
     enum Theme { CLASSIC, CONTRAST }
 
-    // Hợp đồng của các vai trò sản phẩm.
+    // Contracts for the product roles.
     interface Button {
         String render();
     }
@@ -176,7 +176,7 @@ public class StaticVsAbstractFactoryDemo {
         String render();
     }
 
-    // Hai concrete product thuộc họ Classic.
+    // Two concrete products in the Classic family.
     static final class ClassicButton implements Button {
         public String render() { return "Classic button"; }
     }
@@ -185,7 +185,7 @@ public class StaticVsAbstractFactoryDemo {
         public String render() { return "Classic checkbox"; }
     }
 
-    // Hai concrete product thuộc họ High Contrast.
+    // Two concrete products in the High Contrast family.
     static final class ContrastButton implements Button {
         public String render() { return "Contrast button"; }
     }
@@ -194,7 +194,7 @@ public class StaticVsAbstractFactoryDemo {
         public String render() { return "Contrast checkbox"; }
     }
 
-    // Cách 1: lớp tiện ích static nhận lựa chọn ở từng lời gọi.
+    // Approach 1: static utility class accepting the choice on each call.
     static final class WidgetUtils {
         private WidgetUtils() { }
 
@@ -211,13 +211,13 @@ public class StaticVsAbstractFactoryDemo {
         }
     }
 
-    // Cách 2: hợp đồng Abstract Factory.
+    // Approach 2: Abstract Factory contract.
     interface WidgetFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // ConcreteFactory cho toàn bộ họ Classic.
+    // ConcreteFactory for the entire Classic family.
     static final class ClassicFactory implements WidgetFactory {
         public Button createButton() {
             return new ClassicButton();
@@ -228,7 +228,7 @@ public class StaticVsAbstractFactoryDemo {
         }
     }
 
-    // ConcreteFactory cho toàn bộ họ High Contrast.
+    // ConcreteFactory for the entire High Contrast family.
     static final class ContrastFactory implements WidgetFactory {
         public Button createButton() {
             return new ContrastButton();
@@ -239,7 +239,7 @@ public class StaticVsAbstractFactoryDemo {
         }
     }
 
-    // Client chỉ phụ thuộc vào hợp đồng factory và sản phẩm.
+    // Client depends only on the factory and product contracts.
     static final class SettingsScreen {
         private final Button button;
         private final Checkbox checkbox;
@@ -257,8 +257,8 @@ public class StaticVsAbstractFactoryDemo {
         }
     }
 
-    // Có thể dùng static để CHỌN và trả về một Abstract Factory.
-    // Chọn ở ngoài SettingsScreen, sau đó truyền instance vào client.
+    // Static can be used to CHOOSE and return an Abstract Factory.
+    // Selected outside SettingsScreen, then passed as an instance to the client.
     static final class WidgetFactories {
         private WidgetFactories() { }
 
@@ -273,7 +273,7 @@ public class StaticVsAbstractFactoryDemo {
         }
     }
 
-    // Factory giả phục vụ kiểm thử client, không cần tạo widget thật.
+    // Fake factory for testing the client without creating real widgets.
     static final class StubFactory implements WidgetFactory {
         public Button createButton() {
             return new Button() {
@@ -297,25 +297,25 @@ public class StaticVsAbstractFactoryDemo {
         System.out.println(classic.render());
         System.out.println(contrast.render());
 
-        // Static helper cho phép truyền hai theme khác nhau.
+        // Static helper allows passing two different themes.
         Button button = WidgetUtils.createButton(Theme.CLASSIC);
         Checkbox checkbox = WidgetUtils.createCheckbox(Theme.CONTRAST);
         System.out.println(button.render() + " | " + checkbox.render());
 
-        // Client được kiểm thử nhờ thay thế factory qua interface.
+        // Client is tested by substituting the factory via the interface.
         System.out.println(new SettingsScreen(new StubFactory()).render());
     }
 }
 ```
 
-Biên dịch và chạy với JDK:
+Compile and run with the JDK:
 
 ```bash
 javac StaticVsAbstractFactoryDemo.java
 java StaticVsAbstractFactoryDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Classic button | Classic checkbox
@@ -324,79 +324,79 @@ Classic button | Contrast checkbox
 Stub button | Stub checkbox
 ```
 
-### Đọc kết quả theo trách nhiệm thiết kế
+### Reading the Output by Design Responsibility
 
-1. Hai dòng đầu: `SettingsScreen` dùng **một** `WidgetFactory` cho hai sản phẩm. Client không đổi khi chọn Classic hoặc High Contrast.
-2. Dòng thứ ba: hai lời gọi `WidgetUtils` đều hợp lệ về kiểu Java, nhưng truyền hai tham số `Theme` khác nhau nên **trộn hai họ**. Điều này không chứng minh rằng mọi static helper đều trộn họ; nó chỉ cho thấy API không gói lựa chọn họ vào một đối tượng được chia sẻ.
-3. Dòng cuối: client được chạy với `StubFactory` mà không cần khởi tạo widget thật. Đây là một lợi ích của việc phụ thuộc vào interface.
-4. `WidgetFactories.forTheme(...)` **vẫn là phương thức static hợp lý**: nó chọn một concrete factory ở ranh giới khởi động rồi trả về `WidgetFactory`. Phương thức này bổ trợ cho Abstract Factory, không thay thế hợp đồng đó.
+1. First two lines: `SettingsScreen` uses **one** `WidgetFactory` for both products. The client stays unchanged when selecting Classic or High Contrast.
+2. Third line: both `WidgetUtils` calls are valid by Java types, yet passing two different `Theme` arguments **mixes two families**. This does not prove every static helper mixes families; it merely shows the API does not encapsulate the family choice in one shared object.
+3. Last line: the client runs with `StubFactory` without instantiating real widgets. This is a benefit of depending on an interface.
+4. `WidgetFactories.forTheme(...)` **is still a valid static method**: it selects a concrete factory at the startup boundary and returns a `WidgetFactory`. This method complements Abstract Factory rather than replacing its contract.
 
-Trong chương trình này, tính nhất quán đến từ việc `ClassicFactory` và `ContrastFactory` thực hiện đúng ánh xạ các sản phẩm. Nếu một factory tự trả sai họ, việc client nhận qua interface vẫn không ngăn lỗi đó. Cần test các triển khai.
+In this program, consistency comes from `ClassicFactory` and `ContrastFactory` mapping products accurately. If a factory returns the wrong family on its own, receiving it through an interface will not prevent that bug. Implementations must be tested.
 
-## 6. Khi nào lớp static trở thành dấu hiệu thiết kế bất ổn?
+## 6. When Does a Static Class Become a Sign of Fragile Design?
 
-### 6.1. Client liên tục mang theo điều kiện chọn họ
+### 6.1. Clients Repeatedly Carry Family-Selection Conditionals
 
 ```java
 Button b = WidgetUtils.createButton(config.theme());
 Checkbox c = WidgetUtils.createCheckbox(config.theme());
 ```
 
-Nếu chỉ có hai lời gọi trong một nơi, đây có thể là lựa chọn đủ đơn giản. Nhưng nếu nhiều màn hình, component và service đều lặp lại `config.theme()`, mỗi lần thêm biến thể lại phải kiểm tra mọi đường gọi. Quan hệ “hai sản phẩm cùng họ” trở thành **quy ước thủ công trải rộng**.
+If there are only two calls in one place, this may be simple enough. But when many screens, components, and services repeat `config.theme()`, every new variant forces checking every call path. The “two products in the same family” rule degrades into a **widespread manual convention**.
 
-Với Abstract Factory, mã khởi động quyết định một lần:
+With Abstract Factory, startup code decides once:
 
 ```java
 WidgetFactory chosen = WidgetFactories.forTheme(config.theme());
 SettingsScreen screen = new SettingsScreen(chosen);
 ```
 
-Client không còn phải biết nguồn cấu hình `theme` hoặc tự lặp lại điều kiện chọn họ. Lưu ý: nếu cấu hình thay đổi khi màn hình đang chạy, cần quy định tạo lại màn hình hoặc cập nhật bộ sản phẩm theo chính sách nhất quán, thay vì thay riêng một widget.
+The client no longer needs to know the `theme` config source or repeat family-selection logic. Note: if configuration changes while a screen is active, define a consistent policy to recreate the screen or update the product set together, rather than replacing a single widget alone.
 
-### 6.2. Lớp tiện ích phát triển thành “siêu factory” nhiều nhánh
+### 6.2. The Utility Class Grows into a Branch-Heavy “Super Factory”
 
-Khi thêm `Dialog`, `Menu`, `Tooltip` và nhiều biến thể như Desktop, Mobile, Kiosk, một lớp `UiFactoryUtils` có thể tích lũy hàng loạt `switch` theo môi trường. Mỗi khi bổ sung biến thể, nhóm phát triển phải sửa nhiều phương thức trong cùng một lớp lớn.
+As `Dialog`, `Menu`, `Tooltip` and multiple variants like Desktop, Mobile, and Kiosk are added, a `UiFactoryUtils` class can accumulate dozens of environment-based `switch` blocks. Every time a new variant is added, the team must edit many methods inside one large class.
 
-Một `WidgetFactory` với các concrete factory theo họ có thể phân tách những nhánh này:
+A `WidgetFactory` with family-specific concrete factories separates those branches:
 
-- Thêm **họ mới**: tạo một concrete factory mới triển khai các vai trò hiện có.
-- Thêm **vai trò sản phẩm mới**: bổ sung một phương thức vào interface và cập nhật các concrete factory liên quan.
+- Adding a **new family**: create one new concrete factory implementing the existing roles.
+- Adding a **new product role**: add one method to the interface and update the relevant concrete factories.
 
-Đây là **đánh đổi**: Abstract Factory giúp việc thêm họ tương đối rõ ràng nhưng thêm một vai trò mới có thể tốn công hơn. Nếu danh mục vai trò thay đổi thường xuyên, cần cân nhắc phân chia interface theo những nhóm thực sự đi cùng nhau.
+This is a **trade-off**: Abstract Factory makes adding families relatively clean, while adding a new role can take more work. If the role list changes frequently, consider splitting interfaces around groups that genuinely belong together.
 
-### 6.3. Static helper đọc cấu hình toàn cục có thể thay đổi
+### 6.3. Static Helpers Read Mutable Global Configuration
 
-Ví dụ:
+For example:
 
 ```java
 Button b = WidgetUtils.createButton(AppSettings.currentTheme());
-// Theme đổi ở nơi khác trước lần tạo kế tiếp.
+// Theme changes elsewhere before the next creation call.
 Checkbox c = WidgetUtils.createCheckbox(AppSettings.currentTheme());
 ```
 
-Khi hai lần truy cập lấy hai giá trị khác nhau, một client có thể giữ hai sản phẩm khác họ. Nếu chính helper đọc trạng thái toàn cục bên trong mỗi phương thức, nguy cơ còn khó nhìn thấy hơn.
+When two reads fetch two different values, a single client can hold two products from different families. If the helper itself reads global state inside every method, the risk is even harder to spot.
 
-Có thể giảm rủi ro đơn giản bằng cách **chốt cấu hình** trước khi tạo cả bộ, kể cả khi vẫn dùng static helper. Abstract Factory cung cấp một ranh giới mạnh hơn cho trường hợp hệ thống cần truyền quyết định họ tới nhiều client: chọn factory đã cấu hình và để các client dùng factory đó.
+You can reduce the risk simply by **capturing the config** before creating the whole set, even while still using static helpers. Abstract Factory offers a stronger boundary when the system needs to pass the family decision to many clients: select the configured factory and have clients use that factory.
 
-### 6.4. Kiểm thử phải phụ thuộc vào sản phẩm thật
+### 6.4. Tests Must Depend on Real Products
 
-Khi client tự gọi `WidgetUtils.createButton(...)` bên trong mã nghiệp vụ, một bài test có thể phải chịu cả logic khởi tạo thật, tài nguyên thật hoặc cần cơ chế đặc biệt để giả lập phương thức static. Java có các công cụ hỗ trợ mock static trong một số trường hợp, nên **không đúng khi nói static hoàn toàn không thể kiểm thử**.
+When a client calls `WidgetUtils.createButton(...)` directly inside business code, a test may incur real initialization logic, real resources, or require special mechanisms to mock static methods. Java has tools capable of mocking static methods in some situations, so **it is inaccurate to say static is completely untestable**.
 
-Vấn đề kiến trúc là điểm phụ thuộc bị cố định trong client. Khi client nhận `WidgetFactory`, có thể dùng `StubFactory` hoặc fake implementation thông thường để tập trung kiểm tra hành vi client, tách khỏi chi tiết khởi tạo.
+The architectural issue is that the dependency target is hardcoded in the client. When the client accepts a `WidgetFactory`, you can use a `StubFactory` or standard fake implementation to focus on testing client behavior, decoupled from creation details.
 
-## 7. Static factory method và Abstract Factory có thể phối hợp
+## 7. Static Factory Methods and Abstract Factory Can Work Together
 
-Việc có từ khóa `static` trong hệ thống **không phải dấu hiệu cần loại bỏ**. Những cách phối hợp hợp lệ gồm:
+Having the `static` keyword in a system **is not something to eliminate**. Valid combinations include:
 
-| Cách dùng `static` | Đánh giá |
+| Use of `static` | Assessment |
 | --- | --- |
-| `WidgetFactories.forTheme(theme)` trả về một `WidgetFactory` | Hữu ích để chọn concrete factory ở **composition root** |
-| `ClassicButton.of(label)` được `ClassicFactory` gọi bên trong | Hữu ích để tạo một concrete product có kiểm tra đầu vào |
-| `WidgetUtils.createButton(theme)` dùng trong chương trình nhỏ | Có thể đủ đơn giản nếu không cần thay thế cả họ qua interface |
-| Client tự gọi hàng loạt `WidgetUtils.create...(globalTheme)` | Cần đánh giá lại khi quyết định họ bị lặp và dễ không đồng nhất |
-| Interface `WidgetFactory` chứa helper `static forTheme(...)` bên cạnh hai phương thức instance | Cú pháp Java hợp lệ; helper tĩnh dùng để chọn factory, các phương thức instance vẫn cung cấp cơ chế đa hình |
+| `WidgetFactories.forTheme(theme)` returning a `WidgetFactory` | Useful for choosing a concrete factory at the **composition root** |
+| `ClassicButton.of(label)` called internally by `ClassicFactory` | Useful for creating a concrete product with input validation |
+| `WidgetUtils.createButton(theme)` used in a small program | Can be simple enough if there is no need to swap families through an interface |
+| Clients scattering `WidgetUtils.create...(globalTheme)` calls everywhere | Worth reconsidering when family decisions repeat and risk inconsistency |
+| Interface `WidgetFactory` declaring a `static forTheme(...)` helper alongside two instance methods | Valid Java syntax; static helper picks the factory, while instance methods still provide polymorphism |
 
-Ví dụ, một interface cũng có thể công bố phương thức hỗ trợ tĩnh:
+For example, an interface can also expose a static helper method:
 
 ```java
 interface WidgetFactory {
@@ -409,69 +409,69 @@ interface WidgetFactory {
 }
 ```
 
-Ở đây, `classic()` là **static factory method trả về một đối tượng factory**. Mẫu Abstract Factory vẫn nằm ở **các phương thức instance** `createButton()`, `createCheckbox()` và khả năng các concrete factory hiện thực cùng một hợp đồng.
+Here, `classic()` is a **static factory method returning a factory object**. The Abstract Factory pattern still resides in **the instance methods** `createButton()`, `createCheckbox()`, and the ability for concrete factories to implement the same contract.
 
-Điều không hợp lệ là cố cho một phương thức `static createButton()` thay thế triển khai instance `createButton()` được interface yêu cầu. Java không coi phương thức static là override của phương thức instance.
+What is invalid is attempting to have a `static createButton()` method satisfy the instance `createButton()` implementation required by an interface. Java does not treat static methods as overrides of instance methods.
 
-## 8. Quy trình chuyển từ một lớp static lớn sang Abstract Factory
+## 8. Migration Path from a Large Static Class to Abstract Factory
 
-Không cần “đập đi xây lại” mọi nơi gọi static helper trong một lần. Có thể chuyển theo các bước có ranh giới rõ:
+You do not need to “tear down and rewrite” every static helper call at once. You can migrate in well-bounded steps:
 
-1. **Liệt kê vai trò sản phẩm:** ví dụ `Button`, `Checkbox`, `Menu`; xác định sản phẩm nào thực sự phải thuộc cùng một họ.
-2. **Xác định các họ:** ví dụ Classic/High Contrast, và tạo bảng ánh xạ từng vai trò sang concrete product theo họ.
-3. **Công bố interface factory:** định nghĩa các phương thức tạo trả về **kiểu sản phẩm trừu tượng**.
-4. **Tách concrete factory:** chuyển các nhánh khởi tạo liên quan tới từng họ vào các triển khai riêng. Có thể tạm thời gọi lại helper cũ bên trong factory nếu nó đã đúng hành vi và không phụ thuộc vào trạng thái toàn cục thay đổi.
-5. **Chọn factory ở biên hệ thống:** một `static forTheme(...)`, DI container hoặc composition root tạo factory, sau đó inject vào client.
-6. **Dần thay các lời gọi của client:** client sử dụng `WidgetFactory` đã nhận; bỏ các nhánh chọn họ không còn cần thiết. Không thay đổi logic nghiệp vụ ngoài phạm vi khởi tạo.
-7. **Kiểm thử từng họ và client:** với mỗi factory, tạo đủ các vai trò, xác minh cùng họ và tương thích; dùng fake factory để kiểm thử client độc lập.
-8. **Dọn các đường cũ khi không còn caller:** xóa các phương thức tiện ích trùng lặp, tránh giữ hai cơ chế tạo song song mà không có quy định.
+1. **List product roles:** e.g., `Button`, `Checkbox`, `Menu`; determine which products genuinely belong to the same family.
+2. **Identify the families:** e.g., Classic/High Contrast, and build a mapping table from each role to its concrete product per family.
+3. **Declare the factory interface:** define creation methods returning **abstract product types**.
+4. **Extract concrete factories:** move family-specific instantiation branches into dedicated implementations. You can temporarily delegate to the old helper inside a factory if its behavior is already correct and does not rely on mutable global state.
+5. **Select the factory at the system boundary:** a `static forTheme(...)`, DI container, or composition root creates the factory and injects it into clients.
+6. **Migrate client calls incrementally:** clients use the received `WidgetFactory`; remove redundant family-selection branches. Do not alter business logic outside creation scope.
+7. **Test each family and client:** for each factory, create all roles, verify same-family consistency and compatibility; use a fake factory to test clients independently.
+8. **Clean up legacy paths once callers are gone:** delete duplicated utility methods and avoid keeping two parallel creation mechanisms without clear policy.
 
-Ví dụ bảng kiểm chuyển đổi:
+Example migration checklist table:
 
-| Trước khi chuyển | Sau khi chuyển |
+| Before migration | After migration |
 | --- | --- |
-| `WidgetUtils.createButton(theme)` ở nhiều client | Client gọi `factory.createButton()` |
-| `WidgetUtils.createCheckbox(theme)` với theme đọc lại | Client gọi `factory.createCheckbox()` trên cùng instance |
-| Các nhánh `if/switch` nằm rải rác trong static utils | Ánh xạ cho từng họ nằm trong concrete factory |
-| Test client tạo widget thật | Test client có thể truyền `StubFactory` |
+| `WidgetUtils.createButton(theme)` in many clients | Clients call `factory.createButton()` |
+| `WidgetUtils.createCheckbox(theme)` re-reading theme | Clients call `factory.createCheckbox()` on the same instance |
+| `if/switch` branches scattered in static utils | Family mapping lives inside concrete factories |
+| Client tests instantiate real widgets | Client tests can pass `StubFactory` |
 
-Nếu ứng dụng chỉ có **một loại sản phẩm**, không có nhu cầu tạo một tập vai trò thuộc cùng biến thể, việc thêm Abstract Factory có thể là quá mức. Một constructor, static factory method hoặc Factory Method đơn giản có thể phù hợp hơn.
+If the application has only **one product type** and no need to create a set of roles sharing the same variant, adding Abstract Factory can be overkill. A constructor, static factory method, or simple Factory Method may be a better fit.
 
-## 9. Những nhầm lẫn liên quan cần tránh
+## 9. Related Misconceptions to Avoid
 
-### “Chỉ cần tên lớp là `AbstractFactory` thì đúng mẫu”
+### “Just Naming a Class `AbstractFactory` Matches the Pattern”
 
-Tên lớp không chứng minh cấu trúc. Một class `AbstractFactory` đầy phương thức `static`, không có hợp đồng cho client, không có các triển khai đại diện cho từng họ, có thể chỉ là lớp tiện ích được đặt tên lại.
+A class name does not prove structure. A class named `AbstractFactory` full of `static` methods, with no client contract and no per-family implementations, may just be a renamed utility class.
 
-### “Bất kỳ lớp có nhiều phương thức tạo đều là Abstract Factory”
+### “Any Class with Multiple Creation Methods Is an Abstract Factory”
 
-Một class có `createUser()`, `createReport()`, `createLogger()` chưa chắc là Abstract Factory. Cần xem những vai trò này có **thuộc một họ sản phẩm liên quan và cần thay đồng bộ** hay chỉ là tập các constructor tiện tay được gom vào một nơi.
+A class with `createUser()`, `createReport()`, and `createLogger()` is not necessarily an Abstract Factory. Check whether those roles **belong to a related product family that must swap together** or are merely convenient constructors grouped in one place.
 
-### “Một factory duy nhất không có nhiều họ cũng luôn sai”
+### “A Single Factory Without Multiple Families Is Always Wrong”
 
-Abstract Factory hữu ích nhất khi có các họ thay thế. Nhưng một interface factory có thể được dùng trước khi xuất hiện nhiều triển khai nếu cần một ranh giới tạo sản phẩm rõ ràng, phục vụ test hoặc chuẩn bị biến thể được dự báo có cơ sở. Không nên tạo cả hệ thống trừu tượng chỉ dựa trên một khả năng mơ hồ.
+Abstract Factory is most useful when there are alternative families. Yet a factory interface can be introduced before multiple implementations appear if a clear creation boundary is needed for testing or a well-founded upcoming variant. Do not build an entire abstraction hierarchy around a vague “maybe someday.”
 
-### “Dùng Abstract Factory sẽ tự bảo đảm tính tương thích”
+### “Using Abstract Factory Automatically Guarantees Compatibility”
 
-`ClassicFactory` vẫn có thể trả về `ContrastCheckbox` nếu lập trình viên viết sai. Interface Java chỉ kiểm tra vai trò sản phẩm (`Checkbox`), không tự xác nhận sản phẩm có đúng họ. Cần hợp đồng, kiểm thử các concrete factory và các đường cập nhật sản phẩm trong client.
+`ClassicFactory` can still return `ContrastCheckbox` if a developer writes it wrong. A Java interface checks only the product role (`Checkbox`), not whether the product belongs to the right family. You still need contracts, tests for concrete factories, and clean product-update paths in clients.
 
-### “Mọi static method đều phải thay bằng interface”
+### “Every Static Method Must Be Replaced with an Interface”
 
-Các utility không mang trạng thái, bộ parser, validation đơn giản hoặc static method tạo một đối tượng vẫn có chỗ dùng rõ ràng. Abstract Factory giải quyết **vấn đề thay cả họ sản phẩm qua một trừu tượng**, không phải là quy tắc cấm `static`.
+Stateless utilities, parsers, simple validation helpers, or static methods creating a single object still have clear uses. Abstract Factory solves **swapping an entire product family through an abstraction**, not a blanket ban on `static`.
 
-## 10. Cách tự đánh giá một thiết kế
+## 10. How to Self-Evaluate a Design
 
-Hãy xét đoạn mã đang làm việc và trả lời:
+Inspect the code you are working on and answer:
 
-1. Client cần **bao nhiêu vai trò sản phẩm**? Chúng có cần tương thích như một bộ không?
-2. Có **nhiều họ triển khai** phải chọn cùng nhau không, hay khác biệt chỉ là vài tham số?
-3. Client có phải biết một `enum` của các họ hoặc gọi tên lớp tiện ích cụ thể ở mọi nơi không?
-4. Có thể cấp cho client một đối tượng `WidgetFactory` khác mà **không sửa mã client** không?
-5. Mỗi concrete factory có trả về **đúng toàn bộ họ sản phẩm** và được kiểm thử không?
-6. Một phương thức `static` chỉ dùng để **chọn factory** hay đang chứa toàn bộ các nhánh tạo từng sản phẩm và được mọi client gọi trực tiếp?
+1. **How many product roles** does the client need? Do they need to be compatible as a set?
+2. Are there **multiple implementation families** that must be selected together, or are the differences just a few parameters?
+3. Must the client know an `enum` of families or call a concrete utility class everywhere?
+4. Can you give the client a different `WidgetFactory` object **without editing client code**?
+5. Does each concrete factory return **the complete, correct product family**, and is it tested?
+6. Is a `static` method used solely to **select a factory**, or does it contain all per-product creation branches called directly by every client?
 
-Nếu những sản phẩm có liên quan cần thay cùng nhau, các nhánh tạo bị rải rác và client nên giữ nguyên quy trình, **Abstract Factory là một ứng viên phù hợp**. Nếu chỉ muốn đặt tên dễ hiểu cho việc tạo một sản phẩm đơn giản, **static factory method** có thể là lựa chọn gọn hơn.
+If related products must vary together, creation branches are scattered, and clients should keep a stable workflow, **Abstract Factory is a strong candidate**. If you only want a readable name for creating one simple object, a **static factory method** may be a leaner choice.
 
-## Ghi nhớ
+## Takeaway
 
-**Một lớp gom nhiều phương thức `static create...` không tự trở thành Abstract Factory.** Cốt lõi của Abstract Factory là **hợp đồng tạo các vai trò sản phẩm thuộc một họ**, các concrete factory **có thể thay thế qua đa hình** và client **phụ thuộc vào hợp đồng thay vì lớp tạo cụ thể**. Phương thức `static` vẫn hữu ích để chọn một factory hoặc tạo một sản phẩm bên trong factory. Hãy chọn kiến trúc dựa trên nhu cầu **thay cả họ và giữ client ổn định**, không dựa trên tên phương thức hay từ khóa `static`.
+**A class grouping multiple `static create...` methods does not automatically become an Abstract Factory.** The essence of Abstract Factory is **a contract for creating product roles belonging to a family**, concrete factories **substitutable via polymorphism**, and clients **depending on the contract rather than concrete creation classes**. `static` methods remain useful for selecting a factory or constructing a single product inside a factory. Choose your architecture based on the need to **swap an entire family while keeping clients stable**, not on method names or the `static` keyword.

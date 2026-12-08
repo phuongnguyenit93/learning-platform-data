@@ -1,47 +1,47 @@
-# Thêm nút, phân phối lại slot và di chuyển dữ liệu trong Redis Cluster
+# Adding Nodes, Resharding Slots, and Migrating Data in Redis Cluster
 
-Khi một Redis Cluster sắp hết RAM hoặc một nhóm primary xử lý quá nhiều request, việc **thêm một Redis instance** chưa tự làm dữ liệu được trải đều. Redis Cluster định tuyến key bằng **hash slot**; một primary mới gia nhập thường **chưa sở hữu slot nào**, vì vậy nó chưa gánh tải dữ liệu cho tới khi có thao tác **resharding** hoặc **rebalancing**. Trong quá trình di chuyển, application vẫn có thể đọc/ghi, nhưng phải xử lý đúng những trạng thái tạm thời như `ASK`, `MOVED` và một số lỗi cần thử lại.
+When a Redis Cluster is running low on RAM or a group of primaries is handling excessive requests, simply **adding a Redis instance** does not automatically spread data out. Redis Cluster routes keys by **hash slot**; a newly joined primary normally **owns zero slots**, so it carries no data load until a **resharding** or **rebalancing** operation occurs. During migration, applications can still read and write, yet must properly handle transient states such as `ASK`, `MOVED`, and certain retryable errors.
 
-Bài này giải thích toàn bộ chuỗi công việc:
+This lesson explains the full sequence of operations:
 
-1. **Add node:** đưa một Redis node mới vào topology Cluster, xác thực kết nối cluster bus và membership.
-2. **Reshard/rebalance:** chuyển quyền sở hữu một số trong **16.384 hash slot** từ primary hiện tại sang primary mới.
-3. **Key migration:** chuyển những key thuộc slot đang di chuyển, phối hợp trạng thái `MIGRATING` / `IMPORTING`, sau đó hoàn tất ownership và cập nhật client routing.
-4. **Post-change validation:** kiểm tra slot coverage, dữ liệu, replica, latency, tài nguyên và khả năng phục hồi nếu thao tác bị gián đoạn.
+1. **Add node:** introduce a new Redis node into Cluster topology, verifying cluster bus connectivity and membership.
+2. **Reshard/rebalance:** transfer ownership of some of the **16,384 hash slots** from existing primaries to the new primary.
+3. **Key migration:** move keys belonging to migrating slots, coordinate `MIGRATING` / `IMPORTING` states, then finalize ownership and update client routing.
+4. **Post-change validation:** verify slot coverage, data, replicas, latency, resources, and recovery capability if an operation is interrupted.
 
-Chủ đề thuộc chương **Redis Cluster** của mô-đun Redis dành cho phát triển và vận hành hệ thống: thiết kế key/hash tag, String/Hash/Set/Sorted Set/Streams, TTL, replication, giao dịch, Lua, Java client và chẩn đoán hiệu năng. Đây là bài hướng dẫn hiểu cơ chế và vận hành có kiểm soát, không phải runbook cho phép thực hiện thay đổi trực tiếp trên production khi chưa có phê duyệt.
+This topic belongs to the **Redis Cluster** chapter of the Redis module for system development and operations: key/hash tag design, String/Hash/Set/Sorted Set/Streams, TTLs, replication, transactions, Lua, Java clients, and performance diagnostics. This guide teaches mechanisms and controlled operations, not a blanket runbook authorizing direct production changes without approval.
 
-> **Phạm vi phiên bản:** Quy trình dùng `redis-cli --cluster add-node/reshard/rebalance` và trạng thái `CLUSTER SETSLOT` áp dụng cho nhiều bản Redis Cluster, bao gồm Redis 7.x dùng trong lab. Redis Open Source 8.4 bổ sung cơ chế **atomic slot migration** bằng `CLUSTER MIGRATION`; đó là chức năng riêng, không được giả định có trên Redis 7.x. Trước khi vận hành, kiểm tra phiên bản của Redis server, `redis-cli` và Java driver.
+> **Version scope:** Procedures using `redis-cli --cluster add-node/reshard/rebalance` and `CLUSTER SETSLOT` states apply across many Redis Cluster versions, including Redis 7.x used in the lab. Redis Open Source 8.4 adds **atomic slot migration** via `CLUSTER MIGRATION`; that is a distinct feature and must not be assumed present on Redis 7.x. Before operating, verify the versions of Redis server, `redis-cli`, and the Java driver.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích mối quan hệ giữa **key, hash tag, hash slot, primary và replica**.
-2. Nêu được vì sao thêm primary mới với **0 slot** chưa tạo phân phối dữ liệu tự động.
-3. Phân biệt `CLUSTER MEET`, `redis-cli --cluster add-node`, `reshard`, `rebalance` và `CLUSTER REPLICATE`.
-4. Mô tả các pha di chuyển slot với `IMPORTING`, `MIGRATING`, `MIGRATE` và `CLUSTER SETSLOT ... NODE`.
-5. Giải thích lúc nào client gặp `ASK` thay vì `MOVED`, và nguyên nhân `TRYAGAIN` khi nhiều key cùng slot đang chuyển.
-6. Đánh giá ảnh hưởng tới TTL, multi-key command, transaction, Lua script và Redis Cluster client trong thời gian resharding.
-7. Chọn lượng slot cần chuyển và hiểu vì sao **cân slot đều không chắc cân RAM/QPS đều**.
-8. Chuẩn bị checklist nguồn lực và giám sát để tránh migration gây quá tải primary/replica.
-9. Sử dụng các lệnh `CLUSTER INFO`, `CLUSTER NODES`, `CLUSTER SHARDS`, `CLUSTER KEYSLOT`, `CLUSTER COUNTKEYSINSLOT` và Cluster Manager để kiểm tra.
-10. Thực hành Docker lab gồm 3 primary, 3 replica và 1 primary mới; tạo dữ liệu, chuyển slot, đọc lại và xem topology.
-11. Dùng Java Lettuce cluster-aware client với topology refresh, tránh hard-code slot-to-node.
-12. Xây phương án khắc phục khi migration bị ngắt, có key lớn, thiếu RAM hoặc client báo lỗi liên tục.
+1. Explain the relationship among **keys, hash tags, hash slots, primaries, and replicas**.
+2. State why adding a new primary with **0 slots** does not automatically distribute data.
+3. Distinguish `CLUSTER MEET`, `redis-cli --cluster add-node`, `reshard`, `rebalance`, and `CLUSTER REPLICATE`.
+4. Describe the slot-migration phases using `IMPORTING`, `MIGRATING`, `MIGRATE`, and `CLUSTER SETSLOT ... NODE`.
+5. Explain when clients receive `ASK` instead of `MOVED`, and why `TRYAGAIN` occurs when multiple same-slot keys are mid-transfer.
+6. Assess impacts on TTLs, multi-key commands, transactions, Lua scripts, and Redis Cluster clients during resharding.
+7. Choose how many slots to move and understand why **balancing slot counts does not guarantee balanced RAM/QPS**.
+8. Prepare resource and monitoring checklists to prevent migration from overloading primaries/replicas.
+9. Use `CLUSTER INFO`, `CLUSTER NODES`, `CLUSTER SHARDS`, `CLUSTER KEYSLOT`, `CLUSTER COUNTKEYSINSLOT`, and Cluster Manager for inspection.
+10. Practice a Docker lab with 3 primaries, 3 replicas, and 1 new primary; create data, move slots, read back, and inspect topology.
+11. Use a Java Lettuce cluster-aware client with topology refresh, avoiding hardcoded slot-to-node maps.
+12. Build recovery plans for interrupted migrations, large keys, low RAM, or persistent client errors.
 
-## 2. Nền tảng: 16.384 hash slot
+## 2. Foundation: 16,384 Hash Slots
 
-Redis Cluster chia keyspace thành **16.384 slot**, được đánh số từ **0 tới 16383**. Trong cách định tuyến thông thường:
+Redis Cluster divides the keyspace into **16,384 slots**, numbered **0 to 16383**. Under standard routing:
 
 \[
 \operatorname{slot}(\text{key})
 =\operatorname{CRC16}(\text{key})\bmod 16384
 \]
 
-Mỗi slot có một **primary chủ sở hữu** tại một thời điểm theo cấu hình Cluster. Các replica không độc lập sở hữu những slot mới; chúng nhân bản dữ liệu từ primary và có thể được promote nếu primary lỗi.
+Each slot has one **primary owner** at a time per Cluster configuration. Replicas do not independently own separate slots; they replicate data from their primary and can be promoted if the primary fails.
 
-Ví dụ:
+Example:
 
 ```text
 Primary A: slots    0–5460        (5461 slots)
@@ -51,24 +51,24 @@ Primary C: slots 10923–16383      (5461 slots)
 Total: 5461 + 5462 + 5461 = 16384 slots
 ```
 
-Các dải trên là mô hình minh họa, không phải một trạng thái được bảo đảm ở mọi lần `--cluster create`. Redis thực tế có thể phân bổ những dải khác.
+These ranges are an illustrative model, not a state guaranteed by every `--cluster create` run. Real Redis instances may assign different ranges.
 
-### 2.1. Slot không phải shard vật lý riêng
+### 2.1. A Slot Is Not a Separate Physical Shard
 
-Một slot có thể chứa **0, 1 hoặc rất nhiều key**. Redis không tạo 16.384 database độc lập; slot là đơn vị định tuyến **tập hợp các key** để có thể chuyển quyền quản lý sang primary khác.
+One slot can hold **0, 1, or very many keys**. Redis does not create 16,384 separate databases; a slot is a routing unit grouping **keys** so ownership can shift to another primary.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli -c -h 127.0.0.1 -p 7000 CLUSTER KEYSLOT user:42:profile
 redis-cli -c -h 127.0.0.1 -p 7000 CLUSTER KEYSLOT user:42:settings
 ```
 
-Hai key có thể rơi vào các slot khác nhau dù cùng prefix `user:42:`.
+Both keys can land in different slots despite sharing the `user:42:` prefix.
 
-### 2.2. Hash tag: đặt nhiều key vào cùng slot có chủ đích
+### 2.2. Hash Tags: Intentionally Placing Multiple Keys in One Slot
 
-Nếu tên key có cặp ngoặc nhọn hợp lệ với nội dung không rỗng, Redis tính slot theo phần bên trong hash tag:
+If a key name contains a valid curly-brace pair with non-empty content, Redis computes the slot from the substring inside the hash tag:
 
 ```text
 order:{1001}:state
@@ -76,106 +76,106 @@ order:{1001}:events
 order:{1001}:lock
 ```
 
-Ba key này có cùng slot vì cùng tag `{1001}`. Nhờ đó một số lệnh nhiều key như `MGET`, `RENAME` hay transaction có thể dùng chúng trong cùng phạm vi Cluster nếu các ràng buộc khác được đáp ứng.
+These three keys share a slot because they share tag `{1001}`. That enables multi-key commands like `MGET`, `RENAME`, or transactions within the same Cluster scope if other constraints hold.
 
-**Đánh đổi:** ép mọi key hệ thống vào một tag như `{global}` có thể tạo **hot slot**, khiến thêm nhiều primary cũng không phân bố được tải của tag đó. Không thiết kế hash tag chỉ để né `CROSSSLOT` mà bỏ qua khả năng scale.
+**Trade-off:** forcing all system keys into one tag like `{global}` creates a **hot slot**, preventing additional primaries from spreading that tag's load. Never design hash tags solely to bypass `CROSSSLOT` while ignoring scalability.
 
-### 2.3. Node ID và config epoch
+### 2.3. Node ID and Config Epoch
 
-- **Node ID:** định danh Redis Cluster node, thường được hiển thị trong `CLUSTER NODES` hoặc `CLUSTER MYID`. Không phải IP hay hostname.
-- **Config epoch:** thông tin về thế hệ cấu hình giúp Cluster giải quyết và lan truyền quyền sở hữu slot.
-- **Node address:** endpoint dùng kết nối và gossip, có thể thay đổi khi chạy trong container/VM.
-- **Slot owner:** primary được Cluster gán slot, không phải replica đang chứa bản sao key.
+- **Node ID:** identifier of a Redis Cluster node, typically displayed in `CLUSTER NODES` or `CLUSTER MYID`. Not an IP or hostname.
+- **Config epoch:** configuration generation metadata helping the Cluster resolve and propagate slot ownership.
+- **Node address:** endpoint used for connections and gossip, which can change in containers/VMs.
+- **Slot owner:** the primary assigned a slot by the Cluster, not a replica holding a copy of keys.
 
-Khi reshard, phải chuyển ownership bằng **node ID đích**, không đơn giản là sao chép key tới một IP rồi đổi cấu hình client.
+When resharding, ownership must be transferred by **destination node ID**, not simply by copying keys to an IP and editing client configs.
 
-## 3. Bốn thao tác hay bị nhầm
+## 3. Four Operations Commonly Confused
 
-| Thao tác | Mục tiêu | Có chuyển key ngay? | Lưu ý |
+| Operation | Goal | Moves keys immediately? | Notes |
 | --- | --- | --- | --- |
-| `CLUSTER MEET ip port` | Giới thiệu node vào membership/gossip | **Không** | Chưa cấp slot, chưa bảo đảm node có vai trò mong muốn |
-| `redis-cli --cluster add-node` | Thêm node mới bằng Cluster Manager | **Không tự cân dữ liệu** | Node primary mới thường có 0 slot |
-| `redis-cli --cluster reshard` | Di chuyển **slot cụ thể** từ nguồn tới đích | **Có**, với key nằm trong slot | Hỗ trợ tương tác hoặc tham số hóa |
-| `redis-cli --cluster rebalance` | Phân bố lại lượng slot theo mục tiêu | **Có** | Cân số slot, không tự hiểu RAM/QPS thật |
-| `CLUSTER REPLICATE node-id` | Biến/đặt node thành replica của primary | Nhận dữ liệu qua replication, không sở hữu slot riêng | Không giống reshard |
-| `CLUSTER SETSLOT` | Điều khiển state/ownership từng slot | Chỉ lệnh này **không tự chuyển hết key** | Phải phối hợp migration đúng thứ tự |
+| `CLUSTER MEET ip port` | Introduce a node into membership/gossip | **No** | Assigns no slots, does not guarantee desired role |
+| `redis-cli --cluster add-node` | Add a new node via Cluster Manager | **Does not auto-balance data** | A new primary starts with 0 slots |
+| `redis-cli --cluster reshard` | Move **specific slots** from source to target | **Yes**, for keys in those slots | Supports interactive or parameterized flags |
+| `redis-cli --cluster rebalance` | Redistribute slot counts toward target balance | **Yes** | Balances slot count, unaware of real RAM/QPS |
+| `CLUSTER REPLICATE node-id` | Make/set a node as replica of a primary | Receives data via replication, owns no slots | Unlike resharding |
+| `CLUSTER SETSLOT` | Control per-slot state/ownership | Alone **does not move keys** | Must coordinate migration in exact order |
 
-Hai bài toán mở rộng thường gặp:
+Two common scaling goals:
 
-**Mở rộng dung lượng dữ liệu:** thêm **primary có slot** rồi chuyển một phần slot/key sang đó.
+**Scaling data capacity:** add a **slot-owning primary** and migrate a portion of slots/keys to it.
 
-**Tăng redundancy:** thêm **replica** cho primary đang có. Replica tăng khả năng phục hồi và có thể phục vụ read theo chính sách, nhưng không tự nâng năng lực ghi của shard primary.
+**Increasing redundancy:** add a **replica** to an existing primary. Replicas raise resilience and can serve reads per policy, yet do not raise the write capacity of a primary shard.
 
-Một node mới làm replica thay vì primary thường không cần `reshard`; ngược lại, primary mới có 0 slot không tự nhận write load của dữ liệu đang tồn tại.
+A new node added as a replica rather than a primary typically needs no `reshard`; conversely, a new primary with 0 slots bears no write load from existing data.
 
-## 4. Từ ba primary lên bốn primary: hình dung trước và sau
+## 4. From Three Primaries to Four Primaries: Before and After
 
-Giả sử Redis Cluster có 3 primary A/B/C, mỗi primary có một replica và tổng số slot đầy đủ.
+Suppose a Redis Cluster has 3 primaries A/B/C, each with one replica and full slot coverage.
 
 ```mermaid
 flowchart LR
-    subgraph Before["Trước khi mở rộng"]
+    subgraph Before["Before scaling out"]
       A["Primary A<br/>~5461 slots"]
       B["Primary B<br/>~5462 slots"]
       C["Primary C<br/>~5461 slots"]
     end
-    D["Primary D mới<br/>0 slots"]
-    A -->|"Reshard một phần slots"| D
-    B -->|"Reshard một phần slots"| D
-    C -->|"Reshard một phần slots"| D
-    D --> After["Sau khi hoàn tất<br/>D có slot và key"]
+    D["New Primary D<br/>0 slots"]
+    A -->|"Reshard part of slots"| D
+    B -->|"Reshard part of slots"| D
+    C -->|"Reshard part of slots"| D
+    D --> After["After completion<br/>D holds slots and keys"]
 ```
 
-Nếu mục tiêu là chia **đều số slot** cho bốn primary:
+If the goal is splitting **slot counts evenly** across four primaries:
 
 \[
-16384 / 4 = 4096\ \text{slot/primary}
+16384 / 4 = 4096\ \text{slots/primary}
 \]
 
-Ta có thể chuyển tổng cộng khoảng 4096 slot vào primary D. Tuy nhiên:
+We can move roughly 4,096 slots in total to primary D. However:
 
-- **Không đồng nghĩa chia RAM thành bốn phần bằng nhau**.
-- Một slot có thể chứa hàng triệu key hoặc rất ít key.
-- Một hash tag “nóng” có thể khiến một primary bị quá tải dù nó giữ ít slot hơn.
-- Khi bổ sung replica cho D, còn cần RAM/network cho bản sao thứ hai của dữ liệu.
+- **Does not mean splitting RAM into four equal parts**.
+- One slot may hold millions of keys or very few keys.
+- One "hot" hash tag can overload one primary even when it holds fewer slots.
+- When adding a replica for D, you also need RAM/network for the second copy of the data.
 
-**Bước thêm node và bước phân phối lại slot là hai giai đoạn khác nhau.** Đây là điểm then chốt trong kế hoạch mở rộng.
+**Adding a node and redistributing slots are two separate phases.** This is a crucial point in scaling plans.
 
-## 5. Preflight trước khi thêm node
+## 5. Preflight Before Adding a Node
 
-Trước bất kỳ thay đổi nào trên cluster thật, kiểm tra:
+Before making changes on a live cluster, verify:
 
-1. **Cluster health:** `cluster_state:ok`, tất cả 16.384 slot được gán; không có slot stuck `MIGRATING`/`IMPORTING` từ đợt trước.
-2. **Primary/replica:** vai trò, số replica của mỗi primary, replication lag, failover readiness.
-3. **Capacity:** RAM headroom, CPU, disk (nếu có persistence), network và buffer cho giai đoạn migration.
-4. **Topology:** node mới chạy đúng Redis version tương thích, có cluster mode và địa chỉ announce đúng.
-5. **Connectivity:** client port và **cluster bus port** thông suốt giữa các node.
-6. **Security:** ACL/TLS, firewall, credentials và quyền truy cập Cluster Manager.
-7. **Workload:** peak QPS, command latency, hot keys, big keys, write/expire rate.
-8. **Client:** ứng dụng dùng client hỗ trợ `MOVED`/`ASK` và topology refresh.
-9. **Change window:** biết ai theo dõi, stop condition, phương án quay lại và số slot dự kiến.
-10. **Durability:** backup/restore đã kiểm chứng; replication và resharding không thay backup.
+1. **Cluster health:** `cluster_state:ok`, all 16,384 slots assigned; no stuck `MIGRATING`/`IMPORTING` slots from an earlier run.
+2. **Primary/replica:** roles, replicas per primary, replication lag, failover readiness.
+3. **Capacity:** RAM headroom, CPU, disk (if persistence enabled), network, and buffer headroom for migration.
+4. **Topology:** new node runs a compatible Redis version, has cluster mode enabled, and advertises the right address.
+5. **Connectivity:** client ports and **cluster bus ports** are open between nodes.
+6. **Security:** ACL/TLS, firewalls, credentials, and Cluster Manager permissions.
+7. **Workload:** peak QPS, command latency, hot keys, big keys, write/expiration rates.
+8. **Clients:** applications use clients supporting `MOVED`/`ASK` and topology refresh.
+9. **Change window:** assigned monitors, stop conditions, rollback plan, and planned slot count.
+10. **Durability:** verified backups/restores; replication and resharding never replace backups.
 
-### 5.1. Cluster bus không phải cổng cho client
+### 5.1. Cluster Bus Is Not the Client Port
 
-Một Redis Cluster node thường cần:
+A Redis Cluster node usually needs:
 
-- **Client port**, ví dụ 6379.
-- **Cluster bus port**, mặc định thường là client port + 10000, ví dụ 16379.
+- **Client port**, e.g., 6379.
+- **Cluster bus port**, typically client port + 10000 by default, e.g., 16379.
 
-Những port này phải có thể kết nối **giữa các Redis node**. Trên Kubernetes, Docker, NAT hoặc cloud firewall, chỉ mở 6379 mà quên bus port có thể khiến node không join/gossip ổn định.
+These ports must be reachable **between Redis nodes**. On Kubernetes, Docker, NAT, or cloud firewalls, opening 6379 while forgetting the bus port keeps nodes from joining/gossiping cleanly.
 
-Địa chỉ mà Redis thông báo cũng phải có ý nghĩa với **Java client**. Một node công bố IP chỉ truy cập được từ mạng container nội bộ có thể khiến cluster client bên ngoài nhận `MOVED` tới endpoint không thể kết nối.
+Addresses announced by Redis must also be usable by **Java clients**. A node announcing an IP reachable only within an internal container network causes external cluster clients to receive `MOVED` to an unreachable endpoint.
 
-### 5.2. Node mới phải sạch và không mang config cluster cũ
+### 5.2. New Node Must Be Clean and Free of Old Cluster Configs
 
-Một node chuẩn bị gia nhập nên là Redis instance Cluster **mới/không có data**, không đang sở hữu slot ở cluster khác. Redis lưu state cluster trong file được cấu hình bằng `cluster-config-file` (thường là `nodes.conf`). Đây là file **do Redis quản lý**, không phải nơi copy thủ công danh sách node.
+A node preparing to join should be a **fresh/empty** Cluster-mode Redis instance not owning slots in another cluster. Redis saves cluster state in the file configured by `cluster-config-file` (often `nodes.conf`). This file is **managed by Redis**, not a place to manually copy node lists.
 
-Không tái sử dụng file `nodes.conf` hoặc volume dữ liệu của một node cũ chưa được làm sạch đúng quy trình: nó có thể mang node ID, owner/slot metadata và dữ liệu không phù hợp với cluster đích.
+Never reuse an uncleaned `nodes.conf` or data volume from an old node: it may carry stale node IDs, owner/slot metadata, and data incompatible with the target cluster.
 
-## 6. Thu thập baseline trước khi thay đổi
+## 6. Collecting a Baseline Before Making Changes
 
-Trên một seed node có quyền quản trị:
+On a seed node with admin access:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 7000 CLUSTER INFO
@@ -185,9 +185,9 @@ redis-cli -h 127.0.0.1 -p 7000 CLUSTER SHARDS
 redis-cli --cluster check 127.0.0.1:7000
 ```
 
-`CLUSTER SHARDS` có trên Redis 7.0 trở lên, cung cấp topology shard/replica hữu ích cho client và người vận hành. Với phiên bản cũ, `CLUSTER SLOTS`/`CLUSTER NODES` vẫn là các lựa chọn thường dùng.
+`CLUSTER SHARDS` exists in Redis 7.0+ and provides structured shard/replica topology helpful to clients and operators. On older versions, `CLUSTER SLOTS`/`CLUSTER NODES` remain standard choices.
 
-Lưu lại:
+Record:
 
 ```text
 cluster_state
@@ -201,31 +201,31 @@ node-id + role + address + slot ranges
 replication link/offset
 per-node used_memory / used_memory_rss
 per-node instantaneous_ops_per_sec
-p95/p99 request latency và timeout count ở Java
+Java p95/p99 request latency and timeout count
 ```
 
-Không hiểu `cluster_size` là tổng số container; field này phản ánh số primary thực sự tham gia cung cấp các slot theo định nghĩa Redis Cluster.
+Do not mistake `cluster_size` for total container count; this field reflects the number of primaries actively serving slots per Redis Cluster definition.
 
-**Lưu ý quan sát:** `DBSIZE` hoặc một lượt `SCAN` trên một Redis node chỉ phản ánh keyspace của **node đó**. Trong Redis Cluster không có một `DBSIZE` mặc định gộp toàn bộ 16.384 slot từ mọi primary.
+**Observation note:** `DBSIZE` or a `SCAN` on one Redis node reflects only **that node's** keyspace. Redis Cluster has no default single `DBSIZE` summing all 16,384 slots across every primary.
 
-## 7. Thêm một primary trống bằng Cluster Manager
+## 7. Adding an Empty Primary with Cluster Manager
 
-Một Redis node mới đã chạy Cluster mode, ví dụ `10.20.0.17:6379`, có thể được thêm bằng:
+A new Cluster-mode Redis node, say `10.20.0.17:6379`, can be added with:
 
 ```bash
 redis-cli --cluster add-node 10.20.0.17:6379 10.20.0.11:6379
 ```
 
-Ở đây:
+Here:
 
-- `10.20.0.17:6379` là **node mới**, phải trống và kết nối được.
-- `10.20.0.11:6379` là **một node đang ở cluster hiện tại** để dùng làm điểm khám phá.
-- `--cluster add-node` giúp thực hiện thủ tục thêm node/gossip qua Cluster Manager.
-- Sau khi gia nhập, node mới mặc định là primary nhưng **chưa sở hữu slot nào** nếu chưa cấp/reshard.
+- `10.20.0.17:6379` is the **new node**, empty and reachable.
+- `10.20.0.11:6379` is an **existing cluster node** used as the discovery entry point.
+- `--cluster add-node` performs membership/gossip addition via Cluster Manager.
+- Upon joining, the new node defaults to primary yet **owns zero slots** until slots are assigned/resharded.
 
-Các địa chỉ trên chỉ minh họa, không được sao chép trực tiếp sang production.
+Addresses above are illustrative only; never copy directly into production.
 
-### 7.1. Xác minh sau add-node
+### 7.1. Verifying After add-node
 
 ```bash
 redis-cli -h 10.20.0.11 -p 6379 CLUSTER NODES
@@ -233,67 +233,67 @@ redis-cli -h 10.20.0.17 -p 6379 CLUSTER MYID
 redis-cli --cluster check 10.20.0.11:6379
 ```
 
-Kiểm tra node mới xuất hiện trong membership, connected, role hợp lệ, có 0 slot và không bị `fail`/`pfail`. Các node khác có thể cần một khoảng để gossip hội tụ.
+Verify the new node appears in membership, connected, valid role, owns 0 slots, and has no `fail`/`pfail` flags. Peers may need a moment for gossip to converge.
 
-**Đừng kết luận đã mở rộng dung lượng ghi chỉ vì `cluster_known_nodes` tăng thêm 1.** Nếu node D vẫn 0 slot, phần lớn traffic của key hiện có vẫn tới A/B/C.
+**Do not conclude write capacity has scaled just because `cluster_known_nodes` increased by 1.** While node D has 0 slots, most traffic for existing keys still goes to A/B/C.
 
-### 7.2. CLUSTER MEET khác add-node
+### 7.2. CLUSTER MEET vs. add-node
 
-Có thể thao tác membership ở mức thấp bằng:
+Low-level membership can be invoked via:
 
 ```redis
 CLUSTER MEET 10.20.0.17 6379
 ```
 
-Nhưng `CLUSTER MEET` chỉ giới thiệu node để gossip/nhận diện, **không tự di chuyển slot hay dữ liệu**, không thiết kế replica topology, không làm cả quy trình an toàn như Cluster Manager.
+However, `CLUSTER MEET` only introduces nodes for gossip/discovery; it **does not move slots or data**, configure replica topology, or run safety checks like Cluster Manager.
 
-Với vận hành thông thường, ưu tiên `redis-cli --cluster add-node` để giảm thao tác thủ công.
+In routine operations, prefer `redis-cli --cluster add-node` to reduce manual steps.
 
-## 8. Reshard: chuyển một số slot tới primary mới
+## 8. Reshard: Moving Some Slots to the New Primary
 
-**Resharding** nghĩa là **chọn slot nào đổi owner**, và di chuyển những key thuộc các slot đó tới primary đích.
+**Resharding** means **choosing which slots change owners** and moving keys in those slots to the target primary.
 
-Một cách khởi động tương tác:
+Interactive invocation:
 
 ```bash
 redis-cli --cluster reshard 10.20.0.11:6379
 ```
 
-Cluster Manager có thể hỏi:
+Cluster Manager may prompt for:
 
-1. **Số slot cần chuyển**, ví dụ 1000.
-2. **Node ID đích**, ví dụ node ID của primary D mới.
-3. **Node ID nguồn** (một node hoặc nhiều nguồn), có tùy chọn lấy từ nhiều primary.
-4. Xác nhận kế hoạch và bắt đầu migration.
+1. **Number of slots to move**, e.g., 1000.
+2. **Target node ID**, e.g., the new primary D's node ID.
+3. **Source node ID(s)** (one node or multiple sources), with an option to draw from all primaries.
+4. Plan confirmation before starting migration.
 
-Quá trình này có thể chạy trong lúc client vẫn đọc/ghi, nhưng không có nghĩa mọi command đều không bị ảnh hưởng. Cần quan sát `ASK`, `TRYAGAIN`, routing retries, network và latency.
+This runs while clients continue reading and writing, yet commands are not guaranteed unaffected. Monitor `ASK`, `TRYAGAIN`, routing retries, network, and latency.
 
-### 8.1. Reshard không tương đương copy file RDB
+### 8.1. Reshard Is Not Copying an RDB File
 
-Redis không phải copy cả file `dump.rdb` từ A sang D rồi thay owner. Với cơ chế resharding truyền thống, công cụ:
+Redis does not copy a whole `dump.rdb` from A to D and flip owners. In traditional resharding, the tool:
 
-- Đặt slot cụ thể ở trạng thái **MIGRATING** trên nguồn.
-- Đặt slot đó ở trạng thái **IMPORTING** trên đích.
-- Chuyển từng **key thuộc slot** sang đích.
-- Khi chuyển xong, đổi slot ownership và để metadata lan truyền.
+- Sets a specific slot to **MIGRATING** on the source.
+- Sets that slot to **IMPORTING** on the destination.
+- Transfers individual **keys in that slot** to the destination.
+- Once finished, updates slot ownership and lets metadata propagate.
 
-Do đó chuyển 100 slot không nói được chính xác có bao nhiêu byte dữ liệu: có thể 100 slot rỗng, hoặc chứa những key rất lớn.
+Thus moving 100 slots tells nothing exact about byte volume: 100 slots could be empty or hold massive keys.
 
-### 8.2. Reshard không tương đương “thêm một primary đích xong tự chạy”
+### 8.2. Reshard Does Not Mean "Add a Target Primary and Everything Runs Automatically"
 
-Một node mới có thể tiếp tục giữ 0 slot bao lâu tùy yêu cầu. Redis Cluster không bắt buộc tự phân phối lại toàn bộ slot chỉ khi thấy primary mới gia nhập.
+A new node can stay at 0 slots as long as desired. Redis Cluster never forces automatic slot redistribution merely upon seeing a new primary join.
 
-Đây là thiết kế giúp administrator **kiểm soát phạm vi và chi phí** chuyển dữ liệu, thay vì âm thầm kéo hàng GB qua mạng lúc hệ thống có tải cao.
+This design lets administrators **control the scope and cost** of data transfer rather than silently pulling gigabytes over the network during peak traffic.
 
-### 8.3. Reshard không tương đương rebalancing
+### 8.3. Reshard vs. Rebalancing
 
-`reshard` tập trung vào **kế hoạch chuyển slot cụ thể** tới một node. `rebalance` nhằm đưa **số lượng slot** trên các primary về phân bố mục tiêu theo khả năng công cụ và trọng số nếu có.
+`reshard` focuses on a **specific slot-transfer plan** toward a target node. `rebalance` aims to bring **slot counts** across primaries toward a balanced target per tool rules and weights if specified.
 
-Hai lệnh đều có thể dẫn tới các bước key migration bên dưới, nhưng mức độ kiểm soát của operator khác nhau.
+Both trigger underlying key migrations, yet differ in operator control.
 
-## 9. Reshard không tương tác: nêu rõ nguồn, đích và số slot
+## 9. Non-Interactive Reshard: Specifying Source, Target, and Slot Count
 
-Khi đã kiểm tra cấu trúc và có node ID đúng:
+Once structure is verified and exact node IDs are known:
 
 ```bash
 redis-cli --cluster reshard 10.20.0.11:6379 \
@@ -303,27 +303,27 @@ redis-cli --cluster reshard 10.20.0.11:6379 \
   --cluster-yes
 ```
 
-Các token `<SOURCE_NODE_ID>` và `<DEST_NODE_ID>` là **placeholder**, không phải command thực thi trực tiếp.
+Tokens `<SOURCE_NODE_ID>` and `<DEST_NODE_ID>` are **placeholders**, not commands to execute verbatim.
 
-`--cluster-yes` bỏ qua bước xác nhận thủ công. Vì thế, trong production chỉ dùng sau khi đã:
+`--cluster-yes` skips manual confirmation. In production, use it only after:
 
-- Kiểm tra ID nguồn/đích thực tế bằng `CLUSTER NODES`.
-- Xác minh lượng slot dự kiến cùng các key/rủi ro liên quan.
-- Có cửa sổ bảo trì hoặc kế hoạch thao tác dưới tải.
-- Kiểm tra toàn bộ command và dự tính tài nguyên.
-- Có metric/stop condition cùng người trực.
+- Verifying actual source/target IDs via `CLUSTER NODES`.
+- Validating the planned slot count plus associated keys/risks.
+- Securing a maintenance window or live-load execution plan.
+- Checking the entire command and estimating resource usage.
+- Establishing metrics/stop conditions with an on-call operator.
 
-Nếu chưa chắc, dùng **chế độ tương tác** hoặc mô phỏng kế hoạch với tùy chọn mà `redis-cli --cluster help` của phiên bản hiện dùng hỗ trợ. Không tự giả định lệnh `--cluster-yes` an toàn vì “Redis sẽ tự biết làm”.
+If unsure, use **interactive mode** or inspect flags supported by your `redis-cli --cluster help`. Never assume `--cluster-yes` is safe because "Redis will figure it out."
 
-### 9.1. Lấy slot từ nhiều nguồn
+### 9.1. Drawing Slots from Multiple Sources
 
-Một số phiên bản Cluster Manager hỗ trợ chỉ định `--cluster-from all`, lựa chọn slot từ các primary phù hợp để chuyển sang đích. Điều này giúp tránh dồn mọi slot di chuyển chỉ từ A.
+Some Cluster Manager versions support `--cluster-from all`, drawing slots across eligible primaries to move to the target. This avoids pulling all slots strictly from A.
 
-Tuy nhiên, số slot bị chuyển từ mỗi nguồn vẫn phải kiểm tra trong output kế hoạch. Không nên xem “all” là bảo đảm cuối cùng RAM và QPS sẽ đều.
+Still, inspect the exact slot counts taken from each source in the printed plan. Never treat "all" as a final guarantee of equal RAM and QPS.
 
-### 9.2. Khi nào chọn từng đợt nhỏ?
+### 9.2. When to Move in Small Batches
 
-Thay vì chuyển ngay 4096 slot, có thể chuyển thành các đợt vài trăm slot tùy mức độ lớn của dữ liệu:
+Instead of moving 4,096 slots at once, transfer in batches of a few hundred slots depending on data size:
 
 ```text
 Batch 1: 300 slots
@@ -333,57 +333,57 @@ Batch 2: 300 slots
 ...
 ```
 
-Con số 300 chỉ là ví dụ; slot có thể rất không đều về byte, nên phải khảo sát big key/hot key trước. Nếu một batch gây p99 tăng hoặc output buffer vượt ngưỡng, giảm quy mô hoặc tạm dừng theo runbook.
+300 is only an example; slots vary widely in byte size, so inspect big keys/hot keys first. If a batch spikes p99 or pushes output buffers past thresholds, shrink batches or pause per runbook.
 
-## 10. Rebalance: chia lại số slot giữa các primary
+## 10. Rebalance: Redistributing Slot Counts Across Primaries
 
-Cluster Manager có hỗ trợ:
+Cluster Manager supports:
 
 ```bash
 redis-cli --cluster rebalance 10.20.0.11:6379
 ```
 
-Khi muốn tính cả primary trống, tùy Redis CLI có thể dùng:
+To include empty primaries, depending on Redis CLI version:
 
 ```bash
 redis-cli --cluster rebalance 10.20.0.11:6379 \
   --cluster-use-empty-masters
 ```
 
-Kiểm tra `redis-cli --cluster help` trên **bản CLI thực tế** vì tên và khả năng của các tùy chọn có thể thay đổi giữa phiên bản.
+Check `redis-cli --cluster help` on your **actual CLI binary** because flag names and behavior vary across versions.
 
-### 10.1. Rebalance tối ưu cái gì?
+### 10.1. What Does Rebalance Optimize?
 
-Thông thường công cụ hướng tới phân bố **số slot** theo chủ sở hữu, có thể hỗ trợ **weights** cho primary. Nó **không tự hiểu một key Hash 2 GiB nặng hơn một String 16 byte**, cũng không biết một hot key đang nhận 100.000 req/s.
+Usually the tool targets balanced **slot counts** per owner, optionally honoring primary **weights**. It **does not know that a 2 GiB Hash outweighs a 16-byte String**, nor that one hot key handles 100,000 req/s.
 
-Ví dụ 4 primary đều giữ 4096 slot, nhưng memory có thể:
+Suppose 4 primaries each hold 4,096 slots, yet memory looks like:
 
-| Primary | Slot count | Used memory | Đặc điểm |
+| Primary | Slot count | Used memory | Characteristics |
 | --- | ---: | ---: | --- |
-| A | 4096 | 18 GiB | Nhiều Hash lớn |
-| B | 4096 | 9 GiB | Phần lớn String nhỏ |
-| C | 4096 | 12 GiB | Nhiều Set và Stream |
-| D | 4096 | 5 GiB | Vừa mở rộng |
+| A | 4096 | 18 GiB | Many large Hashes |
+| B | 4096 | 9 GiB | Mostly small Strings |
+| C | 4096 | 12 GiB | Many Sets and Streams |
+| D | 4096 | 5 GiB | Newly scaled out |
 
-**Đây không phải số đo Redis thật.** Nó minh họa rằng phân slot bằng nhau chỉ là **một điểm bắt đầu**, không đủ chứng minh cân tải.
+**These are not real Redis measurements.** They illustrate that equal slot counts are only a **starting point**, not proof of balanced load.
 
-### 10.2. Trường hợp rebalance không giải quyết được hot key
+### 10.2. When Rebalancing Cannot Fix a Hot Key
 
-Nếu một key `cart:{tenant42}:events` nóng và phần lớn QPS chỉ vào slot của nó, di chuyển slot đó sang D chỉ **dời điểm nóng**, không tự chia tải của một key ra nhiều primary.
+If one key `cart:{tenant42}:events` is hot and most QPS hits its slot, moving that slot to D only **relocates the hotspot** rather than splitting one key's load across multiple primaries.
 
-Muốn scale một hot key có thể phải:
+Scaling a hot key may require:
 
-- Đổi data model/partition key theo nghiệp vụ.
-- Phân phối dữ liệu ở nhiều key/tag nếu tính nhất quán cho phép.
-- Giảm tần suất read bằng cache client hoặc cơ chế read phù hợp.
-- Tách write aggregation/rate limit theo phạm vi nhỏ hơn.
-- Đo cả tác động từ replica và persistence.
+- Changing the data model/partition key per business rules.
+- Splitting data across multiple keys/tags if consistency allows.
+- Offloading reads via client caching or suitable read mechanisms.
+- Partitioning write aggregation/rate limits into narrower scopes.
+- Measuring impact on replicas and persistence as well.
 
-**Đừng chọn rebalancing chỉ dựa trên slot count nếu nguyên nhân là hot key.**
+**Do not choose slot-count rebalancing when the root cause is a single hot key.**
 
-## 11. Bên trong một slot migration: MIGRATING và IMPORTING
+## 11. Inside a Slot Migration: MIGRATING and IMPORTING
 
-Lấy slot `8391` đang thuộc primary A và muốn chuyển sang primary D.
+Take slot `8391` currently owned by primary A and moving to primary D.
 
 ```mermaid
 sequenceDiagram
@@ -393,160 +393,160 @@ sequenceDiagram
     participant App as Cluster-aware client
     CLI->>D: CLUSTER SETSLOT 8391 IMPORTING A_ID
     CLI->>A: CLUSTER SETSLOT 8391 MIGRATING D_ID
-    App->>A: GET key trong slot 8391
-    alt Key còn ở A
-      A-->>App: Trả kết quả bình thường
-    else Key không còn ở A
+    App->>A: GET key in slot 8391
+    alt Key still on A
+      A-->>App: Returns normal result
+    else Key no longer on A
       A-->>App: ASK 8391 D
-      App->>D: ASKING rồi GET key
-      D-->>App: Trả kết quả
+      App->>D: ASKING then GET key
+      D-->>App: Returns result
     end
     CLI->>A: CLUSTER GETKEYSINSLOT 8391 ...
-    CLI->>A: MIGRATE key sang D
+    CLI->>A: MIGRATE key to D
     CLI->>D: CLUSTER SETSLOT 8391 NODE D_ID
     CLI->>A: CLUSTER SETSLOT 8391 NODE D_ID
-    Note over A,D: Metadata owner mới lan truyền
+    Note over A,D: New owner metadata propagates
 ```
 
-### 11.1. Tại sao phải đặt IMPORTING ở đích trước?
+### 11.1. Why Set IMPORTING on Destination First?
 
-Đích cần sẵn sàng nhận các request tạm chuyển hướng trước khi nguồn bắt đầu trả `ASK`. Nếu nguồn chuyển sang MIGRATING quá sớm, client có thể được yêu cầu tới D trong khi D chưa chấp nhận request `ASKING`.
+The destination must be ready to accept temporary redirected requests before the source starts returning `ASK`. If the source enters MIGRATING too early, clients may be sent to D before D accepts `ASKING` requests.
 
-Tài liệu `CLUSTER SETSLOT` mô tả **đặt đích IMPORTING trước, nguồn MIGRATING sau**; ở pha hoàn tất cũng có thứ tự cần tôn trọng giữa đích và nguồn.
+`CLUSTER SETSLOT` documentation specifies **setting destination IMPORTING first, source MIGRATING second**; the finalization step also requires proper ordering between destination and source.
 
-### 11.2. MIGRATING trên source
+### 11.2. MIGRATING on Source
 
-Khi A đang là owner và slot ở trạng thái MIGRATING:
+While A owns the slot in MIGRATING state:
 
-- Command truy cập **key còn ở A** có thể được xử lý trên A.
-- Nếu key **không có ở A**, A thường trả `ASK` để client chuyển một request tới D.
-- Với command nhiều key cùng slot, nếu **chỉ một số key còn ở A**, Redis có thể trả `TRYAGAIN`; client cần đợi các key liên quan được di chuyển xong rồi retry theo chính sách.
+- Commands accessing a **key still on A** execute locally on A.
+- If the key **is not on A**, A typically returns `ASK` so the client sends a single request to D.
+- For multi-key same-slot commands, if **only some keys remain on A**, Redis returns `TRYAGAIN`; clients must wait until those keys finish moving and retry per policy.
 
-### 11.3. IMPORTING trên destination
+### 11.3. IMPORTING on Destination
 
-D chưa chính thức sở hữu slot nên thường **không xử lý request bình thường** cho slot đó. Đối với command được chuyển hướng bằng `ASK`, client gửi `ASKING` trước command để D chấp nhận thao tác trong trạng thái IMPORTING.
+D does not officially own the slot yet and therefore **does not handle normal requests** for that slot. For commands redirected via `ASK`, the client sends `ASKING` before the command so D accepts the operation while IMPORTING.
 
-Tính chất này tránh trường hợp client có mapping sai ghi vào D trước thời điểm phù hợp, tạo hai bản key không nhất quán trên hai node.
+This stops clients with wrong mappings from writing to D prematurely and creating two inconsistent copies of keys across two nodes.
 
-## 12. ASK, MOVED và TRYAGAIN khác nhau thế nào?
+## 12. How Do ASK, MOVED, and TRYAGAIN Differ?
 
-| Phản hồi | Khi nào thường gặp? | Client phải làm gì? |
+| Response | When does it usually occur? | What must the client do? |
 | --- | --- | --- |
-| `MOVED slot address` | Slot đã có owner khác so với node client hỏi | Retry tới owner mới, cập nhật/refresh slot routing |
-| `ASK slot address` | Slot đang di chuyển, request đó cần tới đích tạm thời | Gửi `ASKING` rồi command tới đích; **không đổi mapping slot vĩnh viễn vì ASK** |
-| `TRYAGAIN` | Trạng thái key phân tán trong lúc migration khiến thao tác nhất thời chưa thể chạy | Retry có backoff/giới hạn, cảnh báo nếu kéo dài |
-| `CROSSSLOT` | Một command nhiều key có key ở **slot khác nhau** | Sửa thiết kế key/hash tag, không giải bằng retry mù |
-| `CLUSTERDOWN` | Trạng thái Cluster không đáp ứng điều kiện phục vụ | Kiểm tra coverage/primary/failover, không spam retry vô hạn |
+| `MOVED slot address` | Slot has another owner relative to queried node | Retry on new owner, update/refresh slot routing |
+| `ASK slot address` | Slot is migrating; this request must go temporarily to target | Send `ASKING` then command to target; **do not permanently alter slot map from ASK** |
+| `TRYAGAIN` | Key split mid-migration prevents safe immediate execution | Bounded retry with backoff; alert if prolonged |
+| `CROSSSLOT` | Multi-key command references keys in **different slots** | Fix key/hash tag design; never blindly retry |
+| `CLUSTERDOWN` | Cluster state fails serving criteria | Check coverage/primaries/failover; never spam infinite retries |
 
-### 12.1. Ví dụ một lần ASK
+### 12.1. Single ASK Example
 
 ```text
 Client slot map: 8391 -> A
 
-GET order:{1001}:state trên A
+GET order:{1001}:state on A
 A -> -ASK 8391 D:6379
 
-Client tạo request tạm tới D:
+Client sends temporary request to D:
   ASKING
   GET order:{1001}:state
 
-Client vẫn giữ slot map 8391 -> A
-cho đến khi có MOVED hoặc topology refresh đáng tin cậy.
+Client keeps slot map 8391 -> A
+until MOVED or a reliable topology refresh arrives.
 ```
 
-Điều này **khác `MOVED`**: `MOVED` nói slot nên được định tuyến tới owner mới theo cấu hình; `ASK` là chuyển hướng **cho command hiện tại** trong quá trình di chuyển.
+This **differs from `MOVED`**: `MOVED` states the slot routes to a new configured owner; `ASK` is a temporary redirect **for the current command** mid-migration.
 
-### 12.2. Cluster-aware client là yêu cầu thực tế
+### 12.2. Cluster-Aware Clients Are a Practical Requirement
 
-`redis-cli -c` hỗ trợ theo redirection; Java client như Lettuce Cluster cũng nên xử lý điều này. Nếu dùng một client Redis standalone gửi mọi command đến một IP cố định, quá trình resharding có thể khiến ứng dụng gặp `MOVED` liên tục hoặc thất bại.
+`redis-cli -c` follows redirects; Java clients like Lettuce Cluster should do the same. Using a standalone Redis client pinned to one static IP during resharding causes continuous `MOVED` errors or failures.
 
-**Không** chỉ bắt lỗi redirection bằng chuỗi rồi tự nối host/port với độ tin cậy thấp; dùng thư viện Cluster-aware đã được kiểm thử.
+**Never** catch redirect error strings crudely and manually open low-reliability host/port sockets; rely on a proven Cluster-aware library.
 
-### 12.3. Retry phải tôn trọng tính idempotent
+### 12.3. Retries Must Respect Idempotency
 
-Nếu command `GET` bị redirection, retry thường không gây tác động ghi. Nhưng với `INCR`, `LPUSH`, `ZINCRBY` hoặc script có side effect, sau timeout chưa biết command đã chạy hay chưa, retry mù có thể trùng tác động.
+If a `GET` hits a redirect, retrying usually causes no write side effects. However, for `INCR`, `LPUSH`, `ZINCRBY`, or side-effecting scripts, after a timeout where execution status is unknown, blind retries can duplicate effects.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Server trả `ASK`/`MOVED` trước khi xử lý command:** thư viện có thể thực hiện bước định tuyến lại theo giao thức.
-- **Network timeout sau khi đã gửi write:** không thể kết luận write chưa chạy; cần idempotency và đối soát nghiệp vụ.
+- **Server returned `ASK`/`MOVED` before executing the command:** the library can safely reroute per protocol.
+- **Network timeout after sending a write:** cannot conclude the write did not run; requires idempotency and business reconciliation.
 
-## 13. Key migration: dữ liệu được chuyển như thế nào?
+## 13. Key Migration: How Is Data Moved?
 
-Với cơ chế truyền thống, công cụ quản trị thường dùng các bước:
+Under traditional mechanics, admin tools typically run:
 
-1. Chọn slot đang cần chuyển.
-2. `CLUSTER GETKEYSINSLOT slot count` trên source để lấy một batch key thuộc slot.
-3. `MIGRATE` những key được chọn sang destination.
-4. Lặp tới khi source không còn key của slot.
-5. Hoàn tất quyền sở hữu slot bằng `CLUSTER SETSLOT ... NODE`.
+1. Select a slot to transfer.
+2. `CLUSTER GETKEYSINSLOT slot count` on source to fetch a batch of keys in the slot.
+3. `MIGRATE` those selected keys to destination.
+4. Repeat until source holds no more keys in that slot.
+5. Finalize slot ownership with `CLUSTER SETSLOT ... NODE`.
 
-### 13.1. Các lệnh cấp thấp minh họa
+### 13.1. Illustrative Low-Level Commands
 
-**Không chạy block dưới đây trực tiếp.** Phải thay slot, node IDs, địa chỉ và kiểm tra trạng thái thật; Cluster Manager thường an toàn hơn.
+**Never run the block below verbatim.** Substitute real slots, node IDs, addresses, and check real states; Cluster Manager is normally safer.
 
 ```text
-# Trên destination D: cho phép nhận slot 8391 từ A
+# On destination D: allow importing slot 8391 from A
 CLUSTER SETSLOT 8391 IMPORTING <A_NODE_ID>
 
-# Trên source A: chuẩn bị chuyển slot 8391 tới D
+# On source A: prepare migrating slot 8391 to D
 CLUSTER SETSLOT 8391 MIGRATING <D_NODE_ID>
 
-# Trên source A: chọn một số key của slot
+# On source A: pick keys in the slot
 CLUSTER GETKEYSINSLOT 8391 10
 
-# Trên source A: chuyển key đã lấy (thay bằng key thật)
+# On source A: transfer fetched keys (replace with real keys)
 MIGRATE <DEST_IP> 6379 "" 0 5000 KEYS <KEY_1> <KEY_2>
 
-# Sau khi đã chuyển hết key:
-# CẬP NHẬT OWNER TRÊN DESTINATION TRƯỚC
+# Once all keys are transferred:
+# UPDATE OWNER ON DESTINATION FIRST
 CLUSTER SETSLOT 8391 NODE <D_NODE_ID>
-# Rồi cập nhật source và các node khác phù hợp
+# Then update source and other peers appropriately
 CLUSTER SETSLOT 8391 NODE <D_NODE_ID>
 ```
 
-**Vì sao thứ tự owner quan trọng?** Phía destination phải nhận ownership trước khi source nhường slot để tránh một khoảng cấu hình có thể không có owner khi destination gặp sự cố. Đây là lý do không nên tự viết script reshard vài dòng chỉ gồm SETSLOT + MIGRATE mà không hiểu state machine.
+**Why does ownership update order matter?** Destination must claim ownership before source yields the slot to avoid a window with no owner if destination fails. That is why operators should never cobble together quick SETSLOT + MIGRATE scripts without understanding the state machine.
 
-### 13.2. MIGRATE làm gì?
+### 13.2. What Does MIGRATE Do?
 
-`MIGRATE` truyền giá trị key từ Redis source sang Redis destination; về cơ chế thường có các bước serialize bằng `DUMP`, khôi phục bằng `RESTORE` ở đích, rồi xóa key ở nguồn khi transfer thành công.
+`MIGRATE` transfers key contents from source Redis to destination Redis; mechanically it serializes via `DUMP`, restores via `RESTORE` on target, and deletes the source key on transfer success.
 
-Ví dụ cú pháp:
+Syntax example:
 
 ```text
 MIGRATE destination-host 6379 "" 0 5000 KEYS some-key another-key
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Chuỗi rỗng `""` ở vị trí key dùng với `KEYS` cho nhiều key.
-- `0` là DB index đích; Redis Cluster dùng **database 0**.
-- `5000` là timeout truyền theo **mili giây**, không có nghĩa cả batch chắc chắn xong trong 5 giây.
-- Không có `COPY` tức là key được **chuyển** chứ không chủ động giữ bản ở nguồn.
-- `REPLACE` nếu dùng sẽ ghi đè key đích, nên đặc biệt nguy hiểm khi chưa chẩn đoán đúng.
+- Empty string `""` in the key position when passing `KEYS` for multiple keys.
+- `0` is destination DB index; Redis Cluster uses **database 0**.
+- `5000` is transfer timeout in **milliseconds**, not a promise the entire batch finishes within 5 seconds.
+- Omitting `COPY` means keys are **moved** rather than kept on source.
+- Using `REPLACE` overwrites destination keys, making it especially dangerous without proper diagnosis.
 
-### 13.3. TTL và kiểu dữ liệu
+### 13.3. TTLs and Data Types
 
-`MIGRATE` chuyển **nội dung key** qua cơ chế serialization của Redis, không phải chỉ copy String text. String, Hash, Set, Sorted Set, List, Stream và các cấu trúc được hỗ trợ có thể được chuyển cùng metadata phù hợp.
+`MIGRATE` transfers **key contents** via Redis serialization, not just String text. Strings, Hashes, Sets, Sorted Sets, Lists, Streams, and supported structures transfer with corresponding metadata.
 
-Một key đang có expiry không được coi như key mới không TTL chỉ vì đổi primary. Tuy nhiên, **TTL tiếp tục trôi theo thời gian**; trong lúc migration hoặc sau khi chuyển, key có thể hết hạn bình thường. Không viết test “PTTL trước bằng đúng PTTL sau” vì thời gian đã trôi.
+A key with an expiration does not lose its TTL just by changing primary. However, **TTLs keep counting down with wall-clock time**; during or after migration, keys can expire normally. Never write a test asserting "PTTL before equals exact PTTL after" because time has elapsed.
 
-### 13.4. Mất kết nối khi MIGRATE
+### 13.4. Disconnecting During MIGRATE
 
-`MIGRATE` có thể trả `IOERR` khi đường truyền hoặc phản hồi bị lỗi. Theo tài liệu lệnh, khi lỗi I/O/timeout, key **có thể tồn tại trên cả source và destination**, hoặc chỉ ở source. Vì vậy:
+`MIGRATE` can return `IOERR` on network or reply failure. Per command docs, on I/O/timeout errors a key **may exist on both source and destination**, or only on source. Therefore:
 
-- Không giả định “MIGRATE báo lỗi thì chắc chắn không chuyển được key nào”.
-- Không tự chạy `REPLACE` hàng loạt để che dấu lỗi.
-- Kiểm tra cả node nguồn và đích, slot state, quyền owner và dữ liệu thật.
-- Chỉ tiếp tục theo runbook cho phiên bản/tooling tương ứng.
+- Never assume "MIGRATE errored so zero keys transferred."
+- Never run mass `REPLACE` to mask errors.
+- Inspect both source and destination nodes, slot states, ownership, and actual data.
+- Proceed only per the runbook for your specific version/tooling.
 
-Thông thường `redis-cli --cluster reshard` thực hiện các bước thấp và xử lý sự cố tốt hơn tự viết lại bằng lệnh rời, nhưng **không có công cụ nào thay thế backup và giám sát**.
+Normally `redis-cli --cluster reshard` orchestrates low-level steps and error checks more reliably than custom scripts, yet **no tool replaces backups and monitoring**.
 
-## 14. Chuyển slot với nhiều key: ràng buộc nghiệp vụ
+## 14. Moving Slots with Multiple Keys: Business Constraints
 
-Resharding tác động tới **đơn vị slot**, không nhất thiết là một key đơn.
+Resharding operates at the **slot unit**, not a single key.
 
-### 14.1. Các key dùng chung hash tag được chuyển cùng slot
+### 14.1. Keys Sharing a Hash Tag Move Together with the Slot
 
 ```text
 cart:{u42}:items
@@ -554,47 +554,47 @@ cart:{u42}:total
 cart:{u42}:lock
 ```
 
-Ba key có cùng slot. Nếu chuyển slot đó, Cluster phải di chuyển mọi key thuộc slot, không thể chỉ chuyển `cart:{u42}:items` rồi coi hai key kia vẫn thuộc một primary khác theo cùng slot owner cuối cùng.
+All three keys share one slot. Moving that slot requires moving every key in the slot—you cannot move `cart:{u42}:items` while leaving the other two permanently on another primary under the final slot ownership.
 
-### 14.2. Multi-key command lúc slot đang di chuyển
+### 14.2. Multi-Key Commands While a Slot Is Migrating
 
-Một lệnh như:
+A command like:
 
 ```redis
 MGET cart:{u42}:total cart:{u42}:lock
 ```
 
-chỉ hợp lệ theo quy tắc **cùng slot**. Nhưng trong cửa sổ resharding, có thể một key đã ở destination trong khi key còn lại ở source. Redis có thể phản hồi `TRYAGAIN` để client đợi trạng thái ổn định, thay vì chạy sai trên hai node.
+is valid per the **same-slot** rule. Yet inside the resharding window, one key may already sit on destination while the other sits on source. Redis may reply `TRYAGAIN` so the client waits for settled state instead of executing wrongly across two nodes.
 
-Ứng dụng cần:
+Applications must:
 
-- Retry `TRYAGAIN` có **giới hạn và backoff**.
-- Theo dõi tỷ lệ lỗi theo slot/batch.
-- Định nghĩa timeout phù hợp nhu cầu request.
-- Nếu transaction có side effect quan trọng, kiểm tra khả năng replay an toàn.
+- Retry `TRYAGAIN` with **limits and backoff**.
+- Track error rates by slot/batch.
+- Set request deadlines aligned with requirements.
+- Verify safe replay if transactions carry critical side effects.
 
-### 14.3. MULTI/EXEC, WATCH và Lua script
+### 14.3. MULTI/EXEC, WATCH, and Lua Scripts
 
-Với Redis Cluster, transaction/script nhiều key thường cần các key được khai báo và nằm **trong cùng slot**. Khi chính slot đó đang chuyển, hãy dự kiến tình huống:
+In Redis Cluster, multi-key transactions/scripts require keys to be declared and belong to **the same slot**. When that exact slot is moving, anticipate:
 
-- ASK/MOVED làm thay đổi nơi gửi command.
-- Một số thao tác nhiều key tạm cần retry.
-- Connection/transaction state như `WATCH`/`MULTI` thuộc node/connection đang thao tác; không thể “mang nguyên một transaction đã queue” sang primary khác.
-- Lua script gọi nhiều key theo yêu cầu Cluster phải khai báo key hợp lệ qua `KEYS`, không tạo key động tùy tiện từ `ARGV`.
+- ASK/MOVED changing where commands go.
+- Temporary retries on certain multi-key operations.
+- Connection/transaction state like `WATCH`/`MULTI` belongs to the active node/connection; you cannot "lift an already-queued transaction" to another primary.
+- Multi-key Lua scripts must declare keys via `KEYS`, never dynamically build keys from `ARGV`.
 
-**Không tự tin rằng cùng hash tag có nghĩa mọi transaction sẽ không bao giờ lỗi khi reshard.** Cùng slot là điều kiện quan trọng nhưng migration tạm thời vẫn cần xử lý.
+**Never assume sharing a hash tag means transactions can never error during resharding.** Same-slot is essential, yet transient migration states still require handling.
 
-### 14.4. Không tạo transaction phân tán từ resharding
+### 14.4. Resharding Does Not Create Distributed Transactions
 
-Việc chuyển dữ liệu tới primary mới không biến Redis Cluster thành cơ sở dữ liệu có transaction xuyên nhiều slot. Nếu key X và Y thuộc slot khác nhau, `MULTI/EXEC` hoặc một Lua script thông thường không tự làm chúng cùng một transaction nguyên tử.
+Moving data to a new primary does not turn Redis Cluster into a cross-slot transactional database. If key X and key Y sit in different slots, `MULTI/EXEC` or an ordinary Lua script does not make them an atomic transaction.
 
-Cần mô hình dữ liệu/cross-shard workflow riêng nếu nghiệp vụ thật sự yêu cầu.
+Design separate data models or cross-shard workflows if business requirements truly demand them.
 
-## 15. Thêm node làm replica thay vì primary
+## 15. Adding a Node as a Replica Instead of a Primary
 
-Nếu mục tiêu là redundancy, không cần chuyển slot tới replica mới.
+When the goal is redundancy, no slot needs to move to the new replica.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli --cluster add-node 10.20.0.18:6379 10.20.0.11:6379 \
@@ -602,73 +602,73 @@ redis-cli --cluster add-node 10.20.0.18:6379 10.20.0.11:6379 \
   --cluster-master-id <EXISTING_PRIMARY_NODE_ID>
 ```
 
-`--cluster-slave` là tên tùy chọn lịch sử trong một số bản CLI, dù vai trò hiện được gọi là **replica**. Nếu không chỉ định `--cluster-master-id`, Cluster Manager có thể chọn primary phù hợp theo logic của nó; không dựa vào kết quả đó nếu topology yêu cầu replica phục vụ một shard cụ thể.
+`--cluster-slave` is a historical flag name in some CLI versions, though the role is now called **replica**. Omitting `--cluster-master-id` lets Cluster Manager pick a primary using its own heuristics; do not rely on that if topology demands a replica on a specific shard.
 
-Cũng có lệnh Redis cấp thấp:
+There is also the low-level Redis command:
 
 ```redis
 CLUSTER REPLICATE <PRIMARY_NODE_ID>
 ```
 
-Chỉ dùng sau khi kiểm tra node phải đủ điều kiện, và hiểu replication có thể cần full sync của dữ liệu primary tương ứng.
+Use only after verifying node eligibility, and understand replication may trigger a full sync of that primary's dataset.
 
-### 15.1. Mở rộng primary cần lập kế hoạch replica mới
+### 15.1. Scaling Primaries Requires Planning New Replicas
 
-Một primary mới có slot nhưng **chưa có replica** có thể là điểm lỗi đơn lẻ của những slot nó sở hữu. Nếu primary đó chết và không có replica đủ điều kiện promote, tập slot của nó có nguy cơ không khả dụng.
+A new primary holding slots with **zero replicas** is a single point of failure for those slots. If it dies with no eligible replica to promote, its slots risk unavailability.
 
-Vì vậy kế hoạch mở rộng production nên bao gồm:
+Production scaling plans should therefore include:
 
 1. Add primary.
-2. Cấp/chuyển slot.
-3. Thêm hoặc chuyển replica hợp lý cho primary mới (theo thứ tự phù hợp SLA).
-4. Chờ replication link/offset bắt kịp.
-5. Xác minh khả năng chịu lỗi topology và phân bố failure domain.
+2. Assign/transfer slots.
+3. Add or reassign an appropriate replica for the new primary (in SLA-appropriate order).
+4. Wait for replication link/offset to catch up.
+5. Verify topology fault tolerance and failure-domain placement.
 
-Thứ tự thực tế có thể ưu tiên thêm replica **trước khi** chuyển nhiều dữ liệu sang primary mới để hạn chế cửa sổ thiếu redundancy; cần điều phối theo tài nguyên và trạng thái dữ liệu.
+Real workflows may prefer attaching replicas **before** moving large amounts of data onto the new primary to shrink the zero-redundancy window; coordinate based on resources and data state.
 
-## 16. Tác động hiệu năng và tài nguyên của resharding
+## 16. Performance and Resource Impact of Resharding
 
-Resharding truyền dữ liệu qua network và tiêu thụ CPU/RAM trên cả source/destination. Một slot nhỏ theo **key count** vẫn có thể chứa một key Hash/Stream rất lớn.
+Resharding transfers data over the network and consumes CPU/RAM on both source and destination. Even a slot small in **key count** may hold a huge Hash or Stream.
 
-### 16.1. Tải thường gặp
+### 16.1. Common Load Sources
 
-| Nguồn tải | Tác động | Điều phải theo dõi |
+| Load source | Impact | What to monitor |
 | --- | --- | --- |
-| Serialize/restore key lớn | Độ trễ thao tác migration, CPU | p95/p99, SLOWLOG, big key size |
-| Network source → dest | Băng thông liên node tăng | Throughput, saturation, RTT |
-| RAM trên destination | Dataset + buffers mới | used_memory, maxmemory, eviction |
-| RAM source sau chuyển | Có thể giảm không tức thì theo RSS allocator | used_memory, used_memory_rss, fragmentation |
-| RDB/AOF của các node | Disk/IO, COW nếu đồng thời snapshot | AOF/RDB status, fork time |
-| Replication của source/dest | Thêm tải stream tới replica | Link/offset/lag |
-| Client ASK/MOVED retries | Thêm round trips | Retry count, request latency |
-| Hot slot | Workload bị chuyển sang primary mới | ops/s, CPU, hot key |
-| Batch quá lớn | Command/migration giữ tài nguyên lâu | Request timeouts, output buffers |
+| Serializing/restoring large keys | Migration command latency, CPU | p95/p99, SLOWLOG, big key sizes |
+| Source → dest network | Higher inter-node bandwidth | Throughput, saturation, RTT |
+| RAM on destination | New dataset + buffers | used_memory, maxmemory, evictions |
+| Source RAM after move | May not drop immediately per allocator RSS | used_memory, used_memory_rss, fragmentation |
+| Node RDB/AOF | Disk/IO, COW if snapshots run concurrently | AOF/RDB status, fork time |
+| Source/dest replication | Extra stream traffic to replicas | Link/offset/lag |
+| Client ASK/MOVED retries | Extra round trips | Retry counts, request latency |
+| Hot slot | Workload shifts onto new primary | ops/s, CPU, hot keys |
+| Oversized batches | Commands/migrations hold resources too long | Request timeouts, output buffers |
 
-**Không** kỳ vọng primary source giảm RSS ngay đúng bằng bytes của key đã chuyển; allocator và memory fragmentation có thể giữ vùng nhớ.
+**Do not** expect source primary RSS to drop immediately by exact moved key bytes; allocators and fragmentation may retain pages.
 
-### 16.2. Đo bytes, không chỉ số slot
+### 16.2. Measure Bytes, Not Just Slot Counts
 
-Một ước lượng lập kế hoạch cơ bản:
+A basic planning estimate:
 
 \[
-\text{data bytes dự kiến di chuyển}
+\text{estimated data bytes to move}
 \approx
-\sum_{\text{slot }s\ \text{được chọn}}
+\sum_{\text{selected slot }s}
 \sum_{\text{key }k\in s}
 \operatorname{size}(k)
 \]
 
-Tuy nhiên `MEMORY USAGE` là số đo bộ nhớ Redis cho một key, **không trùng hoàn toàn** với số byte trên network khi serialization/migration. Những dữ liệu này hữu ích để sắp xếp thứ tự lô, nhưng vẫn phải đo thực tế.
+Note that `MEMORY USAGE` measures Redis RAM for a key and **does not match exact network serialization bytes during migration**. These figures help sequence batches, though real measurements remain necessary.
 
-### 16.3. Cẩn trọng với key lớn và module data types
+### 16.3. Caution with Large Keys and Module Data Types
 
-Key rất lớn có thể giữ đường xử lý Redis bận trong quá trình chuyển. Với module types (RedisJSON, RediSearch/vector ở Redis Stack), cần kiểm tra module/phiên bản và hỗ trợ serialization/Cluster migration ở cả nguồn/đích.
+Very large keys can block Redis's command thread during transfer. For module types (RedisJSON, RediSearch/vector in Redis Stack), verify module/version compatibility and Cluster migration serialization support on both source and destination.
 
-**Không** giả định mọi loại module key đều migrate đúng chỉ vì String lab đã thành công. Thử nghiệm tương thích module và metadata/index trước khi tiến hành production.
+**Never** assume every module key migrates cleanly simply because lab Strings succeeded. Test module compatibility and metadata/indexes before production.
 
-## 17. Quan sát trước, trong và sau migration
+## 17. Monitoring Before, During, and After Migration
 
-### 17.1. Cluster topology và slot coverage
+### 17.1. Cluster Topology and Slot Coverage
 
 ```bash
 redis-cli -h 10.20.0.11 -p 6379 CLUSTER INFO
@@ -677,16 +677,16 @@ redis-cli -h 10.20.0.11 -p 6379 CLUSTER SHARDS
 redis-cli --cluster check 10.20.0.11:6379
 ```
 
-Các kiểm tra quan trọng:
+Key checks:
 
-- `cluster_state:ok` khi topology đủ điều kiện phục vụ.
-- `cluster_slots_assigned:16384` và `cluster_slots_ok` phù hợp.
-- Không có slot bất ngờ bị bỏ chủ hoặc có nhiều owner mâu thuẫn.
-- Không còn trạng thái migrating/importing treo sau khi migration hoàn tất.
-- Primary mới đã nhận đúng số slot dự kiến.
-- Replica assignment và link/offset ổn định.
+- `cluster_state:ok` when topology meets serving requirements.
+- `cluster_slots_assigned:16384` and healthy `cluster_slots_ok`.
+- No unexpectedly unowned slots or conflicting owners.
+- No leftover migrating/importing states once migration completes.
+- New primary received expected slot counts.
+- Replica assignments and links/offsets remain stable.
 
-### 17.2. Xem key theo slot
+### 17.2. Inspecting Keys in a Slot
 
 ```bash
 redis-cli -h 10.20.0.11 -p 6379 CLUSTER KEYSLOT 'cart:{u42}:items'
@@ -694,11 +694,11 @@ redis-cli -h 10.20.0.11 -p 6379 CLUSTER COUNTKEYSINSLOT 8391
 redis-cli -h 10.20.0.11 -p 6379 CLUSTER GETKEYSINSLOT 8391 10
 ```
 
-Hai lệnh sau có ý nghĩa **trên node đang giữ các key/slot tương ứng**; không xem output của một node bất kỳ là số key của slot toàn Cluster. Trong resharding, nguồn và đích có thể mỗi bên chứa một phần key tạm thời.
+The latter two commands are meaningful **on the node holding those keys/slot**; never treat an arbitrary node's output as Cluster-wide slot counts. During resharding, source and destination may temporarily each hold part of the keys.
 
-Không chạy `KEYS *` trên production để kiểm đếm toàn Cluster. Với nhu cầu inventory, dùng `SCAN` theo từng node hoặc công cụ đo phân bố slot có giới hạn; nhớ rằng SCAN từ một node không quét được tất cả primary.
+Never run `KEYS *` in production to inventory the Cluster. When inventory is needed, use per-node `SCAN` or bounded slot distribution tools; remember `SCAN` on one node does not scan all primaries.
 
-### 17.3. Hiệu năng Redis và Java
+### 17.3. Redis and Java Performance
 
 ```bash
 redis-cli -h 10.20.0.11 -p 6379 INFO memory
@@ -709,23 +709,23 @@ redis-cli -h 10.20.0.11 -p 6379 SLOWLOG GET 10
 redis-cli -h 10.20.0.11 -p 6379 LATENCY LATEST
 ```
 
-Đo **trên mọi primary/replica liên quan**, không chỉ seed node. Theo dõi thêm ở ứng dụng:
+Measure **across all relevant primaries/replicas**, not just the seed node. Also track on the application side:
 
-- p50/p95/p99 latency và lỗi HTTP.
-- `MOVED`/`ASK`/`TRYAGAIN`/`CROSSSLOT` count.
-- Timeout, connection errors, reconnect.
-- Bytes/s giữa nodes.
-- Replica lag, full/partial resync.
-- Used memory, eviction và CPU từng shard.
-- Kết quả giao dịch nghiệp vụ sau retry.
+- p50/p95/p99 latency and HTTP errors.
+- `MOVED`/`ASK`/`TRYAGAIN`/`CROSSSLOT` counts.
+- Timeouts, connection errors, reconnects.
+- Inter-node bytes/s.
+- Replica lag, full/partial resyncs.
+- Used memory, evictions, and CPU per shard.
+- Business transaction outcomes after retries.
 
-`SLOWLOG` không đo toàn bộ network time; p99 của Java phải được lấy tại client/endpoint thật.
+`SLOWLOG` does not measure total network time; Java p99 must be collected at the real client/endpoint.
 
-## 18. Java Lettuce: routing khi slot đổi owner
+## 18. Java Lettuce: Routing When Slots Change Owners
 
-Ứng dụng Java cần kết nối bằng **Redis Cluster client**, không dùng `RedisClient` standalone rồi hard-code một primary.
+Java applications must connect with a **Redis Cluster client**, never a standalone `RedisClient` pinned to a single primary.
 
-Ví dụ Java 17/Lettuce (seed URI phải có thể truy cập từ máy chạy Java):
+Java 17/Lettuce example (seed URI must be reachable from the Java host):
 
 ```java
 import io.lettuce.core.RedisURI;
@@ -763,9 +763,9 @@ public final class ClusterReshardReadDemo {
             redis.set(key, "version-1");
             System.out.println("Before/after reshard: " + redis.get(key));
 
-            // Reshard ở lab chạy từ terminal quản trị khác.
-            // Cùng client/connection Cluster-aware tiếp tục định tuyến key
-            // khi topology được cập nhật và các redirection hợp lệ.
+            // Reshard in the lab runs from a separate admin terminal.
+            // The same Cluster-aware client/connection keeps routing the key
+            // once topology refreshes and valid redirections complete.
         } finally {
             client.shutdown();
         }
@@ -773,45 +773,45 @@ public final class ClusterReshardReadDemo {
 }
 ```
 
-**Các điểm quan trọng:**
+**Key points:**
 
-1. `redis-cluster-seed.internal` là placeholder; **phải thay bằng endpoint thực** trong mạng Java có thể truy cập.
-2. Client cần biết địa chỉ các node được Cluster **announce**; chỉ seed reachable chưa đủ nếu `MOVED` tới địa chỉ private không truy cập được.
-3. Adaptive/periodic topology refresh giúp cập nhật slot map khi reshard hoặc failover, nhưng không loại bỏ mọi error/timeout.
-4. Một `redis.set` có thể thành công nhưng response bị mất; không tự retry mọi thao tác không idempotent sau network timeout.
-5. Với command nhiều key, vẫn phải tuân thủ slot; Cluster client không biến `MGET` khác slot thành **một thao tác nguyên tử xuyên node**.
-6. Reuse client/connection theo vòng đời ứng dụng, không tạo một cluster client mới cho mỗi request.
-7. Kiểm tra API builder và options theo **phiên bản Lettuce được dùng**, vì hỗ trợ auto-routing/retry và tên option có thể khác.
+1. `redis-cluster-seed.internal` is a placeholder; **replace with an actual endpoint** reachable from Java's network.
+2. Client must be able to reach node addresses **announced** by the Cluster; a reachable seed alone fails if `MOVED` points to an unreachable private IP.
+3. Adaptive/periodic topology refresh updates the slot map on resharding or failover, yet does not eliminate all errors/timeouts.
+4. A `redis.set` may succeed even if the reply is lost; never blindly retry non-idempotent operations after network timeouts.
+5. Multi-key commands must still obey slots; Cluster clients do not turn cross-slot `MGET` into **an atomic cross-node operation**.
+6. Reuse the client/connection across the application lifecycle instead of instantiating a new cluster client per request.
+7. Verify builder APIs and options against **your exact Lettuce version**, as auto-routing/retry support and option names can vary.
 
-### 18.1. Kiểm thử concurrency trong thời gian resharding
+### 18.1. Testing Concurrency During Resharding
 
-Một test tích hợp tốt:
+A solid integration test:
 
-- Có một tập key cố định phân bố qua nhiều slot.
-- Worker ghi/đọc với operation ID và version, ghi lại error code.
-- Admin chuyển slot theo batch nhỏ.
-- Worker xác minh tất cả key còn đọc được và version không bị tụt do retry sai.
-- Đo tail latency/timeout trong và sau khi chuyển.
-- Chạy thêm trường hợp một transaction/script cùng slot gặp migration.
-- Sau khi Cluster hội tụ, quét lại các key mẫu, phân biệt lỗi routing với mất dữ liệu.
+- Uses a fixed key set spread across many slots.
+- Workers read/write with operation IDs and versions, recording error codes.
+- Admin shifts slots in small batches.
+- Workers verify all keys stay readable and versions never regress from faulty retries.
+- Measures tail latency/timeouts during and after transfer.
+- Also exercises same-slot transactions/scripts encountering migration.
+- After Cluster convergence, scans sample keys to separate routing errors from lost data.
 
-Đừng chỉ đo QPS rồi kết luận correctness được giữ; với `INCR`/`LPUSH` cần đối soát tác động trùng khi timeout.
+Do not measure only QPS and assume correctness holds; for `INCR`/`LPUSH`, reconcile duplicate effects on timeouts.
 
-## 19. Docker lab: tạo Cluster 3 primary + 3 replica
+## 19. Docker Lab: Creating a 3-Primary + 3-Replica Cluster
 
-Lab dùng Docker bridge network và Redis `7.4`, **không publish client port ra host**. Tất cả command Cluster chạy bên trong container, để node thông báo IP có thể được các container cùng mạng truy cập.
+This lab uses a Docker bridge network and Redis `7.4`, **without publishing client ports to the host**. All Cluster commands run inside containers so nodes announce IPs reachable by sibling containers on the same network.
 
-**Cảnh báo:** ví dụ tắt protected mode và persistence để thuận tiện học trên **Docker network riêng, cô lập**. Không dùng cấu hình này cho Redis kết nối Internet hoặc chứa dữ liệu thật. Cần Docker CLI và khả năng kéo image.
+**Warning:** examples disable protected mode and persistence strictly for convenience on an **isolated private Docker network**. Never use this config on Internet-facing Redis or real data. Requires Docker CLI and image pull access.
 
-### 19.1. Khởi tạo mạng riêng
+### 19.1. Create the Isolated Network
 
 ```bash
 docker network create redis-reshard-lab
 ```
 
-### 19.2. Tạo sáu node Redis Cluster
+### 19.2. Start Six Redis Cluster Nodes
 
-Trong shell Bash:
+In a Bash shell:
 
 ```bash
 for n in 0 1 2 3 4 5; do
@@ -829,9 +829,9 @@ for n in 0 1 2 3 4 5; do
 done
 ```
 
-Vì mỗi container có IP riêng trên Docker network, chúng có thể cùng dùng port `6379` bên trong; cluster bus dùng port mặc định theo node (thường là `16379`).
+Because each container gets its own IP on the Docker network, all can use port `6379` internally; the cluster bus uses each node's default port (typically `16379`).
 
-### 19.3. Tạo Cluster 3 primary + 3 replica
+### 19.3. Create the 3-Primary + 3-Replica Cluster
 
 ```bash
 docker exec redis-c0 redis-cli --cluster create \
@@ -840,7 +840,7 @@ docker exec redis-c0 redis-cli --cluster create \
   --cluster-replicas 1 --cluster-yes
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker exec redis-c0 redis-cli CLUSTER INFO
@@ -848,11 +848,11 @@ docker exec redis-c0 redis-cli CLUSTER NODES
 docker exec redis-c0 redis-cli --cluster check redis-c0:6379
 ```
 
-Kỳ vọng: 16.384 slot được gán, có 3 primary sở hữu slot và 3 replica, các node kết nối được. Các node replica thực tế sẽ được công cụ phân bổ; **không suy ra tên `redis-c3` chắc chắn follow `redis-c0`** mà không kiểm tra `CLUSTER NODES`.
+Expected: 16,384 slots assigned, 3 slot-owning primaries and 3 replicas, all nodes connected. Exact replica assignments are chosen by the tool; **never assume `redis-c3` follows `redis-c0`** without checking `CLUSTER NODES`.
 
-Nếu cluster create fail do mạng/announce, không chạy lại mù với các node đã hình thành trạng thái. Kiểm tra Docker network, log, Redis role và file cluster metadata.
+If cluster create fails due to network/announce errors, never blindly re-run on nodes that already persisted partial state. Inspect Docker network, logs, Redis roles, and cluster metadata files.
 
-### 19.4. Ghi thử dữ liệu qua cluster-aware CLI
+### 19.4. Write Test Data via Cluster-Aware CLI
 
 ```bash
 docker exec redis-c0 redis-cli -c SET 'demo:cluster:user:{42}:name' Linh
@@ -863,9 +863,9 @@ docker exec redis-c0 redis-cli -c CLUSTER KEYSLOT 'demo:cluster:user:{42}:name'
 docker exec redis-c0 redis-cli -c CLUSTER KEYSLOT 'demo:cluster:user:{42}:profile'
 ```
 
-Hai key với tag `{42}` có slot giống nhau. `redis-cli -c` theo `MOVED`/`ASK` để tới node phù hợp.
+Both keys tagged `{42}` yield identical slots. `redis-cli -c` follows `MOVED`/`ASK` to reach the right node.
 
-Có thể tạo thêm vài trăm String key mẫu để nhiều slot có dữ liệu:
+Optionally populate a few hundred sample String keys so many slots hold data:
 
 ```bash
 for n in $(seq 1 300); do
@@ -874,11 +874,11 @@ for n in $(seq 1 300); do
 done
 ```
 
-Đây là script shell chạy ở máy người học, không phải thao tác mà bài học tự thực thi. Với 300 key phân bố ngẫu nhiên, không bảo đảm mọi slot được chọn di chuyển đều có key.
+This is a shell script for the learner's machine, not executed automatically by the lesson. With 300 pseudo-random keys, not every slot selected for migration is guaranteed to contain a key.
 
-## 20. Docker lab: thêm primary thứ bảy và chuyển slot
+## 20. Docker Lab: Adding a Seventh Node as Primary and Moving Slots
 
-### 20.1. Tạo node mới, chưa tham gia Cluster
+### 20.1. Create the New Node, Not Yet Joined to Cluster
 
 ```bash
 docker run -d \
@@ -894,14 +894,14 @@ docker run -d \
   --protected-mode no
 ```
 
-### 20.2. Add node với Cluster Manager
+### 20.2. Add Node with Cluster Manager
 
 ```bash
 docker exec redis-c0 redis-cli --cluster add-node \
   redis-c6:6379 redis-c0:6379
 ```
 
-Xác minh trên n0 và node mới:
+Verify on c0 and the new node:
 
 ```bash
 docker exec redis-c0 redis-cli CLUSTER NODES
@@ -910,18 +910,18 @@ docker exec redis-c6 redis-cli CLUSTER INFO
 docker exec redis-c0 redis-cli --cluster check redis-c0:6379
 ```
 
-Sau khi thêm, `redis-c6` có thể là primary với **0 slot**. `cluster_state:ok` chưa chứng minh node mới đã nhận dữ liệu.
+After adding, `redis-c6` joins as a primary with **0 slots**. `cluster_state:ok` does not mean the new node already holds data.
 
-### 20.3. Chuyển thử 1000 slot sang primary mới
+### 20.3. Move 1,000 Slots to the New Primary
 
-Lấy node ID **thực tế** trong Bash:
+Fetch the **actual** node ID in Bash:
 
 ```bash
 DEST_ID=$(docker exec redis-c6 redis-cli CLUSTER MYID)
 echo "$DEST_ID"
 ```
 
-Trên Cluster lab (sau khi đã kiểm tra metadata):
+On the lab Cluster (after verifying metadata):
 
 ```bash
 docker exec redis-c0 redis-cli --cluster reshard \
@@ -932,11 +932,11 @@ docker exec redis-c0 redis-cli --cluster reshard \
   --cluster-yes
 ```
 
-Lệnh chọn các source primary phù hợp và chuyển 1000 slot sang D. Đây là **lab có mục tiêu**; trong production không dùng `--cluster-yes` để bỏ qua review.
+The command draws from eligible source primaries and moves 1,000 slots to D. This is a **targeted lab**; in production never use `--cluster-yes` to bypass review.
 
-**Giải thích kết quả:** node mới có slot và có thể nhận một phần key. Redis vẫn có tổng **16.384 slot**, không tăng thành 17.384. Việc đổi owner **không đổi thuật toán tính slot của từng key**.
+**Result explanation:** the new node now owns slots and can receive part of the keys. Redis still has **16,384 slots** total, not 17,384. Changing owners **never alters how any key's slot is computed**.
 
-### 20.4. Kiểm tra dữ liệu và slot ownership sau reshard
+### 20.4. Verify Data and Slot Ownership After Resharding
 
 ```bash
 docker exec redis-c0 redis-cli --cluster check redis-c0:6379
@@ -949,211 +949,211 @@ docker exec redis-c0 redis-cli -c HGET 'demo:cluster:user:{42}:profile' tier
 docker exec redis-c0 redis-cli -c GET 'demo:cluster:user:100'
 ```
 
-Key mẫu có thể nằm trong slot đã chuyển hoặc chưa chuyển; nhưng sau reshard thành công, đường truy cập cluster-aware phải hoạt động và data không được “mất” chỉ vì đổi primary.
+Sample keys may sit in moved or unmoved slots; either way, after a clean reshard, cluster-aware reads work and no data is "lost" simply from switching primaries.
 
-### 20.5. Rebalance tùy chọn để chia slot đều hơn
+### 20.5. Optional Rebalance to Even Out Slots Further
 
-Nếu muốn thay vì 1000 slot mục tiêu thử chia gần đều cho 4 primary:
+To distribute slots nearly evenly across all 4 primaries instead of just 1,000 slots:
 
 ```bash
 docker exec redis-c0 redis-cli --cluster rebalance \
   redis-c0:6379 --cluster-use-empty-masters
 ```
 
-**Đây là thay đổi thứ hai**, không phải bước bắt buộc để chứng minh reshard. Hãy chạy chỉ khi lab còn sức chứa và sẵn sàng di chuyển thêm nhiều slot.
+**This is a second mutation**, not required to demonstrate resharding. Run only when the lab has headroom and you are ready to move many more slots.
 
-Kỳ vọng gần **4096 slot mỗi primary** nếu thuật toán/bản Redis CLI không có weights khác và Cluster đủ điều kiện. Cân số slot không bảo đảm RAM/QPS đều.
+Expect roughly **4,096 slots per primary** if the CLI algorithm has no custom weights and the Cluster meets criteria. Equal slot counts still do not guarantee equal RAM/QPS.
 
-### 20.6. Dọn môi trường lab
+### 20.6. Clean Up the Lab Environment
 
-Chỉ xóa **những container/network lab thuộc quyền sở hữu của bạn**:
+Delete only **lab containers/networks you created**:
 
 ```bash
 docker rm -f redis-c0 redis-c1 redis-c2 redis-c3 redis-c4 redis-c5 redis-c6
 docker network rm redis-reshard-lab
 ```
 
-Không chạy `FLUSHALL`/`CLUSTER RESET HARD` trên production hoặc một Cluster dùng chung.
+Never run `FLUSHALL`/`CLUSTER RESET HARD` on production or any shared Cluster.
 
-## 21. Migration bị gián đoạn: xử lý đúng thay vì “fix” mù
+## 21. Interrupted Migration: Proper Recovery Instead of Blind "Fixes"
 
-Ví dụ Cluster Manager dừng giữa lúc chuyển slot 8391, nguồn đang MIGRATING và đích đang IMPORTING. Client có thể báo ASK/TRYAGAIN tăng, và output `CLUSTER NODES` có trạng thái kiểu:
+Suppose Cluster Manager halts mid-transfer of slot 8391, leaving source MIGRATING and destination IMPORTING. Clients see elevated ASK/TRYAGAIN, and `CLUSTER NODES` prints markers like:
 
 ```text
-[8391->-<destination-node-id>]   trên source
-[8391-<-<source-node-id>]        trên destination
+[8391->-<destination-node-id>]   on source
+[8391-<-<source-node-id>]        on destination
 ```
 
-Các dấu này biểu thị migration chưa hoàn tất, không nên tùy tiện coi slot đã về owner đích.
+These markers indicate an incomplete migration; never casually assume the destination owns the slot.
 
-### 21.1. Nguyên tắc ứng cứu
+### 21.1. Recovery Principles
 
-1. **Dừng các thay đổi topology chồng lấn.** Không khởi động một đợt rebalance khác trong khi chưa hiểu đợt cũ.
-2. Ghi lại state của các primary, node IDs, owner hiện tại, epoch và slot đang IMPORTING/MIGRATING.
-3. Xác định source còn key nào trong slot, destination có key nào và trạng thái routing thực.
-4. Kiểm tra lỗi I/O, auth, network, disk/RAM, Redis logs và version/tooling.
-5. Chọn **hoàn tất migration** hoặc **khôi phục về owner trước đó** theo runbook có điều kiện, không đổi nhầm slot thành NODE khi key còn ở nguồn.
-6. Sau sửa, chạy Cluster Manager check, xác minh slot coverage và đọc các key mẫu qua Cluster-aware client.
-7. Kiểm tra application errors và replica replication catch-up.
+1. **Halt overlapping topology changes.** Never start another rebalance before understanding the stalled one.
+2. Capture primary states, node IDs, current owner, epochs, and slots in IMPORTING/MIGRATING.
+3. Determine which keys remain on source, which keys sit on destination, and actual routing state.
+4. Inspect I/O errors, auth, network, disk/RAM, Redis logs, and tool versions.
+5. Choose to **complete the migration** or **revert to the previous owner** per conditional runbook—never prematurely flip slot ownership to NODE while keys remain on source.
+6. Afterward, run Cluster Manager check, verify slot coverage, and read sample keys through a Cluster-aware client.
+7. Verify application error rates and replica catch-up.
 
-### 21.2. Vì sao `CLUSTER SETSLOT STABLE` không phải nút sửa mọi lỗi?
+### 21.2. Why `CLUSTER SETSLOT STABLE` Is Not a Magic Fix-All
 
-`STABLE` xóa trạng thái MIGRATING/IMPORTING của slot trên một node. Nó **không tự di chuyển key còn sót**, không kiểm tra hai bản dữ liệu có trùng/khác nhau và không thay thế quyết định slot owner.
+`STABLE` clears MIGRATING/IMPORTING flags for a slot on a node. It **does not move remaining keys**, check whether copies conflict across nodes, or resolve slot ownership decisions.
 
-Tương tự, `redis-cli --cluster fix` có thể **thay đổi cluster metadata**, không phải lệnh kiểm tra vô hại. Chỉ chạy khi biết loại lỗi cần sửa, đã chụp baseline, có backup và đã xem thông báo lệnh.
+Similarly, `redis-cli --cluster fix` can **mutate cluster metadata**—it is not a harmless read-only check. Run it only when you know the exact fault, took a baseline, hold backups, and reviewed tool prompts.
 
-### 21.3. Nếu chỉ muốn rollback phân phối slot
+### 21.3. Rolling Back a Slot Distribution
 
-Sau khi một reshard **đã hoàn tất**, rollback về vị trí cũ thường không phải undo tức thì. Thực tế có thể cần **reshard ngược**, đưa slot và key từ D về A/B/C theo kế hoạch mới.
+Once a reshard **has completed**, rolling back is not an instant undo. You normally must **reshard in reverse**, moving slots and keys from D back to A/B/C per a new plan.
 
-Đừng hiểu `CLUSTER FORGET` hoặc xóa container đích là cách rollback. Nếu D đang sở hữu slot mà bị xóa, dữ liệu/slot availability sẽ bị ảnh hưởng. Muốn bỏ một primary, thường phải **di chuyển hết slot ra khỏi nó trước** rồi mới remove node.
+Never treat `CLUSTER FORGET` or deleting the target container as a rollback. Removing D while it owns slots breaks data/slot availability. To remove a primary, you must **migrate all slots off it first** before removing the node.
 
-## 22. Tình huống nhiều primary: thêm node có giúp giảm tải không?
+## 22. Multi-Primary Scenario: Does Adding a Node Reduce Load?
 
-Giả sử Cluster có ba primary:
+Suppose a Cluster has three primaries:
 
-| Node | Slot | Used memory | QPS | Vấn đề |
+| Node | Slots | Used memory | QPS | Issue |
 | --- | ---: | ---: | ---: | --- |
-| A | 5461 | 26 GiB | 60.000 | Gần maxmemory, nhiều hot keys |
-| B | 5462 | 10 GiB | 20.000 | Còn nhiều headroom |
-| C | 5461 | 12 GiB | 15.000 | Khá ổn định |
+| A | 5461 | 26 GiB | 60,000 | Near maxmemory, many hot keys |
+| B | 5462 | 10 GiB | 20,000 | Plenty of headroom |
+| C | 5461 | 12 GiB | 15,000 | Fairly steady |
 
-Nếu thêm D rồi rebalance đều số slot:
+Adding D and rebalancing equal slot counts:
 
-- D có thể nhận nhiều slot từ A/B/C.
-- D có thể nhận nhiều **slot rỗng hoặc nhẹ**, chưa chắc giảm RAM của A đủ.
-- Nếu hot key của A vẫn ở A, QPS ở A có thể không giảm nhiều.
+- D may receive slots from A/B/C.
+- D may receive mostly **empty or light slots**, failing to lower A's RAM enough.
+- If A's hot key stays on A, A's QPS barely drops.
 
-### 22.1. Phương án tốt hơn là gì?
+### 22.1. What Is a Better Plan?
 
-1. **Đo hot key và size:** key nào khiến A nóng/RAM cao?
-2. Xác định những slot tương ứng, và chúng có chứa các key liên quan/cùng hash tag phải đi chung không.
-3. Nếu phù hợp, chuyển có chọn lọc một số slot lớn/nóng sang D.
-4. Theo dõi **memory, CPU, p99 và network** của cả A và D.
-5. Nếu một key đơn quá nóng, thay đổi data model/sharding ở tầng ứng dụng thay vì chỉ chuyển slot.
+1. **Measure hot keys and sizes:** which keys cause A's heat/RAM usage?
+2. Identify their slots and whether related same-hash-tag keys must move together.
+3. Selectively move large/hot independent slots to D if appropriate.
+4. Monitor **memory, CPU, p99, and network** on both A and D.
+5. If a single key is too hot, redesign the data model/sharding in the app rather than merely shifting slots.
 
-**Kết luận:** slot là đơn vị vận hành di chuyển, nhưng **đơn vị gây tải** có thể là một tập key hoặc một key rất lớn.
+**Conclusion:** slots are the operational unit of movement, whereas **the unit generating load** may be a key group or a single huge key.
 
-## 23. Bài tập tự kiểm tra có đáp án
+## 23. Self-Check Exercises with Answers
 
-**Câu 1.** Cluster có 16.384 slot và ba primary. Thêm một primary mới có làm số slot thành 21.845 không?
+**Q1.** A Cluster has 16,384 slots and three primaries. Does adding a fourth primary raise the slot count to 21,845?
 
-**Đáp án:** Không. Tổng số slot luôn **16.384**. Khi thêm primary, ta **phân phối lại quyền sở hữu** các slot hiện có; một node mới có thể bắt đầu từ 0 slot.
+**Answer:** No. Total slots are always **16,384**. Adding a primary **redistributes ownership** of existing slots; a new node starts with 0 slots.
 
-**Câu 2.** `CLUSTER MEET` và `redis-cli --cluster reshard` có cùng nhiệm vụ không?
+**Q2.** Do `CLUSTER MEET` and `redis-cli --cluster reshard` perform the same task?
 
-**Đáp án:** Không. `MEET` dùng để giới thiệu node vào membership, còn `reshard` chuyển slot và những key trong slot tới owner mới.
+**Answer:** No. `MEET` introduces nodes into cluster membership, while `reshard` transfers slots and their keys to a new owner.
 
-**Câu 3.** Vì sao một primary mới có 0 slot không tự giảm QPS của ba primary cũ?
+**Q3.** Why doesn't a new primary with 0 slots automatically reduce QPS on the three existing primaries?
 
-**Đáp án:** Các key hiện có vẫn được hash vào những slot đang do ba primary cũ sở hữu. Chưa chuyển owner thì request dữ liệu vẫn định tuyến như trước.
+**Answer:** Existing keys still hash to slots owned by the three original primaries. Until ownership moves, data requests route identically as before.
 
-**Câu 4.** Dưới Redis Cluster truyền thống, một slot đang MIGRATING tại A. Key không tồn tại tại A. Client có thể nhận phản hồi gì?
+**Q4.** Under traditional Redis Cluster, a slot is MIGRATING on A. A key is absent on A. What response can the client receive?
 
-**Đáp án:** Thường là `ASK` tới destination; client gửi `ASKING` rồi command đến D, không cập nhật slot map vĩnh viễn từ một ASK.
+**Answer:** Usually `ASK` pointing to destination; the client sends `ASKING` then the command to D, without permanently updating its slot map from ASK.
 
-**Câu 5.** `MOVED` khác `ASK` như thế nào?
+**Q5.** How does `MOVED` differ from `ASK`?
 
-**Đáp án:** `MOVED` là thông tin về owner mới theo topology để refresh slot routing; `ASK` là redirection tạm cho request trong migration.
+**Answer:** `MOVED` indicates permanent new topology ownership to refresh slot routing; `ASK` is a temporary per-request redirect during migration.
 
-**Câu 6.** Hai key cùng slot nhưng một key ở source và một ở destination trong cửa sổ migration. Một lệnh nhiều key có thể nhận gì?
+**Q6.** Two keys share a slot, yet one sits on source and the other on destination mid-migration. What can a multi-key command receive?
 
-**Đáp án:** Có thể nhận `TRYAGAIN` vì các key chưa cùng nằm ở trạng thái xử lý thuận tiện. Dùng retry có giới hạn/backoff và xác minh idempotency.
+**Answer:** It may receive `TRYAGAIN` because the keys are not yet in a co-located processing state. Use bounded retries/backoff and verify idempotency.
 
-**Câu 7.** Key có TTL 60 giây. Sau migration cần đợi 60 giây từ đầu để hết hạn không?
+**Q7.** A key has a 60-second TTL. After migration, must it wait a fresh 60 seconds from zero to expire?
 
-**Đáp án:** Không nên giả định TTL được reset khi chuyển slot. Key expiration tiếp tục có ý nghĩa; kiểm thử `PTTL` có sai khác theo thời gian, có thể key hết hạn trong lúc thao tác.
+**Answer:** Never assume TTL resets on slot transfer. Expiration continues counting down; verify `PTTL` accounts for elapsed time and note keys may expire mid-operation.
 
-**Câu 8.** Cân 4096 slot cho bốn primary có làm RAM và QPS mỗi primary bằng nhau không?
+**Q8.** Does giving four primaries 4,096 slots each equalize RAM and QPS across them?
 
-**Đáp án:** Không. Số lượng/kích thước key và độ nóng phân bố không đều giữa các slot.
+**Answer:** No. Key counts, sizes, and hotness vary unevenly across slots.
 
-**Câu 9.** `MIGRATE` gặp `IOERR`, có được kết luận key chắc chắn chỉ còn ở source không?
+**Q9.** If `MIGRATE` hits `IOERR`, can we conclude the key definitely remains only on source?
 
-**Đáp án:** Không. Theo ngữ nghĩa lệnh, khi lỗi I/O/timeout có thể có key cả ở nguồn và đích hoặc chỉ ở nguồn; cần kiểm tra và đối soát trước khi chạy lại.
+**Answer:** No. Per command semantics, on I/O/timeout errors the key may exist on both source and destination or only on source; inspect and reconcile before retrying.
 
-**Câu 10.** Thêm một replica cho primary hiện có thì cần reshard slot sang replica đó không?
+**Q10.** When adding a replica to an existing primary, do you need to reshard slots to that replica?
 
-**Đáp án:** Không. Replica nhận bản sao từ primary, không trở thành owner độc lập của slot khi còn ở role replica.
+**Answer:** No. Replicas copy data from their primary and do not independently own slots while acting as replicas.
 
-**Câu 11.** `redis-cli --cluster fix` có thể chạy tự động bất cứ khi nào app lỗi MOVED không?
+**Q11.** Should `redis-cli --cluster fix` run automatically whenever an app gets MOVED errors?
 
-**Đáp án:** Không. MOVED có thể là hành vi bình thường khi topology thay đổi; fix có thể sửa metadata, cần xác định nguyên nhân, chụp baseline và tuân thủ runbook.
+**Answer:** No. MOVED is normal during topology updates; fix mutates metadata, so diagnose root cause, take baselines, and follow runbooks.
 
-**Câu 12.** Sau khi reshard thành công, xóa ngay primary mới có slot có phải rollback không?
+**Q12.** After a successful reshard, is immediately deleting the new slot-owning primary a valid rollback?
 
-**Đáp án:** Không. Cần chuyển slot/key ra khỏi node trước khi loại bỏ, hoặc có phương án failover/khôi phục phù hợp. Xóa node còn slot có thể gây mất khả dụng.
+**Answer:** No. You must migrate slots/keys off the node before removing it, or run appropriate failover/recovery. Deleting a node still owning slots causes unavailability.
 
-**Câu 13.** Nếu Java không kết nối được tới các IP mà `CLUSTER SLOTS` trả về, chỉ cấu hình seed reachable đã đủ chưa?
+**Q13.** If Java cannot reach the IPs returned by `CLUSTER SLOTS`, is configuring a reachable seed sufficient?
 
-**Đáp án:** Chưa. Cluster-aware client cần kết nối được tới node được announce, vì request có thể được redirect tới primary khác sau migration.
+**Answer:** No. Cluster-aware clients must reach the announced node endpoints, because redirected requests go to other primaries after migration.
 
-**Câu 14.** Có thể dùng `MGET` trên hai key khác slot bằng retry tới cùng một node không?
+**Q14.** Can a cross-slot `MGET` succeed by retrying on the same node?
 
-**Đáp án:** Không. `CROSSSLOT` là ràng buộc theo hash slot, không phải lỗi mạng tạm thời. Thiết kế lại key/hash tag hoặc đọc tách lệnh, chấp nhận tính nhất quán khác.
+**Answer:** No. `CROSSSLOT` is a hash-slot constraint, not a transient network error. Redesign keys/hash tags or split reads while accounting for consistency differences.
 
-**Câu 15.** Redis 8.4 có cơ chế atomic slot migration mới. Có thể dùng lệnh đó trên lab Redis 7.4 không?
+**Q15.** Redis 8.4 introduced atomic slot migration. Can that command be used in a Redis 7.4 lab?
 
-**Đáp án:** Không. `CLUSTER MIGRATION` là chức năng phiên bản mới; lab 7.4 dùng quy trình `redis-cli --cluster reshard` truyền thống.
+**Answer:** No. `CLUSTER MIGRATION` is a newer version feature; 7.4 labs use the traditional `redis-cli --cluster reshard` workflow.
 
-## 24. Một lưu ý về Redis 8.4: atomic slot migration
+## 24. Note on Redis 8.4: Atomic Slot Migration
 
-Các phiên bản Redis Cluster truyền thống (bao gồm Redis 7.x) dùng quá trình chuyển key có trạng thái MIGRATING/IMPORTING mà bài đã phân tích. Redis Open Source **8.4** bổ sung lệnh **`CLUSTER MIGRATION`** nhằm hỗ trợ atomic slot migration theo cơ chế mới.
+Traditional Redis Cluster versions (including Redis 7.x) move keys via MIGRATING/IMPORTING states analyzed in this lesson. Redis Open Source **8.4** adds **`CLUSTER MIGRATION`** to support atomic slot migration under a newer mechanism.
 
-Ý tưởng triển khai mới có thể khác đáng kể về orchestration, khả năng giám sát task và thời điểm handoff slot, do đó:
+New implementation mechanics can differ markedly in orchestration, task monitoring, and slot handoff timing, so:
 
-- Không áp dụng máy móc các bước SETSLOT/MIGRATE thủ công cho một workflow sử dụng `CLUSTER MIGRATION` mới.
-- Phải kiểm tra feature availability theo Redis server/CLI/managed service thật.
-- Xem hướng dẫn version riêng cho việc cancel/status và trường hợp lỗi.
-- Không xem “atomic slot migration” đồng nghĩa transaction phân tán cho nhiều slot hoặc RPO bằng 0 khi failover.
+- Never mechanically apply manual SETSLOT/MIGRATE steps to workflows using the new `CLUSTER MIGRATION`.
+- Verify feature availability against your real Redis server/CLI/managed service.
+- Check version-specific docs for status/cancellation and failure cases.
+- Do not equate "atomic slot migration" with cross-slot distributed transactions or zero RPO across failovers.
 
-Bài tập Docker cố ý dùng Redis 7.4 để minh họa **lịch sử các cơ chế ASK/MOVED và chuyển key truyền thống**, là nền tảng quan trọng khi đọc log/metric của nhiều Redis Cluster hiện hữu.
+The Docker lab intentionally uses Redis 7.4 to illustrate **classic ASK/MOVED and key-transfer mechanics**, essential foundations for reading logs and metrics on many existing Redis Clusters.
 
-## 25. Checklist triển khai production
+## 25. Production Rollout Checklist
 
-Trước khi thêm primary hoặc chạy reshard trong hệ thống Java/Redis:
+Before adding a primary or resharding in a Java/Redis system:
 
-1. **Hiểu mục tiêu:** thiếu RAM, CPU, network hay chỉ thiếu replica? Đừng add primary nếu vấn đề là một hot key đơn.
-2. **Baseline:** ghi lại topology, owner, 16.384 slot coverage, replica lag và error rate.
-3. **Compatibility:** server/CLI/driver/module cùng khả năng hỗ trợ migration cần thiết.
-4. **Connectivity:** node mới thông suốt client port và cluster bus port, announce address đúng mạng Java.
-5. **Security:** ACL/TLS/credentials và quyền dùng Cluster Manager đã chuẩn bị.
-6. **Node hygiene:** node mới trống, không mang `nodes.conf`/data của cluster cũ.
-7. **Backup:** có bản khôi phục đã thử, không xem replica là backup duy nhất.
-8. **Capacity:** đích đủ RAM/CPU/disk/network cho dữ liệu và replica.
-9. **Reshard plan:** nguồn, đích, node IDs và số slot được duyệt rõ ràng.
-10. **Batching:** chia số slot/keys theo kích thước thật, tránh batch khổng lồ.
-11. **Client routing:** Cluster-aware, xử lý ASK/MOVED/TRYAGAIN, topology refresh.
-12. **Consistency:** multi-key/Lua/transaction cùng slot có retry và test concurrency.
-13. **Idempotency:** write không idempotent không được retry mù sau timeout.
+1. **Understand the goal:** lacking RAM, CPU, network, or just replicas? Do not add a primary if the issue is a single hot key.
+2. **Baseline:** record topology, owners, 16,384 slot coverage, replica lag, and error rates.
+3. **Compatibility:** server/CLI/driver/modules all support required migration flows.
+4. **Connectivity:** new node has clear client ports and cluster bus ports, with announce addresses routable from Java.
+5. **Security:** ACL/TLS/credentials and Cluster Manager access prepared.
+6. **Node hygiene:** new node is empty without leftover `nodes.conf`/data from another cluster.
+7. **Backup:** tested restore copies exist; never treat replicas as the sole backup.
+8. **Capacity:** target has sufficient RAM/CPU/disk/network for incoming data and replicas.
+9. **Reshard plan:** source, destination, node IDs, and slot counts reviewed and approved.
+10. **Batching:** size slot/key batches to real byte footprint; avoid giant batches.
+11. **Client routing:** Cluster-aware, handling ASK/MOVED/TRYAGAIN and topology refresh.
+12. **Consistency:** same-slot multi-key/Lua/transactions tested for concurrency and retries.
+13. **Idempotency:** non-idempotent writes never blindly retried after timeouts.
 14. **Monitoring:** p95/p99, Redis CPU/memory, output buffers, replica lag, network.
-15. **Replica:** primary mới có redundancy ở failure domain khác theo SLA.
-16. **Stop conditions:** biết khi nào dừng vì timeout/latency/memory/errors.
-17. **Interrupted migration:** có runbook cho slot state, key ở cả hai node, `IOERR`.
+15. **Replicas:** new primary gets redundancy in a separate failure domain per SLA.
+16. **Stop conditions:** clear thresholds to halt on timeouts/latency/memory/errors.
+17. **Interrupted migration:** runbook for stuck slot states, keys on both nodes, `IOERR`.
 18. **Post-change:** `--cluster check`, CLUSTER INFO/NODES/SHARDS, key sampling, replica health.
-19. **Rollback:** có kế hoạch reshard ngược và không xóa node còn sở hữu slot.
-20. **Documentation:** lưu node IDs, slot ranges, thời gian, metric trước/sau, version, người thực hiện.
-21. **Test:** mô phỏng tải concurrent với GET/SET, multi-key command, Lua và transaction.
-22. **Managed services:** kiểm tra dịch vụ có cho phép thao tác Cluster Manager trực tiếp không; một số nền tảng có API mở rộng riêng.
+19. **Rollback:** reverse-reshard plan and never deleting nodes still owning slots.
+20. **Documentation:** save node IDs, slot ranges, timestamps, before/after metrics, versions, operators.
+21. **Testing:** simulate concurrent load with GET/SET, multi-key commands, Lua, and transactions.
+22. **Managed services:** check whether your provider exposes Cluster Manager directly; many platforms require their own scaling APIs.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-- **Redis Cluster luôn có 16.384 hash slot.** Thêm primary mới không tạo thêm slot, mà tạo nơi có thể nhận quyền sở hữu một số slot hiện có.
-- **`add-node` không tự cân dữ liệu.** Primary mới có thể giữ 0 slot cho tới khi reshard hoặc rebalance.
-- **`reshard` chuyển slot có chọn lọc; `rebalance` hướng tới phân bố lại số slot.** Cả hai có thể phải chuyển key, tiêu tốn CPU/RAM/network.
-- **MIGRATING ở source và IMPORTING ở destination** cho phép live resharding với client redirection trong quá trình chuyển.
-- **`ASK` là chuyển hướng tạm cho một request; `MOVED` báo slot owner mới.** Client không được coi hai loại này giống nhau.
-- **`MIGRATE` chuyển giá trị key và metadata cần thiết**, nhưng lỗi I/O có thể khiến key còn ở source và/hoặc destination; phải đối soát.
-- **Cùng slot là điều kiện quan trọng cho multi-key**, nhưng lúc di chuyển có thể gặp `TRYAGAIN`; `CROSSSLOT` không được sửa bằng retry.
-- **Cân số slot không đồng nghĩa cân tải.** Hot key, big key, hash tag, memory và QPS quyết định kết quả thực.
-- **Redis Cluster client phải nhận diện topology thay đổi**, xử lý redirection và dùng endpoint announce truy cập được.
-- **Primary mới cần replica nếu muốn HA.** Một primary mới 0 replica có thể làm giảm khả năng chịu lỗi cho các slot chuyển tới.
-- **Resharding không thay backup, failover strategy hoặc idempotency.** Timeout sau write vẫn có thể tạo kết quả không xác định.
-- **Quy trình Redis 8.4 atomic slot migration khác cơ chế truyền thống**, nên phải đọc đúng tài liệu version đang vận hành.
+- **Redis Cluster always has 16,384 hash slots.** Adding a primary adds capacity to receive existing slots, never extra slots.
+- **`add-node` does not auto-balance data.** A new primary stays at 0 slots until resharding or rebalancing.
+- **`reshard` moves chosen slots; `rebalance` targets slot-count distribution.** Both transfer keys and spend CPU/RAM/network.
+- **MIGRATING on source and IMPORTING on destination** enable live resharding with client redirections during transfer.
+- **`ASK` is a one-request temporary redirect; `MOVED` signals a new slot owner.** Clients must never treat them identically.
+- **`MIGRATE` moves key values and metadata**, though I/O errors can leave keys on source and/or destination; verify and reconcile.
+- **Same slot is key for multi-key operations**, yet mid-transfer may raise `TRYAGAIN`; `CROSSSLOT` cannot be fixed by retries.
+- **Equal slot counts do not mean equal load.** Hot keys, big keys, hash tags, memory, and QPS determine real load.
+- **Redis Cluster clients must track topology changes**, handle redirects, and reach announced endpoints.
+- **New primaries need replicas for HA.** A 0-replica primary reduces fault tolerance for slots moved onto it.
+- **Resharding does not replace backups, failover strategy, or idempotency.** Write timeouts still yield uncertain outcomes.
+- **Redis 8.4 atomic slot migration differs from classic mechanisms**, so always consult docs for your exact running version.
 
-Thêm node thành công không đo bằng “thêm được một container”, mà bằng việc **slot và dữ liệu di chuyển đúng tới owner mới, ứng dụng tiếp tục định tuyến và xử lý đúng, hệ thống vẫn đủ replica, không vượt ngân sách tài nguyên, và mọi key cần thiết vẫn truy cập được sau khi topology hội tụ**.
+A successful node addition is measured not by "spinning up one more container," but by **slots and data moving cleanly to the new owner, apps continuing to route and process correctly, sufficient replicas remaining healthy, resource budgets holding, and every required key staying accessible after topology converges**.
 
-### Tài liệu Redis tham khảo
+### Redis References
 
 - [Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/)
 - [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
@@ -1162,4 +1162,3 @@ Thêm node thành công không đo bằng “thêm được một container”, 
 - [MIGRATE command](https://redis.io/docs/latest/commands/migrate/)
 - [Redis CLI](https://redis.io/docs/latest/develop/tools/cli/)
 - [CLUSTER MIGRATION, Redis 8.4](https://redis.io/docs/latest/commands/cluster-migration/)
-

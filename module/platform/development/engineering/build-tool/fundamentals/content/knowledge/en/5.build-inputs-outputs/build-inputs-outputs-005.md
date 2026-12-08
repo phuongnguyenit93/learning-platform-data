@@ -1,26 +1,26 @@
-# Quan hệ giữa đầu vào, đầu ra và việc quyết định chạy lại một bước
+# The Relationship Between Inputs, Outputs, and Deciding Whether to Re-Run a Step
 
-Một công cụ build không nhất thiết phải thực hiện lại mọi bước mỗi lần người phát triển yêu cầu build. Nếu mã nguồn, cấu hình và các dữ liệu liên quan vẫn giữ nguyên, kết quả của một bước có thể vẫn còn hợp lệ. Công cụ build có thể bỏ qua bước đó và tiếp tục dùng đầu ra đã tạo trước đây. Khi đầu vào thay đổi, đầu ra bị thiếu hoặc trạng thái trước đó không còn đáng tin cậy, bước tương ứng cần được chạy lại.
+A build tool does not necessarily have to re-execute every step every time a developer requests a build. If source code, configuration, and related data remain unchanged, the result of a step may still be valid. The build tool can skip that step and continue using previously generated outputs. When inputs change, outputs are missing, or the previous state is no longer trustworthy, the corresponding step must run again.
 
-Để hiểu cách quyết định này hoạt động, cần nhìn mỗi bước build như một phép biến đổi: nó đọc một tập đầu vào, thực hiện công việc và tạo ra một tập đầu ra. Mối quan hệ giữa hai tập này, cùng với quan hệ phụ thuộc giữa các bước, là cơ sở để công cụ build xác định phần công việc nào còn cần thực hiện.
+To understand how this decision works, view each build step as a transformation: it reads a set of inputs, performs work, and produces a set of outputs. The relationship between these two sets, along with dependencies among steps, forms the basis for the build tool to determine which work still needs to be executed.
 
-## 1. Một bước build là phép biến đổi từ đầu vào thành đầu ra
+## 1. A Build Step Is a Transformation from Inputs to Outputs
 
-Một bước build (task, goal hoặc action tùy công cụ) thực hiện một công việc cụ thể. Ví dụ:
+A build step (a task, goal, or action depending on the tool) performs a specific piece of work. Examples:
 
-- Biên dịch mã nguồn Java thành bytecode.
-- Sao chép và xử lý tài nguyên vào thư mục đầu ra.
-- Sinh mã Java từ tệp mô tả hoặc schema.
-- Đóng gói các lớp và tài nguyên thành tệp JAR.
-- Chạy kiểm thử và tạo báo cáo.
+- Compiling Java source code into bytecode.
+- Copying and processing resources into an output directory.
+- Generating Java code from a descriptor file or schema.
+- Packaging classes and resources into a JAR file.
+- Running tests and generating reports.
 
-Có thể mô tả một bước bằng mô hình:
+A step can be modeled as:
 
-    Đầu vào  --->  Bước xử lý  --->  Đầu ra
+    Inputs  --->  Processing step  --->  Outputs
 
-Với bước biên dịch Java:
+For a Java compilation step:
 
-    Product.java, Main.java, thư viện, tùy chọn compiler
+    Product.java, Main.java, libraries, compiler options
                        |
                        v
                   javac / compile
@@ -28,132 +28,132 @@ Với bước biên dịch Java:
                        v
              Product.class, Main.class
 
-Đầu vào là những thông tin có ảnh hưởng tới kết quả. Đầu ra là những tệp hoặc giá trị mà bước tạo ra. Nếu một đầu vào thay đổi theo cách có thể ảnh hưởng kết quả, đầu ra cũ có thể không còn đúng và bước cần chạy lại.
+Inputs are any information that affects the result. Outputs are the files or values that the step creates. If an input changes in a way that can affect the result, old outputs may no longer be correct and the step needs to re-run.
 
-Ví dụ, khi chỉ sửa README mà không có bước build nào đọc README, việc biên dịch Java không cần chạy lại. Nhưng khi sửa Product.java, bước biên dịch có sử dụng tệp đó phải được xem xét lại.
+For instance, when only a README is modified and no build step reads that README, Java compilation does not need to re-run. When `Product.java` is modified, however, the compilation step that uses that file must be re-evaluated.
 
-## 2. Đầu vào gồm những gì?
+## 2. What Do Inputs Include?
 
-Đầu vào không chỉ là tệp mã nguồn. Tất cả dữ liệu có thể làm thay đổi kết quả của bước đều có thể là đầu vào.
+Inputs are not limited to source files. All data that can alter a step's result can be an input.
 
-### Tệp nguồn và tài nguyên
+### Source Files and Resources
 
-Với bước biên dịch Java, đầu vào thường gồm:
+For a Java compilation step, inputs typically include:
 
-- Tệp Java trong thư mục nguồn.
-- Tệp tài nguyên được xử lý hoặc đóng gói.
-- Tệp sinh mã, schema, template hoặc dữ liệu dùng để tạo mã nguồn.
-- Tệp cấu hình mà bước đọc trong quá trình thực hiện.
+- Java files in source directories.
+- Resource files that are processed or packaged.
+- Code-generation files, schemas, templates, or data used to produce source code.
+- Configuration files read by the step during execution.
 
-Nếu một bước xử lý nhiều tệp trong một thư mục, tập đầu vào cần phản ánh cả việc thêm, xóa và đổi tên tệp. Chỉ theo dõi một tệp đại diện có thể khiến thay đổi ở các tệp còn lại không được phát hiện.
+If a step processes multiple files in a directory, the input set must reflect additions, deletions, and renames as well. Tracking only a single representative file can cause changes to other files to go undetected.
 
-### Cấu hình và tham số
+### Configuration and Parameters
 
-Một bước có thể đọc cấu hình như:
+A step may read configuration such as:
 
-- Phiên bản Java hoặc mức ngôn ngữ nguồn.
-- Tùy chọn compiler.
-- Encoding của mã nguồn.
-- Tên package gốc hoặc thư mục đích.
-- Cờ bật/tắt một tính năng.
-- Tham số truyền vào task.
+- Java version or source language level.
+- Compiler options.
+- Source code encoding.
+- Root package name or destination directory.
+- Feature toggle flags.
+- Parameters passed to the task.
 
-Giả sử mã nguồn không đổi nhưng mức ngôn ngữ chuyển từ Java 17 sang Java 21. Kết quả biên dịch có thể thay đổi vì compiler và quy tắc ngôn ngữ đã thay đổi. Vì vậy, cấu hình có ảnh hưởng đến kết quả cũng phải được xem là đầu vào.
+Suppose the source code does not change, but the language level changes from Java 17 to Java 21. Compilation results can change because the compiler and language rules changed. Thus, configuration that affects the output must also be treated as an input.
 
-### Công cụ và môi trường thực thi
+### Tools and Execution Environment
 
-Phiên bản JDK, compiler, plugin hoặc chương trình bên ngoài có thể ảnh hưởng kết quả. Tùy công cụ build, một phần thông tin này được theo dõi tự động; phần khác cần được khai báo hoặc cố định trong cấu hình dự án.
+The version of the JDK, compiler, plugin, or external program can affect the output. Depending on the build tool, some of this information is tracked automatically; other parts must be declared or pinned in project configuration.
 
-Các giá trị môi trường như biến môi trường, locale hoặc tham số hệ thống cũng có thể ảnh hưởng kết quả. Nếu bước đọc chúng nhưng công cụ build không biết rằng chúng là đầu vào, công cụ có thể kết luận nhầm rằng kết quả cũ vẫn dùng được.
+Environmental values such as environment variables, locale, or system properties can also affect the outcome. If a step reads them yet the build tool does not know they are inputs, the tool may mistakenly conclude that old outputs are still usable.
 
-### Đầu ra của bước khác
+### Outputs of Other Steps
 
-Đầu ra của một bước có thể trở thành đầu vào của bước tiếp theo. Ví dụ:
+The output of one step can become the input to the next step. For example:
 
-- Tệp .java là đầu vào của bước biên dịch.
-- Tệp .class là đầu vào của bước đóng gói JAR.
-- Tệp JAR là đầu vào của bước kiểm thử tích hợp hoặc bước phân phối.
+- `.java` files are inputs to the compilation step.
+- `.class` files are inputs to the JAR packaging step.
+- A JAR file is an input to integration testing or distribution steps.
 
-Khi đầu ra của bước trước thay đổi, các bước phía sau có sử dụng đầu ra đó cũng có thể cần chạy lại.
+When the output of an earlier step changes, downstream steps that consume that output may also need to re-run.
 
-## 3. Đầu ra là gì và vì sao phải khai báo?
+## 3. What Are Outputs and Why Must They Be Declared?
 
-Đầu ra là kết quả mà bước tạo ra và các bước khác có thể cần sử dụng. Đầu ra thường là tệp hoặc thư mục, chẳng hạn:
+Outputs are the results created by a step that other steps may need to use. Outputs are usually files or directories, such as:
 
-- Các tệp .class trong thư mục build/classes.
-- Mã nguồn Java được sinh trong build/generated.
-- Tệp JAR trong build/libs.
-- Tệp đã xử lý trong build/resources.
-- Báo cáo kiểm thử hoặc kết quả phân tích.
+- `.class` files in `build/classes`.
+- Generated Java source code in `build/generated`.
+- JAR files in `build/libs`.
+- Processed files in `build/resources`.
+- Test reports or analysis results.
 
-Khai báo đầu ra giúp công cụ build biết kết quả nào thuộc về bước, kiểm tra xem kết quả còn tồn tại hay đã bị thay đổi, và xác định dữ liệu nào có thể được tái sử dụng. Nếu bước tạo tệp nhưng không khai báo đầu ra, công cụ có thể không đủ thông tin để kiểm tra trạng thái hoặc lưu và khôi phục kết quả qua build cache.
+Declaring outputs tells the build tool which results belong to a step, lets it check whether those results still exist or have been modified, and determines which data can be reused. If a step creates files without declaring outputs, the tool may lack sufficient information to check state or save and restore results via a build cache.
 
-Đầu ra cần được đặt ở vị trí phù hợp, thường là thư mục build riêng. Không nên ghi tệp sinh ra đè lên mã nguồn gốc hoặc trộn đầu ra build với tệp do người phát triển duy trì. Việc tách hai loại tệp giúp dọn build, phát hiện tệp cũ và tái tạo kết quả dễ dàng hơn.
+Outputs should be placed in an appropriate location, usually a dedicated build directory. Never overwrite original source files with generated files or mix build outputs with developer-maintained files. Separating the two kinds of files makes cleaning the build, detecting stale files, and reproducing results much easier.
 
-## 4. Công cụ build quyết định chạy lại như thế nào?
+## 4. How Does a Build Tool Decide to Re-Run?
 
-Một công cụ build có thể dùng thuật toán và mức theo dõi khác nhau, nhưng nguyên tắc chung là so sánh trạng thái hiện tại với trạng thái đã ghi nhận từ lần chạy trước.
+Different build tools may use different algorithms and tracking granularity, but the general principle is comparing current state against the state recorded from the previous run.
 
-Một bước thường cần chạy lại khi có một trong các tình huống sau:
+A step usually needs to re-run in any of the following situations:
 
-1. **Chưa từng chạy hoặc không có trạng thái trước đó:** công cụ chưa có cơ sở để xác nhận đầu ra hiện tại hợp lệ.
-2. **Thiếu đầu ra:** tệp hoặc thư mục mà bước cần tạo đã bị xóa hoặc chưa được tạo.
-3. **Đầu vào thay đổi:** tệp nguồn, tài nguyên, cấu hình hoặc tham số có ảnh hưởng đến kết quả đã thay đổi.
-4. **Đầu ra bị thay đổi hoặc không còn khớp trạng thái đã ghi nhận:** một người hoặc công cụ khác đã sửa, thay thế hay làm hỏng kết quả.
-5. **Bước phụ thuộc tạo ra kết quả mới:** bước hiện tại cần dùng đầu ra mới của một bước trước đó.
-6. **Môi trường hoặc cách thực hiện thay đổi:** phiên bản công cụ, implementation của task hoặc một thuộc tính được theo dõi đã thay đổi.
+1. **Never run before or no prior state:** the tool has no basis to confirm existing outputs are valid.
+2. **Missing outputs:** files or directories the step is supposed to produce were deleted or never created.
+3. **Inputs changed:** source files, resources, configuration, or parameters affecting the outcome changed.
+4. **Outputs were modified or no longer match recorded state:** a user or another tool edited, replaced, or corrupted the results.
+5. **Dependent step produced new results:** the current step needs to consume updated output from an earlier step.
+6. **Environment or execution logic changed:** tool version, task implementation, or a tracked property changed.
 
-Nếu đầu vào và cấu hình liên quan không đổi, đầu ra vẫn tồn tại và trạng thái của nó khớp với trạng thái đã ghi nhận, công cụ có thể đánh dấu bước là up-to-date và bỏ qua việc thực thi.
+If relevant inputs and configuration have not changed, outputs still exist, and their state matches the recorded state, the tool can mark the step as up-to-date and skip execution.
 
-| Trạng thái | Hành động thường thấy |
+| State | Typical action |
 | --- | --- |
-| Chưa có kết quả trước đó | Chạy bước |
-| Đầu ra bị thiếu | Chạy lại bước để tạo đầu ra |
-| Đầu vào liên quan thay đổi | Chạy lại bước |
-| Đầu ra bị sửa hoặc mất tính hợp lệ | Chạy lại bước |
-| Đầu vào không đổi, đầu ra còn hợp lệ | Bỏ qua bước vì đã up-to-date |
-| Có kết quả tương ứng trong build cache | Có thể khôi phục đầu ra từ cache thay vì thực thi lại |
+| No prior result | Run the step |
+| Missing output | Re-run the step to produce output |
+| Relevant input changed | Re-run the step |
+| Output modified or invalidated | Re-run the step |
+| Inputs unchanged, output still valid | Skip the step as up-to-date |
+| Matching result exists in build cache | May restore output from cache instead of re-executing |
 
-Không phải mọi công cụ đều dùng cùng một thuật ngữ hoặc kiểm tra cùng một tập thuộc tính. Một số công cụ dựa nhiều vào thời gian sửa đổi tệp; một số công cụ lưu snapshot nội dung và thông tin task. Cần hiểu hành vi cụ thể của công cụ đang dùng khi chẩn đoán build.
+Not every tool uses the exact same terminology or checks the same set of attributes. Some tools rely heavily on file modification timestamps; others store content snapshots and task metadata. Understand the exact behavior of the tool you use when diagnosing a build.
 
-## 5. Quan hệ phụ thuộc giữa các bước
+## 5. Dependency Relationships Between Steps
 
-Các bước build thường tạo thành một đồ thị phụ thuộc. Một bước chỉ có thể chạy khi những bước cần thiết trước nó đã hoàn tất và đầu vào của nó đã sẵn sàng.
+Build steps typically form a dependency graph. A step can run only after prerequisite steps have finished and its inputs are ready.
 
-Ví dụ với ứng dụng Java:
+Example for a Java application:
 
-    Mã nguồn Java
+    Java source code
           |
           v
-       Biên dịch
+       Compile
           |
           v
-      Tệp .class
+      .class files
           |
           v
-      Đóng gói JAR
+      Package JAR
           |
           v
-        Tệp JAR
+        JAR file
           |
           v
-       Kiểm thử
+         Test
 
-Giả sử chỉ sửa một tệp Java. Bước biên dịch có liên quan cần chạy lại. Vì bytecode đầu ra có thể thay đổi, bước đóng gói JAR cũng cần cập nhật gói. Bước kiểm thử sử dụng JAR mới có thể phải chạy lại.
+Suppose only one Java file is edited. The corresponding compilation step needs to re-run. Because output bytecode may change, the JAR packaging step also needs to update the archive. The test step using the new JAR may also have to re-run.
 
-Ngược lại, nếu chỉ sửa một tài liệu không nằm trong đồ thị phụ thuộc, các bước biên dịch và đóng gói không cần chạy lại. Đây là lợi ích của việc mô tả đúng quan hệ đầu vào, đầu ra và phụ thuộc.
+Conversely, if only a document outside the dependency graph is modified, compilation and packaging steps do not need to re-run. This is the benefit of accurately modeling inputs, outputs, and dependencies.
 
-### Phụ thuộc về thứ tự và phụ thuộc về dữ liệu
+### Ordering Dependencies vs. Data Dependencies
 
-Hai bước có thể cần chạy theo thứ tự ngay cả khi bước sau không đọc tệp đầu ra của bước trước. Đây là phụ thuộc về thứ tự. Ví dụ, bước kiểm tra môi trường phải hoàn tất trước khi chạy một bước triển khai.
+Two steps may need to run in sequence even when the later step does not read an output file from the earlier step. This is an ordering dependency. For example, an environment check step must finish before running a deployment step.
 
-Phụ thuộc về dữ liệu xuất hiện khi bước sau thực sự đọc đầu ra do bước trước tạo ra. Đây là mối quan hệ quan trọng đối với việc phát hiện thay đổi: khi dữ liệu được tạo ra thay đổi, bước tiêu thụ dữ liệu đó có thể cần chạy lại.
+A data dependency arises when the later step actually reads outputs produced by the earlier step. This is the crucial relationship for change detection: when produced data changes, the step consuming that data may need to re-run.
 
-Khai báo một phụ thuộc thứ tự không nhất thiết thay thế việc khai báo đầu vào. Nếu bước sau đọc một tệp cụ thể, cần mô tả tệp đó như đầu vào để công cụ có thể kiểm tra trạng thái chính xác.
+Declaring an ordering dependency does not necessarily substitute for declaring an input. If the later step reads a specific file, model that file as an input so the tool can check state accurately.
 
-## 6. Ví dụ: biên dịch Java và đóng gói JAR
+## 6. Example: Compiling Java and Packaging a JAR
 
-Giả sử dự án có các tệp:
+Suppose a project has the following files:
 
     src/main/java/
       com/example/Main.java
@@ -161,27 +161,27 @@ Giả sử dự án có các tệp:
     src/main/resources/
       application.properties
 
-Quy trình build có thể gồm ba bước:
+The build pipeline may consist of three steps:
 
-| Bước | Đầu vào | Đầu ra |
+| Step | Inputs | Outputs |
 | --- | --- | --- |
-| Biên dịch | Tệp .java, classpath, tùy chọn compiler | Tệp .class |
-| Xử lý tài nguyên | Tệp trong src/main/resources, quy tắc xử lý | Tài nguyên trong thư mục đầu ra |
-| Đóng gói | Tệp .class và tài nguyên đã xử lý | Tệp JAR |
+| Compile | `.java` files, classpath, compiler options | `.class` files |
+| Process resources | Files in `src/main/resources`, processing rules | Resources in output directory |
+| Package | `.class` files and processed resources | JAR file |
 
-Nếu chỉ sửa application.properties, bước xử lý tài nguyên cần chạy lại và JAR cần được cập nhật. Việc biên dịch Java có thể được bỏ qua nếu không có đầu vào biên dịch nào thay đổi.
+If only `application.properties` is edited, resource processing needs to re-run and the JAR needs to be updated. Java compilation can be skipped if no compilation inputs changed.
 
-Nếu sửa Product.java, bước biên dịch cần chạy lại. Khi bytecode thay đổi, bước đóng gói cần tạo lại JAR. Nếu kiểm thử sử dụng JAR đó, kiểm thử cũng có thể phải chạy lại.
+If `Product.java` is edited, compilation needs to re-run. Once bytecode changes, packaging must rebuild the JAR. If tests use that JAR, tests may also have to re-run.
 
-Nếu xóa JAR trong build/libs nhưng không sửa mã nguồn, bước biên dịch vẫn có thể up-to-date vì các tệp .class của nó còn hợp lệ. Bước đóng gói phải chạy lại vì đầu ra JAR bị thiếu.
+If the JAR in `build/libs` is deleted without editing source code, compilation can remain up-to-date because its `.class` files are still valid. Packaging must re-run because the JAR output is missing.
 
-Ví dụ này cho thấy công cụ không cần chạy lại toàn bộ quy trình chỉ vì một đầu ra bị thiếu. Nó có thể thực hiện lại đúng bước chịu trách nhiệm tạo đầu ra đó và những bước phía sau thực sự phụ thuộc vào kết quả mới.
+This example shows that the tool does not need to re-run the entire pipeline merely because one output is missing. It can re-execute just the step responsible for creating that output and any downstream steps that actually depend on the new result.
 
-## 7. Khai báo đầu vào và đầu ra trong Gradle
+## 7. Declaring Inputs and Outputs in Gradle
 
-Gradle dùng mô hình task và có thể kiểm tra trạng thái đầu vào, đầu ra để quyết định task có cần thực thi hay không. Khi viết custom task, cần khai báo những dữ liệu mà task đọc và những kết quả mà task tạo ra.
+Gradle uses a task model and can inspect input and output state to decide whether a task needs to execute. When writing a custom task, declare the data the task reads and the results it produces.
 
-Ví dụ sau tạo một tệp chứa phiên bản đọc từ version.txt:
+The following example creates a file containing a version read from `version.txt`:
 
     tasks.register('generateVersion') {
         inputs.file('version.txt')
@@ -194,16 +194,16 @@ Ví dụ sau tạo một tệp chứa phiên bản đọc từ version.txt:
         }
     }
 
-Trong ví dụ:
+In this example:
 
-- **inputs.file('version.txt')** khai báo tệp mà task đọc.
-- **outputs.file(...)** khai báo tệp mà task tạo.
-- Tệp đầu ra nằm trong thư mục build để có thể tạo lại.
-- Phần **doLast** thực hiện công việc ghi nội dung.
+- **inputs.file('version.txt')** declares the file the task reads.
+- **outputs.file(...)** declares the file the task produces.
+- The output file sits in the build directory so it can be regenerated.
+- The **doLast** block performs the work of writing content.
 
-Khi task đã chạy thành công, nếu version.txt không đổi và tệp đầu ra vẫn tồn tại với trạng thái được Gradle ghi nhận, lần chạy sau task có thể được đánh dấu **UP-TO-DATE**. Nếu version.txt thay đổi hoặc tệp đầu ra bị xóa, task cần thực thi lại.
+Once the task succeeds, if `version.txt` has not changed and the output file still exists in the state recorded by Gradle, subsequent runs can mark the task **UP-TO-DATE**. If `version.txt` changes or the output file is deleted, the task must execute again.
 
-Nếu task còn đọc một thuộc tính cấu hình, chẳng hạn chế độ phát hành, cần khai báo thuộc tính đó như một đầu vào:
+If the task also reads a configuration property, such as release mode, declare that property as an input:
 
     tasks.register('generateReleaseInfo') {
         inputs.file('version.txt')
@@ -218,131 +218,131 @@ Nếu task còn đọc một thuộc tính cấu hình, chẳng hạn chế đ�
         }
     }
 
-Khi giá trị releaseMode thay đổi, kết quả có thể thay đổi nên task cần được xem là không còn up-to-date. Ví dụ minh họa này tập trung vào cách khai báo; trong dự án thực tế nên dùng cùng một provider đã chuẩn hóa cho cả khai báo đầu vào và phần thực thi để tránh đọc các giá trị không nhất quán.
+When `releaseMode` changes, the result can change, so the task must no longer be considered up-to-date. This illustrative example focuses on declaration syntax; in a real project, use the exact same normalized provider for both the input declaration and the execution logic to avoid reading inconsistent values.
 
-Với task có kiểu chuyên biệt như biên dịch Java, Gradle plugin thường đã khai báo đầu vào và đầu ra phù hợp. Người phát triển nên tận dụng task có sẵn thay vì tự tạo task biên dịch mới nếu không có nhu cầu đặc biệt.
+For specialized task types such as Java compilation, Gradle plugins already declare appropriate inputs and outputs. Developers should leverage built-in tasks rather than writing custom compilation tasks unless there is a special need.
 
-## 8. Vì sao khai báo thiếu đầu vào gây lỗi?
+## 8. Why Do Missing Input Declarations Cause Bugs?
 
-Giả sử một task đọc cả version.txt và biến môi trường RELEASE_CHANNEL, nhưng chỉ khai báo version.txt là đầu vào.
+Suppose a task reads both `version.txt` and the `RELEASE_CHANNEL` environment variable, yet declares only `version.txt` as an input.
 
-Lần đầu task chạy với RELEASE_CHANNEL là beta và tạo ra tệp đầu ra chứa beta. Sau đó biến môi trường đổi thành production, trong khi version.txt không đổi. Nếu Gradle không biết RELEASE_CHANNEL ảnh hưởng kết quả, task có thể bị đánh dấu up-to-date và không chạy lại. Tệp đầu ra vẫn chứa beta dù cấu hình hiện tại là production.
+On the first run, `RELEASE_CHANNEL` is `beta`, and the task produces an output file containing `beta`. Next, the environment variable changes to `production` while `version.txt` remains unchanged. Because Gradle does not know `RELEASE_CHANNEL` affects the result, the task may be marked up-to-date and skipped. The output file still contains `beta` even though the current configuration is `production`.
 
-Đây là một lỗi mô tả phụ thuộc: công việc thực tế đọc nhiều dữ liệu hơn tập đầu vào mà công cụ build biết.
+This is a dependency modeling error: the actual work reads more data than the set of inputs known to the build tool.
 
-Những trường hợp thường bị bỏ sót:
+Commonly overlooked items include:
 
-- Biến môi trường hoặc system property.
-- Tệp cấu hình đọc gián tiếp.
-- Tệp schema hoặc template được dùng để sinh mã.
-- Phiên bản chương trình ngoài được gọi từ task.
-- Tham số truyền vào script.
-- Danh sách tệp được quét động.
+- Environment variables or system properties.
+- Indirectly read configuration files.
+- Schemas or templates used for code generation.
+- The version of an external program invoked by the task.
+- Arguments passed to scripts.
+- Dynamically scanned file lists.
 
-Khi đầu vào không được khai báo đầy đủ, công cụ có thể bỏ qua một bước đáng lẽ cần chạy lại. Ngược lại, khai báo đầu vào quá rộng hoặc không ổn định có thể khiến task chạy lại thường xuyên dù kết quả không thay đổi.
+When inputs are under-declared, the tool may skip a step that ought to have re-run. Conversely, declaring overly broad or unstable inputs can cause a task to re-run frequently even when the outcome has not changed.
 
-## 9. Vì sao khai báo thiếu đầu ra gây khó khăn?
+## 9. Why Do Missing Output Declarations Cause Trouble?
 
-Nếu task tạo một tệp nhưng không khai báo tệp đó là đầu ra, công cụ build có thể không biết tệp thuộc về task nào. Điều này gây ra một số vấn đề:
+If a task produces a file without declaring it as an output, the build tool may not know which task owns that file. This causes several problems:
 
-- Không thể kiểm tra đáng tin cậy việc đầu ra bị xóa hoặc bị thay đổi.
-- Khó xác định bước nào phải chạy lại để tái tạo tệp.
-- Khó tái sử dụng đầu ra qua build cache.
-- Các bước phía sau có thể không được nối với bước tạo dữ liệu một cách rõ ràng.
+- Inability to reliably detect when the output was deleted or altered.
+- Difficulty determining which step must re-run to regenerate the file.
+- Inability to reuse outputs via the build cache.
+- Downstream steps may not be clearly wired to the data-producing step.
 
-Hãy khai báo toàn bộ đầu ra mà task sở hữu, kể cả khi task tạo nhiều tệp. Nếu task tạo một thư mục chứa mã nguồn sinh ra, khai báo đúng thư mục đó hoặc tập tệp phù hợp. Không khai báo một thư mục quá rộng bao gồm cả tệp do người phát triển chỉnh sửa thủ công, vì công cụ có thể coi chúng là đầu ra có thể xóa hoặc thay thế.
+Declare all outputs owned by a task, even when it creates multiple files. If a task creates a directory containing generated source code, declare that directory or the appropriate file set. Do not declare an overly broad directory that includes manually edited files, as the tool may treat them as outputs eligible for deletion or replacement.
 
-## 10. Up-to-date và build cache khác nhau thế nào?
+## 10. How Do Up-to-Date Checks and the Build Cache Differ?
 
-Hai cơ chế này đều giúp tránh thực hiện công việc không cần thiết, nhưng chúng không giống nhau.
+Both mechanisms help avoid redundant work, yet they are not the same.
 
-### Up-to-date check
+### Up-to-Date Check
 
-Up-to-date check xác định một task trong workspace hiện tại có cần chạy lại hay không. Nếu trạng thái đầu vào và đầu ra khớp với lần chạy trước, task được bỏ qua. Trong Gradle, đầu ra thường hiển thị trạng thái **UP-TO-DATE**.
+An up-to-date check determines whether a task in the current workspace needs to re-run. If input and output states match the previous run, the task is skipped. In Gradle, the outcome is typically displayed as **UP-TO-DATE**.
 
-Ví dụ: bạn vừa build dự án thành công, không sửa tệp nào và chạy build lần nữa. Những task có đầu vào và đầu ra không đổi có thể được bỏ qua.
+For example: you just built the project successfully, changed no files, and run the build again. Tasks whose inputs and outputs are unchanged can be skipped.
 
-### Build cache
+### Build Cache
 
-Build cache cho phép tái sử dụng đầu ra của một task từ một lần build trước đó hoặc từ một máy khác, nếu task được cấu hình để cache và khóa đầu vào phù hợp. Nếu task cần thực hiện nhưng có kết quả tương ứng trong cache, Gradle có thể khôi phục đầu ra mà không thực thi lại phần công việc của task. Trạng thái thường hiển thị **FROM-CACHE**.
+The build cache allows reusing a task's outputs from an earlier build or another machine, provided the task is configured for caching and the input key matches. If a task needs to execute yet a matching entry exists in the cache, Gradle can restore the outputs without re-running the task's work. The outcome is typically displayed as **FROM-CACHE**.
 
-Ví dụ: một thành viên mới clone dự án và build lần đầu. Workspace của họ chưa có đầu ra cục bộ, nhưng build cache có thể chứa kết quả biên dịch tương ứng. Nếu task cacheable và các đầu vào khớp, đầu ra có thể được lấy từ cache.
+For example: a new team member clones the project and builds for the first time. Their workspace has no local outputs yet, but the build cache may hold corresponding compilation results. If the task is cacheable and inputs match, outputs can be fetched from cache.
 
-| Cơ chế | Nguồn đầu ra | Khi nào hữu ích |
+| Mechanism | Source of output | When it helps |
 | --- | --- | --- |
-| Up-to-date | Đầu ra đã có trong workspace hiện tại | Build lặp lại khi không có thay đổi liên quan |
-| Build cache | Đầu ra được lưu trong cache cục bộ hoặc từ xa | Workspace khác hoặc lần build khác có cùng đầu vào |
+| Up-to-date | Outputs already present in the current workspace | Repeated builds with no relevant changes |
+| Build cache | Outputs stored in a local or remote cache | Different workspaces or builds sharing the same inputs |
 
-Một task được đánh dấu up-to-date vì kết quả hiện tại trong workspace còn hợp lệ. Một task được lấy from-cache vì đầu ra phù hợp được khôi phục từ cache. Cả hai đều có thể tránh thực thi task, nhưng lý do và nguồn dữ liệu khác nhau.
+A task is marked up-to-date because existing results in the current workspace are still valid. A task is loaded from-cache because matching outputs were restored from cache. Both avoid executing the task, yet their reasons and data sources differ.
 
-## 11. Khác biệt giữa kiểm tra theo thời gian và kiểm tra nội dung
+## 11. Timestamp Checks vs. Content Checks
 
-Một số công cụ build đơn giản, chẳng hạn quy trình kiểu Make truyền thống, thường dùng thời gian sửa đổi của tệp để xác định đầu vào mới hơn đầu ra hay không. Cách này nhanh và dễ hiểu, nhưng phụ thuộc vào timestamp và cách cập nhật tệp.
+Some simpler build tools, such as traditional Make-style workflows, often use file modification times to decide whether inputs are newer than outputs. This approach is fast and straightforward, yet depends on timestamps and how files are updated.
 
-Các hệ thống build hiện đại có thể lưu snapshot đầu vào và đầu ra, bao gồm thông tin về nội dung, đường dẫn, loại tệp hoặc thuộc tính khác. Gradle sử dụng snapshot và lịch sử task để thực hiện up-to-date check. Việc kiểm tra cụ thể còn phụ thuộc loại task và phiên bản công cụ.
+Modern build systems can store snapshots of inputs and outputs, including content hashes, paths, file types, or other attributes. Gradle uses snapshots and task history to perform up-to-date checks. Exact checking behavior also depends on task type and tool version.
 
-Không nên giả định mọi công cụ đều phát hiện thay đổi theo cùng một cách. Khi build không chạy lại như mong đợi, hãy xem tài liệu và log của công cụ để biết nó đang theo dõi những thuộc tính nào.
+Do not assume every tool detects changes in the same way. When a build fails to re-run as expected, consult the tool's documentation and logs to see which attributes it tracks.
 
-## 12. Tác động của bước clean
+## 12. Impact of the `clean` Step
 
-Lệnh clean thường xóa các đầu ra build đã tạo trong workspace. Ví dụ, với Gradle:
+The `clean` command typically deletes generated build outputs in the workspace. For example, in Gradle:
 
     ./gradlew clean
     ./gradlew build
 
-Trên Windows có thể dùng:
+On Windows, you can use:
 
     gradlew.bat clean
     gradlew.bat build
 
-Sau khi clean, các đầu ra cục bộ bị xóa. Những task chịu trách nhiệm tạo các đầu ra đó phải chạy lại khi build tiếp theo. Tuy nhiên, nếu build cache được bật và task có thể cache, một số đầu ra vẫn có thể được khôi phục từ cache.
+After `clean`, local outputs are deleted. Tasks responsible for generating those outputs must run again on the next build. However, if the build cache is enabled and tasks are cacheable, some outputs may still be restored from the cache.
 
-Clean hữu ích khi muốn loại bỏ trạng thái build cục bộ cũ hoặc kiểm tra khả năng tạo lại sản phẩm từ đầu. Nhưng không cần chạy clean trước mọi lần build: làm vậy sẽ loại bỏ cơ hội tận dụng đầu ra hợp lệ đang có trong workspace.
+`clean` is useful when you want to clear stale local build state or verify that products can be built from scratch. However, you do not need to run `clean` before every build: doing so discards the ability to reuse valid outputs already sitting in the workspace.
 
-## 13. Cách chẩn đoán khi một bước chạy lại hoặc bị bỏ qua ngoài dự kiến
+## 13. Diagnosing Unexpected Re-Runs or Skips
 
-Khi một task chạy lại dù bạn nghĩ đầu vào không đổi, hãy kiểm tra theo trình tự:
+When a task re-runs even though you believe inputs did not change, inspect in order:
 
-1. Xác định chính xác task nào chạy lại.
-2. Xem task đã khai báo những tệp, thuộc tính và tham số nào làm đầu vào.
-3. Kiểm tra có tệp đầu vào nào được thêm, xóa, đổi tên hoặc thay đổi nội dung không.
-4. Kiểm tra đầu ra có bị xóa, sửa thủ công hoặc tạo ở sai vị trí không.
-5. Kiểm tra phiên bản JDK, plugin, compiler hoặc cấu hình build có thay đổi không.
-6. Xem log chi tiết để tìm lý do task không còn up-to-date.
+1. Identify the exact task that re-ran.
+2. Check which files, properties, and parameters the task declares as inputs.
+3. Check whether any input files were added, deleted, renamed, or modified in content.
+4. Check whether outputs were deleted, manually edited, or written to the wrong path.
+5. Check whether the JDK version, plugins, compiler, or build configuration changed.
+6. Read detailed logs to find out why the task was no longer up-to-date.
 
-Với Gradle, có thể yêu cầu log chi tiết hơn:
+With Gradle, you can request more detailed logging:
 
     ./gradlew compileJava --info
 
-Trên Windows:
+On Windows:
 
     gradlew.bat compileJava --info
 
-Nếu cần buộc task chạy lại để so sánh kết quả, Gradle hỗ trợ:
+If you need to force a task to re-run to compare outputs, Gradle supports:
 
     ./gradlew compileJava --rerun-tasks
 
-Tùy chọn này buộc task được yêu cầu chạy lại, hữu ích cho việc chẩn đoán. Nó không sửa được khai báo đầu vào hoặc đầu ra bị thiếu. Sau khi thử, cần quay lại sửa nguyên nhân trong cấu hình task nếu có.
+This flag forces the requested tasks to re-execute, which is helpful for diagnosis. It does not fix missing input or output declarations. After testing, go back and fix the root cause in task configuration if needed.
 
-Khi một task bị bỏ qua dù kết quả cũ không còn đúng, hãy tìm đầu vào mà task thực sự đọc nhưng chưa khai báo. Kiểm tra cả tham số, biến môi trường, tệp cấu hình và chương trình bên ngoài. Sau khi bổ sung khai báo, thay đổi ở đầu vào đó mới có thể được công cụ theo dõi đúng.
+When a task is skipped even though old results are no longer right, search for inputs that the task actually reads without declaring. Inspect parameters, environment variables, configuration files, and external programs. Once missing declarations are added, changes to those inputs can be tracked properly by the tool.
 
-## 14. Nguyên tắc để build có thể dự đoán
+## 14. Principles for Predictable Builds
 
-Một task dễ được quản lý chính xác khi tuân thủ các nguyên tắc sau:
+A task is easy to manage accurately when it follows these principles:
 
-- **Khai báo đủ đầu vào:** mọi dữ liệu ảnh hưởng kết quả đều phải được công cụ nhận biết.
-- **Khai báo đủ đầu ra:** công cụ biết task tạo ra tệp hoặc thư mục nào.
-- **Giữ đầu ra trong thư mục build:** tệp sinh ra không trộn với mã nguồn được chỉnh sửa thủ công.
-- **Tạo kết quả ổn định:** cùng đầu vào và cùng cấu hình nên tạo ra kết quả tương đương.
-- **Tránh phụ thuộc ngầm:** không dựa vào tệp hoặc biến môi trường không được khai báo.
-- **Mô tả phụ thuộc rõ ràng:** bước tiêu thụ dữ liệu cần phụ thuộc vào bước tạo dữ liệu đó.
-- **Không dùng đầu ra làm nơi lưu dữ liệu thủ công:** công cụ có thể xóa hoặc tạo lại đầu ra khi cần.
+- **Declare all inputs:** every piece of data affecting the output must be visible to the tool.
+- **Declare all outputs:** the tool must know which files or directories the task produces.
+- **Keep outputs in the build directory:** generated files must not mix with manually edited source code.
+- **Produce deterministic results:** identical inputs and configuration should yield equivalent outputs.
+- **Avoid hidden dependencies:** do not rely on undeclared files or environment variables.
+- **Express dependencies explicitly:** steps consuming data must depend on the step creating that data.
+- **Do not use outputs for manual data storage:** the tool may delete or regenerate outputs whenever needed.
 
-Tính ổn định đặc biệt quan trọng đối với build cache. Nếu một task tạo kết quả khác nhau dù các đầu vào được khai báo giống nhau, việc tái sử dụng đầu ra có thể tạo ra kết quả sai. Ví dụ, task tự đọc thời gian hiện tại hoặc dữ liệu mạng nhưng không khai báo các giá trị đó là đầu vào không thể được coi là phép biến đổi ổn định chỉ dựa trên các tệp đã khai báo.
+Determinism is especially critical for the build cache. If a task produces different results given identical declared inputs, reusing outputs can yield wrong results. For example, a task that reads current time or network data without declaring those values as inputs cannot be treated as a stable transformation based solely on declared files.
 
-## 15. Ví dụ tổng hợp về quyết định chạy lại
+## 15. Comprehensive Example of Re-Run Decisions
 
-Giả sử quy trình có ba task:
+Suppose a pipeline has three tasks:
 
     processResources:
         input: src/main/resources/**
@@ -356,16 +356,16 @@ Giả sử quy trình có ba task:
         input: build/resources/**, build/classes/**
         output: build/libs/app.jar
 
-Kết quả có thể diễn ra như sau:
+Outcomes can unfold as follows:
 
-| Thay đổi | processResources | compileJava | jar |
+| Change | `processResources` | `compileJava` | `jar` |
 | --- | --- | --- | --- |
-| Không có thay đổi | Có thể bỏ qua | Có thể bỏ qua | Có thể bỏ qua |
-| Sửa một tệp resource | Chạy lại | Có thể bỏ qua | Chạy lại |
-| Sửa một tệp Java | Có thể bỏ qua | Chạy lại | Chạy lại |
-| Xóa app.jar | Có thể bỏ qua | Có thể bỏ qua | Chạy lại |
-| Thay đổi compiler options | Có thể bỏ qua | Chạy lại | Chạy lại nếu bytecode mới làm thay đổi đầu vào đóng gói |
+| No changes | Can be skipped | Can be skipped | Can be skipped |
+| Edit a resource file | Re-runs | Can be skipped | Re-runs |
+| Edit a Java file | Can be skipped | Re-runs | Re-runs |
+| Delete `app.jar` | Can be skipped | Can be skipped | Re-runs |
+| Change compiler options | Can be skipped | Re-runs | Re-runs if new bytecode changes packaging inputs |
 
-Bảng giả định các task khai báo đúng đầu vào và đầu ra, không có phụ thuộc bổ sung và đầu ra khác vẫn hợp lệ. Hành vi thực tế có thể thay đổi theo cách plugin và công cụ build cấu hình task.
+This table assumes tasks properly declare inputs and outputs, have no extra dependencies, and other outputs remain valid. Actual behavior may vary depending on how plugins and build tools configure tasks.
 
-Điều cần ghi nhớ là công cụ build quyết định chạy lại dựa trên quan hệ đã khai báo giữa đầu vào, đầu ra và các bước phụ thuộc. Khai báo càng đầy đủ và chính xác, công cụ càng có thể bỏ qua phần việc không cần thiết mà vẫn giữ kết quả build đúng. Khai báo thiếu có thể khiến kết quả cũ được dùng sai; khai báo quá rộng có thể làm mất lợi ích của build tăng dần.
+The key principle to remember is that a build tool decides whether to re-run based on the declared relationships among inputs, outputs, and dependent steps. The more complete and accurate the declarations, the more unnecessary work the tool can skip while keeping build outputs accurate. Under-declaring can cause stale outputs to be reused erroneously; over-declaring can forfeit the benefits of incremental builds.

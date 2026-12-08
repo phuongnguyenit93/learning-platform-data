@@ -1,161 +1,161 @@
-# Session rotation — thay session ID đúng thời điểm để bảo vệ phiên
+# Session rotation — replacing session IDs at the right time to protect sessions
 
-> **Chương:** Session trên browser  
-> **Mục tiêu:** Hiểu session rotation là gì, vì sao cần chống session fixation, khi nào nên xoay session ID, cách vô hiệu hóa ID cũ an toàn, xử lý request đồng thời và đồng bộ session trong hệ thống nhiều máy chủ. Bài học tập trung vào session cookie do browser gửi và session state được server quản lý.
+> **Chapter:** Browser Sessions  
+> **Objective:** Understand what session rotation is, why it is needed to prevent session fixation, when to rotate session IDs, how to safely invalidate old IDs, how to handle concurrent requests, and how to synchronize sessions in multi-server systems. This lesson focuses on browser-sent session cookies and server-managed session state.
 
-## 1. Session rotation là gì?
+## 1. What is session rotation?
 
-Khi người dùng đăng nhập, browser thường gửi một cookie chứa session ID. Server dùng ID này để tìm trạng thái phiên, ví dụ người dùng hiện tại, thời điểm xác thực và quyền được cấp.
+When a user logs in, the browser typically sends a cookie containing a session ID. The server uses this ID to look up session state, such as the current user, authentication time, and granted permissions.
 
-**Session rotation** là quá trình thay session ID hiện tại bằng một ID mới, đồng thời chuyển tiếp có chọn lọc trạng thái phiên hợp lệ và vô hiệu hóa ID cũ. Cookie trong browser được cập nhật bằng header Set-Cookie để những request sau sử dụng ID mới.
+**Session rotation** is the process of replacing the current session ID with a new ID while selectively carrying forward valid session state and invalidating the old ID. The cookie in the browser is updated via a `Set-Cookie` header so subsequent requests use the new ID.
 
-Ví dụ:
+Example:
 
 ```text
-Trước đăng nhập:
+Before login:
   Cookie: session_id=anonymous-id
   Server: anonymous session
 
-Sau đăng nhập thành công:
+After successful login:
   Cookie: session_id=new-random-id
   Server: new authenticated session
   old anonymous-id: revoked
 ```
 
-ID mới phải được tạo bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG). Không lấy ID cũ rồi nối thêm username, timestamp hoặc chuỗi cố định. Rotation tạo ra một **credential phiên mới**, không chỉ thay tên cookie.
+The new ID must be generated using a cryptographically secure pseudorandom number generator (CSPRNG). Do not take the old ID and append a username, timestamp, or fixed string. Rotation creates a **new session credential**, rather than merely renaming a cookie.
 
-Phân biệt ba thao tác:
+Distinguish three operations:
 
-| Thao tác | Điều gì thay đổi? | Mục đích |
+| Operation | What changes? | Purpose |
 | --- | --- | --- |
-| **Session rotation** | Session ID thay đổi; ID cũ bị thu hồi | Chống fixation, giới hạn tác động của credential cũ |
-| **Session renewal/extension** | Thời hạn hoặc thời điểm hết hạn được cập nhật | Duy trì phiên theo chính sách idle/absolute timeout |
-| **Cookie refresh** | Browser nhận lại cookie hoặc thuộc tính cookie được cập nhật | Đồng bộ cookie expiry/scope; không nhất thiết thay session ID |
+| **Session rotation** | The session ID changes; the old ID is revoked | Prevents fixation and limits the impact of old credentials |
+| **Session renewal/extension** | Lifetime or expiration timestamp is updated | Keeps the session alive per idle/absolute timeout policy |
+| **Cookie refresh** | Browser receives an updated cookie or cookie attributes | Synchronizes cookie expiry/scope; does not necessarily change the session ID |
 
-Gia hạn cookie mà vẫn giữ nguyên session ID **không phải** rotation.
+Extending a cookie while keeping the same session ID is **not** rotation.
 
-## 2. Vì sao phải xoay session ID sau khi đăng nhập?
+## 2. Why must the session ID be rotated after login?
 
-Một session ID là bearer credential: ai có được ID hợp lệ và gửi request trong điều kiện phù hợp có thể bị server nhận diện là phiên đó. Nếu kẻ tấn công biết ID trước khi nạn nhân đăng nhập, việc giữ nguyên ID sau xác thực có thể cho phép kẻ tấn công dùng chính ID đó để truy cập phiên đã đăng nhập.
+A session ID is a bearer credential: anyone who obtains a valid ID and sends a request under matching conditions can be recognized by the server as that session. If an attacker knows the ID before the victim logs in, keeping the same ID after authentication can let the attacker use that ID to access the logged-in session.
 
-Đây là **session fixation**:
+This is **session fixation**:
 
 ```mermaid
 sequenceDiagram
-    participant A as Kẻ tấn công
-    participant V as Nạn nhân / Browser
+    participant A as Attacker
+    participant V as Victim / Browser
     participant S as Server
-    A->>S: Tạo hoặc biết session ID X
-    A-->>V: Khiến browser sử dụng ID X
-    V->>S: Đăng nhập với Cookie: X
-    S-->>V: Đăng nhập thành công nhưng giữ nguyên X
-    A->>S: Request với Cookie: X
-    S-->>A: Có thể được nhận diện là phiên đã xác thực
+    A->>S: Obtain or know session ID X
+    A-->>V: Cause browser to use ID X
+    V->>S: Log in with Cookie: X
+    S-->>V: Login succeeds but keeps X
+    A->>S: Request with Cookie: X
+    S-->>A: May be recognized as the authenticated session
 ```
 
-Rotation đúng cách phá liên kết đó:
+Proper rotation breaks that link:
 
 ```mermaid
 sequenceDiagram
-    participant V as Nạn nhân / Browser
+    participant V as Victim / Browser
     participant S as Server
     participant DB as Session store
-    V->>S: Đăng nhập với Cookie: X
-    S->>DB: Xác thực thông tin đăng nhập
-    S->>DB: Tạo session mới Y
-    S->>DB: Thu hồi X
-    DB-->>S: Rotation hoàn tất
+    V->>S: Log in with Cookie: X
+    S->>DB: Verify credentials
+    S->>DB: Create new session Y
+    S->>DB: Revoke X
+    DB-->>S: Rotation complete
     S-->>V: Set-Cookie: session_id=Y
-    V->>S: Request tiếp theo với Cookie: Y
-    S->>DB: Kiểm tra Y
-    DB-->>S: Session Y hợp lệ
+    V->>S: Next request with Cookie: Y
+    S->>DB: Validate Y
+    DB-->>S: Session Y valid
 ```
 
-Điểm quan trọng là **ID cũ không được tiếp tục đại diện cho phiên đã xác thực**. Chỉ phát Set-Cookie với ID mới nhưng vẫn chấp nhận ID cũ là chưa hoàn tất rotation.
+The critical point is that **the old ID must no longer represent the authenticated session**. Issuing `Set-Cookie` with a new ID while still accepting the old ID is incomplete rotation.
 
-## 3. Khi nào cần rotation?
+## 3. When is rotation needed?
 
-Nên xoay session ID tại những thời điểm ranh giới tin cậy hoặc mức đặc quyền thay đổi:
+Rotate the session ID at trust-boundary or privilege-level transitions:
 
-| Sự kiện | Có nên rotation? | Lý do |
+| Event | Should rotate? | Reason |
 | --- | --- | --- |
-| Đăng nhập thành công | **Có** | Chuyển từ anonymous sang authenticated; ngăn fixation |
-| Hoàn tất MFA hoặc step-up authentication | Thường nên | Phiên vừa đạt mức xác thực cao hơn |
-| Nâng quyền từ user lên admin | **Có** | Credential cũ không nên tự động mang quyền mới |
-| Đổi tài khoản hoặc chuyển sang impersonation | **Có** | Tách danh tính và phạm vi quyền |
-| Khôi phục tài khoản/đổi mật khẩu sau sự cố | **Có**, đồng thời xem xét thu hồi các phiên khác | Credential cũ có thể đã bị lộ |
-| Phát hiện rủi ro hoặc thiết bị bị xâm phạm | Theo chính sách ứng phó | Thay credential và thu hồi phiên nghi ngờ |
-| Gia hạn idle timeout thông thường | Không nhất thiết | Gia hạn thời hạn không làm thay đổi mức tin cậy |
-| Mỗi request đọc dữ liệu | Không | Gây race, tải hệ thống và khó đồng bộ nhiều tab |
+| Successful login | **Yes** | Transitions from anonymous to authenticated; prevents fixation |
+| Completing MFA or step-up authentication | Usually yes | The session has just reached a higher assurance level |
+| Privilege escalation from user to admin | **Yes** | An older credential should not automatically inherit new privileges |
+| Switching accounts or entering impersonation | **Yes** | Separates identities and permission scopes |
+| Account recovery / post-incident password change | **Yes**, and consider revoking other sessions | Old credentials may have been exposed |
+| Risk detection or compromised device | Per incident response policy | Replaces credentials and revokes suspect sessions |
+| Normal idle timeout extension | Not necessarily | Extending lifetime does not change trust level |
+| Every data-read request | No | Causes races, system load, and multi-tab synchronization issues |
 
-Không xoay ID trên mọi request. Rotation nên gắn với **sự kiện bảo mật cụ thể**, không phải một bộ đếm request. Xoay liên tục có thể khiến các tab hoặc request song song ghi đè cookie của nhau, tạo lỗi ngẫu nhiên và khó khôi phục.
+Do not rotate the ID on every request. Rotation should be tied to **specific security events**, not a request counter. Rotating continuously can cause parallel tabs or requests to overwrite each other's cookies, producing random, hard-to-recover errors.
 
-## 4. Chuyển trạng thái phiên an toàn
+## 4. Safely migrating session state
 
-Khi rotation, server thường cần giữ một phần dữ liệu phiên hợp lệ, chẳng hạn:
+During rotation, the server often needs to preserve some valid session data, such as:
 
-- Ngôn ngữ và tùy chọn giao diện.
-- Mã giỏ hàng hoặc trạng thái quy trình không nhạy cảm đã được xác minh.
-- Thông tin luồng điều hướng sau đăng nhập, nếu đã được kiểm tra.
+- Language and UI preferences.
+- Verified non-sensitive cart ID or workflow state.
+- Post-login navigation target, if validated against an allowlist.
 
-Không sao chép mù toàn bộ trạng thái từ anonymous session sang authenticated session. Dữ liệu do client kiểm soát hoặc được lưu trước xác thực có thể chứa:
+Do not blindly copy the entire anonymous session state into the authenticated session. Client-controlled or pre-authentication data could contain:
 
-- Quyền hoặc role do người dùng tự đặt.
-- Redirect URL chưa được allowlist.
-- CSRF token cũ.
-- Thông tin định danh hoặc trạng thái xác thực không còn hợp lệ.
-- Dữ liệu chưa được kiểm tra có thể gây lỗi logic nghiệp vụ.
+- Self-assigned permissions or roles.
+- Unallowlisted redirect URLs.
+- Old CSRF tokens.
+- Stale identity or authentication state.
+- Unvalidated data capable of triggering business-logic flaws.
 
-Một cách tiếp cận an toàn:
+A safe approach:
 
-1. Xác thực người dùng và các điều kiện MFA/step-up nếu có.
-2. Tạo session mới với ID ngẫu nhiên mới.
-3. Xây dựng trạng thái mới từ dữ liệu server đã xác minh; chỉ chuyển tiếp trường được allowlist.
-4. Tạo CSRF token mới hoặc liên kết token với session mới.
-5. Thu hồi ID cũ trong cùng giao dịch logic.
-6. Chỉ sau khi rotation thành công mới gửi cookie mới cho browser.
+1. Authenticate the user and any MFA/step-up conditions.
+2. Create a new session with a fresh random ID.
+3. Build the new state from server-verified data; carry over only allowlisted fields.
+4. Generate a new CSRF token or bind the token to the new session.
+5. Revoke the old ID within the same logical transaction.
+6. Only after rotation succeeds, send the new cookie to the browser.
 
-Nếu bước tạo session mới thất bại, không được để ID cũ bất ngờ có thêm quyền. Nếu bước thu hồi ID cũ thất bại, cần xử lý như một lỗi rotation và không xác nhận đăng nhập hoàn tất bằng một trạng thái không nhất quán.
+If creating the new session fails, the old ID must never unexpectedly gain extra privileges. If revoking the old ID fails, treat it as a rotation error and do not confirm login completion in an inconsistent state.
 
-## 5. Thứ tự thao tác và tính nguyên tử
+## 5. Operation ordering and atomicity
 
-Với server-side session store, thao tác rotation nên được thiết kế sao cho server không có trạng thái trung gian mà cả ID cũ và mới cùng được chấp nhận với quyền không rõ ràng.
+For server-side session stores, rotation should be designed so the server has no intermediate window where both old and new IDs are accepted with ambiguous privileges.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 BEGIN TRANSACTION
-  kiểm tra session cũ và trạng thái xác thực
-  tạo ID mới bằng CSPRNG
-  ghi session mới với trạng thái đã xác minh
-  đánh dấu ID cũ là revoked
+  verify old session and authentication state
+  generate new ID using CSPRNG
+  write new session with verified state
+  mark old ID as revoked
 COMMIT
 
-Sau commit:
-  gửi Set-Cookie chứa ID mới
+After commit:
+  send Set-Cookie containing new ID
 ```
 
-Nếu session store hỗ trợ transaction, dùng transaction hoặc thao tác atomic tương đương để tạo phiên mới và thu hồi phiên cũ. Nếu dùng cache phân tán, cần cơ chế nhất quán phù hợp để mọi instance nhận ra ID cũ đã bị thu hồi.
+If the session store supports transactions, use a transaction or equivalent atomic operation to create the new session and revoke the old one. If using a distributed cache, ensure proper consistency so every instance recognizes that the old ID has been revoked.
 
-**Không thu hồi ID cũ trước khi có cách bảo đảm tạo được ID mới**, nếu điều đó có thể khóa người dùng khỏi phiên mà không có đường phục hồi. Ngược lại, cũng không nên duy trì song song hai ID có quyền tương đương trong một khoảng dài chỉ để tránh lỗi đồng bộ.
+**Do not revoke the old ID before you can ensure the new ID can be created**, if doing so could lock the user out with no recovery path. Conversely, do not keep both IDs active with equivalent privileges for a long period merely to avoid synchronization errors.
 
-Thiết kế thực tế phụ thuộc session store và framework. Hãy sử dụng API regenerate/rotate được framework hỗ trợ nếu có, sau đó xác minh hành vi thu hồi và cookie trong môi trường thử nghiệm.
+Actual design depends on the session store and framework. Use the framework's built-in regenerate/rotate API when available, then verify revocation and cookie behavior in a test environment.
 
-## 6. Mẫu triển khai rotation ở server
+## 6. Server-side rotation implementation pattern
 
-Đoạn dưới là **pseudocode Node-style**, minh họa hợp đồng cần có giữa session service và cookie response. Tên hàm của từng framework có thể khác:
+The snippet below is **Node-style pseudocode** illustrating the contract between the session service and the cookie response. Function names vary by framework:
 
 ```js
 async function completeLogin(req, res, user) {
-  // 1. Xác thực user đã hoàn tất trước khi gọi hàm này.
-  // 2. Chỉ chuyển tiếp dữ liệu không nhạy cảm đã được allowlist.
+  // 1. User authentication must already be completed before calling this.
+  // 2. Carry over only allowlisted, non-sensitive data.
   const safeState = {
     locale: validateLocale(req.session?.locale),
     cartId: await verifyCartOwnership(req.session?.cartId),
   };
 
-  // rotate() phải tạo ID mới và revoke ID cũ theo thao tác
-  // atomic hoặc cơ chế nhất quán tương đương.
+  // rotate() must create a new ID and revoke the old ID via an
+  // atomic operation or equivalent consistency mechanism.
   const newSession = await sessionStore.rotate({
     oldSessionId: req.session?.id,
     userId: user.id,
@@ -163,7 +163,7 @@ async function completeLogin(req, res, user) {
     state: safeState,
   });
 
-  // Chỉ phát cookie sau khi rotation đã thành công.
+  // Issue the cookie only after rotation has succeeded.
   res.setHeader("Set-Cookie", serializeCookie(
     "__Host-session",
     newSession.id,
@@ -180,215 +180,215 @@ async function completeLogin(req, res, user) {
 }
 ```
 
-Đây không phải implementation hoàn chỉnh có thể sao chép nguyên xi: `sessionStore.rotate`, `serializeCookie` và các hàm xác minh là API giả định. Trong ứng dụng thực:
+This is not a complete copy-paste implementation: `sessionStore.rotate`, `serializeCookie`, and validation helpers are illustrative APIs. In real applications:
 
-- Xác thực thông tin đăng nhập trước khi nâng phiên.
-- Chỉ lấy dữ liệu chuyển tiếp từ nguồn đã kiểm soát.
-- Không cho client chỉ định session ID mới.
-- Gắn CSRF state với session mới và vô hiệu token cũ.
-- Xử lý lỗi transaction, timeout và retry rõ ràng.
-- Đảm bảo cookie mới có scope và flags phù hợp với ứng dụng.
+- Authenticate credentials before elevating the session.
+- Source carried-over data only from controlled origins.
+- Never let the client specify the new session ID.
+- Bind CSRF state to the new session and invalidate old tokens.
+- Handle transaction errors, timeouts, and retries explicitly.
+- Ensure the new cookie has scope and flags suited to the application.
 
-Nếu dùng Express với middleware session, hãy kiểm tra tài liệu phiên bản middleware về phương thức regenerate session. Không tự gán một ID mới vào object session nếu framework yêu cầu quy trình lưu, destroy hoặc regenerate riêng.
+If using Express with session middleware, check your middleware version's documentation for session regeneration methods. Do not manually assign a new ID onto the session object if the framework requires its own save, destroy, or regenerate lifecycle.
 
-## 7. Cookie mới phải giữ thuộc tính bảo mật
+## 7. New cookies must keep security attributes
 
-Sau rotation, server cần gửi lại cookie session ID với các thuộc tính cần thiết. Ví dụ cookie host-only:
+After rotation, the server must resend the session ID cookie with required attributes. Host-only cookie example:
 
 ```http
 Set-Cookie: __Host-session=NEW_RANDOM_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-| Thuộc tính | Tại sao vẫn cần sau rotation? |
+| Attribute | Why is it still needed after rotation? |
 | --- | --- |
-| **Secure** | Session ID chỉ được gửi qua kết nối HTTPS theo quy tắc cookie |
-| **HttpOnly** | JavaScript không đọc trực tiếp được giá trị session cookie |
-| **SameSite** | Giảm việc browser gửi cookie trong một số ngữ cảnh cross-site |
-| **Host-only / __Host-** | Hạn chế cookie tới đúng host, tránh chia sẻ miền rộng không cần thiết |
-| **Path=/** | Đặt phạm vi gửi phù hợp với toàn bộ ứng dụng trên host |
+| **Secure** | Session ID is sent only over HTTPS connections per cookie rules |
+| **HttpOnly** | JavaScript cannot directly read the session cookie value |
+| **SameSite** | Reduces browser cookie transmission in certain cross-site contexts |
+| **Host-only / __Host-** | Restricts the cookie to the exact host, avoiding unnecessary broad domain sharing |
+| **Path=/** | Sets transmission scope to match the full application on the host |
 
-Rotation không sửa một cấu hình cookie yếu. Nếu cookie cũ thiếu HttpOnly hoặc Domain quá rộng, chỉ thay ID mà không sửa flags sẽ giữ nguyên các rủi ro đó.
+Rotation does not fix a weak cookie configuration. If the old cookie lacked `HttpOnly` or had an overly broad `Domain`, changing only the ID without fixing flags leaves those risks intact.
 
-Nếu cookie cũ có scope khác, việc xóa cookie cũ cần khớp tên, Domain/host scope và Path đã dùng. Cookie host-only và cookie có Domain cùng tên có thể là hai cookie riêng biệt; việc xóa sai scope có thể để lại cookie cũ trong browser.
+If the old cookie had a different scope, deleting the old cookie must match the name, `Domain`/host scope, and `Path` originally used. A host-only cookie and a `Domain` cookie with the same name can coexist as two distinct cookies; deleting with the wrong scope can leave the old cookie in the browser.
 
-## 8. CSRF token cũng cần đồng bộ với session rotation
+## 8. CSRF tokens must also synchronize with session rotation
 
-Nhiều ứng dụng tạo CSRF token gắn với session ID hoặc session state. Khi session thay đổi, token cũ không nên được chấp nhận vô thời hạn.
+Many applications generate CSRF tokens bound to the session ID or session state. When the session changes, old tokens should not remain accepted indefinitely.
 
-Luồng phù hợp:
+Proper flow:
 
-1. Session mới được tạo.
-2. Server tạo CSRF token mới hoặc dẫn xuất token từ session mới bằng cơ chế an toàn.
-3. Form và frontend nhận token mới qua kênh đã xác thực.
-4. Server từ chối token gắn với session đã thu hồi.
+1. A new session is created.
+2. The server generates a new CSRF token or securely derives one from the new session.
+3. Forms and frontends receive the new token over an authenticated channel.
+4. The server rejects tokens bound to revoked sessions.
 
-Nếu rotation chỉ thay cookie nhưng frontend giữ CSRF token cũ, request POST tiếp theo có thể bị từ chối. Đây là lỗi đồng bộ thường gặp khi đăng nhập bằng AJAX hoặc khi nhiều tab cùng mở.
+If rotation replaces only the cookie while the frontend holds an old CSRF token, the next `POST` request may be rejected. This is a common synchronization bug during AJAX logins or when multiple tabs are open.
 
-Không đặt CSRF token trong URL. Nếu dùng synchronizer token pattern, giữ token trong HTML hoặc response body phù hợp và kiểm tra ở server. Nếu dùng double-submit cookie, phải hiểu rõ thuộc tính cookie, host scope và cách ràng buộc token với phiên.
+Never put CSRF tokens in URLs. If using the synchronizer token pattern, keep the token in HTML or an appropriate response body and validate it on the server. If using double-submit cookies, clearly understand cookie attributes, host scope, and how the token is bound to the session.
 
-CSRF token không phải session ID. Không dùng một giá trị thay thế cho cả hai mục đích.
+A CSRF token is not a session ID. Never reuse a single value for both purposes.
 
-## 9. Request đồng thời, nhiều tab và response race
+## 9. Concurrent requests, multiple tabs, and response races
 
-Rotation thường xảy ra đúng lúc ứng dụng có nhiều request đang chạy. Ví dụ tab đăng nhập gửi request cập nhật profile đồng thời với request refresh dashboard; một response cũ có thể đến sau response đăng nhập và ghi lại cookie ID cũ.
+Rotation often occurs while the application has multiple requests in flight. For example, a login tab sends a profile update simultaneously with a dashboard refresh; an older response may arrive after the login response and overwrite the cookie with the old ID.
 
-Một số tình huống:
+Common situations:
 
-- Hai request cùng cố rotate một session cũ.
-- Request được gửi trước khi đăng nhập nhưng hoàn thành sau khi session đã được nâng quyền.
-- Một response chậm chứa Set-Cookie cũ đến sau response chứa ID mới.
-- Hai tab cùng thao tác logout/login hoặc đổi tài khoản.
+- Two requests simultaneously try to rotate the same old session.
+- A request sent before login completes after the session has been elevated.
+- A slow response carrying an old `Set-Cookie` arrives after the response carrying the new ID.
+- Two tabs simultaneously trigger logout/login or account switching.
 
-### Vì sao response cũ nguy hiểm?
+### Why are stale responses dangerous?
 
-Cookie được browser cập nhật khi nhận Set-Cookie. Nếu một response đến muộn đặt lại cookie cũ, browser có thể gửi ID đã bị thu hồi ở request sau. Điều này có thể khiến người dùng bị đăng xuất hoặc gặp lỗi phiên.
+The browser updates cookies whenever it receives `Set-Cookie`. If a late-arriving response resets the old cookie, the browser may send the revoked ID on subsequent requests. This can log the user out or trigger session errors.
 
-Server vẫn phải từ chối ID cũ đã thu hồi; không khôi phục ID cũ chỉ để “sửa” lỗi. Để giảm race:
+The server must still reject the revoked old ID; never restore an old ID just to "fix" the error. To minimize races:
 
-- Thực hiện rotation tại endpoint chuyển trạng thái có kiểm soát.
-- Serialize các thao tác auth/rotation cho cùng session nếu kiến trúc cần.
-- Không để response của request trước xác thực phát lại Set-Cookie session cũ.
-- Dùng session version/generation hoặc trạng thái revoked để nhận biết request cũ.
-- Sau rotation, client có thể cần chờ hoàn tất rồi tải lại dữ liệu phiên bằng ID mới.
-- Khi có nhiều tab, phát tín hiệu đăng nhập/đăng xuất/rotation qua cơ chế đồng bộ phù hợp, nhưng không truyền session ID qua BroadcastChannel hoặc storage.
+- Perform rotation on controlled state-transition endpoints.
+- Serialize auth/rotation operations for the same session if the architecture requires it.
+- Never allow responses from pre-authentication requests to emit an old session `Set-Cookie`.
+- Use session version/generation or revoked status to recognize stale requests.
+- After rotation, the client may wait for completion and reload session data using the new ID.
+- Across multiple tabs, broadcast login/logout/rotation signals via an appropriate sync mechanism, without passing session IDs over `BroadcastChannel` or storage.
 
-Không thể giải quyết race chỉ bằng cách xoay ID trên mọi request; cách đó thường làm xác suất va chạm cao hơn.
+Races cannot be solved by rotating the ID on every request; doing so usually increases collision probability.
 
-## 10. Session rotation trong hệ thống nhiều instance
+## 10. Session rotation in multi-instance systems
 
-Khi ứng dụng chạy nhiều server sau load balancer, request đầu có thể tới instance A và request tiếp theo tới instance B. Nếu mỗi instance giữ session trong memory riêng, instance B có thể không biết ID mới hoặc trạng thái thu hồi ID cũ.
+When an application runs multiple servers behind a load balancer, the first request may hit instance A and the next request instance B. If each instance keeps sessions in local memory, instance B may not know the new ID or the old ID's revocation status.
 
-Các yêu cầu kiến trúc:
+Architectural requirements:
 
-- Session store dùng chung hoặc có cơ chế đồng bộ session nhất quán.
-- Rotation ghi ID mới và thu hồi ID cũ theo thao tác atomic/transaction khi có thể.
-- Mọi instance kiểm tra trạng thái revoked và expiry trước khi chấp nhận session.
-- Cache cục bộ phải có invalidation/versioning phù hợp; không tiếp tục tin bản ghi cũ sau rotation.
-- Logging và audit ghi sự kiện rotation mà không ghi session ID thô.
+- A shared session store or consistent session synchronization mechanism.
+- Rotation writes the new ID and revokes the old ID as an atomic/transactional operation whenever possible.
+- Every instance checks revoked status and expiry before accepting a session.
+- Local caches must use proper invalidation/versioning; never keep trusting stale records after rotation.
+- Logging and audits record rotation events without logging raw session IDs.
 
-Nếu dùng sticky session, nó có thể giảm việc request đi qua instance khác nhưng **không thay thế** kho session dùng chung và thu hồi nhất quán. Instance có thể restart, người dùng có thể chuyển mạng hoặc load balancer có thể định tuyến lại.
+Sticky sessions can reduce cross-instance routing, **but do not replace** a shared session store and consistent revocation. Instances can restart, users can switch networks, or load balancers can reroute traffic.
 
-### Lưu hash session ID
+### Storing hashed session IDs
 
-Với session ID ngẫu nhiên đủ entropy, server có thể lưu hash hoặc HMAC của ID trong session store và dùng giá trị đã băm để tra cứu. Khi database bị đọc trái phép, kẻ tấn công không trực tiếp lấy được bearer ID từ bản ghi. Thiết kế này cần thống nhất cách tạo lookup key, rotation và revocation; không dùng hash yếu hoặc session ID có thể đoán.
+With high-entropy random session IDs, the server can store a hash or HMAC of the ID in the session store and use the hashed value for lookups. If the database is read without authorization, attackers cannot directly extract bearer IDs from records. This design requires consistent lookup-key derivation, rotation, and revocation; never use weak hashes or predictable session IDs.
 
-## 11. Rotation và refresh-token rotation có giống nhau không?
+## 11. Are session ID rotation and refresh-token rotation the same?
 
-Chúng có cùng mục tiêu thay credential cũ bằng credential mới, nhưng không phải một cơ chế:
+They share the goal of replacing old credentials with new ones, but they are not the same mechanism:
 
 | Session ID rotation | Refresh-token rotation |
 | --- | --- |
-| Thay ID phiên browser/server-side session | Thay refresh token dùng để cấp access token mới |
-| Thường diễn ra khi đăng nhập, nâng quyền, đổi danh tính hoặc ứng phó rủi ro | Thường diễn ra mỗi lần refresh token được sử dụng |
-| Server quản lý session state và revoke ID cũ | Authorization server quản lý token family/rotation state |
-| Cookie có thể mang session ID mới | Refresh token có thể nằm trong cookie hoặc nơi lưu trữ khác tùy kiến trúc |
+| Replaces the browser/server-side session ID | Replaces the refresh token used to issue new access tokens |
+| Typically occurs at login, privilege elevation, identity switch, or risk response | Typically occurs each time the refresh token is used |
+| Server manages session state and revokes the old ID | Authorization server manages token family/rotation state |
+| Cookie may carry the new session ID | Refresh token may reside in a cookie or other storage depending on architecture |
 
-Với refresh token rotation, server thường cấp refresh token mới và vô hiệu token đã dùng. Nếu token cũ được sử dụng lại, đó có thể là dấu hiệu token bị sao chép; hệ thống có thể thu hồi cả token family theo chính sách.
+With refresh-token rotation, the server typically issues a new refresh token and invalidates the used token. If an old token is reused, it may indicate token theft; the system can revoke the entire token family per policy.
 
-Không áp dụng máy móc refresh-token rotation cho mọi request web session. Chọn cơ chế theo loại credential và mô hình xác thực đang dùng.
+Do not mechanically apply refresh-token rotation to every web session request. Choose the mechanism suited to the credential type and authentication model in use.
 
-## 12. Logout, password change và thu hồi các phiên khác
+## 12. Logout, password change, and revoking other sessions
 
-Rotation thay ID hiện tại. Một số sự kiện cần rộng hơn: thu hồi các session khác đang hoạt động.
+Rotation replaces the current ID. Some events require a broader scope: revoking other active sessions.
 
-| Sự kiện | Hành động khuyến nghị |
+| Event | Recommended action |
 | --- | --- |
-| Người dùng logout ở thiết bị hiện tại | Revoke session hiện tại, xóa cookie hiện tại |
-| Đổi mật khẩu | Revoke hoặc yêu cầu xác thực lại các session khác theo chính sách |
-| Tài khoản bị khóa hoặc nghi ngờ bị chiếm | Revoke toàn bộ session liên quan |
-| Người dùng chọn “đăng xuất khỏi tất cả thiết bị” | Thu hồi toàn bộ session/token family của tài khoản |
-| Nâng quyền admin | Rotate session hiện tại và ghi audit event |
+| User logs out on current device | Revoke current session, delete current cookie |
+| Password change | Revoke or require re-authentication for other sessions per policy |
+| Account locked or suspected compromise | Revoke all related sessions |
+| User selects "log out of all devices" | Revoke all sessions/token families for the account |
+| Admin privilege elevation | Rotate current session and record audit event |
 
-Để thu hồi nhiều session, server cần liên kết session với user ID hoặc một account/session version. Khi version tài khoản tăng, session mang version cũ có thể bị từ chối. Cơ chế này hữu ích trong hệ thống nhiều instance nhưng cần tính đến cache và độ trễ đồng bộ.
+To revoke multiple sessions, the server must associate sessions with a user ID or an account-level `session version`. When the account version increments, sessions carrying older versions can be rejected. This mechanism works well in multi-instance systems but must account for caches and propagation delay.
 
-Không gửi session ID qua log hoặc API quản trị để người dùng nhận diện thiết bị. Dùng một session/device identifier riêng không phải bearer credential, hoặc hiển thị metadata an toàn như thời điểm đăng nhập và loại thiết bị.
+Never expose session IDs in logs or management APIs for users to identify devices. Use a separate session/device identifier that is not a bearer credential, or display safe metadata such as login time and device type.
 
-## 13. Thực hành: kiểm chứng session rotation
+## 13. Practice: verifying session rotation
 
-Thực hiện trên ứng dụng local hoặc staging do bạn kiểm soát, với tài khoản thử nghiệm. Không sao chép session ID thật vào tài liệu, chat hoặc screenshot.
+Perform this on a local or staging application you control, using test accounts. Never copy real session IDs into documentation, chats, or screenshots.
 
-### Bước 1 — Ghi nhận session trước đăng nhập
+### Step 1 — Record the pre-login session
 
-1. Mở DevTools → Network và Application/Storage.
-2. Mở trang đăng nhập khi chưa xác thực.
-3. Ghi nhận tên cookie, scope và flags; chỉ ghi nhận rằng ID tồn tại, không lưu giá trị thô.
-4. Nếu ứng dụng không tạo anonymous session, ghi nhận trạng thái đó.
+1. Open DevTools → **Network** and **Application/Storage**.
+2. Open the login page while unauthenticated.
+3. Note the cookie name, scope, and flags; record only that an ID exists, never storing the raw value.
+4. If the application does not create an anonymous session, note that state.
 
-### Bước 2 — Đăng nhập
+### Step 2 — Log in
 
-1. Đăng nhập thành công.
-2. Chọn response login trong Network.
-3. Kiểm tra response có Set-Cookie với session ID mới không.
-4. So sánh giá trị trong DevTools cục bộ nếu cần, không chụp hoặc chia sẻ giá trị.
-5. Kiểm tra cookie mới có Secure, HttpOnly, SameSite và host scope phù hợp.
+1. Log in successfully.
+2. Select the login response in **Network**.
+3. Check whether the response contains `Set-Cookie` with a new session ID.
+4. Compare values locally in DevTools if needed without capturing or sharing the values.
+5. Verify the new cookie has `Secure`, `HttpOnly`, `SameSite`, and appropriate host scope.
 
-**Kỳ vọng:** session ID sau đăng nhập khác ID trước đăng nhập nếu anonymous session đã tồn tại; server không còn chấp nhận ID cũ như phiên đã xác thực.
+**Expected:** The post-login session ID differs from the pre-login ID if an anonymous session existed; the server no longer accepts the old ID as an authenticated session.
 
-### Bước 3 — Phát lại ID cũ trong môi trường test
+### Step 3 — Replay the old ID in a test environment
 
-Nếu ứng dụng có công cụ test server-side hoặc môi trường integration, thử request với ID cũ đã được giữ an toàn trong bộ nhớ test. Server phải từ chối hoặc coi nó là session anonymous đã thu hồi, không trả dữ liệu tài khoản.
+If the application has server-side test utilities or an integration environment, attempt a request with the old ID held safely in test memory. The server must reject it or treat it as a revoked anonymous session, never returning account data.
 
-Không đưa ID cũ vào URL hoặc log để thực hiện phép thử. Dùng HTTP client test cục bộ và bảo vệ output.
+Never place the old ID in URLs or logs to conduct this test. Use a local test HTTP client and protect its output.
 
-### Bước 4 — Kiểm tra CSRF token
+### Step 4 — Verify the CSRF token
 
-Sau đăng nhập, tải form hoặc request mutation và lấy CSRF token mới. Thử token của session cũ trong một test request; server cần từ chối nếu token gắn với phiên đã rotate.
+After logging in, load a form or mutation request and retrieve the new CSRF token. Attempt to use the old session's token in a test request; the server should reject it if tokens are bound to rotated sessions.
 
-### Bước 5 — Kiểm tra logout
+### Step 5 — Verify logout
 
-Đăng xuất, xác minh server revoke session và response xóa cookie đúng scope. Thử lại session ID sau logout từ môi trường test; server phải từ chối.
+Log out, verify the server revokes the session, and verify the response deletes the cookie with matching scope. Retry the session ID after logout from the test environment; the server must reject it.
 
-### Bước 6 — Kiểm tra race giữa các tab
+### Step 6 — Check races across tabs
 
-1. Mở hai tab dùng cùng session thử nghiệm.
-2. Tạo một request chậm ở tab A.
-3. Thực hiện login/rotation/logout ở tab B.
-4. Để response chậm của tab A hoàn tất.
-5. Quan sát cookie có bị ghi đè bằng ID cũ hay không và server xử lý request cũ thế nào.
+1. Open two tabs sharing the same test session.
+2. Trigger a slow request in tab A.
+3. Perform login/rotation/logout in tab B.
+4. Let tab A's slow response finish.
+5. Observe whether the cookie gets overwritten with the old ID and how the server handles the stale request.
 
-Kết quả mong đợi: ID cũ không được phục hồi; client có thể cần tải lại hoặc đăng nhập lại, nhưng server không nâng quyền cho credential đã thu hồi.
+Expected outcome: the old ID is not resurrected; the client may need to reload or log in again, but the server never grants privileges to a revoked credential.
 
-## 14. Lỗi triển khai thường gặp
+## 14. Common implementation errors
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Error | Risk | Fix |
 | --- | --- | --- |
-| Giữ nguyên ID sau login | Session fixation | Regenerate ID sau xác thực |
-| Phát cookie ID mới nhưng chấp nhận ID cũ vô thời hạn | Credential cũ vẫn dùng được | Revoke ID cũ ngay theo quy trình nhất quán |
-| Copy toàn bộ anonymous session sang authenticated session | Dữ liệu do client kiểm soát có thể mang vào quyền mới | Chỉ chuyển tiếp trường đã allowlist và xác minh |
-| Không rotate CSRF token | Token cũ tiếp tục dùng hoặc frontend lỗi | Gắn token với session mới và phát hành lại |
-| Xoay ID mỗi request | Race, nhiều tab ghi đè cookie và tăng tải | Xoay theo sự kiện bảo mật |
-| Chỉ cập nhật cookie, không cập nhật session store | Browser có ID mới nhưng server không hiểu hoặc ID cũ còn hiệu lực | Đồng bộ rotation và revocation phía server |
-| Dùng memory session riêng từng instance | Request tới instance khác bị mất phiên | Shared store hoặc cơ chế đồng bộ đáng tin cậy |
-| Response cũ ghi đè cookie mới | Người dùng quay lại ID đã thu hồi | Điều phối auth transition và ngăn stale response phát Set-Cookie |
-| Không xử lý lỗi giữa tạo mới và revoke cũ | Hai ID cùng hiệu lực hoặc mất phiên | Transaction/atomic operation và quy trình recovery |
-| Coi rotation là logout toàn bộ thiết bị | Các phiên khác có thể vẫn hoạt động | Quản lý session theo tài khoản và revoke theo chính sách |
+| Keeping the same ID after login | Session fixation | Regenerate ID after authentication |
+| Issuing a new cookie ID while accepting the old ID indefinitely | Old credential remains usable | Revoke old ID immediately via a consistent flow |
+| Copying the entire anonymous session to the authenticated session | Client-controlled data can carry into new privileges | Carry over only allowlisted and verified fields |
+| Not rotating the CSRF token | Old token keeps working or frontend breaks | Bind token to the new session and reissue |
+| Rotating ID on every request | Races, tabs overwriting cookies, and increased load | Rotate on security events |
+| Updating only the cookie, not the session store | Browser has new ID unknown to server, or old ID remains valid | Synchronize server-side rotation and revocation |
+| Using per-instance local memory sessions | Requests routed to another instance lose the session | Shared store or reliable sync mechanism |
+| Stale response overwrites new cookie | User reverts to a revoked ID | Coordinate auth transitions and prevent stale responses from emitting `Set-Cookie` |
+| Failing to handle errors between creating new and revoking old | Both IDs valid or session lost | Transactions/atomic operations and recovery flow |
+| Treating rotation as logging out all devices | Other sessions may remain active | Manage per-account sessions and revoke per policy |
 
-## 15. Checklist triển khai session rotation
+## 15. Session rotation implementation checklist
 
-- Sinh ID mới bằng CSPRNG, không cho client tự chọn.
-- Rotate ngay sau login thành công và khi mức đặc quyền/danh tính thay đổi.
-- Chỉ chuyển tiếp trạng thái phiên đã xác minh và được allowlist.
-- Tạo CSRF token mới hoặc ràng buộc lại token với session mới.
-- Thu hồi ID cũ; không giữ song song credential cũ và mới với quyền tương đương ngoài thiết kế có chủ đích.
-- Cập nhật cookie với flags và scope bảo mật; tránh Domain rộng không cần thiết.
-- Thực hiện rotation và revocation atomic hoặc nhất quán trong session store.
-- Xử lý request đồng thời, nhiều tab và response Set-Cookie đến muộn.
-- Đồng bộ trạng thái giữa các instance và cache.
-- Có idle timeout, absolute timeout, logout/revocation và audit event.
-- Phân biệt session ID rotation với refresh-token rotation.
-- Kiểm thử fixation, replay ID cũ, CSRF token cũ, logout và race condition.
+- Generate new IDs with a CSPRNG; never allow client-chosen IDs.
+- Rotate immediately after successful login and when privilege/identity changes.
+- Carry forward only verified and allowlisted session state.
+- Issue a new CSRF token or rebind the token to the new session.
+- Revoke the old ID; do not keep old and new credentials active in parallel with equivalent privileges outside intentional design.
+- Update the cookie with secure flags and scope; avoid unnecessarily broad `Domain` attributes.
+- Perform rotation and revocation atomically or consistently in the session store.
+- Handle concurrent requests, multiple tabs, and late `Set-Cookie` responses.
+- Synchronize state across instances and caches.
+- Enforce idle timeout, absolute timeout, logout/revocation, and audit events.
+- Distinguish session ID rotation from refresh-token rotation.
+- Test fixation, old-ID replay, stale CSRF tokens, logout, and race conditions.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Session rotation khác cookie refresh và session extension như thế nào?
-2. Session fixation xảy ra ra sao nếu server giữ nguyên ID sau login?
-3. Vì sao phải tạo ID mới bằng CSPRNG và thu hồi ID cũ?
-4. Những sự kiện nào nên kích hoạt rotation ngoài đăng nhập?
-5. Vì sao không nên xoay session ID trên mọi request?
-6. Vì sao không nên copy toàn bộ anonymous session sang authenticated session?
-7. CSRF token cần thay đổi thế nào khi session được rotate?
-8. Response cũ đến muộn có thể ảnh hưởng cookie mới như thế nào?
-9. Vì sao shared session store và atomic revocation quan trọng với hệ thống nhiều instance?
-10. Session ID rotation khác refresh-token rotation ở điểm nào?
+1. How does session rotation differ from cookie refresh and session extension?
+2. How does session fixation occur if the server keeps the same ID after login?
+3. Why must a new ID be generated with a CSPRNG and the old ID revoked?
+4. What events other than login should trigger rotation?
+5. Why should a session ID not be rotated on every request?
+6. Why should an anonymous session not be copied wholesale into an authenticated session?
+7. How must CSRF tokens change when a session is rotated?
+8. How can a late-arriving stale response affect a newly rotated cookie?
+9. Why are a shared session store and atomic revocation important in multi-instance systems?
+10. How does session ID rotation differ from refresh-token rotation?
 
-**Ghi nhớ:** Session rotation thay bearer credential của phiên bằng một ID ngẫu nhiên mới tại những thời điểm ranh giới tin cậy thay đổi. Để chống session fixation, server phải tạo phiên mới, chỉ chuyển trạng thái đã xác minh, làm mới CSRF token, thu hồi ID cũ và gửi cookie mới với flags phù hợp. Rotation cần nhất quán trong session store và xử lý được request đồng thời, nhiều tab và nhiều instance. Việc đổi cookie ở browser mà không thu hồi credential cũ ở server chưa phải là rotation an toàn.
+**Takeaway:** Session rotation replaces a session's bearer credential with a new random ID at trust-boundary transitions. To prevent session fixation, the server must create a new session, carry over only verified state, refresh CSRF tokens, revoke the old ID, and send the new cookie with proper flags. Rotation must be consistent across the session store and handle concurrent requests, multiple tabs, and multiple instances. Swapping a cookie in the browser without revoking the old credential on the server is not secure rotation.

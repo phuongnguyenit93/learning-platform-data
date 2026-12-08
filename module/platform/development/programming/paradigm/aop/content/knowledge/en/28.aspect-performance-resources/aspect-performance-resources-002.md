@@ -1,111 +1,111 @@
-# Chi phí chuyển qua advice, proxy và chuỗi interceptor
+# Overhead of Traversing Advice, Proxies, and Interceptor Chains
 
-Một lời gọi phương thức được áp dụng *aspect-oriented programming* (AOP) có thể phải đi qua một hoặc nhiều lớp trung gian trước khi chạy logic nghiệp vụ. Các lớp trung gian giúp thực hiện những mối quan tâm xuyên suốt như đo thời gian, kiểm soát truy cập, theo dõi lỗi hoặc giao dịch, nhưng chúng tiêu thụ CPU, bộ nhớ và đôi khi làm thay đổi đường tối ưu hóa của JVM. Bài này phân tích **chi phí của đường gọi**, cách xác định nguồn chi phí thực sự và cách tối ưu mà vẫn bảo toàn hành vi.
+A method call with *aspect-oriented programming* (AOP) applied may have to pass through one or more intermediate layers before running business logic. These intermediate layers help implement cross-cutting concerns such as timing, access control, error tracking, or transactions, yet they consume CPU, memory, and sometimes alter JVM optimization paths. This article analyzes **the cost of the call path**, how to identify true cost sources, and how to optimize while preserving behavior.
 
-## 1. Phân biệt thành phần và phạm vi chi phí
+## 1. Distinguishing Components and Cost Scopes
 
-- **Join point:** vị trí trong luồng thực thi có thể được áp dụng xử lý bổ sung; ví dụ một lần gọi hoặc thực thi phương thức, tùy mô hình AOP.
-- **Pointcut:** điều kiện chọn join point cần áp dụng. Một số hệ thống xác định tập điểm khớp lúc dựng proxy/weaving, số khác còn phải kiểm tra điều kiện động ở từng lần gọi.
-- **Advice:** hành vi thực hiện tại join point: trước lời gọi (*before*), sau khi thành công (*after returning*), khi lỗi (*after throwing*), luôn sau khi hoàn tất (*after/finally*), hoặc bao quanh và tự quyết định tiếp tục (*around*).
-- **Proxy:** đối tượng đứng trước đối tượng đích, nhận lời gọi rồi điều phối xử lý. Đây là **một** cơ chế triển khai AOP, không phải điều kiện bắt buộc của mọi AOP.
-- **Interceptor:** một mắt xích nhận ngữ cảnh lời gọi, thực hiện xử lý và thường chuyển quyền cho mắt xích tiếp theo. Một advice có thể được biểu diễn bằng interceptor; ánh xạ cụ thể tùy thư viện hoặc bộ máy AOP.
-- **`proceed()`:** thao tác cho một advice/interceptor kiểu around tiếp tục chuỗi hoặc đến thao tác đích. Nó không có nghĩa luôn “chạy đúng một lần”: một advice có thể bỏ qua, gọi lại nhiều lần hoặc thay đổi kết quả nếu hợp đồng cho phép.
+- **Join point:** a point in the execution flow where additional processing can be applied; for example, a method call or method execution, depending on the AOP model.
+- **Pointcut:** the condition selecting which join points apply. Some systems determine the matched set when building proxies/weaving, while others must also evaluate dynamic conditions on each call.
+- **Advice:** behavior executed at a join point: before the call (*before*), after normal return (*after returning*), on error (*after throwing*), always upon completion (*after/finally*), or surrounding the call and deciding whether to continue (*around*).
+- **Proxy:** an object standing in front of a target object, receiving calls and dispatching processing. This is **one** AOP implementation mechanism, not a prerequisite for all AOP.
+- **Interceptor:** a link in a chain that receives an invocation context, performs processing, and usually passes control to the next link. An advice can be represented by an interceptor; the exact mapping depends on the library or AOP engine.
+- **`proceed()`:** the operation allowing an around advice/interceptor to continue the chain or reach the target operation. It does not always mean "run exactly once": an advice may skip it, call it multiple times, or alter the result if the contract permits.
 
-Cần tách **chi phí cơ chế** (đi qua proxy, kiểm tra điều kiện, tạo ngữ cảnh, gọi interceptor, gọi đích) khỏi **chi phí chính nội dung advice** (ghi log, truy vấn dữ liệu, gọi dịch vụ, khóa, mã hóa...). Một advice ghi log đồng bộ có thể tốn hơn rất nhiều so với vài bước chuyển tiếp đơn giản; vì vậy không được quy mọi độ trễ cho proxy.
+One must separate **mechanism cost** (traversing proxies, checking conditions, creating context, invoking interceptors, invoking the target) from **advice body cost** (logging, data queries, service calls, locking, encryption, etc.). A synchronous logging advice can cost vastly more than a few simple forwarding steps; therefore, do not attribute all latency to the proxy.
 
-## 2. Đường gọi trực tiếp và đường gọi có AOP
+## 2. Direct Call Path vs. AOP Call Path
 
-### 2.1. Lời gọi trực tiếp
+### 2.1. Direct Call
 
 ```text
-Caller ────────> phương thức đích ────────> kết quả / ngoại lệ
+Caller ────────> target method ────────> result / exception
 ```
 
-Ở đường trực tiếp, JVM có cơ hội tối ưu các lệnh gọi dựa vào kiểu thực tế, tính ổn định của call site, việc khử đa hình và *inlining*. “Trực tiếp” không có nghĩa bằng 0 ns: vẫn có chi phí thực thi chương trình và logic nghiệp vụ, thậm chí lời gọi có thể được JVM inline hoàn toàn.
+On the direct path, the JVM can optimize calls based on actual types, call-site stability, devirtualization, and *inlining*. "Direct" does not mean 0 ns: program execution and business logic still cost time, though the call itself may be completely inlined by the JVM.
 
-### 2.2. Lời gọi qua proxy và chuỗi interceptor
+### 2.2. Call Through Proxy and Interceptor Chain
 
 ```text
 Caller
   │
   ▼
 Proxy / dispatch
-  │ chuẩn bị Method, đối số hoặc Invocation context (nếu cần)
+  │ prepare Method, arguments, or Invocation context (if needed)
   ▼
-Interceptor 1: trước ──────────────────────────────┐
+Interceptor 1: before ─────────────────────────────┐
   │ proceed()                                      │
   ▼                                                │
-Interceptor 2: trước ──────────────────────┐       │
+Interceptor 2: before ─────────────────────┐       │
   │ proceed()                             │       │
   ▼                                       │       │
-Gọi phương thức đích ──> trả về / ném lỗi │       │
+Call target method ──> return / throw     │       │
   ▲                                       │       │
-  └─ Interceptor 2: sau / xử lý lỗi <─────┘       │
-             └─ Interceptor 1: sau / xử lý lỗi <───┘
+  └─ Interceptor 2: after / error handle <┘       │
+             └─ Interceptor 1: after / error <────┘
   │
   ▼
-Caller nhận kết quả / ngoại lệ
+Caller receives result / exception
 ```
 
-Mỗi interceptor kiểu around thường có pha vào và pha thoát. Khi chuỗi có `n` mắt xích và mỗi mắt xích chỉ gọi `proceed()` một lần, có khoảng `n` lần chuyển tiếp theo chiều vào và `n` lượt quay về; chi phí tạo bởi chuỗi thường tăng theo số mắt xích, nhưng **thời gian thực tế không nhất thiết tăng tuyến tính** do tối ưu JIT, nhánh điều kiện, cache, allocation và công việc riêng từng mắt xích.
+Each around-style interceptor typically has an entry phase and an exit phase. When a chain has `n` links and each link calls `proceed()` once, there are roughly `n` forward hops and `n` return hops; chain overhead usually grows with the number of links, but **actual elapsed time does not necessarily scale linearly** due to JIT optimizations, conditional branches, caching, allocations, and per-link work.
 
-Nếu mã được *weave* vào class ở thời điểm biên dịch hoặc nạp lớp, các đoạn advice có thể chạy ngay trong thân phương thức mà không tồn tại một đối tượng proxy riêng. Khi đó điểm phát sinh chi phí và khả năng inline khác sơ đồ trên. Cần xác định cơ chế thực sự được dùng trước khi lập luận về hiệu năng.
+If code is *woven* into classes at compile time or class-load time, advice blocks can run directly inside the method body without a separate proxy object existing. In that case, cost sites and inlining potential differ from the diagram above. Identify the actual mechanism in use before reasoning about performance.
 
-## 3. Chi phí nằm ở những bước nào?
+## 3. Where Do Costs Occur?
 
-| Bước | Chi phí có thể phát sinh mỗi lần gọi | Khi nào đáng chú ý? |
+| Step | Potential Per-Call Cost | When Is It Notable? |
 |---|---|---|
-| Vào proxy và điều phối | Thêm lần gọi gián tiếp, tra cứu tuyến điều phối, kiểm tra loại phương thức | Phương thức đích cực ngắn, gọi với tần suất cao |
-| Kiểm tra pointcut/điều kiện | Kiểm tra kiểu, tên, annotation, đối số hoặc ngữ cảnh | Điều kiện động phải tính lại mỗi lượt; tra cứu metadata không được cache |
-| Chuẩn bị đối số | Tạo `Object[]`, boxing kiểu nguyên thủy, ép kiểu và unboxing | Gọi proxy động dùng đối số nguyên thủy trong vòng lặp nóng |
-| Tạo ngữ cảnh lời gọi | Cấp phát object mang target, method, arguments, chain, chỉ số hiện tại | Tốc độ lời gọi cao; áp lực young generation/GC |
-| Từng interceptor | Thêm call frame/dispatch, đọc trạng thái, chạy before/after, gọi `proceed()` | Nhiều interceptor hoặc interceptor có logic phức tạp |
-| Đến phương thức đích | Gọi trực tiếp, reflection, method handle hoặc mã đã weave; mức inline khác nhau | Reflection/dispatch động trên hot path |
-| Kết quả và ngoại lệ | Boxing/ép kiểu, `try/finally`, bắt/gói/mở ngoại lệ nếu có | Lỗi thường xuyên, advice xử lý/biến đổi ngoại lệ |
-| Dữ liệu phụ của advice | Thread-local, đồng bộ hóa, counter, string, stack trace, I/O | Logging/tracing chi tiết, lock contention, ghi đồng bộ |
+| Entering proxy and dispatch | Extra indirect call, dispatch route lookup, method-type check | Target method is tiny and called at high frequency |
+| Pointcut/condition check | Checking types, names, annotations, arguments, or context | Dynamic conditions recomputed every call; uncached metadata lookups |
+| Preparing arguments | Creating `Object[]`, boxing primitives, casting, unboxing | Dynamic proxy calls using primitive args in hot loops |
+| Creating invocation context | Allocating object holding target, method, arguments, chain, current index | High call rate; young-generation/GC pressure |
+| Each interceptor | Extra call frame/dispatch, reading state, running before/after, calling `proceed()` | Many interceptors or interceptors with complex logic |
+| Reaching target method | Direct call, reflection, method handle, or woven code; differing inlineability | Reflection/dynamic dispatch on hot paths |
+| Result and exceptions | Boxing/casting, `try/finally`, catching/wrapping/unwrapping exceptions | Frequent errors; advice transforming/handling exceptions |
+| Advice auxiliary data | Thread-locals, synchronization, counters, strings, stack traces, I/O | Detailed logging/tracing, lock contention, synchronous writes |
 
-**Chi phí thiết lập và chi phí mỗi lần gọi là hai thứ khác nhau.** Sinh class proxy, phân tích metadata, xác định pointcut và dựng chuỗi thường là việc lúc khởi tạo hoặc liên kết. Chúng ảnh hưởng thời gian startup/bộ nhớ thường trú. Ngược lại, kiểm tra điều kiện động, tạo invocation context và logic advice có thể lặp lại ở mọi lần gọi. Không lấy thời gian khởi tạo proxy rồi mặc nhiên nhân lên cho mỗi lời gọi.
+**Setup cost and per-call cost are two separate things.** Generating proxy classes, parsing metadata, evaluating static pointcuts, and building chains are typically startup or linking tasks. They affect startup time and resident memory. Conversely, evaluating dynamic conditions, creating invocation contexts, and advice logic can repeat on every call. Do not take proxy initialization time and blindly multiply it per call.
 
-**Tài nguyên khác độ trễ.** Một đối tượng trung gian nhỏ có thể tạo thêm allocation dù tác động độ trễ trung bình thấp nhờ GC nhanh; khi tăng tải, allocation rate và GC pauses mới lộ rõ. Một advice lấy lock có thể làm tăng thời gian chờ và giảm thông lượng dù CPU của chính advice thấp.
+**Resources differ from latency.** A small intermediate object creates allocation even if average latency impact looks low due to fast GC; under higher load, allocation rate and GC pauses emerge. An advice acquiring a lock can increase wait time and reduce throughput even if the advice's own CPU usage is low.
 
-## 4. Mô hình hóa overhead có điều kiện
+## 4. Modeling Conditional Overhead
 
-Với cùng một phép tính nghiệp vụ và kết quả như nhau, có thể đặt:
+For the same business computation and outcome, we can write:
 
 ```text
-T_direct = thời gian của lời gọi trực tiếp có chạy nghiệp vụ
-T_aop    = thời gian của đường qua cơ chế AOP có chạy cùng nghiệp vụ
+T_direct = time of a direct call running business logic
+T_aop    = time of the path through AOP running the same business logic
 ΔT       = T_aop - T_direct
 
 ΔT ≈ T_dispatch + T_runtime_match + T_context
    + Σ(T_enter_i + T_advice_i + T_proceed_i + T_exit_i)
    + T_target_dispatch + T_cleanup
-   - (phần chi phí gọi đích đã nằm trong T_direct)
+   - (portion of target call cost already inside T_direct)
 ```
 
-Đây là **sơ đồ phân rã**, không phải đẳng thức đo được theo từng nanosecond. Các hạng mục tương tác với nhau; trình biên dịch JIT có thể inline, loại bỏ cấp phát hoặc thay đổi thứ tự tối ưu. Advice kiểu around có thể gọi đích 0, 1 hoặc nhiều lần; khi số lần thực thi nghiệp vụ thay đổi, việc trừ `T_aop - T_direct` **không còn là phép so sánh cùng lượng công việc**.
+This is a **decomposition sketch**, not an equation measurable nanosecond by nanosecond. Items interact; the JIT compiler may inline, eliminate allocations, or reorder optimizations. An around advice may call the target 0, 1, or multiple times; when target execution count changes, subtracting `T_aop - T_direct` **is no longer comparing equal amounts of work**.
 
-Một cách đánh giá tỷ lệ:
+One relative assessment metric:
 
 ```text
-overhead tương đối (%) = 100 × (T_aop - T_direct) / T_direct
+relative overhead (%) = 100 × (T_aop - T_direct) / T_direct
 ```
 
-Chỉ tính khi `T_direct > 0` và hai biến thể làm cùng công việc. Ví dụ **giả định để minh họa phép tính**, một lời gọi trực tiếp 100 ns và qua AOP 140 ns có overhead 40 ns, tương đương 40%. Nếu nghiệp vụ mất 10 ms, cùng mức phụ trội 40 ns chỉ chiếm khoảng 0,0004%. Các số trên **không phải số benchmark cho Java hoặc một thư viện AOP cụ thể**. Ngược lại, advice chứa I/O, lock hoặc chờ mạng có thể lớn hơn hẳn phần overhead cơ chế.
+Compute only when `T_direct > 0` and both variants perform the same work. As a **hypothetical example to illustrate the arithmetic**, a 100 ns direct call and 140 ns via AOP has 40 ns overhead, or 40%. If the business operation takes 10 ms, the same 40 ns surcharge is only about 0.0004%. These numbers **are not benchmark numbers for Java or any specific AOP library**. Conversely, advice containing I/O, locks, or network waits can vastly exceed mechanism overhead.
 
-Cần theo dõi đồng thời *latency* (p50/p95/p99), *throughput*, CPU, allocation rate và GC. Khi tăng tải, contention và queueing khiến độ trễ cuối phân phối tăng mạnh dù trung bình tăng ít.
+Track *latency* (p50/p95/p99), *throughput*, CPU, allocation rate, and GC together. Under higher load, contention and queueing cause tail latency to spike even when the mean rises slightly.
 
-## 5. Độ sâu chuỗi và thứ tự advice làm thay đổi hiệu năng lẫn hành vi
+## 5. Chain Depth and Advice Order Change Both Performance and Behavior
 
-Giả sử có ba advice:
+Suppose there are three advices:
 
 ```text
-A (đo thời gian) -> B (kiểm tra điều kiện) -> C (ghi audit) -> nghiệp vụ
+A (timing) -> B (condition check) -> C (audit logging) -> business logic
 ```
 
-Nếu B quyết định chặn ngay và không gọi `proceed()`, C và nghiệp vụ đều không chạy. Không được kết luận “B nhanh hơn” bằng cách so với lời gọi cho phép đi hết chuỗi, vì hai đường có chức năng khác nhau. Nếu advice A đo cả chuỗi, thời gian của A bao gồm B, C và nghiệp vụ; cộng thời gian riêng A+B+C như các giá trị độc lập có thể **đếm trùng**.
+If B decides to short-circuit and does not call `proceed()`, neither C nor the business logic runs. One must not conclude "B is faster" by comparing against a call that traverses the full chain, because the two paths have different functionality. If advice A times the entire chain, A's duration includes B, C, and business logic; summing A+B+C individually as independent numbers can **double count**.
 
-Với dạng around:
+In around form:
 
 ```java
 Object around(Invocation invocation) throws Throwable {
@@ -114,28 +114,28 @@ Object around(Invocation invocation) throws Throwable {
         return invocation.proceed();
     } finally {
         long elapsed = System.nanoTime() - start;
-        // Đưa elapsed vào bộ đo thích hợp; tránh I/O đồng bộ trên hot path.
+        // Feed elapsed to an appropriate recorder; avoid synchronous I/O on hot paths.
     }
 }
 ```
 
-Đây là **mã minh họa phụ thuộc vào abstraction `Invocation` của bộ máy AOP**, không phải chương trình Java độc lập. `finally` đảm bảo phép đo diễn ra cả khi lời gọi đích ném ngoại lệ. `System.nanoTime()` phù hợp để tính khoảng thời gian trôi qua trong cùng tiến trình; phép đo cũng có overhead riêng, và cách công bố metrics có thể phát sinh contention hoặc allocation.
+This is **illustrative code depending on an AOP engine's `Invocation` abstraction**, not a standalone Java program. `finally` ensures measurement happens even if the target throws an exception. `System.nanoTime()` is suitable for elapsed intervals within the same process; measurement itself has overhead, and publishing metrics can introduce contention or allocation.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- *Before*: chạy trước đích; nếu có lỗi hoặc chặn thì đích có thể không chạy.
-- *After returning*: chỉ áp dụng trên đường hoàn thành bình thường.
-- *After throwing*: áp dụng trên đường ngoại lệ.
-- *After/finally*: áp dụng cả khi hoàn thành và khi ném lỗi.
-- *Around*: kiểm soát việc gọi `proceed()`, kết quả và đường ngoại lệ; có khả năng thay đổi tần suất thực thi đích.
+- *Before*: runs before target; if it errors or blocks, target may not run.
+- *After returning*: applies only on the normal completion path.
+- *After throwing*: applies on the exception path.
+- *After/finally*: applies on both completion and exception paths.
+- *Around*: controls calling `proceed()`, return values, and exception paths; capable of altering target execution frequency.
 
-Một thao tác đơn giản ở *before* và một thao tác tương tự trong *around* không nhất thiết có cùng đường chạy, vì around thêm quyền điều khiển và có thể duy trì ngữ cảnh/trạng thái để tiếp tục chuỗi.
+A simple action in *before* and a similar action in *around* do not necessarily share the same execution path, since around adds control authority and may maintain context/state to continue the chain.
 
-## 6. Ví dụ Java 17+: nhìn thấy proxy, chuỗi và lời gọi đích
+## 6. Java 17+ Example: Seeing Proxy, Chain, and Target Call
 
-Ví dụ dùng **JDK dynamic proxy** và interceptor tự xây dựng để nhìn rõ các bước. Đây chỉ là **một kiểu triển khai AOP qua proxy**, không đại diện cho hiệu năng của mọi hệ thống AOP.
+This example uses **JDK dynamic proxy** and a custom-built interceptor to make the steps visible. This is only **one style of proxy-based AOP implementation**, not representative of the performance of all AOP systems.
 
-Tạo file `AdvicePipelineDemo.java`:
+Create file `AdvicePipelineDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -218,14 +218,14 @@ public class AdvicePipelineDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac AdvicePipelineDemo.java
 java AdvicePipelineDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 85
@@ -233,96 +233,96 @@ Stdout chính xác:
 2
 ```
 
-Lời gọi trực tiếp trả về 85 và không chạy advice. Lời gọi qua proxy cũng trả về 85, nhưng đi qua handler, tạo `Invocation`, vào interceptor thứ nhất, vào interceptor thứ hai, gọi đích bằng `Method.invoke` rồi đi ngược trở ra. Biến đếm bằng 2 vì mỗi interceptor tăng một lần.
+The direct call returns 85 and runs no advice. The proxy call also returns 85, but goes through the handler, creates an `Invocation`, enters the first interceptor, enters the second interceptor, invokes the target via `Method.invoke`, and unwinds back out. The counter equals 2 because each interceptor increments once.
 
-Trong ví dụ này, mỗi lần gọi qua proxy *có thể* liên quan đến mảng đối số, boxing hai đối số `int` thành `Integer`, object `Invocation`, reflection và unboxing giá trị trả về. Chương trình được tạo để **quan sát luồng điều khiển**, không dùng số lần cấp phát suy ra từ mã nguồn làm kết quả đo runtime: JVM có thể loại bỏ hoặc biến đổi một số allocation khi tối ưu. Sử dụng `AtomicInteger` giúp đếm an toàn khi mở rộng sang đa luồng, nhưng bản thân phép tăng atomic cũng có chi phí; ví dụ không phải benchmark overhead tối thiểu.
+In this example, each proxy call *can* involve an argument array, boxing two `int` arguments to `Integer`, an `Invocation` object, reflection, and unboxing the return value. The program is built to **observe control flow**, not to treat source-level allocation counts as runtime measurements: the JVM may eliminate or transform certain allocations during optimization. Using `AtomicInteger` makes counting safe when scaling to multiple threads, though atomic increments themselves have a cost; the example is not a minimal-overhead benchmark.
 
-Lưu ý kỹ thuật: `Invocation` giữ `nextIndex` theo **một lượt gọi**. Nếu tái sử dụng cùng một instance cho nhiều luồng/lượt gọi sẽ sai thứ tự và gây race. `InvocationTargetException` được mở để trả về nguyên nhân thực sự của lời gọi đích; nếu một ngoại lệ checked không khai báo bị thoát khỏi proxy động, cơ chế proxy Java có thể bọc nó thành `UndeclaredThrowableException`. Handler trong ví dụ cũng chưa minh họa xử lý đầy đủ các phương thức `equals`, `hashCode`, `toString` của proxy sản phẩm.
+Technical notes: `Invocation` holds `nextIndex` per **single invocation**. Reusing the same instance across threads or calls would corrupt ordering and cause races. `InvocationTargetException` is unwrapped to rethrow the target's actual cause; if an undeclared checked exception escapes a dynamic proxy, Java's proxy mechanism may wrap it in `UndeclaredThrowableException`. The handler in this example also does not illustrate full handling of `equals`, `hashCode`, and `toString` found in production proxies.
 
-## 7. Cơ chế triển khai quyết định phần nào có chi phí
+## 7. Implementation Mechanism Determines Where Costs Lie
 
-| Cách triển khai | Đường dispatch thường thấy | Đặc điểm cần đo |
+| Implementation Approach | Typical Dispatch Path | Characteristics to Measure |
 |---|---|---|
-| Proxy viết tay/decorator | Wrapper gọi target qua mã Java thông thường | Thêm lớp gọi và logic wrapper; JVM có thể inline nếu call site ổn định |
-| Dynamic proxy cho interface | Lời gọi interface → proxy tạo lúc chạy → handler | Chuyển đối số/kết quả qua `Object`, handler dispatch; handler có thể chọn reflection hoặc gọi trực tiếp |
-| Proxy sinh subclass bằng bytecode | Method override → interceptor → target hoặc phương thức gốc | Thêm dispatch/chain; hạn chế phụ thuộc final/private và khả năng override; mức inline phụ thuộc cách sinh mã |
-| Weaving vào bytecode | Chèn xử lý vào join point đã chọn | Không nhất thiết có proxy/cấp phát invocation object; tăng kích thước mã, thay đổi khả năng inline và startup/class loading |
-| Weaving thời gian nạp lớp | Biến đổi class khi nạp, rồi thực thi mã đã biến đổi | Có thể chuyển chi phí đáng kể về startup; runtime vẫn tốn công thực hiện advice |
+| Hand-written proxy/decorator | Wrapper calls target via ordinary Java code | Adds call layer and wrapper logic; JVM can inline if call site is stable |
+| Dynamic proxy for interfaces | Interface call → runtime-generated proxy → handler | Passes args/return via `Object`, handler dispatch; handler may choose reflection or direct calls |
+| Bytecode-generated subclass proxy | Method override → interceptor → target or super method | Adds dispatch/chain; limited by final/private and overridability; inlining depends on code generation |
+| Bytecode weaving | Inserts processing into selected join points | Does not necessarily involve proxy/invocation object allocation; increases code size, alters inlining and startup/class loading |
+| Load-time weaving | Transforms classes when loaded, then runs transformed code | Can shift substantial cost to startup; runtime still pays for advice execution |
 
-Không đánh đồng “proxy” với “reflection”: một proxy có thể gọi đích trực tiếp, và một handler có thể dùng reflection; đó là hai quyết định khác nhau. Cũng không khẳng định weaving luôn nhanh hơn proxy hoặc ngược lại khi chưa có workload, JDK, trạng thái JIT và implementation cụ thể.
+Do not equate "proxy" with "reflection": a proxy can call a target directly, and a handler can use reflection; those are two separate decisions. Nor should you claim weaving is always faster than proxies or vice versa without specific workloads, JDK versions, JIT states, and implementations.
 
-Các ràng buộc về khả năng bắt join point cũng khác nhau. Ví dụ cơ chế proxy thường chỉ thấy lời gọi thực sự đi **qua đối tượng proxy**; lời gọi nội bộ trên đối tượng đích có thể đi vòng qua interceptor. Weaving ở cấp bytecode có thể bắt những join point khác. Đây là khác biệt **tính đúng đắn** trước khi là khác biệt hiệu năng: không chọn cơ chế chỉ dựa trên vài nanosecond.
+Join-point capture constraints also differ. For example, proxy mechanisms typically see only calls actually routed **through the proxy object**; internal calls on the target object (*self-invocation*) may bypass interceptors. Bytecode-level weaving can intercept different join points. This is a **correctness** difference before it is a performance difference: never pick a mechanism solely over a few nanoseconds.
 
-## 8. Đo chi phí bằng benchmark có kiểm soát
+## 8. Measuring Cost with Controlled Benchmarks
 
-Không dùng một vòng `for` cộng với `System.nanoTime()` ở đầu/cuối rồi kết luận mỗi interceptor tốn bao nhiêu ns. JVM có warm-up, biên dịch JIT, escape analysis, dead-code elimination, GC và dao động CPU. Với Java, nên sử dụng **JMH (Java Microbenchmark Harness)** cho vi benchmark và thêm phép đo tải thực tế của ứng dụng.
+Do not use a `for` loop with `System.nanoTime()` at the start/end and conclude how many ns each interceptor costs. The JVM has warm-up, JIT compilation, escape analysis, dead-code elimination, GC, and CPU variance. For Java, use **JMH (Java Microbenchmark Harness)** for microbenchmarks alongside realistic application load testing.
 
-Thiết kế ma trận phép đo với **cùng một hàm nghiệp vụ**:
+Design a measurement matrix with the **same business function**:
 
-| Trường hợp | Mục đích |
+| Case | Purpose |
 |---|---|
-| Trực tiếp, không advice | Baseline nghiệp vụ |
-| Proxy, chuỗi rỗng | Xấp xỉ overhead dispatch của cơ chế proxy |
-| Proxy + 1 interceptor no-op | Phần tăng thêm khi có một mắt xích chuyển tiếp |
-| Proxy + 2, 4, 8 interceptor no-op | Quan sát ảnh hưởng độ sâu chuỗi |
-| Proxy + advice đo thời gian | Quan sát chi phí đo và ghi metric thực tế |
-| Proxy + advice có I/O/lock | Đo hệ thống thật; tách khỏi vi benchmark overhead thuần |
-| Weaving/giải pháp khác, cùng chức năng | So sánh triển khai sau khi đã xác nhận join point và ngữ nghĩa tương đương |
+| Direct, no advice | Business baseline |
+| Proxy, empty chain | Approximates proxy mechanism dispatch overhead |
+| Proxy + 1 no-op interceptor | Incremental cost of one forwarding link |
+| Proxy + 2, 4, 8 no-op interceptors | Observe effect of chain depth |
+| Proxy + timing advice | Observe real measurement and metric recording cost |
+| Proxy + advice with I/O/locks | Measure real system behavior; separate from pure mechanism microbenchmarks |
+| Weaving/other solution, same function | Compare implementations after verifying equivalent join points and semantics |
 
-Quy trình khuyến nghị:
+Recommended procedure:
 
-1. Dùng cùng JDK/JVM flags, máy, cấu hình CPU, input, kết quả và workload; thực hiện warm-up đủ để những đường nóng được JIT tối ưu.
-2. Benchmark các biến thể trong các lượt fork riêng; dùng kết quả tính toán để JVM không loại bỏ công việc vô ích (ví dụ `Blackhole` trong JMH).
-3. Dùng nhiều iteration và nhiều fork; báo cáo latency/operation kèm độ phân tán hoặc khoảng tin cậy thay vì một số đơn lẻ.
-4. Đo allocation/op cùng với throughput/CPU; khi cần, profile bằng JFR/async-profiler hoặc công cụ tương đương để xác định frames, allocation và lock thực sự.
-5. Với ứng dụng thực, chạy kiểm thử tải ở mức đồng thời đại diện, theo dõi p50/p95/p99, GC, tail latency và contention. So với hệ thống không bật advice **nhưng giữ cùng semantics** hoặc so với biến thể giảm chi phí hợp lệ.
-6. Thử ít nhất một phương thức cực ngắn và một phương thức nghiệp vụ nặng hơn để thấy overhead tuyệt đối khác overhead tương đối. Với advice phụ thuộc I/O, dùng giả lập tải ổn định hoặc môi trường kiểm thử đủ kiểm soát.
+1. Use identical JDK/JVM flags, machine, CPU config, inputs, outputs, and workload; warm up long enough for hot paths to be JIT-optimized.
+2. Benchmark variants in separate forks; consume computed results so the JVM does not eliminate dead work (e.g., `Blackhole` in JMH).
+3. Use multiple iterations and multiple forks; report latency/operation with dispersion or confidence intervals rather than a single number.
+4. Measure allocation/op alongside throughput/CPU; when needed, profile with JFR/async-profiler or equivalent to identify actual frames, allocations, and locks.
+5. For real applications, run load tests at representative concurrency, monitoring p50/p95/p99, GC, tail latency, and contention. Compare against the system with advice disabled **while preserving semantics** or against valid cost-reduced variants.
+6. Test at least one tiny method and one heavier business method to see how absolute overhead differs from relative overhead. For I/O-dependent advice, use stable load simulation or sufficiently controlled test environments.
 
-**Cẩn thận khi suy luận:** benchmark chỉ gọi proxy một lần trong cùng call site có thể được JVM tối ưu khác thực tế đa hình; đo với logging bật có thể chủ yếu đo thiết bị lưu trữ. Trộn mọi loại lời gọi vào một số trung bình sẽ che các hot path quan trọng. Việc thêm advice đo thời gian tự tạo ra chi phí quan sát; nếu ghi metrics vào một counter chung gây tranh chấp, chi phí tăng theo số luồng.
+**Interpret carefully:** a benchmark calling a single proxy at one monomorphic call site may be optimized by the JVM differently from polymorphic production reality; measuring with logging enabled may mostly measure the storage device. Mixing all call types into a single average hides critical hot paths. Adding timing advice itself creates observer cost; recording metrics into a contended shared counter increases cost with thread count.
 
-## 9. Tối ưu theo nguyên nhân đã đo
+## 9. Optimizing Based on Measured Causes
 
-**Giảm số join point thực sự cần can thiệp.** Giới hạn pointcut vào phương thức cần thiết, không tự động áp dụng advice lên mọi getter hoặc hàm cực ngắn. Nếu bộ máy cho phép, phân giải metadata/điều kiện tĩnh lúc khởi tạo và cache kết quả; chỉ kiểm tra điều kiện động khi bắt buộc.
+**Reduce the number of join points actually intercepted.** Limit pointcuts to necessary methods; avoid automatically applying advice to every getter or tiny helper. If the engine allows, resolve static metadata/conditions at startup and cache results; evaluate dynamic conditions only when mandatory.
 
-**Giữ chuỗi gọn và đúng thứ tự.** Gộp logic thực sự liên quan khi có lợi và không làm mất khả năng bảo trì; loại bỏ advice trùng lặp. Đặt kiểm tra chặn sớm trước các bước tốn chi phí nếu ngữ nghĩa cho phép. Tuy nhiên, thay đổi thứ tự *audit*, kiểm tra quyền hoặc dọn dẹp tài nguyên có thể làm sai kết quả hoặc làm mất bằng chứng cần thiết.
+**Keep chains short and properly ordered.** Merge genuinely related logic when beneficial without hurting maintainability; remove duplicate advice. Place early blocking checks before expensive steps if semantics permit. However, reordering *audit*, authorization checks, or resource cleanup can produce incorrect results or lose required evidence.
 
-**Giảm cấp phát trên hot path.** Tái sử dụng metadata bất biến như mô tả phương thức, tập interceptor và matcher; tránh tạo chuỗi log, stack trace, context lồng nhau hoặc `Object[]` mới nếu API triển khai có đường không cấp phát. Không chia sẻ invocation state chứa chỉ số `proceed()` giữa các lần gọi hoặc thread.
+**Reduce allocations on hot paths.** Reuse immutable metadata such as method descriptors, interceptor lists, and matchers; avoid building log strings, stack traces, nested contexts, or new `Object[]` arrays if the implementation API provides allocation-free paths. Never share invocation state holding a `proceed()` index across calls or threads.
 
-**Giảm chi phí advice trước khi thay cơ chế AOP.** Nếu profiler cho thấy chậm ở I/O, format log, truy cập ThreadLocal, đồng bộ hoặc xuất telemetry, tối ưu chính nơi đó: lọc log theo cấp trước khi format, dùng batch/buffer thích hợp, hạn chế lock toàn cục và tránh chép context không cần thiết. Khi chuyển sang bất đồng bộ phải đánh giá mất dữ liệu, thứ tự sự kiện và backpressure; đó là thay đổi hành vi, không đơn thuần tiết kiệm CPU.
+**Reduce advice cost before changing AOP mechanisms.** If the profiler reveals bottlenecks in I/O, log formatting, ThreadLocal access, synchronization, or telemetry export, optimize right there: check log levels before formatting, use appropriate batching/buffering, limit global locks, and avoid unnecessary context copying. When moving to asynchronous work, evaluate data loss, event ordering, and backpressure; that is a behavioral change, not merely saving CPU.
 
-**Đánh giá dispatch và khả năng JIT.** Nếu overhead thuần chiếm tỷ lệ lớn với hàm rất ngắn, cân nhắc giảm chiều sâu interceptor, dùng wrapper chuyên biệt, proxy sinh mã hoặc weaving khi phù hợp với join point và khả năng bảo trì. Đừng mặc định reflection luôn chậm nhất: `Method.invoke` được JVM tối ưu theo cơ chế phụ thuộc phiên bản, và MethodHandle cũng cần cấu hình call site thích hợp; đo trên JDK mục tiêu.
+**Evaluate dispatch and JIT friendliness.** If pure overhead dominates very short methods, consider reducing interceptor depth, using specialized wrappers, generated proxies, or weaving when appropriate for join points and maintainability. Do not assume reflection is always slowest: `Method.invoke` is optimized by the JVM depending on version, and `MethodHandle` also requires proper call-site setup; measure on the target JDK.
 
-**Theo dõi startup và footprint.** Precompute/caching nhiều metadata giúp giảm chi phí mỗi lần gọi nhưng dùng thêm bộ nhớ lúc tồn tại; tạo proxy/weave nhiều class làm tăng chi phí lúc khởi tạo và có thể ảnh hưởng code cache/metaspace. Với tác vụ chạy ngắn, startup có thể quan trọng hơn throughput dài hạn.
+**Monitor startup and footprint.** Precomputing/caching extensive metadata lowers per-call cost at the expense of resident memory; generating proxies or weaving many classes increases initialization cost and can affect code cache/metaspace. For short-lived jobs, startup may matter more than long-term throughput.
 
-## 10. Sai lầm thường gặp và cách tránh
+## 10. Common Mistakes and How to Avoid Them
 
-1. **“Mỗi advice thêm đúng X ns.”** Không có hằng số phổ quát: chi phí phụ thuộc JVM/JIT, implementation, kiểu đối số, workload, chiều sâu chuỗi và tác vụ của advice.
-2. **“Proxy luôn dùng reflection.”** Proxy là lớp điều phối, còn reflection chỉ là một cách gọi đích. Hãy đọc đường thực thi hoặc profile.
-3. **“Không có allocation vì source code chỉ gọi method.”** Proxy và advice có thể tạo mảng đối số, boxing, closure hoặc invocation context; ngược lại một số allocation có thể được JIT khử. Chỉ profiler mới xác nhận.
-4. **“Đổi thứ tự interceptor chỉ là tối ưu.”** Thứ tự ảnh hưởng kiểm tra quyền, tracing, giao dịch, xử lý lỗi và các cleanup callback. Hãy kiểm chứng ngữ nghĩa trước và sau thay đổi.
-5. **“Thêm `try/finally` là tương đương after returning.”** `finally` chạy kể cả khi ném lỗi; after returning thì không. Có thể thay đổi side effect hoặc exception flow.
-6. **“Đo thời gian quanh advice rồi cộng mọi đồng hồ lại.”** Các khoảng đo lồng nhau thường chồng lấp; tổng có thể đếm trùng toàn bộ thời gian nghiệp vụ.
-7. **“Truy cập nội bộ cũng chắc chắn đi qua proxy.”** Nếu lời gọi không qua proxy, advice có thể không chạy. Kiểm thử các đường gọi được phép bắt.
-8. **“Benchmark nhanh là xong.”** JIT, dead-code elimination, GC và độ đồng thời làm kết quả biến động. Luôn có baseline và số liệu thực tế.
-9. **“Ghi log/trace nhiều mà chỉ tốn một lần gọi advice.”** Chuyển tiếp qua interceptor thường rẻ hơn đáng kể so với I/O, serialization, lock hoặc gửi dữ liệu ra ngoài; cần phân tích từng nguồn.
-10. **“Bỏ interceptor no-op chắc chắn giảm CPU.”** Nếu JIT đã inline/khử bỏ đường đơn giản, lợi ích thực đo có thể nhỏ; mọi tối ưu cần thử lại trên hot path.
+1. **"Every advice adds exactly X ns."** There is no universal constant: cost depends on JVM/JIT, implementation, argument types, workload, chain depth, and advice tasks.
+2. **"Proxies always use reflection."** A proxy is a dispatch layer, whereas reflection is just one way to invoke the target. Inspect the execution path or profile.
+3. **"No allocations because source code just calls a method."** Proxies and advice may create argument arrays, boxing, closures, or invocation contexts; conversely, some allocations may be eliminated by JIT. Only a profiler confirms.
+4. **"Reordering interceptors is just an optimization."** Order affects authorization checks, tracing, transactions, error handling, and cleanup callbacks. Verify semantics before and after changes.
+5. **"Adding `try/finally` is equivalent to after returning."** `finally` runs even when an exception is thrown; after returning does not. This can alter side effects or exception flow.
+6. **"Time around every advice and sum all clocks."** Nested timing intervals overlap; summing can double-count the entire business duration.
+7. **"Internal calls definitely go through the proxy."** If a call does not pass through the proxy, advice may not run. Test the call paths expected to be intercepted.
+8. **"A quick benchmark is enough."** JIT, dead-code elimination, GC, and concurrency cause results to vary. Always establish a baseline and realistic metrics.
+9. **"Logging/tracing heavily only costs one advice call."** Forwarding through interceptors is usually far cheaper than I/O, serialization, locks, or external transmission; analyze each source separately.
+10. **"Removing a no-op interceptor definitely saves CPU."** If the JIT already inlined/eliminated the simple path, measured gains may be negligible; re-test every optimization on the hot path.
 
-## 11. Tình huống suy luận thực tế
+## 11. Practical Reasoning Scenarios
 
-**Tình huống A — getter được gọi hàng triệu lần:** hàm đích gần như không làm gì, chuỗi interceptor dài tạo thêm context/boxing. Trước tiên kiểm tra advice nào thực sự cần ở join point này, thử giảm matcher động và độ sâu chuỗi, đo allocation/op và CPU. Lợi ích tương đối có thể rõ.
+**Scenario A — getters called millions of times:** the target method does almost nothing, while a long interceptor chain creates context/boxing. First check which advice is truly needed at this join point, try reducing dynamic matchers and chain depth, and measure allocation/op and CPU. Relative gains can be clear.
 
-**Tình huống B — thao tác lưu dữ liệu mất vài chục mili giây:** cơ chế dispatch của một proxy thường không chi phối tổng thời gian. Nếu tracing chậm, kiểm tra nơi xuất dữ liệu, lock, format và I/O, không vội đổi proxy.
+**Scenario B — persistence operation taking tens of milliseconds:** proxy dispatch mechanics typically do not dominate total time. If tracing is slow, inspect export destinations, locks, formatting, and I/O instead of rushing to swap proxy mechanisms.
 
-**Tình huống C — p99 tăng khi tải cao:** nhìn vào GC, allocation rate, khối đồng bộ và đường xuất log/metrics. Độ trễ đuôi lớn có thể do contention hoặc queueing trong advice, dù vi benchmark từng interceptor cho thấy mức trung bình thấp.
+**Scenario C — p99 rises under high load:** inspect GC, allocation rate, synchronized blocks, and log/metric export pipelines. High tail latency may stem from contention or queueing inside advice, even if single-interceptor microbenchmarks show low averages.
 
-**Tình huống D — chuyển từ proxy sang weaving:** ngoài phép đo latency, cần xác nhận số join point bị bắt, thứ tự advice, self-invocation, exception semantics, startup và độ khó debug. Nếu phạm vi can thiệp đổi, số liệu chỉ có ý nghĩa khi mô tả rõ khác biệt.
+**Scenario D — migrating from proxies to weaving:** besides latency measurements, verify captured join points, advice ordering, self-invocation, exception semantics, startup, and debugging complexity. If interception scope changes, metrics are meaningful only when differences are explicitly documented.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **Vì sao hai lời gọi trả cùng kết quả mà benchmark chưa chắc tương đương?** Vì advice còn side effect, có thể chặn/gọi lại, thay đổi exception flow hoặc tranh chấp tài nguyên; phải so sánh cả ngữ nghĩa và khối lượng công việc.
-2. **Thêm bốn interceptor no-op có bắt buộc thêm bốn lần cấp phát?** Không. Số cấp phát do implementation quyết định; nhiều interceptor có thể dùng chung một context và JIT còn có thể khử cấp phát.
-3. **Mức overhead 40% có luôn đáng lo hơn 1%?** Không. Cần nhìn thời gian tuyệt đối, tần suất, tài nguyên và SLO của đường gọi; 40% của vài chục ns có thể kém quan trọng hơn 1% của thao tác nhiều giây.
-4. **Vì sao cần đo proxy rỗng riêng với proxy có advice?** Để ước lượng phần điều phối cơ bản trước khi quy chi phí tăng thêm cho độ sâu chuỗi và nội dung advice.
-5. **Khi nào không nên tối ưu bằng cách bỏ advice?** Khi advice đang thực thi yêu cầu chức năng hoặc an toàn như kiểm tra quyền, ghi audit bắt buộc, giải phóng tài nguyên, đảm bảo giao dịch hay xử lý ngoại lệ.
+1. **Why might two calls returning the same result not represent an equivalent benchmark?** Because advice also has side effects, can short-circuit/retry, alter exception flow, or contend on resources; both semantics and work performed must be compared.
+2. **Does adding four no-op interceptors necessarily add four allocations?** No. Allocation count is determined by the implementation; multiple interceptors may share one context and the JIT may eliminate allocations.
+3. **Is 40% overhead always more concerning than 1%?** No. Consider absolute time, frequency, resources, and path SLOs; 40% of a few tens of ns may matter less than 1% of a multi-second operation.
+4. **Why measure an empty proxy separately from a proxy with advice?** To estimate baseline dispatch cost before attributing added costs to chain depth and advice logic.
+5. **When should you not optimize by removing advice?** When the advice enforces functional or safety requirements such as authorization checks, mandatory audit logging, resource cleanup, transaction boundaries, or exception handling.
 
-**Điểm cần nhớ:** Đánh giá overhead AOP theo **đường thực thi thật**, tách chi phí dispatch/chain khỏi chi phí nội dung advice, đo ở cả mức từng lời gọi và khi hệ thống chịu tải, rồi tối ưu dựa trên nguyên nhân đã được quan sát mà vẫn giữ nguyên hành vi cần thiết.
+**Key takeaway:** Evaluate AOP overhead along the **actual execution path**, separate dispatch/chain costs from advice body costs, measure both per-call and under system load, and optimize based on observed causes while preserving required behavior.

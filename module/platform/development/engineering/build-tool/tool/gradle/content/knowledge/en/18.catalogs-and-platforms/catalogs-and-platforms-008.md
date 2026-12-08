@@ -1,20 +1,20 @@
-# Phân biệt catalog, platform, dependency locking và convention plugin trong Gradle
+# Distinguishing Catalogs, Platforms, Dependency Locking, and Convention Plugins in Gradle
 
-## 1. Bốn công cụ không thay thế cho nhau
+## 1. Four Tools That Do Not Replace One Another
 
-Một dự án Java dùng Gradle có thể có hàng chục module, hàng trăm dependency, nhiều môi trường CI và các quy tắc biên dịch/kiểm thử thống nhất. Khi đó, bốn công cụ thường được đặt cạnh nhau:
+A Java project using Gradle may have dozens of modules, hundreds of dependencies, multiple CI environments, and standardized compilation/testing rules. In that setting, four tools are often mentioned side by side:
 
-- **Version catalog:** định nghĩa **tên gọi/alias** cho thư viện, plugin và version requests để các project khai báo nhất quán.
-- **Dependency platform:** cung cấp **version constraints** cho các module tham gia resolution, giúp các consumer thống nhất những lựa chọn tương thích.
-- **Dependency locking:** ghi lại **những version thực sự đã được resolve** ở các configuration được khóa để các lần build có cơ sở tái lập.
-- **Convention plugin:** đóng gói **logic cấu hình Gradle dùng chung** như Java 17 toolchain, compiler options, test framework hoặc việc áp dụng các plugin khác.
+- **Version catalog:** defines **names/aliases** for libraries, plugins, and version requests so projects declare them consistently.
+- **Dependency platform:** provides **version constraints** for modules entering resolution, helping consumers align on compatible choices.
+- **Dependency locking:** records **the versions actually resolved** in locked configurations so subsequent builds have a reproducible baseline.
+- **Convention plugin:** packages **shared Gradle configuration logic** such as a Java 17 toolchain, compiler options, test frameworks, or applying other plugins.
 
-Bốn câu hỏi tương ứng:
+Four corresponding questions:
 
-1. Tôi khai báo `commons-lang3`, `junit-jupiter` hoặc plugin bằng tên nào cho dễ quản lý? → **Catalog**.
-2. Khi các dependency đòi phiên bản khác nhau, nhóm muốn sử dụng constraints nào? → **Platform**.
-3. Hôm nay Gradle đã chọn những version nào, làm sao CI ngày mai giữ graph đó? → **Locking**.
-4. Làm sao tất cả project Java cùng biên dịch với JDK 17 và chạy test qua JUnit Platform? → **Convention plugin**.
+1. By what name should I declare `commons-lang3`, `junit-jupiter`, or a plugin so it is easy to manage? → **Catalog**.
+2. When dependencies request different versions, which constraints does the team want to apply? → **Platform**.
+3. Which versions did Gradle select today, and how will CI keep that graph tomorrow? → **Locking**.
+4. How do all Java projects compile with JDK 17 and run tests via JUnit Platform? → **Convention plugin**.
 
 ```text
 gradle/libs.versions.toml
@@ -44,28 +44,28 @@ resolved dependency graph
 compileJava / test / run
 ```
 
-**Không nên hiểu sai:** một catalog không tự làm mọi version trở thành “khóa cứng”; một platform không tự tải mọi thư viện được nhắc trong constraints; một lockfile không tự chứng minh artifact an toàn; một convention plugin không tự có khả năng quản lý version trừ khi tác giả viết logic đó.
+**Do not misunderstand:** a catalog does not turn every version into a “hard lock”; a platform does not download every library mentioned in its constraints; a lockfile does not prove an artifact is secure; a convention plugin cannot manage versions unless its author explicitly writes that logic.
 
-## 2. Bảng so sánh mục tiêu, phạm vi, giới hạn
+## 2. Comparison Table: Purpose, Scope, Limitations
 
-| Tiêu chí | Version catalog | Dependency platform | Dependency locking | Convention plugin |
+| Criterion | Version Catalog | Dependency Platform | Dependency Locking | Convention Plugin |
 | --- | --- | --- | --- | --- |
-| Câu hỏi chính | Dùng alias nào cho dependency/plugin? | Constraints phiên bản nào tham gia resolution? | Giữ resolved versions nào? | Dùng quy tắc build chung nào? |
-| Cấu hình tiêu biểu | `gradle/libs.versions.toml` | Plugin `java-platform`, Maven BOM | `dependencyLocking`, `gradle.lockfile` | Precompiled script/binary plugin |
-| Đầu ra chính | Typed accessors và dependency requests | Metadata version constraints | Lock state của graph đã resolve | Các plugin, task, extension/configuration được thiết lập |
-| Version trong file có quyết định tuyệt đối? | Không | Không với regular platform constraints | Ghi lại version resolved để đối chiếu | Không phải cơ chế version riêng |
-| Tự đưa thư viện vào classpath? | Không | Không; consumer còn phải yêu cầu module | Không | Chỉ nếu plugin chủ động khai báo dependency |
-| Tự đặt Java toolchain/test framework? | Không | Không | Không | Có thể |
-| Phạm vi mặc định | Build dùng catalog ấy | Consumer import platform | Configurations bật locking và đã resolve | Project áp dụng plugin |
-| Gắn với repository Maven? | Alias không thay repository | Platform có thể là project hoặc module được publish | Lock không thay repository/cache | Plugin có thể cấu hình repository khi cần |
-| Hỗ trợ CI tái lập? | Giúp chuẩn hóa declarations | Giúp nhất quán constraints | Giữ kết quả đã chọn | Chuẩn hóa build logic |
-| Thay dependency verification? | Không | Không | Không | Không |
+| Primary question | Which alias is used for a dependency/plugin? | Which version constraints participate in resolution? | Which resolved versions are preserved? | Which shared build rules are applied? |
+| Typical configuration | `gradle/libs.versions.toml` | `java-platform` plugin, Maven BOM | `dependencyLocking`, `gradle.lockfile` | Precompiled script/binary plugin |
+| Primary output | Typed accessors and dependency requests | Version constraint metadata | Lock state of the resolved graph | Configured plugins, tasks, extensions/configurations |
+| Version in file is absolute? | No | Not for regular platform constraints | Records resolved version for verification | Not a standalone version mechanism |
+| Auto-adds libraries to classpath? | No | No; consumer must still request the module | No | Only if the plugin actively declares dependencies |
+| Auto-sets Java toolchain/test framework? | No | No | No | Possible |
+| Default scope | Build using that catalog | Consumers importing the platform | Configurations with locking enabled and resolved | Projects applying the plugin |
+| Tied to Maven repositories? | Aliases do not replace repositories | Platform can be a project or published module | Locks do not replace repositories/caches | Plugin can configure repositories if needed |
+| Aids CI reproducibility? | Standardizes declarations | Aligns constraints | Preserves selected results | Standardizes build logic |
+| Replaces dependency verification? | No | No | No | No |
 
-Ghi nhớ bằng một câu: **catalog đặt tên; platform ràng buộc; locking giữ kết quả; convention plugin chuẩn hóa cách chạy build**.
+Remember in one sentence: **catalogs name; platforms constrain; locking preserves results; convention plugins standardize how builds run**.
 
-## 3. Version catalog: tên, module, version và bundle
+## 3. Version Catalog: Names, Modules, Versions, and Bundles
 
-Gradle thường tự nhận file `gradle/libs.versions.toml` và tạo catalog mặc định tên `libs` cho các project trong main build. Ví dụ:
+Gradle usually auto-detects `gradle/libs.versions.toml` and generates the default catalog named `libs` for projects in the main build. Example:
 
 ```toml
 [versions]
@@ -81,7 +81,7 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 junit-testing = ["junit-jupiter", "junit-platform-launcher"]
 ```
 
-Kotlin DSL trong một project Java:
+Kotlin DSL in a Java project:
 
 ```kotlin
 dependencies {
@@ -91,20 +91,20 @@ dependencies {
 }
 ```
 
-TOML có ba tầng:
+TOML has three library-related layers:
 
-- **`[versions]`**: nhãn version dùng lại bằng `version.ref`.
-- **`[libraries]`**: alias ánh xạ tới tọa độ module và có thể kèm version.
-- **`[bundles]`**: nhóm nhiều library aliases thành một tên chung.
+- **`[versions]`**: version labels reused via `version.ref`.
+- **`[libraries]`**: aliases mapped to module coordinates and optionally versions.
+- **`[bundles]`**: groups multiple library aliases under one shared name.
 
-Catalog còn có `[plugins]` để khai báo plugin aliases, ví dụ:
+Catalogs also have `[plugins]` to declare plugin aliases, for instance:
 
 ```toml
 [plugins]
 spotless = { id = "com.diffplug.spotless", version = "6.25.0" }
 ```
 
-Và một project có plugin/repository phù hợp có thể sử dụng:
+And a project with a suitable plugin/repository can use:
 
 ```kotlin
 plugins {
@@ -112,45 +112,45 @@ plugins {
 }
 ```
 
-Đoạn Spotless là **minh họa riêng** chứ không phải thành phần bắt buộc của project Java 17 ở phần thực hành. Plugin alias không tự tạo plugin repository; plugin ngoài phải resolve được bằng cấu hình `pluginManagement.repositories` thích hợp.
+The Spotless snippet is a **separate illustration**, not a required part of the Java 17 project in the hands-on section. Plugin aliases do not create plugin repositories; external plugins must be resolvable via proper `pluginManagement.repositories` configuration.
 
-### 3.1. Catalog chỉ tạo request, không chốt version resolved
+### 3.1. A Catalog Only Creates Requests, Not Locked Resolved Versions
 
-Ví dụ alias:
+Example alias:
 
 ```toml
 [libraries]
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version = "3.12.0" }
 ```
 
-và project khai báo `implementation(libs.commons.lang3)`. Gradle nhận một request version `3.12.0`. Nếu graph còn yêu cầu `3.14.0` hoặc platform constraint phù hợp, kết quả có thể được chọn thành `3.14.0` theo conflict resolution.
+and the project declares `implementation(libs.commons.lang3)`. Gradle receives a version request for `3.12.0`. If the graph also requests `3.14.0` or has a matching platform constraint, conflict resolution can select `3.14.0`.
 
-Bởi vậy **requested version khác resolved version**. Catalog không tự ngăn các transitive dependencies đưa yêu cầu version khác vào graph, không áp dụng tự động `strictly`, và cũng không thay thế dependency locking.
+Therefore **requested version differs from resolved version**. A catalog does not stop transitive dependencies from introducing other version requests into the graph, does not automatically apply `strictly`, and does not replace dependency locking.
 
-Lệnh kiểm chứng trong project Java thích hợp:
+Verification command in an appropriate Java project:
 
 ```bash
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Khi dùng multi-project, nên gọi đúng project:
+In a multi-project build, target the right project:
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Đọc output để biết requested và selected version thay vì chỉ nhìn TOML.
+Read the output to see requested and selected versions rather than looking only at TOML.
 
-### 3.2. Alias có thể không khai báo version
+### 3.2. Aliases Can Omit Versions
 
-Nếu version do một platform quản lý, alias chỉ cần module:
+When a version is managed by a platform, the alias only needs the module:
 
 ```toml
 [libraries]
 commons-lang3 = { module = "org.apache.commons:commons-lang3" }
 ```
 
-Kotlin DSL vẫn là:
+Kotlin DSL remains:
 
 ```kotlin
 dependencies {
@@ -158,30 +158,30 @@ dependencies {
 }
 ```
 
-Nhưng build phải có **một nguồn version information thích hợp** từ platform, constraint hoặc yêu cầu khác trong graph. Không có nguồn nào quy định version, resolution module có thể thất bại. Việc alias thiếu version là **lựa chọn thiết kế**, không tự luôn đúng hoặc luôn sai.
+However, the build must have a **proper source of version information** from a platform, constraint, or another request in the graph. Without any version source, resolving the module will fail. Leaving an alias versionless is a **design choice**, not inherently right or wrong.
 
-### 3.3. Alias không phải tọa độ thật
+### 3.3. An Alias Is Not the Real Coordinate
 
-Nếu đổi `commons-lang3` thành `text-utils` trong TOML và dùng `libs.text.utils`, thư viện vẫn có tọa độ `org.apache.commons:commons-lang3`. Đổi alias không đổi package Java, tên JAR được publish hoặc dependency graph nếu module/version thực không đổi.
+If you rename `commons-lang3` to `text-utils` in TOML and use `libs.text.utils`, the library still has coordinates `org.apache.commons:commons-lang3`. Renaming an alias changes neither Java packages, published JAR names, nor the dependency graph if the underlying module/version stay the same.
 
-### 3.4. Catalog trong included builds
+### 3.4. Catalogs in Included Builds
 
-Khi có `includeBuild("build-logic")`, build-logic là một **build độc lập với settings riêng**. Đừng cho rằng accessor `libs` của main build tự xuất hiện trong included build. Nếu build-logic cần catalog, phải chủ động định nghĩa/import nó trong settings của included build hoặc thiết kế cách cung cấp dữ liệu phù hợp.
+When using `includeBuild("build-logic")`, `build-logic` is an **independent build with its own settings**. Do not assume the main build's `libs` accessor automatically appears inside the included build. If `build-logic` needs a catalog, you must actively define/import it in the included build's settings or design an appropriate way to pass data.
 
-Trong ví dụ chính, convention plugin sẽ **không dùng `libs`**, nên không có phụ thuộc vào catalog root trong code build-logic.
+In the main example, the convention plugin will **not use `libs`**, avoiding any dependency on the root catalog inside `build-logic`.
 
-## 4. Dependency platform: một tập version constraints
+## 4. Dependency Platform: A Set of Version Constraints
 
-Platform khác catalog vì nó tham gia **Gradle version resolution**. Có hai dạng phổ biến:
+A platform differs from a catalog because it participates in **Gradle version resolution**. There are two common forms:
 
-- **Local Java platform project** áp dụng plugin `java-platform`, công bố constraints.
-- **External BOM/platform** đã phát hành ở Maven repository, được import qua `platform("group:artifact:version")`.
+- **Local Java platform project** applying the `java-platform` plugin and publishing constraints.
+- **External BOM/platform** published to a Maven repository and imported via `platform("group:artifact:version")`.
 
-Platform không phải nơi liệt kê những dependency mà app chắc chắn sẽ sử dụng. Nó cung cấp constraints khi những module đó được yêu cầu trong graph.
+A platform is not a list of dependencies the app is guaranteed to include. It provides constraints when those modules are requested in the graph.
 
 ### 4.1. Local `java-platform`
 
-Trong project `:platform`, file `platform/build.gradle.kts`:
+In project `:platform`, `platform/build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -204,9 +204,9 @@ dependencies {
 }
 ```
 
-Các constraints từ project `:platform` tham gia resolution của consumer đã import. Dòng `implementation("org.apache.commons:commons-lang3")` vẫn quan trọng: platform **không tự thêm toàn bộ module được nhắc tới**.
+Constraints from `:platform` participate in resolution for the consuming project. The line `implementation("org.apache.commons:commons-lang3")` remains essential: a platform **does not auto-add all modules it mentions**.
 
-Nếu app dùng catalog alias không version, có thể viết:
+If the app uses a versionless catalog alias, you can write:
 
 ```kotlin
 dependencies {
@@ -215,15 +215,15 @@ dependencies {
 }
 ```
 
-Đó là cách kết hợp được dùng ở project thực hành.
+That combination is used in the hands-on project.
 
-### 4.2. Regular platform không phải ép version tuyệt đối
+### 4.2. Regular Platforms Do Not Force Versions Absolutely
 
-Ví dụ một platform có constraint version `3.14.0`; project hoặc dependency khác yêu cầu một version khác. Gradle cần xem toàn bộ version selectors, constraints, attributes và các quy tắc conflict resolution để chọn kết quả.
+Suppose a platform has a constraint for version `3.14.0`, and another project or dependency requests a different version. Gradle evaluates all version selectors, constraints, attributes, and conflict resolution rules to choose the outcome.
 
-Đừng ghi nhớ “platform luôn thắng” hoặc “catalog luôn thắng” như quy luật. **Regular platform** giúp thêm ràng buộc/đề xuất phù hợp vào resolution, không phải câu lệnh bất chấp mọi version requirement.
+Avoid memorizing “platform always wins” or “catalog always wins” as rules. A **regular platform** injects appropriate constraints/recommendations into resolution, not a command overriding all other version requirements.
 
-Có các mức version constraint mạnh hơn:
+Stronger version constraints exist:
 
 ```kotlin
 dependencies {
@@ -237,21 +237,21 @@ dependencies {
 }
 ```
 
-Đây là **phương án thay thế** cho constraint đơn giản ở platform, không phải code bắt buộc phải đặt thêm. Strict version có thể dẫn đến resolution failure khi không tương thích với graph khác.
+This is an **alternative** to a simple platform constraint, not code you must always add. Strict versions can cause resolution failures when incompatible with the rest of the graph.
 
-### 4.3. `platform` và `enforcedPlatform`
+### 4.3. `platform` and `enforcedPlatform`
 
-| Cú pháp | Ý nghĩa | Cần chú ý |
+| Syntax | Meaning | Caution |
 | --- | --- | --- |
-| `platform(project(":platform"))` | Import constraints của local platform | Kết quả còn chịu version resolution chung |
-| `platform("group:bom:version")` | Import BOM hoặc platform đã publish | Cần repository và BOM phù hợp |
-| `enforcedPlatform(...)` | Import constraints với semantics mang tính áp đặt mạnh hơn | Có thể ép transitive consumers; đặc biệt cẩn thận với thư viện được publish |
+| `platform(project(":platform"))` | Imports constraints of a local platform | Outcome still participates in general version resolution |
+| `platform("group:bom:version")` | Imports a published BOM or platform | Requires matching repository and BOM |
+| `enforcedPlatform(...)` | Imports constraints with stronger coercive semantics | Can force transitive consumers; be especially careful in published libraries |
 
-Dùng `enforcedPlatform` một cách tùy tiện để “giải quyết mọi xung đột version” có thể ép consumer khác vào versions không phù hợp. Với Java libraries, regular platform và constraints được thiết kế rõ thường là lựa chọn lành mạnh hơn.
+Using `enforcedPlatform` carelessly to “fix all version conflicts” can force other consumers onto unsuitable versions. For Java libraries, regular platforms and clearly designed constraints are usually healthier choices.
 
 ### 4.4. Maven BOM
 
-Ví dụ một project có thể import BOM đã được phát hành:
+For example, a project can import a published BOM:
 
 ```kotlin
 dependencies {
@@ -259,13 +259,13 @@ dependencies {
 }
 ```
 
-Đây chỉ minh họa cách import một BOM; project Java 17 ở mục 7 **không cần Spring Boot**. BOM mô tả version dependency management, không tự đưa mọi dependency tương ứng vào classpath, cũng không tự áp dụng plugin Spring Boot.
+This only illustrates importing a BOM; the Java 17 project in section 7 **does not need Spring Boot**. A BOM describes dependency version management; it neither dumps every listed dependency onto the classpath nor applies the Spring Boot plugin.
 
-## 5. Dependency locking: lưu graph resolved có kiểm soát
+## 5. Dependency Locking: Saving the Resolved Graph in a Controlled Way
 
-Catalog và platform chủ yếu cung cấp **input cho resolution**. Locking lưu lại **những module versions đã được Gradle chọn** trong các configurations được quản lý.
+Catalogs and platforms primarily supply **inputs to resolution**. Locking saves the **module versions chosen by Gradle** in managed configurations.
 
-Trong `app/build.gradle.kts`:
+In `app/build.gradle.kts`:
 
 ```kotlin
 dependencyLocking {
@@ -273,21 +273,21 @@ dependencyLocking {
 }
 ```
 
-Dòng này bật chế độ locking, **không tự tạo lockfile đầy đủ ngay lập tức**. Cần resolve những configuration mục tiêu bằng lệnh có bật ghi lock:
+This enables locking mode; it **does not generate a full lockfile immediately**. You must resolve target configurations with lock writing enabled:
 
 ```bash
 ./gradlew :app:test :app:run --write-locks
 ```
 
-Với layout Gradle phổ biến, kết quả sẽ tạo/cập nhật file:
+With the common Gradle layout, this creates/updates:
 
 ```text
 app/gradle.lockfile
 ```
 
-Lockfile chứa metadata phiên bản được resolve cho các configuration đã được đưa vào quá trình ghi. Tùy graph, nó có thể liệt kê cả dependency bắc cầu, không chỉ module khai báo trực tiếp trong app.
+The lockfile stores resolved version metadata for the configurations included in the write pass. Depending on the graph, it can list transitive dependencies as well, not only the app's direct declarations.
 
-Mô hình:
+Model:
 
 ```text
 Catalog alias / version request
@@ -302,23 +302,23 @@ Catalog alias / version request
                         v
                 gradle.lockfile
                         |
-             Lần build kế tiếp
+             Next build run
                         |
                         v
-          đối chiếu resolution với lock state
+        verify resolution against lock state
 ```
 
-### 5.1. Locking không thay thế catalog hoặc platform
+### 5.1. Locking Does Not Replace Catalogs or Platforms
 
-- Catalog giúp đọc/viết declarations dễ nhất quán.
-- Platform giúp constraints có ý nghĩa trong version resolution.
-- Lockfile giữ **kết quả được chọn** sau các cơ chế trên.
+- Catalogs make declarations easy to read and write consistently.
+- Platforms give meaningful constraints to version resolution.
+- Lockfiles preserve the **selected outcome** produced by those mechanisms.
 
-Bạn có thể dùng locking mà không có catalog, hoặc dùng catalog/platform mà chưa locking. Nhưng với CI cần tái lập, lockfile được quản lý bằng version control thường có giá trị bổ sung lớn.
+You can use locking without a catalog, or catalogs/platforms without locking. However, for reproducible CI builds, lockfiles tracked in version control provide significant added value.
 
-### 5.2. Lock theo configuration
+### 5.2. Per-Configuration Locking
 
-`lockAllConfigurations()` bật chính sách rộng cho các configurations của project. Nhưng một configuration chưa được resolve **không tự có bản ghi lock** chỉ vì gọi phương thức này. Nếu muốn cấu hình riêng:
+`lockAllConfigurations()` enables the broad policy across the project's configurations. However, an unresolved configuration **does not gain lock entries** merely from calling that method. To target a single configuration:
 
 ```kotlin
 configurations.named("runtimeClasspath") {
@@ -326,56 +326,56 @@ configurations.named("runtimeClasspath") {
 }
 ```
 
-Đây là một mảnh mã đặt trong project đã áp dụng Java plugin hoặc plugin tạo `runtimeClasspath`. Không dán đồng thời nhiều chiến lược locking mà không có mục đích rõ.
+This snippet belongs inside a project with the Java plugin or a plugin creating `runtimeClasspath`. Do not paste multiple locking strategies together without a clear goal.
 
-Một ứng dụng có `compileClasspath`, `runtimeClasspath`, `testCompileClasspath` và `testRuntimeClasspath`; chúng có thể có dependency graphs khác nhau. Việc tạo lock cần resolve đầy đủ những configurations mà tổ chức muốn quản lý.
+An application has `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, and `testRuntimeClasspath`; their dependency graphs can differ. Generating locks requires resolving all configurations your organization intends to manage.
 
-### 5.3. Cập nhật lock khi nâng version
+### 5.3. Updating Locks When Upgrading Versions
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Sửa version catalog, platform constraints hoặc dependency declaration theo thay đổi đã review.
-2. Chạy những tasks hoặc configurations cần được resolve với `--write-locks`.
-3. Đọc diff của `gradle.lockfile`.
-4. Chạy compile/test/integration test phù hợp.
-5. Commit đồng thời thay đổi chính sách version và lockfile.
+1. Update the version catalog, platform constraints, or dependency declarations per reviewed changes.
+2. Run tasks or resolve configurations needing updates with `--write-locks`.
+3. Inspect the `gradle.lockfile` diff.
+4. Run appropriate compile/test/integration tests.
+5. Commit the version policy change and lockfile together.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew :app:test :app:run --write-locks
 ```
 
-Khi cần cập nhật chọn lọc một nhóm dependency theo policy đã đổi, Gradle còn có `--update-locks`:
+When selectively updating a subset of dependencies after policy changes, Gradle also provides `--update-locks`:
 
 ```bash
 ./gradlew :app:test --update-locks org.apache.commons:commons-lang3
 ```
 
-Lệnh này không tự thay mọi constraint bằng phiên bản mới nhất; nó cập nhật lock cho module được chỉ định trong phạm vi resolution đang chạy. Nếu platform vẫn áp đặt chính sách không cho version mới, `--update-locks` không bỏ qua chính sách đó.
+This command does not magically swap every constraint to the latest release; it updates locks for the specified module within the running resolution scope. If a platform still prohibits a newer version, `--update-locks` does not bypass that policy.
 
-### 5.4. Lockfile không lưu artifact checksum
+### 5.4. Lockfiles Do Not Store Artifact Checksums
 
-Lock state chủ yếu giữ **module versions** và mối liên quan tới configuration, không tự đảm bảo JAR có nội dung byte giống nhau nếu repository bị thay artifact. Khi muốn kiểm tra checksum/chữ ký và tính toàn vẹn, sử dụng **dependency verification** kết hợp chính sách repository.
+Lock state primarily records **module versions** and their configuration mappings; it does not ensure a JAR has identical bytes if a repository replaces an artifact in place. To verify checksums/signatures and integrity, use **dependency verification** alongside repository policies.
 
-Lockfile cũng không tự khóa tất cả plugin versions như một cơ chế plugin management đầy đủ. Plugin aliases, `pluginManagement` và plugin repositories là các phần khác phải được quản lý đúng.
+Lockfiles also do not lock all plugin versions as a complete plugin management solution. Plugin aliases, `pluginManagement`, and plugin repositories are separate pieces that must be managed properly.
 
-## 6. Convention plugin: đóng gói cấu hình build dùng chung
+## 6. Convention Plugin: Packaging Shared Build Configuration
 
-Convention plugin là plugin do nhóm xây để nhiều project cùng áp dụng một bộ quy ước, ví dụ:
+A convention plugin is a team-authored plugin allowing multiple projects to apply one shared set of conventions, such as:
 
-- Áp dụng `java` hoặc `java-library` theo vai trò.
-- Đặt toolchain Java 17.
-- Đặt encoding UTF-8 cho các task `JavaCompile`.
-- Cấu hình `Test` dùng JUnit Platform.
-- Thiết lập compiler warnings/test logging/quality plugins nếu cần.
-- Có thể khai báo dependencies, platform hoặc bật locking khi team quyết định.
+- Applying `java` or `java-library` by role.
+- Configuring a Java 17 toolchain.
+- Setting UTF-8 encoding on `JavaCompile` tasks.
+- Configuring `Test` to use JUnit Platform.
+- Enabling compiler warnings/test logging/quality plugins if needed.
+- Optionally declaring dependencies, platforms, or enabling locking when the team chooses.
 
-Phần cuối cùng rất quan trọng: convention plugin **có thể** cấu hình platform/locking, nhưng không **tự** làm việc đó chỉ vì được gọi là convention plugin.
+The last point is crucial: a convention plugin **can** configure platforms/locking, yet it does **not** do so automatically just because it is called a convention plugin.
 
-### 6.1. Tại sao nên dùng plugin thay vì copy cùng code?
+### 6.1. Why Use a Plugin Instead of Copying Code?
 
-Nếu 30 project đều có:
+If 30 projects all repeat:
 
 ```kotlin
 java {
@@ -387,22 +387,22 @@ tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
 }
 ```
 
-việc sửa từ Java 17 sang phiên bản mới có thể phải thay nhiều script. Đưa logic chung vào convention plugin giúp một nơi sở hữu quy ước, giảm copy/paste và dễ kiểm thử.
+upgrading from Java 17 to a newer release could require editing dozens of scripts. Extracting shared logic into a convention plugin gives conventions one owner, reduces copy-paste, and simplifies testing.
 
-### 6.2. Các kiểu build logic
+### 6.2. Build Logic Approaches
 
-| Giải pháp | Phù hợp khi |
+| Solution | Suitable When |
 | --- | --- |
-| Precompiled script plugin trong included build `build-logic` | Muốn quy ước DSL có cấu trúc, tái sử dụng cho nhiều project |
-| Binary plugin viết Java/Kotlin/Groovy | Logic phức tạp hoặc cần kiểm thử đơn vị rõ ràng |
-| `buildSrc` | Build nhỏ muốn đặt logic chung trực tiếp, chấp nhận đặc điểm lifecycle của `buildSrc` |
-| `subprojects { ... }` trong root | Cấu hình đơn giản; càng lớn càng dễ coupling giữa các project |
+| Precompiled script plugin in included build `build-logic` | Want structured DSL conventions reusable across many projects |
+| Binary plugin written in Java/Kotlin/Groovy | Logic is complex or requires thorough unit testing |
+| `buildSrc` | Small build placing shared logic directly, accepting `buildSrc` lifecycle traits |
+| `subprojects { ... }` in root | Simple setup; scales poorly and couples projects together |
 
-Trong dự án thực hành, ta dùng **precompiled Kotlin DSL script plugin** trong included build tên `build-logic`. Đây là giải pháp phổ biến cho multi-project và không yêu cầu publish plugin công khai.
+In the hands-on project, we use a **precompiled Kotlin DSL script plugin** inside an included build named `build-logic`. This is a common multi-project pattern that requires no public plugin publishing.
 
-## 7. Project mẫu đầy đủ: cả bốn cơ chế và Java 17
+## 7. Complete Sample Project: All Four Mechanisms With Java 17
 
-Ví dụ sau cho thấy bốn thành phần **hoạt động đồng thời**. Nó gồm hai project chính `:platform`, `:app` và một included build `build-logic`:
+The following example shows all four components **working together**. It consists of two main projects `:platform`, `:app`, and an included build `build-logic`:
 
 ```text
 dependency-policy-demo/
@@ -421,7 +421,7 @@ dependency-policy-demo/
     └── src/main/kotlin/java17-conventions.gradle.kts
 ```
 
-Dùng một phiên bản Gradle hiện đại tương thích JDK 17 và có JDK 17 sẵn hoặc cơ chế cung cấp toolchain phù hợp. Lần đầu resolve thư viện cần Internet và Maven Central (hoặc cache/proxy đã chứa artifact). Không cần Android SDK.
+Use a modern Gradle version compatible with JDK 17 and have JDK 17 available or a proper toolchain provisioning setup. First-time library resolution requires internet access and Maven Central (or a pre-populated cache/proxy). No Android SDK is needed.
 
 ### 7.1. Settings
 
@@ -442,7 +442,7 @@ rootProject.name = "dependency-policy-demo"
 include("platform", "app")
 ```
 
-`pluginManagement.includeBuild` cho phép build chính tìm plugin được cung cấp từ `build-logic`. `dependencyResolutionManagement.repositories` cung cấp Maven Central cho dependencies của app. `include("platform", "app")` tạo hai project của main build; `build-logic` không phải project `:build-logic` của main build mà là **included build riêng**.
+`pluginManagement.includeBuild` lets the main build discover plugins provided by `build-logic`. `dependencyResolutionManagement.repositories` supplies Maven Central for app dependencies. `include("platform", "app")` registers the main build's two subprojects; `build-logic` is not a `:build-logic` subproject of the main build, but a **separate included build**.
 
 ### 7.2. Catalog
 
@@ -459,7 +459,7 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "jun
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
 ```
 
-Alias `commons-lang3` **không** đặt version: platform sẽ cung cấp constraint cho module này. Hai thư viện phục vụ JUnit 5 có version requests trong catalog. Không có plugin alias ngoài nào cần được tải.
+The `commons-lang3` alias **omits** a version: the platform supplies the constraint for this module. Both JUnit 5 libraries have version requests in the catalog. No external plugin aliases need to be downloaded.
 
 ### 7.3. Platform
 
@@ -477,9 +477,9 @@ dependencies {
 }
 ```
 
-`java-platform` chỉ định project là nơi chứa dependency constraints. Không cần `src/main/java` hoặc một class Java trong project `:platform`. Constraint `3.14.0` không có nghĩa tất cả consumer tự có commons-lang3; app phải import platform và request module.
+`java-platform` designates the project as a container of dependency constraints. No `src/main/java` or Java class is needed in `:platform`. Constraint `3.14.0` does not give every consumer `commons-lang3` automatically; app must import the platform and request the module.
 
-### 7.4. Included build tạo convention plugin
+### 7.4. Included Build Providing the Convention Plugin
 
 **File `build-logic/build.gradle.kts`:**
 
@@ -493,7 +493,7 @@ repositories {
 }
 ```
 
-Trong đoạn này, token `kotlin-dsl` cần được bao bởi backticks theo đúng Kotlin DSL; code fence sau khi hiển thị đã có cú pháp `plugins { `kotlin-dsl` }` với dấu backtick. Đây là cú pháp plugin `kotlin-dsl` tích hợp dùng để biên dịch precompiled script plugin.
+In this snippet, the `kotlin-dsl` token must be wrapped in backticks per Kotlin DSL syntax; the rendered code fence above contains `plugins { `kotlin-dsl` }` with backticks. This built-in `kotlin-dsl` plugin compiles precompiled script plugins.
 
 **File `build-logic/src/main/kotlin/java17-conventions.gradle.kts`:**
 
@@ -515,11 +515,11 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 }
 ```
 
-Tên file `java17-conventions.gradle.kts` tạo ID plugin `java17-conventions`. Plugin áp dụng `java`, đặt Java 17, encoding và cấu hình `Test`. Nó **không** tự thêm JUnit Jupiter vào test dependencies và **không** tự tạo lockfile.
+The filename `java17-conventions.gradle.kts` produces plugin ID `java17-conventions`. The plugin applies `java`, sets Java 17, encoding, and configures `Test`. It **does not** automatically add JUnit Jupiter to test dependencies and **does not** create a lockfile on its own.
 
-Trong build có JDK đủ dùng, Gradle biên dịch precompiled script plugin để áp dụng vào app. Nếu cần dùng plugin bên ngoài trong build-logic, phải cấu hình repository và dependencies cho included build; root catalog không mặc nhiên có sẵn trong đó.
+In a build with a suitable JDK, Gradle compiles the precompiled script plugin to apply to app. If external plugins are needed inside `build-logic`, configure repositories and dependencies for the included build; the root catalog is not available there by default.
 
-### 7.5. App: nối cả bốn thành phần
+### 7.5. App: Wiring All Four Components Together
 
 **File `app/build.gradle.kts`:**
 
@@ -546,16 +546,16 @@ dependencyLocking {
 }
 ```
 
-Phân tích từng nhóm:
+Breakdown of each part:
 
-1. **Convention plugin:** `id("java17-conventions")` áp dụng chính sách Java 17, UTF-8, JUnit Platform.
-2. **Platform:** `platform(project(":platform"))` đưa version constraint của commons-lang3 vào graph.
-3. **Catalog:** `libs.commons.lang3`, `libs.junit.jupiter`, `libs.junit.platform.launcher` tạo các dependency requests tương ứng.
-4. **Locking:** `lockAllConfigurations()` bật chính sách khóa version resolved cho các configurations được quản lý khi chúng được resolve.
+1. **Convention plugin:** `id("java17-conventions")` applies Java 17, UTF-8, and JUnit Platform policies.
+2. **Platform:** `platform(project(":platform"))` injects the `commons-lang3` version constraint into the graph.
+3. **Catalog:** `libs.commons.lang3`, `libs.junit.jupiter`, `libs.junit.platform.launcher` generate the respective dependency requests.
+4. **Locking:** `lockAllConfigurations()` enables resolved-version locking policy for managed configurations when resolved.
 
-`application` cung cấp task `run` và áp dụng các khả năng Java phù hợp; convention plugin cùng áp dụng `java` không tạo hai ứng dụng khác nhau.
+`application` provides the `run` task and suitable Java capabilities; the convention plugin also applying `java` does not create two separate applications.
 
-### 7.6. Chương trình Java 17
+### 7.6. Java 17 Program
 
 **File `app/src/main/java/demo/Main.java`:**
 
@@ -575,7 +575,7 @@ public final class Main {
 }
 ```
 
-Hàm `StringUtils.capitalize` viết hoa ký tự đầu, không tự viết hoa mọi từ.
+`StringUtils.capitalize` capitalizes only the first character, not every word.
 
 **File `app/src/test/java/demo/MainTest.java`:**
 
@@ -595,138 +595,138 @@ final class MainTest {
 }
 ```
 
-Đây là test JUnit Jupiter. Convention plugin chọn JUnit Platform; dependency `junit-jupiter` cung cấp API/engine JUnit phù hợp, và `junit-platform-launcher` được khai báo cho runtime của test.
+This is a JUnit Jupiter test. The convention plugin selects JUnit Platform; dependency `junit-jupiter` supplies the appropriate JUnit API/engine, and `junit-platform-launcher` is declared for test runtime.
 
-### 7.7. Lệnh build và output
+### 7.7. Build Commands and Output
 
-Nếu repo đã có Gradle Wrapper, dùng Wrapper đó. Với thư mục hoàn toàn mới chưa có Wrapper, máy cần một bản Gradle tương thích cài sẵn để chạy một lần:
+If the repo already has a Gradle Wrapper, use it. For a brand-new folder without a Wrapper, the machine needs a compatible preinstalled Gradle to run once:
 
 ```bash
 gradle wrapper
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 ./gradlew :app:run --quiet
 ./gradlew :app:test --console=plain
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat :app:run --quiet
 .\gradlew.bat :app:test --console=plain
 ```
 
-Khi dependencies và toolchain được cung cấp chính xác, stdout **do chương trình Main in** là:
+When dependencies and toolchains are properly supplied, stdout **printed by Main** is:
 
 ```text
 Hello from gradle
 ```
 
-Đây không phải cam kết toàn bộ Gradle log chỉ có một dòng; khi chạy lần đầu có thể có thông báo tải/cấu hình môi trường. Kiểm tra kết quả JUnit bằng trạng thái `:app:test` và báo cáo:
+This is not a promise that all Gradle output is one line; the first run may emit download/environment messages. Verify JUnit execution via `:app:test` status and the report:
 
 ```text
 app/build/reports/tests/test/index.html
 ```
 
-Các kết quả test XML thường nằm dưới `app/build/test-results/test`. Khi test báo `NO-SOURCE` hoặc `SKIPPED`, không nên kết luận kiểm thử đã được thực thi thành công.
+XML test results typically sit under `app/build/test-results/test`. When tests report `NO-SOURCE` or `SKIPPED`, do not claim tests executed successfully.
 
-### 7.8. Ghi dependency lockfile
+### 7.8. Writing the Dependency Lockfile
 
-Với `dependencyLocking` đã bật, chạy:
+With `dependencyLocking` enabled, run:
 
 ```bash
 ./gradlew :app:test :app:run --write-locks
 ```
 
-Sau resolution, Gradle thường tạo/cập nhật:
+After resolution, Gradle normally creates/updates:
 
 ```text
 app/gradle.lockfile
 ```
 
-Lock state có thể bao gồm dependencies bắc cầu và nhiều configurations đã được resolve. Không tự viết lockfile bằng tay dựa trên hai dòng dependencies ở app.
+Lock state may include transitive dependencies and multiple resolved configurations. Never hand-write a lockfile based solely on the two dependency lines in app.
 
-Chạy lại bình thường:
+Run normally again:
 
 ```bash
 ./gradlew :app:test :app:run
 ```
 
-Khi dùng CI và Git, nên commit lockfile cùng catalog/platform/build scripts để kiểm soát version đã chọn. Với project khác, file lock của project đó cần được quản lý tương ứng; không suy luận một lockfile của app tự khóa graph của mọi project.
+In CI and Git workflows, commit the lockfile alongside the catalog/platform/build scripts to control selected versions. For other projects, each project's lockfile must be managed individually; do not assume app's lockfile locks graphs across all projects.
 
-## 8. Kiểm chứng vai trò từng công cụ bằng thí nghiệm
+## 8. Verifying Each Tool's Role via Experiments
 
-### 8.1. Đổi alias trong catalog
+### 8.1. Renaming an Alias in the Catalog
 
-Trong TOML, đổi alias `commons-lang3` thành `text-utils`, giữ nguyên `module` và không thêm version. Trong app, đổi:
+In TOML, rename alias `commons-lang3` to `text-utils`, keeping `module` unchanged and still versionless. In app, change:
 
 ```kotlin
 implementation(libs.commons.lang3)
 ```
 
-thành:
+to:
 
 ```kotlin
 implementation(libs.text.utils)
 ```
 
-Nếu module vẫn là commons-lang3 và platform giữ nguyên, resolved dependency không cần đổi. Tên alias là **giao diện cho build scripts**, không phải identity của Maven artifact.
+Since the module remains `commons-lang3` and the platform is unchanged, the resolved dependency stays the same. Alias names are an **interface for build scripts**, not the Maven artifact's identity.
 
-### 8.2. Bỏ platform nhưng giữ alias không version
+### 8.2. Removing the Platform While Keeping a Versionless Alias
 
-Trong bản sao, bỏ:
+In a copy, remove:
 
 ```kotlin
 implementation(platform(project(":platform")))
 ```
 
-và vẫn giữ `implementation(libs.commons.lang3)`. Lúc này module không được catalog khai báo version và cũng không còn constraint từ platform. Nếu không có nguồn version khác trong graph, Gradle không đủ thông tin để chọn module version và resolution có thể fail.
+while keeping `implementation(libs.commons.lang3)`. Now the module has neither a catalog-declared version nor a platform constraint. Without another version source in the graph, Gradle lacks enough information to pick a module version and resolution fails.
 
-Thực nghiệm cho thấy catalog chỉ đặt tên, còn platform có thể là **nguồn chính của version policy**. Khôi phục platform sau thử nghiệm.
+This experiment shows the catalog only names the dependency, whereas the platform can be the **primary source of version policy**. Restore the platform after testing.
 
-### 8.3. Cho catalog request một version khác platform
+### 8.3. Making the Catalog Request a Version Different From the Platform
 
-Đổi alias TOML sang:
+Change the TOML alias to:
 
 ```toml
 [libraries]
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version = "3.12.0" }
 ```
 
-giữ constraint platform ở `3.14.0`. Nếu không bị lock cũ chi phối và không có constraints khác, Gradle thường chọn `3.14.0` theo version conflict resolution. Kiểm tra thay vì đoán:
+keeping the platform constraint at `3.14.0`. Without an existing lock overriding it or other constraints, Gradle normally selects `3.14.0` via version conflict resolution. Verify instead of guessing:
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Kết quả minh họa này chứng minh **version trong catalog là request**, không bảo đảm chính nó là version được chọn cuối cùng. Khi lockfile đã được tạo, cần xử lý lock theo quy trình cập nhật thay vì dùng thí nghiệm này để kết luận thiếu chính xác.
+This result proves **a version in a catalog is a request**, with no guarantee it will be the final selected version. When a lockfile already exists, follow the lock-update process rather than drawing inaccurate conclusions from this experiment.
 
-### 8.4. Thay platform constraint trong khi có lockfile
+### 8.4. Updating a Platform Constraint While a Lockfile Exists
 
-Giả sử tổ chức xác nhận một version commons-lang3 mới phù hợp và thay constraint `3.14.0` trong `:platform`. Không nên kỳ vọng lockfile tự thay theo khi chạy build bình thường. Một workflow hợp lệ là:
+Suppose the organization validates a newer compatible `commons-lang3` version and changes constraint `3.14.0` in `:platform`. Do not expect the lockfile to update automatically on a regular build. A valid workflow is:
 
 ```bash
 ./gradlew :app:test :app:run --write-locks
 ```
 
-Sau đó đọc diff lockfile, chạy lại không có `--write-locks` và review kết quả. Nếu cần cập nhật chọn lọc một module, cân nhắc `--update-locks`. Từ đó thấy sự khác nhau: **platform là policy; locking là resolved state**.
+Then inspect the lockfile diff, re-run without `--write-locks`, and review the outcome. To selectively update one module, consider `--update-locks`. This highlights the difference: **a platform is policy; locking is resolved state**.
 
-### 8.5. Bỏ convention plugin
+### 8.5. Removing the Convention Plugin
 
-Tạm bỏ `id("java17-conventions")` trong app nhưng giữ `application`. Task Java vẫn tồn tại vì application plugin, nhưng toolchain 17, encoding UTF-8 và `useJUnitPlatform()` **do convention plugin cung cấp** không còn tự được cấu hình theo quy ước bài thực hành.
+Temporarily remove `id("java17-conventions")` in app while keeping `application`. Java tasks still exist via the application plugin, yet Java 17 toolchain, UTF-8 encoding, and `useJUnitPlatform()` **provided by the convention plugin** are no longer configured per lab conventions.
 
-Kết quả tùy JDK đang dùng và cấu hình Gradle còn lại. Không nên giả định chỉ có dependency JUnit Jupiter thì mọi task `test` tự biết chạy JUnit Platform. Khôi phục plugin trước khi chạy lại test chính thức.
+Behavior depends on the active JDK and remaining Gradle setup. Never assume simply having a JUnit Jupiter dependency makes every `test` task automatically run JUnit Platform. Restore the plugin before running official tests again.
 
-### 8.6. Lock chưa được ghi và lock đã ghi
+### 8.6. Unwritten Lock vs Written Lock
 
-`lockAllConfigurations()` chưa phải một danh sách version cụ thể. Sau khi chạy `--write-locks` và có lockfile được review, build mới có cơ sở lock state. Locking không thay thế việc lựa chọn dependency đúng ban đầu; nó giúp duy trì kết quả đã chọn.
+`lockAllConfigurations()` is not yet a concrete list of versions. Only after running `--write-locks` and having a reviewed lockfile does the build have an enforced lock state. Locking does not replace choosing proper dependencies upfront; it preserves the chosen result.
 
-## 9. DependencyInsight, outgoing variants và kiểm tra graph
+## 9. DependencyInsight, Outgoing Variants, and Inspecting Graphs
 
-Một số lệnh hữu ích trong ví dụ:
+Useful commands in this example:
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -737,122 +737,122 @@ Một số lệnh hữu ích trong ví dụ:
 ./gradlew javaToolchains
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `dependencies`: đọc graph đã resolve ở **đúng configuration**.
-- `dependencyInsight`: xem vì sao một version được chọn, request đến từ đâu, có platform/constraint liên quan không.
-- `outgoingVariants`: quan sát những variant mà platform project công bố theo plugin/model.
-- `javaToolchains`: xem các toolchains Gradle tìm thấy, hữu ích khi Java 17 không sẵn.
+- `dependencies`: inspects the resolved graph for the **exact configuration**.
+- `dependencyInsight`: reveals why a version was chosen, where requests originated, and whether platforms/constraints participated.
+- `outgoingVariants`: shows variants exposed by the platform project per its plugin/model.
+- `javaToolchains`: lists toolchains discovered by Gradle, useful when Java 17 is unavailable.
 
-Đừng gán lỗi dependency version cho Java toolchain hoặc ngược lại. Hai lỗi có thể xuất hiện trong cùng build nhưng cần kiểm tra riêng.
+Do not blame dependency version errors on Java toolchains or vice versa. Both issues can appear in the same build and must be checked separately.
 
-## 10. Platform, locking và security/compliance
+## 10. Platforms, Locking, and Security/Compliance
 
-Platform và locking hữu ích cho tính nhất quán phiên bản, nhưng chúng chưa tạo đủ chuỗi tin cậy:
+Platforms and locking help version consistency, yet they do not complete the entire trust chain:
 
-- **Repository policy:** module đến từ nguồn được phép hay không?
-- **Dependency verification:** checksum/chữ ký của artifact có phù hợp không?
-- **License/security review:** thư viện có được phép dùng và đã được rà soát rủi ro không?
-- **Dependency locking:** resolved version có ổn định giữa các lần build không?
-- **Platform constraints:** các modules có tuân thủ version policy chung không?
+- **Repository policy:** do modules come from approved sources?
+- **Dependency verification:** do artifact checksums/signatures match?
+- **License/security review:** is the library permitted and vetted for risks?
+- **Dependency locking:** are resolved versions consistent across builds?
+- **Platform constraints:** do modules obey shared version policies?
 
-Nếu một artifact bị publish lại cùng `group:artifact:version` nhưng nội dung đổi, việc khóa version **không tự xác minh byte content**. Nếu CI thiếu repository/credential, lockfile đúng cũng không giúp tải artifact. Khi dùng internal Maven repository, cần giữ quyền truy cập tối thiểu và không để token trong build scripts.
+If an artifact is republished under the same `group:artifact:version` with modified contents, version locking **does not verify byte contents**. If CI lacks repository access/credentials, even a valid lockfile cannot fetch artifacts. When using an internal Maven repository, maintain least-privilege access and keep tokens out of build scripts.
 
-Những bản phát hành thường xuyên nên có quy trình cập nhật dependency, test, kiểm tra CVE/license và review lockfile. Lock không nên bị bỏ qua khi có lỗi nhưng cũng không nên bị giữ mãi không update.
+Regular releases need a workflow for dependency updates, tests, CVE/license checks, and lockfile reviews. Locks should neither be bypassed on failure nor frozen forever without updates.
 
-## 11. Lỗi phổ biến và cách xử lý
+## 11. Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Unresolved reference: libs` | Catalog chưa nạp, sai build scope, included build không có catalog | Kiểm tra `gradle/libs.versions.toml` và settings |
-| Alias không được IDE nhận diện | Tên alias sai hoặc model chưa được đồng bộ | Đọc TOML, reload Gradle model |
-| Đã khai báo library trong TOML nhưng app thiếu class | Chưa dùng alias trong dependencies | Thêm vào `implementation`/configuration đúng |
-| Version resolved khác catalog | Constraints/graph/lock chi phối | Chạy `dependencyInsight` |
-| Import platform nhưng không có thư viện trên classpath | Platform không tự thêm dependency | Khai báo module trực tiếp/bắc cầu phù hợp |
-| `java-platform` không có `constraints.api` | Thiếu plugin hoặc sai cấu hình | Dùng `plugins { id("java-platform") }` |
-| Enforced platform làm lỗi consumer | Version bị áp đặt quá mạnh | Xem lại regular platform và constraints |
-| Nâng platform nhưng build fail vì lock | Lock state chưa cập nhật cho graph mới | Review và dùng `--write-locks` |
-| Lockfile thiếu dependency mong đợi | Configuration tương ứng chưa resolve/ghi lock | Chạy task resolution đúng configuration |
-| Build offline fail dù đã lock | Artifact/metadata chưa có cache | Kiểm tra repository/cache/`--offline` |
-| `java17-conventions` not found | Chưa `includeBuild("build-logic")` hoặc sai plugin ID/tên file | Kiểm tra settings/file path |
-| `build-logic` không thấy `libs` | Included build độc lập, catalog không tự chia sẻ | Chủ động cấu hình catalog cho included build nếu cần |
-| JUnit 5 test không chạy | Thiếu dependencies hoặc `useJUnitPlatform()` | Kiểm tra plugin và task `Test` |
-| Java compile dùng version khác 17 | Convention plugin không áp dụng hoặc toolchain không có | Xem `javaToolchains` và `compileJava --info` |
-| CI dùng artifact khác laptop dù cùng versions | Nguồn repository, checksum, JDK hoặc môi trường khác | Quản lý verification, Wrapper, toolchain, CI |
-| Build có `UP-TO-DATE` nhưng không được cache output | Up-to-date và build cache là hai cơ chế khác | Phân biệt `UP-TO-DATE` với `FROM-CACHE` |
+| `Unresolved reference: libs` | Catalog not loaded, wrong build scope, included build lacks catalog | Check `gradle/libs.versions.toml` and settings |
+| Alias not recognized by IDE | Wrong alias name or model not synced | Inspect TOML, reload Gradle model |
+| Library declared in TOML yet app misses classes | Alias not used in dependencies | Add to `implementation`/proper configuration |
+| Resolved version differs from catalog | Constraints/graph/lock govern selection | Run `dependencyInsight` |
+| Imported platform yet classpath has no libraries | Platform does not auto-add dependencies | Declare direct/transitive modules properly |
+| `java-platform` lacks `constraints.api` | Missing plugin or wrong configuration | Use `plugins { id("java-platform") }` |
+| Enforced platform breaks consumers | Overly aggressive version coercion | Revisit regular platform and constraints |
+| Upgraded platform yet build fails on lock | Lock state not updated for new graph | Review and run `--write-locks` |
+| Lockfile missing expected dependency | Corresponding configuration not resolved/locked | Run resolution task on that configuration |
+| Offline build fails despite lock | Artifacts/metadata missing from cache | Check repository/cache/`--offline` |
+| `java17-conventions` not found | Missing `includeBuild("build-logic")` or wrong plugin ID/filename | Check settings/file paths |
+| `build-logic` cannot see `libs` | Independent included build; catalog not auto-shared | Explicitly configure catalog for included build if needed |
+| JUnit 5 tests do not run | Missing dependencies or `useJUnitPlatform()` | Check plugin and `Test` task config |
+| Java compiles with version other than 17 | Convention plugin not applied or toolchain missing | Run `javaToolchains` and `compileJava --info` |
+| CI fetches different artifact than laptop with same versions | Differing repos, checksums, JDK, or environment | Govern verification, Wrapper, toolchains, CI |
+| Build shows `UP-TO-DATE` without caching output | Up-to-date checks and build cache are separate mechanisms | Distinguish `UP-TO-DATE` from `FROM-CACHE` |
 
-### Quy trình debug ngắn
+### Short Debugging Workflow
 
-1. **Tìm module thật**: alias TOML ánh xạ tới `group:artifact` nào?
-2. **Xem nơi đặt version**: catalog, platform, constraint, dependency trực tiếp hay transitive?
-3. **Xem configuration**: `compileClasspath` hay `runtimeClasspath`? Có import platform không?
-4. **Xem lock state**: lockfile đã được tạo/commit/cập nhật chưa?
-5. **Chạy dependencyInsight** và đọc selected version.
-6. **Nếu lỗi Java/toolchain**, kiểm tra convention plugin và JDK thay vì thay dependencies vô cớ.
-7. **Nếu lỗi tải artifact**, kiểm tra Maven repositories, network, credentials và verification.
-8. **Chạy test thực**, không chỉ xem dependency graph.
+1. **Locate the real module:** which `group:artifact` does the TOML alias map to?
+2. **Locate version sources:** catalog, platform, constraint, direct dependency, or transitive?
+3. **Check configuration:** `compileClasspath` or `runtimeClasspath`? Was the platform imported?
+4. **Check lock state:** was the lockfile created/committed/updated?
+5. **Run `dependencyInsight`** and read the selected version.
+6. **For Java/toolchain errors,** check the convention plugin and JDK instead of blindly changing dependencies.
+7. **For artifact download errors,** check Maven repositories, network, credentials, and verification.
+8. **Run real tests,** not just dependency graph inspections.
 
-## 12. Thiết kế trách nhiệm trong một tổ chức
+## 12. Responsibility Boundaries in an Organization
 
-Một cách phân chia dễ bảo trì:
+A maintainable division of ownership:
 
-| Vùng sở hữu | Nội dung nên quản lý |
+| Ownership Area | What Should Be Managed |
 | --- | --- |
-| `gradle/libs.versions.toml` | Tên aliases, module coordinates, version requests phù hợp |
-| `:platform` | Constraints cho những thư viện cần alignment |
-| `app/gradle.lockfile` | Versions đã resolve của app theo cấu hình locking |
-| `build-logic` | Java toolchain, test framework config, các convention tasks/plugins |
-| `settings.gradle.kts` | Project includes, plugin build, repository policy |
-| `gradle/wrapper` | Gradle distribution cho nhóm/CI |
-| Dependency verification metadata | Artifact integrity nếu dự án dùng verification |
+| `gradle/libs.versions.toml` | Alias names, module coordinates, appropriate version requests |
+| `:platform` | Constraints for libraries needing alignment |
+| `app/gradle.lockfile` | Resolved versions of app per locking configuration |
+| `build-logic` | Java toolchains, test framework config, convention tasks/plugins |
+| `settings.gradle.kts` | Project includes, plugin builds, repository policies |
+| `gradle/wrapper` | Gradle distribution for the team/CI |
+| Dependency verification metadata | Artifact integrity if the project uses verification |
 
-Không nhất thiết có đầy đủ mọi vùng trong project nhỏ. Nhưng khi build có nhiều module, tách trách nhiệm giúp bạn trả lời “version này đến từ đâu?” và “đoạn cấu hình JUnit này đến từ đâu?” mà không phải đọc mọi build script.
+Small projects do not necessarily need every single area. Yet as builds grow across modules, separating responsibilities lets you answer “where did this version come from?” and “where did this JUnit config come from?” without reading every build script.
 
-**Mẹo:** nếu một convention plugin muốn tự thêm platform dependency, hãy đặt điều đó thật rõ trong plugin hoặc tạo plugin chuyên cho policy dependency. Đừng ngầm buộc mọi module, kể cả platform project hoặc module không có Java, phải chịu cấu hình không phù hợp.
+**Tip:** if a convention plugin wants to automatically add a platform dependency, make that explicit in the plugin or create a dedicated dependency-policy plugin. Never silently force every module—including platform projects or non-Java modules—into unsuitable configurations.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercises
 
-**Bài tập A — nối công cụ với chức năng.** Từ bốn nhu cầu: đặt tên library, đồng bộ constraints, giữ resolved version, cấu hình Java 17/JUnit, hãy chọn công cụ phù hợp và giải thích vì sao không thay thế cho nhau.
+**Exercise A — Matching tools to functions.** Given four needs: naming libraries, aligning constraints, preserving resolved versions, and configuring Java 17/JUnit, choose the right tool for each and explain why they do not replace one another.
 
-**Bài tập B — chạy project mẫu.** Tạo các file ở mục 7, chạy `:app:run`, `:app:test` và kiểm tra stdout `Hello from gradle` cùng báo cáo test. Toolchain 17 đến từ đâu? Version commons-lang3 đến từ đâu?
+**Exercise B — Running the sample project.** Create the files from section 7, run `:app:run` and `:app:test`, and verify stdout `Hello from gradle` along with test reports. Where does the Java 17 toolchain come from? Where does the `commons-lang3` version come from?
 
-**Bài tập C — đổi alias.** Đổi `commons-lang3` thành `text-utils` trong catalog, sửa accessor ở app, rồi chạy dependencyInsight. Vì sao module thật không đổi?
+**Exercise C — Renaming an alias.** Rename `commons-lang3` to `text-utils` in the catalog, update the accessor in app, then run `dependencyInsight`. Why did the underlying module stay unchanged?
 
-**Bài tập D — bỏ platform.** Giữ alias commons-lang3 không version nhưng bỏ import platform ở app. Dự đoán resolution và lý do. Khôi phục sau khi thử.
+**Exercise D — Removing the platform.** Keep the versionless `commons-lang3` alias while removing the platform import from app. Predict the resolution outcome and reason. Restore afterward.
 
-**Bài tập E — platform và catalog xung đột.** Thêm version request `3.12.0` cho catalog alias trong bản sao, giữ constraint platform `3.14.0`. Đọc dependencyInsight. Khi đã có lockfile, cần làm gì trước khi kết luận bản nào được chọn?
+**Exercise E — Platform and catalog conflict.** Add version request `3.12.0` to the catalog alias in a copy while keeping platform constraint `3.14.0`. Inspect `dependencyInsight`. When a lockfile already exists, what must be done before concluding which version is selected?
 
-**Bài tập F — tạo lockfile.** Chạy `:app:test :app:run --write-locks`, mở `app/gradle.lockfile`, xem các module versions và configurations. Chạy lại bình thường. Tại sao nên commit file này trong CI workflow?
+**Exercise F — Creating a lockfile.** Run `:app:test :app:run --write-locks`, open `app/gradle.lockfile`, and inspect module versions and configurations. Run normally again. Why should this file be committed in a CI workflow?
 
-**Bài tập G — nâng version policy.** Đổi platform constraint thành version đã được nhóm xác nhận tương thích. Cập nhật lock theo quy trình và xem diff. Vì sao lockfile không tự “theo” mọi thay đổi của platform mà không cần quyết định cập nhật?
+**Exercise G — Upgrading version policy.** Change the platform constraint to a team-verified compatible version. Update the lock per workflow and inspect the diff. Why does a lockfile not automatically “follow” every platform change without an explicit update step?
 
-**Bài tập H — thử gỡ convention plugin.** Trong bản sao app, gỡ plugin `java17-conventions`, quan sát sự khác nhau ở Java toolchain và task `test`. Thử chạy test rồi khôi phục plugin. Đâu là phần trách nhiệm của convention plugin, đâu là phần của JUnit dependency?
+**Exercise H — Removing the convention plugin.** In a copy of app, remove plugin `java17-conventions` and observe differences in Java toolchain and the `test` task. Try running tests, then restore the plugin. Which parts belong to the convention plugin and which to JUnit dependencies?
 
-**Bài tập I — so sánh cache.** Sau khi có lockfile, chạy `--offline` trên máy đã có cache và trên môi trường sạch. Giải thích vì sao cùng lockfile không đảm bảo offline build thành công.
+**Exercise I — Comparing caches.** After creating a lockfile, run `--offline` on a machine with a warm cache versus a clean environment. Explain why having a lockfile alone does not guarantee an offline build succeeds.
 
-**Bài tập J — mô hình cho nhiều ứng dụng.** Thiết kế build gồm `:platform` dùng chung, catalog aliases, convention plugins theo loại module và lockfiles của từng app. Nêu cách nhóm review thay đổi platform và lockfiles mà không tạo sự lệ thuộc ngầm.
+**Exercise J — Multi-application architecture.** Design a build with a shared `:platform`, catalog aliases, role-based convention plugins, and per-app lockfiles. Outline how the team reviews platform and lockfile changes without creating hidden coupling.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Version catalog có tự đưa thư viện vào classpath không?
-2. Version nằm trong TOML có chắc là resolved version cuối không?
-3. Platform constraint có tự tải mọi dependency mà nó nhắc tới không?
-4. `platform(...)` và `enforcedPlatform(...)` khác nhau ra sao?
-5. `strictly(...)` có khác regular version constraint không?
-6. `lockAllConfigurations()` có tự tạo lockfile nếu chưa resolve configuration nào không?
-7. Muốn ghi lock state, lệnh gì thường được dùng?
-8. Vì sao phải review lockfile mỗi lần nâng dependency?
-9. Lockfile có xác minh checksum artifact không?
-10. Convention plugin có tự quản lý mọi version không?
-11. Tại sao `build-logic` không tự thấy catalog `libs` của main build?
-12. Precompiled plugin ID `java17-conventions` đến từ file nào?
-13. `useJUnitPlatform()` và `testImplementation(libs.junit.jupiter)` giải quyết hai việc khác nhau thế nào?
-14. Có thể dùng catalog mà không có platform không?
-15. Có thể dùng platform mà không có catalog không?
-16. Vì sao CI cần cả Wrapper, toolchain, repository và lock state thay vì chỉ catalog?
-17. Khi `dependencyInsight` hiện version khác TOML, cần kiểm tra những nguồn version nào?
-18. `--offline` và `--write-locks` tác động hai phần khác nhau thế nào?
-19. Khi nào convention plugin phù hợp hơn chép block `subprojects`?
-20. Thử nghiệm nào chứng minh platform và convention plugin có vai trò khác nhau?
+1. Does a version catalog automatically place libraries onto the classpath?
+2. Is a version written in TOML guaranteed to be the final resolved version?
+3. Does a platform constraint automatically download every dependency it mentions?
+4. How do `platform(...)` and `enforcedPlatform(...)` differ?
+5. How does `strictly(...)` differ from a regular version constraint?
+6. Does `lockAllConfigurations()` create a lockfile if no configurations have been resolved yet?
+7. Which flag is commonly used to write lock state?
+8. Why must lockfiles be reviewed on every dependency upgrade?
+9. Does a lockfile verify artifact checksums?
+10. Does a convention plugin automatically manage all versions?
+11. Why does `build-logic` not automatically see the main build's `libs` catalog?
+12. Which file produces precompiled plugin ID `java17-conventions`?
+13. How do `useJUnitPlatform()` and `testImplementation(libs.junit.jupiter)` solve two different tasks?
+14. Can you use a catalog without a platform?
+15. Can you use a platform without a catalog?
+16. Why does CI need Wrapper, toolchains, repositories, and lock state rather than just a catalog?
+17. When `dependencyInsight` shows a version different from TOML, which version sources should you check?
+18. How do `--offline` and `--write-locks` affect two different parts of the build?
+19. When is a convention plugin preferable to copying a `subprojects` block?
+20. Which experiment demonstrates that platforms and convention plugins serve different roles?
 
-**Ghi nhớ:** **Version catalog** làm rõ tên và tạo dependency requests; **platform** cung cấp constraints để chọn phiên bản tương thích; **dependency locking** giữ version resolved của graph; **convention plugin** tái sử dụng logic cấu hình Gradle. Kết hợp chúng theo trách nhiệm rõ ràng, kiểm chứng bằng `dependencyInsight`, lockfile, Java compilation và test thực tế để có build vừa dễ bảo trì vừa đáng tin cậy.
+**Takeaway:** **Version catalogs** clarify names and create dependency requests; **platforms** supply constraints to pick compatible versions; **dependency locking** preserves the graph's resolved versions; **convention plugins** reuse Gradle configuration logic. Combine them with clear boundaries and verify via `dependencyInsight`, lockfiles, Java compilation, and real tests to achieve maintainable and reliable builds.

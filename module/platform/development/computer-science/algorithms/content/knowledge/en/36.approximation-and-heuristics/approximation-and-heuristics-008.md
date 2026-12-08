@@ -1,107 +1,107 @@
-# Tìm kiếm cục bộ và thiết kế lân cận
+# Local Search and Neighborhood Design
 
-**Tìm kiếm cục bộ** (*local search*) là một họ phương pháp giải bài toán tối ưu bằng cách bắt đầu với **một lời giải hiện tại**, tạo ra những lời giải “gần” nó theo một quy tắc gọi là **lân cận** (*neighborhood*), rồi chọn một phép biến đổi (*move*) để cải thiện hàm mục tiêu. Khác với vét cạn, thuật toán thường **không duyệt toàn bộ không gian nghiệm**; nó tập trung vào một vùng nhỏ quanh lời giải đang giữ và di chuyển dần đến những vị trí hứa hẹn.
+**Local search** is a family of optimization methods that starts from a **current solution**, generates “nearby” candidates according to a rule called a **neighborhood**, and selects a transformation (**move**) to improve the objective function. Unlike exhaustive search, the algorithm normally **does not scan the entire solution space**; it focuses on a small region around the incumbent and steps toward promising states.
 
-Mô hình cơ bản cho bài **tối thiểu hóa**:
+Basic model for a **minimization** problem:
 
-- **`S`**: không gian các lời giải **hợp lệ** (*feasible solutions*).
-- **`f:S→ℝ`**: hàm mục tiêu, cần làm **nhỏ nhất**.
-- **`N(s)⊆S`**: tập lân cận của lời giải `s`, gồm những lời giải thu được bằng các phép biến đổi được phép.
-- **`s₀∈S`**: lời giải khởi tạo.
-- Mỗi vòng tìm `s'∈N(s)` với **`f(s')<f(s)`**, chuyển `s←s'`, rồi lặp.
+- **`S`**: space of **feasible solutions**.
+- **`f:S→ℝ`**: objective function to **minimize**.
+- **`N(s)⊆S`**: neighborhood of solution `s`, consisting of solutions reachable via allowed moves.
+- **`s₀∈S`**: initial solution.
+- In each round, look for `s'∈N(s)` with **`f(s')<f(s)`**, move `s←s'`, and repeat.
 
-Khi không còn lân cận nào có giá trị nhỏ hơn, ta đạt **cực tiểu cục bộ theo N** (*local minimum*): **`f(s)≤f(t)` với mọi `t∈N(s)`**. Đây **không đồng nghĩa** với cực tiểu toàn cục `f(s)≤f(t)` cho mọi `t∈S`. Chất lượng lời giải vì thế phụ thuộc mạnh vào **cách thiết kế lân cận**, cách chọn move, khởi tạo, chiến lược thoát bẫy và ngân sách tính toán.
+When no neighbor has a smaller objective value, we reach a **local minimum with respect to N**: **`f(s)≤f(t)` for all `t∈N(s)`**. This **does not mean** a global minimum `f(s)≤f(t)` for all `t∈S`. Solution quality therefore depends heavily on **neighborhood design**, move selection, initialization, escape strategies, and computation budget.
 
-Bài thuộc nhóm **Xấp xỉ và kinh nghiệm** trong **Computer Science Algorithms**, chủ đề **Tìm kiếm cục bộ và thiết kế lân cận**. Trọng tâm là biến một mô tả lý thuyết thành **quyết định thiết kế thuật toán**: mã hóa lời giải, định nghĩa phép biến đổi giữ tính hợp lệ, tính **độ thay đổi mục tiêu** (*delta evaluation*) thay vì tính lại toàn bộ, chọn **first improvement / best improvement**, xử lý **plateau và local optimum**, sử dụng **random restart, tabu search, simulated annealing, variable neighborhood search**, và đánh giá kết quả trung thực khi chưa có chứng nhận tối ưu.
+This lesson belongs to **Approximation and Heuristics** in **Computer Science Algorithms**, covering **Local Search and Neighborhood Design**. The focus is translating theory into **algorithmic design decisions**: encoding solutions, defining feasibility-preserving moves, computing **delta evaluation** instead of full recomputation, choosing **first improvement vs. best improvement**, handling **plateaus and local optima**, applying **random restarts, tabu search, simulated annealing, variable neighborhood search**, and evaluating results honestly when optimality is uncertified.
 
-Ví dụ xuyên suốt sử dụng **bài người du lịch TSP đối xứng** với khoảng cách Manhattan để tính toán **chính xác bằng số nguyên**. Một move **2-opt** đảo thứ tự một đoạn tour; việc đánh giá move chỉ cần thay hai cạnh nên là O(1). Phần thực hành có **chương trình Java 17+ độc lập**, kiểm soát budget, đánh giá chính xác tour, so với một bộ giải vét cạn độc lập cho bài nhỏ, và kiểm thử hàng nghìn lân cận.
+The running example uses **symmetric TSP** with Manhattan distance for **exact integer arithmetic**. A **2-opt** move reverses a contiguous tour segment; evaluating a move only replaces two edges, taking O(1). The practical section provides a **standalone Java 17+ program** that enforces budgets, evaluates tours exactly, compares against an independent brute-force solver on small cases, and tests thousands of neighborhoods.
 
-**Mục tiêu:** sau bài này, bạn phải tự chỉ ra “lời giải”, “lân cận”, “hàm mục tiêu”, “move”, “delta” và “điều kiện dừng” của một bài tối ưu; biết phân biệt nghiệm **hợp lệ**, **tốt hơn**, **cực tiểu cục bộ** và **tối ưu toàn cục**; biết giải thích vì sao thay lân cận có thể quan trọng hơn thay cú pháp vòng lặp.
+**Goal:** after this lesson, you should be able to identify the “solution”, “neighborhood”, “objective function”, “move”, “delta”, and “stopping condition” of an optimization problem; distinguish **feasible**, **improving**, **local optimum**, and **global optimum**; and explain why changing the neighborhood can matter more than tweaking loop syntax.
 
-## 1. Local search khác gì tìm kiếm toàn cục?
+## 1. How Does Local Search Differ from Global Search?
 
-Giả sử có một tập hữu hạn S gồm các lời giải hợp lệ. Một thuật toán tìm kiếm toàn cục chính xác có thể cần thử nhiều hoặc tất cả lời giải để chứng minh tìm được **min_{s∈S}f(s)**. Với tổ hợp, |S| thường rất lớn: n vị trí trong một hoán vị tạo ra n! thứ tự, chọn/không chọn n phần tử tạo ra 2ⁿ khả năng.
+Suppose there is a finite set S of feasible solutions. An exact global search algorithm may need to examine many or all solutions to prove it found **min_{s∈S}f(s)**. In combinatorics, |S| is usually huge: n positions in a permutation yield n! orders, while choosing/skipping n elements yields 2ⁿ possibilities.
 
-Local search không cố xét toàn bộ S ở mỗi bước. Thay vào đó, nó khai thác một **đồ thị lân cận ẩn**:
+Local search does not try to inspect all of S at every step. Instead, it explores an **implicit neighborhood graph**:
 
-- Mỗi đỉnh của đồ thị là **một lời giải hợp lệ**.
-- Có cạnh từ s sang t nếu t∈N(s).
-- Giá trị f(s) gắn với mỗi đỉnh.
-- Thuật toán tìm những cạnh đi xuống theo giá trị mục tiêu.
+- Each vertex of the graph is **a feasible solution**.
+- There is an edge from s to t if t∈N(s).
+- Value f(s) is attached to each vertex.
+- The algorithm follows edges descending in objective value.
 
-Đây là một **cách nhìn trực quan**, không nhất thiết phải dựng đồ thị S thật trong RAM. S có thể lớn đến mức không thể liệt kê. Lân cận được tạo **theo yêu cầu** bằng phép biến đổi trực tiếp trên cấu trúc biểu diễn lời giải.
+This is a **conceptual view**; the graph S need not be materialized in RAM. S may be too large to enumerate. Neighbors are generated **on demand** by directly transforming the solution representation.
 
-### Ví dụ đời thường: xếp lịch
+### Everyday Example: Scheduling
 
-Một lời giải có thể là **thứ tự các công việc** trong một ngày. Hàm mục tiêu là **tổng thời gian trễ**, **số vi phạm mềm** hoặc **chi phí sử dụng tài nguyên**. Một lân cận có thể gồm:
-- Hoán đổi vị trí hai công việc.
-- Di chuyển một công việc sang một vị trí khác.
-- Đảo thứ tự một đoạn công việc.
+A solution may be an **ordering of jobs** for a day. The objective function is **total lateness**, **soft constraint violations**, or **resource cost**. A neighborhood could include:
+- Swapping two job positions.
+- Moving one job to another slot.
+- Reversing a block of jobs.
 
-Mỗi kiểu move tạo **tập N(s) khác nhau**. Một lịch có thể là cực tiểu cục bộ theo “đổi chỗ hai việc” nhưng vẫn có cải thiện lớn bằng “di chuyển một khối việc”. Vì vậy **lân cận là một phần của thuật toán**, không phải chi tiết phụ.
+Each move type defines a **different N(s)**. A schedule may be a local minimum under “swap two jobs” while still admitting a large improvement by “moving a block of jobs”. Thus **the neighborhood is a core part of the algorithm**, not a minor detail.
 
-### Local search là exact hay heuristic?
+### Is Local Search Exact or a Heuristic?
 
-Theo cách dùng thông thường, local search là **heuristic** nếu nó dừng tại nghiệm cục bộ mà không có chứng nhận tối ưu toàn cục. Nhưng trong những bài có cấu trúc đặc biệt, điều kiện “không còn move cải thiện” có thể kéo theo tối ưu toàn cục. Chỉ được khẳng định điều đó khi **có chứng minh riêng** về hàm và lân cận.
+Ordinarily, local search is a **heuristic** if it stops at a local optimum without a global optimality certificate. Yet in problems with special structure, “no improving move remains” can imply global optimality. That can only be claimed when there is a **specific proof** relating the objective and neighborhood.
 
-Không được mặc định local search có tỷ số xấp xỉ cố định cho mọi bài. **Approximation algorithm** có bảo đảm là một khái niệm mạnh hơn: phải chứng minh được một cận chất lượng như `f(s)≤α·OPT` trên đúng lớp input và điều kiện của thuật toán.
+Never assume local search automatically has a fixed approximation ratio for every problem. A provable **approximation algorithm** is a stronger concept: it must prove a quality bound like `f(s)≤α·OPT` for the exact input class and algorithmic conditions.
 
-## 2. Bốn thành phần bắt buộc của thiết kế local search
+## 2. Four Mandatory Components of Local Search Design
 
-### 2.1. Biểu diễn lời giải s
+### 2.1. Solution Representation s
 
-Lời giải có thể là:
-- **Mảng hoán vị:** tour TSP, thứ tự xếp lịch.
-- **Bitmask/Boolean vector:** chọn tập đồ vật hoặc bật/tắt quyết định.
-- **Mảng nhãn:** phân công công việc cho máy, màu cho đỉnh đồ thị.
-- **Tập cạnh/đỉnh:** mạng, phân hoạch, đường đi.
-- **Vector số thực:** tham số tối ưu hóa liên tục.
+A solution can be:
+- **Permutation array:** TSP tour, job sequence.
+- **Bitmask / Boolean vector:** item selection or binary toggles.
+- **Label array:** assigning jobs to machines, coloring graph vertices.
+- **Edge/vertex set:** network, partition, path.
+- **Real vector:** continuous optimization parameters.
 
-Biểu diễn tốt nên hỗ trợ **tạo move nhanh**, **kiểm tính hợp lệ** và **đánh giá mục tiêu** mà không phải giải mã phức tạp mỗi vòng. Biểu diễn không phải chỉ để lưu dữ liệu: nó quyết định move nào thuận tiện và lân cận lớn cỡ nào.
+A good representation should support **fast move generation**, **feasibility checks**, and **objective evaluation** without expensive decoding every round. Representation is not just storage: it dictates which moves are convenient and how large the neighborhood is.
 
-### 2.2. Hàm mục tiêu f(s)
+### 2.2. Objective Function f(s)
 
-Hàm mục tiêu phải phản ánh đúng điều đề bài cần tối thiểu/tối đa. Ví dụ:
-- TSP: tổng độ dài chu trình.
-- Lập lịch: tổng thời gian trễ, hoặc makespan.
-- Phân cụm: tổng bình phương khoảng cách tới tâm.
-- Phân hoạch: chênh lệch tổng trọng số giữa hai phía.
-- Vertex cover tối thiểu: số đỉnh được chọn, với điều kiện phủ mọi cạnh.
+The objective function must match what the problem actually wants minimized/maximized. Examples:
+- TSP: total tour length.
+- Scheduling: total tardiness or makespan.
+- Clustering: sum of squared distances to centers.
+- Partitioning: weight difference between sides.
+- Minimum vertex cover: number of selected vertices, subject to covering all edges.
 
-**Không** nhầm hàm mục tiêu với một **thước đo tiện tính** chưa chứng minh tương đương. Nếu tối thiểu hóa tổng thời gian trễ mà ta chỉ giảm số lần đổi máy, lời giải “tốt hơn” theo proxy chưa chắc tốt hơn theo đề.
+**Never** confuse the objective function with a convenient **proxy metric** not proved equivalent. If minimizing total lateness while optimizing only changeover count, a solution “better” on the proxy may be worse on the real goal.
 
-### 2.3. Lân cận N(s)
+### 2.3. Neighborhood N(s)
 
-Một phép move m biến s thành s'=apply(s,m). Tập lân cận là tất cả lời giải có thể tạo bởi những move hợp lệ:
+A move m transforms s into s'=apply(s,m). The neighborhood is all solutions reachable by valid moves:
 
 **`N(s)={apply(s,m) | m∈Moves(s), apply(s,m)∈S}`**.
 
-Cần trả lời:
-1. Move thay đổi **các thành phần nào**?
-2. Move có **luôn giữ tính hợp lệ** không? Nếu không, kiểm/repair thế nào?
-3. Một lời giải có **bao nhiêu** hàng xóm?
-4. Có thể **duyệt tất cả** hay chỉ lấy mẫu ngẫu nhiên?
-5. Giá trị **`Δ=f(s')−f(s)`** có tính nhanh không?
-6. Các lân cận có **kết nối** được nhiều vùng của không gian S không?
-7. Khi gặp cực tiểu cục bộ, có thể **mở rộng** lân cận hay thay cách khởi tạo không?
+Questions to answer:
+1. Which **components** does a move modify?
+2. Does the move **always preserve feasibility**? If not, how to check/repair?
+3. **How many** neighbors does a solution have?
+4. Can we **scan all** of them or only sample randomly?
+5. Can **`Δ=f(s')−f(s)`** be computed quickly?
+6. Does the neighborhood **connect** broad regions of S?
+7. When stuck at a local minimum, can we **enlarge** the neighborhood or change initialization?
 
-Lân cận quá nhỏ: duyệt nhanh nhưng dễ mắc kẹt. Lân cận quá lớn: có thể cho move tốt hơn nhưng tốn tiền đánh giá. Không có một quy tắc tối ưu cho mọi bài.
+Too small a neighborhood: fast to scan, easy to get trapped. Too large a neighborhood: better moves possible, expensive evaluation. No single rule fits all problems.
 
-### 2.4. Quy tắc chọn move và dừng
+### 2.4. Move Selection and Stopping Rules
 
-Với bài **tối thiểu hóa**, một move cải thiện khi:
+For **minimization**, a move is improving when:
 
 **`Δ=f(s')−f(s)<0`**.
 
-Bản địa phương đơn giản chỉ **chấp nhận move cải thiện nghiêm ngặt**. Khi không còn move nào có Δ<0, nếu đã duyệt **đủ toàn bộ lân cận N(s)** thì có thể chứng nhận **local optimum theo N**.
+Simple local search **accepts strictly improving moves only**. When no move has Δ<0, if the **entire neighborhood N(s)** was scanned, we can certify a **local optimum with respect to N**.
 
-Nếu chỉ duyệt một **mẫu** hàng xóm rồi không tìm thấy cải thiện, **chưa đủ** để kết luận local optimum. Cần ghi rõ “không tìm thấy trong tập đã khảo sát” hoặc tiếp tục đến giới hạn cố định.
+If only a **sample** of neighbors was checked without finding an improvement, we **cannot** claim a local optimum. State “none found among sampled neighbors” or continue up to a fixed limit.
 
-## 3. First improvement và best improvement
+## 3. First Improvement vs. Best Improvement
 
-### First improvement (chấp nhận cải thiện đầu tiên)
+### First Improvement
 
-Duyệt các move theo một thứ tự. Gặp move đầu tiên có Δ<0 thì **thực hiện ngay** và bắt đầu vòng mới.
+Scan moves in some order. Upon encountering the first move with Δ<0, **apply it immediately** and begin the next iteration.
 
 ~~~text
 repeat:
@@ -115,18 +115,18 @@ repeat:
 until not improved
 ~~~
 
-Ưu điểm:
-- Không cần xem hết lân cận nếu một cải thiện xuất hiện sớm.
-- Thường có tốc độ tiến triển tốt khi lân cận lớn và các move tốt khá phổ biến.
+Advantages:
+- Avoids scanning the rest of the neighborhood when an improvement appears early.
+- Often makes fast progress when neighborhoods are large and improving moves are common.
 
-Nhược điểm:
-- Nhạy với **thứ tự duyệt**.
-- Chấp nhận một cải thiện nhỏ trước có thể đưa thuật toán đến một vùng khác so với việc chọn move tốt nhất.
-- Nếu chỉ nhìn một phần lân cận, không được coi vòng “không tìm thấy” là chứng nhận cực tiểu cục bộ.
+Disadvantages:
+- Sensitive to **scan order**.
+- Taking a small improvement early can steer the search into a different basin than picking the best move.
+- Scanning only part of the neighborhood does not certify a local optimum until a full pass finds nothing.
 
-### Best improvement / steepest descent (chọn move tốt nhất trong lân cận)
+### Best Improvement / Steepest Descent
 
-Duyệt **toàn bộ** move và chọn Δ âm **nhỏ nhất** (giảm nhiều nhất), rồi mới apply.
+Scan **every** move, pick the most negative Δ (largest decrease), and apply it.
 
 ~~~text
 repeat:
@@ -145,98 +145,98 @@ repeat:
     apply(bestMove)
 ~~~
 
-Ưu điểm: chọn giảm mục tiêu lớn nhất trong **lân cận đang xét**; lần không tìm thấy move âm thực sự là chứng nhận local optimum nếu đã duyệt đủ.
+Advantages: achieves the largest objective drop within the **current neighborhood**; finding no negative move genuinely certifies a local optimum if the scan is complete.
 
-Nhược điểm: phải duyệt toàn bộ lân cận ở mỗi lần chấp nhận move, có thể đắt hơn first improvement; **“best neighbor” không có nghĩa “global best”**.
+Disadvantages: must inspect the entire neighborhood per accepted move, which can be costlier than first improvement; **“best neighbor” does not mean “global best”**.
 
-### Ties: nhiều move cùng Δ
+### Ties: Multiple Moves with Equal Δ
 
-Nếu hai move có cùng mức cải thiện, chọn theo:
-- Thứ tự chỉ số cố định để **tái lập** kết quả.
-- Ngẫu nhiên có seed để **đa dạng hóa**.
-- Tiêu chí phụ hợp lệ, như ít thay đổi cấu trúc hơn.
+When two moves yield the same improvement, break ties by:
+- Fixed index order for **reproducibility**.
+- Seeded randomness for **diversification**.
+- Valid secondary criteria, such as smaller structural disruption.
 
-Code ví dụ chọn move đầu tiên trong thứ tự vòng lặp khi cùng Δ; dùng điều kiện **`delta < bestDelta`**, không dùng ≤. Nhờ đó kết quả không phụ thuộc vào bảng băm hoặc bộ sinh ngẫu nhiên ở đường tìm kiếm cơ bản.
+The example code picks the first move in loop order on equal Δ using strict **`delta < bestDelta`**, not `≤`. This ensures results do not depend on hash tables or RNG state during the core descent.
 
-## 4. Cực tiểu cục bộ, toàn cục và plateau
+## 4. Local Minima, Global Minima, and Plateaus
 
-Với bài tối thiểu hóa:
+For minimization:
 
-- **Cực tiểu cục bộ theo N**: không có t∈N(s) có f(t)<f(s).
-- **Cực tiểu toàn cục**: không có t∈S có f(t)<f(s).
-- **Plateau**: các lời giải kề nhau có **cùng giá trị mục tiêu**, Δ=0.
-- **Bẫy cục bộ**: phải đi sang nghiệm bằng hoặc tệ hơn trước mới có đường đến vùng tốt hơn.
+- **Local minimum wrt N**: no t∈N(s) has f(t)<f(s).
+- **Global minimum**: no t∈S has f(t)<f(s).
+- **Plateau**: adjacent solutions sharing the **same objective value**, Δ=0.
+- **Local trap**: must move to an equal or worse solution first before reaching a better region.
 
-Một nghiệm cực tiểu toàn cục **luôn** là cực tiểu cục bộ theo mọi lân cận chỉ gồm nghiệm hợp lệ. Chiều ngược lại **không đúng** nói chung.
+A global minimum is **always** a local minimum under every feasibility-preserving neighborhood. The converse is **false** in general.
 
-### Vì sao plateau gây khó?
+### Why Do Plateaus Cause Trouble?
 
-Giả sử tại s mọi move một bước có Δ=0 hoặc dương. Nếu chỉ cho phép Δ<0, local search dừng. Nhưng có thể tồn tại chuỗi:
+Suppose at s every one-step move has Δ=0 or positive. Allowing only Δ<0 stops local search. Yet there might exist a chain:
 
 ~~~text
 s --(delta=0)--> t --(delta=-5)--> u
 ~~~
 
-với f(u)<f(s). Một bước “đi ngang” plateau mở đường cho cải thiện sau. Tuy vậy, nếu cho phép **mọi** move Δ=0 mà không có cơ chế kiểm soát, thuật toán có thể **lặp vô hạn** giữa các lời giải bằng điểm.
+with f(u)<f(s). Taking a sideways step across the plateau unlocks a later improvement. Still, allowing **every** Δ=0 move unchecked can cause **infinite cycling** among equal-cost solutions.
 
-Cách xử lý:
-- Chỉ chấp nhận cải thiện nghiêm ngặt, nhận diện local optimum và **restart**.
-- Cho phép move ngang với giới hạn số bước/visited states.
-- **Tabu list** ngăn quay lại các move vừa thực hiện.
-- **Simulated annealing** cho một số move xấu đi với xác suất có kiểm soát.
-- **Variable neighborhood search** thay lân cận khi mắc kẹt.
+Remedies:
+- Accept strict improvements only, recognize the local optimum, and **restart**.
+- Allow sideways moves with a step cap or visited-state tracking.
+- **Tabu list** forbidding reversing recent moves.
+- **Simulated annealing** accepting some worsening moves with controlled probability.
+- **Variable neighborhood search** switching neighborhoods when stuck.
 
-Mỗi kỹ thuật đánh đổi giữa **khai thác vùng tốt hiện tại** (*intensification*) và **khám phá vùng mới** (*diversification*).
+Each technique trades off **intensification** (exploiting the current region) against **diversification** (exploring new regions).
 
-## 5. Ví dụ TSP đối xứng: lời giải là một chu trình
+## 5. Symmetric TSP Example: Solutions as Cycles
 
-Trong bài toán người du lịch **TSP (Traveling Salesperson Problem)**, có n thành phố và khoảng cách `d(u,v)`. Cần tìm một chu trình đi qua **mỗi thành phố đúng một lần** rồi trở về điểm xuất phát, sao cho tổng độ dài nhỏ nhất.
+In the **Traveling Salesperson Problem (TSP)**, given n cities and distances `d(u,v)`, find a cycle visiting **each city once** and returning to the start with minimum total length.
 
-Bài này dùng **TSP đối xứng**:
+This lesson uses **symmetric TSP**:
 
 **`d(u,v)=d(v,u)`**,
 
-và chọn khoảng cách Manhattan với tọa độ nguyên:
+with Manhattan distance on integer coordinates:
 
 **`d(u,v)=|x_u−x_v|+|y_u−y_v|`**.
 
-Manhattan là metric: không âm, đối xứng, thỏa bất đẳng thức tam giác. Ta dùng nó để mọi phép đánh giá trong demo là **số nguyên long chính xác**, tránh việc so sánh hai chiều dài double rất gần nhau. TSP với khoảng cách Euclidean cũng là trường hợp đối xứng, nhưng phần tính delta khi dùng double phải xét sai số.
+Manhattan distance is a metric: nonnegative, symmetric, and satisfies the triangle inequality. We use it so every evaluation in the demo uses **exact `long` integers**, avoiding comparing nearly equal `double` lengths. Euclidean TSP is also symmetric, yet delta calculations with `double` must account for rounding error.
 
-### Biểu diễn tour
+### Tour Representation
 
-Lưu tour là một mảng hoán vị:
+Store the tour as a permutation array:
 
 **`tour=[v₀,v₁,...,v_{n−1}]`**,
 
-các ID là 0..n−1 và mỗi ID xuất hiện **đúng một lần**.
+with IDs `0..n−1`, each appearing **exactly once**.
 
-Tổng chi phí tour:
+Total tour cost:
 
 **`L(tour)=Σ_{i=0}^{n−1}d(v_i,v_{(i+1) mod n})`**.
 
-Chỉ số cuối nối lại v₀, vì đây là **chu trình**, không phải đường đi mở.
+The last index connects back to v₀ because this is a **cycle**, not an open path.
 
-Để tránh nhiều biểu diễn tương đương do quay vòng, demo cố định:
+To avoid redundant rotated representations, the demo anchors:
 
 **`tour[0]=0`**.
 
-Điều này **không cấm** bất kỳ tour Hamilton nào: một chu trình đi qua thành phố 0 luôn có thể được quay danh sách để bắt đầu tại 0 mà giữ nguyên chi phí.
+This **forbids no** Hamiltonian tour: any cycle visiting city 0 can be rotated to start at 0 with the exact same cost.
 
-### Đối xứng không loại hết trùng lặp
+### Symmetry Leaves Reversal Duplicates
 
-Trong TSP đối xứng, tour chạy thuận và ngược có cùng độ dài. Demo vẫn coi hai thứ tự mảng là hai biểu diễn khác nhau khi duyệt; không ảnh hưởng đến tính đúng, chỉ có thể khiến một số trạng thái tương đương được xem xét nhiều lần.
+In symmetric TSP, forward and reversed tours have the same length. The demo still treats forward and reversed array orders as distinct sequences during scans; this affects nothing about correctness, only potentially checking equivalent states.
 
-## 6. Thiết kế lân cận 2-opt
+## 6. Designing the 2-opt Neighborhood
 
-**2-opt** là một move thay **hai cạnh của chu trình** bằng hai cạnh khác, tương đương **đảo thứ tự một đoạn liên tục** của tour.
+**2-opt** replaces **two tour edges** with two other edges, equivalent to **reversing a contiguous segment** of the tour.
 
-Chọn hai vị trí cạnh i và j, với:
+Pick two edge positions i and j with:
 
 **`0≤i<j<n`**, `j≥i+2`,
 
-và **bỏ trường hợp i=0,j=n−1** vì hai cạnh này kề nhau qua điểm đầu, việc đảo toàn bộ đoạn nội bộ chỉ tạo tour đảo chiều tương đương mà không cho cải thiện ở TSP đối xứng.
+and **skip i=0, j=n−1** because those two edges are adjacent across the depot, and reversing the entire interior segment simply produces the reversed equivalent tour without improvement in symmetric TSP.
 
-Gọi bốn thành phố trên hai cạnh bị thay:
+Let the four cities on the two replaced edges be:
 
 - `a=tour[i]`;
 - `b=tour[i+1]`;
@@ -244,11 +244,11 @@ Gọi bốn thành phố trên hai cạnh bị thay:
 - `d=tour[(j+1) mod n]`.
 
 Move:
-1. Bỏ cạnh **(a,b)** và **(c,d)**.
-2. Thêm cạnh **(a,c)** và **(b,d)**.
-3. **Đảo thứ tự đoạn tour[i+1..j]** để mọi đỉnh vẫn tạo thành một chu trình hợp lệ.
+1. Remove edges **(a,b)** and **(c,d)**.
+2. Add edges **(a,c)** and **(b,d)**.
+3. **Reverse the segment `tour[i+1..j]`** so all vertices still form a single valid cycle.
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ~~~text
 Before:
@@ -259,38 +259,38 @@ After:
               (middle section reversed)
 ~~~
 
-Vì các thành phố vẫn xuất hiện một lần, move 2-opt luôn giữ **tour là một hoán vị**, không cần “repair” điều kiện đi qua mỗi thành phố đúng một lần. Depot 0 ở chỉ số đầu không bị di chuyển vì đoạn đảo bắt đầu từ i+1≥1.
+Since every city still appears once, a 2-opt move always preserves **permutation validity**, needing no repair to keep visiting every city once. Depot 0 at index 0 stays anchored because reversal starts at `i+1≥1`.
 
-### Công thức delta O(1)
+### O(1) Delta Formula
 
-Vì `d(u,v)=d(v,u)`, đảo chiều các cạnh **bên trong đoạn** không đổi tổng độ dài của chúng. Chỉ hai cạnh tại hai đầu đoạn thay đổi:
+Because `d(u,v)=d(v,u)`, reversing edges **inside the segment** does not change their total length. Only the two endpoint edges change:
 
 **`Δ = d(a,c)+d(b,d)−d(a,b)−d(c,d)`**.
 
-Nếu **`Δ<0`**, tour mới ngắn hơn; nếu `Δ=0`, đây là move ngang plateau; nếu `Δ>0`, tour mới tệ hơn.
+If **`Δ<0`**, the new tour is shorter; if `Δ=0`, it is a plateau move; if `Δ>0`, the new tour is worse.
 
-Tính Δ chỉ cần **bốn giá trị khoảng cách** và một số phép cộng/trừ, nên **O(1)** một ứng viên khi d(u,v) tính O(1).
+Computing Δ requires only **four distance lookups** and a few additions/subtractions, hence **O(1)** per candidate when d(u,v) is O(1).
 
-**Chú ý quan trọng:** công thức bốn cạnh chỉ áp dụng trực tiếp cho **TSP đối xứng**. Trong **TSP bất đối xứng** (đồ thị có hướng, d(u,v)≠d(v,u)), khi đảo đoạn, hướng của **mọi cạnh bên trong** cũng đảo nên tổng chi phí của chúng có thể thay đổi. Không dùng công thức 2-opt đối xứng cho ATSP mà không tính thêm chênh lệch của các cạnh trong đoạn.
+**Important note:** the four-edge formula applies directly only to **symmetric TSP**. In **asymmetric TSP** (directed graph, d(u,v)≠d(v,u)), reversing a segment reverses the orientation of **every internal edge**, changing their sum. Never use the symmetric 2-opt formula for ATSP without also accounting for the internal segment cost difference.
 
-### Số hàng xóm 2-opt
+### Number of 2-opt Neighbors
 
-Với n≥3, xét hai cạnh **không kề** trên chu trình, bỏ những cặp kề nhau qua điểm đầu. Số cặp là:
+For n≥3, consider pairs of **non-adjacent** edges on the cycle, excluding the pair adjacent through the start. The count is:
 
 **`|Moves_{2-opt}|=n(n−3)/2`**.
 
-Ví dụ:
-- n=3: 0 move hợp lệ (một tam giác đơn giản chỉ có một chu trình vô hướng).
-- n=4: 2 move.
-- n=5: 5 move.
-- n=10: 35 move.
-- n=1000: 498.500 move.
+Examples:
+- n=3: 0 valid moves (a simple triangle has only one undirected cycle).
+- n=4: 2 moves.
+- n=5: 5 moves.
+- n=10: 35 moves.
+- n=1000: 498,500 moves.
 
-Vì vậy **duyệt đầy đủ lân cận** mất O(n²) lần đánh giá Δ, dù mỗi lần tính Δ chỉ O(1). Việc **áp dụng** một move bằng đảo đoạn mất O(n) trong trường hợp xấu nhất.
+Thus **scanning the full neighborhood** takes O(n²) Δ evaluations, even though each Δ takes O(1). **Applying** a move by reversing the segment takes O(n) worst case.
 
-## 7. 2-opt ví dụ bốn thành phố
+## 7. Four-City 2-opt Example
 
-Xét bốn điểm:
+Consider four points:
 
 ~~~text
 3 (0,4) ------------ 2 (4,4)
@@ -299,87 +299,87 @@ Xét bốn điểm:
 0 (0,0) ------------ 1 (4,0)
 ~~~
 
-Khoảng cách Manhattan:
+Manhattan distances:
 
-- Cạnh ngang/dọc độ dài 4.
-- Đường chéo từ 0 tới 2 có độ dài 8.
-- Đường chéo từ 1 tới 3 cũng dài 8.
+- Horizontal/vertical sides have length 4.
+- Diagonal from 0 to 2 has length 8.
+- Diagonal from 1 to 3 also has length 8.
 
-Tour khởi tạo **`[0,2,1,3]`** có chi phí:
+Initial tour **`[0,2,1,3]`** has cost:
 
 **`d(0,2)+d(2,1)+d(1,3)+d(3,0)=8+4+8+4=24`**.
 
-Chọn i=0, j=2:
+Pick i=0, j=2:
 - a=0, b=2, c=1, d=3.
-- Cạnh cũ: (0,2) và (1,3), tổng 16.
-- Cạnh mới: (0,1) và (2,3), tổng 8.
+- Old edges: (0,2) and (1,3), total 16.
+- New edges: (0,1) and (2,3), total 8.
 
-Do đó:
+Thus:
 
 **`Δ=8−16=−8`**.
 
-Đảo đoạn tour[1..2] từ [2,1] thành [1,2], nhận:
+Reverse `tour[1..2]` from `[2,1]` to `[1,2]`, getting:
 
-**`[0,1,2,3]`**, chi phí **16**.
+**`[0,1,2,3]`**, cost **16**.
 
-Duyệt mọi 2-opt neighbor tiếp theo không tìm được move có Δ<0. Tour này **2-opt local optimal** và trong ví dụ hình vuông nhỏ đồng thời là tối ưu toàn cục. Nhưng điều ấy chỉ do cấu trúc dữ liệu này, **không phải bảo đảm 2-opt tổng quát**.
+Scanning all subsequent 2-opt neighbors finds no move with Δ<0. This tour is **2-opt locally optimal** and on this tiny square also happens to be globally optimal. Yet that is due to this data's structure, **not a general 2-opt guarantee**.
 
-### Những sai lệch dễ gặp
+### Common Off-by-One Slip-Ups
 
-- Quên cạnh từ thành phố cuối về thành phố đầu, làm cost sai.
-- Đảo đoạn [i..j] thay vì **[i+1..j]**, khiến a không còn cố định.
-- Chọn hai cạnh **kề nhau** rồi áp công thức sai.
-- Chọn cặp i=0,j=n−1 và tính đó là cải thiện thực, trong khi nó chỉ đổi hướng tour tương đương.
-- Cập nhật cost bằng delta nhưng **không đảo mảng**, khiến cost và tour không nhất quán.
+- Forgetting the wrap-around edge from last city to first city, corrupting cost.
+- Reversing `[i..j]` instead of **`[i+1..j]`**, moving a.
+- Allowing **adjacent** edge pairs and misapplying the formula.
+- Including i=0, j=n−1 and counting a tour reversal as a real change.
+- Updating cost with delta without **reversing the array**, desynchronizing cost and tour.
 
-## 8. Chứng minh tính đúng của delta 2-opt
+## 8. Proof of Correctness for the 2-opt Delta
 
-Xét tour cũ:
+Consider the old tour:
 
 **`... a,b,p₁,...,pₖ,c,d ...`**.
 
-Sau 2-opt, tour mới:
+After 2-opt, the new tour is:
 
 **`... a,c,pₖ,...,p₁,b,d ...`**.
 
-Các cạnh bên ngoài đoạn giữ nguyên. Đối với các cạnh bên trong đoạn:
-- Tour cũ đi `b→p₁→...→pₖ→c`.
-- Tour mới đi `c→pₖ→...→p₁→b`.
+Edges outside the segment are unchanged. For edges inside the segment:
+- Old tour traverses `b→p₁→...→pₖ→c`.
+- New tour traverses `c→pₖ→...→p₁→b`.
 
-Do khoảng cách đối xứng, mỗi cạnh `(u,v)` và `(v,u)` có **cùng chi phí**. Vì thế tổng trong đoạn không đổi, chỉ thay:
+By symmetry of distances, each edge `(u,v)` and `(v,u)` has **equal cost**. Thus the internal sum is unchanged, and only two edges change:
 
-**`(a,b),(c,d)` thành `(a,c),(b,d)`**.
+**`(a,b),(c,d)` become `(a,c),(b,d)`**.
 
-Trừ chi phí cũ khỏi mới, ta được:
+Subtracting old from new gives:
 
 **`L(new)−L(old)=d(a,c)+d(b,d)−d(a,b)−d(c,d)`**.
 
-Đây là công thức delta chính xác, không phải xấp xỉ hoặc heuristic. Heuristic nằm ở việc **chỉ xét những lời giải lân cận và dừng khi không cải thiện**, không nằm ở công thức đánh giá move.
+This delta formula is exact, not an approximation or heuristic. The heuristic aspect lies in **inspecting only local neighbors and stopping when none improves**, not in the move evaluation formula.
 
-Nếu cost cập nhật bởi `cost←cost+Δ` sau mỗi move, nó phải bằng **tổng toàn tour tính lại từ đầu**. Đây là một invariant cực kỳ hữu ích khi viết test.
+Updating `cost←cost+Δ` after each move must match **recomputing the full tour from scratch**. This is an invaluable invariant for tests.
 
-## 9. Điều kiện dừng và ý nghĩa của budget
+## 9. Stopping Conditions and Budget Semantics
 
-Bản Java dùng **best improvement**: mỗi lần scan **toàn bộ** lân cận 2-opt hiện tại, lấy move có Δ âm nhỏ nhất, rồi áp dụng. Một trong hai lý do dừng:
+The Java code uses **best improvement**: each round scans the **entire** current 2-opt neighborhood, picks the most negative Δ, and applies it. It stops for one of two reasons:
 
-1. **LOCAL_OPTIMUM:** đã quét đủ mọi move 2-opt và **không thấy Δ<0**. Khi đó có thể **chứng nhận cực tiểu cục bộ theo đúng lân cận 2-opt**, không phải tối ưu toàn cục.
-2. **BUDGET:** còn move cải thiện nhưng đã đạt giới hạn **maxMoves**. Kết quả lúc này vẫn là tour **hợp lệ** và có cost đã biết, nhưng **chưa được chứng nhận local optimum**.
+1. **LOCAL_OPTIMUM:** all 2-opt moves were scanned and **no Δ<0 was found**. We can then **certify local optimality with respect to the 2-opt neighborhood**, not global optimality.
+2. **BUDGET:** an improving move exists, yet **maxMoves** is reached. The result is still a **valid** tour with known cost, yet **not certified locally optimal**.
 
-Điều kiện này tránh một lỗi API thường gặp: hết thời gian/moves rồi in “đã tối ưu”.
+This distinction prevents a common API bug: running out of time/moves and still reporting “optimal”.
 
-### Vì sao không thể cứ đi xuống mãi?
+### Why Can't Descent Run Forever?
 
-Với số thành phố hữu hạn, số hoán vị tour là hữu hạn. Nếu **chỉ chấp nhận Δ<0** và cost được tính chính xác, mỗi bước tạo lời giải có cost **thấp hơn nghiêm ngặt**, không thể trở về một trạng thái trước đó với cùng cost. Vì vậy, nếu không bị giới hạn ngân sách, quá trình cuối cùng dừng ở một local optimum.
+With finitely many cities, there are finitely many tour permutations. If **only Δ<0 is accepted** and cost is exact, each step yields a strictly **lower** cost, so it can never revisit an earlier state of equal cost. Hence without a budget limit, the process eventually halts at a local optimum.
 
-Tuy nhiên, số bước cải thiện **không được bảo đảm nhỏ theo n** chỉ từ lập luận hữu hạn. Không nói thuật toán 2-opt luôn hội tụ sau O(n²) bước; **O(n²)** là chi phí **một lượt quét lân cận**, không phải toàn bộ số move được chấp nhận.
+However, the number of improving steps is **not guaranteed small in n** purely by finiteness. Never claim 2-opt always converges in O(n²) steps; **O(n²)** is the cost of **one neighborhood scan**, not the total count of accepted moves.
 
-### Move Δ=0 có được chấp nhận?
+### Should Δ=0 Moves Be Accepted?
 
-Demo dùng **strict descent**, chỉ nhận Δ<0. Move Δ=0 không được nhận, tránh plateau gây vòng lặp. Nếu muốn cho phép move ngang, cần thiết kế cơ chế chống quay lại trạng thái, giới hạn bước hoặc chiến lược tabu/annealing. Không đổi điều kiện thành Δ≤0 rồi để vòng while vô hạn.
+The demo uses **strict descent**, accepting only Δ<0. Moves with Δ=0 are rejected to prevent plateau cycling. If sideways moves are desired, add cycle prevention, step caps, or tabu/annealing strategies. Never change the condition to Δ≤0 and risk an infinite loop.
 
-## 10. Ví dụ cực tiểu cục bộ khác tối ưu toàn cục
+## 10. Example Where a Local Minimum Differs from the Global Minimum
 
-Tám thành phố với tọa độ:
+Eight cities with coordinates:
 
 | ID | x | y |
 |---:|---:|---:|
@@ -392,97 +392,97 @@ Tám thành phố với tọa độ:
 | 6 | −32 | −36 |
 | 7 | −6 | −2 |
 
-Dùng đúng khoảng cách Manhattan và cùng quy tắc best-improvement 2-opt:
+Using Manhattan distance and best-improvement 2-opt:
 
-**Tour ban đầu:**
+**Initial tour:**
 
-**`[0,1,4,6,2,7,3,5]`**, chi phí **584**.
+**`[0,1,4,6,2,7,3,5]`**, cost **584**.
 
-Sau bốn move cải thiện, các chi phí:
+After four improving moves, costs are:
 
 **`584→512→438→402→400`**.
 
-Tour cuối:
+Final tour:
 
-**`[0,1,6,3,7,5,2,4]`**, chi phí **400**.
+**`[0,1,6,3,7,5,2,4]`**, cost **400**.
 
-Quét đủ mọi move 2-opt trên tour cuối không còn Δ<0, nên đây là **2-opt local optimum**.
+Scanning every 2-opt move on the final tour yields no Δ<0, so this is a **2-opt local optimum**.
 
-Nhưng có tour khác:
+Yet another tour exists:
 
-**`[0,1,6,3,5,2,7,4]`**, chi phí **382**.
+**`[0,1,6,3,5,2,7,4]`**, cost **382**.
 
-Với n=8, ta có thể kiểm **tất cả 7! hoán vị** của các đỉnh còn lại khi cố định 0 ở đầu để xác nhận **382 là tối ưu toàn cục** trong ví dụ này. Vì **400>382**, local optimum khác global optimum.
+For n=8, checking **all 7! permutations** of the remaining cities with 0 anchored confirms **382 is globally optimal** here. Because **400>382**, the local optimum differs from the global optimum.
 
-Đây là phản ví dụ có thể kiểm chứng: một thuật toán cải thiện nghiêm ngặt, đánh giá delta hoàn toàn chính xác và dừng đúng tiêu chí **vẫn có thể kém tối ưu toàn cục**. Muốn tìm 382 có thể cần điểm bắt đầu khác, chuỗi move có bước ngang/xấu hơn, hoặc lân cận lớn hơn.
+This is a verifiable counterexample: a strictly improving algorithm with exact delta evaluation and proper stopping **can still fall short of the global optimum**. Reaching 382 requires a different starting point, non-improving/sideways moves, or a richer neighborhood.
 
-## 11. Thiết kế lân cận cho những kiểu lời giải khác nhau
+## 11. Designing Neighborhoods for Different Solution Types
 
-### 11.1. Chuỗi bit: flip và swap
+### 11.1. Bitstrings: Flip and Swap
 
-Nếu s là vector nhị phân x₁,...,xₙ:
-- **1-flip:** đảo một bit 0↔1; có tối đa n move.
-- **2-flip:** đảo hai bit; có tối đa n(n−1)/2 move.
-- **Swap 1↔0:** chọn một bit đang 1 và một bit đang 0, đổi chúng; giữ nguyên số lượng bit 1.
+If s is a binary vector x₁,...,xₙ:
+- **1-flip:** toggle one bit 0↔1; up to n moves.
+- **2-flip:** toggle two bits; up to n(n−1)/2 moves.
+- **Swap 1↔0:** pick one 1-bit and one 0-bit and swap them; preserves Hamming weight.
 
-Ví dụ cần chọn **đúng k phần tử**: 1-flip **phá ràng buộc số lượng**, còn swap 1↔0 **giữ tính hợp lệ**. Đây là lý do phải thiết kế lân cận theo **ràng buộc**, không chỉ theo cấu trúc dữ liệu.
+For example, when selecting **exactly k items**, 1-flip **violates the cardinality constraint**, whereas swap 1↔0 **preserves feasibility**. Neighborhoods must be designed around **constraints**, not just data structures.
 
-### 11.2. Hoán vị: swap, insertion, reversal
+### 11.2. Permutations: Swap, Insertion, Reversal
 
-Một lịch công việc hoặc tour là hoán vị:
-- **Swap(i,j):** đổi hai vị trí.
-- **Insert(i,j):** lấy phần tử ở i, chèn vào vị trí j, dịch các phần tử giữa.
-- **Reverse(i,j):** đảo một đoạn liên tục.
-- **2-opt TSP:** một dạng đảo đoạn có ý nghĩa hai cạnh của tour.
-- **3-opt TSP:** bỏ ba cạnh và nối lại theo một trong các cấu hình phù hợp, lân cận rộng hơn nhưng chi phí tìm kiếm thường cao hơn.
+A job schedule or tour is a permutation:
+- **Swap(i,j):** exchange two positions.
+- **Insert(i,j):** remove element at i and insert at j, shifting intermediate elements.
+- **Reverse(i,j):** reverse a contiguous segment.
+- **2-opt TSP:** segment reversal interpreted as swapping two tour edges.
+- **3-opt TSP:** remove three edges and reconnect in one of the valid ways; broader neighborhood, higher search cost.
 
-Các move này **không tương đương**. Swap có thể không cải thiện dù insert cải thiện và ngược lại. Lân cận rộng hơn có thể giúp thoát một bẫy của lân cận nhỏ, nhưng không có bảo đảm tạo nghiệm toàn cục nếu không có chứng minh riêng.
+These moves are **not equivalent**. Swap might find no improvement where insert succeeds and vice versa. Broader neighborhoods can escape traps of smaller ones, yet carry no global optimality guarantee without a specific proof.
 
-### 11.3. Phân công và lập lịch
+### 11.3. Assignment and Scheduling
 
-Nếu lời giải gán công việc cho máy:
-- Chuyển một job từ máy A sang máy B.
-- Hoán đổi hai job giữa hai máy.
-- Di chuyển một block các job liên tiếp.
-- Đổi vị trí hai job trên cùng máy.
+When assigning jobs to machines:
+- Reassign a job from machine A to machine B.
+- Swap two jobs between two machines.
+- Move a contiguous block of jobs.
+- Reorder two jobs on the same machine.
 
-Một move có thể làm quá tải máy đích; phải **kiểm ràng buộc** hoặc **repair**. Nếu bài tối thiểu hóa makespan, thay đổi một job có thể làm thay đổi tải hai máy, nhưng cũng có thể thay đổi thứ tự và thời gian chờ phụ thuộc cấu trúc lịch.
+A move can overload the target machine; **check constraints** or **repair**. If minimizing makespan, moving a job alters two machine loads, and may also alter precedence and waiting times depending on scheduling structure.
 
-### 11.4. Tô màu đồ thị
+### 11.4. Graph Coloring
 
-Move có thể là đổi màu một đỉnh, hoặc một **Kempe chain interchange** để sửa mảng màu trong thành phần liên thông của hai màu. Nếu yêu cầu không có cạnh cùng màu ở hai đầu, đổi một màu tùy ý có thể tạo lời giải **không hợp lệ**. Cần phân biệt:
-- Giữ mọi state luôn hợp lệ.
-- Cho phép state chưa hợp lệ nhưng tính **penalty vi phạm**, rồi repair cuối.
+Moves may recolor a single vertex, or perform a **Kempe chain interchange** across a two-color connected component. When endpoints of every edge must have distinct colors, recoloring arbitrarily can create **infeasible** states. Distinguish:
+- Keeping every state feasible.
+- Allowing infeasible states with a **violation penalty**, repairing at the end.
 
-Hai cách này có không gian tìm kiếm khác nhau và đòi hỏi điều kiện dừng/đánh giá khác nhau.
+These create different search landscapes and demand different stopping/evaluation criteria.
 
-### 11.5. Đường đi và cấu trúc cây
+### 11.5. Paths and Trees
 
-Nếu một route phải tránh đường cấm, đảo đoạn tùy ý có thể tạo cạnh không tồn tại. Với **TSP đầy đủ và khoảng cách metric** như demo, mọi cặp điểm có cạnh hợp lệ. Với **đồ thị thưa** hoặc có hướng, phải kiểm rằng các cạnh mới tồn tại và việc đảo chiều nội bộ không tạo các cạnh không tồn tại.
+If a route must avoid forbidden roads, arbitrary segment reversal can introduce nonexistent edges. In **complete metric TSP** like our demo, all pairs have valid edges. In **sparse** or directed graphs, verify new edges exist and internal reversals do not introduce invalid arcs.
 
-Không bê nguyên code 2-opt trên metric hoàn chỉnh sang mạng đường có cạnh cấm rồi coi tour sau move chắc chắn hợp lệ.
+Never copy complete-metric 2-opt code directly to sparse road networks assuming post-move tours remain valid.
 
-## 12. Giữ tính khả thi: hard constraints và soft constraints
+## 12. Maintaining Feasibility: Hard vs. Soft Constraints
 
-Một lời giải có thể chịu:
-- **Ràng buộc cứng (hard):** không được vi phạm, ví dụ mỗi thành phố xuất hiện đúng một lần, mỗi job chỉ gán một máy, không vượt dung lượng.
-- **Ràng buộc mềm (soft):** có thể vi phạm nhưng phải trả chi phí, ví dụ số lần đổi ca hoặc ưu tiên công việc.
+A solution may face:
+- **Hard constraints:** must never be violated, e.g., each city visited once, each job assigned to one machine, capacity limits.
+- **Soft constraints:** may be violated at a cost, e.g., shift changes or job preferences.
 
-Hai chiến lược:
+Two strategies:
 
-**Feasible-only search:** chỉ sinh move giữ tất cả hard constraints. Ưu điểm là lời giải sau mỗi bước đều có thể dùng ngay; nhược điểm là đôi khi lân cận quá hạn chế, khó thoát bẫy.
+**Feasible-only search:** generate only moves preserving all hard constraints. Advantage: every intermediate solution is immediately usable; disadvantage: neighborhoods can become too fragmented, trapping search.
 
-**Penalty-based search:** cho phép tạm đi qua state chưa hợp lệ, dùng:
+**Penalty-based search:** allow temporary infeasible states using:
 
 **`F(s)=objective(s)+λ·violation(s)`**.
 
-Nếu λ quá nhỏ, thuật toán có thể giảm objective bằng cách tạo nhiều vi phạm. Nếu λ cực lớn, cost có thể overflow hoặc địa hình tìm kiếm bị chi phối bởi penalty khiến thuật toán kém tiến triển. Nếu dùng một λ cố định để tuyên bố hard constraints luôn được ưu tiên, phải có chứng minh λ đủ lớn trên miền cost và violation. Một phương án khác là so sánh **từ điển (lexicographic)**: số vi phạm trước, mục tiêu sau.
+If λ is too small, the algorithm may lower objective by piling up violations. If λ is huge, costs may overflow or penalties dominate the landscape, stalling progress. Claiming a fixed λ always prioritizes hard constraints requires proving λ is large enough over the cost/violation range. An alternative is **lexicographic** comparison: violation count first, objective second.
 
-Bản Java TSP chỉ xét **feasible tours**; không cần penalty. Điều này làm test và cách hiểu kết quả đơn giản hơn.
+The Java TSP demo explores **feasible tours only**; no penalties are needed, keeping tests and interpretation clean.
 
-## 13. Delta evaluation: điểm khác biệt giữa code nhanh và chậm
+## 13. Delta Evaluation: Fast vs. Slow Code
 
-Một cài đặt ngây thơ xét mọi move như sau:
+A naive implementation evaluates every move by:
 
 ~~~text
 for each neighbor:
@@ -491,42 +491,42 @@ for each neighbor:
     evaluate objective from scratch
 ~~~
 
-Nếu có O(n²) neighbors, mỗi lần tính tour cost O(n), một lượt quét có thể tốn **O(n³)**, chưa tính chi phí sao chép.
+With O(n²) neighbors and O(n) full tour cost, one scan costs **O(n³)** plus copying overhead.
 
-Với 2-opt đối xứng, dùng công thức **bốn cạnh** tính Δ trong O(1), khiến một lượt quét **O(n²)**; chỉ cần đảo đoạn **một lần** sau khi chọn best move, mất O(n).
+For symmetric 2-opt, the **four-edge** formula computes Δ in O(1), reducing a scan to **O(n²)**; segment reversal runs **once** per accepted move in O(n).
 
-### Invariant cần kiểm khi dùng delta
+### Invariant to Check When Using Delta
 
-Giữ biến `cost` cho tour hiện tại và giá trị Δ cho move được chọn:
+Maintain `cost` for the current tour and Δ for the chosen move:
 
 **`cost_new=cost_old+Δ`**.
 
-Sau khi áp move, nên có:
+After applying the move, verify:
 
 **`cost_new == recomputeFullCost(newTour)`**.
 
-Trong code demo có phép đối chiếu này sau mỗi move được chấp nhận, nhằm phát hiện lỗi ở công thức delta hoặc đảo đoạn. Với một triển khai production tối ưu tốc độ, có thể tắt phép kiểm đầy đủ trong hot path sau khi test kỹ, nhưng phải giữ unit tests và cơ chế debug.
+The demo runs this check after every accepted move to catch delta or reversal bugs. In speed-critical production paths, full checks can be disabled on hot paths after thorough QA while keeping them in unit tests and debug builds.
 
-### Chú ý cache có thể bị stale
+### Watch Out for Stale Caches
 
-Nếu cache độ thay đổi của các move, một lần đảo đoạn có thể làm nhiều giá trị Δ cũ **không còn đúng**. Không dùng bảng Δ đã tính trên tour cũ mà không biết phạm vi ảnh hưởng. Với lân cận phức tạp, duy trì cache incremental cần một chứng minh cụ thể và test đối chiếu với tính lại.
+If move deltas are cached, one reversal invalidates many old Δ entries. Never reuse cached Δ values from an old tour without knowing their exact dependency scope. Maintaining incremental delta caches for complex neighborhoods requires careful invalidation logic and cross-checking against full recomputation.
 
-## 14. Java 17+: best-improvement 2-opt có kiểm chứng
+## 14. Java 17+: Verified Best-Improvement 2-opt
 
-Chương trình sau có những tính chất:
-- Mã hóa lời giải là **`int[] tour`**, chu trình với **thành phố 0 ở đầu**.
-- Khoảng cách **Manhattan nguyên đối xứng** trên tọa độ trong **[−10⁹,10⁹]**.
-- Kiểm input: ít nhất 3 thành phố, tọa độ hợp lệ, mọi ID xuất hiện đúng một lần, vị trí đầu bằng 0, move budget không âm.
-- Hàm `delta2Opt` tính đúng chênh lệch hai cạnh.
-- Hàm `bestTwoOpt` duyệt đủ neighborhood, chọn cải thiện âm tốt nhất, rồi đảo đoạn.
-- Kết quả có **tour, cost, moves, localOptimal**; nếu hết moveBudget lúc còn move tốt, localOptimal=false.
-- Hàm `exactSmallTsp` duyệt mọi hoán vị khi n≤9 để làm **oracle tối ưu độc lập**, không được dùng cho n lớn.
-- `randomRestarts` thử nhiều tour khởi tạo dựa trên seed, giữ nghiệm tốt nhất, **không** hứa tối ưu toàn cục.
-- `randomChecks` kiểm công thức Δ bằng cách thực sự đảo đoạn rồi tính lại **full tour**, kiểm hoán vị, tính đơn điệu và local optimum trên 1500 tập thành phố nhỏ.
+The following program has these properties:
+- Encodes solutions as **`int[] tour`**, a cycle anchored with **city 0 first**.
+- Exact integer **symmetric Manhattan distances** on coordinates in **[−10⁹,10⁹]**.
+- Input validation: at least 3 cities, valid coordinates, every ID present once, depot 0 first, nonnegative move budget.
+- `delta2Opt` computes the exact two-edge cost difference.
+- `bestTwoOpt` scans the full neighborhood, picks the best negative improvement, and reverses the segment.
+- Result includes **tour, cost, moves, localOptimal**; if `moveBudget` expires while an improving move exists, `localOptimal=false`.
+- `exactSmallTsp` enumerates all permutations for n≤9 as an **independent optimal oracle**, never used on large n.
+- `randomRestarts` tries multiple seeded starting tours and keeps the best, **without** promising global optimality.
+- `randomChecks` verifies the Δ formula by physically reversing and recomputing the **full tour**, checking permutation validity, monotonicity, and local optimality across 1,500 small city sets.
 
-Tất cả phép toán distance/cost dùng `long`. Vì |x|,|y|≤10⁹, khoảng cách một cạnh Manhattan ≤4·10⁹; dữ liệu demo có n rất nhỏ. Hàm `Math.addExact` giúp phát hiện tổng overflow nếu sau này mở rộng giới hạn mà quên cập nhật chứng minh số học.
+All distance/cost arithmetic uses `long`. Since |x|,|y|≤10⁹, one Manhattan edge is ≤4·10⁹; demo inputs have small n. `Math.addExact` catches sum overflow if limits are later expanded without updating arithmetic bounds.
 
-Lưu mã thành tệp **`LocalSearchNeighborhoodDemo.java`**:
+Save as **`LocalSearchNeighborhoodDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -939,14 +939,14 @@ public final class LocalSearchNeighborhoodDemo {
 }
 ~~~
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 LocalSearchNeighborhoodDemo.java
 java LocalSearchNeighborhoodDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Square: initial=24, final=16, moves=1, localOptimal=true, tour=[0, 1, 2, 3]
@@ -959,80 +959,80 @@ Invalid tour: rejected
 Random neighborhood checks: 1500 PASS
 ~~~
 
-### Diễn giải kết quả
+### Explaining the Results
 
-**Square:** một move 2-opt có Δ=−8 biến tour giao cắt từ cost 24 thành 16. Kết quả giữ depot 0, không trùng ID, và đã kiểm toàn bộ các move 2-opt nên localOptimal=true.
+**Square:** one 2-opt move with Δ=−8 uncrosses the tour from cost 24 to 16. The result keeps depot 0, has no duplicate IDs, and checked all 2-opt moves so `localOptimal=true`.
 
-**Budget zero:** thuật toán vẫn **quét lân cận để biết có move cải thiện**, nhưng ngân sách cho phép chấp nhận 0 move. Vì có cải thiện, nó trả tour cũ cost 24 và **localOptimal=false**, không nói sai rằng đã đạt cực tiểu cục bộ.
+**Budget zero:** the algorithm still **scans the neighborhood to see if an improving move exists**, yet the budget allows accepting 0 moves. Because an improvement exists, it returns the old tour of cost 24 with **`localOptimal=false`**, avoiding falsely claiming a local optimum.
 
-**Local trap:** 4 move giảm dần 584→512→438→402→400. Tour cost 400 là cực tiểu theo lân cận 2-opt, nhưng bộ giải vét cạn độc lập trên 8 thành phố chứng nhận có tour tối ưu dài **382**.
+**Local trap:** 4 strictly decreasing moves `584→512→438→402→400`. Tour cost 400 is locally optimal under 2-opt, yet the independent 8-city brute-force solver certifies an optimal tour of length **382**.
 
-**Restarts:** code luôn xem cả lời giải incumbent (bắt đầu từ `start`) và 12 tour xáo ngẫu nhiên được tạo với seed xác định, mỗi tour được cải thiện riêng; chọn cost tốt nhất. Vì đã tính cả incumbent, kết quả **không tệ hơn** kết quả local search đơn lẻ và vẫn là hoán vị hợp lệ. Dòng output cố ý không khẳng định mọi lần restart đều tìm đúng 382; random restarts không tự bảo đảm tối ưu toàn cục.
+**Restarts:** the code always evaluates the incumbent (starting from `start`) plus 12 seeded random tours, improving each independently and keeping the best cost. Because the incumbent is included, the result is **no worse than** single-run local search and remains a valid permutation. The output intentionally does not claim restarts always find 382; random restarts do not guarantee global optimality.
 
-**Invalid tour:** [0,1,1,3] có city 1 lặp và thiếu city 2, nên constructor kiểm đầu vào từ chối thay vì chạy search trên lời giải không hợp lệ.
+**Invalid tour:** `[0,1,1,3]` repeats city 1 and omits city 2, so input validation rejects it instead of searching an invalid state.
 
-**Random neighborhood checks:** 1500 bộ thành phố có seed cố định; code đối chiếu delta với **tính lại toàn bộ route sau khi đảo đoạn**, rồi kiểm tính khả thi, cost không tăng, kết thúc local optimum và **không còn neighbor rẻ hơn**. Dòng PASS chỉ xuất khi tất cả các assert không ném lỗi.
+**Random neighborhood checks:** 1,500 city sets with a fixed seed; the code compares delta against **recomputing the full route after reversing the segment**, then checks feasibility, non-increasing cost, local-optimum termination, and **no cheaper neighbor**. PASS prints only if all assertions succeed.
 
-## 15. Kiểm thử độc lập: delta, local optimum và global optimum
+## 15. Independent Testing: Delta, Local Optimum, and Global Optimum
 
-### 15.1. Tại sao không chỉ chạy vài tour mẫu?
+### 15.1. Why Not Just Run a Few Sample Tours?
 
-Một lỗi off-by-one ở chỉ số j, quên vòng nối tour[n−1]→tour[0], hoặc tính sai hai cạnh được thay có thể không hiện trên hình vuông đơn giản. Phải tạo nhiều cấu hình đa dạng:
-- n=3 (không có move 2-opt hợp lệ).
-- n=4 và n=5.
-- Nhiều city cùng tọa độ (distance=0).
-- Điểm thẳng hàng, hình chữ nhật, hình chữ thập.
-- Tọa độ âm, rất gần nhau và rất xa nhau.
-- Các tour có chi phí bằng nhau tạo plateau.
-- Các tour đã là 2-opt local optimum.
-- Tour rất kém cần nhiều move cải thiện.
-- Budget=0 và budget nhỏ khiến thuật toán phải báo chưa chứng nhận local optimum.
-- Input sai: thiếu ID, ID trùng, index ngoài range, depot không ở đầu.
+An off-by-one bug in index j, forgetting the wrap-around edge `tour[n−1]→tour[0]`, or miscomputing the two swapped edges may not show up on a simple square. One must generate diverse cases:
+- n=3 (zero valid 2-opt moves).
+- n=4 and n=5.
+- Coincident cities (distance=0).
+- Collinear points, rectangles, cross shapes.
+- Negative coordinates, very close and very far points.
+- Equal-cost tours forming plateaus.
+- Tours already at a 2-opt local optimum.
+- Very bad tours needing many improving moves.
+- Budget=0 and small budgets forcing uncertified termination.
+- Invalid inputs: missing ID, duplicate ID, out-of-range index, depot not first.
 
-### 15.2. Oracle delta độc lập
+### 15.2. Independent Delta Oracle
 
-Đối với mỗi bộ city và một tour hợp lệ:
+For each city set and valid tour:
 
-1. Duyệt mọi cặp i,j hợp lệ.
-2. Tính `Δ_fast` bằng công thức bốn cạnh.
-3. Sao chép tour, đảo đoạn i+1..j.
-4. Tính `L_new` bằng **quét tất cả cạnh**.
-5. Kiểm **`Δ_fast=L_new−L_old`**.
+1. Iterate over all valid pairs i, j.
+2. Compute `Δ_fast` using the four-edge formula.
+3. Copy the tour and reverse segment `i+1..j`.
+4. Compute `L_new` by **scanning every edge**.
+5. Verify **`Δ_fast=L_new−L_old`**.
 
-Đây là một oracle có cách tính khác hẳn công thức delta nên bắt được lỗi chỉ số/cạnh dễ hơn việc gọi lại cùng một hàm delta.
+This oracle uses an entirely different calculation than the delta formula, catching indexing/edge bugs far better than calling the same delta helper twice.
 
-### 15.3. Chứng nhận local optimum độc lập
+### 15.3. Independent Local-Optimum Certificate
 
-Sau khi thuật toán báo **localOptimal=true**, kiểm tất cả cặp i,j:
-- Tạo neighbor bằng đảo đoạn.
-- Tính lại full tour cost.
-- Yêu cầu **`L(neighbor)≥L(current)`**.
+Once the algorithm reports **`localOptimal=true`**, check every valid pair i, j:
+- Construct the neighbor by segment reversal.
+- Recompute full tour cost.
+- Require **`L(neighbor)≥L(current)`**.
 
-Điều này kiểm cả việc áp move, không chỉ điều kiện mà bestTwoOpt đã dùng. Nếu có bất kỳ neighbor rẻ hơn, kết quả báo localOptimal=true là sai.
+This verifies move application as well, not just `bestTwoOpt`'s own condition. If any neighbor is cheaper, reporting `localOptimal=true` is wrong.
 
-### 15.4. Global optimum oracle cho n nhỏ
+### 15.4. Global Optimum Oracle for Small n
 
-Với n≤9, có tối đa **8!≈40.320** hoán vị sau khi cố định 0 ở đầu. Ta có thể duyệt hết và lấy cost nhỏ nhất. Đây là exact oracle cho demo nhỏ, không dựa trên giả thuyết local search.
+For n≤9, there are at most **8!≈40,320** permutations after anchoring 0 first. All can be enumerated to take the minimum cost. This is an exact oracle for small demos, independent of local search assumptions.
 
-Với 8-city trap, nó trả 382, còn 2-opt đứng ở 400. Nếu test phát hiện khác biệt, **không tự coi 2-opt bị bug**: đó là đặc điểm của heuristic. Chỉ kiểm:
+On the 8-city trap, it returns 382 while 2-opt stops at 400. When a test detects this difference, **do not treat it as a 2-opt bug**: that is inherent to heuristics. Check only:
 - local cost **≥global cost**;
-- tour local hợp lệ;
-- không có 2-opt neighbor rẻ hơn khi đã chứng nhận local optimal.
+- local tour is valid;
+- no cheaper 2-opt neighbor exists when local optimality is certified.
 
-### 15.5. Kiểm thử ngẫu nhiên độc lập ở mức mô hình
+### 15.5. Model-Level Independent Random Testing
 
-Một mô hình thuật toán được kiểm trên **6.000 tập điểm ngẫu nhiên** với n=3..10:
-- **84.578 move 2-opt** được đối chiếu Δ với chênh lệch của full cost sau đảo đoạn.
-- **84.578 neighbor** ở những tour kết thúc được kiểm không tốt hơn local cost.
-- **15.395 move cải thiện** được ghi nhận, mỗi move giảm cost nghiêm ngặt.
-- Các tour đầu ra giữ đúng hoán vị và depot.
-- Một tập n=8 được đối chiếu bằng brute global và cho ví dụ local cost 400 > global 382.
+An algorithmic model was tested across **6,000 random point sets** for n=3..10:
+- **84,578 2-opt moves** had Δ cross-checked against full cost difference after reversal.
+- **84,578 neighbors** of final tours were verified to be no better than local cost.
+- **15,395 improving moves** were observed, each strictly reducing cost.
+- Output tours preserved permutation and depot validity.
+- An n=8 set was cross-checked with global brute force, yielding the local cost 400 vs. global 382 example.
 
-Những số liệu này là **kiểm thử**, không phải một chứng minh nghiệm toàn cục trên mọi input. Chứng minh mỗi move làm giảm cost dựa vào công thức delta và tính đối xứng; chứng minh local optimality dựa vào quét đủ lân cận; còn global optimality trong ví dụ được xác nhận riêng nhờ vét cạn.
+These figures are **tests**, not a global optimality proof on all inputs. Proving each move reduces cost relies on the delta formula and symmetry; proving local optimality relies on scanning the full neighborhood; global optimality in the example is verified separately by brute force.
 
-## 16. Random restarts: đa dạng hóa điểm bắt đầu
+## 16. Random Restarts: Diversifying Starting Points
 
-Một cách rẻ để giảm phụ thuộc vào s₀ là chạy local search từ **nhiều lời giải khởi tạo**, sau đó giữ nghiệm có f nhỏ nhất:
+A cheap way to reduce sensitivity to s₀ is running local search from **multiple initial solutions**, keeping the one with smallest f:
 
 ~~~text
 best = localSearch(initial)
@@ -1044,31 +1044,31 @@ for run = 1..R:
 return best
 ~~~
 
-**Không** có bảo đảm một số lần restart hữu hạn sẽ tìm đúng tối ưu toàn cục; nó tăng cơ hội khám phá **nhiều vùng cực tiểu**. Nếu tất cả điểm khởi tạo rơi vào cùng một basin of attraction, có thể liên tiếp nhận cùng local optimum.
+There is **no** guarantee that finitely many restarts find the global optimum; restarts increase the chance of exploring **multiple basins**. If all starts fall into the same basin of attraction, they repeatedly hit the same local optimum.
 
-### Thiết kế điểm bắt đầu
+### Designing Starting Points
 
-Một số lựa chọn:
-- Hoán vị ngẫu nhiên có seed để test tái lập.
-- Một heuristic xây tour (nearest neighbor, insertion), rồi local search cải thiện.
-- Khởi tạo đa dạng có chủ đích, tránh R nghiệm rất giống nhau.
-- Chạy local search từ nghiệm tốt nhất hiện tại sau một phép **perturbation** (iterated local search).
+Several options:
+- Seeded random permutations for reproducible tests.
+- A constructive tour heuristic (nearest neighbor, insertion) followed by local search.
+- Deliberately diversified starts avoiding R nearly identical solutions.
+- Running local search from the current best after a **perturbation** (iterated local search).
 
-**Seed cố định** hữu ích cho debug và benchmark công bằng, không tự làm thuật toán “tối ưu hơn”. Khi so hai phương pháp, nên dùng nhiều seed độc lập và báo **median/best/worst/variance** chứ không chỉ đưa một kết quả tốt nhất.
+A **fixed seed** helps debugging and fair benchmarking, without making the algorithm “more optimal”. When comparing two methods, use multiple independent seeds and report **median/best/worst/variance** instead of cherry-picking the single best run.
 
-### Giữ incumbent giúp không tệ hơn, nhưng chưa chứng minh tối ưu
+### Keeping the Incumbent Guarantees No Regression, Not Optimality
 
-Nếu bao gồm một nghiệm baseline trong tập restart và mỗi local search chỉ nhận Δ<0, nghiệm tốt nhất sau restart có chi phí **không lớn hơn nghiệm đã cải thiện baseline**. Đây là một bất biến thực dụng, không phải approximation ratio.
+Including a baseline solution in the restart pool when local search accepts only Δ<0 ensures the final best cost is **no larger than the improved baseline**. This is a practical invariant, not an approximation ratio.
 
-## 17. Các kỹ thuật thoát bẫy local optimum
+## 17. Techniques for Escaping Local-Optimum Traps
 
-### 17.1. Simulated annealing (SA)
+### 17.1. Simulated Annealing (SA)
 
-SA đôi khi chấp nhận move làm **tăng** cost. Với `Δ>0`, có thể chấp nhận theo xác suất:
+SA occasionally accepts moves that **increase** cost. For `Δ>0`, it may accept with probability:
 
 **`p=exp(−Δ/T)`**,
 
-với **T>0** là temperature. Move Δ≤0 thường được chấp nhận. Khi T lớn, xác suất thử những bước xấu hơn cao; khi giảm T, thuật toán dần tập trung vào cải thiện.
+where **T>0** is temperature. Moves with Δ≤0 are normally accepted. At high T, the chance of trying worsening moves is higher; as T cools, search focuses on improvements.
 
 Pseudocode:
 
@@ -1091,296 +1091,296 @@ while budget remains and T > minimumTemperature:
 return best
 ~~~
 
-Cần lưu **best-so-far** riêng vì current có thể tệ hơn sau khi chấp nhận move xấu. Schedule làm lạnh, thang cost, cách sinh neighbor và budget ảnh hưởng mạnh đến chất lượng. Không khẳng định SA tùy tiện với số vòng hữu hạn bảo đảm đạt tối ưu toàn cục.
+Store **best-so-far** separately because `current` can worsen after accepting uphill moves. Cooling schedule, cost scale, neighbor generation, and budget strongly influence quality. Never claim arbitrary finite-step SA guarantees global optimality.
 
-### 17.2. Tabu search
+### 17.2. Tabu Search
 
-Tabu search giữ danh sách **move hoặc thuộc tính move vừa thực hiện** bị cấm tạm thời để giảm việc quay đi quay lại giữa trạng thái. Nó có thể chủ động chọn một neighbor không cải thiện để thoát basin cũ, trong khi vẫn lưu best-so-far.
+Tabu search maintains a list of **recently performed moves or move attributes** that are temporarily forbidden to curb cycling between states. It can deliberately take a non-improving neighbor to escape an old basin while preserving best-so-far.
 
-Các chi tiết phải định nghĩa:
-- Tabu tenure: cấm trong bao nhiêu lượt?
-- Tabu của **move** hay thuộc tính như “cạnh vừa xóa”?
-- Aspiration: có cho phép phá tabu nếu tìm lời giải tốt nhất mới?
-- Bộ nhớ và cách hết hạn.
+Details to specify:
+- Tabu tenure: forbidden for how many turns?
+- Tabu of the **move** or an attribute like “recently deleted edge”?
+- Aspiration criterion: override tabu if a new all-time best solution is found?
+- Memory and expiration logic.
 
-Một tabu list chỉ chứa vài trạng thái nhưng không có aspiration hoặc tenure phù hợp có thể khóa những move hữu ích. Tabu search là một thuật toán thiết kế đầy đủ, không chỉ là “HashSet visited”.
+A tabu list storing only a few states without aspiration or proper tenure can block useful moves. Tabu search is a full algorithmic design, not just a “visited HashSet”.
 
-### 17.3. Variable neighborhood search (VNS)
+### 17.3. Variable Neighborhood Search (VNS)
 
-VNS thay đổi **kiểu/kích thước lân cận**. Ví dụ:
-1. Bắt đầu bằng swap 2 vị trí.
-2. Nếu không còn cải thiện, thử insert.
-3. Nếu vẫn không cải thiện, thử đảo đoạn dài hơn hoặc 3-opt.
-4. Khi gặp cải thiện, có thể trở về lân cận rẻ nhất để khai thác tiếp.
+VNS switches **neighborhood types/sizes**. For example:
+1. Start with 2-position swap.
+2. When no improvement remains, try insertion.
+3. If still stuck, try longer reversals or 3-opt.
+4. Once an improvement is found, return to the cheapest neighborhood to keep exploiting.
 
-Tư tưởng: một nghiệm có thể là cực tiểu trong N₁ nhưng **không** là cực tiểu trong N₂. Vì vậy đổi lân cận có thể hữu ích hơn chỉ chạy lại cùng thứ tự move.
+Idea: a solution may be a local minimum in N₁ yet **not** a local minimum in N₂. Changing neighborhoods can help more than restarting the same move order.
 
-### 17.4. Iterated local search (ILS)
+### 17.4. Iterated Local Search (ILS)
 
 ILS:
-1. Tìm một local optimum.
-2. **Perturb** lời giải bằng một move đủ lớn để rời basin.
-3. Chạy local search lại.
-4. Quyết định chấp nhận nghiệm mới hay trở về incumbent.
-5. Lặp đến hết budget.
+1. Find a local optimum.
+2. **Perturb** the solution with a move large enough to leave the basin.
+3. Run local search again.
+4. Decide whether to accept the new optimum or revert to the incumbent.
+5. Repeat until budget expires.
 
-Với TSP, một perturbation kiểu **double-bridge** có thể làm thay đổi nhiều cạnh hơn 2-opt, giúp thoát bẫy mà không cần khởi tạo lại hoàn toàn từ đầu.
+For TSP, a **double-bridge** perturbation alters more edges than 2-opt can, escaping traps without restarting from scratch.
 
-### 17.5. Large neighborhood search (LNS)
+### 17.5. Large Neighborhood Search (LNS)
 
-Thay vì một move nhỏ, LNS có thể “phá” một phần lời giải rồi **tối ưu/repair** phần bị phá bằng thuật toán exact hoặc heuristic. Cách này đặc biệt có ích trong lập lịch và routing phức tạp. Nhưng giải một lân cận lớn có thể rất đắt; cần giới hạn subproblem, timeout và tiêu chí chấp nhận.
+Instead of small moves, LNS “destroys” part of a solution and **re-optimizes/repairs** that part using an exact or heuristic solver. This is especially effective in complex scheduling and routing. However, solving a large neighborhood can be expensive; subproblem size limits, timeouts, and acceptance criteria are required.
 
-## 18. Thiết kế acceptance, stopping và reporting cho solver thực tế
+## 18. Designing Acceptance, Stopping, and Reporting for Real Solvers
 
-Một solver tốt không chỉ trả một route mà còn trả **trạng thái có ý nghĩa**.
+A good solver returns not just a route, but **meaningful status metadata**.
 
-Các trạng thái thường nên phân biệt:
-- **FEASIBLE:** đã có nghiệm thỏa hard constraints.
-- **LOCAL_OPTIMUM:** quét đủ N(s), không có cải thiện nghiêm ngặt.
-- **BUDGET_EXHAUSTED:** hết thời gian/số move trước khi chứng minh local optimum.
-- **PROVEN_OPTIMAL:** có chứng nhận tối ưu toàn cục từ thuật toán exact/cận dưới/cận trên.
-- **INFEASIBLE_PROVEN:** đã chứng minh không có lời giải hợp lệ.
-- **UNKNOWN:** không biết do hết tài nguyên hoặc tính chất bài.
+Statuses worth distinguishing:
+- **FEASIBLE:** a solution satisfying hard constraints has been found.
+- **LOCAL_OPTIMUM:** full N(s) scanned, no strict improvement found.
+- **BUDGET_EXHAUSTED:** time/move budget expired before certifying local optimality.
+- **PROVEN_OPTIMAL:** global optimality certified via an exact algorithm or tight lower/upper bounds.
+- **INFEASIBLE_PROVEN:** proved no valid solution exists.
+- **UNKNOWN:** unknown due to resource exhaustion or problem nature.
 
-**LOCAL_OPTIMUM không đồng nghĩa PROVEN_OPTIMAL.** Trong ví dụ tám thành phố, local search trả LOCAL_OPTIMUM với cost 400, còn brute force trả PROVEN_OPTIMAL với cost 382.
+**LOCAL_OPTIMUM does not mean PROVEN_OPTIMAL.** In the 8-city example, local search returns LOCAL_OPTIMUM at cost 400, whereas brute force returns PROVEN_OPTIMAL at cost 382.
 
-### Nếu muốn công bố khoảng cách tới tối ưu
+### Reporting Distance to Optimality
 
-Nếu biết đúng tối ưu OPT>0 và nghiệm có cost F≥OPT (bài tối thiểu hóa), có thể tính:
+If exact OPT>0 is known and a minimization solution has cost F≥OPT, one can report:
 
 **`relativeGap=(F−OPT)/OPT`**.
 
-Ví dụ 400 so với 382:
+For 400 vs. 382:
 
-**`(400−382)/382=18/382≈4,71%`**.
+**`(400−382)/382=18/382≈4.71%`**.
 
-Nhưng nếu không biết OPT, không được lấy “nghiệm tốt nhất từng thấy” làm OPT rồi gọi là **optimality gap đã được chứng minh**. Một **lower bound L≤OPT** có thể giúp đặt cận chất lượng, nhưng phải nêu rõ cận và miền toán học.
+When OPT is unknown, never substitute “best seen so far” for OPT and call it a **proven optimality gap**. A **lower bound L≤OPT** can bound quality, provided the bound and its mathematical scope are stated clearly.
 
-### Time budget vs move budget
+### Time Budget vs. Move Budget
 
-Một move budget giới hạn **số lần chấp nhận**, nhưng nếu mỗi lượt scan N(s) rất lớn, một lần chấp nhận vẫn có thể tốn lâu. Với time budget, phải kiểm đồng hồ theo các điểm phù hợp khi triển khai; trong mã minh họa dùng move budget để kết quả có tính xác định và không phụ thuộc tốc độ máy.
+A move budget caps **accepted moves**, yet if scanning N(s) is huge, a single acceptance step can take long. Under a time budget, check the clock at appropriate points in the implementation; the demo uses a move budget so results are deterministic and independent of machine speed.
 
-Một thuật toán chỉ kiểm thời gian ở đầu mỗi lần scan có thể vượt hạn mức trong **một scan rất dài**; sản phẩm thực tế cần tích hợp deadline ở các vòng đánh giá move khi bài lớn.
+Checking the clock only at the top of each scan can overrun the limit during **one very long scan**; production solvers should enforce deadlines inside move-evaluation loops on large instances.
 
-## 19. Độ phức tạp theo lân cận
+## 19. Complexity by Neighborhood
 
-Gọi:
-- n: số thành phố.
-- M: số move cải thiện được chấp nhận trước khi dừng.
-- R: số lần random restart.
-- K: số hàng xóm được đánh giá trên mỗi scan.
+Let:
+- n: number of cities.
+- M: accepted improving moves before stopping.
+- R: number of random restarts.
+- K: neighbors evaluated per scan.
 
-Với TSP 2-opt đối xứng:
-- Số move hợp lệ **`K=n(n−3)/2=Θ(n²)`**.
-- Tính Δ của một move: **O(1)**.
-- Quét toàn bộ N(s): **O(n²)**.
-- Đảo một đoạn tour: **O(n)**.
-- Tính lại full tour cost để debug: **O(n)**.
-- Best-improvement tới M move, cộng một scan xác nhận dừng: **`O((M+1)n²)`** thời gian.
-- Bộ nhớ: **O(n)** cho các mảng tour/cities và kiểm tính hợp lệ; không cần ma trận khoảng cách n×n vì Manhattan tính O(1) từ tọa độ.
-- R lần restart: **`O((R+1)(M+1)n²)`** trong cận thô, không tính chi phí sinh tour O(Rn).
-- Exact brute TSP nhỏ: **`O(n!)`** thời gian theo cận điển hình, O(n) bộ nhớ đệ quy/used nếu duyệt từng tour, không lưu tất cả hoán vị.
+For symmetric 2-opt TSP:
+- Valid moves **`K=n(n−3)/2=Θ(n²)`**.
+- Computing Δ for one move: **O(1)**.
+- Scanning all of N(s): **O(n²)**.
+- Reversing one tour segment: **O(n)**.
+- Recomputing full tour cost for debug check: **O(n)**.
+- Best-improvement for M moves, plus one confirming scan: **`O((M+1)n²)`** time.
+- Space: **O(n)** for tour/city arrays and validation; no n×n distance matrix is needed since Manhattan distance is O(1) from coordinates.
+- R restarts: **`O((R+1)(M+1)n²)`** coarsely, excluding O(Rn) tour generation.
+- Small-n exact brute TSP: **`O(n!)`** time typically, O(n) recursion/`used` space when scanning tours sequentially without storing all permutations.
 
-**Không** suy từ O(n²) mỗi scan rằng thuật toán luôn đa thức theo n để **tìm global optimum**. M có thể tăng mạnh theo input, và local optimum cuối cùng không bắt buộc là global.
+**Never** infer from O(n²) per scan that finding the **global optimum** is polynomial in n. M can grow substantially with input, and the final local optimum need not be global.
 
-### First improvement có nhanh hơn best improvement không?
+### Is First Improvement Faster Than Best Improvement?
 
-Có thể nhanh hơn trong thực tế khi sớm thấy Δ<0, vì không cần duyệt hết K. Nhưng trong trường hợp xấu, mỗi vòng vẫn có thể phải xem toàn bộ K. Số move được chấp nhận cũng có thể khác, nên chỉ so một lượt scan chưa đủ để nói tổng thời gian nào tốt hơn. Cần benchmark cả **chất lượng nghiệm** và **thời gian đến chất lượng đó**.
+It can be faster in practice when Δ<0 is found early, avoiding scanning all K neighbors. Yet in the worst case, each round may still scan all K. The number of accepted moves can also differ, so comparing a single scan does not determine which finishes faster overall. Benchmark both **solution quality** and **time-to-quality**.
 
-### Dùng O(n²) ma trận khoảng cách hay tính trực tiếp?
+### O(n²) Distance Matrix vs. Direct Computation?
 
-Nếu distance tính rất đắt, ma trận `d[u][v]` cho truy cập O(1) có thể đáng dùng, nhưng cần O(n²) bộ nhớ. Với Manhattan từ tọa độ, tính trực tiếp O(1) dễ kiểm hơn và chỉ tốn O(n) bộ nhớ. Đối với n=50.000, ma trận 2,5 tỷ phần tử là không thực tế trên nhiều máy.
+If distance evaluation is expensive, a `d[u][v]` matrix gives O(1) lookup at O(n²) memory cost. For coordinate Manhattan distances, direct O(1) computation is easier to audit and uses only O(n) space. At n=50,000, a 2.5-billion-entry matrix is impractical on most machines.
 
-## 20. Bất biến và chứng minh local optimality
+## 20. Invariants and Proof of Local Optimality
 
-### Bất biến 1: luôn là hoán vị hợp lệ
+### Invariant 1: Always a Valid Permutation
 
-Ban đầu tour chứa mỗi thành phố đúng một lần và depot 0 ở đầu. Move 2-opt chỉ **đảo thứ tự một đoạn** từ vị trí ≥1 nên không thêm/xóa ID, không di chuyển depot. Bởi quy nạp, mọi tour sau move vẫn hợp lệ.
+Initially the tour contains each city once with depot 0 first. A 2-opt move only **reverses a segment** starting at index ≥1, never adding/removing IDs or moving the depot. By induction, every post-move tour remains valid.
 
-### Bất biến 2: cost được cập nhật chính xác
+### Invariant 2: Cost Is Updated Accurately
 
-Từ tính đối xứng của khoảng cách, công thức delta bằng chênh lệch full cost. Sau move:
+By symmetry of distances, the delta formula equals the full cost difference. After a move:
 
 **`cost_new=cost_old+Δ=fullTourCost(tour_new)`**.
 
-Nếu ban đầu cost đúng, mọi bước cập nhật đều đúng. Code còn so lại với full tour cost để phát hiện bug triển khai.
+If the initial cost is exact, every update remains exact. The code cross-checks against full tour cost to catch implementation bugs.
 
-### Bất biến 3: accepted move cải thiện nghiêm ngặt
+### Invariant 3: Accepted Moves Strictly Improve
 
-Chỉ apply khi `bestDelta<0`. Vì vậy:
+Moves are applied only when `bestDelta<0`. Hence:
 
 **`cost_new<cost_old`**.
 
-Nếu dữ liệu là số nguyên và cost chính xác, mỗi accepted move giảm ít nhất 1 đơn vị. Khi không dùng số thực gần nhau, tránh được chuyện tính delta nhỏ âm do lỗi làm tròn trong khi cost đầy đủ không đổi.
+With integer inputs and exact costs, each accepted move decreases cost by at least 1. Avoiding nearly-equal floating-point values prevents tiny negative rounding noise from passing as improvement when true cost is unchanged.
 
-### Định lý kết thúc là local optimum
+### Local-Optimality Termination Theorem
 
-Tại vòng kết thúc **với bestI=-1**, thuật toán đã đánh giá **tất cả cặp 2-opt hợp lệ** và không tìm thấy Δ<0. Theo công thức delta, không có hàng xóm 2-opt nào có cost nhỏ hơn tour hiện tại. Do định nghĩa:
+In the terminating iteration **with `bestI=-1`**, the algorithm has evaluated **every valid 2-opt pair** and found no Δ<0. By the delta formula, no 2-opt neighbor has strictly lower cost than the current tour. By definition:
 
-**`tour là một cực tiểu cục bộ theo lân cận 2-opt`**.
+**`tour is a local minimum with respect to the 2-opt neighborhood`**.
 
-Định lý này **không** cần biết OPT toàn cục. Với budget hết trước khi scan không thấy cải thiện, không có chứng nhận local optimum; vì vậy API trả localOptimal=false.
+This theorem **does not** require knowing global OPT. When budget runs out before an unproductive scan completes, local optimality is uncertified; thus the API returns `localOptimal=false`.
 
-## 21. Những giới hạn cần nêu rõ
+## 21. Limitations to State Clearly
 
-### 21.1. Một lân cận tốt chưa phải lời giải toàn cục
+### 21.1. A Good Neighborhood Is Not Yet a Global Solver
 
-2-opt thường hữu dụng cho routing nhưng không giải quyết trọn vẹn TSP tổng quát theo nghĩa tối ưu exact. Ví dụ n=8 cost 400 vs 382 đã chứng minh điều này.
+2-opt is very useful for routing, yet does not solve general TSP to exact optimality. The n=8 cost 400 vs. 382 example proves this.
 
-### 21.2. Metric Manhattan không bảo đảm loại mọi cạnh “trông giao nhau”
+### 21.2. Manhattan Metric Does Not Eliminate All “Visually Crossing” Edges
 
-Trong TSP Euclidean với các đoạn thẳng cắt nhau thực sự ở bên trong, việc tháo hai cạnh giao thường tạo cải thiện nghiêm ngặt dưới các điều kiện hình học thích hợp. Với metric Manhattan, có thể xảy ra **bằng nhau** do nhiều đường ngắn nhất; không được tuyên bố 2-opt strict descent luôn loại hết mọi dạng giao nhau khi vẽ.
+In Euclidean TSP with segments intersecting properly in their interiors, uncrossing two intersecting edges typically yields a strict improvement under proper geometric assumptions. In Manhattan distance, **ties** occur due to multiple shortest paths; never claim strict-descent 2-opt removes all apparent crossings when drawn.
 
-### 21.3. Asymmetric TSP phải xét hướng các cạnh
+### 21.3. Asymmetric TSP Must Account for Edge Direction
 
-Nếu khoảng cách u→v khác v→u, việc đảo segment thay đổi cost của cả các cạnh bên trong. Công thức Δ bốn cạnh không đúng nguyên xi. Với đường một chiều, một tour đảo đoạn có thể thậm chí chứa các cung không tồn tại.
+If distance u→v differs from v→u, reversing a segment changes the cost of all internal edges too. The four-edge Δ formula is wrong as written. On one-way roads, a reversed tour may even use nonexistent arcs.
 
-### 21.4. Không phải mọi neighborhood đều đối xứng
+### 21.4. Not Every Neighborhood Is Symmetric
 
-Có thể `t∈N(s)` nhưng `s∉N(t)` nếu moves có hướng hoặc ràng buộc phụ thuộc thời gian/trạng thái. Điều này ảnh hưởng đến cách thiết kế search graph, tabu và tính kết nối. Trong hoán vị với reverse move, đảo lại đoạn sẽ quay về tour cũ, nên quan hệ neighbor là đối xứng theo move đó.
+It is possible that `t∈N(s)` while `s∉N(t)` if moves are directed or state/time-dependent. This impacts search graphs, tabu lists, and connectivity. In permutations with segment reversal, reversing the same segment returns to the old tour, so that move relation is symmetric.
 
-### 21.5. Dữ liệu có chi phí âm
+### 21.5. Negative Costs
 
-Ví dụ TSP Manhattan luôn có edge cost ≥0. Nếu chuyển sang objective có phần thưởng âm hoặc penalty phức tạp, nhiều lập luận về **cắt nhánh exact oracle** bằng partial cost sẽ không còn đúng nếu phần còn lại có thể làm giảm mạnh cost. Bất biến descent vẫn dùng được nếu delta chính xác và chỉ chấp nhận cải thiện.
+Manhattan TSP always has edge cost ≥0. If switching to an objective with negative rewards or complex penalties, **branch-and-bound pruning** in the exact oracle using partial cost fails if remaining edges can sharply reduce cost. The descent invariant still works if delta is exact and only improvements are accepted.
 
-### 21.6. Giới hạn tọa độ và kiểu số
+### 21.6. Coordinate Limits and Numeric Types
 
-Code yêu cầu |x|,|y|≤10⁹, nên một Manhattan edge ≤4·10⁹, biểu diễn được bằng long. Tạo hiệu từ long trong miền này là an toàn. Nếu mở rộng lên gần `Long.MIN_VALUE`/`Long.MAX_VALUE`, phép trừ tọa độ và `Math.abs` có thể overflow; khi đó cần BigInteger hoặc số học có kiểm chứng.
+The code requires `|x|,|y|≤10⁹`, so each Manhattan edge is ≤4·10⁹, fitting in `long`. Subtracting `long`s in this range is safe. Expanding near `Long.MIN_VALUE`/`Long.MAX_VALUE` can overflow coordinate subtraction and `Math.abs`; `BigInteger` or checked arithmetic is then required.
 
-### 21.7. Khởi tạo và tie-breaking
+### 21.7. Initialization and Tie-Breaking
 
-Best-improvement có tie-break cố định trong code nhưng điểm bắt đầu khác vẫn có thể cho local optimum khác. Để đánh giá thuật toán, nên so **nhiều khởi tạo/seed**, hoặc kết hợp với một heuristic constructive tốt, không chỉ báo một route duy nhất.
+Best-improvement has deterministic tie-breaking in the code, yet different starting tours can still reach different local optima. To evaluate the algorithm, compare **multiple starts/seeds**, or pair with a good constructive heuristic, rather than reporting a single route.
 
-## 22. Tối ưu thiết kế lân cận theo ứng dụng
+## 22. Optimizing Neighborhood Design for Applications
 
-### Dùng lân cận nhiều tầng
+### Multi-Level Neighborhoods
 
-Nếu swap 1 phần tử rất rẻ, dùng nó để cải thiện sơ bộ; khi đã bão hòa, thử insert, 2-opt hoặc một move lớn hơn. Cách này có thể giảm chi phí vì chỉ dùng lân cận đắt khi lân cận rẻ không còn cải thiện.
+If 1-element swap is very cheap, use it for initial improvement; once saturated, try insertion, 2-opt, or larger moves. This cuts cost by invoking expensive neighborhoods only after cheaper ones stall.
 
-### Giảm số ứng viên bằng candidate lists
+### Pruning Candidates via Candidate Lists
 
-Trong TSP quy mô lớn, thay vì xét mọi cặp 2-opt O(n²), có thể chỉ thử các cạnh gần nhau theo danh sách nearest neighbors. Điều này giảm thời gian nhưng cũng thay đổi tập hàng xóm **đã xét**: khi không còn cải thiện trên **candidate list**, ta chỉ biết tối ưu cục bộ theo **lân cận bị hạn chế**, không thể tự xưng là local optimum theo toàn bộ 2-opt.
+In large-scale TSP, instead of inspecting all O(n²) 2-opt pairs, test only edges connecting nearby cities from nearest-neighbor candidate lists. This cuts runtime while changing the **examined** neighborhood: when no improvement remains in the **candidate list**, we only have a local optimum wrt the **restricted neighborhood**, not full 2-opt.
 
-### Xáo thứ tự move
+### Shuffling Move Order
 
-First-improvement duyệt theo thứ tự cố định có thể bị bias. Xáo thứ tự hàng xóm có seed có thể đưa đến basin khác. Cần ghi seed và giữ nguyên cách đo budget khi benchmark để kết quả có thể tái lập.
+Fixed-order first-improvement can introduce bias. Shuffling neighbor order with a seed can reach different basins. Record seeds and keep budgets consistent across benchmarks for reproducibility.
 
-### Move hỗn hợp và đánh giá có nhớ
+### Mixed Moves and Memoized Evaluation
 
-Dùng nhiều loại move luân phiên có thể mang lại chất lượng tốt hơn. Nhưng mỗi khi thay đổi lời giải, giá trị delta đã tính và một số cache trở nên stale; cần xác định **dependency** của từng move và cập nhật đúng.
+Alternating multiple move types can improve solution quality. Whenever the solution changes, precomputed deltas and caches become stale; track move **dependencies** and update accordingly.
 
-### Tách feasibility khỏi quality
+### Separating Feasibility from Quality
 
-Một thiết kế tốt thường có hai API:
-- `isFeasible(s)` để đảm bảo hard constraints.
-- `objective(s)` và `delta(s,move)` để đánh giá quality.
+Good design separates two APIs:
+- `isFeasible(s)` to enforce hard constraints.
+- `objective(s)` and `delta(s,move)` to evaluate quality.
 
-Khi dùng penalty hay repair, hãy ghi rõ state có thể infeasible ở giai đoạn nào; không trả về nghiệm chưa hợp lệ như một nghiệm hoàn tất.
+When using penalties or repair, document which stages permit infeasible states; never return an infeasible state as a completed solution.
 
-## 23. Lỗi thường gặp
+## 23. Common Mistakes
 
-1. **Nhầm local optimum với global optimum** — phải chứng minh riêng mới đồng nhất được.
-2. **Không định nghĩa rõ neighborhood** — “không còn cải thiện” trở thành phát biểu mơ hồ.
-3. **Gọi chưa tìm thấy trong mẫu move là local optimum** — phải duyệt đủ N(s).
-4. **Nhầm objective với proxy** — giảm proxy chưa chắc cải thiện yêu cầu thật.
-5. **Không kiểm ràng buộc cứng** — trả lời giải không thể dùng.
-6. **Dùng move flip một bit khi phải chọn đúng k phần tử** — có thể phá cardinality.
-7. **Đánh giá tour như đường đi mở**, quên cạnh cuối nối về đầu.
-8. **Dùng số nguyên int cho Manhattan cost lớn** — có thể overflow.
-9. **Cho TSP có hướng dùng delta bốn cạnh của TSP đối xứng** — sai chi phí.
-10. **Không đảo đoạn khi cập nhật cost từ Δ** — tour và cost lệch.
-11. **Đảo [i..j] thay vì [i+1..j]** — thay sai hai cạnh.
-12. **Đưa cặp cạnh kề nhau vào move 2-opt** — công thức/diễn giải có thể sai.
-13. **Không bỏ cặp i=0,j=n−1** — trùng tour đảo chiều không mang cải thiện trong bài đối xứng.
-14. **Cho phép Δ=0 liên tục không chặn** — có thể lặp vô tận trên plateau.
-15. **Dùng Δ≤0 rồi khẳng định cost giảm nghiêm ngặt** — trái invariant.
-16. **Quên cập nhật best-so-far khi cho phép move xấu trong annealing** — có thể xuất nghiệm cuối tệ hơn nghiệm từng thấy.
-17. **Gọi best improvement là global best** — chỉ tốt nhất trong N(s).
-18. **Cho rằng first improvement luôn nhanh hơn về tổng thời gian** — số vòng khác nhau.
-19. **Đánh giá lại toàn tour cho mọi neighbor 2-opt** — từ O(n²) thành O(n³) mỗi scan.
-20. **Dùng cache delta cũ sau khi đổi tour** — lỗi stale.
-21. **Chấp nhận delta âm do sai số floating point mà không kiểm** — có thể không giảm cost thật.
-22. **Cho budget hết là local optimal** — chưa quét/chứng minh.
-23. **Cho random restart bảo đảm global optimum** — không đúng.
-24. **Dùng một seed duy nhất để đánh giá hiệu quả thuật toán** — kết luận thiếu chắc chắn.
-25. **So hai algorithm khác nhau về budget không chuẩn hóa** — benchmark thiếu công bằng.
-26. **Bỏ memory/time của neighborhood lớn** — cài đặt chậm dù một delta O(1).
-27. **Cho 3-opt không tốn hơn 2-opt** — số cách nối và cặp chỉ số có thể lớn hơn nhiều.
-28. **Dùng penalty λ không chứng minh đủ ưu tiên hard constraints** — có thể trả state infeasible.
-29. **Coi một lân cận rộng hơn là luôn tốt hơn trên cùng time budget** — chi phí đánh giá tăng.
-30. **Lấy nghiệm tốt nhất đã thấy làm OPT thật** — không có chứng nhận.
-31. **Quên xác minh hoán vị đủ n ID** — có thể thiếu hoặc lặp thành phố.
-32. **Cho phép depot 0 dịch vị trí nhưng so output dựa trên 0 đầu** — làm rối kiểm thử.
-33. **Tin rằng tour có cạnh vẽ giao nhau luôn bị 2-opt strict loại ở mọi metric** — thiếu giả thiết.
-34. **Cho phép hệ đường thưa dùng 2-opt như graph đầy đủ** — có thể tạo cạnh không tồn tại.
-35. **Dùng brute force global cho n lớn** — giai thừa làm nổ thời gian.
-36. **Không so cost incremental với full recomputation trong test** — bỏ qua bug delta.
-37. **Không kiểm rằng local optimum không còn neighbor rẻ hơn** — chỉ tin vào cờ của solver.
-38. **Không báo stopReason/quality/budget** — khó đánh giá.
-39. **Quên tính cả thời gian khởi tạo và restart** — so tốc độ sai.
-40. **Suy ra approximation ratio từ một ví dụ cost gần OPT** — cần chứng minh mọi input.
-41. **Coi một state không khả thi có objective thấp là một nghiệm tốt** — phải xử lý hard constraints.
-42. **Cho rằng local search chỉ dành cho tối ưu tổ hợp** — còn dùng trong miền liên tục nhưng lân cận/điều kiện khác.
-43. **Dùng cùng một công thức delta dù move thay đổi** — mỗi move cần chứng minh riêng.
-44. **Không kiểm nút quan trọng khi code có tính ngẫu nhiên** — dễ không tái hiện bug.
-45. **Nói không có cải thiện nên đã “giải xong TSP exact”** — thiếu global certificate.
+1. **Confusing local optimum with global optimum** — only separate proof can equate them.
+2. **Not defining the neighborhood clearly** — “no improvement left” becomes ambiguous.
+3. **Calling “none found in a sample of moves” a local optimum** — full N(s) must be scanned.
+4. **Confusing objective with proxy** — reducing a proxy may worsen the real requirement.
+5. **Failing to check hard constraints** — returning an unusable solution.
+6. **Using 1-bit flips when exact cardinality k is required** — breaks cardinality.
+7. **Evaluating a tour as an open path**, forgetting the closing return edge.
+8. **Using 32-bit `int` for large Manhattan costs** — risks overflow.
+9. **Using symmetric four-edge 2-opt delta on directed TSP** — wrong cost.
+10. **Updating cost from Δ without reversing the segment** — tour and cost diverge.
+11. **Reversing `[i..j]` instead of `[i+1..j]`** — alters the wrong two edges.
+12. **Including adjacent edge pairs in 2-opt moves** — breaks formula/interpretation.
+13. **Not skipping i=0, j=n−1** — merely reverses the tour with zero real gain in symmetric TSP.
+14. **Allowing Δ=0 moves indefinitely** — risks infinite plateau loops.
+15. **Using Δ≤0 while claiming strict cost decrease** — violates the invariant.
+16. **Forgetting to save best-so-far when allowing uphill moves in annealing** — final output may be worse than previously seen states.
+17. **Calling best improvement “global best”** — it is only best within N(s).
+18. **Assuming first improvement is always faster overall** — iteration counts can differ.
+19. **Re-evaluating the full tour for every 2-opt neighbor** — blows up O(n²) per scan to O(n³).
+20. **Using stale delta caches after modifying the tour** — stale-cache bugs.
+21. **Accepting tiny negative floating-point delta noise without checking** — may fail to improve true cost.
+22. **Reporting budget exhaustion as locally optimal** — neighborhood scan was incomplete.
+23. **Assuming random restarts guarantee the global optimum** — false.
+24. **Evaluating an algorithm using a single seed** — fragile conclusions.
+25. **Comparing two algorithms under unnormalized budgets** — unfair benchmarks.
+26. **Ignoring memory/time overhead of huge neighborhoods** — slow overall despite O(1) delta.
+27. **Assuming 3-opt costs no more than 2-opt** — triple indices and reconnection cases are vastly larger.
+28. **Using penalty λ without proving it dominates hard constraints** — risks returning infeasible states.
+29. **Assuming a wider neighborhood is always better under a fixed time budget** — higher evaluation cost per step.
+30. **Treating the best seen solution as true OPT** — uncertified.
+31. **Forgetting to verify the permutation has all n IDs** — missing or repeated cities.
+32. **Letting depot 0 move while assuming output starts at 0** — breaks tests.
+33. **Believing strict 2-opt eliminates all crossing edges in every metric** — false without Euclidean assumptions.
+34. **Applying complete-graph 2-opt directly to sparse road networks** — can invent nonexistent edges.
+35. **Running global brute force for large n** — factorial blowup.
+36. **Not cross-checking incremental cost against full recomputation in tests** — misses delta bugs.
+37. **Trusting a solver's local-optimum flag without verifying no cheaper neighbor exists** — skips verification.
+38. **Omitting stopReason/quality/budget in output** — hard to evaluate.
+39. **Forgetting to count initialization and restart time** — biased speed comparisons.
+40. **Inferring an approximation ratio from one example near OPT** — requires a universal proof.
+41. **Treating an infeasible state with low objective as a good solution** — violates hard constraints.
+42. **Thinking local search applies only to combinatorial optimization** — also used in continuous domains with different neighborhoods/conditions.
+43. **Reusing the same delta formula when the move changes** — each move needs its own derivation.
+44. **Skipping seed control in randomized code** — bugs become hard to reproduce.
+45. **Saying “no improvement left” means “solved TSP exactly”** — lacks a global certificate.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Định nghĩa N(s).** Một lời giải là dãy nhị phân n bit có đúng k bit 1. So sánh neighborhood 1-flip và swap một bit 1 với một bit 0. Chọn lân cận luôn giữ tính hợp lệ.
+**Exercise 1 — Defining N(s).** A solution is an n-bit binary string with exactly k 1-bits. Compare 1-flip and swapping a 1-bit with a 0-bit. Pick the neighborhood that always preserves feasibility.
 
-**Bài 2 — Delta 2-opt bằng tay.** Với tour [0,2,1,3] trên hình vuông cạnh 4, xét i=0,j=2 và tính bốn giá trị khoảng cách để được Δ=−8.
+**Exercise 2 — Hand 2-opt Delta.** For tour `[0,2,1,3]` on a square of side 4, inspect i=0, j=2 and compute the four distances to obtain Δ=−8.
 
-**Bài 3 — First vs best.** Cài hai phiên bản 2-opt nhận cùng input/seed. Đo số neighbor evaluations, số accepted moves và cost cuối cùng; không chỉ đếm số vòng.
+**Exercise 3 — First vs. Best.** Implement both 2-opt variants with identical input/seed. Measure neighbor evaluations, accepted moves, and final cost—not just iteration count.
 
-**Bài 4 — Tìm local trap.** Dùng 8 thành phố ở mục 10, chạy bestTwoOpt và brute exact; giải thích tại sao 400 là local optimum nhưng 382 global.
+**Exercise 4 — Finding a Local Trap.** Using the 8 cities in Section 10, run `bestTwoOpt` and exact brute force; explain why 400 is a local optimum while 382 is global.
 
-**Bài 5 — Plateau.** Dùng các thành phố trùng tọa độ để tạo nhiều move Δ=0. Cho phép move ngang tối đa 20 lần và ghi danh sách state đã đi qua; tránh vòng lặp.
+**Exercise 5 — Plateau.** Use coincident cities to create many Δ=0 moves. Allow up to 20 sideways moves while tracking visited states to avoid cycles.
 
-**Bài 6 — Test delta.** Sinh tour ngẫu nhiên 3≤n≤10, tính delta2Opt cho mọi cặp hợp lệ rồi so với full cost sau reversal. Chú ý cặp i=0,j=n−1.
+**Exercise 6 — Testing Delta.** Generate random tours for 3≤n≤10, compute `delta2Opt` for all valid pairs, and compare against full cost after reversal. Watch i=0, j=n−1.
 
-**Bài 7 — Random restarts.** Thử R=1,10,100 restart, giữ incumbent và báo best/median/worst cost, số evaluations và thời gian.
+**Exercise 7 — Random Restarts.** Test R=1, 10, 100 restarts keeping the incumbent, and report best/median/worst cost, evaluations, and runtime.
 
-**Bài 8 — Swap cho lịch.** Với lịch hoán vị, định nghĩa hàm mục tiêu là tổng thời gian hoàn thành các job; tính delta cho swap i,j nếu có thể, đối chiếu với đánh giá lại toàn lịch.
+**Exercise 8 — Scheduling Swap.** For a permutation schedule minimizing total completion time of jobs, derive the delta for `swap(i,j)` if possible and compare against full schedule re-evaluation.
 
-**Bài 9 — Feasible repair.** Với bài knapsack tối đa hóa giá trị nhưng có sức chứa W, thử 1-flip gây quá tải. Thiết kế move swap hoặc bước repair đảm bảo trạng thái trả luôn hợp lệ.
+**Exercise 9 — Feasible Repair.** In Knapsack maximizing value under capacity W, try 1-flip causing overweight. Design a swap move or repair step ensuring returned states stay feasible.
 
-**Bài 10 — Local-opt certificate.** Viết hàm độc lập kiểm không còn 2-opt neighbor nào có cost thấp hơn; so cờ localOptimal của thuật toán chính.
+**Exercise 10 — Local-Opt Certificate.** Write an independent checker verifying no 2-opt neighbor has lower cost; cross-check against the main algorithm's `localOptimal` flag.
 
-**Bài 11 — 3-opt/VNS.** Thiết kế một vòng VNS bắt đầu bằng 2-opt, sau đó thử 3-opt khi 2-opt đứng. Phân tích chi phí tìm move và giới hạn time budget.
+**Exercise 11 — 3-opt / VNS.** Design a VNS loop starting with 2-opt, then trying 3-opt when 2-opt stalls. Analyze move-search cost and time budget limits.
 
-**Bài 12 — Annealing.** Thử p=exp(−Δ/T) với Δ=5 và các T=1,5,20. Giải thích vì sao xác suất chấp nhận move xấu tăng khi T tăng.
+**Exercise 12 — Annealing.** Evaluate p=exp(−Δ/T) for Δ=5 and T=1, 5, 20. Explain why acceptance probability for worsening moves increases with T.
 
-**Bài 13 — Asymmetric TSP.** Tạo ma trận d(u,v)≠d(v,u), tìm một move đảo đoạn có delta bốn cạnh khác với full cost thực. Viết lại công thức delta có tính chi phí hướng đảo bên trong.
+**Exercise 13 — Asymmetric TSP.** Create a matrix with d(u,v)≠d(v,u), find a reversal move whose four-edge delta differs from the true full cost change. Rewrite the delta formula including reversed internal arcs.
 
-**Bài 14 — Cấu trúc theo tham số.** Với bài phân công, thiết kế neighborhood “di chuyển tối đa k job”, cho biết vì sao tăng k có thể cải thiện search power nhưng làm số candidate bùng nổ.
+**Exercise 14 — Parameterized Structure.** For assignment, design a “move at most k jobs” neighborhood and explain why increasing k boosts search power while exploding candidate count.
 
-**Bài 15 — Báo cáo solver.** Định nghĩa cấu trúc kết quả có tour, cost, timeUsed, evaluations, stopReason, localOptimal, certifiedGlobalOptimal. Chỉ bật certifiedGlobalOptimal khi có chứng minh.
+**Exercise 15 — Solver Reporting.** Define a result structure containing `tour`, `cost`, `timeUsed`, `evaluations`, `stopReason`, `localOptimal`, and `certifiedGlobalOptimal`. Set `certifiedGlobalOptimal` only with proof.
 
-## 25. Checklist trước khi dùng local search
+## 25. Checklist Before Using Local Search
 
-- Đã xác định rõ **lời giải là gì** và các **hard constraints**?
-- Hàm f có đúng tiêu chí tối ưu của đề?
-- Lân cận N(s) và phép move có định nghĩa không mơ hồ?
-- Move có luôn giữ feasibility? Nếu không, có kiểm/repair?
-- Duyệt toàn bộ hay chỉ sampling một phần lân cận?
-- Đã phân biệt **first** và **best improvement**?
-- Có phân biệt **Δ<0** và **Δ=0**?
-- Nếu chấp nhận move ngang/xấu đi, có cơ chế chống vòng lặp và best-so-far?
-- Có công thức delta nhanh, và đã chứng minh nó đúng theo mô hình objective?
-- Với 2-opt, khoảng cách có **đối xứng** như công thức bốn cạnh yêu cầu?
-- Có xét cạnh cuối nối về đầu của tour?
-- Có validate tour là hoán vị và depot cố định nếu API yêu cầu?
-- Có tránh tràn số và kiểm dữ liệu trong miền số học?
-- Có dùng budget/time limit và báo **lý do dừng** rõ ràng?
-- Cờ localOptimal chỉ bật khi **quét đủ lân cận**?
-- Có phân biệt local optimum với global optimum?
-- Nếu dùng restarts, có lưu incumbent tốt nhất và seed?
-- Nếu dùng tabu/annealing/VNS, đã chọn quy tắc acceptance/cooling/tenure?
-- Có so với exact oracle trên input nhỏ khi khả thi?
-- Có test từng move delta bằng full objective recomputation?
-- Có test nghiệm cuối không có neighbor cải thiện?
-- Đã báo chất lượng, thời gian, số evaluations và độ phân tán qua nhiều seed?
-- Có tránh tuyên bố approximation ratio hoặc tối ưu toàn cục khi chưa chứng minh?
+- Have you clearly defined **what a solution is** and its **hard constraints**?
+- Does function f match the problem's exact optimization criterion?
+- Are neighborhood N(s) and move rules unambiguous?
+- Do moves always preserve feasibility? If not, is there checking/repair?
+- Are you scanning the full neighborhood or only sampling?
+- Have you distinguished **first** vs. **best improvement**?
+- Have you distinguished **Δ<0** vs. **Δ=0**?
+- If accepting sideways/uphill moves, do you have cycle prevention and best-so-far tracking?
+- Do you have a fast delta formula proven exact under the objective model?
+- For 2-opt, are distances **symmetric** as required by the four-edge formula?
+- Is the tour's closing return edge included?
+- Do you validate that the tour is a permutation with fixed depot if required by the API?
+- Are arithmetic overflow and domain bounds handled?
+- Do you enforce a budget/time limit and report a clear **stop reason**?
+- Is `localOptimal` set only after **scanning the full neighborhood**?
+- Have you distinguished local optima from global optima?
+- When using restarts, are incumbent and seeds preserved?
+- When using tabu/annealing/VNS, are acceptance/cooling/tenure rules specified?
+- Have you cross-checked against an exact oracle on small inputs when feasible?
+- Have you tested every move's delta against full objective recomputation?
+- Have you tested that final certified tours have no improving neighbor?
+- Have you reported quality, runtime, evaluations, and spread across multiple seeds?
+- Have you avoided claiming an approximation ratio or global optimality without proof?
 
-**Kết luận:** tìm kiếm cục bộ là một khung **khai thác cấu trúc lân cận**: bắt đầu từ nghiệm hợp lệ, đánh giá move, chấp nhận những thay đổi theo một quy tắc và dừng khi đáp ứng điều kiện được mô tả rõ. **Thiết kế N(s)** quyết định loại move nào thuật toán nhìn thấy; **delta evaluation** quyết định chi phí đánh giá; **acceptance và khởi tạo** quyết định quá trình đi trong không gian nghiệm. Với TSP đối xứng, 2-opt dùng công thức bốn cạnh để đánh giá O(1) mỗi move, cho một lượt quét O(n²); nhưng dừng ở 2-opt local optimum **không phải** chứng nhận tối ưu toàn cục. Một triển khai tốt phải giữ feasibility, kiểm cost incremental, quản lý ngân sách, thử restarts/đa lân cận khi phù hợp, và báo cáo trung thực mức đảm bảo của nghiệm.
+**Conclusion:** Local search is a framework for **exploiting neighborhood structure**: start from a valid solution, evaluate moves, accept changes by a defined rule, and stop when a clear criterion is met. **Designing N(s)** determines which moves the algorithm sees; **delta evaluation** determines evaluation cost; **acceptance and initialization** shape the trajectory through solution space. For symmetric TSP, 2-opt uses the four-edge formula for O(1) move evaluation and O(n²) per scan; yet stopping at a 2-opt local optimum is **not** a global optimality certificate. A sound implementation preserves feasibility, validates incremental cost, manages budgets, leverages restarts or multiple neighborhoods when appropriate, and reports the solution's guarantee level honestly.

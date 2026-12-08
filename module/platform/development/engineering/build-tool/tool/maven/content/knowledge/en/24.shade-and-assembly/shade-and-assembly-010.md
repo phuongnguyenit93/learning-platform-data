@@ -1,119 +1,119 @@
-# Kiểm tra hành vi ứng dụng và metadata sau khi gộp hoặc đóng bộ bằng Maven Shade và Assembly
+# Verifying Application Behavior and Metadata After Bundling or Packaging with Maven Shade and Assembly
 
-## 1. Vì sao `mvn package` thành công vẫn chưa đủ?
+## 1. Why Is a Successful `mvn package` Still Not Enough?
 
-Một dự án Java có thể biên dịch và vượt qua mọi unit test nhưng **artifact phát hành** vẫn không chạy được. Điều này đặc biệt dễ xảy ra khi dùng **Maven Shade Plugin** để tạo uber/fat JAR hoặc **Maven Assembly Plugin** để tạo bộ phân phối ZIP/TAR chứa chương trình và dependency.
+A Java project can compile and pass every unit test yet still produce an unrunnable **release artifact**. This happens especially easily when using **Maven Shade Plugin** to build an uber/fat JAR or **Maven Assembly Plugin** to build a ZIP/TAR distribution containing the application and dependencies.
 
-Các lỗi thường chỉ xuất hiện **sau khi đóng gói**:
+Failures that often surface only **after packaging**:
 
-- Shaded JAR có các class cần thiết nhưng **thiếu `Main-Class`**, dẫn đến `no main manifest attribute`.
-- JAR đã có manifest nhưng **thiếu dependency hoặc resource**; chạy thật ném `ClassNotFoundException`, `NoClassDefFoundError` hoặc `MissingResourceException`.
-- `META-INF/services/...` của nhiều thư viện bị ghi đè hoặc không được chỉnh theo relocation, khiến **`ServiceLoader` không tìm thấy provider**.
-- **Chữ ký JAR cũ** nằm trong uber JAR dù bytes đã bị gộp/thay đổi; runtime có thể báo lỗi verification.
-- Shade relocation đổi package nhưng một file cấu hình, tên service hoặc chuỗi reflection vẫn trỏ tới class cũ.
-- `minimizeJar` loại bỏ class chỉ được tải qua reflection, JNI hoặc ServiceLoader.
-- Assembly ZIP có `bin/run.sh` nhưng thiếu **`lib/*.jar`**, hoặc script gọi sai classpath khi chạy từ thư mục khác.
-- File trong Assembly bị đổi đường dẫn, thiếu quyền thực thi trên Unix, hoặc một bộ phân phối chứa **bản JAR không cùng version**.
-- Các license/NOTICE, metadata phiên bản, service descriptor, resource hoặc SBOM bị mất, trùng hoặc không mô tả đúng sản phẩm mới.
-- Unit tests chỉ chạy với `target/classes` và Maven test classpath; **không bao giờ kiểm tra đúng file `.jar`/`.zip` sẽ được phát hành**.
+- The shaded JAR has the required classes yet **lacks `Main-Class`**, leading to `no main manifest attribute`.
+- The JAR has a manifest yet **misses dependencies or resources**; real runs throw `ClassNotFoundException`, `NoClassDefFoundError`, or `MissingResourceException`.
+- `META-INF/services/...` across multiple libraries were overwritten or left unadjusted after relocation, leaving **`ServiceLoader` unable to find providers**.
+- **Legacy JAR signatures** remain inside the uber JAR even though bytes were merged/altered; runtime throws verification errors.
+- Shade relocation renamed a package, yet a config file, service name, or reflection string still points to the old class.
+- `minimizeJar` stripped classes loaded only via reflection, JNI, or `ServiceLoader`.
+- The Assembly ZIP contains `bin/run.sh` yet misses **`lib/*.jar`**, or the script builds the wrong classpath when invoked from another directory.
+- Files in Assembly shifted paths, lost Unix execute permissions, or a distribution bundled **mismatched JAR versions**.
+- Licenses/`NOTICE`, version metadata, service descriptors, resources, or SBOMs went missing, duplicated, or failed to describe the new product.
+- Unit tests run only against `target/classes` and the Maven test classpath; **they never inspect the actual `.jar`/`.zip` file being released**.
 
-Vì vậy chất lượng đóng gói phải trả lời được **ba câu hỏi độc lập**:
+Therefore, packaging quality must answer **three independent questions**:
 
-1. **Cấu trúc:** artifact chứa đúng class, resource, metadata, dependency, script và đường dẫn không?
-2. **Hành vi:** ứng dụng có chạy với đúng artifact, classpath và môi trường triển khai không; stdout, exit code và chức năng quan trọng có đúng không?
-3. **Phát hành:** artifact có version, classifier, bản quyền, checksum, policy bảo mật và khả năng tái lập phù hợp không?
+1. **Structure:** does the artifact hold the exact classes, resources, metadata, dependencies, scripts, and paths?
+2. **Behavior:** does the application run with the actual artifact, classpath, and deployment environment; are stdout, exit code, and critical functions correct?
+3. **Release:** does the artifact have appropriate version, classifier, licenses, checksums, security policy compliance, and reproducibility?
 
-**Nguyên tắc:** *build được không đồng nghĩa chạy được; chạy được trong IDE không đồng nghĩa chạy được từ artifact cuối; JAR chạy được không đồng nghĩa ZIP/TAR phát hành đầy đủ.*
+**Principle:** *building does not equal running; running in an IDE does not equal running from the final artifact; a runnable JAR does not equal a complete release ZIP/TAR.*
 
-## 2. Phân biệt hai kiểu đầu ra phải kiểm tra
+## 2. Distinguishing the Two Output Types to Verify
 
-| Đặc điểm | Shade / uber JAR | Assembly / bộ phân phối |
+| Characteristic | Shade / Uber JAR | Assembly / Distribution Bundle |
 | --- | --- | --- |
-| Ý tưởng | **Gộp** class/resource từ app và dependency vào một JAR. | **Đóng bộ** một tập file: JAR, thư viện, script, cấu hình, tài liệu, license… |
-| Hình thức phổ biến | `app-1.0.0-all.jar`. | `app-1.0.0-dist.zip`, `.tar.gz` hoặc một JAR tạo từ descriptor đặc biệt. |
-| Cách chạy | `java -jar ...` nếu manifest hợp lệ. | `java -cp "lib/*" ...` hoặc script trong `bin/`. |
-| Dependency | Thường được **unpack** vào cùng JAR. | Có thể giữ mỗi dependency là **JAR riêng** trong `lib/`. |
-| Metadata cần quan sát | `MANIFEST.MF`, `META-INF/services`, chữ ký, license, module metadata. | Cây thư mục, script, file modes, dependency filenames/versions, manifest của từng JAR. |
-| Lỗi hay gặp | Service metadata không merge, relocation, duplicate resource, invalid signatures. | Thiếu lib, sai classpath, thiếu script, lỗi executable bit, sai relative path. |
-| Cần smoke test? | **Có**: chạy JAR độc lập. | **Có**: giải nén rồi chạy từ bộ phân phối. |
+| Concept | **Merges** classes/resources from app and dependencies into one JAR. | **Assembles** a set of files: JARs, libraries, scripts, configs, docs, licenses… |
+| Common form | `app-1.0.0-all.jar`. | `app-1.0.0-dist.zip`, `.tar.gz`, or a JAR built from a special descriptor. |
+| Execution | `java -jar ...` if manifest is valid. | `java -cp "lib/*" ...` or scripts inside `bin/`. |
+| Dependencies | Usually **unpacked** into the same JAR. | Can keep each dependency as a **separate JAR** in `lib/`. |
+| Metadata to inspect | `MANIFEST.MF`, `META-INF/services`, signatures, licenses, module metadata. | Directory tree, scripts, file modes, dependency filenames/versions, each JAR's manifest. |
+| Common bugs | Unmerged service metadata, relocation, duplicate resources, invalid signatures. | Missing libs, wrong classpath, missing scripts, missing executable bit, broken relative paths. |
+| Smoke test needed? | **Yes**: run the standalone JAR. | **Yes**: extract and run from the distribution. |
 
-**Assembly `jar-with-dependencies` không tương đương toàn bộ tính năng Shade.** Descriptor dựng sẵn của Assembly có thể unpack dependency vào một JAR nhưng không cung cấp cùng mức kiểm soát relocation, resource transformers và ServiceLoader. Nếu cần quản lý va chạm resource hoặc đổi package, thường chọn Shade. Nếu cần một bộ đầy đủ gồm `bin/`, `lib/`, `conf/` và tài liệu, Assembly là công cụ phù hợp.
+**Assembly `jar-with-dependencies` is not equivalent to Shade's full feature set.** Assembly's built-in descriptor can unpack dependencies into one JAR, yet does not offer the same control over relocation, resource transformers, and `ServiceLoader`. When resource collision management or package renaming is needed, choose Shade. When a full bundle with `bin/`, `lib/`, `conf/`, and docs is needed, Assembly is the right tool.
 
-Một dự án **có thể tạo cả hai** cho hai kịch bản sử dụng, nhưng phải đặt **tên/classifier rõ ràng** để không nhầm JAR chính, JAR có dependency và ZIP.
+A single project **can produce both** for two usage scenarios, provided **names/classifiers are distinct** so the main JAR, dependency-bundled JAR, and ZIP are never confused.
 
-## 3. Tư duy xác minh: kiểm tra artifact, không kiểm tra giả định
+## 3. Verification Mindset: Test the Artifact, Not Assumptions
 
-Hãy xem pipeline theo mốc:
+Look at the pipeline by milestone:
 
 ~~~text
-Mã Java + resource + POM + dependencies
+Java code + resources + POM + dependencies
              |
              v
-mvn test -> tests trên classes và test classpath
+mvn test -> tests against classes and test classpath
              |
              v
 mvn package
     |
     +-- maven-jar-plugin  -> thin JAR
-    +-- maven-shade-plugin -> shaded JAR kèm dependencies
-    +-- maven-assembly-plugin -> ZIP chứa thin JAR + lib/ + bin/
+    +-- maven-shade-plugin -> shaded JAR with dependencies
+    +-- maven-assembly-plugin -> ZIP containing thin JAR + lib/ + bin/
              |
              v
 mvn verify
     |
-    +-- Failsafe: mở đúng shaded JAR, kiểm tra manifest, resource, SPI
-    +-- Failsafe: chạy `java -jar shaded.jar` như người dùng
-    +-- Failsafe: mở ZIP, kiểm tra entry, giải nén vào temp riêng
-    +-- Failsafe: chạy Java với classpath từ ZIP đã giải nén
+    +-- Failsafe: open actual shaded JAR, inspect manifest, resources, SPI
+    +-- Failsafe: run `java -jar shaded.jar` like a user
+    +-- Failsafe: open ZIP, inspect entries, extract to isolated temp dir
+    +-- Failsafe: run Java with classpath from extracted ZIP
              |
              v
-Chỉ publish khi cả kiểm tra cấu trúc và hành vi đều PASS
+Publish only when both structural and behavioral checks PASS
 ~~~
 
-**Không nên chỉ kiểm tra `target/classes`.** Tại thời điểm này Maven chưa thực hiện Shade/Assembly. Có thể class chính và tất cả dependency đều chạy tốt nhờ classpath mà Maven xây cho test, trong khi shaded JAR lại thiếu `META-INF/services` hoặc bộ phân phối thiếu một dependency runtime.
+**Do not test only `target/classes`.** At that stage Maven has not run Shade/Assembly yet. The main class and all dependencies may work fine on the Maven-built test classpath, while the shaded JAR misses `META-INF/services` or the distribution lacks a runtime dependency.
 
-Một test artifact đáng tin cần:
+A trustworthy artifact test should:
 
-- Đọc **đúng tên file** từ cấu hình build.
-- Kiểm tra **exit code** của process, không chỉ việc process có in gì đó.
-- Kiểm tra **stdout hoặc hành vi cụ thể** có thể tái lập.
-- Kiểm tra **manifest và metadata** bên trong artifact, không chỉ sự tồn tại của file.
-- Chạy trên một **thư mục giải nén tạm**, không dựa vào file trong project workspace.
-- Có **timeout hữu hạn** và đóng process/tài nguyên trong trường hợp lỗi.
-- Gắn vào phase **`verify`** hoặc một CI stage sau `package`, để fail build trước khi publish.
+- Read the **exact filename** from build configuration.
+- Assert the process **exit code**, not merely that something was printed.
+- Assert reproducible **stdout or concrete behavior**.
+- Inspect **manifest and metadata** inside the artifact, not just file existence.
+- Run against a **temporary extracted directory**, without relying on files in the project workspace.
+- Have a **bounded timeout** and clean up child processes/resources on failure.
+- Bind to the **`verify` phase** or a post-`package` CI stage so the build fails before publishing.
 
-## 4. Những metadata quan trọng của JAR và ZIP
+## 4. Essential Metadata in JARs and ZIPs
 
-| Thành phần | Ý nghĩa | Cách kiểm tra |
+| Component | Meaning | How to Verify |
 | --- | --- | --- |
-| `META-INF/MANIFEST.MF` | `Main-Class`, version và các manifest attributes khác. | `jar xf`/`unzip -p` hoặc `java.util.jar.JarFile#getManifest`. |
-| `META-INF/services/<interface>` | Tên các provider cho Java `ServiceLoader`. | `jar tf`, đọc file rồi chạy hành vi SPI thật. |
-| `app/build.properties` hoặc metadata riêng | Phiên bản, build marker và thuộc tính mà app đọc. | Mở resource trong JAR, đối chiếu version phát hành. |
-| Class file | Phải có class chính và dependency cần dùng. | `jar tf`, `javap`, smoke test. |
-| `META-INF/*.SF`, `*.RSA`, `*.DSA` | Chữ ký JAR cũ nếu dependency từng được ký. | Kiểm tra chính sách chữ ký sau shade; signature cũ có thể vô hiệu. |
-| `META-INF/LICENSE`, NOTICE và legal notices | Nghĩa vụ bản quyền của dependency/sản phẩm. | Kiểm tra nội dung thực, đối chiếu license policy. |
-| `META-INF/maven/...` | POM/properties của artifact gốc, có thể phản ánh dependency metadata. | Đọc theo ngữ cảnh, không coi chúng là bằng chứng duy nhất cho shaded content. |
-| Assembly `lib/*.jar` | Runtime classpath của bộ phân phối. | Mở ZIP, liệt kê JAR và chạy với classpath thật. |
-| Assembly `bin/run.sh` / `run.cmd` | Entrypoint cho người dùng. | Kiểm tra đường dẫn, file mode, line endings và chạy trên OS tương ứng. |
-| Checksum/SBOM/provenance | Hỗ trợ truy nguyên artifact được phát hành. | Tính hash file cuối và tạo/kiểm tra SBOM theo công cụ/policy của tổ chức. |
+| `META-INF/MANIFEST.MF` | `Main-Class`, version, and other manifest attributes. | `jar xf`/`unzip -p` or `java.util.jar.JarFile#getManifest`. |
+| `META-INF/services/<interface>` | Provider names for Java `ServiceLoader`. | `jar tf`, read file, and run real SPI behavior. |
+| `app/build.properties` or custom metadata | Version, build markers, and properties read by app. | Open resource inside JAR, verify against release version. |
+| Class files | Must include main class and required dependencies. | `jar tf`, `javap`, smoke test. |
+| `META-INF/*.SF`, `*.RSA`, `*.DSA` | Legacy JAR signatures if dependencies were signed. | Check post-shade signature policy; legacy signatures become invalid. |
+| `META-INF/LICENSE`, `NOTICE` and legal notices | Dependency/product copyright obligations. | Inspect actual content, verify against license policy. |
+| `META-INF/maven/...` | Original artifact POM/properties; may reflect pre-shade metadata. | Read in context; never treat as sole proof of shaded contents. |
+| Assembly `lib/*.jar` | Distribution runtime classpath. | Open ZIP, list JARs, and run with real classpath. |
+| Assembly `bin/run.sh` / `run.cmd` | User entry points. | Check paths, file modes, line endings, and run on target OS. |
+| Checksum/SBOM/provenance | Supports traceability of released artifacts. | Hash final file and generate/check SBOM per org tooling/policy. |
 
-**Không phải mọi file nằm trong `META-INF` đều được xóa.** Thư mục này chứa cả metadata cần thiết: service descriptors, manifest, legal notices và có thể là cấu hình framework. Filter rộng chỉ để “dọn JAR” có thể làm ứng dụng lỗi.
+**Not every file inside `META-INF` should be deleted.** That directory holds essential metadata: service descriptors, manifest, legal notices, and possibly framework configs. A broad filter just to "clean the JAR" can break the application.
 
-## 5. Ví dụ hoàn chỉnh: một app, hai dạng đóng gói, một bộ kiểm tra
+## 5. Complete Example: One App, Two Packaging Forms, One Verification Suite
 
-Bài thực hành dùng:
+This lab uses:
 
-- **JDK 17+** và Maven 3.x phù hợp với plugin versions được pin.
-- **Apache Commons Lang 3.14.0** làm dependency runtime thật.
-- Một giao diện `MessageSource` và provider được đăng ký qua **`ServiceLoader`**.
-- `app/build.properties` có version được **Maven resource filtering** điền.
-- **Shade Plugin 3.6.1** tạo **attached shaded JAR classifier `all`**, thêm `Main-Class` và `ServicesResourceTransformer`.
-- **Assembly Plugin 3.7.1** tạo ZIP gồm **thin JAR**, Commons Lang JAR, `bin/run.sh` và `bin/run.cmd`.
-- **Failsafe 3.2.5 + JUnit Jupiter 5.10.2** ở phase `verify` kiểm tra cấu trúc và thực thi **cả hai artifact**.
+- **JDK 17+** and Maven 3.x compatible with pinned plugin versions.
+- **Apache Commons Lang 3.14.0** as a real runtime dependency.
+- A `MessageSource` interface and provider registered via **`ServiceLoader`**.
+- `app/build.properties` populated with version by **Maven resource filtering**.
+- **Shade Plugin 3.6.1** producing an **attached shaded JAR with classifier `all`**, adding `Main-Class` and `ServicesResourceTransformer`.
+- **Assembly Plugin 3.7.1** creating a ZIP containing the **thin JAR**, Commons Lang JAR, `bin/run.sh`, and `bin/run.cmd`.
+- **Failsafe 3.2.5 + JUnit Jupiter 5.10.2** in the `verify` phase verifying structure and execution of **both artifacts**.
 
-Các version được cố định để minh họa một cấu hình cụ thể, **không khẳng định đây là bản mới nhất** và không thay thế kiểm tra security/compatibility của dự án thực tế.
+Versions are pinned to illustrate a concrete setup, **not claiming these are the latest releases** and not replacing security/compatibility checks in real projects.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 shade-assembly-verify/
@@ -139,9 +139,9 @@ shade-assembly-verify/
 │   └── assembly/distribution.xml
 ~~~
 
-**Không cần Docker hay database**. Test mở các artifact đã tạo bằng API JDK 17 (`JarFile`, `ZipFile`), khởi động Java child process và dùng JUnit `@TempDir`. Đây là bài kiểm tra **bộ phân phối thật**, không phải giả lập Shade/Assembly bằng mock.
+**No Docker or database needed**. Tests inspect generated artifacts using JDK 17 APIs (`JarFile`, `ZipFile`), spawn Java child processes, and use JUnit `@TempDir`. This tests **real distribution packages**, not mocked Shade/Assembly outputs.
 
-## 6. pom.xml hoàn chỉnh
+## 6. Complete pom.xml
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -306,21 +306,21 @@ shade-assembly-verify/
 </project>
 ~~~
 
-### Giải thích những lựa chọn có chủ đích
+### Explaining Intentional Choices
 
-1. **`shadedArtifactAttached=true`** giữ **thin JAR** là project main artifact và gắn shaded JAR dưới classifier **`all`**. Vì vậy hai file có vai trò khác nhau.
-2. **`createDependencyReducedPom=false`** được đặt cho bài tập để giữ POM đơn giản. Trong sản phẩm thật, việc bật/tắt dependency-reduced POM ảnh hưởng metadata dependency khi publish shaded artifact; phải quyết định theo cách artifact sẽ được tiêu thụ.
-3. **`minimizeJar=false`** tránh làm ví dụ phức tạp bởi pruning class trong môi trường có ServiceLoader. Không bật giảm kích thước chỉ vì muốn JAR nhỏ nếu chưa có integration tests bao phủ code dùng reflection/SPI.
-4. **`ServicesResourceTransformer`** là cơ chế của Shade để **gộp các entry `META-INF/services`** và sửa tên khi relocation áp dụng. Ở ví dụ này có **một provider do project tự khai báo**: test chứng minh descriptor được giữ và hoạt động, chứ **không chứng minh việc gộp hai provider trùng đường dẫn**; muốn test merge thực sự phải thêm nhiều provider từ nhiều dependency.
-5. **`ManifestResourceTransformer`** đặt `Main-Class`. Class chính có đầy đủ package name, không phải tên file hay Maven artifactId.
-6. Ba mẫu `META-INF/*.SF`, `*.DSA`, `*.RSA` loại **signature metadata cũ** thường không còn hợp lệ sau khi unpack/ghép signed JAR. Không hiểu đây là thao tác ký lại JAR.
-7. Assembly Plugin gắn descriptor để tạo ZIP ở phase `package` **sau khi thin JAR đã được tạo**. Nội dung ZIP sẽ được định nghĩa trong file descriptor ở mục 10.
-8. Failsafe chạy **sau package** nên có cơ hội mở file artifact cuối. `mvn test` chỉ chạy Surefire, **không thực hiện phần kiểm tra artifact**.
-9. Cấu hình Resources Plugin chỉ filter `app/build.properties`, không filter dữ liệu SPI. Delimiter `@` tránh thay nhầm placeholder của framework.
+1. **`shadedArtifactAttached=true`** keeps the **thin JAR** as the project's main artifact and attaches the shaded JAR under classifier **`all`**. Thus both files have distinct roles.
+2. **`createDependencyReducedPom=false`** is set for the exercise to keep the POM simple. In real products, enabling/disabling the dependency-reduced POM affects dependency metadata when publishing shaded artifacts; decide based on how the artifact will be consumed.
+3. **`minimizeJar=false`** prevents complicating the example with class pruning in a `ServiceLoader` environment. Never turn on minimization just for a smaller JAR before integration tests cover reflection/SPI code.
+4. **`ServicesResourceTransformer`** is Shade's mechanism to **merge `META-INF/services` entries** and update names when relocation applies. This example has **one project-declared provider**: the test proves the descriptor is preserved and works, **not proving merging two providers sharing a path**; testing real merging requires multiple providers across dependencies.
+5. **`ManifestResourceTransformer`** sets `Main-Class`. The main class uses its full package name, not a filename or Maven `artifactId`.
+6. The three patterns `META-INF/*.SF`, `*.DSA`, `*.RSA` strip **legacy signature metadata** invalidated after unpacking/merging signed JARs. Do not treat this as re-signing the JAR.
+7. Assembly Plugin binds the descriptor to build the ZIP in `package` **after the thin JAR is built**. ZIP contents are defined in the descriptor in section 10.
+8. Failsafe runs **after `package`**, allowing it to inspect the final artifact files. `mvn test` runs only Surefire and **does not execute artifact verification**.
+9. Resources Plugin filters only `app/build.properties`, leaving SPI data unfiltered. Using delimiter `@` avoids accidentally replacing framework placeholders.
 
-Không đổi các phiên bản và classifier tùy hứng rồi giữ nguyên tên file hardcode trong test. Khi thay version sản phẩm, nên truyền artifact identity qua Maven properties hoặc API metadata của build để kiểm tra đúng file mới.
+Do not change versions and classifiers arbitrarily while keeping hardcoded filenames in tests. When changing product versions, pass artifact identity via Maven properties or build metadata APIs so tests inspect the right new file.
 
-## 7. Các file mã nguồn và resource
+## 7. Source and Resource Files
 
 ### 7.1. src/main/java/vn/example/packageqa/spi/MessageSource.java
 
@@ -332,7 +332,7 @@ public interface MessageSource {
 }
 ~~~
 
-Đây là SPI đơn giản: ứng dụng không khởi tạo provider bằng `new`, mà dùng `ServiceLoader` đọc tên class từ resource `META-INF/services`.
+This is a simple SPI: the application does not instantiate providers via `new`, instead using `ServiceLoader` to read class names from `META-INF/services`.
 
 ### 7.2. src/main/java/vn/example/packageqa/spi/DefaultMessageSource.java
 
@@ -347,7 +347,7 @@ public final class DefaultMessageSource implements MessageSource {
 }
 ~~~
 
-Provider có constructor không tham số mặc định và implement đúng interface. Nó sẽ được ServiceLoader tìm khi service descriptor đúng.
+The provider has a default no-arg constructor and implements the interface properly. `ServiceLoader` will discover it when the service descriptor is right.
 
 ### 7.3. src/main/resources/META-INF/services/vn.example.packageqa.spi.MessageSource
 
@@ -355,7 +355,7 @@ Provider có constructor không tham số mặc định và implement đúng int
 vn.example.packageqa.spi.DefaultMessageSource
 ~~~
 
-**Tên file phải là full class name của service interface**. Nội dung là **full class name của provider**. Sai một ký tự, để file vào sai đường dẫn hoặc bị Shade overwrite/loại bỏ có thể khiến ServiceLoader không tìm được implementation.
+**The filename must be the service interface's full class name**. Contents must be the **provider's full class name**. A single typo, wrong path, or Shade overwrite/exclusion can prevent `ServiceLoader` from finding the implementation.
 
 ### 7.4. src/main/resources/app/build.properties
 
@@ -364,16 +364,16 @@ app.version=@project.version@
 app.kind=packaged-application
 ~~~
 
-Đây là **metadata công khai**. Resource filtering điền Maven project version tại build time. **Không đưa password, token, private key hoặc dữ liệu cá nhân vào resource được đóng gói**; người nhận JAR có thể đọc dễ dàng.
+This is **public metadata**. Resource filtering fills in the Maven project version at build time. **Do not put passwords, tokens, private keys, or personal data into packaged resources**; anyone receiving the JAR can read them easily.
 
-Với `project.version=1.0.0`, file trong **JAR đã build** kỳ vọng là:
+With `project.version=1.0.0`, the file inside the **built JAR** is expected to be:
 
 ~~~properties
 app.version=1.0.0
 app.kind=packaged-application
 ~~~
 
-Nếu kiểm tra file nguồn mà vẫn thấy `@project.version@` là bình thường. Cần kiểm tra **bản trong artifact**, không phải bản gốc trước filtering.
+Seeing `@project.version@` when inspecting the source file is normal. Inspect the **copy inside the artifact**, not the pre-filtered original.
 
 ### 7.5. src/main/java/vn/example/packageqa/PackagedApp.java
 
@@ -422,13 +422,13 @@ public final class PackagedApp {
 }
 ~~~
 
-**Ba khả năng lỗi được làm lộ có chủ đích:**
+**Three failure modes intentionally exposed:**
 
-- Thiếu Commons Lang runtime: `StringUtils` không có trong classpath.
-- Thiếu `app/build.properties`: chương trình ném `IOException` rõ ràng.
-- Thiếu service descriptor/provider: `ServiceLoader` không trả được implementation.
+- Missing Commons Lang at runtime: `StringUtils` absent from classpath.
+- Missing `app/build.properties`: program throws a clear `IOException`.
+- Missing service descriptor/provider: `ServiceLoader` fails to yield an implementation.
 
-Vì thế smoke test đi qua **mã ứng dụng, library bên thứ ba và service metadata**, không chỉ in một chuỗi cố định từ `main`.
+Hence the smoke test exercises **application code, a third-party library, and service metadata**, instead of merely printing a hardcoded string from `main`.
 
 ### 7.6. src/test/java/vn/example/packageqa/PackagedAppTest.java
 
@@ -449,66 +449,66 @@ class PackagedAppTest {
 }
 ~~~
 
-Đây là **unit-level baseline**. Nó kiểm tra mã với classpath do Surefire/Maven cấp từ `target/classes` và dependencies; **không thay cho kiểm tra shaded JAR hoặc Assembly ZIP**.
+This is the **unit-level baseline**. It tests code using the classpath provided by Surefire/Maven from `target/classes` and dependencies; **it does not substitute for checking the shaded JAR or Assembly ZIP**.
 
-Khi `mvn test` thành công, mới chứng minh rằng mã và resource trên **test classpath** đúng. Phần Failsafe ở mục 12 mới kiểm tra artifact cuối.
+`mvn test` passing only proves code and resources are right on the **test classpath**. Failsafe in section 12 is what tests the final artifacts.
 
-## 8. Vì sao cần kiểm tra ServiceLoader sau Shade?
+## 8. Why Verify ServiceLoader After Shade?
 
-Java `ServiceLoader` tìm resource có tên:
+Java `ServiceLoader` searches for a resource named:
 
 ~~~text
 META-INF/services/<fully-qualified-service-interface-name>
 ~~~
 
-Tệp đó thường chứa các dòng provider class names. Nếu hai dependency JAR cùng có `META-INF/services/javax.example.Factory`, một thao tác gộp JAR không biết merge có thể **chỉ giữ một file**, khiến một số provider biến mất.
+That file normally contains lines of provider class names. If two dependency JARs both carry `META-INF/services/javax.example.Factory`, a naive JAR merge that does not merge contents may **keep only one file**, causing providers to vanish.
 
-**ServicesResourceTransformer** của Shade được thiết kế để:
+Shade's **`ServicesResourceTransformer`** is designed to:
 
-- Gom các nội dung service descriptors cùng đường dẫn thành **một descriptor hợp nhất**.
-- Điều chỉnh tên class/service khi **Shade relocation** áp dụng.
-- Giúp `ServiceLoader` thấy các provider có trong dependency graph sau khi đóng gói.
+- Aggregate service descriptors sharing a path into **one merged descriptor**.
+- Adjust class/service names when **Shade relocation** applies.
+- Let `ServiceLoader` see all providers from the dependency graph after packaging.
 
-**Tuy nhiên:** cấu hình transformer **không tự chứng minh kết quả đúng**. Hãy kiểm tra `jar tf`, đọc resource và quan trọng nhất là **chạy ServiceLoader trong shaded JAR thật**. Với nhiều providers, viết assertion rằng **tất cả provider kỳ vọng** có thể được tìm thấy, không chỉ `iterator().hasNext()`.
+**However:** configuring the transformer **does not automatically prove the result is right**. Check `jar tf`, read the resource, and most importantly **run `ServiceLoader` inside the real shaded JAR**. With multiple providers, assert that **every expected provider** is found, not just `iterator().hasNext()`.
 
-Một thư viện có thể lưu plugin registry dưới `META-INF/spring`, `META-INF/native-image`, `META-INF/services`, `META-INF/plexus` hoặc file JSON/XML khác. **Không có một transformer mặc định xử lý mọi metadata.** Nếu framework có registry riêng, xem plugin transformer tương ứng và viết integration tests dựa trên chức năng của framework sau shade.
+A library may store plugin registries under `META-INF/spring`, `META-INF/native-image`, `META-INF/services`, `META-INF/plexus`, or other JSON/XML files. **No single default transformer handles all metadata.** If a framework has its own registry, look up its corresponding plugin transformer and write integration tests exercising framework behavior post-shade.
 
-## 9. Manifest: `Main-Class`, `Class-Path` và runtime thực tế
+## 9. Manifest: `Main-Class`, `Class-Path`, and Real Runtime
 
-Trong shaded JAR có manifest:
+Inside the shaded JAR, the manifest has:
 
 ~~~text
 Manifest-Version: 1.0
 Main-Class: vn.example.packageqa.PackagedApp
 ~~~
 
-Đây là **hai dòng quan trọng minh họa**, không phải toàn bộ manifest, và thứ tự/trường bổ sung có thể khác. `ManifestResourceTransformer` cấu hình entrypoint; Java launcher đọc `Main-Class` khi gọi:
+These are **two illustrative key lines**, not the full manifest, and order or extra headers may vary. `ManifestResourceTransformer` configures the entry point; the Java launcher reads `Main-Class` when invoking:
 
 ~~~bash
 java -jar target/shade-assembly-verify-1.0.0-all.jar
 ~~~
 
-**Stdout chính xác của lệnh trên**, khi chạy bản đúng:
+**Exact stdout of that command**, when running the proper build:
 
 ~~~text
 PACKAGED OK | Maven | version=1.0.0
 ~~~
 
-**Không nhầm với thin JAR** `target/shade-assembly-verify-1.0.0.jar`. Bài cố tình không cấu hình `Main-Class` cho thin JAR, vì Assembly sẽ khởi động nó qua **classpath gồm nhiều JAR**. Do đó `java -jar` trực tiếp trên thin JAR không phải lệnh được hỗ trợ trong ví dụ.
+**Do not confuse it with the thin JAR** `target/shade-assembly-verify-1.0.0.jar`. This lesson intentionally omits `Main-Class` from the thin JAR because Assembly launches it via a **multi-JAR classpath**. Thus running `java -jar` directly on the thin JAR is not a supported command in this example.
 
-Khi dùng `java -jar`, Java launcher **không dùng `-cp` để thêm tùy ý thư viện cho ứng dụng theo cách chạy class trực tiếp**; launcher dựa vào JAR và manifest. Nếu shaded JAR thiếu dependency, không nên tạm sửa lỗi bằng cách chạy nó với **test classpath** rồi coi artifact là đạt.
+When using `java -jar`, the Java launcher **does not use `-cp` to arbitrarily add libraries the way direct class execution does**; the launcher relies on the JAR and its manifest. If the shaded JAR misses a dependency, never "work around" it by running with the **test classpath** and calling the artifact good.
 
-Với Assembly, sử dụng:
+For Assembly, use:
 
 ~~~bash
 java -cp "lib/*" vn.example.packageqa.PackagedApp
 ~~~
 
-Dấu `*` trong classpath có nghĩa Java launcher mở rộng các JAR trong **thư mục `lib`**, không phải shell wildcard thông thường nếu đã được quote. Lệnh phải chạy từ thư mục có `lib`; script ở mục 11 tự xác định đường dẫn nên không phụ thuộc current working directory.
+The `*` in the classpath tells the Java launcher to expand JARs inside the **`lib` directory**, not normal shell globbing when quoted. The command must run from a directory containing `lib`; scripts in section 11 compute paths automatically so they do not depend on the current working directory.
 
-## 10. Descriptor Assembly tạo ZIP riêng
+## 10. Assembly Descriptor Creating a Separate ZIP
 
-Tạo **src/assembly/distribution.xml**:
+Create **src/assembly/distribution.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -553,37 +553,37 @@ Tạo **src/assembly/distribution.xml**:
 </assembly>
 ~~~
 
-### Vì sao descriptor không chọn toàn bộ `target/*.jar`?
+### Why Doesn't the Descriptor Pick All `target/*.jar`?
 
-Trong ví dụ có hai JAR:
+In this example, two JARs exist:
 
 ~~~text
-shade-assembly-verify-1.0.0.jar       thin, không gộp dependency
-shade-assembly-verify-1.0.0-all.jar   shaded, có dependency
+shade-assembly-verify-1.0.0.jar       thin, dependencies not bundled
+shade-assembly-verify-1.0.0-all.jar   shaded, dependencies bundled
 ~~~
 
-Nếu Assembly copy **mọi JAR trong `target/`**, ZIP có thể chứa **cả thin và shaded JAR**, gây trùng class/dependency trong runtime `lib/*` và làm người dùng không biết phải chạy file nào.
+If Assembly copied **every JAR in `target/`**, the ZIP would hold **both the thin and shaded JARs**, causing duplicate classes/dependencies on the `lib/*` runtime classpath and leaving users unsure which file to run.
 
-Descriptor trên cố ý:
+The descriptor above intentionally:
 
-1. Copy **chính xác thin JAR** bằng tên `${project.build.finalName}.jar`.
-2. Đưa dependency `runtime` chưa unpack vào **`lib/`**.
-3. **Không đưa attached shaded JAR** vào dependencySet vì `useProjectAttachments=false`.
-4. Đưa script vào `bin/`.
-5. Đặt `id=dist`, nên Assembly Plugin với `appendAssemblyId=true` sinh ZIP có classifier/name `dist`.
-6. Tạo **một thư mục gốc** theo finalName, giúp giải nén không rải file vào thư mục đang làm việc.
+1. Copies **exactly the thin JAR** named `${project.build.finalName}.jar`.
+2. Places unpacked=false `runtime` dependencies into **`lib/`**.
+3. **Omits the attached shaded JAR** from `dependencySet` via `useProjectAttachments=false`.
+4. Places scripts into `bin/`.
+5. Sets `id=dist`, so Assembly Plugin with `appendAssemblyId=true` creates a ZIP with classifier/name `dist`.
+6. Creates **a single root folder** named after `finalName`, preventing extraction from scattering files into the working directory.
 
-**Trong dự án phức tạp**, cần kiểm tra các dependency thực được chọn cho scope runtime, những classifier đặc biệt và artifact attachments. Quy tắc trên phù hợp với demo một dependency runtime; không nên sao chép mà không xem archive thực tế.
+**In complex projects**, inspect which dependencies are actually resolved for runtime scope, special classifiers, and artifact attachments. These rules fit a single-runtime-dependency demo; never copy them without checking the actual archive.
 
-### ZIP kết quả dự kiến
+### Expected Resulting ZIP
 
-Sau `mvn package`, file:
+After `mvn package`, file:
 
 ~~~text
 target/shade-assembly-verify-1.0.0-dist.zip
 ~~~
 
-có những entry chính:
+contains these main entries:
 
 ~~~text
 shade-assembly-verify-1.0.0/
@@ -595,11 +595,11 @@ shade-assembly-verify-1.0.0/
     └── commons-lang3-3.14.0.jar
 ~~~
 
-Đây là **cây rút gọn**; ZIP có thể còn entry thư mục riêng. Vì Commons Lang là dependency `compile`, nó thuộc runtime dependency set và được đưa vào `lib`. JUnit Jupiter có scope `test`, **không thuộc bộ phân phối runtime**.
+This is an **abbreviated tree**; the ZIP also contains directory entries. Because Commons Lang is a `compile` dependency, it belongs to the runtime dependency set and goes into `lib`. JUnit Jupiter has scope `test` and **does not belong in the runtime distribution**.
 
-**Không dùng `jar-with-dependencies` để kiểm chứng kịch bản ZIP này**: đó là descriptor dựng sẵn tạo JAR khác, không phải một thư mục `bin` + `lib` theo custom descriptor.
+**Do not use `jar-with-dependencies` to verify this ZIP scenario**: that is a built-in descriptor producing a different JAR, not a `bin` + `lib` directory per custom descriptor.
 
-## 11. Hai launcher độc lập với current directory
+## 11. Two Launchers Independent of Current Working Directory
 
 ### 11.1. src/dist/bin/run.sh (Linux/macOS)
 
@@ -611,11 +611,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 exec java -cp "$HERE/../lib/*" vn.example.packageqa.PackagedApp "$@"
 ~~~
 
-Chương trình nhận đường dẫn script, xác định thư mục `bin` rồi lấy JAR từ `../lib`. Vì vậy người dùng có thể khởi động từ thư mục khác mà không cần `cd` vào root giải nén.
+The script resolves its own path, locates the `bin` directory, and loads JARs from `../lib`. Users can therefore launch from any directory without `cd`-ing into the extraction root.
 
-`fileMode=0755` trong assembly descriptor yêu cầu quyền thực thi theo archive metadata cho script. Khi kiểm tra thật trên Unix, cần xác nhận **ZIP extractor có bảo tồn mode**; không phải mọi công cụ giải nén đều bảo toàn file permissions. Nếu quyền bị mất, có thể chạy `sh bin/run.sh` (không cần executable bit) hoặc đặt lại permission theo quy trình cài đặt.
+`fileMode=0755` in the assembly descriptor requests execute permissions in archive metadata for scripts. When verifying on Unix, confirm **the ZIP extractor preserves mode bits**; not every extraction tool retains file permissions. If permissions are lost, run `sh bin/run.sh` (which needs no execute bit) or restore permissions per your installation workflow.
 
-**`set -eu` và `exec`** giúp script fail khi lệnh lỗi và thay thế shell bằng Java process. Điều này hữu ích cho exit code và signal propagation khi được runtime hỗ trợ.
+**`set -eu` and `exec`** make the script fail fast on errors and replace the shell with the Java process. This helps exit code and signal propagation where supported by the runtime.
 
 ### 11.2. src/dist/bin/run.cmd (Windows)
 
@@ -626,13 +626,13 @@ java -cp "%HERE%..\lib\*" vn.example.packageqa.PackagedApp %*
 exit /b %ERRORLEVEL%
 ~~~
 
-`%~dp0` là thư mục của chính file `.cmd`. Cú pháp lớp `vn.example.packageqa.PackagedApp` và path `lib\*` được Java launcher nhận trên Windows. Chạy bằng `cmd.exe` hoặc mở file `.cmd` trong môi trường Windows tương ứng.
+`%~dp0` is the directory of the `.cmd` file itself. Class syntax `vn.example.packageqa.PackagedApp` and path `lib\*` are recognized by the Java launcher on Windows. Run via `cmd.exe` or invoke the `.cmd` file in an appropriate Windows environment.
 
-**Khác biệt Windows/Unix:** không thể đánh giá đầy đủ hai launcher chỉ bằng một job Linux. CI có thể dùng ma trận OS hoặc tối thiểu smoke test Java classpath không phụ thuộc script, kết hợp kiểm tra script tồn tại và mode/line endings.
+**Windows/Unix differences:** you cannot fully validate both launchers with only a Linux job. CI can use an OS matrix or at least smoke-test the Java classpath independently of scripts, paired with checks for script existence, permissions, and line endings.
 
-### 11.3. Chạy sau khi giải nén
+### 11.3. Running After Extraction
 
-**Linux/macOS** (nếu đã cài `unzip`):
+**Linux/macOS** (if `unzip` is installed):
 
 ~~~bash
 unzip -q target/shade-assembly-verify-1.0.0-dist.zip -d target/unpacked
@@ -646,19 +646,19 @@ Expand-Archive -LiteralPath target/shade-assembly-verify-1.0.0-dist.zip -Destina
 & target\unpacked\shade-assembly-verify-1.0.0\bin\run.cmd
 ~~~
 
-**Stdout chính xác của ứng dụng qua cả hai launcher khi môi trường đúng:**
+**Exact stdout of the app through both launchers when the environment is right:**
 
 ~~~text
 PACKAGED OK | Maven | version=1.0.0
 ~~~
 
-`Expand-Archive` và `unzip` là thao tác hệ điều hành khác nhau; nếu thư mục output đã tồn tại và chứa file cũ, nên dùng một thư mục trống mới cho mỗi lượt kiểm tra. Không được coi file cũ trong `target/unpacked` là bằng chứng của ZIP mới.
+`Expand-Archive` and `unzip` are OS operations; if the output directory already exists with stale files, use a fresh empty folder for each test run. Never treat leftover files in `target/unpacked` as proof of a new ZIP.
 
-## 12. Tự động kiểm tra hai artifact bằng Failsafe và Java 17
+## 12. Automating Verification of Both Artifacts with Failsafe and Java 17
 
-Tạo **src/test/java/vn/example/packageqa/PackagedArtifactIT.java**.
+Create **src/test/java/vn/example/packageqa/PackagedArtifactIT.java**.
 
-Test này chạy **sau phase package**, xác minh manifest và entry trong shaded JAR, gọi `java -jar`, mở ZIP, giải nén vào `@TempDir` an toàn và **chạy Java với `lib/*` lấy từ đúng ZIP đã giải nén**.
+This test runs **after the `package` phase**, verifying the manifest and entries inside the shaded JAR, invoking `java -jar`, opening the ZIP, safely extracting into `@TempDir`, and **running Java with `lib/*` taken directly from that extracted ZIP**.
 
 ~~~java
 package vn.example.packageqa;
@@ -797,7 +797,7 @@ class PackagedArtifactIT {
                 ZipEntry entry = entries.nextElement();
                 Path output = root.resolve(entry.getName()).normalize();
 
-                // Không cho entry vượt khỏi thư mục giải nén của test.
+                // Prevent entries from escaping the test extraction directory.
                 assertTrue(output.startsWith(root),
                         "Unsafe zip entry: " + entry.getName());
 
@@ -821,55 +821,55 @@ class PackagedArtifactIT {
 }
 ~~~
 
-### Những gì test thực sự chứng minh
+### What the Tests Actually Prove
 
 **`shadedJarHasMetadataAndRuns`:**
 
-1. File shaded JAR tồn tại.
-2. Manifest có `Main-Class` đúng.
-3. Class bên thứ ba `StringUtils` có mặt trong JAR.
-4. Service descriptor có mặt.
-5. Metadata `app/build.properties` đã được filter và mang version đúng.
-6. Không còn các signature files `.SF`, `.DSA`, `.RSA` ở root `META-INF` theo quy tắc audit mẫu.
-7. Một **process Java độc lập** chạy shaded JAR và thoát mã 0.
-8. Stdout thực của chương trình là chuỗi kỳ vọng.
+1. Shaded JAR file exists.
+2. Manifest has the right `Main-Class`.
+3. Third-party class `StringUtils` is inside the JAR.
+4. Service descriptor is present.
+5. `app/build.properties` metadata was filtered and holds the right version.
+6. No `.SF`, `.DSA`, `.RSA` signature files remain at root `META-INF` per the sample audit rule.
+7. An **independent Java process** runs the shaded JAR and exits 0.
+8. Actual program stdout matches the expected string.
 
 **`distributionZipContainsLibsAndRuns`:**
 
-1. ZIP tạo bởi Assembly có `bin/run.sh` và `bin/run.cmd`.
-2. Có **thin JAR** và Commons Lang runtime JAR đúng version.
-3. Không vô tình kèm **attached shaded JAR** trong `lib/`.
-4. Từng ZIP entry được giải nén vào thư mục JUnit `@TempDir`; kiểm tra đường dẫn đã normalize để tránh **Zip Slip**.
-5. Java child process chỉ dùng **classpath từ thư mục giải nén**, không dùng Maven test classpath.
-6. Output và exit code khớp với shaded JAR.
+1. Assembly-created ZIP contains `bin/run.sh` and `bin/run.cmd`.
+2. Contains the **thin JAR** and the right version of the Commons Lang runtime JAR.
+3. Does not accidentally bundle the **attached shaded JAR** inside `lib/`.
+4. Every ZIP entry is extracted into JUnit `@TempDir`; normalized paths are checked to prevent **Zip Slip**.
+5. The Java child process uses **only the classpath from the extracted directory**, not the Maven test classpath.
+6. Output and exit code match the shaded JAR.
 
-**Giới hạn test:** Nó chưa chạy **file script `.sh`/`.cmd` trực tiếp**, chưa kiểm tra Unix executable bits, container startup, TLS, resource config phức tạp hoặc giấy phép của tất cả dependencies. Những bước đó phải có kiểm chứng riêng theo hệ điều hành và cách phân phối thực tế.
+**Test limitations:** it does not yet execute the **`.sh`/`.cmd` script files directly**, nor check Unix execute bits, container startup, TLS, complex resource configs, or licenses of all dependencies. Those steps require dedicated verification per OS and actual delivery channel.
 
-**Không nhầm `@TempDir` với cleanup toàn bộ CI.** Nó dọn file tạm thuộc test bình thường; nếu agent bị kill cưỡng bức có thể còn file. Dùng cơ chế workspace cleanup/retention của CI bổ sung.
+**Do not confuse `@TempDir` with full CI cleanup.** It cleans temp files under normal test runs; if an agent is force-killed, files may remain. Use CI workspace cleanup/retention mechanisms alongside it.
 
-### Vì sao Java process có timeout?
+### Why Does the Java Process Have a Timeout?
 
-Một chương trình có thể treo khi tìm provider, chờ network hoặc mắc lỗi startup. `waitFor(20, TimeUnit.SECONDS)` tránh test treo vô hạn, nhưng **20 giây là giá trị ví dụ** cho app nhỏ này, không phải mức tối ưu cho mọi service. Nếu timeout, test cưỡng bức dừng process. Trong sản phẩm thật, nên thu thập log có kiểm soát, giới hạn dung lượng output và dừng tiến trình con theo chính sách để tránh zombie processes.
+A program can hang while looking up providers, waiting on network, or hitting startup errors. `waitFor(20, TimeUnit.SECONDS)` prevents tests from hanging indefinitely, though **20 seconds is an illustrative value** for this small app, not optimal for every service. On timeout, the test forcibly terminates the process. In real products, collect logs safely, bound output size, and terminate child processes cleanly per policy to avoid zombie processes.
 
-Vì app mẫu chỉ in **một dòng rất ngắn**, việc đọc output sau `waitFor` là chấp nhận được. Với ứng dụng tạo **rất nhiều stdout/stderr**, nên tiêu thụ output **đồng thời** hoặc ghi vào file log giới hạn dung lượng; nếu buffer output đầy trước khi process exit, chờ exit rồi mới đọc có thể tạo deadlock.
+Because the sample app prints **one very short line**, reading output after `waitFor` is acceptable. For apps producing **large stdout/stderr**, drain output **concurrently** or redirect to a size-bounded log file; if the output buffer fills before the process exits, waiting for exit before reading can deadlock.
 
-## 13. Lệnh build và đầu ra kỳ vọng
+## 13. Build Command and Expected Output
 
-Từ thư mục chứa POM:
+From the directory containing the POM:
 
 ~~~bash
 mvn --version
 mvn -B -ntp clean verify
 ~~~
 
-Trong lifecycle:
+In the lifecycle:
 
-- **Surefire** chạy `PackagedAppTest` (baseline với test classpath).
-- `package` tạo **thin JAR**, **attached shaded JAR** và **Assembly ZIP**.
-- **Failsafe** ở `integration-test` chạy **hai method của `PackagedArtifactIT`** trên artifact cuối.
-- Goal **`failsafe:verify`** đưa kết quả test vào quyết định `BUILD SUCCESS` hoặc `BUILD FAILURE`.
+- **Surefire** runs `PackagedAppTest` (baseline on test classpath).
+- `package` builds the **thin JAR**, **attached shaded JAR**, and **Assembly ZIP**.
+- **Failsafe** at `integration-test` runs **both methods of `PackagedArtifactIT`** against the final artifacts.
+- Goal **`failsafe:verify`** feeds test results into `BUILD SUCCESS` or `BUILD FAILURE`.
 
-Nếu tất cả pass, ba file kết quả quan trọng là:
+If all pass, the three key output files are:
 
 ~~~text
 target/shade-assembly-verify-1.0.0.jar
@@ -877,21 +877,21 @@ target/shade-assembly-verify-1.0.0-all.jar
 target/shade-assembly-verify-1.0.0-dist.zip
 ~~~
 
-Chạy shaded JAR theo cách người dùng:
+Run the shaded JAR the way a user would:
 
 ~~~bash
 java -jar target/shade-assembly-verify-1.0.0-all.jar
 ~~~
 
-**Stdout chính xác của lệnh `java -jar` đó:**
+**Exact stdout of that `java -jar` command:**
 
 ~~~text
 PACKAGED OK | Maven | version=1.0.0
 ~~~
 
-Các dòng log Maven/Surefire/Failsafe và thứ tự chúng xuất hiện **không cố định** vì môi trường, plugin logs và cache. Không so toàn bộ stdout của `mvn verify` với một mẫu giả.
+Maven/Surefire/Failsafe log lines and their ordering **are not fixed** across environments, plugin logs, and caches. Never compare full `mvn verify` stdout against a rigid template.
 
-### Quan sát reports
+### Inspecting Reports
 
 **Linux/macOS:**
 
@@ -907,29 +907,29 @@ Get-ChildItem target\surefire-reports
 Get-ChildItem target\failsafe-reports
 ~~~
 
-Maven Surefire/Failsafe tạo báo cáo test thông thường. Nếu bạn xóa hoặc đổi tên `PackagedArtifactIT`, `failIfNoTests=true` có thể giúp phát hiện suite IT không được chạy, thay vì cho pipeline xanh một cách sai lệch.
+Maven Surefire/Failsafe produce standard test reports. If you delete or rename `PackagedArtifactIT`, `failIfNoTests=true` helps catch that the IT suite did not run rather than letting the pipeline turn green misleadingly.
 
-### Vì sao phải dùng `verify`, không chỉ `package`?
+### Why Use `verify`, Not Just `package`?
 
-`mvn package` tạo JAR/ZIP nhưng **chưa chạy Failsafe IT**, vì chúng được gắn với các phase sau package. Nếu CI publish ngay sau `mvn package`, bạn đã bỏ qua bộ kiểm chứng artifact cuối. Nên chạy:
+`mvn package` builds the JAR/ZIP yet **does not run Failsafe ITs**, because they bind to phases after `package`. If CI publishes right after `mvn package`, you skip final artifact verification. Always run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-và chỉ publish khi goal `verify` thành công, đồng thời các bước secret/license/SBOM checks theo chính sách cũng pass.
+and publish only when `verify` succeeds and policy-mandated secret/license/SBOM checks pass.
 
-## 14. Kiểm tra thủ công bằng `jar`, `javap` và ZIP tools
+## 14. Manual Verification with `jar`, `javap`, and ZIP Tools
 
-JUnit kiểm tra tự động không ngăn được mọi lỗi. Khi debug, nên biết kiểm tra thủ công đúng artifact.
+Automated JUnit checks cannot catch every bug. When debugging, know how to inspect the right artifact manually.
 
-### 14.1. Liệt kê JAR entries
+### 14.1. Listing JAR Entries
 
 ~~~bash
 jar tf target/shade-assembly-verify-1.0.0-all.jar
 ~~~
 
-Tìm:
+Look for:
 
 ~~~text
 vn/example/packageqa/PackagedApp.class
@@ -940,91 +940,91 @@ app/build.properties
 META-INF/MANIFEST.MF
 ~~~
 
-Đây là **các entry kỳ vọng**, không phải toàn bộ kết quả `jar tf`. Nếu `StringUtils.class` không có mặt, phần gộp dependency có thể sai, và lệnh `java -jar` có khả năng lỗi dù `mvn test` đã pass.
+These are **expected entries**, not the full `jar tf` output. If `StringUtils.class` is missing, dependency merging likely failed, and `java -jar` will fail even though `mvn test` passed.
 
-### 14.2. Đọc manifest
+### 14.2. Reading the Manifest
 
-**Linux/macOS có unzip:**
+**Linux/macOS with unzip:**
 
 ~~~bash
 unzip -p target/shade-assembly-verify-1.0.0-all.jar META-INF/MANIFEST.MF
 ~~~
 
-**Dùng JDK thuần:** `java.util.jar.JarFile` như trong `PackagedArtifactIT`. `jar xf` cũng có thể giải nén, nhưng hãy thực hiện ở **thư mục tạm** để không tạo/sửa file không chủ đích trong source tree.
+**Using pure JDK:** `java.util.jar.JarFile` as in `PackagedArtifactIT`. `jar xf` can also extract, though run it inside a **temp directory** to avoid creating or modifying unintended files in the source tree.
 
-Đọc `Main-Class` và kiểm tra chính xác class có tồn tại, có method `public static void main(String[] args)` hợp lệ. Một manifest có Main-Class nhưng class không còn sau relocation cũng là artifact hỏng.
+Inspect `Main-Class` and confirm the exact class exists with a valid `public static void main(String[] args)` method. A manifest having `Main-Class` while the class went missing after relocation is also a broken artifact.
 
-### 14.3. Kiểm tra ServiceLoader
+### 14.3. Inspecting ServiceLoader
 
 ~~~bash
 unzip -p target/shade-assembly-verify-1.0.0-all.jar META-INF/services/vn.example.packageqa.spi.MessageSource
 ~~~
 
-Trong ví dụ kỳ vọng có dòng:
+In the example, expect the line:
 
 ~~~text
 vn.example.packageqa.spi.DefaultMessageSource
 ~~~
 
-Cách kiểm tra mạnh hơn là **chạy chương trình** để Java `ServiceLoader` thực sự khởi tạo provider. Nếu chỉ xem file có tồn tại mà provider class đã bị relocate sai hoặc không có constructor phù hợp, `ServiceLoader` vẫn có thể ném `ServiceConfigurationError`.
+A stronger check is **running the program** so Java `ServiceLoader` actually instantiates the provider. Merely checking that the file exists while the provider class was mis-relocated or lacks a valid constructor can still make `ServiceLoader` throw `ServiceConfigurationError`.
 
-### 14.4. Kiểm tra Assembly ZIP
+### 14.4. Inspecting the Assembly ZIP
 
 ~~~bash
 jar tf target/shade-assembly-verify-1.0.0-dist.zip
 ~~~
 
-JDK `jar` có thể liệt kê các entry ZIP theo định dạng ZIP/JAR; trên Windows và Linux đều có thể dùng nếu JDK hiện diện. Đối chiếu `bin/`, `lib/`, filenames và version. Không kỳ vọng các OS khác nhau xử lý permission bits giống nhau.
+JDK `jar` can list ZIP entries per ZIP/JAR format; usable on both Windows and Linux wherever a JDK is present. Verify `bin/`, `lib/`, filenames, and versions. Do not expect different OSes to handle permission bits identically.
 
-### 14.5. Kiểm tra class-file version
+### 14.5. Checking Class-File Version
 
 ~~~bash
 javap -verbose -classpath target/shade-assembly-verify-1.0.0-all.jar vn.example.packageqa.PackagedApp
 ~~~
 
-Với `maven.compiler.release=17`, class ứng dụng được biên dịch theo Java 17 có **major version 61**. Lưu ý **không phải mọi class trong shaded JAR đều tự động trở thành major 61**: class dependency giữ bytecode ban đầu của chúng trừ khi một công cụ khác biến đổi.
+With `maven.compiler.release=17`, application classes are compiled for Java 17 with **major version 61**. Note that **not every class in a shaded JAR automatically becomes major 61**: dependency classes retain their original bytecode unless transformed by another tool.
 
-Một JAR có entrypoint Java 17 mà được chạy bằng Java 11 có thể báo `UnsupportedClassVersionError`, dù manifest/Main-Class hoàn toàn đúng. Vì vậy **kiểm thử metadata phải đi kèm kiểm thử trên JVM thấp nhất được hỗ trợ**.
+A JAR with a Java 17 entry point launched on Java 11 throws `UnsupportedClassVersionError`, even if manifest/`Main-Class` are completely valid. Therefore **metadata checks must pair with testing on the lowest supported JVM**.
 
-## 15. Kiểm tra dependency và runtime classpath sau Assembly
+## 15. Verifying Dependencies and Runtime Classpath After Assembly
 
-Một bộ phân phối kiểu `lib/` có hai nguồn class:
+A `lib/`-style distribution has two sources of classes:
 
-1. **Thin JAR của ứng dụng:** `PackagedApp`, SPI classes và resource.
-2. **Dependency JARs:** `commons-lang3-3.14.0.jar` và các runtime dependencies khác của dự án thực tế.
+1. **Application thin JAR:** `PackagedApp`, SPI classes, and resources.
+2. **Dependency JARs:** `commons-lang3-3.14.0.jar` and any other runtime dependencies in real projects.
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 java -cp "lib/*" vn.example.packageqa.PackagedApp
 ~~~
 
-Java launcher sẽ tìm class trên các JAR trong thư mục `lib`; không cần tự thêm từng JAR bằng cách nối `:` trên Unix hay `;` trên Windows cho ví dụ này.
+the Java launcher looks up classes across JARs inside `lib`; no need to join entries manually with `:` on Unix or `;` on Windows in this example.
 
-**Tuy nhiên:** thứ tự mở rộng wildcard `lib/*` **không nên được coi là quy tắc ổn định để ưu tiên class khi nhiều JAR chứa cùng class**. Nếu ZIP chứa cả shaded JAR lẫn thin JAR/dependencies, classpath có duplicate classes và hành vi có thể phụ thuộc thứ tự không dự đoán được. Đó là lý do test yêu cầu **không có `-all.jar` trong `lib/`**.
+**However:** wildcard expansion order of `lib/*` **must not be relied upon as a stable precedence rule when multiple JARs contain the same class**. If a ZIP holds both the shaded JAR and thin JAR/dependencies, the classpath contains duplicate classes and behavior can depend on unpredictable order. That is why the test asserts **no `-all.jar` in `lib/`**.
 
-Nếu ứng dụng có nhiều version của một thư viện, hãy xem:
+If an app involves multiple versions of a library, inspect:
 
 ~~~bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ~~~
 
-Đây là lệnh để hiểu **graph Maven được giải quyết**, nhưng **chưa chứng minh ZIP chứa đúng những JAR đã được chọn**. Phải kiểm tra cả ZIP và thực thi chương trình từ ZIP.
+This reveals the **resolved Maven graph**, yet **does not prove the ZIP contains the exact selected JARs**. Verify both the ZIP and execution from the ZIP.
 
-**`dependency:tree` + `jar tf`/ZIP inspection + smoke test** là ba góc nhìn bổ sung cho nhau.
+**`dependency:tree` + `jar tf`/ZIP inspection + smoke test** are three complementary perspectives.
 
-## 16. Shaded JAR và vấn đề chữ ký
+## 16. Shaded JARs and Signature Issues
 
-Một JAR từ repository có thể có signature metadata dưới `META-INF`:
+A JAR from a repository may carry signature metadata under `META-INF`:
 
 ~~~text
 META-INF/SOMELIB.SF
 META-INF/SOMELIB.RSA
 ~~~
 
-Sau Shade, class/resource bytes và cấu trúc JAR đã thay đổi, nên **chữ ký gốc không còn xác nhận nội dung JAR mới**. Nếu giữ signature files mà không phù hợp, JVM có thể phát sinh `SecurityException` hoặc lỗi xác thực signature.
+After Shade, class/resource bytes and JAR layout changed, so **original signatures no longer attest to the new JAR's contents**. Keeping signature files inappropriately can cause `SecurityException` or signature verification errors in the JVM.
 
-Filter trong POM ví dụ:
+Filter in the example POM:
 
 ~~~xml
 <filters>
@@ -1039,13 +1039,13 @@ Filter trong POM ví dụ:
 </filters>
 ~~~
 
-Đây là **đoạn cấu hình Shade**, không phải POM độc lập. Nó **loại các file signature cũ** khi tạo JAR mới. **Không đồng nghĩa shaded JAR đã được ký hợp lệ**, cũng không phải giấy phép để bỏ xác minh nguồn gốc dependency.
+This is a **Shade configuration snippet**, not a standalone POM. It **strips old signature files** when producing the new JAR. **It does not mean the shaded JAR is validly signed**, nor is it permission to skip verifying dependency provenance.
 
-Nếu môi trường cần artifact signing, quy trình là **kiểm tra dependency nguồn → shade/package → ký artifact cuối theo chính sách → xác minh chữ ký mới trước phát hành**. Đừng copy chữ ký của JAR gốc rồi coi chúng có hiệu lực với JAR đã gộp.
+If your environment requires artifact signing, the workflow is **verify source dependencies → shade/package → sign final artifact per policy → verify new signature before release**. Never copy original JAR signatures and treat them as valid on a merged JAR.
 
-## 17. Relocation: kiểm tra class name lẫn resource references
+## 17. Relocation: Verify Both Class Names and Resource References
 
-**Relocation** là chức năng Shade giúp đổi namespace package của một dependency để tránh xung đột classpath. Ví dụ **minh họa, không áp dụng trong POM chạy được ở mục 6**:
+**Relocation** is Shade's feature for renaming a dependency's package namespace to avoid classpath conflicts. **Illustrative example, not applied in the runnable POM in section 6:**
 
 ~~~xml
 <relocations>
@@ -1056,39 +1056,39 @@ Nếu môi trường cần artifact signing, quy trình là **kiểm tra depende
 </relocations>
 ~~~
 
-Khi relocation thực sự được dùng:
+When relocation is actually used:
 
-- Class files và một số references có thể được viết lại trong shaded artifact.
-- `ServicesResourceTransformer` có thể đổi service names và providers trong `META-INF/services`.
-- Reflection theo tên class **dạng chuỗi**, serialization type ID, resource path, framework scan config hoặc JNI có thể không được biến đổi đúng trong mọi trường hợp.
-- Public API/stack trace có thể mang package mới; tính tương thích nhị phân và debug phải được xem xét.
+- Class files and certain references are rewritten in the shaded artifact.
+- `ServicesResourceTransformer` can update service names and providers in `META-INF/services`.
+- Reflection using class names **as strings**, serialization type IDs, resource paths, framework scan configs, or JNI may not be transformed automatically in all cases.
+- Public APIs/stack traces may display the new package; binary compatibility and debuggability must be considered.
 
-**Test cần kiểm tra** rằng package cũ không còn ở những chỗ cần được relocate, package mới có class hợp lệ, và **hành vi qua ServiceLoader/reflection** vẫn đúng. Không được chỉ nhìn class file tên mới rồi kết luận framework sẽ tìm được service.
+**Tests must verify** that the old package is gone where relocation was intended, the new package holds valid classes, and **`ServiceLoader`/reflection behavior** still works. Never simply spot a renamed class file and assume frameworks will find the service.
 
-Với môi trường multi-module, relocation một module mà không đồng bộ consumers có thể tạo class identity mismatch. Cần kiểm tra module boundary và artifact publication, không chỉ chỉnh một `shadedPattern`.
+In multi-module environments, relocating one module without aligning consumers can cause class identity mismatches. Inspect module boundaries and artifact publication instead of just tweaking a `shadedPattern`.
 
-## 18. Minimize JAR và những entrypoint động
+## 18. Minimizing JARs and Dynamic Entry Points
 
-Shade có `<minimizeJar>true</minimizeJar>` và tùy chọn `entryPoints` trong những phiên bản hỗ trợ. Cơ chế này phân tích dependency graph ở mức class để loại class được cho là không cần.
+Shade provides `<minimizeJar>true</minimizeJar>` and the `entryPoints` option in supported versions. This analyzes the class-level dependency graph to drop classes considered unneeded.
 
-**Rủi ro:** những class chỉ được tải qua:
+**Risk:** classes loaded only via:
 
 - Java `ServiceLoader`.
 - Reflection `Class.forName(...)`.
-- JSON serialization/deserialization dựa trên annotation/type name.
-- Framework DI hoặc plugin discovery.
+- Annotation/type-name-based JSON serialization/deserialization.
+- Framework DI or plugin discovery.
 - JNI/native libraries.
-- Resource config hoặc tên class dưới dạng string.
+- Resource configs or string-form class names.
 
-có thể **không xuất hiện như một lời gọi class trực tiếp** trong static analysis.
+may **not appear as direct class calls** in static analysis.
 
-**Chỉ bật minimize khi đã có test thực thi đúng shaded artifact** trên những nhánh tính năng dùng dynamic loading. Nếu sau minimize app báo `ClassNotFoundException` trong một đường chạy ít dùng, cần xác định class bị loại và điều chỉnh entrypoints/filters hoặc tắt minimize.
+**Only enable minimize when tests execute the actual shaded artifact** across branches using dynamic loading. If minimizing causes `ClassNotFoundException` on an infrequent code path, locate the pruned class and adjust `entryPoints`/filters or disable minimize.
 
-Bài demo cố ý đặt **`minimizeJar=false`** để test về manifest/service/resource không bị nhiễu bởi cơ chế pruning.
+The demo deliberately sets **`minimizeJar=false`** so manifest/service/resource tests are not confounded by pruning.
 
-## 19. Duplicate resources, license và NOTICE
+## 19. Colliding Resources, Licenses, and NOTICE
 
-Khi Shade gộp nhiều JAR, có thể gặp các đường dẫn trùng:
+When Shade merges multiple JARs, it can encounter colliding paths:
 
 ~~~text
 META-INF/services/...
@@ -1100,66 +1100,66 @@ log4j2.xml
 META-INF/spring/...
 ~~~
 
-**Không nên dập mọi cảnh báo overlap bằng cách loại tất cả duplicate paths**. Tùy resource:
+**Do not silence every overlap warning by excluding all colliding paths.** Depending on the resource:
 
-- **Service descriptors** thường cần **merge**, không ghi đè.
-- **License/NOTICE** cần bảo toàn thông tin pháp lý phù hợp; Shade có transformers hỗ trợ các tình huống nhất định nhưng không thay trách nhiệm legal review.
-- **Framework registry** có thể cần transformer chuyên dụng hoặc cơ chế append.
-- **Config file** có thể cần ưu tiên theo chính sách hoặc bị loại khỏi artifact vì không nên là cấu hình chung.
-- **Chữ ký cũ** thường không hợp lệ khi gộp, cần xử lý khác license.
+- **Service descriptors** usually need **merging**, not overwriting.
+- **License/`NOTICE`** must preserve required legal notices; Shade has transformers aiding specific cases yet does not replace legal review.
+- **Framework registries** may need dedicated transformers or appending rules.
+- **Config files** may need policy-based precedence or exclusion from shared artifacts.
+- **Old signatures** are normally invalid after merging and must be handled differently from licenses.
 
-Các trường hợp duplicate classes khó hơn: một JAR có hai version khác nhau của cùng class có thể vẫn tạo shaded JAR mà hành vi không ổn định. Giải quyết nguyên nhân qua **dependency graph, exclusions, dependencyManagement và relocation nếu cần**, không chỉ bỏ warning.
+Duplicate classes are harder: a JAR containing two versions of the same class can build a shaded JAR with erratic behavior. Fix the root cause via **dependency graph, exclusions, `dependencyManagement`, and relocation if needed**, rather than ignoring warnings.
 
-Trong Assembly, nếu giữ JAR riêng ở `lib/`, có thể có **hai JAR chứa class giống nhau** dù ZIP trông đầy đủ. Smoke test dựa vào chức năng quan trọng vẫn cần; thêm dependency convergence/duplicate-class analysis bằng công cụ được duyệt nếu dự án có rủi ro.
+In Assembly, even with separate JARs under `lib/`, **two JARs containing the same class** can coexist even if the ZIP looks complete. Smoke tests covering critical features remain essential; add dependency convergence/duplicate-class checks with approved tooling if the project carries conflict risk.
 
-## 20. `dependency-reduced-pom.xml` và tọa độ phát hành
+## 20. `dependency-reduced-pom.xml` and Release Coordinates
 
-Shade có thể tạo **dependency-reduced POM** để phản ánh rằng một số dependency đã được nhúng vào shaded JAR. Mặc định của plugin có thể bật tính năng này; trong bài demo nó được **tắt** để giữ main artifact và attached shaded artifact trong một project dễ giải thích.
+Shade can generate a **dependency-reduced POM** reflecting that some dependencies are already embedded inside the shaded JAR. The plugin's default enables this; in our demo it is **disabled** so keeping both the main artifact and the attached shaded artifact in one project stays easy to explain.
 
-Điều cần phân biệt:
+Distinctions to keep straight:
 
-- **ArtifactId/groupId/version** định danh project và artifact chính.
-- **Classifier** phân biệt biến thể, ví dụ `all` cho shaded JAR, `dist` cho ZIP.
-- **Thin JAR** có thể được các consumer dùng như thư viện kèm dependency graph Maven.
-- **Attached shaded JAR** có thể là một biến thể tự chứa nhiều thư viện, cần kiểm tra metadata dependency phù hợp với cách tiêu thụ.
-- **Dependency-reduced POM** nếu được tạo và áp dụng ảnh hưởng cách dependencies xuất hiện khi install/deploy/consume artifact.
+- **`artifactId`/`groupId`/`version`** identify the project and primary artifact.
+- **Classifier** distinguishes variants, e.g., `all` for shaded JAR, `dist` for ZIP.
+- **Thin JAR** can be consumed as a library alongside the Maven dependency graph.
+- **Attached shaded JAR** is a self-contained variant bundling libraries, requiring dependency metadata matching how it is consumed.
+- **Dependency-reduced POM**, when generated and applied, changes how dependencies appear on `install`/`deploy`/consumption.
 
-**Không khẳng định cứ đặt `createDependencyReducedPom=true` là tự có POM đúng cho mọi chiến lược publish.** Nếu project dùng shaded JAR làm main artifact, reduced POM có thể hợp lý; nếu shade chỉ là classifier đính kèm còn main JAR vẫn thin, phải kiểm tra hệ quả với người dùng classifier, compile/runtime scopes, transitive deps và repository publication.
+**Do not assume setting `createDependencyReducedPom=true` yields the right POM for every publishing strategy.** If the project uses the shaded JAR as the main artifact, a reduced POM makes sense; if Shade is only an attached classifier while the main JAR stays thin, trace consequences for classifier users, compile/runtime scopes, transitive deps, and repository publication.
 
-Trước khi publish, nên thử trong **một project consumer độc lập** hoặc một local Maven repository tách biệt:
+Before publishing, test in an **independent consumer project** or isolated local Maven repository:
 
-1. Cài/triển khai artifact theo chính sách.
-2. Khai báo đúng GAV/classifier/type của artifact cần tiêu thụ.
-3. Xem effective dependency graph.
-4. Chạy consumer thật, không dựa vào classpath của project producer.
+1. Install/stage artifacts per policy.
+2. Declare exact GAV/classifier/type of the consumed artifact.
+3. Inspect the effective dependency graph.
+4. Run the real consumer without relying on the producer project's classpath.
 
-**Không tự deploy bài tập demo vào repository tổ chức**. Phần hướng dẫn này chỉ nhằm làm rõ nguyên tắc xác minh metadata khi phát hành.
+**Do not deploy the lab exercise to an organizational repository.** This section only explains metadata verification principles for real releases.
 
-## 21. Phân biệt lỗi manifest, classpath, SPI và metadata version
+## 21. Distinguishing Manifest, Classpath, SPI, and Version Metadata Errors
 
-| Hiện tượng | Nguyên nhân hay gặp | Kiểm tra đúng |
+| Symptom | Common Cause | Right Check |
 | --- | --- | --- |
-| `no main manifest attribute` | JAR thiếu `Main-Class` hoặc chạy nhầm thin JAR. | `JarFile#getManifest`, tên file/classifier và cấu hình ManifestResourceTransformer. |
-| `Could not find or load main class` | Main-Class sai package, thiếu class hoặc classpath sai. | `jar tf`, manifest, `java -jar` hoặc `java -cp` theo từng artifact. |
-| `NoClassDefFoundError` cho dependency | Shade thiếu dependency hoặc Assembly thiếu JAR trong lib. | So artifact entries, dependency tree, runtime smoke test. |
-| `ServiceConfigurationError` | Sai descriptor, provider không có trong JAR, relocation sai. | Đọc `META-INF/services`, kiểm tra class và chạy ServiceLoader thật. |
-| Không tìm được driver/framework plugin | Registry resource bị overwrite/loại hoặc provider bị minimize. | Transformers, minimizeJar, runtime integration test. |
-| `Invalid signature file digest` | Signature files của dependency không hợp lệ sau Shade. | Kiểm tra `.SF/.RSA/.DSA`, signing policy và re-sign artifact cuối nếu cần. |
-| Phiên bản trong app sai | `build.properties` chưa filter hoặc lấy nhầm JAR cũ. | Đọc metadata trong JAR, so Maven project version và filename. |
-| Thin JAR chạy bằng `java -jar` lỗi | Thin JAR không có manifest/dependency; thiết kế chỉ hỗ trợ classpath. | Chạy script/`java -cp lib/*` của Assembly thay vì nhầm artifact. |
-| ZIP thiếu thư viện | Assembly dependencySet scope/excludes chưa đúng. | `jar tf` ZIP và Failsafe smoke test trên thư mục giải nén sạch. |
-| ZIP có cả thin và fat JAR trong `lib` | FileSet copy rộng, classifier bị chọn nhầm. | Thu hẹp includes, `useProjectAttachments=false`, đọc archive cuối. |
-| Script chỉ chạy khi đứng trong thư mục gốc | Đường dẫn tương đối phụ thuộc current directory. | Dùng script directory, test từ working directory khác. |
-| Script không chạy trên Linux | File mode/shebang/line endings hoặc extractor không bảo tồn permissions. | Kiểm tra ZIP metadata và chạy script trên runner Linux. |
-| `UnsupportedClassVersionError` | Java runtime thấp hơn class major version. | `mvn --version`, `javap -verbose`, chạy trên JVM hỗ trợ. |
-| Code chạy trong IDE nhưng crash khi shade | IDE có dependency/test classpath rộng hơn artifact thật. | Chạy child process chỉ với shaded JAR hoặc ZIP lib. |
-| CI xanh nhưng file đã publish lỗi | CI chỉ gọi `package`, không chạy IT sau package; publish nhầm classifier. | Bắt buộc `verify`, kiểm tra file được upload có hash đúng. |
+| `no main manifest attribute` | JAR lacks `Main-Class` or ran thin JAR by mistake. | `JarFile#getManifest`, filename/classifier, and `ManifestResourceTransformer` config. |
+| `Could not find or load main class` | `Main-Class` wrong package, missing class, or wrong classpath. | `jar tf`, manifest, `java -jar` or `java -cp` per artifact. |
+| `NoClassDefFoundError` for dependency | Shade missed dependency or Assembly missed JAR in `lib`. | Check artifact entries, dependency tree, runtime smoke test. |
+| `ServiceConfigurationError` | Wrong descriptor, provider missing in JAR, wrong relocation. | Read `META-INF/services`, check class, and run real `ServiceLoader`. |
+| Driver/framework plugin not found | Registry resource overwritten/dropped or provider minimized. | Transformers, `minimizeJar`, runtime integration test. |
+| `Invalid signature file digest` | Dependency signature files invalid post-Shade. | Check `.SF/.RSA/.DSA`, signing policy, re-sign final artifact if needed. |
+| Wrong version inside app | `build.properties` unfiltered or stale JAR used. | Read metadata inside JAR, compare Maven project version and filename. |
+| Thin JAR fails with `java -jar` | Thin JAR lacks manifest/dependencies; designed for classpath only. | Run Assembly's script/`java -cp lib/*` instead of wrong artifact. |
+| ZIP missing libraries | Assembly `dependencySet` scope/excludes wrong. | `jar tf` on ZIP and Failsafe smoke test on clean extracted dir. |
+| ZIP has both thin and fat JAR in `lib` | Overly broad `fileSet` copy, wrong classifier picked. | Narrow includes, `useProjectAttachments=false`, inspect final archive. |
+| Script only works from root folder | Relative paths depend on current directory. | Resolve from script directory, test from another working directory. |
+| Script fails on Linux | File mode/shebang/line endings or extractor lost permissions. | Check ZIP metadata and run script on Linux runner. |
+| `UnsupportedClassVersionError` | Java runtime older than class major version. | `mvn --version`, `javap -verbose`, run on supported JVM. |
+| Works in IDE yet crashes when shaded | IDE has broader dependency/test classpath than real artifact. | Run child process with only shaded JAR or ZIP `lib`. |
+| Green CI yet published file fails | CI ran only `package`, skipping post-package ITs; published wrong classifier. | Require `verify`, verify uploaded file has right hash. |
 
-**Không sửa lỗi runtime bằng cách chèn thêm `target/classes` hoặc `.m2/repository` vào classpath smoke test**. Cách đó vô tình che chính vấn đề thiếu file trong bộ phân phối.
+**Never fix runtime errors by injecting `target/classes` or `.m2/repository` onto a smoke test classpath.** That hides missing files inside the distribution.
 
-## 22. Kiểm soát checksum và khả năng tái lập
+## 22. Controlling Checksums and Reproducibility
 
-Một bước phát hành cần xác định **chính xác bytes** được đưa vào repository/download page. Có thể tính SHA-256 cho các file cuối:
+A release step needs to confirm the **exact bytes** going to the repository/download page. Compute SHA-256 for final files:
 
 **Linux/macOS:**
 
@@ -1175,220 +1175,220 @@ Get-FileHash target\shade-assembly-verify-1.0.0-all.jar -Algorithm SHA256
 Get-FileHash target\shade-assembly-verify-1.0.0-dist.zip -Algorithm SHA256
 ~~~
 
-Hash giúp so sánh **hai bản file cụ thể**, phát hiện upload nhầm hoặc bytes bị sửa trong quá trình phân phối. Không có một SHA-256 “chuẩn” được bịa sẵn cho bài này: hash thực tế phụ thuộc inputs/plugin/metadata/timestamp và phải được tính từ artifact đã build.
+Hashes compare **two specific file copies**, catching wrong uploads or modified bytes during distribution. There is no fabricated "standard" SHA-256 for this lesson: real hashes depend on inputs/plugins/metadata/timestamps and must be computed from built artifacts.
 
-### Reproducible builds
+### Reproducible Builds
 
-Nếu tổ chức yêu cầu builds tái lập, nên:
+If an organization requires reproducible builds:
 
-- Pin dependencies/plugin versions và JDK/OS inputs khi cần.
-- Dùng `project.build.outputTimestamp` và hỗ trợ reproducible archive của các plugin tương ứng.
-- Tránh đưa timestamp hiện thời, random ID hoặc đường dẫn máy cá nhân vào manifest/resource.
-- Kiểm tra thứ tự archive entries, file modes, line endings và metadata bên trong ZIP/TAR.
-- Build hai lần trong **môi trường tương đương** rồi so sánh SHA-256.
+- Pin dependencies/plugin versions and JDK/OS inputs where needed.
+- Use `project.build.outputTimestamp` and reproducible archive support in corresponding plugins.
+- Avoid embedding current timestamps, random IDs, or personal machine paths in manifests/resources.
+- Verify archive entry order, file modes, line endings, and metadata inside ZIP/TAR.
+- Build twice in **equivalent environments** and compare SHA-256 hashes.
 
-**Không kết luận reproducible chỉ vì hai lần chạy cùng `mvn verify` đều PASS.** Một JAR có thể chạy đúng nhưng bytes khác vì timestamps; ngược lại hai file có cùng hash không chứng minh chức năng trên mọi runtime tương lai.
+**Do not conclude reproducibility just because two `mvn verify` runs both PASSED.** A JAR can run identically while having different bytes due to timestamps; conversely, identical hashes do not prove functionality across every future runtime.
 
-## 23. Security, privacy, license và SBOM sau khi gộp
+## 23. Security, Privacy, Licenses, and SBOM After Merging
 
-Shading biến nhiều dependency JAR thành **một artifact duy nhất**, nhưng không làm mất trách nhiệm quản lý:
+Shading turns multiple dependency JARs into a **single artifact**, yet does not remove stewardship duties:
 
-- Lỗ hổng của dependency vẫn có thể tồn tại trong code đã gộp.
-- Artifact scanner không phải lúc nào cũng suy ra chính xác GAV từ class đã relocate; cần **SBOM/metadata phù hợp với final artifact**.
-- LICENSE và NOTICE không tự biến mất khỏi nghĩa vụ pháp lý chỉ vì class đã đổi package.
-- Không được nhúng `.env`, keystore, private key, token hoặc cấu hình mật vào shaded resource hay ZIP fileSet.
-- Các thư viện ký số có thể yêu cầu verify **trước** khi gộp; ký mới final artifact là bước khác.
-- Generated POM, SBOM và provenance phải phản ánh đúng **biến thể** được publish (thin, shaded hay dist).
+- Dependency vulnerabilities can still exist in merged code.
+- Artifact scanners cannot always infer exact GAVs from relocated classes; maintain **SBOM/metadata matching the final artifact**.
+- `LICENSE` and `NOTICE` legal obligations do not vanish just because classes changed packages.
+- Never embed `.env`, keystores, private keys, tokens, or secret configs into shaded resources or ZIP `fileSet`s.
+- Signed libraries may require verification **before** merging; signing the final artifact is a separate step.
+- Generated POM, SBOM, and provenance must accurately reflect the published **variant** (thin, shaded, or dist).
 
-Ví dụ blacklist tên file để kiểm tra nhanh là một lớp phòng vệ, **không thay thế secret scan theo nội dung**. Một secret có thể nằm trong `app/build.properties` hoặc trong một resource được đặt tên hoàn toàn vô hại. Review nguồn dữ liệu/CI environment vẫn bắt buộc.
+Filename blacklists as quick checks are one defense layer, **not a substitute for content-based secret scanning**. A secret could sit in `app/build.properties` or an innocently named resource. Auditing data sources and CI environments remains mandatory.
 
-Nếu lỡ publish secret trong artifact, cần **rotate/revoke secret và xử lý bản phát hành đã lộ** theo quy trình sự cố, không chỉ xóa source rồi build lại.
+If a secret is accidentally published inside an artifact, **rotate/revoke the secret and handle the exposed release** per incident response, rather than merely deleting it from source and rebuilding.
 
-## 24. Assembly và những điều dễ bị bỏ sót ngoài JAR
+## 24. Assembly Details Easily Overlooked Outside the JAR
 
-### 24.1. File mode và line endings
+### 24.1. File Mode and Line Endings
 
-ZIP/TAR có thể lưu metadata quyền nhưng công cụ extract có thể xử lý khác nhau. Một shell script Unix có **CRLF** có thể lỗi ở shebang hoặc tại runtime; một `.cmd` cần cú pháp Windows. Trong repo nhiều OS, thiết lập `.gitattributes`/quy trình build để line endings phù hợp, không phụ thuộc editor của từng developer.
+ZIP/TAR store permission metadata, yet extractors handle them differently. A Unix shell script with **CRLF** can fail on the shebang or at runtime; a `.cmd` needs Windows syntax. In cross-OS repos, configure `.gitattributes`/build rules for proper line endings instead of relying on individual developer editors.
 
-`<fileMode>0755</fileMode>` không làm script chắc chắn có quyền thực thi sau khi mọi công cụ ZIP trên mọi OS giải nén. Kiểm thử **trên OS mục tiêu** là bằng chứng tốt nhất.
+`<fileMode>0755</fileMode>` does not guarantee a script stays executable after every ZIP tool extracts it on every OS. Testing **on the target OS** is the best proof.
 
-### 24.2. Base directory và đường dẫn
+### 24.2. Base Directory and Paths
 
-`includeBaseDirectory=true` giúp ZIP có một thư mục gốc rõ ràng; bộ cài nên có cấu trúc ổn định. Đừng vô tình làm bản phát hành giải nén trực tiếp vào thư mục hiện tại rồi ghi đè file người dùng.
+`includeBaseDirectory=true` gives the ZIP a clean root directory; installers should have a stable layout. Never accidentally let a release extract directly into the current directory and overwrite user files.
 
-### 24.3. Thứ tự file/metadata và file dư
+### 24.3. File/Metadata Order and Leftover Files
 
-Nếu Assembly descriptor copy rộng thư mục `target`, có thể đưa vào **JAR của lần build trước**, báo cáo test, dump/log hoặc file config không cần thiết. **Chạy `mvn clean verify`** và ưu tiên `includes` cụ thể cho những thứ được phép phát hành.
+If an Assembly descriptor broadly copies `target`, it can drag in **JARs from a prior build**, test reports, dumps/logs, or unneeded configs. **Run `mvn clean verify`** and prefer explicit `includes` for release-approved files.
 
-### 24.4. Script runtime
+### 24.4. Script Runtime
 
-Nếu script phụ thuộc `JAVA_HOME`, `PATH`, thư mục config hoặc biến môi trường, phải mô tả contract rõ. Ví dụ chỉ gọi `java` từ PATH, phù hợp demo nhưng sản phẩm thật nên kiểm tra minimum JDK và thông báo lỗi khi không tìm thấy Java.
+If a script depends on `JAVA_HOME`, `PATH`, config directories, or environment variables, document the contract clearly. Calling `java` from `PATH` suits the demo, whereas real products should verify minimum JDK and emit clear errors if Java is missing.
 
-### 24.5. TAR và executable bit
+### 24.5. TAR and the Execute Bit
 
-Nếu phát hành `.tar.gz`, phải kiểm tra tương tự file modes, symlink và owner metadata. ZIP và TAR không giống nhau hoàn toàn về permission/symlink semantics. Không dùng một file ZIP đã test để khẳng định TAR cũng đúng nếu TAR có packaging rules khác.
+When releasing `.tar.gz`, similarly verify file modes, symlinks, and owner metadata. ZIP and TAR do not share identical permission/symlink semantics. Never test only a ZIP file and assume a TAR behaves identically if TAR has different packaging rules.
 
-## 25. Multi-module: kiểm đúng module, classifier và artifact phụ thuộc
+## 25. Multi-Module: Checking the Right Module, Classifier, and Dependent Artifacts
 
-Trong reactor nhiều module, có thể có:
+In a multi-module reactor, you may have:
 
 ~~~text
 parent/
 ├── api/            thin library
-├── engine/         dependency của app
-├── cli/            nơi chạy Shade và tạo executable JAR
-└── distribution/   nơi tạo Assembly ZIP toàn sản phẩm
+├── engine/         app dependency
+├── cli/            where Shade runs and builds executable JAR
+└── distribution/   where Assembly builds the full product ZIP
 ~~~
 
-Đây là **sơ đồ kiến trúc**, không phải cấu trúc project runnable ở mục 5. Nếu Shade trong `cli`, Assembly trong `distribution`, thứ tự reactor phải bảo đảm artifact mà Assembly cần đã được build và resolution đúng.
+This is an **architecture diagram**, not the runnable project structure from section 5. When Shade lives in `cli` and Assembly in `distribution`, reactor build order must guarantee artifacts needed by Assembly are already built and resolved properly.
 
-### Những điều cần làm
+### What to Do
 
-1. Bảo đảm modules khai báo quan hệ dependencies hợp lệ, để reactor có thứ tự đúng.
-2. **Không mặc định parent packaging `pom`** có cùng Shade/Assembly output với module CLI.
-3. Pin plugin versions tại parent `pluginManagement`, nhưng bind goals ở đúng modules cần tạo artifact.
-4. Đọc `effective-pom` của module bị lỗi để biết executions, profiles, skip flags.
-5. Chạy Failsafe IT ở module có artifact cuối, hoặc một module QA chuyên dụng phụ thuộc đúng output.
-6. Kiểm tra **classifier** `all`/`dist` khi `install`, `deploy` hoặc consumer yêu cầu.
-7. Nếu multi-module tạo shaded dependencies và lại assembly chúng, rà soát duplicate class/version trong ZIP.
-8. Sau refactor module names, sửa test artifact identity và scripts; không cho test tiếp tục đọc file cũ do `target` còn tồn tại.
+1. Ensure modules declare valid dependency relationships so the reactor orders builds accurately.
+2. **Do not assume a `pom`-packaged parent** has the same Shade/Assembly outputs as the CLI module.
+3. Pin plugin versions in parent `pluginManagement`, while binding goals only in modules that produce the artifacts.
+4. Inspect `effective-pom` of the failing module to check executions, profiles, and skip flags.
+5. Run Failsafe ITs in the module owning the final artifact, or in a dedicated QA module depending on the exact output.
+6. Verify **classifiers** `all`/`dist` during `install`, `deploy`, or consumer resolution.
+7. If multi-module builds produce shaded dependencies and assemble them again, audit for duplicate classes/versions inside the ZIP.
+8. After refactoring module names, update test artifact identities and scripts; prevent tests from reading stale files still sitting in `target`.
 
-Trong CI, `mvn -T` có thể cho các module độc lập chạy đồng thời, nhưng những plugins ghi vào cùng thư mục hoặc cùng path `dependency-reduced-pom.xml` có thể va chạm nếu thiết kế kém. Dùng output path và module isolation rõ ràng; tránh share `target/` giữa runners.
+In CI, `mvn -T` lets independent modules run concurrently, yet plugins writing to shared folders or the same `dependency-reduced-pom.xml` path can collide if poorly designed. Use clean output paths and module isolation; avoid sharing `target/` across runners.
 
-## 26. CI pipeline: thứ tự kiểm tra trước publish
+## 26. CI Pipeline: Verification Order Before Publish
 
-Một pipeline đề xuất:
+A recommended pipeline:
 
 ~~~text
-1. Checkout đúng commit/tag
-2. Chọn đúng JDK và Maven Wrapper/version
-3. Kiểm tra dependency/security policy
+1. Checkout exact commit/tag
+2. Select right JDK and Maven Wrapper/version
+3. Check dependency/security policy
 4. mvn -B -ntp clean verify
-   - test trên classes
+   - test against classes
    - package thin, shaded, assembly
-   - Failsafe IT trên artifact cuối
-5. Kiểm tra ZIP script trên runner OS đích nếu cần
-6. License/NOTICE/SBOM/secret scanning trên output thực
-7. Tính SHA-256, ghi release metadata
-8. Upload đúng shaded JAR + dist ZIP được duyệt
-9. Kiểm tra lại checksum file đã upload/download
+   - Failsafe IT against final artifacts
+5. Test ZIP scripts on target OS runners if needed
+6. License/NOTICE/SBOM/secret scanning on real outputs
+7. Compute SHA-256, record release metadata
+8. Upload approved shaded JAR + dist ZIP
+9. Re-verify checksums of uploaded/downloaded files
 ~~~
 
-**Lệnh CI chính:**
+**Primary CI command:**
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Không chỉ gọi `mvn test`, vì chưa tới packaging; cũng không chỉ gọi `mvn package`, vì đã sinh file nhưng chưa chạy Failsafe IT.
+Do not invoke only `mvn test`, as it stops before packaging; nor only `mvn package`, which creates files without running Failsafe ITs.
 
-### Bắt lỗi quá trình kiểm thử bị bỏ qua
+### Catching Skipped Verification
 
-Một pipeline có thể xanh nếu:
+A pipeline can turn green falsely if:
 
-- `-DskipTests` hoặc một profile bỏ IT.
-- Test class không khớp quy ước `*IT`/`IT*`.
-- Surefire/Failsafe bị tắt hoặc không bind goals.
-- Job publish có điều kiện sai, chạy trước bước verify.
-- CI nạp artifact từ cache cũ thay vì file vừa tạo.
-- Người cấu hình artifact upload chọn `*.jar` và lấy nhầm **thin JAR**.
-- Script chỉ test bằng Maven classpath chứ không mở ZIP đã đóng gói.
+- `-DskipTests` or a profile disables ITs.
+- Test class names do not match `*IT`/`IT*` conventions.
+- Surefire/Failsafe are disabled or lack bound goals.
+- The publish job has faulty conditions running before `verify`.
+- CI pulls an artifact from an old cache instead of the newly built file.
+- Artifact upload rules pick `*.jar` and grab the **thin JAR** by mistake.
+- A script tests with the Maven classpath instead of opening the packaged ZIP.
 
-Đặt **`failIfNoTests=true`** cho Failsafe ở module bắt buộc có IT là hữu ích, nhưng nó không thay việc kiểm tra **số lượng test và danh sách artifacts** kỳ vọng. Theo dõi báo cáo Failsafe và rule publish.
+Setting **`failIfNoTests=true`** on Failsafe in modules requiring ITs helps catch missing tests, though it does not replace checking **expected test counts and artifact lists**. Monitor Failsafe reports and publish rules.
 
-### Đừng dùng cache che lỗi
+### Do Not Let Caches Mask Bugs
 
-`mvn clean` dọn output thông thường dưới `target/`, nhưng dependency cache `.m2` vẫn tồn tại. Smoke test shaded JAR và ZIP **không được lấy class runtime từ `.m2`**, mới chứng minh artifact có đủ dependency. CI có thể cache Maven dependencies cho tốc độ, không làm thay đổi nguyên tắc này.
+`mvn clean` wipes normal outputs under `target/`, while the `.m2` dependency cache remains. Smoke tests on shaded JARs and ZIPs **must not pull runtime classes from `.m2`**, proving the artifact itself carries all dependencies. CI may cache Maven dependencies for speed without changing this rule.
 
-## 27. Quy trình chẩn đoán một lỗi đóng gói
+## 27. Workflow for Diagnosing a Packaging Failure
 
-**Tình huống A — IDE chạy được, shaded JAR fail:**
+**Scenario A — Works in IDE, shaded JAR fails:**
 
-1. Xác nhận chính xác file `-all.jar` đang chạy.
-2. Mở manifest, kiểm tra `Main-Class`.
-3. `jar tf` để xem class/resource/dependency.
-4. Đọc Failsafe report và stderr của child process (đã loại dữ liệu nhạy cảm).
-5. Nếu lỗi ServiceLoader, đọc service descriptor và class provider.
-6. Nếu lỗi class missing, xem Shade filters, artifactSet/minimize và dependency tree.
-7. Nếu chỉ lỗi sau relocation, xem registry/reflection và transformer.
-8. Build sạch và chạy `java -jar` lại, không thêm test classpath.
+1. Confirm the exact `-all.jar` file being executed.
+2. Open the manifest and inspect `Main-Class`.
+3. Run `jar tf` to inspect classes/resources/dependencies.
+4. Read Failsafe reports and child process stderr (scrubbing sensitive data).
+5. If `ServiceLoader` failed, inspect service descriptors and provider classes.
+6. If classes are missing, inspect Shade filters, `artifactSet`/minimize, and dependency tree.
+7. If broken only after relocation, inspect registries/reflection and transformers.
+8. Run a clean build and re-test `java -jar` without adding the test classpath.
 
-**Tình huống B — shaded JAR chạy, Assembly ZIP fail:**
+**Scenario B — Shaded JAR runs, Assembly ZIP fails:**
 
-1. Mở ZIP, xác nhận đường dẫn gốc và `bin/`, `lib/`.
-2. Kiểm tra có thin JAR và tất cả runtime JARs.
-3. Kiểm tra có chứa nhầm `-all.jar` trong `lib/` gây duplicate classes.
-4. Giải nén vào thư mục trống.
-5. Chạy `java -cp "lib/*" ...` từ root giải nén để tách lỗi classpath khỏi lỗi script.
-6. Chạy `run.sh`/`run.cmd` trên OS phù hợp.
-7. Kiểm tra script permission/line endings và biến môi trường.
-8. Kiểm tra assembly descriptor `fileSets`/`dependencySets`, `scope`, `unpack`, `outputDirectory`.
+1. Open the ZIP, verify root path and `bin/`, `lib/`.
+2. Confirm thin JAR and all runtime JARs exist.
+3. Check for accidental `-all.jar` inside `lib/` causing duplicate classes.
+4. Extract into an empty directory.
+5. Run `java -cp "lib/*" ...` from the extracted root to separate classpath bugs from script bugs.
+6. Run `run.sh`/`run.cmd` on the appropriate OS.
+7. Inspect script permissions/line endings and environment variables.
+8. Inspect the assembly descriptor's `fileSets`/`dependencySets`, `scope`, `unpack`, `outputDirectory`.
 
-**Tình huống C — artifact chạy nhưng metadata sai:**
+**Scenario C — Artifact runs yet metadata is wrong:**
 
-1. Đọc **metadata trong JAR cuối**, không phải source properties.
-2. Xác định token filtering, delimiter và build version.
-3. Kiểm tra manifest attributes, resource collision và classifier.
-4. Kiểm tra metadata ký số/legal/SBOM của final artifact.
-5. So checksum giữa file vừa build và file đã upload.
-6. Nếu metadata thay đổi ngoài dự kiến, rà soát timestamps, reproducibility và packaging plugin version.
+1. Read **metadata inside the final JAR**, not source properties.
+2. Check token filtering, delimiters, and build version.
+3. Inspect manifest attributes, resource collisions, and classifiers.
+4. Inspect signing/legal/SBOM metadata of the final artifact.
+5. Compare checksums between the newly built file and uploaded file.
+6. If metadata drifts unexpectedly, review timestamps, reproducibility, and packaging plugin versions.
 
-## 28. Checklist đánh giá hoàn chỉnh sau Shade/Assembly
+## 28. Complete Post-Shade/Assembly Evaluation Checklist
 
-1. **Định danh đầu ra**: project GAV, phiên bản, classifier `all`/`dist` và file cuối rõ ràng.
-2. **Build sạch** với Maven/JDK/plugin versions được pin.
-3. **Đọc manifest** của executable JAR, kiểm `Main-Class` và các entry bắt buộc.
-4. **Kiểm tra class** chính và dependency quan trọng trong shaded JAR.
-5. **Đọc service descriptors** và chạy thực tế `ServiceLoader`.
-6. **Kiểm tra filtered metadata** như app/version trong JAR cuối.
-7. **Loại invalid signature metadata** nhưng vẫn áp chính sách signing cuối nếu cần.
-8. **Kiểm tra duplicate resources/classes** và nguy cơ relocation/minimize.
-9. **Chạy `java -jar` shaded JAR** bằng JVM mục tiêu; assert exit code và stdout/hành vi.
-10. **Mở Assembly ZIP/TAR** xác nhận structure `bin`, `lib`, `conf`, docs theo hợp đồng.
-11. **Chỉ đóng gói đúng runtime JARs**; tránh hai version hoặc vừa thin vừa shaded trong cùng classpath.
-12. **Giải nén tới thư mục sạch** và chạy bằng classpath/script từ output đó.
-13. **Kiểm tra file modes, shebang, line endings** trên OS được hỗ trợ.
-14. **Kiểm soát `dependency-reduced-pom.xml` và classifier** khi install/deploy.
-15. **Kiểm tra Java class major** và chạy trên JDK thấp nhất cam kết.
-16. **Quét secrets, license, NOTICE, SBOM** theo nội dung artifact cuối.
-17. **Tính checksum SHA-256** và so sau upload/download.
-18. **Dùng Failsafe ở `verify`**, không publish trước artifact IT.
-19. **Kiểm tra test discovery**, số IT đã chạy và các fail/skip.
-20. **Giữ log lỗi đủ chẩn đoán** nhưng không lộ token/internal credentials.
-21. **Rà multi-module/CI cache** để không dùng output cũ hoặc nhầm file từ module khác.
-22. **Kiểm thử đường chạy đặc biệt**: plugin discovery, config loading, reflection, native dependencies nếu sản phẩm dùng.
-23. **Lập kế hoạch cập nhật plugin/dependencies** và test lại khi thay version.
-24. **Tài liệu hóa contract phân phối**: lệnh chạy, cấu trúc file, JDK tối thiểu và biến môi trường.
+1. **Output identity**: project GAV, version, classifiers `all`/`dist`, and final filenames are clear.
+2. **Clean build** with pinned Maven/JDK/plugin versions.
+3. **Read manifest** of executable JAR, checking `Main-Class` and required attributes.
+4. **Inspect classes**: main class and critical dependencies present in shaded JAR.
+5. **Read service descriptors** and actually run `ServiceLoader`.
+6. **Inspect filtered metadata** such as app/version inside the final JAR.
+7. **Strip invalid signature metadata** while applying final signing policy when required.
+8. **Audit colliding resources/classes** and relocation/minimization risks.
+9. **Run `java -jar` on shaded JAR** with target JVM; assert exit code and stdout/behavior.
+10. **Open Assembly ZIP/TAR** to confirm `bin`, `lib`, `conf`, docs layout matches contract.
+11. **Bundle only valid runtime JARs**; avoid two versions or thin + shaded together on the same classpath.
+12. **Extract to a clean directory** and run with classpath/scripts from that output.
+13. **Check file modes, shebangs, and line endings** on supported OSes.
+14. **Control `dependency-reduced-pom.xml` and classifiers** on `install`/`deploy`.
+15. **Check Java class major version** and test on the lowest committed JDK.
+16. **Scan secrets, licenses, `NOTICE`, and SBOM** against final artifact contents.
+17. **Compute SHA-256 checksums** and compare after upload/download.
+18. **Use Failsafe in `verify`**, never publishing before artifact ITs.
+19. **Verify test discovery**, IT execution counts, and failures/skips.
+20. **Keep error logs diagnostic** without leaking tokens/internal credentials.
+21. **Audit multi-module/CI caches** so stale outputs or wrong-module files are never picked.
+22. **Test special paths**: plugin discovery, config loading, reflection, native dependencies if used.
+23. **Plan plugin/dependency updates** and re-test upon version bumps.
+24. **Document the distribution contract**: launch commands, layout, minimum JDK, and environment variables.
 
-## 29. Bài tập thực hành
+## 29. Hands-On Exercises
 
-**Bài 1 — build hai artifact.** Tạo POM và toàn bộ source ở mục 5–12. Chạy `mvn -B -ntp clean verify`. Giải thích tại sao Surefire có **1 unit test**, còn Failsafe có **2 integration test methods**.
+**Exercise 1 — Building both artifacts.** Create the POM and all sources from sections 5–12. Run `mvn -B -ntp clean verify`. Explain why Surefire has **1 unit test**, whereas Failsafe has **2 integration test methods**.
 
-**Bài 2 — xem manifest.** Mở `target/shade-assembly-verify-1.0.0-all.jar`, đọc Main-Class, chạy `java -jar` và so stdout chính xác với **PACKAGED OK | Maven | version=1.0.0**.
+**Exercise 2 — Inspecting the manifest.** Open `target/shade-assembly-verify-1.0.0-all.jar`, read `Main-Class`, run `java -jar`, and match exact stdout against **PACKAGED OK | Maven | version=1.0.0**.
 
-**Bài 3 — phân biệt thin/shaded.** So sánh entries của `shade-assembly-verify-1.0.0.jar` và `-all.jar`. Tìm `org/apache/commons/lang3/StringUtils.class` và giải thích vì sao thin JAR cần runtime dependency ngoài.
+**Exercise 3 — Comparing thin/shaded.** Compare entries of `shade-assembly-verify-1.0.0.jar` and `-all.jar`. Locate `org/apache/commons/lang3/StringUtils.class` and explain why the thin JAR needs external runtime dependencies.
 
-**Bài 4 — ServiceLoader.** Đọc descriptor trong shaded JAR. Trên một bản sao thử nghiệm, loại resource đó khỏi build rồi chạy Failsafe để thấy test phát hiện provider missing. Khôi phục descriptor và giải thích vai trò transformer.
+**Exercise 4 — ServiceLoader.** Read the descriptor in the shaded JAR. On an experimental copy, omit that resource from the build and run Failsafe to see the test catch the missing provider. Restore the descriptor and explain the transformer's role.
 
-**Bài 5 — ZIP thực sự tự chứa runtime classpath.** Giải nén `-dist.zip` vào thư mục mới; không dùng `.m2` hoặc `target/classes`. Chạy `java -cp "lib/*" ...` từ thư mục gốc đã giải nén. Sau đó thử script tương ứng với OS.
+**Exercise 5 — Truly self-contained runtime classpath in ZIP.** Extract `-dist.zip` into a new directory; do not use `.m2` or `target/classes`. Run `java -cp "lib/*" ...` from the extracted root directory. Then test the OS-appropriate script.
 
-**Bài 6 — thiếu dependency.** Trên bản sao của ZIP thử nghiệm, bỏ `commons-lang3-3.14.0.jar` khỏi `lib` và thử chạy. Phân biệt lỗi thiếu runtime JAR với lỗi `Main-Class`.
+**Exercise 6 — Missing dependency.** On a copy of the test ZIP, delete `commons-lang3-3.14.0.jar` from `lib` and try running. Distinguish a missing runtime JAR error from a `Main-Class` error.
 
-**Bài 7 — classifier và metadata.** Giải thích vì sao có ba tên `plain.jar`, `-all.jar`, `-dist.zip`; khi publish phải ghi rõ artifact nào được hỗ trợ cho từng nhóm người dùng.
+**Exercise 7 — Classifiers and metadata.** Explain why three names exist (`plain.jar`, `-all.jar`, `-dist.zip`); when publishing, document clearly which artifact is supported for each user group.
 
-**Bài 8 — dependency-reduced POM.** Trong môi trường thử nghiệm riêng, thay chính sách `createDependencyReducedPom`, xem POM sinh và kiểm tra một consumer độc lập. Không tự đẩy thử nghiệm lên repository phát hành chung.
+**Exercise 8 — Dependency-reduced POM.** In an isolated test environment, change `createDependencyReducedPom`, inspect the generated POM, and test an independent consumer. Do not push experiments to shared release repositories.
 
-**Bài 9 — license/signatures.** Liệt kê signature-related entries trong JAR, thảo luận vì sao ký của dependency không còn xác nhận shaded bytes. Kiểm tra legal notices theo dependency/licenses thực tế.
+**Exercise 9 — Licenses/signatures.** List signature-related entries in a JAR, discuss why dependency signatures no longer validate shaded bytes. Verify legal notices against real dependency licenses.
 
-**Bài 10 — CI release gate.** Thiết kế pipeline chỉ upload sau `mvn clean verify`, kiểm đúng tên file/classifier, secret scan, SBOM và checksum. Nêu cách pipeline vẫn có thể xanh giả nếu Failsafe không có test hoặc script bỏ qua phase verify.
+**Exercise 10 — CI release gate.** Design a pipeline that uploads only after `mvn clean verify`, verifying exact filenames/classifiers, secret scanning, SBOM, and checksums. Explain how a pipeline could still turn green falsely if Failsafe finds zero tests or a script skips `verify`.
 
-### Tổng kết
+### Summary
 
-**Shade và Assembly thay đổi thứ mà người dùng thật sự chạy hoặc tải.** Kiểm thử trên `target/classes` chỉ chứng minh mã và dependency của **môi trường build**; kiểm thử sau package mới chứng minh artifact có manifest, service descriptors, metadata, dependencies và entrypoint hợp lệ.
+**Shade and Assembly alter what users actually run or download.** Testing against `target/classes` only proves code and dependencies in the **build environment**; post-package verification is what proves the artifact has valid manifests, service descriptors, metadata, dependencies, and entry points.
 
-Đối với **Shade**, phải kiểm tra **`java -jar`**, `Main-Class`, `ServiceLoader`, signature metadata, relocation và nguy cơ minimize làm mất class động. Đối với **Assembly**, phải kiểm tra **ZIP/TAR thật**, thin JAR và runtime JARs, đường dẫn scripts, file modes và hành vi sau giải nén. **Maven Failsafe ở phase `verify`** là nơi phù hợp để tự động hóa những kiểm chứng này trước publish; checksum, SBOM, license và secret scanning giúp hoàn thiện kiểm soát phát hành.
+For **Shade**, test **`java -jar`**, `Main-Class`, `ServiceLoader`, signature metadata, relocation, and the risk of `minimizeJar` dropping dynamic classes. For **Assembly**, inspect the **actual ZIP/TAR**, thin JAR and runtime JARs, script paths, file modes, and post-extraction behavior. **Maven Failsafe in the `verify` phase** is the right place to automate these checks prior to publishing; checksums, SBOMs, licenses, and secret scanning complete release controls.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven Shade Plugin — Introduction](https://maven.apache.org/plugins/maven-shade-plugin/)
 - [Apache Maven Shade Plugin — Executable JAR](https://maven.apache.org/plugins/maven-shade-plugin/examples/executable-jar.html)

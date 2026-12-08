@@ -1,116 +1,116 @@
-# Biến đổi khoảng, miền giá trị và cấu trúc đầu vào
+# Transforming Intervals, Value Domains, and Input Structures
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi giải thuật toán, một bước tiền xử lý đúng có thể biến bài toán khó thao tác thành bài toán dễ chứng minh và cài đặt. Bài này tập trung vào ba loại chuyển đổi có liên quan chặt chẽ:
+When solving algorithmic problems, the right preprocessing step can turn an awkward problem into one that is easy to prove and implement. This lesson focuses on three closely related types of transformations:
 
-1. **Biến đổi khoảng:** đổi quy ước chỉ số, khoảng đóng/nửa mở, chuẩn hóa truy vấn và thao tác cập nhật đoạn.
-2. **Biến đổi miền giá trị:** nén tọa độ/giá trị thưa, ánh xạ khóa về chỉ số nhỏ nhưng vẫn bảo toàn thứ tự, và xử lý ranh giới của những khoảng rất lớn.
-3. **Biến đổi cấu trúc đầu vào:** chuyển dữ liệu từ dạng thuận tiện để nhập sang dạng thuận tiện để xử lý, ví dụ danh sách cạnh thành danh sách kề, lưới thành chỉ số một chiều, hoặc danh sách thao tác thành các sự kiện có thứ tự.
+1. **Interval transformations:** changing indexing conventions, closed vs. half-open intervals, and normalizing range queries and range updates.
+2. **Value domain transformations:** compressing sparse coordinates/values, mapping keys to small indices while preserving order, and handling boundaries of very large intervals.
+3. **Input structure transformations:** converting data from an input-friendly format into a processing-friendly format, such as edge lists to adjacency lists, 2D grids to 1D indices, or operation lists to ordered events.
 
-Sau bài học, bạn có thể chọn phép biến đổi phù hợp, phát biểu bất biến và điều kiện hợp lệ của phép biến đổi, kiểm soát mất mát thông tin, phân tích chi phí tiền xử lý, và dùng ví dụ **Java 17+** để áp dụng tổng tiền tố, mảng hiệu, nén tọa độ và chuyển cấu trúc đồ thị.
+After this lesson, you will be able to select appropriate transformations, state transformation invariants and validity conditions, control information loss, analyze preprocessing costs, and use **Java 17+** examples to apply prefix sums, difference arrays, coordinate compression, and graph structure conversion.
 
-## 1. Vì sao cần biến đổi trước khi giải?
+## 1. Why Transform Before Solving?
 
-Giả sử một chương trình nhận rất nhiều truy vấn tổng trên các đoạn liên tiếp của mảng. Nếu tính lại tổng từng đoạn, mỗi truy vấn có thể mất thời gian tuyến tính theo độ dài đoạn. Nhưng nếu **tiền xử lý tổng tiền tố**, nhiều truy vấn có thể trả lời bằng hai phép tra cứu và một phép trừ.
+Suppose a program receives many sum queries over contiguous array segments. Recomputing each segment's sum takes linear time in the segment's length per query. Yet by **preprocessing prefix sums**, many queries can be answered with two lookups and one subtraction.
 
-Giả sử dữ liệu là hàng triệu tọa độ từ `-10^9` đến `10^9` nhưng chỉ có vài nghìn giá trị xuất hiện. Cấp phát một mảng theo toàn bộ miền có thể không khả thi. Ta có thể **nén giá trị** thành các chỉ số liên tiếp từ 0 tới số lượng giá trị phân biệt trừ một.
+Suppose the data consists of millions of coordinates ranging from `-10^9` to `10^9`, while only a few thousand distinct values actually appear. Allocating an array across the entire domain is infeasible. We can **compress values** into contiguous indices from `0` to the number of distinct values minus one.
 
-Giả sử dữ liệu đồ thị nhập dưới dạng các cạnh `(u,v)`, nhưng thuật toán BFS cần truy cập nhanh mọi đỉnh kề với `u`. Khi đó chuyển **edge list** thành **adjacency list** có thể tránh việc quét toàn bộ danh sách cạnh mỗi khi thăm một đỉnh.
+Suppose graph input arrives as edges `(u,v)`, while BFS needs fast access to every neighbor of `u`. Converting an **edge list** into an **adjacency list** avoids scanning the whole edge list every time a vertex is visited.
 
-| Dạng đầu vào | Dạng hữu ích sau tiền xử lý | Lợi ích chính |
+| Input form | Useful form after preprocessing | Primary benefit |
 | --- | --- | --- |
-| Mảng cùng nhiều truy vấn tổng đoạn | Mảng tổng tiền tố | Truy vấn đoạn nhanh |
-| Nhiều cập nhật cộng vào đoạn, cần kết quả cuối | Mảng hiệu | Ghi nhận mỗi cập nhật ở hai biên |
-| Tọa độ rất lớn nhưng số tọa độ thực tế ít | Danh sách tọa độ sắp tăng, không trùng + ánh xạ rank | Dùng mảng nhỏ theo số giá trị phân biệt |
-| Nhiều khoảng trên trục số rộng | Các mốc đầu/cuối, sự kiện và đoạn giữa các mốc | Quét theo các điểm thay đổi thay vì duyệt mọi điểm |
-| Danh sách cạnh đồ thị | Danh sách kề hoặc ma trận kề | Tối ưu truy cập láng giềng theo loại bài toán |
-| Lưới hai chiều | Tổng tiền tố 2D hoặc ánh xạ chỉ số một chiều | Hỗ trợ truy vấn hình chữ nhật/lưu trữ tuyến tính |
+| Array with many range-sum queries | Prefix sum array | Fast range queries |
+| Many range-add updates, final array needed at the end | Difference array | Records each update at only two endpoints |
+| Very large coordinates with few actual coordinates | Sorted, deduplicated coordinate list + rank map | Uses a small array sized by distinct values |
+| Many intervals on a wide number line | Start/end landmarks, events, and inter-landmark segments | Sweeps change points rather than iterating over every point |
+| Graph edge list | Adjacency list or adjacency matrix | Optimizes neighbor access for the problem type |
+| Two-dimensional grid | 2D prefix sums or 1D index mapping | Supports rectangle queries / linear storage |
 
-**Nguyên tắc:** phép biến đổi phải phục vụ loại thao tác sẽ làm tiếp theo. Không phải cứ biến đổi đầu vào nhiều lần thì thuật toán nhanh hơn; chi phí tiền xử lý, bộ nhớ và tính đúng đắn của ánh xạ phải được tính chung.
+**Principle:** a transformation must serve the operations that follow. Transforming input multiple times does not automatically make an algorithm faster; preprocessing cost, memory, and mapping correctness must be evaluated together.
 
-## 2. Chuẩn hóa khoảng và chỉ số
+## 2. Normalizing Intervals and Indices
 
-Một phần lớn lỗi thuật toán không nằm ở công thức cao cấp, mà ở việc không thống nhất **chỉ số bắt đầu từ đâu** và **cận nào được tính**.
+A large share of algorithmic bugs stem not from advanced formulas, but from failing to unify **where indices start** and **which boundaries are included**.
 
-### 2.1. Khoảng đóng, nửa mở và khoảng rỗng
+### 2.1. Closed, half-open, and empty intervals
 
-Với chỉ số nguyên:
+For integer indices:
 
-- `[L,R]` là **khoảng đóng**, gồm cả L và R. Nếu `L≤R`, số vị trí là `R-L+1`.
-- `[L,R)` là **khoảng nửa mở**, gồm L, không gồm R. Nếu `L≤R`, số vị trí là `R-L`.
-- `(L,R]` không gồm L, có gồm R; trên chỉ số nguyên có thể đổi thành `[L+1,R+1)` nếu cộng 1 không tràn.
-- `[L,R)` với `L=R` là **rỗng**; `[L,L]` trên miền số nguyên là **một điểm**.
+- `[L,R]` is a **closed interval**, including both `L` and `R`. If `L≤R`, the count of positions is `R-L+1`.
+- `[L,R)` is a **half-open interval**, including `L` and excluding `R`. If `L≤R`, the count of positions is `R-L`.
+- `(L,R]` excludes `L` and includes `R`; over integer indices this converts to `[L+1,R+1)` if adding `1` does not overflow.
+- `[L,R)` with `L=R` is **empty**; `[L,L]` over integers is **a single point**.
 
-Đối với mảng Java độ dài `n`, quy ước tiện dụng là:
+For a Java array of length `n`, a convenient convention is:
 
 \[
 0\le L\le R\le n,\qquad [L,R).
 \]
 
-Lúc đó đầu mảng là 0, cuối mảng là `n`, và **không bao giờ cần truy cập `a[n]`**. Độ dài đoạn luôn đúng bằng `R-L`, kể cả đoạn rỗng.
+Then the start of the array is `0`, the end is `n`, and **we never need to access `a[n]`**. Segment length always equals `R-L`, even for empty segments.
 
-Ví dụ mảng `a=[3,1,4,1,5]`:
+Example with array `a=[3,1,4,1,5]`:
 
-| Ý định | Dạng chỉ số | Phần tử được chọn | Độ dài |
+| Intent | Index form | Selected elements | Length |
 | --- | --- | --- | ---: |
-| Lấy chỉ số 1 đến 3, gồm cả 3 | `[1,3]` | `[1,4,1]` | 3 |
-| Cùng đoạn ở dạng nửa mở | `[1,4)` | `[1,4,1]` | 3 |
-| Lấy từ đầu đến hết | `[0,5)` | `[3,1,4,1,5]` | 5 |
-| Không lấy phần tử nào tại vị trí 2 | `[2,2)` | `[]` | 0 |
-| Chỉ phần tử chỉ số 2 | `[2,3)` | `[4]` | 1 |
+| Indices 1 through 3 inclusive | `[1,3]` | `[1,4,1]` | 3 |
+| Same segment in half-open form | `[1,4)` | `[1,4,1]` | 3 |
+| From start through end | `[0,5)` | `[3,1,4,1,5]` | 5 |
+| No elements at position 2 | `[2,2)` | `[]` | 0 |
+| Only element at index 2 | `[2,3)` | `[4]` | 1 |
 
-**Quy tắc quan trọng với miền chỉ số nguyên:**
+**Key rule for integer index domains:**
 
 \[
 [L,R]\longleftrightarrow[L,R+1).
 \]
 
-Tuy nhiên, phải kiểm soát kiểu số khi tính `R+1`. Nếu R có thể là `Integer.MAX_VALUE`, biểu thức `R+1` thực hiện trên `int` sẽ tràn; dùng `(long)R+1L` trước khi cộng. Nếu miền đã dùng `long` đến `Long.MAX_VALUE`, không thể biểu diễn `R+1` bằng `long`; phải dùng quy tắc biên khác, kiểu rộng hơn hoặc ký hiệu sentinel riêng.
+However, control numeric types when computing `R+1`. If `R` can be `Integer.MAX_VALUE`, `R+1` evaluated in `int` overflows; use `(long)R+1L` before adding. If the domain already uses `long` up to `Long.MAX_VALUE`, `R+1` cannot be represented in `long`; use another boundary convention, a wider type, or an explicit sentinel.
 
-**Không áp dụng máy móc công thức `[L,R]→[L,R+1)` cho các khoảng trên số thực.** Trên số thực, `[2,5]` và `[2,6)` là những tập khác nhau. Phép cộng 1 chỉ có ý nghĩa để chuyển một khoảng **các điểm nguyên rời rạc** sang dạng nửa mở biểu diễn cùng tập điểm nguyên.
+**Never mechanically apply `[L,R]→[L,R+1)` to intervals over real numbers.** Over reals, `[2,5]` and `[2,6)` are different sets. Adding `1` only makes sense for converting an interval of **discrete integer points** to a half-open representation of the exact same set of integers.
 
-### 2.2. Chuyển từ 1-based sang 0-based
+### 2.2. Converting from 1-based to 0-based
 
-Một số đề bài nhập vị trí từ **1 đến n**, trong khi mảng Java dùng chỉ số từ **0 đến n-1**. Nếu yêu cầu tổng từ vị trí 1-based `p` đến `q`, tính cả hai đầu, đoạn tương ứng trong mảng 0-based là:
+Some problems index positions from **1 to `n`**, whereas Java arrays use **0 to `n-1`**. To sum from 1-based position `p` to `q` inclusive, the corresponding segment in a 0-based array is:
 
 \[
 [p-1,\;q).
 \]
 
-Ví dụ với `a=[3,1,4,1,5]`, truy vấn “vị trí 2 đến 4” (đánh số từ 1) là các giá trị `1,4,1`. Sau đổi thành chỉ số 0-based nửa mở, dùng `[1,4)`. Hai quy ước cho cùng tập phần tử nếu chuyển đúng.
+For instance, with `a=[3,1,4,1,5]`, a query for "positions 2 to 4" (1-based) selects `1,4,1`. After converting to 0-based half-open form, use `[1,4)`. Both conventions select the exact same elements when converted properly.
 
-**Lỗi phổ biến:** chuyển cả hai cận bằng cách trừ 1 rồi lại dùng `[L,R)`, khiến mất phần tử cuối; hoặc chuyển cận phải cộng 1 hai lần.
+**Common mistake:** converting both bounds by subtracting `1` and still using `[L,R)`, which drops the last element; or incrementing the right endpoint by `1` twice.
 
-### 2.3. Chuẩn hóa ngay tại ranh giới nhập
+### 2.3. Normalize right at the input boundary
 
-Một thiết kế API rõ ràng thường:
+A clean API design typically:
 
-1. Đọc quy ước trong đề bài/định dạng dữ liệu.
-2. Kiểm tra `0≤L≤R≤n` sau khi chuyển.
-3. Lưu một quy ước **nội bộ duy nhất**, chẳng hạn nửa mở `[L,R)`.
-4. Chỉ chuyển lại khi xuất kết quả nếu người dùng yêu cầu quy ước khác.
+1. Reads the convention from the problem statement/input format.
+2. Validates `0≤L≤R≤n` after conversion.
+3. Stores a **single internal convention**, such as half-open `[L,R)`.
+4. Converts back on output only if the caller requires another convention.
 
-Không nên để một hàm nhận khoảng đóng còn hàm khác mặc định nửa mở mà không ghi trong tên hoặc hợp đồng.
+Do not let one method take closed intervals while another silently assumes half-open without stating it in the name or contract.
 
-## 3. Tổng tiền tố: biến truy vấn tổng đoạn thành phép trừ
+## 3. Prefix Sums: Turning Range-Sum Queries into Subtraction
 
-Với mảng `a` có `n` phần tử, định nghĩa mảng tổng tiền tố `prefix` dài `n+1`:
+Given an array `a` of `n` elements, define a prefix sum array `prefix` of length `n+1`:
 
 \[
 prefix[0]=0,\qquad
 prefix[i+1]=prefix[i]+a[i],\quad 0\le i<n.
 \]
 
-Vậy `prefix[i]` là tổng của các phần tử trong đoạn nửa mở `a[0..i)`. Tổng đoạn `[L,R)` là:
+Thus `prefix[i]` is the sum of the half-open prefix `a[0..i)`. The sum of `[L,R)` is:
 
 \[
 \operatorname{sum}(L,R)=prefix[R]-prefix[L].
 \]
 
-**Lập luận:** `prefix[R]` chứa tổng từ 0 đến `R-1`; `prefix[L]` chứa tổng từ 0 đến `L-1`. Lấy hiệu triệt tiêu phần trước L, chỉ giữ lại các phần tử L đến `R-1`.
+**Reasoning:** `prefix[R]` holds the sum from `0` to `R-1`; `prefix[L]` holds the sum from `0` to `L-1`. Taking the difference cancels the portion before `L`, leaving elements `L` through `R-1`.
 
-Ví dụ:
+Example:
 
 ```text
 a:       [3, 1, 4, 1, 5]
@@ -119,174 +119,174 @@ prefix:  [0, 3, 4, 8, 9, 14]
 sum [1,4) = prefix[4] - prefix[1] = 9 - 3 = 6
 ```
 
-Có hai bước chi phí:
+There are two cost components:
 
-- **Tiền xử lý:** `O(n)` thời gian và `O(n)` bộ nhớ.
-- **Mỗi truy vấn tổng đoạn:** `O(1)` thời gian sau tiền xử lý.
+- **Preprocessing:** `O(n)` time and `O(n)` space.
+- **Each range-sum query:** `O(1)` time after preprocessing.
 
-Nếu có `q` truy vấn trên mảng **không đổi**, tổng thời gian là `O(n+q)`, thay vì có thể `O(nq)` nếu mỗi lần cộng lại cả một đoạn dài.
+For `q` queries on an **immutable** array, total time is `O(n+q)`, instead of up to `O(nq)` when re-summing a long range each time.
 
-### 3.1. Bất biến của tổng tiền tố
+### 3.1. Invariant of prefix sums
 
-Sau khi xây xong vị trí `prefix[i]`:
+After filling `prefix[i]`:
 
 \[
 prefix[i]=\sum_{j=0}^{i-1}a[j].
 \]
 
-Cơ sở `prefix[0]=0` đúng với tổng rỗng. Bước quy nạp thêm đúng `a[i]` vào `prefix[i]` để nhận `prefix[i+1]`. Bởi vậy công thức trả lời đoạn là chính xác.
+Base case `prefix[0]=0` matches the empty sum. The inductive step adds `a[i]` to `prefix[i]` to obtain `prefix[i+1]`. Hence the range formula is exact.
 
-**Chú ý:** tổng tiền tố giải truy vấn tổng trên mảng **tĩnh** tốt, nhưng nếu nhiều lần cập nhật phần tử thì các giá trị tiền tố phía sau phải đổi. Với cập nhật và truy vấn xen kẽ, có thể phải dùng Fenwick tree hoặc segment tree thay vì tính lại prefix.
+**Note:** prefix sums handle sum queries on **static** arrays well, but frequent element updates alter subsequent prefix sums. With interleaved updates and queries, a Fenwick tree or segment tree may be needed instead of rebuilding prefixes.
 
-### 3.2. Tổng 2D cho truy vấn hình chữ nhật
+### 3.2. 2D prefix sums for rectangle queries
 
-Với ma trận `rows×cols`, có thể tạo mảng `P` kích thước `(rows+1)×(cols+1)` với:
+For a `rows×cols` matrix, build an array `P` of size `(rows+1)×(cols+1)` with:
 
 \[
 P[r+1][c+1]=A[r][c]+P[r][c+1]+P[r+1][c]-P[r][c].
 \]
 
-Tổng hình chữ nhật nửa mở có góc trên trái `(r_1,c_1)` và góc dưới phải không bao gồm `(r_2,c_2)` là:
+The sum of a half-open rectangle with top-left `(r_1,c_1)` and exclusive bottom-right `(r_2,c_2)` is:
 
 \[
 P[r_2][c_2]-P[r_1][c_2]-P[r_2][c_1]+P[r_1][c_1].
 \]
 
-Đây là cùng một nguyên tắc chuẩn hóa biên, mở rộng từ một chiều sang hai chiều. Xây tổng tiền tố 2D tốn `O(rows×cols)`, mỗi truy vấn hình chữ nhật tốn `O(1)` sau khi có bảng.
+This applies the exact same boundary normalization principle, extended from one dimension to two. Building 2D prefix sums takes `O(rows×cols)`, and each rectangle query takes `O(1)` once the table is built.
 
-## 4. Mảng hiệu: biến cập nhật đoạn thành hai thay đổi ở biên
+## 4. Difference Arrays: Turning Range Updates into Two Boundary Edits
 
-Nếu có nhiều thao tác “**cộng d vào mọi phần tử trong đoạn**” và chỉ cần tạo kết quả cuối sau tất cả cập nhật, mảng hiệu (difference array) là một tiền xử lý rất hữu ích.
+When there are many operations to "**add `d` to every element in a range**" and only the final result after all updates is needed, a difference array is a very effective preprocessing tool.
 
-Với mảng cập nhật cộng d vào đoạn nửa mở `[L,R)`, thay vì cộng từng phần tử, ghi:
+To add `d` to the half-open range `[L,R)`, instead of adding to every element, record:
 
 ```text
 diff[L] += d
 diff[R] -= d
 ```
 
-Sau khi xử lý hết các cập nhật, quét tổng tiền tố của `diff` để lấy lượng thay đổi tại từng vị trí.
+After processing all updates, scan the prefix sums of `diff` to recover the net change at each position.
 
-**Vì sao đúng?** Tại một chỉ số `i`, tổng các sự kiện trong `diff[0..i]` đã cộng d khi bước qua vị trí L và sẽ trừ d khi bước tới vị trí R. Do đó đóng góp của cập nhật chỉ tồn tại khi `L≤i<R`.
+**Why is this right?** At index `i`, the sum of events in `diff[0..i]` includes `+d` once `i` passes `L` and includes `-d` once `i` reaches `R`. Thus the update contributes only for `L≤i<R`.
 
-Nếu đề bài nhập khoảng **đóng `[L,R]`**, đổi thành `[L,R+1)`. Khi mảng dài n, nên tạo `diff` có **n+1 vị trí** để sự kiện tại `R+1=n` được ghi hợp lệ.
+If the input specifies **closed `[L,R]`**, convert to `[L,R+1)`. For an array of length `n`, size `diff` to **`n+1` slots** so that an event at `R+1=n` writes validly.
 
-### Ví dụ
+### Example
 
-Mảng gốc:
+Original array:
 
 ```text
 a = [3, 1, 4, 1, 5]
 ```
 
-Hai cập nhật, chỉ số 0-based và **khoảng đóng**:
+Two updates, 0-based and **closed intervals**:
 
-1. Cộng 2 cho `[1,3]`.
-2. Trừ 1 cho `[0,0]`.
+1. Add `2` to `[1,3]`.
+2. Subtract `1` from `[0,0]`.
 
-Ghi mảng hiệu n+1:
-
-```text
-Bước đầu:        diff = [ 0, 0, 0, 0, 0, 0]
-Cộng 2 [1,3]:   diff = [ 0, 2, 0, 0,-2, 0]
-Trừ 1 [0,0]:    diff = [-1, 3, 0, 0,-2, 0]
-```
-
-Quét tổng tích lũy của `diff` cho chỉ số 0..4 thu được `[-1,2,2,2,0]`. Cộng vào mảng gốc:
+Record into a size `n+1` difference array:
 
 ```text
-Kết quả = [2, 3, 6, 3, 5]
+Initial:        diff = [ 0, 0, 0, 0, 0, 0]
+Add 2 [1,3]:    diff = [ 0, 2, 0, 0,-2, 0]
+Sub 1 [0,0]:    diff = [-1, 3, 0, 0,-2, 0]
 ```
 
-Với `q` cập nhật đoạn, nếu chỉ cần **materialize kết quả một lần ở cuối**, tổng chi phí là `O(n+q)` thời gian, `O(n)` bộ nhớ. Nếu yêu cầu đọc giá trị hoặc tính tổng đoạn **ngay sau mỗi cập nhật**, mảng hiệu thuần túy không trả các truy vấn trực tuyến đó trong `O(1)`: cần cấu trúc dữ liệu khác hoặc một quy trình xử lý lại.
+Scanning cumulative sums of `diff` for indices `0..4` produces `[-1,2,2,2,0]`. Adding to the original array gives:
 
-### 4.1. Bất biến và giới hạn
+```text
+Result = [2, 3, 6, 3, 5]
+```
 
-Mỗi cập nhật có đúng một sự kiện bắt đầu và một sự kiện kết thúc. Khi quét `diff`, biến `active` bằng tổng các cập nhật đang có hiệu lực tại chỉ số hiện tại. Vì vậy giá trị cuối của ô i bằng `a[i]+active`.
+With `q` range updates, if we only need to **materialize the result once at the end**, total cost is `O(n+q)` time and `O(n)` space. If values or range sums must be read **immediately after each update**, a plain difference array cannot answer those online queries in `O(1)`: another data structure or reprocessing step is needed.
 
-Số lần cộng d có thể lớn hoặc phần tử có thể gần giới hạn `int`. Trong Java, nên dùng `long` để lưu tổng tiền tố và các chênh lệch nếu phạm vi dữ liệu có thể vượt `int`; cũng cần quy định rõ hành vi khi tổng thực sự vượt `long`.
+### 4.1. Invariant and limits
 
-## 5. Miền giá trị rất rộng nhưng dữ liệu thưa
+Each update contributes exactly one start event and one end event. While scanning `diff`, `active` equals the sum of updates currently in effect at the current index. Hence the final value at cell `i` is `a[i]+active`.
 
-Giả sử dãy chỉ có các giá trị:
+Update counts or values `d` can be large, or elements may lie near `int` limits. In Java, use `long` for prefix sums and differences if totals can exceed `int`; also define clear behavior if true sums exceed `long`.
+
+## 5. Huge Value Domains with Sparse Data
+
+Suppose a sequence contains only:
 
 ```text
 [1_000_000_000, -5, 1_000_000_000, 7]
 ```
 
-Nếu dùng **giá trị** trực tiếp làm chỉ số mảng, ta có vấn đề:
+Using **values** directly as array indices causes problems:
 
-- Có giá trị âm.
-- Khoảng từ min đến max rất lớn.
-- Chỉ có **ba giá trị phân biệt** nhưng miền trải rộng trên hơn một tỷ đơn vị.
+- Negative values exist.
+- The span from min to max is enormous.
+- Only **three distinct values** exist across a span of over a billion units.
 
-Với những bài toán chỉ cần so sánh **thứ tự tương đối**, ta có thể dùng **nén giá trị/coordinate compression**:
+For problems needing only **relative order** comparisons, apply **value compression / coordinate compression**:
 
-1. Sao chép toàn bộ giá trị.
-2. Sắp xếp bản sao tăng dần.
-3. Loại phần tử trùng, thu danh sách `unique`.
-4. Ánh xạ mỗi giá trị `x` thành vị trí của nó trong `unique`, gọi là `rank(x)`.
+1. Copy all values.
+2. Sort the copy in ascending order.
+3. Deduplicate to form `unique`.
+4. Map each value `x` to its position in `unique`, called `rank(x)`.
 
 ```text
-unique tăng: [-5, 7, 1_000_000_000]
-rank:         0   1        2
+Sorted unique: [-5, 7, 1_000_000_000]
+rank:            0  1        2
 
 input: [1_000_000_000, -5, 1_000_000_000, 7]
 ranks: [2, 0, 2, 1]
 ```
 
-Điều được **bảo toàn**:
+What is **preserved**:
 
 \[
 x<y\quad\Longleftrightarrow\quad rank(x)<rank(y)
 \]
 
-đối với các giá trị nằm trong tập đã nén, và:
+for values within the compressed set, and:
 
 \[
 x=y\quad\Longleftrightarrow\quad rank(x)=rank(y).
 \]
 
-Do đó số giá trị phân biệt, thứ tự và tính bằng nhau của các khóa được giữ nguyên. Có thể dùng rank làm chỉ số của Fenwick tree, segment tree, mảng tần suất hoặc bảng đếm.
+Thus the number of distinct values, ordering, and key equality are preserved. Ranks can index Fenwick trees, segment trees, frequency arrays, or counting tables.
 
-**Điều không được bảo toàn:** khoảng cách số học giữa các giá trị. Trong ví dụ, `7-(-5)=12`, còn `rank(7)-rank(-5)=1`. Vì vậy **không thể lấy hiệu rank để tính độ dài thực, khoảng cách, tổng tọa độ hoặc diện tích**, trừ khi phép tính được định nghĩa ngay trên không gian rank.
+**What is not preserved:** arithmetic distance between values. In the example, `7-(-5)=12`, whereas `rank(7)-rank(-5)=1`. Therefore, **you cannot subtract ranks to compute true length, distance, coordinate sums, or area**, unless the calculation is intentionally defined in rank space.
 
-### 5.1. Chi phí nén giá trị
+### 5.1. Compression cost
 
-Với n phần tử và u giá trị phân biệt (`u≤n`):
+Given `n` elements and `u` distinct values (`u≤n`):
 
-- Sao chép và sắp xếp: `O(n log n)` thời gian.
-- Loại trùng: `O(n)`.
-- Ánh xạ từng phần tử bằng tìm kiếm nhị phân trên `unique`: `O(n log u)`.
-- Bộ nhớ phụ: `O(n)` cho bản sao và ánh xạ; nếu chỉ lưu bảng giá trị phân biệt thì `O(u)` cho bảng.
+- Copy and sort: `O(n log n)` time.
+- Deduplicate: `O(n)`.
+- Map each element via binary search on `unique`: `O(n log u)`.
+- Auxiliary space: `O(n)` for the copy and mapping; `O(u)` for the distinct-value table alone.
 
-Có thể dùng hash map ánh xạ từ giá trị sang rank sau khi đã sắp unique để mỗi lần tra cứu có chi phí trung bình `O(1)`, nhưng cần tính overhead và giả thiết hash. Nếu chỉ có vài phần tử, nén dữ liệu có thể tốn hơn lợi ích mang lại.
+You can use a hash map from value to rank after sorting `unique` for `O(1)` average-case lookups, while accounting for overhead and hashing assumptions. If there are only a few elements, compression can cost more than it saves.
 
-### 5.2. Rank không phải giá trị gốc
+### 5.2. Ranks are not original values
 
-Nếu bài toán cần **trả lại tọa độ** cho người dùng, phải giữ mảng `unique` để giải nén: `originalValue = unique[rank]`. Nếu bỏ bảng này, dữ liệu không còn đủ để phục hồi giá trị gốc chỉ từ rank.
+If the problem needs to **return coordinates** to the caller, retain `unique` to decode: `originalValue = unique[rank]`. Discarding this table makes recovering original values from ranks impossible.
 
-Với dữ liệu cập nhật xuất hiện **giá trị mới chưa có trong unique**, không thể tự dùng rank cũ cho giá trị đó. Cần xây lại phép nén, dùng cấu trúc động, hoặc chuẩn bị toàn bộ giá trị có thể xuất hiện trong quá trình xử lý offline.
+If updates introduce **new values absent from `unique`**, old ranks cannot serve the new values directly. Rebuild the compression, use a dynamic structure, or collect all possible values upfront for offline processing.
 
-## 6. Nén các mốc của khoảng: không duyệt từng tọa độ
+## 6. Compressing Interval Endpoints: Avoiding Point-by-Point Iteration
 
-Một bài toán khác: cho nhiều khoảng trên trục số nguyên, yêu cầu tính:
+Another problem: given many intervals on an integer line, compute:
 
-- Bao nhiêu **điểm nguyên** thuộc ít nhất một khoảng?
-- Có bao nhiêu khoảng cùng phủ lên một điểm?
-- Tổng số lần phủ nếu đếm một điểm nhiều lần khi nằm trong nhiều khoảng?
+- How many **integer points** belong to at least one interval?
+- What is the maximum number of intervals covering a single point?
+- What is the total coverage multiplicity if a point is counted once per covering interval?
 
-Ví dụ có ba khoảng **đóng trên số nguyên**:
+Example with three **closed integer intervals**:
 
 ```text
 [2,5], [4,8], [10,10]
 ```
 
-Các điểm nguyên được phủ là `2,3,4,5,6,7,8,10`, tổng cộng **8 điểm khác nhau**. Hai khoảng đầu cùng phủ `4` và `5` nên mức phủ lớn nhất là **2**. Nếu đếm số lần phủ có lặp, tổng là `4+5+1=10`.
+Covered integer points are `2,3,4,5,6,7,8,10`, totaling **8 distinct points**. The first two intervals both cover `4` and `5`, so maximum overlap is **2**. Counting multiplicity gives `4+5+1=10`.
 
-### 6.1. Chuyển về các khoảng nửa mở trên miền nguyên
+### 6.1. Converting to half-open intervals on integers
 
-Đầu/cuối của các khoảng đóng được chuyển:
+Convert closed interval bounds:
 
 ```text
 [2,5]   -> [2,6)
@@ -294,25 +294,25 @@ Các điểm nguyên được phủ là `2,3,4,5,6,7,8,10`, tổng cộng **8 đ
 [10,10] -> [10,11)
 ```
 
-Các mốc nơi mức phủ có thể thay đổi là:
+Landmarks where coverage can change are:
 
 ```text
 [2, 4, 6, 9, 10, 11]
 ```
 
-Đây là danh sách **tọa độ thực** đã được sắp và loại trùng, không phải rank thuần túy. Giữa hai mốc liên tiếp, không có điểm bắt đầu hoặc kết thúc khoảng mới, nên mức phủ là hằng số.
+This is a sorted, deduplicated list of **actual coordinates**, not pure ranks. Between any two consecutive landmarks, no interval starts or ends, so coverage remains constant.
 
-### 6.2. Dùng mảng hiệu trên các mốc đã nén
+### 6.2. Using a difference array over compressed landmarks
 
-Gọi `xs` là mảng mốc tăng dần không trùng. Với mỗi khoảng `[L,R)`:
+Let `xs` be the strictly increasing array of landmarks. For each interval `[L,R)`:
 
-- Tìm chỉ số `i=lowerBound(xs,L)`.
-- Tìm chỉ số `j=lowerBound(xs,R)`.
-- Ghi `change[i]+=1`, `change[j]-=1`.
+- Find `i=lowerBound(xs,L)`.
+- Find `j=lowerBound(xs,R)`.
+- Record `change[i]+=1`, `change[j]-=1`.
 
-Khi quét từ mốc `xs[t]` sang mốc `xs[t+1]`, tổng tích lũy của các thay đổi là **số khoảng phủ** lên toàn bộ đoạn nửa mở `[xs[t], xs[t+1])`.
+When sweeping from `xs[t]` to `xs[t+1]`, the cumulative sum of changes gives the **number of intervals covering** the entire half-open segment `[xs[t], xs[t+1])`.
 
-| Đoạn giữa hai mốc | Độ dài số điểm nguyên | Số khoảng phủ | Đóng góp vào tổng số lần phủ |
+| Segment between landmarks | Count of integer points | Covering intervals | Contribution to multiplicity |
 | --- | ---: | ---: | ---: |
 | `[2,4)` | 2 | 1 | 2 |
 | `[4,6)` | 2 | 2 | 4 |
@@ -320,105 +320,105 @@ Khi quét từ mốc `xs[t]` sang mốc `xs[t+1]`, tổng tích lũy của các 
 | `[9,10)` | 1 | 0 | 0 |
 | `[10,11)` | 1 | 1 | 1 |
 
-Suy ra:
+Hence:
 
 \[
-\text{Số điểm nguyên được phủ} =2+2+3+1=8,
+\text{Covered integer points} =2+2+3+1=8,
 \]
 
 \[
-\text{Tổng số lần phủ} =2+4+3+0+1=10,
+\text{Total multiplicity} =2+4+3+0+1=10,
 \]
 
 \[
-\text{Mức phủ lớn nhất}=2.
+\text{Maximum overlap}=2.
 \]
 
-**Bất biến của sweep:** sau khi cộng mọi sự kiện tại `xs[t]`, biến `active` bằng số khoảng bao phủ các điểm nguyên trong `[xs[t],xs[t+1])`. Vì không có ranh giới nằm trong đoạn này, `active` không đổi cho đến mốc tiếp theo.
+**Sweep invariant:** after adding all events at `xs[t]`, `active` equals the number of intervals covering the integer points in `[xs[t],xs[t+1])`. Since no boundaries fall inside that segment, `active` stays constant until the next landmark.
 
-### 6.3. Vì sao phải giữ độ dài thật giữa hai mốc?
+### 6.3. Why retain the true length between two landmarks?
 
-Một lỗi nghiêm trọng là xem hai mốc liên tiếp trong `xs` như “cách nhau đúng một đơn vị”. Thực tế `xs[2]=6` và `xs[3]=9` cách nhau **3**. Đoạn `[6,9)` chứa các điểm nguyên `6,7,8`, không phải một điểm.
+A serious error is treating consecutive landmarks in `xs` as "one unit apart." Actually `xs[2]=6` and `xs[3]=9` are **3** apart. `[6,9)` contains integer points `6,7,8`, not one point.
 
-Vì vậy:
+Therefore:
 
-- **Rank/index** dùng để tìm vị trí trong cấu trúc nén.
-- **Giá trị tọa độ gốc** dùng để tính độ dài `xs[t+1]-xs[t]`.
-- Tính độ phủ bằng tổng `active×độ dài thật`.
+- **Rank/index** locates positions inside the compressed structure.
+- **Original coordinate values** compute length `xs[t+1]-xs[t]`.
+- Compute coverage by summing `active×true length`.
 
-Nén tọa độ làm số vị trí cần xử lý nhỏ lại mà **không được thay đổi thước đo** của trục gốc.
+Coordinate compression shrinks the number of positions processed **without changing the metric** of the original axis.
 
-### 6.4. Chi phí
+### 6.4. Cost
 
-Với q khoảng:
+With `q` intervals:
 
-1. Tạo `2q` mốc đầu/cuối: `O(q)`.
-2. Sắp, loại trùng các mốc: `O(q log q)`.
-3. Ánh xạ hai mốc cho mỗi khoảng bằng tìm kiếm nhị phân: `O(q log q)`.
-4. Ghi mảng hiệu và quét các đoạn: `O(q)`.
+1. Generate `2q` start/end landmarks: `O(q)`.
+2. Sort and deduplicate landmarks: `O(q log q)`.
+3. Map both endpoints of each interval via binary search: `O(q log q)`.
+4. Update difference array and sweep segments: `O(q)`.
 
-Tổng thời gian `O(q log q)`, bộ nhớ `O(q)`, **không phụ thuộc vào độ rộng số học của miền tọa độ**. So với việc duyệt trực tiếp hàng tỷ điểm nguyên, lợi ích có thể rất lớn khi số khoảng ít.
+Total time is `O(q log q)`, space is `O(q)`, **independent of the arithmetic width of the coordinate domain**. Compared to scanning billions of integer points directly, the savings are huge when the number of intervals is small.
 
-Nếu bài toán cần trả về **giá trị mức phủ tại từng điểm trong một miền rất lớn**, không thể in hàng tỷ giá trị trong thời gian `O(q log q)`; phép nén hỗ trợ biểu diễn kết quả **theo từng đoạn có mức phủ cố định** hoặc phục vụ truy vấn có chọn lọc.
+If a problem requires printing **coverage values at every single point across a huge domain**, billions of values cannot be printed in `O(q log q)` time; compression helps represent results **by constant-coverage segments** or serve selective queries.
 
-## 7. Độ dài, số điểm và xử lý biên không phải một thứ
+## 7. Length, Point Count, and Boundary Handling Are Different Things
 
-Phải phân biệt chính xác ba kiểu bài toán:
+Distinguish three problem types accurately:
 
-1. **Điểm nguyên rời rạc:** khoảng đóng `[2,5]` chứa 4 điểm nguyên `2,3,4,5`. Đổi sang `[2,6)` rồi lấy hiệu hai mốc là 4 là hợp lệ.
-2. **Độ dài liên tục trên trục thực:** khoảng `[2,5]` có độ dài 3, không phải 4. Phần tử biên đóng/mở không đổi độ dài Lebesgue, nhưng có thể ảnh hưởng tính giao tại một điểm.
-3. **Đếm số khoảng đồng thời chứa một điểm biên:** hai khoảng `[1,3)` và `[3,5)` không cùng phủ tại x=3; hai khoảng đóng `[1,3]` và `[3,5]` cùng chứa điểm 3.
+1. **Discrete integer points:** closed `[2,5]` contains `4` integer points `2,3,4,5`. Converting to `[2,6)` and subtracting endpoints gives `4` validly.
+2. **Continuous length on the real line:** `[2,5]` has length `3`, not `4`. Open/closed endpoints do not alter Lebesgue length, though they can affect point intersection.
+3. **Counting concurrent intervals at a boundary point:** `[1,3)` and `[3,5)` do not both cover `x=3`; closed `[1,3]` and `[3,5]` both contain `3`.
 
-Do đó cùng một bộ tọa độ có thể yêu cầu **quy tắc sự kiện khác nhau** khi hai sự kiện có cùng tọa độ. Nếu dùng sweep line cho khoảng nửa mở `[L,R)` và cần trạng thái tại mốc, phải loại khoảng kết thúc tại R khỏi mức phủ tại R; khi xét khoảng đóng và muốn đếm giao chỉ tại điểm biên, cần xử lý sự kiện theo chính sách tương ứng.
+Consequently, the same coordinates may require **different event tie-breaking rules** when two events share a coordinate. When sweeping half-open `[L,R)` and querying state at a landmark, intervals ending at `R` must be excluded from coverage at `R`; for closed intervals counting boundary overlaps, handle events according to the matching policy.
 
-Bài Java ở mục 10 tính **số điểm nguyên được phủ** bằng cách chuyển các khoảng đóng nguyên sang nửa mở `[L,R+1)`, nên không có nhập nhằng kiểu này. Không lấy cùng công thức để tính độ dài liên tục của một khoảng đóng trên số thực.
+The Java code in Section 10 counts **covered integer points** by converting closed integer intervals to half-open `[L,R+1)`, avoiding this ambiguity. Never reuse that formula for continuous length of a closed interval over real numbers.
 
-## 8. Sắp xếp và chuẩn hóa các khoảng khi cần hợp nhất
+## 8. Sorting and Normalizing Intervals When Merging Is Needed
 
-Một phép biến đổi khoảng phổ biến khác là **gộp những đoạn chồng nhau** để giảm số đoạn cần xử lý.
+Another common interval transformation is **merging overlapping intervals** to reduce the number of intervals to process.
 
-Ví dụ các khoảng nửa mở:
+Example with half-open intervals:
 
 ```text
 [1,4), [2,6), [8,10), [9,12)
 ```
 
-Sau khi sắp theo cận trái rồi hợp nhất các khoảng giao nhau:
+After sorting by left endpoint and merging intersecting intervals:
 
 ```text
 [1,6), [8,12)
 ```
 
-Mẫu thuật toán:
+Algorithm pattern:
 
-1. Kiểm tra mỗi đoạn có `L≤R` và thống nhất quy ước.
-2. Sắp các đoạn theo `L` tăng, rồi `R` tăng để kết quả xác định.
-3. Giữ một đoạn hiện tại `[start,end)`.
-4. Nếu đoạn tiếp theo có `L<end`, hai đoạn **giao nhau với độ dài dương**; thay `end=max(end,R)`.
-5. Nếu không, xuất đoạn hiện tại rồi bắt đầu đoạn mới.
+1. Verify `L≤R` for each interval and standardize the convention.
+2. Sort intervals by `L` ascending, then `R` ascending for deterministic output.
+3. Maintain a current interval `[start,end)`.
+4. If the next interval satisfies `L<end`, the two intervals **overlap with positive length**; set `end=max(end,R)`.
+5. Otherwise, emit the current interval and start a new one.
 
-**Chính sách tại điểm chạm phải được định nghĩa riêng.** Hai khoảng `[1,3)` và `[3,5)` không giao nhau dưới quy ước nửa mở; nhưng nếu bài toán chỉ cần biểu diễn **hợp tập không có khoảng trống** bằng ít đoạn, có thể gộp chúng thành `[1,5)` khi `L≤end`. Không có một điều kiện `<`/`<=` đúng cho mọi bài toán; chọn theo yêu cầu “chồng lên nhau” hay “liền nhau cũng gộp”.
+**Touching-endpoint policy must be defined explicitly.** `[1,3)` and `[3,5)` do not intersect under half-open rules; however, if the problem wants to represent **a gapless union** with minimal intervals, they can merge into `[1,5)` when `L≤end`. Neither `<` nor `<=` is universally right; match "overlapping" vs. "touching also merges."
 
-Độ phức tạp điển hình là `O(q log q)` để sắp và `O(q)` để quét; bộ nhớ phụ tùy cách sắp và lưu kết quả.
+Typical complexity is `O(q log q)` to sort and `O(q)` to sweep; extra memory depends on sorting and output storage.
 
-Không được nhầm **gộp khoảng** với **đếm mức phủ**: sau khi gộp, bạn vẫn biết hợp của các khoảng, nhưng đã mất số lượng khoảng ban đầu chồng lên nhau tại từng điểm. Nếu bài toán cần mức phủ lớn nhất, cần giữ sự kiện hoặc cấu trúc phù hợp thay vì chỉ giữ các đoạn đã gộp.
+Never confuse **merging intervals** with **counting coverage**: once merged, you know the union of intervals, yet you have lost how many original intervals overlapped at each point. If maximum overlap is needed, keep events or an appropriate structure rather than only merged intervals.
 
-## 9. Biến đổi cấu trúc đầu vào: danh sách cạnh thành danh sách kề
+## 9. Input Structure Transformation: Edge List to Adjacency List
 
-Không phải mọi tiền xử lý đều liên quan đến số hoặc khoảng. Đôi khi **cấu trúc lưu dữ liệu** quyết định thuật toán chạy nhanh hay chậm.
+Not all preprocessing deals with numbers or intervals. Sometimes **the data storage layout** dictates whether an algorithm runs fast or slow.
 
-Cho đồ thị có V đỉnh đánh số `0..V-1` và E cạnh có hướng. Định dạng đầu vào thường là **edge list**:
+Given a directed graph with `V` vertices numbered `0..V-1` and `E` edges. Input is commonly an **edge list**:
 
 ```text
 V = 4
-Các cạnh:
+Edges:
 0 -> 1
 0 -> 2
 2 -> 3
 1 -> 3
 ```
 
-Nếu giữ nguyên danh sách cạnh, muốn biết những đỉnh đi ra từ đỉnh 0 có thể phải quét toàn bộ E cạnh. Với BFS/DFS, thao tác tra láng giềng diễn ra nhiều lần, nên có thể chuyển sang **adjacency list**:
+Keeping only an edge list forces scanning all `E` edges just to find outgoing neighbors of vertex `0`. In BFS/DFS, neighbor lookups occur repeatedly, so converting to an **adjacency list** helps:
 
 ```text
 adj[0] = [1,2]
@@ -427,45 +427,45 @@ adj[2] = [3]
 adj[3] = []
 ```
 
-Việc chuyển đổi:
+Conversion steps:
 
-1. Tạo V danh sách trống.
-2. Với mỗi cạnh có hướng `(u,v)`, kiểm tra `0≤u,v<V`.
-3. Thêm v vào cuối `adj[u]`.
+1. Allocate `V` empty lists.
+2. For each directed edge `(u,v)`, validate `0≤u,v<V`.
+3. Append `v` to `adj[u]`.
 
-Độ phức tạp xây danh sách kề là `O(V+E)` thời gian và `O(V+E)` bộ nhớ để lưu cả đỉnh lẫn các cạnh. Trong các triển khai dùng danh sách kề, BFS/DFS chuẩn cũng chạy `O(V+E)` vì mỗi đỉnh/cạnh được xét số lần bị chặn.
+Building the adjacency list takes `O(V+E)` time and `O(V+E)` space to store vertices and edges. Standard BFS/DFS on adjacency lists also runs in `O(V+E)` because each vertex and edge is inspected a bounded number of times.
 
-### 9.1. Giữ đúng ngữ nghĩa đồ thị
+### 9.1. Preserving graph semantics
 
-- **Đồ thị có hướng:** từ `u→v` chỉ thêm `v` vào `adj[u]`.
-- **Đồ thị vô hướng:** mỗi cạnh thường được lưu theo **hai chiều**: thêm `v` vào `adj[u]` và `u` vào `adj[v]`. Phải xử lý vòng tự khép `u=v` theo quy ước lưu trữ của bài toán.
-- **Cạnh lặp:** nếu input có hai bản ghi `(u,v)`, code đơn giản có thể lưu cả hai; nếu bài toán yêu cầu đồ thị đơn không cạnh lặp, phải loại trùng có chủ ý.
-- **Trọng số cạnh:** phải lưu cả cặp `(đỉnh đích, trọng số)`; không được bỏ trọng số khi chuyển đổi.
-- **Đỉnh được đánh số từ 1:** phải chuẩn hóa về 0-based **đúng một lần** nếu mảng nội bộ dùng 0-based.
-- **Thứ tự kề:** thêm theo thứ tự đọc không đồng nghĩa danh sách kề được sắp. Nếu thứ tự duyệt láng giềng quan trọng, cần sắp từng danh sách hoặc dùng chính sách riêng.
+- **Directed graph:** `u→v` adds `v` only to `adj[u]`.
+- **Undirected graph:** each edge is typically stored **bidirectionally**: add `v` to `adj[u]` and `u` to `adj[v]`. Handle self-loops `u=v` per the problem's storage convention.
+- **Parallel edges:** if input lists `(u,v)` twice, simple code stores both; if a simple graph without parallel edges is required, deduplicate explicitly.
+- **Edge weights:** store `(target, weight)` pairs; never drop weights during conversion.
+- **1-based vertices:** normalize to 0-based **once** if internal arrays are 0-based.
+- **Neighbor order:** appending in input order does not sort adjacency lists. If neighbor traversal order matters, sort each list or enforce a specific policy.
 
-### 9.2. Edge list, adjacency list và adjacency matrix
+### 9.2. Edge list, adjacency list, and adjacency matrix
 
-| Cấu trúc | Không gian điển hình | Truy xuất láng giềng của u | Kiểm tra cạnh cụ thể u→v |
+| Structure | Typical space | Iterate neighbors of `u` | Check specific edge `u→v` |
 | --- | --- | --- | --- |
-| Edge list | `O(E)`, chưa kể danh sách đỉnh | Có thể phải quét `O(E)` | Có thể `O(E)` |
-| Adjacency list | `O(V+E)` | `O(outdegree(u))` để duyệt hết | `O(outdegree(u))` nếu danh sách chưa có chỉ mục |
-| Adjacency matrix | `O(V²)` | Quét một hàng `O(V)` | `O(1)` |
+| Edge list | `O(E)`, excluding vertex list | May scan `O(E)` | May take `O(E)` |
+| Adjacency list | `O(V+E)` | `O(outdegree(u))` to scan all | `O(outdegree(u))` if list is unindexed |
+| Adjacency matrix | `O(V²)` | Scan one row `O(V)` | `O(1)` |
 
-Đồ thị thưa (`E` nhỏ so với `V²`) thường phù hợp với adjacency list. Đồ thị rất dày hoặc bài toán hỏi sự tồn tại của cạnh rất nhiều lần có thể cân nhắc ma trận kề. Nếu đang chạy BFS trên edge list và phải quét tất cả cạnh ở mỗi đỉnh, việc chuyển sang adjacency list có thể giúp giảm đáng kể tổng thời gian.
+Sparse graphs (`E` small relative to `V²`) fit adjacency lists well. Very dense graphs or workloads querying edge existence repeatedly may favor an adjacency matrix. If running BFS over an edge list forces scanning every edge at each vertex, converting to an adjacency list dramatically reduces total time.
 
-**Đây là một ví dụ điển hình của biến đổi cấu trúc đầu vào:** dữ liệu biểu diễn cùng một đồ thị, nhưng chi phí phép toán sau tiền xử lý đã khác.
+**This is a textbook example of input structure transformation:** the data represents the exact same graph, yet post-preprocessing operation costs change fundamentally.
 
-## 10. Java 17+ — Ví dụ độc lập và có thể chạy
+## 10. Java 17+ — Standalone Runnable Example
 
-Tệp **`RangeDomainInputDemo.java`** sau minh họa bốn phép biến đổi trong một chương trình:
+The file **`RangeDomainInputDemo.java`** demonstrates four transformations in one program:
 
-1. Tổng tiền tố và truy vấn đoạn `[L,R)`.
-2. Mảng hiệu cho cập nhật cộng trên khoảng đóng nguyên.
-3. Nén giá trị và nén mốc khoảng để tính số điểm nguyên được phủ.
-4. Chuyển **danh sách cạnh có hướng** thành danh sách kề.
+1. Prefix sums and range query `[L,R)`.
+2. Difference array for additive updates over closed integer ranges.
+3. Value compression and endpoint compression to compute covered integer points.
+4. Converting a **directed edge list** into an adjacency list.
 
-Chương trình dùng `long` cho tổng, mốc kết thúc sau khi cộng 1 và độ dài đoạn; không sửa các mảng input.
+The program uses `long` for sums, `right+1` endpoints, and segment widths; it never mutates input arrays.
 
 ```java
 import java.util.ArrayList;
@@ -704,14 +704,14 @@ public class RangeDomainInputDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên** từ thư mục chứa tệp:
+Compile and run with **JDK 17 or higher** from the directory containing the file:
 
 ```bash
 javac RangeDomainInputDemo.java
 java RangeDomainInputDemo
 ```
 
-Đầu ra chuẩn:
+Exact output:
 
 ```text
 Prefix: [0, 3, 4, 8, 9, 14]
@@ -726,143 +726,143 @@ Adjacency: [[1, 2], [3], [3], []]
 Original: [3, 1, 4, 1, 5]
 ```
 
-### 10.1. Những điểm cần chú ý trong chương trình
+### 10.1. Key Points in the Program
 
-- `prefixSums` tạo mảng dài `n+1`, nên `prefix[0]=0` cho đoạn rỗng và `prefix[n]` cho tổng toàn bộ mảng.
-- `rangeSum` nhận **cận phải không bao gồm**; `rightExclusive` được phép bằng `n` nhưng không vượt `n`.
-- `applyRangeAdds` lại nhận cập nhật **khoảng đóng [left,rightInclusive]**; vì thế dùng sự kiện `change[right+1]-=delta`. Tên biến và bình luận phân biệt rõ hai quy ước.
-- `change` và kết quả là `long[]` để tránh tràn `int` trong nhiều trường hợp cộng dồn. Chương trình vẫn giả định tổng toán học nằm trong giới hạn `long`.
-- `compressValues` sắp trên **bản sao**, loại trùng và dùng tìm kiếm nhị phân. Giá trị nguyên dù âm hay rất lớn vẫn được nén mà không dùng giá trị trực tiếp làm chỉ số mảng.
-- `summarizeIntegerRanges` chuyển cận phải đóng sang `long` **trước khi cộng 1**. Vì vậy một khoảng kết thúc tại `Integer.MAX_VALUE` không bị tràn `int` tại bước chuẩn hóa.
-- Hai vị trí của mỗi khoảng được tìm trên **mảng mốc gốc đã sắp**, còn độ dài mỗi đoạn vẫn là `xs[i+1]-xs[i]`, không phải 1.
-- `directedAdjacency` chỉ tạo cạnh từ `from` đến `to`. Nếu cần đồ thị vô hướng, phải thêm cạnh ngược; chương trình hiện tại giữ cạnh lặp và vòng tự khép nếu input có chúng.
-- Mảng `a` không thay đổi trong các phép tính; chương trình in lại nó ở dòng cuối để minh họa hợp đồng.
-- Chương trình dùng kiểu record `CoverageSummary`, có trong Java 17. Mã ví dụ không cần framework hoặc thư viện ngoài JDK.
+- `prefixSums` builds an array of length `n+1`, so `prefix[0]=0` covers the empty prefix and `prefix[n]` holds the total sum.
+- `rangeSum` takes an **exclusive right bound**; `rightExclusive` may equal `n` but not exceed `n`.
+- `applyRangeAdds` instead takes **closed `[left,rightInclusive]`** updates; hence it updates `change[right+1]-=delta`. Variable names and comments clearly distinguish the two conventions.
+- `change` and the output are `long[]` to prevent `int` overflow under repeated additions. The program still assumes mathematical sums stay within `long`.
+- `compressValues` sorts a **clone**, deduplicates, and uses binary search. Negative or huge integers are compressed without directly indexing an array by raw values.
+- `summarizeIntegerRanges` casts closed right endpoints to `long` **before adding 1**. Thus an interval ending at `Integer.MAX_VALUE` will not overflow `int` during normalization.
+- Both endpoints of each interval are looked up in the **sorted original landmark array**, while each segment's width remains `xs[i+1]-xs[i]`, not `1`.
+- `directedAdjacency` adds only edges from `from` to `to`. For undirected graphs, add reverse edges; the current code retains parallel edges and self-loops if present in input.
+- Array `a` remains untouched across operations; the final line prints it to verify the contract.
+- The program uses Java 17's `record CoverageSummary`. The example needs no frameworks or libraries outside the JDK.
 
-### 10.2. Chi phí của từng phương thức
+### 10.2. Per-Method Costs
 
-| Phương thức | Thời gian | Bộ nhớ phụ |
+| Method | Time | Auxiliary space |
 | --- | --- | --- |
 | `prefixSums` | `O(n)` | `O(n)` |
-| `rangeSum` sau prefix | `O(1)` | `O(1)` |
-| `applyRangeAdds` với q cập nhật | `O(n+q)` | `O(n)` |
+| `rangeSum` after prefix | `O(1)` | `O(1)` |
+| `applyRangeAdds` with `q` updates | `O(n+q)` | `O(n)` |
 | `compressValues` | `O(n log(n+1))` | `O(n)` |
-| `summarizeIntegerRanges` với q khoảng | `O(q log(q+1))` | `O(q)` |
-| `directedAdjacency` với V đỉnh và E cạnh | `O(V+E)` | `O(V+E)` |
+| `summarizeIntegerRanges` with `q` ranges | `O(q log(q+1))` | `O(q)` |
+| `directedAdjacency` with `V` vertices and `E` edges | `O(V+E)` | `O(V+E)` |
 
-Các chặn giả định truy cập mảng/chỉ số và phép toán số nguyên có chi phí cơ bản hằng số, chưa tính chi phí hiển thị kết quả. Với đồ thị dùng đối tượng Java, overhead lưu các danh sách cũng cần cân nhắc khi hệ thống thật có tài nguyên hạn chế.
+Bounds assume constant-time array/index access and integer arithmetic, excluding output printing. For Java graphs using objects, list allocation overhead also matters on resource-constrained systems.
 
-## 11. Phân biệt biến đổi tương đương và biến đổi mất thông tin
+## 11. Distinguishing Equivalent vs. Lossy Transformations
 
-**Một phép biến đổi tốt không nhất thiết giữ mọi thông tin đầu vào.** Điều bắt buộc là giữ đúng phần thông tin bài toán cần.
+**A good transformation need not preserve every input detail.** What is mandatory is preserving the exact information the problem needs.
 
-| Biến đổi | Bảo toàn | Có thể mất/thay đổi |
+| Transformation | Preserved | May be lost or altered |
 | --- | --- | --- |
-| `[L,R]` → `[L,R+1)` trên chỉ số nguyên | Cùng tập điểm nguyên | Cách biểu diễn biên, không áp dụng y hệt cho số thực |
-| Tổng tiền tố | Khôi phục giá trị từng ô bằng hiệu hai prefix khi không tràn | Chi phí cập nhật tức thời không còn rẻ |
-| Mảng hiệu | Tổng tác động của các cập nhật đoạn | Không trực tiếp có giá trị từng ô trước bước quét |
-| Nén giá trị thành rank kèm `unique` | Thứ tự, so sánh bằng nhau, khả năng giải nén | Khoảng cách số học không nằm trong rank |
-| Nén mốc để quét khoảng | Các điểm chuyển trạng thái và độ dài thật khi giữ `xs` | Nếu chỉ giữ rank sẽ mất độ dài thật |
-| Hợp nhất các khoảng | Hợp của các đoạn | Số lần phủ và danh tính khoảng gốc |
-| Edge list → adjacency list | Cấu trúc cạnh có hướng nếu chuyển đúng, kể cả số lần lặp | Thứ tự liệt kê toàn cục của các cạnh có thể thay đổi khi nhóm theo đỉnh |
+| `[L,R]` → `[L,R+1)` on integer indices | Exact set of integer points | Boundary notation; does not apply identically to reals |
+| Prefix sums | Recover cell values via prefix differences without overflow | Instant point updates are no longer cheap |
+| Difference array | Cumulative effect of range updates | Individual cell values are unavailable until the scan |
+| Value compression to ranks with `unique` | Order, equality comparisons, decodability | Arithmetic distances are absent from ranks |
+| Landmark compression for interval sweeps | State transition points and true widths when `xs` is kept | Keeping only ranks loses true lengths |
+| Merging intervals | Union of intervals | Coverage counts and original interval identities |
+| Edge list → adjacency list | Directed edge structure when converted properly, including multiplicities | Global edge listing order changes when grouped by vertex |
 
-Điều này dẫn đến một quy tắc thiết kế:
+This leads to a design rule:
 
-> Trước khi tiền xử lý, hãy viết rõ **đầu ra nào cần bảo toàn**. Nếu bước sau cần thông tin đã bị loại bỏ, phép biến đổi hiện tại chưa phù hợp.
+> Before preprocessing, state clearly **what output must be preserved**. If a later step needs information that was discarded, the current transformation is unsuitable.
 
-Ví dụ: chỉ cần biết hai giá trị có bằng nhau và ai lớn hơn thì rank là đủ; nếu cần tính khoảng cách giữa chúng, phải giữ giá trị gốc. Nếu chỉ cần tổng độ dài hợp các khoảng, gộp khoảng có thể đủ; nếu muốn mức chồng lấp tối đa, gộp khoảng trước sẽ làm mất thông tin đếm chồng lấp.
+For instance, if only equality and relative comparison are needed, ranks suffice; if distances between values are needed, keep original values. If only total union length is needed, merging intervals can suffice; if peak overlap is needed, merging upfront destroys the overlap counts.
 
-## 12. Tiền xử lý offline và xử lý online
+## 12. Offline Preprocessing vs. Online Processing
 
-Một yếu tố ảnh hưởng trực tiếp đến lựa chọn biến đổi là **liệu ta đã biết toàn bộ dữ liệu/truy vấn trước hay chưa**.
+One factor directly affecting transformation choice is **whether all data and queries are known upfront**.
 
 ### Offline
 
-Ta biết toàn bộ cập nhật, khoảng hoặc giá trị có thể xuất hiện trước khi tính đáp án. Khi đó có thể:
+All updates, intervals, or values that can appear are known before computing answers. You can then:
 
-- Thu thập mọi mốc rồi nén tọa độ.
-- Sắp xếp toàn bộ sự kiện theo vị trí.
-- Ghi mảng hiệu cho tất cả cập nhật, quét một lần để dựng kết quả.
-- Chuyển edge list thành adjacency list trước khi chạy BFS.
+- Collect all landmarks and run coordinate compression.
+- Sort all events by position.
+- Record all updates into a difference array, then scan once to materialize results.
+- Convert edge lists into adjacency lists before running BFS.
 
-Chi phí tiền xử lý có thể được phân bổ cho nhiều thao tác tiếp theo. Ví dụ tổng tiền tố giúp q truy vấn tổng trên mảng tĩnh thành `O(n+q)`.
+Preprocessing cost amortizes across all subsequent operations. For example, prefix sums reduce `q` range-sum queries on a static array to `O(n+q)`.
 
 ### Online
 
-Truy vấn xuất hiện liên tục và có thể cần trả ngay; dữ liệu mới chưa được biết trước. Khi ấy:
+Queries arrive continuously and may demand immediate answers; future data is unknown. In this setting:
 
-- Mảng hiệu chỉ ghi cập nhật rồi quét cuối **không giải quyết** được việc hỏi giá trị hiện tại sau mỗi cập nhật.
-- Coordinate compression tĩnh có thể cần xây lại khi xuất hiện giá trị mới.
-- Mảng tổng tiền tố có thể phải tính lại nếu thay đổi phần tử.
-- Có thể cần Fenwick tree, segment tree, ordered map, cấu trúc động hoặc chiến lược cập nhật gia tăng phù hợp.
+- Difference arrays that record updates for a final scan **cannot** answer current values after every update.
+- Static coordinate compression may need rebuilding when new values arrive.
+- Prefix sum arrays may need recomputing on element changes.
+- Fenwick trees, segment trees, ordered maps, dynamic structures, or incremental update strategies may be needed.
 
-Đừng đánh giá một thuật toán offline là “nhanh hơn” trong trường hợp hệ thống buộc phải phục vụ truy vấn online. **Thời điểm cần đáp án** là một phần của đặc tả.
+Never label an offline algorithm "faster" when the system must serve online queries. **When answers are required** is part of the specification.
 
-## 13. Lỗi thường gặp khi biến đổi khoảng/miền/cấu trúc
+## 13. Common Mistakes When Transforming Intervals, Domains, and Structures
 
-1. **Lẫn khoảng đóng và nửa mở.** Dùng công thức `R-L` trên `[L,R]` sẽ thiếu một phần tử.
-2. **Lẫn 1-based và 0-based.** Đổi cả cận của truy vấn 1-based đóng bằng cách trừ 1 rồi dùng nửa mở làm lệch cận phải.
-3. **Tràn số khi lấy `R+1`.** Ép kiểu sau phép cộng là quá muộn nếu phép cộng đã tràn `int`.
-4. **Áp dụng `+1` cho khoảng liên tục trên số thực.** Công thức chuyển này chỉ giữ nguyên tập điểm trên miền số nguyên rời rạc.
-5. **Dùng prefix cho dữ liệu đã thay đổi mà không cập nhật prefix.** Kết quả truy vấn trở nên cũ.
-6. **Cập nhật mảng hiệu nhưng quên bước quét.** Mảng hiệu chứa các sự kiện, không phải giá trị cuối tại từng ô.
-7. **Dùng mảng hiệu offline cho truy vấn online.** Chưa cộng dồn thì không có trạng thái đầy đủ ở mỗi chỉ số.
-8. **Dùng trực tiếp khóa rất lớn làm chỉ số.** Có thể gây thiếu bộ nhớ hoặc chỉ số âm.
-9. **Nén rank nhưng dùng hiệu rank tính độ dài.** Mất khoảng cách giữa các giá trị gốc.
-10. **Không đưa đủ mọi biên vào danh sách tọa độ nén.** Không thể ánh xạ đúng một khoảng nếu một mốc đầu/cuối chưa được chuẩn bị.
-11. **Sắp xếp dữ liệu nhưng không bảo toàn thông tin phụ.** Nếu bản ghi có `id`/trọng số, phải giữ chúng đi cùng khóa.
-12. **Gộp các khoảng rồi vẫn định tính số lần phủ.** Gộp đã loại bỏ số lượng khoảng đang chồng.
-13. **Xử lý sai sự kiện có cùng tọa độ.** Khoảng đóng và nửa mở khác nhau ở cách hiểu điểm biên.
-14. **Chuyển đồ thị vô hướng như đồ thị có hướng.** Chỉ thêm một chiều làm mất một nửa quan hệ kề.
-15. **Đổi nhãn đỉnh 1-based sang 0-based nhiều lần.** Tạo chỉ số sai, có thể âm.
-16. **Cho rằng adjacency list luôn tốt hơn adjacency matrix.** Tùy mật độ đồ thị và loại truy vấn.
-17. **Không tính chi phí tiền xử lý.** Nén giá trị `O(n log n)` có thể không đáng làm cho một truy vấn tuyến tính đơn giản.
-18. **Không có hợp đồng lỗi đầu vào.** Khoảng đảo cận, tọa độ vượt miền hoặc cạnh đến đỉnh không tồn tại phải được xử lý có chủ ý.
+1. **Mixing up closed and half-open intervals.** Using `R-L` on `[L,R]` misses one element.
+2. **Mixing up 1-based and 0-based.** Subtracting `1` from both endpoints of a closed 1-based query and using half-open shifts the right endpoint off.
+3. **Overflow when computing `R+1`.** Casting after adding is too late if `int` addition already overflowed.
+4. **Applying `+1` to continuous real intervals.** That conversion only preserves point sets on discrete integers.
+5. **Using prefixes on mutated data without updating prefixes.** Queries return stale results.
+6. **Updating a difference array but forgetting the cumulative scan.** The difference array holds boundary events, not final cell values.
+7. **Using offline difference arrays for online queries.** Before scanning, per-index state is incomplete.
+8. **Indexing arrays directly with huge keys.** Causes out-of-memory or negative-index errors.
+9. **Compressing to ranks and subtracting ranks for lengths.** Loses true distances between original values.
+10. **Omitting boundaries from the compressed coordinate list.** Intervals cannot map properly if a start/end landmark was missed.
+11. **Sorting data without preserving metadata.** If records carry `id`s or weights, carry them alongside keys.
+12. **Merging intervals and still expecting to compute coverage counts.** Merging erases how many intervals overlapped.
+13. **Mishandling equal-coordinate events.** Closed and half-open intervals interpret boundaries differently.
+14. **Converting an undirected graph as if it were directed.** Adding only one direction drops half the adjacency edges.
+15. **Converting 1-based vertex labels to 0-based multiple times.** Produces wrong or negative indices.
+16. **Assuming adjacency lists always beat adjacency matrices.** Depends on graph density and query mix.
+17. **Ignoring preprocessing cost.** `O(n log n)` value compression may not pay off for a single linear scan.
+18. **Lacking an invalid-input contract.** Reversed interval bounds, out-of-range coordinates, or edges to nonexistent vertices must be handled intentionally.
 
-## 14. Checklist thiết kế phép biến đổi
+## 14. Transformation Design Checklist
 
-Trước khi viết code:
+Before writing code:
 
-1. **Đầu ra thật sự cần gì?** Tổng đoạn, mức phủ, số lần phủ, danh sách láng giềng hay thứ hạng giá trị?
-2. **Chỉ số và cận:** 0-based hay 1-based, đóng hay nửa mở, đoạn rỗng có hợp lệ không?
-3. **Miền dữ liệu:** số nguyên hay số thực, có âm, giá trị cực trị, khóa trùng hay phần tử mới chưa biết?
-4. **Biến đổi nào bảo toàn đúng thông tin cần dùng?** Có phải lưu ánh xạ ngược, giá trị gốc hoặc danh tính bản ghi?
-5. **Thao tác tiếp theo là gì?** Nhiều truy vấn, nhiều cập nhật, truy vấn online, quét sự kiện hay BFS?
-6. **Kiểu dữ liệu số:** `int` có đủ không; phép nhân, cộng cận phải, tổng độ dài và tổng chồng lấp có thể tràn không?
-7. **Chi phí tiền xử lý:** thời gian và bộ nhớ ban đầu có được bù bởi các truy vấn sau không?
-8. **Bất biến:** sau chuẩn hóa, nén, chuyển đổi, điều gì luôn đúng và đủ để chứng minh kết quả?
-9. **Trường hợp biên:** đầu vào rỗng, tất cả trùng, nhiều khoảng cùng biên, chỉ một điểm, giá trị min/max, đồ thị không cạnh, đỉnh cô lập.
-10. **Kiểm thử đối chiếu:** trên đầu vào nhỏ, có thể dùng thuật toán đơn giản hơn nhưng chắc chắn đúng để so sánh không?
+1. **What output is genuinely needed?** Range sums, coverage, multiplicities, neighbor lists, or value ranks?
+2. **Indices and bounds:** 0-based or 1-based, closed or half-open, are empty ranges valid?
+3. **Data domain:** integers or reals, negatives, extreme values, duplicate keys, or unseen future elements?
+4. **Which transformation preserves the required information?** Must we keep a reverse map, original values, or record identities?
+5. **What operations follow?** Many queries, many updates, online queries, event sweeps, or BFS?
+6. **Numeric types:** is `int` sufficient; could products, `right+1`, total length, or total multiplicity overflow?
+7. **Preprocessing cost:** will subsequent queries offset initial time and memory?
+8. **Invariant:** after normalizing, compressing, or converting, what remains true and sufficient to prove correctness?
+9. **Edge cases:** empty input, all duplicates, shared endpoints, single-point intervals, min/max values, zero-edge graphs, isolated vertices.
+10. **Differential testing:** on small inputs, can a simpler obviously-correct algorithm verify the output?
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1 — Quy ước khoảng.** Với `a=[3,1,4,1,5]`, hãy đổi truy vấn vị trí **1-based đóng [2,4]** sang dạng 0-based nửa mở. Tính tổng đoạn bằng prefix.
+**Exercise 1 — Interval conventions.** Given `a=[3,1,4,1,5]`, convert the **1-based closed query `[2,4]`** to 0-based half-open form. Compute the range sum with prefix sums.
 
-**Bài 2 — Mảng hiệu.** Với `a=[3,1,4,1,5]`, thực hiện hai cập nhật đóng: cộng 2 cho `[1,3]` và trừ 1 cho `[0,0]`. Hãy ghi các sự kiện trong `diff` rồi tính mảng cuối.
+**Exercise 2 — Difference array.** Given `a=[3,1,4,1,5]`, apply two closed updates: add `2` to `[1,3]` and subtract `1` from `[0,0]`. Write the `diff` events and compute the final array.
 
-**Bài 3 — Nén giá trị.** Với dãy `[1_000_000_000,-5,1_000_000_000,7]`, hãy tìm `unique` và mảng rank. Tại sao `rank(7)-rank(-5)` không thể thay cho khoảng cách số học giữa 7 và -5?
+**Exercise 3 — Value compression.** Given `[1_000_000_000,-5,1_000_000_000,7]`, find `unique` and the rank array. Why can't `rank(7)-rank(-5)` substitute for the arithmetic distance between `7` and `-5`?
 
-**Bài 4 — Nén mốc.** Với các khoảng nguyên đóng `[2,5],[4,8],[10,10]`, liệt kê mốc nửa mở sau khi chuẩn hóa, số điểm nguyên được phủ, tổng số lần phủ và mức phủ tối đa.
+**Exercise 4 — Endpoint compression.** Given closed integer intervals `[2,5],[4,8],[10,10]`, list the normalized half-open landmarks, covered integer point count, total multiplicity, and maximum overlap.
 
-**Bài 5 — Miền cực trị.** Vì sao trong Java `(long)right+1L` an toàn hơn `(long)(right+1)` khi `right=Integer.MAX_VALUE`? Có thể mở rộng công thức tương tự khi `right=Long.MAX_VALUE` mà không dùng kiểu số lớn hơn không?
+**Exercise 5 — Extreme domain bounds.** In Java, why is `(long)right+1L` safer than `(long)(right+1)` when `right=Integer.MAX_VALUE`? Can a similar formula extend when `right=Long.MAX_VALUE` without using a wider numeric type?
 
-**Bài 6 — Cấu trúc đồ thị.** Đồ thị có hướng với bốn cạnh `0→1,0→2,2→3,1→3` và bốn đỉnh `0..3` có adjacency list nào? Nếu đề bài đổi sang đồ thị vô hướng, thao tác chuyển đổi phải thay gì?
+**Exercise 6 — Graph structure.** What is the adjacency list for a directed graph with 4 vertices `0..3` and four edges `0→1,0→2,2→3,1→3`? If the problem changes to an undirected graph, how must the conversion change?
 
-**Bài 7 — Mất thông tin.** Nếu chỉ giữ rank đã nén mà bỏ `unique`, có thể phục hồi giá trị đầu vào hay không? Nếu gộp các khoảng thành hợp, còn biết số khoảng phủ tối đa hay không?
+**Exercise 7 — Information loss.** If only compressed ranks are kept and `unique` is discarded, can original input values be recovered? If intervals are merged into their union, can maximum overlap still be determined?
 
-**Bài 8 — Online/offline.** Có q cập nhật cộng vào đoạn trên mảng dài n, và chỉ hỏi mảng cuối sau tất cả cập nhật. Nên chọn cách nào? Nếu cần hỏi tổng đoạn ngay sau mỗi cập nhật, lựa chọn đó còn bảo đảm trả nhanh không?
+**Exercise 8 — Online vs. offline.** Given `q` range-add updates on an array of length `n`, where only the final array is queried after all updates, which approach fits? If range sums must be queried immediately after every update, does that choice still guarantee fast queries?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Chuyển sang `[1,4)`. Với `prefix=[0,3,4,8,9,14]`, tổng là `prefix[4]-prefix[1]=9-3=6`.
-2. `diff=[-1,3,0,0,-2,0]`. Quét được thay đổi `[-1,2,2,2,0]` và kết quả `[2,3,6,3,5]`.
-3. `unique=[-5,7,1_000_000_000]`; rank `[2,0,2,1]`. Rank chỉ bảo toàn thứ tự, không bảo toàn khoảng cách; `7-(-5)=12` nhưng hiệu rank là 1.
-4. Các mốc `[2,4,6,9,10,11]`; số điểm nguyên có phủ là **8**; tổng số lần phủ **10**; phủ tối đa **2**.
-5. Với phép cộng trong `int`, `right+1` tràn trước khi ép kiểu. Ép sang `long` trước thì cộng được. Nếu `right=Long.MAX_VALUE`, bản thân `long` không biểu diễn giá trị kế tiếp; cần cách định nghĩa/kiểu khác.
-6. Danh sách kề có hướng `[[1,2],[3],[3],[]]`. Với đồ thị vô hướng phải thêm cạnh ngược cho mỗi cạnh theo quy ước lưu trữ.
-7. Không; cần bảng ánh xạ ngược `unique` để khôi phục giá trị gốc. Gộp khoảng chỉ giữ hợp, thường không còn biết số lần chồng lấp.
-8. Dùng **mảng hiệu** cho q cập nhật rồi quét một lần: `O(n+q)`. Nếu cần trả truy vấn sau mỗi cập nhật, cần cơ chế online, ví dụ Fenwick tree/segment tree tùy dạng cập nhật và truy vấn.
+1. Convert to `[1,4)`. With `prefix=[0,3,4,8,9,14]`, the sum is `prefix[4]-prefix[1]=9-3=6`.
+2. `diff=[-1,3,0,0,-2,0]`. Scanning produces deltas `[-1,2,2,2,0]` and final result `[2,3,6,3,5]`.
+3. `unique=[-5,7,1_000_000_000]`; ranks `[2,0,2,1]`. Ranks preserve order only, not distance; `7-(-5)=12` whereas the rank difference is `1`.
+4. Landmarks `[2,4,6,9,10,11]`; covered integer points **8**; total multiplicity **10**; maximum overlap **2**.
+5. Adding in `int` overflows `right+1` before widening. Casting to `long` first avoids `int` overflow. If `right=Long.MAX_VALUE`, `long` itself cannot represent the next integer; a different boundary convention or wider type is required.
+6. Directed adjacency list: `[[1,2],[3],[3],[]]`. For an undirected graph, add the reverse edge for each edge per storage convention.
+7. No; the reverse map `unique` is required to decode original values. Merging intervals keeps only the union and generally discards overlap counts.
+8. Use a **difference array** for `q` updates followed by one scan: `O(n+q)`. If queries must be answered after each update, an online mechanism such as a Fenwick tree or segment tree is needed depending on update and query types.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Biến đổi khoảng** giúp thống nhất cách hiểu chỉ số và sử dụng prefix/difference arrays đúng biên. **Biến đổi miền giá trị** giúp đưa dữ liệu thưa về chỉ số nhỏ bằng nén tọa độ nhưng phải giữ tọa độ gốc khi cần tính độ dài. **Biến đổi cấu trúc đầu vào** như edge list sang adjacency list giúp các thao tác tiếp theo phù hợp với cách truy cập. Một tiền xử lý đáng giá khi nó **bảo toàn đủ thông tin cho đầu ra**, có bất biến đúng, xử lý ranh giới an toàn, và tiết kiệm chi phí trên toàn bộ chuỗi thao tác/truy vấn, chứ không chỉ làm dữ liệu trông gọn hơn.
+**Interval transformations** standardize indexing conventions and allow accurate boundary usage in prefix/difference arrays. **Value domain transformations** map sparse data to compact indices via coordinate compression, while retaining original coordinates whenever lengths are needed. **Input structure transformations** such as edge list to adjacency list align data layout with upcoming access patterns. Preprocessing pays off when it **preserves sufficient information for outputs**, maintains a sound invariant, handles boundaries safely, and saves cost across the entire sequence of operations/queries rather than merely making data look tidier.

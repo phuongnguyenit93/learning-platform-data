@@ -1,13 +1,13 @@
-# Maven packaging: loại artifact và vòng đời build mặc định
+# Maven packaging: Artifact Types and Default Build Lifecycle
 
-## 1. Packaging trong POM có ý nghĩa gì?
+## 1. What Does Packaging in a POM Mean?
 
-Trong Maven, `pom.xml` là mô hình dự án (Project Object Model). Ngoài `groupId`, `artifactId` và `version`, phần tử `<packaging>` xác định **kiểu đóng gói** của dự án. Giá trị này quyết định hai điều liên quan chặt chẽ:
+In Maven, `pom.xml` is the Project Object Model. Beyond `groupId`, `artifactId`, and `version`, the `<packaging>` element specifies the project's **packaging type**. This value determines two closely related things:
 
-1. **Artifact chính dự kiến tạo ra** khi đóng gói: chẳng hạn `.jar`, `.war`, `.ear` hoặc chính POM dạng metadata.
-2. **Bộ plugin goal mặc định được gắn vào các phase của default lifecycle**: cùng lệnh `mvn package` nhưng dự án JAR sẽ gọi `jar:jar`, còn WAR gọi `war:war`.
+1. **The main artifact expected to be produced** when packaging: such as `.jar`, `.war`, `.ear`, or the POM itself as metadata.
+2. **The default set of plugin goals bound to phases of the default lifecycle**: with the same `mvn package` command, a JAR project invokes `jar:jar`, whereas a WAR invokes `war:war`.
 
-Ví dụ, đoạn XML sau là một phần bên trong `<project>` của POM:
+For example, the following XML snippet is a section inside `<project>` of a POM:
 
 ~~~xml
 <groupId>org.example</groupId>
@@ -16,26 +16,26 @@ Ví dụ, đoạn XML sau là một phần bên trong `<project>` của POM:
 <packaging>jar</packaging>
 ~~~
 
-Với các cấu hình output mặc định, `mvn package` thường tạo `target/hello-1.0.0.jar`. **Nếu không khai báo `<packaging>`, Maven dùng mặc định `jar`.** Những kiểu packaging tích hợp của Maven gồm `pom`, `jar`, `maven-plugin`, `ejb`, `war`, `ear` và `rar`; extension có thể cung cấp thêm loại khác.
+With default output configurations, `mvn package` usually produces `target/hello-1.0.0.jar`. **If `<packaging>` is not declared, Maven defaults to `jar`.** Built-in Maven packaging types include `pom`, `jar`, `maven-plugin`, `ejb`, `war`, `ear`, and `rar`; extensions can provide additional types.
 
-Không nhầm hai khái niệm:
+Do not confuse two concepts:
 
-- **`<packaging>jar</packaging>`** là thuộc tính của dự án; có thể thay thành `war` hay `pom`.
-- **`package`** trong `mvn package` là tên **phase** thuộc default lifecycle. Lệnh vẫn là `mvn package` bất kể packaging.
+- **`<packaging>jar</packaging>`** is a project property; it can be changed to `war` or `pom`.
+- **`package`** in `mvn package` is the name of a **phase** in the default lifecycle. The command remains `mvn package` regardless of packaging.
 
-Packaging không phải hướng dẫn duy nhất về cách chạy chương trình. Một JAR thư viện có thể không có `main()`; một WAR thông thường cần servlet container. Các plugin bổ sung (Shade, Spring Boot, v.v.) có thể thay đổi cách phân phối hoặc chạy artifact mà không thay đổi `packaging` cơ bản.
+Packaging is not the sole instruction on how to run a program. A library JAR might have no `main()`; a standard WAR requires a servlet container. Additional plugins (Shade, Spring Boot, etc.) can change how an artifact is distributed or executed without altering its base `packaging`.
 
-## 2. Quan hệ với tọa độ và tên file
+## 2. Relationship with Coordinates and Filenames
 
-| Trường trong POM | Vai trò | Ví dụ |
+| POM Field | Role | Example |
 | --- | --- | --- |
-| `groupId` | Nhóm/tổ chức chứa artifact | `org.example` |
-| `artifactId` | Tên định danh artifact | `hello` |
-| `version` | Phiên bản | `1.0.0` |
-| `packaging` | Loại artifact chính và lifecycle bindings | `jar` |
-| `build.finalName` | Tên cơ sở của file tạo trong `target`, có thể tùy biến | `hello-release` |
+| `groupId` | Group/organization containing the artifact | `org.example` |
+| `artifactId` | Artifact identifier name | `hello` |
+| `version` | Version | `1.0.0` |
+| `packaging` | Main artifact type and lifecycle bindings | `jar` |
+| `build.finalName` | Base name of the file created in `target`, customizable | `hello-release` |
 
-Trong repository Maven, artifact được xác định bằng tọa độ; `<packaging>` liên quan đến loại artifact nhưng không thay thế `groupId`, `artifactId`, `version`. Với `packaging=jar`, tên tệp đóng gói mặc định thường là `<artifactId>-<version>.jar`. Nếu thêm:
+In a Maven repository, an artifact is identified by coordinates; `<packaging>` relates to the artifact type but does not replace `groupId`, `artifactId`, `version`. With `packaging=jar`, the default packaged filename is usually `<artifactId>-<version>.jar`. If you add:
 
 ~~~xml
 <build>
@@ -43,21 +43,21 @@ Trong repository Maven, artifact được xác định bằng tọa độ; `<pac
 </build>
 ~~~
 
-thì file ở `target` thường đổi thành `hello-release.jar`, còn `artifactId=hello` và `version=1.0.0` vẫn giữ nguyên. Đoạn trên chỉ là **fragment POM** cần đặt đúng vị trí trong project.
+then the file in `target` usually changes to `hello-release.jar`, while `artifactId=hello` and `version=1.0.0` remain unchanged. The snippet above is only a **POM fragment** that must be placed in the proper location inside the project.
 
-Cũng cần phân biệt `packaging` của **project hiện tại** với `<type>` của một **dependency**. Dependency thường mặc định type `jar`; một BOM nhập trong `dependencyManagement` thường dùng `<type>pom</type>` kèm `<scope>import</scope>`. Không cần đổi packaging của ứng dụng chỉ vì dùng một dependency có type khác.
+Also distinguish `packaging` of the **current project** from `<type>` of a **dependency**. A dependency normally defaults to type `jar`; a BOM imported in `dependencyManagement` normally uses `<type>pom</type>` alongside `<scope>import</scope>`. You do not change the application's packaging just because you use a dependency with a different type.
 
-## 3. Phase và plugin goal: cơ chế của lifecycle
+## 3. Phases and Plugin Goals: How the Lifecycle Works
 
-Maven có **ba lifecycle tích hợp**:
+Maven has **three built-in lifecycles**:
 
-- `default`: thực hiện build, test, package, kiểm tra, install và deploy.
-- `clean`: dọn output của lần build trước, thường là `target/`.
-- `site`: tạo và triển khai site tài liệu dự án.
+- `default`: handles building, testing, packaging, verifying, installing, and deploying.
+- `clean`: cleans output from previous builds, usually `target/`.
+- `site`: generates and deploys the project documentation site.
 
-Trong mỗi lifecycle, **phase** là một mốc theo thứ tự, còn **plugin goal** là tác vụ thực sự được Maven gọi ở mốc đó. Một phase có thể được bind với 0, 1 hoặc nhiều goal; phase không có goal vẫn có thể được đi qua mà không làm gì đáng kể.
+In each lifecycle, a **phase** is an ordered milestone, whereas a **plugin goal** is the actual task invoked by Maven at that milestone. A phase can have 0, 1, or multiple goals bound to it; a phase with no goals can still be passed through without doing significant work.
 
-Các phase thường gặp trong `default` theo thứ tự:
+Common phases in `default` in order:
 
 ~~~text
 validate
@@ -81,61 +81,61 @@ install
 deploy
 ~~~
 
-Sơ đồ rút gọn những phase thường thấy. Lifecycle còn có `initialize`, `generate-sources`, `process-classes`, `prepare-package`, `pre-integration-test`, `integration-test` và `post-integration-test`. Chạy phase ở phía sau sẽ thực thi các phase trước đó **trong cùng lifecycle** đến hết phase được chỉ định.
+The diagram abbreviates commonly seen phases. The lifecycle also includes `initialize`, `generate-sources`, `process-classes`, `prepare-package`, `pre-integration-test`, `integration-test`, and `post-integration-test`. Running a later phase executes all preceding phases **within the same lifecycle** up through the specified phase.
 
-| Lệnh | Maven thực hiện | Lưu ý |
+| Command | What Maven Executes | Notes |
 | --- | --- | --- |
-| `mvn validate` | Đến phase validate của default lifecycle | Xác nhận mô hình dự án hợp lệ |
-| `mvn compile` | Đến compile | Chạy goal xử lý resource và compiler nếu packaging/cấu hình có bind |
-| `mvn test` | Đến test | Có thể compile và chạy unit test, nhưng chưa đi tới package |
-| `mvn package` | Đến package | Goal package cụ thể do packaging quyết định |
-| `mvn verify` | Đến verify | Bao gồm package và các kiểm tra bổ sung được cấu hình |
-| `mvn install` | Đến install | Lưu artifact/POM vào local Maven repository |
-| `mvn deploy` | Đến deploy | Đưa artifact/POM lên remote repository nếu đã cấu hình |
-| `mvn clean package` | Chạy clean lifecycle đến clean rồi default lifecycle đến package | Loại bỏ output cũ trước khi build |
+| `mvn validate` | Up to the validate phase of the default lifecycle | Confirms the project model is valid |
+| `mvn compile` | Up to compile | Runs resource processing and compiler goals if packaging/config binds them |
+| `mvn test` | Up to test | Can compile and run unit tests, without reaching package |
+| `mvn package` | Up to package | Specific package goal is determined by packaging |
+| `mvn verify` | Up to verify | Includes package and configured additional checks |
+| `mvn install` | Up to install | Stores artifact/POM in the local Maven repository |
+| `mvn deploy` | Up to deploy | Uploads artifact/POM to remote repository if configured |
+| `mvn clean package` | Runs clean lifecycle to clean, then default lifecycle to package | Removes old output before building |
 
-**`mvn package` không tự chạy `clean`**, vì đây là lifecycle khác. `mvn compiler:compile` gọi trực tiếp một goal của Compiler Plugin, không tương đương hoàn toàn `mvn compile`: những goal được bind ở phase trước (như xử lý resource) có thể không được chạy.
+**`mvn package` does not automatically run `clean`**, because that belongs to a different lifecycle. `mvn compiler:compile` invokes a Compiler Plugin goal directly, which is not fully equivalent to `mvn compile`: goals bound to earlier phases (like resource processing) might not run.
 
-Đừng mặc định `mvn package` luôn tạo artifact. Với `packaging=pom`, phase package mặc định không có goal tạo JAR/WAR; Maven vẫn có thể kết thúc thành công.
+Do not assume `mvn package` always creates an archive artifact. With `packaging=pom`, the package phase has no default goal to build a JAR/WAR; Maven can still finish successfully.
 
-## 4. Default lifecycle bindings phụ thuộc packaging
+## 4. Default Lifecycle Bindings Depend on Packaging
 
-Khi chọn `packaging=jar`, Maven tự gắn các goal phổ biến sau vào default lifecycle:
+When choosing `packaging=jar`, Maven automatically binds the following common goals to the default lifecycle:
 
-| Phase | Plugin goal mặc định với `jar` | Kết quả |
+| Phase | Default Plugin Goal for `jar` | Result |
 | --- | --- | --- |
-| `process-resources` | `resources:resources` | Chép/xử lý resource vào `target/classes` |
-| `compile` | `compiler:compile` | Biên dịch `src/main/java` thành bytecode |
-| `process-test-resources` | `resources:testResources` | Chuẩn bị resource cho test |
-| `test-compile` | `compiler:testCompile` | Biên dịch class test |
-| `test` | `surefire:test` | Chạy unit test phù hợp |
-| `package` | `jar:jar` | Đóng class/resource thành JAR |
-| `install` | `install:install` | Đưa artifact và POM vào local repository |
-| `deploy` | `deploy:deploy` | Đưa artifact và POM vào remote repository |
+| `process-resources` | `resources:resources` | Copies/processes resources into `target/classes` |
+| `compile` | `compiler:compile` | Compiles `src/main/java` into bytecode |
+| `process-test-resources` | `resources:testResources` | Prepares resources for tests |
+| `test-compile` | `compiler:testCompile` | Compiles test classes |
+| `test` | `surefire:test` | Runs matching unit tests |
+| `package` | `jar:jar` | Packages classes/resources into a JAR |
+| `install` | `install:install` | Installs artifact and POM into local repository |
+| `deploy` | `deploy:deploy` | Deploys artifact and POM to remote repository |
 
-Những tên goal trên được viết rút gọn `plugin:goal`, không ấn định phiên bản plugin. Plugin version có thể khác tùy Maven, parent POM và cấu hình dự án.
+The goal names above are written in the shorthand `plugin:goal`, without fixing plugin versions. Plugin versions can vary depending on Maven, parent POM, and project configuration.
 
-**Khi đổi từ `jar` sang `war`**, các goal process-resources, compile, test của mapping tích hợp gần như tương tự, nhưng ở `package` Maven dùng **`war:war`**. Khi đổi sang **`pom`**, mapping mặc định không có goal compile/test/package; `install` và `deploy` vẫn dùng `install:install` và `deploy:deploy`.
+**When switching from `jar` to `war`**, the process-resources, compile, and test goals in the built-in mapping are nearly identical, but at `package` Maven uses **`war:war`**. When switching to **`pom`**, the default mapping has no compile/test/package goals; `install` and `deploy` still use `install:install` and `deploy:deploy`.
 
-So sánh các loại packaging tích hợp:
+Comparing built-in packaging types:
 
-| Packaging | Goal chính tại `package` | Artifact chính | Sử dụng điển hình |
+| Packaging | Main Goal at `package` | Main Artifact | Typical Use |
 | --- | --- | --- | --- |
-| `jar` | `jar:jar` | `.jar` | Library/ứng dụng Java |
-| `war` | `war:war` | `.war` | Web app dùng servlet container |
-| `pom` | Không có goal package mặc định | POM metadata | Parent, aggregator, BOM |
+| `jar` | `jar:jar` | `.jar` | Java library/application |
+| `war` | `war:war` | `.war` | Web app using a servlet container |
+| `pom` | No default package goal | POM metadata | Parent, aggregator, BOM |
 | `ear` | `ear:ear` | `.ear` | Java enterprise application |
-| `maven-plugin` | `jar:jar` và `plugin:addPluginArtifactMetadata` | Plugin JAR kèm metadata | Viết Maven plugin |
-| `ejb` | `ejb:ejb` | EJB artifact | Thành phần enterprise |
+| `maven-plugin` | `jar:jar` and `plugin:addPluginArtifactMetadata` | Plugin JAR with metadata | Writing a Maven plugin |
+| `ejb` | `ejb:ejb` | EJB artifact | Enterprise component |
 | `rar` | `rar:rar` | `.rar` | Resource adapter |
 
-Ngoài phase package, `ear` còn bind `ear:generate-application-xml` tại `generate-resources`; `maven-plugin` còn bind `plugin:descriptor` tại `generate-resources`. Những khác biệt này chứng minh **packaging chọn cả một bộ lifecycle bindings**, không chỉ chọn phần mở rộng của file đầu ra.
+Beyond the package phase, `ear` also binds `ear:generate-application-xml` at `generate-resources`; `maven-plugin` also binds `plugin:descriptor` at `generate-resources`. These differences demonstrate that **packaging selects an entire set of lifecycle bindings**, not just the output file extension.
 
-Đây là các **binding mặc định**. `build/plugins`, parent POM, profile và extension có thể thêm hoặc điều chỉnh goal, nên với dự án thật cần xem cả effective POM và log build.
+These are the **default bindings**. `build/plugins`, parent POMs, profiles, and extensions can add or adjust goals, so for real projects check both the effective POM and build logs.
 
-## 5. Thực hành 1 — JAR mặc định, ví dụ Java 17 chạy được
+## 5. Practice 1 — Default JAR, Runnable Java 17 Example
 
-Tạo dự án với cấu trúc:
+Create a project with the structure:
 
 ~~~text
 lifecycle-demo/
@@ -148,7 +148,7 @@ lifecycle-demo/
                     └── App.java
 ~~~
 
-Nội dung **`pom.xml`** hoàn chỉnh:
+Complete **`pom.xml`** content:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -179,9 +179,9 @@ Nội dung **`pom.xml`** hoàn chỉnh:
 </project>
 ~~~
 
-Bạn có thể xóa dòng `<packaging>jar</packaging>` mà Maven vẫn dùng `jar` mặc định. `maven.compiler.release=17` yêu cầu JDK dùng để build có khả năng biên dịch cho Java 17; ví dụ chạy Maven bằng JDK 17+. Ghim Maven Compiler Plugin phiên bản 3.14.1 để hỗ trợ `release` ổn định. Vì packaging đã bind `compiler:compile` vào `compile`, chỉ cần khai báo plugin/version, không phải tạo execution thủ công cho goal này.
+You can delete the `<packaging>jar</packaging>` line and Maven will still default to `jar`. `maven.compiler.release=17` requires the JDK running the build to be capable of compiling for Java 17; for example, run Maven with JDK 17+. Pin Maven Compiler Plugin version 3.14.1 for stable `release` support. Because packaging already binds `compiler:compile` to `compile`, you only need to declare the plugin/version, without manually creating an execution for this goal.
 
-Nội dung **`src/main/java/org/example/App.java`**:
+Content of **`src/main/java/org/example/App.java`**:
 
 ~~~java
 package org.example;
@@ -193,7 +193,7 @@ public class App {
 }
 ~~~
 
-Mở terminal tại `lifecycle-demo/` và chạy:
+Open a terminal in `lifecycle-demo/` and run:
 
 ~~~bash
 java -version
@@ -204,15 +204,15 @@ jar tf target/lifecycle-demo-1.0.0.jar
 java -cp target/lifecycle-demo-1.0.0.jar org.example.App
 ~~~
 
-Sau build thành công, ít nhất cần thấy `target/classes/org/example/App.class` và file `target/lifecycle-demo-1.0.0.jar`. `jar tf` liệt kê entry như `org/example/App.class` và `META-INF/MANIFEST.MF`; thứ tự và metadata khác nhau tùy plugin. Kết quả **stdout của dòng `java -cp ...`**:
+After a successful build, at minimum you should see `target/classes/org/example/App.class` and `target/lifecycle-demo-1.0.0.jar`. `jar tf` lists entries like `org/example/App.class` and `META-INF/MANIFEST.MF`; order and metadata vary by plugin. **Stdout of the `java -cp ...` line**:
 
 ~~~text
 Packaging JAR OK
 ~~~
 
-Ví dụ này cố ý dùng `java -cp ... org.example.App` vì **JAR mặc định không nhất thiết có `Main-Class`** trong manifest. `java -jar` chỉ chạy được nếu manifest chứa một `Main-Class` hợp lệ (hoặc có launcher do framework cung cấp). Do đó, một file JAR build thành công vẫn có thể không khởi chạy được bằng `java -jar` mà không phải lỗi đóng gói.
+This example intentionally uses `java -cp ... org.example.App` because **a default JAR does not necessarily contain `Main-Class`** in its manifest. `java -jar` only runs if the manifest contains a valid `Main-Class` (or a launcher provided by a framework). Hence, a successfully built JAR can still fail to launch with `java -jar` without that being a packaging error.
 
-Muốn hỗ trợ `java -jar`, có thể bổ sung fragment sau trong `<build><plugins>` của POM trên:
+To support `java -jar`, you can add the following fragment inside `<build><plugins>` of the POM above:
 
 ~~~xml
 <plugin>
@@ -229,11 +229,11 @@ Muốn hỗ trợ `java -jar`, có thể bổ sung fragment sau trong `<build><p
 </plugin>
 ~~~
 
-Build lại bằng `mvn clean package` rồi chạy `java -jar target/lifecycle-demo-1.0.0.jar`; với chương trình mẫu, stdout vẫn là `Packaging JAR OK`. Đây là fragment plugin để ghép vào POM, không phải file XML độc lập.
+Rebuild with `mvn clean package`, then run `java -jar target/lifecycle-demo-1.0.0.jar`; with the sample program, stdout remains `Packaging JAR OK`. This is a plugin fragment to merge into a POM, not a standalone XML file.
 
-## 6. Thực hành 2 — WAR: đổi goal ở phase package
+## 6. Practice 2 — WAR: Changing the Goal at the Package Phase
 
-Đoạn POM của một web project có thể có:
+A web project's POM snippet might contain:
 
 ~~~xml
 <groupId>org.example</groupId>
@@ -242,7 +242,7 @@ Build lại bằng `mvn clean package` rồi chạy `java -jar target/lifecycle-
 <packaging>war</packaging>
 ~~~
 
-Dự án thường đặt trang web ở `src/main/webapp/` và code Java (Servlet, service) ở `src/main/java/`:
+The project usually places web pages in `src/main/webapp/` and Java code (Servlets, services) in `src/main/java/`:
 
 ~~~text
 web-demo/
@@ -255,22 +255,22 @@ web-demo/
             └── index.html
 ~~~
 
-Vẫn sử dụng `mvn clean package`, nhưng Maven bind **`war:war`** vào phase `package`, vì vậy file chính là `target/web-demo-1.0.0.war` chứ không phải `.jar`. Có thể kiểm tra:
+You still use `mvn clean package`, but Maven binds **`war:war`** to the `package` phase, so the main file is `target/web-demo-1.0.0.war` instead of `.jar`. You can inspect it:
 
 ~~~bash
 mvn clean package
 jar tf target/web-demo-1.0.0.war
 ~~~
 
-WAR có thể chứa `index.html`, `WEB-INF/classes` và `WEB-INF/lib` tùy nội dung dự án. Một WAR bình thường được **deploy vào servlet container tương thích** như Tomcat, không mặc định chạy với `java -jar`. Một số ứng dụng framework hỗ trợ WAR chạy độc lập nhờ cấu hình/launcher riêng, nhưng đó là tác dụng của framework/plugin, không phải quy tắc chung của packaging `war`.
+The WAR can contain `index.html`, `WEB-INF/classes`, and `WEB-INF/lib` depending on project contents. A normal WAR is **deployed to a compatible servlet container** such as Tomcat, not run by default with `java -jar`. Some framework applications support standalone executable WARs through custom configuration/launchers, but that is an effect of the framework/plugin, not a general rule of `war` packaging.
 
-Một số phiên bản WAR Plugin hoặc cấu hình ứng dụng cũ yêu cầu `WEB-INF/web.xml`, trong khi ứng dụng servlet hiện đại có thể không cần descriptor; cần đối chiếu plugin và tiêu chuẩn Servlet của dự án. **Đoạn POM ở đầu mục chỉ minh họa thuộc tính packaging**, không phải mẫu web app độc lập đã khai báo mọi dependency cần thiết.
+Some older WAR Plugin versions or legacy application configs require `WEB-INF/web.xml`, whereas modern servlet applications may not need the descriptor; check your project's plugin and Servlet standard. **The POM snippet at the start of this section only illustrates the packaging property**, not a standalone web app template declaring all necessary dependencies.
 
-## 7. Thực hành 3 — POM và reactor multi-module
+## 7. Practice 3 — POM and Multi-Module Reactor
 
-`<packaging>pom</packaging>` phù hợp khi project chủ yếu quản lý metadata: **parent POM**, **aggregator**, **BOM**. Với kiểu này, mặc định phase `package` không gọi compiler/test/plugin tạo JAR. Điều đó không có nghĩa project bị lỗi khi `mvn package` hoàn thành mà không có `.jar`.
+`<packaging>pom</packaging>` fits when a project primarily manages metadata: **parent POM**, **aggregator**, **BOM**. With this type, by default the `package` phase does not invoke the compiler/test/JAR creation plugins. That does not mean the project failed when `mvn package` finishes without a `.jar`.
 
-Ví dụ project nhiều module:
+Multi-module project example:
 
 ~~~text
 shop/
@@ -303,34 +303,34 @@ Root **`shop/pom.xml`**:
 </project>
 ~~~
 
-Giả sử mỗi module con có POM hợp lệ và các source/resource cần thiết, từ root chạy:
+Assuming each child module has a valid POM and required sources/resources, run from the root:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Maven tạo **reactor build**: root POM quản lý các module; module `service` có thể tạo JAR và module `web` có thể tạo WAR ở **thư mục `target/` của riêng chúng**. Root `shop-parent` không vì thế sinh ra `shop-parent.jar`.
+Maven creates a **reactor build**: the root POM orchestrates the modules; module `service` can produce a JAR and module `web` can produce a WAR in **their own `target/` directories**. The root `shop-parent` does not thereby generate `shop-parent.jar`.
 
-Nếu muốn chạy riêng project root mà không đi vào module con:
+If you want to run only the root project without descending into child modules:
 
 ~~~bash
 mvn -N package
 ~~~
 
-`-N` có nghĩa *non-recursive*. Khi root chỉ là `pom` đơn thuần, lệnh trên không tạo JAR. Ở phase `install`, Maven có thể cài chính file POM như artifact metadata; các module vẫn có artifact riêng.
+`-N` means *non-recursive*. When the root is purely `pom`, that command creates no JAR. At the `install` phase, Maven can install the POM file itself as a metadata artifact; modules still have their own artifacts.
 
-**Aggregation khác inheritance:**
+**Aggregation differs from inheritance:**
 
-- **Aggregation** dùng `<modules>` ở root để đưa các dự án con vào reactor build.
-- **Inheritance** dùng `<parent>` trong POM của project con để thừa hưởng properties, dependencyManagement, pluginManagement và cấu hình.
+- **Aggregation** uses `<modules>` at the root to include subprojects in a reactor build.
+- **Inheritance** uses `<parent>` in a child project's POM to inherit properties, dependencyManagement, pluginManagement, and configurations.
 
-Một project có thể đồng thời là parent và aggregator; nhưng có `<modules>` không tự động làm các POM con kế thừa root. BOM có thể dùng packaging `pom` mà không chứa module nào.
+A project can be both parent and aggregator simultaneously; however, having `<modules>` does not automatically make child POMs inherit from the root. A BOM can use `pom` packaging without containing any modules.
 
-## 8. Packaging mặc định và plugin bổ sung phối hợp thế nào?
+## 8. How Do Default Packaging and Additional Plugins Coordinate?
 
-`packaging` chọn các goal mặc định; bạn vẫn có thể khai báo các plugin khác trong `<build><plugins>` để bổ sung goal vào phase. Cấu hình `<executions>` có thể chỉ rõ `<phase>` và `<goals>`.
+`packaging` selects the default goals; you can still declare other plugins in `<build><plugins>` to add goals to phases. `<executions>` configuration can specify exact `<phase>` and `<goals>`.
 
-Ví dụ fragment POM sau bind Maven Antrun Plugin vào phase `validate` để in một thông báo minh họa:
+For example, the following POM fragment binds the Maven Antrun Plugin to the `validate` phase to print an illustrative message:
 
 ~~~xml
 <plugin>
@@ -354,17 +354,17 @@ Ví dụ fragment POM sau bind Maven Antrun Plugin vào phase `validate` để i
 </plugin>
 ~~~
 
-Đây là **fragment plugin**, chỉ chạy nếu đặt trong `<build><plugins>` của một POM thích hợp và plugin tải được. Nó thêm một goal vào `validate` nhưng không đổi `packaging=jar` hay gỡ goal `jar:jar` ở `package`. Khi gọi `mvn package`, các phase từ đầu đến `package` sẽ đi qua `validate` nên execution mới cũng được thực thi.
+This is a **plugin fragment**, which only runs if placed inside `<build><plugins>` of a suitable POM and the plugin can be resolved. It adds a goal to `validate` without changing `packaging=jar` or removing the `jar:jar` goal at `package`. When invoking `mvn package`, phases from the start up to `package` pass through `validate`, so the new execution runs as well.
 
-**`pluginManagement` không giống `plugins`.** `pluginManagement` định nghĩa version/cấu hình để quản lý cách các project dùng plugin; tự đặt một plugin dưới `pluginManagement` không đồng nghĩa bật một execution của nó trong build hiện tại.
+**`pluginManagement` is not the same as `plugins`.** `pluginManagement` defines versions/configurations to manage how projects use plugins; merely placing a plugin under `pluginManagement` does not enable an execution of it in the current build.
 
-Các plugin như **Maven Shade Plugin** có thể tạo fat/uber JAR chứa các dependency runtime, **Maven Source Plugin** có thể attach source JAR, còn plugin framework có thể tạo executable JAR. Điều này không buộc `<packaging>` phải đổi: ví dụ ứng dụng vẫn có `packaging=jar` nhưng sản phẩm đã được plugin xử lý bổ sung.
+Plugins such as **Maven Shade Plugin** can create a fat/uber JAR containing runtime dependencies, **Maven Source Plugin** can attach a source JAR, and framework plugins can produce an executable JAR. This does not force `<packaging>` to change: for instance, an application keeps `packaging=jar` while the output undergoes additional plugin processing.
 
-Nếu dự án dùng **custom packaging**, có thể cần Maven extension để đăng ký lifecycle mapping mới. Lỗi `Unknown packaging: ...` thường liên quan đến tên không hợp lệ hoặc extension chưa được nạp.
+If a project uses **custom packaging**, a Maven extension may be needed to register the new lifecycle mapping. An `Unknown packaging: ...` error usually indicates an invalid name or an extension that has not been loaded.
 
-## 9. Tự quan sát effective packaging và các plugin goal
+## 9. Inspecting Effective Packaging and Plugin Goals Yourself
 
-Trong một project có `pom.xml`, chạy:
+In a project with `pom.xml`, run:
 
 ~~~bash
 mvn -version
@@ -373,58 +373,58 @@ mvn help:effective-pom -Doutput=effective-pom.xml
 mvn clean package
 ~~~
 
-- `help:evaluate` cho biết `project.packaging` đã được Maven tính sau các giá trị mặc định/kế thừa; ở project không khai báo packaging, giá trị bình thường là `jar`.
-- `help:effective-pom` xuất POM hiệu lực để xem plugin, parent và cấu hình. File `effective-pom.xml` là đầu ra của lệnh chẩn đoán ở thư mục đang chạy, không phải artifact được sinh từ lifecycle package.
-- Log của `mvn clean package` cho thấy các plugin goal được thực sự gọi; hãy tìm `jar:jar`, `war:war` hoặc goal package tương ứng.
+- `help:evaluate` shows `project.packaging` computed by Maven after defaults/inheritance; in a project without a packaging declaration, the normal value is `jar`.
+- `help:effective-pom` exports the effective POM to inspect plugins, parent, and configuration. `effective-pom.xml` is the diagnostic command's output in the working directory, not an artifact produced by the package lifecycle.
+- The log of `mvn clean package` shows the plugin goals actually invoked; look for `jar:jar`, `war:war`, or the corresponding package goal.
 
-Lần đầu Maven Help Plugin có thể cần tải từ remote repository. Nếu dự án đa module, hãy đọc log và output **theo module**. Effective POM rất hữu ích để xem cấu hình nhưng không phải lúc nào cũng là bản liệt kê thứ tự mọi goal runtime; kết hợp với log build. Khi cần, `mvn -X package` in debug log chi tiết.
+On the first run, the Maven Help Plugin may need to download from a remote repository. In a multi-module project, read logs and outputs **per module**. The effective POM is very useful for inspecting configuration, though it is not always an ordered list of every runtime goal; combine it with build logs. When needed, `mvn -X package` prints detailed debug logs.
 
-Trên Windows, Maven dùng lệnh `mvn` giống các hệ điều hành khác. Sau build, bạn có thể dùng `Get-ChildItem .\target` trong PowerShell hoặc `dir target` trong cmd; trên Linux/macOS dùng `ls -la target`. Công cụ `jar tf` là một phần của JDK, có thể kiểm tra file JAR hoặc WAR trên cả ba hệ điều hành.
+On Windows, Maven uses the `mvn` command just like other operating systems. After building, you can use `Get-ChildItem .\target` in PowerShell or `dir target` in cmd; on Linux/macOS, use `ls -la target`. The `jar tf` tool is part of the JDK and can inspect JAR or WAR files on all three operating systems.
 
-## 10. Lỗi và ngộ nhận thường gặp
+## 10. Common Errors and Misconceptions
 
-| Triệu chứng | Giải thích | Cách xử lý |
+| Symptom | Explanation | How to Handle |
 | --- | --- | --- |
-| Không khai báo packaging mà vẫn ra JAR | Maven mặc định `jar` | Đây là hành vi đúng |
-| `mvn test` không sinh artifact | Phase `test` đứng trước `package` | Chạy `mvn package` hoặc `mvn verify` |
-| `mvn package` không xóa `target` cũ | `clean` thuộc lifecycle khác | Dùng `mvn clean package` |
-| Parent `packaging=pom` không có JAR | POM chỉ có default install/deploy, không có goal tạo JAR ở package | Xem module con và `target` của từng module |
-| Đổi packaging sang `war` nhưng không thấy JAR | WAR Plugin tạo `.war` theo mapping mới | Xem `target/*.war` và cấu trúc web app |
-| `java -jar` báo `no main manifest attribute` | JAR không có `Main-Class` | Cấu hình manifest hoặc dùng `java -cp ... MainClass` |
-| Build JAR nhưng thiếu thư viện lúc chạy | Thin JAR mặc định không gói toàn bộ dependency | Chuẩn bị classpath hoặc cấu hình Shade/plugin đóng gói phù hợp |
-| `Unknown packaging` | Kiểu packaging không được nhận diện hoặc thiếu extension | Kiểm tra tên packaging, plugin và extension bắt buộc |
-| Đã thêm plugin ở `pluginManagement` nhưng không chạy | Chưa có plugin/execution kích hoạt tương ứng | Xem `build/plugins` và lifecycle mapping |
-| Tên JAR khác artifactId-version | Có `finalName` hoặc plugin đổi tên output | Xem effective POM và log package |
-| Chạy lệnh ở root nhưng JAR nằm trong module | Reactor build có nhiều POM, target riêng | Kiểm tra target đúng module |
-| `mvn compiler:compile` không xử lý resource như mong đợi | Gọi goal riêng thay vì phase compile | Dùng `mvn compile` để chạy các goal đã bind ở phase trước |
+| No packaging declared, yet a JAR is produced | Maven defaults to `jar` | This is the expected behavior |
+| `mvn test` produces no artifact | The `test` phase precedes `package` | Run `mvn package` or `mvn verify` |
+| `mvn package` does not delete old `target` | `clean` belongs to a different lifecycle | Use `mvn clean package` |
+| Parent `packaging=pom` has no JAR | POM only has default install/deploy, no JAR goal at package | Check child modules and each module's `target` |
+| Changed packaging to `war` and see no JAR | WAR Plugin builds `.war` per the new mapping | Check `target/*.war` and web app structure |
+| `java -jar` reports `no main manifest attribute` | JAR has no `Main-Class` | Configure manifest or use `java -cp ... MainClass` |
+| JAR builds but libraries are missing at runtime | Default thin JAR does not bundle all dependencies | Prepare classpath or configure Shade/appropriate packaging plugin |
+| `Unknown packaging` | Packaging type is unrecognized or missing an extension | Check packaging name, plugins, and required extensions |
+| Added plugin in `pluginManagement` but it does not run | No corresponding plugin/execution is activated | Check `build/plugins` and lifecycle mappings |
+| JAR filename differs from artifactId-version | `finalName` or a plugin altered the output name | Check effective POM and package log |
+| Ran command at root but JAR is inside a module | Reactor build has multiple POMs and separate targets | Check target inside the right module |
+| `mvn compiler:compile` does not process resources as expected | Invoked an individual goal instead of the compile phase | Use `mvn compile` to run goals bound to earlier phases |
 
-## 11. Bài tự kiểm tra
+## 11. Self-Check Quiz
 
-**Câu 1.** POM chỉ có `groupId`, `artifactId` và `version`, không có `packaging`. `mvn package` kỳ vọng kiểu artifact gì?  
-**Trả lời:** JAR, vì `jar` là mặc định. Với `artifactId=hello` và `version=1.0.0`, tên file thông thường là `target/hello-1.0.0.jar`.
+**Question 1.** A POM only has `groupId`, `artifactId`, and `version`, with no `packaging`. What artifact type does `mvn package` expect?  
+**Answer:** JAR, because `jar` is the default. With `artifactId=hello` and `version=1.0.0`, the typical filename is `target/hello-1.0.0.jar`.
 
-**Câu 2.** Đổi `<packaging>jar</packaging>` thành `<packaging>war</packaging>`. Có phải chạy `mvn war` thay cho `mvn package` không?  
-**Trả lời:** Không. Vẫn dùng phase `package`; Maven chọn goal `war:war` mặc định theo packaging `war`.
+**Question 2.** `<packaging>jar</packaging>` is changed to `<packaging>war</packaging>`. Should you run `mvn war` instead of `mvn package`?  
+**Answer:** No. You still use the `package` phase; Maven selects the default `war:war` goal based on `war` packaging.
 
-**Câu 3.** Root `packaging=pom` có `<modules>` trỏ tới hai module con. Root có phải tạo một JAR không?  
-**Trả lời:** Không. Root POM là artifact metadata; những module con có packaging riêng có thể tạo JAR/WAR. Reactor build không biến root POM thành JAR.
+**Question 3.** A root with `packaging=pom` has `<modules>` pointing to two child modules. Should the root produce a JAR?  
+**Answer:** No. The root POM is a metadata artifact; child modules with their own packaging can produce JAR/WAR. A reactor build does not turn the root POM into a JAR.
 
-**Câu 4.** Có thể tạo fat JAR trong project `packaging=jar` không?  
-**Trả lời:** Có, bằng plugin đóng gói phù hợp như Maven Shade Plugin. Packaging chọn default mapping nhưng vẫn có thể cấu hình thêm plugin.
+**Question 4.** Can you build a fat JAR in a `packaging=jar` project?  
+**Answer:** Yes, using an appropriate packaging plugin such as Maven Shade Plugin. Packaging selects default mappings, while additional plugins can still be configured.
 
-**Câu 5.** `mvn compiler:compile` và `mvn compile` có hoàn toàn giống nhau không?  
-**Trả lời:** Không. Câu đầu gọi goal riêng; câu sau chạy phase compile cùng các phase trước nó, theo lifecycle bindings của dự án.
+**Question 5.** Are `mvn compiler:compile` and `mvn compile` completely identical?  
+**Answer:** No. The first invokes a single goal directly; the second executes the compile phase along with its preceding phases according to the project's lifecycle bindings.
 
-## 12. Checklist khi thiết kế POM
+## 12. Checklist When Designing a POM
 
-1. Xác định loại sản phẩm cần phân phối: thư viện hoặc Java app thường là `jar`; web app chạy trong servlet container là `war`; parent/aggregator/BOM là `pom`.
-2. Khai báo tọa độ `groupId`, `artifactId`, `version`. Khai báo `packaging` rõ ràng khi cần; hiểu default `jar`.
-3. Kiểm tra default goal tại `package` và các plugin bổ sung (entry point, dependency packaging, compiler, framework).
-4. Build bằng `mvn clean package` để nhìn rõ output mới; chạy `mvn verify` khi cần những kiểm tra bổ sung.
-5. Tìm artifact tại `target` của đúng module; kiểm tra JAR/WAR bằng `jar tf` và cách chạy/deploy phù hợp.
-6. Nếu kết quả khác mong đợi, kiểm tra `help:evaluate`, effective POM, plugin goal trong log và các module của reactor.
+1. Identify the type of deliverable: a library or Java app is usually `jar`; a web app running in a servlet container is `war`; a parent/aggregator/BOM is `pom`.
+2. Declare `groupId`, `artifactId`, `version` coordinates. Declare `packaging` explicitly when needed; understand the `jar` default.
+3. Verify the default goal at `package` and additional plugins (entry point, dependency packaging, compiler, framework).
+4. Build with `mvn clean package` to clearly observe fresh outputs; run `mvn verify` when extra checks are needed.
+5. Locate the artifact in `target` of the correct module; inspect JAR/WAR with `jar tf` and use the appropriate run/deploy method.
+6. If results differ from expectations, check `help:evaluate`, effective POM, plugin goals in logs, and reactor modules.
 
-**Tài liệu chính thức:**
+**Official Documentation:**
 - [Introduction to the Build Lifecycle — Maven](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Introduction to the POM — Maven](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [POM Reference: Packaging — Maven](https://maven.apache.org/pom.html)

@@ -1,24 +1,24 @@
-# HINCRBY và HINCRBYFLOAT trong Redis Hash
+# HINCRBY and HINCRBYFLOAT in Redis Hash
 
-> **Chương:** Hash  
-> **Phạm vi:** Redis Hash trong hệ thống khóa–giá trị; bộ đếm số nguyên, chỉ số số thực, tính nguyên tử, kiểu dữ liệu, thời hạn dữ liệu, quản lý tải và truy cập từ Java Jedis.
+> **Chapter:** Hash  
+> **Scope:** Redis Hash in key–value systems; integer counters, floating-point metrics, atomicity, data types, data expiration, load management, and access from Java Jedis.
 
-Một Redis Hash lưu nhiều cặp **field → value** dưới một key. Các value được lưu dưới dạng chuỗi, nhưng Redis có thể diễn giải nội dung của một field như số để thực hiện phép cộng ngay tại server. Hai lệnh quan trọng là **`HINCRBY`** cho số nguyên và **`HINCRBYFLOAT`** cho số thực. Chúng hữu ích khi một bản ghi có nhiều bộ đếm, ví dụ lượt xem, số lỗi, lượt mua hàng hoặc chỉ số đo có phần thập phân.
+A Redis Hash stores multiple **field → value** pairs under a single key. Values are stored as strings, yet Redis can interpret a field's content as a number to perform server-side addition directly. Two key commands are **`HINCRBY`** for integers and **`HINCRBYFLOAT`** for floating-point numbers. They are useful when a record holds multiple counters, such as view counts, error counts, purchase counts, or metrics with fractional parts.
 
-Thay vì đọc số về Java, cộng rồi ghi lại, hai lệnh thực hiện việc **đọc giá trị hiện tại, cộng một lượng và lưu kết quả trong một thao tác Redis**. Điều này vừa giảm round-trip, vừa tránh lỗi mất cập nhật thường gặp khi nhiều request cùng tăng một field. Tuy nhiên, nguyên tử của một lần tăng không tự đảm bảo toàn bộ quy trình nghiệp vụ đúng một lần, không ngăn việc giảm thành số âm và không thay thế kiểm soát TTL, kiểu dữ liệu hay giới hạn tải.
+Instead of reading a number into Java, adding to it, and writing it back, these two commands **read the current value, add an increment, and store the result in one Redis operation**. This both reduces round trips and prevents lost updates common when concurrent requests increment the same field. However, single-increment atomicity does not automatically guarantee end-to-end exactly-once business execution, does not prevent decrementing below zero, and does not replace TTL, type validation, or load limits.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Giải thích cú pháp, điều kiện tạo key/field và giá trị trả về của hai lệnh.
-- Chọn kiểu số nguyên hoặc số thực phù hợp và phát hiện lỗi định dạng, tràn số, số không hữu hạn.
-- Phân biệt atomic increment với quy trình `HGET → tính toán → HSET`.
-- Phân tích ảnh hưởng của key TTL, field TTL, thao tác ghi đè và thời điểm dữ liệu hết hạn.
-- Thiết kế bộ đếm theo user, nhóm số liệu và cửa sổ thời gian, có cách chống lặp khi retry.
-- Dùng Java Jedis để cập nhật, kiểm tra kết quả và đo các chỉ số vận hành.
+- Explain the syntax, key/field creation conditions, and return values of both commands.
+- Choose integer or floating-point types appropriately and detect format errors, overflow, and non-finite numbers.
+- Distinguish atomic increments from a `HGET → compute → HSET` workflow.
+- Analyze the effects of key TTL, field TTL, overwrite operations, and data expiration timing.
+- Design per-user counters, metric groups, and time-windowed counters with retry deduplication.
+- Use Java Jedis to update counters, check results, and track operational metrics.
 
-## 1. Hash là một nhóm field dưới cùng một key
+## 1. A Hash Is a Group of Fields Under the Same Key
 
-Ví dụ biểu diễn bộ đếm cho một người dùng:
+Example representing counters for a user:
 
 ```text
 Key: stats:user:17                  (Redis Hash)
@@ -28,7 +28,7 @@ Key: stats:user:17                  (Redis Hash)
 └── avg_load        → "0.75"
 ```
 
-Những giá trị này là **field trong cùng một key**, không phải bốn Redis key độc lập. Ta có thể đọc, ghi và tăng từng field:
+These values are **fields within the same key**, not four independent Redis keys. You can read, write, and increment individual fields:
 
 ```redis
 HSET stats:user:17 page_views 120 purchases 8 refunds 1 avg_load 0.75
@@ -37,31 +37,31 @@ HINCRBY stats:user:17 page_views 1
 HINCRBYFLOAT stats:user:17 avg_load 0.05
 ```
 
-Tên key chọn đơn vị cần lưu chung, còn tên field chọn phép đo. Một Hash có thể chứa vài field hoặc rất nhiều field; không nên mặc định mọi kiểu số đều thích hợp đặt trong một Hash lớn.
+The key name chooses the shared storage unit, while the field name identifies the metric. A Hash can hold a few fields or many; you should not assume every kind of counter belongs inside a single large Hash.
 
-### 1.1. Khi nào dùng Hash thay vì nhiều String key?
+### 1.1. When to Use a Hash Instead of Multiple String Keys?
 
-| Cách lưu | Ví dụ | Đặc điểm |
+| Storage approach | Example | Characteristics |
 | --- | --- | --- |
-| Một String key cho mỗi bộ đếm | `INCRBY stats:user:17:views 1` | TTL theo từng key, số key nhiều hơn |
-| Nhiều field trong một Hash | `HINCRBY stats:user:17 views 1` | Nhóm field theo một đối tượng, key TTL dùng chung |
-| Một chuỗi JSON chứa mọi chỉ số | `GET` rồi `SET` JSON mới | Khó cập nhật một bộ đếm cạnh tranh nếu chỉ đọc–ghi thông thường |
+| One String key per counter | `INCRBY stats:user:17:views 1` | Per-key TTL, more keys overall |
+| Multiple fields in one Hash | `HINCRBY stats:user:17 views 1` | Groups fields by entity, shared key TTL |
+| One JSON string holding all metrics | `GET` then `SET` new JSON | Hard to update a contended counter with plain read–write |
 
-Hash phù hợp khi những field liên quan cùng một thực thể, cùng phạm vi sở hữu, và số field có thể kiểm soát được. Nếu cần mỗi bộ đếm hết hạn độc lập, phải xét tính năng **hash field expiration** của phiên bản Redis hoặc đổi cách chia key.
+A Hash works well when fields belong to the same entity, share ownership scope, and have a manageable field count. If each counter needs to expire independently, evaluate the Redis version's **hash field expiration** feature or partition across keys.
 
-## 2. HINCRBY: tăng hoặc giảm field số nguyên
+## 2. HINCRBY: Incrementing or Decrementing an Integer Field
 
-Cú pháp:
+Syntax:
 
 ```redis
 HINCRBY key field increment
 ```
 
-- `key`: tên Redis key chứa Hash.
-- `field`: field cần cập nhật.
-- `increment`: **số nguyên có dấu**, dương để tăng, âm để giảm; `0` là thao tác cộng không.
+- `key`: Redis key holding the Hash.
+- `field`: field to update.
+- `increment`: **signed integer**, positive to increment, negative to decrement; `0` adds zero.
 
-Ví dụ trên một Redis test:
+Example on a test Redis instance:
 
 ```redis
 HSET lab:hash:005:stats views 10 errors 3
@@ -71,7 +71,7 @@ HINCRBY lab:hash:005:stats new_visitors 1
 HMGET lab:hash:005:stats views errors new_visitors
 ```
 
-Kết quả mong đợi cho ba lần tăng:
+Expected results for the three increments:
 
 ```text
 HINCRBY views 5         → 15
@@ -80,21 +80,21 @@ HINCRBY new_visitors 1  → 1
 HMGET ...               → ["15", "2", "1"]
 ```
 
-Kết quả trực tiếp của `HINCRBY` là **giá trị số nguyên mới của field**. `HGET` hoặc `HMGET` sau đó đọc lại nội dung dưới dạng String.
+The direct return value of `HINCRBY` is the **new integer value of the field**. Subsequent `HGET` or `HMGET` calls read back the content as Strings.
 
-### 2.1. Key hoặc field chưa tồn tại
+### 2.1. Non-Existent Key or Field
 
-Redis tự xử lý những trường hợp sau:
+Redis automatically handles the following cases:
 
-| Trước lệnh | Ví dụ thao tác | Sau lệnh |
+| Before command | Operation example | After command |
 | --- | --- | --- |
-| Hash key chưa tồn tại | `HINCRBY newhash clicks 1` | Tạo key kiểu Hash, field `clicks = 1` |
-| Hash đã có nhưng field chưa tồn tại | `HINCRBY stats downloads 7` | Field được coi có giá trị ban đầu `0` rồi tăng thành `7` |
-| Field có chuỗi số nguyên hợp lệ | `HINCRBY stats views -3` | Lưu số nguyên mới |
-| Field có nội dung không phải số nguyên | `HINCRBY stats name 1` | Trả lỗi; không phải phép nối chuỗi |
-| Key đang chứa String, List, Set... | `HINCRBY not_a_hash views 1` | Lỗi `WRONGTYPE` |
+| Hash key does not exist | `HINCRBY newhash clicks 1` | Creates a Hash key, field `clicks = 1` |
+| Hash exists, field does not exist | `HINCRBY stats downloads 7` | Field is treated as starting at `0`, then incremented to `7` |
+| Field holds a valid integer string | `HINCRBY stats views -3` | Stores the new integer |
+| Field holds non-integer content | `HINCRBY stats name 1` | Returns an error; does not concatenate strings |
+| Key holds String, List, Set, etc. | `HINCRBY not_a_hash views 1` | `WRONGTYPE` error |
 
-Ví dụ tự kiểm tra:
+Self-check example:
 
 ```redis
 HINCRBY lab:hash:005:fresh items 4
@@ -103,20 +103,20 @@ HGET lab:hash:005:fresh items
 TTL lab:hash:005:fresh
 ```
 
-Hash mới được tạo có field `items = "4"`. Nếu không có thao tác đặt thời hạn, key mới thường có `TTL = -1`, nghĩa là tồn tại không giới hạn bởi TTL.
+The newly created Hash has field `items = "4"`. Without an explicit expiration command, a new key typically has `TTL = -1`, meaning it persists with no TTL limit.
 
-### 2.2. Giới hạn số nguyên 64 bit và lỗi tràn
+### 2.2. 64-Bit Integer Limits and Overflow Errors
 
-`HINCRBY` chấp nhận giá trị trong miền số nguyên có dấu 64 bit:
+`HINCRBY` accepts values within the signed 64-bit integer range:
 
 ```text
 Min = -9,223,372,036,854,775,808
 Max =  9,223,372,036,854,775,807
 ```
 
-Nếu phép cộng cho kết quả nằm ngoài giới hạn, Redis trả lỗi **overflow**. Không có cơ chế mặc định tự quay về 0 hoặc bão hòa tại giá trị lớn nhất.
+If the addition produces a result outside this range, Redis returns an **overflow** error. There is no default wrap-around to 0 or saturation at the maximum value.
 
-Thử trên key riêng trong môi trường học:
+Test on an isolated key in a learning environment:
 
 ```redis
 HSET lab:hash:005:bounds amount 9223372036854775807
@@ -124,28 +124,28 @@ HINCRBY lab:hash:005:bounds amount 1
 HGET lab:hash:005:bounds amount
 ```
 
-Lệnh tăng dự kiến trả lỗi tràn số; giá trị cũ vẫn phải được quan sát/kiểm tra sau lỗi. Trong ứng dụng Java, đừng ép kết quả xuống `int` 32 bit nếu dữ liệu thực tế có thể vượt miền số nguyên 32 bit; phương thức Jedis tương ứng thường làm việc với `long`/`Long`.
+The increment command is expected to return an overflow error; the existing value should still be checked/observed after the error. In Java applications, do not downcast the result to a 32-bit `int` if real-world data can exceed 32-bit integer bounds; corresponding Jedis methods typically work with `long`/`Long`.
 
-### 2.3. Field chứa "12.5" không phải số nguyên
+### 2.3. A Field Holding "12.5" Is Not an Integer
 
-`HINCRBY` không tự làm tròn field dạng thập phân:
+`HINCRBY` does not automatically round decimal fields:
 
 ```redis
 HSET lab:hash:005:invalid count "12.5"
 HINCRBY lab:hash:005:invalid count 1
 ```
 
-Kết quả là lỗi vì chuỗi hiện tại không được diễn giải như một số nguyên hợp lệ. Nếu schema yêu cầu một bộ đếm integer, phải ngăn client khác ghi giá trị không đúng định dạng vào cùng field. Với số thực, xét `HINCRBYFLOAT`.
+The result is an error because the current string cannot be interpreted as a valid integer. If the schema requires an integer counter, prevent other clients from writing improperly formatted values to the same field. For floating-point numbers, look at `HINCRBYFLOAT`.
 
-## 3. HINCRBYFLOAT: tăng hoặc giảm field số thực
+## 3. HINCRBYFLOAT: Incrementing or Decrementing a Floating-Point Field
 
-Cú pháp:
+Syntax:
 
 ```redis
 HINCRBYFLOAT key field increment
 ```
 
-Lệnh này diễn giải giá trị hiện tại và `increment` như số thực, thực hiện phép cộng và lưu kết quả. `increment` âm dùng để giảm. Key hoặc field chưa tồn tại được khởi tạo tương tự từ giá trị ban đầu `0`.
+This command interprets the current value and `increment` as floating-point numbers, performs addition, and stores the result. A negative `increment` decrements the value. Non-existent keys or fields are likewise initialized from `0`.
 
 ```redis
 HSET lab:hash:005:measure temperature 21.5
@@ -155,111 +155,111 @@ HINCRBYFLOAT lab:hash:005:measure humidity 0.5
 HMGET lab:hash:005:measure temperature humidity
 ```
 
-Kết quả về mặt giá trị toán học của các bước là:
+Mathematically expected values across the steps:
 
 ```text
 temperature: 21.5 → 21.75 → 20.65
 humidity:    (missing) → 0.5
 ```
 
-Trong Redis, phản hồi `HINCRBYFLOAT` là **bulk string** biểu diễn số mới, ví dụ `"20.65"`, chứ không phải RESP integer reply. Client Java có thể chuyển giá trị này thành `double`. Đừng so sánh toàn bộ hệ thống dựa trên giả định rằng mọi chuỗi số thực đều có cùng cách viết dấu chấm, số chữ số hoặc số 0 cuối.
+In Redis, the `HINCRBYFLOAT` reply is a **bulk string** representing the new number, such as `"20.65"`, rather than a RESP integer reply. A Java client can parse this value into a `double`. Do not build whole-system string comparisons assuming every floating-point string formats decimal points, digits, or trailing zeros identically.
 
-### 3.1. Số thực và độ chính xác
+### 3.1. Floating-Point Numbers and Precision
 
-Với số thực, cần phân biệt:
+With floating-point values, distinguish:
 
-- **Giá trị mong đợi theo toán học:** cộng `0.1 + 0.2` cho `0.3`.
-- **Biểu diễn máy tính:** phép tính dấu phẩy động có thể phát sinh sai số làm tròn rất nhỏ.
-- **Chuỗi Redis trả về:** Redis chuẩn hóa kết quả về biểu diễn chuỗi số để lưu/trao đổi, nhưng việc đó không biến số thực thành số thập phân chính xác tuyệt đối cho mọi nghiệp vụ.
+- **Mathematically expected value:** adding `0.1 + 0.2` yields `0.3`.
+- **Computer representation:** floating-point arithmetic can introduce tiny rounding inaccuracies.
+- **String returned by Redis:** Redis normalizes the result to a numeric string representation for storage/exchange, yet that does not turn floating-point values into exact decimal numbers for every business domain.
 
-Số thực thuận tiện cho nhiệt độ, tỷ lệ, phép đo và giá trị thống kê chấp nhận sai số đã định nghĩa. Với **tiền tệ hoặc số liệu phải đúng từng đơn vị nhỏ**, nên ưu tiên số nguyên theo đơn vị nhỏ nhất: đồng, xu, cent… và `HINCRBY`. Không dùng float để đại diện một số tiền mà mọi phép cộng/trừ phải đúng tuyệt đối.
+Floating-point values are convenient for temperatures, ratios, measurements, and statistics that tolerate defined rounding error. For **currency or amounts that must be exact down to the smallest unit**, prefer integers in the smallest unit (VND, xu, cents, etc.) with `HINCRBY`. Do not use floats to represent money where every addition/subtraction must be strictly exact.
 
-Ví dụ:
+Examples:
 
 ```text
-price_vnd      = 125000         → HINCRBY, số nguyên đồng
-amount_cents   = 1299           → HINCRBY, số nguyên cent
-cpu_load       = 0.875          → HINCRBYFLOAT nếu nghiệp vụ cho phép
-sensor_offset  = -0.125         → HINCRBYFLOAT nếu có quy tắc làm tròn
+price_vnd      = 125000         → HINCRBY, integer VND
+amount_cents   = 1299           → HINCRBY, integer cents
+cpu_load       = 0.875          → HINCRBYFLOAT if business rules allow
+sensor_offset  = -0.125         → HINCRBYFLOAT if rounding rules are defined
 ```
 
-### 3.2. Sai kiểu, chuỗi không chuyển thành số và số không hữu hạn
+### 3.2. Wrong Type, Non-Numeric Strings, and Non-Finite Numbers
 
-Lệnh có thể trả lỗi nếu:
+The command can return an error if:
 
-1. `key` chứa dữ liệu khác kiểu Hash.
-2. Nội dung của `field` không chuyển được thành số thực hợp lệ.
-3. `increment` không chuyển được thành số thực hợp lệ.
-4. Phép toán tạo ra kết quả không hợp lệ như NaN hoặc vô cực.
+1. `key` holds data of a type other than Hash.
+2. The content of `field` cannot be parsed as a valid floating-point number.
+3. `increment` cannot be parsed as a valid floating-point number.
+4. The operation produces an invalid result such as NaN or infinity.
 
-`HINCRBYFLOAT` không được xem là cách hợp thức hóa dữ liệu bẩn. Ví dụ:
+`HINCRBYFLOAT` should not be treated as a sanitizer for dirty data. For example:
 
 ```redis
 HSET lab:hash:005:badfloat ratio "unknown"
 HINCRBYFLOAT lab:hash:005:badfloat ratio 0.25
 ```
 
-Điều kiện đầu vào phải được kiểm tra ở biên API, nhưng vẫn phải xử lý lỗi Redis vì dữ liệu có thể bị một writer khác sửa sau khi client kiểm tra.
+Input constraints must be validated at the API boundary, while still handling Redis errors because another writer might modify data after client validation.
 
-### 3.3. Replication và AOF của phép cộng số thực
+### 3.3. Replication and AOF for Floating-Point Increments
 
-Redis ghi nhận kết quả số thực và khi lan truyền thao tác `HINCRBYFLOAT` tới replica hoặc Append Only File, Redis sử dụng một thao tác tương đương `HSET` chứa giá trị đã tính. Cơ chế này nhằm tránh khác biệt của phép tính dấu phẩy động trên các môi trường thực thi khi phục hồi hoặc nhân bản dữ liệu.
+Redis computes the floating-point result and, when propagating `HINCRBYFLOAT` to replicas or the Append Only File, writes an equivalent `HSET` operation containing the computed value. This prevents floating-point computation differences across execution environments during recovery or replication.
 
-Điều đó **không có nghĩa** một hệ thống dùng replica bất đồng bộ có thể đọc được mọi giá trị mới ngay lập tức sau khi primary phản hồi. Độ trễ replication, failover và chính sách lưu bền vẫn phải được phân tích riêng.
+That **does not mean** a system using asynchronous replicas will immediately read every new value right after the primary responds. Replication lag, failover, and persistence policies still must be analyzed separately.
 
-## 4. So sánh hai lệnh
+## 4. Comparing the Two Commands
 
-| Tiêu chí | `HINCRBY` | `HINCRBYFLOAT` |
+| Criterion | `HINCRBY` | `HINCRBYFLOAT` |
 | --- | --- | --- |
-| Dữ liệu số | Số nguyên có dấu 64 bit | Số thực |
-| Increment | Số nguyên âm, dương hoặc 0 | Số thực âm, dương hoặc 0 |
-| Key chưa tồn tại | Tạo Hash mới | Tạo Hash mới |
-| Field chưa tồn tại | Dùng giá trị ban đầu `0` | Dùng giá trị ban đầu `0` |
-| Giá trị trả về | RESP integer | Bulk string |
-| Lỗi điển hình | Sai kiểu; không phải integer; overflow | Sai kiểu; không phải float; NaN/Infinity |
-| Độ phức tạp mô tả | `O(1)` | `O(1)` |
-| Use case | Lượt xem, số lần gọi, tiền theo đơn vị nhỏ | Giá trị đo, tỷ lệ, đại lượng chấp nhận làm tròn |
-| Tính nguyên tử mỗi lần gọi | Có trên một Redis node | Có trên một Redis node |
-| TTL tự động tạo cho key mới | Không | Không |
+| Numeric data | Signed 64-bit integer | Floating-point number |
+| Increment | Negative, positive, or 0 integer | Negative, positive, or 0 float |
+| Key does not exist | Creates new Hash | Creates new Hash |
+| Field does not exist | Starts from `0` | Starts from `0` |
+| Return value | RESP integer | Bulk string |
+| Typical errors | Wrong type; not integer; overflow | Wrong type; not float; NaN/Infinity |
+| Stated complexity | `O(1)` | `O(1)` |
+| Use cases | Views, call counts, currency in minor units | Measurements, ratios, quantities accepting rounding |
+| Single-call atomicity | Yes, on one Redis node | Yes, on one Redis node |
+| Auto-created TTL for new key | No | No |
 
-**`O(1)` không đồng nghĩa không có chi phí.** Redis vẫn phải phân tích và tạo giá trị số, điều phối lệnh và truyền phản hồi. Một Hash quá lớn, một hot key hoặc hàng trăm nghìn lần tăng/giây vẫn có thể tạo áp lực lên một Redis node.
+**`O(1)` does not mean zero cost.** Redis still has to parse and format the numeric value, dispatch the command, and transmit the response. An oversized Hash, a hot key, or hundreds of thousands of increments per second can still put pressure on a single Redis node.
 
-## 5. Tại sao một lần tăng là nguyên tử?
+## 5. Why Is a Single Increment Atomic?
 
-Hãy so sánh hai cách cập nhật lượt truy cập.
+Compare two ways to update a page view counter.
 
-**Cách không an toàn khi nhiều client chạy song song:**
+**Unsafe approach when multiple clients run concurrently:**
 
 ```text
 Client A: HGET stats views  → "10"
 Client B: HGET stats views  → "10"
 Client A: HSET stats views 11
 Client B: HSET stats views 11
-Kết quả cuối: 11, trong khi có hai lần tăng → mất một cập nhật
+Final result: 11, despite two increments → one update lost
 ```
 
-**Cách dùng lệnh tăng nguyên tử:**
+**Using an atomic increment command:**
 
 ```redis
 HINCRBY stats views 1
 ```
 
-Khi cả A và B gửi thao tác này lên cùng Redis node, mỗi lần tăng được thực thi như một lệnh độc lập, có thứ tự, và trong điều kiện không có thao tác khác can thiệp, kết quả cuối tăng thêm 2. Không cần tạo khóa ứng dụng chỉ để bảo vệ một lần cộng vào field.
+When both A and B send this operation to the same Redis node, each increment executes as an independent, ordered command, and assuming no other operation interferes, the final value increases by 2. You do not need application-level locks merely to protect a single field increment.
 
-### 5.1. Phạm vi nguyên tử có giới hạn
+### 5.1. Atomicity Has Bounded Scope
 
-Nguyên tử của `HINCRBY`/`HINCRBYFLOAT` **chỉ bao phủ một lần cập nhật một field**. Các trường hợp sau cần phân tích riêng:
+The atomicity of `HINCRBY`/`HINCRBYFLOAT` **covers only one update to one field**. The following cases require separate analysis:
 
-- Tăng `successful` và tăng `total` là **hai lệnh** nếu gọi hai lần; client khác có thể đọc trạng thái ở giữa.
-- Đọc field, kiểm tra quota rồi trừ 1 bằng `HINCRBY ... -1` là **hai bước**; client khác có thể vượt quota trong khoảng chờ.
-- Gọi Redis rồi ghi dữ liệu liên quan vào PostgreSQL/Kafka không tạo transaction phân tán.
-- Một lần tăng được Redis thực thi không đồng nghĩa kết quả đã đồng bộ trên replica hoặc ghi chắc chắn xuống đĩa theo mọi cấu hình.
+- Incrementing `successful` and incrementing `total` are **two commands** if issued as two calls; another client can read an intermediate state in between.
+- Reading a field, checking quota, and subtracting 1 with `HINCRBY ... -1` is **two steps**; another client can exceed the quota during the gap.
+- Calling Redis and then writing related data to PostgreSQL/Kafka does not form a distributed transaction.
+- Execution of an increment by Redis does not mean the result is already synchronized to replicas or flushed to disk under all configurations.
 
-Nếu nhiều lệnh Redis trên cùng node phải thực thi liên tiếp không xen kẽ, cân nhắc `MULTI`/`EXEC`; nếu cần điều kiện dựa trên giá trị hiện tại trong một thao tác, xét Redis Lua script hoặc Function. Không dùng pipeline để thay thế bảo đảm nguyên tử.
+If multiple Redis commands on the same node must run consecutively without interleaving, consider `MULTI`/`EXEC`; if conditional logic based on current values is needed inside a single operation, consider a Redis Lua script or Function. Do not use pipelining as a substitute for atomicity guarantees.
 
-### 5.2. Ví dụ quota: không được âm
+### 5.2. Quota Example: Cannot Go Negative
 
-Giả sử `quota:user:17 available` bằng 1 và có hai request cùng muốn trừ 1. Nếu mỗi request làm:
+Suppose `quota:user:17 available` equals 1 and two requests both want to deduct 1. If each request runs:
 
 ```text
 HGET quota:user:17 available
@@ -267,13 +267,13 @@ if current > 0:
     HINCRBY quota:user:17 available -1
 ```
 
-cả hai có thể cùng đọc 1 và sau đó trừ thành -1. `HINCRBY` là nguyên tử riêng lẻ, nhưng điều kiện `current > 0` đã được kiểm tra ngoài Redis.
+both could read 1 and then decrement down to -1. `HINCRBY` is atomic on its own, yet the `current > 0` check happened outside Redis.
 
-Một cách triển khai là dùng script để **đọc, kiểm tra và cập nhật trong một lần chạy**. Ví dụ Lua dành cho quota nhỏ, không vượt ngưỡng số nguyên an toàn của Lua khi chuyển qua `tonumber`:
+One implementation pattern uses a script to **read, check, and update in a single execution**. Here is an illustrative Lua script for small quotas that do not exceed Lua's safe integer precision via `tonumber`:
 
 ```lua
--- KEYS[1]: key của Hash, ARGV[1]: field cần trừ.
--- Chỉ trừ đúng 1 đơn vị nếu hiện tại >= 1.
+-- KEYS[1]: Hash key, ARGV[1]: field to deduct.
+-- Deduct exactly 1 unit only if current >= 1.
 local raw = redis.call('HGET', KEYS[1], ARGV[1])
 local current = tonumber(raw or '0')
 if current == nil or current < 1 or current ~= math.floor(current) then
@@ -282,36 +282,36 @@ end
 return redis.call('HINCRBY', KEYS[1], ARGV[1], -1)
 ```
 
-Đây là **mô hình minh họa** cho quota integer nhỏ; khi cần giá trị gần biên 64 bit, không được dùng `tonumber` một cách thiếu kiểm soát vì giới hạn chính xác số nguyên của môi trường Lua. Nếu quota là dữ liệu nghiệp vụ quan trọng, còn phải xử lý idempotency khi request bị retry, lỗi giữa các hệ thống và cách cấp lại quota.
+This is an **illustrative pattern** for small integer quotas; when values near 64-bit boundaries are needed, do not rely on `tonumber` casually due to Lua's integer precision limits. If quota is critical business data, you must also handle idempotency on request retries, cross-system failures, and quota replenishment.
 
-## 6. Trả kết quả mới không có nghĩa đúng một lần từ góc nhìn client
+## 6. Returning a New Value Does Not Mean Exactly-Once from the Client's Perspective
 
-Giả sử một service gửi:
+Suppose a service sends:
 
 ```redis
 HINCRBY stats:order:17 processed 1
 ```
 
-Redis đã xử lý lệnh, nhưng kết nối bị ngắt **trước khi Java nhận được phản hồi**. Java chỉ thấy timeout. Nếu client tự động retry, số `processed` có thể tăng thêm 1 lần nữa. Tính nguyên tử của mỗi lệnh **không giải quyết tính đúng-một-lần theo nghiệp vụ**.
+Redis processes the command, yet the connection drops **before Java receives the response**. Java only sees a timeout. If the client automatically retries, `processed` can increment a second time. Command-level atomicity **does not solve business-level exactly-once semantics**.
 
-| Loại thao tác | Khi retry sau timeout | Cần làm gì? |
+| Operation type | On retry after timeout | What to do? |
 | --- | --- | --- |
-| Tăng số lượt xem dùng cho thống kê gần đúng | Có thể chấp nhận trùng một lượng nhỏ | Xác định và ghi rõ độ chính xác yêu cầu |
-| Tăng số hàng đã xử lý/billing | Trùng có thể làm sai sổ sách | Gắn idempotency key/event ID và dedup |
-| Trừ quota có giới hạn | Có thể trừ hai lần cho một request | Kiểm tra request ID nguyên tử cùng cập nhật quota |
-| Tăng chỉ số đo thời gian thực | Tùy mục tiêu phân tích | Dùng sequence/aggregation theo cửa sổ |
+| Incrementing views for approximate stats | Small duplicates may be acceptable | Define and document accuracy expectations |
+| Incrementing processed items / billing | Duplicates can corrupt ledgers | Attach an idempotency key/event ID and deduplicate |
+| Deducting bounded quota | Could deduct twice for one request | Check request ID atomically alongside quota update |
+| Incrementing real-time metrics | Depends on analytics goal | Use sequences/windowed aggregation |
 
-Một thiết kế event-driven có thể theo dõi ID sự kiện đã áp dụng trong Set hoặc một cấu trúc thích hợp, rồi trong một script kiểm tra ID, tăng counter và ghi dấu đã xử lý. Phải quản lý TTL của dấu dedup tương thích với thời gian message có thể được gửi lại. `HINCRBY` tự nó không có tham số request ID.
+An event-driven design can track applied event IDs in a Set or suitable structure, then within a script check the ID, increment the counter, and record the processed marker. The deduplication marker's TTL must be aligned with how long messages can be redelivered. `HINCRBY` itself has no request ID parameter.
 
-### 6.1. Không dùng thao tác trừ bù trừ tùy tiện sau timeout
+### 6.1. Do Not Issue Arbitrary Compensating Decrements After a Timeout
 
-Nếu timeout xảy ra, việc tự gửi `HINCRBY ... -1` để “undo” có thể làm số đếm sai hơn khi lệnh ban đầu **chưa hề được thực thi**. Với sự kiện nghiệp vụ, cần có nguồn dữ liệu sự thật để đối soát và cơ chế khử lặp/hoàn tác có điều kiện.
+If a timeout occurs, blindly sending `HINCRBY ... -1` to "undo" can make the counter even more wrong when the original command **never executed at all**. For business events, establish an authoritative source of truth for reconciliation alongside conditional deduplication/reversal mechanisms.
 
-## 7. TTL của key Hash và thời hạn từng field
+## 7. Hash Key TTL and Per-Field Expiration
 
-### 7.1. TTL của toàn Hash
+### 7.1. Whole-Hash TTL
 
-`EXPIRE` đặt thời hạn cho **key** chứa Hash. Khi key hết hạn, mọi field bên trong biến mất cùng nhau:
+`EXPIRE` sets an expiration on the **key** holding the Hash. When the key expires, all fields inside vanish together:
 
 ```redis
 HINCRBY lab:hash:005:window requests 1
@@ -321,20 +321,20 @@ HINCRBY lab:hash:005:window requests 1
 TTL lab:hash:005:window
 ```
 
-Một lần `HINCRBY` trên field của key đang tồn tại **không tự làm mới TTL của key**. Sau một khoảng thời gian, `TTL` tiếp theo thường nhỏ hơn trước; nếu đã hết hạn, key không còn và một `HINCRBY` mới có thể tạo một Hash khác có cùng tên nhưng không có TTL. Nhờ vậy cần phân biệt “tăng giá trị” và “gia hạn vòng đời”.
+An `HINCRBY` on a field of an existing key **does not automatically renew the key's TTL**. Over time, subsequent `TTL` calls return smaller values; once expired, the key disappears and a new `HINCRBY` can create another Hash with the same name but no TTL. Thus you must distinguish "incrementing a value" from "extending a lifetime."
 
-Trên key không tồn tại:
+On a non-existent key:
 
 ```redis
 HINCRBY lab:hash:005:new_window requests 1
 TTL lab:hash:005:new_window
 ```
 
-TTL thường là `-1` nếu không có lệnh tạo expiration. Khi dùng counter cho cửa sổ thời gian, **quên đặt TTL lúc tạo mới** có thể khiến key tích tụ vô hạn.
+`TTL` is typically `-1` unless an expiration command is run. When using counters for time windows, **forgetting to set TTL on creation** can cause keys to accumulate indefinitely.
 
-### 7.2. Cách tổ chức cửa sổ thời gian
+### 7.2. Organizing Time Windows
 
-Ví dụ mỗi giờ lưu một Hash và mỗi field là loại sự kiện:
+For example, storing one Hash per hour where each field is an event type:
 
 ```text
 stats:api:2026-11-29:08
@@ -348,13 +348,13 @@ HINCRBY stats:api:2026-11-29:08 ok 1
 EXPIRE stats:api:2026-11-29:08 86400 NX
 ```
 
-`EXPIRE ... NX` (được hỗ trợ trong Redis 7.0+) chỉ đặt TTL nếu key chưa có expiration. Điều này hữu ích khi muốn giữ một TTL cố định, nhưng **hai lệnh ở trên không nguyên tử**: nếu client ngắt sau `HINCRBY` mà trước `EXPIRE`, key có thể không có TTL. Với workload cần chặt chẽ, gói kiểm tra tạo mới + `HINCRBY` + `EXPIRE` vào một script/Function, hoặc tổ chức writer theo quy trình nhất quán khác.
+`EXPIRE ... NX` (supported in Redis 7.0+) sets the TTL only if the key does not already have an expiration. This is useful for maintaining a fixed TTL, yet **the two commands above are not atomic**: if the client disconnects after `HINCRBY` and before `EXPIRE`, the key may remain without a TTL. For strict workloads, bundle creation check + `HINCRBY` + `EXPIRE` into a script/Function, or structure writers around another consistent flow.
 
-Nếu muốn TTL tính lại từ request mới nhất, bỏ `NX` sẽ làm mỗi lần `EXPIRE` gia hạn thời hạn tồn tại của toàn Hash. Đó là **sliding expiration**, khác với fixed-window TTL. Phải chọn đúng ngữ nghĩa nghiệp vụ.
+If you want the TTL recalculated from the latest request, omitting `NX` makes every `EXPIRE` extend the lifetime of the entire Hash. That is **sliding expiration**, distinct from fixed-window TTL. Choose the right business semantics.
 
-### 7.3. Hash field expiration từ Redis 7.4
+### 7.3. Hash Field Expiration Since Redis 7.4
 
-Redis 7.4 bổ sung expiration ở mức **field** với các lệnh như `HEXPIRE`, `HPEXPIRE`, `HTTL`, `HPTTL`, `HPERSIST`. Ví dụ trên bản hỗ trợ:
+Redis 7.4 introduced expiration at the **field** level with commands such as `HEXPIRE`, `HPEXPIRE`, `HTTL`, `HPTTL`, and `HPERSIST`. Example on a supported version:
 
 ```redis
 HSET lab:hash:005:fieldttl a 10 b 20
@@ -364,13 +364,13 @@ HINCRBY lab:hash:005:fieldttl a 1
 HTTL lab:hash:005:fieldttl FIELDS 1 a
 ```
 
-Theo tài liệu Redis về `HEXPIRE`, những thao tác **thay đổi giá trị field mà không thay thế bằng một giá trị mới theo ngữ nghĩa ghi đè** sẽ giữ field TTL; các lệnh ghi đè/xóa field như `HSET` hoặc `HDEL` có thể xóa field expiration tương ứng. `HINCRBY` là phép cập nhật số hiện tại, nên cần phân biệt với `HSET` khi thiết kế vòng đời field. Xác minh trên đúng phiên bản Redis, đặc biệt nếu dùng Redis managed service.
+According to Redis documentation for `HEXPIRE`, operations that **modify a field value in place without replacing it with a new value under overwrite semantics** preserve the field TTL; commands that overwrite or delete fields such as `HSET` or `HDEL` can clear the corresponding field expiration. `HINCRBY` mutates the existing numeric value, so distinguish it from `HSET` when designing field lifecycles. Verify behavior on your exact Redis version, especially with managed Redis services.
 
-**Key TTL vẫn có quyền ưu tiên về vòng đời**: nếu cả Hash key và field có TTL, key hết hạn thì mọi field đều mất, kể cả field có thời hạn dài hơn. Đừng cho rằng `HTTL` dài hơn `TTL` giúp field sống vượt qua key.
+**Key TTL still takes precedence over lifetime**: if both the Hash key and a field have TTLs, when the key expires all fields are lost, even fields with longer remaining lifetimes. Do not assume an `HTTL` longer than `TTL` lets a field outlive its key.
 
-## 8. Thiết kế bộ đếm: field, key, phiên bản và phân vùng
+## 8. Counter Design: Fields, Keys, Versioning, and Partitioning
 
-### 8.1. Một Hash cho mỗi user
+### 8.1. One Hash per User
 
 ```text
 metrics:user:17
@@ -380,11 +380,11 @@ metrics:user:17
   revenue_cents: "120050"
 ```
 
-Ưu điểm: mô hình gần đối tượng nghiệp vụ, dễ dùng `HGET`/`HMGET` để lấy các field cần thiết, và cập nhật một số bằng `HINCRBY`.
+Pros: aligns closely with the business object, easy to use `HGET`/`HMGET` for needed fields, and atomic numeric updates with `HINCRBY`.
 
-Giới hạn: Hash có nhiều field hơn dự kiến dễ bị truy vấn toàn bộ bằng `HGETALL`, tốn thời gian và băng thông. Nếu muốn các field có TTL khác nhau, phải xem xét Redis 7.4+ hoặc chia key theo vòng đời.
+Cons: Hashes that accumulate more fields than expected are prone to full reads via `HGETALL`, costing time and bandwidth. If fields require distinct TTLs, you must evaluate Redis 7.4+ or split keys by lifecycle.
 
-### 8.2. Một Hash cho mỗi cửa sổ và nhóm số liệu
+### 8.2. One Hash per Window and Metric Group
 
 ```text
 api:metrics:2026-11-29T08
@@ -393,17 +393,17 @@ api:metrics:2026-11-29T08
   /cart:success   → "1030"
 ```
 
-Mỗi lần gọi API cập nhật một field. Có thể cấu hình TTL theo cửa sổ và quét `HSCAN` để đọc dần dữ liệu. Tuy nhiên, nếu một giờ có hàng triệu cặp endpoint/client độc nhất, một Hash có thể quá lớn. Lúc đó cân nhắc chia theo tenant, endpoint, khoảng thời gian nhỏ hơn hoặc hash tag hợp lý để phân tán tải.
+Each API call updates one field. You can configure a window-level TTL and scan incrementally with `HSCAN`. However, if a single hour produces millions of unique endpoint/client combinations, one Hash can grow too large. In that case, consider sharding by tenant, endpoint, smaller time buckets, or appropriate hash tags to spread load.
 
-### 8.3. Hot key và Redis Cluster
+### 8.3. Hot Keys and Redis Cluster
 
-`HINCRBY`/`HINCRBYFLOAT` là lệnh một key. Trong Redis Cluster, key được đưa đến node sở hữu hash slot của nó. Những field khác nhau nằm trong **cùng Hash key** cũng nằm trên cùng node; không thể dùng hash tag để tự chia các field của một Hash sang nhiều node.
+`HINCRBY`/`HINCRBYFLOAT` are single-key commands. In Redis Cluster, a key routes to the node owning its hash slot. Different fields inside **the same Hash key** also live on that same node; you cannot use hash tags to split fields of one Hash across multiple nodes.
 
-Nếu mọi service cùng tăng hàng trăm nghìn field trong `stats:global`, node chứa key đó có thể trở thành hotspot. Cần đo khả năng chịu tải theo số lệnh/giây, độ trễ p95/p99 và CPU, rồi cân nhắc **sharded counters** (nhiều key theo shard) hoặc chia theo user/tenant/khung thời gian và tổng hợp ở tầng đọc. Thiết kế shard làm tăng chi phí đọc tổng, nên chỉ dùng khi có bottleneck đo được.
+If all services concurrently increment hundreds of thousands of fields inside `stats:global`, the node holding that key can become a hotspot. Measure throughput in commands/sec, p95/p99 latency, and CPU, then consider **sharded counters** (multiple keys per shard) or partitioning by user/tenant/time bucket with read-side aggregation. Sharded designs increase total-read cost, so use them only for measured bottlenecks.
 
-### 8.4. Tránh dùng một field làm nhiều ý nghĩa
+### 8.4. Avoid Overloading One Field with Multiple Meanings
 
-Không dùng `balance` vừa để ghi đồng Việt Nam, vừa để lưu giá trị USD hoặc tỷ lệ phần trăm. Quy ước rõ đơn vị trong tên field:
+Do not use `balance` to store Vietnamese Dong in one place and US Dollars or percentages elsewhere. Encode units explicitly in field names:
 
 ```text
 orders_count
@@ -413,11 +413,11 @@ cpu_load_ratio
 latency_ms_sum
 ```
 
-Nếu field thay đổi đơn vị hoặc schema, cần migration có kiểm soát và versioned namespace. Việc giữ nguyên tên field rồi đổi kiểu từ số nguyên sang chuỗi JSON sẽ làm `HINCRBY` hỏng.
+If a field changes units or schema, perform a controlled migration with versioned namespaces. Keeping the same field name while changing its format from integer to a JSON string will break `HINCRBY`.
 
-## 9. Java Jedis: tăng số nguyên và số thực
+## 9. Java Jedis: Incrementing Integers and Floats
 
-Ví dụ sau dùng `JedisPool` đã được cấu hình và quản lý theo vòng đời ứng dụng. Trong thực tế, cấu hình host, ACL/TLS, connect timeout, command timeout và pool size phải đến từ môi trường triển khai, không hard-code secrets.
+The example below uses a `JedisPool` configured and managed according to application lifecycle. In production, host, ACL/TLS, connect timeouts, command timeouts, and pool size must come from deployment configuration without hard-coded secrets.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -433,7 +433,7 @@ public final class MetricsService {
     public long countPageView(long userId) {
         String key = "metrics:user:" + userId;
         try (Jedis jedis = pool.getResource()) {
-            // HINCRBY được Redis thực thi nguyên tử.
+            // HINCRBY is executed atomically by Redis.
             return jedis.hincrBy(key, "page_views", 1L);
         }
     }
@@ -445,7 +445,7 @@ public final class MetricsService {
 
         String key = "metrics:device:" + deviceId;
         try (Jedis jedis = pool.getResource()) {
-            // Phản hồi Redis là chuỗi; Jedis giải mã sang Double.
+            // Redis replies with a string; Jedis decodes it to Double.
             return jedis.hincrByFloat(key, "offset", delta);
         }
     }
@@ -459,38 +459,38 @@ public final class MetricsService {
 }
 ```
 
-Trong Jedis, `hincrBy` thường trả `long`/`Long` và `hincrByFloat` trả `double`/`Double`; kiểu cụ thể phụ thuộc phiên bản API. Ví dụ không tạo connection cho mỗi request HTTP và dùng try-with-resources để **trả connection lại pool**.
+In Jedis, `hincrBy` typically returns `long`/`Long` and `hincrByFloat` returns `double`/`Double`; exact types depend on the API version. The example avoids creating a new connection per HTTP request and uses try-with-resources to **return the connection to the pool**.
 
-Hàm `decreasePending` chỉ minh họa delta âm; nó **không kiểm tra giới hạn 0**. Nếu trạng thái `pending` không được âm, cần cơ chế kiểm tra và trừ nguyên tử như mục quota, đồng thời bảo vệ khỏi lệnh retry lặp lại.
+The `decreasePending` method only illustrates a negative delta; it **does not enforce a floor of 0**. If `pending` must never go negative, use an atomic check-and-decrement mechanism like the quota pattern, alongside duplicate-retry protection.
 
-### 9.1. Phân biệt lỗi dữ liệu với lỗi mạng
+### 9.1. Separating Data Errors from Network Errors
 
-Phía Java nên xử lý riêng:
+Java code should handle these separately:
 
-- **Lỗi dữ liệu:** field không phải số nguyên/số thực, sai kiểu key, tràn số. Việc retry nguyên lệnh với cùng dữ liệu thường không sửa được.
-- **Lỗi hạ tầng:** timeout, mất kết nối, failover, pool cạn. Có thể cần backoff và retry theo chính sách, nhưng với increment phải phân tích nguy cơ thực thi lặp.
-- **Lỗi nghiệp vụ:** quota không đủ, sự kiện đã xử lý, field không thuộc schema. Nên trả lỗi rõ cho caller mà không tự ý tăng/trừ thêm.
+- **Data errors:** field is not an integer/float, wrong key type, overflow. Retrying the exact same command with the same data generally will not fix these.
+- **Infrastructure errors:** timeouts, connection drops, failover, pool exhaustion. Policy-driven backoff and retry may help, though for increments you must evaluate duplicate-execution risks.
+- **Business errors:** insufficient quota, already-processed event, out-of-schema field. Return a clear error to the caller without blindly incrementing or decrementing further.
 
-Không log password hay toàn bộ dữ liệu nhạy cảm của Hash khi gặp lỗi. Cần metric đếm lỗi theo loại lệnh, tần suất retry và latency end-to-end.
+Never log passwords or entire sensitive Hash payloads on error. Track metrics for errors by command type, retry frequency, and end-to-end latency.
 
-## 10. Hiệu năng và quan sát trong hệ thống Redis
+## 10. Performance and Observability in Redis Systems
 
-Hai lệnh có độ phức tạp mô tả `O(1)` theo số field, nhưng việc tăng một hot key rất nhiều lần vẫn đi qua Redis node chủ quản. Nếu mỗi HTTP request gọi 20 lần `HINCRBY` tuần tự, **round-trip** có thể chiếm phần lớn độ trễ. Dùng pipeline cho các thao tác độc lập có thể giảm thời gian chờ, nhưng pipeline không biến 20 lần tăng thành một transaction và không đảm bảo đúng một lần khi retry.
+Both commands have stated `O(1)` complexity relative to field count, yet incrementing a hot key heavily still funnels through its owning Redis node. If each HTTP request makes 20 sequential `HINCRBY` calls, **round trips** can dominate latency. Pipelining independent operations reduces wait time, though pipelining does not turn 20 increments into a transaction and does not ensure exactly-once execution on retry.
 
-| Cần biết | Lệnh/chỉ số | Cách diễn giải |
+| Question | Command/metric | Interpretation |
 | --- | --- | --- |
-| Hash có bao nhiêu field? | `HLEN key` | Số field, không cho biết tổng byte |
-| Field hiện có giá trị gì? | `HGET key field` | Một field cụ thể |
-| Có cần đọc nhiều field? | `HMGET key field...` | Chỉ lấy phần cần |
-| Cần duyệt Hash lớn? | `HSCAN key cursor ...` | Duyệt từng phần; `COUNT` chỉ là gợi ý |
-| Dung lượng ước tính của Hash? | `MEMORY USAGE key` | Có overhead; lấy mẫu tùy cấu hình |
-| Lệnh tăng có chậm trên server? | `INFO commandstats`, `SLOWLOG GET` | Slowlog không gồm round-trip network |
-| Hệ thống có spike latency? | `LATENCY DOCTOR`, p95/p99 client | Kết hợp Redis và metrics Java |
-| Key/field có TTL? | `TTL key`, `HTTL ...` trên Redis phù hợp | Phân biệt TTL key và TTL field |
+| How many fields does the Hash have? | `HLEN key` | Field count; does not reveal total bytes |
+| What is a field's current value? | `HGET key field` | One specific field |
+| Need to read several fields? | `HMGET key field...` | Fetch only what is needed |
+| Need to traverse a large Hash? | `HSCAN key cursor ...` | Incremental scan; `COUNT` is only a hint |
+| Estimated memory footprint of Hash? | `MEMORY USAGE key` | Includes overhead; sampled depending on options |
+| Are increment commands slow on server? | `INFO commandstats`, `SLOWLOG GET` | Slowlog excludes network round-trip time |
+| Is the system seeing latency spikes? | `LATENCY DOCTOR`, client p95/p99 | Combine Redis and Java metrics |
+| Does the key/field have a TTL? | `TTL key`, `HTTL ...` on supported Redis | Distinguish key TTL and field TTL |
 
-Lấy toàn bộ bằng `HGETALL` thường có độ phức tạp `O(N)`, với `N` là số field; đừng dùng nó trong mọi request chỉ để đọc một bộ đếm. `HINCRBY` trên một field có độ phức tạp khác hoàn toàn `HGETALL` trên Hash có hàng triệu field.
+Fetching everything via `HGETALL` typically has `O(N)` complexity where `N` is the number of fields; avoid calling it on every request just to read one counter. `HINCRBY` on a single field has a completely different cost profile from `HGETALL` on a Hash with millions of fields.
 
-### 10.1. Mẫu chẩn đoán trên môi trường thử nghiệm
+### 10.1. Diagnostic Sample in a Test Environment
 
 ```redis
 TYPE lab:hash:005:stats
@@ -501,28 +501,28 @@ INFO commandstats
 SLOWLOG GET 10
 ```
 
-Kết hợp số liệu phía ứng dụng: tốc độ increment/giây, thời gian chờ mượn connection, số lệnh in-flight, RTT, tỷ lệ lỗi `WRONGTYPE`/overflow, timeout và số sự kiện bị xử lý trùng. Một lần chạy nhanh không đủ để kết luận hệ thống chịu được nhiều user đồng thời.
+Combine with application-side metrics: increments/second, connection-pool borrow wait time, in-flight command count, RTT, `WRONGTYPE`/overflow error rates, timeouts, and duplicate-processed events. A single fast run does not prove the system handles high concurrency.
 
-## 11. Các ca sử dụng và lựa chọn tương ứng
+## 11. Use Cases and Corresponding Choices
 
-| Yêu cầu | Lựa chọn phù hợp | Ràng buộc |
+| Requirement | Appropriate choice | Constraints |
 | --- | --- | --- |
-| Lượt xem theo user | `HINCRBY metrics:user:17 views 1` | Có chấp nhận đếm dư khi retry không? |
-| Đếm số lỗi và thành công | Hai field integer trong Hash | Hai lần tăng không tự tạo snapshot nhất quán |
-| Số tiền theo cent | `HINCRBY ... revenue_cents delta` | Đơn vị số nguyên, kiểm tra overflow và idempotency |
-| Nhiệt độ bù offset | `HINCRBYFLOAT ... offset delta` | Chấp nhận sai số/định dạng float |
-| Kho hàng không được âm | Script/Function kiểm tra rồi `HINCRBY` | Phải giữ invariant và chống xử lý trùng |
-| Đếm request theo phút | Hash theo timestamp + TTL | TTL toàn key; phải xử lý cửa sổ và tạo key nguyên tử |
-| Đếm toàn hệ thống tải cực cao | Chia key/shard nếu có bottleneck | Tổng hợp read side và tính nhất quán |
-| Các chỉ số có lifecycle riêng | Tách key hoặc field TTL Redis 7.4+ | Kiểm tra độ tương thích và trường hợp key hết hạn trước |
+| Per-user view count | `HINCRBY metrics:user:17 views 1` | Is slight overcounting on retry acceptable? |
+| Count errors and successes | Two integer fields in a Hash | Two increments do not automatically form a consistent snapshot |
+| Money in cents | `HINCRBY ... revenue_cents delta` | Integer units, check overflow and idempotency |
+| Temperature offset adjustment | `HINCRBYFLOAT ... offset delta` | Accepts float rounding/formatting |
+| Non-negative inventory | Script/Function checks then `HINCRBY` | Must enforce invariant and prevent duplicate processing |
+| Requests per minute | Timestamped Hash + TTL | Whole-key TTL; handle windows and key creation atomically |
+| Very high-throughput global counters | Partition keys/shard if bottlenecked | Read-side aggregation and consistency |
+| Metrics with separate lifecycles | Split keys or Redis 7.4+ field TTL | Check compatibility and key expiring earlier |
 
-Với Redis dùng làm cache hoặc lớp đếm tạm, việc mất một số increment sau sự cố có thể được chấp nhận nếu số liệu có thể tái tính từ nguồn dữ liệu sự thật. Với sổ cái, hạn mức giao dịch hoặc dữ liệu cần độ bền tuyệt đối, không nên chỉ dựa vào một Hash Redis mà không thiết kế ghi bền, tái đối soát và ngữ nghĩa retry/failover.
+When Redis acts as a cache or temporary counter layer, losing some increments after an incident may be acceptable if counts can be recomputed from the source of truth. For ledgers, transaction limits, or data requiring strict durability, do not rely solely on a Redis Hash without durable writes, reconciliation, and proper retry/failover semantics.
 
-## 12. Bài thực hành trên Redis riêng
+## 12. Hands-On Practice on an Isolated Redis Instance
 
-Thực hiện trên Redis test, chỉ với các key có prefix `lab:hash:005:`. Không chạy lệnh xóa toàn database.
+Run on a test Redis server using only keys prefixed with `lab:hash:005:`. Never run database-wide flush commands.
 
-### 12.1. Bộ đếm nguyên
+### 12.1. Integer Counter
 
 ```redis
 HINCRBY lab:hash:005:practice visits 1
@@ -532,9 +532,9 @@ HGET lab:hash:005:practice visits
 TYPE lab:hash:005:practice
 ```
 
-Kỳ vọng ba lần tăng lần lượt trả `1`, `5`, `3`; field cuối có giá trị chuỗi `"3"` và key có kiểu `hash`.
+Expect the three increments to return `1`, `5`, `3` in order; the final field holds string `"3"` and the key has type `hash`.
 
-### 12.2. Bộ đếm số thực
+### 12.2. Floating-Point Counter
 
 ```redis
 HINCRBYFLOAT lab:hash:005:practice temperature 0.5
@@ -543,9 +543,9 @@ HINCRBYFLOAT lab:hash:005:practice temperature -0.25
 HGET lab:hash:005:practice temperature
 ```
 
-Kỳ vọng về giá trị là `0.5`, `1.75`, `1.5`; chú ý `HINCRBYFLOAT` trả chuỗi còn `HINCRBY` trả integer. Không dùng kết quả này để suy ra độ chính xác tuyệt đối cho mọi phép toán thập phân.
+Expected values are `0.5`, `1.75`, `1.5`; note that `HINCRBYFLOAT` returns a string whereas `HINCRBY` returns an integer. Do not infer absolute decimal precision for all arithmetic from these results.
 
-### 12.3. Thử lỗi có kiểm soát
+### 12.3. Controlled Error Testing
 
 ```redis
 HSET lab:hash:005:errors non_integer "1.5"
@@ -556,9 +556,9 @@ HSET lab:hash:005:limits v 9223372036854775807
 HINCRBY lab:hash:005:limits v 1
 ```
 
-Ghi lại ba loại lỗi: field không phải integer, key sai kiểu, overflow. Sau đó đọc các giá trị cũ để xem lệnh lỗi có tự ý sửa dữ liệu không.
+Record the three error types: non-integer field, wrong key type, and overflow. Afterward, read the old values to confirm failed commands did not alter existing data.
 
-### 12.4. TTL key và field
+### 12.4. Key and Field TTL
 
 ```redis
 HINCRBY lab:hash:005:expiring requests 1
@@ -568,7 +568,7 @@ HINCRBY lab:hash:005:expiring requests 1
 TTL lab:hash:005:expiring
 ```
 
-Nếu Redis hỗ trợ hash field expiration (Redis 7.4+), kiểm tra thêm:
+If Redis supports hash field expiration (Redis 7.4+), also test:
 
 ```redis
 HSET lab:hash:005:fieldttl count 2
@@ -578,9 +578,9 @@ HINCRBY lab:hash:005:fieldttl count 1
 HTTL lab:hash:005:fieldttl FIELDS 1 count
 ```
 
-Kỳ vọng `HTTL` còn dương sau tăng và giảm dần theo thời gian, trừ khi field đã hết hạn hoặc môi trường có chính sách khác. Không thử các lệnh `HEXPIRE`/`HTTL` nếu Redis chạy phiên bản chưa hỗ trợ.
+Expect `HTTL` to remain positive after incrementing and decrease over time, unless the field has expired or environment policy differs. Do not run `HEXPIRE`/`HTTL` on unsupported Redis versions.
 
-### 12.5. Dọn bài thực hành
+### 12.5. Cleaning Up Lab Keys
 
 ```redis
 UNLINK lab:hash:005:stats lab:hash:005:fresh lab:hash:005:bounds
@@ -590,59 +590,59 @@ UNLINK lab:hash:005:practice lab:hash:005:errors lab:hash:005:not_hash
 UNLINK lab:hash:005:limits lab:hash:005:expiring
 ```
 
-Các ví dụ phân tích khác không cần tạo key thật. Không dùng `FLUSHDB`, `FLUSHALL` hoặc truy vấn `KEYS *` trên Redis dùng chung để dọn bài.
+Other analytical examples do not create real keys. Never run `FLUSHDB`, `FLUSHALL`, or `KEYS *` on a shared Redis instance for cleanup.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng giải quyết |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| `HGET → cộng trong Java → HSET` khi nhiều request cùng tăng | Mất cập nhật | Dùng `HINCRBY` hoặc `HINCRBYFLOAT` trực tiếp |
-| Dùng `HINCRBY` trên field có giá trị `"10.25"` | Lỗi không phải integer | Chuẩn hóa schema hoặc dùng lệnh float theo yêu cầu |
-| Dùng float để cộng tiền chính xác | Sai số làm tròn | Lưu đơn vị tiền nhỏ nhất bằng integer |
-| Không kiểm tra overflow | Lỗi khi counter tăng rất lớn | Giới hạn nghiệp vụ và giám sát ngưỡng |
-| Hiểu `HINCRBY ... -1` là trừ không âm | Counter có thể xuống dưới 0 | Cập nhật có điều kiện bằng script/transaction |
-| Retry nguyên lệnh sau timeout | Có thể tăng hai lần | Idempotency/dedup theo event/request |
-| Tăng counter key mới nhưng quên TTL | Tích tụ key vĩnh viễn | Đặt TTL khi tạo; xử lý cửa sổ trong thao tác nguyên tử |
-| Nghĩ HINCRBY tự gia hạn TTL key | Key hết hạn dù đang có hoạt động | Quy định fixed/sliding TTL rõ ràng |
-| Xem mọi field có TTL độc lập trên mọi bản Redis | Hành vi khác bản/không được hỗ trợ | Kiểm tra Redis 7.4+ và đúng lệnh TTL field |
-| Tập trung mọi counter vào một Hash toàn hệ thống | Hot key, khối lượng đọc lớn | Chia theo user/tenant/cửa sổ hoặc shard khi cần |
-| Dùng `HGETALL` để đọc một chỉ số | Phản hồi và CPU tăng theo số field | Dùng `HGET`/`HMGET` |
-| Tưởng lệnh tăng là transaction với database ngoài Redis | Sai lệch khi một bước thất bại | Xây dựng idempotency và cơ chế đồng bộ/đối soát |
+| `HGET → add in Java → HSET` under concurrent increments | Lost updates | Use `HINCRBY` or `HINCRBYFLOAT` directly |
+| Calling `HINCRBY` on a field holding `"10.25"` | Non-integer error | Standardize schema or use float command as required |
+| Using floats for exact monetary sums | Rounding errors | Store smallest currency unit as integer |
+| Ignoring overflow checks | Errors when counters grow huge | Enforce business bounds and monitor thresholds |
+| Treating `HINCRBY ... -1` as non-negative subtraction | Counter can drop below 0 | Perform conditional updates via script/transaction |
+| Retrying the same command after timeout | Can increment twice | Use event/request idempotency and deduplication |
+| Incrementing a counter on a new key without setting TTL | Keys accumulate forever | Set TTL on creation; handle windows atomically |
+| Assuming HINCRBY automatically extends key TTL | Key expires despite ongoing activity | Define fixed vs. sliding TTL clearly |
+| Assuming every field has independent TTL across all Redis versions | Unsupported or unexpected behavior | Check Redis 7.4+ and field-TTL commands |
+| Concentrating all counters into one global Hash | Hot key, huge read payloads | Partition by user/tenant/window or shard when needed |
+| Using `HGETALL` to read a single metric | Response size and CPU grow with field count | Use `HGET`/`HMGET` |
+| Assuming increment commands form a transaction with external databases | Divergence when one step fails | Build idempotency and sync/reconciliation mechanisms |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Điều gì xảy ra khi `HINCRBY new:hash views 3` chạy trên một Redis key chưa tồn tại? Giá trị trả về là gì, key có TTL không?
+**Question 1.** What happens when `HINCRBY new:hash views 3` runs on a non-existent Redis key? What is returned, and does the key have a TTL?
 
-**Câu 2.** `HINCRBY stats views -10` có tự đảm bảo `views` không âm không? Khi nào cần thêm điều kiện nghiệp vụ?
+**Question 2.** Does `HINCRBY stats views -10` automatically guarantee `views` stays non-negative? When do business conditions need to be added?
 
-**Câu 3.** Vì sao `HINCRBYFLOAT` trả bulk string trong giao thức Redis còn `HINCRBY` trả integer? Ứng dụng Java cần lưu ý gì?
+**Question 3.** Why does `HINCRBYFLOAT` return a bulk string in the Redis protocol while `HINCRBY` returns an integer? What should Java applications watch out for?
 
-**Câu 4.** Hai request cùng đọc 10 rồi dùng `HSET` để ghi 11. Vì sao kết quả cuối có thể là 11 thay vì 12, và lệnh nào khắc phục được race này?
+**Question 4.** Two requests both read 10 and call `HSET` to write 11. Why can the final value be 11 instead of 12, and which command fixes this race?
 
-**Câu 5.** Một client timeout sau `HINCRBY`. Có chắc Redis chưa thực thi lệnh? Tại sao retry vô điều kiện nguy hiểm với bộ đếm thanh toán?
+**Question 5.** A client times out after `HINCRBY`. Can you be sure Redis did not execute the command? Why is unconditional retry dangerous for payment counters?
 
-**Câu 6.** Hash có TTL 60 giây. Mỗi lần gọi `HINCRBY` có làm TTL tự reset về 60 giây không? Nếu key đã hết hạn trước lần tăng tiếp theo thì sao?
+**Question 6.** A Hash has a 60-second TTL. Does every `HINCRBY` call automatically reset the TTL back to 60 seconds? What happens if the key expires before the next increment?
 
-**Câu 7.** Redis 7.4+ hỗ trợ TTL trên field. `HEXPIRE` và `HTTL` khác gì `EXPIRE` và `TTL`? Điều gì xảy ra nếu TTL của toàn Hash hết trước?
+**Question 7.** Redis 7.4+ supports per-field TTL. How do `HEXPIRE` and `HTTL` differ from `EXPIRE` and `TTL`? What happens if the whole-Hash TTL expires first?
 
-**Câu 8.** Vì sao một Hash `metrics:global` với nhiều field có thể thành điểm nóng trong Redis Cluster? Có thể chia field của một Hash sang nhiều node không?
+**Question 8.** Why can a `metrics:global` Hash with many fields become a hotspot in Redis Cluster? Can fields of one Hash be spread across multiple nodes?
 
-**Câu 9.** Khi nào nên chọn `HINCRBY` và khi nào chọn `HINCRBYFLOAT`? Nêu một ví dụ tuyệt đối không nên dùng float vì yêu cầu chính xác.
+**Question 9.** When should you choose `HINCRBY` vs. `HINCRBYFLOAT`? Give one example where floating-point should never be used due to precision requirements.
 
-**Gợi ý đáp án:** (1) Tạo Hash và field giá trị 3; không có TTL mặc định. (2) Không; cần script/Function hoặc quy trình điều kiện nguyên tử. (3) Lệnh số thực trả chuỗi biểu diễn kết quả; client phải giải mã theo API, kiểm soát sai số. (4) Lost update do đọc–ghi tách rời; dùng HINCRBY. (5) Không; có thể đã xử lý và mất phản hồi, cần idempotency. (6) Không; key có thể hết hạn rồi được tạo lại không TTL. (7) TTL field so với TTL key; key hết hạn thì mọi field mất. (8) Một key thuộc một slot/node; chia theo key hoặc shard. (9) Integer cho lượt đếm/tiền đơn vị nhỏ, float cho phép đo có sai số chấp nhận được.
+**Answer hints:** (1) Creates a Hash and sets field to 3; no TTL by default. (2) No; requires a script/Function or atomic conditional workflow. (3) Float command returns string representation of result; client must decode per API and manage rounding error. (4) Lost update from split read–write; use HINCRBY. (5) No; it may have executed and lost the reply, requiring idempotency. (6) No; key may expire and later be recreated without TTL. (7) Field TTL vs. key TTL; if the key expires, all fields disappear. (8) One key maps to one slot/node; split across keys or shard. (9) Integers for counts/minor-unit money, floats for measurements accepting bounded rounding error.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis HINCRBY — cú pháp, số nguyên 64 bit, phản hồi và độ phức tạp](https://redis.io/docs/latest/commands/hincrby/)
-- [Redis HINCRBYFLOAT — định dạng số thực, kết quả và replication/AOF](https://redis.io/docs/latest/commands/hincrbyfloat/)
-- [Redis Hashes — kiểu dữ liệu và hash field expiration](https://redis.io/docs/latest/develop/data-types/hashes/)
-- [Redis HEXPIRE — thời hạn trên field và những thao tác giữ/xóa field TTL](https://redis.io/docs/latest/commands/hexpire/)
-- [Redis HTTL — đọc thời hạn còn lại của field](https://redis.io/docs/latest/commands/httl/)
-- [Redis EXPIRE — thời hạn của key](https://redis.io/docs/latest/commands/expire/)
+- [Redis HINCRBY — syntax, 64-bit integers, replies, and complexity](https://redis.io/docs/latest/commands/hincrby/)
+- [Redis HINCRBYFLOAT — float formatting, results, and replication/AOF](https://redis.io/docs/latest/commands/hincrbyfloat/)
+- [Redis Hashes — data type and hash field expiration](https://redis.io/docs/latest/develop/data-types/hashes/)
+- [Redis HEXPIRE — field expiration and commands that preserve/clear field TTL](https://redis.io/docs/latest/commands/hexpire/)
+- [Redis HTTL — reading remaining field lifetime](https://redis.io/docs/latest/commands/httl/)
+- [Redis EXPIRE — key expiration](https://redis.io/docs/latest/commands/expire/)
 - [Redis Transactions — MULTI, EXEC, WATCH](https://redis.io/docs/latest/develop/using-commands/transactions/)
-- [Redis Scripting — thực hiện điều kiện atomically trên server](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+- [Redis Scripting — executing conditions atomically on the server](https://redis.io/docs/latest/develop/programmability/eval-intro/)
 - [Redis Jedis — Java client](https://redis.io/docs/latest/develop/clients/jedis/)
-- [Redis INFO — commandstats và metrics](https://redis.io/docs/latest/commands/info/)
-- [Redis SLOWLOG — đo thời gian lệnh trên server](https://redis.io/docs/latest/commands/slowlog/)
+- [Redis INFO — commandstats and metrics](https://redis.io/docs/latest/commands/info/)
+- [Redis SLOWLOG — measuring server-side command execution time](https://redis.io/docs/latest/commands/slowlog/)
 
-**Ghi nhớ:** `HINCRBY` và `HINCRBYFLOAT` giúp cập nhật một field có tính nguyên tử và chi phí thấp, nhưng lựa chọn đúng kiểu số, key/field TTL, giới hạn độ lớn, kiểm soát cạnh tranh ở cấp nghiệp vụ và xử lý retry mới quyết định hệ thống bộ đếm có vận hành chính xác, ổn định hay không.
+**Takeaway:** `HINCRBY` and `HINCRBYFLOAT` update a field atomically at low cost, yet choosing the right numeric type, key/field TTL, magnitude bounds, business-level concurrency control, and retry handling is what determines whether a counter system operates accurately and reliably.

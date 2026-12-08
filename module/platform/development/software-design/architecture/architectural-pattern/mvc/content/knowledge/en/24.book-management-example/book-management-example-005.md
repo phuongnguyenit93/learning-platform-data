@@ -1,48 +1,48 @@
-# Tổ chức dịch vụ ứng dụng và kho lưu trữ
+# Organizing Application Services and Repositories
 
-Trong ví dụ quản lý sách, Controller nhận request từ người dùng, View hiển thị biểu mẫu hoặc danh sách, còn Model giữ trạng thái và quy tắc của sách. Để ba phần này không phụ thuộc trực tiếp vào database hoặc vào nhau, ứng dụng cần hai thành phần phối hợp: **dịch vụ ứng dụng (application service)** và **kho lưu trữ (repository)**.
+In the book management example, the Controller receives user requests, the View renders forms or lists, and the Model holds book state and rules. To keep these three parts from depending directly on the database or on each other, the application needs two coordinating components: the **application service** and the **repository**.
 
-Các đoạn Java bên dưới minh họa cấu trúc Spring MVC/JPA và lược bỏ import, khai báo exception cùng cấu hình không liên quan trực tiếp. Hãy xem chúng như các mảnh ghép của cùng một ví dụ, không phải một dự án có thể biên dịch nguyên trạng chỉ bằng cách chép tất cả vào một file.
+The Java snippets below illustrate a Spring MVC/JPA structure and omit imports, exception declarations, and unrelated configuration. Treat them as pieces of the same example rather than a project that compiles verbatim just by pasting everything into a single file.
 
-Dịch vụ ứng dụng thực hiện một ca sử dụng như thêm sách, chỉnh sửa thông tin, tìm kiếm hoặc lưu trữ một đầu sách. Nó điều phối các bước, xác định transaction, gọi quy tắc của Model và yêu cầu repository đọc/ghi dữ liệu. Repository cung cấp cách truy cập dữ liệu theo ngôn ngữ của miền quản lý sách, đồng thời che giấu chi tiết SQL, JPA hoặc hệ quản trị cơ sở dữ liệu.
+An application service executes a use case such as adding a book, editing details, searching, or archiving a book title. It orchestrates the steps, defines the transaction boundary, invokes Model rules, and asks the repository to read/write data. The repository provides data access in the language of the book management domain while hiding SQL, JPA, or DBMS details.
 
-Khi tổ chức đúng, Controller không cần tự gọi nhiều repository rồi ghép quy tắc nghiệp vụ; Model không cần biết HTTP; View không cần biết entity hoặc SQL. Các lớp có thể được kiểm thử riêng và thay đổi độc lập hơn.
+When organized properly, the Controller does not have to call multiple repositories itself and stitch business rules together; the Model does not need to know about HTTP; and the View does not need to know about entities or SQL. Classes can be tested separately and evolve more independently.
 
-## 1. Bối cảnh ví dụ quản lý sách
+## 1. Book Management Example Context
 
-Giả sử ứng dụng quản lý một danh mục sách với các chức năng:
+Suppose the application manages a book catalog with the following features:
 
-- Thêm một đầu sách bằng ISBN, tiêu đề, tác giả, thể loại và số bản ban đầu.
-- Xem chi tiết một đầu sách.
-- Chỉnh sửa thông tin mô tả.
-- Tăng hoặc giảm số bản trong kho.
-- Tìm kiếm và lọc danh sách sách.
-- Lưu trữ một đầu sách ngừng kinh doanh hoặc không còn được sử dụng.
+- Add a book title with ISBN, title, author, category, and initial copies.
+- View details of a book title.
+- Edit descriptive information.
+- Increase or decrease the number of copies in stock.
+- Search and filter the book list.
+- Archive a discontinued or no-longer-used book title.
 
-Một bản ghi sách có thể gồm:
+A book record may contain:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `id` | Định danh nội bộ |
-| `isbn` | Mã ISBN đã chuẩn hóa |
-| `title` | Tiêu đề sách |
-| `author` | Tác giả |
-| `category` | Thể loại |
-| `publishedYear` | Năm xuất bản |
-| `totalCopies` | Tổng số bản được quản lý |
-| `availableCopies` | Số bản hiện có thể sử dụng |
-| `archived` | Sách đã được lưu trữ hay chưa |
-| `version` | Phiên bản dùng cho optimistic locking |
+| `id` | Internal identifier |
+| `isbn` | Normalized ISBN |
+| `title` | Book title |
+| `author` | Author |
+| `category` | Category |
+| `publishedYear` | Publication year |
+| `totalCopies` | Total managed copies |
+| `availableCopies` | Number of copies currently available for use |
+| `archived` | Whether the book has been archived |
+| `version` | Version used for optimistic locking |
 
-Trong hệ thống thư viện thực tế, một đầu sách và từng bản sao vật lý thường là hai khái niệm khác nhau. Ví dụ này quản lý tồn kho đơn giản trên đầu sách để tập trung vào cách tổ chức application service và repository. Nếu cần quản lý mã vạch, tình trạng từng cuốn, người mượn và lịch sử mượn trả, nên mô hình hóa `BookCopy` và `Loan` riêng.
+In a real library system, a book title and individual physical copies are usually two separate concepts. This example manages simple stock counts on the book title to focus on organizing application services and repositories. If you need to manage barcodes, individual copy conditions, borrowers, and loan history, model `BookCopy` and `Loan` separately.
 
-## 2. Phân chia trách nhiệm
+## 2. Separation of Responsibilities
 
-Luồng xử lý nên có ranh giới rõ:
+The processing flow should have clear boundaries:
 
 ```mermaid
 flowchart TD
-    U["Người quản lý thư viện"] --> V["View: form / danh sách"]
+    U["Librarian"] --> V["View: form / list"]
     V --> C["BookController"]
     C --> A["Application Service"]
     A --> M["Book Model / Domain Rules"]
@@ -54,32 +54,32 @@ flowchart TD
     C --> V
 ```
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Controller | Nhận request, bind input, gọi ca sử dụng và chọn response | `BookController` |
-| Application service | Điều phối use case, transaction, authorization và kết quả ứng dụng | `CreateBookService` |
-| Domain Model | Bảo vệ bất biến và thay đổi trạng thái hợp lệ | `Book.increaseStock()` |
-| Repository | Đọc và lưu aggregate hoặc projection | `BookRepository` |
-| View/Presenter | Hiển thị dữ liệu phù hợp với màn hình | `BookListView` |
+| Controller | Receive requests, bind input, call use cases, and choose responses | `BookController` |
+| Application service | Orchestrate use cases, transactions, authorization, and application results | `CreateBookService` |
+| Domain Model | Protect invariants and execute valid state transitions | `Book.increaseStock()` |
+| Repository | Load and persist aggregates or projections | `BookRepository` |
+| View/Presenter | Render data tailored to the screen | `BookListView` |
 
-Application service không nên trở thành nơi chứa toàn bộ quy tắc của sách. Nó điều phối ca sử dụng; quy tắc như số bản không âm, ISBN hợp lệ hoặc không thể tăng tồn kho bằng số âm nên được bảo vệ ở Model/domain. Repository không tự quyết định một cuốn sách có được lưu trữ hay không; nó chỉ thực hiện thao tác persistence theo yêu cầu.
+The application service should not become the place holding all book rules. It orchestrates the use case; rules such as non-negative copy counts, valid ISBNs, or rejecting negative stock increases should be protected in the Model/domain. The repository does not decide on its own whether a book can be archived; it simply performs persistence operations as requested.
 
-## 3. Application service đại diện cho ca sử dụng
+## 3. Application Services Represent Use Cases
 
-Một application service thường tập trung vào một hành động nghiệp vụ có ý nghĩa. Ví dụ:
+An application service typically focuses on a meaningful business action. For example:
 
-- `CreateBookService`: thêm sách mới.
-- `UpdateBookDetailsService`: chỉnh sửa thông tin sách.
-- `AdjustBookStockService`: thay đổi số bản trong kho.
-- `ArchiveBookService`: lưu trữ sách.
-- `GetBookDetailsService`: lấy dữ liệu chi tiết.
-- `SearchBooksService`: tìm kiếm danh mục.
+- `CreateBookService`: add a new book.
+- `UpdateBookDetailsService`: edit book information.
+- `AdjustBookStockService`: change the number of copies in stock.
+- `ArchiveBookService`: archive a book.
+- `GetBookDetailsService`: retrieve detail data.
+- `SearchBooksService`: search the catalog.
 
-Tên service nên phản ánh mục tiêu của người dùng hoặc hệ thống. Không nên tạo một `BookService` quá rộng với hàng chục phương thức không liên quan, khiến mọi Controller phụ thuộc vào cùng một lớp lớn.
+Service names should reflect the goal of the user or system. Avoid creating an overly broad `BookService` with dozens of unrelated methods, forcing every Controller to depend on the same massive class.
 
-### Command và result
+### Command and Result
 
-Đầu vào của một lệnh tạo sách có thể được biểu diễn bằng command:
+The input of a create-book command can be represented as a command:
 
 ```java
 public record CreateBookCommand(
@@ -101,15 +101,15 @@ public interface CreateBookUseCase {
 }
 ```
 
-Command mô tả dữ liệu mà ca sử dụng cần. Nó không nên chứa `HttpServletRequest`, `Model`, `BindingResult`, `ResponseEntity` hoặc đối tượng của template engine. Form HTML có thể có cấu trúc khác command; Controller hoặc mapper chuyển form thành command trước khi gọi use case.
+The command describes the data the use case needs. It should not contain `HttpServletRequest`, `Model`, `BindingResult`, `ResponseEntity`, or template engine objects. HTML forms can have a different structure from commands; the Controller or a mapper converts the form into a command before invoking the use case.
 
-Result là dữ liệu ứng dụng trả về cho adapter. Nó không nhất thiết phải là ViewModel hoặc JSON response; mỗi giao diện có thể định dạng kết quả theo nhu cầu riêng.
+The result is application data returned to the adapter. It does not have to be a ViewModel or JSON response; each interface can format the result for its own needs.
 
-## 4. Model bảo vệ quy tắc của sách
+## 4. The Model Protects Book Rules
 
-Model phải tự bảo vệ những điều kiện luôn đúng, kể cả khi một use case khác hoặc một tác vụ nền gọi nó.
+The Model must enforce conditions that must always hold true, even when invoked by another use case or a background job.
 
-Ví dụ một entity JPA có hành vi miền:
+Example of a JPA entity with domain behavior:
 
 ```java
 @Entity
@@ -161,7 +161,7 @@ public class Book {
 
         if (initialCopies < 0) {
             throw new InvalidBookDataException(
-                "Số bản ban đầu không được âm"
+                "Initial copies must not be negative"
             );
         }
         book.totalCopies = initialCopies;
@@ -176,13 +176,13 @@ public class Book {
             String category,
             int publishedYear) {
         ensureNotArchived();
-        this.title = requireText(title, "Tiêu đề");
-        this.author = requireText(author, "Tác giả");
-        this.category = requireText(category, "Thể loại");
+        this.title = requireText(title, "Title");
+        this.author = requireText(author, "Author");
+        this.category = requireText(category, "Category");
 
         int currentYear = Year.now().getValue();
         if (publishedYear < 1450 || publishedYear > currentYear) {
-            throw new InvalidBookDataException("Năm xuất bản không hợp lệ");
+            throw new InvalidBookDataException("Invalid publication year");
         }
         this.publishedYear = publishedYear;
     }
@@ -191,7 +191,7 @@ public class Book {
         ensureNotArchived();
         if (quantity <= 0) {
             throw new InvalidStockChangeException(
-                "Số bản tăng phải lớn hơn 0"
+                "Increased quantity must be greater than 0"
             );
         }
         totalCopies += quantity;
@@ -202,7 +202,7 @@ public class Book {
         ensureNotArchived();
         if (quantity <= 0 || quantity > availableCopies) {
             throw new InvalidStockChangeException(
-                "Số bản giảm không hợp lệ"
+                "Invalid stock decrease quantity"
             );
         }
         totalCopies -= quantity;
@@ -215,7 +215,7 @@ public class Book {
         }
         if (availableCopies != totalCopies) {
             throw new BookHasActiveLoansException(
-                "Không thể lưu trữ sách đang có bản được mượn"
+                "Cannot archive a book with borrowed copies"
             );
         }
         archived = true;
@@ -223,7 +223,7 @@ public class Book {
 
     private void ensureNotArchived() {
         if (archived) {
-            throw new ArchivedBookException("Sách đã được lưu trữ");
+            throw new ArchivedBookException("Book is already archived");
         }
     }
 
@@ -233,14 +233,14 @@ public class Book {
             .replace(" ", "")
             .toUpperCase(Locale.ROOT);
         if (!normalized.matches("(97[89])?[0-9]{9}[0-9X]")) {
-            throw new InvalidBookDataException("ISBN không hợp lệ");
+            throw new InvalidBookDataException("Invalid ISBN");
         }
         return normalized;
     }
 
     private static String requireText(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new InvalidBookDataException(field + " không được để trống");
+            throw new InvalidBookDataException(field + " must not be blank");
         }
         return value.trim();
     }
@@ -257,25 +257,25 @@ public class Book {
 }
 ```
 
-Đây là ví dụ minh họa cho cấu trúc domain, không phải lớp hoàn chỉnh cho mọi quy tắc ISBN hoặc nghiệp vụ thư viện. Trong ứng dụng thực tế, cần kiểm tra checksum ISBN-10/ISBN-13, quy tắc năm xuất bản, lịch sử mượn và các trường hợp sách đang được giữ chỗ. Việc dùng `Year.now()` cũng nên được đưa qua clock abstraction nếu cần test chính xác theo thời gian.
+This is an illustrative example of domain structure, not a complete class for every ISBN rule or library workflow. In a real application, you should verify ISBN-10/ISBN-13 checksums, publication year rules, loan history, and reserved-copy cases. Using `Year.now()` should also be routed through a clock abstraction if deterministic time-based testing is needed.
 
-Điểm quan trọng:
+Key points:
 
-- Constructor được bảo vệ để entity không bị tạo tùy tiện.
-- Factory `create` tạo trạng thái ban đầu hợp lệ.
-- Các phương thức thay đổi trạng thái kiểm tra điều kiện miền.
-- `@Version` hỗ trợ phát hiện cập nhật cạnh tranh.
-- Unique constraint bảo vệ ISBN ở database.
+- The constructor is protected so the entity cannot be instantiated arbitrarily.
+- The `create` factory establishes a valid initial state.
+- State-changing methods check domain conditions.
+- `@Version` supports detecting concurrent updates.
+- The unique constraint protects ISBN at the database level.
 
-Database cũng có thể bổ sung `CHECK` constraint cho `total_copies >= 0` và `available_copies >= 0`. Domain validation giúp trả lỗi dễ hiểu; constraint bảo vệ dữ liệu khi có script hoặc luồng ghi khác ứng dụng.
+The database can also add `CHECK` constraints for `total_copies >= 0` and `available_copies >= 0`. Domain validation provides understandable errors; constraints protect data when scripts or write paths outside the application exist.
 
-Không nên đưa mọi validation vào Controller. Controller có thể kiểm tra trường bắt buộc để phản hồi sớm, nhưng domain vẫn cần bảo vệ bất biến.
+Do not place all validation in the Controller. The Controller can check required fields for early feedback, but the domain must still enforce invariants.
 
-## 5. Thiết kế Repository
+## 5. Designing the Repository
 
-Repository cung cấp các thao tác persistence theo ngôn ngữ của miền. Với ứng dụng Spring Data JPA, có thể định nghĩa:
+The repository provides persistence operations in the language of the domain. In a Spring Data JPA application, it can be defined as follows:
 
-Trong ứng dụng nhỏ chấp nhận phụ thuộc Spring Data ở application layer, repository có thể được dùng trực tiếp:
+In a small application where a Spring Data dependency in the application layer is acceptable, the repository can be used directly:
 
 ```java
 public interface BookRepository extends JpaRepository<Book, UUID> {
@@ -287,20 +287,20 @@ public interface BookRepository extends JpaRepository<Book, UUID> {
 }
 ```
 
-Đây là lựa chọn đơn giản cho dự án Spring tập trung vào MVC; các use case dùng port `BookStore` ở phần sau minh họa cách tách application khỏi framework.
+This is a simple option for a Spring project focused on MVC; the use cases using the `BookStore` port in the following sections illustrate how to decouple the application from the framework.
 
-Các phương thức thể hiện nhu cầu của use case:
+Methods express use case needs:
 
-- `existsByIsbn`: kiểm tra ISBN đã được dùng trước khi tạo.
-- `findByIsbn`: tìm một đầu sách theo ISBN đã chuẩn hóa.
-- `findByIdAndArchivedFalse`: lấy sách còn hoạt động.
-- `save`: lưu aggregate sau khi tạo hoặc thay đổi.
+- `existsByIsbn`: check whether the ISBN is already used before creating.
+- `findByIsbn`: find a book title by normalized ISBN.
+- `findByIdAndArchivedFalse`: retrieve an active book.
+- `save`: persist the aggregate after creation or modification.
 
-Repository không nên có phương thức như `cancelLoanAndSendEmail` hoặc `archiveIfUserIsAdmin`. Đó là orchestration và nghiệp vụ thuộc application/domain. Repository cũng không nên trả `ModelAndView` hoặc response JSON.
+A repository should not contain methods such as `cancelLoanAndSendEmail` or `archiveIfUserIsAdmin`. Those are orchestration and business logic belonging to application/domain. Nor should a repository return `ModelAndView` or JSON responses.
 
-### Repository abstraction và implementation
+### Repository Abstraction and Implementation
 
-Khi muốn application layer độc lập với Spring Data, có thể khai báo port riêng:
+When you want the application layer to be independent of Spring Data, you can declare a dedicated port:
 
 ```java
 public interface BookStore {
@@ -310,7 +310,7 @@ public interface BookStore {
 }
 ```
 
-Adapter persistence triển khai port bằng Spring Data JPA:
+The persistence adapter implements the port using Spring Data JPA:
 
 ```java
 @Repository
@@ -335,13 +335,13 @@ public class JpaBookStore implements BookStore {
 }
 ```
 
-Trong dự án Spring MVC đơn giản, application service có thể phụ thuộc trực tiếp vào Spring Data repository để giảm số lớp. Khi cần thay persistence, kiểm thử độc lập hoặc giữ application/domain không phụ thuộc framework, port và adapter riêng sẽ hữu ích hơn. Không nên tạo abstraction chỉ để đổi tên một interface mà không có lợi ích về ranh giới.
+In a simple Spring MVC project, the application service can depend directly on the Spring Data repository to reduce the number of classes. When you need to swap persistence, test independently, or keep application/domain framework-free, separate ports and adapters are more useful. Do not create an abstraction just to rename an interface without gaining boundary benefits.
 
-Trong ví dụ này, các use case ghi (`CreateBookService`, `UpdateBookDetailsService`, `ArchiveBookService`) phụ thuộc `BookStore`; query service tìm kiếm dùng trực tiếp `SpringDataBookRepository` để minh họa lựa chọn Spring-specific. Một dự án có yêu cầu độc lập framework có thể tạo thêm `BookSearchStore` port và adapter cho truy vấn đọc.
+In this example, write use cases (`CreateBookService`, `UpdateBookDetailsService`, `ArchiveBookService`) depend on `BookStore`; the search query service uses `SpringDataBookRepository` directly to illustrate a Spring-specific choice. A project requiring framework independence can add a `BookSearchStore` port and adapter for read queries as well.
 
-## 6. Use case tạo sách
+## 6. Create Book Use Case
 
-Ca sử dụng tạo sách điều phối việc chuẩn hóa ISBN, kiểm tra trùng, tạo aggregate và lưu:
+The create book use case orchestrates normalizing the ISBN, checking for duplicates, creating the aggregate, and saving:
 
 ```java
 @Service
@@ -371,17 +371,17 @@ public class CreateBookService implements CreateBookUseCase {
 }
 ```
 
-Service tạo aggregate trước để dùng ISBN đã được domain chuẩn hóa khi kiểm tra trùng. Với hệ thống lớn hơn, có thể tách ISBN thành value object để chuẩn hóa và kiểm tra một lần, sau đó truyền kiểu giá trị đó qua các lớp.
+The service creates the aggregate first so it can use the domain-normalized ISBN when checking for duplicates. In a larger system, ISBN can be extracted into a value object to normalize and validate once, then passed across layers.
 
-Nếu chỉ nhân viên thư viện được thêm hoặc chỉnh sửa sách, use case cần kiểm tra quyền dựa trên danh tính đã xác thực. Có thể inject `CurrentActor` và `BookPermissionPolicy` vào service rồi gọi policy trước khi ghi. Bảo vệ route bằng Spring Security là lớp kiểm tra ở adapter; application service vẫn cần bảo vệ hành động nếu use case còn được gọi từ API khác, batch job hoặc message consumer. Ví dụ rút gọn phía trên tập trung vào luồng persistence nên lược bỏ phần policy.
+If only library staff may add or edit books, the use case must check permissions based on the authenticated identity. `CurrentActor` and `BookPermissionPolicy` can be injected into the service and invoked before writing. Securing routes with Spring Security is an adapter-level check; the application service still needs to guard the action if the use case is also invoked from another API, batch job, or message consumer. The condensed example above focuses on the persistence flow and omits the policy part.
 
-Kiểm tra `existsByIsbn` cải thiện thông báo sớm nhưng không đủ để bảo đảm duy nhất khi hai request chạy đồng thời. Cả hai có thể cùng thấy ISBN chưa tồn tại rồi cùng insert. Unique constraint ở database là lớp bảo vệ cuối. Ứng dụng cần bắt lỗi vi phạm unique constraint và ánh xạ thành `DuplicateIsbnException` hoặc lỗi xung đột phù hợp; việc nhận diện constraint nên dựa trên tên constraint hoặc mã lỗi database cụ thể, không bắt mọi `DataIntegrityViolationException` rồi coi là ISBN trùng.
+Checking `existsByIsbn` improves early error reporting, but it is not enough to guarantee uniqueness when two requests run concurrently. Both can see that the ISBN does not exist yet and both insert. A database unique constraint is the final safeguard. The application must catch unique constraint violations and map them to `DuplicateIsbnException` or an appropriate conflict error; identifying the constraint should rely on the specific constraint name or database error code, rather than catching every `DataIntegrityViolationException` and treating it as a duplicate ISBN.
 
-Lỗi vi phạm constraint có thể chỉ xuất hiện khi ORM flush hoặc transaction commit, tức là sau khi thân phương thức service đã chạy xong. Có thể ánh xạ lỗi ở persistence adapter hoặc exception handler nằm ngoài transaction proxy; cần xác định đúng constraint bị vi phạm và không chuyển mọi lỗi dữ liệu thành thông báo ISBN trùng.
+Constraint violation errors may surface only when the ORM flushes or the transaction commits—that is, after the service method body finishes. Errors can be mapped in the persistence adapter or an exception handler outside the transaction proxy; identify the exact violated constraint and do not convert every data error into a duplicate ISBN message.
 
-## 7. Use case cập nhật thông tin sách
+## 7. Update Book Details Use Case
 
-Khi cập nhật, application service tải aggregate, gọi hành vi của Model và lưu:
+When updating, the application service loads the aggregate, calls Model behavior, and saves:
 
 ```java
 public record UpdateBookDetailsCommand(
@@ -421,13 +421,13 @@ public class UpdateBookDetailsService
 }
 ```
 
-Nếu `Book` là entity đang được quản lý bởi persistence context, JPA dirty checking có thể tự ghi thay đổi khi transaction commit; gọi `save` trong ví dụ giúp thể hiện rõ repository boundary và có thể cần thiết tùy abstraction. Không cần tự viết SQL trong service.
+If `Book` is an entity managed by the persistence context, JPA dirty checking can flush changes automatically on transaction commit; calling `save` in the example clarifies the repository boundary and may be required depending on the abstraction. Do not write SQL manually inside the service.
 
-Với cập nhật cạnh tranh, `@Version` giúp phát hiện một request đã thay đổi sách sau khi request hiện tại đọc dữ liệu. Ứng dụng có thể trả `409 Conflict` hoặc yêu cầu người dùng tải lại trang. Không nên âm thầm ghi đè thay đổi mới.
+For concurrent updates, `@Version` helps detect when another request modified the book after the current request read it. The application can return `409 Conflict` or prompt the user to reload the page. Never silently overwrite newer changes.
 
-## 8. Use case thay đổi số bản trong kho
+## 8. Adjust Book Stock Use Case
 
-Điều chỉnh số lượng là một hành động nghiệp vụ có ý nghĩa, không nên là setter tổng quát:
+Adjusting quantities is a meaningful business action and should not be a generic setter:
 
 ```java
 public record AdjustBookStockCommand(
@@ -461,13 +461,13 @@ public class AdjustBookStockService {
 }
 ```
 
-Nếu số bản có thể đồng thời thay đổi bởi nhiều nhân viên hoặc bởi luồng mượn/trả, cần xử lý concurrency bằng optimistic locking, pessimistic locking hoặc cập nhật nguyên tử tùy nghiệp vụ. Không nên chỉ đọc số bản, tính ở Java rồi ghi lại mà không có cơ chế bảo vệ.
+If copy counts can be changed concurrently by multiple staff members or by borrow/return flows, handle concurrency with optimistic locking, pessimistic locking, or atomic updates depending on the business requirements. Do not simply read the count, compute in Java, and write it back without protection.
 
-Trong hệ thống thực tế, giảm số bản trong kho cần phân biệt “đang được mượn” với “bản bị mất/hỏng”. Nếu `totalCopies` giảm thấp hơn số bản đang lưu hành, cần quy tắc nghiệp vụ cụ thể. Ví dụ đơn giản ở trên chỉ cho giảm trong phạm vi `availableCopies`.
+In a real system, decreasing stock needs to distinguish "currently borrowed" from "lost/damaged copies". If `totalCopies` drops below the number of copies currently in circulation, specific business rules are required. The simple example above only allows reductions within `availableCopies`.
 
-## 9. Lưu trữ thay vì xóa tùy tiện
+## 9. Archiving Instead of Arbitrary Deletion
 
-Xóa cứng sách có thể làm mất tham chiếu từ lịch sử mượn, hóa đơn, báo cáo hoặc audit. Với danh mục quản lý lâu dài, thao tác “ngừng sử dụng” thường nên được mô hình hóa bằng archive/soft delete:
+Hard-deleting a book can break references from loan history, invoices, reports, or audit logs. For long-lived managed catalogs, a "discontinue" action should typically be modeled as archive/soft delete:
 
 ```java
 public record ArchiveBookCommand(UUID bookId) {}
@@ -488,11 +488,11 @@ public class ArchiveBookService {
 }
 ```
 
-Domain kiểm tra sách có đang có bản được mượn hoặc giữ chỗ hay không. Query danh sách mặc định loại sách đã archive; màn hình quản trị có thể có bộ lọc riêng để xem lại. Nếu nghiệp vụ cho phép xóa vĩnh viễn, hãy xác định rõ điều kiện và tác động đến dữ liệu lịch sử trước khi cung cấp use case đó.
+The domain verifies whether the book has borrowed or reserved copies. List queries exclude archived books by default; administrative screens can provide a separate filter to view them. If the business permits permanent deletion, clearly define the preconditions and impact on historical data before providing that use case.
 
-## 10. Dịch vụ truy vấn và projection cho danh sách
+## 10. Query Service and Projections for Lists
 
-Trang danh sách thường chỉ cần một phần dữ liệu của sách. Không nhất thiết phải tải toàn bộ entity cho mọi hàng.
+The list page typically needs only a subset of a book's data. There is no need to load the full entity for every row.
 
 Projection:
 
@@ -507,7 +507,7 @@ public interface BookSummaryProjection {
 }
 ```
 
-Repository có thể cung cấp query phân trang:
+The repository can provide a paginated query:
 
 ```java
 public interface SpringDataBookRepository
@@ -551,9 +551,9 @@ public interface SpringDataBookRepository
 }
 ```
 
-Đây là JPQL minh họa; cú pháp `LIKE`, collation và khả năng tận dụng index phụ thuộc database. Với tìm kiếm lớn, cần xem execution plan và cân nhắc full-text search. Không nên cho phép client truyền tên cột sort tùy ý; hãy ánh xạ sort option từ allowlist.
+This is illustrative JPQL; `LIKE` syntax, collation, and index utilization depend on the database. For large-scale search, inspect execution plans and consider full-text search. Do not let clients pass arbitrary sort column names; map sort options from an allowlist.
 
-### Search query và kết quả
+### Search Query and Result
 
 ```java
 public record SearchBooksQuery(
@@ -577,7 +577,7 @@ public interface SearchBooksUseCase {
 }
 ```
 
-Triển khai query service:
+Query service implementation:
 
 ```java
 @Service
@@ -616,13 +616,13 @@ public class SearchBooksService implements SearchBooksUseCase {
 }
 ```
 
-Trong ví dụ này, `Page` và `Pageable` của Spring Data được dùng trong application contract để dễ tích hợp với Spring MVC. Nếu cần application layer độc lập framework, có thể định nghĩa `PageQuery` và `PageResult<T>` riêng rồi chuyển đổi ở adapter persistence.
+In this example, Spring Data's `Page` and `Pageable` are used in the application contract for easy integration with Spring MVC. If the application layer must be framework-independent, define custom `PageQuery` and `PageResult<T>` types and convert them in the persistence adapter.
 
-## 11. Controller chỉ gọi use case
+## 11. The Controller Only Calls Use Cases
 
-Controller nhận tham số, chuyển thành query/command và tạo response:
+The Controller receives parameters, converts them into queries/commands, and produces responses:
 
-Form là DTO của giao diện, tách khỏi command ứng dụng:
+The form is a UI DTO, separated from the application command:
 
 ```java
 public record CreateBookForm(
@@ -635,7 +635,7 @@ public record CreateBookForm(
 ) {}
 ```
 
-Giới hạn `@Max(2100)` ở form chỉ là ví dụ cấu hình cho một giai đoạn triển khai; domain vẫn cần kiểm tra năm hiện tại và quy tắc thực tế. Các lớp form, command và domain có thể ở package riêng.
+The `@Max(2100)` bound on the form is merely an example configuration for a deployment phase; the domain still needs to check against the current year and actual rules. Form, command, and domain classes can reside in separate packages.
 
 ```java
 @Controller
@@ -681,44 +681,44 @@ public class BookController {
             )
         );
 
-        redirect.addFlashAttribute("message", "Đã thêm sách");
+        redirect.addFlashAttribute("message", "Book added");
         return "redirect:/books/" + result.bookId();
     }
 }
 ```
 
-`CreateBookForm` là DTO dành cho form và có thể dùng Bean Validation như `@NotBlank`, `@Size`, `@Min` hoặc `@Max`. Các kiểm tra này cải thiện phản hồi giao diện; `Book.create` vẫn phải bảo vệ quy tắc miền. Trong ứng dụng thực tế, nên tách Controller đọc và Controller ghi khi lớp bắt đầu có quá nhiều trách nhiệm.
+`CreateBookForm` is a form DTO and can use Bean Validation annotations such as `@NotBlank`, `@Size`, `@Min`, or `@Max`. These checks improve UI feedback; `Book.create` must still protect domain rules. In a real application, separate read Controllers from write Controllers when a class starts accumulating too many responsibilities.
 
-## 12. Transaction đặt ở application service
+## 12. Placing Transactions on the Application Service
 
-Transaction nên bao quanh một ca sử dụng có thay đổi dữ liệu:
+A transaction should wrap a use case that modifies data:
 
 ```java
 @Transactional
 public CreateBookResult execute(CreateBookCommand command) {
-    // Kiểm tra trùng ISBN, tạo Book và lưu.
+    // Check duplicate ISBN, create Book, and save.
 }
 
 @Transactional(readOnly = true)
 public Page<BookListItem> execute(SearchBooksQuery query) {
-    // Truy vấn danh sách sách.
+    // Query book list.
 }
 ```
 
-Một số nguyên tắc:
+Some principles:
 
-- Mở transaction ở ranh giới application service để các bước của use case cùng thành công hoặc cùng rollback.
-- Dùng `readOnly = true` cho query nếu phù hợp với transaction manager và ORM.
-- Không mở transaction trong View.
-- Không giữ transaction khi chờ người dùng hoặc gọi dịch vụ mạng lâu.
-- Nếu một use case ghi nhiều repository, hãy xác định rõ chúng có cần cùng transaction không.
-- Tác động ngoài database như gửi email nên được xử lý sau commit qua event/outbox khi cần độ tin cậy.
+- Open transactions at the application service boundary so the use case steps succeed or roll back together.
+- Use `readOnly = true` for queries when appropriate for the transaction manager and ORM.
+- Do not open transactions in the View.
+- Do not hold transactions open while waiting for user input or slow network calls.
+- If a use case writes to multiple repositories, clarify whether they need the same transaction.
+- External side effects such as sending emails should be processed after commit via events/outbox when reliability is needed.
 
-Không nên đặt `@Transactional` chỉ ở repository rồi gọi nhiều repository từ Controller. Khi đó mỗi thao tác có thể commit riêng và để lại dữ liệu một phần nếu bước sau thất bại.
+Do not place `@Transactional` solely on repositories and then call multiple repositories from the Controller. Doing so allows each operation to commit independently and leaves partial data if a subsequent step fails.
 
-## 13. Dependency Injection và hướng phụ thuộc
+## 13. Dependency Injection and Dependency Direction
 
-Application service nhận repository qua constructor injection:
+The application service receives repositories via constructor injection:
 
 ```java
 @Service
@@ -728,9 +728,9 @@ public class CreateBookService implements CreateBookUseCase {
 }
 ```
 
-Spring tạo implementation và inject dependency khi khởi tạo bean. Constructor injection giúp dependency hiển thị rõ, dễ tạo unit test và tránh object ở trạng thái chưa được khởi tạo đầy đủ.
+Spring creates the implementation and injects dependencies at bean initialization. Constructor injection makes dependencies explicit, simplifies unit testing, and prevents objects from existing in a partially initialized state.
 
-Hướng phụ thuộc mong muốn:
+Desired dependency direction:
 
 ```mermaid
 flowchart LR
@@ -741,41 +741,41 @@ flowchart LR
     INFRA --> DOMAIN
 ```
 
-Khi dùng Spring Data repository trực tiếp, application service phụ thuộc abstraction do Spring Data cung cấp. Khi dùng port riêng, application khai báo `BookStore`, persistence adapter triển khai port. Cả hai cách đều có thể hợp lý tùy quy mô và yêu cầu độc lập framework; quan trọng là View và Controller không phụ thuộc trực tiếp persistence implementation.
+When using a Spring Data repository directly, the application service depends on the abstraction provided by Spring Data. When using a custom port, the application declares `BookStore` and the persistence adapter implements the port. Both approaches can be reasonable depending on scale and framework-independence goals; what matters is that the View and Controller do not depend directly on persistence implementations.
 
-## 14. Xử lý lỗi tại đúng ranh giới
+## 14. Handling Errors at the Right Boundary
 
-Các lớp có thể phát sinh lỗi khác nhau:
+Different layers can raise different errors:
 
-| Lỗi | Nơi phát hiện | Xử lý |
+| Error | Where Detected | Handling |
 |---|---|---|
-| Form thiếu tiêu đề | Form validation | Hiển thị lỗi cạnh trường |
-| ISBN sai định dạng | Value object/domain | Ánh xạ thành lỗi dữ liệu đầu vào |
-| ISBN đã tồn tại | Application/database constraint | Thông báo trùng ISBN |
-| Không tìm thấy sách | Application service | Trả trang 404 hoặc API 404 |
-| Sách đã lưu trữ | Domain | Từ chối thay đổi |
-| Số bản giảm không hợp lệ | Domain | Hiển thị thông báo nghiệp vụ |
-| Cập nhật đồng thời | Persistence/optimistic lock | Trả conflict và yêu cầu tải lại |
-| Database unavailable | Persistence adapter | Log nội bộ và trả lỗi máy chủ phù hợp |
+| Form missing title | Form validation | Display error next to field |
+| Malformed ISBN | Value object/domain | Map to input data error |
+| ISBN already exists | Application/database constraint | Notify duplicate ISBN |
+| Book not found | Application service | Return 404 page or API 404 |
+| Book archived | Domain | Reject modification |
+| Invalid stock decrease | Domain | Display business message |
+| Concurrent update | Persistence/optimistic lock | Return conflict and ask to reload |
+| Database unavailable | Persistence adapter | Log internally and return appropriate server error |
 
-Không để repository trả `null` rồi bắt Controller đoán nguyên nhân. Dùng `Optional`, exception có ý nghĩa hoặc result type rõ ràng. Không trả stack trace, câu SQL hoặc thông tin kết nối database cho người dùng.
+Do not let repositories return `null` and force the Controller to guess the cause. Use `Optional`, meaningful exceptions, or explicit result types. Do not expose stack traces, SQL queries, or database connection details to users.
 
-`@ControllerAdvice` có thể ánh xạ exception sang HTML hoặc API error response. Application service nên ném lỗi ứng dụng/domain, không tự tạo `ModelAndView` hoặc `ResponseEntity`.
+`@ControllerAdvice` can map exceptions to HTML or API error responses. The application service should throw application/domain errors rather than building `ModelAndView` or `ResponseEntity` itself.
 
-## 15. Kiểm thử Application Service và Repository
+## 15. Testing Application Services and Repositories
 
-Tách service và repository giúp kiểm thử theo từng trách nhiệm:
+Separating services and repositories allows testing by responsibility:
 
-| Loại test | Điều cần kiểm tra |
+| Test Type | What to Verify |
 |---|---|
-| Unit test domain | ISBN, tiêu đề, số bản và quy tắc archive |
-| Unit test application service | Điều phối repository, gọi hành vi Model, kết quả và lỗi |
-| Repository integration test | Query, projection, unique constraint và mapping ORM |
-| Controller test | Binding form, gọi use case và redirect/view |
-| Security test | Người dùng không thể xem hoặc thay đổi sách ngoài quyền |
-| Concurrency test | Hai request cập nhật cùng sách được xử lý theo version/lock |
+| Domain unit test | ISBN, title, copy counts, and archive rules |
+| Application service unit test | Repository orchestration, calling Model behavior, results, and errors |
+| Repository integration test | Queries, projections, unique constraints, and ORM mapping |
+| Controller test | Form binding, calling use case, and redirect/view |
+| Security test | Users cannot view or modify books outside their permissions |
+| Concurrency test | Two requests updating the same book are handled via version/lock |
 
-### Unit test cho application service
+### Unit Test for Application Service
 
 ```java
 @Test
@@ -806,17 +806,17 @@ void createsBookAndReturnsIdentifier() {
 }
 ```
 
-Đây là test minh họa và giả định `Book.create` chuẩn hóa ISBN trước khi service kiểm tra repository. Trong triển khai hoàn chỉnh, nên gom chuẩn hóa vào value object dùng chung nếu nhiều use case cần xử lý ISBN, tránh các lớp tự định nghĩa quy tắc khác nhau.
+This is an illustrative test and assumes `Book.create` normalizes the ISBN before the service checks the repository. In a full implementation, centralize normalization in a shared value object if multiple use cases process ISBNs, avoiding divergent rules across classes.
 
-### Integration test cho unique ISBN
+### Integration Test for Unique ISBN
 
-Unit test mock repository không chứng minh database thực sự ngăn hai ISBN trùng nhau. Repository integration test nên dùng database tương đương môi trường triển khai để xác minh unique constraint. Khi kiểm thử hai request đồng thời, cả hai có thể cùng vượt qua bước `existsByIsbn`; chỉ unique constraint mới bảo đảm một insert thành công.
+Unit tests with mocked repositories do not prove the database actually prevents duplicate ISBNs. Repository integration tests should use a database matching the deployment environment to verify the unique constraint. When testing two concurrent requests, both can pass `existsByIsbn`; only the unique constraint ensures a single insert succeeds.
 
-Với Spring Boot, Testcontainers có thể chạy PostgreSQL/MySQL đúng loại database mà ứng dụng dùng. H2 hữu ích cho một số test nhanh nhưng không thay thế được kiểm tra các khác biệt về constraint, isolation, collation và SQL dialect.
+With Spring Boot, Testcontainers can run PostgreSQL/MySQL matching the database the application uses. H2 is useful for some fast tests, but it cannot replace testing differences in constraints, isolation, collation, and SQL dialects.
 
-## 16. Cấu trúc package theo tính năng
+## 16. Package Structure by Feature
 
-Một cấu trúc theo feature có thể như sau:
+A feature-based structure can look like this:
 
 ```text
 books/
@@ -854,54 +854,54 @@ books/
     BookDetailsViewModel.java
 ```
 
-Tên và cách chia package có thể thay đổi theo quy mô. Với ứng dụng nhỏ, không cần tạo nhiều interface và folder chỉ để tuân theo sơ đồ. Hãy bắt đầu từ ranh giới rõ ràng rồi tách khi trách nhiệm hoặc số lượng use case tăng lên.
+Package names and organization can vary by scale. For small applications, avoid creating many interfaces and folders just to follow a diagram. Start with clear boundaries and split as responsibilities or use cases grow.
 
-## 17. Những lỗi tổ chức thường gặp
+## 17. Common Organizational Mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Controller gọi nhiều repository trực tiếp | Orchestration và transaction phân tán | Gọi application service theo use case |
-| Service chỉ là lớp chuyển tiếp không có ý nghĩa | Tăng số lớp nhưng không tăng ranh giới | Chỉ tạo service khi có orchestration hoặc hợp đồng hữu ích |
-| Một `BookService` chứa mọi chức năng | Khó hiểu trách nhiệm và khó test | Tách theo use case hoặc nhóm hành vi liên quan |
-| Repository chứa quy tắc nghiệp vụ | Persistence quyết định hành vi domain | Đưa quy tắc vào Model/application |
-| Model chỉ có getter/setter | Bất biến bị rải trong Controller/service | Dùng phương thức domain có ý nghĩa |
-| View nhận entity JPA | Coupling và lazy query | DTO/ViewModel hoặc projection |
-| Dùng `deleteById` cho mọi trường hợp | Mất lịch sử và tham chiếu | Use case archive khi nghiệp vụ cần lưu vết |
-| Chỉ kiểm tra ISBN trước khi insert | Race condition có thể tạo trùng | Unique constraint và xử lý conflict |
-| Transaction nằm ở Controller | Khó tái sử dụng use case và dễ commit từng phần | Transaction tại application boundary |
-| Bắt mọi exception rồi trả thông báo chung | Che giấu lỗi và khó vận hành | Exception có nghĩa, mapping tại adapter |
+| Controller calls multiple repositories directly | Scattered orchestration and transactions | Call application service per use case |
+| Service is just a meaningless pass-through | More classes without better boundaries | Create a service only when it adds orchestration or a useful contract |
+| One `BookService` contains every feature | Hard to understand responsibilities and hard to test | Split by use case or related behavior group |
+| Repository contains business rules | Persistence dictates domain behavior | Move rules into Model/application |
+| Model has only getters/setters | Invariants are scattered in Controller/service | Use meaningful domain methods |
+| View receives JPA entity | Coupling and lazy queries | Use DTO/ViewModel or projection |
+| Using `deleteById` for everything | Lost history and references | Use an archive use case when business needs audit trails |
+| Checking ISBN only before insert | Race condition can create duplicates | Unique constraint and conflict handling |
+| Transactions placed on Controller | Hard to reuse use cases and prone to partial commits | Transactions at application boundary |
+| Catching all exceptions and returning a generic message | Masks errors and hurts operations | Meaningful exceptions mapped at adapter |
 
-## 18. Quy trình triển khai một chức năng mới
+## 18. Process for Implementing a New Feature
 
-Khi thêm chức năng “tăng số bản sách”, có thể thực hiện theo trình tự:
+When adding an "increase book stock" feature, follow this sequence:
 
-1. **Mô tả hành vi.** Ai được tăng số bản, điều kiện nào hợp lệ, có cần lưu lý do điều chỉnh không?
-2. **Xác định bất biến.** Số lượng phải lớn hơn 0; sách đã archive không được điều chỉnh.
-3. **Thêm hành vi Model.** Ví dụ `book.increaseStock(quantity)`.
-4. **Tạo command/use case.** `AdjustBookStockCommand` mang ID, số lượng và loại điều chỉnh.
-5. **Dùng repository.** Tải sách đang hoạt động trong transaction.
-6. **Điều phối trong application service.** Gọi hành vi Model và lưu thay đổi.
-7. **Tạo adapter.** Controller nhận form/API request và chuyển sang command.
-8. **Tạo ViewModel.** Trình bày số bản mới và thông báo kết quả.
-9. **Kiểm thử.** Kiểm tra số lượng không hợp lệ, sách archive, không tìm thấy và cập nhật đồng thời.
+1. **Describe behavior.** Who can increase stock, what conditions are valid, and should an adjustment reason be stored?
+2. **Identify invariants.** Quantity must be greater than 0; archived books cannot be adjusted.
+3. **Add Model behavior.** For example, `book.increaseStock(quantity)`.
+4. **Create command/use case.** `AdjustBookStockCommand` carries ID, quantity, and adjustment type.
+5. **Use repository.** Load the active book inside a transaction.
+6. **Orchestrate in application service.** Invoke Model behavior and save changes.
+7. **Create adapter.** Controller accepts form/API request and translates to command.
+8. **Create ViewModel.** Present the new stock count and result notice.
+9. **Test.** Check invalid quantities, archived books, not found, and concurrent updates.
 
-Thứ tự này giúp quy tắc được thiết kế trước giao diện. Khi một chức năng mới được gọi từ API, batch job hoặc một giao diện khác, nó vẫn dùng cùng ca sử dụng và quy tắc.
+This order ensures rules are designed before UI. When a new feature is called from an API, batch job, or another interface, it still uses the same use case and rules.
 
-## 19. Checklist rà soát
+## 19. Review Checklist
 
-- Mỗi application service có đại diện cho một ca sử dụng hoặc nhóm hành vi liên quan rõ ràng không?
-- Command/query có độc lập với `HttpServletRequest`, View và template không?
-- Model có bảo vệ bất biến của sách thay vì chỉ cung cấp setter không?
-- Repository có tập trung vào truy cập dữ liệu và không quyết định quy tắc nghiệp vụ không?
-- Transaction có bao quanh toàn bộ ca sử dụng cần tính nguyên tử không?
-- Query danh sách có projection, lọc và phân trang phù hợp không?
-- ISBN có được chuẩn hóa nhất quán và có unique constraint không?
-- Cập nhật đồng thời có version hoặc cơ chế khóa phù hợp không?
-- Lưu trữ sách có bảo toàn lịch sử và tham chiếu nghiệp vụ không?
-- Controller có gọi use case thay vì tự điều phối nhiều repository không?
-- View nhận DTO/ViewModel thay vì entity persistence không?
-- Unit test và integration test có kiểm tra đúng ranh giới từng lớp không?
+- Does each application service represent a clear use case or group of related behaviors?
+- Are commands/queries independent of `HttpServletRequest`, Views, and templates?
+- Does the Model protect book invariants instead of merely exposing setters?
+- Does the repository focus on data access without deciding business rules?
+- Do transactions wrap the entire use case requiring atomicity?
+- Do list queries use appropriate projections, filtering, and pagination?
+- Is ISBN consistently normalized and protected by a unique constraint?
+- Do concurrent updates have versioning or an appropriate locking mechanism?
+- Does archiving books preserve history and business references?
+- Does the Controller call use cases rather than orchestrating multiple repositories itself?
+- Does the View receive DTOs/ViewModels rather than persistence entities?
+- Do unit tests and integration tests verify each layer's proper boundary?
 
-## Kết luận
+## Conclusion
 
-Trong ví dụ quản lý sách, application service điều phối từng ca sử dụng như tạo, sửa, điều chỉnh tồn kho, lưu trữ và tìm kiếm. Repository cung cấp hợp đồng đọc/ghi dữ liệu, còn Model bảo vệ quy tắc như ISBN, số bản và trạng thái archive. Controller chuyển request thành command/query và View chỉ trình bày kết quả. Đặt transaction tại application boundary, dùng projection cho luồng đọc và constraint/version ở database giúp ứng dụng dễ kiểm thử, tránh trùng dữ liệu và giữ cho các trách nhiệm MVC rõ ràng khi chức năng tăng lên.
+In the book management example, application services orchestrate individual use cases such as creating, editing, adjusting stock, archiving, and searching. Repositories provide the data read/write contract, while the Model enforces rules such as ISBN format, copy counts, and archive status. The Controller converts requests into commands/queries and the View simply presents the results. Placing transactions at the application boundary, using projections for read paths, and enforcing constraints/versions in the database make the application easier to test, prevent duplicate data, and keep MVC responsibilities clear as features grow.

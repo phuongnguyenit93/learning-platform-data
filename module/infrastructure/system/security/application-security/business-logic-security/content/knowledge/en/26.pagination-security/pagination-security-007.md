@@ -1,90 +1,90 @@
-# Pagination authorization tests: kiểm thử phân quyền trên mọi trang dữ liệu
+# Pagination authorization tests: testing authorization across all pages of data
 
-Trong chương **Pagination Security**, pagination authorization tests kiểm chứng rằng quyền dữ liệu được giữ ở từng trang, toàn bộ quá trình duyệt và các metadata đi kèm. Trang đầu đúng không chứng minh trang tiếp theo đúng; một cursor hợp lệ cũng không tự cấp quyền đọc mọi bản ghi sau vị trí của nó.
+In the **Pagination Security** chapter, pagination authorization tests verify that data permissions are upheld on every individual page, across the entire traversal, and in accompanying metadata. A correct first page does not prove the next page is correct; a valid cursor also does not automatically grant permission to read all records after its position.
 
-Trong module bảo vệ logic nghiệp vụ, phân trang thường xuất hiện ở danh sách chờ duyệt, lịch sử giao dịch hoặc màn hình chọn đối tượng xử lý hàng loạt. Nếu page, count, cursor hay worker xuất dữ liệu dùng scope khác nhau, người dùng có thể thấy thông tin ngoài quyền hoặc đưa những đối tượng chưa được phép vào một hành động tiếp theo.
+In the business logic protection module, pagination commonly appears in pending-approval lists, transaction histories, or screens selecting objects for bulk processing. If pages, counts, cursors, or export workers use different scopes, users can see out-of-permission information or push unauthorized objects into downstream actions.
 
-Bài học dùng danh sách đề nghị chi có tenant, người tạo và bộ phận. Nội dung mô tả cách thiết kế kiểm thử và mã minh họa trong môi trường được kiểm soát, không phải kết quả chạy test trên một hệ thống cụ thể.
+This lesson uses an expense request list with tenant, creator, and department. The content describes test design and illustrative code in a controlled environment, not test execution results on a specific system.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định invariant về dữ liệu, thứ tự và metadata của một API phân trang.
-- Tạo fixture khiến lỗi thiếu scope hoặc lọc quyền sau phân trang dễ xuất hiện.
-- Xây oracle độc lập cho từng trang và toàn bộ tập được phép.
-- Kiểm thử cursor được chuyển sang actor, tenant hoặc truy vấn khác.
-- Kiểm tra cache, quyền thay đổi, dữ liệu biến động và luồng xuất dữ liệu.
-- Phân biệt việc được thấy một dòng với quyền thực hiện hành động trên dòng đó.
+- Define invariants for data, ordering, and metadata of a paginated API.
+- Build fixtures that expose missing scopes or post-pagination permission filtering bugs.
+- Construct independent oracles for individual pages and the entire permitted set.
+- Test cursors transferred to another actor, tenant, or query.
+- Verify caches, changing permissions, mutating data, and export flows.
+- Distinguish seeing a row from having permission to perform actions on that row.
 
-## 1. Xác định chính xác hợp đồng cần kiểm chứng
+## 1. Precisely define the contract to verify
 
-Với mỗi request đã xác minh actor và tenant, các invariant cơ bản là:
+For each request with verified actor and tenant, the core invariants are:
 
 ```text
-mọi bản ghi trả về đều thuộc phạm vi được phép đọc
-mọi trường trả về đều được phép đọc trên bản ghi đó
-count, hasNext và metadata tuân thủ cùng phạm vi
-cursor hoặc offset không làm mất các điều kiện quyền
-quyền được đánh giá theo ngữ nghĩa hiệu lực đã công bố
-request đọc không tự tạo quyết định hay hiệu ứng nghiệp vụ trái phép
+every returned record belongs to the permitted read scope
+every returned field is permitted to be read on that record
+count, hasNext, and metadata adhere to the exact same scope
+cursor or offset never drops permission conditions
+permissions are evaluated under the published effective semantics
+read requests never silently produce unauthorized business decisions or side effects
 ```
 
-Cần thêm hợp đồng về tính đầy đủ và thứ tự:
+Add contract details regarding completeness and ordering:
 
-- Có yêu cầu trang đầy kích thước khi còn dữ liệu hợp lệ không?
-- Thứ tự có xác định và có khóa phân xử khi các giá trị sort bằng nhau không?
-- Count là chính xác, ước tính hay không được trả?
-- Có cửa sổ kết quả tối đa hoặc giới hạn tổng lượt đọc không?
-- Khi dữ liệu thay đổi giữa hai request, API cam kết snapshot hay chỉ đọc trạng thái từng lần?
+- Are full-sized pages required while valid data remains?
+- Is ordering deterministic and equipped with a tie-breaker when sort values collide?
+- Is count exact, estimated, or omitted?
+- Is there a maximum result window or total traversal limit?
+- When data changes between two requests, does the API promise a snapshot or only per-request state?
 
-Không dùng một oracle đòi snapshot bất biến để đánh giá một API chỉ cam kết đọc dữ liệu hiện hành. Tuy nhiên, dữ liệu thay đổi không phải lý do để trả bản ghi ngoài quyền.
+Do not use an oracle demanding an immutable snapshot to evaluate an API that only promises reading live data. However, changing data is never a reason to return out-of-permission records.
 
-## 2. Tách các thuộc tính kiểm thử
+## 2. Separate test properties
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Question to answer |
 | --- | --- |
-| Tính đúng phạm vi | Có bản ghi hoặc trường nào ngoài quyền xuất hiện không? |
-| Tính đầy đủ trong hợp đồng | Các bản ghi được phép có bị mất khi duyệt hết tập ổn định không? |
-| Tính duy nhất | Có trùng bản ghi ngoài ngữ nghĩa cho phép không? |
-| Thứ tự | Kết quả có theo sort và khóa phân xử đã định không? |
-| Metadata | Count, cursor và cờ còn trang có cùng biểu diễn tập được phép không? |
-| Ràng buộc ngữ cảnh | Token trang có bị dùng để đổi actor, tenant, filter hoặc sort trái hợp đồng không? |
-| Hiệu lực quyền | Quyền bị thu hồi hoặc thay đổi giữa các trang được xử lý đúng không? |
-| Quyền hành động | Thấy một dòng có bị coi nhầm là được duyệt, sửa hoặc xuất mọi trường không? |
+| Scope correctness | Do any out-of-permission records or fields appear? |
+| Completeness within contract | Are permitted records lost when traversing a stable set to completion? |
+| Uniqueness | Are records duplicated outside allowed semantics? |
+| Ordering | Do results follow the defined sort and tie-breaker? |
+| Metadata | Do count, cursor, and has-more flags represent the same permitted set? |
+| Context binding | Can page tokens be reused to switch actor, tenant, filters, or sort against contract? |
+| Permission validity | Are revoked or changed permissions between pages handled properly? |
+| Action authorization | Is seeing a row mistaken for permission to approve, edit, or export all fields? |
 
-Chỉ kiểm tra “không có ID của tenant B” có thể bỏ sót việc API luôn trả rỗng. Chỉ kiểm tra đủ số lượng có thể bỏ sót việc trả đúng số dòng nhưng sai người sở hữu.
+Checking only "no IDs from tenant B" can miss an API that always returns empty. Checking only row counts can miss returning the right number of rows belonging to the wrong owner.
 
-Một bộ test tốt kết hợp nhiều thuộc tính và có ca đối chứng thành công.
+A strong test suite combines multiple properties and includes positive control cases.
 
-## 3. Tạo fixture xen kẽ dữ liệu được phép và bị cấm
+## 3. Build interleaved fixtures of permitted and forbidden data
 
-Giả sử page size trong test là 3 và có dữ liệu:
+Suppose page size in tests is 3 and the dataset is:
 
-| Nhóm | Tenant | Bộ phận | Người tạo | Số bản ghi |
+| Group | Tenant | Department | Creator | Record count |
 | --- | --- | --- | --- | --- |
 | A-own | A | D1 | User A | 7 |
-| A-peer | A | D1 | User khác | 3 |
-| A-other-dept | A | D2 | Người khác | 4 |
-| B | B | Bộ phận tương ứng của B | User B | 5 |
+| A-peer | A | D1 | Other user | 3 |
+| A-other-dept | A | D2 | Other user | 4 |
+| B | B | B's corresponding dept | User B | 5 |
 
-Chính sách ví dụ:
+Example policy:
 
-- User A thông thường chỉ đọc 7 đề nghị do mình tạo.
-- Reviewer A có phạm vi D1 đọc 10 đề nghị của A-own và A-peer.
-- User B đọc dữ liệu được phép trong B.
-- User AB có membership ở cả A và B, nhưng mỗi request dùng một scope đã xác minh.
-- Chủ thể quản trị xuyên tenant có một hợp đồng và nhóm test riêng.
+- Regular User A only reads the 7 requests they created.
+- Reviewer A with D1 scope reads all 10 requests in A-own and A-peer.
+- User B reads permitted data within B.
+- User AB has memberships in both A and B, yet each request uses one verified scope.
+- Cross-tenant administrative principals have a separate contract and test group.
 
-Đặt timestamp xen kẽ giữa các nhóm thay vì xếp mọi dữ liệu A trước rồi mới tới B. Nếu implementation phân trang toàn cục rồi mới lọc quyền, sự xen kẽ sẽ dễ tạo trang sai hoặc metadata sai.
+Interleave timestamps across groups rather than placing all A data first and B afterward. If an implementation paginates globally and filters permissions afterward, interleaving easily exposes wrong pages or wrong metadata.
 
-Tạo một vài timestamp bằng nhau để kiểm tra khóa phân xử. Nếu schema cho phép ID cục bộ trùng giữa tenant, dùng cả trường hợp đó; nếu ID bắt buộc duy nhất toàn cục, giữ đúng schema và thử ID thật của tenant khác.
+Create a few identical timestamps to test the tie-breaker key. If the schema allows duplicate local IDs across tenants, test that case too; if IDs must be globally unique, follow the exact schema and probe real IDs of other tenants.
 
-Dùng chuỗi đánh dấu tổng hợp trong dữ liệu B và trường nội bộ để phát hiện rò rỉ. Chuỗi đó không thay thế oracle về ID, field và count, nhưng hỗ trợ điều tra khi test thất bại.
+Use synthetic marker strings in B's data and internal fields to detect leaks. Such markers do not replace ID, field, and count oracles, yet aid investigation when tests fail.
 
-## 4. Oracle phải độc lập với implementation đang được kiểm tra
+## 4. The oracle must be independent of the implementation under test
 
-Với fixture ổn định, viết tập ID kỳ vọng từ bảng quyền và thứ tự đã định. Không gọi chính hàm `canRead` của production để tính expected nếu đó là phần đang được kiểm chứng.
+On a stable fixture, write out the expected ID set from the permission table and defined ordering. Do not call production's own `canRead` function to compute expected results if that is part of what is being verified.
 
-Ví dụ cho User A:
+Example for User A:
 
 ```text
 expectedOrderedIds = [A01, A02, A03, A04, A05, A06, A07]
@@ -95,54 +95,54 @@ page 3 = [A07]
 exact totalCount = 7
 ```
 
-Thứ tự ID ở đây là nhãn logic của fixture; dữ liệu thời gian và khóa sort cần được tạo để đúng thứ tự đó.
+The ID order here is a logical fixture label; timestamps and sort keys must be constructed to match that exact order.
 
-Oracle có thể dùng dữ liệu fixture hoặc một truy vấn kiểm tra riêng được phép đọc dữ liệu tổng hợp trong môi trường test. Không tái sử dụng một repository đang nghi thiếu scope làm nguồn chứng minh rằng không có bản ghi bị lộ.
+The oracle can use fixture data or a separate verification query allowed to read aggregate data in the test environment. Do not reuse a repository suspected of lacking scope as proof that no records were leaked.
 
-Với response JSON, kiểm tra trên cây dữ liệu thực tế trước khi chuyển sang một DTO có thể âm thầm bỏ trường lạ. Nếu test chỉ nhìn DTO của SDK, một thuộc tính nhạy cảm bị trả thêm có thể đã bị parser phía test loại bỏ và không còn được quan sát.
+For JSON responses, inspect the actual data tree before mapping to a DTO that might silently ignore unknown fields. If tests only inspect an SDK DTO, an extra leaked sensitive attribute might be stripped by the test-side parser and go unobserved.
 
-## 5. Mỗi ca từ chối cần đối chứng cho route, fixture và quyền
+## 5. Every denial case needs controls for route, fixture, and permissions
 
-Nhóm đối chứng tối thiểu:
+Minimum control group:
 
 ```text
-User A + scope A → đọc được danh sách của mình
-User B + scope B → đọc được dữ liệu B hợp lệ
-User A + scope A + tham số trang hoặc cursor trỏ ngữ cảnh B
-  → không được nhận dữ liệu B theo hợp đồng
+User A + scope A → successfully reads own list
+User B + scope B → successfully reads valid B data
+User A + scope A + page param or cursor targeting context B
+  → must not receive B's data per contract
 ```
 
-Nếu request B chưa từng thành công với actor B, một lỗi khi actor A dùng nó có thể chỉ do fixture không tồn tại hoặc cursor không hợp lệ về cấu trúc.
+If request B never succeeded for actor B, a failure when actor A sends it might merely stem from missing fixtures or structurally malformed cursors.
 
-Không chỉ dùng token bị sửa làm mất chữ ký. Ca đó thường kiểm chứng xác thực credential; cần token hợp lệ của actor có phạm vi khác để kiểm chứng authorization.
+Do not use only tampered tokens with broken signatures. That typically tests credential verification; valid tokens belonging to an actor with a different scope are needed to test authorization.
 
-Kết quả phải được xác định từ hợp đồng. Không chấp nhận mọi response lỗi từ `400` đến `599` rồi coi là an toàn. Ví dụ một lỗi server có thể vừa là bug vừa xảy ra sau khi response phụ hoặc tệp xuất đã bị tạo sai.
+Outcomes must be asserted against the contract. Never accept any error status from `400` to `599` as safe. For example, a server error could simultaneously be a bug and occur after side-effect responses or export files were already generated wrongly.
 
-Ca actor không có bản ghi hợp lệ cần expected rỗng rõ ràng. Nó không thay cho ca actor có dữ liệu được phép, vì một endpoint từ chối mọi người vẫn có thể vượt nhóm test chỉ kiểm tra rỗng.
+An actor with zero valid records needs an explicit empty expectation. It does not substitute for an actor with permitted data, since an endpoint rejecting everyone would still pass empty-only checks.
 
-## 6. Kiểm thử từng trang và toàn bộ chuỗi duyệt
+## 6. Test individual pages and the entire traversal chain
 
-Với fixture không thay đổi và toàn bộ tập nằm trong cửa sổ được hỗ trợ, kiểm tra:
+With an unchanged fixture and the entire set inside the supported window, verify:
 
-1. Mỗi trang có đúng phạm vi và tập trường cho phép.
-2. Page size không vượt hợp đồng.
-3. Từng đoạn kết quả khớp thứ tự kỳ vọng nếu API cam kết phân trang trên tập đã lọc quyền.
-4. Không có ID trùng trong một lần duyệt ổn định.
-5. Duyệt đến cuối trả đủ đúng tập ID kỳ vọng.
-6. Cursor không lặp thành vòng và chuỗi kết thúc trong giới hạn test.
-7. Count chính xác nếu hợp đồng cung cấp exact count.
+1. Each page has the right scope and allowed field set.
+2. Page size does not exceed contract.
+3. Each slice matches expected order if the API commits to paginating the permission-filtered set.
+4. No duplicate IDs appear within a stable traversal.
+5. Traversing to the end returns the exact expected ID set.
+6. Cursors do not loop and the chain terminates within test bounds.
+7. Count is exact if the contract provides an exact count.
 
-Không gọi trang tiếp theo vô hạn khi có lỗi cursor. Đặt trần số trang và phát hiện lặp token để test thất bại có kiểm soát.
+Do not call next page infinitely on cursor bugs. Set a page-count ceiling and detect duplicate tokens so tests fail in a controlled manner.
 
-Với offset, chạy cả trang đầu, trang giữa, trang cuối, trang hợp lệ không có dữ liệu và ranh giới cửa sổ. Với cursor, bắt đầu từ request không có cursor rồi dùng chính token máy chủ trả, không tự tạo một token giả làm đường thành công.
+For offset, test first page, middle page, last page, valid empty page, and window boundaries. For cursors, start from a cursorless request and reuse the exact tokens returned by the server, never fabricating fake tokens as the happy path.
 
-Nếu endpoint chủ động hỗ trợ các trang không đầy do một cơ chế đã công bố, điều chỉnh oracle theo hợp đồng đó. Vẫn phải chứng minh không mất dữ liệu hợp lệ trong phạm vi cam kết và không tiết lộ vị trí hoặc số lượng ngoài quyền.
+If the endpoint intentionally permits underfilled pages due to a published mechanism, adjust the oracle to match that contract. Still prove no valid data is lost within the promised range and out-of-permission positions or counts are not disclosed.
 
-## 7. Minh họa Java: duyệt hết một tập ổn định theo oracle độc lập
+## 7. Java illustration: traversing a stable set against an independent oracle
 
-Ví dụ dùng Java 17. `PageClient` là adapter kiểm thử gọi API thực tế và phân tích JSON theo công cụ của dự án; không dùng một mock trả sẵn đúng dữ liệu để kết luận repository hoặc authorization thực tế an toàn.
+Example uses Java 17. `PageClient` is a test adapter calling the real API and parsing JSON with the project's tooling; never use a mock returning pre-canned right data to conclude real repositories or authorization are safe.
 
-Helper giả định API trả các trang đầy trừ trang cuối, sort xác định, dataset ổn định và `totalCount` là chính xác nếu có. Các hệ thống có hợp đồng khác cần oracle tương ứng.
+The helper assumes the API returns full pages except the last, deterministic sort, stable dataset, and exact `totalCount` if present. Systems with different contracts need corresponding oracles.
 
 ```java
 import java.util.ArrayList;
@@ -240,216 +240,216 @@ final class PaginationAuthorizationChecks {
 }
 ```
 
-Fixture key giúp test adapter chọn credential và tham số đã tạo, không phải header cho production tin danh tính tự khai. `jsonFieldNames` phải được lấy từ JSON thô; helper này chỉ kiểm tra field cấp dòng, còn cấu trúc lồng nhau cần oracle riêng.
+Fixture keys help the test adapter select pre-created credentials and parameters, never headers for production trusting self-declared identity. `jsonFieldNames` must come from raw JSON; this helper only checks row-level fields, while nested structures need separate oracles.
 
-Hàm không dựa vào Java assertions có thể bị tắt. Nó có trần số trang, phát hiện token lặp và kiểm tra cả dữ liệu hợp lệ bị thiếu lẫn dữ liệu ngoài quyền xuất hiện.
+The method does not rely on Java `assert` statements that can be disabled. It enforces a page-count cap, detects duplicate tokens, and checks both missing valid data and appearing unauthorized data.
 
-## 8. Offset, filter và sort phải cùng giữ scope
+## 8. Offset, filters, and sort must all preserve scope
 
-Các ca cần tham số hóa theo actor và tenant:
+Parameterize cases across actor and tenant:
 
-| Biến thể | Điều cần kiểm tra |
+| Variant | What to check |
 | --- | --- |
-| Offset đầu, giữa và gần cuối | Không chỉ trang đầu có điều kiện quyền |
-| Offset nhảy qua vùng dữ liệu bị cấm trong thứ tự toàn cục | Không trả hoặc tính vị trí dựa trên tập chưa lọc quyền trái hợp đồng |
-| Filter OR hoặc nhiều nhánh | Tenant và quyền không bị bỏ ở một nhánh |
-| `ownerId` hoặc bộ phận ngoài phạm vi trong filter | Từ chối hoặc giao với phạm vi được phép theo hợp đồng |
-| Sort theo thuộc tính nhạy cảm | Không trở thành cách suy luận trường không được phép dùng |
-| Tập bộ phận được phép rỗng | Không bỏ điều kiện rồi trả cả tenant |
-| Tham số phân trang trùng hoặc mâu thuẫn | Validation và repository không dùng hai giá trị khác nhau |
+| Early, middle, and near-end offsets | Not just the first page has permission conditions |
+| Offset jumping over forbidden regions in global order | Does not return or compute positions from unfiltered sets against contract |
+| OR or multi-branch filters | Tenant and permissions are not dropped in any branch |
+| Out-of-scope `ownerId` or department in filter | Rejected or intersected with permitted scope per contract |
+| Sort on sensitive attributes | Does not become an inference channel for unpermitted fields |
+| Empty permitted department set | Does not drop condition and return entire tenant |
+| Duplicate or conflicting pagination parameters | Validation and repository do not use two different values |
 
-Với giới hạn result window, phân biệt “không còn dữ liệu” với “không được truy cập sâu hơn qua endpoint này”. Test completeness chỉ áp dụng cho phần mà hợp đồng cam kết có thể duyệt.
+With result window limits, distinguish "no more data" from "not permitted to access deeper via this endpoint". Completeness tests apply only to the portion the contract promises can be traversed.
 
-Không suy rằng limit nhỏ giúp một query thiếu quyền trở nên an toàn. Một trang chỉ có một dòng vẫn có thể là một dòng hoàn toàn không được đọc.
+Do not assume a small limit makes an unpermissioned query safe. A one-row page can still be one row completely forbidden to read.
 
-## 9. Kiểm thử ràng buộc cursor với ngữ cảnh
+## 9. Testing cursor context bindings
 
-Một hợp đồng có thể ràng buộc cursor với tenant, actor hoặc fingerprint phạm vi, filter, sort và thời hạn. Khi đó test cần kiểm tra các ràng buộc đã công bố.
+A contract may bind cursors to tenant, actor or scope fingerprint, filters, sort, and expiration. Tests must verify all published bindings.
 
-| Thao tác với cursor thật do server phát | Kết quả cần giữ |
+| Operation on genuine server-issued cursor | Result to uphold |
 | --- | --- |
-| Dùng tiếp bởi cùng actor và query còn hợp lệ | Có ca thành công thật |
-| Đưa cursor A sang tenant B | Không chuyển quyền hoặc dữ liệu của A sang B |
-| Đưa cursor của user có phạm vi rộng cho user hẹp | Không dùng phạm vi của người phát ban đầu để vượt quyền |
-| User AB chuyển tenant rồi dùng cursor cũ | Không trộn hai scope dù cùng principal |
-| Thay filter hoặc sort nhưng giữ cursor | Xử lý theo hợp đồng, không ghép hai tập không tương thích |
-| Cursor hết hạn | Không được tự bỏ cursor rồi chạy một query rộng hơn |
-| Sửa nội dung token | Không chấp nhận dữ liệu cần bảo vệ tính toàn vẹn đã bị đổi |
-| Anchor bị xóa hoặc không còn đọc được | Không fallback lookup toàn cục để mở lại phạm vi |
+| Continued by same actor with valid query | Has genuine passing case |
+| Pass cursor A to tenant B | Does not transfer A's permissions or data to B |
+| Pass broad-scoped user's cursor to narrow user | Does not use issuer's broad scope to escalate privileges |
+| User AB switches tenant then uses old cursor | Does not mix two scopes despite same principal |
+| Change filter or sort while keeping cursor | Handled per contract, never stitches two incompatible sets |
+| Expired cursor | Never drops cursor and runs a broader query |
+| Tamper token content | Never accepts modified integrity-protected data |
+| Deleted or unreadable anchor | Never falls back to global lookup to reopen scope |
 
-Nếu hợp đồng quy định cursor không chuyển nhượng giữa actor, cần kỳ vọng lỗi cụ thể khi mismatch. Một API khác có thể cho phép tái sử dụng vị trí nhưng vẫn tái áp dụng đầy đủ quyền hiện tại. Test phải theo đúng lựa chọn đó, không áp một quy tắc lỗi tùy ý cho mọi thiết kế.
+If the contract specifies cursors are non-transferable between actors, expect a specific error on mismatch. Another API might permit reusing a position while still re-applying full current permissions. Tests must match that exact choice rather than forcing one arbitrary error rule on all designs.
 
-Trong mọi trường hợp, cursor không được trở thành capability vượt quyền ngoài hợp đồng. Chữ ký hợp lệ chỉ là một phần bằng chứng, không thay thế kiểm tra actor và dữ liệu hiện tại.
+In every case, a cursor must never become an out-of-contract privilege-escalation capability. A valid signature is only part of the evidence, never replacing current actor and data checks.
 
-## 10. Count, hasNext và token trang có thể làm lộ dữ liệu
+## 10. Count, `hasNext`, and page tokens can leak data
 
-Với fixture User A chỉ đọc được 7 bản ghi, không được trả count của cả tenant hoặc toàn hệ thống nếu caller không có quyền biết con số đó.
+With the fixture where User A reads only 7 records, never return tenant-wide or system-wide counts if the caller lacks permission to know those numbers.
 
-Các oracle metadata nên kiểm tra:
+Metadata oracles should verify:
 
-- `totalCount` và `totalPages` dựa trên đúng tập được phép theo hợp đồng.
-- `hasNext` không phản ánh riêng sự tồn tại của các hàng bị cấm.
-- Không có next cursor khi tập hợp lệ đã kết thúc theo hợp đồng của fixture.
-- Cursor hoặc error không lộ ID, tenant hay giá trị sort nhạy cảm ngoài phạm vi.
-- Các summary, facet và gợi ý liên quan cũng có cùng scope.
+- `totalCount` and `totalPages` rely on the exact permitted set per contract.
+- `hasNext` does not solely reflect the existence of forbidden rows.
+- No next cursor exists once the valid set ends per the fixture contract.
+- Cursors or errors never leak IDs, tenants, or sensitive out-of-scope sort values.
+- Summaries, facets, and related hints share the exact same scope.
 
-Một ca hữu ích là actor không có bản ghi hợp lệ, trong khi tenant khác có nhiều dữ liệu. Response cần đúng ngữ nghĩa rỗng và metadata được phép, không cho thấy một tập ẩn còn rất dài chỉ qua cờ điều hướng.
+A useful case is an actor with zero valid records while another tenant holds abundant data. The response must match empty semantics and permitted metadata, never hinting at a huge hidden set via navigation flags.
 
-Nếu API dùng count ước tính hoặc không trả count, không kiểm tra bằng một equality giả định. Thay vào đó kiểm tra hợp đồng tương ứng và phạm vi nguồn số liệu.
+If the API uses estimated counts or omits counts, do not assert an assumed exact equality. Instead test the corresponding contract and data source scope.
 
-Việc cursor trông như chuỗi không đọc được không đủ chứng minh nó không chứa hoặc không sử dụng sai thông tin nhạy cảm. Cần đánh giá cách tạo và cách tiêu thụ nó bằng các ca thực tế.
+Having a cursor look like an unreadable string is insufficient to prove it does not contain or misuse sensitive information. Evaluate both its generation and consumption with concrete cases.
 
-## 11. Field authorization và quan hệ mở rộng trên từng trang
+## 11. Field authorization and expanded relations across every page
 
-Một row đúng tenant vẫn có thể chứa trường sai quyền. Ví dụ User A được xem trạng thái và số tiền của đề nghị nhưng không được xem điểm rủi ro hoặc ghi chú điều tra.
+A right-tenant row can still carry wrong-permission fields. For example, User A may view request status and amount but not risk scores or investigation notes.
 
-Kiểm tra trên mọi trang, không chỉ trang đầu:
+Check across all pages, not just page one:
 
 ```text
-các trường bắt buộc của response vẫn đầy đủ
-không có field nội bộ ngoài quyền
-quan hệ lồng nhau chỉ chứa đối tượng và trường được phép
-tham số fields hoặc include không làm rộng quyền
+required response fields remain complete
+no internal out-of-permission fields
+nested relations contain only permitted objects and fields
+fields or include parameters never widen permissions
 ```
 
-Thử trang có bản ghi mang dữ liệu nhạy cảm rõ ràng trong fixture. Nếu field chỉ vắng mặt vì giá trị đang null, test chưa chứng minh cơ chế loại trường hoạt động.
+Test pages with records carrying clear sensitive data in the fixture. If a field is only absent because its value is `null`, the test has not proven field stripping works.
 
-Với dữ liệu con như attachment hoặc ghi chú, cần kiểm tra cả tenant và quan hệ với dòng cha. Một loader dùng cache chỉ theo ID hoặc một truy vấn mở rộng thiếu scope có thể làm trang chính đúng nhưng phần con sai.
+For child data like attachments or notes, check both tenant and parent-row relation. An ID-only loader cache or an unscoped expansion query can leave the main page right while child data is wrong.
 
-Truy vấn sort, filter hoặc aggregate trên trường ẩn cũng cần test theo policy. Không trả trực tiếp một giá trị chưa chắc ngăn được suy luận nếu caller được tự sắp xếp hoặc lọc theo nó.
+Querying sorts, filters, or aggregates on hidden fields also requires policy tests. Merely omitting a value from output does not block inference if callers can freely sort or filter on it.
 
-## 12. Thay đổi quyền giữa hai trang
+## 12. Permission changes between two pages
 
-Helper duyệt ổn định ở trên không dùng để khẳng định kết quả cố định khi quyền thay đổi. Cần một nhóm test riêng với lịch rõ ràng:
+The stable-traversal helper above is not for asserting static results when permissions change. A separate test group with an explicit timeline is needed:
 
 ```text
-User A đọc trang 1
-membership, role hoặc phạm vi bộ phận của A thay đổi
-đợi tới ranh giới hiệu lực mà hệ thống cam kết
-User A gọi trang tiếp theo bằng credential và cursor còn giữ
+User A reads page 1
+A's membership, role, or department scope changes
+wait until the effective boundary promised by the system
+User A calls the next page using held credentials and cursor
 ```
 
-Kết quả phụ thuộc hợp đồng: API có thể từ chối cursor cũ và yêu cầu bắt đầu lại, hoặc tiếp tục trên tập đã áp dụng quyền hiện tại. Nó không được tiếp tục cấp dữ liệu theo quyền cũ ngoài bảo đảm đã công bố.
+Results depend on contract: the API may reject the old cursor and require restarting, or continue over the set with current permissions applied. It must never keep serving data under old permissions beyond published guarantees.
 
-Kiểm thử cả:
+Test all of:
 
-- Mất quyền vào tenant.
-- Thu hẹp từ toàn bộ phận xuống chỉ đối tượng sở hữu.
-- Mất quyền xem một trường nội bộ.
-- Một đối tượng đổi owner hoặc bộ phận.
-- Vai trò được cấp lại nhưng phạm vi mới khác trước.
+- Losing tenant access.
+- Narrowing from full department to owned objects only.
+- Losing permission to view an internal field.
+- An object changing owner or department.
+- Role reassigned with a different scope than before.
 
-Snapshot dữ liệu không tự đóng băng quyền đọc vĩnh viễn. Nếu sản phẩm có mô hình quyền cho một snapshot hoặc capability riêng, cần nêu rõ hiệu lực và cơ chế thu hồi; không suy từ việc cursor còn chữ ký hợp lệ.
+Data snapshots do not freeze read permissions permanently. If the product has a permission model for a snapshot or dedicated capability, state validity and revocation clearly; never infer it from a cursor still holding a valid signature.
 
-Kỳ vọng phải xét độ trễ cache hoặc token mà hợp đồng cho phép. Không dùng thời gian tạo lệnh phía client làm mốc chứng minh quyền vẫn còn.
+Expectations must account for cache or token lag allowed by contract. Never use client-side request creation time as proof permissions still hold.
 
-## 13. Dữ liệu thay đổi và tính nhất quán của phân trang
+## 13. Mutating data and pagination consistency
 
-Tạo các lịch riêng cho insert, delete và cập nhật trường sort giữa hai request.
+Build separate schedules for inserts, deletes, and sort-field updates between two requests.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Thêm bản ghi ở đầu danh sách | Hành vi trùng hoặc thiếu đúng hợp đồng nhất quán, không làm mất scope |
-| Xóa anchor | Không truy cập sai tenant hoặc bỏ mọi điều kiện để tìm vị trí |
-| Hai bản ghi cùng timestamp | Thứ tự có khóa phân xử đúng nếu hợp đồng yêu cầu |
-| Đổi trạng thái một đề nghị | Filter và metadata phản ánh đúng thời điểm hoặc snapshot đã chọn |
-| Đổi bộ phận hoặc owner | Trang tiếp theo vẫn tuân thủ quyền hiệu lực |
-| Bản ghi mới đến sau snapshot | Không được tự đưa vào một export hoặc selection snapshot đã cố định ngoài hợp đồng |
+| Insert record at top of list | Duplicate/skip behavior matches consistency contract, never drops scope |
+| Delete anchor | Never accesses wrong tenant or drops conditions to locate position |
+| Two records with identical timestamp | Tie-breaker ordering holds if required by contract |
+| Change status of a request | Filters and metadata reflect the chosen time or snapshot |
+| Change department or owner | Next page continues honoring effective permissions |
+| New record arrives after snapshot | Must not be injected into a fixed export or selection snapshot against contract |
 
-Không mặc định mọi bản ghi trùng giữa các trang đều là lỗi authorization. Nó có thể là đặc tính của offset trên dữ liệu thay đổi. Nhưng một bản ghi không có quyền xuất hiện vẫn là lỗi phạm vi, dù có biến động dữ liệu.
+Do not assume every duplicate between pages is an authorization bug. It can be a characteristic of offsets over mutating data. Yet an unauthorized record appearing is always a scope bug, regardless of data churn.
 
-Nếu API cam kết snapshot chính xác, test cần tạo đủ thay đổi để chứng minh snapshot đó thực sự được giữ. Một tham số thời gian tạo tối đa có thể không ngăn mọi cập nhật và xóa; đừng dùng nó làm oracle cho một bảo đảm mạnh hơn thực tế.
+If the API commits to exact snapshots, tests must introduce enough mutations to prove the snapshot truly holds. A maximum creation timestamp parameter may not block all updates and deletes; do not use it as an oracle for a stronger guarantee than actually exists.
 
-## 14. Cache, search index và worker xuất dữ liệu
+## 14. Caches, search indexes, and export workers
 
-Cache cần được kiểm thử bằng thứ tự làm nóng:
+Caches must be tested with warm-up ordering:
 
 ```text
-user phạm vi rộng đọc trước
-user phạm vi hẹp đọc cùng dạng query sau
-tenant A đọc trước rồi tenant B
-đảo thứ tự và lặp lại
+broad-scoped user reads first
+narrow-scoped user runs same query form afterward
+tenant A reads first then tenant B
+reverse order and repeat
 ```
 
-Thử cùng ID cục bộ nếu schema cho phép, cùng filter, cùng page size và các cursor liên quan. Kiểm tra cả response chính, count, projection theo field và cache quan hệ.
+Try matching local IDs if the schema permits, matching filters, matching page sizes, and related cursors. Inspect main responses, counts, field projections, and relation caches.
 
-Search hoặc bản chiếu báo cáo có thể dùng một đường truy vấn khác với API chi tiết. Đưa các endpoint đó vào cùng ma trận phạm vi thay vì suy rằng repository chính đúng thì toàn bộ danh sách đều đúng.
+Search or reporting projections may take a different query path than detail APIs. Include those endpoints in the same scope matrix rather than assuming all lists are safe just because the main repository is right.
 
-Với export xử lý nhiều trang, kiểm thử toàn vòng đời:
+For multi-page exports, test the entire lifecycle:
 
-- Actor hẹp tạo job trong scope A.
-- Worker có credential kỹ thuật xử lý job.
-- Tệp kết quả chỉ có dữ liệu và trường actor được phép theo policy của job.
-- Actor B hoặc scope B không tải được tệp ngoài quyền.
-- Thay đổi quyền trong lúc job chờ hoặc trước tải được xử lý đúng hợp đồng.
+- Narrow actor creates job in scope A.
+- Worker with technical credentials processes the job.
+- Output file contains only data and fields permitted to actor per job policy.
+- Actor B or scope B cannot download out-of-permission files.
+- Permission changes while job is queued or pre-download follow contract.
 
-Một worker có quyền kỹ thuật đọc toàn bảng không nên làm mất scope ban đầu của job. Kiểm tra nội dung tệp bằng oracle fixture, không chỉ tên hoặc metadata của job.
+A worker holding technical table-wide permissions must not lose the job's original scope. Verify file contents using a fixture oracle, not just job names or metadata.
 
-## 15. Dòng được hiển thị không tự cấp quyền thực hiện
+## 15. Displayed rows do not grant execution permission
 
-Một danh sách chờ xử lý có thể trả các dòng mà actor được xem nhưng không được duyệt. API có thể trả action hint cho giao diện, song endpoint hành động vẫn phải kiểm tra lại.
+A pending list may return rows an actor can view but not approve. The API can return UI action hints, yet action endpoints must still re-verify.
 
-Những ca cần bổ sung:
+Cases to include:
 
-- User được đọc nhưng không có permission duyệt gọi trực tiếp endpoint approve.
-- User có quyền duyệt nhưng đề nghị do chính họ tạo.
-- Đối tượng đổi version hoặc snapshot sau lúc xuất hiện trên trang.
-- Client thay danh sách ID của lệnh hàng loạt bằng ID không được phép.
-- Client gửi offset–limit thay cho tập đối tượng cụ thể đã xem.
+- User with read permission lacking approve permission calls approve endpoint directly.
+- User has approve permission, yet the request was created by themselves.
+- Object changes version or snapshot after appearing on the page.
+- Client replaces batch command ID list with unauthorized IDs.
+- Client sends offset–limit instead of specific viewed objects.
 
-Một trang động không phải bằng chứng đã đồng ý cho mọi đối tượng hiện ở vị trí đó. Lệnh thay đổi cần gắn với ID, version và snapshot phù hợp hoặc một selection snapshot có thẩm quyền.
+A dynamic page is not proof of consent for whatever objects currently sit at that position. Mutating commands must bind to appropriate IDs, versions, and snapshots or an authoritative selection snapshot.
 
-Khi hành động bị chặn, kiểm tra cả quyết định, ngân sách hoặc reservation, outbox và operation. Không chỉ nhìn response lỗi của endpoint đọc hoặc endpoint hành động.
+When an action is blocked, inspect decisions, budgets or reservations, outboxes, and operations too. Do not check only the read or action endpoint's error response.
 
-## 16. Chọn tầng test và kiểm soát môi trường
+## 16. Choosing test layers and controlling environments
 
-| Tầng | Bằng chứng có thể thu được | Giới hạn |
+| Layer | Evidence obtainable | Limitations |
 | --- | --- | --- |
-| Unit policy | Quy tắc actor, scope và field | Chưa chứng minh SQL và middleware thực thi đúng |
-| Repository tích hợp | Tenant predicate, join, count và thứ tự | Chưa chứng minh HTTP tạo đúng context |
-| API tích hợp | Credential, tenant, query và JSON thực tế | Có thể chưa bao phủ cache hoặc worker ngoài đường chính |
-| Cache và nguồn đọc khác | Kết quả qua cache, index hoặc projection | Cần fixture và điều kiện sẵn sàng phù hợp |
-| Luồng export hoặc hành động tiếp theo | Scope qua nhiều trang và thành phần | Không tự bao phủ mọi lịch cạnh tranh |
+| Unit policy | Actor, scope, and field rules | Does not prove SQL and middleware enforce correctly |
+| Repository integration | Tenant predicate, joins, count, and ordering | Does not prove HTTP builds context accurately |
+| API integration | Credentials, tenant, queries, and real JSON | May miss out-of-band caches or workers |
+| Caches and alternate read sources | Behavior via cache, index, or projection | Needs appropriate fixtures and readiness conditions |
+| Export or downstream action flows | Scope across multiple pages and components | Does not automatically cover every concurrency schedule |
 
-Không chỉ mock repository trả sẵn tập được phép rồi kết luận phân trang thực tế an toàn. Ngược lại, SQL đúng không chứng minh tenant không bị lấy từ một header chưa xác minh.
+Do not merely mock a repository to return the permitted set and conclude real pagination is safe. Conversely, correct SQL does not prove tenant wasn't taken from an unverified header.
 
-Giữ fixture độc lập giữa các ca, tránh test duyệt hoặc xóa dữ liệu làm ca đọc sau thay đổi expected. Với index hoặc projection cập nhật trễ, chờ một điều kiện sẵn sàng có giới hạn theo hợp đồng thay vì dùng một khoảng sleep tùy ý.
+Keep fixtures isolated across cases so mutating or deleting tests do not alter expected results for subsequent reads. For eventually consistent indexes or projections, wait on a bounded readiness condition per contract instead of arbitrary sleeps.
 
-Các test thời hạn cursor nên kiểm soát được nguồn thời gian ở tầng phù hợp. Chỉnh timestamp client không phải cách kiểm chứng thời hạn có thẩm quyền của server.
+Cursor expiration tests should control the time source at an appropriate layer. Adjusting client timestamps is not how you verify authoritative server expiration.
 
-## 17. Ma trận hồi quy và cách ghi nhận thất bại
+## 17. Regression matrix and failure reporting
 
-Một nhóm hồi quy nên bao phủ các cặp actor–scope–query và các vị trí trang:
+A regression suite should cover actor–scope–query pairs and page positions:
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Result to uphold |
 | --- | --- |
-| Actor own-only duyệt hết fixture ổn định | Đúng 7 ID theo thứ tự và metadata của hợp đồng |
-| Reviewer D1 duyệt hết cùng dataset | Đúng tập 10 ID được phép, không có D2 hoặc tenant B |
-| User AB dùng hai tenant | Không hợp dữ liệu hoặc tái dùng scope ngầm |
-| Cursor của phạm vi rộng được chuyển cho actor hẹp | Không nhận quyền rộng từ token |
-| Offset sâu, filter OR và sort khác | Không có đường chỉ bảo vệ trang đầu |
-| Count, hasNext và summary | Cùng tập được phép với items |
-| Field nhạy cảm có giá trị thật trong fixture | Không xuất hiện ở response thiếu quyền |
-| Quyền thay đổi giữa các trang | Đúng ranh giới hiệu lực, không dùng oracle cũ như quyền vĩnh viễn |
-| Cache nóng trước bằng scope khác | Không trả nhầm response hoặc projection |
-| Duyệt hoặc xuất sau khi đọc trang | Không coi sự xuất hiện trên trang là bằng chứng mọi quyền tiếp theo |
+| Own-only actor traverses stable fixture completely | Exact 7 IDs in contract order and metadata |
+| D1 reviewer traverses same dataset | Exact 10 permitted IDs, no D2 or tenant B |
+| User AB switches two tenants | No data mixing or silent scope reuse |
+| Broad-scope cursor passed to narrow actor | No broad privilege gained from token |
+| Deep offsets, OR filters, and alternate sorts | No paths protecting only the first page |
+| Count, hasNext, and summaries | Same permitted set as items |
+| Sensitive field with real non-null value in fixture | Absent in under-privileged responses |
+| Permissions change between pages | Honors effective boundary, no treating old oracle as perpetual grant |
+| Cache warmed first by another scope | No wrong response or projection served |
+| Approve or export after reading page | Presence on page never proves downstream permissions |
 
-Khi test thất bại, ghi actor fixture, tenant, query, thứ tự trang, ID kỳ vọng và quan sát, count, cursor reference cùng mốc thay đổi quyền hoặc dữ liệu. Không ghi token hoặc credential đầy đủ.
+On failure, log fixture actor, tenant, query, page sequence, expected vs. observed IDs, counts, cursor reference, and data/permission mutation points. Never log full tokens or credentials.
 
-Giữ đủ thông tin để tái hiện nhưng không dump dữ liệu riêng tư ngoài nhu cầu. Với môi trường kiểm thử, dùng marker tổng hợp và định danh fixture thay cho dữ liệu thật.
+Retain enough detail to reproduce without dumping private data unnecessarily. In test environments, use synthetic markers and fixture IDs instead of real data.
 
-Có thể dùng các biến thể có chủ đích trong nhánh test để đánh giá độ nhạy, chẳng hạn làm sai count scope hoặc cache key. Nếu một lớp khác vẫn bảo vệ invariant, cần đánh giá đúng tầng thay vì đòi mọi thay đổi riêng lẻ luôn làm một test đầu cuối thất bại.
+Intentional fault mutations in test branches can assess sensitivity, such as breaking count scope or cache keys. If another layer still preserves the invariant, evaluate at the right layer rather than demanding every single change break an end-to-end test.
 
-## 18. Quy trình áp dụng cho một endpoint phân trang
+## 18. Process for a paginated endpoint
 
-1. Viết rõ chính sách actor, tenant, đối tượng, field và ngữ nghĩa nhất quán của endpoint.
-2. Tạo fixture nhiều tenant xen kẽ, đủ nhiều trang và có các giá trị sort bằng nhau.
-3. Xác định expected độc lập về ID, thứ tự, trường và metadata cho từng chủ thể.
-4. Có ca đối chứng thành công rồi kiểm tra từng trang và toàn chuỗi trong giới hạn hỗ trợ.
-5. Thử offset, filter, sort, cursor và các nguồn tham số có thể làm đổi phạm vi.
-6. Kiểm tra count, hasNext, quan hệ mở rộng và dữ liệu JSON thực tế.
-7. Tách nhóm test quyền thay đổi, dữ liệu biến động, cache và export khỏi oracle dataset ổn định.
-8. Kiểm tra riêng quyền hành động sau khi đối tượng được hiển thị.
-9. Lưu regression test cùng dữ liệu tái hiện khi thêm nguồn đọc, quan hệ hoặc hợp đồng phân trang mới.
+1. Explicitly document actor, tenant, object, field, and consistency policies for the endpoint.
+2. Create an interleaved multi-tenant fixture with enough pages and colliding sort values.
+3. Determine independent expected IDs, ordering, fields, and metadata per principal.
+4. Include passing control cases, then verify individual pages and complete traversals within supported bounds.
+5. Test offsets, filters, sorts, cursors, and parameter sources that could shift scope.
+6. Verify counts, `hasNext`, expanded relations, and raw JSON payloads.
+7. Separate permission-change, mutating-data, cache, and export test groups from the stable-dataset oracle.
+8. Separately test action permissions after objects are displayed.
+9. Retain regression tests with reproducible fixtures whenever adding new read sources, relations, or pagination contracts.
 
-Phân quyền phân trang được kiểm chứng khi mọi trang và thông tin đi kèm đều nằm trong phạm vi của đúng actor ở đúng ngữ cảnh. Oracle độc lập, fixture xen kẽ và các ca thay đổi quyền giúp phát hiện những lỗi mà một trang đầu không có dữ liệu lạ chưa thể chứng minh.
+Pagination authorization is verified when every page and accompanying detail stays strictly within the right actor's scope in the right context. Independent oracles, interleaved fixtures, and permission-change cases catch bugs that a single first page lacking foreign data cannot prove absent.

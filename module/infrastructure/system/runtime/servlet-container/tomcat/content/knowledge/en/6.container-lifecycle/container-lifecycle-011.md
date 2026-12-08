@@ -1,91 +1,91 @@
-# Kiểm chứng tiến trình, cổng và tài nguyên sau khi dừng
+# Verifying Processes, Ports, and Resources After Shutdown
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt dừng một web application, dừng nhận request và dừng toàn bộ tiến trình Tomcat.
-- Thực hiện shutdown theo đúng cơ chế quản lý trên Linux và Windows.
-- Xác định đúng PID và đúng instance Tomcat khi máy chủ chạy nhiều instance hoặc nhiều tiến trình Java.
-- Kiểm tra listener, kết nối TCP và trạng thái cổng sau khi dừng.
-- Phân biệt socket còn ở TIME_WAIT với một tiến trình vẫn đang lắng nghe.
-- Xác minh việc giải phóng file descriptor, handle, thread, connection pool và tài nguyên bên ngoài.
-- Điều tra trường hợp service báo đã dừng nhưng tiến trình hoặc cổng vẫn tồn tại.
+- Distinguish stopping a single web application, pausing request acceptance, and stopping an entire Tomcat process.
+- Perform shutdown through the appropriate management mechanism on Linux and Windows.
+- Identify the exact PID and Tomcat instance when a host runs multiple instances or multiple Java processes.
+- Inspect listeners, TCP connections, and port states after shutdown.
+- Distinguish lingering sockets in TIME_WAIT from an actively listening process.
+- Verify release of file descriptors, handles, threads, connection pools, and external resources.
+- Investigate cases where a service reports stopped while processes or ports still persist.
 
-## 2. “Tomcat đã dừng” có nghĩa là gì?
+## 2. What Does "Tomcat Has Stopped" Mean?
 
-Khi kiểm tra kết quả shutdown, cần xác định chính xác đối tượng vừa được yêu cầu dừng. Tomcat có nhiều cấp vòng đời:
+When verifying a shutdown result, confirm the exact target you asked to stop. Tomcat has multiple lifecycle levels:
 
-| Trạng thái | Điều đã xảy ra | Điều vẫn có thể còn chạy |
+| State | What Has Happened | What May Still Be Running |
 |---|---|---|
-| Một Servlet hoặc component đã bị hủy | Component không còn phục vụ request theo mapping tương ứng | Web application, Context, Connector và JVM |
-| Một Context đã stop/reload | Một web application đã dừng hoặc được nạp lại | Các Context khác, Host, Engine, Connector và JVM |
-| Connector đã pause | Connector tạm ngừng nhận request mới theo cơ chế của nó | JVM, Container, session và các kết nối đang được xử lý |
-| Tomcat Server đã stop | Catalina đã thực hiện lifecycle stop cho server và các thành phần thuộc nó | Tiến trình JVM có thể còn ở giai đoạn cleanup hoặc bị giữ bởi thread/hook |
-| Tiến trình JVM đã exit | Hệ điều hành đã kết thúc tiến trình Java | Dữ liệu ngoài tiến trình như log, file đã ghi, session được lưu bền vững hoặc tài nguyên ở hệ thống khác |
+| A Servlet or component destroyed | Component no longer serves requests for its mapping | Web application, Context, Connector, and JVM |
+| A Context stopped/reloaded | One web application stopped or reloaded | Other Contexts, Host, Engine, Connectors, and JVM |
+| Connector paused | Connector temporarily stops accepting new requests per its mechanism | JVM, Container, sessions, and in-flight connections |
+| Tomcat Server stopped | Catalina completed lifecycle stop for Server and its components | JVM process may still be cleaning up or held by threads/hooks |
+| JVM process exited | OS terminated the Java process | Off-process state such as logs, written files, persisted sessions, or remote resources |
 
-Trong vận hành production, yêu cầu thường là dừng toàn bộ instance Tomcat. Khi đó cần xác minh đồng thời ba điều: đúng tiến trình đã kết thúc, các cổng do instance sở hữu đã không còn listener của tiến trình đó, và các tài nguyên do tiến trình giữ đã được giải phóng.
+In production operations, the requirement is usually stopping the entire Tomcat instance. Verify three things together: the exact process exited, ports owned by that instance no longer have a listener from that process, and resources held by the process were released.
 
-Một ứng dụng Spring Boot nhúng Tomcat là trường hợp khác: dừng embedded Tomcat có thể chỉ dừng web server bên trong ứng dụng, còn JVM vẫn chạy các thành phần khác. Vì vậy, phải xác định đang vận hành Tomcat standalone hay embedded trước khi kết luận dựa trên PID.
+A Spring Boot application with embedded Tomcat is different: stopping embedded Tomcat may only stop the web server inside the application while the JVM continues running other components. Therefore, determine whether you are operating standalone or embedded Tomcat before drawing conclusions from a PID.
 
-## 3. Shutdown diễn ra như thế nào?
+## 3. How Does Shutdown Happen?
 
-Với Tomcat standalone, yêu cầu shutdown thường đi qua một trong hai cơ chế:
+With standalone Tomcat, shutdown requests normally go through one of two mechanisms:
 
-- Gửi lệnh shutdown đến cổng điều khiển của phần tử Server trong server.xml, thông qua script Catalina hoặc công cụ quản trị tương ứng.
-- Dừng tiến trình bằng service manager hoặc cơ chế quản lý tiến trình của hệ điều hành. Service wrapper có thể gửi tín hiệu dừng và chờ Tomcat kết thúc theo cấu hình.
+- Sending a shutdown command to the control port of the Server element in server.xml via Catalina scripts or an equivalent admin tool.
+- Stopping the process via a service manager or OS process management mechanism. A service wrapper can send a stop signal and wait for Tomcat to exit as configured.
 
-Trong lúc dừng, Catalina thực hiện lifecycle stop cho các thành phần. Connector ngừng tiếp nhận kết nối mới; Container và web application dừng theo thứ tự lifecycle; Servlet, Filter và Listener nhận callback kết thúc tương ứng; các tài nguyên do ứng dụng quản lý cần được đóng. Sau đó các shutdown hook và thành phần còn lại của JVM hoàn tất công việc trước khi tiến trình exit.
+During stop, Catalina executes lifecycle stop across components. Connectors stop accepting new connections; Containers and web applications stop in lifecycle order; Servlets, Filters, and Listeners receive their respective destruction callbacks; application-managed resources must be closed. Then JVM shutdown hooks and remaining JVM components finish before the process exits.
 
 ~~~mermaid
 flowchart TD
-    A[Đưa node ra khỏi load balancer] --> B[Chờ request đang chạy hoàn tất]
-    B --> C[Gửi lệnh stop qua service hoặc Catalina]
-    C --> D[Connector ngừng nhận kết nối mới]
-    D --> E[Container và Context thực hiện lifecycle stop]
-    E --> F[Servlet / Filter / Listener giải phóng tài nguyên]
-    F --> G[JVM hoàn tất shutdown hooks]
-    G --> H[Tiến trình Java exit]
-    H --> I[Kiểm tra PID, listener, socket và tài nguyên]
+    A[Remove node from load balancer] --> B[Wait for in-flight requests to finish]
+    B --> C[Send stop command via service or Catalina]
+    C --> D[Connector stops accepting new connections]
+    D --> E[Container and Context execute lifecycle stop]
+    E --> F[Servlet / Filter / Listener release resources]
+    F --> G[JVM completes shutdown hooks]
+    G --> H[Java process exits]
+    H --> I[Verify PID, listeners, sockets, and resources]
 ~~~
 
-Đây là luồng khái quát. Thứ tự chi tiết phụ thuộc phiên bản, cấu hình và service wrapper. Một lệnh stop thành công chỉ cho biết yêu cầu đã được chấp nhận hoặc service manager đã hoàn tất bước của nó; vẫn cần kiểm tra trạng thái tiến trình thực tế.
+This is a conceptual flow. Exact ordering depends on version, configuration, and service wrapper. A successful stop command indicates only that the request was accepted or the service manager completed its step; always inspect actual process state.
 
-### 3.1. Rút node khỏi lưu lượng trước khi stop
+### 3.1. Pulling the Node from Traffic Before Stopping
 
-Với hệ thống có reverse proxy hoặc load balancer, nên đánh dấu node là draining hoặc loại node khỏi pool trước khi dừng. Sau đó chờ các request đang chạy, tác vụ async và kết nối cần duy trì hoàn tất theo chính sách của hệ thống.
+Behind a reverse proxy or load balancer, mark the node draining or remove it from the pool before stopping. Then wait for running requests, async tasks, and long-lived connections to complete per system policy.
 
-Không nên giả định một lệnh shutdown của Tomcat tự động bảo đảm mọi request đang xử lý đều được drain theo SLA của ứng dụng. WebSocket, async request, upload/download dài hoặc tác vụ nền có thể có vòng đời riêng. Thời gian chờ cần phù hợp với timeout ở load balancer, proxy và ứng dụng.
+Do not assume a Tomcat shutdown command automatically guarantees every in-flight request drains within your application's SLA. WebSockets, async requests, long uploads/downloads, or background tasks can have separate lifecycles. Wait durations must align with timeouts across load balancers, proxies, and applications.
 
-### 3.2. Cổng shutdown
+### 3.2. Shutdown Port
 
-Trong cấu hình mẫu, phần tử Server có thể khai báo cổng shutdown:
+In sample configurations, the Server element may declare a shutdown port:
 
 ~~~xml
 <Server port="8005" shutdown="SHUTDOWN">
-    <!-- Service và các thành phần Tomcat -->
+    <!-- Service and Tomcat components -->
 </Server>
 ~~~
 
-Cổng 8005 là giá trị thường thấy trong cấu hình mẫu, không phải giá trị bắt buộc của mọi instance. Hãy đọc cấu hình thực tế, kể cả khi giá trị được thay bằng placeholder. Nếu port được đặt thành -1, cổng shutdown bị vô hiệu hóa và không thể dùng kênh này để yêu cầu dừng.
+Port 8005 is a common value in sample configs, not a mandatory value for every instance. Read the actual configuration, even when values use placeholders. If port is set to -1, the shutdown port is disabled and cannot be used to request shutdown.
 
-Cổng shutdown là kênh điều khiển của server, không phải HTTP Connector. Không công khai cổng này ra mạng người dùng. Giới hạn địa chỉ bind, firewall và quyền truy cập theo yêu cầu của phiên bản Tomcat. Chuỗi shutdown trong cấu hình không nên được xem là biện pháp bảo mật duy nhất.
+The shutdown port is a server control channel, not an HTTP Connector. Never expose this port to user networks. Restrict bind addresses, firewalls, and permissions per Tomcat version requirements. Do not treat the shutdown string in configuration as the sole security control.
 
-## 4. Dừng đúng instance Tomcat
+## 4. Stopping the Right Tomcat Instance
 
-Một máy chủ có thể chạy nhiều Tomcat instance, hoặc nhiều ứng dụng Java dùng chung máy. Trước khi dừng, cần xác định:
+A single host can run multiple Tomcat instances or share multiple Java applications. Before stopping, identify:
 
-- Tên service hoặc systemd unit đang quản lý instance.
-- CATALINA_BASE của instance.
-- PID và command line của tiến trình Java.
-- Cổng HTTP, HTTPS, AJP, shutdown và JMX thực tế.
-- Tiến trình đó là Tomcat standalone hay JVM chứa embedded Tomcat.
+- Service name or systemd unit managing the instance.
+- CATALINA_BASE of the instance.
+- PID and command line of the Java process.
+- Actual HTTP, HTTPS, AJP, shutdown, and JMX ports.
+- Whether the process is standalone Tomcat or a JVM hosting embedded Tomcat.
 
-CATALINA_HOME chỉ ra bộ cài Tomcat; CATALINA_BASE chỉ ra cấu hình và dữ liệu của instance. Hai instance có thể dùng chung CATALINA_HOME nhưng có CATALINA_BASE, PID, log và cổng khác nhau. Dừng một instance không có nghĩa là dừng các instance còn lại.
+CATALINA_HOME points to the Tomcat installation; CATALINA_BASE points to the instance's configuration and data. Two instances can share CATALINA_HOME while having distinct CATALINA_BASE, PIDs, logs, and ports. Stopping one instance does not stop the others.
 
-### 4.1. Dừng bằng systemd trên Linux
+### 4.1. Stopping via systemd on Linux
 
-Nếu Tomcat được quản lý bởi systemd, dùng đúng tên unit:
+If Tomcat is managed by systemd, use the exact unit name:
 
 ~~~sh
 sudo systemctl stop tomcat
@@ -94,9 +94,9 @@ sudo systemctl show tomcat -p ActiveState -p SubState -p MainPID
 sudo journalctl -u tomcat -n 100 --no-pager
 ~~~
 
-Thay tomcat bằng tên unit thực tế. Trạng thái mong đợi thường là inactive/stopped và MainPID bằng 0. Đọc log cùng thời điểm để biết service dừng bình thường, bị timeout hay bị service manager buộc kết thúc.
+Replace tomcat with the actual unit name. Expected status is usually inactive/stopped with MainPID equal to 0. Inspect logs from the same timeframe to see whether the service stopped normally, timed out, or was killed by the service manager.
 
-Nếu chạy standalone bằng script Catalina, phải dùng đúng CATALINA_HOME và CATALINA_BASE:
+If running standalone via Catalina scripts, ensure the exact CATALINA_HOME and CATALINA_BASE are set:
 
 ~~~sh
 export CATALINA_HOME=/opt/apache-tomcat
@@ -104,17 +104,17 @@ export CATALINA_BASE=/srv/tomcat-shop
 "$CATALINA_HOME/bin/catalina.sh" stop -wait 30
 ~~~
 
-Tham số thời gian chờ và tùy chọn force có thể khác theo phiên bản script. Chỉ dùng tùy chọn force sau khi đã xác định đúng PID và đã kiểm tra vì sao shutdown bình thường không hoàn tất. Với instance do systemd quản lý, ưu tiên systemctl stop để service manager theo dõi lifecycle và giới hạn thời gian.
+Wait arguments and force options vary across script versions. Only use force options after confirming the exact PID and investigating why normal shutdown failed to finish. For systemd-managed instances, prefer systemctl stop so the service manager tracks lifecycle and deadlines.
 
-### 4.2. Dừng bằng Windows Service
+### 4.2. Stopping via Windows Service
 
-Tên service phụ thuộc cách cài đặt và tên instance. Trước tiên tìm đúng service:
+Service names depend on installation method and instance naming. First locate the exact service:
 
 ~~~powershell
 Get-Service -Name '*Tomcat*'
 ~~~
 
-Sau khi xác nhận đúng service, yêu cầu dừng và kiểm tra:
+Once the service is confirmed, issue stop and inspect:
 
 ~~~powershell
 Stop-Service -Name 'Tomcat10'
@@ -122,48 +122,48 @@ Get-Service -Name 'Tomcat10'
 sc.exe queryex Tomcat10
 ~~~
 
-Tomcat cài bằng Windows Service thường dùng Apache Commons Daemon/Procrun hoặc service wrapper tương ứng. Tên ví dụ Tomcat10 không nhất thiết trùng với tên trên máy. Nếu service chạy nhiều instance, phải đối chiếu tên, executable path và PID trước khi thao tác.
+Tomcat installed as a Windows Service typically uses Apache Commons Daemon/Procrun or an equivalent wrapper. The example name Tomcat10 may not match your host's service name. If multiple instances exist, verify service name, executable path, and PID before acting.
 
-Không dùng Stop-Process với mọi tiến trình java.exe trên máy. Máy có thể chạy nhiều dịch vụ Java độc lập. Nếu service không dừng, điều tra service log, PID, command line và stop timeout trước khi cân nhắc kết thúc tiến trình.
+Never run Stop-Process against all java.exe processes on a machine. Hosts may run multiple independent Java services. If a service hangs stopping, investigate service logs, PID, command line, and stop timeout before considering process termination.
 
-## 5. Xác minh tiến trình đã exit
+## 5. Verifying the Process Has Exited
 
-Thông báo “stop command succeeded” chưa đủ để chứng minh tiến trình Java đã kết thúc. Hãy kiểm tra PID, command line và trạng thái service.
+A "stop command succeeded" message is not enough to prove the Java process exited. Check PID, command line, and service status.
 
 ### 5.1. Linux
 
-Lấy PID do systemd quản lý:
+Query the PID managed by systemd:
 
 ~~~sh
 systemctl show tomcat -p MainPID -p ActiveState -p SubState
 ~~~
 
-Tìm các tiến trình Tomcat:
+Search for Tomcat processes:
 
 ~~~sh
 pgrep -af 'org.apache.catalina.startup.Bootstrap'
 ~~~
 
-Nếu đã ghi nhận PID trước khi stop, kiểm tra riêng PID đó:
+If you recorded the PID before stopping, inspect that specific PID:
 
 ~~~sh
 ps -o pid,ppid,user,stat,etime,args -p 24680
 ~~~
 
-Thay 24680 bằng PID thực tế. Nếu không còn dòng tiến trình tương ứng và MainPID của unit là 0, đây là bằng chứng tốt cho thấy instance đã exit. Nếu PID vẫn tồn tại, kiểm tra command line và thời điểm tạo tiến trình để chắc chắn đó vẫn là cùng tiến trình, vì hệ điều hành có thể tái sử dụng PID sau khi một tiến trình kết thúc.
+Replace 24680 with the actual PID. If no matching process line exists and the unit's MainPID is 0, that is strong evidence the instance exited. If the PID still exists, verify the command line and start time to be sure it is the same process, since the OS can reuse PIDs after a process exits.
 
-CATALINA_PID có thể được cấu hình để script lưu PID của instance. File PID còn tồn tại sau shutdown không tự chứng minh tiến trình còn chạy; đó có thể là file cũ. Đối chiếu PID trong file với process table, command line, CATALINA_BASE và service manager trước khi kết luận hoặc dọn file.
+CATALINA_PID can be configured so scripts save the instance PID. A PID file still present after shutdown does not by itself prove the process is running; it may be stale. Cross-check the file's PID against the process table, command line, CATALINA_BASE, and service manager before drawing conclusions or removing the file.
 
 ### 5.2. Windows
 
-Lấy PID của Windows service:
+Query the Windows service PID:
 
 ~~~powershell
 Get-CimInstance Win32_Service -Filter "Name='Tomcat10'" |
     Select-Object Name, State, ProcessId, PathName
 ~~~
 
-Nếu đã ghi nhận PID, kiểm tra process và command line:
+If you recorded the PID, check process and command line:
 
 ~~~powershell
 $tomcatPid = 24680
@@ -172,47 +172,47 @@ Get-CimInstance Win32_Process -Filter "ProcessId=$tomcatPid" |
     Select-Object ProcessId, ParentProcessId, ExecutablePath, CommandLine
 ~~~
 
-Nếu Get-Process không trả về đối tượng và service ở trạng thái Stopped với ProcessId bằng 0, tiến trình service đã kết thúc. Nếu service đã Stopped nhưng PID cũ vẫn tồn tại, kiểm tra xem PID có bị tái sử dụng hay đó là tiến trình con/tiến trình Java độc lập.
+If Get-Process returns nothing and the service is Stopped with ProcessId 0, the service process has exited. If the service is Stopped yet the old PID still exists, check whether the PID was reused or belongs to a child/separate Java process.
 
-### 5.3. Xác định đúng tiến trình khi có nhiều Java process
+### 5.3. Identifying the Right Process Among Multiple Java Processes
 
-Không dùng tên java.exe hoặc java chung để kết luận. Hãy đối chiếu command line, đường dẫn Java, tham số catalina.base/catalina.home, user chạy tiến trình, parent process và service unit. Một tiến trình Java có thể không dùng Bootstrap nếu Tomcat được nhúng trong ứng dụng.
+Do not draw conclusions from generic java.exe or java names. Cross-check command lines, Java executable paths, catalina.base/catalina.home properties, process user, parent process, and service unit. A Java process will not use Bootstrap if Tomcat is embedded inside an application.
 
-## 6. Xác minh cổng và socket sau khi dừng
+## 6. Verifying Ports and Sockets After Shutdown
 
-Tomcat thường có nhiều cổng. Cần kiểm tra danh sách cổng hiệu lực của đúng instance, không chỉ kiểm tra cổng HTTP mặc định.
+Tomcat often opens multiple ports. Check the effective port list of the specific instance, not just the default HTTP port.
 
-| Loại cổng | Ví dụ thường gặp | Vai trò |
+| Port Type | Common Example | Role |
 |---|---:|---|
-| HTTP Connector | 8080 | Nhận HTTP request |
-| HTTPS Connector | 8443 | Nhận HTTPS request |
-| AJP Connector | 8009 | Kết nối AJP nếu được bật |
-| Shutdown | 8005 | Kênh điều khiển Server nếu được bật |
-| JMX remote | Do vận hành cấu hình | Quản trị/giám sát JVM từ xa nếu bật |
+| HTTP Connector | 8080 | Accepts HTTP requests |
+| HTTPS Connector | 8443 | Accepts HTTPS requests |
+| AJP Connector | 8009 | AJP connectivity if enabled |
+| Shutdown | 8005 | Server control channel if enabled |
+| JMX remote | Operator-configured | Remote JVM admin/monitoring if enabled |
 
-Các con số trên chỉ là ví dụ. Connector có thể dùng port placeholder, port khác, bind vào địa chỉ cụ thể hoặc bị vô hiệu hóa. Đọc server.xml và cấu hình JVM thực tế trước khi kiểm tra.
+These numbers are examples only. Connectors may use port placeholders, custom ports, specific bind addresses, or be disabled. Inspect actual server.xml and JVM configuration before checking.
 
-### 6.1. Linux: kiểm tra listener
+### 6.1. Linux: Checking Listeners
 
-Liệt kê các TCP listener và tiến trình sở hữu:
+List TCP listeners and owning processes:
 
 ~~~sh
 sudo ss -ltnp
 sudo lsof -nP -iTCP -sTCP:LISTEN
 ~~~
 
-Có thể lọc theo một cổng cụ thể:
+Filter by specific ports:
 
 ~~~sh
 sudo ss -ltnp '( sport = :8080 or sport = :8443 or sport = :8009 )'
 sudo fuser -v 8080/tcp
 ~~~
 
-Sau khi Tomcat đã exit, các cổng do tiến trình đó sở hữu không còn trạng thái LISTEN. Nếu vẫn có listener trên cổng dự kiến, hãy xác định PID sở hữu. Có thể đó là instance Tomcat khác, reverse proxy, service khác hoặc một tiến trình còn sót.
+Once Tomcat has exited, ports owned by that process should no longer be in LISTEN state. If a listener remains on an expected port, identify the owning PID. It could be another Tomcat instance, a reverse proxy, another service, or a leftover process.
 
-### 6.2. Windows: kiểm tra listener
+### 6.2. Windows: Checking Listeners
 
-Dùng Get-NetTCPConnection:
+Use Get-NetTCPConnection:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen |
@@ -220,7 +220,7 @@ Get-NetTCPConnection -State Listen |
     Select-Object LocalAddress, LocalPort, State, OwningProcess
 ~~~
 
-Nếu biết PID của instance trước khi stop, có thể lọc theo tiến trình:
+If you know the instance PID prior to stop, filter by process:
 
 ~~~powershell
 $tomcatPid = 24680
@@ -229,72 +229,72 @@ Get-NetTCPConnection -State Listen |
     Select-Object LocalAddress, LocalPort, State, OwningProcess
 ~~~
 
-Lệnh netstat là phương án thay thế:
+netstat is an alternative:
 
 ~~~powershell
 netstat -ano -p tcp
 ~~~
 
-Đối chiếu cột PID với Get-Process hoặc Win32_Process. Không kết luận chỉ dựa trên việc một cổng vẫn xuất hiện trong output; cần đọc trạng thái TCP và tiến trình sở hữu.
+Match the PID column against Get-Process or Win32_Process. Never draw conclusions simply because a port number still appears in output; read the TCP state and owning process.
 
-## 7. Phân biệt LISTEN, ESTABLISHED và TIME_WAIT
+## 7. Distinguishing LISTEN, ESTABLISHED, and TIME_WAIT
 
-Một lỗi chẩn đoán thường gặp là thấy cổng hoặc kết nối vẫn xuất hiện sau shutdown rồi kết luận Tomcat chưa dừng.
+A common diagnostic mistake is seeing a port or connection still appear after shutdown and concluding Tomcat has not stopped.
 
-| TCP state | Ý nghĩa | Có chứng minh Tomcat còn chạy không? |
+| TCP State | Meaning | Does It Prove Tomcat Is Still Running? |
 |---|---|---|
-| LISTEN | Một socket đang chờ kết nối mới trên địa chỉ/cổng | Cần tìm PID sở hữu; nếu PID là tiến trình Tomcat thì instance chưa đóng listener |
-| ESTABLISHED | Kết nối TCP đang hoạt động giữa hai đầu | Cần xác định endpoint và PID; có thể thuộc proxy hoặc ứng dụng khác |
-| CLOSE_WAIT | Đầu bên kia đã đóng, local endpoint còn phải đóng socket | Có thể cho thấy ứng dụng local chưa đóng kết nối, nhưng phải xác định PID |
-| FIN_WAIT hoặc LAST_ACK | Kết nối đang trong quá trình đóng | Không đủ để kết luận một server còn LISTEN |
-| TIME_WAIT | Kernel giữ trạng thái một thời gian sau khi kết nối đóng để xử lý gói tin trễ và tránh nhầm lẫn kết nối | Không chứng minh tiến trình Tomcat còn chạy và không phải listener |
+| LISTEN | Socket awaiting new connections on address/port | Find owning PID; if PID is the Tomcat process, the instance has not closed its listener |
+| ESTABLISHED | Active TCP connection between two peers | Identify endpoints and PID; may belong to a proxy or another app |
+| CLOSE_WAIT | Remote peer closed, local endpoint still must close socket | May indicate local app has not closed connection, but check PID |
+| FIN_WAIT or LAST_ACK | Connection in process of closing | Insufficient to conclude a server is still LISTENing |
+| TIME_WAIT | Kernel retains state briefly after close to handle delayed packets and prevent connection confusion | Does not prove Tomcat is still running and is not a listener |
 
-TIME_WAIT thường tồn tại sau khi tiến trình đã đóng socket. Trạng thái này do TCP stack của hệ điều hành quản lý và có thể còn hiển thị một thời gian. Không cần tìm một PID Tomcat đang chạy chỉ vì thấy TIME_WAIT.
+TIME_WAIT normally persists after a process closes a socket. This state is managed by the OS TCP stack and can remain visible briefly. Do not hunt for a running Tomcat PID merely because TIME_WAIT entries appear.
 
-Ngược lại, nếu cổng vẫn ở LISTEN, cần tìm process owner. Nếu PID sở hữu khác PID Tomcat đã dừng, một tiến trình khác đang dùng cổng. Nếu listener vẫn thuộc đúng PID Tomcat, tiến trình chưa hoàn tất shutdown hoặc lệnh stop nhắm nhầm instance.
+Conversely, if a port remains in LISTEN, find the process owner. If the owning PID differs from the stopped Tomcat PID, another process is using the port. If the listener still belongs to the Tomcat PID, the process has not finished shutting down or the stop command targeted the wrong instance.
 
 ~~~mermaid
 flowchart TD
-    A[Kiểm tra cổng sau stop] --> B{Có LISTEN?}
-    B -->|Không| C{Còn PID Tomcat?}
-    B -->|Có| D[Xác định PID sở hữu listener]
-    D --> E{PID thuộc Tomcat mục tiêu?}
-    E -->|Có| F[Shutdown chưa hoàn tất hoặc nhầm instance]
-    E -->|Không| G[Điều tra tiến trình khác đang giữ cổng]
-    C -->|Không| H[Kiểm tra TIME_WAIT và tài nguyên ngoài tiến trình]
-    C -->|Có| I[Kiểm tra log, thread và giai đoạn cleanup]
+    A[Inspect port after stop] --> B{Any LISTEN?}
+    B -->|No| C{Tomcat PID still alive?}
+    B -->|Yes| D[Identify PID owning listener]
+    D --> E{PID matches target Tomcat?}
+    E -->|Yes| F[Shutdown incomplete or wrong instance targeted]
+    E -->|No| G[Investigate other process holding port]
+    C -->|No| H[Check TIME_WAIT and off-process resources]
+    C -->|Yes| I[Inspect logs, threads, and cleanup stage]
 ~~~
 
-## 8. Kiểm tra file descriptor, handle và thread
+## 8. Checking File Descriptors, Handles, and Threads
 
-Khi tiến trình còn chạy hoặc shutdown bị treo, cần xem tài nguyên mà tiến trình đang giữ. Sau khi tiến trình exit hoàn toàn, hệ điều hành tự thu hồi địa chỉ không gian bộ nhớ, file descriptor, handle và socket thuộc tiến trình. Vì vậy, việc kiểm tra chi tiết thường phải thực hiện trước khi tiến trình biến mất hoặc khi nó đang mắc kẹt trong shutdown.
+While a process is still running or shutdown is hung, inspect the resources it holds. Once a process exits completely, the OS automatically reclaims its memory address space, file descriptors, handles, and sockets. Therefore, detailed inspection must typically happen before the process disappears or while it is stalled in shutdown.
 
 ### 8.1. Linux
 
-Xem file và socket đang mở của một PID:
+List open files and sockets for a PID:
 
 ~~~sh
 sudo lsof -p 24680
 ls -l /proc/24680/fd
 ~~~
 
-Đếm số file descriptor:
+Count file descriptors:
 
 ~~~sh
 find /proc/24680/fd -maxdepth 1 -type l | wc -l
 ~~~
 
-Khi tiến trình vẫn còn tồn tại, lấy thread dump để tìm thread giữ JVM không thoát:
+While the process still exists, take a thread dump to find threads keeping the JVM from exiting:
 
 ~~~sh
 jcmd 24680 Thread.print
 ~~~
 
-jcmd phải tương thích với JVM mục tiêu và thường cần cùng user hoặc quyền phù hợp. Nếu không có JDK tools, có thể dùng jstack phù hợp với phiên bản Java. Không chạy lệnh dump lặp lại liên tục; lấy một snapshot tại thời điểm shutdown bị treo và phân tích các thread đang chờ, bị block hoặc chạy tác vụ nền.
+jcmd must be compatible with the target JVM and typically requires the same user or appropriate privileges. Without JDK tools, use a Java-version-matched jstack. Do not run dump commands continuously in a loop; capture a snapshot while shutdown is stalled and inspect waiting, blocked, or background threads.
 
 ### 8.2. Windows
 
-Khi tiến trình còn chạy, kiểm tra handle count và working set:
+While the process is running, inspect handle count and working set:
 
 ~~~powershell
 $tomcatPid = 24680
@@ -302,70 +302,70 @@ Get-Process -Id $tomcatPid |
     Select-Object Id, ProcessName, HandleCount, WorkingSet64, StartTime
 ~~~
 
-Có thể dùng Resource Monitor hoặc Process Explorer để xem handle, file, thread và socket của PID. Sau khi tiến trình exit, các handle thuộc tiến trình được Windows thu hồi; nếu cần biết handle nào gây chậm shutdown, phải quan sát trước khi tiến trình kết thúc.
+Resource Monitor or Process Explorer can inspect handles, files, threads, and sockets for a PID. Once the process exits, Windows reclaims its handles; to see which handle slowed shutdown, observe before the process exits.
 
-## 9. Tài nguyên ứng dụng và hệ thống bên ngoài
+## 9. Application Resources and External Systems
 
-Một tiến trình exit không đồng nghĩa mọi tác động của ứng dụng đã biến mất. Cần phân biệt tài nguyên do hệ điều hành gắn với process và tài nguyên nằm ngoài process.
+Process exit does not mean every side effect of the application vanished. Distinguish OS resources bound to the process from resources living outside the process.
 
-| Tài nguyên | Khi JVM exit | Cách xác minh bổ sung |
+| Resource | On JVM Exit | Additional Verification |
 |---|---|---|
-| Heap và thread của JVM | Không gian bộ nhớ và thread thuộc process được hệ điều hành thu hồi | Xác nhận PID đã biến mất |
-| TCP listener và socket local | Socket của process được đóng khi process kết thúc | Kiểm tra LISTEN, PID owner và TCP state |
-| File descriptor/handle | Được hệ điều hành thu hồi | Kiểm tra khi process còn sống nếu shutdown bị treo |
-| JDBC connection | Socket local đóng; database sẽ nhận biết kết nối mất theo cơ chế TCP/database | Kiểm tra connection/session phía database và log pool |
-| Transaction database | Có thể rollback khi connection mất, tùy database và trạng thái transaction | Kiểm tra transaction còn mở, lock và log database |
-| File log | File handle đóng khi process kết thúc; dữ liệu đã ghi vẫn còn trên đĩa | Kiểm tra log cuối cùng và quyền ghi |
-| File tạm/cache trên đĩa | Không tự động biến mất chỉ vì JVM exit | Kiểm tra thư mục temp/work theo chính sách dọn dẹp |
-| Session được lưu bền vững | Có thể còn tồn tại theo cấu hình Manager/Store | Kiểm tra chính sách persistence và thời hạn session |
-| Tác vụ ở hệ thống khác | Không tự động dừng nếu đã được gửi sang queue hoặc service bên ngoài | Kiểm tra queue, scheduler và trạng thái job ở hệ thống sở hữu |
+| JVM heap and threads | Process memory space and threads reclaimed by OS | Confirm PID disappeared |
+| TCP listeners and local sockets | Process sockets closed when process terminates | Check LISTEN, PID owner, and TCP state |
+| File descriptors/handles | Reclaimed by OS | Inspect while process is alive if shutdown hangs |
+| JDBC connections | Local socket closes; database detects lost connection per TCP/DB rules | Check DB-side connections/sessions and pool logs |
+| Database transactions | May roll back on lost connection depending on DB and transaction state | Check open transactions, locks, and DB logs |
+| Log files | File handles close on exit; written data remains on disk | Check final log entries and write permissions |
+| Temp/cache files on disk | Do not vanish automatically just because JVM exited | Check temp/work folders per cleanup policy |
+| Persisted sessions | May persist per Manager/Store configuration | Check persistence policy and session expiration |
+| Off-system jobs | Do not stop automatically if already dispatched to external queues/services | Check queues, schedulers, and job state in owning systems |
 
-### 9.1. Connection pool và database
+### 9.1. Connection Pools and Databases
 
-Ứng dụng nên đóng DataSource pool trong lifecycle shutdown. Nếu pool không được đóng, thread housekeeping hoặc connection có thể giữ JVM tiếp tục chạy. Nếu process đã bị kill, TCP connection local bị đóng khi hệ điều hành thu hồi socket; database sẽ phát hiện mất kết nối theo timeout hoặc cơ chế riêng.
+Applications should close DataSource pools during lifecycle shutdown. If pools are not closed, housekeeping threads or connections may keep the JVM running. If the process was killed, local TCP connections close as the OS reclaims sockets; the database detects connection loss via timeouts or its own checks.
 
-Khi cần xác minh, kiểm tra số connection đang hoạt động theo user/schema của ứng dụng ở database, các transaction còn mở và lock. Không kết luận database đã sạch chỉ từ việc Tomcat PID biến mất; database là tiến trình độc lập và có thể cần thời gian phát hiện connection bị mất.
+When verification is required, check active connections for the application user/schema in the database, open transactions, and locks. Do not assume the database is clean just because the Tomcat PID vanished; the database is an independent process and may take time to detect dropped connections.
 
-### 9.2. File tạm, work và log
+### 9.2. Temp Files, Work, and Logs
 
-Tomcat sử dụng các thư mục temp và work cho dữ liệu runtime, biên dịch JSP và tác vụ tạm. Một số file có thể được giữ lại sau khi shutdown để phục vụ lần khởi động sau hoặc để chẩn đoán. Không xóa toàn bộ thư mục work/temp khi còn instance khác dùng chung hoặc khi chưa xác định đúng CATALINA_BASE.
+Tomcat uses temp and work directories for runtime data, JSP compilation, and temporary files. Certain files may be retained after shutdown for subsequent startups or diagnostics. Never delete entire work/temp directories while another instance shares them or before verifying the exact CATALINA_BASE.
 
-Log phải được flush/close theo lifecycle. Nếu log không có dòng kết thúc shutdown, kiểm tra log systemd/service wrapper và log JVM. Dòng log cuối cùng là một dấu mốc chẩn đoán, không phải bằng chứng duy nhất rằng tiến trình đã exit.
+Logs should flush/close during lifecycle shutdown. If logs lack shutdown completion lines, check systemd/service wrapper logs and JVM logs. The final log line is a diagnostic milestone, not sole proof that the process exited.
 
-## 10. Khi service đã stopped nhưng PID hoặc cổng còn tồn tại
+## 10. When Service Reports Stopped Yet PID or Port Persists
 
-Điều tra theo thứ tự sau:
+Investigate in the following order:
 
-1. Xác nhận service name, unit file và PID mà service manager quản lý.
-2. Đối chiếu PID với command line, user, CATALINA_BASE và thời điểm khởi chạy.
-3. Kiểm tra listener còn tồn tại và PID sở hữu từng listener.
-4. Nếu đúng PID Tomcat vẫn còn, xem log shutdown và thread dump để xác định component đang chờ.
-5. Kiểm tra request dài, async task, WebSocket, executor do ứng dụng tạo, JDBC pool, thread-local, shutdown hook và listener không giải phóng tài nguyên.
-6. Kiểm tra timeout của service manager. systemd có thể áp dụng giới hạn stop timeout và hành động kết thúc tiến trình khi quá hạn; Windows service wrapper cũng có timeout và cơ chế dừng riêng.
-7. Chỉ cân nhắc kết thúc cưỡng bức sau khi đã xác định đúng PID, lưu log/dump cần thiết và đánh giá tác động của việc ngắt request hoặc transaction.
+1. Confirm the service name, unit file, and PID managed by the service manager.
+2. Match the PID against command line, user, CATALINA_BASE, and start time.
+3. Inspect remaining listeners and the PID owning each listener.
+4. If the exact Tomcat PID remains alive, inspect shutdown logs and thread dumps to identify what is waiting.
+5. Check long requests, async tasks, WebSockets, application-created executors, JDBC pools, thread-locals, shutdown hooks, and listeners not releasing resources.
+6. Check service manager timeouts. systemd may enforce a stop timeout and kill action when expired; Windows service wrappers also have their own timeouts and stop mechanics.
+7. Consider forceful termination only after confirming the exact PID, saving needed logs/dumps, and evaluating the impact of cutting off requests or transactions.
 
-Một tiến trình Java có thể vẫn sống nhưng không còn listener vì nó đang chạy shutdown hook hoặc chờ thread không phải daemon kết thúc. Trong trường hợp đó, cổng đã đóng không có nghĩa JVM đã exit.
+A Java process may stay alive without any listeners because it is running shutdown hooks or waiting for non-daemon threads to exit. In that scenario, closed ports do not mean the JVM has exited.
 
-Nếu PID cũ không còn nhưng cổng vẫn LISTEN, tìm process owner mới. Có thể một instance khác tự khởi động lại, một service khác chiếm cổng hoặc PID đã được tái sử dụng. Không giết process chỉ vì nó đang giữ cổng từng thuộc Tomcat.
+If the old PID is gone yet the port still shows LISTEN, find the new process owner. Another instance may have auto-restarted, another service may have claimed the port, or the PID may have been reused. Never kill a process merely because it holds a port previously used by Tomcat.
 
-## 11. Bảng chẩn đoán nhanh
+## 11. Quick Diagnostic Table
 
-| Quan sát | Diễn giải có khả năng | Bước tiếp theo |
+| Observation | Likely Interpretation | Next Step |
 |---|---|---|
-| Service inactive, MainPID=0, không còn PID Tomcat, không còn listener của instance | Shutdown thành công ở cấp process | Kiểm tra log cuối, database connection và tác vụ bên ngoài nếu cần |
-| Service inactive nhưng PID Java còn tồn tại | Service wrapper có thể đã kết thúc nhưng JVM/child process vẫn chạy, hoặc PID đã được tái sử dụng | Kiểm tra command line, parent PID và service configuration |
-| PID Tomcat còn, không có listener | JVM có thể đang ở giai đoạn cleanup hoặc bị giữ bởi thread/hook | Đọc log shutdown và lấy thread dump |
-| PID không còn, cổng vẫn LISTEN | Một tiến trình khác đang giữ cổng hoặc instance tự khởi động lại | Xác định PID sở hữu listener |
-| Chỉ còn TIME_WAIT | TCP stack đang giữ trạng thái kết nối đã đóng | Không xem đó là bằng chứng Tomcat còn chạy |
-| Database vẫn thấy connection trong thời gian ngắn | Database chưa phát hiện peer đóng hoặc connection thuộc tiến trình khác | Đối chiếu client address, database user, session age và timeout |
-| File PID còn nhưng process không tồn tại | PID file có thể đã stale | Xác minh service và PID reuse rồi mới dọn file |
-| Process biến mất nhưng temp/work còn file | File runtime được giữ lại theo thiết kế hoặc do cleanup không xóa | Kiểm tra CATALINA_BASE và chính sách dọn dẹp, không xóa tùy tiện |
+| Service inactive, MainPID=0, no Tomcat PID, no instance listeners | Process-level shutdown succeeded | Check final logs, DB connections, and external tasks if needed |
+| Service inactive yet Java PID still exists | Service wrapper exited while JVM/child kept running, or PID reused | Check command line, parent PID, and service configuration |
+| Tomcat PID alive, no listeners | JVM in cleanup phase or held by threads/hooks | Read shutdown logs and take a thread dump |
+| PID gone, port still LISTEN | Another process holds the port or instance auto-restarted | Identify PID owning the listener |
+| Only TIME_WAIT remains | TCP stack holding closed connection state | Do not treat as evidence Tomcat is still running |
+| Database still shows connections briefly | DB has not detected peer close yet or connections belong elsewhere | Check client address, DB user, session age, and timeouts |
+| PID file exists yet process does not | Stale PID file | Verify service and PID reuse before cleaning file |
+| Process gone yet temp/work contain files | Runtime files kept by design or cleanup skipped | Check CATALINA_BASE and cleanup policy; do not delete arbitrarily |
 
-## 12. Ví dụ thực tế: dừng một node Tomcat trên Linux
+## 12. Practical Example: Stopping a Tomcat Node on Linux
 
-Giả sử instance có systemd unit tomcat-shop, CATALINA_BASE là /srv/tomcat-shop và Connector dùng cổng 8080 cùng 8443.
+Suppose an instance uses systemd unit tomcat-shop, CATALINA_BASE is /srv/tomcat-shop, and Connectors use ports 8080 and 8443.
 
-Trước khi dừng, xác định PID và cổng:
+Before stopping, identify PID and ports:
 
 ~~~sh
 sudo systemctl show tomcat-shop -p MainPID -p ActiveState
@@ -373,7 +373,7 @@ pgrep -af 'org.apache.catalina.startup.Bootstrap'
 sudo ss -ltnp
 ~~~
 
-Đưa node ra khỏi load balancer, chờ request đang chạy theo chính sách drain rồi dừng:
+Remove the node from the load balancer, wait for running requests per drain policy, then stop:
 
 ~~~sh
 sudo systemctl stop tomcat-shop
@@ -381,45 +381,45 @@ sudo systemctl status tomcat-shop --no-pager
 sudo systemctl show tomcat-shop -p MainPID -p ActiveState -p SubState
 ~~~
 
-Kiểm tra listener:
+Check listeners:
 
 ~~~sh
 sudo ss -ltnp '( sport = :8080 or sport = :8443 )'
 ~~~
 
-Nếu unit inactive, MainPID bằng 0, PID Tomcat đã biến mất và không còn listener của instance trên hai cổng đó, có thể xác nhận process shutdown đã hoàn tất. Nếu vẫn thấy TIME_WAIT, đó là trạng thái TCP sau khi kết nối đóng; tiếp tục đối chiếu PID owner thay vì kết luận Tomcat còn chạy.
+If the unit is inactive, MainPID is 0, the Tomcat PID disappeared, and no instance listeners remain on those two ports, you can confirm process shutdown completed. If TIME_WAIT entries appear, those are post-close TCP states; verify PID ownership rather than concluding Tomcat is still running.
 
-Nếu PID vẫn còn, thu thập log:
+If the PID persists, collect logs:
 
 ~~~sh
 sudo journalctl -u tomcat-shop -n 200 --no-pager
 ~~~
 
-Nếu tiến trình vẫn sống và có JDK tools, lấy thread dump:
+If the process stays alive and JDK tools are available, take a thread dump:
 
 ~~~sh
 sudo -u tomcat jcmd 24680 Thread.print
 ~~~
 
-Thay user và PID theo máy thật. Từ thread dump, tìm các thread đang chờ executor, connection pool, tác vụ async hoặc shutdown hook. Sau khi hiểu nguyên nhân, sửa lifecycle của ứng dụng hoặc timeout phù hợp trong đợt triển khai tiếp theo.
+Substitute actual user and PID. From the thread dump, locate threads waiting on executors, connection pools, async tasks, or shutdown hooks. Once the cause is understood, fix application lifecycles or timeouts in the next release.
 
-## 13. Checklist sau shutdown
+## 13. Post-Shutdown Checklist
 
-- Đã đưa node ra khỏi load balancer và chờ request đang chạy theo chính sách của hệ thống.
-- Đã dừng đúng service hoặc đúng CATALINA_BASE.
-- Service manager báo trạng thái stopped/inactive.
-- MainPID bằng 0 hoặc PID Tomcat mục tiêu không còn tồn tại.
-- Không còn tiến trình Tomcat mục tiêu giữ các listener HTTP, HTTPS, AJP, shutdown hoặc JMX.
-- Nếu còn TCP entry, đã phân biệt LISTEN/ESTABLISHED/CLOSE_WAIT với TIME_WAIT.
-- Nếu shutdown bị treo, đã kiểm tra log và lấy thread dump trước khi kết thúc cưỡng bức.
-- JDBC pool, transaction và kết nối database đã được kiểm tra khi yêu cầu vận hành cần xác minh.
-- Log cuối đã được ghi; file handle và socket của process đã được đóng khi process exit.
-- File PID stale, file temp/work và session persistence được xử lý theo chính sách của instance.
-- Không có tiến trình Java khác bị dừng nhầm trong quá trình kiểm tra.
-- Có bằng chứng về thời điểm dừng, PID, service state và kết quả kiểm tra listener để phục vụ audit/incident review.
+- Removed node from load balancer and waited for active requests per system policy.
+- Stopped the right service or right CATALINA_BASE.
+- Service manager reports stopped/inactive status.
+- MainPID is 0 or target Tomcat PID no longer exists.
+- Target Tomcat process no longer holds HTTP, HTTPS, AJP, shutdown, or JMX listeners.
+- For any remaining TCP entries, distinguished LISTEN/ESTABLISHED/CLOSE_WAIT from TIME_WAIT.
+- If shutdown stalled, inspected logs and collected thread dumps before forceful termination.
+- Checked JDBC pools, transactions, and database connections when required by operations.
+- Final logs flushed; process file handles and sockets closed upon process exit.
+- Stale PID files, temp/work files, and session persistence handled per instance policy.
+- No unrelated Java processes stopped accidentally during verification.
+- Retained evidence of stop timestamp, PID, service state, and listener checks for audit/incident review.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Kiểm chứng shutdown Tomcat cần nhìn ở cả cấp service, process và socket. Service báo stopped là một tín hiệu; xác nhận PID đã exit và không còn listener do instance sở hữu mới chứng minh tiến trình Tomcat standalone đã kết thúc. Các trạng thái TCP như TIME_WAIT có thể còn tồn tại sau khi process đóng socket và không có nghĩa Tomcat vẫn chạy.
+Verifying Tomcat shutdown requires checking at the service, process, and socket layers. A service reporting stopped is only one signal; confirming the PID exited and no listeners owned by that instance remain is what proves the standalone Tomcat process terminated. TCP states like TIME_WAIT can persist after the process closes sockets and do not mean Tomcat is still running.
 
-Khi cần xác nhận tài nguyên đã được giải phóng, hãy phân biệt tài nguyên thuộc tiến trình với tài nguyên ở hệ thống bên ngoài. JVM exit sẽ giải phóng heap, thread, file descriptor và socket local của process; database session, transaction, file trên đĩa, session persistence hoặc job đã gửi sang hệ thống khác cần được kiểm tra theo cơ chế của chính hệ thống đó.
+When confirming resources have been released, distinguish process-scoped resources from resources in external systems. JVM exit frees process heap, threads, file descriptors, and local sockets; database sessions, transactions, files on disk, persisted sessions, or jobs already dispatched externally must be verified through each owning system's mechanisms.

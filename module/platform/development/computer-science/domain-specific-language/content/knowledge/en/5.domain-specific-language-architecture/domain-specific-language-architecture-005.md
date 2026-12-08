@@ -1,16 +1,16 @@
-# Runtime của DSL
+# DSL Runtime
 
-Ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL) cần một cơ chế để biến chương trình mà người dùng viết thành hành vi có thể quan sát được: tính toán kết quả, kiểm tra quy tắc, truy vấn dữ liệu, điều khiển quy trình hoặc tạo ra một cấu hình. Cơ chế đảm nhiệm việc tiếp nhận và thực hiện chương trình DSL trong môi trường cụ thể được gọi là **runtime của DSL**.
+A Domain-Specific Language (DSL) needs a mechanism to turn programs written by users into observable behavior: computing results, checking rules, querying data, orchestrating workflows, or generating a configuration. The mechanism responsible for receiving and executing DSL programs in a specific environment is called the **DSL runtime**.
 
-Runtime là một phần quan trọng trong kiến trúc DSL. Cú pháp quy định người dùng được viết gì; ngữ nghĩa quy định cấu trúc đó có ý nghĩa gì; runtime hiện thực ngữ nghĩa ấy trong lúc chương trình được chạy. Nếu runtime diễn giải cùng một câu lệnh theo những cách khác nhau tùy lần chạy, DSL sẽ không đáng tin cậy dù cú pháp được thiết kế tốt.
+The runtime is a key part of DSL architecture. Syntax defines what users can write; semantics defines what those constructs mean; the runtime realizes those semantics when the program is executed. If the runtime interprets the same statement differently depending on the run, the DSL will be unreliable regardless of how well the syntax is designed.
 
-Runtime có thể là một bộ diễn giải trực tiếp cây cú pháp, một máy ảo chạy bytecode, một thư viện trong ứng dụng chủ, một dịch vụ thực thi từ xa hoặc một tổ hợp các thành phần. Hình thức triển khai khác nhau, nhưng runtime luôn cần có hợp đồng rõ ràng về dữ liệu đầu vào, môi trường thực thi, hành vi, kết quả, lỗi và tài nguyên.
+A runtime can be an interpreter directly walking the syntax tree, a virtual machine running bytecode, a library inside a host application, a remote execution service, or a combination of components. Implementation forms vary, but a runtime always needs a clear contract for input data, execution environment, behavior, outputs, errors, and resources.
 
-## 1. Runtime là gì?
+## 1. What Is a Runtime?
 
-**Runtime** là môi trường và các thành phần phần mềm chịu trách nhiệm thực hiện hoặc điều phối việc thực hiện chương trình DSL. Runtime cung cấp những dịch vụ mà chương trình DSL cần trong lúc chạy, chẳng hạn lưu trữ biến, đánh giá biểu thức, gọi hàm miền, truy cập dữ liệu được cấp quyền, quản lý trạng thái và trả kết quả.
+A **runtime** is the environment and software components responsible for executing or orchestrating the execution of a DSL program. The runtime provides services that a DSL program needs at runtime, such as storing variables, evaluating expressions, invoking domain functions, accessing authorized data, managing state, and returning results.
 
-Ví dụ, một DSL dùng để mô tả chính sách giao hàng có thể cho phép người dùng khai báo:
+For example, a DSL used to describe shipping policies might allow users to declare:
 
 ```text
 chinh_sach giao_hang_tieu_chuan {
@@ -20,116 +20,116 @@ chinh_sach giao_hang_tieu_chuan {
 }
 ```
 
-Runtime của DSL này có thể nhận một đơn hàng, lấy chính sách đã biên dịch hoặc đã phân tích, đánh giá điều kiện miễn phí, tính phí và trả về kết quả. Nó cần hiểu kiểu tiền tệ, đơn vị khoảng cách, cách so sánh giá trị, quy tắc làm tròn và cách xử lý khi thiếu dữ liệu.
+The runtime for this DSL can receive an order, load the compiled or parsed policy, evaluate the free-shipping condition, calculate the fee, and return the result. It must understand currency types, distance units, value comparison rules, rounding rules, and how to handle missing data.
 
-Runtime không nhất thiết là một tiến trình độc lập. Nó có thể nằm trong ứng dụng Java, được nhúng trong máy chủ, chạy như một dịch vụ hoặc là một phần của công cụ dòng lệnh. Điều quyết định là thành phần đó chịu trách nhiệm thực hiện ngữ nghĩa của DSL.
+A runtime does not have to be an independent process. It can live inside a Java application, be embedded in a server, run as a service, or be part of a command-line tool. What defines it is that this component is responsible for realizing the semantics of the DSL.
 
-### 1.1. Runtime khác với cú pháp và bộ phân tích
+### 1.1. Runtime vs. Syntax and Parser
 
-Các khái niệm thường xuất hiện cùng nhau nhưng có trách nhiệm khác nhau:
+These concepts often appear together, but they have distinct responsibilities:
 
-| Thành phần | Câu hỏi mà thành phần trả lời |
+| Component | Question the component answers |
 |---|---|
-| Cú pháp | Người dùng phải viết chương trình theo hình thức nào? |
-| Ngữ pháp và parser | Văn bản có tuân theo cấu trúc được phép không? |
-| Kiểm tra ngữ nghĩa | Tên, kiểu, tham chiếu và quy tắc có hợp lệ không? |
-| Compiler hoặc translator | Chuyển chương trình sang biểu diễn nào để xử lý? |
-| Runtime | Chương trình hợp lệ được thực hiện như thế nào và trong môi trường nào? |
-| Host application | Cung cấp dữ liệu, giao diện và tích hợp DSL vào sản phẩm ra sao? |
+| Syntax | In what form must users write the program? |
+| Grammar and parser | Does the text follow the permitted structure? |
+| Semantic checking | Are names, types, references, and rules valid? |
+| Compiler or translator | Which representation is the program converted into for processing? |
+| Runtime | How and in what environment is a valid program executed? |
+| Host application | How are data, UI, and the DSL integrated into the product? |
 
-Một hệ thống nhỏ có thể gộp nhiều trách nhiệm trong cùng một thư viện. Tuy nhiên, phân biệt chúng về mặt kiến trúc giúp xác định lỗi nằm ở giai đoạn nào và cho phép thay đổi một thành phần mà không làm xáo trộn toàn bộ hệ thống.
+A small system may combine multiple responsibilities within a single library. However, distinguishing them architecturally helps identify which stage an error belongs to and allows one component to change without disrupting the entire system.
 
-### 1.2. Runtime và môi trường chạy của ngôn ngữ chủ
+### 1.2. DSL Runtime and Host Language Execution Environment
 
-DSL thường dựa vào một ngôn ngữ hoặc nền tảng chủ. Ví dụ, runtime DSL có thể được viết bằng Java và chạy trên JVM. Khi đó, JVM quản lý bytecode Java, bộ nhớ và luồng; runtime DSL quản lý ngữ nghĩa riêng của chương trình DSL như biến miền, quy tắc, biểu thức và hàm miền.
+A DSL often relies on a host language or platform. For example, a DSL runtime may be written in Java and run on the JVM. In that case, the JVM manages Java bytecode, memory, and threads; the DSL runtime manages DSL-specific semantics such as domain variables, rules, expressions, and domain functions.
 
-Hai tầng runtime có thể tương tác nhưng không đồng nhất. JVM không tự hiểu ý nghĩa của `mien_phi_khi`; đó là trách nhiệm của runtime DSL. Tương tự, runtime DSL thường không tự quản lý bộ nhớ vật lý hay lịch CPU mà dựa vào nền tảng chủ.
+The two runtime layers interact, but they are not identical. The JVM does not inherently understand the meaning of `mien_phi_khi`; that is the responsibility of the DSL runtime. Likewise, the DSL runtime usually does not manage physical memory or CPU scheduling directly, relying instead on the host platform.
 
-## 2. Vị trí của runtime trong kiến trúc DSL
+## 2. Position of the Runtime in DSL Architecture
 
-Một kiến trúc DSL văn bản thường có luồng xử lý như sau:
+A textual DSL architecture typically has the following processing flow:
 
 ```mermaid
 flowchart TD
-    A[Chương trình DSL] --> B[Lexer và Parser]
-    B --> C[AST hoặc mô hình cú pháp]
-    C --> D[Kiểm tra ngữ nghĩa]
-    D --> E[Biểu diễn thực thi]
-    E --> F[Runtime DSL]
+    A[DSL Program] --> B[Lexer and Parser]
+    B --> C[AST or Syntax Model]
+    C --> D[Semantic Checking]
+    D --> E[Executable Representation]
+    E --> F[DSL Runtime]
     G[Host Application] --> F
-    H[Dữ liệu và dịch vụ miền] --> F
-    F --> I[Kết quả, sự kiện hoặc tác động]
-    F --> J[Chẩn đoán và nhật ký]
+    H[Domain Data and Services] --> F
+    F --> I[Results, Events, or Effects]
+    F --> J[Diagnostics and Logs]
 ```
 
-Biểu diễn thực thi ở bước E có thể là AST, bytecode, mô hình miền đã liên kết hoặc mã của ngôn ngữ chủ. Runtime nhận biểu diễn đó cùng ngữ cảnh cần thiết để thực hiện.
+The executable representation at step E can be an AST, bytecode, a linked domain model, or host-language code. The runtime receives that representation along with the necessary context to execute it.
 
-### 2.1. Các trách nhiệm chính
+### 2.1. Core Responsibilities
 
-Tùy DSL, runtime có thể đảm nhiệm một phần hoặc toàn bộ các trách nhiệm sau:
+Depending on the DSL, the runtime may take on some or all of the following responsibilities:
 
-- **Nạp chương trình:** Nhận AST, bytecode, mô hình đã biên dịch hoặc tài liệu khai báo.
-- **Tạo ngữ cảnh:** Chuẩn bị biến, tham số, dữ liệu miền và các dịch vụ được phép sử dụng.
-- **Đánh giá:** Tính giá trị biểu thức, áp dụng toán tử và thực hiện câu lệnh.
-- **Gọi chức năng miền:** Thực hiện các hàm như `tinh_phi`, `kiem_tra_hop_le` hoặc `chuyen_trang_thai`.
-- **Quản lý trạng thái:** Theo dõi biến cục bộ, trạng thái thực thi hoặc phiên làm việc nếu DSL cho phép.
-- **Điều phối tác động:** Thực hiện hoặc yêu cầu ứng dụng chủ thực hiện các thao tác có ảnh hưởng ra bên ngoài.
-- **Kiểm soát tài nguyên:** Giới hạn thời gian, số bước, bộ nhớ hoặc số lần gọi dịch vụ.
-- **Báo lỗi:** Trả về lỗi có vị trí nguồn, ngữ cảnh và thông tin chẩn đoán.
-- **Kết thúc:** Thu hồi tài nguyên tạm, đóng phiên hoặc hoàn tất giao dịch theo hợp đồng.
+- **Program loading:** receiving an AST, bytecode, compiled model, or declarative document.
+- **Context creation:** preparing variables, parameters, domain data, and permitted services.
+- **Evaluation:** computing expression values, applying operators, and executing statements.
+- **Calling domain functions:** executing functions such as `tinh_phi`, `kiem_tra_hop_le`, or `chuyen_trang_thai`.
+- **State management:** tracking local variables, execution state, or sessions if permitted by the DSL.
+- **Effect orchestration:** performing or requesting the host application to perform actions with external side effects.
+- **Resource control:** bounding time, step counts, memory, or service call counts.
+- **Error reporting:** returning errors with source location, context, and diagnostic info.
+- **Completion:** releasing temporary resources, closing sessions, or finalizing transactions per contract.
 
-Không phải DSL nào cũng cần biến, vòng lặp, trạng thái hay tác động phụ. Một DSL chỉ chứa biểu thức toán học có thể có runtime rất nhỏ. Một DSL điều khiển quy trình cần cơ chế điều phối, trạng thái và xử lý lỗi phong phú hơn.
+Not every DSL needs variables, loops, state, or side effects. A DSL containing only mathematical expressions can have a very small runtime. A workflow orchestration DSL requires richer orchestration, state, and error-handling mechanisms.
 
-### 2.2. Runtime và ứng dụng chủ
+### 2.2. Runtime and Host Application
 
-Ứng dụng chủ (host application) thường quản lý vòng đời nghiệp vụ bên ngoài DSL. Nó xác thực người dùng, tải dữ liệu, chọn chương trình cần chạy, gọi runtime và quyết định cách sử dụng kết quả.
+The host application typically manages the business lifecycle outside the DSL. It authenticates users, loads data, selects the program to run, invokes the runtime, and decides how to use the result.
 
-Ví dụ, trong một ứng dụng thương mại điện tử:
+For example, in an e-commerce application:
 
-1. Ứng dụng xác thực yêu cầu tính phí của đơn hàng.
-2. Ứng dụng tải đơn hàng và chính sách giao hàng tương ứng.
-3. Ứng dụng gọi runtime DSL với chương trình và dữ liệu đầu vào.
-4. Runtime đánh giá quy tắc và trả kết quả tính phí.
-5. Ứng dụng hiển thị kết quả hoặc lưu kết quả theo quy trình của mình.
+1. The application validates the shipping fee calculation request for an order.
+2. The application loads the order and the corresponding shipping policy.
+3. The application invokes the DSL runtime with the program and input data.
+4. The runtime evaluates the rules and returns the calculated fee.
+5. The application displays or persists the result according to its workflow.
 
-Việc phân chia này giúp DSL tập trung vào quy tắc miền, trong khi ứng dụng chủ giữ trách nhiệm về giao diện, xác thực, lưu trữ và tích hợp hệ thống.
+This division lets the DSL focus on domain rules, while the host application retains responsibility for UI, authentication, persistence, and system integration.
 
-## 3. Các mô hình thực thi DSL
+## 3. DSL Execution Models
 
-Runtime có thể thực hiện chương trình theo nhiều mô hình. Việc lựa chọn ảnh hưởng đến hiệu năng, khả năng gỡ lỗi, tính linh hoạt và độ phức tạp của hệ thống.
+A runtime can execute programs using several models. The choice affects performance, debuggability, flexibility, and system complexity.
 
-### 3.1. Runtime thông dịch AST
+### 3.1. AST-Interpreting Runtime
 
-Ở mô hình thông dịch trực tiếp, parser tạo cây cú pháp trừu tượng (Abstract Syntax Tree, AST). Runtime duyệt cây và đánh giá từng nút.
+In the direct interpretation model, the parser builds an Abstract Syntax Tree (AST). The runtime traverses the tree and evaluates each node.
 
-Ví dụ, biểu thức:
+For example, the expression:
 
 ```text
 tong_tien >= 500000 VND
 ```
 
-có thể được biểu diễn bằng cây gồm nút so sánh `>=`, nút tham chiếu `tong_tien` và nút hằng số tiền `500000 VND`. Bộ thông dịch đánh giá hai vế rồi áp dụng phép so sánh đã định nghĩa cho kiểu tiền tệ.
+can be represented by a tree with a `>=` comparison node, a reference node `tong_tien`, and a monetary literal node `500000 VND`. The interpreter evaluates both sides and applies the comparison defined for the money type.
 
-Ưu điểm:
+Advantages:
 
-- Kiến trúc trực tiếp, dễ xây dựng cho DSL nhỏ.
-- AST có thể giữ vị trí nguồn để báo lỗi chính xác.
-- Dễ thay đổi ngữ nghĩa trong giai đoạn thử nghiệm.
-- Có thể kiểm tra hoặc biến đổi cấu trúc trước khi chạy.
+- Direct architecture, easy to build for small DSLs.
+- AST can retain source locations for accurate error reporting.
+- Easy to adjust semantics during experimentation.
+- Structure can be inspected or transformed before execution.
 
-Hạn chế:
+Limitations:
 
-- Mỗi lần chạy có thể phải duyệt nhiều nút AST.
-- Cần cẩn thận với đệ quy sâu hoặc cây đầu vào lớn.
-- Việc tối ưu hóa có thể khó hơn so với biểu diễn trung gian chuyên biệt.
+- Each run may have to traverse many AST nodes.
+- Must guard against deep recursion or large input trees.
+- Optimization can be harder than with a dedicated intermediate representation.
 
-Mô hình này phù hợp với DSL quy tắc, biểu thức, bộ lọc hoặc ngôn ngữ cấu hình có quy mô vừa và nhỏ.
+This model fits rule DSLs, expressions, filters, or small-to-medium configuration languages.
 
-### 3.2. Runtime máy ảo và bytecode
+### 3.2. Virtual Machine and Bytecode Runtime
 
-Một compiler có thể chuyển AST thành bytecode, tức tập lệnh trung gian đơn giản dành cho máy ảo của DSL. Runtime máy ảo đọc và thực hiện từng lệnh trên một máy trừu tượng.
+A compiler can translate the AST into bytecode, a simple intermediate instruction set for the DSL's virtual machine. The VM runtime reads and executes each instruction on an abstract machine.
 
-Ví dụ, biểu thức so sánh có thể được biên dịch thành chuỗi lệnh minh họa:
+For example, a comparison expression can be compiled into an illustrative instruction sequence:
 
 ```text
 LOAD_FIELD tong_tien
@@ -138,40 +138,40 @@ COMPARE_GREATER_OR_EQUAL
 RETURN
 ```
 
-Máy ảo cần định nghĩa tập lệnh, ngăn xếp hoặc thanh ghi, kiểu giá trị, cách gọi hàm, nhảy điều khiển và quy tắc lỗi. Bytecode có thể được lưu để tránh phân tích và biên dịch lại mỗi lần chạy.
+The virtual machine must define an instruction set, stack or registers, value types, function invocation, control jumps, and error rules. Bytecode can be persisted to avoid re-parsing and re-compiling on every run.
 
-Ưu điểm:
+Advantages:
 
-- Biểu diễn gọn và thường dễ thực thi hiệu quả.
-- Có thể kiểm tra bytecode trước khi chạy.
-- Có thể lưu, phân phối và cache chương trình đã biên dịch.
-- Máy ảo kiểm soát rõ các thao tác mà DSL được phép thực hiện.
+- Compact representation that is often efficient to execute.
+- Bytecode can be verified before execution.
+- Compiled programs can be persisted, distributed, and cached.
+- The virtual machine clearly constrains which operations the DSL is allowed to perform.
 
-Hạn chế:
+Limitations:
 
-- Cần thiết kế và bảo trì tập lệnh cùng máy ảo.
-- Công cụ gỡ lỗi cần ánh xạ lệnh bytecode về vị trí trong mã nguồn.
-- Thay đổi định dạng bytecode có thể ảnh hưởng đến khả năng tương thích.
+- Must design and maintain the instruction set and virtual machine.
+- Debugging tools must map bytecode instructions back to source code positions.
+- Bytecode format changes can affect compatibility.
 
-### 3.3. Biên dịch sang ngôn ngữ chủ
+### 3.3. Compilation to a Host Language
 
-DSL có thể được dịch thành mã Java, Kotlin, JavaScript hoặc một ngôn ngữ chủ khác. Sau đó, compiler và runtime của nền tảng chủ thực hiện mã đã sinh.
+A DSL can be translated into Java, Kotlin, JavaScript, or another host language. The host platform's compiler and runtime then execute the generated code.
 
-Ví dụ, quy tắc:
+For example, the rule:
 
 ```text
 mien_phi_khi tong_tien >= 500000 VND
 ```
 
-có thể được chuyển thành một biểu thức gọi hàm Java trên đối tượng ngữ cảnh. Runtime DSL có thể chỉ còn nhiệm vụ nạp, liên kết và gọi mã đã sinh.
+can be turned into a Java expression invoking methods on a context object. The DSL runtime may only be responsible for loading, linking, and calling the generated code.
 
-Ưu điểm là tận dụng hệ sinh thái compiler, tối ưu hóa và công cụ gỡ lỗi của ngôn ngữ chủ. Hạn chế là mã sinh ra có thể khó đọc, lỗi cần ánh xạ về DSL và việc kiểm soát khả năng truy cập của chương trình cần được thiết kế cẩn thận.
+The advantage is leveraging the host language's compiler ecosystem, optimizations, and debugging tools. Limitations are that generated code can be hard to read, errors must be mapped back to the DSL, and controlling program access capabilities must be designed carefully.
 
-### 3.4. Runtime dạng engine khai báo
+### 3.4. Declarative Engine Runtime
 
-Một số DSL mô tả sự kiện, điều kiện và quy tắc thay vì chuỗi lệnh tuần tự. Runtime có thể là một rule engine hoặc workflow engine. Engine theo dõi dữ liệu, tìm quy tắc thỏa điều kiện và quyết định hành động tiếp theo.
+Some DSLs describe events, conditions, and rules rather than sequential instruction lists. The runtime can be a rule engine or workflow engine. The engine observes data, finds rules whose conditions match, and determines the next actions.
 
-Ví dụ, DSL khai báo:
+For example, a declarative DSL:
 
 ```text
 quy_tac uu_tien_khach_hang {
@@ -180,93 +180,93 @@ quy_tac uu_tien_khach_hang {
 }
 ```
 
-Engine có thể đánh giá nhiều quy tắc trên cùng một tập dữ liệu, xử lý xung đột và thực hiện quy tắc theo thứ tự ưu tiên. Trong mô hình này, runtime không nhất thiết đi từ dòng đầu đến dòng cuối như một chương trình mệnh lệnh.
+The engine can evaluate multiple rules over the same dataset, resolve conflicts, and execute rules in priority order. In this model, the runtime does not necessarily proceed from first line to last like an imperative program.
 
-### 3.5. Runtime lai
+### 3.5. Hybrid Runtime
 
-Một kiến trúc lai có thể dùng AST để kiểm tra và tối ưu, bytecode cho phần tính toán thường xuyên, đồng thời gọi dịch vụ của ứng dụng chủ cho tác động bên ngoài. Đây là cách tiếp cận phổ biến khi DSL phát triển từ bộ quy tắc đơn giản thành một thành phần lớn hơn.
+A hybrid architecture may use an AST for validation and optimization, bytecode for frequently run computations, and host application services for external effects. This is a common approach when a DSL evolves from a simple rule set into a larger component.
 
-Không có mô hình nào tốt nhất cho mọi DSL. Nên chọn mô hình dựa trên ngữ nghĩa, tần suất chạy, độ phức tạp, yêu cầu kiểm soát và khả năng vận hành.
+No single model is best for every DSL. Choose a model based on semantics, execution frequency, complexity, control requirements, and operability.
 
-## 4. Vòng đời thực thi
+## 4. Execution Lifecycle
 
-Một lần thực thi DSL thường trải qua các giai đoạn có thể nhận diện rõ ràng. Việc tách giai đoạn giúp hệ thống phát hiện lỗi sớm và tránh lặp lại công việc không cần thiết.
+A DSL execution typically passes through clearly identifiable stages. Separating stages helps the system catch errors early and avoid redundant work.
 
 ```mermaid
 flowchart TD
-    A[Nạp nguồn hoặc chương trình đã biên dịch] --> B[Parse nếu cần]
-    B --> C[Kiểm tra cú pháp và ngữ nghĩa]
-    C --> D[Liên kết hàm và tài nguyên]
-    D --> E[Tạo Execution Context]
-    E --> F[Đánh giá hoặc thực thi]
-    F --> G{Thành công?}
-    G -->|Có| H[Trả kết quả và hoàn tất]
-    G -->|Không| I[Tạo chẩn đoán hoặc lỗi]
-    H --> J[Giải phóng tài nguyên]
+    A[Load source or compiled program] --> B[Parse if needed]
+    B --> C[Syntax and semantic checking]
+    C --> D[Link functions and resources]
+    D --> E[Create Execution Context]
+    E --> F[Evaluate or execute]
+    F --> G{Succeeded?}
+    G -->|Yes| H[Return result and finalize]
+    G -->|No| I[Produce diagnostics or error]
+    H --> J[Release resources]
     I --> J
 ```
 
-### 4.1. Nạp chương trình
+### 4.1. Loading the Program
 
-Runtime nhận chương trình DSL từ chuỗi văn bản, tệp, kho lưu trữ, AST hoặc bytecode. Nếu nhận văn bản, parser thường cần chạy trước. Nếu nhận bytecode, runtime cần xác định phiên bản định dạng và kiểm tra tính hợp lệ trước khi thực thi.
+The runtime receives the DSL program from a string, file, repository, AST, or bytecode. If receiving text, the parser usually needs to run first. If receiving bytecode, the runtime needs to check the format version and validate integrity before executing.
 
-Đầu vào cần được giới hạn về kích thước và cấu trúc. Một tệp quá lớn hoặc cây cú pháp quá sâu có thể tiêu thụ nhiều bộ nhớ và thời gian ngay cả trước khi chạy.
+Inputs should be bounded in size and structure. An oversized file or excessively deep syntax tree can consume substantial memory and time even before execution.
 
-### 4.2. Kiểm tra và liên kết
+### 4.2. Validation and Linking
 
-Trước khi thực thi, runtime hoặc compiler có thể xác minh:
+Before execution, the runtime or compiler can verify:
 
-- Tên biến và hàm có được khai báo hoặc cung cấp không.
-- Kiểu dữ liệu có tương thích với phép toán không.
-- Tham chiếu đến tài nguyên miền có hợp lệ không.
-- Phiên bản chương trình có tương thích với runtime không.
-- Các hàm mở rộng có tồn tại và được phép gọi không.
-- Chương trình có vượt quá giới hạn cấu trúc đã quy định không.
+- Whether variables and functions are declared or provided.
+- Whether data types are compatible with operations.
+- Whether references to domain resources are valid.
+- Whether the program version is compatible with the runtime.
+- Whether extension functions exist and are permitted to be called.
+- Whether the program exceeds defined structural limits.
 
-**Liên kết (linking)** là bước kết nối tham chiếu trong chương trình với hàm, module, dữ liệu hoặc dịch vụ thực tế. Ví dụ, tên `tinh_phi_vung` trong DSL có thể được liên kết đến một hàm đã đăng ký trong runtime.
+**Linking** is the step that connects references in the program to actual functions, modules, data, or services. For example, the name `tinh_phi_vung` in the DSL can be linked to a function registered in the runtime.
 
-### 4.3. Tạo ngữ cảnh thực thi
+### 4.3. Creating the Execution Context
 
-Runtime tạo một **execution context** chứa dữ liệu và dịch vụ cần thiết cho một lần chạy. Ngữ cảnh có thể gồm tham số đầu vào, biến, môi trường, danh mục hàm, thông tin người gọi, cấu hình, giới hạn tài nguyên và đối tượng ghi nhật ký.
+The runtime creates an **execution context** containing the data and services needed for a single run. The context may include input parameters, variables, environment, function registry, caller identity, configuration, resource limits, and a diagnostics/logging sink.
 
-Ngữ cảnh cần có vòng đời rõ ràng. Dữ liệu chỉ dùng trong một lần chạy không nên vô tình tồn tại sang lần chạy tiếp theo. Các đối tượng dùng chung cần có quy tắc đồng thời và quyền truy cập được xác định.
+The context needs a clear lifecycle. Data used only in one run must not accidentally persist into the next run. Shared objects must have defined concurrency rules and access permissions.
 
-### 4.4. Đánh giá và thực thi
+### 4.4. Evaluation and Execution
 
-Runtime đánh giá biểu thức, thực hiện câu lệnh hoặc điều phối quy tắc theo ngữ nghĩa đã công bố. Kết quả có thể là một giá trị, danh sách hành động dự kiến, trạng thái mới, sự kiện hoặc lỗi.
+The runtime evaluates expressions, executes statements, or orchestrates rules according to published semantics. The result can be a value, a list of intended actions, a new state, events, or errors.
 
-Với DSL khai báo, runtime có thể lập kế hoạch thực hiện trước khi tác động. Với DSL mệnh lệnh, runtime thường thực hiện câu lệnh theo thứ tự, trừ khi ngữ nghĩa quy định cách khác.
+For declarative DSLs, the runtime may construct an execution plan before applying effects. For imperative DSLs, the runtime typically executes statements in order unless semantics specify otherwise.
 
-### 4.5. Hoàn tất và thu hồi tài nguyên
+### 4.5. Finalization and Resource Cleanup
 
-Khi chạy xong, runtime trả kết quả và đóng các tài nguyên tạm như cursor, stream, context hoặc giao dịch nội bộ. Nếu có lỗi, việc thu hồi vẫn phải diễn ra. Quy tắc hoàn tất cần nói rõ tác động nào đã xảy ra và tác động nào đã được hoàn tác.
+When finished, the runtime returns the result and closes temporary resources such as cursors, streams, contexts, or internal transactions. If an error occurs, cleanup must still happen. Finalization rules must clarify which effects occurred and which effects were rolled back.
 
-## 5. Ngữ cảnh và môi trường thực thi
+## 5. Execution Context and Environment
 
-Runtime cần biết chương trình đang chạy trong môi trường nào. Cùng một biểu thức DSL có thể cho kết quả khác nếu dữ liệu hoặc cấu hình khác nhau, vì vậy môi trường là một phần của hợp đồng thực thi.
+The runtime needs to know the environment in which a program runs. The same DSL expression can yield different results if data or configuration differs, so the environment is part of the execution contract.
 
-### 5.1. Execution context
+### 5.1. Execution Context
 
-Một ngữ cảnh thực thi thường chứa:
+An execution context typically contains:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Input parameters | Dữ liệu đầu vào của lần chạy |
-| Variable environment | Các biến và phạm vi tên hiện có |
-| Function registry | Các hàm DSL có thể gọi |
-| Domain services | Dịch vụ miền được cấp quyền |
-| Configuration | Cấu hình ảnh hưởng đến ngữ nghĩa hoặc vận hành |
-| Security context | Danh tính và quyền của người gọi |
-| Resource budget | Giới hạn thời gian, bước, bộ nhớ hoặc lời gọi |
-| Diagnostics sink | Nơi nhận lỗi, cảnh báo và thông tin theo dõi |
+| Input parameters | Input data for the current run |
+| Variable environment | Available variables and name scopes |
+| Function registry | DSL functions eligible to be called |
+| Domain services | Authorized domain services |
+| Configuration | Configuration affecting semantics or operations |
+| Security context | Caller identity and permissions |
+| Resource budget | Limits on time, steps, memory, or calls |
+| Diagnostics sink | Destination for errors, warnings, and trace info |
 
-Không phải chương trình DSL nào cũng được phép truy cập mọi thành phần. Ví dụ, DSL tính biểu thức thuần có thể không được truy cập mạng hoặc cơ sở dữ liệu.
+Not every DSL program is allowed to access every component. For example, a pure expression evaluation DSL might not be permitted to access the network or database.
 
-### 5.2. Môi trường biến và phạm vi tên
+### 5.2. Variable Environment and Name Scope
 
-Nếu DSL hỗ trợ biến, runtime cần định nghĩa nơi lưu giá trị và cách tìm tên. Một mô hình phổ biến là **environment** gồm các ánh xạ tên sang giá trị, có thể liên kết với environment cha để tạo phạm vi lồng nhau.
+If the DSL supports variables, the runtime must define where values are stored and how names are looked up. A common model is an **environment** consisting of name-to-value mappings, which can link to a parent environment to create nested scopes.
 
-Ví dụ:
+Example:
 
 ```text
 nguong = 500000
@@ -276,47 +276,47 @@ neu tong_tien >= nguong {
 }
 ```
 
-Runtime phải xác định `nguong` và `tong_tien` được tìm ở đâu, `ket_qua` tồn tại trong phạm vi nào và liệu biến trong khối có che khuất biến bên ngoài hay không.
+The runtime must determine where `nguong` and `tong_tien` are resolved, which scope `ket_qua` belongs to, and whether variables inside a block shadow outer variables.
 
-Các mô hình phạm vi thường gặp:
+Common scope models:
 
-- **Phạm vi toàn cục:** Giá trị có thể được truy cập trong toàn chương trình hoặc module.
-- **Phạm vi cục bộ:** Giá trị chỉ tồn tại trong khối hoặc hàm.
-- **Phạm vi tham số:** Giá trị được truyền vào khi gọi hàm.
-- **Phạm vi phiên:** Giá trị tồn tại trong một phiên thực thi có thời hạn.
+- **Global scope:** values accessible across the entire program or module.
+- **Local scope:** values existing only inside a block or function.
+- **Parameter scope:** values passed in when calling a function.
+- **Session scope:** values persisting within a time-bounded execution session.
 
-Quy tắc che khuất tên, khai báo trùng và đọc biến chưa khởi tạo cần được định nghĩa rõ. Không nên để hành vi phụ thuộc vào chi tiết triển khai của ngôn ngữ chủ.
+Name shadowing, duplicate declarations, and reading uninitialized variables must have clearly defined rules. Behavior should not depend on implementation details of the host language.
 
-### 5.3. Kiểu dữ liệu và giá trị runtime
+### 5.3. Runtime Data Types and Values
 
-Runtime phải có biểu diễn cho các kiểu mà DSL hỗ trợ. Các kiểu cơ bản có thể gồm số, chuỗi, boolean, ngày giờ, danh sách, bản ghi và giá trị rỗng. DSL miền có thể bổ sung kiểu chuyên biệt như tiền tệ, khoảng cách, khối lượng, phần trăm hoặc định danh đơn hàng.
+The runtime must have representations for the types supported by the DSL. Primitive types may include numbers, strings, booleans, date/time, lists, records, and null values. Domain DSLs can add specialized types such as money, distance, weight, percentage, or order ID.
 
-Ví dụ, `500000 VND` và `500000 USD` đều có thể được biểu diễn bằng số cùng mã tiền tệ, nhưng không được so sánh trực tiếp nếu chưa có quy tắc chuyển đổi. Tương tự, `5 km` và `500 m` có thể so sánh sau khi quy đổi về cùng đơn vị.
+For example, `500000 VND` and `500000 USD` can both be represented with a number and currency code, but they must not be compared directly without a conversion rule. Similarly, `5 km` and `500 m` can be compared after converting to a common unit.
 
-Runtime cần xác định:
+The runtime needs to define:
 
-- Giá trị được lưu và truyền như thế nào.
-- Phép toán nào hợp lệ với từng kiểu.
-- Cách chuyển kiểu tường minh và ngầm định.
-- Cách biểu diễn giá trị không có, chưa biết hoặc không hợp lệ.
-- Quy tắc độ chính xác, làm tròn và tràn số.
-- Cách so sánh giá trị miền.
+- How values are stored and passed.
+- Which operations are valid for each type.
+- Explicit and implicit type conversion rules.
+- How absent, unknown, or invalid values are represented.
+- Precision, rounding, and overflow rules.
+- How domain values are compared.
 
-Không nên dùng số thực nhị phân thông thường cho mọi đại lượng. Tiền tệ thường cần kiểu decimal hoặc số nguyên theo đơn vị nhỏ nhất để tránh sai số làm tròn ngoài ý muốn.
+Ordinary binary floating-point numbers should not be used for every quantity. Money typically requires a decimal type or integer in minor units to avoid unintended rounding errors.
 
-### 5.4. Giá trị null và dữ liệu chưa biết
+### 5.4. Null Values and Unknown Data
 
-Một trường không có giá trị có thể mang nhiều ý nghĩa: chưa được cung cấp, không áp dụng, không tồn tại hoặc chưa xác định. Nếu DSL gộp mọi trường hợp thành một giá trị `null`, các phép so sánh và điều kiện có thể gây bất ngờ.
+A field with no value can mean several things: not provided, not applicable, nonexistent, or unknown. If a DSL collapses every case into a single `null` value, comparisons and conditions can yield surprises.
 
-Ví dụ, điều kiện `ngay_giao < ngay_hien_tai` không thể tự động cho kết quả false hay true nếu `ngay_giao` chưa được xác định. Runtime cần có quy tắc cho giá trị thiếu, chẳng hạn báo lỗi, trả về trạng thái chưa biết hoặc dùng logic ba giá trị.
+For example, the condition `ngay_giao < ngay_hien_tai` cannot automatically evaluate to false or true if `ngay_giao` is unknown. The runtime needs rules for missing values, such as raising an error, returning an unknown state, or using three-valued logic.
 
-## 6. Đánh giá biểu thức và thực thi câu lệnh
+## 6. Evaluating Expressions and Executing Statements
 
-Đây là lõi của runtime. Runtime cần biến mỗi cấu trúc cú pháp thành hành vi nhất quán theo đặc tả ngữ nghĩa.
+This is the core of the runtime. The runtime must turn each syntactic construct into consistent behavior according to the semantic specification.
 
-### 6.1. Đánh giá biểu thức
+### 6.1. Expression Evaluation
 
-Một biểu thức tạo ra giá trị. Ví dụ:
+An expression produces a value. Examples:
 
 ```text
 tong_tien + phi_giao_hang
@@ -324,7 +324,7 @@ so_luong * don_gia
 trang_thai == DA_XAC_NHAN
 ```
 
-Với AST, runtime thường xử lý từng loại nút bằng một hàm đánh giá hoặc visitor. Pseudocode minh họa:
+With an AST, the runtime usually handles each node type using an evaluator function or visitor. Illustrative pseudocode:
 
 ```java
 Value evaluate(Expression expression, Environment env) {
@@ -346,28 +346,28 @@ Value evaluate(Expression expression, Environment env) {
 }
 ```
 
-Đây là pseudocode giản lược. Một runtime thực tế cần xử lý kiểu dữ liệu, vị trí nguồn, lỗi, giới hạn đệ quy và thứ tự đánh giá theo đặc tả.
+This is simplified pseudocode. A real runtime must handle data types, source locations, errors, recursion limits, and evaluation order according to the specification.
 
-### 6.2. Thứ tự đánh giá
+### 6.2. Evaluation Order
 
-Với biểu thức có nhiều toán tử, DSL cần quy định độ ưu tiên và tính kết hợp. Ví dụ, `a + b * c` thường được hiểu là `a + (b * c)`, nhưng chỉ khi ngữ pháp định nghĩa phép nhân có độ ưu tiên cao hơn phép cộng.
+For expressions with multiple operators, the DSL must define operator precedence and associativity. For example, `a + b * c` is usually understood as `a + (b * c)`, but only when the grammar defines multiplication as having higher precedence than addition.
 
-Thứ tự đánh giá cũng quan trọng khi biểu thức có lời gọi hàm hoặc tác động phụ. Nếu DSL cho phép `f() + g()`, runtime cần quy định hàm nào được gọi trước và điều gì xảy ra nếu hàm đầu tiên lỗi.
+Evaluation order also matters when expressions contain function calls or side effects. If the DSL permits `f() + g()`, the runtime must specify which function is called first and what happens if the first function fails.
 
-### 6.3. Đánh giá ngắn mạch
+### 6.3. Short-Circuit Evaluation
 
-Với toán tử logic `AND` và `OR`, runtime có thể sử dụng short-circuit evaluation:
+For logical operators `AND` and `OR`, the runtime may use short-circuit evaluation:
 
-- Với `A AND B`, nếu A đã false thì không cần đánh giá B.
-- Với `A OR B`, nếu A đã true thì không cần đánh giá B.
+- For `A AND B`, if A is already false, B does not need to be evaluated.
+- For `A OR B`, if A is already true, B does not need to be evaluated.
 
-Điều này ảnh hưởng đến tác động phụ nếu B gọi hàm. Vì vậy, short-circuit phải là một phần của ngữ nghĩa được công bố, không phải tối ưu hóa tùy ý.
+This affects side effects if B invokes a function. Therefore, short-circuiting must be part of the published semantics, not an arbitrary optimization.
 
-### 6.4. Câu lệnh và luồng điều khiển
+### 6.4. Statements and Control Flow
 
-Nếu DSL hỗ trợ câu lệnh, runtime có thể cần xử lý gán biến, điều kiện, vòng lặp, gọi hàm, trả về hoặc phát sự kiện.
+If the DSL supports statements, the runtime may need to handle variable assignment, conditionals, loops, function calls, returns, or emitting events.
 
-Ví dụ:
+Example:
 
 ```text
 neu tong_tien >= 500000 {
@@ -377,21 +377,21 @@ neu tong_tien >= 500000 {
 }
 ```
 
-Runtime cần xác định điều kiện được đánh giá một lần hay nhiều lần, khối nào được chạy và giá trị trả về là gì. Với vòng lặp, cần có giới hạn hoặc cơ chế hủy để tránh chương trình chạy vô hạn.
+The runtime must determine whether conditions are evaluated once or multiple times, which block runs, and what value is returned. For loops, limits or cancellation mechanisms are needed to prevent infinite execution.
 
-### 6.5. Ngữ nghĩa tuần tự và khai báo
+### 6.5. Sequential and Declarative Semantics
 
-Trong DSL mệnh lệnh, thứ tự câu lệnh thường có ý nghĩa. Trong DSL khai báo, thứ tự văn bản có thể không ảnh hưởng đến kết quả, trừ khi đặc tả quy định ưu tiên hoặc ghi đè.
+In imperative DSLs, statement order usually carries meaning. In declarative DSLs, textual order may not affect results unless the specification defines priority or overriding rules.
 
-Ví dụ, hai khai báo tài nguyên trong DSL hạ tầng có thể được xử lý theo quan hệ phụ thuộc thay vì thứ tự xuất hiện. Runtime khi đó cần xây dựng đồ thị phụ thuộc và xác định thứ tự thực hiện hợp lệ.
+For example, two resource declarations in an infrastructure DSL may be processed according to dependency relationships rather than order of appearance. The runtime then needs to construct a dependency graph and determine a valid execution order.
 
-## 7. Hàm và khả năng mở rộng runtime
+## 7. Functions and Runtime Extensibility
 
-Hàm giúp DSL tái sử dụng thao tác và kết nối với năng lực của ứng dụng chủ. Runtime thường có một tập hàm tích hợp và cơ chế đăng ký hàm mở rộng.
+Functions help a DSL reuse operations and connect with host application capabilities. A runtime typically provides a set of built-in functions and a mechanism to register extension functions.
 
-### 7.1. Hàm tích hợp
+### 7.1. Built-in Functions
 
-Hàm tích hợp (built-in function) là hàm được DSL cung cấp sẵn. Ví dụ:
+A built-in function is one provided out of the box by the DSL. Examples:
 
 ```text
 lam_tron(tong_tien, 0)
@@ -399,13 +399,13 @@ ngay_hien_tai()
 co_trong(danh_sach, gia_tri)
 ```
 
-Mỗi hàm cần có hợp đồng rõ: tên, số lượng tham số, kiểu tham số, kiểu kết quả, lỗi có thể phát sinh và việc có tác động phụ hay không.
+Each function needs a clear contract: name, parameter count, parameter types, return type, possible errors, and whether it has side effects.
 
-### 7.2. Đăng ký hàm từ ứng dụng chủ
+### 7.2. Registering Functions from the Host Application
 
-Ứng dụng chủ có thể cung cấp hàm miền cho runtime. Ví dụ, `tra_cuu_khu_vuc(dia_chi)` có thể gọi dịch vụ địa lý do ứng dụng quản lý.
+The host application can provide domain functions to the runtime. For example, `tra_cuu_khu_vuc(dia_chi)` can call a geographic service managed by the application.
 
-Một registry đơn giản có thể ánh xạ tên hàm đến đối tượng thực thi:
+A simple registry can map function names to executable implementations:
 
 ```java
 FunctionRegistry registry = new FunctionRegistry();
@@ -417,251 +417,251 @@ registry.register("tinh_phi", arguments -> {
 });
 ```
 
-Đây là ví dụ minh họa API. Runtime thực tế cần kiểm tra kiểu và số lượng tham số trước khi gọi, đồng thời xử lý ngoại lệ từ mã chủ theo hợp đồng của DSL.
+This is an API illustration. An actual runtime must validate parameter types and counts before invocation, and translate exceptions from host code according to the DSL contract.
 
-### 7.3. Hàm thuần và hàm có tác động phụ
+### 7.3. Pure Functions vs. Side-Effecting Functions
 
-**Hàm thuần (pure function)** trả kết quả chỉ dựa trên tham số và không làm thay đổi trạng thái bên ngoài. Hàm thuần dễ kiểm thử, cache và đánh giá lại.
+A **pure function** returns a result determined solely by its arguments and does not mutate external state. Pure functions are easy to test, cache, and re-evaluate.
 
-Hàm có tác động phụ có thể đọc dữ liệu bên ngoài, ghi dữ liệu, gửi thông báo hoặc thay đổi trạng thái. Những hàm này cần quyền truy cập và chính sách thực thi rõ ràng.
+Functions with side effects can read external data, write data, send notifications, or change state. These functions require clear access permissions and execution policies.
 
-Ví dụ, `tinh_tong` thường là hàm thuần; `gui_email` có tác động phụ. Nếu runtime cho phép DSL gọi mọi hàm trong ứng dụng chủ, ranh giới an toàn và khả năng dự đoán của ngôn ngữ sẽ suy giảm.
+For example, `tinh_tong` is usually a pure function; `gui_email` has side effects. If the runtime allows the DSL to call arbitrary host application methods, safety boundaries and language predictability degrade.
 
-### 7.4. Phiên bản hóa hợp đồng hàm
+### 7.4. Versioning Function Contracts
 
-Khi đổi kiểu tham số hoặc ý nghĩa hàm, chương trình DSL cũ có thể thay đổi kết quả. Nên quản lý phiên bản API hàm, ghi nhận phiên bản trong chương trình hoặc cung cấp lớp tương thích khi cần. Không nên âm thầm đổi ý nghĩa của một hàm đang được sử dụng.
+When parameter types or function meanings change, older DSL programs may change results. Function API versions should be managed, recorded in programs, or supported via compatibility layers when needed. Do not silently change the meaning of a function already in use.
 
-## 8. Trạng thái, tác động phụ và giao dịch
+## 8. State, Side Effects, and Transactions
 
-Một runtime có thể chỉ tính giá trị thuần hoặc có thể làm thay đổi hệ thống. Sự khác biệt này cần được thể hiện rõ trong kiến trúc.
+A runtime may only compute pure values or it may modify systems. This distinction must be clearly reflected in the architecture.
 
-### 8.1. Trạng thái của chương trình
+### 8.1. Program State
 
-Trạng thái có thể tồn tại ở nhiều phạm vi:
+State can exist at multiple scopes:
 
-- **Tạm thời trong biểu thức:** Giá trị trung gian khi đánh giá.
-- **Trong một lần chạy:** Biến cục bộ hoặc kết quả trung gian.
-- **Trong phiên:** Dữ liệu cần giữ giữa nhiều lần gọi liên quan.
-- **Trong miền nghiệp vụ:** Trạng thái đơn hàng, tài khoản hoặc tài nguyên được ứng dụng chủ lưu trữ.
+- **Transient within an expression:** intermediate values during evaluation.
+- **Within a single run:** local variables or intermediate results.
+- **Within a session:** data retained across multiple related calls.
+- **Within the business domain:** order, account, or resource state persisted by the host application.
 
-Runtime nên làm rõ phạm vi nào được hỗ trợ. Nếu chương trình DSL cần lưu trạng thái lâu dài, thường nên giao việc lưu trữ cho dịch vụ miền của ứng dụng chủ thay vì để runtime tự quản lý một kho dữ liệu không có hợp đồng rõ ràng.
+The runtime should clarify which scopes are supported. If a DSL program needs long-lived state, storage should usually be delegated to the host application's domain services rather than having the runtime manage a data store without a clear contract.
 
-### 8.2. Tác động phụ
+### 8.2. Side Effects
 
-Tác động phụ là hành vi quan sát được ngoài giá trị trả về, ví dụ ghi dữ liệu, gửi thông báo, gọi API hoặc thay đổi trạng thái. Tác động phụ làm cho việc thử lại, chạy song song và khôi phục lỗi phức tạp hơn.
+A side effect is observable behavior beyond the return value, such as writing data, sending notifications, calling APIs, or mutating state. Side effects complicate retries, parallel execution, and error recovery.
 
-Với DSL quy tắc, một cách thiết kế hữu ích là tách **đánh giá** khỏi **áp dụng tác động**:
+For rule DSLs, a useful design pattern is separating **evaluation** from **applying effects**:
 
-1. Runtime đánh giá chính sách trên dữ liệu đầu vào.
-2. Runtime trả về danh sách quyết định hoặc hành động dự kiến.
-3. Ứng dụng chủ kiểm tra quyền và điều kiện hiện tại.
-4. Ứng dụng chủ áp dụng các hành động theo giao dịch của mình.
+1. The runtime evaluates the policy against input data.
+2. The runtime returns a list of decisions or intended actions.
+3. The host application checks permissions and current conditions.
+4. The host application applies the actions within its own transaction.
 
-Cách làm này giúp kiểm tra kết quả trước khi thực hiện và hỗ trợ chế độ xem trước (dry run).
+This approach allows inspecting results before acting and supports preview mode (dry run).
 
-### 8.3. Giao dịch và tính nguyên tử
+### 8.3. Transactions and Atomicity
 
-Nếu một chương trình DSL thực hiện nhiều thay đổi, cần xác định chúng có được áp dụng nguyên tử hay không. Ví dụ, chuyển trạng thái đơn hàng và trừ tồn kho có thể cần nằm trong cùng một giao dịch để tránh trạng thái không nhất quán.
+If a DSL program performs multiple changes, determine whether they must be applied atomically. For example, transitioning order status and deducting inventory may need to happen within the same transaction to avoid inconsistent state.
 
-Runtime không nên tự giả định rằng mọi dịch vụ ngoài đều tham gia cùng một giao dịch cơ sở dữ liệu. Với các tác động phân tán như gửi email hoặc gọi hệ thống vận chuyển, có thể cần cơ chế outbox, saga hoặc xử lý bù trừ do ứng dụng chủ điều phối.
+The runtime must not assume that every external service participates in the same database transaction. For distributed effects such as sending email or calling a shipping system, patterns like outbox, saga, or compensating actions orchestrated by the host application may be needed.
 
-### 8.4. Chạy thử và xem trước
+### 8.4. Dry Run and Preview
 
-Chế độ dry run cho phép runtime đánh giá chương trình và báo hành động dự kiến mà không áp dụng tác động thật. Đây là tính năng hữu ích khi người dùng viết chính sách, cấu hình hoặc quy tắc có ảnh hưởng lớn.
+Dry-run mode lets the runtime evaluate a program and report intended actions without applying real effects. This is a valuable feature when users write policies, configurations, or high-impact rules.
 
-Dry run chỉ đáng tin khi runtime và các hàm mở rộng tôn trọng hợp đồng không ghi dữ liệu. Nếu một hàm được gọi trong lúc chạy thử vẫn gửi email hoặc cập nhật cơ sở dữ liệu, chế độ xem trước không còn an toàn.
+Dry run is only trustworthy when the runtime and extension functions honor the read-only contract. If a function invoked during a dry run still sends emails or updates a database, preview mode is no longer safe.
 
-## 9. Bất đồng bộ và điều phối tác vụ
+## 9. Asynchrony and Task Orchestration
 
-Một số DSL cần gọi dịch vụ mạng, chờ phê duyệt hoặc thực hiện quy trình kéo dài. Runtime khi đó cần xác định cách xử lý bất đồng bộ.
+Some DSLs need to call network services, wait for approvals, or execute long-running workflows. In such cases, the runtime needs to define how asynchrony is handled.
 
-### 9.1. Gọi hàm đồng bộ và bất đồng bộ
+### 9.1. Synchronous and Asynchronous Function Calls
 
-Với lời gọi đồng bộ, runtime chờ hàm hoàn thành rồi tiếp tục. Với lời gọi bất đồng bộ, runtime có thể nhận một future, promise hoặc task handle và tiếp tục khi kết quả sẵn sàng.
+With a synchronous call, the runtime waits for the function to finish before continuing. With an asynchronous call, the runtime may receive a future, promise, or task handle and resume when the result is ready.
 
-DSL cần quy định người viết có thể chờ kết quả, ghép nhiều tác vụ hoặc xử lý lỗi bất đồng bộ như thế nào. Không nên để cách xử lý phụ thuộc vào chi tiết riêng của thư viện nền.
+The DSL must specify how authors await results, compose multiple tasks, or handle asynchronous errors. Handling should not depend on internal details of an underlying library.
 
-### 9.2. Timeout và hủy
+### 9.2. Timeouts and Cancellation
 
-Mỗi lần chạy có thể có thời hạn tối đa. Khi quá thời hạn, runtime cần yêu cầu hủy tác vụ có thể hủy, dừng đánh giá các bước tiếp theo và trả trạng thái timeout. Tuy nhiên, một tác động đã được hệ thống bên ngoài chấp nhận có thể không thể thu hồi; kết quả cần thể hiện rõ điều đó.
+Each run may have a maximum deadline. When the deadline expires, the runtime must request cancellation of cancellable tasks, stop evaluating subsequent steps, and return a timeout status. However, an effect already accepted by an external system may not be reversible; the result must reflect that clearly.
 
-### 9.3. Tác vụ dài và workflow
+### 9.3. Long-Running Tasks and Workflows
 
-Nếu DSL mô tả quy trình kéo dài qua nhiều giờ hoặc nhiều ngày, runtime có thể cần lưu trạng thái workflow, điểm tiếp tục (checkpoint), lịch sử sự kiện và cơ chế khôi phục sau khi tiến trình khởi động lại.
+If a DSL describes processes spanning hours or days, the runtime may need to persist workflow state, checkpoints, event history, and recovery mechanisms after process restarts.
 
-Đây là nhu cầu khác với việc đánh giá một biểu thức trong vài mili giây. Có thể dùng workflow engine chuyên biệt làm runtime hoặc tích hợp DSL với engine có sẵn.
+This differs from evaluating an expression in a few milliseconds. A dedicated workflow engine can serve as the runtime, or the DSL can integrate with an existing engine.
 
-## 10. Xử lý lỗi và chẩn đoán
+## 10. Error Handling and Diagnostics
 
-Runtime phải phân biệt lỗi trong chương trình DSL với lỗi hạ tầng hoặc lỗi của ứng dụng chủ. Thông báo rõ ràng giúp người dùng sửa chương trình và giúp nhóm vận hành xác định nguyên nhân.
+The runtime must distinguish errors in the DSL program from infrastructure errors or host application errors. Clear messages help users fix programs and help operations teams identify root causes.
 
-### 10.1. Các nhóm lỗi
+### 10.1. Error Categories
 
-| Nhóm lỗi | Ví dụ | Thời điểm thường phát hiện |
+| Error category | Examples | Usually detected at |
 |---|---|---|
-| Lỗi cú pháp | Thiếu dấu đóng khối | Parse |
-| Lỗi tham chiếu | Dùng tên biến chưa khai báo | Kiểm tra ngữ nghĩa hoặc runtime |
-| Lỗi kiểu | Cộng tiền tệ với chuỗi | Kiểm tra kiểu hoặc đánh giá |
-| Lỗi miền | Khối lượng âm | Kiểm tra quy tắc miền |
-| Lỗi thực thi | Chia cho 0, vượt giới hạn bước | Runtime |
-| Lỗi tích hợp | Dịch vụ tra cứu không phản hồi | Hàm mở rộng hoặc host |
-| Lỗi quyền | Chương trình gọi chức năng không được phép | Kiểm tra quyền hoặc runtime |
-| Lỗi tài nguyên | Hết thời gian hoặc vượt bộ nhớ | Runtime hoặc nền tảng |
+| Syntax error | Missing closing brace | Parse |
+| Reference error | Using an undeclared variable | Semantic check or runtime |
+| Type error | Adding money and a string | Type check or evaluation |
+| Domain error | Negative weight | Domain rule check |
+| Execution error | Division by zero, step limit exceeded | Runtime |
+| Integration error | Lookup service unresponsive | Extension function or host |
+| Permission error | Program calls unauthorized functionality | Permission check or runtime |
+| Resource error | Timeout or out of memory | Runtime or platform |
 
-Lỗi có thể được phát hiện sớm ở giai đoạn parse hoặc kiểm tra ngữ nghĩa. Những lỗi phụ thuộc dữ liệu đầu vào hoặc dịch vụ ngoài chỉ có thể xuất hiện khi chạy.
+Errors can be caught early during parsing or semantic checking. Errors that depend on runtime input data or external services can only surface during execution.
 
-### 10.2. Chẩn đoán gắn với mã nguồn
+### 10.2. Source-Linked Diagnostics
 
-Một thông báo hữu ích nên có:
+A useful message should include:
 
-- Mã lỗi ổn định để máy hoặc công cụ có thể phân loại.
-- Thông điệp dễ hiểu cho người viết DSL.
-- Vị trí dòng và cột trong chương trình nguồn.
-- Đoạn mã hoặc biểu thức liên quan khi phù hợp.
-- Giá trị kỳ vọng và giá trị nhận được nếu có thể nêu an toàn.
-- Gợi ý sửa hoặc tài liệu tham khảo.
-- Nguyên nhân gốc hoặc lỗi lồng bên trong để phục vụ kỹ thuật.
+- A stable error code so machines or tools can classify it.
+- A clear message for the DSL author.
+- Line and column numbers in the source program.
+- The relevant code snippet or expression when appropriate.
+- Expected and actual values if safe to disclose.
+- Fix suggestions or reference documentation.
+- Root cause or inner exception for engineering diagnosis.
 
-Ví dụ:
+Example:
 
 ```text
-DSL-E-TYPE-004: Không thể so sánh Money với String.
-Tại: policy.dsl, dòng 8, cột 12
-Biểu thức: tong_tien >= "500000"
-Gợi ý: Dùng giá trị tiền tệ, ví dụ 500000 VND.
+DSL-E-TYPE-004: Cannot compare Money with String.
+At: policy.dsl, line 8, column 12
+Expression: tong_tien >= "500000"
+Hint: Use a monetary value, for example 500000 VND.
 ```
 
-### 10.3. Stack trace và lỗi từ hàm mở rộng
+### 10.3. Stack Traces and Extension Function Errors
 
-Nếu hàm miền gọi một dịch vụ rồi phát sinh ngoại lệ, runtime nên giữ nguyên nguyên nhân kỹ thuật cho log nội bộ nhưng chuyển thành lỗi DSL phù hợp ở giao diện người dùng. Không nên làm lộ thông tin nhạy cảm như token, chuỗi kết nối hoặc dữ liệu cá nhân trong thông báo.
+If a domain function calls a service that throws an exception, the runtime should retain the technical root cause in internal logs while translating it into an appropriate DSL error at the user interface. Do not leak sensitive details such as tokens, connection strings, or personal data in user-facing messages.
 
-Với DSL có hàm lồng nhau, stack trace nên cho biết chuỗi lời gọi DSL và vị trí nguồn tương ứng. Khi chạy bytecode hoặc mã sinh, runtime cần lưu ánh xạ từ lệnh thực thi về vị trí DSL gốc.
+For DSLs with nested functions, stack traces should show the DSL call chain and corresponding source locations. When executing bytecode or generated code, the runtime needs to preserve mappings from execution instructions back to original DSL positions.
 
-### 10.4. Chính sách tiếp tục hoặc dừng
+### 10.4. Continue or Halt Policies
 
-Một lỗi có thể làm dừng toàn bộ chương trình, bỏ qua một quy tắc hoặc được ghi nhận để xử lý sau. Chính sách phụ thuộc loại DSL. Ví dụ, trong báo cáo dữ liệu, một dòng lỗi có thể được cách ly trong khi các dòng khác tiếp tục; trong giao dịch thanh toán, lỗi có thể yêu cầu dừng toàn bộ thao tác.
+An error may halt the entire program, skip a single rule, or be recorded for later handling. The policy depends on the DSL type. For instance, in data reporting, a faulty row may be isolated while other rows continue; in payment processing, an error may require aborting the entire operation.
 
-Không nên có hành vi tiếp tục ngầm định. Đặc tả cần nói rõ lỗi nào có thể phục hồi, lỗi nào kết thúc lần chạy và trạng thái kết quả khi chỉ thực hiện được một phần.
+Avoid implicit continue behaviors. The specification should state clearly which errors are recoverable, which terminate the run, and what the result state is upon partial execution.
 
-## 11. Cách ly, bảo mật và giới hạn tài nguyên
+## 11. Isolation, Security, and Resource Limits
 
-DSL có thể do người dùng cuối hoặc bên thứ ba viết. Runtime vì vậy phải coi chương trình là đầu vào cần kiểm soát, đặc biệt khi chương trình có thể gọi hàm hoặc tác động đến hệ thống.
+A DSL may be authored by end users or third parties. The runtime must therefore treat programs as untrusted input that requires control, especially when programs can invoke functions or affect systems.
 
-### 11.1. Mô hình quyền hạn
+### 11.1. Permission Model
 
-Runtime nên chỉ cung cấp những khả năng mà chương trình thực sự cần. Ví dụ, DSL tính phí có thể được phép đọc giá trị đơn hàng và gọi hàm tính cước, nhưng không cần quyền đọc tệp tùy ý, mở kết nối mạng hoặc thực thi lệnh hệ điều hành.
+The runtime should provide only the capabilities a program genuinely needs. For example, a fee-calculation DSL may be permitted to read order values and call fee functions, but needs no permission to read arbitrary files, open network connections, or execute OS commands.
 
-Mô hình **capability-based** cấp quyền thông qua những đối tượng hoặc hàm cụ thể được truyền vào execution context. Chương trình chỉ có thể thực hiện tác động mà nó được cấp khả năng tương ứng.
+A **capability-based** model grants permissions through specific objects or functions passed into the execution context. A program can only perform effects for which it has been granted the corresponding capability.
 
-### 11.2. Sandbox
+### 11.2. Sandboxing
 
-Sandbox là môi trường cách ly nhằm giới hạn tác động của chương trình. Tùy kiến trúc, sandbox có thể dựa trên máy ảo DSL, tiến trình riêng, container hoặc cơ chế hạn chế của nền tảng.
+A sandbox is an isolated environment designed to limit a program's effects. Depending on architecture, a sandbox may rely on a DSL virtual machine, a separate process, a container, or platform restriction mechanisms.
 
-Không nên cho rằng chỉ dùng một ngôn ngữ nhúng hoặc một bộ parser riêng là đã có sandbox an toàn. Nếu mã DSL có thể gọi trực tiếp mọi hàm Java hoặc truy cập đối tượng host, nó có thể vượt ra ngoài phạm vi dự kiến.
+Do not assume that merely using an embedded language or custom parser provides a safe sandbox. If DSL code can call arbitrary Java methods or access host objects directly, it can escape intended boundaries.
 
-### 11.3. Giới hạn tài nguyên
+### 11.3. Resource Limits
 
-Runtime nên có giới hạn phù hợp cho:
+The runtime should enforce appropriate limits on:
 
-- Thời gian thực thi tối đa.
-- Số bước hoặc số lần đánh giá nút.
-- Độ sâu đệ quy và độ sâu cây cú pháp.
-- Kích thước chương trình và dữ liệu đầu vào.
-- Số phần tử được tạo trong danh sách hoặc kết quả.
-- Số lần gọi hàm và dịch vụ ngoài.
-- Bộ nhớ hoặc tài nguyên đồng thời.
+- Maximum execution time.
+- Number of steps or node evaluations.
+- Recursion depth and syntax tree depth.
+- Program size and input data size.
+- Number of elements created in lists or outputs.
+- Number of function and external service calls.
+- Memory or concurrent resources.
 
-Giới hạn phải được kiểm tra trong quá trình chạy, không chỉ ở đầu vào. Ví dụ, một biểu thức lặp có thể tạo ra danh sách tăng vô hạn dù văn bản DSL ban đầu rất ngắn.
+Limits must be enforced during execution, not only on input. For example, an iterative expression can generate an unbounded list even from a very short DSL text.
 
-### 11.4. Cách ly dữ liệu giữa các lần chạy
+### 11.4. Data Isolation Between Runs
 
-Trong máy chủ xử lý nhiều yêu cầu, runtime có thể tái sử dụng compiler, registry hoặc đối tượng bất biến. Tuy nhiên, environment, biến tạm và dữ liệu nhạy cảm của một lần chạy không được rò sang lần chạy khác.
+In a server handling many requests, the runtime can reuse compilers, registries, or immutable objects. However, environments, temporary variables, and sensitive data from one run must never leak into another run.
 
-Nếu có cache dùng chung, cần phân vùng theo tenant, quyền và phiên bản chương trình khi những yếu tố đó ảnh hưởng đến kết quả. Không được cache kết quả có phụ thuộc vào danh tính hoặc dữ liệu riêng tư mà thiếu khóa phân biệt tương ứng.
+If shared caches exist, partition them by tenant, permissions, and program version whenever those factors affect outcomes. Never cache results that depend on identity or private data without corresponding distinguishing keys.
 
-## 12. Đồng thời và tính tái nhập
+## 12. Concurrency and Reentrancy
 
-Runtime được nhúng trong máy chủ thường phải xử lý nhiều chương trình hoặc nhiều yêu cầu cùng lúc. Thiết kế đồng thời ảnh hưởng trực tiếp đến tính đúng đắn.
+A runtime embedded in a server often processes multiple programs or requests concurrently. Concurrency design directly impacts correctness.
 
-### 12.1. Tái sử dụng thành phần bất biến
+### 12.1. Reusing Immutable Components
 
-Parser đã cấu hình, AST bất biến, bytecode và registry hàm có thể được chia sẻ giữa nhiều lần chạy nếu chúng không chứa trạng thái thay đổi theo yêu cầu. Execution context thường nên được tạo riêng cho từng lần chạy.
+Configured parsers, immutable ASTs, bytecode, and function registries can be shared across multiple runs if they hold no per-request mutable state. Execution contexts should usually be created separately for each run.
 
-### 12.2. Thread safety
+### 12.2. Thread Safety
 
-Một thành phần thread-safe có thể được nhiều luồng sử dụng đồng thời mà không làm hỏng trạng thái. Nếu registry hàm có thể thay đổi khi hệ thống đang chạy, cần cơ chế đồng bộ hoặc quy tắc đăng ký chỉ khi khởi tạo.
+A thread-safe component can be used concurrently by multiple threads without corrupting state. If the function registry can mutate while the system is running, synchronization or startup-only registration rules are required.
 
-Không nên lưu dữ liệu yêu cầu trong biến toàn cục hoặc trường dùng chung của đối tượng runtime. Cách làm đó có thể khiến hai người dùng đọc nhầm dữ liệu của nhau.
+Never store request data in global variables or shared fields on the runtime object. That practice can cause two users to read each other's data.
 
-### 12.3. Tái nhập
+### 12.3. Reentrancy
 
-Runtime tái nhập (reentrant) có thể được gọi lồng nhau hoặc gọi lại trước khi lần chạy trước kết thúc mà không làm hỏng trạng thái. Điều này quan trọng nếu hàm mở rộng gọi ngược vào runtime hoặc một quy tắc kích hoạt một chương trình DSL khác.
+A reentrant runtime can be called nestedly or re-entered before a previous run finishes without corrupting state. This matters if an extension function calls back into the runtime or one rule triggers another DSL program.
 
-Nếu không hỗ trợ tái nhập, hợp đồng cần nói rõ và runtime nên phát hiện trường hợp gọi lồng không hợp lệ thay vì rơi vào lỗi khó hiểu.
+If reentrancy is not supported, the contract should state so clearly, and the runtime should detect invalid nested calls rather than failing with obscure errors.
 
-### 12.4. Thứ tự và xung đột
+### 12.4. Ordering and Conflicts
 
-Khi nhiều quy tắc cùng thỏa mãn hoặc nhiều tác vụ cùng cập nhật một đối tượng, runtime cần chính sách về thứ tự, ưu tiên, khóa hoặc xử lý xung đột. Không nên để thứ tự ngẫu nhiên của collection hoặc lịch chạy luồng quyết định kết quả nghiệp vụ.
+When multiple rules match simultaneously or multiple tasks update the same object, the runtime needs policies for ordering, priority, locking, or conflict resolution. Never let arbitrary collection iteration order or thread scheduling determine business outcomes.
 
-## 13. Hiệu năng và tối ưu hóa
+## 13. Performance and Optimization
 
-Hiệu năng runtime phụ thuộc vào kích thước chương trình, số lần chạy, độ phức tạp của biểu thức, dữ liệu và chi phí gọi dịch vụ ngoài.
+Runtime performance depends on program size, execution frequency, expression complexity, data, and external service call overhead.
 
-### 13.1. Tách biên dịch khỏi thực thi
+### 13.1. Separating Compilation from Execution
 
-Nếu một chính sách được chạy hàng nghìn lần với dữ liệu đơn hàng khác nhau, không nên parse và kiểm tra toàn bộ văn bản mỗi lần. Có thể biên dịch một lần, lưu biểu diễn đã kiểm tra rồi tạo execution context mới cho từng lần chạy.
+If a policy runs thousands of times against different order payloads, do not re-parse and validate the full text every time. Compile once, store the validated representation, and create a fresh execution context per run.
 
-### 13.2. Cache chương trình đã biên dịch
+### 13.2. Caching Compiled Programs
 
-Cache có thể lưu AST, bytecode hoặc mô hình đã liên kết. Khóa cache cần xét đến nội dung chương trình, phiên bản DSL, phiên bản runtime, phiên bản hàm mở rộng và cấu hình ảnh hưởng đến ngữ nghĩa.
+A cache can store ASTs, bytecode, or linked models. The cache key should account for program content, DSL version, runtime version, extension function versions, and configuration affecting semantics.
 
-Nếu chính sách thay đổi nhưng cache vẫn trả chương trình cũ, hệ thống có thể chạy sai quy tắc. Cần có cơ chế vô hiệu hóa hoặc phiên bản hóa rõ ràng.
+If a policy changes while the cache still serves an old program, the system may run outdated rules. Explicit invalidation or versioning mechanisms are required.
 
-### 13.3. Tối ưu hóa biểu thức
+### 13.3. Expression Optimization
 
-Compiler có thể thực hiện constant folding, loại bỏ phép tính không cần thiết hoặc tối ưu biểu thức logic. Chỉ được tối ưu khi không thay đổi ngữ nghĩa quan sát được.
+A compiler can perform constant folding, eliminate redundant computations, or optimize logical expressions. Optimize only when observable semantics remain unchanged.
 
-Ví dụ, `2 + 3` có thể được tính trước thành `5`. Nhưng không thể tùy tiện loại bỏ một lời gọi hàm có tác động phụ chỉ vì giá trị trả về không được sử dụng.
+For example, `2 + 3` can be precomputed to `5`. However, a function call with side effects cannot be arbitrarily dropped merely because its return value is unused.
 
-### 13.4. Giảm chi phí gọi dịch vụ
+### 13.4. Reducing Service Call Overhead
 
-Lời gọi mạng hoặc cơ sở dữ liệu thường tốn thời gian hơn đánh giá biểu thức trong bộ nhớ. Có thể gom truy vấn, nạp trước dữ liệu cần thiết, dùng batch hoặc cache có thời hạn. Cần cân nhắc tính nhất quán và quyền dữ liệu khi cache.
+Network or database calls usually take much longer than in-memory expression evaluation. Queries can be batched, required data preloaded, or time-bounded caches used. Consider data consistency and permissions when caching.
 
-### 13.5. Đo lường trước khi tối ưu
+### 13.5. Measure Before Optimizing
 
-Nên đo thời gian parse, compile, link, evaluate và gọi dịch vụ riêng biệt. Một chương trình chậm có thể do truy vấn ngoài, không phải do interpreter. Tối ưu sai tầng sẽ tăng độ phức tạp mà không cải thiện đáng kể.
+Measure parsing, compilation, linking, evaluation, and service-call latencies separately. A slow program may be caused by external queries rather than the interpreter. Optimizing the wrong layer increases complexity without meaningful gains.
 
-## 14. Gỡ lỗi và khả năng quan sát
+## 14. Debugging and Observability
 
-Runtime cần cung cấp đủ thông tin để nhà phát triển và người vận hành hiểu chương trình đã làm gì.
+The runtime needs to provide enough information for developers and operators to understand what a program did.
 
-### 14.1. Trace thực thi
+### 14.1. Execution Traces
 
-Trace có thể ghi lại các sự kiện như bắt đầu chạy, đánh giá điều kiện, gọi hàm, chọn nhánh, phát sinh lỗi và hoàn tất. Với DSL quy tắc, trace có thể cho biết quy tắc nào được xét, điều kiện nào đúng hoặc sai và vì sao một hành động được chọn.
+A trace can record events such as run start, condition evaluation, function calls, branch selection, errors raised, and completion. For a rule DSL, a trace can show which rules were considered, which conditions evaluated true or false, and why an action was selected.
 
-Trace cần có giới hạn kích thước và chính sách lọc dữ liệu nhạy cảm. Ghi mọi giá trị đầu vào có thể gây rò rỉ thông tin và tạo lượng log quá lớn.
+Traces need size limits and sensitive-data filtering policies. Logging every input value can cause data leaks and generate excessive log volume.
 
-### 14.2. Breakpoint và bước thực thi
+### 14.2. Breakpoints and Step Execution
 
-Một công cụ phát triển DSL có thể hỗ trợ breakpoint tại dòng nguồn, chạy từng bước, xem biến và xem stack lời gọi. Với runtime bytecode hoặc mã sinh, cần ánh xạ vị trí thực thi về chương trình DSL gốc.
+A DSL development tool may support source-line breakpoints, step execution, variable inspection, and call stack inspection. For bytecode or generated-code runtimes, execution positions must map back to the original DSL program.
 
 ### 14.3. Metrics
 
-Các chỉ số hữu ích gồm số lần chạy, tỷ lệ thành công, tỷ lệ lỗi theo mã, thời gian parse/compile/evaluate, số bước thực thi, số lần gọi hàm và số lần timeout.
+Useful metrics include run counts, success rates, error rates by code, parse/compile/evaluate durations, executed step counts, function call counts, and timeout counts.
 
-Metrics nên được gắn với phiên bản DSL và runtime để phát hiện sự thay đổi sau khi triển khai bản mới.
+Metrics should be tagged with DSL and runtime versions to detect regressions after deploying a new release.
 
 ### 14.4. Audit
 
-Với DSL điều khiển chính sách hoặc quy trình có ảnh hưởng nghiệp vụ, có thể cần lưu ai đã chạy chương trình nào, phiên bản nào, trên dữ liệu tham chiếu nào và kết quả quyết định là gì. Audit phải cân bằng yêu cầu truy xuất với bảo vệ dữ liệu cá nhân và bí mật kinh doanh.
+For DSLs controlling policies or workflows with business impact, it may be necessary to record who ran which program, which version, against which reference data, and what decision resulted. Auditing must balance traceability requirements with protecting personal data and trade secrets.
 
-## 15. Ví dụ kiến trúc runtime cho DSL tính phí giao hàng
+## 15. Example Runtime Architecture for a Shipping-Fee DSL
 
-Giả sử ứng dụng cần chạy các chính sách tính phí do nhân viên vận hành khai báo. Runtime có thể được tổ chức thành các thành phần sau:
+Suppose an application needs to execute fee policies declared by operations staff. The runtime can be organized into the following components:
 
 ```mermaid
 flowchart LR
-    A[Policy DSL] --> B[Parser và Validator]
+    A[Policy DSL] --> B[Parser and Validator]
     B --> C[Compiled Policy]
     C --> D[Runtime Engine]
     E[Order Context] --> D
@@ -671,9 +671,9 @@ flowchart LR
     H --> I[Host Application]
 ```
 
-### 15.1. Đầu vào
+### 15.1. Inputs
 
-Ứng dụng chủ cung cấp một ngữ cảnh đơn hàng:
+The host application provides an order context:
 
 ```json
 {
@@ -685,9 +685,9 @@ flowchart LR
 }
 ```
 
-Runtime không cần biết dữ liệu này được lấy từ bảng nào. Nó chỉ cần một mô hình đầu vào có hợp đồng rõ ràng.
+The runtime does not need to know which database table this data came from. It only needs an input model with a clear contract.
 
-### 15.2. Chương trình DSL
+### 15.2. DSL Program
 
 ```text
 chinh_sach giao_hang_chuan {
@@ -704,16 +704,16 @@ chinh_sach giao_hang_chuan {
 }
 ```
 
-### 15.3. Luồng xử lý
+### 15.3. Processing Flow
 
-1. Parser tạo AST và validator xác minh cú pháp, kiểu tiền tệ cùng tên thuộc tính.
-2. Compiler tạo biểu diễn chính sách có thể tái sử dụng.
-3. Ứng dụng gọi runtime với chính sách, dữ liệu đơn hàng và cấu hình giới hạn.
-4. Runtime đánh giá điều kiện miễn phí và các nhánh theo khu vực.
-5. Runtime tính hoặc tạo quyết định phí theo ngữ nghĩa đã định nghĩa.
-6. Runtime trả kết quả có cấu trúc cho ứng dụng chủ.
+1. The parser builds an AST and the validator verifies syntax, currency types, and property names.
+2. The compiler creates a reusable policy representation.
+3. The application invokes the runtime with the policy, order data, and limit configuration.
+4. The runtime evaluates the free-shipping condition and regional branches.
+5. The runtime computes or produces a fee decision according to defined semantics.
+6. The runtime returns a structured result to the host application.
 
-Kết quả minh họa:
+Illustrative result:
 
 ```json
 {
@@ -725,17 +725,17 @@ Kết quả minh họa:
 }
 ```
 
-Kết quả này giả định chính sách miễn phí được ưu tiên hơn các thành phần phí khác. Đặc tả DSL phải xác định rõ thứ tự ưu tiên đó. Nếu không, runtime có thể tính phụ phí rồi miễn phí toàn bộ, hoặc miễn phí phần cơ bản nhưng vẫn thu phụ phí; cả hai cách đều có thể hợp lý trong các miền khác nhau.
+This result assumes the free-shipping policy takes precedence over other fee components. The DSL specification must define that precedence explicitly. Otherwise, a runtime might calculate the surcharge and waive the entire fee, or waive the base fee while still charging the surcharge; either could make sense in different domains.
 
-### 15.4. Vì sao cần tách runtime khỏi dịch vụ giao hàng?
+### 15.4. Why Separate the Runtime from the Shipping Service?
 
-Runtime hiểu cấu trúc DSL và cách đánh giá quy tắc. Dịch vụ giao hàng hiểu dữ liệu tuyến, bảng giá và thông tin vận chuyển thực tế. Tách hai trách nhiệm cho phép thay đổi nhà cung cấp dịch vụ hoặc cách lưu bảng giá mà không phải thay đổi ngôn ngữ, miễn là hợp đồng hàm miền vẫn giữ nguyên.
+The runtime understands DSL structure and rule evaluation. The shipping service understands routes, rate tables, and actual carrier data. Separating the two responsibilities allows changing service providers or how rate tables are stored without changing the language, provided the domain function contract stays intact.
 
-## 16. Tích hợp runtime vào ứng dụng Java
+## 16. Integrating the Runtime into a Java Application
 
-Trong một ứng dụng Java, runtime DSL thường được cung cấp như một thư viện hoặc module. Ứng dụng chủ khởi tạo runtime khi cấu hình hệ thống, sau đó tái sử dụng các thành phần an toàn để chia sẻ.
+In a Java application, a DSL runtime is typically provided as a library or module. The host application initializes the runtime during system configuration and reuses components that are safe to share.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 DslRuntime runtime = DslRuntime.builder()
@@ -754,113 +754,113 @@ ExecutionResult result = runtime.execute(
 );
 ```
 
-API trên chỉ minh họa cách tích hợp. Một thiết kế thực tế cần xác định rõ:
+The API above only illustrates an integration style. A real design must clearly define:
 
-- Runtime có an toàn khi dùng đồng thời không.
-- `CompiledProgram` có bất biến và có thể dùng lại không.
-- ExecutionContext thuộc riêng một lần chạy hay có thể chia sẻ.
-- Hàm mở rộng được đăng ký lúc khởi tạo hay có thể thay đổi động.
-- Lỗi được trả qua exception, result object hay cả hai.
-- Giới hạn thực thi áp dụng cho một hàm, một chương trình hay toàn bộ yêu cầu.
-- Tài nguyên nào cần đóng và ai chịu trách nhiệm đóng.
+- Whether the runtime is thread-safe for concurrent use.
+- Whether `CompiledProgram` is immutable and reusable.
+- Whether `ExecutionContext` belongs to a single run or can be shared.
+- Whether extension functions are registered at startup or can change dynamically.
+- Whether errors are returned via exceptions, result objects, or both.
+- Whether execution limits apply per function, per program, or per request.
+- Which resources must be closed and who owns closing them.
 
-### 16.1. Khởi tạo và tái sử dụng
+### 16.1. Initialization and Reuse
 
-Compiler, registry hàm và cấu hình bất biến thường được khởi tạo một lần ở vòng đời ứng dụng. Chương trình đã biên dịch có thể được cache. Ngữ cảnh và dữ liệu riêng của mỗi yêu cầu cần được tạo mới.
+Compilers, function registries, and immutable configurations are usually initialized once in the application lifecycle. Compiled programs can be cached. Per-request contexts and data must be created fresh.
 
-### 16.2. Xử lý kết quả
+### 16.2. Result Handling
 
-Nên trả một kiểu kết quả có cấu trúc, gồm giá trị, trạng thái, cảnh báo và chẩn đoán. Ứng dụng chủ có thể chuyển kết quả thành HTTP response, thông báo giao diện hoặc bản ghi nghiệp vụ.
+Return a structured result type containing the value, status, warnings, and diagnostics. The host application can translate the result into an HTTP response, UI message, or business record.
 
-Không nên để runtime tự ghi trực tiếp vào giao diện hoặc đối tượng HTTP của ứng dụng. Điều đó làm DSL phụ thuộc chặt vào một framework cụ thể.
+Do not let the runtime write directly to the UI or HTTP response objects of the application. That tightly couples the DSL to a specific framework.
 
-## 17. Kiểm thử runtime
+## 17. Testing the Runtime
 
-Kiểm thử runtime cần xác minh ngữ nghĩa và các hợp đồng vận hành. Có thể tổ chức theo nhiều lớp:
+Runtime testing must verify semantics and operational contracts. It can be organized across multiple layers:
 
-- **Unit test cho evaluator:** Mỗi loại biểu thức, toán tử và kiểu dữ liệu có kết quả mong đợi.
-- **Test parser/compiler:** Chương trình hợp lệ được chuyển thành biểu diễn thực thi đúng; chương trình sai tạo chẩn đoán phù hợp.
-- **Test hàm miền:** Kiểm tra kiểu đầu vào, kết quả, lỗi và quyền của từng hàm mở rộng.
-- **Integration test:** Chạy DSL qua runtime cùng dữ liệu và dịch vụ giả lập.
-- **Test giới hạn:** Xác minh timeout, số bước, kích thước đầu vào và độ sâu được áp dụng.
-- **Test đồng thời:** Nhiều lần chạy song song không rò rỉ trạng thái hoặc dữ liệu.
-- **Test tương thích:** Chương trình cũ có hành vi được dự đoán khi chạy trên phiên bản runtime mới.
+- **Evaluator unit tests:** each expression kind, operator, and data type yields expected results.
+- **Parser/compiler tests:** valid programs translate into the right executable representation; invalid programs emit proper diagnostics.
+- **Domain function tests:** check input types, outputs, errors, and permissions for each extension function.
+- **Integration tests:** run the DSL through the runtime with mocked data and services.
+- **Limit tests:** verify timeouts, step counts, input sizes, and depth limits are enforced.
+- **Concurrency tests:** multiple parallel runs do not leak state or data.
+- **Compatibility tests:** legacy programs behave predictably when running on newer runtime versions.
 
-Với DSL quy tắc, nên có bộ ví dụ chuẩn (conformance suite) mô tả chương trình, dữ liệu đầu vào, kết quả và lỗi mong đợi. Bộ này giúp kiểm tra các cách triển khai runtime khác nhau có cùng tuân thủ đặc tả ngữ nghĩa hay không.
+For rule DSLs, maintain a conformance suite describing programs, input data, expected outputs, and expected errors. This suite helps verify whether different runtime implementations obey the same semantic specification.
 
-## 18. Phiên bản hóa và triển khai runtime
+## 18. Versioning and Deploying the Runtime
 
-Runtime thường tồn tại lâu hơn một phiên bản DSL cụ thể. Khi ngôn ngữ thay đổi, cần quản lý tương thích giữa chương trình, compiler, runtime và hàm mở rộng.
+A runtime often outlives any single DSL version. When the language evolves, compatibility must be managed across programs, compilers, runtimes, and extension functions.
 
-### 18.1. Phiên bản ngôn ngữ
+### 18.1. Language Version
 
-Một chương trình có thể khai báo phiên bản DSL hoặc được gắn phiên bản trong metadata. Runtime dựa vào đó để chọn quy tắc phân tích và ngữ nghĩa tương ứng.
+A program can declare its DSL version or carry version metadata. The runtime uses this to select the corresponding parsing rules and semantics.
 
-Thay đổi cú pháp có thể chỉ yêu cầu cập nhật parser. Thay đổi ngữ nghĩa nguy hiểm hơn vì cùng một chương trình có thể cho kết quả khác. Cần ghi nhận những thay đổi làm ảnh hưởng kết quả và có kế hoạch chuyển đổi.
+Syntax changes may only require parser updates. Semantic changes are riskier because the same program may yield different results. Document changes that affect outputs and provide a migration plan.
 
-### 18.2. Phiên bản runtime và bytecode
+### 18.2. Runtime and Bytecode Version
 
-Nếu runtime lưu bytecode hoặc mô hình đã biên dịch, cần phiên bản hóa định dạng. Runtime mới phải biết cách đọc phiên bản cũ hoặc từ chối rõ ràng với thông báo tương thích. Không nên cố thực thi một biểu diễn không hiểu đầy đủ.
+If the runtime persists bytecode or compiled models, version the format. A newer runtime must know how to read older versions or reject them cleanly with a compatibility error. Never attempt to execute a representation that is not fully understood.
 
-### 18.3. Triển khai tập trung và nhúng
+### 18.3. Centralized vs. Embedded Deployment
 
-Runtime nhúng trong ứng dụng giúp giảm độ trễ gọi và đơn giản hóa tích hợp, nhưng việc cập nhật runtime gắn với vòng đời phát hành ứng dụng.
+An embedded runtime inside an application reduces call latency and simplifies integration, but runtime updates are tied to the application's release lifecycle.
 
-Runtime như dịch vụ tập trung giúp quản lý phiên bản và tài nguyên độc lập, đồng thời cho phép nhiều ứng dụng dùng chung. Đổi lại, cần xử lý mạng, xác thực dịch vụ, độ trễ, khả năng sẵn sàng và giới hạn tải.
+A runtime as a centralized service allows managing versions and resources independently while serving multiple applications. In return, networking, service authentication, latency, availability, and load limits must be handled.
 
-### 18.4. Nhiều tenant và cấu hình riêng
+### 18.4. Multi-Tenancy and Per-Tenant Configuration
 
-Nếu nhiều tổ chức dùng chung runtime, cần phân vùng chương trình, registry, cache và dữ liệu theo tenant. Quyền của một tenant không được ảnh hưởng đến tenant khác. Cấu hình riêng phải được đưa vào execution context một cách rõ ràng và có kiểm soát phiên bản.
+If multiple organizations share a runtime, partition programs, registries, caches, and data by tenant. One tenant's permissions must never affect another tenant. Tenant-specific configurations must be passed into the execution context explicitly and with version control.
 
-## 19. Những sai lầm thường gặp khi thiết kế runtime
+## 19. Common Pitfalls in Runtime Design
 
-### 19.1. Để runtime tự suy đoán ngữ nghĩa
+### 19.1. Letting the Runtime Guess Semantics
 
-Nếu đặc tả không quy định giá trị thiếu, thứ tự đánh giá hoặc ưu tiên quy tắc, mỗi phiên bản runtime có thể xử lý khác nhau. Ngữ nghĩa cần được xác định trước và kiểm thử bằng ví dụ chuẩn.
+If the specification does not define missing values, evaluation order, or rule precedence, different runtime versions may behave differently. Semantics must be defined upfront and tested against conformance examples.
 
-### 19.2. Trộn logic miền với chi tiết giao diện
+### 19.2. Mixing Domain Logic with UI Details
 
-Runtime không nên phụ thuộc trực tiếp vào màn hình, request HTTP hoặc framework giao diện. Hãy nhận dữ liệu theo hợp đồng và trả kết quả có cấu trúc.
+The runtime should not depend directly on screens, HTTP requests, or UI frameworks. Accept data via contracts and return structured results.
 
-### 19.3. Cấp quyền quá rộng cho hàm mở rộng
+### 19.3. Granting Overly Broad Permissions to Extension Functions
 
-Cho phép DSL gọi tùy ý mã host khiến giới hạn của DSL mất ý nghĩa. Chỉ đăng ký các hàm cần thiết và kiểm tra quyền cùng kiểu dữ liệu.
+Allowing the DSL to call arbitrary host code defeats the boundaries of a DSL. Register only needed functions and enforce permissions and type checks.
 
-### 19.4. Dùng trạng thái dùng chung giữa các lần chạy
+### 19.4. Sharing Mutable State Across Runs
 
-Biến toàn cục hoặc context dùng chung có thể gây lỗi đồng thời và rò rỉ dữ liệu. Tách thành phần bất biến có thể chia sẻ khỏi trạng thái riêng của mỗi lần chạy.
+Global variables or shared contexts can cause concurrency bugs and data leaks. Separate immutable shareable components from per-run state.
 
-### 19.5. Không giới hạn tài nguyên
+### 19.5. Missing Resource Limits
 
-Một chương trình sai hoặc độc hại có thể lặp vô hạn, tạo cấu trúc quá lớn hoặc gọi dịch vụ liên tục. Runtime cần budget và cơ chế hủy có hiệu lực.
+A buggy or malicious program can loop infinitely, allocate huge structures, or repeatedly call services. The runtime needs budgets and effective cancellation mechanisms.
 
-### 19.6. Không lưu ánh xạ về mã nguồn
+### 19.6. Dropping Source Mappings
 
-Nếu chỉ thấy lỗi trong bytecode hoặc mã sinh, người dùng khó biết phải sửa dòng nào trong DSL. Hãy giữ source map và thông tin vị trí qua các giai đoạn biên dịch.
+If users only see errors in bytecode or generated code, they cannot tell which DSL line to fix. Preserve source maps and location metadata across compilation stages.
 
-### 19.7. Cache không xét phiên bản và quyền
+### 19.7. Caching Without Version and Permission Keys
 
-Cache chỉ dựa vào tên chương trình có thể trả biểu diễn cũ hoặc dữ liệu của tenant khác. Khóa cache cần phản ánh các yếu tố ảnh hưởng đến nội dung, ngữ nghĩa và quyền truy cập.
+A cache keyed solely by program name can return stale representations or another tenant's data. Cache keys must reflect all factors affecting content, semantics, and access control.
 
-## 20. Thuật ngữ cần nhớ
+## 20. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Runtime | Môi trường và thành phần thực hiện hoặc điều phối chương trình DSL |
-| Host application | Ứng dụng chủ tích hợp DSL và cung cấp dữ liệu hoặc dịch vụ |
-| AST | Cây biểu diễn cấu trúc trừu tượng của chương trình |
-| Interpreter | Thành phần trực tiếp đánh giá AST hoặc biểu diễn chương trình |
-| Bytecode | Tập lệnh trung gian dành cho máy ảo |
-| Virtual Machine (VM) | Máy trừu tượng thực hiện bytecode |
-| Execution Context | Ngữ cảnh chứa biến, tham số, dịch vụ và giới hạn của lần chạy |
-| Environment | Môi trường ánh xạ tên biến sang giá trị |
-| Function Registry | Danh mục hàm mà chương trình DSL được phép gọi |
-| Side Effect | Tác động quan sát được ngoài giá trị trả về |
-| Sandbox | Cơ chế cách ly và giới hạn khả năng của chương trình |
-| Short-circuit Evaluation | Đánh giá logic dừng sớm khi kết quả đã xác định |
-| Trace | Dòng sự kiện mô tả quá trình thực thi |
-| Dry Run | Chạy thử để xem kết quả hoặc tác động dự kiến mà không áp dụng thay đổi thật |
-| Source Map | Ánh xạ vị trí trong biểu diễn thực thi về mã nguồn DSL |
-| Conformance Test | Kiểm thử xác nhận runtime tuân thủ đặc tả ngôn ngữ |
+| Runtime | Environment and components that execute or orchestrate DSL programs |
+| Host application | Application integrating the DSL and providing data or services |
+| AST | Tree representing the abstract syntactic structure of a program |
+| Interpreter | Component that directly evaluates an AST or program representation |
+| Bytecode | Intermediate instruction set targeting a virtual machine |
+| Virtual Machine (VM) | Abstract machine that executes bytecode |
+| Execution Context | Context containing variables, parameters, services, and limits for a run |
+| Environment | Environment mapping variable names to values |
+| Function Registry | Catalog of functions a DSL program is permitted to call |
+| Side Effect | Observable effect beyond the returned value |
+| Sandbox | Mechanism isolating and restricting a program's capabilities |
+| Short-circuit Evaluation | Logical evaluation that stops early once the outcome is determined |
+| Trace | Stream of events describing an execution |
+| Dry Run | Trial run to inspect expected results or effects without applying real changes |
+| Source Map | Mapping from execution representation positions back to DSL source code |
+| Conformance Test | Test verifying a runtime complies with the language specification |
 
-Runtime là nơi ngữ nghĩa DSL trở thành hành vi thực tế. Một runtime tốt cần thực hiện chương trình nhất quán, quản lý rõ ngữ cảnh và trạng thái, kiểm soát tác động cùng tài nguyên, đồng thời cung cấp lỗi và dấu vết đủ để kiểm tra. Khi thiết kế runtime, hãy bắt đầu từ hợp đồng ngữ nghĩa của DSL và nhu cầu thực thi của miền; sau đó mới chọn interpreter, máy ảo, biên dịch sang ngôn ngữ chủ hay engine chuyên biệt để hiện thực hợp đồng đó.
+The runtime is where DSL semantics become actual behavior. A good runtime executes programs consistently, manages context and state cleanly, controls effects and resources, and provides errors and traces sufficient for inspection. When designing a runtime, start from the DSL's semantic contract and the domain's execution needs; only then choose an interpreter, virtual machine, host-language compilation, or specialized engine to realize that contract.

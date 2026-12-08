@@ -1,14 +1,14 @@
-# Xây Query DSL có kiểu và truy vấn có điều kiện
+# Building Typed Query DSL and Conditional Queries
 
-Khi ứng dụng tìm kiếm theo nhiều tiêu chí, câu truy vấn thường thay đổi theo dữ liệu đầu vào. Người dùng có thể nhập từ khóa, chọn danh mục, chọn nhiều thương hiệu, đặt khoảng giá, lọc trạng thái còn hàng hoặc giới hạn thời gian. Nếu ghép JSON bằng chuỗi, code nhanh chóng trở nên khó đọc, dễ sai dấu ngoặc và khó kiểm soát giá trị đầu vào.
+When an application searches across multiple criteria, the query often changes based on user input. Users might enter keywords, select a category, pick multiple brands, set a price range, filter by stock availability, or restrict a date range. Assembling JSON via string concatenation quickly makes code hard to read, prone to bracket errors, and difficult to validate input values.
 
-Elasticsearch Java API Client cung cấp các kiểu dữ liệu và builder có kiểu cho Query DSL. Thay vì tạo JSON thủ công, ứng dụng tạo một đối tượng `Query`, kết hợp các điều kiện bằng `bool`, rồi truyền đối tượng đó vào Search API. Cách này giúp IDE gợi ý cấu trúc, compiler kiểm tra kiểu dữ liệu của request và code có thể chia thành các điều kiện nhỏ để tái sử dụng.
+The Elasticsearch Java API Client provides typed models and builders for Query DSL. Instead of building JSON manually, the application constructs a `Query` object, combines conditions using `bool`, and passes that object to the Search API. This allows the IDE to suggest structure, the compiler to check request data types, and code to be factored into small, reusable condition blocks.
 
-Điểm cần nhớ: client kiểm tra cấu trúc Java của request, nhưng không thể xác minh mọi tên field có tồn tại trong mapping hay field đó có đúng kiểu ở cluster hay không. Field name vẫn là chuỗi. Vì vậy, thiết kế mapping, xác thực đầu vào và kiểm thử truy vấn vẫn là phần bắt buộc của ứng dụng.
+Key point to remember: the client validates the Java structure of the request, but cannot verify whether every field name exists in the mapping or whether that field has the right type on the cluster. Field names are still strings. Therefore, mapping design, input validation, and query testing remain mandatory parts of the application.
 
-## 1. Query DSL và mô hình kiểu của Java API Client
+## 1. Query DSL and the Java API Client Type Model
 
-Query DSL là cấu trúc JSON mô tả điều kiện tìm kiếm. Ví dụ sau yêu cầu document phải có `status` bằng `published`, đồng thời `published_at` phải từ ngày 1 tháng 1 năm 2026 trở đi:
+Query DSL is a JSON structure describing search criteria. The following example requires documents to have `status` equal to `published` and `published_at` on or after January 1, 2026:
 
 ```json
 {
@@ -23,9 +23,9 @@ Query DSL là cấu trúc JSON mô tả điều kiện tìm kiếm. Ví dụ sau
 }
 ```
 
-Trong Java API Client, các biến thể Query DSL được biểu diễn bằng kiểu `Query`. Đây là một tagged union: tại một thời điểm, một đối tượng `Query` chứa một loại query cụ thể như `term`, `match`, `range`, `bool`, `nested` hoặc `exists`.
+In the Java API Client, Query DSL variants are represented by the `Query` type. This is a tagged union: at any given time, a `Query` object holds one concrete query kind such as `term`, `match`, `range`, `bool`, `nested`, or `exists`.
 
-Ví dụ, `TermQuery` là một kiểu riêng, nhưng để đưa nó vào Search API, ta chuyển nó thành biến thể `Query`:
+For example, `TermQuery` is a standalone type, and to pass it into the Search API we convert it to a `Query` variant:
 
 ```java
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
@@ -37,7 +37,7 @@ Query statusQuery = TermQuery.of(t -> t
 )._toQuery();
 ```
 
-Có thể viết trực tiếp bằng builder của `Query`:
+You can write it directly using the `Query` builder:
 
 ```java
 Query statusQuery = Query.of(q -> q
@@ -48,27 +48,27 @@ Query statusQuery = Query.of(q -> q
 );
 ```
 
-Hai cách trên tạo cùng một loại query. Cách thứ nhất hữu ích khi muốn đặt một query con vào biến riêng; cách thứ hai ngắn gọn khi cấu trúc không cần tái sử dụng.
+Both approaches produce the same query. The first is useful when storing a child query in a separate variable; the second is concise when the structure does not need to be reused.
 
-### 1.1. Strongly typed có nghĩa gì?
+### 1.1. What does strongly typed mean?
 
-Java API Client cung cấp các kiểu riêng cho request, response và từng nhánh Query DSL. Ví dụ:
+The Java API Client provides dedicated types for requests, responses, and each Query DSL branch. For example:
 
-| Thành phần | Kiểu Java thường dùng | Mục đích |
+| Component | Common Java type | Purpose |
 |---|---|---|
-| Query tổng quát | `Query` | Đại diện một biến thể Query DSL |
-| Tìm kiếm toàn văn | `MatchQuery`, `MultiMatchQuery` | Phân tích nội dung và tìm theo từ khóa |
-| So sánh chính xác | `TermQuery`, `TermsQuery` | So sánh term đã index |
-| Khoảng giá trị | `RangeQuery` | Lọc số, ngày hoặc term theo khoảng |
-| Kết hợp logic | `BoolQuery` | Kết hợp must, filter, should và must_not |
-| Truy vấn nested | `NestedQuery` | Tìm trong mảng object có mapping `nested` |
-| Giá trị field | `FieldValue` | Biểu diễn giá trị string, number, boolean hoặc JSON value |
+| General query | `Query` | Represents one Query DSL variant |
+| Full-text search | `MatchQuery`, `MultiMatchQuery` | Analyzes text and searches by terms |
+| Exact comparison | `TermQuery`, `TermsQuery` | Matches indexed terms |
+| Value range | `RangeQuery` | Filters numbers, dates, or terms by range |
+| Logical combination | `BoolQuery` | Combines `must`, `filter`, `should`, and `must_not` |
+| Nested query | `NestedQuery` | Searches inside object arrays mapped as `nested` |
+| Field value | `FieldValue` | Represents string, number, boolean, or JSON values |
 
-Các request và query object sau khi tạo là immutable. Builder dùng để tạo object là mutable và không thread-safe. Không dùng lại một builder sau khi đã gọi `build()`; hãy tạo builder mới cho lần tạo object tiếp theo. Lambda builder giúp viết cấu trúc lồng nhau mà không phải gọi `new Builder()` ở mọi cấp.
+Once built, request and query objects are immutable. Builders used to construct them are mutable and not thread-safe. Do not reuse a builder after `build()` has been called; create a new builder for the next object. Lambda builders let you write nested structures without calling `new Builder()` at every level.
 
-### 1.2. Kiểm tra biến thể Query
+### 1.2. Inspecting Query variants
 
-Do `Query` là tagged union, client cung cấp các phương thức để kiểm tra loại query đang chứa:
+Because `Query` is a tagged union, the client provides methods to inspect the active query type:
 
 ```java
 if (statusQuery.isTerm()) {
@@ -79,11 +79,11 @@ if (statusQuery.isTerm()) {
 System.out.println("Query kind: " + statusQuery._kind());
 ```
 
-Chỉ gọi accessor như `term()`, `bool()` hoặc `range()` sau khi đã xác định đúng biến thể bằng `isTerm()`, `isBool()` hoặc `_kind()`. Nếu gọi accessor của biến thể khác, client ném `IllegalStateException`.
+Only call accessors such as `term()`, `bool()`, or `range()` after confirming the matching variant via `isTerm()`, `isBool()`, or `_kind()`. Calling an accessor for a different variant throws `IllegalStateException`.
 
-## 2. Chuẩn bị mapping và dữ liệu mẫu
+## 2. Preparing Sample Mapping and Data
 
-Ví dụ trong bài sử dụng index `products` với dữ liệu sản phẩm. Mapping tách field dùng tìm kiếm toàn văn khỏi field dùng lọc chính xác, đồng thời khai báo `offers` là nested để minh họa điều kiện trên cùng một phần tử mảng.
+Examples in this lesson use a `products` index with product data. The mapping separates fields used for full-text search from fields used for exact filtering, and declares `offers` as `nested` to illustrate conditions evaluated on the same array element.
 
 ```http
 PUT /products
@@ -119,7 +119,7 @@ PUT /products
 }
 ```
 
-Một document có thể trông như sau:
+A sample document might look like:
 
 ```json
 {
@@ -141,13 +141,13 @@ Một document có thể trông như sau:
 }
 ```
 
-Các field như `category`, `brand`, `active`, `stock` và `price` thường phù hợp với filter context. Field `name` và `description` phù hợp với full-text query. Không dùng `term` để tìm từ ngữ trên field `text`; analyzer có thể đã tách và chuẩn hóa nội dung. Với so sánh chính xác tên, dùng `name.keyword`.
+Fields such as `category`, `brand`, `active`, `stock`, and `price` are typically suited for filter context. Fields `name` and `description` are suited for full-text queries. Do not use `term` to search phrases on a `text` field; the analyzer may have tokenized and normalized the content. For exact name comparisons, use `name.keyword`.
 
-## 3. Cài đặt client và kiểu dữ liệu ứng dụng
+## 3. Setting Up the Client and Application Data Types
 
-Tài liệu chính thức hiện dùng Java 17 trở lên cho Java API Client 9.x. Phiên bản client cần phù hợp với nhánh phiên bản Elasticsearch server; client không tự động hiểu các tính năng mới của server nếu phiên bản client chưa được phát hành để hỗ trợ chúng.
+Official documentation currently uses Java 17 or higher for Java API Client 9.x. The client version should match the Elasticsearch server branch; a client does not automatically understand new server features unless that client version was released with support for them.
 
-Ví dụ dependency Maven:
+Maven dependency example:
 
 ```xml
 <dependency>
@@ -157,9 +157,9 @@ Ví dụ dependency Maven:
 </dependency>
 ```
 
-Đặt version tương ứng với server trong dependency management của dự án. Client kết nối và vòng đời transport đã được trình bày ở bài cấu hình kết nối; phần dưới giả định ứng dụng đã có một `ElasticsearchClient` dùng chung.
+Set the version matching your server in your project's dependency management. Client connection setup and transport lifecycles were covered in the connection configuration lesson; the sections below assume the application already has a shared `ElasticsearchClient`.
 
-Khai báo kiểu dữ liệu để deserialize `_source`:
+Declare the data type for deserializing `_source`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -181,24 +181,24 @@ public record ProductDocument(
 ) {}
 ```
 
-Nếu tên thuộc tính Java khác tên field JSON, hãy cấu hình Jackson mapping tương ứng, ví dụ `@JsonProperty("product_id")`. Có thể dùng class DTO riêng cho document thay vì để entity nghiệp vụ phụ thuộc trực tiếp vào cấu trúc index.
+If Java property names differ from JSON field names, configure Jackson mappings accordingly, e.g., `@JsonProperty("product_id")`. You can use a dedicated DTO class for documents instead of coupling business entities directly to the index structure.
 
-## 4. Các query cơ bản và chọn đúng loại query
+## 4. Basic Queries and Choosing the Right Query Type
 
-Java API Client có builder cho từng loại query. Việc chọn query cần dựa trên mapping và ý nghĩa nghiệp vụ.
+The Java API Client provides builders for each query type. Choosing a query should be based on the mapping and business intent.
 
-| Query | Khi dùng | Field thường phù hợp |
+| Query | When to use | Commonly suitable fields |
 |---|---|---|
-| `term` | Giá trị chính xác, không phân tích chuỗi | `keyword`, boolean, số |
-| `terms` | Một trong nhiều giá trị chính xác | `keyword`, enum |
-| `match` | Tìm nội dung đã được analyzer xử lý | `text` |
-| `multi_match` | Tìm cùng nội dung trên nhiều field | Nhiều field `text` |
-| `range` | Lọc khoảng số, ngày hoặc term | Số, date, keyword có thứ tự phù hợp |
-| `exists` | Field có giá trị được index | Bất kỳ field hỗ trợ exists |
-| `prefix` / `wildcard` | Tìm theo tiền tố hoặc pattern term | Thường là `keyword` |
-| `nested` | Điều kiện trên object trong nested array | Field có mapping `nested` |
+| `term` | Exact value, unanalyzed string | `keyword`, boolean, numeric |
+| `terms` | One of multiple exact values | `keyword`, enum |
+| `match` | Searching content processed by an analyzer | `text` |
+| `multi_match` | Searching the same content across multiple fields | Multiple `text` fields |
+| `range` | Filtering numeric, date, or ordered term ranges | Numeric, `date`, appropriately ordered `keyword` |
+| `exists` | Field has an indexed value | Any field supporting `exists` |
+| `prefix` / `wildcard` | Prefix or term pattern matching | Usually `keyword` |
+| `nested` | Conditions on objects inside a nested array | Fields mapped as `nested` |
 
-### 4.1. Term query cho exact match
+### 4.1. Term query for exact match
 
 ```java
 Query byBrand = Query.of(q -> q
@@ -209,7 +209,7 @@ Query byBrand = Query.of(q -> q
 );
 ```
 
-`FieldValue` là một tagged union biểu diễn giá trị scalar như string, number hoặc boolean. Có thể dùng overload phù hợp để compiler chọn đúng kiểu:
+`FieldValue` is a tagged union representing scalar values such as string, number, or boolean. Use the appropriate overload so the compiler selects the right type:
 
 ```java
 FieldValue stringValue = FieldValue.of("Acme");
@@ -217,9 +217,9 @@ FieldValue numericValue = FieldValue.of(1290000.0);
 FieldValue booleanValue = FieldValue.of(true);
 ```
 
-Term query không chạy analyzer trên chuỗi đầu vào. Nếu `brand` được index dưới dạng `keyword` với giá trị `Acme`, truy vấn `Acme` có thể khớp; `acme` có thể không khớp vì exact term thường phân biệt hoa thường.
+A `term` query does not run the analyzer on the input string. If `brand` is indexed as `keyword` with value `Acme`, querying `Acme` will match; querying `acme` may not match because exact terms are normally case-sensitive.
 
-### 4.2. Terms query cho danh sách giá trị
+### 4.2. Terms query for a list of values
 
 ```java
 import co.elastic.clients.elasticsearch._types.FieldValue;
@@ -239,9 +239,9 @@ Query byBrands = Query.of(q -> q
 );
 ```
 
-Terms query khớp document nếu field chứa ít nhất một giá trị trong danh sách. Nếu danh sách đầu vào rỗng, thông thường nên bỏ điều kiện này khỏi truy vấn động thay vì gửi một terms query rỗng.
+A `terms` query matches documents if the field contains at least one value in the list. If the input list is empty, usually omit this condition from a dynamic query rather than sending an empty `terms` query.
 
-### 4.3. Match query cho full-text
+### 4.3. Match query for full-text
 
 ```java
 String text = "tai nghe chống ồn";
@@ -254,9 +254,9 @@ Query byName = Query.of(q -> q
 );
 ```
 
-Match query phân tích văn bản truy vấn theo analyzer của field. Đây là lựa chọn phổ biến cho nội dung tìm kiếm. Có thể cấu hình `operator`, `minimumShouldMatch`, `fuzziness` và các tùy chọn khác theo yêu cầu chất lượng tìm kiếm.
+A `match` query analyzes the query text using the field's analyzer. This is the common choice for searchable text content. You can configure `operator`, `minimumShouldMatch`, `fuzziness`, and other options based on search quality requirements.
 
-### 4.4. Multi-match query trên nhiều field
+### 4.4. Multi-match query across multiple fields
 
 ```java
 Query byText = Query.of(q -> q
@@ -267,11 +267,11 @@ Query byText = Query.of(q -> q
 );
 ```
 
-`name^3` tăng trọng số field `name` so với `description`. Boost tác động đến relevance score, không thay đổi điều kiện filter bắt buộc.
+`name^3` boosts the weight of `name` relative to `description`. Boosting affects the relevance score; it does not alter mandatory filter conditions.
 
-### 4.5. Range query có kiểu
+### 4.5. Typed Range queries
 
-Ở Java API Client 9.x, `RangeQuery` có các biến thể cho số, số nguyên dài, ngày và term. Chọn biến thể phù hợp với mapping:
+In Java API Client 9.x, `RangeQuery` has variants for numbers, long integers, dates, and terms. Choose the variant matching the mapping:
 
 ```java
 Query priceRange = Query.of(q -> q
@@ -303,7 +303,7 @@ Query createdAfter = Query.of(q -> q
 );
 ```
 
-Các toán tử `gt`, `gte`, `lt`, `lte` lần lượt là lớn hơn, lớn hơn hoặc bằng, nhỏ hơn và nhỏ hơn hoặc bằng. Dùng cận mở hay đóng đúng với quy tắc nghiệp vụ; khoảng thời gian thường dễ kiểm soát khi dùng cận đầu bao gồm và cận cuối loại trừ.
+The operators `gt`, `gte`, `lt`, and `lte` mean greater than, greater than or equal to, less than, and less than or equal to, respectively. Choose open or closed bounds according to business rules; date intervals are often easier to manage using an inclusive start bound and an exclusive end bound.
 
 ### 4.6. Exists query
 
@@ -313,20 +313,20 @@ Query hasDescription = Query.of(q -> q
 );
 ```
 
-`exists` kiểm tra field có giá trị được index hay không. Một giá trị `null`, mảng rỗng hoặc field không tồn tại thường không tạo indexed value; hành vi cụ thể còn phụ thuộc mapping và `null_value`.
+`exists` checks whether a field has an indexed value. A `null` value, empty array, or missing field normally produces no indexed value; exact behavior also depends on the mapping and `null_value`.
 
-## 5. Kết hợp điều kiện bằng Bool Query
+## 5. Combining Conditions with Bool Query
 
-Bool query là nền tảng để tạo truy vấn có điều kiện. Nó có bốn nhóm clause:
+A `bool` query is the foundation for conditional queries. It has four clause groups:
 
-| Clause | Logic | Tác động đến score | Ví dụ |
+| Clause | Logic | Affects score | Example |
 |---|---|---|---|
-| `must` | AND | Có | Tên sản phẩm phải khớp nội dung tìm kiếm |
-| `filter` | AND | Không | Danh mục, trạng thái, khoảng giá |
-| `should` | OR hoặc tăng điểm | Có | Ưu tiên thương hiệu hoặc từ khóa phụ |
-| `must_not` | NOT | Không | Loại sản phẩm bị ẩn hoặc ngừng bán |
+| `must` | AND | Yes | Product name must match search keywords |
+| `filter` | AND | No | Category, status, price range |
+| `should` | OR or score boost | Yes | Preferred brands or secondary keywords |
+| `must_not` | NOT | No | Exclude hidden or discontinued products |
 
-Ví dụ: tìm sản phẩm có tên phù hợp, thuộc danh mục audio, đang hoạt động và còn hàng:
+Example: find products whose name matches, belonging to category `audio`, active, and in stock:
 
 ```java
 Query query = Query.of(q -> q
@@ -361,9 +361,9 @@ Query query = Query.of(q -> q
 );
 ```
 
-Các điều kiện `filter` là bắt buộc nhưng không tham gia tính relevance score. Điều kiện `must` vừa bắt buộc vừa ảnh hưởng score. Với catalog search, phần lớn điều kiện cấu trúc như category, brand, active, stock và price nên nằm trong filter context; phần nội dung tìm kiếm nên nằm trong query context.
+`filter` clauses are mandatory but do not participate in relevance score calculation. `must` clauses are both mandatory and contribute to the score. For catalog search, most structural conditions such as category, brand, active, stock, and price belong in filter context; search text belongs in query context.
 
-### 5.1. Loại trừ bằng must_not
+### 5.1. Excluding with must_not
 
 ```java
 Query excludeInactive = Query.of(q -> q
@@ -374,11 +374,11 @@ Query excludeInactive = Query.of(q -> q
 );
 ```
 
-`must_not` loại document thỏa điều kiện. Với field có thể thiếu, hãy xác định rõ nghiệp vụ: document thiếu `active` có nên được xem là không hoạt động hay không. Nếu cần yêu cầu field phải tồn tại, kết hợp `exists` với điều kiện phù hợp.
+`must_not` excludes documents matching the condition. For fields that might be missing, define the business rule clearly: should a document missing `active` be treated as inactive or not? If you need to require the field to be present, combine `exists` with the appropriate condition.
 
-### 5.2. Should và minimum_should_match
+### 5.2. Should and minimum_should_match
 
-`should` có thể tăng điểm cho kết quả phù hợp với một trong các lựa chọn. Nếu bool query có `should` nhưng không có `must` hoặc `filter`, mặc định ít nhất một `should` phải khớp. Khi bool query đã có `must` hoặc `filter`, `minimum_should_match` mặc định là `0`, nghĩa là các clause `should` chỉ mang tính tùy chọn. Nếu muốn bắt buộc ít nhất một clause `should` khớp, phải đặt rõ `minimumShouldMatch("1")`.
+`should` can boost scores for results matching one of the options. If a `bool` query has `should` clauses and no `must` or `filter` clauses, at least one `should` must match by default. When a `bool` query already has `must` or `filter`, `minimum_should_match` defaults to `0`, meaning `should` clauses are purely optional. If you want to require at least one `should` clause to match, explicitly set `minimumShouldMatch("1")`.
 
 ```java
 Query brandPreference = Query.of(q -> q
@@ -391,11 +391,11 @@ Query brandPreference = Query.of(q -> q
 );
 ```
 
-Ví dụ trên yêu cầu sản phẩm thuộc category audio và brand phải là Acme hoặc Northwind. Nếu bỏ `minimumShouldMatch("1")`, hai điều kiện brand có thể chỉ tăng score; sản phẩm audio của thương hiệu khác vẫn có thể xuất hiện.
+The example above requires products to belong to category `audio` and have brand equal to `Acme` or `Northwind`. If `minimumShouldMatch("1")` were omitted, the two brand conditions would only boost scores; `audio` products from other brands could still appear.
 
-## 6. Tạo Query object có thể tái sử dụng
+## 6. Building Reusable Query Objects
 
-Một truy vấn lớn nên được chia thành các query nhỏ theo nghiệp vụ. Mỗi query con có thể được kiểm thử độc lập và kết hợp lại bằng bool query.
+A large query should be broken down into smaller business-focused queries. Each child query can be unit-tested independently and combined via a `bool` query.
 
 ```java
 Query textQuery = Query.of(q -> q
@@ -424,13 +424,13 @@ Query catalogQuery = Query.of(q -> q
 );
 ```
 
-`Query` sau khi tạo là immutable, vì vậy có thể dùng lại ở nhiều request. Không chia sẻ builder mutable giữa các thread. Với điều kiện tenant hoặc quyền truy cập, hãy thêm filter bắt buộc ở lớp repository/service để caller không thể vô tình bỏ qua.
+Once built, `Query` is immutable and can be reused across multiple requests. Do not share mutable builders across threads. For tenant or access-control conditions, add mandatory filters in the repository/service layer so callers cannot accidentally omit them.
 
-## 7. Xây truy vấn động từ tiêu chí tìm kiếm
+## 7. Building Dynamic Queries from Search Criteria
 
-Trong ứng dụng thực tế, mỗi bộ lọc là tùy chọn. Người dùng có thể chỉ nhập từ khóa, hoặc chỉ chọn danh mục, hoặc kết hợp nhiều tiêu chí. Không nên tạo mọi tổ hợp truy vấn bằng `if/else` lồng nhau. Hãy tạo danh sách `must` và `filter`, thêm query khi tiêu chí có giá trị, sau đó ghép danh sách bằng bool.
+In real applications, every filter is optional. A user may enter only keywords, pick only a category, or combine multiple criteria. Do not enumerate every query combination with nested `if/else` branches. Create `must` and `filter` lists, append queries when criteria have values, and assemble the lists into a `bool` query.
 
-### 7.1. Khai báo Search Criteria
+### 7.1. Declaring Search Criteria
 
 ```java
 import java.time.Instant;
@@ -447,9 +447,9 @@ public record ProductSearchCriteria(
 ) {}
 ```
 
-`Boolean inStock` có ba trạng thái: `true` nghĩa là chỉ lấy sản phẩm còn hàng; `false` nghĩa là chỉ lấy sản phẩm hết hàng; `null` nghĩa là không lọc theo tồn kho. Đây là một cách biểu diễn điều kiện tùy chọn phổ biến.
+`Boolean inStock` has three states: `true` means only in-stock products; `false` means only out-of-stock products; `null` means do not filter by stock. This is a common representation for optional conditions.
 
-### 7.2. Viết Query Builder theo tiêu chí
+### 7.2. Writing a Query Builder from Criteria
 
 ```java
 import co.elastic.clients.elasticsearch._types.FieldValue;
@@ -592,17 +592,17 @@ public final class ProductQueryFactory {
 }
 ```
 
-Điểm quan trọng của cách xây dựng này:
+Key aspects of this builder:
 
-- Mỗi tiêu chí được chuyển thành một `Query` độc lập.
-- Điều kiện full-text nằm trong `must`; điều kiện cấu trúc nằm trong `filter`.
-- Không tạo `terms` query khi danh sách thương hiệu rỗng.
-- Range query chỉ thêm cận có giá trị; không gửi `null` vào builder.
-- Tenant filter luôn được thêm từ `tenantId` lấy ở security context; caller không được tự chọn tenant bằng request body.
-- Nếu một ứng dụng đơn tenant muốn cho phép truy vấn không có tiêu chí, có thể dùng `match_all` có chủ đích. Với ứng dụng đa tenant, giữ tenant/visibility filter bắt buộc ngay cả khi không có tiêu chí tìm kiếm.
-- Validation kiểm tra tính hợp lệ của khoảng giá trước khi gửi request.
+- Each criterion is translated into an independent `Query`.
+- Full-text conditions go into `must`; structural conditions go into `filter`.
+- No `terms` query is created when the brand list is empty.
+- Range queries add only bounds that have values; `null` is not sent to the builder.
+- The tenant filter is always added using `tenantId` obtained from the security context; callers cannot choose a tenant via the request body.
+- If a single-tenant application wants to allow queries with no criteria, it can intentionally use `match_all`. For multi-tenant applications, keep mandatory tenant/visibility filters even when no search criteria are supplied.
+- Validation checks price range validity before sending the request.
 
-### 7.3. Gọi Search API với Query được tạo động
+### 7.3. Calling the Search API with a dynamically built Query
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -625,7 +625,7 @@ public class ProductSearchService {
             ProductSearchCriteria criteria,
             String tenantId) throws java.io.IOException {
 
-        // tenantId phải được lấy từ security context đã xác thực.
+        // tenantId must come from the authenticated security context.
         Query query = queryFactory.build(criteria, tenantId);
 
         return client.search(s -> s
@@ -638,7 +638,7 @@ public class ProductSearchService {
 }
 ```
 
-`SearchResponse<ProductDocument>` cho phép đọc `_source` thành kiểu Java đã khai báo:
+`SearchResponse<ProductDocument>` deserializes `_source` into the declared Java type:
 
 ```java
 String tenantId = securityContext.currentTenantId();
@@ -652,11 +652,11 @@ response.hits().hits().forEach(hit -> {
 });
 ```
 
-Kiểu generic kiểm tra kiểu dữ liệu ứng dụng mà client deserialize. Nếu mapping hoặc JSON thực tế không tương thích với DTO, lỗi vẫn có thể xảy ra lúc runtime.
+Generic typing checks the application data type deserialized by the client. If the actual mapping or JSON is incompatible with the DTO, runtime errors can still occur.
 
-## 8. Kết hợp điều kiện OR và nhóm logic lồng nhau
+## 8. Combining OR Conditions and Nested Logic Groups
 
-Không phải mọi điều kiện đều là AND. Một bộ lọc có thể yêu cầu category là audio hoặc computer, trong khi trạng thái phải active. Dùng một bool lồng nhau để biểu diễn nhóm OR:
+Not every condition is an AND. A filter might require `category` to be `audio` or `computer`, while `status` must be active. Use a nested `bool` to represent the OR group:
 
 ```java
 Query categoryGroup = Query.of(q -> q
@@ -684,15 +684,15 @@ Query finalQuery = Query.of(q -> q
 );
 ```
 
-Biểu thức tương đương `(category = audio OR category = computer) AND active = true`. Khi dùng nhóm `should` trong bool query đã có `must` hoặc `filter`, hãy đặt `minimumShouldMatch` nếu muốn OR trở thành điều kiện bắt buộc.
+This expression corresponds to `(category = audio OR category = computer) AND active = true`. When using a `should` group inside a `bool` query that already has `must` or `filter`, set `minimumShouldMatch` if the OR must be mandatory.
 
-Tránh lồng quá nhiều bool query khi có thể làm phẳng danh sách clause. Cấu trúc lồng nhau chỉ nên phản ánh nhóm logic thực sự cần thiết; query quá phức tạp làm code khó đọc và khó kiểm soát hiệu năng.
+Avoid excessive `bool` nesting when clause lists can be flattened. Nesting should reflect only genuinely required logical groupings; overly complex queries make code harder to read and performance harder to reason about.
 
-## 9. Truy vấn nested object đúng ngữ nghĩa
+## 9. Querying Nested Objects with Proper Semantics
 
-Nếu một document chứa mảng object và các điều kiện phải cùng khớp trên một phần tử, mapping phải dùng `nested` và query cũng phải dùng `nested`.
+If a document contains an array of objects and multiple conditions must match on the same array element, the mapping must use `nested` and the query must also use `nested`.
 
-Giả sử sản phẩm có hai offer:
+Suppose a product has two offers:
 
 ```json
 {
@@ -703,7 +703,7 @@ Giả sử sản phẩm có hai offer:
 }
 ```
 
-Muốn tìm sản phẩm có offer của seller `S-01`, giá dưới 1.300.000 và đang có hàng:
+To find products that have an offer from seller `S-01`, priced under 1,300,000, and currently available:
 
 ```java
 Query matchingOffer = Query.of(q -> q
@@ -731,26 +731,26 @@ Query matchingOffer = Query.of(q -> q
 );
 ```
 
-Nested query bảo đảm các điều kiện seller, price và available cùng được đánh giá trong một nested object. Nếu `offers` chỉ là `object` thông thường, Elasticsearch có thể làm phẳng các giá trị mảng và kết hợp field từ các phần tử khác nhau, dẫn đến kết quả không đúng nghiệp vụ. Mapping `nested` làm tăng chi phí lưu trữ và truy vấn; chỉ dùng khi cần bảo toàn quan hệ giữa các field trong từng phần tử.
+The `nested` query ensures the seller, price, and availability conditions are evaluated together within a single nested object. If `offers` were a plain `object` mapping, Elasticsearch would flatten the array values and match fields across different elements, yielding incorrect business results. `nested` mappings increase storage and query overhead; use them only when element-level field correlation must be preserved.
 
-## 10. Phân biệt query context và filter context
+## 10. Distinguishing Query Context and Filter Context
 
-Query context trả lời câu hỏi document phù hợp đến mức nào. Filter context chỉ trả lời document có thỏa điều kiện hay không.
+Query context answers how well a document matches. Filter context only answers whether a document satisfies the condition.
 
-| Điều kiện | Nên dùng | Lý do |
+| Condition | Recommended | Reason |
 |---|---|---|
-| Tên sản phẩm chứa từ khóa | `must` + `match`/`multi_match` | Cần relevance score |
-| Category bằng audio | `filter` + `term` | Điều kiện chính xác, không cần score |
-| Giá trong khoảng | `filter` + `range` | Điều kiện số học, không cần score |
-| Chỉ sản phẩm active | `filter` + `term` | Điều kiện trạng thái |
-| Loại sản phẩm bị ẩn | `must_not` | Loại trừ document |
-| Thương hiệu ưu tiên | `should` | Có thể tăng score hoặc trở thành điều kiện bắt buộc nếu đặt `minimum_should_match` |
+| Product name contains keywords | `must` + `match`/`multi_match` | Needs relevance scoring |
+| Category equals `audio` | `filter` + `term` | Exact condition, no score needed |
+| Price within range | `filter` + `range` | Numeric condition, no score needed |
+| Active products only | `filter` + `term` | Status condition |
+| Exclude hidden products | `must_not` | Excludes matching documents |
+| Preferred brands | `should` | Can boost score or become mandatory if `minimum_should_match` is set |
 
-Filter context bỏ qua scoring và có thể tận dụng cache. Không phải mọi filter đều chắc chắn được cache; Elasticsearch quyết định dựa trên điều kiện thực thi và chiến lược cache. Tránh dùng `must` cho mọi điều kiện chỉ vì dễ viết, vì điều đó làm scoring tốn công ở những field không có ý nghĩa relevance.
+Filter context skips scoring and can leverage caching. Not every filter is guaranteed to be cached; Elasticsearch decides based on execution conditions and caching heuristics. Avoid putting everything in `must` simply for convenience, as that incurs scoring work on fields with no relevance meaning.
 
-## 11. Xây dựng truy vấn từ JSON đã có
+## 11. Building Queries from Existing JSON
 
-Trong quá trình phát triển, nhóm thường thử Query DSL trong Kibana Dev Tools trước rồi mới chuyển sang Java. Java API Client hỗ trợ `withJson()` trên builder để đọc JSON vào object có kiểu.
+During development, teams often test Query DSL in Kibana Dev Tools before translating it to Java. The Java API Client supports `withJson()` on builders to parse JSON into typed objects.
 
 ```java
 import co.elastic.clients.elasticsearch.core.SearchRequest;
@@ -776,33 +776,33 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ```
 
-`withJson()` hữu ích khi chuyển một truy vấn JSON đã kiểm chứng sang Java hoặc khi một phần cấu trúc quá linh hoạt. JSON vẫn phải đúng schema của `SearchRequest`; deserializer sẽ kiểm tra cấu trúc và kiểu. Khi truy vấn được dùng thường xuyên, hãy chuyển phần ổn định sang builder có kiểu để dễ tái sử dụng và kiểm thử.
+`withJson()` is useful when bringing a verified JSON query into Java or when a portion of the structure is highly dynamic. The JSON must still conform to the `SearchRequest` schema; the deserializer validates structure and types. For frequently used queries, convert stable parts into typed builders for easier reuse and testing.
 
-Không ghép chuỗi JSON từ dữ liệu người dùng. Nếu cần điều kiện động, hãy dùng builder và đưa giá trị qua `FieldValue` hoặc setter có kiểu. `withJson()` không thay thế bước xác thực field, quyền truy cập và giới hạn truy vấn.
+Do not concatenate JSON strings from user input. If dynamic conditions are needed, use builders and supply values via `FieldValue` or typed setters. `withJson()` does not replace field validation, authorization, or query limits.
 
-## 12. Kiểm tra truy vấn trước khi đưa vào ứng dụng
+## 12. Validating Queries Before Putting Them into Production
 
-Một query có thể hợp lệ về cú pháp Java nhưng sai về mapping hoặc nghiệp vụ. Nên kiểm tra ở nhiều lớp.
+A query can be valid Java syntax yet fail against the mapping or business logic. Validate across multiple layers.
 
-### 12.1. Kiểm tra mapping
+### 12.1. Checking the mapping
 
-Xác nhận field tồn tại và đúng kiểu:
+Confirm fields exist and have the expected types:
 
 ```http
 GET /products/_mapping
 ```
 
-Đặc biệt kiểm tra:
+Specifically verify:
 
-- `term` và `terms` trỏ đến field `keyword`, boolean hoặc numeric thích hợp.
-- `match` và `multi_match` trỏ đến field `text` hoặc kiểu hỗ trợ full-text.
-- `range` dùng đúng biến thể date, number, long number hoặc term.
-- Nested query trỏ đúng `path` đã khai báo `type: nested`.
-- Multi-index search không gặp mapping conflict giữa các index.
+- `term` and `terms` target `keyword`, boolean, or appropriate numeric fields.
+- `match` and `multi_match` target `text` or full-text-capable fields.
+- `range` uses the matching date, number, long number, or term variant.
+- `nested` queries target a `path` declared with `type: nested`.
+- Multi-index searches have no mapping conflicts across indices.
 
 ### 12.2. Validate Query API
 
-Elasticsearch có Validate Query API để kiểm tra request có hợp lệ trên index đích hay không:
+Elasticsearch provides the Validate Query API to check whether a request is valid against the target index:
 
 ```http
 POST /products/_validate/query?explain=true
@@ -818,11 +818,11 @@ POST /products/_validate/query?explain=true
 }
 ```
 
-`valid: true` xác nhận query có thể được phân tích và rewrite hợp lệ theo index được chỉ định. Nó không chứng minh truy vấn trả đúng document hoặc đạt latency mong muốn. Dùng `_search` với dữ liệu kiểm thử để xác minh kết quả và dùng Profile API khi cần phân tích chi phí thực thi.
+`valid: true` confirms the query can be parsed and rewritten validly for the specified index. It does not prove the query returns the expected documents or meets latency targets. Use `_search` with test data to verify results and the Profile API when analyzing execution cost.
 
-### 12.3. Kiểm tra query object trong unit test
+### 12.3. Testing query objects in unit tests
 
-Có thể tách `ProductQueryFactory` khỏi lớp gọi client để kiểm tra điều kiện đã được thêm đúng:
+You can isolate `ProductQueryFactory` from the client invocation layer to assert that the expected clauses are added:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -870,21 +870,21 @@ class ProductQueryFactoryTest {
 }
 ```
 
-Unit test trên kiểm tra cấu trúc query được tạo. Integration test với Elasticsearch thật hoặc Testcontainers vẫn cần thiết để xác nhận mapping, analyzer, nested semantics và kết quả thực tế.
+The unit tests above verify the constructed query structure. Integration tests against a real Elasticsearch instance or Testcontainers remain necessary to confirm mappings, analyzers, nested semantics, and actual search results.
 
-## 13. Bảo vệ truy vấn động và dữ liệu đầu vào
+## 13. Protecting Dynamic Queries and Input Data
 
-Typed builder giảm lỗi cấu trúc, nhưng không tự động bảo vệ ứng dụng khỏi mọi đầu vào không hợp lệ. Hãy áp dụng các nguyên tắc sau:
+Typed builders reduce structural errors, but they do not automatically protect applications from all invalid inputs. Follow these principles:
 
-- **Allowlist field:** không lấy tên field tùy ý từ request HTTP rồi đưa thẳng vào `.field(...)`. Ánh xạ lựa chọn của người dùng sang một tập field cố định trong code.
-- **Kiểm tra giá trị:** giới hạn độ dài từ khóa, số lượng brand, khoảng giá, ngày bắt đầu/kết thúc và kích thước trang.
-- **Bỏ qua tiêu chí rỗng đúng cách:** không tạo terms query từ danh sách rỗng hoặc range với cả hai cận null.
-- **Bảo đảm filter phân quyền:** tenant ID, visibility và quyền đọc phải được thêm ở server side; không để client quyết định bỏ filter này.
-- **Giới hạn query cost:** không cho người dùng tùy ý tạo wildcard đầu chuỗi, regexp phức tạp, fuzzy expansion lớn hoặc truy vấn trên mọi index.
-- **Không log dữ liệu nhạy cảm:** query text có thể chứa thông tin cá nhân hoặc dữ liệu bí mật; log tên operation và metadata đã làm sạch khi có thể.
-- **Phân biệt query với filter:** chỉ dùng query context cho điều kiện cần relevance; các điều kiện ràng buộc nghiệp vụ đặt trong filter.
+- **Allowlist fields:** never take arbitrary field names from HTTP requests and pass them straight to `.field(...)`. Map user selections to a fixed set of fields in code.
+- **Validate values:** cap keyword length, brand counts, price ranges, start/end dates, and page sizes.
+- **Skip empty criteria properly:** never construct a `terms` query from an empty list or a `range` query with both bounds `null`.
+- **Enforce authorization filters:** tenant ID, visibility, and read permissions must be added server-side; never let the client decide to omit these filters.
+- **Bound query cost:** do not allow users to freely submit leading wildcards, complex regexes, huge fuzzy expansions, or queries spanning all indices.
+- **Do not log sensitive data:** query text can contain PII or confidential info; log operation names and sanitized metadata whenever possible.
+- **Separate queries from filters:** use query context only for conditions needing relevance; put business constraints in `filter`.
 
-Nếu cho phép người dùng chọn kiểu sắp xếp, hãy dùng enum và map sang field cố định:
+If letting users choose sort order, use an enum and map it to fixed fields:
 
 ```java
 public enum ProductSort {
@@ -894,70 +894,70 @@ public enum ProductSort {
 }
 ```
 
-Không truyền chuỗi sort tùy ý từ người dùng thành field path hoặc script. Ứng dụng nên quyết định mapping từ `ProductSort` sang `SortOptions`.
+Do not pass arbitrary user-supplied sort strings as field paths or scripts. The application should decide the mapping from `ProductSort` to `SortOptions`.
 
-## 14. Lỗi thường gặp khi xây Query DSL bằng Java
+## 14. Common Errors When Building Query DSL in Java
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Compiler không tìm thấy setter hoặc variant | Dùng API từ phiên bản client khác | Đối chiếu Javadoc của đúng nhánh client và server |
-| Query hợp lệ nhưng không có hit | Dùng `term` trên `text`, sai keyword hoặc analyzer | Kiểm tra mapping và dùng `match` hoặc `.keyword` phù hợp |
-| Filter `should` không bắt buộc | Bool đã có `must`/`filter`, `minimum_should_match` mặc định bằng 0 | Đặt `minimumShouldMatch("1")` nếu OR là bắt buộc |
-| Nested query không trả kết quả | Mapping field là `object` thay vì `nested`, hoặc sai path | Kiểm tra mapping và nested path |
-| Builder ném lỗi sau build | Tái sử dụng builder đã được build | Tạo builder mới; chỉ tái sử dụng immutable query object |
-| Query dynamic có điều kiện sai | Thêm điều kiện với null hoặc list rỗng | Validate criteria trước khi thêm clause |
-| Kết quả thiếu tenant filter | Filter bảo mật nằm ở client hoặc bị bỏ qua | Thêm tenant scope ở server side, không phụ thuộc đầu vào caller |
-| Query trả kết quả quá rộng | Bool `should` không có minimum match, hoặc không có filter bắt buộc | Viết lại logic bool và thêm điều kiện bắt buộc |
-| Query chậm khi tải cao | Quá nhiều clause, wildcard/fuzzy, high-cardinality hoặc scoring không cần thiết | Đo Profile API, thu hẹp phạm vi và giảm chi phí query |
+| Compiler cannot find setter or variant | Using an API from a different client version | Check Javadoc for the exact client and server branch |
+| Valid query returns zero hits | Using `term` on `text`, wrong casing, or analyzer mismatch | Check mapping and use `match` or `.keyword` appropriately |
+| `should` filter is not mandatory | `bool` already has `must`/`filter`, so `minimum_should_match` defaults to 0 | Set `minimumShouldMatch("1")` if the OR must match |
+| Nested query returns no results | Field mapped as `object` instead of `nested`, or wrong path | Check mapping and nested path |
+| Builder throws after `build` | Reusing an already built builder | Create a new builder; reuse only immutable query objects |
+| Dynamic query has wrong conditions | Adding clauses with `null` or empty lists | Validate criteria before adding clauses |
+| Results missing tenant filter | Security filter placed on client or omitted | Enforce tenant scope server-side regardless of caller input |
+| Query returns overly broad results | `bool` `should` lacks minimum match, or missing mandatory filters | Rewrite `bool` logic and add required filters |
+| Query is slow under load | Too many clauses, wildcards/fuzzy, high-cardinality, or unneeded scoring | Measure with Profile API, narrow scope, and reduce query cost |
 
-## 15. Bài thực hành
+## 15. Hands-On Lab
 
-Một cửa hàng trực tuyến cần API tìm kiếm sản phẩm. Endpoint nhận từ khóa, danh mục, danh sách thương hiệu, khoảng giá, trạng thái tồn kho và thời gian tạo sản phẩm. Mục tiêu là xây dựng truy vấn có kiểu, có thể thêm/bỏ từng điều kiện theo request.
+An online store needs a product search API. The endpoint accepts keywords, category, list of brands, price range, stock status, and product creation date. The goal is to build a typed query that adds/omits each condition per request.
 
-Hãy thực hiện các nhiệm vụ sau:
+Complete the following tasks:
 
-1. Tạo mapping `products` với `tenant_id`, `category` và `brand` kiểu `keyword`; `name` kiểu `text` kèm `name.keyword`; `price` kiểu `double`; `stock` kiểu `long`; `created_at` kiểu `date`.
-2. Tạo `TermQuery`, `TermsQuery`, `MatchQuery`, `MultiMatchQuery`, `RangeQuery` và `ExistsQuery` cho các field tương ứng.
-3. Ghép full-text query trong `must` và các điều kiện danh mục, thương hiệu, giá, tồn kho trong `filter`.
-4. Thêm `must_not` để loại sản phẩm inactive.
-5. Thêm nhóm `should` cho hai thương hiệu ưu tiên; thử cả trường hợp có và không có `minimumShouldMatch` để quan sát khác biệt.
-6. Tạo `ProductSearchCriteria` với các trường tùy chọn và viết factory tạo `Query` từ criteria.
-7. Thử criteria chỉ có từ khóa, chỉ có danh mục, có danh sách brand rỗng, có khoảng giá một cận và không có điều kiện nào.
-8. Thêm validation để từ chối minPrice lớn hơn maxPrice, số brand vượt giới hạn hoặc ngày không hợp lệ.
-9. Tạo nested mapping cho `offers`; tìm sản phẩm có một offer vừa đúng seller vừa có giá trong giới hạn.
-10. Viết unit test kiểm tra số clause `must` và `filter`, đồng thời chạy Validate Query API và integration test trên dữ liệu mẫu.
-11. Đảm bảo mọi truy vấn đều có tenant filter bắt buộc trong service; thử gửi request thiếu tenant để xác nhận ứng dụng từ chối hoặc lấy tenant từ security context.
-12. So sánh request Query DSL với JSON mong đợi và đo thời gian truy vấn với các bộ lọc khác nhau.
+1. Create a `products` mapping with `tenant_id`, `category`, and `brand` as `keyword`; `name` as `text` with `name.keyword`; `price` as `double`; `stock` as `long`; `created_at` as `date`.
+2. Build `TermQuery`, `TermsQuery`, `MatchQuery`, `MultiMatchQuery`, `RangeQuery`, and `ExistsQuery` for the corresponding fields.
+3. Combine full-text queries in `must` and category, brand, price, and stock conditions in `filter`.
+4. Add `must_not` to exclude inactive products.
+5. Add a `should` group for two preferred brands; test both with and without `minimumShouldMatch` to observe the difference.
+6. Create `ProductSearchCriteria` with optional fields and write a factory that builds `Query` from criteria.
+7. Test criteria with only keywords, only category, an empty brand list, a single-bounded price range, and no conditions at all.
+8. Add validation to reject `minPrice` greater than `maxPrice`, brand count exceeding the limit, or invalid dates.
+9. Create a `nested` mapping for `offers`; find products with an offer matching both a specific seller and a price limit.
+10. Write unit tests verifying `must` and `filter` clause counts, and run Validate Query API and integration tests against sample data.
+11. Ensure every query includes a mandatory server-side tenant filter; test sending requests without a tenant to confirm the application rejects them or derives the tenant from the security context.
+12. Compare the generated Query DSL request against expected JSON and measure query latency across different filter combinations.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. `Query` là tagged union như thế nào và tại sao nó có nhiều biến thể?
-2. Khác biệt giữa builder lambda và gọi builder rồi `build()` là gì?
-3. Strongly typed trong Java API Client có đảm bảo field name tồn tại trong mapping không?
-4. Khi nào dùng `term`, khi nào dùng `match`?
-5. Tại sao `filter` phù hợp với category, brand và khoảng giá?
-6. Bool query có bốn clause nào và mỗi clause có tác dụng gì?
-7. Vì sao `should` có thể trở thành điều kiện tùy chọn khi bool đã có `filter`?
-8. Khi nào phải đặt `minimumShouldMatch`?
-9. Làm thế nào tạo terms query từ `List<String>`?
-10. Vì sao phải bỏ qua list rỗng khi tạo điều kiện động?
-11. Nested query giải quyết vấn đề gì với mảng object?
-12. `withJson()` có thể hữu ích trong trường hợp nào và cần kiểm soát điều gì?
-13. Validate Query API kiểm tra được gì và không chứng minh được điều gì?
-14. Vì sao tenant filter phải được thêm ở server side?
+1. How is `Query` a tagged union and why does it have multiple variants?
+2. What is the difference between lambda builders and instantiating a builder then calling `build()`?
+3. Does strong typing in the Java API Client guarantee a field name exists in the mapping?
+4. When should you use `term`, and when should you use `match`?
+5. Why is `filter` suited for category, brand, and price ranges?
+6. What are the four clauses of a `bool` query and what does each do?
+7. Why can `should` become optional when a `bool` query already contains `filter`?
+8. When must `minimumShouldMatch` be set?
+9. How do you construct a `terms` query from a `List<String>`?
+10. Why should empty lists be skipped when building dynamic conditions?
+11. What problem does a `nested` query solve for object arrays?
+12. When can `withJson()` be useful and what safeguards are needed?
+13. What does the Validate Query API verify, and what does it not prove?
+14. Why must tenant filters be added server-side?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — tổng quan client, strongly typed requests/responses và tương thích phiên bản.
-- [Getting started with the Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java/getting-started) — cài đặt, Java version và truy vấn đầu tiên.
-- [Searching for documents](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/searching) — xây query, kết hợp query con và tìm kiếm document.
-- [Building API objects](https://www.elastic.co/docs/reference/elasticsearch/clients/java/api-conventions/building-objects) — builder, lambda và vòng đời builder.
-- [Variant types](https://www.elastic.co/docs/reference/elasticsearch/clients/java/api-conventions/variant-types) — tagged union như `Query` và cách chọn biến thể.
-- [Creating API objects from JSON data](https://www.elastic.co/docs/reference/elasticsearch/clients/java/api-conventions/loading-json) — dùng `withJson()` để nạp JSON vào builder có kiểu.
-- [Boolean query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — ý nghĩa `must`, `filter`, `should`, `must_not` và `minimum_should_match`.
-- [Term-level queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/term-level-queries) — term, terms, range, exists, prefix và wildcard.
-- [Full-text queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/full-text-queries) — match, multi_match và các truy vấn văn bản.
-- [Nested query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query) — truy vấn các object được index bằng nested mapping.
-- [Validate Query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-validate-query) — kiểm tra cú pháp và rewrite của query trên index.
-- [FieldValue Javadoc, Java client 9.5.0](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/_types/FieldValue.html) — các biến thể giá trị scalar và cách tạo `FieldValue`.
-- [RangeQuery Javadoc, Java client 9.5.0](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/_types/query_dsl/RangeQuery.html) — các biến thể range theo kiểu dữ liệu.
+- [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) — client overview, strongly typed requests/responses, and version compatibility.
+- [Getting started with the Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java/getting-started) — installation, Java version, and first queries.
+- [Searching for documents](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/searching) — building queries, combining child queries, and searching documents.
+- [Building API objects](https://www.elastic.co/docs/reference/elasticsearch/clients/java/api-conventions/building-objects) — builders, lambdas, and builder lifecycles.
+- [Variant types](https://www.elastic.co/docs/reference/elasticsearch/clients/java/api-conventions/variant-types) — tagged unions such as `Query` and selecting variants.
+- [Creating API objects from JSON data](https://www.elastic.co/docs/reference/elasticsearch/clients/java/api-conventions/loading-json) — using `withJson()` to load JSON into typed builders.
+- [Boolean query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — semantics of `must`, `filter`, `should`, `must_not`, and `minimum_should_match`.
+- [Term-level queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/term-level-queries) — `term`, `terms`, `range`, `exists`, `prefix`, and `wildcard`.
+- [Full-text queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/full-text-queries) — `match`, `multi_match`, and text queries.
+- [Nested query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query) — querying objects indexed with nested mappings.
+- [Validate Query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-validate-query) — checking syntax and query rewriting on an index.
+- [FieldValue Javadoc, Java client 9.5.0](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/_types/FieldValue.html) — scalar value variants and constructing `FieldValue`.
+- [RangeQuery Javadoc, Java client 9.5.0](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/_types/query_dsl/RangeQuery.html) — range variants by data type.

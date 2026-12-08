@@ -1,44 +1,44 @@
-# DSL khai báo và DSL mệnh lệnh
+# Declarative DSLs and Imperative DSLs
 
-Một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) cung cấp cú pháp và khái niệm phù hợp với một miền bài toán cụ thể, chẳng hạn truy vấn dữ liệu, mô tả giao diện, cấu hình hạ tầng hoặc xây dựng phần mềm. Ngoài việc chọn từ vựng của miền, người thiết kế DSL còn phải quyết định người dùng sẽ mô tả công việc theo cách nào.
+A Domain-Specific Language (DSL) provides syntax and concepts tailored to a specific problem domain, such as querying data, describing user interfaces, configuring infrastructure, or building software. Beyond choosing the domain's vocabulary, a DSL designer must also decide how users will describe their work.
 
-Hai phong cách phổ biến là **khai báo (declarative)** và **mệnh lệnh (imperative)**. Khác biệt cốt lõi nằm ở điều người viết phải nêu rõ: DSL khai báo tập trung vào kết quả hoặc các ràng buộc cần thỏa mãn; DSL mệnh lệnh tập trung vào những thao tác và thứ tự thực hiện để tạo ra kết quả đó.
+Two common styles are **declarative** and **imperative**. The core difference lies in what the writer must specify: a declarative DSL focuses on the desired outcome or constraints to satisfy; an imperative DSL focuses on the operations and execution order needed to produce that outcome.
 
-Hai phong cách này là cách tổ chức ý nghĩa của chương trình, không phải hai loại cú pháp cố định. Một DSL có thể nghiêng về một phong cách, hoặc kết hợp cả hai.
+These two styles are ways of organizing program meaning, not two fixed kinds of syntax. A DSL can lean toward one style or combine both.
 
-## 1. Phân biệt hai phong cách
+## 1. Distinguishing the Two Styles
 
-| Khía cạnh | DSL khai báo | DSL mệnh lệnh |
+| Aspect | Declarative DSL | Imperative DSL |
 | --- | --- | --- |
-| Câu hỏi chính | Muốn đạt trạng thái hoặc kết quả nào? | Cần thực hiện những bước nào? |
-| Nội dung mô tả | Kết quả, quy tắc, điều kiện, quan hệ hoặc trạng thái mong muốn | Lệnh, thao tác, trình tự, nhánh rẽ và vòng lặp |
-| Người viết quyết định | Ý nghĩa và điều kiện cần thỏa mãn | Cả ý nghĩa lẫn cách tiến hành từng bước |
-| Vai trò của bộ thực thi | Tìm cách lập kế hoạch và thực hiện mô tả | Diễn giải hoặc chạy các thao tác theo luồng điều khiển đã mô tả |
-| Điểm mạnh thường gặp | Ngắn gọn, dễ đọc ở mức mục tiêu, cho phép bộ thực thi tối ưu | Kiểm soát trình tự, xử lý quy trình nhiều bước và tác động phụ |
-| Khó khăn thường gặp | Khó biểu đạt thuật toán hoặc thứ tự thao tác đặc thù | Dễ lộ chi tiết triển khai, khó thay đổi khi quy trình phức tạp |
+| Primary question | What state or outcome do we want to achieve? | What steps need to be performed? |
+| What is described | Desired results, rules, conditions, relationships, or state | Commands, operations, sequences, branches, and loops |
+| Writer decides | Meaning and conditions to satisfy | Both meaning and how to proceed step by step |
+| Role of the execution engine | Plans and carries out the description | Interprets or runs operations along the described control flow |
+| Common strengths | Concise, readable at the goal level, allows engine optimization | Controls sequence, handles multi-step workflows and side effects |
+| Common challenges | Hard to express custom algorithms or specialized step sequences | Tends to expose implementation details, hard to change when workflows grow complex |
 
-Ví dụ đời thường: khi yêu cầu một dịch vụ sắp xếp các cuốn sách theo tên tác giả, ta có thể chỉ nêu tiêu chí sắp xếp. Đó là cách diễn đạt khai báo. Nếu ta chỉ rõ hãy đọc từng cuốn, lấy tên tác giả, so sánh với cuốn kế tiếp, đổi vị trí khi cần và lặp lại cho đến khi hết cuốn, ta đang mô tả theo cách mệnh lệnh.
+Everyday example: when asking a service to sort books by author name, we might simply state the sorting criterion. That is declarative expression. If we specify reading each book, extracting the author name, comparing it with the next book, swapping positions when needed, and repeating until finished, we are describing it imperatively.
 
-Trong chương trình, sự khác biệt cũng tương tự. Với phong cách khai báo, người viết giao mục tiêu cho một bộ thực thi hiểu miền bài toán. Với phong cách mệnh lệnh, người viết mô tả quy trình mà bộ thực thi cần tiến hành.
+In programs, the difference is similar. With the declarative style, the writer hands a goal to an execution engine that understands the problem domain. With the imperative style, the writer describes the procedure the execution engine must follow.
 
-## 2. DSL khai báo
+## 2. Declarative DSLs
 
-### 2.1. Đặc điểm
+### 2.1. Characteristics
 
-DSL khai báo diễn đạt **điều cần có** hoặc **điều phải đúng**. Người viết nêu dữ liệu cần lấy, cấu trúc mong muốn, quy tắc áp dụng hoặc trạng thái đích. Bộ thực thi chịu trách nhiệm xác định cách đáp ứng mô tả đó.
+A declarative DSL expresses **what should exist** or **what must hold true**. The writer specifies the data to retrieve, desired structure, rules to apply, or target state. The execution engine is responsible for determining how to fulfill that description.
 
-Một DSL khai báo thường có các đặc điểm sau:
+A declarative DSL typically has the following characteristics:
 
-- Cú pháp xoay quanh đối tượng và khái niệm của miền, ví dụ bảng, cột, tài nguyên, thành phần giao diện hoặc phụ thuộc.
-- Người dùng tập trung vào kết quả và các điều kiện; chi tiết thuật toán thường do hệ thống đảm nhiệm.
-- Bộ thực thi có thể chọn kế hoạch khác nhau miễn là vẫn tuân thủ ngữ nghĩa đã định nghĩa.
-- Thứ tự xuất hiện trong văn bản không nhất thiết là thứ tự thực hiện. Tuy nhiên, một số DSL vẫn quy định thứ tự ở những vị trí có ý nghĩa, chẳng hạn thứ tự ưu tiên của quy tắc CSS hoặc thứ tự các bước trong một cấu hình.
+- Syntax revolves around domain objects and concepts, such as tables, columns, resources, UI components, or dependencies.
+- Users focus on outcomes and conditions; algorithmic details are usually handled by the system.
+- The execution engine can choose different plans as long as it adheres to the defined semantics.
+- Textual order of appearance is not necessarily execution order. However, some DSLs still define order where it carries meaning, such as precedence in CSS rules or step order in a configuration.
 
-Khai báo không có nghĩa là hệ thống không thực hiện công việc. Trái lại, hệ thống vẫn phải phân tích mô tả, kiểm tra tính hợp lệ, lập kế hoạch và thực thi. Điểm khác biệt là người viết không phải chỉ định toàn bộ các bước nội bộ đó.
+Declarative does not mean the system does no work. On the contrary, the system still must parse the description, validate it, plan, and execute. The difference is that the writer does not have to specify all of those internal steps.
 
-### 2.2. Ví dụ SQL
+### 2.2. SQL Example
 
-SQL là ví dụ quen thuộc về ngôn ngữ có phong cách khai báo khi truy vấn dữ liệu. Câu lệnh sau mô tả những hàng cần nhận:
+SQL is a familiar example of a language with a declarative style when querying data. The following statement describes the rows to receive:
 
 ~~~sql
 SELECT order_id, customer_id, total
@@ -48,19 +48,19 @@ WHERE status = 'PAID'
 ORDER BY total DESC;
 ~~~
 
-Người viết chỉ định:
+The writer specifies:
 
-- Lấy ba cột từ bảng orders.
-- Chỉ chọn đơn hàng có trạng thái PAID và tổng tiền từ một triệu trở lên.
-- Sắp xếp kết quả theo tổng tiền giảm dần.
+- Retrieve three columns from the orders table.
+- Select only orders with status PAID and a total of one million or more.
+- Sort the results by total in descending order.
 
-Người viết không yêu cầu cơ sở dữ liệu phải quét bảng theo cách nào, dùng chỉ mục nào, nối dữ liệu theo thuật toán nào hoặc cấp phát bộ nhớ ra sao. Bộ tối ưu truy vấn của hệ quản trị cơ sở dữ liệu có thể lựa chọn kế hoạch thực thi dựa trên cấu trúc bảng, chỉ mục, thống kê và chi phí ước lượng. Kế hoạch đó có thể thay đổi giữa các lần chạy hoặc giữa các hệ quản trị cơ sở dữ liệu, trong khi ý nghĩa truy vấn vẫn được giữ nguyên.
+The writer does not tell the database how to scan the table, which index to use, which join algorithm to pick, or how to allocate memory. The database management system's query optimizer can choose an execution plan based on table structure, indexes, statistics, and estimated cost. That plan may change across runs or across database engines while the query's meaning remains unchanged.
 
-SQL vẫn có những yếu tố mang tính thứ tự và thủ tục trong các phần mở rộng của nó. Ví dụ, ORDER BY quy định thứ tự của kết quả trả về; các thủ tục lưu trữ có thể chứa biến, điều kiện và vòng lặp. Vì vậy, nên nói SQL có phong cách khai báo nổi bật trong truy vấn quan hệ, thay vì khẳng định mọi câu lệnh SQL đều thuần khai báo.
+SQL still includes ordering and procedural elements in its extensions. For example, ORDER BY specifies the order of returned results; stored procedures can contain variables, conditionals, and loops. Therefore, it is more accurate to say SQL has a prominent declarative style for relational queries rather than claiming every SQL statement is purely declarative.
 
-### 2.3. Ví dụ CSS
+### 2.3. CSS Example
 
-CSS mô tả cách các phần tử tài liệu nên được trình bày:
+CSS describes how document elements should be presented:
 
 ~~~css
 .card {
@@ -76,13 +76,13 @@ CSS mô tả cách các phần tử tài liệu nên được trình bày:
 }
 ~~~
 
-Người viết mô tả quy tắc bố cục, khoảng cách và kiểu chữ. Trình duyệt tính toán kiểu cuối cùng bằng cách áp dụng cascade, kế thừa, độ ưu tiên và các quy tắc bố cục. Người viết không cần tự tính tọa độ từng phần tử rồi gọi các thao tác vẽ theo thứ tự.
+The writer describes layout rules, spacing, and typography. The browser computes final styles by applying the cascade, inheritance, specificity, and layout rules. The writer does not need to calculate each element's coordinates and invoke drawing operations in sequence.
 
-CSS cho thấy một DSL khai báo có thể chứa nhiều quy tắc tương tác. Khi nhiều bộ chọn cùng tác động lên một phần tử, trình duyệt phải giải quyết độ ưu tiên theo ngữ nghĩa của CSS. Do đó, khai báo vẫn có quy tắc đánh giá rõ ràng; nó không đơn giản là một danh sách thuộc tính không có thứ tự.
+CSS shows that a declarative DSL can contain many interacting rules. When multiple selectors affect the same element, the browser must resolve priority according to CSS semantics. Thus, declarative languages still have clear evaluation rules; they are not simply an unordered list of properties.
 
-### 2.4. Ví dụ mô tả trạng thái hạ tầng
+### 2.4. Infrastructure State Description Example
 
-Một cấu hình theo hướng khai báo có thể mô tả một máy chủ cần tồn tại với kích thước và ảnh hệ điều hành xác định:
+A declarative configuration can describe a server that must exist with a specified size and operating system image:
 
 ~~~hcl
 resource "example_server" "app" {
@@ -92,45 +92,45 @@ resource "example_server" "app" {
 }
 ~~~
 
-Với một công cụ quản lý hạ tầng hỗ trợ mô hình này, người dùng mô tả tài nguyên mong muốn. Công cụ so sánh mô tả với trạng thái thực tế mà nó quan sát được, sau đó lập kế hoạch tạo mới hoặc cập nhật tài nguyên để tiến gần trạng thái đích. Cách triển khai cụ thể phụ thuộc vào công cụ và nhà cung cấp.
+With an infrastructure management tool that supports this model, the user describes the desired resource. The tool compares the description against the actual state it observes, then creates a plan to provision or update resources toward the target state. Specific implementation details depend on the tool and provider.
 
-Ví dụ này cũng cho thấy khai báo thường phù hợp khi có thể mô tả trạng thái đích và để một bộ điều khiển chịu trách nhiệm đưa hệ thống đến trạng thái đó.
+This example also illustrates that declarative style is often well suited when a target state can be described and a controller is responsible for bringing the system to that state.
 
-### 2.5. Ưu điểm và giới hạn
+### 2.5. Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Người đọc dễ hiểu mục tiêu nghiệp vụ mà không cần lần theo từng bước kỹ thuật.
-- Bộ thực thi có cơ hội tối ưu cách thực hiện mà không buộc người viết sửa mô tả.
-- Cấu hình có thể ngắn gọn và nhất quán khi miền bài toán có các khái niệm ổn định.
-- Có thể kiểm tra mô tả ở mức quy tắc hoặc trạng thái mong muốn trước khi thực thi.
+- Readers easily understand the business goal without tracing every technical step.
+- The execution engine has room to optimize execution without forcing the writer to modify the description.
+- Configurations can be concise and consistent when the problem domain has stable concepts.
+- Descriptions can be validated at the rule or desired-state level before execution.
 
-**Giới hạn:**
+**Limitations:**
 
-- Người dùng ít kiểm soát trực tiếp thuật toán, thứ tự và chi tiết tác động phụ.
-- Những quy trình có nhiều bước phụ thuộc hoặc cần xử lý ngoại lệ riêng có thể khó diễn đạt.
-- Kết quả phụ thuộc đáng kể vào ngữ nghĩa và chất lượng của bộ thực thi.
-- Một mô tả ngắn vẫn có thể gây hiểu nhầm nếu các quy tắc mặc định, độ ưu tiên hoặc trạng thái hiện tại không rõ ràng.
+- Users have less direct control over algorithms, ordering, and side-effect details.
+- Workflows with many dependent steps or custom exception handling can be hard to express.
+- Results depend significantly on the semantics and quality of the execution engine.
+- A short description can still be misleading if default rules, precedence, or current state are unclear.
 
-## 3. DSL mệnh lệnh
+## 3. Imperative DSLs
 
-### 3.1. Đặc điểm
+### 3.1. Characteristics
 
-DSL mệnh lệnh diễn đạt **cách thực hiện công việc**. Người viết nêu các thao tác cần tiến hành và cách điều khiển luồng thực hiện. Một chương trình mệnh lệnh thường mô tả sự thay đổi trạng thái qua một chuỗi bước.
+An imperative DSL expresses **how to perform the work**. The writer specifies the operations to carry out and how to control execution flow. An imperative program typically describes state changes across a sequence of steps.
 
-Các cấu trúc thường gặp gồm:
+Common constructs include:
 
-- Gán giá trị cho biến hoặc cập nhật trạng thái.
-- Gọi thao tác trên đối tượng hoặc tài nguyên.
-- Rẽ nhánh theo điều kiện.
-- Lặp qua tập dữ liệu hoặc lặp cho đến khi đạt điều kiện dừng.
-- Xử lý lỗi, hoàn tác hoặc thực hiện hành động bù khi một bước thất bại.
+- Assigning values to variables or updating state.
+- Invoking operations on objects or resources.
+- Branching based on conditions.
+- Iterating over datasets or looping until a stopping condition is met.
+- Handling errors, rolling back, or performing compensating actions when a step fails.
 
-Với phong cách này, thứ tự có ý nghĩa trực tiếp. Thao tác ở bước sau có thể phụ thuộc vào kết quả hoặc tác động phụ của bước trước.
+With this style, order has direct meaning. An operation in a later step can depend on the result or side effects of an earlier step.
 
-### 3.2. Ví dụ xử lý đơn hàng bằng thủ tục
+### 3.2. Procedural Order-Processing Example
 
-Giả sử cần tính tổng tiền của các đơn hàng đã thanh toán. Có thể viết truy vấn SQL khai báo để cơ sở dữ liệu tính tổng:
+Suppose we need to compute the total amount of paid orders. A declarative SQL query can be written so the database computes the sum:
 
 ~~~sql
 SELECT SUM(total) AS paid_total
@@ -138,7 +138,7 @@ FROM orders
 WHERE status = 'PAID';
 ~~~
 
-Cũng có thể dùng một khối thủ tục PL/SQL để mô tả rõ quá trình duyệt từng đơn hàng và cộng dồn:
+Alternatively, a PL/SQL procedural block can explicitly describe iterating over each order and accumulating the sum:
 
 ~~~sql
 DECLARE
@@ -157,13 +157,13 @@ END;
 /
 ~~~
 
-Trong ví dụ thủ tục, người viết chỉ rõ biến tích lũy, vòng lặp, thao tác cộng và lệnh xuất kết quả. Luồng thực hiện được thể hiện trực tiếp trong chương trình. Đây là phong cách mệnh lệnh trong cùng miền xử lý cơ sở dữ liệu.
+In the procedural example, the writer specifies the accumulator variable, the loop, the addition operation, and the output statement. Execution flow is directly expressed in the program. This is an imperative style within the same database-processing domain.
 
-Hai đoạn mã minh họa hai cách diễn đạt, nhưng không nhất thiết tương đương trong mọi tình huống thực tế. Ví dụ thủ tục có thể cần xử lý giá trị NULL, kiểu dữ liệu, lỗi hoặc yêu cầu giao dịch. Câu truy vấn tổng hợp thường để hệ quản trị cơ sở dữ liệu xử lý việc tính toán theo cách phù hợp với bộ máy truy vấn.
+The two snippets illustrate two ways of expressing intent, though they are not necessarily equivalent in every real-world situation. The procedural example might need to handle NULL values, data types, errors, or transaction requirements. The aggregate query usually lets the database management system handle computation in a way suited to the query engine.
 
-### 3.3. Ví dụ DSL xây dựng với Gradle
+### 3.3. Build DSL Example with Gradle
 
-Gradle cung cấp DSL để mô tả quy trình xây dựng phần mềm. Trong Kotlin DSL, ta có thể khai báo một task và đặt hành động sẽ chạy khi task được thực thi:
+Gradle provides a DSL to describe software build processes. In the Kotlin DSL, we can declare a task and define the action that will run when the task executes:
 
 ~~~kotlin
 tasks.register("printBuildMessage") {
@@ -173,31 +173,31 @@ tasks.register("printBuildMessage") {
 }
 ~~~
 
-Phần đăng ký task và cấu hình task sử dụng mô hình DSL của Gradle. Phần thân doLast chứa hành động được thực hiện khi task chạy. Khi hành động được mở rộng thành nhiều lệnh, điều kiện hoặc thao tác trên tệp, phần đó thể hiện rõ phong cách mệnh lệnh.
+Task registration and task configuration use Gradle's DSL model. The `doLast` body contains the action performed when the task runs. When that action expands into multiple commands, conditionals, or file operations, that part clearly exhibits an imperative style.
 
-Ví dụ này cũng nhắc rằng một DSL thực tế có thể kết hợp nhiều phong cách: cấu hình đồ thị task và phụ thuộc mang tính khai báo, còn nội dung hành động bên trong task có thể mang tính mệnh lệnh.
+This example also reminds us that a real-world DSL can combine multiple styles: configuring the task graph and dependencies is declarative, while action contents inside a task can be imperative.
 
-### 3.4. Ưu điểm và giới hạn
+### 3.4. Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Kiểm soát rõ trình tự và thời điểm của từng thao tác.
-- Phù hợp với quy trình nhiều bước, có điều kiện, vòng lặp hoặc tương tác với hệ thống bên ngoài.
-- Dễ diễn đạt các tác động phụ như ghi tệp, gửi yêu cầu mạng hoặc cập nhật trạng thái.
-- Có thể chỉ rõ cách xử lý lỗi và hành động tiếp theo khi một bước không thành công.
+- Clear control over the sequence and timing of each operation.
+- Suitable for multi-step workflows with conditionals, loops, or interactions with external systems.
+- Easy to express side effects such as writing files, sending network requests, or updating state.
+- Can specify error handling and subsequent actions when a step fails.
 
-**Giới hạn:**
+**Limitations:**
 
-- Người đọc phải theo dõi luồng điều khiển để hiểu kết quả cuối cùng.
-- Nhiều chi tiết thao tác có thể làm chương trình dài và khó bảo trì.
-- Thay đổi cách thực hiện có thể đòi hỏi sửa nhiều bước.
-- Việc tối ưu hóa tự động khó hơn khi chương trình quy định chặt thứ tự và tác động phụ.
+- Readers must trace control flow to understand the final outcome.
+- Many operational details can make programs long and hard to maintain.
+- Changing how something is executed may require editing multiple steps.
+- Automatic optimization is harder when the program tightly prescribes order and side effects.
 
-## 4. So sánh hai cách diễn đạt trên cùng một bài toán
+## 4. Comparing Both Styles on the Same Problem
 
-Xét yêu cầu: lấy tên và tổng tiền của các khách hàng có đơn hàng đã thanh toán, sau đó sắp xếp theo tổng tiền giảm dần.
+Consider the requirement: retrieve the names and total amounts of customers who have paid orders, then sort by total amount descending.
 
-Với cách khai báo, ta nêu quan hệ dữ liệu, điều kiện lọc, phép tổng hợp và thứ tự kết quả:
+With the declarative approach, we state the data relationships, filter condition, aggregation, and result order:
 
 ~~~sql
 SELECT c.customer_id,
@@ -210,73 +210,72 @@ GROUP BY c.customer_id, c.name
 ORDER BY paid_total DESC;
 ~~~
 
-Câu lệnh thể hiện kết quả cần nhận. Hệ quản trị cơ sở dữ liệu quyết định cách đọc bảng, chọn chỉ mục, nối hai bảng và tính tổng.
+The statement expresses the desired result. The database management system decides how to read tables, choose indexes, join the two tables, and compute sums.
 
-Với cách mệnh lệnh, chương trình có thể thực hiện các bước khái quát sau:
+With the imperative approach, a program might perform the following general steps:
 
-1. Tạo cấu trúc lưu tổng tiền theo khách hàng.
-2. Đọc các đơn hàng đã thanh toán.
-3. Với mỗi đơn hàng, xác định khách hàng tương ứng.
-4. Cộng tổng tiền đơn hàng vào giá trị của khách hàng đó.
-5. Chuyển các giá trị đã cộng dồn thành danh sách kết quả.
-6. Sắp xếp danh sách theo tổng tiền giảm dần.
-7. Xuất danh sách.
+1. Create a structure to store totals by customer.
+2. Read the paid orders.
+3. For each order, identify the corresponding customer.
+4. Add the order total to that customer's value.
+5. Convert the accumulated values into a result list.
+6. Sort the list by total descending.
+7. Output the list.
 
-Cách mệnh lệnh cho thấy rõ thuật toán và thứ tự thao tác. Tuy nhiên, người viết phải tự chịu trách nhiệm về cấu trúc lưu trữ, xử lý dữ liệu thiếu, hiệu năng, việc sắp xếp và các trường hợp lỗi. Cách khai báo ngắn hơn vì giao những quyết định thực thi đó cho hệ quản trị cơ sở dữ liệu.
+The imperative approach clearly shows the algorithm and order of operations. However, the writer is responsible for storage structures, missing-data handling, performance, sorting, and error cases. The declarative approach is shorter because it delegates those execution decisions to the database management system.
 
-Đây không phải quy tắc rằng khai báo luôn tốt hơn hoặc mệnh lệnh luôn chậm hơn. Một bộ thực thi khai báo có thể chọn kế hoạch kém nếu thống kê hoặc cấu hình không tốt; một thuật toán mệnh lệnh được thiết kế cẩn thận có thể phù hợp hơn với một quy trình đặc thù. Cần đánh giá theo yêu cầu và môi trường thực tế.
+There is no rule that declarative is always better or imperative is always slower. A declarative engine can choose a poor plan if statistics or configurations are inadequate; a carefully designed imperative algorithm may be better suited to a specialized workflow. Each must be evaluated according to real requirements and environment.
 
-## 5. DSL kết hợp khai báo và mệnh lệnh
+## 5. DSLs Combining Declarative and Imperative Styles
 
-Nhiều DSL trong thực tế không nằm hoàn toàn ở một phía. Chúng dùng phần khai báo để mô tả cấu trúc, mục tiêu hoặc phụ thuộc, đồng thời cho phép phần mệnh lệnh xử lý những hành động đặc thù.
+Many real-world DSLs do not sit entirely on one side. They use a declarative part to describe structure, goals, or dependencies while allowing an imperative part to handle specialized actions.
 
-Ví dụ:
+Examples:
 
-- **Gradle:** khai báo plugin, dependency và quan hệ phụ thuộc giữa các task; các action bên trong task có thể chứa lệnh tuần tự.
-- **Make:** khai báo mục tiêu và quan hệ phụ thuộc giữa các tệp; recipe của mỗi mục tiêu chứa các lệnh cần chạy.
-- **Ansible:** playbook mô tả máy chủ và các task theo cấu trúc khai báo; nhiều module hướng đến trạng thái mong muốn, trong khi thứ tự task, điều kiện và vòng lặp điều khiển quy trình.
-- **SQL và PL/SQL:** câu truy vấn thường khai báo dữ liệu cần lấy; thủ tục có thể dùng biến, vòng lặp và nhánh điều kiện để điều phối công việc.
+- **Gradle:** declares plugins, dependencies, and task dependency relationships; actions inside tasks can contain sequential commands.
+- **Make:** declares targets and file dependency relationships; each target's recipe contains commands to run.
+- **Ansible:** playbooks describe hosts and tasks in a declarative structure; many modules target a desired state, while task ordering, conditionals, and loops control workflow.
+- **SQL and PL/SQL:** queries usually declare what data to fetch; procedures can use variables, loops, and conditional branches to orchestrate work.
 
-Khi một DSL hỗ trợ cả hai phong cách, cần hiểu ranh giới của từng phần. Phần khai báo thường thuận lợi để bộ thực thi lập kế hoạch, kiểm tra phụ thuộc hoặc quản lý trạng thái. Phần mệnh lệnh hữu ích khi cần một trình tự cụ thể, thao tác có tác động phụ hoặc logic điều khiển mà phần khai báo không biểu đạt rõ.
+When a DSL supports both styles, it is important to understand the boundary of each part. The declarative part is usually advantageous for the engine to plan, check dependencies, or manage state. The imperative part is useful when a specific sequence, side-effecting operation, or control logic is needed that the declarative part cannot express cleanly.
 
-Không nên chỉ dựa vào hình thức bề ngoài để phân loại. Một tệp cấu hình có dấu ngoặc và khối lệnh chưa chắc là mệnh lệnh; một đoạn mã ngắn cũng chưa chắc là khai báo. Cần xem ngữ nghĩa của DSL: người viết đang nêu trạng thái/kết quả hay đang chỉ định các bước thực hiện?
+Do not classify solely by surface appearance. A configuration file with braces and blocks is not necessarily imperative; a short snippet of code is not necessarily declarative. Examine the DSL's semantics: is the writer stating a state/result or specifying execution steps?
 
-## 6. Chọn phong cách phù hợp
+## 6. Choosing the Right Style
 
-Có thể dùng các câu hỏi sau để chọn cách thiết kế hoặc sử dụng DSL:
+You can use the following questions to choose how to design or use a DSL:
 
-| Câu hỏi | Nghiêng về khai báo | Nghiêng về mệnh lệnh |
+| Question | Leans Declarative | Leans Imperative |
 | --- | --- | --- |
-| Có thể mô tả rõ trạng thái hoặc kết quả mong muốn không? | Có | Không đủ rõ |
-| Bộ thực thi có đủ hiểu biết để tự chọn cách làm không? | Có | Không |
-| Thứ tự thao tác có ảnh hưởng trực tiếp đến ý nghĩa không? | Ít hoặc có thể ẩn đi | Có |
-| Quy trình có nhiều nhánh, vòng lặp và tác động phụ riêng không? | Ít | Nhiều |
-| Có muốn thay đổi cách tối ưu mà không sửa mô tả không? | Có | Không phải ưu tiên chính |
-| Có cần kiểm soát chi tiết từng bước để tích hợp hệ thống khác không? | Ít | Có |
+| Can the desired state or outcome be clearly described? | Yes | Not clearly enough |
+| Does the execution engine have enough knowledge to choose how to do it? | Yes | No |
+| Does operation order directly affect meaning? | Little, or can be hidden | Yes |
+| Does the workflow have many custom branches, loops, and side effects? | Few | Many |
+| Do you want to change optimization strategies without editing the description? | Yes | Not a primary priority |
+| Do you need step-by-step control to integrate with other systems? | Little | Yes |
 
-**Ưu tiên khai báo** khi miền bài toán có thể được mô tả tốt bằng quy tắc, quan hệ, truy vấn hoặc trạng thái đích. Ví dụ: lọc dữ liệu, định nghĩa giao diện, mô tả phụ thuộc và cấu hình tài nguyên.
+**Prefer declarative** when the problem domain can be well described using rules, relationships, queries, or target states. Examples: data filtering, UI definition, dependency description, and resource configuration.
 
-**Ưu tiên mệnh lệnh** khi công việc phụ thuộc vào trình tự thao tác, cần điều kiện và vòng lặp cụ thể, hoặc phải điều phối nhiều tác động phụ. Ví dụ: di chuyển dữ liệu qua nhiều bước, xử lý tệp theo quy tắc riêng hoặc thực hiện quy trình tích hợp có nhiều nhánh.
+**Prefer imperative** when work depends on operation order, needs specific conditionals and loops, or must coordinate multiple side effects. Examples: multi-step data migration, custom file processing rules, or multi-branch integration workflows.
 
-**Kết hợp hai phong cách** khi phần lớn yêu cầu có thể mô tả ở mức mục tiêu nhưng vẫn có một số bước cần điều khiển trực tiếp. Nên giữ phần khai báo ở nơi bộ thực thi có thể quản lý và tối ưu, còn phần mệnh lệnh chỉ đảm nhiệm logic thực sự cần thiết.
+**Combine both styles** when most requirements can be described at the goal level but a few steps still need direct control. Keep the declarative part where the engine can manage and optimize it, and let the imperative part handle only truly necessary logic.
 
-Khi thiết kế DSL mới, lựa chọn này cần được quyết định cùng với ngữ nghĩa và mô hình thực thi. Một DSL khai báo cần định nghĩa rõ các quy tắc, cách giải quyết xung đột, giá trị mặc định và cách chuyển mô tả thành kế hoạch. Một DSL mệnh lệnh cần định nghĩa rõ thứ tự thực hiện, phạm vi trạng thái, cách xử lý lỗi và ý nghĩa của từng thao tác. Nếu DSL kết hợp cả hai, tài liệu phải chỉ rõ phần nào được đánh giá khi cấu hình và phần nào chỉ chạy khi thực thi.
+When designing a new DSL, this choice must be decided alongside semantics and the execution model. A declarative DSL needs clear definitions of rules, conflict resolution, defaults, and how descriptions turn into plans. An imperative DSL needs clear definitions of execution order, state scope, error handling, and the meaning of each operation. If a DSL combines both, documentation must specify which part is evaluated at configuration time and which runs only at execution time.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-**“Khai báo nghĩa là không có thứ tự.”** Không chính xác. Một DSL khai báo vẫn có thể quy định thứ tự kết quả hoặc thứ tự ưu tiên. SQL có ORDER BY; CSS có quy tắc cascade. Điều quan trọng là người viết không phải mô tả toàn bộ trình tự thao tác nội bộ.
+**"Declarative means there is no ordering."** Incorrect. A declarative DSL can still specify result order or precedence order. SQL has ORDER BY; CSS has cascade rules. What matters is that the writer does not have to describe the entire internal sequence of operations.
 
-**“Khai báo không có thuật toán.”** Không chính xác. Bộ thực thi vẫn phải dùng thuật toán để đáp ứng mô tả. Chẳng hạn, hệ quản trị cơ sở dữ liệu lập kế hoạch truy vấn và chọn cách nối bảng. Thuật toán nằm ở bộ thực thi thay vì được người dùng DSL chỉ định trực tiếp.
+**"Declarative means there are no algorithms."** Incorrect. The execution engine still has to use algorithms to satisfy the description. For example, a database management system plans queries and chooses table join methods. The algorithm lives in the execution engine rather than being specified directly by the DSL user.
 
-**“Mệnh lệnh luôn là ngôn ngữ cấp thấp.”** Không chính xác. Một DSL mệnh lệnh vẫn có thể cung cấp thao tác ở mức trừu tượng cao, chẳng hạn tạo tài nguyên, gửi thông điệp hoặc triển khai dịch vụ. Mệnh lệnh nói về cách diễn đạt quy trình, không quyết định mức trừu tượng.
+**"Imperative is always low-level."** Incorrect. An imperative DSL can still provide high-level abstractions, such as creating resources, sending messages, or deploying services. Imperative refers to how a workflow is expressed, not its abstraction level.
 
-**“Một ngôn ngữ chỉ có thể thuộc một phong cách.”** Không chính xác. Nhiều hệ thống kết hợp cấu hình khai báo với các khối hành động mệnh lệnh. Cần phân loại theo phần ngữ nghĩa đang xét.
+**"A language can belong to only one style."** Incorrect. Many systems combine declarative configuration with imperative action blocks. Classification should follow the semantic part being examined.
 
-**“Khai báo và mệnh lệnh đồng nghĩa với DSL và ngôn ngữ đa dụng.”** Không chính xác. Đây là hai trục phân biệt khác nhau. DSL được xác định bởi phạm vi miền mà nó phục vụ; khai báo hay mệnh lệnh mô tả cách chương trình diễn đạt công việc. Một DSL có thể khai báo hoặc mệnh lệnh, và một ngôn ngữ đa dụng cũng có thể hỗ trợ cả hai phong cách.
+**"Declarative and imperative are synonymous with DSL and general-purpose language."** Incorrect. These are two different axes of distinction. A DSL is defined by the domain scope it serves; declarative or imperative describes how a program expresses work. A DSL can be declarative or imperative, and a general-purpose language can also support both styles.
 
-## 8. Kết luận
+## 8. Conclusion
 
-DSL khai báo cho phép người dùng mô tả kết quả, quy tắc hoặc trạng thái mong muốn và giao cho bộ thực thi quyết định cách đáp ứng. DSL mệnh lệnh cho phép người dùng chỉ rõ chuỗi thao tác, điều kiện và vòng lặp để tạo ra kết quả. Phong cách khai báo thường giúp mô tả mục tiêu gọn và tạo cơ hội tối ưu hóa; phong cách mệnh lệnh thường đem lại khả năng kiểm soát quy trình và tác động phụ.
+Declarative DSLs allow users to describe desired results, rules, or states and let the execution engine decide how to fulfill them. Imperative DSLs allow users to specify sequences of operations, conditionals, and loops to produce an outcome. The declarative style generally keeps goal descriptions concise and enables optimization; the imperative style generally provides control over workflows and side effects.
 
-Khi đọc hoặc thiết kế một DSL, hãy xem xét ngữ nghĩa của câu lệnh và vai trò của bộ thực thi. Nếu câu lệnh trả lời câu hỏi “cần đạt điều gì?”, nó nghiêng về khai báo. Nếu câu lệnh trả lời “cần làm những bước nào?”, nó nghiêng về mệnh lệnh. Khi một hệ thống cần cả hai, hãy xác định rõ ranh giới để chương trình vẫn dễ hiểu, dễ kiểm tra và dễ bảo trì.
-
+When reading or designing a DSL, examine the semantics of statements and the role of the execution engine. If statements answer "what should be achieved?", the DSL leans declarative. If statements answer "what steps must be taken?", it leans imperative. When a system needs both, define clear boundaries so programs remain easy to understand, verify, and maintain.

@@ -1,24 +1,24 @@
-# Dữ liệu thuộc về dịch vụ sở hữu năng lực nghiệp vụ trong Microservices
+# Data Belongs to the Service That Owns the Business Capability in Microservices
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Quyền sở hữu dữ liệu.  
-> **Mục tiêu:** Hiểu nguyên tắc service sở hữu dữ liệu theo năng lực nghiệp vụ, xác định nguồn dữ liệu có thẩm quyền, bảo vệ bất biến và quyền ghi, thiết kế cách chia sẻ dữ liệu qua API/event/read model, xử lý nhất quán xuyên dịch vụ và xây dựng lộ trình chuyển từ shared database sang ownership rõ ràng.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Data Ownership.  
+> **Objective:** Understand the principle that a service owns data according to its business capability, identify the authoritative data source, protect invariants and write authority, design data sharing via API/event/read model, handle cross-service consistency, and build a roadmap to migrate from a shared database to clear ownership.
 
-## 1. Vì sao quyền sở hữu dữ liệu là vấn đề cốt lõi?
+## 1. Why is data ownership a core issue?
 
-Microservices không chỉ là việc tách một ứng dụng thành nhiều process, container hoặc repository. Mục tiêu quan trọng là tạo các ranh giới có thể **ra quyết định, thay đổi, triển khai và vận hành tương đối độc lập** theo năng lực nghiệp vụ.
+Microservices are not just about splitting an application into multiple processes, containers, or repositories. An important goal is creating boundaries that can **make decisions, change, deploy, and operate relatively independently** by business capability.
 
-Nếu Ordering, Inventory và Payment triển khai thành ba service nhưng cả ba cùng đọc-ghi bảng orders, stock và transactions của một database chung, thì các quy tắc nghiệp vụ vẫn bị rải rác:
+If Ordering, Inventory, and Payment are deployed as three services, yet all three read and write the `orders`, `stock`, and `transactions` tables of a shared database, the business rules remain scattered:
 
-- Ordering có thể đánh dấu đơn CONFIRMED trước khi Payment thực sự xác nhận.
-- Inventory có thể bị ứng dụng khác ghi giảm stock trực tiếp, bỏ qua logic reservation.
-- Payment có thể bị sửa cờ paid=true mà không có giao dịch với nhà cung cấp.
-- Một thay đổi schema ảnh hưởng nhiều service cùng lúc.
-- Lỗi hoặc migration database làm nhiều nhóm không thể phát hành độc lập.
-- Không thể trả lời ai chịu trách nhiệm khi dữ liệu không nhất quán.
+- Ordering can mark an order `CONFIRMED` before Payment actually confirms it.
+- Inventory can have its stock directly decremented by another application, bypassing reservation logic.
+- Payment can have its `paid=true` flag modified without an actual provider transaction.
+- A schema change affects multiple services at once.
+- Database bugs or migrations prevent multiple teams from releasing independently.
+- It is impossible to answer who is responsible when data becomes inconsistent.
 
-**Nguyên tắc chính:** Dịch vụ nào sở hữu một năng lực nghiệp vụ và các quy tắc quyết định của năng lực đó thì dịch vụ ấy là nguồn có thẩm quyền đối với dữ liệu cần thiết để bảo vệ những quyết định đó.
+**Core principle:** Whichever service owns a business capability and the decision rules for that capability is the authoritative source for the data required to protect those decisions.
 
-Ví dụ:
+For example:
 
 ~~~text
 Catalog Service         Pricing Service
@@ -37,94 +37,94 @@ Catalog Service         Pricing Service
      Inventory data          Payment ledger
 ~~~
 
-Ordering **không** được sửa stock quantity hoặc payment transaction chỉ vì cần hoàn tất một đơn. Nó yêu cầu năng lực ReserveStock, AuthorizePayment hoặc nhận event xác nhận kết quả do đúng service công bố.
+Ordering must **not** modify stock quantity or payment transactions simply because it needs to complete an order. It requests the `ReserveStock` or `AuthorizePayment` capability, or receives outcome confirmation events published by the right service.
 
-Điều quan trọng là **quyền quyết định nghiệp vụ**, không phải chỉ tên database, tên bảng hoặc vị trí triển khai.
+What matters is **business decision-making authority**, not merely database names, table names, or deployment locations.
 
-## 2. Định nghĩa chính xác “sở hữu dữ liệu”
+## 2. Precisely defining "data ownership"
 
-Có ít nhất bốn lớp của ownership:
+There are at least four layers of ownership:
 
-| Lớp | Nội dung | Câu hỏi |
+| Layer | Content | Question |
 |---|---|---|
-| **Business ownership** | Ai định nghĩa ý nghĩa và quy tắc của dữ liệu? | Ai quyết định một reservation còn hiệu lực? |
-| **Authoritative write ownership** | Ai được tạo/sửa/xóa trạng thái có thẩm quyền? | Ai được chuyển Payment sang CAPTURED? |
-| **Schema/contract ownership** | Ai phát triển model, migration, API và event? | Ai có quyền đổi schema payment? |
-| **Operational ownership** | Ai vận hành, giám sát, khôi phục và đối soát? | Ai xử lý khi ledger bị sai? |
+| **Business ownership** | Who defines the meaning and rules of the data? | Who decides whether a reservation is still valid? |
+| **Authoritative write ownership** | Who is allowed to create/modify/delete authoritative state? | Who is allowed to transition a Payment to `CAPTURED`? |
+| **Schema/contract ownership** | Who evolves models, migrations, APIs, and events? | Who has the authority to change the payment schema? |
+| **Operational ownership** | Who operates, monitors, recovers, and reconciles? | Who handles it when the ledger is wrong? |
 
-Một team có thể sở hữu nhiều service; một service có thể bao trùm nhiều aggregate. Không phải lúc nào “một team = một service = một database server” cũng phù hợp.
+One team may own multiple services; one service may encompass multiple aggregates. "One team = one service = one database server" is not always appropriate.
 
-### Nguồn dữ liệu có thẩm quyền (source of truth)
+### Authoritative data source (source of truth)
 
-**Authoritative data** là dữ liệu được service owner ghi và kiểm soát theo invariants của domain. Ví dụ giá niêm yết hiện hành do Pricing quyết định, không phải một bản sao cache ở Checkout.
+**Authoritative data** is data written and controlled by the owner service according to domain invariants. For example, the current list price is determined by Pricing, not a cached copy in Checkout.
 
-**Derived/replicated data** là bản sao phục vụ đọc hoặc tính toán: search index, analytical warehouse, dashboard, order summary projection. Bản sao có thể có chủ sở hữu vận hành khác, nhưng không mặc nhiên trở thành quyền sửa nghiệp vụ nguồn.
+**Derived/replicated data** is a copy serving reads or computation: search indexes, analytical warehouses, dashboards, order summary projections. A copy may have a different operational owner, but it does not automatically become authority to modify source business state.
 
-**Local data** là dữ liệu riêng hỗ trợ implement: cache, inbox/outbox, job state, database indexes, technical metadata. Không nên để consumer khác lệ thuộc vào cấu trúc này.
+**Local data** is private data supporting implementation: caches, inbox/outbox, job state, database indexes, technical metadata. Other consumers should not depend on this structure.
 
-### Data ownership không đồng nghĩa data secrecy
+### Data ownership does not mean data secrecy
 
-Nguyên tắc không phải “chỉ service owner được đọc mọi byte”. Dịch vụ khác có thể được cấp dữ liệu qua API, event, snapshot hoặc projection có kiểm soát. Ranh giới quan trọng nhất là **ai được thay đổi dữ liệu có thẩm quyền và ai định nghĩa semantics của nó**.
+The principle is not "only the owner service may read every byte." Other services can be provided data via controlled APIs, events, snapshots, or projections. The most important boundary is **who is allowed to change authoritative data and who defines its semantics**.
 
-Đọc cũng có thể bị giới hạn vì quyền, tải, bảo mật, data residency hoặc coupling. Nhưng việc có read replica/read model không vi phạm ownership nếu nó không tạo thêm nguồn ghi có thẩm quyền cạnh tranh.
+Reads may also be restricted due to permissions, load, security, data residency, or coupling. However, having a read replica/read model does not violate ownership as long as it does not create another competing authoritative write source.
 
-## 3. Đặt ranh giới theo business capability
+## 3. Setting boundaries by business capability
 
-Một capability mô tả **tổ chức có thể làm gì**, không phải “bảng nào tồn tại”. Ví dụ thương mại điện tử:
+A capability describes **what the organization can do**, not "which tables exist." E-commerce example:
 
-| Capability | Service owner | Dữ liệu có thẩm quyền | Quy tắc quan trọng |
+| Capability | Owner service | Authoritative data | Key rules |
 |---|---|---|---|
-| Quản lý danh mục | Catalog | Product definition, publication state | Sản phẩm có được hiển thị/bán không |
-| Định giá | Pricing | Price rules, quotes, discounts | Khách này được giá nào ở thời điểm nào |
-| Quản lý tồn | Inventory | Stock buckets, reservations | Không cấp phát vượt mức có thể bán |
-| Đặt hàng | Ordering | Orders, order lifecycle, item snapshots | Khi nào đơn được submit/cancel/confirm |
-| Thanh toán | Payment | Payment intents, captures, refunds | Không xử lý trùng một giao dịch |
-| Giao vận | Fulfillment | Shipment plans, tracking state | Hàng đã giao hay có thể điều chỉnh |
-| Danh tính | Identity | Accounts, credentials, identity status | Xác thực chủ thể và trạng thái tài khoản |
+| Catalog management | Catalog | Product definition, publication state | Whether a product can be displayed/sold |
+| Pricing | Pricing | Price rules, quotes, discounts | Which price a customer gets at what time |
+| Inventory management | Inventory | Stock buckets, reservations | Do not allocate beyond sellable quantity |
+| Ordering | Ordering | Orders, order lifecycle, item snapshots | When an order is submitted/cancelled/confirmed |
+| Payment | Payment | Payment intents, captures, refunds | Do not process the same transaction twice |
+| Fulfillment | Fulfillment | Shipment plans, tracking state | Whether goods are shipped or can be adjusted |
+| Identity | Identity | Accounts, credentials, identity status | Authenticate principals and account status |
 
-Nếu một bảng dữ liệu chứa field của nhiều capability, đó là tín hiệu cần **định nghĩa ownership tới mức field/aggregate**, không phải phân công theo tên bảng.
+If a data table contains fields belonging to multiple capabilities, that is a signal to **define ownership at the field/aggregate level**, not assign it by table name.
 
-Ví dụ bảng products trong monolith có thể chứa name, description, listedPrice, availableQuantity và supplierCode. Sau khi tách boundary:
+For example, a `products` table in a monolith might contain `name`, `description`, `listedPrice`, `availableQuantity`, and `supplierCode`. After splitting boundaries:
 
-- Catalog sở hữu name/description/publication.
-- Pricing sở hữu current price/discount rules.
-- Inventory sở hữu available quantity/reservation.
-- Procurement có thể sở hữu supplier relationships.
+- Catalog owns `name`/`description`/publication.
+- Pricing owns current price/discount rules.
+- Inventory owns available quantity/reservation.
+- Procurement may own supplier relationships.
 
-Không cố giao cả bảng products cho một service rồi cho mọi service khác cập nhật cột riêng trong cùng bảng. Hãy thiết kế model và đường cập nhật có chủ quyền.
+Do not try to hand the entire `products` table to one service and let every other service update its own columns in the same table. Design models and authoritative update paths instead.
 
-## 4. Bounded Context và ngôn ngữ miền
+## 4. Bounded Context and domain language
 
-Trong Domain-Driven Design, bounded context là nơi một mô hình và ngôn ngữ nghiệp vụ có nghĩa nhất quán. Một từ có thể có nhiều nghĩa ở các context khác nhau:
+In Domain-Driven Design, a bounded context is where a model and domain language have consistent meaning. A single word can have different meanings in different contexts:
 
-- “Customer” trong Sales: người đang đặt mua.
-- “Customer” trong Billing: bên chịu trách nhiệm thanh toán.
-- “Customer” trong Support: chủ thể yêu cầu hỗ trợ.
-- “Account” trong Identity: danh tính đăng nhập.
-- “Account” trong Ledger: tài khoản ghi nhận số dư.
+- "Customer" in Sales: the person placing an order.
+- "Customer" in Billing: the party responsible for payment.
+- "Customer" in Support: the subject requesting support.
+- "Account" in Identity: login identity.
+- "Account" in Ledger: the account recording balances.
 
-Cố dùng một class Customer/Account chung cho mọi service làm các context không thể tiến hóa độc lập. Thay vào đó, mỗi context sở hữu model của mình và trao đổi bằng contract rõ nghĩa.
+Trying to use one shared `Customer`/`Account` class across every service prevents contexts from evolving independently. Instead, each context owns its model and communicates via well-defined contracts.
 
-### Ranh giới không nhất thiết trùng một process
+### Boundaries do not necessarily correspond to one process
 
-Một bounded context có thể được triển khai thành một service lớn, nhiều module trong monolith, hoặc vài service nếu có lý do. Ownership là nguyên tắc domain; topology triển khai là lựa chọn kiến trúc có cân nhắc.
+A bounded context may be deployed as one large service, multiple modules within a monolith, or several services if justified. Ownership is a domain principle; deployment topology is a deliberate architectural choice.
 
-Với tổ chức chưa có năng lực vận hành phân tán, **modular monolith có ownership/module boundary rõ** có thể tốt hơn hàng chục microservice sở hữu dữ liệu mơ hồ. Tách deployment chỉ khi lợi ích độc lập và mô hình nhất quán bù được chi phí mạng, quan sát và giao dịch phân tán.
+For organizations that lack distributed operations maturity, a **modular monolith with clear ownership/module boundaries** can be better than dozens of microservices with ambiguous data ownership. Split deployments only when the benefits of independence and the consistency model outweigh network, observability, and distributed transaction costs.
 
-## 5. Ai bảo vệ invariant thì người đó nên sở hữu dữ liệu
+## 5. Whoever protects the invariant should own the data
 
-**Invariant** là một điều kiện nghiệp vụ không được phá vỡ trong phạm vi quyết định có thẩm quyền.
+An **invariant** is a business condition that must not be broken within the scope of an authoritative decision.
 
-Ví dụ Inventory:
+Inventory examples:
 
-- Reservation không được cấp vượt khả năng tồn theo chính sách.
-- Một reservation phải có order reference và trạng thái hợp lệ.
-- Release không được làm tồn “tăng đôi” khi nhận duplicate.
-- Tranh chấp giữa hai đơn phải được giải quyết bằng transaction/concurrency policy.
+- A reservation must not allocate beyond available stock according to policy.
+- A reservation must have an order reference and a valid status.
+- A release must not "double-increase" stock upon receiving a duplicate.
+- Contention between two orders must be resolved via transaction/concurrency policy.
 
-Ordering có thể cần biết “có đủ hàng không”, nhưng câu trả lời chuẩn phải đến từ Inventory, không phải Ordering tự SELECT stock rồi UPDATE số lượng.
+Ordering may need to know "is there enough stock?", but the canonical answer must come from Inventory—not from Ordering running `SELECT` on stock and then `UPDATE` on quantity itself.
 
-Nếu Ordering ghi trực tiếp stock.quantity:
+If Ordering writes `stock.quantity` directly:
 
 ~~~text
 Ordering reads stock.available = 5
@@ -133,42 +133,42 @@ Ordering writes stock.available = 2
 --> Lost update or incorrect reservation
 ~~~
 
-Inventory owner có thể thực thi atomic compare-and-set, lock, serialization theo stock bucket hoặc reservation ledger để bảo vệ invariant.
+The Inventory owner can enforce atomic compare-and-set, locks, serialization per stock bucket, or a reservation ledger to protect the invariant.
 
-### Một phép tính không quyết định ownership
+### A calculation does not determine ownership
 
-Ordering có thể hiển thị totalAmount, nhưng ai quyết định quy tắc discount/tax? Nếu Pricing định nghĩa báo giá, Ordering có thể lưu **quote snapshot** đã được chấp nhận ở thời điểm tạo đơn để giữ tính nhất quán lịch sử. Snapshot này là dữ liệu có thẩm quyền về **đơn hàng đã chốt**, không thay thế quyền sở hữu **quy tắc giá hiện tại** của Pricing.
+Ordering may display `totalAmount`, but who decides discount/tax rules? If Pricing defines the quotation, Ordering can store the accepted **quote snapshot** at order creation time to preserve historical consistency. This snapshot is authoritative data about **the finalized order**, not a replacement for Pricing's ownership of **current pricing rules**.
 
-Cần phân biệt “nguồn có thẩm quyền về giá hiện hành” và “nguồn có thẩm quyền về giá đã chốt trên đơn”. Cùng một giá trị bằng số có thể thuộc những sự thật nghiệp vụ khác nhau.
+Distinguish between "the authoritative source for current prices" and "the authoritative source for the finalized price on an order." The same numeric value can belong to different business facts.
 
-## 6. Phân biệt Authoritative, Snapshot, Projection và Cache
+## 6. Distinguishing Authoritative, Snapshot, Projection, and Cache
 
-| Dạng dữ liệu | Đặc tính | Có thể dùng làm gì? | Không nên dùng làm gì? |
+| Data form | Characteristics | What can it be used for? | What should it NOT be used for? |
 |---|---|---|---|
-| Authoritative state | Quyết định nghiệp vụ đã được commit | Chấp nhận/reject command, bảo vệ invariant | Cho service khác viết trực tiếp |
-| Immutable snapshot | Giá trị được chốt tại một mốc nghiệp vụ | Hiển thị order history, invoice | Thay giá niêm yết hiện hành |
-| Read projection | Bản tổng hợp từ events/API | Trang tổng quan, tìm kiếm, báo cáo | Ra quyết định cần trạng thái mới tuyệt đối khi chưa có consistency contract |
-| Cache | Dữ liệu tạm, có TTL/invalidation | Tăng tốc đọc và giảm tải | Thay nguồn sự thật khi stale gây sai nghiệp vụ |
-| Analytical copy | Phục vụ BI/warehouse | Phân tích xu hướng | Ghi trực tiếp để sửa business transaction |
-| Reconciliation record | Bằng chứng xác minh kết quả phân tán | Xử lý payment unknown, incident | Làm nguồn sửa domain vô kiểm soát |
+| Authoritative state | Committed business decisions | Accepting/rejecting commands, protecting invariants | Allowing other services to write directly |
+| Immutable snapshot | Value locked at a business milestone | Displaying order history, invoices | Replacing current list price |
+| Read projection | Aggregated view from events/APIs | Dashboards, search, reporting | Making decisions requiring absolute latest state without a consistency contract |
+| Cache | Temporary data with TTL/invalidation | Speeding up reads and reducing load | Replacing the source of truth when staleness causes business errors |
+| Analytical copy | Serving BI/warehouse | Trend analysis | Direct writes to fix business transactions |
+| Reconciliation record | Evidence verifying distributed outcomes | Handling payment unknown, incidents | Acting as an uncontrolled source for domain fixes |
 
-Một projection có thể là **nguồn có thẩm quyền cho kết quả tính toán riêng của analytics**, nhưng không phải owner của transaction gốc. Quyền sở hữu được định nghĩa theo **mệnh đề nghiệp vụ**, không chỉ physical storage.
+A projection can be **the authoritative source for analytics' own computed outputs**, but it is not the owner of the source transaction. Ownership is defined by **business assertions**, not merely physical storage.
 
-## 7. Data-per-service là ranh giới truy cập, không bắt buộc mỗi service một máy DB
+## 7. Data-per-service is an access boundary, not necessarily one DB machine per service
 
-Nguyên tắc “database per service” thường được hiểu là mỗi service có dữ liệu riêng và dịch vụ khác không được truy cập schema/table nội bộ như một public contract.
+The "database per service" principle is commonly understood as each service having its own data, and other services not accessing internal schemas/tables as a public contract.
 
-Có nhiều cách triển khai:
+There are multiple ways to deploy this:
 
-1. **Dedicated DB instance:** cách ly mạnh về vận hành và quyền truy cập, nhưng chi phí cao.
-2. **Dedicated database trên cùng server/cluster:** tách logical ownership, vẫn chung failure domain.
-3. **Dedicated schema cùng database:** có thể phù hợp giai đoạn đầu nếu quyền SQL/DDL được cô lập.
-4. **Dedicated tables với role riêng:** mức cách ly yếu hơn, cần kiểm soát kỹ quyền và migration.
-5. **Shared physical platform nhiều tenant/service:** chấp nhận khi có isolation, quotas, monitoring và responsibility rõ.
+1. **Dedicated DB instance:** strong operational and access isolation, but high cost.
+2. **Dedicated database on the same server/cluster:** separates logical ownership, still shares a failure domain.
+3. **Dedicated schema in the same database:** may fit early stages if SQL/DDL privileges are isolated.
+4. **Dedicated tables with separate roles:** weaker isolation, requires strict permission and migration control.
+5. **Shared physical platform across tenants/services:** acceptable when isolation, quotas, monitoring, and responsibilities are clear.
 
-Không cần một database server/container cho mỗi service nhỏ. Yêu cầu quan trọng là service A **không ghi và không lệ thuộc trực tiếp vào private schema của B**. Nếu chia sẻ hạ tầng vật lý, phải thừa nhận coupling về capacity, backup, restore, security và availability.
+You do not need one database server/container for every small service. The critical requirement is that service A **does not write to and does not depend directly on B's private schema**. If physical infrastructure is shared, coupling in capacity, backup, restore, security, and availability must be acknowledged.
 
-### Nguyên tắc quyền truy cập
+### Access privilege principle
 
 ~~~text
 ordering_db_role:
@@ -184,11 +184,11 @@ payment_db_role:
   no direct write on others
 ~~~
 
-Read-only access xuyên schema cũng có thể tạo coupling mạnh khi nhiều consumer chạy query phức tạp. Nếu cần, hãy coi đó là thỏa thuận chuyển tiếp có owner và ngày loại bỏ, không biến nó thành API ngầm vĩnh viễn.
+Cross-schema read-only access can also create strong coupling when multiple consumers run complex queries. If needed, treat it as a transitional arrangement with an owner and removal date—do not turn it into a permanent implicit API.
 
-## 8. Một bảng không nên có nhiều chủ sở hữu quyền ghi
+## 8. One table should not have multiple write owners
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~text
 Database: commerce
@@ -204,9 +204,9 @@ Support Service:
   UPDATE orders.cancelled
 ~~~
 
-Mỗi service nghĩ mình chỉ sửa “cột riêng”. Nhưng một business invariant có thể liên quan nhiều cột. Một bản ghi có thể thành shipped=true, cancelled=true hoặc paid=false tùy timing.
+Each service thinks it only modifies its "own column." However, a business invariant can span multiple columns. A single row can end up `shipped=true`, `cancelled=true`, or `paid=false` depending on timing.
 
-Phương án tốt hơn:
+A better approach:
 
 ~~~text
 Ordering owns:
@@ -223,25 +223,25 @@ Ordering projection/view:
   read-only from owners' events/contracts
 ~~~
 
-Ordering có thể hiển thị trạng thái tổng hợp cho UI, nhưng source-of-truth cho payment và shipment vẫn ở owner.
+Ordering can display the combined status for the UI, but the source of truth for payment and shipment remains with their respective owners.
 
-### Nếu hai dịch vụ đều “cần sửa” cùng dữ liệu?
+### What if two services both "need to modify" the same data?
 
-Đây là tín hiệu phải hỏi:
+This is a signal to ask:
 
-- Chúng có thực sự cùng chịu một business responsibility không?
-- Một phần dữ liệu chỉ là view/projection của owner khác?
-- Hành vi cần được thể hiện bằng command đến owner?
-- Invariant có cần nằm chung một transaction trong cùng boundary?
-- Ranh giới tách service có quá nhỏ và gây distributed monolith không?
+- Do they actually share the same business responsibility?
+- Is part of the data just a view/projection of another owner?
+- Should the behavior be expressed as a command to the owner?
+- Does the invariant need to sit in a single transaction within the same boundary?
+- Is the service boundary too granular, causing a distributed monolith?
 
-Không giải quyết bằng quyền superuser lên database chung.
+Do not solve this by granting superuser privileges on a shared database.
 
-## 9. Command API là cửa ghi qua ranh giới
+## 9. Command APIs are the write gate across boundaries
 
-Khi một service cần thay đổi dữ liệu của owner khác, nó **yêu cầu hành vi**, không gửi lệnh thao tác storage.
+When a service needs to change another owner's data, it **requests behavior**, rather than sending storage manipulation instructions.
 
-Ví dụ không nên làm:
+What not to do:
 
 ~~~text
 Ordering:
@@ -249,7 +249,7 @@ Ordering:
   UPDATE payments SET authorized = true
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~http
 POST /inventory-reservations
@@ -264,9 +264,9 @@ Content-Type: application/json
 }
 ~~~
 
-Inventory kiểm tra stock và policy, ghi reservation trong transaction của nó rồi trả kết quả. Ordering không biết table lock, thuật toán giữ hàng hay mức tồn nội bộ của Inventory.
+Inventory checks stock and policy, writes the reservation within its transaction, and returns the outcome. Ordering does not know about Inventory's table locks, hold algorithms, or internal stock levels.
 
-Payment có API:
+Payment exposes an API:
 
 ~~~http
 POST /payment-authorizations
@@ -283,39 +283,39 @@ Content-Type: application/json
 }
 ~~~
 
-Payment kiểm tra idempotency, hợp đồng nhà cung cấp, authorization state và lưu transaction reference. Ordering không thể tự viết authorized=true để “giúp” Payment.
+Payment verifies idempotency, provider contracts, and authorization state, and persists the transaction reference. Ordering cannot write `authorized=true` itself to "help" Payment.
 
-Lựa chọn endpoint phải bám semantics: tạo resource, command hay workflow async. **Quyền sở hữu dữ liệu và quyền sở hữu hành vi đi cùng nhau.**
+Endpoint choices must follow semantics: resource creation, command, or async workflow. **Data ownership and behavior ownership go together.**
 
-## 10. Read API: chia sẻ dữ liệu nhưng giữ quyền quyết định ở owner
+## 10. Read APIs: sharing data while keeping decision authority with the owner
 
-Các consumer thường cần đọc:
+Consumers commonly need to read:
 
-- Checkout cần giá và availability.
-- Mobile app cần order details, payment status, shipment tracking.
-- Support cần order history và trạng thái refund.
-- Reporting cần dữ liệu từ nhiều domain.
+- Checkout needs price and availability.
+- Mobile app needs order details, payment status, and shipment tracking.
+- Support needs order history and refund status.
+- Reporting needs data across multiple domains.
 
-Các lựa chọn:
+Options:
 
-| Cách đọc | Lợi ích | Rủi ro/đổi lại |
+| Read approach | Benefits | Risks / Trade-offs |
 |---|---|---|
-| **Synchronous owner API** | Dữ liệu gần nguồn có thẩm quyền, contract rõ | Network latency, cascading failure |
-| **API composition/BFF** | Một response đúng nhu cầu UI | Fan-out, timeout, coupling ở read path |
-| **Read model từ events** | Đọc nhanh, giảm RPC runtime | Eventual consistency, replay, schema evolution |
-| **Cache** | Tốc độ và giảm tải | Stale data, invalidation, stampede |
-| **Data warehouse/ETL** | Phân tích rộng, tách read load | Data freshness, governance, PII |
-| **Precomputed snapshot** | Đọc ổn định mốc lịch sử | Không đại diện trạng thái hiện hành |
+| **Synchronous owner API** | Data close to authoritative source, clear contract | Network latency, cascading failure |
+| **API composition/BFF** | Single response tailored to UI needs | Fan-out, timeouts, coupling on the read path |
+| **Read model from events** | Fast reads, reduced runtime RPCs | Eventual consistency, replay, schema evolution |
+| **Cache** | Speed and load reduction | Stale data, invalidation, stampede |
+| **Data warehouse/ETL** | Broad analytics, isolated read load | Data freshness, governance, PII |
+| **Precomputed snapshot** | Stable historical point-in-time reads | Does not represent current state |
 
-Không có đáp án cố định. Quan trọng là client biết **dữ liệu có mới đến mức nào**, trường nào là projection và hành vi nào bắt buộc xác nhận từ owner trước khi thực thi.
+There is no single fixed answer. What matters is that the client knows **how fresh the data is**, which fields are projections, and which actions require confirmation from the owner before execution.
 
-### API composition không biến gateway thành owner
+### API composition does not turn the gateway into an owner
 
-Một BFF có thể gọi Ordering, Payment và Shipping để tạo màn hình OrderDetails. BFF chỉ tổng hợp representation, không tự quyết định thanh toán đã capture hay đơn có thể refund nếu quy tắc thuộc service khác.
+A BFF can call Ordering, Payment, and Shipping to assemble an `OrderDetails` screen. The BFF only composes the representation; it does not decide on its own whether payment is captured or an order can be refunded when those rules belong to other services.
 
-## 11. Chia sẻ dữ liệu bằng domain events
+## 11. Sharing data via domain events
 
-Event biểu đạt một **sự thật nghiệp vụ đã xảy ra**:
+An event expresses a **business fact that has occurred**:
 
 ~~~text
 OrderSubmitted
@@ -325,9 +325,9 @@ ShipmentDelivered
 RefundCompleted
 ~~~
 
-Ordering phát OrderSubmitted sau khi ghi nhận transition. Inventory xử lý event hoặc command phù hợp. Reporting xây projection cập nhật theo events.
+Ordering emits `OrderSubmitted` after persisting the transition. Inventory handles the appropriate event or command. Reporting builds a projection updated from events.
 
-Ví dụ event:
+Event example:
 
 ~~~json
 {
@@ -349,52 +349,52 @@ Ví dụ event:
 }
 ~~~
 
-Event contract phải mô tả:
+An event contract must describe:
 
-- Sự thật nào đã được ghi bền, owner là ai?
-- Payload tối thiểu nào consumer thực sự cần?
-- Event ID và version có ý nghĩa gì?
-- Có bảo đảm thứ tự theo aggregate không?
-- Consumer có thể nhận duplicate, late hoặc out-of-order không?
-- Cách đổi schema tương thích?
-- Cách thu hồi/chỉnh sửa dữ liệu cá nhân đã nhân bản?
-- Replay có an toàn với side effect không?
+- Which fact has been durably recorded, and who is the owner?
+- What minimum payload do consumers genuinely need?
+- What do event ID and version mean?
+- Is per-aggregate ordering guaranteed?
+- Can consumers receive duplicates, late, or out-of-order events?
+- How are compatible schema changes made?
+- How is replicated personal data retracted/erased or corrected?
+- Is replay safe with respect to side effects?
 
-**Không dùng event như bản dump mọi cột database.** Việc phát một CDC record thô với tên cột nội bộ ra khắp tổ chức khiến private schema vô tình thành public contract.
+**Do not use events as a dump of every database column.** Broadcasting raw CDC records with internal column names across the organization inadvertently turns private schemas into public contracts.
 
-## 12. Không nhầm domain event với command
+## 12. Do not confuse domain events with commands
 
-- **Command:** yêu cầu service làm điều gì, có thể thành công hoặc từ chối. Ví dụ ReserveStock.
-- **Event:** thông báo một sự kiện nghiệp vụ đã xảy ra. Ví dụ StockReserved.
-- **Query:** hỏi về dữ liệu. Ví dụ GetReservation.
+- **Command:** requests a service to do something; can succeed or be rejected. Example: `ReserveStock`.
+- **Event:** notifies that a business event has occurred. Example: `StockReserved`.
+- **Query:** asks for data. Example: `GetReservation`.
 
-Các hành vi khác nhau kéo theo ownership khác nhau.
+Different actions imply different ownership.
 
-Ví dụ “UpdateStockNow” đưa vào broker vẫn là command dù không gửi qua HTTP. Nó có một owner nhận lệnh và quyết định có hợp lệ không. Một event “StockReserved” không nên yêu cầu consumer khác tự điều chỉnh stock nguồn như một lệnh ẩn.
+For example, `"UpdateStockNow"` sent through a broker is still a command even though it is not sent over HTTP. It has an owner receiving the instruction and deciding whether it is valid. A `"StockReserved"` event should not require other consumers to adjust source stock themselves as a hidden command.
 
-Khi một service cần hành vi thuộc service khác, dùng command contract. Khi một service muốn thông báo thay đổi đã ghi nhận cho những consumer độc lập, dùng event. Không dùng “publish event” làm cách lách quyền sở hữu dữ liệu.
+When a service needs behavior owned by another service, use a command contract. When a service wants to notify independent consumers of a recorded change, use an event. Do not use "publish an event" as a workaround to bypass data ownership.
 
-## 13. Chọn granularity của dữ liệu công bố
+## 13. Choosing the granularity of published data
 
-Một event chỉ chứa ID khiến consumer phải gọi API owner lại để lấy toàn bộ dữ liệu. Nếu nhiều consumer đồng loạt gọi, có thể tăng fan-out và tải. Nhưng event chứa mọi field lại gây coupling, rủi ro dữ liệu và chi phí lưu trữ.
+An event containing only IDs forces consumers to call the owner's API back to fetch all data. If many consumers call simultaneously, fan-out and load can spike. Conversely, an event containing every field increases coupling, data exposure risks, and storage cost.
 
-Cân bằng bằng câu hỏi:
+Balance this with these questions:
 
-1. Consumer cần những trường nào để hoàn thành trách nhiệm của mình?
-2. Những trường đó có ổn định về ngữ nghĩa không?
-3. Dữ liệu có nhạy cảm hay có yêu cầu xóa/sửa theo chính sách?
-4. Consumer có cần snapshot tại thời điểm event hay giá trị hiện hành?
-5. Producer có thể chấp nhận schema evolution đến đâu?
-6. Nếu consumer thiếu event, có thể rebuild từ owner không?
-7. Có quyền/tenancy constraints khi phát cho nhiều nhóm không?
+1. Which fields does the consumer need to fulfill its responsibility?
+2. Are those fields semantically stable?
+3. Is the data sensitive or subject to policy-driven deletion/correction?
+4. Does the consumer need a point-in-time snapshot at the event or the current value?
+5. How much schema evolution can the producer sustain?
+6. If a consumer misses an event, can it rebuild from the owner?
+7. Are there authorization/tenancy constraints when publishing to multiple teams?
 
-Ví dụ OrderSubmitted phục vụ Billing cần tổng tiền đã chốt, currency và orderId; Recommendation không nhất thiết được quyền thấy địa chỉ giao hàng hay payment instrument.
+For example, `OrderSubmitted` for Billing needs the finalized total, currency, and `orderId`; Recommendation does not necessarily need permission to see the shipping address or payment instrument.
 
-**Data minimization** giúp giảm coupling, chi phí, phạm vi lộ lọt và gánh nặng đồng bộ.
+**Data minimization** reduces coupling, cost, exposure surface, and synchronization burden.
 
-## 14. Eventual consistency là hệ quả phải có hợp đồng
+## 14. Eventual consistency is a consequence that requires a contract
 
-Khi Payment cập nhật trạng thái rồi phát PaymentAuthorized, Ordering hoặc OrderSummary projection có thể chưa nhận event ngay.
+When Payment updates its status and emits `PaymentAuthorized`, Ordering or the `OrderSummary` projection may not receive the event immediately.
 
 ~~~text
 Payment DB:
@@ -407,22 +407,22 @@ Ordering projection:
   payment = PENDING until T1
 ~~~
 
-Đây không nhất thiết là bug. Nó là **eventual consistency** nếu hệ thống có cơ chế đảm bảo kết quả sẽ được chuyển và xử lý trong điều kiện được định nghĩa.
+This is not necessarily a bug. It is **eventual consistency** provided the system has mechanisms ensuring the outcome will be delivered and processed under defined conditions.
 
-Cần công bố:
+You must publish:
 
-- **Freshness:** độ trễ cho phép của projection.
-- **Completion semantics:** response ACCEPTED khác business action COMPLETED.
-- **Monotonicity:** projection có thể lùi trạng thái do message cũ không?
-- **Read-your-writes:** sau khi gửi command, client cần thấy kết quả ngay hay dùng operation ID?
-- **Recovery:** message bị mất/đến muộn/duplicate sẽ được xử lý thế nào?
-- **SLO:** bao nhiêu phần trăm thay đổi được phản ánh trong bao nhiêu giây?
+- **Freshness:** acceptable lag for projections.
+- **Completion semantics:** an `ACCEPTED` response differs from a `COMPLETED` business action.
+- **Monotonicity:** can a projection regress in state due to an older message?
+- **Read-your-writes:** after sending a command, does the client need to see the result immediately or track via operation ID?
+- **Recovery:** how are lost/delayed/duplicate messages handled?
+- **SLO:** what percentage of changes are reflected within how many seconds?
 
-Ví dụ product search có thể chấp nhận update trễ vài giây, nhưng quyết định capture payment hoặc cấp phát tồn kho không nên dựa vào một cache stale chưa được owner xác nhận.
+For instance, product search can tolerate updates delayed by a few seconds, but decisions to capture payment or allocate stock should not rely on a stale cache not confirmed by the owner.
 
-### UX cần mô tả trạng thái trung gian
+### UX needs to represent intermediate states
 
-Nếu một API chỉ mới nhận yêu cầu:
+If an API has only accepted a request:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -436,13 +436,13 @@ Content-Type: application/json
 }
 ~~~
 
-Client theo dõi cho đến khi có kết quả. Không gọi “thanh toán thành công” khi mới publish command hoặc event.
+The client polls or tracks until a result arrives. Do not call it "payment succeeded" merely upon publishing a command or event.
 
-## 15. Giao dịch nội bộ khác workflow xuyên dịch vụ
+## 15. Local transactions vs. cross-service workflows
 
-Trong một service, có thể dùng transaction ACID để cập nhật aggregate và dữ liệu thuộc quyền sở hữu.
+Within one service, an ACID transaction can update owned aggregates and data.
 
-Ví dụ Inventory transaction:
+Inventory transaction example:
 
 ~~~text
 BEGIN
@@ -453,9 +453,9 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu Ordering cần Inventory và Payment cùng thành công, không có một transaction local tự động bao phủ ba database độc lập.
+If Ordering needs both Inventory and Payment to succeed, there is no single automatic local transaction covering three independent databases.
 
-Có thể xây workflow:
+You can build a workflow:
 
 ~~~text
 OrderSubmitted
@@ -474,22 +474,22 @@ AuthorizePayment by Payment
 OrderConfirmed
 ~~~
 
-Một **Saga** là cách tổ chức các local transactions và hành động bù trừ, không phải transaction ACID phân tán tự rollback mọi side effect.
+A **Saga** is a way to organize local transactions and compensating actions—not a distributed ACID transaction that automatically rolls back every side effect.
 
-Điểm cần thiết kế:
+Design points to address:
 
-- Owner của toàn workflow là ai?
-- Bước nào có quyền thay đổi dữ liệu thuộc domain nào?
-- Bước nào có thể thất bại, timeout hoặc có kết quả chưa xác định?
-- Compensation có thực sự đảo được tác động hay là hành động nghiệp vụ mới?
-- Có idempotency và operation ID xuyên bước không?
-- Khi workflow bị kẹt, ai đối soát và làm sao người dùng biết kết quả?
+- Who is the owner of the overall workflow?
+- Which step has authority to change data in which domain?
+- Which step can fail, time out, or yield an unknown outcome?
+- Does compensation truly reverse the impact or is it a new business action?
+- Are idempotency and operation IDs enforced across steps?
+- When a workflow gets stuck, who reconciles it and how does the user learn the outcome?
 
-Việc không chia sẻ database làm transaction xuyên service trở nên rõ ràng hơn, nhưng cũng yêu cầu thiết kế **consistency và recovery** nghiêm túc.
+Not sharing a database makes cross-service transactions explicit, which also demands serious **consistency and recovery** design.
 
-## 16. Transactional Outbox: ghi dữ liệu nguồn và event cùng nhau
+## 16. Transactional Outbox: writing source data and events together
 
-Producer có thể gặp dual-write problem:
+A producer can run into the dual-write problem:
 
 ~~~text
 1. Ordering UPDATE order.status = SUBMITTED; COMMIT
@@ -497,9 +497,9 @@ Producer có thể gặp dual-write problem:
 3. Broker unavailable -> event not published
 ~~~
 
-Ordering đã thay trạng thái nhưng consumer không biết. Đổi thứ tự publish trước COMMIT cũng có thể khiến event đã phát dù transaction rollback.
+Ordering changed state, but consumers do not know. Reversing the order to publish before `COMMIT` can also leave an event published even if the transaction rolls back.
 
-**Transactional outbox** ghi event intent và domain state trong cùng DB transaction:
+**Transactional outbox** records the event intent and domain state in the same DB transaction:
 
 ~~~sql
 BEGIN;
@@ -518,15 +518,15 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Đây là minh họa; production cần kiểm tra affected row, transaction isolation, idempotency và cấu trúc payload thực.
+This is illustrative; production requires checking affected rows, transaction isolation, idempotency, and real payload structure.
 
-Dispatcher đọc outbox rồi publish broker, có thể retry khi lỗi. Nếu publish thành công nhưng dispatcher crash trước mark-as-published, event có thể xuất hiện hai lần. Consumer phải idempotent.
+A dispatcher reads the outbox and publishes to the broker, retrying on error. If publishing succeeds but the dispatcher crashes before marking as published, the event can appear twice. Consumers must be idempotent.
 
-**Outbox không tự bảo đảm ordered publication nếu nhiều dispatcher làm việc song song không kiểm soát**; cần sequence/aggregateVersion khi nghiệp vụ phụ thuộc thứ tự.
+**Outbox does not automatically guarantee ordered publication if multiple dispatchers run concurrently without coordination**; sequence/`aggregateVersion` is needed when business logic depends on ordering.
 
-## 17. Inbox, idempotency và side effect bên ngoài
+## 17. Inbox, idempotency, and external side effects
 
-Consumer có thể xử lý một event rồi chết trước ACK:
+A consumer can process an event and crash before ACKing:
 
 ~~~text
 Consumer receives StockReserved
@@ -535,9 +535,9 @@ Consumer crashes before ACK/offset commit
 Broker redelivers StockReserved
 ~~~
 
-Nếu consumer không dedup, một command hoặc side effect có thể diễn ra hai lần.
+If the consumer does not deduplicate, a command or side effect may execute twice.
 
-Một inbox:
+An inbox table:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -548,21 +548,21 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-**Quan trọng:** processed marker và thay đổi state nội bộ phải cùng transaction, hoặc sử dụng durable processing state/recovery protocol rõ ràng. Đừng commit marker processed trước khi domain mutation; crash sẽ làm lần redelivery bị bỏ qua dù nghiệp vụ chưa hoàn thành.
+**Important:** the processed marker and internal state change must be in the same transaction, or use a clear durable processing state/recovery protocol. Do not commit the processed marker before the domain mutation; a crash will cause redelivery to be skipped even though the business work never completed.
 
-Business idempotency có thể cần key khác messageId: hai message ID khác nhau đôi khi vẫn đại diện một ý định ReserveStock cho cùng order. Cần unique business operation ID.
+Business idempotency may require a key distinct from `messageId`: two different message IDs can still represent a single `ReserveStock` intent for the same order. A unique business operation ID is required.
 
-### Payment timeout có thể là outcome unknown
+### Payment timeout can result in an unknown outcome
 
-Ordering gửi Payment.authorize, provider đã xử lý nhưng response mất. Ordering không được kết luận chắc chắn thất bại và tạo authorization khác. Payment owner cần stable idempotency key, lookup/reconciliation, trạng thái UNKNOWN/PENDING và outcome cuối đáng tin.
+Ordering sends `Payment.authorize`; the provider processes it, but the response is lost. Ordering must not conclude it definitely failed and create another authorization. The Payment owner needs a stable idempotency key, lookup/reconciliation, an `UNKNOWN`/`PENDING` state, and a reliable final outcome.
 
-Một transaction DB cục bộ và inbox không tự đem lại exactly-once side effect xuyên external provider.
+A local DB transaction and inbox do not automatically yield exactly-once side effects across an external provider.
 
-## 18. Định danh xuyên bounded contexts
+## 18. Identifiers across bounded contexts
 
-Một resource thường có ID nội bộ mà các service khác tham chiếu.
+A resource often has an internal ID that other services reference.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order:
@@ -572,94 +572,94 @@ Order:
   reservationReference = R490
 ~~~
 
-Ordering có thể giữ các **opaque references** để phối hợp, nhưng không được dựa vào internal primary key format hoặc join trực tiếp bảng Payment.
+Ordering can keep **opaque references** for coordination, but it must not rely on internal primary key formats or directly join Payment tables.
 
-Một số nguyên tắc:
+Some principles:
 
-- Công bố stable public IDs hoặc business references cần thiết.
-- Không dùng raw database row ID nếu nó gắn với implementation và dễ thay đổi/tiết lộ thông tin.
-- Không coi có ID là có quyền truy cập; service owner kiểm tra authorization/tenancy.
-- Khi owner merge/split resources, cung cấp mapping/migration contract.
-- Tránh foreign key xuyên database service như một giả định bắt buộc khi triển khai độc lập.
-- Với historical snapshot, xác định lưu ID hay bản sao trường cần bất biến.
-- Không dùng email, số điện thoại làm primary cross-service key nếu có opaque ID phù hợp hơn.
+- Publish stable public IDs or business references where needed.
+- Do not use raw database row IDs if they are tied to implementation and prone to change or information leakage.
+- Having an ID does not imply access permission; the owner service checks authorization/tenancy.
+- When the owner merges/splits resources, provide a mapping/migration contract.
+- Avoid foreign keys across service databases as a mandatory assumption when deploying independently.
+- For historical snapshots, decide whether to store an ID or a copy of fields that must remain immutable.
+- Do not use email or phone number as a primary cross-service key when an opaque ID is more appropriate.
 
-Sự liên hệ xuyên context là **business reference**, không đồng nghĩa ownership chung.
+Cross-context association is a **business reference**, not shared ownership.
 
-## 19. Một dữ liệu có thể có nhiều nghĩa ở các thời điểm
+## 19. A piece of data can have multiple meanings over time
 
-Ví dụ ba khái niệm về giá:
+Example of three price concepts:
 
-1. **Current list price:** Pricing là nguồn có thẩm quyền.
-2. **Quoted price:** Pricing phát quote với điều kiện, currency và expiry.
-3. **Accepted order price:** Ordering lưu snapshot tại thời điểm submit.
+1. **Current list price:** Pricing is the authoritative source.
+2. **Quoted price:** Pricing issues a quote with conditions, currency, and expiry.
+3. **Accepted order price:** Ordering stores a snapshot at submission time.
 
-Khi Pricing thay đổi list price ngày mai, không nên tự thay accepted order price của hôm qua. Hai giá có thể khác nhau nhưng không phải data inconsistency.
+When Pricing changes the list price tomorrow, it should not automatically alter yesterday's accepted order price. The two prices can differ without being a data inconsistency.
 
-Tương tự:
+Similarly:
 
-- Catalog sở hữu tên sản phẩm hiện hành.
-- Ordering giữ productNameSnapshot để hóa đơn/đơn hàng lịch sử.
-- Search lưu projection để truy vấn.
-- Reporting lưu dữ liệu analytics theo thời gian.
+- Catalog owns the current product name.
+- Ordering keeps `productNameSnapshot` for historical invoices/orders.
+- Search stores a projection for querying.
+- Reporting stores time-indexed analytics data.
 
-Data duplication **có chủ đích và có semantics** không vi phạm single authority. Lỗi là có **nhiều writer cạnh tranh cùng một sự thật** mà không có quy tắc quyền sở hữu.
+**Intentional, semantically defined** data duplication does not violate single authority. The bug is having **multiple writers competing over the same fact** without ownership rules.
 
-## 20. Tranh chấp “ai sở hữu Customer?”
+## 20. The "Who owns Customer?" dispute
 
-Một lỗi phổ biến là tạo Customer Service rồi buộc mọi nghiệp vụ dùng mọi trường Customer tại đó.
+A common mistake is creating a Customer Service and forcing every workflow to use every Customer field there.
 
-Hỏi rõ:
+Ask clearly:
 
-- Identity sở hữu login status/credentials?
-- CRM sở hữu marketing preferences/lead status?
-- Billing sở hữu billing profile, tax identity hoặc payer relationship?
-- Support sở hữu support case/contact interaction?
-- Customer-facing profile owner sở hữu tên hiển thị/ảnh đại diện?
+- Does Identity own login status/credentials?
+- Does CRM own marketing preferences/lead status?
+- Does Billing own billing profile, tax identity, or payer relationship?
+- Does Support own support cases/contact interactions?
+- Does a customer-facing profile owner own display name/avatar?
 
-Một Customer entity khổng lồ thường bị nhiều team chỉnh sửa. Có thể chia thành các bounded context và trao đổi qua ID liên kết/contract.
+One giant `Customer` entity often gets edited by multiple teams. It can be split across bounded contexts and linked via IDs/contracts.
 
-Ví dụ một trường address cũng có nhiều nghĩa:
+For example, even an address field has multiple meanings:
 
-- DeliveryAddress hiện tại trong Customer Profile.
-- AddressSnapshot của Order đã chốt.
-- BillingAddress hợp lệ trên invoice.
-- ShipmentDestination do Fulfillment quyết định ở một mốc giao vận.
+- Current `DeliveryAddress` in Customer Profile.
+- `AddressSnapshot` on a finalized Order.
+- Valid `BillingAddress` on an invoice.
+- `ShipmentDestination` determined by Fulfillment at a shipping milestone.
 
-Không ép tất cả các bản sao liên tục đồng bộ thành cùng một giá trị nếu nghiệp vụ yêu cầu lịch sử bất biến.
+Do not force all copies to stay continuously synchronized to the same value if the business requires an immutable history.
 
-## 21. Shared database là anti-pattern về coupling, không chỉ về bảo mật
+## 21. Shared database is a coupling anti-pattern, not just a security issue
 
-Khi nhiều service cùng truy cập private tables:
+When multiple services access private tables together:
 
-- **Schema coupling:** thay column/index có thể phá consumer vô hình.
-- **Deployment coupling:** migration phải phối hợp tất cả service.
-- **Transaction coupling:** thao tác “nhanh” của service A gây lock trên service B.
-- **Capacity coupling:** query reporting làm chậm checkout.
-- **Security coupling:** cấp quyền SQL rộng hơn cần thiết.
-- **Failure coupling:** một DB outage kéo nhiều capability xuống.
-- **Ownership ambiguity:** không rõ ai có quyền quyết định và phục hồi dữ liệu.
-- **Observability gap:** lỗi xuất hiện ở consumer nhưng gốc nằm trong update của một service khác.
+- **Schema coupling:** changing a column/index can silently break consumers.
+- **Deployment coupling:** migrations require coordinating all services.
+- **Transaction coupling:** a "fast" operation in service A causes locks in service B.
+- **Capacity coupling:** reporting queries slow down checkout.
+- **Security coupling:** granting broader SQL privileges than necessary.
+- **Failure coupling:** a single DB outage takes down multiple capabilities.
+- **Ownership ambiguity:** unclear who has authority to decide and recover data.
+- **Observability gap:** errors appear in a consumer while the root cause lies in an update from another service.
 
-Có thể cần shared physical DB trong giai đoạn đầu, nhưng nên ngăn **shared writes** bằng schema/role và contract rõ, rồi dần di chuyển reads trực tiếp qua API/projection.
+A shared physical DB may be necessary early on, but **shared writes** should be prevented via schemas/roles and clear contracts, and direct reads gradually migrated to APIs/projections.
 
-Không phải mọi shared infrastructure đều là anti-pattern. Shared storage platform với logical isolation và quyền phân tách có thể là quyết định vận hành hợp lý. Vấn đề lớn nhất là **người khác phụ thuộc vào cấu trúc private và sửa trạng thái không qua owner**.
+Not all shared infrastructure is an anti-pattern. A shared storage platform with logical isolation and separated permissions can be a sensible operational decision. The biggest problem is **others depending on private structures and mutating state without going through the owner**.
 
-## 22. Quản lý schema và migration độc lập
+## 22. Managing schemas and independent migrations
 
-Một service nên có quyền kiểm soát migration của schema nó sở hữu. Để không phá consumer:
+A service should control migrations of the schema it owns. To avoid breaking consumers:
 
-1. Không công bố trực tiếp internal table/column như contract.
-2. Dùng public DTO/API/event schema riêng.
-3. Thay đổi contract theo hướng additive khi có thể.
-4. Sử dụng compatibility rules, consumer contract tests và deprecation policy.
-5. Tách migration storage khỏi migration consumer nếu cần.
-6. Theo dõi consumer đang sử dụng phiên bản cũ.
-7. Không xóa field/endpoint/event cũ khi còn dependency chưa di chuyển.
+1. Do not expose internal tables/columns directly as a contract.
+2. Use separate public DTO/API/event schemas.
+3. Make contract changes additive whenever possible.
+4. Use compatibility rules, consumer contract tests, and a deprecation policy.
+5. Decouple storage migrations from consumer migrations when necessary.
+6. Track consumers still using old versions.
+7. Do not remove old fields/endpoints/events while unmigrated dependencies remain.
 
 ### Expand-and-contract
 
-Một lộ trình minh họa:
+An illustrative roadmap:
 
 ~~~text
 Phase A - Expand:
@@ -679,41 +679,41 @@ Phase C - Contract:
   Retire old field/API after consumer migration
 ~~~
 
-“Dual-write” cần rất thận trọng: hai nơi nhận write đồng thời có thể lệch. Khi cần song song trong migration, chọn một authoritative writer và thiết kế replication/outbox/CDC theo hướng một chiều, có reconciliation.
+"Dual-write" requires great caution: two places receiving writes concurrently can diverge. When parallel operation is needed during migration, pick a single authoritative writer and design replication/outbox/CDC unidirectionally with reconciliation.
 
-## 23. Tách dữ liệu từ Monolith hoặc Shared Database
+## 23. Extracting data from a Monolith or Shared Database
 
-Khi chuyển hệ thống cũ, không nên đổi owner toàn bộ bảng trong một ngày. Quy trình thực tế:
+When migrating a legacy system, do not change ownership of all tables in a single day. Practical process:
 
-**Bước 1 — Kiểm kê:** Liệt kê bảng, cột, read/write call sites và business invariants. Xác định ai đang tạo dữ liệu và ai đang sửa.
+**Step 1 — Inventory:** List tables, columns, read/write call sites, and business invariants. Identify who creates data and who modifies it.
 
-**Bước 2 — Chọn capability:** Chẳng hạn Reservation là ứng viên có ranh giới và policy riêng. Xác định service Inventory mới sở hữu reservation lifecycle.
+**Step 2 — Pick a capability:** For instance, Reservation is a candidate with clear boundaries and policies. Establish the new Inventory service as owner of the reservation lifecycle.
 
-**Bước 3 — Đặt một writer chính:** Dần chuyển mọi write qua Inventory API/use case; chặn write trực tiếp từ ứng dụng cũ khi đã có phương án tương đương.
+**Step 3 — Establish one primary writer:** Gradually route all writes through the Inventory API/use case; block direct writes from the legacy application once an equivalent path exists.
 
-**Bước 4 — Bảo vệ consistency:** Thiết kế idempotency, versioning, transaction, outbox và reconciliation.
+**Step 4 — Protect consistency:** Design idempotency, versioning, transactions, outbox, and reconciliation.
 
-**Bước 5 — Sao chép dữ liệu ban đầu:** Backfill vào storage mới theo mapping có version, lưu watermark/offset.
+**Step 5 — Initial data copy:** Backfill into the new storage using a versioned mapping, recording watermarks/offsets.
 
-**Bước 6 — Đồng bộ thay đổi:** Dùng event/CDC có kiểm soát trong giai đoạn chuyển tiếp; theo dõi lag và drift. CDC từ private schema là bridge tạm thời, không nên tự biến thành public event contract vĩnh viễn.
+**Step 6 — Sync changes:** Use controlled events/CDC during the transition; monitor lag and drift. CDC from a private schema is a temporary bridge and should not automatically become a permanent public event contract.
 
-**Bước 7 — Chuyển reads:** Consumer dùng API/projection mới, có thể chạy shadow-read để so sánh trước cutover.
+**Step 7 — Migrate reads:** Consumers switch to the new API/projection, optionally running shadow-reads to compare before cutover.
 
-**Bước 8 — Chuyển traffic:** Feature flag/canary, giảm dần đường cũ, có rollback plan.
+**Step 8 — Shift traffic:** Feature flags/canary, gradually ramp down the old path, with a rollback plan.
 
-**Bước 9 — Ngắt đường legacy:** Thu hồi SQL grants và bỏ write path cũ sau khi xác minh không còn consumer.
+**Step 9 — Decommission legacy paths:** Revoke SQL grants and remove old write paths after verifying no consumers remain.
 
-**Bước 10 — Vận hành:** Chốt owner, SLO, backup/restore, privacy policy và runbook.
+**Step 10 — Operate:** Finalize owner, SLOs, backup/restore, privacy policy, and runbooks.
 
 ### Strangler migration
 
-Có thể đặt một lớp định tuyến (facade) cho thao tác nghiệp vụ để chuyển từng capability từ Monolith sang service mới. Mục tiêu cuối không phải facade tồn tại vĩnh viễn, mà là **một quyền ghi có thẩm quyền và contract ổn định**.
+A routing layer (facade) can be placed in front of business operations to migrate one capability at a time from the Monolith to new services. The ultimate goal is not a permanent facade, but **a single authoritative write path and stable contracts**.
 
-## 24. Backfill, CDC và nguy cơ dữ liệu bị lệch khi migration
+## 24. Backfill, CDC, and data drift risks during migration
 
-Giả sử backfill 10 triệu reservations mất nhiều giờ. Trong lúc sao chép, monolith vẫn sửa reservation.
+Suppose backfilling 10 million reservations takes several hours. During copying, the monolith continues modifying reservations.
 
-Một phương án cần xử lý:
+An approach must handle:
 
 ~~~text
 T0: Start initial snapshot/backfill
@@ -724,50 +724,50 @@ T4: Validate counts, versions, business invariants
 T5: Cut over authoritative write
 ~~~
 
-Lỗi thường gặp:
+Common pitfalls:
 
-- Backfill ghi đè state mới bằng snapshot cũ.
-- CDC event thiếu hoặc trùng.
-- Timestamp được dùng thay transaction order khiến record lệch.
-- New service và monolith cùng ghi trong cutover window.
-- Một số consumer vẫn âm thầm truy cập DB legacy.
-- Referential data giữa boundaries chưa có mapping.
-- Old and new code cùng sử dụng ID format khác nhau.
-- Rollback chuyển write về monolith nhưng dữ liệu mới đã sinh trong service mới.
+- Backfill overwrites newer state with an older snapshot.
+- Missing or duplicated CDC events.
+- Timestamps used instead of transaction order, causing record drift.
+- Both new service and monolith write during the cutover window.
+- Some consumers still quietly read the legacy DB.
+- Referential data across boundaries lacks mapping.
+- Old and new code use different ID formats simultaneously.
+- Rollback shifts writes back to the monolith while new data was already created in the new service.
 
-Cần có **version/sequence/watermark và reconciliation**, không chỉ so sánh row count. Một row count bằng nhau vẫn có thể có nội dung sai.
+You need **versions/sequences/watermarks and reconciliation**, not just row-count comparisons. Identical row counts can still hide wrong content.
 
-Khi cần rollback, hãy xác định nguồn có thẩm quyền tại từng thời điểm; không chạy hai chiều replication mà không có conflict policy rõ.
+When rollback is needed, define the authoritative source at each moment in time; do not run bidirectional replication without an explicit conflict policy.
 
-## 25. Data contracts để nhiều nhóm dùng dữ liệu an toàn
+## 25. Data contracts for safe multi-team data consumption
 
-Data contract không chỉ là schema JSON hay OpenAPI. Nó nên bao gồm:
+A data contract is more than a JSON schema or OpenAPI spec. It should include:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Owner | Payment team |
-| Business meaning | PaymentCaptured nghĩa là provider xác nhận capture |
-| Identity | paymentId/operationId |
-| Schema | amount decimal string, currency ISO code, occurredAt |
-| Invariants | Không có hai capture cho cùng idempotent intent |
-| Freshness | Projection cập nhật trong SLO đã công bố |
-| Ordering | Per-payment aggregateVersion |
-| Delivery semantics | At-least-once, consumer phải idempotent |
-| Retention | Theo policy dữ liệu và nghiệp vụ |
-| Access control | Consumer nào có quyền nhận trường nào |
-| Privacy | PII classification và cách xóa/che |
+| Business meaning | `PaymentCaptured` means the provider confirmed capture |
+| Identity | `paymentId`/`operationId` |
+| Schema | `amount` decimal string, ISO `currency` code, `occurredAt` |
+| Invariants | No two captures for the same idempotent intent |
+| Freshness | Projection updates within published SLO |
+| Ordering | Per-payment `aggregateVersion` |
+| Delivery semantics | At-least-once; consumer must be idempotent |
+| Retention | Per data and business policy |
+| Access control | Which consumers are authorized to receive which fields |
+| Privacy | PII classification and erasure/masking mechanism |
 | Versioning | Additive fields, deprecation window |
 | Failure/recovery | Replay, DLQ, reconciliation |
 | Observability | Event lag, delivery gaps, business completion |
-| Contacts | Owner/on-call và cách escalate |
+| Contacts | Owner/on-call and escalation path |
 
-Nếu service A công bố dữ liệu cho B, cần agreement về semantics. Không để B suy từ tên field paid=true rằng có thể giao hàng khi Payment chưa thực sự hoàn tất settlement theo nghiệp vụ.
+If service A publishes data for B, an agreement on semantics is required. Do not let B infer from a field named `paid=true` that goods can ship when Payment has not yet completed business settlement.
 
-## 26. Quan hệ giữa API version và DB schema version
+## 26. Relationship between API version and DB schema version
 
-Private database schema có thể thay đổi liên tục khi owner refactor. Public contract không nên bị bắt buộc đổi mỗi khi một cột đổi tên.
+A private database schema can change continuously as the owner refactors. Public contracts should not be forced to change every time a column is renamed.
 
-Ví dụ:
+Example:
 
 ~~~text
 Private DB v12:
@@ -782,54 +782,54 @@ Public API:
   capturedAt = "..."
 ~~~
 
-Nếu semantics public giữ nguyên, consumer không cần biết migration bên dưới. Khi thay đổi thực sự làm thay đổi nghĩa nghiệp vụ hoặc expected response, phải version/announce phù hợp.
+If public semantics remain unchanged, consumers do not need to know about underlying migrations. When a change genuinely alters business meaning or expected responses, version and announce it appropriately.
 
-Một service không nên chia sẻ ORM entity package như “common model” cho tất cả service nếu khiến thay đổi private model trở thành breaking change. Shared libraries có thể chứa format phổ quát, error conventions, tracing, authentication; domain schemas cần owner và contract rõ.
+A service should not share an ORM entity package as a "common model" across all services if doing so turns private model changes into breaking changes. Shared libraries may contain universal formats, error conventions, tracing, and authentication; domain schemas need clear owners and contracts.
 
-## 27. Quyền truy cập dữ liệu và multi-tenancy
+## 27. Data access permissions and multi-tenancy
 
-Dữ liệu có owner không đồng nghĩa mọi request hợp lệ về kỹ thuật được quyền đọc nó.
+Having a data owner does not mean every technically valid request is authorized to read it.
 
-Ví dụ Payment owner có thể trả payment status nhưng không tiết lộ payment method details cho mọi consumer. Mỗi API hoặc event cần xác định:
+For example, the Payment owner might return payment status without exposing payment method details to every consumer. Every API or event must define:
 
-- Actor/workload identity của service gọi.
+- Actor/workload identity of the calling service.
 - Tenant/organization scope.
-- Permission đối với resource và hành vi.
-- Field-level access/need-to-know khi có dữ liệu nhạy cảm.
-- Audit yêu cầu đọc/ghi quan trọng.
-- Encryption in transit và at rest phù hợp.
-- Retention, data residency và lifecycle deletion.
+- Permissions on the resource and action.
+- Field-level access/need-to-know when sensitive data is present.
+- Auditing requirements for important reads/writes.
+- Appropriate encryption in transit and at rest.
+- Retention, data residency, and lifecycle deletion.
 
-**Không dùng tenantId lấy tự do từ JSON payload để thay xác thực.** Service owner phải liên kết tenant context với identity/authorization. Read models đa tenant cũng cần phân vùng và lọc quyền; việc tổng hợp events từ nhiều service không tự cung cấp isolation đúng.
+**Do not trust a free-form `tenantId` from a JSON payload in place of authentication.** The owner service must bind tenant context to identity/authorization. Multi-tenant read models also require partitioning and authorization filtering; aggregating events from multiple services does not automatically provide proper isolation.
 
-## 28. Data deletion và privacy trong hệ thống có nhiều bản sao
+## 28. Data deletion and privacy in systems with multiple copies
 
-Một khách hàng yêu cầu xóa hoặc sửa dữ liệu cá nhân. Dữ liệu có thể đã xuất hiện trong:
+A customer requests deletion or correction of personal data. The data may already exist in:
 
 - Authoritative account/profile store.
-- Order snapshot được lưu theo nghĩa vụ nghiệp vụ.
-- Search index, cache, analytics warehouse.
-- Logs, backups, message topics và DLQ.
-- Read models của các service khác.
+- Order snapshots retained under business obligations.
+- Search indexes, caches, analytics warehouses.
+- Logs, backups, message topics, and DLQs.
+- Read models of other services.
 
-Nếu chỉ xóa ở một database nguồn, các bản sao có thể vẫn tồn tại. Cần **data lifecycle contract** gồm:
+Deleting only from a source database leaves copies intact. You need a **data lifecycle contract** covering:
 
-1. Dữ liệu nào được phép xóa/ẩn danh; dữ liệu nào phải giữ theo nghĩa vụ hợp pháp hoặc nghiệp vụ?
-2. Owner nào là nơi khởi tạo quyết định xóa và xác minh quyền?
-3. Những downstream systems nào đang giữ bản sao?
-4. Có event/command riêng như PersonalDataErasureRequested hay projection tombstone?
-5. Consumer thực thi xóa/ẩn danh idempotent và báo hoàn thành thế nào?
-6. Cache, search và analytics bị cập nhật trong bao lâu?
-7. Backups, immutable logs và retention được xử lý theo chính sách nào?
-8. Làm sao chứng minh yêu cầu hoàn tất mà không lưu thêm PII không cần thiết?
+1. Which data may be deleted/anonymized, and which must be retained under legal or business obligations?
+2. Which owner initiates the erasure decision and verifies authorization?
+3. Which downstream systems hold copies?
+4. Is there a dedicated event/command such as `PersonalDataErasureRequested` or a projection tombstone?
+5. How do consumers execute deletion/anonymization idempotently and report completion?
+6. Within what timeframe are caches, search, and analytics updated?
+7. How are backups, immutable logs, and retention handled per policy?
+8. How do you prove a request completed without storing extra unnecessary PII?
 
-Không tự động tuyên bố “đã xóa mọi nơi” chỉ vì một API trả 200. Những quy định cụ thể phụ thuộc khu vực pháp lý và chính sách tổ chức; thiết kế phải phối hợp với nhóm privacy/security.
+Do not automatically claim "deleted everywhere" just because an API returned 200. Specific regulations depend on jurisdiction and organizational policy; design must coordinate with privacy/security teams.
 
-## 29. Tránh distributed join trên hot path
+## 29. Avoiding distributed joins on the hot path
 
-Một trang OrderDetails cần Order, Payment và Shipment.
+An `OrderDetails` page needs Order, Payment, and Shipment.
 
-Nếu UI gọi ba service trực tiếp, có thể gặp:
+If the UI calls three services directly, it may encounter:
 
 ~~~text
 Browser
@@ -838,7 +838,7 @@ Browser
   |--> Fulfillment
 ~~~
 
-Thời gian hiển thị và reliability phụ thuộc các lời gọi. Một BFF có thể gom nhưng vẫn tạo fan-out. Nếu traffic lớn, xây read model:
+Display latency and reliability depend on all calls. A BFF can aggregate them, yet still creates fan-out. At high traffic, build a read model:
 
 ~~~text
 Ordering ------ OrderChanged -----\
@@ -849,13 +849,13 @@ Fulfillment --- ShipmentChanged --/
                                  GET /order-summary
 ~~~
 
-Projection có thể do một service read/query sở hữu, nhưng nó **không có quyền tạo PaymentCaptured hay ShipmentDelivered**. Owner gốc vẫn quyết định.
+A projection may be owned by a read/query service, but it **has no authority to originate `PaymentCaptured` or `ShipmentDelivered`**. Original owners still decide.
 
-Cần đo projection lag, missing events, duplicate, ordering và rebuild. Nếu UI cần trạng thái rất mới cho hành động chuyển tiền, gọi owner hoặc dùng operation status thay vì tin read model stale.
+Measure projection lag, missing events, duplicates, ordering, and rebuilds. If the UI needs very fresh state for a money-transfer action, call the owner or use operation status rather than trusting a stale read model.
 
-## 30. CQRS không đồng nghĩa “hai nguồn sự thật”
+## 30. CQRS does not mean "two sources of truth"
 
-Command Query Responsibility Segregation tách model xử lý ghi và model phục vụ đọc khi nhu cầu khác nhau.
+Command Query Responsibility Segregation separates the write-handling model from the read-serving model when their requirements differ.
 
 ~~~text
 Command:
@@ -868,29 +868,29 @@ Query:
   -> Read projection updated from events
 ~~~
 
-Ordering command model là nơi chấp nhận hay từ chối transition. Read projection có thể được rebuild, cache hoặc schema đổi theo nhu cầu UI, nhưng không nên được consumer khác coi là nơi ghi status có thẩm quyền.
+The Ordering command model accepts or rejects transitions. The read projection can be rebuilt, cached, or reshaped in schema for UI needs, but other consumers should not treat it as an authoritative place to write status.
 
-CQRS có thể dùng trong cùng application/database hoặc tách service; **không bắt buộc Microservices phải dùng CQRS**, và không phải mọi read cần materialized view.
+CQRS can be used within the same application/database or across separate services; **Microservices do not require CQRS**, and not every read requires a materialized view.
 
-## 31. Dữ liệu tham chiếu và dữ liệu dùng chung
+## 31. Reference data and shared data
 
-Một số dữ liệu dường như không có owner rõ: currency list, country codes, timezone, product taxonomy, tax categories hoặc feature configuration.
+Some data seems to lack an obvious owner: currency lists, country codes, timezones, product taxonomies, tax categories, or feature configuration.
 
-Hỏi:
+Ask:
 
-- Có một business capability thật sự quản trị thay đổi không?
-- Dữ liệu là chuẩn toàn cầu bất biến tương đối hay cấu hình nội bộ?
-- Ai phê duyệt value mới?
-- Có consumer nào phải phản ứng ngay khi value thay đổi không?
-- Việc phát hành một shared library có làm các deployment phụ thuộc nhau không?
+- Is there a real business capability governing changes?
+- Is the data a relatively immutable global standard or internal configuration?
+- Who approves new values?
+- Must any consumer react immediately when a value changes?
+- Does releasing a shared library couple deployments?
 
-Ví dụ country codes có thể lấy từ standard/shared package có version; nhưng **quy tắc thuế** không nên được xử lý như một lookup table chung vô chủ nếu Finance/Tax domain chịu trách nhiệm xác định giá trị áp dụng.
+For example, country codes can come from a versioned standard/shared package; however, **tax rules** should not be treated as an ownerless shared lookup table when the Finance/Tax domain is responsible for determining applicable values.
 
-Data shared không nhất thiết cấm; **shared ownership mơ hồ** mới nguy hiểm. Nếu nhiều context cần cùng reference dataset, đặt owner hoặc stewardship/contract cụ thể.
+Shared data is not inherently forbidden; **ambiguous shared ownership** is what is dangerous. If multiple contexts need the same reference dataset, assign an explicit owner or stewardship/contract.
 
-## 32. Ownership trong tổ chức và phân quyền thay đổi
+## 32. Organizational ownership and change authorization
 
-Một service catalog nên ghi:
+A service catalog should record:
 
 ~~~text
 Service: Inventory
@@ -928,148 +928,148 @@ Contract owner / on-call:
   - Inventory Team
 ~~~
 
-Việc ghi ownership giúp định tuyến thay đổi và incident. Platform team có thể cung cấp database/broker infrastructure nhưng không tự trở thành owner của nghĩa nghiệp vụ trong từng bảng. Data engineering có thể sở hữu warehouse pipeline nhưng không mặc nhiên được phép sửa các transaction nguồn.
+Recording ownership helps route changes and incidents. A platform team may provide database/broker infrastructure without becoming the owner of business meaning inside each table. Data engineering may own warehouse pipelines without automatically having permission to modify source transactions.
 
-## 33. Ai được phép làm migration, restore và sửa dữ liệu?
+## 33. Who is allowed to perform migrations, restores, and data repairs?
 
-Quyền sở hữu nên được thể hiện trong quy trình vận hành:
+Ownership should be reflected in operational procedures:
 
-- Database migration thuộc owner hoặc pipeline được ủy quyền, có review và rollback plan.
-- Không cho team khác tự sửa private schema để “chữa nhanh” bug.
-- Data repair phải đi qua command/tool được owner phê duyệt, áp invariants và audit.
-- Restore cần hiểu time range và tác động tới downstream events/read models.
-- Backfill cần checkpoint/version và idempotency.
-- Production break-glass access nếu có phải ngắn hạn, có lý do, audit và hậu kiểm.
-- Nếu sửa canonical data, cần quyết định có phát correction event hoặc rebuild projection không.
-- Khi source owner bị outage, read cache có thể giúp hiển thị, nhưng command có tính đúng đắn phải xử lý theo hợp đồng, không để service khác tự ghi thay.
+- Database migrations belong to the owner or an authorized pipeline, with review and a rollback plan.
+- Do not let other teams modify private schemas directly as a "quick fix" for a bug.
+- Data repairs must go through owner-approved commands/tools that enforce invariants and auditing.
+- Restores must account for time ranges and impact on downstream events/read models.
+- Backfills require checkpoints/versions and idempotency.
+- Production break-glass access, if any, must be short-lived, justified, audited, and post-reviewed.
+- If canonical data is repaired, decide whether to emit correction events or rebuild projections.
+- When a source owner suffers an outage, read caches may support display, but commands requiring correctness must be handled per contract—do not let another service write on its behalf.
 
-Một raw SQL UPDATE trong production có thể vượt qua validation, event publication và audit. Với hệ có nhiều projection, đó là cách dễ tạo drift không thể giải thích.
+A raw SQL `UPDATE` in production can bypass validation, event publication, and audit trails. In systems with multiple projections, that is an easy way to create unexplainable drift.
 
-## 34. Quan sát độ nhất quán và data drift
+## 34. Observing consistency and data drift
 
-Một hệ có source và nhiều projections cần metrics, không chỉ dashboard CPU.
+A system with sources and multiple projections needs metrics, not just CPU dashboards.
 
-| Metric/tín hiệu | Vì sao quan trọng |
+| Metric/signal | Why it matters |
 |---|---|
-| Owner API success/error rate | Khả năng phục vụ từ nguồn có thẩm quyền |
-| Outbox backlog và oldest age | Event chưa được publish kịp |
-| Broker consumer lag | Projection/consumer cập nhật chậm |
-| Projection freshness age | Người dùng có thấy dữ liệu quá cũ? |
-| Duplicate/stale event count | Redelivery hoặc ordered publication issue |
-| Sequence gaps | Thiếu event cần thiết |
-| Reconciliation mismatches | Source/projection bị lệch |
-| Unknown external outcome backlog | Payment/booking chưa xác định |
-| Schema compatibility errors | Producer/consumer thay đổi không đồng bộ |
-| Cross-service synchronous dependencies | Mức coupling runtime |
-| Unauthorized direct DB accesses | Vi phạm ranh giới ownership |
-| Data deletion completion age | Yêu cầu privacy chưa hoàn tất |
-| Query load by consumer | Một read consumer đang gây tải nguồn |
-| Business invariant violation | Lỗi thực sự trong domain |
+| Owner API success/error rate | Ability of the authoritative source to serve |
+| Outbox backlog and oldest age | Events not yet published in time |
+| Broker consumer lag | Projections/consumers updating slowly |
+| Projection freshness age | Are users seeing overly stale data? |
+| Duplicate/stale event count | Redelivery or ordered publication issues |
+| Sequence gaps | Missing required events |
+| Reconciliation mismatches | Source/projection divergence |
+| Unknown external outcome backlog | Unresolved payments/bookings |
+| Schema compatibility errors | Producer/consumer changing out of sync |
+| Cross-service synchronous dependencies | Runtime coupling level |
+| Unauthorized direct DB accesses | Ownership boundary violations |
+| Data deletion completion age | Pending privacy requests |
+| Query load by consumer | A read consumer overloading the source |
+| Business invariant violation | Actual bugs inside the domain |
 
-Ví dụ SLO:
+SLO examples:
 
 ~~~text
-99.9% StockReservation commands hợp lệ
-có outcome xác nhận (reserved/rejected)
-trong <= 3 giây, đo trên cửa sổ 30 ngày.
+99.9% of valid StockReservation commands
+reach a confirmed outcome (reserved/rejected)
+within <= 3 seconds, measured over a 30-day window.
 
-99% OrderSummary projections cập nhật
-trong <= 10 giây từ khi owner event được ghi nhận.
+99% of OrderSummary projections update
+within <= 10 seconds from when the owner event is recorded.
 ~~~
 
-Các ngưỡng chỉ mang tính minh họa. Dựa vào business deadline, baseline và tải thực tế để chọn.
+These thresholds are illustrative. Base choices on business deadlines, baselines, and actual load.
 
-Một projection lag 20 giây có thể chấp nhận với dashboard, nhưng không thể dùng như bằng chứng cho phép capture payment lúc này nếu hợp đồng yêu cầu kiểm tra tức thời.
+A 20-second projection lag may be acceptable for a dashboard, but it cannot be used as proof allowing immediate payment capture if the contract requires an up-to-date check.
 
-## 35. Contract testing và kiểm chứng dữ liệu xuyên service
+## 35. Contract testing and cross-service data verification
 
-Các kiểm thử cần chứng minh không ai vượt ownership:
+Tests must prove no one bypasses ownership:
 
-1. **Domain invariant test:** Inventory không reserve vượt tồn.
-2. **Authorization test:** Ordering không thể truy cập private payment table bằng credentials.
-3. **API contract test:** ReserveStock request/response/errors đúng định nghĩa.
-4. **Event compatibility test:** consumer cũ chịu được event field mới hợp lệ.
-5. **Outbox crash test:** DB commit rồi dispatcher chết; event vẫn có thể publish, consumer idempotent.
-6. **Inbox duplicate test:** cùng event đến hai lần không nhân side effect.
-7. **Projection lag test:** UI/API đọc xử lý trạng thái chưa cập nhật đúng.
-8. **Sequence gap test:** event v10 tới trước v9 không làm state đi lùi.
-9. **Migration shadow-read:** bản cũ/bản mới so sánh trên key sample và edge cases.
-10. **Cutover dual-write prevention:** chỉ một authoritative writer đang hoạt động.
-11. **Data repair test:** sửa nguồn tạo đúng correction event/rebuild.
-12. **Tenant isolation test:** consumer không xem/sửa dữ liệu tenant khác.
-13. **Deletion propagation test:** dữ liệu cần xóa được xử lý ở các replicas theo policy.
-14. **Unknown payment outcome test:** timeout sau provider side effect không tạo capture trùng.
-15. **Recovery test:** restore owner DB có kế hoạch đối soát với event log và projections.
+1. **Domain invariant test:** Inventory does not over-reserve beyond stock.
+2. **Authorization test:** Ordering cannot access private payment tables using its credentials.
+3. **API contract test:** `ReserveStock` requests/responses/errors match the specification.
+4. **Event compatibility test:** older consumers tolerate valid new event fields.
+5. **Outbox crash test:** DB commits then dispatcher crashes; events still get published, and consumers are idempotent.
+6. **Inbox duplicate test:** the same event arriving twice does not multiply side effects.
+7. **Projection lag test:** reading UI/APIs handle unupdated state properly.
+8. **Sequence gap test:** event v10 arriving before v9 does not regress state.
+9. **Migration shadow-read:** old/new versions compared across key samples and edge cases.
+10. **Cutover dual-write prevention:** only one authoritative writer is active.
+11. **Data repair test:** fixing the source produces proper correction events/rebuilds.
+12. **Tenant isolation test:** a consumer cannot view/modify another tenant's data.
+13. **Deletion propagation test:** data slated for erasure is processed across replicas per policy.
+14. **Unknown payment outcome test:** timeout after a provider side effect does not create a duplicate capture.
+15. **Recovery test:** restoring an owner DB includes a reconciliation plan with event logs and projections.
 
-**Đối chiếu storage bytes hoặc số dòng bằng nhau chưa đủ** để khẳng định business semantics đúng. Hãy kiểm tra trạng thái, invariant và side effect trong các kịch bản quan trọng.
+**Reconciling storage bytes or identical row counts is not enough** to prove business semantics are intact. Verify state, invariants, and side effects in critical scenarios.
 
-## 36. Anti-pattern thường gặp
+## 36. Common anti-patterns
 
-### 36.1. Shared tables giữa nhiều service
+### 36.1. Shared tables across multiple services
 
-Ordering và Payment cùng update orders.paid; không rõ ai là owner, phá business invariants.
+Ordering and Payment both update `orders.paid`; unclear who the owner is, breaking business invariants.
 
-**Cải thiện:** Payment công bố payment outcome, Ordering cập nhật lifecycle dựa trên contract.
+**Improvement:** Payment publishes payment outcomes; Ordering updates its lifecycle based on the contract.
 
-### 36.2. Một service chỉ làm CRUD wrapper cho bảng
+### 36.2. A service acting purely as a CRUD wrapper over a table
 
-Service có endpoint setStatus, updateColumn, fetchRow, nhưng business rules nằm ở client.
+The service exposes `setStatus`, `updateColumn`, `fetchRow` endpoints, while business rules live in clients.
 
-**Cải thiện:** tổ chức theo commands/behaviors do service owner kiểm soát.
+**Improvement:** organize around commands/behaviors controlled by the owner service.
 
-### 36.3. Data access library dùng chung private ORM entities
+### 36.3. Data access library sharing private ORM entities
 
-Mọi service import cùng model và tự query database, khiến schema change phải deploy đồng thời.
+Every service imports the same models and queries the database directly, forcing coordinated deployments for schema changes.
 
-**Cải thiện:** công bố DTO/event contract riêng, không chia sẻ implementation entities.
+**Improvement:** publish separate DTO/event contracts; do not share implementation entities.
 
-### 36.4. API Gateway trở thành owner của mọi business rule
+### 36.4. API Gateway becoming owner of all business rules
 
-Gateway tự quyết định order paid, inventory reserved, refund allowed và ghi dữ liệu cho các service.
+The gateway decides order paid, inventory reserved, refund allowed, and writes data for services.
 
-**Cải thiện:** gateway định tuyến/auth/rate limit; domain decisions thuộc owner.
+**Improvement:** gateway handles routing/auth/rate limiting; domain decisions belong to owners.
 
-### 36.5. Gửi toàn bộ bảng qua event
+### 36.5. Sending entire tables via events
 
-Mọi thay đổi cột tạo event schema lớn, rò rỉ PII và coupling consumer với private model.
+Every column change produces huge event schemas, leaks PII, and couples consumers to private models.
 
-**Cải thiện:** event theo business fact, dữ liệu tối thiểu cần thiết và versioning.
+**Improvement:** model events around business facts with minimal required data and versioning.
 
-### 36.6. “Replica” được quyền ghi trở lại nguồn
+### 36.6. Allowing a "Replica" to write back to the source
 
-Reporting chỉnh dữ liệu warehouse rồi mong owner DB tự đồng bộ, gây hai chiều không có conflict policy.
+Reporting edits warehouse data and expects the owner DB to auto-sync, causing bidirectional changes without a conflict policy.
 
-**Cải thiện:** command đến owner hoặc quy trình data repair được quản trị.
+**Improvement:** send commands to the owner or use a governed data repair process.
 
-### 36.7. Distributed transaction giả bằng vài HTTP calls
+### 36.7. Fake distributed transactions via a few HTTP calls
 
-Ordering ghi order=CONFIRMED, Payment có thể thất bại nhưng không có workflow/compensation.
+Ordering writes `order=CONFIRMED`, Payment might fail, yet there is no workflow/compensation.
 
-**Cải thiện:** state machine, Saga/process manager, idempotency, reconciliation.
+**Improvement:** state machine, Saga/process manager, idempotency, reconciliation.
 
-### 36.8. Tất cả reads phải gọi sync owner
+### 36.8. Requiring all reads to synchronously call the owner
 
-Thay vì tận dụng projection cho báo cáo, mọi trang/BI query fan-out qua production services.
+Instead of leveraging projections for reporting, every page/BI query fans out across production services.
 
-**Cải thiện:** chọn read model/caching phù hợp freshness và quyền.
+**Improvement:** choose read models/caching matching freshness and permission requirements.
 
-### 36.9. Tách service theo từng entity nhỏ
+### 36.9. Splitting services by individual tiny entities
 
-ProductNameService, ProductStatusService và ProductDescriptionService chia cùng vòng đời một sản phẩm.
+`ProductNameService`, `ProductStatusService`, and `ProductDescriptionService` split a single product lifecycle.
 
-**Cải thiện:** gom theo capability/invariant, chỉ tách khi ranh giới thật sự độc lập.
+**Improvement:** group by capability/invariant; split only when boundaries are genuinely independent.
 
-### 36.10. Không có ownership matrix
+### 36.10. Lacking an ownership matrix
 
-Một field bị cập nhật từ nhiều nơi; incident mất nhiều ngày để tìm nguồn thay đổi.
+A field gets updated from multiple places; an incident takes days to trace the mutation source.
 
-**Cải thiện:** data catalog, role grants, API contracts, audit, owner/on-call.
+**Improvement:** data catalog, role grants, API contracts, auditing, owner/on-call.
 
-## 37. Ví dụ tích hợp Java/Spring Boot
+## 37. Java/Spring Boot integration example
 
-Giả sử service Inventory là owner của reservation. Application layer cung cấp hành vi ReserveStock, không cho client sửa một trường availableQuantity tùy ý.
+Suppose the Inventory service owns reservations. The application layer provides `ReserveStock` behavior rather than letting clients arbitrarily modify `availableQuantity`.
 
-### API DTO và controller
+### API DTO and controller
 
 ~~~java
 import java.util.List;
@@ -1117,9 +1117,9 @@ public final class ReservationController {
 }
 ~~~
 
-Đây là mã minh họa, chưa hoàn chỉnh về authentication, authorization, validation, exception mapping, transaction và các tình huống replay. Production cần quyết định khi idempotency key cũ trả lại kết quả hiện có thì HTTP 200/201 theo contract nào.
+This is illustrative code, incomplete regarding authentication, authorization, validation, exception mapping, transactions, and replay scenarios. Production must decide whether replaying an old idempotency key returns HTTP 200 or 201 per contract.
 
-### Use case sở hữu invariant
+### Use case owning the invariant
 
 ~~~java
 public interface ReserveStockUseCase {
@@ -1131,7 +1131,7 @@ public interface ReserveStockUseCase {
 }
 ~~~
 
-Logic khái niệm:
+Conceptual logic:
 
 ~~~text
 reserveStock(key, orderId, items):
@@ -1152,9 +1152,9 @@ reserveStock(key, orderId, items):
   return reservation result
 ~~~
 
-Nếu Inventory dùng nhiều buckets hoặc cần atomicity khác, có thể cần một transaction strategy cụ thể. Điều quan trọng là mọi đường ghi vào stock/reservation đều phải qua cùng domain policy.
+If Inventory uses multiple buckets or needs different atomicity, a specific transaction strategy may be required. What matters is that every write path to stock/reservations goes through the same domain policy.
 
-### Ordering chỉ gọi hợp đồng
+### Ordering only calls the contract
 
 ~~~java
 public interface InventoryPort {
@@ -1166,11 +1166,11 @@ public interface InventoryPort {
 }
 ~~~
 
-Ordering dùng một adapter HTTP/gRPC/message, không import Inventory JPA repository để tự sửa DB. Contract error có thể trả OUT_OF_STOCK, INVALID_RESERVATION, timeout hoặc UNKNOWN_OUTCOME. Ordering phải hiểu chúng theo business workflow.
+Ordering uses an HTTP/gRPC/message adapter rather than importing Inventory's JPA repository to mutate the DB directly. Contract errors may return `OUT_OF_STOCK`, `INVALID_RESERVATION`, timeout, or `UNKNOWN_OUTCOME`. Ordering must interpret them according to its business workflow.
 
-## 38. Bài thực hành: phân tích bảng products đang bị chia sẻ
+## 38. Practice exercise: analyzing a shared `products` table
 
-Giả sử monolith có bảng:
+Suppose a monolith has the table:
 
 ~~~sql
 CREATE TABLE products (
@@ -1184,105 +1184,105 @@ CREATE TABLE products (
 );
 ~~~
 
-Bốn ứng dụng đang trực tiếp UPDATE bảng:
+Four applications directly `UPDATE` the table:
 
-- Catalog UI sửa name, description và published.
-- Pricing job sửa current_price.
-- Inventory job sửa available_qty.
-- Procurement sửa supplier_id.
+- Catalog UI edits `name`, `description`, and `published`.
+- Pricing job edits `current_price`.
+- Inventory job edits `available_qty`.
+- Procurement edits `supplier_id`.
 
-**Yêu cầu:** thiết kế ownership và đường chuyển đổi.
+**Requirement:** design ownership and a migration path.
 
-### Phương án
+### Solution
 
-**Bước 1 — Bóc tách semantics:**
+**Step 1 — Separate semantics:**
 
-| Field | Owner gợi ý | Lý do |
+| Field | Suggested owner | Reason |
 |---|---|---|
-| product_id | Catalog cấp identity/reference theo contract | Định danh sản phẩm |
-| name/description/published | Catalog | Nội dung và trạng thái xuất bản |
-| current_price | Pricing | Quy tắc giá hiện hành |
-| available_qty | Inventory | Tồn khả dụng theo reservation |
-| supplier_id | Procurement/Sourcing | Quan hệ cung ứng |
+| `product_id` | Catalog issues identity/reference per contract | Product identification |
+| `name`/`description`/`published` | Catalog | Content and publication state |
+| `current_price` | Pricing | Current pricing rules |
+| `available_qty` | Inventory | Sellable stock under reservations |
+| `supplier_id` | Procurement/Sourcing | Supply relationship |
 
-**Bước 2 — Chọn authority:** mỗi sự thật có một đường ghi có thẩm quyền. Có thể còn lưu legacy table như projection tạm, nhưng không cho bốn ứng dụng tiếp tục ghi độc lập vào những domain fields sau cutover.
+**Step 2 — Establish authority:** each fact has one authoritative write path. The legacy table may remain as a temporary projection, but do not allow four applications to continue writing independently to domain fields after cutover.
 
-**Bước 3 — Public contracts:** Catalog phát ProductPublished, Pricing công bố GetQuote/PriceChanged, Inventory công bố ReserveStock/AvailabilityChanged, Procurement công bố SupplierAssignmentChanged nếu consumer cần.
+**Step 3 — Public contracts:** Catalog emits `ProductPublished`, Pricing exposes `GetQuote`/`PriceChanged`, Inventory exposes `ReserveStock`/`AvailabilityChanged`, and Procurement emits `SupplierAssignmentChanged` if consumers need it.
 
-**Bước 4 — Read path:** Product detail page dùng BFF hoặc ProductSearch projection tổng hợp dữ liệu, có freshness contract. Checkout khi quyết định giao dịch hỏi đúng owner về quote và reservation.
+**Step 4 — Read path:** the product detail page uses a BFF or `ProductSearch` projection aggregating data with a freshness contract. At checkout when committing a transaction, ask the right owners for a quote and reservation.
 
-**Bước 5 — Migration:** tạo storage theo owner, backfill, CDC có kiểm soát, shadow reads, traffic canary và thu hồi SQL writes cũ.
+**Step 5 — Migration:** create owner-scoped storage, backfill, controlled CDC, shadow reads, canary traffic, and revoke legacy SQL writes.
 
-**Bước 6 — Failure:** khi Pricing unavailable, trang chi tiết có thể hiển thị một giá tham khảo với nhãn phù hợp nếu sản phẩm cho phép; không chốt thanh toán bằng giá stale nếu contract yêu cầu quote mới. Khi Inventory unavailable, không tự giảm stock trong Catalog.
+**Step 6 — Failure:** when Pricing is unavailable, the detail page may show a reference price with an appropriate label if the product allows it; do not finalize payment using a stale price if the contract requires a fresh quote. When Inventory is unavailable, do not decrement stock inside Catalog.
 
-Kết quả mong muốn không chỉ là bốn database mới, mà là **bốn capability có quyền ra quyết định và được bảo vệ bởi contract ổn định**.
+The desired outcome is not just four new databases, but **four capabilities with decision-making authority protected by stable contracts**.
 
-## 39. Bài thực hành: dữ liệu bản sao có được sửa không?
+## 39. Practice exercise: can copied data be modified?
 
-Xét các trường hợp:
+Consider these cases:
 
-**A. OrderSummaryProjection lưu status=CANCELLED nhưng Ordering hiện là CONFIRMED.**  
-Read model không được tự sửa Ordering. Nó cần kiểm tra event ordering, source-of-truth và reconciliation. Nếu projection stale/incorrect, rebuild hoặc áp correction event theo contract.
+**A. `OrderSummaryProjection` stores `status=CANCELLED`, while Ordering currently shows `CONFIRMED`.**  
+The read model must not modify Ordering directly. It needs to inspect event ordering, the source of truth, and reconciliation. If the projection is stale/incorrect, rebuild or apply correction events per contract.
 
-**B. Support cần sửa địa chỉ giao hàng trên một order đã tạo.**  
-Không sửa Customer Profile hay Fulfillment DB trực tiếp. Xác định owner của shipment destination ở giai đoạn này và gọi ChangeDeliveryAddress command có authorization/state policy.
+**B. Support needs to change the delivery address on an already-created order.**  
+Do not directly edit Customer Profile or the Fulfillment DB. Identify the owner of the shipment destination at this stage and call a `ChangeDeliveryAddress` command with authorization/state policy checks.
 
-**C. Payment provider xác nhận refund sau khi Ordering đã trả PENDING.**  
-Payment owner cập nhật refund state và công bố outcome. Ordering hoặc UI projection nhận event, chuyển trạng thái tổng hợp đúng nghĩa.
+**C. The payment provider confirms a refund after Ordering already returned `PENDING`.**  
+The Payment owner updates refund state and publishes the outcome. Ordering or the UI projection consumes the event and transitions the combined status meaningfully.
 
-**D. Analytics phát hiện một đơn sai amount.**  
-Warehouse không sửa transaction gốc. Gửi discrepancy/repair request tới Ordering/Pricing/Payment owners và có audit/reconciliation.
+**D. Analytics detects an order with an incorrect amount.**  
+The warehouse must not modify the original transaction. Send a discrepancy/repair request to the Ordering/Pricing/Payment owners with auditing/reconciliation.
 
-**E. Khách đổi tên trong profile nhưng hóa đơn cũ vẫn giữ tên tại thời điểm phát hành.**  
-Không mặc nhiên là inconsistency. Snapshot lịch sử có semantics và retention riêng.
+**E. A customer changes their name in their profile, yet old invoices keep the name at issuance time.**  
+This is not necessarily an inconsistency. Historical snapshots have their own semantics and retention rules.
 
-**F. Một team muốn query trực tiếp database service khác để giảm latency.**  
-Đánh giá read API, projection, caching, batch, query contract. Nếu dùng direct read tạm, ghi owner, phạm vi, quyền, thời hạn loại bỏ và đánh giá schema coupling.
+**F. A team wants to query another service's database directly to reduce latency.**  
+Evaluate read APIs, projections, caching, batching, and query contracts. If temporary direct reads are used, document the owner, scope, permissions, removal deadline, and schema coupling assessment.
 
-## 40. Checklist thiết kế data ownership
+## 40. Data ownership design checklist
 
 ### Business boundary
 
-- [ ] Mỗi business capability có owner rõ.
-- [ ] Mỗi authoritative fact có một nơi quyết định và một đường ghi chuẩn.
-- [ ] Invariants được bảo vệ bên trong boundary đủ lớn.
-- [ ] Không chia service chỉ theo tên bảng/entity.
-- [ ] Các thuật ngữ cùng tên nhưng khác semantics đã được phân biệt.
-- [ ] Snapshot và source-of-truth được mô tả riêng.
+- [ ] Every business capability has a clear owner.
+- [ ] Every authoritative fact has one decision point and one canonical write path.
+- [ ] Invariants are protected inside a sufficiently large boundary.
+- [ ] Services are not split solely by table/entity names.
+- [ ] Terms sharing the same name but differing in semantics are distinguished.
+- [ ] Snapshots and sources of truth are modeled separately.
 
-### Storage và write access
+### Storage and write access
 
-- [ ] Database/schema/role phân tách quyền ghi theo service owner.
-- [ ] Không có service khác UPDATE private tables.
-- [ ] Migration do owner hoặc quy trình được ủy quyền thực hiện.
-- [ ] Data repair có audit và giữ business invariants.
-- [ ] Shared physical infrastructure có quota, failure domain và owner vận hành.
-- [ ] Backup/restore và schema evolution có kế hoạch.
+- [ ] Databases/schemas/roles separate write privileges by owner service.
+- [ ] No other service directly `UPDATE`s private tables.
+- [ ] Migrations are executed by the owner or an authorized pipeline.
+- [ ] Data repairs are audited and preserve business invariants.
+- [ ] Shared physical infrastructure has quotas, failure domains, and an operational owner.
+- [ ] Backup/restore and schema evolution plans exist.
 
-### API/event và nhất quán
+### API/event and consistency
 
-- [ ] Cross-service changes đi qua command/API owner.
-- [ ] Events diễn đạt business fact, không phải dump private tables.
-- [ ] Contract có schema/version, identity, ordering và security.
-- [ ] Consumer idempotent, chịu được duplicate và lag.
-- [ ] Outbox/inbox được dùng khi cần bảo đảm reliable handoff.
-- [ ] Có workflow state/compensation cho transaction xuyên service.
-- [ ] Có cách xử lý external unknown outcome.
-- [ ] Projection có freshness contract và reconciliation.
-- [ ] Read path không biến thành N+1 synchronous dependencies không kiểm soát.
+- [ ] Cross-service changes go through the owner's commands/APIs.
+- [ ] Events express business facts, not private table dumps.
+- [ ] Contracts specify schema/version, identity, ordering, and security.
+- [ ] Consumers are idempotent and tolerate duplicates and lag.
+- [ ] Outbox/inbox are used when reliable handoff is required.
+- [ ] Workflow state/compensation exists for cross-service transactions.
+- [ ] Handling exists for external unknown outcomes.
+- [ ] Projections have freshness contracts and reconciliation.
+- [ ] Read paths do not devolve into uncontrolled N+1 synchronous dependencies.
 
-### Governance và vận hành
+### Governance and operations
 
-- [ ] Service catalog ghi owner, data categories, consumers và on-call.
-- [ ] PII/tenant isolation, retention và deletion propagation được thiết kế.
-- [ ] Có metrics outbox lag, projection drift, duplicate/gap và completion SLO.
-- [ ] Contract tests và migration compatibility tests được chạy.
-- [ ] Khi cutover, chỉ một authoritative writer còn hoạt động.
-- [ ] Có runbook cho data mismatch, replay và restore.
-- [ ] Data ownership thể hiện trong permissions, không chỉ slide.
-- [ ] Quyết định kiến trúc được ghi và đánh giá lại khi capability đổi.
+- [ ] The service catalog documents owners, data categories, consumers, and on-call.
+- [ ] PII/tenant isolation, retention, and deletion propagation are designed.
+- [ ] Metrics exist for outbox lag, projection drift, duplicates/gaps, and completion SLOs.
+- [ ] Contract tests and migration compatibility tests are executed.
+- [ ] At cutover, only one authoritative writer remains active.
+- [ ] Runbooks exist for data mismatches, replays, and restores.
+- [ ] Data ownership is enforced in permissions, not just slides.
+- [ ] Architectural decisions are recorded and re-evaluated when capabilities change.
 
-## 41. Mẫu ADR: chọn service owner cho một tập dữ liệu
+## 41. ADR template: choosing a service owner for a dataset
 
 ~~~text
 ADR: Ownership of Inventory Reservations
@@ -1337,32 +1337,32 @@ Rejected alternative:
   Rejected due to invariant, deployment and schema coupling.
 ~~~
 
-ADR không thay thế code, quyền truy cập và kiểm thử. Nó giải thích **vì sao ranh giới được chọn**, giả định nào đúng và điều kiện nào khiến team phải xem lại.
+An ADR does not replace code, access permissions, and testing. It explains **why the boundary was chosen**, which assumptions hold, and what conditions should prompt the team to revisit it.
 
-## 42. Các câu hỏi phỏng vấn và tự đánh giá
+## 42. Interview and self-assessment questions
 
-1. Vì sao database-per-service là câu chuyện quyền ghi/contract, không nhất thiết mỗi service một database server?
-2. Nếu Pricing đổi giá hiện hành, Ordering có cần sửa giá của đơn cũ không? Vì sao?
-3. Khi nào read model được phép phục vụ query thay owner API? Cần mô tả freshness thế nào?
-4. Transactional outbox giải quyết lỗi nào và chưa giải quyết lỗi nào?
-5. Vì sao một consumer nhận event hai lần có thể ghi sai dù event ordering đúng?
-6. Nếu Customer Service “sở hữu tất cả customer data”, rủi ro bounded context nào có thể xảy ra?
-7. Vì sao không nên dùng CDC raw row changes làm public domain events vĩnh viễn?
-8. Nếu Payment timeout sau khi provider capture, Ordering có thể tự ghi payment=FAILED không?
-9. Để migrate shared database, vì sao cần một authoritative writer tại từng thời điểm?
-10. Khi xóa dữ liệu cá nhân, làm sao xử lý những copies ở cache, analytics, DLQ và logs?
-11. Một sản phẩm có stock tại nhiều kho. Nên đặt inventory invariant ở mức SKU hay SKU-location?
-12. Nếu Reporting phát hiện sai lệch, ai được quyền sửa source-of-truth và bằng cách nào?
-13. Có trường hợp nào gộp hai service thành một boundary lại tốt hơn Saga phức tạp không?
-14. Nếu hỗ trợ customer cần “đổi địa chỉ” sau khi đơn giao, context nào sở hữu hành động?
-15. Làm sao kiểm chứng rằng quyền sở hữu dữ liệu không chỉ tồn tại trên sơ đồ mà đã được thực thi?
+1. Why is database-per-service a matter of write authority and contracts rather than necessarily one database server per service?
+2. If Pricing changes the current list price, should Ordering update prices on past orders? Why?
+3. When is a read model allowed to serve queries instead of the owner API? How should freshness be specified?
+4. Which failure does the transactional outbox solve, and which failures does it not solve?
+5. Why can a consumer receiving the same event twice write incorrect data even when event ordering is correct?
+6. If Customer Service "owns all customer data," what bounded-context risks can arise?
+7. Why should raw CDC row changes not be used permanently as public domain events?
+8. If Payment times out after provider capture, can Ordering write `payment=FAILED` on its own?
+9. To migrate a shared database, why is a single authoritative writer needed at any point in time?
+10. When deleting personal data, how should copies in caches, analytics, DLQs, and logs be handled?
+11. A product holds stock across multiple warehouses. Should the inventory invariant sit at the SKU level or SKU-location level?
+12. If Reporting detects a discrepancy, who is authorized to fix the source of truth and how?
+13. Are there cases where merging two services into one boundary is better than a complex Saga?
+14. If customer support needs to "change address" after an order has shipped, which context owns the action?
+15. How can you verify that data ownership exists not only on diagrams but is actually enforced?
 
-Trả lời tốt phải dựa trên **business invariants, semantics, authority, consistency và failure handling**, không chỉ lặp khẩu hiệu “mỗi service một DB”.
+Good answers rely on **business invariants, semantics, authority, consistency, and failure handling**, not just repeating the slogan "one DB per service."
 
-## 43. Kết luận
+## 43. Conclusion
 
-**Dữ liệu thuộc về dịch vụ sở hữu năng lực nghiệp vụ** nghĩa là dịch vụ có trách nhiệm với một quyết định nghiệp vụ phải kiểm soát dữ liệu có thẩm quyền, các bất biến và đường ghi liên quan. Các service khác hợp tác qua API, command, event hoặc read model có contract; không trực tiếp sửa private tables như một cách phối hợp.
+**Data belongs to the service that owns the business capability** means the service responsible for a business decision must control its authoritative data, invariants, and related write paths. Other services collaborate via contracted APIs, commands, events, or read models—not by directly mutating private tables as a coordination mechanism.
 
-Không phải mọi bản sao đều sai. Snapshot đơn hàng, cache, search index và analytics projection có thể phục vụ nhu cầu riêng, miễn nguồn sự thật, semantics, độ mới, quyền truy cập và quy trình cập nhật đều rõ. Khi thay đổi vượt nhiều owner, thiết kế workflow nhất quán cuối cùng, idempotency, outbox/inbox, compensation và reconciliation thay vì kỳ vọng nhiều database tự tạo một transaction.
+Not every copy is wrong. Order snapshots, caches, search indexes, and analytics projections serve distinct needs as long as the source of truth, semantics, freshness, access rights, and update processes are clear. When changes span multiple owners, design eventually consistent workflows, idempotency, outbox/inbox, compensation, and reconciliation instead of expecting multiple databases to form one transaction automatically.
 
-Giá trị cuối cùng của ownership là **tính đúng đắn, khả năng phát triển độc lập và trách nhiệm vận hành minh bạch**. Hãy bắt đầu từ business capability và invariant, chọn một authoritative writer, bảo vệ bằng permissions và contracts, rồi dùng số đo và kiểm thử để xác minh dữ liệu vẫn đúng khi có lỗi phân tán, migration hoặc replay.
+The ultimate value of ownership is **correctness, independent evolvability, and transparent operational accountability**. Start from business capabilities and invariants, designate one authoritative writer, protect it with permissions and contracts, and use metrics and tests to verify data stays accurate under distributed failures, migrations, or replays.

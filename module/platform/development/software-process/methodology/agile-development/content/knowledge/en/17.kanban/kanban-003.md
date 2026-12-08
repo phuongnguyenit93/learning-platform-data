@@ -1,703 +1,703 @@
-# Trực quan hóa trạng thái, hàng đợi và công việc bị chặn
+# Visualizing States, Queues, and Blocked Work
 
-Trong phát triển phần mềm Agile, rất dễ nhầm **mọi người đều đang bận** với **giá trị đang được bàn giao đều đặn**. Một nhóm có thể viết nhiều mã, mở hàng chục yêu cầu, báo cáo từng người hoàn thành 80% công việc, nhưng người dùng vẫn phải đợi lâu để nhận được một cải tiến nhỏ. Nguyên nhân thường không nằm ở tốc độ gõ mã: công việc đang **xếp hàng chờ kiểm thử, chờ người quyết định quy tắc nghiệp vụ, chờ môi trường triển khai hoặc bị chặn bởi một phụ thuộc không ai nhìn thấy**.
+In Agile software development, it is easy to confuse **everyone being busy** with **value being delivered steadily**. A team can write plenty of code, open dozens of requests, and report that each person is 80% done, yet users still wait a long time for a small improvement. Often the cause is not typing speed: work is **queuing for testing, waiting on business-rule decisions, waiting for a deployment environment, or blocked by a dependency nobody sees**.
 
-**Kanban** hỗ trợ giải quyết vấn đề bằng cách **trực quan hóa quy trình làm việc và dòng chảy của các hạng mục**. Thay vì chỉ liệt kê task cần làm, một bảng Kanban hữu ích trả lời:
+**Kanban** addresses this by **visualizing the workflow and the flow of work items**. Instead of merely listing tasks to do, a useful Kanban board answers:
 
-- Hạng mục nào đang ở **trạng thái** nào của quy trình thực tế?
-- Việc nào đang được **xử lý**, việc nào chỉ **xếp hàng chờ**?
-- Việc nào **bị chặn**, từ khi nào, bởi điều gì và ai có thể giúp tháo gỡ?
-- Có bao nhiêu việc đang làm dở (**WIP**) so với năng lực hoàn tất của nhóm?
-- Nút thắt nào khiến người dùng phải chờ lâu hơn thời gian thực sự làm việc?
-- Nhóm nên **hoàn tất việc nào trước khi bắt đầu việc mới**?
+- Which **state** of the real process is each item in?
+- Which work is actively being **processed**, and which is only **waiting in a queue**?
+- Which work is **blocked**, since when, by what, and who can help clear it?
+- How much unfinished work (**WIP**) exists relative to the team's completion capacity?
+- Which bottleneck makes users wait longer than active work time?
+- Which item should the team **finish before starting new work**?
 
-Chủ đề này thuộc chương **Kanban** của mô-đun **AGILE_DEVELOPMENT**: phát triển thích ứng bằng phản hồi sớm, bàn giao tăng dần, phối hợp dựa trên user story/backlog, thực hành Scrum, Kanban, XP và cải tiến liên tục nhờ đo lường dòng công việc.
+This topic belongs to the **Kanban** chapter of the **AGILE_DEVELOPMENT** module: adaptive development through early feedback, incremental delivery, collaboration around user stories/backlogs, Scrum, Kanban, and XP practices, and continuous improvement via workflow metrics.
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể thiết kế bảng thể hiện trung thực luồng làm việc, phân biệt trạng thái với hàng đợi và tình trạng blocked, định nghĩa chính sách chuyển cột, sử dụng giới hạn WIP, đọc các tín hiệu nghẽn, và thực hành điều chỉnh bảng Kanban dựa trên bằng chứng.
+**Learning Objective:** After this lesson, you can design a board that honestly reflects your workflow, distinguish active states from queues and blocked conditions, define column transition policies, apply WIP limits, read congestion signals, and adjust a Kanban board using evidence.
 
-## 1. Kanban là cách quản lý dòng công việc, không chỉ là bảng ba cột
+## 1. Kanban Is Flow Management, Not Just a Three-Column Board
 
-Một bảng “To do – Doing – Done” có thể là điểm khởi đầu, nhưng không đủ nếu công việc thực tế đi qua nhiều thời điểm chờ. Ví dụ, một tính năng đã viết mã nhưng cần đợi bốn ngày mới được review, hai ngày mới được kiểm thử và thêm ba ngày mới được triển khai. Gắn mọi khoảng chờ vào cột **Doing** khiến nhóm chỉ thấy “đang làm lâu” mà không hiểu **đang làm gì hay đang chờ ai**.
+A "To do – Doing – Done" board may be a starting point, yet it falls short when real work passes through multiple waiting stages. For instance, a feature might be coded yet wait four days for review, two days for testing, and three more days for deployment. Lumping all waiting into **Doing** only tells the team "it has been in progress a long time" without showing **what is happening or whom it is waiting on**.
 
-Kanban hữu ích khi nhóm chủ động:
+Kanban works when the team actively:
 
-1. **Xác định và trực quan hóa workflow:** Công việc đi từ đâu, qua những bước nào và kết thúc ở đâu?
-2. **Kiểm soát WIP:** Không mở quá nhiều hạng mục cùng lúc so với khả năng hoàn thành.
-3. **Quản lý dòng công việc:** Quan sát thời gian chờ, công việc già đi, nút thắt và cách hoàn tất.
-4. **Minh bạch chính sách:** Mọi người hiểu điều kiện nhận việc, chuyển trạng thái và xử lý ngoại lệ.
-5. **Thiết lập vòng phản hồi:** Kiểm tra công việc và dữ liệu thường xuyên để quyết định.
-6. **Cải tiến từ trải nghiệm:** Thử những thay đổi nhỏ, đo tác động rồi điều chỉnh.
+1. **Defines and visualizes the workflow:** Where does work enter, which steps does it traverse, and where does it finish?
+2. **Controls WIP:** Do not open more items simultaneously than the team can finish.
+3. **Manages the flow:** Watch waiting time, aging work, bottlenecks, and completion paths.
+4. **Makes policies explicit:** Everyone understands entry rules, state transitions, and exception handling.
+5. **Establishes feedback loops:** Inspect work and data regularly to make decisions.
+6. **Improves empirically:** Try small changes, measure impact, and adapt.
 
-Những nguyên tắc này không yêu cầu đội phải dùng một công cụ hay sơ đồ cố định. **Bảng là mô hình của quy trình thật**, không phải vật trang trí hay chỉ là công cụ báo cáo cấp trên.
+These principles do not require one specific tool or fixed diagram. **The board is a model of the real process**, not decoration or merely an executive status report.
 
-### Luồng công việc khác danh sách công việc như thế nào?
+### How Does Workflow Differ from a Task List?
 
-| Danh sách đơn thuần | Bảng Kanban thể hiện dòng chảy |
+| Plain Work List | Flow-Oriented Kanban Board |
 | --- | --- |
-| “Có 40 ticket cần làm.” | “Có 12 đề xuất chưa chọn, 3 việc sẵn sàng, 2 đang phát triển và 5 việc đang chờ review.” |
-| “Story X được giao cho A.” | “Story X đang chờ kiểm thử tích hợp từ thứ Ba; chưa có năng lực kiểm thử.” |
-| “Đã đóng 10 ticket.” | “Đã bàn giao 10 hạng mục; thời gian chờ review đang tăng, lỗi sau bàn giao có xu hướng giảm.” |
-| “Mọi người đã bắt đầu việc mới.” | “Có thể kéo việc mới chỉ khi workflow còn năng lực WIP và các việc đang chờ không cần được hỗ trợ trước.” |
+| "40 tickets to do." | "12 unselected proposals, 3 ready items, 2 in development, and 5 waiting for review." |
+| "Story X is assigned to A." | "Story X has been waiting for integration testing since Tuesday; no test capacity yet." |
+| "Closed 10 tickets." | "Delivered 10 items; review wait time is rising while post-delivery defects trend downward." |
+| "Everyone started new work." | "Pull new work only when the workflow has WIP capacity and waiting items don't need help first." |
 
-**Trực quan hóa đúng** làm nổi bật điều cần quyết định, không chỉ trình bày trạng thái đẹp mắt.
+**Proper visualization** highlights what needs a decision, not just pretty status labels.
 
-## 2. Bắt đầu từ ranh giới của workflow
+## 2. Start from the Workflow Boundaries
 
-Trước khi tạo cột, nhóm cần thống nhất **một hạng mục công việc đi từ đâu đến đâu**. Ví dụ:
+Before creating columns, the team must agree **where a work item starts and finishes**. For example:
 
-> Với một nhóm phát triển nền tảng học trực tuyến, luồng đang quản lý bắt đầu khi một Product Backlog Item **được chọn để thực hiện**, và kết thúc khi thay đổi **được bàn giao theo chính sách chất lượng và phát hành đã thống nhất**.
+> For an e-learning platform team, the managed flow starts when a Product Backlog Item **is selected for execution** and finishes when the change **is delivered under agreed quality and release policies**.
 
-Đây chỉ là **một quy ước minh họa**. Nhóm khác có thể tính từ khi yêu cầu được tiếp nhận hoặc đến lúc người dùng bắt đầu sử dụng, miễn thống nhất mốc để dữ liệu không bị hiểu sai.
+This is **an illustrative convention**. Another team might count from request intake or until user adoption, provided the milestones stay consistent so data are not misread.
 
-### Phân biệt ba khu vực công việc
+### Distinguish Three Work Zones
 
-| Khu vực | Ví dụ | Điều cần hiểu |
+| Zone | Example | Key Understanding |
 | --- | --- | --- |
-| **Ý tưởng / đầu vào chưa cam kết** | Phản hồi người dùng, ticket hỗ trợ, đề xuất cải tiến | Không phải tất cả đều sẽ được làm |
-| **Nguồn công việc được ưu tiên** | Product Backlog hoặc hàng chờ đã đánh giá, sắp thứ tự | Thể hiện công việc có thể chọn; ưu tiên có thể thay đổi |
-| **Workflow thực hiện** | Sẵn sàng → Phát triển → Review → Kiểm thử → Bàn giao | Cho thấy việc thực sự đã được nhận vào hệ thống và dòng chảy của nó |
+| **Ideas / uncommitted intake** | User feedback, support tickets, improvement ideas | Not everything here will be built |
+| **Prioritized work source** | Product Backlog or triaged, ordered queue | Shows candidate work; priority can change |
+| **Execution workflow** | Ready → Development → Review → Testing → Delivered | Shows work genuinely accepted into the system and its flow |
 
-Nếu gộp mọi ý tưởng chưa được xem xét với công việc đang làm, chỉ số WIP và tuổi hạng mục sẽ trở nên khó diễn giải. **Điểm cam kết bắt đầu xử lý (commitment point)** cần rõ: đó là mốc nhóm chấp nhận một hạng mục vào workflow, không tự động có nghĩa cam kết ngày bàn giao tuyệt đối.
+Mixing unreviewed ideas with active work distorts WIP and item-age metrics. The **commitment point** must be clear: it marks when the team accepts an item into the workflow, without automatically guaranteeing a hard delivery date.
 
-### Định nghĩa đơn vị công việc
+### Define the Unit of Work
 
-Nhóm có thể hiển thị **user story, lỗi cần sửa, yêu cầu vận hành hoặc Product Backlog Item kỹ thuật**. Điều quan trọng là thống nhất:
+A team may display **user stories, bugs, operational requests, or technical Product Backlog Items**. What matters is agreeing that:
 
-- Hạng mục đủ độc lập và nhỏ để thấy tiến triển có ý nghĩa.
-- Không dùng một thẻ “xây toàn bộ sản phẩm” kéo dài nhiều tháng để che những lát cắt chưa hoàn tất.
-- Nếu một story chứa nhiều task, phân biệt **thẻ công việc tạo giá trị** với **task nội bộ**; không đếm cả story và task con như những hạng mục độc lập trong cùng một chỉ số throughput.
-- Có tiêu chí hoàn thành phù hợp; với Scrum, Increment phải đáp ứng **Definition of Done**.
+- Items are independent and small enough to show meaningful progress.
+- No multi-month "build the whole product" card hides unfinished slices.
+- If a story contains subtasks, distinguish **value-delivering work items** from **internal tasks**; do not count both a story and its subtasks as independent items in the same throughput metric.
+- Appropriate completion criteria exist; in Scrum, the Increment must meet the **Definition of Done**.
 
-## 3. Thiết kế cột: hoạt động và hàng đợi phải có ý nghĩa
+## 3. Designing Columns: Active Steps and Queues Must Be Meaningful
 
-Một mô hình workflow tham khảo:
+A reference workflow model:
 
 ~~~text
-ĐẦU VÀO (chưa nhận vào WIP)
-    Ý tưởng / phản hồi -> Product Backlog được ưu tiên
-                                  |
-                                  v
-WORKFLOW (đã nhận để thực hiện)
-    Sẵn sàng -> Đang phát triển -> Chờ review -> Đang review
-                                                       |
-                                                       v
-                    Đang kiểm thử <- Chờ kiểm thử <-----+
-                          |
-                          v
-                    Chờ phát hành -> Đã bàn giao
+INTAKE (not yet counted in WIP)
+    Ideas / feedback -> Prioritized Product Backlog
+                                |
+                                v
+WORKFLOW (accepted for execution)
+    Ready -> In Development -> Waiting for Review -> In Review
+                                                        |
+                                                        v
+                   In Testing <- Waiting for Testing <--+
+                        |
+                        v
+               Waiting for Release -> Delivered
 ~~~
 
-Sơ đồ trên là ví dụ, **không phải các cột bắt buộc cho mọi đội**. Với nhóm tích hợp và phát hành liên tục, có thể không cần hàng đợi “Chờ phát hành”. Với nhóm dịch vụ vận hành, workflow có thể gồm “Phân loại – Điều tra – Chờ khách hàng – Xử lý – Xác minh – Hoàn tất”.
+This diagram is an example, **not mandatory columns for every team**. A team doing continuous integration and delivery may not need a "Waiting for Release" queue. An operations service team might have "Triage – Investigate – Waiting on Customer – Fix – Verify – Complete."
 
-### Cột đang xử lý khác cột hàng đợi
+### Active Columns Differ from Queue Columns
 
-| Loại trạng thái | Ý nghĩa | Ví dụ |
+| State Type | Meaning | Examples |
 | --- | --- | --- |
-| **Active / Doing** | Có hoạt động đang được thực hiện trên hạng mục | Đang phát triển, đang review, đang kiểm thử |
-| **Queue / Waiting** | Hạng mục đã sẵn sàng cho bước kế tiếp nhưng chưa được ai xử lý tại bước đó | Chờ review, chờ kiểm thử, chờ triển khai |
-| **Done / Finished** | Hạng mục đạt điều kiện kết thúc của workflow đã định nghĩa | Đã phát hành theo chính sách nhóm, hoặc đã đạt mốc kết thúc đã thống nhất |
-| **Blocked** | **Tình trạng cản trở tiến triển**, có thể xảy ra trong một trạng thái khác | Đang phát triển nhưng bị chặn do thiếu quyền truy cập |
+| **Active / Doing** | Work is actively being performed on the item | In Development, In Review, In Testing |
+| **Queue / Waiting** | Item is ready for the next step but nobody is working on it yet | Waiting for Review, Waiting for Testing, Waiting for Deployment |
+| **Done / Finished** | Item meets the defined workflow exit criteria | Released per team policy, or reached agreed finish milestone |
+| **Blocked** | **An impediment halting progress**, which can occur inside another state | In Development but blocked due to missing access |
 
-**Blocked thường nên là tín hiệu đặt trên thẻ**, không mặc nhiên là một trạng thái workflow độc lập. Một thẻ ở “Chờ kiểm thử” có thể bị chặn vì môi trường kiểm thử không hoạt động; nếu chỉ chuyển sang cột “Blocked” mà xóa trạng thái “Chờ kiểm thử”, nhóm mất dấu nghẽn nằm ở đâu.
+**Blocked should normally be a signal placed on the card**, not automatically a separate workflow state. A card in "Waiting for Testing" might be blocked because the test environment is down; moving it to a "Blocked" column and erasing "Waiting for Testing" loses track of where the bottleneck sits.
 
-Tổ chức có thể chọn một cột bị chặn nếu nó phản ánh **một hoạt động xử lý trở ngại thực sự có chính sách riêng**, nhưng vẫn cần giữ thông tin bước trước đó để đo luồng và tính WIP chính xác.
+An organization may choose a blocked column if it represents **an actual impediment-resolution activity with its own policy**, while still retaining the prior step's information to measure flow and WIP accurately.
 
-### Cột có quá nhiều chi tiết cũng có thể gây hại
+### Too Many Granular Columns Can Hurt Too
 
-Một bảng 20 cột cho từng hành động nhỏ thường rất khó đọc. Nếu cột “Code review lần 1”, “Chờ phản hồi review”, “Sửa review”, “Review lại” chỉ phản ánh các lần trao đổi khác nhau trong **cùng một dịch vụ review**, có thể biểu diễn bằng trạng thái phụ, cờ hoặc checklist mà không cần thêm nhiều cột.
+A 20-column board for every micro-action is hard to read. If "Code review round 1," "Waiting review reply," "Fixing review comments," and "Re-review" merely reflect iterations within **the same review service**, represent them via sub-states, flags, or checklists rather than adding many columns.
 
-Ngược lại, nếu nhóm thường xuyên chờ nhiều ngày ở một bước, **tách cột chờ khỏi cột xử lý** có thể giúp nhìn nút thắt. Số cột phải phục vụ **quan sát và quyết định**, không phục vụ việc tạo ra quy trình có vẻ phức tạp.
+Conversely, if the team repeatedly waits days at a step, **separating a waiting column from an active column** helps expose bottlenecks. Column count must serve **observation and decision-making**, not make the process look elaborate.
 
-## 4. Dùng một tấm thẻ để làm rõ trạng thái thực tế
+## 4. Using a Card to Expose Real Status
 
-Một thẻ Kanban tốt đủ ngắn để nhìn nhanh nhưng chứa những thông tin cần thiết cho luồng công việc:
+A good Kanban card is brief enough to scan quickly while carrying key workflow details:
 
 ~~~text
-PBI-214  |  Học viên quay lại đúng tiến độ đã lưu
-Giá trị: Tránh học lại phần đã hoàn thành
-Trạng thái: Chờ kiểm thử tích hợp
-Loại công việc: Sửa lỗi / cải thiện trải nghiệm
-Bắt đầu: 09/11  |  Vào hàng đợi kiểm thử: 12/11
-Tuổi công việc: 5 ngày làm việc (theo quy ước nhóm)
-BLOCKED: Có, từ 13/11
-Lý do: Môi trường thử nghiệm không truy cập được API tiến độ
-Đầu mối hỗ trợ: Nhóm môi trường
-Bước tiếp theo: Kiểm tra quyền truy cập lúc 10:00, 14/11
-Tiêu chí kết thúc: Kiểm thử đạt, tích hợp và đạt DoD
+PBI-214  |  Learner resumes at saved progress
+Value: Avoid redoing already-completed lessons
+State: Waiting for integration testing
+Work type: Bug fix / UX improvement
+Started: 09/11  |  Entered test queue: 12/11
+Work item age: 5 business days (team convention)
+BLOCKED: Yes, since 13/11
+Reason: Test environment cannot reach progress API
+Support contact: Environment team
+Next step: Check access permissions at 10:00, 14/11
+Exit criteria: Tests pass, integrated, meets DoD
 ~~~
 
-Những ngày trong thẻ là **dữ liệu giả định minh họa**, không phải dữ liệu của dự án có thật. Nếu ngày đầu vào hạng mục, ngày bắt đầu và ngày vào hàng đợi được ghi nhất quán, nhóm mới đo được **thời gian chờ**, không chỉ tổng thời gian.
+Dates on the card are **hypothetical illustrative data**, not from a real project. Only when arrival, start, and queue-entry dates are recorded consistently can the team measure **waiting time**, not just total elapsed time.
 
-### Thông tin nào nên hiển thị trực tiếp?
+### What Information Should Be Directly Visible?
 
-| Thông tin | Vì sao cần? | Cách hiển thị gợi ý |
+| Information | Why Needed | Suggested Display |
 | --- | --- | --- |
-| **ID và tên ngắn** | Nhận biết thẻ, tránh tạo trùng | Một dòng tiêu đề |
-| **Trạng thái** | Biết hạng mục ở bước nào | Vị trí cột |
-| **Mức ưu tiên / loại dịch vụ** | Hiểu quy tắc chọn việc tiếp theo | Nhãn hoặc lane nếu thực sự cần |
-| **Tuổi hạng mục** | Phát hiện việc đang già đi | Ngày vào WIP và số ngày theo quy ước |
-| **Blocked** | Lộ tình trạng bị cản trở | Biểu tượng/nền dễ thấy, kèm thời gian bắt đầu |
-| **Lý do và bước xử lý** | Cho biết phải hành động gì | Nội dung ngắn trên thẻ hoặc liên kết |
-| **Người/nhóm đang hỗ trợ** | Biết nơi hỏi và phối hợp | Đầu mối, không dùng như danh sách đổ lỗi |
-| **Giá trị / tiêu chí Done** | Giữ sự tập trung vào kết quả | Liên kết đến PBI và tiêu chí |
+| **ID and short title** | Identify card, avoid duplicates | Single title line |
+| **State** | Know which step the item is in | Column position |
+| **Priority / class of service** | Understand next-item selection rules | Tag or swimlane if truly needed |
+| **Item age** | Spot aging work early | WIP entry date and day count per convention |
+| **Blocked** | Surface impediments | Visible icon/background plus start timestamp |
+| **Reason and next action** | Show what must happen next | Brief note on card or link |
+| **Supporting person/team** | Know whom to coordinate with | Point of contact, not a blame list |
+| **Value / Done criteria** | Keep focus on outcomes | Link to PBI and criteria |
 
-Không nên đưa mật khẩu, thông tin bệnh nhân, dữ liệu thanh toán hoặc thông tin học viên nhạy cảm lên bảng có quyền truy cập rộng. Có thể để **mã tham chiếu và liên kết** tới hệ thống được bảo vệ.
+Never put passwords, patient records, payment details, or sensitive learner data on a widely accessible board. Use **reference IDs and links** to protected systems instead.
 
-## 5. Hàng đợi không phải tiến độ đã hoàn thành
+## 5. Queues Are Not Completed Progress
 
-Một hiểu lầm phổ biến là “đã chuyển khỏi cột phát triển” đồng nghĩa “gần xong”. Thực tế, việc nằm trong hàng đợi có thể **không tiến thêm chút nào tới trạng thái bàn giao** dù tổng thời gian vẫn tăng.
+A common misconception is that "moved out of development" means "nearly done." In reality, an item sitting in a queue may **make zero progress toward delivery** while total elapsed time keeps climbing.
 
-### Ví dụ hàng đợi kiểm thử
+### Testing Queue Example
 
-Giả sử một nhóm có:
+Suppose a team has:
 
-| Trạng thái | Số hạng mục tại thời điểm quan sát |
+| State | Items at Observation Time |
 | --- | ---: |
-| Đang phát triển | 2 |
-| Chờ review | 3 |
-| Đang review | 1 |
-| Chờ kiểm thử | 5 |
-| Đang kiểm thử | 1 |
-| Chờ phát hành | 2 |
+| In Development | 2 |
+| Waiting for Review | 3 |
+| In Review | 1 |
+| Waiting for Testing | 5 |
+| In Testing | 1 |
+| Waiting for Release | 2 |
 
-Nhóm có **14 hạng mục đang trong workflow** nếu tất cả các cột trên đều nằm sau điểm bắt đầu WIP và trước điểm Done. Chỉ **4 hạng mục** ở các cột chủ động xử lý (2 phát triển + 1 review + 1 kiểm thử), còn **10 hạng mục ở các hàng đợi**.
+The team has **14 items in the workflow** if all these columns lie after the WIP start point and before Done. Only **4 items** sit in active processing columns (2 dev + 1 review + 1 testing), while **10 items sit in queues**.
 
-Nhận định quan trọng không phải “Developers chậm” hay “kiểm thử làm không đủ việc”, mà là **dòng công việc đang tích tụ tại các bước chờ**. Nhóm cần điều tra: hạng mục chuyển sang “chờ” đã đủ điều kiện chưa, năng lực review/kiểm thử có bị chia sẻ với dự án khác không, có nhiều công việc bị mở sớm không, và có thể giúp hoàn tất phần đang chờ trước khi bắt đầu mới không.
+The key insight is not "Developers are slow" or "QA isn't working hard enough," but that **work is piling up at waiting steps**. The team should investigate whether items entering queues actually met entry criteria, whether review/test capacity is split across other projects, whether too much work was started early, and whether waiting items can be finished before starting new ones.
 
-### Nhìn tuổi của hàng đợi
+### Watching Queue Age
 
-Nếu có năm hạng mục chờ kiểm thử, một hạng mục mới vừa tới có thể ít đáng lo hơn một hạng mục đã chờ tám ngày và sắp vượt kỳ vọng giao hàng. Bởi vậy, nên xem cả:
+With five items waiting for testing, a newly arrived item is less worrying than one that has waited eight days and is nearing delivery expectations. Therefore examine:
 
-- **Queue length:** Có bao nhiêu thẻ đang chờ?
-- **Queue age:** Mỗi thẻ đã chờ bước này bao lâu?
-- **Arrival vs departure:** Thẻ vào hàng chờ nhanh hơn số thẻ được xử lý xong không?
-- **Độ biến động:** Có lúc hàng chờ rất dài, lúc gần như trống, hay thường xuyên tích tụ?
+- **Queue length:** How many cards are waiting?
+- **Queue age:** How long has each card waited at this step?
+- **Arrival vs. departure:** Are cards entering the queue faster than they are processed?
+- **Volatility:** Does the queue swing between huge and empty, or stay persistently backed up?
 
-Đếm số thẻ chỉ cho biết **ảnh chụp tại một thời điểm**. Theo dõi xu hướng và tuổi mới giúp đánh giá mức độ tồn đọng.
+Counting cards gives only a **point-in-time snapshot**. Tracking trends and age reveals true backlog severity.
 
-## 6. Công việc bị chặn: lộ rõ nguyên nhân, thời gian và hành động
+## 6. Blocked Work: Surface Cause, Duration, and Action
 
-**Blocked work** là hạng mục không thể tiến triển theo quy trình như dự kiến vì một trở ngại cụ thể, ví dụ:
+**Blocked work** is an item unable to progress through the workflow as expected due to a concrete impediment, such as:
 
-- Chưa có quyết định nghiệp vụ quan trọng.
-- API phụ thuộc không hoạt động hoặc quyền truy cập chưa được cấp.
-- Môi trường thử nghiệm không sẵn sàng.
-- Thiếu dữ liệu kiểm chứng hoặc thông tin từ đối tác.
-- Một điều kiện an toàn hoặc chất lượng cần được giải quyết trước khi tiếp tục.
+- A key business decision is still missing.
+- A dependent API is down or access has not been granted.
+- The test environment is unavailable.
+- Test data or partner information is missing.
+- A safety or quality condition must be resolved before proceeding.
 
-Nên phân biệt **blocked** với **đang chờ bình thường theo chính sách**. Một thẻ chờ review khi nhóm review đang làm những thẻ khác là hàng đợi; một thẻ không thể review do thiếu quyền xem mã là blocked. Ranh giới cần được **định nghĩa rõ** để dữ liệu không phụ thuộc cảm tính từng người.
+Distinguish **blocked** from **normal policy-driven waiting**. A card waiting for review while reviewers finish other cards is a queue; a card unable to be reviewed due to missing repository access is blocked. The boundary must be **explicitly defined** so data do not depend on individual gut feel.
 
-### Bốn thông tin tối thiểu cho nhãn blocked
+### Four Minimum Pieces of Information for a Blocked Flag
 
-1. **Nguyên nhân quan sát được:** “Không truy cập được môi trường test”, thay vì “team khác chậm”.
-2. **Bắt đầu từ khi nào:** Ghi thời điểm blocked để theo dõi tuổi cản trở.
-3. **Ai có thể giúp tháo gỡ:** Đầu mối kỹ thuật, nghiệp vụ, vận hành hoặc người có thẩm quyền.
-4. **Hành động kế tiếp và thời điểm xem lại:** Ví dụ “liên hệ quản trị môi trường; xem lại sau buổi phối hợp chiều nay”.
+1. **Observable reason:** "Cannot access test environment," rather than "other team is slow."
+2. **Since when:** Record the blocked timestamp to track impediment age.
+3. **Who can help unblock:** Technical, business, operations contact, or authorized decision-maker.
+4. **Next action and review time:** e.g., "contact environment admin; review after afternoon sync."
 
 ~~~text
 PBI-214  [BLOCKED]
-Vị trí: Chờ kiểm thử tích hợp
-Từ: 13/11, 09:30
-Nguyên nhân: Môi trường thử nghiệm không thể kết nối dịch vụ tiến độ
-Ảnh hưởng: Chưa kiểm chứng được việc khôi phục bài học
-Đầu mối: Hạ tầng + Developers
-Hành động kế tiếp: Kiểm tra kết nối và thông tin phân quyền
-Xem lại: 14/11, 10:00
+Location: Waiting for integration testing
+Since: 13/11, 09:30
+Reason: Test environment cannot connect to progress service
+Impact: Cannot verify lesson-resume behavior
+Contacts: Infrastructure + Developers
+Next action: Verify connectivity and permission settings
+Review: 14/11, 10:00
 ~~~
 
-Không cần biến thông tin blocked thành một báo cáo dài. Điều cần là người nhìn bảng biết **phải giúp việc gì để thẻ tiếp tục di chuyển**.
+Blocked notes do not need to be long reports. Anyone glancing at the board just needs to know **what help is needed to get the card moving again**.
 
-### Thẻ bị chặn vẫn thường được tính vào WIP
+### Blocked Cards Still Typically Count in WIP
 
-Nếu hạng mục đã bắt đầu và chưa Done, nó vẫn chiếm năng lực, thời gian chờ và sự chú ý. **Ẩn thẻ blocked ra khỏi WIP** rồi tự động kéo hạng mục mới vào có thể khiến nhóm mở ngày càng nhiều việc, trong khi các hạng mục cũ không hoàn tất.
+If an item has started and is not Done, it still consumes capacity, waiting time, and attention. **Hiding blocked cards outside WIP** and automatically pulling new items causes the team to open more and more work while old items stall.
 
-Một nhóm có thể đặt chính sách ngoại lệ cho công việc bị chặn kéo dài, nhưng cần minh bạch:
+A team may adopt an exception policy for long-blocked items, provided it is transparent:
 
-- Hạng mục có còn thuộc workflow được đo không?
-- Chính sách WIP xử lý blocked ra sao?
-- Ai theo dõi và khi nào quyết định thay thế hạng mục?
-- Có làm méo số liệu cycle time, throughput hoặc việc đang dở không?
+- Does the item still belong to the measured workflow?
+- How does the WIP policy handle blocked items?
+- Who tracks it and when is replacement decided?
+- Does it distort cycle time, throughput, or active-work counts?
 
-**Nguyên tắc thực dụng:** Đừng dùng nhãn blocked như một cách “giải phóng ô WIP miễn phí”. Nếu tạm gác một hạng mục, phải thể hiện sự thay đổi theo chính sách rõ ràng và giữ dấu vết lịch sử.
+**Pragmatic rule:** Do not use the blocked label as a way to "get a free WIP slot." If putting an item on hold, reflect the change under clear policy and preserve history.
 
-## 7. Chính sách chuyển trạng thái: giảm tranh cãi và tạo dữ liệu đáng tin
+## 7. Transition Policies: Fewer Arguments, More Reliable Data
 
-Một bảng chỉ có cột nhưng không có **chính sách (explicit policies)** sẽ dẫn đến tình trạng mỗi người tự hiểu “sẵn sàng”, “đang làm”, “chờ” và “hoàn thành” khác nhau.
+A board with columns but no **explicit policies** leads everyone to interpret "ready," "in progress," "waiting," and "done" differently.
 
-Ví dụ chính sách cho workflow phát triển:
+Example policies for a development workflow:
 
-| Bước chuyển | Điều kiện rõ ràng được thống nhất | Điều cần tránh |
+| Transition | Clear Agreed Condition | What to Avoid |
 | --- | --- | --- |
-| **Backlog → Sẵn sàng** | Có mục tiêu, phạm vi đủ rõ, điều kiện chấp nhận chính và phụ thuộc lớn đã biết | Chuyển vì “ticket vừa được tạo” |
-| **Sẵn sàng → Đang phát triển** | Nhóm có năng lực WIP, chọn việc theo chính sách ưu tiên | Mỗi người kéo việc mới dù các việc cũ còn bị chặn |
-| **Đang phát triển → Chờ review** | Thay đổi đã sẵn sàng review theo tiêu chuẩn nhóm; có ngữ cảnh kiểm tra | Gửi review khi chưa thể chạy hoặc thiếu thông tin |
-| **Chờ review → Đang review** | Có người/nhóm nhận xử lý, thời điểm bắt đầu được ghi | Coi “đã có người được gán” là đang review thật |
-| **Đang review → Chờ kiểm thử** | Vấn đề phát hiện đã xử lý hoặc có quyết định cụ thể | Đẩy lỗi chưa giải quyết sang bước sau để làm đẹp cột |
-| **Chờ kiểm thử → Đang kiểm thử** | Có môi trường, dữ liệu và người xử lý phù hợp | Chuyển cột chỉ vì đã đặt lịch test |
-| **Đang kiểm thử → Chờ phát hành** | Đạt các kiểm tra/điều kiện chất lượng cần thiết | Coi kiểm thử bị bỏ qua là kiểm thử đạt |
-| **Chờ phát hành → Đã bàn giao** | Đạt chính sách kết thúc workflow; thời điểm kết thúc được ghi | Đóng thẻ trước khi đạt điều kiện đã định nghĩa |
+| **Backlog → Ready** | Target user/problem defined, basic examples and priority clear | Moving simply because "ticket was just created" |
+| **Ready → In Development** | Team has WIP capacity, item picked per priority policy | Each person pulling new work while older work stays blocked |
+| **In Development → Waiting for Review** | Change ready for review per team standards; verification context attached | Sending to review when unrunnable or lacking details |
+| **Waiting for Review → In Review** | Someone picks up the review; start time recorded | Treating "assigned" as actively reviewing |
+| **In Review → Waiting for Testing** | Findings resolved or explicitly decided | Pushing unresolved bugs downstream to make columns look neat |
+| **Waiting for Testing → In Testing** | Environment, data, and tester available | Moving columns just because testing was scheduled |
+| **In Testing → Waiting for Release** | Necessary checks/quality gates passed | Treating skipped tests as passed tests |
+| **Waiting for Release → Delivered** | Workflow finish policy met; finish timestamp recorded | Closing cards before defined criteria are satisfied |
 
-Đây là **chính sách mẫu để học tập**, không phải khuôn mẫu áp dụng cho mọi dự án. Nếu có một bước sửa lỗi quay lại phát triển, nhóm cần thể hiện **chuyển động ngược** trung thực thay vì giả vờ công việc chỉ luôn đi tiến.
+These are **learning sample policies**, not a template for every project. If defects loop back to development, show **backward movement** honestly instead of pretending work always moves forward.
 
-### Một trạng thái nên trả lời ba câu hỏi
+### A State Should Answer Three Questions
 
-- **Ai/nhóm nào hoặc hoạt động nào có khả năng tiến hành bước này?**
-- **Điều kiện nào để hạng mục vào và rời bước?**
-- **Làm sao biết thẻ đang được xử lý thực sự hay chỉ chờ?**
+- **Who or what activity can perform this step?**
+- **What conditions govern entering and leaving this step?**
+- **How do we tell a card is actively worked vs. merely waiting?**
 
-Nếu không trả lời được ba câu hỏi, tên cột có thể quá mơ hồ để giúp quản lý dòng công việc.
+If those three questions cannot be answered, the column name may be too vague to manage flow.
 
-## 8. Giới hạn WIP và cơ chế kéo việc: hoàn tất trước khi bắt đầu thêm
+## 8. WIP Limits and Pull: Finish Before Starting More
 
-**WIP (work in progress)** là số hạng mục đã bắt đầu nhưng chưa hoàn thành trong ranh giới workflow đã định. **Giới hạn WIP** giúp nhóm ngăn mở quá nhiều việc, phát hiện nghẽn và tập trung đưa những hạng mục đang làm đến Done.
+**WIP (work in progress)** is the count of items started but not finished within the defined workflow boundary. **WIP limits** help a team avoid opening too much work, surface congestion, and focus on moving active items to Done.
 
-Ví dụ một nhóm đặt các giới hạn:
+Example limits set by a team:
 
-| Vị trí | WIP limit minh họa |
+| Location | Illustrative WIP Limit |
 | --- | ---: |
-| Đang phát triển | 3 |
-| Đang review | 2 |
-| Đang kiểm thử | 2 |
-| **Toàn bộ phần đang thực hiện từ phát triển tới kiểm thử** | **6** |
+| In Development | 3 |
+| In Review | 2 |
+| In Testing | 2 |
+| **Entire active stretch from dev through testing** | **6** |
 
-Các số là **giả định thử nghiệm**, phải được hiệu chỉnh bằng năng lực và dữ liệu thực tế. Nếu chỉ giới hạn cột đang xử lý nhưng không giới hạn tổng lượng việc gồm hàng đợi, nhóm có thể tiếp tục tích tụ hàng chờ vô hạn.
+Numbers are **hypothetical trials** and must be calibrated with actual capacity and data. Limiting only active columns without limiting total work including queues lets queues grow unbounded.
 
-### Pull thay vì push
+### Pull Instead of Push
 
-**Push:** Một hạng mục vừa viết mã xong lập tức được đẩy sang “Chờ kiểm thử”, trong khi kiểm thử đang quá tải; đồng thời Developers lại bắt đầu thêm ba story.
+**Push:** As soon as coding finishes on an item, it is pushed into "Waiting for Testing" while testing is overloaded, and Developers immediately start three more stories.
 
-**Pull:** Khi còn năng lực tại bước tiếp theo, nhóm nhận một hạng mục sẵn sàng theo chính sách đã thống nhất. Khi không còn năng lực, cả nhóm xem cách giúp **hoàn tất việc đang chờ** thay vì chỉ đẩy thêm việc tới nút thắt.
+**Pull:** When capacity opens downstream, the team pulls a ready item under agreed policies. When no capacity remains, the team looks for ways to **finish waiting items** rather than piling more work onto the bottleneck.
 
 ~~~mermaid
 flowchart LR
-    A["Sẵn sàng"] --> B["Phát triển"]
-    B --> C["Hàng đợi review"]
+    A["Ready"] --> B["Development"]
+    B --> C["Review Queue"]
     C --> D["Review"]
-    D --> E["Hàng đợi kiểm thử"]
-    E --> F["Kiểm thử"]
+    D --> E["Testing Queue"]
+    E --> F["Testing"]
     F --> G["Done"]
-    H["Khi bước sau có năng lực, kéo việc phù hợp"] -.-> C
+    H["When downstream has capacity, pull eligible work"] -.-> C
     H -.-> E
 ~~~
 
-Điều cần tối ưu là **dòng giá trị toàn hệ thống**, không phải giữ tất cả cá nhân bận 100%. Một Developer hỗ trợ tái hiện lỗi kiểm thử có thể giúp một story hoàn thành sớm hơn so với việc bắt đầu story mới của riêng mình.
+What needs optimizing is **system-wide value flow**, not keeping every individual 100% busy. One Developer helping reproduce a test failure may get a story to Done sooner than starting a fresh story of their own.
 
-### Vượt WIP limit cần được nhìn thấy
+### Exceeding a WIP Limit Must Be Visible
 
-Giới hạn WIP không phải công cụ để trừng phạt. Nếu phát sinh sự cố nghiêm trọng buộc nhóm vượt giới hạn, hãy ghi rõ **lý do, ảnh hưởng và chính sách ngoại lệ**, rồi xem lại. Khi vượt giới hạn lặp đi lặp lại mà không được thảo luận, con số WIP limit chỉ còn là trang trí.
+A WIP limit is not a punitive tool. If a severe incident forces exceeding a limit, record **the reason, impact, and exception policy**, then review it later. When limits are breached repeatedly without discussion, the WIP limit number becomes mere decoration.
 
-### Giới hạn WIP không tự giải quyết phụ thuộc
+### WIP Limits Do Not Solve Dependencies by Themselves
 
-Nếu toàn bộ công việc bị chặn vì chưa có quyền sử dụng API, chỉ giảm WIP sẽ không làm hệ thống vận hành. Nhóm phải **tháo gỡ nguyên nhân thực**: phối hợp với đầu mối, thử tích hợp sớm, thay đổi chính sách cấp quyền hoặc chia lát cắt phù hợp.
+If all work is blocked awaiting API permissions, lowering WIP alone will not get the system moving. The team must **remove the real root cause**: coordinate with owners, test integrations early, adjust permission policies, or slice work appropriately.
 
-## 9. Trực quan hóa thời gian chờ, tuổi công việc và xu hướng nghẽn
+## 9. Visualizing Waiting Time, Work Item Age, and Congestion Trends
 
-Bảng cho biết **việc đang ở đâu**; số liệu thời gian giúp biết **đã ở đó bao lâu** và **xu hướng có trở nên xấu hơn không**.
+The board shows **where work sits**; time metrics show **how long it has been there** and **whether trends are worsening**.
 
-### Bốn phép đo dòng công việc cơ bản
+### Four Fundamental Flow Metrics
 
-| Thước đo | Định nghĩa thực dụng | Câu hỏi giúp trả lời |
+| Metric | Pragmatic Definition | Question It Answers |
 | --- | --- | --- |
-| **WIP** | Số hạng mục đã bắt đầu nhưng chưa kết thúc workflow ở một thời điểm | Nhóm đang mở bao nhiêu việc? |
-| **Throughput** | Số hạng mục hoàn thành trong một khoảng thời gian theo quy ước | Dòng công việc thực tế hoàn tất được bao nhiêu? |
-| **Work Item Age** | Thời gian đã trôi qua của một hạng mục đang WIP, tính từ mốc bắt đầu đã định | Việc đang làm có già hơn mức thường thấy không? |
-| **Cycle Time** | Thời gian trôi qua từ mốc bắt đầu đến khi hạng mục hoàn thành | Việc đã hoàn tất thường mất bao lâu? |
+| **WIP** | Items started but not finished in the workflow at a point in time | How much work does the team currently have open? |
+| **Throughput** | Items completed in a period under agreed rules | How much work is the flow actually finishing? |
+| **Work Item Age** | Elapsed time of an active WIP item since the defined start milestone | Is work in progress aging beyond typical levels? |
+| **Cycle Time** | Elapsed time from start milestone to completion of a finished item | How long do completed items typically take? |
 
-**Lead time** cũng được dùng rộng rãi, thường tính từ mốc yêu cầu được tiếp nhận tới khi bàn giao. Cần ghi rõ mốc nào được áp dụng; nếu một tổ chức định nghĩa lead time từ thời điểm cam kết bắt đầu, không nên so sánh trực tiếp với đội đo từ ngày khách hàng gửi yêu cầu.
+**Lead time** is also widely used, often measured from request intake to delivery. Always state which milestones apply; if one organization measures lead time from commitment while another measures from customer submission, do not compare them directly.
 
-Thời gian blocked, thời gian chờ riêng từng cột và thời gian xử lý thực có thể giúp giải thích **vì sao cycle time cao**, chứ không chỉ biết tổng số ngày.
+Blocked duration, per-column waiting time, and active touch time help explain **why cycle time is high**, beyond just knowing total days.
 
-### Ví dụ tính thời gian của một story
+### Example Timing Calculation for One Story
 
-Giả sử một story trải qua các khoảng **ngày làm việc không chồng lấn** sau khi được nhận vào workflow:
+Suppose a story spends **non-overlapping business days** after entering the workflow:
 
-| Hoạt động | Thời gian minh họa |
+| Activity | Illustrative Duration |
 | --- | ---: |
-| Phát triển trực tiếp | 2 ngày |
-| Chờ review | 3 ngày |
-| Review trực tiếp | 0,5 ngày |
-| Chờ kiểm thử, trong đó có 2 ngày blocked vì môi trường | 3 ngày |
-| Kiểm thử trực tiếp | 0,5 ngày |
-| Chờ phát hành | 1 ngày |
-| **Tổng cycle time** | **10 ngày** |
+| Active development | 2 days |
+| Waiting for review | 3 days |
+| Active review | 0.5 days |
+| Waiting for testing, including 2 days blocked by environment | 3 days |
+| Active testing | 0.5 days |
+| Waiting for release | 1 day |
+| **Total cycle time** | **10 days** |
 
-Tổng thời gian xử lý trực tiếp trong ví dụ là **3 ngày** (2 + 0,5 + 0,5); thời gian chờ là **7 ngày** (3 + 3 + 1). Nếu nhóm dùng cách tính **flow efficiency** đơn giản:
+Total active touch time here is **3 days** (2 + 0.5 + 0.5); waiting time is **7 days** (3 + 3 + 1). Using a simple **flow efficiency** formula:
 
 \[
-\text{Flow efficiency}=\frac{\text{thời gian xử lý trực tiếp}}{\text{cycle time}}\times100\%=\frac{3}{10}\times100\%=30\%.
+\text{Flow efficiency}=\frac{\text{active processing time}}{\text{cycle time}}\times100\%=\frac{3}{10}\times100\%=30\%.
 \]
 
-Chỉ số 30% không có nghĩa “nhân viên chỉ làm việc 30% thời gian”. Nó nói rằng **trong hành trình của story này**, phần thời gian được nhóm phân loại là xử lý chủ động chiếm 30%. Thành viên vẫn có thể làm những hạng mục khác trong lúc story xếp hàng.
+30% does not mean "staff only worked 30% of the time." It means **along this story's journey**, active processing accounted for 30% of elapsed time. Team members could still work on other items while the story queued.
 
-Hai ngày blocked **nằm trong ba ngày chờ kiểm thử**; không được cộng thêm lần nữa vào tổng cycle time. Nếu đo thời gian theo giờ lịch thay vì ngày làm việc, cần thay đổi cách tính nhất quán. Những số liệu này chỉ minh họa, không đại diện cho một dự án thực tế.
+The two blocked days **are already inside the three testing-wait days**; do not add them a second time to total cycle time. When measuring in calendar hours instead of business days, apply the convention consistently. These numbers are illustrative only and do not represent a real project.
 
-### Work Item Age giúp can thiệp trước khi quá muộn
+### Work Item Age Enables Intervention Before It Is Too Late
 
-Cycle time chỉ có sau khi việc hoàn thành. **Work Item Age** cho biết một hạng mục **chưa hoàn tất** đã nằm trong workflow bao lâu, nên hữu ích khi nhóm xem bảng mỗi ngày.
+Cycle time is known only after work finishes. **Work Item Age** tells how long an **unfinished** item has been in the workflow, making it useful in daily board reviews.
 
-Ví dụ:
+Example:
 
-- Story A: đang phát triển, tuổi 1 ngày.
-- Story B: chờ review, tuổi 7 ngày.
-- Story C: blocked ở kiểm thử, tuổi 11 ngày.
+- Story A: in development, age 1 day.
+- Story B: waiting for review, age 7 days.
+- Story C: blocked in testing, age 11 days.
 
-Ngay cả khi WIP chưa vượt giới hạn, story C vẫn cần được điều tra vì có thể **đang già hơn phần lớn hạng mục tương tự**. Nên dựa vào phân phối cycle time của nhóm để đặt tín hiệu cảnh báo, tránh tự đặt ngưỡng toàn ngành không có căn cứ.
+Even if WIP is still within limits, Story C requires investigation because it may be **aging beyond most similar items**. Base warning signals on your team's cycle time distribution instead of copying arbitrary industry thresholds.
 
-## 10. Cumulative Flow Diagram: xem hàng đợi lớn dần ở đâu
+## 10. Cumulative Flow Diagram: Seeing Where Queues Grow
 
-**Cumulative Flow Diagram (CFD)** là biểu đồ thể hiện số lượng tích lũy các hạng mục theo trạng thái trong thời gian. Độ dày của một dải trạng thái có thể cho thấy lượng hạng mục đang nằm tại trạng thái đó.
+A **Cumulative Flow Diagram (CFD)** displays cumulative counts of items per state over time. The vertical thickness of a state band shows how many items sit in that state.
 
-### Diễn giải đơn giản
+### Simple Interpretation
 
-- Nếu dải **chờ kiểm thử** ngày càng dày, hạng mục vào hàng chờ có thể nhiều hơn hạng mục được lấy ra xử lý.
-- Nếu nhiều dải WIP cùng dày lên, tổng lượng việc đang làm dở có thể đang tăng.
-- Nếu đường hạng mục hoàn thành tăng đều trong khi WIP tương đối ổn định, dòng công việc có thể ổn định hơn.
-- Nếu đường hoàn thành gần như phẳng trong khi WIP tăng, cần điều tra nút thắt hoặc công việc bị chặn.
+- If the **waiting for testing** band keeps widening, items may be entering the queue faster than they are tested.
+- If several WIP bands thicken together, total unfinished work may be climbing.
+- If the completed line climbs steadily while WIP stays relatively stable, flow may be healthier and steadier.
+- If the completed line flattens while WIP climbs, investigate bottlenecks or blocked work.
 
-CFD **không tự xác định nguyên nhân**. Để hiểu vì sao hàng đợi tăng, cần kiểm tra chính sách, loại công việc, thời gian bị chặn, phụ thuộc và năng lực thực tế.
+A CFD **does not automatically pinpoint root causes**. To understand why queues grow, inspect policies, work types, blocked time, dependencies, and real capacity.
 
-### Khi nào biểu đồ dễ gây hiểu sai?
+### When Can the Chart Mislead?
 
-Nếu nhóm:
+If a team:
 
-- Đổi tên hoặc thêm cột giữa kỳ nhưng không lưu lịch sử trạng thái;
-- Chuyển thẻ blocked sang cột riêng khiến chúng “biến mất” khỏi hàng đợi ban đầu;
-- Đóng và mở lại thẻ theo một quy ước khác nhau;
-- Đếm task con cùng với story cha;
+- Renames or adds columns mid-period without preserving state history;
+- Moves blocked cards to a separate column so they "disappear" from their original queue;
+- Closes and reopens cards inconsistently;
+- Counts subtasks alongside parent stories;
 
-thì biểu đồ có thể thay đổi do **cách ghi dữ liệu**, không phải do dòng công việc tốt hơn hay xấu đi. Vì vậy cần **giữ chính sách và cách đo ổn định hoặc ghi rõ thời điểm thay đổi**.
+then the chart shifts due to **data recording changes**, not because flow improved or worsened. Therefore **keep policies and measurement stable, or explicitly mark convention changes**.
 
-### Không suy diễn quá nhiều từ một ảnh chụp
+### Don't Over-Interpret a Single Snapshot
 
-Một bảng có 5 thẻ chờ kiểm thử chưa đủ để kết luận kiểm thử là nút thắt dài hạn. Cần xem **thời gian tồn đọng, tốc độ đến/rời hàng chờ, loại hạng mục và giai đoạn sản phẩm**. Một đợt tích hợp lớn có thể tạo hàng chờ tạm thời; nếu xu hướng kéo dài nhiều tuần, nguyên nhân đáng điều tra hơn.
+Seeing 5 cards waiting for testing on one day is not enough to prove testing is a long-term bottleneck. Examine **backlog duration, arrival/departure rates, item types, and product phase**. A large integration batch can cause a temporary queue; a multi-week trend merits deeper investigation.
 
-## 11. Tín hiệu trực quan hỗ trợ quyết định mà không gây nhiễu
+## 11. Visual Signals That Support Decisions Without Noise
 
-Một bảng Kanban có thể dùng màu sắc, nhãn, biểu tượng, swimlane hoặc đường viền để làm nổi thông tin. Nhưng **quá nhiều màu và nhãn khiến mọi việc trở nên “đặc biệt” như nhau**.
+A Kanban board can use colors, tags, icons, swimlanes, or borders to highlight details. Yet **too many colors and tags make everything look equally "special."**
 
-Các tín hiệu nên có quy tắc:
+Signals should follow clear rules:
 
-| Tín hiệu | Mục đích | Chính sách ví dụ |
+| Signal | Purpose | Example Policy |
 | --- | --- | --- |
-| **BLOCKED** | Nhận biết hạng mục không thể tiến triển | Luôn ghi lý do, thời điểm bắt đầu và hành động tiếp theo |
-| **Aging** | Nhìn hạng mục già hơn thông thường | So với phân phối lịch sử hoặc mục tiêu thời gian đã thống nhất |
-| **Loại dịch vụ / class of service** | Phân biệt nhóm công việc cần chính sách xử lý khác nhau | Ví dụ sự cố khẩn cấp, công việc tiêu chuẩn, hạng mục có ngày hạn bắt buộc |
-| **Swimlane** | Gom nhóm thẻ theo một chiều có ích | Có thể theo loại công việc hoặc khách hàng, tránh tạo quá nhiều luồng ưu tiên riêng |
-| **Phụ thuộc** | Biết hạng mục đang đợi kết quả từ nơi khác | Liên kết tới hạng mục hoặc đầu mối xử lý |
-| **WIP limit** | Làm lộ nơi nhóm đã mở quá nhiều việc | Hiển thị số thẻ hiện tại và giới hạn trên cột/vùng phù hợp |
+| **BLOCKED** | Identify items unable to progress | Always log reason, start timestamp, and next action |
+| **Aging** | Spot items older than usual | Compare against historical distribution or agreed time targets |
+| **Class of service** | Distinguish work groups needing different handling | e.g., urgent incidents, standard work, fixed-date items |
+| **Swimlane** | Group cards along a useful dimension | By work type or customer, avoiding excessive separate priority lanes |
+| **Dependency** | Show items awaiting results elsewhere | Link to dependent item or owner |
+| **WIP limit** | Expose where too much work is open | Display current count vs. limit on columns/zones |
 
-### “Expedite” không phải nhãn để ai cũng chọn
+### "Expedite" Is Not a Tag Anyone Can Pick
 
-Một số workflow có lớp dịch vụ **expedite** cho sự cố thật sự khẩn cấp. Nhóm nên định nghĩa điều kiện vào, quyền quyết định, giới hạn sử dụng và cách minh bạch công việc bị trì hoãn. Nếu mọi ticket đều có nhãn **Urgent**, nhãn ấy không giúp chọn việc nữa.
+Some workflows have an **expedite** class of service for genuine emergencies. Define entry rules, authorization, usage limits, and how delayed work is made visible. If every ticket carries an **Urgent** tag, the tag stops helping prioritize.
 
-Một lỗi làm lộ dữ liệu người dùng có thể đòi hỏi ứng phó theo quy trình sự cố của tổ chức. **Không cần bỏ qua các kiểm soát an toàn bắt buộc** chỉ vì hạng mục được xếp expedite.
+A bug exposing user data may demand response under organizational incident procedures. **Never bypass mandatory safety controls** merely because an item is marked expedite.
 
-### Chú ý khả năng tiếp cận
+### Mind Accessibility
 
-Đừng dùng **chỉ màu đỏ/xanh** để thể hiện blocked/unblocked, vì có người khó phân biệt màu. Kết hợp màu với **từ “BLOCKED”, biểu tượng, trạng thái văn bản và cấu trúc rõ ràng** để bảng dễ đọc hơn trên nhiều thiết bị.
+Never rely **solely on red/green colors** to indicate blocked/unblocked, as some people struggle to distinguish colors. Combine color with **the word "BLOCKED," icons, text labels, and clear structure** so the board stays readable across devices.
 
-## 12. Case study: giải phóng hàng đợi kiểm thử trong một đội Agile
+## 12. Case Study: Clearing a Testing Queue in an Agile Team
 
-**Bối cảnh giả định:** Nhóm phát triển nền tảng học trực tuyến có mục tiêu giúp học viên tiếp tục bài từ tiến độ đã lưu. Họ sử dụng Kanban để quản lý việc cải thiện sản phẩm và sửa lỗi.
+**Hypothetical context:** An e-learning platform team aims to help learners resume lessons from saved progress. They use Kanban to manage product improvements and bug fixes.
 
-### 12.1. Ảnh chụp bảng trước khi thay đổi
+### 12.1. Board Snapshot Before Changes
 
-| Thẻ | Vị trí | Tuổi minh họa | Ghi chú |
+| Card | Location | Illustrative Age | Notes |
 | --- | --- | ---: | --- |
-| PBI-201: Hiển thị danh sách bài đang học | Đang phát triển | 2 ngày | Gần xong UI |
-| PBI-202: Khôi phục tiến độ sau tải lại | Chờ review | 6 ngày | Đợi người hiểu API |
-| PBI-203: Thông báo khi chưa lưu thành công | Chờ review | 5 ngày | Thiếu ví dụ về lỗi mạng |
-| PBI-204: Ngăn ghi đè tiến độ mới bằng dữ liệu cũ | Chờ kiểm thử | 9 ngày | **Blocked:** môi trường test lỗi |
-| PBI-205: Đồng bộ tiến độ giữa thiết bị | Chờ kiểm thử | 8 ngày | Đợi quy tắc xử lý xung đột |
-| PBI-206: Lọc khóa học theo chủ đề | Đang phát triển | 1 ngày | Vừa được kéo vào |
-| PBI-207: Sửa lỗi đăng xuất sai | Đang kiểm thử | 4 ngày | Có test còn lỗi |
+| PBI-201: Show list of in-progress lessons | In Development | 2 days | UI nearly done |
+| PBI-202: Restore progress after reload | Waiting for Review | 6 days | Waiting on API specialist |
+| PBI-203: Warn when save fails | Waiting for Review | 5 days | Missing network-error examples |
+| PBI-204: Prevent stale data overwriting new progress | Waiting for Testing | 9 days | **Blocked:** test env broken |
+| PBI-205: Sync progress across devices | Waiting for Testing | 8 days | Waiting on conflict-resolution rules |
+| PBI-206: Filter courses by topic | In Development | 1 day | Just pulled |
+| PBI-207: Fix incorrect logout bug | In Testing | 4 days | Some tests still failing |
 
-Từ bảng, nhóm có thể thấy **nhiều việc cũ đang chờ** và vẫn kéo thêm việc mới vào phát triển. Nhưng chỉ đếm số thẻ chưa đủ: cần xem nguyên nhân của PBI-204/205 và khả năng hỗ trợ review PBI-202/203.
+From the board, the team sees **many older items waiting** while new items are still pulled into development. Simply counting cards isn't enough: they need to investigate why PBI-204/205 are stuck and how to support reviewing PBI-202/203.
 
-### 12.2. Kiểm tra nguyên nhân, không chỉ đổi nhãn
+### 12.2. Inspecting Causes Instead of Just Changing Labels
 
-Nhóm trao đổi và phát hiện:
+The team discusses and discovers:
 
-1. **PBI-202:** Không có thời gian review được dành rõ khi chuyên gia API vừa làm dự án khác. Cần chia sẻ kiến thức và phối hợp review sớm.
-2. **PBI-203:** Tiêu chí chấp nhận không nói rõ thông báo nào hiển thị khi API chưa xác nhận lưu thành công. Cần trao đổi nghiệp vụ và kiểm thử.
-3. **PBI-204:** Môi trường kiểm thử không truy cập được dịch vụ tiến độ. Cần đầu mối hạ tầng, tái hiện và xử lý quyền kết nối.
-4. **PBI-205:** Quy tắc xung đột chưa được quyết định. Cần làm rõ với Product Owner và người có quyền quyết định nghiệp vụ trước khi kiểm thử hành vi.
+1. **PBI-202:** No dedicated review time was set aside while the API specialist worked on another project. Need knowledge sharing and early collaborative review.
+2. **PBI-203:** Acceptance criteria did not specify what message to show when the API fails to confirm a save. Needs business and testing alignment.
+3. **PBI-204:** The test environment cannot reach the progress service. Needs infrastructure contact, reproduction, and connection permissions.
+4. **PBI-205:** Conflict-resolution rules are undecided. Need Product Owner and business decision-makers to clarify before testing behavior.
 
-Các nguyên nhân **khác nhau** nên hành động cũng khác nhau. Một cột chung “Blocked” không thể thay thế phần phân tích này.
+Because causes **differ**, actions differ too. A generic "Blocked" column cannot replace this analysis.
 
-### 12.3. Một cải tiến quy trình nhỏ
+### 12.3. A Small Process Improvement
 
-Nhóm thỏa thuận thử trong hai tuần:
+The team agrees to a two-week trial:
 
-- Khi một hạng mục chờ review quá khoảng thời gian nội bộ đã thống nhất, Developers ưu tiên giúp hoàn tất trước khi mở story mới.
-- Trước khi chuyển sang chờ kiểm thử, người thực hiện và kiểm thử cùng kiểm tra **các ví dụ chấp nhận quan trọng**.
-- Thẻ blocked giữ nguyên cột hiện tại nhưng có **nhãn, thời điểm, nguyên nhân, đầu mối và lần xem lại**.
-- WIP toàn bộ phần đang thực hiện được quản lý để không tạo thêm hàng chờ vô hạn.
-- Mỗi lần họp ngắn, nhóm xem **thẻ già nhất và thẻ bị chặn**, thay vì lần lượt đọc báo cáo của từng người.
+- Once an item waits in review beyond an agreed internal threshold, Developers prioritize finishing it before opening a new story.
+- Before moving to waiting for testing, implementers and testers check **key acceptance examples** together.
+- Blocked cards stay in their current column with **label, timestamp, reason, contact, and review time**.
+- Total active WIP is managed to prevent unbounded queues.
+- In each brief sync, the team inspects **the oldest cards and blocked cards** instead of round-robin individual status updates.
 
-### 12.4. Cách đo xem thử nghiệm có hiệu quả
+### 12.4. Measuring Whether the Trial Works
 
-| Chỉ số | Điều nhóm quan sát | Cần kiểm tra thêm |
+| Metric | What the Team Observes | Extra Checks Needed |
 | --- | --- | --- |
-| **Số thẻ chờ review/kiểm thử** | Hàng đợi có bớt tích tụ không? | Có phải thẻ bị chuyển sang cột khác để che tồn đọng? |
-| **Tuổi của hạng mục đang WIP** | Thẻ cũ có được hoàn tất không? | Có ưu tiên hạng mục thật sự quan trọng không? |
-| **Thời gian blocked** | Trở ngại có được tháo gỡ sớm hơn không? | Có ngừng ghi blocked dù vấn đề chưa hết không? |
-| **Throughput và cycle time** | Dòng công việc có ổn định hơn không? | Hạng mục có bị chia khác đi làm dữ liệu khó so không? |
-| **Lỗi sau bàn giao** | Tốc độ tốt hơn có đi kèm chất lượng không? | Không bỏ kiểm thử hoặc áp lực đóng thẻ sớm |
-| **Phản hồi người học** | Khả năng lưu/khôi phục tiến độ có đáng tin hơn không? | Cần đủ dữ liệu và bối cảnh quan sát |
+| **Cards waiting for review/testing** | Are queues shrinking? | Were cards shifted to another column to hide backlog? |
+| **Age of WIP items** | Are old cards finishing? | Are genuinely important items prioritized? |
+| **Blocked duration** | Are impediments cleared sooner? | Did people stop flagging blockers prematurely? |
+| **Throughput and cycle time** | Is flow steadier? | Were items sliced differently, skewing comparisons? |
+| **Post-delivery defects** | Does better speed maintain quality? | No skipped testing or pressure to close early |
+| **Learner feedback** | Is progress save/restore more reliable? | Need sufficient data and observation context |
 
-Nếu hai tuần đầu bảng trông “thưa thẻ” hơn nhưng người dùng vẫn mất tiến độ, nhóm chưa thể kết luận đã cải thiện sản phẩm. **Mục tiêu cuối cùng là tạo giá trị và giảm thời gian nhận phản hồi đáng tin cậy**, không phải chỉ làm cho bảng gọn.
+If the board looks "cleaner" after two weeks yet users still lose progress, the team cannot claim the product improved. **The ultimate goal is delivering value and getting reliable feedback faster**, not merely tidying the board.
 
-## 13. Nhịp phản hồi: dùng bảng để phối hợp, không chỉ cập nhật trạng thái
+## 13. Feedback Cadence: Use the Board to Coordinate, Not Just Update Status
 
-Bảng Kanban cần được sử dụng trong những cuộc trao đổi tạo quyết định. Một nhịp vận hành thực tế có thể gồm:
+A Kanban board must drive decision-making conversations. A practical operating cadence can include:
 
-### 13.1. Xem dòng công việc hằng ngày
+### 13.1. Daily Flow Review
 
-Một cuộc trao đổi ngắn có thể tập trung:
+A short sync can focus on:
 
-1. **Hạng mục nào gần hoàn thành nhất?** Có thể giúp nó tới Done không?
-2. **Thẻ nào già bất thường hoặc đang blocked?** Nguyên nhân và hành động kế tiếp?
-3. **Hàng đợi nào đang tích tụ?** Có cần đổi cách phối hợp hoặc giới hạn kéo việc mới?
-4. **Khi nào thực sự có năng lực để kéo hạng mục tiếp theo?**
-5. **Có rủi ro nào ảnh hưởng việc giao giá trị hoặc chất lượng?**
+1. **Which item is closest to completion?** Can we help it reach Done?
+2. **Which cards are unusually old or blocked?** What are the cause and next action?
+3. **Which queue is building up?** Do we need to adjust collaboration or limit pulling new work?
+4. **When is there genuine capacity to pull the next item?**
+5. **Are any risks threatening value delivery or quality?**
 
-Một số nhóm chọn xem bảng **từ phải sang trái** để ưu tiên hoàn tất công việc. Đây là **kỹ thuật gợi ý**, không phải luật bắt buộc.
+Some teams walk the board **from right to left** to prioritize finishing work. This is a **suggested technique**, not a mandatory rule.
 
-### 13.2. Replenishment: chọn việc mới khi có năng lực
+### 13.2. Replenishment: Selecting New Work When Capacity Opens
 
-Nhóm cần chính sách đưa hạng mục mới từ nguồn được ưu tiên vào workflow. Các câu hỏi hữu ích:
+Teams need a policy for bringing new items from the prioritized source into the workflow. Helpful questions:
 
-- Công việc có liên quan mục tiêu sản phẩm hoặc rủi ro cần xử lý?
-- Có đủ thông tin để bắt đầu an toàn?
-- Có năng lực WIP thực sự không?
-- Có phải tạm dừng hoặc bỏ việc nào để nhận việc khẩn cấp?
+- Does the work tie to the product goal or an urgent risk?
+- Is enough information available to start safely?
+- Is real WIP capacity available?
+- Must any item be paused or dropped to accommodate urgent work?
 
-Không nhất thiết biến mỗi lần chọn việc thành cuộc họp dài. Nhưng cần rõ **ai được quyết định thứ tự, ai chọn việc và điều kiện nào cho phép kéo việc**.
+Selection does not require a long meeting every time. Just keep clear **who orders priorities, who selects work, and what conditions permit pulling**.
 
-### 13.3. Xem kết quả bàn giao
+### 13.3. Reviewing Delivery Outcomes
 
-Khi một hạng mục tới Done, nhóm có thể xem phản hồi người dùng, số liệu lỗi hoặc giới hạn vừa phát hiện. Những thông tin đó quay lại Product Backlog hoặc nguồn ưu tiên để nhóm thích ứng.
+When an item reaches Done, the team can examine user feedback, defect counts, or newly uncovered constraints. Those insights feed back into the Product Backlog or priority source so the team adapts.
 
-### 13.4. Review mức dịch vụ và rủi ro dòng công việc
+### 13.4. Service-Level and Flow-Risk Review
 
-Theo chu kỳ phù hợp, nhóm xem phân phối cycle time, throughput, hàng đợi, tuổi hạng mục và những blocker lặp lại. Nếu phần lớn thẻ bị chặn vì cấp quyền môi trường, cải tiến có thể cần **người có thẩm quyền ngoài nhóm**, không thể giải quyết chỉ bằng đổi cột.
+At a suitable cadence, inspect cycle time distribution, throughput, queues, item age, and recurring blockers. If most cards stall awaiting environment permissions, fixing it may require **authority outside the team**, not just renaming columns.
 
-**Điều kiện thành công:** Phản hồi từ bảng dẫn tới thay đổi có thể kiểm chứng, không chỉ thêm một cuộc họp báo cáo.
+**Success condition:** Board feedback leads to verifiable changes, not just another status-reporting meeting.
 
-## 14. Kanban và Scrum: trực quan hóa có thể bổ trợ Sprint Goal
+## 14. Kanban and Scrum: Visualization Can Support the Sprint Goal
 
-**Kanban không bắt buộc dùng Sprint**, còn **Scrum** có các accountability, event, artifact và commitment được định nghĩa riêng. Một Scrum Team có thể áp dụng các thực hành Kanban để **tăng tính minh bạch của Sprint Backlog và quản lý dòng công việc** mà không bỏ Sprint Goal.
+**Kanban does not require Sprints**, whereas **Scrum** defines specific accountabilities, events, artifacts, and commitments. A Scrum Team can apply Kanban practices to **increase Sprint Backlog transparency and manage flow** without abandoning the Sprint Goal.
 
-Ví dụ trong Daily Scrum, Developers nhìn bảng:
+For example, during Daily Scrum, Developers inspect the board:
 
-- Một hạng mục đang blocked vì API chưa xác nhận lưu.
-- Hai hạng mục đang chờ kiểm thử, một hạng mục cần đạt DoD để hoàn thành Sprint Goal.
-- WIP đã đạt giới hạn nội bộ.
+- One item is blocked because the API does not confirm saves yet.
+- Two items are waiting for testing, and one item needs to meet DoD to fulfill the Sprint Goal.
+- Internal WIP is at its limit.
 
-Developers có thể **điều chỉnh kế hoạch phối hợp để hoàn tất lát cắt đang làm**, thay vì chỉ báo cáo mỗi người đã làm gì hôm qua. Scrum Master có thể huấn luyện việc dùng bảng, nhưng không mặc nhiên trở thành người giao việc.
+Developers can **adapt their collaboration plan to finish active slices**, rather than merely reporting what each person did yesterday. The Scrum Master may coach board usage without automatically becoming a task dispatcher.
 
-Trong Scrum:
+In Scrum:
 
-- **Product Owner** chịu trách nhiệm quản lý Product Backlog và thứ tự ưu tiên.
-- **Developers** chịu trách nhiệm kế hoạch trong Sprint Backlog và chất lượng Increment.
-- **Sprint Goal** là commitment của Sprint Backlog, **Definition of Done** là commitment của Increment.
-- Thực hành Kanban giúp nhìn luồng, **không thay đổi các accountability hoặc biến mọi sự kiện Scrum thành buổi báo cáo bảng**.
+- **Product Owner** is accountable for Product Backlog management and ordering.
+- **Developers** are accountable for the Sprint Backlog plan and Increment quality.
+- **Sprint Goal** is the Sprint Backlog commitment, and **Definition of Done** is the Increment commitment.
+- Kanban practices aid flow visibility; **they do not alter accountabilities or turn every Scrum event into a board-reporting session**.
 
-### XP có thể giảm hàng chờ kỹ thuật
+### XP Can Reduce Technical Queues
 
-Các thực hành của **Extreme Programming (XP)** như TDD, lập trình cặp, tích hợp liên tục và tái cấu trúc có thể giảm thời gian chờ phát hiện lỗi:
+**Extreme Programming (XP)** practices such as TDD, pair programming, continuous integration, and refactoring can cut defect-detection delays:
 
-- **Pair programming** giúp một số vấn đề review hoặc chia sẻ kiến thức được xử lý ngay khi lập trình.
-- **Continuous Integration** giúp nhóm không đợi cuối Sprint mới biết thay đổi không tích hợp được.
-- **TDD và kiểm thử tự động** hỗ trợ kiểm tra thường xuyên và giảm số vòng sửa lỗi.
+- **Pair programming** resolves some review and knowledge-sharing issues directly during coding.
+- **Continuous Integration** avoids waiting until Sprint end to discover integration failures.
+- **TDD and automated tests** enable frequent checks and fewer rework loops.
 
-Những kỹ thuật này không loại bỏ mọi hàng đợi, nhưng giúp nhóm thử cách **giảm thời gian chờ có nguyên nhân kỹ thuật** mà vẫn giữ chất lượng.
+These techniques do not eliminate every queue, yet they help teams **reduce waiting caused by technical friction** while maintaining quality.
 
-## 15. Khi làm việc phân tán hoặc có nhiều đội cùng tham gia
+## 15. When Working Distributed or Across Multiple Teams
 
-Ở đội làm việc từ xa, bảng số nên đủ minh bạch để người không tham gia cuộc gọi vẫn biết thẻ nào cần hỗ trợ. Nhưng **công cụ số không tự bảo đảm thông tin đúng** nếu thẻ chỉ được cập nhật mỗi tuần.
+In remote teams, a digital board should stay clear enough that someone outside a call still sees which cards need help. Yet **digital tools do not ensure accurate info** if cards are updated only once a week.
 
-### Một số quy ước hữu ích
+### Helpful Conventions
 
-- Người tham gia cập nhật **trạng thái tại thời điểm chuyển bước**, không đợi cuối tuần để nhớ lại.
-- Khi blocked, ghi **nguyên nhân và lần xem lại**; không chỉ gắn một nhãn đỏ.
-- Người phụ trách bước tiếp theo nhận được ngữ cảnh cần thiết mà không phải tìm qua nhiều đoạn chat.
-- Các công việc từ nhiều đội được **liên kết bằng phụ thuộc có thể tra cứu**, không tạo danh sách ưu tiên mâu thuẫn.
-- Dashboard cho các bên liên quan cần phân biệt **công việc đang xử lý, hàng đợi, blocked và Done**.
-- Những thông tin hạn chế quyền truy cập được lưu tại hệ thống phù hợp, không đặt công khai trên thẻ.
+- Update **state at the moment of transition**, rather than trying to recall at week's end.
+- When blocked, log **cause and next review time**; don't just slap on a red label.
+- Pass sufficient context to the next step's owner so they don't hunt through chat threads.
+- Cross-team items use **traceable dependency links**, avoiding conflicting priority lists.
+- Stakeholder dashboards should distinguish **active work, queues, blocked, and Done**.
+- Restricted-access data stay in secured systems rather than publicly on cards.
 
-### Nếu nhiều đội cùng làm một sản phẩm
+### When Multiple Teams Build One Product
 
-Một sản phẩm có thể có nhiều bảng vận hành ở các cấp độ kỹ thuật khác nhau, nhưng cần tránh mỗi bảng tuyên bố một thứ tự ưu tiên không tương thích. Với nhiều Scrum Team cùng phát triển một sản phẩm, Scrum Guide yêu cầu họ cùng chia sẻ **Product Goal, Product Backlog và Product Owner**.
+One product may have multiple operational boards at different technical levels, yet avoid boards declaring incompatible priority orders. When multiple Scrum Teams work on one product, the Scrum Guide requires sharing **one Product Goal, one Product Backlog, and one Product Owner**.
 
-**“Một nguồn ưu tiên có thẩm quyền” không có nghĩa mọi chi tiết kỹ thuật phải nằm trong cùng một bảng khổng lồ.** Có thể liên kết bảng của các đội với Product Backlog chung, giữ ranh giới và quyền quyết định rõ.
+**"One authoritative priority source" does not mean stuffing every technical detail onto one giant board.** Teams can link their boards to the shared Product Backlog while keeping boundaries and decision rights clear.
 
-## 16. Những phản mẫu dễ gặp khi trực quan hóa Kanban
+## 16. Common Anti-Patterns When Visualizing Kanban
 
-| Phản mẫu | Hệ quả | Cách điều chỉnh |
+| Anti-Pattern | Consequence | Adjustment |
 | --- | --- | --- |
-| **Chỉ dùng To do – Doing – Done dù có nhiều bước chờ** | Không thấy nút thắt cụ thể | Tách những hàng đợi có ý nghĩa và đo thời gian chờ |
-| **Chia quá nhiều cột cho hành động nhỏ** | Bảng khó đọc, cập nhật tốn công | Dùng cột cho các trạng thái quyết định được; việc nhỏ là checklist hoặc trạng thái phụ |
-| **Chuyển mọi thẻ bị chặn vào cột Blocked** | Mất thông tin công việc bị chặn tại bước nào | Dùng tín hiệu blocked trên thẻ và giữ trạng thái gốc; có chính sách nếu dùng cột riêng |
-| **Thẻ blocked không có nguyên nhân hay hành động** | Không ai biết tháo gỡ thế nào | Ghi lý do, thời điểm, đầu mối và lần xem lại |
-| **Blocked tự động không tính WIP** | Việc dở phình to, người dùng vẫn chờ | Tính nhất quán theo ranh giới WIP và chính sách ngoại lệ minh bạch |
-| **Mỗi người luôn phải có việc mới để bắt đầu** | Dồn việc tới review và test, cycle time tăng | Ưu tiên hoàn tất công việc và giúp nút thắt |
-| **Mọi thẻ đều khẩn cấp** | Không có cách chọn thứ tự thật | Định nghĩa class of service và quyền sử dụng nhãn |
-| **Không có chính sách chuyển cột** | Dữ liệu trạng thái không đáng tin | Công bố điều kiện vào/ra và cách xử lý ngoại lệ |
-| **Đóng thẻ khi code xong dù chưa kiểm thử** | Throughput tăng giả, lỗi sau bàn giao tăng | Định nghĩa Done phù hợp với chất lượng và bàn giao |
-| **Đếm cả story và task con trong throughput** | Sai lệch số lượng công việc hoàn thành | Thống nhất đơn vị đo và tránh đếm hai lần |
-| **Tập trung số ticket, không nhìn tuổi** | Hạng mục lâu ngày bị lãng quên | Xem Work Item Age và các thẻ già nhất |
-| **Dùng bảng để giám sát cá nhân** | Mọi người che giấu khó khăn hoặc làm đẹp trạng thái | Dùng bảng để phối hợp và cải tiến hệ thống công việc |
-| **Chỉ nhìn bảng mà không trò chuyện với người dùng** | Luồng nhanh nhưng giá trị sản phẩm không rõ | Kết nối kết quả bàn giao với phản hồi và Product Goal |
-| **Đổi định nghĩa trạng thái liên tục** | CFD, cycle time khó so sánh theo thời gian | Ghi thời điểm thay đổi quy ước và điều chỉnh cách phân tích |
+| **Using only To do – Doing – Done despite many wait steps** | Specific bottlenecks stay hidden | Separate meaningful queues and measure wait time |
+| **Too many columns for tiny actions** | Hard-to-read board, high update cost | Use columns for decision-relevant states; use checklists or sub-states for micro-steps |
+| **Moving all blocked cards into a Blocked column** | Loses track of where work stalled | Flag blocked on the card and keep its original state; set a clear policy if using a separate column |
+| **Blocked cards without reason or action** | Nobody knows how to unblock | Record reason, timestamp, contact, and next review |
+| **Automatically excluding blocked work from WIP** | Unfinished work balloons while users still wait | Count consistently under WIP boundaries and transparent exception rules |
+| **Everyone must always start new work** | Piles work into review and test; cycle time grows | Prioritize finishing work and helping bottlenecks |
+| **Every card is urgent** | Impossible to prioritize genuinely | Define classes of service and label permissions |
+| **No column transition policies** | Unreliable state data | Publish entry/exit conditions and exception rules |
+| **Closing cards when coded before testing** | Artificial throughput, higher post-delivery defects | Align Done with quality and delivery standards |
+| **Counting both stories and subtasks in throughput** | Distorts completed work count | Standardize unit of measure and avoid double counting |
+| **Watching ticket count, ignoring age** | Old items get forgotten | Watch Work Item Age and oldest cards |
+| **Using the board for individual surveillance** | People hide problems or polish status | Use the board to coordinate and improve the work system |
+| **Staring at the board without talking to users** | Fast flow with unclear product value | Connect delivery outcomes to feedback and Product Goal |
+| **Constantly changing state definitions** | CFD and cycle time lose comparability over time | Log convention change dates and adjust analysis |
 
-## 17. Bài thực hành: thiết kế và vận hành một bảng Kanban
+## 17. Practice Exercise: Designing and Operating a Kanban Board
 
-### Bối cảnh
+### Context
 
-Một nhóm phát triển nền tảng học trực tuyến nhận các yêu cầu:
+An e-learning platform team receives these requirements:
 
-- Người học thấy tiến độ đã lưu khi mở lại bài.
-- Người học nhận biết việc lưu thất bại do mất mạng.
-- Người quản trị có thể lọc những bài chưa hoàn thành.
-- API tiến độ phải chống ghi đè dữ liệu mới bằng dữ liệu cũ.
-- Nhóm hỗ trợ muốn giảm số ticket hỏi “tôi đã học tới đâu?”.
+- Learners see saved progress when reopening a lesson.
+- Learners are notified when saving fails due to network loss.
+- Admins can filter incomplete lessons.
+- Progress API must prevent stale data from overwriting newer progress.
+- Support wants fewer tickets asking "how far did I get?"
 
-Nhóm có Developers, người kiểm thử và sự phụ thuộc vào môi trường tích hợp; họ thường bị ùn việc ở bước review và kiểm thử. Dữ liệu, thời gian và chính sách trong bài tập là **giả định để thực hành**.
+The team includes Developers, testers, and a shared integration environment dependency; work frequently piles up in review and testing. Data, times, and policies in the exercise are **hypothetical for practice**.
 
-### Nhiệm vụ A — Vẽ ranh giới và các cột
+### Task A — Draw Boundaries and Columns
 
-Thiết kế bảng từ lúc PBI được chọn để thực hiện đến lúc được bàn giao theo chính sách chất lượng. Một phương án:
+Design a board from when a PBI is selected for execution until delivered under quality policy. One option:
 
 ~~~text
-Backlog đã sắp thứ tự (chưa tính WIP)
+Ordered Backlog (not counted in WIP)
                  |
                  v
-Sẵn sàng -> Phát triển -> Chờ review -> Review -> Chờ test -> Test -> Done
+Ready -> In Dev -> Waiting Review -> Review -> Waiting Test -> Test -> Done
 ~~~
 
-Hãy giải thích:
+Explain:
 
-1. Những cột nào là **hàng đợi**, những cột nào là **đang xử lý**?
-2. Mốc nào dùng để bắt đầu đo **cycle time**, mốc nào kết thúc?
-3. “Done” có nghĩa **đạt DoD**, **đã phát hành** hay **đã được sử dụng**? Vì sao chọn?
-4. Nếu một story cần quay lại phát triển sau kiểm thử, biểu diễn ra sao?
-5. Những hạng mục chưa được chọn từ backlog có được tính vào WIP không?
+1. Which columns are **queues**, and which are **active processing**?
+2. Which milestone starts measuring **cycle time**, and which ends it?
+3. Does "Done" mean **meets DoD**, **released**, or **adopted in use**? Why?
+4. If a story returns to development after testing, how is it shown?
+5. Do unselected backlog items count toward WIP?
 
-**Gợi ý:** Không có một sơ đồ bắt buộc. Nhóm phải làm rõ **định nghĩa cột và ranh giới**, tránh trộn hạng mục chưa cam kết với công việc đã bắt đầu.
+**Hint:** No single diagram is mandatory. Clarify **column definitions and boundaries**, avoiding mixing uncommitted backlog items with started work.
 
-### Nhiệm vụ B — Đánh dấu blocked mà không mất trạng thái
+### Task B — Flagging Blocked Without Losing State
 
-Thẻ **PBI-308** đang ở **Chờ kiểm thử** thì môi trường tích hợp ngừng hoạt động. Hãy bổ sung:
+Card **PBI-308** is in **Waiting for Testing** when the integration environment goes down. Add:
 
 ~~~text
 ID: PBI-308
-Trạng thái hiện tại: Chờ kiểm thử
-Blocked: Có
-Lý do: Môi trường tích hợp không truy cập được dịch vụ tiến độ
-Bắt đầu blocked: (ghi thời điểm thực tế)
-Đầu mối hỗ trợ: (nhóm/người phù hợp)
-Hành động kế tiếp: (một bước có thể thực hiện)
-Xem lại: (thời điểm cụ thể)
+Current state: Waiting for Testing
+Blocked: Yes
+Reason: Integration environment cannot reach progress service
+Blocked since: (record actual timestamp)
+Support contact: (appropriate team/person)
+Next action: (one concrete step)
+Review: (specific timestamp)
 ~~~
 
-**Câu hỏi:** Nếu nhóm chuyển thẻ sang “Blocked” rồi không ghi nó đã ở hàng chờ nào, việc phân tích nút thắt sẽ sai lệch ra sao? Nếu thẻ vẫn chưa Done, có nên âm thầm loại khỏi WIP không?
+**Question:** If the team moves the card to "Blocked" without keeping track of which queue it was in, how will bottleneck analysis suffer? If the card is not Done yet, should it quietly drop out of WIP?
 
-### Nhiệm vụ C — Đếm WIP và tìm hàng đợi
+### Task C — Counting WIP and Spotting Queues
 
-Giả sử bảng có:
+Suppose the board shows:
 
-| Trạng thái | Số thẻ |
+| State | Cards |
 | --- | ---: |
-| Đang phát triển | 3 |
-| Chờ review | 4 |
-| Đang review | 1 |
-| Chờ kiểm thử | 5 |
-| Đang kiểm thử | 2 |
+| In Development | 3 |
+| Waiting for Review | 4 |
+| In Review | 1 |
+| Waiting for Testing | 5 |
+| In Testing | 2 |
 
-1. **Tính tổng WIP** nếu tất cả đều nằm trong workflow đang thực hiện.
-2. Có bao nhiêu thẻ **đang xử lý** và bao nhiêu thẻ **đang xếp hàng**?
-3. Nếu một trong năm thẻ chờ kiểm thử bị blocked, WIP có tự giảm không?
-4. Nhóm có nên bắt đầu thêm một story trong khi hàng chờ kiểm thử đang dài không? Nêu điều kiện để quyết định.
+1. **Calculate total WIP** if all sit within the execution workflow.
+2. How many cards are **actively processed** vs. **queuing**?
+3. If one of the five waiting-for-testing cards is blocked, does WIP drop automatically?
+4. Should the team start another story while the testing queue is long? State decision criteria.
 
-**Gợi ý:** Tổng WIP là **15**; **6 thẻ đang xử lý** (3 + 1 + 2) và **9 thẻ chờ** (4 + 5). Một thẻ blocked vẫn thuộc WIP theo ranh giới của bài tập. Cần điều tra năng lực và tuổi thẻ trước khi quyết định kéo việc mới.
+**Hint:** Total WIP is **15**; **6 active cards** (3 + 1 + 2) and **9 waiting cards** (4 + 5). A blocked card still belongs in WIP under this exercise's boundaries. Inspect capacity and card age before deciding to pull new work.
 
-### Nhiệm vụ D — Tính thời gian chờ
+### Task D — Calculating Waiting Time
 
-Một thẻ mất **2 ngày phát triển, 3 ngày chờ review, 0,5 ngày review, 3 ngày chờ kiểm thử, 0,5 ngày kiểm thử và 1 ngày chờ phát hành**, theo các khoảng ngày làm việc không chồng lấn.
+A card takes **2 days development, 3 days waiting review, 0.5 days review, 3 days waiting test, 0.5 days testing, and 1 day waiting release**, across non-overlapping business days.
 
-1. Tính **cycle time** từ lúc bắt đầu phát triển tới Done.
-2. Tính **thời gian xử lý trực tiếp** và **thời gian chờ**.
-3. Tính flow efficiency theo công thức thời gian xử lý/cycle time.
-4. Giả sử 2 ngày trong khoảng chờ kiểm thử được ghi blocked. Có cộng thêm 2 ngày vào cycle time không?
-5. Đề xuất một cải tiến để giảm chờ mà không bỏ kiểm thử hoặc hạ chất lượng.
+1. Calculate **cycle time** from development start to Done.
+2. Calculate **active processing time** and **waiting time**.
+3. Calculate flow efficiency as active processing time / cycle time.
+4. Suppose 2 days of the testing wait were marked blocked. Should 2 more days be added to cycle time?
+5. Propose an improvement to reduce wait time without skipping testing or lowering quality.
 
-**Đáp án tham khảo:** Cycle time **10 ngày**, xử lý trực tiếp **3 ngày**, chờ **7 ngày**, flow efficiency **30%**. Hai ngày blocked là **một phần của ba ngày chờ kiểm thử**, không được cộng thêm lần nữa.
+**Reference Answer:** Cycle time **10 days**, active processing **3 days**, waiting **7 days**, flow efficiency **30%**. The two blocked days are **part of the three testing-wait days** and must not be added twice.
 
-### Nhiệm vụ E — Chọn một thử nghiệm cải tiến trong hai tuần
+### Task E — Picking a Two-Week Improvement Experiment
 
-Nhóm thấy hàng chờ review và kiểm thử ngày càng dài. Đề xuất một thử nghiệm, chẳng hạn:
+The team sees review and testing queues lengthening. Propose an experiment, such as:
 
-> “Giới hạn số story mới được bắt đầu; mỗi ngày ưu tiên giúp thẻ gần Done và những thẻ bị chặn lâu nhất; làm rõ tiêu chí kiểm thử trước khi chuyển sang hàng đợi.”
+> "Cap new stories started; daily prioritize helping cards near Done and longest-blocked cards; verify testing criteria before moving into queues."
 
-Hãy ghi:
+Record:
 
-- **Giả thuyết:** Vì sao thay đổi này sẽ giảm thời gian chờ?
-- **Chính sách cụ thể:** Khi nào được kéo việc, ai điều phối trở ngại?
-- **Tín hiệu:** Work Item Age, queue length, cycle time, throughput, lỗi sau bàn giao.
-- **Thời điểm xem lại:** Sau hai tuần với dữ liệu đủ bối cảnh.
-- **Điều kiện dừng hoặc sửa:** Nếu chất lượng giảm hoặc hạng mục quan trọng bị bỏ quên, phải điều chỉnh.
+- **Hypothesis:** Why will this change reduce wait time?
+- **Concrete policy:** When may work be pulled, and who coordinates impediments?
+- **Signals:** Work Item Age, queue length, cycle time, throughput, post-delivery defects.
+- **Review point:** After two weeks with full context data.
+- **Stop or adjust criteria:** If quality drops or critical items are neglected, adjust immediately.
 
-### Nhiệm vụ F — Thảo luận trường hợp khẩn cấp
+### Task F — Discussing an Emergency Case
 
-Giả sử nhóm nhận tin một lỗ hổng đã được xác nhận có thể làm lộ dữ liệu học viên. Workflow đang đạt WIP limit.
+Suppose the team receives confirmation of a vulnerability that could expose learner data. The workflow is at its WIP limit.
 
-Hãy mô tả cách:
+Describe how to:
 
-1. Kích hoạt xử lý sự cố theo chính sách bảo mật và thẩm quyền phù hợp.
-2. Thể hiện hạng mục khẩn cấp trên bảng và giải thích **việc nào sẽ bị trì hoãn**.
-3. Duy trì việc kiểm chứng chất lượng và bảo vệ dữ liệu.
-4. Ghi nhận tác động tới cycle time, WIP và công việc thường lệ.
-5. Sau sự cố, cập nhật những cải tiến phòng ngừa vào backlog.
+1. Trigger incident response under security policy and proper authority.
+2. Show the urgent item on the board and clarify **which work gets paused**.
+3. Maintain quality verification and data protection.
+4. Log impacts on cycle time, WIP, and routine work.
+5. Afterward, add preventive improvements to the backlog.
 
-Không nên dùng “expedite” để bỏ qua kiểm soát an toàn hoặc làm mọi hạng mục khác biến mất khỏi số liệu.
+Never use "expedite" to bypass safety checks or make other items vanish from metrics.
 
-## 18. Checklist vận hành bảng Kanban
+## 18. Kanban Board Operations Checklist
 
-- [ ] **Ranh giới workflow** từ bắt đầu đến kết thúc đã được công bố.
-- [ ] **Đơn vị công việc** dùng để đo WIP/throughput đã thống nhất, tránh đếm story và task hai lần.
-- [ ] Các trạng thái phản ánh **quy trình thực**, không chỉ tên phòng ban hoặc cảm giác “đang làm”.
-- [ ] Những hàng đợi có ảnh hưởng lớn được **nhìn thấy riêng** khỏi hoạt động đang xử lý.
-- [ ] Nhóm phân biệt **waiting bình thường** với **blocked** theo chính sách rõ.
-- [ ] Thẻ blocked có **lý do, thời điểm, đầu mối, hành động và lúc xem lại**.
-- [ ] Không che blocked bằng cách **loại thẻ khỏi WIP** khi nó vẫn chưa kết thúc.
-- [ ] Các bước chuyển có **điều kiện vào/ra** để dữ liệu đáng tin cậy.
-- [ ] **WIP limit** áp dụng cho vùng có ý nghĩa và được xem xét khi vượt.
-- [ ] Nhóm ưu tiên **hoàn tất hạng mục đang làm** trước khi kéo thêm việc không cần thiết.
-- [ ] **Tuổi hạng mục và thời gian chờ** được theo dõi, không chỉ đếm số thẻ.
-- [ ] Cycle time, throughput và các chỉ số khác có **mốc đo nhất quán**.
-- [ ] Khi xem bảng, nhóm chọn **hành động tháo gỡ nút thắt**, không chỉ báo cáo từng người.
-- [ ] Trạng thái **Done** gắn với điều kiện chất lượng và bàn giao đã thống nhất.
-- [ ] Có vòng nhận **phản hồi người dùng và vận hành** để cải tiến backlog và workflow.
+- [ ] **Workflow boundaries** from start to finish are published.
+- [ ] **Unit of work** for WIP/throughput is agreed, avoiding counting both stories and subtasks.
+- [ ] States reflect the **real process**, not merely department names or vague "in progress."
+- [ ] High-impact queues are **visible separately** from active work.
+- [ ] The team distinguishes **normal waiting** from **blocked** under clear policy.
+- [ ] Blocked cards include **reason, start time, contact, action, and review time**.
+- [ ] Blocked items are never hidden by **removing them from WIP** while unfinished.
+- [ ] Transitions have **entry/exit criteria** so state data remain trustworthy.
+- [ ] **WIP limits** apply to meaningful zones and breaches are reviewed.
+- [ ] The team prioritizes **finishing active items** before pulling unnecessary new work.
+- [ ] **Item age and wait time** are tracked, not just card counts.
+- [ ] Cycle time, throughput, and other metrics use **consistent boundaries**.
+- [ ] Board reviews produce **bottleneck-clearing actions**, not merely individual reports.
+- [ ] **Done** aligns with agreed quality and delivery conditions.
+- [ ] **User and operational feedback loops** feed backlog and workflow improvements.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao bảng To do – Doing – Done có thể che thời gian chờ thực tế?
-2. Một workflow Kanban cần xác định những ranh giới nào trước khi đo WIP và cycle time?
-3. Phân biệt cột **đang xử lý**, cột **hàng đợi** và **tín hiệu blocked**.
-4. Khi nào nên tách cột “Chờ review” khỏi “Đang review”? Khi nào chia quá nhiều cột gây hại?
-5. Vì sao một thẻ bị chặn nên giữ thông tin trạng thái gốc?
-6. Thẻ bị chặn chưa Done có thường còn được tính vào WIP không? Vì sao?
-7. Bốn thông tin tối thiểu của một thẻ blocked là gì?
-8. Chính sách rõ về điều kiện chuyển cột giúp nhóm tránh những vấn đề nào?
-9. Cơ chế pull khác push ở điểm nào, và vì sao có thể cải thiện dòng công việc?
-10. WIP cao nhưng throughput không tăng có thể cho biết điều gì cần điều tra?
-11. Work Item Age khác cycle time ra sao và hữu ích khi nào?
-12. Tại sao không được cộng thời gian blocked thêm lần nữa nếu nó đã nằm trong thời gian chờ?
-13. Một CFD có dải chờ kiểm thử ngày càng dày gợi ý điều gì, và vì sao chưa đủ kết luận nguyên nhân?
-14. Nhóm nên làm gì khi phát sinh sự cố thật sự khẩn cấp trong lúc WIP đã đạt giới hạn?
-15. Cách dùng Kanban nào hỗ trợ Daily Scrum mà không thay Sprint Goal?
-16. Vì sao một bảng gọn, ít thẻ không tự động chứng minh sản phẩm có giá trị hơn?
+1. Why can a To do – Doing – Done board hide actual waiting times?
+2. Which boundaries must a Kanban workflow define before measuring WIP and cycle time?
+3. Distinguish an **active** column, a **queue** column, and a **blocked** signal.
+4. When should "Waiting for Review" be split from "In Review"? When do too many columns cause harm?
+5. Why should a blocked card preserve its original state info?
+6. Does an unfinished blocked card normally still count in WIP? Why?
+7. What are the four minimum pieces of information on a blocked card?
+8. What problems do clear column transition policies prevent?
+9. How does pull differ from push, and why can it improve flow?
+10. What might high WIP without rising throughput indicate for investigation?
+11. How does Work Item Age differ from cycle time, and when is it useful?
+12. Why must blocked duration not be added again if it already sits inside wait time?
+13. What does a widening waiting-for-testing band on a CFD suggest, and why is it insufficient to prove root cause?
+14. What should a team do when a genuinely urgent incident occurs while WIP is at its limit?
+15. How can Kanban support Daily Scrum without replacing the Sprint Goal?
+16. Why does a clean, low-card board not automatically prove a more valuable product?
 
-**Ghi nhớ:** Trực quan hóa trong Kanban không dừng ở việc chuyển thẻ qua các cột. Một bảng có ích phải làm rõ **công việc đang thực sự được xử lý, những hàng đợi đang kéo dài thời gian bàn giao và các trở ngại ngăn tiến triển**. Hãy giữ trạng thái blocked minh bạch, áp dụng chính sách và giới hạn WIP có ý nghĩa, đo tuổi cùng thời gian chờ, rồi ưu tiên **hoàn tất và học từ phản hồi** thay vì liên tục bắt đầu việc mới. Giá trị của bảng Kanban nằm ở **những quyết định tốt hơn về dòng công việc và sản phẩm**, không ở số thẻ được kéo hay màu sắc của dashboard.
+**Key Takeaway:** Visualization in Kanban goes beyond dragging cards across columns. A useful board clarifies **what work is actively processed, which queues lengthen delivery, and which impediments block progress**. Keep blocked status transparent, apply meaningful policies and WIP limits, track item age and wait times, and prioritize **finishing and learning from feedback** over continuously starting new work. A Kanban board's value lies in **better decisions about workflow and product**, not in card movements or dashboard colors.

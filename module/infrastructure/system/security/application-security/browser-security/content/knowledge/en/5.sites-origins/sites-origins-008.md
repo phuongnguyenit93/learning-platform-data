@@ -1,89 +1,89 @@
-# Đánh đổi site và origin
+# Site and Origin Trade-Offs
 
-Khi thiết kế ứng dụng web, lựa chọn **đặt giao diện, API, nội dung người dùng và dịch vụ đăng nhập ở cùng origin, khác origin nhưng cùng site, hay ở các site riêng** quyết định trực tiếp đến khả năng cách ly, cách gửi cookie, cách chia sẻ dữ liệu và độ phức tạp vận hành. Không có một cách bố trí tên miền phù hợp với mọi hệ thống: ranh giới càng tách bạch có thể càng giảm phạm vi ảnh hưởng của mã độc, nhưng thường cần thêm CORS, cơ chế trao đổi thông điệp, cấu hình cookie và kiểm thử tích hợp.
+When designing a web application, choosing **whether to place the frontend, API, user content, and authentication service on the same origin, on different origins within the same site, or on separate sites** directly determines isolation capabilities, cookie delivery, data sharing, and operational complexity. No single domain layout fits every system: stricter boundaries can shrink the blast radius of malicious code, yet often require additional CORS, cross-origin messaging, cookie configuration, and integration testing.
 
-Bài học thuộc chương **Site và origin** của module **Browser Security** (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). Nội dung phân tích ranh giới giữa trình duyệt, origin, cookie và ứng dụng web để làm rõ **Same-Origin Policy (SOP)**, **CORS**, cơ chế cách ly, và quan hệ với phòng vệ **XSS, CSRF, clickjacking** bằng **CSP, Trusted Types, security headers** cùng kiểm chứng thực tế.
+This lesson belongs to the **Sites and Origins** chapter of the **Browser Security** module (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). It analyzes boundaries between the browser, origins, cookies, and web applications to clarify the **Same-Origin Policy (SOP)**, **CORS**, isolation mechanisms, and their relationship to defending against **XSS, CSRF, and clickjacking** using **CSP, Trusted Types, and security headers** alongside practical verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Xác định hai URL **same-origin**, **cross-origin nhưng same-site**, hay **cross-site**; giải thích tại sao việc phân loại quan trọng.
-2. Đánh giá lợi ích và chi phí bảo mật khi dùng chung origin hoặc tách subdomain/site cho frontend, API, SSO, nội dung người dùng và bên thứ ba.
-3. Phân biệt ranh giới **SOP/CORS/DOM/storage** với ranh giới **SameSite/cookie/CSRF**.
-4. Thiết kế luồng đăng nhập và API bằng cookie có phạm vi tối thiểu, CORS allowlist và xác thực/phân quyền ở server.
-5. Nhận diện rủi ro từ **subdomain không đáng tin cậy**, Domain cookie, iframe, `postMessage` và cơ chế cách ly.
-6. Dùng DevTools quan sát một cặp URL **cùng site nhưng khác origin** và kiểm chứng cookie được gửi độc lập với quyền đọc response.
+1. Classify two URLs as **same-origin**, **cross-origin yet same-site**, or **cross-site**, and explain why the classification matters.
+2. Evaluate security benefits and costs of sharing an origin versus separating subdomains/sites for frontends, APIs, SSO, user content, and third parties.
+3. Distinguish **SOP/CORS/DOM/storage** boundaries from **SameSite/cookie/CSRF** boundaries.
+4. Design login and API flows using minimally scoped cookies, CORS allowlists, and server-side authentication/authorization.
+5. Identify risks from **untrusted subdomains**, Domain cookies, iframes, `postMessage`, and isolation mechanisms.
+6. Use DevTools to inspect a **same-site yet cross-origin** URL pair and verify that cookie transmission operates independently of response-reading permissions.
 
-## 2. Site và origin: giống tên nhưng khác mục đích
+## 2. Site and Origin: Similar Names, Different Purposes
 
-### 2.1. Origin là ranh giới của nhiều quyền JavaScript
+### 2.1. Origin Is the Boundary for Many JavaScript Permissions
 
-Trong ngữ cảnh HTTP(S) thông thường, **origin = scheme + host + port**. Browser so sánh chính xác ba thành phần này; path, query và fragment không tính vào origin.
+In standard HTTP(S) contexts, **origin = scheme + host + port**. Browsers compare these three components strictly; path, query, and fragment do not count toward origin.
 
 ```text
 https://app.example.com:443/account?id=42
   │      │              │
-  │      │              └── port 443 (mặc định của HTTPS)
+  │      │              └── port 443 (HTTPS default)
   │      └───────────────── host app.example.com
   └──────────────────────── scheme https
 
-Origin chuẩn hóa: https://app.example.com
+Normalized origin: https://app.example.com
 ```
 
-Hai tài liệu cùng origin nhìn chung có thể tương tác với DOM của nhau theo các API được phép, chia sẻ một số storage theo origin và gửi `fetch()` cùng origin mà không cần CORS. **SOP** áp đặt giới hạn mạnh hơn khi mã web muốn đọc dữ liệu từ origin khác. Origin cũng liên quan đến phạm vi của `localStorage`, `IndexedDB`, Service Worker và các Web API khác; trình duyệt có thể áp dụng thêm cách phân vùng lưu trữ trong ngữ cảnh bên thứ ba.
+Two documents sharing an origin can generally interact with each other's DOM through permitted APIs, share certain origin-scoped storage, and send same-origin `fetch()` requests without CORS. **SOP** imposes stronger limits when web code attempts to read data from a different origin. Origin also governs the scope of `localStorage`, `IndexedDB`, Service Workers, and other Web APIs; browsers may apply additional storage partitioning in third-party contexts.
 
-### 2.2. Site là ranh giới quan trọng đối với cookie
+### 2.2. Site Is an Important Boundary for Cookies
 
-Đối với các quy tắc *schemeful same-site* hiện đại, **site** thường gồm **scheme + registrable domain**. Registrable domain được xác định dựa trên **Public Suffix List (PSL)**, vì thế không thể luôn cắt lấy đúng hai nhãn cuối của hostname.
+Under modern *schemeful same-site* rules, a **site** typically consists of **scheme + registrable domain**. Registrable domains are determined using the **Public Suffix List (PSL)**, so you cannot always take the last two labels of a hostname.
 
-Ví dụ, `shop.example.co.uk` và `api.example.co.uk` có cùng registrable domain là `example.co.uk`. Trong ví dụ HTTP(S) dưới đây, `https://app.example.com` và `https://api.example.com` **cùng site** nhưng **khác origin**. Ngược lại, `http://app.example.com` và `https://app.example.com` khác cả origin lẫn *schemeful site* do khác scheme.
+For example, `shop.example.co.uk` and `api.example.co.uk` share the registrable domain `example.co.uk`. In the HTTP(S) example below, `https://app.example.com` and `https://api.example.com` are **same-site** yet **cross-origin**. Conversely, `http://app.example.com` and `https://app.example.com` differ in both origin and *schemeful site* because their schemes differ.
 
-Quy tắc site có các trường hợp đặc biệt cho host như IP, `localhost` và scheme đặc biệt; khi thiết kế cookie trên hệ thống thực, cần kiểm tra hành vi của browser mục tiêu.
+Site rules have special cases for hosts such as IPs, `localhost`, and special schemes; when designing cookies on real systems, verify the behavior of target browsers.
 
-### 2.3. Ma trận phân loại hai URL
+### 2.3. Two-URL Classification Matrix
 
-Giả sử tài liệu hiện tại là `https://app.example.com/dashboard`:
+Suppose the current document is `https://app.example.com/dashboard`:
 
-| URL cần truy cập | Same-origin? | Same-site? | Điều cần nhớ |
+| Target URL | Same-origin? | Same-site? | Key takeaway |
 | --- | :---: | :---: | --- |
-| `https://app.example.com/api/me` | Có | Có | JavaScript gọi cùng origin; không có bài toán CORS xuyên origin |
-| `https://api.example.com/me` | Không | Có | JavaScript cần xét CORS nếu muốn đọc response; cookie `SameSite` vẫn xem là same-site |
-| `https://app.example.com:8443/me` | Không | Có | Port phân tách origin nhưng không phân tách site; cookie không lấy port làm ranh giới |
-| `http://app.example.com/me` | Không | Không | Khác scheme; còn có vấn đề bảo mật khi đi từ HTTPS xuống HTTP |
-| `https://login.example.net/authorize` | Không | Không | Cross-site; cookie và luồng đăng nhập chịu quy tắc khác |
-| `https://evil.example.com/page` | Không | Có | Nếu là subdomain kém tin cậy, **same-site không có nghĩa cùng mức tin cậy** |
+| `https://app.example.com/api/me` | Yes | Yes | JavaScript calls the same origin; no cross-origin CORS issue |
+| `https://api.example.com/me` | No | Yes | JavaScript must consider CORS to read responses; `SameSite` cookies still treat it as same-site |
+| `https://app.example.com:8443/me` | No | Yes | Port separates origin but not site; cookies do not treat port as a boundary |
+| `http://app.example.com/me` | No | No | Different scheme; also security issues downgrading from HTTPS to HTTP |
+| `https://login.example.net/authorize` | No | No | Cross-site; cookies and login flows are subject to different rules |
+| `https://evil.example.com/page` | No | Yes | If it is a low-trust subdomain, **same-site does not mean equal trust** |
 
-**Ba khái niệm cần tách riêng:**
+**Three concepts to keep separate:**
 
-- **Same-origin**: quyền tương tác của script, DOM và nhiều API/storage được quyết định phần lớn theo origin.
-- **Same-site**: các chính sách như cookie `SameSite` và request metadata `Sec-Fetch-Site` phân loại quan hệ ở mức site.
-- **Same-application/same-owner**: quan hệ nghiệp vụ do tổ chức xác định; browser **không** tự biết hai subdomain có thuộc cùng đội quản lý hay an toàn ngang nhau.
+- **Same-origin**: script, DOM, and many API/storage interaction rights are largely decided by origin.
+- **Same-site**: policies such as `SameSite` cookies and `Sec-Fetch-Site` request metadata classify relationships at the site level.
+- **Same-application/same-owner**: business relationship defined by the organization; the browser **does not** automatically know whether two subdomains belong to the same team or are equally secure.
 
-## 3. Những quyền thực sự thay đổi khi tách origin hoặc site
+## 3. Which Permissions Actually Change When Separating Origin or Site?
 
-| Tài nguyên / cơ chế | Phân chia chủ yếu theo | Hệ quả thiết kế |
+| Resource / mechanism | Primarily partitioned by | Design consequence |
 | --- | --- | --- |
-| Đọc DOM của iframe/cửa sổ | Origin, cùng các hạn chế sandbox và chính sách browser | Tách origin giảm khả năng đọc trực tiếp DOM; có thể dùng `postMessage` được kiểm tra chặt |
-| `fetch()` / XHR đọc response | Origin và CORS, cùng các chính sách bổ sung | API khác origin cần response CORS hợp lệ nếu mã browser muốn đọc |
-| `localStorage`, `IndexedDB` | Origin; đôi khi còn bị phân vùng theo top-level site/ngữ cảnh | Tách origin giúp chia kho lưu trữ; không nên giả định storage nhúng bên thứ ba luôn truy cập như first-party |
-| Cookie `Domain`, host-only, `Path` | Host/domain và path của URL request; không theo port | Khác port vẫn có thể nhận cùng cookie; `Path` không tạo biên giới tin cậy tương đương origin |
-| Cookie `SameSite` | Site của request so với ngữ cảnh site | Tách subdomain mà vẫn cùng site không tự chặn CSRF từ subdomain bị chiếm |
-| CSP `script-src`, `connect-src` | Chính sách tài liệu và danh sách nguồn được cho phép | Tách origin có thể làm tăng số điểm phải khai báo và kiểm thử CSP |
-| Framing (`frame-ancestors`) | Chính sách response của trang bị nhúng | Có thể ngăn clickjacking, không phụ thuộc đơn thuần vào việc same-site |
-| Service Worker | Origin và scope theo path đăng ký | Không thể dùng một Service Worker thông thường để điều khiển mọi subdomain tùy ý |
-| HTTP client trên server | Mạng, xác thực và chính sách server | Không chịu browser SOP/CORS; phải bảo vệ quyền truy cập và tránh SSRF |
+| Reading DOM of iframe/window | Origin, along with sandbox restrictions and browser policies | Separating origins limits direct DOM reads; strictly validated `postMessage` can be used |
+| `fetch()` / XHR response reading | Origin and CORS, plus additional policies | Cross-origin APIs need valid CORS responses if browser code wants to read them |
+| `localStorage`, `IndexedDB` | Origin; sometimes further partitioned by top-level site/context | Separating origins splits storage stores; do not assume third-party embedded storage always acts like first-party |
+| Cookie `Domain`, host-only, `Path` | Host/domain and path of request URL; not by port | Different ports can still receive the same cookie; `Path` does not establish a trust boundary equivalent to origin |
+| Cookie `SameSite` | Request site relative to site context | Splitting subdomains while remaining same-site does not automatically stop CSRF from a compromised subdomain |
+| CSP `script-src`, `connect-src` | Document policy and allowed source list | Splitting origins can increase the number of CSP declarations and tests needed |
+| Framing (`frame-ancestors`) | Response policy of the embedded page | Can prevent clickjacking, independent of simply being same-site |
+| Service Worker | Origin and registered path scope | One normal Service Worker cannot arbitrarily control every subdomain |
+| Server-side HTTP clients | Network, authentication, and server policies | Not governed by browser SOP/CORS; must enforce access controls and prevent SSRF |
 
-Không được suy từ một ranh giới sang ranh giới khác. Ví dụ **cookie được browser đính kèm** vào request không đồng nghĩa **JavaScript được đọc response**; **API cho phép CORS** cũng không có nghĩa người gọi được cấp quyền với tài khoản.
+Do not infer one boundary from another. For example, **a browser attaching cookies** to a request does not mean **JavaScript can read the response**; **an API permitting CORS** does not mean the caller is authorized for the account.
 
-## 4. Đánh đổi thứ nhất: dùng chung một origin
+## 4. Trade-Off One: Sharing a Single Origin
 
-Giả sử doanh nghiệp dùng reverse proxy để công bố cả giao diện và API dưới một host:
+Suppose an organization uses a reverse proxy to expose both the UI and API under one host:
 
 ```text
 https://app.example.com/         -> frontend
 https://app.example.com/api/...  -> backend API
-https://app.example.com/admin/   -> trang quản trị
+https://app.example.com/admin/   -> admin console
 ```
 
 ```mermaid
@@ -94,43 +94,43 @@ flowchart LR
     P --> AD[Admin UI]
 ```
 
-**Điểm thuận lợi:**
+**Advantages:**
 
-- Frontend gọi `/api/orders` theo đường dẫn tương đối; browser không cần kiểm tra CORS xuyên origin cho request đó.
-- Cookie host-only có thể dùng cho nhiều đường dẫn hợp lệ trên cùng host, giảm cấu hình cross-origin `credentials`.
-- Triển khai HTTPS, redirect, observability và quản lý DNS có thể tập trung qua một điểm vào.
-- Một số luồng đăng nhập và chia sẻ trạng thái giao diện đơn giản hơn.
+- Frontend calls `/api/orders` via relative paths; the browser does not need cross-origin CORS checks for those requests.
+- Host-only cookies work across valid paths on the same host, reducing cross-origin `credentials` configuration.
+- HTTPS, redirects, observability, and DNS management can be centralized through a single entry point.
+- Some login and UI state-sharing flows are simpler.
 
-**Chi phí và giới hạn bảo mật:**
+**Security costs and limitations:**
 
-- Các ứng dụng cùng origin chia sẻ ranh giới SOP. Nếu một trang ít tin cậy bị XSS, mã chạy ở origin đó có thể có quyền truy cập nhiều DOM API, storage và endpoint cùng origin hơn mong muốn.
-- Tách đường dẫn `/admin` và `/blog` **không** tự tạo cách ly origin. `Path` của cookie hoặc route của proxy không phải lớp phân quyền đáng tin cậy.
-- Một Service Worker có scope rộng được cài từ cùng origin có thể tác động đến nhiều request trong scope của nó; cần quản lý quyền phát hành và scope cẩn thận.
-- Cần CSP, kiểm soát nội dung có thể thực thi và phân quyền phía server để giảm phạm vi ảnh hưởng.
+- Applications sharing an origin share the SOP boundary. If a low-trust page suffers XSS, code running on that origin may access more DOM APIs, storage, and same-origin endpoints than intended.
+- Separating `/admin` and `/blog` paths **does not** create origin isolation. Cookie `Path` or proxy routes are not a reliable authorization boundary.
+- A Service Worker with a broad scope installed from the same origin can intercept many requests within its scope; deployment rights and scopes must be tightly managed.
+- CSP, executable-content controls, and server-side authorization are required to limit blast radius.
 
-**Khi phù hợp:** giao diện và API cùng một ranh giới tin cậy, do cùng đội kiểm soát và không có ứng dụng con ít tin cậy được phép phát JavaScript dưới origin đó. Không đặt tài nguyên HTML/JavaScript do người dùng tùy ý tải lên cùng origin với ứng dụng có phiên nhạy cảm.
+**When appropriate:** the UI and API share the same trust boundary, are controlled by the same team, and no lower-trust sub-application is permitted to serve JavaScript under that origin. Do not host arbitrary user-uploaded HTML/JavaScript on the same origin as an application with sensitive sessions.
 
-## 5. Đánh đổi thứ hai: khác origin nhưng vẫn cùng site
+## 5. Trade-Off Two: Cross-Origin Yet Same-Site
 
-Đây là kiến trúc phổ biến cho SPA, API, trang quản trị và các dịch vụ nội bộ:
+This is a common architecture for SPAs, APIs, admin portals, and internal services:
 
 ```text
-https://app.example.com    -> giao diện
+https://app.example.com    -> UI
 https://api.example.com    -> API
-https://admin.example.com  -> quản trị
+https://admin.example.com  -> admin
 ```
 
-Các host có **origin riêng** nhưng **cùng schemeful site** là `https://example.com`.
+The hosts have **separate origins** yet **share the schemeful site** `https://example.com`.
 
-### 5.1. Lợi ích của tách origin
+### 5.1. Benefits of Separating Origins
 
-Một trang tại `app.example.com` không được dùng SOP để đọc trực tiếp DOM của `admin.example.com`. Các origin có thể có riêng `localStorage`, `IndexedDB`, Service Worker, CSP và luồng triển khai. Điều này giúp khoanh vùng một số lỗ hổng phía client và giảm việc vô tình chia sẻ trạng thái JavaScript.
+A page at `app.example.com` cannot rely on SOP to directly read the DOM of `admin.example.com`. Each origin can have its own `localStorage`, `IndexedDB`, Service Worker, CSP, and deployment pipeline. This helps contain certain client-side vulnerabilities and prevents accidental JavaScript state sharing.
 
-Tách origin cũng cho phép mỗi ứng dụng có vòng đời triển khai, chính sách tài nguyên và cấu hình CDN riêng. Tuy nhiên, **SOP không phải phân quyền backend**: API luôn phải xác thực và kiểm tra quyền trên mỗi thao tác quan trọng.
+Separating origins also lets each application have its own release lifecycle, asset policies, and CDN configuration. However, **SOP is not backend authorization**: the API must always authenticate and check permissions on every critical operation.
 
-### 5.2. Chi phí của tách origin: CORS và cookie
+### 5.2. Costs of Separating Origins: CORS and Cookies
 
-Ví dụ JavaScript ở `https://app.example.com` gọi:
+For example, JavaScript on `https://app.example.com` calls:
 
 ```js
 const response = await fetch('https://api.example.com/profile', {
@@ -140,7 +140,7 @@ if (!response.ok) throw new Error(`HTTP ${response.status}`);
 const profile = await response.json();
 ```
 
-Server API có thể trả các header sau **khi đã cho phép origin**:
+The API server can return these headers **once the origin is permitted**:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -149,181 +149,181 @@ Vary: Origin
 Content-Type: application/json
 ```
 
-- `Access-Control-Allow-Origin` chỉ định browser origin nào được đọc response; với credentials không dùng `*`.
-- `Access-Control-Allow-Credentials: true` là yêu cầu cần có để browser cho script đọc response CORS có credentials.
-- `credentials: 'include'` cho phép browser gửi credential thích hợp với request xuyên origin; cookie vẫn chịu `Domain`, `Path`, `Secure`, `SameSite` và chính sách trình duyệt.
-- Với một số method/header, browser còn gửi preflight `OPTIONS`. API phải cho phép preflight hợp lệ; các kiểm tra xác thực/phân quyền vẫn thực hiện cho request thực.
+- `Access-Control-Allow-Origin` tells the browser which origin may read the response; with credentials, never use `*`.
+- `Access-Control-Allow-Credentials: true` is required for the browser to let scripts read credentialed CORS responses.
+- `credentials: 'include'` permits the browser to send eligible credentials with cross-origin requests; cookies remain subject to `Domain`, `Path`, `Secure`, `SameSite`, and browser policies.
+- For certain methods/headers, the browser also sends an `OPTIONS` preflight. The API must allow valid preflights; authentication/authorization checks still run on the actual request.
 
-**Cùng site không bỏ được yêu cầu CORS khi khác origin.** Ngược lại, nếu cookie `SameSite=Lax` phù hợp và request là same-site, thuộc tính này có thể **cho phép** cookie gửi đến API, bất chấp khác origin, với điều kiện `fetch()` đã chọn chế độ credentials phù hợp.
+**Being same-site does not remove the CORS requirement when cross-origin.** Conversely, if a `SameSite=Lax` cookie applies and the request is same-site, that attribute can **allow** the cookie to be sent to the API despite differing origins, provided `fetch()` selects the appropriate credentials mode.
 
-### 5.3. Cookie host-only thường tốt hơn cookie dùng chung toàn domain
+### 5.3. Host-Only Cookies Are Usually Better Than Domain-Wide Cookies
 
-API đặt phiên riêng:
+The API sets its own session:
 
 ```http
 Set-Cookie: __Host-session=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Với browser hỗ trợ tiền tố `__Host-`, cookie cần `Secure`, `Path=/`, **không có `Domain`**; khi nhận từ `api.example.com`, cookie có phạm vi host là `api.example.com`. Browser không gửi cookie này cho `app.example.com` chỉ vì hai host cùng site. Script ở `app.example.com` vẫn có thể gọi API có credentials, và browser gửi cookie host-only tới API khi các điều kiện được đáp ứng.
+In browsers supporting the `__Host-` prefix, the cookie requires `Secure`, `Path=/`, and **no `Domain`**; when received from `api.example.com`, the cookie is scoped to the host `api.example.com`. The browser does not send this cookie to `app.example.com` merely because the two hosts are same-site. Scripts on `app.example.com` can still call the API with credentials, and the browser sends the host-only cookie to the API when conditions are met.
 
-Ngược lại, cookie:
+By contrast, the cookie:
 
 ```http
 Set-Cookie: session=<opaque-value>; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-có phạm vi domain rộng hơn, thường được gửi tới `app.example.com`, `api.example.com` và các subdomain phù hợp. Đây là tiện ích khi **thực sự cần** một cookie trên nhiều subdomain, nhưng tăng nơi nhận cookie, rủi ro cấu hình và rủi ro tương tác với subdomain yếu hoặc bị chiếm quyền. Dấu chấm đầu trong `Domain=.example.com` không làm thay đổi bản chất phạm vi theo quy tắc cookie hiện đại.
+has a broader domain scope and is normally sent to `app.example.com`, `api.example.com`, and matching subdomains. This is convenient when a cookie is **genuinely needed** across multiple subdomains, yet expands the set of hosts receiving the cookie, increases configuration mistakes, and increases exposure to weak or compromised subdomains. A leading dot in `Domain=.example.com` does not change the scope semantics under modern cookie rules.
 
-`HttpOnly` ngăn JavaScript đọc trực tiếp cookie, nhưng không ngăn request được gửi kèm cookie. `Path` cũng chỉ giới hạn phạm vi gửi cookie, không phải biện pháp cách ly an toàn giữa các ứng dụng cùng origin.
+`HttpOnly` prevents JavaScript from reading the cookie directly, but does not prevent requests from carrying the cookie. `Path` also only limits where cookies are sent, and is not a secure isolation boundary between apps on the same origin.
 
-### 5.4. Rủi ro đáng chú ý: một subdomain không đáng tin cậy
+### 5.4. Crucial Risk: An Untrusted Subdomain
 
-Giả sử `https://preview.example.com` cho người ngoài tải HTML/JavaScript tùy ý, còn `https://billing.example.com` lưu phiên thanh toán. Hai origin được SOP cách ly, **nhưng vẫn cùng site**.
+Suppose `https://preview.example.com` lets external users upload arbitrary HTML/JavaScript, while `https://billing.example.com` holds billing sessions. The two origins are isolated by SOP, **yet remain same-site**.
 
-Nếu bảo vệ CSRF chỉ dựa vào `SameSite=Lax` hoặc `SameSite=Strict`, request từ `preview.example.com` đến `billing.example.com` vẫn có thể được phân loại **same-site**. Cookie phiên đủ điều kiện có thể được gửi đến billing, ngay cả khi trang preview không đọc được response do SOP/CORS. Nếu server thực hiện thay đổi trạng thái mà không xác minh ý định, đây có thể thành đường tấn công CSRF.
+If CSRF protection relies solely on `SameSite=Lax` or `SameSite=Strict`, requests from `preview.example.com` to `billing.example.com` can still be classified as **same-site**. Eligible session cookies may be sent to billing, even when the preview page cannot read the response due to SOP/CORS. If the server performs state changes without verifying intent, this can become a CSRF attack path.
 
-Vì vậy:
+Therefore:
 
-1. Không coi tất cả subdomain trong một registrable domain đều đáng tin như nhau.
-2. Bảo vệ các hành động thay đổi trạng thái bằng CSRF token hoặc cơ chế tương đương phù hợp; kiểm tra `Origin` và chính sách Fetch Metadata khi thích hợp.
-3. Kiểm tra xác thực, phân quyền và quyền sở hữu tài nguyên trên server, kể cả khi CORS giới hạn origin đọc response.
-4. Thu hẹp phạm vi cookie; hạn chế cookie `Domain` dùng chung nếu không thật sự cần.
-5. Kiểm soát DNS, CNAME và vòng đời dịch vụ để tránh **subdomain takeover**.
+1. Do not assume all subdomains under a registrable domain are equally trustworthy.
+2. Protect state-changing actions with CSRF tokens or an appropriate equivalent mechanism; validate `Origin` and Fetch Metadata policies where applicable.
+3. Enforce authentication, authorization, and resource ownership on the server, even when CORS limits which origins can read responses.
+4. Narrow cookie scope; avoid shared `Domain` cookies unless truly required.
+5. Control DNS, CNAME records, and service lifecycles to prevent **subdomain takeover**.
 
-**CORS không phải hàng rào chặn CSRF**: request có thể tới và được xử lý tại server, ngay cả khi browser không cho JavaScript ở origin khác đọc response.
+**CORS is not a barrier against CSRF**: a request can arrive and be processed by the server even when the browser refuses to let cross-origin JavaScript read the response.
 
-## 6. Đánh đổi thứ ba: tách hẳn site
+## 6. Trade-Off Three: Separating Sites Entirely
 
-Đôi khi cần cách ly mạnh hơn giữa ứng dụng chính và khu vực ít tin cậy hoặc một đối tác độc lập:
+Sometimes stronger isolation is needed between the main application and a lower-trust area or an independent partner:
 
 ```text
-https://app.example.com       -> ứng dụng chính
-https://files.example.net     -> nội dung do người dùng tải lên
-https://identity.example.org  -> nhà cung cấp danh tính / SSO
+https://app.example.com       -> main application
+https://files.example.net     -> user-uploaded content
+https://identity.example.org  -> identity provider / SSO
 ```
 
-Các URL minh họa nằm ở các **registrable domain khác nhau** và là **cross-site** với nhau.
+These illustrative URLs live on **different registrable domains** and are **cross-site** to one another.
 
-### 6.1. Điểm mạnh về cách ly
+### 6.1. Isolation Strengths
 
-Tách site tạo thêm ranh giới đối với chính sách cookie `SameSite`. Cookie host-only của ứng dụng chính cũng không bị gửi tới hostname của site nội dung khác. Đây là lợi ích quan trọng khi phục vụ HTML, SVG hoặc nội dung người dùng có thể chứa script, so với đặt cùng host hoặc subdomain cùng site với ứng dụng chính.
+Separating sites establishes an extra boundary for `SameSite` cookie policies. Host-only cookies of the main application are also never sent to the other content site's hostname. This is a major advantage when serving HTML, SVG, or user content that could contain scripts, compared to hosting on the same host or a same-site subdomain as the main app.
 
-Tuy nhiên, site riêng không có nghĩa được phép bỏ qua các biện pháp khác. Tài nguyên được phục vụ có thể bị khai thác bởi ứng dụng người dùng nếu nó nhúng mã hoạt động, thiết lập quan hệ `postMessage` quá rộng, hoặc cho phép tải tài nguyên nguy hiểm. Cần đặt `Content-Type` chính xác, `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` khi chỉ cho tải tệp, cùng CSP và chính sách nhúng phù hợp với nội dung.
+However, a separate site does not mean other controls can be skipped. Served resources can still be abused by user applications if they embed active code, establish overly broad `postMessage` handlers, or allow dangerous resource loads. Set an accurate `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` for download-only files, and appropriate CSP and framing policies for the content.
 
-### 6.2. Chi phí tích hợp tăng
+### 6.2. Increased Integration Costs
 
-Nếu ứng dụng gọi API ở site khác bằng JavaScript, vẫn cần CORS như mọi trường hợp **khác origin**. Nếu luồng xác thực dựa vào cookie trong ngữ cảnh cross-site, `SameSite=Lax` hoặc `Strict` có thể không cho gửi trong nhiều request nhúng/`fetch()`; `SameSite=None; Secure` là điều kiện cookie thường cần cho các ngữ cảnh cross-site tương ứng, nhưng **không bảo đảm** cookie được sử dụng do các browser có thể chặn hoặc phân vùng cookie bên thứ ba.
+If the application calls an API on another site from JavaScript, CORS is still required as in any **cross-origin** case. If authentication flows rely on cookies in cross-site contexts, `SameSite=Lax` or `Strict` may prevent sending in many embedded/`fetch()` requests; `SameSite=None; Secure` is the cookie condition normally needed for corresponding cross-site contexts, yet **does not guarantee** cookie usage because browsers may block or partition third-party cookies.
 
-Đối với đăng nhập SSO, nên ưu tiên một giao thức và luồng được thiết kế cho browser, ví dụ **OpenID Connect Authorization Code Flow với PKCE**, sử dụng điều hướng cấp cao và tạo session riêng tại ứng dụng sau khi xác minh đầy đủ mã và các tham số chống giả mạo. Tránh tự thiết kế cách trao đổi mật khẩu hoặc gắn mã truy cập nhạy cảm vào các URL dễ rò rỉ.
+For SSO login, prefer a protocol and flow designed for browsers, such as **OpenID Connect Authorization Code Flow with PKCE**, using top-level navigations and establishing the app's own session after thoroughly validating codes and anti-forgery parameters. Avoid rolling your own password-exchange flows or putting sensitive tokens in leak-prone URLs.
 
-Một số tình huống hợp pháp cần cookie nhúng cross-site có thể xét cơ chế cookie **`Partitioned` (CHIPS)** khi được hỗ trợ; nó phân vùng trạng thái theo ngữ cảnh top-level site, không thay thế cơ chế danh tính hay kiểm tra quyền. Khả năng hỗ trợ và chính sách theo dõi thay đổi giữa các trình duyệt, cần kiểm thử trên nhóm browser thực tế.
+Legitimate scenarios needing cross-site embedded cookies can consider **`Partitioned` cookies (CHIPS)** where supported; it partitions state by top-level site context and does not replace identity or permission checks. Browser support and tracking policies evolve across browsers, so test on the real browser matrix.
 
-### 6.3. Đừng cố làm mọi thứ thành cross-site
+### 6.3. Don't Force Everything to Be Cross-Site
 
-Tách site tăng chi phí DNS/TLS, quản lý phiên, chuyển hướng, bảo vệ logout, gửi dữ liệu giữa các origin, cấu hình CSP/CORS và hỗ trợ vận hành. Với một frontend và API hoàn toàn cùng mức tin cậy, tách site chỉ để “an toàn hơn” có thể làm hệ thống phức tạp mà không giảm được các lỗ hổng nghiệp vụ như IDOR/BOLA hoặc lỗi authorization.
+Separating sites increases costs in DNS/TLS, session management, redirects, logout protection, cross-origin messaging, CSP/CORS configuration, and operational support. For a frontend and API at the exact same trust level, separating sites merely to “be safer” can add system complexity without mitigating business-logic flaws like IDOR/BOLA or authorization bugs.
 
-Ranh giới hợp lý cần xuất phát từ **mô hình đe dọa**: đối tượng nào có thể kiểm soát mã hay nội dung, họ cần được phép đọc gì, khi một vùng bị xâm nhập thì vùng nào còn được bảo vệ, và có yêu cầu hợp tác với bên thứ ba hay không.
+Proper boundaries must follow from the **threat model**: who controls code or content, what should they be permitted to read, if one zone is compromised what else remains protected, and whether third-party integration is required.
 
-## 7. So sánh các phương án kiến trúc
+## 7. Comparing Architectural Options
 
-| Phương án | Lợi ích chính | Đánh đổi phải giải quyết | Phù hợp nhất khi |
+| Option | Key benefits | Trade-offs to manage | Best suited when |
 | --- | --- | --- | --- |
-| **A. Chung origin**: `app.example.com` phục vụ UI + `/api` | Ít cấu hình CORS, cookie và routing đơn giản | Các phần cùng origin chia sẻ ranh giới script/DOM/storage; một XSS có thể lan phạm vi tác động | Một ứng dụng và API cùng mức tin cậy, đội sở hữu chung |
-| **B. Khác origin, cùng site**: `app.example.com` + `api.example.com` | Cách ly nhiều Web API theo origin, deploy độc lập | CORS, cookie host-only, CSRF từ subdomain cùng site, quản lý allowlist | UI/API hoặc microfrontend cần tách triển khai và cách ly DOM |
-| **C. Khác site**: `app.example.com` + `files.example.net` | Tách thêm ranh giới site/cookie; giảm ghép nối với nội dung ít tin cậy | Tích hợp và đăng nhập cross-site, privacy restrictions, DNS/TLS | Nội dung người dùng, bên thứ ba, vùng có mức tin cậy thấp |
-| **D. Backend-for-Frontend (BFF)**: browser gọi cùng origin BFF; BFF gọi API khác origin | Giữ credential/API token nhạy cảm phía server, tránh CORS tại browser → BFF | Vận hành thêm server, bảo vệ CSRF/session, chống SSRF, kiểm soát quyền API | Ứng dụng browser có backend tin cậy, cần kiểm soát token phía server |
+| **A. Shared origin**: `app.example.com` serves UI + `/api` | Minimal CORS config, simpler cookies and routing | Components on the same origin share script/DOM/storage boundaries; one XSS can widen impact | One app and API share the same trust level and owning team |
+| **B. Cross-origin, same-site**: `app.example.com` + `api.example.com` | Isolates many Web APIs by origin, independent deploys | CORS, host-only cookies, CSRF from same-site subdomains, allowlist management | UI/API or microfrontends need independent deployment and DOM isolation |
+| **C. Cross-site**: `app.example.com` + `files.example.net` | Adds site/cookie boundary; decouples lower-trust content | Cross-site integration and login, privacy restrictions, DNS/TLS | User content, third parties, low-trust zones |
+| **D. Backend-for-Frontend (BFF)**: browser calls same-origin BFF; BFF calls cross-origin APIs | Keeps sensitive credentials/API tokens server-side, avoids CORS between browser → BFF | Operating an extra server, CSRF/session defense, SSRF prevention, API access control | Browser apps with a trusted backend needing server-side token control |
 
 ```mermaid
 flowchart TD
-    Q{"Các thành phần có cùng<br/>mức tin cậy?"}
-    Q -->|Có| S{"Cần tách DOM/storage<br/>hoặc triển khai?"}
-    S -->|Không| A["Cùng origin<br/>+ phân quyền server"]
-    S -->|Có| B["Khác origin, cùng site<br/>+ CORS allowlist + CSRF"]
-    Q -->|Không| R{"Có nội dung không tin cậy<br/>hoặc bên thứ ba?"}
-    R -->|Có| C["Cân nhắc site riêng<br/>+ kiểm soát nhúng/cookie"]
-    R -->|Không| D["Origin riêng<br/>+ mô hình đe dọa cụ thể"]
+    Q{"Do components share the<br/>same trust level?"}
+    Q -->|Yes| S{"Need to separate DOM/storage<br/>or deployments?"}
+    S -->|No| A["Same origin<br/>+ server authorization"]
+    S -->|Yes| B["Cross-origin, same-site<br/>+ CORS allowlist + CSRF"]
+    Q -->|No| R{"Untrusted content<br/>or third parties?"}
+    R -->|Yes| C["Consider separate site<br/>+ framing/cookie controls"]
+    R -->|No| D["Separate origin<br/>+ specific threat model"]
 ```
 
-Sơ đồ là **công cụ đặt câu hỏi kiến trúc**, không phải luật bắt buộc. Một hệ thống thật có thể kết hợp mọi phương án: BFF ở origin chính, API ở hạ tầng riêng và miền tệp tải lên ở site khác.
+This diagram is an **architectural questioning tool**, not a rigid rule. A real system may combine all options: a BFF on the primary origin, APIs on separate infrastructure, and an upload domain on another site.
 
-## 8. Phòng vệ XSS, CSRF và clickjacking trong các phương án
+## 8. XSS, CSRF, and Clickjacking Defenses Across Options
 
-### 8.1. XSS: origin là ranh giới của mã thực thi
+### 8.1. XSS: Origin Is the Code Execution Boundary
 
-Một XSS trên `app.example.com` khiến script độc hại chạy **trong origin của app**. Script có thể gọi những API mà app được phép gọi và đọc dữ liệu DOM được phép, dù session cookie có `HttpOnly`. Tách `admin.example.com` ra origin khác có thể hạn chế quyền đọc trực tiếp DOM/storage của admin, nhưng vẫn phải bảo vệ API và CSRF cho các thao tác quan trọng.
+An XSS vulnerability on `app.example.com` runs malicious script **inside the app's origin**. That script can call APIs the app is permitted to call and read accessible DOM data, even if session cookies are `HttpOnly`. Moving `admin.example.com` to another origin can block direct DOM/storage reads of admin, yet APIs and CSRF protections for critical operations remain essential.
 
 ```js
-// Không an toàn: dữ liệu người dùng được đưa vào HTML parser.
+// Unsafe: user data is passed into the HTML parser.
 output.innerHTML = new URLSearchParams(location.search).get('message') ?? '';
 
-// Dùng khi chỉ cần hiển thị văn bản.
+// Use when only plain text display is needed.
 output.textContent = new URLSearchParams(location.search).get('message') ?? '';
 ```
 
-Ưu tiên DOM API an toàn, encode đầu ra theo ngữ cảnh và sanitize HTML nếu sản phẩm cho phép HTML do người dùng nhập. Server có thể thêm CSP theo phạm vi tài liệu:
+Prefer safe DOM APIs, context-aware output encoding, and HTML sanitization if the product permits user-authored HTML. The server can attach a document-scoped CSP:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Chính sách ví dụ trên có thể chặn script inline hợp lệ của ứng dụng; cấu hình thực tế cần xét nonce/hash, framework, tài nguyên bên thứ ba và thử nghiệm với `Content-Security-Policy-Report-Only`. **Trusted Types** có thể giảm việc đưa chuỗi tùy ý vào một số DOM sink nguy hiểm (khi browser hỗ trợ và cấu hình đúng), nhưng không tự sanitize và không thay thế việc sửa lỗi XSS.
+The example policy above may block legitimate inline scripts used by the app; production configurations must account for nonces/hashes, frameworks, third-party assets, and testing with `Content-Security-Policy-Report-Only`. **Trusted Types** can curb passing arbitrary strings into dangerous DOM sinks (where supported and properly configured), though it does not sanitize on its own and does not replace fixing XSS bugs.
 
-### 8.2. CSRF: site thường rộng hơn biên giới ứng dụng tin cậy
+### 8.2. CSRF: Site Is Often Broader Than the Trusted App Boundary
 
-Cookie `SameSite` được browser áp dụng theo **site**; nó không biết trang `preview.example.com` đã bị người ngoài kiểm soát hay chưa. Vì vậy:
+`SameSite` cookies are enforced by the browser per **site**; the browser does not know whether `preview.example.com` has been taken over by outsiders. Therefore:
 
-- Dùng token chống CSRF hoặc cơ chế tương đương cho request thay đổi trạng thái khi xác thực dựa trên cookie.
-- Xác minh `Origin`/Fetch Metadata theo chính sách backend; `Sec-Fetch-Site: same-site` **không** đồng nghĩa request đến từ origin được tin cậy.
-- Không dùng GET để thay đổi dữ liệu và luôn xác thực/phân quyền tại server.
-- Nếu sử dụng **double-submit cookie**, cần thiết kế đúng để tránh cookie injection từ subdomain; token được ký và gắn với phiên là một biện pháp thường dùng.
+- Use CSRF tokens or an appropriate equivalent mechanism for state-changing requests when authentication relies on cookies.
+- Verify `Origin`/Fetch Metadata per backend policy; `Sec-Fetch-Site: same-site` does **not** mean the request originated from a trusted origin.
+- Never use GET to mutate data, and always authenticate/authorize on the server.
+- If using **double-submit cookies**, design it properly to prevent cookie injection from subdomains; signed session-bound tokens are a common approach.
 
-CORS chỉ quyết định browser có cho **script đọc response xuyên origin** hay không. Một form hoặc request đủ điều kiện vẫn có thể tác động tới server trước khi quyền đọc bị chặn.
+CORS only decides whether the browser allows **scripts to read responses across origins**. An eligible form or request can still affect the server before response reading is blocked.
 
-### 8.3. Clickjacking và giao tiếp iframe
+### 8.3. Clickjacking and Iframe Communication
 
-Khác origin có thể ngăn trang cha **đọc DOM iframe**, nhưng không tự ngăn người dùng bị lừa **bấm** vào iframe. Trang nhạy cảm không cần nhúng nên trả:
+Being cross-origin stops the parent page from **reading the iframe's DOM**, but does not automatically stop users from being tricked into **clicking** inside the iframe. Sensitive pages that do not need to be framed should return:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-`frame-ancestors` phải được gửi qua **HTTP response header**. Khi cần iframe hợp pháp, dùng allowlist origin và kiểm thử trên môi trường triển khai. Nếu hai frame khác origin cần trao đổi dữ liệu, dùng `postMessage` với `targetOrigin` cụ thể và kiểm tra `event.origin`/schema dữ liệu ở phía nhận; không dựa vào việc cùng site để coi mọi thông điệp đáng tin cậy.
+`frame-ancestors` must be sent via an **HTTP response header**. When framing is legitimately needed, use an origin allowlist and test in the target deployment environment. If two cross-origin frames need to exchange data, use `postMessage` with a specific `targetOrigin` and validate `event.origin`/payload schema on the receiving side; never trust messages simply because they are same-site.
 
-### 8.4. Các security headers giúp bổ sung ranh giới
+### 8.4. Security Headers That Reinforce Boundaries
 
-| Header / cơ chế | Mục tiêu | Đánh đổi hoặc lưu ý |
+| Header / mechanism | Purpose | Trade-offs or caveats |
 | --- | --- | --- |
-| `Content-Security-Policy` | Giới hạn script, kết nối, nhúng và một số sink | Cần chính sách riêng cho từng tài liệu/origin và kiểm thử tích hợp |
-| `X-Content-Type-Options: nosniff` | Giảm xử lý nội dung sai MIME trong một số ngữ cảnh | Phải đặt `Content-Type` phù hợp |
-| `Strict-Transport-Security` | Khuyến khích cưỡng chế HTTPS cho host sau khi browser ghi nhận chính sách | Cân nhắc kỹ `includeSubDomains` nếu không phải mọi subdomain hỗ trợ HTTPS |
-| `Cross-Origin-Resource-Policy` (CORP) | Hạn chế một số cách nhúng tài nguyên xuyên site/origin ở chế độ tải phù hợp | Không thay thế CORS để JavaScript đọc response |
-| `Cross-Origin-Opener-Policy` (COOP) | Cách ly quan hệ giữa các cửa sổ cấp cao | Có thể ảnh hưởng popup/OAuth redirect |
-| `Cross-Origin-Embedder-Policy` (COEP) | Siết yêu cầu với tài nguyên nhúng | Phải kiểm tra tài nguyên từ CDN/đối tác |
-| `Permissions-Policy` | Giới hạn một số browser features | Có thể ảnh hưởng camera, micro, geolocation |
+| `Content-Security-Policy` | Restricts scripts, connections, framing, and certain sinks | Requires per-document/origin policy and integration testing |
+| `X-Content-Type-Options: nosniff` | Reduces MIME-sniffing mismatches in certain contexts | Must set accurate `Content-Type` headers |
+| `Strict-Transport-Security` | Encourages enforcing HTTPS for the host after browser records policy | Consider `includeSubDomains` carefully if not all subdomains support HTTPS |
+| `Cross-Origin-Resource-Policy` (CORP) | Restricts certain cross-site/cross-origin resource embedding in applicable load modes | Does not replace CORS for JavaScript response reading |
+| `Cross-Origin-Opener-Policy` (COOP) | Isolates relationships between top-level windows | Can affect popups/OAuth redirects |
+| `Cross-Origin-Embedder-Policy` (COEP) | Tightens requirements on embedded resources | Must audit CDN/partner assets |
+| `Permissions-Policy` | Restricts certain browser features | Can affect camera, microphone, geolocation |
 
-**Cross-origin isolation** thường cần kết hợp COOP và COEP cùng điều kiện hỗ trợ khác. Đây là lựa chọn nâng cao cho một số ứng dụng, không phải thay thế xác thực, CSRF hay XSS defense.
+**Cross-origin isolation** typically requires combining COOP and COEP along with other supporting conditions. It is an advanced option for specific applications, not a substitute for authentication, CSRF, or XSS defense.
 
-## 9. Thực hành: cùng site, khác origin, cookie và CORS hoạt động độc lập
+## 9. Hands-On: Same-Site, Cross-Origin, Cookies, and CORS Working Independently
 
-Thí nghiệm dùng **Node.js 18+** và hai port của `localhost`:
+This experiment uses **Node.js 18+** and two `localhost` ports:
 
 ```text
-http://localhost:3000  -> giao diện trong browser
-http://localhost:3001  -> API có cookie phiên demo
+http://localhost:3000  -> UI in browser
+http://localhost:3001  -> API with demo session cookie
 ```
 
-Hai URL **khác origin** vì khác port, nhưng trong trường hợp HTTP `localhost` thông thường chúng **cùng site**. Ví dụ tránh tài khoản thật, khóa bí mật thật và không cần database.
+The two URLs are **cross-origin** because their ports differ, yet in typical HTTP `localhost` usage they are **same-site**. The example avoids real accounts, real secrets, and requires no database.
 
-### 9.1. Viết API
+### 9.1. Write the API
 
-Tạo `api.mjs` trong **thư mục thực hành riêng**:
+Create `api.mjs` in a **dedicated practice directory**:
 
 ```js
 import { createServer } from 'node:http';
 
 const appOrigin = 'http://localhost:3000';
-const allowCors = true; // Sau đó thử đổi thành false.
+const allowCors = true; // Later try changing this to false.
 
 createServer((req, res) => {
   const origin = req.headers.origin ?? '(none)';
@@ -335,10 +335,10 @@ createServer((req, res) => {
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.url === '/login') {
-    // Chỉ cho demo trên HTTP localhost; KHÔNG phải cookie production.
+    // Demo only on local HTTP localhost; NOT a production cookie.
     res.setHeader('Set-Cookie', 'demo_sid=local-demo; Path=/; HttpOnly; SameSite=Lax');
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.end('Cookie demo da duoc dat. Quay lai trang port 3000.');
+    res.end('Demo cookie has been set. Return to the port 3000 page.');
     return;
   }
 
@@ -357,22 +357,22 @@ createServer((req, res) => {
 }).listen(3001, () => console.log('API: http://localhost:3001'));
 ```
 
-API chỉ **kiểm tra sự hiện diện của cookie demo** để minh họa luồng gửi cookie; nó không có hệ thống xác thực thực tế. Một ứng dụng thật phải dùng giá trị phiên không đoán được, xác thực server-side, CSRF defense và cookie bảo mật phù hợp (thường là `Secure; HttpOnly; SameSite=...` trên HTTPS).
+The API only **checks for the presence of the demo cookie** to illustrate cookie transmission; it has no real authentication system. A production application must use unpredictable session values, server-side authentication, CSRF defenses, and appropriate secure cookies (typically `Secure; HttpOnly; SameSite=...` over HTTPS).
 
-### 9.2. Viết trang giao diện
+### 9.2. Write the UI Page
 
-Tạo `app.mjs` trong cùng thư mục:
+Create `app.mjs` in the same directory:
 
 ```js
 import { createServer } from 'node:http';
 
 const html = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Same-site vs same-origin</title></head>
 <body>
-  <h1>Cùng site, khác origin</h1>
-  <p>Mở http://localhost:3001/login trong tab khác để đặt cookie demo.</p>
-  <button id="default">Fetch mặc định</button>
+  <h1>Same-site, cross-origin</h1>
+  <p>Open http://localhost:3001/login in another tab to set the demo cookie.</p>
+  <button id="default">Default fetch</button>
   <button id="include">Fetch credentials: include</button>
   <pre id="output"></pre>
   <script>
@@ -387,7 +387,7 @@ const html = `<!doctype html>
       }
     }
     document.querySelector('#default').onclick = () =>
-      call('same-origin (mặc định)', 'same-origin');
+      call('same-origin (default)', 'same-origin');
     document.querySelector('#include').onclick = () =>
       call('include', 'include');
   </script>
@@ -401,7 +401,7 @@ createServer((_req, res) => {
 }).listen(3000, () => console.log('App: http://localhost:3000'));
 ```
 
-Chạy mỗi lệnh trong **một terminal riêng**:
+Run each command in a **separate terminal**:
 
 ```bash
 node api.mjs
@@ -411,89 +411,89 @@ node api.mjs
 node app.mjs
 ```
 
-### 9.3. Quan sát bằng DevTools
+### 9.3. Observing with DevTools
 
-1. Mở `http://localhost:3001/login` để browser nhận cookie host-only `demo_sid`. Quay lại `http://localhost:3000`.
-2. Mở **DevTools → Network**. Nhấn nút **Fetch mặc định**. Trong terminal API, `hasDemoCookie` sẽ là `false` ở request này vì `fetch()` mặc định dùng `credentials: 'same-origin'` và URL API **khác origin**.
-3. Nhấn **Fetch credentials: include**. Request gửi tới `localhost:3001` được phép kèm cookie phù hợp. Vì hai port cùng site và cookie `SameSite=Lax`, giá trị `hasDemoCookie` dự kiến là `true`. Browser đọc được JSON vì API phát CORS headers hợp lệ cho origin `3000` và cho phép credentials.
-4. Dừng API, đổi `allowCors = false`, chạy lại và tải lại trang `3000`. Nhấn **Fetch credentials: include**: server vẫn có thể ghi `hasDemoCookie: true`, nhưng browser **không cho JavaScript đọc JSON**, `fetch()` thường bị reject vì CORS.
-5. Mở trực tiếp `http://localhost:3001/whoami` trên một tab. Browser có thể hiển thị JSON khi điều hướng trang sang API. Đó là hành vi **điều hướng**, không chứng minh JavaScript ở `localhost:3000` được đọc response.
+1. Open `http://localhost:3001/login` so the browser receives the host-only cookie `demo_sid`. Return to `http://localhost:3000`.
+2. Open **DevTools → Network**. Click **Default fetch**. In the API terminal, `hasDemoCookie` will be `false` on this request because `fetch()` defaults to `credentials: 'same-origin'` and the API URL is **cross-origin**.
+3. Click **Fetch credentials: include**. The request sent to `localhost:3001` is allowed to attach eligible cookies. Because both ports are same-site and the cookie is `SameSite=Lax`, `hasDemoCookie` is expected to be `true`. The browser reads the JSON because the API sends valid CORS headers for origin `3000` and allows credentials.
+4. Stop the API, change `allowCors = false`, restart it, and reload page `3000`. Click **Fetch credentials: include**: the server may still log `hasDemoCookie: true`, yet the browser **refuses to let JavaScript read the JSON**, and `fetch()` is typically rejected due to CORS.
+5. Navigate directly to `http://localhost:3001/whoami` in a tab. The browser can display the JSON when navigating the page to the API. That is **navigation** behavior, and does not prove JavaScript at `localhost:3000` can read the response.
 
-| Tình huống | Cookie được gửi tới API? | JavaScript ở `3000` đọc được JSON? |
+| Scenario | Cookie sent to API? | Does JS at `3000` read JSON? |
 | --- | :---: | :---: |
-| `credentials: 'same-origin'`, CORS cho phép | Không trong request `fetch` xuyên origin này | Có, nhưng `hasDemoCookie: false` |
-| `credentials: 'include'`, CORS cho phép | Có, nếu cookie hợp lệ và trình duyệt cho phép | Có, `hasDemoCookie: true` |
-| `credentials: 'include'`, CORS bị tắt | Vẫn có thể có | Không, vì response không thỏa CORS |
-| Điều hướng trực tiếp sang `3001/whoami` | Theo cookie policy của URL đích | Người dùng thấy trang mới; không phải quyền đọc xuyên origin của script cũ |
+| `credentials: 'same-origin'`, CORS allowed | No in this cross-origin `fetch` request | Yes, but `hasDemoCookie: false` |
+| `credentials: 'include'`, CORS allowed | Yes, if cookie is valid and browser permits | Yes, `hasDemoCookie: true` |
+| `credentials: 'include'`, CORS disabled | Still possible | No, because response fails CORS |
+| Direct navigation to `3001/whoami` | Per target URL's cookie policy | User sees new page; not cross-origin script read access |
 
-**Một điểm dễ bỏ sót:** cookie thông thường **không phân tách theo port**. Cookie host-only do `localhost:3001` đặt cũng có thể được gửi tới các request khác đến host `localhost` ở port khác, nếu các thuộc tính và chính sách cho phép. Vì vậy thử nghiệm này **không** đại diện cho hai subdomain khác host về phạm vi host-only cookie. Trong production, nên dùng các hostname riêng `app.example.com` và `api.example.com`, và cookie host-only của API sẽ không được gửi tới host app chỉ vì cùng site.
+**One easily missed detail:** normal cookies are **not partitioned by port**. A host-only cookie set by `localhost:3001` can also be sent on other requests to the `localhost` host on different ports if attributes and policies permit. Therefore, this test does **not** represent two different-host subdomains in terms of host-only cookie scope. In production, separate hostnames such as `app.example.com` and `api.example.com` should be used, and the API's host-only cookie will not be sent to the app host simply for being same-site.
 
-Các trình duyệt có thể hiển thị lỗi CORS khác câu chữ; hãy đối chiếu **Network request headers**, **response headers**, log server và kết quả code thay vì chỉ nhìn Console.
+Browsers may phrase CORS errors differently; cross-check **Network request headers**, **response headers**, server logs, and code results instead of looking only at Console messages.
 
-### 9.4. Câu hỏi sau thí nghiệm
+### 9.4. Post-Experiment Questions
 
-- Vì sao `localhost:3000` và `localhost:3001` cần CORS, dù cookie `SameSite=Lax` có thể được gửi?
-- Nếu API không có CORS headers nhưng server log vẫn thấy cookie, request đã bị chặn ở ranh giới nào?
-- Vì sao một cookie host-only ở `api.example.com` không tự được gửi tới `app.example.com`, còn cookie `Domain=example.com` thì có thể?
-- Nếu thay API thành endpoint thay đổi mật khẩu hoặc chuyển tiền, những kiểm tra server nào phải có ngoài CORS?
+- Why do `localhost:3000` and `localhost:3001` require CORS even though a `SameSite=Lax` cookie can be sent?
+- If the API lacks CORS headers yet server logs still show the cookie, at which boundary was the request blocked?
+- Why is a host-only cookie at `api.example.com` not automatically sent to `app.example.com`, whereas a `Domain=example.com` cookie can be?
+- If the API were replaced with a password-change or money-transfer endpoint, what server-side checks would be mandatory in addition to CORS?
 
-**Đáp án trọng tâm:** CORS xét **origin** và giới hạn quyền đọc response của JavaScript; `SameSite` và phạm vi cookie điều khiển **khi nào browser gửi cookie**; xác thực, phân quyền và CSRF defense phải được kiểm tra riêng ở **server**.
+**Core answer:** CORS checks **origin** and limits JavaScript's response-reading access; `SameSite` and cookie scope control **when the browser sends cookies**; authentication, authorization, and CSRF defenses must be enforced separately on the **server**.
 
-## 10. Quy trình chọn ranh giới cho hệ thống thật
+## 10. Process for Choosing Boundaries in Real Systems
 
-Khi chuẩn bị thêm một microfrontend, API, trang preview hoặc nhà cung cấp SSO, hãy trả lời tuần tự:
+When preparing to add a microfrontend, API, preview page, or SSO provider, answer in order:
 
-1. **Ai điều khiển mã?** Các thành phần cùng một đội phát hành hay có mã người dùng/đối tác? Nếu có mã không tin cậy, cân nhắc origin riêng hoặc site riêng.
-2. **Cần chia sẻ loại dữ liệu nào?** DOM, storage, cookie, session hay chỉ JSON API? Tránh chia sẻ quyền rộng hơn nhu cầu.
-3. **Mức lan truyền khi bị XSS là gì?** Tách origin có thể ngăn đọc DOM/storage trực tiếp của vùng khác; vẫn phải kiểm tra endpoint API.
-4. **Subdomain nào có thể bị chiếm hoặc tùy biến?** Kiểm tra DNS, tenant custom domain, upload HTML, preview deployment, CNAME và rủi ro dùng cookie domain rộng.
-5. **Cần tích hợp đăng nhập hay nhúng cross-site không?** Lựa chọn redirect/OIDC, BFF hoặc giao thức tin cậy phù hợp; kiểm tra cookie privacy restrictions.
-6. **Biện pháp nào kiểm soát truy cập dữ liệu thực tế?** CORS và SOP không phải thay thế cho authentication, authorization, CSRF token, validation hoặc giám sát.
-7. **Có kiểm chứng trên browser mục tiêu?** Dùng Network, Application/Cookies, Console, Security để xem `Origin`, `Sec-Fetch-Site`, `Access-Control-Allow-*`, `Set-Cookie`, CSP violations và hành vi iframe.
+1. **Who controls the code?** Are components released by the same team, or do they include user/partner code? If untrusted code is present, consider a separate origin or separate site.
+2. **What types of data need to be shared?** DOM, storage, cookies, sessions, or only JSON APIs? Avoid sharing permissions more broadly than necessary.
+3. **What is the XSS blast radius?** Separating origins can block direct DOM/storage reads of other zones; API endpoints must still be checked.
+4. **Which subdomains can be hijacked or customized?** Audit DNS, tenant custom domains, HTML uploads, preview deployments, CNAMEs, and the risks of wide-domain cookies.
+5. **Is cross-site login or embedding needed?** Choose redirect/OIDC, BFF, or an appropriate trusted protocol; test browser cookie privacy restrictions.
+6. **What controls actual data access?** CORS and SOP are not substitutes for authentication, authorization, CSRF tokens, validation, or monitoring.
+7. **Was it verified on target browsers?** Use Network, Application/Cookies, Console, and Security panels to inspect `Origin`, `Sec-Fetch-Site`, `Access-Control-Allow-*`, `Set-Cookie`, CSP violations, and iframe behavior.
 
-### Sai lầm thường gặp
+### Common Mistakes
 
-| Kết luận sai | Cách hiểu đúng |
+| False conclusion | Correct understanding |
 | --- | --- |
-| “Khác subdomain là khác site.” | Thường khác **origin**, nhưng có thể vẫn **cùng site** nếu scheme và registrable domain trùng nhau. |
-| “Cùng site thì `fetch()` không cần CORS.” | Khác origin vẫn cần CORS để JavaScript đọc response xuyên origin. |
-| “Đặt `SameSite=Strict` bảo vệ mọi request từ subdomain.” | Subdomain cùng site có thể vẫn gửi request same-site; cần CSRF defense và ranh giới tin cậy rõ ràng. |
-| “Tách API sang subdomain thì cookie sẽ tự động đi theo.” | Cookie còn phụ thuộc host/Domain, Path, Secure, SameSite, credentials và chính sách browser. |
-| “Cookie `Domain=example.com` an toàn như host-only cookie.” | Phạm vi rộng hơn có thể khiến thêm nhiều subdomain nhận cookie hoặc ảnh hưởng việc quản lý cookie. |
-| “Không có CORS thì API được bảo vệ.” | CORS chủ yếu bảo vệ quyền đọc response trong browser; client khác và một số request web vẫn có thể gửi yêu cầu. |
-| “Phân chia đường dẫn là đủ để cách ly JavaScript.” | `/admin` và `/public` trên cùng origin không có ranh giới SOP riêng. |
-| “Tách site luôn tốt hơn.” | Tách site tăng cách ly ở một số khía cạnh nhưng cũng tăng độ phức tạp identity, cookie, browser privacy và vận hành. |
+| “Different subdomain means different site.” | Usually **cross-origin**, yet may still be **same-site** if scheme and registrable domain match. |
+| “If it's same-site, `fetch()` doesn't need CORS.” | Cross-origin still requires CORS for JavaScript to read cross-origin responses. |
+| “Setting `SameSite=Strict` protects against all requests from subdomains.” | Same-site subdomains can still send same-site requests; CSRF defenses and clear trust boundaries are needed. |
+| “Moving the API to a subdomain makes cookies follow automatically.” | Cookies still depend on host/Domain, Path, Secure, SameSite, credentials, and browser policies. |
+| “`Domain=example.com` cookies are just as safe as host-only cookies.” | Broader scope lets more subdomains receive the cookie or interfere with cookie management. |
+| “Without CORS, the API is protected.” | CORS mainly protects browser response reading; other clients and certain web requests can still send requests. |
+| “Splitting paths is enough to isolate JavaScript.” | `/admin` and `/public` on the same origin have no separate SOP boundary. |
+| “Splitting sites is always better.” | Splitting sites adds isolation in some respects yet increases identity, cookie, browser privacy, and operational complexity. |
 
-## 11. Tự đánh giá
+## 11. Self-Assessment
 
-**Câu 1.** `https://shop.example.com` gọi `https://api.example.com`. Hai URL có quan hệ gì? JavaScript có thể đọc response nếu API không cấu hình CORS?
+**Question 1.** `https://shop.example.com` calls `https://api.example.com`. What is the relationship between the two URLs? Can JavaScript read the response if the API does not configure CORS?
 
-**Gợi ý:** Chúng khác origin do host khác, nhưng cùng schemeful site. JavaScript bị SOP/CORS giới hạn quyền đọc response khi không có CORS cho phép.
+**Hint:** They are cross-origin due to different hosts, yet share the same schemeful site. JavaScript is restricted by SOP/CORS from reading responses without CORS permission.
 
-**Câu 2.** Tại sao đặt nội dung upload HTML trên `uploads.example.com` chưa chắc là mức cách ly phù hợp với ứng dụng giao dịch ở `bank.example.com`?
+**Question 2.** Why is hosting HTML uploads on `uploads.example.com` unlikely to provide the right isolation level for a transaction app on `bank.example.com`?
 
-**Gợi ý:** Hai subdomain khác origin nhưng có thể cùng site. Script không tin cậy từ uploads có thể ảnh hưởng tới một số luồng dùng cookie same-site hoặc làm lộ các sai sót CSRF/thiết kế domain cookie. Cân nhắc site riêng cho nội dung không tin cậy.
+**Hint:** The two subdomains are cross-origin yet may be same-site. Untrusted scripts on uploads can affect flows relying on same-site cookies or expose CSRF/domain-cookie design flaws. Consider a separate site for untrusted content.
 
-**Câu 3.** Browser có thể gửi cookie của `api.example.com` khi frontend gọi `fetch()` với `credentials: 'include'`. Điều này có cho phép frontend đọc response không?
+**Question 3.** The browser may send `api.example.com`'s cookie when the frontend calls `fetch()` with `credentials: 'include'`. Does this allow the frontend to read the response?
 
-**Gợi ý:** Không tự động. API cần CORS hợp lệ, gồm `Access-Control-Allow-Origin` cụ thể và `Access-Control-Allow-Credentials: true` nếu dùng credentials; server phải kiểm tra quyền dữ liệu.
+**Hint:** Not automatically. The API needs valid CORS, including an explicit `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials: true` when using credentials; the server must enforce data authorization.
 
-**Câu 4.** Khi nào reverse proxy cho frontend và API cùng origin là lựa chọn hợp lý?
+**Question 4.** When is a reverse proxy serving both frontend and API on the same origin a reasonable choice?
 
-**Gợi ý:** Khi hai thành phần cùng mức tin cậy, ít yêu cầu cách ly DOM/storage và cần luồng same-origin đơn giản; vẫn phải phòng XSS, CSRF và kiểm soát quyền server.
+**Hint:** When both components share the same trust level, have minimal need for DOM/storage isolation, and benefit from simpler same-origin flows; XSS, CSRF, and server-side permission checks are still required.
 
-**Câu 5.** Vì sao `http://app.example.com` và `https://app.example.com` không được coi là cùng schemeful site dù registrable domain giống nhau?
+**Question 5.** Why are `http://app.example.com` and `https://app.example.com` not considered the same schemeful site despite having the same registrable domain?
 
-**Gợi ý:** Scheme là một phần trong định nghĩa *schemeful same-site*; HTTP và HTTPS khác scheme.
+**Hint:** Scheme is part of the *schemeful same-site* definition; HTTP and HTTPS have different schemes.
 
-**Câu 6.** Trong thí nghiệm localhost, API ghi nhận có cookie nhưng browser báo lỗi CORS. Kết luận nào là đúng?
+**Question 6.** In the localhost experiment, the API logs the cookie yet the browser reports a CORS error. Which conclusion is correct?
 
-**Gợi ý:** Request có thể đã đến server kèm cookie, nhưng browser từ chối cho JavaScript đọc response. Không dùng lỗi CORS để xác định thao tác server chưa xảy ra.
+**Hint:** The request may have reached the server with the cookie, while the browser refused to let JavaScript read the response. Do not use a CORS error to assume the server action never executed.
 
-## Tài liệu tham khảo
+## References
 
 - MDN — [Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy), [Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 - MDN — [Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies), [Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie), [Using the Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch).
 - MDN — [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP), [Trusted Types API](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API), [Window.postMessage()](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage).
-- web.dev — [SameSite cookies explained](https://web.dev/articles/samesite-cookies-explained) và [Schemeful Same-Site](https://web.dev/articles/schemeful-samesite).
+- web.dev — [SameSite cookies explained](https://web.dev/articles/samesite-cookies-explained) and [Schemeful Same-Site](https://web.dev/articles/schemeful-samesite).
 - OWASP Cheat Sheet Series — [Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [Cross Site Scripting Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html), [Clickjacking Defense](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html).

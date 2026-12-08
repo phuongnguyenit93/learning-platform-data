@@ -1,14 +1,14 @@
 # Consistent error envelope
 
-Một API an toàn cần có hợp đồng lỗi nhất quán như hợp đồng response thành công. Khi request thất bại, client cần biết request bị từ chối vì dữ liệu không hợp lệ, thiếu xác thực, không đủ quyền, xung đột trạng thái, vượt giới hạn hay lỗi tạm thời của dịch vụ. Nếu mỗi endpoint trả một cấu trúc khác nhau, client khó xử lý đúng; nếu response lỗi chứa stack trace, câu SQL, tên service nội bộ hoặc dữ liệu nhạy cảm, hệ thống lại vô tình mở thêm kênh rò rỉ thông tin.
+A secure API needs an error contract just as consistent as its success response contract. When a request fails, the client needs to know whether it was rejected due to invalid data, missing authentication, insufficient permissions, a state conflict, rate limits, or a temporary service error. If each endpoint returns a different structure, clients struggle to handle errors properly; if error responses contain stack traces, SQL statements, internal service names, or sensitive data, the system inadvertently opens another information leakage channel.
 
-**Error envelope** là cấu trúc response chuẩn hóa cho lỗi. Nó cung cấp các trường ổn định để client phân loại và xử lý lỗi, đồng thời giữ thông tin kỹ thuật chi tiết trong log nội bộ. Một envelope tốt thống nhất cách biểu diễn lỗi giữa các endpoint, dùng HTTP status code đúng ngữ nghĩa, có mã lỗi máy đọc được, có correlation ID để tra cứu và chỉ tiết lộ thông tin mà caller được phép biết.
+An **error envelope** is a standardized response structure for errors. It provides stable fields for clients to classify and handle errors while keeping detailed technical information in internal logs. A well-designed envelope unifies how errors are represented across endpoints, uses semantically accurate HTTP status codes, includes machine-readable error codes, provides a correlation ID for lookup, and discloses only information the caller is permitted to know.
 
-Với HTTP API, có thể dùng RFC 9457 Problem Details (`application/problem+json`) làm nền tảng. API có thể bổ sung các extension member như `code`, `traceId` hoặc danh sách lỗi validation, nhưng cần công bố schema và giữ chúng ổn định.
+For HTTP APIs, RFC 9457 Problem Details (`application/problem+json`) can serve as the foundation. APIs can add extension members such as `code`, `traceId`, or a list of validation errors, provided the schema is published and kept stable.
 
-## 1. Vì sao cần một error envelope thống nhất?
+## 1. Why is a unified error envelope needed?
 
-Giả sử cùng một lỗi validation nhưng các endpoint trả về những cấu trúc khác nhau:
+Suppose the same validation error causes different endpoints to return different structures:
 
 ```json
 { "error": "Invalid input" }
@@ -22,34 +22,34 @@ Giả sử cùng một lỗi validation nhưng các endpoint trả về những 
 { "success": false, "errors": [{ "field": "quantity" }] }
 ```
 
-Client phải viết logic riêng cho từng endpoint và có thể bỏ sót trường hợp. Một SDK khó biết trường nào chứa mã lỗi, trường nào chỉ là thông báo cho người dùng, và khi nào nên retry.
+Clients must write custom logic for each endpoint and can easily miss cases. An SDK cannot easily determine which field holds the error code, which field is merely a user-facing message, and when retrying is appropriate.
 
-Một error envelope thống nhất giúp:
+A unified error envelope helps:
 
-- Client và SDK phân loại lỗi bằng status code và error code ổn định.
-- UI hiển thị thông báo phù hợp mà không phải phân tích chuỗi exception.
-- Client biết lỗi nào cần sửa request, lỗi nào cần đăng nhập lại, lỗi nào có thể retry.
-- Support và vận hành tra cứu request bằng correlation/trace ID.
-- Gateway, backend và các service trả lỗi theo một hợp đồng nhất quán.
-- API tránh đưa chi tiết triển khai hoặc dữ liệu nhạy cảm vào response.
+- Clients and SDKs classify errors using status codes and stable error codes.
+- UIs display appropriate messages without parsing exception strings.
+- Clients know which errors require fixing the request, which require re-authenticating, and which can be retried.
+- Support and operations look up requests using a correlation/trace ID.
+- Gateways, backends, and services return errors following one consistent contract.
+- APIs avoid placing implementation details or sensitive data into responses.
 
-Envelope chỉ chuẩn hóa cách diễn đạt lỗi. Nó không thay thế authorization, validation, logging hoặc cơ chế xử lý sự cố.
+An envelope only standardizes how errors are expressed. It does not replace authorization, validation, logging, or incident response mechanisms.
 
-## 2. Chọn RFC 9457 Problem Details làm nền tảng
+## 2. Choose RFC 9457 Problem Details as the foundation
 
-RFC 9457 định nghĩa định dạng Problem Details cho HTTP API. Response thường dùng media type `application/problem+json` và có các member chuẩn:
+RFC 9457 defines the Problem Details format for HTTP APIs. Responses typically use the `application/problem+json` media type and include standard members:
 
-| Member | Ý nghĩa | Lưu ý |
+| Member | Meaning | Notes |
 |---|---|---|
-| `type` | URI định danh loại vấn đề | Nên ổn định; có thể trỏ tới tài liệu giải thích lỗi |
-| `title` | Tóm tắt ngắn gọn loại vấn đề | Không thay đổi theo từng occurrence nếu không cần thiết |
-| `status` | HTTP status code được mô tả trong body | Phải nhất quán với status code thực tế của response |
-| `detail` | Giải thích occurrence cụ thể | Chỉ chứa nội dung an toàn để gửi cho caller |
-| `instance` | URI-reference định danh occurrence cụ thể | Không đưa secret hoặc dữ liệu nhạy cảm vào đây |
+| `type` | URI identifying the problem type | Should be stable; may point to documentation explaining the error |
+| `title` | Short summary of the problem type | Should not change per occurrence unnecessarily |
+| `status` | HTTP status code described in the body | Must be consistent with the actual HTTP response status code |
+| `detail` | Explanation of the specific occurrence | Must contain only content safe to send to the caller |
+| `instance` | URI-reference identifying the specific occurrence | Do not place secrets or sensitive data here |
 
-Các member chuẩn có thể vắng mặt tùy trường hợp. `type` không có thì được hiểu như `about:blank`; `title` khi đó thường là cụm từ ngắn tương ứng với status. RFC 9457 cũng cho phép extension member để API bổ sung dữ liệu có cấu trúc riêng.
+Standard members may be omitted depending on the case. When `type` is absent, it defaults to `about:blank`; `title` is then typically the short phrase corresponding to the status. RFC 9457 also allows extension members so APIs can include their own structured data.
 
-Ví dụ response lỗi validation:
+Example validation error response:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -74,102 +74,102 @@ Cache-Control: no-store
 }
 ```
 
-`code`, `traceId` và `errors` trong ví dụ là extension member do API định nghĩa, không phải member bắt buộc của RFC 9457. Hãy mô tả chúng trong OpenAPI hoặc tài liệu hợp đồng của API. Không dùng extension tùy tiện khiến mỗi endpoint tự đặt một tên field khác nhau.
+`code`, `traceId`, and `errors` in the example are API-defined extension members, not mandatory RFC 9457 members. Document them in OpenAPI or the API contract. Do not use ad-hoc extensions where each endpoint invents different field names.
 
-## 3. Phân biệt HTTP status với application error code
+## 3. Distinguish HTTP status from application error code
 
-HTTP status code mô tả kết quả request ở mức giao thức. Application error code mô tả nguyên nhân nghiệp vụ cụ thể hơn.
+HTTP status codes describe the request outcome at the protocol level. Application error codes describe the specific business cause more precisely.
 
-Ví dụ, nhiều lỗi khác nhau có thể cùng dùng `409 Conflict`:
+For example, several different errors can share `409 Conflict`:
 
 - `ORDER_ALREADY_CANCELLED`
 - `DUPLICATE_EXTERNAL_REFERENCE`
 - `INVENTORY_RESERVATION_CONFLICT`
 
-Client có thể dùng status để xử lý tổng quát và dùng `code` để quyết định hành động chi tiết. Không nhét mã lỗi vào chuỗi `title` hoặc bắt client phân tích `detail`.
+Clients can use the status for general handling and `code` to decide detailed behavior. Do not embed error codes into the `title` string or force clients to parse `detail`.
 
-Nên dùng mã lỗi:
+Error codes should be:
 
-- Ổn định qua các phiên bản API trong phạm vi hợp đồng đã công bố.
-- Dạng máy đọc được, ví dụ `ORDER_STATE_CONFLICT`.
-- Không chứa thông tin bí mật, ID nội bộ hoặc nội dung do attacker kiểm soát.
-- Có tài liệu mô tả ý nghĩa, status, khả năng retry và cách client xử lý.
-- Không phụ thuộc tên exception Java hoặc cấu trúc database.
+- Stable across API versions within the published contract scope.
+- Machine-readable, such as `ORDER_STATE_CONFLICT`.
+- Free of secret information, internal IDs, or attacker-controlled content.
+- Documented with their meaning, status, retryability, and client handling guidance.
+- Independent of Java exception names or database structure.
 
-Tránh trả class name như `DataIntegrityViolationException` hoặc mã SQL làm application error code. Đây là chi tiết triển khai có thể thay đổi và có thể tiết lộ thông tin nội bộ.
+Avoid returning class names such as `DataIntegrityViolationException` or SQL codes as application error codes. Those are implementation details that can change and can disclose internal information.
 
-## 4. Quy ước envelope cho toàn bộ API
+## 4. Envelope conventions across the entire API
 
-Một quy ước thực tế có thể gồm các trường:
+A practical convention might include these fields:
 
-| Field | Bắt buộc theo hợp đồng nội bộ? | Mục đích |
+| Field | Required by internal contract? | Purpose |
 |---|---|---|
-| `type` | Có | Định danh loại vấn đề |
-| `title` | Có | Tóm tắt lỗi |
-| `status` | Có | Lặp lại HTTP status trong body |
-| `detail` | Tùy lỗi | Giải thích an toàn cho caller |
-| `instance` | Tùy hợp đồng | Định danh lần phát sinh lỗi |
-| `code` | Nên có | Mã lỗi ổn định cho client |
-| `traceId` | Nên có | Tra cứu log/trace nội bộ |
-| `errors` | Chỉ lỗi validation | Danh sách lỗi theo field/parameter |
+| `type` | Yes | Identify problem type |
+| `title` | Yes | Summarize the error |
+| `status` | Yes | Repeat the HTTP status in the body |
+| `detail` | Depends on error | Safe explanation for the caller |
+| `instance` | Depends on contract | Identify the specific error occurrence |
+| `code` | Recommended | Stable code for the client |
+| `traceId` | Recommended | Internal log/trace lookup |
+| `errors` | Validation errors only | List of errors per field/parameter |
 
-Không bắt buộc mọi lỗi phải có `errors`. Một lỗi xác thực không cần trả danh sách field; một lỗi hệ thống không nên trả `exception`, `stackTrace` hoặc `sql`.
+Not every error must include `errors`. An authentication error does not need a field list; a system error must not return `exception`, `stackTrace`, or `sql`.
 
-Hãy quy định rõ:
+Clearly specify:
 
-- Media type lỗi là `application/problem+json`.
-- Tên field, kiểu dữ liệu, quy tắc vắng mặt/null và giới hạn độ dài.
-- Mã lỗi và status code tương ứng.
-- Ngôn ngữ của `title`, `detail` và `errors[].message`.
-- Cách truyền `traceId` khi client liên hệ support.
-- Những extension member được phép theo từng nhóm lỗi.
+- Error media type is `application/problem+json`.
+- Field names, data types, absence/null rules, and length limits.
+- Error codes and their corresponding status codes.
+- Language of `title`, `detail`, and `errors[].message`.
+- How clients pass `traceId` when contacting support.
+- Which extension members are allowed for each error category.
 
-Không trả một success envelope như `{ "success": false }` với HTTP `200 OK` cho mọi lỗi. Client, proxy, cache, monitoring và retry logic dựa vào status code HTTP thực tế. Body không thể sửa lại ngữ nghĩa của status line.
+Do not return a success-like envelope such as `{ "success": false }` with HTTP `200 OK` for all errors. Clients, proxies, caches, monitoring, and retry logic rely on the actual HTTP status code. The body cannot override the semantics of the status line.
 
-## 5. Chọn HTTP status code đúng ngữ nghĩa
+## 5. Choose semantically accurate HTTP status codes
 
-Status code cần phản ánh nguyên nhân ở mức HTTP và được áp dụng nhất quán:
+Status codes should reflect the cause at the HTTP level and be applied consistently:
 
-| Status | Khi nào dùng | Ví dụ |
+| Status | When to use | Example |
 |---|---|---|
-| `400 Bad Request` | Request sai cú pháp hoặc không thể parse | JSON hỏng, query sai định dạng |
-| `401 Unauthorized` | Thiếu hoặc không có credential hợp lệ | Bearer token thiếu, hết hạn hoặc sai chữ ký |
-| `403 Forbidden` | Đã xác thực nhưng không được phép | Thiếu quyền chức năng hoặc policy từ chối |
-| `404 Not Found` | Không tìm thấy tài nguyên hoặc cố ý che sự tồn tại | ID không tồn tại; object ngoài phạm vi theo chính sách |
-| `405 Method Not Allowed` | Method không được hỗ trợ trên resource | Gửi `DELETE` tới route chỉ hỗ trợ `GET` |
-| `406 Not Acceptable` | Không tạo được representation mà client chấp nhận | Client chỉ chấp nhận media type không được hỗ trợ |
-| `409 Conflict` | Xung đột với trạng thái hiện tại | Đơn hàng đã hủy hoặc tham chiếu bị trùng |
-| `412 Precondition Failed` | Điều kiện request không thỏa | `If-Match` không khớp ETag hiện tại |
-| `413 Content Too Large` | Request body vượt giới hạn | Upload quá lớn |
-| `415 Unsupported Media Type` | Content-Type không được hỗ trợ | Gửi XML vào endpoint chỉ nhận JSON |
-| `422 Unprocessable Content` | Cú pháp hợp lệ nhưng nội dung không thỏa quy tắc xử lý | Số lượng âm hoặc trường không hợp lệ theo nghiệp vụ |
-| `429 Too Many Requests` | Vượt rate limit hoặc quota theo hợp đồng | Gọi API quá nhanh hoặc hết quota |
-| `500 Internal Server Error` | Lỗi không dự kiến ở server | Exception chưa được xử lý |
-| `502 Bad Gateway` | Gateway nhận phản hồi không hợp lệ từ upstream | Backend trả response sai giao thức |
-| `503 Service Unavailable` | Service tạm thời không sẵn sàng | Bảo trì hoặc quá tải |
-| `504 Gateway Timeout` | Gateway không nhận được phản hồi kịp thời từ upstream | Backend quá thời gian chờ |
+| `400 Bad Request` | Malformed syntax or unparseable request | Broken JSON, malformed query |
+| `401 Unauthorized` | Missing or invalid credentials | Missing, expired, or invalidly signed bearer token |
+| `403 Forbidden` | Authenticated but not permitted | Lacks functional permission or denied by policy |
+| `404 Not Found` | Resource not found or intentionally concealed | ID does not exist; out-of-scope object per policy |
+| `405 Method Not Allowed` | Method unsupported on resource | Sending `DELETE` to a route supporting only `GET` |
+| `406 Not Acceptable` | Cannot produce representation accepted by client | Client accepts only an unsupported media type |
+| `409 Conflict` | Conflicts with current state | Order already cancelled or duplicate reference |
+| `412 Precondition Failed` | Request precondition not met | `If-Match` does not match current ETag |
+| `413 Content Too Large` | Request body exceeds limit | Upload too large |
+| `415 Unsupported Media Type` | Unsupported Content-Type | Sending XML to a JSON-only endpoint |
+| `422 Unprocessable Content` | Valid syntax, yet content violates processing rules | Negative quantity or business-invalid field |
+| `429 Too Many Requests` | Rate limit or contracted quota exceeded | Calling API too fast or quota exhausted |
+| `500 Internal Server Error` | Unexpected server error | Unhandled exception |
+| `502 Bad Gateway` | Gateway received invalid response from upstream | Backend returned protocol-invalid response |
+| `503 Service Unavailable` | Service temporarily unavailable | Maintenance or overload |
+| `504 Gateway Timeout` | Gateway did not receive timely response from upstream | Backend timed out |
 
-Một số API dùng `400` cho validation error thay vì `422`. Điều quan trọng là chọn quy ước rõ ràng, công bố trong contract và dùng nhất quán. Không dùng `200` cho lỗi nghiệp vụ chỉ để tránh xử lý exception.
+Some APIs use `400` for validation errors instead of `422`. What matters is choosing a clear convention, publishing it in the contract, and applying it consistently. Do not use `200` for business errors merely to avoid exception handling.
 
-### 401 và 403 không giống nhau
+### 401 and 403 are not the same
 
-`401` liên quan đến xác thực: client cần cung cấp credential hợp lệ. Response thường cần header `WWW-Authenticate` theo cơ chế xác thực được dùng. `403` nghĩa là server đã hiểu danh tính nhưng từ chối hành động. Không trả thông tin chi tiết giúp attacker suy ra role, policy hoặc tài nguyên nhạy cảm.
+`401` relates to authentication: the client must supply valid credentials. The response usually requires a `WWW-Authenticate` header matching the authentication scheme used. `403` means the server understands the identity yet refuses the action. Do not return detailed information that helps attackers infer roles, policies, or sensitive resources.
 
-### 404 có thể được dùng để che object
+### 404 can be used to conceal objects
 
-Trong một số hệ thống, trả `404` cho object không thuộc phạm vi caller giúp tránh tiết lộ object có tồn tại hay không. Nếu chọn cách này, hãy áp dụng nhất quán và tránh để body, timing hoặc metadata tiết lộ khác biệt.
+In some systems, returning `404` for objects outside the caller's scope prevents disclosing whether the object exists. If adopting this approach, apply it consistently and avoid letting bodies, timing, or metadata reveal differences.
 
-## 6. Không để body mâu thuẫn với HTTP response
+## 6. Do not let the body contradict the HTTP response
 
-Nếu status line là `HTTP/1.1 403 Forbidden`, member `status` trong Problem Details cũng phải là `403`. Không trả body `status: 200` chỉ vì một lớp middleware đã tạo envelope trước khi gateway thay đổi status.
+If the status line is `HTTP/1.1 403 Forbidden`, the `status` member inside Problem Details must also be `403`. Do not return a body with `status: 200` merely because a middleware layer constructed the envelope before the gateway altered the status.
 
-Gateway, reverse proxy và application cần phối hợp để giữ status và body đồng bộ. Nếu gateway chặn request trước khi vào backend, gateway cũng nên dùng cùng error contract hoặc một contract tương thích. Không để backend trả `application/problem+json` còn gateway trả HTML hoặc plain text ngoài dự kiến cho cùng nhóm lỗi.
+Gateways, reverse proxies, and applications must coordinate to keep status and body synchronized. If a gateway blocks a request before it reaches the backend, the gateway should also use the same error contract or a compatible one. Do not let the backend return `application/problem+json` while the gateway returns unexpected HTML or plain text for the same error group.
 
-Khi upstream đã trả một Problem Details hợp lệ, gateway có thể chuyển tiếp có kiểm soát nếu hợp đồng và ranh giới tin cậy cho phép. Không mù quáng chuyển tiếp body upstream chứa stack trace, hostname, token hoặc thông tin nội bộ. Với lỗi hạ tầng, gateway nên tạo lỗi công khai an toàn và ghi chi tiết vào log nội bộ.
+When an upstream service already returns a valid Problem Details payload, the gateway may forward it in a controlled manner if the contract and trust boundary permit. Never blindly forward upstream bodies containing stack traces, hostnames, tokens, or internal data. For infrastructure errors, the gateway should generate a safe public error and record details in internal logs.
 
-## 7. Thiết kế validation error có cấu trúc
+## 7. Design structured validation errors
 
-Validation error thường cần chỉ ra trường hoặc parameter nào không hợp lệ để client sửa request. Hãy dùng danh sách extension có schema ổn định:
+Validation errors typically need to indicate which field or parameter is invalid so the client can fix the request. Use an extension list with a stable schema:
 
 ```json
 {
@@ -192,43 +192,43 @@ Validation error thường cần chỉ ra trường hoặc parameter nào không
 }
 ```
 
-`pointer` có thể dùng JSON Pointer để chỉ tới field trong JSON body. Với query/path parameter, có thể dùng `location` và `name`, ví dụ `{ "location": "query", "name": "page", "code": "must_be_non_negative" }`. Không trộn lẫn hai cách biểu diễn mà không mô tả schema.
+`pointer` can use JSON Pointer to reference a field in a JSON body. For query/path parameters, `location` and `name` can be used, such as `{ "location": "query", "name": "page", "code": "must_be_non_negative" }`. Do not mix both representations without documenting the schema.
 
-Validation response không nên phản chiếu toàn bộ giá trị sai mà client gửi. Ví dụ, không trả password, token, số thẻ hoặc dữ liệu cá nhân trong `rejectedValue`. Thông báo nên hướng dẫn cách sửa nhưng không tiết lộ quy tắc nội bộ nhạy cảm hoặc giá trị được lưu trong hệ thống.
+Validation responses should not echo back the full invalid value submitted by the client. For example, do not return passwords, tokens, card numbers, or personal data in `rejectedValue`. Messages should guide correction without revealing sensitive internal rules or values stored in the system.
 
-Một request có nhiều lỗi có thể trả tối đa một số lượng lỗi nhất định để tránh response quá lớn. Nếu cần, nhóm lỗi theo field hoặc chỉ trả các lỗi đầu tiên theo thứ tự ổn định. Không để một body lớn tạo ra hàng trăm nghìn error entry.
+A request with many errors can return at most a capped number of errors to avoid oversized responses. If needed, group errors by field or return only the first errors in a deterministic order. Do not let a large body produce hundreds of thousands of error entries.
 
-## 8. Error code phải độc lập với exception nội bộ
+## 8. Error codes must be independent of internal exceptions
 
-Không đưa tên exception hoặc message nguyên bản từ thư viện vào response. Hãy ánh xạ exception nội bộ sang lỗi API công khai:
+Do not put raw library exception names or messages into responses. Map internal exceptions to public API errors:
 
-| Exception/tình huống nội bộ | Error code công khai | HTTP |
+| Internal exception/condition | Public error code | HTTP |
 |---|---|---:|
-| JSON parser lỗi | `MALFORMED_REQUEST` | 400 |
-| Token không hợp lệ | `AUTHENTICATION_REQUIRED` | 401 |
-| Policy từ chối | `ACCESS_DENIED` | 403 |
-| Không tìm thấy object trong phạm vi | `RESOURCE_NOT_FOUND` | 404 |
+| JSON parser failure | `MALFORMED_REQUEST` | 400 |
+| Invalid token | `AUTHENTICATION_REQUIRED` | 401 |
+| Policy denial | `ACCESS_DENIED` | 403 |
+| Object not found in scope | `RESOURCE_NOT_FOUND` | 404 |
 | Optimistic lock conflict | `RESOURCE_VERSION_CONFLICT` | 409 |
-| Validation thất bại | `VALIDATION_FAILED` | 422 |
-| Quota hết | `QUOTA_EXCEEDED` | 429 |
-| Dependency timeout | `DEPENDENCY_TIMEOUT` | 504 hoặc status phù hợp với vai trò service |
-| Exception không dự kiến | `INTERNAL_ERROR` | 500 |
+| Validation failure | `VALIDATION_FAILED` | 422 |
+| Quota exhausted | `QUOTA_EXCEEDED` | 429 |
+| Dependency timeout | `DEPENDENCY_TIMEOUT` | 504 or status fitting service role |
+| Unexpected exception | `INTERNAL_ERROR` | 500 |
 
-Ánh xạ cần dựa trên loại lỗi đã biết và ngữ cảnh, không chỉ dựa vào chuỗi message. Một `DataIntegrityViolationException` có thể là lỗi dữ liệu trùng mà API đã dự kiến, nhưng cũng có thể là lỗi constraint do bug. Không biến mọi exception database thành `409` mà chưa phân biệt nguyên nhân.
+Mapping must be based on known error types and context, not solely on message strings. A `DataIntegrityViolationException` might be an expected duplicate-data error, yet it could also be a constraint error caused by a bug. Do not turn every database exception into `409` without distinguishing the cause.
 
-## 9. Không tiết lộ thông tin nội bộ trong error response
+## 9. Do not disclose internal information in error responses
 
-Response lỗi là output của API và phải chịu cùng nguyên tắc output filtering như response thành công. Không gửi cho client:
+Error responses are API output and are subject to the same output filtering principles as successful responses. Do not send clients:
 
-- Stack trace, class name, package Java hoặc tên framework.
-- SQL query, tên bảng/cột, constraint và thông tin database.
-- Đường dẫn file, thư mục triển khai, hostname, IP nội bộ hoặc topology service.
-- Access token, API key, cookie, session ID hoặc secret.
-- Nội dung exception từ downstream có chứa dữ liệu nhạy cảm.
-- Payload đầy đủ, password, số thẻ, MFA code hoặc thông tin cá nhân không cần thiết.
-- Chi tiết policy có thể giúp attacker dò quyền hoặc né kiểm soát.
+- Stack traces, class names, Java packages, or framework names.
+- SQL queries, table/column names, constraints, and database details.
+- File paths, deployment directories, hostnames, internal IPs, or service topology.
+- Access tokens, API keys, cookies, session IDs, or secrets.
+- Downstream exception contents containing sensitive data.
+- Full payloads, passwords, card numbers, MFA codes, or unnecessary personal data.
+- Policy details that could help attackers probe permissions or bypass controls.
 
-Ví dụ response không an toàn:
+Example unsafe response:
 
 ```json
 {
@@ -239,7 +239,7 @@ Ví dụ response không an toàn:
 }
 ```
 
-Response an toàn hơn:
+Safer response:
 
 ```json
 {
@@ -252,36 +252,36 @@ Response an toàn hơn:
 }
 ```
 
-Thông báo thứ hai vẫn cần xem xét chính sách enumeration. Với endpoint đăng nhập hoặc đăng ký, việc xác nhận email đã tồn tại có thể tạo điều kiện dò tài khoản; tùy threat model, API có thể trả thông báo tổng quát hơn.
+The second message still requires reviewing enumeration policy. For login or registration endpoints, confirming an email already exists can facilitate account enumeration; depending on the threat model, the API can return a more generic message.
 
-## 10. Tách thông tin công khai và thông tin nội bộ
+## 10. Separate public information from internal information
 
-Một exception có thể chứa thông tin hữu ích cho developer nhưng không an toàn cho caller. Nên tách hai luồng:
+An exception can contain details useful for developers that are unsafe for callers. Separate the two streams:
 
-| Kênh | Nội dung phù hợp |
+| Channel | Appropriate content |
 |---|---|
-| HTTP error response | Status, problem type, error code, thông báo an toàn, trace ID |
-| Application log | Exception, stack trace, dependency, nguyên nhân kỹ thuật đã được kiểm soát |
-| Security audit | Actor, action, resource, policy decision, thời điểm và correlation ID |
-| Metrics | Error code/status được chuẩn hóa, route template, service và latency |
-| Trace | Span lỗi, dependency, timing và metadata đã lọc secret |
+| HTTP error response | Status, problem type, error code, safe message, trace ID |
+| Application logs | Exception, stack trace, dependency, controlled technical cause |
+| Security audit | Actor, action, resource, policy decision, timestamp, and correlation ID |
+| Metrics | Normalized error code/status, route template, service, and latency |
+| Traces | Error span, dependency, timing, and secret-filtered metadata |
 
-Không ghi raw request body hoặc toàn bộ header vào log chỉ để giữ ngữ cảnh. Nếu cần ghi payload phục vụ điều tra, phải che dữ liệu nhạy cảm và áp dụng quyền truy cập, retention phù hợp. Log nội bộ cũng là tài sản cần bảo vệ.
+Do not log raw request bodies or full headers merely to preserve context. When logging payloads is required for investigation, mask sensitive data and apply appropriate access controls and retention. Internal logs are also assets that must be protected.
 
-## 11. Correlation ID và trace ID
+## 11. Correlation IDs and trace IDs
 
-Client cần một mã để gửi cho support khi gặp lỗi. `traceId` hoặc `requestId` giúp nối response với log và distributed trace. Mã này nên là giá trị opaque, không chứa username, email, tenant secret hoặc thông tin có ý nghĩa nghiệp vụ nhạy cảm.
+Clients need an identifier to provide to support when encountering an error. `traceId` or `requestId` connects the response to internal logs and distributed traces. This identifier should be an opaque value containing no usernames, emails, tenant secrets, or sensitive business meaning.
 
-Một số nguyên tắc:
+Key principles:
 
-- Gateway hoặc service tin cậy tạo request ID nếu request chưa có ID hợp lệ.
-- Nếu chấp nhận ID do client gửi, hãy giới hạn độ dài/ký tự, chuẩn hóa và tránh log injection.
-- Dùng W3C Trace Context (`traceparent`) khi cần trace xuyên nhiều service.
-- Không dùng correlation ID làm credential, session ID hoặc bằng chứng phân quyền.
-- Trả cùng trace ID trong response header và error envelope nếu contract quy định.
-- Ghi ID vào log có cấu trúc để tra cứu nhanh.
+- A trusted gateway or service generates a request ID if the request lacks a valid one.
+- If accepting client-sent IDs, enforce length/character limits, normalize them, and prevent log injection.
+- Use W3C Trace Context (`traceparent`) when tracing across multiple services.
+- Do not use correlation IDs as credentials, session IDs, or proof of authorization.
+- Return the same trace ID in response headers and the error envelope if the contract specifies.
+- Record the ID in structured logs for fast lookup.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -298,13 +298,13 @@ X-Request-Id: 01JQ7N8W6M5Y4K3P2R1S0T9U8V
 }
 ```
 
-Client cung cấp trace ID cho support; chỉ người có quyền mới được tra cứu log và chi tiết nội bộ tương ứng.
+Clients give the trace ID to support; only authorized personnel can look up the corresponding logs and internal details.
 
-## 12. Ngôn ngữ và khả năng hiển thị thông báo
+## 12. Localization and message presentation
 
-`title` và `detail` hướng tới con người, trong khi `type` và `code` hướng tới máy. Client không nên dựa vào chuỗi `detail` để quyết định logic vì nội dung có thể được bản địa hóa hoặc cải thiện.
+`title` and `detail` are intended for humans, whereas `type` and `code` are intended for machines. Clients must not rely on the `detail` string to drive logic because its text can be localized or refined.
 
-Nếu API hỗ trợ đa ngôn ngữ, quy định cách chọn ngôn ngữ qua `Accept-Language` và cách phản ánh cache variation. Error code phải giữ nguyên giữa các ngôn ngữ. Ví dụ:
+If the API supports multiple languages, specify how language selection works via `Accept-Language` and how cache variation is reflected. Error codes must remain unchanged across languages. Example:
 
 ```json
 {
@@ -315,54 +315,54 @@ Nếu API hỗ trợ đa ngôn ngữ, quy định cách chọn ngôn ngữ qua `
 }
 ```
 
-Không dịch hoặc đổi mã lỗi theo ngôn ngữ. Nếu response được cache theo ngôn ngữ, cần cấu hình `Vary: Accept-Language` và cache policy phù hợp. Với lỗi chứa thông tin cá nhân hoặc dữ liệu xác thực, thường nên dùng `Cache-Control: no-store`.
+Do not translate or alter error codes by language. If responses are cached per language, configure `Vary: Accept-Language` and an appropriate cache policy. For errors containing personal data or authentication details, `Cache-Control: no-store` should typically be used.
 
-## 13. Retry guidance và các header HTTP cần giữ
+## 13. Retry guidance and HTTP headers to preserve
 
-Client cần phân biệt lỗi có thể retry và lỗi cần sửa request hoặc quyền. Không phải mọi lỗi `5xx` đều an toàn để retry nếu thao tác có side effect và chưa có idempotency.
+Clients need to distinguish retryable errors from errors requiring changes to the request or permissions. Not every `5xx` error is safe to retry if the operation has side effects and lacks idempotency.
 
-| Tình huống | Hướng dẫn cho client |
+| Situation | Guidance for clients |
 |---|---|
-| `400`, `422` | Sửa request; không retry nguyên trạng |
-| `401` | Làm mới hoặc cung cấp credential hợp lệ theo cơ chế xác thực |
-| `403` | Không retry tự động; cần quyền phù hợp hoặc quy trình hỗ trợ |
-| `404` | Kiểm tra URI/ID hoặc phạm vi truy cập theo contract |
-| `409` | Tải trạng thái mới hoặc xử lý xung đột nghiệp vụ |
-| `412` | Lấy representation/ETag mới trước khi thử lại |
-| `429` | Tôn trọng `Retry-After` và giới hạn đã công bố |
-| `502`, `503`, `504` | Có thể retry có backoff nếu thao tác an toàn/idempotent hoặc có idempotency key |
-| `500` | Không retry liên tục; dùng backoff và trace ID nếu contract cho phép |
+| `400`, `422` | Fix the request; do not retry unchanged |
+| `401` | Refresh or supply valid credentials per the authentication scheme |
+| `403` | Do not retry automatically; requires appropriate permissions or support workflow |
+| `404` | Check the URI/ID or access scope per contract |
+| `409` | Fetch latest state or resolve the business conflict |
+| `412` | Obtain a fresh representation/ETag before retrying |
+| `429` | Respect `Retry-After` and published limits |
+| `502`, `503`, `504` | May retry with backoff if the operation is safe/idempotent or uses an idempotency key |
+| `500` | Do not retry continuously; use backoff and the trace ID if the contract allows |
 
-Giữ các header có ý nghĩa giao thức:
+Preserve protocol-meaningful headers:
 
-- `WWW-Authenticate` cho challenge xác thực khi trả `401`.
-- `Allow` khi trả `405`.
-- `Retry-After` khi có thể chỉ ra thời điểm thử lại.
-- Header RateLimit theo contract khi trả `429`.
-- `ETag` hoặc metadata phiên bản khi hỗ trợ conditional request.
+- `WWW-Authenticate` for authentication challenges on `401`.
+- `Allow` on `405`.
+- `Retry-After` when a retry time can be indicated.
+- RateLimit headers per contract on `429`.
+- `ETag` or version metadata when supporting conditional requests.
 
-Không chỉ đặt nội dung các header này trong JSON body. Client, proxy và HTTP library đọc chúng từ response header.
+Do not place the contents of these headers only in the JSON body. Clients, proxies, and HTTP libraries read them from response headers.
 
-## 14. Xử lý lỗi từ downstream service
+## 14. Handling errors from downstream services
 
-Trong kiến trúc nhiều service, lỗi có thể phát sinh ở dependency. Không nên chuyển nguyên văn body lỗi của downstream cho client nếu nó chứa hostname, stack trace, mã nội bộ hoặc dữ liệu khác trust boundary.
+In multi-service architectures, errors can originate in dependencies. Do not forward a downstream error body verbatim to clients if it contains hostnames, stack traces, internal codes, or data from another trust boundary.
 
-Gateway hoặc service trung gian cần:
+Gateways or intermediary services must:
 
-1. Phân loại lỗi downstream: timeout, unavailable, invalid response, business rejection hay lỗi xác thực giữa service.
-2. Ánh xạ sang status và error code công khai phù hợp với vai trò của API hiện tại.
-3. Tạo trace/correlation context để nối các span.
-4. Giữ nguyên lỗi nghiệp vụ đã được phép công khai nếu contract quy định và nội dung đã được lọc.
-5. Không lộ credential, URL nội bộ, tên cluster, IP private hoặc body thô của upstream.
-6. Không biến lỗi timeout thành lỗi validation hoặc `400` khiến client sửa request vô ích.
+1. Classify downstream errors: timeout, unavailable, invalid response, business rejection, or inter-service authentication failure.
+2. Map them to public status codes and error codes fitting the current API's role.
+3. Propagate trace/correlation context to link spans.
+4. Preserve allowed public business errors when specified by the contract and after filtering their content.
+5. Never expose credentials, internal URLs, cluster names, private IPs, or raw upstream bodies.
+6. Never turn timeout errors into validation errors or `400`s that mislead clients into needlessly editing requests.
 
-Ví dụ, nếu `orders-api` gọi `inventory-service` và dependency timeout, API có thể trả `503` hoặc `504` theo kiến trúc và hợp đồng. Body có thể dùng `DEPENDENCY_UNAVAILABLE` hoặc `DEPENDENCY_TIMEOUT`; tên service nội bộ được giữ trong log/trace, không nhất thiết gửi cho client.
+For example, if `orders-api` calls `inventory-service` and the dependency times out, the API can return `503` or `504` depending on architecture and contract. The body can use `DEPENDENCY_UNAVAILABLE` or `DEPENDENCY_TIMEOUT`; the internal service name stays in logs/traces and does not need to be sent to clients.
 
-## 15. Ví dụ triển khai với Spring Boot 3 và ProblemDetail
+## 15. Implementation example with Spring Boot 3 and ProblemDetail
 
-Spring Framework 6/Spring Boot 3 hỗ trợ `ProblemDetail` cho RFC 9457. Có thể tạo một `@RestControllerAdvice` để ánh xạ exception sang cấu trúc thống nhất.
+Spring Framework 6/Spring Boot 3 supports `ProblemDetail` for RFC 9457. A `@RestControllerAdvice` can map exceptions into a unified structure.
 
-Ví dụ lỗi nghiệp vụ:
+Example business error:
 
 ```java
 @RestControllerAdvice
@@ -391,9 +391,9 @@ public class ApiExceptionHandler {
 }
 ```
 
-Đây là code minh họa; cần các import và dependency Spring phù hợp. `currentTraceId()` là hàm tích hợp với tracing/MDC của ứng dụng, không lấy trace ID nhạy cảm hoặc tùy ý từ body. `request.getRequestURI()` chỉ nên dùng làm `instance` nếu URI không chứa query string hoặc dữ liệu nhạy cảm; có thể thay bằng một URI occurrence opaque do server tạo.
+This is illustrative code; appropriate Spring imports and dependencies are required. `currentTraceId()` integrates with the application's tracing/MDC rather than reading sensitive or arbitrary trace IDs from the body. `request.getRequestURI()` should be used for `instance` only if the URI contains no query string or sensitive data; it can be replaced with a server-generated opaque occurrence URI.
 
-### Xử lý validation error
+### Handling validation errors
 
 ```java
 @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -427,9 +427,9 @@ public ResponseEntity<ProblemDetail> handleValidation(
 }
 ```
 
-Không đưa `error.getRejectedValue()` vào response vì nó có thể là password, token hoặc dữ liệu cá nhân. Trong hệ thống thật, hãy ánh xạ validator code sang mã ổn định thay vì dùng một mã chung cho mọi lỗi. Nếu API chọn `400` cho validation, hãy dùng status đó nhất quán với hợp đồng.
+Do not put `error.getRejectedValue()` into the response because it could be a password, token, or personal data. In real systems, map validator codes to stable error codes instead of using one generic code for all errors. If the API uses `400` for validation, use that status consistently with the contract.
 
-### Xử lý lỗi không dự kiến
+### Handling unexpected errors
 
 ```java
 @ExceptionHandler(Exception.class)
@@ -457,63 +457,63 @@ public ResponseEntity<ProblemDetail> handleUnexpected(
 }
 ```
 
-Log nội bộ giữ exception và stack trace; response chỉ chứa thông tin an toàn. Trong triển khai thật, cần bảo đảm exception handler không nuốt các exception framework cần xử lý riêng, không ghi log cùng một exception nhiều lần và không để `traceId` rỗng khi hệ thống có tracing.
+Internal logs retain the exception and stack trace; the response contains only safe information. In real implementations, ensure exception handlers do not swallow framework exceptions that need dedicated handling, do not log the same exception multiple times, and do not leave `traceId` empty when tracing is active.
 
-## 16. Lỗi phát sinh trước controller trong Spring Security
+## 16. Errors raised before the controller in Spring Security
 
-Không phải mọi lỗi đều đi qua `@RestControllerAdvice`. Authentication filter, authorization filter, servlet container, reverse proxy hoặc gateway có thể từ chối request trước khi controller được gọi.
+Not every error passes through `@RestControllerAdvice`. Authentication filters, authorization filters, servlet containers, reverse proxies, or gateways can reject requests before the controller is invoked.
 
-Với Spring Security, cần cấu hình `AuthenticationEntryPoint` để tạo response `401` và `AccessDeniedHandler` để tạo response `403` theo cùng error contract. Cũng cần xem lỗi CSRF, CORS, request size, method không hỗ trợ và lỗi từ gateway có được chuẩn hóa phù hợp hay không.
+With Spring Security, configure `AuthenticationEntryPoint` for `401` responses and `AccessDeniedHandler` for `403` responses following the same error contract. Also check whether CSRF, CORS, request size, unsupported method, and gateway errors are normalized consistently.
 
-Nếu chỉ cấu hình `@RestControllerAdvice`, response từ security filter có thể vẫn là body mặc định hoặc HTML, làm API thiếu nhất quán. Hãy kiểm thử cả request bị chặn trước controller và request đi vào controller rồi mới phát sinh exception.
+If you configure only `@RestControllerAdvice`, responses from security filters may still return default bodies or HTML, making the API inconsistent. Test both requests blocked before the controller and requests that enter the controller before throwing exceptions.
 
-## 17. API Gateway và lỗi từ lớp edge
+## 17. API Gateways and edge-layer errors
 
-Gateway có thể tạo lỗi khi route không tồn tại, token không hợp lệ, vượt rate limit, upstream timeout hoặc request vượt giới hạn. Nếu backend dùng Problem Details nhưng gateway trả một JSON khác, client vẫn phải xử lý nhiều format.
+Gateways can generate errors when routes do not exist, tokens are invalid, rate limits are exceeded, upstreams time out, or requests exceed size limits. If the backend uses Problem Details while the gateway returns a different JSON format, clients still have to handle multiple formats.
 
-Hãy thống nhất:
+Align the following:
 
-- Gateway và backend dùng cùng naming convention cho `type`, `code`, `traceId` và error schema.
-- Gateway tạo trace ID hoặc chuyển tiếp trace context đã được kiểm tra.
-- Lỗi do gateway tạo có type/code riêng, không giả thành lỗi nghiệp vụ của backend.
-- Không chuyển tiếp stack trace hoặc body lỗi thô từ upstream.
-- Status code và header giao thức được giữ đúng.
-- Health check và lỗi hạ tầng không tiết lộ topology nội bộ.
+- Gateway and backend use the same naming convention for `type`, `code`, `traceId`, and error schema.
+- Gateway generates a trace ID or forwards validated trace context.
+- Gateway-originated errors use distinct types/codes rather than masquerading as backend business errors.
+- Do not forward stack traces or raw error bodies from upstreams.
+- Protocol status codes and headers are preserved properly.
+- Health checks and infrastructure errors do not expose internal topology.
 
-## 18. Error envelope trong các giao thức khác
+## 18. Error envelopes in other protocols
 
-Không phải mọi API đều dùng HTTP JSON. Nếu hệ thống có gRPC, GraphQL hoặc WebSocket, cần ánh xạ lỗi theo cơ chế của giao thức và giữ cùng taxonomy nội bộ.
+Not all APIs use HTTP JSON. If the system uses gRPC, GraphQL, or WebSockets, map errors using each protocol's native mechanism while keeping the same internal taxonomy.
 
-| Giao thức | Cơ chế lỗi | Điều cần thống nhất |
+| Protocol | Error mechanism | What to unify |
 |---|---|---|
-| REST/HTTP | Status code và Problem Details | Status, type, code, trace ID, validation errors |
-| gRPC | Status code và status details/trailers | Mapping lỗi nội bộ sang canonical status; không đưa secret vào details |
-| GraphQL | `errors` array và `extensions` | Error code ổn định; không lộ stack trace; xử lý partial data theo contract |
-| WebSocket | Application error message hoặc close code | Schema message, mã lỗi và cách đóng kết nối rõ ràng |
-| Message API | Dead-letter, negative acknowledgment hoặc error event | Phân biệt lỗi retryable, poison message và lỗi nghiệp vụ |
+| REST/HTTP | Status codes and Problem Details | Status, type, code, trace ID, validation errors |
+| gRPC | Status codes and status details/trailers | Map internal errors to canonical statuses; never put secrets into details |
+| GraphQL | `errors` array and `extensions` | Stable error codes; no stack traces; handle partial data per contract |
+| WebSocket | Application error messages or close codes | Clear message schema, error codes, and connection close behavior |
+| Message API | Dead-letter, negative acknowledgment, or error events | Distinguish retryable errors, poison messages, and business errors |
 
-Không ép tất cả giao thức dùng cùng một JSON body. Hãy thống nhất taxonomy, mức độ công khai và cách truy vết, sau đó biểu diễn theo chuẩn của từng giao thức.
+Do not force every protocol into an identical JSON body. Unify the taxonomy, disclosure level, and traceability, then represent them according to each protocol's standard.
 
-## 19. Kiểm thử error contract
+## 19. Testing the error contract
 
-Test cần xác minh cả HTTP status, media type, body schema, header và nội dung không được phép xuất hiện.
+Tests must verify HTTP status, media type, body schema, headers, and prohibited content.
 
-| Nhóm test | Ca kiểm thử |
+| Test category | Test cases |
 |---|---|
-| Schema | Lỗi có đúng `type`, `title`, `status`, `code` và `traceId` theo contract |
-| Status | Body `status` khớp HTTP status thực tế |
-| Validation | Có danh sách lỗi field/parameter; không có rejected value nhạy cảm |
-| Authentication | `401` có `WWW-Authenticate` phù hợp và envelope nhất quán |
-| Authorization | `403` hoặc `404` theo policy; không tiết lộ object ngoài phạm vi |
-| Method/media | `405` giữ `Allow`; `415`/`406` có lỗi phù hợp |
-| Rate/quota | `429` giữ `Retry-After` và metadata limit theo contract |
-| Unexpected error | `500` không có stack trace, SQL, hostname hoặc class name |
-| Gateway | Lỗi route, rate limit và upstream timeout cùng schema đã công bố |
-| Localization | `code` không đổi khi `title/detail` đổi ngôn ngữ |
-| Correlation | `traceId` trong body/header khớp log/trace và không thể dùng làm credential |
-| Caching | Error nhạy cảm không bị cache ngoài ý muốn |
+| Schema | Errors have exact `type`, `title`, `status`, `code`, and `traceId` per contract |
+| Status | Body `status` matches actual HTTP status |
+| Validation | Includes field/parameter error list; no sensitive rejected values |
+| Authentication | `401` includes appropriate `WWW-Authenticate` and consistent envelope |
+| Authorization | `403` or `404` per policy; does not disclose out-of-scope objects |
+| Method/media | `405` preserves `Allow`; `415`/`406` return appropriate errors |
+| Rate/quota | `429` preserves `Retry-After` and limit metadata per contract |
+| Unexpected error | `500` has no stack trace, SQL, hostname, or class name |
+| Gateway | Route, rate-limit, and upstream timeout errors follow the published schema |
+| Localization | `code` stays unchanged when `title/detail` changes language |
+| Correlation | `traceId` in body/header matches logs/traces and cannot act as a credential |
+| Caching | Sensitive errors are not cached unintentionally |
 
-Ví dụ kiểm tra bằng Spring MockMvc:
+Example check using Spring MockMvc:
 
 ```java
 mockMvc.perform(post("/api/v1/orders")
@@ -529,39 +529,39 @@ mockMvc.perform(post("/api/v1/orders")
     .andExpect(jsonPath("$.stackTrace").doesNotExist());
 ```
 
-Test thực tế cần cấu hình đúng validation, security filter và exception handler của ứng dụng. Nên có contract test cho gateway và backend để phát hiện schema drift khi một service thay đổi.
+Real tests must configure the application's actual validation, security filters, and exception handlers. Contract tests across gateways and backends help detect schema drift when a service changes.
 
-## 20. Versioning và tương thích ngược của error contract
+## 20. Versioning and backward compatibility of the error contract
 
-Client có thể phụ thuộc vào error code và cấu trúc `errors`. Vì vậy, thay đổi error envelope cũng cần quản lý như thay đổi API contract.
+Clients can depend on error codes and the `errors` structure. Therefore, changes to the error envelope must be managed just like API contract changes.
 
-Thông thường có thể:
+Typically, you can:
 
-- Thêm extension member tùy chọn mà client cũ có thể bỏ qua.
-- Giữ nguyên ý nghĩa và spelling của error code đã công bố.
-- Không đổi status code của một lỗi theo cách làm thay đổi hành vi retry mà không có đánh giá tương thích.
-- Không đổi kiểu dữ liệu của field hoặc chuyển field từ optional sang required một cách âm thầm.
-- Deprecate mã lỗi cũ theo chính sách versioning và thông báo cho client.
-- Dùng OpenAPI schema và contract test để phát hiện thay đổi ngoài ý muốn.
+- Add optional extension members that older clients can ignore.
+- Preserve the meaning and spelling of published error codes.
+- Avoid changing an error's status code in ways that alter retry behavior without compatibility review.
+- Avoid silently changing field data types or turning optional fields into required ones.
+- Deprecate old error codes per versioning policy and notify clients.
+- Use OpenAPI schemas and contract tests to detect unintended changes.
 
-Client nên bỏ qua extension member chưa biết thay vì lỗi parse toàn bộ response, miễn là contract cho phép. Server cũng không nên xóa field hoặc thay đổi semantics mà không có lộ trình.
+Clients should ignore unknown extension members rather than failing to parse the entire response, provided the contract permits it. Servers should likewise avoid removing fields or changing semantics without a migration path.
 
-## 21. Checklist thiết kế consistent error envelope
+## 21. Checklist for designing a consistent error envelope
 
-- [ ] Tất cả lỗi HTTP dùng media type và schema thống nhất, ví dụ `application/problem+json`.
-- [ ] `type`, `title`, `status`, `detail` và `instance` được dùng đúng ý nghĩa RFC 9457.
-- [ ] Body `status` khớp status line HTTP.
-- [ ] Application error code ổn định, máy đọc được và độc lập với exception nội bộ.
-- [ ] Validation errors có cấu trúc rõ, giới hạn số lượng và không phản chiếu dữ liệu nhạy cảm.
-- [ ] `401`, `403`, `404`, `409`, `422`, `429` và `5xx` được ánh xạ theo quy ước đã công bố.
-- [ ] Các header giao thức như `WWW-Authenticate`, `Allow`, `Retry-After` được giữ đúng.
-- [ ] Response không chứa stack trace, SQL, hostname, token, secret hoặc thông tin hạ tầng.
-- [ ] Trace/correlation ID có thể tra cứu nội bộ nhưng không chứa dữ liệu cá nhân và không được dùng làm credential.
-- [ ] Log, audit, metric và trace giữ chi tiết nội bộ đã được kiểm soát.
-- [ ] Gateway, security filter, controller và downstream mapping tuân theo contract.
-- [ ] Retry guidance phân biệt lỗi có thể retry và lỗi cần sửa request/quyền.
-- [ ] Error contract được mô tả trong OpenAPI và kiểm thử tương thích ngược.
+- [ ] All HTTP errors use a unified media type and schema, such as `application/problem+json`.
+- [ ] `type`, `title`, `status`, `detail`, and `instance` are used with proper RFC 9457 semantics.
+- [ ] Body `status` matches the HTTP status line.
+- [ ] Application error codes are stable, machine-readable, and independent of internal exceptions.
+- [ ] Validation errors are clearly structured, count-limited, and do not echo sensitive data.
+- [ ] `401`, `403`, `404`, `409`, `422`, `429`, and `5xx` are mapped per published conventions.
+- [ ] Protocol headers such as `WWW-Authenticate`, `Allow`, and `Retry-After` are preserved properly.
+- [ ] Responses contain no stack traces, SQL, hostnames, tokens, secrets, or infrastructure details.
+- [ ] Trace/correlation IDs support internal lookup without containing personal data or acting as credentials.
+- [ ] Logs, audits, metrics, and traces retain controlled internal details.
+- [ ] Gateways, security filters, controllers, and downstream mappings adhere to the contract.
+- [ ] Retry guidance distinguishes retryable errors from errors requiring request/permission fixes.
+- [ ] The error contract is documented in OpenAPI and tested for backward compatibility.
 
-## Kết luận
+## Conclusion
 
-Consistent error envelope giúp API trả lỗi có cấu trúc, dễ xử lý và an toàn. Dùng HTTP status đúng ngữ nghĩa, RFC 9457 Problem Details, application error code ổn định và trace ID để client cùng đội vận hành hiểu điều gì đã xảy ra. Validation error cần chỉ rõ field theo schema nhưng không phản chiếu secret; lỗi nội bộ cần được ghi log có kiểm soát thay vì đưa stack trace hoặc chi tiết hạ tầng vào response. Khi gateway, security filter và backend cùng tuân thủ một contract được kiểm thử và version hóa, client có thể xử lý lỗi nhất quán mà không làm tăng nguy cơ lộ thông tin.
+A consistent error envelope helps APIs return errors that are structured, easy to handle, and safe. Use semantically accurate HTTP statuses, RFC 9457 Problem Details, stable application error codes, and trace IDs so clients and operations teams understand what happened. Validation errors must pinpoint fields per schema without echoing secrets; internal errors must be logged in a controlled manner rather than putting stack traces or infrastructure details into responses. When gateways, security filters, and backends all comply with a tested and versioned contract, clients can handle errors consistently without increasing information disclosure risks.

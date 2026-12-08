@@ -1,178 +1,178 @@
-# Xác nhận sau xử lý và tránh mất thông điệp
+# Acknowledging After Processing and Avoiding Message Loss
 
-Trong Redis Streams, consumer group ghi nhận những thông điệp đã giao nhưng chưa được xác nhận. Consumer gọi `XACK` để thông báo rằng group không cần tiếp tục theo dõi một bản ghi như công việc đang chờ hoàn tất. Chính vị trí của lệnh này trong luồng xử lý quyết định liệu lỗi ứng dụng gây xử lý lại hay gây bỏ sót nghiệp vụ.
+In Redis Streams, consumer groups track messages that have been delivered but not yet acknowledged. A consumer calls `XACK` to notify the group that it no longer needs to track a record as pending work. The exact placement of this command in the processing flow determines whether an application failure causes reprocessing or missed business work.
 
-Quy tắc cốt lõi là chỉ xác nhận sau khi trách nhiệm xử lý đã được hoàn tất hoặc đã được chuyển bền vững sang một nơi chịu trách nhiệm tiếp theo. Hoàn tất một lời gọi hàm, đưa tác vụ vào thread pool hoặc gửi yêu cầu HTTP chưa chắc đã đạt điều kiện đó. Bài học phân tích ranh giới xác nhận, các cửa sổ lỗi và cách thực hiện trong một dịch vụ Java dùng Redis.
+The core rule is to acknowledge only after processing responsibility has been completed or durably handed off to the next responsible system. Completing a function call, submitting a task to a thread pool, or sending an HTTP request does not necessarily satisfy that condition. This lesson analyzes acknowledgement boundaries, failure windows, and how to implement them in a Java service using Redis.
 
-## 1. Xác định rõ điều gì cần được bảo vệ
+## 1. Clearly Identify What Needs to Be Protected
 
-Giả sử một sự kiện `OrderPaid` phải làm dịch vụ hóa đơn ghi một hóa đơn vào cơ sở dữ liệu. Thông điệp có:
+Suppose an `OrderPaid` event must cause the invoice service to record an invoice in the database. The message contains:
 
 ```text
 eventId: evt-order-815-paid-1
 eventType: OrderPaid
 orderId: order-815
 schemaVersion: 1
-payload: dữ liệu cần lập hóa đơn
+payload: data needed to issue the invoice
 ```
 
-Thông điệp được thêm vào Stream:
+The message is added to the Stream:
 
 ```text
 msg:{prod|commerce|orders|p07}:stream
 ```
 
-Dịch vụ hóa đơn đọc bằng group `invoice-v1`. Một consumer trong group có tên `invoice-pod-a-worker-1`.
+The invoice service reads using group `invoice-v1`. A consumer in the group is named `invoice-pod-a-worker-1`.
 
-Có ít nhất ba loại trạng thái khác nhau:
+There are at least three distinct types of state:
 
-| Trạng thái | Nơi lưu | Điều nó chứng minh |
+| State | Where Stored | What It Proves |
 |---|---|---|
-| Sự kiện tồn tại trong Stream | Redis Stream | Redis đang giữ một bản ghi để đọc hoặc đọc lại |
-| Sự kiện đang pending | PEL của group | Group đã giao bản ghi nhưng chưa nhận xác nhận tương ứng |
-| Hóa đơn đã được commit | Cơ sở dữ liệu nghiệp vụ | Tác dụng phụ cần thiết đã hoàn tất theo transaction của cơ sở dữ liệu |
+| Event exists in Stream | Redis Stream | Redis retains a record for reading or re-reading |
+| Event is pending | Group PEL | The group delivered the record and has not received the corresponding ack |
+| Invoice is committed | Business database | The required side effect completed under a database transaction |
 
-PEL là Pending Entries List. Nó không phải bản sao độc lập bảo đảm payload luôn còn tồn tại. Payload nằm trong Stream và có thể bị xóa bởi trim, xóa bản ghi, xóa khóa hoặc chính sách hết hạn.
+PEL stands for Pending Entries List. It is not an independent copy guaranteeing the payload still exists. The payload lives in the Stream and can be deleted by trimming, record deletion, key deletion, or an expiration policy.
 
-Trong ví dụ này, mục tiêu là không để sự kiện đã được chấp nhận dẫn tới việc thiếu hóa đơn mà hệ thống không có đường phục hồi. Đồng thời, khi sự kiện được giao lại, hệ thống không tạo hai hóa đơn cho cùng hành động nghiệp vụ.
+In this example, the goal is to prevent an accepted event from resulting in a missing invoice with no recovery path. At the same time, when an event is redelivered, the system must not create two invoices for the same business action.
 
-Trước khi viết code, cần xác định nguồn sự thật của sự kiện và điều kiện producer coi việc phát thành công. Nếu sự kiện chỉ tồn tại trong bộ nhớ producer rồi bị mất trước khi `XADD`, một consumer được viết đúng cũng không thể khôi phục nó.
+Before writing code, define the event's source of truth and the condition under which the producer considers publishing successful. If an event exists only in producer memory and is lost before `XADD`, even a properly written consumer cannot recover it.
 
-## 2. Vòng đời giao nhận của consumer group
+## 2. Consumer Group Delivery Lifecycle
 
-Tạo group từ đầu phần lịch sử hiện đang giữ:
+Create the group from the start of currently retained history:
 
 ```redis
 XGROUP CREATE msg:{prod|commerce|orders|p07}:stream invoice-v1 0 MKSTREAM
 ```
 
-Producer thêm sự kiện:
+Producer adds an event:
 
 ```redis
 XADD msg:{prod|commerce|orders|p07}:stream * eventId evt-order-815-paid-1 eventType OrderPaid orderId order-815 schemaVersion 1
 ```
 
-Consumer nhận thông điệp mới của group:
+Consumer receives new messages for the group:
 
 ```redis
 XREADGROUP GROUP invoice-v1 invoice-pod-a-worker-1 COUNT 10 BLOCK 2000 STREAMS msg:{prod|commerce|orders|p07}:stream >
 ```
 
-Ở chế độ này, bản ghi được đưa vào PEL khi Redis giao cho consumer. Ký hiệu `>` chỉ những thông điệp chưa được giao trong group. Nó không có nghĩa là đọc lại mọi thông điệp chưa được xác nhận.
+In this mode, the record is placed into the PEL when Redis delivers it to the consumer. The `>` symbol denotes messages never delivered in the group. It does not mean re-reading all unacknowledged messages.
 
-Sau khi commit hóa đơn:
+After committing the invoice:
 
 ```redis
 XACK msg:{prod|commerce|orders|p07}:stream invoice-v1 1795900000000-0
 ```
 
-Message ID trong ví dụ chỉ biểu diễn định dạng. Ứng dụng phải xác nhận ID thực tế nhận được từ kết quả đọc, trên đúng Stream và đúng group.
+The message ID in the example only illustrates format. The application must acknowledge the actual ID received from the read result, on the exact Stream and group.
 
-`XACK` loại mục pending của group; nó không xóa bản ghi khỏi Stream. Group khác, như `analytics-v1`, vẫn có tiến độ và PEL riêng. Redis cũng không kiểm tra cơ sở dữ liệu hóa đơn trước khi chấp nhận `XACK`: lời xác nhận là cam kết của ứng dụng.
+`XACK` removes the group's pending entry; it does not delete the record from the Stream. Another group, such as `analytics-v1`, keeps its own progress and PEL. Redis also does not check the invoice database before accepting `XACK`: the acknowledgement is the application's commitment.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
-    participant R as Redis Stream và group
-    participant C as Consumer Java
-    participant D as Cơ sở dữ liệu
-    P->>R: XADD eventId ổn định
-    C->>R: XREADGROUP với >
-    R-->>C: Message ID và payload, thêm vào PEL
-    C->>D: Transaction idempotent
-    D-->>C: Commit thành công
-    C->>R: XACK đúng message ID
-    R-->>C: Kết quả xác nhận
+    participant R as Redis Stream and Group
+    participant C as Java Consumer
+    participant D as Database
+    P->>R: XADD stable eventId
+    C->>R: XREADGROUP with >
+    R-->>C: Message ID and payload, added to PEL
+    C->>D: Idempotent transaction
+    D-->>C: Commit succeeded
+    C->>R: XACK exact message ID
+    R-->>C: Acknowledgement result
 ```
 
-Đây là thứ tự mục tiêu. Các lỗi xảy ra giữa hai mũi tên là phần cần được thiết kế chủ động.
+This is the target order. Failures occurring between any two arrows are what must be actively designed for.
 
-## 3. Vì sao xác nhận sớm làm mất công việc
+## 3. Why Early Acknowledgement Loses Work
 
-Một cách triển khai sai thường có hình dạng:
+A common flawed implementation looks like:
 
 ```text
-đọc thông điệp
+read message
 XACK
-gọi dịch vụ hoặc cập nhật cơ sở dữ liệu
+call service or update database
 ```
 
-Giả sử tiến trình chết sau `XACK` và trước khi commit hóa đơn. Redis không còn mục pending để vòng phục hồi của group claim lại. Bản ghi có thể vẫn ở trong lịch sử Stream, nhưng luồng đọc `>` của group không tự giao lại nó. Nếu không có replay hoặc đối soát độc lập, hóa đơn bị bỏ sót.
+Suppose the process dies after `XACK` and before committing the invoice. Redis no longer has a pending entry for the group's recovery loop to reclaim. The record may still sit in Stream history, but the group's `>` read flow will not automatically redeliver it. Without replay or independent reconciliation, the invoice is missed.
 
-Các biến thể khác của xác nhận sớm cũng nguy hiểm:
+Other variants of early acknowledgement are equally dangerous:
 
-- Xác nhận ngay sau khi parse JSON thành công.
-- Xác nhận sau khi gọi `executor.submit()` vì tác vụ đã được xếp vào hàng đợi trong bộ nhớ.
-- Xác nhận khi đã tạo `CompletableFuture`, trước khi future hoàn tất.
-- Xác nhận sau khi gửi HTTP request nhưng chưa biết hệ thống đích đã lưu kết quả hay chưa.
-- Xác nhận trong khối `finally`, kể cả khi xử lý thất bại.
-- Xác nhận cả batch dù chỉ một phần batch được commit.
+- Acknowledging immediately after JSON parsing succeeds.
+- Acknowledging after calling `executor.submit()` because the task was placed into an in-memory queue.
+- Acknowledging when a `CompletableFuture` is created, before the future completes.
+- Acknowledging after sending an HTTP request without knowing whether the target system saved the result.
+- Acknowledging inside a `finally` block, even when processing fails.
+- Acknowledging an entire batch when only part of the batch committed.
 
-Điểm chung là group từ bỏ trách nhiệm trong khi công việc vẫn có thể biến mất mà không còn đường giao lại tự động.
+The common thread is that the group relinquishes responsibility while work can still vanish with no automatic redelivery path.
 
-Chuyển thông điệp sang một hàng đợi trong bộ nhớ là tối ưu thực thi, không phải chuyển giao bền vững. Nếu consumer muốn xác nhận sau khi giao cho hệ thống khác, hệ thống nhận phải cam kết lưu bền phù hợp và có trách nhiệm retry riêng. Khi đó ranh giới nghiệp vụ của consumer là hoàn tất chuyển giao, thay vì hoàn tất toàn bộ tác dụng phụ cuối cùng.
+Handing a message to an in-memory queue is an execution optimization, not a durable handoff. If a consumer wants to acknowledge after handing off to another system, the receiving system must guarantee appropriate durability and take over its own retry responsibility. In that case, the consumer's business boundary is completing the handoff, rather than completing the entire downstream side effect.
 
-## 4. Xác nhận sau commit dẫn tới xử lý lại
+## 4. Acknowledging After Commit Leads to Reprocessing
 
-Đảo thứ tự đúng hơn:
+Reordering improves safety:
 
 ```text
-đọc thông điệp
-commit hóa đơn
+read message
+commit invoice
 XACK
 ```
 
-Nếu tiến trình chết sau commit nhưng trước `XACK`, Redis vẫn giữ thông điệp ở PEL. Một worker khác có thể nhận lại và cố lập hóa đơn lần hai. Đây không phải lỗi của cơ chế phục hồi: Redis không có cách nhìn xuyên qua transaction của cơ sở dữ liệu để biết tác dụng phụ đã thành công.
+If the process dies after commit but before `XACK`, Redis still keeps the message in the PEL. Another worker can receive it again and attempt to issue the invoice a second time. This is not a bug in the recovery mechanism: Redis has no way to see inside the database transaction to know the side effect succeeded.
 
-Vì thế, chiến lược thông thường kết hợp hai thuộc tính:
+Therefore, standard strategy combines two properties:
 
-1. Xác nhận sau xử lý để giảm nguy cơ bỏ sót.
-2. Xử lý idempotent để lần giao lại không áp dụng tác dụng phụ lần hai.
+1. Acknowledge after processing to reduce the risk of missed work.
+2. Process idempotently so redelivery does not apply the side effect a second time.
 
-Có thể đạt một kết quả nghiệp vụ chỉ được áp dụng một lần trong phạm vi transaction và ràng buộc đã thiết kế. Điều đó không đồng nghĩa Redis Streams cung cấp một transaction duy nhất bao trùm producer, Stream, consumer và cơ sở dữ liệu bên ngoài.
+A single business outcome applied once can be achieved within the scope of the designed transaction and constraints. That does not mean Redis Streams provides a single transaction spanning producer, Stream, consumer, and external databases.
 
-### 4.1. Những cửa sổ lỗi cần dự đoán
+### 4.1. Failure Windows to Anticipate
 
-| Thời điểm lỗi | Trạng thái có thể còn lại | Cách phục hồi |
+| Failure Timing | Possible Remaining State | Recovery Approach |
 |---|---|---|
-| Trước khi Redis nhận `XADD` | Chưa có bản ghi | Producer phát lại từ nguồn bền vững |
-| Redis ghi `XADD`, phản hồi bị mất | Có bản ghi nhưng producer chưa biết | Gửi lại với cùng event ID, consumer chống lặp |
-| Redis giao bản ghi, phản hồi đọc bị mất | Bản ghi có thể đã vào PEL | Quét pending và claim theo chính sách |
-| Consumer chết trước commit nghiệp vụ | Pending, chưa có tác dụng phụ | Giao lại rồi thực hiện transaction |
-| Consumer chết sau commit, trước `XACK` | Pending, tác dụng phụ đã có | Giao lại, nhận ra đã xử lý rồi xác nhận |
-| Redis xử lý `XACK`, phản hồi bị mất | Có thể không còn pending | Retry xác nhận an toàn, không áp dụng lại nghiệp vụ vì timeout |
-| Redis failover làm mất một phần ghi chưa được bảo vệ | Có thể mất bản ghi hoặc trạng thái xác nhận gần nhất | Lưu bền, replication, nguồn replay và idempotency phải cùng tham gia |
-| Payload bị trim khi còn cần xử lý | Có thể còn dấu pending nhưng không có nội dung | Phát hiện thiếu dữ liệu và khôi phục từ nguồn khác |
+| Before Redis receives `XADD` | No record exists | Producer resends from durable source |
+| Redis writes `XADD`, response lost | Record exists, producer unaware | Resend with same event ID; consumer deduplicates |
+| Redis delivers record, read response lost | Record may already be in PEL | Scan pending and reclaim per policy |
+| Consumer dies before business commit | Pending, no side effect yet | Redeliver and execute transaction |
+| Consumer dies after commit, before `XACK` | Pending, side effect already exists | Redeliver, recognize already processed, then ack |
+| Redis processes `XACK`, response lost | May no longer be pending | Safely retry ack; do not reapply business logic on timeout |
+| Redis failover loses unprotected writes | Recent record or ack state may be lost | Persistence, replication, replay source, and idempotency must all participate |
+| Payload trimmed while still needed | Pending entry may exist without content | Detect missing data and recover from another source |
 
-Timeout chỉ chứng minh phía gọi chưa nhận được kết quả trong hạn chờ. Nó không chứng minh lệnh chưa được thực thi.
+A timeout only proves the caller did not receive a result within the wait limit. It does not prove the command was not executed.
 
-## 5. Thiết kế event ID để nhận ra cùng một công việc
+## 5. Designing Event IDs to Recognize the Same Work
 
-Redis tạo message ID cho từng bản ghi trong một Stream. Nếu producer gọi `XADD *` hai lần cho cùng sự kiện nghiệp vụ, hai bản ghi có hai message ID khác nhau.
+Redis generates a message ID for each record in a Stream. If a producer calls `XADD *` twice for the same business event, the two records have different message IDs.
 
-Do đó, envelope nên chứa `eventId` ổn định qua retry. Khóa chống lặp của một handler thường gồm:
+Therefore, the envelope should carry an `eventId` that stays stable across retries. A handler's deduplication key typically consists of:
 
 ```text
 (handler_name, event_id)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 (invoice-v1, evt-order-815-paid-1)
 ```
 
-Đưa handler vào khóa cho phép cùng sự kiện được dịch vụ hóa đơn và dịch vụ phân tích xử lý độc lập. Dùng duy nhất `eventId` cho toàn hệ thống có thể vô tình ngăn một handler khác thực hiện công việc hợp lệ.
+Including the handler in the key lets the same event be processed independently by the invoice service and the analytics service. Using only `eventId` system-wide can inadvertently block another handler from performing valid work.
 
-Event ID phải xác định một nội dung nghiệp vụ bất biến. Nếu producer gửi hai payload khác nhau với cùng event ID, consumer cần phát hiện hoặc có quy tắc giải quyết rõ ràng. Có thể lưu loại sự kiện, phiên bản hoặc fingerprint của payload cùng dấu đã xử lý để hỗ trợ điều tra.
+The event ID must identify an immutable business payload. If a producer sends two different payloads with the same event ID, the consumer needs to detect it or have an explicit resolution rule. Storing event type, version, or a payload fingerprint alongside the processed marker aids investigation.
 
-Không đổi event ID mỗi lần retry. Cũng không dùng timestamp hiện tại của consumer làm ID, vì mỗi lần giao lại sẽ trông như một công việc mới.
+Do not change the event ID on each retry. Also do not use the consumer's current timestamp as an ID, because each redelivery would look like new work.
 
-## 6. Ghi dấu đã xử lý cùng transaction với nghiệp vụ
+## 6. Recording the Processed Marker in the Same Transaction as Business Logic
 
-Với tác dụng phụ nằm trong cơ sở dữ liệu quan hệ, một bảng ghi nhận sự kiện đã xử lý có thể nằm cùng cơ sở dữ liệu và cùng transaction với thay đổi nghiệp vụ.
+When the side effect resides in a relational database, a processed-events table can live in the same database and share a transaction with the business update.
 
-Ví dụ dưới đây dùng cú pháp PostgreSQL để minh họa ràng buộc:
+The example below uses PostgreSQL syntax to illustrate the constraint:
 
 ```sql
 CREATE TABLE processed_event (
@@ -183,7 +183,7 @@ CREATE TABLE processed_event (
 );
 ```
 
-Quy trình trong một transaction:
+Flow inside one transaction:
 
 ```sql
 BEGIN;
@@ -192,21 +192,21 @@ INSERT INTO processed_event (handler_name, event_id)
 VALUES ('invoice-v1', 'evt-order-815-paid-1')
 ON CONFLICT (handler_name, event_id) DO NOTHING;
 
--- Chỉ khi INSERT thực sự thêm một dòng mới:
--- kiểm tra điều kiện nghiệp vụ và ghi hóa đơn trong transaction này.
+-- Only when INSERT actually added a new row:
+-- check business conditions and write the invoice in this transaction.
 
 COMMIT;
 ```
 
-Ứng dụng phải kiểm tra số dòng được thêm, không thực hiện thay đổi nghiệp vụ vô điều kiện sau câu lệnh trên. Nếu sự kiện đã có trong `processed_event`, transaction không cần áp dụng lại thay đổi và có thể đi tới bước xác nhận Redis.
+The application must inspect the inserted row count and not apply business changes unconditionally after the statement above. If the event already exists in `processed_event`, the transaction needs no reapplication and can proceed to acknowledging Redis.
 
-Nếu ghi hóa đơn thất bại, cả dấu đã xử lý và thay đổi nghiệp vụ phải rollback. Không bắt ngoại lệ rồi commit một phần. Khi gặp timeout ở thời điểm commit, trạng thái có thể chưa rõ; lần thử sau cần quay lại kiểm tra bằng event ID và ràng buộc trong cơ sở dữ liệu.
+If writing the invoice fails, both the processed marker and the business update must roll back. Never catch an exception and commit partially. When a commit times out, the state may be ambiguous; the next attempt must re-check using the event ID and database constraints.
 
-Ràng buộc nghiệp vụ riêng vẫn có giá trị. Chẳng hạn, một hóa đơn cho một đơn hàng có thể có unique constraint theo `order_id` và loại hóa đơn. Dấu chống lặp theo event ID không thay thế quy tắc nghiệp vụ khi producer vô tình phát hai event ID khác nhau cho cùng một hành động.
+Dedicated business constraints remain valuable. For instance, an invoice for an order can have a unique constraint on `order_id` and invoice type. Event-ID deduplication does not replace business rules when a producer accidentally emits two different event IDs for the same action.
 
-### 6.1. Mã Java thể hiện ranh giới xác nhận
+### 6.1. Java Code Expressing the Acknowledgement Boundary
 
-Đoạn mã sau là giả mã Java ở tầng ứng dụng. `database.inTransaction` phải chỉ trả về sau commit thành công; các API cụ thể phụ thuộc thư viện truy cập dữ liệu và Redis client đang dùng.
+The following snippet is application-layer Java pseudocode. `database.inTransaction` must return only after a successful commit; concrete APIs depend on the data-access library and Redis client in use.
 
 ```java
 void handle(StreamMessage message) {
@@ -222,15 +222,15 @@ void handle(StreamMessage message) {
         return null;
     });
 
-    // Chỉ chạy sau khi transaction đã commit hoặc đã xác định
-    // cùng eventId được xử lý hoàn tất trong một transaction trước.
+    // Only runs after the transaction committed or confirmed that
+    // the same eventId was already completely processed in an earlier transaction.
     redis.ack(message.streamKey(), "invoice-v1", message.id());
 }
 ```
 
-Nếu `decodeAndValidate` lỗi, cần đi theo chính sách thông điệp không hợp lệ. Nếu transaction lỗi, không xác nhận và không đánh dấu hoàn tất ngoài transaction. Nếu `ack` lỗi sau commit, giữ khả năng retry xác nhận hoặc để vòng phục hồi nhận lại; không tạo lại hóa đơn chỉ vì lệnh xác nhận bị timeout.
+If `decodeAndValidate` fails, follow the invalid-message policy. If the transaction fails, do not acknowledge and do not mark completed outside the transaction. If `ack` fails after commit, retain ack retry capability or let the recovery loop reclaim it; do not recreate the invoice just because the ack command timed out.
 
-Không viết:
+Do not write:
 
 ```java
 try {
@@ -240,143 +240,143 @@ try {
 }
 ```
 
-`finally` thực hiện cả khi `process` ném lỗi. Nó phù hợp để đóng tài nguyên, không thể hiện điều kiện nghiệp vụ đã hoàn tất.
+`finally` runs even when `process` throws an exception. It is appropriate for closing resources, not for representing completed business conditions.
 
-## 7. Vì sao một khóa Redis chống lặp chưa đủ
+## 7. Why a Redis Deduplication Key Alone Is Not Enough
 
-Một giải pháp dễ nghĩ tới là:
+A tempting solution is:
 
 ```redis
 SET done:evt-order-815-paid-1 1 NX EX 86400
 ```
 
-Nếu đặt dấu trước khi ghi hóa đơn, tiến trình có thể chết sau `SET` và trước commit. Lần nhận lại thấy dấu rồi bỏ qua công việc chưa hoàn tất.
+If the marker is set before writing the invoice, the process can die after `SET` and before commit. Redelivery sees the marker and skips unfinished work.
 
-Nếu ghi hóa đơn trước rồi mới đặt dấu, tiến trình có thể chết ở giữa. Lần nhận lại chưa có dấu và lập hóa đơn thêm lần nữa.
+If the invoice is written first and the marker set afterward, the process can die in between. Redelivery finds no marker and issues the invoice again.
 
-TTL một ngày còn tạo một ranh giới khác: nếu sự kiện được phát lại sau hai ngày, dấu đã mất. Cần chọn thời gian giữ dấu phù hợp với retry và replay, hoặc dựa vào tính idempotent của chính hệ thống đích.
+A one-day TTL creates another boundary: if the event is replayed after two days, the marker is gone. Retention of the marker must match retries and replays, or rely on idempotency in the target system itself.
 
-Một dấu `processing` hoặc khóa lease cũng không đồng nghĩa hoàn tất. Lease có thể giúp giảm xử lý song song, nhưng sau khi hết hạn, worker cũ vẫn có thể tiếp tục chạy. Tùy nghiệp vụ, cần kết hợp ràng buộc trong cơ sở dữ liệu, fencing hoặc idempotency key được hệ thống đích thực thi.
+A `processing` marker or lease key also does not equate to completion. Leases can reduce concurrent processing, but once expired, an old worker can still continue running. Depending on the domain, combine database constraints, fencing, or an idempotency key enforced by the target system.
 
-Nếu toàn bộ tác dụng phụ nằm trong Redis và các khóa cùng slot, Lua có thể phối hợp kiểm tra chống lặp, cập nhật và xác nhận trong một thao tác nguyên tử đối với các client khác. Tuy nhiên, cần kiểm tra kiểu dữ liệu và điều kiện đầu vào trước các thay đổi: Redis không cung cấp rollback tổng quát cho những ghi đã thực hiện trước một lỗi runtime trong script. Tính nguyên tử của Redis cũng không mở rộng sang cơ sở dữ liệu hoặc API bên ngoài.
+If all side effects live inside Redis and the keys share a slot, Lua can coordinate deduplication checks, updates, and acknowledgement as one atomic operation relative to other clients. However, validate key types and input preconditions before mutating: Redis does not provide general rollback for writes already executed before a runtime error in a script. Redis atomicity also does not extend to external databases or APIs.
 
-## 8. Tác dụng phụ là một lời gọi hệ thống bên ngoài
+## 8. Side Effect Is an External System Call
 
-Giả sử xử lý `OrderPaid` cần gửi lệnh chuyển tiền. Consumer gọi API và bị timeout. Có ít nhất hai khả năng:
+Suppose processing `OrderPaid` needs to send a funds-transfer request. The consumer calls the API and times out. At least two possibilities exist:
 
-- Yêu cầu chưa tới hệ thống đích, chưa có chuyển tiền.
-- Hệ thống đích đã thực hiện chuyển tiền, nhưng phản hồi bị mất.
+- The request never reached the target system; no transfer occurred.
+- The target system executed the transfer, but the response was lost.
 
-Retry vô điều kiện có thể chuyển tiền hai lần. Xác nhận vô điều kiện có thể bỏ sót lần chuyển tiền duy nhất.
+Unconditional retry can transfer money twice. Unconditional acknowledgement can miss the single transfer.
 
-Một thiết kế an toàn hơn thường cần:
+A safer design generally requires:
 
-1. Ghi một yêu cầu nghiệp vụ bền vững với ID thao tác ổn định.
-2. Truyền ID đó làm idempotency key nếu API đích hỗ trợ.
-3. Phân biệt kết quả thành công, thất bại chắc chắn và chưa rõ kết quả.
-4. Với trạng thái chưa rõ, tra cứu hoặc đối soát theo ID trước khi quyết định retry.
-5. Xác nhận khi điều kiện hoàn tất của handler đã đạt được.
+1. Recording a durable business request with a stable operation ID.
+2. Passing that ID as an idempotency key if the target API supports it.
+3. Distinguishing success, definite failure, and unknown outcome.
+4. For unknown outcomes, querying or reconciling by ID before deciding to retry.
+5. Acknowledging once the handler's completion condition is met.
 
-Nếu handler chỉ chịu trách nhiệm tạo một yêu cầu chuyển tiền trong cơ sở dữ liệu và một bộ xử lý khác chịu trách nhiệm thực hiện, có thể xác nhận sau khi yêu cầu đó được commit cùng dấu chống lặp. Lúc này hệ thống đã chuyển trách nhiệm bền vững; bộ xử lý tiếp theo phải có retry, giám sát và đối soát riêng.
+If the handler is only responsible for creating a transfer request in the database and another processor executes it, you can acknowledge once that request commits alongside the deduplication marker. Responsibility has been durably handed off; the downstream processor must have its own retries, monitoring, and reconciliation.
 
-Không đặt tên trạng thái `DONE` cho một yêu cầu mới chỉ được gửi đi nếu nghiệp vụ vẫn cần biết kết quả thực sự. Tên trạng thái và điểm xác nhận phải phản ánh đúng trách nhiệm của từng tầng.
+Do not name a status `DONE` for a request that has merely been dispatched if the business still needs to know the actual outcome. Status names and acknowledgement points must reflect each layer's true responsibility.
 
-## 9. Tìm và phục hồi những thông điệp chưa xác nhận
+## 9. Finding and Recovering Unacknowledged Messages
 
-Xem tổng quan pending của group:
+Inspect the group's pending overview:
 
 ```redis
 XPENDING msg:{prod|commerce|orders|p07}:stream invoice-v1
 ```
 
-Xem một số bản ghi chi tiết:
+Inspect specific entries:
 
 ```redis
 XPENDING msg:{prod|commerce|orders|p07}:stream invoice-v1 - + 20
 ```
 
-Với phiên bản Redis hỗ trợ `XAUTOCLAIM` từ 6.2, worker phục hồi có thể nhận những mục đã idle đủ lâu:
+With Redis supporting `XAUTOCLAIM` since 6.2, a recovery worker can claim entries idle long enough:
 
 ```redis
 XAUTOCLAIM msg:{prod|commerce|orders|p07}:stream invoice-v1 invoice-pod-b-worker-1 60000 0-0 COUNT 20
 ```
 
-Trong ví dụ này, một mục phải idle ít nhất 60 giây mới đủ điều kiện. Ngưỡng thực tế cần lớn hơn thời gian xử lý hợp lệ mà hệ thống muốn bảo vệ, kể cả độ trễ đuôi, JVM pause và thời gian chờ downstream. Ngưỡng quá ngắn gây xử lý chồng lấn; quá dài làm phục hồi chậm.
+In this example, an entry must be idle at least 60 seconds to qualify. The practical threshold must exceed the valid processing time the system wants to protect, including tail latency, JVM pauses, and downstream timeouts. Too short a threshold causes overlapping execution; too long slows recovery.
 
-Vòng quét cần dùng cursor trả về để tiếp tục, đồng thời tuân thủ cấu trúc kết quả của phiên bản Redis và client đang chạy. Đừng giả định một lần gọi đã quét hết PEL hoặc một batch rỗng luôn có nghĩa không còn gì cần quét.
+The scan loop must use the returned cursor to continue and follow the result format of the running Redis and client version. Never assume a single call scanned the entire PEL or that an empty batch always means nothing remains to scan.
 
-Một consumer cũng có thể đọc lại pending đã thuộc về chính nó bằng ID khác `>` theo giao thức `XREADGROUP`. Tuy nhiên, cách đó không thay thế việc claim các mục thuộc consumer đã chết. Nếu đổi consumer name sau mỗi lần khởi động, phải có đường phục hồi pending của các tên cũ.
+A consumer can also re-read pending entries already owned by itself using an ID other than `>` per the `XREADGROUP` protocol. However, that does not replace claiming entries belonging to dead consumers. If consumer names change on every restart, there must be a path to recover pending entries under old names.
 
-Quy trình phục hồi vẫn giống xử lý bình thường:
+The recovery flow mirrors normal processing:
 
 ```text
-nhận lại pending
-kiểm tra và áp dụng nghiệp vụ idempotent
-commit hoặc xác định đã hoàn tất
+reclaim pending
+check and apply business logic idempotently
+commit or confirm already completed
 XACK
 ```
 
-Không dùng việc xóa consumer cũ hoặc xóa group để làm mất số pending trên bảng giám sát. Cần xử lý hoặc chuyển quyền sở hữu công việc trước. Xóa trạng thái theo dõi có thể biến lỗi đang nhìn thấy thành lỗi bị che giấu.
+Do not delete old consumers or groups just to clear pending counts on monitoring dashboards. Process or transfer ownership of work first. Deleting tracking state turns visible failures into hidden failures.
 
-## 10. Batch và xử lý bất đồng bộ trong Java
+## 10. Batches and Asynchronous Processing in Java
 
-Consumer đọc được 20 thông điệp không có nghĩa cả 20 đã hoàn tất cùng lúc. Khi dùng thread pool, mỗi message ID cần gắn với kết quả xử lý riêng.
+A consumer reading 20 messages does not mean all 20 complete together. When using a thread pool, each message ID must be tied to its own processing outcome.
 
-Giả sử một batch có ba bản ghi:
+Suppose a batch has three records:
 
 ```text
-A: commit thành công
-B: lỗi cơ sở dữ liệu, rollback
-C: commit thành công
+A: commit succeeded
+B: database error, rolled back
+C: commit succeeded
 ```
 
-Chỉ A và C đủ điều kiện xác nhận. B cần còn đường retry. `XACK` có thể nhận nhiều ID, nên có thể gộp các ID đã thành công để giảm số lần gọi, nhưng không được xác nhận cả batch theo kết quả của một tác vụ đại diện.
+Only A and C are eligible for acknowledgement. B must retain a retry path. `XACK` accepts multiple IDs, so successful IDs can be batched to reduce calls, but never acknowledge an entire batch based on one representative task's result.
 
-Nếu cả batch được xử lý bằng một transaction cơ sở dữ liệu duy nhất, chỉ xác nhận sau khi transaction đó commit thành công. Khi không biết chắc commit đã xảy ra hay chưa, idempotency theo từng sự kiện vẫn là cơ chế phục hồi cần thiết.
+If the entire batch is processed in a single database transaction, acknowledge only after that transaction commits successfully. When unsure whether a commit occurred, per-event idempotency remains the required recovery mechanism.
 
-Trong ứng dụng bất đồng bộ, có thể biểu diễn ranh giới như sau:
+In an asynchronous application, the boundary can be expressed as:
 
 ```text
 read message
-    -> future xử lý transaction
-    -> khi future thành công: đưa ID vào tập cần ack
-    -> khi future thất bại: ghi lỗi và giữ đường retry
+    -> future executing transaction
+    -> when future succeeds: add ID to ack set
+    -> when future fails: record error and keep retry path
 ```
 
-Các điểm cần chú ý trong Java:
+Key considerations in Java:
 
-- Callback phải gắn với bước hoàn tất transaction, không chỉ bước tạo hoặc gửi câu lệnh SQL.
-- `RejectedExecutionException` khi thread pool đầy không được biến thành xác nhận thành công.
-- Shutdown phải ngừng nhận thêm, chờ các tác vụ đang chạy trong giới hạn, xác nhận các tác vụ đã commit; phần chưa hoàn tất được phục hồi qua PEL.
-- Không cho phép hàng đợi trong bộ nhớ tăng vô hạn. Số lượng thông điệp đang xử lý phải được giới hạn theo năng lực downstream.
-- Nếu yêu cầu thứ tự, thread pool không được áp dụng các sự kiện cùng thực thể theo thứ tự hoàn tất ngẫu nhiên.
+- Callbacks must attach to transaction completion, not merely SQL statement creation or dispatch.
+- `RejectedExecutionException` when a thread pool is full must never turn into a successful ack.
+- Shutdown must stop reading new entries, wait within bounds for in-flight tasks, and acknowledge committed tasks; unfinished items recover via the PEL.
+- Never allow unbounded in-memory queues. In-flight message counts must be bounded by downstream capacity.
+- If ordering is required, thread pools must not apply events for the same entity in arbitrary completion order.
 
-Nếu ứng dụng dừng sau khi commit nhưng trước khi gom đủ batch `XACK`, các bản ghi đó có thể được giao lại. Batching xác nhận là tối ưu hiệu năng, không thay đổi yêu cầu idempotency.
+If the application stops after commit but before flushing a batched `XACK`, those records may be redelivered. Batching acknowledgements is a performance optimization, not a change to idempotency requirements.
 
-## 11. Xử lý kết quả và lỗi của XACK
+## 11. Handling XACK Results and Errors
 
-`XACK` trả về số mục pending được loại bỏ. Giá trị này không phải số tác dụng phụ nghiệp vụ đã thành công.
+`XACK` returns the number of pending entries removed. This value is not the count of succeeded business side effects.
 
-Nếu lần xác nhận đầu tiên thành công nhưng phản hồi bị mất, lần xác nhận lại có thể trả về `0` vì mục đã không còn pending. Retry xác nhận cùng Stream, group và ID không tự áp dụng lại nghiệp vụ.
+If the first ack succeeded but the response was lost, a retry ack may return `0` because the entry is no longer pending. Retrying ack with the same Stream, group, and ID does not automatically reapply business logic.
 
-Tuy nhiên, không suy luận rằng mọi kết quả `0` đều chứng minh nghiệp vụ đã thành công. Có thể ứng dụng dùng sai group, sai ID, group đã bị thay đổi hoặc mục pending không còn vì một nguyên nhân vận hành khác. Muốn biết tác dụng phụ đã hoàn tất, cần tra trạng thái nghiệp vụ hoặc dấu idempotency đáng tin cậy.
+However, do not infer that every `0` result proves business logic succeeded. The application might have used the wrong group, wrong ID, the group may have been altered, or the pending entry disappeared for another operational reason. To verify whether the side effect completed, check business state or a reliable idempotency marker.
 
-Nếu `XACK` gặp lỗi group không tồn tại, cần điều tra thay vì tự tạo group ở cuối Stream rồi tiếp tục. Việc tự sửa sai điểm bắt đầu có thể bỏ qua lịch sử cần xử lý.
+If `XACK` fails with a non-existent group error, investigate rather than recreating the group at the end of the Stream and continuing. Auto-recreating at the wrong start point can skip history that must be processed.
 
-Nên tách hai loại lỗi trong log và số liệu:
+Separate two failure types in logs and metrics:
 
 ```text
 business_processing_failed
 ack_failed_after_business_commit
 ```
 
-Loại thứ hai cho biết nghiệp vụ có thể đã hoàn tất nhưng thông điệp còn có thể được giao lại. Nếu gộp cả hai thành một lỗi chung rồi luôn chạy lại tác dụng phụ không idempotent, hệ thống dễ tạo bản ghi trùng hoặc gọi API nhiều lần.
+The second indicates business logic may have finished while the message can still be redelivered. Merging both into one generic error that always reruns non-idempotent side effects easily creates duplicate records or repeated API calls.
 
-## 12. Thông điệp lỗi và chuyển giao sang DLQ
+## 12. Poison Messages and Transferring to a DLQ
 
-Một số thông điệp không thể hoàn tất bằng retry ngay: schema không hỗ trợ, dữ liệu thiếu trường bắt buộc hoặc điều kiện nghiệp vụ không hợp lệ. Để chúng pending mãi không phải chính sách xử lý đầy đủ; xác nhận và bỏ qua cũng làm mất khả năng điều tra.
+Some messages cannot complete via immediate retry: unsupported schema, missing required fields, or invalid business preconditions. Leaving them pending forever is not a complete policy; acknowledging and dropping them loses investigative capability.
 
-Có thể chuyển chúng sang dead-letter stream, gọi tắt là DLQ, với các thông tin:
+They can be moved to a dead-letter stream, abbreviated DLQ, with details:
 
 ```text
 eventId
@@ -387,117 +387,117 @@ errorCode
 attemptCount
 firstSeenAt
 lastFailedAt
-payload hoặc tham chiếu payload an toàn
+payload or safe payload reference
 ```
 
-Chỉ xác nhận bản gốc khi thông tin cần thiết đã được chuyển giao bền vững theo chính sách. Nếu ghi DLQ thất bại, bản gốc phải còn đường phục hồi.
+Acknowledge the original only once required information has been durably handed off per policy. If writing to the DLQ fails, the original must retain a recovery path.
 
-Hai thao tác `XADD` DLQ và `XACK` bản gốc gửi riêng rẽ có cửa sổ lỗi. Ghi DLQ trước rồi chết có thể tạo mục DLQ trùng khi retry; xác nhận trước rồi chết có thể mất bản lỗi. Có thể dùng Lua hoặc transaction Redis để phối hợp các thao tác trên khóa cùng slot, đồng thời kiểm soát lỗi lệnh và chống ghi DLQ trùng.
+Sending `XADD` to the DLQ and `XACK` on the original separately creates a failure window. Writing to the DLQ first and crashing can create duplicate DLQ entries on retry; acknowledging first and crashing can lose the failed record. Lua or Redis transactions can coordinate operations on keys sharing a slot while checking command errors and preventing duplicate DLQ writes.
 
-Ví dụ các khóa cùng hash tag:
+Example keys sharing a hash tag:
 
 ```text
 msg:{prod|commerce|orders|p07}:stream
 msg:{prod|commerce|orders|p07}:dlq:invoice-v1
 ```
 
-Trong Redis Cluster, đây là điều kiện để thao tác nhiều khóa có thể cùng thực hiện trên một slot. Transaction Redis không rollback toàn bộ khi một lệnh gặp lỗi lúc thực thi, nên phải kiểm tra kết quả từng lệnh và không coi `EXEC` trả lời là bằng chứng mọi lệnh đều thành công.
+In Redis Cluster, this is required so multi-key operations can execute on one slot. Redis transactions do not roll back everything when one command fails at runtime, so inspect each command's result and do not treat an `EXEC` reply as proof every command succeeded.
 
-DLQ là một nơi tiếp nhận trách nhiệm, không phải nơi đảm bảo cuối cùng công việc sẽ được thực hiện. Nó cần retention, cảnh báo, chủ sở hữu và đường replay. Khi replay cùng sự kiện, giữ nguyên event ID để chống lặp; nếu tạo một sự kiện sửa lỗi mới có ý nghĩa nghiệp vụ khác, phải định nghĩa rõ ID mới và liên hệ với sự kiện gốc.
+A DLQ is a handoff point for responsibility, not a final guarantee that work has been executed. It requires retention, alerting, ownership, and a replay path. When replaying the same event, keep the same event ID for deduplication; if creating a new corrective event with different business semantics, define a new ID explicitly and link it to the original event.
 
-## 13. Không để chính sách bộ nhớ xóa mất đường phục hồi
+## 13. Do Not Let Memory Policies Erase the Recovery Path
 
-Xác nhận sau xử lý chỉ hữu ích khi dữ liệu cần phục hồi vẫn còn. Các quyết định vận hành sau có thể phá vỡ giả định đó:
+Acknowledging after processing only helps while data needed for recovery still exists. The following operational choices can break that assumption:
 
-### 13.1. Trim quá sớm
+### 13.1. Trimming Too Early
 
-`MAXLEN` hoặc `XTRIM` có thể xóa payload của bản ghi đang pending hoặc chưa được group chậm đọc tới. Trạng thái pending không buộc Redis giữ payload mãi.
+`MAXLEN` or `XTRIM` can delete payloads of records still pending or not yet read by a slow group. Pending status does not force Redis to retain payloads forever.
 
-Cửa sổ giữ dữ liệu cần bao phủ downtime dự kiến, backlog lớn nhất, thời gian retry và khoảng replay. Nếu ứng dụng cho phép ngừng 12 giờ nhưng chỉ giữ lượng dữ liệu tương đương một giờ cao điểm, PEL không thể bù lại phần bị xóa.
+The retention window must cover expected downtime, peak backlog, retry duration, and replay window. If the application permits a 12-hour outage yet retains only one peak hour of data, the PEL cannot restore deleted payloads.
 
-### 13.2. TTL trên khóa Stream
+### 13.2. TTL on the Stream Key
 
-TTL hết hạn xóa toàn bộ Stream cùng các trạng thái group gắn với nó. Không dùng TTL ngắn trên Stream đang hoạt động như một cách thay thế chính sách retention theo bản ghi.
+TTL expiration deletes the entire Stream along with its attached group state. Do not use a short TTL on an active Stream as a substitute for a per-record retention policy.
 
 ### 13.3. Eviction
 
-Nếu Streams dùng chung Redis với cache và chính sách eviction cho phép loại các khóa này, áp lực bộ nhớ có thể làm mất cả Stream. Cần tách vai trò hoặc cấu hình chính sách phù hợp với dữ liệu cần giữ.
+If Streams share Redis with cache and the eviction policy permits evicting these keys, memory pressure can drop the entire Stream. Isolate workloads or configure a policy appropriate for data that must be retained.
 
-Chính sách `noeviction` giúp tránh việc Redis tự chọn khóa để loại khi chạm giới hạn bộ nhớ, nhưng khi đó những lệnh ghi cần thêm bộ nhớ có thể bị từ chối. Producer phải quan sát lỗi và retry từ nguồn bền vững; không được coi lệnh thất bại là đã phát sự kiện.
+`noeviction` prevents Redis from picking keys to evict at the memory limit, though writes requiring additional memory may then be rejected. Producers must observe errors and retry from a durable source; never treat a failed command as a published event.
 
-### 13.4. Xóa sau khi một group xử lý xong
+### 13.4. Deleting After One Group Finishes
 
-`XACK` không xóa bản ghi vì các group khác có thể vẫn cần nó. Gọi `XDEL` ngay sau xác nhận của `invoice-v1` có thể phá công việc của `analytics-v1`. Việc dọn lịch sử cần dựa trên chính sách chung cho mọi bên còn được bảo vệ.
+`XACK` does not delete records because other groups may still need them. Calling `XDEL` right after `invoice-v1` acknowledges can break `analytics-v1`'s work. History cleanup must follow a shared policy covering every protected consumer.
 
-## 14. Lưu bền và replication bảo vệ một lớp khác
+## 14. Persistence and Replication Protect a Different Layer
 
-`XACK` trả lời rằng trạng thái pending đã được cập nhật theo lệnh Redis. Nó không phải cam kết rằng mọi bản ghi và xác nhận gần nhất đã được lưu an toàn trên mọi thiết bị hoặc mọi replica.
+`XACK` reports that pending state was updated per the Redis command. It is not a guarantee that all recent records and acknowledgements are safely persisted on every device or replica.
 
-Nếu chỉ dùng snapshot định kỳ, các ghi sau snapshot gần nhất có thể mất khi xảy ra sự cố phù hợp. AOF với chính sách đồng bộ khác nhau thay đổi cửa sổ rủi ro và chi phí I/O. Chính sách đồng bộ khoảng mỗi giây vẫn có thể mất các ghi gần nhất khi lỗi xảy ra; nó không tương đương đồng bộ đĩa cho mọi lệnh.
+With periodic snapshots alone, writes after the latest snapshot can be lost in a corresponding crash. AOF with different sync policies trades off data-loss windows against I/O cost. Roughly one-second sync policies can still lose the most recent writes on failure; it is not equivalent to syncing to disk on every command.
 
-Replication Redis thường là bất đồng bộ. Một replica được promote có thể chưa có toàn bộ các ghi mà primary cũ đã trả lời. `WAIT` có thể giúp chờ xác nhận replication trong những điều kiện được cấu hình, nhưng không biến Redis thành hệ thống có tính nhất quán mạnh và không tự loại bỏ mọi khả năng mất ghi khi failover.
+Redis replication is usually asynchronous. A promoted replica may lack writes the old primary already acknowledged. `WAIT` can wait for replication acknowledgements under configured conditions, yet does not turn Redis into a strongly consistent system or eliminate all write loss on failover.
 
-Cần xem riêng hai tình huống:
+Consider two scenarios separately:
 
-- Mất `XADD`: consumer có thể không còn bản ghi để xử lý. Cần nguồn phát lại, lưu bền và chính sách xác nhận producer thích hợp.
-- Mất `XACK`: bản ghi có thể xuất hiện lại như pending hoặc cần xử lý lại. Consumer idempotent giúp tránh lặp tác dụng phụ.
+- Lost `XADD`: consumers may no longer have the record to process. Requires a replay source, persistence, and suitable producer confirmation policy.
+- Lost `XACK`: the record may reappear as pending or require reprocessing. Idempotent consumers prevent duplicate side effects.
 
-Thiết kế thường ưu tiên có thể phát lại và chịu được trùng hơn là giả định không bao giờ có trùng. Phải nêu rõ RPO, tức mức mất dữ liệu chấp nhận được, và nguồn khôi phục khi Redis không còn giữ đủ lịch sử.
+Designs typically favor replayability and duplicate tolerance over assuming duplicates never happen. State the RPO—acceptable data loss—and the recovery source when Redis no longer holds sufficient history.
 
-## 15. Producer outbox và giới hạn của nó
+## 15. Producer Outbox and Its Limits
 
-Nếu dịch vụ đơn hàng vừa commit trạng thái `PAID` trong cơ sở dữ liệu vừa phát sự kiện Redis, hai thao tác riêng rẽ có thể bị chia cắt bởi lỗi:
+If the order service both commits `PAID` status in the database and emits a Redis event, two separate operations can be split by a crash:
 
 ```text
-commit đơn hàng
-producer chết
-chưa XADD OrderPaid
+commit order
+producer dies
+OrderPaid not yet XADDed
 ```
 
-Consumer không thể nhận một thông điệp chưa được phát. Mẫu transactional outbox giải quyết khoảng hở giữa thay đổi nghiệp vụ và việc lưu ý định phát sự kiện:
+A consumer cannot receive a message never published. The transactional outbox pattern closes the gap between business state change and recording publish intent:
 
-1. Trong cùng transaction cơ sở dữ liệu, cập nhật đơn hàng và thêm một dòng outbox có event ID ổn định.
-2. Publisher đọc outbox và gửi Redis.
-3. Publisher theo dõi trạng thái gửi và retry khi kết quả chưa rõ.
-4. Consumer chống lặp vì publisher có thể gửi cùng sự kiện nhiều lần.
+1. In the same database transaction, update the order and insert an outbox row with a stable event ID.
+2. A publisher reads the outbox and sends to Redis.
+3. The publisher tracks send status and retries on ambiguous outcomes.
+4. Consumers deduplicate because the publisher may send the same event multiple times.
 
-Outbox không tự bảo vệ một bản ghi Redis khỏi việc bị trim, eviction hoặc mất trong failover sau khi publisher đã coi gửi thành công. Chính sách giữ outbox, khả năng replay và điều kiện ghi nhận đã gửi phải phù hợp với cam kết bền vững của đường truyền.
+An outbox does not protect a Redis record from trimming, eviction, or failover loss after the publisher considered sending successful. Outbox retention, replayability, and sent-marking conditions must match the durability promises of the transport.
 
-Một nguồn sự kiện bền vững còn được giữ lại để đối soát có thể giúp phát lại các sự kiện bị thiếu. Nếu xóa outbox ngay sau một phản hồi không đủ mạnh cho mức bảo vệ mong muốn, hệ thống có thể vẫn mất đường phục hồi.
+Retaining a durable event source for reconciliation allows replaying missing events. Deleting outbox rows immediately after an acknowledgment too weak for the desired protection can still leave the system without a recovery path.
 
-## 16. Quan sát tiến triển thay vì chỉ đếm xác nhận
+## 16. Observe Progress Rather Than Counting Acknowledgements Alone
 
-Một pipeline khỏe không chỉ có số `XACK` tăng. Nó phải tạo ra tác dụng phụ đúng, còn backlog được kiểm soát và lỗi có đường xử lý.
+A healthy pipeline does not just show increasing `XACK` counts. It produces correct business side effects, keeps backlog controlled, and handles failures cleanly.
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signals Requiring Investigation |
 |---|---|---|
-| Số sự kiện phát thành công và số lần retry | Producer có duy trì được đầu vào không | Outbox tăng nhưng Stream không tăng tương ứng |
-| Pending count và tuổi pending | Công việc đã giao chưa hoàn tất | Mục rất cũ, không có tiến triển claim |
-| Số commit nghiệp vụ theo event ID | Tiến triển thực | Xác nhận tăng nhưng không có kết quả nghiệp vụ |
-| Số lần nhận trùng bị loại | Mức giao lại hoặc producer retry | Tăng đột biến sau lỗi kết nối, failover hoặc ngưỡng claim quá thấp |
-| Lỗi ack sau commit | Khoảng hở giữa nghiệp vụ và xác nhận | Pending tăng trong khi cơ sở dữ liệu đã có kết quả |
-| DLQ và tuổi mục DLQ | Trách nhiệm đang chờ can thiệp | Lỗi lặp lại không có người xử lý |
-| Dữ liệu thiếu khi phục hồi | Retention hoặc mất dữ liệu đang phá cam kết | Pending không còn payload |
+| Published events and retries | Is producer sustaining ingress? | Outbox grows while Stream does not grow accordingly |
+| Pending count and pending age | Delivered unfinished work | Very old entries with no claim progress |
+| Business commits by event ID | Real progress | Acknowledgements rise without business results |
+| Deduplicated deliveries | Redelivery or producer retry level | Spikes after connection errors, failover, or overly low claim threshold |
+| Ack errors after commit | Gap between business logic and ack | Pending grows while database already holds results |
+| DLQ count and item age | Work awaiting intervention | Repeated errors with no owner handling them |
+| Missing data on recovery | Retention or data loss breaking contract | Pending entry missing its payload |
 
-Không dùng `XLEN` làm số việc còn lại của group. Độ dài Stream gồm cả các bản ghi đã xử lý. Pending cũng không phản ánh những bản ghi chưa được giao. Cần kết hợp tiến độ group, pending, số liệu nghiệp vụ và chính sách retention.
+Do not use `XLEN` as a group's remaining work. Stream length includes already processed records. Pending also omits undelivered records. Combine group progress, pending state, business metrics, and retention policy.
 
-Log nên chứa event ID, Stream, message ID, group và mã lỗi. Tránh ghi toàn bộ payload có dữ liệu nhạy cảm. Cùng một event ID đi qua nhiều message ID giúp nhận diện retry của producer; cùng một message ID xuất hiện nhiều lần cho thấy giao lại hoặc phục hồi ở consumer.
+Logs should include event ID, Stream, message ID, group, and error codes. Avoid logging full payloads containing sensitive data. The same event ID appearing under multiple message IDs indicates producer retries; the same message ID appearing multiple times indicates consumer redelivery or recovery.
 
-## 17. Các tình huống cần kiểm chứng trước vận hành
+## 17. Scenarios to Verify Before Operations
 
-Có thể dựng các thử nghiệm lỗi theo ranh giới thay vì chỉ kiểm tra trường hợp xử lý thành công:
+Build boundary failure tests rather than testing only the happy path:
 
-1. Dừng consumer trước commit: thông điệp còn đường phục hồi và hóa đơn cuối cùng được tạo.
-2. Dừng consumer ngay sau commit, trước `XACK`: hóa đơn không bị tạo lần hai khi claim.
-3. Làm mất phản hồi `XACK`: retry xác nhận không làm lặp tác dụng phụ.
-4. Làm mất phản hồi `XADD`: producer dùng cùng event ID và consumer xử lý trùng đúng.
-5. Cho một tác vụ chạy lâu hơn ngưỡng claim: xử lý chồng lấn vẫn không phá ràng buộc nghiệp vụ.
-6. Làm đầy thread pool: tác vụ bị từ chối không bị xác nhận thành công.
-7. Gây lỗi ở một phần batch: chỉ các thông điệp đã commit được xác nhận.
-8. Tạm dừng consumer lâu hơn bình thường: dữ liệu còn đủ theo cửa sổ retention đã cam kết.
-9. Cho Redis từ chối ghi vì hết khả năng cấp bộ nhớ: producer không làm mất ý định phát sự kiện.
-10. Phát lại một sự kiện cũ: chính sách giữ dấu chống lặp và ràng buộc nghiệp vụ cho kết quả đã định.
+1. Stop consumer before commit: message retains a recovery path and the invoice is eventually created.
+2. Stop consumer right after commit, before `XACK`: invoice is not created a second time upon claim.
+3. Drop `XACK` response: retrying ack does not duplicate the side effect.
+4. Drop `XADD` response: producer reuses the same event ID and consumer deduplicates properly.
+5. Let a task run longer than the claim threshold: overlapping execution does not break business constraints.
+6. Saturate the thread pool: rejected tasks are not acknowledged as succeeded.
+7. Fail part of a batch: only committed messages are acknowledged.
+8. Pause consumer longer than normal: enough data remains within the committed retention window.
+9. Make Redis reject writes due to memory exhaustion: producer does not lose publish intent.
+10. Replay an old event: deduplication retention policy and business constraints yield the defined outcome.
 
-Không dùng một lần chạy không lỗi để kết luận không mất thông điệp. Điều cần chứng minh là ở mỗi điểm tiến trình có thể dừng, hệ thống vẫn có một nơi bền vững giữ trách nhiệm hoặc có đủ thông tin để khôi phục.
+Never conclude zero message loss from a single error-free run. What must be proven is that at every point a process can stop, the system retains a durable holder of responsibility or enough information to recover.
 
-Thiết kế xác nhận tốt nối liền nguồn phát bền vững, Stream còn giữ dữ liệu, PEL có đường phục hồi, tác dụng phụ idempotent và bước `XACK` sau điều kiện hoàn tất. Mỗi lớp giải quyết một khoảng hở khác nhau; bỏ một lớp có thể khiến một xác nhận trông hợp lệ che đi một công việc chưa được thực hiện.
+Good acknowledgement design connects a durable producer source, a Stream retaining data, a recoverable PEL, idempotent side effects, and an `XACK` step after the completion condition. Each layer closes a different gap; omitting one can let a seemingly valid acknowledgement hide unexecuted work.

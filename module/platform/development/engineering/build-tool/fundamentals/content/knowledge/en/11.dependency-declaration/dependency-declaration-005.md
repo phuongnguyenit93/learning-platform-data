@@ -1,23 +1,23 @@
-# Phụ thuộc để biên dịch, để chạy và chỉ để kiểm thử
+# Compile, Runtime, and Test-Only Dependencies
 
-Một dự án Java thường sử dụng nhiều thư viện: thư viện cung cấp kiểu dữ liệu và API cho mã ứng dụng, driver kết nối cơ sở dữ liệu, framework web, thư viện logging, framework kiểm thử và các công cụ chỉ dùng trong lúc build. Không phải thư viện nào cũng cần có mặt ở mọi giai đoạn.
+A Java project typically uses many libraries: libraries providing data types and APIs for application code, database connection drivers, web frameworks, logging libraries, testing frameworks, and tools used only during the build. Not every library needs to be present at every stage.
 
-Khi khai báo dependency, cần xác định **thư viện được cần ở thời điểm nào**:
+When declaring a dependency, you must determine **when the library is needed**:
 
-- **Compile time:** compiler cần thư viện để phân giải class, interface, method và kiểu dữ liệu được tham chiếu trong mã nguồn.
-- **Runtime:** JVM hoặc ứng dụng cần thư viện khi thực thi, dù mã nguồn có thể không tham chiếu trực tiếp đến lớp cụ thể của thư viện đó.
-- **Test compile/runtime:** mã kiểm thử cần thư viện để biên dịch hoặc chạy test.
-- **Build time:** một công cụ như annotation processor, compiler plugin hoặc code generator cần thư viện để thực hiện công việc build.
+- **Compile time:** the compiler needs the library to resolve classes, interfaces, methods, and data types referenced in source code.
+- **Runtime:** the JVM or application needs the library during execution, even though the source code may not directly reference specific classes of that library.
+- **Test compile/runtime:** test code needs the library to compile or run tests.
+- **Build time:** a tool such as an annotation processor, compiler plugin, or code generator needs the library to perform build work.
 
-Chọn đúng scope hoặc configuration giúp classpath ở mỗi giai đoạn chỉ chứa những thư viện cần thiết. Điều này giảm dependency không cần thiết, tránh đóng gói nhầm thư viện, làm rõ trách nhiệm cung cấp runtime và hạn chế xung đột phiên bản.
+Choosing the right scope or configuration ensures the classpath at each stage contains only the necessary libraries. This reduces unnecessary dependencies, prevents packaging the wrong libraries, clarifies runtime provisioning responsibilities, and limits version conflicts.
 
-## 1. Compile time và runtime khác nhau thế nào?
+## 1. How Do Compile Time and Runtime Differ?
 
-### 1.1. Compile time
+### 1.1. Compile Time
 
-Khi biên dịch Java, compiler cần biết các kiểu được mã nguồn sử dụng. Nếu lớp `OrderService` khai báo một tham số có kiểu `ObjectMapper`, compiler phải tìm được lớp `ObjectMapper` trong compile classpath. Nếu không, lỗi thường gặp là `package ... does not exist` hoặc `cannot find symbol`.
+When compiling Java, the compiler needs to know the types used by the source code. If class `OrderService` declares a parameter of type `ObjectMapper`, the compiler must find the `ObjectMapper` class on the compile classpath. Otherwise, common errors are `package ... does not exist` or `cannot find symbol`.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,15 +31,15 @@ public class OrderJsonWriter {
 }
 ```
 
-Để biên dịch đoạn mã này, dependency cung cấp `ObjectMapper` phải có mặt trong compile classpath. Nếu dependency chỉ được khai báo cho runtime, compiler không nhìn thấy lớp đó và không thể biên dịch.
+To compile this snippet, the dependency providing `ObjectMapper` must be present on the compile classpath. If the dependency is declared only for runtime, the compiler cannot see that class and cannot compile.
 
-Compile classpath cũng ảnh hưởng đến phiên bản API mà compiler nhìn thấy. Nếu có hai phiên bản của cùng một thư viện, thứ tự và quy tắc giải quyết dependency có thể quyết định lớp nào được chọn. Vì vậy, việc khai báo đúng scope chưa đủ; còn phải kiểm tra phiên bản thực tế được resolve.
+The compile classpath also affects which API version the compiler sees. If there are two versions of the same library, ordering and dependency resolution rules can determine which class is selected. Therefore, declaring the right scope is not enough; you must also check the actual resolved version.
 
 ### 1.2. Runtime
 
-Sau khi biên dịch, bytecode có thể cần các lớp của thư viện khi JVM thực thi. Runtime classpath là tập lớp và JAR mà ứng dụng có thể nạp khi chạy.
+After compilation, bytecode may require library classes when the JVM executes. The runtime classpath is the set of classes and JARs that the application can load when running.
 
-Một trường hợp điển hình là JDBC driver. Mã ứng dụng có thể chỉ dùng API chuẩn `java.sql` và gọi `DriverManager`, trong khi driver của PostgreSQL được nạp khi ứng dụng kết nối cơ sở dữ liệu. Compiler không cần lớp riêng của driver nếu mã nguồn không tham chiếu trực tiếp đến lớp đó, nhưng runtime cần driver để tạo kết nối.
+A classic case is a JDBC driver. Application code may use only the standard `java.sql` API and call `DriverManager`, while the PostgreSQL driver is loaded when the application connects to the database. The compiler does not need driver-specific classes if source code does not reference those classes directly, whereas runtime needs the driver to establish a connection.
 
 ```java
 import java.sql.Connection;
@@ -53,13 +53,13 @@ public class DatabaseConnection {
 }
 ```
 
-Đoạn mã có thể biên dịch chỉ với API JDBC có trong JDK. Khi chạy, ứng dụng cần driver tương ứng trong runtime classpath. Nếu driver không có mặt, việc kết nối có thể thất bại dù compile đã thành công.
+This code can compile using only the JDBC API included in the JDK. When running, the application needs the corresponding driver on the runtime classpath. If the driver is absent, connecting can fail even though compilation succeeded.
 
-### 1.3. Test compile và test runtime
+### 1.3. Test Compile and Test Runtime
 
-Test source là mã Java riêng, thường nằm trong `src/test/java`. Nó có thể sử dụng các thư viện mà mã ứng dụng không cần, chẳng hạn JUnit, Mockito, AssertJ hoặc Testcontainers.
+Test source is separate Java code, usually located in `src/test/java`. It can use libraries that application code does not need, such as JUnit, Mockito, AssertJ, or Testcontainers.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -75,24 +75,24 @@ class PriceCalculatorTest {
 }
 ```
 
-JUnit cần có mặt khi biên dịch test source và khi test runner thực thi test. Tuy nhiên, ứng dụng production không cần JUnit để chạy. Vì vậy, dependency này nên thuộc phạm vi test thay vì dependency runtime của ứng dụng.
+JUnit needs to be present when compiling test sources and when the test runner executes tests. However, the production application does not need JUnit to run. Therefore, this dependency should belong to test scope rather than the application's runtime dependencies.
 
-Một số thư viện kiểm thử có phần API cần khi biên dịch test và phần engine/launcher cần khi chạy test. Build tool có thể biểu diễn chúng bằng configuration riêng hoặc metadata dependency để các phần tương ứng xuất hiện trong đúng classpath.
+Some testing libraries split the API needed when compiling tests from the engine/launcher needed when running tests. Build tools can represent them using separate configurations or dependency metadata so the corresponding parts appear on the right classpaths.
 
-## 2. Bốn classpath nên phân biệt
+## 2. Four Classpaths to Distinguish
 
-Trong dự án Java dùng build tool, có thể hình dung các classpath chính như sau:
+In a Java project using a build tool, you can picture the main classpaths as follows:
 
-| Classpath | Thành phần điển hình | Ai sử dụng? |
+| Classpath | Typical Components | Who Uses It? |
 |---|---|---|
-| `compileClasspath` | Dependency cần để biên dịch mã ứng dụng | Java compiler cho `src/main/java` |
-| `runtimeClasspath` | Output đã biên dịch và dependency cần khi chạy ứng dụng | JVM hoặc task chạy ứng dụng |
-| `testCompileClasspath` | Output mã chính, dependency ứng dụng cần để biên dịch và thư viện test compile | Compiler cho `src/test/java` |
-| `testRuntimeClasspath` | Output mã chính, output test và dependency cần để chạy test | Test runner/JVM chạy test |
+| `compileClasspath` | Dependencies needed to compile application code | Java compiler for `src/main/java` |
+| `runtimeClasspath` | Compiled outputs and dependencies needed when running the application | JVM or task running the application |
+| `testCompileClasspath` | Main code outputs, application dependencies needed for compilation, and test compile libraries | Compiler for `src/test/java` |
+| `testRuntimeClasspath` | Main code outputs, test outputs, and dependencies needed to run tests | Test runner/JVM running tests |
 
-Đây là tên configuration thường gặp trong Gradle. Maven có các classpath được tạo theo lifecycle và dependency scope, nhưng không dùng chính các tên configuration này.
+These are configuration names commonly seen in Gradle. Maven has classpaths constructed according to lifecycle and dependency scope, though it does not use these exact configuration names.
 
-Một thư viện có thể xuất hiện trong một classpath nhưng không xuất hiện trong classpath khác. Ví dụ, JUnit thường nằm trong test compile và test runtime, nhưng không nằm trong runtime classpath của ứng dụng. JDBC driver có thể chỉ cần runtime. Một API do application server cung cấp có thể cần khi compile nhưng không được đóng gói cùng ứng dụng.
+A library may appear on one classpath without appearing on another. For example, JUnit typically resides on test compile and test runtime, not on the application's runtime classpath. A JDBC driver may be needed only at runtime. An API supplied by an application server may be needed at compile time without being packaged with the application.
 
 ```mermaid
 flowchart TD
@@ -106,29 +106,29 @@ flowchart TD
     E --> I[Run tests]
 ```
 
-Sơ đồ chỉ thể hiện các vai trò. Quan hệ cụ thể giữa các classpath được build tool xác định theo dependency scope, configuration, plugin và loại project.
+The diagram shows only the roles. Specific relationships between classpaths are determined by the build tool based on dependency scope, configuration, plugins, and project type.
 
-## 3. Maven: dependency scope
+## 3. Maven: Dependency Scopes
 
-Trong Maven, scope được khai báo bằng phần tử `<scope>` trong một dependency của `pom.xml`. Nếu không ghi scope, Maven dùng `compile` làm mặc định.
+In Maven, scope is declared via the `<scope>` element inside a dependency in `pom.xml`. If scope is omitted, Maven uses `compile` by default.
 
-Các scope thường gặp:
+Common scopes:
 
-| Maven scope | Compile mã chính | Runtime ứng dụng | Compile/chạy test | Được truyền như dependency tới project dùng thư viện? |
+| Maven scope | Compile main code | Application runtime | Compile/run tests | Propagated as a dependency to projects using the library? |
 |---|---:|---:|---:|---|
-| `compile` | Có | Có | Có | Có, theo quy tắc dependency mediation của Maven |
-| `provided` | Có | Không | Có | Không được truyền như dependency thông thường |
-| `runtime` | Không | Có | Có | Có, với phạm vi runtime phù hợp |
-| `test` | Không | Không | Có | Không |
-| `system` | Có | Không theo runtime thông thường | Có | Không; dùng đường dẫn cục bộ, không khuyến nghị |
+| `compile` | Yes | Yes | Yes | Yes, according to Maven's dependency mediation rules |
+| `provided` | Yes | No | Yes | Not propagated as a regular dependency |
+| `runtime` | No | Yes | Yes | Yes, with appropriate runtime scope |
+| `test` | No | No | Yes | No |
+| `system` | Yes | Not in regular runtime | Yes | No; uses a local path, not recommended |
 
-Maven còn có scope `import` trong `dependencyManagement` dành cho BOM; đây là trường hợp quản lý dependency đặc biệt, không phải scope để thêm thư viện thông thường vào classpath của mã ứng dụng.
+Maven also has the `import` scope inside `dependencyManagement` for BOMs; this is a special dependency management case, not a scope for adding regular libraries onto the application code's classpath.
 
-### 3.1. `compile`: dependency dùng cho mã ứng dụng
+### 3.1. `compile`: Dependency Used for Application Code
 
-`compile` là scope mặc định. Dependency thuộc scope này có mặt trong compile classpath, runtime classpath và classpath kiểm thử. Nó cũng có thể được truyền tiếp tới project phụ thuộc theo quy tắc giải quyết dependency của Maven.
+`compile` is the default scope. Dependencies in this scope are present on the compile classpath, runtime classpath, and test classpaths. They can also propagate to dependent projects according to Maven's dependency resolution rules.
 
-Ví dụ, nếu mã ứng dụng trực tiếp gọi API của Jackson, khai báo:
+For example, if application code directly calls Jackson's API, declare:
 
 ```xml
 <dependency>
@@ -139,7 +139,7 @@ Ví dụ, nếu mã ứng dụng trực tiếp gọi API của Jackson, khai bá
 </dependency>
 ```
 
-Vì `compile` là mặc định, có thể bỏ hẳn dòng scope:
+Because `compile` is the default, the scope line can be omitted entirely:
 
 ```xml
 <dependency>
@@ -149,13 +149,13 @@ Vì `compile` là mặc định, có thể bỏ hẳn dòng scope:
 </dependency>
 ```
 
-Chọn scope này khi mã chính tham chiếu trực tiếp kiểu hoặc API của thư viện và ứng dụng cũng cần thư viện đó lúc chạy.
+Choose this scope when main code directly references types or APIs of the library and the application also needs that library at runtime.
 
-### 3.2. `provided`: compile được, runtime do môi trường cung cấp
+### 3.2. `provided`: Compilable, Runtime Supplied by the Environment
 
-`provided` có mặt trong compile classpath và test classpath, nhưng không có trong runtime classpath thông thường của ứng dụng. Maven giả định môi trường triển khai sẽ cung cấp thư viện đó.
+`provided` is present on the compile classpath and test classpath, but not on the application's regular runtime classpath. Maven assumes the deployment environment will provide that library.
 
-Ví dụ, một ứng dụng web được triển khai lên servlet container có thể biên dịch với Servlet API nhưng không cần đóng gói API đó như một thư viện riêng nếu container đã cung cấp:
+For example, a web application deployed to a servlet container can compile against the Servlet API without needing to package that API as a separate library if the container already provides it:
 
 ```xml
 <dependency>
@@ -166,15 +166,15 @@ Ví dụ, một ứng dụng web được triển khai lên servlet container c�
 </dependency>
 ```
 
-Chỉ dùng `provided` khi môi trường chạy thực sự cung cấp đúng API và phiên bản tương thích. Nếu chạy ứng dụng độc lập mà runtime không có Servlet API, ứng dụng có thể gặp lỗi nạp lớp.
+Only use `provided` when the runtime environment genuinely provides the exact API and a compatible version. If running the application standalone where runtime lacks the Servlet API, the application may encounter class-loading errors.
 
-Scope `provided` cũng không được truyền tiếp như một dependency thông thường tới project tiêu thụ. Đây là điều cần nhớ khi tạo thư viện: project downstream có thể phải tự khai báo dependency mà thư viện cần ở compile time.
+The `provided` scope also does not propagate as a regular dependency to consuming projects. This is important to remember when creating libraries: downstream projects may need to declare dependencies that the library needs at compile time themselves.
 
-### 3.3. `runtime`: cần khi chạy, không cần để biên dịch mã chính
+### 3.3. `runtime`: Needed at Runtime, Not Needed to Compile Main Code
 
-`runtime` không có trong compile classpath của mã chính, nhưng có trong runtime classpath và classpath kiểm thử.
+`runtime` is absent from the main code's compile classpath, yet present on the runtime classpath and test classpaths.
 
-Ví dụ, nếu mã nguồn chỉ dùng JDBC API trong JDK và driver được tự động phát hiện khi chạy, có thể khai báo PostgreSQL driver như sau:
+For example, if source code uses only the JDBC API in the JDK and the driver is discovered automatically at runtime, you can declare the PostgreSQL driver as follows:
 
 ```xml
 <dependency>
@@ -185,13 +185,13 @@ Ví dụ, nếu mã nguồn chỉ dùng JDBC API trong JDK và driver được t
 </dependency>
 ```
 
-Nếu mã nguồn tham chiếu trực tiếp lớp riêng của driver, ví dụ `org.postgresql.ds.PGSimpleDataSource`, thì driver phải có mặt trong compile classpath. Khi đó scope `runtime` là không đủ; cần dùng scope phù hợp với việc mã chính tham chiếu API đó, thường là `compile`.
+If source code directly references driver-specific classes, such as `org.postgresql.ds.PGSimpleDataSource`, then the driver must be present on the compile classpath. In that case `runtime` scope is insufficient; you need a scope suited to main code referencing that API, typically `compile`.
 
-### 3.4. `test`: chỉ dành cho kiểm thử
+### 3.4. `test`: Only for Testing
 
-Dependency scope `test` chỉ có mặt trong compile classpath và runtime classpath của test. Nó không có trong compile hoặc runtime classpath của ứng dụng chính và không được truyền tiếp như dependency thông thường.
+A `test`-scoped dependency is present only on the test compile classpath and test runtime classpath. It is absent from the main application's compile or runtime classpaths and is not propagated as a regular dependency.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependency>
@@ -202,11 +202,11 @@ Ví dụ:
 </dependency>
 ```
 
-Chọn scope `test` cho framework kiểm thử, assertion library, mock library và các tiện ích chỉ phục vụ test. Không nên dùng `compile` chỉ vì test source cần thư viện đó; làm vậy sẽ đưa thư viện test vào phạm vi dependency của ứng dụng.
+Choose `test` scope for testing frameworks, assertion libraries, mocking libraries, and utilities serving only tests. Do not use `compile` just because test sources need that library; doing so places the test library into the application's dependency scope.
 
-### 3.5. `system`: trường hợp đặc biệt, nên tránh
+### 3.5. `system`: Special Case, Best Avoided
 
-`system` yêu cầu chỉ định đường dẫn đến JAR trên máy thông qua `systemPath`. Ví dụ:
+`system` requires specifying a path to a JAR on the machine via `systemPath`. Example:
 
 ```xml
 <dependency>
@@ -218,11 +218,11 @@ Chọn scope `test` cho framework kiểm thử, assertion library, mock library 
 </dependency>
 ```
 
-Cách này phụ thuộc file có mặt đúng đường dẫn trên từng máy, không dùng cơ chế repository thông thường và gây khó khăn cho CI cũng như nhóm phát triển. Nếu có thể, hãy cài hoặc publish JAR vào Maven repository nội bộ rồi khai báo như dependency thông thường.
+This approach depends on the file existing at the exact path on each machine, bypasses normal repository mechanisms, and creates difficulties for CI as well as the development team. Whenever possible, install or publish the JAR to an internal Maven repository and declare it like a normal dependency.
 
-### 3.6. `import`: nhập BOM trong dependency management
+### 3.6. `import`: Importing a BOM in Dependency Management
 
-Một BOM (Bill of Materials) quản lý phiên bản của một nhóm dependency. Maven cho phép nhập BOM trong `dependencyManagement` bằng `type` là `pom` và `scope` là `import`:
+A BOM (Bill of Materials) manages versions for a group of dependencies. Maven allows importing a BOM inside `dependencyManagement` using `type` `pom` and `scope` `import`:
 
 ```xml
 <dependencyManagement>
@@ -238,7 +238,7 @@ Một BOM (Bill of Materials) quản lý phiên bản của một nhóm dependen
 </dependencyManagement>
 ```
 
-Sau đó dependency có thể dùng version được BOM quản lý:
+Dependencies can then use versions managed by the BOM:
 
 ```xml
 <dependency>
@@ -248,26 +248,26 @@ Sau đó dependency có thể dùng version được BOM quản lý:
 </dependency>
 ```
 
-`dependencyManagement` quản lý phiên bản và metadata khi dependency được khai báo; nó không tự thêm mọi dependency trong BOM vào project. Muốn sử dụng một thư viện, vẫn cần khai báo dependency tương ứng.
+`dependencyManagement` manages versions and metadata when a dependency is declared; it does not automatically add every dependency in the BOM to the project. To use a library, you still must declare the corresponding dependency.
 
-## 4. Gradle: dependency configurations
+## 4. Gradle: Dependency Configurations
 
-Gradle không gọi các cấu hình dependency này là Maven scopes. Với plugin Java, các configuration chính thường gồm:
+Gradle does not call these dependency settings Maven scopes. With the Java plugin, the primary configurations typically include:
 
-| Gradle configuration | Compile mã chính | Runtime ứng dụng | Compile test | Runtime test |
+| Gradle configuration | Compile main code | Application runtime | Compile tests | Run tests |
 |---|---:|---:|---:|---:|
-| `implementation` | Có | Có | Có trong classpath test kế thừa | Có trong classpath test kế thừa |
-| `compileOnly` | Có | Không | Có thể có trong compile classpath kế thừa | Không tự có trong runtime |
-| `runtimeOnly` | Không | Có | Không phải test compile dependency | Có trong test runtime classpath kế thừa |
-| `testImplementation` | Không | Không | Có | Có |
-| `testCompileOnly` | Không | Không | Có | Không |
-| `testRuntimeOnly` | Không | Không | Không | Có |
+| `implementation` | Yes | Yes | On inherited test classpath | On inherited test classpath |
+| `compileOnly` | Yes | No | Can be on inherited compile classpath | Not automatically in runtime |
+| `runtimeOnly` | No | Yes | Not a test compile dependency | On inherited test runtime classpath |
+| `testImplementation` | No | No | Yes | Yes |
+| `testCompileOnly` | No | No | Yes | No |
+| `testRuntimeOnly` | No | No | No | Yes |
 
-Đây là cách nhìn chức năng của các configuration chuẩn. Plugin bổ sung, source set tùy chỉnh hoặc project dependency có thể tạo thêm configuration và quan hệ kế thừa.
+This is a functional view of the standard configurations. Additional plugins, custom source sets, or project dependencies can introduce further configurations and inheritance relationships.
 
-### 4.1. `implementation`: cần để biên dịch và chạy
+### 4.1. `implementation`: Needed to Compile and Run
 
-Khi mã ứng dụng sử dụng trực tiếp API của một thư viện và ứng dụng cần thư viện đó lúc chạy, dùng `implementation`:
+When application code directly uses a library's API and the application needs that library at runtime, use `implementation`:
 
 ```kotlin
 plugins {
@@ -283,15 +283,15 @@ dependencies {
 }
 ```
 
-Dependency `implementation` tham gia compile classpath và runtime classpath của source set chính. Với plugin Java, nó cũng là một phần của classpath cần thiết khi biên dịch và chạy test.
+An `implementation` dependency participates in the compile classpath and runtime classpath of the main source set. With the Java plugin, it is also part of the classpaths needed when compiling and running tests.
 
-Nếu project là thư viện và áp dụng plugin `java-library`, `implementation` còn giúp giữ dependency ở mức implementation detail: project tiêu thụ thư viện không tự động nhìn thấy dependency đó trên compile classpath chỉ vì nó được dùng bên trong thư viện.
+If the project is a library and applies the `java-library` plugin, `implementation` also keeps the dependency as an implementation detail: projects consuming the library do not automatically see that dependency on their compile classpath just because it is used inside the library.
 
-### 4.2. `compileOnly`: chỉ cần khi biên dịch
+### 4.2. `compileOnly`: Needed Only When Compiling
 
-Dùng `compileOnly` khi mã nguồn cần API để biên dịch nhưng runtime được cung cấp bởi môi trường hoặc một thành phần khác.
+Use `compileOnly` when source code needs an API to compile, while runtime is supplied by the environment or another component.
 
-Ví dụ với Servlet API:
+Example with Servlet API:
 
 ```kotlin
 dependencies {
@@ -299,15 +299,15 @@ dependencies {
 }
 ```
 
-Đây là lựa chọn tương ứng về mục đích với Maven `provided` trong nhiều trường hợp. Tuy nhiên, hành vi truyền dependency và cách đóng gói giữa hai công cụ không hoàn toàn giống nhau.
+This is the choice corresponding in intent to Maven's `provided` in many cases. However, dependency propagation behavior and packaging rules between the two tools are not completely identical.
 
-Nếu chạy ứng dụng ngoài servlet container, cần tự cung cấp API/runtime phù hợp. `compileOnly` không tự thêm JAR vào runtime classpath của ứng dụng.
+If running the application outside a servlet container, you must supply the appropriate API/runtime yourself. `compileOnly` does not automatically add the JAR to the application's runtime classpath.
 
-Với plugin `java-library`, nếu một dependency chỉ dùng khi compile nhưng lại xuất hiện trong public API của thư viện và consumer cần nó để biên dịch, có thể cần xem xét `compileOnlyApi`. Đây là configuration của Java Library Plugin, có ý nghĩa công khai API compile-only cho consumer. Không dùng nó thay thế `compileOnly` cho dependency chỉ là chi tiết nội bộ.
+With the `java-library` plugin, if a dependency is used only at compile time yet appears in the library's public API and consumers need it to compile, you may need to consider `compileOnlyApi`. This is a configuration of the Java Library Plugin, intended to expose a compile-only API to consumers. Do not use it in place of `compileOnly` for dependencies that are merely internal details.
 
-### 4.3. `runtimeOnly`: chỉ cần khi chạy
+### 4.3. `runtimeOnly`: Needed Only When Running
 
-Dùng `runtimeOnly` khi ứng dụng cần thư viện lúc thực thi nhưng mã nguồn không tham chiếu trực tiếp API của thư viện đó.
+Use `runtimeOnly` when the application needs the library during execution but source code does not directly reference that library's API.
 
 ```kotlin
 dependencies {
@@ -315,9 +315,9 @@ dependencies {
 }
 ```
 
-Ví dụ JDBC driver có thể được tìm qua cơ chế service provider hoặc được nạp bởi framework ở runtime. Nếu mã nguồn tham chiếu lớp cụ thể của driver, hãy chuyển dependency sang configuration có mặt trong compile classpath, thường là `implementation`.
+For example, a JDBC driver can be discovered through the service provider mechanism or loaded by a framework at runtime. If source code references specific classes of the driver, move the dependency to a configuration present on the compile classpath, typically `implementation`.
 
-### 4.4. `testImplementation`: cần để biên dịch và chạy test
+### 4.4. `testImplementation`: Needed to Compile and Run Tests
 
 ```kotlin
 dependencies {
@@ -329,15 +329,15 @@ tasks.test {
 }
 ```
 
-`testImplementation` đặt dependency vào classpath biên dịch và chạy test. Nó không đưa JUnit vào runtime classpath của ứng dụng chính.
+`testImplementation` places the dependency on the test compile and test runtime classpaths. It does not put JUnit onto the main application's runtime classpath.
 
-Nếu test sử dụng Mockito, AssertJ hoặc thư viện test khác, chúng thường cũng được khai báo ở `testImplementation`.
+If tests use Mockito, AssertJ, or other test libraries, they are typically also declared in `testImplementation`.
 
-### 4.5. `testCompileOnly`: chỉ cần để biên dịch test
+### 4.5. `testCompileOnly`: Needed Only to Compile Tests
 
-Một số API chỉ cần để biên dịch test, còn lúc chạy test có một môi trường hoặc engine khác cung cấp. Khi đó có thể dùng `testCompileOnly`.
+Some APIs are needed only to compile tests, while during test execution another environment or engine supplies them. In that case you can use `testCompileOnly`.
 
-Ví dụ tổng quát:
+General example:
 
 ```kotlin
 dependencies {
@@ -345,11 +345,11 @@ dependencies {
 }
 ```
 
-Chỉ chọn configuration này khi chắc chắn thư viện không cần có mặt lúc test thực thi. Nếu test runner cần nạp lớp đó, dùng `testRuntimeOnly` hoặc `testImplementation` theo nhu cầu.
+Choose this configuration only when you are certain the library does not need to be present when tests execute. If the test runner needs to load that class, use `testRuntimeOnly` or `testImplementation` as needed.
 
-### 4.6. `testRuntimeOnly`: chỉ cần khi chạy test
+### 4.6. `testRuntimeOnly`: Needed Only When Running Tests
 
-Một số test framework tách API và engine. Mã test có thể biên dịch nhờ API đã có trong `testImplementation`, trong khi engine/launcher được cần ở runtime:
+Some test frameworks separate API and engine. Test code can compile thanks to the API already in `testImplementation`, while the engine/launcher is needed at runtime:
 
 ```kotlin
 dependencies {
@@ -358,15 +358,15 @@ dependencies {
 }
 ```
 
-Đây là cách khai báo tách API và engine. Trong nhiều dự án, dependency tổng hợp `junit-jupiter` trong `testImplementation` đã kéo theo các thành phần cần thiết qua metadata; khi đó không cần khai báo trùng lặp. Hãy xem dependency graph của phiên bản đang dùng.
+This is a declaration style that separates API and engine. In many projects, the aggregate dependency `junit-jupiter` in `testImplementation` already pulls in the required components via metadata; in that case duplicate declarations are unnecessary. Inspect the dependency graph of the version you are using.
 
-## 5. `api` và `implementation` khi xây dựng thư viện Gradle
+## 5. `api` and `implementation` When Building a Gradle Library
 
-Nếu dự án chỉ tạo ứng dụng, `implementation` thường là lựa chọn cho dependency của mã chính. Nếu dự án tạo thư viện mà module khác sẽ phụ thuộc, cần hiểu thêm `api`.
+If a project only builds an application, `implementation` is usually the choice for main code dependencies. If a project builds a library that other modules will depend on, you need to understand `api` as well.
 
-`api` được cung cấp bởi plugin `java-library`. Dependency khai báo bằng `api` được đưa vào API compile classpath của project tiêu thụ thư viện. Dùng khi kiểu hoặc API của dependency xuất hiện trong public API mà consumer cần nhìn thấy để biên dịch.
+`api` is provided by the `java-library` plugin. Dependencies declared with `api` are placed on the API compile classpath of projects consuming the library. Use it when types or APIs of the dependency appear in the public API that consumers need to see in order to compile.
 
-Ví dụ thư viện công khai một kiểu của Guava:
+Example of a library exposing a Guava type:
 
 ```java
 package com.example.library;
@@ -380,7 +380,7 @@ public class ProductCatalog {
 }
 ```
 
-Nếu consumer cần biên dịch mã gọi `productNames()` và nhìn thấy kiểu `ImmutableList`, dependency Guava là một phần của API công khai. Với Gradle Java Library Plugin, có thể khai báo:
+If consumers need to compile code calling `productNames()` and see the `ImmutableList` type, the Guava dependency is part of the public API. With the Gradle Java Library Plugin, you can declare:
 
 ```kotlin
 plugins {
@@ -392,7 +392,7 @@ dependencies {
 }
 ```
 
-Nếu thư viện chỉ dùng Guava bên trong implementation và public API không để lộ kiểu của Guava, thường nên dùng:
+If the library only uses Guava inside its implementation and the public API does not expose Guava types, you should generally use:
 
 ```kotlin
 dependencies {
@@ -400,34 +400,34 @@ dependencies {
 }
 ```
 
-Sự khác biệt giúp giảm dependency bị lộ ra compile classpath của consumer và hạn chế việc thay đổi implementation làm ảnh hưởng build của các project phụ thuộc.
+This distinction helps reduce dependencies exposed on consumers' compile classpaths and limits implementation changes from affecting builds of dependent projects.
 
-Không nên chọn `api` chỉ vì một dependency được dùng trong mã nguồn. Hãy xem kiểu của dependency có xuất hiện trong public signature, superclass/interface công khai hoặc annotation mà consumer cần phân giải hay không.
+You should not pick `api` merely because a dependency is used in source code. Check whether the dependency's types appear in public signatures, public superclasses/interfaces, or annotations that consumers need to resolve.
 
-## 6. So sánh Maven scope và Gradle configuration
+## 6. Comparing Maven Scopes and Gradle Configurations
 
-Hai công cụ có mục tiêu tương tự nhưng mô hình không ánh xạ một-một hoàn toàn.
+The two tools have similar goals, but their models do not map strictly one-to-one.
 
-| Nhu cầu | Maven | Gradle Java Plugin |
+| Need | Maven | Gradle Java Plugin |
 |---|---|---|
-| Mã chính cần khi compile và chạy | `compile` (mặc định) | `implementation` |
-| Compile được, runtime do môi trường cung cấp | `provided` | `compileOnly` |
-| Chỉ cần khi chạy ứng dụng | `runtime` | `runtimeOnly` |
-| Chỉ dùng cho compile/test của test source và chạy test | `test` | `testImplementation` |
-| Chỉ cần compile test | Không có scope riêng tương đương phổ biến; thường dùng `test` nếu cũng cần runtime | `testCompileOnly` |
-| Chỉ cần khi chạy test | Không có scope riêng tương đương phổ biến; thường dùng `test` | `testRuntimeOnly` |
-| API dependency được công khai cho consumer compile | Dependency `compile` thường có tính truyền tiếp theo quy tắc Maven | `api` của plugin `java-library` |
-| Processor chạy trong lúc compile | Thường cấu hình compiler plugin/processor path | `annotationProcessor`, `testAnnotationProcessor` |
+| Main code needs at compile and runtime | `compile` (default) | `implementation` |
+| Compilable, runtime provided by environment | `provided` | `compileOnly` |
+| Needed only when running the application | `runtime` | `runtimeOnly` |
+| Used only for compiling test sources and running tests | `test` | `testImplementation` |
+| Needed only to compile tests | No common separate equivalent scope; typically use `test` if runtime is also needed | `testCompileOnly` |
+| Needed only when running tests | No common separate equivalent scope; typically use `test` | `testRuntimeOnly` |
+| API dependency exposed for consumer compilation | `compile` dependencies usually propagate per Maven rules | `api` from the `java-library` plugin |
+| Processor running during compilation | Usually configured via compiler plugin/processor path | `annotationProcessor`, `testAnnotationProcessor` |
 
-Đây là bảng định hướng lựa chọn theo nhu cầu, không phải quy tắc chuyển đổi máy móc. Maven và Gradle có quy tắc riêng về dependency bắc cầu, API visibility, project dependency, packaging và classpath của từng plugin.
+This is a usage-based selection guide, not a mechanical conversion rule. Maven and Gradle have their own rules regarding transitive dependencies, API visibility, project dependencies, packaging, and plugin classpaths.
 
-Khi chuyển dự án từ Maven sang Gradle hoặc ngược lại, hãy kiểm tra cách dependency thực sự được sử dụng và classpath cần thiết, thay vì chỉ thay tên scope bằng tên gần giống.
+When migrating a project from Maven to Gradle or vice versa, check how dependencies are actually used and which classpaths are needed, rather than simply replacing scope names with similar-sounding names.
 
-## 7. Annotation processor và dependency dùng lúc build
+## 7. Annotation Processors and Build-Time Dependencies
 
-Một số thư viện không được gọi khi ứng dụng chạy mà được compiler hoặc build tool sử dụng để tạo mã trong lúc compile. Ví dụ phổ biến là annotation processor.
+Some libraries are not called when the application runs, but are used by the compiler or build tool to generate code during compilation. A common example is an annotation processor.
 
-Lombok là ví dụ thường gặp: compiler cần processor để xử lý annotation và tạo thành viên cần thiết trong quá trình biên dịch. Với Gradle, processor nên nằm trong `annotationProcessor`:
+Lombok is a frequent example: the compiler needs the processor to process annotations and generate required members during compilation. With Gradle, the processor should be placed in `annotationProcessor`:
 
 ```kotlin
 dependencies {
@@ -436,7 +436,7 @@ dependencies {
 }
 ```
 
-Nếu test source cũng sử dụng annotation cần processor, khai báo thêm configuration tương ứng:
+If test sources also use annotations requiring the processor, declare the corresponding configurations as well:
 
 ```kotlin
 dependencies {
@@ -445,9 +445,9 @@ dependencies {
 }
 ```
 
-Đặt processor trên compile classpath thông thường có thể làm processor được phát hiện ngoài ý muốn, làm classpath lớn hơn hoặc tạo khác biệt giữa môi trường. Dùng processor path riêng giúp nêu rõ thư viện được sử dụng bởi compiler trong lúc build.
+Putting the processor on the regular compile classpath can cause unintended processor discovery, bloat the classpath, or create differences across environments. Using a dedicated processor path makes explicit which libraries are used by the compiler during the build.
 
-Với Maven, có thể cấu hình `annotationProcessorPaths` của Maven Compiler Plugin:
+With Maven, you can configure `annotationProcessorPaths` on the Maven Compiler Plugin:
 
 ```xml
 <plugin>
@@ -466,37 +466,37 @@ Với Maven, có thể cấu hình `annotationProcessorPaths` của Maven Compil
 </plugin>
 ```
 
-Ví dụ này minh họa vị trí cấu hình processor. Dự án có thể cần khai báo dependency Lombok bổ sung cho compile/test theo cách phù hợp với cách mã nguồn sử dụng annotation và phiên bản compiler plugin.
+This example illustrates where to configure the processor. The project may need to declare additional Lombok dependencies for compile/test in a way matching how source code uses annotations and the compiler plugin version.
 
-## 8. Dependency scope và dependency bắc cầu
+## 8. Dependency Scopes and Transitive Dependencies
 
-Một dependency trực tiếp có thể kéo theo nhiều dependency khác. Ví dụ, thư viện JSON có thể phụ thuộc vào thư viện annotations hoặc core. Các dependency được kéo theo gọi là **transitive dependencies**.
+A direct dependency can pull in many other dependencies. For example, a JSON library may depend on annotations or core libraries. The pulled-in dependencies are called **transitive dependencies**.
 
-Build tool giải quyết scope/configuration của dependency bắc cầu theo quy tắc riêng. Vì vậy, việc khai báo một dependency ở scope compile không có nghĩa mọi dependency bắc cầu của nó cũng luôn xuất hiện ở mọi classpath. Scope kết hợp qua các tầng phụ thuộc và có thể bị giới hạn bởi `provided`, `test`, optional hoặc exclusion.
+Build tools resolve scopes/configurations of transitive dependencies according to their own rules. Therefore, declaring a dependency in compile scope does not mean every transitive dependency of it will always appear on every classpath. Scopes combine across dependency layers and can be restricted by `provided`, `test`, optional flags, or exclusions.
 
-### 8.1. Maven: scope ảnh hưởng dependency truyền tiếp
+### 8.1. Maven: Scope Affects Transitive Propagation
 
-Trong Maven, một dependency `compile` thường được truyền tiếp đến project tiêu thụ. Dependency `provided` và `test` không được truyền như dependency thông thường. Dependency `runtime` được truyền với phạm vi runtime phù hợp.
+In Maven, a `compile` dependency usually propagates to consuming projects. `provided` and `test` dependencies do not propagate as regular dependencies. `runtime` dependencies propagate with appropriate runtime scope.
 
-Điều này quan trọng khi phát triển thư viện. Nếu thư viện dùng một API mà consumer cần để biên dịch, hãy xác định dependency đó có phải compile dependency được truyền tiếp hay không. Nếu thư viện dựa vào runtime do container cung cấp, scope `provided` có thể phù hợp, nhưng consumer phải biết môi trường đó cung cấp thư viện.
+This matters when developing a library. If the library uses an API that consumers need in order to compile, determine whether that dependency should be a propagated compile dependency. If the library relies on a runtime supplied by a container, `provided` scope may fit, though consumers must know that environment provides the library.
 
-### 8.2. Gradle: configuration và API visibility
+### 8.2. Gradle: Configurations and API Visibility
 
-Trong Gradle Java Library Plugin:
+In the Gradle Java Library Plugin:
 
-- `api` đưa dependency vào compile API của consumer;
-- `implementation` giữ dependency ở phía implementation của project;
-- `compileOnly` không được đưa vào runtime classpath;
-- `runtimeOnly` không tham gia compile classpath;
-- các configuration test có phạm vi riêng.
+- `api` places the dependency into the consumer's compile API;
+- `implementation` keeps the dependency on the project's implementation side;
+- `compileOnly` is not placed onto the runtime classpath;
+- `runtimeOnly` does not participate in the compile classpath;
+- test configurations have their own isolated scope.
 
-Tách `api` và `implementation` giúp build consumer ít bị ảnh hưởng bởi dependency nội bộ. Nếu một thư viện thay đổi implementation từ thư viện A sang B nhưng public API không đổi, consumer thường không cần biên dịch lại chỉ vì dependency implementation thay đổi.
+Separating `api` and `implementation` helps keep consumer builds insulated from internal dependencies. If a library changes its implementation from library A to B while the public API stays unchanged, consumers generally do not need to recompile just because an implementation dependency changed.
 
-### 8.3. Optional và exclusion không phải scope
+### 8.3. Optional and Exclusions Are Not Scopes
 
-Trong Maven, `optional` và `exclusions` điều khiển cách dependency được truyền hoặc loại bỏ khỏi đồ thị. Chúng không thay thế scope.
+In Maven, `optional` and `exclusions` control how dependencies are propagated or removed from the graph. They do not replace scope.
 
-Ví dụ optional:
+Optional example:
 
 ```xml
 <dependency>
@@ -507,9 +507,9 @@ Ví dụ optional:
 </dependency>
 ```
 
-Dependency optional không tự động được truyền cho project tiêu thụ như dependency bắt buộc. Consumer cần tự khai báo nếu sử dụng tính năng đó.
+Optional dependencies do not automatically propagate to consuming projects as required dependencies. Consumers must declare them themselves if they use that feature.
 
-Ví dụ exclusion:
+Exclusion example:
 
 ```xml
 <dependency>
@@ -525,31 +525,31 @@ Ví dụ exclusion:
 </dependency>
 ```
 
-Exclusion loại dependency bắc cầu cụ thể khỏi nhánh đó. Chỉ dùng khi đã xác định xung đột hoặc dependency không mong muốn và có phương án thay thế phù hợp.
+An exclusion removes a specific transitive dependency from that branch. Use it only after identifying a conflict or unwanted dependency and confirming an appropriate replacement exists.
 
-Trong Gradle, có thể dùng constraints, exclusions hoặc dependency substitution để điều chỉnh đồ thị dependency. Hãy xem dependency insight trước khi thay đổi vì loại bỏ một thư viện có thể làm hỏng runtime dù compile vẫn thành công.
+In Gradle, you can use constraints, exclusions, or dependency substitution to adjust the dependency graph. Inspect dependency insight before making changes because removing a library can break runtime even if compilation still succeeds.
 
-## 9. Ví dụ cấu hình một ứng dụng Java hoàn chỉnh
+## 9. Complete Configuration Example for a Java Application
 
-Giả sử một ứng dụng web có các nhu cầu:
+Suppose a web application has the following needs:
 
-- Jackson được dùng trong mã chính để đọc/ghi JSON;
-- Servlet API dùng để biên dịch controller, nhưng servlet container cung cấp lúc chạy;
-- PostgreSQL JDBC driver chỉ được cần khi ứng dụng kết nối database;
-- JUnit chỉ được dùng để kiểm thử.
+- Jackson is used in main code to read/write JSON;
+- Servlet API is used to compile controllers, while the servlet container supplies it at runtime;
+- PostgreSQL JDBC driver is needed only when the application connects to the database;
+- JUnit is used only for testing.
 
 ### 9.1. Maven `pom.xml`
 
 ```xml
 <dependencies>
-    <!-- Mã chính dùng API và ứng dụng cần thư viện khi chạy. -->
+    <!-- Main code uses the API and the application needs the library at runtime. -->
     <dependency>
         <groupId>com.fasterxml.jackson.core</groupId>
         <artifactId>jackson-databind</artifactId>
         <version>2.17.2</version>
     </dependency>
 
-    <!-- Compile/test cần API; servlet container cung cấp khi chạy. -->
+    <!-- Compile/test need the API; the servlet container provides it at runtime. -->
     <dependency>
         <groupId>jakarta.servlet</groupId>
         <artifactId>jakarta.servlet-api</artifactId>
@@ -557,7 +557,7 @@ Giả sử một ứng dụng web có các nhu cầu:
         <scope>provided</scope>
     </dependency>
 
-    <!-- Chỉ cần khi ứng dụng chạy và mở kết nối PostgreSQL. -->
+    <!-- Needed only when the application runs and opens a PostgreSQL connection. -->
     <dependency>
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
@@ -565,7 +565,7 @@ Giả sử một ứng dụng web có các nhu cầu:
         <scope>runtime</scope>
     </dependency>
 
-    <!-- Chỉ dùng để biên dịch và chạy test. -->
+    <!-- Used only to compile and run tests. -->
     <dependency>
         <groupId>org.junit.jupiter</groupId>
         <artifactId>junit-jupiter</artifactId>
@@ -601,98 +601,98 @@ tasks.test {
 }
 ```
 
-Hai cấu hình thể hiện cùng ý định ở mức tổng quát, nhưng không nên giả định mọi hành vi truyền dependency và đóng gói giống hệt nhau. Khi chuyển công cụ, hãy kiểm tra runtime classpath và nội dung artifact thực tế.
+Both configurations express the same general intent, though you should not assume all dependency propagation and packaging behaviors are identical. When switching tools, inspect the actual runtime classpath and artifact contents.
 
-## 10. Chọn scope theo cách mã nguồn sử dụng thư viện
+## 10. Choosing a Scope Based on How Source Code Uses the Library
 
-Một quy tắc hữu ích là xem mã nguồn có tham chiếu API của thư viện hay không, và thư viện có cần tồn tại trong môi trường chạy hay không.
+A useful rule is to check whether source code references the library's API and whether the library must exist in the execution environment.
 
-| Cách sử dụng | Lựa chọn thường phù hợp | Lý do |
+| Usage Pattern | Typically Appropriate Choice | Reason |
 |---|---|---|
-| Mã chính gọi trực tiếp class/method của thư viện; ứng dụng cần thư viện khi chạy | Maven `compile`; Gradle `implementation` | Cần cả compile và runtime |
-| Mã chính tham chiếu API do server/container cung cấp | Maven `provided`; Gradle `compileOnly` | Cần compile, môi trường triển khai cung cấp runtime |
-| Mã chính không tham chiếu class driver nhưng framework nạp driver lúc chạy | Maven `runtime`; Gradle `runtimeOnly` | Không cần compile, cần runtime |
-| Test source gọi API của framework kiểm thử | Maven `test`; Gradle `testImplementation` | Chỉ cần cho test compile/runtime |
-| Test chỉ cần một engine/launcher khi chạy | Có thể cấu hình plugin/dependency phù hợp; Gradle `testRuntimeOnly` | Không cần API ở compile test nếu API đã được cung cấp riêng |
-| Compiler cần processor để sinh mã | Compiler plugin processor path; Gradle `annotationProcessor` | Chỉ cần trong lúc compile/build |
+| Main code directly calls classes/methods of the library; application needs the library when running | Maven `compile`; Gradle `implementation` | Needed at both compile and runtime |
+| Main code references an API provided by the server/container | Maven `provided`; Gradle `compileOnly` | Needed at compile time; deployment environment supplies runtime |
+| Main code does not reference driver classes, yet framework loads the driver at runtime | Maven `runtime`; Gradle `runtimeOnly` | Not needed at compile time, needed at runtime |
+| Test source calls testing framework APIs | Maven `test`; Gradle `testImplementation` | Needed only for test compile/runtime |
+| Tests need only an engine/launcher when running | Configurable via appropriate plugin/dependency; Gradle `testRuntimeOnly` | API not needed at test compile if already supplied separately |
+| Compiler needs a processor to generate code | Compiler plugin processor path; Gradle `annotationProcessor` | Needed only during compile/build |
 
-Đây là quy tắc bắt đầu. Với một thư viện cụ thể, cần đọc tài liệu của nó và xem cách ứng dụng hoặc plugin nạp lớp.
+This is a starting rule. For a specific library, read its documentation and examine how the application or plugins load classes.
 
-## 11. Chẩn đoán lỗi liên quan đến scope
+## 11. Diagnosing Scope-Related Errors
 
-Lỗi dependency có thể xuất hiện ở nhiều giai đoạn. Xác định giai đoạn đầu tiên gặp lỗi giúp khoanh vùng configuration cần kiểm tra.
+Dependency errors can surface at multiple stages. Identifying the first stage where the error occurs helps narrow down which configuration to check.
 
-| Triệu chứng | Giai đoạn | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Stage | Common Cause | Resolution |
 |---|---|---|---|
-| `package ... does not exist` | Compile | Dependency thiếu trên compile classpath hoặc sai version/artifact | Kiểm tra scope/configuration và dependency graph |
-| `cannot find symbol` cho class bên ngoài | Compile | Dependency không được khai báo đúng hoặc phiên bản không có API đó | Xác định JAR và phiên bản cần dùng |
-| `ClassNotFoundException` | Runtime/reflection | Lớp không có trong runtime classpath hoặc tên lớp được nạp sai | Kiểm tra runtime dependency và cơ chế nạp lớp |
-| `NoClassDefFoundError` | Runtime | JVM không thể nạp một lớp cần thiết; có thể thiếu JAR hoặc lỗi khởi tạo lớp trước đó | Xem stack trace đầy đủ và runtime classpath |
-| `NoSuchMethodError` | Runtime | Class được nạp từ phiên bản không có method mà bytecode mong đợi | Kiểm tra dependency conflict và phiên bản được chọn |
-| Test compile được nhưng test không khởi chạy | Test runtime | Thiếu test engine/launcher hoặc cấu hình test runner | Kiểm tra test runtime classpath và plugin test |
-| Ứng dụng chạy ở IDE nhưng lỗi trong container | Production runtime | IDE vô tình có JAR mà artifact/container không có, hoặc container cung cấp API khác phiên bản | Kiểm tra artifact và runtime của môi trường triển khai |
+| `package ... does not exist` | Compile | Dependency missing on compile classpath or wrong version/artifact | Check scope/configuration and dependency graph |
+| `cannot find symbol` for an external class | Compile | Dependency not declared properly or version lacks that API | Identify the required JAR and version |
+| `ClassNotFoundException` | Runtime/reflection | Class absent from runtime classpath or wrong class name loaded | Check runtime dependencies and class loading mechanism |
+| `NoClassDefFoundError` | Runtime | JVM cannot load a required class; may be missing JAR or prior class initialization failure | Inspect full stack trace and runtime classpath |
+| `NoSuchMethodError` | Runtime | Class loaded from a version lacking a method expected by bytecode | Inspect dependency conflicts and selected version |
+| Tests compile but do not launch | Test runtime | Missing test engine/launcher or test runner configuration | Inspect test runtime classpath and test plugin |
+| Application runs in IDE but fails in container | Production runtime | IDE accidentally has a JAR absent from artifact/container, or container supplies a different API version | Inspect artifact and deployment environment runtime |
 
-### 11.1. Phân biệt lỗi resolve dependency và lỗi classpath
+### 11.1. Distinguishing Dependency Resolution Errors from Classpath Errors
 
-Lỗi resolve xảy ra khi build tool không tìm được artifact theo tọa độ/version/repository. Lỗi classpath xảy ra khi artifact có thể đã được tải nhưng không nằm trong classpath của giai đoạn cần sử dụng.
+A resolution error occurs when the build tool cannot find an artifact by coordinates/version/repository. A classpath error occurs when the artifact may have been downloaded, yet is absent from the classpath of the stage that needs it.
 
-Ví dụ:
+For example:
 
-- `Could not resolve ...` thường liên quan repository, tọa độ, version, xác thực hoặc mạng.
-- `package ... does not exist` thường liên quan compile classpath hoặc nội dung JAR.
-- `ClassNotFoundException` thường liên quan runtime classpath hoặc cơ chế class loading.
+- `Could not resolve ...` is usually related to repositories, coordinates, versions, authentication, or networking.
+- `package ... does not exist` is usually related to the compile classpath or JAR contents.
+- `ClassNotFoundException` is usually related to the runtime classpath or class loading mechanisms.
 
-Không nên đổi scope để xử lý lỗi resolve nếu nguyên nhân thực sự là repository không truy cập được.
+Do not change scope to fix a resolution error if the real cause is an unreachable repository.
 
-### 11.2. Maven: xem dependency tree
+### 11.2. Maven: Inspecting the Dependency Tree
 
-Xem toàn bộ cây dependency:
+View the entire dependency tree:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lọc theo scope:
+Filter by scope:
 
 ```bash
 ./mvnw dependency:tree -Dscope=runtime
 ./mvnw dependency:tree -Dscope=test
 ```
 
-Lọc theo artifact hoặc group khi cần:
+Filter by artifact or group when needed:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.postgresql:postgresql
 ```
 
-Xem POM hiệu lực sau kế thừa và áp dụng dependency management:
+View the effective POM after inheritance and dependency management:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-### 11.3. Gradle: xem configuration dependency
+### 11.3. Gradle: Inspecting Configuration Dependencies
 
-Xem compile classpath:
+View the compile classpath:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ```
 
-Xem runtime classpath:
+View the runtime classpath:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem classpath của test:
+View test classpaths:
 
 ```bash
 ./gradlew dependencies --configuration testCompileClasspath
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Tìm lý do một dependency version được chọn:
+Find why a dependency version was chosen:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -700,85 +700,85 @@ Tìm lý do một dependency version được chọn:
     --configuration runtimeClasspath
 ```
 
-Trên Windows PowerShell, có thể viết lệnh trên một dòng hoặc dùng dấu backtick theo quy tắc PowerShell. Cần chạy trong thư mục chứa Gradle Wrapper của dự án.
+In Windows PowerShell, you can write the command on one line or use backticks according to PowerShell rules. Run it from the directory containing the project's Gradle Wrapper.
 
-### 11.4. Kiểm tra runtime thực tế
+### 11.4. Checking Actual Runtime
 
-Dependency tree cho biết build tool resolve những artifact nào. Nhưng môi trường chạy có thể thêm, loại bỏ hoặc thay thế thư viện. Khi lỗi chỉ xuất hiện ở production, cần kiểm tra:
+The dependency tree shows which artifacts the build tool resolves. However, the execution environment can add, remove, or replace libraries. When an error occurs only in production, check:
 
-- JAR/WAR có chứa dependency cần thiết không;
-- dependency nào được đóng gói và dependency nào do container cung cấp;
-- classloader của application server có ưu tiên thư viện của server hay của ứng dụng;
-- runtime classpath trong service/container có đúng như dự kiến không;
-- phiên bản dependency thực tế có chứa method/API mà ứng dụng yêu cầu không.
+- Does the JAR/WAR contain the necessary dependencies;
+- Which dependencies are packaged and which are provided by the container;
+- Does the application server's classloader prioritize server libraries or application libraries;
+- Is the runtime classpath in the service/container as expected;
+- Does the actual dependency version contain the methods/APIs the application requires?
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Confusions
 
-### 12.1. Nghĩ rằng compile thành công nghĩa là runtime sẽ thành công
+### 12.1. Thinking Compile Success Means Runtime Will Succeed
 
-Compiler chỉ kiểm tra những gì có trong compile classpath và các quy tắc ngôn ngữ/API được cấu hình. Một thư viện `runtimeOnly` hoặc Maven `runtime` có thể bị thiếu ở môi trường chạy. Vì vậy, compile thành công chưa xác nhận ứng dụng có đủ thư viện để chạy.
+The compiler only checks what is on the compile classpath and configured language/API rules. A `runtimeOnly` or Maven `runtime` library might be missing in the execution environment. Thus, successful compilation does not confirm the application has all libraries needed to run.
 
-### 12.2. Đưa mọi dependency vào compile scope cho chắc
+### 12.2. Putting Every Dependency in Compile Scope Just to Be Safe
 
-Khai báo tất cả bằng `compile` hoặc `implementation` có thể khiến compile classpath lớn, dependency nội bộ bị lộ cho consumer và các thư viện test/build bị đưa vào phạm vi ứng dụng không cần thiết.
+Declaring everything with `compile` or `implementation` can bloat the compile classpath, expose internal dependencies to consumers, and needlessly bring test/build libraries into the application's scope.
 
-Hãy xác định vai trò thực tế của từng thư viện. Dùng compile+runtime cho API mà ứng dụng thực sự cần ở cả hai giai đoạn; dùng runtime-only khi mã không cần API lúc compile; dùng test-only cho thư viện kiểm thử.
+Determine the actual role of each library. Use compile+runtime for APIs the application genuinely needs at both stages; use runtime-only when code does not need the API at compile time; use test-only for testing libraries.
 
-### 12.3. Cho rằng `provided` và `compileOnly` hoàn toàn giống nhau
+### 12.3. Assuming `provided` and `compileOnly` Are Completely Identical
 
-Chúng có mục đích gần nhau: compile được nhưng không đưa dependency vào runtime classpath thông thường. Tuy nhiên, quy tắc truyền dependency, test classpath, plugin đóng gói và cấu hình project library khác nhau. Khi chuyển công cụ, cần kiểm tra consumer và artifact.
+They share a similar goal: compilable yet excluded from the regular runtime classpath. However, dependency propagation rules, test classpaths, packaging plugins, and library project configurations differ. When switching tools, verify consumers and artifacts.
 
-### 12.4. Cho rằng dependency test không thể ảnh hưởng mã chính
+### 12.4. Thinking Test Dependencies Cannot Affect Main Code
 
-Nếu test framework hoặc thư viện test bị khai báo nhầm ở compile/runtime của ứng dụng, chúng có thể bị truyền tiếp hoặc đóng gói ngoài ý muốn. Ngược lại, dependency cần cho test nhưng khai báo chỉ runtime của ứng dụng có thể không đủ để compile test source.
+If a test framework or test library is mistakenly declared in the application's compile/runtime scope, it may propagate or get packaged unintentionally. Conversely, a dependency needed for tests that is declared only for application runtime may be insufficient to compile test sources.
 
-### 12.5. Dùng `runtimeOnly` dù mã nguồn tham chiếu class của thư viện
+### 12.5. Using `runtimeOnly` Even Though Source Code References Library Classes
 
-Nếu source có `import org.vendor.SomeType`, compiler cần JAR chứa `SomeType`. `runtimeOnly` không đặt JAR đó vào compile classpath. Hãy dùng configuration compile phù hợp.
+If source contains `import org.vendor.SomeType`, the compiler needs the JAR containing `SomeType`. `runtimeOnly` does not place that JAR on the compile classpath. Use an appropriate compile configuration.
 
-### 12.6. Quên rằng test có runtime riêng
+### 12.6. Forgetting Tests Have Their Own Runtime
 
-Test runner cần JUnit engine, launcher và có thể cần driver hoặc test fixture. Việc một dependency có trong compile classpath của test không đảm bảo nó cũng có trong test runtime classpath. Hãy xem riêng `testCompileClasspath` và `testRuntimeClasspath`.
+The test runner needs the JUnit engine, launcher, and potentially drivers or test fixtures. Having a dependency on the test compile classpath does not guarantee it is also on the test runtime classpath. Inspect `testCompileClasspath` and `testRuntimeClasspath` separately.
 
-### 12.7. Nhầm dependency scope với version management
+### 12.7. Confusing Dependency Scope with Version Management
 
-Scope trả lời dependency được dùng ở giai đoạn nào. BOM, `dependencyManagement`, Gradle version catalog và dependency constraints giúp quản lý version. Hai vấn đề liên quan nhưng không thay thế nhau.
+Scope answers at which stage a dependency is used. BOMs, `dependencyManagement`, Gradle version catalogs, and dependency constraints help manage versions. The two topics are related, yet do not replace each other.
 
-## 13. Quy trình quyết định scope/configuration
+## 13. Workflow for Deciding Scope/Configuration
 
-Khi thêm một dependency mới, hãy trả lời lần lượt:
+When adding a new dependency, answer in order:
 
-1. Mã nguồn chính có import hoặc tham chiếu kiểu/API của thư viện không?
-2. Ứng dụng có cần thư viện đó khi chạy không?
-3. Môi trường triển khai có cung cấp thư viện thay cho ứng dụng không?
-4. Chỉ mã test có sử dụng thư viện không?
-5. Thư viện có phải annotation processor hoặc công cụ chỉ chạy trong lúc build không?
-6. Nếu project là thư viện, API công khai có để lộ kiểu của dependency cho consumer không?
-7. Dependency có kéo theo phiên bản hoặc thư viện bắc cầu xung đột không?
-8. Artifact cuối có chứa đúng các thư viện cần thiết và loại trừ đúng các thư viện do môi trường cung cấp không?
+1. Does main source code import or reference types/APIs from the library?
+2. Does the application need that library when running?
+3. Does the deployment environment provide the library on behalf of the application?
+4. Does only test code use the library?
+5. Is the library an annotation processor or a tool that runs only during the build?
+6. If the project is a library, does the public API expose the dependency's types to consumers?
+7. Does the dependency pull in conflicting versions or transitive libraries?
+8. Does the final artifact contain the exact needed libraries and exclude the libraries supplied by the environment?
 
-Sau khi chọn scope/configuration, hãy kiểm tra classpath tương ứng bằng dependency report và chạy mục tiêu phù hợp. Với ứng dụng, nên xác nhận cả test runtime và cách khởi chạy artifact. Với thư viện, nên kiểm tra compile classpath của một consumer mẫu để bảo đảm public API có dependency cần thiết.
+After selecting a scope/configuration, inspect the corresponding classpath via dependency reports and run the appropriate targets. For applications, confirm both test runtime and how the artifact launches. For libraries, check the compile classpath of a sample consumer to ensure the public API has the required dependencies.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Phân loại dependency
+### Exercise 1 — Classify Dependencies
 
-Với ứng dụng web sử dụng Jackson, Servlet API, PostgreSQL driver và JUnit, hãy xác định mỗi thư viện cần có trong compile classpath, runtime classpath, test compile classpath và test runtime classpath nào. Viết lý do cho từng lựa chọn.
+For a web application using Jackson, Servlet API, PostgreSQL driver, and JUnit, determine which of `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, and `testRuntimeClasspath` each library needs to be in. Write down the reason for each choice.
 
-### Bài 2 — Quan sát Maven classpath theo scope
+### Exercise 2 — Observe Maven Classpaths by Scope
 
-Tạo một dự án Maven nhỏ và khai báo:
+Create a small Maven project and declare:
 
-- một dependency mặc định `compile`;
-- một dependency `provided`;
-- một dependency `runtime`;
-- một dependency `test`.
+- one default `compile` dependency;
+- one `provided` dependency;
+- one `runtime` dependency;
+- one `test` dependency.
 
-Chạy `dependency:tree` với các scope khác nhau. Ghi lại dependency nào xuất hiện ở từng báo cáo và giải thích vì sao.
+Run `dependency:tree` with different scopes. Record which dependencies appear in each report and explain why.
 
-### Bài 3 — Quan sát Gradle configurations
+### Exercise 3 — Observe Gradle Configurations
 
-Trong một dự án Gradle Java, khai báo `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation`, `testCompileOnly` và `testRuntimeOnly` bằng các thư viện phù hợp. Chạy các lệnh:
+In a Gradle Java project, declare `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation`, `testCompileOnly`, and `testRuntimeOnly` with suitable libraries. Run the commands:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -787,34 +787,34 @@ Trong một dự án Gradle Java, khai báo `implementation`, `compileOnly`, `ru
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-So sánh kết quả và giải thích vì sao mỗi dependency xuất hiện hoặc không xuất hiện.
+Compare the results and explain why each dependency appears or does not appear.
 
-### Bài 4 — Tạo lỗi compile và runtime
+### Exercise 4 — Reproduce Compile and Runtime Errors
 
-Khai báo một thư viện chỉ ở runtime nhưng viết mã chính tham chiếu trực tiếp một class của thư viện. Quan sát lỗi compile. Sau đó đổi configuration để compile thành công. Thử bỏ JAR khỏi runtime môi trường và quan sát lỗi khi chạy.
+Declare a library only at runtime, yet write main code directly referencing a class from that library. Observe the compile error. Then change the configuration so compilation succeeds. Try removing the JAR from the runtime environment and observe the runtime error.
 
-Mục tiêu là nhận ra compile classpath và runtime classpath là hai tập khác nhau.
+The goal is to recognize that the compile classpath and runtime classpath are two different sets.
 
-### Bài 5 — Phân biệt API và implementation
+### Exercise 5 — Distinguish API and Implementation
 
-Tạo một thư viện Gradle dùng một dependency trong public method signature. So sánh `api` và `implementation` trong plugin `java-library`. Tạo một project consumer và quan sát compile classpath của consumer thay đổi ra sao.
+Create a Gradle library that uses a dependency in a public method signature. Compare `api` and `implementation` in the `java-library` plugin. Create a consumer project and observe how the consumer's compile classpath changes.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Compile classpath khác runtime classpath ở điểm nào?
-2. Vì sao JDBC driver có thể chỉ cần ở runtime?
-3. Khi nào một dependency cần có mặt trong cả compile và runtime?
-4. Maven scope `provided` phù hợp với loại môi trường nào?
-5. Maven scope `runtime` có cho compiler thấy class của thư viện không?
-6. Vì sao JUnit thường được khai báo với scope `test`?
-7. Gradle `implementation` khác `api` như thế nào trong một thư viện dùng Java Library Plugin?
-8. `compileOnly` khác `runtimeOnly` ở classpath nào?
-9. Khi nào nên dùng `testRuntimeOnly`?
-10. Annotation processor nên được đặt trong configuration nào của Gradle?
-11. Vì sao `system` scope của Maven thường không phù hợp cho dự án nhóm?
-12. BOM trong Maven `dependencyManagement` có tự thêm dependency vào project không?
-13. Dependency bắc cầu có thể bị ảnh hưởng bởi scope, optional và exclusion như thế nào?
-14. Lệnh nào giúp xem dependency tree Maven và dependency insight Gradle?
-15. Khi ứng dụng compile thành công nhưng runtime báo thiếu class, nên kiểm tra những gì?
+1. How does the compile classpath differ from the runtime classpath?
+2. Why can a JDBC driver be needed only at runtime?
+3. When does a dependency need to be present at both compile time and runtime?
+4. What kind of environment is Maven's `provided` scope suited for?
+5. Does Maven's `runtime` scope allow the compiler to see the library's classes?
+6. Why is JUnit typically declared with `test` scope?
+7. How does Gradle's `implementation` differ from `api` in a library using the Java Library Plugin?
+8. On which classpath does `compileOnly` differ from `runtimeOnly`?
+9. When should you use `testRuntimeOnly`?
+10. In which Gradle configuration should an annotation processor be placed?
+11. Why is Maven's `system` scope usually unsuitable for team projects?
+12. Does a BOM in Maven `dependencyManagement` automatically add dependencies to a project?
+13. How can transitive dependencies be affected by scopes, optional flags, and exclusions?
+14. Which commands display the Maven dependency tree and Gradle dependency insight?
+15. When an application compiles successfully yet reports a missing class at runtime, what should you check?
 
-Khi phân loại được dependency theo compile, runtime, test và build time, bạn có thể tạo classpath gọn và đúng với mục đích của từng giai đoạn. Hãy khai báo theo cách mã nguồn và môi trường thực tế sử dụng thư viện, sau đó kiểm tra dependency graph và artifact để xác nhận cấu hình đang tạo ra đúng hành vi mong muốn.
+Once you can classify dependencies into compile, runtime, test, and build time, you can produce lean classpaths suited to each stage's purpose. Declare according to how source code and the actual environment use libraries, then inspect the dependency graph and artifacts to verify your configuration produces the intended behavior.

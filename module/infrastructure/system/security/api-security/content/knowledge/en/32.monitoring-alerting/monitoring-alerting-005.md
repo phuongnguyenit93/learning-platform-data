@@ -1,76 +1,76 @@
-# Cảnh báo schema drift và version cũ
+# Alerting on Schema Drift and Legacy Versions
 
-## 1. Vì sao phải giám sát schema drift và API version?
+## 1. Why Monitor Schema Drift and API Versions?
 
-API contract mô tả cách client và service trao đổi dữ liệu: endpoint, method, parameter, request/response schema, error, authentication và semantics của operation. Trong thực tế, contract có thể thay đổi ở nhiều nơi: source code, OpenAPI/protobuf, gateway, service deployment, SDK hoặc client đã phát hành.
+An API contract defines how clients and services exchange data: endpoints, methods, parameters, request/response schemas, errors, authentication, and operation semantics. In practice, contracts can evolve across multiple places: source code, OpenAPI/protobuf definitions, gateways, service deployments, SDKs, or released clients.
 
-Schema drift xảy ra khi những thành phần này không còn hiểu cùng một cấu trúc hoặc ý nghĩa dữ liệu. Version cũ tiếp tục được sử dụng khi client vẫn gọi API đã deprecated, không còn được hỗ trợ hoặc có security policy đã lỗi thời.
+Schema drift occurs when these components no longer agree on the same data structure or meaning. Legacy versions remain in use when clients continue calling APIs that are deprecated, unsupported, or governed by outdated security policies.
 
-Hai vấn đề này liên quan trực tiếp tới bảo mật API:
+Both issues directly affect API security:
 
-- Gateway validate theo schema cũ trong khi service xử lý field mới hoặc field nhạy cảm theo cách khác.
-- Service bỏ một validation rule nhưng client cũ vẫn gửi giá trị mà hệ thống không còn kiểm soát đúng.
-- Response thêm field nhạy cảm mà client hoặc gateway cũ không dự kiến.
-- Enum hoặc trạng thái nghiệp vụ thay đổi khiến client cũ hiểu sai quyền hoặc kết quả.
-- API version cũ không còn nhận bản vá authentication, authorization hoặc input validation.
-- Một route cũ vẫn public dù đã được cho là retired.
-- Client gửi version không hợp lệ hoặc giả mạo để đi vào nhánh xử lý yếu hơn.
-- Event producer và consumer dùng schema khác nhau, khiến message được chấp nhận nhưng diễn giải sai.
+- The gateway validates against an old schema while the backend service processes new or sensitive fields differently.
+- The service removes a validation rule while older clients continue sending values that the system no longer validates properly.
+- A response introduces a sensitive field that older clients or gateways do not expect.
+- Enum values or business states change, causing older clients to misinterpret permissions or outcomes.
+- Older API versions no longer receive authentication, authorization, or input validation patches.
+- An old route remains publicly accessible despite being marked retired.
+- Clients send invalid or spoofed versions to hit weaker code paths.
+- Event producers and consumers use incompatible schemas, allowing messages to be accepted yet misinterpreted.
 
-Không thể phát hiện các vấn đề này chỉ bằng cách xem deploy có thành công hay không. Cần kết hợp contract diff trước deploy, telemetry sau deploy, inventory version, traffic thực tế và cảnh báo theo mức độ ảnh hưởng.
+These issues cannot be caught merely by checking whether a deployment succeeded. You must combine pre-deploy contract diffs, post-deploy telemetry, version inventories, live traffic tracking, and impact-based alerts.
 
-Mục tiêu là phát hiện sớm ba tình huống: contract đã lệch, client đang gặp lỗi do lệch contract, hoặc client vẫn phụ thuộc vào version cũ có rủi ro. Cảnh báo phải chỉ ra API/operation/version/consumer liên quan, mức ảnh hưởng và bước xử lý tiếp theo.
+The goal is early detection of three conditions: the contract has drifted, clients are failing due to drift, or clients still depend on risky legacy versions. Alerts must identify the affected API, operation, version, and consumer, the impact level, and the next remediation step.
 
-## 2. Phân biệt các loại drift
+## 2. Distinguishing Types of Drift
 
-Không phải mọi khác biệt đều là schema drift có tác động như nhau. Phân loại giúp chọn tín hiệu và severity phù hợp:
+Not all discrepancies represent schema drift with equal impact. Classification helps choose appropriate signals and severities:
 
-| Loại drift | Ví dụ | Rủi ro |
+| Drift type | Example | Risk |
 |---|---|---|
-| Request schema drift | Service yêu cầu field mới nhưng client cũ không gửi | Request lỗi hoặc client không dùng được chức năng |
-| Response schema drift | Service đổi type hoặc bỏ field | Client parse sai hoặc mất dữ liệu |
-| Unknown field drift | Client gửi field không còn được contract chấp nhận | Khác biệt parser, mass assignment hoặc dữ liệu bị bỏ qua |
-| Enum/value drift | Service thêm hoặc đổi trạng thái | Client cũ rơi vào nhánh xử lý mặc định không an toàn |
-| Semantic drift | Field giữ nguyên tên/type nhưng ý nghĩa thay đổi | Sai nghiệp vụ, sai quyền hoặc sai đơn vị |
-| Validation drift | Gateway và service áp dụng rule khác nhau | Bypass validation hoặc request bị từ chối không nhất quán |
-| Security contract drift | Scope, auth scheme hoặc object policy thay đổi | Quyền bị mở rộng hoặc client dùng credential sai |
-| Routing/version drift | Gateway route v1 tới service v2 ngoài kế hoạch | Client nhận semantics không tương thích |
-| Event schema drift | Producer và consumer dùng schema/version khác nhau | Event bị reject hoặc xử lý sai |
-| Inventory drift | Route đang chạy nhưng không có contract/owner | Shadow API và bề mặt tấn công không được quản lý |
+| Request schema drift | Service requires a new field that older clients omit | Requests fail or clients break functionally |
+| Response schema drift | Service changes a field type or drops a field | Clients fail parsing or lose data |
+| Unknown field drift | Client sends fields no longer accepted by the contract | Parser mismatches, mass assignment, or silently dropped data |
+| Enum/value drift | Service adds or alters status values | Older clients fall into unsafe default branches |
+| Semantic drift | Field keeps its name/type while its meaning changes | Business logic bugs, wrong permissions, or wrong units |
+| Validation drift | Gateway and service enforce different rules | Validation bypasses or inconsistent rejections |
+| Security contract drift | Scopes, auth schemes, or object policies change | Over-broad permissions or clients using wrong credentials |
+| Routing/version drift | Gateway unexpectedly routes v1 to service v2 | Clients receive incompatible semantics |
+| Event schema drift | Producer and consumer use mismatched schema versions | Events rejected or processed incorrectly |
+| Inventory drift | Live route has no registered contract or owner | Shadow APIs and unmanaged attack surface |
 
-Nên tách **syntactic drift** (hình dạng dữ liệu khác) và **semantic drift** (ý nghĩa nghiệp vụ khác). Contract diff thường phát hiện syntactic change; semantic change cần review, test nghiệp vụ và telemetry.
+Separate **syntactic drift** (changed data shape) from **semantic drift** (changed business meaning). Contract diffs catch syntactic changes; semantic changes require code review, business tests, and runtime telemetry.
 
-## 3. Xác định nguồn chuẩn để đối chiếu
+## 3. Establishing Authoritative Sources of Truth
 
-Không có một nguồn duy nhất mô tả đầy đủ API thực tế. Cần xác định nguồn chuẩn theo từng lớp:
+No single source fully describes a live API. Define authoritative sources per layer:
 
-| Nguồn | Dữ liệu chuẩn | Cần đối chiếu với |
+| Source | Authoritative data | Cross-check against |
 |---|---|---|
-| OpenAPI/protobuf/AsyncAPI | Contract được phê duyệt | Code, gateway, client SDK |
-| Schema registry | Schema và compatibility rule của event/message | Producer, consumer, topic |
-| API inventory | Owner, exposure, lifecycle, version | Gateway và runtime traffic |
-| Gateway/ingress config | Route và policy đang triển khai | Contract, service deployment |
-| Service deployment metadata | Build, commit, contract hash, version | Runtime request/response |
-| Client registry/SDK release | Client app, supported API version | Traffic thực tế |
-| Access log/metrics/traces | API và version thực sự được gọi | Lifecycle và contract registry |
+| OpenAPI / protobuf / AsyncAPI | Approved contract | Code, gateway, client SDKs |
+| Schema registry | Event/message schemas and compatibility rules | Producers, consumers, topics |
+| API inventory | Owner, exposure, lifecycle, versions | Gateway and runtime traffic |
+| Gateway / ingress config | Live routes and policies | Contract and service deployments |
+| Service deployment metadata | Build, commit, contract hash, version | Runtime requests/responses |
+| Client registry / SDK releases | Client apps and supported API versions | Live traffic |
+| Access logs / metrics / traces | APIs and versions actually invoked | Lifecycle and contract registry |
 
-Mỗi operation nên có định danh ổn định như service ID, route ID và operation ID. Không chỉ dựa vào raw URL vì path có thể chứa object ID hoặc route rewrite. Gắn thêm contract version/hash, deployed build và upstream version để có thể xác định drift bắt đầu từ thay đổi nào.
+Each operation should carry stable identifiers such as service ID, route ID, and operation ID. Never rely solely on raw URLs because paths contain object IDs or undergo route rewrites. Attach contract version/hash, deployed build, and upstream version to pinpoint which change introduced the drift.
 
-Nếu spec không có owner hoặc chưa biết spec nào được phê duyệt, không tự chọn một file bất kỳ làm nguồn chuẩn. Đánh dấu inventory chưa xác minh, gán owner và xử lý như một gap quản trị API.
+If a spec lacks an owner or it is unclear which spec is approved, never pick an arbitrary file as the source of truth. Flag the inventory entry as unverified, assign an owner, and treat it as an API governance gap.
 
-## 4. Thiết lập baseline contract trước khi triển khai
+## 4. Establishing a Contract Baseline Before Deployment
 
-Mỗi lần phát hành cần ghi nhận:
+Record the following for every release:
 
-- Contract version và content hash.
-- Service build/commit hoặc artifact version.
+- Contract version and content hash.
+- Service build/commit or artifact version.
 - Gateway route configuration version.
-- Schema registry subject/version nếu có.
-- API version được expose.
+- Schema registry subject/version where applicable.
+- Exposed API versions.
 - Authentication/authorization policy version.
-- Ngày phát hành và nhóm client được phép sử dụng.
+- Release timestamp and permitted client cohorts.
 
-Ví dụ deployment metadata:
+Example deployment metadata:
 
 ~~~json
 {
@@ -84,13 +84,13 @@ Ví dụ deployment metadata:
 }
 ~~~
 
-Đây là metadata minh họa. Hash phải được tính từ canonical artifact hoặc file contract đã chuẩn hóa, tránh hash thay đổi chỉ vì thứ tự key/formatting không có ý nghĩa.
+This metadata is illustrative. Compute the hash from a canonicalized artifact or normalized contract file so meaningless key reordering or formatting changes do not alter the hash.
 
-Sau deploy, runtime telemetry nên cho biết request nào đã đi qua route/build/contract version nào. Nếu deployed service và gateway đang dùng contract hash khác nhau ngoài kế hoạch, có thể phát cảnh báo drift ngay cả khi client chưa gặp lỗi.
+Post-deploy, runtime telemetry should show which route, build, and contract version handled each request. If the deployed service and gateway unexpectedly run different contract hashes, you can fire a drift alert even before clients experience errors.
 
-## 5. Phát hiện breaking change trong CI/CD
+## 5. Catching Breaking Changes in CI/CD
 
-Runtime monitoring phát hiện vấn đề sau khi traffic gặp phải. CI/CD cần chặn hoặc yêu cầu approval trước khi thay đổi contract có nguy cơ phá tương thích:
+Runtime monitoring detects issues after live traffic hits them. CI/CD must block or require explicit approval before merging compatibility-breaking contract changes:
 
 ~~~text
 Pull request
@@ -117,226 +117,226 @@ Require approval for breaking/security changes
 Deploy canary and compare runtime telemetry
 ~~~
 
-Các thay đổi cần được phân loại:
+Changes must be classified systematically:
 
-| Thay đổi | Tác động tương thích thường gặp | Hành động |
+| Change | Typical compatibility impact | Action |
 |---|---|---|
-| Thêm optional request field | Thường tương thích với client cũ nếu server bỏ qua field không biết | Kiểm tra parser và unknown-field policy |
-| Thêm required request field | Breaking với client không gửi field | Version mới hoặc migration có thời gian |
-| Xóa request field đang dùng | Có thể làm client lỗi hoặc mất semantics | Đo usage, deprecate và migration |
-| Thêm response field | Có thể phá client strict deserializer | Kiểm tra client behavior và SDK |
-| Xóa response field | Breaking nếu client đang đọc field | Theo dõi usage và version mới |
-| Đổi kiểu dữ liệu | Thường breaking | Version mới hoặc chuyển đổi tương thích |
-| Thu hẹp enum | Client có thể nhận giá trị không còn hỗ trợ | Kiểm tra exhaustive handling |
-| Thêm enum value | Client cũ có thể không hiểu giá trị mới | Yêu cầu client xử lý unknown value |
-| Đổi format/constraint | Có thể làm client hoặc validator từ chối | Contract test và rollout |
-| Đổi auth scope/issuer/audience | Thay đổi khả năng truy cập | Security review và migration |
-| Đổi object/tenant semantics | Có thể gây truy cập sai dữ liệu | Security review bắt buộc |
+| Add optional request field | Usually compatible with older clients if server ignores unknown fields | Verify parser and unknown-field policy |
+| Add required request field | Breaking for clients omitting the field | New version or phased migration |
+| Remove active request field | May break clients or drop semantics | Measure usage, deprecate, and migrate |
+| Add response field | Can break strict client deserializers | Verify client behavior and SDKs |
+| Remove response field | Breaking if clients read the field | Monitor usage and bump version |
+| Change data type | Usually breaking | New version or compatible conversion |
+| Narrow enum | Clients may receive unsupported values | Check exhaustive handling |
+| Add enum value | Older clients may not recognize new values | Require clients to handle unknown values |
+| Change format/constraints | Can trigger client or validator rejections | Contract tests and staged rollout |
+| Change auth scope/issuer/audience | Alters access eligibility | Security review and migration |
+| Change object/tenant semantics | Risks unauthorized data access | Mandatory security review |
 
-Compatibility phụ thuộc hướng thay đổi và cách client deserialize. Ví dụ thêm field vào response thường được xem là additive, nhưng client dùng strict schema có thể từ chối. Không dùng nhãn backward-compatible của một công cụ làm bằng chứng duy nhất.
+Compatibility depends on change direction and how clients deserialize payloads. Adding a response field is often considered additive, yet strict client schemas may reject it. Never rely solely on a tool's “backward-compatible” badge as proof.
 
-## 6. Phát hiện drift tại runtime
+## 6. Detecting Drift at Runtime
 
-Khi request đi qua API, thu thập các tín hiệu có thể đối chiếu contract:
+As requests flow through the API, collect signals comparable against the contract:
 
-- Route ID, operation ID và API version đã resolve.
-- Deployed build và contract hash.
-- Kết quả request schema validation.
-- Kết quả response contract validation theo sampling/canary.
-- Unknown field hoặc enum value không được nhận diện.
-- HTTP status/error code theo operation.
-- Client app/version đã được xác minh hoặc phân loại.
+- Resolved route ID, operation ID, and API version.
+- Deployed build and contract hash.
+- Request schema validation outcomes.
+- Response contract validation outcomes via sampling or canary traffic.
+- Unrecognized fields or unknown enum values.
+- HTTP status and error codes per operation.
+- Verified or classified client app/version.
 - Upstream service/version.
 - Authentication/authorization policy version.
 
-Không cần lưu toàn bộ request/response body để phát hiện drift. Ưu tiên schema validator, parser instrumentation và structured event chỉ chứa field name, rule ID, schema version và request ID. Payload có thể chứa PII, token hoặc dữ liệu khách hàng.
+You do not need to store full request/response bodies to detect drift. Prefer schema validators, parser instrumentation, and structured events recording only field names, rule IDs, schema versions, and request IDs. Payloads may contain PII, tokens, or customer data.
 
-Nếu response validation tốn chi phí, chạy đầy đủ trong staging/canary và sampling có kiểm soát ở production. Với field nhạy cảm hoặc security-critical, có thể kiểm tra metadata/shape mà không capture value.
+Where full response validation is expensive, run it on 100% of staging/canary traffic and use controlled sampling in production. For sensitive or security-critical fields, inspect metadata and shape without capturing values.
 
-## 7. Các metric hữu ích
+## 7. Useful Metrics
 
-Metric nên đo được tỷ lệ và xu hướng, không chỉ tổng số lỗi:
+Metrics should measure rates and trends, not just raw failure counts:
 
-| Metric | Ý nghĩa | Phân nhóm nên có |
+| Metric | Meaning | Recommended dimensions |
 |---|---|---|
-| api_requests_total | Lưu lượng API | service, route_id, api_version, status_class |
-| request_schema_validation_failures_total | Request không khớp schema | route_id, schema_version, error_code |
-| response_contract_violations_total | Response không khớp contract | route_id, contract_version, violation_type |
-| unknown_field_total | Field lạ hoặc bị loại bỏ | route_id, field_category, schema_version |
-| unknown_enum_value_total | Enum/value chưa được nhận diện | route_id, field_name, schema_version |
-| api_deprecated_version_requests_total | Request tới version deprecated | service, route_id, api_version |
-| api_unsupported_version_requests_total | Request tới version không hỗ trợ | service, route_id, api_version |
-| api_version_client_mismatch_total | Client khai báo version không phù hợp route/SDK | client_family, route_id |
-| gateway_contract_hash_mismatch | Gateway và service contract hash lệch | service, route_id |
-| api_auth_policy_mismatch | Runtime policy không khớp policy được phê duyệt | service, route_id, policy_version |
-| consumer_schema_rejection_total | Consumer từ chối event schema | topic, consumer_group, schema_version |
+| `api_requests_total` | API traffic volume | `service`, `route_id`, `api_version`, `status_class` |
+| `request_schema_validation_failures_total` | Requests failing schema checks | `route_id`, `schema_version`, `error_code` |
+| `response_contract_violations_total` | Responses violating contract | `route_id`, `contract_version`, `violation_type` |
+| `unknown_field_total` | Unexpected or dropped fields | `route_id`, `field_category`, `schema_version` |
+| `unknown_enum_value_total` | Unrecognized enum values | `route_id`, `field_name`, `schema_version` |
+| `api_deprecated_version_requests_total` | Requests hitting deprecated versions | `service`, `route_id`, `api_version` |
+| `api_unsupported_version_requests_total` | Requests hitting unsupported versions | `service`, `route_id`, `api_version` |
+| `api_version_client_mismatch_total` | Client-claimed version disagrees with route/SDK | `client_family`, `route_id` |
+| `gateway_contract_hash_mismatch` | Gateway and service contract hashes diverge | `service`, `route_id` |
+| `api_auth_policy_mismatch` | Runtime policy diverges from approved policy | `service`, `route_id`, `policy_version` |
+| `consumer_schema_rejection_total` | Consumers rejecting event schemas | `topic`, `consumer_group`, `schema_version` |
 
-Các metric dạng counter cần được đọc theo rate hoặc tỷ lệ trên tổng request. Một con số tăng có thể chỉ phản ánh traffic tăng; tỷ lệ lỗi và mức độ ảnh hưởng mới giúp quyết định severity.
+Evaluate counter metrics as rates or ratios over total requests. Rising counts alone may simply reflect traffic growth; error ratios and impact determine severity.
 
-### 7.1 Tránh cardinality bùng nổ
+### 7.1 Preventing Cardinality Explosions
 
-Không dùng raw URL, user ID, email, object ID, token, request ID hoặc tenant ID không giới hạn làm metric label. Mỗi giá trị mới có thể tạo một time series riêng và làm hệ thống metrics quá tải.
+Never use raw URLs, user IDs, emails, object IDs, tokens, request IDs, or unbounded tenant IDs as metric labels. Every distinct value spawns a new time series and overloads the metrics backend.
 
-Dùng route template/route ID, version, status class, error code có allowlist và nhóm client ổn định. Chi tiết theo consumer hoặc tenant cần điều tra nên nằm trong log/event có retention, access control và truy vấn phù hợp; chỉ dùng metric label nếu số lượng được giới hạn rõ.
+Use route templates / route IDs, versions, status classes, allowlisted error codes, and stable client groups. Consumer or tenant details for investigation belong in access-controlled logs/events with defined retention; use metric labels only when cardinality is strictly bounded.
 
-Không đặt payload value hoặc tên field do attacker tùy ý gửi thành label. Chuẩn hóa field name theo contract registry hoặc gom vào category như unknown_field.
+Never emit arbitrary attacker-supplied field names or payload values as labels. Normalize field names against the contract registry or bucket them under a category like `unknown_field`.
 
-## 8. Theo dõi version cũ đang được sử dụng
+## 8. Tracking Active Usage of Legacy Versions
 
-Để biết version nào còn traffic, cần kết hợp:
+To see which versions still carry traffic, combine:
 
-- Version trong path, ví dụ /v1 hoặc /v2.
-- Media type/version parameter nếu API version theo header.
-- Contract/route ID đã được gateway resolve.
-- Client application ID từ credential đã xác minh.
-- SDK/app version từ metadata được đăng ký hoặc attestation phù hợp.
-- Consumer/partner registry và lịch sử phát hành.
+- Path version, such as `/v1` or `/v2`.
+- Media type or version parameter when versioning via headers.
+- Gateway-resolved contract/route ID.
+- Client application ID from verified credentials.
+- Registered SDK/app version metadata or attestation where available.
+- Consumer/partner registry and release history.
 
-Không tin một header tự khai báo như X-API-Version hoặc User-Agent như bằng chứng xác thực. Client có thể sửa chúng. Chúng hữu ích cho phân tích tương thích, nhưng version thực thi phải được xác định từ route/contract đã match; client identity nên lấy từ credential hoặc registry.
+Never trust self-reported headers like `X-API-Version` or `User-Agent` as authoritative proof. Clients can spoof them. While useful for compatibility analysis, the executed version must be determined from the matched route/contract, and client identity must come from credentials or registries.
 
-Đối với version trong URL, gateway có thể phân loại rõ v1/v2. Với version qua media type hoặc header, parser phải kiểm tra cú pháp và map tới version đã được hỗ trợ. Không cho client gửi version bất kỳ để kích hoạt code path cũ.
+For URL versioning, the gateway cleanly classifies `v1`/`v2`. For media-type or header versioning, parsers must validate syntax and map strictly to supported versions. Never let clients supply an arbitrary version string to invoke legacy code paths.
 
-Theo dõi số request, số consumer duy nhất đã xác minh, số tenant bị ảnh hưởng, last-seen time và operation nào còn được gọi. Không chỉ nhìn tổng traffic vì một integration quan trọng có thể chiếm phần nhỏ nhưng vẫn là phụ thuộc bắt buộc.
+Track request counts, distinct verified consumers, affected tenants, last-seen timestamps, and specific operations still invoked. Do not look only at aggregate traffic—a critical integration may account for tiny volume while remaining a blocking dependency.
 
-## 9. Lifecycle của API version
+## 9. API Version Lifecycle
 
-Version nên có trạng thái rõ trong inventory:
+Versions must carry explicit lifecycle states in the inventory:
 
-| Trạng thái | Ý nghĩa | Monitoring cần làm |
+| State | Meaning | Required monitoring |
 |---|---|---|
-| Draft | Đang phát triển, chưa expose | Không kỳ vọng public traffic |
-| Active | Được hỗ trợ | Theo dõi SLO và contract |
-| Deprecated | Đã thông báo ngừng khuyến nghị | Đo consumer còn dùng và cảnh báo owner |
-| Sunset scheduled | Có ngày ngừng cụ thể | Theo dõi migration theo deadline |
-| Retired | Đã ngừng hỗ trợ/expose | Cảnh báo mọi request mới hoặc route còn tồn tại |
+| Draft | Under development, unexposed | Expect zero public traffic |
+| Active | Fully supported | Track SLOs and contract compliance |
+| Deprecated | Announced end-of-recommendation | Measure remaining consumers and alert owners |
+| Sunset scheduled | Firm retirement date set | Track migration progress against deadline |
+| Retired | Support and exposure removed | Alert on any new requests or lingering active routes |
 
-Deprecation và retirement là hai thời điểm khác nhau. Một version deprecated có thể vẫn chạy trong thời gian chuyển đổi. Không chặn ngay khi gắn nhãn deprecated nếu chưa có kế hoạch migration và thông báo consumer.
+Deprecation and retirement are separate milestones. A deprecated version remains operational during a transition period. Do not immediately block traffic upon deprecation without a migration plan and consumer notice.
 
-Khi retire, phải xác minh gateway route, ingress, load balancer và upstream đều đã gỡ hoặc chặn version cũ. Nếu route cũ vẫn hoạt động nhưng inventory ghi retired, đây là drift có rủi ro bảo mật.
+Upon retirement, verify that gateways, ingress controllers, load balancers, and upstream paths have all removed or blocked the legacy version. If a retired version still responds despite its inventory status, treat it as a security-relevant drift finding.
 
-## 10. Cảnh báo theo mốc deprecation và sunset
+## 10. Alerting on Deprecation and Sunset Milestones
 
-Một kế hoạch deprecation nên ghi:
+A deprecation plan should document:
 
-- Version/operation bị ảnh hưởng.
-- Owner của API và owner từng consumer.
-- Ngày công bố deprecation.
-- Ngày sunset dự kiến.
-- Thay thế bằng version/operation nào.
-- Migration guide và khác biệt contract.
-- Điều kiện gia hạn ngoại lệ.
-- Người phê duyệt nếu còn consumer sau deadline.
+- Affected versions and operations.
+- API owner and individual consumer owners.
+- Deprecation announcement date.
+- Scheduled sunset date.
+- Replacement version/operation.
+- Migration guide and contract differences.
+- Criteria for exception extensions.
+- Approver required if consumers remain past the deadline.
 
-Các mốc cảnh báo có thể gồm:
+Alert milestones can include:
 
-1. Khi version được đánh dấu deprecated: thông báo owner và consumer đã biết.
-2. Trước sunset theo các mốc tổ chức chọn: nhắc consumer còn traffic.
-3. Khi traffic tăng hoặc xuất hiện consumer mới trên version cũ: cảnh báo sớm.
-4. Khi còn consumer trọng yếu gần deadline: escalation tới owner và product.
-5. Sau sunset: mọi request mới là cảnh báo; route còn active phải được điều tra.
+1. Upon marking a version deprecated: notify API owners and known consumers.
+2. At organization-defined intervals before sunset: remind consumers still sending traffic.
+3. If legacy traffic grows or new consumers appear on an old version: fire an early warning.
+4. When critical consumers remain near the deadline: escalate to owners and product leads.
+5. After sunset: alert on every new request; investigate any still-active routes.
 
-Thời gian cụ thể phụ thuộc hợp đồng với partner, chu kỳ phát hành client và mức rủi ro. Không áp dụng một lịch chung cho mọi API.
+Exact timelines depend on partner agreements, client release cycles, and risk levels. Do not force one schedule across all APIs.
 
-## 11. Phát hiện client version cũ và consumer không rõ danh tính
+## 11. Detecting Legacy Client Versions and Unidentified Consumers
 
-Client version khác API version. Ví dụ mobile app phiên bản cũ có thể vẫn gọi API v2; ngược lại, một client mới có thể còn gọi API v1 vì chưa migration.
+Client version differs from API version. An outdated mobile app might still call API v2, while a newly released client might still call API v1 because it has not migrated yet.
 
-Theo dõi riêng:
+Track separately:
 
-- API version/route được gọi.
-- Client application hoặc partner identity đã xác minh.
-- SDK/app release được đăng ký.
-- Platform và environment nếu cần.
-- Consumer owner và trạng thái migration.
-- Last successful request và last failed request.
+- Invoked API version and route.
+- Verified client application or partner identity.
+- Registered SDK/app release.
+- Platform and environment where relevant.
+- Consumer owner and migration status.
+- Last successful and last failed requests.
 
-Nếu request không có client identity, vẫn ghi nhận traffic là unknown consumer. Không tự gán một user-agent thành danh tính. Một lượng traffic unknown tới version retired có thể là scan, client tự phát hoặc integration chưa đăng ký; cần phân tích thêm trước khi block.
+If requests lack client identity, record them as unknown consumers. Never treat a User-Agent string as an identity. Unknown traffic hitting a retired version may be scanning, rogue scripts, or unregistered integrations; analyze further before blocking.
 
-Với mobile/desktop client, không thể giả định mọi người dùng nâng cấp ngay. Dùng remote configuration, minimum supported version hoặc forced upgrade chỉ khi sản phẩm có cơ chế và kế hoạch hỗ trợ. Server vẫn phải enforce version policy; UI cảnh báo không phải security control.
+With mobile or desktop clients, never assume instant upgrades. Use remote config, minimum supported versions, or forced upgrades only when backed by product support. The server must still enforce version policies; client UI warnings are not security controls.
 
-## 12. Cảnh báo semantic drift và security drift
+## 12. Alerting on Semantic Drift and Security Drift
 
-Schema shape không thay đổi vẫn có thể phát sinh drift nguy hiểm:
+Dangerous drift can happen even when schema shapes look unchanged:
 
-- Field amount đổi đơn vị từ cents sang currency major unit.
-- status giữ kiểu string nhưng thêm trạng thái có quyền cao hơn.
-- ownerId giữ nguyên kiểu nhưng semantics đổi từ creator sang current owner.
-- Field optional bắt đầu ảnh hưởng authorization khi có mặt.
-- API giữ nguyên route nhưng bỏ kiểm tra tenant/object.
-- Scope được đổi hoặc security requirement bị xóa ở một operation.
-- Response bắt đầu chứa field internal hoặc PII.
+- An `amount` field shifts units from cents to major currency units.
+- `status` remains a string while introducing a higher-privilege state.
+- `ownerId` keeps its type while changing semantics from creator to current owner.
+- An optional field begins altering authorization decisions when present.
+- An API keeps its route while dropping tenant or object checks.
+- Scopes change or security requirements are dropped on an operation.
+- Responses begin exposing internal fields or PII.
 
-Các trường hợp này cần tín hiệu ngoài schema validator:
+These cases require signals beyond schema validators:
 
-- Authorization deny/allow rate thay đổi bất thường.
-- Object access từ tenant khác tăng.
-- Response field classification vi phạm policy.
-- Business invariant hoặc state transition bị từ chối/tăng bất thường.
-- Security policy hash khác bản đã phê duyệt.
-- Audit cho thấy principal/tenant context không như dự kiến.
+- Unusual shifts in authorization deny/allow rates.
+- Increased cross-tenant object access.
+- Response field classifications violating policy.
+- Unusual rejections or surges in business invariants or state transitions.
+- Runtime security policy hashes diverging from approved versions.
+- Audits showing unexpected principal or tenant contexts.
 
-Security-critical contract change cần review thủ công và test negative. Không chỉ dựa vào việc metric schema violation bằng 0 để kết luận an toàn.
+Security-critical contract changes require manual review and negative testing. Never assume a zero schema-violation metric proves the API is secure.
 
-## 13. Schema drift trong API bất đồng bộ
+## 13. Schema Drift in Asynchronous APIs
 
-Với message/event API, producer và consumer có thể deploy độc lập. Một schema mới có thể được producer phát ra trước khi consumer hỗ trợ, hoặc consumer mới nhận message cũ còn nằm trong retention/replay.
+In message/event APIs, producers and consumers deploy independently. A producer may emit a new schema before consumers support it, or a new consumer may read older messages still sitting in retention or replay.
 
-Theo dõi:
+Monitor:
 
-- Schema subject/version và compatibility mode.
-- Producer workload và schema version đang publish.
-- Consumer group và schema version được hỗ trợ.
-- Serialization/deserialization failure.
-- Unknown field/enum và dead-letter count.
-- Retry, lag và tuổi message.
-- Replay/backfill đang sử dụng schema nào.
+- Schema subject/version and compatibility mode.
+- Producer workloads and published schema versions.
+- Consumer groups and supported schema versions.
+- Serialization/deserialization failures.
+- Unknown fields/enums and dead-letter queue (DLQ) counts.
+- Retries, consumer lag, and message age.
+- Which schema version replay/backfill jobs use.
 
-Compatibility phải xét cả lịch sử message trong broker, không chỉ message mới. Consumer có thể đọc lại event nhiều ngày hoặc nhiều tháng tuổi. Nếu bỏ hỗ trợ schema cũ, cần kiểm tra retention, archive và replay workflow.
+Compatibility must account for historical messages in the broker, not just fresh messages. Consumers may replay events days or months old. Before dropping support for an old schema, check retention, archives, and replay workflows.
 
-Với event evolution, ưu tiên thay đổi additive có semantics rõ, giữ khả năng đọc dữ liệu cũ và áp dụng schema compatibility rule phù hợp. Thay đổi auth context, tenant field hoặc meaning của event cần security/domain review.
+For event evolution, favor additive changes with clear semantics, preserve readability of older payloads, and enforce schema compatibility rules. Changes to auth context, tenant fields, or event meaning require security and domain review.
 
-## 14. Alert design: từ tín hiệu tới cảnh báo có thể hành động
+## 14. Alert Design: Turning Signals into Actionable Alerts
 
-Không biến mọi metric tăng thành page. Một alert tốt có:
+Do not turn every metric bump into a page. A good alert specifies:
 
-- Điều kiện đo rõ.
-- Ngưỡng hoặc baseline phù hợp.
-- Thời gian duy trì để tránh spike ngắn.
-- Severity dựa trên security/availability impact.
-- Nhóm owner chịu trách nhiệm.
-- Link dashboard, trace/log query và runbook.
-- Hành động dự kiến hoặc tiêu chí escalation.
+- Explicit measurement conditions.
+- Appropriate thresholds or baselines.
+- Persistence duration to filter brief spikes.
+- Severity aligned with security/availability impact.
+- Responsible owner team.
+- Links to dashboards, trace/log queries, and runbooks.
+- Expected actions or escalation criteria.
 
-Ví dụ phân loại:
+Example classifications:
 
-| Tình huống | Mức cảnh báo gợi ý | Hành động |
+| Situation | Suggested severity | Action |
 |---|---|---|
-| Một vài request sai schema từ client thử nghiệm | Info/low | Ghi nhận, không page |
-| Tỷ lệ validation failure tăng sau deploy | Warning | So sánh contract hash/build và rollback nếu cần |
-| Gateway/service contract hash mismatch trên public route | High | Kiểm tra route và policy, dừng rollout |
-| Response contract vi phạm có field nhạy cảm | Critical | Chặn exposure/rollback và điều tra dữ liệu đã trả |
-| Client trọng yếu vẫn dùng version deprecated gần sunset | Warning | Liên hệ owner, xác nhận migration |
-| Version retired vẫn nhận traffic | High | Xác minh route còn mở, block theo kế hoạch |
-| API auth policy drift hoặc scope yếu đi | Critical | Security incident workflow |
-| Consumer reject hàng loạt schema mới | High | Dừng producer rollout hoặc rollback schema |
+| Few malformed requests from a sandbox client | Info/Low | Record without paging |
+| Validation failure ratio jumps post-deploy | Warning | Compare contract hashes/builds and roll back if needed |
+| Gateway/service contract hash mismatch on public route | High | Inspect routes and policies; halt rollout |
+| Response contract violation exposing sensitive fields | Critical | Block exposure / roll back and investigate exposed data |
+| Critical client still using deprecated version near sunset | Warning | Contact owner, confirm migration |
+| Retired version still receiving traffic | High | Verify whether route remains open; block per plan |
+| API auth policy drift or weakened scopes | Critical | Trigger security incident workflow |
+| Consumers mass-rejecting a new schema | High | Halt producer rollout or roll back schema |
 
-Severity phải dựa vào impact và khả năng khai thác. Không page đội on-call chỉ vì một client gửi field lạ; nhưng một thay đổi làm lộ PII hoặc bỏ object authorization cần escalation ngay cả khi số request còn thấp.
+Severity must reflect real impact and exploitability. Do not page on-call just because one client sent an unknown field; however, a change leaking PII or dropping object authorization warrants immediate escalation even at low request counts.
 
-## 15. Ngưỡng, tỷ lệ và cửa sổ đánh giá
+## 15. Thresholds, Ratios, and Evaluation Windows
 
-Chọn ngưỡng theo baseline của từng API:
+Select thresholds from each API's baseline:
 
-- Tỷ lệ schema validation failure trên tổng request hợp lệ.
-- Tỷ lệ response contract violation theo route/version.
-- Số consumer còn gọi version deprecated.
-- Request volume tới version retired.
-- Số operation có contract hash mismatch.
-- Thời gian từ deploy đến khi xuất hiện drift.
-- Consumer lag/DLQ tăng sau schema rollout.
+- Schema validation failure ratio over valid total requests.
+- Response contract violation rate by route and version.
+- Count of active consumers on deprecated versions.
+- Request volume hitting retired versions.
+- Count of operations with contract hash mismatches.
+- Time elapsed between deployment and drift onset.
+- Consumer lag / DLQ growth following a schema rollout.
 
-Không đặt ngưỡng tuyệt đối giống nhau cho endpoint có 10 request/ngày và endpoint có hàng triệu request/giờ. Với volume thấp, dùng count và thời gian dài hơn; với volume cao, dùng tỷ lệ, burn rate hoặc baseline theo mùa.
+Never apply identical absolute thresholds to a 10-request/day endpoint and a multi-million-request/hour endpoint. For low volume, use absolute counts and longer windows; for high volume, use ratios, burn rates, or seasonal baselines.
 
-Ví dụ điều kiện minh họa:
+Illustrative threshold conditions:
 
 ~~~text
 warning:
@@ -353,195 +353,195 @@ sunset:
   after retirement deadline
 ~~~
 
-Đây không phải ngưỡng mặc định cho mọi hệ thống. Mức 2%, cửa sổ 10 phút và minimum sample cần hiệu chỉnh bằng dữ liệu thực tế, SLO và mức độ nghiêm trọng.
+These are not universal defaults. The 2% threshold, 10-minute window, and minimum sample must be tuned using production traffic, SLOs, and criticality.
 
-## 16. Dashboard theo dõi contract và version
+## 16. Contract and Version Monitoring Dashboards
 
-Dashboard nên giúp trả lời nhanh:
+Dashboards should quickly answer:
 
-1. Version nào đang nhận traffic?
-2. Consumer nào còn sử dụng version deprecated?
-3. Schema failure bắt đầu sau deploy nào?
-4. Gateway, service và schema registry có cùng version/hash không?
-5. Operation nào có response drift hoặc unknown enum?
-6. Có route retired nào vẫn public không?
-7. Consumer group nào reject schema hoặc tăng DLQ?
+1. Which API versions are actively receiving traffic?
+2. Which consumers still call deprecated versions?
+3. Which deployment preceded a surge in schema failures?
+4. Do gateway, service, and schema registry share matching versions/hashes?
+5. Which operations show response drift or unknown enums?
+6. Are any retired routes still publicly reachable?
+7. Which consumer groups are rejecting schemas or accumulating DLQ messages?
 
-Các panel hữu ích:
+Useful panels:
 
-- Request rate theo route/version/status.
-- Schema validation failure ratio theo route/version.
-- Response contract violation theo service/build.
-- Deprecated/retired version traffic theo thời gian.
-- Consumer count và last-seen theo client registry.
-- Contract hash mismatch theo deployment.
-- Auth policy drift và security decision anomaly.
-- Schema rejection, consumer lag, retry và DLQ.
-- Sunset countdown và danh sách owner chưa migration.
+- Request rate by route, version, and status.
+- Schema validation failure ratio by route and version.
+- Response contract violations by service and build.
+- Deprecated/retired version traffic over time.
+- Consumer counts and last-seen timestamps from the client registry.
+- Contract hash mismatches by deployment.
+- Auth policy drift and security decision anomalies.
+- Schema rejections, consumer lag, retries, and DLQ counts.
+- Sunset countdowns and unmigrated owner lists.
 
-Không đưa raw user ID, URL có object ID hoặc token vào dashboard label. Drill-down sang log/trace có quyền truy cập để xem chi tiết.
+Never put raw user IDs, URLs containing object IDs, or tokens into dashboard labels. Use access-controlled drill-downs into logs/traces for granular details.
 
-## 17. Log và trace để điều tra drift
+## 17. Logs and Traces for Drift Investigation
 
-Structured log cho mỗi request có thể ghi:
+Structured per-request logs can record:
 
-- Timestamp và request/correlation ID.
-- Service, route ID, operation ID.
-- API version được resolve.
-- Client application ID đã xác minh hoặc unknown.
-- Deployed build, contract hash và policy version.
-- Request/response schema validation result.
-- Error code và status class.
-- Upstream service/version.
-- Tenant classification hoặc tenant pseudonym nếu cần và được phép.
+- Timestamp and request/correlation ID.
+- Service, route ID, and operation ID.
+- Resolved API version.
+- Verified client application ID or `unknown`.
+- Deployed build, contract hash, and policy version.
+- Request/response schema validation outcome.
+- Error code and status class.
+- Upstream service and version.
+- Tenant classification or pseudonymized tenant ID where needed and permitted.
 
-Trace có thể cho thấy gateway, service và dependency nào xử lý request, giúp xác định drift ở hop nào. Không capture toàn bộ body mặc định. Nếu cần sample payload để điều tra, phải redaction field nhạy cảm, giới hạn sampling, retention và quyền truy cập.
+Traces show which gateway, service, and dependency processed the request, pinpointing the hop where drift occurred. Never capture full payloads by default. If payload sampling is required for debugging, redact sensitive fields and strictly limit sampling rate, retention, and access.
 
-Khi log unknown field, ghi tên field theo allowlist/registry và số lượng; không ghi giá trị field. Một field lạ có thể chứa token hoặc PII.
+When logging unknown fields, log allowlisted/registered field names and counts—never field values. An unrecognized field might contain a token or PII.
 
-## 18. Correlate drift với deployment
+## 18. Correlating Drift with Deployments
 
-Khi metric lỗi tăng, câu hỏi đầu tiên thường là thay đổi nào vừa được rollout. Cần liên kết:
+When error metrics spike, the first question is which change rolled out recently. Correlate:
 
-- Build/commit và deployment timestamp.
-- Contract hash trước/sau.
-- Gateway config version.
+- Build/commit and deployment timestamp.
+- Before/after contract hashes.
+- Gateway configuration version.
 - Schema registry version.
-- Client SDK release.
-- Policy version.
-- Canary percentage và rollout phase.
+- Client SDK releases.
+- Policy versions.
+- Canary percentages and rollout phases.
 
-Nếu drift bắt đầu ngay sau khi gateway route chuyển upstream version mới, có thể khoanh vùng nhanh. Nếu chỉ một client app version gặp lỗi, tập trung vào SDK/parser của client. Nếu nhiều consumer reject cùng schema version, dừng producer rollout và kiểm tra compatibility.
+If drift starts immediately when gateway routing shifts to a new upstream version, narrow the investigation quickly. If only one client app version fails, inspect client SDKs/parsers. If multiple consumers reject the same schema version, halt the producer rollout and inspect compatibility.
 
-Không tự động rollback chỉ vì metric tăng. Xác định change correlation, phạm vi ảnh hưởng và khả năng dữ liệu đã được ghi/publish. Với security regression, ưu tiên containment và rollback policy an toàn; với lỗi tương thích, có thể cần dual-read/dual-write hoặc adapter có thời hạn.
+Never auto-rollback purely on a metric bump. Verify change correlation, blast radius, and whether writes/publishes already occurred. For security regressions, prioritize containment and safe policy rollback; for compatibility bugs, dual-read/dual-write or temporary adapters may be necessary.
 
-## 19. Runbook khi phát hiện schema drift
+## 19. Runbook for Schema Drift
 
-Khi alert schema drift:
+When a schema drift alert fires:
 
-1. Xác định service, route/operation, version và consumer bị ảnh hưởng.
-2. Xác định contract hash, build và gateway config trước/sau thời điểm bắt đầu.
-3. Phân biệt request drift, response drift, enum drift, semantic drift hay policy drift.
-4. Xác định drift ảnh hưởng client nào, tenant nào và có field nhạy cảm hay không.
-5. Kiểm tra raw payload chỉ khi thật cần, qua công cụ được kiểm soát và đã redaction.
-6. Dừng canary/rollout nếu thay đổi mới là nguyên nhân có khả năng cao.
-7. Nếu có exposure hoặc authorization regression, chặn route/field hoặc rollback ngay theo incident process.
-8. Nếu là compatibility issue, khôi phục contract tương thích hoặc triển khai adapter/version mới.
-9. Cập nhật contract registry và API inventory sau khi thống nhất nguồn chuẩn.
-10. Thêm regression test và theo dõi metric tới khi trở lại baseline.
+1. Identify affected service, route/operation, version, and consumers.
+2. Check contract hashes, builds, and gateway configs before and after onset.
+3. Classify the drift: request, response, enum, semantic, or policy drift.
+4. Determine which clients and tenants are affected and whether sensitive fields are involved.
+5. Inspect raw payloads only if strictly necessary, using controlled, redacted tooling.
+6. Halt canary/rollout if the recent change is the likely cause.
+7. If data exposure or authorization regression occurred, block the route/field or roll back immediately per incident procedures.
+8. For compatibility bugs, restore contract compatibility or deploy an adapter / new version.
+9. Update contract registry and API inventory once the authoritative spec is aligned.
+10. Add regression tests and monitor metrics until returning to baseline.
 
-## 20. Runbook khi version cũ vẫn có traffic
+## 20. Runbook for Legacy Version Traffic
 
-Khi version deprecated/retired còn request:
+When deprecated or retired versions still receive requests:
 
-1. Xác nhận version thực tế từ route đã resolve, không chỉ từ header tự khai báo.
-2. Xác định client application/partner bằng credential hoặc registry.
-3. Kiểm tra owner, tenant và operation còn được gọi.
-4. Phân biệt client hợp lệ, integration chưa đăng ký, scan hoặc traffic bất thường.
-5. Liên hệ owner qua kênh vận hành đã thống nhất và cung cấp migration path.
-6. Đặt deadline hoặc ngoại lệ có người phê duyệt, lý do và ngày hết hạn.
-7. Theo dõi last-seen và traffic trend của từng consumer.
-8. Trước khi block, xác minh không còn dependency trọng yếu và có rollback plan.
-9. Sau retirement, block route ở gateway và direct upstream path.
-10. Cảnh báo mọi request mới, cập nhật inventory và giữ audit evidence.
+1. Confirm the executed version from the resolved route, not self-reported headers.
+2. Identify the client application or partner via verified credentials or the registry.
+3. Check the owner, tenant, and specific operations still called.
+4. Distinguish legitimate clients from unregistered integrations, scanners, or anomalous traffic.
+5. Contact the owner via established operational channels with migration instructions.
+6. Enforce a deadline or documented exception with approver, rationale, and expiration date.
+7. Monitor last-seen timestamps and traffic trends per consumer.
+8. Before blocking, confirm no critical dependencies remain and prepare a rollback plan.
+9. After retirement, block the route at both the gateway and any direct upstream paths.
+10. Alert on any new requests, update the inventory, and retain audit evidence.
 
-Không block một partner production chỉ dựa trên User-Agent hoặc một metric aggregate. Cần xác minh client identity và hợp đồng hỗ trợ.
+Never block a production partner solely based on User-Agent or an aggregate metric. Verify client identity and support agreements first.
 
-## 21. Bảo vệ dữ liệu telemetry
+## 21. Protecting Telemetry Data
 
-Telemetry của API có thể chứa dữ liệu nhạy cảm. Monitoring an toàn phải:
+API telemetry can carry sensitive information. Secure monitoring must:
 
-- Không ghi access token, API key, cookie, password hoặc signed URL.
-- Không ghi request/response body đầy đủ theo mặc định.
-- Không dùng tenant/user/object ID làm metric label không giới hạn.
-- Pseudonymize client/tenant identifier khi có thể.
-- Phân quyền dashboard, log query và trace.
-- Đặt retention theo mục đích vận hành và điều tra.
-- Mã hóa dữ liệu telemetry khi truyền và lưu.
-- Audit truy cập vào dữ liệu monitoring nhạy cảm.
-- Tách metric tổng hợp khỏi forensic record chi tiết.
+- Exclude access tokens, API keys, cookies, passwords, and signed URLs.
+- Exclude full request/response bodies by default.
+- Avoid unbounded tenant/user/object IDs as metric labels.
+- Pseudonymize client/tenant identifiers whenever possible.
+- Enforce role-based access control on dashboards, log queries, and traces.
+- Set retention aligned with operational and investigative requirements.
+- Encrypt telemetry in transit and at rest.
+- Audit access to sensitive monitoring data.
+- Separate aggregate metrics from detailed forensic records.
 
-Không hạ privacy để tăng độ chi tiết của alert. Có thể phát hiện drift bằng schema version, field name, error code và count mà không cần thu thập giá trị thực của payload.
+Never sacrifice privacy for alert granularity. You can detect drift using schema versions, field names, error codes, and counts without collecting raw payload values.
 
-## 22. Kiểm thử monitoring và alert
+## 22. Testing Monitoring and Alerts
 
-Monitoring rule cần được kiểm thử như code:
+Treat monitoring rules like production code:
 
-| Test | Cách tạo tín hiệu | Kết quả mong đợi |
+| Test | Signal generation | Expected result |
 |---|---|---|
-| Request schema drift | Client gửi field/type không khớp schema | Counter tăng đúng route/version |
-| Response drift | Canary service trả response sai contract | Violation được phát hiện |
-| Enum drift | Trả enum value mới cho client cũ | Unknown enum signal tăng |
-| Gateway mismatch | Triển khai contract hash lệch có kiểm soát | Alert contract mismatch |
-| Deprecated version | Gọi API version đã deprecated | Metric/version inventory cập nhật |
-| Retired version | Gọi route sau sunset trong staging | Alert retired traffic |
-| Client identity | Gọi thiếu credential hoặc dùng client ID giả | Không gán thành consumer đã xác minh |
-| Low traffic | Tạo một lỗi trên endpoint ít request | Không gây page sai do tỷ lệ nhỏ mẫu |
-| High volume | Tạo lỗi kéo dài trên endpoint nhiều traffic | Alert trong thời gian mục tiêu |
-| Sensitive field exposure | Canary response có field bị cấm | Critical alert và containment path |
-| Event schema | Producer phát schema không tương thích | Registry/consumer rejection được phát hiện |
-| Alert routing | Trigger alert trong test environment | Đúng owner, severity, runbook |
-| Recovery | Khôi phục contract/version | Alert clear theo điều kiện recovery |
+| Request schema drift | Client sends mismatched field/type | Counter increments for the right route/version |
+| Response drift | Canary service returns invalid contract response | Contract violation detected |
+| Enum drift | Return new enum value to older client | Unknown enum signal increments |
+| Gateway mismatch | Deploy intentionally mismatched contract hash | Contract mismatch alert fires |
+| Deprecated version | Call deprecated API version | Version metrics and inventory update |
+| Retired version | Call route past sunset in staging | Retired-traffic alert fires |
+| Client identity | Call without credentials or with spoofed client ID | Not attributed to a verified consumer |
+| Low traffic | Inject one error on a low-volume endpoint | Small-sample guard prevents noisy page |
+| High volume | Inject sustained errors on high-volume endpoint | Alert fires within target SLO |
+| Sensitive field exposure | Canary returns prohibited field | Critical alert and containment trigger |
+| Event schema | Producer emits incompatible schema | Registry/consumer rejection detected |
+| Alert routing | Trigger alert in test environment | Routes to right owner, severity, and runbook |
+| Recovery | Restore valid contract/version | Alert resolves per recovery criteria |
 
-Kiểm tra cả false positive và false negative. Một alert không bao giờ trigger có thể do rule sai hoặc metric không được emit; alert trigger liên tục có thể bị người vận hành bỏ qua.
+Test for both false positives and false negatives. An alert that never fires may indicate broken rules or missing metrics; an alert that fires constantly trains operators to ignore it.
 
-## 23. Các lỗi thiết kế thường gặp
+## 23. Common Design Pitfalls
 
-1. **Chỉ kiểm tra OpenAPI trong CI:** không phát hiện route hoặc runtime contract đã drift.
-2. **Chỉ nhìn 4xx tổng:** không biết lỗi thuộc schema, version, auth hay client cụ thể.
-3. **Tin User-Agent/X-API-Version:** client có thể giả mạo metadata.
-4. **Dùng raw URL làm metric label:** cardinality tăng và có thể lộ object ID.
-5. **Không lưu contract hash:** khó biết service và gateway đang dùng spec nào.
-6. **Xem mọi additive change là an toàn:** strict client hoặc semantic change vẫn có thể lỗi.
-7. **Không theo dõi consumer identity:** biết v1 còn traffic nhưng không biết ai cần migration.
-8. **Block version cũ ngay khi deprecated:** làm hỏng integration chưa có kế hoạch chuyển.
-9. **Không retire direct upstream path:** gateway đã gỡ nhưng service vẫn public.
-10. **Không giữ lịch sử schema cho event:** replay message cũ thất bại.
-11. **Chỉ cảnh báo theo số lượng:** không xét tỷ lệ, baseline, sample size và impact.
-12. **Page cho mọi unknown field:** gây alert fatigue và che tín hiệu quan trọng.
-13. **Không phân biệt syntactic và semantic drift:** schema validator pass nhưng nghiệp vụ đã đổi.
-14. **Capture payload để debug mặc định:** telemetry trở thành nơi chứa PII/secret.
-15. **Không có owner/runbook:** cảnh báo được gửi nhưng không ai biết phải xử lý gì.
+1. **Checking OpenAPI only in CI:** misses live route or runtime contract drift.
+2. **Watching only total 4xx:** hides whether failures stem from schemas, versions, auth, or specific clients.
+3. **Trusting `User-Agent` / `X-API-Version`:** clients can spoof metadata.
+4. **Using raw URLs as metric labels:** inflates cardinality and leaks object IDs.
+5. **Omitting contract hashes:** makes it unclear which spec gateway and service enforce.
+6. **Assuming all additive changes are safe:** strict clients or semantic shifts still break.
+7. **Not tracking consumer identity:** shows v1 traffic exists without knowing who must migrate.
+8. **Blocking old versions immediately upon deprecation:** breaks active integrations before migration.
+9. **Leaving direct upstream paths open at retirement:** gateway removes the route while backend stays reachable.
+10. **Dropping old event schemas:** breaks replay of historical broker messages.
+11. **Alerting solely on raw counts:** ignores ratios, baselines, sample sizes, and impact.
+12. **Paging on every unknown field:** causes alert fatigue and masks critical signals.
+13. **Failing to separate syntactic and semantic drift:** schema checks pass while business behavior changes.
+14. **Capturing payloads by default for debugging:** turns telemetry into a PII/secret store.
+15. **Omitting owners/runbooks:** alerts fire with nobody knowing how to respond.
 
-## 24. Quy trình thiết kế cảnh báo schema drift và version cũ
+## 24. Process for Designing Schema Drift and Legacy Version Alerts
 
-Với mỗi API hoặc event contract:
+For each API or event contract:
 
-1. Đăng ký owner, operation, exposure, lifecycle và version được hỗ trợ.
-2. Lưu contract/schema version, canonical hash và deployment metadata.
-3. Chạy semantic contract diff và compatibility test trong CI.
-4. Xác định breaking/security change cần approval.
-5. Emit runtime metric cho request/response validation, unknown field/enum và contract mismatch.
-6. Gắn route ID, API version, build và policy version vào telemetry.
-7. Xác định client identity từ credential/registry; đánh dấu unknown nếu chưa xác minh.
-8. Theo dõi consumer còn dùng version deprecated theo last-seen, volume và owner.
-9. Thiết lập deprecation/sunset milestone và ngoại lệ có thời hạn.
-10. Đặt alert theo impact, tỷ lệ, sample size, duration và security severity.
-11. Tạo dashboard/runbook có owner, link log/trace và hành động cụ thể.
-12. Kiểm thử alert, routing, recovery và privacy trước production.
-13. Khi drift xảy ra, correlate với deploy, containment/rollback hoặc migration.
-14. Khi retired, xác minh gateway, ingress, load balancer và direct upstream đều đóng.
-15. Review inventory, consumer registry và policy định kỳ.
+1. Register owner, operations, exposure, lifecycle, and supported versions.
+2. Record contract/schema versions, canonical hashes, and deployment metadata.
+3. Run semantic contract diffs and compatibility tests in CI.
+4. Gate breaking or security-impacting changes behind approvals.
+5. Emit runtime metrics for request/response validation, unknown fields/enums, and contract mismatches.
+6. Attach route ID, API version, build, and policy version to telemetry.
+7. Resolve client identity from credentials/registries; label unverified traffic as `unknown`.
+8. Track consumers on deprecated versions by last-seen time, volume, and owner.
+9. Define deprecation/sunset milestones and time-bounded exceptions.
+10. Configure alerts based on impact, ratio, sample size, persistence, and security severity.
+11. Build dashboards and runbooks with owners, log/trace links, and concrete remediation steps.
+12. Test alerting, routing, recovery, and privacy controls prior to production.
+13. When drift occurs, correlate with deployments and execute containment, rollback, or migration.
+14. Upon retirement, verify gateway, ingress, load balancer, and direct upstream paths are all closed.
+15. Periodically audit API inventories, consumer registries, and policies.
 
-## 25. Checklist rà soát
+## 25. Review Checklist
 
-- [ ] Có contract/schema registry và API inventory với owner, version và lifecycle.
-- [ ] Lưu contract hash, gateway config version, service build và policy version.
-- [ ] CI phân loại breaking change, security change và semantic change.
-- [ ] Có provider/consumer contract test và schema compatibility test.
-- [ ] Runtime đo request validation failure và response contract violation.
-- [ ] Có tín hiệu unknown field, enum, route và policy mismatch.
-- [ ] Version được xác định từ route/contract đã resolve; header/User-Agent chỉ là metadata bổ sung.
-- [ ] Client/partner identity được xác minh trước khi gán owner cho traffic version cũ.
-- [ ] Có metric last-seen, request volume và consumer còn dùng deprecated version.
-- [ ] Có deprecation/sunset date, migration guide và ngoại lệ có owner.
-- [ ] Route retired vẫn được kiểm tra ở gateway, ingress, load balancer và upstream.
-- [ ] Alert có severity, threshold, sample size, duration, owner và runbook.
-- [ ] Dashboard cho biết version, operation, consumer và deployment liên quan.
-- [ ] Correlation log/trace không capture secret hoặc payload nhạy cảm mặc định.
-- [ ] Metric label có cardinality giới hạn; không chứa raw ID hoặc URL.
-- [ ] Có test false positive/negative, alert routing và recovery.
-- [ ] Có runbook cho schema drift, security drift và version cũ còn traffic.
-- [ ] Telemetry có access control, encryption, retention và audit.
+- [ ] Contract/schema registries and API inventory track owners, versions, and lifecycles.
+- [ ] Contract hashes, gateway config versions, service builds, and policy versions are recorded.
+- [ ] CI classifies breaking changes, security changes, and semantic changes.
+- [ ] Provider/consumer contract tests and schema compatibility tests run automatically.
+- [ ] Runtime telemetry measures request validation failures and response contract violations.
+- [ ] Signals capture unknown fields, unknown enums, route mismatches, and policy mismatches.
+- [ ] Versions are resolved from matched routes/contracts; headers/`User-Agent` serve only as supplemental metadata.
+- [ ] Client/partner identities are verified before attributing legacy traffic to owners.
+- [ ] Metrics track last-seen times, request volumes, and active consumers on deprecated versions.
+- [ ] Deprecation/sunset dates, migration guides, and owner-approved exceptions are documented.
+- [ ] Retired routes are verified closed across gateways, ingress, load balancers, and upstreams.
+- [ ] Alerts define severity, thresholds, sample sizes, persistence, owners, and runbooks.
+- [ ] Dashboards surface versions, operations, consumers, and linked deployments.
+- [ ] Correlated logs/traces avoid capturing secrets or sensitive payloads by default.
+- [ ] Metric labels stay bounded in cardinality and exclude raw IDs or URLs.
+- [ ] Tests verify false positives/negatives, alert routing, and recovery.
+- [ ] Runbooks exist for schema drift, security drift, and active legacy version traffic.
+- [ ] Telemetry enforces access control, encryption, retention, and auditing.
 
-Schema drift và version cũ là dấu hiệu cho thấy contract, deployment và consumer không còn đồng bộ. Kết hợp contract diff trước deploy, runtime validation signals, inventory version, client identity đã xác minh và alert theo mức ảnh hưởng giúp phát hiện lỗi tương thích trước khi lan rộng, đồng thời nhận ra API cũ còn mở hoặc đã mất các kiểm soát bảo mật cần thiết.
+Schema drift and legacy version usage signal that contracts, deployments, and consumers have fallen out of sync. Combining pre-deploy contract diffs, runtime validation signals, version inventories, verified client identities, and impact-based alerts catches compatibility breaks before they spread while exposing legacy APIs that remain open or have lost essential security controls.

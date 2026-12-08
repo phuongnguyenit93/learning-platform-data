@@ -1,31 +1,31 @@
-# Phân rã nặng–nhẹ (HLD) cho truy vấn trên đường đi
+# Heavy-Light Decomposition (HLD) for Path Queries
 
-**Heavy-Light Decomposition (HLD — phân rã nặng–nhẹ)** là kỹ thuật biến những truy vấn trên **đường đi giữa hai đỉnh của cây** thành một số nhỏ các truy vấn trên **những đoạn liên tiếp của mảng**. Khi kết hợp với Segment Tree, HLD hỗ trợ hiệu quả các thao tác như:
+**Heavy-Light Decomposition (HLD)** is a technique that turns queries along a **path between two vertices of a tree** into a small number of queries over **contiguous array segments**. Combined with a Segment Tree, HLD efficiently supports operations such as:
 
-- Tính **tổng** hoặc **giá trị lớn nhất/nhỏ nhất** của các đỉnh trên đường đi u–v.
-- Cập nhật giá trị của một đỉnh rồi hỏi lại đường đi.
-- Tìm **LCA** (tổ tiên chung gần nhất) bằng cách nhảy qua đầu các chuỗi nặng.
-- Truy vấn một **cây con** bằng một đoạn liên tiếp, nếu thứ tự đánh số HLD được xây theo kiểu duyệt ưu tiên con nặng.
-- Mở rộng sang trọng số **trên cạnh**, hoặc cập nhật cả đường đi bằng lazy segment tree khi phép cập nhật phù hợp.
+- Computing the **sum** or **maximum/minimum** of vertex values on path `u–v`.
+- Updating a vertex's value and re-querying paths.
+- Finding **LCA** (lowest common ancestor) by jumping past heavy-chain heads.
+- Querying an entire **subtree** as a single contiguous segment, when HLD numbering visits heavy children first.
+- Extending to **edge** weights, or updating entire paths using a lazy segment tree when the update operation is compatible.
 
-Trọng tâm bài học thuộc nhóm **Thuật toán trên cây**: HLD **không tự tính tổng hay maximum**; HLD chỉ tổ chức các đỉnh thành những đoạn để một cấu trúc dữ liệu đoạn như Segment Tree xử lý truy vấn.
+The core lesson belongs to **Tree Algorithms**: HLD **does not compute sums or maximums by itself**; it arranges vertices into segments so a range data structure like a Segment Tree can answer the queries.
 
-Với n đỉnh, cách triển khai thường gặp có:
+For n vertices, a standard implementation achieves:
 
-- Tiền xử lý cây và HLD: **O(n)**.
-- Xây Segment Tree: **O(n)**.
-- Cập nhật một đỉnh: **O(log n)**.
-- Truy vấn đường đi giữa hai đỉnh bằng Segment Tree: **O(log² n)**.
-- Truy vấn cây con: **O(log n)** khi đánh số đảm bảo tính liên tiếp.
-- Bộ nhớ tổng: **O(n)**, ngoài danh sách cạnh của cây cũng chỉ có n−1 cạnh.
+- Tree preprocessing and HLD: **O(n)**.
+- Building the Segment Tree: **O(n)**.
+- Updating a single vertex: **O(log n)**.
+- Path query between two vertices via Segment Tree: **O(log² n)**.
+- Subtree query: **O(log n)** when numbering preserves subtree contiguity.
+- Total memory: **O(n)**, since a tree has only `n−1` edges.
 
-Bài trình bày đầy đủ định nghĩa, bất biến, chứng minh cận số đoạn, các bước triển khai, ví dụ minh họa, code **Java 17+ độc lập** và kiểm thử ngẫu nhiên so với phép duyệt đường đi trực tiếp.
+This lesson presents complete definitions, invariants, the segment-count bound proof, implementation steps, worked examples, **standalone Java 17+** code, and randomized testing against direct path traversal.
 
-## 1. Bài toán mà HLD giải quyết
+## 1. The Problem Solved by HLD
 
-Cho cây vô hướng T có n đỉnh, mỗi đỉnh u mang một giá trị a[u]. Cây có đúng n−1 cạnh, liên thông và không có chu trình.
+Given an undirected tree T with n vertices, each vertex u holds a value `a[u]`. The tree has `n−1` edges, is connected, and is acyclic.
 
-Ví dụ:
+Example:
 
 ~~~text
                1(5)
@@ -37,56 +37,56 @@ Ví dụ:
                       7(6)   8(2)
 ~~~
 
-Nhãn đỉnh ở ngoài ngoặc; giá trị đỉnh ở trong ngoặc.
+Vertex labels are outside parentheses; vertex values are inside parentheses.
 
-Ta cần xử lý một chuỗi thao tác:
+We want to process a sequence of operations:
 
-- \`SET 6 10\`: thay a[6] từ −3 thành 10.
-- \`SUM 4 7\`: tổng giá trị đỉnh trên đường 4→2→1→3→6→7.
-- \`MAX 5 8\`: maximum trên đường 5→2→1→3→6→8.
-- \`SUBTREE_SUM 3\`: tổng các đỉnh nằm trong cây con của 3 khi gốc là 1.
+- `SET 6 10`: change `a[6]` from `−3` to `10`.
+- `SUM 4 7`: sum of vertex values along path `4→2→1→3→6→7`.
+- `MAX 5 8`: maximum along path `5→2→1→3→6→8`.
+- `SUBTREE_SUM 3`: sum of vertices in the subtree of 3 when rooted at 1.
 
-Nếu chỉ có một truy vấn và n nhỏ, đi từ hai đỉnh qua parent/LCA hoặc BFS có thể đủ. Nhưng với **q rất lớn**, mỗi lần duyệt toàn bộ đường đi có thể tốn **O(n)**.
+If there is only one query and n is small, walking parent/LCA links or running BFS suffices. With **very large q**, however, traversing the whole path per query can take **O(n)**.
 
-Một cây hình dây n đỉnh có đường giữa hai đầu dài n−1 cạnh. Nếu mỗi truy vấn duyệt từng đỉnh thì q truy vấn mất **O(qn)** trong trường hợp xấu.
+An n-vertex path tree has length `n−1` between its ends. Walking every vertex per query costs **O(qn)** in the worst case for q queries.
 
-HLD đưa mỗi đường đi qua **O(log n) đoạn liên tiếp**, rồi Segment Tree xử lý mỗi đoạn trong O(log n). Vì vậy thời gian còn khoảng **O(q log² n)** cho q truy vấn đường đi, sau O(n) tiền xử lý.
+HLD decomposes every path into **O(log n) contiguous segments**, and the Segment Tree handles each segment in O(log n). Total time for q path queries is roughly **O(q log² n)** after O(n) preprocessing.
 
-### Điểm cần nhớ
+### Key Point to Remember
 
-HLD được thiết kế cho **cây**. Nếu đầu vào là đồ thị tổng quát có chu trình, khái niệm “đường đi duy nhất giữa hai đỉnh” không còn đúng. Muốn dùng HLD cho một graph, trước hết phải có một **cây cụ thể** hoặc cấu trúc khác được xác định rõ (ví dụ một cây khung hoặc cây phân rã), rồi đặt truy vấn lên cây đó.
+HLD is designed for **trees**. If the input is a general graph with cycles, “the unique path between two vertices” no longer holds. To apply HLD to a graph, you must first identify a specific **tree** or well-defined derived tree (such as a spanning tree or decomposition tree) and query that tree.
 
-## 2. Những mảng nền tảng của cây có gốc
+## 2. Core Arrays of a Rooted Tree
 
-Chọn một gốc, thường là đỉnh 1. Với mỗi đỉnh u, chuẩn bị:
+Choose a root, typically vertex 1. For each vertex u, compute:
 
-| Mảng | Ý nghĩa |
+| Array | Meaning |
 | --- | --- |
-| \`parent[u]\` | Cha của u trong cây gốc; gốc không có cha |
-| \`depth[u]\` | Số cạnh từ gốc đến u |
-| \`size[u]\` | Số đỉnh thuộc cây con của u, kể cả u |
-| \`heavy[u]\` | Một con có cây con **lớn nhất** của u; −1 nếu là lá |
-| \`head[u]\` | Đỉnh đầu chuỗi nặng chứa u |
-| \`pos[u]\` | Chỉ số trong mảng tuyến tính sau phân rã |
-| \`vertexAtPos[p]\` | Đỉnh nằm tại vị trí tuyến tính p |
+| `parent[u]` | Parent of u in the rooted tree; root has no parent |
+| `depth[u]` | Number of edges from root to u |
+| `size[u]` | Number of vertices in u's subtree, including u |
+| `heavy[u]` | A child of u with the **largest** subtree; `−1` if leaf |
+| `head[u]` | Top vertex of the heavy chain containing u |
+| `pos[u]` | Index in the linearized array after decomposition |
+| `vertexAtPos[p]` | Vertex placed at linear index p |
 
-Đỉnh v là **con của u** nếu \`parent[v]=u\`. Kích thước cây con:
+Vertex v is a **child of u** if `parent[v]=u`. Subtree size:
 
-**size[u] = 1 + tổng size[v] trên mọi con v của u.**
+**`size[u] = 1 + sum of size[v] over all children v of u`.**
 
-Sau khi biết size của từng con, chọn:
+Once all children's sizes are known, select:
 
-**heavy[u] = con v có size[v] lớn nhất.**
+**`heavy[u]` = a child v with maximum `size[v]`.**
 
-Nếu nhiều con có size bằng nhau, chọn một con tùy ý (ví dụ nhãn nhỏ nhất để chương trình chạy xác định). Việc chọn khi hòa **không làm thay đổi tính đúng** của HLD.
+If multiple children tie for largest size, pick one arbitrarily (e.g., smallest label for deterministic runs). Tie-breaking **does not affect HLD correctness**.
 
-Một cạnh nối u tới heavy[u] gọi là **cạnh nặng (heavy edge)**. Mọi cạnh từ u đến con khác gọi là **cạnh nhẹ (light edge)**.
+The edge from u to `heavy[u]` is called a **heavy edge**. Every edge from u to any other child is called a **light edge**.
 
-**Chỉ có tối đa một cạnh nặng đi xuống từ mỗi đỉnh**. Điều này bảo đảm các cạnh nặng kết thành các chuỗi đỉnh không phân nhánh.
+**At most one heavy edge goes downward from any vertex**. This guarantees heavy edges form non-branching vertex chains.
 
-## 3. Ví dụ xác định cạnh nặng và nhẹ
+## 3. Example Identifying Heavy and Light Edges
 
-Với cây 8 đỉnh ở mục đầu:
+For the 8-vertex tree from the start:
 
 ~~~text
           1
@@ -98,9 +98,9 @@ Với cây 8 đỉnh ở mục đầu:
             7   8
 ~~~
 
-Kích thước cây con:
+Subtree sizes:
 
-| Đỉnh | size |
+| Vertex | size |
 | ---: | ---: |
 | 4, 5, 7, 8 | 1 |
 | 2 | 3 |
@@ -108,149 +108,149 @@ Kích thước cây con:
 | 3 | 4 |
 | 1 | 8 |
 
-Cách chọn heavy, ưu tiên nhãn nhỏ khi bằng nhau:
+Choosing heavy children, breaking ties by smaller label:
 
-- heavy[1]=3 vì size[3]=4 lớn hơn size[2]=3.
-- heavy[3]=6 vì 6 là con duy nhất.
-- heavy[6]=7 vì size[7]=size[8]=1 và 7 nhỏ hơn.
-- heavy[2]=4 vì size[4]=size[5]=1 và 4 nhỏ hơn.
-- Lá 4,5,7,8 có heavy=−1.
+- `heavy[1]=3` because `size[3]=4` exceeds `size[2]=3`.
+- `heavy[3]=6` because 6 is the only child.
+- `heavy[6]=7` because `size[7]=size[8]=1` and 7 is smaller.
+- `heavy[2]=4` because `size[4]=size[5]=1` and 4 is smaller.
+- Leaves `4,5,7,8` have `heavy=−1`.
 
-Chuỗi nặng hình thành:
+Resulting heavy chains:
 
 ~~~text
-Chuoi A: 1 -> 3 -> 6 -> 7
-Chuoi B: 2 -> 4
-Chuoi C: 5
-Chuoi D: 8
+Chain A: 1 -> 3 -> 6 -> 7
+Chain B: 2 -> 4
+Chain C: 5
+Chain D: 8
 ~~~
 
-Cạnh 1–2, 2–5 và 6–8 là **cạnh nhẹ**.
+Edges `1–2`, `2–5`, and `6–8` are **light edges**.
 
-Mỗi đỉnh thuộc **đúng một chuỗi nặng**. Một chuỗi có thể dài một đỉnh.
+Every vertex belongs to **exactly one heavy chain**. A chain may have length one.
 
-**Không được nhầm “heavy” với giá trị/trọng số lớn.** Con nặng được chọn theo **kích thước cây con**, không dựa trên a[u], trọng số cạnh hay độ sâu. Đó là điều tạo ra chứng minh O(log n) lần nhảy chuỗi.
+**Do not confuse “heavy” with large vertex value or edge weight.** Heavy children are chosen strictly by **subtree size**, not `a[u]`, edge weights, or depth. That is what produces the O(log n) chain-jump proof.
 
-## 4. Vì sao chỉ phải qua O(log n) cạnh nhẹ?
+## 4. Why Are Only O(log n) Light Edges Crossed?
 
-Giả sử v là **con nhẹ** của u. Vì heavy[u] là một con có size lớn nhất, ta có:
+Suppose v is a **light child** of u. Because `heavy[u]` is a child of maximum size:
 
-**size[heavy[u]] ≥ size[v]**.
+**`size[heavy[u]] ≥ size[v]`.**
 
-Hai cây con heavy[u] và v không giao nhau, và còn có đỉnh u. Do đó:
+The subtrees of `heavy[u]` and v are disjoint, and u itself is distinct from both. Thus:
 
-**size[u] ≥ 1 + size[heavy[u]] + size[v] ≥ 1 + 2·size[v]**.
+**`size[u] ≥ 1 + size[heavy[u]] + size[v] ≥ 1 + 2·size[v]`.**
 
-Suy ra:
+Hence:
 
-**size[v] < size[u]/2**.
+**`size[v] < size[u]/2`.**
 
-Mỗi lần đi từ u xuống một **cạnh nhẹ**, kích thước cây con chứa vị trí hiện tại giảm hơn một nửa.
+Each time you step downward from u along a **light edge**, the subtree size shrinks by more than half.
 
-Một chuỗi các lần đi qua cạnh nhẹ trên đường từ gốc xuống lá không thể dài hơn **O(log₂ n)** lần, vì size ban đầu không quá n và sau mỗi lần giảm quá nửa.
+A sequence of light edges along any root-to-leaf path cannot exceed **O(log₂ n)** steps, because initial size is at most n and halves on every light step.
 
-Cạnh nặng có thể xuất hiện nhiều trên một đường dài, nhưng **chúng nằm trong cùng chuỗi**, nên có thể gộp thành **một truy vấn đoạn liên tiếp** thay vì xét từng cạnh.
+Heavy edges can appear many times along a long path, yet **they belong to the same chain**, so they merge into **one contiguous range query** instead of being inspected edge by edge.
 
-**Hệ quả:** đường đi u–v có thể tách thành **O(log n)** đoạn thuộc các chuỗi nặng, thường xét riêng hai nửa từ u và v lên LCA.
+**Corollary:** any path `u–v` splits into **O(log n)** segments along heavy chains, typically processed as two upward climbs from u and v to their LCA.
 
-Cần nói đúng: đây là giới hạn trên **số chuỗi/đoạn**, không phải số đỉnh của đường đi. Đường có thể chứa n đỉnh nhưng số đoạn vẫn nhỏ.
+Be precise: this bounds the **number of chains/segments**, not the number of vertices on the path. A path can have O(n) vertices while still spanning only O(log n) segments.
 
-## 5. Đánh số HLD thành một mảng liên tiếp
+## 5. Numbering HLD into a Contiguous Array
 
-Sau khi chọn các cạnh nặng, ta đánh số đỉnh vào mảng \`base[]\` sao cho **mọi đỉnh của một chuỗi nặng có các pos liên tiếp**.
+After choosing heavy edges, assign positions into `base[]` so that **all vertices in each heavy chain have contiguous `pos` indices**.
 
-Một cách phổ biến là **duyệt ưu tiên con nặng trước các con nhẹ** (heavy-first DFS order). Khi đó còn có tính chất mạnh hơn:
+A standard way is **visiting the heavy child before light children** (heavy-first DFS order). This also gives a stronger property:
 
-**Tất cả đỉnh trong cây con của u chiếm một đoạn liên tiếp bắt đầu tại pos[u] và dài size[u].**
+**All vertices in u's subtree occupy one contiguous segment starting at `pos[u]` of length `size[u]`.**
 
-Tức là:
+That is:
 
-**subtree(u) ↔ [pos[u], pos[u]+size[u]−1]**.
+**`subtree(u) ↔ [pos[u], pos[u]+size[u]−1]`.**
 
-Trong code, ta triển khai vòng lặp và stack tác vụ thay cho đệ quy để tránh tràn call stack trên cây hình dây. Thứ tự vẫn bảo đảm mỗi chuỗi nặng được đặt liên tiếp và mỗi cây con được đặt thành một khối.
+In code, we use an iterative loop and task stack instead of recursion to avoid call-stack overflow on path trees. The order still ensures every heavy chain is contiguous and every subtree forms a single block.
 
-Với ví dụ cây 8 đỉnh, một thứ tự hợp lệ là:
+For the 8-vertex example, one valid ordering is:
 
 ~~~text
 pos (0-based):     0   1   2   3   4   5   6   7
 vertexAtPos:       1   3   6   7   8   2   4   5
 base[] value:      5   4  -3   6   2  -2   7   1
 
-Chuoi A: [0..3] = [1,3,6,7]
-Chuoi D: [4..4] = [8]
-Chuoi B: [5..6] = [2,4]
-Chuoi C: [7..7] = [5]
+Chain A: [0..3] = [1,3,6,7]
+Chain D: [4..4] = [8]
+Chain B: [5..6] = [2,4]
+Chain C: [7..7] = [5]
 
 subtree(3): [1..4] = [3,6,7,8]
 subtree(2): [5..7] = [2,4,5]
 ~~~
 
-Lưu ý \`pos\` **không phải độ sâu**, và các đỉnh liền nhau theo pos không nhất thiết có cạnh trực tiếp (ví dụ vị trí 4 là đỉnh 8, vị trí 5 là đỉnh 2, thuộc các nhánh khác nhau).
+Note that `pos` **is not depth**, and adjacent elements by `pos` need not share an edge in the tree (e.g., index 4 is vertex 8 while index 5 is vertex 2, on separate branches).
 
-**Chỉ các khoảng được chứng minh hợp lệ** — chuỗi nặng hoặc toàn bộ cây con — mới được dùng làm khoảng truy vấn. Không thể tùy tiện lấy [pos[u],pos[v]] để đại diện đường đi u–v nếu chúng không nằm cùng chuỗi.
+**Only intervals proved valid** — heavy chains or entire subtrees — may be used as query ranges. You cannot blindly take `[pos[u],pos[v]]` to represent path `u–v` if they do not lie on the same chain.
 
-## 6. Segment Tree xử lý các khoảng trên base[]
+## 6. Segment Tree Over `base[]` Ranges
 
-HLD quyết định **những khoảng nào** trong \`base[]\` phải lấy. Segment Tree quyết định **tính toán trên khoảng ấy thế nào**.
+HLD decides **which ranges** in `base[]` to inspect. The Segment Tree decides **what to compute on those ranges**.
 
-Ví dụ mỗi đỉnh có trọng số a[u] và cần hai hàm:
+Suppose each vertex carries weight `a[u]` and we need two functions:
 
-- \`sum(l,r)\`: tổng các giá trị trên đoạn [l,r].
-- \`max(l,r)\`: giá trị lớn nhất trên đoạn [l,r].
+- `sum(l,r)`: sum of values over `[l,r]`.
+- `max(l,r)`: maximum value over `[l,r]`.
 
-Ta có thể lưu ở mỗi node của Segment Tree một cặp:
+Each Segment Tree node can store a pair:
 
-**Aggregate = (sum, max)**.
+**`Aggregate = (sum, max)`.**
 
-Phép gộp hai đoạn rời nhau:
+Merging two disjoint segments:
 
-**combine((s₁,m₁),(s₂,m₂))=(s₁+s₂,max(m₁,m₂))**.
+**`combine((s₁,m₁),(s₂,m₂))=(s₁+s₂,max(m₁,m₂))`.**
 
-Phần tử trung hòa (neutral element):
+Neutral (identity) element:
 
-**(0, −∞)**.
+**`(0, −∞)`.**
 
-Với kiểu \`long\` trong Java, \`Long.MIN_VALUE\` có thể đóng vai trò trung hòa cho maximum, miễn tổng và thao tác số học được xử lý theo giới hạn dữ liệu. **Không dùng max trung hòa 0** nếu mọi giá trị có thể âm, vì max trên một đường toàn âm sẽ bị sai thành 0.
+With `long` in Java, `Long.MIN_VALUE` serves as the identity for maximum, provided sums and arithmetic stay within data limits. **Never use 0 as the identity for max** when values can be negative, or an all-negative path would wrongly report max 0.
 
-Segment Tree cung cấp:
+The Segment Tree provides:
 
-- Xây từ \`base[]\`: O(n).
-- Cập nhật giá trị tại một \`pos[u]\`: O(log n).
-- Truy vấn đoạn [l,r]: O(log n).
-- Truy vấn cả \`base[]\`: O(1) bằng node gốc nếu cần.
+- Build from `base[]`: O(n).
+- Update value at one `pos[u]`: O(log n).
+- Query range `[l,r]`: O(log n).
+- Query entire `base[]`: O(1) via root node if needed.
 
-Mã Java bên dưới dùng Segment Tree lặp (iterative) với hai mảng \`sum[]\`, \`max[]\`, trả cặp giá trị.
+The Java code below uses an iterative Segment Tree with two arrays `sum[]` and `max[]`, returning an aggregate pair.
 
-### Điều kiện phép gộp
+### Requirements on the Merge Operator
 
-Để làm truy vấn bằng cách chia đoạn rồi gộp lại, cần phép gộp **kết hợp** (associative). Tổng, min, max, gcd đều có tính kết hợp.
+To answer queries by splitting into ranges and merging, the merge operation must be **associative**. Sum, min, max, and gcd are associative.
 
-Tổng và max còn có tính **giao hoán** (commutative): đảo thứ tự các đoạn không đổi đáp án. Điều này giúp code truy vấn đường đi đơn giản.
+Sum and max are also **commutative**: swapping range order leaves the result unchanged, simplifying path-query code.
 
-Với phép **không giao hoán** như nối chuỗi, nhân ma trận hoặc tổ hợp trạng thái có hướng, cần bảo toàn **thứ tự đi trên đường**; xem mục riêng về noncommutative queries.
+For **non-commutative** operations like string concatenation, matrix multiplication, or directed state composition, you must preserve **path traversal direction**; see the dedicated section on non-commutative queries.
 
-## 7. Truy vấn đường đi u–v bằng cách nhảy đầu chuỗi
+## 7. Path Queries `u–v` by Jumping Chain Heads
 
-Đặt u và v là hai đỉnh cần hỏi. HLD sử dụng \`head[u]\`, \`head[v]\`.
+Let u and v be the two queried vertices. HLD uses `head[u]` and `head[v]`.
 
-**Khi head[u] != head[v]:**
+**While `head[u] != head[v]`:**
 
-1. So độ sâu \`depth[head[u]]\` và \`depth[head[v]]\`.
-2. Chọn phía có **đầu chuỗi sâu hơn**; giả sử đó là u.
-3. Đoạn từ \`head[u]\` tới u nằm hoàn toàn trên một chuỗi nặng, nên truy vấn Segment Tree ở **[pos[head[u]], pos[u]]**.
-4. Gộp đoạn ấy vào đáp án.
-5. Dời u lên **parent[head[u]]** — nhảy qua một cạnh nhẹ.
-6. Tiếp tục đến khi hai đỉnh nằm cùng chuỗi.
+1. Compare depths `depth[head[u]]` and `depth[head[v]]`.
+2. Pick the side with the **deeper chain head**; assume that is u.
+3. The segment from `head[u]` down to u lies entirely on one heavy chain, so query the Segment Tree on **`[pos[head[u]], pos[u]]`**.
+4. Combine that segment into the answer.
+5. Advance u to **`parent[head[u]]`** — crossing one light edge.
+6. Repeat until both vertices lie on the same chain.
 
-**Khi head[u] == head[v]:**
+**When `head[u] == head[v]`:**
 
-Nếu \`depth[u] > depth[v]\`, đổi chỗ u,v. Khi ấy u là tổ tiên của v **trong cùng chuỗi**. Đoạn cuối là:
+If `depth[u] > depth[v]`, swap u and v. Now u is an ancestor of v **on the same chain**. The final segment is:
 
-**[pos[u], pos[v]]**.
+**`[pos[u], pos[v]]`.**
 
-Gộp đoạn cuối và trả đáp án.
+Combine this final segment and return the answer.
 
-Pseudocode cho tổng/max trên **đỉnh**, bao gồm cả hai đầu u,v:
+Pseudocode for **vertex** sum/max including both endpoints u,v:
 
 ~~~text
 answer = neutralAggregate
@@ -270,105 +270,105 @@ answer = combine(answer, segmentQuery(pos[u],pos[v]))
 return answer
 ~~~
 
-### Vì sao chọn đầu chuỗi sâu hơn?
+### Why Pick the Deeper Chain Head?
 
-Nếu đầu chuỗi của u sâu hơn đầu chuỗi của v, toàn bộ đoạn từ u lên head[u] nằm dưới LCA của hai đỉnh và thuộc đúng một nhánh của đường đi. Do đó ta có thể **lấy toàn bộ đoạn này**, nhảy qua cạnh nhẹ để lên trên mà không bỏ sót hoặc đếm trùng đỉnh.
+If u's chain head is deeper than v's chain head, the entire segment from u up to `head[u]` lies strictly below `LCA(u,v)` on u's side and contains nothing from v's side. Thus we can **consume this entire segment**, cross the light edge upward, and neither miss nor double-count any vertex.
 
-Khi hai đầu chuỗi trùng nhau, đoạn giữa hai đỉnh thuộc cùng chuỗi chính là phần đường đi còn lại. LCA được tính đúng **một lần** trong trường hợp truy vấn giá trị trên đỉnh.
+Once both heads match, the remaining path between the two vertices lies along that single chain from the shallower vertex to the deeper one. The LCA is included **exactly once** in vertex-value queries.
 
-### Độ phức tạp
+### Complexity
 
-Mỗi lần qua nhánh \`while\`, một phía nhảy qua đầu chuỗi bằng một cạnh nhẹ. Có O(log n) lần nhảy. Mỗi lần query Segment Tree O(log n). Tổng:
+Each `while` iteration climbs one side past its chain head via one light edge. There are O(log n) such climbs. Each Segment Tree query takes O(log n). Total:
 
-**O(log² n)**.
+**O(log² n).**
 
-Vì chuỗi nặng có thể dài O(n) nhưng được xử lý bằng một query đoạn, độ dài đường đi **không xuất hiện trực tiếp** trong thời gian mỗi truy vấn.
+Because an entire heavy chain of length O(n) is handled by a single range query, path length **does not directly enter** per-query time.
 
-## 8. Truy vết đường đi 4–7 trong ví dụ
+## 8. Trace of Path `4–7` in the Example
 
-Cây gốc 1 có HLD:
+Tree rooted at 1 has HLD:
 
 ~~~text
-Chuoi A: 1--3--6--7
-Chuoi B: 2--4
-Chuoi C: 5
-Chuoi D: 8
+Chain A: 1--3--6--7
+Chain B: 2--4
+Chain C: 5
+Chain D: 8
 ~~~
 
-Đường cần hỏi:
+Queried path:
 
-**4 → 2 → 1 → 3 → 6 → 7**
+**`4 → 2 → 1 → 3 → 6 → 7`**
 
-Các giá trị tương ứng:
+Corresponding values:
 
-**7, −2, 5, 4, −3, 6**.
+**`7, −2, 5, 4, −3, 6`.**
 
-Tổng là:
+Sum is:
 
-**7−2+5+4−3+6=17**.
+**`7−2+5+4−3+6=17`.**
 
-Giá trị lớn nhất là **7**.
+Maximum is **7**.
 
-HLD thực hiện:
+HLD steps:
 
-1. \`head[4]=2\` có depth 1, còn \`head[7]=1\` có depth 0.
-2. Lấy đoạn chuỗi B từ 2 đến 4: **[pos[2],pos[4]]=[5,6]**, gồm [−2,7], tổng 5, max 7.
-3. Dời u từ 4 lên parent[2]=1.
-4. Bây giờ u=1, v=7 có cùng head=1. Lấy đoạn chuỗi A [pos[1],pos[7]]=[0,3], gồm [5,4,−3,6], tổng 12, max 6.
-5. Gộp: tổng **5+12=17**, max **max(7,6)=7**.
+1. `head[4]=2` has depth 1, while `head[7]=1` has depth 0.
+2. Take Chain B segment from 2 to 4: **`[pos[2],pos[4]]=[5,6]`**, containing `[−2,7]`, sum 5, max 7.
+3. Move u from 4 to `parent[2]=1`.
+4. Now `u=1`, `v=7` share `head=1`. Take Chain A segment `[pos[1],pos[7]]=[0,3]`, containing `[5,4,−3,6]`, sum 12, max 6.
+5. Merge: sum **`5+12=17`**, max **`max(7,6)=7`**.
 
-Hai truy vấn Segment Tree đã thay thế việc duyệt riêng cả sáu đỉnh trên đường đi.
+Two Segment Tree queries replaced traversing all six vertices individually.
 
-### Ví dụ đường 7–8
+### Path `7–8` Example
 
-Đường là 7→6→8, có các giá trị 6,−3,2. Tổng bằng **5**, max bằng **6**.
+The path is `7→6→8`, with values `6,−3,2`. Sum is **5**, max is **6**.
 
-Vì 8 là một chuỗi riêng, HLD lấy đoạn một đỉnh 8 trước, sau đó lấy đoạn liên tiếp từ 6 đến 7 trên chuỗi A.
+Because 8 is its own single-vertex chain, HLD queries single-vertex segment 8 first, then the contiguous segment from 6 to 7 on Chain A.
 
-### Khi hai đỉnh trùng nhau
+### When Both Endpoints Are Identical
 
-Đường u→u chứa **một đỉnh u** đối với vertex-query:
+Path `u→u` contains **one vertex u** for vertex queries:
 
-- sum(u,u)=a[u].
-- max(u,u)=a[u].
+- `sum(u,u)=a[u]`.
+- `max(u,u)=a[u]`.
 
-Không được coi đó là đoạn rỗng khi đang truy vấn **trọng số trên đỉnh**.
+Do not treat it as an empty segment when querying **vertex weights**.
 
-## 9. Cập nhật một đỉnh
+## 9. Updating a Single Vertex
 
-Nếu thao tác là:
+For the operation:
 
-**SET(u,x)** — đặt giá trị của đỉnh u bằng x,
+**`SET(u,x)`** — set the value of vertex u to x,
 
-thì chỉ cần cập nhật một điểm của Segment Tree:
+simply perform a point update on the Segment Tree:
 
-**segmentTree.set(pos[u],x)**.
+**`segmentTree.set(pos[u],x)`.**
 
-Không cần tính lại size, heavy, head hay pos, vì HLD phụ thuộc **cấu trúc cây**, không phụ thuộc giá trị trên các đỉnh.
+No recomputation of `size`, `heavy`, `head`, or `pos` is needed, because HLD depends only on **tree topology**, not vertex values.
 
-Trong ví dụ, sau \`SET(6,10)\`:
+In the example, after `SET(6,10)`:
 
-- Đường 4–7: 7−2+5+4+10+6 = **30**, max **10**.
-- Đường 5–8: 1−2+5+4+10+2 = **20**, max **10**.
-- Cây con 3 có các giá trị 4,10,6,2, tổng **22**, max **10**.
+- Path `4–7`: `7−2+5+4+10+6 =` **30**, max **10**.
+- Path `5–8`: `1−2+5+4+10+2 =` **20**, max **10**.
+- Subtree 3 has values `4,10,6,2`, sum **22**, max **10**.
 
-Chi phí mỗi SET là **O(log n)**.
+Cost per `SET` is **O(log n)**.
 
-### Phân biệt cập nhật điểm và cập nhật cả đường
+### Point Updates vs. Whole-Path Updates
 
-\`SET(u,x)\` thay đúng một giá trị, nên chỉ cần point update.
+`SET(u,x)` modifies one value, needing only a point update.
 
-\`ADD_PATH(u,v,delta)\` cộng delta vào **mọi đỉnh trên đường**: HLD vẫn tách đường thành O(log n) đoạn, nhưng Segment Tree phải hỗ trợ **range add** bằng lazy propagation. Khi đó mỗi đoạn cập nhật O(log n), tổng O(log² n).
+`ADD_PATH(u,v,delta)` adds `delta` to **every vertex on the path**: HLD still decomposes the path into O(log n) segments, while the Segment Tree must support **range add** via lazy propagation. Each segment update then takes O(log n), totaling O(log² n).
 
-Không được dùng point-update Segment Tree rồi gán từng đỉnh trên đường nếu muốn giữ O(log² n); cách đó quay lại O(length(path) log n) trong trường hợp xấu.
+Do not use a point-update Segment Tree to update vertices on the path one by one if you need O(log² n); that degrades to `O(length(path) log n)` in the worst case.
 
-## 10. Truy vấn cây con và vai trò của thứ tự heavy-first
+## 10. Subtree Queries and the Role of Heavy-First Order
 
-Với cây có gốc cố định, nếu pos được xây bằng **duyệt con nặng trước, rồi các cây con nhẹ**, toàn bộ cây con của u có vị trí:
+With a fixed root, if `pos` is assigned by **visiting the heavy child first, then light subtrees**, the entire subtree of u occupies:
 
-**[pos[u], pos[u]+size[u]−1]**.
+**`[pos[u], pos[u]+size[u]−1]`.**
 
-Vì thế:
+Hence:
 
 ~~~text
 subtreeQuery(u)
@@ -376,9 +376,9 @@ subtreeQuery(u)
                    pos[u]+size[u]-1)
 ~~~
 
-Chỉ **một** truy vấn Segment Tree, tốn **O(log n)**.
+Just **one** Segment Tree query, taking **O(log n)**.
 
-Với ví dụ:
+In our example:
 
 ~~~text
 subtree(3) = {3,6,7,8}
@@ -387,21 +387,21 @@ values before update = [4,-3,6,2]
 sum = 9, max = 6
 ~~~
 
-Sau khi cập nhật a[6]=10, cây con 3 có tổng 22 và max 10.
+After updating `a[6]=10`, subtree 3 has sum 22 and max 10.
 
-### Điều kiện tiên quyết
+### Prerequisite
 
-Không phải bất kỳ cách gán \`pos[]\` nào cũng làm cây con liên tiếp. Nếu đánh số **từng chuỗi tùy ý** và đặt các chuỗi theo thứ tự tùy tiện, phép [pos[u],pos[u]+size[u]−1] có thể chứa đỉnh ngoài cây con.
+Not every valid HLD numbering makes subtrees contiguous. If you number **chains in an arbitrary order**, `[pos[u],pos[u]+size[u]−1]` could include vertices outside the subtree.
 
-Mã bên dưới xếp cả chuỗi nặng trước, sau đó xử lý các cây con nhẹ của chuỗi theo một stack **LIFO** có thứ tự phù hợp, để giữ tính liên tiếp cây con. Bộ kiểm thử độc lập so sánh trực tiếp subtreeQuery với việc duyệt con theo parent để bắt lỗi thứ tự phân rã.
+The code below lays down an entire heavy chain first, then processes its light subtrees using a **LIFO** stack in matching order so subtrees stay contiguous. The independent test oracle compares `subtreeQuery` directly against parent-based child traversal to catch ordering bugs.
 
-Nếu cần đổi **gốc của cây theo từng truy vấn**, subtree của u theo gốc mới không còn đơn giản là một đoạn này; cần xử lý riêng bằng quan hệ LCA và phần bù cây con.
+If you need to change the **tree root per query**, the subtree of u under the new root is no longer simply this single segment; handle it via LCA and subtree complements.
 
-## 11. LCA bằng HLD
+## 11. LCA via HLD
 
-**Lowest Common Ancestor (LCA)** của u,v là tổ tiên chung sâu nhất khi cây có gốc cố định.
+The **Lowest Common Ancestor (LCA)** of u,v is their deepest common ancestor under the fixed root.
 
-Có thể tìm LCA chỉ từ mảng HLD:
+LCA can be found directly from HLD arrays:
 
 ~~~text
 while head[u] != head[v]:
@@ -413,38 +413,38 @@ while head[u] != head[v]:
 return u if depth[u] < depth[v] else v
 ~~~
 
-Mỗi bước đi lên một cạnh nhẹ ở phía có đầu chuỗi sâu hơn. Do số cạnh nhẹ từ một đỉnh lên gốc là O(log n), LCA dùng HLD chạy **O(log n)**.
+Each step jumps across one light edge on the side with the deeper chain head. Because the number of light edges from any vertex to the root is O(log n), HLD-based LCA runs in **O(log n)**.
 
-Ví dụ:
+Examples:
 
-- LCA(4,5)=2.
-- LCA(4,7)=1.
-- LCA(7,8)=6.
+- `LCA(4,5)=2`.
+- `LCA(4,7)=1`.
+- `LCA(7,8)=6`.
 
-### Khi nào dùng LCA riêng?
+### When to Use a Dedicated LCA Method?
 
-Nếu chỉ muốn LCA, **binary lifting** cũng là lựa chọn thông dụng với O(n log n) tiền xử lý và O(log n) mỗi query (có biến thể khác). Khi đang dùng HLD cho path queries, hàm LCA dựa trên head rất tiện vì không phải xây thêm bảng nhảy.
+If only LCA is needed, **binary lifting** is also standard with O(n log n) preprocessing and O(log n) per query (among other variants). When already using HLD for path queries, head-based LCA is convenient because it needs no extra jump table.
 
-Nếu cần tính tổng trên đường u–v bằng root-prefix sum mà **không có cập nhật**, công thức:
+If you only need static path sums with **no updates**, root-prefix sums:
 
-**sumPath(u,v)=prefix[u]+prefix[v]−2·prefix[lca]+a[lca]**
+**`sumPath(u,v)=prefix[u]+prefix[v]−2·prefix[lca]+a[lca]`**
 
-cũng giải được với LCA. Nhưng khi cập nhật động các đỉnh, HLD + Segment Tree thường thuận tiện hơn cách prefix tĩnh ấy.
+also work with LCA. Once vertex values update dynamically, HLD + Segment Tree is generally much more convenient than static prefixes.
 
-## 12. Code Java 17+ hoàn chỉnh: HLD + Segment Tree
+## 12. Complete Java 17+ Code: HLD + Segment Tree
 
-Chương trình hỗ trợ:
+The program supports:
 
-- \`path(u,v)\`: trả **tổng và maximum** trên đường u–v, tính cả hai đầu.
-- \`setValue(u,x)\`: đặt giá trị một đỉnh.
-- \`subtree(u)\`: tổng và maximum trên cây con của u khi gốc là 1.
-- \`lca(u,v)\`: tìm tổ tiên chung gần nhất.
+- `path(u,v)`: returns **sum and maximum** along path `u–v`, including both endpoints.
+- `setValue(u,x)`: sets the value of a single vertex.
+- `subtree(u)`: sum and maximum over u's subtree when rooted at 1.
+- `lca(u,v)`: finds the lowest common ancestor.
 
-Input là **cây vô hướng** gồm n≥1 đỉnh đánh số **1..n**, chính xác n−1 cạnh và một giá trị long trên mỗi đỉnh. Chương trình xác minh điều kiện cây bằng DSU: nếu có self-loop, cạnh song song tạo chu trình hoặc bất kỳ chu trình nào, nó từ chối input; với n−1 cạnh và không chu trình thì tính liên thông được bảo đảm.
+Input is an **undirected tree** with `n≥1` vertices numbered **1..n**, exactly `n−1` edges, and a `long` value per vertex. The constructor validates the tree with DSU: self-loops, parallel edges forming cycles, or any cycle are rejected; with `n−1` edges and no cycles, connectivity is guaranteed.
 
-Để tránh tràn **call stack** trên cây hình dây rất dài, các bước DFS xác định parent/order và phân rã được thực hiện **lặp bằng mảng stack**, không đệ quy.
+To avoid **call-stack** overflow on very long path trees, the DFS order and decomposition steps run **iteratively using array stacks** without recursion.
 
-Segment Tree dùng \`Math.addExact\` để **phát hiện** tràn long thay vì trả tổng sai. Điều kiện áp dụng là mọi tổng trung gian cần tính đều nằm trong phạm vi long; nếu đề cho trị số/tổng lớn hơn, cần thay thành \`BigInteger\` cho tổng. \`Long.MIN_VALUE\` làm phần tử trung hòa của maximum, đúng cả khi tất cả giá trị âm.
+The Segment Tree uses `Math.addExact` to **detect** `long` overflow instead of returning wrong sums. This assumes all intermediate sums fit in `long`; if a problem allows larger values/sums, switch sums to `BigInteger`. `Long.MIN_VALUE` acts as the identity for maximum, valid even when all vertex values are negative.
 
 ~~~java
 import java.util.ArrayList;
@@ -807,14 +807,14 @@ public class HeavyLightPathQueriesDemo {
 }
 ~~~
 
-Lưu với tên **HeavyLightPathQueriesDemo.java** trong thư mục làm việc. Biên dịch/chạy bằng **JDK 17 trở lên**:
+Save as **`HeavyLightPathQueriesDemo.java`** in your working directory. Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 HeavyLightPathQueriesDemo.java
 java HeavyLightPathQueriesDemo
 ~~~
 
-**Đầu ra chính xác của ví dụ:**
+**Exact output of the example:**
 
 ~~~text
 Path 4-7: sum=17, max=7
@@ -833,271 +833,271 @@ Single before: sum=-9, max=-9
 Single after: sum=3, max=3
 ~~~
 
-### Các lựa chọn triển khai cần hiểu
+### Implementation Choices to Understand
 
-**Đồ thị đầu vào phải là cây.** Constructor kiểm tra số cạnh n−1 và dùng DSU để loại chu trình, self-loop hoặc cạnh trùng khiến phát sinh chu trình. Khi n−1 cạnh không tạo chu trình thì graph liên thông, nên có thể xác định parent cho n đỉnh từ gốc 1.
+**Input graph must be a tree.** The constructor verifies `n−1` edges and uses DSU to reject cycles, self-loops, or duplicate edges causing cycles. When `n−1` edges form no cycles, the graph is connected, so parents for all n vertices can be determined from root 1.
 
-**Hai lượt xử lý cây.** Lượt đầu duyệt cây theo stack để tạo parent, depth và order. Duyệt ngược order để con được tính size trước cha và chọn heavy. Lượt thứ hai xếp các chuỗi vào base[] theo heavy-first để truy vấn đường đi lẫn cây con.
+**Two passes over the tree.** The first pass traverses with a stack to build `parent`, `depth`, and `order`. Reverse traversal of `order` computes child sizes before parent sizes and selects `heavy`. The second pass lays out chains into `base[]` in heavy-first order for both path and subtree queries.
 
-**head[u] là đỉnh đầu chuỗi.** Khi hai head khác nhau, ta xử lý nguyên đoạn từ head của phía sâu hơn xuống đỉnh hiện tại, rồi đi tới parent của head đó.
+**`head[u]` is the chain top.** When two heads differ, we query the entire segment from the deeper side's head down to the current vertex, then jump to the parent of that head.
 
-**Segment Tree hỗ trợ cả sum và max.** Không cần hai Segment Tree khác nhau; cùng một node có thể lưu cặp aggregate, miễn phép combine đúng.
+**Segment Tree holds both sum and max.** Two separate Segment Trees are not needed; a single node stores the aggregate pair as long as `merge` is associative.
 
-**Không dùng đệ quy.** Cây có thể là một đường rất dài; stack mảng tường minh tránh rủi ro StackOverflowError của DFS đệ quy trong Java.
+**No recursion.** A tree can be a very long path; explicit array stacks eliminate `StackOverflowError` risk from recursive DFS in Java.
 
-**Cập nhật không làm đổi phân rã.** Đổi trọng số một đỉnh chỉ update Segment Tree. Nếu bài thay đổi **cấu trúc cạnh của cây**, HLD tĩnh không cập nhật được trong O(log n) bằng cách này; cần xây lại hoặc dùng cấu trúc cây động như link-cut tree khi thực sự có yêu cầu.
+**Updates do not alter the decomposition.** Changing a vertex value only updates the Segment Tree. If a problem changes **the edge topology of the tree**, static HLD cannot update in O(log n) this way; you must rebuild or use a dynamic tree structure like a link-cut tree when truly required.
 
-## 13. Chứng minh tính đúng của các truy vấn đường đi
+## 13. Proof of Correctness for Path Queries
 
-Để chứng minh kết quả HLD đúng, cần hai bổ đề.
+Two lemmas establish that HLD produces exact path results.
 
-### Bổ đề 1: đoạn trong cùng một chuỗi là một đoạn mảng đúng
+### Lemma 1: A Segment Within One Chain Is a Valid Array Range
 
-Một chuỗi nặng được ghi liên tiếp theo chiều từ đầu chuỗi xuống các con nặng; mỗi bước chỉ đi dọc một cạnh cha–con. Vì vậy, nếu x và y nằm cùng chuỗi và x là tổ tiên của y, các đỉnh trên đường x→y chính xác là các vị trí:
+A heavy chain is written contiguously from its head downward along heavy children, each step following a parent–child edge. Hence, if x and y lie on the same chain and x is an ancestor of y, the vertices on path `x→y` are precisely the indices:
 
-**[pos[x], pos[y]]**.
+**`[pos[x], pos[y]]`.**
 
-Mảng Segment Tree gắn đúng giá trị mỗi đỉnh ở pos của nó, nên truy vấn đoạn cho tổng/max chính xác của đoạn đường x→y.
+The Segment Tree stores each vertex's value at its `pos`, so querying this range yields the exact sum/max of path `x→y`.
 
-### Bổ đề 2: mỗi lần nhảy loại đi một đoạn đúng của đường u–v
+### Lemma 2: Each Jump Removes One Exact Segment of Path `u–v`
 
-Khi head[u] và head[v] khác nhau, chọn phía có head sâu hơn. Đoạn từ head[u] tới u nằm trên nhánh đi từ u lên LCA(u,v) và không chứa phần đường đã được xử lý ở phía còn lại.
+When `head[u]` and `head[v]` differ, pick the side with the deeper head. The segment from `head[u]` to u lies along the branch rising from u to `LCA(u,v)` and shares nothing with the remaining path on the other side.
 
-Sau khi tính aggregate của đoạn này, phần đường còn lại bắt đầu tại **parent[head[u]]** ở phía u và vẫn kết thúc ở v. Bởi vậy thay u bằng parent[head[u]] không bỏ sót và không đếm lặp bất kỳ đỉnh nào.
+After folding this segment's aggregate, the remaining path starts at **`parent[head[u]]`** on u's side and still ends at v. Replacing u with `parent[head[u]]` therefore omits no vertex and double-counts no vertex.
 
-Quá trình kết thúc khi hai head trùng nhau. Khi đó phần đường chưa lấy chính là đoạn nằm trên một chuỗi từ đỉnh nông hơn đến đỉnh sâu hơn.
+The loop terminates when both heads coincide. At that point, the remaining unvisited path is the single-chain segment from the shallower vertex to the deeper vertex.
 
-### Định lý
+### Theorem
 
-Theo bổ đề 2, toàn bộ đường u–v được phân thành những đoạn **không trùng nhau** trên các chuỗi nặng. Theo bổ đề 1, từng truy vấn Segment Tree trả đúng aggregate của đoạn tương ứng. Phép combine của sum/max kết hợp và giao hoán, nên gộp các đoạn theo thứ tự mà thuật toán dùng vẫn ra tổng và maximum đúng của toàn đường.
+By Lemma 2, the entire path `u–v` partitions into **disjoint** segments along heavy chains. By Lemma 1, each Segment Tree query returns the exact aggregate for its segment. Since merging sums and maxes is associative and commutative, combining segments in the algorithm's order yields the exact sum and maximum of the whole path.
 
-Không đếm LCA hai lần vì nó chỉ thuộc **đoạn cuối** khi hai head trùng nhau; các đoạn đã lấy trước đó nằm hoàn toàn dưới LCA.
+The LCA is never counted twice because it appears only in the **final segment** when both heads match; earlier segments lie strictly below the LCA.
 
-### Tính kết thúc và thời gian
+### Termination and Running Time
 
-Mỗi vòng while khiến ít nhất một phía đi lên qua một cạnh nhẹ. Mỗi đường lên gốc có O(log n) cạnh nhẹ, nên số vòng O(log n); đoạn cuối chỉ lấy một lần. Mỗi query Segment Tree O(log n), dẫn đến O(log² n) thời gian.
+Every `while` iteration moves at least one side upward across a light edge. Any path to the root has O(log n) light edges, so there are O(log n) iterations; the final segment executes once. Each Segment Tree query takes O(log n), giving O(log² n) total time.
 
-## 14. Truy vấn trên **cạnh** thay vì trên đỉnh
+## 14. Queries on **Edges** Instead of Vertices
 
-Nhiều đề gán trọng số w cho **cạnh**, không phải a[u] cho đỉnh. Có thể vẫn dùng HLD bằng cách lưu trọng số cạnh (parent[v],v) tại vị trí **pos[v]**, tức là vị trí của **đỉnh con sâu hơn**.
+Many problems assign weights `w` to **edges** rather than `a[u]` to vertices. HLD still works by storing the weight of edge `(parent[v],v)` at **`pos[v]`**, the position of the **deeper child vertex**.
 
-Đỉnh gốc không có cạnh đi lên; giá trị tại pos[root] được xem là trung hòa và **không được tính** vào đường đi trên cạnh.
+The root has no upward edge; the entry at `pos[root]` acts as an identity and **is never included** in edge-path queries.
 
-Cách xử lý đường u–v khi head khác nhau:
+Handling path `u–v` when heads differ:
 
-- Lấy đoạn **[pos[head[u]],pos[u]]** của phía sâu hơn. Đoạn này gồm cả vị trí head[u], đại diện cho cạnh nối head[u] tới **parent[head[u]]**. Cạnh đó thuộc đường cần hỏi vì ta tiếp tục nhảy lên parent[head[u]].
-- Dời u lên parent[head[u]].
+- Query **`[pos[head[u]],pos[u]]`** on the deeper side. This includes `pos[head[u]]`, representing the edge connecting `head[u]` to **`parent[head[u]]`**. That edge belongs to the queried path because we next jump to `parent[head[u]]`.
+- Move u to `parent[head[u]]`.
 
-Khi hai head đã trùng nhau, giả sử u là đỉnh nông hơn:
+Once both heads match, assume u is the shallower vertex:
 
-- **Bỏ vị trí của u** vì nó đại diện cạnh đi từ parent[u] tới u, nằm **ngoài** đường u–v.
-- Lấy đoạn **[pos[u]+1,pos[v]]**.
+- **Exclude u's position** because it represents the edge from `parent[u]` to u, which lies **outside** path `u–v`.
+- Query **`[pos[u]+1,pos[v]]`**.
 
-Do đó:
+Summary:
 
-**vertex-path:** đoạn cuối [pos[u],pos[v]].
+**vertex-path:** final segment `[pos[u],pos[v]]`.
 
-**edge-path:** đoạn cuối **[pos[u]+1,pos[v]]**.
+**edge-path:** final segment **`[pos[u]+1,pos[v]]`**.
 
-Nếu u=v, đường trên cạnh **không có cạnh nào**; tổng bằng 0 theo phép trung hòa, còn max cần quy ước riêng (không tồn tại cạnh để lấy maximum). Không tự in 0 cho maximum của một tập rỗng nếu có thể có giá trị cạnh âm.
+If `u=v`, the edge path has **no edges**; sum is 0 (the identity), whereas maximum needs an explicit convention (no edge exists to take max over). Never print 0 as the maximum of an empty set when negative edge weights exist.
 
-### Cây con khi trọng số nằm trên cạnh
+### Subtrees When Weights Live on Edges
 
-Đối với cây con của u, các cạnh hoàn toàn nằm trong cây con được đại diện bởi **các đỉnh con của u**, ngoại trừ chính u. Do đó khoảng tương ứng là:
+For the subtree of u, the edges completely inside the subtree are represented by **u's descendants**, excluding u itself. Thus the corresponding range is:
 
-**[pos[u]+1, pos[u]+size[u]−1]**,
+**`[pos[u]+1, pos[u]+size[u]−1]`**,
 
-với cùng heavy-first order. Đừng tính cạnh nối u tới parent[u], vì nó ở **ngoài** cây con.
+under the same heavy-first order. Do not include the edge connecting u to `parent[u]`, which lies **outside** the subtree.
 
-### Sai lầm quan trọng
+### Critical Bug
 
-Một code HLD đúng cho truy vấn đỉnh có thể sai đúng một đơn vị ở LCA khi chuyển sang truy vấn cạnh. Cần xác định rõ mỗi vị trí pos đại diện **giá trị đỉnh** hay **cạnh từ cha tới đỉnh** trước khi viết query.
+Working vertex-query HLD code is off by exactly one position at the LCA if applied unchanged to edge queries. Always clarify whether each `pos` represents a **vertex value** or the **parent-to-vertex edge** before writing queries.
 
-## 15. Những phép gộp **không giao hoán** cần xử lý chiều đường đi
+## 15. Non-Commutative Merges Requiring Path Direction
 
-Tổng, min, max và gcd đều không đổi khi đảo thứ tự các đoạn. Nhưng một số bài muốn:
+Sum, min, max, and gcd stay unchanged if you reverse segment order. However, some problems require:
 
-- Ghép ký tự/chuỗi theo thứ tự từ u tới v.
-- Nhân các ma trận theo thứ tự đường đi.
-- Hợp thành các hàm hoặc phép biến đổi không giao hoán.
+- Concatenating characters/strings in order from u to v.
+- Multiplying matrices along path order.
+- Composing non-commutative functions or transitions.
 
-Khi đó **không được chỉ gộp mọi đoạn vào một biến answer theo thứ tự tìm thấy**. Đoạn phía u đang được duyệt **từ dưới lên**, trong khi Segment Tree thường trả aggregate theo chiều pos tăng **từ đầu chuỗi xuống dưới**. Đảo chiều có thể thay đổi kết quả.
+In such cases, **you cannot fold every segment into a single `answer` variable in discovery order**. Segments on u's side are climbed **bottom-up**, whereas a Segment Tree typically aggregates by increasing `pos` **from chain head downward**. Reversing direction can change the result.
 
-Cách tổng quát:
+General solution:
 
-1. Dùng hai bộ tích lũy: **leftPart** cho phía u, **rightPart** cho phía v.
-2. Khi cắt một đoạn phía u, gộp nó theo chiều **từ u đi lên** vào cuối leftPart.
-3. Khi cắt một đoạn phía v, gộp nó theo chiều **từ trên đi xuống** vào **đầu** rightPart.
-4. Segment Tree cần trả được aggregate **forward** và **reverse** của đoạn (hoặc cấu trúc monoid thuận/ngược).
-5. Sau khi xử lý đoạn cùng head, ghép phần còn lại theo đúng chiều rồi kết hợp leftPart với rightPart.
+1. Maintain two accumulators: **`leftPart`** for u's side and **`rightPart`** for v's side.
+2. When extracting a segment on u's side, merge it in **upward direction from u** onto the end of `leftPart`.
+3. When extracting a segment on v's side, merge it in **downward direction** onto the **front** of `rightPart`.
+4. The Segment Tree must return both **forward** and **reverse** range aggregates (forward/reverse monoid).
+5. After handling the shared-head segment, merge it in the proper direction and combine `leftPart` with `rightPart`.
 
-Mã Java trong mục 12 dùng **sum/max giao hoán**, nên không cần các biến thể forward/reverse. Nếu đổi phép gộp thành nối chuỗi hoặc nhân ma trận mà giữ nguyên thuật toán ghép, sẽ sai.
+The Java code in Section 12 uses **commutative sum/max**, so it needs no forward/reverse variants. Switching to string concatenation or matrix multiplication without tracking path direction will fail.
 
-## 16. Cập nhật trên cả đường và cây con: HLD + lazy propagation
+## 16. Path and Subtree Range Updates: HLD + Lazy Propagation
 
-HLD chỉ là bước **chia đối tượng đường đi thành đoạn mảng**. Segment Tree quyết định loại update có thể làm nhanh.
+HLD only **splits paths into array segments**. The Segment Tree decides which updates can be performed fast.
 
-Nếu bài có:
+If a problem includes:
 
-- \`ADD_PATH(u,v,delta)\`: cộng delta vào mọi đỉnh trên đường.
-- \`SUM_PATH(u,v)\`: lấy tổng sau các update.
-- \`MAX_PATH(u,v)\`: lấy maximum sau các update.
+- `ADD_PATH(u,v,delta)`: add `delta` to all vertices on the path.
+- `SUM_PATH(u,v)`: query sum after updates.
+- `MAX_PATH(u,v)`: query maximum after updates.
 
-Ta có thể dùng **lazy segment tree hỗ trợ range add**:
+Use a **lazy segment tree supporting range add**:
 
-Với một đoạn dài len nhận thêm delta:
+Adding `delta` to a range of length `len`:
 
-**sum += delta·len**,
+**`sum += delta·len`**,
 
-**max += delta**,
+**`max += delta`**,
 
-và cộng delta vào lazy tag. Cần chú ý overflow khi tính delta·len hoặc tổng.
+and add `delta` to the lazy tag. Watch for overflow when computing `delta·len` or sums.
 
-HLD chia đường thành O(log n) đoạn, mỗi segment tree range add/query O(log n), nên:
+HLD breaks paths into O(log n) segments, and each lazy segment tree update/query takes O(log n), giving:
 
 - Path add: **O(log² n)**.
 - Path sum/max: **O(log² n)**.
-- Subtree add/query: **O(log n)** vì cây con là một đoạn.
+- Subtree add/query: **O(log n)** because a subtree is one contiguous segment.
 
-Nếu thao tác là **gán toàn bộ đoạn bằng x**, lazy tag lại có quy tắc khác với cộng đoạn. Không nên dùng chung mã update cộng và update gán mà không phân biệt cách compose lazy tags.
+If the operation is **range assign (setting every element to x)**, lazy tags have different composition rules from range add. Do not share the same lazy update logic between range add and range assign without handling tag composition carefully.
 
-### Khi chỉ cần tổng và cập nhật điểm
+### When Only Sums and Point Updates Are Needed
 
-Không nhất thiết phải dùng Segment Tree. **Fenwick Tree (BIT)** hỗ trợ point update và range sum bằng hai prefix sums trong O(log n); kết hợp HLD cũng cho O(log² n) truy vấn đường đi và O(log n) cập nhật điểm.
+A Segment Tree is not mandatory. A **Fenwick Tree (BIT)** supports point updates and range sums via two prefix sums in O(log n); paired with HLD, it likewise gives O(log² n) path queries and O(log n) point updates.
 
-Nhưng Fenwick Tree thông thường **không hỗ trợ range max tùy ý với point assignment** dễ dàng như Segment Tree. Nếu cần vừa sum vừa max, Segment Tree là lựa chọn trực tiếp hơn.
+However, a standard Fenwick Tree **does not support arbitrary range max with point assignments** as cleanly as a Segment Tree. When both sum and max are required, a Segment Tree is the direct choice.
 
-## 17. Cách kiểm thử HLD bằng lời giải chậm độc lập
+## 17. Testing HLD Against a Slow Independent Solution
 
-HLD có nhiều mảng và chỉ số, nên dễ có lỗi mà vẫn đúng ở các ví dụ dạng đường thẳng. Hãy xây một **oracle đơn giản** dành cho cây nhỏ:
+HLD juggles multiple arrays and index mappings, making subtle bugs easy to miss on path-shaped examples. Build a **simple oracle** for small trees:
 
-1. Với truy vấn \`path(u,v)\`, BFS từ u trong cây để tìm chuỗi cha của v; dựng lại các đỉnh trên đường duy nhất u–v.
-2. Tính tổng và maximum trực tiếp từ các đỉnh trên đường ấy.
-3. Với \`subtree(u)\`, dựng parent theo gốc 1 rồi duyệt các con của u để gom đúng tập đỉnh cây con.
-4. Với \`lca(u,v)\`, liệt kê tổ tiên của u, sau đó đi từ v lên cho đến khi gặp tổ tiên chung đầu tiên.
-5. Với \`setValue(u,x)\`, sửa mảng giá trị trực tiếp và kiểm tra các truy vấn sau cập nhật.
+1. For `path(u,v)`, run BFS from u in the tree to find parent chains to v; reconstruct the unique `u–v` vertices.
+2. Compute sum and max directly over those vertices.
+3. For `subtree(u)`, build parents rooted at 1 and traverse u's children to collect the exact subtree set.
+4. For `lca(u,v)`, list u's ancestors and walk up from v until hitting the first common ancestor.
+5. For `setValue(u,x)`, modify the value array directly and check subsequent queries.
 
-Không nên dùng cùng công thức \`head/pos\` trong oracle vì lỗi chung ở HLD có thể khiến hai phép kiểm tra đều sai như nhau.
+Never reuse `head/pos` formulas inside the oracle, as shared HLD bugs could make both pass erroneously.
 
-### Bộ ca biên thiết yếu
+### Essential Edge Test Cases
 
-| Ca | Điều cần kiểm tra |
+| Case | What to Verify |
 | --- | --- |
-| n=1 | path(u,u), subtree(u), LCA(u,u) đều hợp lệ |
-| Cây hình dây | Có chuỗi nặng dài, dễ bắt lỗi stack sâu |
-| Cây hình sao | Nhiều chuỗi một đỉnh và light edges |
-| Cây cân bằng | Nhiều light chains, tie giữa các con |
-| Đường u–v qua gốc | Không bỏ hoặc đếm đôi LCA |
-| u=v | Vertex path có đúng một giá trị |
-| Giá trị đều âm | Maximum không được mặc định bằng 0 |
-| Giá trị bằng 0 | Neutral cho sum đúng |
-| Nhiều point updates | Không dùng lại giá trị cũ trong Segment Tree |
-| Query subtree của lá | Trả đúng một đỉnh |
-| Query subtree của root | Trả toàn bộ n đỉnh |
-| Trọng số cạnh thay vì đỉnh | Đoạn cuối phải bỏ LCA theo quy ước edge |
-| Cây đầu vào có chu trình/self-loop | Phải từ chối nếu API đòi cây |
-| Nhãn đỉnh ngoài 1..n | Phải từ chối rõ ràng |
+| `n=1` | `path(u,u)`, `subtree(u)`, `LCA(u,u)` all valid |
+| Path tree | Long heavy chain, catches deep-stack bugs |
+| Star tree | Many single-vertex chains and light edges |
+| Balanced tree | Many light chains and child size ties |
+| Path `u–v` through root | Does not drop or double-count LCA |
+| `u=v` | Vertex path has exactly one value |
+| All negative values | Maximum must not default to 0 |
+| Zero values | Neutral for sum works properly |
+| Multiple point updates | Segment Tree does not serve stale values |
+| Subtree query on a leaf | Returns exactly one vertex |
+| Subtree query on the root | Returns all n vertices |
+| Edge weights instead of vertex weights | Final range excludes LCA per edge convention |
+| Cyclic or self-loop input | Rejected when API requires a tree |
+| Labels outside `1..n` | Explicitly rejected |
 
-Nếu code tự in một bảng \`head[],pos[],heavy[]\`, hãy nhớ có thể có nhiều HLD khác nhau khi size các con bằng nhau. Trong QA nên so **đáp án truy vấn**, không nên buộc cách đánh số duy nhất nếu tie-break không được đề quy định.
+If your code prints `head[],pos[],heavy[]`, remember multiple valid HLDs can exist when child sizes tie. In QA, compare **query answers** rather than enforcing one unique numbering unless a tie-breaker is specified.
 
-## 18. Những lỗi phổ biến
+## 18. Common Mistakes
 
-1. **Chọn heavy theo giá trị đỉnh/trọng số cạnh**, không theo size cây con; mất chứng minh số light edges O(log n).
-2. **Chọn nhiều hơn một heavy child** cho một đỉnh, khiến chuỗi phân nhánh.
-3. **Tính size theo thứ tự từ gốc xuống** trước khi biết size của con; phải tính bottom-up.
-4. **Nhầm head[u] với parent[u]**; head là đầu chuỗi, không phải cha trực tiếp.
-5. **Đánh số pos không làm chuỗi nặng liên tiếp**, rồi query một đoạn sai.
-6. **Coi mọi cây con liên tiếp khi không có heavy-first DFS order**, dẫn đến subtree query chứa đỉnh ngoài.
-7. **Dùng [pos[u],pos[v]] cho đường đi bất kỳ**, dù hai đỉnh thuộc chuỗi khác nhau.
-8. **Khi head khác nhau, nhảy phía đầu chuỗi nông hơn**, làm phức tạp hoặc sai lập luận tách đường.
-9. **Dời u về parent[u] thay vì parent[head[u]]** sau khi query cả chuỗi; dễ đếm lặp hoặc tăng số bước.
-10. **Không gộp đoạn cuối khi hai head giống nhau**, bỏ sót phần chứa LCA.
-11. **Đếm LCA hai lần**, nhất là khi viết hai nhánh riêng nhưng không phối hợp đoạn cuối.
-12. **Khi truy vấn trên cạnh, vẫn tính vị trí LCA**, làm dư một cạnh ngoài đường.
-13. **Khi truy vấn trên đỉnh, lại bỏ vị trí LCA**, làm thiếu một giá trị đỉnh.
-14. **Khởi tạo maximum trung hòa bằng 0** khi dữ liệu có số âm.
-15. **Không kiểm tra u=v**, bỏ qua đường dài một đỉnh hoặc xử lý đoạn rỗng sai.
-16. **Thay đổi giá trị đỉnh mà rebuild HLD toàn bộ**, dù chỉ cần point update.
-17. **Giả định point-update Segment Tree hỗ trợ range add**, rồi thực hiện từng đỉnh với thời gian quá lớn.
-18. **Dùng phép gộp không giao hoán nhưng không xét chiều đoạn**, làm sai nối chuỗi/nhân ma trận.
-19. **Đọc nhầm label 1-based với index 0-based**, gây lỗi array.
-20. **Dùng DFS đệ quy cho cây dây rất dài**, dễ StackOverflowError trong Java.
-21. **Đưa graph có chu trình hoặc không liên thông vào HLD tĩnh**, không còn là cây hợp lệ.
-22. **Nhầm HLD path query với shortest path trong graph tổng quát**, dù đường cây là duy nhất.
-23. **Không kiểm soát overflow long cho tổng**, tạo kết quả âm/dương sai.
-24. **Dùng Long.MIN_VALUE làm sentinel “không có giá trị” cho một đỉnh**, dù Long.MIN_VALUE là trọng số đỉnh hợp lệ; cần tách neutral aggregate khỏi dữ liệu.
-25. **Đổi cấu trúc cạnh mà không xây lại HLD**, khiến parent/head/pos lỗi thời.
-26. **Chỉ thử đường u→ancestor**, không thử u,v nằm ở hai nhánh khác nhau.
-27. **Chỉ so sum mà quên max trong QA**, bỏ qua lỗi neutral/merge.
-28. **Chỉ thử path nhưng không thử subtree**, không phát hiện sai thứ tự heavy-first.
-29. **Quên rằng root khác nhau có thể đổi LCA/subtree**, dù tập đỉnh trên path(u,v) không đổi.
-30. **Bắt buộc một cấu hình heavy khi các size bằng nhau**, dù nhiều lựa chọn đều đúng.
+1. **Choosing `heavy` by vertex value or edge weight** rather than subtree size; breaks the O(log n) light-edge proof.
+2. **Choosing more than one heavy child** for a vertex, causing chains to branch.
+3. **Computing `size` top-down** before children's sizes are ready; must be bottom-up.
+4. **Confusing `head[u]` with `parent[u]`**; `head` is the top of the chain, not the direct parent.
+5. **Assigning `pos` without making heavy chains contiguous**, querying wrong ranges.
+6. **Assuming every subtree is contiguous without heavy-first DFS order**, letting subtree queries include outside vertices.
+7. **Querying `[pos[u],pos[v]]` for an arbitrary path**, even when the two vertices lie on different chains.
+8. **Jumping the shallower chain head when heads differ**, complicating or breaking path splitting.
+9. **Advancing u to `parent[u]` instead of `parent[head[u]]`** after querying a chain; double-counts or adds unnecessary steps.
+10. **Forgetting the final segment when both heads coincide**, omitting the LCA portion.
+11. **Double-counting the LCA**, especially when coding two separate upward climbs without coordinating the final range.
+12. **Including the LCA's position in edge-weight queries**, adding an extra edge outside the path.
+13. **Excluding the LCA's position in vertex-weight queries**, dropping one vertex's value.
+14. **Initializing maximum identity to 0** when inputs can be negative.
+15. **Not checking `u=v`**, skipping single-vertex paths or handling empty intervals wrongly.
+16. **Rebuilding all of HLD when a vertex value changes**, when only a point update is needed.
+17. **Assuming a point-update Segment Tree handles range add**, updating path vertices one by one slowly.
+18. **Using a non-commutative merge without tracking path direction**, breaking string concatenation or matrix products.
+19. **Mixing 1-based labels with 0-based indices**, causing array index errors.
+20. **Using recursive DFS on very long path trees**, risking `StackOverflowError` in Java.
+21. **Feeding cyclic or disconnected graphs into static HLD**, violating tree preconditions.
+22. **Confusing HLD path queries with shortest paths in general graphs**, whereas tree paths are unique.
+23. **Not guarding `long` overflow in sums**, producing wrapped positive/negative results.
+24. **Using `Long.MIN_VALUE` as a “no value” sentinel for vertices**, even though it may be a valid weight; separate neutral aggregates from data.
+25. **Modifying edge topology without rebuilding HLD**, leaving `parent/head/pos` stale.
+26. **Testing only `u→ancestor` paths**, never testing `u,v` in separate branches.
+27. **Checking only sums and ignoring max in QA**, missing neutral/merge bugs.
+28. **Testing only paths and not subtrees**, missing heavy-first ordering bugs.
+29. **Forgetting that changing the root alters LCA/subtrees**, even though the set of vertices on `path(u,v)` is unchanged.
+30. **Enforcing one heavy assignment on tied sizes**, when multiple valid choices exist.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** HLD dùng để chuyển bài toán gì thành bài toán đoạn mảng?  
-**Đáp án:** Truy vấn và cập nhật trên đường đi hoặc cây con trong một cây có gốc, thông qua các đoạn liên tiếp của base[].
+**Question 1.** What problem does HLD turn into array range problems?  
+**Answer:** Path and subtree queries/updates on a rooted tree, via contiguous segments of `base[]`.
 
-**Câu 2.** Heavy child được chọn theo tiêu chí gì?  
-**Đáp án:** Một con có \`size[child]\` lớn nhất trong các con của đỉnh hiện tại.
+**Question 2.** How is a heavy child chosen?  
+**Answer:** A child with the largest `size[child]` among the current vertex's children.
 
-**Câu 3.** Vì sao con nhẹ có size nhỏ hơn một nửa size cha?  
-**Đáp án:** Heavy child có size ít nhất bằng con nhẹ; cộng hai cây con và đỉnh cha cho size[parent]≥1+2·size[light].
+**Question 3.** Why does a light child have size less than half its parent's size?  
+**Answer:** The heavy child is at least as large as the light child; adding both subtrees and the parent gives `size[parent]≥1+2·size[light]`.
 
-**Câu 4.** Một đường đi cắt qua bao nhiêu chuỗi nặng trong trường hợp xấu?  
-**Đáp án:** O(log n) đoạn, do số cạnh nhẹ trên mỗi nhánh lên gốc là O(log n).
+**Question 4.** How many heavy chains does a path cross in the worst case?  
+**Answer:** O(log n) segments, because any branch to the root has O(log n) light edges.
 
-**Câu 5.** Truy vấn đường đi bằng HLD + Segment Tree mất thời gian bao nhiêu?  
-**Đáp án:** O(log² n) với mỗi đoạn O(log n).
+**Question 5.** How fast is a path query with HLD + Segment Tree?  
+**Answer:** O(log² n), with O(log n) per segment.
 
-**Câu 6.** Cập nhật giá trị một đỉnh mất thời gian bao nhiêu?  
-**Đáp án:** O(log n), chỉ cập nhật Segment Tree tại pos[u].
+**Question 6.** How fast is a single-vertex value update?  
+**Answer:** O(log n), updating only `pos[u]` in the Segment Tree.
 
-**Câu 7.** Cây con của u chiếm đoạn nào khi đánh số heavy-first?  
-**Đáp án:** [pos[u], pos[u]+size[u]−1].
+**Question 7.** What range does u's subtree occupy under heavy-first numbering?  
+**Answer:** `[pos[u], pos[u]+size[u]−1]`.
 
-**Câu 8.** Khi hai đỉnh nằm cùng chuỗi, với truy vấn trên đỉnh lấy đoạn nào?  
-**Đáp án:** [pos[đỉnh nông hơn],pos[đỉnh sâu hơn]], tính cả LCA.
+**Question 8.** When both vertices lie on the same chain, what range is queried for vertex values?  
+**Answer:** `[pos[shallower vertex],pos[deeper vertex]]`, including the LCA.
 
-**Câu 9.** Với truy vấn trên cạnh, đoạn cuối khác thế nào?  
-**Đáp án:** Bỏ vị trí của đỉnh nông hơn/LCA, dùng [pos[LCA]+1,pos[đỉnh sâu hơn]].
+**Question 9.** How does that final range differ for edge queries?  
+**Answer:** Exclude the shallower vertex/LCA's slot: use `[pos[LCA]+1,pos[deeper vertex]]`.
 
-**Câu 10.** Vì sao maximum trung hòa nên là −∞ thay vì 0?  
-**Đáp án:** Một đường có tất cả giá trị âm vẫn phải trả maximum âm; 0 sẽ làm sai.
+**Question 10.** Why should the identity for max be `−∞` rather than 0?  
+**Answer:** A path with all negative values must return a negative maximum; 0 would override it incorrectly.
 
-**Câu 11.** Tại sao HLD không cần rebuild khi đổi giá trị đỉnh?  
-**Đáp án:** Heavy/head/pos được xác định bởi cấu trúc cây và size, không bởi giá trị dữ liệu.
+**Question 11.** Why doesn't HLD need rebuilding when vertex values change?  
+**Answer:** `heavy/head/pos` depend only on tree structure and sizes, not data values.
 
-**Câu 12.** Đường 4–7 trong ví dụ trước cập nhật có sum/max bao nhiêu?  
-**Đáp án:** Tổng 17, max 7.
+**Question 12.** On path `4–7` in the example before updates, what are sum and max?  
+**Answer:** Sum 17, max 7.
 
-**Câu 13.** Sau SET(6,10), đường 4–7 có sum/max bao nhiêu?  
-**Đáp án:** Tổng 30, max 10.
+**Question 13.** After `SET(6,10)`, what are sum and max on path `4–7`?  
+**Answer:** Sum 30, max 10.
 
-**Câu 14.** Khi chỉ cần LCA, có thể dùng HLD không?  
-**Đáp án:** Có, nhảy qua head sâu hơn cho đến khi cùng chuỗi, trong O(log n).
+**Question 14.** Can HLD find LCA on its own?  
+**Answer:** Yes, by advancing the deeper chain head upward until both share a chain, in O(log n).
 
-**Câu 15.** Có thể dùng nguyên thuật toán gộp sum/max để nối chuỗi ký tự theo thứ tự u→v không?  
-**Đáp án:** Không; nối chuỗi không giao hoán, phải giữ chiều các đoạn và gộp trái/phải đúng thứ tự.
+**Question 15.** Can the exact same sum/max merge logic concatenate strings in `u→v` order?  
+**Answer:** No; string concatenation is non-commutative, so segment directions and left/right merging order must be preserved.
 
-**Câu 16.** Nếu graph thay đổi cạnh liên tục, HLD tĩnh có tự cập nhật không?  
-**Đáp án:** Không. Cần xây lại hoặc dùng một cấu trúc hỗ trợ cây động.
+**Question 16.** If edges change continuously, does static HLD update automatically?  
+**Answer:** No. You must rebuild or use a dynamic tree data structure.
 
-## 20. Tổng kết và checklist triển khai
+## 20. Summary and Implementation Checklist
 
-Một quy trình xây HLD đáng tin cậy:
+A reliable HLD workflow:
 
-1. **Xác minh input là cây** và quyết định gốc, ví dụ đỉnh 1.
-2. Duyệt cây để tính parent, depth và thứ tự đỉnh.
-3. Tính **size bottom-up**; chọn heavy child có size lớn nhất.
-4. Phân rã thành các chuỗi nặng, tạo head, pos và vertexAtPos bằng **heavy-first order**.
-5. Gán dữ liệu đỉnh vào \`base[pos[u]]=a[u]\`.
-6. Xây Segment Tree theo phép gộp cần thiết.
-7. Với path(u,v), cắt các đoạn từ **đầu chuỗi sâu hơn** cho đến khi hai head trùng nhau; lấy đoạn cuối chứa LCA **đúng một lần** đối với vertex query.
-8. Với point update(u,x), chỉ sửa Segment Tree ở pos[u].
-9. Với subtree(u), lấy đoạn [pos[u],pos[u]+size[u]−1] nếu thứ tự heavy-first bảo đảm liên tiếp.
-10. Với trọng số **trên cạnh**, lưu tại pos của đỉnh con và **bỏ LCA ở đoạn cuối**.
-11. Với phép gộp **không giao hoán**, quản lý thứ tự trái/phải và chiều đoạn riêng.
-12. Kiểm thử trên cây dây, sao, cân bằng, giá trị âm, u=v, cập nhật nhiều lần, và so trực tiếp với đường tìm bằng BFS trên cây nhỏ.
+1. **Validate the input is a tree** and fix a root, e.g., vertex 1.
+2. Traverse the tree to compute `parent`, `depth`, and vertex order.
+3. Compute **sizes bottom-up**; select a largest-subtree child as `heavy`.
+4. Decompose into heavy chains, computing `head`, `pos`, and `vertexAtPos` in **heavy-first order**.
+5. Populate `base[pos[u]]=a[u]`.
+6. Build a Segment Tree for the required merge operation.
+7. For `path(u,v)`, peel segments from the **deeper chain head** until both heads match; include the final range containing the LCA **once** for vertex queries.
+8. For `point update(u,x)`, update only `pos[u]` in the Segment Tree.
+9. For `subtree(u)`, query `[pos[u],pos[u]+size[u]−1]` when heavy-first order guarantees contiguity.
+10. For **edge** weights, store them at the child's `pos` and **exclude the LCA slot** in the final range.
+11. For **non-commutative** merges, manage left/right accumulators and forward/reverse directions separately.
+12. Test on path trees, stars, balanced trees, negative values, `u=v`, repeated updates, and compare directly against BFS paths on small trees.
 
-**Cốt lõi để nhớ:** HLD làm cho mỗi đường đi trên cây trở thành **O(log n) đoạn trong mảng**. Segment Tree xử lý mỗi đoạn trong O(log n), tạo tổng thời gian **O(log² n)**, trong khi việc chọn heavy child theo **kích thước cây con** chính là lý do số lần đổi chuỗi chỉ tăng theo log n.
+**Core takeaway:** HLD turns any tree path into **O(log n) array segments**. A Segment Tree processes each segment in O(log n), yielding **O(log² n)** total query time, while picking heavy children by **subtree size** is what keeps chain transitions logarithmic in n.

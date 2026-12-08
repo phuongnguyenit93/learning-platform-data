@@ -1,26 +1,26 @@
-# Vị trí nhiều điểm chuyển bộ lập lịch và chi phí chuyển ngữ cảnh
+# Placing Multiple Scheduler Boundaries and Context-Switching Overhead
 
-Trong một pipeline Reactor, việc chuyển sang scheduler khác có thể giúp tách công việc blocking khỏi event loop, đưa phép tính CPU sang nhóm thread phù hợp hoặc gom thao tác cập nhật vào một luồng xử lý riêng. Tuy nhiên, mỗi điểm chuyển lịch cũng tạo thêm công việc điều phối. Nếu đặt `publishOn` liên tục mà không có lý do rõ ràng, pipeline có thể tốn thời gian đưa tín hiệu qua hàng đợi, lập lịch task và chuyển giữa các thread mà không tăng được năng lực xử lý.
+In a Reactor pipeline, switching to another scheduler can help separate blocking work from the event loop, move CPU computations to an appropriate thread pool, or funnel state updates onto a dedicated execution lane. However, every scheduling boundary also creates extra coordination work. If `publishOn` is placed repeatedly without a clear reason, the pipeline can spend time pushing signals through queues, scheduling tasks, and switching between threads without increasing processing capacity.
 
-Bài học thuộc chương **Luồng thực thi** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là vị trí đặt nhiều ranh giới scheduler, sự khác nhau giữa `publishOn` và `subscribeOn`, cùng chi phí thực tế của việc chuyển ngữ cảnh.
+This lesson belongs to the **Execution Schedulers** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is the placement of multiple scheduler boundaries, the difference between `publishOn` and `subscribeOn`, and the practical cost of context switching.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Dự đoán phần nào của pipeline chạy trên scheduler nào khi có nhiều `publishOn`.
-- Giải thích vì sao `subscribeOn` không tạo ranh giới chuyển thread cho từng toán tử downstream.
-- Nhận diện các điểm chuyển lịch thừa và tác động đến latency, throughput, bộ nhớ.
-- Phân biệt việc Reactor chuyển task giữa worker với context switch ở cấp hệ điều hành.
-- Đặt ranh giới scheduler quanh công việc blocking, CPU-bound và thao tác cần thứ tự.
-- Kiểm tra thread thực thi và hành vi pipeline mà không dựa vào giả định về tên thread.
+- Predict which part of a pipeline runs on which scheduler when multiple `publishOn` calls are present.
+- Explain why `subscribeOn` does not create thread-switching boundaries for individual downstream operators.
+- Identify redundant scheduling boundaries and their impact on latency, throughput, and memory.
+- Distinguish Reactor task handoffs between workers from operating-system-level context switches.
+- Place scheduler boundaries around blocking work, CPU-bound work, and operations requiring ordering.
+- Verify execution threads and pipeline behavior without relying on assumptions about thread names.
 
-## 1. Scheduler boundary là gì?
+## 1. What is a scheduler boundary?
 
-Scheduler quyết định nơi một phần công việc reactive được thực thi. Trong Reactor, hai toán tử thường dùng để điều khiển scheduler là:
+A scheduler determines where a piece of reactive work is executed. In Reactor, the two operators commonly used to control schedulers are:
 
-- `subscribeOn(scheduler)`: điều phối quá trình subscribe và các yêu cầu upstream trên scheduler được chọn. Nó chủ yếu quyết định nơi nguồn được subscribe.
-- `publishOn(scheduler)`: tạo ranh giới thực thi cho các tín hiệu đi xuống phía sau toán tử. Các toán tử downstream tiếp theo chạy trên worker của scheduler đó cho đến khi có ranh giới khác thay đổi nơi thực thi.
+- `subscribeOn(scheduler)`: schedules the subscription process and upstream requests on the chosen scheduler. It primarily determines where the source is subscribed.
+- `publishOn(scheduler)`: creates an execution boundary for signals flowing downstream after the operator. Subsequent downstream operators run on a worker of that scheduler until another boundary changes the execution venue.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Integer> values = Flux.range(1, 3)
@@ -31,56 +31,56 @@ Flux<Integer> values = Flux.range(1, 3)
     .map(value -> updateViewModel(value));
 ```
 
-Có hai ranh giới `publishOn`:
+There are two `publishOn` boundaries:
 
-1. Trước `calculate`: tín hiệu downstream được chuyển sang worker của `Schedulers.parallel()`.
-2. Trước `updateViewModel`: tín hiệu được chuyển sang worker của `Schedulers.single()`.
+1. Before `calculate`: downstream signals are shifted onto a worker of `Schedulers.parallel()`.
+2. Before `updateViewModel`: signals are shifted onto a worker of `Schedulers.single()`.
 
-`decode` nằm trước ranh giới đầu tiên nên chạy trên thread phát tín hiệu upstream. `calculate` chạy sau ranh giới thứ nhất. `updateViewModel` chạy sau ranh giới thứ hai.
+`decode` sits before the first boundary and thus runs on the thread emitting upstream signals. `calculate` runs after the first boundary. `updateViewModel` runs after the second boundary.
 
-Một ranh giới scheduler không nhất thiết đồng nghĩa với việc tên thread luôn thay đổi. Scheduler có thể cấp worker dùng cùng một thread nền, hoặc worker mới có thể được thực thi trên thread đã dùng trước đó. Điều được bảo đảm là nơi thực thi downstream được điều phối qua scheduler đã chọn, không phải mỗi tín hiệu chắc chắn chuyển sang một thread hệ điều hành khác.
+A scheduler boundary does not necessarily mean the thread name always changes. A scheduler may assign a worker backed by the same underlying thread, or a new worker might execute on a previously used thread. What is guaranteed is that downstream execution is scheduled through the selected scheduler, not that every signal inevitably transitions to a different OS thread.
 
-## 2. Nhiều `publishOn`: mỗi vị trí ảnh hưởng phần downstream
+## 2. Multiple `publishOn` calls: each position affects its downstream
 
-Mỗi `publishOn` có hiệu lực từ vị trí của nó trở đi. Vì vậy, khi có nhiều điểm chuyển lịch, hãy đọc pipeline từ trên xuống và xác định vùng thực thi giữa hai ranh giới.
+Each `publishOn` takes effect from its position onward. Therefore, when there are multiple switching points, read the pipeline from top to bottom and identify the execution region between every two boundaries.
 
 ```java
 Flux<Result> results = source
-    .map(this::parse)                              // Vùng A
-    .publishOn(Schedulers.parallel())              // Ranh giới 1
-    .map(this::calculate)                          // Vùng B
+    .map(this::parse)                              // Region A
+    .publishOn(Schedulers.parallel())              // Boundary 1
+    .map(this::calculate)                          // Region B
     .filter(this::isRelevant)
-    .publishOn(Schedulers.boundedElastic())         // Ranh giới 2
-    .map(this::callBlockingLegacyService)           // Vùng C
-    .publishOn(Schedulers.single())                 // Ranh giới 3
-    .doOnNext(this::updateLocalProjection);         // Vùng D
+    .publishOn(Schedulers.boundedElastic())         // Boundary 2
+    .map(this::callBlockingLegacyService)           // Region C
+    .publishOn(Schedulers.single())                 // Boundary 3
+    .doOnNext(this::updateLocalProjection);         // Region D
 ```
 
-| Vùng | Toán tử | Scheduler thực thi |
+| Region | Operators | Execution scheduler |
 |---|---|---|
-| A | `parse` | Thread phát tín hiệu từ `source` hoặc scheduler đã được cấu hình upstream. |
-| B | `calculate`, `isRelevant` | Worker của `Schedulers.parallel()`. |
-| C | `callBlockingLegacyService` | Worker của `Schedulers.boundedElastic()`. |
-| D | `updateLocalProjection` | Worker của `Schedulers.single()`. |
+| A | `parse` | Signal-emitting thread from `source` or a scheduler configured upstream. |
+| B | `calculate`, `isRelevant` | Worker of `Schedulers.parallel()`. |
+| C | `callBlockingLegacyService` | Worker of `Schedulers.boundedElastic()`. |
+| D | `updateLocalProjection` | Worker of `Schedulers.single()`. |
 
-Các toán tử đồng bộ nằm giữa hai ranh giới thường dùng chung worker xử lý tín hiệu của vùng đó. Không cần đặt một `publishOn` trước mỗi `map` hoặc `filter`. Chỉ thêm ranh giới khi có lý do thay đổi execution context, chẳng hạn chuyển từ xử lý CPU sang API blocking hoặc sang một vùng cần tuần tự hóa.
+Synchronous operators situated between two boundaries typically share the signal-processing worker of that region. There is no need to put a `publishOn` before every `map` or `filter`. Only add a boundary when there is a reason to change the execution context, such as moving from CPU processing to a blocking API or to a region requiring serialization.
 
-### Ranh giới có thể hữu ích
+### Potentially useful boundaries
 
-- Trước một đoạn xử lý blocking để không chặn event loop.
-- Trước một nhóm phép tính CPU-bound cần chạy trên scheduler dành cho CPU.
-- Trước một vùng cập nhật trạng thái cần chạy tuần tự trên một worker.
-- Sau một nguồn có thread callback riêng để đưa các tín hiệu tiếp theo về execution context mà ứng dụng kiểm soát.
+- Before a blocking segment so as not to block the event loop.
+- Before a group of CPU-bound calculations that need to run on a CPU-oriented scheduler.
+- Before a state-updating segment that needs to run sequentially on a single worker.
+- After a source with its own callback thread to bring subsequent signals back onto an application-controlled execution context.
 
-### Ranh giới thường không cần thiết
+### Usually unnecessary boundaries
 
-- Giữa hai toán tử đồng bộ nhẹ chỉ vì muốn “tách” từng bước.
-- Lặp lại cùng một `publishOn` giữa các `map` mà không có yêu cầu đổi execution context.
-- Chuyển qua lại giữa nhiều scheduler cho một phép biến đổi nhỏ, khiến chi phí điều phối lớn hơn công việc thực tế.
+- Between two lightweight synchronous operators merely to "separate" individual steps.
+- Repeating the same `publishOn` between `map` steps with no requirement to change execution context.
+- Bouncing back and forth between multiple schedulers for trivial transformations, causing scheduling overhead to exceed actual work.
 
-## 3. `subscribeOn` không phân vùng từng đoạn xử lý
+## 3. `subscribeOn` does not partition individual processing segments
 
-`subscribeOn` điều phối quá trình subscribe nguồn và các yêu cầu upstream. Vị trí của nó trong chuỗi không có ý nghĩa phân vùng downstream giống `publishOn`.
+`subscribeOn` schedules source subscription and upstream requests. Its position in the chain does not have downstream partitioning semantics like `publishOn`.
 
 ```java
 Flux<Integer> values = Flux.range(1, 3)
@@ -91,9 +91,9 @@ Flux<Integer> values = Flux.range(1, 3)
     .map(value -> logAndReturn("map-2", value));
 ```
 
-Trong ví dụ này, các `subscribeOn` có thể tạo thêm lần điều phối trong quá trình subscription/request. `subscribeOn` gần nguồn nhất quyết định scheduler nơi nguồn được subscribe. Nhưng chúng không tạo ra ranh giới `onNext` riêng để `map-1` chạy trên `single` còn `map-2` chạy trên `boundedElastic`. Khi nguồn phát đồng bộ, tín hiệu thường đi tiếp trên thread phát của nguồn cho đến `publishOn` đầu tiên.
+In this example, multiple `subscribeOn` calls may add extra scheduling steps during subscription/request. The `subscribeOn` closest to the source determines the scheduler on which the source is subscribed. However, they do not create separate `onNext` boundaries so that `map-1` runs on `single` while `map-2` runs on `boundedElastic`. When the source emits synchronously, signals usually proceed on the source's emitting thread up to the first `publishOn`.
 
-Nếu mục tiêu là đưa một nguồn blocking sang `boundedElastic`, thường chỉ cần đặt một `subscribeOn` gần nguồn:
+If the goal is to move a blocking source onto `boundedElastic`, a single `subscribeOn` near the source is usually sufficient:
 
 ```java
 Mono<LegacyRecord> record = Mono.fromCallable(
@@ -104,27 +104,27 @@ Mono<LegacyRecord> record = Mono.fromCallable(
     .map(this::transform);
 ```
 
-`fromCallable` trì hoãn việc gọi `fetchRecord` đến khi subscribe. `subscribeOn` đưa thao tác blocking đó sang `boundedElastic`. Khi kết quả phát ra, `publishOn` chuyển phần xử lý `transform` sang `parallel`.
+`fromCallable` defers invoking `fetchRecord` until subscribe. `subscribeOn` shifts that blocking operation onto `boundedElastic`. When the result is emitted, `publishOn` moves `transform` processing onto `parallel`.
 
-Không thêm nhiều `subscribeOn` để cố gắng điều khiển từng đoạn `map`. Nếu cần thay đổi thread xử lý tín hiệu ở một vị trí cụ thể, dùng `publishOn` tại vị trí đó.
+Do not add multiple `subscribeOn` calls trying to control individual `map` segments. If you need to change the thread processing signals at a specific point, use `publishOn` at that point.
 
-## 4. Chi phí của một scheduler boundary
+## 4. The cost of a scheduler boundary
 
-Một ranh giới `publishOn` có thể tạo ra nhiều loại chi phí:
+A `publishOn` boundary can introduce several types of overhead:
 
-1. **Đưa tín hiệu vào hàng đợi:** tín hiệu upstream cần được chuyển giao cho worker downstream. Tùy operator và cấu hình, Reactor sử dụng queue/prefetch để đệm các phần tử.
-2. **Lập lịch công việc:** worker cần được đánh thức hoặc nhận task để tiếp tục xử lý. Việc submit và dispatch task có chi phí dù thread nền đã tồn tại.
-3. **Đồng bộ giữa các thread:** cơ chế chuyển giao phải bảo đảm visibility và phối hợp truy cập queue, trạng thái và demand.
-4. **Chi phí cache và locality:** khi xử lý chuyển sang thread khác, dữ liệu nóng trong CPU cache có thể không còn thuận lợi như trước.
-5. **Context switch ở cấp hệ điều hành:** nếu thread đang chạy bị thay bằng thread khác, hệ điều hành phải lưu và khôi phục trạng thái thực thi. Đây là một phần chi phí có thể xuất hiện, nhưng không phải mọi scheduler boundary đều gây một OS context switch.
+1. **Enqueuing signals:** upstream signals must be handed off to the downstream worker. Depending on the operator and configuration, Reactor uses queues/prefetching to buffer elements.
+2. **Task scheduling:** the worker must be woken up or receive a task to continue processing. Submitting and dispatching tasks has overhead even when the backing thread already exists.
+3. **Cross-thread synchronization:** the handoff mechanism must guarantee visibility and coordinate access to queues, state, and demand.
+4. **Cache and locality costs:** when processing moves to another thread, hot data in the CPU cache may no longer be favorable.
+5. **OS-level context switch:** if the currently running thread is swapped out for another thread, the operating system must save and restore execution state. This cost can occur, though not every scheduler boundary causes an OS context switch.
 
-Điểm cuối cần được hiểu chính xác: Reactor scheduling handoff và OS context switch không phải một khái niệm. `publishOn` tạo điểm chuyển giao công việc trong pipeline. Nếu worker tiếp tục chạy trên thread đang rảnh hoặc cùng thread nền, có thể không có lần chuyển thread hệ điều hành nào tại ranh giới đó. Dù vậy, queueing và scheduling vẫn có overhead.
+The final point must be understood accurately: a Reactor scheduling handoff and an OS context switch are not the same concept. `publishOn` creates a work-handoff point in the pipeline. If the worker continues on an idle thread or the same backing thread, there may be no OS thread switch at that boundary. Even so, queueing and scheduling still carry overhead.
 
-Với một phép tính rất nhỏ như cộng hai số, chi phí chuyển lịch có thể lớn hơn chính phép tính. Với một thao tác blocking kéo dài hàng chục mili giây, chi phí chuyển lịch nhỏ thường đáng chấp nhận để bảo vệ event loop.
+For a tiny computation like adding two numbers, scheduling overhead can exceed the computation itself. For a blocking operation lasting tens of milliseconds, small scheduling overhead is usually well worth paying to protect the event loop.
 
-## 5. Nhiều boundary có thể tăng buffering và latency
+## 5. Multiple boundaries can increase buffering and latency
 
-`publishOn` có thể prefetch phần tử upstream vào hàng đợi để worker downstream xử lý. Overload cho phép chỉ định prefetch:
+`publishOn` can prefetch upstream elements into a queue for the downstream worker to process. An overload allows specifying prefetch:
 
 ```java
 Flux<Result> results = source
@@ -134,33 +134,33 @@ Flux<Result> results = source
     .map(this::secondStage);
 ```
 
-Các con số `32` và `16` là giới hạn prefetch cho từng boundary trong ví dụ, không phải số phần tử mỗi giây và cũng không phải giới hạn tổng số phần tử toàn pipeline. Khi có nhiều boundary, mỗi boundary có thể giữ phần tử đang chờ của riêng nó. Điều đó ảnh hưởng đến:
+The numbers `32` and `16` are prefetch limits for each boundary in the example, not elements per second and not a global pipeline element limit. With multiple boundaries, each boundary can hold its own pending elements. That affects:
 
-- Số phần tử đang nằm trong bộ đệm ở các vùng khác nhau.
-- Lượng bộ nhớ tiêu thụ khi payload lớn.
-- Thời gian một phần tử chờ trước khi đến bước tiếp theo.
-- Cách demand được truyền ngược qua các ranh giới.
+- The number of elements sitting in buffers across different regions.
+- Memory consumption when payloads are large.
+- The time an element waits before reaching the next step.
+- How demand propagates backward across boundaries.
 
-Một pipeline có nhiều queue có thể hấp thụ burst ngắn, nhưng cũng có thể che giấu việc downstream chậm bằng cách tích lũy latency và bộ nhớ. Hãy chọn prefetch dựa trên kích thước payload, tốc độ xử lý, khả năng burst và giới hạn bộ nhớ; đừng tăng prefetch chỉ để làm số liệu throughput ngắn hạn đẹp hơn.
+A pipeline with multiple queues can absorb short bursts, yet can also mask a slow downstream by accumulating latency and memory. Choose prefetch based on payload size, processing speed, burst capacity, and memory limits; do not increase prefetch merely to make short-term throughput numbers look better.
 
-### Ví dụ về hàng đợi tích lũy
+### Example of queue accumulation
 
-Giả sử nguồn phát 10.000 sự kiện/giây, vùng A xử lý 9.000/giây và vùng B chỉ xử lý 2.000/giây. Nếu giữa A và B có queue, phần tử sẽ tích lũy tại đó vì tốc độ đến lớn hơn tốc độ tiêu thụ. Thêm một `publishOn` nữa phía sau B không làm B xử lý nhanh hơn; nó có thể chỉ chuyển điểm tích lũy sang queue tiếp theo.
+Suppose a source emits 10,000 events/second, region A processes 9,000/second, and region B processes only 2,000/second. If there is a queue between A and B, elements accumulate there because the arrival rate exceeds the consumption rate. Adding another `publishOn` after B does not make B process faster; it may simply shift the accumulation point to the next queue.
 
-Khi thấy latency tăng, hãy tìm đoạn có tốc độ tiêu thụ thấp hơn tốc độ đầu vào, đo queue/prefetch và kiểm tra thời gian xử lý mỗi bước. Đừng mặc định rằng thêm scheduler sẽ giải quyết được nút thắt.
+When latency rises, locate the segment whose consumption rate is lower than the input rate, measure queues/prefetch, and inspect processing time per step. Do not assume that adding schedulers will resolve a bottleneck.
 
-## 6. Chọn scheduler theo loại công việc
+## 6. Choosing a scheduler by workload type
 
-Chọn scheduler theo tính chất công việc và thời gian sống của nó:
+Choose a scheduler according to the nature of the work and its lifetime:
 
-| Scheduler | Dùng cho | Điều cần tránh |
+| Scheduler | Use for | What to avoid |
 |---|---|---|
-| `Schedulers.parallel()` | Công việc CPU-bound, ngắn, không blocking. | Chờ I/O đồng bộ, sleep hoặc khóa lâu trên worker. |
-| `Schedulers.boundedElastic()` | API blocking hoặc tác vụ có thể chờ I/O, với số thread được giới hạn. | Dùng như pool vô hạn hoặc chuyển mọi toán tử nhẹ sang đây. |
-| `Schedulers.single()` | Một luồng xử lý tuần tự dùng chung. | Công việc blocking dài làm nghẽn mọi tác vụ dùng scheduler đó. |
-| `Schedulers.immediate()` | Thực thi ngay trên thread gọi hiện tại. | Mong đợi chuyển thread hoặc bất đồng bộ. |
+| `Schedulers.parallel()` | Short, non-blocking CPU-bound work. | Synchronous I/O waits, sleeping, or long locks on workers. |
+| `Schedulers.boundedElastic()` | Blocking APIs or tasks that may wait for I/O, with bounded threads. | Treating as an unbounded pool or moving every lightweight operator here. |
+| `Schedulers.single()` | A single shared sequential processing lane. | Long blocking work stalling all tasks using that scheduler. |
+| `Schedulers.immediate()` | Immediate execution on the current calling thread. | Expecting thread switching or asynchronous execution. |
 
-Ví dụ, một pipeline có thể đọc từ thư viện blocking, tính toán và cập nhật projection tuần tự:
+For example, a pipeline may read from a blocking library, perform a calculation, and update a projection sequentially:
 
 ```java
 Mono<EnrichedOrder> enrichedOrder = Mono.fromCallable(
@@ -173,17 +173,17 @@ Mono<EnrichedOrder> enrichedOrder = Mono.fromCallable(
     .map(this::updateProjection);
 ```
 
-Đây là ba execution context có chủ đích:
+These are three deliberate execution contexts:
 
-- Đọc dữ liệu blocking trên `boundedElastic`.
-- Tính toán CPU trên `parallel`.
-- Cập nhật projection theo một luồng tuần tự trên `single`.
+- Blocking data read on `boundedElastic`.
+- CPU calculation on `parallel`.
+- Sequential projection update on `single`.
 
-Nếu `updateProjection` cũng là thao tác blocking, `single` có thể trở thành nút thắt. Nếu projection có thể được cập nhật đồng thời an toàn, không nhất thiết phải chuyển sang một scheduler single. Mỗi boundary phải xuất phát từ yêu cầu thực tế về blocking, CPU hoặc thứ tự.
+If `updateProjection` is also a blocking operation, `single` can become a bottleneck. If the projection can be safely updated concurrently, switching to a `single` scheduler is not strictly necessary. Every boundary must stem from an actual requirement regarding blocking, CPU, or ordering.
 
-## 7. Không chuyển qua lại giữa scheduler một cách máy móc
+## 7. Do not bounce mechanically between schedulers
 
-Một anti-pattern thường gặp là đặt `publishOn` trước và sau gần như mọi operator:
+A common anti-pattern is placing `publishOn` before and after almost every operator:
 
 ```java
 Flux<Result> inefficient = source
@@ -197,9 +197,9 @@ Flux<Result> inefficient = source
     .map(this::format);
 ```
 
-Nếu `normalize` không blocking và `parse`, `filter`, `format` đều là thao tác nhẹ, các lần chuyển lịch này có thể không mang lại lợi ích. Chúng tạo thêm handoff, queue và độ trễ.
+If `normalize` is non-blocking and `parse`, `filter`, and `format` are all lightweight operations, these scheduler switches may yield no benefit. They add handoffs, queues, and latency.
 
-Hãy gom các operator đồng bộ có cùng yêu cầu thực thi thành một vùng:
+Group synchronous operators with the same execution requirements into one region:
 
 ```java
 Flux<Result> grouped = source
@@ -211,17 +211,17 @@ Flux<Result> grouped = source
     .map(this::format);
 ```
 
-Ví dụ đã giảm số boundary và gom các bước CPU-bound cùng một vùng. Trong thực tế, nếu `format` không cần chạy tuần tự, thậm chí có thể bỏ boundary `single`. Hãy giữ số lần chuyển lịch tối thiểu để đáp ứng đúng yêu cầu của pipeline.
+The example reduces the number of boundaries and groups CPU-bound steps into one region. In practice, if `format` does not need to run sequentially, the `single` boundary can even be removed. Keep the number of scheduler switches to the minimum needed to satisfy the pipeline's requirements.
 
-### Một scheduler dùng chung không có nghĩa một worker duy nhất
+### A shared scheduler does not mean a single worker
 
-`Schedulers.parallel()` là scheduler pool dành cho công việc CPU-bound; nhiều subscription có thể được thực thi trên các worker khác nhau. `Schedulers.single()` là scheduler đơn luồng dùng chung. Cần phân biệt scheduler với worker: scheduler quản lý việc lập lịch và cấp worker, còn worker là execution context cụ thể nhận task. Không nên tự tạo scheduler mới cho mỗi phần tử hoặc mỗi request vì chi phí quản lý thread và vòng đời sẽ tăng mạnh.
+`Schedulers.parallel()` is a scheduler pool for CPU-bound work; multiple subscriptions can execute on different workers. `Schedulers.single()` is a shared single-threaded scheduler. Distinguish a scheduler from a worker: the scheduler manages scheduling and provides workers, while a worker is a specific execution context receiving tasks. You should not create a new scheduler per element or per request, as thread management and lifecycle costs will rise sharply.
 
-## 8. Backpressure qua các ranh giới scheduler
+## 8. Backpressure across scheduler boundaries
 
-Một `publishOn` không loại bỏ backpressure. Nó tạo vùng đệm và điều phối demand giữa upstream và downstream. Khi downstream tiêu thụ chậm, queue có giới hạn sẽ đầy dần; Reactor giảm yêu cầu upstream theo cơ chế prefetch/replenishment. Nếu nguồn không tuân thủ demand hoặc là nguồn push nóng, cần chính sách overflow phù hợp.
+A `publishOn` does not eliminate backpressure. It creates a buffer and coordinates demand between upstream and downstream. When downstream consumes slowly, the bounded queue gradually fills; Reactor reduces upstream requests via prefetch/replenishment mechanics. If the source does not honor demand or is a hot push source, an appropriate overflow policy is needed.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Event> processed = hotEventSource
@@ -230,13 +230,13 @@ Flux<Event> processed = hotEventSource
     .map(this::process);
 ```
 
-`onBackpressureBuffer(256)` là chính sách buffer cho nguồn nóng trong ví dụ. Nó không bảo đảm pipeline chịu tải vô hạn: nếu nguồn tiếp tục nhanh hơn consumer, buffer có thể đầy và overflow theo semantics của toán tử. `publishOn(..., 64)` có prefetch riêng. Khi thiết kế, hãy tính tổng lượng dữ liệu có thể đang chờ ở nhiều tầng, đồng thời xác định điều gì xảy ra khi buffer đầy: báo lỗi, bỏ phần tử, giữ giá trị mới nhất hay lưu bền vững ở một tầng khác.
+`onBackpressureBuffer(256)` is the buffer policy for the hot source in this example. It does not guarantee the pipeline handles unlimited load: if the source remains faster than the consumer, the buffer can fill up and overflow according to the operator's semantics. `publishOn(..., 64)` has its own prefetch. When designing, calculate the total data that may be queued across multiple layers, and determine what happens when buffers are full: erroring, dropping elements, keeping the latest value, or persisting durably in another layer.
 
-Không nên tăng số boundary để “tạo thêm backpressure”. Backpressure đến từ hợp đồng demand và các chính sách buffer/overflow, còn scheduler boundary chủ yếu thay đổi execution context và cách chuyển giao tín hiệu.
+You should not increase the number of boundaries to "create more backpressure". Backpressure comes from the demand contract and buffer/overflow policies, whereas scheduler boundaries primarily change execution contexts and signal handoffs.
 
-## 9. Kiểm tra vị trí thực thi bằng log thread
+## 9. Verifying execution location with thread logs
 
-Trong quá trình phân tích, có thể ghi tên thread ở các điểm quan trọng:
+During analysis, you can log thread names at key points:
 
 ```java
 private <T> T trace(String stage, T value) {
@@ -256,9 +256,9 @@ Flux<Integer> pipeline = Flux.range(1, 3)
     .map(value -> trace("single", value));
 ```
 
-Log giúp quan sát vùng thực thi, nhưng không nên viết test phụ thuộc vào tên thread cụ thể như `parallel-1`. Tên thread có thể thay đổi theo môi trường, số worker và lịch chạy. Trong test, hãy xác minh dữ liệu, thứ tự, completion và cancellation; dùng log hoặc instrumentation để chẩn đoán thread khi cần.
+Logs help observe execution regions, but you should not write tests depending on exact thread names such as `parallel-1`. Thread names can change by environment, worker count, and execution schedule. In tests, verify data, ordering, completion, and cancellation; use logging or instrumentation for thread diagnostics when needed.
 
-### Kiểm thử hành vi pipeline
+### Testing pipeline behavior
 
 ```java
 StepVerifier.create(
@@ -272,13 +272,13 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử xác nhận các boundary không làm thay đổi kết quả hoặc thứ tự tín hiệu của pipeline. Nếu cần đo chi phí, hãy benchmark riêng với dữ liệu và tải đại diện; một bài test chức năng không thể chứng minh scheduler boundary nhanh hay chậm hơn trong production.
+The test verifies that boundaries do not alter the pipeline's results or signal order. If you need to measure overhead, benchmark separately with representative data and load; a functional test cannot prove whether a scheduler boundary is faster or slower in production.
 
-## 10. Reactor Context và ThreadLocal khi chuyển scheduler
+## 10. Reactor Context and ThreadLocal across scheduler switches
 
-Khi tín hiệu đi qua nhiều thread, `ThreadLocal` không tự động trở thành dữ liệu theo subscription. Ví dụ MDC logging hoặc một security context được giữ trong `ThreadLocal` có thể không xuất hiện như mong đợi sau `publishOn`.
+When signals traverse multiple threads, `ThreadLocal` does not automatically become per-subscription data. For instance, MDC logging or a security context stored in `ThreadLocal` may not appear as expected after `publishOn`.
 
-Reactor cung cấp `Context` gắn với subscription để truyền metadata theo pipeline:
+Reactor provides `Context` attached to a subscription to propagate metadata along the pipeline:
 
 ```java
 Mono<String> greeting = Mono.deferContextual(context ->
@@ -288,20 +288,20 @@ Mono<String> greeting = Mono.deferContextual(context ->
     .contextWrite(context -> context.put("requestId", "req-42"));
 ```
 
-`Context` không phụ thuộc vào một thread cụ thể và phù hợp để truyền metadata như request ID hoặc thông tin tracing. Nếu thư viện cũ chỉ đọc `ThreadLocal`, cần cấu hình cơ chế context propagation tương thích với phiên bản Reactor hoặc bridge rõ ràng. Không nên giả định chuyển scheduler sẽ tự sao chép mọi ThreadLocal.
+`Context` is not tied to a specific thread and is suitable for propagating metadata such as request IDs or tracing information. If legacy libraries only read `ThreadLocal`, configure a context-propagation mechanism compatible with your Reactor version or bridge explicitly. Do not assume switching schedulers automatically copies every ThreadLocal.
 
-## 11. Checklist tối ưu scheduler boundary
+## 11. Scheduler boundary optimization checklist
 
-Trước khi thêm hoặc giữ một điểm chuyển lịch, hãy hỏi:
+Before adding or keeping a switching point, ask:
 
-- Công việc trước và sau boundary có yêu cầu execution context khác nhau không?
-- Đoạn nào thực sự blocking, đoạn nào CPU-bound, đoạn nào cần tuần tự?
-- Có thể gom các operator đồng bộ vào cùng một vùng không?
-- Có boundary nào chỉ chuyển qua lại giữa các scheduler mà không tạo lợi ích không?
-- Prefetch và queue ở mỗi boundary có phù hợp với kích thước payload và tải burst không?
-- Nhiều queue có làm tăng latency hoặc bộ nhớ đang chờ không?
-- Scheduler có bị dùng sai mục đích, chẳng hạn blocking trên `parallel` hoặc `single` không?
-- ThreadLocal/MDC có cần context propagation qua boundary không?
-- Đã đo latency, throughput và mức sử dụng thread bằng tải đại diện chưa?
+- Do the work before and after the boundary require different execution contexts?
+- Which segment is truly blocking, which is CPU-bound, and which requires serialization?
+- Can synchronous operators be grouped into the same region?
+- Are any boundaries merely bouncing back and forth between schedulers with no benefit?
+- Are prefetch and queues at each boundary appropriate for payload size and burst load?
+- Do multiple queues increase latency or queued memory?
+- Is any scheduler misused, such as blocking on `parallel` or `single`?
+- Does ThreadLocal/MDC require context propagation across boundaries?
+- Have latency, throughput, and thread utilization been measured under representative load?
 
-Một pipeline tốt thường có ít ranh giới scheduler nhưng mỗi ranh giới đều có lý do rõ ràng. `subscribeOn` giúp đặt nguồn vào execution context phù hợp; `publishOn` chuyển phần tín hiệu downstream tại vị trí được chọn. Khi gom các bước cùng loại công việc, kiểm soát prefetch và đo chi phí thực tế, bạn có thể tránh những lần handoff không cần thiết mà vẫn giữ được backpressure và thứ tự tín hiệu của Reactive Streams.
+A good pipeline typically has few scheduler boundaries, each with a clear justification. `subscribeOn` helps place the source in an appropriate execution context; `publishOn` shifts downstream signals at the chosen point. By grouping steps of the same workload type, controlling prefetch, and measuring actual costs, you can avoid unnecessary handoffs while preserving Reactive Streams backpressure and signal ordering.

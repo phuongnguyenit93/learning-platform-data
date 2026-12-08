@@ -1,62 +1,62 @@
-# Kiểm tra dữ liệu không hợp lệ và chi phí truy vấn không gian
+# Validating Invalid Data and Spatial Query Cost
 
-## 1. Vì sao phải kiểm tra dữ liệu địa lý?
+## 1. Why must geospatial data be validated?
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch được dùng để lập chỉ mục và tìm kiếm document, từ full-text search đến truy vấn không gian. Dữ liệu địa lý thường đến từ thiết bị GPS, ứng dụng bản đồ, đối tác hoặc file GeoJSON. Các nguồn này có thể dùng quy ước tọa độ khác nhau, gửi giá trị ngoài phạm vi, đảo thứ tự longitude/latitude, thiếu chiều hoặc cung cấp polygon không hợp lệ.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch is used to index and search documents, from full-text search to spatial queries. Geospatial data often arrives from GPS devices, mapping apps, partners, or GeoJSON files. These sources may use different coordinate conventions, send out-of-range values, swap longitude/latitude order, omit dimensions, or supply invalid polygons.
 
-Một document có thể được index thành công nhưng vẫn chứa tọa độ sai về mặt nghiệp vụ. Ví dụ `[106.7, 10.8]` là longitude trước latitude theo GeoJSON, trong khi chuỗi `"10.8,106.7"` lại là latitude trước longitude. Nếu đảo hai số mà cả hai vẫn nằm trong phạm vi hợp lệ, Elasticsearch không thể biết vị trí đã bị đặt nhầm.
+A document can be indexed successfully while still containing coordinates that are wrong from a business standpoint. For instance, `[106.7, 10.8]` is longitude before latitude per GeoJSON, whereas the string `"10.8,106.7"` is latitude before longitude. If the two numbers are swapped while both remain within valid ranges, Elasticsearch cannot tell that the location was misplaced.
 
-Truy vấn không gian cũng có chi phí rất khác nhau. Lọc điểm trong một bounding box đơn giản thường dễ xử lý hơn việc kiểm tra quan hệ giao nhau giữa những polygon có hàng chục nghìn đỉnh. Chọn sai kiểu field, shape quá phức tạp hoặc truy vấn trên phạm vi quá rộng có thể làm tăng latency và tải CPU.
+Spatial queries also carry very different costs. Filtering points inside a simple bounding box is usually much cheaper to process than evaluating intersections among polygons with tens of thousands of vertices. Choosing the wrong field type, overly complex shapes, or overly broad query ranges can drive up latency and CPU load.
 
-Bài học này tập trung vào hai năng lực: **kiểm soát chất lượng hình học trước và trong khi index**, và **ước lượng, đo lường, giảm chi phí truy vấn không gian**.
+This lesson focuses on two capabilities: **controlling geometry quality before and during indexing**, and **estimating, measuring, and reducing spatial query cost**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Kiểm tra latitude, longitude, thứ tự tọa độ và cấu trúc GeoJSON/WKT.
-2. Phân biệt hành vi của `ignore_malformed`, `ignore_z_value`, `coerce` và `validation_method`.
-3. Theo dõi field bị bỏ qua bằng metadata `_ignored`.
-4. Chọn `geo_point` hay `geo_shape` theo loại dữ liệu và nhu cầu truy vấn.
-5. Chọn `geo_bounding_box`, `geo_distance` hoặc `geo_shape` query theo mục tiêu.
-6. Giải thích các yếu tố làm tăng chi phí index và search.
-7. Dùng filter context, Profile API và benchmark để chẩn đoán truy vấn chậm.
-8. Xây dựng quy trình tiếp nhận, cách ly và sửa dữ liệu địa lý không hợp lệ.
+1. Validate latitude, longitude, coordinate order, and GeoJSON/WKT structure.
+2. Distinguish the behaviors of `ignore_malformed`, `ignore_z_value`, `coerce`, and `validation_method`.
+3. Track ignored fields via the `_ignored` metadata field.
+4. Choose `geo_point` or `geo_shape` based on data type and query needs.
+5. Choose `geo_bounding_box`, `geo_distance`, or `geo_shape` query based on the objective.
+6. Explain factors that increase indexing and search cost.
+7. Use filter context, the Profile API, and benchmarks to diagnose slow queries.
+8. Build a workflow to ingest, quarantine, and remediate invalid geospatial data.
 
-## 2. Kiểm tra tọa độ trước khi index
+## 2. Validating coordinates before indexing
 
-### 2.1. Phạm vi latitude và longitude
+### 2.1. Latitude and longitude ranges
 
-Với tọa độ địa lý WGS-84:
+For WGS-84 geographic coordinates:
 
-| Thành phần | Phạm vi hợp lệ | Ý nghĩa |
+| Component | Valid range | Meaning |
 | --- | --- | --- |
-| Latitude | `-90` đến `90` | Vĩ độ, Bắc dương và Nam âm |
-| Longitude | `-180` đến `180` | Kinh độ, Đông dương và Tây âm |
+| Latitude | `-90` to `90` | North positive, South negative |
+| Longitude | `-180` to `180` | East positive, West negative |
 
-Kiểm tra dữ liệu ở tầng ứng dụng hoặc ingest pipeline trước khi gửi đến Elasticsearch:
+Validate data in the application layer or ingest pipeline before sending to Elasticsearch:
 
-- Hai giá trị phải là số hữu hạn; từ chối `NaN`, `Infinity`, chuỗi rỗng hoặc giá trị không parse được.
-- Latitude phải nằm trong `[-90, 90]`.
-- Longitude phải nằm trong `[-180, 180]`.
-- Xác nhận đơn vị là độ, không phải radian.
-- Xác nhận hệ tọa độ là WGS-84 nếu dữ liệu sẽ được index vào `geo_point` hoặc `geo_shape`.
-- Kiểm tra thứ tự longitude/latitude theo đúng định dạng đầu vào.
-- Kiểm tra tọa độ có nằm trong vùng nghiệp vụ dự kiến hay không. Một cặp số hợp lệ về mặt toán học vẫn có thể sai quốc gia, thành phố hoặc khu vực.
+- Both values must be finite numbers; reject `NaN`, `Infinity`, empty strings, or unparseable values.
+- Latitude must fall within `[-90, 90]`.
+- Longitude must fall within `[-180, 180]`.
+- Confirm units are degrees, not radians.
+- Confirm the coordinate system is WGS-84 if the data will be indexed into `geo_point` or `geo_shape`.
+- Verify longitude/latitude order matches the input format.
+- Check whether coordinates lie inside the expected business region. A mathematically valid pair of numbers can still be in the wrong country, city, or region.
 
-Kiểm tra phạm vi không phát hiện được mọi lỗi. Một cặp số có thể hợp lệ về mặt range nhưng nằm ở khu vực hoàn toàn khác với nơi producer dự kiến. Vì thế cần kiểm tra cả schema và quy ước của nguồn.
+Range checks alone do not catch every error. A pair of numbers can be range-valid yet lie in a completely different area than the producer intended. Therefore, check both schema and source conventions.
 
-### 2.2. Thứ tự tọa độ phụ thuộc định dạng
+### 2.2. Coordinate order depends on format
 
-Đây là lỗi phổ biến khi trao đổi dữ liệu giữa API bản đồ, GeoJSON và Elasticsearch:
+This is a frequent mistake when exchanging data between mapping APIs, GeoJSON, and Elasticsearch:
 
-| Định dạng | Thứ tự | Ví dụ |
+| Format | Order | Example |
 | --- | --- | --- |
-| Object `geo_point` | `lat`, `lon` | `{"lat": 10.78, "lon": 106.70}` |
-| Chuỗi `geo_point` | `lat,lon` | `"10.78,106.70"` |
-| Array `geo_point` | `lon,lat` | `[106.70, 10.78]` |
+| `geo_point` object | `lat`, `lon` | `{"lat": 10.78, "lon": 106.70}` |
+| `geo_point` string | `lat,lon` | `"10.78,106.70"` |
+| `geo_point` array | `lon,lat` | `[106.70, 10.78]` |
 | GeoJSON | `lon,lat` | `{"type":"Point","coordinates":[106.70,10.78]}` |
 | WKT | `lon lat` | `"POINT (106.70 10.78)"` |
 
-Ví dụ ba biểu diễn sau mô tả cùng một điểm:
+The three representations below describe the same point:
 
 ```json
 {
@@ -69,39 +69,39 @@ Ví dụ ba biểu diễn sau mô tả cùng một điểm:
 }
 ```
 
-Trong một mapping thực tế, mỗi field chỉ nên có một quy ước chuẩn được công bố cho producer. Không nên để các producer tùy ý gửi object, array hoặc string theo thói quen riêng.
+In a real mapping, each field should have a single published convention for producers. Do not allow producers to arbitrarily mix objects, arrays, or strings based on personal preference.
 
-### 2.3. Điểm có chiều thứ ba
+### 2.3. Points with a third dimension
 
-GeoJSON có thể chứa tọa độ `[longitude, latitude, altitude]`. Mapping `geo_point` mặc định cho phép giá trị ba chiều được giữ trong `_source`, nhưng chỉ index latitude và longitude; chiều thứ ba bị bỏ qua khi truy vấn không gian.
+GeoJSON can contain coordinates `[longitude, latitude, altitude]`. By default, `geo_point` mapping allows 3D values to be retained in `_source`, while indexing only latitude and longitude; the third dimension is ignored in spatial queries.
 
-`ignore_z_value` điều khiển hành vi này:
+`ignore_z_value` controls this behavior:
 
-| Cấu hình | Hành vi |
+| Setting | Behavior |
 | --- | --- |
-| `true` (mặc định) | Chấp nhận point có chiều thứ ba; chỉ index hai chiều đầu, giữ giá trị đầu vào trong `_source`. |
-| `false` | Từ chối point có nhiều hơn hai chiều. |
+| `true` (default) | Accepts points with a third dimension; indexes only the first two dimensions, preserving the input value in `_source`. |
+| `false` | Rejects points with more than two dimensions. |
 
-Nếu altitude có ý nghĩa nghiệp vụ, ví dụ phân biệt tầng tòa nhà, độ cao bay hoặc cao độ địa hình, đừng giả định `geo_point` đã index chiều đó. Hãy lưu altitude ở field số riêng và xác định cách truy vấn ba chiều phù hợp.
+If altitude has business meaning—such as distinguishing building floors, flight altitude, or terrain elevation—do not assume `geo_point` indexes that dimension. Store altitude in a separate numeric field and define appropriate 3D query semantics.
 
-## 3. Kiểm tra GeoJSON, WKT và polygon
+## 3. Validating GeoJSON, WKT, and polygons
 
-### 3.1. Cấu trúc hình học
+### 3.1. Geometric structure
 
-`geo_shape` hỗ trợ các geometry như `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`, `GeometryCollection` và một số dạng mở rộng của Elasticsearch như `Envelope` và `Circle`.
+`geo_shape` supports geometries including `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`, `GeometryCollection`, and Elasticsearch extensions such as `Envelope` and `Circle`.
 
-Một vài điều kiện kiểm tra quan trọng:
+Several key validation checks:
 
-- Geometry phải có `type` được hỗ trợ và `coordinates` đúng cấu trúc của type đó.
-- Các cặp tọa độ phải theo thứ tự `[longitude, latitude]`.
-- Mỗi vị trí phải có số chiều phù hợp với chính sách dữ liệu.
-- Polygon ring phải đóng: tọa độ đầu và cuối trùng nhau.
-- Linear ring của polygon phải có ít nhất bốn vị trí, tính cả vị trí đóng cuối cùng.
-- Outer ring và inner ring phải tuân theo quy tắc orientation đã chọn.
-- Kiểm tra polygon tự giao cắt, lỗ (hole), ring lồng nhau và hình học rỗng theo tiêu chuẩn nghiệp vụ.
-- Với geometry cắt qua kinh tuyến 180 độ, cần kiểm tra cách biểu diễn và orientation quanh International Date Line.
+- Geometry must have a supported `type` and `coordinates` matching that type's structure.
+- Coordinate pairs must follow `[longitude, latitude]` order.
+- Each position must have a dimensionality matching the data policy.
+- Polygon rings must be closed: first and last coordinates match.
+- A polygon linear ring must have at least four positions, including the final closing position.
+- Outer and inner rings must follow the chosen orientation rule.
+- Check for self-intersecting polygons, holes, nested rings, and empty geometries per business standards.
+- For geometries crossing the 180-degree meridian, check representation and orientation around the International Date Line.
 
-Ví dụ polygon hình chữ nhật có outer ring đóng:
+Example rectangular polygon with a closed outer ring:
 
 ```json
 {
@@ -118,29 +118,29 @@ Ví dụ polygon hình chữ nhật có outer ring đóng:
 }
 ```
 
-Đối với GeoJSON, quy tắc right-hand yêu cầu outer ring đi ngược chiều kim đồng hồ và inner ring đi theo chiều kim đồng hồ. GeoJSON dùng orientation mặc định `RIGHT`; có thể chỉ định orientation ở cấp document khi cần xử lý trường hợp đặc biệt. Với WKT, mapping `orientation` quy định mặc định cho polygon vì WKT không quy định một hướng mặc định duy nhất.
+For GeoJSON, the right-hand rule requires the outer ring to run counterclockwise and inner rings to run clockwise. GeoJSON uses `RIGHT` orientation by default; orientation can be specified at the document level when handling special cases. For WKT, the mapping `orientation` defines the default for polygons because WKT does not mandate a single default direction.
 
-### 3.2. Đừng nhầm cú pháp hợp lệ với hình học đúng nghiệp vụ
+### 3.2. Do not confuse valid syntax with business-valid geometry
 
-Một polygon có thể parse được nhưng vẫn sai ý nghĩa:
+A polygon may parse cleanly yet still be semantically wrong:
 
-- Tọa độ đúng range nhưng bị đảo lon/lat.
-- Polygon hợp lệ về cú pháp nhưng bao phủ nhầm lục địa.
-- Ring tự giao cắt hoặc hole đặt sai vị trí.
-- Đường biên đi qua International Date Line nhưng được diễn giải theo hướng không mong muốn.
-- Geometry có hàng trăm nghìn đỉnh dù độ chính xác nghiệp vụ chỉ cần vài mét.
+- Coordinates are in range but `lon`/`lat` are swapped.
+- Syntactically valid polygon covers the wrong continent.
+- Self-intersecting rings or misplaced holes.
+- Boundary crossing the International Date Line interpreted in the unintended direction.
+- Geometry has hundreds of thousands of vertices even though business precision only needs a few meters.
 
-Elasticsearch không thay thế một quy trình kiểm định GIS đầy đủ. Với dữ liệu địa chính, ranh giới pháp lý, vùng cấm hoặc vùng an toàn, cần kiểm tra bằng quy tắc nghiệp vụ và công cụ GIS chuyên dụng trước khi index.
+Elasticsearch does not replace a full GIS validation pipeline. For cadastral data, legal boundaries, restricted zones, or safety zones, validate using business rules and dedicated GIS tools before indexing.
 
-## 4. Các tùy chọn xử lý dữ liệu không hợp lệ
+## 4. Options for handling invalid data
 
-### 4.1. ignore_malformed trên geo_point
+### 4.1. ignore_malformed on geo_point
 
-Với `geo_point`, `ignore_malformed` mặc định là `false`. Nếu định dạng point sai hoặc tọa độ ngoài phạm vi, Elasticsearch từ chối document.
+For `geo_point`, `ignore_malformed` defaults to `false`. If the point format is invalid or coordinates are out of range, Elasticsearch rejects the document.
 
-Khi đặt `ignore_malformed: true`, field malformed có thể bị bỏ qua và các field khác của document vẫn được index. Tuy nhiên, có một ngoại lệ quan trọng: nếu định dạng point hợp lệ nhưng latitude/longitude vượt phạm vi, Elasticsearch sẽ **normalize tọa độ về phạm vi hợp lệ rồi index point**. Đây là hành vi đặc biệt của `geo_point`; nó không đơn giản là bỏ qua field và `_ignored` không được thiết lập cho trường hợp normalize này.
+When `ignore_malformed: true` is set, malformed fields can be ignored while other fields of the document are still indexed. However, there is an important exception: if the point format is valid but latitude/longitude exceed valid bounds, Elasticsearch will **normalize the coordinates into valid bounds and index the point**. This is specific to `geo_point`; it does not simply skip the field, and `_ignored` is not populated for this normalization case.
 
-Ví dụ mapping nghiêm ngặt:
+Example strict mapping:
 
 ```http
 PUT /places_strict
@@ -160,7 +160,7 @@ PUT /places_strict
 }
 ```
 
-Ví dụ mapping cho phép xử lý malformed:
+Example tolerant mapping:
 
 ```http
 PUT /places_tolerant
@@ -180,13 +180,13 @@ PUT /places_tolerant
 }
 ```
 
-Không nên bật `ignore_malformed` chỉ để giảm lỗi ingest. Với `geo_point`, normalize một tọa độ ngoài range có thể biến dữ liệu sai thành vị trí khác mà producer không hề chủ ý gửi đến.
+Do not enable `ignore_malformed` merely to reduce ingest errors. With `geo_point`, normalizing out-of-range coordinates can turn bad data into an entirely different location that the producer never intended to send.
 
-### 4.2. ignore_malformed trên geo_shape
+### 4.2. ignore_malformed on geo_shape
 
-Với `geo_shape`, `ignore_malformed` mặc định là `false`. GeoJSON hoặc WKT malformed làm document bị từ chối. Nếu đặt `true`, shape malformed có thể bị bỏ qua trong khi các field khác của document vẫn được index.
+For `geo_shape`, `ignore_malformed` defaults to `false`. Malformed GeoJSON or WKT causes the document to be rejected. If set to `true`, the malformed shape may be ignored while remaining document fields are still indexed.
 
-Khác với ngoại lệ normalize của `geo_point`, không nên mong đợi một polygon malformed được tự động sửa chỉ vì `ignore_malformed: true`. Field bị bỏ qua sẽ không tham gia spatial query.
+Unlike `geo_point`'s normalization exception, do not expect a malformed polygon to be auto-repaired just because `ignore_malformed: true`. An ignored field will not participate in spatial queries.
 
 ```http
 PUT /areas_strict
@@ -208,9 +208,9 @@ PUT /areas_strict
 }
 ```
 
-### 4.3. coerce trên geo_shape
+### 4.3. coerce on geo_shape
 
-Với `geo_shape`, `coerce: true` tự động đóng linear ring của polygon nếu producer quên lặp lại tọa độ đầu ở cuối. Mặc định là `false`.
+For `geo_shape`, `coerce: true` automatically closes a polygon's linear ring if the producer forgot to repeat the initial coordinate at the end. The default is `false`.
 
 ```http
 PUT /areas_coerced
@@ -226,33 +226,33 @@ PUT /areas_coerced
 }
 ```
 
-`coerce` chỉ xử lý trường hợp ring chưa đóng. Nó không phải công cụ sửa mọi lỗi hình học: không tự sửa tọa độ bị đảo, polygon tự giao cắt, ring sai cấu trúc hoặc vùng địa lý không đúng nghiệp vụ.
+`coerce` only handles unclosed rings. It is not a cure-all for geometric errors: it does not fix swapped coordinates, self-intersecting polygons, malformed ring structures, or invalid business regions.
 
-Không nhầm `coerce` trong mapping với `validation_method: COERCE` của geo query. Một cái tác động khi index shape; cái còn lại tác động đến hình học truyền vào query.
+Do not confuse `coerce` in the mapping with `validation_method: COERCE` in geo queries. One acts when indexing a shape; the other acts on geometry passed into a query.
 
 ### 4.4. ignore_z_value
 
-`ignore_z_value` mặc định là `true` cho `geo_point` và `geo_shape`. Khi bật, point ba chiều có thể được chấp nhận nhưng chỉ hai chiều ngang được index. Khi đặt `false`, dữ liệu nhiều hơn hai chiều bị từ chối.
+`ignore_z_value` defaults to `true` for `geo_point` and `geo_shape`. When enabled, 3D points are accepted, but only the two horizontal dimensions are indexed. When set to `false`, data with more than two dimensions is rejected.
 
-Với ứng dụng cần altitude, nên:
+For applications requiring altitude, you should:
 
-1. Quy định rõ producer có được gửi tọa độ ba chiều hay không.
-2. Nếu không hỗ trợ, đặt `ignore_z_value: false` để phát hiện lỗi sớm.
-3. Nếu có hỗ trợ altitude, lưu độ cao trong field số riêng và xác định semantics truy vấn.
+1. Define clearly whether producers may send 3D coordinates.
+2. If unsupported, set `ignore_z_value: false` to catch errors early.
+3. If altitude is supported, store elevation in a separate numeric field and define query semantics.
 
-### 4.5. validation_method trong geo query
+### 4.5. validation_method in geo queries
 
-Một số geo query như `geo_distance` và `geo_bounding_box` có tham số `validation_method` để kiểm soát tọa độ của **query point/shape**:
+Some geo queries such as `geo_distance` and `geo_bounding_box` have a `validation_method` parameter to control the coordinates of the **query point/shape**:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `STRICT` (mặc định) | Từ chối tọa độ query ngoài phạm vi hợp lệ. |
-| `IGNORE_MALFORMED` | Chấp nhận tọa độ malformed theo quy tắc của query. |
-| `COERCE` | Cố gắng suy ra/điều chỉnh tọa độ query hợp lệ. |
+| `STRICT` (default) | Rejects query coordinates outside valid bounds. |
+| `IGNORE_MALFORMED` | Accepts malformed coordinates per query rules. |
+| `COERCE` | Attempts to infer/adjust query coordinates to valid bounds. |
 
-Tham số này không sửa dữ liệu đã được index. Đừng dùng nó để thay thế validation lúc ingest.
+This parameter does not fix already-indexed data. Never use it to replace ingestion-time validation.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -269,11 +269,11 @@ Ví dụ:
 }
 ```
 
-Trong production, giữ `STRICT` cho input từ người dùng trừ khi có một quy tắc normalize rõ ràng. Nếu producer gửi tọa độ ngoài range, nên trả lỗi có thể giải thích thay vì âm thầm đổi vị trí.
+In production, keep `STRICT` for user input unless there is an explicit normalization rule. If a producer sends out-of-range coordinates, return an actionable error instead of silently relocating the point.
 
-## 5. Theo dõi document có field bị bỏ qua
+## 5. Tracking documents with ignored fields
 
-Khi mapping cho phép `ignore_malformed`, field bị bỏ qua có thể được ghi nhận trong metadata `_ignored`. Có thể truy vấn field này để tìm document có dữ liệu địa lý chưa được index:
+When the mapping allows `ignore_malformed`, ignored fields may be recorded in the `_ignored` metadata field. You can query this field to find documents whose geospatial data was not indexed:
 
 ```http
 GET /places_tolerant/_search
@@ -286,7 +286,7 @@ GET /places_tolerant/_search
 }
 ```
 
-Có thể kết hợp với `exists` để kiểm tra tình trạng field:
+You can combine this with `exists` to inspect field status:
 
 ```http
 GET /places_tolerant/_search
@@ -312,45 +312,45 @@ GET /places_tolerant/_search
 }
 ```
 
-Lưu ý: `_ignored` không ghi nhận trường hợp `geo_point` ngoài range đã được normalize thành công. Nếu cần audit trường hợp này, phải validate ở tầng ứng dụng/ingest và lưu cờ hoặc bản ghi lỗi riêng. `_source` có thể vẫn giữ tọa độ gốc trong khi giá trị được index đã normalize.
+Note: `_ignored` does not record cases where an out-of-range `geo_point` was successfully normalized. To audit those cases, validate at the application/ingest layer and record a separate flag or error entry. `_source` may retain the original coordinates while the indexed value is normalized.
 
-Một quy trình ingest an toàn nên:
+A safe ingestion pipeline should:
 
-- Ghi nhận ID nguồn, timestamp, tọa độ gốc và lý do validation thất bại.
-- Cách ly record không hợp lệ để sửa hoặc phát lại.
-- Theo dõi tỷ lệ lỗi theo producer, phiên bản ứng dụng và loại geometry.
-- Không xóa lỗi khỏi pipeline chỉ bằng cách bật `ignore_malformed`.
-- Đối chiếu số document được index với số record nhận từ nguồn.
+- Record source ID, timestamp, original coordinates, and validation failure reason.
+- Quarantine invalid records for correction or replay.
+- Track error rates by producer, app version, and geometry type.
+- Never hide pipeline errors simply by turning on `ignore_malformed`.
+- Reconcile indexed document counts against source record counts.
 
-## 6. Chọn geo_point hay geo_shape
+## 6. Choosing geo_point or geo_shape
 
-| Tiêu chí | geo_point | geo_shape |
+| Criterion | geo_point | geo_shape |
 | --- | --- | --- |
-| Dữ liệu chính | Một hoặc nhiều điểm | Điểm, đường, polygon, multipolygon và geometry phức tạp |
-| Ví dụ | Vị trí cửa hàng, thiết bị, tài xế | Ranh giới quận, vùng giao hàng, tuyến đường |
-| Query thường dùng | Bounding box, distance, geo sort, grid aggregation | Shape relation, bounding box, distance, grid aggregation |
-| Chi phí index | Thường nhẹ hơn shape phức tạp | Tessellation phụ thuộc số vertex và độ phức tạp geometry |
-| Validation quan trọng | Range, thứ tự lat/lon, chiều thứ ba | GeoJSON/WKT, ring, orientation, topology và số vertex |
+| Primary data | One or more points | Points, lines, polygons, multipolygons, and complex geometries |
+| Examples | Store, device, driver locations | District boundaries, delivery zones, routes |
+| Common queries | Bounding box, distance, geo sort, grid aggregation | Shape relations, bounding box, distance, grid aggregation |
+| Indexing cost | Generally lighter than complex shapes | Tessellation depends on vertex count and geometry complexity |
+| Key validation | Range, `lat`/`lon` order, third dimension | GeoJSON/WKT, rings, orientation, topology, and vertex count |
 
-Nếu chỉ cần tìm địa điểm gần người dùng, dùng `geo_point`. Nếu cần kiểm tra một cửa hàng hoặc tuyến đường có giao với vùng nào, dùng `geo_shape`.
+If you only need to find places near a user, use `geo_point`. If you need to check whether a store or route intersects a zone, use `geo_shape`.
 
-### 6.1. index và doc_values
+### 6.1. index and doc_values
 
-Các field geo hỗ trợ tùy chọn `index` và `doc_values`:
+Geo fields support `index` and `doc_values` options:
 
-- `index: true` (mặc định) cho phép truy vấn không gian nhanh.
-- `index: false` có thể giảm chi phí index, nhưng truy vấn chỉ dựa trên doc values sẽ chậm hơn đáng kể.
-- `doc_values` hỗ trợ một số thao tác như aggregation hoặc scripting.
+- `index: true` (default) enables fast spatial queries.
+- `index: false` can reduce indexing cost, but queries relying solely on doc values will be noticeably slower.
+- `doc_values` supports operations such as aggregations or scripting.
 
-Không tắt index cho field thường xuyên được dùng trong geo query nếu latency là yêu cầu chính. Hãy quyết định dựa trên workload thực tế, không chỉ dung lượng lưu trữ.
+Do not disable `index` on fields frequently used in geo queries when latency is a primary requirement. Base decisions on actual workload, not storage footprint alone.
 
-## 7. Chi phí của các loại truy vấn không gian
+## 7. Cost of different spatial query types
 
-Không có một thứ tự chi phí cố định cho mọi dataset. Chi phí thực tế phụ thuộc số shard, số document ứng viên, cardinality, số điểm trên document, độ phức tạp hình học và phạm vi truy vấn. Có thể dùng các đặc điểm dưới đây để chọn query ban đầu.
+There is no fixed cost ranking across all datasets. Actual cost depends on shard count, candidate documents, cardinality, points per document, geometric complexity, and query scope. Use the characteristics below for initial query selection.
 
 ### 7.1. Geo bounding box
 
-`geo_bounding_box` tìm point hoặc shape giao với hình chữ nhật. Đây thường là lựa chọn đơn giản cho bản đồ có viewport hoặc truy vấn theo khu vực chữ nhật:
+`geo_bounding_box` finds points or shapes intersecting a rectangle. It is typically the simplest choice for viewport-based maps or rectangular area queries:
 
 ```http
 GET /places/_search
@@ -384,13 +384,13 @@ GET /places/_search
 }
 ```
 
-Các góc trong object dùng cặp `lat` và `lon`. Nếu truyền array hoặc GeoJSON thì thứ tự là `[lon, lat]`.
+Corner objects use `lat` and `lon` pairs. If passing arrays or GeoJSON, the order is `[lon, lat]`.
 
-Chi phí phụ thuộc diện tích bounding box và mật độ điểm. Viewport quá rộng có thể khớp phần lớn document. Với bản đồ, nên giới hạn khu vực theo viewport thực tế và kết hợp các filter nghiệp vụ phù hợp.
+Cost depends on bounding box area and point density. An overly wide viewport can match most documents. For maps, bound the area to the actual viewport and combine with suitable business filters.
 
 ### 7.2. Geo distance
 
-`geo_distance` tìm point hoặc shape nằm trong bán kính quanh một tâm:
+`geo_distance` finds points or shapes within a radius around a center:
 
 ```http
 GET /places/_search
@@ -420,29 +420,29 @@ GET /places/_search
 }
 ```
 
-`distance_type` có hai lựa chọn:
+`distance_type` has two options:
 
-| Giá trị | Đặc điểm |
+| Value | Characteristics |
 | --- | --- |
-| `arc` (mặc định) | Tính khoảng cách trên cung, chính xác hơn cho khoảng cách địa lý. |
-| `plane` | Nhanh hơn nhưng kém chính xác ở khoảng cách dài và gần hai cực. |
+| `arc` (default) | Computes distance along an arc, more accurate for geographic distances. |
+| `plane` | Faster, but less accurate over long distances and near the poles. |
 
-Chỉ cân nhắc `plane` khi phạm vi nhỏ, sai số chấp nhận được và đã benchmark. Không dùng nó như một tối ưu mặc định cho truy vấn toàn cầu.
+Only consider `plane` when the range is small, error is acceptable, and it has been benchmarked. Do not use it as a default optimization for global queries.
 
-Với document có nhiều location, query khớp nếu ít nhất một point thỏa điều kiện khoảng cách. Điều này cần được tính đến khi thiết kế dữ liệu và diễn giải số document match.
+For documents with multiple locations, the query matches if at least one point meets the distance condition. Account for this when designing data models and interpreting matched document counts.
 
 ### 7.3. Geo shape relation
 
-`geo_shape` query so sánh geometry được index với geometry của query. Các relation chính:
+The `geo_shape` query compares an indexed geometry against a query geometry. Key relations:
 
-| Relation | Ý nghĩa |
+| Relation | Meaning |
 | --- | --- |
-| `INTERSECTS` | Hai geometry có ít nhất một điểm chung; là mặc định. |
-| `WITHIN` | Shape được index nằm hoàn toàn trong query shape. |
-| `CONTAINS` | Shape được index bao trọn query shape. |
-| `DISJOINT` | Hai geometry không có điểm chung. |
+| `INTERSECTS` | The two geometries share at least one point; default. |
+| `WITHIN` | The indexed shape lies completely inside the query shape. |
+| `CONTAINS` | The indexed shape completely encloses the query shape. |
+| `DISJOINT` | The two geometries share no points. |
 
-Ví dụ tìm các cửa hàng có service area giao với một polygon khu vực:
+Example finding stores whose `service_area` intersects a regional polygon:
 
 ```http
 GET /places/_search
@@ -476,30 +476,30 @@ GET /places/_search
 }
 ```
 
-Quan hệ `WITHIN` và `CONTAINS` cần đọc theo hướng của query: `WITHIN` yêu cầu geometry được index nằm trong query geometry; `CONTAINS` yêu cầu geometry được index bao query geometry. Line geometry không được hỗ trợ cho relation `WITHIN`.
+The `WITHIN` and `CONTAINS` relations must be read in query direction: `WITHIN` requires the indexed geometry to lie inside the query geometry; `CONTAINS` requires the indexed geometry to enclose the query geometry. Line geometries are not supported for the `WITHIN` relation.
 
-Các relation geo shape được tính trong không gian địa lý 2D longitude/latitude của Lucene; chúng không phải phép đo khoảng cách great-circle trên ellipsoid. Với khoảng cách trên bề mặt Trái Đất, dùng `geo_distance`. Nếu nghiệp vụ đòi hỏi semantics OGC/DE-9IM chính xác, cần kiểm thử và xác nhận hành vi trong hệ thống GIS của mình.
+Geo shape relations are evaluated in Lucene's 2D longitude/latitude geographic space; they are not great-circle distance calculations on an ellipsoid. For surface distances on Earth, use `geo_distance`. If business logic demands exact OGC/DE-9IM semantics, test and verify behavior in your GIS system.
 
-### 7.4. Độ phức tạp của geo_shape
+### 7.4. Complexity of geo_shape
 
-Elasticsearch index geo shape bằng cách chia geometry thành triangular mesh rồi index các tam giác trong BKD tree. Chi phí tessellation chủ yếu phụ thuộc số vertex của polygon/multipolygon.
+Elasticsearch indexes geo shapes by decomposing geometries into a triangular mesh and indexing those triangles in a BKD tree. Tessellation cost depends primarily on the vertex count of polygons/multipolygons.
 
-Điều này dẫn đến một số thực hành:
+This leads to several practices:
 
-- Không index polygon có hàng trăm nghìn đỉnh nếu nghiệp vụ chỉ cần ranh giới gần đúng ở mức zoom đang sử dụng.
-- Dùng dữ liệu đã simplify theo tolerance được nghiệp vụ chấp nhận.
-- Tránh gửi query shape cực phức tạp cho mỗi request người dùng.
-- Tách geometry lớn thành các phần hợp lý nếu phù hợp semantics và cách quản lý dữ liệu.
-- Lưu các shape dùng lặp lại trong một index riêng và tham chiếu bằng `indexed_shape` khi thích hợp.
-- Benchmark chi phí index lẫn query sau khi simplify; số vertex giảm có thể cải thiện ingest và search.
+- Do not index polygons with hundreds of thousands of vertices if business logic only requires approximate boundaries at the zoom level in use.
+- Use data simplified within a business-approved tolerance.
+- Avoid sending extremely complex query shapes on every user request.
+- Split huge geometries into logical parts if semantics and data management permit.
+- Store frequently reused shapes in a separate index and reference them via `indexed_shape` when appropriate.
+- Benchmark both indexing and query cost after simplification; reducing vertex count can improve both ingest and search.
 
-`indexed_shape` giúp tái sử dụng shape đã lưu thay vì gửi lại toàn bộ GeoJSON trong mỗi request. Nó giảm payload lặp ở phía client; không có nghĩa phép so sánh không gian bên dưới trở nên miễn phí.
+`indexed_shape` reuses stored shapes instead of resending full GeoJSON in every request. It reduces repeated client payload; it does not make the underlying spatial comparison free.
 
-## 8. Giảm chi phí truy vấn
+## 8. Reducing query cost
 
-### 8.1. Thu hẹp tập ứng viên bằng filter
+### 8.1. Narrow candidates with filters
 
-Đặt điều kiện không gian trong `bool.filter` cùng điều kiện nghiệp vụ:
+Place spatial conditions in `bool.filter` alongside business conditions:
 
 ```json
 {
@@ -531,38 +531,38 @@ Elasticsearch index geo shape bằng cách chia geometry thành triangular mesh 
 }
 ```
 
-Filter context không tính relevance score cho các điều kiện đó. Nó phù hợp với điều kiện vị trí, trạng thái, tenant hoặc thời gian mang tính bắt buộc. Query planner và cache behavior còn phụ thuộc phiên bản, dữ liệu và request; không nên giả định mọi filter đều được cache hoặc chạy theo đúng thứ tự JSON.
+Filter context skips relevance score computation for those clauses. It suits mandatory conditions such as location, status, tenant, or time. Query planner and caching behavior also depend on version, data, and request; do not assume every filter is cached or executed in strict JSON order.
 
-### 8.2. Chọn hình học vừa đủ
+### 8.2. Choose just enough geometry
 
-- Dùng bounding box khi chỉ cần giới hạn viewport hình chữ nhật.
-- Dùng distance khi yêu cầu là bán kính quanh một tâm.
-- Dùng shape relation khi cần quan hệ giữa polygon/line/shape.
-- Giảm độ phức tạp query polygon và indexed polygon theo tolerance nghiệp vụ.
-- Không truy vấn toàn cầu nếu người dùng chỉ cần một khu vực nhỏ.
-- Với nhiều tenant hoặc loại document, thêm filter phù hợp để tránh xử lý dữ liệu không liên quan.
+- Use bounding box when only rectangular viewport bounds are needed.
+- Use distance when the requirement is a radius around a center.
+- Use shape relation when polygon/line/shape relationships are needed.
+- Reduce query polygon and indexed polygon complexity within business tolerance.
+- Do not query globally if users only need a small area.
+- For multi-tenant or multi-type datasets, add appropriate filters to avoid scanning unrelated data.
 
-### 8.3. Kiểm soát số shard và số điểm trên document
+### 8.3. Control shard count and points per document
 
-Một search request thường phải được gửi đến các shard chứa index. Quá nhiều shard nhỏ có thể tăng overhead phối hợp; quá ít shard lớn có thể làm một shard xử lý lượng dữ liệu quá lớn. Cấu hình shard cần theo kích thước index, khả năng phân phối và tải truy vấn.
+A search request usually hits the shards hosting the index. Too many tiny shards add coordination overhead; too few huge shards force one shard to process too much data. Configure shard count according to index size, distribution capacity, and query load.
 
-Nếu mỗi document chứa hàng nghìn điểm, `geo_distance` có thể khớp document chỉ vì một điểm trong mảng nằm trong bán kính. Hãy xem xét có nên tách các vị trí thành document riêng hay không, dựa trên yêu cầu truy vấn và đơn vị nghiệp vụ.
+If each document holds thousands of points, `geo_distance` can match the document just because one point in the array lies within radius. Evaluate whether locations should be split into separate documents based on query needs and business entity boundaries.
 
-### 8.4. Giảm payload và công việc không cần thiết
+### 8.4. Reduce payload and unnecessary work
 
-- Chỉ trả các field cần thiết bằng `_source` filtering.
-- Chọn `size` phù hợp với trang hiển thị.
-- Nếu không cần chính xác tổng số hits, cân nhắc `track_total_hits: false`.
-- Tránh chạy đồng thời nhiều truy vấn polygon phức tạp với phạm vi lớn.
-- Đặt timeout và giới hạn tải ở tầng ứng dụng; timeout không làm query rẻ hơn nhưng giúp bảo vệ hệ thống.
+- Return only needed fields via `_source` filtering.
+- Choose a `size` tailored to the UI page.
+- If exact total hits aren't needed, consider `track_total_hits: false`.
+- Avoid running many concurrent complex polygon queries over wide areas.
+- Configure timeouts and load limits in the application layer; timeouts don't make queries cheaper, yet protect system stability.
 
-Những lựa chọn trên giảm công việc phụ trợ và payload. Chúng không thay thế việc chọn query hình học phù hợp hoặc giảm độ phức tạp shape.
+These choices reduce auxiliary work and payload. They do not replace choosing the right geometric query or reducing shape complexity.
 
-## 9. Đo chi phí bằng Profile API và benchmark
+## 9. Measuring cost with Profile API and benchmarks
 
-### 9.1. Dùng Profile API để chẩn đoán
+### 9.1. Using Profile API to diagnose
 
-Thêm `profile: true` vào search request để xem thời gian các thành phần query trên từng shard:
+Add `profile: true` to a search request to inspect query component timings on each shard:
 
 ```http
 GET /places/_search
@@ -587,106 +587,106 @@ GET /places/_search
 }
 ```
 
-Profile response cung cấp thông tin timing và breakdown của các thành phần search. Đây là công cụ debug, không phải benchmark production: Profile API thêm overhead đáng kể, response rất verbose và không đo network latency, thời gian request nằm trong queue hoặc thời gian coordinating node merge kết quả shard.
+The Profile response provides timing and breakdown of search components. It is a debugging tool, not a production benchmark: the Profile API adds significant overhead, produces verbose responses, and does not measure network latency, request queue wait time, or coordinating node shard-merge time.
 
-### 9.2. Phân biệt các loại thời gian
+### 9.2. Distinguishing timing metrics
 
-| Số liệu | Cho biết | Giới hạn |
+| Metric | Shows | Limitations |
 | --- | --- | --- |
-| `took` | Thời gian Elasticsearch xử lý search request | Không bao gồm toàn bộ thời gian mạng/client. |
-| Profile timing | Thời gian thành phần query trên shard | Có overhead; không phản ánh end-to-end latency. |
-| Client latency | Thời gian từ ứng dụng gửi đến khi nhận response | Bao gồm mạng, queue, serialization và xử lý phía client. |
-| p50/p95/p99 | Phân bố latency qua nhiều lần chạy | Cần workload và dữ liệu đủ đại diện. |
+| `took` | Time Elasticsearch spent processing the search request | Excludes full network/client time. |
+| Profile timing | Component query time per shard | Adds overhead; does not reflect end-to-end latency. |
+| Client latency | Time from application send to response receipt | Includes network, queueing, serialization, and client processing. |
+| p50/p95/p99 | Latency distribution across runs | Requires representative workload and dataset. |
 
-Không kết luận query nhanh hơn chỉ từ một lần chạy. Cache, refresh, merge, tải đồng thời và shard placement có thể làm kết quả thay đổi.
+Do not conclude a query is faster from a single run. Caches, refreshes, merges, concurrent load, and shard placement can alter numbers.
 
-### 9.3. Quy trình benchmark
+### 9.3. Benchmark procedure
 
-1. Chọn bộ query đại diện: bounding box, distance và shape relation.
-2. Dùng cùng snapshot dữ liệu, mapping, shard count và cluster configuration.
-3. Ghi lại số document, số điểm trên document, số vertex của shape và phạm vi truy vấn.
-4. Chạy warm-up trước khi lấy mẫu.
-5. Đo nhiều lần ở tải thấp và tải đồng thời gần production.
-6. Ghi p50, p95, p99, throughput, CPU, heap, shard-level timing và response size.
-7. Thay đổi một yếu tố mỗi lần, ví dụ radius, số vertex, page size hoặc filter.
-8. So sánh cả chi phí ingest nếu thay mapping, geometry hoặc index setting.
+1. Select a representative query set: bounding box, distance, and shape relations.
+2. Use the same data snapshot, mapping, shard count, and cluster configuration.
+3. Record document count, points per document, shape vertex count, and query scope.
+4. Run warm-up queries before sampling.
+5. Measure multiple runs under low load and near-production concurrent load.
+6. Record p50, p95, p99, throughput, CPU, heap, shard-level timing, and response size.
+7. Vary one factor at a time, such as radius, vertex count, page size, or filters.
+8. Compare ingest cost as well if changing mappings, geometries, or index settings.
 
-Một bảng benchmark hữu ích:
+A useful benchmark table:
 
-| Case | Query | Phạm vi | Shape complexity | p50 | p95 | Ghi chú |
+| Case | Query | Scope | Shape complexity | p50 | p95 | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| A | `geo_bounding_box` | Viewport nhỏ | Point | Đo thực tế | Đo thực tế | Baseline |
-| B | `geo_distance` | Bán kính 3 km | Point | Đo thực tế | Đo thực tế | `arc` |
-| C | `geo_shape intersects` | Polygon khu vực | 50 vertex | Đo thực tế | Đo thực tế | Shape đơn giản |
-| D | `geo_shape intersects` | Polygon lớn | 10.000 vertex | Đo thực tế | Đo thực tế | So sánh chi phí |
+| A | `geo_bounding_box` | Small viewport | Point | Measure live | Measure live | Baseline |
+| B | `geo_distance` | 3 km radius | Point | Measure live | Measure live | `arc` |
+| C | `geo_shape intersects` | Regional polygon | 50 vertices | Measure live | Measure live | Simple shape |
+| D | `geo_shape intersects` | Large polygon | 10,000 vertices | Measure live | Measure live | Compare cost |
 
-Các ô thời gian phải được đo trên cluster thực tế; không có giá trị latency chung đúng cho mọi index.
+Latency cells must be measured on an actual cluster; no universal latency number applies to every index.
 
-## 10. Quy trình xử lý dữ liệu không hợp lệ
+## 10. Workflow for handling invalid data
 
-Một pipeline tiếp nhận dữ liệu địa lý có thể thực hiện các bước:
+A geospatial data ingestion pipeline can follow these steps:
 
 ```mermaid
 flowchart TD
-    A["Nhận record từ producer"] --> B["Kiểm tra schema và định dạng"]
-    B --> C{"Point/shape hợp lệ?"}
-    C -->|"Không"| D["Ghi lỗi và cách ly record"]
-    C -->|"Có"| E["Kiểm tra quy tắc nghiệp vụ"]
-    E --> F{"Nằm trong vùng hợp lệ?"}
-    F -->|"Không"| D
-    F -->|"Có"| G["Index vào Elasticsearch"]
-    G --> H["Theo dõi _ignored và tỷ lệ lỗi"]
-    D --> I["Sửa dữ liệu hoặc yêu cầu producer gửi lại"]
+    A["Receive record from producer"] --> B["Validate schema and format"]
+    B --> C{"Valid point/shape?"}
+    C -->|"No"| D["Log error and quarantine record"]
+    C -->|"Yes"| E["Validate business rules"]
+    E --> F{"Inside valid region?"}
+    F -->|"No"| D
+    F -->|"Yes"| G["Index into Elasticsearch"]
+    G --> H["Monitor _ignored and error rate"]
+    D --> I["Fix data or request producer resend"]
 ```
 
 ### 10.1. Schema validation
 
-Kiểm tra:
+Check:
 
-- Field bắt buộc có mặt.
-- Kiểu dữ liệu là số hoặc geometry hợp lệ.
-- Coordinate order được quy định theo schema.
-- Latitude/longitude nằm trong range.
-- Không có NaN hoặc Infinity.
-- GeoJSON type và số chiều khớp schema.
-- Polygon ring đóng, có đủ điểm và orientation đúng.
+- Required fields are present.
+- Data types are numeric or valid geometries.
+- Coordinate order matches schema specification.
+- Latitude/longitude fall within valid ranges.
+- No `NaN` or `Infinity`.
+- GeoJSON type and dimensionality match schema.
+- Polygon rings are closed, have enough points, and have the right orientation.
 
 ### 10.2. Business validation
 
-Ngoài schema, có thể kiểm tra:
+Beyond schema, check:
 
-- Vị trí phải nằm trong quốc gia hoặc vùng phục vụ.
-- Cửa hàng phải nằm trong khu vực quản lý của tenant.
-- GPS timestamp không quá cũ hoặc nằm trong tương lai bất hợp lý.
-- Vị trí thiết bị không nhảy quãng đường vượt ngưỡng vật lý giữa hai lần đo.
-- Ranh giới polygon không vượt ra ngoài phạm vi được cấp phép.
+- Location must lie within the country or service area.
+- Store must lie inside the tenant's managed territory.
+- GPS timestamp is not stale or unreasonably in the future.
+- Device location does not jump an impossible physical distance between consecutive pings.
+- Polygon boundaries do not extend outside licensed territory.
 
-Những kiểm tra này là logic của ứng dụng. Elasticsearch không tự biết một tọa độ hợp lệ về mặt nghiệp vụ chỉ từ latitude/longitude.
+These checks are application logic. Elasticsearch cannot determine whether coordinates are business-valid from latitude/longitude alone.
 
-### 10.3. Quan sát và phản hồi
+### 10.3. Observability and feedback
 
-Theo dõi:
+Monitor:
 
-- Số document bị reject khi index.
-- Số field xuất hiện trong `_ignored`.
-- Tỷ lệ point bị normalize (nếu ứng dụng tự ghi nhận).
-- Số polygon bị cách ly do topology.
-- Tỷ lệ geo query timeout và latency p95/p99.
-- Số vertex trung bình và phân vị cao của geometry.
+- Count of documents rejected at index time.
+- Count of fields appearing in `_ignored`.
+- Rate of normalized points (if tracked by the application).
+- Count of polygons quarantined due to topology.
+- Rate of geo query timeouts and p95/p99 latency.
+- Average and high-percentile geometry vertex counts.
 
-Đặt cảnh báo khi tỷ lệ malformed tăng đột biến theo producer hoặc phiên bản ứng dụng. Nếu chỉ nhìn số document index thành công, có thể bỏ sót tình trạng field địa lý bị bỏ qua.
+Alert when malformed rates spike by producer or app version. Looking only at successfully indexed document counts can miss silently ignored geospatial fields.
 
-## 11. Thực hành REST API: kiểm tra và truy vấn dữ liệu địa lý
+## 11. REST API lab: validating and querying geospatial data
 
-Bài lab dùng index riêng `lab_geo_validation_008`. Chạy request `HEAD` trước; chỉ tạo index nếu tên chưa tồn tại. Nếu tên đã được dùng, chọn tên khác và thay nhất quán trong mọi request. Dữ liệu tọa độ trong lab chỉ là dữ liệu minh họa.
+The lab uses a dedicated index `lab_geo_validation_008`. Run the `HEAD` request first; only create the index if the name does not yet exist. If the name is already taken, pick another name and replace it consistently across all requests. Coordinates in this lab are illustrative only.
 
-### Bước 1 — Tạo mapping nghiêm ngặt
+### Step 1 — Create a strict mapping
 
 ```http
 HEAD /lab_geo_validation_008
 ```
 
-Nếu index chưa tồn tại:
+If the index does not exist:
 
 ```http
 PUT /lab_geo_validation_008
@@ -721,9 +721,9 @@ PUT /lab_geo_validation_008
 }
 ```
 
-Mapping nghiêm ngặt giúp phát hiện sớm tọa độ ngoài range, geometry malformed và field ngoài schema. Trong production, số shard và replica phải theo quy mô dữ liệu và yêu cầu khả dụng.
+Strict mapping catches out-of-range coordinates, malformed geometries, and out-of-schema fields early. In production, shard and replica counts must reflect data scale and availability requirements.
 
-### Bước 2 — Index một số document hợp lệ
+### Step 2 — Index several valid documents
 
 ```http
 PUT /lab_geo_validation_008/_doc/place-001?refresh=wait_for
@@ -763,11 +763,11 @@ PUT /lab_geo_validation_008/_doc/place-003?refresh=wait_for
 }
 ```
 
-Ba biểu diễn `geo_point` khác nhau ở ví dụ này đều hợp lệ: object `lat/lon`, array `[lon,lat]` và string `lat,lon`.
+All three `geo_point` representations in this example are valid: `lat/lon` object, `[lon,lat]` array, and `lat,lon` string.
 
-### Bước 3 — Thử index point ngoài phạm vi
+### Step 3 — Try indexing an out-of-range point
 
-Request sau dùng array theo thứ tự `[lon,lat]`, nhưng latitude bằng 95:
+The following request uses an array in `[lon,lat]` order, with latitude equal to 95:
 
 ```http
 PUT /lab_geo_validation_008/_doc/place-invalid
@@ -778,11 +778,11 @@ PUT /lab_geo_validation_008/_doc/place-invalid
 }
 ```
 
-Với mapping `ignore_malformed: false`, Elasticsearch từ chối document. Kiểm tra response lỗi và ghi nhận ID nguồn để xử lý. Sau đó có thể thử trên một index lab khác với `ignore_malformed: true` để quan sát hành vi normalize của `geo_point`; không dùng hành vi này làm chính sách sửa dữ liệu production nếu chưa có quy tắc nghiệp vụ.
+With `ignore_malformed: false`, Elasticsearch rejects the document. Inspect the error response and log the source ID for handling. You can then test on a separate lab index with `ignore_malformed: true` to observe `geo_point` normalization behavior; do not use this behavior as a production data-cleansing policy without explicit business rules.
 
-### Bước 4 — Thử polygon chưa đóng
+### Step 4 — Try an unclosed polygon
 
-Polygon dưới đây thiếu điểm cuối lặp lại điểm đầu:
+The polygon below omits the final point repeating the first point:
 
 ```http
 PUT /lab_geo_validation_008/_doc/area-invalid
@@ -807,9 +807,9 @@ PUT /lab_geo_validation_008/_doc/area-invalid
 }
 ```
 
-Với `coerce: false`, ring chưa đóng là malformed và document bị từ chối. Tạo một index lab khác có `coerce: true` rồi gửi lại geometry để quan sát việc Elasticsearch tự đóng ring. Lưu ý thao tác này không sửa polygon tự giao cắt hoặc polygon sai vùng.
+With `coerce: false`, an unclosed ring is malformed and the document is rejected. Create another lab index with `coerce: true` and resend the geometry to observe Elasticsearch auto-closing the ring. Note that this operation does not repair self-intersecting polygons or polygons in the wrong region.
 
-### Bước 5 — Truy vấn bounding box
+### Step 5 — Run a bounding box query
 
 ```http
 GET /lab_geo_validation_008/_search
@@ -843,9 +843,9 @@ GET /lab_geo_validation_008/_search
 }
 ```
 
-Query này trả các document active có point trong viewport. `place-003` không được trả về vì `active` là false.
+This query returns active documents with points inside the viewport. `place-003` is excluded because `active` is `false`.
 
-### Bước 6 — Truy vấn theo khoảng cách
+### Step 6 — Run a distance query
 
 ```http
 GET /lab_geo_validation_008/_search
@@ -883,9 +883,9 @@ GET /lab_geo_validation_008/_search
 }
 ```
 
-Query tìm point trong bán kính 3 km và sort theo khoảng cách tăng dần. Nếu một document chứa nhiều point, cần hiểu cách Elasticsearch chọn khoảng cách khi sort và cách document được tính là match.
+The query finds points within a 3 km radius and sorts by ascending distance. If a document contains multiple points, understand how Elasticsearch picks the distance for sorting and how the document counts as a match.
 
-### Bước 7 — Truy vấn shape relation
+### Step 7 — Run a shape relation query
 
 ```http
 GET /lab_geo_validation_008/_search
@@ -913,11 +913,11 @@ GET /lab_geo_validation_008/_search
 }
 ```
 
-Trong lab chỉ `place-001` có `service_area`; các document không có field này không match. Thử lần lượt `intersects`, `within` và `contains` với các polygon query khác nhau để hiểu chiều quan hệ.
+In this lab only `place-001` has `service_area`; documents lacking this field do not match. Try `intersects`, `within`, and `contains` sequentially with different query polygons to understand relation directions.
 
-### Bước 8 — Kiểm tra field bị bỏ qua
+### Step 8 — Check ignored fields
 
-Trên một index lab có mapping `ignore_malformed: true`, thử index một field geo_shape malformed nhưng document còn các field hợp lệ. Sau đó tìm những document có field bị bỏ qua:
+On a lab index mapped with `ignore_malformed: true`, try indexing a malformed `geo_shape` field alongside other valid fields in the document. Then search for documents with ignored fields:
 
 ```http
 GET /lab_geo_tolerant_008/_search
@@ -930,9 +930,9 @@ GET /lab_geo_tolerant_008/_search
 }
 ```
 
-Không dùng truy vấn `_ignored` để phát hiện `geo_point` đã được normalize vì trường hợp đó không đặt `_ignored`.
+Do not use `_ignored` queries to detect normalized `geo_point` values because that case does not populate `_ignored`.
 
-### Bước 9 — Profile một truy vấn
+### Step 9 — Profile a query
 
 ```http
 GET /lab_geo_validation_008/_search
@@ -951,81 +951,81 @@ GET /lab_geo_validation_008/_search
 }
 ```
 
-Đọc Profile response để xem chi phí query trên shard. Tắt `profile` khi benchmark latency thực tế vì profiling tự thêm overhead.
+Read the Profile response to inspect per-shard query cost. Disable `profile` when benchmarking actual latency because profiling itself adds overhead.
 
-### Bước 10 — Kiểm tra và dọn lab
+### Step 10 — Verify and clean up the lab
 
 ```http
 GET /lab_geo_validation_008/_count
 GET /lab_geo_validation_008/_mapping
 ```
 
-Chỉ xóa index sau khi xác nhận nó chứa đúng dữ liệu lab và không còn cần đối chiếu:
+Only delete the index after confirming it contains just lab data and is no longer needed for comparison:
 
 ```http
 DELETE /lab_geo_validation_008
 ```
 
-Nếu đã tạo thêm `lab_geo_tolerant_008` hoặc index coerce để thử nghiệm, kiểm tra đúng tên rồi xóa riêng từng index lab. Không dùng wildcard và không xóa index ứng dụng hoặc data directory/Docker volume.
+If you also created `lab_geo_tolerant_008` or a coerce test index, verify the exact names and delete each lab index individually. Do not use wildcards and do not delete application indices or data directories/Docker volumes.
 
-## 12. Những lỗi thường gặp
+## 12. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Điểm xuất hiện ở khu vực hoàn toàn khác | Đảo `lat/lon` hoặc `lon/lat` | Chuẩn hóa schema theo producer và kiểm tra mẫu dữ liệu. |
-| Document bị từ chối khi index | Tọa độ ngoài range hoặc geometry malformed | Đọc lỗi, cách ly record và sửa nguồn; chỉ bật `ignore_malformed` khi đã xác định chính sách. |
-| Document index thành công nhưng không có vị trí | Field bị bỏ qua bởi `ignore_malformed` | Kiểm tra `_ignored` và đối chiếu số record. |
-| Point ngoài range vẫn được index | `geo_point.ignore_malformed` normalize tọa độ hợp lệ về range | Audit ở tầng ingest; `_ignored` không đánh dấu trường hợp normalize này. |
-| Altitude bị mất khi query | `ignore_z_value: true` chỉ index hai chiều | Lưu altitude ở field riêng hoặc đặt `ignore_z_value: false`. |
-| Polygon không index được | Ring chưa đóng hoặc GeoJSON sai cấu trúc | Validate geometry; cân nhắc `coerce` chỉ cho ring chưa đóng. |
-| Polygon bao phủ vùng lớn bất thường | Sai coordinate order hoặc orientation quanh dateline | Kiểm tra lon/lat, orientation và hình học trên bản đồ. |
-| Truy vấn distance chậm | Bán kính lớn, nhiều candidate hoặc nhiều point/document | Thu hẹp phạm vi, thêm filter và benchmark `arc`/`plane` nếu phù hợp. |
-| Truy vấn shape chậm | Polygon/multipolygon có quá nhiều vertex | Simplify theo tolerance nghiệp vụ và đo lại. |
-| `WITHIN` trả kết quả khác GIS | Relation dùng mô hình 2D geo của Lucene | Kiểm thử semantics; dùng công cụ GIS nếu cần tiêu chuẩn nghiêm ngặt. |
-| Profile cho thời gian cao hơn request thường | Profile API có overhead | Dùng profile để chẩn đoán, đo latency riêng khi không bật profile. |
-| Query nhiều index báo unmapped field | Một số index không có geo mapping | Chuẩn hóa mapping hoặc dùng `ignore_unmapped` khi nghiệp vụ cho phép. |
+| Point appears in a completely different region | Swapped `lat/lon` or `lon/lat` | Standardize schema per producer and inspect sample data. |
+| Document rejected on index | Out-of-range coordinates or malformed geometry | Read the error, quarantine the record, and fix the source; enable `ignore_malformed` only with a clear policy. |
+| Document indexed successfully but lacks location | Field ignored by `ignore_malformed` | Check `_ignored` and reconcile record counts. |
+| Out-of-range point still gets indexed | `geo_point.ignore_malformed` normalizes valid-syntax coordinates into range | Audit at the ingest layer; `_ignored` does not flag this normalization case. |
+| Altitude lost in queries | `ignore_z_value: true` indexes only two dimensions | Store altitude in a separate field or set `ignore_z_value: false`. |
+| Polygon fails to index | Unclosed ring or malformed GeoJSON structure | Validate geometry; consider `coerce` solely for unclosed rings. |
+| Polygon covers an unusually huge area | Wrong coordinate order or orientation around dateline | Check `lon/lat`, orientation, and geometry on a map. |
+| Distance queries are slow | Large radius, many candidates, or many points per document | Narrow scope, add filters, and benchmark `arc`/`plane` if appropriate. |
+| Shape queries are slow | Polygon/multipolygon has too many vertices | Simplify within business tolerance and re-measure. |
+| `WITHIN` returns results differing from GIS | Relation uses Lucene's 2D geo model | Test semantics; use GIS tools if strict standards are needed. |
+| Profile reports higher times than normal requests | Profile API adds overhead | Use profile for diagnostics, measure latency separately without profile. |
+| Multi-index query reports unmapped field | Some indices lack geo mapping | Standardize mappings or use `ignore_unmapped` where business rules allow. |
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-deployment checklist
 
-### Chất lượng dữ liệu
+### Data quality
 
-1. Producer có schema thống nhất cho `geo_point` và GeoJSON không?
-2. Coordinate order có được xác nhận bằng ví dụ thực tế không?
-3. Latitude/longitude có được kiểm tra range và giá trị số hữu hạn không?
-4. Polygon ring có đóng và đủ vị trí không?
-5. Orientation, hole, self-intersection và dateline có được kiểm tra không?
-6. Có chính sách rõ cho altitude/third dimension không?
-7. Có quarantine và audit cho document malformed không?
-8. Có theo dõi `_ignored` và tỷ lệ normalize ở tầng ứng dụng không?
+1. Do producers follow a unified schema for `geo_point` and GeoJSON?
+2. Has coordinate order been verified with real examples?
+3. Are latitude/longitude validated for range and finite numeric values?
+4. Are polygon rings closed with sufficient positions?
+5. Have orientation, holes, self-intersection, and dateline behavior been checked?
+6. Is there an explicit policy for altitude/third dimension?
+7. Are quarantine and auditing in place for malformed documents?
+8. Are `_ignored` and normalization rates monitored in the application layer?
 
-### Chi phí truy vấn
+### Query cost
 
-1. Field được chọn có đúng loại `geo_point` hoặc `geo_shape` không?
-2. Query có dùng hình học đơn giản nhất đáp ứng nghiệp vụ không?
-3. Có thu hẹp phạm vi bằng tenant/status/time/filter phù hợp không?
-4. Radius hoặc bounding box có lớn hơn nhu cầu không?
-5. Geometry có quá nhiều vertex hoặc nhiều point trên một document không?
-6. Có dùng `arc` hay `plane` theo yêu cầu độ chính xác đã xác nhận không?
-7. Đã đo p50/p95/p99 và tải đồng thời trên dữ liệu gần production chưa?
-8. Profile API đã được tắt trong benchmark và production chưa?
-9. Có theo dõi ingest throughput sau khi thay mapping/geometry không?
+1. Is the selected field mapped properly as `geo_point` or `geo_shape`?
+2. Does the query use the simplest geometry that satisfies business requirements?
+3. Is scope narrowed with appropriate tenant/status/time/filters?
+4. Is the radius or bounding box larger than necessary?
+5. Do geometries have excessive vertices or too many points per document?
+6. Is `arc` or `plane` chosen based on verified accuracy requirements?
+7. Have p50/p95/p99 and concurrent load been measured on near-production data?
+8. Is the Profile API disabled in benchmarks and production?
+9. Is ingest throughput monitored after changing mappings or geometries?
 
-## 14. Bài tập củng cố
+## 14. Reinforcement exercises
 
-1. **Coordinate order:** tạo ba document với object, array và string `geo_point`. Chứng minh chúng mô tả cùng vị trí và giải thích thứ tự từng định dạng.
-2. **Range validation:** thử latitude `91`, longitude `181`, `NaN` và chuỗi không phải tọa độ. Ghi lại trường hợp nào bị reject hoặc normalize.
-3. **Ignore malformed:** tạo mapping `ignore_malformed: true`, index một field sai định dạng và tìm document qua `_ignored`. Phân biệt với trường hợp `geo_point` ngoài range được normalize.
-4. **Third dimension:** index `[lon,lat,altitude]` với `ignore_z_value` bật và tắt. Giải thích dữ liệu nào được giữ trong `_source` và chiều nào được dùng cho geo query.
-5. **Polygon coercion:** thử polygon chưa đóng với `coerce: false` và `true`. Nêu giới hạn của việc tự đóng ring.
-6. **Query cost:** benchmark `geo_bounding_box`, `geo_distance` và `geo_shape` trên cùng tập dữ liệu, cùng phạm vi kết quả.
-7. **Shape complexity:** tạo hai polygon bao cùng khu vực nhưng có số vertex khác nhau. Đo thời gian index và query.
-8. **Distance type:** so sánh `arc` và `plane` trong phạm vi nhỏ và khoảng cách dài. Đánh giá sai số và thời gian.
-9. **Spatial relation:** tạo hai polygon giao nhau, nằm trong và bao chứa nhau; kiểm tra `intersects`, `within`, `contains`.
-10. **Monitoring:** đề xuất dashboard theo dõi reject rate, `_ignored`, query p95, timeout và số vertex trung bình.
+1. **Coordinate order:** create three documents using object, array, and string `geo_point` formats. Prove they represent the same location and explain the order of each format.
+2. **Range validation:** test latitude `91`, longitude `181`, `NaN`, and a non-coordinate string. Record which cases are rejected or normalized.
+3. **Ignore malformed:** create a mapping with `ignore_malformed: true`, index a malformed field, and find the document via `_ignored`. Contrast this with an out-of-range `geo_point` getting normalized.
+4. **Third dimension:** index `[lon,lat,altitude]` with `ignore_z_value` enabled and disabled. Explain which data is preserved in `_source` and which dimensions are used by geo queries.
+5. **Polygon coercion:** test an unclosed polygon with `coerce: false` and `true`. State the limitations of auto-closing rings.
+6. **Query cost:** benchmark `geo_bounding_box`, `geo_distance`, and `geo_shape` on the same dataset and matching scope.
+7. **Shape complexity:** create two polygons covering the same area with different vertex counts. Measure indexing and query time.
+8. **Distance type:** compare `arc` and `plane` over small scopes and long distances. Evaluate error and timing.
+9. **Spatial relation:** create intersecting, contained, and enclosing polygons; test `intersects`, `within`, and `contains`.
+10. **Monitoring:** propose a dashboard tracking reject rate, `_ignored`, query p95, timeouts, and average vertex count.
 
-**Tiêu chí hoàn thành:** người học phát hiện được lỗi coordinate order/range/GeoJSON, giải thích chính xác các tùy chọn malformed, chọn đúng geo query theo yêu cầu, phân tích được yếu tố chi phí và xây dựng quy trình kiểm tra dữ liệu cùng benchmark có thể lặp lại.
+**Completion criteria:** the learner detects coordinate order/range/GeoJSON errors, accurately explains malformed-handling options, selects the right geo query for the requirement, analyzes cost factors, and builds a repeatable data validation and benchmarking workflow.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
 - [Elastic — Geo point field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-point)
 - [Elastic — Geo shape field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-shape)
@@ -1036,4 +1036,4 @@ Nếu đã tạo thêm `lab_geo_tolerant_008` hoặc index coerce để thử ng
 - [Elastic — Geo shape query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-shape-query)
 - [Elastic — Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile)
 
-Các tùy chọn mapping và query có thể thay đổi theo phiên bản Elasticsearch. Hãy đối chiếu tài liệu của phiên bản đang chạy, kiểm tra dữ liệu mẫu trước khi bật chế độ tolerant và benchmark với phân bố geometry gần production.
+Mapping and query options can vary across Elasticsearch versions. Consult the documentation for your running version, test sample data before enabling tolerant modes, and benchmark with near-production geometry distributions.

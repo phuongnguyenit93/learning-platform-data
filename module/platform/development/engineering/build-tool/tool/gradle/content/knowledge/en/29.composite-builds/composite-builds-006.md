@@ -1,56 +1,56 @@
-# Plugin development build và includeBuild trong pluginManagement
+# Plugin Development Builds and `includeBuild` in `pluginManagement`
 
-## 1. Bài toán: viết và sử dụng Gradle plugin ngay trong cùng workspace
+## 1. The Problem: Writing and Consuming a Gradle Plugin in the Same Workspace
 
-Giả sử tổ chức phát triển một **Gradle plugin nội bộ** để tạo task, cấu hình compiler hoặc áp dụng convention cho nhiều dự án Java. Khi đang sửa plugin, quy trình “sửa mã → build JAR → publish lên repository → nâng version trong ứng dụng → kiểm thử” làm vòng phản hồi chậm và dễ lấy nhầm binary cũ.
+Suppose an organization develops an **internal Gradle plugin** to register tasks, configure compilers, or apply conventions across multiple Java projects. While iterating on the plugin, the cycle “edit code → build JAR → publish to repository → bump version in app → test” slows down the feedback loop and makes it easy to pick up a stale binary.
 
-**Gradle Composite Build** cho phép dùng một **plugin development build** (ví dụ thư mục `plugin-build/` hoặc `build-logic/`) trực tiếp từ consumer build:
+**Gradle Composite Builds** let you consume a **plugin development build** (e.g., directory `plugin-build/` or `build-logic/`) directly from a consumer build:
 
 ```groovy
-// settings.gradle của consumer
+// Consumer settings.gradle
 pluginManagement {
     includeBuild('plugin-build')
 }
 ```
 
-Lúc này một build độc lập cung cấp **plugin IDs**, còn các project trong consumer chỉ cần request đúng ID:
+At that point, an independent build supplies **plugin IDs**, and projects in the consumer simply request the right ID:
 
 ```groovy
-// app/build.gradle của consumer
+// Consumer app/build.gradle
 plugins {
     id 'com.example.trace'
 }
 ```
 
-Không cần publish plugin lên Gradle Plugin Portal hay Maven repository trước khi thử nghiệm. Khi mã nguồn của plugin build thay đổi, Gradle có thể biên dịch lại plugin build và consumer dùng kết quả local theo cơ chế task inputs/cache.
+There is no need to publish the plugin to the Gradle Plugin Portal or a Maven repository before testing. When source code in the plugin build changes, Gradle can recompile the plugin build and the consumer picks up the local result via standard task inputs/caching.
 
-**Trọng tâm bài:** `pluginManagement { includeBuild(...) }` khác `includeBuild(...)` thông thường ở **thời điểm đăng ký plugin provider**. Nó đặc biệt cần thiết để một **Settings plugin** được sử dụng **ngay trong `settings.gradle`**, vì Gradle phải giải quyết settings `plugins { }` trước khi đi vào phần thân settings script.
+**Core focus of this lesson:** `pluginManagement { includeBuild(...) }` differs from regular `includeBuild(...)` in **when the plugin provider is registered**. It is especially necessary so a **Settings plugin** can be used **directly inside `settings.gradle`**, because Gradle must resolve settings `plugins { }` before evaluating the rest of the settings script body.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt project, subproject, included build, plugin build và plugin ID.
-2. So sánh `include`, top-level `includeBuild`, `pluginManagement.includeBuild` và `--include-build` CLI.
-3. Tạo plugin development build Java 17+ với `java-gradle-plugin`, đăng ký **Project plugin** và **Settings plugin** trong cùng một build.
-4. Áp dụng hai plugins bằng `plugins { }` từ đúng scope, chạy task/plugin và Java application có stdout xác định.
-5. Hiểu plugin resolution và dependencies/substitution, ranh giới repositories, version catalogs và properties của các builds.
-6. Kiểm thử plugin bằng **Gradle TestKit**, `GradleRunner` và `validatePlugins`.
-7. Nhận biết lựa chọn **precompiled convention plugins** ở `build-logic` thay cho Java binary plugins.
-8. Xử lý lỗi về plugin IDs, `implementationClass`, plugin timing, build tree path, Gradle/JDK compatibility và CI.
+1. Distinguish project, subproject, included build, plugin build, and plugin ID.
+2. Compare `include`, top-level `includeBuild`, `pluginManagement.includeBuild`, and CLI `--include-build`.
+3. Create a Java 17+ plugin development build with `java-gradle-plugin`, registering both a **Project plugin** and a **Settings plugin** in the same build.
+4. Apply both plugins via `plugins { }` from their proper scopes, run tasks/plugins, and run a Java application with deterministic stdout.
+5. Understand plugin resolution vs. dependency substitution, as well as repository, version catalog, and property boundaries across builds.
+6. Test plugins with **Gradle TestKit**, `GradleRunner`, and `validatePlugins`.
+7. Recognize the option of **precompiled convention plugins** in `build-logic` instead of Java binary plugins.
+8. Troubleshoot errors involving plugin IDs, `implementationClass`, plugin timing, build-tree paths, Gradle/JDK compatibility, and CI.
 
-Ví dụ dùng **Gradle Groovy DSL**, Java 17+, một Gradle Wrapper hiện đại và mã nguồn độc lập. Code Java trong lab chính chỉ dùng Java standard library cùng Gradle API có sẵn trong plugin development plugin. Phần TestKit thêm JUnit 5.11.4 từ Maven Central.
+Examples use **Gradle Groovy DSL**, Java 17+, a modern Gradle Wrapper, and self-contained source code. Java code in the primary lab uses only the Java standard library and Gradle APIs bundled with the plugin development plugin. The TestKit section adds JUnit 5.11.4 from Maven Central.
 
-## 2. Cấu trúc multi-project và composite build không giống nhau
+## 2. Multi-Project and Composite Build Structures Are Not the Same
 
-**Multi-project build** gồm root project và các subprojects cùng chia sẻ một Settings instance:
+A **multi-project build** consists of a root project and subprojects sharing one Settings instance:
 
 ```groovy
 rootProject.name = 'consumer'
 include 'app'
 ```
 
-Ở đây có project paths `:` và `:app`. Khi dùng `project(':app')`, bạn nói tới một project **trong consumer build**.
+Here, project paths are `:` and `:app`. When you use `project(':app')`, you refer to a project **inside the consumer build**.
 
-**Composite build** ghép nhiều Gradle builds. Mỗi included build có `settings.gradle`, project hierarchy, source sets, Gradle build script, dependencies và repository policy riêng:
+A **composite build** combines multiple Gradle builds. Each included build has its own `settings.gradle`, project hierarchy, source sets, Gradle build script, dependencies, and repository policy:
 
 ```text
 consumer/                        main/including build
@@ -62,45 +62,45 @@ consumer/                        main/including build
 ├── app/
 │   ├── build.gradle              consumer subproject :app
 │   └── src/main/java/...
-└── plugin-build/                 included build riêng
+└── plugin-build/                 separate included build
     ├── settings.gradle
     ├── build.gradle
     └── src/main/java/...
 ```
 
-Cơ chế inclusion không tự biến `plugin-build` thành subproject. Không thể gọi `project(':plugin-build')` từ consumer, trừ khi bạn **thật sự** include nó bằng `include('plugin-build')` — điều mà lab này **không làm**.
+Inclusion does not automatically turn `plugin-build` into a subproject. You cannot call `project(':plugin-build')` from the consumer unless you **actually** include it via `include('plugin-build')` — which this lab **does not do**.
 
-Trong composite, task của included build có thể được gọi bằng build-tree path như `:plugin-build:validatePlugins`. Đó là **task path**, không phải bằng chứng rằng included build là một child Project của consumer.
+In a composite, a task of the included build can be invoked using a build-tree path like `:plugin-build:validatePlugins`. That is a **task path**, not evidence that the included build is a child Project of the consumer.
 
-### 2.1. Bảng so sánh bốn phương thức
+### 2.1. Comparison Table of Four Mechanisms
 
-| Cú pháp | Tác dụng | Phạm vi quan trọng |
+| Syntax | Effect | Key Scope |
 | --- | --- | --- |
-| `include 'app'` | Thêm subproject `:app`. | **Một build**, cùng settings/project tree. |
-| `includeBuild('../shared-lib')` | Đưa build thư viện khác vào composite. | Build riêng; thường phục vụ external dependency substitution. |
-| `pluginManagement { includeBuild('plugin-build') }` | Đăng ký **plugin provider** từ included build. | Trước settings plugin resolution, có thể cung cấp Settings/Project plugins. |
-| `gradle --include-build ../other-build` | Ghép build từ command line tại invocation. | Có thể dùng cho composite/library; không phải cách đáng tin bằng settings cho unpublished plugins với `plugins { }`. |
+| `include 'app'` | Adds subproject `:app`. | **One build**, shared settings/project tree. |
+| `includeBuild('../shared-lib')` | Adds another library build to composite. | Separate build; typically for external dependency substitution. |
+| `pluginManagement { includeBuild('plugin-build') }` | Registers a **plugin provider** from an included build. | Before settings plugin resolution; can provide Settings/Project plugins. |
+| `gradle --include-build ../other-build` | Combines a build from the command line per invocation. | Works for composite/libraries; not as reliable as settings for unpublished plugins in `plugins { }`. |
 
-`includeBuild` trỏ đến **thư mục root của một Gradle build**, thông thường là nơi có `settings.gradle`. Relative path tính từ directory chứa settings script, không phải current working directory ngẫu nhiên của một plugin implementation.
+`includeBuild` points to the **root directory of a Gradle build**, typically where `settings.gradle` lives. Relative paths are resolved from the directory containing the settings script, not an arbitrary current working directory of a plugin implementation.
 
-### 2.2. Plugin build là build độc lập, không phải module dependency
+### 2.2. A Plugin Build Is an Independent Build, Not a Module Dependency
 
-Phản ví dụ từ `app/build.gradle`:
+Antipattern in `app/build.gradle`:
 
 ```groovy
-// SAI cho lab: plugin-build không phải subproject.
+// WRONG for this lab: plugin-build is not a subproject.
 dependencies {
     implementation project(':plugin-build')
 }
 ```
 
-`implementation` là một **dependency bucket** cho code/runtime của ứng dụng; nó không có nhiệm vụ load `Plugin<Project>` vào Gradle. Cách đúng là khai báo plugin **trong `plugins { }`** bằng ID được plugin development build cung cấp.
+`implementation` is a **dependency bucket** for the application's compile/runtime code; it is not responsible for loading `Plugin<Project>` into Gradle. The right approach is declaring the plugin **inside `plugins { }`** using the ID exposed by the plugin development build.
 
-Nếu included build thật sự là một library, dependency substitution lại có quy tắc khác; sẽ phân biệt ở phần 10.
+If an included build is genuinely a library, dependency substitution has different rules; we contrast them in section 10.
 
-## 3. Vì sao đặt includeBuild trong pluginManagement?
+## 3. Why Place `includeBuild` Inside `pluginManagement`?
 
-Gradle xử lý settings file rất sớm để xác định cấu trúc build và cách resolve plugins. Trong Groovy DSL, cấu trúc khuyến nghị:
+Gradle processes the settings file very early to determine build structure and plugin resolution. In Groovy DSL, the recommended structure is:
 
 ```groovy
 pluginManagement {
@@ -118,33 +118,33 @@ rootProject.name = 'consumer'
 include 'app'
 ```
 
-Trình tự logic:
+Logical sequence:
 
-1. Gradle biết `pluginManagement` và các plugin repositories/plugin builds.
-2. Gradle xử lý `plugins { }` dành cho **Settings**.
-3. Settings plugin, nếu tìm được, được apply lên đối tượng `Settings`.
-4. Phần còn lại của `settings.gradle` khai báo root project, include subprojects và build logic.
-5. Gradle mới đánh giá các project build scripts và xử lý các project plugin requests.
+1. Gradle learns `pluginManagement` and its plugin repositories/plugin builds.
+2. Gradle processes the `plugins { }` block for **Settings**.
+3. The Settings plugin, if found, is applied to the `Settings` object.
+4. The remainder of `settings.gradle` declares the root project, includes subprojects, and configures build structure.
+5. Gradle evaluates project build scripts and resolves project plugin requests.
 
-**Đặt top-level `includeBuild('plugin-build')` ở phía dưới settings `plugins { }` là quá muộn để cung cấp Settings plugin cho block đó.** Đây là lý do cụ thể khiến `pluginManagement.includeBuild` có ý nghĩa riêng.
+**Putting a top-level `includeBuild('plugin-build')` below settings `plugins { }` is too late to supply a Settings plugin for that block.** That is the specific reason `pluginManagement.includeBuild` exists with its own semantics.
 
-Theo tài liệu Gradle Composite Builds:
+Per Gradle Composite Builds documentation:
 
-- Plugin dùng trong `build.gradle` có thể được cung cấp qua included build. Đăng ký nó trong `pluginManagement` giúp plugin DSL có nguồn local minh bạch.
-- Với **Settings plugin**, việc include plugin development build **trong pluginManagement** là cách cần dùng để resolver biết nó từ sớm.
-- `--include-build` từ CLI không nên dùng thay cơ chế này khi bạn cần `plugins { }` luôn tìm đúng unpublished plugin.
+- Plugins used in `build.gradle` can be supplied by an included build. Registering it in `pluginManagement` gives the plugins DSL a clear local source.
+- For **Settings plugins**, including the plugin development build **inside `pluginManagement`** is required so the resolver knows about it early.
+- `--include-build` from the CLI should not replace this mechanism when you need `plugins { }` to reliably resolve unpublished plugins.
 
-### 3.1. Project plugin và Settings plugin khác target
+### 3.1. Project Plugins and Settings Plugins Have Different Targets
 
-| Loại plugin | Java interface | Nơi áp dụng |
+| Plugin Type | Java Interface | Where Applied |
 | --- | --- | --- |
-| Project plugin | `Plugin<Project>` | `build.gradle` của project tương ứng. |
-| Settings plugin | `Plugin<Settings>` | `settings.gradle` của build. |
-| Init plugin | `Plugin<Gradle>` | Init scripts/lifecycle của Gradle. |
+| Project plugin | `Plugin<Project>` | Target project's `build.gradle`. |
+| Settings plugin | `Plugin<Settings>` | Build's `settings.gradle`. |
+| Init plugin | `Plugin<Gradle>` | Init scripts / Gradle lifecycle. |
 
-Một `Plugin<Project>` nhận Project khi `apply`, có thể đăng ký task cho project đó. Nó không trở thành Settings plugin chỉ vì bạn chuyển câu lệnh `id 'some.plugin'` lên settings script. Đúng scope phải được chọn ngay khi thiết kế plugin.
+A `Plugin<Project>` receives a Project in `apply` and can register tasks on that project. It does not become a Settings plugin merely by moving `id 'some.plugin'` into the settings script. The proper target type must be chosen when designing the plugin.
 
-### 3.2. Plugin repositories không phải project repositories
+### 3.2. Plugin Repositories Are Not Project Repositories
 
 ```groovy
 pluginManagement {
@@ -156,13 +156,13 @@ pluginManagement {
 }
 ```
 
-Đây là **plugin resolution repositories** của consumer. Nó không tự cung cấp external Java libraries cho `app` hoặc JUnit dependencies của plugin-build. Muốn resolve `implementation 'group:artifact:version'`, hãy cấu hình **project dependency repositories** qua `repositories { }` hoặc `dependencyResolutionManagement`.
+These are the consumer's **plugin resolution repositories**. They do not automatically supply external Java libraries to `app` or JUnit dependencies to plugin-build. To resolve `implementation 'group:artifact:version'`, configure **project dependency repositories** via `repositories { }` or `dependencyResolutionManagement`.
 
-**Một plugin ID** như `com.example.trace` không phải module coordinate `com.example:trace:1.0.0`. Plugin request có thể được đáp ứng từ included plugin build hoặc published marker artifacts; normal dependencies dùng group/name/version và variant attributes.
+**A plugin ID** such as `com.example.trace` is not a module coordinate `com.example:trace:1.0.0`. Plugin requests are fulfilled by included plugin builds or published marker artifacts; normal dependencies use group/name/version and variant attributes.
 
-## 4. Tạo plugin development build bằng java-gradle-plugin
+## 4. Creating a Plugin Development Build with `java-gradle-plugin`
 
-Gradle có core plugin `java-gradle-plugin` hỗ trợ **plugin authoring**:
+Gradle includes the core plugin `java-gradle-plugin` to support **plugin authoring**:
 
 ```groovy
 plugins {
@@ -170,11 +170,11 @@ plugins {
 }
 ```
 
-Nó cung cấp Gradle API cho Java/Groovy/Kotlin plugin code, sinh **plugin descriptors**, hỗ trợ validation và TestKit. Nó khác với `java` hay `application` dùng cho ứng dụng production.
+It supplies the Gradle API for Java/Groovy/Kotlin plugin code, generates **plugin descriptors**, and supports validation and TestKit. It differs from `java` or `application`, which are meant for production applications.
 
-### 4.1. Vì sao cần plugin ID và implementationClass?
+### 4.1. Why Are Plugin ID and `implementationClass` Needed?
 
-Plugin development build thường khai báo:
+A plugin development build typically declares:
 
 ```groovy
 gradlePlugin {
@@ -187,37 +187,37 @@ gradlePlugin {
 }
 ```
 
-`tracePlugin` là tên declaration trong Groovy DSL. **Plugin ID thật** là `com.example.trace`, được consumer request trong `plugins { }`. `implementationClass` là fully qualified name của Java class implements `Plugin<Project>`.
+`tracePlugin` is the declaration name in Groovy DSL. The **actual plugin ID** is `com.example.trace`, requested by consumers in `plugins { }`. `implementationClass` is the fully qualified name of the Java class implementing `Plugin<Project>`.
 
-Plugin descriptors trong JAR (ví dụ `META-INF/gradle-plugins/com.example.trace.properties`) ánh xạ ID tới implementation class. Gradle `java-gradle-plugin` tự tạo descriptors theo `gradlePlugin.plugins`; bạn không cần tự viết file properties trong lab.
+Plugin descriptors inside the JAR (e.g. `META-INF/gradle-plugins/com.example.trace.properties`) map the ID to the implementation class. Gradle's `java-gradle-plugin` generates these descriptors automatically from `gradlePlugin.plugins`; you do not write properties files manually in the lab.
 
-Một **plugin-build có thể đăng ký nhiều plugin IDs**, kể cả loại Project và Settings, như ví dụ dưới đây.
+A single **plugin-build can register multiple plugin IDs**, including both Project and Settings types, as shown below.
 
-### 4.2. Các task hỗ trợ plugin development
+### 4.2. Tasks Supporting Plugin Development
 
-| Task | Mục đích |
+| Task | Purpose |
 | --- | --- |
-| `compileJava` | Compile plugin implementation classes. |
-| `pluginDescriptors` | Sinh metadata mapping plugin ID → implementationClass. |
-| `jar` | Đóng gói plugin implementation và descriptors thành plugin JAR. |
-| `validatePlugins` | Kiểm tra plugin tasks/transform types theo validation rules, đặc biệt task property annotations. |
-| `pluginUnderTestMetadata` | Sinh thông tin classpath cho TestKit functional tests. |
-| `test` | Chạy unit/functional tests của plugin build nếu có test framework. |
+| `compileJava` | Compiles plugin implementation classes. |
+| `pluginDescriptors` | Generates metadata mapping plugin ID → implementationClass. |
+| `jar` | Packages plugin implementation and descriptors into a plugin JAR. |
+| `validatePlugins` | Checks plugin tasks/transform types against validation rules, especially task property annotations. |
+| `pluginUnderTestMetadata` | Generates classpath metadata for TestKit functional tests. |
+| `test` | Runs unit/functional tests of the plugin build if a test framework is configured. |
 
-`validatePlugins` **không** thực thi mọi use case của plugin; một plugin có thể pass validation nhưng vẫn tạo task sai logic. TestKit mới là nơi thích hợp để chạy một build fixture và assert hành vi thật.
+`validatePlugins` **does not** execute every use case of a plugin; a plugin can pass validation while still registering tasks with buggy logic. TestKit is the proper place to execute build fixtures and assert real behavior.
 
-## 5. Lab: một included plugin build cung cấp Project + Settings plugins
+## 5. Lab: An Included Plugin Build Providing Project + Settings Plugins
 
-Dự án mẫu hoàn chỉnh bên dưới sử dụng **Java 17+**, Gradle **Groovy DSL**. Plugin build chứa **hai Java classes**, consumer chứa một Java application. Mọi file được ghi đúng path/packaging thì có thể chạy với Gradle Wrapper/JDK phù hợp, không cần publish plugin.
+The complete sample project below uses **Java 17+** and Gradle **Groovy DSL**. The plugin build contains **two Java classes**, and the consumer contains a Java application. Once every file is created at its proper path/package, it runs with a compatible Gradle Wrapper/JDK without publishing the plugin.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-- Lệnh `:app:pluginStatus` in `plugin-status=loaded`.
-- Lệnh `:app:run` in `Hello, composite!`.
-- Lệnh `:app:run --args="Team"` in `Hello, Team!`.
-- Settings plugin đặt một extra property mà settings consumer kiểm tra được ngay sau `plugins { }`.
+- Command `:app:pluginStatus` prints `plugin-status=loaded`.
+- Command `:app:run` prints `Hello, composite!`.
+- Command `:app:run --args="Team"` prints `Hello, Team!`.
+- The Settings plugin sets an extra property that consumer settings verifies immediately after `plugins { }`.
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ```text
 consumer/
@@ -239,9 +239,9 @@ consumer/
         └── SettingsInfoPlugin.java
 ```
 
-Wrapper được tạo bằng `gradle wrapper` hoặc `gradle init` với Gradle tương thích; nó không tự xuất hiện chỉ vì bạn tạo build files. Gradle 9 cần JVM chạy Gradle tối thiểu Java 17. Code plugin được compile với `options.release = 17` trong lab.
+The Wrapper is generated via `gradle wrapper` or `gradle init` using a compatible Gradle version; it does not appear automatically just from creating build files. Gradle 9 requires at least Java 17 as the JVM running Gradle. Plugin code is compiled with `options.release = 17` in the lab.
 
-### 5.2. File consumer/settings.gradle
+### 5.2. File `consumer/settings.gradle`
 
 ```groovy
 pluginManagement {
@@ -258,36 +258,36 @@ plugins {
 rootProject.name = 'consumer'
 include 'app'
 
-// Đảm bảo Settings plugin local đã được áp dụng.
+// Verify the local Settings plugin was applied.
 assert extensions.extraProperties.get('pluginOrigin') ==
     'included-build'
 ```
 
-Cần quan sát:
+Observe carefully:
 
-- `pluginManagement` nằm **đầu file**, trước settings `plugins { }`.
-- `com.example.settings-info` là **Settings plugin ID** mà plugin-build đăng ký; không có `version '1.0.0'` trong request vì consumer đang dùng local plugin provider.
-- `include 'app'` tạo project `:app`; không có `include 'plugin-build'`.
-- `assert` xác nhận plugin đã chạy và đặt `pluginOrigin`. Nếu plugin implementation/version/path không đúng, build sẽ fail ở initialization/configuration; sẽ không chạy tiếp app như thể không có gì xảy ra.
-- `gradlePluginPortal()` (DSL ở đây là `gradlePluginPortal()`) cho external plugin resolution khi cần. Plugin lab được nhận từ included build, không phải từ Portal.
+- `pluginManagement` is at the **top of the file**, before settings `plugins { }`.
+- `com.example.settings-info` is the **Settings plugin ID** registered by plugin-build; there is no `version '1.0.0'` in the request because the consumer uses a local plugin provider.
+- `include 'app'` creates project `:app`; there is no `include 'plugin-build'`.
+- `assert` confirms the plugin ran and set `pluginOrigin`. If the plugin implementation/version/path is wrong, the build fails during initialization/configuration rather than continuing into the app as if nothing happened.
+- `gradlePluginPortal()` (the DSL method here is `gradlePluginPortal()`) handles external plugin resolution when needed. The lab plugin comes from the included build, not the Portal.
 
-### 5.3. File consumer/build.gradle
+### 5.3. File `consumer/build.gradle`
 
 ```groovy
-// Root project chỉ quản lý cấu trúc, không apply Java.
+// Root project only manages structure; does not apply Java.
 ```
 
-File có thể chỉ chứa comment, root không nhất thiết là Java project. Không apply `java` cho root chỉ vì `:app` dùng Java.
+The file can contain just a comment; the root does not have to be a Java project. Do not apply `java` to the root merely because `:app` uses Java.
 
-### 5.4. File plugin-build/settings.gradle
+### 5.4. File `plugin-build/settings.gradle`
 
 ```groovy
 rootProject.name = 'plugin-build'
 ```
 
-Đây là Settings riêng của included build. Nó có repositories/plugin policies và properties riêng khi dự án phát triển phức tạp hơn; không tự kế thừa `consumer/settings.gradle`.
+This is the included build's own Settings. It maintains its own repositories/plugin policies and properties as the project grows; it does not automatically inherit `consumer/settings.gradle`.
 
-### 5.5. File plugin-build/build.gradle
+### 5.5. File `plugin-build/build.gradle`
 
 ```groovy
 plugins {
@@ -318,16 +318,16 @@ gradlePlugin {
 }
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `java-gradle-plugin` là Gradle core plugin; nó hỗ trợ biên dịch plugin code, descriptors, TestKit.
-2. `group/version` là metadata của artifact trong included build, **không** đổi tên plugin ID; consumer vẫn request bằng `com.example.trace`.
-3. `options.release=17` nhắm class bytecode Java 17, không tự provision JDK 17; compiler và JVM chạy Gradle phải tương thích.
-4. `gradlePlugin.plugins` đăng ký **hai IDs** độc lập và hai implementations. Tên declaration như `tracePlugin` không phải tên class, không phải ID request.
-5. `implementationClass` phải khớp Java package/class; sai chữ hoa/đường dẫn có thể khiến Gradle không load được class hoặc báo `ClassNotFoundException`.
-6. Không cần `repositories { }` trong baseline, vì plugin dùng Gradle API có sẵn. Khi thêm JUnit để test hoặc external plugin libraries, cần repository riêng ở plugin-build.
+1. `java-gradle-plugin` is a core Gradle plugin supporting plugin code compilation, descriptors, and TestKit.
+2. `group/version` are artifact metadata in the included build and **do not** rename the plugin ID; consumers still request `com.example.trace`.
+3. `options.release=17` targets Java 17 class bytecode without provisioning JDK 17 itself; the compiler and JVM running Gradle must be compatible.
+4. `gradlePlugin.plugins` registers **two independent IDs** and two implementations. Declaration names like `tracePlugin` are neither class names nor requested IDs.
+5. `implementationClass` must match the Java package/class; typos in casing or path cause Gradle to fail loading the class or throw `ClassNotFoundException`.
+6. No `repositories { }` is needed in the baseline because the plugin only uses bundled Gradle APIs. When adding JUnit for testing or external plugin libraries, `plugin-build` needs its own repository.
 
-### 5.6. Java Project plugin: TracePlugin.java
+### 5.6. Java Project Plugin: `TracePlugin.java`
 
 **Path:** `plugin-build/src/main/java/example/buildlogic/TracePlugin.java`.
 
@@ -351,18 +351,18 @@ public final class TracePlugin implements Plugin<Project> {
 }
 ```
 
-**Cơ chế:**
+**Mechanism:**
 
-- `Plugin<Project>` cho phép Gradle apply implementation lên `:app`.
-- `project.getTasks().register` đăng ký một task **lazily**; không gọi `create` eagerly.
-- Task `pluginStatus` thuộc `:app` vì consumer request plugin trong `app/build.gradle`.
-- `setGroup("verification")` giúp task dễ thấy khi chạy `:app:tasks`.
-- `doLast` in một marker cố định; lambda không đọc `Project` trong task action.
-- Plugin **không tự apply vào tất cả subprojects** của consumer; project nào muốn task phải request/apply plugin.
+- `Plugin<Project>` allows Gradle to apply the implementation to `:app`.
+- `project.getTasks().register` registers a task **lazily**; avoid calling `create` eagerly.
+- Task `pluginStatus` belongs to `:app` because the consumer requests the plugin in `app/build.gradle`.
+- `setGroup("verification")` makes the task visible under `:app:tasks`.
+- `doLast` prints a deterministic marker; the lambda does not capture `Project` inside the task action.
+- The plugin **does not auto-apply to all consumer subprojects**; any project wanting the task must request/apply the plugin.
 
-Plugin code **chạy trong Gradle build environment**, không phải class được import vào `Main.java` của app.
+Plugin code **runs in the Gradle build environment**; it is not a class imported into `Main.java` of the app.
 
-### 5.7. Java Settings plugin: SettingsInfoPlugin.java
+### 5.7. Java Settings Plugin: `SettingsInfoPlugin.java`
 
 **Path:** `plugin-build/src/main/java/example/buildlogic/SettingsInfoPlugin.java`.
 
@@ -382,17 +382,17 @@ public final class SettingsInfoPlugin implements Plugin<Settings> {
 }
 ```
 
-Plugin:
+The plugin:
 
-- Implement `Plugin<Settings>`, không phải Project plugin.
-- Được apply khi consumer settings xử lý `plugins { id 'com.example.settings-info' }`.
-- Đặt extra property `pluginOrigin` trên **Settings**, không phải lên một subproject.
-- Không in bất kỳ dòng stdout nào; giúp lệnh `:app:pluginStatus` có output rõ.
-- Trong ứng dụng thực, Settings plugin có thể hỗ trợ plugin/repository policy, catalog, settings extensions và lifecycle callbacks; phải thiết kế tránh đọc/sửa Project model chéo không an toàn.
+- Implements `Plugin<Settings>`, not a Project plugin.
+- Applies when consumer settings evaluates `plugins { id 'com.example.settings-info' }`.
+- Sets extra property `pluginOrigin` on **Settings**, not on a subproject.
+- Prints nothing to stdout, keeping `:app:pluginStatus` output clean.
+- In real applications, a Settings plugin can manage plugin/repository policies, catalogs, settings extensions, and lifecycle callbacks; design it to avoid unsafe cross-Project model mutation.
 
-Nếu bạn đặt ID này vào `app/build.gradle` và yêu cầu apply như Project plugin, target không đúng. Plugin target type phải phù hợp **ngữ cảnh nơi được apply**.
+If you put this ID into `app/build.gradle` attempting to apply it as a Project plugin, the target type is wrong. The plugin target type must match the **context where it is applied**.
 
-### 5.8. File consumer/app/build.gradle
+### 5.8. File `consumer/app/build.gradle`
 
 ```groovy
 plugins {
@@ -409,9 +409,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-`application` là Gradle core plugin, tạo JavaCompile và task `run`. `com.example.trace` được resolve từ included plugin build qua settings pluginManagement, rồi đăng ký `pluginStatus` vào chính app project. Không có `implementation project(':plugin-build')` hoặc copy JAR thủ công.
+`application` is a Gradle core plugin creating JavaCompile and the `run` task. `com.example.trace` is resolved from the included plugin build via settings pluginManagement, then registers `pluginStatus` on the app project itself. There is no `implementation project(':plugin-build')` or manual JAR copying.
 
-### 5.9. Java application: Main.java
+### 5.9. Java Application: `Main.java`
 
 **Path:** `consumer/app/src/main/java/example/app/Main.java`.
 
@@ -429,9 +429,9 @@ public final class Main {
 }
 ```
 
-Đây là Java 17+ source hoàn chỉnh, có main method hợp lệ và không phụ thuộc mã Gradle plugin.
+This is a complete Java 17+ source file with a valid main method and no dependency on Gradle plugin code.
 
-### 5.10. Chạy từ thư mục consumer trên Linux/macOS
+### 5.10. Running from `consumer` on Linux/macOS
 
 ```bash
 ./gradlew --version
@@ -442,29 +442,29 @@ public final class Main {
 ./gradlew :plugin-build:validatePlugins --console=plain
 ```
 
-**Stdout từ task `pluginStatus` (một lệnh):**
+**Stdout from task `pluginStatus` (one command):**
 
 ```text
 plugin-status=loaded
 ```
 
-**Stdout Java từ `:app:run` không args (lệnh khác):**
+**Java stdout from `:app:run` with no args (another command):**
 
 ```text
 Hello, composite!
 ```
 
-**Stdout Java từ `:app:run --args="Team"` (lệnh thứ ba):**
+**Java stdout from `:app:run --args="Team"` (third command):**
 
 ```text
 Hello, Team!
 ```
 
-Ba khối trên là kết quả của **ba lệnh độc lập**, không phải một lệnh in cả ba. Gradle có thể thêm messages khác về daemon, task outcomes, build cache và warnings. `-q` giảm Gradle logging nhưng không làm thay đổi chuỗi do task/app in.
+The three blocks above are outputs of **three independent commands**, not a single command printing all three. Gradle may emit additional messages for the daemon, task outcomes, build cache, and warnings. `-q` suppresses Gradle logging without altering the strings printed by the task/app.
 
-Lệnh `:plugin-build:validatePlugins` gọi task trong **included build** bằng build-tree task path. Task validation thường không in marker Java application; đừng đoán stdout của nó thay cho exit code/build report.
+Command `:plugin-build:validatePlugins` invokes a task in the **included build** using its build-tree task path. The validation task normally prints no Java application markers; rely on its exit code and build report rather than guessing stdout.
 
-### 5.11. Chạy Windows PowerShell
+### 5.11. Running on Windows PowerShell
 
 ```powershell
 .\gradlew.bat --version
@@ -475,33 +475,33 @@ Lệnh `:plugin-build:validatePlugins` gọi task trong **included build** bằn
 .\gradlew.bat :plugin-build:validatePlugins --console=plain
 ```
 
-Windows dùng `gradlew.bat`. Các Gradle project/task paths và plugin IDs vẫn dùng `:` hoặc dấu chấm như trên, **không** đổi thành path separator `\`.
+Windows uses `gradlew.bat`. Gradle project/task paths and plugin IDs still use `:` or dots as shown; **do not** convert them to path separator `\`.
 
-### 5.12. Thử chỉnh plugin ngay tại source
+### 5.12. Testing a Live Plugin Source Edit
 
-Trong `TracePlugin.java`, đổi:
+In `TracePlugin.java`, change:
 
 ```java
 System.out.println("plugin-status=loaded");
 ```
 
-thành:
+to:
 
 ```java
 System.out.println("plugin-status=updated");
 ```
 
-Lưu source, chạy lại:
+Save the source and re-run:
 
 ```bash
 ./gradlew -q :app:pluginStatus
 ```
 
-Khi plugin build được rebuild/reused đúng, task in `plugin-status=updated`. Không cần tăng version trong `app/build.gradle` hoặc publish lên Maven, vì consumer đang dùng local included plugin provider.
+When the plugin build rebuilds/reuses properly, the task prints `plugin-status=updated`. No version bump in `app/build.gradle` or Maven publish is needed because the consumer uses the local included plugin provider.
 
-**Lưu ý:** Gradle cache có thể dùng output cũ khi inputs không đổi; nếu bạn vừa sửa source, thông thường JavaCompile biết file đã đổi. Nếu thấy marker cũ, kiểm tra đúng checkout/file, task path, source code và build logs trước khi xóa toàn bộ caches.
+**Note:** Gradle's cache reuses old outputs when inputs are unchanged; when you edit source, JavaCompile normally detects the modified file. If you still see the old marker, verify the right checkout/file, task path, source code, and build logs before wiping caches.
 
-## 6. Vòng đời của plugin resolution trong composite
+## 6. Lifecycle of Plugin Resolution in a Composite
 
 ```text
 Consumer settings.gradle
@@ -509,8 +509,8 @@ Consumer settings.gradle
     v
 pluginManagement.includeBuild('plugin-build')
     |
-    +-- đăng ký included plugin provider
-    +-- plugin-build compile/resolve khi cần
+    +-- registers included plugin provider
+    +-- plugin-build compiles/resolves when needed
     |
     v
 Consumer settings plugins {}
@@ -539,11 +539,11 @@ Task execution
     plugin-status=loaded
 ```
 
-Đây là sơ đồ **logic**, không phải transcript log byte-for-byte. Gradle có thể reuse outputs/plugin classes và configuration cache phù hợp; không build lại plugin-build khi không cần.
+This is a **logical diagram**, not a byte-for-byte log transcript. Gradle can reuse plugin outputs/classes and configuration cache appropriately without rebuilding plugin-build unnecessarily.
 
-### 6.1. Plugin provider khác application dependency
+### 6.1. Plugin Provider vs. Application Dependency
 
-Khi consumer viết:
+When the consumer writes:
 
 ```groovy
 plugins {
@@ -551,17 +551,17 @@ plugins {
 }
 ```
 
-Gradle resolve plugin implementation và áp dụng lên build model. Mã plugin **không** trở thành `implementation` library trên runtime classpath của Java app. Nếu application muốn gọi một shared Java API từ included library build, phải thiết kế **module dependency** riêng và dùng coordinates/substitution.
+Gradle resolves the plugin implementation and applies it to the build model. The plugin code **does not** become an `implementation` library on the Java app's runtime classpath. If the application wants to call a shared Java API from an included library build, design a separate **module dependency** using coordinates and substitution.
 
-### 6.2. Project build files không tự thừa hưởng build-logic code
+### 6.2. Project Build Files Do Not Inherit Build-Logic Configuration
 
-Một included build là Gradle build độc lập. Nó có thể được build/test một mình với `gradle -p plugin-build ...` hoặc Gradle Wrapper riêng nếu được cung cấp. Nhưng nó không tự nhận những `repositories`, `libs.versions.toml`, `group`, `gradle.properties` của consumer.
+An included build is an independent Gradle build. It can be built/tested standalone via `gradle -p plugin-build ...` or its own Gradle Wrapper if provided. However, it does not automatically inherit `repositories`, `libs.versions.toml`, `group`, or `gradle.properties` from the consumer.
 
-Ví dụ, consumer có `mavenCentral()` ở `app/build.gradle` không tự giúp plugin-build tải JUnit dependencies cho tests. Plugin-build phải khai báo repositories cho chính nó.
+For instance, the consumer having `mavenCentral()` in `app/build.gradle` does not enable plugin-build to download JUnit dependencies for tests. Plugin-build must declare repositories for itself.
 
-### 6.3. Task paths của included build
+### 6.3. Included Build Task Paths
 
-Từ consumer root, có thể gọi:
+From the consumer root, you can invoke:
 
 ```bash
 ./gradlew :plugin-build:compileJava
@@ -569,27 +569,27 @@ Từ consumer root, có thể gọi:
 ./gradlew :plugin-build:validatePlugins
 ```
 
-Tên `plugin-build` trong task path là **included build identity**. Nó không cho phép bạn gọi `project(':plugin-build')` qua Project API.
+The name `plugin-build` in the task path is the **included build identity**. It does not allow calling `project(':plugin-build')` via the Project API.
 
-Nếu muốn root consumer có một aggregate task:
+To add an aggregate task on the consumer root:
 
 ```groovy
-// consumer/build.gradle; phần bổ sung không cần cho lab cơ bản.
+// consumer/build.gradle; optional addition not needed for the basic lab.
 tasks.register('checkLocalPlugin') {
     dependsOn gradle.includedBuild('plugin-build')
             .task(':validatePlugins')
 }
 ```
 
-Đây là Gradle API chuyên cho **included build task reference**. Nó tạo một task dependency rõ ràng; **không** có nghĩa bạn phải tạo task này để `plugins { }` resolve được plugin local.
+This is the dedicated Gradle API for an **included build task reference**. It creates an explicit task dependency; it is **not** required just for `plugins { }` to resolve the local plugin.
 
-## 7. Precompiled convention plugin trong build-logic: phương án thay thế
+## 7. Precompiled Convention Plugins in `build-logic`: An Alternative
 
-Nếu mục tiêu là chuẩn hóa `java`, `test`, repositories hoặc Java release cho nhiều module, **precompiled script convention plugin** thường ít mã hơn binary Java plugin.
+If the goal is standardizing `java`, `test`, repositories, or Java release across multiple modules, **precompiled script convention plugins** usually require less boilerplate than binary Java plugins.
 
-**Phương án sau thay thế lab `plugin-build`**, không dán các settings/scripts của hai lab chồng lên nhau.
+**The approach below replaces the `plugin-build` lab**; do not paste settings/scripts from the two labs on top of each other.
 
-### 7.1. Cấu trúc
+### 7.1. Structure
 
 ```text
 consumer/
@@ -603,7 +603,7 @@ consumer/
         └── java-conventions.gradle
 ```
 
-### 7.2. settings.gradle của consumer trong phương án convention
+### 7.2. Consumer `settings.gradle` in the Convention Alternative
 
 ```groovy
 pluginManagement {
@@ -614,15 +614,15 @@ rootProject.name = 'consumer'
 include 'app'
 ```
 
-Không còn `plugins { id 'com.example.settings-info' }` vì phương án này chỉ định nghĩa Project convention plugin.
+There is no longer `plugins { id 'com.example.settings-info' }` because this alternative only defines a Project convention plugin.
 
-### 7.3. build-logic/settings.gradle
+### 7.3. `build-logic/settings.gradle`
 
 ```groovy
 rootProject.name = 'build-logic'
 ```
 
-### 7.4. build-logic/build.gradle
+### 7.4. `build-logic/build.gradle`
 
 ```groovy
 plugins {
@@ -635,9 +635,9 @@ repositories {
 }
 ```
 
-`groovy-gradle-plugin` hỗ trợ compile **precompiled Groovy script plugins**. Nếu convention chỉ áp các Gradle core plugins, chưa cần external dependency artifacts, nhưng repositories hữu ích khi bắt đầu dùng third-party plugins.
+`groovy-gradle-plugin` supports compiling **precompiled Groovy script plugins**. If the convention only applies core Gradle plugins, external dependency artifacts aren't needed yet, though repositories become useful once third-party plugins are introduced.
 
-### 7.5. build-logic/src/main/groovy/java-conventions.gradle
+### 7.5. `build-logic/src/main/groovy/java-conventions.gradle`
 
 ```groovy
 plugins {
@@ -649,9 +649,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Từ tên file `java-conventions.gradle`, Gradle sinh plugin ID **`java-conventions`**. Đối với Groovy precompiled scripts, không đặt package declaration trong file để tạo ID như Java class. Một script `company-policy.settings.gradle` sẽ có **Settings plugin scope** theo suffix `.settings.gradle`; script `java-conventions.gradle` là **Project plugin**.
+From filename `java-conventions.gradle`, Gradle derives plugin ID **`java-conventions`**. For Groovy precompiled scripts, do not add a package declaration inside the file to form the ID like a Java class. A script `company-policy.settings.gradle` gets **Settings plugin scope** via the `.settings.gradle` suffix; `java-conventions.gradle` is a **Project plugin**.
 
-### 7.6. app/build.gradle với convention
+### 7.6. `app/build.gradle` with the Convention
 
 ```groovy
 plugins {
@@ -664,14 +664,14 @@ application {
 }
 ```
 
-Giữ nguyên `Main.java` từ mục 5.9, `./gradlew -q :app:run` in `Hello, composite!`. Không cần self-authored Java `Plugin<Project>` để áp một vài Java conventions.
+Keeping `Main.java` from section 5.9, `./gradlew -q :app:run` prints `Hello, composite!`. No self-authored Java `Plugin<Project>` is required just to apply a few Java conventions.
 
-### 7.7. Vì sao Gradle khuyến nghị build-logic thay root injection?
+### 7.7. Why Does Gradle Recommend `build-logic` Over Root Injection?
 
-Thay vì:
+Instead of:
 
 ```groovy
-// Anti-pattern trong root build.gradle khi dự án lớn.
+// Antipattern in root build.gradle for large projects.
 subprojects {
     apply plugin: 'java'
     tasks.withType(JavaCompile).configureEach {
@@ -680,23 +680,23 @@ subprojects {
 }
 ```
 
-Hãy để từng subproject chủ động request `java-conventions`. Các module Android/Docs/Platform không cần Java có thể không apply convention. Build logic có thể được compile/test riêng, dùng lại giữa builds, giảm coupling và giúp Isolated Projects dễ đáp ứng hơn.
+Let each subproject explicitly request `java-conventions`. Android/Docs/Platform modules that do not need Java can omit the convention. Build logic can be compiled/tested separately, reused across builds, reduces coupling, and makes Isolated Projects easier to adopt.
 
-### 7.8. Settings plugin trong precompiled script build
+### 7.8. Settings Plugins in a Precompiled Script Build
 
-Khi cần Settings convention plugin, dùng file suffix `.settings.gradle` trong `src/main/groovy`, ví dụ `security-policy.settings.gradle`. Consumer phải đăng ký build logic ở **`pluginManagement.includeBuild`** rồi mới request `id 'security-policy'` trong settings `plugins { }`.
+When a Settings convention plugin is needed, use the `.settings.gradle` filename suffix in `src/main/groovy`, e.g. `security-policy.settings.gradle`. Consumers must register the build logic in **`pluginManagement.includeBuild`** before requesting `id 'security-policy'` in settings `plugins { }`.
 
-Gradle có cảnh báo thực tế: một included build logic lớn, nếu phải compile quá sớm để cung cấp Settings plugin, có thể ảnh hưởng build configuration/caching performance. Trong codebase lớn, hãy cân nhắc tách `settings-plugins` build nhỏ khỏi `build-logic` chứa hàng chục Project plugins.
+Gradle gives a practical warning: a large included build-logic that must compile early to supply a Settings plugin can affect build configuration/caching performance. In large codebases, consider separating a small `settings-plugins` build from `build-logic` housing dozens of Project plugins.
 
-## 8. Functional testing bằng Gradle TestKit
+## 8. Functional Testing with Gradle TestKit
 
-Thử plugin trong consumer thật giúp phát hiện vấn đề, nhưng một plugin nên có **functional tests** tự tạo build fixture. Gradle **TestKit** cung cấp `GradleRunner` để chạy một build Gradle ở thư mục tạm, áp dụng plugin bằng `plugins { }` và kiểm tra output.
+Testing a plugin inside a real consumer catches issues, yet a plugin should also have **functional tests** spinning up build fixtures. Gradle **TestKit** provides `GradleRunner` to execute a Gradle build in a temporary directory, apply the plugin via `plugins { }`, and assert on outputs.
 
-Phần này **bổ sung vào plugin-build Java lab của mục 5**, không áp vào convention alternative ở mục 7.
+This section **extends the `plugin-build` Java lab from section 5**, and does not apply to the convention alternative in section 7.
 
-### 8.1. Thêm JUnit dependencies vào plugin-build/build.gradle
+### 8.1. Adding JUnit Dependencies to `plugin-build/build.gradle`
 
-Bổ sung ở cuối file:
+Append to the end of the file:
 
 ```groovy
 repositories {
@@ -714,17 +714,17 @@ tasks.named('test', Test) {
 }
 ```
 
-**Lý do:**
+**Rationale:**
 
-- `java-gradle-plugin` tự tích hợp Gradle TestKit vào test configuration theo convention. Thông thường **không cần** khai báo thêm `testImplementation gradleTestKit()`; khi dùng build custom hãy kiểm tra test classpath.
-- JUnit Jupiter `5.11.4` cung cấp annotation `@Test` và engine; BOM đồng bộ các JUnit module versions.
-- `junit-platform-launcher` có mặt ở test runtime, phù hợp với Gradle/JUnit Platform hiện đại.
-- `useJUnitPlatform()` bật framework runner cho Gradle Test task.
-- `mavenCentral()` là repository của **plugin-build**, không phải repository trong consumer.
+- `java-gradle-plugin` automatically wires Gradle TestKit into test configurations by convention. Usually you **do not** need to add `testImplementation gradleTestKit()`; in custom builds, check the test classpath.
+- JUnit Jupiter `5.11.4` provides `@Test` and the test engine; the BOM aligns JUnit module versions.
+- `junit-platform-launcher` is included at test runtime for modern Gradle/JUnit Platform.
+- `useJUnitPlatform()` enables the JUnit Platform runner for Gradle's Test task.
+- `mavenCentral()` is the repository of **`plugin-build`**, not a repository inside the consumer.
 
-### 8.2. Java functional test có thể chạy
+### 8.2. Runnable Java Functional Test
 
-Tạo file `plugin-build/src/test/java/example/buildlogic/TracePluginFunctionalTest.java`:
+Create `plugin-build/src/test/java/example/buildlogic/TracePluginFunctionalTest.java`:
 
 ```java
 package example.buildlogic;
@@ -767,17 +767,17 @@ class TracePluginFunctionalTest {
 }
 ```
 
-**Kiểm tra kỹ:**
+**Check carefully:**
 
-1. `@TempDir` tạo một temporary directory cho fixture, không sửa project consumer thật.
-2. `Files.writeString` là API Java 11+, chạy được với Java 17.
-3. Hai strings tạo file `settings.gradle` và `build.gradle` cho build fixture; `\n` trong Java string là ký tự xuống dòng thực.
-4. Fixture request chính xác plugin ID `com.example.trace` trong `plugins { }`.
-5. `GradleRunner.withPluginClasspath()` nạp classpath của plugin đang test. `java-gradle-plugin` cung cấp metadata này, do đó không cần publish plugin hoặc tự `includeBuild('plugin-build')` bên trong fixture.
-6. `BuildResult.getOutput()` chứa log build fixture; assertion kiểm tra marker task.
-7. Đây là **functional test cho Project plugin**. Muốn test Settings plugin, fixture phải request nó trong settings plugins block và cung cấp plugin resolution/classpath phù hợp; không lấy việc test Project plugin làm chứng cứ Settings plugin cũng đã được test.
+1. `@TempDir` creates a temporary directory for the fixture without modifying the real consumer project.
+2. `Files.writeString` is a Java 11+ API, supported on Java 17.
+3. The two strings create `settings.gradle` and `build.gradle` for the fixture build; `\n` in Java strings emits a real newline.
+4. The fixture requests exact plugin ID `com.example.trace` in `plugins { }`.
+5. `GradleRunner.withPluginClasspath()` injects the classpath of the plugin under test. `java-gradle-plugin` generates this metadata, so there is no need to publish the plugin or call `includeBuild('plugin-build')` inside the fixture.
+6. `BuildResult.getOutput()` holds the fixture build output; the assertion checks for the task marker.
+7. This is a **functional test for the Project plugin**. To test a Settings plugin, the fixture must request it inside the settings plugins block and provide proper plugin resolution/classpath; do not treat testing the Project plugin as proof the Settings plugin was tested.
 
-### 8.3. Chạy test/validation từ consumer
+### 8.3. Running Tests/Validation from Consumer
 
 ```bash
 ./gradlew :plugin-build:test --console=plain
@@ -791,13 +791,13 @@ Windows:
 .\gradlew.bat :plugin-build:validatePlugins --console=plain
 ```
 
-Với môi trường/plugin metadata/JUnit đầy đủ, **một TestKit functional test được chạy và pass**. Không suy đoán số dòng stdout Gradle test task; trong test, assertion yêu cầu output fixture **chứa** `plugin-status=loaded`.
+With proper environment/plugin metadata/JUnit setup, **one TestKit functional test runs and passes**. Do not guess the exact line count of the Gradle test task stdout; in the test, the assertion verifies that fixture output **contains** `plugin-status=loaded`.
 
-`validatePlugins` kiểm tra các public task properties/annotations, transform contracts và những quy tắc plugin metadata có liên quan; nó **không** test logic ứng dụng end-to-end. Một pipeline plugin tốt nên chạy cả TestKit tests và validation.
+`validatePlugins` checks public task properties/annotations, transform contracts, and relevant plugin metadata rules; it **does not** test application logic end-to-end. A sound plugin pipeline runs both TestKit tests and validation.
 
-### 8.4. TestKit Gradle version khác nhau
+### 8.4. TestKit with Different Gradle Versions
 
-`GradleRunner` hỗ trợ `withGradleVersion`. Ví dụ một **fragment** khi biến `testProjectDir` đã được tạo và fixture đã viết:
+`GradleRunner` supports `withGradleVersion`. Example **fragment** when `testProjectDir` is already created and the fixture is written:
 
 ```java
 GradleRunner.create()
@@ -808,11 +808,11 @@ GradleRunner.create()
         .build();
 ```
 
-Đây không phải Java class độc lập, chỉ minh họa API. Đừng đưa version string `9.x` không tồn tại vào code, mà phải dùng phiên bản Gradle thực được tổ chức hỗ trợ. TestKit có thể tải Gradle distribution nếu cache chưa có. Java runtime của test runner phải tương thích version Gradle và plugin bytecode được kiểm thử.
+This is not a standalone Java class, just an API illustration. Do not put a nonexistent `9.x` version string into code; use an actual Gradle version supported by your organization. TestKit may download the Gradle distribution if uncached. The Java runtime executing the test runner must be compatible with both the target Gradle version and the plugin bytecode under test.
 
-## 9. Included plugin build, plugin markers và publish sau này
+## 9. Included Plugin Builds, Plugin Markers, and Publishing Later
 
-### 9.1. Vì sao lab không cần version ở consumer plugins block?
+### 9.1. Why Did the Lab Need No Version in the Consumer `plugins` Block?
 
 ```groovy
 plugins {
@@ -820,46 +820,46 @@ plugins {
 }
 ```
 
-Trong lab, plugin ID đã được đăng ký trong included build qua `gradlePlugin.plugins`, và plugin provider local được đăng ký qua `pluginManagement.includeBuild`. Consumer không cần publish một version lên Plugin Portal rồi mới request.
+In the lab, the plugin ID was registered in the included build via `gradlePlugin.plugins`, and the local plugin provider was registered via `pluginManagement.includeBuild`. The consumer does not have to publish a version to the Plugin Portal before requesting it.
 
-Khi plugin được publish, Gradle Plugin DSL thường dùng ID/version:
+Once a plugin is published, the Gradle Plugins DSL usually specifies ID and version:
 
 ```groovy
-// MINH HỌA workflow plugin đã publish, không phải lab local.
+// ILLUSTRATIVE workflow for a published plugin, not the local lab.
 plugins {
     id 'com.example.trace' version '1.0.0'
 }
 ```
 
-Để plugin published thực sự resolve được, bạn phải publish implementation artifact **và plugin marker metadata** theo plugin publishing/Maven rules, cấu hình repository và credentials phù hợp. Đừng mặc định `./gradlew :plugin-build:jar` có nghĩa plugin đã được publish.
+For a published plugin to resolve, you must publish the implementation artifact **and plugin marker metadata** per plugin publishing/Maven rules, along with configuring proper repositories and credentials. Do not assume `./gradlew :plugin-build:jar` means the plugin is published.
 
-### 9.2. Plugin marker vs implementation JAR
+### 9.2. Plugin Marker vs. Implementation JAR
 
-Khi resolve một plugin published từ plugin repository, Gradle có thể tìm marker artifact theo mẫu:
+When resolving a published plugin from a plugin repository, Gradle searches for a marker artifact matching:
 
 ```text
 com.example.trace:com.example.trace.gradle.plugin:<version>
 ```
 
-Marker ánh xạ ID/version tới implementation JAR. Nhưng khi sử dụng local included plugin build, Gradle có thể lấy plugin provider trực tiếp từ plugin-build descriptors/metadata mà không cần external published marker.
+The marker maps ID/version to the implementation JAR. When using a local included plugin build, however, Gradle obtains the plugin provider directly from plugin-build descriptors/metadata without requiring an external published marker.
 
-Đừng nhầm marker artifact với `gradlePlugin.plugins.tracePlugin` declaration name: consumer chỉ quan tâm plugin ID `com.example.trace`.
+Do not confuse the marker artifact with the `gradlePlugin.plugins.tracePlugin` declaration name: consumers only care about plugin ID `com.example.trace`.
 
-### 9.3. Khi nào nên publish thay cho include local build?
+### 9.3. When Should You Publish Instead of Including a Local Build?
 
-Nên cân nhắc publish khi:
+Consider publishing when:
 
-- Nhiều repositories/teams cần một release plugin ổn định.
-- Consumer CI không muốn checkout/compile plugin source.
-- Tổ chức yêu cầu signed/approved binaries, provenance, dependency locking và release history.
-- Muốn version plugin độc lập với version application.
-- Có plugin consumers ở ngoài cùng workspace hoặc ngoài tổ chức.
+- Multiple repositories/teams need a stable released plugin.
+- Consumer CI does not want to check out/compile plugin source.
+- The organization requires signed/approved binaries, provenance, dependency locking, and release history.
+- You want plugin versions independent of application versions.
+- Plugin consumers live outside the workspace or outside the organization.
 
-**Hai workflow khác nhau:** local development ưu tiên includeBuild; release consumption ưu tiên published plugin version được kiểm soát. Tránh mơ hồ “có local source nhưng build vẫn đang dùng published release” bằng cách kiểm tra settings plugin provider và plugin IDs thực.
+**Two separate workflows:** local development favors includeBuild; release consumption favors controlled published plugin versions. Avoid ambiguity (“I have local source, yet the build still uses a published release”) by inspecting settings plugin providers and actual plugin IDs.
 
-## 10. includeBuild của library vs plugin provider
+## 10. `includeBuild` for a Library vs. a Plugin Provider
 
-Một included build có thể cung cấp **library module** qua dependency substitution:
+An included build can supply a **library module** via dependency substitution:
 
 ```groovy
 rootProject.name = 'consumer'
@@ -867,34 +867,34 @@ include 'app'
 includeBuild('../shared-library')
 ```
 
-Nếu included library build khai báo `group='org.example'` và `name='shared-library'`, consumer project có thể yêu cầu dependency:
+If the included library build declares `group='org.example'` and `name='shared-library'`, a consumer project can request the dependency:
 
 ```groovy
-// app/build.gradle fragment; cần Java plugin.
+// app/build.gradle fragment; requires the Java plugin.
 dependencies {
     implementation 'org.example:shared-library:1.0.0'
 }
 ```
 
-Gradle có thể thay external dependency bằng output của project tương ứng trong included build khi module coordinates khớp. Đây là **library dependency substitution** dựa trên module coordinates, không phải cách `plugins { id 'com.example.trace' }` tự đọc class plugin.
+Gradle can substitute the external dependency with the corresponding project output from the included build when module coordinates match. This is **library dependency substitution** based on module coordinates, unlike how `plugins { id 'com.example.trace' }` loads plugin classes.
 
-| Đặc điểm | Included library build | Included plugin build |
+| Characteristic | Included library build | Included plugin build |
 | --- | --- | --- |
 | Consumer request | `implementation 'group:name:version'` | `plugins { id 'some.id' }` |
-| Identifier chính | Module coordinates, variants. | Plugin ID và plugin implementation metadata. |
-| Include hợp lý | Top-level `includeBuild`. | `pluginManagement { includeBuild(...) }`. |
-| Mục tiêu | Dùng library source local thay binary dependency. | Load plugin source local thay published plugin. |
-| Settings plugin | Không phải mục tiêu mặc định. | Có thể cung cấp khi include rất sớm trong pluginManagement. |
+| Primary identifier | Module coordinates, variants. | Plugin ID and plugin implementation metadata. |
+| Appropriate include | Top-level `includeBuild`. | `pluginManagement { includeBuild(...) }`. |
+| Purpose | Use local library source instead of binary dependency. | Load local plugin source instead of published plugin. |
+| Settings plugin | Not the default target. | Can supply it when included early in pluginManagement. |
 
-**Tinh tế:** Gradle cũng cho phép top-level `includeBuild` góp Project plugins trong nhiều trường hợp; không nên nói nó “không bao giờ” dùng được cho plugins. Tuy nhiên với Settings plugin, cách **đúng và ổn định** là `pluginManagement.includeBuild` để được đăng ký trước settings `plugins { }`.
+**Nuance:** Gradle also allows top-level `includeBuild` to contribute Project plugins in many cases; do not claim it “never” works for plugins. However, for Settings plugins, the **proper and reliable** way is `pluginManagement.includeBuild` so it is registered before settings `plugins { }`.
 
-## 11. Các giới hạn thực tế của composite plugin builds
+## 11. Practical Limitations of Composite Plugin Builds
 
-### 11.1. Tách biệt configuration giữa các builds
+### 11.1. Configuration Isolation Between Builds
 
-Một included build không tự chia sẻ repositories, plugin management hay version catalogs với consumer. Nó có file `settings.gradle` và `gradle.properties` riêng. Project-defined properties từ consumer root gradle.properties không tự có ở included build, trong khi CLI `-P` và `-D` có những quy tắc riêng theo Gradle invocation.
+An included build does not automatically share repositories, plugin management, or version catalogs with the consumer. It has its own `settings.gradle` and `gradle.properties`. Project-defined properties from the consumer root `gradle.properties` are not automatically present in the included build, while CLI `-P` and `-D` follow invocation-level rules.
 
-Vì vậy nếu consumer có:
+Thus, even if the consumer has:
 
 ```groovy
 repositories {
@@ -902,176 +902,176 @@ repositories {
 }
 ```
 
-plugin-build vẫn có thể fail khi resolve JUnit nếu chưa tự khai báo repositories. Cần sửa **plugin-build/build.gradle**, không thêm bừa project repository ở app.
+plugin-build can still fail to resolve JUnit if it hasn't declared repositories itself. Fix **`plugin-build/build.gradle`**, rather than adding random project repositories in the app.
 
-### 11.2. Build tree identity và namespace conflict
+### 11.2. Build Tree Identity and Namespace Conflicts
 
-Composite cần unique build paths. Nếu consumer có `:plugin-build` subproject và đồng thời included build tên `plugin-build`, có thể trùng namespace. Hãy dùng tên build rõ ràng như `build-logic` hoặc `settings-plugins`, hoặc điều chỉnh tên included build bằng supported API khi cần.
+Composites require unique build paths. If the consumer has subproject `:plugin-build` while also having an included build named `plugin-build`, a namespace collision occurs. Choose unambiguous build names like `build-logic` or `settings-plugins`, or adjust the included build name via supported APIs when necessary.
 
-### 11.3. Đừng cấu hình chéo projects của included build
+### 11.3. Do Not Cross-Configure Projects of an Included Build
 
-`project(':plugin-build')` **không** tìm được included build từ consumer. Muốn liên kết task, dùng:
+`project(':plugin-build')` **cannot** locate the included build from the consumer. To link a task, use:
 
 ```groovy
-// Root consumer build.gradle, fragment bổ sung.
+// Consumer root build.gradle, optional fragment.
 tasks.register('checkPlugin') {
     dependsOn gradle.includedBuild('plugin-build')
             .task(':validatePlugins')
 }
 ```
 
-`gradle.includedBuild('plugin-build').task(':validatePlugins')` tạo task reference được hỗ trợ, không phải Project object. Fragment này **không** cần thiết chỉ để plugin resolution hoạt động: khi consumer cần plugin code, Gradle tự xây artifacts plugin cần thiết.
+`gradle.includedBuild('plugin-build').task(':validatePlugins')` creates a supported task reference, not a Project object. This fragment is **not** required for plugin resolution to work: whenever the consumer needs plugin code, Gradle builds the required plugin artifacts automatically.
 
-### 11.4. Java/JVM của Gradle và Java target application
+### 11.4. Gradle's Java/JVM vs. the Application's Java Target
 
-Một plugin binary chạy **bên trong Gradle**. Nếu plugin compile ở Java 21 bytecode và Gradle Daemon JVM là Java 17, plugin load có thể báo `UnsupportedClassVersionError` ngay khi settings hoặc project plugins được apply. Đây là lỗi **build logic runtime**, không phải `Main.java`.
+A plugin binary executes **inside Gradle**. If a plugin is compiled to Java 21 bytecode while the Gradle Daemon JVM is Java 17, loading the plugin can throw `UnsupportedClassVersionError` as soon as settings or project plugins are applied. That is a **build-logic runtime** failure, not `Main.java`.
 
-Lab đặt `options.release=17` cả plugin-build và app, dùng JDK compiler hỗ trợ `--release 17`. Nhưng chỉ đặt Java release không bảo đảm JDK đã tồn tại; nếu muốn toolchain major cụ thể cần cấu hình Java toolchain và resolver phù hợp.
+The lab sets `options.release=17` in both plugin-build and app, using a JDK compiler supporting `--release 17`. Yet setting Java release alone does not ensure the JDK exists; to require a specific toolchain major version, configure Java toolchains and an appropriate resolver.
 
-### 11.5. Không tự tin rằng offline sẽ luôn hoạt động
+### 11.5. Do Not Assume Offline Will Always Work
 
-Dù plugin source local, plugin-build vẫn có thể cần tải JUnit, Groovy/Kotlin toolchain hoặc external library dependencies. Wrapper có thể cần tải Gradle distribution lần đầu. `--offline` không giúp những artifacts chưa có trong caches tự xuất hiện. Phân biệt lỗi plugin source resolution với lỗi download một third-party dependency.
+Even with local plugin source, plugin-build may still need to download JUnit, Groovy/Kotlin toolchains, or external library dependencies. The Wrapper may need to download the Gradle distribution on first run. `--offline` will not conjure uncached artifacts out of thin air. Distinguish plugin source resolution errors from third-party dependency download errors.
 
-### 11.6. Cần kiểm soát concurrent CI builds
+### 11.6. Controlling Concurrent CI Builds
 
-Plugin-build được orchestrate chung trong composite invocation nhưng vẫn có output directories/caches riêng. Nhiều Gradle invocations đồng thời trên **cùng một checkout/plugin-build directory** có thể chạm vào cùng outputs, và composite build docs có các giới hạn về concurrent shared builds. Dùng workspace cách ly cho từng CI job hoặc cache policy đúng.
+Plugin-build is orchestrated within the composite invocation, yet it retains its own output directories/caches. Multiple concurrent Gradle invocations on **the same checkout/plugin-build directory** can collide on the same outputs, and composite build docs note limitations around concurrent shared builds. Use isolated workspaces per CI job or proper cache policies.
 
-### 11.7. Settings plugin chạy sớm và có quyền lớn
+### 11.7. Settings Plugins Run Early and Have Broad Privileges
 
-Plugin source được include là **code có thể thực thi** khi Gradle khởi tạo/configure, đôi khi trước khi build Java application. Không include plugin code không đáng tin vào runner có signing key/publishing tokens; kiểm tra nguồn Git commit, plugin dependencies, HTTPS repositories, credentials và audit quyền truy cập.
+Included plugin source is **executable code** running during Gradle initialization/configuration, sometimes before the Java application ever builds. Never include untrusted plugin code on a runner holding signing keys/publishing tokens; verify Git commits, plugin dependencies, HTTPS repositories, credentials, and audit permissions.
 
-Một Settings plugin lỗi có thể làm **cả Gradle invocation fail trước khi mọi application task bắt đầu**. Nếu lỗi xuất hiện ở settings, đừng sửa Application plugin hoặc source Java trước khi kiểm tra plugin build.
+A buggy Settings plugin can **fail the entire Gradle invocation before any application task starts**. If an error occurs during settings evaluation, check the plugin build before editing the Application plugin or Java sources.
 
-### 11.8. buildSrc, build-logic và settings plugin build
+### 11.8. `buildSrc`, `build-logic`, and Settings Plugin Builds
 
-`buildSrc` được Gradle xử lý tự động, phù hợp khởi đầu nhanh. Explicit `build-logic` included build có boundary rõ hơn, có thể test/version/publish độc lập và thường phù hợp multi-project lớn. Tuy nhiên việc cần một Settings plugin sớm trong pluginManagement có thể yêu cầu build-logic được compile ngay từ initialization; với dự án lớn, tách một **minimal settings plugin build** để giảm chi phí.
+`buildSrc` is automatically recognized by Gradle and suits quick starts. An explicit `build-logic` included build establishes clearer boundaries, can be tested/versioned/published independently, and usually suits large multi-project builds. However, needing a Settings plugin early in pluginManagement can force `build-logic` to compile right at initialization; in large codebases, split out a **minimal settings plugin build** to reduce overhead.
 
-## 12. Hướng dẫn chẩn đoán theo lỗi
+## 12. Error-Based Troubleshooting Guide
 
-| Thông báo/triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Message / Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Plugin [id: 'com.example.trace'] was not found` | Sai plugin ID, included plugin build chưa đăng ký hoặc plugin descriptors lỗi. | Kiểm tra `pluginManagement.includeBuild`, `gradlePlugin.plugins.id`, implementationClass. |
-| Settings plugin không resolve | Plugin build chỉ include top-level sau settings `plugins { }`. | Chuyển include vào `pluginManagement` ở đầu settings. |
-| `ClassNotFoundException` / implementation class missing | Sai Java package, filename, class name hoặc compiler fail. | So sánh `implementationClass` với `package`/class thực, kiểm tra descriptors. |
-| `UnsupportedClassVersionError` | Plugin bytecode target mới hơn JVM Gradle Daemon. | Xem `./gradlew --version`, compiler, release/toolchain plugin-build. |
-| Không thấy `:app:pluginStatus` | App chưa apply `com.example.trace` hoặc task bị đổi tên. | Xem `app/build.gradle`, chạy `:app:tasks --all`. |
-| Settings assert về `pluginOrigin` fail | Settings plugin chưa được apply/logic sai. | Kiểm tra `SettingsInfoPlugin` và settings `plugins { }`. |
-| `project(':plugin-build')` fail | Included build không phải subproject. | Dùng plugin ID hoặc `gradle.includedBuild('plugin-build').task(...)`. |
-| Có plugin ID nhưng target sai | Apply `Plugin<Settings>` từ app hoặc Project plugin từ settings. | Sửa scope hoặc vị trí request plugin. |
-| `No such property 'implementation'` | App/module chưa apply Java plugin để tạo dependency bucket. | Apply đúng plugin, không dùng plugin-build như module dependency. |
-| TestKit không tìm thấy plugin | Fixture không dùng `plugins { }`, thiếu `withPluginClasspath()`, classpath metadata sai. | Xem fixture, java-gradle-plugin và TestKit setup. |
-| TestKit không tải được dependencies | Plugin-build không có Maven Central hoặc mạng bị chặn. | Thêm `repositories { mavenCentral() }` trong plugin-build. |
-| `validatePlugins` PASS nhưng task chạy sai | Validation không phải test logic đầy đủ. | Viết thêm TestKit functional tests với assertions. |
-| `java-conventions` not found | Build-logic chưa include; sai filename/source root hoặc chưa apply `groovy-gradle-plugin`. | Kiểm tra `src/main/groovy/java-conventions.gradle`, includeBuild settings. |
-| Build-logic không nhận `libs` catalog | Included build có settings riêng. | Import catalog có chủ đích trong included build settings. |
-| Consumer resolve plugin ở Portal thay vì local | ID/provider hoặc settings include không đúng; có published plugin cùng ID. | Kiểm tra plugin request, pluginManagement và build logs, không đoán từ version. |
-| Plugin compile được local nhưng fail trên CI | Gradle/JDK version khác, code checkout thiếu, network/caches khác. | Dùng Wrapper, verify checkout plugin-build, pin toolchain và repos. |
-| `--offline` fail dù plugin source có sẵn | Wrapper/JUnit/third-party deps chưa cache. | Preseed/cố định dependencies hoặc dùng online build có kiểm soát. |
-| Included build name conflict | Build path trùng project path hoặc included build khác. | Đổi namespace/directory hoặc cấu hình build identity. |
-| Hai CI jobs dùng chung checkout và làm hỏng outputs | Concurrency trên shared build directory. | Dùng workspaces cách ly. |
+| `Plugin [id: 'com.example.trace'] was not found` | Wrong plugin ID, included plugin build unregistered, or bad plugin descriptors. | Check `pluginManagement.includeBuild`, `gradlePlugin.plugins.id`, implementationClass. |
+| Settings plugin fails to resolve | Plugin build only included top-level after settings `plugins { }`. | Move include into `pluginManagement` at the top of settings. |
+| `ClassNotFoundException` / implementation class missing | Wrong Java package, filename, class name, or compile failure. | Compare `implementationClass` against actual `package`/class; inspect descriptors. |
+| `UnsupportedClassVersionError` | Plugin bytecode target newer than Gradle Daemon JVM. | Check `./gradlew --version`, compiler, plugin-build release/toolchain. |
+| `:app:pluginStatus` missing | App did not apply `com.example.trace` or task renamed. | Check `app/build.gradle`, run `:app:tasks --all`. |
+| Settings assert on `pluginOrigin` fails | Settings plugin not applied or wrong logic. | Check `SettingsInfoPlugin` and settings `plugins { }`. |
+| `project(':plugin-build')` fails | Included build is not a subproject. | Use plugin ID or `gradle.includedBuild('plugin-build').task(...)`. |
+| Plugin ID found yet wrong target | Applying `Plugin<Settings>` in app or Project plugin in settings. | Fix plugin scope or where it is requested. |
+| `No such property 'implementation'` | App/module did not apply a Java plugin to create the bucket. | Apply the right plugin; do not use plugin-build as a module dependency. |
+| TestKit cannot find plugin | Fixture lacks `plugins { }`, lacks `withPluginClasspath()`, or bad classpath metadata. | Check fixture, java-gradle-plugin, and TestKit setup. |
+| TestKit cannot download dependencies | plugin-build lacks Maven Central or network is blocked. | Add `repositories { mavenCentral() }` inside plugin-build. |
+| `validatePlugins` PASSES yet task behaves wrongly | Validation is not full logic testing. | Write TestKit functional tests with assertions. |
+| `java-conventions` not found | Build-logic not included; wrong filename/source root or missing `groovy-gradle-plugin`. | Check `src/main/groovy/java-conventions.gradle`, settings includeBuild. |
+| Build-logic cannot see `libs` catalog | Included build has separate settings. | Explicitly import catalog inside included build settings. |
+| Consumer resolves plugin from Portal instead of local | Wrong ID/provider or settings include; published plugin exists with same ID. | Check plugin request, pluginManagement, and build logs rather than guessing from version. |
+| Plugin compiles locally yet fails in CI | Different Gradle/JDK version, missing checkout, different network/caches. | Use Wrapper, verify plugin-build checkout, pin toolchain and repos. |
+| `--offline` fails even with local plugin source | Wrapper/JUnit/third-party deps uncached. | Preseed/pin dependencies or allow controlled online build. |
+| Included build name conflict | Build path collides with project path or another included build. | Rename namespace/directory or configure build identity. |
+| Two CI jobs share checkout and corrupt outputs | Concurrency on shared build directory. | Use isolated workspaces. |
 
-### 12.1. Quy trình debug thực tế
+### 12.1. Practical Debugging Sequence
 
-1. Chạy `./gradlew --version` để xác định Gradle JVM có thể khởi động.
-2. Xem `consumer/settings.gradle`: `pluginManagement.includeBuild` ở đầu và đúng relative directory chưa?
-3. Kiểm tra `plugin-build/settings.gradle`/`build.gradle`, plugin ID, `implementationClass`, Gradle core `java-gradle-plugin`.
-4. Chạy `./gradlew :plugin-build:classes` và `:plugin-build:pluginDescriptors` để xác minh plugin build compile.
-5. Chạy `:plugin-build:validatePlugins` kiểm tra metadata/Gradle task property rules.
-6. Xem `app/build.gradle` có request đúng `com.example.trace`, sau đó `:app:tasks --all`.
-7. Chạy `:app:pluginStatus --info --stacktrace` khi cần tìm exception ở execution.
-8. Chạy `:plugin-build:test` để xác minh plugin behavior bằng TestKit và xem report.
-9. So sánh local vs CI: Wrapper, JDK, Git checkout của included build, network/repositories, caches, permissions.
-10. Sửa đúng pha: Settings plugin resolution khác Project plugin configuration khác task execution; không dùng việc xóa toàn bộ Gradle User Home làm cách sửa mặc định.
+1. Run `./gradlew --version` to verify the Gradle JVM launches cleanly.
+2. Check `consumer/settings.gradle`: is `pluginManagement.includeBuild` at the top with the right relative directory?
+3. Check `plugin-build/settings.gradle`/`build.gradle`, plugin ID, `implementationClass`, and core `java-gradle-plugin`.
+4. Run `./gradlew :plugin-build:classes` and `:plugin-build:pluginDescriptors` to verify the plugin build compiles.
+5. Run `:plugin-build:validatePlugins` to check metadata and Gradle task property rules.
+6. Check `app/build.gradle` requests `com.example.trace`, then run `:app:tasks --all`.
+7. Run `:app:pluginStatus --info --stacktrace` when hunting execution exceptions.
+8. Run `:plugin-build:test` to verify plugin behavior via TestKit and inspect reports.
+9. Compare local vs. CI: Wrapper, JDK, Git checkout of included build, network/repositories, caches, permissions.
+10. Fix the right phase: Settings plugin resolution differs from Project plugin configuration, which differs from task execution; never treat wiping all of Gradle User Home as a default fix.
 
-## 13. Ví dụ các quyết định thiết kế phù hợp doanh nghiệp
+## 13. Examples of Enterprise-Appropriate Design Decisions
 
-### 13.1. Nhóm nhỏ, plugin chỉ có vài convention
+### 13.1. Small Team, Plugins Only Apply a Few Conventions
 
-Dùng `build-logic` với precompiled script plugin `java-conventions.gradle`, mỗi module tự apply. Đừng tạo một Java binary plugin phức tạp chỉ để đặt `options.release = 17` hoặc `testLogging`.
+Use `build-logic` with a precompiled script plugin `java-conventions.gradle`, applied explicitly by each module. Do not build a complex Java binary plugin just to set `options.release = 17` or `testLogging`.
 
-### 13.2. Plugin cần custom task types, extensions, API public
+### 13.2. Plugins Needing Custom Task Types, Extensions, Public APIs
 
-Dùng `java-gradle-plugin` (Java/Groovy/Kotlin), thiết kế typed tasks với `@Input`/`@Output` annotations, Gradle Providers và lazy task registration. Viết TestKit functional tests, chạy `validatePlugins`.
+Use `java-gradle-plugin` (Java/Groovy/Kotlin), design typed tasks with `@Input`/`@Output` annotations, Gradle Providers, and lazy task registration. Write TestKit functional tests and run `validatePlugins`.
 
-### 13.3. Tổ chức có nhiều Settings plugins
+### 13.3. Organizations with Multiple Settings Plugins
 
-Nếu một Settings plugin được dùng ngay khi settings script đánh giá, đưa plugin build vào `pluginManagement.includeBuild`. Nếu build logic lớn, cân nhắc tách `settings-plugins` build nhỏ để không compile quá nhiều plugins khi chỉ cần policies ban đầu.
+If a Settings plugin is applied while settings scripts evaluate, place the plugin build in `pluginManagement.includeBuild`. If build logic grows large, split out a small `settings-plugins` build to avoid compiling dozens of plugins just to apply initial policies.
 
-### 13.4. Plugin chia sẻ giữa nhiều repositories độc lập
+### 13.4. Plugins Shared Across Independent Repositories
 
-Trong giai đoạn phát triển plugin, consumer dùng local included build. Khi phát hành, publish plugin binaries/markers đã kiểm chứng, pin versions cho consumers và loại bỏ local override không còn cần; dùng release promotion/trust policy.
+During plugin development, consumers use a local included build. For releases, publish verified plugin binaries/markers, pin versions in consumers, remove temporary local overrides, and follow release promotion/trust policies.
 
-### 13.5. CI yêu cầu provenance rõ ràng
+### 13.5. CI Requiring Clear Provenance
 
-Build được dùng để phát hành nên ghi Git commit của plugin-build, Gradle Wrapper version, JDK version, plugin IDs, source/build artifact hashes và TestKit/validatePlugins results. Không suy luận rằng plugin source local luôn đáng tin chỉ vì không đi qua Portal.
+Release builds should record the Git commit of plugin-build, Gradle Wrapper version, JDK version, plugin IDs, source/build artifact hashes, and TestKit/`validatePlugins` results. Never assume local plugin source is trustworthy merely because it bypassed the Plugin Portal.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Bài 1 — Phân biệt build:** Vì sao `plugin-build` không phải `:plugin-build`? Bởi vì `includeBuild` ghép một build riêng, không tạo consumer subproject.
+**Exercise 1 — Distinguishing builds:** Why is `plugin-build` not `:plugin-build`? Because `includeBuild` attaches a separate build rather than creating a consumer subproject.
 
-**Bài 2 — Settings plugin timing:** Nếu bỏ `pluginManagement.includeBuild` và đặt `includeBuild` sau settings `plugins { }`, vì sao plugin `com.example.settings-info` có thể không resolve? Vì provider không được đăng ký trước plugin request.
+**Exercise 2 — Settings plugin timing:** If you remove `pluginManagement.includeBuild` and place `includeBuild` after settings `plugins { }`, why does `com.example.settings-info` fail to resolve? Because the provider was not registered before the plugin request.
 
-**Bài 3 — Plugin ID:** Trong `gradlePlugin.plugins.tracePlugin`, đâu là plugin ID? `com.example.trace`, không phải `tracePlugin` hay `TracePlugin.java`.
+**Exercise 3 — Plugin ID:** In `gradlePlugin.plugins.tracePlugin`, what is the plugin ID? `com.example.trace`, not `tracePlugin` or `TracePlugin.java`.
 
-**Bài 4 — Hai scopes:** Tại sao `SettingsInfoPlugin` không tạo `:app:pluginStatus`? Nó là `Plugin<Settings>`, còn task được tạo bởi `Plugin<Project>`.
+**Exercise 4 — Two scopes:** Why does `SettingsInfoPlugin` not create `:app:pluginStatus`? It is a `Plugin<Settings>`, whereas the task is registered by a `Plugin<Project>`.
 
-**Bài 5 — CLI:** Chạy `./gradlew -q :app:pluginStatus`. Kỳ vọng `plugin-status=loaded`. Sửa source plugin marker thành `updated`, chạy lại và giải thích local provider rebuild.
+**Exercise 5 — CLI:** Run `./gradlew -q :app:pluginStatus`. Expect `plugin-status=loaded`. Edit the plugin source marker to `updated`, re-run, and explain local provider rebuilding.
 
-**Bài 6 — Java app:** Chạy `./gradlew -q :app:run --args="Team"`. Java app in `Hello, Team!`; plugin project không phải ứng dụng chính.
+**Exercise 6 — Java app:** Run `./gradlew -q :app:run --args="Team"`. The Java app prints `Hello, Team!`; the plugin project is not the main application.
 
-**Bài 7 — TestKit:** Vì sao `withPluginClasspath()` giúp fixture request plugin local mà không cần publish? Vì `java-gradle-plugin` cung cấp plugin-under-test classpath cho runner.
+**Exercise 7 — TestKit:** Why does `withPluginClasspath()` let the fixture request the local plugin without publishing? Because `java-gradle-plugin` supplies the plugin-under-test classpath to the runner.
 
-**Bài 8 — validatePlugins:** `validatePlugins` có kiểm tra đầy đủ output mọi plugin task không? Không; nó kiểm tra plugin/task API properties và các quy tắc validation, cần thêm functional tests.
+**Exercise 8 — validatePlugins:** Does `validatePlugins` verify the runtime output of every plugin task? No; it validates plugin/task API properties and validation rules, so functional tests are still required.
 
-**Bài 9 — Precompiled scripts:** Plugin ID `java-conventions` lấy từ đâu? Từ file `java-conventions.gradle` trong đúng source root và `groovy-gradle-plugin`.
+**Exercise 9 — Precompiled scripts:** Where does plugin ID `java-conventions` come from? From `java-conventions.gradle` in the proper source root alongside `groovy-gradle-plugin`.
 
-**Bài 10 — Settings suffix:** Precompiled Settings plugin dùng hậu tố nào? `.settings.gradle` ở Groovy DSL, không phải một `.gradle` Project plugin thông thường.
+**Exercise 10 — Settings suffix:** Which suffix do precompiled Settings plugins use? `.settings.gradle` in Groovy DSL, not a standard `.gradle` Project plugin.
 
-**Bài 11 — Repositories:** Consumer đã khai báo plugin portal và Maven Central, sao plugin-build không resolve JUnit? Vì included build có repositories riêng.
+**Exercise 11 — Repositories:** The consumer declared Plugin Portal and Maven Central, so why did plugin-build fail to resolve JUnit? Because an included build has its own repositories.
 
-**Bài 12 — Library substitution:** `implementation 'org.example:shared-library:1.0.0'` với top-level includeBuild thư viện có phải plugin request không? Không; đó là external dependency substitution.
+**Exercise 12 — Library substitution:** Is `implementation 'org.example:shared-library:1.0.0'` with a top-level library includeBuild a plugin request? No; that is external dependency substitution.
 
-**Bài 13 — Build tree task:** Viết task consumer phụ thuộc `:plugin-build:validatePlugins` qua Gradle API. Gợi ý `gradle.includedBuild('plugin-build').task(':validatePlugins')`.
+**Exercise 13 — Build tree task:** Write a consumer task depending on `:plugin-build:validatePlugins` via the Gradle API. Hint: `gradle.includedBuild('plugin-build').task(':validatePlugins')`.
 
-**Bài 14 — Gradle JVM:** App source target Java 17 nhưng plugin compiled Java 21; Gradle Daemon chỉ chạy Java 17. Lỗi nào có thể xuất hiện khi load plugin? `UnsupportedClassVersionError`, trước lúc app compile.
+**Exercise 14 — Gradle JVM:** App source targets Java 17 while the plugin was compiled for Java 21; Gradle Daemon runs on Java 17. What error can appear when loading the plugin? `UnsupportedClassVersionError`, before the app even compiles.
 
-**Bài 15 — CI:** Thiết kế pipeline checkout plugin-build, pin Wrapper/JDK, chạy `:plugin-build:validatePlugins`, `:plugin-build:test`, `:app:pluginStatus`, `:app:run` và lưu test reports/source revisions.
+**Exercise 15 — CI:** Design a pipeline checking out plugin-build, pinning Wrapper/JDK, running `:plugin-build:validatePlugins`, `:plugin-build:test`, `:app:pluginStatus`, `:app:run`, and archiving test reports/source revisions.
 
-### Câu hỏi nhanh
+### Quick Quiz
 
-1. **Có cần publish plugin trước khi dùng included plugin build?** Không.
-2. **`includeBuild` có tự tạo child project?** Không.
-3. **Settings plugin nên include build ở đâu?** Trong `pluginManagement`.
-4. **Một plugin build có thể cung cấp nhiều IDs?** Có.
-5. **Project plugin implement interface nào?** `Plugin<Project>`.
-6. **Settings plugin implement interface nào?** `Plugin<Settings>`.
-7. **`java-gradle-plugin` có tạo plugin descriptors không?** Có.
-8. **Gradle TestKit dùng class nào để chạy fixture?** `GradleRunner`.
-9. **`--include-build` CLI nên thay settings pluginManagement không?** Không nên với unpublished plugin DSL.
-10. **`pluginManagement.repositories` có phải app dependency repositories?** Không.
-11. **Included build có tự kế thừa root `libs` catalog không?** Không.
-12. **BuildSrc có tự được Gradle nhận biết không?** Có.
-13. **Precompiled Groovy script plugin dùng core plugin nào?** `groovy-gradle-plugin`.
-14. **Project convention plugin phải apply ở đâu?** Ở project muốn nhận quy ước.
-15. **`validatePlugins` có thể thay TestKit không?** Không.
-16. **Included plugin build có thể có Settings plugin không?** Có, được include đủ sớm.
-17. **Plugin implementation class có được tự thêm vào app runtime classpath?** Không.
-18. **Plugin build có cần JDK tương thích JVM chạy Gradle không?** Có.
-19. **Plugin build có cần source checkout trong local workflow không?** Có.
-20. **Có nên include plugin code không được review trong CI có secrets?** Không.
+1. **Must you publish a plugin before using an included plugin build?** No.
+2. **Does `includeBuild` create a child project?** No.
+3. **Where should a Settings plugin build be included?** Inside `pluginManagement`.
+4. **Can one plugin build expose multiple IDs?** Yes.
+5. **Which interface does a Project plugin implement?** `Plugin<Project>`.
+6. **Which interface does a Settings plugin implement?** `Plugin<Settings>`.
+7. **Does `java-gradle-plugin` generate plugin descriptors?** Yes.
+8. **Which class does Gradle TestKit use to run fixtures?** `GradleRunner`.
+9. **Should CLI `--include-build` replace settings `pluginManagement`?** Not for unpublished plugins in the plugins DSL.
+10. **Are `pluginManagement.repositories` app dependency repositories?** No.
+11. **Does an included build inherit the root `libs` catalog?** No.
+12. **Is `buildSrc` automatically discovered by Gradle?** Yes.
+13. **Which core plugin do precompiled Groovy script plugins use?** `groovy-gradle-plugin`.
+14. **Where must a Project convention plugin be applied?** In each project that wants the conventions.
+15. **Can `validatePlugins` replace TestKit?** No.
+16. **Can an included plugin build contain a Settings plugin?** Yes, when included early enough.
+17. **Is the plugin implementation class automatically added to the app runtime classpath?** No.
+18. **Must the plugin build target a JDK compatible with the JVM running Gradle?** Yes.
+19. **Does a local workflow require checking out the plugin build's source?** Yes.
+20. **Should unreviewed plugin code be included in CI holding secrets?** No.
 
-## 15. Nguồn chính thức
+## 15. Official Sources
 
-- **Gradle — Composite Builds (Included Builds):** plugin builds trong `pluginManagement`, Settings/Project plugin handling, build boundaries, task references, library substitutions và hạn chế: https://docs.gradle.org/current/userguide/composite_builds.html
-- **Gradle — Plugin Management:** plugin requests và plugin repositories: https://docs.gradle.org/current/userguide/plugins_intermediate.html
+- **Gradle — Composite Builds (Included Builds):** plugin builds in `pluginManagement`, Settings/Project plugin handling, build boundaries, task references, library substitutions, and limitations: https://docs.gradle.org/current/userguide/composite_builds.html
+- **Gradle — Plugin Management:** plugin requests and plugin repositories: https://docs.gradle.org/current/userguide/plugins_intermediate.html
 - **Gradle — Plugins:** `java-gradle-plugin`, `gradlePlugin`, scopes: https://docs.gradle.org/current/userguide/plugins.html
 - **Gradle — Gradle Plugin Development Plugin:** pluginDescriptors, pluginUnderTestMetadata, validatePlugins: https://docs.gradle.org/current/userguide/java_gradle_plugin.html
 - **Gradle — Testing Build Logic with TestKit:** `GradleRunner`, `withPluginClasspath`, functional testing: https://docs.gradle.org/current/userguide/test_kit.html
-- **Gradle — Testing Plugins:** manual testing qua included plugin build: https://docs.gradle.org/current/userguide/testing_gradle_plugins.html
+- **Gradle — Testing Plugins:** manual testing via included plugin build: https://docs.gradle.org/current/userguide/testing_gradle_plugins.html
 - **Gradle — Precompiled Script Plugins:** `groovy-gradle-plugin`, plugin ID, Settings plugin filename suffix: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html
-- **Gradle — Convention Plugins:** shared build logic với convention plugins thay root injection: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html
-- **Gradle — Best Practices for Structuring Builds:** included `build-logic` và tối ưu Settings plugins: https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html
-- **Gradle — Build Lifecycle:** initialization, settings pluginManagement, Settings plugin requests và project configuration: https://docs.gradle.org/current/userguide/build_lifecycle.html
-- **Gradle API — PluginManagementSpec.includeBuild:** chính thức hỗ trợ included builds cung cấp Settings/Project plugins: https://docs.gradle.org/current/javadoc/org/gradle/plugin/management/PluginManagementSpec.html
+- **Gradle — Convention Plugins:** shared build logic with convention plugins instead of root injection: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html
+- **Gradle — Best Practices for Structuring Builds:** included `build-logic` and optimizing Settings plugins: https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html
+- **Gradle — Build Lifecycle:** initialization, settings pluginManagement, Settings plugin requests, and project configuration: https://docs.gradle.org/current/userguide/build_lifecycle.html
+- **Gradle API — PluginManagementSpec.includeBuild:** official support for included builds supplying Settings/Project plugins: https://docs.gradle.org/current/javadoc/org/gradle/plugin/management/PluginManagementSpec.html
 
-**Kết luận:** **Plugin development build** là một Gradle build độc lập chứa plugin code và descriptors, không phải subproject của consumer. Khai báo **`pluginManagement { includeBuild('plugin-build') }`** giúp Gradle resolve plugin ID từ local source **trước khi xử lý Settings plugins**, đồng thời cung cấp Project plugins trong `build.gradle` mà không publish artifact. Chọn `java-gradle-plugin` khi viết binary plugins và TestKit khi kiểm thử; chọn `groovy-gradle-plugin` với precompiled convention scripts khi chỉ chia sẻ các quy tắc build. Đừng trộn plugin ID với module coordinates, target scope với classpath hay included build với subproject.
+**Conclusion:** A **plugin development build** is an independent Gradle build containing plugin code and descriptors, not a subproject of the consumer. Declaring **`pluginManagement { includeBuild('plugin-build') }`** allows Gradle to resolve plugin IDs from local source **before evaluating Settings plugins**, while also supplying Project plugins in `build.gradle` without publishing artifacts. Choose `java-gradle-plugin` for binary plugins and TestKit for testing; choose `groovy-gradle-plugin` with precompiled convention scripts when merely sharing build conventions. Never confuse plugin IDs with module coordinates, target scopes with classpaths, or included builds with subprojects.

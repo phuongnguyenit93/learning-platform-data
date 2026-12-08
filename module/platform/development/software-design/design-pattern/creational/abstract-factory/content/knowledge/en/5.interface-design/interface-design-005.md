@@ -1,57 +1,57 @@
-# Thiết kế hợp đồng lỗi khi tham số không hợp lệ hoặc sản phẩm không được hỗ trợ
+# Designing Error Contracts for Invalid Parameters or Unsupported Products
 
-## 1. Vì sao Abstract Factory cần hợp đồng lỗi rõ ràng?
+## 1. Why Does Abstract Factory Need a Clear Error Contract?
 
-**Abstract Factory** cung cấp một interface để tạo ra **một họ sản phẩm liên quan** mà mã khách (*client*) không cần biết các lớp triển khai cụ thể. Trong thực tế, hai câu hỏi xuất hiện ngay khi thiết kế interface:
+**Abstract Factory** provides an interface for creating **a family of related products** without requiring client code to know the concrete implementation classes. In practice, two questions come up immediately when designing the interface:
 
-1. Điều gì xảy ra nếu người gọi truyền **tham số không hợp lệ**, ví dụ tên định dạng bị gõ sai, tiêu đề rỗng hoặc dữ liệu biểu đồ có giá trị âm?
-2. Điều gì xảy ra nếu người gọi yêu cầu **một sản phẩm mà họ factory được chọn không hỗ trợ**, ví dụ muốn tạo biểu đồ từ một factory chỉ xuất văn bản thuần?
+1. What happens if a caller passes **invalid parameters**, such as a misspelled format name, an empty title, or negative chart values?
+2. What happens if a caller requests **a product that the selected factory family does not support**, such as trying to create a chart from a plain-text-only factory?
 
-Nếu không định nghĩa trước hợp đồng, các concrete factory dễ xử lý khác nhau: nơi trả về `null`, nơi âm thầm dùng định dạng khác, nơi ném `RuntimeException` chung chung. Kết quả là client phải đoán lỗi thuộc loại nào và có thể tiếp tục chạy với sản phẩm sai họ.
+Without a predefined contract, concrete factories easily diverge in how they handle failures: one returns `null`, another silently falls back to a different format, and another throws a generic `RuntimeException`. As a result, clients must guess what kind of error occurred and might keep running with a product from the wrong family.
 
-Trong chương **Thiết kế interface**, mục tiêu không chỉ là đặt tên cho `createTextRenderer()` hay `createChartRenderer()`. Interface tốt còn cần công bố **đầu vào hợp lệ, sản phẩm được bảo đảm, các khả năng tùy chọn và cách báo lỗi**. Những quyết định này giúp mọi concrete factory thực hiện cùng một hợp đồng.
+In the **Interface Design** chapter, the goal goes beyond naming `createTextRenderer()` or `createChartRenderer()`. A solid interface also publishes **valid inputs, guaranteed products, optional capabilities, and failure reporting rules**. Those decisions ensure every concrete factory honors the same contract.
 
-Ví dụ xuyên suốt: ứng dụng xuất báo cáo theo hai định dạng giả định:
+Running example: a report-exporting application with two hypothetical formats:
 
-- **HTML** hỗ trợ `TextRenderer` và `ChartRenderer`.
-- **Plain Text** hỗ trợ `TextRenderer` nhưng theo yêu cầu sản phẩm của ví dụ **không hỗ trợ biểu đồ**.
+- **HTML** supports `TextRenderer` and `ChartRenderer`.
+- **Plain Text** supports `TextRenderer` but, per this example's product requirements, **does not support charts**.
 
-Văn bản thuần về mặt kỹ thuật có thể biểu diễn biểu đồ bằng ký tự ASCII. Trong bài này, đội sản phẩm cố ý **không cung cấp chức năng đó**, để làm rõ khái niệm *unsupported product* là một quyết định của hợp đồng ứng dụng, không phải một giới hạn tuyệt đối của định dạng.
+Plain text can technically render charts using ASCII characters. In this lesson, the product team intentionally **does not provide that feature**, to clarify that *unsupported product* is an application contract decision rather than an absolute limitation of the format.
 
-## 2. Phân biệt ba loại lỗi thường bị trộn lẫn
+## 2. Distinguishing Three Commonly Confused Error Categories
 
-| Tình huống | Ví dụ | Loại lỗi và phản hồi mong đợi |
+| Situation | Example | Error kind and expected response |
 | --- | --- | --- |
-| **Tham số hoặc cấu hình không hợp lệ** | `format=htlm`, tiêu đề rỗng, giá trị biểu đồ âm | `InvalidParameterException`: chỉ rõ tham số sai và cách sửa |
-| **Yêu cầu sản phẩm không được hỗ trợ** | `PlainTextFactory.createChartRenderer()` | `UnsupportedProductException`: nêu họ factory và sản phẩm không hỗ trợ |
-| **Lỗi khi vận hành sản phẩm đã tạo** | Ghi file thất bại, mạng gián đoạn, hết dung lượng | Lỗi I/O/SDK hoặc lỗi vận hành riêng; không đánh đồng với hai lỗi hợp đồng ở trên |
+| **Invalid parameter or configuration** | `format=htlm`, blank title, negative chart values | `InvalidParameterException`: pinpoints the bad parameter and how to fix it |
+| **Request for an unsupported product** | `PlainTextFactory.createChartRenderer()` | `UnsupportedProductException`: states the factory family and unsupported product |
+| **Operational error using a created product** | File write failure, network drop, disk full | I/O, SDK, or operational error; do not conflate with the two contract errors above |
 
-Điểm khác nhau quyết định cách xử lý:
+The distinction dictates how callers respond:
 
-- **Tham số sai**: người gọi sửa dữ liệu đầu vào hoặc cấu hình.
-- **Không hỗ trợ sản phẩm**: người gọi chọn một họ khác, đổi yêu cầu hoặc không cung cấp tính năng đó.
-- **Lỗi vận hành**: có thể cần retry, điều tra hạ tầng hoặc phục hồi tài nguyên tùy tình huống.
+- **Invalid parameter:** the caller fixes the input data or configuration.
+- **Unsupported product:** the caller picks another family, adjusts requirements, or omits that feature.
+- **Operational error:** may call for retrying, investigating infrastructure, or reclaiming resources depending on context.
 
-Ví dụ, `format=htlm` **không phải** một định dạng được hỗ trợ nhưng thiếu biểu đồ; đó là **lựa chọn factory không hợp lệ**. Ngược lại, `format=plain-text` là giá trị hợp lệ, nhưng yêu cầu `chart` vượt quá khả năng đã công bố của họ sản phẩm này.
+For instance, `format=htlm` is **not** a supported format that lacks charts; it is an **invalid factory selection**. Conversely, `format=plain-text` is a valid value, but requesting `chart` exceeds the declared capabilities of that product family.
 
-### Quy ước hợp đồng nên ghi rõ
+### Contract Conventions Worth Stating Explicitly
 
-| Điều kiện | Cam kết |
+| Condition | Guarantee |
 | --- | --- |
-| Đầu vào bắt buộc bị `null`, rỗng hoặc sai miền giá trị | Báo lỗi tham số cụ thể, không tự sửa im lặng |
-| Chọn một tên biến thể không có trong danh sách | Báo lỗi cấu hình/lựa chọn, liệt kê lựa chọn hợp lệ |
-| Chọn biến thể hợp lệ nhưng yêu cầu sản phẩm không hỗ trợ | Báo lỗi không hỗ trợ có chứa biến thể và sản phẩm |
-| Tạo thành công một sản phẩm được hỗ trợ | Trả về đối tượng khác `null`, tuân thủ abstract product tương ứng |
-| Xảy ra lỗi kết nối hay ghi dữ liệu sau khi tạo | Báo lỗi vận hành phù hợp; không gắn nhầm nhãn “unsupported” |
-| Client không yêu cầu một khả năng tùy chọn | Không nên tạo sản phẩm tùy chọn đó chỉ để kiểm tra sự tồn tại |
+| Required input is `null`, blank, or out of range | Throw a specific parameter error; never silently auto-correct |
+| Selecting a variant name not in the valid set | Throw a configuration/selection error listing valid choices |
+| Valid variant selected, but requested product is unsupported | Throw an unsupported error naming both variant and product |
+| Creating a supported product succeeds | Return a non-null object conforming to the abstract product |
+| Connection or write failure occurs after creation | Report an appropriate operational error; do not mislabel it as “unsupported” |
+| Client does not request an optional capability | Do not create that optional product merely to probe existence |
 
-**Không dùng `null` làm kết quả mặc định cho “không hỗ trợ”.** Nếu client quên kiểm tra `null`, nó sẽ gặp `NullPointerException` ở một bước xa nguyên nhân. Cũng không nên âm thầm trả về `HtmlChartRenderer` từ `PlainTextFactory`: cách đó có thể làm hỏng tính nhất quán của họ sản phẩm.
+**Never use `null` as a default return for “unsupported.”** If a client forgets a `null` check, it hits a `NullPointerException` far away from the root cause. Neither should `PlainTextFactory` silently return an `HtmlChartRenderer`: that breaks product family consistency.
 
-## 3. Thiết kế hợp đồng khả năng trước khi tạo sản phẩm
+## 3. Designing a Capability Contract Before Creating Products
 
-Một interface có phương thức `createChartRenderer()` thường khiến người gọi kỳ vọng mọi factory sẽ tạo được biểu đồ. Khi không phải họ nào cũng hỗ trợ, cần đưa quy tắc này thành một phần **được công bố** của hợp đồng.
+An interface with `createChartRenderer()` naturally leads callers to expect every factory can produce a chart. When not every family supports it, make that rule a **published** part of the contract.
 
-Một phương án là cung cấp phép hỏi khả năng (*capability query*) cùng một lỗi rõ ràng khi yêu cầu không được hỗ trợ:
+One option is providing a *capability query* alongside a clear error when an unsupported product is requested:
 
 ```java
 enum ProductKind {
@@ -65,32 +65,32 @@ interface DocumentFactory {
 }
 ```
 
-Các quy tắc đi kèm:
+Accompanying rules:
 
-1. `supports(TEXT)` và `supports(CHART)` trả lời dựa trên khả năng **đã khai báo**, không chạy thao tác ghi file hay gọi mạng.
-2. Nếu `supports(X) == true`, `createX()` phải tạo sản phẩm hợp lệ hoặc báo lỗi khởi tạo/vận hành thực sự; **không được báo “không hỗ trợ”** một cách mâu thuẫn.
-3. Nếu `supports(X) == false`, yêu cầu `createX()` phải kết thúc nhất quán bằng `UnsupportedProductException` có thể nhận diện được.
-4. Khả năng hỗ trợ phải được quyết định ở cấp **loại sản phẩm và định dạng**. Một trường hợp bị từ chối vì dữ liệu không hợp lệ vẫn là **lỗi tham số**, dù factory có hỗ trợ loại sản phẩm đó.
-5. Nếu cần tạo nhiều thành phần cho một báo cáo, client nên kiểm tra khả năng được yêu cầu **trước khi thực hiện thao tác có tác dụng phụ**.
+1. `supports(TEXT)` and `supports(CHART)` answer based on **declared** capabilities, without performing file writes or network calls.
+2. If `supports(X) == true`, `createX()` must create a valid product or report a genuine initialization/operational error; it **must not contradictorily report “unsupported.”**
+3. If `supports(X) == false`, calling `createX()` must consistently end with an identifiable `UnsupportedProductException`.
+4. Support must be decided at the **product type and format** level. A call rejected due to invalid data is still a **parameter error**, even if the factory supports that product type.
+5. When creating multiple components for a report, the client should check required capabilities **before performing operations with side effects**.
 
 ```mermaid
 flowchart TD
-    INPUT["Nhận format và yêu cầu sản phẩm"] --> VALIDATE{"Tham số hợp lệ?"}
-    VALIDATE -->|Không| BAD["InvalidParameterException"]
-    VALIDATE -->|Có| FACTORY["Chọn concrete factory"]
-    FACTORY --> SUPPORT{"Factory hỗ trợ sản phẩm?"}
-    SUPPORT -->|Không| UNSUPPORTED["UnsupportedProductException"]
-    SUPPORT -->|Có| CREATE["createProduct()"]
-    CREATE --> RESULT{"Khởi tạo thành công?"}
-    RESULT -->|Có| PRODUCT["Trả về abstract product khác null"]
-    RESULT -->|Lỗi vận hành| FAILURE["Lỗi khởi tạo hoặc I/O riêng"]
+    INPUT["Receive format and product request"] --> VALIDATE{"Parameters valid?"}
+    VALIDATE -->|No| BAD["InvalidParameterException"]
+    VALIDATE -->|Yes| FACTORY["Select concrete factory"]
+    FACTORY --> SUPPORT{"Factory supports product?"}
+    SUPPORT -->|No| UNSUPPORTED["UnsupportedProductException"]
+    SUPPORT -->|Yes| CREATE["createProduct()"]
+    CREATE --> RESULT{"Creation succeeded?"}
+    RESULT -->|Yes| PRODUCT["Return non-null abstract product"]
+    RESULT -->|Operational failure| FAILURE["Separate initialization or I/O error"]
 ```
 
-**Lưu ý quan trọng:** `supports` chỉ phản ánh **khả năng theo hợp đồng**, không phải lời hứa dịch vụ bên ngoài luôn sẵn sàng. Ví dụ, một factory hỗ trợ gửi thông báo vẫn có thể gặp lỗi mạng khi gửi; không vì thế mà `supports(NOTIFICATION)` cần trả về `false`.
+**Important note:** `supports` reflects **contractual capability**, not a promise that external services are always reachable. For instance, a factory supporting notification delivery can still hit a network failure when sending; that does not mean `supports(NOTIFICATION)` should return `false`.
 
-## 4. Ví dụ Java 17: báo lỗi tường minh, không fallback im lặng
+## 4. Java 17 Example: Explicit Error Reporting, No Silent Fallbacks
 
-Mã sau đặt toàn bộ kiểu vào một tệp `FactoryErrorContractDemo.java`. Đây là ví dụ học thuật có thể biên dịch bằng JDK 17, không dùng thư viện ngoài. `HtmlFactory` có renderer văn bản và biểu đồ; `PlainTextFactory` chỉ có renderer văn bản.
+The code below places all types into a single file `FactoryErrorContractDemo.java`. It is a pedagogical example compilable with JDK 17 using no external libraries. `HtmlFactory` provides both text and chart renderers; `PlainTextFactory` provides only the text renderer.
 
 ```java
 import java.util.List;
@@ -125,7 +125,7 @@ public final class FactoryErrorContractDemo {
         TEXT, CHART
     }
 
-    // Lỗi do lựa chọn hoặc dữ liệu đầu vào không hợp lệ.
+    // Error caused by an invalid choice or invalid input data.
     static final class InvalidParameterException
             extends IllegalArgumentException {
         private final String parameter;
@@ -140,7 +140,7 @@ public final class FactoryErrorContractDemo {
         }
     }
 
-    // Lỗi do factory hợp lệ không cung cấp loại sản phẩm được yêu cầu.
+    // Error caused by a valid factory not providing the requested product type.
     static final class UnsupportedProductException
             extends UnsupportedOperationException {
         private final Format format;
@@ -171,7 +171,7 @@ public final class FactoryErrorContractDemo {
         String render(List<Integer> percentages);
     }
 
-    // Abstract factory và hợp đồng lỗi chung.
+    // Abstract factory and shared error contract.
     interface DocumentFactory {
         Format format();
         boolean supports(ProductKind product);
@@ -190,7 +190,7 @@ public final class FactoryErrorContractDemo {
         }
     }
 
-    // Hai thao tác validate chỉ liên quan đến dữ liệu đầu vào.
+    // Two validation helpers concerned solely with input data.
     static void validateTitle(String title) {
         if (title == null || title.isBlank()) {
             throw new InvalidParameterException(
@@ -215,7 +215,7 @@ public final class FactoryErrorContractDemo {
         }
     }
 
-    // Concrete factory HTML: hỗ trợ cả văn bản lẫn biểu đồ.
+    // Concrete HTML factory: supports both text and charts.
     static final class HtmlFactory implements DocumentFactory {
 
         @Override
@@ -258,7 +258,7 @@ public final class FactoryErrorContractDemo {
         }
     }
 
-    // Concrete factory Plain Text: không cung cấp ChartRenderer.
+    // Concrete Plain Text factory: does not supply ChartRenderer.
     static final class PlainTextFactory implements DocumentFactory {
 
         @Override
@@ -278,7 +278,7 @@ public final class FactoryErrorContractDemo {
 
         @Override
         public ChartRenderer createChartRenderer() {
-            // Nhất quán với supports(CHART) == false.
+            // Consistent with supports(CHART) == false.
             throw new UnsupportedProductException(
                 format(), ProductKind.CHART
             );
@@ -291,7 +291,7 @@ public final class FactoryErrorContractDemo {
         List<Integer> percentages
     ) {}
 
-    // Client dùng abstraction; kiểm tra lỗi trước khi tạo nội dung.
+    // Client uses abstractions; checks errors before producing content.
     static final class ReportService {
         private final DocumentFactory factory;
 
@@ -311,13 +311,13 @@ public final class FactoryErrorContractDemo {
                 validatePercentages(request.percentages());
             }
 
-            // Preflight cho toàn bộ sản phẩm sẽ sử dụng.
+            // Preflight check for all products to be used.
             factory.require(ProductKind.TEXT);
             if (request.includeChart()) {
                 factory.require(ProductKind.CHART);
             }
 
-            // Chỉ tạo renderer sau khi kiểm tra thành công.
+            // Create renderers only after validation succeeds.
             String text = factory.createTextRenderer()
                 .render(request.title());
 
@@ -377,23 +377,23 @@ public final class FactoryErrorContractDemo {
 }
 ```
 
-### Chạy các tình huống
+### Running the Scenarios
 
-Biên dịch:
+Compile:
 
 ```bash
 javac -encoding UTF-8 FactoryErrorContractDemo.java
 ```
 
-Chạy thành công với HTML và biểu đồ:
+Success with HTML and chart:
 
 ```bash
 java FactoryErrorContractDemo html chart
 ```
 
-Đầu ra chứa tiêu đề `<h1>Báo cáo tháng</h1>` và một `<section>` gồm ba phần tử `<meter>` có giá trị 30, 65, 45.
+The output contains the heading `<h1>Báo cáo tháng</h1>` and a `<section>` with three `<meter>` elements having values 30, 65, and 45.
 
-Chạy thành công với Plain Text và chỉ yêu cầu văn bản:
+Success with Plain Text requesting text only:
 
 ```bash
 java FactoryErrorContractDemo plain-text text
@@ -403,7 +403,7 @@ java FactoryErrorContractDemo plain-text text
 TIEU DE: Báo cáo tháng
 ```
 
-Yêu cầu biểu đồ trong Plain Text:
+Requesting a chart in Plain Text:
 
 ```bash
 java FactoryErrorContractDemo plain-text chart
@@ -413,9 +413,9 @@ java FactoryErrorContractDemo plain-text chart
 [UNSUPPORTED_PRODUCT] Định dạng PLAIN_TEXT không hỗ trợ sản phẩm CHART
 ```
 
-Chương trình kết thúc với mã thoát **3** trong ví dụ. Không có `ChartRenderer` nào được tạo và không có cơ chế tự chuyển thành HTML.
+The program exits with code **3** in this example. No `ChartRenderer` is created, and there is no automatic switch to HTML.
 
-Nhập định dạng không hợp lệ:
+Entering an invalid format:
 
 ```bash
 java FactoryErrorContractDemo htlm chart
@@ -425,9 +425,9 @@ java FactoryErrorContractDemo htlm chart
 [INVALID_PARAMETER] Tham số 'format': không nhận 'htlm'; chỉ nhận html hoặc plain-text
 ```
 
-Chương trình kết thúc với mã thoát **2**. Không có factory nào được tạo vì đầu vào đã bị loại ở bước phân tích định dạng.
+The program exits with code **2**. No factory is created because the input was rejected at the format-parsing step.
 
-Kiểm tra tham số sản phẩm:
+Checking the product parameter:
 
 ```bash
 java FactoryErrorContractDemo html map
@@ -437,60 +437,60 @@ java FactoryErrorContractDemo html map
 [INVALID_PARAMETER] Tham số 'product': chỉ nhận text hoặc chart; nhận 'map'
 ```
 
-Trong mã ứng dụng khác, gọi `render(new ReportRequest("", true, List.of(10)))` sẽ gây `InvalidParameterException` cho `title`; gọi với `List.of(-1, 30)` sẽ gây lỗi ở `percentages`. Những trường hợp này độc lập với việc HTML có hỗ trợ biểu đồ hay không.
+In other application code, calling `render(new ReportRequest("", true, List.of(10)))` triggers `InvalidParameterException` for `title`; calling with `List.of(-1, 30)` triggers an error for `percentages`. These cases are independent of whether HTML supports charts.
 
-## 5. Quyết định thứ tự kiểm tra và nơi báo lỗi
+## 5. Deciding Validation Order and Where to Report Errors
 
-Một quy trình rõ ràng là:
+A clear sequence is:
 
-1. **Parse và xác thực lựa chọn factory:** `format` có nằm trong danh sách định dạng hợp lệ không?
-2. **Xác thực dữ liệu đầu vào của lời gọi:** `title`, số liệu, kích thước, tùy chọn có hợp lệ không?
-3. **Kiểm tra khả năng của factory:** các sản phẩm cần dùng có được hỗ trợ không?
-4. **Tạo các sản phẩm:** chỉ sau khi các bước kiểm tra sơ bộ đã thành công.
-5. **Thực thi công việc:** lỗi I/O hoặc lỗi từ SDK được xử lý theo chính sách vận hành riêng.
+1. **Parse and validate factory selection:** is `format` in the list of valid formats?
+2. **Validate the call's input data:** are `title`, numbers, sizes, and options valid?
+3. **Check factory capabilities:** are the required products supported?
+4. **Create products:** only after preliminary checks succeed.
+5. **Execute work:** I/O or SDK errors are handled according to a separate operational policy.
 
-Trong `ReportService`, toàn bộ kiểm tra đầu vào và khả năng được thực hiện trước khi gọi renderer. Cách tổ chức này hữu ích nếu quy trình tạo tài liệu thực sự có thể ghi file hoặc phát sinh tài nguyên.
+In `ReportService`, all input and capability checks run before calling any renderer. This organization is valuable if document generation actually writes files or allocates resources.
 
-Không phải lúc nào cũng cần dùng chính xác thứ tự trên. Ví dụ, hệ thống có thể ưu tiên báo “sản phẩm không được hỗ trợ” trước khi kiểm tra dữ liệu chi tiết của một sản phẩm không dùng đến. Nhưng **hợp đồng phải thống nhất** và test phải thể hiện thứ tự ưu tiên lỗi đã chọn. Trong ví dụ này, lỗi tham số được ưu tiên trước lỗi hỗ trợ sản phẩm.
+You do not always have to use this exact order. For example, a system may prefer reporting “unsupported product” before validating detailed data for a product that will not be used. However, **the contract must be consistent**, and tests must reflect the chosen error precedence. In this example, parameter errors take precedence over product-support errors.
 
-### Không dùng ngoại lệ để thay thế kiểm tra khả năng một cách tùy tiện
+### Do Not Arbitrarily Replace Capability Checks with Exceptions
 
-Một client biết trước rằng biểu đồ là tùy chọn có thể viết:
+A client that knows in advance that charts are optional can write:
 
 ```java
 if (factory.supports(ProductKind.CHART)) {
     ChartRenderer chart = factory.createChartRenderer();
-    // Thêm biểu đồ nếu yêu cầu sản phẩm cho phép bỏ qua.
+    // Add chart if product requirements allow omitting it.
 } else {
-    // Thông báo rõ rằng định dạng này không có biểu đồ,
-    // hoặc đề nghị người dùng chọn định dạng khác.
+    // Clearly inform that this format has no charts,
+    // or suggest that the user choose another format.
 }
 ```
 
-Đây là phương án hợp lệ **chỉ khi bỏ qua biểu đồ là hành vi nghiệp vụ được chấp nhận**. Nếu báo cáo bắt buộc có biểu đồ, bỏ qua im lặng làm hỏng ý nghĩa tài liệu. Khi đó nên gọi `factory.require(ProductKind.CHART)` và báo lỗi cho người dùng.
+This is valid **only when omitting the chart is acceptable business behavior**. If the report strictly requires a chart, silently skipping it corrupts the document's meaning. In that case, call `factory.require(ProductKind.CHART)` and report the error to the user.
 
-### Một nguyên tắc về phương thức create
+### Rules for `create` Methods
 
-- Phương thức `createX()` **thành công** phải trả sản phẩm khác `null` và thuộc đúng họ.
-- Phương thức `createX()` **không hỗ trợ** phải báo lỗi chuyên biệt hoặc không xuất hiện trong interface của loại factory đó.
-- Phương thức `createX()` gặp **lỗi khởi tạo thật** phải báo nguyên nhân thực tế; không biến mọi lỗi thành `UnsupportedProductException`.
+- A **succeeding** `createX()` method must return a non-null product from the right family.
+- An **unsupported** `createX()` method must throw a dedicated error or not appear on that factory type's interface at all.
+- A `createX()` method encountering a **genuine initialization failure** must report the actual root cause; do not turn every failure into `UnsupportedProductException`.
 
-Nếu sản phẩm cần đóng tài nguyên, hợp đồng còn phải nói rõ ai sở hữu và đóng client/stream, và phải giải phóng những tài nguyên đã tạo khi một bước tiếp theo thất bại.
+If products hold closeable resources, the contract must also state who owns and closes clients/streams, and must release already-created resources if a subsequent step fails.
 
-## 6. Có nên đặt createChartRenderer trong mọi factory?
+## 6. Should `createChartRenderer` Be Placed on Every Factory?
 
-Ví dụ chọn `createChartRenderer()` ở interface chung và báo lỗi rõ khi một factory không hỗ trợ để minh họa trường hợp **khả năng tùy chọn**. Tuy nhiên, cách này tạo ra một phương thức mà `PlainTextFactory` không thể thực hiện theo đường thành công; nó có thể gây bất ngờ cho người dùng interface và làm yếu **nguyên tắc thay thế Liskov** nếu caller mặc định mọi phương thức đều thành công.
+The example places `createChartRenderer()` on the shared interface and throws an explicit error when a factory does not support it in order to demonstrate **optional capabilities**. However, that introduces a method `PlainTextFactory` cannot fulfill along a success path; it can surprise interface users and weaken the **Liskov Substitution Principle** if callers assume every method succeeds.
 
-Khi thiết kế một hệ thống lâu dài, cần cân nhắc những lựa chọn sau:
+When designing a long-lived system, weigh these options:
 
-| Phương án | Hợp đồng | Khi nào hợp lý | Chi phí |
+| Option | Contract | When appropriate | Cost |
 | --- | --- | --- | --- |
-| **Giao diện chung + capability query** | `supports(CHART)` và `createChartRenderer()` có lỗi `UnsupportedProductException` được công bố | Nhiều factory, tập khả năng thay đổi theo biến thể, client có thể lựa chọn theo khả năng | Client phải hiểu phần nào là tùy chọn; test cả `supports` và `create` |
-| **Tách interface theo khả năng** | `TextDocumentFactory`; `ChartCapableFactory extends TextDocumentFactory` | Phân nhóm khả năng ổn định, caller yêu cầu rõ factory có biểu đồ | Cần chọn hoặc kiểm tra interface phù hợp, tránh ép kiểu mù |
-| **Không cho phép factory thiếu sản phẩm** | Mọi `DocumentFactory` bắt buộc hỗ trợ mọi phương thức `create` | Một họ sản phẩm đầy đủ là bất biến cốt lõi của ứng dụng | Nhà cung cấp thiếu một sản phẩm phải được loại từ bước cấu hình hoặc có adapter tương đương hợp lệ |
-| **Trả về `Optional<ChartRenderer>`** | Vắng mặt được biểu diễn trong kiểu trả về | Không có biểu đồ là kết quả thường gặp và caller phải xử lý nhánh thiếu | `Optional.empty()` không nêu lý do chi tiết; vẫn cần quy tắc lỗi tham số |
+| **Shared interface + capability query** | `supports(CHART)` and `createChartRenderer()` with documented `UnsupportedProductException` | Many factories, capability sets vary by variant, clients can adapt by capability | Clients must know which parts are optional; test both `supports` and `create` |
+| **Split interfaces by capability** | `TextDocumentFactory`; `ChartCapableFactory extends TextDocumentFactory` | Stable capability groupings, callers explicitly require chart-capable factories | Must select or check the right interface, avoiding blind casts |
+| **Disallow factories missing products** | Every `DocumentFactory` must support every `create` method | A complete product family is a core application invariant | Providers missing a product must be excluded at configuration time or given a valid equivalent adapter |
+| **Return `Optional<ChartRenderer>`** | Absence is represented in the return type | Missing charts are a common outcome and callers must handle the absent branch | `Optional.empty()` carries no detailed reason; parameter error rules are still needed |
 
-Ví dụ thiết kế tách khả năng:
+Example of splitting capabilities:
 
 ```java
 interface TextDocumentFactory {
@@ -502,48 +502,48 @@ interface ChartCapableFactory extends TextDocumentFactory {
 }
 ```
 
-Khi dịch vụ **bắt buộc có biểu đồ**, constructor có thể yêu cầu `ChartCapableFactory` thay vì `TextDocumentFactory`. Lúc đó, loại factory thiếu biểu đồ bị loại ngay tại bước lắp ráp dependency. Đây thường là lựa chọn sạch hơn nếu các nhóm khả năng ít thay đổi và được xác định ngay lúc biên dịch.
+When a service **strictly requires charts**, its constructor can demand `ChartCapableFactory` instead of `TextDocumentFactory`. That rules out chartless factories right at dependency wiring. This is often the cleaner choice when capability groups change rarely and are known at compile time.
 
-**Không nên dùng `instanceof` ở khắp mã nghiệp vụ** để lần lượt đoán mọi concrete class. Nếu cần lựa chọn factory có khả năng phù hợp, hãy thực hiện tại composition root hoặc cơ chế lựa chọn capability có trách nhiệm rõ ràng.
+**Do not scatter `instanceof` across business logic** to probe concrete classes one by one. If selecting a capable factory is needed, perform it at the composition root or in a clearly responsible capability-selection mechanism.
 
-## 7. Thiết kế thông tin lỗi cho người gọi
+## 7. Designing Error Details for Callers
 
-Ngoại lệ có ích khi chúng cung cấp thông tin đủ để phía gọi quyết định hành động:
+Exceptions are useful when they give callers enough structured information to decide what to do next:
 
-| Thuộc tính | `InvalidParameterException` | `UnsupportedProductException` |
+| Property | `InvalidParameterException` | `UnsupportedProductException` |
 | --- | --- | --- |
-| Mục đích | Chỉ ra yêu cầu không hợp lệ | Chỉ ra factory không cung cấp sản phẩm |
-| Thông tin nên có | Tên tham số, mô tả giá trị hợp lệ | Định dạng/họ factory, loại sản phẩm |
-| Ví dụ mã lỗi ở API | `INVALID_PARAMETER` | `UNSUPPORTED_PRODUCT` |
-| Hướng xử lý của caller | Sửa tham số hoặc cấu hình | Đổi định dạng, giảm yêu cầu nếu được phép |
-| Có nên tự retry giống hệt? | Không | Không, trừ khi điều kiện hệ thống thực sự thay đổi |
+| Purpose | Indicates an invalid request | Indicates the factory does not supply the product |
+| Information to include | Parameter name, description of valid values | Format/factory family, product type |
+| Example API error code | `INVALID_PARAMETER` | `UNSUPPORTED_PRODUCT` |
+| Caller action | Fix parameter or configuration | Change format, drop optional requirement if allowed |
+| Should caller retry identically? | No | No, unless system conditions genuinely change |
 
-Trong ví dụ, ngoại lệ lưu `parameter()`, `format()` và `product()` để caller có thể ra quyết định dựa trên dữ liệu có cấu trúc. Đừng buộc client parse chuỗi lỗi để lấy tên tham số.
+In the example, exceptions store `parameter()`, `format()`, and `product()` so callers can make decisions from structured data. Never force clients to parse error message strings to extract parameter names.
 
-Nếu hệ thống cung cấp REST API, hai trường hợp có thể ánh xạ thành các phản hồi 4xx phù hợp với hợp đồng API (ví dụ **400 Bad Request** cho tham số không hợp lệ, **422 Unprocessable Content** cho một tổ hợp định dạng/sản phẩm hợp lệ về cú pháp nhưng không được chấp nhận). Đây là lựa chọn thiết kế API, **không phải ánh xạ HTTP bắt buộc** của Abstract Factory. Chi tiết response body và status nên nhất quán trong toàn hệ thống.
+If the system exposes a REST API, the two cases can map to 4xx responses matching the API contract (for example, **400 Bad Request** for invalid parameters, **422 Unprocessable Content** for a syntactically valid format/product combination that cannot be processed). This is an API design choice, **not a mandatory HTTP mapping** of Abstract Factory. Response body details and status codes should remain consistent across the system.
 
-Cần tránh đưa mật khẩu, token truy cập, nội dung tài liệu riêng tư hoặc thông tin xác thực của provider vào thông báo lỗi hoặc log. Để điều tra, nên có mã lỗi ổn định, correlation ID và các metadata an toàn.
+Avoid putting passwords, access tokens, private document contents, or provider credentials into error messages or logs. For investigation, provide stable error codes, correlation IDs, and safe metadata.
 
-## 8. Kiểm thử hợp đồng lỗi cho tất cả concrete factory
+## 8. Testing the Error Contract Across All Concrete Factories
 
-Điểm mạnh của Abstract Factory là nhiều concrete factory tuân theo một interface. Vì vậy, có thể chạy một bộ **contract test** dùng chung trên mọi factory.
+A key strength of Abstract Factory is that multiple concrete factories share one interface. Consequently, you can run a shared **contract test** suite against every factory.
 
-### Ma trận tình huống nên kiểm thử
+### Scenario Matrix to Test
 
-| Đầu vào / factory | Kỳ vọng |
+| Input / factory | Expected outcome |
 | --- | --- |
-| `Format.parse("html")`, `Format.parse(" PLAIN-TEXT ")` | Phân tích thành công |
-| `Format.parse(null)`, `Format.parse("")`, `Format.parse("htlm")` | `InvalidParameterException` có tham số `format` |
-| `HtmlFactory.supports(TEXT/CHART)` | Đều là `true` |
-| `PlainTextFactory.supports(TEXT)` | `true`; `createTextRenderer()` trả khác `null` |
-| `PlainTextFactory.supports(CHART)` | `false`; `createChartRenderer()` ném `UnsupportedProductException` |
-| `HtmlFactory.createChartRenderer()` với các giá trị `[0, 100]` | Render hợp lệ |
-| Giá trị biểu đồ `-1`, `101` hoặc `null` | `InvalidParameterException` cho `percentages` |
-| Yêu cầu biểu đồ trong Plain Text với dữ liệu hợp lệ | Báo `UnsupportedProductException` **trước khi render** |
-| Yêu cầu biểu đồ với dữ liệu sai và factory không hỗ trợ | Theo quy tắc ví dụ, báo lỗi tham số trước |
-| Các factory được chọn hợp lệ | Không trả về một concrete product thuộc họ khác |
+| `Format.parse("html")`, `Format.parse(" PLAIN-TEXT ")` | Parses successfully |
+| `Format.parse(null)`, `Format.parse("")`, `Format.parse("htlm")` | `InvalidParameterException` with parameter `format` |
+| `HtmlFactory.supports(TEXT/CHART)` | Both `true` |
+| `PlainTextFactory.supports(TEXT)` | `true`; `createTextRenderer()` returns non-null |
+| `PlainTextFactory.supports(CHART)` | `false`; `createChartRenderer()` throws `UnsupportedProductException` |
+| `HtmlFactory.createChartRenderer()` with values in `[0, 100]` | Valid rendering |
+| Chart values `-1`, `101`, or `null` | `InvalidParameterException` for `percentages` |
+| Requesting chart in Plain Text with valid data | Throws `UnsupportedProductException` **before rendering** |
+| Requesting chart with bad data on an unsupported factory | Per example rules, reports parameter error first |
+| Any validly selected factory | Never returns a concrete product from another family |
 
-Đoạn kiểm thử JUnit Jupiter 5 sau là ví dụ bổ sung, đặt trong cùng package với `FactoryErrorContractDemo` và dùng các kiểu lồng của lớp đó:
+The following JUnit Jupiter 5 snippet is a supplementary example placed in the same package as `FactoryErrorContractDemo`, using its nested types:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -602,45 +602,45 @@ class FactoryErrorContractDemoTest {
 }
 ```
 
-Test minh họa này xác minh **kiểu lỗi và dữ liệu có cấu trúc**, không phụ thuộc vào toàn bộ câu chữ trong thông báo. Các test bổ sung nên kiểm tra rằng factory công bố `supports(X) == true` không bao giờ ném `UnsupportedProductException` khi tạo sản phẩm X hợp lệ. Với nhiều factory, có thể dùng `@ParameterizedTest` cùng `@MethodSource` để tái sử dụng bộ kiểm thử.
+This illustrative test verifies **error types and structured data**, without depending on exact message wording. Additional tests should verify that a factory declaring `supports(X) == true` never throws `UnsupportedProductException` when creating a valid product X. With many factories, `@ParameterizedTest` combined with `@MethodSource` can reuse the test suite.
 
-Khi một factory mới được thêm vào, hãy kiểm tra cả **ma trận hỗ trợ** và **thực tế tạo sản phẩm**, thay vì chỉ thử một luồng thành công. Những hợp đồng lỗi nhất quán cần được kiểm chứng trên tất cả concrete factory.
+When adding a new factory, test both its **support matrix** and **actual product creation**, rather than checking only a single happy path. Consistent error contracts must be verified across all concrete factories.
 
-## 9. Những lỗi thiết kế dễ gặp
+## 9. Common Design Mistakes
 
-**Âm thầm chọn mặc định sau khi nhận tham số sai.** Nếu nhập `htlm` mà hệ thống tự chuyển sang HTML, lỗi cấu hình có thể tồn tại lâu và khó phát hiện. Chỉ dùng mặc định khi một tham số **được phép vắng mặt**, không áp dụng cho giá trị đã cung cấp nhưng sai.
+**Silently falling back to a default after receiving a bad parameter.** If someone inputs `htlm` and the system quietly switches to HTML, a configuration bug can linger unnoticed. Use defaults only when a parameter **is allowed to be omitted**, not for a value that was supplied incorrectly.
 
-**Trả `null` khi không hỗ trợ.** Client khó phân biệt “không hỗ trợ” với lỗi khởi tạo. Nên công bố một cách biểu diễn rõ ràng: exception riêng, `Optional` hoặc kiểu kết quả chứa trạng thái.
+**Returning `null` when unsupported.** Clients struggle to distinguish “unsupported” from an initialization error. Declare an explicit representation: a dedicated exception, `Optional`, or a status-bearing result type.
 
-**Ném cùng một ngoại lệ cho mọi lỗi.** Không nên báo `UnsupportedProductException` khi dữ liệu biểu đồ có giá trị âm hoặc khi SDK ghi tệp bị timeout. Thao tác phục hồi khác nhau nên yêu cầu các loại lỗi khác nhau.
+**Throwing the same exception for every failure.** Do not throw `UnsupportedProductException` when chart data has negative values or when an SDK file write times out. Different recovery actions require different error types.
 
-**Kiểm tra khả năng sau khi đã tạo hiệu ứng phụ.** Nếu đã ghi nửa tài liệu rồi mới phát hiện thiếu chart renderer, ứng dụng có thể để lại tệp dở dang. Nên kiểm tra toàn bộ khả năng cần thiết trước bước ghi hoặc thiết kế cơ chế rollback/cleanup.
+**Checking capabilities after producing side effects.** If half a document is written before discovering a missing chart renderer, the application may leave behind an incomplete file. Check all required capabilities before writing, or design rollback/cleanup mechanisms.
 
-**Giữ bảng khả năng không đồng bộ với phần triển khai.** `supports(CHART)` trả về `true` trong khi `createChartRenderer()` ném “không hỗ trợ” là lỗi hợp đồng. Hãy xây contract test giúp phát hiện sự mâu thuẫn này.
+**Letting the capability table drift out of sync with the implementation.** `supports(CHART)` returning `true` while `createChartRenderer()` throws “unsupported” is a contract bug. Write contract tests that catch this contradiction.
 
-**Nhét mọi khả năng tùy chọn vào một interface quá lớn.** Một factory có hàng chục phương thức mà phần lớn concrete factory chỉ hỗ trợ vài phương thức sẽ khó dùng đúng. Khi sự khác biệt đã ổn định, hãy xem xét tách interface theo những bộ sản phẩm thực sự liên quan.
+**Stuffing every optional capability into an oversized interface.** A factory with dozens of methods where most concrete factories support only a few is hard to use properly. Once differences stabilize, consider splitting interfaces around groups of genuinely related products.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Một ứng dụng xuất hóa đơn có các họ sản phẩm:
+An invoice-exporting application has the following product families:
 
-- `PdfInvoiceFactory`: hỗ trợ `TextRenderer`, `TableRenderer`, `DigitalSignatureRenderer`.
-- `CsvInvoiceFactory`: hỗ trợ `TextRenderer` và `TableRenderer`; **không hỗ trợ chữ ký số nhúng**.
+- `PdfInvoiceFactory`: supports `TextRenderer`, `TableRenderer`, and `DigitalSignatureRenderer`.
+- `CsvInvoiceFactory`: supports `TextRenderer` and `TableRenderer`; **does not support embedded digital signatures**.
 
-Hệ thống nhận yêu cầu `InvoiceRequest(format, rows, includeSignature)`.
+The system receives `InvoiceRequest(format, rows, includeSignature)`.
 
-Hãy trả lời và thử viết mã:
+Answer and try implementing in code:
 
-1. Những giá trị nào của `format` được xem là hợp lệ? `format="pdff"` phải gây lỗi gì?
-2. Khi `rows` có số tiền âm trái quy tắc nghiệp vụ, nên báo lỗi nào? Kiểm tra tại client hay tại concrete factory?
-3. Khi `format="csv"` và `includeSignature=true`, hợp đồng nên ném ngoại lệ nào, với metadata gì?
-4. Làm sao kiểm tra tất cả khả năng cần thiết **trước khi** mở file xuất hóa đơn?
-5. Khi `includeSignature=false`, vì sao không nên gọi `createDigitalSignatureRenderer()` chỉ để xem có tạo được hay không?
-6. Nếu một factory chỉ cung cấp văn bản và bảng, bạn sẽ giữ `supports` trong interface chung hay tách `SignableInvoiceFactory`? Giải thích dựa trên nhu cầu client.
-7. Viết một contract test đảm bảo `supports(SIGNATURE) == false` luôn dẫn tới lỗi không hỗ trợ ổn định, không trả về `null`.
+1. Which values of `format` are considered valid? What error should `format="pdff"` raise?
+2. When `rows` contains negative monetary amounts violating business rules, which error should be thrown? Should it be validated at the client or at the concrete factory?
+3. When `format="csv"` and `includeSignature=true`, which exception should the contract throw, and with what metadata?
+4. How do you check all required capabilities **before** opening the invoice output file?
+5. When `includeSignature=false`, why shouldn't you call `createDigitalSignatureRenderer()` just to test whether it can be created?
+6. If one factory supplies only text and tables, would you keep `supports` on the shared interface or split out `SignableInvoiceFactory`? Explain based on client needs.
+7. Write a contract test ensuring `supports(SIGNATURE) == false` always results in a consistent unsupported error and never returns `null`.
 
-Gợi ý: xác định rõ đâu là **dữ liệu sai**, đâu là **yêu cầu tính năng hợp lệ nhưng factory không có**, và đâu là **lỗi vận hành**. Chỉ sau đó mới quyết định dùng exception, kiểu kết quả hay tách interface.
+Hint: clearly distinguish **bad data**, **a valid feature request that the factory lacks**, and **operational failures**. Only then decide between exceptions, result types, or splitting interfaces.
 
 ---
 
-**Ghi nhớ:** trong Abstract Factory, **hợp đồng tạo sản phẩm bao gồm cả cách thất bại**. Phân biệt tham số không hợp lệ với sản phẩm không hỗ trợ, công bố các khả năng tùy chọn và kiểm tra sớm giúp mọi concrete factory có hành vi nhất quán. Khi một loại sản phẩm là bắt buộc đối với mọi họ, interface nên bảo đảm khả năng tạo nó; khi sản phẩm chỉ có ở một số họ, thiết kế cần biểu diễn sự tùy chọn một cách tường minh.
+**Takeaway:** in Abstract Factory, **the product creation contract includes how failures are reported**. Separating invalid parameters from unsupported products, publishing optional capabilities, and validating early give every concrete factory consistent behavior. When a product type is mandatory across all families, the interface should guarantee its creation; when a product exists in only some families, the design must represent that optionality explicitly.

@@ -1,89 +1,89 @@
-# Thiết kế ranh giới ban đầu và kế hoạch kiểm chứng bằng thực tế
+# Designing Initial Boundaries and a Practical Validation Plan
 
-> **Chủ đề:** Software Architecture → System Architecture → Microservices  
-> **Nhóm:** Phân rã nghiệp vụ
+> **Topic:** Software Architecture → System Architecture → Microservices  
+> **Group:** Business Decomposition
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đề xuất **ranh giới dịch vụ ban đầu** dựa trên năng lực nghiệp vụ, quy tắc, dữ liệu, luồng thay đổi và nhu cầu vận hành, thay vì chia service theo bảng dữ liệu hoặc tầng kỹ thuật.
-- Phân biệt **bounded context**, **aggregate**, **module** và **microservice triển khai độc lập**; hiểu khi nào nên giữ cùng một đơn vị và khi nào có cơ sở tách.
-- Xây dựng bản phác thảo gồm **quyền sở hữu dữ liệu**, **contract**, **luồng liên dịch vụ**, **bất biến nghiệp vụ** và các phụ thuộc phải chấp nhận.
-- Ghi rõ các **giả thuyết kiến trúc**, rủi ro, điều kiện bác bỏ và kế hoạch thu thập chứng cứ thay vì coi sơ đồ ban đầu là đáp án bất biến.
-- Thiết kế một vòng kiểm chứng có thể thực hiện: baseline, quan sát, thử nghiệm nhỏ, đo lường, quyết định giữ/tách/gộp hoặc sửa boundary.
-- Nhận diện tín hiệu phân rã quá nhỏ, phụ thuộc chặt và dữ liệu bị sở hữu chồng chéo; xây dựng lộ trình tiến hóa có thể rollback.
+- Propose **initial service boundaries** grounded in business capabilities, rules, data, change flows, and operational needs, rather than slicing by database tables or technical layers.
+- Distinguish **bounded context**, **aggregate**, **module**, and **independently deployable microservice**; understand when to keep components together and when extraction is justified.
+- Draft a design outline covering **data ownership**, **contracts**, **inter-service flows**, **business invariants**, and accepted dependencies.
+- Document explicit **architectural hypotheses**, risks, falsification criteria, and evidence-gathering plans instead of treating initial diagrams as immutable answers.
+- Design an actionable validation loop: baseline, observation, small experiment, measurement, and decision to keep, split, merge, or reshape boundaries.
+- Spot signs of over-fragmentation, tight coupling, and overlapping data ownership, and build an evolutionary path with safe rollback.
 
-## 1. Bài toán: bắt đầu từ nghiệp vụ, chưa bắt đầu từ tên service
+## 1. The Problem: Start with Business Capabilities, Not Service Names
 
-Giả sử một nền tảng thương mại điện tử cần:
+Suppose an e-commerce platform must allow:
 
-1. Người dùng xem sản phẩm, giá đang áp dụng và số lượng có thể mua.
-2. Người dùng đặt hàng gồm nhiều dòng hàng.
-3. Hệ thống tính số tiền phải trả, xác định khuyến mãi và quy tắc vận chuyển.
-4. Hệ thống giữ hàng để tránh bán vượt tồn.
-5. Người dùng thanh toán qua một cổng thanh toán bên ngoài.
-6. Hệ thống xác nhận đơn, chuẩn bị giao hàng, thông báo trạng thái.
-7. Nhân viên xử lý hủy, hoàn tiền, đổi trả và đối soát.
+1. Users to browse products, active prices, and purchasable quantities.
+2. Users to place orders with multiple line items.
+3. The system to compute payable totals, apply promotions, and determine shipping rules.
+4. The system to reserve inventory to prevent overselling.
+5. Users to pay through an external payment gateway.
+6. The system to confirm orders, prepare shipments, and report status.
+7. Staff to process cancellations, refunds, returns, and reconciliation.
 
-Một cách tách vội là tạo ProductService, PriceService, DiscountService, CartService, OrderService, OrderItemService, PaymentService, PaymentStatusService, EmailService… chỉ vì có nhiều danh từ trong yêu cầu. Cách khác là lấy mỗi bảng database làm một service. Cả hai đều bỏ qua điều quan trọng: **quy tắc nào phải nhất quán với nhau, ai có quyền quyết định, những phần nào thật sự cần phát triển độc lập**.
+A hasty split creates `ProductService`, `PriceService`, `DiscountService`, `CartService`, `OrderService`, `OrderItemService`, `PaymentService`, `PaymentStatusService`, `EmailService`, and so on simply because the requirements list many nouns. Another approach turns every database table into a service. Both skip the essentials: **which rules must stay consistent together, who holds decision authority, and which parts genuinely need independent evolution**.
 
-Thiết kế ranh giới ban đầu là một **mô hình có căn cứ**, thường được xây từ kiến thức nghiệp vụ và giả thuyết kỹ thuật còn chưa kiểm chứng đầy đủ. Ta cần đủ rõ để triển khai hoặc làm thử nghiệm, đồng thời chấp nhận khả năng phải sửa khi có bằng chứng.
+Initial boundary design is an **evidence-informed model**, typically built from domain knowledge and technical hypotheses not yet fully verified. Make it concrete enough to implement or pilot while remaining ready to adjust as evidence arrives.
 
-### 1.1. “Boundary” cụ thể là gì?
+### 1.1. What Specifically Is a "Boundary"?
 
-Một ranh giới tốt giúp trả lời các câu hỏi:
+A good boundary answers:
 
-- **Trách nhiệm:** Năng lực nghiệp vụ nào nằm bên trong? Điều gì được coi là ngoài phạm vi?
-- **Quy tắc:** Quy tắc, bất biến và quyết định cuối cùng thuộc thành phần nào?
-- **Dữ liệu:** Ai là nguồn sự thật và chủ sở hữu thao tác ghi? Bên ngoài có thể đọc bằng cách nào?
-- **Hợp đồng:** Những thao tác/sự kiện nào phải được công bố? Ý nghĩa nghiệp vụ của chúng là gì?
-- **Triển khai:** Thành phần có thể build, deploy, scale, rollback và theo dõi ra sao?
-- **Vận hành:** Đội nào nhận cảnh báo, xử lý sự cố và chịu trách nhiệm chất lượng dịch vụ?
+- **Responsibility:** Which business capabilities live inside? What is explicitly out of scope?
+- **Rules:** Which component owns rules, invariants, and final decisions?
+- **Data:** Who is the source of truth and write owner? How may external callers read?
+- **Contracts:** Which operations and events are published? What are their business semantics?
+- **Deployment:** How is the component built, deployed, scaled, rolled back, and monitored?
+- **Operations:** Which team receives alerts, handles incidents, and owns service quality?
 
-Ví dụ: Inventory có trách nhiệm xác định **còn khả năng giữ hàng hay không**. Order có thể yêu cầu giữ hàng nhưng không được tự thay đổi cột available_quantity của Inventory để “tiết kiệm một lần gọi API”. Tách quyền quyết định như vậy giúp bảo vệ bất biến bán hàng.
+For example, Inventory owns determining **whether stock can still be held**. Order may request a reservation, but must never directly mutate Inventory's `available_quantity` column "to save an API call". Separating decision authority protects sales invariants.
 
-### 1.2. Ranh giới logic không luôn đồng nghĩa một service vật lý
+### 1.2. Logical Boundaries Do Not Always Equal Physical Services
 
-- **Business capability:** năng lực như quản lý đơn hàng hay quản lý tồn kho.
-- **Bounded context (DDD):** phạm vi trong đó thuật ngữ và mô hình miền nghiệp vụ có ý nghĩa nhất quán. Cùng từ “Product” có thể mang thông tin khác nhau trong Catalog, Inventory và Pricing.
-- **Aggregate (DDD):** cụm đối tượng có một ranh giới nhất quán giao dịch; ví dụ một Order cùng các OrderLine có thể nằm trong một aggregate, tùy quy tắc.
-- **Module:** ranh giới trong mã nguồn, có thể được kiểm soát bằng package/API nội bộ, không đòi đường truyền mạng.
-- **Microservice:** đơn vị cung cấp khả năng và có vòng đời triển khai tương đối độc lập, giao tiếp bằng contract.
+- **Business capability:** an ability like order management or inventory management.
+- **Bounded context (DDD):** a scope within which domain terms and models hold consistent meaning. The word "Product" carries different details across Catalog, Inventory, and Pricing.
+- **Aggregate (DDD):** a cluster of objects forming a transactional consistency boundary; e.g., an `Order` and its `OrderLine`s may belong to one aggregate depending on rules.
+- **Module:** a source-code boundary enforceable via packages and internal APIs without requiring network hops.
+- **Microservice:** a unit providing capabilities with a relatively independent deployment lifecycle, communicating via contracts.
 
-Không có công thức cố định “mỗi aggregate là một microservice” hoặc “mỗi bounded context bằng một repository”. Một bounded context đôi khi được phục vụ bởi một service; đôi khi một service bao gồm nhiều module/context liên quan khi chi phí tách chưa đáng. Ngược lại một context lớn có thể được hiện thực bằng nhiều service nếu có lý do rõ ràng và ownership nhất quán.
+There is no fixed formula like "one aggregate = one microservice" or "one bounded context = one repository". A bounded context may be served by one service; a service may group multiple related modules/contexts when splitting overhead isn't justified yet. Conversely, a large context may run across multiple services given clear justification and consistent ownership.
 
-## 2. Dữ liệu đầu vào cần thu thập trước khi vẽ ranh giới
+## 2. Inputs to Gather Before Drawing Boundaries
 
-Đừng chỉ lấy sơ đồ tổ chức hoặc bảng database hiện tại làm bằng chứng. Có thể bắt đầu với các loại thông tin sau:
+Do not rely solely on org charts or current database schemas as proof. Start with these sources of insight:
 
-| Nguồn hiểu biết | Câu hỏi | Kết quả mong muốn |
+| Insight source | Questions | Desired output |
 | --- | --- | --- |
-| **Luồng nghiệp vụ** | Đặt hàng, hủy, thanh toán, hoàn tiền thực sự diễn ra thế nào? | Timeline và các quyết định nghiệp vụ. |
-| **Ngôn ngữ nghiệp vụ** | Các nhóm dùng cùng từ “đơn”, “giá”, “đặt trước” với cùng nghĩa không? | Bảng thuật ngữ và điểm khác ngữ nghĩa. |
-| **Bất biến** | Điều kiện nào không được vi phạm ngay cả khi hệ thống lỗi? | Danh sách invariant và chủ sở hữu. |
-| **Dữ liệu** | Ai tạo, sửa, đọc từng nhóm dữ liệu? | Data ownership map. |
-| **Thay đổi sản phẩm** | Các chức năng nào thường được sửa trong cùng ticket/release? | Change coupling map. |
-| **Tải vận hành** | Chỗ nào có tải, SLO hoặc mô hình lưu trữ khác biệt? | Baseline về tải và độ trễ. |
-| **Đội ngũ** | Ai sở hữu năng lực nghiệp vụ, ai trực vận hành, ai duyệt release? | Ownership và khả năng triển khai. |
-| **Tích hợp ngoài** | Cổng thanh toán, vận chuyển, email có contract và giới hạn gì? | Danh sách dependency và rủi ro. |
-| **Sự cố đã xảy ra** | Những thay đổi nào gây incident, deadlock hoặc deploy đồng thời? | Chứng cứ về coupling và failure mode. |
+| **Business flows** | How do ordering, cancellation, payment, and refunds actually happen? | Timelines and business decisions. |
+| **Business language** | Do teams use words like "order", "price", and "reserved" with the same meaning? | Glossary and semantic divergences. |
+| **Invariants** | Which conditions must never break even under failure? | Invariant list and owners. |
+| **Data** | Who creates, updates, and reads each dataset? | Data ownership map. |
+| **Product changes** | Which features routinely change inside the same ticket/release? | Change coupling map. |
+| **Operational load** | Where do traffic, SLOs, or storage patterns diverge? | Load and latency baselines. |
+| **Teams** | Who owns business capabilities, runs on-call, and approves releases? | Ownership and delivery capacity. |
+| **External integrations** | What contracts and limits do gateways, carriers, and email providers impose? | Dependency and risk register. |
+| **Past incidents** | Which changes triggered outages, deadlocks, or lockstep deploys? | Evidence of coupling and failure modes. |
 
-Ở giai đoạn đầu, nhiều hệ thống chưa có số liệu đầy đủ. Có thể ghi **chưa có dữ liệu** và bổ sung instrument hoặc phỏng vấn thay vì phát biểu chắc chắn rằng hai phần “cần scale độc lập” mà chưa từng đo.
+Early on, many systems lack complete metrics. Record **data missing** and plan instrumentation or interviews rather than confidently claiming two parts "need independent scaling" without ever measuring load.
 
-### 2.1. Khai thác luồng bằng workshop
+### 2.1. Mining Flows Through Workshops
 
-Có thể dùng **event storming** hoặc workshop khám phá miền nghiệp vụ:
+Use **event storming** or domain discovery workshops:
 
-1. Liệt kê sự kiện đã xảy ra trong quá khứ nghiệp vụ: OrderPlaced, StockReserved, PaymentSucceeded, OrderCancelled.
-2. Sắp chúng theo dòng thời gian cho các tình huống chính và ngoại lệ.
-3. Bổ sung command, tác nhân, chính sách, quy tắc, thời hạn và bước cần xác minh.
-4. Tìm các chỗ nhiều thuật ngữ hoặc trách nhiệm cùng xuất hiện; đánh dấu điều kiện phải giao dịch nhất quán.
-5. Phân nhóm các hành vi có tính kết dính cao thành **cụm ứng viên**, chưa vội đặt tên service.
-6. Xác định chỗ các nhóm dùng khác nghĩa cho cùng một từ; đây là tín hiệu của bounded context.
-7. Ghi những điều còn tranh luận thành giả thuyết hoặc câu hỏi cần đo đạc.
+1. List business events in the past tense: `OrderPlaced`, `StockReserved`, `PaymentSucceeded`, `OrderCancelled`.
+2. Arrange them chronologically for main scenarios and exceptions.
+3. Add commands, actors, policies, rules, deadlines, and verification steps.
+4. Locate spots where multiple terms or responsibilities collide; flag conditions requiring atomic transactions.
+5. Group cohesive behaviors into **candidate clusters**, without prematurely naming services.
+6. Pinpoint where teams attach different meanings to the same word—these signal bounded contexts.
+7. Log unresolved debates as hypotheses or questions requiring measurement.
 
-Một dòng nghiệp vụ đơn giản có thể là:
+A simple business flow might look like:
 
 ~~~text
 Customer selects items
@@ -102,69 +102,69 @@ OrderPlaced event
 OrderConfirmed | OrderCancelled | OrderAwaitingReview
 ~~~
 
-Sơ đồ trên mô tả **các hành động và sự kiện nghiệp vụ**, chưa khẳng định mỗi ô là một microservice và chưa đủ để xác định cách xử lý tiền hay thứ tự chính xác. Bản thiết kế phải tiếp tục làm rõ ai sở hữu từng quyết định.
+This diagram illustrates **business actions and events**, not a claim that each box is a microservice, nor enough to finalize payment handling or exact ordering. The design must go on to clarify who owns each decision.
 
-### 2.2. Phân biệt sự kiện và ý định
+### 2.2. Distinguishing Events from Intent
 
-- **Command:** yêu cầu một thành phần làm việc, ví dụ ReserveStock(orderId, items).
-- **Domain event:** thông báo một sự kiện đã xảy ra theo nghĩa nghiệp vụ, ví dụ StockReserved.
-- **Query:** hỏi dữ liệu, ví dụ GetAvailableStock(sku).
+- **Command:** asks a component to perform work, e.g., `ReserveStock(orderId, items)`.
+- **Domain event:** announces a business event that already occurred, e.g., `StockReserved`.
+- **Query:** requests data, e.g., `GetAvailableStock(sku)`.
 
-Tên event cần phản ánh điều gì đã được commit. Một event tên OrderConfirmed chỉ nên phát khi trạng thái “đã xác nhận” thực sự đạt theo contract; đừng dùng cùng tên để diễn tả “đã nhận yêu cầu xác nhận”.
+Event names must reflect committed facts. `OrderConfirmed` should fire only once "confirmed" status is genuinely achieved per contract—never reuse that name to mean "confirmation request received".
 
-## 3. Xác định những điểm phải nhất quán trong cùng ranh giới
+## 3. Identifying Points That Must Remain Consistent Inside One Boundary
 
-Một tiêu chí mạnh để đặt boundary là **bất biến nghiệp vụ**. Bất biến là điều phải đúng khi giao dịch hoàn tất, kể cả khi nhiều request chạy đồng thời.
+A strong criterion for setting boundaries is **business invariants**. An invariant is a condition that must hold when a transaction finishes, even under concurrent requests.
 
-Ví dụ:
+Examples:
 
-- Trong Inventory, tổng số lượng giữ hàng hợp lệ không vượt mức tồn có thể bán, trừ khi quy tắc nghiệp vụ cho phép backorder.
-- Trong Order, trạng thái đơn và lịch sử transition không mâu thuẫn; đơn đã hủy không tiếp tục sang trạng thái giao hàng nếu không có quy trình phục hồi đã định nghĩa.
-- Trong Payment, một logical payment attempt không tạo hai lần thu tiền cùng mục đích vì retry.
-- Trong Pricing, quy tắc tính giá và snapshot số tiền được xác nhận theo thời điểm có hiệu lực nhất quán với hợp đồng bán hàng.
+- In Inventory, total active reservations must not exceed sellable stock unless business rules explicitly enable backorders.
+- In Order, order status and transition history cannot contradict; cancelled orders do not advance to shipping without a defined recovery workflow.
+- In Payment, one logical payment attempt must never trigger duplicate charges for the same intent on retries.
+- In Pricing, price calculation rules and locked amount snapshots at validity time stay consistent with the sales contract.
 
-Nếu hai thao tác **phải giao dịch nguyên tử** để bảo vệ một invariant, chia chúng qua hai database/service sẽ phát sinh vấn đề về transaction phân tán. Khi có thể, giữ invariant trong một aggregate hoặc trong một service để kiểm soát bằng transaction cục bộ.
+When two mutations **must commit atomically** to uphold an invariant, splitting them across two databases/services creates distributed transaction headaches. Whenever feasible, keep invariants inside one aggregate or service controlled by local transactions.
 
-Không phải mọi dữ liệu trong cùng một workflow đều cần cùng transaction. Ví dụ gửi email thông báo sau khi đơn được xác nhận có thể bất đồng bộ, còn thay đổi số lượng giữ hàng phải được Inventory bảo vệ ngay ở nơi sở hữu dữ liệu.
+Not all data in a single workflow needs the same transaction. Sending a confirmation email after order confirmation can run asynchronously, whereas updating reserved quantities must be protected immediately by Inventory where stock data lives.
 
-### 3.1. Ba câu hỏi cho một invariant
+### 3.1. Three Questions per Invariant
 
-1. **Ai là chủ sở hữu?** Ví dụ chỉ Inventory quyết định giữ hàng thành công.
-2. **Tính nhất quán cần mạnh đến đâu?** Không bán vượt tồn có thể phải được kiểm soát đồng bộ trong Inventory; số đếm tồn hiển thị tại trang catalog có thể chậm ít giây nếu yêu cầu sản phẩm cho phép.
-3. **Nếu hai bước không hoàn thành cùng lúc thì sao?** Order có thể ở PENDING_STOCK; cần deadline, retry hoặc compensation phù hợp.
+1. **Who is the owner?** E.g., only Inventory decides whether reservation succeeds.
+2. **How strong must consistency be?** Preventing overselling may require synchronous control inside Inventory; catalog stock counts shown on listing pages may lag a few seconds if product requirements allow.
+3. **What if two steps do not finish together?** Order may sit in `PENDING_STOCK`; define deadlines, retries, or compensations accordingly.
 
-Boundary nên được chọn theo ngữ nghĩa và mức nhất quán cần thiết, không chỉ theo nơi dữ liệu đang được lưu.
+Choose boundaries by semantics and required consistency, not solely by where columns currently sit.
 
-## 4. Thiết kế candidate boundaries cho ví dụ bán hàng
+## 4. Designing Candidate Boundaries for the E-Commerce Example
 
-Sau khi khám phá nghiệp vụ, có thể phác thảo các ứng viên sau. Đây là **đề xuất giả định để kiểm chứng**, không phải một sơ đồ chuẩn áp dụng cho mọi hệ thống.
+After domain discovery, propose candidates like those below. Treat this as a **hypothetical proposal to validate**, not a standard blueprint for every platform.
 
-| Ứng viên | Trách nhiệm và quyền quyết định | Nguồn dữ liệu sở hữu | Contract tiêu biểu |
+| Candidate | Responsibilities and decision authority | Owned data sources | Representative contracts |
 | --- | --- | --- | --- |
-| **Catalog** | Mô tả sản phẩm, danh mục, hiển thị sản phẩm | Product metadata, category | GetProduct, ProductPublished |
-| **Order** | Vòng đời đơn, snapshot dòng hàng, hủy/đổi trạng thái | Order, OrderLine, OrderHistory | PlaceOrder, GetOrder, OrderPlaced |
-| **Inventory** | Tồn khả dụng, giữ/nhả hàng, quy tắc chống bán vượt | Stock, StockReservation | ReserveStock, ReleaseStock, StockReserved |
-| **Payment** | Payment attempt, tích hợp cổng, xác minh kết quả, hoàn tiền | PaymentAttempt, Transaction | RequestPayment, GetPayment, PaymentSucceeded |
-| **Fulfillment** | Chuẩn bị, đóng gói và giao hàng; đối tác logistics | FulfillmentJob, Shipment | RequestFulfillment, ShipmentDispatched |
-| **Notification** | Kênh gửi email/SMS/push theo yêu cầu | DeliveryAttempt, template liên quan | SendNotification, NotificationDelivered |
+| **Catalog** | Product descriptions, categories, merchandising visibility | Product metadata, categories | `GetProduct`, `ProductPublished` |
+| **Order** | Order lifecycle, line snapshots, cancellations/transitions | `Order`, `OrderLine`, `OrderHistory` | `PlaceOrder`, `GetOrder`, `OrderPlaced` |
+| **Inventory** | Available stock, reservations/releases, anti-oversell rules | `Stock`, `StockReservation` | `ReserveStock`, `ReleaseStock`, `StockReserved` |
+| **Payment** | Payment attempts, gateway integration, verification, refunds | `PaymentAttempt`, `Transaction` | `RequestPayment`, `GetPayment`, `PaymentSucceeded` |
+| **Fulfillment** | Picking, packing, shipping, logistics partners | `FulfillmentJob`, `Shipment` | `RequestFulfillment`, `ShipmentDispatched` |
+| **Notification** | Email/SMS/push delivery channels on request | `DeliveryAttempt`, related templates | `SendNotification`, `NotificationDelivered` |
 
-Một số năng lực như **Pricing/Promotion**, **Cart** hoặc **Customer** có thể là module trong hệ thống hiện tại, bounded context riêng hoặc service độc lập sau này. Chưa cần tách riêng nếu không có đủ lý do về quyền quyết định, chu kỳ thay đổi, nhu cầu mở rộng hoặc vận hành.
+Capabilities such as **Pricing/Promotion**, **Cart**, or **Customer** may start as modules inside the current app, distinct bounded contexts, or later standalone services. Do not extract them prematurely without clear differences in decision authority, change cadence, scaling needs, or operations.
 
-### 4.1. Những ranh giới cần thảo luận trước
+### 4.1. Boundaries to Discuss Upfront
 
-**Order ↔ Inventory:** Order biết khách muốn mua gì; Inventory biết có thể giữ số lượng nào. Nếu Order chỉ kiểm tra một giá trị tồn đọc từ Catalog rồi tự xác nhận, có nguy cơ bán vượt tồn trong thời gian nhiều khách cùng đặt. Inventory nên giữ quyền commit reservation.
+**Order ↔ Inventory:** Order knows what the customer wants to buy; Inventory knows what can be reserved. If Order merely checks a stock count from Catalog and confirms immediately, concurrent checkouts risk overselling. Inventory should own committing reservations.
 
-**Order ↔ Payment:** Order quản lý trạng thái đơn; Payment quản lý nỗ lực thanh toán và giao tiếp cổng thanh toán. Một timeout từ Payment không tự động có nghĩa giao dịch chưa xảy ra. Contract cần operationId, idempotency và tra cứu kết quả.
+**Order ↔ Payment:** Order manages order status; Payment manages payment attempts and gateway communication. A Payment timeout does not automatically mean the transaction failed. Contracts need `operationId`, idempotency, and outcome lookup.
 
-**Catalog ↔ Pricing:** Mô tả sản phẩm và quy tắc định giá có thể do hai nhóm khác nhau sở hữu, nhưng nếu mọi thay đổi giá đều đồng thời thay đổi sản phẩm và đòi transaction chung, cần xem lại boundary. Một candidate Pricing riêng chỉ có lý do khi khả năng nghiệp vụ, sở hữu và chu kỳ thay đổi thực sự khác biệt.
+**Catalog ↔ Pricing:** Product descriptions and pricing rules may belong to different teams, yet if every price tweak alters product records in a shared transaction, re-examine the boundary. Extracting Pricing makes sense only when capabilities, ownership, and change cycles genuinely diverge.
 
-**Order ↔ Fulfillment:** Order xác nhận yêu cầu mua; Fulfillment thực hiện chuẩn bị và vận chuyển. Thông tin tiến độ vận chuyển có thể đến muộn; Order chỉ nên giữ trạng thái tổng quan hoặc projection phù hợp, không tự sửa dữ liệu vận hành logistics.
+**Order ↔ Fulfillment:** Order confirms purchase intent; Fulfillment executes packing and delivery. Transit updates may arrive late; Order should store only summary statuses or projections rather than mutating logistics operations directly.
 
-**Order ↔ Notification:** Gửi email thường không được chặn transaction xác nhận đơn. Nếu email bị lỗi, đơn hàng đã xác nhận vẫn cần đúng; gửi lại email nên được xử lý có idempotency và khả năng theo dõi.
+**Order ↔ Notification:** Sending emails must never block order-confirmation commits. If email fails, confirmed orders must remain intact; retries should run idempotently with proper observability.
 
-### 4.2. Quyền sở hữu dữ liệu: mô hình ghi một chủ
+### 4.2. Data Ownership: Single-Writer Model
 
-Ví dụ ownership tối thiểu:
+Minimal ownership layout:
 
 ~~~text
 Order DB                     Inventory DB                Payment DB
@@ -174,18 +174,18 @@ order_lines                  stock_reservations          gateway_transactions
 order_status_history         reservation_history         refund_requests
 order_outbox                 inventory_outbox            payment_outbox
 
-Order ghi order_*            Inventory ghi stock_*       Payment ghi payment_*
-Không ghi trực tiếp           Không ghi trực tiếp         Không ghi trực tiếp
-inventory/payment             order/payment               order/inventory
+Order writes order_*         Inventory writes stock_*    Payment writes payment_*
+No direct writes to          No direct writes to         No direct writes to
+inventory/payment            order/payment               order/inventory
 ~~~
 
-Một database vật lý có thể được chia sẻ vì giới hạn hạ tầng ban đầu, nhưng vẫn cần **ownership ở mức schema/bảng và quyền ghi**. Việc mỗi service có process riêng trong khi mọi service tự do đọc/ghi cùng các bảng không tạo ra ranh giới dữ liệu đáng tin.
+A single physical database may be shared initially due to infrastructure constraints, yet **schema/table-level ownership and write controls** remain essential. Giving services separate processes while letting every service read/write shared tables creates no trustworthy data boundary.
 
-**Snapshot và read model** không phải cùng quyền sở hữu: Order có thể lưu priceAtCheckout trong OrderLine để giữ lịch sử giao dịch; nó không vì vậy trở thành nguồn sự thật cho bảng giá đang có hiệu lực. Catalog có thể lưu stockAvailabilitySnapshot để hiển thị nhanh; Inventory vẫn là chủ sở hữu reservation.
+**Snapshots and read models** do not transfer master ownership: Order stores `priceAtCheckout` in `OrderLine` to preserve transaction history without becoming source of truth for active price lists. Catalog may cache `stockAvailabilitySnapshot` for fast display while Inventory stays the owner of reservations.
 
-## 5. Vẽ context map và các phụ thuộc cần chấp nhận
+## 5. Drawing a Context Map and Accepted Dependencies
 
-Một bản đồ phụ thuộc đơn giản cho luồng đặt hàng:
+A simple dependency map for ordering:
 
 ~~~text
                             +------------------+
@@ -208,35 +208,35 @@ Một bản đồ phụ thuộc đơn giản cho luồng đặt hàng:
 
               OrderConfirmed -> Fulfillment
               OrderConfirmed -> Notification
-              Catalog/Stock -> Read models (chỉ theo contract)
+              Catalog/Stock -> Read models (contract-only)
 ~~~
 
-Các cạnh cần ghi rõ hơn tên mũi tên:
+Edges require far more detail than arrow names:
 
-| Từ → đến | Kiểu tương tác | Độ chắc chắn cần có | Xử lý khi lỗi |
+| From → To | Interaction style | Required certainty | Failure handling |
 | --- | --- | --- | --- |
-| Client → Order | HTTP command | Biết request được nhận và có orderId | Idempotency cho PlaceOrder; tra cứu trạng thái |
-| Order → Inventory | Command/response hoặc async command | Biết reservation được chấp nhận hay từ chối | Timeout → kiểm tra reservation theo operationId |
-| Order → Payment | Command/async workflow | Tránh thu tiền trùng; biết kết quả cuối | Retry an toàn, webhook, reconciliation |
-| Order → Fulfillment | Event/command | Chỉ thực hiện khi đơn đủ điều kiện | Outbox, tiêu thụ lặp an toàn |
-| Order → Notification | Event | Không cản trở commit đơn | Retry có giới hạn, lịch sử gửi |
-| Order → Catalog | Query hoặc snapshot | Thông tin sản phẩm/giá đúng với nghiệp vụ | Cache/snapshot theo chính sách, tránh chain dài |
+| Client → Order | HTTP command | Know request accepted and get `orderId` | Idempotency for `PlaceOrder`; status lookup |
+| Order → Inventory | Command/response or async command | Know reservation accepted or rejected | Timeout → check reservation by `operationId` |
+| Order → Payment | Command/async workflow | Prevent duplicate charges; know final outcome | Safe retries, webhooks, reconciliation |
+| Order → Fulfillment | Event/command | Execute only when order qualifies | Outbox, idempotent consumption |
+| Order → Notification | Event | Never block order commit | Bounded retries, delivery log |
+| Order → Catalog | Query or snapshot | Product/price data matches business policy | Policy-based cache/snapshot; avoid deep chains |
 
-Không phải cứ có đường mũi tên là phải dùng REST. Quyết định đồng bộ hay bất đồng bộ cần dựa vào ngữ nghĩa, deadline, mức nhất quán, khả năng chịu lỗi và độ phức tạp vận hành.
+An arrow does not automatically prescribe REST. Choosing synchronous versus asynchronous depends on semantics, deadlines, consistency needs, fault tolerance, and operational complexity.
 
-### 5.1. Contract là biên giới sử dụng, không chỉ endpoint
+### 5.1. Contracts Are Usage Boundaries, Not Just Endpoints
 
-Một hợp đồng cần nói rõ:
+A contract must clarify:
 
-- Bên gọi được yêu cầu thao tác nào và tác vụ đại diện cho ý nghĩa gì?
-- Schema đầu vào/đầu ra hoặc payload sự kiện, version và các ràng buộc nghiệp vụ là gì?
-- Điều kiện thành công, lỗi nghiệp vụ và kết quả chưa biết được mô tả ra sao?
-- Khi timeout, consumer có thể retry không? Có idempotency key không?
-- Có đảm bảo thứ tự event, delivery, thời gian hoàn tất hoặc deadline nào được công bố không?
-- Ai có quyền gọi, giới hạn tốc độ và chính sách bảo mật nào áp dụng?
-- Khi thay đổi contract, làm sao consumer cũ và mới cùng hoạt động?
+- Which operations callers may invoke and what business meaning they carry?
+- Input/output schemas or event payloads, versions, and business constraints?
+- How success, business rejections, and indeterminate results are represented?
+- On timeout, may consumers retry? Is an idempotency key supported?
+- What ordering, delivery, completion time, or deadline guarantees apply?
+- Who is authorized to call, under what rate limits and security policies?
+- When contracts evolve, how do old and new consumers coexist?
 
-Ví dụ minh họa cho Inventory:
+Illustrative Inventory example:
 
 ~~~http
 POST /v1/reservations
@@ -251,7 +251,7 @@ Content-Type: application/json
 }
 ~~~
 
-Giả sử Inventory chấp nhận giữ hàng ngay:
+Suppose Inventory reserves immediately:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -265,143 +265,143 @@ Location: /v1/reservations/res-91
 }
 ~~~
 
-Nếu không thể xác minh tức thì, contract có thể trả 202 Accepted với operationId và endpoint truy vấn. **201/202 chỉ là ví dụ lựa chọn theo ngữ nghĩa được định nghĩa**, không bắt buộc cho mọi hệ thống.
+If immediate verification is impossible, the contract can return `202 Accepted` with an `operationId` and status-query endpoint. **`201`/`202` are merely examples chosen to match defined semantics**, not mandatory across every system.
 
-Contract không nên lộ tên class hoặc bảng private trong Inventory. Consumer chỉ cần hiểu cách yêu cầu reservation và cách xác định kết quả.
+Contracts must never expose Inventory's private classes or tables. Consumers only need to know how to request a reservation and verify the outcome.
 
-## 6. Đánh đổi: kết dính, phụ thuộc, thay đổi và khả năng vận hành
+## 6. Trade-Offs: Cohesion, Coupling, Change, and Operability
 
-Không có một số lượng microservice “đúng” cho mọi nền tảng. Ranh giới là đánh đổi giữa **cohesion trong boundary** và **coupling giữa boundaries**.
+There is no universally "correct" microservice count. Boundaries balance **cohesion inside a boundary** against **coupling between boundaries**.
 
-### 6.1. Dấu hiệu nên để cùng nhau
+### 6.1. Signs Favoring Keeping Together
 
-- Các quy tắc thay đổi cùng nhau vì một yêu cầu nghiệp vụ.
-- Một invariant cần transaction cục bộ và khó đảm bảo nếu tách.
-- Hai phần gần như luôn gọi nhau đồng bộ để hoàn thành hành vi nhỏ.
-- Dữ liệu phải cập nhật nguyên tử và chia sẻ sâu cấu trúc domain.
-- Hai phần có cùng nhóm sở hữu, cùng vòng release, cùng đặc điểm tải và không có lý do rõ ràng để tách.
-- Việc tách chỉ thêm serialization, network, contract và operational overhead.
+- Rules change together for the same business requirement.
+- An invariant needs a local transaction and becomes fragile if split.
+- Two parts almost always call each other synchronously for small actions.
+- Data updates atomically and shares deep domain structure.
+- Both share one owning team, release cycle, and load profile with no compelling reason to split.
+- Splitting would merely add serialization, network, contract, and operational overhead.
 
-Ví dụ tạo OrderHeader và OrderLine thành hai service có thể ép một thao tác tạo đơn phải qua nhiều transaction và hợp đồng, dù cả hai thuộc một aggregate cùng vòng đời.
+For example, turning `OrderHeader` and `OrderLine` into two services forces a single order creation across multiple transactions and contracts even though both belong to one lifecycle aggregate.
 
-### 6.2. Dấu hiệu có thể tách
+### 6.2. Signs Favoring Extraction
 
-- Có mô hình/ngôn ngữ nghiệp vụ riêng và quyền quyết định dễ xác định.
-- Phần chức năng có chu kỳ thay đổi, lịch release hoặc chủ sở hữu tương đối độc lập.
-- Các bất biến được bảo vệ bên trong mỗi boundary; giao tiếp giữa chúng có thể định nghĩa rõ.
-- Nhu cầu tài nguyên khác biệt đáng kể và có lợi khi scale riêng.
-- Một dependency đặc thù như cổng thanh toán cần cô lập bảo mật, lỗi và kiểm soát.
-- Dữ liệu và contract có thể chuyển dần mà không buộc tất cả consumer đổi cùng thời điểm.
-- Có khả năng vận hành độc lập: deploy, monitor, on-call, rollback, quản lý sự cố.
+- Distinct domain model/language and crisp decision authority.
+- Relatively independent change cadence, release schedule, or owner.
+- Invariants stay protected inside each boundary; inter-boundary contracts are clean.
+- Significantly different resource profiles benefiting from independent scaling.
+- Specialized dependencies like payment gateways needing isolation for security, faults, and compliance.
+- Data and contracts can migrate incrementally without forcing lockstep consumer updates.
+- Operational readiness to deploy, monitor, go on-call, roll back, and manage incidents independently.
 
-Ví dụ Payment là candidate tách nếu nó quản lý nhiều cổng, cơ chế retry/đối soát phức tạp, yêu cầu bảo mật riêng và contract thanh toán đã ổn định. Nhưng nếu ứng dụng còn rất nhỏ, nó có thể bắt đầu bằng một module Payment với interface rõ ràng trong modular monolith.
+For instance, Payment is a strong extraction candidate if it manages multiple gateways, complex retry/reconciliation logic, strict security scope, and stable contracts. Yet in a very small app, it can begin as a Payment module with clean interfaces inside a modular monolith.
 
-### 6.3. Một ma trận đánh giá sơ bộ
+### 6.3. Preliminary Evaluation Matrix
 
-Không dùng điểm số như “thuật toán tự chọn service”. Hãy dùng nó như bản ghi thảo luận:
+Do not treat scores as an "auto-select service algorithm". Use this matrix to structure team discussions:
 
-| Tiêu chí | Câu hỏi cần chứng cứ | Nếu tách thì lợi/hại gì? |
+| Criterion | Evidence-seeking question | If split, what are the pros/cons? |
 | --- | --- | --- |
-| **Business cohesion** | Các quy tắc có cùng một mục tiêu nghiệp vụ không? | Tách quá sớm có thể chia nhỏ invariant. |
-| **Change coupling** | Trong 3–6 tháng qua hai phần đổi cùng ticket/commit bao nhiêu lần? | Cùng đổi thường xuyên làm tăng phối hợp release. |
-| **Data ownership** | Có thể xác định một chủ ghi dữ liệu rõ ràng không? | Chồng chéo ownership dẫn đến distributed monolith. |
-| **Consistency** | Có bao nhiêu invariant đòi transaction chung? | Giao dịch liên service làm tăng workflow và compensation. |
-| **Runtime needs** | CPU, I/O, burst traffic và SLO khác nhau không? | Tách có thể scale riêng nhưng thêm hop/network. |
-| **Team autonomy** | Đội nào thật sự có quyền triển khai và trực vận hành? | Tách service khi thiếu ownership làm tăng gánh nặng. |
-| **Contract maturity** | Có thể phát biểu contract độc lập implementation không? | Contract chưa rõ dễ vỡ khi domain đổi. |
-| **Failure isolation** | Khi một phần lỗi, phần khác có thể phục vụ an toàn không? | Ranh giới tốt giúp degrade; đường gọi dài vẫn có thể lan lỗi. |
-| **Security/compliance** | Có dữ liệu nhạy cảm hoặc quyền truy cập cần cô lập? | Có thể biện minh cho boundary riêng và audit chặt. |
+| **Business cohesion** | Do rules serve a shared business goal? | Splitting prematurely fragments invariants. |
+| **Change coupling** | Over the past 3–6 months, how often did both change in the same ticket/commit? | Frequent co-changes increase release coordination. |
+| **Data ownership** | Can one clear write owner be established? | Overlapping ownership leads to a distributed monolith. |
+| **Consistency** | How many invariants demand shared transactions? | Cross-service transactions add workflows and compensation. |
+| **Runtime needs** | Do CPU, I/O, traffic bursts, and SLOs differ? | Splitting enables independent scaling at the cost of network hops. |
+| **Team autonomy** | Which team truly owns deployments and on-call? | Splitting without clear ownership multiplies burden. |
+| **Contract maturity** | Can contracts be stated independently of implementation? | Immature contracts break easily as the domain shifts. |
+| **Failure isolation** | If one part fails, can others degrade safely? | Good boundaries isolate faults; deep call chains still propagate failures. |
+| **Security/compliance** | Does sensitive data or access need strict isolation? | Justifies separate boundaries and tighter auditing. |
 
-Mỗi ô nên có ba trạng thái về bằng chứng: **đã có dữ liệu**, **giả thuyết**, hoặc **chưa rõ**. Không tự tô “đạt” chỉ vì kiến trúc Microservices được ưu tiên.
+Mark each cell with one of three evidence states: **measured data**, **hypothesis**, or **unknown**. Never grade everything "pass" out of a bias toward Microservices.
 
-## 7. Tạo bản phác thảo ranh giới ban đầu
+## 7. Drafting the Initial Boundary Outline
 
-Một boundary proposal phải đủ rõ để đội khác đọc và phản biện. Mẫu sau có thể dùng ngay trong workshop hoặc một Architecture Decision Record (ADR).
+A boundary proposal must be concrete enough for other teams to critique. Use this template directly in workshops or Architecture Decision Records (ADRs).
 
 ### 7.1. Boundary Canvas
 
 ~~~markdown
 # Candidate Boundary: Inventory
 
-## Mục đích
-Quản lý số lượng khả dụng và reservation để đáp ứng cam kết giao hàng.
+## Purpose
+Manage available quantities and reservations to fulfill delivery commitments.
 
-## Trong phạm vi
-- Ghi nhận thay đổi tồn theo nghiệp vụ.
-- Kiểm tra và giữ hàng theo một yêu cầu.
-- Giải phóng reservation theo điều kiện rõ ràng.
-- Cung cấp kết quả reservation và lịch sử liên quan.
+## In Scope
+- Record business-driven stock changes.
+- Check and reserve stock for requests.
+- Release reservations under explicit conditions.
+- Provide reservation outcomes and related history.
 
-## Ngoài phạm vi
-- Tạo và xác nhận đơn hàng.
-- Tính số tiền phải thu.
-- Thu tiền, hoàn tiền.
-- Soạn email gửi khách hàng.
+## Out of Scope
+- Creating and confirming orders.
+- Calculating payable totals.
+- Capturing or refunding payments.
+- Composing customer notification emails.
 
-## Invariant
-- Không cho phép tổng reservation hợp lệ vượt nguồn hàng có thể giữ,
-  ngoại trừ quy tắc backorder nếu được bật chính thức.
+## Invariants
+- Never allow valid active reservations to exceed reservable stock,
+  unless backorder rules are explicitly enabled.
 
-## Data ownership
+## Data Ownership
 - stock_items
 - stock_reservations
 - reservation_history
 
-## Contract dự kiến
+## Proposed Contracts
 - ReserveStock(orderId, items, operationId)
 - ReleaseStock(reservationId, operationId)
 - GetReservation(operationId)
 - StockReserved / StockRejected
 
 ## Dependencies
-- Order gửi lệnh và nhận kết quả.
-- Hệ thống kho cập nhật số liệu thực tế theo contract riêng.
+- Order sends commands and consumes outcomes.
+- Warehouse systems sync physical counts via a dedicated contract.
 
-## Giả thuyết
-- Reservation là một năng lực riêng với quy tắc đồng thời độc lập.
-- Tách Inventory giảm rủi ro ghi chéo dữ liệu tồn từ nhiều module.
+## Hypotheses
+- Reservation is a distinct capability with independent concurrency rules.
+- Isolating Inventory cuts cross-module writes to stock records.
 
-## Rủi ro
-- Network timeout khiến kết quả reservation không rõ.
-- Đơn và reservation có thể lệch trạng thái tạm thời.
+## Risks
+- Network timeouts leave reservation outcomes indeterminate.
+- Orders and reservations can briefly diverge in state.
 
-## Biện pháp
-- Idempotency và tra cứu theo operationId.
-- Outbox, reconciliation cho các workflow qua boundary.
-- Theo dõi lỗi và độ trễ giữa Order và Inventory.
+## Mitigations
+- Idempotency and status lookup by operationId.
+- Outbox and reconciliation for cross-boundary workflows.
+- Latency and error monitoring between Order and Inventory.
 
-## Chứng cứ còn thiếu
-- Tần suất thay đổi reservation cùng Order.
-- Độ trễ và contention tại kho khi peak load.
-- Sự cố dữ liệu tồn hiện tại và đội ownership.
+## Missing Evidence
+- Frequency of co-changes between reservation rules and Order.
+- Warehouse latency and lock contention at peak load.
+- Current inventory discrepancy incidents and team ownership.
 
-## Quyết định dự kiến
-- Giữ module rõ ràng hoặc tách thành service sau thử nghiệm.
+## Tentative Decision
+- Maintain a strict module first, or extract into a service after piloting.
 ~~~
 
-Boundary Canvas không có giá trị nếu chỉ liệt kê tên API mà không nêu trách nhiệm và dữ liệu. Các thông tin “Ngoài phạm vi”, “Invariant”, “Rủi ro” và “Chứng cứ còn thiếu” giúp tránh mở rộng scope không kiểm soát.
+A Boundary Canvas adds no value if it lists API names without responsibilities and data. Sections like "Out of Scope", "Invariants", "Risks", and "Missing Evidence" curb uncontrolled scope creep.
 
-### 7.2. Bản đồ quyền quyết định
+### 7.2. Decision Authority Map
 
-Một bảng ownership thực tế cần có **một người/nhóm chịu trách nhiệm cuối** cho mỗi quyết định nghiệp vụ quan trọng.
+A practical ownership table identifies **one final accountable person/team** per major business decision.
 
-| Quyết định | Chủ sở hữu logic | Bên cung cấp thông tin | Bằng chứng/contract |
+| Decision | Logic owner | Information providers | Evidence/contract |
 | --- | --- | --- | --- |
-| Đơn được tạo hợp lệ | Order | Catalog, Pricing, Customer tùy thiết kế | OrderCreated, snapshot đơn |
-| Có đủ hàng để giữ | Inventory | Order gửi dòng hàng | Reservation result |
-| Số tiền giao dịch được gửi tới cổng | Payment thực thi theo amount đã được xác nhận | Order/Pricing tạo order total hợp lệ | PaymentAttempt, order reference |
-| Thanh toán thành công | Payment | Cổng thanh toán/đối soát | Payment status, event |
-| Đơn được xác nhận hoàn tất | Order | Inventory, Payment | Các kết quả thỏa điều kiện |
-| Đơn đã được giao thực tế | Fulfillment | Đối tác vận chuyển | Delivery proof, shipment event |
-| Thông báo đã được gửi | Notification | Các event nghiệp vụ | DeliveryAttempt result |
+| Order validly created | Order | Catalog, Pricing, Customer depending on design | `OrderCreated`, order snapshot |
+| Sufficient stock to hold | Inventory | Order supplies line items | Reservation result |
+| Transaction amount sent to gateway | Payment executes confirmed amount | Order/Pricing produces valid total | `PaymentAttempt`, order reference |
+| Payment succeeded | Payment | Gateway/reconciliation | Payment status, event |
+| Order fully confirmed | Order | Inventory, Payment | Satisfied precondition outcomes |
+| Order physically delivered | Fulfillment | Shipping carriers | Delivery proof, shipment event |
+| Notification delivered | Notification | Business events | `DeliveryAttempt` result |
 
-Từ “owner” ở đây là **owner của sự thật/decision**. Một service khác vẫn có thể giữ bản sao để truy vấn và hiển thị, nhưng phải chỉ ra nguồn cập nhật và độ trễ được chấp nhận.
+"Owner" here means **owner of truth/decision**. Other services may store local copies for querying and display, while documenting update sources and acceptable staleness.
 
-## 8. Thiết kế “đường may” để có thể tách sau này
+## 8. Designing "Seams" for Potential Future Extraction
 
-Nếu bằng chứng chưa đủ để vận hành nhiều microservice, có thể bắt đầu từ **modular monolith** với boundary rõ trong mã và dữ liệu. Kiến trúc này giữ nhiều module trong một đơn vị triển khai nhưng có thể bảo vệ ownership bằng interface và kiểm soát phụ thuộc.
+When evidence does not yet justify operating multiple microservices, begin with a **modular monolith** featuring clear code and data boundaries. This keeps modules inside one deployment unit while enforcing ownership via interfaces and dependency checks.
 
-Ví dụ cấu trúc logic:
+Illustrative logical structure:
 
 ~~~text
 commerce-app/
@@ -424,486 +424,484 @@ commerce-app/
     event-publication/
 ~~~
 
-Tên folder chỉ minh họa. Điểm quan trọng là **mã của Order không gọi trực tiếp repository private của Inventory**. Order phụ thuộc interface/port công khai của Inventory. Khi có lý do tách process, ta có thể thay adapter gọi nội bộ bằng REST/message client trong khi giữ semantics của contract, dù vẫn cần migration và kiểm thử kỹ.
+Folder names are illustrative. What matters is that **Order code never calls Inventory's private repositories directly**. Order depends strictly on Inventory's public interfaces/ports. Once extracting processes becomes worthwhile, swap the in-process adapter for a REST/messaging client while keeping contract semantics intact, alongside thorough migration and testing.
 
-### 8.1. Những việc có thể chuẩn bị trước khi tách
+### 8.1. Preparation Steps Before Splitting
 
-- Định nghĩa boundary API/module interface với schema ổn định ở mức phù hợp.
-- Gắn data ownership; giảm truy cập bảng xuyên module.
-- Giữ domain model nội bộ riêng, tránh chia sẻ một “common domain model” khiến sửa một service buộc sửa tất cả.
-- Định nghĩa idempotency và trạng thái bất đồng bộ ở các nghiệp vụ có side effect.
-- Thêm tracing và metrics cho đường gọi logic từ sớm.
-- Xác định mô hình deploy/rollback và migration dữ liệu khi tách.
-- Ghi decision log: tại sao chưa tách hoặc tại sao tách, và tín hiệu cần xem lại.
+- Define boundary APIs/module interfaces with reasonably stable schemas.
+- Enforce data ownership; eliminate cross-module table access.
+- Keep internal domain models isolated rather than sharing a "common domain model" that forces lockstep edits.
+- Define idempotency and async states for operations with side effects.
+- Instrument logical call paths with tracing and metrics early.
+- Define deploy/rollback mechanics and data migration plans for extraction.
+- Keep a decision log: why you split or did not split yet, and triggers to revisit.
 
-Mục tiêu không phải giả định mọi module chắc chắn sẽ thành service. Một số module có thể ở chung lâu dài vì đó là ranh giới triển khai phù hợp nhất.
+Never assume every module must eventually become a standalone service. Some modules rightly stay co-located long-term when that proves to be the best deployment boundary.
 
-## 9. Kế hoạch kiểm chứng bằng thực tế: từ giả thuyết đến quyết định
+## 9. Practical Validation Plan: From Hypothesis to Decision
 
-Một sơ đồ chỉ mô tả ý định. Để kiểm chứng, cần chuyển ý định thành **giả thuyết có thể bác bỏ** và **chỉ số quan sát được**.
+Diagrams represent intent. To validate them, translate intent into **falsifiable hypotheses** and **observable metrics**.
 
-Ví dụ không đủ rõ:
+Vague example:
 
-> “Tách Inventory thành service sẽ tốt hơn.”
+> "Splitting Inventory into its own service will be better."
 
-Ví dụ cụ thể hơn:
+Concrete example:
 
-> “Nếu Inventory có quyền ghi reservation riêng và interface rõ, các thay đổi quy tắc tồn có thể được triển khai không cần đồng bộ release với Order trong phần lớn trường hợp; đồng thời tỉ lệ lỗi tạo đơn do giữ hàng và độ trễ gọi Inventory không vượt ngân sách đã thống nhất.”
+> "If Inventory holds exclusive write control over reservations behind an explicit interface, stock-rule changes can deploy without synchronizing Order releases in most cases; meanwhile, order-creation failures due to stock holds and Inventory call latency stay within agreed budgets."
 
-Một giả thuyết tốt gồm:
+A solid hypothesis specifies:
 
-1. **Giới hạn can thiệp:** chỉ thay đổi boundary liên quan và phạm vi traffic xác định.
-2. **Kỳ vọng hành vi:** giảm phối hợp triển khai, cải thiện cô lập lỗi hoặc scale riêng.
-3. **Chứng cứ cần thu thập:** change history, deployment records, traces, latency/error metrics, incidents, workflow correctness.
-4. **Điều kiện thành công:** tiêu chí được đội kinh doanh và vận hành chấp nhận.
-5. **Điều kiện bác bỏ:** tín hiệu cho thấy lợi ích không tồn tại hoặc chi phí vượt ngưỡng.
-6. **Hướng đảo ngược:** trở lại module chung, đổi contract hoặc sửa sở hữu dữ liệu.
+1. **Scope of intervention:** modify only the relevant boundary and targeted traffic slice.
+2. **Expected behavior:** reduced release coordination, better fault isolation, or independent scaling.
+3. **Evidence to collect:** change history, deployment logs, traces, latency/error metrics, incidents, workflow correctness.
+4. **Success criteria:** thresholds acceptable to business and operations teams.
+5. **Falsification criteria:** signals showing benefits failed to materialize or costs exceeded budgets.
+6. **Reversal path:** revert to a shared module, revise contracts, or reassign data ownership.
 
-### 9.1. Lập giả thuyết cho từng boundary ứng viên
+### 9.1. Hypotheses per Candidate Boundary
 
-| Giả thuyết | Cách kiểm chứng | Tín hiệu giữ/tách/sửa |
+| Hypothesis | How to validate | Signal to keep/split/adjust |
 | --- | --- | --- |
-| Order và Inventory có chu kỳ thay đổi khác nhau | Xem ticket, commit, deployment history và phỏng vấn nhóm | Nếu liên tục phải thay đổi đồng thời, xem lại contract và phạm vi. |
-| Inventory cần scale khác Order | Quan sát throughput, CPU, lock waits, queue depth dưới peak | Nếu tài nguyên chia sẻ mới là nút thắt, tách process chưa chắc giúp. |
-| Payment nên cô lập lỗi cổng ngoài | Fault injection khi gateway chậm/ngắt; quan sát Order latency | Nếu Order bị block hàng loạt, thiết kế lại giao tiếp, deadline và xử lý trạng thái. |
-| Notification có thể bất đồng bộ | Ngắt kênh gửi email; tạo đơn và đo kết quả | Nếu đơn vẫn chính xác và thông báo retry được, boundary có cơ sở. |
-| Ownership dữ liệu giảm lỗi triển khai | Theo dõi truy cập bảng xuyên boundary và incident dữ liệu | Nếu vẫn shared writes, mục tiêu ownership chưa đạt. |
-| Một số nghiệp vụ có thể gộp lại | Kiểm tra chuỗi synchronous calls và số release phải phối hợp | Nếu mỗi user request qua quá nhiều hop để cập nhật một invariant, cân nhắc gộp. |
+| Order and Inventory change at different cadences | Inspect tickets, commits, deploy history, and team interviews | If constant joint edits persist, revisit contracts and scope. |
+| Inventory needs different scaling from Order | Measure throughput, CPU, lock waits, queue depth at peak | If shared resources remain the bottleneck, splitting processes may not help. |
+| Payment should isolate gateway faults | Inject timeouts in payment adapter; observe Order latency | If Orders block en masse, redesign communication, deadlines, and state handling. |
+| Notification can run asynchronously | Disable email provider; place orders and inspect outcomes | If orders remain accurate and emails retry cleanly, boundary holds. |
+| Data ownership reduces deploy bugs | Track cross-boundary table access and data incidents | If shared writes persist, ownership goal isn't met. |
+| Some capabilities should merge | Audit sync call chains and coordinated releases | If user requests hop across multiple services to uphold one invariant, consider merging. |
 
-### 9.2. Đặt baseline trước can thiệp
+### 9.2. Establish a Baseline Before Changing Anything
 
-Số liệu sau khi tách mà không có baseline thường khó kết luận. Có thể lấy dữ liệu từ một khoảng thời gian đại diện cho tải bình thường và cao điểm:
+Post-split metrics mean little without a baseline. Capture figures over a representative window covering normal and peak load:
 
-- **Lead time for change:** từ lúc code sẵn sàng đến lúc release khả dụng.
-- **Deployment frequency và coordinated deployments:** tần suất deploy và số lần phải triển khai nhiều phần cùng nhau.
-- **Change failure rate/rollback:** tỉ lệ thay đổi gây lỗi theo định nghĩa nội bộ.
-- **Incident isolation:** sự cố một năng lực có làm gián đoạn chức năng không liên quan không?
-- **Latency theo đường giao tiếp:** P50/P95/P99, số network hop, retry, timeout.
-- **Throughput và tài nguyên:** request/s, queue lag, CPU, memory, DB pool, lock contention.
-- **Business correctness:** số đơn thiếu reservation, payment không đối soát, trạng thái kẹt quá hạn.
-- **Chi phí vận hành:** số dashboard, alert, on-call interruption, hạ tầng và thời gian hỗ trợ.
-- **Team ownership:** số bước chuyển giao, nhóm tham gia một thay đổi và các lần chờ review.
+- **Lead time for change:** code-ready to live in production.
+- **Deployment frequency and coordinated deployments:** release rate and how often multiple units must deploy together.
+- **Change failure rate/rollbacks:** changes causing defects per internal definition.
+- **Incident isolation:** does an outage in one capability disrupt unrelated features?
+- **Latency per call path:** P50/P95/P99, network hops, retries, timeouts.
+- **Throughput and resources:** RPS, queue lag, CPU, memory, DB pool, lock contention.
+- **Business correctness:** orders lacking reservations, unreconciled payments, stuck workflows past deadlines.
+- **Operational cost:** dashboards, alerts, on-call pages, infrastructure, and support hours.
+- **Team ownership:** handoff steps, teams involved per change, and review wait times.
 
-Không có ngưỡng phổ quát “P95 dưới X ms là Microservices tốt”. SLO phải dựa vào kỳ vọng của sản phẩm và capacity thực tế; hãy ghi rõ số nào là **baseline đo được** và số nào chỉ là **mục tiêu thử nghiệm**.
+There is no universal bar like "P95 under X ms means Microservices succeeded". SLOs depend on product expectations and real capacity; distinguish **measured baselines** from **experimental targets**.
 
-### 9.3. Ví dụ bảng thí nghiệm có thể chạy
+### 9.3. Sample Controlled Experiments
 
-| ID | Câu hỏi | Thử nghiệm có kiểm soát | Chỉ số chính | Điều kiện dừng/rollback |
+| ID | Question | Controlled test | Primary metrics | Stop/rollback trigger |
 | --- | --- | --- | --- | --- |
-| E1 | Inventory riêng có giảm coupling dữ liệu? | Chặn Order ghi trực tiếp stock; chỉ cho gọi interface | Số truy cập ghi chéo, lỗi reservation, số thay đổi liên đội | Không giữ được invariant hoặc phải deploy đồng thời quá nhiều |
-| E2 | Khi Payment chậm, Order có còn phản hồi đúng ngữ nghĩa? | Inject timeout tại payment adapter ở môi trường thử nghiệm | Tỉ lệ UNKNOWN được đối soát, duplicate charge, độ trễ Order | Có giao dịch trùng hoặc mất dấu payment |
-| E3 | Notification lỗi có ảnh hưởng đặt hàng? | Ngắt provider email nhưng cho tạo đơn | Tỉ lệ đơn tạo đúng, backlog retry | Email failure làm transaction đơn thất bại ngoài ý định |
-| E4 | Tách Inventory giúp scale độc lập? | Chạy cùng kịch bản tải với cấu hình module/service so sánh | Throughput, P95, CPU, DB lock và chi phí | Lỗi tính đúng hoặc tài nguyên tổng vượt ngân sách |
-| E5 | Contract có chịu được release lệch phiên bản? | Chạy provider phiên bản mới và consumer cũ | Contract tests, lỗi giải mã, tỉ lệ request lỗi | Consumer cũ gặp lỗi không tương thích |
+| E1 | Does isolated Inventory cut data coupling? | Block direct Order writes to stock; enforce interface calls | Cross-writes, reservation errors, cross-team edits | Invariants break or lockstep deploys persist |
+| E2 | When Payment stalls, does Order respond semantically cleanly? | Inject timeouts in payment adapter in staging | Reconciled `UNKNOWN` rate, duplicate charges, Order latency | Duplicate charges or lost payment tracking |
+| E3 | Do Notification failures affect ordering? | Disable email provider while placing orders | Order success rate, retry backlog | Email failure unintentionally rolls back order transactions |
+| E4 | Does splitting Inventory scale independently? | Run identical load profile comparing module vs. service | Throughput, P95, CPU, DB locks, cost | Correctness bugs or total cost exceeds budget |
+| E5 | Do contracts survive skewed-version rollouts? | Run newer provider against older consumer | Contract tests, deserialization errors, error rate | Older consumer breaks incompatibly |
 
-Mỗi thử nghiệm phải xác định dataset, môi trường, workload và khả năng nhiễu. So sánh hai cấu hình với số tài nguyên, lượng traffic và điều kiện khác hẳn có thể dẫn đến kết luận sai.
+Every experiment must specify dataset, environment, workload, and potential noise. Comparing two topologies under mismatched resources, traffic, or test conditions invites false conclusions.
 
-## 10. Kiểm chứng trên nhiều lớp: domain, contract, runtime và tổ chức
+## 10. Multi-Layer Validation: Domain, Contract, Runtime, and Organization
 
-### 10.1. Kiểm chứng domain correctness
+### 10.1. Validating Domain Correctness
 
-Đặt những bất biến thành kịch bản kiểm thử:
+Turn invariants into automated test scenarios:
 
-- Hai request đồng thời giữ cùng SKU không được vượt lượng tồn theo quy tắc.
-- Cùng orderId và operationId gửi ReserveStock hai lần không tạo hai reservation có tác dụng lặp.
-- Payment đã commit nhưng response mất không khiến Order tạo hai giao dịch thu tiền.
-- Đơn đã CANCELLED không bị event cũ đưa về CONFIRMED.
-- Inventory nhả reservation sau hủy theo chính sách và không nhả hai lần gây sai số.
-- Snapshot giá của đơn đã chốt không bị thay đổi theo bảng giá hiện hành.
+- Concurrent requests reserving the same SKU never exceed stock per policy.
+- Sending `ReserveStock` twice with identical `orderId` and `operationId` creates no duplicate reservation effects.
+- Payment committing while its response drops never causes Order to initiate a second charge.
+- A `CANCELLED` order cannot be pushed back to `CONFIRMED` by a stale event.
+- Inventory releases reservations on cancellation per policy without double-releasing and skewing counts.
+- Locked price snapshots on confirmed orders remain untouched when active price lists change.
 
-Kiểm thử bằng local transaction, integration tests và fault injection; chỉ kiểm thử happy path là không đủ để kết luận boundary có thể vận hành an toàn.
+Test via local transactions, integration suites, and fault injection; happy-path testing alone never proves a boundary operates safely.
 
-### 10.2. Kiểm chứng contract
+### 10.2. Validating Contracts
 
-Các kỹ thuật có thể sử dụng:
+Techniques to apply:
 
-- **OpenAPI/schema validation:** đối chiếu định dạng request/response.
-- **Consumer-driven contract tests:** xác nhận những kỳ vọng mà consumer đang dựa vào.
-- **Schema compatibility checks:** kiểm tra thay đổi sự kiện, trường bắt buộc và version.
-- **Mixed-version tests:** provider mới chạy cùng consumer cũ trong thời gian rollout.
-- **Behavioral tests:** kiểm tra ý nghĩa nghiệp vụ, idempotency, lỗi và trạng thái chưa biết.
+- **OpenAPI/schema validation:** verify request/response shapes.
+- **Consumer-driven contract tests:** lock down expectations consumers rely on.
+- **Schema compatibility checks:** validate event edits, required fields, and versions.
+- **Mixed-version tests:** run new providers alongside old consumers during rollouts.
+- **Behavioral tests:** verify business semantics, idempotency, error paths, and indeterminate states.
 
-Một schema hợp lệ chưa chắc chứng minh ngữ nghĩa đúng. Ví dụ đổi cách hiểu status=PENDING từ “đang giữ hàng” sang “đã thanh toán, chờ giao” có thể phá consumer mà JSON schema vẫn không đổi.
+Valid schema syntax never guarantees semantic compatibility. Redefining `status=PENDING` from "reserving stock" to "paid, awaiting dispatch" breaks consumers even while JSON schemas validate cleanly.
 
-### 10.3. Kiểm chứng chịu lỗi
+### 10.3. Validating Fault Tolerance
 
-Các tình huống:
+Scenarios to test:
 
-| Tình huống | Cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Tắt một instance Inventory | Các instance còn lại và load balancer xử lý ra sao? |
-| Ngắt kết nối Order ↔ Inventory | Timeout, retry và trạng thái đặt hàng có rõ ràng không? |
-| Payment commit rồi mất response | Có đối soát được, có trùng charge không? |
-| Broker tạm ngừng | Outbox giữ sự kiện, backlog có được xử lý sau khôi phục không? |
-| Message gửi trùng hoặc đến muộn | State machine có giữ bất biến và không lùi trạng thái không? |
-| Database chậm | Pool cạn, chain timeout và cơ chế bảo vệ upstream như thế nào? |
-| Rolling deployment lệch phiên bản | Các contract còn tương thích trong cửa sổ chuyển đổi không? |
+| Kill one Inventory instance | How do remaining instances and load balancers respond? |
+| Sever Order ↔ Inventory connectivity | Are timeouts, retries, and order states clear? |
+| Payment commits then drops response | Does reconciliation recover without duplicate charges? |
+| Message broker outage | Does outbox preserve events, and does backlog drain after recovery? |
+| Duplicate or late messages | Does the state machine preserve invariants without backward transitions? |
+| Slow database | How do pool exhaustion, cascading timeouts, and upstream protections behave? |
+| Skewed rolling deployment | Do contracts stay compatible across the rollout window? |
 
-Đừng thử những kịch bản phá lỗi trực tiếp trên production khi chưa có kiểm soát và phạm vi cho phép. Có thể bắt đầu ở môi trường thử nghiệm giống production về topology, semantics và workload, sau đó dùng rollout giới hạn theo chính sách vận hành.
+Never inject destructive faults directly into production without controls and approved blast radius. Begin in staging matching production topology, semantics, and load, then expand cautiously via controlled rollout policies.
 
-### 10.4. Kiểm chứng quyền tự chủ của đội ngũ
+### 10.4. Validating Team Autonomy
 
-Microservices được kỳ vọng giảm nhu cầu điều phối khi triển khai các năng lực khác nhau. Hãy kiểm tra thật:
+Microservices are expected to lower coordination overhead across distinct capabilities. Check reality:
 
-- Một thay đổi Inventory có cần merge vào nhiều codebase không?
-- Có cần đóng băng release của Order để Inventory deploy không?
-- Có thể rollback Inventory mà Order không yêu cầu rollback đồng thời không?
-- Ai trực nhận cảnh báo và ai được quyền sửa dữ liệu khi sự cố?
-- API/schema có đủ ổn định để hai đội làm việc song song không?
+- Does an Inventory change require merging PRs across multiple codebases?
+- Must Order freeze releases while Inventory deploys?
+- Can Inventory roll back without forcing Order to roll back too?
+- Who gets paged and who holds permission to fix data during incidents?
+- Are APIs/schemas stable enough for teams to work in parallel?
 
-Nếu câu trả lời thực tế đều là “phải phối hợp cùng lúc”, hệ thống có thể vẫn là **distributed monolith** dù có nhiều container.
+If the real answers boil down to "everything requires joint coordination", the system may still be a **distributed monolith** despite running many containers.
 
-## 11. Vòng phản hồi thực tế: đo, đối chiếu, quyết định và cập nhật
+## 11. Practical Feedback Loop: Measure, Compare, Decide, and Update
 
-Quá trình đề xuất boundary nên lặp lại theo chu kỳ:
+Boundary proposals should iterate cyclically:
 
 ~~~text
-Hiểu nghiệp vụ
+Understand business domain
       |
       v
-Phác thảo boundary + ownership + contract
+Draft boundaries + ownership + contracts
       |
       v
-Ghi giả thuyết và điều kiện bác bỏ
+Record hypotheses and falsification criteria
       |
       v
-Thu baseline / bổ sung instrumentation
+Gather baseline / add instrumentation
       |
       v
-Thử nghiệm nhỏ có kiểm soát
+Run small controlled experiment
       |
       v
-Đo tính đúng + vận hành + tốc độ thay đổi
+Measure correctness + operations + change speed
       |
-      +----> Dữ liệu ủng hộ ----> Giữ / mở rộng từng bước
+      +----> Data supports -------> Keep / expand step by step
       |
-      +----> Dữ liệu phản bác --> Sửa boundary / gộp / hoãn tách
+      +----> Data refutes --------> Adjust boundary / merge / defer split
       |
       v
-Cập nhật ADR, context map và backlog
+Update ADRs, context map, and backlog
 ~~~
 
-### 11.1. Dùng tín hiệu có thể quan sát thay vì cảm giác
+### 11.1. Rely on Observable Signals Over Gut Feel
 
-Ví dụ sau một thử nghiệm tách Payment:
+Example findings after piloting Payment extraction:
 
-- Hệ thống dễ cô lập timeout cổng thanh toán hơn.
-- Độ trễ đặt hàng thay đổi vì đã thêm network hop và trạng thái bất đồng bộ.
-- Phát sinh nhiều operation trạng thái VERIFYING nếu webhook chậm.
-- Đội Payment có thể deploy connector mới mà không cần release Order.
-- Nhưng giao diện hỗ trợ khách hàng phải xử lý trạng thái “đang xác minh”.
+- Gateway timeouts are isolated much more cleanly.
+- Order latency shifted due to an added network hop and async states.
+- More operations sit in `VERIFYING` whenever webhooks lag.
+- Payments can ship new connectors without coordinating Order releases.
+- Yet customer support tools must now handle and explain "verifying" states.
 
-Đánh giá phải nhìn **tổng thể lợi ích và chi phí**, kể cả tác động sản phẩm. Việc một microservice có thể deploy riêng không đủ nếu người dùng bị treo thanh toán hoặc đội hỗ trợ không thể đối soát.
+Evaluate **holistic benefits and costs**, including product UX impact. Independent deployment alone falls short if users hit stuck payments or support cannot reconcile cases.
 
-### 11.2. Ba loại quyết định sau thử nghiệm
+### 11.2. Three Decisions After Piloting
 
-**Giữ boundary:** khi ownership rõ, contract ổn định, các invariant được bảo vệ và lợi ích vận hành/sản phẩm xuất hiện.
+**Keep the boundary:** when ownership is crisp, contracts stay stable, invariants hold, and operational/product gains appear.
 
-**Sửa boundary:** khi phạm vi quá rộng/hẹp, thuật ngữ mâu thuẫn hoặc phụ thuộc dữ liệu khiến thay đổi liên tục lan sang nơi khác. Có thể chuyển một policy, aggregate hoặc quyền ghi sang chủ sở hữu phù hợp hơn.
+**Reshape the boundary:** when scope is too broad or narrow, terminology clashes, or data coupling causes changes to keep spilling over. Shift a policy, aggregate, or write privilege to a better-fitting owner.
 
-**Hoãn tách hoặc gộp lại:** khi chi phí mạng, deployment, observability và coordination lớn hơn giá trị tự chủ; một modular monolith hoặc ít service hơn có thể hiệu quả hơn.
+**Defer splitting or merge back:** when networking, deployment, observability, and coordination costs exceed autonomy benefits; a modular monolith or fewer services may perform better.
 
-Không nên coi “gộp lại” là thất bại về kiến trúc. Ranh giới phục vụ yêu cầu sản phẩm; mục tiêu là tính đúng, tốc độ thay đổi và vận hành phù hợp.
+Never view "merging back" as architectural failure. Boundaries exist to serve product needs: accuracy, change speed, and sustainable operations.
 
-## 12. Chiến lược chuyển đổi dần với rủi ro được kiểm soát
+## 12. Incremental Migration Strategy with Controlled Risk
 
-Trong hệ thống đã chạy, chuyển từ module/bảng cũ sang service mới nên có các giai đoạn rõ. Một kế hoạch điển hình:
+In live systems, migrating from legacy modules/tables to new services requires phased execution. A typical plan:
 
-### Giai đoạn 0 — Xác lập hiện trạng và quyền sở hữu
+### Phase 0 — Establish Baseline and Ownership
 
-- Liệt kê chức năng, dòng dữ liệu, consumer và API hiện có.
-- Tìm nơi đang có shared writes và giao dịch xuyên nhiều bảng.
-- Thu baseline về tải, lỗi, độ trễ, release và bất biến nghiệp vụ.
-- Ghi ADR cho candidate boundary, phạm vi, giả thuyết và lối quay lại.
+- Inventory existing features, data flows, consumers, and APIs.
+- Locate shared writes and multi-table transactions.
+- Capture baselines for load, errors, latency, releases, and business invariants.
+- Write an ADR documenting candidate boundaries, scope, hypotheses, and rollback path.
 
-### Giai đoạn 1 — Làm rõ ranh giới trong mã
+### Phase 1 — Enforce Boundaries in Code
 
-- Giới hạn truy cập private module, đưa các thao tác vào interface rõ ràng.
-- Định nghĩa contract và operation ID trước khi tách process.
-- Kiểm thử invariant và xử lý lặp.
-- Cài instrumentation cho các đường gọi, timeout, trạng thái bất thường.
+- Restrict access to private modules; route interactions through explicit interfaces.
+- Define contracts and operation IDs prior to separating processes.
+- Test invariants and idempotent duplicate handling.
+- Instrument call paths, timeouts, and abnormal states.
 
-Ở bước này vẫn có thể giữ chung process/deployment, giúp đo coupling nghiệp vụ trước khi gánh chi phí mạng.
+This phase can keep one process/deployment, letting you measure business coupling before paying network overhead.
 
-### Giai đoạn 2 — Chuyển quyền sở hữu dữ liệu
+### Phase 2 — Transfer Data Ownership
 
-- Chỉ định bên có quyền ghi chính thức cho từng dữ liệu.
-- Thiết kế cơ chế đồng bộ dữ liệu đọc hoặc migration nếu cần.
-- Đảm bảo consumer cũ vẫn chạy trong giai đoạn chuyển tiếp.
-- Chọn chiến lược chống dual writes: outbox, CDC hoặc adapter thích hợp theo điều kiện thực tế.
-- Định nghĩa thủ tục đối soát dữ liệu và phát hiện bản ghi lệch.
+- Designate the authoritative write owner per dataset.
+- Design read synchronization or data migration if needed.
+- Keep existing consumers working during transition.
+- Pick a strategy to avoid dual writes: outbox, CDC, or appropriate adapters per real constraints.
+- Define data reconciliation and drift-detection procedures.
 
-**Dual write** không có transaction nguyên tử chung có thể làm mất đồng bộ nếu service crash giữa hai lần ghi. Nếu sử dụng dual write tạm thời cho migration, phải có chính sách xác minh, giải quyết xung đột và rollback rõ.
+Uncoordinated **dual writes** without atomic transactions lose synchronization if a service crashes between writes. If temporary dual writes are unavoidable during migration, enforce strict verification, conflict resolution, and rollback rules.
 
-### Giai đoạn 3 — Tách runtime trong phạm vi nhỏ
+### Phase 3 — Extract Runtime in a Narrow Scope
 
-- Deploy service candidate với health/readiness, log, trace, dashboard và cảnh báo.
-- Chạy shadow read hoặc mirror traffic ở nơi an toàn: nhánh thử nghiệm **không được tạo side effect như thu tiền thật**.
-- Chuyển một nhóm thao tác/traffic có thể rollback qua route mới.
-- Theo dõi latency, lỗi, invariant, retry và tác động downstream.
-- Giữ tính tương thích của contract trong giai đoạn phiên bản cũ/mới cùng tồn tại.
+- Deploy the candidate service with health/readiness probes, logs, traces, dashboards, and alerts.
+- Run shadow reads or mirrored traffic safely: test paths **must never trigger real side effects such as charging cards**.
+- Route a rollback-safe subset of operations/traffic to the new path.
+- Monitor latency, errors, invariants, retries, and downstream effects.
+- Maintain contract compatibility while old and new versions coexist.
 
-### Giai đoạn 4 — Mở rộng và loại bỏ lối cũ
+### Phase 4 — Expand and Decommission Legacy Paths
 
-- Chỉ tăng traffic sau khi các tiêu chí tính đúng và vận hành đạt.
-- Xác minh các consumer đã chuyển, các trạng thái tồn đọng được xử lý.
-- Loại bỏ đường ghi và API cũ khi thật sự không còn bên phụ thuộc.
-- Cập nhật sơ đồ ownership, ADR, tài liệu vận hành và hướng dẫn khôi phục.
-- Tiếp tục theo dõi những tình huống ít gặp như refund, cancel sau thanh toán, high load và incident định kỳ.
+- Increase traffic only after correctness and operational thresholds pass.
+- Verify consumers have migrated and in-flight legacy records are drained.
+- Remove legacy write paths and APIs once zero dependents remain.
+- Update ownership diagrams, ADRs, runbooks, and recovery guides.
+- Continue watching edge cases such as refunds, post-payment cancellations, peak spikes, and periodic incidents.
 
-### 12.1. Một ví dụ phân rã theo Strangler Pattern
+### 12.1. Example Extraction via the Strangler Pattern
 
-Thay vì viết lại toàn hệ thống cùng lúc:
+Instead of rewriting the whole system at once:
 
 ~~~text
 Client → Routing Facade
            |
-           +-- Đường cũ: Monolith (năng lực chưa tách)
+           +-- Legacy path: Monolith (unextracted capabilities)
            |
-           +-- Đường mới: Inventory API
+           +-- New path: Inventory API
                               |
                               +-- Inventory-owned storage
 ~~~
 
-Ở giai đoạn đầu, một nhóm request được chuyển sang Inventory API mới. Bên cũ có thể dùng adapter gọi Inventory thay vì ghi bảng tồn trực tiếp. Khi đã kiểm chứng, tăng phạm vi dần.
+Initially, a subset of requests routes to the new Inventory API. Legacy callers use an adapter invoking Inventory instead of mutating stock tables directly. Once proven, expand coverage gradually.
 
-Điều quan trọng là **chỉ một nơi có quyền quyết định cuối cùng cho một hành vi ghi tại một thời điểm**, trừ khi cơ chế migration chủ động kiểm soát song song và reconciliation. Hai hệ thống cùng “là nguồn sự thật” mà không có quy tắc phân giải thường tạo lỗi khó khôi phục.
+Crucially, **only one place holds final write authority at any point in time**, unless migration tooling explicitly manages parallel state and reconciliation. Two systems claiming to be "source of truth" without arbitration rules create hard-to-recover corruption.
 
-## 13. Quyết định giữa đồng bộ và bất đồng bộ theo boundary
+## 13. Choosing Synchronous vs. Asynchronous per Boundary
 
-Mỗi quan hệ giữa boundaries cần quyết định giao tiếp dựa trên yêu cầu:
+Each cross-boundary relationship chooses communication by requirements:
 
-| Câu hỏi | Thiên về đồng bộ | Thiên về bất đồng bộ |
+| Question | Favors synchronous | Favors asynchronous |
 | --- | --- | --- |
-| Caller có cần kết quả ngay để tiếp tục? | Thường phù hợp nếu thời hạn chờ chấp nhận được | Phù hợp nếu có trạng thái PENDING và bước hoàn tất sau |
-| Dependency có thể chậm hoặc gián đoạn dài? | Cần timeout và degrade rõ | Có thể lưu công việc bền vững và retry về sau |
-| Có quy trình nhiều bước, timeout và compensation? | Đơn giản hơn khi rất ngắn và ít lỗi | Workflow/saga có thể dễ phục hồi hơn nếu được thiết kế đúng |
-| Người dùng cần phản hồi tức thì? | Trả kết quả đồng bộ nếu có bằng chứng | Trả 202/operationId và cập nhật sau |
-| Có yêu cầu thứ tự cao? | Dễ suy luận theo request đơn lẻ | Phải thiết kế partition key/sequence/idempotency |
+| Does the caller need the result immediately to proceed? | Usually appropriate if latency budget fits | Fits if `PENDING` states and later completion are viable |
+| Can the dependency stall or suffer long outages? | Needs strict timeouts and clear degradation | Can durably queue work and retry later |
+| Does the flow span multiple steps, timeouts, and compensations? | Simpler only when very short and reliable | Workflows/sagas often recover better when designed cleanly |
+| Do users expect instant feedback? | Return sync result when verified | Return `202`/`operationId` and update asynchronously |
+| Are strict ordering guarantees needed? | Easier to reason per request | Must design partition keys/sequences/idempotency |
 
-Async không tự động làm hệ thống resilient; nó chuyển độ phức tạp sang queue, consumer, ordering, deduplication và workflow tracking. Sync không tự động là thiết kế tệ; một query ngắn, được bảo vệ bằng deadline và có SLA phù hợp có thể rất hợp lý.
+Async does not make a system resilient automatically; it trades synchronous blocking for queue, consumer, ordering, deduplication, and workflow-tracking complexity. Sync is not inherently bad; a fast query guarded by deadlines and sound SLAs can be completely appropriate.
 
-### 13.1. Ví dụ thất bại không đồng thời khi tách boundary
+### 13.1. Example Indeterminate Failure When Splitting Boundaries
 
 ~~~text
-t0 Order gửi ReserveStock(operationId=R1)
-t1 Inventory nhận và commit reservation
-t2 Phản hồi mất trên mạng
-t3 Order timeout, trạng thái UNKNOWN
-t4 Order query GetReservation(R1)
-t5 Inventory trả RESERVED
-t6 Order tiếp tục RequestPayment
+t0 Order sends ReserveStock(operationId=R1)
+t1 Inventory receives and commits reservation
+t2 Response drops on the network
+t3 Order times out, sets state UNKNOWN
+t4 Order queries GetReservation(R1)
+t5 Inventory returns RESERVED
+t6 Order proceeds to RequestPayment
 ~~~
 
-Khi quyết định có tách Inventory thành service, phải coi cơ chế này là **một phần chi phí boundary**. Nếu business workflow không có chỗ lưu trạng thái UNKNOWN và tra cứu R1, thiết kế ban đầu chưa đủ để chịu lỗi mạng.
+When evaluating whether to split Inventory into a service, count this mechanism as **part of boundary cost**. If the business workflow lacks room for `UNKNOWN` states and `R1` lookups, the initial design is not ready for network faults.
 
-## 14. Những phản mẫu cần tránh
+## 14. Anti-Patterns to Avoid
 
-### 14.1. Tách mỗi bảng hoặc mỗi CRUD endpoint thành service
+### 14.1. Turning Every Table or CRUD Endpoint into a Service
 
-Ví dụ OrderService, OrderLineService, OrderStatusService chỉ vì có ba bảng. Tạo đơn sẽ liên tục gọi qua mạng để thao tác cùng một invariant; cách này tăng độ khó transaction mà ít mang lại tự chủ.
+For instance, `OrderService`, `OrderLineService`, and `OrderStatusService` solely because three tables exist. Creating an order then makes constant network calls to uphold one invariant, inflating transactional complexity for minimal autonomy.
 
-**Hướng xử lý:** đặt theo quyền quyết định và vòng đời nghiệp vụ; giữ Order aggregate và các quy tắc liên quan gần nhau.
+**Remedy:** organize around decision authority and business lifecycles; keep the `Order` aggregate and closely tied rules together.
 
-### 14.2. Shared database với nhiều chủ ghi
+### 14.2. Shared Database with Multiple Writers
 
-Hai service cùng sửa bảng stock khiến ownership mơ hồ, thay schema phải triển khai đồng thời và khó quy trách nhiệm khi lệch tồn.
+Two services mutating the `stock` table blurs ownership, forces synchronized schema deploys, and obscures accountability during stock drift.
 
-**Hướng xử lý:** đưa quyền ghi về một owner; các bên khác truy cập qua contract hoặc projection có quy tắc đồng bộ.
+**Remedy:** consolidate writes under one owner; expose contracts or synchronized projections for others.
 
-### 14.3. Shared domain library quá lớn
+### 14.3. Bloated Shared Domain Library
 
-Nhiều service dùng chung một thư viện chứa entity, quy tắc và model nội bộ. Mỗi thay đổi đòi nâng version hàng loạt, tạo coupling ở cấp code.
+Multiple services share a library holding internal entities, rules, and models. Every tweak demands lockstep version upgrades, creating code-level coupling.
 
-**Hướng xử lý:** chia sẻ những thành phần kỹ thuật hoặc schema contract cần thiết một cách có kiểm soát; giữ domain model nội bộ theo bounded context và mapping ở biên.
+**Remedy:** share only minimal technical utilities or carefully governed contract schemas; keep internal domain models scoped per bounded context and map at boundaries.
 
-### 14.4. Một request đi qua chuỗi synchronous quá dài
+### 14.4. Overly Long Synchronous Request Chains
 
 ~~~text
 Gateway → A → B → C → D → E → DB
 ~~~
 
-Một chặng chậm làm cả request chậm hoặc fail; retry ở nhiều tầng có thể khuếch đại tải. Nếu chuỗi lặp đi lặp lại cho một hành vi nhỏ, cần đánh giá lại ranh giới, hợp đồng hoặc mô hình xử lý.
+One slow link stalls or fails the whole request; multi-layer retries amplify load. If a chain repeats frequently for small actions, re-evaluate boundaries, contracts, or processing models.
 
-**Hướng xử lý:** đo trace, xác định chặng thật sự cần đồng bộ, gộp phần có cùng invariant hoặc đưa workflow dài sang async có trạng thái rõ.
+**Remedy:** inspect traces, isolate steps truly needing synchronicity, merge shared-invariant pieces, or shift long workflows to stateful async execution.
 
-### 14.5. Chia theo sơ đồ tổ chức hiện tại
+### 14.5. Slicing by Current Org Chart
 
-Một nhóm “frontend” có FrontendService và nhóm “database” có DatabaseService, khiến toàn bộ quy trình nghiệp vụ luôn phải qua nhiều tầng phụ thuộc.
+A "frontend" team runs `FrontendService` and a "database" team runs `DatabaseService`, forcing every business workflow across horizontal dependency layers.
 
-**Hướng xử lý:** căn theo năng lực nghiệp vụ và khả năng sở hữu trọn hành vi; cấu trúc team có thể hỗ trợ nhưng không thay thế boundary domain.
+**Remedy:** align with business capabilities and end-to-end ownership; team structure supports domain boundaries rather than replacing them.
 
-### 14.6. Thiết kế contract rồi coi nó vĩnh viễn đúng
+### 14.6. Treating Initial Contracts as Permanently Right
 
-Business thay đổi, consumer mới xuất hiện, data volume tăng và thực tế có thể bác bỏ giả thuyết. Một contract chưa ổn định nhưng bị công bố quá sớm làm chi phí thay đổi tăng cao.
+Business rules shift, new consumers appear, data scales up, and reality may refute early hypotheses. Publishing unstable contracts prematurely drives change costs up.
 
-**Hướng xử lý:** phát triển contract tương thích, version khi cần, ghi giả thuyết và cập nhật ADR khi có chứng cứ.
+**Remedy:** evolve contracts compatibly, version deliberately, log hypotheses, and update ADRs as evidence arrives.
 
-### 14.7. Lấy “có thể scale độc lập” làm lý do mặc định
+### 14.7. Using "Independent Scaling" as a Default Excuse
 
-Tách một service mới có thể làm tăng số connection, network hop, deployment và operational burden. Nếu không có nút thắt đáng kể hoặc tải khác biệt, lợi ích scale riêng chỉ là suy đoán.
+Extracting a service adds connections, network hops, deployments, and ops burden. Without clear bottlenecks or divergent load profiles, scaling benefits are pure speculation.
 
-**Hướng xử lý:** đo tải và saturation. Phân biệt bottleneck ở CPU ứng dụng, database locks, I/O và bên thứ ba; thêm replica không sửa được nút thắt dùng chung.
+**Remedy:** measure load and saturation. Distinguish application CPU, database locks, I/O, and third-party limits; adding replicas will not fix a shared bottleneck.
 
-### 14.8. Sơ đồ đẹp nhưng thiếu khả năng vận hành
+### 14.8. Pretty Diagrams Missing Operability
 
-Có các box và mũi tên nhưng không ai sở hữu on-call, không có trace ID, outbox hoặc playbook cho trạng thái kẹt.
+Boxes and arrows exist on slides while nobody owns on-call, trace IDs, outboxes, or stuck-state runbooks.
 
-**Hướng xử lý:** mỗi boundary candidate phải có owner, SLO phù hợp, dashboard, cảnh báo, cách rollback và chính sách xử lý lệch dữ liệu.
+**Remedy:** every candidate boundary needs an owner, appropriate SLOs, dashboards, alerts, rollback steps, and data-drift remediation policies.
 
-## 15. Mẫu kế hoạch kiểm chứng thực hiện được
+## 15. Actionable Validation Plan Template
 
-Ví dụ dưới đây là một **mẫu điền** để nhóm chuyển proposal thành hành động. Các mốc số và thời gian cần được xác định từ yêu cầu thực tế, không dùng mặc định làm tiêu chuẩn.
+Below is a **fillable template** to turn proposals into execution. Numeric thresholds and timelines must derive from real requirements rather than being treated as universal standards.
 
 ~~~markdown
 # Boundary Validation Plan: Inventory
 
-## Quyết định cần kiểm chứng
-Inventory có nên tách khỏi Order thành dịch vụ triển khai độc lập?
+## Decision to Validate
+Should Inventory be extracted from Order into an independently deployed service?
 
-## Bối cảnh
-- Order hiện thực nghiệp vụ tạo/hủy đơn.
-- Inventory có các quy tắc giữ hàng và nhả hàng.
-- Chưa xác minh đầy đủ nhu cầu scale và thay đổi độc lập.
+## Context
+- Order implements order creation/cancellation rules.
+- Inventory holds stock reservation and release rules.
+- Independent scaling and release cadence needs are not yet fully verified.
 
-## Giả thuyết
-H1: Ranh giới dữ liệu Inventory cho phép thay đổi quy tắc giữ hàng
-    mà không sửa trực tiếp Order.
-H2: Giao tiếp qua contract giữ được tính đúng trong timeout/retry.
-H3: Chi phí vận hành và độ trễ tăng thêm nằm trong ngân sách cho phép.
+## Hypotheses
+H1: Isolating Inventory data lets reservation rules change without modifying Order directly.
+H2: Contract-based communication preserves correctness across timeouts and retries.
+H3: Added operational cost and latency stay within agreed budgets.
 
-## Baseline cần thu
-- Tần suất thay đổi Order + Inventory trong cùng ticket.
-- Số lần lỗi giữ hàng và oversell được phát hiện.
-- Độ trễ tạo đơn ở tải bình thường/cao điểm.
-- Độ bão hòa CPU/DB và số lượng retry.
+## Baseline to Capture
+- Frequency of joint Order + Inventory changes in the same ticket.
+- Count of reservation errors and detected oversells.
+- Order creation latency under normal and peak load.
+- CPU/DB saturation and retry volume.
 
-## Thử nghiệm
-E1: Đóng quyền ghi trực tiếp Inventory khỏi Order.
-E2: Chạy contract tests và concurrency tests cho ReserveStock.
-E3: Inject timeout sau commit reservation; query lại theo operationId.
-E4: Thử rollout phiên bản mới với consumer cũ.
-E5: Đo latency, errors và resource khi bật boundary adapter mới.
+## Experiments
+E1: Revoke direct Inventory writes from Order.
+E2: Run contract tests and concurrency tests on ReserveStock.
+E3: Inject post-commit reservation timeouts; verify lookup by operationId.
+E4: Roll out new provider version alongside older consumer.
+E5: Measure latency, errors, and resource usage with the new boundary adapter active.
 
-## Tiêu chí quyết định
-- Không vi phạm invariant về reservation.
-- Các thao tác lặp không tạo side effect trùng.
-- Có thể quan sát và khôi phục operation chưa rõ kết quả.
-- Hệ quả latency, vận hành và phối hợp release được đánh giá
-  theo SLO và ngân sách đã thống nhất.
+## Decision Criteria
+- Zero violations of reservation invariants.
+- Repeated operations produce no duplicate side effects.
+- Indeterminate operations are observable and recoverable.
+- Latency, operations, and release-coordination impact satisfy agreed SLOs and budgets.
 
-## Điều kiện dừng/rollback
-- Phát hiện tình huống oversell hoặc ghi sai reservation.
-- Mất khả năng đối soát trạng thái đơn và reservation.
-- Consumer không tương thích hoặc lỗi tăng ngoài ngưỡng đã duyệt.
-- Không thể vận hành theo on-call/monitoring hiện có.
+## Stop / Rollback Conditions
+- Any oversell or corrupted reservation detected.
+- Inability to reconcile order and reservation states.
+- Consumer incompatibility or error rate exceeding approved thresholds.
+- Unmanageable operations under current on-call/monitoring capacity.
 
-## Tài liệu bàn giao
-- Boundary Canvas và context map.
-- Contract, schema, sequence diagram.
-- ADR nêu lý do và các lựa chọn đã xem xét.
-- Dashboard/trace và báo cáo số liệu trước/sau.
-- Playbook sự cố, rollback và reconciliation.
+## Deliverable Artifacts
+- Boundary Canvas and context map.
+- Contracts, schemas, sequence diagrams.
+- ADR detailing rationale and considered alternatives.
+- Dashboards/traces and before/after metrics report.
+- Incident, rollback, and reconciliation playbooks.
 ~~~
 
-### 15.1. Nguyên tắc đặt ngưỡng
+### 15.1. Principles for Setting Thresholds
 
-Một ngưỡng kiểm chứng cần nối với cam kết thật của hệ thống:
+Validation thresholds must tie back to real system commitments:
 
-- **Tính đúng:** thường là điều kiện chặn, ví dụ không chấp nhận duplicate charge hoặc oversell do lỗi thiết kế.
-- **Độ trễ:** so với SLO của hành trình người dùng và ngân sách các chặng; dùng phân phối P95/P99 thay vì chỉ trung bình.
-- **Độ tin cậy:** đo tỉ lệ request thành công theo contract, trạng thái UNKNOWN giải quyết được, duration của các workflow.
-- **Vận hành:** tính cả on-call, số incident, deploy và chi phí hạ tầng, không chỉ hiệu năng CPU.
-- **Thay đổi:** theo dõi coordinated deployment, lead time và sự cố sau change trong khoảng quan sát đủ đại diện.
+- **Correctness:** typically gating—e.g., zero tolerance for duplicate charges or design-induced oversells.
+- **Latency:** compare against user-journey SLOs and hop budgets; measure P95/P99 distributions rather than averages alone.
+- **Reliability:** track contract success rates, resolved `UNKNOWN` states, and workflow durations.
+- **Operations:** include on-call load, incident counts, deployment effort, and infra bills, not merely CPU utilization.
+- **Change velocity:** track coordinated deployments, lead time, and post-change incidents over a representative window.
 
-Nếu không đủ dữ liệu để đưa ra quyết định, kết quả hợp lệ là **“chưa kết luận, cần thu thêm chứng cứ X”**. Không bắt buộc tách chỉ vì roadmap ghi chữ “Microservices”.
+When data is insufficient to decide, **"inconclusive, gather evidence X"** is a valid result. Never force extraction simply because a roadmap says "Microservices".
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Chọn boundary trong hệ thống đặt lịch
+### Exercise 1 — Choosing Boundaries in a Clinic Booking System
 
-Một sản phẩm đặt lịch khám có các năng lực: hồ sơ bác sĩ, lịch trống, đặt lịch, gửi SMS, thanh toán trước, hủy lịch. Lịch trống và đặt lịch cần tránh hai bệnh nhân chiếm cùng một slot.
+An appointment platform covers doctor profiles, availability, booking, SMS reminders, prepayments, and cancellations. Availability and booking must prevent two patients from claiming the same slot.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất tối đa ba hoặc bốn boundary ứng viên và giải thích quyền sở hữu.
-2. Chỉ ra invariant phải bảo vệ khi hai người đặt cùng slot.
-3. Đề xuất contract cho lệnh giữ slot và cách xử lý timeout sau commit.
-4. Ghi ít nhất hai giả thuyết cần kiểm chứng trước khi tách service vật lý.
+1. Propose up to three or four candidate boundaries and explain ownership.
+2. Identify the invariant requiring protection when two patients book the same slot.
+3. Design a contract for slot reservation and handling post-commit timeouts.
+4. State at least two hypotheses to validate before splitting physical services.
 
-**Gợi ý suy luận:** Đặt lịch và quyền sở hữu slot có thể cần chung một boundary giao dịch; gửi SMS thường có thể bất đồng bộ. Payment cần quy trình xác minh theo operationId. Không nên chọn số service chỉ dựa vào số danh từ.
+**Reasoning hint:** booking and slot ownership likely need one shared transactional boundary; SMS delivery can usually run asynchronously. Payment requires verification workflows keyed by `operationId`. Never pick service counts simply by counting nouns.
 
-### Bài 2 — Khảo sát một monolith hiện hữu
+### Exercise 2 — Assessing an Existing Monolith
 
-Cho hệ thống có ba module: Orders, Stock, Email. Mọi module dùng chung database; Orders sửa trực tiếp bảng stock; một lỗi SMTP làm transaction tạo đơn rollback.
+A system has three modules: Orders, Stock, and Email. All share one database; Orders directly mutates the `stock` table; an SMTP failure rolls back order-creation transactions.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Vẽ quyền ghi hiện tại và các mũi tên coupling.
-- Thiết kế bước đầu tiên để tạo boundary rõ mà chưa cần tách process.
-- Nêu cách chuyển email ra khỏi transaction tạo đơn.
-- Xác định các test chứng minh không oversell và email retry không tạo đơn trùng.
+- Diagram current write paths and coupling arrows.
+- Design the first step toward clean boundaries without separating processes yet.
+- Explain how to move email delivery outside the order-creation transaction.
+- Specify tests proving zero oversells and proving email retries never duplicate orders.
 
-**Gợi ý suy luận:** Bước đầu nên đưa quyền ghi tồn về module Stock thông qua interface; chỉ commit đơn theo invariant của Order và phát ý định thông báo bằng cơ chế bền vững thích hợp. Khi tách runtime mới phải tính mạng, message và timeout.
+**Reasoning hint:** first move stock write authority behind Stock module interfaces; commit orders strictly on Order invariants and emit notification intent via a durable mechanism. Worry about network, messaging, and timeouts only when splitting runtimes later.
 
-### Bài 3 — Đọc số liệu và đề xuất quyết định
+### Exercise 3 — Reading Metrics and Making a Decision
 
-Trong bốn tuần thử nghiệm tách Inventory, đội thấy:
+During a four-week Inventory extraction pilot, the team observes:
 
-- Các change request thuộc Inventory ít cần sửa Order hơn.
-- P95 của luồng đặt hàng tăng.
-- Tỉ lệ timeout khi cao điểm tăng, nhưng database lock contention giảm.
-- Hai trường hợp reservation đang UNKNOWN được giải quyết bằng đối soát.
-- Số sự cố oversell không tăng trong tập kiểm thử đã chạy.
+- Inventory change requests require fewer Order edits.
+- P95 latency for order placement increased.
+- Peak timeout rate rose, while database lock contention dropped.
+- Two `UNKNOWN` reservations were resolved via reconciliation.
+- Oversell incidents did not increase across executed tests.
 
-**Yêu cầu:** Kết luận ngay “nên tách” hay cần thêm điều kiện? Lập bảng lợi ích, chi phí, rủi ro và phép đo bổ sung.
+**Tasks:** Should you immediately declare "split permanently" or impose further conditions? Build a table of benefits, costs, risks, and additional measurements.
 
-**Gợi ý suy luận:** Các tín hiệu đang mâu thuẫn; chưa thể đưa ra quyết định chỉ từ một chỉ số. Cần so sánh ngưỡng SLO, lỗi khi cao điểm, tính đại diện của dữ liệu, khả năng vận hành và giải pháp giảm latency/timeout.
+**Reasoning hint:** signals conflict; no single metric settles the decision. Weigh SLO budgets, peak error behavior, traffic representativeness, operational readiness, and ways to reduce latency/timeouts.
 
-### Bài 4 — Sửa proposal thiếu chứng cứ
+### Exercise 4 — Fixing an Unsubstantiated Proposal
 
-Một bản thiết kế viết: “Tách Pricing và Discount vì hai bảng khác nhau, scale được vô hạn, không có tác động đến Order”.
+A design proposal states: "Split Pricing and Discount because they have two different tables, scale infinitely, and have zero impact on Order."
 
-**Yêu cầu:** Viết lại thành ba giả thuyết có thể kiểm chứng và danh sách thông tin còn thiếu.
+**Tasks:** Rewrite this into three testable hypotheses and list missing information.
 
-**Gợi ý suy luận:** Cần phân biệt ai quyết định giá cuối, invariant của khuyến mãi, tần suất thay đổi cùng nhau, tải thực tế và cách Order giữ snapshot giá giao dịch. “Scale vô hạn” không phải giả thuyết thực tế có thể chấp nhận.
+**Reasoning hint:** clarify who decides the final price, promotion invariants, co-change frequency, real load, and how Order locks transaction price snapshots. "Infinite scaling" is not an acceptable engineering hypothesis.
 
-### Bài 5 — Kiểm chứng tương thích khi chuyển đổi
+### Exercise 5 — Validating Compatibility During Cutover
 
-Order Service hiện gọi phương thức nội bộ ReserveStock. Nhóm muốn chuyển sang HTTP Inventory Service trong một rollout từng phần.
+Order Service currently calls an in-process `ReserveStock` method. The team plans to migrate to an HTTP Inventory Service via gradual rollout.
 
-**Yêu cầu:** Thiết kế route chuyển đổi, idempotency key, cách nhận biết kết quả UNKNOWN và tiêu chí rollback. Viết một test mô phỏng Inventory commit reservation rồi mất response.
+**Tasks:** Design the cutover route, idempotency key, `UNKNOWN` state detection, and rollback criteria. Write a test simulating Inventory committing a reservation and losing the response.
 
-**Gợi ý suy luận:** Không được tạo reservation mới khi retry cùng operation; cần tra cứu bằng idempotency key/operationId và kiểm tra dữ liệu cuối. Rollback cần giữ quyền ghi rõ ràng, tránh cả đường cũ và đường mới cùng thay đổi tồn không có kiểm soát.
+**Reasoning hint:** retries of the same operation must never create fresh reservations; look up outcomes by idempotency key/`operationId` and verify final state. Rollback must preserve clear write ownership so neither legacy nor new paths mutate stock simultaneously without coordination.
 
-## 17. Checklist làm việc cho một boundary proposal
+## 17. Working Checklist for a Boundary Proposal
 
-Checklist này dành cho việc **thiết kế trước khi xây dựng**, để nhóm thấy các quyết định còn thiếu; không phải một chứng nhận tự động rằng kiến trúc đã đúng.
+This checklist supports **design before building**, exposing missing decisions—it is not an automatic certification that an architecture is sound.
 
-- [ ] Có mô tả năng lực nghiệp vụ và những điều ngoài phạm vi.
-- [ ] Có định nghĩa thuật ngữ quan trọng trong bounded context.
-- [ ] Có bất biến nghiệp vụ và nơi chịu trách nhiệm bảo vệ.
-- [ ] Có người/chức năng sở hữu dữ liệu và đường ghi.
-- [ ] Có danh sách consumer, producer và các contract chủ yếu.
-- [ ] Có sequence cho luồng thành công và ít nhất các nhánh lỗi quan trọng.
-- [ ] Có thiết kế timeout, retry/idempotency, trạng thái chưa biết và đối soát khi cần.
-- [ ] Có thông tin về change coupling, tải, deployment và vận hành.
-- [ ] Có giả thuyết, dữ liệu còn thiếu và kế hoạch đo lường.
-- [ ] Có cách kiểm chứng bằng thử nghiệm nhỏ, tiêu chí dừng và phương án rollback.
-- [ ] Có ADR ghi lý do giữ/tách/gộp boundary và thời điểm xem lại.
-- [ ] Có chủ sở hữu vận hành, logging, tracing, metrics và hướng dẫn khôi phục phù hợp.
+- [ ] Business capabilities and explicit out-of-scope items are documented.
+- [ ] Key terms are defined within bounded contexts.
+- [ ] Business invariants and enforcement locations are specified.
+- [ ] Data owners and write paths are explicitly assigned.
+- [ ] Consumers, producers, and core contracts are listed.
+- [ ] Sequences exist for happy paths and major failure branches.
+- [ ] Timeouts, retries/idempotency, indeterminate states, and reconciliation are designed where needed.
+- [ ] Change coupling, load, deployment, and operational details are gathered.
+- [ ] Hypotheses, missing evidence, and measurement plans are documented.
+- [ ] Validation covers a small controlled pilot, stop conditions, and rollback paths.
+- [ ] An ADR records rationale for keeping/splitting/merging boundaries and revisit triggers.
+- [ ] Operational owners, logging, tracing, metrics, and recovery runbooks are ready.
 
-Nếu không thể trả lời các câu hỏi này, một sơ đồ gồm nhiều box dịch vụ vẫn chưa đủ làm cơ sở để triển khai an toàn.
+If you cannot answer these points, a diagram filled with service boxes is not ready for safe implementation.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Thiết kế boundary ban đầu là thiết kế quyền quyết định và khả năng thay đổi, sau đó mới là thiết kế số lượng tiến trình.** Hãy bắt đầu bằng luồng nghiệp vụ, thuật ngữ, invariant, data ownership và contract. Giữ các quy tắc cần nhất quán gần nhau; tách khi trách nhiệm độc lập đủ rõ và lợi ích được chứng minh.
+**Designing initial boundaries means designing decision authority and changeability first, and process counts second.** Start with business flows, language, invariants, data ownership, and contracts. Keep rules needing mutual consistency close together; split only when independent responsibility is clear and payoff is demonstrated.
 
-Với mỗi boundary ứng viên, hãy ghi:
+For every candidate boundary, document:
 
-1. **Vì sao đề xuất ranh giới này?** Năng lực, bất biến, dữ liệu và consumer.
-2. **Điều gì có thể làm đề xuất sai?** Shared writes, đổi cùng nhau quá thường xuyên, độ trễ, sự cố liên service và thiếu ownership.
-3. **Sẽ kiểm chứng thế nào?** Baseline, test tính đúng, thử lỗi, đo tải, contract compatibility, dữ liệu triển khai và vận hành.
-4. **Nếu chứng cứ phản bác thì làm gì?** Sửa phạm vi, gộp, hoãn tách hoặc quay về module có contract rõ.
+1. **Why propose this boundary?** Capabilities, invariants, data, and consumers.
+2. **What could invalidate the proposal?** Shared writes, excessive co-changes, latency, cross-service outages, and blurred ownership.
+3. **How will we validate it?** Baselines, correctness tests, fault injection, load tests, contract compatibility, deployment, and operational metrics.
+4. **What if evidence refutes it?** Adjust scope, merge back, defer extraction, or keep clean modules with explicit contracts.
 
-Kết quả mong muốn không phải “đã tách được nhiều microservice”, mà là một kiến trúc có **ranh giới nghiệp vụ dễ hiểu, dữ liệu có chủ sở hữu, thay đổi ít gây dây chuyền, sự cố được cô lập phù hợp và quyết định được cập nhật bằng bằng chứng thực tế**.
+The target outcome is not "having split lots of microservices", but an architecture with **understandable business boundaries, owned data, localized changes, well-isolated faults, and decisions updated continuously by real evidence**.

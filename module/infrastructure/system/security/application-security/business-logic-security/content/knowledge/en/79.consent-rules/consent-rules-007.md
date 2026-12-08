@@ -1,28 +1,28 @@
-# Consent audit history: Lịch sử kiểm toán sự đồng ý
+# Consent audit history: Auditing history of consent
 
-Trong chương **Consent Rules**, lịch sử kiểm toán sự đồng ý giúp trả lời: ai đã đồng ý với mục đích nào, dựa trên nội dung nào, thay đổi qua những trạng thái nào và hệ thống đã dùng căn cứ gì khi thực hiện một hành động. Đây là một phần của bảo mật logic nghiệp vụ: kẻ tấn công có thể khai thác một API hoàn toàn hợp lệ để giả mạo sự đồng ý, phát lại yêu cầu cũ hoặc tiếp tục xử lý sau khi người dùng rút lại sự đồng ý.
+In the **Consent Rules** chapter, consent audit history helps answer: who consented to which purpose, based on which content, through which state transitions, and what basis the system relied on when executing an action. This is part of business logic security: an attacker can abuse a completely valid API to spoof consent, replay old requests, or keep processing after a user withdraws consent.
 
-Bài học tập trung vào các bất biến nghiệp vụ, quyền theo đối tượng, state machine, transaction và idempotency khi xây dựng lịch sử consent. Mục tiêu là một hệ thống có thể giải thích và kiểm chứng quyết định của mình, thay vì chỉ có một cột `consent = true`.
+This lesson focuses on business invariants, object-level authorization, state machines, transactions, and idempotency when building consent history. The goal is a system capable of explaining and verifying its decisions, rather than having only a `consent = true` column.
 
-## 1. Lịch sử consent giải quyết vấn đề gì?
+## 1. What problem does consent history solve?
 
-Giả sử một nền tảng có chức năng gửi bản tin sản phẩm. Người dùng đồng ý lúc 09:00, rút lại lúc 09:10, nhưng một yêu cầu đồng ý cũ được gửi lại lúc 09:11 do ứng dụng mất kết nối. Nếu API chỉ cập nhật một boolean, yêu cầu cũ có thể bật lại việc gửi tin và xóa dấu vết của lần rút lại.
+Suppose a platform has a product newsletter feature. A user consents at 09:00, withdraws at 09:10, and an old consent request is resent at 09:11 because the app lost connectivity. If the API only updates a boolean, the old request can re-enable sending and erase traces of the withdrawal.
 
-Một hệ thống đúng cần phân biệt ba lớp thông tin:
+A sound system must separate three layers of information:
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Core question | Example |
 | --- | --- | --- |
-| Trạng thái hiện tại | Hiện tại consent có cho phép mục đích này không? | Đã rút lại; không được gửi bản tin |
-| Lịch sử thay đổi | Những thay đổi hợp lệ nào đã tạo ra trạng thái đó? | Đồng ý ở phiên bản 1, rút lại ở phiên bản 2 |
-| Dấu vết quyết định sử dụng | Tác vụ đã dựa vào consent nào tại mốc quyết định? | Job J được kiểm tra theo phiên bản 2 và bị chặn |
+| Current state | Does consent currently permit this purpose? | Withdrawn; newsletter sending disallowed |
+| Change history | Which valid changes produced that state? | Granted at version 1, withdrawn at version 2 |
+| Usage decision trail | Which consent did a task rely on at decision time? | Job J checked against version 2 and was blocked |
 
-Lịch sử thay đổi không thay thế log quyết định của từng tác vụ. Ngược lại, log gửi email cũng không thay thế bằng chứng về hành động đồng ý. Cần liên kết chúng bằng mã tham chiếu và phiên bản consent khi điều tra.
+Change history does not replace per-task decision logs. Conversely, email-sending logs do not replace proof of the consent action. Link them using reference IDs and consent versions during investigations.
 
-Consent cũng không thay thế quyền truy cập. Người dùng đồng ý nhận thông báo không có nghĩa là một nhân viên được đọc mọi dữ liệu của họ. Một hành động có thể cần đồng thời quyền của tác nhân, phạm vi tài nguyên phù hợp và consent còn hiệu lực theo quy tắc của sản phẩm.
+Consent also does not replace access control. A user agreeing to receive notifications does not mean an employee may read all of their data. An action may simultaneously require actor permissions, matching resource scope, and valid consent under product rules.
 
-## 2. Xác định đúng đối tượng và phạm vi consent
+## 2. Identify the right target and consent scope
 
-Trước khi thiết kế lịch sử, cần xác định consent thuộc về ai và áp dụng cho việc gì. Một khóa nghiệp vụ minh họa là:
+Before designing history, identify whom consent belongs to and what it applies to. An illustrative business key is:
 
 ```text
 ConsentKey = (
@@ -33,60 +33,60 @@ ConsentKey = (
 )
 ```
 
-Trong đó:
+Where:
 
-- `tenantId`: tổ chức hoặc không gian dữ liệu sở hữu bản ghi.
-- `subjectId`: chủ thể của sự đồng ý; nên dùng mã nội bộ thay cho email hoặc số điện thoại trong khóa.
-- `purposeCode`: mục đích được hệ thống quản lý, chẳng hạn `PRODUCT_NEWSLETTER`.
-- `scopeKey`: phạm vi bổ sung đã được định nghĩa, chẳng hạn một sản phẩm cụ thể hoặc `GLOBAL` trong tenant đó.
+- `tenantId`: the organization or data space owning the record.
+- `subjectId`: the subject of consent; use an internal ID rather than email or phone number in the key.
+- `purposeCode`: a system-managed purpose, such as `PRODUCT_NEWSLETTER`.
+- `scopeKey`: a defined additional scope, such as a specific product or `GLOBAL` within that tenant.
 
-Không mặc định rằng consent cho mục đích A áp dụng cho mục đích B. Cũng không mặc định rằng `GLOBAL` có nghĩa là mọi tenant, mọi sản phẩm hoặc mọi mục đích. Ý nghĩa của từng phạm vi phải do máy chủ xác định rõ.
+Do not assume consent for purpose A applies to purpose B. Nor assume `GLOBAL` means all tenants, all products, or all purposes. Each scope's meaning must be clearly defined by the server.
 
-Kênh thao tác như web, ứng dụng di động hoặc quầy hỗ trợ thường là bằng chứng về cách ghi nhận consent. Chỉ đưa kênh vào khóa consent nếu nghiệp vụ thực sự yêu cầu người dùng đồng ý riêng theo kênh. Nếu không, việc tạo một bản consent độc lập cho mỗi kênh có thể khiến lần rút lại trên web không chặn được tác vụ từ ứng dụng di động.
+Interaction channels such as web, mobile app, or support desk are usually evidence of how consent was captured. Include channel in the consent key only if the business genuinely requires separate consent per channel. Otherwise, creating independent consent records per channel could prevent a withdrawal on web from blocking tasks from the mobile app.
 
-API không được tin `tenantId`, `subjectId`, `purposeCode` hoặc `scopeKey` chỉ vì chúng nằm trong request body. Máy chủ phải đối chiếu với danh tính đã xác thực, tài nguyên thực tế và tập giá trị được hỗ trợ.
+The API must not trust `tenantId`, `subjectId`, `purposeCode`, or `scopeKey` merely because they appear in the request body. The server must cross-check against authenticated identity, actual resources, and supported values.
 
-## 3. Bất biến nghiệp vụ cần bảo vệ
+## 3. Business invariants to protect
 
-Bất biến là điều phải luôn đúng sau mỗi transaction đã commit, kể cả khi nhiều yêu cầu chạy đồng thời hoặc client gửi lại yêu cầu.
+An invariant is something that must always hold after every committed transaction, even when multiple requests run concurrently or clients resend requests.
 
-| Bất biến | Hành vi lạm dụng cần ngăn |
+| Invariant | Abuse behavior to prevent |
 | --- | --- |
-| Mỗi sự kiện thuộc đúng một `ConsentKey` | Gắn lịch sử của người này sang người khác hoặc sang tenant khác |
-| Chỉ tác nhân đủ quyền mới được thay đổi consent | Đổi `subjectId` để đồng ý thay người khác |
-| Mỗi thay đổi đã commit có đúng một sự kiện nghiệp vụ tương ứng | Sửa trạng thái hiện tại mà không để lại dấu vết |
-| Mỗi sự kiện đã áp dụng có một số thứ tự duy nhất trong cùng khóa | Hai yêu cầu cùng ghi phiên bản kế tiếp |
-| Phiên bản hiện tại phản ánh sự kiện đã áp dụng cuối cùng | Lịch sử ghi đã rút lại nhưng snapshot vẫn cho phép |
-| Phát lại cùng lệnh không tạo thêm thay đổi | Timeout làm phát sinh thêm lần đồng ý hoặc gia hạn |
-| Lệnh dựa trên phiên bản cũ không được âm thầm thắng phiên bản mới | Request đồng ý cũ ghi đè lần rút lại mới |
-| Nội dung được đồng ý có thể được xác định lại | Đổi văn bản chính sách nhưng vẫn dùng cùng mã phiên bản |
-| Thời điểm do client gửi không tự quyết định thứ tự áp dụng | Backdate một lần đồng ý để hợp thức hóa hành động trước đó |
-| Ghi nhận thất bại không trở thành sự kiện đồng ý thành công | Request bị từ chối vẫn xuất hiện như một lần cấp consent |
+| Each event belongs to exactly one `ConsentKey` | Attributing one person's history to another person or another tenant |
+| Only authorized actors may modify consent | Changing `subjectId` to consent on someone else's behalf |
+| Every committed change has exactly one matching business event | Modifying current state without leaving a trace |
+| Every applied event has a unique sequence number within the same key | Two requests both writing the next version |
+| Current version reflects the last applied event | History shows withdrawn while snapshot still permits |
+| Replaying the same command creates no additional changes | Timeouts causing extra grants or renewals |
+| Commands based on stale versions must not silently beat newer versions | Stale grant request overwriting newer withdrawal |
+| Consented content can be re-identified | Editing policy text while reusing the same version code |
+| Client-sent timestamps do not dictate application order | Backdating consent to legitimize prior actions |
+| Failed capture attempts never become successful consent events | Rejected requests appearing as granted consent |
 
-Phạm vi của “đúng một sự kiện” ở đây là một thay đổi trạng thái hoặc một lần gia hạn được nghiệp vụ công nhận. Một lần đọc dữ liệu, một request không hợp lệ hoặc một lần retry được trả lại kết quả cũ không cần tạo thêm sự kiện chuyển trạng thái.
+"Exactly one event" here scopes to a state transition or a business-recognized renewal. Data reads, invalid requests, or retries returning an old result do not need new state-transition events.
 
-Các lần thử bị từ chối vẫn có thể được ghi trong nhật ký an ninh riêng, với thông tin tối thiểu cần thiết. Không trộn chúng vào chuỗi sự kiện đã áp dụng rồi khiến quá trình dựng lại trạng thái hiểu nhầm rằng consent đã được cấp.
+Rejected attempts can still be logged in a separate security log with minimal necessary info. Do not mix them into the applied-event stream and risk state reconstruction misinterpreting consent as granted.
 
-## 4. Mô hình trạng thái và hiệu lực
+## 4. State and validity model
 
-Một mô hình đơn giản có ba trạng thái được lưu:
+A simple model has three stored states:
 
-- `UNSET`: chưa có quyết định được áp dụng cho khóa này.
-- `GRANTED`: đã ghi nhận sự đồng ý.
-- `REVOKED`: đã ghi nhận việc rút lại.
+- `UNSET`: no decision has been applied for this key yet.
+- `GRANTED`: consent has been recorded.
+- `REVOKED`: withdrawal has been recorded.
 
 ```mermaid
 stateDiagram-v2
     [*] --> UNSET
-    UNSET --> GRANTED: GRANT hợp lệ
-    GRANTED --> REVOKED: WITHDRAW hợp lệ
-    REVOKED --> GRANTED: GRANT mới, có bằng chứng mới
-    GRANTED --> GRANTED: RENEW rõ ràng, nếu nghiệp vụ hỗ trợ
+    UNSET --> GRANTED: Valid GRANT
+    GRANTED --> REVOKED: Valid WITHDRAW
+    REVOKED --> GRANTED: New GRANT with new evidence
+    GRANTED --> GRANTED: Explicit RENEW, if business supports it
 ```
 
-`RENEW` là một hành động riêng và phải có căn cứ mới. Không coi việc đọc consent, retry request hoặc đăng nhập lại là một lần gia hạn. Nếu sản phẩm không có nghiệp vụ gia hạn, không cần cung cấp chuyển tiếp này.
+`RENEW` is a distinct action requiring new substantiation. Do not treat reading consent, retrying requests, or logging back in as a renewal. If the product has no renewal business flow, omit this transition.
 
-Trạng thái lưu trữ `GRANTED` chưa đủ để kết luận consent còn hiệu lực. Ví dụ:
+Stored state `GRANTED` alone is insufficient to conclude consent is still valid. Example:
 
 ```text
 isUsable(consent, action, now) =
@@ -97,65 +97,65 @@ isUsable(consent, action, now) =
     AND policyCompatibilityAllows(consent, action)
 ```
 
-Hàm trên chỉ là điều kiện về consent; quyền thực hiện hành động vẫn phải được kiểm tra riêng. `now` phải đến từ nguồn thời gian đáng tin của máy chủ, không lấy từ request.
+This function covers only consent conditions; permission to perform the action must still be checked separately. `now` must come from a trusted server time source, not from the request.
 
-Trong mô hình này, hết hạn là điều kiện hiệu lực được tính từ `expiresAt`, không phải một trạng thái bắt buộc chờ background job cập nhật. Vì vậy job chạy trễ không làm consent hết hạn tiếp tục được sử dụng. Nếu sản phẩm cần một sự kiện `EXPIRE` để phục vụ lịch sử, phải thiết kế thêm quy tắc áp dụng và idempotency cho sự kiện đó; không tự suy ra rằng nó đã tồn tại.
+In this model, expiration is a validity predicate computed from `expiresAt`, not a state requiring a background job update. Thus delayed jobs do not allow expired consent to keep being used. If the product needs an `EXPIRE` event for history, design explicit application and idempotency rules for it; do not assume it already exists.
 
-Nếu có `expiresAt`, có thể dùng khoảng hiệu lực nửa mở: hợp lệ trước thời điểm hết hạn và không hợp lệ tại chính thời điểm đó. Với hai thay đổi có cùng timestamp, số thứ tự phiên bản là căn cứ sắp xếp trong cùng khóa.
+If `expiresAt` exists, use a half-open validity interval: valid before expiration and invalid at the exact expiration moment. For two changes with the same timestamp, the version sequence determines ordering within the same key.
 
-## 5. Mỗi sự kiện cần lưu những gì?
+## 5. What must each event store?
 
-Một sự kiện lịch sử nên chứa đủ thông tin để giải thích thay đổi mà không sao chép toàn bộ request hoặc dữ liệu cá nhân không cần thiết.
+A history event should contain enough information to explain the change without copying entire requests or unnecessary personal data.
 
-| Nhóm | Trường minh họa | Ý nghĩa |
+| Group | Illustrative fields | Meaning |
 | --- | --- | --- |
-| Định danh | `eventId`, `ConsentKey`, `sequence` | Định vị sự kiện và vị trí của nó trong chuỗi |
-| Chuyển tiếp | `eventType`, `beforeState`, `afterState` | Cho biết hành động nào đã được áp dụng |
-| Tác nhân | `actorId`, `actorType`, `subjectId` | Phân biệt người thao tác với chủ thể của consent |
-| Phạm vi đồng ý | `purposeCode`, `scopeKey` | Xác định consent dành cho việc gì |
-| Nội dung được chấp nhận | `policyVersion`, `policyDigest`, `locale` | Tham chiếu bản nội dung cụ thể đã được trình bày |
-| Bằng chứng | `captureMethod`, `evidenceRef` | Dẫn đến bằng chứng xác nhận thích hợp |
-| Thời gian | `recordedAt`, `effectiveAt`, `clientOccurredAt` nếu cần | Phân biệt thời điểm ghi nhận, áp dụng và thông tin từ client |
-| Liên kết yêu cầu | `commandId`, `correlationId` | Theo dõi retry và điều tra nhiều dịch vụ |
-| Điều kiện hiệu lực | `expiresAt` nếu có | Dựng lại các điều kiện của quyết định |
-| Định dạng | `eventSchemaVersion` | Diễn giải sự kiện cũ sau khi phần mềm thay đổi |
+| Identification | `eventId`, `ConsentKey`, `sequence` | Identifies the event and its position in the chain |
+| Transition | `eventType`, `beforeState`, `afterState` | Shows which action was applied |
+| Actor | `actorId`, `actorType`, `subjectId` | Distinguishes who acted from the subject of consent |
+| Consent scope | `purposeCode`, `scopeKey` | Specifies what consent applies to |
+| Accepted content | `policyVersion`, `policyDigest`, `locale` | References the exact presented content |
+| Evidence | `captureMethod`, `evidenceRef` | Points to appropriate confirmation evidence |
+| Timing | `recordedAt`, `effectiveAt`, `clientOccurredAt` if needed | Separates recording time, effective time, and client-reported info |
+| Request linkage | `commandId`, `correlationId` | Tracks retries and cross-service investigations |
+| Validity condition | `expiresAt` if applicable | Reconstructs conditions of the decision |
+| Format | `eventSchemaVersion` | Interprets old events after software changes |
 
-### 5.1. Danh tính tác nhân phải lấy từ ngữ cảnh tin cậy
+### 5.1. Actor identity must come from trusted context
 
-Không lấy `actorId` hoặc `actorType = ADMIN` trực tiếp từ JSON do client cung cấp. Với nhân viên hoặc người đại diện được phép thao tác, cần lưu được căn cứ ủy quyền, phạm vi và danh tính thực của người thao tác. Tài khoản hỗ trợ không mặc nhiên được tạo sự đồng ý thay người dùng.
+Do not take `actorId` or `actorType = ADMIN` directly from client-supplied JSON. For authorized staff or delegates, record authorization basis, scope, and actual operator identity. Support accounts cannot implicitly create consent on a user's behalf.
 
-Nếu hệ thống có luồng sửa dữ liệu bởi quản trị viên, luồng đó phải có loại sự kiện và quy tắc riêng. Việc khắc phục một lỗi dữ liệu không được tự động mang nghĩa người dùng vừa thể hiện một sự đồng ý mới.
+If the system has an admin data-repair flow, that flow must have its own event type and rules. Fixing a data bug must not automatically imply the user just expressed new consent.
 
-### 5.2. Phiên bản chính sách cần dẫn đến nội dung bất biến
+### 5.2. Policy versions must point to immutable content
 
-`policyVersion = v3` không giúp nhiều nếu nội dung mang mã `v3` có thể bị thay thế. Nên giữ bản nội dung đã công bố hoặc tham chiếu bất biến đến nó, kèm ngôn ngữ và phạm vi áp dụng.
+`policyVersion = v3` helps little if content labeled `v3` can be overwritten. Retain published content or an immutable reference to it, along with language and applicable scope.
 
-Digest giúp kiểm tra một nội dung có khớp bản tham chiếu hay không. Digest không tự chứng minh ai đã đồng ý, có đúng quyền hay không hoặc giao diện đã hiển thị nội dung gì. Những vấn đề đó cần bằng chứng và luồng ghi nhận phù hợp.
+Digests help verify whether content matches a reference copy. Digests do not prove who consented, whether permissions held, or what the UI displayed. Those require proper evidence and capture flows.
 
-Máy chủ nên kiểm tra rằng phiên bản được chấp nhận là phiên bản được phép trong luồng hiện tại. Không tự động thay mã phiên bản cũ do client gửi bằng mã mới rồi ghi như thể người dùng đã chấp nhận bản mới.
+The server must verify that the accepted version is permitted in the current flow. Do not silently replace an old client-submitted version code with a newer code and record it as if the user accepted the new version.
 
-### 5.3. Phân biệt thời gian quan sát và thứ tự áp dụng
+### 5.3. Distinguish observed time from application order
 
-`clientOccurredAt` có thể hữu ích để chẩn đoán thiết bị ngoại tuyến, nhưng không được dùng để tự chèn một sự kiện vào trước lần rút lại đã commit. Một báo cáo cũ vừa được tiếp nhận chưa đương nhiên là một thay đổi được phép áp dụng.
+`clientOccurredAt` can help diagnose offline devices, but must not be used to insert an event before a committed withdrawal. An old report just received does not automatically constitute a permissible change to apply.
 
-Trong luồng trực tuyến minh họa, thời điểm hiệu lực được máy chủ xác định khi áp dụng lệnh. Luồng nhập dữ liệu lịch sử hoặc nhận báo cáo ngoại tuyến cần quy tắc đối soát riêng; không tái sử dụng API thông thường để backdate trạng thái.
+In the illustrative online flow, effective time is determined by the server when applying commands. Historical data imports or offline reports require separate reconciliation rules; do not reuse standard APIs to backdate state.
 
-`sequence` xác định thứ tự thay đổi trong cùng `ConsentKey`. Timestamp phục vụ tra cứu thời gian và tương quan, nhưng không tạo thứ tự toàn cục đáng tin giữa nhiều máy chủ. Khi cần truy vấn chính xác “hệ thống biết gì tại mốc nào”, phải quy định rõ ý nghĩa của thời gian ghi nhận và cách xử lý đồng hồ lệch, transaction chồng lấn hoặc sự kiện đến trễ.
+`sequence` defines change order within the same `ConsentKey`. Timestamps serve time queries and correlation, not reliable global ordering across servers. When precise queries like "what did the system know at time T" are needed, define recording-time semantics and handling for clock skew, overlapping transactions, and late events.
 
-## 6. Tách snapshot, lịch sử và sổ lệnh
+## 6. Separate snapshot, history, and command ledger
 
-Một mô hình dữ liệu quan hệ có thể dùng các bảng logic sau:
+A relational data model can use these logical tables:
 
-| Bảng | Khóa hoặc ràng buộc chính | Vai trò |
+| Table | Primary key or constraint | Role |
 | --- | --- | --- |
-| `consent_current` | Khóa chính là `ConsentKey`; có `version` | Snapshot dùng để kiểm tra điều kiện hiện tại |
-| `consent_event` | Duy nhất theo `(ConsentKey, sequence)`; mã sự kiện duy nhất | Lịch sử các thay đổi đã áp dụng |
-| `consent_command` | Duy nhất theo `(tenantId, actorId, idempotencyKey)` | Lưu fingerprint và kết quả lệnh để xử lý retry |
-| `consent_outbox` | Mã thông điệp duy nhất; tham chiếu sự kiện | Chuyển thông báo thay đổi ra ngoài sau commit |
+| `consent_current` | Primary key is `ConsentKey`; has `version` | Snapshot used to check current conditions |
+| `consent_event` | Unique on `(ConsentKey, sequence)`; unique event ID | History of applied changes |
+| `consent_command` | Unique on `(tenantId, actorId, idempotencyKey)` | Stores fingerprint and command result for retries |
+| `consent_outbox` | Unique message ID; references event | Publishes change notifications externally after commit |
 
-Bảng `consent_event` nên lưu cả phiên bản chính sách và điều kiện hiệu lực cần thiết ở thời điểm thay đổi, thay vì chỉ tham chiếu đến một bản ghi có thể bị sửa tại chỗ. Khi dựng lại trạng thái, không lấy cấu hình hiện tại rồi giả định đó là cấu hình tại thời điểm sự kiện cũ.
+`consent_event` should store necessary policy versions and validity conditions at change time, rather than referencing only a mutable record. When reconstructing state, do not inspect current configuration and assume it was the configuration when an old event occurred.
 
-Các ràng buộc tối thiểu cần cân nhắc:
+Minimal constraints to consider:
 
 ```text
 PRIMARY KEY consent_current (ConsentKey)
@@ -167,41 +167,41 @@ CHECK version >= 0
 CHECK state IN (UNSET, GRANTED, REVOKED)
 ```
 
-Đây là ký hiệu thiết kế, không phải migration có thể chạy trực tiếp. Trong triển khai thực tế, `ConsentKey` được mở thành các cột cụ thể và các khóa tham chiếu phải giữ đủ chiều tenant.
+This is design notation, not a runnable migration. In actual implementations, `ConsentKey` expands into concrete columns and foreign references must include full tenant dimensions.
 
-Ràng buộc duy nhất bảo vệ tính duy nhất khi chạy đồng thời. Nó không tự kiểm tra rằng chuỗi trạng thái hợp lệ hoặc rằng sự kiện có đủ bằng chứng. Những điều kiện đó phải được kiểm tra trong đường ghi được kiểm soát.
+Unique constraints protect uniqueness under concurrency. They do not verify that a state sequence is valid or that an event has sufficient evidence. Those conditions must be checked in a controlled write path.
 
-Không cho các dịch vụ khác tùy ý cập nhật trực tiếp `consent_current`. Nếu có nhiều đường ghi, mỗi đường đều phải duy trì cùng bất biến về sự kiện, phiên bản và quyền.
+Do not let other services arbitrarily update `consent_current` directly. If multiple write paths exist, each must maintain the same invariants for events, versions, and authorization.
 
-## 7. Transaction ghi consent và idempotency
+## 7. Consent write transactions and idempotency
 
-### 7.1. Phân biệt retry với một ý định mới
+### 7.1. Distinguish retries from a new intent
 
-`idempotencyKey` nhận diện một lần thực hiện lệnh, không phải nhận diện vĩnh viễn một chủ thể hoặc một mục đích. Client giữ nguyên khóa khi gửi lại cùng lệnh vì chưa nhận được kết quả; một ý định mới phải có khóa mới.
+`idempotencyKey` identifies a single command execution, not permanently identifying a subject or purpose. Clients keep the same key when resending the same command after failing to receive a result; a new intent requires a new key.
 
-Máy chủ tạo fingerprint từ biểu diễn chuẩn của các trường ảnh hưởng đến nghiệp vụ, chẳng hạn:
+The server computes a fingerprint from a canonical representation of business-significant fields, such as:
 
 ```text
 operation + ConsentKey + expectedVersion
 + acceptedPolicyVersion + evidenceReference + requestedParameters
 ```
 
-Fingerprint phải bao gồm đối tượng, thao tác và tham số có ý nghĩa. Chuẩn hóa có quy tắc rõ ràng để cùng một lệnh không bị coi là khác chỉ vì thứ tự thuộc tính JSON. Không đưa thời điểm do máy chủ tự sinh cho mỗi lần thử vào fingerprint.
+The fingerprint must cover target object, operation, and meaningful parameters. Canonicalize consistently so identical commands are not treated as different due to JSON property ordering. Do not include server-generated per-attempt timestamps in the fingerprint.
 
-Quy tắc xử lý:
+Processing rules:
 
-| Tình huống | Kết quả |
-| --- | --- |
-| Cùng khóa, cùng fingerprint, lệnh cũ đã thành công | Trả lại kết quả đã lưu, không áp dụng lại |
-| Cùng khóa nhưng khác fingerprint | Từ chối xung đột; không sửa trạng thái |
-| Khóa mới nhưng `expectedVersion` đã cũ | Từ chối xung đột phiên bản |
-| Khóa mới, quyền và chuyển tiếp hợp lệ | Thực hiện đúng một thay đổi mới |
+| Scenario | Outcome |
+|---|---|
+| Same key, same fingerprint, old command succeeded | Return stored result; do not re-apply |
+| Same key but different fingerprint | Reject conflict; do not modify state |
+| New key but stale `expectedVersion` | Reject version conflict |
+| New key, valid authorization and transition | Execute exactly one new change |
 
-Thời gian lưu sổ lệnh cần phù hợp với khoảng thời gian retry được hỗ trợ. Xóa sổ lệnh quá sớm có thể làm mất khả năng nhận diện một request đã từng thành công. Kiểm tra phiên bản và quy tắc trạng thái vẫn cần tồn tại độc lập với idempotency.
+Command ledger retention must match the supported retry window. Purging the ledger too early can lose the ability to recognize an already-succeeded request. Version checks and state rules must still exist independently of idempotency.
 
-### 7.2. Một đường ghi có khóa theo đối tượng
+### 7.2. An object-locked write path
 
-Mã giả dưới đây mô tả cách xử lý `GRANT`, `WITHDRAW` hoặc `RENEW` bằng transaction cơ sở dữ liệu. Đây là thuật toán, không phải mã Java hoàn chỉnh.
+The pseudocode below describes handling `GRANT`, `WITHDRAW`, or `RENEW` using a database transaction. This is an algorithm, not complete Java code.
 
 ```text
 handle(command, authenticatedActor):
@@ -211,7 +211,7 @@ handle(command, authenticatedActor):
     begin transaction
 
     ensureCurrentRowExists(key, state = UNSET, version = 0)
-    current = lockCurrentRow(key)  // khóa được giữ đến commit/rollback
+    current = lockCurrentRow(key)  // lock held until commit/rollback
 
     authorizeMutation(authenticatedActor, key, command.operation)
 
@@ -225,8 +225,8 @@ handle(command, authenticatedActor):
         return receipt.originalResult
 
     claimCommandKeyWithUniqueConstraint(command, fingerprint)
-    // Nếu gặp khóa trùng do một transaction khác vừa commit:
-    // đọc lại receipt và áp dụng quy tắc replay/xung đột ở trên.
+    // If duplicate key encountered because another transaction just committed:
+    // re-read receipt and apply replay/conflict rules above.
 
     require current.version == command.expectedVersion
     require transitionIsAllowed(current, command)
@@ -245,45 +245,45 @@ handle(command, authenticatedActor):
     return savedCommandResult
 ```
 
-Có một số chi tiết quan trọng trong thuật toán:
+Several important details in the algorithm:
 
-1. **Khóa vẫn phải tồn tại khi chưa có consent.** Chỉ `SELECT ... FOR UPDATE` trên một hàng chưa tồn tại không đủ để bảo đảm hai request đầu tiên được tuần tự hóa theo cách trên. Cần cơ chế tạo hàng `UNSET` có khóa duy nhất, xử lý cạnh tranh tạo hàng rồi khóa hàng đã tồn tại, hoặc dùng cơ chế tương đương của cơ sở dữ liệu.
-2. **Kiểm tra quyền trước khi trả receipt.** Biết một idempotency key không phải là quyền xem kết quả của lệnh. Lần retry vẫn phải được xác thực và kiểm tra quyền hiện tại.
-3. **Receipt thành công và thay đổi consent commit cùng nhau.** Không lưu kết quả thành công ở một transaction khác sau khi cập nhật trạng thái, vì crash ở giữa sẽ làm retry không biết lệnh đã được áp dụng.
-4. **Mọi lỗi trước commit phải rollback.** Không được bắt lỗi ghi sự kiện rồi vẫn commit snapshot. Nếu transaction rollback, cả sự kiện, trạng thái, receipt thành công và outbox của lần thử đó phải không được áp dụng.
-5. **Khóa duy nhất vẫn cần thiết.** Khóa hàng không thay thế ràng buộc duy nhất của sổ lệnh hoặc số thứ tự sự kiện. Một idempotency key có thể bị dùng nhầm cho đối tượng khác; nhánh xung đột phải so fingerprint và không được tiếp tục ghi mù.
+1. **Locks must still exist when consent does not yet exist.** Running `SELECT ... FOR UPDATE` on a nonexistent row alone cannot guarantee two initial requests serialize as above. Use an `UNSET` row creation mechanism with a unique key, handle creation races then lock the existing row, or use an equivalent database mechanism.
+2. **Check authorization before returning receipts.** Knowing an idempotency key is not permission to view the command's outcome. Retries must still be authenticated and checked for current authorization.
+3. **Success receipts and consent changes commit together.** Do not save success outcomes in a separate transaction after updating state, because a crash in between prevents retries from knowing the command was applied.
+4. **Any failure before commit must roll back.** Never catch an event-insert error and still commit the snapshot. On transaction rollback, event, state, success receipt, and outbox for that attempt must all not apply.
+5. **Unique keys remain necessary.** Row locks do not replace unique constraints on command ledgers or event sequences. An idempotency key might be mistakenly reused for another object; the conflict branch compares fingerprints and must not blindly proceed.
 
-Khi dùng cơ chế `INSERT` gặp trùng khóa, cách phục hồi transaction phụ thuộc cơ sở dữ liệu và API truy cập dữ liệu. Cần chọn cách xử lý xung đột được hỗ trợ; không tiếp tục trên một transaction đã bị đánh dấu thất bại. Các đường ghi cũng cần thứ tự lấy khóa nhất quán để giảm deadlock và retry transaction có kiểm soát khi cần.
+When an `INSERT` hits a duplicate key, transaction recovery depends on the database and data-access API. Pick supported conflict-handling patterns; never continue on an aborted transaction. Write paths also need consistent lock ordering to reduce deadlocks and controlled transaction retries when needed.
 
-Có thể dùng optimistic locking thay cho khóa hàng, nhưng khi đó cập nhật có điều kiện theo `version` và các bản ghi sự kiện, receipt, outbox vẫn phải nằm trong cùng transaction. Nếu cập nhật không khớp phiên bản thì rollback, không phát sự kiện thành công.
+Optimistic locking can substitute for row locking, in which case the conditional `version` update and event, receipt, and outbox writes must still sit in the same transaction. On version mismatch, roll back and do not emit success events.
 
-### 7.3. Replay thành công không có nghĩa consent vẫn đang được cấp
+### 7.3. Successful replay does not mean consent is still granted
 
-Giả sử lệnh đồng ý `G1` đã tạo phiên bản 1. Sau đó lệnh rút lại `W1` tạo phiên bản 2. Khi client retry `G1`, server có thể trả lại receipt thành công của phiên bản 1 mà không thay đổi phiên bản 2.
+Suppose grant command `G1` created version 1. Then withdrawal command `W1` created version 2. When the client retries `G1`, the server may return the success receipt for version 1 without altering version 2.
 
-Response nên cho biết đây là kết quả của lệnh nào và phiên bản đã được lệnh đó tạo ra. Client cần đọc trạng thái hiện tại khi cần hiển thị hoặc ra quyết định mới. Dịch vụ gửi bản tin không được xem receipt cũ là bằng chứng consent hiện tại còn hiệu lực.
+The response should state which command and version that result belongs to. Clients must read current state when needing to display status or make new decisions. Newsletter services must not treat an old receipt as evidence that consent is currently valid.
 
-## 8. Theo dõi một chuỗi thao tác cụ thể
+## 8. Tracing a concrete sequence of operations
 
-Giả sử mọi thao tác dưới đây cùng thuộc một `ConsentKey`:
+Assume all operations below belong to the same `ConsentKey`:
 
-| Mốc | Yêu cầu | Kết quả đúng | Snapshot sau xử lý |
+| Time | Request | Correct result | Snapshot after processing |
 | --- | --- | --- | --- |
-| 09:00 | `GRANT`, key `G1`, expected version 0, policy v3 | Tạo sự kiện sequence 1 | `GRANTED`, version 1 |
-| 09:10 | `WITHDRAW`, key `W1`, expected version 1 | Tạo sự kiện sequence 2 | `REVOKED`, version 2 |
-| 09:11 | Retry nguyên lệnh `G1` | Trả receipt của sequence 1, không có sự kiện mới | `REVOKED`, version 2 |
-| 09:12 | Lệnh grant cũ nhưng đổi key thành `G2`, expected version 1 | Từ chối vì phiên bản hiện tại là 2 | `REVOKED`, version 2 |
-| 09:15 | Người dùng chủ động đồng ý lại, key `G3`, expected version 2, policy v4 | Kiểm tra bằng chứng mới rồi tạo sequence 3 | `GRANTED`, version 3 |
+| 09:00 | `GRANT`, key `G1`, expected version 0, policy v3 | Creates event sequence 1 | `GRANTED`, version 1 |
+| 09:10 | `WITHDRAW`, key `W1`, expected version 1 | Creates event sequence 2 | `REVOKED`, version 2 |
+| 09:11 | Retry exact command `G1` | Returns receipt for sequence 1, no new event | `REVOKED`, version 2 |
+| 09:12 | Old grant command with new key `G2`, expected version 1 | Rejected because current version is 2 | `REVOKED`, version 2 |
+| 09:15 | User actively re-consents, key `G3`, expected version 2, policy v4 | Verifies new evidence then creates sequence 3 | `GRANTED`, version 3 |
 
-Sự kiện sequence 3 không sửa sequence 2 thành “chưa từng rút lại”. Nó ghi nhận một quyết định mới. Khoảng sau lần rút lại và trước lần đồng ý lại vẫn phải được giải thích là không có consent dùng được cho mục đích này.
+Event sequence 3 does not rewrite sequence 2 to "never withdrawn". It records a new decision. The window after withdrawal and before re-consent must still be explained as having no usable consent for this purpose.
 
-Nếu một tác vụ đã chạy trong khoảng đó, cần xem log quyết định của tác vụ, phiên bản mà nó đã kiểm tra và mốc cam kết xử lý. Việc xuất hiện một lần đồng ý lại sau này không tự hợp thức hóa hành động đã xảy ra trước đó.
+If a task ran during that window, inspect the task's decision log, the version it checked, and its commit milestone. A later re-consent does not retroactively legitimize actions that occurred earlier.
 
-## 9. Đưa thay đổi tới dịch vụ khác mà không mất sự kiện
+## 9. Delivering changes to other services without losing events
 
-Ghi database xong rồi gọi trực tiếp message broker có một khoảng lỗi: database đã commit nhưng tiến trình dừng trước khi publish. Gọi broker trước commit lại tạo tình huống consumer nhận một sự kiện mà transaction sau đó rollback.
+Writing to the database and then calling a message broker directly leaves a failure gap: the database commits, then the process crashes before publishing. Calling the broker before commit creates the opposite issue where consumers receive an event for a transaction that later rolls back.
 
-Transactional outbox giải quyết khoảng lỗi giữa việc ghi trạng thái và ghi ý định phát thông điệp:
+A transactional outbox resolves the gap between writing state and recording the intent to publish messages:
 
 ```mermaid
 sequenceDiagram
@@ -291,93 +291,93 @@ sequenceDiagram
     participant DB as Database
     participant PUB as Outbox publisher
     participant CON as Consumer
-    API->>DB: BEGIN, khóa và kiểm tra
-    API->>DB: Ghi event + snapshot + receipt + outbox
+    API->>DB: BEGIN, lock and check
+    API->>DB: Write event + snapshot + receipt + outbox
     API->>DB: COMMIT
-    PUB->>DB: Đọc outbox đã commit
-    PUB->>CON: Phát eventId và consent version
-    CON->>CON: Loại trùng và xử lý theo phiên bản
+    PUB->>DB: Read committed outbox
+    PUB->>CON: Publish eventId and consent version
+    CON->>CON: Deduplicate and process by version
 ```
 
-Publisher có thể phát lại khi chưa biết lần phát trước đã thành công hay chưa. Consumer cần cơ chế loại trùng theo mã sự kiện và cập nhật theo phiên bản, thay vì giả định mỗi thông điệp chỉ đến một lần.
+Publishers may resend when unsure if a prior delivery succeeded. Consumers need deduplication by event ID and version-aware updates instead of assuming every message arrives once.
 
-Nếu consumer dựng trạng thái bằng cách áp dụng delta tuần tự, phát hiện khoảng trống phiên bản phải dẫn tới chờ, retry hoặc đồng bộ lại. Nếu mỗi thông điệp mang snapshot đầy đủ và consumer chỉ cần trạng thái mới nhất, có thể bỏ qua phiên bản cũ theo quy tắc đã định nghĩa. Không dùng cách bỏ qua tùy ý này khi consumer cần xử lý mọi chuyển tiếp nghiệp vụ.
+If consumers reconstruct state by applying sequential deltas, detecting a version gap must trigger waiting, retrying, or resyncing. If each message carries a full snapshot and consumers only need the latest state, older versions can be ignored under defined rules. Do not use arbitrary skipping when consumers must process every business transition.
 
-### 9.1. Cache và TOCTOU khi rút lại consent
+### 9.1. Caches and TOCTOU on consent withdrawal
 
-Một cache cập nhật chậm có thể vẫn giữ `GRANTED` sau khi nguồn chính đã ghi `REVOKED`. Việc lưu lịch sử chính xác không tự làm cache hoặc hàng đợi trở nên nhất quán tức thời.
+A slow-updating cache may still hold `GRANTED` after the primary source recorded `REVOKED`. Recording history accurately does not make caches or queues immediately consistent.
 
-Đối với công việc đang chờ:
+For pending jobs:
 
-- Kiểm tra consent cho đúng mục đích và phạm vi tại mốc thực hiện mà sản phẩm quy định.
-- Không chỉ dựa vào việc job đã được tạo khi consent còn hiệu lực.
-- Nếu nguồn quyết định không sẵn sàng, áp dụng quy tắc chặn hoặc chờ đối với hành động bắt buộc phải có consent; không tự chuyển thiếu thông tin thành đồng ý.
-- Ghi phiên bản và kết quả kiểm tra vào dấu vết quyết định của tác vụ.
+- Check consent for the exact purpose and scope at the execution milestone defined by the product.
+- Do not rely solely on the job having been created while consent was valid.
+- If the decision source is unavailable, apply blocking or waiting rules for mandatory-consent actions; do not turn missing information into consent.
+- Record the checked version and result in the task's decision trail.
 
-Một lần đọc ngay trước khi gửi chỉ thu hẹp cửa sổ TOCTOU: consent vẫn có thể bị rút lại giữa lần đọc và tác động bên ngoài. Nếu yêu cầu nghiệp vụ cần ranh giới chặt, phải quy định mốc cam kết và giao thức tuần tự hóa giữa cấp phép thực hiện với rút lại, chẳng hạn một bước cấp phép bền vững dưới cùng cơ chế khóa, rồi một executor có kiểm tra phiên bản hoặc fencing được thực thi tại điểm tạo tác động.
+A single read right before sending only narrows the TOCTOU window: consent can still be withdrawn between that read and external effects. If business requirements demand tight boundaries, define commit milestones and serialization protocols between execution authorization and withdrawal—for instance, a durable authorization step under the same locking mechanism, followed by an executor enforcing version checks or fencing at the point of effect.
 
-Chỉ đính kèm `consentVersion` vào message không tự tạo fencing. Thành phần thực hiện phải thực sự đối chiếu và từ chối phiên bản không còn hợp lệ theo giao thức. Một tác động đã được hệ thống bên ngoài chấp nhận cũng không tự được thu hồi chỉ vì một sự kiện rút lại vừa xuất hiện. Cần xác định rõ thao tác nào còn hủy được, thao tác nào đã qua mốc cam kết và ghi lại kết quả đó.
+Simply attaching `consentVersion` to a message does not create fencing. The executing component must genuinely compare and reject versions no longer valid per protocol. An effect already accepted by an external system also cannot be retracted just because a withdrawal event arrived. Define clearly which operations remain cancelable versus past commit, and log that outcome.
 
-## 10. Bảo vệ tính toàn vẹn và quyền riêng tư của lịch sử
+## 10. Protecting history integrity and privacy
 
-### 10.1. Append-only là một cơ chế kiểm soát, không phải một nhãn
+### 10.1. Append-only is a control mechanism, not a label
 
-Không cung cấp API sửa hoặc xóa tùy ý một sự kiện cũ. Khi cần đính chính, tạo một sự kiện hiệu chỉnh có tham chiếu đến sự kiện gốc, tác nhân, lý do và quyền tương ứng. Luồng hiệu chỉnh phải có ngữ nghĩa rõ ràng khi dựng lại trạng thái; không dùng nó để ngụy tạo hành động đồng ý của người dùng.
+Do not provide APIs to arbitrarily edit or delete old events. When corrections are needed, append a corrective event referencing the original event, actor, reason, and corresponding authorization. Correction flows must have clear semantics during state reconstruction; never use them to fabricate user consent actions.
 
-Ở tầng dữ liệu, có thể phân tách quyền ghi sự kiện, quyền đọc phục vụ nghiệp vụ và quyền quản trị. Quyền truy cập trực tiếp của tài khoản vận hành cần được kiểm soát và có dấu vết riêng. Nếu cùng một tài khoản có thể sửa toàn bộ lịch sử lẫn bằng chứng kiểm tra, khả năng phát hiện sửa đổi sẽ hạn chế.
+At the data layer, separate event-write permissions, business-read permissions, and administrative permissions. Direct access by operational accounts must be controlled and separately audited. If one account can modify both full history and audit evidence, tamper detection is limited.
 
-Chuỗi hash giữa các sự kiện có thể giúp phát hiện thay đổi khi có điểm đối chiếu được bảo vệ độc lập. Nếu kẻ tấn công có thể viết lại toàn bộ chuỗi và mọi điểm đối chiếu, họ có thể tính lại hash. Chữ ký hoặc HMAC cũng cần bảo vệ khóa và quy trình kiểm tra; không thay thế được kiểm soát quyền hay tính hợp lệ của sự kiện đầu vào.
+Hash chains across events can aid tamper detection when independently protected anchors exist. If attackers can rewrite the entire chain and all anchors, they can recompute hashes. Signatures or HMACs also require key protection and verification procedures; they cannot replace access control or input-event validity.
 
-### 10.2. Chỉ lưu bằng chứng cần thiết
+### 10.2. Store only necessary evidence
 
-Không ghi access token, session cookie, mã OTP thô hoặc toàn bộ body request vào sự kiện. Những dữ liệu đó có thể tạo thêm rủi ro chiếm quyền hoặc lộ thông tin mà không giúp dựng lại consent.
+Do not log access tokens, session cookies, raw OTP codes, or full request bodies into events. That data creates takeover or exposure risks without helping reconstruct consent.
 
-Đối với địa chỉ IP, user agent hoặc tài liệu bằng chứng, chỉ thu thập khi có mục đích rõ ràng, phân quyền đọc và thời hạn lưu phù hợp với yêu cầu đã được xác định. Có thể tách kho bằng chứng nhạy cảm khỏi chuỗi sự kiện và dùng `evidenceRef` để liên kết.
+For IP addresses, user agents, or documentary evidence, collect only with clear purpose, restricted read permissions, and retention matching defined requirements. Sensitive evidence stores can be separated from the event stream and linked via `evidenceRef`.
 
-Cần xác định trước điều gì còn giải thích được khi bằng chứng bị xóa theo chính sách lưu trữ. Digest của một tài liệu đã mất không cho phép đọc lại nội dung của tài liệu đó. Không mô tả một sự kiện có hash là đã có đầy đủ bằng chứng nếu hệ thống không còn truy xuất được dữ liệu cần kiểm chứng.
+Define in advance what remains explainable when evidence is purged under retention policy. A digest of a deleted document does not let you read that document's content. Do not describe an event containing a hash as having complete evidence if the data needed for verification is no longer retrievable.
 
-### 10.3. API xem lịch sử cũng phải kiểm tra quyền theo đối tượng
+### 10.3. History-viewing APIs must also check object-level authorization
 
-Người dùng được xem lịch sử của mình không mặc nhiên được xem lịch sử cùng `subjectId` ở một tenant khác. Truy vấn và pagination phải giữ đầy đủ ranh giới tenant và chủ thể.
+A user allowed to view their own history is not implicitly allowed to view history for the same `subjectId` in another tenant. Queries and pagination must enforce full tenant and subject boundaries.
 
-Một trang quản trị có thể cần thông tin điều tra chi tiết hơn giao diện người dùng. Phân quyền và lọc trường ở máy chủ; không tải toàn bộ bằng chứng về trình duyệt rồi chỉ ẩn bằng CSS. Quyền đọc lịch sử và quyền thay đổi consent là hai quyền riêng cần được xét theo ngữ cảnh.
+An admin screen may need richer investigative details than user UIs. Authorize and filter fields on the server; never send full evidence to the browser and merely hide it with CSS. History-read permissions and consent-modification permissions are distinct rights requiring context checks.
 
-## 11. Kiểm thử các tình huống tấn công logic
+## 11. Testing logic attack scenarios
 
-Kiểm thử phải quan sát cả response, snapshot, sự kiện, receipt và thông điệp outbox. Chỉ kiểm tra HTTP status không đủ để phát hiện một request bị báo lỗi nhưng đã ghi trạng thái trái phép.
+Tests must inspect responses, snapshots, events, receipts, and outbox messages. Checking only HTTP statuses fails to catch requests that returned an error after writing unauthorized state.
 
-| Tình huống | Thiết lập hoặc thao tác | Điều cần chứng minh |
+| Scenario | Setup or action | What must be proven |
 | --- | --- | --- |
-| Sửa đối tượng | Người A gửi request với `subjectId` của B | Bị từ chối; không có thay đổi nghiệp vụ cho B |
-| Vượt tenant | Dùng mã đối tượng hợp lệ ở tenant khác | Không đọc được lịch sử và không ghi được consent ngoài phạm vi |
-| Giả mạo tác nhân | Gửi `actorType = ADMIN` hoặc `actorId` khác | Danh tính ghi nhận lấy từ nguồn tin cậy; request không tự nâng quyền |
-| Sửa phiên bản chính sách | Gửi mã bản cũ không còn được phép hoặc mã không tồn tại | Không ghi thành công dưới một phiên bản khác với nội dung thực sự được chấp nhận |
-| Retry đồng thời | Nhiều request cùng key và fingerprint | Một thay đổi, một sự kiện, một receipt thành công; kết quả retry nhất quán |
-| Tái sử dụng key | Cùng key nhưng đổi subject, purpose hoặc operation | Xung đột; không thực hiện payload mới |
-| Request cũ đến sau rút lại | Retry grant cũ, rồi thử grant với key mới nhưng expected version cũ | Cả hai không bật lại consent đã rút |
-| Cạnh tranh phiên bản | Hai lệnh khác nhau cùng expected version | Tối đa một lệnh tạo phiên bản kế tiếp; lệnh còn lại xung đột |
-| Cạnh tranh lần đầu | Hai request khi chưa có `consent_current` | Không tạo hai hàng hiện tại hoặc hai sự kiện cùng sequence |
-| Crash giữa transaction | Gây lỗi sau insert event nhưng trước cập nhật snapshot | Rollback toàn bộ; không còn lịch sử đã áp dụng một nửa |
-| Mất response sau commit | Commit xong nhưng client timeout rồi retry | Trả lại receipt; không lặp sự kiện hoặc gia hạn |
-| Hết hạn nhưng job trễ | Thời gian hiện tại đạt `expiresAt`, snapshot còn `GRANTED` | Predicate hiệu lực chặn tác vụ mà không chờ job |
-| Thông điệp trùng hoặc lệch thứ tự | Phát lại event và đảo thứ tự nhận | Không lặp tác động và không đưa projection về phiên bản cũ |
-| Cache cũ sau rút lại | Giữ cache granted trong lúc nguồn chính đã revoked | Hành vi tuân thủ ranh giới nhất quán đã công bố; đường nhạy cảm không tin cache cũ vô điều kiện |
-| Backdate | Gửi `clientOccurredAt` trước một lần rút lại đã commit | Không tự chèn hiệu lực vào quá khứ hoặc hợp thức hóa xử lý trước đó |
-| Truy cập lịch sử trái phép | Đổi khóa truy vấn hoặc cursor sang đối tượng khác | Quyền được kiểm tra trên đối tượng thực; không lộ bằng chứng |
+| Target tampering | User A sends request with B's `subjectId` | Rejected; no business change for B |
+| Cross-tenant access | Use valid object ID from another tenant | Cannot read history or write consent out of scope |
+| Actor spoofing | Send `actorType = ADMIN` or different `actorId` | Recorded identity comes from trusted source; request cannot self-elevate |
+| Policy version tampering | Send retired old version code or nonexistent code | Cannot commit under a version differing from accepted content |
+| Concurrent retries | Multiple requests with same key and fingerprint | One change, one event, one success receipt; consistent retry results |
+| Key reuse | Same key changing subject, purpose, or operation | Conflict; does not execute new payload |
+| Old request after withdrawal | Retry old grant, then try grant with new key and stale expected version | Neither re-enables withdrawn consent |
+| Version race | Two different commands with same expected version | At most one creates next version; the other conflicts |
+| Initial race | Two requests when `consent_current` does not yet exist | Does not create two current rows or two events with same sequence |
+| Mid-transaction crash | Inject failure after inserting event before updating snapshot | Full rollback; no half-applied history remains |
+| Lost response after commit | Commit completes, client times out then retries | Returns receipt; does not duplicate events or renew |
+| Expired while job delayed | Current time reaches `expiresAt`, snapshot still `GRANTED` | Validity predicate blocks task without waiting for job |
+| Duplicate or out-of-order messages | Replay events and reorder delivery | No duplicate effects; projection never reverts to older version |
+| Stale cache after withdrawal | Cache holds granted while primary source has revoked | Behavior matches published consistency boundary; sensitive paths do not blindly trust stale cache |
+| Backdating | Send `clientOccurredAt` prior to a committed withdrawal | Cannot insert past validity or legitimize earlier processing |
+| Unauthorized history access | Swap query key or cursor to another object | Authorization checked on actual object; no evidence leaked |
 
-Với kiểm thử concurrency, dùng một rào đồng bộ để các request tranh chấp cùng điều kiện ban đầu. Với fault injection, lỗi phải thực sự xảy ra ở các ranh giới ghi và commit cần khảo sát. Sau khi chạy, đếm bản ghi theo khóa nghiệp vụ và đối chiếu phiên bản; đừng chỉ dựa vào thứ tự log của các thread.
+For concurrency tests, use synchronization barriers so competing requests contend on identical initial conditions. For fault injection, errors must occur precisely at the write and commit boundaries under test. Afterward, count records per business key and reconcile versions rather than relying solely on thread log order.
 
-Các kỳ vọng “không có thay đổi” trong bảng nói về dữ liệu nghiệp vụ của consent. Việc ghi một security log về lần thử bị chặn là độc lập và phải tránh lộ thông tin nhạy cảm.
+"No change" expectations in the table refer to consent business data. Recording a security log for blocked attempts is separate and must avoid exposing sensitive details.
 
-## 12. Tiêu chí đánh giá một thiết kế
+## 12. Criteria for evaluating a design
 
-Một thiết kế lịch sử consent có thể được đánh giá bằng các câu hỏi cụ thể:
+A consent history design can be evaluated via concrete questions:
 
-- Từ một `ConsentKey`, có dựng lại được chuỗi thay đổi đã áp dụng và giải thích phiên bản hiện tại không?
-- Mỗi lần đồng ý có dẫn đến đúng nội dung, mục đích, phạm vi và bằng chứng được chấp nhận trong luồng đó không?
-- Một request cũ, một idempotency key bị lạm dụng hoặc hai lệnh chạy đồng thời có thể ghi đè lần rút lại không?
-- Quyền có được kiểm tra cho cả thay đổi, retry và đọc lịch sử theo đúng đối tượng không?
-- Khi transaction lỗi hoặc tiến trình dừng, snapshot, sự kiện, receipt và outbox có cùng kết quả commit hoặc rollback không?
-- Khi consent hết hạn hoặc bị rút lại, dịch vụ tạo tác động dùng ranh giới quyết định nào và có dấu vết kiểm chứng được không?
+- Given a `ConsentKey`, can you reconstruct the chain of applied changes and explain the current version?
+- Does each grant trace back to the exact content, purpose, scope, and evidence accepted in that flow?
+- Can a stale request, an abused idempotency key, or two concurrent commands overwrite a withdrawal?
+- Is authorization checked for mutations, retries, and history reads on the exact target object?
+- When a transaction fails or a process crashes, do snapshot, events, receipts, and outbox share the same commit or rollback fate?
+- When consent expires or is withdrawn, which decision boundary do effect-producing services use, and is there a verifiable trail?
 
-Trả lời được các câu hỏi này bằng dữ liệu và hành vi kiểm thử giúp lịch sử consent trở thành một cơ chế bảo vệ quy tắc nghiệp vụ, đồng thời cung cấp căn cứ điều tra khi có tranh chấp về cách hệ thống đã xử lý một yêu cầu.
+Being able to answer these questions with data and test behavior turns consent history into a mechanism enforcing business rules, while providing an investigative basis whenever disputes arise over how the system handled a request.

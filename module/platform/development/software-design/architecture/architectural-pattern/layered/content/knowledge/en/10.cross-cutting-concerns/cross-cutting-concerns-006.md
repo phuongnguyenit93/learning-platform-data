@@ -1,184 +1,184 @@
-# Xác định lỗi được thử lại, giới hạn thời gian và tránh gây tác động lặp
+# Identifying Retryable Errors, Setting Time Limits, and Avoiding Duplicate Side Effects
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Các mối quan tâm xuyên tầng**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, với presentation tiếp nhận yêu cầu, application điều phối ca sử dụng, business/domain bảo vệ quy tắc và data access/infrastructure giao tiếp với hệ thống lưu trữ hoặc dịch vụ bên ngoài. Trọng tâm ở đây là xử lý lỗi tạm thời một cách có kiểm soát: xác định lỗi nào có thể thử lại, đặt giới hạn thời gian và bảo đảm việc thử lại không tạo ra tác động nghiệp vụ trùng lặp.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Cross-Cutting Concerns** chapter. The module focuses on organizing software in a layered architecture, where presentation accepts requests, application coordinates use cases, business/domain protects rules, and data access/infrastructure communicates with storage systems or external services. The focus here is handling transient failures in a controlled way: identifying which errors may be retried, setting time limits, and ensuring retries do not produce duplicate business effects.
 
-Mạng có thể chập chờn, dịch vụ phụ thuộc có thể quá tải, database có thể tạm thời từ chối kết nối. Thử lại giúp vượt qua một số lỗi thoáng qua, nhưng mỗi lần thử cũng tiêu tốn thời gian và tài nguyên. Đặc biệt, timeout không chứng minh thao tác chưa xảy ra: server có thể đã commit dữ liệu nhưng phản hồi bị mất trên đường về. Vì vậy, retry chỉ an toàn khi có chính sách lỗi, giới hạn thời gian và cơ chế bảo vệ tính lặp phù hợp.
+Networks can be flaky, dependent services can be overloaded, and databases can temporarily refuse connections. Retrying helps overcome some transient errors, yet every attempt also consumes time and resources. In particular, a timeout does not prove an operation did not occur: the server may have committed data while the response was lost on the way back. Therefore, retries are only safe when backed by a suitable error policy, time limits, and duplicate-protection mechanism.
 
-## 1. Vì sao không thể thử lại mọi lỗi?
+## 1. Why Not Every Error Can Be Retried?
 
-Một yêu cầu có thể thất bại vì nhiều nguyên nhân khác nhau:
+A request can fail for many different reasons:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý thường phù hợp |
+| Error Category | Examples | Typically Appropriate Handling |
 |---|---|---|
-| Lỗi đầu vào hoặc quy tắc nghiệp vụ | Thiếu trường, số lượng âm, đơn hàng không hợp lệ | Trả lỗi; sửa dữ liệu hoặc điều kiện trước khi gửi lại |
-| Lỗi xác thực/phân quyền | Token hết hạn, người gọi không có quyền | Làm mới thông tin xác thực hoặc xử lý quyền; không retry mù |
-| Lỗi tạm thời của hạ tầng | Kết nối bị reset, database tạm quá tải | Có thể retry có giới hạn nếu thao tác an toàn |
-| Quá tải hoặc giới hạn tốc độ | HTTP 429, dịch vụ tạm thời không nhận thêm tải | Tôn trọng thời gian chờ, giảm tốc độ và retry nếu còn deadline |
-| Lỗi cấu hình hoặc lỗi lập trình | Sai URL, thiếu cấu hình, lỗi null, truy vấn sai | Sửa nguyên nhân; retry thường chỉ lặp lại thất bại |
-| Kết quả không xác định | Client timeout sau khi gửi yêu cầu ghi | Kiểm tra trạng thái hoặc retry bằng cơ chế idempotency |
+| Input or business rule errors | Missing field, negative quantity, invalid order | Return error; fix data or conditions before resending |
+| Authentication/authorization errors | Expired token, caller lacks permission | Refresh credentials or address permissions; do not retry blindly |
+| Transient infrastructure errors | Connection reset, database temporarily overloaded | May retry with bounds if the operation is safe |
+| Overload or rate limiting | HTTP 429, service temporarily not accepting more load | Respect wait time, reduce rate, and retry if deadline remains |
+| Configuration or programming errors | Wrong URL, missing config, null error, invalid query | Fix root cause; retrying usually just repeats the failure |
+| Ambiguous outcome | Client timeout after sending a write request | Check status or retry using an idempotency mechanism |
 
-Một lỗi chỉ nên được thử lại khi có cơ sở cho rằng nguyên nhân có thể biến mất sau một khoảng chờ. Ví dụ, connection reset hoặc HTTP 503 có thể là tạm thời. Ngược lại, HTTP 400 do dữ liệu không hợp lệ sẽ không tự biến thành thành công sau vài giây.
+An error should only be retried when there is reason to believe the cause may disappear after waiting. For example, a connection reset or HTTP 503 may be temporary. Conversely, HTTP 400 caused by invalid data will not turn into success after a few seconds.
 
-Không nên chỉ dựa vào loại exception tổng quát. Cùng một `IOException` có thể biểu thị kết nối bị ngắt tạm thời hoặc một lỗi cấu hình cố định. Chính sách retry cần dựa trên loại lỗi cụ thể, giai đoạn thao tác, trạng thái của hệ thống và khả năng lặp an toàn.
+Do not rely solely on a generic exception type. The same `IOException` can represent a temporarily dropped connection or a permanent configuration mistake. Retry policies must be based on the specific error type, stage of operation, system state, and safety of repetition.
 
-## 2. Phân loại lỗi có thể retry
+## 2. Classifying Retryable Errors
 
-Trước khi thêm retry, hãy xác định rõ các trường hợp được phép thử lại và trường hợp phải dừng.
+Before adding retries, clearly define which cases are eligible for retry and which must stop.
 
-### 2.1. Lỗi thường có thể retry
+### 2.1. Errors That Are Usually Retryable
 
-Tùy dịch vụ và ngữ cảnh, các trường hợp sau có thể là lỗi tạm thời:
+Depending on the service and context, the following cases may be transient errors:
 
-- Kết nối mạng bị reset hoặc tạm thời không thiết lập được.
-- Một số lỗi timeout khi gọi dịch vụ phụ thuộc.
-- HTTP 429 khi bị giới hạn tốc độ, nếu có thể chờ theo hướng dẫn.
-- HTTP 502, 503 hoặc 504 trong một số hệ thống gateway/service.
-- Deadlock hoặc serialization failure của database, nếu toàn bộ transaction có thể chạy lại an toàn.
-- Một lỗi tạm thời được dịch vụ phụ thuộc công bố rõ là có thể thử lại.
+- Network connection reset or temporarily unable to establish.
+- Certain timeout errors when calling a dependent service.
+- HTTP 429 when rate-limited, if waiting per guidance is possible.
+- HTTP 502, 503, or 504 in some gateway/service setups.
+- Database deadlock or serialization failure, if the entire transaction can safely re-run.
+- A transient error explicitly documented by a dependent service as safe to retry.
 
-Đây là danh sách gợi ý, không phải quy tắc áp dụng cho mọi hệ thống. Ví dụ, HTTP 503 có thể là sự cố kéo dài; retry liên tục chỉ làm tăng tải. Một lỗi HTTP 500 có thể do bug cố định và cần điều tra, không mặc định retry.
+This is a suggestive list, not a rule applicable to every system. For example, HTTP 503 may indicate a prolonged outage; continuous retries only add load. HTTP 500 may stem from a permanent bug requiring investigation rather than automatic retries.
 
-### 2.2. Lỗi thường không nên retry
+### 2.2. Errors That Usually Should Not Be Retried
 
-Các lỗi sau thường cần dừng và trả kết quả phù hợp:
+The following errors typically need to stop and return an appropriate result:
 
-- Dữ liệu đầu vào sai hoặc vi phạm validation.
-- Không đủ quyền truy cập.
-- Tài nguyên không tồn tại, trừ khi có quy trình eventual consistency đã được xác định.
-- Quy tắc nghiệp vụ từ chối thao tác, ví dụ đơn hàng đã bị hủy hoặc tồn kho không đủ.
-- Lỗi lập trình, lỗi cấu hình hoặc lỗi schema không tương thích.
-- Một thao tác không idempotent mà kết quả lần trước chưa rõ và không có cơ chế chống lặp.
+- Invalid input data or validation violations.
+- Insufficient access permissions.
+- Resource does not exist, unless a defined eventual consistency flow exists.
+- Business rules reject the operation, such as an order already cancelled or insufficient stock.
+- Programming errors, configuration errors, or incompatible schemas.
+- A non-idempotent operation whose previous outcome is unknown and which lacks duplicate protection.
 
-Không nên retry mọi exception chỉ vì chúng được bọc trong một kiểu exception chung. Cần phân biệt lỗi kỹ thuật có thể hồi phục với lỗi nghiệp vụ và lỗi cần sửa cấu hình.
+Do not retry every exception simply because it is wrapped in a generic exception type. Distinguish recoverable technical errors from business errors and configuration fixes.
 
-### 2.3. HTTP method không đủ để quyết định mọi trường hợp
+### 2.3. HTTP Methods Alone Are Not Enough
 
-Theo ngữ nghĩa HTTP, GET, HEAD, PUT và DELETE được định nghĩa là các method idempotent; lặp cùng một yêu cầu không làm thay đổi thêm trạng thái mong muốn sau lần đầu. Tuy vậy, implementation vẫn phải tuân thủ ngữ nghĩa đó. Một endpoint GET có side effect ngoài ý muốn hoặc một endpoint PUT cộng dồn dữ liệu thay vì thay thế trạng thái có thể không an toàn khi retry.
+Under HTTP semantics, GET, HEAD, PUT, and DELETE are defined as idempotent methods; repeating the same request leaves no additional unintended state changes after the first call. However, implementations must still honor those semantics. A GET endpoint with unintended side effects or a PUT endpoint that accumulates data instead of replacing state may be unsafe to retry.
 
-POST thường tạo tài nguyên hoặc thực hiện hành động, nên không mặc định an toàn để gửi lại. Nếu client không biết server đã xử lý hay chưa, gửi lại POST có thể tạo hai đơn hàng hoặc hai lần thanh toán. Có thể làm POST an toàn hơn bằng idempotency key và cơ chế lưu kết quả đã xử lý.
+POST usually creates a resource or performs an action, so it is not safe to resend by default. If the client does not know whether the server processed it, resending POST can create two orders or two payments. POST can be made safer via an idempotency key and a mechanism that stores processed results.
 
-## 3. Đặt timeout và deadline
+## 3. Setting Timeouts and Deadlines
 
-Retry mà không có timeout có thể khiến request chờ vô hạn. Timeout giới hạn thời gian chờ của một thao tác; deadline giới hạn tổng thời gian mà toàn bộ ca sử dụng được phép tiêu tốn.
+Retrying without a timeout can cause a request to wait indefinitely. A timeout limits the wait time of a single operation; a deadline limits the total time the entire use case is allowed to consume.
 
-### 3.1. Các loại timeout
+### 3.1. Types of Timeouts
 
-Khi gọi HTTP hoặc truy cập database, cần phân biệt các khoảng thời gian:
+When making HTTP calls or accessing a database, distinguish these intervals:
 
-- **Connection timeout:** thời gian tối đa để thiết lập kết nối.
-- **Read/response timeout:** thời gian chờ dữ liệu phản hồi hoặc lần đọc tiếp theo.
-- **Call/request timeout:** giới hạn tổng thời gian cho một lần gọi, nếu client hỗ trợ.
-- **Pool acquisition timeout:** thời gian tối đa chờ lấy connection từ pool.
-- **Transaction/query timeout:** giới hạn thời gian của giao dịch hoặc truy vấn theo cấu hình hỗ trợ.
+- **Connection timeout:** maximum time to establish a connection.
+- **Read/response timeout:** time waiting for response data or the next read.
+- **Call/request timeout:** overall time limit for a single call, if supported by the client.
+- **Pool acquisition timeout:** maximum time waiting to borrow a connection from a pool.
+- **Transaction/query timeout:** time limit on a transaction or query according to supported configuration.
 
-Tên và ngữ nghĩa chính xác phụ thuộc thư viện client, driver và framework. Cần đọc cấu hình của công cụ đang dùng thay vì giả định mọi thuộc tính có cùng ý nghĩa.
+Exact names and semantics depend on the client library, driver, and framework. Read the configuration documentation for the tool in use rather than assuming all properties share the same meaning.
 
-Timeout nên phản ánh mục tiêu của ca sử dụng và khả năng của dịch vụ phụ thuộc. Đặt timeout quá dài khiến thread, connection và request context bị giữ lâu. Đặt quá ngắn làm tăng lỗi giả khi hệ thống vẫn có thể phản hồi trong điều kiện bình thường.
+Timeouts should reflect the use case's goals and the dependent service's capability. Setting timeouts too high holds threads, connections, and request contexts for too long. Setting them too low increases false failures when the system can still respond under normal conditions.
 
-### 3.2. Deadline tổng cho cả chuỗi gọi
+### 3.2. Overall Deadline for the Entire Call Chain
 
-Giả sử API phải trả lời trong tối đa 2 giây. Nếu mỗi lần gọi dịch vụ kho có timeout 2 giây và ứng dụng thử lại ba lần, một request có thể kéo dài vượt xa giới hạn của API. Vì vậy, cần có ngân sách thời gian chung (deadline budget).
+Suppose an API must respond within at most 2 seconds. If each call to the inventory service has a 2-second timeout and the application retries three times, a single request can stretch far beyond the API's limit. Therefore, a shared time budget (deadline budget) is needed.
 
-Ví dụ một luồng:
+Example flow:
 
 ```text
 Client deadline: 2.0 s
        |
        v
-Application: còn 1.8 s
+Application: 1.8 s remaining
        |
-       +--> Inventory call: tối đa 500 ms
-       |       retry nếu còn ngân sách
+       +--> Inventory call: max 500 ms
+       |       retry if budget remains
        |
-       +--> Pricing call: tối đa 400 ms
+       +--> Pricing call: max 400 ms
        |
-       +--> Lưu database: tối đa 500 ms
+       +--> Database save: max 500 ms
        |
        v
-Trả kết quả trước deadline
+Return result before deadline
 ```
 
-Đây là con số minh họa. Khi thiết kế thật, cần dành thời gian cho xử lý nội bộ, serialization và gửi phản hồi. Timeout của dependency phải nhỏ hơn hoặc phù hợp với phần ngân sách còn lại, để application còn cơ hội xử lý lỗi và trả kết quả.
+These numbers are illustrative. In a real design, reserve time for internal processing, serialization, and sending the response. A dependency's timeout must be smaller than or aligned with the remaining budget so the application still has an opportunity to handle errors and return a result.
 
-Nếu một service gọi tiếp service khác, nên truyền deadline hoặc thời gian còn lại qua context/header theo hợp đồng nội bộ. Không nên để mỗi tầng tự bắt đầu một timeout đầy đủ mới; cách đó có thể làm tổng thời gian vượt xa kỳ vọng của caller.
+If one service calls another service, propagate the deadline or remaining time via context/headers according to internal contracts. Do not let each layer start a fresh full timeout on its own; doing so can push total duration far past caller expectations.
 
-Dùng đồng hồ đơn điệu như `System.nanoTime()` để đo thời lượng trong tiến trình Java, vì đồng hồ lịch có thể bị điều chỉnh. Không dùng timestamp lịch để tính khoảng thời gian timeout.
+Use a monotonic clock such as `System.nanoTime()` to measure elapsed duration within a Java process, since wall clocks can be adjusted. Do not use calendar timestamps to compute timeout durations.
 
-## 4. Thiết kế retry có giới hạn
+## 4. Designing Bounded Retries
 
-Một chính sách retry cần quy định ít nhất:
+A retry policy must specify at least:
 
-- Những lỗi nào được thử lại.
-- Số lần thử tối đa, tính cả lần đầu hay chỉ lần lặp.
-- Khoảng chờ giữa các lần thử.
-- Deadline tổng hoặc thời gian tối đa dành cho retry.
-- Điều kiện dừng sớm khi không còn đủ thời gian.
-- Cách xử lý khi caller hủy hoặc thread bị interrupt.
-- Thao tác có an toàn khi lặp hay không.
+- Which errors are retried.
+- Maximum number of attempts, clarifying whether that includes the initial attempt or only retries.
+- Wait interval between attempts.
+- Overall deadline or maximum time allocated to retries.
+- Early-stop condition when insufficient time remains.
+- Behavior when the caller cancels or the thread is interrupted.
+- Whether the operation is safe to repeat.
 
-### 4.1. Exponential backoff
+### 4.1. Exponential Backoff
 
-Nếu thử lại liên tục với khoảng chờ cố định quá ngắn, nhiều client có thể cùng dồn yêu cầu vào một dịch vụ đang quá tải. Exponential backoff tăng khoảng chờ sau mỗi lần thất bại:
+Retrying repeatedly with a short fixed delay can cause many clients to flood an already overloaded service. Exponential backoff increases the wait interval after each failure:
 
 \[
-d_n = min(d_{max}, d_0 	imes 2^{n-1})
+d_n = min(d_{max}, d_0 \times 2^{n-1})
 \]
 
-Trong đó `d_0` là khoảng chờ ban đầu, `d_max` là giới hạn tối đa và `n` là số thứ tự lần thử lại.
+Where `d_0` is the initial delay, `d_max` is the maximum cap, and `n` is the retry attempt number.
 
-Ví dụ với khoảng chờ ban đầu 100 ms và giới hạn 1.000 ms, các khoảng chờ cơ sở có thể là 100, 200, 400, 800, 1.000 ms. Số lần thử và các khoảng chờ phải phù hợp deadline của ca sử dụng.
+For example, with an initial delay of 100 ms and a cap of 1,000 ms, base wait intervals can be 100, 200, 400, 800, 1,000 ms. The number of attempts and wait intervals must fit within the use case's deadline.
 
-### 4.2. Jitter để tránh đồng bộ retry
+### 4.2. Jitter to Avoid Synchronized Retries
 
-Nếu hàng nghìn client cùng thất bại tại một thời điểm và đều retry sau đúng 1 giây, chúng có thể tạo ra một đợt tải mới cùng lúc. Jitter thêm độ ngẫu nhiên vào khoảng chờ để phân tán thời điểm retry.
+If thousands of clients fail at the same moment and all retry after exactly 1 second, they can trigger another simultaneous load spike. Jitter adds randomness to the wait interval to spread out retry timings.
 
-Một cách đơn giản là chọn ngẫu nhiên khoảng chờ trong một khoảng từ 0 đến giá trị backoff đã tính. Một số thư viện dùng full jitter, equal jitter hoặc decorrelated jitter. Chọn chiến lược nhất quán và đặt giới hạn trên để không vượt deadline.
+A simple approach is picking a random wait between 0 and the computed backoff value. Some libraries use full jitter, equal jitter, or decorrelated jitter. Choose a consistent strategy and set an upper bound so the deadline is not exceeded.
 
-### 4.3. Số lần thử và tổng thời gian
+### 4.3. Attempt Count and Total Time
 
-Không nên đặt số lần retry quá cao chỉ để “tăng khả năng thành công”. Mỗi lần thử tiêu thụ connection, thread, CPU và tải của dependency. Nếu lỗi là quá tải, retry dày có thể làm tình hình tệ hơn.
+Do not set the retry count excessively high merely to "increase the chance of success." Every attempt consumes connections, threads, CPU, and dependency capacity. If the failure is overload, dense retries can worsen the situation.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Tham số | Giá trị ví dụ |
+| Parameter | Example Value |
 |---|---:|
-| Tổng số lần gọi tối đa, gồm lần đầu | 3 |
-| Backoff ban đầu | 100 ms |
-| Backoff tối đa | 500 ms |
-| Jitter | Có |
-| Deadline cho dependency | 1.2 giây |
-| Lỗi được retry | Một số lỗi kết nối và 503/504 đã xác định |
-| Lỗi dừng ngay | Validation, authorization, lỗi nghiệp vụ |
+| Maximum total calls, including initial | 3 |
+| Initial backoff | 100 ms |
+| Maximum backoff | 500 ms |
+| Jitter | Yes |
+| Dependency deadline | 1.2 seconds |
+| Retryable errors | Selected connection errors and identified 503/504 |
+| Immediate stop errors | Validation, authorization, business errors |
 
-Không sao chép nguyên các giá trị này cho mọi hệ thống. Cần dựa trên latency thực tế, SLO, timeout của caller và khả năng chịu tải của dependency.
+Do not copy these values verbatim for every system. Base them on actual latency, SLOs, caller timeouts, and the dependency's load capacity.
 
-### 4.4. Tôn trọng Retry-After
+### 4.4. Respecting Retry-After
 
-Khi server trả HTTP 429 hoặc 503, response có thể chứa header `Retry-After` cho biết thời điểm hoặc khoảng thời gian nên chờ trước khi gửi lại. Client nên tôn trọng hướng dẫn này trong giới hạn deadline và chính sách của mình. Không nên retry sớm hơn chỉ vì backoff nội bộ ngắn hơn.
+When a server returns HTTP 429 or 503, the response may contain a `Retry-After` header indicating a timestamp or duration to wait before resending. The client should honor this guidance within its deadline and policy. Do not retry sooner just because internal backoff is shorter.
 
-Nếu `Retry-After` vượt quá deadline của request hiện tại, hãy dừng và trả kết quả phù hợp thay vì giữ request chờ quá lâu. Với công việc nền có thể chạy lâu, có thể lên lịch lại thay vì giữ thread chờ.
+If `Retry-After` exceeds the current request's deadline, stop and return an appropriate result rather than holding the request waiting too long. For background work that can run longer, reschedule it instead of blocking a thread.
 
-## 5. Timeout không chứng minh thao tác chưa xảy ra
+## 5. Timeout Does Not Prove the Operation Did Not Occur
 
-Đây là điểm quan trọng nhất khi retry thao tác ghi.
+This is the most critical point when retrying write operations.
 
-Giả sử client gửi yêu cầu tạo đơn hàng. Server nhận yêu cầu, ghi đơn hàng và commit database. Nhưng response bị mất trên mạng. Client hết thời gian chờ và nhận timeout. Từ góc nhìn client, kết quả chưa rõ; từ góc nhìn server, đơn hàng đã được tạo.
+Suppose a client sends a request to create an order. The server receives the request, inserts the order, and commits to the database. However, the response is lost on the network. The client times out. From the client's perspective, the outcome is unknown; from the server's perspective, the order has been created.
 
-Nếu client gửi lại cùng yêu cầu và server tạo đơn mới, một hành động của người dùng tạo ra hai đơn hàng.
+If the client resends the same request and the server creates a new order, one user action produces two orders.
 
-Có thể xảy ra ba tình huống:
+Three situations can occur:
 
-1. Request chưa tới server: thao tác chưa được thực hiện.
-2. Request đã tới nhưng server thất bại trước commit: thao tác có thể chưa hoàn tất.
-3. Server đã commit nhưng response bị mất: thao tác đã hoàn tất dù client không nhận được kết quả.
+1. Request never reached the server: the operation was not performed.
+2. Request arrived yet the server failed before commit: the operation may not have completed.
+3. Server committed yet the response was lost: the operation completed even though the client did not receive the result.
 
-Timeout chỉ nói rằng caller không nhận được kết quả đúng hạn. Nó không cho biết chắc chắn tình huống nào đã xảy ra. Do đó, cần cơ chế idempotency hoặc tra cứu trạng thái trước khi lặp lại một thao tác ghi.
+A timeout only states that the caller did not receive a result on time. It does not reliably tell which situation occurred. Hence, an idempotency mechanism or state lookup is required before repeating a write operation.
 
-## 6. Idempotency: lặp yêu cầu nhưng không lặp tác động
+## 6. Idempotency: Repeating Requests Without Repeating Effects
 
-Một thao tác idempotent có thể được thực hiện nhiều lần với cùng định danh yêu cầu mà vẫn tạo ra cùng một kết quả nghiệp vụ như thực hiện một lần.
+An idempotent operation can be executed multiple times with the same request identifier while producing the same business outcome as executing it once.
 
-Ví dụ, client gửi header:
+For example, the client sends a header:
 
 ```http
 POST /orders
@@ -186,24 +186,24 @@ Idempotency-Key: 4c8e2a1b-...
 Content-Type: application/json
 ```
 
-Server dùng key này để nhận diện lần thực hiện logic. Nếu request cùng key đã hoàn tất, server trả lại kết quả đã lưu thay vì tạo đơn hàng mới.
+The server uses this key to identify the logical execution. If a request with the same key has already completed, the server returns the stored result instead of creating a new order.
 
-### 6.1. Lưu key và kết quả một cách nguyên tử
+### 6.1. Storing Keys and Results Atomically
 
-Một bảng lưu idempotency record có thể chứa:
+A table storing idempotency records can contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `scope` | Phạm vi key, ví dụ tenant hoặc người dùng |
-| `idempotency_key` | Khóa do client tạo cho một hành động logic |
-| `request_hash` | Dấu vân tay payload để phát hiện dùng lại key sai nội dung |
-| `status` | Trạng thái đang xử lý hoặc đã hoàn tất |
-| `response_data` | Kết quả cần trả lại khi request được gửi lại |
-| `created_at`, `expires_at` | Thời điểm tạo và chính sách lưu giữ |
+| `scope` | Key scope, such as tenant or user |
+| `idempotency_key` | Client-generated key for one logical action |
+| `request_hash` | Payload fingerprint to detect key reuse with mismatched content |
+| `status` | In-progress or completed status |
+| `response_data` | Result to return when the request is resent |
+| `created_at`, `expires_at` | Creation timestamp and retention policy |
 
-Cần có ràng buộc unique trên tổ hợp scope và key. Nếu hai request cùng key đến đồng thời, database phải giúp chỉ một request chiếm quyền xử lý. Việc ghi idempotency record, tạo đơn hàng và lưu kết quả nên được tổ chức trong một transaction phù hợp để không có record hoàn tất nhưng thiếu dữ liệu nghiệp vụ, hoặc có đơn hàng nhưng không có thông tin nhận diện lần xử lý.
+A unique constraint is needed across scope and key. If two requests with the same key arrive concurrently, the database must ensure only one request claims processing ownership. Recording the idempotency record, creating the order, and storing the result should be structured inside an appropriate transaction so there is neither a completed record missing business data nor an order without an execution identifier.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 handleCreateOrder(key, request):
@@ -226,31 +226,31 @@ handleCreateOrder(key, request):
     return response
 ```
 
-Đây là luồng khái niệm. Khi triển khai, cần xử lý xung đột unique khi insert đồng thời, trạng thái IN_PROGRESS, transaction rollback và việc đọc record đang được transaction khác tạo. Không nên chỉ dùng thao tác “kiểm tra key rồi mới insert” mà không có ràng buộc nguyên tử, vì hai request có thể cùng kiểm tra thấy key chưa tồn tại.
+This is a conceptual flow. During implementation, handle concurrent unique-insert conflicts, `IN_PROGRESS` states, transaction rollbacks, and reading records being created by another transaction. Do not rely on a "check key then insert" pattern without atomic constraints, as two requests can both check and see the key absent.
 
-Nếu cùng key nhưng payload khác, server nên từ chối thay vì âm thầm trả kết quả của request cũ. Key cần được tạo mới cho hành động logic mới; client phải giữ nguyên key khi retry cùng một hành động.
+If the same key arrives with a different payload, the server should reject it rather than silently returning the old request's result. A new key must be generated for a new logical action; the client must preserve the same key when retrying the same action.
 
-### 6.2. Phạm vi và thời gian lưu key
+### 6.2. Key Scope and Retention Period
 
-Idempotency key cần được gắn với phạm vi thích hợp. Hai người dùng khác nhau có thể tạo cùng chuỗi key; do đó thường kết hợp key với tenant, tài khoản hoặc client identity.
+Idempotency keys must be bound to an appropriate scope. Two different users might generate the same key string; therefore, keys are usually combined with tenant, account, or client identity.
 
-Thời gian lưu key phải dài hơn khoảng thời gian mà client hoặc hệ thống có thể retry. Nếu xóa key quá sớm, request cũ được gửi lại có thể tạo tác động lần nữa. Nếu lưu mãi mãi, bảng có thể tăng không giới hạn. Chọn retention theo loại nghiệp vụ, thời gian retry và yêu cầu đối soát.
+Key retention must exceed the window during which a client or system can retry. Deleting keys too early lets a resent old request apply its effect again. Keeping them forever can cause unbounded table growth. Choose retention based on business type, retry window, and reconciliation needs.
 
-Với thao tác tài chính hoặc hành động có hậu quả lớn, cần chính sách lưu giữ và tra cứu bền vững hơn so với một thao tác tìm kiếm thông thường.
+For financial operations or high-impact actions, stronger retention and lookup durability are needed than for ordinary search operations.
 
-### 6.3. Idempotency ở client và provider bên ngoài
+### 6.3. Idempotency in Clients and External Providers
 
-Khi gọi cổng thanh toán hoặc dịch vụ bên ngoài, nếu provider hỗ trợ idempotency key, hãy truyền cùng một key cho mọi lần retry của cùng một khoản thanh toán. Nếu provider không hỗ trợ, cần một cơ chế đối soát hoặc truy vấn trạng thái trước khi gửi lại; không thể giả định timeout có nghĩa là thanh toán chưa xảy ra.
+When calling a payment gateway or external service, if the provider supports an idempotency key, pass the same key across all retries of the same payment. If the provider does not support one, you need a reconciliation or status query mechanism before resending; you cannot assume a timeout means the payment did not happen.
 
-Idempotency ở API của chính mình không tự động bảo đảm dịch vụ downstream cũng idempotent. Mỗi ranh giới có side effect cần một hợp đồng chống lặp phù hợp.
+Idempotency on your own API does not automatically guarantee downstream services are idempotent as well. Every boundary with side effects needs an appropriate duplicate-protection contract.
 
-## 7. Kết hợp retry với transaction
+## 7. Combining Retries with Transactions
 
-Retry và transaction cần được phối hợp đúng thứ tự. Một sai lầm là đặt vòng lặp retry bên trong transaction dài, khiến connection và lock được giữ trong lúc chờ.
+Retries and transactions must be coordinated in the right order. One mistake is placing a retry loop inside a long transaction, causing connections and locks to be held while waiting.
 
-Với lỗi serialization hoặc deadlock của database, thông thường cần rollback transaction thất bại rồi thử lại toàn bộ đơn vị công việc trong một transaction mới. Không nên tiếp tục dùng persistence context hoặc transaction đã bị đánh dấu rollback-only.
+For database serialization errors or deadlocks, it is normally necessary to roll back the failed transaction and retry the entire unit of work in a new transaction. Do not continue using a persistence context or transaction already marked rollback-only.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 Retry boundary
@@ -266,94 +266,93 @@ Retry boundary
            Success -> commit
 ```
 
-Trong Spring, có thể đặt retry ở một bean điều phối bên ngoài và transaction ở một bean xử lý một lần thử, để mỗi lần gọi transaction method đi qua proxy. Hoặc dùng cơ chế retry/transaction đã được tích hợp và kiểm tra thứ tự interceptor. Điều quan trọng là mỗi lần thử lại phải có transaction mới nếu transaction trước đã rollback.
+In Spring, retry can be placed on an outer orchestrating bean and the transaction on a single-attempt bean, ensuring each call to the transactional method passes through the proxy. Alternatively, use integrated retry/transaction mechanisms and verify interceptor ordering. What matters is that each retry starts a fresh transaction if the previous one rolled back.
 
-Không phải mọi lỗi database đều nên retry. Chỉ retry các lỗi xung đột/tạm thời đã xác định như deadlock hoặc serialization failure, giới hạn số lần và bảo đảm toàn bộ ca sử dụng có thể chạy lại an toàn. Nếu thao tác đã gọi side effect bên ngoài trước khi lỗi database xảy ra, retry toàn bộ có thể lặp side effect. Hãy đưa side effect sang outbox hoặc cơ chế phù hợp sau commit.
+Not every database error should be retried. Only retry identified transient/contention errors such as deadlocks or serialization failures, cap attempts, and ensure the entire use case can safely re-run. If the operation already triggered external side effects before the database error occurred, retrying the whole operation can repeat those side effects. Move side effects to an outbox or an appropriate post-commit mechanism.
 
-## 8. Đặt retry ở đúng tầng
+## 8. Placing Retries in the Right Layer
 
-Retry là một chính sách kỹ thuật xuyên tầng, nhưng nên được đặt gần nơi hiểu rõ lỗi và khả năng lặp của thao tác.
+Retry is a cross-cutting technical policy, yet it should sit close to where the error and repeatability of the operation are best understood.
 
-| Vị trí | Khi phù hợp | Điều cần tránh |
+| Location | When Appropriate | What to Avoid |
 |---|---|---|
-| HTTP client adapter | Gọi một dependency và biết loại lỗi mạng/HTTP có thể retry | Retry mọi request mà không xét method và idempotency |
-| Persistence adapter | Retry một số lỗi database có thể hồi phục theo chính sách | Retry truy vấn/lưu tùy tiện trong transaction đã hỏng |
-| Application service | Điều phối retry cho toàn bộ ca sử dụng khi cần chạy lại transaction | Lặp side effect hoặc giữ transaction trong lúc backoff |
-| Message consumer | Retry xử lý message khi broker và consumer có chính sách redelivery | Xử lý lặp mà không có deduplication/idempotency |
-| Controller | Thường chỉ chuyển lỗi thành response và mã trạng thái | Đặt vòng lặp retry làm kéo dài request và che giấu lỗi |
+| HTTP client adapter | Calling a dependency and knowing which network/HTTP errors are retryable | Retrying every request without checking method and idempotency |
+| Persistence adapter | Retrying certain recoverable database errors per policy | Retrying queries/saves arbitrarily inside a broken transaction |
+| Application service | Coordinating retries for an entire use case when re-running a transaction is needed | Repeating side effects or holding a transaction during backoff |
+| Message consumer | Retrying message processing when broker and consumer have a redelivery policy | Processing duplicates without deduplication/idempotency |
+| Controller | Usually only turns errors into responses and status codes | Placing retry loops that prolong requests and mask failures |
 
-Không nên đặt retry độc lập ở nhiều tầng mà không phối hợp. Ví dụ HTTP client retry 3 lần, application retry 3 lần và gateway retry 3 lần có thể tạo tối đa 27 lần gọi downstream cho một yêu cầu ban đầu. Đây là retry amplification.
+Do not configure independent retries at multiple layers without coordination. For example, 3 HTTP client retries, 3 application retries, and 3 gateway retries can produce up to 27 downstream calls for a single initial request. This is retry amplification.
 
-Hãy chọn một nơi sở hữu chính sách retry chính, hoặc tính tổng số lần thử trên toàn chuỗi. Các tầng khác cần truyền lỗi rõ ràng và tuân thủ deadline chung.
+Choose one primary owner for the retry policy, or budget total attempts across the chain. Other layers should propagate errors clearly and respect the shared deadline.
 
-## 9. Bulkhead, circuit breaker và giới hạn tải
+## 9. Bulkheads, Circuit Breakers, and Load Limits
 
-Retry không phải công cụ duy nhất để xử lý dependency không ổn định.
+Retries are not the only tool for handling unstable dependencies.
 
-- **Circuit breaker** tạm ngừng gọi dependency khi tỷ lệ lỗi vượt ngưỡng, sau đó cho phép một số request thử lại để kiểm tra phục hồi.
-- **Bulkhead** giới hạn số lời gọi đồng thời hoặc tách pool tài nguyên để một dependency chậm không chiếm hết thread/connection của ứng dụng.
-- **Rate limiting** giới hạn tốc độ gửi yêu cầu.
-- **Load shedding** từ chối sớm công việc khi hệ thống đã quá tải để bảo vệ phần còn lại.
+- **Circuit breaker** temporarily halts calls to a dependency when the error rate exceeds a threshold, then allows a few probe requests to test recovery.
+- **Bulkhead** limits concurrent calls or isolates resource pools so a slow dependency cannot exhaust the application's threads/connections.
+- **Rate limiting** caps the rate of outbound or inbound requests.
+- **Load shedding** rejects work early when the system is already overloaded to protect the rest.
 
-Các cơ chế này có thể kết hợp với retry, nhưng cần thiết kế thứ tự và ngân sách rõ ràng. Ví dụ, circuit breaker đang mở thì không nên tiếp tục retry cùng dependency; request nên thất bại nhanh hoặc được đưa vào hàng đợi theo chính sách. Bulkhead giúp giới hạn số request đang chờ; timeout giúp giải phóng tài nguyên; retry chỉ nên xảy ra khi còn ngân sách và lỗi có thể hồi phục.
+These mechanisms can combine with retries, provided ordering and budgets are designed clearly. For instance, when a circuit breaker is open, do not keep retrying the same dependency; fail fast or queue according to policy. Bulkheads bound queued requests; timeouts release resources; retries should only run while budget remains and the error is recoverable.
 
-Không nên dùng circuit breaker để che giấu lỗi nghiệp vụ hoặc dùng retry để thay thế việc tăng năng lực của một dependency quá tải kéo dài.
+Do not use circuit breakers to hide business errors or use retries to substitute for scaling a chronically overloaded dependency.
 
-## 10. Quan sát và kiểm thử retry
+## 10. Observing and Testing Retries
 
-Retry có thể làm lỗi tạm thời ít xuất hiện với người dùng, nhưng nếu không quan sát thì hệ thống có thể âm thầm tốn nhiều tài nguyên. Nên ghi nhận:
+Retries can hide transient errors from users, yet without observability the system may silently burn substantial resources. Record:
 
-- Số lần retry theo dependency và loại lỗi.
-- Tỷ lệ request thành công ngay lần đầu và thành công sau retry.
-- Thời gian chờ backoff và tổng latency.
-- Số request hết deadline hoặc bị hủy.
-- Số key idempotency được phát hiện trùng, đang xử lý hoặc dùng lại với payload khác.
-- Tình trạng circuit breaker, bulkhead và pool connection.
-- Các lỗi cuối cùng sau khi hết số lần thử.
+- Retry count by dependency and error type.
+- First-attempt success rate and post-retry success rate.
+- Backoff wait time and total latency.
+- Count of requests hitting deadline or cancelled.
+- Count of idempotency keys detected as duplicate, in-progress, or reused with a different payload.
+- Circuit breaker, bulkhead, and connection pool states.
+- Final errors after exhausting attempts.
 
-Log nên có correlation ID, operation ID hoặc idempotency key ở dạng phù hợp với chính sách bảo mật. Không ghi token, thông tin thanh toán hoặc payload nhạy cảm chỉ để debug retry. Metric cần có nhãn giới hạn cardinality; không đưa key duy nhất của từng request thành label metric.
+Logs should include a correlation ID, operation ID, or idempotency key formatted per security policy. Do not log tokens, payment info, or sensitive payloads merely to debug retries. Metrics need bounded-cardinality labels; never use a per-request unique key as a metric label.
 
-Các kịch bản test nên bao gồm:
+Test scenarios should cover:
 
-1. Lỗi tạm thời ở lần đầu, thành công ở lần sau.
-2. Lỗi không retry được thì dừng ngay.
-3. Hết số lần thử hoặc deadline thì trả lỗi rõ ràng.
-4. Thread bị interrupt thì dừng chờ và giữ trạng thái interrupt.
-5. Timeout sau khi server đã commit nhưng response bị mất; retry cùng idempotency key chỉ tạo một tác động.
-6. Hai request đồng thời dùng cùng key không tạo hai tài nguyên.
-7. Cùng key nhưng payload khác bị từ chối.
-8. Transaction thất bại rồi retry dùng transaction mới.
-9. Backoff và jitter nằm trong giới hạn đã cấu hình.
-10. Retry không vượt quá chính sách tổng của gateway, application và HTTP client.
+1. Transient error on the first attempt, success on a subsequent attempt.
+2. Non-retryable error stops immediately.
+3. Exhausting attempts or deadline returns a clear error.
+4. Thread interruption stops waiting and preserves interrupt status.
+5. Timeout after server commit yet lost response; retry with the same idempotency key creates only one effect.
+6. Two concurrent requests using the same key do not create two resources.
+7. Same key with a different payload is rejected.
+8. Failed transaction followed by retry uses a new transaction.
+9. Backoff and jitter stay within configured bounds.
+10. Retries do not exceed the combined policy across gateway, application, and HTTP client.
 
-Với test thời gian, nên tiêm clock/sleeper hoặc dùng cơ chế giả lập thời gian nếu thư viện hỗ trợ để tránh test phải chờ thật lâu. Integration test vẫn cần xác minh ràng buộc unique và transaction trên database phù hợp.
+For timing tests, inject a clock/sleeper or use time-simulation mechanisms if supported by the library so tests do not wait in real time. Integration tests are still necessary to verify unique constraints and transactions against an appropriate database.
 
-## 11. Checklist trước khi bật retry
+## 11. Checklist Before Enabling Retries
 
-Trước khi áp dụng retry cho một thao tác, hãy trả lời:
+Before applying retries to an operation, answer:
 
-1. Lỗi cụ thể nào có thể hồi phục? Lỗi nào phải dừng ngay?
-2. Một lần gọi có timeout không? Tổng ca sử dụng có deadline không?
-3. Số lần thử, backoff, jitter và thời gian tối đa đã được giới hạn chưa?
-4. Server có thể đã thực hiện thao tác dù caller timeout không?
-5. Thao tác có idempotent không? Nếu không, có idempotency key, deduplication hoặc cơ chế tra cứu trạng thái không?
-6. Retry có làm lặp email, thanh toán, message hoặc side effect bên ngoài không?
-7. Retry nằm ở một tầng có chủ sở hữu rõ ràng hay bị nhân lên qua nhiều tầng?
-8. Với lỗi database, mỗi lần thử có bắt đầu transaction mới không?
-9. Có tôn trọng Retry-After, cancellation và deadline của caller không?
-10. Metric, log và test có cho biết retry đang cải thiện khả năng phục hồi hay chỉ tăng tải?
+1. Which specific errors are recoverable? Which must stop immediately?
+2. Does a single call have a timeout? Does the overall use case have a deadline?
+3. Are attempt count, backoff, jitter, and max duration bounded?
+4. Could the server have executed the operation even if the caller timed out?
+5. Is the operation idempotent? If not, is there an idempotency key, deduplication, or status lookup mechanism?
+6. Will retries duplicate emails, payments, messages, or external side effects?
+7. Does retry live in one clearly owned layer, or is it multiplied across multiple layers?
+8. For database errors, does each attempt start a fresh transaction?
+9. Are Retry-After, cancellation, and caller deadlines respected?
+10. Do metrics, logs, and tests show whether retries improve resilience or merely increase load?
 
-Nếu chưa biết server đã thực hiện thao tác ghi hay chưa, đừng gửi lại một yêu cầu không idempotent chỉ dựa vào timeout.
+If you do not yet know whether the server executed a write operation, never resend a non-idempotent request solely on the basis of a timeout.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Chỉ retry lỗi tạm thời đã phân loại; lỗi đầu vào, phân quyền và quy tắc nghiệp vụ thường phải dừng.
-- Timeout giới hạn thời gian chờ nhưng không chứng minh thao tác chưa được thực hiện.
-- Dùng timeout cho từng dependency và deadline tổng cho cả ca sử dụng; giữ ngân sách thời gian xuyên suốt các tầng.
-- Exponential backoff, jitter, số lần thử tối đa và Retry-After giúp tránh retry dồn dập và quá tải.
-- POST hoặc thao tác ghi cần idempotency key, deduplication hoặc tra cứu trạng thái khi kết quả lần trước chưa rõ.
-- Lưu idempotency key và kết quả bằng cơ chế nguyên tử; cùng key nhưng payload khác cần được phát hiện.
-- Retry lỗi transaction cần rollback lần thử trước và chạy lại toàn bộ đơn vị công việc trong transaction mới.
-- Đặt retry ở tầng hiểu rõ lỗi và khả năng lặp; tránh retry amplification qua gateway, application và client.
-- Kết hợp retry với timeout, circuit breaker, bulkhead và quan sát phù hợp; kiểm thử cả lỗi tạm thời lẫn tác động lặp.
-
+- Retry only classified transient errors; input, authorization, and business rule errors should generally stop.
+- Timeouts cap wait duration yet do not prove an operation was not executed.
+- Use timeouts per dependency and an overall deadline for the use case; carry the time budget across layers.
+- Exponential backoff, jitter, max attempt caps, and Retry-After prevent retry storms and overload.
+- POST or write operations require an idempotency key, deduplication, or status lookup when the prior outcome is unknown.
+- Store idempotency keys and results atomically; same key with different payload must be detected.
+- Retrying transaction errors requires rolling back the prior attempt and re-running the entire unit of work in a new transaction.
+- Place retries in the layer that understands the error and repeatability; avoid retry amplification across gateway, application, and client.
+- Combine retries with timeouts, circuit breakers, bulkheads, and proper observability; test both transient failures and duplicate side effects.

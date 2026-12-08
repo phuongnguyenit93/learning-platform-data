@@ -1,38 +1,38 @@
-# includes, excludes, tag hoặc nhóm kiểm thử theo framework trong Maven
+# includes, excludes, Tags, or Framework Test Groups in Maven
 
-Trong một dự án Java, có thể có hàng trăm test: test chạy nhanh khi sửa code, test kiểm tra trường hợp biên, test chậm, test cần database và test tích hợp. Nếu chạy tất cả trong mỗi lần `mvn test`, vòng phản hồi có thể quá lâu. Nhưng nếu loại test bằng cách đổi tên file hoặc thêm `@Disabled` hàng loạt, rất dễ che mất lỗi.
+In a Java project, there may be hundreds of tests: fast tests run while editing code, edge-case tests, slow tests, tests requiring a database, and integration tests. Running all of them on every `mvn test` can make the feedback loop too slow. Yet removing tests by renaming files or adding `@Disabled` everywhere easily hides real bugs.
 
-**Maven Surefire Plugin** cho phép chọn test theo **tên lớp hoặc đường dẫn lớp** bằng `includes`, `excludes` và `-Dtest`. Còn **JUnit Jupiter (JUnit 5), JUnit 4 và TestNG** cho phép gắn nhãn **tag/category/group** cho test rồi lọc bằng `groups` và `excludedGroups`. Đây là **hai tầng chọn lọc khác nhau**, đôi khi phối hợp trong cùng một build:
+**Maven Surefire Plugin** lets you select tests by **class name or class path** using `includes`, `excludes`, and `-Dtest`. Meanwhile, **JUnit Jupiter (JUnit 5), JUnit 4, and TestNG** let you label tests with **tags/categories/groups** and filter them via `groups` and `excludedGroups`. These are **two distinct filtering layers**, sometimes combined within the same build:
 
-1. **Tầng Maven/Surefire:** quyết định những lớp test nào nằm trong phạm vi quét/chạy.
-2. **Tầng framework/provider:** quyết định những test/method có tag, category hoặc group nào sẽ được thực thi trong các lớp đã chọn.
+1. **Maven/Surefire layer:** decides which test classes are within the scan/execution scope.
+2. **Framework/provider layer:** decides which tests/methods with specific tags, categories, or groups are executed inside those selected classes.
 
-Một lớp bị loại bởi `excludes` thường không được đưa tới framework để khám phá test; thêm `@Tag("fast")` vào lớp đó không tự cứu nó khỏi `excludes`. Ngược lại, một lớp trùng mẫu `includes` nhưng mọi method đều bị filter tag loại thì có thể không còn method nào chạy.
+A class removed by `excludes` typically does not reach the framework for test discovery; adding `@Tag("fast")` to that class will not rescue it from `excludes`. Conversely, a class matching `includes` whose methods are all filtered out by tag filters may execute zero methods.
 
-Bài này dùng Maven 3.9.x, Java 17+, Maven Surefire Plugin 3.5.2, Maven Failsafe Plugin 3.5.2 và JUnit Jupiter 5.11.0 trong ví dụ chính. Đối với phiên bản Surefire 3.6.0 trở lên, Apache Maven đã thống nhất execution qua JUnit Platform; vì vậy luôn đọc tài liệu theo **đúng plugin version đang dùng** khi kết hợp nhiều framework.
+This lesson uses Maven 3.9.x, Java 17+, Maven Surefire Plugin 3.5.2, Maven Failsafe Plugin 3.5.2, and JUnit Jupiter 5.11.0 in the main example. From Surefire 3.6.0 onward, Apache Maven unified execution through JUnit Platform; therefore always read documentation for the **exact plugin version in use** when combining multiple frameworks.
 
-## 1. Phân biệt class pattern, tag và group
+## 1. Distinguishing class patterns, tags, and groups
 
-| Cơ chế | Công cụ quyết định | Đơn vị chính | Ví dụ | Phạm vi |
+| Mechanism | Deciding tool | Primary unit | Example | Scope |
 | --- | --- | --- | --- | --- |
-| `<includes>` | Surefire/Failsafe | Tên lớp test sau khi compile | `**/*Test.java` | Chọn lớp được quét |
-| `<excludes>` | Surefire/Failsafe | Tên lớp test sau khi compile | `**/*ExperimentalTest.java` | Loại lớp khỏi tập quét |
-| `-Dtest=...` | Surefire | Lớp hoặc method cụ thể | `-Dtest=PriceFastTest` | Chọn test để chạy trong một invocation |
-| JUnit 5 `@Tag` | JUnit Platform/Jupiter | Lớp hoặc method | `@Tag("fast")` | Metadata; tự nó không bỏ qua test |
-| JUnit 4 `@Category` | JUnit 4/Vintage provider | Lớp hoặc method | `@Category(Fast.class)` | Category kiểu class/interface |
-| TestNG `groups` | TestNG | Method hoặc class | `@Test(groups="smoke")` | Group của framework |
-| Surefire `groups` | Surefire chuyển cho provider | Tag/category/group | `<groups>fast</groups>` | Giữ các test có nhãn phù hợp |
-| Surefire `excludedGroups` | Surefire chuyển cho provider | Tag/category/group | `<excludedGroups>slow</excludedGroups>` | Loại các test có nhãn phù hợp |
+| `<includes>` | Surefire/Failsafe | Compiled test class name | `**/*Test.java` | Selects classes to scan |
+| `<excludes>` | Surefire/Failsafe | Compiled test class name | `**/*ExperimentalTest.java` | Removes classes from scan set |
+| `-Dtest=...` | Surefire | Specific class or method | `-Dtest=PriceFastTest` | Selects tests to run in a single invocation |
+| JUnit 5 `@Tag` | JUnit Platform/Jupiter | Class or method | `@Tag("fast")` | Metadata; does not skip tests by itself |
+| JUnit 4 `@Category` | JUnit 4/Vintage provider | Class or method | `@Category(Fast.class)` | Class/interface-based category |
+| TestNG `groups` | TestNG | Method or class | `@Test(groups="smoke")` | Framework group |
+| Surefire `groups` | Surefire forwarded to provider | Tag/category/group | `<groups>fast</groups>` | Keeps tests with matching labels |
+| Surefire `excludedGroups` | Surefire forwarded to provider | Tag/category/group | `<excludedGroups>slow</excludedGroups>` | Removes tests with matching labels |
 
-**Đừng đồng nhất `<include>` với `@Tag`.** `<include>**/*FastTest.java</include>` xét **tên lớp**; `@Tag("fast")` xét metadata framework. Một class tên `ShippingTest` vẫn có thể được chạy trong nhóm `fast` nếu được gắn `@Tag("fast")`.
+**Do not equate `<include>` with `@Tag`.** `<include>**/*FastTest.java</include>` checks **class names**; `@Tag("fast")` checks framework metadata. A class named `ShippingTest` can still run in the `fast` group if annotated with `@Tag("fast")`.
 
-Cũng không đồng nhất **Maven profiles** (`-Psmoke`) với **test tags** (`-Dgroups=smoke`). Profile là cách kích hoạt một tập cấu hình POM; tag là thuộc tính của test trong framework. Có thể dùng profile để gán `<groups>smoke</groups>`, nhưng hai cơ chế không tự động giống nhau.
+Likewise, do not equate **Maven profiles** (`-Psmoke`) with **test tags** (`-Dgroups=smoke`). A profile activates a set of POM configurations; a tag is a framework attribute on tests. A profile can configure `<groups>smoke</groups>`, but the two mechanisms are not automatically the same.
 
-## 2. Surefire và Failsafe: dùng plugin nào?
+## 2. Surefire and Failsafe: which plugin to use?
 
-### 2.1. Maven Surefire cho unit tests
+### 2.1. Maven Surefire for unit tests
 
-Với dự án `packaging=jar`, goal `surefire:test` thường được lifecycle gọi ở phase `test`. Các file Java test nằm trong `src/test/java` được biên dịch vào `target/test-classes` trước khi Surefire khám phá test.
+For a `packaging=jar` project, the `surefire:test` goal is typically invoked by the lifecycle in the `test` phase. Java test files under `src/test/java` are compiled into `target/test-classes` before Surefire discovers tests.
 
 ```text
 src/test/java
@@ -44,51 +44,51 @@ target/test-classes
   |
   +-- maven-surefire-plugin:test
           |
-          +-- includes / excludes / -Dtest  (lọc lớp)
+          +-- includes / excludes / -Dtest  (class filtering)
           |
-          +-- JUnit/TestNG provider          (lọc tag/group, chạy method)
+          +-- JUnit/TestNG provider          (tag/group filtering, runs methods)
           |
           v
 target/surefire-reports
 ```
 
-Mẫu `**/*Test.java` là cách viết trong cấu hình Surefire, nhưng quá trình quét thực tế làm việc với **class files đã compile**, không đơn giản chạy `javac` cho từng tên file một cách độc lập.
+A pattern like `**/*Test.java` is written in Surefire configuration, while actual scanning inspects **compiled class files**, rather than invoking `javac` per filename independently.
 
-### 2.2. Maven Failsafe cho integration tests
+### 2.2. Maven Failsafe for integration tests
 
-Maven Failsafe Plugin thường thực thi goals `integration-test` và `verify` trong lifecycle tương ứng. Các tên mặc định của Failsafe hướng tới lớp integration test:
+Maven Failsafe Plugin typically executes goals `integration-test` and `verify` in the corresponding lifecycle phases. Failsafe's default names target integration test classes:
 
 - `**/IT*.java`
 - `**/*IT.java`
 - `**/*ITCase.java`
 
-Nên dùng `mvn verify` để chạy đúng cả `failsafe:integration-test` và `failsafe:verify`. **Đừng dừng ở `mvn integration-test` rồi kết luận integration tests đạt**, vì Failsafe có cơ chế trì hoãn báo lỗi test đến goal `verify` để cho giai đoạn hậu xử lý/teardown hoàn tất.
+Use `mvn verify` to run both `failsafe:integration-test` and `failsafe:verify`. **Do not stop at `mvn integration-test` and conclude integration tests passed**, because Failsafe defers test failure reporting until the `verify` goal so post-integration teardown/cleanup can complete.
 
-Surefire và Failsafe có bộ `includes/excludes/groups/excludedGroups` riêng; chúng không tự chia tập test đúng chỉ vì có tên plugin trong POM. Thiết kế quy ước tên rõ ràng: `*Test.java` cho unit và `*IT.java` cho integration, sau đó kiểm tra reports.
+Surefire and Failsafe maintain separate `includes/excludes/groups/excludedGroups` settings; they do not automatically split the test set merely by declaring both plugins in the POM. Design clear naming conventions — `*Test.java` for unit tests and `*IT.java` for integration tests — and verify the reports.
 
-## 3. Các includes mặc định của Maven Surefire
+## 3. Maven Surefire's default includes
 
-Theo tài liệu Apache Maven Surefire, nếu **không cấu hình includes tùy chỉnh**, mặc định plugin nhận những tên lớp theo mẫu:
+According to Apache Maven Surefire documentation, if **no custom `includes` are configured**, the plugin defaults to class names matching:
 
-| Pattern | Ví dụ phù hợp |
+| Pattern | Matching example |
 | --- | --- |
 | `**/Test*.java` | `TestPrice.java` |
 | `**/*Test.java` | `PriceTest.java` |
 | `**/*Tests.java` | `PriceTests.java` |
 | `**/*TestCase.java` | `PriceTestCase.java` |
 
-Chữ `**/` bao phủ package/subdirectory. Mẫu `*` là wildcard (không phải regex). Ví dụ `PriceSpec.java` **không tự khớp** bốn mẫu mặc định, trừ khi plugin được cấu hình thêm include.
+`**/` covers packages/subdirectories. `*` is a wildcard (not a regex). For instance, `PriceSpec.java` **does not automatically match** the four default patterns unless the plugin has an added include rule.
 
-Chú ý:
+Notes:
 
-- Tên lớp test có thể được chọn nhưng **framework vẫn cần test engine/provider phù hợp** và method test hợp lệ.
-- Surefire mặc định loại **nested classes**, trong khi JUnit Jupiter có cách khám phá `@Nested` qua lớp ngoài. Không giả định tất cả inner classes được chọn như top-level test classes.
-- Các file `src/test/java` không được biên dịch thành lớp hợp lệ thì build có thể fail từ `testCompile` trước khi tới phần lọc Surefire.
-- `mvn test` cũng phải resolve được Surefire plugin, JUnit/TestNG dependencies và những build plugins liên quan.
+- A test class may be selected yet **the framework still needs a compatible test engine/provider** and valid test methods.
+- Surefire excludes **nested classes** by default, while JUnit Jupiter discovers `@Nested` via the outer class. Do not assume all inner classes are selected like top-level test classes.
+- Files in `src/test/java` that fail to compile into valid classes can fail the build during `testCompile` before Surefire filtering runs.
+- `mvn test` must also resolve the Surefire plugin, JUnit/TestNG dependencies, and related build plugins.
 
-### 3.1. Tự đặt includes
+### 3.1. Configuring custom includes
 
-Ví dụ **đoạn cấu hình Surefire** (đặt trong `<build><plugins>` của POM):
+Example **Surefire configuration snippet** (placed inside `<build><plugins>` in the POM):
 
 ```xml
 <plugin>
@@ -104,13 +104,13 @@ Ví dụ **đoạn cấu hình Surefire** (đặt trong `<build><plugins>` của
 </plugin>
 ```
 
-Khi khai báo includes, bạn đang chủ động kiểm soát danh sách mẫu **thay vì đơn thuần dựa vào tất cả mẫu mặc định**. Một class `TestPrice.java` khớp mặc định nhưng không khớp hai mẫu tùy chỉnh bên trên có thể không được chọn. Đây là bẫy phổ biến khi đội thêm một include mới nhưng vô tình làm biến mất các lớp test đang theo quy ước cũ.
+When you declare `includes`, you explicitly take over the pattern list **instead of relying on all default patterns**. A class `TestPrice.java` that matches the defaults does not match the two custom patterns above and may no longer be selected. This is a common trap when a team adds a new include rule and accidentally drops classes following older conventions.
 
-**Khuyến nghị:** đặt tên test nhất quán và chỉ tự cấu hình includes nếu thực sự cần. Kiểm tra số test trong reports trước/sau thay đổi.
+**Recommendation:** name tests consistently and only customize `includes` when genuinely necessary. Compare test counts in reports before and after changes.
 
-## 4. excludes: loại tên lớp, không phải xóa hoặc disable test
+## 4. excludes: dropping class names, not deleting or disabling tests
 
-`<excludes>` chỉ ra các lớp cần loại khỏi tập quét:
+`<excludes>` lists classes to omit from scanning:
 
 ```xml
 <plugin>
@@ -129,26 +129,26 @@ Khi khai báo includes, bạn đang chủ động kiểm soát danh sách mẫu 
 </plugin>
 ```
 
-Với cấu hình này:
+With this configuration:
 
-- `InvoiceFastTest.java` có thể được Surefire chọn.
-- `InvoiceExperimentalTest.java` khớp includes nhưng **bị excludes loại**.
-- `InvoiceIntegrationTest.java` cũng bị loại vì suffix `IntegrationTest`.
-- `InvoiceIT.java` không khớp includes nên cũng không vào tập Surefire này (có thể dành cho Failsafe).
+- `InvoiceFastTest.java` can be selected by Surefire.
+- `InvoiceExperimentalTest.java` matches `includes` but **is excluded by `excludes`**.
+- `InvoiceIntegrationTest.java` is also excluded due to the `IntegrationTest` suffix.
+- `InvoiceIT.java` does not match `includes`, so it stays out of this Surefire set (potentially handled by Failsafe).
 
-Đây là **pattern file/class name**, không phải đường dẫn tương đối từ `src/test/java` khi chạy chương trình Java. Dấu slash trong biểu thức classpath/pattern nên dùng `/` trên cả Windows nếu viết dạng path, theo tài liệu Surefire.
+These are **file/class name patterns**, not relative paths from `src/test/java` at Java runtime. Forward slashes `/` should be used in path expressions even on Windows, per Surefire documentation.
 
-**Không dùng excludes để che mã test bị hỏng kéo dài.** Nếu test cần tài nguyên ngoài hoặc chỉ chạy trong CI, hãy quyết định nó thuộc integration-test hay unit-test, dùng tags/groups và quản lý môi trường phù hợp. Mọi trường hợp exclude có chủ đích nên có lý do và test coverage thay thế.
+**Do not use `excludes` to hide chronically broken test code.** If a test needs external resources or should only run in CI, decide whether it belongs in integration-test or unit-test, apply tags/groups, and manage the environment properly. Any intentional exclude should have a documented reason and compensating coverage.
 
-### 4.1. Excludes không phải @Disabled
+### 4.1. Excludes are not @Disabled
 
-JUnit Jupiter `@Disabled`/JUnit 4 `@Ignore` đánh dấu test bị bỏ qua theo cơ chế framework. `@Tag("slow")` **không bỏ qua test**; nó chỉ là nhãn, cần filter để quyết định thực thi. `<excludes>` có thể khiến class không được khám phá ngay từ tầng Surefire; báo cáo số test/skipped sẽ khác với `@Disabled`.
+JUnit Jupiter `@Disabled` / JUnit 4 `@Ignore` mark tests as skipped at the framework level. `@Tag("slow")` **does not skip a test**; it is only a label requiring a filter to decide execution. `<excludes>` prevents Surefire from discovering the class altogether; test/skipped counts in reports differ from `@Disabled`.
 
-Đừng lấy “Maven BUILD SUCCESS” làm chứng cứ test đã chạy. Hãy kiểm tra `Tests run`, reports và bộ test cụ thể.
+Do not treat "Maven BUILD SUCCESS" as proof that tests ran. Check `Tests run`, reports, and the specific executed tests.
 
-### 4.2. Nhiều mẫu, phủ định và regex
+### 4.2. Multiple patterns, negation, and regex
 
-Surefire còn hỗ trợ syntax mở rộng, ví dụ:
+Surefire also supports extended syntax, for example:
 
 ```xml
 <includes>
@@ -157,54 +157,54 @@ Surefire còn hỗ trợ syntax mở rộng, ví dụ:
 </includes>
 ```
 
-Đây là **đoạn cấu hình minh họa**, không cần dùng khi chỉ có suffix thông thường. Với `%regex[...]`, regex áp dụng theo tên class file/path; dấu `.class` được hiểu theo quy tắc đặc thù của Surefire regex, không nhất thiết giống regex path bạn chạy với `grep`. Surefire cũng hỗ trợ dạng danh sách nhiều pattern và ký hiệu `!` trong một số tham số include/test, nhưng `excludes` không sử dụng phủ định `!` theo cùng cách.
+This is an **illustrative configuration snippet**, unnecessary when simple suffixes suffice. With `%regex[...]`, the regex applies to class file names/paths; `.class` follows Surefire's specific regex matching rules, which may not behave identically to path regexes in `grep`. Surefire also supports comma-separated multi-patterns and `!` negation in certain include/`test` parameters, whereas `excludes` does not use `!` negation the same way.
 
-**Đừng đổi wildcard `**/` thành regex hoặc cố dùng cú pháp phủ định trong `<exclude>` mà chưa xem tài liệu plugin.** Với project bình thường, các mẫu suffix `**/*Test.java` và `**/*IT.java` dễ hiểu hơn.
+**Do not swap `**/` wildcards for regex or attempt negation syntax inside `<exclude>` without checking plugin documentation.** For standard projects, suffix patterns like `**/*Test.java` and `**/*IT.java` are clearer.
 
-## 5. Lọc một lớp hoặc method từ command line với -Dtest
+## 5. Filtering a class or method from the command line with -Dtest
 
-Khi đang debug, bạn thường không muốn sửa POM mỗi lần:
+While debugging, you typically do not want to edit the POM each time:
 
 ```bash
-# Chạy đúng một lớp
+# Run a single class
 mvn -Dtest=InvoiceFastTest test
 
-# Chạy một method của lớp đó (khi provider/version hỗ trợ)
+# Run a single method of that class (when supported by provider/version)
 mvn -Dtest=InvoiceFastTest#addsAmounts test
 
-# Chọn theo wildcard trong tên lớp
+# Select by wildcard in class name
 mvn -Dtest=Invoice*Test test
 
-# Chọn nhiều lớp
+# Select multiple classes
 mvn -Dtest=InvoiceFastTest,InvoiceEdgeTest test
 ```
 
-Tùy shell, các ký tự `*`, `#` hoặc `,` có thể cần quote để truyền nguyên vẹn tới Maven, ví dụ `-Dtest="InvoiceFastTest#addsAmounts"`.
+Depending on your shell, characters like `*`, `#`, or `,` may need quoting so they reach Maven intact, e.g., `-Dtest="InvoiceFastTest#addsAmounts"`.
 
-**`-Dtest` không phải một Maven profile.** Nó là **user property của Surefire**, dùng để chọn test trong lượt chạy. Theo Surefire, việc chỉ định `test` có thể **override các thiết lập include/exclude theo lớp** thông thường. Vì vậy một class đã bị `<excludes>` loại trong build mặc định có thể vẫn được chạy khi bạn chủ động `-Dtest=...`. Không dùng `excludes` như cơ chế bảo mật hoặc cấm thực thi.
+**`-Dtest` is not a Maven profile.** It is a **Surefire user property** used to select tests for a single invocation. Per Surefire, specifying `test` can **override normal class-level include/exclude settings**. Therefore, a class dropped by `<excludes>` in default builds can still run when you explicitly pass `-Dtest=...`. Do not treat `excludes` as a security boundary or execution ban.
 
-Còn một điểm cần nhớ: `-Dtest` chọn class/method, nhưng provider vẫn có thể áp dụng bộ lọc framework khác, chẳng hạn JUnit 5 tags. Nếu build dùng `-Dgroups=fast` đồng thời chọn một test chỉ có `@Tag("slow")`, có thể không có test nào được chạy hoặc có lỗi tùy phiên bản/cấu hình.
+Keep another point in mind: `-Dtest` selects classes/methods, yet the provider can still apply framework filters such as JUnit 5 tags. If a build sets `-Dgroups=fast` while targeting a test that only has `@Tag("slow")`, zero tests may run or an error may occur depending on version/configuration.
 
-### 5.1. Khi không có lớp phù hợp
+### 5.1. When no classes match
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -Dtest=NonExistingTest test
 ```
 
-Surefire thường báo **không có test được chọn theo `-Dtest`** và có thể fail theo tham số `failIfNoSpecifiedTests`. Đây là cơ chế an toàn: typo trong CI không nên biến pipeline thành “test pass” giả.
+Surefire normally reports **no tests selected for `-Dtest`** and can fail based on `failIfNoSpecifiedTests`. This is a safety mechanism: a typo in CI should not turn a pipeline into a false "test pass."
 
-Tách hai cấu hình:
+Separate the two settings:
 
-- `failIfNoTests`: xử lý khi không có test phù hợp với quá trình chạy thông thường.
-- `failIfNoSpecifiedTests`: xử lý trường hợp người dùng **chỉ định test bằng `-Dtest`** nhưng không match.
+- `failIfNoTests`: handles the case where no tests match during a normal run.
+- `failIfNoSpecifiedTests`: handles the case where the user **specified tests via `-Dtest`** and none matched.
 
-Có thể tinh chỉnh nếu xây CI reactor nhiều module có module không chứa test đã chọn, nhưng **không nên đặt cả hai thành false ở mọi project** chỉ để tránh lỗi đỏ.
+You can tune these in a multi-module CI reactor where some modules lack the selected test, but **do not set both to false across every project** merely to avoid red builds.
 
-## 6. JUnit Jupiter: dùng @Tag và groups/excludedGroups
+## 6. JUnit Jupiter: using @Tag and groups/excludedGroups
 
-JUnit Jupiter (thường được gọi là JUnit 5) cho phép gắn tag ở class hoặc method:
+JUnit Jupiter (commonly called JUnit 5) allows tagging at the class or method level:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -214,14 +214,14 @@ import org.junit.jupiter.api.Test;
 class InvoiceFastTest {
     @Test
     void addsAmounts() {
-        // assertion có nội dung thật trong ví dụ hoàn chỉnh ở mục 9
+        // real assertion provided in the complete example in Section 9
     }
 }
 ```
 
-Đoạn này **chỉ minh họa annotation**, chưa đủ là một file test độc lập có assertions. Tag tại class được kế thừa bởi các test methods khi framework xác định effective tags; tag tại method dùng cho từng test riêng.
+This snippet **only illustrates the annotation**, not a standalone test file with assertions. A tag on a class is inherited by its test methods when the framework resolves effective tags; a tag on a method applies to that individual test.
 
-Để **chạy tag** bằng Surefire, dùng tham số `groups`:
+To **run a tag** with Surefire, use the `groups` parameter:
 
 ```xml
 <configuration>
@@ -229,7 +229,7 @@ class InvoiceFastTest {
 </configuration>
 ```
 
-Để **loại tag**, dùng `excludedGroups`:
+To **exclude a tag**, use `excludedGroups`:
 
 ```xml
 <configuration>
@@ -237,21 +237,21 @@ class InvoiceFastTest {
 </configuration>
 ```
 
-Maven Surefire chuyển chúng cho JUnit Platform provider. Đừng tìm tham số tên `<tags>` của Surefire chỉ vì framework dùng annotation `@Tag`: với JUnit Platform, tên cấu hình được tài liệu là **`groups`** và **`excludedGroups`**.
+Maven Surefire passes these to the JUnit Platform provider. Do not look for a Surefire parameter named `<tags>` just because JUnit uses `@Tag`: for JUnit Platform, the documented configuration names are **`groups`** and **`excludedGroups`**.
 
 ### 6.1. Tag expressions
 
-JUnit Platform hỗ trợ biểu thức logic để chọn test:
+JUnit Platform supports logical expressions to select tests:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `fast` | Test có tag `fast` |
-| `fast | smoke` | Có ít nhất một trong hai tags |
-| `fast & !db` | Có `fast` và không có `db` |
-| `(smoke | fast) & !integration` | Tag smoke hoặc fast, đồng thời không integration |
-| `!slow` | Không có tag slow |
+| `fast` | Tests having tag `fast` |
+| `fast | smoke` | Tests having at least one of the two tags |
+| `fast & !db` | Has `fast` and does not have `db` |
+| `(smoke | fast) & !integration` | Tag `smoke` or `fast`, and not `integration` |
+| `!slow` | Does not have tag `slow` |
 
-**XML phải escape dấu `&` thành `&amp;`**:
+**XML must escape `&` as `&amp;`**:
 
 ```xml
 <configuration>
@@ -260,9 +260,9 @@ JUnit Platform hỗ trợ biểu thức logic để chọn test:
 </configuration>
 ```
 
-Nếu ghi literal `&` trong XML text như `<groups>fast & !db</groups>`, POM **không hợp lệ XML** và Maven fail trước khi chạy tests. Dấu `|` và `!` có thể bị shell diễn giải khi chạy CLI; quote đúng cho Bash/PowerShell/CMD.
+Writing a literal `&` in XML text like `<groups>fast & !db</groups>` produces **invalid XML**, causing Maven to fail before running tests. Characters `|` and `!` can also be interpreted by the shell on the CLI; quote properly for Bash/PowerShell/CMD.
 
-Ví dụ chạy qua CLI:
+CLI execution examples:
 
 ```bash
 mvn -Dgroups=fast test
@@ -270,30 +270,30 @@ mvn -DexcludedGroups=slow test
 mvn -Dgroups="fast | smoke" test
 ```
 
-Với expression có ký tự `!` trong Bash interactive, nên dùng quote phù hợp để tránh history expansion; với PowerShell và CMD, xem cơ chế quote tương ứng.
+For expressions containing `!` in interactive Bash, use appropriate quoting to avoid history expansion; in PowerShell and CMD, follow their respective quoting rules.
 
-### 6.2. Quy ước tag tốt
+### 6.2. Good tagging conventions
 
-Nên định nghĩa một tập tag **ít và có ý nghĩa**, chẳng hạn:
+Define a **small, meaningful set of tags**, such as:
 
-- `fast`: đơn vị chạy nhanh, không phụ thuộc external system;
-- `slow`: tốn thời gian CPU/I/O trong CI;
-- `db`: cần database có chuẩn bị;
-- `smoke`: kiểm tra phần quan trọng sau khi build;
-- `integration`: kiểm thử qua nhiều component;
-- `flaky`: đang được điều tra, **không phải tag để bỏ qua vĩnh viễn**.
+- `fast`: fast units without external system dependencies;
+- `slow`: CPU/I/O-heavy tests in CI;
+- `db`: requires a prepared database;
+- `smoke`: critical post-build sanity checks;
+- `integration`: tests spanning multiple components;
+- `flaky`: under active investigation, **not a tag for permanent skipping**.
 
-Một test có thể có nhiều tag. Hãy phân loại theo **hành vi/phụ thuộc thực tế**, không chỉ đổi annotation để khớp pipeline.
+A test may carry multiple tags. Classify tests by **actual behavior and dependencies**, rather than changing annotations merely to fit a pipeline.
 
-JUnit tags có giới hạn ký tự/tên: không rỗng, không chứa whitespace hoặc các ký tự dành riêng của cú pháp tag expression như `,`, `(`, `)`, `&`, `|`, `!`. Dùng tên đơn giản `fast`, `smoke`, `db` là lựa chọn an toàn.
+JUnit tags have character/naming constraints: non-empty, no whitespace, and no reserved tag-expression syntax characters like `,`, `(`, `)`, `&`, `|`, `!`. Simple names like `fast`, `smoke`, and `db` are safe choices.
 
-## 7. JUnit 4 Categories và TestNG Groups khác JUnit 5 Tags
+## 7. JUnit 4 Categories and TestNG Groups differ from JUnit 5 Tags
 
-Tên cấu hình Surefire `groups` giống nhau, nhưng **ý nghĩa trong framework khác nhau**.
+The Surefire configuration name `groups` is identical, yet its **meaning varies by framework**.
 
-### 7.1. JUnit 4: @Category dùng class/interface type
+### 7.1. JUnit 4: @Category uses a class/interface type
 
-JUnit 4.8+ hỗ trợ `@Category`. Ví dụ:
+JUnit 4.8+ supports `@Category`. Example:
 
 ```java
 package vn.example.legacy;
@@ -313,9 +313,9 @@ public class LegacyReportTest {
 }
 ```
 
-Đây là **đoạn ví dụ JUnit 4 tách biệt**, **không thuộc project JUnit Jupiter hoàn chỉnh ở mục 9**. Nếu chạy trong Maven, cần khai báo dependency JUnit 4 và provider/JUnit Vintage tương ứng (đặc biệt khi trộn với JUnit Jupiter). `SlowTests` là interface được dùng làm category marker.
+This is a **separate JUnit 4 snippet**, **not part of the complete JUnit Jupiter project in Section 9**. Running it in Maven requires declaring the JUnit 4 dependency and corresponding provider/JUnit Vintage (especially when mixed with JUnit Jupiter). `SlowTests` is an interface used as a category marker.
 
-Ví dụ cấu hình Surefire:
+Example Surefire configuration:
 
 ```xml
 <configuration>
@@ -323,13 +323,13 @@ Ví dụ cấu hình Surefire:
 </configuration>
 ```
 
-**Không dùng `<groups>slow</groups>` để kỳ vọng nó tự match JUnit 4 marker interface `SlowTests`.** Category của JUnit 4 dựa trên tên type (có thể có quan hệ kế thừa type), khác tag String của JUnit 5.
+**Do not use `<groups>slow</groups>` expecting it to match the JUnit 4 marker interface `SlowTests`.** JUnit 4 categories rely on type names (and can follow type inheritance), unlike JUnit 5's string tags.
 
-Với Surefire 3.6.0+, tài liệu Apache Maven xác nhận JUnit 4 chạy qua JUnit Platform Vintage Engine; ở các bản cũ, cơ chế provider khác. Vì thế phải chọn dependency/engine phù hợp khi di chuyển dự án cũ.
+With Surefire 3.6.0+, Apache Maven documentation notes that JUnit 4 runs via the JUnit Platform Vintage Engine; in older versions, provider mechanisms differ. Choose matching dependencies/engines when migrating legacy projects.
 
 ### 7.2. TestNG: @Test(groups=...)
 
-TestNG cung cấp group qua annotation:
+TestNG provides groups via annotation:
 
 ```java
 package vn.example.testng;
@@ -345,9 +345,9 @@ public class ApiSmokeTest {
 }
 ```
 
-Đây là **file ví dụ độc lập khi project có dependency `org.testng:testng`**, không nằm trong project JUnit Jupiter ở mục 9. Lớp vẫn cần được Surefire quét theo class include pattern.
+This is a **standalone example file for projects with `org.testng:testng`**, not part of the JUnit Jupiter project in Section 9. The class still needs to be scanned by Surefire's class include patterns.
 
-Cấu hình:
+Configuration:
 
 ```xml
 <configuration>
@@ -356,49 +356,49 @@ Cấu hình:
 </configuration>
 ```
 
-Đối với TestNG, danh sách group thường viết cách nhau bằng dấu phẩy như trên. TestNG còn hỗ trợ group dependencies, suite XML và các điều kiện framework khác. Khi dùng `suiteXmlFiles`, ý nghĩa tập test được chạy có thể theo file suite và cơ chế provider, không chỉ là glob tên lớp.
+For TestNG, group lists are typically comma-separated as shown. TestNG also supports group dependencies, suite XML files, and other framework conditions. When using `suiteXmlFiles`, the executed test set may follow the suite file and provider mechanics rather than class-name globs alone.
 
-**Cảnh báo version:** các release Surefire mới hơn 3.6.0 có cơ chế thống nhất JUnit Platform; dự án TestNG cũ dùng Surefire 3.5.2 hoặc thấp hơn có provider khác. Không sao chép từng cấu hình engine từ một version sang version khác mà không test.
+**Version warning:** Surefire releases newer than 3.6.0 unify execution around JUnit Platform; legacy TestNG projects using Surefire 3.5.2 or earlier use a different provider. Do not copy engine configurations from one version to another without testing.
 
-### 7.3. Bảng đối chiếu giữa frameworks
+### 7.3. Cross-framework comparison table
 
-| Framework | Gắn nhãn | Ví dụ nhãn | Surefire filter |
+| Framework | Labeling | Label example | Surefire filter |
 | --- | --- | --- | --- |
 | JUnit Jupiter | `@Tag("fast")` | String `fast` | `groups=fast` |
 | JUnit 4 | `@Category(Fast.class)` | Marker type `vn.example.Fast` | `groups=vn.example.Fast` |
 | TestNG | `@Test(groups={"fast"})` | String `fast` | `groups=fast` |
 
-Khi dự án có cả JUnit 4, Jupiter và TestNG, cùng một `groups` chưa chắc lọc đồng nhất nếu provider/engine xử lý khác nhau. Nên thiết kế pipeline thống nhất bằng framework chủ đạo hoặc test riêng từng engine, và xác minh reports.
+When a project mixes JUnit 4, Jupiter, and TestNG, a single `groups` setting may not filter uniformly across providers/engines. Standardize pipelines around a primary framework or test engines separately, and verify the reports.
 
-## 8. Lưu ý về thứ tự lọc và các cấu hình tương tác
+## 8. Filtering order and interacting configurations
 
-Hãy nghĩ theo **ba câu hỏi**:
+Think in terms of **three questions**:
 
-1. **Lớp này có nằm trong tập Surefire/Failsafe quét không?** Xem includes/excludes/test naming và `-Dtest`.
-2. **Provider có chạy được framework này không?** Xem JUnit Jupiter engine, JUnit Vintage, TestNG version/dependencies.
-3. **Method/class có qua bộ lọc tag/group không?** Xem `groups`, `excludedGroups`, annotations và framework discovery.
+1. **Is this class within Surefire/Failsafe's scan set?** Check `includes`/`excludes`/test naming and `-Dtest`.
+2. **Can the provider run this framework?** Check JUnit Jupiter engine, JUnit Vintage, and TestNG versions/dependencies.
+3. **Does the method/class pass the tag/group filter?** Check `groups`, `excludedGroups`, annotations, and framework discovery.
 
-Ví dụ:
+Example:
 
-| Class | Tên class hợp `**/*Test.java`? | JUnit tag | Kết quả với groups=fast |
+| Class | Matches `**/*Test.java`? | JUnit tag | Result with `groups=fast` |
 | --- | --- | --- | --- |
-| `AmountFastTest` | Có | fast | Được chọn |
-| `AmountSlowTest` | Có | slow | Bị loại bởi tag filter |
-| `AmountEdgeTest` | Có | edge | Bị loại bởi tag filter |
-| `AmountExperimentalTest` | Có, nhưng exclude `*ExperimentalTest.java` | fast | **Không tới provider**, trừ khi thay đổi selection bằng cách có chủ đích |
-| `AmountIT` | Không | fast | Không phải Surefire class trong cấu hình này |
+| `AmountFastTest` | Yes | `fast` | Selected |
+| `AmountSlowTest` | Yes | `slow` | Dropped by tag filter |
+| `AmountEdgeTest` | Yes | `edge` | Dropped by tag filter |
+| `AmountExperimentalTest` | Yes, yet excluded by `*ExperimentalTest.java` | `fast` | **Never reaches provider**, unless selection is explicitly overridden |
+| `AmountIT` | No | `fast` | Not a Surefire class in this config |
 
-Đó là lý do “thêm `@Tag("fast")` cho `AmountIT`” không tự làm Surefire chạy nó trong unit-test phase; tên lớp vẫn nằm ngoài includes. Ngược lại, nếu đổi tên `AmountIT` thành `AmountFastTest`, nó có thể lọt vào unit suite dù vốn cần container/database, nên cần **kỷ luật tên + tag**.
+That is why "adding `@Tag("fast")` to `AmountIT`" does not make Surefire run it in the unit-test phase; its class name stays outside `includes`. Conversely, renaming `AmountIT` to `AmountFastTest` can pull it into the unit suite even if it needs a container/database, so **discipline in both naming and tagging** is required.
 
-### 8.1. Parameter CLI có thể ảnh hưởng tới các goals khác
+### 8.1. CLI parameters can affect other goals
 
-`mvn -Dgroups=smoke verify` sử dụng **user property** cho một Maven invocation. Nếu project cấu hình cả Surefire và Failsafe với các tham số cùng tên, property có thể ảnh hưởng đến **cả hai goals**, tùy plugin config/precedence. Kết quả có thể là Failsafe không còn integration test phù hợp vì chúng chỉ tag `integration`.
+`mvn -Dgroups=smoke verify` sets a **user property** for the entire Maven invocation. If a project configures both Surefire and Failsafe using parameters of the same name, the property can affect **both goals**, depending on plugin config and precedence. As a result, Failsafe might find zero matching integration tests if they are only tagged `integration`.
 
-Để tránh tình huống đó trong CI, có thể dùng profiles hoặc properties riêng trong POM để điều khiển nhóm tests của từng plugin một cách minh bạch. Sau đó kiểm tra số test ở cả `surefire-reports` và `failsafe-reports`.
+To avoid this in CI, use profiles or dedicated POM properties to control each plugin's test groups transparently. Then verify test counts in both `surefire-reports` and `failsafe-reports`.
 
-### 8.2. Maven profile không thay thế tag
+### 8.2. Maven profiles do not replace tags
 
-Một profile có thể chứa configuration:
+A profile can contain plugin configuration:
 
 ```xml
 <profiles>
@@ -420,23 +420,23 @@ Một profile có thể chứa configuration:
 </profiles>
 ```
 
-Đây là **đoạn đặt trong POM hiện hữu**, không phải file POM độc lập. Chạy `mvn -Pfast-tests test` sẽ kích hoạt profile rồi áp cấu hình Surefire. Nhưng `-Pfast-tests` vẫn là **Maven profile ID**, không phải annotation tag `fast-tests`.
+This is a **snippet inside an existing POM**, not a standalone POM file. Running `mvn -Pfast-tests test` activates the profile and applies that Surefire config. Yet `-Pfast-tests` is still a **Maven profile ID**, not a `@Tag("fast-tests")` annotation.
 
-Nếu cần một pipeline unit mặc định chạy mọi test, nên tránh profile `activeByDefault` phức tạp khiến việc bật CI profile bất ngờ tắt cấu hình khác ở cùng POM.
+If a default unit pipeline must run all tests, avoid complex `activeByDefault` profiles where enabling a CI profile unexpectedly turns off other configurations in the same POM.
 
-## 9. Ví dụ Java 17 hoàn chỉnh: nhìn thấy includes, excludes và @Tag hoạt động
+## 9. Complete Java 17 example: seeing includes, excludes, and @Tag in action
 
-Ví dụ này chạy được với **JDK 17+**, Maven 3.9.x, repository Maven có thể tải plugins và JUnit Jupiter. Sử dụng những class test không cần database/HTTP để kết quả ổn định, nhưng có đủ nhãn mô phỏng nhóm. Lớp integration kiểm tra kết hợp logic tính toán và ghi file bằng Java NIO (không cần database).
+This example runs with **JDK 17+**, Maven 3.9.x, and a Maven repository able to download plugins and JUnit Jupiter. It uses test classes without a database or HTTP server so results stay deterministic, while carrying clear labels simulating test groups. The integration class tests calculation logic combined with file writing via Java NIO (no database needed).
 
-**Mục tiêu:**
+**Objectives:**
 
-- Surefire chọn `**/*Test.java` nhưng exclude `**/*ExperimentalTest.java`.
-- JUnit Jupiter test classes được gắn các tags `fast`, `smoke`, `slow`, `edge`, `experimental`.
-- Failsafe chạy `*IT.java` ở integration-test/verify.
-- Quan sát số test khi dùng `-Dgroups=fast`, `-DexcludedGroups=slow` và `-Dtest`.
-- Một chương trình Java main in chính xác `Test filters OK: 7`.
+- Surefire selects `**/*Test.java` while excluding `**/*ExperimentalTest.java`.
+- JUnit Jupiter test classes are labeled with `fast`, `smoke`, `slow`, `edge`, and `experimental` tags.
+- Failsafe runs `*IT.java` during `integration-test`/`verify`.
+- Observe test counts with `-Dgroups=fast`, `-DexcludedGroups=slow`, and `-Dtest`.
+- A Java `main` program prints exactly `Test filters OK: 7`.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory structure
 
 ```text
 test-filter-demo/
@@ -453,7 +453,7 @@ test-filter-demo/
         └── CalculatorIT.java
 ```
 
-### 9.2. POM đầy đủ
+### 9.2. Complete POM
 
 File `test-filter-demo/pom.xml`:
 
@@ -550,15 +550,15 @@ File `test-filter-demo/pom.xml`:
 </project>
 ```
 
-Đọc POM:
+Reading the POM:
 
-- Surefire chọn 4 tên class `*Test.java`, nhưng exclude một lớp `*ExperimentalTest`, vậy **3 class unit** còn lại có thể chạy.
-- `CalculatorIT.java` **không** được Surefire chọn vì suffix `*IT`; Failsafe chọn nó ở integration-test.
-- Không cấu hình `groups` mặc định trong POM, nên `mvn test` chạy các test methods thuộc các class đã chọn **bất kể tag**, trừ disabled/conditional filters từ framework.
-- Failsafe có hai goal gắn vào đúng default phases qua goal descriptors; `mvn verify` mới chạy toàn bộ phase và đánh giá kết quả.
-- Tất cả Maven plugin versions được pin, thuận tiện tái hiện bài tập.
+- Surefire selects 4 `*Test.java` class names, excludes one `*ExperimentalTest` class, leaving **3 unit test classes** eligible to run.
+- `CalculatorIT.java` **is not** selected by Surefire due to the `*IT` suffix; Failsafe picks it up during `integration-test`.
+- No default `groups` is configured in the POM, so `mvn test` runs test methods in the selected classes **regardless of tag**, except framework-disabled/conditional filters.
+- Failsafe binds two goals to their default phases via goal descriptors; `mvn verify` runs the full phases and evaluates results.
+- All Maven plugin versions are pinned for reproducible practice.
 
-### 9.3. Class Java có thể chạy độc lập
+### 9.3. Standalone runnable Java class
 
 File `src/main/java/vn/example/tests/Calculator.java`:
 
@@ -608,9 +608,9 @@ public final class ReportWriter {
 }
 ```
 
-`ReportWriter` kết hợp logic từ `Calculator` và Java NIO để minh họa integration test có I/O. Không cần HTTP service hoặc database thật; tag `integration` chỉ phân loại bài tập ở đây.
+`ReportWriter` combines `Calculator` logic with Java NIO to illustrate an integration test performing file I/O. No real HTTP service or database is needed; the `integration` tag merely classifies the exercise here.
 
-### 9.4. Fast + smoke: hai test methods
+### 9.4. Fast + smoke: two test methods
 
 File `src/test/java/vn/example/tests/CalculatorFastTest.java`:
 
@@ -638,9 +638,9 @@ class CalculatorFastTest {
 }
 ```
 
-Đây là **hai methods**; tag trên class được áp dụng cho cả hai. Chạy `-Dgroups=fast` hoặc `-Dgroups=smoke` đều có thể chọn cả hai methods.
+These are **two methods**; the class-level tags apply to both. Running `-Dgroups=fast` or `-Dgroups=smoke` selects both methods.
 
-### 9.5. Slow: một method
+### 9.5. Slow: one method
 
 File `src/test/java/vn/example/tests/CalculatorSlowTest.java`:
 
@@ -661,9 +661,9 @@ class CalculatorSlowTest {
 }
 ```
 
-Nhãn `slow` ở đây là **nhãn phân loại để minh họa filter**, không phải khẳng định phép nối chuỗi này thực sự chậm. Trong dự án thật, chỉ gắn slow cho test thực sự có workload/IO đắt.
+The `slow` tag here is a **classification label to illustrate filtering**, not a claim that string concatenation is actually slow. In real projects, tag `slow` only on tests with genuinely expensive workloads or I/O.
 
-### 9.6. Edge: một method
+### 9.6. Edge: one method
 
 File `src/test/java/vn/example/tests/CalculatorEdgeTest.java`:
 
@@ -684,7 +684,7 @@ class CalculatorEdgeTest {
 }
 ```
 
-### 9.7. Experimental: có test nhưng bị excludes loại khỏi unit suite mặc định
+### 9.7. Experimental: has a test but excluded from the default unit suite
 
 File `src/test/java/vn/example/tests/CalculatorExperimentalTest.java`:
 
@@ -705,11 +705,11 @@ class CalculatorExperimentalTest {
 }
 ```
 
-Nó có thể compile thành class hợp lệ và có một JUnit test method. Nhưng cấu hình `<exclude>**/*ExperimentalTest.java</exclude>` **loại cả class khỏi Surefire run mặc định**. Đây là sự khác nhau giữa “test tồn tại trong source” và “test được thực thi”.
+It compiles into a valid class and has one JUnit test method. However, `<exclude>**/*ExperimentalTest.java</exclude>` **drops the entire class from the default Surefire run**. This illustrates the difference between "a test exists in source" and "a test is executed."
 
-**Trong dự án thật**, không nên để nhóm experimental excluded vô thời hạn: cần review, tiêu chí bật lại và CI job chạy riêng khi thích hợp.
+**In real projects**, do not leave an experimental group excluded indefinitely: set review criteria, re-enabling conditions, and a separate CI job when appropriate.
 
-### 9.8. Integration: một method chạy bằng Failsafe
+### 9.8. Integration: one method run by Failsafe
 
 File `src/test/java/vn/example/tests/CalculatorIT.java`:
 
@@ -743,193 +743,193 @@ class CalculatorIT {
 }
 ```
 
-`@TempDir` do JUnit Jupiter cung cấp, nên test không phụ thuộc đường dẫn máy thật. Tên `*IT.java` phù hợp cách dùng Failsafe. Test kiểm tra logic tính toán kết hợp I/O file, không phải truy cập database.
+`@TempDir` is provided by JUnit Jupiter, keeping the test independent of host-specific paths. The `*IT.java` name fits Failsafe usage. The test verifies calculation logic combined with file I/O rather than database access.
 
-### 9.9. Các lệnh chạy và số test mong đợi
+### 9.9. Commands and expected test counts
 
-Từ thư mục `test-filter-demo`, với Maven 3.9.x và JDK 17+:
+From `test-filter-demo`, with Maven 3.9.x and JDK 17+:
 
 ```bash
 java -version
 mvn --version
 
-# Unit-test suite mặc định: Fast 2 + Slow 1 + Edge 1 = 4 tests
+# Default unit-test suite: Fast 2 + Slow 1 + Edge 1 = 4 tests
 mvn -B clean test
 
-# Chỉ class có @Tag("fast"): 2 tests
+# Only classes with @Tag("fast"): 2 tests
 mvn -B -Dgroups=fast test
 
-# Loại các test có tag "slow": Fast 2 + Edge 1 = 3 tests
+# Exclude tests tagged "slow": Fast 2 + Edge 1 = 3 tests
 mvn -B -DexcludedGroups=slow test
 
-# Chỉ một class: CalculatorSlowTest có 1 test method
+# Only one class: CalculatorSlowTest has 1 test method
 mvn -B -Dtest=CalculatorSlowTest test
 
-# Chỉ một method: 1 test
+# Only one method: 1 test
 mvn -B -Dtest="CalculatorFastTest#addsNumbers" test
 
-# Unit 4 tests và Failsafe Integration 1 test
+# 4 Unit tests and 1 Failsafe Integration test
 mvn -B clean verify
 
-# Chạy Java application không cần JUnit trong runtime
+# Run the Java application without JUnit at runtime
 java -cp target/test-filter-demo-1.0.0.jar vn.example.tests.Calculator
 ```
 
-**Stdout chính xác của lệnh Java cuối cùng** là:
+**Exact stdout of the final Java command:**
 
 ```text
 Test filters OK: 7
 ```
 
-**Các số test ở trên là kết quả mong đợi cho file/POM trong bài** khi không có parent/profile/CLI khác ghi đè configuration và đúng phiên bản/provider được dùng. Chúng không phải toàn bộ log Maven. Maven sẽ còn in lifecycle logs, tải dependencies, test summaries và warnings tùy môi trường.
+**The test counts above are expected results for the files/POM in this lesson** when no parent/profile/CLI overrides exist and matching versions/providers are used. They are not the full Maven log. Maven also prints lifecycle logs, dependency downloads, test summaries, and environment-dependent warnings.
 
-Với `mvn -B clean verify`: Surefire ở phase test chạy **4 unit test methods**, Failsafe ở phase integration-test chạy **1 integration test method**; các test reports được lưu riêng. Lớp Experimental không chạy trong unit suite mặc định, vì Surefire excludes. Lệnh `-Dgroups=fast test` chỉ chạy 2 test methods thuộc Fast; `-DexcludedGroups=slow test` vẫn chạy Fast và Edge.
+With `mvn -B clean verify`: Surefire in the `test` phase runs **4 unit test methods**, and Failsafe in `integration-test` runs **1 integration test method**; reports are stored separately. The Experimental class does not run in the default unit suite due to Surefire `excludes`. `-Dgroups=fast test` runs only the 2 Fast test methods; `-DexcludedGroups=slow test` still runs Fast and Edge.
 
-**Không chạy thử bằng cách copy Java source vào một file duy nhất.** Các đường dẫn package/class ở trên phải được tạo thành những file riêng đúng vị trí. Project cần Maven tải JUnit Jupiter và build plugins ở lần build đầu tiên.
+**Do not test by copying all Java sources into a single file.** Each package/class path above must be created as its own file in the proper location. The project needs Maven to download JUnit Jupiter and build plugins on the first build.
 
-### 9.10. Báo cáo chứng minh test nào đã chạy
+### 9.10. Reports proving which tests ran
 
-Sau khi `mvn test`:
+After `mvn test`:
 
 ```text
 target/surefire-reports/
 ```
 
-Sau `mvn verify` có thêm:
+After `mvn verify`, you also get:
 
 ```text
 target/failsafe-reports/
 ```
 
-Trong các thư mục này, các báo cáo XML/TXT giúp xác nhận class nào, số methods nào, trạng thái pass/fail/skipped. Ví dụ muốn chắc chắn `CalculatorExperimentalTest` không chạy trong unit suite, hãy kiểm tra nó **không xuất hiện như một test executed trong surefire reports**, thay vì chỉ xem BUILD SUCCESS.
+In these directories, XML/TXT reports verify which classes, how many methods, and pass/fail/skipped statuses occurred. For example, to confirm `CalculatorExperimentalTest` did not run in the unit suite, verify it **does not appear as an executed test in `surefire-reports`**, rather than looking only at `BUILD SUCCESS`.
 
-Có thể chạy lại unit suite với log rõ và lưu output CI theo cách quản lý artifacts tiêu chuẩn. Không viết báo cáo đè lên file Maven plugin tạo ra bằng tay.
+You can re-run the unit suite with clear logging and archive CI outputs using standard artifact management. Do not overwrite Maven plugin report files manually.
 
-### 9.11. Quan sát việc chọn lớp và filter tag riêng biệt
+### 9.11. Observing class selection vs. tag filtering separately
 
-Bảng dự kiến cho ví dụ:
+Expected table for the example:
 
-| Lệnh | Fast (2) | Slow (1) | Edge (1) | Experimental (1) | IT (1) |
+| Command | Fast (2) | Slow (1) | Edge (1) | Experimental (1) | IT (1) |
 | --- | --- | --- | --- | --- | --- |
-| `mvn test` | Chạy | Chạy | Chạy | Loại bởi excludes | Chưa chạy Failsafe |
-| `mvn -Dgroups=fast test` | Chạy | Không | Không | Loại bởi excludes | Chưa chạy Failsafe |
-| `mvn -DexcludedGroups=slow test` | Chạy | Không | Chạy | Loại bởi excludes | Chưa chạy Failsafe |
-| `mvn -Dtest=CalculatorSlowTest test` | Không | Chạy | Không | Không | Chưa chạy Failsafe |
-| `mvn verify` | Chạy | Chạy | Chạy | Loại bởi excludes | Chạy bằng Failsafe |
+| `mvn test` | Runs | Runs | Runs | Excluded by `excludes` | Failsafe not run |
+| `mvn -Dgroups=fast test` | Runs | No | No | Excluded by `excludes` | Failsafe not run |
+| `mvn -DexcludedGroups=slow test` | Runs | No | Runs | Excluded by `excludes` | Failsafe not run |
+| `mvn -Dtest=CalculatorSlowTest test` | No | Runs | No | No | Failsafe not run |
+| `mvn verify` | Runs | Runs | Runs | Excluded by `excludes` | Runs via Failsafe |
 
-**Trường hợp ngoại lệ:** `-Dtest=CalculatorExperimentalTest` có thể buộc chọn một lớp bị excludes loại ở default run, vì `test` có thể override include/exclude thông thường. Đó là hành vi tiện lợi cho debug, không phải lời khuyên đưa class experimental vào pipeline mặc định.
+**Exception case:** `-Dtest=CalculatorExperimentalTest` can force-select a class excluded in the default run because `test` overrides normal includes/excludes. That is convenient for debugging, not advice to put experimental classes into the default pipeline.
 
-## 10. includes/excludes nên phối hợp tags thế nào trong dự án lớn?
+## 10. How should includes/excludes and tags work together in large projects?
 
-Một quy ước thường bền hơn những pattern phức tạp:
+A clear convention usually outlasts complex patterns:
 
-1. **Tên lớp quyết định vòng lifecycle:** `*Test` cho unit ở Surefire, `*IT` cho integration ở Failsafe.
-2. **Tag quyết định phân khúc bên trong vòng đó:** `fast`, `smoke`, `slow`, `db`, `edge`.
-3. **Mặc định CI chạy đủ kiểm thử cần thiết:** đừng loại 90% tests chỉ để có job xanh nhanh.
-4. **Job nhanh được thiết kế rõ:** dùng `groups=fast` trong job commit nhanh, còn nightly/release chạy full suite.
-5. **Một test có nhiều tag nếu cần:** ví dụ `@Tag("fast")` và `@Tag("smoke")` không phải hai method khác nhau.
-6. **Tag không nói lên execution engine:** JUnit 4, Jupiter và TestNG cần provider/engine phù hợp.
-7. **Báo cáo test counts:** nếu sau một thay đổi POM số tests giảm bất thường, coi đó là tín hiệu QA.
-8. **Ghi lý do excludes:** tránh exclude test flaky vĩnh viễn và lãng quên.
-9. **Không phụ thuộc thứ tự test:** test phải độc lập về state hoặc setup/teardown được quản lý minh bạch.
-10. **Giữ profile/config dễ audit:** ít tầng override, pin versions, kiểm tra effective POM.
+1. **Class names decide the lifecycle stage:** `*Test` for unit tests in Surefire, `*IT` for integration tests in Failsafe.
+2. **Tags decide subdivisions inside that stage:** `fast`, `smoke`, `slow`, `db`, `edge`.
+3. **Default CI runs all required checks:** do not drop 90% of tests just for a fast green job.
+4. **Fast jobs are scoped explicitly:** use `groups=fast` on quick commit checks, while nightly/release runs the full suite.
+5. **Apply multiple tags when appropriate:** e.g., `@Tag("fast")` and `@Tag("smoke")` do not require separate methods.
+6. **Tags do not imply an execution engine:** JUnit 4, Jupiter, and TestNG still require compatible providers/engines.
+7. **Monitor test counts:** if a POM change causes test counts to drop unexpectedly, treat it as a QA signal.
+8. **Document exclude reasons:** avoid permanently excluding flaky tests and forgetting them.
+9. **Avoid test order dependencies:** tests should be state-independent with explicit setup/teardown.
+10. **Keep profiles/configs auditable:** minimize override layers, pin versions, and inspect effective POMs.
 
-### 10.1. Ví dụ phân tầng CI
+### 10.1. Example CI tiering
 
-| Job | Lệnh minh họa | Kết quả mong muốn |
+| Job | Sample command | Expected outcome |
 | --- | --- | --- |
-| Commit nhanh | `mvn -Dgroups=fast test` | Phản hồi sớm, không thay thế full suite |
-| PR unit đầy đủ | `mvn test` | Chạy mọi unit test được Surefire chọn |
-| Integration | `mvn verify` | Gồm Failsafe `*IT` và unit tests |
-| Nightly | `mvn verify` với môi trường đầy đủ | Bật các tests cần database/container, không che excludes |
-| Debug | `mvn -Dtest=ClassName test` | Lặp đúng test đang điều tra |
+| Quick commit | `mvn -Dgroups=fast test` | Early feedback; does not replace full suite |
+| Full PR unit | `mvn test` | Runs all unit tests selected by Surefire |
+| Integration | `mvn verify` | Includes Failsafe `*IT` and unit tests |
+| Nightly | `mvn verify` with full environment | Enables tests requiring DB/containers without hidden excludes |
+| Debug | `mvn -Dtest=ClassName test` | Iterates on the exact test under investigation |
 
-Trong môi trường có resource ngoài, các job integration có thể cần containers, credentials, network hoặc test data. Những điều kiện này thuộc **test fixture/CI orchestration**, không phải chức năng tự động của `includes` và `@Tag`.
+In environments with external resources, integration jobs may require containers, credentials, networking, or test data. Those requirements belong to **test fixtures and CI orchestration**, not automatic behavior of `includes` and `@Tag`.
 
-### 10.2. Khi cần excludesFile/includesFile
+### 10.2. When excludesFile/includesFile is needed
 
-Surefire hỗ trợ đọc danh sách test patterns từ file ngoài bằng `includesFile`/`excludesFile` trên các version hỗ trợ. Chúng hữu ích khi danh sách quá dài để đặt trong POM, nhưng cần quản lý file trong source control, giải thích lý do và kiểm tra format mỗi dòng với tài liệu đúng plugin.
+Surefire supports reading test pattern lists from external files via `includesFile`/`excludesFile` in supported versions. These help when lists become too long for the POM, but the files must remain in source control, document reasons, and match the line format documented for your exact plugin version.
 
-Không dùng một danh sách excludes ngoài POM không ai review; nó dễ làm test suite “thành công” dù những test quan trọng không còn được chạy.
+Do not keep an unreviewed external excludes list outside the POM; it easily lets the test suite report "success" while critical tests no longer execute.
 
-## 11. Sai sót thường gặp với tag expressions và XML
+## 11. Common mistakes with tag expressions and XML
 
-### 11.1. Quên escape dấu &
+### 11.1. Forgetting to escape &
 
-Sai XML:
+Invalid XML:
 
 ```xml
 <groups>fast & !db</groups>
 ```
 
-Đúng XML:
+Valid XML:
 
 ```xml
 <groups>fast &amp; !db</groups>
 ```
 
-Lỗi này xảy ra **trước JUnit discovery**, trong quá trình Maven parse POM. Không giải quyết nó bằng cách đổi version JUnit.
+This error occurs **before JUnit discovery**, while Maven parses the POM. Do not try to fix it by changing the JUnit version.
 
-### 11.2. Dùng -Dtags thay vì -Dgroups
+### 11.2. Using -Dtags instead of -Dgroups
 
-Đối với Surefire + JUnit Platform, tài liệu chính thức chỉ rõ **`groups`** chọn tags và **`excludedGroups`** loại tags. Nếu không có plugin/extension khác cung cấp property riêng, lệnh `-Dtags=fast` không phải thay thế mặc định cho `-Dgroups=fast`. Một CLI property không được plugin tham chiếu có thể bị bỏ qua.
+For Surefire + JUnit Platform, official documentation specifies **`groups`** to include tags and **`excludedGroups`** to exclude tags. Without another plugin/extension defining a custom property, `-Dtags=fast` is not a default substitute for `-Dgroups=fast`. A CLI property unreferenced by the plugin can simply be ignored.
 
-### 11.3. Đổi includes làm mất default patterns
+### 11.3. Changing includes drops default patterns
 
-Khi thêm `<includes><include>**/*Test.java</include></includes>`, các class `TestOrder.java` hoặc `OrderTests.java` có thể không còn khớp. Hãy kiểm kê tên file hoặc thêm các pattern thực sự cần thiết. Không đoán rằng Surefire tự cộng thêm mọi mẫu mặc định vào danh sách do bạn khai báo.
+When you add `<includes><include>**/*Test.java</include></includes>`, classes like `TestOrder.java` or `OrderTests.java` may stop matching. Audit file names or include all patterns actually needed. Do not assume Surefire appends all default patterns behind your custom list.
 
-### 11.4. Gắn @Tag nhưng quên include class
+### 11.4. Adding @Tag while forgetting to include the class
 
-Một class tên `OrderSpec.java` có `@Tag("fast")` không tự được Surefire chọn theo bốn mẫu mặc định. Sửa tên lớp, thêm include phù hợp hoặc dùng selection cụ thể. Tag filter chỉ có cơ hội tác dụng **sau khi class đã được discovery**.
+A class named `OrderSpec.java` with `@Tag("fast")` is not selected automatically by Surefire's four default patterns. Rename the class, add a matching include, or use explicit selection. Tag filtering only applies **after the class is discovered**.
 
-### 11.5. Gắn @Tag("integration") nhưng để class *Test
+### 11.5. Tagging @Tag("integration") while keeping *Test name
 
-Nếu class được đặt tên `DatabaseIntegrationTest.java`, nó có thể lọt Surefire mặc định vì suffix `*Test`, dù tag là integration. Để tránh chạy DB test trong unit phase, dùng tên `*IT`/Failsafe hoặc cấu hình excludes/filters rõ. **Tag tự nó không phải mệnh lệnh “chạy ở phase integration-test”.**
+If a class is named `DatabaseIntegrationTest.java`, it can match Surefire's defaults via the `*Test` suffix even if tagged `integration`. To avoid running DB tests in the unit phase, name them `*IT` for Failsafe or configure explicit excludes/filters. **A tag by itself is not a command to "run in the integration-test phase."**
 
-### 11.6. Có nhiều framework nhưng thiếu provider/engine
+### 11.6. Multiple frameworks without matching providers/engines
 
-JUnit Jupiter test phải có engine thích hợp (thường qua `junit-jupiter` dependency), JUnit 4 khi chạy trong mô hình JUnit Platform cần Vintage Engine, TestNG cần engine/provider phù hợp phiên bản Surefire. Không được đổ lỗi cho includes nếu class được quét nhưng không được engine nhận test method.
+JUnit Jupiter tests need an appropriate engine (typically via `junit-jupiter`), JUnit 4 running under JUnit Platform needs Vintage Engine, and TestNG needs an engine/provider matching the Surefire version. Do not blame `includes` if a class is scanned yet no engine picks up its test methods.
 
-### 11.7. Skip khác filter
+### 11.7. Skipping vs. filtering
 
-- `-DskipTests`: bỏ qua thực thi tests theo plugin handling; test sources vẫn thường được compile.
-- `-Dmaven.test.skip=true`: bỏ qua cả việc compile tests trong các plugin hỗ trợ và bỏ test execution.
-- `-Dgroups=fast`: **chạy những tests được chọn**, không có nghĩa “skip tất cả test”.
-- `-Dtest=SpecificTest`: chọn một subset tường minh, không xóa source tests còn lại.
+- `-DskipTests`: skips test execution per plugin handling; test sources still normally compile.
+- `-Dmaven.test.skip=true`: skips both test compilation in supporting plugins and test execution.
+- `-Dgroups=fast`: **runs selected tests**, does not mean "skip all tests."
+- `-Dtest=SpecificTest`: selects an explicit subset, does not delete remaining test sources.
 
-Không dùng skip hoàn toàn trong pipeline mà project cần kiểm định chất lượng.
+Do not use full skips in pipelines where the project requires quality verification.
 
-## 12. Troubleshooting: khi số test bằng 0 hoặc kết quả khác mong đợi
+## 12. Troubleshooting: when test count is 0 or results differ from expectations
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Tests run: 0` dù có nhiều test files | Tên không match `includes` hoặc exclusions quá rộng | Đối chiếu class names với patterns; dùng reports |
-| Thêm tag `fast` nhưng test không chạy | Class bị excludes, hoặc provider không nhận test | Xem class filter rồi JUnit engine/tag filter |
-| `mvn -Dgroups=fast test` không chạy lớp `OrderTest` | Lớp không gắn tag fast | Kiểm tra annotation ở class/method |
-| `mvn test` vẫn chạy DB integration | Tên `*Test` trùng default, tag không tự exclude | Đặt `*IT`, Failsafe hoặc excludes rõ |
-| `-Dtest=Name` báo no tests matching | Typo, sai class/package, module không có test | Kiểm tra `target/test-classes`, module, `failIfNoSpecifiedTests` |
-| Class Experimental không chạy nhưng có JAR/test class | Bị excludes trong Surefire | Đây là kỳ vọng, muốn chạy riêng dùng selection có chủ đích |
-| Failsafe `*IT` không chạy khi gọi `mvn test` | Failsafe bind ở integration-test/verify, chưa tới phase | Chạy `mvn verify` |
-| Báo lỗi XML khi dùng `fast & !slow` | Chưa escape `&amp;` | Sửa POM XML syntax |
-| `groups=smoke` có ý nghĩa khác giữa JUnit4/TestNG | JUnit4 category FQCN, TestNG group String | Dùng framework-specific docs |
-| Bật `-Pfast-tests` nhưng không chọn được tag | Profile chưa gắn Surefire `groups` hoặc bị override | Xem effective POM, active profiles |
-| JUnit 4 test không được chạy cùng Jupiter | Thiếu Vintage Engine/provider theo plugin version | Bổ sung đúng engine/dependency |
-| Lọc đúng class nhưng không chạy đúng method | Tag/disabled/conditional/parameterized tests | Xem test engine behavior và XML reports |
-| Tên `*IT` được Surefire chạy bất ngờ | Đã thêm include rộng `**/*` hoặc `-Dtest` | Rà soát actual includes/CLI |
-| Maven BUILD SUCCESS nhưng không test nào chạy | Skip flags, includes sai, `failIfNoTests=false` | Ghi test count quality gate trong CI |
+| `Tests run: 0` despite many test files | Names fail `includes` or `excludes` is too broad | Compare class names against patterns; check reports |
+| Added `fast` tag yet test does not run | Class is excluded or provider does not recognize test | Check class filter, then JUnit engine/tag filter |
+| `mvn -Dgroups=fast test` skips `OrderTest` | Class lacks `fast` tag | Inspect annotations at class/method level |
+| `mvn test` still runs DB integration | `*Test` matches default; tag does not exclude it | Use `*IT`, Failsafe, or explicit excludes |
+| `-Dtest=Name` reports no tests matching | Typo, wrong class/package, module lacks test | Check `target/test-classes`, module, `failIfNoSpecifiedTests` |
+| Experimental class does not run yet test class/JAR exists | Excluded in Surefire | Expected; use intentional selection to run standalone |
+| Failsafe `*IT` does not run on `mvn test` | Failsafe binds at `integration-test`/`verify` | Run `mvn verify` |
+| XML parse error on `fast & !slow` | Unescaped `&amp;` | Fix POM XML syntax |
+| `groups=smoke` behaves differently in JUnit 4 vs. TestNG | JUnit 4 category FQCN vs. TestNG group string | Follow framework-specific docs |
+| `-Pfast-tests` enabled yet tag not selected | Profile missing Surefire `groups` or overridden | Inspect effective POM and active profiles |
+| JUnit 4 tests not running alongside Jupiter | Missing Vintage Engine/provider for plugin version | Add matching engine/dependency |
+| Right class selected yet wrong methods run | Tags, `@Disabled`, conditional, parameterized tests | Check test engine behavior and XML reports |
+| `*IT` unexpectedly executed by Surefire | Overly broad `**/*` include or `-Dtest` | Audit actual includes and CLI args |
+| Maven `BUILD SUCCESS` with zero tests run | Skip flags, wrong includes, `failIfNoTests=false` | Add a non-zero test count quality gate in CI |
 
-### 12.1. Quy trình chẩn đoán theo thứ tự
+### 12.1. Ordered diagnostic workflow
 
-**Bước 1 — xác định module, plugin version, command:**
+**Step 1 — identify module, plugin version, and command:**
 
 ```bash
 mvn --version
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 ```
 
-Tìm `maven-surefire-plugin`, `maven-failsafe-plugin`, version, includes/excludes/groups/excludedGroups sau parent/profile merge. Goal `help:effective-pom` cần Help Plugin tải được.
+Check `maven-surefire-plugin`, `maven-failsafe-plugin`, versions, and `includes/excludes/groups/excludedGroups` after parent/profile merging. `help:effective-pom` requires the Help Plugin to be downloadable.
 
-**Bước 2 — kiểm tra source/class names:**
+**Step 2 — inspect source and compiled class names:**
 
 ```text
 src/test/java/.../OrderFastTest.java
@@ -938,92 +938,92 @@ target/test-classes/.../OrderFastTest.class
 target/test-classes/.../OrderIT.class
 ```
 
-Kiểm tra file nào compile thành công. Đừng chỉ nhìn tên lớp trong IDE nếu build có custom testSourceDirectory hoặc generated tests.
+Verify which files compiled successfully. Do not rely only on class names in the IDE if the build uses a custom `testSourceDirectory` or generated tests.
 
-**Bước 3 — chạy một test cụ thể:**
+**Step 3 — run a specific test:**
 
 ```bash
 mvn -Dtest=CalculatorFastTest test
 ```
 
-Nếu lệnh này chạy nhưng `mvn test` mặc định không chạy, điều tra includes/excludes. Nếu cả hai đều fail, kiểm tra compile, dependencies, provider/engine và test annotation.
+If this runs yet default `mvn test` does not, investigate `includes`/`excludes`. If both fail, inspect compilation, dependencies, provider/engine, and test annotations.
 
-**Bước 4 — chạy tag cụ thể và kiểm tra reports:**
+**Step 4 — run a specific tag and inspect reports:**
 
 ```bash
 mvn -Dgroups=fast test
 ```
 
-Đọc `target/surefire-reports` xem tests executed, skipped, failures/errors. Đừng suy từ một dòng `BUILD SUCCESS` rằng test quan trọng đã chạy.
+Read `target/surefire-reports` to verify executed, skipped, failed, and errored counts. Do not infer from `BUILD SUCCESS` alone that critical tests ran.
 
-**Bước 5 — xem Failsafe và phases:**
+**Step 5 — check Failsafe and phases:**
 
 ```bash
 mvn verify
 ```
 
-Kiểm tra `target/failsafe-reports` và các file `*IT.java`. Nếu test cần service ngoài, bảo đảm CI startup/teardown đúng và chạy tới `verify`.
+Inspect `target/failsafe-reports` and `*IT.java` files. If tests need external services, verify CI startup/teardown and run all the way through `verify`.
 
-**Bước 6 — debug khi cần:**
+**Step 6 — debug if necessary:**
 
 ```bash
 mvn -X -B test
 ```
 
-Log debug có thể hiển thị Surefire config, includes/excludes và provider, nhưng cũng có thể lộ local paths, URL hạ tầng hoặc thông tin nhạy cảm. Lọc secrets trước khi chia sẻ.
+Debug logs show Surefire configuration, includes/excludes, and providers, but can also expose local paths, infrastructure URLs, or sensitive data. Redact secrets before sharing.
 
-## 13. Best practices để test suite đáng tin
+## 13. Best practices for reliable test suites
 
-1. Dùng quy ước tên `*Test` và `*IT` rõ ràng, hạn chế các include patterns không cần thiết.
-2. Giữ hai tầng selection tách bạch: **class glob** và **framework tag/group**.
-3. Gắn tag có ý nghĩa theo chi phí và điều kiện của test, không theo cảm giác.
-4. Đảm bảo một job CI định kỳ **chạy full suite**, không chỉ fast/smoke.
-5. Review mọi excludes và đặt ngày/điều kiện bật lại nếu tạm loại test lỗi.
-6. Đừng dùng `@Disabled` để né test khó; nếu có lý do, kèm issue/giải thích trong code review.
-7. Pin versions của Surefire, Failsafe, JUnit/TestNG và Java release.
-8. Xác minh JUnit engines/provider trong project đa framework khi upgrade Surefire 3.5.x → 3.6.x.
-9. Bắt CI phát hiện test counts giảm bất thường hoặc không có test phù hợp.
-10. Với Failsafe, chạy `verify` đầy đủ để báo lỗi chính xác và đảm bảo cleanup.
-11. Đừng truyền `-Dgroups` toàn bộ reactor mà không kiểm tra nó ảnh hưởng Surefire/Failsafe và mỗi module thế nào.
-12. Với multi-module, `-Dtest` có thể không match ở một số modules; chỉ định `-pl` hoặc cấu hình `failIfNoSpecifiedTests` có kiểm soát khi debug.
-13. Tránh test phụ thuộc môi trường local ẩn; unit tests nên chạy không cần DB/CI secret.
-14. Đối chiếu report XML trước và sau khi đổi POM, không chỉ kiểm tra compile success.
+1. Use clear `*Test` and `*IT` naming conventions, minimizing unnecessary include patterns.
+2. Keep the two selection layers separate: **class globs** and **framework tags/groups**.
+3. Apply meaningful tags based on test cost and dependencies, not guesswork.
+4. Ensure a scheduled CI job **runs the full suite**, not only `fast`/`smoke`.
+5. Review all excludes and set dates/criteria to re-enable temporarily excluded failing tests.
+6. Do not use `@Disabled` to dodge hard tests; if justified, attach an issue/explanation in code review.
+7. Pin versions of Surefire, Failsafe, JUnit/TestNG, and Java release.
+8. Verify JUnit engines/providers in multi-framework projects when upgrading Surefire 3.5.x → 3.6.x.
+9. Have CI alert on unexpected drops in test counts or zero-test runs.
+10. With Failsafe, run full `verify` to report failures accurately and ensure cleanup.
+11. Do not pass `-Dgroups` across an entire reactor without checking how it affects Surefire/Failsafe and each module.
+12. In multi-module builds, `-Dtest` may fail to match in some modules; use `-pl` or controlled `failIfNoSpecifiedTests` when debugging.
+13. Avoid hidden local environment dependencies; unit tests should run without DBs or CI secrets.
+14. Compare XML reports before and after POM edits, rather than checking compile success alone.
 
-## 14. Câu hỏi tự luyện và đáp án
+## 14. Practice questions and answers
 
-**Câu 1.** Một class `OrderSpec.java` có `@Tag("fast")`. Với Surefire mặc định, chạy `mvn -Dgroups=fast test` có chắc chạy test này không?
+**Question 1.** An `OrderSpec.java` class has `@Tag("fast")`. With default Surefire settings, will `mvn -Dgroups=fast test` definitely run this test?
 
-**Đáp án:** Không. `OrderSpec` không khớp bốn mẫu tên mặc định. Cần đổi tên hoặc thêm include trước; tag chỉ lọc sau khi class được khám phá.
+**Answer:** No. `OrderSpec` does not match the four default naming patterns. You must rename it or add an include first; tags only filter after the class is discovered.
 
-**Câu 2.** Surefire có `<includes>**/*Test.java</includes>` và `<excludes>**/*ExperimentalTest.java</excludes>`. `OrderExperimentalTest` có `@Tag("fast")`. Khi chạy mặc định với groups fast, nó có được chạy không?
+**Question 2.** Surefire has `<includes>**/*Test.java</includes>` and `<excludes>**/*ExperimentalTest.java</excludes>`. `OrderExperimentalTest` has `@Tag("fast")`. In a default run with `groups=fast`, will it run?
 
-**Đáp án:** Không. Class bị loại bởi excludes trước tầng JUnit tag. Một selection rõ `-Dtest` có thể thay quy tắc lớp thông thường, nhưng đừng dựa vào tag để vượt excludes.
+**Answer:** No. The class is dropped by `excludes` before the JUnit tag layer. An explicit `-Dtest` selection can override normal class rules, but do not rely on tags to bypass `excludes`.
 
-**Câu 3.** JUnit Jupiter `@Tag("db")` và TestNG `@Test(groups="db")` có phải cùng annotation không?
+**Question 3.** Are JUnit Jupiter `@Tag("db")` and TestNG `@Test(groups="db")` the same annotation?
 
-**Đáp án:** Không. Chúng thuộc framework khác nhau, dù Surefire đều có thể dùng tham số `groups` để lọc nhãn phù hợp khi provider hỗ trợ.
+**Answer:** No. They belong to different frameworks, even though Surefire can use the `groups` parameter to filter labels in both when supported by the provider.
 
-**Câu 4.** Tại sao `<groups>fast & !slow</groups>` gây lỗi POM, còn `<groups>fast &amp; !slow</groups>` hợp lệ?
+**Question 4.** Why does `<groups>fast & !slow</groups>` break the POM while `<groups>fast &amp; !slow</groups>` is valid?
 
-**Đáp án:** Dấu ampersand `&` phải được escape trong XML text thành `&amp;`. Sau khi parse XML, provider nhận tag expression `fast & !slow`.
+**Answer:** Ampersand `&` must be escaped in XML text as `&amp;`. After XML parsing, the provider receives the tag expression `fast & !slow`.
 
-**Câu 5.** `mvn test` chạy unit tests nhưng không chạy `BillingIT.java`. Maven có bỏ sót integration test không?
+**Question 5.** `mvn test` runs unit tests yet does not run `BillingIT.java`. Is Maven missing the integration test?
 
-**Đáp án:** Không nhất thiết. `mvn test` chưa tới Failsafe integration-test/verify. Chạy `mvn verify` nếu Failsafe đã được bind phù hợp.
+**Answer:** Not necessarily. `mvn test` stops before Failsafe's `integration-test`/`verify` phases. Run `mvn verify` if Failsafe is properly bound.
 
-**Câu 6.** Lệnh `mvn -Dtest=CalculatorFastTest#addsNumbers test` nên chạy bao nhiêu method trong ví dụ?
+**Question 6.** How many methods should `mvn -Dtest=CalculatorFastTest#addsNumbers test` run in the example?
 
-**Đáp án:** Một method `addsNumbers` trong class `CalculatorFastTest`, nếu provider/version hỗ trợ method selection và không có filter khác chặn nó.
+**Answer:** One method `addsNumbers` in `CalculatorFastTest`, assuming the provider/version supports method selection and no other filter blocks it.
 
-**Câu 7.** Trong JUnit 4, `@Category(SlowTests.class)` có thể lọc bằng `<groups>slow</groups>` như Jupiter không?
+**Question 7.** In JUnit 4, can `@Category(SlowTests.class)` be filtered with `<groups>slow</groups>` like Jupiter?
 
-**Đáp án:** Không theo cơ chế category type. Cần dùng class name của marker, ví dụ `<groups>vn.example.legacy.SlowTests</groups>`.
+**Answer:** Not under the category type mechanism. You must specify the marker class name, e.g., `<groups>vn.example.legacy.SlowTests</groups>`.
 
-**Câu 8.** Vì sao một job CI chỉ chạy `-Dgroups=fast` không được coi là đã kiểm thử đầy đủ?
+**Question 8.** Why isn't a CI job running only `-Dgroups=fast` considered full testing?
 
-**Đáp án:** Nó chỉ chạy các tests có tag fast sau khi lọc lớp; các nhóm slow/edge/integration hoặc test chưa gắn tag có thể không được chạy. Cần job full suite có reports và policy rõ ràng.
+**Answer:** It only runs tests tagged `fast` after class filtering; `slow`, `edge`, `integration`, or untagged tests may never execute. A full-suite job with reports and clear policy is required.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Apache Maven Surefire — Inclusions and Exclusions of Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html)
 - [Apache Maven Surefire — Running a Single Test](https://maven.apache.org/surefire/maven-surefire-plugin/examples/single-test.html)

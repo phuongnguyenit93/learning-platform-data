@@ -1,113 +1,113 @@
-# Phân tích số trạng thái cùng chi phí mỗi chuyển
+# Analyzing State Count and Per-Transition Cost
 
-Trong **quy hoạch động (Dynamic Programming – DP)**, ta thường nghe một câu tóm tắt: “độ phức tạp bằng số trạng thái nhân với số phép chuyển”. Câu này rất hữu ích, nhưng chỉ đúng khi xác định chính xác **một trạng thái là gì**, **một trạng thái được tính bao nhiêu lần**, **có bao nhiêu phương án chuyển cần xét** và **mỗi phương án tốn bao nhiêu công việc**.
+In **dynamic programming (DP)**, we often hear a rule of thumb: "complexity equals number of states times number of transitions." That rule is very useful, yet accurate only when we identify precisely **what a state is**, **how many times each state is computed**, **how many transition candidates are examined**, and **how much work each candidate requires**.
 
-Một bảng DP có n trạng thái không tự động đồng nghĩa O(n) thời gian. Nếu để tính một ô phải duyệt thêm n ô cũ, tổng có thể là O(n²). Ngược lại, dùng tổng tiền tố hoặc cửa sổ cộng dồn có thể biến một phép chuyển phải cộng K giá trị thành phép cập nhật O(1), dù **tập trạng thái giữ nguyên**.
+A DP table with `n` states does not automatically imply `O(n)` time. If computing one cell scans `n` previous cells, total time can be `O(n²)`. Conversely, using prefix sums or a sliding window can turn a transition that sums `K` values into an `O(1)` update while **keeping the state set unchanged**.
 
-Bài học thuộc nhóm **Quy hoạch động** trong Computer Science Algorithms. Ta sẽ xây dựng cách phân tích có thể áp dụng cho DP một chiều, nhiều chiều, interval DP, bitmask DP và cả memoization, rồi kiểm chứng bằng hai ví dụ Java 17+: **đếm cách đi tối đa K bước** và **ba lô 0/1**.
+This lesson belongs to the **Dynamic Programming** topic in Computer Science Algorithms. We will build an analysis framework applicable to 1D DP, multidimensional DP, interval DP, bitmask DP, and memoization, then verify it with two Java 17+ examples: **counting ways with max step `K`** and **0/1 knapsack**.
 
-## 1. Ba câu hỏi trước khi ghi Big-O
+## 1. Three Questions Before Writing Big-O
 
-Khi đọc một lời giải DP, hãy hỏi theo thứ tự:
+When reading a DP solution, ask in order:
 
-1. **Trạng thái biểu diễn điều gì?** Ví dụ dp[i] là số cách đến vị trí i; dp[i][c] là giá trị tối ưu dùng i món với sức chứa c.
-2. **Có bao nhiêu trạng thái được tính?** Không nên chỉ đếm biến trong tên dp; cần nhân kích thước các miền chỉ số hoặc đếm số bộ trạng thái **có thể tiếp cận**.
-3. **Tính một trạng thái tốn bao nhiêu?** Một phép cộng hằng số, hay vòng lặp qua K ứng viên, hay còn gọi hàm kiểm tra O(log n)?
+1. **What does a state represent?** For example, `dp[i]` is ways to reach position `i`; `dp[i][c]` is optimal value using `i` items with capacity `c`.
+2. **How many states are computed?** Do not just count variables in `dp`'s name; multiply index-domain sizes or count **reachable** state tuples.
+3. **How much work does computing one state take?** A constant-time addition, a loop over `K` candidates, or an `O(log n)` lookup?
 
-Đồng thời, cần xác định thứ tự phụ thuộc: trạng thái nào đã có kết quả trước khi được dùng để tính trạng thái hiện tại? Một công thức chuyển hợp lệ nhưng duyệt sai thứ tự có thể tạo thuật toán sai.
+At the same time, identify dependency order: which states already hold results before being used to compute the current state? A valid transition formula executed in the wrong order still produces a wrong algorithm.
 
-Mô hình phân tích hữu ích là:
+A helpful analytical model is:
 
 ~~~text
-T = chi phí khởi tạo + tổng công việc tính các trạng thái + chi phí xuất kết quả
+T = initialization cost + total state-computation work + answer-extraction cost
 
-T = O(P) + O(sum_{s trong states} [số chuyển được xét tại s ×
-                                chi phí xử lý mỗi chuyển])
+T = O(P) + O(sum_{s in states} [transitions examined at s ×
+                                work per transition])
             + O(R)
 
-Nếu có S trạng thái, tối đa D ứng viên mỗi trạng thái,
-mỗi ứng viên xử lý tối đa C thao tác:
+With S states, at most D candidates per state,
+and at most C work per candidate:
 T = O(P + S × D × C + R).
 ~~~
 
-Ký hiệu P ở đây là **chi phí tiền xử lý**, R là **chi phí dựng/khôi phục đáp án**. Chúng có thể quan trọng nếu phải sắp xếp, sinh danh sách cạnh, nén tọa độ hoặc truy ngược các lựa chọn.
+Here `P` denotes **preprocessing/initialization cost** and `R` denotes **solution reconstruction/extraction cost**. These matter when sorting, building adjacency lists, coordinate compression, or tracing choices back is required.
 
-Đây là **cận trên**, không bắt buộc là cận chặt. Nếu ít trạng thái có D ứng viên hoặc vòng lặp có giới hạn biến đổi theo s, nên tính tổng thực tế thay vì nhân hai cực đại rồi kết luận luôn đạt đến.
+This gives an **upper bound**, not necessarily a tight bound. If few states have `D` candidates or the inner loop bound varies with `s`, sum the actual work rather than multiplying two worst-case maxima and assuming tightness.
 
-## 2. Số trạng thái: tích các chiều hay số lượng tiếp cận?
+## 2. State Count: Product of Dimensions or Reachable Count?
 
-Một số dạng thường gặp:
+Common patterns:
 
-| Ký hiệu DP | Ý nghĩa tham số | Số trạng thái tối đa |
+| DP Notation | Parameter Meaning | Maximum State Count |
 | --- | --- | --- |
-| dp[i], i = 0..n | Tiền tố hoặc vị trí | n + 1 |
-| dp[i][j] | Hai chỉ số độc lập trong khoảng 0..n, 0..m | (n + 1)(m + 1) |
-| dp[i][capacity] | i món đầu, sức chứa c = 0..W | (n + 1)(W + 1) |
-| dp[l][r], 0 ≤ l < r ≤ n | Đoạn nửa mở không rỗng | n(n + 1)/2 |
-| dp[mask][last] | Tập đã chọn và đỉnh cuối | Tối đa n × 2^n |
-| dp[position][tight][sum] | DP chữ số có ràng buộc | Tích số vị trí, hai giá trị tight và số khả năng sum |
+| `dp[i]`, `i = 0..n` | Prefix or position | `n + 1` |
+| `dp[i][j]` | Two independent indices in `0..n`, `0..m` | `(n + 1)(m + 1)` |
+| `dp[i][capacity]` | First `i` items, capacity `c = 0..W` | `(n + 1)(W + 1)` |
+| `dp[l][r]`, `0 ≤ l < r ≤ n` | Nonempty half-open interval | `n(n + 1)/2` |
+| `dp[mask][last]` | Chosen subset and last vertex | Up to `n × 2^n` |
+| `dp[position][tight][sum]` | Constrained digit DP | Product of positions, 2 `tight` values, and possible sums |
 
-Không phải mọi bộ chỉ số trong tích Descartes đều nhất thiết **hợp lệ hoặc đạt được**. Ví dụ interval DP chỉ dùng l < r nên không phải mọi ô trong ma trận n × n. Với top-down memoization, số trạng thái **thực tế được truy cập** có thể thấp hơn tổng kích thước lý thuyết.
+Not every tuple in the Cartesian product is necessarily **valid or reachable**. For example, interval DP uses only `l < r`, not the full `n × n` matrix. With top-down memoization, the number of **actually visited** states can be smaller than the theoretical domain size.
 
-Ngược lại, một hiện thực bottom-up có thể vẫn khởi tạo hoặc duyệt toàn bộ bảng kể cả các ô không hữu ích. Khi tính chi phí phải dựa vào **chính các vòng lặp và cấu trúc dữ liệu được thực thi**, không tự giả định các trạng thái vô ích được bỏ qua.
+Conversely, a bottom-up implementation may still initialize or loop over the entire table including useless cells. When estimating cost, base it on **the actual loops and data structures executed**, never assuming unuseful states are skipped automatically.
 
-Nếu trạng thái chứa các tham số như vị trí, mask và số dư, cần xác nhận một bộ tham số xác định **đủ thông tin** cho bài toán con. Nếu thiếu thông tin làm hai tình huống khác nhau bị gộp vào cùng một khóa memo, phân tích nhanh đến đâu cũng không cứu được tính đúng đắn.
+When a state carries parameters like position, mask, and remainder, verify that the tuple carries **sufficient information** for the subproblem. Missing information that merges two distinct situations under one memo key breaks correctness regardless of runtime speed.
 
-## 3. Chi phí mỗi trạng thái: phân biệt số chuyển và chi phí một chuyển
+## 3. Cost per State: Distinguishing Transition Count from Per-Transition Cost
 
-Ví dụ có S trạng thái và mỗi trạng thái xét D ứng viên:
+Suppose there are `S` states and each examines `D` candidates:
 
-- Nếu mỗi ứng viên chỉ đọc một ô DP, cộng hoặc so sánh hằng số lần, thời gian O(SD).
-- Nếu xử lý một ứng viên cần duyệt thêm M phần tử, thời gian có thể O(SDM).
-- Nếu mỗi ứng viên đòi tìm nhị phân O(log n), thời gian có thể O(SD log n).
-- Nếu mỗi trạng thái có số ứng viên khác nhau D(s), cách biểu diễn chặt hơn là O(P + Σ_s D(s) × C(s) + R).
+- If each candidate reads one DP cell and does constant additions/comparisons, time is `O(SD)`.
+- If processing one candidate scans `M` additional elements, time can be `O(SDM)`.
+- If each candidate requires binary search `O(log n)`, time can be `O(SD log n)`.
+- If different states have varying candidate counts `D(s)`, a tighter bound is `O(P + Σ_s D(s) × C(s) + R)`.
 
-**Bẫy đếm trùng:** khi định nghĩa “một chuyển” đã bao gồm cả vòng lặp tìm ứng viên, không được tiếp tục nhân thêm vòng lặp đó lần nữa. Hãy xác định rõ một đơn vị đếm là **một cạnh chuyển** hay **toàn bộ thủ tục tính trạng thái**.
+**Double-counting trap:** if your definition of "one transition" already includes the candidate-search loop, do not multiply by that loop again. Be clear whether the unit being counted is **one transition edge** or **the entire state-evaluation procedure**.
 
-**Bẫy phụ thuộc dữ liệu:** các phép tra HashMap thường O(1) trung bình nhưng không có nghĩa chi phí một chuyển được bảo đảm O(1) cho mọi trường hợp xấu nhất. Nếu mỗi chuyển thực hiện thao tác trên heap hoặc cây có kích thước n, chi phí có thể là O(log n). Nếu tạo/copy danh sách dài theo mỗi trạng thái, việc “gán đáp án” không còn là O(1).
+**Data-structure trap:** `HashMap` lookups are `O(1)` average, which does not guarantee `O(1)` worst-case per transition. If each transition touches a heap or tree of size `n`, work can be `O(log n)`. If "assigning an answer" copies a long list per state, it is no longer `O(1)`.
 
-**Không mặc định số chuyển bằng số trạng thái.** Một trạng thái có thể có n phương án chọn điểm chia, hoặc chỉ một lựa chọn từ hai trạng thái đã có; sự khác biệt này quyết định O(n³) hay O(n²) trong nhiều DP theo đoạn.
+**Never assume transition count equals state count.** A state might test `n` split points, or simply combine two prior states; that difference separates `O(n³)` from `O(n²)` in many interval DPs.
 
-## 4. Ví dụ 1: đếm số cách đi đến bậc n với bước dài tối đa K
+## 4. Example 1: Counting Ways to Reach Step `n` with Max Jump `K`
 
-Cho vị trí từ 0 tới n; mỗi lượt đi được **1, 2, ..., K** vị trí với K ≥ 1. Hỏi có bao nhiêu dãy bước có thứ tự đi từ 0 đến đúng n? Hai cách khác thứ tự bước được coi là hai cách đi khác nhau. Kết quả lấy modulo **1.000.000.007**, vì số cách có thể rất lớn.
+Given positions `0` through `n`; each move advances **`1, 2, ..., K`** positions with `K ≥ 1`. How many ordered jump sequences go from `0` to exact `n`? Two sequences with different jump orders count as distinct ways. Report the result modulo **`1,000,000,007`**, since counts grow huge.
 
-Đặt dp[i] = số dãy bước đến đúng vị trí i, tính theo modulo. Điều kiện cơ sở:
+Let `dp[i]` = number of jump sequences reaching exact position `i`, modulo `MOD`. Base cases and recurrence:
 
 ~~~text
-dp[0] = 1   (có đúng một dãy bước rỗng để đứng tại 0)
+dp[0] = 1   (exactly one empty sequence to stand at 0)
 
 dp[i] = dp[i-1] + dp[i-2] + ... + dp[i-K]
-        chỉ lấy các chỉ số không âm, với i = 1..n.
+        taking only nonnegative indices, for i = 1..n.
 ~~~
 
-**Vì sao công thức đúng?** Dãy bước cuối cùng đến i có một bước dài j nằm trong [1,K] và j ≤ i; trước bước cuối đó là một dãy hợp lệ đến i−j. Các nhóm dãy theo bước cuối j không giao nhau và phủ hết phương án. Vì vậy tổng số cách là tổng các dp[i−j].
+**Why is this formula right?** The last jump reaching `i` has length `j` in `[1,K]` with `j ≤ i`; before that jump lies a valid sequence to `i−j`. Groups partitioned by final jump `j` are disjoint and exhaustive. Thus total ways equal the sum of `dp[i−j]`.
 
-Nếu n = 0, trả 1 theo định nghĩa dãy bước rỗng. Nếu K = 1, chỉ có một dãy toàn bước 1. Nếu K ≥ n và n ≥ 1, mọi cách phân tách n thành các số dương đều hợp lệ, số cách là 2^(n−1) trước khi lấy modulo.
+If `n = 0`, return `1` per the empty-sequence definition. If `K = 1`, only one sequence of all `1`s exists. If `K ≥ n` and `n ≥ 1`, every composition of `n` into positive integers is valid, giving `2^(n−1)` ways before modulo.
 
-## 5. Đếm trạng thái và vòng chuyển của cách làm trực tiếp
+## 5. Counting States and Transitions in the Direct Approach
 
-Chúng ta có **n + 1 trạng thái**, từ dp[0] tới dp[n]. Để tính dp[i], cần xét **min(i,K)** giá trị từ dp[max(0,i−K)] tới dp[i−1].
+We have **`n + 1` states**, `dp[0]` through `dp[n]`. Computing `dp[i]` sums **`min(i,K)`** values from `dp[max(0,i−K)]` through `dp[i−1]`.
 
-Tổng số lần cộng thực tế là:
+Exact total additions:
 
 ~~~text
-Số phép cộng = sum_{i=1..n} min(i, K).
+Additions = sum_{i=1..n} min(i, K).
 
-Nếu K <= n:
+If K <= n:
   = (1 + 2 + ... + K) + (n-K) × K
   = K(K+1)/2 + (n-K)K.
 
-Nếu K > n:
+If K > n:
   = 1 + 2 + ... + n
   = n(n+1)/2.
 ~~~
 
-Do đó thời gian của hiện thực trực tiếp là **O(n × min(n,K))**, thường được viết gọn thành cận trên **O(nK)**. Khi K rất lớn so với n, O(nK) không phải cận chặt: vòng trong không thể xét hơn i vị trí.
+Thus runtime of the direct implementation is **`O(n × min(n,K))`**, commonly shortened to the upper bound **`O(nK)`**. When `K` is much larger than `n`, `O(nK)` is loose: the inner loop never inspects more than `i` positions.
 
-Bộ nhớ phụ của ví dụ trực tiếp là **O(n)** cho mảng dp; không có ngăn xếp đệ quy. Các phép cộng được lấy modulo sau mỗi lần cộng để tránh làm biến tích lũy tăng theo số cách thật.
+Auxiliary space of the direct version is **`O(n)`** for `dp`, with no recursion stack. Modulo is applied after every addition so accumulators never grow to raw counts.
 
-Với n = 7, K = 3:
+For `n = 7, K = 3`:
 
 ~~~text
 dp[0..7] = [1, 1, 2, 4, 7, 13, 24, 44].
@@ -117,27 +117,27 @@ dp[4] = dp[3] + dp[2] + dp[1] = 4 + 2 + 1 = 7.
 dp[7] = dp[6] + dp[5] + dp[4] = 24 + 13 + 7 = 44.
 ~~~
 
-Một đáp án nho nhỏ có thể được tính bằng đệ quy thuần, nhưng nếu không memoization, cùng các bài toán con được gọi lặp lại rất nhiều lần; phân tích “n trạng thái” **không áp dụng** cho đệ quy thuần không nhớ kết quả.
+Small cases could be solved with naive recursion, yet without memoization the same subproblems get called repeatedly; the "`n` states" analysis **does not apply** to un-memoized naive recursion.
 
-## 6. Giảm chi phí chuyển bằng cửa sổ tổng: O(n) thời gian
+## 6. Reducing Transition Cost with a Sliding Window Sum: `O(n)` Time
 
-Thay vì cộng lại K ô trước mỗi dp[i], duy trì một biến **window** là tổng các giá trị dp đang nằm trong cửa sổ cần dùng. Trước khi tính dp[i], giữ bất biến:
+Instead of re-summing the previous `K` cells for every `dp[i]`, maintain a **`window`** variable holding the sum of DP values in the required window. Before computing `dp[i]`, maintain the invariant:
 
 ~~~text
-window = sum(dp[j]), với max(0, i-K) <= j < i,
-         tất cả tính modulo MOD.
+window = sum(dp[j]), for max(0, i-K) <= j < i,
+         all computed modulo MOD.
 ~~~
 
-Khởi tạo cho i=1: window = dp[0] = 1.
+Initialize for `i=1`: `window = dp[0] = 1`.
 
-Tại mỗi i:
+At each `i`:
 
-1. Gán **dp[i] = window**, vì đó chính là tổng mà công thức chuyển yêu cầu.
-2. Thêm dp[i] vào window để chuẩn bị tính dp[i+1].
-3. Nếu i−K ≥ 0, bỏ dp[i−K] khỏi window: phần tử này không còn thuộc cửa sổ của i+1.
-4. Chuẩn hóa phép cộng/trừ modulo về miền [0, MOD−1].
+1. Set **`dp[i] = window`**, which is already the sum demanded by the transition.
+2. Add `dp[i]` to `window` in preparation for `dp[i+1]`.
+3. If `i−K ≥ 0`, subtract `dp[i−K]` from `window`: that element exits the window when advancing to `i+1`.
+4. Normalize modular addition/subtraction into `[0, MOD−1]`.
 
-Cụ thể:
+Specifically:
 
 ~~~text
 dp[0] = 1
@@ -149,160 +149,160 @@ for i from 1 to n:
         window = (window - dp[i-K] + MOD) mod MOD
 ~~~
 
-**Chứng minh bất biến:** trước bước i, window là tổng đúng các dp[j] có j từ max(0,i−K) tới i−1. Sau khi thêm dp[i], tập giá trị thành đoạn cũ cộng i. Nếu i−K ≥ 0, loại đúng dp[i−K] — phần tử thấp nhất rời khỏi cửa sổ khi tăng i lên i+1. Vì vậy window mới là tổng từ max(0,i+1−K) tới i, đúng cho bước kế. Cơ sở i=1 đã đúng, nên theo quy nạp mọi dp[i] đúng.
+**Invariant proof:** before step `i`, `window` equals the sum of `dp[j]` for `j` from `max(0,i−K)` to `i−1`. Adding `dp[i]` extends the range through `i`. If `i−K ≥ 0`, subtracting `dp[i−K]` removes the lowest element leaving the window for `i+1`. Hence the new `window` sums `max(0,i+1−K)` through `i`, accurate for the next step. Base `i=1` holds, so by induction every `dp[i]` is right.
 
-**Độ phức tạp:** vẫn có n+1 trạng thái, nhưng xử lý mỗi i chỉ còn O(1) phép toán, tổng **O(n)** thời gian. Mảng dp trong Java vẫn dài n+1, nên **O(n)** bộ nhớ phụ. Nếu chỉ cần giá trị cuối, có thể lưu vòng các giá trị gần nhất và giảm bộ nhớ xuống O(min(n,K)) với cách lập chỉ số thích hợp; đó là một cải tiến **khác** cần chứng minh riêng.
+**Complexity:** there are still `n+1` states, yet processing each `i` takes `O(1)` operations, yielding **`O(n)` time** overall. The Java `dp` array still has length `n+1`, so **`O(n)`** auxiliary space. If only the final value is needed, a circular buffer of recent values can cut memory to `O(min(n,K))` with proper indexing; that is a **separate** optimization needing its own proof.
 
-Điểm mấu chốt: **không cần giảm số trạng thái để giảm thời gian**. Ta đã thay đổi cách tính một chuyển từ “quét lại các phương án” thành “dùng kết quả tổng hợp đang được duy trì”.
+Key insight: **we did not reduce state count to reduce time**. We changed how a transition is computed from "re-scanning candidates" to "reading a maintained aggregate."
 
-## 7. So sánh trước và sau tối ưu phép chuyển
+## 7. Comparison Before and After Transition Optimization
 
-| Tiêu chí | DP cộng trực tiếp | DP dùng cửa sổ tổng |
+| Criterion | Direct-Sum DP | Sliding-Window DP |
 | --- | --- | --- |
-| Trạng thái | dp[0..n] | dp[0..n] |
-| Số trạng thái | n+1 | n+1 |
-| Các ứng viên của dp[i] | min(i,K) | Đã được tổng hợp trong window |
-| Công việc trên mỗi i | O(min(i,K)) | O(1) |
-| Tổng thời gian | O(n min(n,K)) | O(n) |
-| Bộ nhớ hiện thực minh họa | O(n) | O(n) |
-| Điều kiện đúng | K≥1, bước dương, cộng modulo | Cùng điều kiện; thêm bất biến cửa sổ |
+| States | `dp[0..n]` | `dp[0..n]` |
+| State count | `n+1` | `n+1` |
+| Candidates for `dp[i]` | `min(i,K)` | Already aggregated in `window` |
+| Work per `i` | `O(min(i,K))` | `O(1)` |
+| Total time | `O(n min(n,K))` | `O(n)` |
+| Space in sample implementation | `O(n)` | `O(n)` |
+| Correctness conditions | `K≥1`, positive steps, modular addition | Same conditions; plus window invariant |
 
-Đây là mô hình của nhiều tối ưu DP: dùng **prefix sum, sliding window, deque đơn điệu, cấu trúc cây hoặc convex hull trick** để giảm số ứng viên được xét lại. Tuy nhiên, mỗi kỹ thuật có tiền điều kiện riêng, ví dụ phép tổng có thể thêm/bớt bằng phép cộng/trừ, deque tối ưu cần quan hệ đơn điệu thích hợp, CHT cần dạng hàm tuyến tính tương ứng. Không được gắn một kỹ thuật vào mọi công thức chuyển chỉ vì cùng chứa chữ “min” hoặc “max”.
+This illustrates a general pattern for DP optimizations: using **prefix sums, sliding windows, monotonic deques, segment/Fenwick trees, or convex hull trick** to reduce repeated candidate scans. Every technique carries its own preconditions: sums need invertible addition/subtraction, monotonic deques need suitable monotonicity, and CHT needs linear cost structure. Never bolt a technique onto a recurrence just because it contains `min` or `max`.
 
-## 8. Ví dụ 2: ba lô 0/1 và một chuyển O(1) cho mỗi trạng thái
+## 8. Example 2: 0/1 Knapsack and an `O(1)` Transition per State
 
-Cho n món, món i có trọng lượng w_i > 0 và giá trị v_i ≥ 0. Ba lô có sức chứa nguyên W ≥ 0; mỗi món được chọn **không quá một lần**. Mục tiêu là tối đa tổng giá trị với tổng trọng lượng không vượt W.
+Given `n` items, where item `i` has weight `w_i > 0` and value `v_i ≥ 0`. Knapsack has integer capacity `W ≥ 0`; each item may be selected **at most once**. Maximize total value with total weight at most `W`.
 
-Đặt F(i,c) = giá trị tối ưu khi chỉ được dùng **i món đầu tiên** với sức chứa c.
+Let `F(i,c)` = optimal value using only **the first `i` items** with capacity `c`.
 
-Cơ sở F(0,c)=0. Với món i (đánh số 1..n):
+Base `F(0,c)=0`. For item `i` (1-indexed `1..n`):
 
 ~~~text
-F(i,c) = F(i-1,c)                              nếu w_i > c.
+F(i,c) = F(i-1,c)                              if w_i > c.
 
-F(i,c) = max(F(i-1,c), F(i-1,c-w_i) + v_i)       nếu w_i <= c.
+F(i,c) = max(F(i-1,c), F(i-1,c-w_i) + v_i)       if w_i <= c.
 ~~~
 
-Có **(n+1)(W+1) trạng thái** trong bảng hai chiều đầy đủ. Mỗi trạng thái xét tối đa **hai lựa chọn**, mỗi lựa chọn đọc ô cũ và cộng/so sánh O(1). Do đó:
+There are **`(n+1)(W+1)` states** in the full 2D table. Each state evaluates at most **two options**, each doing an `O(1)` cell read, addition, and comparison. Hence:
 
-- Thời gian bảng đầy đủ: **O(nW)** cho n,W đủ lớn; viết chính xác hơn O(n(W+1)).
-- Bộ nhớ bảng hai chiều: O(nW).
-- Nếu chỉ cần giá trị tối ưu chứ không cần truy vết danh sách món, ta có thể nén còn **một mảng dp[0..W]**, tức **O(W)** bộ nhớ, trong khi tổng số trạng thái logic vẫn là n(W+1).
+- Full-table time: **`O(nW)`** for sufficiently large `n,W`; more precisely `O(n(W+1))`.
+- 2D table space: `O(nW)`.
+- If only the optimal value is needed without tracing chosen items, we can compress to **one array `dp[0..W]`**, i.e., **`O(W)` space**, while logical states processed remain `n(W+1)`.
 
-**Bẫy quan trọng về bộ nhớ:** việc hiện thực chỉ có một mảng W+1 ô **không** có nghĩa thuật toán chỉ tính W+1 trạng thái trong toàn bộ quá trình. Mỗi lần xử lý một món, các ô mang một lớp i mới; có n lượt, nên thời gian vẫn O(nW).
+**Critical memory trap:** implementing with only a `(W+1)`-cell array does **not** mean the algorithm computes only `W+1` states overall. Each item pass assigns a new layer `i` to those cells; across `n` passes, time stays `O(nW)`.
 
-## 9. Vì sao ba lô 0/1 phải duyệt sức chứa giảm dần?
+## 9. Why Must 0/1 Knapsack Scan Capacity Downward?
 
-Bản nén một chiều dùng:
+The 1D compressed version uses:
 
 ~~~text
-dp[c] = giá trị tối ưu với sức chứa c sau khi đã xét các món trước.
+dp[c] = optimal value with capacity c after prior items.
 
-Với mỗi món (w,v):
-    cho c đi từ W xuống w:
+For each item (w,v):
+    for c from W down to w:
         dp[c] = max(dp[c], dp[c-w] + v).
 ~~~
 
-**Duyệt giảm dần** bảo đảm khi tính dp[c] cho món hiện tại, dp[c−w] vẫn là trạng thái của **lớp i−1**, tức chưa sử dụng món đó. Nhờ vậy mỗi món được chọn nhiều nhất một lần.
+**Descending scan** guarantees that when computing `dp[c]` for the current item, `dp[c−w]` still belongs to **layer `i−1`**, unused by that item. Thus each item is selected at most once.
 
-Nếu duyệt c **tăng dần**, dp[c−w] có thể vừa được cập nhật bằng chính món hiện tại, dẫn đến việc chọn lại món đó nhiều lần. Khi ấy công thức trở nên giống **unbounded knapsack**, không còn đúng cho 0/1.
+Scanning `c` **upward** lets `dp[c−w]` reflect updates from the current item, allowing multiple picks. The recurrence effectively turns into **unbounded knapsack**, wrong for 0/1.
 
-Phản ví dụ ngắn:
+Short counterexample:
 
 ~~~text
-Chỉ có một món: w=2, v=4; W=4.
+Single item: w=2, v=4; W=4.
 
-Duyệt c tăng từ 2 tới 4:
+Scan c upward from 2 to 4:
   dp[2] = 4.
-  dp[4] = dp[2] + 4 = 8  (chọn cùng món hai lần: SAI cho 0/1).
+  dp[4] = dp[2] + 4 = 8  (picks same item twice: WRONG for 0/1).
 
-Duyệt c giảm từ 4 xuống 2:
-  dp[4] vẫn bằng 0 khi xử lý c=4.
+Scan c downward from 4 to 2:
+  dp[4] is still 0 when processing c=4.
   dp[2] = 4.
-Đáp án 0/1 cho W=4 chỉ là 4.
+Correct 0/1 answer for W=4 is 4.
 ~~~
 
-Ví dụ dữ liệu gồm (w,v) = (2,4), (3,5), (4,10), W=6, chọn món trọng lượng 2 và 4 cho tổng giá trị **14**, tốt hơn mọi lựa chọn còn lại. Chương trình Java phía dưới trả đúng 14.
+For `(w,v) = (2,4), (3,5), (4,10)` and `W=6`, picking weights `2` and `4` yields total value **`14`**, beating every other choice. The Java program below returns `14`.
 
-Điều kiện w_i > 0 giúp phân tích rõ ràng; chương trình từ chối w_i = 0 hoặc âm. Có thể định nghĩa bài toán riêng cho món trọng lượng 0, nhưng khi đó cần xử lý rõ ràng việc chọn một lần và tác động đến vòng cập nhật.
+The condition `w_i > 0` keeps analysis clean; the program rejects `w_i = 0` or negative weights. Zero-weight items can be modeled separately, provided single-use enforcement and loop impact are handled explicitly.
 
-## 10. Giảm bộ nhớ khác với giảm thời gian
+## 10. Reducing Space Differs from Reducing Time
 
-Xem hai phép tối ưu vừa gặp:
+Compare the two optimizations just seen:
 
-- **Đếm bước có cửa sổ tổng:** giữ nguyên số trạng thái, giảm công việc tính **mỗi trạng thái** từ O(K) xuống O(1), nên giảm **thời gian** từ O(nK) xuống O(n) trong trường hợp K≤n; với mảng đầy đủ bộ nhớ vẫn O(n).
-- **Ba lô nén một chiều:** giữ nguyên số lớp trạng thái logic và mỗi chuyển vẫn O(1), nhưng chỉ giữ một lớp tại một thời điểm, nên giảm **bộ nhớ** từ O(nW) xuống O(W); **thời gian không đổi**.
+- **Step counting with sliding window:** keeps state count intact, cuts work **per state** from `O(K)` to `O(1)`, reducing **time** from `O(nK)` to `O(n)` when `K≤n`; with the full array, memory remains `O(n)`.
+- **1D compressed knapsack:** keeps logical state layers and `O(1)` transitions intact, keeping only one layer at a time, reducing **space** from `O(nW)` to `O(W)`; **time is unchanged**.
 
-Một cải tiến chỉ thật sự có ích nếu biết nó tối ưu đại lượng nào. Việc bỏ lưu một bảng để tiết kiệm RAM đôi khi làm mất khả năng **truy ngược lời giải**, hoặc buộc phải tính lại trạng thái gây thêm thời gian.
+An optimization helps only when you know which resource it targets. Dropping a table to save RAM can sacrifice **solution traceback**, or force recomputation that costs extra time.
 
-Các hình thức nén bảng thường dựa vào **phụ thuộc chỉ tới một vài lớp trước**. Nếu công thức mới cần giá trị ở nhiều lớp xa hơn, không thể tùy tiện ghi đè một lớp mà không giữ đủ thông tin.
+Table compression relies on **dependencies reaching only a few prior layers**. If a formula reads much older layers, you cannot overwrite them without retaining sufficient info.
 
-## 11. Đếm đúng các chuyển trong những mẫu DP thường gặp
+## 11. Counting Transitions Accurately Across Common DP Patterns
 
-| Bài toán / định nghĩa trạng thái | Số trạng thái S | Số chuyển ứng viên mỗi trạng thái | Thời gian thường gặp |
+| Problem / State Definition | States `S` | Candidate Transitions per State | Typical Time |
 | --- | --- | --- | --- |
-| Fibonacci có memo | O(n) | O(1) | O(n) |
-| LCS độ dài của hai chuỗi n,m | O(nm) | O(1), nhìn hai/ba ô | O(nm) |
-| Đếm bước với tối đa K | O(n) | O(min(n,K)) trực tiếp | O(n min(n,K)) |
-| Đếm bước với cửa sổ | O(n) | O(1) sau duy trì tổng | O(n) |
-| Ba lô 0/1 | O(nW) | Tối đa 2 phép chọn O(1) | O(nW) |
-| Coin change đếm/số xu tối ưu, m loại xu | O(A) trạng thái tổng tiền A | O(m) phương án mỗi mức A trong hiện thực xét mọi xu | O(Am) |
-| Đường đi trên lưới R×C | O(RC) | Thường 2–4 ô lân cận | O(RC) |
-| Matrix-chain multiplication | O(n²) đoạn liên tiếp | O(n) điểm tách | O(n³) |
-| Bitmask TSP với n đỉnh | O(n2^n) trạng thái (mask,last) | O(n) đỉnh tiếp theo | O(n²2^n) |
+| Memoized Fibonacci | `O(n)` | `O(1)` | `O(n)` |
+| LCS length of strings `n,m` | `O(nm)` | `O(1)`, inspects 2–3 cells | `O(nm)` |
+| Step counting with max jump `K` | `O(n)` | `O(min(n,K))` direct | `O(n min(n,K))` |
+| Step counting with sliding window | `O(n)` | `O(1)` via maintained sum | `O(n)` |
+| 0/1 knapsack | `O(nW)` | At most 2 `O(1)` choices | `O(nW)` |
+| Coin change count / min coins, `m` types | `O(A)` sum states | `O(m)` options per `A` trying all coins | `O(Am)` |
+| Paths on `R×C` grid | `O(RC)` | Usually 2–4 neighbors | `O(RC)` |
+| Matrix-chain multiplication | `O(n²)` intervals | `O(n)` split points | `O(n³)` |
+| Bitmask TSP with `n` vertices | `O(n2^n)` `(mask,last)` states | `O(n)` next vertices | `O(n²2^n)` |
 
-**Điều kiện của bảng:** chi phí một chuyển được giả định O(1) trừ khi ghi rõ khác. Với LCS, ô phụ thuộc vào ký tự và một số ô đã tính. Với matrix-chain, mỗi đoạn [l,r] xét mọi điểm tách k giữa l và r nên số ứng viên phụ thuộc độ dài đoạn; lấy O(n) làm cận trên cho ra O(n³).
+**Table assumptions:** per-transition cost is assumed `O(1)` unless stated otherwise. For LCS, cells check characters and computed neighbors. For matrix-chain, each `[l,r]` checks splits `k` between `l` and `r`, so candidate count scales with interval length; bounding by `O(n)` yields `O(n³)`.
 
-Với bitmask TSP, không phải mọi (mask,last) đều hợp lệ, nhưng cận trên O(n2^n) vẫn đúng và mô tả được bản chất hàm mũ. Nếu dùng bảng kích thước n2^n, chi phí khởi tạo bảng cũng phải tính vào tổng.
+For bitmask TSP, not every `(mask,last)` is valid, yet the `O(n2^n)` upper bound accurately captures exponential scaling. If allocating an `n2^n` table, table initialization time must also be counted.
 
-**Một mẹo quan trọng:** khi đưa ra S×D, hãy chỉ ra **điểm nào trong code thực hiện D lần lặp**. Nếu không tìm thấy vòng lặp tương ứng nhưng vẫn viết O(SD), rất có thể đang đếm thừa hoặc chưa hiểu đúng phép chuyển.
+**Practical tip:** whenever writing `S×D`, point to **which exact line in code executes the `D` iterations**. If no such loop exists yet you wrote `O(SD)`, you are likely overcounting or misunderstanding the transition.
 
-## 12. Khi nào số trạng thái không đúng bằng kích thước mảng DP?
+## 12. When State Count Does Not Equal DP Array Size
 
-Trong **top-down memoization**, chỉ các lời gọi thực sự đạt tới mới được lưu. Ví dụ bài toán có trạng thái (vị trí, tổng hiện tại), về lý thuyết ta có thể cho một cận trên lớn, nhưng các giá trị tổng không thể đạt đến sẽ không bao giờ xuất hiện trong map.
+In **top-down memoization**, only actually reached calls get stored. For `(position, currentSum)`, a loose theoretical upper bound might look huge, yet unreachable sums never enter the map.
 
-Trong **bottom-up**, tác giả thường tạo bảng hình chữ nhật và chạy vòng for toàn miền. Khi đó phần lớn ô có thể được duyệt kể cả nếu một số trạng thái không có đường đi hợp lệ. Chi phí thời gian có thể theo kích thước bảng dù số trạng thái “có ích” ít hơn.
+In **bottom-up**, implementations typically allocate a rectangular table and loop over the full domain. Then most cells are visited even if some states have no valid path. Runtime scales with table size even when "useful" states are fewer.
 
-Bài toán trên đồ thị với memo đếm đường đi cũng phải xét **chu kỳ**. Không thể chỉ thấy có map rồi khẳng định mỗi trạng thái tính đúng một lần: nếu quan hệ phụ thuộc có chu trình mà không có thứ tự topo/điều kiện dừng phù hợp, chương trình có thể đệ quy vòng. Quy hoạch động chuẩn cần đồ thị phụ thuộc không chu trình hoặc một cấu trúc giải thích cách xử lý chu trình.
+Graph DP with memoized path counting must also watch **cycles**. Having a map does not guarantee each state runs once: if dependencies cycle without a topological order or stopping rule, recursion loops infinitely. Standard DP requires an acyclic dependency graph or explicit cycle handling.
 
-Mỗi state cần được **khởi tạo, nhận diện và lưu đúng một kết quả** cho một bộ tham số. Nếu hàm tạo khóa/copy dữ liệu tốn O(n), phần overhead đó cũng phải được tính, không tự động coi truy cập memo luôn O(1).
+Every state must be **initialized, keyed, and cached once** per parameter tuple. If key construction or copying takes `O(n)`, include that overhead rather than assuming `O(1)` memo access.
 
-## 13. Bộ nhớ phụ, chi phí khởi tạo và phục hồi kết quả
+## 13. Auxiliary Space, Initialization Cost, and Solution Reconstruction
 
-Độ phức tạp thời gian và bộ nhớ thường có câu chuyện khác nhau:
+Time and space tell different stories:
 
-- **Bảng 2D:** O(nW) ô là O(nW) bộ nhớ nếu giữ tất cả.
-- **Rolling array:** chỉ giữ một hoặc vài lớp cần thiết, bộ nhớ có thể giảm xuống O(W).
-- **Top-down:** map chứa số trạng thái đã thăm và **call stack** có độ sâu bằng chuỗi phụ thuộc dài nhất; quên stack có thể gây thiếu bộ nhớ hoặc StackOverflowError.
-- **Giữ dấu vết quyết định:** nếu bài toán cần in các món đã chọn, đường đi hay chuỗi thao tác, có thể cần thêm parent/choice table hoặc tính lại một phần trạng thái.
-- **Khởi tạo bảng:** tạo một mảng lớn, đặt giá trị sentinel hoặc điền vô cực tốn thời gian tỉ lệ số ô được khởi tạo.
-- **Bản sao và đối tượng:** map entry, key object, boxed integer, danh sách tạm và iterator có overhead thực tế ngoài phần giá trị số nguyên.
+- **2D table:** `O(nW)` cells means `O(nW)` space if all rows are retained.
+- **Rolling array:** keeping one or a few layers shrinks space to `O(W)`.
+- **Top-down:** map holds visited states while **call stack** reaches the longest dependency chain; ignoring stack depth risks `StackOverflowError` or out-of-memory.
+- **Recording decisions:** printing chosen items, paths, or edit scripts may require a `parent`/`choice` table or partial recomputation.
+- **Table initialization:** allocating a large array and filling sentinels takes time proportional to initialized cells.
+- **Objects and boxing:** map entries, key objects, boxed integers, temporary lists, and iterators carry real memory overhead beyond raw integers.
 
-Ví dụ, zeroOneKnapsack trong mã dùng long[W+1] để chứa giá trị tối ưu, O(W) ô dữ liệu. Mỗi long có 8 byte dữ liệu số, chưa tính overhead và căn chỉnh JVM. Nếu W cực lớn, thuật toán có thể hết bộ nhớ dù n rất nhỏ.
+For instance, `zeroOneKnapsack` allocates `long[W+1]`, `O(W)` slots. Each `long` takes 8 data bytes before JVM array headers and alignment. For huge `W`, memory can run out even if `n` is tiny.
 
-**Lưu ý:** khi tính bộ nhớ *phụ*, thường không tính dữ liệu đầu vào đã có; khi lên ngân sách heap thực tế phải tính **cả đầu vào lẫn bảng DP**.
+**Note:** *auxiliary* space normally excludes pre-existing inputs; budgeting actual JVM heap must account for **both inputs and DP tables**.
 
-## 14. Độ phức tạp giả đa thức và độ lớn của giá trị số
+## 14. Pseudo-Polynomial Complexity and Numeric Magnitude
 
-Với ba lô 0/1, cách giải O(nW) **không được xem là đa thức theo số bit biểu diễn W** trong ý nghĩa lý thuyết phức tạp đầu vào tổng quát. W là **giá trị số**, còn chỉ cần khoảng log₂(W+1) bit để ghi nó.
+For 0/1 knapsack, `O(nW)` **is not polynomial in the bit length of `W`** in formal complexity theory. `W` is a **numeric value**, while encoding `W` takes only about `log₂(W+1)` bits.
 
-Ví dụ hai bài toán cùng có n=100 nhưng W=100 và W=1.000.000.000 có độ dài biểu diễn W chỉ chênh một vài chục bit, trong khi bảng DP theo sức chứa khác nhau mười triệu lần về số ô. Vì vậy thuật toán này được gọi là **giả đa thức (pseudo-polynomial)**.
+For instance, two inputs with `n=100` where `W=100` vs. `W=1,000,000,000` differ by only a few dozen bits in input size, yet the capacity DP table differs by ten million times in cell count. Hence this algorithm is **pseudo-polynomial**.
 
-Tương tự, nếu một DP dùng trục trạng thái bằng tổng giá trị, số tiền hoặc tọa độ có miền rất lớn, phải hỏi miền đó là một giá trị số lớn hay một kích thước input thực sự. Không viết “O(nW) là nhanh vì có hai vòng for” mà bỏ qua việc W có thể vượt khả năng cấp phát.
+Similarly, when a DP axis indexes by total value, amount, or huge coordinates, ask whether that range is a huge numeric value or a true input size. Never write "`O(nW)` is fast because it's two nested loops" while ignoring that `W` can exceed allocation limits.
 
-Các hướng xử lý tùy bài toán: dùng một thuật toán khác, chuyển trạng thái theo giá trị nếu tổng giá trị nhỏ, lưu trạng thái thưa bằng map, xấp xỉ có bảo đảm khi được phép, hoặc ràng buộc W phù hợp với dữ liệu. Không có cách tối ưu chung cho mọi biến thể.
+Remedies depend on the problem: switch algorithms, index DP by total value if values are small, use sparse maps, apply approximation guarantees when permitted, or bound `W` appropriately. No single optimization fits every variant.
 
-## 15. Java 17+: hai ví dụ về số trạng thái và chi phí chuyển
+## 15. Java 17+: Two Examples of State Count and Transition Cost
 
-Chương trình dưới đây có ba hàm chính:
+The program below provides three main methods:
 
-1. **waysSlow(n,K):** đếm cách đi bằng DP một chiều, mỗi trạng thái duyệt trực tiếp các bước từ 1 tới K; thời gian O(n min(n,K)), bộ nhớ O(n).
-2. **waysFast(n,K):** cùng công thức và tập trạng thái, nhưng dùng sliding window theo modulo; thời gian O(n), bộ nhớ của hiện thực này O(n).
-3. **zeroOneKnapsack(weight,value,W):** bài toán 0/1 với trọng lượng dương, giá trị không âm; mỗi món duyệt sức chứa giảm dần, dùng long[] nhằm chứa tổng giá trị lớn hơn int; thời gian O(n(W+1)), bộ nhớ O(W+1).
+1. **`waysSlow(n,K)`:** 1D DP counting jump sequences by directly looping over steps `1..K` per state; `O(n min(n,K))` time, `O(n)` space.
+2. **`waysFast(n,K)`:** same formula and state set, using a modular sliding window; `O(n)` time, `O(n)` space in this implementation.
+3. **`zeroOneKnapsack(weight,value,W)`:** 0/1 knapsack with positive weights, nonnegative values; scans capacity downward per item using `long[]` to hold sums past `int`; `O(n(W+1))` time, `O(W+1)` space.
 
-Các hàm từ chối n âm, K không dương, capacity âm, mảng null, chiều dài weight/value khác nhau, hoặc trọng lượng/giá trị vi phạm hợp đồng. Với W hoặc n quá lớn, việc cấp phát mảng vẫn có thể thất bại do giới hạn heap; bài mẫu không định nghĩa một ngưỡng RAM sản xuất.
+Methods reject negative `n`, non-positive `K`, negative `capacity`, null arrays, mismatched lengths, or invalid weights/values. Huge `W` or `n` can still fail array allocation due to heap limits; this demo does not impose an arbitrary production RAM threshold.
 
-Lưu đầy đủ mã vào **DpStateTransitionCosts.java**:
+Save the complete code as **`DpStateTransitionCosts.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -483,14 +483,14 @@ public final class DpStateTransitionCosts {
 }
 ~~~
 
-Biên dịch và chạy tại thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac DpStateTransitionCosts.java
 java DpStateTransitionCosts
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout result:
 
 ~~~text
 waysSlow(7,3) = 44
@@ -505,74 +505,74 @@ Verified 51667 knapsack cases: PASS
 Large-value knapsack: PASS
 ~~~
 
-Chương trình dùng modulo cố định 1.000.000.007 cho bài đếm bước, và kết quả số nguyên long không modulo cho ba lô. Vì vậy không được so sánh trực tiếp hai cách tính dưới các kiểu dữ liệu khác nhau mà quên modulo.
+The program uses a fixed modulus `1,000,000,007` for jump counting and non-modular `long` integers for knapsack. Do not compare outputs across different types without accounting for the modulus.
 
-## 16. Giải thích bộ kiểm thử độc lập của chương trình
+## 16. Explaining the Program's Independent Test Suite
 
-**Đếm bước:** với n = 0..40 và K = 1..15, có 41 × 15 = **615 cặp**. Chương trình so sánh waysSlow và waysFast trên từng cặp. Riêng n ≤ 12 và K ≤ 4, nó còn so với **đệ quy vét cạn** không ghi nhớ kết quả. Đệ quy vét cạn này chỉ chạy trên trường hợp nhỏ và không được tính vào độ phức tạp của hai hàm sản xuất.
+**Step counting:** for `n = 0..40` and `K = 1..15`, there are `41 × 15 = 615` pairs. The program compares `waysSlow` and `waysFast` on every pair. For `n ≤ 12` and `K ≤ 4`, it also checks against **un-memoized brute-force recursion**. That brute-force oracle runs only on small inputs and does not affect the complexity of the two production solvers.
 
-**Ba lô:** mỗi món được lấy trong 9 cấu hình (w thuộc {1,2,3}, v thuộc {0,1,2}). Với n từ 0 tới 4:
+**Knapsack:** each item draws from 9 configurations (`w` in `{1,2,3}`, `v` in `{0,1,2}`). For `n` from `0` to `4`:
 
 ~~~text
-Số dãy món = 9^0 + 9^1 + 9^2 + 9^3 + 9^4
-           = 1 + 9 + 81 + 729 + 6561
-           = 7381.
+Item sequences = 9^0 + 9^1 + 9^2 + 9^3 + 9^4
+               = 1 + 9 + 81 + 729 + 6561
+               = 7381.
 
-Mỗi dãy thử 7 sức chứa W=0..6.
-Số ca đối chiếu = 7381 × 7 = 51667.
+Each sequence tests 7 capacities W=0..6.
+Comparison cases = 7381 × 7 = 51667.
 ~~~
 
-Mỗi ca được so với oracle duyệt tất cả **2^n tập con**, kiểm tra tổng trọng lượng và tổng giá trị theo đúng hợp đồng chọn tối đa một lần. Đó là kiểm thử độc lập với công thức DP. Ngoài ra, mẫu thử ba giá trị Integer.MAX_VALUE với mỗi trọng lượng bằng 1 kiểm tra việc dùng long để chứa tổng giá trị có thể vượt int.
+Each case is checked against an oracle enumerating all **`2^n` subsets**, verifying total weight and value under the at-most-once rule—completely independent of the DP recurrence. In addition, three `Integer.MAX_VALUE` items of weight `1` test that `long` correctly accumulates sums exceeding `int`.
 
-Dòng PASS chỉ mô tả các ca đã đối chiếu. Việc tin một thuật toán đúng trên mọi dữ liệu còn dựa trên **chứng minh trạng thái, base case, phụ thuộc và công thức chuyển**; kiểm thử không thay thế chứng minh.
+The `PASS` lines cover only tested cases. Confidence in general correctness still depends on **proving states, base cases, dependencies, and transitions**; tests do not replace proofs.
 
-## 17. Các lỗi phổ biến khi tính độ phức tạp DP
+## 17. Common Mistakes When Computing DP Complexity
 
-1. **Đếm mỗi kích thước mảng mà bỏ qua vòng trong:** n ô dp nhưng mỗi ô quét K ứng viên thì không phải O(n).
-2. **Đếm mọi tổ hợp trạng thái mà không xét tính hợp lệ:** interval DP với l<r không dùng toàn bộ cặp l,r.
-3. **Lấy S×D là kết quả chính xác tuyệt đối:** khi số chuyển biến đổi theo trạng thái, cần tổng Σ_s D(s) để có cận chặt hơn.
-4. **Bỏ qua chi phí xử lý chuyển:** gọi hàm tính tổng O(n) bên trong vòng K ứng viên làm mỗi trạng thái thành O(nK).
-5. **Bỏ qua khởi tạo:** tạo bảng O(nW) cũng tốn O(nW) thời gian/không gian dù chỉ tính một phần trạng thái.
-6. **Gộp trạng thái thiếu tham số:** memo sai khóa có thể làm thuật toán sai, dù nhìn có ít state hơn.
-7. **Tin có memo là chắc chắn hữu hạn:** quan hệ chuyển có chu trình cần xử lý riêng.
-8. **Nhầm số ô đang lưu với tổng số trạng thái tính:** rolling array O(W) không giảm tổng n(W+1) trạng thái logic.
-9. **Duyệt ba lô 0/1 tăng dần:** vô tình dùng một món nhiều lần.
-10. **Cộng lại cả cửa sổ sau khi đã duy trì tổng:** làm mất lợi ích O(1) mỗi trạng thái.
-11. **Trừ modulo ra số âm:** phải chuẩn hóa window vào [0,MOD−1].
-12. **Quên độ sâu stack:** top-down có thể tiêu thụ O(n) stack hoặc bị StackOverflowError nếu chuỗi phụ thuộc dài.
-13. **Bỏ qua tính giả đa thức:** W lớn không trở nên nhỏ chỉ vì được lưu trong một biến int.
-14. **Không đếm chi phí xây dựng/khôi phục:** tiền xử lý, copy mảng, sorting, parent pointers cũng là công việc.
-15. **Nhầm chứng minh Big-O với chứng minh đúng:** một công thức chuyển chạy O(1) vẫn có thể sai nếu dùng trạng thái chưa tính hoặc ghi đè giá trị cần dùng.
+1. **Counting only array size and ignoring the inner loop:** `n` DP cells scanning `K` candidates each is not `O(n)`.
+2. **Counting all index combinations without validity bounds:** interval DP with `l<r` does not use all `(l,r)` pairs.
+3. **Treating `S×D` as always tight:** when transition count varies by state, sum `Σ_s D(s)` for a tighter bound.
+4. **Ignoring per-transition work:** calling an `O(n)` summation inside a `K`-candidate loop makes each state `O(nK)`.
+5. **Ignoring initialization:** allocating/clearing an `O(nW)` table still costs `O(nW)` time/space even if few states are evaluated.
+6. **Merging states missing parameters:** a flawed memo key makes the algorithm wrong regardless of fewer states.
+7. **Assuming memoization guarantees finiteness:** cyclic transitions require separate handling.
+8. **Confusing retained slots with total computed states:** an `O(W)` rolling array does not reduce the `n(W+1)` logical states evaluated.
+9. **Scanning 0/1 knapsack upward:** accidentally reuses items multiple times.
+10. **Re-summing the whole window after adding sliding-window state:** destroys the `O(1)` per-state gain.
+11. **Modular subtraction going negative:** normalize `window` into `[0,MOD−1]`.
+12. **Forgetting stack depth:** top-down can consume `O(n)` stack or hit `StackOverflowError` on long chains.
+13. **Ignoring pseudo-polynomiality:** huge `W` does not become small merely because it fits in an `int` variable.
+14. **Omitting construction/reconstruction costs:** preprocessing, array copies, sorting, and parent pointers are all work.
+15. **Confusing Big-O proof with correctness proof:** an `O(1)` transition can still be wrong if it reads uncomputed states or overwrites needed values.
 
-## 18. Quy trình phân tích một lời giải DP mới
+## 18. Process for Analyzing a New DP Solution
 
-Hãy dùng một checklist lặp lại được:
+Use a repeatable checklist:
 
-1. **Đặc tả đầu vào/đầu ra:** xác định biến lớn nhất, ràng buộc số học và có cần khôi phục phương án hay không.
-2. **Nêu trạng thái bằng câu tiếng Việt:** dp[i][j] biểu diễn chính xác điều gì; giá trị ở biên rỗng và trạng thái không thể đạt là gì?
-3. **Liệt kê miền hợp lệ:** từng chiều có bao nhiêu lựa chọn; có điều kiện ràng buộc làm giảm miền hay không?
-4. **Chốt base cases:** mô tả các trạng thái khởi tạo và chi phí khởi tạo.
-5. **Viết công thức chuyển có tham số:** những trạng thái phụ thuộc nào, bao nhiêu ứng viên, chi phí cho mỗi ứng viên?
-6. **Chỉ ra thứ tự duyệt:** bottom-up cần trạng thái nguồn đã có; top-down cần memoization/điều kiện dừng hợp lệ.
-7. **Đếm tổng công việc:** chi phí dựng dữ liệu + tổng công việc trên các trạng thái + khôi phục.
-8. **Đếm bộ nhớ:** số ô lưu cùng lúc, buffer, map overhead, stack và dấu vết lựa chọn.
-9. **Tìm cách tối ưu đúng chỗ:** giảm số trạng thái, giảm ứng viên, giảm giá mỗi ứng viên, hoặc nén bộ nhớ là những mục tiêu khác nhau.
-10. **Đối chiếu với oracle nhỏ:** vét cạn các n nhỏ, bao gồm đầu vào rỗng, biên, giá trị trùng, trường hợp tối ưu và số học lớn.
+1. **Specify input/output:** identify largest variables, numeric bounds, and whether solution reconstruction is required.
+2. **State the DP meaning in plain prose:** what does `dp[i][j]` represent exactly; what are empty-boundary and unreachable values?
+3. **Enumerate valid domain:** how many choices per dimension; do constraints shrink the valid domain?
+4. **Lock down base cases:** describe initialized states and initialization cost.
+5. **Write the parameterized transition:** which dependency states, how many candidates, and what cost per candidate?
+6. **Specify evaluation order:** bottom-up needs ready source states; top-down needs memoization and valid termination.
+7. **Sum total work:** data setup + work across states + reconstruction.
+8. **Count memory:** simultaneously stored cells, buffers, map overhead, stack, and choice metadata.
+9. **Target the right optimization:** reducing states, reducing candidates, cutting per-candidate work, or compressing memory are distinct goals.
+10. **Cross-check with a small oracle:** brute-force small `n`, including empty inputs, boundaries, duplicates, edge optima, and large arithmetic.
 
-Khi kết luận, nên viết **O(S × D × C)** kèm lời giải thích S, D và C thay vì một biểu thức Big-O không thể gắn với bất cứ vòng lặp cụ thể nào.
+When concluding, write **`O(S × D × C)`** explaining `S`, `D`, and `C` rather than an ungrounded Big-O expression detached from any loop in the code.
 
-## 19. Bài tập tự luyện
+## 19. Self-Practice Exercises
 
-**Bài 1 — Đếm bước:** với n=8, K=2, lập bảng dp từ 0..8. Đếm tổng số ứng viên được cộng ở bản trực tiếp và so với số lần cập nhật window của bản tối ưu. Viết chứng minh bất biến window.
+**Exercise 1 — Step counting:** for `n=8, K=2`, build the `dp` table for `0..8`. Count total candidates summed in the direct version vs. `window` updates in the optimized version. Write the `window` invariant proof.
 
-**Bài 2 — Đổi K:** với n=20, so sánh K=2 và K=100. Tính Σ min(i,K) để thấy vì sao cận O(nK) có thể rất lỏng khi K>n.
+**Exercise 2 — Varying `K`:** with `n=20`, compare `K=2` and `K=100`. Compute `Σ min(i,K)` to see why `O(nK)` is loose when `K>n`.
 
-**Bài 3 — Ba lô 0/1:** với ba món (w,v) = (1,3), (2,5), (3,6), W=4, hãy dựng bảng F(i,c). Sau đó nén về một chiều, ghi rõ thứ tự duyệt c và số ô bộ nhớ dùng cùng lúc.
+**Exercise 3 — 0/1 knapsack:** with three items `(w,v) = (1,3), (2,5), (3,6)` and `W=4`, build the `F(i,c)` table. Then compress to 1D, stating the `c` scan order and simultaneous memory slots used.
 
-**Bài 4 — Truy ngược lời giải:** phiên bản ba lô một chiều chỉ trả giá trị. Đề xuất cách lưu quyết định hoặc tái tính một số lớp để tìm tập món đã chọn, rồi phân tích thời gian và bộ nhớ bổ sung.
+**Exercise 4 — Solution traceback:** the 1D knapsack version returns only the value. Propose how to store decisions or recompute layers to recover chosen items, and analyze extra time and space.
 
-**Bài 5 — Interval DP:** bài toán nhân chuỗi ma trận có n ma trận. Định nghĩa dp[l][r] và giải thích vì sao có O(n²) đoạn nhưng mỗi đoạn xét tới O(n) điểm tách. Hãy phân tích tổng thời gian O(n³) và không gian O(n²).
+**Exercise 5 — Interval DP:** matrix-chain multiplication with `n` matrices. Define `dp[l][r]` and explain why `O(n²)` intervals each test up to `O(n)` splits. Analyze total `O(n³)` time and `O(n²)` space.
 
-**Bài 6 — Top-down:** với trạng thái dp[position][sum], tạo ví dụ có nhiều trạng thái không đạt được; so sánh việc lưu bằng HashMap chỉ cho trạng thái được thăm với mảng hai chiều duyệt hết. Đừng quên chi phí map và stack.
+**Exercise 6 — Top-down:** for state `dp[position][sum]`, construct an example with many unreachable states; compare caching visited states in a `HashMap` against scanning a full 2D array. Include map and stack overhead.
 
-**Kết luận:** khi phân tích DP, **số trạng thái chỉ là một nửa câu chuyện**. Phải biết mỗi trạng thái được tính một lần hay nhiều lần, phải xét bao nhiêu phương án, và mỗi phương án tốn bao nhiêu công việc. Tối ưu cửa sổ tổng có thể giảm **thời gian tính mỗi trạng thái**, còn rolling array có thể giảm **bộ nhớ của những lớp trạng thái**. Biết tách các đại lượng này giúp giải thích đúng độ phức tạp và chọn cải tiến thực sự có giá trị.
+**Conclusion:** in DP analysis, **state count is only half the story**. You must know whether each state is computed once or multiple times, how many candidates it evaluates, and how much work each candidate takes. A sliding-window sum cuts **per-state time**, whereas a rolling array cuts **retained layer space**. Separating these dimensions lets you explain complexity accurately and pick optimizations that truly pay off.

@@ -1,59 +1,59 @@
-# Nhận diện thay đổi nhỏ nhưng lan qua quá nhiều tầng
+# Identifying Small Changes That Ripple Across Too Many Layers
 
-Một dấu hiệu thường gặp của thiết kế khó bảo trì là một yêu cầu nhỏ buộc lập trình viên sửa rất nhiều thành phần ở các tầng khác nhau. Chẳng hạn, đổi nhà cung cấp thanh toán khiến controller, service, entity, repository và nhiều màn hình phải biết mã trạng thái riêng của nhà cung cấp. Hoặc thêm một trường hiển thị đơn giản lại buộc sửa hàng loạt lớp vì cùng một cấu trúc dữ liệu được dùng xuyên suốt ứng dụng.
+A common symptom of a hard-to-maintain design is when a small requirement forces developers to modify many components across different layers. For instance, changing a payment provider forces controllers, services, entities, repositories, and multiple screens to know the provider's custom status codes. Or adding a simple display field forces editing a swath of classes because the exact same data structure is reused across the entire application.
 
-Hiện tượng này thường được gọi là **change amplification**: phạm vi sửa đổi lớn hơn đáng kể so với ý nghĩa của thay đổi. Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này giúp nhận diện khi nào sự lan truyền thay đổi là dấu hiệu coupling quá chặt, cách lần theo nguyên nhân và cách cải thiện ranh giới giữa các tầng.
+This phenomenon is often called **change amplification**: the scope of modification is significantly larger than the meaning of the change. In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — learning to organize software using a layered architecture — this lesson helps identify when change propagation signals overly tight coupling, how to trace the root cause, and how to improve boundaries between layers.
 
-Không phải mọi thay đổi chạm nhiều tầng đều là thiết kế tệ. Một thay đổi hợp đồng API hoặc quy tắc nghiệp vụ có thể cần cập nhật controller, application service, miền, lưu trữ và kiểm thử. Điều cần xem xét là liệu các thành phần bị sửa có thực sự sở hữu phần trách nhiệm thay đổi hay chỉ bị kéo vào vì phụ thuộc chi tiết của nhau.
+Not every change touching multiple layers indicates a bad design. Changing an API contract or a business rule may require updating controllers, application services, domain, persistence, and tests. What needs evaluation is whether the modified components truly own part of the changing responsibility or are merely pulled in because they depend on each other's details.
 
-## 1. Thay đổi lan truyền là gì?
+## 1. What Is Change Propagation?
 
-Trong kiến trúc phân tầng, mỗi tầng có trách nhiệm riêng. Một yêu cầu điển hình có thể đi từ tầng trình bày qua tầng ứng dụng, tầng nghiệp vụ và tầng truy cập dữ liệu. Khi thay đổi một quy tắc hoặc chi tiết, một số tầng có thể cần phối hợp. Đó là điều bình thường nếu mỗi tầng cập nhật phần hợp đồng mà nó sở hữu.
+In a layered architecture, each layer has its own responsibility. A typical request may travel from the presentation layer through the application layer, business layer, and data access layer. When changing a rule or detail, several layers may need to coordinate. That is normal if each layer updates the part of the contract it owns.
 
-Change amplification xuất hiện khi một thay đổi cục bộ làm phát sinh nhiều sửa đổi không cần thiết, ví dụ:
+Change amplification appears when a local change triggers many unnecessary edits, for example:
 
-- Đổi một thư viện lưu trữ nhưng phải sửa nhiều service vì chúng trực tiếp dùng API của thư viện đó.
-- Thêm một thuộc tính vào response bên ngoài khiến entity miền phải đổi theo dù thuộc tính đó chỉ phục vụ giao diện.
-- Đổi mã trạng thái từ nhà cung cấp thanh toán khiến controller và nhiều quy tắc nghiệp vụ phải sửa vì chúng so sánh chuỗi của nhà cung cấp.
-- Thay cách tính phí vận chuyển khiến nhiều module phải sửa vì cùng một công thức đã bị sao chép.
-- Đổi tên một trường trong bảng database làm vỡ nhiều tầng vì tên cột hoặc entity JPA bị lộ đến tận controller.
+- Swapping a storage library forces editing many services because they directly use that library's API.
+- Adding an attribute to an external response forces the domain entity to change even though the attribute only serves the UI.
+- Changing status codes from a payment provider forces controllers and multiple business rules to change because they compare the provider's strings.
+- Changing how shipping fees are calculated forces editing multiple modules because the same formula was duplicated.
+- Renaming a column in a database table breaks multiple layers because column names or JPA entities leak all the way to the controller.
 
-Hãy phân biệt hai hiện tượng:
+Distinguish between two phenomena:
 
-| Hiện tượng | Đặc điểm | Cách đánh giá |
+| Phenomenon | Characteristics | How to Evaluate |
 |---|---|---|
-| Lan truyền có chủ đích | Các tầng liên quan thật sự có hợp đồng hoặc trách nhiệm thay đổi | Chấp nhận được nếu thay đổi rõ ràng và có kiểm soát |
-| Change amplification | Nhiều thành phần bị sửa chỉ vì phụ thuộc vào chi tiết không thuộc trách nhiệm của chúng | Dấu hiệu cần xem lại coupling, cohesion và ranh giới |
+| Intentional propagation | Affected layers genuinely have a changing contract or responsibility | Acceptable if changes are clear and controlled |
+| Change amplification | Multiple components are edited solely because they depend on details outside their responsibility | Signal to re-examine coupling, cohesion, and boundaries |
 
-Ví dụ, thêm một trường bắt buộc vào request công khai có thể cần cập nhật OpenAPI, DTO, validation, command và quy tắc nghiệp vụ. Đây có thể là thay đổi hợp lý vì hợp đồng đầu vào và chính sách thực sự thay đổi. Nhưng nếu thêm một trường chỉ để hiển thị tên nhà cung cấp khiến entity miền, repository và các dịch vụ khác phải thay đổi, thiết kế có thể đang dùng chung một mô hình dữ liệu cho nhiều mục đích không liên quan.
+For example, adding a required field to a public request may require updating OpenAPI, DTOs, validation, commands, and business rules. This can be a reasonable change because the input contract and policy genuinely changed. However, if adding a field just to display a provider name forces domain entities, repositories, and other services to change, the design may be sharing one data model for multiple unrelated purposes.
 
-## 2. Dấu hiệu nhận biết trong một thay đổi nhỏ
+## 2. Symptoms to Spot in a Small Change
 
-Khi review một pull request hoặc lập kế hoạch sửa lỗi, hãy quan sát phạm vi thay đổi và lý do từng thành phần bị ảnh hưởng.
+When reviewing a pull request or planning a bug fix, observe the scope of change and why each component is affected.
 
-### Nhiều tầng phải biết cùng một chi tiết
+### Multiple Layers Must Know the Same Detail
 
-Nếu controller, application service, entity và repository đều chứa tên thư viện, tên nhà cung cấp hoặc mã trạng thái bên ngoài, một thay đổi ở chi tiết đó có thể lan rộng. Ví dụ, chuỗi `"PAYMENT_ACCEPTED"` xuất hiện ở nhiều tầng cho thấy hợp đồng của nhà cung cấp đang rò rỉ vào nội bộ.
+If controllers, application services, entities, and repositories all contain library names, vendor names, or external status codes, a change in that detail can ripple widely. For example, the string `"PAYMENT_ACCEPTED"` appearing in multiple layers shows that the provider's contract is leaking inward.
 
-### Cùng một quy tắc được triển khai nhiều nơi
+### The Same Rule Is Implemented in Multiple Places
 
-Nếu logic tính phí, kiểm tra quyền, chuẩn hóa địa chỉ hoặc xác định trạng thái được sao chép ở nhiều service, thay đổi quy tắc buộc phải tìm và sửa mọi bản sao. Một bản sao bị bỏ sót có thể tạo hành vi không nhất quán.
+If fee calculation, permission checks, address normalization, or status determination logic is duplicated across services, changing the rule requires finding and updating every copy. A missed copy can produce inconsistent behavior.
 
-### Thay đổi một cấu trúc dữ liệu làm vỡ nhiều consumer
+### Changing One Data Structure Breaks Many Consumers
 
-Một lớp `Customer` vừa là entity JPA, vừa là response JSON, vừa là object dùng trong ca sử dụng và vừa là mô hình nghiệp vụ thường có quá nhiều lý do thay đổi. Thay tên cột hoặc thêm annotation ORM có thể ảnh hưởng đến serialization; đổi API response lại ảnh hưởng đến logic nội bộ.
+A `Customer` class that acts simultaneously as a JPA entity, JSON response, use case object, and business model typically has too many reasons to change. Renaming a column or adding ORM annotations can affect serialization; changing an API response can affect internal logic.
 
-### Sửa một module buộc sửa module không liên quan
+### Editing One Module Forces Editing an Unrelated Module
 
-Nếu thay đổi cách gửi email làm phải sửa module đơn hàng, báo cáo và quản trị chỉ vì chúng cùng gọi một lớp tiện ích có API quá cụ thể, ranh giới module có thể chưa đúng.
+If changing how emails are sent requires editing the orders, reporting, and admin modules just because they all call a utility class with an overly specific API, module boundaries may be wrong.
 
-### Test thất bại ở nhiều nơi dù hành vi không đổi
+### Tests Fail in Many Places Even Though Behavior Did Not Change
 
-Một thay đổi nội bộ nhỏ làm hàng loạt test mock tương tác bị hỏng có thể cho thấy test đang phụ thuộc cấu trúc triển khai. Tuy nhiên, test ở nhiều tầng thất bại cũng có thể phát hiện một thay đổi hợp đồng thực sự. Cần đọc assertion và mục tiêu test, không chỉ đếm số test đỏ.
+A minor internal change breaking a slew of mock-interaction tests may indicate that tests depend on implementation structure. However, tests failing across multiple layers can also catch a genuine contract change. Read the assertions and test goals rather than merely counting red tests.
 
-## 3. Ví dụ: chi tiết nhà cung cấp thanh toán rò rỉ qua các tầng
+## 3. Example: Payment Provider Details Leaking Across Layers
 
-Giả sử ứng dụng Spring Boot dùng một cổng thanh toán. Nhà cung cấp trả JSON với các trạng thái `APPROVED`, `DECLINED` và `PENDING`. Một thiết kế kém cô lập có thể để các giá trị này đi xuyên qua nhiều tầng.
+Suppose a Spring Boot application uses a payment gateway. The provider returns JSON with statuses `APPROVED`, `DECLINED`, and `PENDING`. A poorly isolated design might let these values pass through multiple layers.
 
 ```mermaid
 flowchart TD
@@ -61,12 +61,12 @@ flowchart TD
     S --> E[Order Entity]
     S --> R[OrderRepository]
     R --> DB[(Database)]
-    C -. "so sánh APPROVED / DECLINED" .-> S
-    S -. "lưu providerStatus" .-> E
-    E -. "trả trạng thái provider" .-> C
+    C -. "compares APPROVED / DECLINED" .-> S
+    S -. "saves providerStatus" .-> E
+    E -. "returns provider status" .-> C
 ```
 
-Ví dụ code:
+Example code:
 
 ```java
 @Service
@@ -89,11 +89,11 @@ class OrderService {
 }
 ```
 
-Đoạn code gộp nhiều trách nhiệm: gọi SDK, hiểu trạng thái riêng của nhà cung cấp, quyết định trạng thái đơn, thao tác entity lưu trữ và điều phối ca sử dụng. Khi thay SDK hoặc nhà cung cấp, `OrderService` phải đổi. Nếu `ProviderResponse` hoặc `providerStatus` còn được dùng ở controller và báo cáo, thay đổi tiếp tục lan rộng.
+This snippet mixes multiple responsibilities: calling the SDK, interpreting provider-specific statuses, deciding order status, manipulating the persistence entity, and orchestrating the use case. When swapping SDKs or providers, `OrderService` must change. If `ProviderResponse` or `providerStatus` is also used in controllers and reports, the change spreads further.
 
-### Đặt một hợp đồng nội bộ ổn định
+### Establishing a Stable Internal Contract
 
-Có thể tách giao tiếp thanh toán qua port do application layer sở hữu:
+Payment communication can be separated behind a port owned by the application layer:
 
 ```java
 public interface PaymentGateway {
@@ -107,7 +107,7 @@ public sealed interface PaymentResult {
 }
 ```
 
-Adapter hạ tầng chuyển đổi phản hồi của nhà cung cấp thành kiểu nội bộ:
+The infrastructure adapter converts the provider's response into internal types:
 
 ```java
 @Component
@@ -130,7 +130,7 @@ class ProviderPaymentAdapter implements PaymentGateway {
 }
 ```
 
-Tầng ứng dụng làm việc với kết quả nội bộ:
+The application layer works with internal results:
 
 ```java
 @Service
@@ -155,26 +155,26 @@ class PayOrderService {
 }
 ```
 
-Đây là phác thảo Java 21 dùng sealed interface và pattern matching cho switch. Dự án dùng phiên bản Java cũ hơn có thể thay bằng `instanceof` hoặc enum/result class phù hợp. Ví dụ cũng giả định ca sử dụng và repository đã xử lý transaction theo yêu cầu.
+This is a Java 21 sketch using sealed interfaces and pattern matching for `switch`. Projects on older Java versions can substitute `instanceof` or appropriate enum/result classes. The example also assumes the use case and repository handle transactions as required.
 
-Khi đổi nhà cung cấp, adapter thường là nơi phải thay đổi chính. Application service chỉ cần thay đổi nếu ý nghĩa nghiệp vụ hoặc hợp đồng `PaymentGateway` thực sự thay đổi. Controller và entity không cần biết tên trạng thái của SDK. Ranh giới này làm giảm phạm vi thay đổi do chi tiết nhà cung cấp.
+When switching providers, the adapter is usually the primary place that changes. The application service only needs to change if the business meaning or the `PaymentGateway` contract genuinely changes. Controllers and entities do not need to know SDK status names. This boundary limits the blast radius caused by provider details.
 
-## 4. Tách mô hình theo mục đích để tránh một thay đổi kéo theo tất cả
+## 4. Separating Models by Purpose to Prevent One Change from Pulling Everything Along
 
-Một nguyên nhân phổ biến của change amplification là dùng một lớp cho nhiều vai trò:
+A common cause of change amplification is using a single class for multiple roles:
 
-- Entity lưu trữ có annotation ORM và quan hệ database.
-- Domain object thể hiện danh tính, hành vi và bất biến nghiệp vụ.
-- Request DTO mô tả dữ liệu client được phép gửi.
-- Response DTO mô tả dữ liệu API công khai trả về.
-- Query projection phục vụ một màn hình hoặc báo cáo.
+- Persistence entity with ORM annotations and database relationships.
+- Domain object expressing identity, behavior, and business invariants.
+- Request DTO describing data clients are allowed to send.
+- Response DTO describing data returned by the public API.
+- Query projection serving a specific screen or report.
 
-Các mô hình này có thể giống nhau ở ứng dụng nhỏ, nhưng chúng không có cùng lý do thay đổi. Không cần tách lớp một cách máy móc; hãy tách khi vòng đời và hợp đồng khác nhau.
+These models may look similar in a small application, yet they do not share the same reasons to change. Do not split classes mechanically; split them when lifecycles and contracts diverge.
 
-Ví dụ, thêm `avatarUrl` vào response khách hàng chỉ nhằm hiển thị giao diện. Nếu API dùng trực tiếp entity JPA, thay đổi có thể buộc entity và mapping database phải đổi. Với response DTO riêng, có thể mở rộng hợp đồng trình bày mà không làm thay đổi mô hình miền hoặc schema nếu dữ liệu đã có từ nguồn khác.
+For example, adding `avatarUrl` to a customer response solely for UI display. If the API uses the JPA entity directly, the change may force the entity and database mapping to change. With a dedicated response DTO, the presentation contract can be extended without altering the domain model or schema if the data already comes from another source.
 
 ```java
-// Mô hình lưu trữ
+// Persistence model
 @Entity
 class CustomerJpaEntity {
     @Id
@@ -183,7 +183,7 @@ class CustomerJpaEntity {
     private String email;
 }
 
-// Hợp đồng HTTP
+// HTTP contract
 public record CustomerResponse(
     UUID id,
     String displayName,
@@ -192,119 +192,119 @@ public record CustomerResponse(
 ) {}
 ```
 
-Controller hoặc mapper chuyển đổi dữ liệu thành response. Nếu `avatarUrl` được tính từ dịch vụ hồ sơ bên ngoài, trách nhiệm lấy dữ liệu thuộc một adapter hoặc query service phù hợp; không cần thêm cột vào entity chỉ vì response có thêm trường.
+The controller or mapper converts data into the response. If `avatarUrl` is derived from an external profile service, fetching that data belongs to an appropriate adapter or query service; there is no need to add a column to the entity just because the response added a field.
 
-Tương tự, không nên biến mọi lớp thành DTO riêng nếu chúng có cùng ý nghĩa, cùng vòng đời và thay đổi cùng nhau. Mục tiêu là tách những hợp đồng có lý do thay đổi khác nhau, không phải tăng số lượng lớp.
+Similarly, do not turn every class into separate DTOs if they share the same meaning, lifecycle, and change together. The goal is separating contracts that have different reasons to change, not increasing class count.
 
-## 5. Tìm nguyên nhân bằng cách lần theo đường phụ thuộc
+## 5. Finding Root Causes by Tracing Dependency Paths
 
-Khi một thay đổi lan rộng, hãy dựng lại đường đi từ nơi yêu cầu xuất hiện đến những thành phần bị ảnh hưởng. Có thể dùng một bảng đơn giản:
+When a change ripples widely, reconstruct the path from where the requirement originated to the affected components. A simple table can help:
 
-| Thành phần bị sửa | Vì sao phải sửa? | Có sở hữu trách nhiệm thay đổi không? | Hướng xử lý |
+| Modified Component | Why Did It Have to Change? | Does It Own the Changing Responsibility? | Direction to Handle |
 |---|---|---|---|
-| Adapter thanh toán | Chuyển API nhà cung cấp mới | Có | Giữ thay đổi ở adapter nếu hợp đồng nội bộ không đổi |
-| Application service | Xử lý kết quả nghiệp vụ mới | Có nếu chính sách thay đổi | Giữ logic điều phối tại đây |
-| Entity đơn hàng | Bảo vệ trạng thái thanh toán mới | Có nếu trạng thái miền thay đổi | Cập nhật hành vi miền và bất biến |
-| Controller | Chuyển mã SDK thành HTTP response | Không nếu chỉ SDK thay đổi | Gỡ phụ thuộc SDK khỏi controller |
-| Báo cáo | Hiển thị chuỗi trạng thái riêng của nhà cung cấp | Thường không | Dùng trạng thái nội bộ hoặc projection phù hợp |
+| Payment adapter | Switching to new provider API | Yes | Keep change in adapter if internal contract stays unchanged |
+| Application service | Handling new business outcome | Yes if policy changed | Keep orchestration logic here |
+| Order entity | Protecting new payment state | Yes if domain state changed | Update domain behavior and invariants |
+| Controller | Translating SDK code into HTTP response | No if only SDK changed | Remove SDK dependency from controller |
+| Reports | Displaying provider-specific status string | Usually no | Use internal status or an appropriate projection |
 
-Một vài câu hỏi giúp tìm gốc rễ:
+A few questions help find the root cause:
 
-1. Thành phần nào quyết định ý nghĩa của dữ liệu hoặc hành vi đang thay đổi?
-2. Các tầng khác đang phụ thuộc vào hợp đồng ổn định hay chi tiết implementation?
-3. Có một kiểu dữ liệu được chia sẻ chỉ vì tiện, dù mỗi bên dùng một phần khác nhau không?
-4. Quy tắc có bị sao chép ở nhiều nơi không?
-5. Thay đổi có lan qua package/module không liên quan vì một dependency chung quá rộng?
-6. Có thể thay implementation bằng một adapter khác mà consumer không đổi không?
+1. Which component decides the meaning of the data or behavior that is changing?
+2. Are other layers depending on a stable contract or on implementation details?
+3. Is a data type shared merely for convenience, even though each side uses different parts of it?
+4. Is a rule duplicated across multiple places?
+5. Does the change ripple through unrelated packages/modules due to an overly broad shared dependency?
+6. Can the implementation be swapped for another adapter without changing consumers?
 
-Không nên chỉ nhìn số file thay đổi. Một migration database và cập nhật mapping, repository, integration test có thể là thay đổi hợp lý. Hãy xem quan hệ nguyên nhân: từng file có thay đổi vì hợp đồng hoặc trách nhiệm của nó thực sự thay đổi hay không.
+Do not judge solely by the number of changed files. A database migration along with updated mappings, repositories, and integration tests can be a reasonable change. Look at causality: did each file change because its own contract or responsibility genuinely changed?
 
-## 6. Các dạng coupling làm thay đổi lan rộng
+## 6. Forms of Coupling That Amplify Changes
 
-### Coupling do chi tiết triển khai
+### Implementation-Detail Coupling
 
-Consumer biết lớp cụ thể, thư viện, schema response hoặc kiểu ORM của provider. Đổi provider làm consumer phải sửa. Có thể giảm bằng interface/hợp đồng ổn định, adapter và dependency direction phù hợp.
+Consumers know concrete classes, libraries, response schemas, or ORM types of the provider. Changing the provider forces consumers to change. This can be reduced via stable interfaces/contracts, adapters, and proper dependency direction.
 
-### Coupling do dữ liệu dùng chung
+### Shared-Data Coupling
 
-Nhiều tầng cùng dùng một entity hoặc object mutable. Một trường được đổi tên, kiểu dữ liệu hoặc ý nghĩa làm nhiều bên bị ảnh hưởng. Có thể tách request/response model, command, domain model và persistence model tại ranh giới có ý nghĩa.
+Multiple layers share one entity or mutable object. Renaming a field or changing its data type or meaning impacts multiple parties. Request/response models, commands, domain models, and persistence models can be separated at meaningful boundaries.
 
-### Coupling do điều khiển
+### Control Coupling
 
-Một module phải biết trạng thái nội bộ hoặc thứ tự gọi phương thức của module khác để vận hành đúng. Thay đổi trình tự hoặc trạng thái có thể phá consumer. Cần làm rõ hợp đồng, chuyển điều phối về nơi sở hữu use case hoặc cung cấp thao tác có ý nghĩa cao hơn.
+One module must know another module's internal state or method-call order to operate properly. Changing sequence or state can break consumers. Clarify the contract, move orchestration to the use-case owner, or expose higher-level operations.
 
-### Coupling do quy tắc bị phân tán
+### Scattered-Rule Coupling
 
-Một chính sách như tính phí hoặc phân quyền xuất hiện trong controller, service và repository. Khi chính sách đổi, mọi bản sao cần cập nhật. Hãy xác định một nơi sở hữu quy tắc, đồng thời đặt các kiểm tra bổ sung ở ranh giới phù hợp nếu cần bảo vệ dữ liệu.
+A policy such as fee calculation or authorization appears in controllers, services, and repositories. When the policy changes, every copy must be updated. Designate a single owner for the rule, while placing complementary checks at appropriate boundaries if data protection is needed.
 
-### Coupling do hợp đồng quá rộng
+### Overly Broad Contract Coupling
 
-Một interface hoặc module chung phục vụ nhiều consumer với nhu cầu khác nhau. Thay đổi một thao tác làm tất cả consumer phải biên dịch hoặc kiểm thử lại. Cân nhắc tách interface theo nhu cầu hoặc phân chia API công khai theo khả năng.
+A shared interface or module serves many consumers with differing needs. Changing one operation forces all consumers to recompile or retest. Consider splitting interfaces by consumer need or dividing public APIs by capability.
 
-Không phải coupling nào cũng xấu. Các thành phần phải phối hợp để hoàn thành một ca sử dụng. Mục tiêu là làm cho phụ thuộc thể hiện quan hệ nghiệp vụ có ý nghĩa, giảm phụ thuộc vào chi tiết dễ thay đổi và giữ thay đổi trong phạm vi hợp lý.
+Not all coupling is bad. Components must collaborate to complete a use case. The goal is making dependencies reflect meaningful business relationships, reducing reliance on volatile details, and keeping changes within a reasonable scope.
 
-## 7. Giảm change amplification bằng ranh giới có trách nhiệm
+## 7. Reducing Change Amplification with Responsible Boundaries
 
-### Đặt hợp đồng gần bên sở hữu nhu cầu
+### Place Contracts Close to the Need Owner
 
-Khi application service cần khả năng từ hạ tầng, nó có thể định nghĩa port như `PaymentGateway`, `CustomerLookup` hoặc `NotificationSender`. Adapter triển khai port và chuyển đổi chi tiết công nghệ. Hợp đồng nên diễn đạt nhu cầu của consumer, không sao chép API của nhà cung cấp.
+When an application service needs a capability from infrastructure, it can define ports such as `PaymentGateway`, `CustomerLookup`, or `NotificationSender`. Adapters implement the port and translate technical details. Contracts should express the consumer's needs, not mirror the provider's API.
 
-### Giữ hướng phụ thuộc có chủ đích
+### Keep Dependency Direction Intentional
 
-Tầng trình bày có thể phụ thuộc vào hợp đồng của tầng ứng dụng; tầng ứng dụng có thể phụ thuộc vào miền và các port mà nó cần. Hạ tầng cung cấp implementation của các port. Tránh để miền hoặc application service import controller, HTTP request, `EntityManager`, `ResultSet` hay DTO riêng của nhà cung cấp.
+The presentation layer may depend on application contracts; the application layer may depend on the domain and the ports it needs. Infrastructure provides implementations of those ports. Avoid letting the domain or application services import controllers, HTTP requests, `EntityManager`, `ResultSet`, or provider-specific DTOs.
 
-### Đặt quy tắc ở nơi có đủ quyền sở hữu
+### Place Rules Where Ownership Is Sufficient
 
-Quy tắc về trạng thái đơn hàng nên được bảo vệ bởi entity hoặc policy miền thích hợp. Application service điều phối việc tải dữ liệu, gọi hành vi và lưu thay đổi. Controller kiểm tra cú pháp và chuyển đổi giao tiếp. Repository chịu trách nhiệm truy xuất và lưu trữ. Khi một quy tắc có một nơi sở hữu rõ, thay đổi chính sách thường tập trung hơn.
+Order state rules should be protected by the appropriate entity or domain policy. Application services coordinate loading data, invoking behavior, and saving changes. Controllers validate syntax and translate protocols. Repositories handle retrieval and storage. When a rule has one clear owner, policy changes tend to stay localized.
 
-### Dùng adapter và mapper ở ranh giới
+### Use Adapters and Mappers at Boundaries
 
-Adapter chuyển đổi giao thức ngoài thành hợp đồng nội bộ; mapper chuyển đổi giữa mô hình persistence và mô hình ứng dụng/miền khi hai mô hình có lý do tồn tại khác nhau. Tránh để các tầng thấp hơn hoặc cao hơn tự chuyển đổi tùy tiện theo kiểu riêng.
+Adapters translate external protocols into internal contracts; mappers translate between persistence models and application/domain models when the two models have distinct reasons to exist. Avoid letting lower or higher layers perform ad-hoc conversions in their own ways.
 
-### Giữ interface nhỏ và theo nhu cầu
+### Keep Interfaces Small and Need-Driven
 
-Một interface không nên gom mọi thao tác có thể tưởng tượng. Nếu một consumer chỉ cần đọc hồ sơ, một port `CustomerProfileReader` có thể phù hợp hơn repository CRUD tổng quát. Nhưng đừng tạo interface cho mọi lớp chỉ để có thể mock; abstraction cần thể hiện một ranh giới hoặc điểm biến đổi có ý nghĩa.
+An interface should not lump together every imaginable operation. If a consumer only needs to read profiles, a `CustomerProfileReader` port may fit better than a generic CRUD repository. However, do not create an interface for every class just to mock it; abstractions should represent a meaningful boundary or point of variation.
 
-## 8. Không biến mọi thay đổi nhiều tầng thành lỗi kiến trúc
+## 8. Do Not Treat Every Multi-Layer Change as an Architectural Flaw
 
-Một số thay đổi vốn dĩ có phạm vi xuyên tầng:
+Some changes inherently span multiple layers:
 
-- Thêm một quy tắc nghiệp vụ mới có thể cần cập nhật domain model, application use case, persistence và API.
-- Thay đổi hợp đồng công khai cần cập nhật request/response, tài liệu API, client và contract test.
-- Thêm thuộc tính bắt buộc cần thay đổi schema, migration, mapping, validation và dữ liệu hiện có.
-- Thay đổi mô hình bảo mật có thể ảnh hưởng controller, application service, policy và cấu hình hạ tầng.
+- Adding a new business rule may require updating the domain model, application use case, persistence, and API.
+- Changing a public contract requires updating requests/responses, API documentation, clients, and contract tests.
+- Adding a required attribute requires changing schemas, migrations, mappings, validation, and existing data.
+- Changing the security model may affect controllers, application services, policies, and infrastructure configuration.
 
-Trong các trường hợp này, việc nhiều tầng cùng thay đổi có thể là biểu hiện của một yêu cầu xuyên suốt đúng nghĩa. Hãy đánh giá xem mỗi sửa đổi có trực tiếp phục vụ yêu cầu hay chỉ bị kéo theo do lộ chi tiết.
+In these cases, multiple layers changing together can be the sign of a genuine cross-cutting requirement. Evaluate whether each modification directly serves the requirement or is merely dragged along by leaked details.
 
-Ví dụ, thêm trường `deliveryInstructions` vào đơn hàng có thể cần:
+For example, adding a `deliveryInstructions` field to an order may require:
 
-1. Cập nhật hợp đồng request nếu client được phép gửi chỉ dẫn.
-2. Kiểm tra độ dài và chuẩn hóa đầu vào tại biên tiếp nhận.
-3. Cập nhật command và ca sử dụng.
-4. Bảo vệ quy tắc miền nếu có giới hạn hoặc điều kiện trạng thái.
-5. Lưu trường mới bằng migration và mapping.
-6. Cập nhật response nếu client cần đọc lại trường đó.
+1. Updating the request contract if clients are allowed to submit instructions.
+2. Checking length and normalizing input at the intake boundary.
+3. Updating the command and use case.
+4. Protecting domain rules if there are limits or state conditions.
+5. Persisting the new field via migration and mapping.
+6. Updating the response if clients need to read that field back.
 
-Đây là sự phối hợp có chủ đích vì dữ liệu và hành vi thực sự thay đổi. Nhưng nếu cùng một thay đổi buộc tất cả màn hình, báo cáo và tích hợp phải biết tên cột database hoặc kiểu entity JPA, có thể mô hình persistence đang bị lộ quá rộng.
+This is intentional coordination because both data and behavior genuinely changed. However, if the same change forces every screen, report, and integration to know the database column name or JPA entity type, the persistence model may be leaking too broadly.
 
-## 9. Review một pull request có dấu hiệu lan truyền
+## 9. Reviewing a Pull Request Showing Signs of Propagation
 
-Khi một PR nhỏ chạm nhiều tầng, đừng kết luận chỉ từ số lượng file. Hãy yêu cầu mô tả rõ thay đổi và xem từng nhóm sửa đổi:
+When a small PR touches many layers, do not judge from file count alone. Ask for a clear description of the change and inspect each group of modifications:
 
-- **Hợp đồng đầu vào/đầu ra:** API hoặc message contract có thật sự thay đổi không? Client nào cần phối hợp?
-- **Chính sách nghiệp vụ:** Có quy tắc hoặc trạng thái mới không? Nơi sở hữu quy tắc đã được cập nhật chưa?
-- **Chi tiết hạ tầng:** Có thư viện, schema, endpoint hoặc nhà cung cấp thay đổi không? Các chi tiết này đã được giữ trong adapter chưa?
-- **Mô hình dữ liệu:** Entity, DTO và projection có đang bị dùng chung ngoài mục đích của chúng không?
-- **Kiểm thử:** Test nào chứng minh hành vi nghiệp vụ, test nào chứng minh tích hợp? Có test nào chỉ hỏng vì phụ thuộc chi tiết triển khai không?
-- **Tính tương thích:** Thay đổi có ảnh hưởng dữ liệu cũ, consumer cũ, API đã phát hành hoặc thông điệp đang nằm trong queue không?
+- **Input/output contracts:** Did the API or message contract genuinely change? Which clients need to coordinate?
+- **Business policies:** Is there a new rule or state? Was the rule's owner updated?
+- **Infrastructure details:** Did a library, schema, endpoint, or provider change? Were those details kept inside adapters?
+- **Data models:** Are entities, DTOs, and projections being shared beyond their intended purpose?
+- **Testing:** Which tests prove business behavior, and which prove integration? Did any tests break solely because they depended on implementation details?
+- **Compatibility:** Does the change affect legacy data, older consumers, published APIs, or messages sitting in queues?
 
-Một review tốt không cố ép PR chỉ sửa một tầng. Nó kiểm tra lý do mỗi tầng tham gia và liệu các ranh giới vẫn được tôn trọng sau thay đổi.
+A good review does not try to force every PR into touching only one layer. It checks why each layer participates and whether boundaries remain respected after the change.
 
-## 10. Kiểm thử để phát hiện phụ thuộc không mong muốn
+## 10. Testing to Catch Unwanted Dependencies
 
-Test hành vi giúp xác nhận thay đổi không làm sai quy tắc; kiểm thử kiến trúc có thể phát hiện phụ thuộc sai hướng trước khi nó trở thành vấn đề lớn.
+Behavioral tests verify that changes do not break rules; architecture tests can catch misdirected dependencies before they become major issues.
 
-Ví dụ, dùng ArchUnit để ngăn application layer phụ thuộc vào package controller hoặc chi tiết persistence:
+For example, using ArchUnit to prevent the application layer from depending on controller packages or persistence details:
 
 ```java
 @AnalyzeClasses(packages = "com.example")
@@ -326,43 +326,43 @@ class LayerDependencyTest {
 }
 ```
 
-Các tên package trong ví dụ cần được điều chỉnh theo cấu trúc thật của dự án. Quy tắc kiến trúc không chứng minh toàn bộ chất lượng thiết kế, nhưng có thể ngăn một số phụ thuộc không mong muốn xuất hiện lặng lẽ.
+Package names in the example must be adjusted to match the project's actual structure. Architecture rules do not prove overall design quality, but they can prevent certain unwanted dependencies from creeping in silently.
 
-Khi có nhiều implementation của một port, contract test có thể xác minh tất cả adapter tuân thủ cùng một hợp đồng. Ví dụ, `JpaOrderRepositoryAdapter` và `InMemoryOrderRepository` đều phải đáp ứng cùng quy tắc về tìm kiếm đơn hàng. Test này giúp thay implementation mà consumer vẫn giữ hành vi mong đợi.
+When a port has multiple implementations, contract tests can verify that all adapters conform to the same contract. For instance, both `JpaOrderRepositoryAdapter` and `InMemoryOrderRepository` must satisfy the same order lookup rules. These tests allow swapping implementations while keeping consumer behavior intact.
 
-## 11. Đo phạm vi thay đổi và quyết định refactor
+## 11. Measuring Change Scope and Deciding to Refactor
 
-Không có một con số file hoặc tầng cố định để xác định change amplification. Có thể theo dõi một số dấu hiệu theo thời gian:
+There is no fixed count of files or layers that defines change amplification. You can watch several signals over time:
 
-- Một yêu cầu thay đổi cục bộ thường xuyên kéo theo sửa nhiều package không liên quan.
-- Nhiều PR phải cập nhật cùng một đoạn quy tắc hoặc cùng một mapping.
-- Thay một adapter làm nhiều consumer sửa dù hợp đồng không đổi.
-- Một module có nhiều consumer trực tiếp phụ thuộc vào cấu trúc nội bộ của nó.
-- Test thường xuyên phải sửa chỉ vì đổi cách tổ chức lớp, không phải vì hành vi thay đổi.
+- A local change request repeatedly forces edits across unrelated packages.
+- Multiple PRs must update the same snippet of rules or the same mapping.
+- Swapping an adapter forces edits in multiple consumers even though the contract did not change.
+- One module has many consumers directly depending on its internal structure.
+- Tests repeatedly need edits solely due to class reorganization, not behavioral changes.
 
-Khi thấy xu hướng lặp lại, hãy cân nhắc refactor theo phạm vi nhỏ:
+When noticing a recurring pattern, consider a scoped refactor:
 
-1. Chọn một loại thay đổi thường xuyên xảy ra, ví dụ đổi nhà cung cấp thanh toán.
-2. Xác định các lớp đang biết chi tiết nhà cung cấp.
-3. Định nghĩa hoặc thu gọn hợp đồng nội bộ phản ánh nhu cầu thật.
-4. Di chuyển chuyển đổi dữ liệu và giao thức vào adapter.
-5. Cập nhật consumer để chỉ phụ thuộc hợp đồng.
-6. Bổ sung test hành vi và test kiến trúc để giữ ranh giới.
-7. Quan sát lần thay đổi tương tự tiếp theo: phạm vi sửa đổi có giảm và dễ dự đoán hơn không?
+1. Pick one type of change that occurs frequently, such as switching payment providers.
+2. Identify the classes that currently know provider details.
+3. Define or narrow an internal contract reflecting actual needs.
+4. Move data and protocol translation into the adapter.
+5. Update consumers to depend only on the contract.
+6. Add behavioral and architecture tests to preserve the boundary.
+7. Observe the next similar change: has the scope of edits shrunk and become more predictable?
 
-Không cần refactor toàn bộ hệ thống chỉ vì tìm thấy một ví dụ. Hãy ưu tiên khu vực thường xuyên thay đổi, gây lỗi hoặc cản trở phát triển. Một abstraction mới có chi phí: nó cần được hiểu, kiểm thử và duy trì. Chỉ tạo nó khi lợi ích cách ly và ổn định lớn hơn chi phí đó.
+There is no need to refactor the entire system just because one example was found. Prioritize areas that change often, cause bugs, or impede development. A new abstraction carries a cost: it must be understood, tested, and maintained. Introduce it only when the benefits of isolation and stability outweigh that cost.
 
-## 12. Câu hỏi tự đánh giá thiết kế
+## 12. Design Self-Evaluation Questions
 
-Trước khi hoàn tất một thay đổi, hãy tự hỏi:
+Before finalizing a change, ask yourself:
 
-1. Yêu cầu thực sự thay đổi điều gì: hợp đồng, chính sách nghiệp vụ, dữ liệu hay chi tiết triển khai?
-2. Mỗi tầng bị sửa có sở hữu một phần thay đổi không?
-3. Có tầng nào chỉ sửa vì đang phụ thuộc vào kiểu dữ liệu hoặc thư viện không thuộc về nó không?
-4. Một quy tắc có đang được lặp lại ở nhiều nơi không?
-5. Có thể thay implementation mà giữ nguyên hợp đồng của consumer không?
-6. Mô hình request, response, miền và persistence có đang bị dùng chung quá mức không?
-7. Test có chứng minh đúng hành vi cần thiết hay chỉ khóa chặt cấu trúc nội bộ?
-8. Thay đổi có thể được chia thành bước tương thích để giảm rủi ro triển khai không?
+1. What is the requirement genuinely changing: contract, business policy, data, or implementation detail?
+2. Does every modified layer own a part of the change?
+3. Is any layer changing only because it depends on data types or libraries that do not belong to it?
+4. Is a rule being duplicated in multiple places?
+5. Can the implementation be swapped while keeping consumer contracts unchanged?
+6. Are request, response, domain, and persistence models being over-shared?
+7. Do tests prove the required behavior, or do they merely lock down internal structure?
+8. Can the change be split into compatible steps to reduce deployment risk?
 
-Nếu một thay đổi nhỏ thường xuyên lan qua nhiều tầng vì chi tiết dễ thay đổi bị chia sẻ rộng, đó là tín hiệu cần xem lại quyền sở hữu hợp đồng, hướng phụ thuộc và mô hình dữ liệu. Nếu các tầng cùng thay đổi vì một quy tắc hoặc hợp đồng thực sự thay đổi, hãy giữ sự phối hợp đó rõ ràng và có kiểm thử. Thiết kế tốt không phải là không bao giờ sửa nhiều tầng; đó là khả năng dự đoán vì sao từng tầng phải thay đổi và giới hạn ảnh hưởng ở đúng nơi có trách nhiệm.
+If a small change frequently ripples across multiple layers because volatile details are shared widely, that is a signal to revisit contract ownership, dependency direction, and data models. If layers change together because a rule or contract genuinely changed, keep that coordination explicit and tested. A good design does not mean never editing multiple layers; it means being able to predict why each layer must change and containing the impact in the rightful owners.

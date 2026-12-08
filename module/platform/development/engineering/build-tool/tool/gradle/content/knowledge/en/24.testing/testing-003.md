@@ -1,60 +1,60 @@
-# Lọc theo lớp, phương thức, tag và bộ kiểm thử trong Gradle
+# Filtering by Class, Method, Tag, and Test Suite in Gradle
 
-## 1. Vì sao cần lọc test?
+## 1. Why Filter Tests?
 
-Trong một dự án Java, khi sửa một lỗi nhỏ, chạy hàng nghìn unit tests, integration tests và end-to-end tests mỗi lần có thể rất tốn thời gian. Gradle hỗ trợ nhiều tầng lựa chọn:
+In a Java project, when fixing a small bug, running thousands of unit tests, integration tests, and end-to-end tests every time can be very time-consuming. Gradle supports multiple levels of selection:
 
-- **Lớp kiểm thử**: chỉ chạy một class như `example.CalculatorTest`.
-- **Phương thức kiểm thử**: chỉ chạy `example.CalculatorTest.addsNumbers`.
-- **Mẫu tên**: chọn các lớp/phương thức có tên khớp wildcard `*`.
-- **JUnit Platform tag**: chọn các tests có nhãn `fast`, `slow`, `smoke` hoặc `integration`, không phụ thuộc vào tên class.
-- **Bộ kiểm thử (test suite)**: chạy đúng một `Test` task, ví dụ `test` cho unit tests và `integrationTest` cho integration tests, với source set/dependencies/classpath riêng.
+- **Test class**: run only a single class such as `example.CalculatorTest`.
+- **Test method**: run only `example.CalculatorTest.addsNumbers`.
+- **Name pattern**: select classes/methods matching a wildcard `*`.
+- **JUnit Platform tag**: select tests labeled `fast`, `slow`, `smoke`, or `integration`, independent of class names.
+- **Test suite**: run a specific `Test` task, such as `test` for unit tests and `integrationTest` for integration tests, with separate source sets, dependencies, and classpaths.
 
-Các tầng này **không thay thế nhau**. `--tests` không hiểu JUnit tags; `includeTags` không tự tạo integration test task; và gọi `test` không tự chạy mọi test suite đã được định nghĩa trong cả build.
+These layers **do not replace one another**. `--tests` does not understand JUnit tags; `includeTags` does not automatically create an integration test task; and invoking `test` does not automatically run every test suite defined across the build.
 
-**Mục tiêu:** hiểu cơ chế lọc test của Gradle và JUnit Platform, thực hành lệnh CLI, cấu hình lọc trong `build.gradle` (Groovy DSL), biết cách chọn một suite cụ thể, xử lý trường hợp không khớp test, và xây quy trình CI có test coverage rõ ràng.
+**Objective:** understand the test filtering mechanisms of Gradle and JUnit Platform, practice CLI commands, configure filtering in `build.gradle` (Groovy DSL), learn how to select a specific suite, handle unmatched filters, and build a CI pipeline with explicit test coverage.
 
-Ví dụ dùng **Gradle Groovy DSL**, Java 17+ và JUnit Jupiter 5.11.4. Mọi mã Java trong lab được viết đủ để compile/run. Các ví dụ mở rộng được đánh dấu **thay thế** hoặc **bổ sung**; đừng gộp các cấu hình lọc có mục đích mâu thuẫn vào cùng một build.
+The examples use **Gradle Groovy DSL**, Java 17+, and JUnit Jupiter 5.11.4. All Java code in the lab is complete enough to compile and run. Extended examples are marked **alternative** or **additional**; do not combine conflicting filter configurations into the same build.
 
-## 2. Bốn tầng lựa chọn test: hiểu đúng trước khi chạy lệnh
+## 2. Four Levels of Test Selection: Understand Before Running Commands
 
 ```text
-Project :app hoặc root project
+Project :app or root project
 |
-+-- Gradle task :test                   [bộ unit tests]
++-- Gradle task :test                   [unit test suite]
 |      |
-|      +-- TestFilter / --tests         [tên lớp, tên phương thức]
+|      +-- TestFilter / --tests         [class name, method name]
 |      |      |
 |      |      +-- JUnit Platform        [includeTags/excludeTags]
 |      |                |
-|      |                +-- tests được khám phá và thực thi
+|      |                +-- tests discovered and executed
 |      |
 |      +-- Test reports
 |
-+-- Gradle task :integrationTest       [bộ integration tests]
++-- Gradle task :integrationTest       [integration test suite]
        |
-       +-- TestFilter / --tests         [áp dụng cho task này]
-       +-- JUnit Platform tags         [cấu hình riêng được]
-       +-- Test reports của task này
+       +-- TestFilter / --tests         [applies to this task]
+       +-- JUnit Platform tags         [configurable separately]
+       +-- Test reports for this task
 ```
 
-| Bạn muốn | Công cụ chính | Ví dụ |
+| You want to | Primary Tool | Example |
 | --- | --- | --- |
-| Chỉ một class | `--tests` của Gradle `Test` task | `./gradlew test --tests example.CalculatorTest` |
-| Chỉ một method | `--tests` với class.method | `./gradlew test --tests example.CalculatorTest.addsNumbers` |
-| Nhiều tên cùng quy tắc | `--tests '*Pattern'` hoặc `filter { includeTestsMatching ... }` | `--tests '*Test'` |
-| Theo nhãn ý nghĩa | JUnit Jupiter `@Tag` và JUnit Platform `includeTags`/`excludeTags` | `-PtestTags=fast` nếu build script hỗ trợ |
-| Một bộ tests riêng | Chọn **task** của suite | `./gradlew integrationTest` |
-| Nhiều bộ tests | Gọi nhiều tasks hoặc lifecycle đã nối | `./gradlew test integrationTest` |
-| Xem test được chọn, không thực thi | `--test-dry-run` | `./gradlew test --test-dry-run --tests '*Test'` |
+| Only one class | `--tests` on a Gradle `Test` task | `./gradlew test --tests example.CalculatorTest` |
+| Only one method | `--tests` with `class.method` | `./gradlew test --tests example.CalculatorTest.addsNumbers` |
+| Multiple names matching a rule | `--tests '*Pattern'` or `filter { includeTestsMatching ... }` | `--tests '*Test'` |
+| By semantic label | JUnit Jupiter `@Tag` and JUnit Platform `includeTags`/`excludeTags` | `-PtestTags=fast` if the build script supports it |
+| A separate test suite | Select the suite's **task** | `./gradlew integrationTest` |
+| Multiple test suites | Invoke multiple tasks or wired lifecycle | `./gradlew test integrationTest` |
+| Preview selected tests without executing | `--test-dry-run` | `./gradlew test --test-dry-run --tests '*Test'` |
 
-**Hai thuật ngữ giống nhau nhưng khác:** `TestFilter` là API lọc **test cases trong một `Test` task**; `JvmTestSuite` là mô hình **một tập tests có nguồn, dependencies và targets riêng**. Một suite thường tạo một task `Test` mặc định, nhưng một suite có thể có thêm targets, mỗi target lại có task và filter riêng.
+**Two similar-sounding terms that differ:** `TestFilter` is the API for filtering **test cases inside a single `Test` task**; `JvmTestSuite` is the model for **a group of tests with dedicated sources, dependencies, and targets**. A suite usually creates one default `Test` task, though a suite can have additional targets, each with its own task and filters.
 
-## 3. Dự án mẫu: 5 tests, 2 classes, 4 nhóm tag
+## 3. Sample Project: 5 Tests, 2 Classes, 4 Tag Groups
 
-### 3.1. Cấu trúc thư mục
+### 3.1. Directory Structure
 
-Tạo project Java mới với Gradle Wrapper tương thích và các file sau:
+Create a new Java project with a compatible Gradle Wrapper and the following files:
 
 ```text
 gradle-test-filter-lab/
@@ -70,15 +70,15 @@ gradle-test-filter-lab/
         └── TextTest.java
 ```
 
-File `gradlew` và thư mục `gradle/wrapper` phải được tạo bằng Gradle Wrapper của project, ví dụ qua `gradle wrapper` hoặc `gradle init` từ Gradle tương thích. Chỉ chép các file Java/Groovy mà không có Wrapper thì lệnh `./gradlew` không tự hoạt động.
+The `gradlew` script and `gradle/wrapper` directory must be generated by the project's Gradle Wrapper, e.g., via `gradle wrapper` or `gradle init` from a compatible Gradle installation. Merely copying the Java/Groovy files without the Wrapper will not make `./gradlew` work on its own.
 
-### 3.2. File settings.gradle
+### 3.2. `settings.gradle`
 
 ```groovy
 rootProject.name = 'gradle-test-filter-lab'
 ```
 
-### 3.3. File build.gradle
+### 3.3. `build.gradle`
 
 ```groovy
 plugins {
@@ -90,17 +90,17 @@ repositories {
 }
 
 dependencies {
-    // Jupiter API ở test compile classpath.
+    // Jupiter API on the test compile classpath.
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter-api'
 
-    // JUnit Platform chạy tests tại runtime.
+    // JUnit Platform runs tests at runtime.
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Mặc định chạy tất cả tags. Có thể thêm -PtestTags=fast
-// hoặc -PtestTags=slow để chỉ lấy nhóm tương ứng.
+// Run all tags by default. You can add -PtestTags=fast
+// or -PtestTags=slow to select only the matching group.
 def requestedTags = providers.gradleProperty('testTags').orNull
 
 tasks.named('test', Test) {
@@ -116,19 +116,19 @@ tasks.named('test', Test) {
 }
 ```
 
-**Vì sao cấu hình như vậy?**
+**Why configure it this way?**
 
-1. Plugin `java` tạo source set `test` và task `test` kiểu `Test`.
-2. `testImplementation` đưa `@Test`, `@Tag` và Assertions vào compile classpath.
-3. `testRuntimeOnly` đưa Jupiter engine và Platform launcher vào runtime; đặc biệt với Gradle 9, không dựa vào thư viện test nội bộ của Gradle bị lộ classpath như các bản cũ.
-4. JUnit BOM `5.11.4` quản lý Jupiter modules `5.11.4` và JUnit Platform `1.11.4`.
-5. `useJUnitPlatform` bật JUnit Platform cho Gradle. Nếu có `-PtestTags=...`, `includeTags` mới được thêm; nếu không thì **không có tag restriction**, nên cả tests có tag lẫn tests không tag đều được chạy.
-6. `providers.gradleProperty('testTags')` đọc **Gradle project property**. Nó **không phải** một option `--tests` của Gradle. Việc dùng Provider API giúp không hardcode tên tag vào build.
-7. `testLogging.events` giúp quan sát số trường hợp được chọn trong console; nó không thay đổi bộ tests được thực thi.
+1. The `java` plugin creates the `test` source set and the `test` task of type `Test`.
+2. `testImplementation` places `@Test`, `@Tag`, and Assertions on the compile classpath.
+3. `testRuntimeOnly` places the Jupiter engine and Platform launcher on the runtime classpath; especially with Gradle 9, do not rely on Gradle's internal test libraries leaking onto the classpath as in older releases.
+4. JUnit BOM `5.11.4` manages Jupiter modules `5.11.4` and JUnit Platform `1.11.4`.
+5. `useJUnitPlatform` enables JUnit Platform for Gradle. If `-PtestTags=...` is passed, `includeTags` is added; otherwise there is **no tag restriction**, so both tagged and untagged tests run.
+6. `providers.gradleProperty('testTags')` reads a **Gradle project property**. It is **not** a built-in `--tests` option of Gradle. Using the Provider API avoids hardcoding tag names in the build.
+7. `testLogging.events` lets you observe the selected cases on the console; it does not change which tests are executed.
 
-Đây là **một file build.gradle hoàn chỉnh**, không cần thêm task `test` thủ công. Nếu bạn có build script khác, hãy ghép các phần có chủ đích để tránh lặp `useJUnitPlatform` hay khai báo version lệch.
+This is **a complete `build.gradle` file**; there is no need to add a `test` task manually. If you have another build script, merge sections intentionally to avoid duplicating `useJUnitPlatform` or declaring mismatched versions.
 
-### 3.4. File src/main/java/example/Calculator.java
+### 3.4. `src/main/java/example/Calculator.java`
 
 ```java
 package example;
@@ -155,9 +155,9 @@ public final class Calculator {
 }
 ```
 
-Class này không dùng thư viện bên ngoài, không in stdout. Nó có ba method production để các tests xác minh hành vi, gồm lỗi chia cho 0 có message xác định.
+This class uses no external libraries and prints nothing to stdout. It provides three production methods for tests to verify, including division by zero with a deterministic message.
 
-### 3.5. File src/test/java/example/CalculatorTest.java
+### 3.5. `src/test/java/example/CalculatorTest.java`
 
 ```java
 package example;
@@ -199,18 +199,18 @@ class CalculatorTest {
 }
 ```
 
-Trong class này có **4 test methods**:
+In this class there are **4 test methods**:
 
-| Method | JUnit tag | Kết quả |
+| Method | JUnit Tag | Result |
 | --- | --- | --- |
 | `addsNumbers` | `fast` | PASS (3 + 4 = 7). |
 | `subtractsNumbers` | `slow` | PASS (7 - 4 = 3). |
-| `rejectsZeroDivisor` | `smoke` | PASS (kiểm tra exception và message). |
-| `worksWithoutATag` | Không có tag | PASS (2 - 2 = 0). |
+| `rejectsZeroDivisor` | `smoke` | PASS (checks exception and message). |
+| `worksWithoutATag` | Untagged | PASS (2 - 2 = 0). |
 
-Không có method nào sử dụng `System.out.println`, vì vậy đừng dự đoán có các dòng in số `7` hay `3` từ mã test. Console log được Gradle/JUnit tạo theo cấu hình `testLogging`.
+None of the methods call `System.out.println`, so do not expect lines printing `7` or `3` from the test code. Console logs are generated by Gradle/JUnit per the `testLogging` configuration.
 
-### 3.6. File src/test/java/example/TextTest.java
+### 3.6. `src/test/java/example/TextTest.java`
 
 ```java
 package example;
@@ -233,9 +233,9 @@ class TextTest {
 }
 ```
 
-`@Tag("fast")` nằm trên **class**, nên JUnit Jupiter áp dụng tag đó cho các test methods trong class. Với `TextTest` hiện tại có **1 test fast**. Nếu bạn thêm các test methods không gắn tag vào class này, chúng vẫn nhận `fast` từ class-level tag.
+`@Tag("fast")` is placed on the **class**, so JUnit Jupiter applies that tag to test methods inside the class. With `TextTest`, there is currently **1 `fast` test**. If you add untagged test methods to this class, they will still inherit `fast` from the class-level tag.
 
-### 3.7. Chạy baseline và kiểm tra số lượng
+### 3.7. Running the Baseline and Checking Counts
 
 Linux/macOS:
 
@@ -249,7 +249,7 @@ Windows PowerShell:
 .\gradlew.bat clean test --console=plain
 ```
 
-Khi các file được đặt đúng và Maven Central truy cập được, Gradle sẽ biên dịch source rồi JUnit Platform chạy **5 tests PASS**. Vì `testLogging` bật sự kiện `passed`, phần log test có thể tương tự:
+When files are placed correctly and Maven Central is reachable, Gradle compiles the sources and JUnit Platform runs **5 passing tests**. Because `testLogging` enables `passed` events, the test log may look similar to:
 
 ```text
 CalculatorTest > addsNumbers() PASSED
@@ -261,75 +261,75 @@ TextTest > uppercasesText() PASSED
 BUILD SUCCESSFUL
 ```
 
-Đây là **trích đoạn minh họa**, không phải toàn bộ stdout có thể so sánh từng byte. Thứ tự test, task output, daemon, thời gian và trạng thái `UP-TO-DATE` phụ thuộc môi trường. Kết quả đúng từ mã là **4 tests trong CalculatorTest, 1 test trong TextTest**.
+This is an **illustrative excerpt**, not byte-for-byte comparable full stdout. Test ordering, task output, daemon messages, timings, and `UP-TO-DATE` status depend on the environment. The exact result from the code is **4 tests in `CalculatorTest`, 1 test in `TextTest`**.
 
-Reports mặc định:
+Default reports:
 
 - HTML: `build/reports/tests/test/index.html`.
 - XML: `build/test-results/test/`.
 
-Một test có trạng thái `PASSED` không có nghĩa một test khác không được chọn cũng đã được kiểm tra. Khi lọc để phát triển nhanh, vẫn cần CI có bước chạy bộ test đầy đủ.
+A test showing `PASSED` does not mean another unselected test was verified. When filtering for fast development, CI must still include a step running the full test suite.
 
-## 4. Lọc theo lớp với --tests
+## 4. Filtering by Class with `--tests`
 
-### 4.1. Chọn đúng một class bằng fully qualified name
+### 4.1. Selecting One Exact Class by Fully Qualified Name
 
 ```bash
 ./gradlew test --tests example.CalculatorTest --console=plain
 ```
 
-Kỳ vọng **4 tests** trong `CalculatorTest` được chọn; `TextTest.uppercasesText` **không** được chọn.
+Expect **4 tests** in `CalculatorTest` to be selected; `TextTest.uppercasesText` is **not** selected.
 
-Nếu muốn `TextTest`:
+If you want `TextTest`:
 
 ```bash
 ./gradlew test --tests example.TextTest --console=plain
 ```
 
-Kỳ vọng **1 test**.
+Expect **1 test**.
 
-Cấu trúc `--tests` thường chấp nhận:
+`--tests` generally accepts:
 
 - Fully qualified class name: `example.CalculatorTest`.
-- Simple class name bắt đầu bằng chữ hoa: `CalculatorTest` (Gradle hỗ trợ cách hiểu simple class name từ Gradle 4.7).
-- Mẫu wildcard `*` như `*Test`, `example.*Test`.
+- Simple class name starting with an uppercase letter: `CalculatorTest` (Gradle has supported simple class name matching since Gradle 4.7).
+- Wildcard `*` patterns such as `*Test`, `example.*Test`.
 
-Ví dụ với simple class name:
+Example using a simple class name:
 
 ```bash
 ./gradlew test --tests CalculatorTest --console=plain
 ```
 
-Câu lệnh này chỉ định tên class không cần package. Nếu nhiều package có class cùng simple name, nó có thể chọn **nhiều classes** phù hợp; khi cần tính xác định trong CI, nên dùng **fully qualified name**.
+This command specifies the class name without the package. If multiple packages contain a class with the same simple name, it may match **multiple classes**; when determinism is required in CI, use the **fully qualified name**.
 
-### 4.2. Chọn nhiều class theo tên
+### 4.2. Selecting Multiple Classes by Name
 
 ```bash
 ./gradlew test --tests '*Test' --console=plain
 ```
 
-Trong lab, cả `CalculatorTest` và `TextTest` đều kết thúc bằng `Test`, nên cả **5 tests** phù hợp.
+In the lab, both `CalculatorTest` and `TextTest` end with `Test`, so all **5 tests** match.
 
-Chú ý:
+Notes:
 
-- `*` là wildcard kiểu matching text của Gradle, **không phải Java regex**.
-- Wildcard `*` không hiểu đặc biệt dấu chấm phân cách Java package. `--tests 'example.*'` có thể khớp tests bên dưới package đó; dùng tên cụ thể nếu không muốn lấy cả nested packages.
-- Bọc patterns bằng **dấu nháy** trong Bash/Zsh/PowerShell để shell không tự mở rộng `*` thành file path.
-- `--tests` chọn **tests trong task được chỉ định**, không tạo task mới hoặc tải JUnit engine.
+- `*` is Gradle's text-matching wildcard, **not a Java regex**.
+- The `*` wildcard treats the dot separating Java packages as an ordinary character rather than a boundary. `--tests 'example.*'` can match tests under nested packages as well; use a specific name if you do not want nested packages.
+- Wrap patterns in **quotes** in Bash/Zsh/PowerShell so the shell does not expand `*` into file paths.
+- `--tests` selects **tests within the specified task**; it does not create new tasks or download JUnit engines.
 
-### 4.3. Lọc tên lớp không phải chọn mọi project
+### 4.3. Class-Name Filtering Does Not Select Every Project
 
-Với một multi-project build:
+In a multi-project build:
 
 ```bash
 ./gradlew :core:test --tests example.CalculatorTest
 ```
 
-Lệnh trên chỉ áp dụng khi project `:core` thật sự tồn tại. Nó chạy task `:core:test`, không phải tự động chạy `:app:test` dù app có class cùng tên. Nếu bạn chạy task tên `test` ở phạm vi bao gồm nhiều subprojects, cần quan sát những task paths được chọn để không suy đoán filter đã giới hạn đúng module.
+This command applies only when project `:core` actually exists. It runs the `:core:test` task, rather than automatically running `:app:test` even if `app` has a class with the same name. If you run a task named `test` in a scope covering multiple subprojects, inspect which task paths are selected so you do not assume the filter restricted the module.
 
-## 5. Lọc theo phương thức và multiple patterns
+## 5. Filtering by Method and Multiple Patterns
 
-### 5.1. Một phương thức chính xác
+### 5.1. One Exact Method
 
 ```bash
 ./gradlew test \
@@ -337,38 +337,38 @@ Lệnh trên chỉ áp dụng khi project `:core` thật sự tồn tại. Nó c
   --console=plain
 ```
 
-Kỳ vọng **1 test** `addsNumbers`, không chạy ba methods khác của `CalculatorTest`.
+Expect **1 test** (`addsNumbers`), without running the other three methods of `CalculatorTest`.
 
-Có thể dùng simple class + method:
+You can use simple class + method:
 
 ```bash
 ./gradlew test --tests CalculatorTest.rejectsZeroDivisor
 ```
 
-Kỳ vọng **1 test** `rejectsZeroDivisor`.
+Expect **1 test** (`rejectsZeroDivisor`).
 
-**Không** dùng `--tests addsNumbers` và mặc định rằng Gradle sẽ tìm tất cả methods mang tên này. Mẫu bắt đầu bằng chữ thường thường được hiểu như fully qualified name. Để tìm method theo suffix trong nhiều classes, dùng wildcard:
+**Do not** run `--tests addsNumbers` assuming Gradle will find all methods with that name. A pattern starting with a lowercase letter is usually interpreted as a fully qualified name. To match a method across multiple classes by suffix, use a wildcard:
 
 ```bash
 ./gradlew test --tests '*Test.addsNumbers'
 ```
 
-Với mã lab, mẫu này chọn `CalculatorTest.addsNumbers`. Khi nhiều test classes có method cùng tên, mẫu sẽ chọn nhiều tests — đọc reports để xác minh.
+With the lab code, this pattern selects `CalculatorTest.addsNumbers`. When multiple test classes have a method with the same name, the pattern selects multiple tests — check reports to verify.
 
-### 5.2. Wildcard trong method names
+### 5.2. Wildcards in Method Names
 
 ```bash
 ./gradlew test --tests 'example.CalculatorTest.*Numbers'
 ```
 
-Với lab, mẫu này chọn:
+With the lab, this pattern selects:
 
 - `addsNumbers`.
 - `subtractsNumbers`.
 
-Hai methods còn lại không kết thúc bằng `Numbers`. Wildcard không phải regex: `.*`, `^...$` hay character groups không mang ngữ nghĩa regex như Java `Pattern`.
+The remaining two methods do not end with `Numbers`. Wildcards are not regexes: `.*`, `^...$`, or character groups do not carry Java `Pattern` regex semantics.
 
-### 5.3. Nhiều --tests: lấy nhiều patterns
+### 5.3. Multiple `--tests`: Union of Patterns
 
 ```bash
 ./gradlew test \
@@ -377,31 +377,31 @@ Hai methods còn lại không kết thúc bằng `Numbers`. Wildcard không ph�
   --console=plain
 ```
 
-Kỳ vọng **2 tests** — mỗi pattern bổ sung một tập matches. Không đọc hai flags như phép AND “một test phải có hai tên”; chúng là nhiều inclusion patterns. Nhưng **các filters khác đã được khai báo trong build** vẫn có tác động; đặc biệt nếu `-PtestTags=slow` thì hai test ở trên không có tag `slow` và có thể không được chạy.
+Expect **2 tests** — each pattern adds a set of matches. Do not read two flags as an AND operation requiring “one test to have two names”; they are multiple inclusion patterns. However, **other filters already declared in the build** still take effect; notably, if `-PtestTags=slow` is passed, neither of those two tests has the `slow` tag and they may not run.
 
-Trên Windows PowerShell, dùng một dòng khi thuận tiện:
+On Windows PowerShell, use a single line when convenient:
 
 ```powershell
 .\gradlew.bat test --tests example.CalculatorTest.addsNumbers --tests example.TextTest.uppercasesText --console=plain
 ```
 
-### 5.4. Filter mặc định có thể làm test fail khi pattern không khớp
+### 5.4. Default Filter Fails When a Pattern Matches Nothing
 
-Thử cố ý nhập sai:
+Try entering a typo intentionally:
 
 ```bash
 ./gradlew test --tests example.CalculatorTest.noSuchMethod
 ```
 
-Gradle thường báo lỗi dạng `No tests found for given includes` vì `TestFilter.failOnNoMatchingTests` mặc định là **true** khi có include filter và không tìm thấy test phù hợp. Đây là tín hiệu hữu ích, đặc biệt trong CI, để phát hiện typo thay vì “pass vì không chạy gì”.
+Gradle typically fails with an error such as `No tests found for given includes` because `TestFilter.failOnNoMatchingTests` defaults to **true** when an include filter is present and no matching tests are found. This is a helpful signal, especially in CI, to catch typos rather than “passing because nothing ran”.
 
-Không sửa bằng cách tắt fail mặc định ngay. Trước tiên kiểm tra package, class/method name, `@Test`, JUnit runner, source sets và các filters khác.
+Do not immediately disable the default failure check. First check package, class/method name, `@Test`, JUnit runner, source sets, and other filters.
 
-## 6. Lọc cố định trong build.gradle bằng TestFilter
+## 6. Persistent Filtering in `build.gradle` with `TestFilter`
 
-`--tests` hợp cho việc **chạy tạm thời từ CLI**; `filter { ... }` hợp khi muốn một **task luôn chạy một tập con** theo naming convention.
+`--tests` suits **temporary CLI runs**; `filter { ... }` suits cases where a **task should always run a subset** based on naming conventions.
 
-Ví dụ **thay thế** phần `tasks.named('test', Test)` ở lab (không thêm song song nếu không muốn filters tích lũy):
+An **alternative** example replacing the `tasks.named('test', Test)` section in the lab (do not add side-by-side unless you want filters to accumulate):
 
 ```groovy
 tasks.named('test', Test) {
@@ -418,19 +418,19 @@ tasks.named('test', Test) {
 }
 ```
 
-Với dữ liệu lab, `test` được cấu hình chỉ chạy **3 methods** của `CalculatorTest`, trừ `subtractsNumbers`, và không chạy `TextTest`.
+With the lab data, `test` is configured to run only **3 methods** of `CalculatorTest`, excluding `subtractsNumbers`, and not running `TextTest`.
 
-**Phân biệt hai nhóm API:**
+**Distinguishing two groups of APIs:**
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `filter.includeTestsMatching 'pattern'` | Thêm một inclusion pattern theo tên test. |
-| `filter.excludeTestsMatching 'pattern'` | Loại tên test khớp pattern, kể cả nếu inclusion khác match. |
-| `filter.includeTest 'example.CalculatorTest', 'addsNumbers'` | Thêm chính xác class + method theo hai tham số. |
-| `filter.excludeTest 'example.CalculatorTest', 'subtractsNumbers'` | Loại chính xác method. |
-| `filter.failOnNoMatchingTests = true` | Giữ fail khi filter được dùng mà không có tests phù hợp. |
+| `filter.includeTestsMatching 'pattern'` | Adds an inclusion pattern by test name. |
+| `filter.excludeTestsMatching 'pattern'` | Excludes test names matching the pattern, even if another inclusion matches. |
+| `filter.includeTest 'example.CalculatorTest', 'addsNumbers'` | Adds an exact class + method via two arguments. |
+| `filter.excludeTest 'example.CalculatorTest', 'subtractsNumbers'` | Excludes an exact method. |
+| `filter.failOnNoMatchingTests = true` | Fails when a filter is used and no tests match. |
 
-Cú pháp alternative cho một test:
+Alternative syntax for a single test:
 
 ```groovy
 tasks.named('test', Test) {
@@ -441,17 +441,17 @@ tasks.named('test', Test) {
 }
 ```
 
-Dòng `includeTest` không phải `includeTags`. Đây vẫn là **name-based test selection của Gradle**.
+`includeTest` is not `includeTags`. This is still **Gradle's name-based test selection**.
 
-### 6.1. Khi CLI và build.gradle đều có filter
+### 6.1. When Both CLI and `build.gradle` Have Filters
 
-Theo tài liệu Gradle, khi dùng `--tests`, những inclusions khai báo sẵn trong build script **vẫn được tôn trọng**. Đừng coi CLI có quyền vượt mọi rules trước đó. Trong thực tế, một test có thể không chạy vì các exclusions ở filter, JUnit tag conditions, source-set include/exclude hoặc test engine.
+According to Gradle documentation, when `--tests` is used, inclusions already declared in the build script **are still respected**. Do not assume the CLI overrides all prior rules. In practice, a test might not run due to filter exclusions, JUnit tag conditions, source-set includes/excludes, or the test engine.
 
-Cách điều tra tốt nhất là xem toàn bộ filters tại task `test`, chạy `--test-dry-run` để xem danh sách cuối và dùng fully qualified method để loại nhập nhằng.
+The best way to investigate is to inspect all filters on the `test` task, run `--test-dry-run` to view the final list, and use a fully qualified method name to remove ambiguity.
 
-### 6.2. failOnNoMatchingTests: khi nào được phép nới?
+### 6.2. `failOnNoMatchingTests`: When May It Be Relaxed?
 
-Trong một task test có filter:
+In a test task with a filter:
 
 ```groovy
 tasks.named('test', Test) {
@@ -462,11 +462,11 @@ tasks.named('test', Test) {
 }
 ```
 
-Nếu không có method/class phù hợp, filter có thể không khiến task fail vì **không match**. Đây là **biến thể đặc biệt** cho task optional, không phải mặc định nên dùng cho unit tests bắt buộc. CI cần bảo vệ độ phủ test không nên bật false hàng loạt; một build “xanh” nhưng thực thi 0 tests là false positive nguy hiểm.
+If no matching method/class exists, the filter will not fail the task for **no match**. This is a **special variant** for optional tasks, not a default to use for mandatory unit tests. CI that protects test coverage should not disable this globally; a “green” build that executed 0 tests is a dangerous false positive.
 
-## 7. Lọc theo @Tag trong JUnit Jupiter
+## 7. Filtering by `@Tag` in JUnit Jupiter
 
-**`@Tag` thuộc JUnit Jupiter/JUnit Platform, không thuộc API `TestFilter` của Gradle.** Bạn có thể đặt tag trên class hoặc method:
+**`@Tag` belongs to JUnit Jupiter/JUnit Platform, not Gradle's `TestFilter` API.** You can place tags on a class or method:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -476,30 +476,30 @@ import org.junit.jupiter.api.Test;
 class ExampleTest {
     @Test
     void criticalPath() {
-        // Test chạy khi chọn tag smoke.
+        // Test runs when tag smoke is selected.
     }
 
     @Test
     @Tag("fast")
     void anotherPath() {
-        // Test này có cả tag smoke (từ class) và fast.
+        // This test has both smoke (from class) and fast tags.
     }
 }
 ```
 
-Đây là **đoạn minh họa**, class không chứa assertion vì mục đích chỉ cho thấy inherited class tags; không thay thế các JUnit tests có assertion trong lab.
+This is an **illustrative snippet**; the class contains no assertions because its purpose is only to demonstrate inherited class tags; do not replace the JUnit tests with assertions in the lab.
 
-Quy tắc:
+Rules:
 
-- Class-level `@Tag("fast")` được kế thừa tới test methods trong class.
-- Method-level `@Tag("slow")` gắn tag riêng cho method; class-level tag khác vẫn có tác dụng nếu class đã gắn.
-- Nhiều tags có thể cùng tồn tại trên một test; `includeTags` thường chọn nếu thỏa tag expression.
-- Tag **không tự tạo test suite**, không thay đổi classpath và không làm test chạy nếu JUnit engine không tìm thấy test.
-- Nên đặt tên đơn giản, ổn định như `fast`, `slow`, `smoke`, `integration`. Không dùng khoảng trắng, dấu phẩy, dấu ngoặc hoặc các ký tự reserved của JUnit tag syntax.
+- Class-level `@Tag("fast")` is inherited by test methods in the class.
+- Method-level `@Tag("slow")` assigns a tag to that method; class-level tags still apply if the class is tagged.
+- Multiple tags can coexist on one test; `includeTags` typically selects it if it satisfies the tag expression.
+- Tags **do not create a test suite**, do not change the classpath, and do not make tests run if the JUnit engine cannot discover them.
+- Choose simple, stable names like `fast`, `slow`, `smoke`, `integration`. Avoid spaces, commas, parentheses, or reserved characters of JUnit tag syntax.
 
-### 7.1. Dùng Gradle property để lọc tag mà không sửa build
+### 7.1. Using a Gradle Property to Filter Tags Without Editing the Build
 
-Với **build.gradle gốc ở mục 3**, các lệnh dưới đây **chạy được ngay**:
+With the **original `build.gradle` in Section 3**, the commands below **work immediately**:
 
 ```bash
 ./gradlew test -PtestTags=fast --console=plain
@@ -507,23 +507,23 @@ Với **build.gradle gốc ở mục 3**, các lệnh dưới đây **chạy đ�
 ./gradlew test -PtestTags=smoke --console=plain
 ```
 
-Kết quả dự kiến:
+Expected results:
 
-| Lệnh | Test methods được chọn | Số lượng |
+| Command | Selected Test Methods | Count |
 | --- | --- | ---: |
-| `./gradlew test` | Cả 5 tests | 5 |
+| `./gradlew test` | All 5 tests | 5 |
 | `-PtestTags=fast` | `CalculatorTest.addsNumbers`, `TextTest.uppercasesText` | 2 |
 | `-PtestTags=slow` | `CalculatorTest.subtractsNumbers` | 1 |
 | `-PtestTags=smoke` | `CalculatorTest.rejectsZeroDivisor` | 1 |
-| `-PtestTags=unknown` | Không có test gắn tag `unknown` | 0 |
+| `-PtestTags=unknown` | No tests tagged `unknown` | 0 |
 
-**Lưu ý với hàng cuối:** một JUnit Platform tag filter không match có thể dẫn đến test task có 0 tests mà không nhất thiết sinh đúng lỗi `No tests found for given includes` của Gradle TestFilter. Vì vậy CI cần đo **số tests thực thi** qua XML/report và policy, không chỉ dựa vào exit code khi lọc theo tag.
+**Note on the last row:** an unmatched JUnit Platform tag filter can result in the test task having 0 tests without necessarily producing Gradle `TestFilter`'s `No tests found for given includes` error. Therefore, CI should measure **executed test counts** via XML/reports and policy, not rely solely on exit codes when filtering by tag.
 
-Dòng `-PtestTags=fast` **không phải flag Gradle mặc định cho tags**: nó chỉ hoạt động vì build script lab đọc property đó và gọi `includeTags requestedTags`.
+`-PtestTags=fast` is **not a default Gradle flag for tags**: it only works because the lab build script reads that property and calls `includeTags requestedTags`.
 
-### 7.2. Lọc JUnit tag cố định bằng useJUnitPlatform
+### 7.2. Fixed JUnit Tag Filtering via `useJUnitPlatform`
 
-Nếu toàn bộ task `test` phải chỉ chạy `fast` theo một policy cố định, **thay phần cấu hình test của lab** bằng:
+If the entire `test` task must only run `fast` under a fixed policy, **replace the lab's test configuration block** with:
 
 ```groovy
 tasks.named('test', Test) {
@@ -534,9 +534,9 @@ tasks.named('test', Test) {
 }
 ```
 
-Với tags trong lab, kết quả là 2 tests fast, vì không có test vừa mang fast vừa mang slow. Nếu một test có cả fast và slow, `excludeTags 'slow'` loại test đó. `includeTags` và `excludeTags` là **framework filter**, không phải Gradle method-name filters.
+With the lab tags, the result is 2 `fast` tests, since no test carries both `fast` and `slow`. If a test has both `fast` and `slow`, `excludeTags 'slow'` excludes it. `includeTags` and `excludeTags` are **framework filters**, not Gradle method-name filters.
 
-Có thể dùng cùng một cấu hình cho nhiều Test tasks:
+You can apply the same configuration across multiple `Test` tasks:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -546,18 +546,18 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Nhưng cách này áp dụng cho **tất cả `Test` tasks**, kể cả `integrationTest`, nếu build có chúng. Chỉ dùng khi thực sự muốn quy tắc chung; trong build nhiều suites, cấu hình từng task sẽ dễ hiểu hơn.
+However, this applies to **all `Test` tasks**, including `integrationTest` if the build has them. Use it only when a global rule is truly intended; in multi-suite builds, configuring each task individually is clearer.
 
-### 7.3. Tag expressions: AND, OR, NOT
+### 7.3. Tag Expressions: AND, OR, NOT
 
-JUnit Platform hỗ trợ tag expressions, ví dụ:
+JUnit Platform supports tag expressions, for example:
 
-- `fast`: có tag `fast`.
-- `fast | smoke`: có `fast` **hoặc** `smoke`.
-- `fast & !slow`: có `fast` **và không có** `slow`.
-- `(fast | smoke) & !flaky`: thuộc fast hoặc smoke, nhưng không thuộc flaky.
+- `fast`: has tag `fast`.
+- `fast | smoke`: has `fast` **or** `smoke`.
+- `fast & !slow`: has `fast` **and not** `slow`.
+- `(fast | smoke) & !flaky`: belongs to `fast` or `smoke`, but not `flaky`.
 
-Ví dụ **thay thế một filter tag**:
+Example **replacing a tag filter**:
 
 ```groovy
 tasks.named('test', Test) {
@@ -567,55 +567,55 @@ tasks.named('test', Test) {
 }
 ```
 
-Với lab, không có tag `flaky`, nên expression này chọn **3 tests**: hai fast và một smoke. Dấu `|`, `&`, `!` là toán tử của **JUnit Platform tag expressions**, không phải Java regex hay shell pipeline. Trong CLI khi truyền qua property, luôn đặt expression có khoảng trắng/ký tự đặc biệt vào dấu nháy:
+With the lab, there is no `flaky` tag, so this expression selects **3 tests**: two `fast` and one `smoke`. The symbols `|`, `&`, `!` are operators of **JUnit Platform tag expressions**, not Java regexes or shell pipes. On the CLI when passing via a property, always wrap expressions containing spaces or special characters in quotes:
 
 ```bash
 ./gradlew test '-PtestTags=(fast | smoke) & !flaky'
 ```
 
-Lệnh chỉ có ý nghĩa với phần Gradle property handling trong lab. Đừng viết `--tests '@fast'` để thay thế: `--tests` không nhận cú pháp JUnit tags.
+This command only applies to the Gradle property handling in the lab. Do not write `--tests '@fast'` as a substitute: `--tests` does not accept JUnit tag syntax.
 
-### 7.4. Phân biệt tags với @Disabled
+### 7.4. Distinguishing Tags from `@Disabled`
 
-`@Tag("slow")` không đánh dấu test là disabled; nó chỉ phân loại. Một test `@Disabled` sẽ **không chạy** ngay cả khi filter tên/tag chọn nó. Nếu muốn tạm thời bỏ một test lỗi, cần lý do và thời hạn xử lý; không trộn việc bỏ qua test với chia nhóm fast/slow.
+`@Tag("slow")` does not mark a test as disabled; it only classifies it. A `@Disabled` test **will not run** even if name or tag filters select it. If you need to temporarily skip a failing test, document a reason and deadline; do not mix skipping broken tests with grouping `fast`/`slow` tests.
 
-Một `@Tag("flaky")` có thể giúp CI tạo nhóm chẩn đoán riêng, nhưng không nên tự động loại bỏ mọi flaky tests khỏi pipeline mặc định mà không có chính sách, vì điều đó che lỗi sản phẩm.
+A `@Tag("flaky")` can help CI group tests for separate diagnosis, but flaky tests should not be automatically excluded from the default pipeline without policy, as that hides product defects.
 
-## 8. Kết hợp class, method và tag: phép giao thực tế
+## 8. Combining Class, Method, and Tag: Actual Intersection
 
-Khi chỉ dùng một bộ test `test` với hai loại lọc:
+When using a single `test` suite with both kinds of filters:
 
-1. Gradle `TestFilter` xem **tên lớp/phương thức**.
-2. JUnit Platform xem **tags/engines** trong tập tests có thể khám phá.
+1. Gradle `TestFilter` checks **class/method names**.
+2. JUnit Platform checks **tags/engines** among the discoverable tests.
 
-Những test **thỏa điều kiện lựa chọn cuối cùng** mới được thực thi. Ví dụ với build lab gốc:
+Only tests **satisfying the final combined selection** are executed. For example, with the original lab build:
 
-| Câu lệnh | Bộ test cuối cùng | Vì sao |
+| Command | Final Test Set | Why |
 | --- | --- | --- |
-| `./gradlew test --tests example.CalculatorTest` | 4 methods trong CalculatorTest | Chọn một class, không có tag restriction. |
-| `./gradlew test --tests example.CalculatorTest -PtestTags=fast` | Chỉ `addsNumbers` | Class chọn 4 methods, tag fast còn 1. |
-| `./gradlew test --tests example.TextTest -PtestTags=fast` | Chỉ `uppercasesText` | TextTest có class tag fast. |
-| `./gradlew test --tests example.CalculatorTest.subtractsNumbers -PtestTags=fast` | Không có test | Method tag slow, không phải fast. |
-| `./gradlew test --tests '*Test' -PtestTags=smoke` | Chỉ `rejectsZeroDivisor` | Name pattern gồm cả classes, tag smoke còn 1. |
-| `./gradlew test -PtestTags='fast | smoke'` | 3 tests | Hai fast và một smoke; trong lab tag expression hợp lệ. |
+| `./gradlew test --tests example.CalculatorTest` | 4 methods in `CalculatorTest` | Selects one class, no tag restriction. |
+| `./gradlew test --tests example.CalculatorTest -PtestTags=fast` | Only `addsNumbers` | Class selects 4 methods; tag `fast` leaves 1. |
+| `./gradlew test --tests example.TextTest -PtestTags=fast` | Only `uppercasesText` | `TextTest` has class-level tag `fast`. |
+| `./gradlew test --tests example.CalculatorTest.subtractsNumbers -PtestTags=fast` | No tests | Method is tagged `slow`, not `fast`. |
+| `./gradlew test --tests '*Test' -PtestTags=smoke` | Only `rejectsZeroDivisor` | Name pattern includes both classes; tag `smoke` leaves 1. |
+| `./gradlew test -PtestTags='fast | smoke'` | 3 tests | Two `fast` and one `smoke`; valid tag expression in the lab. |
 
-Một số tình huống filter quá hẹp có thể trả lỗi `No tests found for given includes`; một số trường hợp JUnit tag không match có thể cho 0 test. **Đừng phụ thuộc vào việc “lệnh đã hoàn thành thành công” để chứng minh có test được thực thi.** Đọc XML/HTML reports và số test cases.
+Some overly narrow filter combinations can fail with `No tests found for given includes`; some unmatched JUnit tag filters can yield 0 tests. **Do not rely on “the command succeeded” to prove tests executed.** Read the XML/HTML reports and test case counts.
 
-**Cảnh báo về thứ tự:** test selection không phải cơ chế sắp xếp thứ tự chạy. `--tests A --tests B` không cam kết A chạy trước B; JUnit có chiến lược sắp xếp riêng và Gradle có thể chạy forks song song. Nếu test phụ thuộc thứ tự, cần sửa thiết kế test để độc lập hoặc dùng cơ chế order của framework có chủ đích.
+**Warning about ordering:** test selection is not an execution-order mechanism. `--tests A --tests B` does not guarantee A runs before B; JUnit has its own ordering strategies and Gradle can run parallel forks. If tests depend on order, redesign them to be independent or use framework ordering mechanisms intentionally.
 
-## 9. Dry run: xem test được chọn mà không thực thi
+## 9. Dry Run: Previewing Selected Tests Without Executing
 
-Gradle có hai loại dry-run rất dễ nhầm.
+Gradle has two types of dry-run that are easily confused.
 
-### 9.1. --dry-run: mô phỏng task graph
+### 9.1. `--dry-run`: Simulates the Task Graph
 
 ```bash
 ./gradlew test --dry-run --console=plain
 ```
 
-Cờ `--dry-run` (hay `-m`) **không chạy task actions**; nó cho biết những tasks nào có trong graph. Bạn có thể thấy `compileTestJava`, `testClasses`, `test` dưới dạng các task được liệt kê hoặc `SKIPPED`. Nó **không chạy JUnit để khám phá chính xác danh sách test methods**.
+The `--dry-run` (or `-m`) flag **does not run task actions**; it shows which tasks are in the graph. You may see `compileTestJava`, `testClasses`, and `test` listed or marked `SKIPPED`. It **does not run JUnit to discover the exact list of test methods**.
 
-### 9.2. --test-dry-run: mô phỏng thực thi test cases
+### 9.2. `--test-dry-run`: Simulates Executing Test Cases
 
 ```bash
 ./gradlew test --test-dry-run \
@@ -623,9 +623,9 @@ Cờ `--dry-run` (hay `-m`) **không chạy task actions**; nó cho biết nhữ
   --console=plain
 ```
 
-Cờ `--test-dry-run` của Gradle **để Test task khám phá những tests được chọn**, nhưng **không gọi code của các test methods**; nó vẫn có thể sinh test results/reports để bạn kiểm tra selection. Nó phù hợp để xác nhận filter mà không chạy integration workflow tốn tài nguyên.
+Gradle's `--test-dry-run` flag **lets the `Test` task discover selected tests**, without **invoking the bodies of the test methods**; it can still produce test results/reports so you can inspect the selection. It is suitable for verifying filters without running an expensive integration workflow.
 
-Ví dụ kiểm chứng lựa chọn fast tags (trong lab):
+Example verifying the `fast` tag selection (in the lab):
 
 ```bash
 ./gradlew test --test-dry-run \
@@ -633,13 +633,13 @@ Ví dụ kiểm chứng lựa chọn fast tags (trong lab):
   --console=plain
 ```
 
-Kỳ vọng các report/console liên quan cho thấy **hai test names**. Lưu ý kết quả được mô phỏng trong test-dry-run **không phải bằng chứng tests PASS ngoài đời thực**; đừng đưa report dry-run vào CI release gate như kết quả kiểm thử đã thực thi.
+Expect the corresponding reports/console to show **two test names**. Note that results simulated in test-dry-run are **not proof that tests PASS in reality**; never put a dry-run report into a CI release gate as real test evidence.
 
-**Khi cần kiểm tra các filters và coverage thực tế:** dùng `--test-dry-run` cho preview, sau đó bỏ flag và chạy test thật.
+**When checking filters and actual coverage:** use `--test-dry-run` to preview, then remove the flag and run the tests for real.
 
-### 9.3. --rerun-tasks và UP-TO-DATE
+### 9.3. `--rerun-tasks` and `UP-TO-DATE`
 
-Một `Test` task có thể `UP-TO-DATE` nếu Gradle thấy inputs/outputs không đổi, nên không in lại events của test trong lần chạy tiếp theo. Nếu bạn cần tái hiện selection trong lúc debug:
+A `Test` task may be `UP-TO-DATE` if Gradle sees inputs/outputs have not changed, so it will not reprint test events on a subsequent run. If you need to reproduce selection while debugging:
 
 ```bash
 ./gradlew test --rerun-tasks \
@@ -647,41 +647,41 @@ Một `Test` task có thể `UP-TO-DATE` nếu Gradle thấy inputs/outputs khô
   --console=plain
 ```
 
-`--rerun-tasks` buộc chạy lại các tasks thay vì dùng trạng thái up-to-date, **không thay đổi filter**. Nó tốn thời gian hơn, không cần tự động thêm vào mọi build CI.
+`--rerun-tasks` forces tasks to re-run instead of using up-to-date status, **without changing filters**. It takes longer and should not be added automatically to every CI build.
 
-## 10. Bộ kiểm thử (test suite) khác lọc tên test ra sao?
+## 10. How Does a Test Suite Differ from Test-Name Filtering?
 
-Trong Gradle, **JUnit tests trong `src/test/java`** thường được chạy bởi task `test`. Nhưng integration tests có thể cần database, container, test fixture, thời gian và runtime dependencies khác. Khi đó nên tạo **bộ kiểm thử riêng**.
+In Gradle, **JUnit tests in `src/test/java`** are usually run by the `test` task. However, integration tests may need databases, containers, test fixtures, different timeouts, and different runtime dependencies. In that case, create a **separate test suite**.
 
-**Gradle JVM Test Suite plugin** có DSL `testing { suites { ... } }` mô hình hóa:
+The **Gradle JVM Test Suite plugin** provides the `testing { suites { ... } }` DSL modeling:
 
-- **Test suite**: nhóm tests có nguồn, dependencies, framework.
-- **Target**: một cách chạy suite. Mặc định một suite có một target dẫn tới một `Test` task.
-- **Test task**: công việc thực thi trong Gradle, có thể được lọc bằng `--tests` hoặc `filter` và JUnit tags.
+- **Test suite**: a group of tests with its own sources, dependencies, and framework.
+- **Target**: a way to run the suite. By default, a suite has one target resulting in one `Test` task.
+- **Test task**: the execution unit in Gradle, which can be filtered via `--tests` or `filter` and JUnit tags.
 
-Với Java plugin, `jvm-test-suite` được áp dụng cùng Java plugin ở các bản Gradle hiện hành. Suite mặc định tên `test`, source set `test`, task `test`. Bạn có thể khai báo suite mới `integrationTest`; suite đó có source set riêng, configurations riêng và Test task tương ứng.
+With the Java plugin, `jvm-test-suite` is applied alongside the Java plugin in modern Gradle releases. The default suite is named `test`, with source set `test` and task `test`. You can declare a new suite `integrationTest`; that suite gets its own source set, configurations, and corresponding `Test` task.
 
-**Không nhầm:** thêm một class tên `IntegrationTest` vào `src/test/java` **không tự tạo** suite `integrationTest`. Nó vẫn thuộc bộ `test` cho tới khi bạn thiết kế source set/suite riêng.
+**Do not confuse:** adding a class named `IntegrationTest` to `src/test/java` **does not automatically create** an `integrationTest` suite. It still belongs to the `test` suite until you configure a dedicated source set/suite.
 
-### 10.1. Vì sao không chỉ dùng @Tag("integration")?
+### 10.1. Why Not Just Use `@Tag("integration")`?
 
-Đối với dự án nhỏ, `@Tag("integration")` trên các tests nằm trong `src/test/java` có thể đủ để chia nhóm thực thi. Nhưng chúng vẫn **dùng chung test source set, compile classpath và runtime classpath**.
+For a small project, `@Tag("integration")` on tests inside `src/test/java` may be enough to split execution groups. However, they still **share the same test source set, compile classpath, and runtime classpath**.
 
-Một suite `integrationTest` riêng phù hợp hơn nếu:
+A dedicated `integrationTest` suite is more suitable if:
 
-1. Cần database driver, container library, environment variables khác.
-2. Có lịch chạy riêng (unit test ở mọi commit, integration tests sau merge).
-3. Cần timeout, memory, JVM launcher, fork hoặc report riêng.
-4. Không muốn unit test classpath kéo toàn bộ integration dependencies.
-5. Muốn định nghĩa source roots như `src/integrationTest/java` và `src/integrationTest/resources`.
+1. Different database drivers, container libraries, or environment variables are needed.
+2. Execution schedules differ (unit tests on every commit, integration tests post-merge).
+3. Different timeouts, memory, JVM launchers, forks, or reports are needed.
+4. You do not want the unit test classpath pulling in all integration dependencies.
+5. You want dedicated source roots such as `src/integrationTest/java` and `src/integrationTest/resources`.
 
-Lựa chọn giữa tag và suite phụ thuộc nhu cầu **tách môi trường/dependencies**, không chỉ số lượng tests.
+Choosing between tags and suites depends on the need to **separate environments/dependencies**, not merely the number of tests.
 
-## 11. Lab mở rộng: tạo suite integrationTest có task riêng
+## 11. Extended Lab: Creating an `integrationTest` Suite with Its Own Task
 
-Đây là **phương án thay thế file build.gradle** của lab mục 3, kết hợp với thêm **một source file**. Giữ nguyên các file `Calculator.java`, `CalculatorTest.java`, `TextTest.java` đã tạo. Không để đồng thời hai build.gradle.
+This is an **alternative `build.gradle` file** for the lab in Section 3, combined with adding **one source file**. Keep `Calculator.java`, `CalculatorTest.java`, and `TextTest.java` as created. Do not keep two `build.gradle` files simultaneously.
 
-### 11.1. File build.gradle cho phiên bản có suites
+### 11.1. `build.gradle` for the Suites Version
 
 ```groovy
 plugins {
@@ -695,7 +695,7 @@ repositories {
 testing {
     suites {
         test {
-            // Suite mặc định cần chỉ định framework.
+            // The default suite needs an explicit framework declaration.
             useJUnitJupiter('5.11.4')
         }
 
@@ -703,7 +703,7 @@ testing {
             useJUnitJupiter('5.11.4')
 
             dependencies {
-                // Suite mới cần khai báo sử dụng mã production.
+                // New suite must declare usage of production code.
                 implementation project()
             }
 
@@ -732,19 +732,19 @@ tasks.named('check') {
 }
 ```
 
-**Giải thích quan trọng:**
+**Important explanations:**
 
-1. `testing.suites.test` là suite mặc định của Java plugin; `useJUnitJupiter('5.11.4')` khai báo framework và Gradle tự thêm framework libraries phù hợp cho suite theo DSL. Đây là điểm khác với `tasks.named('test', Test) { useJUnitPlatform() }`, vốn chỉ chọn runner mà không tự thêm dependencies.
-2. `integrationTest(JvmTestSuite)` tạo **suite mới**, source set `integrationTest` và Test task mặc định `integrationTest`. Source root convention là `src/integrationTest/java`, resources root là `src/integrationTest/resources`.
-3. `dependencies { implementation project() }` **nằm trong block của suite**; nó cho integration tests truy cập output và dependencies của project production. Suite ngoài `test` không tự kế thừa main production outputs như built-in suite.
-4. `shouldRunAfter tasks.named('test')` diễn đạt **thứ tự ưu tiên nếu hai tasks cùng trong graph**; không tự tạo dependency task `test`.
-5. `check.dependsOn testing.suites.integrationTest` đưa bộ integration tests vào lifecycle `check`. Mặc định không nên suy luận rằng khai báo suite đã tự gắn nó vào `check`.
-6. Khi chạy chỉ `./gradlew integrationTest`, Gradle có thể compile main/integration sources cần thiết, nhưng không nhất thiết phải chạy `test` trước chỉ vì có `shouldRunAfter`.
-7. File này sử dụng suite DSL tự thêm framework dependencies; **không** lặp thủ công `testImplementation platform(...)` của lab gốc trừ khi có chủ đích quản lý thêm dependency versions.
+1. `testing.suites.test` is the Java plugin's default suite; `useJUnitJupiter('5.11.4')` declares the framework and Gradle automatically adds appropriate framework libraries for the suite per the DSL. This differs from `tasks.named('test', Test) { useJUnitPlatform() }`, which only selects the runner without adding dependencies.
+2. `integrationTest(JvmTestSuite)` creates a **new suite**, source set `integrationTest`, and default `Test` task `integrationTest`. The conventional source root is `src/integrationTest/java`, and resources root is `src/integrationTest/resources`.
+3. `dependencies { implementation project() }` **sits inside the suite block**; it grants integration tests access to the project's production outputs and dependencies. Non-default suites do not automatically inherit main production outputs like the built-in suite.
+4. `shouldRunAfter tasks.named('test')` expresses **preferred ordering if both tasks are in the graph**; it does not create a task dependency on `test`.
+5. `check.dependsOn testing.suites.integrationTest` adds the integration tests into the `check` lifecycle. By default, do not assume declaring a suite automatically attaches it to `check`.
+6. When running only `./gradlew integrationTest`, Gradle can compile the required main/integration sources, without necessarily running `test` first just because `shouldRunAfter` is present.
+7. This file uses the suite DSL that automatically adds framework dependencies; **do not** manually duplicate `testImplementation platform(...)` from the original lab unless you intentionally want to manage extra dependency versions.
 
-### 11.2. File src/integrationTest/java/example/CalculatorIntegrationTest.java
+### 11.2. `src/integrationTest/java/example/CalculatorIntegrationTest.java`
 
-Tạo folder/source mới:
+Create the new folder/source:
 
 ```java
 package example;
@@ -764,9 +764,9 @@ class CalculatorIntegrationTest {
 }
 ```
 
-Có **1 test trong suite integrationTest**. Nó import production class `Calculator`, chứng minh vì sao cần `implementation project()` của suite. JUnit tag `integration` giúp bạn có thể thêm lọc theo tag **bên trong** suite nếu muốn; nó không phải lý do task `integrationTest` tồn tại.
+There is **1 test in the `integrationTest` suite**. It imports the production class `Calculator`, demonstrating why the suite needs `implementation project()`. The JUnit tag `integration` lets you additionally filter by tag **inside** the suite if desired; it is not the reason the `integrationTest` task exists.
 
-### 11.3. Chạy từng suite
+### 11.3. Running Each Suite
 
 ```bash
 ./gradlew test --console=plain
@@ -775,18 +775,18 @@ Có **1 test trong suite integrationTest**. Nó import production class `Calcula
 ./gradlew check --console=plain
 ```
 
-Trong phiên bản suite:
+In the suite version:
 
-| Lệnh | Kết quả mong đợi |
+| Command | Expected Result |
 | --- | --- |
-| `test` | 5 unit tests, không tự chứa `CalculatorIntegrationTest`. |
+| `test` | 5 unit tests; does not include `CalculatorIntegrationTest`. |
 | `integrationTest` | 1 integration test. |
-| `test integrationTest` | Cả hai tasks được yêu cầu; tổng 6 test cases khi thực thi thật và không bị cache/skip. |
-| `check` | Theo cấu hình, bao gồm unit + integration tests. |
+| `test integrationTest` | Both tasks requested; total 6 test cases when executed for real and not cached/skipped. |
+| `check` | As configured, includes unit + integration tests. |
 
-Vì Gradle có incremental/up-to-date behavior, chạy lần lượt bốn lệnh trong cùng project **không đảm bảo cả bốn lần đều in lại events**. Nếu cần một lần kiểm chứng số test đã thực thi, chạy `./gradlew clean check` và đọc reports của cả hai tasks.
+Because Gradle has incremental/up-to-date behavior, running the four commands sequentially in the same project **does not guarantee all four runs reprint events**. If you need a single run verifying executed test counts, run `./gradlew clean check` and inspect both tasks' reports.
 
-### 11.4. Lọc method chỉ trong suite integrationTest
+### 11.4. Filtering a Method Only Within the `integrationTest` Suite
 
 ```bash
 ./gradlew integrationTest \
@@ -794,18 +794,18 @@ Vì Gradle có incremental/up-to-date behavior, chạy lần lượt bốn lện
   --console=plain
 ```
 
-Câu lệnh này chọn đúng một method **trong `integrationTest` task**, không chạy method cùng tên ở `test` nếu có. Khi có nhiều suite, hãy luôn viết task đích rõ ràng. Chạy:
+This command selects one exact method **within the `integrationTest` task**, without running any similarly named method in `test`. When you have multiple suites, always specify the target task explicitly. Running:
 
 ```bash
 ./gradlew test \
   --tests example.CalculatorIntegrationTest.addsThroughProductionCode
 ```
 
-sẽ **không tìm thấy class đó** trong `test` suite của lab vì source của nó nằm ở `src/integrationTest/java`. Đây là một lỗi chọn **nhầm task**, không phải lỗi JUnit `@Test`.
+will **not find that class** in the lab's `test` suite because its source is in `src/integrationTest/java`. That is an error of choosing the **wrong task**, not a JUnit `@Test` error.
 
-### 11.5. Lọc tag bên trong suite integrationTest
+### 11.5. Filtering Tags Inside the `integrationTest` Suite
 
-Trong phiên bản suite, nếu muốn chỉ chọn tag `integration` ở task đó, **bổ sung**:
+In the suite version, if you want to select only the `integration` tag in that task, **add**:
 
 ```groovy
 tasks.named('integrationTest', Test) {
@@ -815,13 +815,13 @@ tasks.named('integrationTest', Test) {
 }
 ```
 
-Đoạn này áp dụng cho **integrationTest task**, không tự áp dụng lên unit `test`. `useJUnitJupiter()` ở suite đã cung cấp framework và dependencies; ở đây `useJUnitPlatform { includeTags ... }` chỉ tinh chỉnh framework selection tại task.
+This applies to the **`integrationTest` task**, not automatically to unit `test`. `useJUnitJupiter()` on the suite already supplied the framework and dependencies; here `useJUnitPlatform { includeTags ... }` simply refines framework selection on the task.
 
-Nếu integration suite có hai classes (một gắn `integration`, một không tag), chỉ class có tag phù hợp sẽ được chọn sau khi bổ sung filter. Nhưng nếu mục tiêu là **chạy toàn bộ integration suite**, không cần tag filter: chọn task `integrationTest` đã đủ.
+If the integration suite has two classes (one tagged `integration`, one untagged), only the matching tagged class is selected after adding the filter. However, if the goal is to **run the entire integration suite**, no tag filter is needed: selecting the `integrationTest` task is enough.
 
-### 11.6. Task suites có báo cáo riêng
+### 11.6. Task Suites Have Separate Reports
 
-Sau `./gradlew clean check`, HTML và XML thông thường có:
+After `./gradlew clean check`, HTML and XML normally appear at:
 
 ```text
 build/reports/tests/test/index.html
@@ -830,13 +830,13 @@ build/reports/tests/integrationTest/index.html
 build/test-results/integrationTest/
 ```
 
-Bằng việc lưu hai reports trong CI, nhóm có thể thấy unit tests và integration tests độc lập. Không gộp kết quả từ hai bộ một cách làm mất dấu suite nào bị fail.
+By saving both reports in CI, the team can observe unit tests and integration tests independently. Do not merge results from both suites in a way that loses track of which suite failed.
 
-## 12. JVM Test Suite targets: cùng nguồn nhưng cách chạy khác
+## 12. JVM Test Suite Targets: Same Sources, Different Ways of Running
 
-Một **suite target** không phải suite mới. Nó có thể tái sử dụng nguồn và dependencies của suite, nhưng tạo một Test task khác để chạy lại tests với JVM, system properties hoặc filters khác nhau.
+A **suite target** is not a new suite. It reuses the suite's sources and dependencies, while creating another `Test` task to re-run tests with a different JVM, system properties, or filters.
 
-Ví dụ **mở rộng** cho phiên bản suite ở mục 11 — thêm một target `smokeTest` cho suite `test`:
+An **extension** example for the suite version in Section 11 — adding a `smokeTest` target to the `test` suite:
 
 ```groovy
 testing {
@@ -856,15 +856,15 @@ testing {
 }
 ```
 
-Đây là **đoạn mở rộng** có thể thêm vào `build.gradle` phiên bản suite để học API targets; `smokeTest` **không** thêm source set mới. Test task target này chia sẻ nguồn/tests của suite `test`, nhưng chỉ chọn `@Tag("smoke")`. Với lab, `./gradlew smokeTest` dự kiến chạy **1 method** `rejectsZeroDivisor`.
+This is an **extension snippet** that can be added to the suite version of `build.gradle` to learn the targets API; `smokeTest` does **not** add a new source set. This target's `Test` task shares the sources/tests of the `test` suite, but selects only `@Tag("smoke")`. In the lab, `./gradlew smokeTest` is expected to run **1 method**, `rejectsZeroDivisor`.
 
-**Chú ý về CI:** nếu lifecycle `check` đã chạy toàn bộ `test`, thêm một target smoke và đồng thời gắn vào `check` có thể khiến một số tests được chạy **lặp lại** trong hai tasks. Cần thiết kế mục đích (quick smoke gate vs full suite) và tránh tự động chạy trùng nếu không cần.
+**CI note:** if the `check` lifecycle already runs the entire `test` task, adding a smoke target and also attaching it to `check` could cause some tests to run **twice** across two tasks. Design the purpose clearly (quick smoke gate vs. full suite) and avoid duplicate automatic runs when unnecessary.
 
-## 13. Source set thủ công và custom Test task: một lựa chọn khác
+## 13. Manual Source Set and Custom Test Task: An Alternative Option
 
-Có build không dùng JVM Test Suite DSL mà tự tạo `sourceSets.integrationTest`, các configurations và `tasks.register('integrationTest', Test)`. Cách đó vẫn hợp lệ khi bạn cần kiểm soát thấp hơn, nhưng **source set một mình không tự tạo Test task**.
+Some builds do not use the JVM Test Suite DSL and instead manually create `sourceSets.integrationTest`, configurations, and `tasks.register('integrationTest', Test)`. That approach remains valid when lower-level control is required, though **a source set alone does not create a `Test` task**.
 
-Ví dụ sơ đồ tối giản:
+Minimal schematic example:
 
 ```groovy
 sourceSets {
@@ -883,22 +883,22 @@ tasks.register('integrationTest', Test) {
 }
 ```
 
-**Đây là fragment khái niệm, không phải build.gradle hoàn chỉnh:** nó chưa khai báo JUnit API/engine/launcher vào configurations của `integrationTest`, chưa nối main implementation/runtime dependencies và lifecycle. Khi dùng thực tế, cần bổ sung những cấu hình đó hoặc chuyển sang JVM Test Suite DSL ở mục 11.
+**This is a conceptual fragment, not a complete `build.gradle`:** it does not declare JUnit API/engine/launcher in `integrationTest` configurations, nor wire main implementation/runtime dependencies and lifecycle. In practice, add those configurations or switch to the JVM Test Suite DSL from Section 11.
 
-**Đặc biệt với Gradle 9:** đừng giả định mọi custom `Test` task tự được nối tới `test` source set như các convention cũ. Nếu tự tạo task, phải khai báo `testClassesDirs` và `classpath` rõ ràng. JVM Test Suite giảm nguy cơ quên những bước này.
+**Especially with Gradle 9:** do not assume any custom `Test` task is automatically wired to the `test` source set as in older conventions. When creating a task manually, explicitly declare `testClassesDirs` and `classpath`. JVM Test Suite reduces the risk of forgetting these steps.
 
-## 14. Lọc theo tên khác với lọc theo framework
+## 14. Filtering by Name vs. Filtering by Framework
 
-Gradle Test task có thể chạy nhiều framework, mỗi framework có cách nhóm tests riêng. Đừng dùng cú pháp JUnit Platform tags cho runner khác mà mong nó tự tương thích.
+A Gradle `Test` task can run multiple frameworks, and each framework has its own grouping mechanism. Do not pass JUnit Platform tag syntax to another runner expecting compatibility.
 
-### 14.1. JUnit Jupiter và Platform
+### 14.1. JUnit Jupiter and Platform
 
-- `@Tag("fast")` / `@Tag("integration")` gắn ở class/method.
-- `useJUnitPlatform { includeTags 'fast'; excludeTags 'slow' }` chọn nhóm.
-- `includeEngines 'junit-jupiter'` hoặc `excludeEngines 'junit-vintage'` dùng **engine IDs**, không phải tag names.
-- `--tests` vẫn dùng để lọc tên và không biết cấu trúc JUnit tags.
+- `@Tag("fast")` / `@Tag("integration")` placed on class/method.
+- `useJUnitPlatform { includeTags 'fast'; excludeTags 'slow' }` selects groups.
+- `includeEngines 'junit-jupiter'` or `excludeEngines 'junit-vintage'` uses **engine IDs**, not tag names.
+- `--tests` remains name-based filtering and has no awareness of JUnit tags.
 
-Ví dụ lọc engine (chỉ khi runtime có nhiều engines):
+Example engine filter (only when multiple engines exist at runtime):
 
 ```groovy
 tasks.named('test', Test) {
@@ -908,11 +908,11 @@ tasks.named('test', Test) {
 }
 ```
 
-Đoạn này là **phương án thay thế/tinh chỉnh cấu hình runner**, không cần cho lab vì chỉ có Jupiter engine. `includeEngines` chọn engine `junit-jupiter`, không có nghĩa chọn tag `jupiter`.
+This snippet is an **alternative/runner-tuning configuration**, unnecessary for the lab since only the Jupiter engine is present. `includeEngines` selects the `junit-jupiter` engine; it does not mean selecting a tag named `jupiter`.
 
 ### 14.2. JUnit 4 Categories
 
-Với JUnit 4 cổ điển, grouping dùng `@Category` và API Gradle:
+In classic JUnit 4, grouping uses `@Category` and the Gradle API:
 
 ```groovy
 tasks.named('test', Test) {
@@ -923,13 +923,13 @@ tasks.named('test', Test) {
 }
 ```
 
-Đây là **ví dụ riêng cho JUnit 4 runner**, không dán vào lab JUnit Jupiter. Cần khai báo `junit:junit:4.13.2` và các category interfaces/classes thực tế trong project. JUnit 4 Categories **khác** JUnit Jupiter `@Tag`.
+This is a **separate example for the JUnit 4 runner**; do not paste it into the JUnit Jupiter lab. It requires `junit:junit:4.13.2` and actual category interfaces/classes in the project. JUnit 4 Categories are **different from** JUnit Jupiter `@Tag`.
 
-Nếu muốn chạy test JUnit 4 qua JUnit Platform, cần Vintage engine tương ứng; không suy luận Gradle tự nhận mọi @Category thành Jupiter tags có cùng tên.
+If you want to run JUnit 4 tests via JUnit Platform, you need the Vintage engine; do not assume Gradle automatically treats every `@Category` as a Jupiter tag with the same name.
 
 ### 14.3. TestNG Groups
 
-Với TestNG, group được khai báo qua `@Test(groups = {"smoke"})`, và Gradle dùng:
+In TestNG, groups are declared with `@Test(groups = {"smoke"})`, and Gradle uses:
 
 ```groovy
 tasks.named('test', Test) {
@@ -940,178 +940,178 @@ tasks.named('test', Test) {
 }
 ```
 
-Đây là **mẫu độc lập** cho TestNG; cần dependency `org.testng:testng` với phiên bản hợp lệ và test source viết cho TestNG. `useTestNG` không dùng JUnit Jupiter `@Tag` hoặc `useJUnitPlatform`.
+This is a **standalone pattern** for TestNG; it requires a valid `org.testng:testng` dependency and TestNG test sources. `useTestNG` does not use JUnit Jupiter `@Tag` or `useJUnitPlatform`.
 
-### 14.4. Parameterized, nested, dynamic tests
+### 14.4. Parameterized, Nested, and Dynamic Tests
 
-- Với `@ParameterizedTest`, một Java method có thể phát sinh nhiều invocations có display names khác nhau; `--tests` có thể cần wildcard thích hợp hoặc syntax invocation theo Gradle/JUnit version.
-- Với `@Nested`, tên class thường có nested class identifier (`$` trong JVM binary name) và report hierarchy; tránh dự đoán chính xác bằng mắt, nên lấy tên thực tế từ reports khi lọc.
-- Với `@DisplayName("Tên hiển thị")`, display name không nhất thiết trùng tên Java method dùng trong `--tests`; Gradle hỗ trợ một số dynamic display patterns tùy engine.
-- Với `@TestFactory` và dynamic tests, method factory tạo cases lúc chạy; filtering chi tiết có những giới hạn theo engine và Gradle version. Khi cần chạy ổn định một subset, ưu tiên lọc class/factory method hoặc tag thích hợp.
+- With `@ParameterizedTest`, one Java method can generate multiple invocations with different display names; `--tests` may require appropriate wildcards or invocation syntax depending on Gradle/JUnit version.
+- With `@Nested`, class names typically contain nested class identifiers (`$` in JVM binary names) and report hierarchies; avoid guessing visually and copy the actual name from reports when filtering.
+- With `@DisplayName("Display Name")`, the display name does not necessarily match the Java method name used in `--tests`; Gradle supports certain dynamic display patterns depending on the engine.
+- With `@TestFactory` and dynamic tests, the factory method generates cases at runtime; fine-grained filtering has limitations depending on the engine and Gradle version. To run a subset reliably, prefer filtering the class/factory method or an appropriate tag.
 
-Ví dụ syntax Gradle document có `--tests '*ParameterizedTest.*[2]'` để chọn invocation thứ hai của parameterized test theo tên được report; đây là **mẫu theo naming của test framework**, không phải chỉ số Java array hay regex chung cho mọi test framework.
+Gradle documentation shows syntax examples such as `--tests '*ParameterizedTest.*[2]'` to select the second invocation of a parameterized test according to its reported name; this is a **pattern matching the test framework's naming**, not a Java array index or universal regex across all frameworks.
 
-## 15. Các bẫy khi tối ưu tốc độ test
+## 15. Pitfalls When Optimizing Test Speed
 
-### 15.1. Chỉ chạy test mới thay đổi không thay thế regression suite
+### 15.1. Running Only Newly Changed Tests Does Not Replace a Regression Suite
 
-Khi dev, `--tests example.CalculatorTest.addsNumbers` giúp lặp nhanh. Nhưng thay đổi production code có thể ảnh hưởng các tests khác, nhất là integration tests. CI release cần một điểm chạy **full suite** hoặc kế hoạch test selection có cơ chế xác minh đáng tin; không đánh giá toàn ứng dụng từ một method PASS.
+During development, `--tests example.CalculatorTest.addsNumbers` gives fast feedback. However, changes to production code can affect other tests, especially integration tests. Release CI needs a stage running the **full suite** or a test-selection plan with reliable verification; never judge an entire application from one passing method.
 
-### 15.2. include/exclude theo file class khác filter theo tên test
+### 15.2. Class-File include/exclude Differs from Test-Name Filtering
 
-Gradle Test task có API `include '**/*Test.class'` / `exclude '**/Legacy*.class'` dựa vào **compiled test class file paths**; đây là legacy test inclusion/exclusion. Gradle docs khuyên dùng `TestFilter` cho chọn test names, vì nó làm việc cả ở mức method. Đừng nhầm:
+The Gradle `Test` task has `include '**/*Test.class'` / `exclude '**/Legacy*.class'` APIs operating on **compiled test class file paths**; this is legacy test inclusion/exclusion. Gradle docs recommend using `TestFilter` for selecting test names because it also works at the method level. Do not confuse:
 
 ```groovy
 tasks.named('test', Test) {
-    // Lọc file class được đưa vào test scan:
+    // Filter class files fed into test scanning:
     include '**/CalculatorTest.class'
 }
 ```
 
-với:
+with:
 
 ```groovy
 tasks.named('test', Test) {
-    // Lọc test methods theo tên:
+    // Filter test methods by name:
     filter {
         includeTestsMatching 'example.CalculatorTest.addsNumbers'
     }
 }
 ```
 
-**Hai đoạn là alternative configurations.** Với JUnit Platform, `scanForTestClasses` không điều khiển khám phá test theo cách JUnit 3/4 cũ; Gradle chỉ dùng include/exclude patterns của task và engine sẽ đảm nhận discovery. Dùng filter đúng mục đích và kiểm tra bằng test report.
+**These two snippets are alternative configurations.** With JUnit Platform, `scanForTestClasses` does not control test discovery the old JUnit 3/4 way; Gradle simply applies the task's include/exclude patterns and the engine handles discovery. Use the right filter for the purpose and verify via the test report.
 
-### 15.3. @Disabled, -x test và --tests là ba hành vi khác nhau
+### 15.3. `@Disabled`, `-x test`, and `--tests` Are Three Different Behaviors
 
-| Cơ chế | Tác động |
+| Mechanism | Effect |
 | --- | --- |
-| `@Disabled` | JUnit bỏ qua test class/method cụ thể khi framework khám phá. |
-| `--tests ...` | Chọn một subset theo tên bên trong task `Test`. |
-| `-x test` / `--exclude-task test` | Bỏ **cả Gradle task test** khỏi graph được thực thi. |
-| `--test-dry-run` | Mô phỏng test execution để xem selection nhưng không chạy test methods. |
-| `--fail-fast` | Dừng phần còn lại của một test task sớm sau failure; không phải test filter. |
+| `@Disabled` | JUnit skips the specific test class/method during framework discovery. |
+| `--tests ...` | Selects a subset by name inside the `Test` task. |
+| `-x test` / `--exclude-task test` | Excludes **the entire Gradle `test` task** from the executed graph. |
+| `--test-dry-run` | Simulates test execution to preview selection without running test methods. |
+| `--fail-fast` | Stops the remainder of a test task early after a failure; not a test filter. |
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew build -x test
 ```
 
-Câu lệnh này không phải “chạy chỉ test nhanh”, mà là **bỏ task test** của graph đã chọn. Nếu build còn `integrationTest` task khác, `-x test` không tự tắt task ấy nếu graph vẫn yêu cầu nó.
+This command does not mean “run only fast tests”; it **excludes the `test` task** from the selected graph. If the build has another `integrationTest` task, `-x test` does not automatically disable that task if the graph still requests it.
 
-### 15.4. Chọn pattern không phải kiểm soát thứ tự/parallelism
+### 15.4. Pattern Selection Does Not Control Ordering or Parallelism
 
-TestFilter chỉ chọn tên. `maxParallelForks`, `forkEvery`, JUnit execution mode, resource locks và test isolation kiểm soát những mặt khác của test execution. Dùng filter để kiểm soát độ phủ và chạy nhanh subset, không dùng để giải quyết race condition hoặc ép thứ tự.
+`TestFilter` only selects names. `maxParallelForks`, `forkEvery`, JUnit execution mode, resource locks, and test isolation control other aspects of test execution. Use filters for coverage scope and fast subsets, not to fix race conditions or enforce order.
 
-## 16. Kiểm tra coverage và báo cáo sau khi lọc
+## 16. Checking Coverage and Reports After Filtering
 
-Khi dùng một subset, test reports phải phản ánh **những tests đã được chọn**, không tự động đại diện cho toàn bộ tests source.
+When running a subset, test reports reflect **only the tests selected**, not automatically the entire test source base.
 
-Một quy trình kiểm tra:
+A verification workflow:
 
-1. Chạy `./gradlew clean test --tests example.CalculatorTest.addsNumbers`.
-2. Xem `build/reports/tests/test/index.html` hoặc XML dưới `build/test-results/test/`.
-3. Kiểm tra đúng class/method được report và tổng số tests thực thi.
-4. Chạy lại `./gradlew clean test` để kiểm tra 5 tests của lab.
-5. Nếu có suite `integrationTest`, chạy `./gradlew integrationTest` và xem reports riêng.
-6. Không coi `--test-dry-run` reports là bằng chứng test logic đã pass.
-7. Trong CI, có thể dùng XML parser/CI test analytics để enforce minimum test count khi lọc bằng tag; chọn logic sao cho không vô tình cho phép 0 tests.
+1. Run `./gradlew clean test --tests example.CalculatorTest.addsNumbers`.
+2. Inspect `build/reports/tests/test/index.html` or XML under `build/test-results/test/`.
+3. Verify the exact class/method reported and the total executed test count.
+4. Re-run `./gradlew clean test` to verify all 5 lab tests.
+5. If an `integrationTest` suite exists, run `./gradlew integrationTest` and inspect its separate reports.
+6. Do not treat `--test-dry-run` reports as proof that test logic passed.
+7. In CI, use an XML parser or CI test analytics to enforce a minimum test count when filtering by tag; ensure logic cannot accidentally allow 0 tests.
 
-Với HTML reports, các tên hiển thị và hierarchy có thể khác nếu dùng `@DisplayName` hoặc dynamic tests. XML ở `build/test-results/<task-name>/` là đầu vào tốt cho công cụ CI, nhưng vẫn cần phân biệt source set/task tương ứng.
+In HTML reports, display names and hierarchies may differ if `@DisplayName` or dynamic tests are used. XML in `build/test-results/<task-name>/` is a good input for CI tools, though you still need to distinguish the corresponding source set/task.
 
-## 17. Troubleshooting: lọc rồi không thấy test nào chạy
+## 17. Troubleshooting: Filtered and Now No Tests Run
 
-| Triệu chứng | Nguyên nhân có thể | Việc kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `No tests found for given includes` | Typo package/class/method, filter name không match, hoặc đã exclude. | Dùng fully qualified name, xem `filter` trong task, `--test-dry-run`. |
-| `--tests fast` không chạy tag fast | `--tests` là lọc tên, không phải JUnit tag filter. | Dùng `@Tag` và `useJUnitPlatform.includeTags`, hoặc project property lab. |
-| `-PtestTags=fast` không có tác dụng trong project khác | Project khác không có Gradle script đọc `testTags`. | Cấu hình `useJUnitPlatform` đọc project property, không coi -P là built-in tag filter. |
-| Test nằm trong `src/integrationTest/java` nhưng gọi `test` | Chọn nhầm suite/task. | Chạy `integrationTest` và kiểm tra source set của suite. |
-| `--tests example.FooTest` vẫn chạy nhiều tests | Đó là **class selection**, chạy mọi methods phù hợp. | Thêm `.methodName` hoặc wildcard chính xác. |
-| Chạy multiple `--tests` nhưng chỉ một test chạy | Kết hợp filters khác, JUnit tags, disabled tests hoặc không có method thứ hai. | Xem build script, reports và test dry-run. |
-| Tag filter tạo 0 tests nhưng build không báo lỗi tương ứng | Framework filter khác TestFilter; không phải lúc nào cùng fail mode. | Enforce số tests trong CI; xem tag value, @Tag inheritance, JUnit runner. |
-| `test SKIPPED/NO-SOURCE` | Test source không tồn tại, sai folder, source set không compile, hoặc task không có compiled classes. | Xem `src/test/java`, `compileTestJava`, testClassesDirs. |
-| `test UP-TO-DATE` | Inputs/outputs không đổi nên Gradle không chạy lại. | Dùng `--rerun-tasks` khi cần chẩn đoán, không kết luận filter sai. |
-| `package org.junit.jupiter.api does not exist` | Thiếu Jupiter API trên test compile classpath. | `testImplementation` và `testCompileClasspath`. |
-| Test process không tìm thấy engine/launcher | Thiếu Jupiter engine hoặc Platform launcher ở test runtime. | `testRuntimeOnly`, `testRuntimeClasspath`. |
-| Custom Test task không chạy tests ở Gradle 9+ | Chưa nối `testClassesDirs`, `classpath`. | Dùng JVM Test Suite hoặc cấu hình custom Test task đầy đủ. |
-| `includeTags 'fast'` nhưng chạy slow | Test có cả fast và slow tags do class-level tag inheritance hoặc cấu hình task khác. | Kiểm tra tags ở class/method, `excludeTags 'slow'` nếu đúng policy. |
-| `--tests '*SomeTest'` bị shell xử lý sai | Không quote pattern trong shell có expansion. | Dùng `'...*...'` hoặc quote tương ứng shell. |
-| JUnit4 @Category và Jupiter @Tag bị trộn | Khác runner và cơ chế grouping. | Chọn JUnit Platform/Jupiter hoặc useJUnit/TestNG đúng framework. |
-| Integration suite thiếu production class | Suite mới không tự nhận dependencies/main output. | `dependencies { implementation project() }` bên trong suite. |
-| `check` chỉ chạy unit tests | Integration suite chưa được gắn vào lifecycle. | `tasks.named('check') { dependsOn testing.suites.integrationTest }`. |
-| Báo cáo có 0 tests sau `--test-dry-run` | Filter/tags quá hẹp hoặc test không được khám phá. | Xác nhận task/source set/annotations/engine, bỏ từng filter để khoanh vùng. |
+| `No tests found for given includes` | Typo in package/class/method, unmatched filter name, or excluded | Use fully qualified name, inspect `filter` in task, `--test-dry-run` |
+| `--tests fast` does not run tag `fast` | `--tests` filters names, not JUnit tags | Use `@Tag` and `useJUnitPlatform.includeTags`, or the lab project property |
+| `-PtestTags=fast` has no effect in another project | The other project lacks script logic reading `testTags` | Configure `useJUnitPlatform` to read the project property; `-P` is not a built-in tag filter |
+| Test is in `src/integrationTest/java` but `test` was invoked | Wrong suite/task selected | Run `integrationTest` and verify the suite's source set |
+| `--tests example.FooTest` still runs multiple tests | That is **class selection**, running all matching methods | Add `.methodName` or a precise wildcard |
+| Passing multiple `--tests` runs only one test | Combined with other filters, JUnit tags, disabled tests, or missing second method | Inspect build script, reports, and test dry-run |
+| Tag filter yields 0 tests without the expected error | Framework filters differ from `TestFilter`; not always the same failure mode | Enforce test count in CI; check tag value, `@Tag` inheritance, JUnit runner |
+| `test SKIPPED/NO-SOURCE` | Test source missing, wrong directory, uncompiled source set, or task lacks compiled classes | Check `src/test/java`, `compileTestJava`, `testClassesDirs` |
+| `test UP-TO-DATE` | Inputs/outputs unchanged so Gradle skipped re-running | Use `--rerun-tasks` when diagnosing; do not assume filter is broken |
+| `package org.junit.jupiter.api does not exist` | Missing Jupiter API on test compile classpath | Check `testImplementation` and `testCompileClasspath` |
+| Test process cannot find engine/launcher | Missing Jupiter engine or Platform launcher at test runtime | Check `testRuntimeOnly` and `testRuntimeClasspath` |
+| Custom `Test` task does not run tests in Gradle 9+ | `testClassesDirs` and `classpath` not wired | Use JVM Test Suite or configure the custom `Test` task completely |
+| `includeTags 'fast'` still runs `slow` | Test has both `fast` and `slow` tags from class-level inheritance or another task config | Check tags on class/method; add `excludeTags 'slow'` if policy dictates |
+| `--tests '*SomeTest'` mangled by shell | Pattern unquoted in a shell with glob expansion | Use `'...*...'` or quote appropriately for the shell |
+| JUnit 4 `@Category` and Jupiter `@Tag` mixed | Different runners and grouping mechanisms | Pick JUnit Platform/Jupiter or `useJUnit`/`TestNG` per framework |
+| Integration suite missing production classes | New suite does not inherit dependencies/main output automatically | `dependencies { implementation project() }` inside the suite |
+| `check` runs only unit tests | Integration suite not wired into lifecycle | `tasks.named('check') { dependsOn testing.suites.integrationTest }` |
+| Report shows 0 tests after `--test-dry-run` | Filter/tags too narrow or tests not discovered | Verify task/source set/annotations/engine; remove filters one by one |
 
-### 17.1. Quy trình 7 bước chẩn đoán
+### 17.1. 7-Step Diagnostic Process
 
-1. **Xác định chính xác task path**: `:app:test`, `:app:integrationTest` hay root `test`.
-2. **Đảm bảo source được biên dịch**: `compileTestJava`, `compileIntegrationTestJava` nếu có suite; đọc status `NO-SOURCE`.
-3. **Kiểm tra JUnit runner và dependencies**: `useJUnitPlatform()`, Jupiter API, engine, launcher hoặc `useJUnitJupiter()` suite DSL.
-4. **Liệt kê mọi điều kiện lọc**: `--tests`, `filter { ... }`, `includeTags/excludeTags`, `includeEngines`, source class include/exclude và `@Disabled`.
-5. **Chạy preview**: `--test-dry-run` trên task với pattern rõ, kiểm tra reports/console.
-6. **Bỏ dần các filter** theo một giả thuyết để tìm điều kiện loại test; tránh sửa nhiều chỗ cùng lúc.
-7. **Chạy thực và xem report**: test counts, skipped/failures, HTML/XML, test task outcome. Không kết thúc ở “BUILD SUCCESSFUL” nếu mục tiêu là bảo đảm đã chạy một bộ test tối thiểu.
+1. **Confirm the exact task path**: `:app:test`, `:app:integrationTest`, or root `test`.
+2. **Ensure sources compiled**: `compileTestJava`, `compileIntegrationTestJava` if a suite exists; check for `NO-SOURCE`.
+3. **Check JUnit runner and dependencies**: `useJUnitPlatform()`, Jupiter API, engine, launcher, or `useJUnitJupiter()` suite DSL.
+4. **List all filtering conditions**: `--tests`, `filter { ... }`, `includeTags/excludeTags`, `includeEngines`, source class includes/excludes, and `@Disabled`.
+5. **Run a preview**: `--test-dry-run` on the task with an explicit pattern; inspect reports/console.
+6. **Remove filters one by one** based on a hypothesis to find what excluded the tests; avoid changing multiple things at once.
+7. **Run for real and check the report**: test counts, skipped/failures, HTML/XML, and test task outcome. Do not stop at “BUILD SUCCESSFUL” if the goal is ensuring a minimum test suite ran.
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-**Bài 1 — Class filter:** Từ lab mục 3, chạy `./gradlew test --tests example.CalculatorTest`. Có bao nhiêu tests? **Đáp án:** 4.
+**Exercise 1 — Class filter:** From the lab in Section 3, run `./gradlew test --tests example.CalculatorTest`. How many tests run? **Answer:** 4.
 
-**Bài 2 — Method filter:** Chạy `./gradlew test --tests example.CalculatorTest.rejectsZeroDivisor`. Class/method nào được thực thi? **Đáp án:** chỉ `rejectsZeroDivisor`, một test.
+**Exercise 2 — Method filter:** Run `./gradlew test --tests example.CalculatorTest.rejectsZeroDivisor`. Which class/method executes? **Answer:** only `rejectsZeroDivisor`, one test.
 
-**Bài 3 — Multiple filters:** Dùng hai `--tests` để chọn `CalculatorTest.addsNumbers` và `TextTest.uppercasesText`, sau đó xem report. **Kỳ vọng:** 2 tests được chọn.
+**Exercise 3 — Multiple filters:** Use two `--tests` flags to select `CalculatorTest.addsNumbers` and `TextTest.uppercasesText`, then check the report. **Expected:** 2 tests selected.
 
-**Bài 4 — Tag fast:** Chạy `./gradlew test -PtestTags=fast`. Vì sao `TextTest.uppercasesText` thuộc fast dù method không có `@Tag`? **Đáp án:** tag nằm ở class.
+**Exercise 4 — `fast` tag:** Run `./gradlew test -PtestTags=fast`. Why does `TextTest.uppercasesText` belong to `fast` even though the method has no `@Tag`? **Answer:** the tag is on the class.
 
-**Bài 5 — Tag slow:** Chạy `./gradlew test -PtestTags=slow` và đếm. **Đáp án:** 1 test `subtractsNumbers`.
+**Exercise 5 — `slow` tag:** Run `./gradlew test -PtestTags=slow` and count. **Answer:** 1 test, `subtractsNumbers`.
 
-**Bài 6 — Phép giao filters:** Chạy `./gradlew test --tests example.CalculatorTest -PtestTags=fast`. Vì sao chỉ 1 test? **Đáp án:** có 4 test trong class nhưng chỉ `addsNumbers` có tag fast.
+**Exercise 6 — Filter intersection:** Run `./gradlew test --tests example.CalculatorTest -PtestTags=fast`. Why only 1 test? **Answer:** there are 4 tests in the class, but only `addsNumbers` has the `fast` tag.
 
-**Bài 7 — Không match:** Thử `--tests example.CalculatorTest.noSuchMethod`. Giải thích `failOnNoMatchingTests` và tại sao giữ default true thường phù hợp CI. Sửa typo thay vì tắt guard.
+**Exercise 7 — No match:** Try `--tests example.CalculatorTest.noSuchMethod`. Explain `failOnNoMatchingTests` and why keeping the default `true` is usually right for CI. Fix the typo instead of turning off the guard.
 
-**Bài 8 — Tag expression:** Đổi property sang `'-PtestTags=fast | smoke'`. Kỳ vọng bao nhiêu tests? **Đáp án:** 3 (2 fast + 1 smoke). Bổ sung `!slow` nếu cần chính sách loại nhóm slow.
+**Exercise 8 — Tag expression:** Change the property to `'-PtestTags=fast | smoke'`. How many tests are expected? **Answer:** 3 (2 `fast` + 1 `smoke`). Add `& !slow` if a policy requires excluding the `slow` group.
 
-**Bài 9 — Dry-run:** So sánh `--dry-run` với `--test-dry-run`. Cái nào chỉ liệt kê Gradle task graph, cái nào mô phỏng test case discovery?
+**Exercise 9 — Dry-run:** Compare `--dry-run` with `--test-dry-run`. Which one only lists the Gradle task graph, and which one simulates test case discovery?
 
-**Bài 10 — Tạo suite:** Áp dụng phiên bản build.gradle mục 11, thêm `CalculatorIntegrationTest`. Vì sao `./gradlew integrationTest` chạy một test nhưng `./gradlew test` vẫn chỉ gồm 5 unit tests?
+**Exercise 10 — Creating a suite:** Apply the `build.gradle` version from Section 11 and add `CalculatorIntegrationTest`. Why does `./gradlew integrationTest` run one test while `./gradlew test` still runs only the 5 unit tests?
 
-**Bài 11 — CI lifecycle:** Nếu muốn full suite chạy trong `check`, tại sao phải có `dependsOn testing.suites.integrationTest`? `shouldRunAfter` có tự thêm task vào graph không?
+**Exercise 11 — CI lifecycle:** If the full suite should run in `check`, why is `dependsOn testing.suites.integrationTest` required? Does `shouldRunAfter` add the task to the graph automatically?
 
-**Bài 12 — Custom target:** Thêm `smokeTest` target vào built-in test suite. Nó có tạo một SourceSet mới không? **Đáp án:** không, cùng sources/dependencies của suite với Test task khác.
+**Exercise 12 — Custom target:** Add a `smokeTest` target to the built-in `test` suite. Does it create a new `SourceSet`? **Answer:** no, it shares the suite's sources and dependencies with a separate `Test` task.
 
-**Bài 13 — Frameworks:** JUnit Jupiter `@Tag` tương ứng khái niệm nào trong TestNG và JUnit 4? Chúng có dùng cùng API Gradle không? **Đáp án:** TestNG groups, JUnit4 categories; runner options khác nhau.
+**Exercise 13 — Frameworks:** What concepts in TestNG and JUnit 4 correspond to JUnit Jupiter `@Tag`? Do they use the same Gradle API? **Answer:** TestNG groups and JUnit 4 categories; their runner options differ.
 
-**Bài 14 — Reports:** Thực thi 1 method bằng `--tests`, sau đó chạy đủ 5 unit tests. Vì sao test counts trong XML thay đổi nhưng số phương thức trong code không đổi?
+**Exercise 14 — Reports:** Execute 1 method with `--tests`, then run all 5 unit tests. Why do test counts in XML change while the number of methods in code does not?
 
-### Tự kiểm tra nhanh
+### Quick Self-Check
 
-1. **`--tests` lọc theo tag không?** Không, lọc tên lớp/method.
-2. **Pattern `*Test` là Java regex?** Không, wildcard của TestFilter.
-3. **Tên `CalculatorTest` có cần package để được match không?** Không bắt buộc ở Gradle hiện đại, nhưng FQCN rõ ràng hơn.
-4. **Hai `--tests` tương ứng hai patterns phải đồng thời match?** Không, chúng là các inclusions.
-5. **Tag có đặt trên class được không?** Có; Jupiter methods nhận tag lớp.
-6. **Không khai báo `includeTags` thì untagged tests có chạy không?** Có nếu không có filter khác loại chúng.
-7. **`-PtestTags=fast` có phải CLI option built-in của Gradle?** Không, do lab định nghĩa project property.
-8. **`includeTags` khác `includeTestsMatching` thế nào?** Framework tag so với Gradle name pattern.
-9. **`--dry-run` có chạy JUnit discovery không?** Không, chỉ mô phỏng task actions.
-10. **`--test-dry-run` có thật sự chạy assertion không?** Không.
-11. **`integrationTest` là tag hay task?** Trong JVM Test Suite lab là task của suite riêng.
-12. **JUnit test suite mới có tự thấy production output không?** Ngoài built-in suite, cần khai báo `implementation project()` theo convention.
-13. **`check` có tự chạy mọi suite mới không?** Không, cần gắn dependency nếu muốn.
-14. **Custom `Test` task có cần testClassesDirs và classpath không?** Có, nếu tự tạo không dựa trên suite DSL.
-15. **CI có thể pass dù tag filter chọn 0 tests không?** Có thể; nên enforce test count.
-16. **`@Disabled` có giống `@Tag("slow")` không?** Không.
-17. **`--rerun-tasks` có thay filter không?** Không, chỉ yêu cầu tasks chạy lại.
-18. **Vì sao lưu XML/HTML reports theo từng task?** Để kiểm tra số lượng và nhóm tests thật sự được chạy.
+1. **Does `--tests` filter by tag?** No, it filters class/method names.
+2. **Is the pattern `*Test` a Java regex?** No, it is a `TestFilter` wildcard.
+3. **Does `CalculatorTest` require a package name to match?** Not strictly required in modern Gradle, though FQCN is clearer.
+4. **Do two `--tests` flags require both patterns to match the same test simultaneously?** No, they are additive inclusions.
+5. **Can `@Tag` be placed on a class?** Yes; Jupiter methods inherit class tags.
+6. **If `includeTags` is not declared, do untagged tests run?** Yes, unless excluded by other filters.
+7. **Is `-PtestTags=fast` a built-in Gradle CLI option?** No, it is a project property defined by the lab.
+8. **How does `includeTags` differ from `includeTestsMatching`?** Framework tag vs. Gradle name pattern.
+9. **Does `--dry-run` run JUnit discovery?** No, it only simulates task actions.
+10. **Does `--test-dry-run` actually execute assertions?** No.
+11. **Is `integrationTest` a tag or a task?** In the JVM Test Suite lab, it is the task of a separate suite.
+12. **Does a new JUnit test suite automatically see production outputs?** Outside the built-in suite, you need to declare `implementation project()` by convention.
+13. **Does `check` automatically run every new suite?** No, attach a dependency if desired.
+14. **Does a custom `Test` task need `testClassesDirs` and `classpath`?** Yes, if created manually outside the suite DSL.
+15. **Can CI pass even if a tag filter selects 0 tests?** Yes; enforce test counts.
+16. **Is `@Disabled` the same as `@Tag("slow")`?** No.
+17. **Does `--rerun-tasks` change filters?** No, it only forces tasks to re-run.
+18. **Why store XML/HTML reports per task?** To verify the counts and groups of tests that actually executed.
 
-## 19. Tài liệu chính thức
+## 19. Official Documentation
 
-- **Gradle — Testing in Java & JVM Projects:** filtering với `--tests`, `filter { }`, wildcard patterns, JUnit Platform tags, include/exclude test class patterns, `--test-dry-run`, logging/reports và troubleshooting: https://docs.gradle.org/current/userguide/java_testing.html
+- **Gradle — Testing in Java & JVM Projects:** filtering with `--tests`, `filter { }`, wildcard patterns, JUnit Platform tags, include/exclude test class patterns, `--test-dry-run`, logging/reports, and troubleshooting: https://docs.gradle.org/current/userguide/java_testing.html
 - **Gradle — TestFilter API:** `includeTestsMatching`, `excludeTestsMatching`, `includeTest`, `failOnNoMatchingTests`: https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/TestFilter.html
 - **Gradle — Test task DSL:** `useJUnitPlatform`, `testClassesDirs`, `classpath`, `testLogging`, test dry-run: https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html
-- **Gradle — JVM Test Suite Plugin:** `testing.suites`, default `test`, suite `integrationTest`, targets, project dependencies, lifecycle: https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html
+- **Gradle — JVM Test Suite Plugin:** `testing.suites`, default `test`, `integrationTest` suite, targets, project dependencies, lifecycle: https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html
 - **Gradle — Java Plugin:** test source set, tasks, dependency configurations: https://docs.gradle.org/current/userguide/java_plugin.html
 - **Gradle — Command-Line Interface:** `--tests`, `--test-dry-run`, `--dry-run`, `--rerun-tasks`, `-x test`: https://docs.gradle.org/current/userguide/command_line_interface.html
 - **JUnit 5.11.4 User Guide:** `@Tag`, class-level inheritance, tag expressions, nested/parameterized tests: https://docs.junit.org/5.11.4/user-guide/
-- **JUnit Platform Tags API:** rules đặt tên tag và Boolean expressions: https://docs.junit.org/5.11.4/api/org.junit.platform.commons/org/junit/platform/commons/util/StringUtils.html
+- **JUnit Platform Tags API:** tag naming rules and Boolean expressions: https://docs.junit.org/5.11.4/api/org.junit.platform.commons/org/junit/platform/commons/util/StringUtils.html
 
-**Kết luận:** Khi cần chọn **lớp/phương thức**, dùng Gradle `TestFilter` qua `--tests` hoặc `filter { ... }`. Khi cần nhóm test theo **ý nghĩa**, gắn JUnit `@Tag` rồi dùng `useJUnitPlatform { includeTags/excludeTags }`. Khi cần tách **nguồn, dependencies, môi trường và reports**, tạo **JVM Test Suite** riêng như `integrationTest` rồi chạy đúng task. Có thể kết hợp các tầng lọc, nhưng luôn xác nhận danh sách và số tests qua `--test-dry-run`/reports, và chạy full suite ở điểm kiểm soát CI phù hợp.
+**Conclusion:** When selecting **classes or methods**, use Gradle `TestFilter` via `--tests` or `filter { ... }`. When grouping tests by **meaning**, attach JUnit `@Tag` and use `useJUnitPlatform { includeTags/excludeTags }`. When separating **sources, dependencies, environments, and reports**, create a dedicated **JVM Test Suite** such as `integrationTest` and run its task. Filtering layers can be combined, but always verify the selected list and test count via `--test-dry-run`/reports, and run the full suite at the appropriate CI checkpoint.

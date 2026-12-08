@@ -1,8 +1,8 @@
-# Biến khả biến, tranh chấp dữ liệu và tính nhìn thấy trong AOP
+# Mutable Variables, Data Races, and Visibility in AOP
 
-## 1. Một aspect có thể phục vụ nhiều luồng
+## 1. An aspect can serve multiple threads
 
-Trong **Aspect-Oriented Programming (AOP)**, aspect mô tả một mối quan tâm xuyên cắt qua **pointcut** (quy tắc chọn join point) và **advice** (logic áp dụng). Logging, tracing, authorization, metrics, cache, retry hoặc audit có thể được kích hoạt từ rất nhiều invocation đồng thời. Nếu cùng một **aspect/interceptor instance** chứa **mutable fields**, các lời gọi đến từ nhiều luồng có thể đọc và ghi cùng vùng trạng thái.
+In **Aspect-Oriented Programming (AOP)**, an aspect describes a cross-cutting concern through **pointcuts** (rules selecting join points) and **advice** (applied logic). Logging, tracing, authorization, metrics, caching, retry, or auditing can be triggered by many concurrent invocations. If the same **aspect/interceptor instance** holds **mutable fields**, calls arriving from multiple threads can read and write the same state.
 
 ~~~text
 Thread A -> Target.method -> Shared aspect object
@@ -14,56 +14,56 @@ Thread A -> Target.method -> Shared aspect object
 Thread B -> Target.method --------+
 ~~~
 
-Bốn câu hỏi khác nhau cần hiểu:
+Four distinct questions must be understood:
 
-1. **Mutability:** trạng thái có thể thay đổi sau khi khởi tạo hay không?
-2. **Data race:** các memory accesses xung đột có thiếu quan hệ đồng bộ hóa thích hợp không?
-3. **Visibility/ordering:** luồng khác có được bảo đảm nhìn thấy những writes đã diễn ra theo **Java Memory Model (JMM)** không?
-4. **Atomicity:** một operation như tăng counter hay kiểm tra rồi cập nhật có được thực hiện như một bước không thể bị xen ngang về mặt logic không?
+1. **Mutability:** can state change after initialization?
+2. **Data race:** do conflicting memory accesses lack an appropriate synchronization relationship?
+3. **Visibility/ordering:** are other threads guaranteed to see writes that already occurred under the **Java Memory Model (JMM)**?
+4. **Atomicity:** is an operation such as incrementing a counter or checking-then-updating performed as a logically uninterruptible step?
 
-Ngoài data race còn có **race condition ở tầng nghiệp vụ**, khi từng thao tác riêng lẻ thread-safe nhưng chuỗi check-then-act không được bảo vệ như một đơn vị.
+Beyond data races, there are **business-level race conditions**, where individual operations are thread-safe yet a check-then-act sequence is not protected as a unit.
 
-**Điểm quan trọng:** AOP không tự làm advice thread-safe. Việc bytecode đã weave, proxy được tạo, hay pointcut match chính xác không làm biến mất các quy tắc concurrency của Java.
+**Key point:** AOP does not make advice thread-safe on its own. Having bytecode woven, proxies created, or pointcuts matched accurately does not eliminate Java's concurrency rules.
 
-Bài trình bày AOP nói chung, không mặc định mọi runtime đều dùng một aspect instance singleton. Java 17 được dùng cho demo chạy độc lập, không cần một compiler AOP cụ thể.
+This lesson presents AOP in general and does not assume every runtime uses a singleton aspect instance. Java 17 is used for standalone demos without requiring a specific AOP compiler.
 
-## 2. Phân loại trạng thái trong lời gọi AOP
+## 2. Classifying state in an AOP invocation
 
-| Nơi giữ trạng thái | Ví dụ | Hệ quả |
+| Where state is kept | Example | Consequence |
 |---|---|---|
-| Local trong một advice invocation | startNanos, local attempt index | Mỗi invocation có local riêng; object mà nó tham chiếu vẫn có thể chia sẻ |
-| Field của aspect/interceptor | calls, currentActor, Map | Nếu aspect instance shared thì nhiều threads dùng chung |
-| Field của target | balance, mutable list | Có thể bị nhiều threads thao tác, độc lập với cách weave |
-| Collaborator của aspect | logger buffer, cache service | Có thể mutable dù reference field là final |
-| Static/global state | static counter, registry | Có thể chia sẻ qua nhiều instances |
-| ThreadLocal | request context theo thread | Có lifecycle và propagation riêng, không tự theo task async |
+| Local inside an advice invocation | `startNanos`, local attempt index | Each invocation has its own locals; referenced objects may still be shared |
+| Field on aspect/interceptor | `calls`, `currentActor`, `Map` | If aspect instance is shared, multiple threads share it |
+| Field on target | `balance`, mutable list | May be manipulated by multiple threads regardless of weaving style |
+| Collaborator of aspect | logger buffer, cache service | May be mutable even if the field reference is `final` |
+| Static/global state | static counter, registry | May be shared across multiple instances |
+| `ThreadLocal` | per-thread request context | Has its own lifecycle and propagation; does not automatically follow async tasks |
 
-Một **final reference** trỏ đến mutable object vẫn không bảo đảm object đó immutable:
+A **`final` reference** pointing to a mutable object still does not guarantee the object is immutable:
 
 ~~~java
 final List<String> events = new ArrayList<>();
 ~~~
 
-Đây là snippet minh họa cần imports/class context. Final làm reference field không được gán lại sau khi khởi tạo hợp lệ, nhưng ArrayList vẫn có thể bị mutate bởi nhiều luồng và không thread-safe nếu dùng đồng thời mà không có synchronization.
+This is an illustrative snippet requiring imports and class context. `final` prevents reassigning the field reference after valid initialization, yet `ArrayList` can still be mutated by multiple threads and is not thread-safe under concurrent use without synchronization.
 
-### 2.1. Local variables không biến shared object thành local
+### 2.1. Local variables do not make a shared object local
 
 ~~~java
 List<String> localRef = sharedList;
 localRef.add("event");
 ~~~
 
-Biến localRef được giữ riêng theo invocation, nhưng các threads vẫn có thể cùng sửa **sharedList**. Cần quan sát **object graph** chứ không chỉ vị trí khai báo reference.
+The variable `localRef` is per-invocation, yet threads can still mutate **`sharedList`** simultaneously. You must inspect the **object graph**, not just where the reference variable is declared.
 
-### 2.2. Stateless advice là ưu tiên hữu ích
+### 2.2. Stateless advice is a useful default
 
-Nếu một advice chỉ nhận argument, đo thời gian bằng biến local, gọi proceed rồi ghi vào một logger thread-safe được thiết kế đúng, việc review concurrency thường đơn giản hơn so với mutable fields như lastUser, lastStartTime hoặc currentRequest.
+If an advice only accepts arguments, measures duration with local variables, invokes `proceed`, and writes to a properly designed thread-safe logger, concurrency review is much simpler than dealing with mutable fields like `lastUser`, `lastStartTime`, or `currentRequest`.
 
-Tuy nhiên một advice không có mutable field vẫn có thể sử dụng **shared target** hoặc **mutable collaborator** không thread-safe.
+However, an advice with no mutable fields can still use a **shared target** or an unsafe **mutable collaborator**.
 
-## 3. Data race và race condition khác nhau
+## 3. Data race vs. race condition
 
-Ví dụ **data race**:
+Example of a **data race**:
 
 ~~~java
 int calls;
@@ -73,9 +73,9 @@ void before() {
 }
 ~~~
 
-Nhiều threads cùng increment một field không có synchronization; các memory accesses read/write xung đột có thể thiếu happens-before. Kết quả có thể mất cập nhật.
+Multiple threads increment a field without synchronization; conflicting read/write memory accesses may lack a happens-before relationship. The result can lose updates.
 
-Ví dụ **race condition logic**:
+Example of a **logical race condition**:
 
 ~~~text
 Thread A: account.hasFunds(100) -> true
@@ -84,43 +84,43 @@ Thread A: account.withdraw(100)
 Thread B: account.withdraw(100)
 ~~~
 
-Giả sử các methods hasFunds và withdraw được synchronized **riêng từng method**, điều đó chưa bảo vệ nguyên tử toàn bộ chuỗi check-then-withdraw. Nếu invariant là “không bao giờ rút quá số dư”, cần một operation hoặc transaction đúng ở tầng sở hữu invariant.
+Even if `hasFunds` and `withdraw` are **individually** `synchronized`, that does not atomically protect the entire check-then-withdraw sequence. If the invariant is "never overdraw the balance", a proper operation or transaction is required at the layer owning that invariant.
 
-Điều tương tự xảy ra trong advice:
+The same happens in advice:
 
-- Rate limit kiểm tra counter rồi tăng counter.
-- Cache kiểm tra miss rồi gọi target và put.
-- Dedup đọc trạng thái rồi ghi marker.
-- Security kiểm tra resource state rồi tiến hành update.
-- Retry logic đọc shared attempt number rồi thay.
-- Metrics cập nhật nhiều fields vốn cần nhất quán.
+- Rate limiting checks a counter and then increments it.
+- Caching checks for a miss, calls target, and puts the result.
+- Deduplication reads state and then writes a marker.
+- Security checks resource state and then proceeds to update.
+- Retry logic reads a shared attempt number and mutates it.
+- Metrics update multiple fields that must stay consistent.
 
-**Thao tác thread-safe riêng lẻ không tự biến workflow nhiều bước thành atomic.**
+**Individually thread-safe operations do not automatically turn a multi-step workflow into an atomic one.**
 
-## 4. Lost update với phép tăng counter
+## 4. Lost updates on counter increments
 
-Biểu thức:
+The expression:
 
 ~~~java
 calls++;
 ~~~
 
-Có ý nghĩa đọc giá trị cũ, tính cộng một, rồi ghi lại. Hai threads có thể xen kẽ:
+means reading the old value, computing old plus one, and writing it back. Two threads can interleave:
 
 ~~~text
 calls = 0
-A đọc calls = 0
-B đọc calls = 0
-A tính 1
-B tính 1
-A ghi 1
-B ghi 1
-Kết quả: calls = 1 dù có hai lượt gọi
+A reads calls = 0
+B reads calls = 0
+A computes 1
+B computes 1
+A writes 1
+B writes 1
+Result: calls = 1 despite two calls
 ~~~
 
-Nếu aspect dùng calls để đếm calls, metric sẽ thiếu. Nếu dùng nó để điều khiển số lần retry hoặc giới hạn truy cập, lỗi có thể ảnh hưởng quyết định nghiệp vụ.
+If an aspect uses `calls` to count invocations, the metric will undercount. If it uses it to control retry limits or access quotas, the bug can corrupt business decisions.
 
-### 4.1. Dùng volatile vẫn có thể mất lượt
+### 4.1. Using volatile can still lose updates
 
 ~~~java
 volatile int calls;
@@ -130,40 +130,40 @@ void before() {
 }
 ~~~
 
-Volatile có những bảo đảm về visibility và ordering, nhưng **không hợp nhất read–modify–write thành một thao tác nguyên tử**. Hai threads vẫn có thể cùng đọc 0 rồi ghi 1.
+`volatile` provides visibility and ordering guarantees, yet **does not merge read–modify–write into an atomic operation**. Two threads can still both read 0 and write 1.
 
-Đây là ranh giới quan trọng nhất của chủ đề: **visibility không bằng atomicity**.
+This is the most important boundary of the topic: **visibility does not equal atomicity**.
 
-## 5. Java Memory Model và happens-before
+## 5. Java Memory Model and happens-before
 
-**Java Memory Model** mô tả quan hệ giữa các actions ở các threads, những đồng bộ hóa được nhận diện và những giá trị các reads có thể quan sát. Khái niệm **happens-before** cho phép lý giải việc một write được bảo đảm hiển thị đối với một read khác khi có quan hệ thích hợp.
+The **Java Memory Model** describes relationships between actions across threads, recognized synchronization actions, and what values reads can observe. The **happens-before** concept lets us reason about when a write is guaranteed to be visible to another read given the proper relationship.
 
-Một số nguồn happens-before tiêu biểu:
+Typical happens-before sources:
 
-- Program order giữa các actions trong cùng thread theo quy tắc JMM.
-- Unlock monitor rồi lock tiếp theo trên **cùng monitor**.
-- Volatile write rồi volatile read tương ứng theo synchronization order.
-- Thread.start và Thread.join theo quy tắc JMM.
-- Các concurrent APIs có memory-consistency effects, ví dụ Future.get, CountDownLatch và concurrent collections theo contract.
-- Safe publication của object qua synchronized, volatile hoặc cách thiết lập final fields hợp lệ.
+- Program order between actions in the same thread under JMM rules.
+- Unlocking a monitor followed by a subsequent lock on the **same monitor**.
+- A `volatile` write followed by a corresponding `volatile` read in synchronization order.
+- `Thread.start` and `Thread.join` under JMM rules.
+- Concurrent APIs with memory-consistency effects, such as `Future.get`, `CountDownLatch`, and concurrent collections per their contracts.
+- Safe publication of objects via `synchronized`, `volatile`, or properly constructed `final` fields.
 
-**Không suy rằng “happens-before” là đồng hồ thời gian thực duy nhất.** Đó là quan hệ ngữ nghĩa trong memory model.
+**Do not think of "happens-before" as a single wall-clock timeline.** It is a semantic relation in the memory model.
 
-### 5.1. Khi thiếu happens-before
+### 5.1. When happens-before is missing
 
-Một thread có thể đọc stale state hoặc quan sát những giá trị mà code không hề dự tính là có thể thấy trong execution thiếu đồng bộ. Compiler/JIT/CPU được phép tối ưu trong phạm vi JMM; không được giả định các writes sẽ tự hiện ra đúng lúc chỉ vì chương trình chạy lâu.
+A thread can read stale state or observe values the code never intended under unsynchronized execution. The compiler/JIT/CPU may optimize within JMM bounds; never assume writes will naturally show up in time just because a program runs long enough.
 
-Cũng không nên mô tả sai rằng “Java luôn giữ một bản copy vĩnh viễn cho mỗi thread”. Điều đúng cần nắm là **không có bảo đảm visibility cần thiết** nếu dùng shared mutable state sai.
+Nor should you misstate that "Java always keeps a permanent copy per thread." The accurate statement is that **required visibility guarantees are absent** when shared mutable state is misused.
 
-### 5.2. Happens-before chưa đủ để bảo vệ compound invariant
+### 5.2. Happens-before is not enough to protect compound invariants
 
-Một volatile field có thể publish một immutable config snapshot, nhưng ba volatile fields riêng có thể bị đọc tại các thời điểm khác nhau, không tạo một snapshot nhất quán.
+One `volatile` field can safely publish an immutable config snapshot, yet three separate `volatile` fields can be read at different moments, failing to form a consistent snapshot.
 
-Một shared invariant gồm balance + pending + version thường cần lock hoặc atomic immutable state transition phù hợp, không chỉ các field được đánh dấu volatile.
+A shared invariant involving `balance + pending + version` usually needs a lock or an atomic immutable state transition, not just fields marked `volatile`.
 
-## 6. Volatile dùng đúng chỗ
+## 6. Using volatile in the right place
 
-Ví dụ stop flag:
+Stop flag example:
 
 ~~~java
 private volatile boolean stopped;
@@ -174,30 +174,30 @@ void stop() {
 
 void runLoop() {
     while (!stopped) {
-        // Định kỳ kiểm tra điều kiện dừng.
+        // Periodically check the stop condition.
     }
 }
 ~~~
 
-Đây là code minh họa, không là chương trình độc lập. Volatile hỗ trợ visibility/ordering cho flag, nhưng không tự hủy một I/O blocking hoặc một task đang chờ lock; cancellation/interruption phải được thiết kế phù hợp.
+This is illustrative code, not a standalone program. `volatile` supports visibility/ordering for the flag, yet does not automatically abort blocking I/O or a task waiting on a lock; cancellation/interruption must be designed appropriately.
 
-### 6.1. Volatile reference không bảo vệ nội dung object
+### 6.1. A volatile reference does not protect object contents
 
 ~~~java
 volatile MutableConfig config;
 ~~~
 
-Nếu object MutableConfig tiếp tục được mutate từ nhiều threads không có synchronization, volatile chỉ trên reference **không khiến toàn bộ object graph thread-safe**.
+If the `MutableConfig` object continues to be mutated from multiple threads without synchronization, `volatile` on the reference alone **does not make the whole object graph thread-safe**.
 
-Một mẫu tốt hơn là xây dựng **immutable snapshot**, publish reference và không mutate snapshot sau đó.
+A better pattern is building an **immutable snapshot**, publishing the reference, and never mutating the snapshot afterward.
 
-### 6.2. Config reload và in-flight invocation
+### 6.2. Config reload and in-flight invocations
 
-Nếu policy thay đổi trong lúc một advice đang xử lý request, nên quyết định invocation có cần dùng một **config version nhất quán** hay có thể quan sát nhiều versions. Một local reference capture từ volatile Policy ở đầu invocation thường giúp dùng một snapshot duy nhất.
+If policy changes while an advice is processing a request, decide whether the invocation needs a **consistent config version** or may observe multiple versions. Capturing a local reference from a `volatile Policy` at the start of an invocation usually keeps a single snapshot in use.
 
-## 7. AtomicInteger và AtomicLong
+## 7. AtomicInteger and AtomicLong
 
-Khi cần counter chính xác theo một instance:
+When an exact counter per instance is needed:
 
 ~~~java
 private final AtomicInteger calls = new AtomicInteger();
@@ -207,9 +207,9 @@ void before() {
 }
 ~~~
 
-Đây là snippet cần import AtomicInteger và class context. incrementAndGet là atomic update cho counter. AtomicInteger/AtomicLong còn có các operation như get, compareAndSet, getAndIncrement.
+This snippet requires an `AtomicInteger` import and class context. `incrementAndGet` is an atomic update for the counter. `AtomicInteger`/`AtomicLong` also provide operations like `get`, `compareAndSet`, and `getAndIncrement`.
 
-Nhưng **AtomicInteger không tự biến một workflow thành transaction**. Ví dụ:
+Yet **`AtomicInteger` does not automatically turn a workflow into a transaction**. For example:
 
 ~~~text
 if (counter.get() < limit):
@@ -217,19 +217,19 @@ if (counter.get() < limit):
     allow()
 ~~~
 
-Hai threads có thể cùng thấy dưới limit, sau đó cùng increment. Cần một CAS loop hoặc cơ chế synchronization để check-and-reserve thành **một quyết định logic nguyên tử**.
+Two threads may both observe a count below `limit` and then both increment. A CAS loop or synchronization mechanism is needed so check-and-reserve becomes **one atomic logical decision**.
 
-### 7.1. CAS và side effects
+### 7.1. CAS and side effects
 
-Với compare-and-set, một thread có thể phải thử lại khi expected value không còn đúng. Không đưa side effects không idempotent (charge, send email) vào phần tính toán có thể chạy lại mà không có giao thức an toàn.
+With compare-and-set, a thread may need to retry when the expected value has changed. Do not place non-idempotent side effects (charging, sending email) inside a computation that may re-run without a safe protocol.
 
-### 7.2. Exact counter và lifecycle
+### 7.2. Exact counters and lifecycle
 
-Counter thuộc **aspect instance**. Nếu runtime có nhiều aspect instances (theo target, caller hoặc một scope riêng), đọc một counter chỉ đếm invocation vào instance đó, không mặc nhiên là tổng số toàn ứng dụng.
+The counter belongs to the **aspect instance**. If the runtime creates multiple aspect instances (per target, per caller, or another scope), reading one counter counts only invocations on that instance, not necessarily an application-wide total.
 
-## 8. LongAdder dùng khi nào?
+## 8. When to use LongAdder?
 
-LongAdder hữu ích cho metric counter được cập nhật nhiều trong môi trường contention cao.
+`LongAdder` is useful for metric counters updated frequently under high contention.
 
 ~~~java
 private final LongAdder calls = new LongAdder();
@@ -239,13 +239,13 @@ void before() {
 }
 ~~~
 
-LongAdder thường được dùng để tăng throughput cập nhật, nhưng **sum không phải atomic snapshot đối với concurrent updates**. Vì vậy nó không phải lựa chọn phù hợp mặc định cho logic quyết định hard limit từng request.
+`LongAdder` is typically used to increase update throughput, yet **`sum` is not an atomic snapshot against concurrent updates**. Therefore it is not the default choice for per-request hard-limit decision logic.
 
-Không khẳng định LongAdder luôn nhanh hơn AtomicLong; cần benchmark workload thật, tần suất đọc/ghi và yêu cầu consistency.
+Do not assert that `LongAdder` is always faster than `AtomicLong`; benchmark real workloads, read/write frequency, and consistency requirements.
 
-## 9. Synchronized và monitor identity
+## 9. Synchronized and monitor identity
 
-Khi cần bảo vệ compound state, một critical section có thể cần dùng synchronized:
+When compound state must be protected, a critical section may require `synchronized`:
 
 ~~~java
 private final Object lock = new Object();
@@ -262,40 +262,40 @@ void record(boolean failed) {
 }
 ~~~
 
-Đoạn mã minh họa cần class context. Nếu reader muốn snapshot nhất quán của total/failures, nó cũng cần cùng synchronization hoặc cơ chế snapshot có bảo đảm tương đương.
+This illustrative snippet requires class context. If a reader needs a consistent snapshot of `total`/`failures`, it also needs the same synchronization or an equivalently guaranteed snapshot mechanism.
 
-### 9.1. Proxy và target có thể là hai locks
+### 9.1. Proxy and target can be two different locks
 
-Trong mô hình proxy wrapper P và target T là hai objects khác nhau:
+In a proxy wrapper model, proxy `P` and target `T` are two distinct objects:
 
 ~~~text
-synchronized(P) khóa monitor P
-synchronized(T) khóa monitor T
+synchronized(P) locks monitor P
+synchronized(T) locks monitor T
 ~~~
 
-Hai locks không hợp nhất dù P.equals(T) được override trả true. Nếu advice khóa proxy còn target khóa chính target, chúng có thể không bảo vệ cùng invariant.
+The two locks do not merge even if `P.equals(T)` is overridden to return true. If advice locks the proxy while the target locks itself, they may fail to protect the same invariant.
 
-### 9.2. Giữ lock qua proceed là một quyết định lớn
+### 9.2. Holding a lock across proceed is a major decision
 
 ~~~text
 synchronized(sharedLock):
-    proceed()  // Có thể I/O, lock khác hoặc callback
+    proceed()  // May involve I/O, other locks, or callbacks
 ~~~
 
-Cách này có thể serialize toàn bộ requests, tăng tail latency hoặc deadlock. Nếu chỉ đếm calls, chọn atomic counter/synchronized ngắn thay vì giữ global lock cho toàn operation.
+This approach can serialize all requests, increase tail latency, or deadlock. If you are only counting calls, choose an atomic counter or a short `synchronized` block instead of holding a global lock across the entire operation.
 
-### 9.3. Deadlock và lock order
+### 9.3. Deadlock and lock order
 
 ~~~text
-Thread A: giữ L1 rồi chờ L2
-Thread B: giữ L2 rồi chờ L1
+Thread A: holds L1 then waits for L2
+Thread B: holds L2 then waits for L1
 ~~~
 
-Nếu một aspect và target cùng lấy locks theo thứ tự ngược, có thể deadlock. Đặt chính sách lock order thống nhất và tránh gọi code không kiểm soát trong critical sections.
+If an aspect and target acquire locks in opposite orders, deadlock can occur. Establish a consistent lock-ordering policy and avoid calling uncontrolled code inside critical sections.
 
-## 10. ReentrantLock và ownership
+## 10. ReentrantLock and ownership
 
-Với ReentrantLock:
+With `ReentrantLock`:
 
 ~~~java
 lock.lock();
@@ -306,13 +306,13 @@ try {
 }
 ~~~
 
-Đây là snippet minh họa, cần định nghĩa lock/proceed. Chỉ unlock sau khi acquire thành công. Với tryLock hoặc lockInterruptibly cần kiểm tra return/InterruptedException và thread ownership.
+This is an illustrative snippet requiring `lock` and `proceed` definitions. Only unlock after a successful acquire. With `tryLock` or `lockInterruptibly`, check the return value/`InterruptedException` and thread ownership.
 
-ReentrantLock hỗ trợ cùng thread reenter theo contract, nhưng không tự giải quyết **AOP recursion** nếu một logging advice gọi logger được pointcut chọn lại.
+`ReentrantLock` supports re-entry by the same thread per its contract, yet does not solve **AOP recursion** if a logging advice calls a logger matched by the pointcut again.
 
-## 11. ConcurrentHashMap: an toàn cấu trúc chưa chắc an toàn nghiệp vụ
+## 11. ConcurrentHashMap: structural safety is not business safety
 
-Một mutable HashMap không phù hợp cho concurrent mutations không đồng bộ. Có thể dùng ConcurrentHashMap:
+A mutable `HashMap` is unsuitable for unsynchronized concurrent mutations. `ConcurrentHashMap` can be used:
 
 ~~~java
 ConcurrentHashMap<String, AtomicInteger> perOperation =
@@ -325,23 +325,23 @@ void count(String operation) {
 }
 ~~~
 
-Đây là snippet cần imports/class context. Nó phù hợp đếm theo key khi chấp nhận consistency theo từng atomic counter.
+This snippet requires imports and class context. It fits per-key counting when per-atomic-counter consistency is acceptable.
 
-Tuy nhiên:
+However:
 
-- Không phải mọi sequence read–check–put đều atomic.
-- Không có transaction atomic qua nhiều keys.
-- Values mutable bên trong vẫn phải được bảo vệ đúng.
-- Iteration và tổng hợp counts dưới concurrent mutation không tự cho một snapshot cùng thời điểm.
-- Mapping callbacks cần tuân thủ API và tránh recursive update vào cùng map hoặc I/O kéo dài.
+- Not every read–check–put sequence is atomic.
+- There are no atomic transactions across multiple keys.
+- Mutable values stored inside must still be properly protected.
+- Iteration and count aggregation under concurrent mutations do not automatically yield a point-in-time snapshot.
+- Mapping callbacks must obey the API and avoid recursive updates to the same map or long blocking I/O.
 
-Nếu cache dùng map để deduplicate một side effect không idempotent, còn cần chính sách **single-flight/idempotency**, không chỉ chọn concurrent collection.
+If a cache uses a map to deduplicate a non-idempotent side effect, you also need a **single-flight/idempotency** policy, not just a concurrent collection.
 
-## 12. Ví dụ Java 17: tạo lost update xác định và sửa bằng AtomicInteger
+## 12. Java 17 example: deterministic lost update and fix with AtomicInteger
 
-Chương trình **AspectConcurrencyDemo.java** dùng một object RacyAdvice có **volatile int calls**, một AtomicAdvice và một ContextAdvice. Nó mô phỏng around invocation nhưng không tự dệt bytecode.
+The program **`AspectConcurrencyDemo.java`** uses a `RacyAdvice` object with **`volatile int calls`**, an `AtomicAdvice`, and a `ContextAdvice`. It simulates around invocations without weaving bytecode.
 
-Để tạo kết quả ổn định, **CyclicBarrier** khiến cả hai threads đọc calls trước khi ghi lại. Không dùng sleep hoặc kỳ vọng scheduler tình cờ gây race.
+To produce a stable result, **`CyclicBarrier`** forces both threads to read `calls` before writing back. It does not use `sleep` or rely on scheduler luck to trigger a race.
 
 ~~~java
 import java.util.concurrent.BrokenBarrierException;
@@ -445,14 +445,14 @@ public class AspectConcurrencyDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 AspectConcurrencyDemo.java
 java AspectConcurrencyDemo
 ~~~
 
-**Stdout đã chạy kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 racy-results=14
@@ -467,40 +467,40 @@ caught=boom
 context-after-failure=null
 ~~~
 
-### 12.1. Vì sao racy-calls = 1?
+### 12.1. Why is racy-calls = 1?
 
-Hai invocation dùng **cùng instance RacyAdvice**. Mỗi thread đọc calls = 0 vào local before. Barrier đảm bảo cả hai đã đến đây trước khi một thread tiếp tục ghi. Cả hai sau đó thực hiện calls = 0 + 1, nên kết quả là 1.
+Both invocations share the **same `RacyAdvice` instance**. Each thread reads `calls = 0` into local `before`. The barrier ensures both reach that point before either proceeds to write. Both then execute `calls = 0 + 1`, resulting in 1.
 
-**Barrier chỉ là công cụ test** ép một interleaving; không nên đặt một barrier đợi đúng hai threads bên trong advice thật. Nó cũng không làm phép increment trở thành atomic.
+**The barrier is purely a test tool** to force an interleaving; never put a barrier waiting for exactly two threads inside real advice. It also does not make increments atomic.
 
-### 12.2. Vì sao atomic-calls = 2?
+### 12.2. Why is atomic-calls = 2?
 
-AtomicInteger.incrementAndGet thực hiện atomic update cho counter. Hai invocations đóng góp đủ hai increments; Future.get chờ completion và bảo đảm các memory consistency effects theo API.
+`AtomicInteger.incrementAndGet` performs an atomic update on the counter. Two invocations contribute two increments; `Future.get` awaits completion and provides memory consistency effects per the API.
 
-**Không nên hiểu điều này là toàn bộ advice đã thread-safe** nếu những fields khác vẫn dùng mutable HashMap hoặc unsafe state.
+**Do not interpret this as making the entire advice thread-safe** if other fields still use a mutable `HashMap` or unsafe state.
 
-### 12.3. Vì sao context-inner rồi context-restored?
+### 12.3. Why context-inner then context-restored?
 
-ContextAdvice dùng ThreadLocal:
+`ContextAdvice` uses `ThreadLocal`:
 
-- Outer lưu previous null rồi set outer.
-- Inner lưu previous outer rồi set inner.
-- Inner finally restore outer.
-- Outer finally remove vì trước đó null.
+- Outer saves `previous = null` and sets `outer`.
+- Inner saves `previous = outer` and sets `inner`.
+- Inner `finally` restores `outer`.
+- Outer `finally` calls `remove` because previous was `null`.
 
-Đây là cách tránh làm mất outer context khi advice lồng nhau.
+This avoids losing the outer context when advice is nested.
 
-### 12.4. Vì sao context-after-failure null?
+### 12.4. Why is context-after-failure null?
 
-Body ném IllegalStateException nhưng finally trong within vẫn chạy. Context bị remove trước khi lỗi được caller catch. Điều này tránh rò request/user/tracing context khi worker thread được tái sử dụng.
+The body throws `IllegalStateException`, yet `finally` inside `within` still executes. Context is removed before the caller catches the error. This prevents leaking request/user/tracing context when worker threads are reused.
 
-### 12.5. Những giới hạn của demo
+### 12.5. Limitations of the demo
 
-Nó chứng minh lost update trong một interleaving cụ thể, không chứng minh race luôn xuất hiện nếu bỏ barrier. Nó không đo hiệu năng. Context nested chạy ở một thread, không chứng minh ThreadLocal tự truyền sang task chạy ở executor. Nó là Java wrapper minh họa, không phải engine AOP cụ thể.
+It proves a lost update in a specific interleaving, not that a race will always occur if the barrier is removed. It does not measure performance. Nested context runs on one thread and does not prove `ThreadLocal` automatically propagates to tasks on an executor. It is an illustrative Java wrapper, not a specific AOP engine.
 
-## 13. ThreadLocal: state theo thread, không theo request bất biến
+## 13. ThreadLocal: per-thread state, not immutable per-request state
 
-Một advice sai:
+A buggy advice:
 
 ~~~java
 class UnsafeTrace {
@@ -516,55 +516,55 @@ class UnsafeTrace {
 }
 ~~~
 
-Nếu một UnsafeTrace instance phục vụ hai threads, request A có thể set user A, request B set user B, rồi request A log nhầm user B. Với security context, lỗi có thể nghiêm trọng hơn sai tracing.
+If one `UnsafeTrace` instance serves two threads, request A can set user A, request B can set user B, and then request A logs user B by mistake. With security context, the bug can be far more severe than wrong tracing.
 
-### 13.1. Ưu tiên local state
+### 13.1. Prefer local state
 
-Nếu around advice cần start timestamp và operation ID để tạo metric, lưu chúng trong **local variables của chính invocation** là cách đơn giản nhất. Nó tránh việc có một field currentStartTime chung giữa requests.
+If an around advice needs a start timestamp and an operation ID to emit a metric, storing them in **local variables of the invocation itself** is simplest. It avoids having a shared `currentStartTime` field across requests.
 
-### 13.2. Khi cần ThreadLocal
+### 13.2. When ThreadLocal is needed
 
-ThreadLocal có thể phù hợp nếu nhiều helper sâu trong **cùng thread** cần truy cập context mà không nhận param trực tiếp. Nhưng phải:
+`ThreadLocal` can fit when deep helpers on the **same thread** need context access without receiving parameters directly. However, you must:
 
-- Set khi vào scope.
-- Lưu previous value nếu có outer scope.
-- Restore/remove trong finally.
-- Tránh để request mới thấy context cũ trên thread pool.
-- Không đặt shared mutable object vào ThreadLocal rồi coi nó được bảo vệ.
+- Set upon entering scope.
+- Save the previous value if an outer scope exists.
+- Restore/remove in `finally`.
+- Prevent new requests from seeing stale context on a thread pool.
+- Avoid placing a shared mutable object into `ThreadLocal` and assuming it is protected.
 
-### 13.3. InheritableThreadLocal không sửa thread pool propagation
+### 13.3. InheritableThreadLocal does not fix thread pool propagation
 
-InheritableThreadLocal có semantics tại child thread creation. Pool threads được tạo trước hoặc tái sử dụng, nên context lúc task chạy không nhất thiết khớp context lúc thread được tạo. Không dựa vào nó như propagation tự động an toàn cho ExecutorService.
+`InheritableThreadLocal` has semantics tied to child thread creation. Pool threads are created ahead of time or reused, so the context when a task runs does not necessarily match the context when the thread was created. Do not rely on it as safe automatic propagation for `ExecutorService`.
 
-## 14. Async: context phải đi qua một boundary khác
+## 14. Async: context must cross another boundary
 
 ~~~text
 Caller Thread:
     set traceId = A
     submit task
-    restore traceId cũ
+    restore old traceId
 
 Worker Thread:
-    run task trên một thread khác
+    run task on a different thread
 ~~~
 
-ThreadLocal không tự gắn traceId A sang worker. Cần capture một **immutable context snapshot** hoặc truyền parameters, sau đó install context hợp lệ ở worker trong một scope try/finally, rồi restore worker's previous value.
+`ThreadLocal` does not automatically attach `traceId` A to the worker. You must capture an **immutable context snapshot** or pass parameters, then install the valid context on the worker in a `try/finally` scope, and restore the worker's previous value.
 
-Đừng chuyển một mutable Map chưa thread-safe qua worker rồi cho hai threads cùng mutate. Nếu code trả CompletableFuture ngay lập tức, Logging after-returning của method khởi tạo future chỉ ghi nhận **submission/handle return**, không tự có nghĩa async task đã hoàn tất.
+Do not pass an un-thread-safe mutable `Map` to a worker and let two threads mutate it together. If code returns a `CompletableFuture` immediately, after-returning logging on the method creating the future only records **submission/handle return**, not that the async task has finished.
 
-### 14.1. Thread-bound resource
+### 14.1. Thread-bound resources
 
-Không được cleanup ReentrantLock, transaction context hoặc resource có thread affinity trên một thread khác nếu contract không cho phép. Context propagation khác resource ownership, cần thiết kế riêng.
+Do not clean up a `ReentrantLock`, transaction context, or thread-affine resource on another thread if its contract forbids it. Context propagation differs from resource ownership and requires its own design.
 
 ### 14.2. Cancellation/exception
 
-Một future bị cancel không bảo đảm worker đã ngừng dùng resource ngay. Phải xử lý completion/error/cancellation và cleanup đúng scope. Đừng nuốt InterruptedException hoặc làm rò ThreadLocal khi task throw.
+Canceling a future does not guarantee the worker stopped using resources immediately. You must handle completion/error/cancellation and clean up in the right scope. Do not swallow `InterruptedException` or leak `ThreadLocal` when a task throws.
 
-## 15. Aspect instance lifecycle không đồng nghĩa thread confinement
+## 15. Aspect instance lifecycle does not mean thread confinement
 
-Một số mô hình AOP hỗ trợ instance scope theo global/singleton-like, **per-this**, **per-target** hoặc **per-control-flow**. Những scope này phụ thuộc ngôn ngữ/engine và join point semantics.
+Some AOP models support instance scoping such as global/singleton-like, **per-this**, **per-target**, or **per-control-flow**. These scopes depend on the language/engine and join point semantics.
 
-Ví dụ một aspect **per-target** không được tự coi thread-safe:
+For example, a **per-target** aspect must not automatically be assumed thread-safe:
 
 ~~~text
 Thread A ----+
@@ -572,21 +572,21 @@ Thread A ----+
 Thread B ----+
 ~~~
 
-Cùng target T có thể được hai threads gọi đồng thời, nên mutable fields của X vẫn chia sẻ. Per-this gắn theo vai trò this của join point, cũng không tự đồng nghĩa “mỗi thread một aspect”.
+The same target `T` can be called by two threads concurrently, so mutable fields of `X` are still shared. Per-this binds to the `this` role of the join point and also does not automatically mean "one aspect per thread."
 
-Một aspect instance per-invocation có thể tránh shared instance field nhưng không bảo vệ **global collaborators, static caches hay target state**. Phải xác định object nào thực sự được chia sẻ.
+A per-invocation aspect instance may avoid shared instance fields yet does not protect **global collaborators, static caches, or target state**. You must identify which objects are actually shared.
 
-## 16. Immutable snapshot và safe publication
+## 16. Immutable snapshots and safe publication
 
-Nếu policy có ba fields version, limit, enabled, đừng update từng mutable field rồi mong reader nhìn một trạng thái nhất quán.
+If a policy has three fields `version`, `limit`, and `enabled`, do not update each mutable field individually and expect readers to see a consistent state.
 
-Ví dụ một immutable record chứa primitives:
+Example of an immutable record holding primitives:
 
 ~~~java
 record Policy(int version, int limit, boolean enabled) {}
 ~~~
 
-Publish object mới qua volatile reference:
+Publish the new object via a `volatile` reference:
 
 ~~~java
 private volatile Policy policy = new Policy(1, 10, true);
@@ -597,21 +597,21 @@ void reload() {
 
 void handle() {
     Policy snapshot = policy;
-    // Dùng snapshot trong phạm vi invocation này.
+    // Use snapshot for the duration of this invocation.
 }
 ~~~
 
-Đây là snippets cần class context, không phải một chương trình độc lập. Volatile publication làm reader dùng một object Policy đã chuẩn bị; capture snapshot một lần giúp một request không đọc trộn nhiều versions.
+These are snippets requiring class context, not a standalone program. `volatile` publication ensures readers observe a fully prepared `Policy` object; capturing `snapshot` once prevents a single request from reading mixed versions.
 
-Nếu Policy chứa reference đến mutable List, cần copy/bảo vệ List; một record không tự deep-immutable toàn bộ object graph.
+If `Policy` holds a reference to a mutable `List`, copy or protect the `List`; a `record` does not automatically make an entire object graph deeply immutable.
 
-### 16.1. Tránh this escape
+### 16.1. Avoid `this` escape
 
-Không publish reference đến một object đang xây dựng ra shared registry hoặc thread khác trước khi constructor hoàn tất mà không có protocol đúng. Final-field semantics có điều kiện; unsafe publication làm mất những bảo đảm reader cần.
+Do not publish a reference to a partially constructed object to a shared registry or another thread before the constructor completes without a proper protocol. Final-field semantics are conditional; unsafe publication breaks the guarantees readers rely on.
 
-## 17. Cache, dedup và atomicity của side effects
+## 17. Caching, deduplication, and atomicity of side effects
 
-Một caching advice thường:
+A caching advice typically does:
 
 ~~~text
 if cache contains key:
@@ -621,22 +621,22 @@ cache[key] = value
 return value
 ~~~
 
-Hai threads có thể cùng miss và cùng proceed. Nếu target tạo side effect, có thể có duplicate. Chuyển HashMap thành ConcurrentHashMap bảo vệ các map operations theo API nhưng **không tự làm cả workflow đúng một lần**.
+Two threads can both miss and both call `proceed()`. If the target creates side effects, duplicates can occur. Switching `HashMap` to `ConcurrentHashMap` protects map operations per its API but **does not make the entire workflow execute-once**.
 
-Cần xác định:
+You must determine:
 
-- Duplicate computation có được chấp nhận không?
-- Có cần single-flight theo key không?
-- Loader/mapping function có side effects hoặc reentrancy không?
-- Cached value có immutable/thread-safe không?
-- Có transaction version/invalidation policy không?
-- Cache key dùng business identity hay proxy object reference?
+- Is duplicate computation acceptable?
+- Is per-key single-flight required?
+- Does the loader/mapping function have side effects or reentrancy?
+- Is the cached value immutable/thread-safe?
+- Is there a transaction version/invalidation policy?
+- Does the cache key use business identity or a proxy object reference?
 
-Nếu caching có thể short-circuit target, counter advice **bên ngoài cache** sẽ khác counter advice **bên trong cache**. Phải đặt tên metric đúng boundary.
+If caching can short-circuit the target, an advice counter **outside the cache** will differ from an advice counter **inside the cache**. Name metrics according to the exact boundary.
 
-## 18. Metrics phải gắn đúng pointcut và precedence
+## 18. Metrics must match pointcut and precedence
 
-Một request có thể đi qua RetryAround và thực thi target nhiều attempts:
+A request can pass through `RetryAround` and execute the target for multiple attempts:
 
 ~~~text
 Caller -> RetryAround -> Target
@@ -645,206 +645,206 @@ Caller -> RetryAround -> Target
                 +-- proceed #2 succeeds
 ~~~
 
-Nếu một counter nằm ngoài Retry, nó có thể tăng một lần; nếu nằm bên trong, nó có thể tăng cho mỗi attempt. Cả hai có thể đúng theo mục đích metric nhưng không có cùng ý nghĩa.
+If a counter sits outside Retry, it increments once; if inside, it increments per attempt. Both can be valid depending on metric intent, yet they do not mean the same thing.
 
-Nên tách:
+Separate:
 
 - Logical request count.
 - Advice invocation count.
 - Target execution count.
 - Retry attempt count.
 - Transaction committed count.
-- Failure count theo từng boundary.
+- Failure count per boundary.
 
-Atomic increments không khắc phục **sai điểm quan sát**. Khi đọc nhiều counters để tạo invariant, những reads riêng lẻ không nhất thiết là atomic snapshot của cả tập.
+Atomic increments do not fix **the wrong observation point**. When reading multiple counters to check an invariant, individual reads do not necessarily form an atomic snapshot of the whole set.
 
-## 19. Lock scope, deadlock và reentrancy
+## 19. Lock scope, deadlock, and reentrancy
 
-Một aspect có thể vô tình serialize cả hệ thống nếu dùng shared lock bao proceed:
+An aspect can accidentally serialize the entire system if it uses a shared lock around `proceed`:
 
 ~~~text
 synchronized(globalLock):
     log
-    proceed()  // Có thể gọi I/O hoặc cần lock khác
+    proceed()  // May perform I/O or need another lock
 ~~~
 
-Khi proceed chậm, mọi requests tranh lock. Khi target gọi ngược một method advice cần lock khác, có thể deadlock.
+When `proceed` is slow, all requests contend on the lock. When the target calls back into an advice method needing another lock, deadlock can occur.
 
-Một giải pháp là đặt critical section ngắn quanh đúng shared invariant; lưu thời gian và attempt number ở local state; chỉ dùng lock cho các operations thực sự cần phối hợp.
+A solution is keeping critical sections short around just the shared invariant; storing timestamps and attempt numbers in local state; and using locks only for operations truly requiring coordination.
 
-Nếu logging helper cũng được pointcut match, advice có thể reenter chính nó và tạo recursion. Reentrancy guard cần scope riêng và restore trong finally, không dùng một global boolean không synchronized.
+If a logging helper also matches the pointcut, advice can re-enter itself and cause recursion. A reentrancy guard needs its own scope and restoration in `finally`, rather than an unsynchronized global boolean.
 
-## 20. Kiểm thử concurrency và visibility
+## 20. Testing concurrency and visibility
 
-Một test chạy thành công một lần không chứng minh code không có race.
+A test passing once does not prove code is race-free.
 
-Nên kết hợp:
+Combine:
 
-1. **Deterministic interleavings** bằng CyclicBarrier/CountDownLatch để tái hiện read-modify-write sai.
-2. **Load/stress tests** với nhiều threads và traffic patterns.
-3. **Invariant assertions** (ví dụ reservations không vượt limit, counters không mất increments).
-4. **Negative tests** cho pointcut không nên match.
-5. **Nested ThreadLocal tests** cho previous context restore.
-6. **Thread pool reuse** để phát hiện context leak sang request sau.
-7. **Async propagation tests** giữa caller và Executor worker.
-8. **Config reload tests** trong lúc nhiều invocations đang đọc.
-9. **Concurrent cache tests** trên same key và nhiều keys.
-10. **Lock order/deadlock tests** nếu có nested locks.
-11. **Retry/exception fault injection** để xác nhận finally cleanup.
-12. **Metrics semantics tests** khi cache hit, short-circuit hoặc retry làm số target calls khác số advice events.
+1. **Deterministic interleavings** using `CyclicBarrier`/`CountDownLatch` to reproduce broken read-modify-write.
+2. **Load/stress tests** with multiple threads and traffic patterns.
+3. **Invariant assertions** (e.g., reservations never exceed limits, counters never lose increments).
+4. **Negative tests** for pointcuts that should not match.
+5. **Nested `ThreadLocal` tests** for previous context restoration.
+6. **Thread pool reuse** to detect context leaks into subsequent requests.
+7. **Async propagation tests** between caller and `Executor` worker.
+8. **Config reload tests** while multiple invocations are reading.
+9. **Concurrent cache tests** on the same key and multiple keys.
+10. **Lock order/deadlock tests** if nested locks exist.
+11. **Retry/exception fault injection** to verify `finally` cleanup.
+12. **Metrics semantics tests** when cache hits, short-circuits, or retries make target call counts differ from advice event counts.
 
-### 20.1. Stress test không thay thế JMM reasoning
+### 20.1. Stress tests do not replace JMM reasoning
 
-Một race có thể không xuất hiện ở một JVM run do scheduling. Cần chứng minh thuật toán đúng dưới interleavings được phép và sử dụng memory consistency primitives có contract rõ.
+A race may fail to manifest in a given JVM run due to scheduling. You must prove the algorithm correct under permitted interleavings and use memory consistency primitives with explicit contracts.
 
-### 20.2. Benchmark khác correctness test
+### 20.2. Benchmarks differ from correctness tests
 
-Nếu cần so chi phí volatile, AtomicLong, LongAdder và synchronized, đo bằng JMH hoặc benchmark tương đương với warmup, forks và workload hợp lệ. Ví dụ println hoặc một vòng main tùy ý không cho kết luận overhead đáng tin.
+To compare overhead of `volatile`, `AtomicLong`, `LongAdder`, and `synchronized`, measure with JMH or an equivalent benchmark using proper warmup, forks, and representative workloads. Ad-hoc `println` statements or a single `main` loop do not yield reliable overhead conclusions.
 
-## 21. Bảng quyết định
+## 21. Decision table
 
-| Nhu cầu | Công cụ/thiết kế | Cảnh báo |
+| Need | Tool/design | Warning |
 |---|---|---|
-| Per-invocation timestamp/attempt | Local variable | Object tham chiếu vẫn có thể shared |
-| Counter chính xác một biến | AtomicInteger/AtomicLong | Compound invariant vẫn cần bảo vệ |
-| Counter thống kê contention cao | LongAdder | sum không atomic snapshot khi đang updates |
-| Nhiều fields có invariant chung | synchronized/Lock | Cùng lock cho read và write |
-| Cache/counters theo key | ConcurrentHashMap + atomic values | Compound workflow không tự atomic |
-| Config reload | Immutable snapshot + volatile reference | Không mutate snapshot sau publication |
-| Context cùng thread | ThreadLocal + save/restore finally | Thread pool cleanup bắt buộc |
-| Async context | Explicit immutable context handoff | Không tự kéo theo ThreadLocal |
-| Per-target aspect state | Phân tích sharing của target | Một target có thể nhiều threads |
-| Security context | Per-request immutable object | Không lưu currentUser trong shared field |
-| Global circuit breaker | Atomic state machine/lock | Nhiều conditions cần invariant |
-| Dedup side effects | Idempotency/single-flight protocol | ConcurrentMap một mình không đủ |
+| Per-invocation timestamp/attempt | Local variable | Referenced object can still be shared |
+| Exact single-variable counter | `AtomicInteger`/`AtomicLong` | Compound invariants still need protection |
+| High-contention stats counter | `LongAdder` | `sum` is not an atomic snapshot during updates |
+| Multiple fields with shared invariant | `synchronized`/`Lock` | Same lock for both reads and writes |
+| Per-key cache/counters | `ConcurrentHashMap` + atomic values | Compound workflows are not automatically atomic |
+| Config reload | Immutable snapshot + `volatile` reference | Never mutate a snapshot after publication |
+| Same-thread context | `ThreadLocal` + save/restore in `finally` | Thread pool cleanup is mandatory |
+| Async context | Explicit immutable context handoff | `ThreadLocal` does not carry over automatically |
+| Per-target aspect state | Analyze target sharing | A single target can see multiple threads |
+| Security context | Per-request immutable object | Never store `currentUser` in a shared field |
+| Global circuit breaker | Atomic state machine/lock | Multiple conditions require an invariant |
+| Deduplicating side effects | Idempotency/single-flight protocol | `ConcurrentMap` alone is not enough |
 
-## 22. Các lỗi thường gặp
+## 22. Common mistakes
 
-**Lỗi 1:** Coi aspect luôn dùng một thread và shared fields là local state.
+**Mistake 1:** Assuming an aspect always runs on one thread and shared fields act as local state.
 
-**Lỗi 2:** Dùng volatile int với ++ rồi tin increment atomic.
+**Mistake 2:** Using `volatile int` with `++` and believing increments are atomic.
 
-**Lỗi 3:** Coi AtomicInteger khiến mọi state của advice thread-safe.
+**Mistake 3:** Assuming one `AtomicInteger` makes all advice state thread-safe.
 
-**Lỗi 4:** Coi final reference biến object mutable thành immutable.
+**Mistake 4:** Assuming a `final` reference makes a mutable object immutable.
 
-**Lỗi 5:** Đưa HashMap không thread-safe vào shared aspect và cập nhật đồng thời.
+**Mistake 5:** Putting an un-thread-safe `HashMap` inside a shared aspect and updating it concurrently.
 
-**Lỗi 6:** Cho rằng ConcurrentHashMap làm mọi multi-key operation atomic.
+**Mistake 6:** Assuming `ConcurrentHashMap` makes all multi-key operations atomic.
 
-**Lỗi 7:** Coi per-target aspect instance như per-thread instance.
+**Mistake 7:** Treating a per-target aspect instance like a per-thread instance.
 
-**Lỗi 8:** Chuyển một shared object reference vào local rồi tin nó đã thread-confined.
+**Mistake 8:** Copying a shared object reference into a local variable and believing it is thread-confined.
 
-**Lỗi 9:** Tin ThreadLocal tự propagate qua Executor/CompletableFuture.
+**Mistake 9:** Believing `ThreadLocal` propagates automatically across `Executor`/`CompletableFuture`.
 
-**Lỗi 10:** Remove ThreadLocal ở nested scope và làm mất context của outer scope.
+**Mistake 10:** Calling `remove` on `ThreadLocal` in a nested scope and wiping the outer scope's context.
 
-**Lỗi 11:** Đưa shared mutable List vào ThreadLocal rồi coi List thread-safe.
+**Mistake 11:** Putting a shared mutable `List` inside `ThreadLocal` and considering the `List` thread-safe.
 
-**Lỗi 12:** Dùng synchronized(proxy) và synchronized(target) như cùng một monitor.
+**Mistake 12:** Treating `synchronized(proxy)` and `synchronized(target)` as the same monitor.
 
-**Lỗi 13:** Đếm outer advice mà đặt metric name là target executions.
+**Mistake 13:** Counting outer advice calls while naming the metric `target executions`.
 
-**Lỗi 14:** Atomic get rồi atomic increment và coi check-then-act atomic.
+**Mistake 14:** Doing an atomic get followed by an atomic increment and treating check-then-act as atomic.
 
-**Lỗi 15:** Đo race bằng Thread.sleep rồi kết luận không có vấn đề.
+**Mistake 15:** Checking for races using `Thread.sleep` and concluding there is no bug.
 
-**Lỗi 16:** Dùng volatile reference nhưng mutate những fields trong object không synchronized.
+**Mistake 16:** Using a `volatile` reference while mutating fields inside the object without synchronization.
 
-**Lỗi 17:** Giữ global lock qua network call và tạo contention/deadlock.
+**Mistake 17:** Holding a global lock across a network call and causing contention/deadlock.
 
-**Lỗi 18:** Quên cleanup context khi advice/target throw.
+**Mistake 18:** Forgetting context cleanup when advice/target throws.
 
-**Lỗi 19:** Coi thread-safe aspect nghĩa target cũng thread-safe.
+**Mistake 19:** Assuming a thread-safe aspect means the target is also thread-safe.
 
-**Lỗi 20:** Coi successful stress test đủ chứng minh không có data race.
+**Mistake 20:** Treating a passing stress test as sufficient proof that no data race exists.
 
-## 23. Quy trình thiết kế aspect an toàn
+## 23. Safe aspect design workflow
 
-1. Xác định scope của aspect/interceptor, target, proxy handler và collaborator.
-2. Liệt kê mutable fields, maps, counters, globals, context objects.
-3. Xác định reader/writer threads cho từng state.
-4. Xác định **invariant**: exact counter, approximate metric, hard limit, config version, per-request context.
-5. Ưu tiên stateless advice và local variables cho state riêng invocation.
-6. Dùng volatile cho publication đúng ngữ nghĩa, không dùng nó như lock.
-7. Dùng Atomic* cho atomic updates của từng biến theo contract.
-8. Dùng synchronized/Lock hoặc một state machine đúng cho multi-step invariant.
-9. Dùng concurrent containers cùng một giao thức compound operation đúng.
-10. Dùng immutable context/snapshots khi cần chia sẻ dữ liệu.
-11. Restore/remove ThreadLocal bằng finally; test nested và thread pool reuse.
-12. Thiết kế context propagation qua async boundaries.
-13. Tránh giữ lock lâu qua proceed hoặc các I/O khó kiểm soát.
-14. Thử interleavings, retry, cancellation và failure paths.
-15. Đo performance sau khi correctness đã được kiểm chứng.
+1. Identify scopes of the aspect/interceptor, target, proxy handler, and collaborators.
+2. List mutable fields, maps, counters, globals, and context objects.
+3. Identify reader/writer threads for each piece of state.
+4. Define **invariants**: exact counter, approximate metric, hard limit, config version, per-request context.
+5. Prefer stateless advice and local variables for per-invocation state.
+6. Use `volatile` for publication with proper semantics, not as a lock.
+7. Use `Atomic*` for single-variable atomic updates per their contract.
+8. Use `synchronized`/`Lock` or a proper state machine for multi-step invariants.
+9. Use concurrent containers together with a proper compound operation protocol.
+10. Use immutable context/snapshots when data must be shared.
+11. Restore/remove `ThreadLocal` in `finally`; test nested scopes and thread pool reuse.
+12. Design context propagation across async boundaries.
+13. Avoid holding locks long across `proceed` or uncontrolled I/O.
+14. Test interleavings, retries, cancellation, and failure paths.
+15. Measure performance after correctness is verified.
 
-## 24. Câu hỏi ôn tập
+## 24. Review questions
 
-**Câu 1.** Volatile calls++ có thể mất updates không?
+**Question 1.** Can `volatile calls++` lose updates?
 
-**Đáp:** Có. Read–modify–write không phải một atomic operation.
+**Answer:** Yes. Read–modify–write is not an atomic operation.
 
-**Câu 2.** Vì sao demo racy-calls bằng 1?
+**Question 2.** Why is `racy-calls` equal to 1 in the demo?
 
-**Đáp:** Barrier ép cả hai threads đọc 0 trước khi ghi 1.
+**Answer:** The barrier forces both threads to read 0 before either writes 1.
 
-**Câu 3.** Vì sao demo atomic-calls bằng 2?
+**Question 3.** Why is `atomic-calls` equal to 2 in the demo?
 
-**Đáp:** AtomicInteger.incrementAndGet được dùng cho hai increments.
+**Answer:** `AtomicInteger.incrementAndGet` is used for both increments.
 
-**Câu 4.** Một AtomicInteger làm toàn bộ advice thread-safe chưa?
+**Question 4.** Does one `AtomicInteger` make the whole advice thread-safe?
 
-**Đáp:** Chưa nếu còn shared mutable collaborators hoặc multi-field invariants.
+**Answer:** Not if shared mutable collaborators or multi-field invariants remain.
 
-**Câu 5.** final ArrayList có immutable không?
+**Question 5.** Is a `final ArrayList` immutable?
 
-**Đáp:** Không. Reference final và collection immutable là hai chuyện khác.
+**Answer:** No. A `final` reference and an immutable collection are two different things.
 
-**Câu 6.** Aspect per-target có thể được nhiều threads dùng đồng thời không?
+**Question 6.** Can a per-target aspect be used by multiple threads concurrently?
 
-**Đáp:** Có, khi target được nhiều threads gọi.
+**Answer:** Yes, when the target is called by multiple threads.
 
-**Câu 7.** Local variable trỏ vào shared Map có loại bỏ race trên Map không?
+**Question 7.** Does a local variable pointing to a shared `Map` eliminate races on the `Map`?
 
-**Đáp:** Không, Map object vẫn dùng chung.
+**Answer:** No, the `Map` object is still shared.
 
-**Câu 8.** Vì sao inner ThreadLocal phải restore previous?
+**Question 8.** Why must an inner `ThreadLocal` restore the previous value?
 
-**Đáp:** Để không xóa context của outer scope.
+**Answer:** So it does not erase the outer scope's context.
 
-**Câu 9.** CompletableFuture tự mang ThreadLocal từ caller sang worker không?
+**Question 9.** Does `CompletableFuture` automatically carry `ThreadLocal` from caller to worker?
 
-**Đáp:** Không mặc định; cần context propagation rõ ràng.
+**Answer:** Not by default; explicit context propagation is needed.
 
-**Câu 10.** Atomic read rồi atomic increment có đảm bảo rate limit không?
+**Question 10.** Do an atomic read followed by an atomic increment enforce a rate limit safely?
 
-**Đáp:** Không nếu check và increment chưa là một quyết định logic atomic.
+**Answer:** No if the check and increment are not a single atomic logical decision.
 
-**Câu 11.** LongAdder.sum có snapshot atomic khi đang cập nhật không?
+**Question 11.** Is `LongAdder.sum` an atomic snapshot during active updates?
 
-**Đáp:** Không bảo đảm atomic snapshot.
+**Answer:** An atomic snapshot is not guaranteed.
 
-**Câu 12.** ConcurrentHashMap có đảm bảo mọi compound workflow an toàn không?
+**Question 12.** Does `ConcurrentHashMap` make every compound workflow safe?
 
-**Đáp:** Không, chỉ những operations có contract thread-safe tương ứng.
+**Answer:** No, only those operations covered by its thread-safety contract.
 
-**Câu 13.** synchronized(P) và synchronized(T) có cùng monitor nếu P khác T không?
+**Question 13.** Do `synchronized(P)` and `synchronized(T)` share the same monitor if `P` differs from `T`?
 
-**Đáp:** Không.
+**Answer:** No.
 
-**Câu 14.** Outer advice count có luôn bằng target method executions không?
+**Question 14.** Does an outer advice count always equal target method executions?
 
-**Đáp:** Không, vì retry/cache/short-circuit hoặc nested points.
+**Answer:** No, due to retries, caching, short-circuiting, or nested points.
 
-**Câu 15.** Test race bằng sleep có đủ không?
+**Question 15.** Is testing races with `sleep` sufficient?
 
-**Đáp:** Không. Dùng deterministic scheduling/synchronization và invariant reasoning.
+**Answer:** No. Use deterministic scheduling/synchronization and invariant reasoning.
 
-**Câu 16.** Volatile policy reference có khiến mutable fields bên trong luôn an toàn không?
+**Question 16.** Does a `volatile` policy reference make mutable fields inside it safe?
 
-**Đáp:** Không. Cần immutable snapshot hoặc synchronization thích hợp.
+**Answer:** No. You need an immutable snapshot or proper synchronization.
 
-## 25. Sơ đồ ghi nhớ
+## 25. Memory diagram
 
 ~~~text
                 Multiple threads
@@ -871,14 +871,14 @@ Nếu cần so chi phí volatile, AtomicLong, LongAdder và synchronized, đo b�
               publication, happens-before
 ~~~
 
-**Kết luận:** một aspect có thể dùng chung mutable state qua nhiều luồng, gây lost update, visibility bugs, context mixing và race ở tầng nghiệp vụ. Cần phân biệt volatile visibility với atomic read–modify–write, dùng AtomicInteger/LongAdder/synchronized/Lock đúng ngữ nghĩa, quản lý ThreadLocal theo scope và chủ động propagate immutable context qua async. Thread safety của advice, target và collaborator là các điều kiện riêng biệt; kiểm thử phải bao cả concurrency interleavings lẫn số lượt advice/target thực sự diễn ra.
+**Conclusion:** an aspect can share mutable state across multiple threads, causing lost updates, visibility bugs, context mixing, and business-level races. You must distinguish `volatile` visibility from atomic read–modify–write, use `AtomicInteger`/`LongAdder`/`synchronized`/`Lock` according to their semantics, manage `ThreadLocal` by scope, and actively propagate immutable context across async boundaries. Thread safety of the advice, target, and collaborators are separate conditions; testing must cover both concurrency interleavings and the actual counts of advice and target executions.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification 17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html): JMM, happens-before, synchronization, volatile.
 - [Java SE 17 — AtomicInteger](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): atomic operations.
 - [Java SE 17 — LongAdder](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): counters under contention.
 - [Java SE 17 — ThreadLocal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): thread-bound context.
 - [Java SE 17 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): concurrent keyed state.
-- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): completion và memory effects.
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): aspect instantiation, pointcut và advice trong một ngôn ngữ AOP cụ thể.
+- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): completion and memory effects.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): aspect instantiation, pointcuts, and advice in a concrete AOP language.

@@ -1,27 +1,27 @@
-# Thích nghi với CompletableFuture mà vẫn giữ mô hình luồng rõ ràng
+# Adapting to CompletableFuture While Preserving a Clear Threading Model
 
-Netty có hệ thống bất đồng bộ riêng gồm `io.netty.util.concurrent.Future`, `Promise`, `ChannelFuture` và `ChannelPromise`. Trong khi đó, nhiều thư viện Java và mã nghiệp vụ lại trả về `CompletableFuture<T>` hoặc `CompletionStage<T>`. Hai mô hình có thể phối hợp tốt, nhưng **chuyển từ kiểu future này sang kiểu future kia không tự động chuyển luồng thực thi, bảo đảm thread-safety hay hủy tác vụ phía sau**.
+Netty has its own asynchronous model consisting of `io.netty.util.concurrent.Future`, `Promise`, `ChannelFuture`, and `ChannelPromise`. Meanwhile, many Java libraries and business services return `CompletableFuture<T>` or `CompletionStage<T>`. The two models work well together, yet **converting from one future type to the other does not automatically switch execution threads, guarantee thread safety, or cancel underlying tasks**.
 
-Sai lầm phổ biến là hoàn tất một `CompletableFuture` trong callback Netty rồi gắn một chuỗi `thenApply(...)` làm việc nặng; các callback ấy có thể chạy ngay trên `EventLoop`. Sai lầm ngược lại là xử lý kết quả `CompletableFuture` trên một worker thread rồi sửa trạng thái session của `Channel` như thể đang ở EventLoop.
+A common mistake is completing a `CompletableFuture` inside a Netty callback and then chaining `thenApply(...)` to do heavy work; those callbacks can run right on the `EventLoop`. The opposite mistake is handling a `CompletableFuture` result on a worker thread and mutating `Channel` session state as if still on the EventLoop.
 
-Bài thuộc chương **Future và Promise** trong module `RUNTIME_NETWORK_ENGINE_NETTY`. Mục tiêu là kết nối Netty với Java `CompletableFuture` mà vẫn xác định rõ **ai sở hữu kết quả, callback chạy ở thread nào, tác vụ nào được phép chặn, lỗi đi qua đâu và dữ liệu `ByteBuf` sống đến khi nào**.
+This lesson belongs to the **Futures and Promises** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The goal is bridging Netty with Java `CompletableFuture` while keeping clear **who owns the outcome, which thread runs callbacks, which tasks may block, where errors flow, and how long `ByteBuf` data remains valid**.
 
-## 1. Mô hình tư duy: Future là kết quả, Executor quyết định luồng
+## 1. Mental Model: Future Is the Result, Executor Decides the Thread
 
-Có ba câu hỏi khác nhau thường bị trộn lẫn:
+Three separate questions are frequently conflated:
 
-1. **Kết quả nào sẽ có?** Một future biểu diễn thao tác chưa hoàn thành hoặc đã hoàn thành: thành công, thất bại, bị hủy.
-2. **Ai có quyền hoàn tất kết quả?** Một promise hoặc đối tượng `CompletableFuture` có phương thức hoàn tất.
-3. **Code tiếp theo chạy ở đâu?** EventLoop, business executor, thread đang hoàn tất future hoặc executor khác; điều này **không thể suy ra chỉ từ kiểu dữ liệu của future**.
+1. **What outcome will arrive?** A future represents an incomplete or completed operation: success, failure, or cancellation.
+2. **Who has authority to complete the outcome?** A promise or `CompletableFuture` instance with completion methods.
+3. **Where does the next code run?** EventLoop, business executor, the thread completing the future, or another executor; this **cannot be inferred solely from the future's type**.
 
-~~~text
-                  THREAD & OWNERSHIP RÕ RÀNG
+```text
+                  CLEAR THREADS & OWNERSHIP
 
 TCP Channel A / worker EventLoop
            |
        channelRead0()
            |
-     validate request nhẹ
+     lightweight request validation
            |
            +--- submit ---> bounded business executor
            |                        |
@@ -31,38 +31,38 @@ TCP Channel A / worker EventLoop
            |                        |
            +<---- completion ------+
                     |
-                    | callback có thể chạy trên worker
+                    | callback may run on worker
                     v
              EventLoop.execute(...)
                     |
-             kiểm tra Channel active
+             check Channel active
                     |
               writeAndFlush(...)
                     |
                ChannelFuture
                     |
-          listener xử lý write result
-~~~
+          listener handles write result
+```
 
-**Điều cần nhớ:** EventLoop có thể quản lý nhiều `Channel`. Một callback blocking trên EventLoop của Channel A sẽ làm chậm cả các Channel khác được đăng ký cùng EventLoop. `CompletableFuture` giúp biểu diễn kết quả bất đồng bộ, nhưng **không tự làm một lời gọi JDBC đồng bộ trở thành non-blocking**.
+**Remember:** An EventLoop can manage many `Channel`s. A blocking callback on Channel A's EventLoop slows down every other Channel registered to that same EventLoop. `CompletableFuture` helps represent asynchronous results, yet **does not by itself make a synchronous JDBC call non-blocking**.
 
-## 2. Phân biệt các API cùng tên Future/Promise
+## 2. Distinguishing APIs Sharing the Name Future/Promise
 
-| API | Nằm trong | Mục đích | Ai hoàn tất? |
+| API | Package / Origin | Purpose | Who Completes It? |
 | --- | --- | --- | --- |
-| `java.util.concurrent.Future<T>` | JDK | Kiểm tra/hủy/chờ kết quả, API cổ điển | Tác vụ/executor sở hữu future |
-| `CompletableFuture<T>` | JDK | Kết quả bất đồng bộ, chuỗi completion stages, có `complete`/`completeExceptionally` | Producer có reference đến `CompletableFuture` |
-| `CompletionStage<T>` | JDK | Interface cho các phép biến đổi/composition bất đồng bộ | Không bắt buộc cung cấp phương thức complete |
-| `io.netty.util.concurrent.Future<T>` | Netty | Future có `addListener`, `cause` và quan hệ với `EventExecutor` | Tác vụ hoặc Netty promise tương ứng |
-| `io.netty.util.concurrent.Promise<T>` | Netty | Future **có thể hoàn tất** qua `setSuccess`/`trySuccess`, `setFailure`/`tryFailure` | Mã giữ promise |
-| `ChannelFuture` | Netty | Future của một thao tác liên quan đến Channel: bind, connect, write, close | Netty/transport |
-| `ChannelPromise` | Netty | Promise của một thao tác Channel, thường dùng trong outbound handler | Pipeline/Netty, theo hợp đồng write |
+| `java.util.concurrent.Future<T>` | JDK | Check/cancel/wait for results, classic API | Task/executor owning the future |
+| `CompletableFuture<T>` | JDK | Async results, chained completion stages, has `complete`/`completeExceptionally` | Producer holding a reference to `CompletableFuture` |
+| `CompletionStage<T>` | JDK | Interface for async transformations/compositions | Does not necessarily expose completion methods |
+| `io.netty.util.concurrent.Future<T>` | Netty | Future with `addListener`, `cause`, and `EventExecutor` binding | Corresponding task or Netty promise |
+| `io.netty.util.concurrent.Promise<T>` | Netty | **Completable** Future via `setSuccess`/`trySuccess`, `setFailure`/`tryFailure` | Code holding the promise |
+| `ChannelFuture` | Netty | Future for a Channel operation: bind, connect, write, close | Netty/transport |
+| `ChannelPromise` | Netty | Promise for a Channel operation, typically used in outbound handlers | Pipeline/Netty, per write contract |
 
-**Cẩn thận tên import:** `java.util.concurrent.Future` và `io.netty.util.concurrent.Future` không phải cùng một interface. Với đoạn mã chuyển đổi, hãy viết rõ `ChannelFuture` hoặc sử dụng tên gói đầy đủ để tránh import sai.
+**Watch your imports:** `java.util.concurrent.Future` and `io.netty.util.concurrent.Future` are not the same interface. In bridging code, spell out `ChannelFuture` or use fully qualified names to prevent wrong imports.
 
-Netty `Promise<T>` thường được tạo từ `EventExecutor.newPromise()`, ví dụ `ctx.executor().newPromise()`. `ChannelPromise` gắn với một `Channel` và nhiều thao tác outbound nội bộ; nó **không** phải nơi nên ghi kết quả nghiệp vụ tùy tiện chỉ để truyền từ business service sang Netty.
+Netty `Promise<T>` is typically created via `EventExecutor.newPromise()`, e.g., `ctx.executor().newPromise()`. `ChannelPromise` is tied to a `Channel` and internal outbound operations; it is **not** a place to store arbitrary business outcomes just to pass values from a business service into Netty.
 
-### Vòng đời kết quả
+### Result Lifecycle
 
 ~~~text
                     PENDING
@@ -70,51 +70,51 @@ Netty `Promise<T>` thường được tạo từ `EventExecutor.newPromise()`, v
                   /    |     \
              SUCCESS FAILURE CANCELLED
                  \      |       /
-                 callback/listener được thông báo
+                 callbacks/listeners notified
 
-Promise.trySuccess/tryFailure trả boolean:
-  true  = lời gọi đã chuyển trạng thái thành công
-  false = future đã được hoàn tất/hủy trước đó
+Promise.trySuccess/tryFailure returns boolean:
+  true  = call succeeded in transitioning state
+  false = future was already completed/cancelled earlier
 
 setSuccess/setFailure:
-  ném lỗi nếu future đã hoàn tất theo trạng thái không hợp lệ
+  throws if future is already completed in an invalid state
 ~~~
 
-Khi nhiều nguồn cạnh tranh hoàn tất (ví dụ timeout và callback của database), `trySuccess`/`tryFailure` thường phù hợp hơn `setSuccess`/`setFailure` để tránh ngoại lệ do double-completion. Với `CompletableFuture.complete`/`completeExceptionally`, giá trị boolean cũng cho biết lời gọi có giành được quyền hoàn tất hay không.
+When multiple sources race to complete (for example, a timeout and a database callback), `trySuccess`/`tryFailure` usually fits better than `setSuccess`/`setFailure` to avoid double-completion exceptions. With `CompletableFuture.complete`/`completeExceptionally`, the boolean return value likewise tells you whether the call won completion authority.
 
-## 3. Luồng nào chạy callback? Đây là vấn đề quan trọng nhất
+## 3. Which Thread Runs the Callback? This Is the Most Important Question
 
-### Với Netty Future
+### With Netty Futures
 
-Listener gắn bằng `ChannelFuture.addListener(...)` thông thường được gọi thông qua `EventExecutor` liên quan đến future; với một Channel thao tác I/O thông thường, đó là EventLoop tương ứng. Vì vậy listener phải ngắn, tránh I/O blocking, `Thread.sleep()` hoặc các lời gọi chờ đồng bộ. Đừng mặc định mọi loại Netty future đều luôn chạy trên cùng một EventLoop: executor phụ thuộc loại future và cách nó được tạo.
+Listeners attached via `ChannelFuture.addListener(...)` normally run via the `EventExecutor` associated with the future; for standard Channel I/O operations, that is the corresponding EventLoop. Therefore listeners must be short and avoid blocking I/O, `Thread.sleep()`, or synchronous waits. Never assume every Netty future always runs on the same EventLoop: the executor depends on the future kind and how it was created.
 
 ~~~java
 ChannelFuture write = ctx.writeAndFlush(response);
 write.addListener((ChannelFutureListener) f -> {
     if (!f.isSuccess()) {
-        // Ngắn và không chặn EventLoop.
+        // Short and does not block the EventLoop.
         ctx.close();
     }
 });
 ~~~
 
-Một future ghi **thành công** chỉ cho biết Netty đã hoàn tất thao tác theo hợp đồng I/O của nó. Nó không chứng minh peer đã parse dữ liệu, database phía bên kia đã commit hay người dùng đã xem thông báo.
+A **successful** write future only means Netty finished the operation per its I/O contract. It does not prove the peer parsed the data, the remote database committed, or a user read the message.
 
-### Với CompletableFuture
+### With CompletableFuture
 
-Các phép `thenApply`, `whenComplete`, `handle` không có hậu tố `Async` có thể được thực thi bởi **thread hoàn tất future**, hoặc thread gắn callback khi future đã hoàn tất. Vì vậy, trong đoạn sau, nếu `nettyFuture` hoàn tất trên EventLoop, phép biến đổi nặng có thể vô tình chiếm EventLoop:
+Methods `thenApply`, `whenComplete`, and `handle` without the `Async` suffix can execute on the **thread completing the future**, or on the thread attaching the callback if the future is already complete. Thus, in the snippet below, if `nettyFuture` completes on the EventLoop, a heavy transformation can accidentally occupy the EventLoop:
 
 ~~~java
 CompletableFuture<Void> cf = toCompletable(nettyWriteFuture);
 
 cf.thenApply(ignored -> {
-    // SAI nếu đây là tác vụ nặng: có thể chạy trên EventLoop.
+    // WRONG if this is heavy work: may run on the EventLoop.
     performSlowDatabaseQuery();
     return "done";
 });
 ~~~
 
-`thenApplyAsync(...)`, `whenCompleteAsync(...)` sẽ chạy qua executor: nếu **không truyền executor**, các phép async thông thường dùng `ForkJoinPool.commonPool()` (hoặc fallback do JDK quy định). Điều đó **không bảo đảm** công việc được giới hạn theo số lượng request hay tài nguyên của dịch vụ. Trong server, nên cung cấp **executor do ứng dụng kiểm soát** nếu cần offload.
+`thenApplyAsync(...)` and `whenCompleteAsync(...)` run on an executor: if **no executor is passed**, standard async methods use `ForkJoinPool.commonPool()` (or a JDK-defined fallback). That **does not guarantee** work is bounded by request count or service resources. On servers, pass an **application-controlled executor** whenever offloading.
 
 ~~~java
 CompletableFuture<String> result = future
@@ -122,24 +122,24 @@ CompletableFuture<String> result = future
                 boundedBusinessExecutor);
 ~~~
 
-`boundedBusinessExecutor` là executor có giới hạn do ứng dụng tạo; `calculateExpensiveResult` là công việc cần chuyển khỏi EventLoop. Nếu chỉ chuẩn hóa chuỗi nhỏ, thường không cần offload để tránh overhead điều phối.
+`boundedBusinessExecutor` is a bounded executor created by the application; `calculateExpensiveResult` is work that must move off the EventLoop. For trivial string normalization, offloading is usually unnecessary and adds scheduling overhead.
 
-### Bảng quy tắc chọn thread
+### Thread Selection Table
 
-| Tình huống | Thread phù hợp | Lý do |
+| Scenario | Suitable Thread | Reason |
 | --- | --- | --- |
-| Đọc frame, parse header nhỏ, cập nhật state riêng của Channel | EventLoop của Channel | Giữ thứ tự I/O và tránh tranh chấp trạng thái |
-| `ChannelFuture` listener kiểm tra success/failure | Executor gắn với future, callback ngắn | Không block đường I/O |
-| JDBC/HTTP blocking, đọc file chậm, tính toán nặng | Business executor có giới hạn hoặc API async thực sự | Tránh nghẽn EventLoop |
-| Kết quả `CompletableFuture` đã sẵn sàng, cần ghi response và cập nhật in-flight | `ctx.executor().execute(...)` | Đưa state per-Channel về đúng EventLoop |
-| Logging/metrics chuyên sâu | Cơ chế quan sát không chặn và có hạn mức | Tránh biến error path thành điểm nghẽn |
-| Chờ `sync()`/`await()` để tổ chức vòng đời server | Thread startup/shutdown, không phải EventLoop callback | Không tự chặn vòng lặp I/O |
+| Reading frames, parsing small headers, mutating Channel-local state | Channel's EventLoop | Preserves I/O ordering and avoids state contention |
+| `ChannelFuture` listener checking success/failure | Executor bound to future, short callback | Does not block the I/O path |
+| Blocking JDBC/HTTP, slow file reads, heavy computation | Bounded business executor or genuinely async API | Prevents stalling EventLoop |
+| `CompletableFuture` result ready, need to write response & update in-flight | `ctx.executor().execute(...)` | Returns per-Channel state changes to proper EventLoop |
+| Intensive logging/metrics | Non-blocking, bounded observability | Prevents error paths from becoming bottlenecks |
+| Waiting via `sync()`/`await()` for server lifecycle | Startup/shutdown thread, never EventLoop callback | Avoids blocking the I/O loop itself |
 
-**Quy tắc thực hành:** một future là **phương tiện chuyển kết quả**, không phải chính sách thread. Hãy chọn executor tường minh tại các **ranh giới** giữa tầng mạng và tầng nghiệp vụ.
+**Practical rule:** a future is a **result-carrying vehicle**, not a threading policy. Choose executors explicitly at the **boundaries** between networking and business logic.
 
-## 4. Chuyển ChannelFuture thành CompletableFuture<Void>
+## 4. Converting ChannelFuture to CompletableFuture<Void>
 
-Với một thao tác `bind`, `connect`, `write` hoặc `close`, `ChannelFuture` cung cấp tín hiệu hoàn tất I/O. Nếu mã điều phối của ứng dụng cần dùng `CompletionStage`, có thể tạo một adapter đơn giản:
+For `bind`, `connect`, `write`, or `close`, `ChannelFuture` supplies the I/O completion signal. If application orchestration needs `CompletionStage`, you can build a simple adapter:
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -170,37 +170,37 @@ public final class NettyFutures {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
-// Tạo ChannelFuture mà không chờ đồng bộ.
+// Create ChannelFuture without synchronous waiting.
 ChannelFuture writeFuture = ctx.writeAndFlush(outboundMessage);
 CompletableFuture<Void> completion =
         NettyFutures.toCompletable(writeFuture);
 
 completion.whenComplete((ignored, error) -> {
-    // Callback này KHÔNG mặc nhiên chạy trên business thread.
+    // This callback DOES NOT automatically run on a business thread.
     if (error != null) {
         recordWriteFailure(error);
     }
 });
 ~~~
 
-`outboundMessage` và `recordWriteFailure` trong ví dụ là giá trị/hàm ứng dụng chuẩn bị; cần theo dõi lỗi phù hợp với vòng đời connection.
+`outboundMessage` and `recordWriteFailure` in this example are provided by the application; handle errors in line with the connection lifecycle.
 
-**Ba giới hạn của adapter:**
+**Three limitations of the adapter:**
 
-1. Nó **chỉ phản ánh kết quả I/O**, không chuyển thành xác nhận nghiệp vụ từ peer.
-2. `result.cancel(...)` **không tự hủy thao tác Netty gốc**. Muốn truyền cancellation ngược cần thiết kế riêng, và không phải mọi thao tác đã gửi đều có thể hủy an toàn.
-3. Khi listener hoàn tất result trên EventLoop, callback `thenApply/whenComplete` (không `Async`) của `CompletableFuture` có thể chạy **ngay trong thread EventLoop**. Không gắn công việc nặng vào adapter chỉ vì giá trị trả về là một `CompletableFuture`.
+1. It **reflects only the I/O outcome**, not turning it into a business confirmation from the peer.
+2. `result.cancel(...)` **does not automatically cancel the underlying Netty operation**. Propagating cancellation backward requires explicit design, and not every dispatched operation can be safely cancelled.
+3. Because the listener completes `result` on the EventLoop, non-`Async` `thenApply/whenComplete` callbacks on `CompletableFuture` may run **right on the EventLoop thread**. Do not attach heavy work to the adapter merely because its return type is `CompletableFuture`.
 
-Nếu cần biểu diễn cả giá trị hoặc thông tin đối tượng `Channel`, có thể tạo `CompletableFuture<Channel>` và hoàn tất bằng `completed.channel()` khi thành công, nhưng cần xác định rõ “thành công” của bind/connect/write đang có ý nghĩa gì.
+If you also need a value or the `Channel` object, return `CompletableFuture<Channel>` and complete with `completed.channel()` on success, while still being clear about what "success" means for bind/connect/write.
 
-## 5. Chuyển CompletionStage<T> thành Netty Promise<T>
+## 5. Converting CompletionStage<T> to Netty Promise<T>
 
-Chiều ngược lại xảy ra khi một API dùng `CompletableFuture<T>`, nhưng tầng tích hợp Netty muốn trả `io.netty.util.concurrent.Future<T>` có listener được thực thi qua một `EventExecutor`.
+The reverse direction occurs when an API returns `CompletableFuture<T>`, while the Netty integration layer wants to return an `io.netty.util.concurrent.Future<T>` whose listeners run via an `EventExecutor`.
 
-Có thể tạo `Promise<T>` từ executor, rồi xếp thao tác hoàn tất promise lên executor đó:
+Create a `Promise<T>` from that executor and dispatch promise completion onto that executor:
 
 ~~~java
 import io.netty.util.concurrent.EventExecutor;
@@ -230,8 +230,8 @@ public final class StageToNetty {
                     }
                 });
             } catch (RejectedExecutionException rejected) {
-                // Executor đã shutdown: không thao tác trạng thái
-                // Channel ở thread này; chỉ đánh dấu promise lỗi.
+                // Executor already shut down: do not touch Channel state
+                // from this thread; simply fail the promise.
                 promise.tryFailure(rejected);
             }
         });
@@ -253,23 +253,23 @@ public final class StageToNetty {
 }
 ~~~
 
-Ở đoạn này, `Promise<T>` thuộc tầng tích hợp; mã trả về **Netty Future<T>`** cho consumer để consumer không tự ý hoàn tất kết quả. `trySuccess`/`tryFailure` xử lý trường hợp source và timeout/cancellation khác đã hoàn tất promise trước, tránh double-completion.
+Here, `Promise<T>` belongs to the integration layer; the method returns a **Netty `Future<T>`** to the consumer so the consumer cannot arbitrarily complete the result. `trySuccess`/`tryFailure` handle cases where another timeout/cancellation already completed the promise, preventing double completion.
 
-`executor.execute(...)` là thao tác **lập lịch**; nó không tạo thread mới nếu executor đã là một `EventLoop`. Chỉ đặt những thao tác ngắn trên EventLoop. Việc chuyển từ `CompletionStage` sang promise theo cách trên **không** tự dừng công việc gốc khi Netty future bị cancel, cũng không bảo đảm hoàn tất nếu executor bị shutdown giữa chừng. Với hệ thống nghiêm ngặt cần cơ chế deadline, lifecycle và xử lý trường hợp shutdown rõ ràng.
+`executor.execute(...)` is a **scheduling** operation; it does not spawn a new thread when the executor is already an `EventLoop`. Put only short work on the EventLoop. Adapting a `CompletionStage` to a promise this way **does not** stop the underlying work when the Netty future is cancelled, nor guarantee completion if the executor shuts down mid-flight. Strict systems need explicit deadlines, lifecycle handling, and shutdown paths.
 
-**Không dùng `ChannelPromise` thay cho business promise:** `ChannelPromise` có ý nghĩa gắn với một thao tác I/O trên Channel, đặc biệt khi viết outbound. Kết quả nghiệp vụ độc lập nên dùng `Promise<T>` hoặc `CompletableFuture<T>` rồi chuyển đổi ở ranh giới phù hợp.
+**Never use `ChannelPromise` in place of a business promise:** `ChannelPromise` carries semantics tied to a Channel I/O operation, especially outbound writes. Independent business results should use `Promise<T>` or `CompletableFuture<T>` and bridge at the appropriate boundary.
 
-## 6. Ví dụ end-to-end: Netty nhận request, service trả CompletableFuture
+## 6. End-to-End Example: Netty Receives Requests, Service Returns CompletableFuture
 
-Một thiết kế phù hợp là để tầng Netty **chỉ biết interface trả `CompletionStage`**, không biết cụ thể business service có dùng database, HTTP, cache hay executor nào. Business service cũng **không biết `ChannelHandlerContext`**.
+A clean design lets the Netty layer **depend only on an interface returning `CompletionStage`**, ignorant of whether the business service uses a database, HTTP, cache, or executor. Likewise, the business service **knows nothing about `ChannelHandlerContext`**.
 
-Giao thức demo: mỗi request là một dòng UTF-8 kết thúc bằng `\n`, kích thước tối đa 1.024 byte. `PING` trả `PONG\n`, `ECHO text` trả `text\n` và lệnh khác trả `ERR:UNKNOWN\n`. Tối đa **4 request đang xử lý trên một connection**. Nếu quá giới hạn hoặc business executor từ chối nhận task, trả `ERR:BUSY\n`.
+Demo protocol: each request is a UTF-8 line ending with `\n`, up to 1,024 bytes. `PING` returns `PONG\n`, `ECHO text` returns `text\n`, and any other command returns `ERR:UNKNOWN\n`. At most **4 in-flight requests per connection**. If over the limit or the business executor rejects the task, reply `ERR:BUSY\n`.
 
 ~~~text
                           EVENTLOOP
 TCP bytes → LineBasedFrameDecoder → StringDecoder → RequestHandler
                                                      │
-                                                     ├── kiểm tra in-flight <= 4
+                                                     ├── check in-flight <= 4
                                                      │
                                                      └── service.handleAsync(...)
                                                                  │
@@ -288,7 +288,7 @@ TCP bytes → LineBasedFrameDecoder → StringDecoder → RequestHandler
                     outbound bytes
 ~~~
 
-### 6.1. Server Java 17 + Netty 4.x
+### 6.1. Java 17 + Netty 4.x Server
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -319,14 +319,14 @@ public final class AsyncLineServer {
     static final int MAX_FRAME_BYTES = 1024;
     static final int MAX_IN_FLIGHT_PER_CHANNEL = 4;
 
-    // Service không biết Channel, EventLoop hoặc ByteBuf.
+    // Service knows nothing about Channel, EventLoop, or ByteBuf.
     @FunctionalInterface
     interface RequestService {
         CompletionStage<String> handleAsync(String request);
     }
 
     public static void main(String[] args) throws InterruptedException {
-        // Hàng đợi hữu hạn và AbortPolicy cho phép từ chối khi quá tải.
+        // Bounded queue and AbortPolicy allow rejecting under overload.
         ThreadPoolExecutor businessExecutor = new ThreadPoolExecutor(
                 2, 4, 30, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(128),
@@ -351,13 +351,13 @@ public final class AsyncLineServer {
                         }
                     })
                     .bind("127.0.0.1", 9000)
-                    .sync() // Main thread; không gọi trong EventLoop.
+                    .sync() // Main thread; never call inside EventLoop.
                     .channel();
 
             System.out.println("Netty async server on 127.0.0.1:9000");
             listening.closeFuture().sync();
         } finally {
-            // Demo lifecycle: từ chối task mới và chờ hữu hạn.
+            // Demo lifecycle: reject new tasks and wait boundedly.
             businessExecutor.shutdown();
             if (!businessExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
                 businessExecutor.shutdownNow();
@@ -368,8 +368,8 @@ public final class AsyncLineServer {
     }
 
     private static String processCommand(String input) {
-        // Demo nhẹ; với JDBC/blocking thật, công việc chạy ở
-        // businessExecutor thay vì chiếm EventLoop.
+        // Lightweight demo; for real blocking JDBC, work runs on
+        // businessExecutor instead of occupying the EventLoop.
         if ("PING".equals(input)) {
             return "PONG";
         }
@@ -385,7 +385,7 @@ public final class AsyncLineServer {
                 new LineBasedFrameDecoder(MAX_FRAME_BYTES));
         pipeline.addLast("textIn",
                 new StringDecoder(StandardCharsets.UTF_8));
-        // Outbound từ RequestHandler chạy ngược tới StringEncoder.
+        // Outbound from RequestHandler travels backward to StringEncoder.
         pipeline.addLast("textOut",
                 new StringEncoder(StandardCharsets.UTF_8));
         pipeline.addLast("requests",
@@ -396,7 +396,7 @@ public final class AsyncLineServer {
             extends SimpleChannelInboundHandler<String> {
 
         private final RequestService service;
-        // Handler instance mới mỗi child Channel; chỉ EventLoop sửa state.
+        // New handler instance per child Channel; only EventLoop mutates state.
         private int inFlight;
 
         RequestHandler(RequestService service) {
@@ -415,8 +415,8 @@ public final class AsyncLineServer {
             inFlight++;
             CompletionStage<String> work;
             try {
-                // Chỉ gọi API trả stage; implementation phải
-                // không chặn thread gọi là EventLoop.
+                // Only invokes stage-returning API; implementation must not
+                // block the calling EventLoop thread.
                 work = service.handleAsync(request);
                 if (work == null) {
                     throw new IllegalStateException("null CompletionStage");
@@ -431,15 +431,15 @@ public final class AsyncLineServer {
                 return;
             }
 
-            // whenComplete có thể chạy trên business thread,
-            // hoặc inline nếu stage đã hoàn thành.
+            // whenComplete may run on a business thread,
+            // or inline if the stage is already complete.
             work.whenComplete((result, error) -> {
                 try {
                     ctx.executor().execute(() -> {
-                        // Trở lại EventLoop để cập nhật state per Channel.
+                        // Back on the EventLoop to mutate per-Channel state.
                         inFlight--;
 
-                        // Client có thể disconnect trong lúc service chạy.
+                        // Client may have disconnected while service ran.
                         if (!ctx.channel().isActive()) {
                             return;
                         }
@@ -452,8 +452,8 @@ public final class AsyncLineServer {
                         }
                     });
                 } catch (RejectedExecutionException shutdown) {
-                    // EventLoop đang tắt: không tự sửa inFlight
-                    // hoặc ghi Channel từ worker thread.
+                    // EventLoop is shutting down: do not mutate inFlight
+                    // or write to Channel from a worker thread.
                 }
             });
         }
@@ -468,60 +468,60 @@ public final class AsyncLineServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Production: ghi metric/log có kiểm soát, không lộ secret.
+            // Production: bounded metrics/logging, no secret exposure.
             ctx.close();
         }
     }
 }
 ~~~
 
-**Những bảo đảm mà ví dụ cố ý giữ:**
+**Guarantees intentionally upheld by the example:**
 
-1. `RequestHandler` mới được tạo cho **mỗi child Channel**; `inFlight` chỉ được thay đổi trên EventLoop của child đó. Không cần khóa cho biến này trong cấu hình pipeline mặc định.
-2. `RequestService` là interface nhận `String`, không giữ reference tới `ChannelHandlerContext` hay `ByteBuf`; service có thể dùng `CompletableFuture`, nhưng chính implementation phải bảo đảm trả stage **nhanh, không blocking**.
-3. `ThreadPoolExecutor` có queue hữu hạn và `AbortPolicy`, nên quá tải có thể từ chối task thay vì giữ vô hạn request trong bộ nhớ.
-4. Completion được đưa về `ctx.executor().execute(...)` để cập nhật `inFlight` và quyết định response trên EventLoop, kể cả khi future đã hoàn tất ngay khi `whenComplete` được gắn.
-5. Handler kiểm tra `isActive()` trước khi gửi. Nếu client đã đóng trong lúc service chạy, ví dụ bỏ response.
-6. `StringDecoder` chuyển inbound `ByteBuf` thành `String`; phần business không cầm buffer reference-counted. `StringEncoder` tạo outbound bytes; write completion được theo dõi qua `CLOSE_ON_FAILURE`.
-7. Các lỗi công khai được ánh xạ thành mã cố định; không gửi nội dung exception của database/transport cho client.
+1. A new `RequestHandler` is created **per child Channel**; `inFlight` is mutated only on that child's EventLoop. No locking is needed for this field under the default pipeline setup.
+2. `RequestService` is an interface taking `String`, holding no reference to `ChannelHandlerContext` or `ByteBuf`; the service may use `CompletableFuture`, yet the implementation itself must ensure returning the stage is **fast and non-blocking**.
+3. `ThreadPoolExecutor` uses a bounded queue and `AbortPolicy`, so overload rejects tasks rather than buffering unbounded requests in RAM.
+4. Completion is dispatched back to `ctx.executor().execute(...)` to update `inFlight` and decide the response on the EventLoop, even if the future was already complete when `whenComplete` was attached.
+5. The handler checks `isActive()` before sending. If the client closed while the service ran, the example drops the response.
+6. `StringDecoder` turns inbound `ByteBuf` into `String`; business code holds no reference-counted buffers. `StringEncoder` produces outbound bytes; write completion is watched via `CLOSE_ON_FAILURE`.
+7. Public errors are mapped to fixed codes; internal database/transport exception messages are never leaked to clients.
 
-**Giới hạn của demo:** logic `PING`/`ECHO` rất nhẹ và trong thực tế có thể xử lý ngay trên EventLoop mà không cần pool. Pool ở đây để minh họa ranh giới khi thay bằng công việc **thật sự blocking/nặng**. Mã chưa thực hiện authentication, TLS, total connection quota, timeout nghiệp vụ hoặc graceful drain mọi child. `MAX_IN_FLIGHT_PER_CHANNEL` không thay thế quota toàn server và watermark outbound.
+**Demo limitations:** `PING`/`ECHO` logic is trivial and in practice could run directly on the EventLoop without a pool. The pool here illustrates the boundary for when you substitute **genuinely blocking/heavy** work. The code lacks authentication, TLS, server-wide connection quotas, business timeouts, or graceful draining of all children. `MAX_IN_FLIGHT_PER_CHANNEL` does not replace server-wide quotas and outbound watermarks.
 
-### 6.2. Vì sao không viết thế này?
+### 6.2. Why Not Write It Like This?
 
 ~~~java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, String request) throws Exception {
 
-    // PHẢN VÍ DỤ 1: chặn EventLoop để lấy kết quả.
+    // COUNTEREXAMPLE 1: blocks EventLoop waiting for result.
     String result = service.handleAsync(request)
             .toCompletableFuture().get();
     ctx.writeAndFlush(result + "\n");
 
-    // PHẢN VÍ DỤ 2: nếu callback chạy trên business thread,
-    // truy cập state per-channel trực tiếp sẽ gây race.
+    // COUNTEREXAMPLE 2: if callback runs on business thread,
+    // accessing per-channel state directly causes a race.
     service.handleAsync(request).whenComplete((reply, error) -> {
-        perChannelCounter++;  // Không bảo đảm chạy ở EventLoop.
+        perChannelCounter++;  // Not guaranteed to run on EventLoop.
         ctx.writeAndFlush(reply + "\n");
     });
 }
 ~~~
 
-`get()`/`join()` chặn EventLoop, làm các connection cùng loop phải đợi; nếu kết quả phụ thuộc vào công việc cần chính EventLoop đó hoàn thành, nguy cơ deadlock đặc biệt rõ. Với phản ví dụ thứ hai, Netty cho phép thao tác ghi từ thread khác trong nhiều trường hợp, nhưng **biến trạng thái do handler sở hữu** vẫn cần được điều phối; ghi và cập nhật trạng thái trong cùng callback trên EventLoop giúp hợp đồng rõ ràng hơn.
+`get()`/`join()` blocks the EventLoop, stalling connections sharing the loop; if the result depends on work needing that exact EventLoop to complete, deadlock risk is acute. In the second counterexample, Netty permits writes from other threads in many cases, yet **handler-owned state variables** still need coordination; updating state and writing in the same callback on the EventLoop keeps the contract clear.
 
-## 7. Cancellation, timeout và kết quả đến muộn
+## 7. Cancellation, Timeouts, and Late Results
 
-Một future bị hủy **không đồng nghĩa** socket đã đóng, truy vấn database ngừng ngay hoặc remote service hủy request. Phải phân biệt:
+A cancelled future **does not mean** the socket closed, the database query stopped immediately, or the remote service cancelled the request. Distinguish:
 
-- **Hủy trạng thái chờ:** `CompletableFuture.cancel(false)` chuyển future sang trạng thái cancelled; không tự ngắt một tác vụ đang chạy như kỳ vọng từ `FutureTask`.
-- **Hủy nguồn công việc:** cần API cancellation riêng của database/HTTP client hoặc cơ chế interruption hợp lệ; nhiều thao tác I/O đã gửi không thể thu hồi.
-- **Đóng Channel:** `ctx.close()` ngăn tiếp tục giao tiếp trên connection đó, nhưng tác vụ business đang chạy vẫn cần quản lý riêng.
-- **Kết quả về muộn:** client có thể đã disconnect hoặc timeout trong lúc service xử lý; callback phải kiểm tra trạng thái và request identity trước khi ghi response.
+- **Cancelling wait state:** `CompletableFuture.cancel(false)` puts the future in cancelled state; it does not interrupt a running task as expected from `FutureTask`.
+- **Cancelling the work source:** requires database/HTTP client cancellation APIs or proper interruption; many already-sent I/O operations cannot be retracted.
+- **Closing the Channel:** `ctx.close()` prevents further communication on that connection, yet running business tasks still need separate management.
+- **Late results:** the client may have disconnected or timed out while the service processed; callbacks must check status and request identity before writing a response.
 
-`CompletableFuture.orTimeout(duration, unit)` làm future hoàn tất ngoại lệ khi quá thời hạn, còn `completeOnTimeout(value, duration, unit)` cung cấp giá trị fallback. **Chúng không tự buộc tác vụ nền dừng lại.** Cần tránh áp dụng `orTimeout` trực tiếp trên một `CompletableFuture` đang được chia sẻ cho nhiều consumer nếu họ có hợp đồng timeout khác nhau.
+`CompletableFuture.orTimeout(duration, unit)` completes the future exceptionally when the deadline expires, whereas `completeOnTimeout(value, duration, unit)` supplies a fallback value. **Neither forces background work to stop.** Avoid applying `orTimeout` directly to a `CompletableFuture` shared by multiple consumers with different timeout contracts.
 
-Ví dụ timeout cho **một request**, dùng stage phụ:
+Per-request timeout example using a dependent stage:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -530,8 +530,8 @@ import java.util.function.Function;
 
 CompletionStage<String> original = service.handleAsync(command);
 
-// Tạo dependent stage rồi áp dụng timeout cho góc nhìn request này,
-// không hoàn tất cưỡng bức original nếu original được chia sẻ.
+// Create a dependent stage and apply timeout to this request's view,
+// without forcibly completing original if original is shared.
 CompletableFuture<String> withDeadline = original
         .thenApply(Function.identity())
         .toCompletableFuture()
@@ -551,15 +551,15 @@ withDeadline.whenComplete((value, error) -> {
 });
 ~~~
 
-Đây là đoạn **minh họa** trong một handler có `ctx`, `command` và `service`; code hoàn chỉnh phải kết hợp đếm request in-flight, xử lý executor shutdown, cancellation thật của nguồn và write future. `orTimeout` có thể khiến callback chạy trên một thread do cơ chế timeout của JDK kích hoạt; vì thế **vẫn phải đưa thao tác Channel về EventLoop**. Timeout không bảo đảm nguồn công việc sẽ không tiếp tục chạy hoặc tạo side effect sau khi response timeout đã gửi.
+This is an **illustrative** snippet inside a handler with `ctx`, `command`, and `service`; complete code must combine in-flight counting, executor shutdown handling, actual source cancellation, and write futures. `orTimeout` can cause the callback to run on a JDK timeout thread; hence **Channel operations still must be dispatched back to the EventLoop**. Timeout does not guarantee the work source stops running or stops creating side effects after the timeout reply is sent.
 
-### Cạnh tranh hoàn tất và chỉ gửi một response
+### Completion Races and Sending Only One Response
 
-Một request có thể có nhiều đường kết thúc: service thành công, service thất bại, timeout hoặc client disconnect. Nếu tự cài đặt nhiều callback độc lập gửi response, bạn có thể gửi **hai response cho cùng request**. Hãy gom các đường kết thúc vào **một future đại diện kết quả cuối** hoặc một trạng thái hoàn tất atomic, sau đó chỉ gửi response ở **một nơi**. Cần request ID để đối chiếu nếu giao thức cho phép nhiều request in-flight.
+One request can end in multiple ways: service succeeds, service fails, timeout, or client disconnects. If you write independent callbacks that each send a response, you risk sending **two responses for the same request**. Funnel all completion paths into **one future representing the final outcome** or an atomic completion state, and emit the response in **one place**. Use request IDs for correlation whenever the protocol permits multiple in-flight requests.
 
-## 8. Thứ tự response khi hoàn tất bất đồng bộ
+## 8. Response Ordering Under Asynchronous Completion
 
-Một EventLoop xử lý các callback `channelRead` theo thứ tự nhận event, nhưng các request được giao cho pool có thể hoàn tất **không theo thứ tự đến**:
+An EventLoop runs `channelRead` callbacks in event arrival order, yet requests dispatched to a pool can finish **out of arrival order**:
 
 ~~~text
 TCP input:          request A ---------- request B
@@ -568,61 +568,61 @@ Service finish:                       B ----------- A
 Outbound response:                    B ----------- A
 ~~~
 
-Nếu giao thức có **correlation ID**, client có thể ghép mỗi response với request tương ứng. Nếu giao thức yêu cầu response **đúng thứ tự request**, ứng dụng phải xây hàng đợi thứ tự trên từng Channel (có giới hạn bộ nhớ, timeout, cleanup), hoặc chỉ cho phép một request in-flight tại một thời điểm.
+If the protocol carries **correlation IDs**, the client matches each response to its request. If the protocol demands responses **in exact request order**, the application must maintain a per-Channel reordering queue (with bounded memory, timeouts, and cleanup) or allow only one in-flight request at a time.
 
-Ví dụ demo `AsyncLineServer` nhận nhiều dòng nhưng **không gắn request ID**, nên nếu service xử lý bất đồng bộ chậm nhanh khác nhau, thứ tự response có thể khác thứ tự request. Đối với TCP line protocol không có ID, nên áp dụng một trong hai chính sách có tài liệu rõ ràng: `MAX_IN_FLIGHT_PER_CHANNEL = 1` (xử lý tuần tự) hoặc mở rộng wire format để có request ID.
+Demo `AsyncLineServer` accepts multiple lines **without request IDs**, so if async processing takes varying durations, response order can differ from request order. For an ID-less TCP line protocol, pick and document one of two explicit policies: `MAX_IN_FLIGHT_PER_CHANNEL = 1` (sequential handling) or extending the wire format with request IDs.
 
-**Không giải quyết thứ tự bằng cách gọi `join()` ngay sau `supplyAsync`**: nó chỉ tạo blocking tại EventLoop, đánh mất lợi ích của Netty.
+**Never solve ordering by calling `join()` right after `supplyAsync`**: that just blocks the EventLoop and forfeits Netty's benefits.
 
-## 9. ByteBuf ownership và Future: đừng giữ dữ liệu đã được release
+## 9. ByteBuf Ownership and Futures: Do Not Hold Already-Released Data
 
-Một ranh giới ít hiển nhiên là giữ `ByteBuf` qua callback `CompletableFuture`. Xem phản ví dụ:
+A subtler boundary is keeping a `ByteBuf` across a `CompletableFuture` callback. Counterexample:
 
 ~~~java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf input) {
     serviceAsync().whenComplete((result, error) -> {
-        // NGUY HIỂM: SimpleChannelInboundHandler<ByteBuf>
-        // có thể đã auto-release input khi callback kết thúc.
+        // DANGEROUS: SimpleChannelInboundHandler<ByteBuf>
+        // may already have auto-released input when callback exited.
         parseBytes(input);
     });
 }
 ~~~
 
-`SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release inbound `ByteBuf` sau `channelRead0`. Khi callback async chạy, buffer có thể không còn hợp lệ. Giải pháp thường tốt nhất là **decode/copy thành một DTO hoặc `byte[]` có vòng đời độc lập** trước khi giao việc. Nếu thật sự muốn giữ cùng `ByteBuf`, phải `retain()` trước khi trả về và `release()` đúng một lần ở nhánh thành công/thất bại/cancel của tác vụ sau cùng.
+`SimpleChannelInboundHandler<ByteBuf>` auto-releases inbound `ByteBuf` after `channelRead0` by default. By the time the async callback executes, the buffer may no longer be valid. Usually the cleanest fix is to **decode/copy into an independent DTO or `byte[]`** before dispatching work. If you genuinely want to keep the same `ByteBuf`, `retain()` before returning and `release()` exactly once across success/failure/cancellation of the downstream task.
 
 ~~~java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf input) {
-    // Chuyển ByteBuf thành byte[] độc lập trong lúc buffer còn hợp lệ.
+    // Copy ByteBuf into an independent byte[] while buffer is valid.
     byte[] payload = new byte[input.readableBytes()];
     input.getBytes(input.readerIndex(), payload);
 
     CompletionStage<Result> work = service.processAsync(payload);
     work.whenComplete((value, error) -> {
-        // Không truy cập input; chỉ dùng dữ liệu độc lập hoặc value.
+        // Do not touch input; use only independent data or value.
         ctx.executor().execute(() -> finishRequest(ctx, value, error));
     });
 }
 ~~~
 
-`Result`, `service.processAsync` và `finishRequest` là các thành phần ứng dụng trong đoạn minh họa. Production phải giới hạn `payload.length` bằng frame decoder, giới hạn request đang xử lý và quản lý việc callback đến sau khi EventLoop đã shutdown.
+`Result`, `service.processAsync`, and `finishRequest` are application components in this snippet. Production code must bound `payload.length` via a frame decoder, limit in-flight requests, and handle callbacks arriving after EventLoop shutdown.
 
-Khi ứng dụng truyền một `ByteBuf` cho `ctx.writeAndFlush(buf)`, ownership outbound chuyển sang Netty theo hợp đồng thông thường: **không release buffer ngay sau khi gọi**. Việc hoàn tất `ChannelFuture` không phải lời mời release lại đối tượng đã chuyển ownership. Với test `EmbeddedChannel.readOutbound()`, buffer lấy ra lại thuộc ownership của test và cần được release sau assert.
+When passing a `ByteBuf` to `ctx.writeAndFlush(buf)`, outbound ownership transfers to Netty per normal rules: **never release the buffer right after calling**. Completing the `ChannelFuture` is not a cue to re-release an object whose ownership already transferred. In `EmbeddedChannel.readOutbound()` tests, the retrieved buffer belongs to the test and must be released after asserting.
 
-## 10. Lỗi CompletableFuture không đồng nghĩa exceptionCaught của pipeline
+## 10. CompletableFuture Failure Does Not Equal Pipeline exceptionCaught
 
-Một `CompletableFuture` thất bại có thể được biểu diễn bằng `CompletionException` hoặc exception nghiệp vụ trong completion stage; lỗi này **không tự động biến thành một `exceptionCaught()`** trong `ChannelPipeline`. Handler sở hữu adapter phải quyết định:
+A failed `CompletableFuture` may manifest as a `CompletionException` or business exception inside the completion stage; that error **does not automatically turn into an `exceptionCaught()`** in `ChannelPipeline`. The handler owning the adapter must decide:
 
-- Lỗi nghiệp vụ có thể phục hồi: trả mã lỗi giao thức đã định nghĩa, giữ connection nếu an toàn.
-- Timeout/quota: trả mã lỗi phù hợp, có thể đóng hoặc từ chối request mới.
-- Lỗi không dự đoán được: log/metric có kiểm soát, không lộ exception message, đóng hoặc phản hồi lỗi nội bộ.
-- Transport write failure: đăng ký `ChannelFutureListener`, đóng/cleanup theo kết quả I/O.
-- Lỗi từ TLS/codec: xử lý qua pipeline và event/future tương ứng, không chờ business future.
+- Recoverable business errors: return a defined protocol error code and keep the connection if safe.
+- Timeouts/quotas: return an appropriate error code, possibly closing or rejecting new requests.
+- Unexpected errors: bounded logging/metrics, never leak exception messages, close or send an internal error.
+- Transport write failures: register `ChannelFutureListener`, close/clean up per I/O outcome.
+- TLS/codec errors: handle via pipeline and corresponding events/futures without waiting on business futures.
 
-Ví dụ các hướng lỗi khác nhau:
+Illustration of distinct error paths:
 
 ~~~text
 Business exception ──────► CompletionStage exceptional
@@ -643,40 +643,40 @@ Decoder exception ───────► pipeline.exceptionCaught(...)
 
 TLS handshake failure ───► handshakeFuture/userEventTriggered
                                 │
-                       close, không trả plaintext
+                       close, never send plaintext
 ~~~
 
-Một `whenComplete` bị ném exception cũng có thể làm stage **được trả về từ `whenComplete`** thất bại; nếu bỏ qua stage đó, lỗi mới có thể bị mất dấu. Trong mã production, bảo đảm callback không ném không kiểm soát, hoặc quan sát completion của stage sau. Tránh biến lỗi gửi response thành vòng lặp cố gửi một response lỗi khác vô hạn.
+An exception thrown inside `whenComplete` can also fail the stage **returned by `whenComplete`**; ignoring that returned stage can swallow the new error. In production, ensure callbacks never throw uncontrolled exceptions or observe the downstream stage's completion. Avoid turning a response-write failure into an infinite loop trying to write yet another error response.
 
-## 11. Backpressure và giới hạn hàng đợi: Future không phải bộ điều tiết tải
+## 11. Backpressure and Queue Limits: Futures Are Not Load Regulators
 
-Dù tất cả request đều trả về `CompletableFuture`, hệ thống có thể bị quá tải nếu liên tục tạo hàng triệu future:
+Even if every request returns a `CompletableFuture`, the system can overload if millions of futures are spawned continuously:
 
-- `ThreadPoolExecutor` với queue vô hạn giữ request và object trong RAM.
-- Mỗi Channel có outbound buffer có thể tăng nếu peer đọc chậm.
-- Completion callback có thể xếp quá nhiều task lên EventLoop.
-- Một request in-flight giữ state, metadata, buffer đã copy hoặc resource ở backend.
-- Callback hoàn tất có thể chạy sau khi request đã timeout, khiến tài nguyên tiếp tục bị chiếm.
+- `ThreadPoolExecutor` with an unbounded queue keeps requests and objects in RAM.
+- Each Channel's outbound buffer can grow when peers read slowly.
+- Completion callbacks can flood the EventLoop task queue.
+- Each in-flight request retains state, metadata, copied buffers, or backend resources.
+- Completion callbacks can run after request timeout, prolonging resource retention.
 
-Vì vậy cần **nhiều lớp giới hạn**:
+Therefore enforce **multiple layers of limits**:
 
-| Giới hạn | Cơ chế gợi ý | Không thay thế được |
+| Limit | Recommended Mechanism | What It Does Not Replace |
 | --- | --- | --- |
-| Tối đa request in-flight mỗi Channel | Counter/state trên EventLoop | Quota tổng server |
-| Tổng tác vụ nghiệp vụ | Bounded executor hoặc semaphore | Kích thước pending outbound |
-| Outbound bytes | `WriteBufferWaterMark` và `Channel.isWritable()` | Queue ở tầng ứng dụng |
-| Inbound load | `AUTO_READ` hoặc read-on-demand theo giao thức | Quy trình resume để tránh kẹt |
-| Deadline | Timeout future và cancellation nguồn nếu có | Đảm bảo side effect đã rollback |
-| Connection/TLS | Admission control, handshake timeout, rate limit | Kiểm soát payload/frame |
-| Payload memory | Frame decoder có giới hạn, copy/retain hợp lý | Thời gian xử lý backend |
+| Max in-flight requests per Channel | Counter/state on EventLoop | Server-wide quota |
+| Total business tasks | Bounded executor or semaphore | Pending outbound size |
+| Outbound bytes | `WriteBufferWaterMark` and `Channel.isWritable()` | Application-layer queues |
+| Inbound load | `AUTO_READ` or read-on-demand per protocol | Resume procedure to avoid stalls |
+| Deadlines | Future timeouts and source cancellation where available | Guaranteeing side effects rolled back |
+| Connections/TLS | Admission control, handshake timeout, rate limit | Payload/frame validation |
+| Payload memory | Bounded frame decoders, sensible copy/retain | Backend processing latency |
 
-**Cảnh báo về `AUTO_READ=false`:** Netty ngừng tự kích hoạt các lần đọc tiếp theo theo cấu hình, nhưng dữ liệu vẫn có thể nằm trong kernel buffer hoặc đã đến trước đó. Đừng tắt đọc mà quên quy tắc `read()`/bật lại; cần thiết kế để không tự tạo deadlock protocol.
+**Warning on `AUTO_READ=false`:** Netty stops automatically triggering subsequent reads per configuration, yet data may still sit in kernel buffers or have arrived earlier. Never disable auto-read without a clear `read()`/re-enable policy, or you risk creating a protocol deadlock.
 
-`isWritable() == true` cũng không phải bằng chứng peer đã xử lý dữ liệu. Nó là tín hiệu điều tiết outbound theo cơ chế buffer, không phải ACK tầng ứng dụng.
+`isWritable() == true` is also not proof the peer processed data. It is an outbound buffer throttling signal, not an application-layer ACK.
 
-## 12. Kiểm thử bằng EmbeddedChannel và CompletableFuture do test điều khiển
+## 12. Testing with EmbeddedChannel and Test-Controlled CompletableFutures
 
-`EmbeddedChannel` cho phép test callback và thứ tự pipeline mà **không cần socket thật hoặc sleep**. Với một `RequestService` trả về `CompletableFuture` do test sở hữu, ta điều khiển thời điểm hoàn tất để kiểm tra tính bất đồng bộ.
+`EmbeddedChannel` lets you test callbacks and pipeline ordering **without real sockets or sleeps**. With a `RequestService` returning a test-owned `CompletableFuture`, you control exactly when completion happens to verify asynchrony.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -692,7 +692,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AsyncLineServerTest {
 
     @Test
-    void khongTraLoiTruocKhiCompletableFutureHoanTat() {
+    void doesNotReplyBeforeCompletableFutureCompletes() {
         CompletableFuture<String> pending = new CompletableFuture<>();
         AsyncLineServer.RequestService service = request -> pending;
 
@@ -702,14 +702,14 @@ class AsyncLineServerTest {
         try {
             ch.writeInbound(Unpooled.copiedBuffer(
                     "PI", StandardCharsets.UTF_8));
-            assertNull(ch.readOutbound()); // Chưa đủ frame.
+            assertNull(ch.readOutbound()); // Incomplete frame.
 
             ch.writeInbound(Unpooled.copiedBuffer(
                     "NG\n", StandardCharsets.UTF_8));
-            assertNull(ch.readOutbound()); // Đã có frame, nhưng service pending.
+            assertNull(ch.readOutbound()); // Complete frame, yet service pending.
 
             pending.complete("PONG");
-            ch.runPendingTasks();           // Completion được xếp lên executor.
+            ch.runPendingTasks();           // Completion queued onto executor.
             assertEquals("PONG\n", readString(ch));
             assertNull(ch.readOutbound());
         } finally {
@@ -718,7 +718,7 @@ class AsyncLineServerTest {
     }
 
     @Test
-    void loiNghiepVuDuocChuyenThanhMaLoiOnDinh() {
+    void businessErrorMapsToStableErrorCode() {
         CompletableFuture<String> pending = new CompletableFuture<>();
         EmbeddedChannel ch = new EmbeddedChannel();
         AsyncLineServer.installPipeline(
@@ -733,14 +733,14 @@ class AsyncLineServerTest {
             ch.runPendingTasks();
 
             assertEquals("ERR:INTERNAL\n", readString(ch));
-            assertTrue(ch.isOpen()); // Demo giữ connection khi service lỗi.
+            assertTrue(ch.isOpen()); // Demo keeps connection open on service error.
         } finally {
             ch.finishAndReleaseAll();
         }
     }
 
     @Test
-    void quaGioiHanInFlightThiTuChoiThemRequest() {
+    void rejectsExtraRequestsBeyondInFlightLimit() {
         CompletableFuture<String> pending = new CompletableFuture<>();
         EmbeddedChannel ch = new EmbeddedChannel();
         AsyncLineServer.installPipeline(
@@ -752,7 +752,7 @@ class AsyncLineServerTest {
                         "PING\n", StandardCharsets.UTF_8));
             }
 
-            // 4 request pending; request thứ 5 bị từ chối.
+            // 4 requests pending; 5th request is rejected.
             assertEquals("ERR:BUSY\n", readString(ch));
             assertNull(ch.readOutbound());
         } finally {
@@ -766,73 +766,73 @@ class AsyncLineServerTest {
         try {
             return out.toString(StandardCharsets.UTF_8);
         } finally {
-            out.release(); // Test sở hữu buffer do readOutbound trả về.
+            out.release(); // Test owns buffer returned by readOutbound.
         }
     }
 }
 ~~~
 
-Trong hai test đầu, việc gọi `runPendingTasks()` thể hiện callback đã đưa công việc về executor của `EmbeddedChannel` thay vì gửi response trực tiếp trên thread hoàn tất service. Không cần `Thread.sleep()` hay đoán thời gian worker pool.
+In the first two tests, calling `runPendingTasks()` demonstrates that the callback dispatched work back onto `EmbeddedChannel`'s executor rather than sending the response directly on the service-completing thread. No `Thread.sleep()` or guessing worker-pool timing is needed.
 
-Test thứ ba chứng minh giới hạn **per-Channel**; nó không chứng minh server có tổng quota hay pool được giới hạn. Với test shutdown, nên hoàn tất/cancel các pending future sau khi đóng channel và kiểm tra không có ghi dữ liệu muộn hoặc rò rỉ tài nguyên.
+The third test proves the **per-Channel** limit; it does not prove server-wide quotas or pool bounds. For shutdown tests, complete/cancel pending futures after closing the channel and assert no late writes or resource leaks occur.
 
-### Những gì EmbeddedChannel không chứng minh
+### What EmbeddedChannel Does Not Prove
 
-`EmbeddedChannel` dùng in-memory event loop, không phải NIO `Selector` với nhiều TCP socket. Cần integration/load test để đánh giá:
+`EmbeddedChannel` uses an in-memory event loop, not an NIO `Selector` managing many TCP sockets. Integration/load tests are required to evaluate:
 
-- Cạnh tranh giữa callback business ở thread ngoài và EventLoop thật.
-- Client disconnect trước khi service hoàn tất.
-- Timeout, cancellation và result tới muộn.
-- Ghi thất bại khi peer đóng hoặc nhận chậm.
-- Hàng nghìn request/future đồng thời và bounded executor bị quá tải.
-- TLS handshake, codec ở hai đầu và thứ tự phản hồi theo protocol.
-- Graceful shutdown khi vẫn còn future hoặc task đang chạy.
+- Contention between external-thread business callbacks and real EventLoops.
+- Client disconnecting before the service finishes.
+- Timeouts, cancellations, and late results.
+- Write failures when the peer closes or reads slowly.
+- Thousands of concurrent requests/futures and an overloaded bounded executor.
+- TLS handshakes, codecs on both sides, and protocol response ordering.
+- Graceful shutdown while futures or tasks are still running.
 
-## 13. Anti-pattern và phương án thay thế
+## 13. Anti-Patterns and Alternatives
 
-| Anti-pattern | Vì sao nguy hiểm | Thay thế |
+| Anti-Pattern | Why It Is Dangerous | Alternative |
 | --- | --- | --- |
-| `future.get()`/`join()` trong `channelRead0` | Chặn EventLoop, có thể deadlock | Callback/listener và completion bất đồng bộ |
-| `CompletableFuture.supplyAsync(...)` không chỉ định executor | Tải khó kiểm soát trên common pool | Executor có giới hạn do ứng dụng quản lý |
-| `thenApply(heavyWork)` sau khi bridge ChannelFuture | Có thể chạy trên EventLoop | `thenApplyAsync(heavyWork, boundedExecutor)` |
-| `whenComplete` của business sửa state handler trực tiếp | Callback có thể ở business thread | `ctx.executor().execute(...)` |
-| Dùng `EventLoop.execute(blockingWork)` để “offload” | Work vẫn chạy trên EventLoop | Offload thực sự sang worker pool/API non-blocking |
-| Giữ `ByteBuf` từ inbound callback sang future | Use-after-release hoặc leak | Copy DTO/bytes hoặc retain/release có chủ đích |
-| Cancel `CompletableFuture` rồi cho rằng DB tự rollback | Cancellation không phải giao dịch rollback | Deadline/cancellation nguồn và idempotency |
-| `orTimeout` trực tiếp trên future chung | Ảnh hưởng tới mọi consumer chia sẻ | Timeout trên dependent stage dành cho request |
-| Không kiểm tra `ChannelFuture.isSuccess()` | Mất lỗi outbound write | Listener kiểm tra failure, close/metric |
-| Không kiểm tra `channel.isActive()` khi kết quả về | Ghi vào connection đã đóng | Kiểm tra lifecycle trên EventLoop |
-| Không giới hạn số in-flight và executor queue | Tràn bộ nhớ khi traffic tăng | Counter, bounded queue, quota/backpressure |
-| Dùng callback completion tạo response hai lần | Timeout và success cạnh tranh | Một nguồn kết quả cuối, response một lần |
-| Cho rằng future write success là ACK nghiệp vụ | TCP/Netty không chứng minh remote commit | Correlation ID + application ACK |
+| `future.get()`/`join()` inside `channelRead0` | Blocks EventLoop, can deadlock | Callbacks/listeners and asynchronous completion |
+| `CompletableFuture.supplyAsync(...)` without executor | Uncontrolled load on common pool | Application-managed bounded executor |
+| `thenApply(heavyWork)` after bridging ChannelFuture | May run on EventLoop | `thenApplyAsync(heavyWork, boundedExecutor)` |
+| Business `whenComplete` mutating handler state directly | Callback may be on business thread | `ctx.executor().execute(...)` |
+| Using `EventLoop.execute(blockingWork)` to "offload" | Work still runs on EventLoop | Genuinely offload to worker pool / non-blocking API |
+| Holding `ByteBuf` from inbound callback into future | Use-after-release or leak | Copy DTO/bytes or deliberate retain/release |
+| Cancelling `CompletableFuture` assuming DB rolls back | Cancellation is not transaction rollback | Source deadlines/cancellation and idempotency |
+| Calling `orTimeout` directly on a shared future | Affects all shared consumers | Apply timeout to a request-specific dependent stage |
+| Ignoring `ChannelFuture.isSuccess()` | Silently drops outbound write errors | Listener checking failure, close/metrics |
+| Skipping `channel.isActive()` when result returns | Writes to closed connection | Check lifecycle on EventLoop |
+| Unbounded in-flight count and executor queue | Memory exhaustion under traffic spikes | Counters, bounded queues, quotas/backpressure |
+| Letting completion callbacks send two responses | Timeout and success race | Single terminal result source, reply once |
+| Treating write future success as business ACK | TCP/Netty does not prove remote commit | Correlation IDs + application ACKs |
 
-## 14. Tình huống thực tế: gateway xử lý lệnh thiết bị
+## 14. Practical Scenario: Gateway Processing Device Commands
 
-Một gateway Netty nhận lệnh từ 8.000 thiết bị TCP. Mỗi lệnh được decode theo length-prefix, cần xác thực, ghi vào storage và trả ACK chỉ sau khi storage xác nhận. Các thiết bị có thể nhận chậm, reconnect và gửi nhiều lệnh liên tiếp.
+A Netty gateway receives commands from 8,000 TCP devices. Each command is length-prefix decoded, requires authentication, persists to storage, and returns an ACK only after storage confirms. Devices may read slowly, reconnect, and pipeline multiple commands.
 
-Thiết kế hợp lý:
+Sound design:
 
-1. `ChannelPipeline` đặt `SslHandler` trước framing/codec khi dùng TLS, sau đó auth và handler nghiệp vụ. Decoder có giới hạn frame để không tích lũy payload quá lớn.
-2. Handler nhận request đã parse, kiểm tra authentication và hạn mức per-Channel; không chạy JDBC blocking trên EventLoop.
-3. Storage adapter trả `CompletionStage<StoreResult>` hoặc được offload sang bounded executor. Business service không giữ `ChannelHandlerContext`.
-4. Completion được đưa về `channel.eventLoop().execute(...)` để cập nhật state phiên, kiểm tra request còn hợp lệ, gửi response và quan sát `ChannelFuture`.
-5. Nếu client đóng trước completion, cleanup request registry và tránh ghi vào channel cũ. Không nhận định storage “chưa ghi” chỉ vì client đã timeout; dùng idempotency key và chính sách reconcile.
-6. Với outbound congestion, quan sát `isWritable()` và điều tiết producer có hạn mức; không chỉ tạo thêm `CompletableFuture` để trì hoãn áp lực.
-7. Khi shutdown, đóng accept, ngừng nhận việc mới, drain/cancel công việc với deadline, đóng child rồi shutdown các executor. Không gọi `sync()/await()` trong EventLoop.
+1. `ChannelPipeline` places `SslHandler` before framing/codecs when TLS is enabled, followed by auth and business handlers. Decoders cap frame sizes so oversized payloads cannot accumulate.
+2. The handler receives parsed requests, checks authentication and per-Channel quotas; never runs blocking JDBC on the EventLoop.
+3. The storage adapter returns `CompletionStage<StoreResult>` or offloads to a bounded executor. The business service never retains `ChannelHandlerContext`.
+4. Completion is dispatched back to `channel.eventLoop().execute(...)` to update session state, check request validity, send the response, and observe `ChannelFuture`.
+5. If the client closes before completion, clean up the request registry and avoid writing to the old channel. Do not assume storage "did not write" just because the client timed out; use idempotency keys and a reconciliation policy.
+6. For outbound congestion, watch `isWritable()` and throttle producers boundedly; never spawn extra `CompletableFuture`s just to defer pressure.
+7. On shutdown, stop accepting, refuse new work, drain/cancel jobs with a deadline, close children, and shut down executors. Never call `sync()/await()` inside the EventLoop.
 
-Nếu gateway gửi ACK **ngay khi `ChannelFuture` của write thành công** mà chưa chờ storage, ACK có thể vi phạm ý nghĩa “đã ghi bền vững”. Future của **I/O** và future của **nghiệp vụ** là hai hợp đồng độc lập; chỉ business protocol mới xác định khi nào ACK được phép phát.
+If the gateway sent an ACK **as soon as the write `ChannelFuture` succeeded** without waiting for storage, the ACK would violate its "durably persisted" meaning. The **I/O** future and the **business** future are two independent contracts; only the business protocol defines when an ACK may be emitted.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`CompletableFuture` có đảm bảo mọi callback chạy trên một thread riêng không?** Không. Callback không `Async` có thể chạy trên thread hoàn tất future hoặc caller gắn callback.
-2. **Adapter `ChannelFuture → CompletableFuture` có tự offload tác vụ nặng không?** Không. Listener có thể hoàn tất future ngay trên Netty EventLoop.
-3. **Khi nào cần `thenApplyAsync(..., executor)`?** Khi phép biến đổi tốn CPU hoặc có khả năng chặn, phải chuyển khỏi EventLoop sang executor được kiểm soát.
-4. **Vì sao completion từ business service cần quay về EventLoop?** Để đồng bộ việc cập nhật trạng thái theo Channel và thực hiện response theo thứ tự điều phối rõ ràng.
-5. **`Promise.trySuccess` khác `setSuccess` thế nào?** `trySuccess` trả boolean nếu đã hoàn tất trước, giúp giải quyết race mà không ném lỗi do double-completion.
-6. **Cancel wrapper `CompletableFuture` có hủy kết nối hoặc thao tác write không?** Không tự động. Cancellation propagation phải thiết kế riêng.
-7. **`orTimeout` có bảo đảm truy vấn database dừng hẳn không?** Không. Nó làm future timeout; backend có thể tiếp tục.
-8. **Một `SimpleChannelInboundHandler<ByteBuf>` có thể giữ buffer tới khi future hoàn tất không?** Chỉ khi copy hoặc retain đúng và release cân bằng; không giữ raw input đã bị auto-release.
-9. **Nhiều request in-flight có bảo đảm response theo thứ tự nhận không?** Không nếu service hoàn tất khác thứ tự; cần correlation ID hoặc serialization.
-10. **`ChannelFuture` ghi thành công có đủ để báo lệnh thiết bị đã commit vào storage không?** Không; cần tín hiệu nghiệp vụ tương ứng.
+1. **Does `CompletableFuture` guarantee all callbacks run on a separate thread?** No. Non-`Async` callbacks may run on the thread completing the future or the caller attaching the callback.
+2. **Does a `ChannelFuture → CompletableFuture` adapter automatically offload heavy work?** No. The listener may complete the future right on the Netty EventLoop.
+3. **When do you need `thenApplyAsync(..., executor)`?** When the transformation is CPU-heavy or potentially blocking and must be moved off the EventLoop onto a controlled executor.
+4. **Why must business-service completions return to the EventLoop?** To synchronize per-Channel state mutations and serialize response emission cleanly.
+5. **How does `Promise.trySuccess` differ from `setSuccess`?** `trySuccess` returns a boolean if already completed earlier, resolving races without throwing double-completion errors.
+6. **Does cancelling the wrapper `CompletableFuture` cancel the connection or write operation?** Not automatically. Cancellation propagation must be explicitly designed.
+7. **Does `orTimeout` guarantee the database query stops completely?** No. It times out the future; the backend may keep running.
+8. **Can a `SimpleChannelInboundHandler<ByteBuf>` keep the buffer until a future completes?** Only if copied or properly retained and symmetrically released; never hold raw auto-released input.
+9. **Do multiple in-flight requests guarantee responses arrive in request order?** No if the service completes out of order; use correlation IDs or serialization.
+10. **Is a successful write `ChannelFuture` enough to report that a device command committed to storage?** No; an explicit business signal is required.
 
-**Ghi nhớ:** Khi tích hợp Netty Future/Promise với `CompletableFuture`, hãy chỉ rõ **nguồn hoàn tất**, **executor chạy từng callback**, **ranh giới EventLoop–business worker**, **lifecycle Channel**, **quy tắc cancellation/timeout**, **ownership ByteBuf** và **giới hạn tải**. Dùng future để truyền kết quả bất đồng bộ, không dùng nó để che giấu blocking, race condition hoặc thiếu xác nhận đầu-cuối.
+**Key takeaway:** When integrating Netty Futures/Promises with `CompletableFuture`, make explicit **the completion source**, **the executor running each callback**, **the EventLoop–business worker boundary**, **Channel lifecycle**, **cancellation/timeout rules**, **ByteBuf ownership**, and **load limits**. Use futures to carry asynchronous outcomes—never to hide blocking, race conditions, or missing end-to-end confirmation.

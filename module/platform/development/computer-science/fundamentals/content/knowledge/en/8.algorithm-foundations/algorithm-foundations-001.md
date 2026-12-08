@@ -1,83 +1,83 @@
-# Thuật toán là gì và cần mô tả những thông tin nào
+# What Is an Algorithm and What Information Must Be Described
 
-Khi một nền tảng học tập cần tìm bài giảng theo mã, xếp thứ tự khóa học hoặc kiểm tra điều kiện đăng ký, câu hỏi đầu tiên không nên là “viết bằng Python hay Java?”. Câu hỏi quan trọng hơn là: **bài toán yêu cầu kết quả gì, dữ liệu đầu vào là gì, và có phương pháp nào biến đầu vào thành kết quả đúng?**
+When a learning platform needs to look up a lesson by code, order courses, or check enrollment eligibility, the first question should not be “should we write this in Python or Java?”. A more important question is: **what result does the problem require, what is the input data, and what method transforms the input into the correct result?**
 
-**Thuật toán (algorithm)** là một phương pháp tính toán gồm các bước được mô tả đủ rõ để thực hiện theo một quy tắc, nhằm giải một lớp bài toán đã xác định. Trong trường hợp quen thuộc của thuật toán giải một bài toán hữu hạn, phương pháp cần cho biết **đầu vào, đầu ra, các bước xử lý, điều kiện kết thúc và lý do kết quả đáp ứng yêu cầu**.
+An **algorithm** is a computational method consisting of steps described clearly enough to be executed according to a rule, in order to solve a well-defined class of problems. In the familiar case of an algorithm solving a finite problem, the method must specify **inputs, outputs, processing steps, termination conditions, and why the result satisfies the requirements**.
 
-Một thuật toán không nhất thiết gắn với một ngôn ngữ lập trình cụ thể. Cùng cách tìm kiếm có thể được viết bằng Python, JavaScript, C hoặc mô tả bằng mã giả. Ngược lại, mã nguồn có thể chạy được mà vẫn không phải lời giải đúng cho bài toán đang đặt ra.
+An algorithm is not necessarily tied to a specific programming language. The same search method can be written in Python, JavaScript, C, or described in pseudocode. Conversely, source code may run without errors and still not be a correct solution to the problem being posed.
 
-Bài học này trả lời hai câu hỏi nền tảng:
+This lesson answers two foundational questions:
 
-1. **Khi nào một quy trình được xem là thuật toán có ý nghĩa?**
-2. **Muốn người khác hiểu, kiểm chứng, triển khai và đánh giá thuật toán, cần mô tả những thông tin nào?**
+1. **When is a procedure considered a meaningful algorithm?**
+2. **To enable others to understand, verify, implement, and evaluate an algorithm, what information must be described?**
 
-## 1. Từ yêu cầu thực tế đến một phương pháp tính toán
+## 1. From a Real-World Requirement to a Computational Method
 
-Xét yêu cầu:
+Consider the requirement:
 
-> “Khi người học nhập mã bài học, hãy tìm bài tương ứng trong danh sách và trả về vị trí của nó.”
+> “When a learner enters a lesson code, find the corresponding lesson in the list and return its position.”
 
-Yêu cầu tưởng đơn giản nhưng còn nhiều điểm mơ hồ:
+The requirement seems simple, yet it still has many ambiguities:
 
-- Danh sách có được **sắp xếp** không?
-- Mã có thể xuất hiện **nhiều lần** không? Nếu có, trả về vị trí nào?
-- Vị trí được đánh số từ **0 hay 1**?
-- Không tìm thấy mã thì trả gì?
-- Danh sách có thể **rỗng** không?
-- Mã là số nguyên, chuỗi ký tự hay một định danh có quy tắc chuẩn hóa riêng?
-- Bài toán chạy với vài chục hay hàng triệu bản ghi?
+- Is the list **sorted**?
+- Can a code appear **multiple times**? If so, which position should be returned?
+- Are positions indexed starting from **0 or 1**?
+- What should be returned if the code is not found?
+- Can the list be **empty**?
+- Is the code an integer, a character string, or an identifier with its own normalization rules?
+- Does the problem run on a few dozen or millions of records?
 
-Nếu hai người đưa ra các câu trả lời khác nhau, họ có thể viết hai chương trình đều đúng cú pháp nhưng cho **kết quả khác nhau trên cùng dữ liệu**. Vì vậy, trước khi trình bày thuật toán, cần làm rõ **đặc tả bài toán**.
+If two people give different answers, they may write two syntactically valid programs that produce **different results on the same data**. Therefore, before presenting an algorithm, we must clarify the **problem specification**.
 
-Một cách nhìn tổng quát:
+An overview:
 
 ~~~text
-Nhu cầu thực tế
+Real-world need
       |
       v
-Đặc tả: đầu vào, đầu ra, điều kiện đúng, giới hạn
+Specification: inputs, outputs, correctness conditions, constraints
       |
       v
-Thiết kế thuật toán: các bước và cách tổ chức dữ liệu
+Algorithm design: steps and data organization
       |
       v
-Chứng minh/lập luận: đúng? dừng? chi phí bao nhiêu?
+Proof/reasoning: correct? terminates? what cost?
       |
       v
-Triển khai bằng ngôn ngữ, thư viện, hệ thống cụ thể
+Implementation in a specific language, library, and system
       |
       v
-Kiểm thử, đo đạc, theo dõi kết quả thực tế
+Testing, benchmarking, and observing real-world results
 ~~~
 
-Các bước có thể lặp lại: khi đo thấy quá chậm, ta đổi cấu trúc dữ liệu hoặc thuật toán; khi phát hiện một trường hợp biên chưa rõ, ta quay lại đặc tả.
+These steps can iterate: when measurements show it is too slow, we change the data structure or algorithm; when an unclear edge case is discovered, we revisit the specification.
 
-## 2. Những đặc trưng cơ bản của thuật toán
+## 2. Fundamental Characteristics of an Algorithm
 
-Trong các tài liệu nhập môn, thuật toán thường được nhận diện qua **đầu vào, đầu ra, tính xác định của bước thực hiện, tính hữu hiệu và tính hữu hạn**. Cần hiểu các tiêu chí theo đúng phạm vi:
+In introductory texts, an algorithm is commonly identified through **input, output, definiteness of steps, effectiveness, and finiteness**. These criteria must be understood within their proper scope:
 
-| Đặc trưng | Câu hỏi kiểm tra | Ví dụ |
+| Characteristic | Check Question | Example |
 | --- | --- | --- |
-| **Đầu vào** (*input*) | Thuật toán nhận những dữ liệu nào, thuộc miền nào? | Danh sách mã và mã cần tìm. |
-| **Đầu ra** (*output*) | Kết quả hoặc tác dụng được đặc tả là gì? | Chỉ số đầu tiên của mã; hoặc thông báo không tìm thấy. |
-| **Bước thực hiện rõ ràng** | Ở mỗi trạng thái, biết phải thực hiện thao tác gì không? | So sánh phần tử ở giữa với mục tiêu rồi thu hẹp khoảng. |
-| **Tính hữu hiệu/khả thi của thao tác** | Các bước cơ bản có thể thực hiện trong mô hình tính toán đã chọn không? | Đọc phần tử theo chỉ số, so sánh, cộng hoặc gán biến. |
-| **Tính dừng cho bài toán hữu hạn** | Với mọi đầu vào hợp lệ, có kết thúc sau hữu hạn bước không? | Khoảng tìm kiếm giảm cho đến khi rỗng. |
-| **Tính đúng** | Nếu kết thúc, đáp án có thỏa đặc tả không? | Trả đúng vị trí đầu tiên hoặc giá trị không tìm thấy. |
+| **Input** | What data does the algorithm receive, and from what domain? | A list of codes and the target code to find. |
+| **Output** | What is the specified result or effect? | The first index of the code; or a not-found indicator. |
+| **Clear execution steps** | At each state, is it known what operation must be performed? | Compare the middle element with the target, then narrow the interval. |
+| **Effectiveness/feasibility of operations** | Can the basic steps be carried out in the chosen computational model? | Read an element by index, compare, add, or assign a variable. |
+| **Termination for finite problems** | For every valid input, does it finish in finitely many steps? | The search interval shrinks until it is empty. |
+| **Correctness** | If it finishes, does the answer satisfy the specification? | Returns the exact first position or the not-found value. |
 
-### 2.1. “Xác định” không nhất thiết nghĩa là không dùng ngẫu nhiên
+### 2.1. “Definiteness” Does Not Necessarily Mean Avoiding Randomness
 
-Một bước được mô tả rõ có thể là “rút một giá trị ngẫu nhiên theo phân phối đã chỉ định”. **Thuật toán ngẫu nhiên** (*randomized algorithm*) vẫn là thuật toán, dù kết quả hoặc số bước có thể khác giữa các lần chạy. Khi mô tả loại thuật toán này, phải nêu **nguồn ngẫu nhiên, phân phối và loại bảo đảm** (ví dụ xác suất sai hoặc thời gian kỳ vọng).
+A clearly described step can be “draw a random value according to a specified distribution.” A **randomized algorithm** is still an algorithm, even though its result or step count may differ across runs. When describing this type of algorithm, one must state **the source of randomness, the distribution, and the kind of guarantee** (for example, error probability or expected time).
 
-Do đó, cần phân biệt:
+Therefore, we should distinguish:
 
-- **Mô tả bước không mơ hồ**: quy tắc thực hiện đã được xác định.
-- **Thuật toán tất định (deterministic)**: với cùng đầu vào và trạng thái ban đầu, các bước và kết quả là như nhau trong mô hình.
-- **Thuật toán ngẫu nhiên**: một số lựa chọn phụ thuộc vào kết quả ngẫu nhiên theo quy tắc đã nêu.
+- **Unambiguous step description**: the execution rule is well-defined.
+- **Deterministic algorithm**: given the same input and initial state, the steps and result are identical within the model.
+- **Randomized algorithm**: some choices depend on random outcomes according to stated rules.
 
-### 2.2. Thuật toán hữu hạn và hệ thống hoạt động liên tục
+### 2.2. Finite Algorithms and Continuously Running Systems
 
-Với bài toán kiểu “nhận một danh sách hữu hạn, trả một đáp án”, ta thường yêu cầu **kết thúc với mọi đầu vào hợp lệ**. Tuy nhiên, một bộ xử lý sự kiện mạng hoặc dịch vụ web có thể chủ ý chạy liên tục:
+For problems of the form “receive a finite list, return an answer,” we typically require **termination on every valid input**. However, a network event processor or web service may intentionally run continuously:
 
 ~~~text
 while service_is_running:
@@ -85,147 +85,147 @@ while service_is_running:
     handle(event)
 ~~~
 
-Đây là một **vòng điều khiển dịch vụ** có thể kéo dài theo yêu cầu vận hành, không phải thuật toán giải một truy vấn đơn lẻ bắt buộc dừng toàn bộ dịch vụ. Để phân tích chính xác, ta có thể đặc tả **cách xử lý từng sự kiện**, các bảo đảm tiến triển và điều kiện ngừng dịch vụ riêng.
+This is a **service control loop** that may run as long as operations require, not an algorithm solving a single query that must halt the entire service. To analyze it accurately, we can specify **how each individual event is handled**, progress guarantees, and separate service shutdown conditions.
 
-Không nên dùng tiêu chí “phải dừng” một cách máy móc để bác bỏ mọi quy trình xử lý dòng dữ liệu hay hệ thống tương tác.
+One should not mechanically use the “must terminate” criterion to reject every stream-processing routine or interactive system.
 
-### 2.3. Thuật toán khác công thức và một danh sách mẹo
+### 2.3. An Algorithm Differs from a Formula and a List of Heuristics
 
-Một **công thức** như \(S=n(n+1)/2\) mô tả quan hệ giữa các giá trị. Ta có thể thiết kế thuật toán tính \(S\) bằng công thức đó hoặc cộng dồn từng số. Cả hai đều có thể đúng nhưng khác chi phí.
+A **formula** such as \(S=n(n+1)/2\) describes a relationship between values. We can design an algorithm to compute \(S\) using that formula or by accumulating each number one by one. Both can be correct, yet they differ in cost.
 
-Một **mẹo/heuristic** như “ưu tiên khóa học ngắn trước” có thể được hiện thực thành thuật toán rõ ràng, nhưng không tự bảo đảm tạo lộ trình học tốt nhất theo mọi tiêu chí. Muốn đánh giá, phải biết **mục tiêu tối ưu** và loại bảo đảm có hoặc không có.
+A **heuristic/rule of thumb** such as “prioritize shorter courses first” can be implemented as a clear algorithm, but it does not automatically guarantee producing the optimal learning path under every criterion. To evaluate it, we must know the **optimization objective** and what guarantees do or do not hold.
 
-Một tập lệnh mơ hồ như “tìm dữ liệu theo cách nhanh nhất” chưa đủ là mô tả thuật toán: nó không nói phải làm bước nào, thế nào là nhanh hay cách kiểm chứng.
+A vague set of instructions like “find the data in the fastest way” is not yet an algorithm description: it does not say what steps to take, what “fast” means, or how to verify it.
 
-## 3. Bài toán và thuật toán là hai đối tượng khác nhau
+## 3. Problem and Algorithm Are Two Different Objects
 
-**Bài toán** (*problem*) mô tả quan hệ mong muốn giữa đầu vào và đầu ra. **Thuật toán** (*algorithm*) mô tả một cách cụ thể để tạo ra đầu ra ấy.
+A **problem** describes the desired relationship between input and output. An **algorithm** describes one concrete way to produce that output.
 
-Với yêu cầu tìm kiếm chính xác:
+For an exact search requirement:
 
-- **Bài toán:** nhận một tập phần tử và một mục tiêu; trả lời mục tiêu có xuất hiện không, hoặc vị trí nào thỏa một quy tắc đã thống nhất.
-- **Thuật toán A:** duyệt tuần tự từng phần tử.
-- **Thuật toán B:** tìm nhị phân trên mảng đã sắp xếp.
-- **Thuật toán C:** tra cứu qua bảng băm được xây trước.
+- **Problem:** receive a collection of elements and a target; answer whether the target appears, or which position satisfies an agreed-upon rule.
+- **Algorithm A:** scan sequentially element by element.
+- **Algorithm B:** binary search on a sorted array.
+- **Algorithm C:** look up in a prebuilt hash table.
 
-Ba phương pháp có thể đáp ứng một đặc tả tương tự nhưng có **tiền điều kiện, cấu trúc dữ liệu và chi phí** khác nhau. Nếu danh sách chưa sắp xếp, tìm nhị phân không thể áp dụng trực tiếp mà vẫn bảo đảm đúng.
+All three methods can satisfy a similar specification while having different **preconditions, data structures, and costs**. If the list is unsorted, binary search cannot be applied directly and still guarantee correctness.
 
-### 3.1. Yêu cầu bắt buộc và lựa chọn thiết kế
+### 3.1. Mandatory Requirements and Design Choices
 
-| Phát biểu | Thuộc lớp nào? | Ý nghĩa |
+| Statement | Which Class? | Meaning |
 | --- | --- | --- |
-| “Không được trả vị trí sai.” | Yêu cầu tính đúng | Mọi thuật toán hợp lệ phải thỏa. |
-| “Nếu trùng mã, trả vị trí đầu tiên.” | Quy tắc đầu ra | Xác định kết quả duy nhất cần trả. |
-| “Dữ liệu đầu vào đã sắp xếp tăng không giảm.” | Tiền điều kiện hoặc ràng buộc đầu vào | Cho phép một số cách giải như tìm nhị phân. |
-| “Dùng tìm nhị phân.” | Lựa chọn thuật toán | Là phương án, trừ khi đã được yêu cầu riêng. |
-| “Dùng mảng Python `list`.” | Lựa chọn biểu diễn/triển khai | Có thể thay nếu giữ được yêu cầu và giả thiết chi phí. |
-| “Đáp ứng một ngưỡng độ trễ đo được dưới tải xác định.” | Yêu cầu chất lượng nếu đã được thống nhất | Phải kiểm thử trên điều kiện đo tương ứng. |
+| “Must never return a wrong position.” | Correctness requirement | Every valid algorithm must satisfy this. |
+| “If codes duplicate, return the first position.” | Output rule | Determines the unique result to return. |
+| “Input data is sorted in non-decreasing order.” | Precondition or input constraint | Enables certain approaches such as binary search. |
+| “Use binary search.” | Algorithm choice | An option, unless explicitly mandated separately. |
+| “Use a Python `list` array.” | Representation/implementation choice | Can be changed if requirements and cost assumptions hold. |
+| “Meet a measured latency threshold under a specified load.” | Quality requirement if agreed upon | Must be tested under the corresponding measurement conditions. |
 
-Đặt **phương án thiết kế** vào đặc tả như thể đó là yêu cầu có thể che khuất những lời giải tốt hơn. Ngược lại, thay đổi **quy tắc kết quả** mà không cập nhật đặc tả sẽ khiến kiểm thử và triển khai lệch nhau.
+Putting a **design choice** into the specification as if it were a requirement can obscure better solutions. Conversely, changing an **output rule** without updating the specification causes tests and implementation to diverge.
 
-## 4. Cần mô tả những thông tin gì cho một thuật toán?
+## 4. What Information Must Be Described for an Algorithm?
 
-Một mô tả hữu ích cho người học, lập trình viên và người kiểm thử thường có những nhóm thông tin sau:
+A description useful for learners, programmers, and testers typically includes the following groups of information:
 
-| Nhóm thông tin | Nội dung tối thiểu cần làm rõ |
+| Information Group | Minimum Content to Clarify |
 | --- | --- |
-| **1. Tên và mục tiêu** | Thuật toán giải bài toán gì; phạm vi giải quyết tới đâu? |
-| **2. Đầu vào** | Số lượng, kiểu dữ liệu, cấu trúc, miền giá trị, thứ tự, dữ liệu có thể rỗng/trùng không? |
-| **3. Đầu ra** | Kiểu, ý nghĩa, quy ước chỉ số/đơn vị, kết quả khi không có lời giải? |
-| **4. Tiền điều kiện và ràng buộc** | Những giả định phải đúng trước khi bắt đầu, giới hạn kích thước và môi trường tính toán? |
-| **5. Các bước xử lý** | Mã giả hoặc quy tắc chuyển trạng thái, vòng lặp/đệ quy, cấu trúc dữ liệu dùng? |
-| **6. Tính đúng** | Hậu điều kiện, bất biến, chứng minh hoặc lập luận vì sao mọi bước bảo toàn yêu cầu? |
-| **7. Tính dừng** | Độ đo tiến triển hoặc lý do số bước hữu hạn? |
-| **8. Độ phức tạp** | Thời gian và bộ nhớ theo kích thước đầu vào; trường hợp tốt/xấu/trung bình nếu liên quan? |
-| **9. Trường hợp biên/lỗi** | Đầu vào rỗng, trùng, ngoài miền, không tìm thấy, tràn số, lỗi I/O; cách xử lý? |
-| **10. Ví dụ và cách xác minh** | Dữ liệu mẫu, vết thực thi, kiểm thử, thuộc tính cần kiểm tra và giới hạn của bằng chứng. |
+| **1. Name and objective** | What problem does the algorithm solve; what is its scope? |
+| **2. Input** | Quantity, data types, structure, value domain, ordering, whether data can be empty/duplicated? |
+| **3. Output** | Type, meaning, index/unit conventions, result when no solution exists? |
+| **4. Preconditions and constraints** | What assumptions must hold before starting, size limits, and computational environment? |
+| **5. Processing steps** | Pseudocode or state-transition rules, loops/recursion, data structures used? |
+| **6. Correctness** | Postconditions, invariants, proof or argument for why every step preserves the requirements? |
+| **7. Termination** | Progress measure or reason why the step count is finite? |
+| **8. Complexity** | Time and space in terms of input size; best/worst/average case if relevant? |
+| **9. Edge/error cases** | Empty input, duplicates, out-of-domain values, not found, overflow, I/O errors; how are they handled? |
+| **10. Examples and verification** | Sample data, execution traces, tests, properties to check, and limits of the evidence. |
 
-Đối với một bài tập đơn giản, có thể trình bày cô đọng vài mục. Với thuật toán được dùng làm thư viện hoặc thành phần quan trọng của hệ thống, thông tin cần đầy đủ hơn, gồm **phiên bản đặc tả, giới hạn hỗ trợ, quyết định thiết kế và cách đo hiệu năng**.
+For a simple exercise, several items can be presented concisely. For an algorithm used as a library or critical system component, the information must be more thorough, including **specification version, supported limits, design decisions, and performance measurement methodology**.
 
-### 4.1. Đầu vào phải mô tả được miền giá trị
+### 4.1. Input Must Describe the Value Domain
 
-Viết “nhập một danh sách” thường chưa đủ. Cần làm rõ:
+Writing “input a list” is usually insufficient. We must clarify:
 
-- Danh sách chứa số nguyên, số thực hay chuỗi?
-- Có giới hạn giá trị lớn nhất/nhỏ nhất không?
-- Có thể chứa phần tử trùng không?
-- Nếu thuật toán yêu cầu thứ tự, thứ tự là tăng **nghiêm ngặt** hay tăng **không giảm**?
-- Có cho phép danh sách rỗng hoặc dữ liệu bị thay đổi trong quá trình xử lý không?
+- Does the list contain integers, floating-point numbers, or strings?
+- Are there maximum/minimum value bounds?
+- Can it contain duplicate elements?
+- If the algorithm requires an ordering, is the ordering **strictly increasing** or **non-decreasing**?
+- Is an empty list allowed, or can the data be mutated during processing?
 
-Chẳng hạn, phép so sánh các **số thực có NaN** không luôn tuân theo quan hệ thứ tự thông thường. Tìm nhị phân đòi hỏi một quan hệ so sánh nhất quán; cần loại dữ liệu không hợp lệ hoặc nêu quy tắc thứ tự cụ thể.
+For example, comparing **floating-point numbers with `NaN`** does not always obey a standard ordering relation. Binary search requires a consistent comparison relation; invalid data must be excluded or a specific ordering rule must be stated.
 
-### 4.2. Đầu ra phải có ý nghĩa không nhập nhằng
+### 4.2. Output Must Have an Unambiguous Meaning
 
-Với bài toán tìm mã, các đầu ra dưới đây **khác nhau**:
+For the code-lookup problem, the following outputs are **different**:
 
-- `True/False` cho biết có tồn tại hay không.
-- Chỉ số của **một** lần xuất hiện bất kỳ.
-- Chỉ số **đầu tiên** trong những lần xuất hiện.
-- Toàn bộ các chỉ số khớp.
-- Bản ghi đầy đủ của bài học, hoặc một lỗi nghiệp vụ.
+- `True/False` indicating whether it exists.
+- The index of **any** occurrence.
+- The **first** index among occurrences.
+- All matching indices.
+- The full lesson record, or a business error.
 
-Nếu trả chỉ số, phải nêu **đánh số từ 0 hay 1**. Nếu không tìm thấy, dùng \(-1\), `None`, một đối tượng kết quả hay ngoại lệ? Nếu đầu ra là danh sách, cần quy định **thứ tự** và có cho phép phần tử trùng không.
+If returning an index, one must state whether it is **0-based or 1-based**. If not found, do we use \(-1\), `None`, a result object, or an exception? If the output is a list, we must specify its **ordering** and whether duplicate elements are allowed.
 
-Một câu “trả vị trí đúng” quá mơ hồ để viết kiểm thử mạnh.
+A phrase like “return the right position” is too vague to write strong tests.
 
-### 4.3. Tiền điều kiện khác với bước kiểm tra đầu vào
+### 4.3. Preconditions Differ from Input Validation Steps
 
-**Tiền điều kiện (precondition)** là điều phải đúng để bảo đảm của thuật toán được áp dụng. Ví dụ:
+A **precondition** is something that must be true for the algorithm's guarantees to apply. For example:
 
-> “Dãy đã sắp xếp không giảm theo cùng quy tắc so sánh được dùng trong thuật toán.”
+> “The sequence is sorted in non-decreasing order under the same comparison rule used by the algorithm.”
 
-Đây không có nghĩa hàm bắt buộc **tự sắp xếp** dãy hoặc **tự kiểm tra toàn bộ** tính có thứ tự. Có thể chọn:
+This does not mean the function is required to **sort** the sequence itself or **check the entire sequence** for sortedness. One can choose to:
 
-1. Ghi tiền điều kiện và để tầng gọi chịu trách nhiệm.
-2. Kiểm tra tiền điều kiện tại giao diện công khai rồi trả lỗi nếu sai.
-3. Thay thuật toán bằng cách không cần tiền điều kiện đó.
+1. Document the precondition and leave responsibility to the caller.
+2. Check the precondition at the public interface and return an error if violated.
+3. Replace the algorithm with one that does not require that precondition.
 
-Mỗi phương án có chi phí và hành vi khác nhau. Nếu kiểm tra tính đã sắp xếp bằng cách duyệt cả dãy, riêng bước kiểm tra đã có thể tốn \(O(n)\), dù thuật toán tìm phía sau là \(O(\log n)\).
+Each option has different costs and behaviors. If sortedness is checked by scanning the entire sequence, the validation step alone can take \(O(n)\), even though the subsequent search algorithm is \(O(\log n)\).
 
-## 5. Ví dụ xuyên suốt: tìm vị trí đầu tiên của một mã bài học
+## 5. Running Example: Finding the First Position of a Lesson Code
 
-Ta sẽ mô tả và kiểm chứng **một** thuật toán đầy đủ, sau đó dùng nó làm khuôn cho những bài toán khác.
+We will fully describe and verify **one** algorithm, then use it as a template for other problems.
 
-### 5.1. Phát biểu bài toán có thể kiểm thử
+### 5.1. Testable Problem Statement
 
-**Tên:** `FIND_FIRST` — tìm vị trí đầu tiên của một giá trị trong dãy đã sắp xếp.
+**Name:** `FIND_FIRST` — find the first position of a value in a sorted sequence.
 
-**Đầu vào:**
+**Input:**
 
-- Dãy hữu hạn \(A=[a_0,a_1,\ldots,a_{n-1}]\), với \(n\ge0\).
-- Các giá trị là số nguyên và \(a_i\le a_{i+1}\) ở mọi \(0\le i<n-1\).
-- Giá trị mục tiêu \(x\) là số nguyên.
-- Dãy không bị thay đổi trong lúc thuật toán chạy.
+- A finite sequence \(A=[a_0,a_1,\ldots,a_{n-1}]\), with \(n\ge0\).
+- Values are integers and \(a_i\le a_{i+1}\) for all \(0\le i<n-1\).
+- Target value \(x\) is an integer.
+- The sequence is not modified while the algorithm runs.
 
-**Đầu ra:** chỉ số nhỏ nhất \(i\) sao cho \(a_i=x\); nếu không tồn tại, trả \(-1\). Chỉ số bắt đầu từ **0**.
+**Output:** the smallest index \(i\) such that \(a_i=x\); if none exists, return \(-1\). Indices start at **0**.
 
-Ta có thể mô tả hậu điều kiện bằng logic:
+We can express the postcondition in logic:
 
 \[
 r=-1\ \Longleftrightarrow\ \forall i\in\{0,\ldots,n-1\}:a_i\ne x.
 \]
 
-Khi \(r\ne-1\), phải có:
+When \(r\ne-1\), it must hold that:
 
 \[
 0\le r<n,\quad a_r=x,\quad
 \forall j<r:\ a_j\ne x.
 \]
 
-Điều kiện “\(r\) là **nhỏ nhất**” rất quan trọng: nếu mã có nhiều bản ghi, trả một vị trí bất kỳ có thể vi phạm đặc tả dù vẫn tìm thấy mã.
+The condition that “\(r\) is the **smallest**” is crucial: if a code has multiple records, returning an arbitrary matching position can violate the specification even though the code was found.
 
-### 5.2. Tư duy thiết kế
+### 5.2. Design Thinking
 
-Nếu dãy đã sắp xếp, sau khi so sánh với phần tử giữa:
+If the sequence is sorted, after comparing against the middle element:
 
-- Nếu phần tử giữa **nhỏ hơn** \(x\), mọi phần tử ở bên trái và tại giữa cũng nhỏ hơn \(x\); có thể loại bỏ toàn bộ phần đó.
-- Nếu phần tử giữa **lớn hơn hoặc bằng** \(x\), chỉ số đầu tiên có thể nằm ở giữa hoặc bên trái; không nên bỏ vị trí giữa.
+- If the middle element is **less than** \(x\), every element to the left and at the middle is also less than \(x\); that entire part can be discarded.
+- If the middle element is **greater than or equal to** \(x\), the first index may lie at the middle or to the left; the middle position must not be discarded.
 
-Để xử lý chính xác dữ liệu trùng, ta tìm **ranh giới trái** của các phần tử lớn hơn hoặc bằng mục tiêu, rồi kiểm tra có thật bằng \(x\) không.
+To handle duplicate data correctly, we find the **left boundary** of elements greater than or equal to the target, and then check whether it actually equals \(x\).
 
-### 5.3. Mã giả
+### 5.3. Pseudocode
 
-Sử dụng khoảng **nửa mở** \([lo,hi)\), tức bao gồm \(lo\), không bao gồm \(hi\):
+Using a **half-open** interval \([lo,hi)\), meaning inclusive of \(lo\) and exclusive of \(hi\):
 
 ~~~text
 FIND_FIRST(A, x):
@@ -245,16 +245,16 @@ FIND_FIRST(A, x):
     return -1
 ~~~
 
-Ở đây, mũi tên `<-` là thao tác gán, dấu `=` trong điều kiện cuối là **so sánh bằng** theo quy ước mã giả. Mã giả mô tả ý tưởng độc lập với cú pháp của một ngôn ngữ cụ thể.
+Here, the arrow `<-` denotes assignment, and `=` in the final condition denotes **equality comparison** by pseudocode convention. Pseudocode describes the idea independently of a specific language's syntax.
 
-### 5.4. Triển khai tham chiếu bằng Python
+### 5.4. Reference Implementation in Python
 
 ~~~python
 def find_first(sorted_ids: list[int], target: int) -> int:
-    """Trả chỉ số đầu tiên bằng target, hoặc -1 nếu không có.
+    """Return the first index equal to target, or -1 if absent.
 
-    Tiền điều kiện: sorted_ids là dãy số nguyên đã sắp xếp
-    không giảm và không bị sửa trong khi hàm đang chạy.
+    Precondition: sorted_ids is an integer sequence sorted in
+    non-decreasing order and is not mutated while the function runs.
     """
     lo, hi = 0, len(sorted_ids)
 
@@ -278,178 +278,178 @@ assert find_first([2, 4, 4, 7, 11], 6) == -1
 assert find_first([2, 4, 4, 7, 11], 11) == 4
 ~~~
 
-Hàm dùng **vòng lặp**, ba biến chỉ số và không sao chép mảng. Nó **giả định** đầu vào hợp lệ thay vì kiểm tra tính đã sắp xếp; đây là một lựa chọn giao diện cần được công bố rõ ràng.
+The function uses a **loop**, three index variables, and does not copy the array. It **assumes** valid input rather than checking sortedness; this is an interface choice that must be clearly stated.
 
-## 6. Vết thực thi: mô tả từng bước với dữ liệu cụ thể
+## 6. Execution Trace: Step-by-Step Description with Concrete Data
 
-Vết thực thi (*execution trace*) giúp người đọc kiểm tra cách các biến đổi thay đổi theo thời gian. Với:
+An execution trace helps readers inspect how variables change over time. Given:
 
 ~~~text
 A = [2, 4, 4, 7, 11]
 x = 4
 ~~~
 
-Ta có \(n=5\). Trình tự:
+We have \(n=5\). Sequence of steps:
 
-| Bước | \(lo\) trước bước | \(hi\) trước bước | \(mid\) | \(A[mid]\) | Quyết định |
+| Step | \(lo\) before step | \(hi\) before step | \(mid\) | \(A[mid]\) | Decision |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 0 | 5 | 2 | 4 | \(4\ge4\), đặt \(hi=2\). |
-| 2 | 0 | 2 | 1 | 4 | \(4\ge4\), đặt \(hi=1\). |
-| 3 | 0 | 1 | 0 | 2 | \(2<4\), đặt \(lo=1\). |
-| Kết thúc | 1 | 1 | — | — | \(A[1]=4\), trả **1**. |
+| 1 | 0 | 5 | 2 | 4 | \(4\ge4\), set \(hi=2\). |
+| 2 | 0 | 2 | 1 | 4 | \(4\ge4\), set \(hi=1\). |
+| 3 | 0 | 1 | 0 | 2 | \(2<4\), set \(lo=1\). |
+| End | 1 | 1 | — | — | \(A[1]=4\), return **1**. |
 
-Với \(x=6\), thuật toán dừng ở \(lo=3\), là vị trí có giá trị đầu tiên **lớn hơn hoặc bằng 6** (giá trị 7). Vì \(A[3]\ne6\), kết quả là \(-1\), không phải 3.
+For \(x=6\), the algorithm stops at \(lo=3\), which is the position of the first value **greater than or equal to 6** (the value 7). Since \(A[3]\ne6\), the result is \(-1\), not 3.
 
-Với danh sách rỗng, \(lo=hi=0\), vòng lặp không chạy và hàm trả \(-1\). Nếu \(x\) lớn hơn mọi phần tử, \(lo\) có thể bằng \(n\); điều kiện `lo < len(A)` bảo vệ khỏi truy cập vượt chỉ số.
+For an empty list, \(lo=hi=0\), the loop does not execute, and the function returns \(-1\). If \(x\) is greater than every element, \(lo\) can equal \(n\); the condition `lo < len(A)` protects against out-of-bounds access.
 
-Vết thực thi **không phải chứng minh tổng quát**: nó mô tả một số trường hợp cụ thể, trong khi chứng minh cần bao quát mọi đầu vào hợp lệ.
+An execution trace **is not a general proof**: it describes a few concrete cases, whereas a proof must cover all valid inputs.
 
-## 7. Chứng minh tính đúng bằng bất biến
+## 7. Proving Correctness Using Invariants
 
-Để lý giải tại sao thuật toán luôn tìm đúng vị trí đầu tiên, dùng một **bất biến vòng lặp** (*loop invariant*):
+To explain why the algorithm always finds the exact first position, we use a **loop invariant**:
 
 1. \(0\le lo\le hi\le n\).
-2. Mọi phần tử trước \(lo\) đều **nhỏ hơn** \(x\).
-3. Mọi phần tử từ \(hi\) trở đi đều **lớn hơn hoặc bằng** \(x\).
+2. Every element before \(lo\) is **less than** \(x\).
+3. Every element from \(hi\) onward is **greater than or equal to** \(x\).
 
-Ý tưởng: khoảng \([lo,hi)\) chứa những vị trí **chưa được phân loại**. Những phần tử bên ngoài đã được phân loại theo hai phía của ranh giới.
+Idea: the interval \([lo,hi)\) contains positions that are **not yet classified**. Elements outside have already been classified on the two sides of the boundary.
 
-### 7.1. Khởi tạo
+### 7.1. Initialization
 
-Ban đầu \(lo=0,\ hi=n\). Điều kiện chỉ số đúng. Miền trước 0 và miền từ \(n\) trở đi đều rỗng, nên hai khẳng định còn lại đúng một cách rỗng. Bất biến đúng trước vòng lặp đầu tiên.
+Initially \(lo=0,\ hi=n\). The index bounds hold. The region before 0 and the region from \(n\) onward are both empty, so the remaining two claims hold vacuously. The invariant holds before the first iteration.
 
-### 7.2. Duy trì
+### 7.2. Maintenance
 
-Giả sử bất biến đúng và \(lo<hi\).
+Assume the invariant holds and \(lo<hi\).
 
-**Trường hợp \(A[mid]<x\):** vì dãy sắp xếp không giảm, tất cả phần tử ở vị trí từ \(lo\) đến \(mid\) đều nhỏ hơn \(x\). Do đó, ta có thể đặt \(lo=mid+1\). Miền đã biết nhỏ hơn \(x\) được mở rộng; các điều kiện khác vẫn giữ.
+**Case \(A[mid]<x\):** because the sequence is sorted in non-decreasing order, all elements at positions from \(lo\) to \(mid\) are less than \(x\). Therefore, we can set \(lo=mid+1\). The region known to be less than \(x\) is extended; the other conditions are preserved.
 
-**Trường hợp \(A[mid]\ge x\):** vì dãy không giảm, tất cả phần tử từ \(mid\) đến \(hi-1\) đều lớn hơn hoặc bằng \(x\). Có thể đặt \(hi=mid\) mà không bỏ lỡ chỉ số đầu tiên của một phần tử thỏa điều kiện. Bất biến được giữ.
+**Case \(A[mid]\ge x\):** because the sequence is non-decreasing, all elements from \(mid\) to \(hi-1\) are greater than or equal to \(x\). We can set \(hi=mid\) without missing the first index of an element satisfying the condition. The invariant is preserved.
 
-### 7.3. Kết thúc và hậu điều kiện
+### 7.3. Termination and Postcondition
 
-Khi vòng lặp kết thúc, \(lo=hi\), vì bất biến luôn giữ \(lo\le hi\). Mọi phần tử trước chỉ số này nhỏ hơn \(x\), mọi phần tử từ đây trở đi lớn hơn hoặc bằng \(x\). Vậy \(lo\) là **vị trí đầu tiên có giá trị \(\ge x\)**, hoặc bằng \(n\) nếu không có vị trí như vậy.
+When the loop terminates, \(lo=hi\), because the invariant always maintains \(lo\le hi\). Every element before this index is less than \(x\), and every element from here onward is greater than or equal to \(x\). Thus \(lo\) is the **first position with value \(\ge x\)**, or equal to \(n\) if no such position exists.
 
-Nếu \(lo<n\) và \(A[lo]=x\), đó là vị trí xuất hiện đầu tiên. Nếu điều kiện không thỏa, không có phần tử nào bằng \(x\): phía trước đều nhỏ hơn \(x\), phía sau đều lớn hơn \(x\) hoặc không tồn tại. Hàm trả đúng \(-1\).
+If \(lo<n\) and \(A[lo]=x\), that is the first occurrence position. If the condition does not hold, no element equals \(x\): elements before are all less than \(x\), and elements at or after are greater than \(x\) or do not exist. The function correctly returns \(-1\).
 
-### 7.4. Chứng minh tính dừng
+### 7.4. Proving Termination
 
-Chọn độ đo tiến triển:
+Choose the progress measure:
 
 \[
 V=hi-lo.
 \]
 
-Khi vòng lặp chạy, \(V>0\). Nếu đặt \(lo=mid+1\), đầu trái tiến ít nhất một vị trí. Nếu đặt \(hi=mid\), đầu phải lùi ít nhất một vị trí. Trong cả hai nhánh, \(V\) **giảm nghiêm ngặt** nhưng không âm.
+When the loop runs, \(V>0\). If we set \(lo=mid+1\), the left endpoint advances by at least one position. If we set \(hi=mid\), the right endpoint retreats by at least one position. In both branches, \(V\) **strictly decreases** while remaining non-negative.
 
-Không thể giảm nghiêm ngặt mãi trong tập số nguyên không âm. Vì vậy, thuật toán kết thúc sau hữu hạn vòng lặp.
+One cannot strictly decrease forever in the set of non-negative integers. Therefore, the algorithm terminates after finitely many iterations.
 
-**Tính đúng toàn phần** kết hợp hai lập luận: *nếu kết thúc thì trả đúng* và *chắc chắn kết thúc với mọi đầu vào hợp lệ*. Đây là tiêu chí mạnh hơn việc thuật toán chạy đúng trên một vài ví dụ.
+**Total correctness** combines two arguments: *if it terminates, it returns the right answer* and *it is guaranteed to terminate on every valid input*. This is a stronger criterion than the algorithm running correctly on a few examples.
 
-## 8. Phân tích độ phức tạp: thời gian và bộ nhớ
+## 8. Complexity Analysis: Time and Space
 
-Kích thước đầu vào của ví dụ là \(n\), số phần tử trong dãy. Mỗi vòng lặp thực hiện một số hữu hạn phép so sánh, phép tính chỉ số và phép gán. Vì khoảng tìm kiếm bị thu hẹp khoảng một nửa mỗi vòng, số vòng tăng theo:
+The input size of the example is \(n\), the number of elements in the sequence. Each loop iteration performs a finite number of comparisons, index calculations, and assignments. Because the search interval narrows by roughly half on each iteration, the iteration count grows as:
 
 \[
 O(\log(n+1)).
 \]
 
-Với \(n\ge1\), thường viết ngắn gọn là **\(O(\log n)\)**. Trường hợp \(n=0\) được xử lý trong thời gian hằng số. Nếu so sánh và truy cập chỉ số tốn \(O(1)\), thời gian trường hợp xấu nhất là \(O(\log(n+1))\).
+For \(n\ge1\), this is commonly written concisely as **\(O(\log n)\)**. The case \(n=0\) is handled in constant time. If comparisons and index accesses take \(O(1)\), worst-case time is \(O(\log(n+1))\).
 
-Thuật toán chỉ sử dụng các biến `lo`, `hi`, `mid` và vài giá trị tạm, nên **bộ nhớ phụ** là \(O(1)\), không tính bộ nhớ đã dùng để lưu dãy đầu vào.
+The algorithm uses only the variables `lo`, `hi`, `mid`, and a few temporary values, so **auxiliary space** is \(O(1)\), excluding the memory already used to store the input sequence.
 
-### 8.1. Độ phức tạp không phải số mili-giây
+### 8.1. Complexity Is Not Milliseconds
 
-Ký hiệu \(O(f(n))\) mô tả một **cận trên tiệm cận** cho tốc độ tăng của chi phí, khi \(n\) đủ lớn và theo mô hình thao tác đã chọn. Nó không trực tiếp quy định thời gian chạy trên một máy cụ thể.
+The notation \(O(f(n))\) describes an **asymptotic upper bound** on the growth rate of cost when \(n\) is sufficiently large and under the chosen operation model. It does not directly dictate runtime on a specific machine.
 
-Ví dụ, tìm nhị phân có thể cần khoảng 20 lần thu hẹp để xử lý dãy cỡ một triệu phần tử. Nhưng mỗi lần truy cập dữ liệu trong RAM, trên đĩa hay qua mạng có chi phí rất khác nhau. Nếu so sánh hai chuỗi dài, riêng phép so sánh có thể tốn thời gian phụ thuộc độ dài chuỗi, chứ không hiển nhiên là \(O(1)\).
+For example, binary search may need around 20 narrowings to process a sequence of roughly one million elements. Yet accessing data in RAM, on disk, or over a network has vastly different costs. If comparing two long strings, the comparison itself may take time dependent on string length, rather than trivially being \(O(1)\).
 
-### 8.2. So sánh với các phương án khác
+### 8.2. Comparison with Alternative Approaches
 
-| Cách giải | Tiền điều kiện | Thời gian tra cứu điển hình | Bộ nhớ phụ cho thao tác | Điểm cần cân nhắc |
+| Approach | Precondition | Typical Lookup Time | Auxiliary Space for Operation | Considerations |
 | --- | --- | --- | --- | --- |
-| Duyệt tuần tự | Không cần sắp xếp | \(O(n)\) trường hợp xấu nhất | \(O(1)\) | Đơn giản; hợp với dữ liệu nhỏ hoặc rất ít truy vấn. |
-| Tìm nhị phân trên mảng | Dãy đã sắp, truy cập chỉ số hiệu quả | \(O(\log n)\) trường hợp xấu nhất | \(O(1)\) nếu viết lặp | Duy trì thứ tự khi cập nhật có thể tốn chi phí. |
-| Tra cứu bảng băm | Có khóa và hàm băm phù hợp | Trung bình/kỳ vọng thường \(O(1)\) | Có thêm cấu trúc tra cứu | Trường hợp xấu có thể chậm hơn; không tự giữ thứ tự. |
-| Tìm trong CSDL có chỉ mục | Chỉ mục và truy vấn thích hợp | Phụ thuộc kế hoạch truy vấn và I/O | Do hệ quản trị quyết định | Bao gồm chi phí lưu trữ, mạng, buffer và giao dịch. |
+| Linear scan | No sorting required | \(O(n)\) worst case | \(O(1)\) | Simple; suitable for small data or very few queries. |
+| Binary search on array | Sequence sorted, efficient indexed access | \(O(\log n)\) worst case | \(O(1)\) if iterative | Maintaining order during updates can be costly. |
+| Hash table lookup | Suitable keys and hash function | Average/expected often \(O(1)\) | Requires extra lookup structure | Worst case can be slower; does not naturally preserve order. |
+| Indexed DB query | Appropriate index and query | Depends on query plan and I/O | Determined by the DBMS | Includes storage, network, buffer, and transaction costs. |
 
-Nếu dãy **chưa sắp xếp** và chỉ tìm **một lần**, việc sắp xếp trước (thường có chi phí \(O(n\log n)\)) rồi tìm nhị phân có thể kém hợp lý hơn duyệt tuần tự \(O(n)\). Nếu cần tìm nhiều lần trên dữ liệu ít thay đổi, chi phí tiền xử lý có thể được **bù lại** qua nhiều truy vấn.
+If a sequence is **unsorted** and searched only **once**, sorting beforehand (typically costing \(O(n\log n)\)) and then running binary search can be less reasonable than a \(O(n)\) sequential scan. If many searches are needed on rarely changing data, preprocessing costs can be **amortized** across many queries.
 
-### 8.3. Phân biệt các loại chi phí
+### 8.3. Distinguishing Types of Cost
 
-- **Thời gian trường hợp xấu nhất:** cận chi phí cho mọi đầu vào hợp lệ cùng kích thước.
-- **Thời gian trường hợp tốt nhất:** chi phí tối thiểu có thể xảy ra.
-- **Thời gian trung bình/kỳ vọng:** phải nêu phân phối đầu vào hoặc nguồn ngẫu nhiên; không thể mặc định mọi đầu vào có xác suất như nhau.
-- **Bộ nhớ phụ:** vùng lưu trữ bổ sung trong lúc chạy, không nhất thiết tính cả dữ liệu đầu vào/đầu ra.
-- **Chi phí tiền xử lý:** sắp xếp, xây chỉ mục hoặc bảng băm trước khi truy vấn.
-- **Chi phí thực thi hệ thống:** I/O, truyền mạng, cache, đồng thời, bộ nhớ đệm, cấp phát và thu gom rác.
+- **Worst-case time:** cost bound across all valid inputs of the same size.
+- **Best-case time:** minimum possible cost.
+- **Average/expected time:** must state the input distribution or randomness source; one cannot assume all inputs are equally likely by default.
+- **Auxiliary space:** additional storage during execution, not necessarily counting input/output data.
+- **Preprocessing cost:** sorting, building an index, or building a hash table before queries.
+- **System execution costs:** I/O, network transfer, cache, concurrency, buffers, allocation, and garbage collection.
 
-Một mô tả độ phức tạp hữu ích phải nêu **đang đo cái gì**, theo **biến kích thước nào**, trong **mô hình chi phí nào**.
+A useful complexity description must state **what is being measured**, in terms of **which size variable(s)**, and under **which cost model**.
 
-## 9. Cách trình bày một thuật toán
+## 9. How to Present an Algorithm
 
-Không có một hình thức duy nhất tốt nhất cho mọi đối tượng đọc. Có thể kết hợp nhiều cách:
+There is no single best format for every reader. Multiple forms can be combined:
 
-| Hình thức | Phù hợp để thể hiện | Giới hạn |
+| Format | Suitable for Expressing | Limitations |
 | --- | --- | --- |
-| **Ngôn ngữ tự nhiên** | Mục tiêu, ý tưởng chính, tiền điều kiện và giải thích lựa chọn | Có thể mơ hồ nếu mô tả quá chung. |
-| **Mã giả (pseudocode)** | Thứ tự bước, điều kiện, vòng lặp, đệ quy độc lập với ngôn ngữ | Phải ghi rõ quy ước chỉ số, gán, chia nguyên, xử lý lỗi. |
-| **Sơ đồ luồng (flowchart)** | Các nhánh quyết định và đường đi chính | Dễ cồng kềnh với thuật toán lớn hoặc cấu trúc dữ liệu phức tạp. |
-| **Bảng trạng thái** | Luật chuyển trong giao thức hoặc máy hữu hạn | Không luôn tự nhiên cho thuật toán thao tác cấu trúc dữ liệu lớn. |
-| **Công thức/đặc tả logic** | Điều kiện đúng, bất biến, quan hệ đầu vào–đầu ra | Không trực tiếp chỉ ra cách tính nếu thiếu thuật toán. |
-| **Mã nguồn tham chiếu** | Cách triển khai cụ thể có thể chạy/kiểm thử | Gắn với ngôn ngữ, thư viện và môi trường. |
-| **Vết thực thi và ví dụ** | Diễn biến biến trạng thái trên đầu vào cụ thể | Không chứng minh được tính đúng tổng quát. |
+| **Natural language** | Goal, core idea, preconditions, and rationale for choices | Can be ambiguous if described too broadly. |
+| **Pseudocode** | Step order, conditions, loops, recursion independent of language | Must clearly note conventions for indexing, assignment, integer division, error handling. |
+| **Flowchart** | Decision branches and main paths | Easily becomes unwieldy for large algorithms or complex data structures. |
+| **State table** | Transition rules in protocols or finite-state machines | Not always natural for algorithms manipulating large data structures. |
+| **Formulas/logical specs** | Correctness conditions, invariants, input–output relations | Does not directly show how to compute if an algorithm is missing. |
+| **Reference source code** | Concrete implementation that can be run/tested | Tied to a specific language, libraries, and environment. |
+| **Execution traces and examples** | Evolution of state variables on concrete inputs | Cannot prove general correctness. |
 
-### 9.1. Mã giả cần chính xác đến đâu?
+### 9.1. How Precise Must Pseudocode Be?
 
-Mã giả không nhất thiết biên dịch được, nhưng các điểm quyết định **đúng/sai** phải rõ:
+Pseudocode need not compile, but **true/false** decision points must be clear:
 
-- `while lo < hi` hay `while lo <= hi`?
-- Khoảng là `[lo, hi)` hay `[lo, hi]`?
-- `mid` làm tròn xuống, lên hay lấy số thực?
-- Có bao gồm vị trí giữa trong khoảng còn xét không?
-- Khi nhiều giá trị bằng nhau, trả giá trị nào?
+- `while lo < hi` or `while lo <= hi`?
+- Is the interval `[lo, hi)` or `[lo, hi]`?
+- Does `mid` round down, round up, or take a floating-point value?
+- Is the middle position included in the remaining search interval?
+- When multiple values are equal, which one is returned?
 
-Chẳng hạn, nếu trong tìm vị trí **đầu tiên**, ta dùng điều kiện `A[mid] <= x` ở nhánh tăng `lo`, máy sẽ bỏ qua những phần tử **bằng** mục tiêu và có thể trả vị trí sau cùng của chúng. Chỉ một dấu so sánh thay đổi có thể làm sai đặc tả.
+For instance, if in finding the **first** position we used `A[mid] <= x` in the branch that increases `lo`, the machine would skip elements **equal** to the target and might return their last position instead. Changing a single comparison operator can break the specification.
 
-### 9.2. Sơ đồ luồng tối giản của ví dụ
+### 9.2. Minimal Flowchart of the Example
 
 ~~~text
-Bắt đầu
+Start
    |
    v
 lo=0, hi=n
    |
    v
-lo < hi ? ------ Không ----> (lo<n và A[lo]=x?)
-   |                                   | Có       | Không
-  Có                                   v          v
+lo < hi ? ------ No -------> (lo<n and A[lo]=x?)
+   |                                   | Yes      | No
+  Yes                                  v          v
    |                                  lo          -1
    v
 mid=lo+(hi-lo)//2
    |
    v
 A[mid] < x ?
-  | Có                 | Không
+  | Yes                | No
   v                    v
 lo=mid+1              hi=mid
   |                    |
   +---------+----------+
             |
-            +----> quay lại kiểm tra lo < hi
+            +----> go back to check lo < hi
 ~~~
 
-Sơ đồ phù hợp để xem cấu trúc điều khiển; văn bản về tiền điều kiện và bất biến vẫn cần thiết để **hiểu lý do** thuật toán đúng.
+A flowchart is suitable for viewing control structure; prose about preconditions and invariants is still necessary to **understand why** the algorithm is correct.
 
-## 10. Thuật toán, cấu trúc dữ liệu và cách biểu diễn thông tin
+## 10. Algorithms, Data Structures, and Information Representation
 
-Thuật toán không tồn tại tách biệt hoàn toàn khỏi cách tổ chức dữ liệu. Một lời giải cần phân tích **những thao tác trên dữ liệu có chi phí gì**.
+An algorithm does not exist in complete isolation from how data is organized. A solution must analyze **what costs operations on the data incur**.
 
-### 10.1. Mảng, danh sách liên kết và chỉ mục
+### 10.1. Arrays, Linked Lists, and Indexes
 
-Tìm nhị phân nêu trên giả định truy cập `A[mid]` hiệu quả. Với **mảng**, lấy phần tử theo chỉ số thường được mô hình hóa là \(O(1)\). Với **danh sách liên kết đơn**, muốn đến phần tử ở giữa có thể phải đi qua nhiều nút, nên chi phí và cách tổ chức thuật toán khác.
+The binary search above assumes efficient access to `A[mid]`. With an **array**, accessing an element by index is typically modeled as \(O(1)\). With a **singly linked list**, reaching the middle element may require traversing many nodes, so the cost and algorithm organization differ.
 
-Mặt khác, trong cơ sở dữ liệu, câu truy vấn:
+On the other hand, in a database, the query:
 
 ~~~sql
 SELECT id, title
@@ -457,147 +457,147 @@ FROM lessons
 WHERE code = :requested_code;
 ~~~
 
-mô tả **kết quả cần lấy**. Bộ tối ưu truy vấn quyết định cách thực thi, có thể dùng chỉ mục hoặc quét bảng. Cú pháp tham số trong ví dụ chỉ mang tính minh họa và phụ thuộc driver/hệ quản trị thực tế.
+describes **the result to retrieve**. The query optimizer decides the execution strategy, which may use an index or a table scan. The parameter syntax in the example is illustrative and depends on the actual driver/DBMS.
 
-Điều này không có nghĩa SQL “chính là tìm nhị phân”. Nó cho thấy một đặc tả tra cứu có thể được hiện thực bởi **nhiều thuật toán và cấu trúc lưu trữ** ở tầng dưới.
+This does not mean SQL “is binary search.” It shows that a lookup specification can be implemented by **multiple algorithms and storage structures** at lower layers.
 
-### 10.2. Kiểu dữ liệu và giới hạn biểu diễn
+### 10.2. Data Types and Representation Limits
 
-Trong toán học, các số nguyên có thể tăng không giới hạn. Trong chương trình, nhiều kiểu số nguyên có độ rộng cố định và có nguy cơ **tràn số**. Biểu thức tính vị trí giữa:
+In mathematics, integers can grow without bound. In programs, many integer types have fixed width and risk **overflow**. The midpoint expression:
 
 \[
 mid=\left\lfloor\frac{lo+hi}{2}\right\rfloor
 \]
 
-có thể gặp vấn đề tràn khi cộng `lo+hi` trong một số kiểu số nguyên. Dạng:
+can suffer from overflow when adding `lo+hi` in some integer types. The form:
 
 \[
 mid=lo+\left\lfloor\frac{hi-lo}{2}\right\rfloor
 \]
 
-giảm nguy cơ đó khi `0 <= lo <= hi` và phép tính nằm trong miền kiểu số phù hợp. Trong Python, số nguyên thông dụng có độ chính xác mở rộng, nhưng cách viết vẫn thể hiện một thực hành kỹ thuật hữu ích.
+reduces that risk when `0 <= lo <= hi` and the arithmetic stays within an appropriate numeric type range. In Python, standard integers have arbitrary precision, yet writing it this way still reflects a useful engineering practice.
 
-Với mã chuỗi, phải quy định cách so sánh: phân biệt chữ hoa/thường? Có chuẩn hóa Unicode không? Một chuỗi hiển thị giống nhau có thể có **biểu diễn ký tự khác nhau**. Nếu ứng dụng và cơ sở dữ liệu dùng hai quy tắc thứ tự khác nhau, tiền điều kiện “đã sắp xếp” có thể không còn đúng đối với thuật toán.
+For string codes, comparison rules must be specified: case-sensitive or case-insensitive? Unicode normalization? Two visually identical strings can have **different character representations**. If the application and database use two different ordering rules, the “sorted” precondition may no longer hold for the algorithm.
 
-### 10.3. Bộ nhớ chính và bộ nhớ ngoài
+### 10.3. Main Memory and External Storage
 
-Lý thuyết \(O(\log n)\) đếm số lần thu hẹp khoảng trong mô hình truy cập mảng. Nếu dữ liệu nằm trên ổ đĩa, một lần truy cập trang có chi phí khác với truy cập RAM. Các cấu trúc như **B-tree/B+tree** được dùng rộng rãi trong hệ thống lưu trữ vì tổ chức dữ liệu theo khối/trang, giúp giảm số thao tác truy cập bộ nhớ ngoài trong nhiều tình huống.
+The theoretical \(O(\log n)\) counts interval narrowings in an array-access model. If data resides on disk, accessing a page has a very different cost from accessing RAM. Structures such as **B-trees/B+trees** are widely used in storage systems because they organize data by blocks/pages, reducing external memory accesses in many situations.
 
-Tối ưu thuật toán phải đi cùng **mô hình chi phí đúng với nơi dữ liệu thực sự nằm**.
+Algorithm optimization must align with a **cost model that matches where the data actually lives**.
 
-## 11. Một thuật toán đúng trên giấy vẫn có thể sai khi chạy thực tế
+## 11. An Algorithm Correct on Paper Can Still Fail in Practice
 
-Chứng minh thuật toán thường dựa trên những giả định: đầu vào hợp lệ, phép toán chính xác theo mô hình, dữ liệu không bị đổi ngoài ý muốn và mỗi bước được thực hiện đúng.
+Algorithm proofs typically rely on assumptions: valid input, exact operations per the model, data not unexpectedly mutated, and each step executed faithfully.
 
-Trong chương trình thật, cần xét thêm:
+In real programs, we must also consider:
 
-| Tình huống | Ảnh hưởng | Thông tin nên ghi trong mô tả |
+| Situation | Impact | Information to Record in Description |
 | --- | --- | --- |
-| Dữ liệu chưa sắp xếp | Tìm nhị phân có thể trả sai | Tiền điều kiện về thứ tự và cách kiểm tra/xử lý vi phạm. |
-| Dãy có phần tử trùng | Trả vị trí bất kỳ có thể sai yêu cầu | Quy tắc chọn vị trí đầu tiên/cuối cùng. |
-| Dữ liệu thay đổi trong lúc tìm | Bất biến có thể không còn đúng | Yêu cầu tính ổn định/snapshot hoặc đồng bộ. |
-| Phép so sánh không nhất quán | Quy tắc loại bỏ nửa khoảng không hợp lệ | Quan hệ thứ tự, xử lý NaN, chuẩn hóa mã. |
-| Giới hạn kiểu số | Tràn số hoặc lỗi chỉ số | Miền giá trị và cách tính an toàn. |
-| Dữ liệu được lấy qua mạng | Lỗi mạng, timeout, kết quả cũ | Chính sách lỗi, retry, nhất quán và độ trễ. |
-| Yêu cầu truy cập song song | Trạng thái có thể đổi giữa đọc và ghi | Giao dịch, khóa, snapshot hoặc điều kiện nguyên tử. |
+| Unsorted data | Binary search can return wrong results | Ordering precondition and how violations are checked/handled. |
+| Sequence has duplicates | Returning an arbitrary index may violate requirements | Rule for choosing first/last position. |
+| Data mutates during search | Invariant may no longer hold | Stability/snapshot or synchronization requirements. |
+| Inconsistent comparison | Half-interval elimination rule becomes invalid | Ordering relation, `NaN` handling, code normalization. |
+| Numeric type limits | Overflow or index error | Value domain and safe computation method. |
+| Data fetched over network | Network errors, timeouts, stale results | Error policy, retry, consistency, and latency. |
+| Concurrent access requirements | State may change between read and write | Transactions, locks, snapshots, or atomic conditions. |
 
-Một ví dụ khác: kiểm tra “lớp còn chỗ” rồi trừ số chỗ trong **hai thao tác riêng biệt** không đủ bảo đảm lớp không bị đăng ký vượt sức chứa khi nhiều yêu cầu đến cùng lúc. Thuật toán kiểm tra có thể đúng với một yêu cầu riêng lẻ, nhưng **đặc tả hệ thống** còn cần cơ chế giao dịch/đồng bộ phù hợp.
+Another example: checking “the class still has seats” and then decrementing the seat count in **two separate operations** does not guarantee the class will not be overbooked when multiple requests arrive concurrently. The checking algorithm may be correct for a single isolated request, but the **system specification** also requires appropriate transactional/synchronization mechanisms.
 
-Vì vậy, phải phân biệt:
+Therefore, we must distinguish:
 
-- **Tính đúng của thuật toán trong mô hình trừu tượng.**
-- **Tính đúng của mã triển khai đối với mô hình đó.**
-- **Tính đúng của toàn hệ thống dưới lỗi, tải và tương tác thực tế.**
+- **Correctness of the algorithm in the abstract model.**
+- **Correctness of the implementation against that model.**
+- **Correctness of the entire system under real faults, load, and interactions.**
 
-## 12. Ví dụ thứ hai: sắp xếp thứ tự bài học theo tiên quyết
+## 12. Second Example: Ordering Lessons by Prerequisites
 
-Bài toán này cho thấy khi mô tả thuật toán, ngoài đầu vào/đầu ra ta còn phải làm rõ **cấu trúc dữ liệu, nhiều kết quả hợp lệ và tình huống không có lời giải**.
+This problem shows that when describing an algorithm, beyond inputs/outputs we must clarify **data structures, multiple valid results, and cases with no solution**.
 
-Một nền tảng học tập có các quan hệ:
+A learning platform has the relationships:
 
 ~~~text
-Biến  -> Hàm
-Hàm   -> Đệ quy
-Logic -> Đệ quy
+Variables -> Functions
+Functions -> Recursion
+Logic     -> Recursion
 ~~~
 
-Mũi tên \(A\to B\) nghĩa là **phải học A trước B**. Ta cần sắp thứ tự học sao cho mọi điều kiện tiên quyết được thỏa.
+An arrow \(A\to B\) means **A must be learned before B**. We need to order the lessons so that all prerequisites are satisfied.
 
-### 12.1. Đặc tả
+### 12.1. Specification
 
-**Đầu vào:** đồ thị có hướng hữu hạn \(G=(V,E)\), trong đó \(V\) là tập bài học, cạnh \((u,v)\) nghĩa là \(u\) phải đứng trước \(v\).
+**Input:** a finite directed graph \(G=(V,E)\), where \(V\) is the set of lessons and an edge \((u,v)\) means \(u\) must come before \(v\).
 
-**Đầu ra:** một dãy gồm mỗi bài đúng một lần sao cho với mọi \((u,v)\in E\), vị trí của \(u\) nhỏ hơn vị trí của \(v\). Nếu đồ thị có chu trình, trả trạng thái **không thể lập thứ tự**.
+**Output:** a sequence containing each lesson exactly once such that for every \((u,v)\in E\), the position of \(u\) is smaller than the position of \(v\). If the graph has a cycle, return the status **cannot establish ordering**.
 
-**Tiền điều kiện:** định danh bài học rõ ràng, quan hệ cạnh hợp lệ, đồ thị hữu hạn. Không giả sử đồ thị đã không có chu trình.
+**Preconditions:** unambiguous lesson identifiers, valid edge relations, finite graph. Do not assume the graph is already acyclic.
 
-**Điểm đặc biệt:** có thể tồn tại **nhiều thứ tự đúng**. Trong ví dụ, “Biến, Hàm, Logic, Đệ quy” và “Logic, Biến, Hàm, Đệ quy” đều hợp lệ. Nếu hệ thống muốn cùng đầu vào luôn ra cùng thứ tự, cần thêm **quy tắc phá hòa**.
+**Special note:** **multiple valid orderings** may exist. In the example, “Variables, Functions, Logic, Recursion” and “Logic, Variables, Functions, Recursion” are both valid. If the system wants the same input to always produce the same order, a **tie-breaking rule** must be added.
 
-### 12.2. Ý tưởng thuật toán Kahn
+### 12.2. Kahn's Algorithm Idea
 
-Với mỗi đỉnh, tính **bậc vào** (số cạnh tiên quyết đi vào). Bài chưa xử lý có bậc vào 0 không còn tiền đề chưa hoàn tất, nên có thể đưa vào kết quả.
+For each vertex, compute its **in-degree** (number of incoming prerequisite edges). An unprocessed lesson with in-degree 0 has no incomplete prerequisites left, so it can be placed into the result.
 
 ~~~text
 TOPOLOGICAL_ORDER(V, E):
-    tính indegree[v] cho mỗi v thuộc V
-    ready <- các đỉnh có indegree = 0
-    result <- danh sách rỗng
+    compute indegree[v] for each v in V
+    ready <- vertices with indegree = 0
+    result <- empty list
 
-    while ready không rỗng:
-        lấy một đỉnh u ra khỏi ready
-        thêm u vào result
-        for mỗi cạnh u -> v:
-            giảm indegree[v] một đơn vị
-            nếu indegree[v] = 0:
-                thêm v vào ready
+    while ready is not empty:
+        remove a vertex u from ready
+        append u to result
+        for each edge u -> v:
+            decrement indegree[v] by 1
+            if indegree[v] = 0:
+                add v to ready
 
-    nếu length(result) < |V|:
+    if length(result) < |V|:
         return "CYCLE"
     return result
 ~~~
 
-### 12.3. Vì sao thuật toán đúng?
+### 12.3. Why Is the Algorithm Correct?
 
-- Mỗi đỉnh chỉ được thêm vào kết quả khi không còn cạnh đi vào từ **các đỉnh chưa xử lý**. Do đó, mọi bài tiên quyết đã đứng trước nó.
-- Khi lấy một đỉnh ra, thuật toán giảm bậc vào đúng trên những đỉnh phụ thuộc. Mỗi cạnh được xem xét khi xử lý đỉnh nguồn.
-- Nếu đã xử lý hết \(|V|\) đỉnh, thứ tự thu được chứa mọi bài đúng một lần và thỏa tất cả cạnh.
-- Nếu còn đỉnh mà không có đỉnh bậc vào 0, đồ thị còn lại có chu trình (với đồ thị hữu hạn); không thể xếp thứ tự tô-pô cho toàn bộ đồ thị.
+- Each vertex is added to the result only when it has no incoming edges from **unprocessed vertices**. Hence, all prerequisite lessons already precede it.
+- Upon removing a vertex, the algorithm decrements the in-degree of exactly its dependent vertices. Each edge is inspected when its source vertex is processed.
+- If all \(|V|\) vertices are processed, the resulting sequence contains every lesson once and satisfies all edges.
+- If vertices remain with none having in-degree 0, the remaining graph contains a cycle (for a finite graph); the entire graph cannot be topologically ordered.
 
-Với cách lưu đồ thị bằng **danh sách kề** và quản lý `ready` bằng hàng đợi, thời gian điển hình là \(O(|V|+|E|)\), vì mỗi đỉnh được thêm/lấy ra một lần và mỗi cạnh được xử lý một lần. Bộ nhớ phụ cho bậc vào, hàng đợi và kết quả là \(O(|V|)\), **không tính** cấu trúc đầu vào vốn lưu \(O(|V|+|E|)\) thông tin.
+When storing the graph as an **adjacency list** and managing `ready` with a queue, typical time is \(O(|V|+|E|)\), since each vertex is added/removed once and each edge is processed once. Auxiliary space for in-degrees, the queue, and the result is \(O(|V|)\), **excluding** the input structure which stores \(O(|V|+|E|)\) information.
 
-Nếu dùng hàng đợi ưu tiên để luôn chọn bài có mã nhỏ nhất, chi phí có thể tăng do thao tác trên heap. Đó là đánh đổi giữa **quy tắc đầu ra** và **hiệu năng**.
+If a priority queue is used to always pick the lesson with the smallest code, the cost can increase due to heap operations. That is a trade-off between the **output rule** and **performance**.
 
-### 12.4. Bài học rút ra từ ví dụ đồ thị
+### 12.4. Lessons Learned from the Graph Example
 
-Mô tả “sắp các bài học cho hợp lý” là chưa đủ. Cần định nghĩa chính xác **quan hệ tiên quyết**, **định dạng đồ thị**, **điều kiện một kết quả đúng**, **cách báo lỗi chu trình**, **khả năng nhiều đáp án** và **độ phức tạp theo cả số đỉnh lẫn số cạnh**.
+Describing it as “arrange the lessons sensibly” is insufficient. We must precisely define **prerequisite relations**, **graph representation**, **criteria for a valid result**, **how cycles are reported**, **possibility of multiple answers**, and **complexity in terms of both vertices and edges**.
 
-Thuật toán tốt bắt đầu từ một **đặc tả đủ rõ để có thể kiểm chứng**.
+A good algorithm begins with a **specification clear enough to be verified**.
 
-## 13. Kiểm thử, chứng minh và đánh giá thuật toán
+## 13. Testing, Proving, and Evaluating Algorithms
 
-Một mô tả hoàn chỉnh thường cần cả **lập luận toán học** và **bằng chứng thực nghiệm**. Chúng giải quyết các câu hỏi khác nhau.
+A complete description often requires both **mathematical reasoning** and **empirical evidence**. They address different questions.
 
-### 13.1. Kiểm thử theo lớp trường hợp
+### 13.1. Case-Class Testing
 
-Với `FIND_FIRST`, nên kiểm tra ít nhất:
+For `FIND_FIRST`, at a minimum we should test:
 
-| Nhóm trường hợp | Dữ liệu | Kết quả |
+| Case Group | Data | Result |
 | --- | --- | --- |
-| Danh sách rỗng | `[]`, tìm `7` | `-1` |
-| Một phần tử trùng mục tiêu | `[7]`, tìm `7` | `0` |
-| Một phần tử không khớp | `[7]`, tìm `4` | `-1` |
-| Mục tiêu ở đầu | `[2,4,7]`, tìm `2` | `0` |
-| Mục tiêu ở cuối | `[2,4,7]`, tìm `7` | `2` |
-| Có nhiều giá trị trùng | `[2,4,4,4,7]`, tìm `4` | `1` |
-| Nhỏ hơn mọi phần tử | `[2,4,7]`, tìm `1` | `-1` |
-| Lớn hơn mọi phần tử | `[2,4,7]`, tìm `9` | `-1` |
-| Không có nhưng nằm giữa | `[2,4,7]`, tìm `5` | `-1` |
+| Empty list | `[]`, find `7` | `-1` |
+| Single matching element | `[7]`, find `7` | `0` |
+| Single non-matching element | `[7]`, find `4` | `-1` |
+| Target at start | `[2,4,7]`, find `2` | `0` |
+| Target at end | `[2,4,7]`, find `7` | `2` |
+| Multiple duplicate values | `[2,4,4,4,7]`, find `4` | `1` |
+| Smaller than all elements | `[2,4,7]`, find `1` | `-1` |
+| Greater than all elements | `[2,4,7]`, find `9` | `-1` |
+| Absent but within range | `[2,4,7]`, find `5` | `-1` |
 
-Các ca này kiểm tra **hành vi biên và quy tắc đầu ra**. Chúng không chứng minh hàm đúng với mọi danh sách đã sắp.
+These cases check **boundary behavior and output rules**. They do not prove the function is correct for every sorted list.
 
-### 13.2. Kiểm thử bằng thuật toán tham chiếu
+### 13.2. Testing Against a Reference Algorithm
 
-Một phương án thực tế là dùng cách **duyệt tuần tự** dễ kiểm tra làm lời giải tham chiếu, sau đó so sánh kết quả của tìm nhị phân trên nhiều dãy đã sắp.
+A practical approach is to use an easily verifiable **sequential scan** as a reference solution, then compare binary search results across many sorted sequences.
 
 ~~~python
 def first_linear(values, target):
@@ -620,192 +620,192 @@ for values in sample_arrays:
         assert find_first(values, target) == first_linear(values, target)
 ~~~
 
-Điều này thường được gọi là **kiểm thử đối chiếu** (*differential testing*). Nó hữu ích vì hai thuật toán sử dụng cách làm khác nhau. Tuy nhiên, nếu lời giải tham chiếu sai hoặc hai cách cùng mắc một lỗi, kiểm thử đối chiếu vẫn có thể bỏ sót sai sót.
+This is commonly called **differential testing**. It is useful because two algorithms employ different approaches. However, if the reference solution is wrong or both approaches share the same bug, differential testing can still miss defects.
 
-### 13.3. Kiểm thử thuộc tính và chứng minh
+### 13.3. Property-Based Testing and Proofs
 
-Một số thuộc tính đúng của `FIND_FIRST`, khi tiền điều kiện thỏa:
+Some correctness properties of `FIND_FIRST`, when preconditions hold:
 
-- Nếu hàm trả \(r\ge0\), phải có \(A[r]=x\).
-- Không có vị trí nào trước \(r\) chứa \(x\).
-- Nếu hàm trả \(-1\), không phần tử nào bằng \(x\).
+- If the function returns \(r\ge0\), we must have \(A[r]=x\).
+- No position before \(r\) contains \(x\).
+- If the function returns \(-1\), no element equals \(x\).
 
-Có thể sinh nhiều dãy đã sắp xếp và kiểm tra tự động các thuộc tính này. Đây là **property-based testing**: kiểm thử một tính chất khái quát trên nhiều dữ liệu.
+We can generate many sorted sequences and automatically check these properties. This is **property-based testing**: testing a general property across many inputs.
 
-**Chứng minh** ở phần 7 đi xa hơn: nó giải thích vì sao thuộc tính được bảo đảm **cho mọi dãy thỏa giả thiết trong mô hình**, chứ không chỉ những dãy được sinh ra. Trong một sản phẩm thực tế, kiểm thử còn xác minh rằng mã triển khai, dữ liệu, thư viện và môi trường thực sự phù hợp các giả thiết ấy.
+The **proof** in Section 7 goes further: it explains why the properties are guaranteed **for every sequence satisfying the assumptions in the model**, not just those generated. In a real product, testing also verifies that the implemented code, data, libraries, and environment truly fit those assumptions.
 
-### 13.4. Đánh giá thực nghiệm cần có điều kiện đo
+### 13.4. Empirical Evaluation Requires Measurement Conditions
 
-Nếu mục tiêu là hiệu năng, cần công bố:
+If performance is a goal, one must publish:
 
-- Quy mô và phân phối đầu vào, tỷ lệ tìm thấy/không tìm thấy.
-- Loại máy, môi trường chạy, phiên bản runtime và cấu trúc lưu trữ.
-- Cách lấy mẫu, số lần đo, cách loại chi phí khởi động nếu có.
-- Chỉ số cần đo: thời gian, RAM đỉnh, I/O, số lượt gọi mạng hoặc độ trễ đầu cuối.
+- Input scale and distribution, hit/miss ratio.
+- Machine type, runtime environment, runtime version, and storage structure.
+- Sampling methodology, number of runs, and how warmup costs are excluded if applicable.
+- Metrics measured: time, peak RAM, I/O, network round trips, or end-to-end latency.
 
-Một báo cáo “thuật toán B nhanh hơn 10 lần” **chưa đủ ý nghĩa** nếu không biết tập dữ liệu và điều kiện đo. Phân tích \(O(\cdot)\) và phép đo bổ sung cho nhau, không thay thế nhau.
+A report stating “algorithm B is 10x faster” **is not meaningful enough** without knowing the dataset and measurement conditions. Big-\(O\) analysis and empirical measurements complement each other; they do not replace one another.
 
-## 14. Mẫu tài liệu mô tả thuật toán có thể tái sử dụng
+## 14. Reusable Algorithm Documentation Template
 
-Mẫu sau phù hợp để viết tài liệu, chuẩn bị thuyết trình hoặc rà soát thiết kế trước khi lập trình:
+The template below is suitable for writing documentation, preparing presentations, or reviewing a design before coding:
 
 ~~~text
-TÊN / MÃ THUẬT TOÁN:
+ALGORITHM NAME / CODE:
   ...
 
-MỤC TIÊU VÀ PHẠM VI:
-  Bài toán cụ thể nào được giải?
-  Điều gì nằm ngoài phạm vi?
+OBJECTIVE AND SCOPE:
+  What specific problem is solved?
+  What is out of scope?
 
-ĐẦU VÀO:
-  Kiểu, cấu trúc, kích thước và miền giá trị?
-  Có thể rỗng, trùng, thiếu dữ liệu không?
+INPUT:
+  Types, structures, sizes, and value domains?
+  Can it be empty, duplicated, or missing data?
 
-ĐẦU RA:
-  Kiểu, đơn vị, quy tắc chọn nếu có nhiều đáp án?
-  Không có lời giải thì trả gì?
+OUTPUT:
+  Type, units, selection rule if multiple answers exist?
+  What is returned if there is no solution?
 
-TIỀN ĐIỀU KIỆN:
-  Dữ liệu có cần sắp xếp, không đổi, hợp lệ?
-  Môi trường và phép toán được giả định như thế nào?
+PRECONDITIONS:
+  Must data be sorted, immutable, valid?
+  What environment and operations are assumed?
 
-Ý TƯỞNG:
-  Chia nhỏ bài toán hoặc bảo toàn thông tin nào?
-  Vì sao chiến lược này phù hợp?
+IDEA:
+  How is the problem broken down or what information is preserved?
+  Why is this strategy suitable?
 
-CẤU TRÚC DỮ LIỆU:
-  Mảng, tập hợp, bảng băm, cây, hàng đợi, đồ thị...?
-  Các thao tác cần có và chi phí dự kiến?
+DATA STRUCTURES:
+  Array, set, hash table, tree, queue, graph...?
+  Required operations and expected costs?
 
-CÁC BƯỚC / MÃ GIẢ:
+STEPS / PSEUDOCODE:
   ...
 
-CHỨNG MINH TÍNH ĐÚNG:
-  Bất biến hoặc giả thiết quy nạp?
-  Cơ sở, bước duy trì và hậu điều kiện?
+CORRECTNESS PROOF:
+  Invariant or inductive hypothesis?
+  Base case, maintenance step, and postcondition?
 
-TÍNH DỪNG:
-  Độ đo tiến triển nào luôn giảm?
-  Mọi nhánh đều đạt cơ sở/điểm kết thúc?
+TERMINATION:
+  Which progress measure strictly decreases?
+  Do all branches reach a base case/termination point?
 
-ĐỘ PHỨC TẠP:
-  Đặt n, m, V, E... là gì?
-  Thời gian tốt/xấu/trung bình (nếu cần)?
-  Bộ nhớ phụ, tiền xử lý, chi phí I/O?
+COMPLEXITY:
+  What do n, m, V, E... denote?
+  Best/worst/average time (if needed)?
+  Auxiliary space, preprocessing, I/O cost?
 
-ĐẦU VÀO KHÔNG HỢP LỆ / LỖI:
-  Từ chối, báo lỗi, hoặc tiền điều kiện do bên gọi bảo đảm?
-  Tràn số, mất kết nối, dữ liệu thay đổi đồng thời?
+INVALID INPUT / ERRORS:
+  Reject, raise error, or preconditions guaranteed by caller?
+  Overflow, connection loss, concurrent data mutation?
 
-VÍ DỤ VÀ KIỂM THỬ:
-  Vết thực thi, trường hợp biên, phản ví dụ?
-  Thuộc tính kiểm thử và kết quả dự kiến?
+EXAMPLES AND TESTING:
+  Execution trace, edge cases, counterexamples?
+  Test properties and expected results?
 
-ĐÁNH ĐỔI / THAY THẾ:
-  Thuật toán nào khác có thể dùng?
-  Khi nào nên đổi phương án?
+TRADE-OFFS / ALTERNATIVES:
+  What other algorithms could be used?
+  When should we switch approaches?
 ~~~
 
-Không nhất thiết mọi bài tập nhập môn đều cần một tài liệu dài như mẫu. Nhưng trước khi coi một phương án là **đủ rõ để triển khai và kiểm chứng**, ít nhất cần biết **bài toán, đầu vào/đầu ra, cách thực hiện, tính đúng, tính dừng và chi phí phù hợp**.
+Not every introductory exercise needs a document as long as this template. Yet before considering an approach **clear enough to implement and verify**, one must at least know **the problem, inputs/outputs, execution steps, correctness, termination, and appropriate costs**.
 
-## 15. Những lỗi mô tả và thiết kế thuật toán thường gặp
+## 15. Common Pitfalls in Describing and Designing Algorithms
 
-| Lỗi | Ví dụ | Hệ quả | Cách sửa |
+| Pitfall | Example | Consequence | Fix |
 | --- | --- | --- | --- |
-| **Mô tả bằng khẩu hiệu** | “Tìm phương án tối ưu thật nhanh.” | Không có bước làm hoặc tiêu chí đánh giá. | Định nghĩa mục tiêu, ràng buộc và thao tác cụ thể. |
-| **Bỏ qua tiền điều kiện** | Tìm nhị phân trên dãy bất kỳ. | Không chứng minh được tính đúng; có thể trả sai. | Ghi điều kiện sắp xếp hoặc dùng cách khác. |
-| **Đầu ra mơ hồ** | “Trả vị trí của giá trị trùng.” | Các triển khai có thể trả chỉ số khác nhau. | Quy định đầu tiên/cuối cùng/bất kỳ. |
-| **Không xử lý đầu vào rỗng** | Truy cập `A[0]` khi \(n=0\). | Lỗi truy cập bộ nhớ hoặc ngoại lệ. | Kiểm tra cơ sở và hậu điều kiện. |
-| **Không có tiến triển** | Vòng lặp không đổi `lo`, `hi` trong một nhánh. | Có thể lặp vô hạn. | Chọn độ đo giảm nghiêm ngặt. |
-| **Nhầm kiểm thử với chứng minh** | “Đã thử 100 ví dụ nên luôn đúng.” | Không bao trùm mọi đầu vào. | Nêu bất biến, quy nạp, lập luận tổng quát. |
-| **Chỉ ghi Big-O** | “Thuật toán \(O(n)\).” | Không biết \(n\) là gì, đo thời gian hay RAM. | Xác định biến và mô hình chi phí. |
-| **Không tính tiền xử lý** | “Tra bảng băm \(O(1)\), nên toàn bộ bài toán \(O(1)\).” | Bỏ qua chi phí xây dựng và lưu bảng. | Tách bước chuẩn bị và từng truy vấn. |
-| **Sai khác giữa toán học và kiểu máy** | Cộng hai số nguyên không xét tràn. | Phá vỡ giả thiết chứng minh. | Quy định miền/kiểu số và xử lý tràn. |
-| **Không xét đồng thời** | Kiểm tra rồi cập nhật dữ liệu dùng chung không nguyên tử. | Race condition, vi phạm bất biến. | Mở rộng đặc tả sang giao dịch và trạng thái hệ thống. |
-| **Mã nguồn thay thế đặc tả** | “Hàm đã viết như vậy nên đó là quy tắc.” | Không có tiêu chí độc lập để phát hiện lỗi. | Viết hợp đồng trước, dùng code như một triển khai. |
+| **Describing with slogans** | “Find the optimal solution very fast.” | No concrete steps or evaluation criteria. | Define objective, constraints, and concrete operations. |
+| **Ignoring preconditions** | Binary search on an arbitrary sequence. | Cannot prove correctness; may return wrong answers. | Document sorting requirement or use another method. |
+| **Ambiguous output** | “Return the position of duplicate values.” | Different implementations return different indices. | Specify first/last/any. |
+| **Not handling empty input** | Accessing `A[0]` when \(n=0\). | Memory access error or exception. | Check base case and postconditions. |
+| **No progress** | Loop does not change `lo`, `hi` in one branch. | May loop infinitely. | Choose a strictly decreasing measure. |
+| **Confusing testing with proof** | “Tested 100 examples so it's always right.” | Does not cover all inputs. | State invariants, induction, general argument. |
+| **Writing only Big-O** | “The algorithm is \(O(n)\).” | Unclear what \(n\) is, or whether measuring time or RAM. | Define variables and cost model. |
+| **Omitting preprocessing cost** | “Hash table lookup is \(O(1)\), so the whole problem is \(O(1)\).” | Ignores cost of building and storing the table. | Separate setup step from per-query cost. |
+| **Mismatch between math and machine types** | Adding two integers without considering overflow. | Breaks proof assumptions. | Specify numeric domain/type and handle overflow. |
+| **Ignoring concurrency** | Checking then updating shared data non-atomically. | Race conditions, invariant violations. | Extend specification to transactions and system state. |
+| **Code replacing specification** | “The function was written that way, so that's the rule.” | No independent criterion to detect bugs. | Write the contract first; treat code as an implementation. |
 
-### 15.1. Đừng tối ưu một yêu cầu chưa được định nghĩa
+### 15.1. Do Not Optimize an Undefined Requirement
 
-Với bài toán tìm mã trong 30 phần tử, duyệt tuần tự có thể đủ tốt và dễ kiểm tra. Nếu mô hình hóa vội vàng thành một hệ thống phân tán nhiều dịch vụ, chi phí vận hành có thể cao hơn lợi ích đạt được.
+For finding a code among 30 elements, a sequential scan can be good enough and easy to verify. Prematurely modeling it as a distributed multi-service system may incur operational costs far exceeding the benefits gained.
 
-Một thuật toán “tốt” không chỉ có hàm \(O(\cdot)\) đẹp. Nó cần **đúng với yêu cầu**, **rõ ràng với người bảo trì**, **phù hợp dữ liệu và môi trường**, và **đạt mức chi phí chấp nhận được**.
+A “good” algorithm does not merely have an appealing \(O(\cdot)\) function. It must be **correct with respect to requirements**, **clear to maintainers**, **appropriate for the data and environment**, and **achieve acceptable cost**.
 
-## 16. Bài tập thực hành có đáp án phân tích
+## 16. Practice Exercises with Analytical Solutions
 
-### Bài 1 — Phân biệt đặc tả và thuật toán
+### Exercise 1 — Distinguishing Specification from Algorithm
 
-**Đề:** Hai phát biểu sau khác nhau thế nào?
+**Prompt:** How do the following two statements differ?
 
-1. “Nhận danh sách số nguyên, trả số lớn nhất; danh sách phải có ít nhất một phần tử.”
-2. “Khởi tạo kết quả bằng phần tử đầu; duyệt các phần tử còn lại và cập nhật khi gặp giá trị lớn hơn.”
+1. “Receive a list of integers and return the largest number; the list must contain at least one element.”
+2. “Initialize the result with the first element; iterate over the remaining elements and update when a larger value is encountered.”
 
-**Gợi ý giải:** phát biểu (1) là **đặc tả bài toán** gồm đầu vào và đầu ra; (2) là **ý tưởng thuật toán duyệt tuyến tính**. Muốn đầy đủ hơn, cần nêu trường hợp danh sách rỗng (bị loại bởi tiền điều kiện), cách truy cập và lập luận rằng biến kết quả luôn là phần tử lớn nhất của tiền tố đã xét.
+**Solution hint:** Statement (1) is a **problem specification** consisting of inputs and outputs; (2) is a **linear-scan algorithm idea**. To be more complete, one should address the empty list case (excluded by the precondition), how elements are accessed, and argue that the result variable is always the largest element of the examined prefix.
 
-### Bài 2 — Viết rõ đầu vào và đầu ra
+### Exercise 2 — Clarifying Inputs and Outputs
 
-**Đề:** “Tìm kiếm khóa học theo tên” thiếu những thông tin gì?
+**Prompt:** What information is missing from “Search courses by name”?
 
-**Gợi ý giải:** cần biết tìm chính xác hay tìm gần đúng; phân biệt hoa/thường, dấu tiếng Việt, Unicode, thứ tự kết quả, cách xếp hạng; số kết quả tối đa, phân trang, xử lý không tìm thấy và phạm vi những khóa học người dùng có quyền xem. Những yếu tố này có thể dẫn đến các thuật toán khác nhau.
+**Solution hint:** We need to know whether it is exact or fuzzy search; case sensitivity, Vietnamese diacritics, Unicode normalization, result ordering, ranking criteria; maximum result count, pagination, not-found handling, and the scope of courses the user has permission to view. These factors can lead to different algorithms.
 
-### Bài 3 — Tìm lỗi trong tìm nhị phân
+### Exercise 3 — Finding a Bug in Binary Search
 
-**Đề:** Người viết đổi điều kiện `A[mid] < x` thành `A[mid] <= x` trong thuật toán `FIND_FIRST`. Với `A=[2,4,4,7]` và `x=4`, điều gì xảy ra?
+**Prompt:** A programmer changes the condition `A[mid] < x` to `A[mid] <= x` in `FIND_FIRST`. Given `A=[2,4,4,7]` and `x=4`, what happens?
 
-**Gợi ý giải:** vòng lặp sẽ loại bỏ cả các phần tử bằng 4, dừng tại vị trí đầu tiên **lớn hơn** 4 (vị trí 3, giá trị 7). Kiểm tra cuối không thấy bằng 4 và trả \(-1\), sai đặc tả. Cần giữ điều kiện so sánh `<` để tìm **ranh giới trái**.
+**Solution hint:** The loop will discard elements equal to 4 as well, stopping at the first position **greater than** 4 (index 3, value 7). The final check does not find 4 and returns \(-1\), violating the specification. We must keep the `<` comparison to find the **left boundary**.
 
-### Bài 4 — Phân tích chi phí có tiền xử lý
+### Exercise 4 — Cost Analysis with Preprocessing
 
-**Đề:** Một danh sách chưa sắp xếp có \(n\) phần tử. Nếu thuật toán sắp xếp bằng cách có thời gian \(O(n\log n)\), rồi tìm nhị phân \(O(\log n)\), toàn bộ một lần tìm có cận trên thời gian nào?
+**Prompt:** An unsorted list has \(n\) elements. If an algorithm sorts it in \(O(n\log n)\) time and then runs binary search in \(O(\log n)\), what is the time upper bound for a single lookup?
 
-**Gợi ý giải:** cộng các bước:
+**Solution hint:** Sum the steps:
 
 \[
 O(n\log n)+O(\log n)=O(n\log n).
 \]
 
-Nếu chỉ có một truy vấn, duyệt tuần tự \(O(n)\) có thể phù hợp hơn. Khi có rất nhiều truy vấn và dữ liệu ít thay đổi, chi phí sắp xếp có thể được phân bổ cho nhiều lượt tìm.
+If there is only one query, a sequential scan in \(O(n)\) may be more appropriate. When there are many queries and data rarely changes, the sorting cost can be amortized across multiple searches.
 
-### Bài 5 — Chọn bất biến
+### Exercise 5 — Choosing an Invariant
 
-**Đề:** Hàm lặp tính tổng của một danh sách \(n\) số nguyên. Hãy đề xuất bất biến vòng lặp.
+**Prompt:** An iterative function computes the sum of a list of \(n\) integers. Propose a loop invariant.
 
-**Gợi ý giải:** sau khi xử lý \(k\) phần tử đầu, biến `total` bằng \(\sum_{i=0}^{k-1} A[i]\). Chứng minh cơ sở \(k=0\) với tổng rỗng bằng 0; bước cập nhật cộng \(A[k]\); kết thúc ở \(k=n\) cho tổng toàn danh sách. Cần xét giả thiết về cách biểu diễn số và tràn nếu chuyển sang ngôn ngữ có số nguyên cố định.
+**Solution hint:** After processing the first \(k\) elements, the variable `total` equals \(\sum_{i=0}^{k-1} A[i]\). Prove the base case \(k=0\) with the empty sum equal to 0; the update step adds \(A[k]\); termination at \(k=n\) gives the sum of the entire list. Assumptions about numeric representation and overflow should be examined if ported to a language with fixed-width integers.
 
-### Bài 6 — Tính đúng khác tính dừng
+### Exercise 6 — Correctness Differs from Termination
 
-**Đề:** Một hàm đệ quy có trường hợp cơ sở `if n == 0: return 0`, nhưng ở nhánh còn lại gọi `f(n + 1)` với \(n>0\). Vì sao có cơ sở mà vẫn không dừng?
+**Prompt:** A recursive function has the base case `if n == 0: return 0`, yet in the other branch calls `f(n + 1)` for \(n>0\). Why does it have a base case and still fail to terminate?
 
-**Gợi ý giải:** các lời gọi \(n,n+1,n+2,\ldots\) ngày càng xa 0. Chỉ có điểm dừng **chưa đủ**; phải có **tiến triển** đến điểm dừng. Với bài toán giảm \(n\) về 0, cần gọi `f(n - 1)` hoặc thiết kế độ đo thích hợp khác.
+**Solution hint:** The calls \(n,n+1,n+2,\ldots\) move farther away from 0. Having a stopping point alone **is not enough**; there must be **progress** toward the stopping point. For a problem reducing \(n\) down to 0, one must call `f(n - 1)` or design another suitable measure.
 
-### Bài 7 — Chọn thông số cho thuật toán trên đồ thị
+### Exercise 7 — Choosing Parameters for Graph Algorithms
 
-**Đề:** Thuật toán sắp xếp thứ tự học theo quan hệ tiên quyết có độ phức tạp \(O(|V|+|E|)\). \(V\) và \(E\) có nghĩa gì? Vì sao không chỉ viết \(O(n)\)?
+**Prompt:** A prerequisite-based lesson ordering algorithm has complexity \(O(|V|+|E|)\). What do \(V\) and \(E\) mean? Why not just write \(O(n)\)?
 
-**Gợi ý giải:** \(V\) là số bài học (đỉnh), \(E\) là số quan hệ tiên quyết (cạnh). Hai đồ thị có cùng số bài nhưng số quan hệ khác nhau có thể cần lượng công việc khác nhau. Viết tách hai biến thể hiện **cấu trúc đầu vào** rõ hơn.
+**Solution hint:** \(V\) is the number of lessons (vertices), and \(E\) is the number of prerequisite relations (edges). Two graphs with the same number of lessons but different numbers of relations can require different amounts of work. Separating the two variables expresses the **input structure** more clearly.
 
-### Bài 8 — Đặc tả khi có nhiều đáp án đúng
+### Exercise 8 — Specification When Multiple Answers Are Valid
 
-**Đề:** Trong sơ đồ “Biến → Hàm → Đệ quy” và “Logic → Đệ quy”, có bắt buộc thuật toán trả cùng một thứ tự học trong mọi lần chạy không?
+**Prompt:** In the diagram “Variables → Functions → Recursion” and “Logic → Recursion,” must the algorithm return the exact same learning order on every run?
 
-**Gợi ý giải:** không, nếu đặc tả chỉ yêu cầu **mọi quan hệ tiên quyết được tôn trọng**. Nhiều thứ tự là hợp lệ. Nếu sản phẩm cần kết quả ổn định, phải bổ sung **quy tắc phá hòa** như chọn mã bài nhỏ nhất trước, rồi xem xét chi phí của cơ chế sắp thứ tự ưu tiên.
+**Solution hint:** No, if the specification only requires **all prerequisite relationships to be respected**. Multiple orders are valid. If the product needs a deterministic result, a **tie-breaking rule** such as picking the smallest lesson code first must be added, along with evaluating the cost of the priority-ordering mechanism.
 
-## 17. Khung ghi nhớ cuối bài
+## 17. Final Summary Checklist
 
-Trước khi gọi một giải pháp là “thuật toán hoàn chỉnh”, hãy kiểm tra:
+Before calling a solution a “complete algorithm,” check:
 
 ~~~text
-[ ] Bài toán và mục tiêu đã được phát biểu chính xác.
-[ ] Miền đầu vào, kiểu và cấu trúc dữ liệu đã rõ.
-[ ] Đầu ra, trường hợp không có lời giải và quy tắc chọn đã rõ.
-[ ] Tiền điều kiện và giới hạn được ghi riêng.
-[ ] Các bước thực hiện đủ rõ để mô phỏng hoặc triển khai.
-[ ] Có lập luận tính đúng dựa trên hậu điều kiện/bất biến.
-[ ] Có lý do mọi nhánh cần dừng sẽ thực sự dừng.
-[ ] Có phân tích thời gian và bộ nhớ theo kích thước đầu vào.
-[ ] Đã xét dữ liệu rỗng, trùng, biên và đầu vào không hợp lệ.
-[ ] Có ví dụ, vết thực thi và kiểm thử những thuộc tính chính.
-[ ] Các giả định của môi trường thực thi được công bố.
-[ ] Có thể so sánh phương án khác và nêu đánh đổi.
+[ ] The problem and objective have been stated precisely.
+[ ] Input domain, types, and data structures are clear.
+[ ] Output, no-solution case, and selection rules are clear.
+[ ] Preconditions and limits are documented separately.
+[ ] Execution steps are clear enough to trace or implement.
+[ ] There is a correctness argument based on postconditions/invariants.
+[ ] There is a reason why all branches that must terminate actually terminate.
+[ ] Time and space analysis is given in terms of input size.
+[ ] Empty data, duplicates, boundaries, and invalid inputs are considered.
+[ ] Examples, execution traces, and tests for key properties are provided.
+[ ] Runtime environment assumptions are stated.
+[ ] Alternatives can be compared and trade-offs explained.
 ~~~
 
-**Ý chính:** Thuật toán là **cách giải**, không phải toàn bộ **đề bài** và cũng không đồng nhất với **mã nguồn**. Mô tả một thuật toán tốt phải làm rõ **đầu vào → các bước → đầu ra**, đồng thời giải thích **vì sao đúng, vì sao dừng và tiêu tốn tài nguyên thế nào**. Từ một vòng lặp tìm mã bài học đến một thuật toán sắp xếp đồ thị phụ thuộc, cách suy nghĩ đó giúp kết nối logic, toán học, cấu trúc dữ liệu và độ phức tạp với hệ điều hành, cơ sở dữ liệu, mạng và những giới hạn thực tế của chương trình.
+**Key takeaway:** An algorithm is **a method of solving**, not the entire **problem statement**, nor is it identical to **source code**. A good algorithm description must clarify **input → steps → output**, while explaining **why it is correct, why it terminates, and what resources it consumes**. From a loop searching for a lesson code to an algorithm ordering a dependency graph, that mindset connects logic, mathematics, data structures, and complexity with operating systems, databases, networks, and the practical limits of real programs.

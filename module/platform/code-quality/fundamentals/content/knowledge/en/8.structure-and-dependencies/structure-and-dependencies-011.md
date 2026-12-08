@@ -1,12 +1,12 @@
-# Phân biệt tổ chức tệp với ranh giới kiến trúc thực sự
+# Distinguishing File Organization from Real Architectural Boundaries
 
-Một dự án Java có thể có các thư mục `controller/`, `service/`, `repository/` và `domain/` được sắp xếp rất gọn, nhưng khi đổi cơ sở dữ liệu, cả bộ điều khiển API lẫn quy tắc tính tiền đều phải sửa. Ngược lại, một ứng dụng nhỏ chứa ít package vẫn có thể dễ bảo trì nếu các thành phần có trách nhiệm rõ, giao tiếp qua hợp đồng ổn định và không dựa vào chi tiết bên trong của nhau.
+A Java project may have `controller/`, `service/`, `repository/`, and `domain/` folders neatly arranged, yet when switching databases, both API controllers and pricing rules have to change. Conversely, a small application with only a few packages can remain easy to maintain if components hold clear responsibilities, communicate through stable contracts, and do not reach into each other's internal details.
 
-Trong chương **Cấu trúc và phụ thuộc** của module **CODE_QUALITY_FUNDAMENTALS**, cần phân biệt hai việc: **tổ chức tệp** giúp người phát triển tìm mã; còn **ranh giới kiến trúc** quyết định thành phần nào được phép biết, sử dụng và thay đổi thành phần nào. Khả năng phân biệt đó giúp đánh giá mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi khi yêu cầu nghiệp vụ hoặc công nghệ thay đổi hay không.
+In the **Structure and Dependencies** chapter of **CODE_QUALITY_FUNDAMENTALS**, two things must be distinguished: **file organization** helps developers locate code; **architectural boundaries** govern which component is allowed to know, use, and change another component. Being able to tell them apart helps assess whether code is reliable, understandable, and easy to change when business requirements or technology evolve.
 
-## 1. Cấu trúc thư mục là bản đồ; ranh giới là quy tắc quan hệ
+## 1. Directory Structure Is a Map; Boundaries Are Rules of Relationship
 
-Giả sử mã nguồn được sắp xếp:
+Suppose source code is arranged as:
 
 ```text
 src/main/java/com/example/orders/
@@ -20,48 +20,48 @@ src/main/java/com/example/orders/
     └── Order.java
 ```
 
-Cấu trúc này chỉ nói **tệp nào nằm ở đâu**. Nó chưa trả lời:
+This layout only states **which file sits where**. It does not answer:
 
-- `OrderService` có thể trực tiếp tạo `JdbcOrderRepository` không?
-- `OrderController` có được chạy SQL hoặc tự tính giảm giá không?
-- `Order` có phụ thuộc vào HTTP, JDBC hay framework không?
-- Khi đổi JDBC sang một kho dữ liệu khác, cần sửa những thành phần nào?
-- Thành phần nào sở hữu quy tắc “giảm giá không vượt tiền hàng”?
+- Can `OrderService` instantiate `JdbcOrderRepository` directly?
+- Is `OrderController` allowed to run SQL or compute discounts itself?
+- Does `Order` depend on HTTP, JDBC, or frameworks?
+- When migrating JDBC to another data store, which components need editing?
+- Which component owns the rule "discount must not exceed order subtotal"?
 
-Muốn trả lời, phải xem **quan hệ phụ thuộc, hợp đồng và quyền sở hữu trách nhiệm**.
+To answer, examine **dependency relationships, contracts, and responsibility ownership**.
 
-| Góc nhìn | Tổ chức tệp / package | Ranh giới kiến trúc |
+| Perspective | File / Package Organization | Architectural Boundary |
 | --- | --- | --- |
-| Mục đích chính | Đặt mã ở vị trí dễ tìm | Kiểm soát sự phụ thuộc và phạm vi ảnh hưởng của thay đổi |
-| Dấu hiệu dễ thấy | Thư mục, tên tệp, tên package | Chiều import, lời gọi, hợp đồng công khai, dữ liệu và trách nhiệm |
-| Cách kiểm tra | Xem cây thư mục | Theo dõi mã gọi, kiểu dữ liệu, đường dữ liệu, các thay đổi lan truyền |
-| Khả năng bảo vệ | Tự nó không ngăn thành phần gọi xuyên lớp | Có thể dùng giới hạn truy cập, module, kiểm thử kiến trúc và review |
-| Dấu hiệu vấn đề | Tệp khó tìm, tên folder không phản ánh chức năng | Một thay đổi cục bộ kéo theo sửa nhiều nơi không liên quan |
+| Primary purpose | Place code where it is easy to find | Control dependencies and the blast radius of changes |
+| Visible cues | Folders, file names, package names | Import direction, calls, public contracts, data, and responsibilities |
+| How to inspect | Browse directory tree | Trace callers, data types, data flow, and change propagation |
+| Enforcement power | Does not by itself prevent cross-layer calls | Can use visibility limits, modules, architecture tests, and review |
+| Symptom of trouble | Files hard to locate; folder names fail to reflect function | A local change forces edits across unrelated places |
 
-**Một package có tên `domain` không tự động tạo “domain layer”.** Nếu lớp trong package đó gọi thẳng REST client, trả về `ResponseEntity` hoặc biết cấu trúc bảng SQL, quy tắc nghiệp vụ đã phụ thuộc vào chi tiết kỹ thuật bất kể vị trí tệp.
+**A package named `domain` does not automatically create a "domain layer."** If classes inside that package call REST clients directly, return `ResponseEntity`, or know SQL table layouts, business rules depend on technical details regardless of file location.
 
-## 2. Những phụ thuộc thực sự cần quan sát
+## 2. Real Dependencies Worth Observing
 
-Khi nói “A phụ thuộc B”, cần hỏi **phụ thuộc theo nghĩa nào**. Những loại sau có thể giao nhau:
+When saying "A depends on B," ask **in what sense**. The following kinds can overlap:
 
-| Loại phụ thuộc | Ví dụ | Tác động đến khả năng thay đổi |
+| Dependency Kind | Example | Impact on Modifiability |
 | --- | --- | --- |
-| **Mã nguồn / biên dịch** | `CreateOrder` import `JdbcOrderRepository` | Thay kiểu, API hoặc thư viện JDBC có thể buộc lớp nghiệp vụ sửa/biên dịch lại |
-| **Lời gọi lúc chạy** | `CreateOrder` gọi thao tác `save` của một đối tượng repository | Cần hợp đồng rõ về thành công, thất bại, độ trễ và tác dụng phụ |
-| **Dữ liệu** | Nhiều thành phần cùng đọc/ghi một bảng `orders` | Đổi schema hoặc quy tắc trạng thái có thể lan ra nhiều nơi dù không import nhau |
-| **Thứ tự/thời gian** | Giữ hàng phải xong trước khi thu tiền | Thay đổi thứ tự có thể phá bất biến hoặc tạo tình huống lỗi mới |
-| **Triển khai/vận hành** | Hai dịch vụ chỉ hoạt động khi cùng nâng phiên bản | Chia thành hai repository chưa tạo khả năng phát hành độc lập |
-| **Hiểu biết về chi tiết nội bộ** | Một lớp kiểm tra mã lỗi đặc thù của nhà cung cấp thanh toán | Thay nhà cung cấp kéo theo sửa logic nghiệp vụ |
+| **Source / compile-time** | `CreateOrder` imports `JdbcOrderRepository` | Changing JDBC types, APIs, or libraries can force business classes to edit/recompile |
+| **Runtime invocation** | `CreateOrder` calls `save` on a repository instance | Requires clear contracts on success, failure, latency, and side effects |
+| **Data** | Multiple components read/write the same `orders` table | Schema or state-rule changes can ripple everywhere without imports |
+| **Ordering / temporal** | Inventory reservation must finish before charging | Reordering steps can break invariants or introduce new failure states |
+| **Deployment / operational** | Two services only work when upgraded together | Splitting into two repos has not achieved independent deployability |
+| **Knowledge of internal details** | A class inspects vendor-specific payment error codes | Swapping providers drags business logic into edits |
 
-**Phụ thuộc lúc biên dịch** và **đường gọi lúc chạy** không nhất thiết cùng chiều. Một dịch vụ nghiệp vụ có thể gọi `OrderRepository.save(...)` qua interface; lúc chạy, lời gọi đến một đối tượng JDBC, nhưng mã nguồn nghiệp vụ **không cần import lớp JDBC**. Đây là điểm trọng tâm của cách tổ chức ranh giới theo **đảo chiều phụ thuộc** (*dependency inversion*).
+**Compile-time dependencies** and **runtime call paths** do not have to point the same way. A business service can invoke `OrderRepository.save(...)` through an interface; at runtime, execution enters a JDBC object, while business source code **never imports the JDBC class**. That is the core of structuring boundaries via **dependency inversion**.
 
-Mặt khác, một ứng dụng có thể không có import trực tiếp mà vẫn bị liên kết chặt qua tên bảng, chuỗi sự kiện, dữ liệu toàn cục hoặc thứ tự gọi API. Vì vậy chỉ quét import là **cần thiết nhưng chưa đủ** để hiểu kiến trúc.
+On the other hand, an application can have zero direct imports between components yet remain tightly coupled via table names, event schemas, global data, or API call ordering. Therefore, scanning imports alone is **necessary but insufficient** to understand architecture.
 
-## 3. Một cấu trúc thư mục đẹp nhưng ranh giới vẫn bị xuyên thủng
+## 3. A Tidy Folder Layout Whose Boundaries Still Leak
 
-Xét hệ thống tạo đơn hàng. Chính sách minh họa: tiền hàng không âm, khoản giảm giá không âm và không vượt tiền hàng; số phải thanh toán bằng tiền hàng trừ giảm giá.
+Consider an order-creation system. Illustrative policy: subtotal is non-negative, discount is non-negative and never exceeds subtotal; amount due equals subtotal minus discount.
 
-Một đoạn mã dạng sau có thể nằm trong thư mục `service/`:
+Code like the following might live in the `service/` folder:
 
 ```java
 package com.example.orders.service;
@@ -87,25 +87,25 @@ public final class CreateOrderService {
 }
 ```
 
-Đây là **trích đoạn minh họa**: giả sử lớp `JdbcOrderRepository` có phương thức `insertOrder(long, long)`. Không cần có toàn bộ dự án để thấy vấn đề: `CreateOrderService` **gọi và biết một lớp lưu trữ cụ thể**. Việc chuyển tệp repository sang package khác không loại bỏ sự phụ thuộc đó.
+This is an **illustrative snippet**: assume `JdbcOrderRepository` has method `insertOrder(long, long)`. Even without the full project, the issue is clear: `CreateOrderService` **calls and knows a concrete storage class**. Moving the repository file to another package does not remove that dependency.
 
-Hệ quả thực tế:
+Practical consequences:
 
-1. Muốn thử nghiệp vụ tạo đơn thường phải chuẩn bị một lớp JDBC cụ thể hoặc dùng cách thay thế khó khăn hơn.
-2. Nếu đổi cơ chế lưu trữ, lời khai báo trường, constructor và lời gọi trong lớp nghiệp vụ có nguy cơ phải sửa.
-3. Nếu `JdbcOrderRepository` phát lộ `SQLException` hoặc kiểu dữ liệu của bảng, chi tiết lưu trữ có thể tràn lên phần nghiệp vụ.
-4. Nhóm có thể cho rằng đã có “ba lớp kiến trúc” chỉ vì có ba thư mục, trong khi khả năng thay thế chi tiết kỹ thuật còn yếu.
+1. Testing order creation typically requires preparing a concrete JDBC class or resorting to awkward workarounds.
+2. Changing storage mechanisms risks editing field declarations, constructors, and calls inside the business class.
+3. If `JdbcOrderRepository` leaks `SQLException` or table row types, storage details spill into business logic.
+4. The team may believe they have a "three-layer architecture" just because three folders exist, while substitutability of technical details remains weak.
 
-Điều này **không có nghĩa** mọi lớp được phép phụ thuộc JDBC đều sai. Một adapter lưu trữ được tạo ra chính để làm việc với JDBC. Vấn đề là **thành phần có trách nhiệm giữ quy tắc nghiệp vụ** bị buộc biết về lựa chọn lưu trữ cụ thể.
+This **does not mean** no class may depend on JDBC. A persistence adapter exists specifically to work with JDBC. The issue is that **the component responsible for enforcing business rules** is forced to know a concrete storage choice.
 
-## 4. Ranh giới có nghĩa: lõi sở hữu hợp đồng, phần ngoài triển khai chi tiết
+## 4. Meaningful Boundaries: Core Owns Contracts, Outer Layers Implement Details
 
-Một cách cấu trúc khác là đặt **mô hình và quy tắc nghiệp vụ** ở lõi; **use case** biết giao diện lưu trữ; **adapter JDBC** triển khai giao diện ấy; phần khởi tạo ứng dụng nối các thành phần với nhau.
+Another way to structure this places **business models and rules** at the core; **use cases** know storage interfaces; **JDBC adapters** implement those interfaces; and application startup wires components together.
 
 ```mermaid
 flowchart LR
     WEB["Web / API adapter"] --> APP["Application / use case"]
-    APP --> DOMAIN["Domain / quy tắc đơn hàng"]
+    APP --> DOMAIN["Domain / order rules"]
     INFRA["Infrastructure / JDBC adapter"] --> APP
     INFRA --> DOMAIN
     BOOT["Composition root"] --> WEB
@@ -113,7 +113,7 @@ flowchart LR
     BOOT --> INFRA
 ```
 
-**Mũi tên trong sơ đồ này là chiều phụ thuộc mã nguồn**: bộ điều khiển và adapter lưu trữ đều biết hợp đồng của ứng dụng; lõi không biết một lớp JDBC cụ thể. **Dòng xử lý lúc chạy** có thể đi từ web vào ứng dụng, sau đó qua interface ở ứng dụng tới adapter JDBC:
+**Arrows in this diagram represent source-code dependency direction**: web controllers and storage adapters both know application contracts; the core knows no concrete JDBC class. **Runtime execution flow** still travels from web into application, then through the application interface to the JDBC adapter:
 
 ```mermaid
 sequenceDiagram
@@ -123,24 +123,24 @@ sequenceDiagram
     participant Port as OrderRepository (interface)
     participant Adapter as JdbcOrderRepository
     participant DB as Database
-    Client->>Web: Yêu cầu tạo đơn
+    Client->>Web: Create order request
     Web->>UseCase: execute(...)
-    UseCase->>UseCase: new Order(...) và kiểm tra bất biến
+    UseCase->>UseCase: new Order(...) and validate invariants
     UseCase->>Port: save(order)
-    Note over Port,Adapter: Lúc chạy, đối tượng triển khai là JDBC adapter
+    Note over Port,Adapter: At runtime, the implementing instance is the JDBC adapter
     Port->>Adapter: save(order)
     Adapter->>DB: INSERT
-    DB-->>Adapter: Kết quả
-    Adapter-->>UseCase: Hoàn tất
+    DB-->>Adapter: Result
+    Adapter-->>UseCase: Done
     UseCase-->>Web: Order
-    Web-->>Client: Kết quả
+    Web-->>Client: Response
 ```
 
-Hai sơ đồ cùng đúng ở hai góc nhìn khác nhau. Không được lấy **thứ tự gọi** làm lý do để mọi lớp phải phụ thuộc trực tiếp vào chi tiết triển khai của bước tiếp theo.
+Both diagrams are right from two different viewpoints. Never treat **call order** as a reason for every class to depend directly on the concrete implementation of the next step.
 
-### 4.1. Định nghĩa quy tắc trong mô hình nghiệp vụ
+### 4.1. Enforcing Rules Inside the Domain Model
 
-Với **Java 17**, có thể mô tả một đơn hàng bằng `record`. Tệp `domain/Order.java`:
+With **Java 17**, an order can be modeled as a `record`. File `domain/Order.java`:
 
 ```java
 package com.example.orders.domain;
@@ -164,13 +164,13 @@ public record Order(
 }
 ```
 
-Ranh giới này bảo vệ bất biến: tổng tiền hàng và giảm giá hợp lệ, tiền cần thanh toán không âm. Với các đầu vào không âm đã kiểm tra, phép trừ `long` không gây tràn số. Mô hình không import HTTP, JDBC hay cấu hình cơ sở dữ liệu.
+This boundary guards invariants: subtotal and discount are valid, and amount due is non-negative. With validated non-negative inputs, `long` subtraction cannot overflow. The model imports no HTTP, JDBC, or database config.
 
-Trong hệ thống thật, mô hình đơn hàng còn nhiều quy tắc khác. Ở đây ta cố ý giữ ít quy tắc để nhìn rõ **mối quan hệ phụ thuộc**, không dùng ví dụ này như thiết kế đầy đủ cho thương mại điện tử.
+In a real system, order models hold many more rules. Here we intentionally keep rules minimal to highlight **dependency relationships**, rather than presenting this example as a complete e-commerce design.
 
-### 4.2. Use case phụ thuộc vào hợp đồng do ứng dụng kiểm soát
+### 4.2. Use Case Depends on a Contract Controlled by the Application
 
-Tệp `application/OrderRepository.java`:
+File `application/OrderRepository.java`:
 
 ```java
 package com.example.orders.application;
@@ -182,7 +182,7 @@ public interface OrderRepository {
 }
 ```
 
-Tệp `application/CreateOrder.java`:
+File `application/CreateOrder.java`:
 
 ```java
 package com.example.orders.application;
@@ -208,13 +208,13 @@ public final class CreateOrder {
 }
 ```
 
-Lớp `CreateOrder` biết **hành vi cần thiết** là “lưu một đơn hàng hợp lệ”; nó không biết lưu bằng câu lệnh SQL nào. Khi khởi tạo một `Order` lỗi, constructor ném ngoại lệ trước khi repository được gọi. Đây là kết quả trực tiếp từ cách đặt hợp đồng và bất biến.
+`CreateOrder` knows **the required behavior** is "persist a valid order"; it does not know which SQL statement persists it. When creating an invalid `Order`, the constructor throws before the repository is ever called. That follows directly from how contracts and invariants are placed.
 
-Interface `OrderRepository` **thuộc phía đang cần chức năng**, không buộc phải nằm cùng adapter. Đặt hợp đồng ở ứng dụng khiến một chi tiết lưu trữ mới có thể triển khai nó mà không cần kéo mã JDBC vào lõi.
+The `OrderRepository` interface **belongs to the side needing the capability**, not necessarily alongside the adapter. Placing the contract in application allows a new storage detail to implement it without pulling JDBC code into the core.
 
-### 4.3. Adapter bên ngoài thực hiện việc lưu trữ
+### 4.3. Outer Adapter Implements Persistence
 
-Tệp `infrastructure/JdbcOrderRepository.java`:
+File `infrastructure/JdbcOrderRepository.java`:
 
 ```java
 package com.example.orders.infrastructure;
@@ -252,11 +252,11 @@ public final class JdbcOrderRepository implements OrderRepository {
 }
 ```
 
-Ví dụ giả sử bảng `orders` có cột `id` và `amount_due_vnd`, và `DataSource` đã được cấu hình. Adapter là nơi hợp lý để chứa SQL, kết nối và thao tác với driver. Trong ứng dụng thực tế, cần xác định thêm **hợp đồng lỗi** (ví dụ trùng mã đơn, mất kết nối, timeout), giao dịch và cách lưu đủ dữ liệu để tái dựng đơn. Việc dùng `IllegalStateException` ở đây chỉ để minh họa cách che kiểu `SQLException` khỏi use case, chưa phải chiến lược xử lý lỗi hoàn chỉnh.
+The example assumes an `orders` table with `id` and `amount_due_vnd` columns, and a configured `DataSource`. The adapter is the right place for SQL, connections, and driver operations. In production code, also define **error contracts** (e.g., duplicate order IDs, lost connections, timeouts), transactions, and storing enough data to reconstruct orders. Using `IllegalStateException` here only illustrates shielding `SQLException` from the use case, not a complete error-handling strategy.
 
-### 4.4. Thành phần khởi tạo được phép biết cả hai phía
+### 4.4. Wiring Component May Know Both Sides
 
-Tệp `bootstrap/OrderWiring.java`:
+File `bootstrap/OrderWiring.java`:
 
 ```java
 package com.example.orders.bootstrap;
@@ -274,13 +274,13 @@ public final class OrderWiring {
 }
 ```
 
-`OrderWiring` là **composition root**: nơi lắp các đối tượng chạy thật. Nó được phép phụ thuộc vào chi tiết JDBC và use case vì trách nhiệm của nó chính là **chọn cấu hình triển khai**. Điều cần tránh là để chi tiết JDBC len vào `CreateOrder` hoặc `Order`.
+`OrderWiring` is the **composition root**: where production objects are assembled. It is allowed to depend on JDBC details and use cases because its job is precisely **choosing concrete wiring**. What must be avoided is letting JDBC details slip into `CreateOrder` or `Order`.
 
-Với framework dependency injection, vị trí lắp ghép có thể do cấu hình hoặc container đảm nhiệm. **Dùng annotation DI không tự bảo đảm kiến trúc tốt**; cần kiểm tra lớp được inject là hợp đồng hay lớp chi tiết, và chiều phụ thuộc thực sự trong mã.
+With a dependency injection framework, wiring may live in config classes or container definitions. **Using DI annotations does not automatically guarantee good architecture**; verify whether injected types are contracts or concrete details, and check real source-code dependency direction.
 
-### 4.5. Kiểm tra bằng khả năng thay thế, không dựa vào tên thư mục
+### 4.5. Verify by Substitutability, Not Folder Names
 
-Lõi của ví dụ có thể được kiểm thử bằng repository giả, không cần chuẩn bị cơ sở dữ liệu:
+The core of this example can be tested with a fake repository without setting up a database:
 
 ```java
 package com.example.orders.application;
@@ -319,102 +319,102 @@ class CreateOrderTest {
 }
 ```
 
-Điều được minh họa là **lõi có thể được thực thi với một triển khai khác của hợp đồng lưu trữ**, trong khi `CreateOrder` giữ nguyên mã. Kiểm thử trên chưa chứng minh adapter JDBC hoạt động với schema thật: phần đó vẫn cần kiểm thử tích hợp với cơ sở dữ liệu phù hợp. Hai lớp có kiểm thử riêng vì **mỗi ranh giới có loại rủi ro khác nhau**.
+This demonstrates that **the core executes with an alternative implementation of the persistence contract** while `CreateOrder` stays untouched. These tests do not prove the JDBC adapter works against a real schema: that still needs integration tests against a matching database. Both layers get separate tests because **each boundary carries different risks**.
 
-## 5. Dấu hiệu ranh giới thực sự tồn tại
+## 5. Signs That a Real Boundary Exists
 
-Một ranh giới hữu ích không chỉ được mô tả trên sơ đồ, mà có thể quan sát khi viết mã và thay đổi hệ thống.
+A useful boundary is not just drawn on a diagram—it can be observed when writing code and changing the system.
 
-| Tín hiệu | Câu hỏi kiểm chứng | Dấu hiệu ranh giới rõ |
+| Signal | Verification Question | Sign of a Clear Boundary |
 | --- | --- | --- |
-| **Chiều phụ thuộc** | Lõi nghiệp vụ có import HTTP/JDBC/framework cụ thể không? | Quy tắc nghiệp vụ không cần biết chi tiết adapter |
-| **Hợp đồng** | Bên dùng cần hành vi nào, đầu vào/đầu ra và lỗi được định nghĩa ra sao? | Hợp đồng phục vụ use case; chi tiết nằm bên triển khai |
-| **Quyền sở hữu** | Thành phần nào được phép thay đổi bất biến đơn hàng? | Một nơi chịu trách nhiệm bảo vệ quy tắc nhất quán |
-| **Khả năng thay thế** | Đổi JDBC sang một adapter khác có cần sửa quy tắc đơn hàng không? | Lõi giữ nguyên; thay phần lắp ghép và adapter |
-| **Tính độc lập kiểm thử** | Kiểm thử tính tiền có cần mạng/cơ sở dữ liệu không? | Quy tắc thuần được kiểm thử không cần hạ tầng |
-| **Lan truyền thay đổi** | Đổi định dạng API có buộc sửa tính tiền hoặc schema không? | Phần ánh xạ biên chịu thay đổi nếu nghĩa nghiệp vụ không đổi |
-| **Giới hạn dữ liệu** | Có thành phần ngoài tự ghi bảng hoặc sửa trạng thái thuộc về module khác? | Mọi cập nhật đi qua giao diện và quy tắc sở hữu thích hợp |
+| **Dependency direction** | Does the business core import specific HTTP/JDBC/framework types? | Business rules know nothing of adapter details |
+| **Contract** | Which behavior does the consumer need, and how are inputs/outputs and errors defined? | Contract serves the use case; details stay on the implementation side |
+| **Ownership** | Which component may mutate order invariants? | One clear place guards rule consistency |
+| **Substitutability** | Does swapping JDBC for another adapter edit order rules? | Core stays intact; wiring and adapter change |
+| **Test independence** | Does testing pricing require network or database? | Pure rules test cleanly without infrastructure |
+| **Change propagation** | Does changing API format force editing pricing or schema? | Boundary mapping absorbs format changes when business meaning holds |
+| **Data limits** | Do external parts directly write tables or mutate state owned by another module? | All updates go through proper interfaces and ownership rules |
 
-Không nên áp đặt rằng “mỗi lần đổi đều chỉ sửa đúng một tệp”. Có những yêu cầu nghiệp vụ **thực sự phải** thay đổi nhiều thành phần, chẳng hạn thêm một bước thanh toán mới. Điểm cần giảm là sự **lan truyền do phụ thuộc không cần thiết**, không phải mọi thay đổi có phạm vi rộng.
+Never enforce "every change must touch only one file." Some business requests **genuinely must** touch multiple components, such as adding a new payment step. What we want to minimize is **unnecessary propagation caused by misplaced dependencies**, not all multi-file changes.
 
-## 6. Những thứ trông như ranh giới nhưng có thể không phải
+## 6. Things That Look Like Boundaries Yet May Not Be
 
-### 6.1. Chia package nhưng vẫn gọi xuyên quy tắc
+### 6.1. Separate Packages That Still Cross-Implement Rules
 
-Ví dụ `com.example.orders.api` tự tính giảm giá còn `com.example.orders.application` cũng tính lại giảm giá. Dù có package riêng, đã hình thành **hai nơi sở hữu cùng một quy tắc**, dễ lệch khi ngưỡng thay đổi. Cần xác định nơi ra quyết định và phần nào chỉ chuyển đổi dữ liệu.
+For example, `com.example.orders.api` computes discounts itself while `com.example.orders.application` computes discounts again. Despite separate packages, **two owners of the same rule** now exist and will easily drift when thresholds change. Decide where decisions happen and which layer only transforms data.
 
-### 6.2. Dùng interface nhưng vẫn lộ chi tiết công nghệ
+### 6.2. Using Interfaces That Still Expose Technology Details
 
-Một interface tên `OrderRepository` nhưng nhận `ResultSet` và ném `SQLException` sẽ kéo khái niệm JDBC vào nơi sử dụng:
+An interface named `OrderRepository` that returns `ResultSet` and throws `SQLException` drags JDBC concepts into its callers:
 
 ```java
-// Ví dụ hợp đồng làm rò rỉ chi tiết, không phải thiết kế khuyến nghị:
+// Example of a leaky contract, NOT a recommended design:
 interface OrderRepository {
     java.sql.ResultSet findRows(String sql) throws java.sql.SQLException;
 }
 ```
 
-Đổi tên lớp thành “port” chưa đủ. Hợp đồng nên mô tả hành vi có ý nghĩa như `save(Order order)`, `findById(OrderId id)`, cùng cách biểu diễn lỗi phù hợp nghiệp vụ. **Không phải mọi tầng đều cần interface**: nếu một chi tiết nội bộ ổn định, không có nhu cầu thay thế và interface chỉ lặp lại chữ ký lớp duy nhất, nó có thể tăng số khái niệm phải theo dõi mà không bảo vệ được thay đổi nào.
+Renaming a class to "port" is not enough. Contracts should express meaningful behavior such as `save(Order order)`, `findById(OrderId id)`, and domain-appropriate error representations. **Not every layer needs an interface**: if an internal detail is stable, needs no substitution, and an interface merely mirrors the single class's signatures, it adds concepts to track without shielding any real change.
 
-### 6.3. Tách dịch vụ nhưng dùng chung dữ liệu để sửa trực tiếp
+### 6.3. Splitting Services Yet Mutating Shared Tables Directly
 
-Hai microservice `orders` và `billing` có thể nằm ở hai repository, chạy hai tiến trình nhưng vẫn viết trực tiếp cùng bảng `orders.payment_status`. Khi thay schema hoặc quy tắc trạng thái, chúng phải phát hành phối hợp. **Ranh giới triển khai** đã có, nhưng **ranh giới sở hữu dữ liệu và thay đổi** còn yếu.
+Two microservices `orders` and `billing` may live in separate repositories and run in separate processes while still writing directly to the same `orders.payment_status` table. When schema or status rules change, they must deploy in lockstep. **Deployment boundaries** exist, yet **data-ownership and change boundaries** remain weak.
 
-Một lựa chọn thường gặp là mỗi dịch vụ sở hữu dữ liệu của mình và công bố hợp đồng API/sự kiện cần thiết. Tuy nhiên, lựa chọn này dẫn đến độ trễ, tính nhất quán cuối cùng, retry và đối soát. Không nên chuyển sang microservice chỉ vì muốn cây thư mục trông “đúng kiến trúc”.
+A common alternative is each service owning its own data and publishing needed API/event contracts. However, that choice introduces latency, eventual consistency, retries, and reconciliation. Do not split into microservices just to make a folder tree look "architecturally pure."
 
-### 6.4. Thư mục `shared` trở thành đường vòng
+### 6.4. A `shared` Folder Becomes a Bypass
 
-Đưa đối tượng nghiệp vụ, enum trạng thái và các hàm tính phí vào `shared` để mọi module dùng có thể tạo sự gắn kết ngoài dự kiến. Khi một module cần đổi riêng, toàn bộ nơi dùng `shared` bị ảnh hưởng. Chỉ nên dùng chung thứ thật sự có cùng **ngữ nghĩa, vòng đời và trách nhiệm sở hữu**; những dữ liệu trao đổi giữa các module có thể cần đối tượng chuyển đổi tại ranh giới thay vì chia sẻ mô hình nội bộ.
+Putting business entities, status enums, and fee helpers into `shared` for every module to import can create unintended coupling. When one module needs an isolated change, every consumer of `shared` is affected. Share only things that genuinely share **semantics, lifecycle, and ownership**; data exchanged between modules may need boundary translation objects instead of sharing internal models.
 
-### 6.5. Tách lớp nhỏ nhưng tạo vòng phụ thuộc
+### 6.5. Splitting Small Classes Yet Forming Dependency Cycles
 
-Các lớp `OrderService → PaymentService → OrderService` vẫn tạo chu trình phụ thuộc dù tệp nằm ở hai package khác nhau. Chu trình khiến khó xác định thứ tự khởi tạo, trách nhiệm điều phối và tác động khi sửa. Muốn xử lý, cần tìm **hợp đồng hoặc trách nhiệm bị đặt sai**, chẳng hạn chuyển việc điều phối sang một use case rõ ràng hoặc dùng sự kiện khi có yêu cầu nghiệp vụ phù hợp.
+Classes `OrderService → PaymentService → OrderService` still form a dependency cycle even if files reside in different packages. Cycles obscure initialization order, orchestration ownership, and edit impact. To fix them, locate the **misplaced contract or responsibility**, such as moving orchestration into a clear use case or using events where business needs fit.
 
-## 7. Ranh giới về dữ liệu, giao dịch và lỗi cũng quan trọng
+## 7. Data, Transaction, and Error Boundaries Matter Too
 
-Tổ chức code chỉ là một góc nhìn. Với nghiệp vụ có cập nhật trạng thái, phải hỏi:
+Code layout is only one perspective. For state-mutating operations, also ask:
 
-- **Ai sở hữu bất biến?** Ví dụ “tiền hàng không âm”, “đơn đã thanh toán không được thu lần hai”.
-- **Khi nào bất biến được bảo đảm?** Sau mỗi thao tác công khai, trong một giao dịch cơ sở dữ liệu hay sau khi các hệ thống đối soát?
-- **Lỗi có thể lan qua ranh giới thế nào?** Exception kỹ thuật, kết quả từ chối nghiệp vụ hay trạng thái chưa rõ?
-- **Thành phần nào quyết định retry?** Nếu lời gọi đã thành công ở phía đối tác nhưng phản hồi bị mất, thử lại có thể thực hiện hai lần nếu thiếu idempotency.
+- **Who owns invariants?** E.g., "subtotal is non-negative," "a paid order cannot be charged twice."
+- **When are invariants guaranteed?** After every public method, within a database transaction, or after cross-system reconciliation?
+- **How do errors cross boundaries?** Technical exceptions, business rejection outcomes, or indeterminate states?
+- **Which component decides retries?** If a call succeeded on the partner side yet the response was lost, retrying without idempotency can execute twice.
 
-Ví dụ `OrderRepository.save(...)` ở phần trước che SQL khỏi use case, nhưng không tự quyết định **tạo đơn và trừ tồn kho có cùng giao dịch hay không**. Nếu hai thao tác nằm ở hai dịch vụ, một interface repository không thể tự bảo đảm tính nguyên tử của cả luồng. Khi đó cần một thiết kế giao dịch, trạng thái và phục hồi được mô tả rõ.
+`OrderRepository.save(...)` above hides SQL from the use case, yet does not by itself decide **whether creating an order and deducting inventory share one transaction**. If two actions live in different services, a repository interface alone cannot guarantee flow atomicity. You need an explicitly designed transaction, state, and recovery model.
 
-Ranh giới kiến trúc tốt cho phép trả lời: **bên nào chịu trách nhiệm xử lý thất bại**, và **hợp đồng nào vẫn đúng khi thất bại**. Chỉ vẽ ô “payment service” và mũi tên giao tiếp là chưa đủ.
+Good architectural boundaries let you answer: **who is responsible for handling failure**, and **which contracts still hold when failure happens**. Drawing a "payment service" box and arrows is not enough.
 
-## 8. Làm sao kiểm tra ranh giới trong một dự án Java?
+## 8. How to Check Boundaries in a Java Project
 
-Một quy trình đánh giá thực tế gồm các bước:
+A practical evaluation workflow consists of:
 
-1. **Chọn một thay đổi cụ thể**, chẳng hạn đổi cơ chế lưu đơn từ JDBC sang một adapter khác hoặc thay quy tắc giảm giá. Tránh đánh giá kiến trúc chỉ từ sơ đồ.
-2. **Tìm nơi sở hữu quy tắc:** yêu cầu “giảm giá không vượt tiền hàng” được kiểm tra ở đâu? Có bao nhiêu bản sao?
-3. **Vẽ đồ thị phụ thuộc:** ghi thành phần nào import loại nào, gọi API nào và truy cập dữ liệu nào. Phân biệt chiều import với dòng yêu cầu lúc chạy.
-4. **Xem hợp đồng tại biên:** dữ liệu đầu vào/đầu ra, lỗi và đơn vị nghiệp vụ có độc lập với thư viện cụ thể không?
-5. **Thử tác động của thay đổi:** nếu đổi adapter, những tệp nào thật sự cần sửa? Nếu cập nhật chính sách, các tầng chuyển đổi dữ liệu có bị tác động không?
-6. **Kiểm tra hành vi và ranh giới:** chạy kiểm thử đơn vị của quy tắc, kiểm thử tích hợp adapter và các luồng xuyên thành phần có liên quan.
+1. **Pick a concrete change**, such as switching order storage from JDBC to another adapter or changing discount rules. Avoid judging architecture solely from diagrams.
+2. **Locate rule ownership:** where is "discount does not exceed subtotal" enforced? How many copies exist?
+3. **Map the dependency graph:** record which component imports which types, calls which APIs, and accesses which data. Distinguish import direction from runtime request flow.
+4. **Inspect contracts at boundaries:** are inputs/outputs, errors, and domain units independent of concrete libraries?
+5. **Trace change impact:** if swapping adapters, which files actually need edits? If updating policy, are data-mapping layers affected?
+6. **Verify behavior and boundaries:** run unit tests on rules, integration tests on adapters, and relevant cross-component flows.
 
-Để đánh giá không chỉ dựa vào cảm giác, có thể ghi bằng chứng:
+To avoid relying on intuition alone, record evidence:
 
-| Giả thuyết | Quan sát trước thay đổi | Bằng chứng mong muốn sau cải thiện |
+| Hypothesis | Observation Before Change | Expected Evidence After Improvement |
 | --- | --- | --- |
-| Quy tắc tính tiền đang phụ thuộc JDBC | Use case import `JdbcOrderRepository` | Không còn import JDBC ở application/domain; vẫn kiểm thử được tính tiền |
-| API và nghiệp vụ đang trộn nhau | Controller tự quyết định giảm giá | Controller chuyển dữ liệu, use case/domain giữ quy tắc |
-| Có nhiều nơi tự sửa trạng thái đơn | API và job nền cùng cập nhật bảng trực tiếp | Có hợp đồng sở hữu cập nhật được tài liệu hóa và kiểm thử |
-| Đổi một quy tắc gây sửa quá rộng | Sửa ngưỡng giá phải cập nhật nhiều bản sao | Quy tắc có điểm quản lý rõ; các đường đi dùng cùng nghĩa |
+| Pricing logic depends on JDBC | Use case imports `JdbcOrderRepository` | Zero JDBC imports in application/domain; pricing remains testable |
+| API and business logic are mixed | Controller decides discounts itself | Controller maps data; use case/domain hold rules |
+| Multiple places mutate order state | API and background job update table directly | Documented and tested update-ownership contract exists |
+| Changing one rule causes wide edits | Editing price threshold updates multiple copies | Rule has one clear owner; paths share semantics |
 
-Đây là **tiêu chí quan sát** cho một thay đổi được đề xuất, không phải phép đo đã thực hiện. Trước khi công bố hiệu quả, cần đo và kiểm tra trong dự án thật; số tệp được sửa không phải thước đo duy nhất của khả năng bảo trì.
+These are **observational criteria** for a proposed change, not completed measurements. Before claiming improvement, measure and verify in the real project; number of edited files is not the sole measure of maintainability.
 
-### 8.1. Công cụ giúp bảo vệ chiều phụ thuộc
+### 8.1. Tools That Help Guard Dependency Direction
 
-Trong Java, nhóm có thể dùng kết hợp:
+In Java, teams can combine:
 
-- **Phạm vi truy cập:** chọn `private`, package-private hoặc `public` phù hợp; tránh công khai kiểu nội bộ không cần thiết.
-- **Ranh giới module/build:** mô-đun Java (JPMS), module Gradle/Maven hoặc cấu trúc build khác có thể hạn chế classpath và chiều phụ thuộc.
-- **Kiểm tra kiến trúc:** công cụ như ArchUnit có thể kiểm tra quy tắc package, loại phụ thuộc và phát hiện một số chu trình.
-- **Review và kiểm thử tích hợp:** bổ sung những quan hệ mà công cụ chỉ nhìn mã nguồn không xác minh đầy đủ, như SQL truy cập bảng ngoài quyền sở hữu hoặc tương thích sự kiện.
+- **Access modifiers:** choose `private`, package-private, or `public` thoughtfully; avoid exposing internal types unnecessarily.
+- **Module/build boundaries:** Java modules (JPMS), Gradle/Maven modules, or other build structures restrict classpaths and dependency direction.
+- **Architecture checks:** tools like ArchUnit verify package rules, dependency constraints, and detect certain cycles.
+- **Code review and integration tests:** cover relationships static source analyzers miss, such as SQL accessing tables outside ownership or event compatibility.
 
-Ví dụ kiểm tra **phụ thuộc lớp trực tiếp** với ArchUnit (giả định dự án đã cấu hình thư viện tương ứng):
+Example checking **direct class dependencies** with ArchUnit (assuming the project configured the library):
 
 ```java
 package com.example.orders.architecture;
@@ -445,40 +445,40 @@ class BoundaryRulesTest {
 }
 ```
 
-Hai quy tắc này giúp cảnh báo khi một người vô tình thêm import hay tham chiếu kiểu phá chiều phụ thuộc đã chọn. Chúng **không chứng minh** ranh giới dữ liệu, giao dịch, runtime reflection hoặc thay đổi triển khai độc lập là đúng. Cần ghép với đặc tả, kiến trúc thực tế và các bài kiểm thử hành vi liên quan.
+These two rules warn when someone accidentally adds an import or type reference violating the chosen dependency direction. They **do not prove** data boundaries, transactions, runtime reflection, or independent deployability are sound. Pair them with specifications, real architectural context, and behavioral tests.
 
-### 8.2. Khi nào không cần thêm tầng hoặc interface?
+### 8.2. When Extra Layers or Interfaces Are Unnecessary
 
-Nếu một công cụ CLI nhỏ chỉ tính tổng giá trị từ tệp CSV và không có nhiều chi tiết cần thay thế, vài lớp rõ trách nhiệm có thể đủ. Tạo `CsvPort`, `CsvAdapter`, `CsvFactory` và `CsvCoordinator` khi không có biến thể hay lý do thay đổi rõ ràng có thể làm việc đọc mã mất thêm công sức.
+If a small CLI tool simply sums values from a CSV file with few details likely to swap, a couple of clearly responsible classes suffice. Creating `CsvPort`, `CsvAdapter`, `CsvFactory`, and `CsvCoordinator` without real variants or reasons to change adds reading overhead.
 
-Hãy đặt câu hỏi **“ranh giới này bảo vệ thay đổi hoặc bất biến nào?”**. Nếu không trả lời được bằng tình huống cụ thể, có thể giữ cấu trúc đơn giản và tạo ranh giới khi nhu cầu thực sự xuất hiện.
+Ask **"which change or invariant does this boundary protect?"** If you cannot answer with a concrete scenario, keep structure simple and introduce boundaries when real needs emerge.
 
-## 9. Bài tập vận dụng
+## 9. Applied Exercise
 
-**Tình huống:** một hệ thống quản lý khóa học có các thư mục `controller`, `service`, `repository` và `model`. Quan sát được:
+**Scenario:** a course management system has `controller`, `service`, `repository`, and `model` folders. Observed facts:
 
-- `EnrollmentController` trực tiếp truy vấn bảng `enrollment` để kiểm tra số suất còn lại.
-- `EnrollmentService` tự tạo `MySqlEnrollmentRepository` và dùng kiểu `ResultSet`.
-- Một job nền cũng cập nhật số suất bằng SQL riêng.
-- Khi đổi quy tắc “khóa học tối đa 30 học viên” thành “giới hạn theo từng lớp”, nhóm phải sửa controller, service và job.
-- Các kiểm thử tạo đăng ký đều cần chạy MySQL.
+- `EnrollmentController` queries the `enrollment` table directly to check remaining seats.
+- `EnrollmentService` instantiates `MySqlEnrollmentRepository` itself and uses `ResultSet` types.
+- A background job also updates seat counts with its own SQL.
+- When changing "maximum 30 students per course" to "per-section limit," the team had to edit controller, service, and job.
+- All enrollment-creation tests require running MySQL.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Xác định ba chỗ ranh giới bị xuyên thủng.** Với mỗi chỗ, chỉ ra phụ thuộc hoặc quy tắc nào đang nằm sai trách nhiệm.
-2. **Vẽ chiều phụ thuộc mong muốn.** Phân biệt controller, use case đăng ký, mô hình giữ bất biến, hợp đồng lưu trữ và adapter MySQL.
-3. **Đề xuất hợp đồng.** Lớp nghiệp vụ cần những thao tác nào để kiểm tra và giữ suất? Nên biểu diễn trường hợp hết chỗ, đăng ký trùng và lỗi cơ sở dữ liệu ra sao?
-4. **Đánh giá đồng thời.** Nếu hai người đăng ký suất cuối cùng cùng lúc, chỉ kiểm tra `remaining > 0` ở Java có đủ không? Cần cơ chế giao dịch/đồng bộ nào tại nơi lưu trữ?
-5. **Đề xuất bằng chứng.** Nêu kiểm thử đơn vị nào có thể chạy không cần MySQL, kiểm thử tích hợp nào vẫn cần MySQL và quy tắc nào có thể được kiểm tra tự động.
+1. **Identify three breached boundaries.** For each, state which dependency or rule sits under the wrong responsibility.
+2. **Sketch the desired dependency direction.** Distinguish controller, enrollment use case, invariant-holding model, persistence contract, and MySQL adapter.
+3. **Propose a contract.** Which operations does business logic need to check and reserve a seat? How should full courses, duplicate enrollments, and database errors be represented?
+4. **Evaluate concurrency.** If two students enroll for the last seat simultaneously, is checking `remaining > 0` in Java sufficient? Which database transaction/synchronization mechanism is needed?
+5. **Propose verification evidence.** Name unit tests that can run without MySQL, integration tests that still need MySQL, and rules checkable automatically.
 
-**Hướng tự đối chiếu:** Thư mục gọn không bảo vệ ranh giới nếu controller và job tự thao tác bảng nghiệp vụ. Một thiết kế hợp lý để quy tắc đăng ký và cách báo “hết suất” được sở hữu rõ; use case phụ thuộc vào hợp đồng thích hợp, adapter MySQL thực thi lưu trữ. Tuy nhiên, **giữ suất cuối cùng là vấn đề cập nhật đồng thời**, nên kiểm tra trước rồi ghi sau bằng hai thao tác độc lập có thể gây vượt giới hạn. Cần xem xét thao tác cập nhật có điều kiện hoặc giao dịch với cơ chế khóa phù hợp, rồi kiểm thử dưới tình huống tranh chấp. Việc thêm interface không tự giải quyết điều đó.
+**Self-check guide:** Neat folders do not protect boundaries if controllers and jobs manipulate business tables directly. A sound design keeps enrollment rules and "course full" reporting clearly owned; the use case depends on an appropriate contract, and the MySQL adapter executes persistence. However, **reserving the last seat is a concurrent-update problem**, so check-then-write as two separate operations can over-enroll. Use conditional updates or transactions with proper locking, and test under contention. Adding an interface alone does not solve that.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Thư mục và package giúp điều hướng**, nhưng không tự giới hạn import, truy cập dữ liệu hay quyền sửa quy tắc.
-- **Ranh giới kiến trúc được xác định bằng quan hệ thực tế**: chiều phụ thuộc, hợp đồng, trách nhiệm, dữ liệu và cách xử lý lỗi.
-- **Lõi nghiệp vụ nên độc lập với chi tiết dễ thay đổi khi điều đó đem lại giá trị**; adapter và composition root xử lý việc tích hợp công nghệ.
-- **Interface chỉ hữu ích khi bảo vệ một hợp đồng có ý nghĩa**; tên “port”, “service” hay “repository” không thay thế phân tích phụ thuộc.
-- **Đánh giá bằng tác động thay đổi và kiểm thử**: thay adapter, bảo vệ bất biến, kiểm tra đường lỗi, xác nhận những nơi thật sự phải sửa.
+- **Folders and packages aid navigation**, yet do not automatically restrict imports, data access, or rule edits.
+- **Architectural boundaries are defined by real relationships**: dependency direction, contracts, responsibilities, data, and error handling.
+- **The business core should stay independent of volatile details when that adds value**; adapters and the composition root handle technology integration.
+- **Interfaces help only when guarding a meaningful contract**; naming something "port," "service," or "repository" does not substitute for dependency analysis.
+- **Evaluate via change impact and testing**: swap adapters, guard invariants, test error paths, and verify which places actually change.
 
-Kiến trúc dễ thay đổi không được tạo ra chỉ bằng thao tác di chuyển tệp. Nó được hình thành khi nhóm **chỉ rõ ai sở hữu quyết định nghiệp vụ, ai được phép phụ thuộc vào ai, và điều gì được bảo đảm qua mỗi ranh giới**.
+Change-friendly architecture is not built merely by moving files around. It emerges when a team **clearly defines who owns business decisions, who is allowed to depend on whom, and what is guaranteed across every boundary**.

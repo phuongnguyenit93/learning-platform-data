@@ -1,38 +1,38 @@
-# Nguồn nóng: dữ liệu tồn tại độc lập với thời điểm đăng ký
+# Hot Publishers: Data Exists Independently of Subscription Time
 
-Trong lập trình reactive, một nguồn dữ liệu có thể bắt đầu phát sự kiện theo vòng đời riêng của nó. Sự kiện có thể xuất hiện dù hiện tại chưa có Subscriber nào đăng ký. Khi một Subscriber tham gia sau đó, nó thường chỉ quan sát được những sự kiện phát từ thời điểm tham gia trở đi. Đây là đặc điểm cốt lõi của **hot publisher** (Publisher nóng).
+In reactive programming, a data source can begin emitting events according to its own lifecycle. Events may occur even when no Subscriber is currently subscribed. When a Subscriber joins later, it typically observes only events emitted from the time it joins onward. This is the core characteristic of a **hot publisher**.
 
-Bài học thuộc chương **Nguồn nóng và lạnh** của module **REACTIVE_PROGRAMMING**. Module giúp người học tư duy theo các luồng sự kiện bất đồng bộ, hiểu hợp đồng Publisher–Subscriber và backpressure của Reactive Streams, đồng thời thực hành Mono, Flux, toán tử và kiểm thử pipeline trong Java. Với nguồn nóng, điều quan trọng là hiểu vòng đời phát dữ liệu, thời điểm đăng ký và chính sách giữ lại sự kiện.
+This lesson belongs to the **Hot and Cold Publishers** chapter of the **REACTIVE_PROGRAMMING** module. The module helps learners think in terms of asynchronous event streams, understand the Reactive Streams Publisher–Subscriber contract and backpressure, and practice Mono, Flux, operators, and pipeline testing in Java. With hot publishers, it is essential to understand the emission lifecycle, subscription timing, and event retention policy.
 
-## Nguồn nóng hoạt động như thế nào?
+## How Does a Hot Publisher Work?
 
-Với một Publisher nóng, quá trình tạo dữ liệu không phụ thuộc vào từng lần subscribe. Nguồn có thể nhận dữ liệu từ hệ thống bên ngoài hoặc từ một tiến trình đang chạy, rồi phát dữ liệu tới các Subscriber hiện có. Việc đăng ký chỉ kết nối Subscriber với luồng sự kiện đang diễn ra.
+With a hot publisher, data generation does not depend on individual subscriptions. The source may receive data from an external system or a running process, then emit that data to currently attached Subscribers. Subscribing merely connects the Subscriber to the ongoing event stream.
 
-Hãy hình dung một dịch vụ theo dõi trạng thái đơn hàng. Dịch vụ nhận sự kiện từ hệ thống xử lý đơn và phát lần lượt các thay đổi:
+Imagine an order status tracking service. The service receives events from the order processing system and emits state changes sequentially:
 
-1. Đơn hàng được tạo.
-2. Đơn hàng được thanh toán.
-3. Đơn hàng được bàn giao cho đơn vị vận chuyển.
+1. The order is created.
+2. The order is paid.
+3. The order is handed over to the carrier.
 
-Nếu màn hình theo dõi đăng ký sau khi sự kiện tạo đơn đã phát, màn hình có thể chỉ nhận được sự kiện thanh toán và bàn giao. Việc đăng ký không làm cho nguồn phát lại sự kiện tạo đơn, trừ khi nguồn có chính sách lưu và phát lại lịch sử.
+If a monitoring screen subscribes after the order-created event has already been emitted, the screen may receive only the payment and handover events. Subscribing does not cause the source to replay the order-created event, unless the source has a policy for storing and replaying history.
 
-Một Publisher nóng thường có các đặc điểm sau:
+A hot publisher typically has the following characteristics:
 
-- Nguồn dữ liệu có vòng đời riêng và có thể phát khi không có Subscriber.
-- Nhiều Subscriber có thể quan sát cùng một luồng sự kiện đang diễn ra.
-- Subscriber đăng ký muộn có thể bỏ lỡ những phần tử đã phát.
-- Mỗi Subscriber không nhất thiết nhận cùng một lịch sử; kết quả phụ thuộc thời điểm đăng ký và chính sách replay.
-- Việc đăng ký không tự tạo một lần thực thi độc lập của nguồn.
+- The data source has its own lifecycle and can emit when no Subscriber is present.
+- Multiple Subscribers can observe the same ongoing event stream.
+- Late-subscribing Subscribers may miss already emitted elements.
+- Each Subscriber does not necessarily receive the same history; the outcome depends on subscription timing and replay policy.
+- Subscribing does not automatically create an independent execution of the source.
 
-Điểm cuối giúp phân biệt nguồn nóng với nguồn lạnh. Với Publisher lạnh, mỗi lần subscribe thường khởi động một lần thực thi mới và Subscriber nhận luồng từ đầu. Với Publisher nóng, nguồn đã có thể hoạt động trước khi Subscriber đăng ký.
+The last point distinguishes hot publishers from cold publishers. With a cold publisher, each subscription usually starts a new execution and the Subscriber receives the stream from the beginning. With a hot publisher, the source may already be active before the Subscriber subscribes.
 
-## Thời điểm đăng ký quyết định những gì Subscriber quan sát
+## Subscription Timing Determines What a Subscriber Observes
 
-Giả sử một nguồn nóng phát các sự kiện A, B, C theo thứ tự thời gian. Subscriber thứ nhất đăng ký trước A; Subscriber thứ hai đăng ký sau B nhưng trước C.
+Suppose a hot source emits events A, B, and C in chronological order. The first Subscriber subscribes before A; the second Subscriber subscribes after B but before C.
 
 ~~~mermaid
 sequenceDiagram
-    participant P as Nguồn nóng
+    participant P as Hot Source
     participant S1 as Subscriber 1
     participant S2 as Subscriber 2
     S1->>P: subscribe
@@ -43,22 +43,22 @@ sequenceDiagram
     P-->>S2: C
 ~~~
 
-Subscriber 1 quan sát A, B, C. Subscriber 2 chỉ quan sát C. Không có lỗi giao thức khi Subscriber 2 không nhận A và B: các phần tử đó đã được phát trước khi Subscriber này tham gia.
+Subscriber 1 observes A, B, and C. Subscriber 2 observes only C. There is no protocol error when Subscriber 2 does not receive A and B: those elements were emitted before this Subscriber joined.
 
-Tuy nhiên, không nên kết luận rằng mọi Publisher nóng đều bỏ lịch sử. “Nóng” mô tả sự độc lập giữa quá trình phát dữ liệu và thời điểm subscribe. Việc giữ lại lịch sử là một chính sách riêng. Một nguồn nóng có thể:
+However, you should not conclude that every hot publisher discards history. "Hot" describes the independence between data emission and subscription timing. Retaining history is a separate policy. A hot source may:
 
-- Chỉ phát cho Subscriber đang kết nối, không lưu lịch sử.
-- Lưu một số phần tử gần nhất để Subscriber mới nhận lại.
-- Lưu toàn bộ lịch sử trong giới hạn được cấu hình.
-- Lưu dữ liệu ở một hệ thống bên ngoài và cho phép đọc lại theo offset hoặc thời điểm.
+- Emit only to currently connected Subscribers without storing history.
+- Keep a number of the most recent elements for new Subscribers to receive.
+- Keep full history within configured bounds.
+- Persist data in an external system and allow reading again by offset or timestamp.
 
-Vì vậy, khi thiết kế hợp đồng của một luồng nóng, cần xác định rõ Subscriber mới sẽ nhận dữ liệu trực tiếp từ hiện tại hay nhận thêm dữ liệu lịch sử.
+Therefore, when designing the contract of a hot stream, clearly specify whether new Subscribers receive live data from the present moment or also receive historical data.
 
-## Tạo một nguồn nóng bằng Sinks trong Project Reactor
+## Creating a Hot Publisher with Sinks in Project Reactor
 
-Trong Project Reactor, **Sinks** cung cấp API để mã ứng dụng chủ động phát tín hiệu. Một Sink có thể cung cấp Publisher thông qua **asFlux()** hoặc **asMono()**. Với luồng sự kiện nhiều phần tử, có thể dùng **Sinks.Many**.
+In Project Reactor, **Sinks** provide an API for application code to proactively emit signals. A Sink can expose a Publisher via **asFlux()** or **asMono()**. For multi-element event streams, **Sinks.Many** can be used.
 
-Ví dụ dưới đây tạo một nguồn multicast. Subscriber đang kết nối cùng quan sát các sự kiện được phát; Subscriber đăng ký sau không tự nhận lại những sự kiện đã phát trước thời điểm đăng ký:
+The example below creates a multicast source. Connected Subscribers observe emitted events together; a Subscriber that subscribes later does not automatically receive events emitted prior to subscription time:
 
 ~~~java
 import reactor.core.Disposable;
@@ -71,13 +71,13 @@ Sinks.Many<String> orderEvents =
 Flux<String> liveOrders = orderEvents.asFlux();
 
 Disposable first = liveOrders.subscribe(
-    event -> System.out.println("Màn hình A: " + event)
+    event -> System.out.println("Screen A: " + event)
 );
 
 orderEvents.tryEmitNext("ORDER_CREATED").orThrow();
 
 Disposable second = liveOrders.subscribe(
-    event -> System.out.println("Màn hình B: " + event)
+    event -> System.out.println("Screen B: " + event)
 );
 
 orderEvents.tryEmitNext("ORDER_PAID").orThrow();
@@ -86,24 +86,24 @@ first.dispose();
 second.dispose();
 ~~~
 
-Diễn biến của ví dụ:
+Timeline of the example:
 
-| Thời điểm | Sự kiện | Màn hình A | Màn hình B |
+| Time | Event | Screen A | Screen B |
 |---|---|---|---|
-| A đăng ký | Chưa có | Đã kết nối | Chưa kết nối |
-| Nguồn phát | ORDER_CREATED | Nhận sự kiện | Chưa nhận |
-| B đăng ký | Chưa có | Đã kết nối | Đã kết nối |
-| Nguồn phát | ORDER_PAID | Nhận sự kiện | Nhận sự kiện |
+| A subscribes | None yet | Connected | Not connected |
+| Source emits | ORDER_CREATED | Receives event | Not received |
+| B subscribes | None yet | Connected | Connected |
+| Source emits | ORDER_PAID | Receives event | Receives event |
 
-Lệnh **asFlux()** tạo góc nhìn Publisher để các thành phần khác đăng ký. Việc gọi **tryEmitNext** mới là hành động phát sự kiện. Hai thao tác này tách vai trò của bên phát dữ liệu khỏi bên tiêu thụ dữ liệu: thành phần phát giữ Sink, còn thành phần nhận chỉ cần Flux.
+Calling **asFlux()** creates a Publisher view for other components to subscribe to. Calling **tryEmitNext** is the actual action of emitting an event. These two operations separate the role of the emitter from the consumer: the emitting component holds the Sink, while receiving components only need the Flux.
 
-Trong ứng dụng thực tế, nguồn phát có thể nằm trong một adapter nhận callback từ WebSocket, message broker, cảm biến hoặc một API sự kiện. Adapter chuyển mỗi sự kiện nhận được thành một lần phát qua Sink. Các tầng nghiệp vụ phía sau chỉ cần subscribe vào Flux đã được cung cấp.
+In real applications, the emitter may sit inside an adapter receiving callbacks from a WebSocket, message broker, sensor, or event API. The adapter turns each received event into an emission through the Sink. Downstream business layers simply subscribe to the exposed Flux.
 
-## Chính sách replay: Subscriber muộn có nhận được lịch sử không?
+## Replay Policy: Do Late Subscribers Receive History?
 
-Một nguồn nóng có thể cần giữ lại dữ liệu để Subscriber mới không bỏ lỡ thông tin quan trọng. Reactor cung cấp các loại replay sink cho mục đích này.
+A hot source may need to retain data so new Subscribers do not miss important information. Reactor provides replay sinks for this purpose.
 
-Ví dụ sau giữ lại tối đa hai sự kiện gần nhất:
+The following example retains at most the two most recent events:
 
 ~~~java
 Sinks.Many<Integer> replaySink = Sinks.many().replay().limit(2);
@@ -121,41 +121,41 @@ StepVerifier.create(replayingEvents)
     .verify();
 ~~~
 
-Khi Subscriber bắt đầu đăng ký, Sink phát lại hai phần tử gần nhất là 20 và 30, sau đó tiếp tục phát sự kiện mới là 40. Nguồn vẫn là nguồn nóng vì việc phát 10, 20 và 30 đã diễn ra trước khi Subscriber đăng ký. Replay chỉ bổ sung chính sách lưu và phát lại một phần lịch sử.
+When the Subscriber begins subscribing, the Sink replays the two most recent elements, 20 and 30, and then continues emitting the new event, 40. The source is still a hot source because emitting 10, 20, and 30 occurred before the Subscriber subscribed. Replay merely adds a policy for storing and replaying a portion of history.
 
-Một số lựa chọn thường gặp:
+Several common options:
 
-| Loại nguồn | Hành vi với Subscriber đăng ký muộn | Khi phù hợp |
+| Source Type | Behavior for Late-Subscribing Subscribers | When Appropriate |
 |---|---|---|
-| Multicast không replay | Chỉ nhận sự kiện mới trong thời gian kết nối | Trạng thái trực tiếp, thông báo tức thời |
-| Replay giới hạn số phần tử | Nhận lại một số sự kiện gần nhất | Bảng điều khiển cần trạng thái gần đây |
-| Replay theo thời gian | Nhận lại sự kiện trong một khoảng thời gian | Luồng cập nhật có cửa sổ lịch sử ngắn |
-| Lưu trữ ngoài nguồn phát | Có thể đọc lại theo offset hoặc mốc thời gian nếu hệ thống hỗ trợ | Event log, message broker, lịch sử giao dịch |
+| Multicast without replay | Receives only new events during connection | Live status, instant notifications |
+| Count-bounded replay | Receives a number of the most recent events | Dashboards needing recent state |
+| Time-bounded replay | Receives events within a time window | Update streams with a short history window |
+| External storage outside emitter | Can reread by offset or timestamp if supported by the system | Event logs, message brokers, transaction history |
 
-Chính sách replay cần được chọn theo yêu cầu nghiệp vụ và chi phí bộ nhớ. Giữ toàn bộ lịch sử trong bộ nhớ có thể làm bộ nhớ tăng liên tục nếu nguồn phát lâu dài. Với lịch sử lớn hoặc cần khôi phục sau khi ứng dụng khởi động lại, nên cân nhắc hệ thống lưu trữ hoặc message broker chuyên dụng.
+The replay policy must be chosen according to business requirements and memory cost. Keeping full history in memory can cause memory to grow continuously for long-running sources. For large histories or recovery after application restarts, consider dedicated storage or a message broker.
 
-## Kết hợp nguồn nóng với Flux và ConnectableFlux
+## Combining Hot Behavior with Flux and ConnectableFlux
 
-Một Publisher lạnh có thể được chuyển thành luồng chia sẻ bằng các toán tử của Reactor. Ví dụ, **publish()** tạo một **ConnectableFlux**: nguồn chưa bắt đầu phát chỉ vì có Subscriber; lời gọi **connect()** mới khởi động việc phát dữ liệu tới các Subscriber đang kết nối.
+A cold Publisher can be converted into a shared stream using Reactor operators. For example, **publish()** creates a **ConnectableFlux**: the source does not start emitting merely because Subscribers attach; calling **connect()** initiates data emission to the connected Subscribers.
 
 ~~~java
 ConnectableFlux<Long> sharedClock =
     Flux.interval(Duration.ofMillis(500)).publish();
 
 sharedClock.subscribe(value ->
-    System.out.println("Đồng hồ A: " + value)
+    System.out.println("Clock A: " + value)
 );
 
 sharedClock.subscribe(value ->
-    System.out.println("Đồng hồ B: " + value)
+    System.out.println("Clock B: " + value)
 );
 
 sharedClock.connect();
 ~~~
 
-Hai Subscriber cùng nhận các nhịp từ một lần chạy của nguồn. Nếu một Subscriber khác đăng ký sau khi kết nối đã hoạt động, Subscriber đó tham gia vào luồng đang chạy và không mặc nhiên nhận lại các nhịp trước đó.
+Both Subscribers receive ticks from a single run of the source. If another Subscriber subscribes after the connection is already active, that Subscriber joins the running stream and does not automatically receive earlier ticks.
 
-Có thể dùng **autoConnect(n)** để tự kết nối khi đủ số Subscriber:
+You can use **autoConnect(n)** to automatically connect once enough Subscribers are present:
 
 ~~~java
 Flux<Long> sharedAfterFirstSubscriber =
@@ -164,48 +164,48 @@ Flux<Long> sharedAfterFirstSubscriber =
         .autoConnect(1);
 ~~~
 
-Với ngưỡng 1, lần subscribe đầu tiên kích hoạt kết nối. Các Subscriber tiếp theo chia sẻ nguồn đã chạy. Đây là cách hữu ích khi muốn chuyển một nguồn vốn được tạo theo kiểu lạnh thành nguồn chia sẻ có hành vi nóng sau khi bắt đầu.
+With a threshold of 1, the first subscription triggers the connection. Subsequent Subscribers share the already running source. This is useful when you want to convert an initially cold source into a shared source that exhibits hot behavior once started.
 
-**share()** là một lựa chọn ngắn gọn cho trường hợp chia sẻ nguồn qua cơ chế ref-count:
+**share()** is a concise option for sharing a source via ref-counting:
 
 ~~~java
 Flux<Long> shared = Flux.interval(Duration.ofMillis(500)).share();
 ~~~
 
-Khác với một kết nối được giữ cố định bằng **autoConnect**, ref-count có thể ngắt kết nối khi số Subscriber giảm về không và kết nối lại khi có Subscriber mới. Vì vậy, Subscriber đến sau có thể tham gia một lần chạy mới nếu nguồn đã bị ngắt. Hãy chọn toán tử dựa trên vòng đời mong muốn, đặc biệt khi nguồn có side effect hoặc chi phí khởi tạo cao.
+Unlike a connection kept open indefinitely by **autoConnect**, ref-count can disconnect when the Subscriber count drops to zero and reconnect when a new Subscriber arrives. Therefore, a late-arriving Subscriber might join a new run if the source was disconnected. Choose the operator based on the desired lifecycle, especially when the source has side effects or high initialization cost.
 
-## Backpressure và Subscriber xử lý chậm
+## Backpressure and Slow Subscribers
 
-Nguồn nóng có thể phát sự kiện theo nhịp riêng, trong khi Subscriber xử lý chậm hơn tốc độ phát. Đây là tình huống cần thiết kế backpressure và chính sách quá tải. Hợp đồng Reactive Streams cho phép Subscriber yêu cầu số phần tử thông qua **Subscription.request(n)**; nguồn và toán tử cần phối hợp để không buộc Subscriber nhận nhiều phần tử hơn nhu cầu đã yêu cầu.
+A hot source can emit events at its own pace while a Subscriber processes slower than the emission rate. This is a situation that requires designing backpressure and an overload policy. The Reactive Streams contract allows a Subscriber to request elements via **Subscription.request(n)**; sources and operators must coordinate so Subscribers are not forced to receive more elements than requested.
 
-Với Sink multicast có buffer, các phần tử có thể được giữ lại để chờ Subscriber yêu cầu. Tuy nhiên, buffer có giới hạn thực tế. Nếu tốc độ phát liên tục cao hơn tốc độ tiêu thụ, hàng đợi có thể đầy và lần phát tiếp theo thất bại. Ứng dụng phải quan sát kết quả phát, chọn dung lượng phù hợp và quyết định cách xử lý khi quá tải.
+With a buffered multicast Sink, elements can be held waiting for Subscriber demand. However, buffers have practical limits. If the emission rate remains higher than the consumption rate, the queue can fill up and subsequent emissions will fail. The application must inspect emission results, choose an appropriate capacity, and decide how to handle overload.
 
-Một số chính sách multicast trong Reactor có ý nghĩa khác nhau:
+Different multicast policies in Reactor have distinct meanings:
 
-| Chính sách | Hành vi khi Subscriber không có nhu cầu tức thời | Cân nhắc |
+| Policy | Behavior When a Subscriber Lacks Immediate Demand | Considerations |
 |---|---|---|
-| **onBackpressureBuffer()** | Đệm phần tử để Subscriber tiêu thụ theo nhu cầu | Cần giới hạn và theo dõi nguy cơ đầy buffer |
-| **directAllOrNothing()** | Không chuyển sự kiện nếu một Subscriber không sẵn sàng nhận | Giữ tính đồng bộ giữa các Subscriber, nhưng một Subscriber chậm ảnh hưởng cả nhóm |
-| **directBestEffort()** | Chuyển tới Subscriber đang có nhu cầu, bỏ qua Subscriber chưa sẵn sàng | Phù hợp khi chấp nhận mất sự kiện ở từng Subscriber chậm |
+| **onBackpressureBuffer()** | Buffers elements for Subscribers to consume as demanded | Must bound capacity and monitor buffer exhaustion risk |
+| **directAllOrNothing()** | Delivers the event to none if any Subscriber is not ready to receive | Preserves synchronization across Subscribers, but one slow Subscriber affects the entire group |
+| **directBestEffort()** | Delivers to Subscribers that have demand, dropping for unready Subscribers | Suitable when dropping events per slow Subscriber is acceptable |
 
-Đối với sự kiện nghiệp vụ như thanh toán hoặc thay đổi trạng thái đơn hàng, bỏ sự kiện có thể không chấp nhận được. Khi đó, cần buffer có giới hạn, cơ chế retry hoặc lưu trữ bền vững ở upstream. Với dữ liệu đo lường hoặc cập nhật giao diện tần suất cao, có thể chấp nhận bỏ bớt sự kiện cũ hoặc chỉ giữ giá trị mới nhất, nếu nghiệp vụ cho phép.
+For business events such as payments or order state transitions, dropping events may be unacceptable. In such cases, use bounded buffers, retry mechanisms, or durable upstream storage. For telemetry data or high-frequency UI updates, dropping older events or keeping only the latest value may be acceptable if business rules allow.
 
-Khi phát bằng Sink, hãy kiểm tra kết quả của **tryEmitNext**:
+When emitting with a Sink, check the result of **tryEmitNext**:
 
 ~~~java
 Sinks.EmitResult result = orderEvents.tryEmitNext("ORDER_SHIPPED");
 
 if (result.isFailure()) {
-    // Ghi nhận lỗi phát và áp dụng chính sách phù hợp.
-    System.err.println("Không thể phát sự kiện: " + result);
+    // Log the emission failure and apply an appropriate policy.
+    System.err.println("Unable to emit event: " + result);
 }
 ~~~
 
-Kết quả có thể cho biết Sink đã kết thúc, đã bị hủy, buffer đầy, không có Subscriber theo chính sách đang dùng hoặc có lần phát đồng thời không được tuần tự hóa. Không nên bỏ qua kết quả này trong hệ thống cần độ tin cậy cao. Nếu nhiều thread cùng phát vào một Sink, cần tuần tự hóa nguồn phát hoặc xử lý tình huống phát đồng thời theo API của Reactor.
+The result can indicate that the Sink has terminated, been cancelled, has a full buffer, has no Subscribers under the active policy, or encountered concurrent non-serialized emissions. This result should not be ignored in high-reliability systems. If multiple threads emit to the same Sink, serialize emissions or handle concurrent emission scenarios according to Reactor's API.
 
-## Kiểm thử thời điểm đăng ký và replay
+## Testing Subscription Timing and Replay
 
-Kiểm thử nguồn nóng nên điều khiển rõ thứ tự subscribe và emit. **StepVerifier** có thể thực hiện hành động phát dữ liệu sau khi Subscriber đã đăng ký:
+Testing hot sources should explicitly control the order of subscribe and emit actions. **StepVerifier** can trigger emission actions after the Subscriber has subscribed:
 
 ~~~java
 Sinks.Many<Integer> liveSink =
@@ -220,7 +220,7 @@ StepVerifier.create(liveSink.asFlux())
     .verify();
 ~~~
 
-Kiểm thử này xác nhận Subscriber nhận các phần tử được phát trong thời gian đăng ký. Để kiểm tra chính sách replay, có thể phát dữ liệu trước khi tạo StepVerifier:
+This test verifies that the Subscriber receives elements emitted during its subscription. To test replay policy, you can emit data before creating StepVerifier:
 
 ~~~java
 Sinks.Many<Integer> history =
@@ -236,17 +236,17 @@ StepVerifier.create(history.asFlux())
     .verify();
 ~~~
 
-Kết quả mong đợi chứng minh Subscriber muộn nhận hai phần tử gần nhất theo chính sách replay. Hai kiểm thử mô tả hai hợp đồng khác nhau: multicast trực tiếp quan sát sự kiện đang diễn ra, còn replay sink cung cấp thêm một phần lịch sử.
+The expected result proves that a late Subscriber receives the two most recent elements according to the replay policy. The two tests describe two different contracts: live multicast observes ongoing events, whereas a replay sink additionally supplies a slice of history.
 
-## Những câu hỏi cần trả lời khi thiết kế nguồn nóng
+## Questions to Answer When Designing a Hot Publisher
 
-Trước khi đưa một Publisher nóng vào ứng dụng, hãy xác định:
+Before introducing a hot publisher into an application, determine:
 
-1. Ai sở hữu vòng đời của nguồn và điều gì khiến nguồn bắt đầu hoặc kết thúc?
-2. Sự kiện có thể phát khi không có Subscriber không?
-3. Subscriber đăng ký muộn cần nhận dữ liệu từ thời điểm hiện tại hay cần lịch sử?
-4. Nếu cần lịch sử, giữ bao nhiêu phần tử hoặc trong bao lâu? Lịch sử có cần tồn tại sau khi ứng dụng khởi động lại không?
-5. Khi Subscriber xử lý chậm, hệ thống đệm, từ chối, bỏ sự kiện hay lưu trữ để xử lý lại?
-6. Khi phát lỗi hoặc nguồn kết thúc, các Subscriber và thành phần phát dữ liệu xử lý trạng thái đó như thế nào?
+1. Who owns the source's lifecycle, and what causes the source to start or terminate?
+2. Can events be emitted when there are no Subscribers?
+3. Should late-subscribing Subscribers receive data from the present moment or also history?
+4. If history is needed, how many elements or for how long should it be retained? Does history need to survive application restarts?
+5. When a Subscriber is slow, does the system buffer, reject, drop events, or persist them for later processing?
+6. When an emission error occurs or the source terminates, how do Subscribers and the emitting component handle that state?
 
-Nguồn nóng hữu ích khi nhiều thành phần cần quan sát cùng một dòng sự kiện đang diễn ra, chẳng hạn trạng thái đơn hàng, thông báo thời gian thực, dữ liệu cảm biến hoặc cập nhật giao diện. Hiểu rõ thời điểm đăng ký và chính sách replay giúp tránh giả định rằng Subscriber nào cũng nhận được toàn bộ lịch sử. Kết hợp lựa chọn đó với backpressure, giới hạn buffer và kiểm thử thứ tự phát sẽ giúp pipeline reactive hoạt động ổn định hơn.
+Hot publishers are useful when multiple components need to observe the same ongoing stream of events, such as order statuses, real-time notifications, sensor data, or UI updates. Clearly understanding subscription timing and replay policies helps avoid assuming that every Subscriber receives the entire history. Combining those choices with backpressure, buffer limits, and emission-order testing helps reactive pipelines operate reliably.

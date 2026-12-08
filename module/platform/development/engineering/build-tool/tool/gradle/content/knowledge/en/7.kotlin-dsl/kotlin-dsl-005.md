@@ -1,12 +1,12 @@
-# Chuỗi, nội suy, collection và giá trị nullable trong Gradle Kotlin DSL
+# Strings, Interpolation, Collections, and Nullable Values in Gradle Kotlin DSL
 
-Một file `build.gradle.kts` là **mã Kotlin được Gradle biên dịch và đánh giá để cấu hình build**. Vì vậy, khi viết tên task, tọa độ dependency, đường dẫn, danh sách module hoặc giá trị lấy từ `gradle.properties`, bạn dùng chính các quy tắc của Kotlin về `String`, **string templates**, **collections** và **null safety**. Phần khó là kết hợp cú pháp Kotlin với thời điểm Gradle cấu hình hoặc thực thi task.
+A `build.gradle.kts` file is **Kotlin code compiled and evaluated by Gradle to configure a build**. Therefore, when writing task names, dependency coordinates, paths, module lists, or values read from `gradle.properties`, you use Kotlin's exact rules for `String`, **string templates**, **collections**, and **null safety**. The tricky part is combining Kotlin syntax with the timing at which Gradle configures or executes tasks.
 
-Sau bài này, bạn sẽ biết cách viết chuỗi và nội suy biến cho đúng; thao tác `List`/`Set`/`Map`; xử lý cấu hình tùy chọn có thể `null`; phân biệt `String?` với `Provider<String>`; và dùng các kỹ thuật đó trong build script có thể chạy được.
+After this lesson, you will know how to write strings and interpolate variables properly; manipulate `List`/`Set`/`Map`; handle optional configurations that may be `null`; distinguish `String?` from `Provider<String>`; and apply those techniques in runnable build scripts.
 
-## 1. Bối cảnh: Kotlin DSL là Kotlin, nhưng đối tượng đến từ Gradle
+## 1. Context: Kotlin DSL Is Kotlin, but Objects Come from Gradle
 
-Gradle hỗ trợ cả Groovy DSL (`build.gradle`, `settings.gradle`) và Kotlin DSL (`build.gradle.kts`, `settings.gradle.kts`). Trong Kotlin DSL, biểu thức được kiểm tra kiểu tĩnh, có IDE completion và sử dụng cú pháp Kotlin:
+Gradle supports both Groovy DSL (`build.gradle`, `settings.gradle`) and Kotlin DSL (`build.gradle.kts`, `settings.gradle.kts`). In Kotlin DSL, expressions are statically type-checked, provide IDE completion, and use Kotlin syntax:
 
 ```kotlin
 // build.gradle.kts
@@ -25,35 +25,35 @@ tasks.register("printLabel") {
 }
 ```
 
-Đoạn này là `build.gradle.kts` độc lập cho việc đăng ký task `printLabel`, giả sử chạy trong Gradle build hợp lệ. Khi chạy `./gradlew printLabel -q`, action của task in:
+This snippet is a standalone `build.gradle.kts` for registering the `printLabel` task, assuming it runs in a valid Gradle build. When running `./gradlew printLabel -q`, the task's action prints:
 
 ```text
 Module catalog; targets: dev, qa
 ```
 
-Trong ví dụ, `val`, `listOf`, `joinToString` và `"$moduleLabel"` là **Kotlin**. Còn `plugins`, `tasks.register`, `doLast` là **Gradle API/Kotlin DSL**.
+In the example, `val`, `listOf`, `joinToString`, and `"$moduleLabel"` are **Kotlin**. Meanwhile, `plugins`, `tasks.register`, and `doLast` are **Gradle API/Kotlin DSL**.
 
-Ở đầu build script, `val moduleLabel = ...` được tính khi **Configuration** chạy. Bên trong `doLast { ... }`, lệnh `println` là **task action** và chỉ chạy ở **Execution** nếu task được thực thi. Ví dụ lưu một chuỗi `message` đã tính trước vào action để không phải truy cập `project` trực tiếp trong action, thuận lợi hơn cho Configuration Cache.
+At the top of the build script, `val moduleLabel = ...` is evaluated when **Configuration** runs. Inside `doLast { ... }`, the `println` statement is a **task action** and only runs during **Execution** if the task is executed. The example stores a precomputed `message` string for the action so it does not have to access `project` directly inside the action, which is more compatible with the Configuration Cache.
 
-### Kotlin DSL khác Groovy DSL ở những điểm dễ nhầm
+### Key Differences Between Kotlin DSL and Groovy DSL That Cause Confusion
 
-| Ý định | Groovy DSL | Kotlin DSL |
+| Intent | Groovy DSL | Kotlin DSL |
 | --- | --- | --- |
-| Áp dụng plugin | `id 'java'` | `id("java")` |
-| Gọi hàm | `include 'app'` | `include("app")` |
-| Chuỗi | `'hello'` hoặc `"hello"` | `"hello"` |
-| Khai báo biến | `def name = 'app'` | `val name = "app"` hoặc `var name = "app"` |
-| Phụ thuộc | `implementation 'g:a:v'` | `implementation("g:a:v")` khi accessor được cung cấp |
-| Optional value | Groovy dùng dynamic/null/truthy | Kotlin có kiểu `T?`, `?.` và `?:` |
-| Collection literal | `['a', 'b']` | `listOf("a", "b")` |
+| Apply a plugin | `id 'java'` | `id("java")` |
+| Function call | `include 'app'` | `include("app")` |
+| Strings | `'hello'` or `"hello"` | `"hello"` |
+| Variable declaration | `def name = 'app'` | `val name = "app"` or `var name = "app"` |
+| Dependencies | `implementation 'g:a:v'` | `implementation("g:a:v")` when accessor is provided |
+| Optional values | Groovy uses dynamic/null/truthy | Kotlin has `T?`, `?.`, and `?:` types |
+| Collection literals | `['a', 'b']` | `listOf("a", "b")` |
 
-**Cần nhớ:** Kotlin dùng dấu nháy đơn cho **`Char`**, chẳng hạn `'a'`; `'hello'` không phải chuỗi Kotlin hợp lệ. Sửa thành `"hello"`. Không sao chép trực tiếp cú pháp ví dụ Groovy vào file `.gradle.kts`.
+**Remember:** Kotlin uses single quotes for **`Char`**, such as `'a'`; `'hello'` is not a valid Kotlin string. Change it to `"hello"`. Do not copy Groovy example syntax directly into `.gradle.kts` files.
 
-## 2. Chuỗi `String`: literal, escape và tính bất biến
+## 2. `String`: Literals, Escapes, and Immutability
 
-Kotlin `String` là kiểu chuỗi không thể thay đổi trực tiếp (*immutable*). Có hai dạng viết thường dùng.
+Kotlin `String` is an *immutable* string type. There are two common ways to write them.
 
-### 2.1. Chuỗi thường: `"..."`
+### 2.1. Regular Strings: `"..."`
 
 ```kotlin
 val module = "order-service"
@@ -64,15 +64,15 @@ val quoted = "Dependency \"group:artifact:version\""
 val literalDollar = "Amount: \$100"
 ```
 
-- `\n` biểu diễn xuống dòng.
-- `\t` biểu diễn tab.
-- `\\"` biểu diễn dấu nháy kép bên trong chuỗi.
-- `\\` biểu diễn dấu backslash.
-- `\$` biểu diễn dấu dollar **theo nghĩa ký tự** thay vì bắt đầu nội suy.
+- `\n` represents a newline.
+- `\t` represents a tab.
+- `\"` represents a double quote inside a string.
+- `\\` represents a backslash.
+- `\$` represents a **literal** dollar sign instead of starting interpolation.
 
-Ví dụ `"Amount: \$100"` tạo chuỗi `Amount: $100`, không tìm biến Kotlin tên `100`.
+For example, `"Amount: \$100"` produces the string `Amount: $100`, without looking for a Kotlin variable named `100`.
 
-Kotlin `String` không thay đổi tại chỗ. Các lời gọi `trim()`, `replace(...)`, `uppercase()`, `lowercase()` trả về chuỗi mới:
+Kotlin `String` does not mutate in place. Calls such as `trim()`, `replace(...)`, `uppercase()`, and `lowercase()` return new strings:
 
 ```kotlin
 val original = "  Gradle  "
@@ -84,11 +84,11 @@ val upper = clean.uppercase()
 // upper    == "GRADLE"
 ```
 
-`val` ngăn **gán lại biến**; nó không có nghĩa mọi đối tượng được gán cho `val` đều bất biến. Với `String`, bản thân kiểu chuỗi cũng immutable. Về collections thì cần phân biệt thêm ở mục 5.
+`val` prevents **reassigning the variable**; it does not mean every object assigned to a `val` is immutable. For `String`, the string type itself is also immutable. For collections, see the distinction in Section 5.
 
-### 2.2. Chuỗi nhiều dòng: `"""..."""`
+### 2.2. Multi-Line Strings: `"""..."""`
 
-Raw/triple-quoted strings rất tiện cho đoạn text, JSON mẫu hoặc nhiều dòng:
+Raw/triple-quoted strings are convenient for multi-line text, sample JSON, or blocks of lines:
 
 ```kotlin
 val helpText = """
@@ -98,7 +98,7 @@ val helpText = """
 """.trimIndent()
 ```
 
-`trimIndent()` loại bỏ phần thụt đầu chung, giúp giữ file Kotlin DSL dễ đọc. `trimMargin()` là lựa chọn khác khi muốn đánh dấu lề bằng `|`:
+`trimIndent()` removes common leading indentation, keeping Kotlin DSL files readable. `trimMargin()` is another option when you want to mark margins with `|`:
 
 ```kotlin
 val instructions = """
@@ -107,7 +107,7 @@ val instructions = """
 """.trimMargin()
 ```
 
-**Raw string không xử lý escape kiểu `\n` hoặc `\t`**: hai ký tự backslash và `n` sẽ được giữ nguyên. Tuy nhiên, **nội suy bằng `$` vẫn hoạt động trong raw string**. Ví dụ:
+**Raw strings do not process escapes like `\n` or `\t`**: the two characters backslash and `n` are kept verbatim. However, **`$` interpolation still works inside raw strings**. Example:
 
 ```kotlin
 val toolName = "Gradle"
@@ -115,18 +115,18 @@ val detail = """Build tool: $toolName"""
 // detail == "Build tool: Gradle"
 ```
 
-Nếu cần dấu dollar literal trong raw string, cách tương thích với Kotlin thông dụng là dùng biểu thức ký tự dollar:
+If you need a literal dollar sign inside a raw string, the common Kotlin-compatible approach is using a dollar character expression:
 
 ```kotlin
 val shellHint = """HOME variable: ${'$'}HOME"""
-// Kết quả: HOME variable: $HOME
+// Result: HOME variable: $HOME
 ```
 
-Đừng nghĩ chỉ cần đổi `"..."` thành `"""..."""` thì mọi `$variable` sẽ tự trở thành văn bản nguyên nghĩa.
+Do not assume that changing `"..."` to `"""..."""` automatically turns every `$variable` into literal text.
 
-## 3. String templates: `$name` và `${expression}`
+## 3. String Templates: `$name` and `${expression}`
 
-*Nội suy chuỗi* chèn giá trị vào text tại thời điểm biểu thức được đánh giá:
+*String interpolation* inserts values into text at the time the expression is evaluated:
 
 ```kotlin
 val artifact = "payments"
@@ -137,7 +137,7 @@ val coordinate = "com.example:$artifact:$release"
 val taskName = "build${artifact.replaceFirstChar { it.uppercase() }}"
 ```
 
-Giá trị tương ứng:
+Corresponding values:
 
 ```text
 Building payments
@@ -145,14 +145,14 @@ com.example:payments:1.2.0
 buildPayments
 ```
 
-Quy tắc:
+Rules:
 
-- `$name`: dùng cho **tên biến hoặc thuộc tính đơn giản**.
-- `${expression}`: dùng cho **biểu thức đầy đủ**, truy cập thuộc tính, gọi hàm hoặc khi cần xác định ranh giới tên biến.
-- `"deploy${moduleName}Now"`: bao tên biến trong `${...}` nếu ngay sau đó là ký tự tạo thành tên định danh Kotlin, để tránh hiểu nhầm thành `moduleNameNow`.
-- `"\$CI_JOB_ID"`: biểu diễn chuỗi `$CI_JOB_ID` nguyên văn trong một chuỗi thường.
+- `$name`: use for **simple variable or property names**.
+- `${expression}`: use for **full expressions**, property accesses, function calls, or when marking identifier boundaries.
+- `"deploy${moduleName}Now"`: wrap the variable name in `${...}` when immediately followed by characters that could form a Kotlin identifier, to avoid misreading it as `moduleNameNow`.
+- `"\$CI_JOB_ID"`: represents the literal string `$CI_JOB_ID` inside a regular string.
 
-Ví dụ có dấu ngoặc kép trong biểu thức:
+Example with double quotes inside the expression:
 
 ```kotlin
 val parts = listOf("api", "worker")
@@ -160,11 +160,11 @@ val formatted = "Modules: ${parts.joinToString(separator = ", ")}"
 // Modules: api, worker
 ```
 
-Kotlin cho phép chuỗi `", "` nằm bên trong `${...}` mà không cần escape các dấu nháy đó như thể đang viết trực tiếp trong phần text bên ngoài.
+Kotlin allows the string `", "` inside `${...}` without escaping those quote marks as if writing directly in the outer text.
 
-### Nội suy trong tọa độ dependency
+### Interpolation in Dependency Coordinates
 
-Đây là **đoạn trích minh họa** dùng trong `build.gradle.kts` đã áp dụng plugin `java`:
+This is an **illustrative excerpt** for use in a `build.gradle.kts` that has already applied the `java` plugin:
 
 ```kotlin
 plugins {
@@ -180,9 +180,9 @@ dependencies {
 }
 ```
 
-Sau khi nội suy, Gradle nhận notation `org.slf4j:slf4j-api:2.0.17`. Nội suy **chỉ tạo chuỗi**, không tự kiểm tra version có tồn tại hoặc tự tải dependency. Gradle sẽ xử lý resolution qua repository khi build cần dependency. Nếu dùng file `gradle/libs.versions.toml`, thường nên ưu tiên version catalog với accessor `libs...` thay vì tự ghép hàng loạt tọa độ và version thủ công.
+After interpolation, Gradle receives the notation `org.slf4j:slf4j-api:2.0.17`. Interpolation **only builds a string**; it does not check if the version exists or download the dependency. Gradle handles resolution via repositories when the build requires the dependency. When using `gradle/libs.versions.toml`, prefer a version catalog with `libs...` accessors rather than manually assembling numerous coordinates and versions.
 
-### Nội suy và thời điểm của Gradle
+### Interpolation and Gradle Timing
 
 ```kotlin
 val label = "Build started: ${project.name}"
@@ -194,43 +194,43 @@ tasks.register("showLabel") {
 }
 ```
 
-Biến `label` được tính **khi cấu hình project**. Action in giá trị đó lúc task chạy. Nếu dữ liệu cần đọc **tại execution time**, việc chụp một chuỗi sớm có thể không đúng mục đích; dùng Gradle `Provider`/`Property` làm đầu vào task hoặc API execution phù hợp. Ngược lại, truy cập `project.name` trực tiếp trong `doLast` thường không phù hợp yêu cầu của Configuration Cache.
+The `label` variable is computed **when configuring the project**. The action prints that value when the task runs. If data must be read **at execution time**, capturing a string early may not serve the intended purpose; use Gradle `Provider`/`Property` as task inputs or appropriate execution APIs. Conversely, accessing `project.name` directly inside `doLast` usually violates Configuration Cache requirements.
 
-## 4. Chuỗi trong đường dẫn và log: khi nào dùng nội suy?
+## 4. Strings in Paths and Logs: When to Use Interpolation?
 
-Trong build script, các chuỗi như `"src/main/resources"`, `"reports"`, `"myTask"` chỉ là text. Khi dùng làm đường dẫn, nên ưu tiên **Gradle file/location API** thay vì nối chuỗi chứa separator của hệ điều hành.
+In build scripts, strings such as `"src/main/resources"`, `"reports"`, and `"myTask"` are just text. When used as paths, prefer **Gradle file/location APIs** instead of concatenating strings containing OS-specific separators.
 
-Ví dụ:
+Example:
 
 ```kotlin
 val outputFile = layout.buildDirectory.file("reports/check.txt")
 val inputDir = layout.projectDirectory.dir("src/main/resources")
 ```
 
-Hai giá trị trên là **providers/locations của Gradle**, không phải `String` đường dẫn tuyệt đối. API này hiểu layout của project và liên kết tốt hơn với hệ thống input/output của task.
+The two values above are **Gradle providers/locations**, not absolute path `String`s. This API understands project layout and integrates better with the task input/output system.
 
-Nếu chỉ muốn hiển thị tên module, có thể dùng `"Project: ${project.name}"` trong giai đoạn Configuration. Nhưng không nên làm:
+If you only want to display a module name, you can use `"Project: ${project.name}"` during Configuration. However, avoid doing this:
 
 ```kotlin
-// Không khuyến nghị: tự ghép absolute path dựa trên máy chạy
+// Not recommended: manually building machine-specific absolute paths
 val platformPath = "C:\\users\\me\\work\\project\\build"
 ```
 
-Đường dẫn cố định theo một máy dễ sai trên CI hoặc Linux/macOS. Với task tạo file, cần khai báo output property và cung cấp `layout.buildDirectory.file(...)`.
+Paths hardcoded to one machine easily fail on CI or Linux/macOS. For file-producing tasks, declare an output property and supply `layout.buildDirectory.file(...)`.
 
-## 5. Collections cơ bản: `List`, `Set`, `Map`
+## 5. Basic Collections: `List`, `Set`, `Map`
 
-Kotlin phân biệt kiểu collection **chỉ đọc** với collection **có thể thay đổi**. Trong build scripts, collections thường mô tả danh sách flavors/environments, danh sách cấu hình, map nhãn, hoặc nhiều dependency được cấu hình theo một quy tắc.
+Kotlin distinguishes **read-only** collection types from **mutable** collection types. In build scripts, collections typically describe lists of flavors/environments, configuration lists, label maps, or multiple dependencies configured by a rule.
 
-| Loại | Khởi tạo | Khi nào dùng | Điểm cần nhớ |
+| Type | Initialization | When to Use | Key Notes |
 | --- | --- | --- | --- |
-| `List<T>` | `listOf("dev", "qa")` | Dữ liệu **có thứ tự**, có thể lặp phần tử | Truy cập bằng chỉ số, `first()`, `map()`, `filter()` |
-| `Set<T>` | `setOf("api", "web")` | Tập phần tử **không trùng nhau** | Hữu ích để loại bản sao; đừng dựa tùy tiện vào thứ tự |
-| `Map<K,V>` | `mapOf("dev" to 8080)` | Ánh xạ khóa → giá trị | `map[key]` trả về kiểu **nullable** `V?` |
-| `MutableList<T>` | `mutableListOf("dev")` | Cần thêm/xóa phần tử khi chuẩn bị cấu hình | `add`, `remove`; hạn chế mutation không cần thiết |
-| `MutableMap<K,V>` | `mutableMapOf("dev" to 8080)` | Cần cập nhật mapping có chủ đích | Tránh thay đổi trạng thái từ task action/đa luồng |
+| `List<T>` | `listOf("dev", "qa")` | **Ordered** data, iterable elements | Index access, `first()`, `map()`, `filter()` |
+| `Set<T>` | `setOf("api", "web")` | Collection of **unique** elements | Useful for deduplication; do not arbitrarily rely on ordering |
+| `Map<K,V>` | `mapOf("dev" to 8080)` | Key → value mapping | `map[key]` returns a **nullable** type `V?` |
+| `MutableList<T>` | `mutableListOf("dev")` | Need to add/remove elements while preparing configuration | `add`, `remove`; minimize unnecessary mutation |
+| `MutableMap<K,V>` | `mutableMapOf("dev" to 8080)` | Need intentional mapping updates | Avoid mutating state from task actions/multiple threads |
 
-Ví dụ Kotlin thuần có thể đặt ở phần cấu hình:
+Pure Kotlin example that can be placed in configuration:
 
 ```kotlin
 val modules: List<String> = listOf("api", "core", "api", "worker")
@@ -246,19 +246,19 @@ val ports: Map<String, Int> = mapOf(
 )
 ```
 
-Kết quả:
+Result:
 
 ```text
 modules       = [api, core, api, worker]
-uniqueModules = tập gồm api, core, worker
+uniqueModules = set containing api, core, worker
 publicModules = [API, WORKER]
 ports["dev"]  = 8080
 ports["prod"] = null
 ```
 
-`Set` biểu diễn tập không trùng; không nên để thứ tự của một tập là một phần của build contract trừ khi loại collection/cách tạo của bạn có hợp đồng thứ tự rõ ràng.
+`Set` represents a collection without duplicates; do not make the iteration order of a set part of a build contract unless your collection type/construction has an explicit ordering guarantee.
 
-### Các phép biến đổi hay gặp
+### Common Transformations
 
 ```kotlin
 val names = listOf(" app ", "api", "app", "")
@@ -272,29 +272,29 @@ val csv = cleaned.joinToString(", ")
 // csv == "app, api"
 ```
 
-- `map`: đổi từng phần tử thành giá trị mới.
-- `filter`: chỉ giữ phần tử thỏa điều kiện.
-- `distinct`: loại phần tử trùng.
-- `joinToString`: biến collection thành chuỗi theo separator.
-- `forEach`: lặp để thực hiện side effect, ví dụ đăng ký task.
+- `map`: transforms each element into a new value.
+- `filter`: keeps only elements matching a condition.
+- `distinct`: removes duplicate elements.
+- `joinToString`: converts a collection into a string using a separator.
+- `forEach`: iterates to perform side effects, such as registering tasks.
 
-Những phép trên thường trả về collection mới, **không tự sửa** collection gốc.
+These operations generally return new collections and **do not mutate** the original collection in place.
 
-### `val` và `mutableListOf` không mâu thuẫn
+### `val` and `mutableListOf` Do Not Conflict
 
 ```kotlin
 val destinations = mutableListOf("dev")
-destinations.add("qa")          // Hợp lệ: thay đổi nội dung list
-// destinations = mutableListOf("prod") // Không hợp lệ: gán lại val
+destinations.add("qa")          // Valid: mutating the list contents
+// destinations = mutableListOf("prod") // Invalid: reassigning val
 ```
 
-Khi thiết kế build, nên ưu tiên `listOf`/`mapOf` và các phép biến đổi thuần nếu không cần mutation. Điều này làm cấu hình dễ đọc và tránh sự phụ thuộc khó đoán giữa nhiều plugin/task.
+When designing builds, prefer `listOf`/`mapOf` and pure transformations when mutation is unnecessary. This keeps configurations readable and prevents unpredictable dependencies between multiple plugins or tasks.
 
-## 6. Collection ứng dụng vào Gradle tasks
+## 6. Applying Collections to Gradle Tasks
 
-### 6.1. Đăng ký nhiều task từ một `List`
+### 6.1. Registering Multiple Tasks from a `List`
 
-Đây là `build.gradle.kts` tối thiểu, độc lập:
+This is a minimal, standalone `build.gradle.kts`:
 
 ```kotlin
 val environments = listOf("dev", "qa", "prod")
@@ -310,23 +310,23 @@ environments.forEach { env ->
 }
 ```
 
-Gradle đăng ký ba task: `describeDev`, `describeQa`, `describeProd`. Chạy:
+Gradle registers three tasks: `describeDev`, `describeQa`, `describeProd`. Run:
 
 ```bash
 ./gradlew describeQa -q
 ```
 
-Stdout của task action:
+Task action stdout:
 
 ```text
 Environment: qa
 ```
 
-**Tại sao hoạt động?** `forEach` và `tasks.register` được gọi lúc **Configuration**. `doLast` lưu một action, chỉ in ra khi Gradle chạy task tương ứng. `val message` được xây khi task được cấu hình, rồi action chỉ sử dụng `String` đã chuẩn bị.
+**Why does it work?** `forEach` and `tasks.register` are invoked during **Configuration**. `doLast` stores an action that only prints when Gradle runs the corresponding task. `val message` is constructed when the task is configured, and the action only uses the prepared `String`.
 
-Nếu tên environment đến từ cấu hình người dùng, cần kiểm soát allowed values, tên task hợp lệ và thứ tự ổn định; đừng tạo task với dữ liệu ngẫu nhiên hoặc thay đổi ngoài kiểm soát.
+If environment names come from user configuration, control allowed values, valid task names, and stable ordering; do not generate tasks from arbitrary or uncontrolled data.
 
-### 6.2. Map cho cấu hình có khóa
+### 6.2. Map for Keyed Configuration
 
 ```kotlin
 val descriptions = mapOf(
@@ -340,9 +340,9 @@ val description = descriptions[selected] ?: "Unknown environment"
 // description == "Quality assurance"
 ```
 
-Vì một khóa **có thể không tồn tại**, `descriptions[selected]` là `String?`, mặc dù `descriptions` được khai báo là `Map<String, String>`.
+Because a key **might not exist**, `descriptions[selected]` has type `String?`, even though `descriptions` is declared as `Map<String, String>`.
 
-Nếu khóa là **bắt buộc**, `descriptions.getValue(selected)` ném exception khi không có; chỉ dùng khi bạn chủ động muốn báo lỗi nếu cấu hình không hợp lệ. Nếu muốn giải thích lỗi tốt hơn, dùng:
+If the key is **required**, `descriptions.getValue(selected)` throws an exception when missing; only use it when you intentionally want to fail on invalid configuration. If you want a clearer error message, use:
 
 ```kotlin
 val description = requireNotNull(descriptions[selected]) {
@@ -350,11 +350,11 @@ val description = requireNotNull(descriptions[selected]) {
 }
 ```
 
-Đoạn này chọn hướng **fail fast** thay vì âm thầm dùng fallback khi chọn môi trường triển khai ngoài danh sách. Trong dự án thực tế, lỗi cấu hình deployment cần được phát hiện sớm.
+This chooses to **fail fast** rather than silently falling back when an unlisted deployment environment is selected. In real projects, deployment misconfigurations must be caught early.
 
-### 6.3. Collection trong khối `dependencies`
+### 6.3. Collections Inside `dependencies`
 
-Đây là đoạn `build.gradle.kts` có áp dụng Java plugin:
+This is a `build.gradle.kts` snippet with the Java plugin applied:
 
 ```kotlin
 plugins {
@@ -377,26 +377,26 @@ dependencies {
 }
 ```
 
-Mỗi `coordinate` là `String`; `implementation(coordinate)` là lời gọi Gradle DSL cho dependency configuration `implementation`. Accessor này khả dụng ở ví dụ vì Java plugin được áp dụng. Có thể dùng map theo nhóm/version khi thật sự cần, nhưng với project dài hạn, **Version Catalog** hoặc cách khai báo dependency tường minh thường dễ kiểm soát nâng cấp hơn.
+Each `coordinate` is a `String`; `implementation(coordinate)` is the Gradle DSL call for the `implementation` dependency configuration. This accessor is available in the example because the Java plugin is applied. Grouping by map/version is possible when truly needed, but for long-lived projects, a **Version Catalog** or explicit dependency declarations are usually easier to control during upgrades.
 
-Tránh hiểu `List<String>` là Gradle `Configuration`. Collection thuần chỉ chứa dữ liệu; `dependencies { ... }` mới chuyển dữ liệu đó thành mô hình dependency của Gradle.
+Avoid thinking of `List<String>` as a Gradle `Configuration`. A plain collection only holds data; `dependencies { ... }` translates that data into Gradle's dependency model.
 
-## 7. Nullability trong Kotlin: `String` khác `String?`
+## 7. Nullability in Kotlin: `String` vs. `String?`
 
-Kotlin thể hiện khả năng không có giá trị ngay trong type:
+Kotlin encodes the potential absence of a value directly in the type:
 
 ```kotlin
 val requiredName: String = "catalog"
 val optionalName: String? = null
 
-// val invalid: String = null // Lỗi biên dịch
+// val invalid: String = null // Compilation error
 ```
 
-- `String` không chấp nhận `null`.
-- `String?` có thể là chuỗi hoặc `null`.
-- Compiler yêu cầu xử lý `null` trước khi gọi các phương thức trên một giá trị nullable.
+- `String` does not accept `null`.
+- `String?` can hold a string or `null`.
+- The compiler requires handling `null` before calling methods on a nullable value.
 
-### 7.1. Safe call `?.`
+### 7.1. Safe Call `?.`
 
 ```kotlin
 val raw: String? = null
@@ -405,9 +405,9 @@ val normalized: String? = raw?.trim()?.uppercase()
 // size == null; normalized == null
 ```
 
-Nếu `raw == null`, chuỗi lời gọi có `?.` sẽ trả về `null` mà không gây `NullPointerException`.
+If `raw == null`, the chain using `?.` evaluates to `null` without throwing a `NullPointerException`.
 
-### 7.2. Elvis operator `?:`
+### 7.2. Elvis Operator `?:`
 
 ```kotlin
 val raw: String? = null
@@ -415,7 +415,7 @@ val module: String = raw ?: "app"
 // module == "app"
 ```
 
-Vế phải của `?:` chỉ được sử dụng khi vế trái **là `null`**. Một nhầm lẫn khi chuyển từ Groovy sang Kotlin: **chuỗi rỗng `""`, số 0 và `false` không tự kích hoạt fallback**.
+The right-hand side of `?:` is only used when the left-hand side **is `null`**. A common mistake when coming from Groovy to Kotlin: **the empty string `""`, number `0`, and `false` do not trigger the fallback**.
 
 ```kotlin
 val raw: String? = " "
@@ -424,7 +424,7 @@ val nameB = raw?.trim()?.takeIf { it.isNotEmpty() }
     ?: "default"                                           // "default"
 ```
 
-Trong Kotlin, `takeIf { predicate }` trả về receiver nếu predicate đúng, hoặc `null` nếu sai. Kết hợp `?.trim()`, `takeIf` và `?:` giúp xử lý cả **giá trị thiếu** và **giá trị chỉ có khoảng trắng**.
+In Kotlin, `takeIf { predicate }` returns the receiver if the predicate is true, or `null` if false. Combining `?.trim()`, `takeIf`, and `?:` handles both **missing values** and **whitespace-only values**.
 
 ### 7.3. `let`, `isNullOrBlank`, `requireNotNull`, `!!`
 
@@ -439,25 +439,25 @@ val label = if (missing.isNullOrBlank()) "local" else missing
 // label == "local"
 ```
 
-- `?.let { ... }`: thực hiện block **chỉ khi giá trị không null**; phù hợp với cấu hình tùy chọn.
-- `isNullOrBlank()`: kiểm tra `null`, chuỗi rỗng và chuỗi toàn whitespace.
-- `requireNotNull(value) { "message" }`: yêu cầu giá trị bắt buộc, ném `IllegalArgumentException` có message rõ ràng khi null.
-- `!!`: khẳng định bất chấp compiler rằng giá trị không null; nếu sai sẽ ném `NullPointerException`. **Hạn chế dùng trong build script**, vì lỗi không giải thích được người dùng thiếu property nào.
+- `?.let { ... }`: executes the block **only when the value is non-null**; suitable for optional configuration.
+- `isNullOrBlank()`: checks for `null`, empty strings, and whitespace-only strings.
+- `requireNotNull(value) { "message" }`: enforces a required value, throwing `IllegalArgumentException` with a clear message when null.
+- `!!`: asserts regardless of compiler checks that a value is non-null; if wrong, throws `NullPointerException`. **Avoid in build scripts**, because the error does not tell users which property is missing.
 
-Kotlin cũng hỗ trợ `as?` (safe cast), nhưng không nên ép kiểu dữ liệu động vô cớ nếu có thể đọc property qua API trả về `Provider<String>` có kiểu chính xác hơn.
+Kotlin also supports `as?` (safe cast), though you should not cast dynamic data needlessly when properties can be read via APIs returning a more accurately typed `Provider<String>`.
 
-## 8. Gradle `Provider`: giá trị chưa có và giá trị nullable khác nhau
+## 8. Gradle `Provider`: Absent Values vs. Nullable Values
 
-Trong build script, cấu hình thường đến từ `-P...`, `gradle.properties`, biến môi trường hoặc kết quả từ task khác. Gradle dùng `Provider<T>` và `Property<T>` để cung cấp dữ liệu theo cách **lazy** và có khả năng theo dõi dependency.
+In build scripts, configuration often comes from `-P...`, `gradle.properties`, environment variables, or outputs from other tasks. Gradle uses `Provider<T>` and `Property<T>` to supply data **lazily** with dependency tracking.
 
-| Dạng | Ý nghĩa | Khi nào nên dùng |
+| Form | Meaning | When to Use |
 | --- | --- | --- |
-| `String` | Chuỗi đã có | Giá trị cố định hoặc đã xác định ở Configuration |
-| `String?` | Chuỗi đã được đọc, có thể null | Xử lý một lựa chọn tùy chọn ngay lúc cấu hình |
-| `Provider<String>` | Giá trị được cung cấp qua Gradle, có thể chưa có hoặc chưa được tính | Cấu hình lazy và nối tới task properties |
-| `Property<String>` | Đầu vào/thuộc tính có thể `set`/`convention`; cũng là provider | Đặc biệt thích hợp cho input của custom task |
+| `String` | Already-available string | Fixed values or values already resolved at Configuration |
+| `String?` | Read string that may be null | Handling an optional choice immediately at configuration time |
+| `Provider<String>` | Value supplied through Gradle, possibly absent or not yet computed | Lazy configuration and wiring into task properties |
+| `Property<String>` | Configurable input/property (`set`/`convention`); also a provider | Especially suitable for custom task inputs |
 
-Ví dụ khai báo trong `build.gradle.kts`:
+Example declarations in `build.gradle.kts`:
 
 ```kotlin
 val channelProvider = providers.gradleProperty("releaseChannel")
@@ -467,57 +467,57 @@ val channelNow: String = channelWithDefault.get()
 val optionalNow: String? = channelProvider.orNull
 ```
 
-Giải thích:
+Explanation:
 
-- `providers.gradleProperty("releaseChannel")`: trả về `Provider<String>`; nếu property chưa có, provider không có giá trị.
-- `.orElse("local")`: tạo **provider mới có fallback**, vẫn có thể dùng lazy.
-- `.get()`: yêu cầu giá trị **ngay lúc gọi**. Nếu gọi trên provider rỗng không có default thì có thể ném exception.
-- `.orNull`: lấy giá trị hiện tại hoặc `null` nếu absent; **đã truy xuất** provider tại thời điểm gọi.
-- `.getOrElse("local")`: lấy giá trị hoặc fallback trực tiếp, trả về `String`.
+- `providers.gradleProperty("releaseChannel")`: returns `Provider<String>`; if the property is absent, the provider has no value.
+- `.orElse("local")`: creates a **new provider with a fallback**, remaining lazy.
+- `.get()`: requests the value **at the moment of the call**. Calling it on an empty provider without a default throws an exception.
+- `.orNull`: retrieves the current value or `null` if absent; **reads** the provider at call time.
+- `.getOrElse("local")`: retrieves the value or fallback directly, returning `String`.
 
-Khi một giá trị cần chảy vào task, **ưu tiên truyền `Provider` cho `Property` của task** thay vì vội gọi `.get()` ở top-level. Cách này giúp Gradle duy trì thông tin về giá trị, dependency và Configuration Cache tốt hơn.
+When a value needs to flow into a task, **prefer passing a `Provider` to the task's `Property`** instead of calling `.get()` eagerly at the top level. This helps Gradle preserve value tracking, dependencies, and the Configuration Cache.
 
-### Giá trị từ `-P` và `gradle.properties`
+### Values from `-P` and `gradle.properties`
 
-Ví dụ trong `gradle.properties`:
+Example in `gradle.properties`:
 
 ```properties
 releaseChannel=qa
 ```
 
-Hoặc truyền từ CLI:
+Or passed via CLI:
 
 ```bash
 ./gradlew showRelease -PreleaseChannel=prod
 ```
 
-Tương ứng:
+Corresponding script:
 
 ```kotlin
 val release = providers.gradleProperty("releaseChannel")
     .orElse("dev")
 ```
 
-`providers.gradleProperty` tìm **Gradle project property từ các nguồn build hỗ trợ**. Nó không đọc bất kỳ `extra` property nào được thêm động qua `extra["name"]` và không tự duyệt các file `gradle.properties` của từng thư mục subproject. Nếu cần `Project.findProperty(...)`, phải nhớ đó là cơ chế lookup động khác và trả về `Any?`.
+`providers.gradleProperty` looks up **Gradle project properties from supported build sources**. It does not read arbitrary `extra` properties added dynamically via `extra["name"]` and does not automatically scan `gradle.properties` files in individual subproject directories. If you need `Project.findProperty(...)`, remember it is a different dynamic lookup mechanism returning `Any?`.
 
-### Biến môi trường và bí mật
+### Environment Variables and Secrets
 
 ```kotlin
 val deployToken = providers.environmentVariable("DEPLOY_TOKEN")
 val tokenAvailable = deployToken.isPresent
 ```
 
-`environmentVariable` tạo provider đọc biến môi trường; nếu biến không được đặt, provider có thể absent. **Không in token thật** trong log Gradle, báo cáo task hay lỗi configuration. Tài liệu mẫu chỉ nên dùng giá trị giả, còn secret thực cần được cấp qua kênh được quản lý. `isPresent` cho biết biến có giá trị theo API provider, không thay thế việc kiểm tra một token có thực sự hợp lệ.
+`environmentVariable` creates a provider reading an environment variable; if unset, the provider may be absent. **Do not print real tokens** in Gradle logs, task reports, or configuration errors. Sample docs should only use dummy values, while real secrets must be supplied via managed channels. `isPresent` indicates whether the variable has a value according to the provider API, and does not substitute for validating whether a token is actually valid.
 
-## 9. Đọc một property dạng danh sách, xử lý rỗng và kiểm soát dữ liệu
+## 9. Reading a List-Shaped Property, Handling Empty Values, and Validating Input
 
-Giả sử người dùng muốn chọn profiles bằng:
+Suppose a user wants to select profiles via:
 
 ```bash
 ./gradlew listProfiles -Pprofiles=dev,qa,prod -q
 ```
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 val rawProfiles: String? = providers.gradleProperty("profiles").orNull
@@ -538,24 +538,24 @@ tasks.register("listProfiles") {
 }
 ```
 
-Nếu truyền `-Pprofiles=dev,qa,prod`, task in:
+If `-Pprofiles=dev,qa,prod` is passed, the task prints:
 
 ```text
 Profiles: dev | qa | prod
 ```
 
-Nếu không truyền `profiles`, hoặc truyền chuỗi rỗng/toàn dấu phẩy và khoảng trắng, `profiles` trở thành `listOf("dev")`.
+If `profiles` is omitted, or passed as an empty string or only commas and whitespace, `profiles` becomes `listOf("dev")`.
 
-Phân tích các bước:
+Step-by-step breakdown:
 
-1. `orNull` biến giá trị từ Gradle thành `String?`.
-2. `?.split(",")` biến chuỗi thành `List<String>?`.
-3. `?.map { it.trim() }` loại whitespace ở từng mục.
-4. `?.filter { it.isNotEmpty() }` loại mục trống.
-5. `?.distinct()` loại giá trị trùng, giữ thứ tự gặp lần đầu trong kết quả list.
-6. `?.takeIf { it.isNotEmpty() } ?: listOf("dev")` rơi về cấu hình mặc định khi không có mục hợp lệ.
+1. `orNull` turns the Gradle value into `String?`.
+2. `?.split(",")` splits the string into `List<String>?`.
+3. `?.map { it.trim() }` strips whitespace around each entry.
+4. `?.filter { it.isNotEmpty() }` drops empty entries.
+5. `?.distinct()` removes duplicates, preserving first-seen order in the resulting list.
+6. `?.takeIf { it.isNotEmpty() } ?: listOf("dev")` falls back to the default configuration when no valid entries remain.
 
-**Chú ý:** Với mục đích bảo mật hoặc chọn môi trường production, không nên tự động biến tên profile sai thành mặc định. Nên kiểm tra các giá trị cho phép và báo lỗi rõ ràng:
+**Caution:** For security purposes or selecting production environments, do not silently coerce an invalid profile name into a default. Validate against allowed values and fail with a clear message:
 
 ```kotlin
 val allowed = setOf("dev", "qa", "prod")
@@ -564,19 +564,19 @@ require(profiles.all { it in allowed }) {
 }
 ```
 
-Nếu viết đoạn này vào cùng file mẫu ở trên, hãy đặt sau khi `profiles` đã được tính và trước khi đăng ký task cần dùng nó.
+If adding this to the sample file above, place it after `profiles` is computed and before registering tasks that depend on it.
 
-## 10. Ví dụ đầy đủ, chạy được: string template + List + Map + nullable
+## 10. Complete Runnable Example: String Templates + List + Map + Nullable
 
-Tạo một project Gradle mới hoặc dùng project Gradle đã có Wrapper, đặt hai file sau ở root. Ví dụ không yêu cầu Java source code hoặc dependency ngoài; task chỉ in dữ liệu.
+Create a new Gradle project or use an existing Gradle project with a Wrapper, and put the following two files at the root. The example requires no Java source code or external dependencies; the tasks simply print data.
 
-**Tệp `settings.gradle.kts`:**
+**File `settings.gradle.kts`:**
 
 ```kotlin
 rootProject.name = "kotlin-values-demo"
 ```
 
-**Tệp `build.gradle.kts`:**
+**File `build.gradle.kts`:**
 
 ```kotlin
 val environments: List<String> = listOf("dev", "qa", "prod")
@@ -621,21 +621,21 @@ environments.forEach { env ->
 }
 ```
 
-**Lệnh chạy Linux/macOS:**
+**Linux/macOS commands:**
 
 ```bash
 ./gradlew showConfiguration --no-configuration-cache -Penvironment=qa -q
 ./gradlew showProd --no-configuration-cache -q
 ```
 
-**Lệnh tương đương trên Windows PowerShell:**
+**Equivalent commands on Windows PowerShell:**
 
 ```powershell
 .\gradlew.bat showConfiguration --no-configuration-cache -Penvironment=qa -q
 .\gradlew.bat showProd --no-configuration-cache -q
 ```
 
-Stdout từ **task action của lệnh đầu tiên**, khi chạy thành công:
+Stdout from the **first command's task action**, when run successfully:
 
 ```text
 Project: kotlin-values-demo
@@ -645,30 +645,30 @@ Description: Quality assurance
 Uppercase: QA
 ```
 
-Stdout từ **task action của lệnh thứ hai**:
+Stdout from the **second command's task action**:
 
 ```text
 Preset: prod
 ```
 
-Giải thích chi tiết:
+Detailed explanation:
 
-- `environments` là `List<String>` để giữ thứ tự dev → qa → prod.
-- `descriptionByEnv` là `Map<String, String>`. Lấy theo key trả về `String?`, nên dùng `?: "Unknown"`.
-- `suppliedEnv` là `String?`, vì project property `environment` có thể không tồn tại.
-- `selectedEnv` trở thành `String` sau xử lý null/rỗng và fallback.
-- `report` là một chuỗi được nối từ `List<String>`; `joinToString("\n")` bảo đảm xuống dòng theo ký tự newline.
-- `tasks.register("showConfiguration")` và vòng `forEach` đăng ký các task trong Configuration.
-- Chỉ action của task được yêu cầu chạy ở Execution. Việc đăng ký `showDev` và `showQa` không khiến chúng tự chạy khi gọi `showProd`.
-- `--no-configuration-cache` làm đường đi minh họa dễ quan sát; không bắt buộc với bản thân cú pháp Kotlin.
+- `environments` is a `List<String>` preserving the dev → qa → prod order.
+- `descriptionByEnv` is a `Map<String, String>`. Key lookup returns `String?`, so `?: "Unknown"` is used.
+- `suppliedEnv` is `String?`, because the `environment` project property might not exist.
+- `selectedEnv` becomes `String` after handling null/empty and fallback.
+- `report` is a string joined from `List<String>`; `joinToString("\n")` ensures newline separation.
+- `tasks.register("showConfiguration")` and the `forEach` loop register tasks during Configuration.
+- Only the requested task's action runs during Execution. Registering `showDev` and `showQa` does not make them run when invoking `showProd`.
+- `--no-configuration-cache` keeps the demonstration trace easy to observe; it is not required by the Kotlin syntax itself.
 
-Nếu dùng `-Penvironment=unknown`, ví dụ sẽ in `Description: Unknown`. Đây là hành vi được chọn để **giải thích nullable map lookup**. Khi giá trị liên quan đến phát hành hoặc deploy, nên thay fallback đó bằng kiểm tra `requireNotNull`/allowed values để chặn sai cấu hình.
+If you pass `-Penvironment=unknown`, the example prints `Description: Unknown`. This behavior was chosen to **demonstrate nullable map lookup**. When values govern releases or deployments, replace that fallback with `requireNotNull`/allowed-values validation to block misconfiguration.
 
-## 11. Ví dụ tốt hơn khi cần input lazy cho task
+## 11. A Better Example When Needing Lazy Inputs for a Task
 
-Đọc `Provider<String>` thành `String?` ở top-level có thể phù hợp để quyết định **cấu trúc build**, ví dụ đăng ký task theo danh sách profile. Nhưng với dữ liệu là **input của task**, Gradle khuyến khích khai báo `Property<T>` và kết nối provider trực tiếp.
+Reading `Provider<String>` as `String?` at the top level can be appropriate when deciding **build structure**, such as registering tasks from a profile list. However, for data serving as **task input**, Gradle recommends declaring `Property<T>` and wiring the provider directly.
 
-Ví dụ dưới đây là một `build.gradle.kts` **độc lập** minh họa custom task typed:
+The following example is a **standalone** `build.gradle.kts` demonstrating a typed custom task:
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -693,31 +693,31 @@ tasks.register<PrintChannel>("printChannel") {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 ./gradlew printChannel -PreleaseChannel=qa -q
 ```
 
-Stdout của action:
+Action stdout:
 
 ```text
 Channel: qa
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `channel` có kiểu `Property<String>`: Gradle quản lý đầu vào typed của task.
-- `@get:Input` đánh dấu `channel` là giá trị đầu vào có thể theo dõi.
-- `channel.convention(provider)` dùng giá trị mặc định nếu task property chưa được set; bản thân provider lấy `releaseChannel` hoặc fallback `local`.
-- `channel.get()` được đọc trong `@TaskAction`, tức đúng lúc task thực thi.
-- Dùng `Property` giúp task có API rõ ràng, dễ hỗ trợ Configuration Cache và kiểm tra input hơn so với đóng gói các phép đọc cấu hình động vào `doLast`.
+- `channel` has type `Property<String>`: Gradle manages the task's typed input.
+- `@get:Input` marks `channel` as a tracked input value.
+- `channel.convention(provider)` supplies a default value if the task property has not been set; the provider itself reads `releaseChannel` or falls back to `local`.
+- `channel.get()` is read inside `@TaskAction`, right when the task executes.
+- Using `Property` gives the task a clearer API, better Configuration Cache support, and input validation compared to wrapping dynamic configuration reads inside `doLast`.
 
-`@Input` giúp Gradle theo dõi giá trị trong task model; chỉ khai báo `@Input` **không tự làm task có outputs hay cache kết quả**. Để tạo task thực sự sinh artifact có thể incremental/cache, còn cần khai báo outputs và tuân thủ quy tắc task implementation.
+`@Input` lets Gradle track the value in the task model; declaring `@Input` alone **does not give the task outputs or cache results**. To build a task that actually produces incremental/cacheable artifacts, you also need to declare outputs and follow task implementation rules.
 
-## 12. Khi nào nên dùng `Map`, `getValue`, `?:`, hoặc `requireNotNull`?
+## 12. When to Use `Map`, `getValue`, `?:`, or `requireNotNull`?
 
-Đây là bốn hành vi khác nhau, chọn theo ý nghĩa nghiệp vụ:
+These represent four distinct behaviors, chosen based on business semantics:
 
 ```kotlin
 val endpoints = mapOf(
@@ -731,82 +731,82 @@ val nullableEndpoint: String? = endpoints[selected]
 val fallbackEndpoint: String = endpoints[selected] ?: "disabled"
 
 // endpoints.getValue(selected)
-// -> lỗi khi key "prod" không tồn tại
+// -> throws when key "prod" does not exist
 
 // requireNotNull(endpoints[selected]) {
 //     "Unsupported environment: $selected"
 // }
-// -> lỗi rõ ràng khi key "prod" không tồn tại
+// -> clear error when key "prod" does not exist
 ```
 
-- **`endpoints[selected]`**: chấp nhận key không tồn tại; caller xử lý `String?`.
-- **`?: "disabled"`**: có fallback rõ ràng; thích hợp khi hệ thống có mặc định thực sự an toàn.
-- **`getValue(selected)`**: bắt buộc key đã có; exception mặc định khi thiếu.
-- **`requireNotNull(...)`**: bắt buộc key có và cho phép thông báo lỗi cụ thể về cấu hình.
+- **`endpoints[selected]`**: accepts a missing key; the caller handles `String?`.
+- **`?: "disabled"`**: explicit fallback; suitable when the system has a genuinely safe default.
+- **`getValue(selected)`**: requires the key to be present; default exception if missing.
+- **`requireNotNull(...)`**: requires the key to be present and lets you provide a specific configuration error message.
 
-Các URL `.example.invalid` ở ví dụ là địa chỉ minh họa, không phải endpoint thật. Không nhúng URL có token hoặc thông tin nội bộ nhạy cảm trực tiếp trong source được commit.
+The `.example.invalid` URLs in the example are illustrative addresses, not real endpoints. Do not embed URLs with tokens or sensitive internal details directly in committed sources.
 
-## 13. Các lỗi Kotlin DSL thường gặp
+## 13. Common Kotlin DSL Errors
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| `Too many characters in a character literal` | Viết `'hello'` như Groovy | Dùng `"hello"` cho `String` |
-| `Unresolved reference` khi dùng `$moduleSuffix` | Nội suy nhầm tên biến dài hơn mong muốn | Dùng `${module}Suffix` |
-| Muốn in `$HOME` nhưng Kotlin tìm biến `HOME` | Dấu `$` kích hoạt string template | Dùng `"\$HOME"` hoặc `"""${'$'}HOME"""` |
-| Raw string hiển thị `\n` nguyên văn | `"""..."""` không xử lý escape | Dùng multiline thực hoặc chuỗi thường `"\n"` |
-| `Only safe (?.) or non-null asserted (!!.) calls are allowed` | Đang gọi method trên `String?` | Dùng `?.`, `?:`, `let` hoặc kiểm tra null |
-| Dùng `?:` nhưng property toàn whitespace vẫn được giữ | Elvis chỉ xử lý `null` | `trim()?.takeIf { it.isNotEmpty() } ?: default` với safe-call khi nullable |
-| `Map.get(...)` không gán được vào `String` | Lookup có thể thiếu key, nên trả `String?` | Có fallback hoặc `requireNotNull` |
-| Gọi `provider.get()` trên property chưa khai báo | Provider absent, không có fallback | Dùng `orElse`, `getOrElse`, `orNull` hoặc lỗi cấu hình có nghĩa |
-| Đã khai báo `val list` nhưng `list.add(...)` không có | `listOf` tạo read-only `List` | Dùng phép `+`/transform hoặc `mutableListOf` khi cần mutation |
-| Đổi `listOf` thành `setOf` khiến xử lý mất bản sao | Set không giữ phần tử trùng | Chọn List nếu duplicates có ý nghĩa |
-| Dùng `implementation(...)` báo unresolved | Plugin/configuration tạo accessor chưa được áp dụng hoặc chưa sẵn | Kiểm tra plugin `java`/`java-library`, thời điểm khai báo và API |
-| Đọc `project` trong `doLast` dẫn đến vấn đề Configuration Cache | Task action giữ tham chiếu state cấu hình không được phép | Dùng task `Property`/providers/inputs thay vì truy cập Project khi thực thi |
-| Dùng `System.getenv` trực tiếp ở nhiều nơi | Dữ liệu môi trường được đọc thẳng trong configuration và khó quản lý | Ưu tiên `providers.environmentVariable(...)`; không log secrets |
-| Task được tạo sai tên từ dữ liệu người dùng | Nội suy `$name` chưa chuẩn hóa/validate | Chuẩn hóa whitelist và thiết kế tên task ổn định |
+| `Too many characters in a character literal` | Writing `'hello'` like in Groovy | Use `"hello"` for `String` |
+| `Unresolved reference` when using `$moduleSuffix` | Interpolation accidentally reads a longer variable name | Use `${module}Suffix` |
+| Wanting to print `$HOME` but Kotlin looks for variable `HOME` | `$` triggers string template interpolation | Use `"\$HOME"` or `"""${'$'}HOME"""` |
+| Raw string displays `\n` literally | `"""..."""` does not process escapes | Use actual newlines or a regular string `"\n"` |
+| `Only safe (?.) or non-null asserted (!!.) calls are allowed` | Calling a method on `String?` | Use `?.`, `?:`, `let`, or null checks |
+| Using `?:` yet whitespace-only property is kept | Elvis only handles `null` | `trim()?.takeIf { it.isNotEmpty() } ?: default` with safe-call when nullable |
+| `Map.get(...)` cannot be assigned to `String` | Lookup may miss a key, so it returns `String?` | Add a fallback or `requireNotNull` |
+| Calling `provider.get()` on an undeclared property | Absent provider with no fallback | Use `orElse`, `getOrElse`, `orNull`, or a meaningful config error |
+| Declared `val list` but `list.add(...)` does not exist | `listOf` creates a read-only `List` | Use `+`/transformations or `mutableListOf` when mutation is needed |
+| Changing `listOf` to `setOf` drops duplicates | `Set` does not keep duplicate elements | Choose `List` if duplicates matter |
+| Calling `implementation(...)` reports unresolved | Plugin/configuration creating the accessor is not applied or ready | Check `java`/`java-library` plugin, declaration timing, and API |
+| Reading `project` inside `doLast` causes Configuration Cache issues | Task action retains forbidden configuration state reference | Use task `Property`/providers/inputs instead of accessing `Project` at execution |
+| Using `System.getenv` directly in many places | Environment data read eagerly in configuration and hard to manage | Prefer `providers.environmentVariable(...)`; do not log secrets |
+| Task created with invalid name from user input | Interpolating `$name` without sanitizing/validating | Normalize against a whitelist and design stable task names |
 
-### Một lỗi nguy hiểm: Elvis trong Kotlin khác “truthiness” của Groovy
+### A Dangerous Pitfall: Elvis in Kotlin Differs from Groovy "Truthiness"
 
 ```kotlin
 val option: String? = ""
 val chosen = option ?: "default"
-// chosen == "", KHÔNG phải "default"
+// chosen == "", NOT "default"
 ```
 
-Muốn giá trị mặc định khi rỗng:
+To default when empty:
 
 ```kotlin
 val chosen = option?.takeIf { it.isNotBlank() } ?: "default"
 ```
 
-Trong Kotlin, `false` và `0` cũng là **giá trị không null hợp lệ**. Đừng dùng dấu `?:` như một phép `if value is falsy`.
+In Kotlin, `false` and `0` are also **valid non-null values**. Do not use `?:` as an `if value is falsy` check.
 
-### Một lỗi trong build thực tế: đọc nhiều lần nguồn cấu hình
+### A Real-World Build Pitfall: Reading the Same Configuration Source Repeatedly
 
 ```kotlin
-// Kém rõ ràng: hỏi provider lặp lại ở nhiều biểu thức cấu hình
+// Less clear: querying the provider repeatedly across multiple configuration expressions
 val a = providers.gradleProperty("stage").orNull
 val b = providers.gradleProperty("stage").orNull
 ```
 
-Khi nhiều nơi cần cùng một giá trị, nên định nghĩa `val stageProvider = providers.gradleProperty("stage")` rồi dùng provider đó, hoặc truyền nó vào task property. Việc này làm rõ quan hệ cấu hình và tránh lặp logic fallback. Nếu cần thay đổi cấu trúc build dựa trên giá trị, có thể đọc một lần ở Configuration, nhưng nên xem đó là lựa chọn có chủ đích.
+When multiple places need the same value, define `val stageProvider = providers.gradleProperty("stage")` and reuse that provider, or pass it into a task property. This clarifies configuration relationships and avoids duplicating fallback logic. If build structure must change based on the value, you can read it once during Configuration, while treating that as a deliberate choice.
 
-## 14. Quy tắc thực hành và bài tập
+## 14. Best Practices and Exercises
 
-Một số nguyên tắc giúp Kotlin DSL rõ ràng và ổn định:
+Several principles help keep Kotlin DSL clear and reliable:
 
-1. Dùng `"..." ` cho chuỗi, `$name` hoặc `${expression}` để nội suy; dùng `"""..."""` và `trimIndent()` cho nhiều dòng.
-2. Dùng `listOf`, `setOf`, `mapOf` để biểu diễn dữ liệu cấu hình; ưu tiên biến đổi `map`/`filter`/`distinct` thay vì mutation lan rộng.
-3. Nhớ **`Map.get` trả nullable** ngay cả khi value type là `String`.
-4. Với cấu hình tùy chọn, xử lý cả **null** lẫn **blank** nếu đó là điều nghiệp vụ mong muốn.
-5. Dùng `providers.gradleProperty` và `providers.environmentVariable` cho dữ liệu môi trường; ưu tiên truyền `Provider` vào `Property` của task.
-6. Đặt logic chọn task/đăng ký task trong Configuration; đặt công việc thực sự của task trong action. Không tự ý truy cập `Project` từ action cần hỗ trợ Configuration Cache.
-7. Cấu hình quan trọng như môi trường release nên **validate và fail fast**; không âm thầm chọn mặc định bất kỳ.
-8. Đặt text/danh sách chung vào version catalog hoặc convention plugin khi logic dài, nhưng chỉ khi điều đó làm giảm sự lặp và giữ nguồn sự thật rõ ràng.
+1. Use `"..."` for strings, `$name` or `${expression}` for interpolation; use `"""..."""` and `trimIndent()` for multi-line text.
+2. Use `listOf`, `setOf`, and `mapOf` to represent configuration data; prefer `map`/`filter`/`distinct` transformations over widespread mutation.
+3. Remember **`Map.get` returns nullable** even when the value type is `String`.
+4. For optional configurations, handle both **null** and **blank** if business rules require it.
+5. Use `providers.gradleProperty` and `providers.environmentVariable` for environment data; prefer passing a `Provider` into a task's `Property`.
+6. Place task selection/registration logic in Configuration; place actual task work inside actions. Avoid accessing `Project` from actions that need Configuration Cache support.
+7. Critical configurations such as release environments should **validate and fail fast**; do not silently pick an arbitrary default.
+8. Place shared text/lists in a version catalog or convention plugin when logic grows long, though only when it reduces duplication and keeps the source of truth clear.
 
-### Bài tập 1: Nội suy
+### Exercise 1: Interpolation
 
-Cho:
+Given:
 
 ```kotlin
 val module = "inventory"
@@ -814,22 +814,22 @@ val version = "3"
 val result = "${module}Api-v$version"
 ```
 
-**Đáp án:** `inventoryApi-v3`. Dấu ngoặc nhọn cho phép Kotlin biết tên biến là `module`, còn phần `Api` là văn bản tiếp theo.
+**Answer:** `inventoryApi-v3`. The braces tell Kotlin the variable name is `module`, while `Api` is literal trailing text.
 
-### Bài tập 2: List và Set
+### Exercise 2: List and Set
 
-Cho:
+Given:
 
 ```kotlin
 val names = listOf("api", "web", "api", "core")
 val result = names.distinct().filter { it != "core" }
 ```
 
-**Đáp án:** `["api", "web"]`. `distinct()` loại bản sao theo thứ tự xuất hiện đầu tiên, sau đó `filter` loại `core`.
+**Answer:** `["api", "web"]`. `distinct()` removes duplicates preserving first-seen order, then `filter` drops `core`.
 
-### Bài tập 3: Null và blank
+### Exercise 3: Null and Blank
 
-Cho:
+Given:
 
 ```kotlin
 val raw: String? = "   "
@@ -837,33 +837,33 @@ val a = raw ?: "dev"
 val b = raw?.trim()?.takeIf { it.isNotEmpty() } ?: "dev"
 ```
 
-**Đáp án:** `a` giữ chuỗi ba dấu cách; `b == "dev"`. Elvis chỉ dùng fallback khi vế trái là `null`, còn `trim` và `takeIf` tạo ra `null` cho chuỗi không có ký tự có nghĩa.
+**Answer:** `a` keeps the three-space string; `b == "dev"`. Elvis only falls back when the left-hand side is `null`, whereas `trim` and `takeIf` produce `null` for strings with no meaningful characters.
 
-### Bài tập 4: Map lookup
+### Exercise 4: Map Lookup
 
-Cho:
+Given:
 
 ```kotlin
 val ports = mapOf("dev" to 8080, "qa" to 9090)
 val prodPort = ports["prod"] ?: 8080
 ```
 
-**Đáp án:** `prodPort == 8080` và có kiểu `Int`. `ports["prod"]` có kiểu `Int?` vì khóa không tồn tại. Nếu đây là cấu hình deployment, nên cân nhắc báo lỗi thay vì fallback về cổng dev.
+**Answer:** `prodPort == 8080` with type `Int`. `ports["prod"]` has type `Int?` because the key does not exist. If this is a deployment configuration, consider failing instead of falling back to the dev port.
 
-### Bài tập 5: Lazy provider
+### Exercise 5: Lazy Provider
 
-`providers.gradleProperty("profile")` được khai báo nhưng không truyền `-Pprofile` và không có giá trị tương ứng. Điều gì xảy ra với `.get()`, `.orNull` và `.orElse("dev").get()`?
+`providers.gradleProperty("profile")` is declared, but `-Pprofile` is not passed and no matching value exists. What happens with `.get()`, `.orNull`, and `.orElse("dev").get()`?
 
-**Đáp án:** `.get()` trên provider absent có thể ném lỗi vì không có giá trị; `.orNull` trả `null`; `.orElse("dev").get()` trả `"dev"`. Việc `.get()` hoạt động sau khi có fallback không biến thao tác đọc thành lazy: nó vẫn truy xuất ngay tại thời điểm gọi.
+**Answer:** `.get()` on an absent provider can throw an error because no value exists; `.orNull` returns `null`; `.orElse("dev").get()` returns `"dev"`. The fact that `.get()` succeeds after a fallback does not make the read lazy: it still reads immediately at call time.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html) — cú pháp script, type-safe accessors và Provider/Property.
-- [Gradle Kotlin DSL Reference](https://docs.gradle.org/current/kotlin-dsl/index.html) — hàm và kiểu cụ thể trong Kotlin DSL/Gradle API.
-- [Gradle Build File Basics](https://docs.gradle.org/current/userguide/build_file_basics.html) — build scripts và cấu trúc plugin/dependency.
-- [Gradle Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — project properties, `providers.gradleProperty` và environment providers.
-- [Gradle Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html) — mô hình Provider/Property và cách nối giá trị.
-- [Gradle Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html) — ràng buộc khi task actions truy cập state của Project.
-- [Kotlin: Strings](https://kotlinlang.org/docs/strings.html) — escaped strings, raw strings và templates.
-- [Kotlin: Collections Overview](https://kotlinlang.org/docs/collections-overview.html) — List/Set/Map, read-only và mutable collections.
-- [Kotlin: Null Safety](https://kotlinlang.org/docs/null-safety.html) — nullable types, safe call, Elvis, `let` và `!!`.
+- [Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html) — script syntax, type-safe accessors, and Provider/Property.
+- [Gradle Kotlin DSL Reference](https://docs.gradle.org/current/kotlin-dsl/index.html) — specific functions and types in Kotlin DSL/Gradle API.
+- [Gradle Build File Basics](https://docs.gradle.org/current/userguide/build_file_basics.html) — build scripts and plugin/dependency structure.
+- [Gradle Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — project properties, `providers.gradleProperty`, and environment providers.
+- [Gradle Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html) — the Provider/Property model and wiring values.
+- [Gradle Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html) — constraints when task actions access Project state.
+- [Kotlin: Strings](https://kotlinlang.org/docs/strings.html) — escaped strings, raw strings, and templates.
+- [Kotlin: Collections Overview](https://kotlinlang.org/docs/collections-overview.html) — List/Set/Map, read-only and mutable collections.
+- [Kotlin: Null Safety](https://kotlinlang.org/docs/null-safety.html) — nullable types, safe call, Elvis, `let`, and `!!`.

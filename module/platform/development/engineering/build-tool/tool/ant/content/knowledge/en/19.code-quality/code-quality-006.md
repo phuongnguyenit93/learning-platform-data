@@ -1,31 +1,31 @@
-# Tách cấu hình công cụ, tệp loại trừ và báo cáo khỏi mã nguồn
+# Separating Tool Configuration, Exclusions, and Reports from Source Code
 
-Trong một dự án Java, các công cụ kiểm tra chất lượng mã thường cần nhiều loại file đi kèm: file cấu hình quy tắc, danh sách file hoặc dòng được miễn kiểm tra, cấu hình dependency của công cụ và báo cáo kết quả. Nếu đặt tất cả những file này lẫn trong thư mục mã nguồn, dự án sẽ khó phân biệt đâu là sản phẩm của ứng dụng, đâu là cấu hình phục vụ build và đâu là kết quả sinh ra sau mỗi lần chạy.
+In a Java project, code quality tools often require several accompanying files: rule configuration files, lists of files or lines exempted from checks, tool dependency configurations, and result reports. Placing all of these inside the source directory makes it difficult to distinguish application deliverables, build configuration, and generated run outputs.
 
-Với Apache Ant, có thể tổ chức riêng ba nhóm: **cấu hình công cụ**, **tệp loại trừ/miễn trừ**, và **báo cáo được sinh ra**. Các file cấu hình được quản lý cùng repository để cả nhóm dùng chung quy tắc; các tệp loại trừ ghi lại ngoại lệ có chủ đích; báo cáo được tạo vào thư mục build để dễ thu thập trong CI và có thể xóa, tạo lại mà không ảnh hưởng mã nguồn.
+With Apache Ant, you can keep three groups separate: **tool configuration**, **exclusion/suppression files**, and **generated reports**. Configuration files are managed alongside the repository so the team shares rules; exclusion files document intentional exceptions; reports are written into the build directory so CI can collect them easily and they can be deleted and regenerated without touching source code.
 
-## 1. Vì sao cần tách các file chất lượng mã khỏi source?
+## 1. Why Separate Code Quality Files from Source?
 
-Giả sử dự án dùng Checkstyle để kiểm tra quy ước viết Java, PMD để tìm một số dạng code smell và SpotBugs để phân tích bytecode. Mỗi công cụ có thể cần:
+Suppose a project uses Checkstyle to check Java conventions, PMD to detect certain code smells, and SpotBugs to analyze bytecode. Each tool may need:
 
-- Một file quy định rule nào được bật, mức độ nghiêm ngặt và tham số của rule.
-- Một file loại trừ những file hoặc cảnh báo cụ thể có lý do được chấp nhận.
-- Một thư mục đầu ra để lưu kết quả XML, HTML hoặc định dạng mà CI đọc được.
-- Một số JAR hoặc task adapter để Ant gọi công cụ.
+- A file specifying which rules are enabled, their severity levels, and rule parameters.
+- A file excluding specific files or warnings with accepted justifications.
+- An output directory for storing XML, HTML, or other CI-readable formats.
+- Several JARs or task adapters for Ant to invoke the tool.
 
-Nếu để cấu hình trong `src/main/java`, file XML cấu hình có thể bị coi như tài nguyên ứng dụng hoặc bị đưa nhầm vào JAR. Nếu lưu báo cáo ngay cạnh source, mỗi lần chạy sẽ làm working tree xuất hiện nhiều file sinh tự động. Nếu bỏ tệp loại trừ rải rác trong buildfile, rất khó biết một ngoại lệ tồn tại vì lý do gì và ai đã phê duyệt.
+If configurations sit inside `src/main/java`, XML config files might be treated as application resources or packaged into JARs by mistake. If reports are saved alongside source, every run clutters the working tree with generated files. If exclusion files are scattered across the buildfile, it becomes hard to see why an exception exists and who approved it.
 
-Tách riêng giúp:
+Separating them helps:
 
-1. **Giữ source tree tập trung vào mã ứng dụng và test.** Công cụ phân tích đọc source, nhưng file cấu hình của nó không trở thành source của ứng dụng.
-2. **Quản lý quy tắc tập trung.** Nhóm có thể xem và review thay đổi rule qua Git.
-3. **Ghi lại ngoại lệ có chủ đích.** Tệp suppression/exclusion cho biết phạm vi nào được miễn kiểm tra và lý do.
-4. **Tạo báo cáo ở vị trí ổn định.** CI biết nơi lấy kết quả mà không phải tìm trong thư mục source.
-5. **Dễ làm sạch và tái tạo.** Có thể xóa thư mục `build` rồi chạy lại mà không mất cấu hình chất lượng mã.
+1. **Keep the source tree focused on application and test code.** Analysis tools read source, while their configuration files never become part of application source.
+2. **Manage rules centrally.** The team can view and review rule changes through Git.
+3. **Document intentional exceptions.** Suppression/exclusion files show what scope is exempted and why.
+4. **Produce reports in predictable locations.** CI knows where to collect results without searching source directories.
+5. **Clean and regenerate easily.** You can delete the `build` directory and rerun without losing code quality configurations.
 
-## 2. Cấu trúc thư mục đề xuất
+## 2. Recommended Directory Structure
 
-Một cấu trúc đơn giản có thể tổ chức như sau:
+A simple structure can be organized as follows:
 
 ```text
 hello-ant/
@@ -45,7 +45,7 @@ hello-ant/
 │   └── test/java/
 ├── lib/
 │   └── quality-tools/
-│       └── (các JAR cần thiết cho công cụ nếu dự án quản lý local)
+│       └── (JARs required by tools if managed locally by the project)
 └── build/
     └── reports/
         └── quality/
@@ -54,53 +54,53 @@ hello-ant/
             └── spotbugs/
 ```
 
-Ý nghĩa của từng khu vực:
+Purpose of each area:
 
-| Đường dẫn | Nội dung | Có nên quản lý trong Git? |
+| Path | Contents | Track in Git? |
 |---|---|---|
-| `src/main/java` | Mã ứng dụng | Có |
-| `src/test/java` | Mã kiểm thử | Có |
-| `config/quality/checkstyle` | Rule, property và suppression của Checkstyle | Có |
-| `config/quality/pmd` | Rule set của PMD | Có |
-| `config/quality/spotbugs` | Bộ lọc cảnh báo SpotBugs | Có |
-| `lib/quality-tools` | JAR công cụ nếu dự án chọn lưu dependency tại chỗ | Tùy cách quản lý dependency; không commit JAR tải tự động nếu chính sách dự án không yêu cầu |
-| `build/reports/quality` | Báo cáo sinh ra từ mỗi lần chạy | Thường không; đưa vào `.gitignore` và lưu dưới dạng CI artifact khi cần |
+| `src/main/java` | Application code | Yes |
+| `src/test/java` | Test code | Yes |
+| `config/quality/checkstyle` | Checkstyle rules, properties, and suppressions | Yes |
+| `config/quality/pmd` | PMD rule sets | Yes |
+| `config/quality/spotbugs` | SpotBugs warning filters | Yes |
+| `lib/quality-tools` | Tool JARs if the project stores dependencies locally | Depends on dependency management; do not commit auto-downloaded JARs unless project policy requires it |
+| `build/reports/quality` | Reports generated from each run | Usually no; add to `.gitignore` and archive as CI artifacts when needed |
 
-Không bắt buộc phải dùng đúng tên thư mục trên. Điều quan trọng là cấu hình được lưu ở một vị trí ổn định, tách khỏi source; báo cáo nằm trong vùng output có thể tái tạo; và buildfile tham chiếu các vị trí đó bằng property thay vì ghi đường dẫn tuyệt đối trên máy cá nhân.
+You do not have to use these exact folder names. What matters is storing configurations in a stable location separate from source, writing reports to a regenerable output area, and referencing those locations in the buildfile via properties rather than hardcoding personal machine paths.
 
-## 3. Phân biệt cấu hình, loại trừ và báo cáo
+## 3. Distinguishing Configuration, Exclusions, and Reports
 
-Ba nhóm file thường bị nhầm lẫn vì đều liên quan đến công cụ chất lượng mã, nhưng vai trò khác nhau:
+These three file groups are often confused because all relate to code quality tools, yet their roles differ:
 
-| Nhóm | Câu hỏi mà file trả lời | Ví dụ |
+| Group | Question the File Answers | Example |
 |---|---|---|
-| Tool configuration | Công cụ phải kiểm tra theo những quy tắc nào? | `checkstyle.xml`, `ruleset.xml` |
-| Exclusion/suppression | File hoặc cảnh báo cụ thể nào được bỏ qua, trong phạm vi nào? | `suppressions.xml`, `exclude-filter.xml`, exclude pattern của FileSet |
-| Report | Lần chạy vừa rồi phát hiện điều gì? | `checkstyle-result.xml`, `pmd-report.html`, báo cáo SpotBugs |
+| Tool configuration | Which rules must the tool check against? | `checkstyle.xml`, `ruleset.xml` |
+| Exclusion/suppression | Which specific files or warnings are skipped, and in what scope? | `suppressions.xml`, `exclude-filter.xml`, FileSet exclude patterns |
+| Report | What did the latest run find? | `checkstyle-result.xml`, `pmd-report.html`, SpotBugs report |
 
-File cấu hình và file suppression thường là đầu vào được review và lưu cùng source control. Report là đầu ra được tạo theo từng lượt chạy; nó thường không cần nằm trong source tree hoặc được commit như cấu hình.
+Configuration files and suppression files are typically reviewed inputs stored in source control. Reports are per-run outputs; they generally do not belong in the source tree or get committed like configurations.
 
-Một cách ghi nhớ:
+A helpful mental model:
 
 ```text
-Mã nguồn + cấu hình + phạm vi loại trừ
+Source code + configuration + exclusion scope
                  |
                  v
-        Công cụ chất lượng mã
+        Code quality tool
                  |
                  v
-          Báo cáo trong build/
+          Report in build/
 ```
 
-Buildfile chỉ điều phối vị trí và thứ tự chạy. Nội dung rule chi tiết nên nằm trong file cấu hình riêng của từng công cụ.
+The buildfile only coordinates locations and execution order. Detailed rule definitions belong in each tool's dedicated configuration files.
 
-## 4. Hai loại loại trừ cần phân biệt
+## 4. Two Kinds of Exclusions to Distinguish
 
-Khi nói “loại trừ file”, có ít nhất hai nhu cầu khác nhau.
+When talking about "excluding files," there are at least two distinct needs.
 
-### 4.1. Loại cả file khỏi phạm vi phân tích
+### 4.1. Excluding Entire Files from Analysis Scope
 
-Ví dụ, không muốn phân tích mã được sinh tự động, thư viện vendor được copy vào repository hoặc mã trong thư mục build:
+For example, skipping generated code, vendored libraries copied into the repository, or files under the build directory:
 
 ```xml
 <fileset dir="${src.main.dir}">
@@ -110,19 +110,19 @@ Ví dụ, không muốn phân tích mã được sinh tự động, thư viện 
 </fileset>
 ```
 
-Khi một file bị loại ở FileSet, công cụ không nhận file đó làm đầu vào. Nó không thể báo lỗi hay cảnh báo về nội dung của file đó trong lần chạy này.
+When a file is excluded in a FileSet, the tool does not receive that file as input. It cannot report errors or warnings on that file's contents in that run.
 
-### 4.2. Phân tích file nhưng bỏ qua một số cảnh báo
+### 4.2. Analyzing a File While Ignoring Specific Warnings
 
-Đôi khi file vẫn cần được phân tích, nhưng một cảnh báo cụ thể đã được chấp nhận tạm thời hoặc không thể sửa ngay vì lý do tương thích. Khi đó, dùng suppression/filter của chính công cụ.
+Sometimes a file still needs analysis, but a specific warning is temporarily accepted or cannot be fixed immediately for compatibility reasons. In that case, use the tool's own suppression/filter mechanism.
 
-Ví dụ, Checkstyle vẫn phân tích `LegacyAdapter.java`, nhưng bỏ qua rule `LineLength` trong file đó. Những rule khác trên cùng file vẫn được áp dụng.
+For example, Checkstyle still analyzes `LegacyAdapter.java`, while ignoring the `LineLength` rule in that file. Other rules on the same file still apply.
 
-Hai cách này có mức ảnh hưởng khác nhau. Loại cả file làm mất toàn bộ tín hiệu chất lượng của file; suppression theo rule giữ lại các kiểm tra còn lại. Nên chọn phạm vi hẹp nhất đáp ứng lý do miễn trừ.
+These two approaches have different impacts. Excluding the entire file drops all quality signals for that file; rule-level suppression preserves all remaining checks. Choose the narrowest scope that satisfies the reason for exemption.
 
-## 5. Khai báo đường dẫn chất lượng trong Ant bằng property
+## 5. Declaring Quality Paths in Ant with Properties
 
-Đầu tiên, định nghĩa các đường dẫn chung ở đầu `build.xml`:
+First, define shared paths at the top of `build.xml`:
 
 ```xml
 <property name="src.main.dir" location="src/main/java"/>
@@ -140,14 +140,14 @@ Hai cách này có mức ảnh hưởng khác nhau. Loại cả file làm mất 
           location="${quality.report.dir}/checkstyle/checkstyle-result.xml"/>
 ```
 
-Những property này giúp:
+These properties help:
 
-- Thay đổi vị trí cấu hình mà không phải sửa từng task.
-- Tạo output report dưới cùng một thư mục gốc.
-- Dùng chung đường dẫn khi gọi công cụ từ nhiều target.
-- Dễ truyền biến thể cấu hình bằng property nếu dự án có profile khác nhau.
+- Change configuration locations without editing every task.
+- Write report outputs under a single root directory.
+- Share paths when invoking tools from multiple targets.
+- Pass configuration variants easily via properties if the project has multiple profiles.
 
-Tạo thư mục báo cáo trước khi chạy tool:
+Create report directories before running tools:
 
 ```xml
 <target name="prepare-quality-reports">
@@ -157,15 +157,15 @@ Tạo thư mục báo cáo trước khi chạy tool:
 </target>
 ```
 
-Task `mkdir` tạo cả các thư mục cha chưa tồn tại. Không cần tạo sẵn thư mục report trong source control.
+The `mkdir` task creates any missing parent directories as well. There is no need to pre-create report directories in source control.
 
-## 6. Ví dụ cụ thể với Checkstyle
+## 6. Concrete Example with Checkstyle
 
-Checkstyle là công cụ kiểm tra quy ước và cấu trúc mã Java, chẳng hạn cách đặt tên, import, dấu ngoặc, độ dài dòng hoặc những quy tắc về style. Ant không tự tích hợp mọi công cụ chất lượng mã trong core; muốn gọi Checkstyle bằng task `<checkstyle>`, cần cung cấp task adapter và các thư viện mà phiên bản Checkstyle đang dùng yêu cầu.
+Checkstyle checks Java coding conventions and structure, such as naming, imports, braces, line length, or style rules. Ant does not bundle every code quality tool in core; to invoke Checkstyle via `<checkstyle>`, you must provide the task adapter and libraries required by your Checkstyle version.
 
-### 6.1. Cấu hình task trong Ant
+### 6.1. Task Configuration in Ant
 
-Ví dụ khi các JAR Checkstyle và dependency của nó được quản lý trong thư mục `lib/quality-tools/checkstyle`:
+Example when Checkstyle JARs and dependencies are managed in `lib/quality-tools/checkstyle`:
 
 ```xml
 <path id="checkstyle.tool.classpath">
@@ -176,13 +176,13 @@ Ví dụ khi các JAR Checkstyle và dependency của nó được quản lý tr
          classpathref="checkstyle.tool.classpath"/>
 ```
 
-`taskdef` đăng ký task để Ant hiểu phần tử `<checkstyle>`. Classpath ở đây là classpath để Ant nạp công cụ, khác với FileSet các file Java mà Checkstyle sẽ phân tích.
+`taskdef` registers the task so Ant recognizes `<checkstyle>`. This classpath is for Ant to load the tool, distinct from the FileSet of Java files that Checkstyle will analyze.
 
-Nếu dự án dùng một bản phân phối Checkstyle khác, cách cung cấp task và dependency có thể khác. Hãy dùng đúng hướng dẫn của phiên bản đã chọn, đồng thời cố định phiên bản tool trong build để máy lập trình và CI chạy cùng hành vi.
+If the project uses a different Checkstyle distribution, how tasks and dependencies are supplied may differ. Follow the guide for your selected version, and pin the tool version in the build so developer machines and CI behave identically.
 
-### 6.2. File cấu hình Checkstyle riêng
+### 6.2. Separate Checkstyle Configuration File
 
-Tạo `config/quality/checkstyle/checkstyle.xml`:
+Create `config/quality/checkstyle/checkstyle.xml`:
 
 ```xml
 <?xml version="1.0"?>
@@ -214,26 +214,26 @@ Tạo `config/quality/checkstyle/checkstyle.xml`:
 </module>
 ```
 
-File này mô tả những quy tắc Checkstyle phải áp dụng. Ví dụ:
+This file describes the rules Checkstyle must enforce. For example:
 
-- `charset` chỉ định encoding của source.
-- `severity` đặt mức độ mặc định cho vi phạm.
-- `FileTabCharacter` kiểm tra ký tự tab theo cấu hình của rule.
-- `LineLength` giới hạn độ dài dòng.
-- Các module trong `TreeWalker` kiểm tra cấu trúc cây cú pháp Java.
-- `SuppressionFilter` nạp file suppression riêng.
+- `charset` specifies source encoding.
+- `severity` sets the default violation severity.
+- `FileTabCharacter` checks for tab characters per the rule configuration.
+- `LineLength` caps line length.
+- Modules under `TreeWalker` inspect the Java syntax tree.
+- `SuppressionFilter` loads the separate suppression file.
 
-Tên và tham số rule có thể thay đổi giữa các phiên bản Checkstyle. Khi nâng cấp tool, cần đối chiếu cấu hình với tài liệu của phiên bản mới; một module đã bị đổi tên hoặc xóa có thể khiến công cụ không đọc được config.
+Rule names and parameters can change between Checkstyle versions. When upgrading the tool, check the configuration against the new version's documentation; a renamed or removed module can prevent the tool from reading the config.
 
-### 6.3. Property cho vị trí file cấu hình phụ
+### 6.3. Property for Secondary Config File Location
 
-Trong `config/quality/checkstyle/checkstyle.properties`:
+In `config/quality/checkstyle/checkstyle.properties`:
 
 ```properties
 config_loc=config/quality/checkstyle
 ```
 
-Task Checkstyle nhận file property này để mở rộng `${config_loc}` trong cấu hình:
+The Checkstyle task accepts this properties file to expand `${config_loc}` in the configuration:
 
 ```xml
 <checkstyle config="${checkstyle.config}"
@@ -243,11 +243,11 @@ Task Checkstyle nhận file property này để mở rộng `${config_loc}` tron
 </checkstyle>
 ```
 
-Khi dùng cấu hình thực tế, hãy xác nhận cách phiên bản Checkstyle Ant task xử lý thuộc tính `properties` và đường dẫn tương đối. Có thể dùng đường dẫn tuyệt đối do Ant tạo từ `location` nếu cần tránh phụ thuộc thư mục làm việc hiện tại.
+In actual configurations, confirm how your Checkstyle Ant task version handles the `properties` attribute and relative paths. You can use an absolute path generated by Ant via `location` if you want to avoid depending on the current working directory.
 
-### 6.4. File suppression riêng
+### 6.4. Separate Suppression File
 
-Tạo `config/quality/checkstyle/suppressions.xml`:
+Create `config/quality/checkstyle/suppressions.xml`:
 
 ```xml
 <?xml version="1.0"?>
@@ -256,21 +256,21 @@ Tạo `config/quality/checkstyle/suppressions.xml`:
     "https://checkstyle.org/dtds/suppressions_1_2.dtd">
 
 <suppressions>
-    <!-- Chỉ miễn rule LineLength cho adapter cũ. -->
+    <!-- Exempt only the LineLength rule for the legacy adapter. -->
     <suppress files=".*[/\\]LegacyAdapter\.java"
               checks="LineLength"/>
 
-    <!-- Bỏ qua các rule cho mã được sinh tự động. -->
+    <!-- Ignore rules for automatically generated code. -->
     <suppress files=".*[/\\]generated[/\\].*"
               checks=".*"/>
 </suppressions>
 ```
 
-Suppression file cho phép mô tả ngoại lệ theo file, rule, dòng hoặc các điều kiện mà filter hỗ trợ. Ví dụ đầu tiên chỉ miễn `LineLength` cho `LegacyAdapter.java`; các rule khác vẫn kiểm tra file đó. Ví dụ thứ hai miễn các kiểm tra trong đường dẫn generated, nhưng trong thực tế có thể nên loại generated code ngay từ FileSet để tránh phân tích toàn bộ.
+The suppression file allows describing exceptions by file, rule, line, or other conditions supported by the filter. The first example exempts only `LineLength` for `LegacyAdapter.java`; other rules still check that file. The second example exempts checks under generated paths, though in practice excluding generated code directly in the FileSet may be preferable to skip analyzing it altogether.
 
-Không nên dùng suppression quá rộng như `checks=".*"` cho cả thư mục source chính nếu không có lý do rõ ràng. Mỗi ngoại lệ nên có phạm vi nhỏ, có lý do và nếu cần thì có thời hạn xem xét lại.
+Avoid overly broad suppressions like `checks=".*"` across main source directories without clear justification. Every exception should have a narrow scope, a documented reason, and, where applicable, a review date.
 
-### 6.5. Target Checkstyle và báo cáo riêng
+### 6.5. Checkstyle Target and Separate Report
 
 ```xml
 <target name="checkstyle" depends="prepare-quality-reports">
@@ -288,22 +288,22 @@ Không nên dùng suppression quá rộng như `checks=".*"` cho cả thư mục
 </target>
 ```
 
-Target này thực hiện các việc:
+This target performs the following steps:
 
-1. Tạo thư mục report.
-2. Chọn file Java trong source tree.
-3. Loại generated code và vendor code khỏi phạm vi phân tích.
-4. Đọc rule từ `checkstyle.xml` và suppression từ file riêng.
-5. Ghi kết quả XML vào `build/reports/quality/checkstyle`.
-6. Làm target/build thất bại khi phát hiện vi phạm theo cấu hình `failOnViolation`.
+1. Creates report directories.
+2. Selects Java files in the source tree.
+3. Excludes generated code and vendor code from analysis scope.
+4. Reads rules from `checkstyle.xml` and suppressions from a separate file.
+5. Writes XML results into `build/reports/quality/checkstyle`.
+6. Fails the target/build when violations are detected according to `failOnViolation`.
 
-Đường dẫn report không nằm trong `src`; mỗi lần chạy có thể tạo lại file mà không làm bẩn source tree.
+The report path is outside `src`; every run can regenerate files without dirtying the source tree.
 
-## 7. Loại trừ file bằng FileSet của Ant
+## 7. Excluding Files with Ant FileSet
 
-FileSet là cách trực tiếp để xác định những file nào được chuyển cho một task. Các pattern `include` và `exclude` được khai báo ngay trong buildfile hoặc có thể được tổ chức thành property để dùng lại.
+FileSet is the direct way to define which files are passed to a task. `include` and `exclude` patterns are declared in the buildfile or can be organized into reusable properties.
 
-Ví dụ chỉ phân tích mã ứng dụng, bỏ qua mã sinh tự động và thư mục vendor:
+Example analyzing only application code while skipping generated code and vendor directories:
 
 ```xml
 <fileset dir="${src.main.dir}">
@@ -313,18 +313,18 @@ Ví dụ chỉ phân tích mã ứng dụng, bỏ qua mã sinh tự động và 
 </fileset>
 ```
 
-Nếu muốn bỏ qua test source trong target kiểm tra main, chỉ cần trỏ FileSet đến `src/main/java`. Nếu muốn phân tích test riêng, tạo một target và FileSet riêng cho `src/test/java`.
+To skip test sources in the main check target, simply point the FileSet to `src/main/java`. To analyze tests separately, create a dedicated target and FileSet for `src/test/java`.
 
-### 7.1. Lưu pattern loại trừ trong property
+### 7.1. Storing Exclusion Patterns in Properties
 
-Với dự án có nhiều target, có thể dùng property để quản lý các đường dẫn chuẩn:
+For projects with multiple targets, properties can manage standard exclusion paths:
 
 ```xml
 <property name="quality.exclude.generated" value="**/generated/**"/>
 <property name="quality.exclude.vendor" value="**/vendor/**"/>
 ```
 
-Sau đó tham chiếu:
+Then reference them:
 
 ```xml
 <fileset dir="${src.main.dir}">
@@ -334,35 +334,35 @@ Sau đó tham chiếu:
 </fileset>
 ```
 
-Nếu danh sách pattern dài hoặc cần được chia sẻ giữa nhiều buildfile, có thể đưa chúng vào một file cấu hình riêng hoặc một resource collection được import phù hợp. Cần giữ cách tổ chức dễ truy vết để người review biết vì sao một nhánh source không được kiểm tra.
+If pattern lists grow long or must be shared across multiple buildfiles, they can be placed in a dedicated configuration file or an appropriately imported resource collection. Keep the organization traceable so reviewers understand why a source branch is unchecked.
 
-### 7.2. Không loại trừ quá rộng
+### 7.2. Do Not Exclude Too Broadly
 
-Các pattern như `**/*` hoặc `**/service/**` có thể vô tình bỏ qua phần lớn mã quan trọng. Trước khi thêm exclusion, hãy xác định:
+Patterns like `**/*` or `**/service/**` can accidentally skip large portions of critical code. Before adding an exclusion, ask:
 
-- File nào thật sự không thuộc quyền kiểm soát của nhóm?
-- File có được sinh lại tự động hay không?
-- Có thể sửa generator để mã sinh ra tuân thủ quy tắc không?
-- Chỉ cần miễn một rule hay phải bỏ cả file khỏi phân tích?
-- Ngoại lệ có cần ngày xem xét lại hoặc ticket theo dõi không?
+- Which files truly lie outside the team's control?
+- Are the files regenerated automatically?
+- Can the generator be fixed so generated code complies with rules?
+- Do we only need to exempt one rule rather than dropping the entire file from analysis?
+- Does the exception need a review date or tracking ticket?
 
-Mục tiêu của exclusion là tránh cảnh báo không có giá trị, không phải làm giảm số cảnh báo bằng cách che mã nguồn đang cần cải thiện.
+The goal of exclusion is to eliminate noise with no value, not to lower warning counts by hiding code that needs improvement.
 
-## 8. Tệp suppression của từng công cụ có định dạng riêng
+## 8. Each Tool's Suppression File Has Its Own Format
 
-Không có một file exclusion chung dùng được cho mọi công cụ. Checkstyle, PMD và SpotBugs có mô hình rule và cú pháp filter khác nhau.
+There is no single universal exclusion file shared across all tools. Checkstyle, PMD, and SpotBugs have different rule models and filter syntaxes.
 
-| Công cụ | File cấu hình thường gặp | File loại trừ/miễn trừ thường gặp | Nội dung báo cáo |
+| Tool | Typical Config File | Typical Exclusion/Suppression File | Report Contents |
 |---|---|---|---|
-| Checkstyle | `checkstyle.xml` | `suppressions.xml` hoặc filter được cấu hình trong Checkstyle | XML hoặc plain; có thể chuyển đổi để hiển thị HTML |
-| PMD | `ruleset.xml` | Exclude pattern hoặc cấu hình suppression theo phiên bản PMD | XML, text hoặc định dạng report mà phiên bản PMD hỗ trợ |
-| SpotBugs | Cấu hình phân tích và effort/threshold | `exclude-filter.xml` | XML, HTML hoặc định dạng do plugin hỗ trợ |
+| Checkstyle | `checkstyle.xml` | `suppressions.xml` or filter configured in Checkstyle | XML or plain; can be transformed to HTML |
+| PMD | `ruleset.xml` | Exclude patterns or suppression config depending on PMD version | XML, text, or report formats supported by PMD version |
+| SpotBugs | Analysis and effort/threshold configuration | `exclude-filter.xml` | XML, HTML, or plugin-supported formats |
 
-Các tên file trên là quy ước dễ hiểu, không phải tên bắt buộc. Cú pháp, vị trí khai báo và khả năng của từng công cụ phụ thuộc phiên bản. Không nên sao chép nội dung suppression của Checkstyle sang PMD hoặc SpotBugs vì mỗi công cụ diễn giải file theo schema riêng.
+These file names are clear conventions, not mandatory names. Exact syntax, declaration placement, and capabilities depend on tool versions. Do not copy Checkstyle suppression syntax into PMD or SpotBugs because each tool interprets files according to its own schema.
 
-### 8.1. Ví dụ cấu trúc filter của SpotBugs
+### 8.1. SpotBugs Filter Structure Example
 
-SpotBugs có thể dùng một filter XML để loại một số bug pattern trong phạm vi class hoặc package nhất định. Ví dụ minh họa dạng cấu trúc:
+SpotBugs can use an XML filter to exclude specific bug patterns within a class or package scope. Illustrative structural example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -374,11 +374,11 @@ SpotBugs có thể dùng một filter XML để loại một số bug pattern tr
 </FindBugsFilter>
 ```
 
-File này diễn đạt một ngoại lệ có phạm vi cụ thể: bỏ qua bug pattern `EI_EXPOSE_REP` đối với class `LegacyAdapter`. Khi dùng thật, cần xác nhận tên bug pattern, schema và cách truyền `excludeFilter` theo phiên bản SpotBugs Ant task đang cài.
+This file expresses a scoped exception: ignore the `EI_EXPOSE_REP` bug pattern for class `LegacyAdapter`. In real usage, verify bug pattern names, schema, and how `excludeFilter` is passed according to the installed SpotBugs Ant task version.
 
-### 8.2. Ví dụ cấu hình ruleset riêng cho PMD
+### 8.2. Separate PMD Ruleset Configuration Example
 
-PMD dùng ruleset XML để chọn rule và cấu hình tham số. Ví dụ minh họa một ruleset tối giản:
+PMD uses an XML ruleset to choose rules and configure parameters. Illustrative minimal ruleset:
 
 ```xml
 <?xml version="1.0"?>
@@ -394,11 +394,11 @@ PMD dùng ruleset XML để chọn rule và cấu hình tham số. Ví dụ minh
 </ruleset>
 ```
 
-Đây là ví dụ về việc tách lựa chọn rule khỏi source. Đường dẫn category và schema phụ thuộc phiên bản PMD; khi nâng cấp PMD, hãy cập nhật theo cấu trúc ruleset của phiên bản mới. Việc chọn file Java nào để phân tích vẫn có thể được kiểm soát riêng từ FileSet hoặc cơ chế input của task PMD.
+This illustrates separating rule selection from source. Category paths and schemas depend on the PMD version; when upgrading PMD, update according to the new version's ruleset structure. Selecting which Java files to analyze can still be controlled separately via FileSet or PMD task input mechanisms.
 
-## 9. Tổ chức báo cáo ở ngoài source tree
+## 9. Organizing Reports Outside the Source Tree
 
-Mỗi công cụ nên ghi báo cáo vào một thư mục con riêng:
+Each tool should write reports to its own subdirectory:
 
 ```text
 build/reports/quality/
@@ -410,15 +410,15 @@ build/reports/quality/
     └── spotbugs.html
 ```
 
-Tách theo công cụ giúp:
+Separating by tool helps:
 
-- Không ghi đè report của công cụ khác.
-- Dễ cấu hình artifact path trong CI.
-- Dễ tìm báo cáo khi một bước thất bại.
-- Có thể xóa toàn bộ báo cáo bằng một target clean.
-- Có thể chạy lại riêng một công cụ mà không thay đổi source.
+- Avoid overwriting reports from other tools.
+- Simplify configuring artifact paths in CI.
+- Locate reports easily when a step fails.
+- Clean all reports with a single clean target.
+- Rerun an individual tool without modifying source files.
 
-### 9.1. Tạo thư mục report
+### 9.1. Creating Report Directories
 
 ```xml
 <target name="prepare-quality-reports">
@@ -428,20 +428,20 @@ Tách theo công cụ giúp:
 </target>
 ```
 
-### 9.2. Ghi report XML
+### 9.2. Writing XML Reports
 
-Với Checkstyle:
+With Checkstyle:
 
 ```xml
 <formatter type="xml"
            toFile="${quality.report.dir}/checkstyle/checkstyle-result.xml"/>
 ```
 
-Với các công cụ khác, hãy dùng formatter hoặc thuộc tính output tương ứng của task/version đó. Không giả định tất cả task Ant dùng cùng một cú pháp `formatter`.
+For other tools, use the corresponding formatter or output attribute for that task/version. Do not assume every Ant task uses the same `formatter` syntax.
 
-### 9.3. Chuyển XML sang HTML
+### 9.3. Transforming XML to HTML
 
-Một số công cụ cung cấp report XML, sau đó có thể chuyển sang HTML bằng XSLT hoặc công cụ report tương thích. Ví dụ khái niệm:
+Some tools emit XML reports that can later be transformed to HTML via XSLT or a compatible reporting tool. Conceptual example:
 
 ```xml
 <xslt in="${quality.report.dir}/checkstyle/checkstyle-result.xml"
@@ -449,51 +449,51 @@ Một số công cụ cung cấp report XML, sau đó có thể chuyển sang HT
       style="config/quality/checkstyle/checkstyle-noframes-sorted.xsl"/>
 ```
 
-Task `xslt` cần stylesheet phù hợp với đúng cấu trúc XML của báo cáo. Không dùng stylesheet của phiên bản Checkstyle khác nếu schema report đã thay đổi. Có thể chọn một report viewer của CI thay vì tự chuyển HTML nếu nền tảng CI đã hỗ trợ định dạng XML đó.
+The `xslt` task requires a stylesheet matching the exact XML structure of the report. Do not use a stylesheet from another Checkstyle version if the report schema changed. You may prefer a CI report viewer instead of generating HTML manually if your CI platform natively supports that XML format.
 
-## 10. Kết nối các bước chất lượng mã thành target Ant
+## 10. Wiring Code Quality Steps into Ant Targets
 
-Nên tạo target riêng cho từng công cụ để có thể chạy độc lập:
+Create individual targets for each tool so they can run independently:
 
 ```xml
 <target name="quality-checkstyle" depends="prepare-quality-reports">
-    <!-- Gọi Checkstyle với config, suppressions và report riêng. -->
+    <!-- Invoke Checkstyle with dedicated config, suppressions, and report. -->
 </target>
 
 <target name="quality-pmd" depends="prepare-quality-reports">
-    <!-- Gọi PMD với ruleset và report riêng. -->
+    <!-- Invoke PMD with dedicated ruleset and report. -->
 </target>
 
 <target name="quality-spotbugs" depends="compile,prepare-quality-reports">
-    <!-- SpotBugs phân tích bytecode đã biên dịch. -->
+    <!-- SpotBugs analyzes compiled bytecode. -->
 </target>
 
 <target name="quality" depends="quality-checkstyle,quality-pmd,quality-spotbugs"/>
 ```
 
-Checkstyle và PMD có thể phân tích source trực tiếp theo cấu hình tương ứng; SpotBugs phân tích bytecode nên target thường cần phụ thuộc vào `compile`. Cấu hình cụ thể phụ thuộc task adapter và phiên bản công cụ đang dùng.
+Checkstyle and PMD can analyze source directly per their configurations; SpotBugs analyzes bytecode, so its target typically depends on `compile`. Exact details depend on the task adapter and tool version in use.
 
-Lợi ích của cách chia target:
+Benefits of splitting targets:
 
 ```bash
-# Chỉ chạy quy tắc style
+# Run style checks only
 ant quality-checkstyle
 
-# Chỉ chạy phân tích PMD
+# Run PMD analysis only
 ant quality-pmd
 
-# Chỉ chạy phân tích bytecode
+# Run bytecode analysis only
 ant quality-spotbugs
 
-# Chạy tất cả kiểm tra chất lượng
+# Run all quality checks
 ant quality
 ```
 
-Khi một công cụ phát hiện lỗi, log cho biết target nào thất bại. Người phát triển có thể chạy lại đúng target thay vì chạy toàn bộ quy trình.
+When a tool detects errors, the log indicates which target failed. Developers can rerun that exact target instead of running the whole workflow.
 
-## 11. Đưa cấu hình chất lượng mã vào Git và CI
+## 11. Putting Code Quality Configurations into Git and CI
 
-Các file cấu hình và suppression quyết định chính sách chất lượng của repository, vì vậy thường nên được commit:
+Configuration and suppression files define the repository's quality policy, so they should normally be committed:
 
 ```text
 config/quality/checkstyle/checkstyle.xml
@@ -502,50 +502,50 @@ config/quality/pmd/ruleset.xml
 config/quality/spotbugs/exclude-filter.xml
 ```
 
-Ngược lại, báo cáo và output sinh tự động thường không nên commit:
+Conversely, reports and generated outputs should normally not be committed:
 
 ```gitignore
 /build/
 ```
 
-Nếu repository có một số file trong `build` cần giữ lại vì lý do đặc biệt, hãy dùng quy tắc ignore cụ thể hơn thay vì bỏ qua toàn bộ thư mục một cách máy móc.
+If the repository has certain files under `build` that must be tracked for a special reason, use more specific ignore rules rather than ignoring the whole directory blindly.
 
-Trong CI, pipeline có thể:
+In CI, a pipeline can:
 
-1. Checkout mã nguồn và cấu hình quality.
-2. Cài hoặc lấy đúng phiên bản công cụ.
-3. Chạy `ant quality`.
-4. Thu thập các file trong `build/reports/quality/**` kể cả khi một bước kiểm tra thất bại, nếu nền tảng CI hỗ trợ thao tác luôn chạy.
-5. Hiển thị báo cáo hoặc lưu chúng thành artifact của job.
+1. Check out source code and quality configurations.
+2. Install or fetch exact tool versions.
+3. Run `ant quality`.
+4. Collect files in `build/reports/quality/**` even if a check step fails, if the CI platform supports always-run steps.
+5. Display reports or store them as job artifacts.
 
-Các report là bằng chứng của một lần chạy trên một revision cụ thể. Chúng có thể được lưu theo thời hạn của CI, nhưng không nên dùng report cũ như thể nó mô tả trạng thái source hiện tại.
+Reports are evidence of a single run on a specific revision. They can be retained according to CI retention policies, but an old report should never be treated as describing the current source state.
 
-### 11.1. Không để đường dẫn phụ thuộc máy cá nhân
+### 11.1. Avoid Machine-Specific Paths
 
-Tránh cấu hình kiểu:
+Avoid configurations like:
 
 ```xml
 <property name="checkstyle.config"
           location="C:/Users/Alice/tools/project/checkstyle.xml"/>
 ```
 
-Đường dẫn này chỉ đúng trên một máy. Thay vào đó, dùng đường dẫn tương đối với project basedir:
+This path only works on one machine. Instead, use paths relative to the project basedir:
 
 ```xml
 <property name="checkstyle.config"
           location="config/quality/checkstyle/checkstyle.xml"/>
 ```
 
-Nếu tool JAR được cài bên ngoài repository, hãy lấy vị trí từ biến môi trường hoặc property CI và kiểm tra file tồn tại trước khi chạy task.
+If tool JARs are installed outside the repository, pull their location from environment variables or CI properties and verify file existence before running the task.
 
-## 12. Kiểm soát việc build thất bại khi có vi phạm
+## 12. Controlling Build Failures on Violations
 
-Một công cụ chất lượng mã có thể hoạt động theo hai mục tiêu:
+A code quality tool can operate under two goals:
 
-- Chỉ tạo báo cáo để nhóm xem và xử lý dần.
-- Là cổng chất lượng: nếu vi phạm vượt ngưỡng hoặc có lỗi nghiêm trọng, build phải thất bại.
+- Report-only so the team can review and address findings gradually.
+- As a quality gate: if violations exceed thresholds or critical errors occur, the build must fail.
 
-Với Checkstyle, `failOnViolation` có thể điều khiển việc task làm build thất bại khi phát hiện vi phạm. Ví dụ:
+With Checkstyle, `failOnViolation` controls whether the task fails the build when violations are detected. Example:
 
 ```xml
 <checkstyle config="${checkstyle.config}"
@@ -556,88 +556,88 @@ Với Checkstyle, `failOnViolation` có thể điều khiển việc task làm b
 </checkstyle>
 ```
 
-Khi muốn chạy thử mà chưa chặn build, có thể cấu hình chế độ báo cáo không fail nếu task/phiên bản hỗ trợ; tuy nhiên, CI chính thức cần có một tiêu chí rõ ràng để không vô tình bỏ qua vi phạm.
+When testing before blocking builds, you can configure non-failing report mode if supported by the task/version; however, official CI needs clear criteria so violations are never silently ignored.
 
-Không nên chỉ kiểm tra xem file report có tồn tại hay không. Một report rỗng hoặc một report được tạo thành công không đồng nghĩa source không có vi phạm. Cần xem trạng thái task, nội dung report và chính sách fail của target.
+Do not merely check whether a report file exists. An empty report or a successfully written report does not mean the source has zero violations. Inspect task status, report contents, and target failure policies.
 
-### 12.1. Tách bước phân tích và bước quyết định
+### 12.1. Separating Analysis and Decision Steps
 
-Với một số quy trình, có thể chạy công cụ ở chế độ tạo report trước rồi để một bước khác áp dụng ngưỡng hoặc so sánh baseline. Cách này hữu ích khi nhóm đang giảm dần nợ kỹ thuật. Tuy nhiên, cần ghi rõ:
+In some workflows, you can run the tool in report-only mode first and let another step enforce thresholds or compare against a baseline. This is useful when a team is paying down technical debt incrementally. However, specify clearly:
 
-- Vi phạm mới nào sẽ làm build thất bại?
-- Vi phạm cũ nào đang được miễn trừ?
-- Ai có quyền thêm suppression?
-- Khi nào suppression cần được xem xét lại?
+- Which new violations will fail the build?
+- Which legacy violations are currently exempted?
+- Who is authorized to add suppressions?
+- When must suppressions be reviewed again?
 
-Nếu không có chính sách, suppression có thể tăng dần và làm công cụ mất ý nghĩa.
+Without a policy, suppressions can accumulate and render the tool ineffective.
 
-## 13. Quản lý ngoại lệ có trách nhiệm
+## 13. Managing Exceptions Responsibly
 
-Một tệp suppression là một phần của chính sách chất lượng, không chỉ là nơi để làm cho build xanh. Khi thêm ngoại lệ, nên ghi lại lý do trong comment hoặc hệ thống theo dõi liên quan.
+A suppression file is part of quality policy, not merely a way to make builds green. When adding an exception, document the reason in comments or a linked tracking system.
 
-Ví dụ comment trong tài liệu ngoại lệ:
+Example comment in an exception file:
 
 ```xml
 <!--
-  LegacyAdapter giữ nguyên định dạng tương thích với giao thức cũ.
-  Chỉ miễn LineLength; các quy tắc khác vẫn được áp dụng.
-  Xem xét lại khi loại bỏ giao thức legacy.
+  LegacyAdapter preserves formatting compatible with the legacy protocol.
+  Exempts LineLength only; other rules still apply.
+  Revisit when the legacy protocol is retired.
 -->
 <suppress files=".*[/\\]LegacyAdapter\.java"
           checks="LineLength"/>
 ```
 
-Các nguyên tắc hữu ích:
+Helpful guidelines:
 
-- Chỉ miễn đúng rule đang gây cảnh báo không thể xử lý ở thời điểm hiện tại.
-- Giới hạn theo file, class, package, bug pattern hoặc dòng cụ thể nếu tool hỗ trợ.
-- Không miễn toàn bộ source tree để xử lý một vài cảnh báo.
-- Ghi lý do và liên kết ticket nếu ngoại lệ chỉ mang tính tạm thời.
-- Review thay đổi suppression giống như review thay đổi code.
-- Xóa ngoại lệ khi nguyên nhân đã được khắc phục.
+- Exempt only the specific rule causing a warning that cannot be addressed right now.
+- Restrict by file, class, package, bug pattern, or exact lines where supported by the tool.
+- Do not exempt the entire source tree to silence a handful of warnings.
+- Record reasons and link tickets if an exception is temporary.
+- Review suppression changes just like code changes.
+- Remove exceptions once the underlying cause is resolved.
 
-## 14. Lỗi thường gặp khi tách cấu hình và báo cáo
+## 14. Common Errors When Separating Configurations and Reports
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ant không tìm thấy file config | Property hoặc đường dẫn tương đối sai | Kiểm tra basedir, property và file thực tế |
-| Ant báo không nhận diện task quality | Chưa đăng ký taskdef hoặc thiếu JAR adapter | Kiểm tra taskdef resource và classpath của tool |
-| Tool không đọc được config XML | Schema, tên rule hoặc property không phù hợp phiên bản | Đối chiếu tài liệu của phiên bản công cụ đang dùng |
-| Suppression không có tác dụng | Regex file, tên rule hoặc đường dẫn không khớp | Kiểm tra cú pháp suppression và tên check thực tế trong report |
-| Không thấy một số file trong report | FileSet include/exclude đã loại chúng trước khi phân tích | Kiểm tra phạm vi FileSet và source directory |
-| Report không được tạo | Thư mục đích chưa tồn tại, formatter/output sai hoặc task dừng trước khi ghi | Tạo thư mục trước, kiểm tra log và cú pháp output của task |
-| Report bị ghi đè bởi target khác | Nhiều task dùng cùng một file đích | Dùng thư mục và tên report riêng theo công cụ/lần chạy |
-| Working tree xuất hiện nhiều report | Output đang được ghi vào source tree hoặc chưa ignore | Chuyển report vào `build/reports` và cập nhật `.gitignore` |
-| CI chạy khác máy cá nhân | Phiên bản tool, JDK hoặc config khác nhau | Cố định version, lưu config trong Git và in thông tin môi trường |
-| Không còn cảnh báo vì suppression quá rộng | File suppression đã miễn quá nhiều rule hoặc source | Thu hẹp pattern và kiểm tra phạm vi được miễn |
+| Ant cannot find config file | Wrong property or relative path | Check basedir, properties, and actual files |
+| Ant reports quality task unrecognized | taskdef not registered or adapter JAR missing | Check taskdef resource and tool classpath |
+| Tool cannot read config XML | Schema, rule name, or property incompatible with version | Cross-check documentation for the tool version in use |
+| Suppression has no effect | File regex, rule name, or path does not match | Check suppression syntax and exact check names in reports |
+| Some files missing from report | FileSet include/exclude removed them before analysis | Check FileSet scope and source directory |
+| Report not generated | Target directory missing, wrong formatter/output, or task stopped before writing | Create directory first, check logs and task output syntax |
+| Report overwritten by another target | Multiple tasks use the same destination file | Use separate directories and report names per tool/run |
+| Working tree shows many reports | Outputs written into source tree or unignored | Move reports to `build/reports` and update `.gitignore` |
+| CI behaves differently from local machine | Different tool versions, JDKs, or configs | Pin versions, keep configs in Git, and log environment info |
+| No warnings left due to overly broad suppression | Suppression file exempted too many rules or sources | Narrow patterns and verify exempted scope |
 
-## 15. Một số lệnh và cách kiểm tra cấu hình
+## 15. Useful Commands and Configuration Checks
 
-Trước khi chạy chất lượng mã, có thể xem target được khai báo:
+Before running code quality checks, you can list declared targets:
 
 ```bash
 ant -p
 ```
 
-Chạy riêng Checkstyle:
+Run Checkstyle alone:
 
 ```bash
 ant quality-checkstyle
 ```
 
-Chạy tất cả công cụ:
+Run all tools:
 
 ```bash
 ant quality
 ```
 
-Xóa report cũ cùng output build:
+Delete old reports along with build outputs:
 
 ```bash
 ant clean
 ```
 
-Nếu muốn chỉ xóa report quality mà giữ lại class đã biên dịch, tạo target riêng:
+If you want to delete only quality reports while keeping compiled classes, create a dedicated target:
 
 ```xml
 <target name="clean-quality-reports">
@@ -645,13 +645,13 @@ Nếu muốn chỉ xóa report quality mà giữ lại class đã biên dịch, 
 </target>
 ```
 
-Sau đó có thể chạy:
+Then you can run:
 
 ```bash
 ant clean-quality-reports quality
 ```
 
-Khi report có vấn đề, kiểm tra log target và đường dẫn thực tế. Có thể dùng `echo` để in property quan trọng:
+When reports have issues, inspect target logs and resolved paths. You can use `echo` to print key properties:
 
 ```xml
 <target name="show-quality-paths">
@@ -661,32 +661,32 @@ Khi report có vấn đề, kiểm tra log target và đường dẫn thực t�
 </target>
 ```
 
-Không in secret hoặc token vào log. Các đường dẫn cấu hình thường an toàn để hiển thị, nhưng property có thể chứa thông tin nhạy cảm nếu buildfile được thiết kế không cẩn thận.
+Do not print secrets or tokens to logs. Configuration paths are usually safe to display, though properties can hold sensitive data if a buildfile is carelessly structured.
 
-## 16. Checklist tổ chức thư mục chất lượng mã
+## 16. Checklist for Organizing Code Quality Directories
 
-Trước khi đưa quy trình quality vào CI, có thể đối chiếu những điểm sau:
+Before rolling a quality workflow into CI, verify these points:
 
-- File cấu hình của từng tool nằm trong một thư mục cấu hình riêng.
-- File suppression/exclusion có định dạng riêng của công cụ tương ứng.
-- Phân biệt loại cả file khỏi phân tích và chỉ miễn một rule trên file.
-- Source FileSet có include/exclude rõ ràng.
-- Báo cáo được ghi vào `build/reports/quality/<tool>`.
-- Thư mục report được tạo trước khi tool chạy.
-- Task adapter và dependency của tool được cố định theo phiên bản.
-- Target riêng cho từng công cụ và target tổng hợp được khai báo rõ.
-- CI thu thập report sau khi chạy, kể cả khi quality gate thất bại nếu nền tảng hỗ trợ.
-- Report sinh tự động không bị commit nhầm vào source tree.
-- Suppression có phạm vi hẹp, lý do rõ và được review.
-- Đường dẫn không phụ thuộc tên người dùng hoặc thư mục cài tool trên máy cá nhân.
+- Each tool's configuration files live in a dedicated configuration directory.
+- Suppression/exclusion files use the syntax specific to their corresponding tool.
+- Distinguish excluding entire files from analysis vs. exempting a single rule on a file.
+- Source FileSets have clear includes/excludes.
+- Reports are written to `build/reports/quality/<tool>`.
+- Report directories are created before tools run.
+- Tool task adapters and dependencies are version-pinned.
+- Individual targets per tool and an aggregate target are clearly declared.
+- CI collects reports after runs, including when the quality gate fails if supported by the platform.
+- Generated reports are not accidentally committed into the source tree.
+- Suppressions have narrow scope, clear justification, and are reviewed.
+- Paths do not depend on personal usernames or tool installation directories on local machines.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Với Apache Ant, nên tổ chức cấu hình chất lượng mã thành ba nhóm độc lập: file cấu hình quy tắc, file loại trừ/miễn trừ và báo cáo được sinh ra. Cấu hình và suppression được lưu trong một thư mục như `config/quality`; source FileSet xác định file nào được phân tích; báo cáo được ghi vào `build/reports/quality` để CI thu thập và có thể tái tạo.
+With Apache Ant, code quality configuration should be organized into three independent groups: rule configuration files, exclusion/suppression files, and generated reports. Configurations and suppressions live in a directory such as `config/quality`; source FileSets define which files are analyzed; reports are written to `build/reports/quality` for CI collection and regeneration.
 
-Điểm quan trọng là phân biệt loại toàn bộ file khỏi phạm vi phân tích với việc chỉ miễn một cảnh báo cụ thể. FileSet `exclude` phù hợp khi một nhóm file không thuộc phạm vi kiểm tra; suppression của từng công cụ phù hợp khi file vẫn cần được phân tích nhưng một rule cụ thể có ngoại lệ. Khi các đường dẫn, target và report được cấu hình tập trung, quy trình chất lượng mã trở nên minh bạch, dễ review và nhất quán giữa máy phát triển với CI.
+The key distinction is between excluding entire files from analysis scope and suppressing a specific warning. FileSet `exclude` fits groups of files outside check scope; tool-specific suppressions fit files that still require analysis while having an exception for a particular rule. When paths, targets, and reports are centrally structured, the code quality workflow becomes transparent, reviewable, and consistent between developer machines and CI.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Path-like Structures](https://ant.apache.org/manual/using.html#path)
 - [Apache Ant — FileSet Type](https://ant.apache.org/manual/Types/fileset.html)

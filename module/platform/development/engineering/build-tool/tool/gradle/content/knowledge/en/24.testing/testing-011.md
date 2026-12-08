@@ -1,27 +1,27 @@
-# Phân biệt task cache hit với kiểm thử thực sự được thực thi lại
+# Distinguishing Task Cache Hits from Tests Actually Being Re-Executed
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Kiểm thử
+**Topic:** Gradle Build Tool  
+**Knowledge Group:** Testing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhìn kết quả của một Gradle **Test task** và phân biệt **UP-TO-DATE**, **FROM-CACHE**, **task thực thi thật**, **NO-SOURCE**, **SKIPPED** và **FAILED**.
-2. Hiểu **Gradle build cache** lưu/khôi phục **task outputs**, trong đó có test results/reports, chứ không ghi lại một lần gọi mới các phương thức JUnit chỉ vì bạn gõ lệnh test.
-3. Giải thích vì sao **BUILD SUCCESSFUL** không đồng nghĩa “mọi bài test được chạy lại”, và vì sao **test reports/đếm test cases** có thể là kết quả của một lượt chạy cũ.
-4. Phân biệt **up-to-date check**, **build cache**, **configuration cache** và **test retry**; không nhầm những cơ chế khác nhau chỉ vì chúng đều làm build nhanh hơn.
-5. Dùng đúng các cờ **--build-cache**, **--no-build-cache**, **--rerun-tasks**, **--rerun** (nếu Gradle version hỗ trợ), **clean**, **--tests** và **--test-dry-run**.
-6. Tự chạy một dự án **Gradle Groovy DSL + Java 17 + JUnit Jupiter**: build baseline, tạo cache, làm mất outputs, quan sát **FROM-CACHE** rồi ép test thực sự chạy và nhìn test events.
-7. Biết cách xác minh một bài test đã chạy trong **lượt build hiện tại**: task outcome, sự kiện test mới, logs đúng invocation và điều kiện không bị skip/dry-run.
-8. Phân tích rủi ro khi cache test phụ thuộc vào **đồng hồ, ngẫu nhiên, môi trường, database ngoài, mạng, filesystem bên ngoài hoặc secrets**, và lựa chọn chiến lược phù hợp cho unit tests, integration tests và CI.
-9. Thiết kế một checklist thực tế để trả lời câu hỏi “Tôi vừa chạy ./gradlew test — các bài test có thực sự chạy lại không?”
+1. Inspect the outcome of a Gradle **`Test` task** and distinguish **UP-TO-DATE**, **FROM-CACHE**, **actual task execution**, **NO-SOURCE**, **SKIPPED**, and **FAILED**.
+2. Understand that the **Gradle build cache** stores and restores **task outputs**—including test results and reports—rather than recording a fresh invocation of JUnit methods just because you typed a test command.
+3. Explain why **BUILD SUCCESSFUL** does not mean “every test was re-run”, and why **test reports and test counts** may come from an earlier run.
+4. Distinguish **up-to-date checks**, **build cache**, **configuration cache**, and **test retry**; never confuse distinct mechanisms just because all of them speed up builds.
+5. Properly use **--build-cache**, **--no-build-cache**, **--rerun-tasks**, **--rerun** (when supported by your Gradle version), **clean**, **--tests**, and **--test-dry-run**.
+6. Independently run a **Gradle Groovy DSL + Java 17 + JUnit Jupiter** project: build a baseline, populate the cache, clear outputs, observe **FROM-CACHE**, then force tests to run for real and observe test events.
+7. Know how to verify a test actually ran in the **current build invocation**: task outcome, fresh test events, invocation-specific logs, and absence of skip/dry-run flags.
+8. Analyze risks when cached tests depend on **clocks, randomness, environment, external databases, network, external filesystems, or secrets**, and choose appropriate strategies for unit tests, integration tests, and CI.
+9. Design a practical checklist answering: “I just ran `./gradlew test` — did the tests actually run again?”
 
-**Điểm mấu chốt:** Gradle có thể báo **BUILD SUCCESSFUL** vì đầu ra của Test task đã hợp lệ từ lần trước (**UP-TO-DATE**) hoặc đã được phục hồi từ cache (**FROM-CACHE**). Trong cả hai tình huống, **không có lượt thực thi JUnit tests mới từ Test task đó**. Muốn khẳng định “tests được chạy lại”, cần chứng minh task **không dùng hai đường tối ưu ấy** và các test cases thực sự được thực thi, chứ không chỉ nhìn chữ SUCCESS.
+**Key takeaway:** Gradle can report **BUILD SUCCESSFUL** because a `Test` task's outputs are still valid from an earlier run (**UP-TO-DATE**) or were restored from the cache (**FROM-CACHE**). In both cases, **no fresh JUnit execution occurred from that `Test` task**. To prove “tests actually re-ran”, you must verify the task **bypassed both shortcuts** and that test cases actually executed—never rely on the word `SUCCESS` alone.
 
-## 1. Câu hỏi chính: kết quả có mới hay chỉ được tái sử dụng?
+## 1. The Core Question: Are the Results Fresh or Reused?
 
-Hãy xét ba lượt chạy cùng lệnh:
+Consider three runs of the exact same command:
 
 ~~~bash
 ./gradlew test
@@ -29,35 +29,35 @@ Hãy xét ba lượt chạy cùng lệnh:
 ./gradlew test
 ~~~
 
-Không có thay đổi source hay environment. Một lượt đầu có thể chạy Test task thật; lượt kế tiếp Gradle có thể quyết định output và inputs không đổi, nên đánh dấu **UP-TO-DATE**. Nếu build cache bật và outputs không còn trong workspace nhưng kết quả cũ tương ứng có trong cache, Gradle có thể phục hồi outputs và đánh dấu **FROM-CACHE**.
+With no source or environment changes, the first run may execute the `Test` task for real; the second run may see unchanged outputs and inputs and mark it **UP-TO-DATE**. If the build cache is enabled and outputs are missing from the workspace while a matching entry exists in the cache, Gradle can restore outputs and mark it **FROM-CACHE**.
 
-Cả ba lượt có thể trả:
+All three runs can return:
 
 ~~~text
 BUILD SUCCESSFUL
 ~~~
 
-nhưng **ý nghĩa hoàn toàn khác nhau**:
+yet **their meanings are completely different**:
 
-| Tình huống | Test task có gọi JUnit engine thực sự trong lượt này? | Đầu ra có thể vẫn hiện diện? |
+| Scenario | Did the `Test` task actually invoke the JUnit engine in this run? | Can outputs still be present? |
 |---|---|---|
-| Test task thực thi bình thường | **Có**, nếu tests được khám phá và chạy | Có, do lượt chạy hiện tại tạo |
-| Test task **UP-TO-DATE** | **Không** | Có, outputs cũ trong workspace |
-| Test task **FROM-CACHE** | **Không** | Có, outputs được phục hồi từ cache |
-| Test task **NO-SOURCE** | **Không** | Có thể không có test result mới |
-| Test task **SKIPPED** | **Không** (do điều kiện task/disable) | Không suy được chỉ từ nhãn |
-| Test task **FAILED** | Có thể đã chạy một phần tests hoặc thất bại trước khi chạy | Có thể có report của các tests hoàn thành |
+| `Test` task executed normally | **Yes**, if tests were discovered and executed | Yes, generated by the current run |
+| `Test` task **UP-TO-DATE** | **No** | Yes, stale/existing outputs in the workspace |
+| `Test` task **FROM-CACHE** | **No** | Yes, outputs restored from the cache |
+| `Test` task **NO-SOURCE** | **No** | May have no fresh test results |
+| `Test` task **SKIPPED** | **No** (due to task condition/disable) | Cannot infer solely from the label |
+| `Test` task **FAILED** | May have run some tests or failed beforehand | May contain reports for completed tests |
 
-**Cẩn thận:** Một Test task được thực thi thật **vẫn có thể không chạy test case nào** nếu filter loại hết, không có test classes, dry-run mode hoặc điều kiện đặc biệt. Vì vậy có hai câu hỏi riêng:
+**Careful:** An executed `Test` task **can still run zero test cases** if filters exclude everything, no test classes exist, dry-run mode is active, or special conditions apply. Thus there are two separate questions:
 
-1. **Task action có thực thi trong lượt này không?**
-2. **JUnit/TestNG test cases nào thực sự được thực thi trong lượt này?**
+1. **Did the task action execute in this invocation?**
+2. **Which JUnit/TestNG test cases actually executed in this invocation?**
 
-Cần câu trả lời **cả hai** khi làm QA hoặc điều tra CI.
+Both answers are required for QA or CI investigations.
 
-### 1.1. Build thành công không phải bằng chứng test vừa chạy
+### 1.1. Build Success Is Not Proof Tests Just Ran
 
-Ví dụ Gradle hiển thị:
+Suppose Gradle prints:
 
 ~~~text
 > Task :compileJava UP-TO-DATE
@@ -67,139 +67,139 @@ Ví dụ Gradle hiển thị:
 BUILD SUCCESSFUL
 ~~~
 
-Điều chắc chắn: Gradle đã lấy **kết quả của task :test** từ build cache, không chạy lại các test methods bằng JUnit trong lượt invocation ấy. Test reports có thể xuất hiện đúng đường dẫn và có số tests passed, nhưng đó là **kết quả được tạo trong một build trước** với những inputs được Gradle coi là tương đương.
+What is certain: Gradle retrieved **the `:test` task's results** from the build cache without running JUnit test methods in that invocation. Test reports may appear at the expected paths showing passed test counts, yet those are **results generated in an earlier build** against inputs Gradle considers equivalent.
 
-Nếu pipeline chỉ yêu cầu “có kết quả test phù hợp với code/inputs hiện tại”, cache hit có thể hoàn toàn hợp lý. Nếu quy trình yêu cầu **gọi lại hệ thống ngoài ngay bây giờ** hoặc **đo lại sự ổn định hiện tại**, cache hit **không đáp ứng** yêu cầu đó.
+If a pipeline only requires “valid test results matching the current code/inputs”, a cache hit can be completely reasonable. If the workflow requires **calling an external system right now** or **re-measuring current stability**, a cache hit **fails to satisfy** that requirement.
 
-### 1.2. Nhớ ba câu ngắn
+### 1.2. Remember Three Short Sentences
 
-- **UP-TO-DATE** = outputs vẫn ở nơi cũ, task không cần thực thi.
-- **FROM-CACHE** = outputs được lấy lại từ cache, task không cần thực thi.
-- **Task executed** = Gradle đã thực hiện task actions; còn có test cases chạy thật hay không phải kiểm tra tiếp.
+- **UP-TO-DATE** = outputs are already in place; the task does not need to execute.
+- **FROM-CACHE** = outputs were fetched back from cache; the task does not need to execute.
+- **Task executed** = Gradle ran the task's actions; whether test cases actually executed must still be verified.
 
-Đừng dùng các câu “task đã chạy” và “task nằm trong task graph” như hai cách nói tương đương. Một task có thể nằm trong graph nhưng bị bỏ qua nhờ tối ưu hoặc điều kiện.
+Do not use “the task ran” and “the task was in the task graph” interchangeably. A task can sit in the graph yet be skipped via optimizations or conditions.
 
-## 2. Cơ chế Gradle kiểm tra Test task
+## 2. How Gradle Evaluates a `Test` Task
 
-Gradle Java Plugin tạo source set **test**, các dependency configurations như testImplementation/testRuntimeOnly và task **test** thuộc kiểu **org.gradle.api.tasks.testing.Test**. Test task có thông tin quan trọng:
+The Gradle Java Plugin creates the **test** source set, dependency configurations like `testImplementation`/`testRuntimeOnly`, and the **test** task of type **org.gradle.api.tasks.testing.Test**. A `Test` task tracks key information:
 
-- **testClassesDirs**: những thư mục chứa compiled test classes.
-- **classpath**: classpath chạy tests gồm classes dưới kiểm thử, test framework và dependencies.
-- **Test framework options**: ví dụ useJUnitPlatform(), engine/tag filters.
-- **Các input khác**: JVM/test task settings, thuộc tính mà Gradle/task/plugin thực sự khai báo.
-- **Outputs**: kết quả dạng binary, XML, HTML reports theo cấu hình.
+- **testClassesDirs**: directories holding compiled test classes.
+- **classpath**: classpath for running tests, including classes under test, test framework, and dependencies.
+- **Test framework options**: e.g., `useJUnitPlatform()`, engine/tag filters.
+- **Other inputs**: JVM/test task settings and properties explicitly declared as inputs by Gradle/tasks/plugins.
+- **Outputs**: binary results, XML, and HTML reports per configuration.
 
-Gradle dùng fingerprints của task implementation và **các inputs đã biết** để quyết định task có cần chạy hay có cache result tương ứng không.
+Gradle uses fingerprints of the task implementation and **known inputs** to decide whether the task needs to run or can reuse a cached result.
 
-### 2.1. Up-to-date checks
+### 2.1. Up-to-Date Checks
 
-Nếu task từng thực thi thành công trong workspace, outputs còn hợp lệ và những inputs có ảnh hưởng không đổi, Gradle có thể **UP-TO-DATE**. Khi đó:
+If a task previously succeeded in the workspace, outputs remain valid, and relevant inputs have not changed, Gradle can mark it **UP-TO-DATE**. Then:
 
-- Không khởi chạy test worker JVM mới cho task vì không cần thực thi tests.
-- Không gọi lại @Test methods.
-- Thông thường test XML/HTML/binary results từ lượt trước vẫn còn.
-- Thời gian build ngắn hơn đáng kể.
+- No fresh test worker JVM is launched for that task because tests do not need to run.
+- `@Test` methods are not invoked again.
+- Test XML/HTML/binary results from the previous run usually remain on disk.
+- Build duration drops significantly.
 
-**Không cần bật build cache để có UP-TO-DATE.** Up-to-date checks là tối ưu cơ bản của Gradle. Ngay cả khi chạy **--no-build-cache**, Test task vẫn có thể **UP-TO-DATE**.
+**You do not need the build cache enabled to get `UP-TO-DATE`.** Up-to-date checks are Gradle's core incremental optimization. Even with **--no-build-cache**, a `Test` task can still be **UP-TO-DATE**.
 
-### 2.2. Build cache
+### 2.2. Build Cache
 
-Gradle build cache cho phép dùng **task outputs từ một lần thực thi trước**, có thể ở workspace khác hoặc CI runner khác nếu cache được chia sẻ.
+The Gradle build cache allows reusing **task outputs from a prior execution**, potentially from another workspace or another CI runner if the cache is shared.
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ~~~text
-                  Test task được yêu cầu
+                  Test task requested
                            |
                            v
-               Gradle xét inputs/outputs
+              Gradle checks inputs/outputs
                            |
           +----------------+----------------+
           |                                 |
-  Outputs local vẫn hợp lệ            Task cần kết quả
+  Local outputs still valid         Task needs outputs
           |                                 |
           v                                 v
-      UP-TO-DATE                      Build cache bật?
+      UP-TO-DATE                   Build cache enabled?
           |                          /             \
-          |                        Có             Không
+          |                        Yes             No
           |                        |                |
-          |                   Cache key khớp?       |
+          |                   Cache key match?      |
           |                    /      \             |
-          |                   Có      Không          |
-          |                   |         |            |
-          v                   v         v            v
-  Không chạy tests        FROM-CACHE   Thực thi Test task/JUnit
-                                    (nếu test cases có)
+          |                  Yes      No            |
+          |                   |         |           |
+          v                   v         v           v
+   Tests not run          FROM-CACHE  Execute Test task/JUnit
+                                     (if test cases exist)
 ~~~
 
-Sơ đồ đơn giản hóa; Gradle cũng có điều kiện skip, cacheability, task validation, forced execution và các lý do khác. Nhưng nó nhấn mạnh: **FROM-CACHE là lấy outputs, không gọi test runner**.
+This diagram is simplified; Gradle also evaluates skip conditions, cacheability, task validation, forced execution, and other rules. Yet it highlights the main point: **FROM-CACHE restores outputs without invoking the test runner**.
 
-### 2.3. Cache có bật mặc định không?
+### 2.3. Is the Cache Enabled by Default?
 
-Trong Gradle 9.9, **build cache không bật mặc định**, trừ khi build/user đã đặt cấu hình khác. Bạn có thể bật theo invocation:
+In Gradle 9.9, **the build cache is not enabled by default**, unless configured otherwise by the build or user. You can enable it per invocation:
 
 ~~~bash
 ./gradlew test --build-cache
 ~~~
 
-hoặc đặt trong gradle.properties:
+or in `gradle.properties`:
 
 ~~~properties
 org.gradle.caching=true
 ~~~
 
-Vô hiệu hóa cho invocation:
+Disable for an invocation:
 
 ~~~bash
 ./gradlew test --no-build-cache
 ~~~
 
-**Test là một built-in cacheable task type** trong Gradle. Nhưng cache **chỉ thực sự được sử dụng** nếu build cache được bật, task đủ điều kiện cache, cache key/outputs phù hợp và không có rule vô hiệu hóa cache.
+**`Test` is a built-in cacheable task type** in Gradle. Still, caching is **only actually used** if the build cache is enabled, the task is cache-eligible, cache keys/outputs match, and no rule disables caching.
 
-Không nên nói “mọi Test task sẽ FROM-CACHE khi bật cache” vì lần đầu chưa có entry, inputs đổi, cache miss hoặc task bị loại khỏi cache hoàn toàn đều có thể khiến task chạy.
+Do not claim “every `Test` task will be `FROM-CACHE` when cache is enabled” because an empty cache on the first run, changed inputs, cache misses, or cache-disabling rules will all cause the task to execute.
 
-### 2.4. Local cache và remote cache
+### 2.4. Local Cache vs. Remote Cache
 
-**Local build cache**: Gradle giữ outputs/cache entries trên máy hiện tại.
+**Local build cache**: Gradle stores outputs and cache entries on the current machine.
 
-**Remote build cache**: chia sẻ outputs giữa CI agents/developers, nếu tổ chức đã cấu hình và cho phép đọc/ghi remote cache.
+**Remote build cache**: shares outputs across CI agents and developers when configured and permitted for read/write.
 
-Cả hai đều có thể dẫn đến **FROM-CACHE**; nhãn này **không tự nói cache entry đến từ local hay remote**. Nếu cần biết nguồn, hãy xem build cache/debug/Build Scan logs theo hạ tầng thực tế.
+Both can produce **FROM-CACHE**; the label itself **does not tell you whether the entry came from local or remote**. To check provenance, inspect build cache debug logs or Build Scans per your infrastructure.
 
-**Cache hit = task outputs được tái sử dụng**. Nó không có nghĩa test vừa chạy trên máy developer hoặc máy CI hiện tại.
+**Cache hit = task outputs reused**. It does not mean tests just ran on the current developer laptop or CI machine.
 
-### 2.5. Cache key không phải “hash của commit Git”
+### 2.5. A Cache Key Is Not a “Git Commit Hash”
 
-Gradle tính cache key dựa trên thông tin task implementation và những inputs nó đã biết, chẳng hạn:
+Gradle computes cache keys from the task implementation and known inputs, such as:
 - Compiled test classes.
-- Classpath liên quan (app/library/test framework).
-- Cấu hình test task được khai báo là input.
-- Toolchain/Gradle/plugin/task implementation và các input properties ảnh hưởng kết quả.
-- Task-specific file inputs/outputs được mô hình hóa phù hợp.
+- Relevant classpaths (app/library/test framework).
+- Test task configurations declared as inputs.
+- Toolchain, Gradle, plugin, and task implementation details plus input properties affecting outcomes.
+- Appropriately modeled task-specific file inputs/outputs.
 
-**Không thể nói hai Git commits khác nhau chắc chắn là hai cache keys khác nhau**, vì thay đổi README hay một file không liên quan đến Test inputs có thể không đổi cache key. Ngược lại, cùng Git commit nhưng JVM/test settings khác cũng có thể khiến cache miss nếu thay đổi nằm trong những inputs Gradle theo dõi.
+**Two different Git commits do not guarantee two different cache keys**, because editing a `README` or a file outside `Test` inputs may leave the cache key unchanged. Conversely, the same Git commit with different JVM or test settings can cause a cache miss if the change alters inputs tracked by Gradle.
 
-**Ranh giới quan trọng:** Một test đọc môi trường ngoài mà build không khai báo thành input (thời gian thực, API server, database đang đổi, file ngoài project) có thể nhận **cache hit cho kết quả đã cũ**. Đây là vấn đề *test determinism/input modeling*, không phải Gradle “sai” khi tái sử dụng kết quả dựa trên inputs nó được cung cấp.
+**Critical boundary:** A test reading external environment state not declared as an input (wall clock, API server, mutable database, external files) can receive a **cache hit for stale results**. That is a *test determinism / input modeling* issue, not Gradle being “wrong” when reusing outputs based on the inputs it was told about.
 
-## 3. Đọc task outcome đúng cách
+## 3. Reading Task Outcomes Accurately
 
-### 3.1. Những outcome cần phân biệt
+### 3.1. Outcomes to Distinguish
 
-| Dòng Gradle | Task actions có được thực thi lại? | Ý nghĩa |
+| Gradle Line | Did Task Actions Re-Execute? | Meaning |
 |---|---|---|
-| > Task :test | Thường có nếu không bị skip/không ở dry-run | Thực thi task trong lần build này, nhưng cần xem số test cases thật |
-| > Task :test UP-TO-DATE | **Không** | Inputs và outputs local được coi là hợp lệ |
-| > Task :test FROM-CACHE | **Không** | Outputs phục hồi từ build cache |
-| > Task :test NO-SOURCE | **Không có tests được chạy** | Không có source/test input phù hợp để chạy |
-| > Task :test SKIPPED | **Không** | Task bị skip do điều kiện/disable, không phải cache hit |
-| > Task :test FAILED | Có thể có, nhưng có thể thất bại trước khi chạy bất kỳ test nào | Đọc test report/stacktrace để xác định |
-| > Task :test (với --test-dry-run) | **Không có test methods được gọi thật** | Task có thể sinh mô phỏng reports, không phải test execution thực |
+| `> Task :test` | Usually yes if not skipped and not dry-run | Executed in this build, though check actual test case count |
+| `> Task :test UP-TO-DATE` | **No** | Local inputs and outputs are still valid |
+| `> Task :test FROM-CACHE` | **No** | Outputs restored from build cache |
+| `> Task :test NO-SOURCE` | **No tests ran** | No matching test sources/inputs found to run |
+| `> Task :test SKIPPED` | **No** | Skipped by condition or disabled, not a cache hit |
+| `> Task :test FAILED` | Possibly, though it could fail before any test runs | Read test reports/stack traces to determine |
+| `> Task :test` (with `--test-dry-run`) | **No test methods invoked for real** | Task may emit simulated reports, not real test execution |
 
-**Chú ý:** Gradle console có thể dùng rich console, kết hợp progress logs, in các dòng khác nhau tùy Gradle version/cờ --console. Dùng **--console=plain** để output dễ đọc khi kiểm tra CI. Nội dung cuối “BUILD SUCCESSFUL in ...” chỉ là kết quả tổng quát của build, không cung cấp bằng chứng tests vừa chạy.
+**Note:** Gradle's console may use rich output, combining progress logs and formatting lines differently depending on Gradle version and `--console`. Use **--console=plain** for readable CI verification output. The final line “BUILD SUCCESSFUL in ...” is only an overall build status and never proves tests just ran.
 
-### 3.2. Tại sao không chỉ đọc báo cáo HTML?
+### 3.2. Why Not Read Only the HTML Report?
 
-Gradle Test task thường xuất report:
+Gradle's `Test` task normally outputs:
 
 ~~~text
 build/reports/tests/test/index.html
@@ -207,119 +207,119 @@ build/test-results/test/TEST-...xml
 build/test-results/test/binary/...
 ~~~
 
-Nếu task **FROM-CACHE**, các outputs có thể được phục hồi và report vẫn có:
+When **FROM-CACHE**, outputs are restored and the report still shows:
 - Tests: 2
 - Failures: 0
 - Skipped: 0
 - Success rate: 100%
 
-Đó là thông tin về **kết quả test được tái sử dụng**, **không phải timestamp chứng minh hai test methods vừa chạy**. Nhiều công cụ CI đọc XML và hiển thị kết quả bình thường dù task không thực thi trong lượt này.
+That reflects **reused test results**, **not a timestamp proving two test methods just executed**. Many CI tools parse XML and display results normally even though the task did not run during that build.
 
-Khi yêu cầu “tests chạy thật trong phiên CI hiện tại”, cần kết hợp **task execution outcome + test events mới + bản ghi invocation**, không chỉ số liệu trong report.
+When the requirement is “tests actually ran in the current CI session”, combine **task execution outcome + fresh test events + invocation records**, not merely report numbers.
 
-### 3.3. Test event khác task outcome
+### 3.3. Test Events Differ from Task Outcomes
 
-- **Task :test UP-TO-DATE** nghĩa là *cả task* được bỏ qua.
-- **JUnit test skipped/disabled** nghĩa là *một test case* bị bỏ qua bởi framework/annotation/filter, ngay cả khi task :test có thể vẫn thực thi những test khác.
-- **Task :test FAILED** có thể do một test assertion fail, hoặc do môi trường khiến worker JVM không khởi chạy.
-- **Task :test FROM-CACHE** có thể khôi phục report chứa những test cases từng được đánh dấu skipped; nó không có nghĩa framework mới quyết định skip các case ấy.
+- **Task :test UP-TO-DATE** means the *entire task* was skipped.
+- **JUnit test skipped/disabled** means *one test case* was skipped by the framework/annotation/filter, even while `:test` itself executed other tests.
+- **Task :test FAILED** can stem from a test assertion failure or from an environment issue preventing the worker JVM from starting.
+- **Task :test FROM-CACHE** can restore a report containing previously skipped test cases; it does not mean the framework newly decided to skip them.
 
-Tầng task và tầng individual test case là **hai cấp khác nhau**.
+Task level and individual test-case level are **two different layers**.
 
-## 4. Ba nhóm cờ CLI dễ nhầm
+## 4. Three Easily Confused CLI Flag Groups
 
-### 4.1. --build-cache và --no-build-cache
+### 4.1. `--build-cache` and `--no-build-cache`
 
 ~~~bash
 ./gradlew test --build-cache
 ./gradlew test --no-build-cache
 ~~~
 
-- **--build-cache** cho phép cache lookup/store nếu task cacheable và eligible.
-- **--no-build-cache** tắt task output cache lookup/store cho invocation.
+- **--build-cache** enables cache lookup/store if the task is cacheable and eligible.
+- **--no-build-cache** disables task output cache lookup/store for this invocation.
 
-Nhưng:
+However:
 
 ~~~bash
 ./gradlew test --no-build-cache
 ~~~
 
-**KHÔNG đảm bảo test chạy lại.** Nếu inputs/outputs local không đổi, task vẫn có thể **UP-TO-DATE**. Đây là một trong những nhầm lẫn phổ biến nhất.
+**DOES NOT guarantee tests re-run.** If local inputs and outputs are unchanged, the task can still be **UP-TO-DATE**. This is one of the most common misconceptions.
 
-### 4.2. --rerun-tasks
+### 4.2. `--rerun-tasks`
 
 ~~~bash
 ./gradlew test --rerun-tasks
 ~~~
 
-Theo Gradle CLI, **--rerun-tasks** buộc các tasks trong task graph của invocation chạy lại, bỏ qua up-to-date checks và build cache lookup tương ứng. Điều này cũng ảnh hưởng **task dependencies của :test**, ví dụ compileJava/compileTestJava, nên có thể tốn thời gian hơn mong đợi.
+Per the Gradle CLI, **--rerun-tasks** forces tasks in the invocation's task graph to re-run, bypassing up-to-date checks and build cache lookups. This also affects **task dependencies of `:test`**, such as `compileJava`/`compileTestJava`, so it can take longer than expected.
 
-**Giới hạn:** Nó không biến task bị disabled/onlyIf false thành enabled, không tạo test classes khi source set rỗng, không vượt qua test filters hay --test-dry-run, và không sửa lỗi test framework missing. Vì vậy đây là cờ mạnh để **bắt Gradle xử lý lại task**, nhưng phải kiểm chứng có test cases được chạy thật.
+**Limitations:** it does not re-enable a disabled or `onlyIf { false }` task, does not create test classes in an empty source set, does not bypass test filters or `--test-dry-run`, and does not fix missing test frameworks. Thus it is a strong flag to **force Gradle to re-execute tasks**, while you still must verify test cases ran.
 
-Để biểu đạt rõ ràng và tránh cache gây nhiễu trong bài thực hành:
+To express intent clearly and avoid cache interference in hands-on practice:
 
 ~~~bash
 ./gradlew test --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-**--no-build-cache** trong câu lệnh này là phần diễn đạt ý định và hỗ trợ quan sát, còn --rerun-tasks tự nó đã bỏ qua những cơ chế tối ưu task outputs cần thiết theo CLI Gradle hiện hành.
+**--no-build-cache** here clarifies intent and aids observation, while `--rerun-tasks` already bypasses normal task output optimizations in current Gradle CLI.
 
-### 4.3. --rerun của một task (nếu phiên bản Gradle hỗ trợ)
+### 4.3. Task-Specific `--rerun` (If Supported by Your Gradle Version)
 
-Gradle hiện hành có **built-in task option --rerun** dùng với task cụ thể:
+Current Gradle has a **built-in task option `--rerun`** scoped to a specific task:
 
 ~~~bash
 ./gradlew test --rerun
 ~~~
 
-Nó giúp ép **task test** chạy lại mà không buộc mọi task dependency cùng rerun như --rerun-tasks. Hãy kiểm tra bản Gradle của bạn bằng:
+It forces only the **`test` task** to re-run without forcing every dependency task to re-run like `--rerun-tasks`. Check your Gradle version with:
 
 ~~~bash
 ./gradlew help --task test
 ~~~
 
-Nếu Gradle Wrapper/CLI không hỗ trợ --rerun cho task, dùng **--rerun-tasks** hoặc chiến lược cấu hình phù hợp; đừng suy rằng mọi phiên bản Gradle cũ có cùng task option này.
+If your Gradle Wrapper/CLI does not support task `--rerun`, use **--rerun-tasks** or an appropriate configuration strategy; do not assume every older Gradle release supports this option.
 
-### 4.4. clean không chắc là một lượt test execution mới
+### 4.4. `clean` Does Not Guarantee a Fresh Test Execution
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew clean test --build-cache
 ~~~
 
-xóa build outputs local rồi chạy test. Nhưng nếu cache chứa kết quả cùng input fingerprint, :test **có thể FROM-CACHE**. Do đó câu “đã clean rồi chắc chắn test chạy thật” là **sai khi bật build cache**.
+deletes local build outputs and runs `test`. Yet if the cache holds an entry matching the same input fingerprint, `:test` **can still hit `FROM-CACHE`**. Therefore, “I ran `clean`, so tests definitely ran for real” is **false when the build cache is enabled**.
 
-So sánh:
+Comparison:
 
-| Câu lệnh | Có thể UP-TO-DATE? | Có thể FROM-CACHE? | Có thể thực thi JUnit thực? |
+| Command | Can be `UP-TO-DATE`? | Can be `FROM-CACHE`? | Can execute real JUnit? |
 |---|---|---|---|
-| ./gradlew test | Có | Có nếu cache được bật qua settings | Có nếu task cần chạy |
-| ./gradlew test --no-build-cache | Có | Không | Có nếu không up-to-date/skip |
-| ./gradlew clean test --build-cache | Thường không giữ local test outputs sau clean | **Có** | Có nếu cache miss |
-| ./gradlew clean test --no-build-cache | Không dựa trên outputs local cũ đã xóa | Không | **Có** nếu task có tests và không bị skip/dry-run |
-| ./gradlew test --rerun-tasks | Không dùng normal up-to-date shortcut | Không dùng normal cache shortcut | **Có** nếu task hợp lệ và test cases được chọn |
-| ./gradlew test --rerun | Không dùng normal shortcut cho task test (nếu hỗ trợ) | Không dùng cache shortcut cho task test | **Có** nếu task hợp lệ và test cases được chọn |
+| `./gradlew test` | Yes | Yes if cache is enabled via settings | Yes if task needs to run |
+| `./gradlew test --no-build-cache` | Yes | No | Yes if not up-to-date/skipped |
+| `./gradlew clean test --build-cache` | Usually no local test outputs retained after clean | **Yes** | Yes on cache miss |
+| `./gradlew clean test --no-build-cache` | Does not rely on deleted local outputs | No | **Yes** if task has tests and isn't skipped/dry-run |
+| `./gradlew test --rerun-tasks` | Bypasses normal up-to-date shortcut | Bypasses normal cache shortcut | **Yes** if valid and test cases selected |
+| `./gradlew test --rerun` | Bypasses normal shortcut for `test` (if supported) | Bypasses cache shortcut for `test` | **Yes** if valid and test cases selected |
 
-Các từ “thường”, “có thể” quan trọng: outcomes còn phụ thuộc plugin, test source, skipped tasks, cache policy và inputs khác. Đối với **ý định chạy lại tests**, --rerun-tasks hoặc --rerun trên task cụ thể rõ nghĩa hơn clean.
+Words like “usually” and “can” matter: outcomes also depend on plugins, test sources, skipped tasks, cache policies, and other inputs. For the **intent of re-running tests**, `--rerun-tasks` or task-specific `--rerun` expresses intent better than `clean`.
 
-## 5. Bài lab Java 17 và JUnit 5: ba lượt chạy, ba kết quả khác nhau
+## 5. Java 17 and JUnit 5 Lab: Three Runs, Three Different Outcomes
 
-Bài lab độc lập, dùng **Gradle Groovy DSL + Java 17 + JUnit Jupiter 5**. Nó tạo **hai test cases**, mỗi case in một marker chỉ khi test method thực thi. Chúng ta sẽ dùng task outcome để biết marker đó thuộc lượt chạy hiện tại hay chỉ tồn tại trong report cũ.
+A standalone lab using **Gradle Groovy DSL + Java 17 + JUnit Jupiter 5**. It creates **two test cases**, each printing a marker only when the test method executes. We will use task outcomes to tell whether that marker came from the current run or merely survived in an older report.
 
-### 5.1. Yêu cầu và cấu trúc
+### 5.1. Requirements and Structure
 
-Cần:
-- JDK 17 hoặc Java 17 toolchain có sẵn hoặc được provision.
-- Gradle Wrapper tương thích với JDK 17.
-- Kết nối Maven Central khi cache chưa có JUnit libraries.
-- Không cần database, Docker hay external API.
+Required:
+- JDK 17 or a Java 17 toolchain available or provisioned.
+- Gradle Wrapper compatible with JDK 17.
+- Maven Central access when JUnit libraries are not yet cached.
+- No database, Docker, or external API needed.
 
 ~~~text
 gradle-test-cache-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                      # được tạo bằng Gradle Wrapper
+├── gradlew                      # generated via Gradle Wrapper
 ├── gradlew.bat
 ├── gradle/wrapper/...
 └── src/
@@ -327,17 +327,17 @@ gradle-test-cache-lab/
     └── test/java/demo/CalculatorTest.java
 ~~~
 
-Nếu chưa có Wrapper, dùng một Gradle đã cài tương thích chạy **gradle wrapper** từ project root, sau đó sử dụng ./gradlew hoặc .\gradlew.bat.
+If no Wrapper exists yet, run **gradle wrapper** from the project root using a compatible installed Gradle, then use `./gradlew` or `.\gradlew.bat`.
 
-### 5.2. settings.gradle
+### 5.2. `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'gradle-test-cache-lab'
 ~~~
 
-Không cần pluginManagement hoặc một subproject khác cho bài lab, vì java là core plugin và JUnit là test library trên dependency classpath, không phải Gradle plugin cần resolve bằng plugins DSL.
+No `pluginManagement` or subprojects are needed for the lab, because `java` is a core plugin and JUnit is a test library on the dependency classpath rather than a Gradle plugin resolved via the `plugins` DSL.
 
-### 5.3. build.gradle hoàn chỉnh
+### 5.3. Complete `build.gradle`
 
 ~~~groovy
 plugins {
@@ -359,7 +359,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 dependencies {
-    // Đồng bộ version giữa JUnit Jupiter và JUnit Platform.
+    // Align versions across JUnit Jupiter and JUnit Platform.
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -369,7 +369,7 @@ tasks.named('test', Test) {
     useJUnitPlatform()
 
     testLogging {
-        // Log events chỉ được tạo khi test framework chạy thật.
+        // Log events are generated only when the test framework runs for real.
         events 'started', 'passed', 'skipped', 'failed'
         showStandardStreams = true
         exceptionFormat 'full'
@@ -377,19 +377,19 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**Đọc từng phần:**
-- id 'java' tự tạo sourceSet test và task test kiểu Test.
-- testImplementation dùng **JUnit BOM 5.10.2** để đồng bộ JUnit components.
-- junit-jupiter cung cấp API/engine JUnit Jupiter qua dependencies.
-- junit-platform-launcher có trong testRuntimeClasspath để Gradle chạy JUnit Platform.
-- useJUnitPlatform() bật JUnit Platform cho task.
-- testLogging.events và showStandardStreams đưa **test event/console output mới** lên Gradle console khi tests thực thi.
-- Không đặt options hoặc callback tạo random seed/time nhằm đảm bảo bài lab deterministic.
-- **Build cache bật/tắt bằng CLI** trong từng phép thử; build.gradle không ép org.gradle.caching=true.
+**Reading each part:**
+- `id 'java'` creates the `test` source set and `test` task of type `Test`.
+- `testImplementation` uses **JUnit BOM 5.10.2** to align JUnit components.
+- `junit-jupiter` supplies the JUnit Jupiter API/engine via dependencies.
+- `junit-platform-launcher` sits on `testRuntimeClasspath` so Gradle can launch JUnit Platform.
+- `useJUnitPlatform()` enables JUnit Platform for the task.
+- `testLogging.events` and `showStandardStreams` surface **fresh test events and console output** on Gradle's console when tests run.
+- No options or callbacks introduce random seeds or wall-clock time so the lab stays deterministic.
+- **Build cache is toggled via CLI** in each experiment; `build.gradle` does not force `org.gradle.caching=true`.
 
-**Lưu ý phiên bản:** JUnit 5.10.2 là một version phát hành thực, phù hợp cho ví dụ. Nếu tổ chức đã chuẩn hóa JUnit phiên bản khác, hãy dùng BOM/version tương ứng và kiểm thử. Không trộn JUnit Jupiter mới với JUnit Platform launcher cũ mà không có lý do.
+**Version note:** JUnit `5.10.2` is a real published release suited for this example. If your organization standardizes on another JUnit version, use its corresponding BOM/version and test it. Do not mix newer JUnit Jupiter with an older JUnit Platform launcher without justification.
 
-### 5.4. Code ứng dụng: Calculator.java
+### 5.4. Application Code: `Calculator.java`
 
 **src/main/java/demo/Calculator.java**
 
@@ -410,9 +410,9 @@ public final class Calculator {
 }
 ~~~
 
-Mã dùng Java 17 hợp lệ, không có truy cập external services. Math.addExact(int,int) thuộc JDK và có thể ném ArithmeticException nếu overflow; với input 2 và 3 không có overflow.
+Valid Java 17 code with no external service calls. `Math.addExact(int,int)` comes from the JDK and throws `ArithmeticException` on overflow; inputs 2 and 3 do not overflow.
 
-### 5.5. Hai bài kiểm thử: CalculatorTest.java
+### 5.5. Two Tests: `CalculatorTest.java`
 
 **src/test/java/demo/CalculatorTest.java**
 
@@ -439,23 +439,23 @@ class CalculatorTest {
 }
 ~~~
 
-Trong một **lần thực thi JUnit thật**, hai marker sau do test methods in ra:
+During a **real JUnit execution**, the test methods print these two markers:
 
 ~~~text
 TEST_EXECUTED=addsTwoNumbers
 TEST_EXECUTED=labelsNumber
 ~~~
 
-**Thứ tự không được bảo đảm**; JUnit 5 có thứ tự test method riêng, và một số cấu hình parallelism có thể làm output interleave. Mỗi marker là bằng chứng **bên trong lần test execution tạo ra nó**, nhưng marker cũng có thể tồn tại trong file report/cache sau này. Do đó đừng mở XML cũ rồi coi marker trong XML là bằng chứng tests vừa chạy hôm nay.
+**Ordering is not guaranteed**; JUnit 5 has its own method ordering, and parallel configurations can interleave output. Each marker is evidence **within the test execution that emitted it**, though the marker string can also remain inside report/cache files afterward. Never open an old XML file and treat its marker as proof tests ran today.
 
-JUnit assertions được viết cố định:
-- add(2,3) trả 5.
-- label(5) trả "v=5".
-- Cả hai test cases pass nếu Calculator.java đúng như trên.
+JUnit assertions are fixed:
+- `add(2,3)` returns 5.
+- `label(5)` returns `"v=5"`.
+- Both test cases pass when `Calculator.java` matches the code above.
 
-### 5.6. Lượt 1 — build baseline và tạo cache entry
+### 5.6. Run 1 — Baseline Build and Populating the Cache
 
-Chạy từ project root trên Linux/macOS:
+Run from the project root on Linux/macOS:
 
 ~~~bash
 ./gradlew clean test --build-cache --console=plain
@@ -467,129 +467,127 @@ Windows PowerShell:
 .\gradlew.bat clean test --build-cache --console=plain
 ~~~
 
-Mục tiêu:
-1. Xóa outputs cũ của project.
-2. Compile Java source và test classes.
-3. Thực thi task test bằng JUnit Platform.
-4. Với build cache được bật, Gradle **có thể lưu** outputs của cacheable tasks nếu đủ điều kiện.
+Objectives:
+1. Delete old project outputs.
+2. Compile Java sources and test classes.
+3. Execute the `test` task via JUnit Platform.
+4. With build cache enabled, Gradle **can store** outputs of eligible cacheable tasks.
 
-Nếu cache trước đó đã có một entry hoàn toàn tương thích, **ngay ở lượt 1** task vẫn có thể **FROM-CACHE**, không thực thi tests. Bởi vậy muốn chứng minh lượt 1 thực thi thật, phải **đọc task :test outcome**; nếu là FROM-CACHE, chuyển sang lệnh ép run dưới đây để tạo một lượt thực sự.
-
-Câu lệnh đảm bảo bỏ qua normal cache/up-to-date shortcuts để có lượt thực thi tạo baseline:
+If an older run already populated a compatible entry in the cache, **even Run 1** can hit **FROM-CACHE** without running tests. Therefore, to prove Run 1 actually executed, **read the `:test` task outcome**; if it is `FROM-CACHE`, use the forced-run command below to establish a fresh baseline execution:
 
 ~~~bash
 ./gradlew test --rerun-tasks --build-cache --console=plain
 ~~~
 
-Với test sources/classpath hợp lệ và không có skip/dry-run, Gradle sẽ thực thi test methods. Vì --build-cache bật, kết quả thực thi có thể được lưu vào build cache theo điều kiện cacheability. Tuy nhiên, **không bảo đảm mọi cache policy đều cho phép lưu**, nên phần lượt FROM-CACHE cần kiểm tra outcome chứ không đoán.
+With valid test sources/classpath and no skip/dry-run flags, Gradle executes the test methods. Because `--build-cache` is enabled, execution outputs can be stored into the build cache per cacheability conditions. However, **not every cache policy permits storing**, so verify the outcome on the `FROM-CACHE` run rather than guessing.
 
-Ở lần test thực thi, console có testLogging events và các marker:
-- TEST_EXECUTED=addsTwoNumbers
-- TEST_EXECUTED=labelsNumber
+During actual execution, the console displays `testLogging` events and both markers:
+- `TEST_EXECUTED=addsTwoNumbers`
+- `TEST_EXECUTED=labelsNumber`
 
-**Không khẳng định toàn bộ log Task :compileJava hoặc Task :test có thứ tự/định dạng giống nhau trên mọi Gradle/JDK.**
+**Do not assume `Task :compileJava` or `Task :test` logs have identical order or formatting across all Gradle/JDK versions.**
 
-### 5.7. Lượt 2 — chạy không sửa gì, thường UP-TO-DATE
+### 5.7. Run 2 — Re-Running Without Edits, Usually `UP-TO-DATE`
 
 ~~~bash
 ./gradlew test --build-cache --console=plain
 ~~~
 
-Nếu không có inputs/outputs thay đổi và lượt trước thành công:
+With unchanged inputs/outputs after a passing prior run:
 
 ~~~text
 > Task :test UP-TO-DATE
 ~~~
 
-Ở lượt này **không có lần gọi mới tới CalculatorTest.addsTwoNumbers hoặc labelsNumber**. Hai marker test method không được in bởi một JUnit process mới; nếu bạn vẫn tìm thấy marker trong XML/HTML từ lượt trước, đó là **dữ liệu được lưu lại**.
+In this run **no fresh calls were made to `CalculatorTest.addsTwoNumbers` or `labelsNumber`**. Those two markers were not printed by a new JUnit process; if you still find the markers inside XML/HTML from the prior run, that is **retained data**.
 
-**Chẩn đoán đúng:** UP-TO-DATE không có nghĩa Test task bị Gradle bỏ sót. Nó cho biết Gradle đã tối ưu bằng cách dùng trạng thái output local, phù hợp với input mà Gradle đã theo dõi.
+**Proper diagnosis:** `UP-TO-DATE` does not mean Gradle forgot the `Test` task. It shows Gradle optimized away execution by reusing valid local outputs matching tracked inputs.
 
-### 5.8. Lượt 3 — xóa outputs nhưng có thể FROM-CACHE
+### 5.8. Run 3 — Clearing Outputs Yet Potentially `FROM-CACHE`
 
 ~~~bash
 ./gradlew clean test --build-cache --console=plain
 ~~~
 
-Nếu trước đó Gradle đã lưu một cache entry cho cùng test inputs, bạn có thể thấy:
+If Gradle previously stored a cache entry for those exact test inputs, you can observe:
 
 ~~~text
 > Task :test FROM-CACHE
 ~~~
 
-Đây là **cache hit**. Gradle phục hồi test outputs — bao gồm các kết quả dùng để tạo/hiển thị test reports — mà **không chạy JUnit methods trong lần invocation hiện tại**.
+This is a **cache hit**. Gradle restores test outputs — including data used to generate/view test reports — without **executing JUnit methods in the current invocation**.
 
-Nếu thay vào đó thấy:
+If instead you see:
 
 ~~~text
 > Task :test
 ~~~
 
-thì có thể là **cache miss** hoặc cache policy không cho tái sử dụng, và task đã thực thi thật. Điều đó không làm bài lab sai; chính sự khác nhau của task outcome là điều cần quan sát.
+that indicates a **cache miss** or a cache policy disallowing reuse, so the task executed for real. That does not break the lab; observing the different task outcomes is the point.
 
-Các lý do cache miss có thể gồm:
-- Không có cache entry tương ứng.
-- Build cache không thực sự bật hoặc policy không cho đọc/write.
-- Input fingerprint đổi (JDK/toolchain/test classes/runtime dependencies/JVM options).
-- Task/plugin có cấu hình không cacheable.
-- Cache entry bị xóa/evicted hoặc không tương thích với môi trường.
-- Test task có inputs chứa thông tin không relocatable theo cấu hình đang dùng.
+Possible reasons for a cache miss include:
+- No matching cache entry exists yet.
+- Build cache is not actually enabled or policy forbids read/write.
+- Input fingerprint changed (JDK/toolchain, test classes, runtime dependencies, or JVM options).
+- Task/plugin configured in a non-cacheable way.
+- Cache entry was evicted/deleted or incompatible with the environment.
+- `Test` task inputs contain non-relocatable paths under the current setup.
 
-**Không ép bài thực hành phải xuất FROM-CACHE bằng cách tự giả mạo log.** Khi một cache hit chưa xuất hiện, hãy nêu thực tế là cache miss và kiểm tra logs.
+**Never fake logs to force the lab to show `FROM-CACHE`.** When a cache hit does not occur, note the cache miss and inspect logs.
 
-### 5.9. Lượt 4 — buộc kiểm thử thực sự chạy lại
+### 5.9. Run 4 — Forcing Tests to Actually Re-Execute
 
 ~~~bash
 ./gradlew test --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-Kỳ vọng:
-- :test không UP-TO-DATE.
-- :test không FROM-CACHE.
-- JUnit Platform chạy hai test methods nếu không có điều kiện skip/dry-run.
-- Console có sự kiện passed và hai marker in **trong invocation hiện tại**.
-- Assertions pass; BUILD SUCCESSFUL.
+Expected:
+- `:test` is not `UP-TO-DATE`.
+- `:test` is not `FROM-CACHE`.
+- JUnit Platform runs both test methods unless skipped or in dry-run.
+- Console shows `passed` events and both markers printed **in the current invocation**.
+- Assertions pass; `BUILD SUCCESSFUL`.
 
-Đây là cách trả lời yêu cầu **“Tôi muốn chạy lại test bây giờ, không dùng kết quả cũ”**. Có thể thay bằng --rerun của task test nếu Gradle version hỗ trợ; ưu điểm là không buộc các task dependencies compile lại cùng lúc.
+This answers **“I want to re-run tests right now without reusing old results”**. You can use `--rerun` on the `test` task if supported by your Gradle version, avoiding recompiling upstream dependencies at the same time.
 
-**Vấn đề chi phí:** --rerun-tasks có thể buộc compileJava/compileTestJava và tasks liên quan chạy lại, không chỉ test. Trên repo lớn, hãy cân nhắc --rerun task option, chia riêng unit/integration suite hoặc cơ chế CI thích hợp. Đừng đánh đổi thời gian vô điều kiện khi một cache hit hợp lệ đã đáp ứng mục tiêu.
+**Cost consideration:** `--rerun-tasks` forces `compileJava`, `compileTestJava`, and other upstream tasks to re-run too, not just `test`. In large repositories, prefer the task-level `--rerun` option, split unit/integration suites, or use targeted CI policies instead of throwing away valid cache hits everywhere unconditionally.
 
-### 5.10. Bảng các lượt chạy
+### 5.10. Summary Table of Runs
 
-| Lượt | Câu lệnh (điểm khác chính) | :test outcome thường thấy | JUnit methods chạy trong lượt đó? |
+| Run | Command (key difference) | Typical `:test` outcome | Did JUnit methods run in this turn? |
 |---|---|---|---|
-| 1 | clean test --build-cache | Executed khi cache miss; có thể FROM-CACHE nếu entry đã tồn tại | Chỉ khi executed |
-| 1b | test --rerun-tasks --build-cache | Executed | Có, nếu tests được chọn |
-| 2 | test --build-cache, không đổi inputs | UP-TO-DATE | Không |
-| 3 | clean test --build-cache | FROM-CACHE nếu key khớp/entry có; nếu không thì executed | Không khi FROM-CACHE; có khi executed |
-| 4 | test --rerun-tasks --no-build-cache | Executed | Có, nếu tests được chọn |
+| 1 | `clean test --build-cache` | Executed on cache miss; may be `FROM-CACHE` if entry exists | Only when executed |
+| 1b | `test --rerun-tasks --build-cache` | Executed | Yes, if tests selected |
+| 2 | `test --build-cache`, unchanged inputs | `UP-TO-DATE` | No |
+| 3 | `clean test --build-cache` | `FROM-CACHE` on key/entry hit; else executed | No on `FROM-CACHE`; yes when executed |
+| 4 | `test --rerun-tasks --no-build-cache` | Executed | Yes, if tests selected |
 
-**Cần nhớ:** Sự khác biệt được kiểm tra ở **mỗi invocation cụ thể**. Không có một câu “./gradlew test luôn chạy tests” hoặc “build cache luôn có hit” áp dụng cho mọi project.
+**Remember:** Outcomes are verified per **specific invocation**. Neither “`./gradlew test` always runs tests” nor “build cache always hits” holds universally.
 
-## 6. Lệnh phân tích test results và xác nhận execution
+## 6. Commands to Inspect Test Results and Confirm Execution
 
-### 6.1. Xem Gradle Test task và các test events
+### 6.1. Viewing Gradle `Test` Task Details and Test Events
 
 ~~~bash
 ./gradlew test --console=plain --info
 ~~~
 
-Log --info có thể giúp:
-- Giải thích task UP-TO-DATE hay cache miss.
-- Hiển thị test worker execution khi thực sự chạy.
-- Cho biết selected test framework/task details theo Gradle version.
+`--info` logs help:
+- Explain why a task was `UP-TO-DATE` or missed the cache.
+- Show test worker execution when actually running.
+- Show selected test framework/task details per Gradle version.
 
-**Không phụ thuộc tuyệt đối vào một chuỗi log cụ thể** như "Starting process 'Gradle Test Executor ...'" vì output thay đổi theo Gradle version, test framework và log level. Hãy dùng task outcome và testLogging.events để có bằng chứng kết hợp.
+**Do not rely rigidly on one specific log string** like `"Starting process 'Gradle Test Executor ...'"` because exact wording varies across Gradle versions, test frameworks, and log levels. Combine task outcomes and `testLogging.events` as joint evidence.
 
-Nếu cần ép một lượt test có logs mới:
+To force a run with fresh logs:
 
 ~~~bash
 ./gradlew test --rerun-tasks --no-build-cache --console=plain --info
 ~~~
 
-### 6.2. Test reports
+### 6.2. Test Reports
 
-Gradle Java Test task thường xuất:
+The Gradle Java `Test` task typically writes:
 
 ~~~text
 build/reports/tests/test/index.html
@@ -597,9 +595,9 @@ build/test-results/test/TEST-demo.CalculatorTest.xml
 build/test-results/test/binary/...
 ~~~
 
-Khi có hai test cases pass, XML có thể chứa một testcase entry cho mỗi method và test suite counts tương ứng. Dùng report để biết **tests nào pass/fail/skipped**; dùng **task outcome** để biết report đó có được sinh ra bởi test execution mới hay có thể được reuse.
+When two test cases pass, XML contains a `testcase` entry per method along with suite counts. Read reports to learn **which tests passed/failed/skipped**; check **task outcomes** to verify whether the report was freshly produced or reused.
 
-Ví dụ nội dung **rút gọn để minh họa**, không phải XML nguyên văn do mọi JUnit/Gradle version sinh ra:
+**Abbreviated illustrative snippet**, not verbatim XML emitted by every JUnit/Gradle version:
 
 ~~~xml
 <testsuite name="demo.CalculatorTest" tests="2" failures="0" errors="0">
@@ -608,70 +606,70 @@ Ví dụ nội dung **rút gọn để minh họa**, không phải XML nguyên v
 </testsuite>
 ~~~
 
-**Cẩn thận:** Không dùng một XML report có tests="2" làm bằng chứng chắc chắn “hai tests chạy hôm nay”. Nếu FROM-CACHE, file XML vẫn có thể tồn tại và mang số liệu này.
+**Careful:** Never treat an XML report containing `tests="2"` as conclusive proof “two tests ran today”. Under `FROM-CACHE`, the XML file still exists with those exact numbers.
 
-### 6.3. Phải kết hợp hai trục bằng chứng
+### 6.3. Combine Two Axes of Evidence
 
-Một kết luận đáng tin gồm:
+A reliable conclusion requires:
 
-1. **Task :test không UP-TO-DATE/FROM-CACHE/SKIPPED/NO-SOURCE.**
-2. Invocation **không** dùng --dry-run hoặc --test-dry-run.
-3. Test execution thực sự được framework khởi chạy.
-4. Có **test events/results mới** từ invocation (started/passed/failed).
-5. Số test cases được chọn >0 và khớp phạm vi yêu cầu.
-6. CI/repository đúng branch, commit, JDK, task path và test framework.
-7. Không có test filter vô tình loại phần lớn test suite.
+1. **Task `:test` was not `UP-TO-DATE`/`FROM-CACHE`/`SKIPPED`/`NO-SOURCE`.**
+2. Invocation did **not** pass `--dry-run` or `--test-dry-run`.
+3. Test execution was actually launched by the framework.
+4. **Fresh test events/results** came from this invocation (`started`/`passed`/`failed`).
+5. Selected test case count > 0 and matches expected scope.
+6. CI/repository matches the right branch, commit, JDK, task path, and test framework.
+7. No test filter accidentally excluded most of the suite.
 
-Nếu yêu cầu chỉ là **kiểm tra build đã có kết quả test hợp lệ với inputs**, một cache hit có thể đủ. Nếu yêu cầu là **kiểm tra một môi trường sống ở thời điểm hiện tại**, thì phải ép thực thi và thiết kế test phù hợp với external state.
+If the goal is **verifying valid results exist for these inputs**, a cache hit can suffice. If the goal is **proving a live external system works right now**, force real execution and model external state appropriately.
 
-### 6.4. Timestamp không phải bằng chứng duy nhất
+### 6.4. File Timestamps Are Not Proof Alone
 
-Thời gian sửa file XML có thể thay đổi khi cache restore/copy; một report có timestamp mới không chứng minh JUnit @Test được gọi lại. Ngược lại, report có timestamp cũ vẫn có thể là output của build hợp lệ.
+XML modification timestamps can change when restoring or copying from cache; a fresh timestamp does not prove JUnit `@Test` methods ran again. Conversely, an older timestamp can still belong to a valid build output.
 
-**Nguồn chứng cứ mạnh hơn:** Task execution outcome + test framework events trong invocation + logs/report provenance. Khi có Build Scan/Develocity được phép, có thể kiểm tra task execution/cache outcomes trên giao diện phân tích build.
+**Stronger evidence:** Task execution outcome + test framework events within the invocation + logs/report provenance. When Build Scan/Develocity is available and permitted, inspect task execution and cache outcomes in the build analytics view.
 
-## 7. Test filtering và dry-run: task chạy nhưng tests có thực sự chạy?
+## 7. Test Filtering and Dry-Run: The Task Ran, Yet Did Tests Actually Run?
 
-### 7.1. Chỉ chạy một test case bằng --tests
+### 7.1. Running Only One Test Case via `--tests`
 
 ~~~bash
 ./gradlew test --tests "demo.CalculatorTest.addsTwoNumbers" --rerun-tasks --no-build-cache
 ~~~
 
-Với JUnit Platform và test class/method đúng như lab, command chỉ chọn **addsTwoNumbers**. Marker còn lại labelsNumber **không được in bởi test method mới** trong lượt đó.
+With JUnit Platform and the lab's class/method names, this selects only **addsTwoNumbers**. The other marker `labelsNumber` **is not printed by a fresh test method** in that run.
 
-Nếu lệnh không chọn đúng test (sai tên package, mismatch pattern hoặc phương thức không còn tồn tại), Gradle có thể báo **No tests found for given includes**, trừ khi build/plugin cấu hình cách xử lý khác.
+If the command selects nothing (wrong package, mismatched pattern, nonexistent method), Gradle usually fails with **No tests found for given includes**, unless build/plugin settings alter that behavior.
 
-**Không kết luận “toàn bộ suite pass”** khi chỉ chạy một test qua --tests. Cần kiểm tra pattern/filters trong CI, không chỉ task outcome.
+**Never claim “the whole suite passed”** after running one test with `--tests`. Audit CI patterns and filters, not just task outcomes.
 
-### 7.2. --test-dry-run
+### 7.2. `--test-dry-run`
 
-Gradle hỗ trợ test dry-run để mô phỏng test selection:
+Gradle supports test dry-run to simulate test selection:
 
 ~~~bash
 ./gradlew test --test-dry-run
 ~~~
 
-Mục đích là biết test cases nào **sẽ được chọn**; phương thức @Test **không được thực thi thực sự**. Gradle có thể tạo reports cho các tests được chọn theo chế độ mô phỏng. Không dùng kết quả ấy làm một lượt verification thật.
+The purpose is seeing which test cases **would be selected**; `@Test` bodies **are not actually executed**. Gradle can still emit simulated reports for selected tests. Never treat those as real verification.
 
-### 7.3. --dry-run (Gradle task dry run)
+### 7.3. `--dry-run` (Gradle Task Dry Run)
 
 ~~~bash
 ./gradlew test --dry-run
 ~~~
 
-Gradle liệt kê task graph nhưng **không thực thi task actions**. Nó không chứng minh tests đã chạy. Đừng nhầm --dry-run (task execution simulation) với --test-dry-run (mô phỏng test execution/selection của Test task).
+Gradle prints the task graph without **executing task actions**. It does not prove tests ran. Do not confuse `--dry-run` (task-execution simulation) with `--test-dry-run` (simulating test selection/execution inside a `Test` task).
 
-### 7.4. @Disabled, assumptions và skipped test cases
+### 7.4. `@Disabled`, Assumptions, and Skipped Test Cases
 
-JUnit Jupiter có thể dùng:
+JUnit Jupiter supports:
 
 ~~~java
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 class ExampleTest {
-    @Disabled("Chưa có môi trường test")
+    @Disabled("Test environment not ready yet")
     @Test
     void notExecuted() {
         throw new AssertionError("Should not run");
@@ -679,16 +677,16 @@ class ExampleTest {
 }
 ~~~
 
-Đây là **snippet minh họa**, không phải file thứ ba của lab. Nếu Test task được thực thi và một method bị @Disabled, method đó không được gọi; Gradle report có thể đánh dấu test case **skipped**, trong khi task :test vẫn executed và các test cases khác vẫn pass.
+This is an **illustrative snippet**, not a third file in the lab. If the `Test` task runs and a method is marked `@Disabled`, that method is not invoked; Gradle reports can mark the test case **skipped**, while `:test` itself executed and other test cases still passed.
 
-Phân biệt:
-- **Task skipped**: cả Test task không chạy.
-- **Test skipped**: JUnit framework bỏ qua một hoặc nhiều cases.
-- **Task FROM-CACHE**: JUnit framework không chạy mới, dù report có thể chứa skipped case cũ.
+Distinguish:
+- **Task skipped**: the entire `Test` task did not execute.
+- **Test skipped**: the JUnit framework skipped one or more cases.
+- **Task `FROM-CACHE`**: the JUnit framework did not run newly, though the restored report may list previously skipped cases.
 
-### 7.5. Task enabled/onlyIf và -x test
+### 7.5. Task `enabled`/`onlyIf` and `-x test`
 
-Trong build.gradle có thể có:
+A `build.gradle` might contain:
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -698,47 +696,47 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Đây là **snippet minh họa**; khi chạy -PskipTests, task có thể SKIPPED dù dùng --rerun-tasks. Nếu build dùng **test.enabled = false** hoặc lệnh **-x test**, việc ép rerun cũng không làm tests tự chạy.
+This is an **illustrative snippet**; passing `-PskipTests` causes the task to be `SKIPPED` even with `--rerun-tasks`. Similarly, with `test.enabled = false` or `-x test`, forcing a rerun does not make tests run.
 
-**Không đưa snippet onlyIf trên vào lab gốc nếu bạn muốn chứng minh rerun tests**, vì nó tạo thêm điều kiện skip và có thể gây hiểu nhầm.
+**Do not add that `onlyIf` snippet into the base lab if your goal is demonstrating rerun tests**, as it introduces an extra skip condition that can cause confusion.
 
-## 8. Tại sao build cache an toàn cho unit tests nhưng cần cảnh giác với integration tests?
+## 8. Why Is the Build Cache Safe for Unit Tests Yet Risky for Integration Tests?
 
-### 8.1. Unit tests deterministic
+### 8.1. Deterministic Unit Tests
 
-Ví dụ lab CalculatorTest:
-- Đầu vào luôn là 2,3 và 5.
-- Không gọi network/DB.
-- Không phụ thuộc đồng hồ hay random seed không cố định.
-- Không ghi file ngoài task outputs.
-- Cùng code/classpath/test runner tạo cùng kết quả.
+In the lab's `CalculatorTest`:
+- Inputs are always 2, 3, and 5.
+- No network or DB calls.
+- No clock or unseeded random dependencies.
+- No files written outside task outputs.
+- Same code, classpath, and test runner yield identical results.
 
-Một cache hit có thể có ý nghĩa: **những test cases deterministic này đã được xác thực trước đó với inputs tương đương**, và cache result đã được lưu. Gradle có thể tránh chạy lại để tiết kiệm CI time.
+A cache hit means **these deterministic tests were already verified against equivalent inputs**, and the cached results were stored. Gradle avoids re-running them to save CI time.
 
-Tuy nhiên, kiểm thử cần đánh giá:
-- Mức độ đáng tin của shared cache.
-- Chính sách bắt buộc chạy lại trước release.
-- Các input môi trường có được Gradle biết hay không.
-- Có bị test flakiness che giấu bởi cached success không.
+Still evaluate:
+- Trustworthiness of the shared cache.
+- Release policies requiring fresh re-runs.
+- Whether environmental inputs are known to Gradle.
+- Whether cached successes might hide intermittent flakiness.
 
-### 8.2. Integration tests phụ thuộc trạng thái bên ngoài
+### 8.2. Integration Tests Depending on External State
 
-Ví dụ integration test:
-- Gọi API staging và kiểm tra availability.
-- Truy cập database đang có dữ liệu thay đổi.
-- Gửi message tới queue.
-- Kiểm tra chứng chỉ sắp hết hạn.
-- Đọc external service feature flag.
-- Kiểm tra throughput/performance theo thời điểm.
+Integration test examples:
+- Calling a staging API to check availability.
+- Querying a database with changing data.
+- Publishing a message to a queue.
+- Checking certificates nearing expiration.
+- Reading an external service feature flag.
+- Measuring live throughput/performance.
 
-Dù Java source **không đổi**, kết quả đúng có thể **đổi** theo external state. Nếu Test task output được cached từ hôm qua, CI hôm nay có thể nhận FROM-CACHE và **không kiểm tra staging mới**.
+Even when Java sources **do not change**, real outcomes can **change** with external state. If the `Test` task's output was cached yesterday, today's CI can receive `FROM-CACHE` and **fail to check today's staging environment**.
 
-Do đó, phải quyết định rõ:
-- Mục tiêu là **xác nhận deterministic code behavior**? Cache có thể phù hợp.
-- Mục tiêu là **đo trạng thái external system hiện tại**? Thường cần rerun thật.
-- Cần đánh dấu external state thành inputs? Chỉ khi có cách mô hình hóa đáng tin, không rò secrets và không làm cache key dễ biến động vô ích.
+Thus decide explicitly:
+- Goal is **verifying deterministic code behavior**? Caching fits well.
+- Goal is **probing a live external system right now**? Fresh execution is usually required.
+- Need to model external state as inputs? Only if modeled reliably without leaking secrets or creating excessively volatile cache keys.
 
-### 8.3. Time-dependent tests
+### 8.3. Time-Dependent Tests
 
 ~~~java
 @Test
@@ -748,7 +746,7 @@ void currentHourIsMorning() {
 }
 ~~~
 
-Đây là **anti-example** minh họa vì sao test phụ thuộc giờ thực có thể thay kết quả mà Gradle không thấy source/test inputs thay đổi. Đừng đưa loại test này vào suite deterministic. Cách tốt hơn là **inject Clock** hoặc một thời gian cố định vào code dưới test:
+This is an **anti-example** illustrating how real-clock tests can change validity without Gradle seeing any source/test input change. Keep such tests out of deterministic suites. Prefer **injecting `Clock`** or a fixed instant into code under test:
 
 ~~~java
 java.time.Clock fixed = java.time.Clock.fixed(
@@ -757,60 +755,60 @@ java.time.Clock fixed = java.time.Clock.fixed(
 );
 ~~~
 
-Khi code nhận Clock như dependency, unit test có thể kiểm chứng logic ở một thời điểm xác định và ổn định. Nếu mục tiêu thật là kiểm tra thời gian thực, dùng integration/monitoring task có chính sách rerun phù hợp.
+When code accepts `Clock` as a dependency, unit tests verify logic at a deterministic, stable point in time. If the real goal is monitoring live wall-clock behavior, use an integration/monitoring task with an explicit rerun policy.
 
-### 8.4. Randomness và concurrency
+### 8.4. Randomness and Concurrency
 
-Một test random không seed có thể fail không ổn định. Cache hit cho một lần PASS cũ không phát hiện flakiness mới. Với unit/property tests, dùng seed cố định hoặc log seed có thể tái hiện. Với stress/concurrency tests, cần phân biệt mục tiêu **độ ổn định qua nhiều lượt chạy** và **kiểm chứng deterministic output**.
+An unseeded random test can fail nondeterministically. A cache hit on an earlier PASS hides newly introduced flakiness. For unit/property tests, use fixed seeds or log seeds reproducibly. For stress/concurrency tests, distinguish **stability over repeated runs** from **verifying deterministic output**.
 
-Nếu muốn tìm flaky behavior, chủ động rerun nhiều lần theo policy, không dùng cache hit làm dữ liệu giả cho số lượt thử.
+To hunt flaky behavior, rerun intentionally many times per policy instead of treating cache hits as extra trial runs.
 
-### 8.5. Environment và secrets
+### 8.5. Environment Variables and Secrets
 
-Test có thể đọc System.getenv("API_TOKEN") hoặc environment variables khác ngay trong test worker process. Không mặc định Gradle ghi mọi environment variable mà test đọc vào cache key; nhiều yếu tố external không được mô hình hóa thành task input.
+A test can read `System.getenv("API_TOKEN")` or other environment variables inside the test worker process. Do not assume Gradle automatically includes every env var a test reads in the cache key; many external factors are not modeled as task inputs.
 
-Đừng in token/secret ra test logs chỉ để chứng minh chúng thay đổi. Nếu test phải dùng credentials, dùng CI secret storage, tách integration suite và cân nhắc policy không cache/luôn rerun với external service.
+Never print tokens or secrets into test logs just to prove they changed. When tests need credentials, use CI secret storage, separate the integration suite, and consider a no-cache/always-rerun policy for live services.
 
-## 9. Chính sách ép chạy lại cho một Test task
+## 9. Enforcing Re-Execution Policy for a `Test` Task
 
-### 9.1. Cách đơn giản nhất: CLI theo nhu cầu
+### 9.1. Simplest Approach: CLI on Demand
 
-Cho một lần chạy lại:
+Force a full rerun:
 
 ~~~bash
 ./gradlew test --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-Cho một lần chạy lại chỉ Task :test trên phiên bản hỗ trợ task --rerun:
+Force only `:test` on Gradle versions supporting task `--rerun`:
 
 ~~~bash
 ./gradlew test --rerun --no-build-cache --console=plain
 ~~~
 
-**Ưu điểm:** Không phải sửa build script thường xuyên chỉ để điều tra một lần; ý định rõ ràng trong CI log/command history.
+**Advantage:** avoids frequently modifying build scripts for one-off investigations; intent stays explicit in CI logs and command history.
 
-### 9.2. Không cache một loại test có external state
+### 9.2. Disabling Cache for a Suite Relying on External State
 
-Nếu mọi lần chạy **integrationTest** phải kiểm tra service đang sống, bạn có thể chủ động tắt caching của riêng task đó:
+If every run of **integrationTest** must probe live services, explicitly disable caching for that task alone:
 
 ~~~groovy
 tasks.named('integrationTest', Test) {
     outputs.doNotCacheIf(
-        'Integration tests phụ thuộc dịch vụ ngoài thay đổi'
+        'Integration tests depend on mutable external services'
     ) {
         true
     }
 }
 ~~~
 
-Đây là **snippet dành cho project đã đăng ký task integrationTest kiểu Test**, không thể chạy nguyên trong project chỉ có test task mặc định.
+This **snippet requires a project that already registers an `integrationTest` `Test` task**; it cannot run unmodified in a project with only the default `test` task.
 
-**Quan trọng:** Tắt **build cache** cho task **không tự tắt up-to-date checks**. Nếu muốn task luôn thực thi khi được yêu cầu, cần xử lý cả hai cơ chế, ví dụ:
+**Important:** disabling the **build cache** for a task **does not automatically disable up-to-date checks**. If the task must always run when requested, handle both mechanisms, e.g.:
 
 ~~~groovy
 tasks.named('integrationTest', Test) {
     outputs.doNotCacheIf(
-        'Phải kiểm tra trạng thái môi trường đang chạy'
+        'Must check live running environment state'
     ) {
         true
     }
@@ -821,73 +819,73 @@ tasks.named('integrationTest', Test) {
 }
 ~~~
 
-Cách này buộc task không được xem là up-to-date, đồng thời không dùng build cache cho task. Chỉ áp dụng với suites **thực sự có yêu cầu luôn chạy**; nếu áp rộng lên unit tests, bạn sẽ đánh mất nhiều tối ưu hợp lý. Và vẫn cần đảm bảo task có test classes, không bị disabled/onlyIf false/dry-run.
+This prevents the task from being marked up-to-date and prevents build cache reuse. Apply it only to suites that **genuinely must always execute**; applying it broadly to unit tests forfeits valid build speedups. You must still ensure the task has test classes and is not disabled, `onlyIf { false }`, or in dry-run.
 
-### 9.3. Custom integrationTest task là một task khác test
+### 9.3. A Custom `integrationTest` Task Is Different from `test`
 
-Trong build có source set integrationTest được đăng ký đúng, task có thể tên **integrationTest** thay vì **test**. Nếu chạy:
+In builds with an `integrationTest` source set properly registered, the task may be named **integrationTest** rather than **test**. Running:
 
 ~~~bash
 ./gradlew test --rerun-tasks
 ~~~
 
-đó là **unit-test task path**, không có nghĩa custom integrationTest cũng nằm trong task graph. Bạn cần chạy đúng task:
+targets the **unit-test task path** and does not put custom `integrationTest` into the graph. Run the right task:
 
 ~~~bash
 ./gradlew integrationTest --rerun-tasks --no-build-cache
 ~~~
 
-Hoặc tạo lifecycle dependency rõ ràng theo CI policy. Không dùng đường dẫn chung trong mọi repo nếu chúng có cách tổ chức test source sets khác nhau.
+Or define an explicit lifecycle dependency per CI policy. Never assume identical task paths across repos with different source-set conventions.
 
-### 9.4. Nếu CI cần cả cached và fresh suite
+### 9.4. When CI Needs Both Cached and Fresh Suites
 
-Một hướng thiết kế:
+A clean design:
 
-1. **Unit tests deterministic** chạy thường xuyên và cho phép build cache.
-2. **Integration tests/live smoke tests** có task riêng, thực thi với chính sách không reuse kết quả cũ.
-3. **Release gate** chạy lại các nhóm test bắt buộc bằng cờ hoặc task policy tương ứng.
-4. CI lưu **task outcomes** và **test reports**, để người review biết pass được tính từ cache hay fresh run.
-5. Khi kết quả fail, thu thập diagnostics/stacktraces; không bật cache để “làm xanh” lỗi.
+1. **Deterministic unit tests** run frequently with build caching allowed.
+2. **Integration tests / live smoke tests** have a separate task with a policy against reusing stale results.
+3. **Release gates** rerun mandatory groups via flags or task policies.
+4. CI archives **task outcomes** and **test reports** so reviewers see whether a pass came from cache or a fresh run.
+5. On failure, gather diagnostics/stack traces; never enable caching to “paint failures green”.
 
-Phân tách rõ ràng giúp tối ưu build time mà vẫn bảo đảm các kiểm tra cần tính tươi mới được thực thi.
+Clear separation optimizes build speed while ensuring checks needing freshness actually execute.
 
-## 10. Khi nào một cache hit thực sự được coi là hợp lệ?
+## 10. When Is a Cache Hit Actually Valid?
 
-Một cache hit chỉ có ý nghĩa nếu:
-- Test task được Gradle model hóa với inputs/outputs đúng.
-- Tests deterministic hoặc mọi yếu tố ảnh hưởng kết quả được biểu diễn thành inputs phù hợp.
-- Cache entry đến từ nguồn tin cậy theo chính sách tổ chức.
-- Cùng cache key thật sự biểu thị cùng task behavior.
-- Kết quả trước đó thành công và phù hợp với cách nhóm đánh giá tests.
-- Không có yêu cầu bắt buộc chạy lại vào thời điểm hiện tại.
+A cache hit is meaningful only when:
+- The `Test` task's inputs and outputs are accurately modeled for Gradle.
+- Tests are deterministic, or every factor affecting outcomes is represented as an input.
+- The cache entry came from a trusted source under organizational policy.
+- Equal cache keys truly imply identical task behavior.
+- The cached result succeeded and matches how the team evaluates tests.
+- There is no policy requiring fresh execution at the current moment.
 
-**Cache hit không phải gian lận.** Gradle được thiết kế để tránh những công việc lặp lại không cần thiết. Nhưng **cache hit không phải phép đo mới**; mọi báo cáo QA/CI phải mô tả đúng điều này.
+**A cache hit is not cheating.** Gradle is designed to skip redundant work. However, **a cache hit is not a fresh measurement**; QA/CI reporting must state this accurately.
 
-### 10.1. Task output cache không phải một bảng kết quả test vĩnh viễn
+### 10.1. Task Output Cache Is Not a Permanent Test Ledger
 
-Test failures/worker crashes không nên được “coi như thành công” từ cache. Gradle task output cache phục vụ những **outputs hợp lệ** và kiểm tra inputs; khi source/test behavior thay đổi ở input được theo dõi, cache key thay đổi và một cache hit không còn phù hợp.
+Test failures and worker crashes must never be “treated as passing” from cache. Gradle's task output cache serves **valid outputs** tied to inputs; when tracked source or test behavior changes, the cache key changes and the old hit no longer applies.
 
-Tuy nhiên, khi **external state không được mô hình hóa**, một cached PASS có thể che một lỗi môi trường mới. Đó là lý do integration/live tests cần policy khác.
+Still, when **external state is unmodeled**, a cached PASS can mask a broken environment. That is why integration/live suites require separate policies.
 
-### 10.2. Remote cache và QA gate
+### 10.2. Remote Cache and QA Gates
 
-Khi team dùng remote cache, test output của người khác/CI job khác có thể được dùng nếu Gradle xác định key phù hợp. Nếu yêu cầu kiểm toán là “commit này đã có kết quả test hợp lệ từ môi trường được tin cậy”, có thể chấp nhận với policy rõ. Nếu yêu cầu là “runner hiện tại đã thực sự gọi database staging”, cache hit **không đạt**.
+With a remote cache, test outputs produced by another developer or CI job can be reused if Gradle sees a matching key. If the audit requirement is “this commit has valid test results from a trusted build environment”, that can be acceptable under clear policy. If the requirement is “this runner actually hit the staging database”, a cache hit **does not qualify**.
 
-Đừng lấy cache result từ nguồn không đáng tin cho quy trình release quan trọng. Quản lý remote cache endpoints, quyền ghi/đọc, plugin versions và khả năng xác minh artifact/result theo chính sách supply chain.
+Never pull cached results from untrusted sources for critical release pipelines. Govern remote cache endpoints, read/write permissions, plugin versions, and artifact/result integrity under your supply-chain policy.
 
-### 10.3. Build cache khác test retry
+### 10.3. Build Cache Differs from Test Retry
 
-**Test retry** chạy lại một test case thất bại theo plugin/framework/policy để phân biệt flaky failures. **Build cache** không phải cơ chế retry: nó có thể **không chạy test case** và chỉ phục hồi kết quả PASS cũ.
+**Test retry** re-executes a failing test case per plugin/framework policy to distinguish flaky failures. **Build cache** is not a retry mechanism: it **skips running the test case** and restores an earlier PASS result.
 
-Cả hai có thể cùng có trong pipeline nhưng ý nghĩa thống kê khác nhau:
-- "Test retried twice" có nghĩa có thêm lượt test execution thật.
-- "Test FROM-CACHE" có nghĩa không có test execution mới trong lượt build ấy.
+Both can coexist in a pipeline, yet their statistical meanings differ:
+- “Test retried twice” means extra real test executions occurred.
+- “Test `FROM-CACHE`” means zero fresh test execution occurred in that build.
 
-Không đưa cache hit vào số lần “đã chạy lại để xác minh flakiness”.
+Never count a cache hit as “re-run to verify flakiness”.
 
-## 11. Xem log mà không tạo kết luận giả
+## 11. Reading Logs Without Drawing False Conclusions
 
-### 11.1. Một đoạn build log đúng cách đọc
+### 11.1. Reading a Cached Build Log Accurately
 
 ~~~text
 > Task :compileJava UP-TO-DATE
@@ -897,11 +895,11 @@ Không đưa cache hit vào số lần “đã chạy lại để xác minh flak
 BUILD SUCCESSFUL
 ~~~
 
-**Kết luận được phép:** Task :test không gọi lại framework trong lượt này; kết quả test được khôi phục. Có thể dùng report để thấy chúng từng pass.
+**Valid conclusion:** `:test` did not re-invoke the framework in this run; test results were restored. Reports can be inspected to confirm they passed previously.
 
-**Kết luận không được phép:** "Hai test methods vừa chạy lại và pass hôm nay."
+**Invalid conclusion:** “Two test methods just re-ran and passed today.”
 
-### 11.2. Log task thực thi thật
+### 11.2. Log of a Real Task Execution
 
 ~~~text
 > Task :test
@@ -909,24 +907,24 @@ CalculatorTest > addsTwoNumbers() PASSED
 CalculatorTest > labelsNumber() PASSED
 ~~~
 
-**Ví dụ minh họa**: testLogging format, cách Gradle nhóm console output và tên display của JUnit có thể thay đổi. Khi task executed và test events hiện diện trong **invocation hiện tại**, có cơ sở kết luận tests đã được chạy thật.
+**Illustrative example**: exact `testLogging` formatting, Gradle console grouping, and JUnit display names can vary. When the task executed and test events appear **within the current invocation**, you have solid grounds to conclude tests ran for real.
 
-Nếu bật showStandardStreams, có thể xem cả marker từ @Test. Nhưng **nếu bạn chỉ đọc log đã lưu từ invocation cũ**, marker không chứng minh lượt mới.
+With `showStandardStreams` enabled, you also see markers emitted by `@Test`. Yet **if you are reading an archived log from an old invocation**, those markers do not prove a fresh run.
 
-### 11.3. Task outcomes trong build scan
+### 11.3. Task Outcomes in Build Scans
 
-Trong môi trường có Gradle Build Scan/Develocity và được phép gửi metadata:
-- Xem từng task :test, :integrationTest, :app:test.
-- Xem outcome executed/up-to-date/from-cache.
-- Xem cache keys/cache hits/misses theo khả năng phiên bản.
-- So sánh test reports và performance.
-- Xem thông tin provenance/CI runner.
+In environments using Gradle Build Scan/Develocity with permitted metadata sharing:
+- Inspect `:test`, `:integrationTest`, and `:app:test` individually.
+- Check executed/`up-to-date`/`from-cache` outcomes.
+- Inspect cache keys, cache hits, and misses as supported by your version.
+- Compare test reports and performance.
+- Review provenance and CI runner details.
 
-Không cần cài plugin ngoài chỉ để hoàn thành bài lab; **--console=plain --info** đủ để học nguyên lý.
+No external plugins are needed to complete this lab; **--console=plain --info** suffices to learn the core mechanics.
 
-### 11.4. Đừng gộp toàn bộ multi-project test tasks
+### 11.4. Do Not Lump All Multi-Project Test Tasks Together
 
-Trong multi-project:
+In a multi-project build:
 
 ~~~text
 :core:test UP-TO-DATE
@@ -935,279 +933,279 @@ Trong multi-project:
 :integration:test SKIPPED
 ~~~
 
-Đây là bốn outcomes **khác nhau**, không thể gộp thành câu “all tests rerun”. Hãy báo cáo **theo task path** và số test cases executed ở từng task; task :app:test có thể thực thi trong khi các task khác chỉ reuse hoặc skip.
+These are four **distinct outcomes** and cannot be summarized as “all tests rerun”. Report **per task path** with executed test case counts for each task; `:app:test` may have executed while others reused or skipped.
 
-## 12. Các lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and How to Handle Them
 
-### Lỗi 1 — “BUILD SUCCESSFUL” nên chắc chắn mọi test đã chạy
+### Error 1 — “`BUILD SUCCESSFUL`, so all tests definitely ran”
 
-**Sai.** UP-TO-DATE/FROM-CACHE cho kết quả thành công mà không có test execution mới.
+**False.** `UP-TO-DATE`/`FROM-CACHE` yield success with no fresh test execution.
 
-**Cách sửa:** Đọc task outcome và xác minh test events cho invocation hiện tại. Khi cần fresh run, dùng --rerun-tasks/--rerun và đảm bảo tests không bị skip/dry-run.
+**Fix:** Read task outcomes and verify test events in the current invocation. When a fresh run is needed, use `--rerun-tasks`/`--rerun` and ensure tests are neither skipped nor dry-run.
 
-### Lỗi 2 — Thêm --no-build-cache nhưng test vẫn UP-TO-DATE
+### Error 2 — Added `--no-build-cache` Yet Tests Stay `UP-TO-DATE`
 
-**Nguyên nhân:** --no-build-cache chỉ tắt build cache, không tắt up-to-date checks.
+**Cause:** `--no-build-cache` disables only the build cache, not up-to-date checks.
 
-**Cách sửa:** Dùng --rerun-tasks hoặc task --rerun khi cần thực thi lại. Không cần xóa ~/.gradle/caches bằng tay.
+**Fix:** Use `--rerun-tasks` or task `--rerun` to force execution. Do not delete `~/.gradle/caches` manually.
 
-### Lỗi 3 — clean test --build-cache vẫn FROM-CACHE
+### Error 3 — `clean test --build-cache` Still Shows `FROM-CACHE`
 
-**Nguyên nhân:** clean xóa build outputs local nhưng build cache có kết quả tương thích.
+**Cause:** `clean` removes local build outputs while the build cache still holds a matching entry.
 
-**Cách sửa:** Nếu muốn tests chạy thật, dùng --rerun-tasks hoặc clean test --no-build-cache. Nếu muốn tận dụng cache thì FROM-CACHE là hành vi đúng.
+**Fix:** To run tests for real, use `--rerun-tasks` or `clean test --no-build-cache`. If cache reuse is desired, `FROM-CACHE` is expected behavior.
 
-### Lỗi 4 — Thấy XML tests=2 rồi ghi báo cáo “đã chạy lại hai tests”
+### Error 4 — Seeing `tests=2` in XML and Reporting “Re-ran two tests”
 
-**Nguyên nhân:** XML có thể là task output được phục hồi từ cache hoặc còn từ lần trước.
+**Cause:** XML may be a cached task output restored from cache or leftover from a prior run.
 
-**Cách sửa:** Kết hợp task outcome + test events của invocation hiện tại. XML phản ánh kết quả, không tự phản ánh thời điểm JUnit đã chạy.
+**Fix:** Combine task outcomes with current-invocation test events. XML records test outcomes, not when JUnit executed.
 
-### Lỗi 5 — Test task executed nhưng không có marker
+### Error 5 — `Test` Task Executed Yet No Markers Appeared
 
-**Nguyên nhân có thể:** Test logging ở mức không hiện standard streams; test filter loại case; test class không được phát hiện; JUnit engine/launcher thiếu; --test-dry-run; method bị @Disabled hoặc task failed trước khi tests chạy.
+**Possible causes:** Test logging level hides standard streams; test filter excluded the case; test class wasn't discovered; missing JUnit engine/launcher; `--test-dry-run`; `@Disabled` method; or task failed before tests launched.
 
-**Cách sửa:** Kiểm tra testLogging.showStandardStreams, --tests patterns, reports, framework deps và build arguments; đừng vội kết luận cached nếu task không FROM-CACHE.
+**Fix:** Check `testLogging.showStandardStreams`, `--tests` patterns, reports, framework dependencies, and build args; do not blame caching if the task was not `FROM-CACHE`.
 
-### Lỗi 6 — Test task NO-SOURCE
+### Error 6 — `Test` Task Reports `NO-SOURCE`
 
-**Nguyên nhân:** Không có compiled tests phù hợp cho task, source set/path sai hoặc test code chưa được compile.
+**Cause:** No compiled tests found for the task, wrong source set/path, or test code was not compiled.
 
-**Cách sửa:** Kiểm tra src/test/java, Java plugin, :compileTestJava, testClassesDirs và testClasspath. NO-SOURCE không phải cache hit.
+**Fix:** Check `src/test/java`, the Java plugin, `:compileTestJava`, `testClassesDirs`, and `testClasspath`. `NO-SOURCE` is not a cache hit.
 
-### Lỗi 7 — Tests bị SKIPPED mặc dù --rerun-tasks
+### Error 7 — Tests Still `SKIPPED` Despite `--rerun-tasks`
 
-**Nguyên nhân:** task disabled, onlyIf false, -x test hoặc custom điều kiện. --rerun-tasks không bỏ các điều kiện này.
+**Cause:** Task disabled, `onlyIf` false, `-x test`, or custom skip condition. `--rerun-tasks` does not override these conditions.
 
-**Cách sửa:** Xác định và sửa lý do skip. Đừng dựa vào --rerun-tasks như cách cưỡng ép mọi task bất chấp cấu hình.
+**Fix:** Identify and fix the skip reason. Do not expect `--rerun-tasks` to force every task regardless of configuration.
 
-### Lỗi 8 — Chạy --tests rồi công bố toàn bộ suite PASS
+### Error 8 — Running `--tests` and Declaring the Full Suite Passed
 
-**Nguyên nhân:** Filter chỉ chọn một class/method.
+**Cause:** The filter ran only one class or method.
 
-**Cách sửa:** Chạy full suite khi gate yêu cầu, đọc report số tests và logs pattern. --tests có ích để debug nhưng không phải bằng chứng toàn suite.
+**Fix:** Run the full suite when required by gates, and inspect report test counts and pattern logs. `--tests` aids debugging, not full-suite sign-off.
 
-### Lỗi 9 — CI integration test hôm nay PASS dù staging đang hỏng
+### Error 9 — CI Integration Test Passes Today Despite Broken Staging
 
-**Nguyên nhân có thể:** Integration task được phục hồi từ cache hoặc UP-TO-DATE vì external state không nằm trong inputs.
+**Possible cause:** The integration task was restored from cache or `UP-TO-DATE` because external state is outside declared inputs.
 
-**Cách sửa:** Tách live integration suite, tắt cache/up-to-date hoặc rerun chủ động, đồng thời thiết kế observability và môi trường test đáng tin.
+**Fix:** Separate live integration suites, disable cache/up-to-date or force reruns intentionally, and build reliable test observability and environments.
 
-### Lỗi 10 — --rerun-tasks rất chậm
+### Error 10 — `--rerun-tasks` Is Very Slow
 
-**Nguyên nhân:** Cờ ép **mọi task trong selected graph**, không chỉ test.
+**Cause:** The flag forces **every task in the selected graph** to rerun, not just tests.
 
-**Cách sửa:** Dùng task-specific --rerun nếu phiên bản hỗ trợ hoặc tổ chức tasks/pipeline riêng. Chỉ rerun khi thật sự cần, để unit tests tận dụng cache hợp lệ.
+**Fix:** Use task-specific `--rerun` if supported, or structure tasks and pipelines separately. Rerun only when truly needed so deterministic unit tests benefit from valid caching.
 
-### Lỗi 11 — Task FROM-CACHE nhưng remote cache đã bị xóa
+### Error 11 — Task Is `FROM-CACHE` Even After Remote Cache Was Cleared
 
-**Tình huống:** Một cache hit còn có thể lấy từ **local cache** dù remote cache không có entry. Tên FROM-CACHE không chỉ nguồn cụ thể.
+**Situation:** A cache hit can come from the **local cache** even if the remote cache has no entry. `FROM-CACHE` alone does not name the source.
 
-**Cách sửa:** Kiểm tra cache configuration/logs, đừng suy luận nguồn hit từ mỗi nhãn task.
+**Fix:** Inspect cache config/logs; do not infer hit source solely from the task outcome label.
 
-### Lỗi 12 — Lần đầu chạy lab đã FROM-CACHE
+### Error 12 — First Run of the Lab Already Showed `FROM-CACHE`
 
-**Nguyên nhân:** Cache entry phù hợp có sẵn từ build/runner khác, hoặc cùng workspace từng chạy task đó.
+**Cause:** A matching cache entry existed from an earlier build/runner, or the workspace ran that task previously.
 
-**Cách sửa:** Dùng --rerun-tasks --no-build-cache để tạo một lượt execution thật. Bài lab không yêu cầu giả mạo một cache miss.
+**Fix:** Use `--rerun-tasks --no-build-cache` for a real execution run. Never fabricate a cache miss in the lab.
 
-### Lỗi 13 — JUnit test fails nhưng Gradle vẫn báo cached PASS
+### Error 13 — JUnit Test Would Fail, Yet Gradle Still Reports Cached PASS
 
-**Nguyên nhân cần điều tra:** External state đã đổi nhưng không nằm trong declared inputs, test code/classpath thực tế không đổi, hoặc CI đang đọc report của task/commit khác.
+**Cause to investigate:** External state changed outside declared inputs, test code/classpath did not actually change, or CI read a report from another task/commit.
 
-**Cách sửa:** Rerun thật trên đúng code/environment, kiểm tra task path và inputs; sau đó tách tests không deterministic ra khỏi caching policy.
+**Fix:** Force a real rerun on the exact code and environment, check task paths and inputs, and remove nondeterministic tests from caching.
 
-### Lỗi 14 — Configuration cache reuse bị hiểu thành test reuse
+### Error 14 — Confusing Configuration Cache Reuse with Test Reuse
 
-**Nguyên nhân:** Dòng "Reusing configuration cache" thuộc **configuration phase**, không phải Test task output cache.
+**Cause:** `"Reusing configuration cache"` applies to the **configuration phase**, not the `Test` task output cache.
 
-**Cách sửa:** Quan sát **:test outcome** riêng. Configuration cache hit vẫn có thể đi cùng Test task executed hoặc UP-TO-DATE/FROM-CACHE.
+**Fix:** Inspect the **`:test` outcome** separately. A configuration cache hit can accompany either an executed `Test` task or `UP-TO-DATE`/`FROM-CACHE`.
 
-### Lỗi 15 — Đổi README nhưng :test không chạy lại
+### Error 15 — Editing `README` Does Not Re-Run `:test`
 
-**Nguyên nhân:** README thường không phải input của Java Test task.
+**Cause:** `README` is normally not an input to a Java `Test` task.
 
-**Cách sửa:** Đây là tối ưu hợp lý nếu tests không phụ thuộc README. Nếu test thật sự đọc file ấy, khai báo nó thành task input hoặc đổi kiến trúc để tránh dependency ẩn.
+**Fix:** This is a valid optimization if tests do not depend on `README`. If a test actually reads that file, declare it as a task input or refactor away the hidden dependency.
 
-### Lỗi 16 — Thay một environment variable mà cache key không đổi
+### Error 16 — Changing an Environment Variable Leaves the Cache Key Unchanged
 
-**Nguyên nhân:** Test process đọc biến môi trường mà task/plugin không khai báo theo cách Gradle theo dõi.
+**Cause:** The test process reads an env var not declared in a way Gradle tracks on the task.
 
-**Cách sửa:** Khai báo input đúng khi biến thực sự quyết định deterministic test output, không log secrets; với biến phụ thuộc external live state, cân nhắc không cache và rerun.
+**Fix:** Declare it properly as a task input when it deterministically drives outputs (without logging secrets); for live external state variables, consider disabling caching and forcing reruns.
 
-### Lỗi 17 — Test reports được khôi phục nhưng timestamp mới
+### Error 17 — Restored Test Reports Have Fresh Timestamps
 
-**Nguyên nhân:** Cache restore/copy có thể ảnh hưởng metadata filesystem; timestamp không phải chứng cứ gọi @Test.
+**Cause:** Cache restore/copy can update filesystem metadata; timestamps do not prove `@Test` methods ran.
 
-**Cách sửa:** Ưu tiên outcome và invocation log/test events.
+**Fix:** Rely on task outcomes and current-invocation logs/test events.
 
-### Lỗi 18 — Build cache bật nhưng không có FROM-CACHE
+### Error 18 — Build Cache Enabled Yet Never Shows `FROM-CACHE`
 
-**Nguyên nhân có thể:** Task outputs vẫn up-to-date; chưa có entry; cache disabled/miss; inputs đổi; task bị loại khỏi caching.
+**Possible causes:** Outputs remain `UP-TO-DATE`; no entry exists yet; cache disabled/missed; inputs changed; or task opted out of caching.
 
-**Cách sửa:** Nếu mục tiêu là quan sát cache hit, tạo entry bằng một execution cache-enabled, chạy clean và kiểm tra lại; nếu vẫn miss, dùng --info/build scan xem lý do. Không tự sửa console logs.
+**Fix:** To observe a cache hit, populate an entry in a cache-enabled run, run `clean`, and check again; on a miss, inspect `--info`/Build Scan. Never edit console logs manually.
 
-### Lỗi 19 — Task thực thi nhưng chỉ có test skipped
+### Error 19 — Task Executed Yet All Tests Were Skipped
 
-**Nguyên nhân:** @Disabled/assumptions/filters khiến test methods không được gọi, dù task có thể executed.
+**Cause:** `@Disabled`, assumptions, or filters prevented test methods from running, even though the task itself executed.
 
-**Cách sửa:** Kiểm tra test counts: executed/passed/failed/skipped, những suite/engine được chọn và điều kiện test.
+**Fix:** Check executed/passed/failed/skipped counts, selected suites/engines, and test conditions.
 
-### Lỗi 20 — Bắt test mỗi lần bằng outputs.upToDateWhen { false } mà quên build cache
+### Error 20 — Forcing Runs with `outputs.upToDateWhen { false }` While Forgetting Build Cache
 
-**Nguyên nhân:** Chỉ tắt up-to-date không tự thể hiện toàn bộ policy chống cache reuse.
+**Cause:** Disabling only up-to-date checks does not prevent build cache reuse.
 
-**Cách sửa:** Khi yêu cầu không dùng cache, thêm outputs.doNotCacheIf(...) hoặc chạy --no-build-cache, và xác minh task luôn chạy thật theo đúng conditions. Tránh áp policy rộng lên deterministic unit tests.
+**Fix:** When cache reuse must be prevented, also add `outputs.doNotCacheIf(...)` or pass `--no-build-cache`, and verify the task runs under target conditions. Avoid applying this broadly to deterministic unit tests.
 
-## 13. Thiết kế CI report rõ ràng
+## 13. Designing Clear CI Reports
 
-Khi CI chạy nhiều nhóm tests, report nên bao gồm:
+When CI runs multiple test groups, reports should include:
 
-| Thông tin | Ví dụ | Tại sao quan trọng? |
+| Field | Example | Why It Matters |
 |---|---|---|
-| Git commit/branch | Commit đang kiểm tra | Xác định source dùng để build |
-| Gradle Wrapper version | Phiên bản từ project | Task/CLI semantics có thể khác |
-| Java toolchain/JVM | Java 17 | Test execution phụ thuộc JDK |
-| Task path | :app:test, :api:test | Mỗi module có result/cache riêng |
-| Task outcome | Executed / UP-TO-DATE / FROM-CACHE / SKIPPED | Phân biệt fresh run và reuse |
-| Test filter | Full suite hoặc --tests pattern | Biết phạm vi cases thực thi |
-| Number of tests | Passed/failed/skipped | Bằng chứng nội dung test report |
-| Report provenance | Report thuộc invocation nào | Tránh đọc lại report cũ |
-| Build cache policy | --build-cache / --no-build-cache | Giải thích khả năng cache |
-| External environment | Staging version/service status | Chỉ có ý nghĩa với integration tests |
-| Retry policy | Số lần rerun failed tests | Phân biệt flaky retry với cache reuse |
+| Git commit / branch | Commit under test | Identifies exact source built |
+| Gradle Wrapper version | Project Wrapper version | Task/CLI semantics may vary |
+| Java toolchain / JVM | Java 17 | Test execution depends on JDK |
+| Task path | `:app:test`, `:api:test` | Each module has its own results/cache |
+| Task outcome | Executed / `UP-TO-DATE` / `FROM-CACHE` / `SKIPPED` | Distinguishes fresh runs from reuse |
+| Test filter | Full suite or `--tests` pattern | Shows scope of executed cases |
+| Number of tests | Passed / failed / skipped | Proves actual test report content |
+| Report provenance | Which invocation produced the report | Prevents reading stale reports |
+| Build cache policy | `--build-cache` / `--no-build-cache` | Explains cache behavior |
+| External environment | Staging version / service status | Relevant to integration tests |
+| Retry policy | Retries on failed tests | Separates flaky retries from cache reuse |
 
-Cách mô tả chính xác:
+Accurate phrasing:
 
-- “**:app:test FROM-CACHE**; kết quả 24 tests được tái sử dụng, không có test execution mới trong job này.”
-- “**:core:test UP-TO-DATE**; không cần chạy lại vì inputs/outputs local không đổi.”
-- “**:integrationTest EXECUTED**; 8 tests chạy thật trong job hiện tại, 8 passed.”
-- “**:api:test SKIPPED** do điều kiện môi trường, không tính là test execution.”
+- “**:app:test `FROM-CACHE`**; 24 test results reused, zero fresh test executions in this job.”
+- “**:core:test `UP-TO-DATE`**; skipped re-execution because local inputs/outputs were unchanged.”
+- “**:integrationTest EXECUTED**; 8 tests ran for real in the current job, 8 passed.”
+- “**:api:test `SKIPPED`** due to environment condition; not counted as a test execution.”
 
-Tránh:
-- “All tests rerun” khi có FROM-CACHE/UP-TO-DATE.
-- “No tests happened anywhere” chỉ vì một task :test FROM-CACHE trong multi-project build.
-- “Cache hit là lỗi” mà không xét mục tiêu pipeline.
-- “Task executed nên full suite đã chạy” khi vẫn có --tests filter hoặc tests skipped.
+Avoid:
+- “All tests rerun” when `FROM-CACHE` or `UP-TO-DATE` occurred.
+- “No tests ran anywhere” just because one `:test` task hit `FROM-CACHE` in a multi-project build.
+- “Cache hits are bugs” without considering pipeline goals.
+- “The task executed, so the full suite ran” when a `--tests` filter or skipped tests exist.
 
-## 14. Checklist điều tra nhanh theo tình huống
+## 14. Scenario-Based Quick Investigation Checklists
 
-### Khi bạn hỏi “Tại sao test không chạy lại?”
+### When Asking “Why Didn't Tests Re-Run?”
 
-1. Xác nhận lệnh **đúng project/task**: :app:test hay :core:test?
-2. Xem :test outcome: UP-TO-DATE, FROM-CACHE, NO-SOURCE, SKIPPED hay executed?
-3. Nếu UP-TO-DATE: inputs/outputs local chưa đổi; cân nhắc rerun theo mục tiêu.
-4. Nếu FROM-CACHE: cache hit hợp lệ? Có external state khiến kết quả cũ không đủ không?
-5. Nếu SKIPPED: kiểm tra onlyIf, enabled, -x, environment conditions.
-6. Nếu NO-SOURCE: kiểm tra test source set, compiled classes và classpath.
-7. Nếu executed nhưng test count = 0: xem filters, JUnit Platform/engine, discovery/dry-run.
-8. Nếu cần fresh run: dùng --rerun-tasks --no-build-cache và xác minh test events.
-9. Nếu đây là integration/live check: cân nhắc định nghĩa policy không reuse kết quả cũ.
-10. Ghi rõ kết quả và phạm vi, đừng đổi toàn bộ build settings chỉ để điều tra một lần.
+1. Confirm the **exact project/task** command: `:app:test` or `:core:test`?
+2. Inspect the `:test` outcome: `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED`, or executed?
+3. If `UP-TO-DATE`: local inputs/outputs are unchanged; rerun intentionally per goal.
+4. If `FROM-CACHE`: is the cache hit valid? Does unmodeled external state make stale results insufficient?
+5. If `SKIPPED`: check `onlyIf`, `enabled`, `-x`, and environment conditions.
+6. If `NO-SOURCE`: check the test source set, compiled classes, and classpath.
+7. If executed yet test count = 0: inspect filters, JUnit Platform/engine, discovery, and dry-run.
+8. If a fresh run is needed: pass `--rerun-tasks --no-build-cache` and confirm test events.
+9. If it is a live/integration check: consider an explicit no-reuse policy.
+10. Document outcome and scope without altering global build settings for a one-off investigation.
 
-### Khi bạn hỏi “Cache có thật sự hoạt động không?”
+### When Asking “Is the Build Cache Actually Working?”
 
-1. Bật --build-cache hoặc org.gradle.caching=true.
-2. Chạy một Test task deterministic thực sự và cacheable.
-3. Xác minh build thành công và cache entry có thể được lưu.
-4. Xóa build outputs hoặc thử trên workspace khác có cùng inputs.
-5. Chạy lại với --build-cache.
-6. Xem **:test FROM-CACHE** hay executed.
-7. Nếu cache miss, dùng --info/Build Scan để tìm nguyên nhân.
-8. Không suy luận cache hit chỉ từ “BUILD SUCCESSFUL”.
-9. Không dùng external state biến động làm bài demo cache.
-10. Không xóa/cấu hình lại toàn bộ Gradle User Home nếu không cần; điều đó có thể làm demo khó tái lập hơn.
+1. Enable `--build-cache` or `org.gradle.caching=true`.
+2. Run a genuinely deterministic and cacheable `Test` task.
+3. Verify the build succeeded and a cache entry could be stored.
+4. Delete local build outputs (`clean`) or test in a second workspace with identical inputs.
+5. Re-run with `--build-cache`.
+6. Check whether `:test` shows **`FROM-CACHE`** or executed.
+7. On a cache miss, inspect `--info` or Build Scan for the reason.
+8. Never infer a cache hit solely from `BUILD SUCCESSFUL`.
+9. Never use volatile external state to demonstrate caching.
+10. Avoid wiping or reconfiguring all of Gradle User Home unnecessarily; that makes demos harder to reproduce.
 
-### Khi bạn hỏi “Làm thế nào để bắt chạy test thật trong release?”
+### When Asking “How Do I Ensure Real Test Runs in a Release?”
 
-1. Xác định danh sách tasks bắt buộc: :app:test, :core:test, :integrationTest...
-2. Quyết định suite nào được cache, suite nào phải fresh.
-3. Trên tasks cần fresh, dùng --rerun-tasks hoặc task --rerun (nếu hỗ trợ), kiểm soát caching policy.
-4. Đảm bảo tasks không SKIPPED/NO-SOURCE ngoài ý muốn.
-5. Đảm bảo full suite, không vô tình --tests chỉ một test.
-6. Lưu test events/reports và task outcomes trên CI.
-7. Kiểm tra môi trường test thật, credentials và service readiness.
-8. Tách retry policy khỏi cache policy.
-9. Không đánh đổi coverage bằng skip tests để có build xanh.
-10. Review logs trước khi phê duyệt release.
+1. List mandatory tasks: `:app:test`, `:core:test`, `:integrationTest`, etc.
+2. Decide which suites allow caching and which require fresh runs.
+3. On tasks needing fresh runs, pass `--rerun-tasks` or task `--rerun` (if supported) and manage caching policies.
+4. Ensure tasks are not unintentionally `SKIPPED` or `NO-SOURCE`.
+5. Ensure the full suite runs rather than an accidental single-test `--tests` filter.
+6. Archive test events/reports and task outcomes in CI.
+7. Verify real test environments, credentials, and service readiness.
+8. Keep retry policies separate from cache policies.
+9. Never trade away coverage by skipping tests for a green build.
+10. Review logs before approving the release.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1.** Gradle in > Task :test UP-TO-DATE rồi BUILD SUCCESSFUL. Có test method JUnit nào được gọi mới trong lượt đó không?
+**Exercise 1.** Gradle prints `> Task :test UP-TO-DATE` followed by `BUILD SUCCESSFUL`. Were any JUnit test methods newly invoked in that run?
 
-**Bài 2.** Gradle in > Task :test FROM-CACHE. Kết quả tests được lấy ở đâu và test worker JVM có chạy lại không?
+**Exercise 2.** Gradle prints `> Task :test FROM-CACHE`. Where did the test results come from, and did the test worker JVM re-run?
 
-**Bài 3.** Chạy ./gradlew test --no-build-cache lần hai khi inputs/outputs không đổi. Test có chắc chạy lại không?
+**Exercise 3.** Running `./gradlew test --no-build-cache` a second time with unchanged inputs/outputs: are tests guaranteed to re-run?
 
-**Bài 4.** Chạy ./gradlew clean test --build-cache. Vì sao có thể FROM-CACHE dù vừa clean?
+**Exercise 4.** Running `./gradlew clean test --build-cache`: why can it still show `FROM-CACHE` right after `clean`?
 
-**Bài 5.** Khi cần rerun tests thật, câu lệnh CLI có tính bảo đảm tốt hơn chỉ dùng --no-build-cache là gì?
+**Exercise 5.** When a real test rerun is needed, what CLI command offers stronger guarantees than `--no-build-cache` alone?
 
-**Bài 6.** --rerun-tasks và --rerun của riêng task test khác nhau thế nào?
+**Exercise 6.** How do `--rerun-tasks` and task-specific `--rerun` on `test` differ?
 
-**Bài 7.** Task :test không có outcome UP-TO-DATE/FROM-CACHE nhưng Gradle đang chạy --test-dry-run. Có được tính là lượt JUnit execution thật không?
+**Exercise 7.** `:test` has neither `UP-TO-DATE` nor `FROM-CACHE`, yet Gradle ran with `--test-dry-run`. Does that count as a real JUnit execution?
 
-**Bài 8.** Một report XML chứa tests="2" được khôi phục từ cache. Có thể viết “hai tests vừa chạy lại” không?
+**Exercise 8.** An XML report with `tests="2"` was restored from cache. Can you report “two tests just re-ran”?
 
-**Bài 9.** Unit test CalculatorTest chỉ dùng Math.addExact và literal input. Dùng build cache có thể hợp lý không? Vì sao?
+**Exercise 9.** Unit test `CalculatorTest` uses only `Math.addExact` and literal inputs. Can using the build cache be reasonable here? Why?
 
-**Bài 10.** Integration test gọi API staging. Source không đổi nhưng API đã lỗi hôm nay. Một cache hit từ hôm qua có đáp ứng mục tiêu kiểm tra staging hiện tại không?
+**Exercise 10.** An integration test calls a staging API. Sources have not changed, yet the API broke today. Does yesterday's cache hit satisfy today's staging verification?
 
-**Bài 11.** Vì sao time-based test dùng LocalTime.now() có thể khiến cache result không phản ánh kết quả ở thời điểm mới?
+**Exercise 11.** Why can a time-based test using `LocalTime.now()` produce cached results that no longer reflect the current time?
 
-**Bài 12.** Khi một test bị @Disabled, đó là Task SKIPPED hay test case skipped?
+**Exercise 12.** When a test is marked `@Disabled`, is that a `Task SKIPPED` or a skipped test case?
 
-**Bài 13.** Chạy ./gradlew test --tests "demo.CalculatorTest.addsTwoNumbers" --rerun-tasks. Có thể báo full CalculatorTest suite đã chạy không?
+**Exercise 13.** Running `./gradlew test --tests "demo.CalculatorTest.addsTwoNumbers" --rerun-tasks`: can you report that the full `CalculatorTest` suite ran?
 
-**Bài 14.** Một Test task báo NO-SOURCE. Cần kiểm tra tối thiểu những đường dẫn/configuration nào?
+**Exercise 14.** A `Test` task reports `NO-SOURCE`. Which minimum paths and settings should you inspect?
 
-**Bài 15.** Khi FROM-CACHE có thể đến từ local hoặc remote, có thể suy ra nguồn từ nhãn FROM-CACHE duy nhất không?
+**Exercise 15.** Since `FROM-CACHE` can come from local or remote cache, can you tell the source from the `FROM-CACHE` label alone?
 
-**Bài 16.** Configuration cache báo Reusing configuration cache. Điều đó có chứng minh Test task FROM-CACHE không?
+**Exercise 16.** Configuration cache prints `Reusing configuration cache`. Does that prove the `Test` task was `FROM-CACHE`?
 
-**Bài 17.** Cách cấu hình một integrationTest task để không được cache và không UP-TO-DATE là gì?
+**Exercise 17.** How do you configure an `integrationTest` task so it is neither cached nor marked `UP-TO-DATE`?
 
-**Bài 18.** Vì sao --rerun-tasks vẫn không chạy một Test task đang enabled=false?
+**Exercise 18.** Why does `--rerun-tasks` still not execute a `Test` task configured with `enabled=false`?
 
-**Bài 19.** Gradle có test events "passed" nhưng bạn không biết log thuộc invocation nào. Cần chứng cứ nào để khẳng định fresh execution?
+**Exercise 19.** Gradle shows `passed` test events in a log, yet you don't know which invocation produced it. What evidence proves fresh execution?
 
-**Bài 20.** Trong multi-project, :core:test UP-TO-DATE, :app:test FROM-CACHE, :integration:test executed. Bạn sẽ báo cáo thế nào cho chính xác?
+**Exercise 20.** In a multi-project build, `:core:test` is `UP-TO-DATE`, `:app:test` is `FROM-CACHE`, and `:integration:test` executed. How should you report this accurately?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. **Không.** Task actions được bỏ qua do up-to-date check.
-2. Outputs được phục hồi từ build cache phù hợp; **không chạy lại JUnit methods** trong invocation ấy.
-3. **Không.** Up-to-date checks vẫn có thể cho UP-TO-DATE.
-4. clean xóa local outputs nhưng không xóa cache entries; Gradle có thể phục hồi reports từ cache.
-5. **./gradlew test --rerun-tasks --no-build-cache**, đồng thời kiểm tra task không bị skip/dry-run và test count >0.
-6. **--rerun-tasks** ép selected task graph/tasks dependencies; **--rerun** (nếu hỗ trợ) ép task cụ thể, tránh rerun mọi dependency tasks.
-7. **Không.** Test dry-run chỉ mô phỏng test selection/điều hành.
-8. **Không.** XML là cached task output, không phải bằng chứng execution mới.
-9. **Có.** Tests deterministic, cùng inputs cho cùng kết quả, nên reuse hợp lý nếu cache đáng tin.
-10. **Không.** Mục tiêu live verification cần chạy thật với external state hiện tại.
-11. Đồng hồ không nhất thiết là task input đã khai báo; test result có thể đổi mà cache key vẫn giống.
-12. **Test case skipped** trong framework; cả Test task có thể vẫn executed.
-13. **Không.** Chỉ một method được lọc chọn; không phải full suite.
-14. src/test/java, compiled test classes, task testClassesDirs, useJUnitPlatform/test dependencies và test filters.
-15. **Không.** Cần cache diagnostics/logs/Build Scan riêng.
-16. **Không.** Configuration cache và task output cache là hai cơ chế khác.
-17. Dùng **outputs.doNotCacheIf(...) { true }** và **outputs.upToDateWhen { false }** trên đúng Test task, vẫn kiểm tra điều kiện skip/dry-run.
-18. --rerun-tasks không override task enabled/onlyIf conditions.
-19. Task outcome, invocation identity/log, evidence test events được tạo trong lần chạy ấy, không chỉ report cũ.
-20. Tách theo task: core không chạy mới (UP-TO-DATE), app khôi phục cache (FROM-CACHE), integration chạy thật; nêu test counts/failures của từng nhóm.
+1. **No.** Task actions were skipped due to the up-to-date check.
+2. Outputs were restored from a matching build cache entry; **JUnit methods did not re-run** in that invocation.
+3. **No.** Up-to-date checks can still yield `UP-TO-DATE`.
+4. `clean` deletes local outputs without deleting cache entries; Gradle can restore reports from cache.
+5. **`./gradlew test --rerun-tasks --no-build-cache`**, while still checking the task wasn't skipped/dry-run and test count > 0.
+6. **`--rerun-tasks`** forces the entire selected task graph and upstream dependencies; **`--rerun`** (if supported) forces only the targeted task, avoiding rerunning all dependency tasks.
+7. **No.** Test dry-run only simulates test selection/orchestration.
+8. **No.** The XML is a cached task output, not evidence of fresh execution.
+9. **Yes.** The tests are deterministic—same inputs yield same results—so reuse is reasonable when the cache is trusted.
+10. **No.** Live verification requires running against current external state.
+11. The clock is not normally a declared task input; test validity can change while the cache key stays identical.
+12. **Skipped test case** inside the framework; the `Test` task itself may still execute.
+13. **No.** Only one method was filtered; not the full suite.
+14. `src/test/java`, compiled test classes, `testClassesDirs`, `useJUnitPlatform`/test dependencies, and test filters.
+15. **No.** Check cache diagnostics, logs, or Build Scan.
+16. **No.** Configuration cache and task output cache are two separate mechanisms.
+17. Use **`outputs.doNotCacheIf(...) { true }`** and **`outputs.upToDateWhen { false }`** on that `Test` task, while still guarding against skip/dry-run conditions.
+18. `--rerun-tasks` does not override task `enabled` or `onlyIf` conditions.
+19. Task outcome, invocation identity/log, and evidence of test events generated within that specific run, not merely an old report.
+20. Report per task: `:core` did not re-run (`UP-TO-DATE`), `:app` restored from cache (`FROM-CACHE`), and `:integration` executed for real; list test counts and failures per group.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle User Manual — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): Test task, useJUnitPlatform(), filtering, testLogging, XML/HTML reports, --test-dry-run.
-- [Gradle User Manual — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): built-in Test cacheability, task output caching và cache key.
-- [Gradle User Manual — Understanding Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): UP-TO-DATE, FROM-CACHE và task outcomes.
-- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): --build-cache, --no-build-cache, --rerun-tasks và task-specific --rerun.
-- [Gradle User Manual — Gradle CLI Overview](https://docs.gradle.org/current/userguide/gradle_command_line.html): --dry-run, --test-dry-run, --tests và cách chọn tasks.
-- [Gradle User Manual — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs và up-to-date checks.
-- [Gradle User Manual — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cache giai đoạn cấu hình, không đồng nhất với test output cache.
-- [Gradle User Manual — Adopting Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): rerun task actions để kiểm tra execution-time behavior.
-- [Gradle API — Test](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): testClassesDirs, classpath, useJUnitPlatform(), testLogging, test filtering.
-- [Gradle API — TaskOutputs](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskOutputs.html): upToDateWhen và doNotCacheIf.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter @Test, @Disabled, assertions, test lifecycle.
+- [Gradle User Manual — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `Test` task, `useJUnitPlatform()`, filtering, `testLogging`, XML/HTML reports, `--test-dry-run`.
+- [Gradle User Manual — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): built-in `Test` cacheability, task output caching, and cache keys.
+- [Gradle User Manual — Understanding Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): `UP-TO-DATE`, `FROM-CACHE`, and task outcomes.
+- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--build-cache`, `--no-build-cache`, `--rerun-tasks`, and task-specific `--rerun`.
+- [Gradle User Manual — Gradle CLI Overview](https://docs.gradle.org/current/userguide/gradle_command_line.html): `--dry-run`, `--test-dry-run`, `--tests`, and task selection.
+- [Gradle User Manual — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs and up-to-date checks.
+- [Gradle User Manual — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): caching the configuration phase, distinct from test output caching.
+- [Gradle User Manual — Adopting Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): rerunning task actions to inspect execution-time behavior.
+- [Gradle API — Test](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): `testClassesDirs`, `classpath`, `useJUnitPlatform()`, `testLogging`, test filtering.
+- [Gradle API — TaskOutputs](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskOutputs.html): `upToDateWhen` and `doNotCacheIf`.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): JUnit Jupiter `@Test`, `@Disabled`, assertions, test lifecycle.
 
-**Ghi nhớ:** **UP-TO-DATE** giữ kết quả task hợp lệ từ workspace, **FROM-CACHE** phục hồi kết quả task từ cache; **cả hai đều không phải một lượt chạy JUnit test methods mới**. **--no-build-cache** không tắt up-to-date checks, **clean --build-cache** vẫn có thể hit cache, còn **--rerun-tasks** (hoặc task --rerun nếu hỗ trợ) là công cụ ép Gradle xử lý lại tasks. Trước khi tuyên bố “tests đã chạy lại”, hãy kiểm tra **task outcome + test events mới + phạm vi tests thực sự được chọn**, và dùng chính sách không tái sử dụng cho những kiểm thử phụ thuộc trạng thái bên ngoài cần xác nhận tại thời điểm hiện tại.
+**Key takeaway:** **UP-TO-DATE** keeps valid task results from the workspace, and **FROM-CACHE** restores task results from the cache; **neither represents a fresh execution of JUnit test methods**. **--no-build-cache** does not disable up-to-date checks, **clean --build-cache** can still hit the cache, and **--rerun-tasks** (or task `--rerun` when supported) is the tool that forces Gradle to re-execute tasks. Before claiming “tests re-ran”, verify **task outcome + fresh test events + the actual scope of selected tests**, and apply a no-reuse policy for tests depending on live external state that must be verified right now.

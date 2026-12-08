@@ -1,17 +1,17 @@
-# Liên kết ID kho với server trong settings.xml khi Maven Install và Deploy
+# Linking Repository IDs to Servers in `settings.xml` for Maven Install and Deploy
 
-## 1. Bài toán: Maven biết URL kho nhưng không biết dùng tài khoản nào
+## 1. Problem: Maven knows the repository URL but not which account to use
 
-Một dự án Java chạy `mvn clean package` thành công, thậm chí `mvn install` cũng thành công, nhưng khi chạy `mvn deploy` lên Nexus, Artifactory hoặc Maven repository nội bộ thì gặp `401 Unauthorized`, `403 Forbidden` hoặc lỗi không có thông tin xác thực. Một nguyên nhân phổ biến là **ID của remote deployment repository trong POM không khớp ID của cấu hình `server` trong `settings.xml`**.
+A Java project runs `mvn clean package` successfully, and even `mvn install` succeeds, yet when running `mvn deploy` to Nexus, Artifactory, or an internal Maven repository, it fails with `401 Unauthorized`, `403 Forbidden`, or a missing-credentials error. A common cause is that **the remote deployment repository ID in the POM does not match the `server` configuration ID in `settings.xml`**.
 
-Quy tắc thiết yếu:
+Essential rule:
 
-**ID là khóa dùng để liên kết, URL là địa chỉ mạng.** Maven Deploy Plugin lấy repository cần upload từ `distributionManagement` (hoặc từ tùy chọn deploy thay thế), sau đó tìm cấu hình xác thực trong `settings.xml` theo ID. Với Maven truyền thống, hai giá trị `<id>` phải **trùng chính xác**. URL repository không được dùng như mật khẩu, và Maven không tự lựa chọn thông tin đăng nhập bằng cách so `<url>` với username.
+**The ID is the lookup key; the URL is the network address.** The Maven Deploy Plugin retrieves the upload repository from `distributionManagement` (or an alternate deploy option), then looks up authentication settings in `settings.xml` by ID. In traditional Maven, the two `<id>` values must **match exactly**. The repository URL is not used as a password, and Maven does not automatically select credentials by matching `<url>` against a username.
 
-Ví dụ một cặp khớp:
+Example of a matching pair:
 
 ~~~xml
-<!-- pom.xml: nơi deploy -->
+<!-- pom.xml: deploy destination -->
 <distributionManagement>
     <repository>
         <id>company-releases</id>
@@ -21,7 +21,7 @@ Ví dụ một cặp khớp:
 ~~~
 
 ~~~xml
-<!-- settings.xml: cấu hình xác thực tại máy build -->
+<!-- settings.xml: authentication configuration on the build machine -->
 <servers>
     <server>
         <id>company-releases</id>
@@ -31,33 +31,33 @@ Ví dụ một cặp khớp:
 </servers>
 ~~~
 
-`company-releases` là **ID logic**; nó không bắt buộc là hostname, không phải username và không phải `artifactId`. `https://repo.example.invalid/...` trong toàn bộ bài là **địa chỉ minh họa cố ý không dùng được** (miền `.invalid`), phải thay bằng repository thật mới deploy được. Không chạy thử với credentials production khi chưa được cấp quyền.
+`company-releases` is a **logical ID**; it does not have to be a hostname, a username, or an `artifactId`. `https://repo.example.invalid/...` throughout this lesson is an **intentionally non-functional illustrative address** (the `.invalid` domain) that must be replaced with a real repository before actually deploying. Do not test with production credentials without authorization.
 
-### Bạn sẽ nắm được
+### What you will learn
 
-1. Phân biệt `mvn install` với `mvn deploy` và vai trò repository manager.
-2. Hiểu `distributionManagement.repository.id`, `snapshotRepository.id`, `settings.servers.server.id`.
-3. Biết cách Maven chọn release vs SNAPSHOT destination và đối chiếu đúng server.
-4. Phân biệt **deployment repository**, **dependency repository** và **mirror**.
-5. Sử dụng `settings.xml` user/global, `-s` và `-gs` một cách đúng và an toàn.
-6. Dùng env vars hoặc secrets manager thay vì commit password vào `pom.xml`.
-7. Biết `deploy:deploy`, `deploy:deploy-file` và `altDeploymentRepository` lấy server ID thế nào.
-8. Hiểu nâng cấp bảo mật `repositoryOrigins` và `credentialScope` trên Maven 3.10+/Maven 4.
-9. Chạy Java 17 lab có POM chuẩn, settings mẫu và chương trình kiểm tra ID **không đọc/hiển thị mật khẩu**.
-10. Chẩn đoán lỗi 401, 403, 404, URL sai, version policy, SSL/proxy và mirror IDs.
-11. Xây dựng quy trình deploy CI có scope tối thiểu, không rò rỉ token.
-12. Phân biệt xác thực deploy với thông tin xác thực cho download dependencies.
+1. Distinguish `mvn install` from `mvn deploy` and the role of a repository manager.
+2. Understand `distributionManagement.repository.id`, `snapshotRepository.id`, and `settings.servers.server.id`.
+3. Know how Maven selects release vs. SNAPSHOT destinations and matches the corresponding server.
+4. Distinguish **deployment repository**, **dependency repository**, and **mirror**.
+5. Use user/global `settings.xml`, `-s`, and `-gs` safely and properly.
+6. Use environment variables or a secrets manager instead of committing passwords to `pom.xml`.
+7. Know how `deploy:deploy`, `deploy:deploy-file`, and `altDeploymentRepository` resolve server IDs.
+8. Understand `repositoryOrigins` and `credentialScope` security enhancements in Maven 3.10+/Maven 4.
+9. Run a Java 17 lab with a standard POM, sample settings, and an ID checker program that **never reads or prints passwords**.
+10. Diagnose 401, 403, 404, wrong URL, version policy, SSL/proxy, and mirror ID issues.
+11. Build a CI deploy workflow with least-privilege scope and no token leaks.
+12. Distinguish deploy authentication from credentials for downloading dependencies.
 
-## 2. Bốn khái niệm thường bị lẫn
+## 2. Four concepts often confused
 
-| Khái niệm | Định nghĩa | Thường cấu hình tại |
+| Concept | Definition | Typically configured in |
 | --- | --- | --- |
-| Local repository | Cache và kho artifacts cài trên máy developer/CI | `${user.home}/.m2/repository` hoặc `settings.localRepository` |
-| Remote repository để **tải** dependency | Nơi Maven resolve dependency/plugin artifacts | `repositories`, `pluginRepositories`, active settings profiles; có thể được mirror |
-| Remote repository để **deploy** | Đích ghi/đẩy artifact producer tạo | `pom.xml` → `distributionManagement.repository` / `snapshotRepository` |
-| Server credentials | Username/password/token/private key dùng khi kết nối một repository/server ID | `settings.xml` → `servers/server` |
+| Local repository | Cache and storage of installed artifacts on the developer/CI machine | `${user.home}/.m2/repository` or `settings.localRepository` |
+| Remote repository for **downloading** dependencies | Where Maven resolves dependency/plugin artifacts | `repositories`, `pluginRepositories`, active settings profiles; may be mirrored |
+| Remote repository for **deploying** | Write target for artifacts created by a producer | `pom.xml` → `distributionManagement.repository` / `snapshotRepository` |
+| Server credentials | Username/password/token/private key used when connecting to a repository/server ID | `settings.xml` → `servers/server` |
 
-Quan hệ khi deploy bình thường:
+Relationship during a normal deploy:
 
 ~~~text
 Project pom.xml
@@ -68,7 +68,7 @@ Project pom.xml
       repository id = company-releases
       repository url = https://repo.example.invalid/.../maven-releases/
              |
-             | id dùng để tra cứu
+             | id used for lookup
              v
    ~/.m2/settings.xml
       servers/server/id = company-releases
@@ -81,13 +81,13 @@ Project pom.xml
   HTTP(S) PUT / upload artifact + POM + metadata
 ~~~
 
-Đường download dependency:
+Dependency download path:
 
 ~~~text
-<repositories> hoặc <pluginRepositories>
+<repositories> or <pluginRepositories>
              |
              v
-       mirror selection (nếu có)
+       mirror selection (if any)
              |
              v
        effective repository ID
@@ -99,17 +99,17 @@ Project pom.xml
        GET dependency/plugin
 ~~~
 
-**Hai luồng dùng cùng khái niệm `server.id` nhưng không nhất thiết dùng cùng repository ID hoặc URL.** Trong hệ thống phổ biến, kho group/proxy được dùng để đọc, kho hosted releases/snapshots được dùng để deploy.
+**Both flows use the same `server.id` concept, yet do not necessarily use the same repository ID or URL.** In common setups, a group/proxy repository is used for reading, while hosted releases/snapshots repositories are used for deploying.
 
-## 3. mvn install khác mvn deploy
+## 3. `mvn install` differs from `mvn deploy`
 
-`mvn install` ghi artifact vào **local Maven repository**, thường `~/.m2/repository`. Với project JAR:
+`mvn install` writes the artifact to the **local Maven repository**, typically `~/.m2/repository`. For a JAR project:
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-kết quả có thể là:
+the result may be:
 
 ~~~text
 ~/.m2/repository/dev/example/deploy-id-demo/1.0.0-SNAPSHOT/
@@ -118,30 +118,30 @@ kết quả có thể là:
     ...
 ~~~
 
-`install` thường **không cần credentials của remote repository để ghi local artifact**, mặc dù Maven vẫn có thể cần mạng/xác thực để tải dependencies và plugins khi build.
+`install` normally **needs no remote repository credentials to write the local artifact**, although Maven may still require network/authentication to download dependencies and plugins during the build.
 
-`mvn deploy` chạy lifecycle đến phase `deploy`, dùng Deploy Plugin upload artifact/POM và metadata tới remote destination:
+`mvn deploy` runs the lifecycle through the `deploy` phase, using the Deploy Plugin to upload the artifact/POM and metadata to the remote destination:
 
 ~~~bash
 mvn -B -ntp clean deploy
 ~~~
 
-Nếu POM không cấu hình đích, không có `altDeploymentRepository` hợp lệ hoặc thiếu quyền, Maven có thể fail ở deploy. **Thành công của `install` không chứng minh `deploy` có quyền ghi.**
+If the POM configures no target, has no valid `altDeploymentRepository`, or lacks permissions, Maven may fail at deploy. **Success of `install` does not prove `deploy` has write permission.**
 
-### 3.1. URL repository không được chỉ định tùy tiện
+### 3.1. Repository URLs must not be chosen arbitrarily
 
-Trong Nexus/Artifactory thường có:
+In Nexus/Artifactory, there are typically:
 
-- Hosted releases repo: chỉ cho phiên bản release bất biến, ví dụ `1.0.0`.
-- Hosted snapshots repo: nhận phiên bản `1.0.0-SNAPSHOT` và metadata snapshot.
-- Proxy/cache: dùng để tải artifacts từ Maven Central hoặc upstream.
-- Group/virtual repo: tập hợp nhiều repos cho **download**, thường không phải upload destination.
+- Hosted releases repo: only for immutable release versions, e.g., `1.0.0`.
+- Hosted snapshots repo: accepts `1.0.0-SNAPSHOT` versions and snapshot metadata.
+- Proxy/cache: used to download artifacts from Maven Central or upstream.
+- Group/virtual repo: aggregates multiple repos for **downloading**, usually not an upload destination.
 
-Vì vậy phải dùng URL hosted **được admin cho phép deploy**, không tự dùng group/proxy URL vì URL ấy trả được `mvn dependency:resolve`. `repo.example.invalid` trong ví dụ chỉ là chỗ minh họa và sẽ không kết nối được.
+Therefore, use a hosted URL **authorized by the admin for deployment**, not a group/proxy URL just because `mvn dependency:resolve` succeeds against it. `repo.example.invalid` in the examples is an illustrative placeholder and will not connect.
 
-## 4. POM đặt repository ID ở đâu?
+## 4. Where does the POM specify repository IDs?
 
-Đối với Maven Deploy Plugin, `distributionManagement` là nơi khai remote deploy targets:
+For the Maven Deploy Plugin, `distributionManagement` is where remote deploy targets are declared:
 
 ~~~xml
 <distributionManagement>
@@ -158,21 +158,21 @@ Vì vậy phải dùng URL hosted **được admin cho phép deploy**, không t�
 </distributionManagement>
 ~~~
 
-Khi version của project là:
+When the project version is:
 
-- `1.0.0` → Maven chọn `distributionManagement.repository`, tức ID `company-releases`.
-- `1.0.0-SNAPSHOT` → Maven chọn `snapshotRepository` khi được khai, tức ID `company-snapshots`.
-- Nếu `snapshotRepository` không được khai, Maven có thể dùng `repository` cho cả snapshots theo cơ chế plugin và policy đích. Không dựa vào fallback đó nếu tổ chức quản lý riêng snapshots và releases.
+- `1.0.0` → Maven selects `distributionManagement.repository`, i.e., ID `company-releases`.
+- `1.0.0-SNAPSHOT` → Maven selects `snapshotRepository` when declared, i.e., ID `company-snapshots`.
+- If `snapshotRepository` is not declared, Maven may use `repository` for snapshots too depending on plugin mechanics and target policy. Do not rely on that fallback if the organization manages snapshots and releases separately.
 
-`<id>` là chuỗi logic; `<url>` chỉ endpoint. Hai cặp `id/url` khác nhau có thể trỏ tới cùng một host nhưng khác repository path. Maven không tự đoán server ID bằng URL.
+`<id>` is a logical string; `<url>` is just the endpoint. Two different `id/url` pairs may point to the same host with different repository paths. Maven does not guess a server ID from a URL.
 
-**Chú ý:** chọn snapshot/release phụ thuộc **phiên bản của artifact đang deploy**, không dựa vào môi trường dev/prod hoặc branch Git mà Maven không biết.
+**Note:** choosing snapshot vs. release depends on **the version of the artifact being deployed**, not on a dev/prod environment or Git branch that Maven has no knowledge of.
 
-### 4.1. Tại sao một POM có hai IDs?
+### 4.1. Why does one POM have two IDs?
 
-Để tách quyền và chính sách: CI có thể được phép deploy snapshots tự động nhưng releases chỉ được deploy sau approval. Nếu settings có credential cho `company-snapshots` nhưng không có `company-releases`, `mvn deploy` cho `1.0.0-SNAPSHOT` có thể thành công còn bản `1.0.0` thất bại. Đó là một cấu hình có thể chủ ý, không nhất thiết là lỗi.
+To separate permissions and policies: CI may be allowed to deploy snapshots automatically while releases are deployed only after approval. If settings contain credentials for `company-snapshots` but not `company-releases`, `mvn deploy` for `1.0.0-SNAPSHOT` may succeed while `1.0.0` fails. That can be an intentional configuration, not necessarily a bug.
 
-### 4.2. distributionManagement khác repositories
+### 4.2. `distributionManagement` differs from `repositories`
 
 ~~~xml
 <repositories>
@@ -183,13 +183,13 @@ Khi version của project là:
 </repositories>
 ~~~
 
-`repositories` được Maven dùng để **resolve/download dependencies**. Nó **không** thay thế `distributionManagement` cho việc deploy project hiện tại. Cũng không nhầm `pluginRepositories` (nơi tải Maven plugins) với đích deploy.
+`repositories` is used by Maven to **resolve/download dependencies**. It does **not** replace `distributionManagement` for deploying the current project. Also do not confuse `pluginRepositories` (where Maven plugins are downloaded) with the deploy target.
 
-Một repository ID xuất hiện trong `repositories` có thể có server credentials trong settings để download thư viện private. Một ID ở `distributionManagement` có thể có credential khác cho upload. Tránh cấp write token cho workflow chỉ cần read.
+A repository ID appearing in `repositories` may have server credentials in settings for downloading private libraries. An ID in `distributionManagement` may have different credentials for uploading. Avoid granting write tokens to workflows that only need read access.
 
-## 5. Vị trí settings.xml và quy tắc ghép server.id
+## 5. `settings.xml` locations and `server.id` matching rules
 
-Các vị trí chuẩn:
+Standard locations:
 
 ~~~text
 Global Maven settings:
@@ -199,17 +199,17 @@ User Maven settings:
   ${user.home}/.m2/settings.xml
 ~~~
 
-Trên Linux/macOS, user settings thường là `~/.m2/settings.xml`; trên Windows là `%USERPROFILE%\.m2\settings.xml` (tùy profile/môi trường). Khi cả hai tồn tại, Maven merge settings và user-specific settings thường có mức ưu tiên cao hơn đối với phần cấu hình trùng.
+On Linux/macOS, user settings are typically `~/.m2/settings.xml`; on Windows, `%USERPROFILE%\.m2\settings.xml` (depending on profile/environment). When both exist, Maven merges settings and user-specific settings normally take higher precedence for overlapping entries.
 
-Có thể chỉ định tệp khác bằng:
+You can specify another file with:
 
 ~~~bash
 mvn -s path/to/settings.xml -B -ntp clean package
 ~~~
 
-` -s ` hay `--settings` thay đường user settings Maven sử dụng. Nếu cần đường global settings riêng, dùng `-gs` hoặc `--global-settings` phù hợp CLI. Trong CI, hãy dùng đường file được tạo bảo mật bởi pipeline, không phải phỏng đoán user home.
+`-s` or `--settings` overrides the user settings file Maven uses. If a separate global settings path is needed, use `-gs` or `--global-settings` per the CLI. In CI, use a file path securely provisioned by the pipeline rather than guessing a user home directory.
 
-### 5.1. Cấu trúc settings chuẩn
+### 5.1. Standard settings structure
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -233,25 +233,25 @@ mvn -s path/to/settings.xml -B -ntp clean package
 </settings>
 ~~~
 
-Maven Settings Reference cho phép nội suy system properties và environment variables (dạng `${env.NAME}`), nhưng **không cho phép dùng properties định nghĩa trong settings profiles để nội suy chính settings file**. `MAVEN_REPO_USER` và `MAVEN_REPO_TOKEN` phải được cấp bởi máy/CI; ví dụ này không tự cấp token.
+The Maven Settings Reference permits interpolating system properties and environment variables (as `${env.NAME}`), **but does not allow properties defined in settings profiles to interpolate the settings file itself**. `MAVEN_REPO_USER` and `MAVEN_REPO_TOKEN` must be supplied by the machine/CI; this example does not provision tokens automatically.
 
-Không đưa một settings file chứa password/token thật vào Git. `settings.xml` là cấu hình **người dùng/máy/CI**, không phải nội dung của public POM. Nếu bạn cần truyền settings từ CI, tạo file tạm với permission hạn chế và xóa an toàn theo policy sau job.
+Do not commit a settings file containing real passwords/tokens to Git. `settings.xml` is **user/machine/CI** configuration, not part of a public POM. If you pass settings from CI, create a temporary file with restricted permissions and delete it securely per policy after the job.
 
-### 5.2. Khớp ID phải chính xác
+### 5.2. ID matching must be exact
 
-| POM deployment ID | settings server ID | Kết quả tra cứu |
+| POM deployment ID | settings server ID | Lookup result |
 | --- | --- | --- |
-| `company-releases` | `company-releases` | Khớp |
-| `company-releases` | `company-release` | Không khớp |
-| `company-releases` | `Company-Releases` | Không giả định tương đương chữ hoa/thường |
-| `company-snapshots` | `company-releases` | Không khớp |
-| `company-releases` | `https://repo.example.invalid/...` | Không khớp; URL không phải ID |
+| `company-releases` | `company-releases` | Match |
+| `company-releases` | `company-release` | No match |
+| `company-releases` | `Company-Releases` | Do not assume case-insensitivity |
+| `company-snapshots` | `company-releases` | No match |
+| `company-releases` | `https://repo.example.invalid/...` | No match; URL is not an ID |
 
-Mỗi ID dùng làm khóa truy cập server configuration. Nếu sử dụng hai repositories với hai ID, khai riêng hai `server` entries hoặc dùng cơ chế aliases phù hợp với **phiên bản Maven hỗ trợ**. Không “sửa nhanh” bằng việc cho tất cả repositories dùng một write credential rộng quyền.
+Each ID acts as a key to access a server configuration. If using two repositories with two IDs, declare two separate `server` entries or use an aliases mechanism supported by **your Maven version**. Do not “quick-fix” by giving all repositories one broad-privilege write credential.
 
-### 5.3. servers không nằm bên trong profile
+### 5.3. `servers` does not live inside `profile`
 
-Maven Settings Model có `servers` ở cấp con trực tiếp của `settings`. Settings profiles thường chứa activation, repositories, pluginRepositories và properties; không nhét:
+The Maven Settings Model places `servers` as a direct child of `settings`. Settings profiles typically contain activation, repositories, pluginRepositories, and properties; do not put:
 
 ~~~xml
 <profiles>
@@ -262,17 +262,17 @@ Maven Settings Model có `servers` ở cấp con trực tiếp của `settings`.
 </profiles>
 ~~~
 
-rồi kỳ vọng Maven đọc các server credentials. Đây không phải layout `settings.xml` hợp lệ cho `servers`.
+and expect Maven to read those server credentials. That is not a valid `settings.xml` layout for `servers`.
 
-### 5.4. Server ID không phải Maven coordinates
+### 5.4. Server ID is not Maven coordinates
 
-ID `company-releases` không cần trùng `groupId=dev.example`, `artifactId=deploy-id-demo`, `distributionManagement.name`, hostname hoặc server username. Hãy chọn ID ngắn, nhất quán, có tài liệu và phân biệt rõ quyền.
+The ID `company-releases` does not need to match `groupId=dev.example`, `artifactId=deploy-id-demo`, `distributionManagement.name`, hostname, or server username. Pick short, consistent, documented IDs that clearly separate permissions.
 
-## 6. Lab có thể chạy: Java 17 + Maven Deploy Plugin + settings IDs
+## 6. Runnable lab: Java 17 + Maven Deploy Plugin + settings IDs
 
-Lab tạo **một JAR Java 17** build được ngay tại máy (với Maven/JDK và repository tải plugins). Sau đó chạy chương trình Java kiểm tra **ID snapshot/release trong POM có xuất hiện trong settings hay không**, không cần token thật. Bước upload remote chỉ thực hiện khi bạn có repository thật và được cấp quyền.
+The lab creates **a Java 17 JAR** buildable directly on your machine (with Maven/JDK and a repository for downloading plugins). Then it runs a Java program checking **whether the snapshot/release ID in the POM appears in settings**, without needing real tokens. Remote upload is only performed when you have a real repository and authorization.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ~~~text
 deploy-id-lab/
@@ -285,17 +285,17 @@ deploy-id-lab/
     └── test/java/dev/example/deploy/HelloPublisherTest.java
 ~~~
 
-Điều kiện:
+Prerequisites:
 
-- Java 17+; Maven 3.9.x cho lab cơ bản (hoặc bản Maven mới tương thích).
-- Maven Central/mirror để tải plugins lần đầu.
-- Không cần Nexus, Artifactory, token hoặc server thật để chạy `package` và `RepoIdCheck`.
-- Các URL `repo.example.invalid` cố ý không hoạt động; lệnh `deploy` chỉ là hướng dẫn khi thay URL và có quyền.
-- Không chạy `mvn deploy` vào endpoint lạ chỉ để xem lỗi xác thực; thử với environment staging được phép.
+- Java 17+; Maven 3.9.x for the basic lab (or a compatible newer Maven version).
+- Maven Central/mirror to download plugins on the first run.
+- No Nexus, Artifactory, tokens, or real server required to run `package` and `RepoIdCheck`.
+- The `repo.example.invalid` URLs are intentionally non-functional; `deploy` commands are guidelines once replaced with real URLs and authorization.
+- Do not run `mvn deploy` against an unknown endpoint just to see authentication errors; test against an authorized staging environment.
 
-### 6.2. POM đầy đủ
+### 6.2. Complete POM
 
-Tạo `deploy-id-lab/pom.xml`:
+Create `deploy-id-lab/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -363,11 +363,11 @@ Tạo `deploy-id-lab/pom.xml`:
 </project>
 ~~~
 
-`distributionManagement` tách release và snapshot. `maven-deploy-plugin:3.1.4` sẽ được Maven lifecycle gọi ở `deploy` (vì project là `jar` packaging), nhưng `mvn package` sẽ chỉ build JAR. Không có credentials trong POM. `<url>` trỏ `.invalid` nên không thể dùng để upload thật.
+`distributionManagement` separates releases and snapshots. `maven-deploy-plugin:3.1.4` will be invoked by the Maven lifecycle at `deploy` (since the project uses `jar` packaging), while `mvn package` only builds the JAR. There are no credentials in the POM. `<url>` points to `.invalid` so it cannot be used for real uploads.
 
 ### 6.3. Java main
 
-Tạo `src/main/java/dev/example/deploy/HelloPublisher.java`:
+Create `src/main/java/dev/example/deploy/HelloPublisher.java`:
 
 ~~~java
 package dev.example.deploy;
@@ -386,11 +386,11 @@ public final class HelloPublisher {
 }
 ~~~
 
-Class này không cần external runtime dependencies, chỉ JDK 17. Sẽ giúp xác minh build JAR/Java code độc lập với mọi remote deployment.
+This class needs no external runtime dependencies, only JDK 17. It verifies JAR/Java code building independently of any remote deployment.
 
 ### 6.4. JUnit 5 test
 
-Tạo `src/test/java/dev/example/deploy/HelloPublisherTest.java`:
+Create `src/test/java/dev/example/deploy/HelloPublisherTest.java`:
 
 ~~~java
 package dev.example.deploy;
@@ -406,11 +406,11 @@ class HelloPublisherTest {
 }
 ~~~
 
-Test kiểm tra behavior Java, không chạm network hoặc repository authentication.
+The test checks Java behavior without touching the network or repository authentication.
 
-### 6.5. settings-example.xml
+### 6.5. `settings-example.xml`
 
-Tạo `settings-example.xml` ở project root (chỉ chứa tham chiếu env vars, **không chứa credential thật**):
+Create `settings-example.xml` at the project root (containing only env var references, **no real credentials**):
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -433,11 +433,11 @@ Tạo `settings-example.xml` ở project root (chỉ chứa tham chiếu env var
 </settings>
 ~~~
 
-File này được dùng ở bước kiểm tra ID tĩnh. **Không cần set env vars để chạy checker** vì checker chỉ so `<id>` và không đọc mật khẩu. Khi dùng để deploy thật với `mvn -s settings-example.xml`, hai biến env phải có giá trị thực được cấp an toàn; nếu không, xác thực có thể thất bại.
+This file is used in the static ID verification step. **You do not need to set env vars to run the checker**, because the checker only compares `<id>` and does not read passwords. When using it for real deployment with `mvn -s settings-example.xml`, both env vars must hold real values provisioned securely; otherwise, authentication will fail.
 
-### 6.6. Build và chạy Java
+### 6.6. Building and running Java
 
-Trong `deploy-id-lab`:
+In `deploy-id-lab`:
 
 ~~~bash
 java -version
@@ -445,48 +445,48 @@ mvn -version
 mvn -B -ntp clean package
 ~~~
 
-Khi Maven hoạt động và dependencies có thể tải, tìm những dòng log dự kiến:
+When Maven is working and dependencies can be downloaded, look for expected log lines:
 
 ~~~text
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Đây chỉ là những dấu hiệu kỳ vọng trong Maven log, **không phải stdout thực đã chạy tại đây**. Artifact:
+These are only expected indicators in the Maven log, **not actual stdout executed here**. Artifact:
 
 ~~~text
 target/deploy-id-demo-1.0.0-SNAPSHOT.jar
 ~~~
 
-Chạy compiled Java main từ `target/classes`:
+Run the compiled Java main from `target/classes`:
 
 ~~~bash
 java -cp target/classes dev.example.deploy.HelloPublisher
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact program stdout:**
 
 ~~~text
 DEPLOY ID LAB OK
 ~~~
 
-Cách này không cần Main-Class trong JAR manifest. Nếu muốn `java -jar`, phải bổ sung Main-Class bằng Maven JAR Plugin hoặc framework launcher; bài này tập trung deploy credentials, nên không thêm cấu hình ngoài phạm vi.
+This approach requires no `Main-Class` in the JAR manifest. If you want `java -jar`, you must add `Main-Class` via Maven JAR Plugin or a framework launcher; this lesson focuses on deploy credentials, so no out-of-scope configuration is added.
 
-### 6.7. Chuyển release/snapshot
+### 6.7. Switching release/snapshot
 
-POM version hiện tại `1.0.0-SNAPSHOT` nghĩa là deploy chọn `snapshotRepository.id = company-snapshots`. Nếu đổi thành `1.0.0`, deploy chọn `repository.id = company-releases`. Cả hai IDs đều có server entries trong settings mẫu.
+With the current POM version `1.0.0-SNAPSHOT`, deploy selects `snapshotRepository.id = company-snapshots`. If changed to `1.0.0`, deploy selects `repository.id = company-releases`. Both IDs have server entries in the sample settings.
 
-**Không thực hiện upload chỉ để xác minh lựa chọn ID.** Ta có thể đọc cấu hình hoặc dùng chương trình Java an toàn ở mục 7.
+**Do not perform an upload just to verify ID selection.** We can read the configuration or use the safe Java program in section 7.
 
-## 7. Checker Java 17: đối chiếu ID mà không lộ mật khẩu
+## 7. Java 17 checker: matching IDs without exposing passwords
 
-Lệnh Maven có thể fail ở network hoặc credentials; trước khi deploy, ta muốn kiểm tra cấu hình cơ bản một cách **offline**. Một Java 17 command-line tool có thể đọc `pom.xml` và `settings-example.xml`, xác định POM version snapshot/release, chọn repository ID tương ứng và xem ID đó có trong `servers` hay không.
+A Maven command can fail on network or credentials; before deploying, we want to verify basic configuration **offline**. A Java 17 command-line tool can parse `pom.xml` and `settings-example.xml`, check whether the POM version is snapshot/release, select the corresponding repository ID, and see whether that ID exists in `servers`.
 
-**Checker chỉ chứng minh ID match.** Nó không kiểm tra username/password/token đúng, secret đã được nội suy, ACL, hostname, HTTPS, origin policy hay khả năng kết nối. Không coi `Matching settings server: YES` là quyền deploy được xác minh.
+**The checker only proves ID matching.** It does not verify that username/password/token are valid, secrets were interpolated, ACLs, hostnames, HTTPS, origin policies, or connectivity. Do not treat `Matching settings server: YES` as verified deploy authorization.
 
-### 7.1. Mã RepoIdCheck.java đầy đủ
+### 7.1. Complete `RepoIdCheck.java` code
 
-Tạo `tools/RepoIdCheck.java`:
+Create `tools/RepoIdCheck.java`:
 
 ~~~java
 import java.io.File;
@@ -577,27 +577,27 @@ public final class RepoIdCheck {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `DocumentBuilderFactory` có namespace awareness để đọc cả POM/Settings XML có default namespace.
-- `FEATURE_SECURE_PROCESSING`, disable DOCTYPE và external DTD/schema giúp tránh XML parser vô tình truy cập external entities khi nhận XML không tin cậy.
-- `child` chọn direct child, thay vì vô tình lấy `<version>` hoặc `<id>` từ dependency ở cấp sâu khác.
-- Checker chọn `snapshotRepository` khi version kết thúc chính xác bằng `-SNAPSHOT`; ví dụ đơn giản không xử lý Maven expressions như `${revision}` hoặc remote deployment overrides.
-- Chỉ dùng `<server><id>`, không đọc `username`/`password` và không in secrets.
-- Nếu thiếu ID hoặc XML sai, Java ném lỗi và exit không thành công; đó là tín hiệu kiểm tra cấu trúc, không phải xác thực remote.
+- `DocumentBuilderFactory` has namespace awareness to read POM/Settings XML files with default namespaces.
+- `FEATURE_SECURE_PROCESSING`, disabling DOCTYPE, and disabling external DTD/schema prevent the XML parser from accidentally accessing external entities when reading untrusted XML.
+- `child` selects a direct child instead of accidentally grabbing `<version>` or `<id>` from a deeper dependency element.
+- The checker selects `snapshotRepository` when the version ends strictly with `-SNAPSHOT`; this simple example does not handle Maven expressions like `${revision}` or remote deployment overrides.
+- It only reads `<server><id>`, never `username`/`password`, and never prints secrets.
+- If the ID is missing or XML is malformed, Java throws an exception and exits with failure; that signals a structural check error, not remote authentication.
 
-**Giới hạn:** Với POM sử dụng parent, profiles, CI-friendly versions, `altDeploymentRepository` hoặc effective model phức tạp, checker nguồn XML này **không thay thế Maven effective POM/deploy plugin**. Nó phù hợp chính xác với lab đã trình bày.
+**Limitation:** For POMs using parents, profiles, CI-friendly versions, `altDeploymentRepository`, or complex effective models, this XML-source checker **does not replace Maven's effective POM / Deploy Plugin**. It matches the lab presented here precisely.
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and run
 
-Tại `deploy-id-lab` sau khi `mvn package` đã tạo `target/`:
+In `deploy-id-lab` after `mvn package` has created `target/`:
 
 ~~~bash
 javac -d target/id-check tools/RepoIdCheck.java
 java -cp target/id-check RepoIdCheck pom.xml settings-example.xml
 ~~~
 
-**Stdout chính xác cho POM/settings ví dụ:**
+**Exact stdout for the example POM/settings:**
 
 ~~~text
 Artifact version: 1.0.0-SNAPSHOT
@@ -606,7 +606,7 @@ Matching settings server: YES
 Credential values: not inspected
 ~~~
 
-Khi đổi version trong `pom.xml` từ `1.0.0-SNAPSHOT` thành `1.0.0` mà giữ settings:
+When changing the version in `pom.xml` from `1.0.0-SNAPSHOT` to `1.0.0` while keeping settings:
 
 ~~~text
 Artifact version: 1.0.0
@@ -615,15 +615,15 @@ Matching settings server: YES
 Credential values: not inspected
 ~~~
 
-Nếu xóa `server` ID `company-snapshots` trong file settings thử nghiệm, checker in `NO` và exit code `3`. **Không sửa settings production chỉ để tạo lỗi demo**.
+If you remove the `company-snapshots` `server` ID in the test settings file, the checker prints `NO` and exits with code `3`. **Do not modify production settings just to reproduce the demo error.**
 
-### 7.3. Tại sao đây là kiểm tra hữu ích nhưng chưa đủ?
+### 7.3. Why is this check useful yet insufficient?
 
-Nó tránh sai sót `company-snapshot` vs `company-snapshots` hoặc `Company-Releases` vs `company-releases` trước khi CI thử upload. Nhưng credential có thể chưa được cấp, hết hạn, không có quyền write, bị origin restriction hoặc URL có lỗi; chỉ một **deploy thật trong môi trường được phép** mới kiểm tra được đủ những điều kiện đó.
+It catches typos like `company-snapshot` vs. `company-snapshots` or `Company-Releases` vs. `company-releases` before CI attempts an upload. However, credentials may still be unset, expired, lack write access, hit origin restrictions, or have a bad URL; only a **real deploy in an authorized environment** verifies all of those conditions.
 
-## 8. Cách Maven chọn server khi download dependencies
+## 8. How Maven selects a server when downloading dependencies
 
-Một project có thể khai dependency repo:
+A project may declare a dependency repo:
 
 ~~~xml
 <repositories>
@@ -634,11 +634,11 @@ Một project có thể khai dependency repo:
 </repositories>
 ~~~
 
-Nếu repository cần read authentication và không có mirror, Maven tìm `settings.servers.server.id=public-internal` để kết nối. Đây là **download repository**, không phải đích `distributionManagement` của `mvn deploy`.
+If the repository requires read authentication and no mirror applies, Maven looks up `settings.servers.server.id=public-internal` to connect. This is a **download repository**, not the `distributionManagement` target of `mvn deploy`.
 
-### 8.1. Mirror có ID riêng
+### 8.1. A mirror has its own ID
 
-Một cấu hình mirror cho Maven Central trong `settings.xml`:
+A mirror configuration for Maven Central in `settings.xml`:
 
 ~~~xml
 <mirrors>
@@ -658,77 +658,77 @@ Một cấu hình mirror cho Maven Central trong `settings.xml`:
 </servers>
 ~~~
 
-**Khi Maven dùng mirror**, credentials được tra theo **mirror ID** (`company-read-mirror`), không phải mặc định `central` của repository gốc. `mirrorOf=central` xác định **repository nào được thay thế**, không phải tên server credentials. Mirror `id` cũng không nên trùng `mirrorOf`.
+**When Maven uses a mirror**, credentials are looked up by the **mirror ID** (`company-read-mirror`), not the original repository's default `central`. `mirrorOf=central` specifies **which repository is replaced**, not the server credentials name. The mirror `id` should also not match `mirrorOf`.
 
-`mirrorOf=*` hoặc `external:*` có thể ảnh hưởng rất nhiều dependency repositories; cấu hình sai có thể khiến build không tải được plugin/dependency. Maven chọn **tối đa một mirror matching** cho một repository, không tự gộp nhiều mirrors thành một kho aggregate. Muốn kết hợp nhiều upstream, dùng repository manager.
+`mirrorOf=*` or `external:*` can affect many dependency repositories; misconfiguration can prevent builds from downloading plugins/dependencies. Maven selects **at most one matching mirror** per repository and does not merge multiple mirrors into an aggregate repo. To combine multiple upstreams, use a repository manager.
 
-### 8.2. Deploy và mirror không có cùng mục đích
+### 8.2. Deploy and mirrors do not serve the same purpose
 
-Dùng mirror đọc `company-read-mirror` **không làm deploy plugin tự upload vào URL mirror**. `distributionManagement`/deploy overrides vẫn chọn upload destination. Đừng dùng token download cho upload; quyền tối thiểu là nguyên tắc quan trọng.
+Using a read mirror `company-read-mirror` **does not make the Deploy Plugin automatically upload to the mirror URL**. `distributionManagement`/deploy overrides still choose the upload destination. Do not use a download token for uploading; least privilege is a critical principle.
 
-### 8.3. Một server ID có thể dùng cho nhiều repository?
+### 8.3. Can one server ID be used for multiple repositories?
 
-Về kỹ thuật, nhiều repository definitions có thể cùng `id`, nhưng đó là cấu hình dễ gây nhầm lẫn hoặc chuyển credentials sai nơi. Với Maven 3.10+ và Maven 4, server credentials còn có origin binding (mục 11). Nên dùng **mỗi quyền/đích riêng một ID rõ ràng**, hoặc cấu hình aliases mới nếu thực sự chia sẻ credentials theo policy.
+Technically, multiple repository definitions can share the same `id`, but that configuration easily causes confusion or leaks credentials to the wrong place. In Maven 3.10+ and Maven 4, server credentials also have origin binding (section 11). Use **a distinct, explicit ID per permission/target**, or configure the newer aliases mechanism if credentials must genuinely be shared per policy.
 
-## 9. Deploy:deploy-file và alternate deployment repository
+## 9. `deploy:deploy-file` and alternate deployment repository
 
-### 9.1. deploy:deploy-file
+### 9.1. `deploy:deploy-file`
 
-Khi có sẵn JAR bên ngoài Maven project, Maven Deploy Plugin hỗ trợ:
+When you already have a JAR outside a Maven project, the Maven Deploy Plugin supports:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file -Dfile=vendor-lib-1.0.0.jar -DgroupId=dev.example.vendor -DartifactId=vendor-lib -Dversion=1.0.0 -Dpackaging=jar -DrepositoryId=company-releases -Durl=https://repo.example.invalid/repository/maven-releases/
 ~~~
 
-Đây là **cú pháp minh họa**, không chạy được nếu file JAR không tồn tại, URL vẫn là `.invalid` hoặc không có credentials. Điểm chính: `-DrepositoryId=company-releases` phải trùng `settings.servers.server.id`; `-Durl` là endpoint upload độc lập. Nếu có POM đầy đủ của artifact, `-DpomFile=...` giúp phát hành dependency metadata chính xác hơn thay vì một POM tối giản được tự sinh.
+This is **illustrative syntax** and will not run if the JAR file does not exist, the URL remains `.invalid`, or credentials are missing. Key point: `-DrepositoryId=company-releases` must match `settings.servers.server.id`; `-Durl` is the standalone upload endpoint. If a full POM exists for the artifact, `-DpomFile=...` publishes accurate dependency metadata instead of a minimal auto-generated POM.
 
-**Không nhập username/password vào command line.** CLI args có thể lộ qua shell history, process listing hoặc CI logs.
+**Never pass username/password on the command line.** CLI args can leak via shell history, process listings, or CI logs.
 
-### 9.2. altDeploymentRepository với Maven Deploy Plugin 3.x
+### 9.2. `altDeploymentRepository` with Maven Deploy Plugin 3.x
 
-Bạn có thể override upload destination cho project:
+You can override the upload destination for a project:
 
 ~~~bash
 mvn -B -ntp clean deploy -DaltDeploymentRepository=company-staging::https://repo.example.invalid/repository/staging/
 ~~~
 
-Trong Deploy Plugin **3.x**, format là:
+In Deploy Plugin **3.x**, the format is:
 
 ~~~text
 id::url
 ~~~
 
-Ở đây `company-staging` là repository ID để Maven tra settings `server.id`; URL là đích staging. Cần thêm `<server><id>company-staging</id>...` với credentials hợp lệ nếu staging yêu cầu authentication.
+Here `company-staging` is the repository ID for Maven to look up `server.id` in settings; the URL is the staging target. You must add `<server><id>company-staging</id>...` with valid credentials if staging requires authentication.
 
-Trong Deploy Plugin **2.x** cũ, syntax thường là `id::layout::url` (ví dụ `id::default::url`); từ 3.0 đã bỏ thành phần layout vì chỉ còn Maven 2 repository layout. **Đừng trộn hai cú pháp**.
+In older Deploy Plugin **2.x**, syntax was typically `id::layout::url` (e.g., `id::default::url`); starting in 3.0 the layout segment was removed because only the Maven 2 repository layout remains. **Do not mix the two syntaxes.**
 
-Có hai overrides liên quan:
+There are two related overrides:
 
 ~~~text
 -DaltReleaseDeploymentRepository=id::url
 -DaltSnapshotDeploymentRepository=id::url
 ~~~
 
-Chúng có thể thay riêng release/snapshot destinations. Với những overrides đó, ID thực sự dùng để tìm credentials là ID **sau override**, không nhất thiết ID trong `distributionManagement`. Đây là lý do đọc POM thôi có thể không đủ khi CI đang truyền `-DaltDeploymentRepository`.
+They can separately replace release/snapshot destinations. With these overrides, the ID actually used to look up credentials is the ID **after override**, not necessarily the ID in `distributionManagement`. That is why reading the POM alone may be insufficient when CI passes `-DaltDeploymentRepository`.
 
-### 9.3. Các cảnh báo bảo mật khi override URL
+### 9.3. Security warnings when overriding URLs
 
-Một người có thể cấu hình alternate repository với ID đã có credentials nhưng URL khác. Điều này tiềm ẩn rủi ro gửi token tới host không mong muốn. Các bản Maven/Deploy Plugin mới có cơ chế hạn chế việc tái sử dụng credentials khác origin. **Không tắt cơ chế bảo vệ bằng các flag override bảo mật chỉ để làm cho lệnh chạy qua**; xem mục 11 và kiểm tra URL đúng repository được ủy quyền.
+Someone could configure an alternate repository using an ID that already has credentials while changing the URL. This carries the risk of sending tokens to an unintended host. Newer Maven/Deploy Plugin versions include safeguards restricting credential reuse across origins. **Do not disable security protections using override flags just to make a command pass**; see section 11 and verify the URL points to an authorized repository.
 
-## 10. Quản lý credentials: tránh đưa secrets vào source hoặc logs
+## 10. Credential management: avoid putting secrets in source or logs
 
-### 10.1. Cấp credentials cho Maven settings
+### 10.1. Supplying credentials to Maven settings
 
-Settings reference cho phép hai nhóm:
+The Settings Reference allows two groups:
 
-- HTTP(S) username/password hoặc token trong phần `username`/`password` theo quy định của repository manager.
-- SSH/private key/passphrase khi transport phù hợp; nếu dùng private key, không cấu hình password theo cách khiến Maven bỏ qua key.
+- HTTP(S) username/password or token in `username`/`password` according to the repository manager's rules.
+- SSH/private key/passphrase when appropriate for the transport; when using a private key, do not configure a password in a way that causes Maven to ignore the key.
 
-Không phải mọi hệ thống dùng cùng trường/token syntax. Một số repository managers nhận token như password với username thật hoặc service account; phải tuân theo hướng dẫn của nhà cung cấp. Không tự giả định user là `token` trong mọi hệ thống.
+Not every system uses the same field/token syntax. Some repository managers accept a token as the password alongside a real username or service account; follow the vendor's documentation. Do not assume the username is `token` in every system.
 
 ### 10.2. Environment variable interpolation
 
-Ví dụ:
+Example:
 
 ~~~xml
 <server>
@@ -738,43 +738,43 @@ Ví dụ:
 </server>
 ~~~
 
-Maven có thể nội suy các env vars khi đọc settings. Trong CI, pipeline cần inject token tại runtime. Nếu env var vắng mặt, chuỗi chưa giải hoặc giá trị rỗng có thể dẫn tới lỗi xác thực; **không coi settings XML hợp lệ là bằng chứng secret đã được cấp**.
+Maven can interpolate env vars when reading settings. In CI, the pipeline must inject the token at runtime. If an env var is missing, an unresolved string or empty value can lead to authentication failures; **do not treat valid settings XML as proof that the secret was injected**.
 
-Environment variables là cơ chế truyền secrets tiện lợi nhưng không tự an toàn tuyệt đối: người có quyền đọc process/environment hoặc log/debugging sai có thể thu được. Giới hạn người truy cập CI jobs, dùng masked/protected secret variables, short-lived tokens, rotation và phân tách scope read/write.
+Environment variables are a convenient way to pass secrets, yet are not inherently completely safe: anyone able to read process/environment data or misconfigured debug logs can extract them. Restrict access to CI jobs, use masked/protected secret variables, short-lived tokens, rotation, and separate read/write scopes.
 
 ### 10.3. Maven 3 password encryption
 
-Maven 3 có cơ chế mã hóa mật khẩu `settings.xml` dùng `settings-security.xml` và master password. Hướng dẫn chính thức thừa nhận đây ở mức **obfuscation-grade**, không thay thế secret manager; người có được file liên quan có thể giải mã. Với Maven 4, hệ mã hóa thay đổi và có công cụ `mvnenc`; không dùng chỉ dẫn Maven 3 nguyên xi cho Maven 4.
+Maven 3 has a `settings.xml` password encryption mechanism using `settings-security.xml` and a master password. Official documentation acknowledges this is **obfuscation-grade** and does not replace a secret manager; anyone with access to the relevant files can decrypt it. In Maven 4, the encryption system changes and uses the `mvnenc` tool; do not apply Maven 3 instructions verbatim to Maven 4.
 
-Không ghi literal token, encrypted master password hoặc secrets vào README, bug report, screenshot hoặc Git. Giữ permissions của user settings hạn chế, ví dụ `chmod 600 ~/.m2/settings.xml` trên POSIX nếu phù hợp.
+Never record literal tokens, encrypted master passwords, or secrets in READMEs, bug reports, screenshots, or Git. Keep user settings file permissions restricted, e.g., `chmod 600 ~/.m2/settings.xml` on POSIX when appropriate.
 
-### 10.4. Phân quyền
+### 10.4. Permission separation
 
-- **Read token** dùng để tải dependencies/build.
-- **Snapshot deploy token** được phép ghi hosted snapshots.
-- **Release deploy token** chỉ dùng trong release workflow được phê duyệt.
-- Token CI không nên có quyền admin repository manager.
-- Server credentials do `settings.xml` cung cấp; URL và ID repository được cấu hình công khai theo policy, **nhưng không chứa secret trên URL/query string**.
+- **Read token** for downloading dependencies/building.
+- **Snapshot deploy token** allowed to write to hosted snapshots.
+- **Release deploy token** used only in approved release workflows.
+- CI tokens should not have repository manager admin rights.
+- Server credentials are provided by `settings.xml`; repository URLs and IDs are configured openly per policy, **never embedding secrets in URLs/query strings**.
 
-### 10.5. Logging và debug an toàn
+### 10.5. Safe logging and debugging
 
-`mvn -X` và `help:effective-settings` có thể tạo output nhạy cảm hoặc ít nhất phơi bày cấu trúc repository/settings. Khi debug:
+`mvn -X` and `help:effective-settings` can produce sensitive output or at least expose repository/settings structure. When debugging:
 
-1. Dùng log bình thường trước; kiểm tra `repositoryId` và URL **đã được cho phép**.
-2. Nếu cần effective-settings, chỉ chạy trong môi trường bảo mật và **không publish nguyên output**.
-3. Không đặt token trong `-Dpassword=...`, `curl -u ...` hoặc CLI args được log.
-4. Khi cần chia sẻ logs, redaction usernames, tokens, host nội bộ và proxy data.
-5. Nếu token vô tình lộ, thu hồi/rotate theo quy trình và đánh giá phạm vi truy cập.
+1. Use standard logs first; check `repositoryId` and the **authorized** URL.
+2. If `effective-settings` is needed, run only in a secure environment and **do not publish raw output**.
+3. Never place tokens in `-Dpassword=...`, `curl -u ...`, or logged CLI args.
+4. When sharing logs is necessary, redact usernames, tokens, internal hosts, and proxy details.
+5. If a token is accidentally leaked, revoke/rotate it per procedure and assess access scope.
 
-## 11. Maven 3.10+/Maven 4: credentials còn được giới hạn theo origin
+## 11. Maven 3.10+/Maven 4: credentials are also restricted by origin
 
-Một điểm bảo mật cần biết khi nâng phiên bản Maven: theo tài liệu Maven Settings hiện hành, **từ Maven 3.10.0 và Maven 4.0.0**, các server credentials dùng bởi Maven Resolver có thể bị ràng buộc theo **origin** của repository, tức `scheme://host[:port]`.
+An important security detail when upgrading Maven: per current Maven Settings documentation, **starting in Maven 3.10.0 and Maven 4.0.0**, server credentials used by Maven Resolver can be bound to the repository's **origin**, meaning `scheme://host[:port]`.
 
-Ở các phiên bản trước, việc tìm credentials chủ yếu dựa trên matching ID. Điều này có nguy cơ khiến một POM không tin cậy khai repository ID giống server có token rồi chuyển URL sang host khác. Cơ chế mới giúp giảm rủi ro đó.
+In earlier versions, credential lookup relied primarily on ID matching. That carried the risk of an untrusted POM declaring a repository ID matching a server with a token while pointing the URL to another host. The new mechanism helps mitigate that risk.
 
-### 11.1. repositoryOrigins trong settings model 1.3.0
+### 11.1. `repositoryOrigins` in settings model 1.3.0
 
-Với Maven **3.10.0+ hoặc Maven 4 tương thích**, cấu hình user settings có thể khai rõ origin được phép:
+For **Maven 3.10.0+ or compatible Maven 4**, user settings can explicitly declare allowed origins:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.3.0"
@@ -794,97 +794,97 @@ Với Maven **3.10.0+ hoặc Maven 4 tương thích**, cấu hình user settings
 </settings>
 ~~~
 
-Đây là **ví dụ riêng dành cho Maven versions hỗ trợ schema 1.3.0**, không copy vào settings 1.2.0 của lab Maven 3.9.x. `repositoryOrigin` là **origin**, không phải full URL: chỉ scheme, host và port nếu cần; không thêm `/repository/maven-releases/`, query hay fragment.
+This is a **dedicated example for Maven versions supporting schema 1.3.0**; do not copy it into the 1.2.0 settings of the Maven 3.9.x lab. `repositoryOrigin` is an **origin**, not a full URL: only scheme, host, and port if needed; do not include `/repository/maven-releases/`, query, or fragment.
 
-Tài liệu Maven nói `repositoryOrigins` được cộng vào origins Maven biết từ active settings profile repositories/mirrors, không thay thế chúng. Maven 3.9.16 và cũ hơn có thể không nhận tag này (báo unrecognized tag) và giữ hành vi ID matching cũ.
+Maven documentation states that `repositoryOrigins` are added to the origins Maven knows from active settings profile repositories/mirrors, rather than replacing them. Maven 3.9.16 and older may not recognize this tag (reporting an unrecognized tag) and keep the older ID-matching behavior.
 
-### 11.2. credentialScope
+### 11.2. `credentialScope`
 
-Maven cung cấp property `maven.repository.credentialScope`:
+Maven provides the `maven.repository.credentialScope` property:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `origin` (mặc định mới) | Chỉ dùng credentials tại origins đã biết; trường hợp server chưa xác định origin có thể cảnh báo và dùng behavior tương thích |
-| `strict` | Không dùng credentials khi không xác định được origin hợp lệ |
-| `id` | Quay về matching theo ID kiểu cũ, giảm bảo vệ |
+| `origin` (new default) | Only uses credentials at known origins; servers without a determined origin may warn and fall back to compatible behavior |
+| `strict` | Never uses credentials when a valid origin cannot be determined |
+| `id` | Reverts to legacy ID-based matching, reducing protection |
 
-Không khuyến khích đặt `-Dmaven.repository.credentialScope=id` chỉ để “chữa 401”; đó là **hạ cấp bảo vệ credentials**. Thay vào đó, xác nhận server ID, đích URL đúng, cập nhật Maven/settings model và khai `repositoryOrigins` theo origin được ủy quyền nếu cần.
+Setting `-Dmaven.repository.credentialScope=id` just to “fix 401” is discouraged; that **downgrades credential protection**. Instead, verify the server ID, right target URL, update Maven/settings model, and declare `repositoryOrigins` for the authorized origin if needed.
 
-### 11.3. Vì sao distributionManagement trong POM có thể gây warning?
+### 11.3. Why can `distributionManagement` in a POM trigger a warning?
 
-Maven khởi tạo session trước khi đọc đầy đủ tất cả POMs. Origins từ repositories trong `settings.xml` active profiles và mirrors có thể được biết sớm; URL `distributionManagement` trong source POM thì không nhất thiết có sẵn ở thời điểm ấy. Trong mode `strict`, credentials cho một repository chưa có trusted origin có thể bị từ chối. `repositoryOrigins` trong user settings là cách mô tả host được tin cậy mà **không thay đổi POM**.
+Maven initializes the session before fully reading all POMs. Origins from repositories in active `settings.xml` profiles and mirrors are known early; `distributionManagement` URLs in a source POM are not necessarily available at that time. In `strict` mode, credentials for a repository without a trusted origin yet may be rejected. `repositoryOrigins` in user settings declares trusted hosts **without modifying the POM**.
 
-Chú ý cơ chế này áp dụng **Maven Resolver credentials**, không nhất thiết tới plugin nào tự đọc `settings.xml` rồi làm custom authentication (ví dụ một số trường hợp SCM credentials). Hãy đọc tài liệu plugin tương ứng.
+Note that this mechanism applies to **Maven Resolver credentials**, not necessarily to any plugin that reads `settings.xml` directly and performs custom authentication (e.g., certain SCM credential cases). Read the relevant plugin's documentation.
 
-## 12. CI/CD: cấp settings đúng mà không commit password
+## 12. CI/CD: supplying settings properly without committing passwords
 
-Một pipeline an toàn thường làm theo trình tự:
+A secure pipeline typically follows this sequence:
 
-1. Checkout source và xác định version là release hay SNAPSHOT.
-2. Cấu hình JDK/Maven được pin; ưu tiên Maven Wrapper khi repo có.
-3. Secrets manager cấp read token/deploy token được scope theo job/branch/environment.
-4. CI tạo/cấp `settings.xml` bên ngoài repository với `server.id` khớp đích deploy thật. File chứa env interpolation hoặc secret do runner quản lý, không được đưa vào artifact.
-5. Chạy `mvn -B -ntp -s <path> clean verify` trước, không bypass test.
-6. Kiểm tra POM effective/version/repository ID và quyền project trước khi deploy.
-7. Chạy `mvn -B -ntp -s <path> deploy` trong job được phê duyệt.
-8. Kiểm tra repository manager hiển thị đúng GAV, POM, checksums, metadata, version policy.
-9. Log không chứa token, archive logs/artifacts theo retention policy, rotate/thu hồi secrets nếu bị lộ.
-10. Với release version immutable, không dùng lại GAV cho bytecode khác.
+1. Check out source and determine whether the version is a release or SNAPSHOT.
+2. Configure pinned JDK/Maven; prefer Maven Wrapper when present in the repo.
+3. Secrets manager supplies read/deploy tokens scoped to the job/branch/environment.
+4. CI creates/supplies `settings.xml` outside the repository with `server.id` matching the real deploy target. The file uses env interpolation or runner-managed secrets and must not be packaged into artifacts.
+5. Run `mvn -B -ntp -s <path> clean verify` first, without bypassing tests.
+6. Verify effective POM/version/repository ID and project permissions before deploy.
+7. Run `mvn -B -ntp -s <path> deploy` in an approved job.
+8. Verify the repository manager shows the right GAV, POM, checksums, metadata, and version policy.
+9. Logs contain no tokens; archive logs/artifacts per retention policy, and rotate/revoke secrets if leaked.
+10. For immutable release versions, never reuse the GAV for different bytecode.
 
-Ví dụ CLI chỉ minh họa đường settings được CI quản lý:
+CLI example illustrating only a CI-managed settings path:
 
 ~~~bash
 mvn -B -ntp -s ./ci-settings.xml clean verify
 mvn -B -ntp -s ./ci-settings.xml deploy
 ~~~
 
-`ci-settings.xml` trong ví dụ là **file do pipeline cấp**, không nhất thiết commit cùng source. Người dùng phải thay bằng path thực và chỉ chạy deploy khi đã xác minh URL/ACL. Không tự tạo `ci-settings.xml` rỗng rồi coi như đã có credentials.
+`ci-settings.xml` in the example is a **pipeline-supplied file**, not necessarily committed with source. Replace it with the real path and only run deploy after verifying URL/ACL. Do not create an empty `ci-settings.xml` and expect it to carry credentials.
 
-### 12.1. Repositories có quyền download/private plugins
+### 12.1. Repositories requiring auth for downloads/private plugins
 
-Nếu Maven phải tải plugin/dependency từ kho private trước khi chạy `deploy`, settings cũng cần authentication cho download repository IDs hoặc mirror IDs. Lỗi xảy ra **trước phase deploy** có thể không liên quan credential của upload destination, dù cùng Maven command `mvn deploy`.
+If Maven must download plugins/dependencies from a private repo before running `deploy`, settings also need authentication for the download repository IDs or mirror IDs. Failures occurring **before the deploy phase** may be unrelated to the upload destination's credentials, even within the same `mvn deploy` command.
 
-## 13. Chẩn đoán lỗi theo triệu chứng
+## 13. Diagnosing errors by symptom
 
 ### 13.1. 401 Unauthorized
 
-Khả năng:
+Possibilities:
 
-- `server.id` sai hoặc settings không được load.
-- Username/token sai, hết hạn, không được inject từ CI.
-- Token có format/header khác với yêu cầu repository manager.
-- Origin restriction của Maven mới ngăn gửi credentials.
-- Proxy/auth gateway làm thay đổi request.
+- Wrong `server.id` or settings not loaded.
+- Wrong/expired username/token or not injected by CI.
+- Token format/header differs from what the repository manager expects.
+- Origin restriction in newer Maven prevented sending credentials.
+- Proxy/auth gateway altered the request.
 
-Cách xử lý: xác định upload repository ID thực tế sau overrides; kiểm tra settings user/global hoặc `-s` path, env var tồn tại (không in giá trị), host được phép và repo auth policy. Đừng lập tức yêu cầu admin cấp toàn quyền.
+Action: determine the actual upload repository ID after overrides; verify user/global settings or `-s` path, confirm env var presence (without printing values), allowed host, and repo auth policy. Do not immediately ask an admin for full admin rights.
 
 ### 13.2. 403 Forbidden
 
-Có thể đã authentication thành công nhưng không có quyền deploy vào repo/path đó; hoặc repository policy chặn hành động. Ví dụ token snapshots chỉ được ghi snapshots, không được ghi releases. Kiểm tra ACL/roles, hosted repo và version policy cùng admin.
+Authentication may have succeeded, yet the account lacks permission to deploy to that repo/path, or a repository policy blocked the action. For example, a snapshots token can write to snapshots but not releases. Check ACLs/roles, hosted repo, and version policies with the admin.
 
-401 và 403 **không phải quy tắc tuyệt đối** để phân biệt thiếu credentials hay thiếu quyền vì proxy/repository manager có thể trả codes khác nhau.
+401 and 403 **are not absolute rules** distinguishing missing credentials from missing permissions, because proxies/repository managers may return different codes.
 
 ### 13.3. 404 Not Found
 
-URL path repository sai, endpoint là UI page thay vì Maven deploy endpoint, reverse proxy route sai hoặc repo đã đổi tên. Một download URL `/repository/maven-public/` có thể tồn tại nhưng không phải upload URL `/repository/maven-releases/`.
+Wrong repository URL path, endpoint is a UI page instead of a Maven deploy endpoint, misrouted reverse proxy, or renamed repo. A download URL `/repository/maven-public/` may exist yet not be the upload URL `/repository/maven-releases/`.
 
-### 13.4. 405 Method Not Allowed hoặc 409 Conflict
+### 13.4. 405 Method Not Allowed or 409 Conflict
 
-Có thể gửi PUT tới endpoint không hỗ trợ deploy, repo read-only, version policy hoặc artifact immutable đã tồn tại. Không dùng retry vô hạn hoặc “xóa bản release cũ” khi chưa được policy cho phép.
+May be sending PUT to an endpoint that does not support deploy, read-only repo, version policy, or immutable artifact already exists. Do not use infinite retries or “delete the old release” unless policy explicitly permits it.
 
 ### 13.5. 400 Bad Request
 
-Repository manager có thể từ chối vì snapshot/release mismatch, metadata/POM chưa hợp lệ, artifact coordinates/filename không phù hợp hoặc rule validation. Xem response chi tiết đã được redaction và server logs.
+The repository manager may reject due to snapshot/release mismatch, invalid metadata/POM, mismatched artifact coordinates/filename, or validation rules. Inspect the redacted response details and server logs.
 
-### 13.6. SSL/TLS hoặc proxy error
+### 13.6. SSL/TLS or proxy error
 
-`PKIX path building failed`, certificate truststore, hostname mismatch, proxy authentication hoặc DNS timeout không sửa được bằng đổi `server.id` tùy tiện. Kiểm tra HTTPS certificate chain, truststore/JDK, VPN/proxy settings, server hostname và network policy. **Không tắt xác thực SSL để “thử tạm” trên CI/prod**.
+`PKIX path building failed`, certificate truststore issues, hostname mismatch, proxy authentication, or DNS timeouts cannot be fixed by arbitrarily changing `server.id`. Check the HTTPS certificate chain, truststore/JDK, VPN/proxy settings, server hostname, and network policy. **Never disable SSL verification as a “temporary test” on CI/prod.**
 
-### 13.7. Missing distributionManagement
+### 13.7. Missing `distributionManagement`
 
-Lỗi kiểu “repository element was not specified” xuất hiện khi `deploy` không có đích. Khai `distributionManagement` trong POM (hoặc cấu hình alternate deployment repository có chủ đích), không thêm `<repositories>` rồi kỳ vọng nó được dùng làm upload.
+An error like “repository element was not specified” appears when `deploy` has no destination. Declare `distributionManagement` in the POM (or intentionally configure an alternate deployment repository); do not add `<repositories>` expecting it to be used for uploads.
 
-### 13.8. Cấu hình alternate repository nhưng server ID không khớp
+### 13.8. Alternate repository configured, but server ID mismatches
 
 Command:
 
@@ -892,39 +892,39 @@ Command:
 mvn deploy -DaltDeploymentRepository=staging-repo::https://repo.example.invalid/repository/staging/
 ~~~
 
-sẽ dùng ID `staging-repo`, **không phải** `company-releases` trong POM. Nếu settings chỉ có `company-releases`, Maven không tự chuyển credentials. Thêm đúng server ID/credential theo permission được cấp hoặc sửa override cho khớp đích hợp lệ.
+uses ID `staging-repo`, **not** `company-releases` from the POM. If settings only define `company-releases`, Maven does not transfer credentials automatically. Add the proper server ID/credentials per granted permissions or adjust the override to match a valid target.
 
-### 13.9. SNAPSHOT sang releases hoặc release sang snapshots
+### 13.9. SNAPSHOT to releases or release to snapshots
 
-Kiểm tra `project.version` và `distributionManagement`; repository manager có thể từ chối một `-SNAPSHOT` trong hosted releases hoặc release bất biến trong snapshots. Đừng sửa version của JAR sau build rồi chỉ đổi `<url>`; GAV, POM, artifact contents và metadata phải nhất quán.
+Check `project.version` and `distributionManagement`; the repository manager may reject a `-SNAPSHOT` in hosted releases or an immutable release in snapshots. Never edit a JAR's version after build and only swap `<url>`; GAV, POM, artifact contents, and metadata must match.
 
-### 13.10. Parent POM, profiles và property override
+### 13.10. Parent POM, profiles, and property overrides
 
-`distributionManagement` có thể được kế thừa từ parent hoặc cấu hình khác thay đổi deploy parameters. Nếu POM con không khai repo, hãy xem **effective POM** và active profiles. Nhưng nhớ `help:effective-pom` là thông tin build; đừng in effective-settings có secrets trong log công khai.
+`distributionManagement` may be inherited from a parent, or other config may alter deploy parameters. If a child POM does not declare a repo, inspect the **effective POM** and active profiles. Remember `help:effective-pom` is build info; never print `effective-settings` containing secrets in public logs.
 
-### 13.11. Build thành công trên laptop nhưng CI lỗi
+### 13.11. Build succeeds on laptop yet fails on CI
 
-CI có thể dùng một user home khác, không có `~/.m2/settings.xml` của developer, dùng `-s` path khác, env vars chưa được inject, branch không có quyền truy cập protected secrets, Maven/JDK version khác hoặc network firewall. Tập trung kiểm tra **CI runtime identity** và selected repository ID.
+CI may use a different user home, lack the developer's `~/.m2/settings.xml`, pass a different `-s` path, lack injected env vars, run on a branch without access to protected secrets, use a different Maven/JDK version, or hit network firewalls. Focus on verifying the **CI runtime identity** and selected repository ID.
 
-### 13.12. Config servers đúng nhưng vẫn không upload
+### 13.12. `servers` config is right yet upload still fails
 
-Một ID khớp chỉ là điều kiện cấu hình, không phải xác nhận quyền. Cần xét URL endpoint, permissions, repo type, certificate, network, token scope, snapshot/release policy, origin restrictions, transport và deploy plugin version.
+A matching ID is only a configuration prerequisite, not confirmation of authorization. Examine endpoint URL, permissions, repo type, certificates, network, token scope, snapshot/release policy, origin restrictions, transport, and deploy plugin version.
 
-### 13.13. MirrorOf trỏ central nhưng download vẫn 401
+### 13.13. `mirrorOf` points to `central` yet download still returns 401
 
-Nếu mirror ID là `company-read-mirror`, settings server phải khai ID đó; chỉ có server `central` không phải lúc nào được dùng. Kiểm tra `mirrors` được merge từ user/global settings và active profiles; tránh tạo mirror ID trùng ID repo gốc.
+If the mirror ID is `company-read-mirror`, settings server must declare that ID; having only a `central` server is not always used. Check `mirrors` merged from user/global settings and active profiles; avoid setting a mirror ID equal to the original repo ID.
 
-### 13.14. Server credential ở nhầm XML cấp
+### 13.14. Server credentials at the wrong XML level
 
-`servers` phải là child của `settings`. Nếu đặt trong `profile`, Maven settings parser có thể bỏ qua hoặc báo invalid/unrecognized. Kiểm tra XML schema và cấu trúc thay vì thử nhiều passwords khác nhau.
+`servers` must be a child of `settings`. If placed inside a `profile`, the Maven settings parser may ignore it or report invalid/unrecognized tags. Check the XML schema and structure instead of trying different passwords.
 
-### 13.15. settings.xml được tải nhưng env var chưa có
+### 13.15. `settings.xml` loaded yet env var missing
 
-Một XML `<password>${env.MAVEN_REPO_TOKEN}</password>` có thể được parse bình thường trong khi token thực tế không tồn tại ở job. Kiểm tra **sự tồn tại** của env var bằng cơ chế CI an toàn mà không echo value, và kiểm tra branch/PR restrictions. Không log username/token để “xem đã nội suy chưa”.
+XML like `<password>${env.MAVEN_REPO_TOKEN}</password>` can parse cleanly while the token does not actually exist in the job. Verify the **existence** of the env var via safe CI mechanisms without echoing its value, and check branch/PR restrictions. Never log usernames/tokens to “see if they interpolated.”
 
-## 14. Công cụ kiểm tra Maven config không phát tán secrets
+## 14. Tools for checking Maven config without leaking secrets
 
-Có thể dùng Help Plugin để xem **deploy repository ID** trong effective project model:
+You can use the Help Plugin to inspect the **deploy repository ID** in the effective project model:
 
 ~~~bash
 mvn -q -DforceStdout help:evaluate -Dexpression=project.version
@@ -932,15 +932,15 @@ mvn -q -DforceStdout help:evaluate -Dexpression=project.distributionManagement.r
 mvn -q -DforceStdout help:evaluate -Dexpression=project.distributionManagement.snapshotRepository.id
 ~~~
 
-Các lệnh này hữu ích nhưng cần lưu ý: `help:evaluate` có thể phản ánh model/profiles khác với lựa chọn cuối sau alternate-deploy overrides; và Maven vẫn có thể in warnings hoặc download logs. Không in raw settings passwords.
+These commands are helpful with a caveat: `help:evaluate` reflects the model/profiles rather than the final selection after alternate-deploy overrides, and Maven may still print warnings or download logs. Never print raw settings passwords.
 
-Nếu muốn xem setting ID có thực sự tồn tại, chương trình `RepoIdCheck` của lab là công cụ tối giản **đọc XML ở phạm vi hai file nguồn**. Với settings merge từ nhiều nguồn, aliases mới, profiles và Maven 4, nó không thay thế `effective-settings` hoặc chính Resolver.
+To check whether a setting ID actually exists, the lab's `RepoIdCheck` program is a minimal tool **reading XML across two source files**. With settings merged from multiple sources, new aliases, profiles, and Maven 4, it does not replace `effective-settings` or the Resolver itself.
 
-`help:effective-settings` hỗ trợ điều tra cấu hình Maven, nhưng trong môi trường chứa secrets hãy chỉ sử dụng nội bộ, giữ logs riêng tư, không paste output đầy đủ lên issue tracker. Một số versions/plugins có cơ chế masking; **không phụ thuộc masking là tuyệt đối**.
+`help:effective-settings` aids in troubleshooting Maven configuration, but in environments with secrets, use it only internally, keep logs private, and never paste full output into an issue tracker. Some versions/plugins apply masking; **do not rely on masking as absolute**.
 
-## 15. Multi-module, inherited deploy URL và quyền theo module
+## 15. Multi-module, inherited deploy URLs, and per-module permissions
 
-Trong multi-module Maven reactor:
+In a multi-module Maven reactor:
 
 ~~~text
 workspace/
@@ -949,112 +949,112 @@ workspace/
 └── api/pom.xml         (packaging=jar)
 ~~~
 
-Parent có thể định nghĩa `distributionManagement`. Những child modules có thể kế thừa và deploy từng artifact tới cùng repo sau reactor build. Các lưu ý:
+The parent can define `distributionManagement`. Child modules can inherit it and deploy each artifact to the same repo after the reactor build. Notes:
 
-- Tất cả modules deploy phải có version/GAV phù hợp repository policy.
-- Có thể một module snapshot và một module release khác nhau? Trong một reactor thông thường nên thống nhất policy, nhưng xét POM/version thực tế từng module.
-- `maven-deploy-plugin` có `deployAtEnd` để điều phối deploy ở cuối reactor; cấu hình sai không sửa được credential errors.
-- Nếu một child override `distributionManagement` hoặc build dùng `-DaltDeploymentRepository`, hãy kiểm tra **repository ID thực sự** mà plugin chọn.
-- Không khai server credentials ở parent POM rồi hy vọng Maven dùng: chúng thuộc `settings.xml`.
-- Một CI agent build các modules nhưng chỉ được cấp quyền snapshots có thể build thành công rồi fail ở release deploy; đó là security policy cần được thiết kế, không phải bug Maven.
+- All deployed modules must have versions/GAVs compliant with repository policy.
+- Can one module be a snapshot and another a release? In a normal reactor policy should be uniform, though Maven evaluates each module's actual POM/version.
+- `maven-deploy-plugin` provides `deployAtEnd` to coordinate deploying at the end of the reactor; misconfiguration will not fix credential errors.
+- If a child overrides `distributionManagement` or the build passes `-DaltDeploymentRepository`, verify the **actual repository ID** selected by the plugin.
+- Do not put server credentials in the parent POM expecting Maven to use them: they belong in `settings.xml`.
+- A CI agent building modules with only snapshots permission may compile/test fine and fail at release deploy; that is intentional security policy, not a Maven bug.
 
-## 16. Các bài tập tình huống có đáp án
+## 16. Scenario exercises with answers
 
-**1.** `distributionManagement.repository.id=corp-release`, `settings.server.id=corp-releases`. Vì sao deploy có thể 401?
+**1.** `distributionManagement.repository.id=corp-release`, `settings.server.id=corp-releases`. Why can deploy return 401?
 
-**Đáp án:** ID khác nhau; Maven không tự so sánh “gần giống” hoặc URL để lấy credential. Phải khớp đúng ID được khai và được quyền.
+**Answer:** The IDs differ; Maven does not fuzzy-match or compare URLs to retrieve credentials. The exact declared and authorized ID must match.
 
-**2.** POM dùng `1.2.0-SNAPSHOT`, khai release ID `corp-release` và snapshot ID `corp-snapshot`. Maven dùng server nào?
+**2.** POM uses `1.2.0-SNAPSHOT`, declaring release ID `corp-release` and snapshot ID `corp-snapshot`. Which server does Maven use?
 
-**Đáp án:** `corp-snapshot` nếu snapshotRepository được khai và không có override; settings server cùng ID cần tồn tại.
+**Answer:** `corp-snapshot` if `snapshotRepository` is declared and no override is present; a settings server with that same ID must exist.
 
-**3.** `mvn clean install` thành công, `mvn clean deploy` thất bại. Có nhất thiết JAR bị lỗi?
+**3.** `mvn clean install` succeeds, `mvn clean deploy` fails. Is the JAR necessarily broken?
 
-**Đáp án:** không. Install ghi local repository, deploy cần remote destination và quyền; kiểm tra phase/lỗi thực tế.
+**Answer:** No. `install` writes to the local repository; `deploy` requires a remote destination and authorization. Check the actual phase/error.
 
-**4.** POM có `<repositories>` trỏ tới Nexus. Vậy `mvn deploy` tự dùng đó?
+**4.** POM has `<repositories>` pointing to Nexus. Will `mvn deploy` automatically use it?
 
-**Đáp án:** không. Deploy dùng `distributionManagement` hoặc override của Deploy Plugin.
+**Answer:** No. Deploy uses `distributionManagement` or a Deploy Plugin override.
 
-**5.** Mirror có `id=corp-proxy` và `mirrorOf=central`. Credentials trong settings đặt `central` có chắc được dùng?
+**5.** A mirror has `id=corp-proxy` and `mirrorOf=central`. Will credentials in settings under `central` definitely be used?
 
-**Đáp án:** không. Khi mirror được chọn, credentials thường được tra theo mirror ID `corp-proxy`.
+**Answer:** No. When a mirror is selected, credentials are normally looked up by the mirror ID `corp-proxy`.
 
-**6.** `-DaltDeploymentRepository=stage::https://...` có dùng credentials của `company-releases` trong POM không?
+**6.** Does `-DaltDeploymentRepository=stage::https://...` use the credentials of `company-releases` in the POM?
 
-**Đáp án:** không theo ID đó. Cần `settings.server.id=stage` (hoặc cơ chế aliases hợp lệ được cấu hình), và URL được phép.
+**Answer:** Not under that ID. You need `settings.server.id=stage` (or a valid configured aliases mechanism) and an authorized URL.
 
-**7.** Tại sao Maven Deploy Plugin 3.x dùng `id::url`?
+**7.** Why does Maven Deploy Plugin 3.x use `id::url`?
 
-**Đáp án:** từ bản 3.0 bỏ phần layout cũ của `id::layout::url` vì Maven 3 dùng repository layout hiện hành.
+**Answer:** Starting in 3.0, the old layout segment of `id::layout::url` was dropped because Maven 3 uses the modern repository layout.
 
-**8.** Có nên ghi `-Dpassword=mytoken` vào CI command line để sửa 401?
+**8.** Should `-Dpassword=mytoken` be passed on the CI command line to fix 401?
 
-**Đáp án:** không. Dễ lộ qua shell history/logs/process listing; dùng settings và secret manager.
+**Answer:** No. It easily leaks via shell history/logs/process listings; use settings and a secret manager.
 
-**9.** `server.id` đúng nhưng Maven 3.10+ ở `credentialScope=strict` vẫn từ chối gửi token. Cần làm gì?
+**9.** `server.id` is right, yet Maven 3.10+ with `credentialScope=strict` still refuses to send the token. What should you do?
 
-**Đáp án:** kiểm tra origin được phép và `repositoryOrigins` trong user settings model 1.3.0; không hạ cấp sang `id` vô điều kiện.
+**Answer:** Check the allowed origin and `repositoryOrigins` in user settings model 1.3.0; do not unconditionally downgrade to `id`.
 
-**10.** Tại sao `repositoryOrigin` chỉ ghi `https://repo.example.invalid`, không ghi `/repository/releases/`?
+**10.** Why does `repositoryOrigin` specify only `https://repo.example.invalid`, not `/repository/releases/`?
 
-**Đáp án:** origin gồm scheme, host và port, không gồm URL path/query/fragment.
+**Answer:** An origin consists of scheme, host, and port—not URL path, query, or fragment.
 
-**11.** Vì sao `RepoIdCheck` báo YES nhưng deploy thực vẫn lỗi 403?
+**11.** Why can `RepoIdCheck` report YES while an actual deploy still fails with 403?
 
-**Đáp án:** checker chỉ kiểm ID trong XML; token có thể không có quyền upload hoặc repository policy chặn.
+**Answer:** The checker only checks IDs in XML; the token may lack upload permission or a repository policy may block it.
 
-**12.** `settings.xml` có thể sử dụng `${env.MAVEN_REPO_TOKEN}` không?
+**12.** Can `settings.xml` use `${env.MAVEN_REPO_TOKEN}`?
 
-**Đáp án:** có theo Maven Settings Reference; env phải thực sự được inject, không nên lưu token literal vào POM.
+**Answer:** Yes, per the Maven Settings Reference; the env var must actually be injected, and literal tokens should never be stored in the POM.
 
-**13.** Nếu repository URL là `repo.example.invalid`, có thể dùng token thật để xác minh id match không?
+**13.** If the repository URL is `repo.example.invalid`, can a real token be used to verify ID matching?
 
-**Đáp án:** không cần và không nên. Miền `.invalid` cố ý không hoạt động; dùng offline checker rồi đổi sang endpoint được phép.
+**Answer:** Neither necessary nor advisable. The `.invalid` domain is intentionally non-functional; use the offline checker first, then switch to an authorized endpoint.
 
-**14.** Khi `deploy-file` bên ngoài project, tham số chọn settings credential là gì?
+**14.** When using `deploy-file` outside a project, which parameter selects settings credentials?
 
-**Đáp án:** `-DrepositoryId`, còn `-Durl` là upload destination.
+**Answer:** `-DrepositoryId`, while `-Durl` is the upload destination.
 
-**15.** Với Maven 3, mã hóa password trong settings.xml có thay thế secret manager không?
+**15.** In Maven 3, does encrypting passwords in `settings.xml` replace a secret manager?
 
-**Đáp án:** không; tài liệu Maven mô tả encryption cũ là obfuscation-grade. Dùng quyền file, CI secret manager và rotation.
+**Answer:** No; Maven documentation describes the legacy encryption as obfuscation-grade. Use file permissions, a CI secret manager, and rotation.
 
-## 17. Checklist trước khi bật job deploy
+## 17. Checklist before enabling a deploy job
 
-- [ ] Đã phân biệt install local và deploy remote.
-- [ ] `distributionManagement.repository.id` đúng cho release.
-- [ ] `distributionManagement.snapshotRepository.id` đúng cho SNAPSHOT.
-- [ ] Repository URLs chỉ tới hosted upload endpoints được admin cho phép.
-- [ ] `settings.servers.server.id` khớp chính xác ID được chọn.
-- [ ] Với CLI override, ID trong `altDeploymentRepository` hoặc `repositoryId` được dùng thật.
-- [ ] `settings.xml` được load từ đúng user/global path hoặc `-s` trong CI.
-- [ ] `servers` nằm đúng cấp trong XML, không đặt trong settings profile.
-- [ ] Env vars/token đã được inject qua secret manager, không echo giá trị.
-- [ ] Không chứa credentials trong `pom.xml`, Git, CLI flags hoặc URL.
-- [ ] Quyền read/write được phân tách và giới hạn theo environment.
-- [ ] Mirror download dùng mirror ID thích hợp, không nhầm deploy ID.
-- [ ] Java/Maven/plugin versions và profiles được kiểm soát.
-- [ ] Nếu dùng Maven 3.10+/4, đã kiểm tra credential origin/strict settings.
-- [ ] HTTPS, certificate chain và network/proxy hoạt động an toàn.
-- [ ] Artifact version phù hợp release/snapshot policy và immutable release rules.
-- [ ] POM/artifact metadata và checksum được repo nhận đúng.
-- [ ] Không phụ thuộc build package PASS để kết luận deploy credentials đúng.
-- [ ] Logs/settings không bị chia sẻ công khai khi chứa thông tin nhạy cảm.
-- [ ] CI có quy trình rotate/revoke token khi hết hạn hoặc lộ.
-- [ ] Sau deploy, xác minh artifact/POM có thể download bởi consumer được phép.
+- [ ] Distinguished local `install` from remote `deploy`.
+- [ ] `distributionManagement.repository.id` is right for releases.
+- [ ] `distributionManagement.snapshotRepository.id` is right for SNAPSHOTs.
+- [ ] Repository URLs point to hosted upload endpoints authorized by the admin.
+- [ ] `settings.servers.server.id` matches the selected ID exactly.
+- [ ] With CLI overrides, the ID in `altDeploymentRepository` or `repositoryId` is what is actually used.
+- [ ] `settings.xml` is loaded from the proper user/global path or `-s` in CI.
+- [ ] `servers` is at the right XML level, not nested inside a settings profile.
+- [ ] Env vars/tokens are injected via a secret manager without echoing values.
+- [ ] No credentials in `pom.xml`, Git, CLI flags, or URLs.
+- [ ] Read/write permissions are separated and scoped per environment.
+- [ ] Download mirrors use the proper mirror ID, not confused with deploy ID.
+- [ ] Java/Maven/plugin versions and profiles are controlled.
+- [ ] If using Maven 3.10+/4, checked credential origin/strict settings.
+- [ ] HTTPS, certificate chains, and network/proxy work securely.
+- [ ] Artifact version matches release/snapshot policies and immutable release rules.
+- [ ] POM/artifact metadata and checksums are received properly by the repo.
+- [ ] Do not rely on `package` PASSING to conclude deploy credentials are valid.
+- [ ] Logs/settings containing sensitive info are never shared publicly.
+- [ ] CI has a process to rotate/revoke tokens when expired or leaked.
+- [ ] After deploy, verify the artifact/POM can be downloaded by an authorized consumer.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
-1. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): `servers`, `server.id`, user/global settings, mirrors, env interpolation, password encryption, aliases và `repositoryOrigins`.
-2. [Apache Maven — Security and Deployment Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html): repository ID trong `distributionManagement` phải khớp ID của server credentials.
-3. [Apache Maven — Deploying over HTTP, FTP and SSH](https://maven.apache.org/guides/mini/guide-deployment-transports.html): khai deployment destination và server authentication.
-4. [Maven Deploy Plugin 3.1.4 — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): `altDeploymentRepository`, snapshot/release alternatives, deployAtEnd.
-5. [Maven Deploy Plugin — deploy:deploy-file](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): `repositoryId`, `url`, `file` và `pomFile`.
-6. [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings): `mirror.id`, `mirrorOf` và selection logic.
-7. [Apache Maven — Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html): Maven 3 password handling và giới hạn obfuscation.
-8. [Apache Maven 3.10 Settings Model](https://maven.apache.org/ref/3.10.0/maven-settings/settings.html): schema `1.3.0`, `repositoryOrigins` và server aliases.
-9. [Apache Maven — What's New in Maven 4](https://maven.apache.org/whatsnewinmaven4.html): cơ chế encryption mới và khác biệt Maven 4.
-10. [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase install/deploy.
-11. [Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): đọc `project.version` và effective model properties.
-12. [Maven Deploy Plugin — Troubleshooting Network Issues](https://maven.apache.org/plugins/maven-deploy-plugin/examples/deploy-network-issues.html): phân biệt network errors và cấu hình deploy.
+1. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): `servers`, `server.id`, user/global settings, mirrors, env interpolation, password encryption, aliases, and `repositoryOrigins`.
+2. [Apache Maven — Security and Deployment Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html): repository IDs in `distributionManagement` must match server credential IDs.
+3. [Apache Maven — Deploying over HTTP, FTP and SSH](https://maven.apache.org/guides/mini/guide-deployment-transports.html): declaring deployment destinations and server authentication.
+4. [Maven Deploy Plugin 3.1.4 — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): `altDeploymentRepository`, snapshot/release alternatives, `deployAtEnd`.
+5. [Maven Deploy Plugin — deploy:deploy-file](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): `repositoryId`, `url`, `file`, and `pomFile`.
+6. [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings): `mirror.id`, `mirrorOf`, and selection logic.
+7. [Apache Maven — Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html): Maven 3 password handling and obfuscation limits.
+8. [Apache Maven 3.10 Settings Model](https://maven.apache.org/ref/3.10.0/maven-settings/settings.html): schema `1.3.0`, `repositoryOrigins`, and server aliases.
+9. [Apache Maven — What's New in Maven 4](https://maven.apache.org/whatsnewinmaven4.html): new encryption mechanism and Maven 4 differences.
+10. [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `install`/`deploy` phases.
+11. [Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): reading `project.version` and effective model properties.
+12. [Maven Deploy Plugin — Troubleshooting Network Issues](https://maven.apache.org/plugins/maven-deploy-plugin/examples/deploy-network-issues.html): distinguishing network errors from deploy configuration issues.

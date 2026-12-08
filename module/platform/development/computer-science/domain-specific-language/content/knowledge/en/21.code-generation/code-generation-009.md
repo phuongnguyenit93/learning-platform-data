@@ -1,26 +1,26 @@
-# Ranh giới giữa mã sinh và mã viết tay
+# Boundary Between Generated Code and Handwritten Code
 
-Trong một hệ thống sử dụng ngôn ngữ đặc tả miền (Domain-Specific Language, DSL), compiler hoặc generator thường tạo ra mã nguồn, cấu hình hay artifact từ mô hình khai báo. Những phần mã được tạo tự động được gọi là **mã sinh** (*generated code*). Bên cạnh đó, lập trình viên vẫn cần viết logic riêng, tích hợp dịch vụ, xử lý trường hợp đặc biệt và mở rộng hành vi. Những phần đó là **mã viết tay** (*handwritten code*).
+In a system using a Domain-Specific Language (DSL), a compiler or generator typically creates source code, configurations, or artifacts from a declarative model. The automatically created parts are called **generated code**. Alongside them, developers still need to write custom logic, integrate services, handle edge cases, and extend behavior. Those parts are **handwritten code**.
 
-Hai loại mã cần cùng tồn tại trong một dự án mà không làm mất công sức của nhau. Nếu lập trình viên sửa trực tiếp file do generator quản lý, lần sinh mã tiếp theo có thể ghi đè thay đổi. Nếu generator cố gắng bảo toàn mọi chỉnh sửa thủ công trong file đầu ra, nó phải giải quyết xung đột, merge và nhận diện vùng sở hữu rất phức tạp.
+Both kinds of code must coexist in a project without undoing each other's work. If developers directly edit files managed by the generator, the next code generation pass may overwrite their changes. If the generator tries to preserve every manual edit inside output files, it must resolve complex conflicts, merges, and region ownership.
 
-Vì vậy, thiết kế sinh mã cần xác định rõ ranh giới: phần nào là nguồn sự thật, file nào do công cụ sở hữu, phần nào lập trình viên được phép mở rộng, và quá trình tái sinh xử lý các thay đổi ra sao. Một ranh giới tốt giúp mã sinh có thể được tạo lại nhiều lần, còn mã viết tay vẫn ổn định, dễ kiểm thử và dễ bảo trì.
+Therefore, code generation design must define a clear boundary: what is the source of truth, which files the tool owns, where developers are permitted to extend, and how regeneration handles changes. A good boundary allows generated code to be recreated repeatedly while handwritten code stays stable, testable, and maintainable.
 
-## 1. Mã sinh và mã viết tay
+## 1. Generated Code and Handwritten Code
 
-### 1.1. Mã sinh là gì?
+### 1.1. What Is Generated Code?
 
-Mã sinh là đầu ra của một công cụ dựa trên nguồn mô tả khác. Nguồn đó có thể là:
+Generated code is the output of a tool derived from another descriptive source. That source can be:
 
-- File DSL.
-- Schema dữ liệu.
-- Mô hình UML hoặc mô hình miền.
-- Định nghĩa API.
-- File cấu hình.
-- Annotation hoặc metadata.
-- Template và tham số build.
+- DSL files.
+- Data schemas.
+- UML or domain models.
+- API definitions.
+- Configuration files.
+- Annotations or metadata.
+- Templates and build parameters.
 
-Ví dụ, từ mô hình:
+For example, from the model:
 
 ~~~text
 entity Customer {
@@ -30,7 +30,7 @@ entity Customer {
 }
 ~~~
 
-Generator có thể tạo lớp Java:
+The generator can produce a Java class:
 
 ~~~java
 public final class Customer {
@@ -50,21 +50,21 @@ public final class Customer {
 }
 ~~~
 
-Khi mô hình DSL thay đổi, generator có thể tạo lại lớp Customer. Vì vậy, lớp Java này là artifact được quản lý bởi generator.
+When the DSL model changes, the generator can recreate the Customer class. Thus, this Java class is an artifact managed by the generator.
 
-### 1.2. Mã viết tay là gì?
+### 1.2. What Is Handwritten Code?
 
-Mã viết tay là phần do lập trình viên trực tiếp duy trì. Nó thường chứa:
+Handwritten code is the portion maintained directly by developers. It typically contains:
 
-- Quy tắc nghiệp vụ đặc thù chưa được mô hình hóa trong DSL.
-- Tích hợp với database, API hoặc hệ thống bên ngoài.
-- Xử lý lỗi, logging và telemetry.
-- Chính sách bảo mật và quyền truy cập.
-- Adapter giữa mô hình sinh và hệ thống hiện có.
-- Hành vi mở rộng hoặc tùy biến theo ứng dụng.
-- Test, fixture và công cụ hỗ trợ.
+- Specialized business rules not yet modeled in the DSL.
+- Integrations with databases, APIs, or external systems.
+- Error handling, logging, and telemetry.
+- Security policies and access permissions.
+- Adapters between generated models and existing systems.
+- Application-specific extensions or customizations.
+- Tests, fixtures, and supporting tools.
 
-Ví dụ, lớp Customer được sinh tự động, còn dịch vụ gửi email được viết tay:
+For example, the Customer class is auto-generated, while the email notification service is handwritten:
 
 ~~~java
 public final class CustomerNotificationService {
@@ -80,106 +80,106 @@ public final class CustomerNotificationService {
 }
 ~~~
 
-Lớp dịch vụ sử dụng API của Customer nhưng có vòng đời riêng. Khi Customer được sinh lại, logic gửi email vẫn được giữ nguyên miễn là hợp đồng mà nó dùng không thay đổi.
+The service class uses Customer's API yet has its own lifecycle. When Customer is regenerated, the email-sending logic remains intact as long as the contract it relies on does not change.
 
-### 1.3. Ranh giới mã là ranh giới sở hữu
+### 1.3. Code Boundaries Are Ownership Boundaries
 
-Điều quan trọng không chỉ là file nào được tạo tự động. Cần xác định ai sở hữu từng phần:
+What matters is not only which files are auto-created. Ownership of each part must be defined:
 
-| Thành phần | Chủ sở hữu chính | Cách thay đổi |
+| Component | Primary Owner | How Changes Are Made |
 |---|---|---|
-| DSL hoặc schema nguồn | Người thiết kế mô hình | Sửa mô hình rồi sinh lại |
-| File mã sinh | Generator | Thay đổi nguồn hoặc template được quản lý |
-| File mã viết tay | Lập trình viên | Sửa trực tiếp và review như mã ứng dụng |
-| API mở rộng | Hợp đồng giữa generator và ứng dụng | Thay đổi có phiên bản và tương thích |
-| Build và cấu hình generator | Nhóm dự án | Quản lý tham số, phiên bản và quy trình tái sinh |
+| DSL or source schema | Model designer | Edit the model and regenerate |
+| Generated code files | Generator | Change managed sources or templates |
+| Handwritten code files | Developers | Edit directly and review like application code |
+| Extension APIs | Contract between generator and application | Versioned and compatible changes |
+| Generator build & config | Project team | Manage parameters, versions, and regeneration workflow |
 
-Một file có thể chứa cả phần sinh và phần viết tay, nhưng khi đó công cụ phải có quy tắc bảo vệ vùng viết tay. Nếu không có cơ chế rõ ràng, một file nên thuộc về một chủ sở hữu duy nhất.
+A file may contain both generated and handwritten sections, yet then the tool must enforce rules protecting handwritten regions. Without a clear mechanism, each file should belong to a single owner.
 
-## 2. Vì sao phải tách mã sinh và mã viết tay?
+## 2. Why Separate Generated Code from Handwritten Code?
 
-### 2.1. Tái sinh có thể chạy nhiều lần
+### 2.1. Regeneration Can Run Repeatedly
 
-Generator thường được chạy lại khi:
+Generators are frequently re-run when:
 
-- DSL hoặc schema thay đổi.
-- Template được sửa.
-- Compiler được nâng cấp.
-- Một target mới được thêm.
-- Build sạch hoặc CI cần tạo lại artifact.
+- The DSL or schema changes.
+- Templates are modified.
+- The compiler is upgraded.
+- A new target is added.
+- Clean builds or CI need to recreate artifacts.
 
-Nếu mã viết tay nằm trong file bị ghi đè, mỗi lần tái sinh có thể làm mất logic. Điều này khiến generator trở thành rủi ro đối với dự án thay vì công cụ hỗ trợ.
+If handwritten code sits inside overwritten files, every regeneration can lose logic. This turns the generator into a project risk rather than a productivity tool.
 
-### 2.2. Tránh lệch giữa nguồn và đầu ra
+### 2.2. Avoiding Drift Between Source and Output
 
-Giả sử generator tạo lớp Customer từ schema. Một lập trình viên thêm trường trực tiếp vào Customer.java nhưng không sửa schema. Sau đó:
+Suppose a generator creates a Customer class from a schema. A developer adds a field directly into Customer.java without updating the schema. Subsequently:
 
-- Schema không biết trường mới.
-- Generator không tạo lại trường đó.
-- Lần sinh tiếp theo có thể xóa thay đổi.
-- Các module khác không biết nên dùng trường từ schema hay trường được thêm thủ công.
+- The schema is unaware of the new field.
+- The generator does not recreate that field.
+- The next generation pass may delete the edit.
+- Other modules do not know whether to use schema fields or manually added fields.
 
-Nguồn sự thật bị chia thành nhiều nơi. Khi cần thay đổi tiếp, nhóm phát triển không biết chỉnh ở đâu.
+The source of truth fractures across multiple places. When further changes are needed, the team no longer knows where to edit.
 
-### 2.3. Giúp review và truy vết thay đổi
+### 2.3. Aiding Review and Change Traceability
 
-Khi file sinh và file viết tay nằm riêng, review có thể xác định:
+When generated files and handwritten files are separated, reviews can distinguish:
 
-- Thay đổi nào đến từ mô hình.
-- Thay đổi nào đến từ logic ứng dụng.
-- Generator version nào tạo ra đầu ra.
-- Vì sao một API hoặc lớp được thay đổi.
+- Which changes come from the model.
+- Which changes come from application logic.
+- Which generator version created the output.
+- Why an API or class changed.
 
-Điều này cũng giúp tìm nguyên nhân khi build cho ra diff lớn sau khi nâng cấp generator.
+This also helps diagnose large build diffs after a generator upgrade.
 
-### 2.4. Hỗ trợ nhiều ứng dụng dùng chung mô hình
+### 2.4. Supporting Multiple Applications Sharing a Model
 
-Một schema có thể sinh ra các lớp dùng chung cho nhiều ứng dụng. Mỗi ứng dụng có logic riêng, không nên sửa trực tiếp mã sinh dùng chung chỉ để phục vụ một ứng dụng.
+One schema can generate shared classes for multiple applications. Each application has distinct logic and should not directly edit shared generated code just to serve one application.
 
-Tách phần mở rộng giúp cùng một mô hình được dùng bởi nhiều consumer với hành vi khác nhau.
+Separating extensions allows one model to be consumed by many consumers with different behaviors.
 
-### 2.5. Giảm xung đột khi làm việc nhóm
+### 2.5. Reducing Team Collaboration Conflicts
 
-Nếu generator ghi lại hàng trăm file, các chỉnh sửa thủ công cùng nằm trong đó dễ gây merge conflict. Phân vùng đầu ra và extension point giúp giảm số file nhiều người cùng sửa.
+If a generator rewrites hundreds of files, manual edits inside them easily cause merge conflicts. Separating outputs and extension points reduces the number of files edited by multiple people simultaneously.
 
-## 3. Nguồn sự thật và quy tắc sở hữu
+## 3. Source of Truth and Ownership Rules
 
-### 3.1. Chọn một nguồn sự thật cho mỗi loại thông tin
+### 3.1. Choose One Source of Truth per Kind of Information
 
-Một thuộc tính miền nên có một nơi định nghĩa có thẩm quyền. Ví dụ:
+A domain property should have one authoritative definition site. For example:
 
-- Kiểu và trường dữ liệu nằm trong schema.
-- Logic gửi email nằm trong dịch vụ ứng dụng.
-- Template Java nằm trong thư mục template do nhóm generator quản lý.
-- Cấu hình target nằm trong build configuration.
+- Data types and fields live in the schema.
+- Email-sending logic lives in the application service.
+- Java templates live in the template directory managed by the generator team.
+- Target configurations live in build configuration.
 
-Không nên định nghĩa cùng một thuộc tính vừa trong schema vừa trong một lớp viết tay nếu không có quy tắc đồng bộ rõ.
+Never define the same property in both a schema and a handwritten class without clear synchronization rules.
 
-### 3.2. Model-first và code-first
+### 3.2. Model-First vs. Code-First
 
-Có hai hướng thường gặp:
+There are two common approaches:
 
-**Model-first:** mô hình DSL hoặc schema là nguồn chính; mã được sinh từ mô hình. Khi muốn đổi cấu trúc, người dùng sửa mô hình rồi chạy generator.
+**Model-first:** the DSL model or schema is the primary source; code is generated from the model. To change structure, users edit the model and run the generator.
 
-**Code-first:** mã nguồn viết tay là nguồn chính; công cụ đọc annotation hoặc reflection để tạo schema, tài liệu hoặc adapter.
+**Code-first:** handwritten source code is the primary source; tools read annotations or reflection to generate schemas, documentation, or adapters.
 
-Một hệ thống có thể kết hợp hai hướng, nhưng cần chỉ rõ chiều chuyển đổi cho từng artifact. Nếu vừa sinh code từ model vừa suy ngược model từ code mà không có quy tắc ưu tiên, hai nguồn có thể mâu thuẫn.
+A system may combine both approaches, yet must specify transformation direction for each artifact. Generating code from models while simultaneously reverse-deriving models from code without precedence rules can create conflicting truths.
 
-### 3.3. Không sửa trực tiếp artifact do generator sở hữu
+### 3.3. Do Not Edit Generator-Owned Artifacts Directly
 
-Quy tắc vận hành phổ biến:
+A standard operational rule:
 
-1. Xác định file hoặc thư mục generator sở hữu.
-2. Sửa DSL, schema hoặc template tương ứng.
-3. Chạy lại generator.
-4. Review diff của mã sinh.
-5. Đặt logic riêng trong extension point hoặc module viết tay.
+1. Identify files or directories owned by the generator.
+2. Edit the corresponding DSL, schema, or template.
+3. Re-run the generator.
+4. Review the generated code diff.
+5. Place custom logic in extension points or handwritten modules.
 
-Nếu cần một thay đổi đặc biệt chỉ dành cho một ứng dụng, nên thêm adapter hoặc lớp mở rộng thay vì sửa file sinh chung.
+If a special change is needed solely for one application, add an adapter or extension class rather than modifying shared generated files.
 
-### 3.4. Metadata nhận diện file sinh
+### 3.4. Metadata Identifying Generated Files
 
-Generator có thể thêm header:
+Generators can add headers:
 
 ~~~java
 // Generated by DslCompiler 2.4.
@@ -187,22 +187,22 @@ Generator có thể thêm header:
 // Do not edit this file directly.
 ~~~
 
-Header giúp lập trình viên và công cụ nhận diện nguồn gốc file. Metadata có thể chứa:
+Headers help developers and tools recognize file provenance. Metadata can include:
 
-- Tên generator.
-- Phiên bản generator.
-- File nguồn hoặc định danh mô hình.
-- Thời điểm sinh nếu cần truy vết.
-- Phiên bản schema hoặc IR.
-- Hướng dẫn nơi đặt phần mở rộng.
+- Generator name.
+- Generator version.
+- Source file or model identifier.
+- Generation timestamp if needed for auditing.
+- Schema or IR version.
+- Guidance on where to place extensions.
 
-Không nên chỉ dựa vào header để xác định quyền sở hữu nếu generator còn quản lý manifest hoặc danh sách artifact.
+Do not rely solely on headers to determine ownership if the generator also manages a manifest or artifact list.
 
-## 4. Tổ chức thư mục đầu ra
+## 4. Organizing Output Directories
 
-### 4.1. Tách thư mục generated và handwritten
+### 4.1. Separating Generated and Handwritten Directories
 
-Một cấu trúc đơn giản:
+A simple structure:
 
 ~~~text
 project/
@@ -224,11 +224,11 @@ project/
           CustomerRepository.java
 ~~~
 
-Thư mục build/generated được tạo lại trong build. Mã viết tay nằm trong src/main/java. Generator có thể xóa và tái tạo đầu ra mà không ảnh hưởng logic ứng dụng.
+The build/generated directory is recreated during builds. Handwritten code sits in src/main/java. The generator can wipe and recreate outputs without touching application logic.
 
-### 4.2. Đưa mã sinh vào source set riêng
+### 4.2. Placing Generated Code in a Separate Source Set
 
-Build tool có thể coi thư mục mã sinh là một source root riêng. Ví dụ, cấu hình Gradle có thể thêm thư mục generated vào source set:
+Build tools can treat the generated directory as an independent source root. For instance, a Gradle configuration can add the generated directory to the source set:
 
 ~~~kotlin
 sourceSets {
@@ -238,36 +238,36 @@ sourceSets {
 }
 ~~~
 
-Task sinh mã cần chạy trước task compile. Đầu ra của task nên được khai báo rõ để Gradle biết dependency và có thể hỗ trợ incremental build.
+The code generation task must run before the compile task. Task outputs should be explicitly declared so Gradle understands dependencies and supports incremental builds.
 
-### 4.3. Không trộn file sinh vào thư mục mã tay
+### 4.3. Do Not Mix Generated Files into Handwritten Directories
 
-Nếu generated và handwritten cùng nằm trong một thư mục mà không có manifest hoặc naming convention, người dùng khó biết file nào có thể sửa. Việc clean build cũng có thể xóa nhầm file viết tay.
+If generated and handwritten files sit in the same directory without manifests or naming conventions, users struggle to tell which files are editable. Clean builds may also accidentally delete handwritten files.
 
-### 4.4. Khi nào cần commit mã sinh?
+### 4.4. When Should Generated Code Be Committed?
 
-Có thể commit generated source nếu:
+Generated source can be committed if:
 
-- Consumer cần đọc mã sinh mà không chạy generator.
-- Build môi trường đích không có compiler DSL.
-- Review artifact sinh là một phần quy trình.
-- Đầu ra cần được phát hành như source package.
+- Consumers need to read generated code without running the generator.
+- Target build environments lack the DSL compiler.
+- Reviewing generated artifacts is part of the workflow.
+- Outputs must be distributed as source packages.
 
-Có thể không commit nếu:
+It can be omitted from commits if:
 
-- Build luôn có thể tái tạo đầu ra.
-- Generated file lớn và gây nhiễu diff.
-- Generator và dependency được quản lý ổn định trong build.
+- Builds can always recreate outputs reliably.
+- Generated files are huge and create noisy diffs.
+- Generators and dependencies are stably managed in builds.
 
-Quyết định này cần nhất quán. Dù commit hay không, nguồn sự thật vẫn cần được xác định.
+This decision must be consistent. Whether committed or not, the source of truth must remain clear.
 
-## 5. Các mẫu mở rộng mã sinh
+## 5. Patterns for Extending Generated Code
 
-Không phải lúc nào cũng cần sửa mã sinh để bổ sung hành vi. Có nhiều mẫu thiết kế giúp mã viết tay mở rộng API được tạo tự động.
+Editing generated code is rarely necessary to add behavior. Many design patterns let handwritten code extend auto-generated APIs.
 
-### 5.1. Interface do generator tạo, implementation do người dùng viết
+### 5.1. Generator-Created Interface, User-Written Implementation
 
-Generator có thể tạo interface:
+The generator can produce an interface:
 
 ~~~java
 public interface CustomerRepository {
@@ -276,28 +276,28 @@ public interface CustomerRepository {
 }
 ~~~
 
-Ứng dụng tự viết implementation:
+The application writes the implementation:
 
 ~~~java
 public final class JdbcCustomerRepository implements CustomerRepository {
     @Override
     public Optional<Customer> findById(CustomerId id) {
-        // Truy vấn database
+        // Query database
         return Optional.empty();
     }
 
     @Override
     public void save(Customer customer) {
-        // Lưu dữ liệu
+        // Persist data
     }
 }
 ~~~
 
-Generator sở hữu hợp đồng; ứng dụng sở hữu cách triển khai. Khi hợp đồng thay đổi, compiler sẽ phát hiện implementation nào cần cập nhật.
+The generator owns the contract; the application owns the implementation. When the contract changes, the compiler spots which implementations require updates.
 
-### 5.2. Lớp cơ sở được sinh và lớp con viết tay
+### 5.2. Generated Base Class and Handwritten Subclass
 
-Generator có thể tạo lớp cơ sở:
+The generator can create a base class:
 
 ~~~java
 public abstract class GeneratedCustomerRules {
@@ -307,7 +307,7 @@ public abstract class GeneratedCustomerRules {
 }
 ~~~
 
-Ứng dụng mở rộng:
+The application extends it:
 
 ~~~java
 public final class CustomerRules extends GeneratedCustomerRules {
@@ -317,13 +317,13 @@ public final class CustomerRules extends GeneratedCustomerRules {
 }
 ~~~
 
-Khi generator sinh lại GeneratedCustomerRules, CustomerRules vẫn tồn tại.
+When the generator recreates GeneratedCustomerRules, CustomerRules persists.
 
-Mẫu kế thừa phù hợp khi lớp cơ sở được thiết kế để mở rộng và không thay đổi hợp đồng theo cách phá vỡ subclass. Nếu generator thay đổi constructor, phương thức final hoặc visibility, lớp con có thể cần sửa.
+The inheritance pattern fits when base classes are designed for extension and do not break subclasses across contract changes. If the generator alters constructors, final methods, or visibility, subclasses may need edits.
 
-### 5.3. Composition và delegation
+### 5.3. Composition and Delegation
 
-Một cách ít phụ thuộc kế thừa hơn là bọc đối tượng sinh:
+A less inheritance-coupled approach wraps the generated object:
 
 ~~~java
 public final class CustomerPolicy {
@@ -340,11 +340,11 @@ public final class CustomerPolicy {
 }
 ~~~
 
-Composition giữ logic viết tay trong một lớp riêng và gọi API sinh thông qua delegation. Cách này dễ thay thế implementation và kiểm thử độc lập.
+Composition keeps handwritten logic in a dedicated class and invokes generated APIs via delegation. This eases swapping implementations and independent testing.
 
-### 5.4. Partial class hoặc partial type
+### 5.4. Partial Classes or Partial Types
 
-Một số ngôn ngữ, chẳng hạn C#, hỗ trợ partial class để chia một kiểu thành nhiều file. Generator có thể tạo một phần và lập trình viên viết phần còn lại:
+Some languages, such as C#, support partial classes to split a single type across multiple files. The generator creates one part and developers write the rest:
 
 ~~~csharp
 // Generated file
@@ -362,11 +362,11 @@ public partial class Customer
 }
 ~~~
 
-Hai file được compiler kết hợp thành một kiểu. Tuy nhiên, không phải ngôn ngữ nào cũng hỗ trợ partial type. Java không có partial class theo cơ chế này; trong Java thường dùng interface, kế thừa, composition, helper hoặc delegation.
+Both files are merged by the compiler into a single type. However, not all languages support partial types. Java lacks partial classes in this sense; Java typically uses interfaces, inheritance, composition, helpers, or delegation.
 
-### 5.5. Callback và hook
+### 5.5. Callbacks and Hooks
 
-Generator có thể tạo điểm gọi callback:
+The generator can expose callback hooks:
 
 ~~~java
 public interface CustomerHooks {
@@ -375,22 +375,22 @@ public interface CustomerHooks {
 }
 ~~~
 
-Runtime hoặc ứng dụng truyền implementation:
+The runtime or application passes an implementation:
 
 ~~~java
 public final class AuditCustomerHooks implements CustomerHooks {
     @Override
     public void beforeSave(Customer customer) {
-        // Ghi nhận sự kiện kiểm toán
+        // Record audit event
     }
 }
 ~~~
 
-Hook cần có ngữ nghĩa rõ: thời điểm gọi, thứ tự, xử lý exception, thread context và quyền truy cập dữ liệu.
+Hooks need clear semantics: invocation timing, ordering, exception handling, thread context, and data access rights.
 
-### 5.6. Strategy hoặc provider
+### 5.6. Strategy or Provider
 
-Nếu hành vi có thể thay đổi theo ứng dụng, generator có thể phụ thuộc vào interface Strategy:
+If behavior varies per application, the generator can depend on a Strategy interface:
 
 ~~~java
 public interface DiscountStrategy {
@@ -398,55 +398,55 @@ public interface DiscountStrategy {
 }
 ~~~
 
-Phần viết tay cung cấp chiến lược:
+Handwritten code supplies the strategy:
 
 ~~~java
 public final class LoyaltyDiscountStrategy implements DiscountStrategy {
     @Override
     public Money calculate(Order order) {
-        // Logic theo chương trình khách hàng thân thiết
+        // Loyalty program logic
         return Money.zero(order.currency());
     }
 }
 ~~~
 
-Generator tạo lời gọi đến abstraction; ứng dụng quyết định implementation.
+The generator emits calls to the abstraction; the application decides the implementation.
 
-### 5.7. Annotation và metadata
+### 5.7. Annotations and Metadata
 
-Generator có thể đọc annotation do lập trình viên thêm vào file nguồn hoặc lớp mở rộng. Annotation phù hợp cho metadata khai báo như tên mapping, validation hoặc cấu hình serialization.
+The generator can inspect annotations added by developers on source files or extension classes. Annotations suit declarative metadata like mapping names, validation, or serialization configs.
 
-Không nên dùng annotation như một cách giấu logic lớn. Logic nghiệp vụ cần được thể hiện trong lớp hoặc hàm có thể kiểm thử và review.
+Do not use annotations to hide substantial logic. Business logic should live in testable, reviewable classes or functions.
 
-### 5.8. User region được đánh dấu
+### 5.8. Marked User Regions
 
-Một số generator cho phép vùng do người dùng quản lý trong file sinh:
+Some generators permit user-managed regions inside generated files:
 
 ~~~java
 // <user-code id="customer-custom-methods">
-// Phần viết tay được giữ lại khi tái sinh.
+// Handwritten portion preserved during regeneration.
 // </user-code>
 ~~~
 
-Generator đọc nội dung vùng này trước khi ghi file mới rồi chèn lại vào đúng vị trí.
+The generator reads this region's content before writing the new file and reinserts it at the matching position.
 
-Mẫu này hữu ích khi một công cụ bên ngoài bắt buộc chỉ tạo một file, nhưng có chi phí bảo trì:
+This pattern helps when external tooling forces single-file output, yet incurs maintenance costs:
 
-- Marker phải ổn định và duy nhất.
-- Vùng phải được parse chính xác.
-- Marker bị xóa hoặc lồng nhau sai cần được báo lỗi.
-- Đổi tên marker có thể làm mất liên kết với nội dung cũ.
-- Merge conflict có thể làm vùng bị nhân đôi hoặc hỏng.
+- Markers must be stable and unique.
+- Regions must be parsed accurately.
+- Missing or misnested markers must trigger errors.
+- Renaming markers can sever links to old content.
+- Merge conflicts can duplicate or corrupt regions.
 
-Nếu có thể tách file hoặc dùng interface, các cách đó thường đơn giản hơn việc merge nội dung do generator và người dùng cùng sở hữu.
+If separating files or using interfaces is viable, those approaches are usually simpler than merging content co-owned by the generator and humans.
 
-## 6. Template và extension point của generator
+## 6. Templates and Generator Extension Points
 
-### 6.1. Template là gì?
+### 6.1. What Is a Template?
 
-Template mô tả cách generator tạo artifact từ mô hình. Template có thể là file văn bản với placeholder, template engine hoặc code generator được viết bằng ngôn ngữ lập trình.
+A template describes how the generator builds artifacts from a model. Templates can be text files with placeholders, template engines, or code generators written in a programming language.
 
-Ví dụ template đơn giản:
+Simple template example:
 
 ~~~text
 public class {{EntityName}} {
@@ -456,65 +456,65 @@ public class {{EntityName}} {
 }
 ~~~
 
-Template thuộc về nhóm phát triển generator hoặc dự án sở hữu quy trình sinh mã. Người dùng ứng dụng có thể được phép tùy chỉnh template nếu đó là extension point được hỗ trợ.
+Templates belong to the generator development team or the project owning the code generation pipeline. Application users may be allowed to customize templates if that is a supported extension point.
 
-### 6.2. Phân biệt template với mã sinh
+### 6.2. Distinguishing Templates from Generated Code
 
-Template là đầu vào của generator; file Java tạo ra là đầu ra. Sửa file Java sinh không tương đương với sửa template. Nếu thay đổi cần áp dụng cho mọi entity, nên sửa template hoặc generator.
+Templates are inputs to the generator; generated Java files are outputs. Editing a generated Java file is not equivalent to editing a template. If a change must apply to every entity, modify the template or generator.
 
-### 6.3. Extension point được công bố
+### 6.3. Published Extension Points
 
-Một generator có thể cung cấp:
+A generator may expose:
 
-- Template override.
-- Hook trước và sau khi sinh.
-- Plugin backend.
-- Naming strategy.
-- Type mapping.
-- Custom annotation processor.
-- Interface hoặc abstract class để triển khai.
+- Template overrides.
+- Pre-generation and post-generation hooks.
+- Backend plugins.
+- Naming strategies.
+- Type mappings.
+- Custom annotation processors.
+- Interfaces or abstract classes to implement.
 
-Extension point cần được tài liệu hóa và version hóa. Một thay đổi nội bộ không nên vô tình phá vỡ extension mà người dùng đang dựa vào.
+Extension points must be documented and versioned. Internal changes must not accidentally break extensions that users depend on.
 
-### 6.4. Thứ tự áp dụng template
+### 6.4. Template Application Order
 
-Nếu generator hỗ trợ template mặc định và template tùy chỉnh, cần quy định thứ tự:
+If a generator supports default and custom templates, specify the precedence order:
 
-1. Template mặc định của generator.
-2. Template override theo dự án.
-3. Hook hoặc post-processor được cho phép.
-4. Kiểm tra đầu ra và ghi file.
+1. Generator default templates.
+2. Project-level template overrides.
+3. Permitted hooks or post-processors.
+4. Output validation and file writing.
 
-Không nên để template được chọn ngẫu nhiên theo thứ tự quét thư mục hoặc biến môi trường không được ghi nhận.
+Do not let templates be selected arbitrarily by directory scan order or undocumented environment variables.
 
-### 6.5. Template override và nâng cấp generator
+### 6.5. Template Overrides and Generator Upgrades
 
-Template tùy chỉnh có thể dựa trên cấu trúc nội bộ của generator. Khi generator nâng cấp, template cũ có thể thiếu placeholder hoặc tạo mã không tương thích.
+Custom templates may rely on internal generator structures. When upgrading the generator, legacy templates may miss placeholders or produce incompatible code.
 
-Nên:
+Recommended practices:
 
-- Ghi phiên bản API template.
-- Kiểm tra placeholder bắt buộc.
-- Có ví dụ template tối thiểu.
-- Cung cấp thông báo khi template cũ không còn hỗ trợ.
-- Kiểm thử template override trong build.
+- Record template API versions.
+- Validate required placeholders.
+- Provide minimal template examples.
+- Emit clear messages when legacy templates are no longer supported.
+- Test template overrides in the build.
 
-## 7. Quy trình tái sinh an toàn
+## 7. Safe Regeneration Workflow
 
-### 7.1. Tái sinh phải có tính lặp lại
+### 7.1. Regeneration Must Be Repeatable
 
-Với cùng nguồn mô hình, phiên bản generator và cấu hình, generator nên tạo cùng nội dung đầu ra. Tính xác định giúp:
+Given the same model source, generator version, and configuration, the generator should emit identical output content. Determinism enables:
 
-- Review diff có ý nghĩa.
-- Cache hoạt động đúng.
-- CI tái tạo được artifact.
-- Phát hiện thay đổi ngoài dự kiến.
+- Meaningful diff reviews.
+- Reliable caching.
+- Reproducible artifacts in CI.
+- Detection of unexpected changes.
 
-Không nên để thời gian hiện tại, thứ tự duyệt file ngẫu nhiên hoặc đường dẫn máy cá nhân tạo ra diff không cần thiết.
+Do not let current timestamps, random file traversal order, or local machine paths cause unnecessary diffs.
 
-### 7.2. Không ghi đè vùng ngoài quyền sở hữu
+### 7.2. Do Not Overwrite Outside Ownership
 
-Trước khi ghi, generator nên biết danh sách file do mình quản lý. Có thể dùng manifest:
+Before writing, the generator should know the list of files it manages. A manifest can be used:
 
 ~~~json
 {
@@ -528,103 +528,103 @@ Trước khi ghi, generator nên biết danh sách file do mình quản lý. Có
 }
 ~~~
 
-Manifest cho phép xác định file nào cần cập nhật hoặc xóa khi mô hình thay đổi.
+Manifests identify which files need updating or deletion when the model changes.
 
-### 7.3. Xóa file sinh đã lỗi thời
+### 7.3. Removing Stale Generated Files
 
-Nếu entity bị xóa khỏi DSL, file Java tương ứng có thể trở thành stale. Generator cần xóa file cũ nếu nó chắc chắn thuộc quyền sở hữu của mình.
+If an entity is removed from the DSL, its Java file may become stale. The generator must delete stale files only if certain of its ownership.
 
-Không nên xóa mọi file trong thư mục output một cách mù quáng nếu thư mục đó có thể chứa file viết tay hoặc artifact của công cụ khác.
+Never blindly wipe all files in an output directory if that directory might hold handwritten files or other tools' artifacts.
 
-### 7.4. Ghi file theo cách nguyên tử
+### 7.4. Atomic File Writes
 
-Một lần sinh mã có thể tạo nhiều file. Nếu tiến trình dừng giữa chừng, thư mục đầu ra có thể chứa một phần artifact cũ và một phần artifact mới.
+A single generation run may emit many files. If the process stops mid-way, the output directory can contain half old artifacts and half new artifacts.
 
-Một cách triển khai an toàn:
+A safe implementation:
 
-1. Sinh toàn bộ file vào thư mục tạm.
-2. Kiểm tra đầu ra và tên file.
-3. Chỉ khi thành công mới thay thế thư mục hoặc từng file thuộc quyền sở hữu.
-4. Cập nhật manifest sau khi ghi hoàn tất.
+1. Generate all files into a temporary directory.
+2. Validate outputs and filenames.
+3. Only upon success, replace the directory or individual owned files.
+4. Update the manifest after writes complete.
 
-Việc thay thế cần được thiết kế để tránh mất dữ liệu nếu bước ghi thất bại.
+Replacements must be designed to avoid data loss if a write step fails.
 
-### 7.5. Phát hiện chỉnh sửa thủ công ngoài ý muốn
+### 7.5. Detecting Unintended Manual Edits
 
-Generator có thể so sánh hash hoặc nội dung file hiện tại với bản đã sinh trước đó. Nếu file được đánh dấu generated nhưng đã bị sửa thủ công, công cụ có thể:
+The generator can compare hashes or contents of current files against what was generated previously. If a file marked generated was manually edited, the tool can:
 
-- Cảnh báo trước khi ghi đè.
-- Yêu cầu xác nhận theo chính sách build.
-- Ghi bản diff để người dùng di chuyển thay đổi.
-- Từ chối tái sinh trong chế độ an toàn.
+- Warn before overwriting.
+- Require confirmation per build policy.
+- Save a diff so users can migrate changes.
+- Abort regeneration in safe mode.
 
-Trong CI, hành vi thường nên xác định và không phụ thuộc tương tác người dùng. Có thể cấu hình build thất bại khi phát hiện file sinh bị chỉnh tay.
+In CI, behavior should be deterministic without user prompts. Builds can be configured to fail when manually edited generated files are detected.
 
-### 7.6. Dry run
+### 7.6. Dry Run
 
-Chế độ dry run tính toán những file sẽ được tạo, sửa hoặc xóa mà chưa ghi. Nó giúp review tác động của một thay đổi schema lớn.
+Dry-run mode computes which files would be created, modified, or deleted without writing. It helps review the impact of large schema changes.
 
-Output của dry run có thể gồm:
+Dry-run output can include:
 
-- Danh sách file mới.
-- Danh sách file thay đổi.
-- Danh sách file stale.
-- Diff dự kiến.
-- Cảnh báo về file đã chỉnh thủ công.
+- List of new files.
+- List of modified files.
+- List of stale files.
+- Projected diffs.
+- Warnings about manually edited files.
 
-## 8. Vùng người dùng và chiến lược merge
+## 8. User Regions and Merge Strategies
 
-### 8.1. Khi nào cần user region?
+### 8.1. When Are User Regions Needed?
 
-User region phù hợp khi:
+User regions fit when:
 
-- Hệ sinh thái hoặc framework yêu cầu một file duy nhất.
-- Người dùng cần thêm phương thức vào kiểu được sinh.
-- Không thể thay đổi kiến trúc sang composition hoặc interface.
-- Generator có parser marker ổn định và có thể kiểm thử.
+- An ecosystem or framework mandates a single file.
+- Users must add methods directly into a generated type.
+- Architecture cannot switch to composition or interfaces.
+- The generator has a stable, testable marker parser.
 
-### 8.2. Marker cần định danh ổn định
+### 8.2. Markers Need Stable Identifiers
 
-Mỗi vùng nên có ID duy nhất, không phụ thuộc vị trí dòng:
+Each region should carry a unique ID independent of line numbers:
 
 ~~~text
 // <user-code id="customer-before-save">
 // </user-code>
 ~~~
 
-Khi template thay đổi, generator tìm theo ID và chèn nội dung cũ vào vùng tương ứng.
+When templates change, the generator looks up by ID and reinserts old contents into the matching region.
 
-### 8.3. Xử lý marker bị thiếu
+### 8.3. Handling Missing Markers
 
-Nếu vùng cũ có nội dung nhưng template mới không còn marker tương ứng, generator không nên âm thầm bỏ nội dung. Nó có thể:
+If an old region held content while the new template omits its marker, the generator must not silently discard the content. It can:
 
-- Báo lỗi và giữ nguyên file cũ.
-- Xuất nội dung vùng bị mất sang file backup.
-- Tạo báo cáo migration để người dùng chuyển logic.
+- Error out and keep the old file intact.
+- Export orphaned region content to a backup file.
+- Produce a migration report for users to relocate logic.
 
-### 8.4. Xử lý marker trùng hoặc lồng nhau
+### 8.4. Handling Duplicate or Nested Markers
 
-Marker trùng ID có thể khiến generator không biết vùng nào là chính. Marker lồng nhau hoặc đóng không đúng thứ tự có thể làm parser nhầm ranh giới.
+Duplicate marker IDs leave the generator unsure which region is canonical. Nested or out-of-order closing markers confuse region boundary parsing.
 
-Nên kiểm tra tính duy nhất, thứ tự mở/đóng và cấu trúc vùng trước khi ghi.
+Verify uniqueness, open/close ordering, and region structure before writing.
 
-### 8.5. Merge conflict
+### 8.5. Merge Conflicts
 
-Nếu hai nhánh cùng sửa một user region, Git vẫn có thể tạo conflict như với mã viết tay. Generator không nên cố giải quyết conflict bằng cách chọn một phiên bản tùy ý.
+If two branches modify the same user region, Git can produce conflicts just as with handwritten code. The generator should not attempt to resolve conflicts by picking an arbitrary version.
 
-Người dùng cần giải quyết conflict trước, sau đó chạy lại generator và xác nhận marker còn hợp lệ.
+Users must resolve conflicts first, then re-run the generator and verify markers remain valid.
 
-### 8.6. User region không phải nơi đặt mọi logic
+### 8.6. User Regions Are Not for All Logic
 
-Nếu vùng mở rộng ngày càng lớn, nó có thể trở thành một module viết tay nằm trong file sinh. Khi đó nên xem xét chuyển logic ra lớp riêng, dùng interface hoặc composition để làm ranh giới rõ hơn.
+If an extension region grows large, it becomes a handwritten module embedded inside a generated file. Consider moving that logic into a dedicated class, using interfaces or composition for cleaner boundaries.
 
-## 9. Các mẫu Java để mở rộng mã được sinh
+## 9. Java Patterns for Extending Generated Code
 
-Java không hỗ trợ partial class như C#. Vì vậy, cần chọn cấu trúc phù hợp với hợp đồng mã sinh.
+Java lacks C#-style partial classes. Therefore, choose structures matching the generated code contract.
 
-### 9.1. Interface và implementation
+### 9.1. Interfaces and Implementations
 
-Generator tạo interface:
+The generator creates an interface:
 
 ~~~java
 public interface OrderValidator {
@@ -632,7 +632,7 @@ public interface OrderValidator {
 }
 ~~~
 
-Ứng dụng triển khai:
+The application implements it:
 
 ~~~java
 public final class BusinessOrderValidator implements OrderValidator {
@@ -646,16 +646,16 @@ public final class BusinessOrderValidator implements OrderValidator {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không sửa file sinh.
-- Có thể thay implementation trong test.
-- Nhiều ứng dụng có thể dùng cùng interface với logic riêng.
-- Compiler Java kiểm tra hợp đồng khi interface thay đổi.
+- No edits to generated files.
+- Implementations can be swapped in tests.
+- Multiple applications can share the interface with custom logic.
+- The Java compiler enforces the contract when the interface changes.
 
-### 9.2. Kế thừa lớp sinh
+### 9.2. Extending a Generated Class
 
-Generator tạo lớp có thể mở rộng:
+The generator creates an extensible class:
 
 ~~~java
 public class GeneratedOrderFormatter {
@@ -665,7 +665,7 @@ public class GeneratedOrderFormatter {
 }
 ~~~
 
-Mã viết tay:
+Handwritten code:
 
 ~~~java
 public final class OrderFormatter extends GeneratedOrderFormatter {
@@ -675,7 +675,7 @@ public final class OrderFormatter extends GeneratedOrderFormatter {
 }
 ~~~
 
-Cần cân nhắc constructor, visibility, final method và khả năng thay đổi superclass khi nâng cấp generator.
+Consider constructors, visibility, final methods, and potential superclass changes during generator upgrades.
 
 ### 9.3. Composition
 
@@ -698,11 +698,11 @@ public final class OrderService {
 }
 ~~~
 
-Composition giảm phụ thuộc vào cấu trúc nội bộ của lớp sinh. Service chỉ dựa vào API công khai.
+Composition reduces coupling to the internal structure of generated classes. The service depends solely on public APIs.
 
 ### 9.4. Decorator
 
-Nếu cần thêm hành vi trước hoặc sau một implementation:
+When adding behavior before or after an implementation:
 
 ~~~java
 public final class AuditingOrderRepository implements OrderRepository {
@@ -724,11 +724,11 @@ public final class AuditingOrderRepository implements OrderRepository {
 }
 ~~~
 
-Decorator cho phép bổ sung logging, caching hoặc kiểm tra mà không sửa implementation sinh.
+Decorators add logging, caching, or checks without modifying the generated implementation.
 
 ### 9.5. Adapter
 
-Nếu mã sinh dùng một API khác với hệ thống hiện có, adapter chuyển đổi giữa hai hợp đồng:
+If generated code uses a different API from an existing system, adapters bridge the two contracts:
 
 ~~~java
 public final class LegacyCustomerAdapter {
@@ -744,38 +744,38 @@ public final class LegacyCustomerAdapter {
 }
 ~~~
 
-Adapter giúp cô lập thay đổi của generator khỏi phần còn lại của ứng dụng.
+Adapters isolate generator changes from the rest of the application.
 
-## 10. Ranh giới API và tương thích khi generator thay đổi
+## 10. API Boundaries and Compatibility Across Generator Changes
 
-### 10.1. Generated API là hợp đồng
+### 10.1. Generated APIs Are Contracts
 
-Mã viết tay thường phụ thuộc vào constructor, method, field, interface và kiểu do generator tạo. Những phần công khai đó tạo thành API của generated code.
+Handwritten code frequently depends on constructors, methods, fields, interfaces, and types produced by the generator. Those public elements form the generated code's API.
 
-Nếu generator đổi tên method hoặc đổi kiểu trả về, các module viết tay có thể không biên dịch được.
+If the generator renames a method or alters a return type, handwritten modules may stop compiling.
 
-### 10.2. Phân loại thay đổi API
+### 10.2. Classifying API Changes
 
-| Thay đổi | Ảnh hưởng có thể có |
+| Change | Potential Impact |
 |---|---|
-| Thêm method mới | Thường ít phá vỡ, trừ interface có implementation bên ngoài |
-| Xóa method | Có thể làm mã viết tay không biên dịch |
-| Đổi tên method | Phá vỡ mọi caller dùng tên cũ |
-| Đổi kiểu tham số | Có thể phá vỡ lời gọi |
-| Đổi kiểu trả về | Có thể phá vỡ assignment và override |
-| Đổi constructor | Có thể phá vỡ code tạo đối tượng |
-| Thay đổi visibility | Có thể làm API không còn truy cập được |
-| Đổi semantics mà giữ chữ ký | Có thể làm hành vi thay đổi mà compiler không phát hiện |
+| Adding a new method | Usually non-breaking, except for interfaces with external implementations |
+| Removing a method | Can break handwritten code compilation |
+| Renaming a method | Breaks all callers using the old name |
+| Changing parameter types | Can break call sites |
+| Changing return types | Can break assignments and overrides |
+| Changing constructors | Can break object instantiation code |
+| Changing visibility | Can make APIs inaccessible |
+| Changing semantics while preserving signature | Silently changes runtime behavior without compiler errors |
 
-### 10.3. Semantic compatibility
+### 10.3. Semantic Compatibility
 
-API có thể giữ nguyên chữ ký nhưng đổi ý nghĩa. Ví dụ, method getTotal trước đây trả tổng trước thuế, sau đó generator đổi thành tổng sau thuế.
+An API can keep its signature while changing meaning. For example, `getTotal` previously returned pre-tax totals, then the generator switches it to post-tax totals.
 
-Compiler Java không phát hiện được sự thay đổi này. Cần tài liệu, test hợp đồng và versioning để quản lý.
+The Java compiler cannot catch this change. Documentation, contract tests, and versioning are needed to manage it.
 
 ### 10.4. Deprecation
 
-Khi muốn thay method cũ, generator có thể giữ method cũ trong một giai đoạn và đánh dấu deprecated:
+When replacing an old method, the generator can retain the old method for a transition period marked deprecated:
 
 ~~~java
 @Deprecated
@@ -784,108 +784,108 @@ public Money total() {
 }
 ~~~
 
-Mã viết tay có thời gian chuyển sang API mới trước khi method cũ bị xóa ở phiên bản major.
+Handwritten code gets time to migrate to the new API before the old method is removed in a major version.
 
-### 10.5. Version hóa generated API
+### 10.5. Versioning Generated APIs
 
-Artifact sinh nên ghi nhận:
+Generated artifacts should record:
 
-- Phiên bản DSL hoặc schema.
-- Phiên bản generator.
-- Phiên bản API mà runtime hỗ trợ.
-- Phiên bản template nếu có override.
-- Target hoặc nền tảng đầu ra.
+- DSL or schema version.
+- Generator version.
+- Supported runtime API version.
+- Template version if overridden.
+- Output target or platform.
 
-Metadata này giúp xác định vì sao hai build tạo ra mã khác nhau và có thể tái tạo artifact cũ khi cần.
+This metadata clarifies why two builds produced different code and lets older artifacts be reproduced when needed.
 
-## 11. Quy trình build và tái sinh
+## 11. Build and Regeneration Workflow
 
-### 11.1. Thứ tự build
+### 11.1. Build Ordering
 
-Một pipeline thông thường:
+A typical pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["DSL / schema nguồn"] --> B["Chạy generator"]
+    A["DSL / source schema"] --> B["Run generator"]
     B --> C["Generated sources"]
     C --> D["Compile generated + handwritten"]
     E["Handwritten sources"] --> D
-    D --> F["Unit và integration tests"]
+    D --> F["Unit and integration tests"]
     F --> G["Package artifact"]
 ~~~
 
-Generator phải hoàn tất trước khi compiler ngôn ngữ đích biên dịch source set chứa mã sinh.
+The generator must finish before the target language compiler compiles the source set containing generated code.
 
-### 11.2. Đầu vào và đầu ra task
+### 11.2. Task Inputs and Outputs
 
-Build tool cần biết:
+The build tool must know:
 
-- File DSL và schema là input.
-- Generator binary hoặc plugin là dependency.
-- Cấu hình target là input.
-- Thư mục generated là output.
+- DSL and schema files as inputs.
+- Generator binary or plugin as dependencies.
+- Target configuration as inputs.
+- Generated directory as outputs.
 
-Khai báo chính xác giúp build cache và incremental build hoạt động đúng.
+Accurate declarations ensure build caches and incremental builds behave properly.
 
-### 11.3. Clean build
+### 11.3. Clean Builds
 
-Clean build xóa output được quản lý rồi tái tạo từ nguồn. Nếu mã viết tay nằm trong output directory, clean có thể xóa nhầm. Vì vậy, thư mục generated nên tách khỏi source root viết tay.
+Clean builds delete managed outputs and regenerate from source. If handwritten code sits inside the output directory, cleaning can wipe it out accidentally. Thus, generated directories should stay separate from handwritten source roots.
 
-### 11.4. Build cục bộ và CI
+### 11.4. Local Builds vs. CI
 
-Build cục bộ và CI cần dùng cùng phiên bản generator và cùng cấu hình có ảnh hưởng đến đầu ra. Nếu developer dùng generator khác với CI, diff có thể xuất hiện dù nguồn DSL không đổi.
+Local builds and CI must run the exact same generator version and configuration affecting outputs. If developers run a different generator version than CI, diffs appear even when DSL sources have not changed.
 
-### 11.5. Kiểm tra mã sinh có cập nhật
+### 11.5. Checking That Generated Code Is Up to Date
 
-Nếu generated source được commit, CI có thể chạy generator rồi kiểm tra working tree có thay đổi hay không. Nếu có, repository đang chứa output chưa đồng bộ với nguồn.
+If generated source is committed, CI can run the generator and verify whether the working tree changed. If it did, the repository holds outputs out of sync with sources.
 
-Nếu generated source không được commit, CI cần sinh lại trước khi compile và test.
+If generated source is not committed, CI must regenerate before compiling and testing.
 
-## 12. Version control và review
+## 12. Version Control and Reviews
 
-### 12.1. Commit nguồn và artifact
+### 12.1. Committing Sources and Artifacts
 
-Khi commit generated source, nên commit cả nguồn DSL và metadata cần thiết để tái tạo. Không nên chỉ commit file sinh mà bỏ nguồn sự thật.
+When committing generated sources, always commit DSL sources and required metadata for regeneration. Never commit generated files alone while omitting the source of truth.
 
-### 12.2. Diff mã sinh
+### 12.2. Reviewing Generated Code Diffs
 
-Diff có thể lớn khi template hoặc generator version thay đổi. Review nên xác định:
+Diffs can be large when templates or generator versions change. Reviews should check:
 
-- Thay đổi nào do mô hình nguồn.
-- Thay đổi nào do template.
-- Thay đổi nào do nâng cấp generator.
-- Có file stale bị xóa đúng không.
-- Có file viết tay bị tác động không.
+- Which changes stem from the source model.
+- Which changes stem from templates.
+- Which changes stem from generator upgrades.
+- Whether stale files were properly removed.
+- Whether handwritten files were impacted.
 
-### 12.3. Không chỉnh tay để làm diff đẹp
+### 12.3. Do Not Hand-Edit to Clean Up Diffs
 
-Nếu mã sinh có định dạng khó đọc, nên sửa formatter hoặc template. Chỉnh trực tiếp file output có thể bị mất ở lần sinh tiếp theo.
+If generated code has awkward formatting, fix the formatter or template. Direct edits to output files will be lost on the next run.
 
-### 12.4. Merge branch
+### 12.4. Merging Branches
 
-Hai nhánh có thể thay đổi cùng schema hoặc cùng template. Sau khi merge, cần chạy generator từ trạng thái nguồn đã hợp nhất để tạo một bộ artifact thống nhất.
+Two branches may alter the same schema or templates. After merging, re-run the generator from the merged source state to produce a unified artifact set.
 
-Không nên merge thủ công các file sinh nếu chúng có thể được tái tạo từ nguồn đã merge.
+Do not manually merge generated files when they can be cleanly regenerated from merged sources.
 
-### 12.5. Review mã viết tay độc lập
+### 12.5. Reviewing Handwritten Code Independently
 
-Khi mã viết tay nằm riêng, review tập trung vào logic ứng dụng. Generated diff có thể được kiểm tra theo quy trình riêng hoặc xác nhận bằng cách tái sinh.
+When handwritten code sits separately, reviews focus on application logic. Generated diffs can follow their own review workflow or be verified via regeneration.
 
-## 13. Debug lỗi trong mã sinh
+## 13. Debugging Errors in Generated Code
 
-### 13.1. Lỗi biên dịch ở file generated
+### 13.1. Compilation Errors in Generated Files
 
-Compiler Java có thể báo lỗi tại một dòng trong file sinh. Người dùng cần truy ngược đến:
+The Java compiler may report an error on a line inside a generated file. Users need to trace back to:
 
-- Mô hình DSL tạo ra cấu trúc đó.
-- Template đã sinh dòng mã.
-- Mã viết tay đang gọi API sinh.
+- The DSL model producing that construct.
+- The template that emitted the line.
+- Handwritten code calling the generated API.
 
-Header và source mapping giúp xác định nguồn.
+Headers and source mappings help identify origins.
 
-### 13.2. Source map
+### 13.2. Source Maps
 
-Generator có thể lưu metadata ánh xạ đoạn mã Java về node DSL:
+The generator can store metadata mapping Java snippets back to DSL nodes:
 
 ~~~text
 Generated range: Customer.java, lines 40-44
@@ -893,115 +893,115 @@ Source range: model/customer.dsl, lines 8-10
 Node: FieldDeclaration(email)
 ~~~
 
-Khi compiler hoặc runtime báo lỗi, công cụ có thể hiển thị vị trí trong DSL thay vì chỉ dòng mã sinh.
+When the compiler or runtime reports errors, tooling can display the DSL position instead of only the generated line.
 
-### 13.3. Phân biệt lỗi generator và lỗi model
+### 13.3. Distinguishing Generator Bugs from Model Errors
 
-Nếu đầu ra sai cú pháp với mô hình hợp lệ, có thể là lỗi template hoặc backend. Nếu mô hình vi phạm quy tắc miền, lỗi thuộc nguồn DSL hoặc semantic analyzer.
+If output is syntactically invalid for a valid model, it is likely a template or backend bug. If the model violates domain rules, the bug lies in the DSL source or semantic analyzer.
 
-Nếu mã sinh hợp lệ nhưng mã viết tay gọi sai API, lỗi thuộc phần tích hợp. Phân loại đúng giúp sửa đúng nơi.
+If generated code is valid yet handwritten code calls the wrong API, the bug lies in integration. Proper classification directs fixes to the right place.
 
-### 13.4. Debug runtime
+### 13.4. Runtime Debugging
 
-Mã sinh có thể được biên dịch với debug symbol hoặc metadata source map. Runtime có thể báo tên rule, file DSL và node hành động tương ứng.
+Generated code can be compiled with debug symbols or source map metadata. The runtime can report the rule name, DSL file, and corresponding action node.
 
-### 13.5. Giữ mã sinh dễ đọc
+### 13.5. Keeping Generated Code Readable
 
-Tên biến có ý nghĩa, formatting ổn định và cấu trúc không quá lồng nhau giúp lập trình viên đọc mã sinh khi cần điều tra. Mã sinh không nhất thiết phải tối ưu cho chỉnh sửa thủ công, nhưng nên đủ rõ để debug.
+Meaningful variable names, stable formatting, and shallow nesting help developers read generated code when investigating issues. Generated code need not be optimized for manual editing, yet should be clear enough to debug.
 
-## 14. Kiểm thử ranh giới giữa mã sinh và mã viết tay
+## 14. Testing the Boundary Between Generated and Handwritten Code
 
-### 14.1. Kiểm thử generator
+### 14.1. Testing the Generator
 
-Kiểm tra generator tạo đúng file, chữ ký và cấu trúc dự kiến từ một mô hình đầu vào.
+Verify the generator produces expected files, signatures, and structures from an input model.
 
-### 14.2. Kiểm thử tái sinh
+### 14.2. Testing Regeneration
 
-Chạy generator nhiều lần với cùng input và xác nhận đầu ra ổn định. Kiểm tra rằng file viết tay không bị thay đổi.
+Run the generator repeatedly on the same inputs and verify outputs remain stable. Verify handwritten files remain untouched.
 
-### 14.3. Kiểm thử extension point
+### 14.3. Testing Extension Points
 
-Nếu generator tạo interface hoặc hook, cần có test cho implementation viết tay và kiểm tra tương thích khi API thay đổi.
+If the generator produces interfaces or hooks, test handwritten implementations and check compatibility across API changes.
 
-### 14.4. Kiểm thử hợp đồng
+### 14.4. Contract Testing
 
-Consumer viết tay có thể được kiểm thử với generated API. Contract test xác nhận các method, kiểu và semantics mà consumer phụ thuộc.
+Handwritten consumers can be tested against generated APIs. Contract tests verify methods, types, and semantics that consumers rely upon.
 
-### 14.5. Kiểm thử clean build
+### 14.5. Clean Build Testing
 
-Xóa generated output rồi chạy build từ nguồn. Build cần tái tạo đủ file và biên dịch cùng mã viết tay.
+Delete generated outputs and run a build from source. The build must recreate all files and compile together with handwritten code.
 
-### 14.6. Kiểm thử stale file
+### 14.6. Stale File Testing
 
-Xóa một khai báo khỏi DSL rồi sinh lại. Xác nhận artifact cũ thuộc generator được xóa, trong khi file viết tay không bị xóa.
+Remove a declaration from the DSL and regenerate. Verify old generator-owned artifacts are deleted while handwritten files remain intact.
 
-### 14.7. Kiểm thử khi generator nâng cấp
+### 14.7. Generator Upgrade Testing
 
-Chạy generator version mới trên cùng mô hình và review API diff. Test cần phát hiện breaking change và thay đổi semantics.
+Run the new generator version on the same model and inspect API diffs. Tests should detect breaking changes and semantic shifts.
 
-### 14.8. Kiểm thử source mapping
+### 14.8. Source Mapping Testing
 
-Tạo một lỗi có thể truy vết từ mã sinh về DSL và xác nhận file, dòng, cột được ánh xạ đúng.
+Trigger a traceable error from generated code back to the DSL and verify file, line, and column map accurately.
 
-## 15. Những tình huống ranh giới thường gặp
+## 15. Common Boundary Scenarios
 
-### 15.1. Người dùng sửa file generated
+### 15.1. Users Edit Generated Files
 
-Nếu một thay đổi thủ công cần được giữ lại, hãy xác định nó có phải logic ứng dụng hay thay đổi mô hình. Logic ứng dụng nên chuyển ra extension. Thay đổi mô hình nên được đưa về DSL hoặc schema.
+If a manual edit needs to be kept, determine whether it is application logic or a model change. Application logic should move to an extension. Model changes belong in the DSL or schema.
 
-### 15.2. Generator cần tạo một method tùy biến
+### 15.2. Generator Needs a Custom Method
 
-Nếu method có thể được định nghĩa bằng một hook hoặc strategy, generator nên tạo điểm mở rộng. Nếu method là quy tắc nghiệp vụ riêng, nó nên nằm trong lớp viết tay.
+If the method can be defined via a hook or strategy, the generator should expose an extension point. If the method is specialized business logic, it belongs in a handwritten class.
 
-### 15.3. Generated class không có constructor phù hợp
+### 15.3. Generated Class Lacks a Suitable Constructor
 
-Có thể tạo factory hoặc builder viết tay bao quanh constructor sinh. Nếu nhiều ứng dụng cần cùng cách tạo đối tượng, cân nhắc đưa factory contract vào generator hoặc schema.
+Write a handwritten factory or builder wrapping the generated constructor. If many applications need the same construction pattern, consider moving the factory contract into the generator or schema.
 
-### 15.4. Generated API thay đổi
+### 15.4. Generated API Changes
 
-Khi method hoặc kiểu thay đổi, cập nhật consumer viết tay, thêm deprecation nếu cần và version hóa artifact. Không nên sửa file sinh để khôi phục API cũ vì lần tái sinh sẽ xóa thay đổi đó.
+When methods or types change, update handwritten consumers, add deprecations if needed, and version artifacts. Never edit generated files to restore legacy APIs because regeneration will wipe those edits.
 
-### 15.5. Một ứng dụng cần khác biệt so với ứng dụng khác
+### 15.5. One Application Diverges from Others
 
-Không nên fork hoặc sửa mã sinh chung chỉ để phục vụ một consumer nếu có thể dùng strategy, provider, adapter hoặc cấu hình target.
+Do not fork or edit shared generated code solely for one consumer when strategies, providers, adapters, or target configurations suffice.
 
-### 15.6. Template tùy chỉnh bị lỗi sau nâng cấp
+### 15.6. Custom Templates Break After Upgrades
 
-Template override cần được kiểm tra với phiên bản API template mới. Nếu không tương thích, generator nên dừng với diagnostic cụ thể thay vì sinh file thiếu hoặc sai.
+Template overrides must be checked against the new template API version. If incompatible, the generator should fail with an explicit diagnostic rather than emitting missing or broken files.
 
-### 15.7. File sinh bị xóa khỏi source control
+### 15.7. Generated Files Removed from Source Control
 
-Nếu generated source được commit, việc xóa file có thể khiến build thất bại nếu generator không chạy trước compile. Build cần thể hiện rõ dependency task và quy tắc tái tạo.
+If generated sources are committed, deleting files can break builds unless the generator runs prior to compilation. Builds must explicitly model task dependencies and regeneration rules.
 
-## 16. Bảo mật và độ tin cậy
+## 16. Security and Reliability
 
-### 16.1. Mã sinh vẫn là mã thực thi
+### 16.1. Generated Code Is Still Executable Code
 
-Generated code có thể truy cập dữ liệu, file, mạng hoặc API. Việc tạo tự động không làm nó trở nên đáng tin mặc định.
+Generated code can access data, files, networks, or APIs. Being auto-generated does not make it trustworthy by default.
 
-### 16.2. Kiểm tra đầu vào của generator
+### 16.2. Validating Generator Inputs
 
-Tên kiểu, tên trường và literal từ DSL cần được validate và escape đúng ngữ cảnh. Nếu đưa trực tiếp vào mã Java hoặc SQL, dữ liệu nguồn có thể làm hỏng cú pháp hoặc tạo injection.
+Type names, field names, and literals from DSLs must be validated and escaped per context. Inserting them directly into Java or SQL can break syntax or introduce injections.
 
-### 16.3. Không thực thi template tùy ý
+### 16.3. Do Not Execute Arbitrary Templates
 
-Template engine có thể có khả năng chạy biểu thức hoặc gọi hàm. Chỉ nạp template từ nguồn được tin cậy và giới hạn capability của template nếu người dùng có thể cung cấp override.
+Template engines can evaluate expressions or call functions. Load templates only from trusted sources and restrict template capabilities if users can supply overrides.
 
-### 16.4. Không để mã viết tay phá vỡ invariant sinh
+### 16.4. Prevent Handwritten Code from Breaking Generated Invariants
 
-Extension point nên được thiết kế sao cho logic viết tay không thể tùy ý thay đổi trạng thái nội bộ mà generator hoặc runtime dựa vào. Dùng interface, immutable model và validation giúp giới hạn những thay đổi không hợp lệ.
+Extension points should be designed so handwritten logic cannot arbitrarily mutate internal state relied upon by the generator or runtime. Using interfaces, immutable models, and validation restricts invalid mutations.
 
-### 16.5. Kiểm soát dependency
+### 16.5. Dependency Control
 
-Generator plugin và template package cần được quản lý version, nguồn và quyền. Một plugin không đáng tin có thể chạy mã trong quá trình build.
+Generator plugins and template packages must have controlled versions, origins, and permissions. Untrusted plugins can execute arbitrary code during builds.
 
-### 16.6. Tái sinh trong môi trường an toàn
+### 16.6. Regenerating in Safe Environments
 
-CI nên chạy generator trong môi trường có quyền tối thiểu cần thiết, giới hạn tài nguyên và không cấp secret không cần thiết cho bước sinh mã.
+CI should execute generators with least-privilege permissions, resource limits, and without exposing unnecessary secrets to the code generation step.
 
-## 17. Ví dụ tổng hợp: sinh model và mở rộng dịch vụ khách hàng
+## 17. Comprehensive Example: Generating a Model and Extending a Customer Service
 
-Giả sử DSL định nghĩa:
+Suppose the DSL defines:
 
 ~~~text
 entity Customer {
@@ -1012,9 +1012,9 @@ entity Customer {
 }
 ~~~
 
-### 17.1. Mã do generator sở hữu
+### 17.1. Generator-Owned Code
 
-Generator tạo:
+The generator creates:
 
 ~~~java
 // Generated by DslCompiler.
@@ -1044,9 +1044,9 @@ public final class Customer {
 }
 ~~~
 
-File này được tạo lại khi model thay đổi.
+This file is recreated when the model changes.
 
-### 17.2. Mã viết tay dùng composition
+### 17.2. Handwritten Code Using Composition
 
 ~~~java
 public final class CustomerProfileService {
@@ -1073,115 +1073,115 @@ public final class CustomerProfileService {
 }
 ~~~
 
-Service phụ thuộc vào API công khai của Customer và repository. Nó có thể thay đổi mà không cần sửa file sinh.
+The service depends on public APIs of Customer and the repository. It can evolve without touching generated files.
 
-### 17.3. Khi model thêm trường
+### 17.3. When the Model Adds a Field
 
-Nếu DSL thêm phoneNumber, generator cập nhật Customer và constructor. Service có thể không cần thay đổi nếu không sử dụng trường mới. Nếu constructor được gọi trực tiếp ở nhiều nơi, những nơi đó có thể cần cập nhật; một factory hoặc builder có thể giảm phụ thuộc vào chữ ký constructor.
+If the DSL adds phoneNumber, the generator updates Customer and its constructor. The service may need no changes if it does not use the new field. If the constructor is called directly in many places, those call sites may need updating; a factory or builder reduces coupling to constructor signatures.
 
-### 17.4. Khi logic riêng cần dùng chung
+### 17.4. When Custom Logic Must Be Shared
 
-Nếu nhiều service cần quy tắc kiểm tra email, có thể đưa quy tắc đó vào EmailPolicy viết tay hoặc mô hình hóa thành một contract chung. Không nên sao chép logic vào từng file generated.
+If multiple services need email validation rules, place that rule in a handwritten EmailPolicy or model it as a shared contract. Never duplicate logic across generated files.
 
-### 17.5. Tái sinh và review
+### 17.5. Regeneration and Review
 
-Quy trình:
+Workflow:
 
-1. Sửa customer.dsl nếu cấu trúc miền thay đổi.
-2. Chạy generator.
-3. Xem diff của Customer.java và những artifact liên quan.
-4. Biên dịch cùng mã viết tay.
-5. Chạy test cho model, repository và service.
-6. Commit nguồn DSL, cấu hình generator và artifact theo chính sách repository.
+1. Edit customer.dsl if domain structure changes.
+2. Run the generator.
+3. Review diffs of Customer.java and related artifacts.
+4. Compile alongside handwritten code.
+5. Run tests for models, repositories, and services.
+6. Commit DSL sources, generator configuration, and artifacts per repository policy.
 
-Không cần sửa trực tiếp Customer.java để giữ logic gửi email; phần đó thuộc CustomerProfileService.
+There is no need to edit Customer.java directly to retain email-sending logic; that belongs in CustomerProfileService.
 
-## 18. Checklist thiết kế ranh giới
+## 18. Boundary Design Checklist
 
-Khi thiết kế một generator, nhóm phát triển có thể xác định:
+When designing a generator, the team can specify:
 
-| Câu hỏi | Quyết định cần có |
+| Question | Decision Needed |
 |---|---|
-| Nguồn sự thật nằm ở đâu? | DSL, schema, code hay cấu hình |
-| File nào generator sở hữu? | Danh sách output hoặc manifest |
-| Mã viết tay đặt ở đâu? | Source root riêng hoặc extension module |
-| Người dùng mở rộng bằng cách nào? | Interface, composition, subclass, hook hoặc user region |
-| Tái sinh xử lý file stale ra sao? | Xóa có kiểm soát và bảo vệ file ngoài quyền sở hữu |
-| Phát hiện chỉnh tay thế nào? | Header, hash, manifest hoặc diff |
-| API sinh có version không? | Version schema, generator và contract |
-| Template tùy chỉnh được hỗ trợ ra sao? | API template và compatibility policy |
-| Lỗi sinh mã truy về nguồn thế nào? | Source span hoặc source map |
-| Build chạy theo thứ tự nào? | Generator trước compile và test |
-| CI xác nhận tính tái tạo ra sao? | Clean build và kiểm tra diff |
+| Where does the source of truth live? | DSL, schema, code, or configuration |
+| Which files does the generator own? | Output list or manifest |
+| Where does handwritten code live? | Separate source root or extension module |
+| How do users extend it? | Interfaces, composition, subclasses, hooks, or user regions |
+| How does regeneration handle stale files? | Controlled deletion while protecting non-owned files |
+| How are manual edits detected? | Headers, hashes, manifests, or diffs |
+| Are generated APIs versioned? | Schema, generator, and contract versions |
+| How are custom templates supported? | Template API and compatibility policy |
+| How do generation errors trace to source? | Source spans or source maps |
+| In what order does the build run? | Generator before compilation and testing |
+| How does CI verify reproducibility? | Clean builds and diff checks |
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-### 19.1. Sửa trực tiếp file sinh
+### 19.1. Editing Generated Files Directly
 
-Thay đổi có thể mất ở lần tái sinh tiếp theo. Hãy chuyển logic sang module viết tay hoặc đưa thay đổi mô hình về nguồn DSL.
+Changes can be lost on the next regeneration pass. Move logic to handwritten modules or move model changes back to the DSL source.
 
-### 19.2. Đặt file viết tay trong thư mục bị clean
+### 19.2. Placing Handwritten Files in Cleaned Directories
 
-Clean build có thể xóa nhầm. Generated output và handwritten source cần có vị trí riêng.
+Clean builds can delete them accidentally. Generated outputs and handwritten sources need separate locations.
 
-### 19.3. Không công bố extension point
+### 19.3. Not Publishing Extension Points
 
-Người dùng buộc phải sửa file sinh vì không có cách mở rộng chính thức. Generator nên cung cấp API mở rộng phù hợp với nhu cầu dự kiến.
+Users are forced to edit generated files because no official extension mechanism exists. Generators should offer extension APIs fitting anticipated needs.
 
-### 19.4. Tạo quá nhiều user region
+### 19.4. Creating Too Many User Regions
 
-Một file có nhiều vùng tùy biến trở nên khó hiểu và khó merge. Nếu logic riêng có cấu trúc đáng kể, nên tách thành lớp hoặc module riêng.
+A file packed with custom regions becomes hard to understand and merge. If custom logic has substantial structure, extract it into dedicated classes or modules.
 
-### 19.5. Không quản lý stale file
+### 19.5. Not Managing Stale Files
 
-File sinh từ khai báo đã xóa vẫn tồn tại và có thể được compile hoặc đóng gói. Manifest giúp generator xóa đúng artifact thuộc quyền sở hữu.
+Files generated from deleted declarations linger and may still get compiled or packaged. Manifests help the generator delete only artifacts it owns.
 
-### 19.6. Không kiểm tra tính lặp lại
+### 19.6. Not Testing Repeatability
 
-Generator tạo diff khác nhau giữa các lần chạy khiến review và cache khó tin cậy. Đầu ra cần xác định với cùng input và cấu hình.
+Generators producing differing diffs across runs undermine review and caching trust. Outputs must be deterministic for identical inputs and configuration.
 
-### 19.7. Thay đổi generated API không có lộ trình
+### 19.7. Changing Generated APIs Without a Migration Path
 
-Một thay đổi chữ ký có thể làm hỏng nhiều module viết tay. Cần deprecation, versioning và kiểm thử consumer.
+A single signature change can break many handwritten modules. Deprecation, versioning, and consumer testing are required.
 
-### 19.8. Coi mã sinh không cần review
+### 19.8. Treating Generated Code as Exempt from Review
 
-Mã sinh có thể chứa lỗi template, ánh xạ kiểu hoặc injection. Nó vẫn cần được kiểm thử và kiểm soát như một artifact phần mềm.
+Generated code can contain template bugs, type mapping errors, or injections. It still needs testing and quality control like any software artifact.
 
-## 20. Quy trình xây dựng và vận hành generator
+## 20. Workflow for Building and Operating a Generator
 
-Một quy trình thực tế có thể gồm:
+A practical workflow can include:
 
-1. **Xác định nguồn sự thật:** chọn DSL, schema hoặc code làm nơi định nghĩa từng loại thông tin.
-2. **Xác định quyền sở hữu:** liệt kê thư mục và file do generator quản lý.
-3. **Thiết kế API sinh:** tạo interface, kiểu dữ liệu và hợp đồng ổn định.
-4. **Thiết kế extension point:** chọn composition, delegation, subclass, hook hoặc template override.
-5. **Tổ chức source root:** tách generated output khỏi mã viết tay.
-6. **Gắn metadata:** header, manifest và version.
-7. **Triển khai tái sinh an toàn:** dry run, ghi tạm, kiểm tra và thay thế có kiểm soát.
-8. **Quản lý file stale:** chỉ xóa artifact đã được xác nhận thuộc generator.
-9. **Tích hợp build:** khai báo input/output và dependency task.
-10. **Kiểm thử ranh giới:** tái sinh, clean build, extension contract và source mapping.
-11. **Version hóa API:** deprecation và lộ trình breaking change.
-12. **Theo dõi CI:** bảo đảm artifact tái tạo được và mã viết tay không bị ghi đè.
+1. **Define sources of truth:** pick DSL, schema, or code as authoritative per kind of information.
+2. **Define ownership:** list directories and files managed by the generator.
+3. **Design generated APIs:** create stable interfaces, data types, and contracts.
+4. **Design extension points:** select composition, delegation, subclasses, hooks, or template overrides.
+5. **Organize source roots:** separate generated outputs from handwritten code.
+6. **Attach metadata:** headers, manifests, and versions.
+7. **Implement safe regeneration:** dry run, temporary staging, validation, and controlled replacement.
+8. **Manage stale files:** delete only artifacts verified as generator-owned.
+9. **Integrate with builds:** declare inputs/outputs and task dependencies.
+10. **Test boundaries:** regeneration, clean builds, extension contracts, and source mappings.
+11. **Version APIs:** deprecations and breaking-change migration paths.
+12. **Monitor in CI:** ensure artifacts are reproducible and handwritten code is never overwritten.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Mã sinh và mã viết tay khác nhau ở quyền sở hữu và vòng đời như thế nào?
-2. Vì sao sửa trực tiếp file generated dễ làm mất thay đổi?
-3. Nguồn sự thật có vai trò gì khi DSL và mã nguồn cùng tồn tại?
-4. Vì sao nên đặt generated output trong thư mục riêng?
-5. Interface, composition và inheritance hỗ trợ mở rộng mã sinh ra sao?
-6. Java có partial class không? Có thể dùng mẫu nào thay thế?
-7. User region cần những quy tắc marker và merge nào?
-8. Manifest giúp quản lý file stale như thế nào?
-9. Vì sao generator cần tính xác định và ghi file an toàn?
-10. Khi generated API thay đổi, deprecation và versioning giúp gì?
-11. Build cần tổ chức task sinh mã và compile theo thứ tự nào?
-12. Làm thế nào để xác nhận tái sinh không ghi đè mã viết tay?
+1. How do generated code and handwritten code differ in ownership and lifecycle?
+2. Why does editing generated files directly risk losing changes?
+3. What role does the source of truth play when DSL and source code coexist?
+4. Why should generated outputs reside in dedicated directories?
+5. How do interfaces, composition, and inheritance support extending generated code?
+6. Does Java have partial classes? Which alternative patterns can be used?
+7. What marker and merge rules do user regions require?
+8. How do manifests help manage stale files?
+9. Why does a generator need determinism and safe file writing?
+10. When generated APIs change, how do deprecation and versioning help?
+11. In what order must builds schedule code generation and compilation tasks?
+12. How do you verify regeneration does not overwrite handwritten code?
 
-## Kết luận
+## Conclusion
 
-Ranh giới giữa mã sinh và mã viết tay là ranh giới về nguồn sự thật, quyền sở hữu và vòng đời. Mã sinh nên được tạo lại từ DSL, schema hoặc template; mã viết tay nên nằm trong những phần mở rộng có hợp đồng rõ ràng. Tách thư mục, dùng manifest và header, thiết kế interface hoặc composition, quản lý template và kiểm soát tái sinh giúp bảo vệ logic ứng dụng qua nhiều lần cập nhật.
+The boundary between generated code and handwritten code is a boundary of source of truth, ownership, and lifecycle. Generated code should be recreated from DSLs, schemas, or templates; handwritten code should reside in extensions with explicit contracts. Separating directories, using manifests and headers, designing interfaces or composition, managing templates, and controlling regeneration protect application logic across repeated updates.
 
-Một generator đáng tin cậy phải tạo đầu ra xác định, ghi file có kiểm soát, phát hiện file bị sửa ngoài quyền sở hữu, quản lý artifact stale và giữ liên kết với nguồn. Generated API cũng cần được version hóa và kiểm thử cùng consumer viết tay. Khi những quy tắc này được thiết kế ngay từ đầu, nhóm phát triển có thể thay đổi mô hình và tái sinh mã thường xuyên mà không làm mất phần logic do con người duy trì.
+A reliable generator must produce deterministic outputs, write files under control, detect out-of-ownership edits, manage stale artifacts, and retain links to sources. Generated APIs must also be versioned and tested alongside handwritten consumers. When these rules are designed from the start, teams can evolve models and regenerate code frequently without losing human-maintained logic.

@@ -1,61 +1,61 @@
-# Geolocation: xin quyền và lấy vị trí của người dùng
+# Geolocation: requesting permission and obtaining the user's location
 
-Geolocation API cho phép một trang web yêu cầu trình duyệt cung cấp vị trí hiện tại của thiết bị. Trình duyệt có thể tổng hợp thông tin từ GPS, Wi-Fi, mạng di động hoặc các nguồn định vị khác tùy thiết bị và hệ điều hành. Vì vị trí có thể tiết lộ nơi ở, nơi làm việc, thói quen di chuyển và các thông tin riêng tư khác, trình duyệt yêu cầu trang web chạy trong secure context và phải tuân theo quyết định cấp quyền của người dùng.
+The Geolocation API allows a web page to ask the browser for the device's current location. The browser may combine information from GPS, Wi-Fi, cellular networks, or other positioning sources depending on the device and operating system. Because location can reveal home addresses, workplaces, travel habits, and other private information, browsers require the page to run in a secure context and must enforce the user's permission decision.
 
-Ứng dụng truy cập API qua `navigator.geolocation`. Hai thao tác chính là `getCurrentPosition()` để lấy một vị trí và `watchPosition()` để theo dõi các lần cập nhật. Ứng dụng phải xử lý cả trường hợp người dùng từ chối, thiết bị không xác định được vị trí, request hết thời gian hoặc API không được hỗ trợ.
+Applications access the API via `navigator.geolocation`. The two primary operations are `getCurrentPosition()` to obtain a single position and `watchPosition()` to track updates. Applications must handle cases where the user denies permission, the device cannot determine its location, the request times out, or the API is unsupported.
 
-Bài học thuộc chương **Permissions**, trong phạm vi **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Permissions** chapter within **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích Geolocation API và các điều kiện bảo mật để sử dụng.
-2. Mô tả vòng đời quyền vị trí: prompt, granted và denied.
-3. Phân biệt kiểm tra quyền qua Permissions API với thao tác thực sự yêu cầu vị trí.
-4. Dùng `getCurrentPosition()` và `watchPosition()` với các tùy chọn phù hợp.
-5. Xử lý các mã lỗi `PERMISSION_DENIED`, `POSITION_UNAVAILABLE` và `TIMEOUT`.
-6. Giải thích ý nghĩa và giới hạn của latitude, longitude, accuracy, altitude, heading, speed và timestamp.
-7. Giới hạn quyền định vị cho iframe bằng Permissions Policy.
-8. Thiết kế luồng xin quyền tôn trọng quyền riêng tư, có fallback và dừng theo dõi khi không còn cần.
-9. Kiểm chứng hành vi trên HTTPS/localhost bằng DevTools và cài đặt quyền của trình duyệt.
+1. Explain the Geolocation API and the security requirements for using it.
+2. Describe the location permission lifecycle: `prompt`, `granted`, and `denied`.
+3. Distinguish checking permission via the Permissions API from actually requesting location.
+4. Use `getCurrentPosition()` and `watchPosition()` with appropriate options.
+5. Handle the `PERMISSION_DENIED`, `POSITION_UNAVAILABLE`, and `TIMEOUT` error codes.
+6. Explain the meaning and limitations of `latitude`, `longitude`, `accuracy`, `altitude`, `heading`, `speed`, and `timestamp`.
+7. Restrict location permissions for iframes using Permissions Policy.
+8. Design a privacy-respecting permission request flow with fallbacks and stop tracking when no longer needed.
+9. Verify behavior over HTTPS/`localhost` using DevTools and browser permission settings.
 
-## 2. Geolocation API hoạt động như thế nào?
+## 2. How does the Geolocation API work?
 
-Trang web không tự đọc trực tiếp GPS hoặc chip định vị. Trang gọi Geolocation API, trình duyệt kiểm tra điều kiện môi trường và quyền, rồi yêu cầu hệ điều hành hoặc dịch vụ định vị cung cấp kết quả nếu được phép.
+A web page does not read GPS or positioning chips directly. The page calls the Geolocation API, the browser checks environment conditions and permissions, and then asks the operating system or location service to provide a result if allowed.
 
-Luồng khái quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Người dùng mở tính năng cần vị trí"] --> B["Trang kiểm tra secure context và API"]
-    B --> C{"API khả dụng?"}
-    C -->|Không| D["Hiển thị lựa chọn nhập vị trí thủ công"]
-    C -->|Có| E["Gọi Geolocation API"]
-    E --> F{"Quyền hiện tại"}
-    F -->|Prompt| G["Trình duyệt hỏi người dùng"]
-    F -->|Granted| H["Yêu cầu nguồn định vị"]
-    F -->|Denied| I["Thông báo và cung cấp fallback"]
-    G -->|Cho phép| H
-    G -->|Từ chối| I
-    H --> J{"Có kết quả?"}
-    J -->|Có| K["Nhận tọa độ và độ chính xác"]
-    J -->|Không / timeout| L["Xử lý lỗi, cho thử lại"]
+    A["User opens feature needing location"] --> B["Page checks secure context and API"]
+    B --> C{"API available?"}
+    C -->|No| D["Show manual location entry option"]
+    C -->|Yes| E["Call Geolocation API"]
+    E --> F{"Current permission"}
+    F -->|Prompt| G["Browser prompts user"]
+    F -->|Granted| H["Query location source"]
+    F -->|Denied| I["Notify and provide fallback"]
+    G -->|Allow| H
+    G -->|Deny| I
+    H --> J{"Result available?"}
+    J -->|Yes| K["Receive coordinates and accuracy"]
+    J -->|No / timeout| L["Handle error, allow retry"]
 ```
 
-Trình duyệt quyết định cách hiển thị prompt và cách lấy vị trí. Kết quả không nhất thiết đến từ GPS; máy tính để bàn có thể dùng Wi-Fi hoặc các nguồn khác, còn thiết bị di động có thể kết hợp nhiều nguồn.
+The browser decides how to display the prompt and how to obtain the position. Results do not necessarily come from GPS; desktops may use Wi-Fi or other sources, while mobile devices may combine multiple sources.
 
-### Geolocation không phải IP geolocation
+### Geolocation is not IP geolocation
 
-IP geolocation là suy đoán khu vực từ địa chỉ IP ở phía server hoặc dịch vụ bên ngoài. Geolocation API là yêu cầu vị trí do browser quản lý và có thể sử dụng nguồn định vị của thiết bị. Hai phương pháp có độ chính xác, quyền riêng tư và cơ chế cấp quyền khác nhau.
+IP geolocation estimates a region from an IP address on the server side or via an external service. The Geolocation API is a browser-managed location request that can use the device's positioning sources. The two approaches differ in accuracy, privacy, and permission mechanisms.
 
-Không dùng vị trí suy ra từ IP để giả định người dùng đã cấp quyền Geolocation API. Ngược lại, không mặc định tọa độ từ Geolocation API luôn chính xác như GPS.
+Do not use IP-inferred location to assume the user has granted Geolocation API permission. Conversely, do not assume coordinates from the Geolocation API are always as accurate as GPS.
 
-## 3. Điều kiện bảo mật và khả năng hỗ trợ
+## 3. Security requirements and support
 
-Geolocation API chỉ được cung cấp trong **secure context**. Với website production, hãy dùng HTTPS và chứng chỉ hợp lệ. `localhost` thường được browser xem là potentially trustworthy để phát triển và thử nghiệm; một địa chỉ LAN hoặc hostname HTTP tùy ý không tự động được xem như vậy.
+The Geolocation API is only exposed in a **secure context**. For production websites, use HTTPS with a valid certificate. `localhost` is typically treated by browsers as potentially trustworthy for development and testing; an arbitrary LAN address or HTTP hostname is not automatically treated as such.
 
-Kiểm tra:
+Check:
 
 ```js
 console.log({
@@ -64,44 +64,44 @@ console.log({
 });
 ```
 
-Hai điều kiện cần xem xét:
+Two conditions to consider:
 
-- `window.isSecureContext` cho biết tài liệu có đang ở secure context hay không.
-- `navigator.geolocation` cho biết API có được cung cấp trong môi trường hiện tại hay không.
+- `window.isSecureContext` indicates whether the document is in a secure context.
+- `navigator.geolocation` indicates whether the API is provided in the current environment.
 
-Nếu API không khả dụng, hiển thị fallback phù hợp như nhập địa chỉ, chọn khu vực hoặc dùng vị trí đã lưu mà người dùng chủ động chọn. Không yêu cầu người dùng hạ cấp sang HTTP để bật định vị.
+If the API is unavailable, display an appropriate fallback such as entering an address, choosing a region, or using a saved location actively chosen by the user. Never ask users to downgrade to HTTP to enable location.
 
-### Quyền gắn với origin
+### Permissions are bound to an origin
 
-Quyết định cấp quyền được browser quản lý theo website/origin và các quy tắc riêng của trình duyệt. Scheme, host và port tạo thành origin; đổi từ HTTP sang HTTPS, đổi hostname hoặc đổi port có thể khiến trang được xem là một origin khác và phải xin quyền lại.
+Permission decisions are managed by the browser per website/origin and according to browser-specific rules. Scheme, host, and port form an origin; switching from HTTP to HTTPS, changing hostname, or changing port can cause the page to be treated as a different origin and require re-requesting permission.
 
-Người dùng có thể thay đổi hoặc thu hồi quyền trong cài đặt website của browser. Ứng dụng phải xử lý tình huống quyền thay đổi sau khi trang đã tải, kể cả khi trước đó một lần định vị thành công.
+Users can change or revoke permissions in the browser's site settings. Applications must handle permission changes after the page has loaded, even if an earlier location lookup succeeded.
 
-## 4. Vòng đời quyền vị trí
+## 4. Location permission lifecycle
 
-Permissions API thường biểu diễn trạng thái quyền bằng ba giá trị:
+The Permissions API typically represents permission state with three values:
 
-| State | Ý nghĩa | Hành vi ứng dụng |
+| State | Meaning | Application behavior |
 | --- | --- | --- |
-| `prompt` | Chưa có quyết định hiện hành; browser có thể hỏi khi API được gọi. | Giải thích lý do trước khi yêu cầu vị trí. |
-| `granted` | Quyền đang được cấp theo quyết định và policy hiện tại. | Có thể gọi Geolocation API; vẫn phải xử lý lỗi thiết bị và timeout. |
-| `denied` | Quyền bị từ chối hoặc bị chặn bởi một policy liên quan. | Không lặp prompt; hướng dẫn người dùng kiểm tra cài đặt hoặc dùng fallback. |
+| `prompt` | No current decision applied; the browser may prompt when the API is called. | Explain the reason before requesting location. |
+| `granted` | Permission is currently granted under current decisions and policies. | Can call the Geolocation API; must still handle device errors and timeouts. |
+| `denied` | Permission is denied or blocked by a relevant policy. | Do not repeatedly prompt; guide the user to check settings or use a fallback. |
 
-Trạng thái `prompt` không bảo đảm browser chắc chắn hiển thị prompt. Browser có thể áp dụng trải nghiệm cấp quyền riêng, hạn chế theo profile hoặc chặn do Permissions Policy.
+A `prompt` state does not guarantee the browser will definitely show a prompt. The browser may apply its own permission UX, restrict by profile, or block due to Permissions Policy.
 
-### Người dùng quyết định, trang không tự cấp quyền
+### The user decides; the page cannot grant itself permission
 
-Trang web không thể tự đặt permission thành `granted` bằng JavaScript. Ứng dụng chỉ có thể giải thích mục đích, gọi API khi tính năng cần vị trí và xử lý kết quả theo quyết định của browser.
+A web page cannot set permission to `granted` via JavaScript. The application can only explain the purpose, call the API when the feature needs location, and handle the result according to the browser's decision.
 
-Không nên tự động yêu cầu vị trí ngay khi trang vừa mở nếu người dùng chưa hiểu tính năng cần gì. Hãy gắn lời giải thích với hành động rõ ràng, ví dụ nút “Dùng vị trí hiện tại”.
+Do not automatically request location as soon as the page opens if the user does not yet understand what the feature needs. Pair the explanation with an explicit action, such as a "Use current location" button.
 
-### Quyền có thể bị thu hồi
+### Permissions can be revoked
 
-Người dùng có thể đổi quyền trong lúc trang đang mở. Với `watchPosition()`, ứng dụng cần xử lý callback lỗi và dừng theo dõi khi không còn quyền hoặc khi tính năng kết thúc. Không giả định một lần cấp quyền đồng nghĩa quyền tồn tại vĩnh viễn.
+Users can change permissions while the page is open. With `watchPosition()`, the application needs to handle the error callback and stop tracking when permission is no longer granted or when the feature ends. Do not assume one grant means the permission lasts forever.
 
-## 5. Kiểm tra trạng thái bằng Permissions API
+## 5. Checking state with the Permissions API
 
-Permissions API cho phép đọc trạng thái quyền mà browser đang báo cáo:
+The Permissions API allows reading the permission state reported by the browser:
 
 ```js
 async function readGeolocationPermission() {
@@ -125,9 +125,9 @@ readGeolocationPermission().then((state) => {
 });
 ```
 
-Kết quả thường là `granted`, `prompt` hoặc `denied`. Hàm này **không hiển thị prompt và không lấy tọa độ**. Nó chỉ đọc trạng thái quyền hiện tại mà browser cung cấp.
+The result is typically `granted`, `prompt`, or `denied`. This function **does not show a prompt and does not retrieve coordinates**. It only reads the current permission state exposed by the browser.
 
-### Theo dõi thay đổi permission
+### Observing permission changes
 
 ```js
 async function observeGeolocationPermission(onChange) {
@@ -150,17 +150,17 @@ async function observeGeolocationPermission(onChange) {
 }
 ```
 
-Hỗ trợ Permissions API và permission descriptor có thể khác giữa browser hoặc webview. Vì vậy, đây là cải tiến tùy chọn cho giao diện; không được coi nó là điều kiện bắt buộc để gọi Geolocation API.
+Support for the Permissions API and permission descriptors can vary between browsers or webviews. Therefore, treat this as an optional UI enhancement; do not treat it as a mandatory prerequisite for calling the Geolocation API.
 
-### Vì sao không chỉ dựa vào permission state?
+### Why not rely solely on permission state?
 
-Ngay cả khi state là `granted`, request vẫn có thể thất bại do thiết bị không có nguồn định vị, hệ điều hành tắt dịch vụ vị trí, timeout hoặc môi trường thay đổi. Nếu state là `denied`, nguyên nhân có thể đến từ quyết định của người dùng hoặc Permissions Policy. State không cung cấp đầy đủ lý do nghiệp vụ để ứng dụng tự sửa.
+Even when the state is `granted`, the request can still fail because the device lacks a location source, the OS has disabled location services, a timeout occurred, or the environment changed. If the state is `denied`, the cause may be the user's decision or a Permissions Policy. The state does not provide full business context for the application to self-correct.
 
-Hãy gọi API ở đúng thời điểm tính năng cần dữ liệu và xử lý callback thành công/lỗi.
+Call the API at the right moment when the feature needs the data and handle both success and error callbacks.
 
-## 6. Lấy một vị trí bằng getCurrentPosition()
+## 6. Getting a single position with getCurrentPosition()
 
-Phương thức:
+Method:
 
 ```js
 navigator.geolocation.getCurrentPosition(
@@ -170,17 +170,17 @@ navigator.geolocation.getCurrentPosition(
 );
 ```
 
-Hai callback:
+Two callbacks:
 
-- `successCallback(position)`: nhận đối tượng `GeolocationPosition`.
-- `errorCallback(error)`: nhận `GeolocationPositionError` nếu không lấy được vị trí.
+- `successCallback(position)`: receives a `GeolocationPosition` object.
+- `errorCallback(error)`: receives a `GeolocationPositionError` if the position could not be obtained.
 
-Ví dụ:
+Example:
 
 ```js
 function showCurrentPosition() {
   if (!window.isSecureContext || !navigator.geolocation) {
-    showMessage('Trình duyệt hoặc kết nối hiện tại không hỗ trợ định vị.');
+    showMessage('The current browser or connection does not support geolocation.');
     return;
   }
 
@@ -189,7 +189,7 @@ function showCurrentPosition() {
       const { latitude, longitude, accuracy } = position.coords;
 
       showMessage(
-        'Vị trí đã nhận. Sai số ước tính: ' + Math.round(accuracy) + ' m.'
+        'Location received. Estimated accuracy: ' + Math.round(accuracy) + ' m.'
       );
 
       console.log({
@@ -211,42 +211,42 @@ function showCurrentPosition() {
 }
 ```
 
-Không hiển thị tọa độ chính xác trên giao diện nếu tính năng chỉ cần thông báo đã xác định khu vực. Chỉ lưu hoặc gửi những trường thật sự cần cho mục đích đã giải thích.
+Do not display exact coordinates in the UI if the feature only needs to indicate that an area was determined. Store or transmit only the fields actually needed for the explained purpose.
 
 ### PositionOptions
 
-| Tùy chọn | Mặc định | Ý nghĩa |
+| Option | Default | Meaning |
 | --- | --- | --- |
-| `enableHighAccuracy` | `false` | Gợi ý browser ưu tiên kết quả có độ chính xác cao hơn nếu thiết bị hỗ trợ. Có thể tốn pin, thời gian hoặc tài nguyên hơn. |
-| `timeout` | `Infinity` | Thời gian tối đa chờ kết quả, tính bằng mili giây. |
-| `maximumAge` | `0` | Tuổi tối đa của vị trí đã cache có thể được chấp nhận, tính bằng mili giây. |
+| `enableHighAccuracy` | `false` | Hints to the browser to prefer a more accurate result if the device supports it. May consume more battery, time, or resources. |
+| `timeout` | `Infinity` | Maximum time to wait for a result, in milliseconds. |
+| `maximumAge` | `0` | Maximum age of a cached position that may be accepted, in milliseconds. |
 
-`enableHighAccuracy` chỉ là gợi ý; browser hoặc hệ điều hành có thể không đáp ứng. Đừng bật nó mặc định cho mọi tính năng.
+`enableHighAccuracy` is only a hint; the browser or operating system may not honor it. Do not enable it by default for every feature.
 
-`maximumAge: 0` yêu cầu không dùng vị trí cache cũ. Một giá trị lớn hơn cho phép browser dùng kết quả gần đây, giúp giảm thời gian chờ và hoạt động định vị. `maximumAge: Infinity` cho phép chấp nhận bất kỳ vị trí cache nào theo quy tắc API; chỉ dùng khi tính năng chấp nhận dữ liệu có thể cũ.
+`maximumAge: 0` requires not using an old cached position. A larger value allows the browser to use a recent result, reducing wait time and positioning activity. `maximumAge: Infinity` allows accepting any cached position per API rules; use it only when the feature can tolerate potentially stale data.
 
-`timeout` giới hạn thời gian chờ lấy kết quả. Chọn giá trị phù hợp với trải nghiệm, rồi cung cấp cách thử lại hoặc nhập vị trí thủ công.
+`timeout` limits how long to wait for a result. Choose a value suited to the UX, and provide a way to retry or enter a location manually.
 
-## 7. Đọc GeolocationPosition và tọa độ
+## 7. Reading GeolocationPosition and coordinates
 
-Callback thành công nhận một `GeolocationPosition` gồm `coords` và `timestamp`.
+The success callback receives a `GeolocationPosition` containing `coords` and `timestamp`.
 
-| Trường | Đơn vị/kiểu | Ý nghĩa |
+| Field | Unit/type | Meaning |
 | --- | --- | --- |
-| `coords.latitude` | Độ thập phân | Vĩ độ, từ -90 tới 90. |
-| `coords.longitude` | Độ thập phân | Kinh độ, từ -180 tới 180. |
-| `coords.accuracy` | Mét | Độ chính xác ước tính của vĩ độ/kinh độ. |
-| `coords.altitude` | Mét hoặc `null` | Độ cao so với mực nước biển nếu xác định được. |
-| `coords.altitudeAccuracy` | Mét hoặc `null` | Độ chính xác ước tính của độ cao. |
-| `coords.heading` | Độ hoặc `null` | Hướng di chuyển, theo chiều kim đồng hồ từ hướng Bắc thật khi xác định được. |
-| `coords.speed` | Mét/giây hoặc `null` | Tốc độ di chuyển nếu xác định được. |
-| `position.timestamp` | Mili giây từ Unix epoch | Thời điểm vị trí được xác định. |
+| `coords.latitude` | Decimal degrees | Latitude, from -90 to 90. |
+| `coords.longitude` | Decimal degrees | Longitude, from -180 to 180. |
+| `coords.accuracy` | Meters | Estimated accuracy of latitude/longitude. |
+| `coords.altitude` | Meters or `null` | Altitude above sea level if available. |
+| `coords.altitudeAccuracy` | Meters or `null` | Estimated accuracy of altitude. |
+| `coords.heading` | Degrees or `null` | Direction of travel, clockwise from true north when available. |
+| `coords.speed` | Meters/second or `null` | Speed of movement if available. |
+| `position.timestamp` | Milliseconds since Unix epoch | Time when the position was determined. |
 
-### Accuracy không phải cam kết GPS
+### Accuracy is not a GPS guarantee
 
-`accuracy` là ước lượng sai số theo mét do nguồn định vị cung cấp. Giá trị nhỏ hơn thường biểu thị vị trí chính xác hơn, nhưng ứng dụng không nên coi nó là bảo đảm tuyệt đối. Độ chính xác có thể thay đổi theo môi trường trong nhà/ngoài trời, thiết bị, quyền hệ điều hành và nguồn định vị.
+`accuracy` is an error estimate in meters provided by the positioning source. Smaller values generally indicate a more precise position, but applications should not treat it as an absolute guarantee. Accuracy can vary by indoor/outdoor environment, device, OS permissions, and positioning source.
 
-Ví dụ:
+Example:
 
 ```js
 function summarizePosition(position) {
@@ -261,69 +261,69 @@ function summarizePosition(position) {
 }
 ```
 
-Không làm tròn tọa độ rồi tuyên bố người dùng đang ở một địa chỉ cụ thể nếu chưa dùng dịch vụ reverse geocoding và chưa thông báo cách xử lý dữ liệu đó.
+Do not round coordinates and claim the user is at a specific street address without using a reverse geocoding service and disclosing how that data is processed.
 
-### Một số trường có thể null
+### Some fields may be null
 
-Altitude, altitudeAccuracy, heading và speed có thể là `null` nếu browser không xác định được. Không viết logic giả định các trường này luôn là number.
+`altitude`, `altitudeAccuracy`, `heading`, and `speed` may be `null` if the browser cannot determine them. Do not write logic assuming these fields are always numbers.
 
-## 8. Xử lý lỗi Geolocation
+## 8. Handling Geolocation errors
 
-Callback lỗi nhận một đối tượng có `code` và `message`. Các mã chuẩn:
+The error callback receives an object with `code` and `message`. Standard codes:
 
-| Mã | Hằng số | Ý nghĩa | Hướng xử lý |
+| Code | Constant | Meaning | Recommended handling |
 | --- | --- | --- | --- |
-| `1` | `PERMISSION_DENIED` | Người dùng hoặc policy không cho phép định vị. | Giải thích cách bật quyền trong site settings hoặc cung cấp fallback. |
-| `2` | `POSITION_UNAVAILABLE` | Không xác định được vị trí. | Kiểm tra dịch vụ vị trí, tín hiệu hoặc thử lại sau. |
-| `3` | `TIMEOUT` | Không lấy được kết quả trong thời gian cho phép. | Cho phép thử lại hoặc tăng timeout có kiểm soát. |
+| `1` | `PERMISSION_DENIED` | User or policy disallowed geolocation. | Explain how to enable permission in site settings or provide a fallback. |
+| `2` | `POSITION_UNAVAILABLE` | Position could not be determined. | Check location services, signal, or try again later. |
+| `3` | `TIMEOUT` | Result was not obtained within the allowed time. | Allow retrying or increase timeout in a controlled way. |
 
-Ví dụ:
+Example:
 
 ```js
 function handleGeolocationError(error) {
   switch (error.code) {
     case error.PERMISSION_DENIED:
       showMessage(
-        'Bạn chưa cấp quyền vị trí. Có thể nhập địa chỉ thủ công.'
+        'Location permission was not granted. You can enter an address manually.'
       );
       break;
 
     case error.POSITION_UNAVAILABLE:
       showMessage(
-        'Thiết bị hiện chưa xác định được vị trí. Hãy thử lại sau.'
+        'The device could not determine its location right now. Please try again later.'
       );
       break;
 
     case error.TIMEOUT:
       showMessage(
-        'Yêu cầu định vị đã hết thời gian. Bạn có thể thử lại.'
+        'The location request timed out. You can try again.'
       );
       break;
 
     default:
-      showMessage('Không thể lấy vị trí ở thời điểm này.');
+      showMessage('Unable to retrieve location at this time.');
   }
 }
 ```
 
-Không hiển thị nguyên `error.message` như nội dung hướng dẫn cho người dùng. Message có thể khác nhau giữa browser, chứa chi tiết kỹ thuật và không giải thích được chính xác nguyên nhân nghiệp vụ. Hãy dùng `code` để phân loại và cung cấp thông điệp thân thiện.
+Do not display the raw `error.message` as user-facing instructions. Messages vary across browsers, contain technical details, and fail to accurately explain the business cause. Use `code` to classify the error and provide friendly messages.
 
-### Permission denied không phải lúc nào cũng do người dùng bấm từ chối
+### Permission denied is not always caused by the user clicking Deny
 
-Request có thể bị chặn bởi Permissions Policy, cấu hình browser, quản trị thiết bị hoặc chính sách của môi trường nhúng. Không kết luận người dùng đã chủ động từ chối chỉ từ mã lỗi 1.
+A request may be blocked by Permissions Policy, browser configuration, device management, or embedding environment policy. Do not conclude the user actively clicked deny based solely on error code `1`.
 
-## 9. Theo dõi liên tục bằng watchPosition()
+## 9. Continuous tracking with watchPosition()
 
-`watchPosition()` đăng ký nhận cập nhật khi browser có vị trí mới. Nó trả về một watch ID để dừng theo dõi bằng `clearWatch()`.
+`watchPosition()` registers to receive updates whenever the browser has a new position. It returns a watch ID so tracking can be stopped with `clearWatch()`.
 
-Ví dụ:
+Example:
 
 ```js
 let watchId = null;
 
 function startLocationTracking() {
   if (!navigator.geolocation) {
-    showMessage('Thiết bị không hỗ trợ định vị.');
+    showMessage('Device does not support geolocation.');
     return;
   }
 
@@ -361,127 +361,127 @@ function stopLocationTracking() {
 window.addEventListener('pagehide', stopLocationTracking);
 ```
 
-### Chỉ theo dõi khi tính năng đang cần
+### Track only while the feature actively needs it
 
-`watchPosition()` có thể tiếp tục nhận cập nhật trong thời gian trang còn hoạt động. Việc theo dõi liên tục làm tăng mức độ thu thập dữ liệu và có thể ảnh hưởng pin. Ứng dụng cần:
+`watchPosition()` can continue receiving updates as long as the page remains active. Continuous tracking increases data collection and can affect battery life. Applications need to:
 
-- Chỉ bắt đầu sau khi người dùng bật tính năng cần theo dõi.
-- Hiển thị trạng thái đang theo dõi và cách dừng.
-- Gọi `clearWatch()` khi người dùng tắt tính năng, rời màn hình hoặc không còn cần dữ liệu.
-- Không tiếp tục gửi tọa độ lên server sau khi đã dừng theo dõi.
-- Xử lý lỗi và thay đổi permission trong lúc watch đang hoạt động.
+- Start only after the user enables the feature requiring tracking.
+- Clearly display that tracking is active and how to stop it.
+- Call `clearWatch()` when the user disables the feature, leaves the screen, or no longer needs the data.
+- Stop sending coordinates to the server once tracking has stopped.
+- Handle errors and permission changes while a watch is active.
 
-Không dùng `watchPosition()` để âm thầm theo dõi người dùng khi họ chỉ cần một kết quả vị trí duy nhất. Trong trường hợp đó, `getCurrentPosition()` phù hợp hơn.
+Do not use `watchPosition()` to silently track users when they only need a single location result. In that case, `getCurrentPosition()` is more appropriate.
 
-## 10. Permissions Policy và iframe
+## 10. Permissions Policy and iframes
 
-Geolocation có thể bị giới hạn bằng **Permissions Policy**. Với tài liệu top-level, header có thể chỉ cho phép origin hiện tại:
+Geolocation can be restricted using **Permissions Policy**. For a top-level document, the header can allow only the current origin:
 
 ```http
 Permissions-Policy: geolocation=(self)
 ```
 
-Để chặn Geolocation API trong toàn bộ document tree thuộc policy:
+To block the Geolocation API across the entire document tree governed by the policy:
 
 ```http
 Permissions-Policy: geolocation=()
 ```
 
-Để cho phép origin hiện tại và một origin widget cụ thể:
+To allow the current origin and a specific widget origin:
 
 ```http
 Permissions-Policy: geolocation=(self "https://maps.example.com")
 ```
 
-Tên feature là `geolocation`. Header này giới hạn context nào được phép sử dụng tính năng; nó không tự cấp quyền cho người dùng và không bỏ qua prompt/permission của browser.
+The feature name is `geolocation`. This header limits which contexts are allowed to use the feature; it does not grant permission on behalf of the user and does not bypass browser prompts or permissions.
 
-### Ủy quyền cho iframe
+### Delegating to an iframe
 
-Một iframe cross-origin cần được cho phép qua Permissions Policy của trang cha và thuộc tính `allow` trên iframe:
+A cross-origin iframe must be allowed via the parent page's Permissions Policy and the `allow` attribute on the iframe:
 
 ```html
 <iframe
   src="https://maps.example.com/embed"
-  title="Bản đồ"
+  title="Map"
   allow="geolocation">
 </iframe>
 ```
 
-Trang cha phải có policy cho phép origin của iframe. Thuộc tính `allow` không thể mở rộng vượt quá giới hạn mà policy cấp trên đã đặt. Tài liệu trong iframe vẫn phải đáp ứng secure context và quyết định permission của browser.
+The parent page must have a policy allowing the iframe's origin. The `allow` attribute cannot expand beyond limits set by an ancestor policy. The document inside the iframe must still satisfy secure context and browser permission decisions.
 
-Ví dụ nếu response của trang cha là:
+For example, if the parent page's response is:
 
 ```http
 Permissions-Policy: geolocation=(self)
 ```
 
-thì iframe `https://maps.example.com` không được cấp quyền chỉ bằng cách thêm `allow="geolocation"`. Cần đưa origin đó vào allowlist nếu ứng dụng thật sự cần ủy quyền.
+then the iframe `https://maps.example.com` is not granted permission simply by adding `allow="geolocation"`. That origin must be included in the allowlist if the application truly needs to delegate it.
 
-### Permissions Policy và user permission là hai lớp khác nhau
+### Permissions Policy and user permission are two different layers
 
-Để Geolocation hoạt động trong iframe, cả hai điều kiện phải phù hợp:
+For Geolocation to work in an iframe, both conditions must align:
 
-1. Permissions Policy cho phép frame sử dụng feature.
-2. Browser cho phép origin/frame thực hiện yêu cầu theo permission của người dùng và chính sách trình duyệt.
+1. Permissions Policy allows the frame to use the feature.
+2. The browser allows the origin/frame to make the request according to user permission and browser policy.
 
-Nếu một lớp chặn, trang không thể tự vượt qua bằng JavaScript.
+If either layer blocks it, the page cannot bypass it via JavaScript.
 
-## 11. Quyền riêng tư và thiết kế an toàn
+## 11. Privacy and secure design
 
-Vị trí là dữ liệu nhạy cảm. Việc browser hiển thị prompt không thay thế trách nhiệm giải thích mục đích và xử lý dữ liệu có trách nhiệm của ứng dụng.
+Location is sensitive data. The browser showing a prompt does not replace the application's responsibility to explain the purpose and handle data responsibly.
 
-### Xin quyền đúng thời điểm
+### Request permission at the right time
 
-- Nói rõ tính năng cần vị trí để làm gì trước khi gọi API.
-- Chỉ gọi khi người dùng chọn hành động liên quan, chẳng hạn “Tìm cửa hàng gần tôi”.
-- Nếu chỉ cần thành phố hoặc khu vực, không yêu cầu độ chính xác cao hơn mức cần thiết.
-- Cung cấp lựa chọn nhập địa chỉ hoặc chọn vị trí trên bản đồ.
-- Không lặp lời nhắc hoặc gây áp lực khi người dùng từ chối.
+- Clearly state why the feature needs location before calling the API.
+- Call it only when the user selects a relevant action, such as "Find stores near me".
+- If only a city or region is needed, do not request higher precision than necessary.
+- Provide an option to enter an address or pick a location on a map.
+- Do not repeat prompts or pressure the user when they deny permission.
 
-### Thu thập tối thiểu
+### Data minimization
 
-- Chỉ lấy một vị trí nếu tính năng không cần theo dõi.
-- Chỉ lưu tọa độ nếu thực sự cần; cân nhắc chuyển thành khu vực gần đúng rồi loại bỏ tọa độ gốc.
-- Không đưa tọa độ vào URL, analytics event hoặc log không cần thiết.
-- Không gửi vị trí tới dịch vụ bên thứ ba nếu chưa giải thích và có cơ sở phù hợp.
-- Đặt thời hạn lưu, quyền truy cập và cơ chế xóa dữ liệu rõ ràng.
+- Fetch a single position if the feature does not require tracking.
+- Store coordinates only if truly necessary; consider converting to an approximate area and discarding raw coordinates.
+- Do not include coordinates in URLs, analytics events, or unnecessary logs.
+- Do not send location to third-party services without explanation and an appropriate basis.
+- Define clear retention limits, access controls, and data deletion mechanisms.
 
-### Tọa độ không phải bằng chứng xác thực
+### Coordinates are not authentication proof
 
-Vị trí do browser cung cấp là dữ liệu đầu vào cho trải nghiệm người dùng. Không dùng nó làm bằng chứng duy nhất để:
+Location provided by the browser is input data for user experience. Do not use it as the sole proof to:
 
-- Xác thực danh tính.
-- Cấp quyền truy cập tài khoản hoặc tài nguyên.
-- Xác nhận một giao dịch tài chính.
-- Chứng minh người dùng đang có mặt tại một địa điểm với độ chắc chắn tuyệt đối.
+- Authenticate identity.
+- Grant access to accounts or resources.
+- Confirm a financial transaction.
+- Prove with absolute certainty that the user is physically present at a location.
 
-Nguồn định vị có thể sai, không chính xác hoặc bị giả lập trong môi trường kiểm thử/thiết bị bị kiểm soát. Với quyết định bảo mật, cần cơ chế xác thực và kiểm tra phía server phù hợp.
+Positioning sources can be wrong, imprecise, or spoofed in test environments or controlled devices. For security decisions, proper server-side authentication and verification mechanisms are required.
 
-### Tránh hiển thị hoặc chia sẻ ngoài ý muốn
+### Avoid unintended display or sharing
 
-Không in tọa độ chính xác vào console production, log tập trung hoặc thông báo lỗi. Nếu hiển thị vị trí trên bản đồ, cân nhắc mức zoom và độ chính xác; không công khai marker hoặc lịch sử di chuyển cho người khác nếu người dùng chưa chủ động chia sẻ.
+Do not print exact coordinates into production console logs, centralized logs, or error messages. If displaying a position on a map, consider zoom level and precision; do not publicly expose markers or movement history to others unless the user has explicitly chosen to share them.
 
-## 12. Thực hành: kiểm tra Geolocation trên localhost
+## 12. Hands-on: testing Geolocation on localhost
 
-Thực hành trên ứng dụng local do người học kiểm soát. Dùng vị trí thử nghiệm, không lưu hoặc gửi tọa độ cá nhân thật.
+Practice on a local application controlled by the learner. Use test locations; do not store or send real personal coordinates.
 
-### 12.1. Chuẩn bị trang HTTPS/localhost
+### 12.1. Prepare an HTTPS/localhost page
 
-Tạo một trang có nút yêu cầu vị trí:
+Create a page with a button that requests location:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <meta charset="utf-8">
 <title>Geolocation permission lab</title>
 <h1>Geolocation lab</h1>
-<button id="locate">Dùng vị trí hiện tại</button>
-<p id="status">Chưa yêu cầu vị trí</p>
+<button id="locate">Use current location</button>
+<p id="status">Location not requested yet</p>
 <script src="/geolocation.js"></script>
 </html>
 ```
 
-Trong `geolocation.js`:
+In `geolocation.js`:
 
 ```js
 const statusElement = document.querySelector('#status');
@@ -490,16 +490,16 @@ const locateButton = document.querySelector('#locate');
 locateButton.addEventListener('click', () => {
   if (!window.isSecureContext || !navigator.geolocation) {
     statusElement.textContent =
-      'Geolocation không khả dụng trong môi trường này.';
+      'Geolocation is not available in this environment.';
     return;
   }
 
-  statusElement.textContent = 'Đang yêu cầu vị trí...';
+  statusElement.textContent = 'Requesting location...';
 
   navigator.geolocation.getCurrentPosition(
     (position) => {
       statusElement.textContent =
-        'Đã nhận vị trí với sai số khoảng ' +
+        'Location received with estimated accuracy of ' +
         Math.round(position.coords.accuracy) + ' m.';
       console.log({
         latitude: position.coords.latitude,
@@ -509,7 +509,7 @@ locateButton.addEventListener('click', () => {
     },
     (error) => {
       statusElement.textContent =
-        'Không lấy được vị trí (mã ' + error.code + ').';
+        'Unable to obtain location (code ' + error.code + ').';
     },
     {
       enableHighAccuracy: false,
@@ -520,21 +520,21 @@ locateButton.addEventListener('click', () => {
 });
 ```
 
-Mở trang qua `http://localhost:<port>` hoặc HTTPS hợp lệ. Nhấn nút và quan sát prompt của browser. Việc gắn request với một hành động rõ ràng giúp người dùng hiểu tại sao ứng dụng hỏi quyền.
+Open the page over `http://localhost:<port>` or valid HTTPS. Click the button and observe the browser prompt. Tying the request to a clear action helps users understand why the application is asking for permission.
 
-### 12.2. Thử ba trạng thái quyền
+### 12.2. Test the three permission states
 
-Trong cài đặt site của browser, thử:
+In the browser's site settings, test:
 
-1. **Ask/Prompt:** xóa quyết định cũ hoặc đặt lại quyền; nhấn nút và chọn Allow.
-2. **Granted:** tải lại trang, gọi lại API và quan sát không nhất thiết có prompt mới.
-3. **Denied:** đặt quyền Block, gọi API và quan sát callback lỗi với mã `PERMISSION_DENIED`.
+1. **Ask/Prompt:** clear the previous decision or reset permissions; click the button and choose Allow.
+2. **Granted:** reload the page, call the API again, and observe that a new prompt does not necessarily appear.
+3. **Denied:** set the permission to Block, call the API, and observe the error callback with code `PERMISSION_DENIED`.
 
-Tên và vị trí mục cài đặt khác nhau theo browser. Có thể cần tải lại trang sau khi đổi permission.
+Setting names and locations vary by browser. You may need to reload the page after changing permissions.
 
-### 12.3. Kiểm tra Permissions API
+### 12.3. Check the Permissions API
 
-Chạy trong Console:
+Run in the Console:
 
 ```js
 const permission = await navigator.permissions.query({
@@ -543,25 +543,25 @@ const permission = await navigator.permissions.query({
 console.log(permission.state);
 ```
 
-Quan sát `prompt`, `granted` hoặc `denied`. Xác nhận việc query không tự mở prompt và không trả về tọa độ.
+Observe `prompt`, `granted`, or `denied`. Confirm that querying does not open a prompt or return coordinates.
 
-### 12.4. Kiểm tra timeout và cache
+### 12.4. Test timeout and cache
 
-Thử `timeout` ngắn và `maximumAge: 0`, sau đó so sánh với một `maximumAge` lớn hơn. Kết quả phụ thuộc thiết bị và cache của browser; mục tiêu là quan sát thời gian chờ và khả năng dùng vị trí gần đây, không giả định mọi lần thử cho cùng kết quả.
+Try a short `timeout` and `maximumAge: 0`, then compare with a larger `maximumAge`. Results depend on the device and browser cache; the goal is to observe wait times and the ability to use a recent position, not to assume every attempt produces identical results.
 
-### 12.5. Kiểm tra watchPosition và dừng theo dõi
+### 12.5. Test watchPosition and stopping tracking
 
-Tạo hai nút Start và Stop. Bắt đầu watch, quan sát callback khi thiết bị cung cấp cập nhật, sau đó gọi `clearWatch()` và xác nhận không còn cập nhật mới từ watch đó. Nếu thử trên thiết bị di động, di chuyển trong môi trường an toàn và chỉ dùng dữ liệu giả cho bài lab.
+Create Start and Stop buttons. Start watching, observe callbacks when the device provides updates, then call `clearWatch()` and confirm no further updates arrive from that watch. If testing on a mobile device, move within a safe environment and use only dummy data for the lab.
 
-### 12.6. Kiểm tra Permissions Policy trong iframe
+### 12.6. Test Permissions Policy in an iframe
 
-Tạo parent và iframe trên các origin local khác nhau. Trên response của parent, thử:
+Create a parent and an iframe on different local origins. On the parent's response, try:
 
 ```http
 Permissions-Policy: geolocation=()
 ```
 
-Sau đó thử allowlist origin iframe và thêm:
+Then allowlist the iframe origin and add:
 
 ```html
 <iframe
@@ -570,63 +570,63 @@ Sau đó thử allowlist origin iframe và thêm:
 </iframe>
 ```
 
-Quan sát Console và callback của frame. Thay host ví dụ bằng origin lab thực tế; xác minh cả header của parent và thuộc tính `allow`. Không thể chỉ thêm `allow` để vượt policy chặn từ parent.
+Observe the Console and frame callbacks. Replace the example host with the actual lab origin; verify both the parent header and the `allow` attribute. Adding `allow` alone cannot bypass a blocking policy from the parent.
 
-### 12.7. Bằng chứng cần lưu
+### 12.7. Evidence to record
 
-| Bằng chứng | Điều cần xác nhận |
+| Evidence | What to verify |
 | --- | --- |
-| Secure context | Trang chạy trong secure context và API khả dụng. |
-| Permission prompt | Browser hỏi quyền khi tính năng được gọi ở trạng thái phù hợp. |
-| Permission states | Có thể quan sát prompt/granted/denied bằng Permissions API nếu browser hỗ trợ. |
-| Success callback | Nhận tọa độ, accuracy và timestamp hợp lệ. |
-| Error callback | Phân biệt denied, unavailable và timeout. |
-| Watch lifecycle | Có thể bắt đầu, nhận cập nhật và dừng bằng clearWatch. |
-| Permissions Policy | Header và iframe allow quyết định frame có được dùng feature hay không. |
+| Secure context | The page runs in a secure context and the API is available. |
+| Permission prompt | The browser prompts for permission when the feature is invoked in the right state. |
+| Permission states | `prompt`/`granted`/`denied` can be observed via the Permissions API if supported by the browser. |
+| Success callback | Valid coordinates, `accuracy`, and `timestamp` are received. |
+| Error callback | Distinguishes `denied`, `unavailable`, and `timeout`. |
+| Watch lifecycle | Can start, receive updates, and stop via `clearWatch`. |
+| Permissions Policy | Header and iframe `allow` determine whether the frame can use the feature. |
 
-## 13. Những lỗi thường gặp
+## 13. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `navigator.geolocation` không có | Không secure context hoặc browser không hỗ trợ | Kiểm tra `isSecureContext` và feature detection. |
-| Không thấy prompt | Quyền đã được ghi nhớ, browser chặn, policy không cho phép hoặc UX browser khác | Kiểm tra site settings, Permissions API và Console. |
-| `PERMISSION_DENIED` | Người dùng từ chối, policy chặn hoặc quản trị thiết bị hạn chế | Kiểm tra Permissions Policy và cài đặt site; cung cấp fallback. |
-| `POSITION_UNAVAILABLE` | Hệ điều hành/dịch vụ định vị không có kết quả | Kiểm tra dịch vụ vị trí, tín hiệu và thử lại. |
-| `TIMEOUT` | Nguồn định vị phản hồi chậm hoặc timeout quá ngắn | Điều chỉnh timeout hợp lý và cho phép thử lại. |
-| Tọa độ cũ | `maximumAge` cho phép dùng cache cũ | Giảm maximumAge nếu tính năng cần vị trí mới. |
-| Tốn pin | Dùng high accuracy hoặc watch liên tục không cần thiết | Chuyển sang một lần lấy vị trí, tắt high accuracy và clearWatch. |
-| Iframe không định vị được | Parent policy không ủy quyền hoặc thiếu allow | Kiểm tra header của parent, allow attribute và permission của browser. |
-| Query báo denied | Browser báo quyền bị từ chối hoặc policy chặn | Không suy đoán nguyên nhân chỉ từ state; kiểm tra Console và policy. |
+| `navigator.geolocation` missing | Not a secure context or unsupported browser | Check `isSecureContext` and feature detection. |
+| No prompt shown | Permission already remembered, browser blocked, policy disallows, or different browser UX | Check site settings, Permissions API, and Console. |
+| `PERMISSION_DENIED` | User denied, policy blocked, or device administration restricted | Check Permissions Policy and site settings; provide fallback. |
+| `POSITION_UNAVAILABLE` | OS/location service has no result | Check location services, signal, and retry. |
+| `TIMEOUT` | Location source responded slowly or timeout too short | Adjust timeout reasonably and allow retry. |
+| Stale coordinates | `maximumAge` allows using old cache | Lower `maximumAge` if the feature needs a fresh position. |
+| Battery drain | Unnecessary high accuracy or continuous watch | Switch to single lookup, disable high accuracy, and call `clearWatch`. |
+| Iframe cannot locate | Parent policy did not delegate or missing `allow` | Check parent header, `allow` attribute, and browser permission. |
+| Query reports `denied` | Browser reports permission denied or blocked by policy | Do not guess the cause from state alone; check Console and policy. |
 
-## 14. Checklist production
+## 14. Production checklist
 
-| Hạng mục | Câu hỏi rà soát | Kết quả mong đợi |
+| Item | Review question | Expected outcome |
 | --- | --- | --- |
-| Purpose | Người dùng hiểu tại sao tính năng cần vị trí chưa? | Có giải thích ngắn ngay trước hành động xin quyền. |
-| Timing | Có yêu cầu quyền ngay khi tải trang không? | Chỉ yêu cầu khi người dùng dùng tính năng liên quan. |
-| Secure context | Trang có HTTPS hợp lệ không? | API hoạt động trong secure context. |
-| Feature detection | Có xử lý browser không hỗ trợ không? | Có fallback nhập địa chỉ/chọn khu vực. |
-| Permission state | Có phân biệt prompt, granted và denied không? | Permissions API chỉ dùng như tín hiệu tùy chọn. |
-| Error handling | Có xử lý đủ ba mã lỗi chuẩn không? | Thông báo thân thiện và có hướng tiếp theo. |
-| Accuracy | Có yêu cầu độ chính xác cao hơn mức cần thiết không? | Chọn enableHighAccuracy và maximumAge theo use case. |
-| Watch lifecycle | Có dừng watch khi không còn cần không? | clearWatch được gọi khi tắt tính năng/rời luồng. |
-| Permissions Policy | Có giới hạn frame nào được dùng geolocation không? | Allowlist hẹp; iframe được ủy quyền có chủ đích. |
-| Data minimization | Có lưu/gửi tọa độ chính xác không cần thiết không? | Chỉ xử lý field và thời gian lưu cần thiết. |
-| Authorization | Có dùng tọa độ làm bằng chứng xác thực duy nhất không? | Không; quyết định bảo mật được xác minh phía server. |
-| Logging | Có ghi tọa độ vào log/analytics không? | Không log vị trí chính xác nếu không có nhu cầu rõ ràng. |
-| Revocation | Có xử lý khi người dùng thu hồi quyền không? | Dừng theo dõi và chuyển sang fallback. |
+| Purpose | Does the user understand why the feature needs location? | Brief explanation right before the permission action. |
+| Timing | Is permission requested immediately on page load? | Requested only when the user uses the relevant feature. |
+| Secure context | Does the page have valid HTTPS? | API runs in a secure context. |
+| Feature detection | Are unsupported browsers handled? | Fallback to entering address or selecting region. |
+| Permission state | Are `prompt`, `granted`, and `denied` distinguished? | Permissions API is used only as an optional signal. |
+| Error handling | Are all three standard error codes handled? | Friendly messages and clear next steps. |
+| Accuracy | Is higher precision requested than necessary? | Choose `enableHighAccuracy` and `maximumAge` per use case. |
+| Watch lifecycle | Is watch stopped when no longer needed? | `clearWatch` is called when disabling feature or leaving flow. |
+| Permissions Policy | Are frames allowed to use geolocation restricted? | Narrow allowlist; iframes delegated intentionally. |
+| Data minimization | Are exact coordinates stored/sent unnecessarily? | Process only required fields and retention period. |
+| Authorization | Are coordinates used as sole authentication proof? | No; security decisions are verified server-side. |
+| Logging | Are coordinates written to logs/analytics? | Do not log exact location without a clear need. |
+| Revocation | Is permission revocation handled? | Stop tracking and switch to fallback. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Geolocation API lấy vị trí từ đâu và vì sao kết quả không nhất thiết là GPS?
-2. Vì sao Geolocation API yêu cầu secure context?
-3. Ba trạng thái `prompt`, `granted` và `denied` khác nhau thế nào?
-4. Permissions API query có tự mở prompt hoặc lấy tọa độ không?
-5. `getCurrentPosition()` khác `watchPosition()` ở vòng đời sử dụng nào?
-6. `enableHighAccuracy`, `timeout` và `maximumAge` ảnh hưởng request ra sao?
-7. `accuracy` có ý nghĩa gì và vì sao không phải cam kết vị trí tuyệt đối?
-8. Ba mã lỗi chuẩn của Geolocation API là gì và nên xử lý thế nào?
-9. Vì sao iframe cross-origin cần được cho phép bởi cả Permissions Policy và thuộc tính `allow`?
-10. Vì sao không dùng tọa độ browser làm bằng chứng duy nhất cho authentication hoặc authorization?
+1. Where does the Geolocation API obtain location from, and why is the result not necessarily GPS?
+2. Why does the Geolocation API require a secure context?
+3. How do the three states `prompt`, `granted`, and `denied` differ?
+4. Does a Permissions API `query` open a prompt or retrieve coordinates on its own?
+5. How do `getCurrentPosition()` and `watchPosition()` differ in usage lifecycle?
+6. How do `enableHighAccuracy`, `timeout`, and `maximumAge` affect a request?
+7. What does `accuracy` mean, and why is it not an absolute position guarantee?
+8. What are the three standard error codes of the Geolocation API, and how should they be handled?
+9. Why does a cross-origin iframe need to be allowed by both Permissions Policy and the `allow` attribute?
+10. Why should browser coordinates never be used as the sole proof for authentication or authorization?
 
-**Tiêu chí hoàn thành:** người học có thể kiểm tra điều kiện secure context và quyền Geolocation, lấy một vị trí hoặc theo dõi có kiểm soát, giải thích các trường tọa độ và mã lỗi, cấu hình Permissions Policy cho iframe, đồng thời thiết kế luồng xin quyền minh bạch với data minimization, fallback và cơ chế dừng theo dõi.
+**Completion criteria:** learners can verify secure context and Geolocation permission conditions, obtain a single position or perform controlled tracking, explain coordinate fields and error codes, configure Permissions Policy for iframes, and design a transparent permission request flow with data minimization, fallbacks, and mechanisms to stop tracking.

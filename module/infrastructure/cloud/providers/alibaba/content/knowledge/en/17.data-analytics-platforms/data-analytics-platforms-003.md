@@ -1,68 +1,68 @@
-# MaxCompute cho kho dữ liệu và xử lý theo lô trên Alibaba Cloud
+# MaxCompute for Data Warehousing and Batch Processing on Alibaba Cloud
 
-## 1. Bài toán thực tế: từ giao dịch hằng ngày đến báo cáo T+1
+## 1. Real-World Problem: From Daily Transactions to T+1 Reporting
 
-Nền tảng Orders có dữ liệu giao dịch trong ApsaraDB RDS/PolarDB, sự kiện thanh toán trong ứng dụng trên ACK, file nhật ký trên Object Storage Service (OSS) và yêu cầu báo cáo doanh thu theo ngày, merchant, sản phẩm và kênh bán. Nhóm vận hành muốn có báo cáo **T+1** vào 07:00 sáng: dữ liệu nghiệp vụ ngày T đã được nạp, làm sạch, khử trùng và tổng hợp trước giờ mở dashboard. Một câu truy vấn báo cáo quét hàng trăm triệu records không nên làm nghẽn primary database đang xử lý checkout.
+The Orders platform stores transaction records in ApsaraDB RDS/PolarDB, payment events from ACK applications, and log files in Object Storage Service (OSS), while business requires daily revenue reports broken down by merchant, product, and sales channel. Operations expects **T+1** reports by 07:00 AM: day T's business data must be ingested, cleansed, deduplicated, and aggregated before dashboards open. Analytical queries scanning hundreds of millions of rows must not choke the primary database handling checkout traffic.
 
-**Alibaba Cloud MaxCompute (ODPS)** là nền tảng xử lý dữ liệu phân tán, managed, phù hợp xây dựng **data warehouse**, thực thi **SQL phân tích theo lô**, xử lý dữ liệu lớn và lưu dữ liệu bảng. Thay vì tự vận hành Hadoop/Spark clusters cho mọi job, đội dữ liệu tạo **project**, **tables/partitions** và gửi **SQL jobs** tới MaxCompute. Dữ liệu có thể đến từ RDS/MySQL, OSS, logs, DataWorks Data Integration và các nguồn khác; lịch chạy, phụ thuộc và cảnh báo được tổ chức bằng DataWorks hoặc công cụ điều phối phù hợp.
+**Alibaba Cloud MaxCompute (ODPS)** is a managed, distributed data processing platform suited for building **data warehouses**, running **batch analytical SQL**, processing large-scale datasets, and storing tabular data. Rather than operating Hadoop/Spark clusters for every job, data teams create **projects**, **tables/partitions**, and submit **SQL jobs** to MaxCompute. Data can arrive from RDS/MySQL, OSS, logs, DataWorks Data Integration, and other sources; schedules, dependencies, and alerts are orchestrated via DataWorks or another suitable orchestrator.
 
-Trong chương **Nền tảng dữ liệu và phân tích** thuộc module **CLOUD_PROVIDERS_ALIBABA**, bài này liên hệ MaxCompute với xây dựng/vận hành ứng dụng Alibaba Cloud: VPC, RAM, OSS, ECS/ACK, RDS/PolarDB, DataWorks, Hologres, bảo mật, giám sát, mở rộng và kiểm soát chi phí.
+Within the **Data and Analytics Platforms** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson connects MaxCompute with building and operating Alibaba Cloud applications: VPC, RAM, OSS, ECS/ACK, RDS/PolarDB, DataWorks, Hologres, security, monitoring, scaling, and cost control.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vị trí MaxCompute trong kiến trúc warehouse/lakehouse và phân biệt với RDS, Hologres, EMR, Flink, OSS.
-2. Hiểu **project**, internal/external tables, partitions, lifecycle, distributed SQL jobs và compute quota.
-3. Thiết kế mô hình phân lớp **ODS → DWD → DWS → ADS**, nguồn chuẩn, grain, keys và hợp đồng thời gian.
-4. Nạp dữ liệu theo lô qua **DataWorks Data Integration**, **Tunnel** hoặc OSS external tables phù hợp.
-5. Viết MaxCompute SQL cho partitioned tables, `INSERT INTO`, `INSERT OVERWRITE`, `ROW_NUMBER`, `GROUP BY` và kiểm thử đối soát.
-6. Lập lịch **T+1** dựa trên `bizdate`, mô hình DAG phụ thuộc, xử lý late events và backfill idempotent.
-7. Tối ưu bằng partition pruning, đúng loại join, phân bố dữ liệu và tài nguyên tính toán; tránh quét toàn bảng.
-8. Thiết kế phân quyền RAM/MaxCompute/DataWorks, bảo vệ PII, lifecycle, backup và truy vết.
-9. Giám sát lỗi batch jobs, SLA dữ liệu, billing compute/storage/download và thực hiện lab end-to-end.
+1. Explain MaxCompute's place in warehouse/lakehouse architectures and distinguish it from RDS, Hologres, EMR, Flink, and OSS.
+2. Understand **projects**, internal/external tables, partitions, lifecycle, distributed SQL jobs, and compute quotas.
+3. Design **ODS → DWD → DWS → ADS** layered models with canonical sources, grain, keys, and time contracts.
+4. Ingest batch data using **DataWorks Data Integration**, **Tunnel**, or appropriate OSS external tables.
+5. Write MaxCompute SQL for partitioned tables, `INSERT INTO`, `INSERT OVERWRITE`, `ROW_NUMBER`, `GROUP BY`, and reconciliation checks.
+6. Schedule **T+1** workflows using `bizdate`, DAG dependency models, late-event handling, and idempotent backfills.
+7. Optimize via partition pruning, proper join strategies, data distribution, and compute resources while avoiding full-table scans.
+8. Design RAM/MaxCompute/DataWorks permissions, PII protection, lifecycle, backup, and lineage traceability.
+9. Monitor batch job failures, data SLAs, compute/storage/download billing, and execute an end-to-end lab.
 
-**Điểm cần nhớ:** MaxCompute là **engine xử lý phân tích**; không tự biến dữ liệu thành báo cáo đúng chỉ vì `SELECT` chạy thành công. Chất lượng dữ liệu, grain, thứ tự workflow, quy tắc khử trùng, lịch sử thay đổi và định nghĩa doanh thu là trách nhiệm thiết kế của đội dữ liệu.
+**Key takeaway:** MaxCompute is an **analytical processing engine**; a succeeding `SELECT` does not automatically make a report right. Data quality, grain, workflow ordering, deduplication rules, change history, and revenue definitions are the engineering team's design responsibility.
 
-## 2. Chọn MaxCompute khi nào? Phân biệt kho dữ liệu với hệ thống OLTP
+## 2. When to Choose MaxCompute: Data Warehouse vs. OLTP Systems
 
-| Dịch vụ | Vai trò chính | Điểm mạnh | Không nên dùng thay thế |
-| --- | --- | --- | --- |
-| **MaxCompute** | Warehouse/lakehouse compute; SQL batch trên dữ liệu lớn | Managed distributed SQL, partition, storage/compute tách biệt | Transaction per request dưới vài ms như checkout |
-| **RDS/PolarDB** | Database quan hệ giao dịch (OLTP) | ACID, index/transaction, cập nhật từng bản ghi | Quét lịch sử khổng lồ bằng query báo cáo nặng trên primary |
-| **OSS** | Object storage, data lake/raw files | Lưu file/log/parquet/images bền vững, storage classes | Thực thi trực tiếp JOIN/GROUP BY nghiệp vụ |
-| **DataWorks** | Data integration, development, scheduling, governance | DAG dependencies, sync jobs, tham số lịch, vận hành | Thay thế engine SQL MaxCompute bằng bản thân scheduler |
-| **Hologres** | Realtime/interactive analytics, serving | Truy vấn tương tác độ trễ thấp, có thể phục vụ BI/dashboard | Thực thi mọi ETL T+1 chỉ để đạt latency rất thấp |
-| **EMR** | Managed big-data ecosystem | Spark/Hive/OSS/compute linh hoạt | Chọn mặc định khi chỉ cần SQL batch trên MaxCompute |
-| **Realtime Compute for Apache Flink** | Streaming/real-time transformations | Event-time/windowing và cập nhật liên tục | Batch warehouse T+1 đơn giản nếu chưa cần realtime |
+| Service | Primary Role | Strengths | Do Not Use Instead Of |
+|---|---|---|---|
+| **MaxCompute** | Warehouse/lakehouse compute; large-scale batch SQL | Managed distributed SQL, partitions, separated storage/compute | Sub-few-millisecond per-request transactions like checkout |
+| **RDS/PolarDB** | Relational transactional database (OLTP) | ACID, indexes/transactions, single-row updates | Scanning huge history with heavy reporting queries on primary |
+| **OSS** | Object storage, data lake/raw files | Durable files/logs/Parquet/images, storage classes | Executing business JOIN/GROUP BY directly |
+| **DataWorks** | Data integration, development, scheduling, governance | DAG dependencies, sync jobs, schedule parameters, operations | Replacing the MaxCompute SQL engine with the scheduler itself |
+| **Hologres** | Real-time/interactive analytics, serving | Low-latency interactive queries, serves BI/dashboards | Running all T+1 ETL solely for ultra-low latency |
+| **EMR** | Managed big-data ecosystem | Flexible Spark/Hive/OSS/compute | Default choice when MaxCompute batch SQL suffices |
+| **Realtime Compute for Apache Flink** | Streaming/real-time transformations | Event-time/windowing and continuous updates | Simple T+1 batch warehousing when real-time isn't needed |
 
-**Kết hợp thực tế:** dữ liệu giao dịch được **ghi vào RDS/PolarDB**, đồng bộ bản sao thay đổi sang **MaxCompute**, tính `dws_sales_day` bằng SQL batch, sau đó xuất sang **Hologres/BI** nếu dashboard yêu cầu query tương tác. Phân tích đọc trên warehouse không phải đọc trực tiếp primary OLTP.
+**Practical combination:** transactions are **written to RDS/PolarDB**, changes are synced to **MaxCompute**, `dws_sales_day` is computed via batch SQL, and results are pushed to **Hologres/BI** if dashboards demand interactive queries. Analytics reads from the warehouse rather than directly hitting the OLTP primary.
 
-### 2.1. T+1 khác realtime thế nào?
+### 2.1. How Does T+1 Differ from Real-Time?
 
-Giả sử lúc 02:00 ngày **29/11/2026** workflow tổng hợp dữ liệu ngày **28/11/2026**:
+Suppose at 02:00 on **November 29, 2026**, a workflow aggregates data for **November 28, 2026**:
 
 ```text
-Ngày nghiệp vụ (T): 2026-11-28
-Thời điểm scheduler (T+1): 2026-11-29 02:00
-Partition được xử lý: ds='20261128'
-Thời điểm dashboard mong muốn: 2026-11-29 07:00
+Business date (T):        2026-11-28
+Scheduler run time (T+1): 2026-11-29 02:00
+Target partition:         ds='20261128'
+Expected dashboard ready: 2026-11-29 07:00
 ```
 
-T+1 mô tả **độ tươi dữ liệu** theo lịch ngày, không có nghĩa chạy job vào buổi sáng sẽ tự lấy đúng ngày nếu dùng `CURRENT_DATE`. Scheduler có thể trễ, chạy lại hoặc backfill; **business date phải là tham số cụ thể**, không phụ thuộc đồng hồ của execution node.
+T+1 describes daily scheduled **data freshness**, not a guarantee that running a job in the morning automatically targets the right date via `CURRENT_DATE`. Schedulers can be delayed, rerun, or backfilled; **business date must be an explicit parameter**, independent of the execution node's clock.
 
-### 2.2. Mục tiêu đúng dữ liệu và SLA
+### 2.2. Data Accuracy Goals and SLAs
 
-Một job `Succeeded` chỉ xác nhận engine không lỗi; vẫn có thể chứa record thiếu, doanh thu trùng hoặc ngày lệch timezone. Định nghĩa thêm:
+A `Succeeded` job only confirms the engine hit no errors; it can still emit missing records, duplicated revenue, or timezone-shifted dates. Also define:
 
-- **Freshness:** partition `ds=20261128` có dữ liệu trước 07:00 sáng.
-- **Completeness:** số payment events/đơn hàng khớp số liệu nguồn trong ngưỡng.
-- **Uniqueness:** một `payment_id` chỉ đóng góp một khoản doanh thu hợp lệ.
-- **Validity:** `paid_amount >= 0`, status và currency hợp lệ.
-- **Lineage:** truy được từ `ads` về `dws → dwd → ods → source`.
-- **Recovery:** có runbook chạy lại partition và đối soát sau lỗi.
+- **Freshness:** partition `ds=20261128` populated before 07:00 AM.
+- **Completeness:** payment event/order counts match source counts within tolerance.
+- **Uniqueness:** each `payment_id` contributes valid revenue only once.
+- **Validity:** `paid_amount >= 0`, valid status and currency.
+- **Lineage:** traceable from `ads` back through `dws → dwd → ods → source`.
+- **Recovery:** runbooks for partition reruns and post-incident reconciliation.
 
-## 3. Kiến trúc MaxCompute: project, SQL engine, storage và compute quotas
+## 3. MaxCompute Architecture: Projects, SQL Engine, Storage, and Quotas
 
 ```mermaid
 flowchart TB
@@ -78,42 +78,42 @@ flowchart TB
     POLICY["RAM + project ACL/policy + LabelSecurity + audit"] -. "controls" .-> ODS
 ```
 
-### 3.1. MaxCompute project là gì?
+### 3.1. What Is a MaxCompute Project?
 
-**Project** là không gian logic cơ bản để quản lý bảng, dữ liệu, users/roles, jobs, configuration, compute/storage và chi phí. Project không đồng nghĩa **DataWorks workspace**: DataWorks workspace dùng để phát triển/phối hợp/schedule, trong khi MaxCompute project là môi trường engine và data assets thực.
+A **project** is the fundamental logical boundary for managing tables, data, users/roles, jobs, configuration, compute/storage, and billing. A project is not the same as a **DataWorks workspace**: a DataWorks workspace handles development, orchestration, and scheduling, whereas a MaxCompute project is the actual engine environment and data asset store.
 
-Ví dụ tên logic:
+Logical naming example:
 
 ```text
 Project:     orders_warehouse_dev
-Workspace:   orders_analytics_dev (DataWorks, liên kết project)
+Workspace:   orders_analytics_dev (DataWorks, bound to project)
 Tables:      ods_payment_events, dwd_paid_payment_day,
              dws_merchant_sales_day, ads_revenue_dashboard
 Partitions:  ds='20261128', ds='20261129', ...
 ```
 
-Tên là minh họa; project/region thật phải do tổ chức cấp. Với production, tách dev/test/prod hoặc dùng môi trường được cấu hình cô lập; không cho developer thao tác `DROP TABLE` trên project prod chỉ vì có quyền trong DataWorks dev.
+Names are illustrative; real projects/regions must be provisioned by your organization. In production, isolate dev/test/prod via separate environments; never allow developers to run `DROP TABLE` on a prod project merely because they have permissions in DataWorks dev.
 
-### 3.2. Tách compute–storage
+### 3.2. Compute–Storage Separation
 
-MaxCompute lưu dữ liệu dạng bảng được tối ưu cho phân tích, có định dạng columnar/compression và distributed storage do nền tảng quản lý. Compute chạy job riêng, có **quota/resource group**, billing theo phương thức mua. Tài liệu storage tháng 09/2026 mô tả dữ liệu nội bộ có **ba replicas mặc định** và tỷ lệ nén tham khảo khoảng **6,5 lần**; tỷ lệ thật phụ thuộc dữ liệu, không được dùng làm cam kết bill chính xác.
+MaxCompute stores tabular data optimized for analytics with platform-managed columnar/compressed distributed storage. Compute executes jobs separately using **quotas/resource groups** billed per purchase model. Storage documentation from September 2026 describes internal data as maintaining **three replicas by default** with a reference compression ratio around **6.5x**; real compression ratios depend on actual data and must not be used as exact billing commitments.
 
-**Không có ECS node do người học tự SSH vào để gắn ổ cứng cho mỗi bảng.** Tuy nhiên cần tính quota, concurrency, storage retention và giới hạn scan vì một câu SQL vẫn có thể chiếm tài nguyên và phát sinh chi phí lớn.
+**There are no user-accessible ECS nodes to SSH into or attach disks per table.** Nevertheless, you must plan quotas, concurrency, storage retention, and scan limits because a single SQL query can still consume heavy resources and drive significant charges.
 
-### 3.3. Đơn vị khái niệm
+### 3.3. Conceptual Units
 
-| Thành phần | Ý nghĩa | Câu hỏi khi thiết kế |
-| --- | --- | --- |
-| **Project** | Workspace engine cho data assets/quyền | Ai sở hữu? Dev hay prod? |
-| **Internal table** | Dữ liệu lưu nội bộ MaxCompute | Cần tốc độ/optimize SQL thường xuyên? |
-| **External table** | Metadata map dữ liệu ngoài, ví dụ OSS | Có đủ quyền OSS/Region, format, schema? |
-| **Partition** | Phân vùng logic theo `ds`, `hour`, `region`... | Query có filter để prune? |
-| **Instance/job** | Một lần thực thi SQL/MapReduce/Spark... | Thành công? duration? data quality? |
-| **Quota** | Tài nguyên compute/concurrency được cấp | SLA batch và phí đáp ứng chưa? |
-| **Lifecycle** | Tự thu hồi bảng hoặc partition theo lần thay đổi cuối | Có vi phạm retention/điều tra hay không? |
-| **DataWorks task** | Node lập lịch/tích hợp/SQL với dependencies | Chạy ngày nào, upstream đã xong chưa? |
+| Component | Meaning | Design Questions |
+|---|---|---|
+| **Project** | Engine workspace for data assets/permissions | Who owns it? Dev or prod? |
+| **Internal table** | Data stored inside MaxCompute | Do you need speed/optimization for frequent SQL? |
+| **External table** | Metadata mapping external data, e.g., OSS | Are OSS/Region permissions, formats, and schemas valid? |
+| **Partition** | Logical division by `ds`, `hour`, `region`, etc. | Do queries filter on it to prune? |
+| **Instance/job** | Single execution of SQL/MapReduce/Spark/etc. | Did it succeed? Duration? Data quality? |
+| **Quota** | Allocated compute/concurrency resources | Are batch SLAs and budget met? |
+| **Lifecycle** | Automatic table/partition reclamation by last-modified time | Does it conflict with retention or investigations? |
+| **DataWorks task** | Scheduled integration/SQL node with dependencies | Which day does it run, and are upstreams done? |
 
-## 4. Xây data warehouse phân lớp ODS, DWD, DWS và ADS
+## 4. Building a Layered Data Warehouse: ODS, DWD, DWS, and ADS
 
 ```text
 Source RDS/PolarDB payment table       Source OSS payment events
@@ -133,46 +133,46 @@ Source RDS/PolarDB payment table       Source OSS payment events
                        ADS (consumption-ready mart)
 ```
 
-| Layer | Mục đích | Bảng ví dụ | Contract quan trọng |
-| --- | --- | --- | --- |
-| **ODS** | Nhận dữ liệu nguồn gần nguyên bản, có thông tin batch/event | `ods_payment_events` | Source IDs, ingestion timestamp, schema version |
-| **DWD** | Chuẩn hóa, làm sạch, dedup ở grain được xác định | `dwd_paid_payment_day` | Một hàng cho một payment đã xác nhận trong ngày business |
-| **DWS** | Tổng hợp số liệu dùng chung theo subject | `dws_merchant_sales_day` | Grain `merchant_id, ds`; định nghĩa GMV rõ |
-| **ADS** | Đáp ứng nhu cầu dashboard/report/BI cụ thể | `ads_revenue_dashboard` | Dataset contract, quyền truy cập và SLA |
+| Layer | Purpose | Example Table | Key Contract |
+|---|---|---|---|
+| **ODS** | Receives near-original source data with batch/event metadata | `ods_payment_events` | Source IDs, ingestion timestamp, schema version |
+| **DWD** | Standardizes, cleanses, deduplicates at a defined grain | `dwd_paid_payment_day` | One row per confirmed payment per business day |
+| **DWS** | Shared subject-oriented summaries | `dws_merchant_sales_day` | Grain `merchant_id, ds`; clear GMV definition |
+| **ADS** | Serves specific dashboards/reports/BI | `ads_revenue_dashboard` | Dataset contract, access permissions, and SLA |
 
-### 4.1. Grain trước, SQL sau
+### 4.1. Grain First, SQL Second
 
-**Grain** là ý nghĩa của **một hàng**. Nếu DWD chọn grain là một `payment_id` đã thanh toán thành công, duplicate delivery của một event không làm tăng doanh thu. Nếu DWS là `merchant_id × business_date`, mỗi merchant phải có tối đa một hàng cho một ngày.
+**Grain** defines what **one row** represents. If DWD chooses one successfully paid `payment_id` as its grain, duplicate event deliveries will not inflate revenue. If DWS uses `merchant_id × business_date`, each merchant must have at most one row per day.
 
-**Định nghĩa GMV mẫu:** tổng các khoản thanh toán `PAID` theo ngày thanh toán, không tính hoàn tiền trong chính metric này. Refunds phải có fact riêng và net revenue được định nghĩa riêng. Không lấy trạng thái hiện tại của orders từ một bảng snapshot rồi cộng `amount` theo ngày cập nhật, vì order có thể đi qua nhiều trạng thái và bị đếm lặp.
+**Sample GMV definition:** total of `PAID` payments by payment date, excluding refunds in this metric. Refunds should have their own fact table, and net revenue should be defined separately. Never take current order status from a snapshot table and sum `amount` by update date, because orders transition through multiple states and get double-counted.
 
-### 4.2. Thời gian sự kiện và ngày partition
+### 4.2. Event Time and Partition Date
 
-Ba loại thời gian:
+Three timestamps:
 
-- **Event time:** `paid_at`/thời điểm giao dịch thực sự xảy ra.
-- **Ingestion time:** thời điểm hệ nhận event hoặc nạp vào warehouse.
-- **Processing/schedule time:** thời điểm MaxCompute job chạy.
+- **Event time:** `paid_at` / when the transaction actually occurred.
+- **Ingestion time:** when the system received the event or loaded it into the warehouse.
+- **Processing/schedule time:** when the MaxCompute job executed.
 
-Mô hình T+1 nên dùng `ds` theo **business date đã chuẩn hóa timezone**. Với Việt Nam có thể quy ước `Asia/Ho_Chi_Minh`, nhưng nếu đa Region phải ghi rõ quy tắc chuyển UTC và daylight saving/timezone khác của nguồn; không dùng `substr(timestamp_utc,1,8)` để tính ngày địa phương một cách ngầm định.
+T+1 models should set `ds` to the **timezone-normalized business date**. In Vietnam, `Asia/Ho_Chi_Minh` can be the standard, while multi-Region platforms must specify UTC conversions and any source daylight saving/timezone rules; never implicitly use `substr(timestamp_utc,1,8)` to compute local dates.
 
-### 4.3. Ngữ nghĩa thay đổi của nguồn
+### 4.3. Source Mutation Semantics
 
-Một payment có thể có `CREATED → AUTHORIZED → PAID → REFUNDED`. Nếu ODS nhận nhiều event, DWD cần phân biệt:
+A payment can transition `CREATED → AUTHORIZED → PAID → REFUNDED`. If ODS receives multiple events, DWD must distinguish:
 
-- **fact thanh toán thành công:** đóng góp GMV một lần khi PAID (dedup theo payment ID và business date được chuẩn hóa).
-- **fact hoàn tiền:** ghi riêng refund ID/event, không ghi đè fact PAID rồi mất dấu nguồn gốc.
-- **current payment status snapshot:** chỉ phản ánh trạng thái mới nhất, không dùng thay ledger lịch sử.
+- **Successful payment fact:** contributes to GMV once when PAID (deduped by payment ID and normalized business date).
+- **Refund fact:** records separate refund ID/event rather than overwriting the PAID fact and erasing provenance.
+- **Current payment status snapshot:** reflects only the latest state; never use as a substitute for a historical ledger.
 
-Trước khi thiết kế SQL, chốt data contract từ producer: payment ID có toàn cục duy nhất không; late event có thể tới sau mấy ngày; `PAID` có bị hủy/reversed không; tiền tệ nào; `amount` đã thuế/phí chưa.
+Before writing SQL, lock the producer data contract: is payment ID globally unique; how many days late can events arrive; can `PAID` be canceled/reversed; what currency; does `amount` include tax/fees?
 
-## 5. Đưa dữ liệu vào MaxCompute theo lô
+## 5. Loading Batch Data into MaxCompute
 
-### 5.1. DataWorks Data Integration cho MySQL/RDS/OSS
+### 5.1. DataWorks Data Integration for MySQL/RDS/OSS
 
-**DataWorks Data Integration** là đường phổ biến để nạp dữ liệu từ nhiều nguồn. Với **batch synchronization**, cấu hình source reader/destination writer, cột, filter, partition đích, tài nguyên DataWorks resource group và lịch chạy. Tài liệu tháng 08/2026 mô tả các kiểu **batch, real-time và synchronization solutions**; với bài này chọn **batch T+1**.
+**DataWorks Data Integration** is the standard path for ingesting from diverse sources. For **batch synchronization**, configure source readers/destination writers, columns, filters, target partitions, DataWorks resource groups, and schedules. Documentation from August 2026 describes **batch, real-time, and synchronization solutions**; this lesson focuses on **T+1 batch**.
 
-Ví dụ:
+Example:
 
 ```text
 RDS payment table / event outbox
@@ -182,65 +182,65 @@ RDS payment table / event outbox
     -> SQL DWD/DWS/ADS jobs on MaxCompute
 ```
 
-**Không tự coi batch SELECT `updated_at BETWEEN ...` là CDC hoàn chỉnh.** Nó có thể bỏ sót hard deletes, update cùng timestamp, late commit, transaction còn mở hoặc thay đổi khóa. Nếu cần lịch sử chính xác, dùng binlog/CDC solution hoặc source outbox và lưu **source offset/LSN/event ID**. Với batch extract, dùng **high-water mark có overlap + dedup**, đối soát count và log watermark đã commit.
+**Do not treat batch `SELECT ... WHERE updated_at BETWEEN ...` as complete CDC.** It can miss hard deletes, updates sharing the same timestamp, late commits, open transactions, or key changes. For exact history, use a binlog/CDC solution or source outbox recording **source offset/LSN/event ID**. For batch extracts, use **high-water marks with overlap + dedup**, reconcile counts, and log committed watermarks.
 
-### 5.2. Tunnel để upload/download batch
+### 5.2. Tunnel for Batch Upload/Download
 
-MaxCompute có **Tunnel** cho import/export. Dùng **standard Tunnel** cho nạp dữ liệu theo lô từ file/lệnh điều khiển (ví dụ odpscmd), còn **Stream Tunnel** phù hợp continuous/microbatch writes. Dữ liệu nạp vào table/partition phải khớp schema/encoding; upload có thể hoàn tất về transport nhưng vẫn cần kiểm tra row count và quality.
+MaxCompute provides **Tunnel** for import/export. Use **standard Tunnel** for batch file/CLI loads (e.g., `odpscmd`), while **Stream Tunnel** suits continuous/microbatch writes. Loaded data must match table/partition schemas and encodings; transport completion still requires verifying row counts and data quality.
 
-**Không dùng Tunnel làm giải pháp SQL query engine**: Tunnel chỉ di chuyển dữ liệu, còn truy vấn `GROUP BY` chạy trong MaxCompute SQL. Export số lượng lớn còn có chi phí download/quota và rủi ro rò rỉ PII.
+**Do not use Tunnel as a SQL query engine**: Tunnel only moves data, while `GROUP BY` queries run in MaxCompute SQL. Large-scale exports also incur download costs/quotas and PII leakage risks.
 
-### 5.3. OSS external tables và import-then-query
+### 5.3. OSS External Tables and Import-Then-Query
 
-Tệp CSV/Parquet/ORC trong **OSS cùng Region** có thể được map bằng external table, hoặc import vào internal table cho các truy vấn lặp lại. External table đọc trực tiếp từ OSS; internal table được MaxCompute tối ưu storage/scan. Tài liệu OSS external tables cập nhật **29/10/2026** khuyến nghị **import vào internal tables** khi cần hiệu năng cho nhiều truy vấn; OSS external tables có giới hạn **một file tối đa 2 GB** đối với các phương án được mô tả.
+CSV/Parquet/ORC files in **same-Region OSS** can be mapped via external tables or imported into internal tables for repeated queries. External tables read directly from OSS; internal tables benefit from MaxCompute's storage/scan optimizations. OSS external table docs updated **October 29, 2026** recommend **importing into internal tables** for multi-query performance; OSS external tables carry a **2 GB per-file limit** under the documented modes.
 
 ```text
 OSS/raw/payments/ds=20261128/part-0001.parquet
   -> OSS external table (metadata/schema)
   -> SELECT ... -> INSERT OVERWRITE TABLE ods_payment_events
-  -> internal table cho SQL batch
+  -> internal table for batch SQL
 ```
 
-Phải tạo RAM Role cho MaxCompute truy cập OSS, cấu hình role ARN/endpoint theo tài liệu, kiểm tra data format, đường dẫn `ds=...` và quyền bucket. **Xóa external table không có nghĩa xóa dữ liệu OSS**; nhưng `DROP`/xóa bucket ở OSS vẫn là hành động phá dữ liệu.
+You must create a RAM Role allowing MaxCompute to access OSS, configure the role ARN/endpoint per documentation, and check data formats, `ds=...` paths, and bucket permissions. **Dropping an external table does not delete OSS objects**; however, deleting buckets/objects directly in OSS is destructive.
 
-### 5.4. Chọn đường nạp theo nguồn
+### 5.4. Choosing an Ingestion Path by Source
 
-| Nguồn | Cách nạp | Ưu điểm | Cạm bẫy |
-| --- | --- | --- | --- |
-| RDS/PolarDB bảng giao dịch | Data Integration batch/CDC | Gọn với SQL source, watermark | Trễ commit, hard delete, quyền mạng, DB load |
-| OSS CSV/Parquet/ORC | Data Integration/OSS external table/LOAD | Rẻ cho raw files và batch | Schema drift, encoding, small files, cross-region |
-| SLS/logs | Data integration/batch export theo connector | Có logs/events | PII và event-time boundaries |
-| Queue/EventBridge | Tích hợp qua connector/landing path | Event-driven, có khả năng CDC | Duplicate/out-of-order và số lần giao |
-| Local lab file | odpscmd Tunnel | Dễ thử nghiệm | Không dùng file thủ công làm production pipeline |
+| Source | Ingestion Method | Pros | Pitfalls |
+|---|---|---|---|
+| RDS/PolarDB transactional tables | Data Integration batch/CDC | Clean SQL source integration, watermarks | Commit delays, hard deletes, network permissions, DB load |
+| OSS CSV/Parquet/ORC | Data Integration/OSS external table/LOAD | Cheap for raw files and batch | Schema drift, encoding, small files, cross-region |
+| SLS/logs | Connector-based data integration/batch export | Captures logs/events | PII and event-time boundaries |
+| Queue/EventBridge | Integration via connector/landing path | Event-driven, CDC-capable | Duplicates/out-of-order and delivery semantics |
+| Local lab file | `odpscmd` Tunnel | Easy for experimentation | Never use manual files as production pipelines |
 
-## 6. Chuẩn bị môi trường: project, quyền, mạng và compute quota
+## 6. Environment Setup: Project, Permissions, Network, and Compute Quota
 
-### 6.1. Checklist chuẩn bị
+### 6.1. Setup Checklist
 
-1. Chọn **Region** hỗ trợ MaxCompute, DataWorks và nguồn dữ liệu; với OSS external table ưu tiên **cùng Region**.
-2. Tạo project **dev/lab** bằng MaxCompute Console nếu được cấp quyền. Đọc kỹ tác động khi xóa project: thao tác xóa có thể **không khôi phục được dữ liệu**.
-3. Cấu hình compute quota/billing phù hợp và giới hạn concurrency/cost budget; đừng dùng quota Production cho lab không kiểm soát.
-4. Tạo DataWorks workspace, liên kết project và chọn Data Integration resource group có network connectivity tới RDS/OSS/MaxCompute.
-5. Cấp RAM permissions để thao tác console/API và **MaxCompute project roles/ACL** để tạo/đọc/ghi tables; hai tầng **không tự thay nhau**.
-6. Chuẩn bị MaxCompute SQL editor (DataWorks ODPS SQL, SQL Analysis, MaxCompute client/Cloud Shell) và cấu hình quyền `CreateTable`, `Select`, `Update/Alter` đúng tài liệu thao tác.
-7. Cấu hình SLS/CloudMonitor/DataWorks Operation Center alerts, owner của pipeline, SLA và retention.
+1. Select a **Region** supporting MaxCompute, DataWorks, and your data sources; for OSS external tables, keep them in the **same Region**.
+2. Create a **dev/lab** project in the MaxCompute Console if authorized. Carefully check project deletion impacts: deletion can be **irreversible**.
+3. Configure appropriate compute quotas/billing and concurrency/cost budgets; never run uncontrolled labs on Production quotas.
+4. Create a DataWorks workspace, bind the project, and choose a Data Integration resource group with network connectivity to RDS/OSS/MaxCompute.
+5. Grant RAM permissions for console/API access and **MaxCompute project roles/ACLs** to create/read/write tables; the two layers **do not substitute for each other**.
+6. Prepare a MaxCompute SQL editor (DataWorks ODPS SQL, SQL Analysis, MaxCompute client/Cloud Shell) and configure `CreateTable`, `Select`, and `Update/Alter` permissions properly.
+7. Set up SLS/CloudMonitor/DataWorks Operation Center alerts, pipeline owner, SLA, and retention.
 
-### 6.2. Network resource group không phải database connection từ MaxCompute SQL
+### 6.2. Network Resource Groups Are Not MaxCompute SQL Database Connections
 
-DataWorks synchronization thường chạy trong **resource group** cần kết nối tới nguồn MySQL trong VPC. Một job SQL MaxCompute sau khi ODS đã có dữ liệu **không nhất thiết** mở network connection trực tiếp tới nguồn. Vì vậy cần tách sự cố:
+DataWorks synchronization typically runs inside a **resource group** requiring connectivity to a MySQL source in a VPC. Once ODS is populated, a MaxCompute SQL job **does not necessarily** open direct network connections to the source. Separate troubleshooting accordingly:
 
-- Source extractor lỗi do IP whitelist/route/port 3306.
-- MaxCompute SQL lỗi do thiếu project permission/table/partition.
-- OSS external table lỗi do role ARN/bucket policy/endpoint.
+- Source extractor fails due to IP whitelist/route/port 3306.
+- MaxCompute SQL fails due to missing project/table/partition permissions.
+- OSS external table fails due to role ARN/bucket policy/endpoint.
 
-**Không mở public endpoint RDS hoặc whitelist toàn Internet** để sửa lỗi kết nối cho một resource group. Dùng network path, security group và IP range được phép.
+**Never open a public RDS endpoint or whitelist the entire Internet** just to fix a resource group connection error. Use private network paths, security groups, and approved IP ranges.
 
-## 7. Mô hình partitioned tables cho ví dụ Orders
+## 7. Partitioned Table Design for the Orders Example
 
-MaxCompute cho phép tạo **internal tables** với `PARTITIONED BY`. Partition keys **không nên** lặp trong danh sách cột dữ liệu thông thường. Ví dụ dùng ngày `ds=YYYYMMDD` ở cuối:
+MaxCompute supports creating **internal tables** with `PARTITIONED BY`. Partition keys **should not** repeat in the regular column list. Example using `ds=YYYYMMDD` at the end:
 
 ```sql
--- Chạy trong project lab đúng context; đừng chạy trong project Production.
+-- Run in the proper lab project context; never run in Production.
 CREATE TABLE IF NOT EXISTS ods_payment_events (
   payment_id       STRING,
   event_id         STRING,
@@ -285,70 +285,70 @@ PARTITIONED BY (ds STRING)
 LIFECYCLE 90;
 ```
 
-**Dữ liệu là giả lập.** `amount` dùng **DECIMAL**, không dùng `DOUBLE` để cộng số tiền. `currency` được đưa vào grain tổng hợp để tránh cộng VND với USD. `event_ts`/`ingested_at` dùng định dạng **ISO UTC có thứ tự từ điển nhất quán** trong lab; Production nên chuẩn hóa thành kiểu timestamp được hỗ trợ và xử lý timezone rõ ràng. `ds` đại diện ngày thanh toán đã xác thực, không phải tự lấy từ thời điểm job chạy.
+**Data is synthetic.** `amount` uses **DECIMAL**, never `DOUBLE`, when summing money. `currency` is included in the aggregation grain to avoid adding VND and USD together. `event_ts`/`ingested_at` use **lexicographically sortable ISO UTC strings** in the lab; Production should standardize on supported timestamp types with explicit timezone handling. `ds` represents the validated payment date, never derived implicitly from job execution time.
 
-### 7.1. Về `LIFECYCLE`
+### 7.1. About `LIFECYCLE`
 
-`LIFECYCLE n` quản lý thời hạn dữ liệu: theo tài liệu 09/2026, việc thu hồi dựa trên **LastModifiedTime** của table/partition, tính bằng **ngày**, hệ thống quét định kỳ. Với bảng partition, các partition có thể hết hạn độc lập; một partition được backfill/overwrite có thời điểm cập nhật mới nên **thời gian giữ có thể thay đổi**. Không hiểu `LIFECYCLE 30` là “luôn giữ đúng 30 ngày business dates”.
+`LIFECYCLE n` manages data expiration: per September 2026 docs, reclamation uses the **LastModifiedTime** of a table/partition in **days**, scanned periodically by the system. In partitioned tables, partitions expire independently; a backfilled/overwritten partition updates its modified time so **its retention window shifts**. Do not interpret `LIFECYCLE 30` as "always keep exactly 30 business dates."
 
-Chỉ đặt lifecycle theo retention policy đã duyệt và legal hold. Trong Production có thể cần ODS 90 ngày, DWD nhiều năm hoặc archive OSS, tùy ngành/nghiệp vụ. Xóa do lifecycle không phải backup và dữ liệu đã thu hồi không nên được coi là có thể restore bất cứ lúc nào.
+Set lifecycle strictly according to approved retention policies and legal holds. Production might require 90 days for ODS, multiple years for DWD, or OSS archival depending on industry/regulations. Lifecycle expiration is not a backup, and reclaimed data must not be assumed restorable on demand.
 
-### 7.2. Giới hạn partition
+### 7.2. Partition Limits
 
-Tài liệu CREATE TABLE năm 2026 cho biết MaxCompute hỗ trợ tối đa **sáu cấp partition**, và giới hạn mặc định **60.000 partitions mỗi bảng**, có thể cấu hình theo project. Đây là hạn mức kỹ thuật, **không phải khuyến nghị tạo 60.000 partitions**. Nhiều partitions li ti có thể tăng metadata overhead và job planning.
+2026 CREATE TABLE documentation states that MaxCompute supports up to **six partition levels** and a default limit of **60,000 partitions per table**, configurable per project. This is a technical limit, **not a recommendation to create 60,000 partitions**. Tiny partitions increase metadata overhead and job planning latency.
 
-## 8. Partition pruning và định nghĩa ngày `ds`
+## 8. Partition Pruning and Defining `ds`
 
-**Partition pruning** xảy ra khi SQL có điều kiện `WHERE` cho partition keys, giúp engine bỏ qua partition không cần thiết. Ví dụ đúng:
+**Partition pruning** occurs when SQL includes `WHERE` predicates on partition keys, allowing the engine to skip irrelevant partitions. Good examples:
 
 ```sql
--- Tốt: điều kiện trực tiếp trên partition column.
+-- Good: direct predicate on the partition column.
 SELECT merchant_id, COUNT(*) AS n
 FROM ods_payment_events
 WHERE ds = '20261128'
 GROUP BY merchant_id;
 
--- Tốt: đọc hai ngày liên tiếp cho đối soát.
+-- Good: reading two consecutive days for reconciliation.
 SELECT payment_id, payment_status
 FROM ods_payment_events
 WHERE ds BETWEEN '20261127' AND '20261128';
 ```
 
-Ví dụ không nên dùng làm mặc định:
+Examples to avoid by default:
 
 ```sql
--- Dễ làm giảm hiệu quả pruning, hoặc bị policy full-scan chặn.
+-- Likely degrades pruning or gets blocked by full-scan policies.
 SELECT COUNT(*) FROM ods_payment_events;
 
--- Lọc trên cột dữ liệu nhưng không có ds, có thể quét nhiều partitions.
+-- Filters on a data column without ds, potentially scanning many partitions.
 SELECT COUNT(*) FROM ods_payment_events WHERE merchant_id='m001';
 ```
 
-**Không bật `set odps.sql.allow.fullscan=true` đại trà** để bỏ chặn full table scan. Với dữ liệu 3 năm, lọc đúng `ds` giúp giảm đáng kể dữ liệu quét, thời gian tính toán và chi phí theo billing model.
+**Do not broadly enable `set odps.sql.allow.fullscan=true`** just to bypass full-table scan blocks. With 3 years of data, filtering accurately on `ds` dramatically lowers bytes scanned, runtime, and billing charges.
 
-### 8.1. Chọn partition key như thế nào?
+### 8.1. How to Choose Partition Keys
 
-| Lựa chọn | Phù hợp | Rủi ro |
-| --- | --- | --- |
-| `ds=YYYYMMDD` | T+1 daily warehouse, dữ liệu theo ngày | Một ngày quá lớn cần tối ưu file/cluster |
-| `ds, hh` | Hourly windows, nhu cầu backfill theo giờ | 24× số ngày; nhiều metadata hơn |
-| `ds, region` | Region-driven processing/data sovereignty | Bùng partitions nếu region/tenant phân mảnh |
-| `merchant_id` làm partition | **Thường không hợp lý** với hàng triệu merchants | Partition explosion và metadata overhead |
-| Không partition | Bảng dimension nhỏ, dữ liệu ít | Table fact lớn bị full scan |
+| Choice | Best For | Risk |
+|---|---|---|
+| `ds=YYYYMMDD` | T+1 daily warehouses, daily data | Very large single days need file/clustering tuning |
+| `ds, hh` | Hourly windows, hourly backfill needs | 24× daily partitions; more metadata |
+| `ds, region` | Region-driven processing/data sovereignty | Partition explosion if regions/tenants fragment |
+| `merchant_id` as partition | **Usually unsuitable** with millions of merchants | Partition explosion and metadata overhead |
+| Unpartitioned | Small dimension tables, low volume | Large fact tables suffer full scans |
 
-**Không phân vùng theo `order_id` hoặc `user_id` có cardinality cực cao** chỉ để một số query lookup nhanh; MaxCompute không phải OLTP index database. Nếu cần serving point lookup tức thời, dùng Hologres/RDS/Redis theo đặc tính query.
+**Do not partition by ultra-high-cardinality `order_id` or `user_id`** just to speed up point lookups; MaxCompute is not an OLTP indexed database. If instant point lookups are needed, use Hologres, RDS, or Redis depending on query characteristics.
 
-## 9. Dữ liệu mẫu trong ODS và khác biệt INSERT INTO/OVERWRITE
+## 9. Sample ODS Data and INSERT INTO vs. INSERT OVERWRITE
 
-### 9.1. Tạo một partition và nạp sự kiện mẫu
+### 9.1. Creating a Partition and Inserting Sample Events
 
-Các câu SQL sau chạy trên **MaxCompute project lab** đã được cấp quyền, không phải SQL của RDS/MySQL. Trước tiên bảo đảm bảng ở mục 7 tồn tại:
+Run the following SQL in your authorized **MaxCompute lab project**, not in RDS/MySQL. Ensure the tables from Section 7 exist first:
 
 ```sql
 ALTER TABLE ods_payment_events
 ADD IF NOT EXISTS PARTITION (ds='20261128');
 
--- VALUES dùng cho dữ liệu demo nhỏ, không dùng để upload millions of rows.
+-- VALUES is for small demo datasets, never for uploading millions of rows.
 INSERT INTO TABLE ods_payment_events PARTITION (ds='20261128')
 VALUES
  ('p100','e100a','o100','m01',150000.00,'VND','PAID',
@@ -367,39 +367,39 @@ WHERE ds='20261128'
 ORDER BY payment_id, event_id;
 ```
 
-**Dữ liệu mong đợi:** bốn event rows trong ODS, nhưng **chỉ hai thanh toán PAID khác nhau**: p100 và p101. p100 xuất hiện hai lần để kiểm tra khử trùng; p102 chỉ CREATED nên không được tính doanh thu.
+**Expected data:** four event rows in ODS, but **only two distinct PAID payments**: `p100` and `p101`. `p100` appears twice to test deduplication; `p102` is only `CREATED` so it does not count toward revenue.
 
-`INSERT INTO` **append** dữ liệu. Nếu chạy lại lệnh demo trên cùng partition mà không cleanup sẽ có **tám rows**, chứ không tự chặn duplicate. Đây là lý do không chọn `INSERT INTO` vô điều kiện cho một batch job cần rerun idempotent. Dữ liệu thật phải có event identity/watermark và unique business keys do pipeline đảm bảo.
+`INSERT INTO` **appends** data. Rerunning the demo insert against the same partition without cleanup produces **eight rows** instead of blocking duplicates automatically. That is why you should not blindly use `INSERT INTO` for batch jobs requiring idempotent reruns. Real data needs event identities, watermarks, and pipeline-enforced unique business keys.
 
-### 9.2. Khác biệt `INSERT INTO` và `INSERT OVERWRITE`
+### 9.2. Difference Between `INSERT INTO` and `INSERT OVERWRITE`
 
-| Lệnh | Hiệu quả | Trường hợp thường dùng | Rủi ro |
-| --- | --- | --- | --- |
-| `INSERT INTO TABLE ... PARTITION (...)` | Ghi nối tiếp vào partition | Append log/event raw theo batch, có dedup downstream | Replay cùng batch làm tăng dữ liệu |
-| `INSERT OVERWRITE TABLE ... PARTITION (...)` | **Thay toàn bộ nội dung partition đích** theo SELECT mới | Rebuild DWD/DWS/ADS của đúng business date | Có thể xóa dữ liệu partition cũ nếu input thiếu hoặc SELECT sai |
-| `INSERT OVERWRITE TABLE ...` không có partition | Thay toàn bảng không phân vùng | Snapshot nhỏ, có approval | Có thể mất cả dataset |
-| `LOAD INTO/OVERWRITE` | Nạp dữ liệu từ external source theo quy tắc LOAD | OSS/external data vào MaxCompute | Tên lệnh và ảnh hưởng dữ liệu khác SQL INSERT |
+| Statement | Effect | Common Use Case | Risk |
+|---|---|---|---|
+| `INSERT INTO TABLE ... PARTITION (...)` | Appends to partition | Appending raw logs/events by batch with downstream dedup | Replaying the same batch inflates rows |
+| `INSERT OVERWRITE TABLE ... PARTITION (...)` | **Replaces the entire target partition contents** with the new SELECT | Rebuilding DWD/DWS/ADS for a specific business date | Can wipe out old partition data if input is missing or SELECT is wrong |
+| `INSERT OVERWRITE TABLE ...` (unpartitioned) | Replaces entire unpartitioned table | Small approved snapshots | Can wipe the whole dataset |
+| `LOAD INTO/OVERWRITE` | Loads external data per LOAD rules | Importing OSS/external data into MaxCompute | Command semantics and data impact differ from SQL INSERT |
 
-Tài liệu MaxCompute cập nhật **30/09/2026** xác nhận `INSERT OVERWRITE` thay data của table/partition đích, còn `INSERT INTO` append. **Idempotency** của daily batch chỉ đạt khi **input ổn định**, target partition đúng và toàn bộ downstream được tái tính hoặc thay thế nhất quán. `OVERWRITE` với nguồn trống là một sự cố mất báo cáo, không phải “job chạy lại an toàn”.
+MaxCompute documentation updated **September 30, 2026** confirms `INSERT OVERWRITE` replaces target table/partition data while `INSERT INTO` appends. Daily batch **idempotency** holds only when **inputs are stable**, the target partition is exact, and downstream layers are consistently recomputed or replaced. Running `OVERWRITE` with an empty source is a report-loss incident, not a "safe rerun."
 
-### 9.3. Bảo vệ trước OVERWRITE
+### 9.3. Guarding Before OVERWRITE
 
-Trong Production, trước khi overwrite:
+In Production, before overwriting:
 
-1. Chốt source partition đã đến đủ dữ liệu và checksum/count đáp ứng ngưỡng.
-2. Xác nhận business date đúng bằng lịch/DataWorks parameter test.
-3. Nếu input có thể rỗng vì sự cố, **fail upstream quality gate**, không xuất bảng trống.
-4. Có snapshot/recovery strategy (ví dụ staging table và data versioning/backup theo khả năng nền tảng).
-5. Ghi metrics trước/sau và audit ai đã chạy job/backfill.
+1. Verify the source partition has arrived completely and meets checksum/count thresholds.
+2. Confirm the business date via scheduling/DataWorks parameter tests.
+3. If input might be empty due to an upstream incident, **fail the upstream quality gate** instead of outputting an empty table.
+4. Maintain a snapshot/recovery strategy (e.g., staging tables and platform-supported data versioning/backups).
+5. Record before/after metrics and audit who executed the job/backfill.
 
-## 10. DWD: làm sạch, khử trùng và tạo payment facts
+## 10. DWD: Cleansing, Deduplicating, and Building Payment Facts
 
-### 10.1. Quy tắc business của ví dụ
+### 10.1. Example Business Rules
 
-Một hàng DWD = **một `payment_id` thanh toán thành công** trong business date, với `amount >= 0`, currency hợp lệ. Bản event PAID trùng sẽ chỉ đóng góp một hàng theo `ROW_NUMBER`. Dữ liệu refunded/chargeback được mô hình riêng, không âm thầm trừ trong fact paid.
+One DWD row = **one successfully paid `payment_id`** on the business date, with `amount >= 0` and valid currency. Duplicate PAID events contribute only one row via `ROW_NUMBER`. Refunds/chargebacks are modeled separately rather than silently subtracted inside the paid fact.
 
 ```sql
--- Tính lại đúng partition 28/11/2026; trong DataWorks dùng bizdate.
+-- Recomputes specifically the 2026-11-28 partition; use bizdate in DataWorks.
 INSERT OVERWRITE TABLE dwd_paid_payment_day
 PARTITION (ds='20261128')
 SELECT payment_id,
@@ -431,47 +431,47 @@ WHERE ds='20261128'
 ORDER BY payment_id;
 ```
 
-**Kết quả mong đợi:** p100 = 150.000 VND, p101 = 250.000 VND, tổng 400.000 VND; không có p102. **Câu SQL là ví dụ trong lab**, chưa xử lý mọi khả năng như một payment cập nhật PAID qua nhiều business dates, correction amount, nhiều currencies đổi giá, refunds, chargebacks hoặc GDPR deletion.
+**Expected result:** `p100` = 150,000 VND, `p101` = 250,000 VND, total 400,000 VND; `p102` excluded. **This SQL is a lab example** and does not yet handle payments updated to PAID across multiple business days, amount corrections, multi-currency FX conversion, refunds, chargebacks, or GDPR deletions.
 
-### 10.2. Hai vấn đề dễ bị bỏ sót
+### 10.2. Two Easily Overlooked Issues
 
-**Duplicate do nguồn:** p100 có hai event rows cùng ngày. `ROW_NUMBER` với `ORDER BY` ổn định chọn một hàng. Nhưng nếu `amount` của hai PAID events khác nhau, không chỉ chọn “latest” rồi bỏ qua: cần **business validation** và reconciliation với authoritative payment ledger.
+**Source duplicates:** `p100` had two event rows on the same day. `ROW_NUMBER` with a deterministic `ORDER BY` picks one row. However, if two PAID events have different `amount` values, never blindly pick "latest" and move on: perform **business validation** and reconciliation against the authoritative payment ledger.
 
-**Late events xuyên ngày:** một event `paid_at=2026-11-28 23:59` có thể được ingested vào **29/11**. Nếu partition `ds` ODS là **ngày ingest**, câu SQL đọc `ds=20261128` sẽ bỏ sót. Ví dụ này **quy ước ODS `ds` là business date**, và ingestion pipeline có thể ghi late event trở lại partition cũ. Nếu hệ thống chọn ODS `ds=ingest_date`, phải thiết kế thêm mapping event date và recompute DWD qua đủ cửa sổ late arrivals.
+**Cross-day late events:** an event with `paid_at=2026-11-28 23:59` may be ingested on **November 29**. If ODS partition `ds` is the **ingest date**, querying `ds=20261128` misses it. This example **defines ODS `ds` as the business date**, assuming the ingestion pipeline routes late events back into the historical partition. If your system partitions ODS by `ingest_date`, you must map event dates and recompute DWD across an adequate late-arrival lookback window.
 
-### 10.3. Dedup không phải uniqueness constraint
+### 10.3. Deduplication Is Not a Uniqueness Constraint
 
-Bảng MaxCompute internal thông thường là dữ liệu phân tích; không giả định nó có **enforced unique PRIMARY KEY** như RDS InnoDB. Câu `ROW_NUMBER` là bước logic trong pipeline. Nếu cần **row-level UPDATE/DELETE/MERGE** với ACID/upsert, khảo sát **Delta/transactional tables** theo engine/features hiện hành, thay vì áp SQL của MySQL vào bảng ordinary.
+Standard MaxCompute internal tables are analytical storage; do not assume they have an **enforced unique PRIMARY KEY** like RDS InnoDB. `ROW_NUMBER` is pipeline logic. If you need **row-level UPDATE/DELETE/MERGE** with ACID/upserts, investigate **Delta/transactional tables** per current engine features rather than applying MySQL SQL habits to ordinary tables.
 
-### 10.4. Kiểm tra chất lượng DWD
+### 10.4. DWD Quality Checks
 
 ```sql
--- Đúng data grain: không payment_id nào có hơn một hàng.
+-- Verify data grain: no payment_id has more than one row.
 SELECT payment_id, COUNT(*) AS dup_count
 FROM dwd_paid_payment_day
 WHERE ds='20261128'
 GROUP BY payment_id
 HAVING COUNT(*) > 1;
 
--- Phải bằng 0:
+-- Must return 0:
 SELECT COUNT(*) AS invalid_count
 FROM dwd_paid_payment_day
 WHERE ds='20261128'
   AND (payment_id IS NULL OR merchant_id IS NULL
        OR paid_amount < 0 OR currency IS NULL);
 
--- Quan sát số records và tổng doanh thu mẫu:
+-- Observe record count and sample revenue total:
 SELECT COUNT(*) AS paid_count,
        SUM(paid_amount) AS gross_paid
 FROM dwd_paid_payment_day
 WHERE ds='20261128';
 ```
 
-Số lượng `dup_count=0` và `invalid_count=0` chưa đủ khi **thiếu records**. Cần so source payment ledger count/amount theo business date, số bị filter, số late events và schema version. Với currency khác nhau, không cộng `SUM(amount)` xuyên currencies để báo “tổng doanh thu”.
+Passing `dup_count=0` and `invalid_count=0` is not enough if **records are missing**. Reconcile counts and amounts against the source payment ledger by business date, checking filtered rows, late events, and schema versions. Across multiple currencies, never sum `SUM(amount)` across currencies to report "total revenue."
 
-## 11. DWS/ADS: tổng hợp doanh thu có grain rõ ràng
+## 11. DWS/ADS: Aggregating Revenue with Clear Grain
 
-### 11.1. DWS theo merchant và currency
+### 11.1. DWS by Merchant and Currency
 
 ```sql
 INSERT OVERWRITE TABLE dws_merchant_sales_day
@@ -490,13 +490,13 @@ WHERE ds='20261128'
 ORDER BY merchant_id;
 ```
 
-Kỳ vọng có một hàng `m01, VND, 2, 400000.00`. Mỗi row DWS có grain **merchant_id × currency × ds**; nếu trong tương lai thêm dimension `channel`, phải cập nhật data contract, không bí mật thay grain làm dashboard đếm lặp.
+Expect one row: `m01, VND, 2, 400000.00`. Each DWS row has grain **merchant_id × currency × ds**; if a future change adds a `channel` dimension, update the data contract rather than silently altering grain and causing dashboards to double-count.
 
-### 11.2. ADS cho dashboard
+### 11.2. ADS for Dashboards
 
 ```sql
--- Ở lab minh họa ADS chứa bản snapshot ngày; Production có thể
--- thêm tỉ lệ conversion, refunds, orders và chiều so sánh.
+-- Lab illustration: ADS holds a daily snapshot; Production may add
+-- conversion rates, refunds, orders, and comparison dimensions.
 INSERT OVERWRITE TABLE ads_revenue_dashboard
 PARTITION (ds='20261128')
 SELECT merchant_id, currency, paid_count, gross_amount
@@ -509,9 +509,9 @@ FROM ads_revenue_dashboard
 WHERE ds='20261128';
 ```
 
-**ADS trong MaxCompute không phải endpoint giao dịch trực tiếp** cho mỗi HTTP request. Nếu BI cần truy vấn tương tác trong vài trăm milliseconds, cân nhắc xuất/đồng bộ ADS sang **Hologres** hoặc data serving system có SLA phù hợp, thay vì để mọi người dùng frontend gửi query lớn lên MaxCompute.
+**ADS in MaxCompute is not a direct transactional endpoint** for individual HTTP requests. If BI needs interactive queries in hundreds of milliseconds, consider exporting/syncing ADS to **Hologres** or a data serving system meeting that SLA instead of routing high-QPS frontend queries directly to MaxCompute.
 
-### 11.3. Quy trình publish an toàn
+### 11.3. Safe Publishing Workflow
 
 ```text
 ODS source landing complete
@@ -525,11 +525,11 @@ ODS source landing complete
   -> Dashboard reads only completed ds
 ```
 
-Nếu DWD chưa đạt quality gate, **không cho ADS publication chạy**. Chỉ có `INSERT OVERWRITE` success không chứng minh dữ liệu đúng. Có thể giữ bảng staging/version trước khi thay partition đang phục vụ, theo tính năng và quy trình tổ chức.
+If DWD fails its quality gate, **block ADS publication**. `INSERT OVERWRITE` succeeding alone does not prove valid data. You may keep staging/versioned tables before swapping serving partitions, per platform features and team standards.
 
-## 12. DataWorks workflow: T+1, bizdate, upstream dependencies và SLA
+## 12. DataWorks Workflows: T+1, bizdate, Upstream Dependencies, and SLAs
 
-**DataWorks** giữ lịch và phụ thuộc, MaxCompute thực thi SQL. Theo tài liệu DataWorks tháng **09–10/2026**, workflow đặt các nodes vào **DAG**; job instance chỉ chạy khi tới giờ được schedule **và upstream dependencies** đã sẵn sàng. Hình dung:
+**DataWorks** manages schedules and dependencies while MaxCompute executes SQL. Per DataWorks documentation from **September–October 2026**, workflows arrange nodes in a **DAG**; a job instance only runs once its scheduled time arrives **and its upstream dependencies** are satisfied. Illustration:
 
 ```mermaid
 flowchart TD
@@ -542,21 +542,21 @@ flowchart TD
     ADS --> PUB["08 publish_ready_marker + alert"]
 ```
 
-### 12.1. Business date khác scheduled date
+### 12.1. Business Date Differs from Scheduled Date
 
-DataWorks có hai gốc thời gian:
+DataWorks distinguishes two time bases:
 
-- `$bizdate` hoặc `${yyyymmdd}`: **ngày nghiệp vụ**, trong lịch daily T+1 thường là **ngày trước ngày schedule**.
-- `$cyctime` hoặc `$[yyyymmddhh24miss]`: **thời gian instance được schedule**, không phải lúc execution thật sự bắt đầu.
+- `$bizdate` or `${yyyymmdd}`: **business date**, which in a daily T+1 schedule is typically **the day before the scheduled date**.
+- `$cyctime` or `$[yyyymmddhh24miss]`: **scheduled instance time**, not when execution actually starts.
 
-Ví dụ node chạy theo lịch 02:00 ngày 29/11/2026 nhưng resource queue chậm tới 03:30, **bizdate vẫn là 20261128** theo lịch. Không thay source partition bằng `CURRENT_DATE` rồi báo cáo sai ngày khi job bị delay.
+For example, if a node is scheduled for 02:00 on November 29, 2026, yet resource queuing delays execution until 03:30, **bizdate remains 20261128**. Never replace the source partition with `CURRENT_DATE` and risk shifting dates when jobs run late.
 
-### 12.2. Khai báo tham số trong DataWorks ODPS SQL
+### 12.2. Declaring Parameters in DataWorks ODPS SQL
 
-Trong code node:
+Inside node code:
 
 ```sql
--- Đây là code dùng trong DataWorks; placeholder phải được DataWorks resolve.
+-- Code for use in DataWorks; placeholders must be resolved by DataWorks.
 INSERT OVERWRITE TABLE dws_merchant_sales_day
 PARTITION (ds='${bizdate}')
 SELECT merchant_id, currency,
@@ -567,34 +567,34 @@ WHERE ds='${bizdate}'
 GROUP BY merchant_id, currency;
 ```
 
-Trong **Scheduling Settings → Scheduling Parameters**, tạo mapping **`bizdate = $bizdate`** (hoặc biểu thức custom phù hợp) để node chạy lịch thay `${bizdate}` bằng `20261128`. Với chạy **trực tiếp ở MaxCompute SQL editor/odpscmd** mà không có DataWorks parameter substitution, **phải thay bằng literal ngày hoặc cơ chế tham số của công cụ thật**; gửi SQL chứa placeholder chưa được thay vào engine có thể lỗi.
+Under **Scheduling Settings → Scheduling Parameters**, map **`bizdate = $bizdate`** (or an appropriate custom expression) so scheduled runs substitute `${bizdate}` with `20261128`. When running **directly in the MaxCompute SQL editor/odpscmd** without DataWorks parameter substitution, **replace placeholders with literal dates or your tool's parameter mechanism**; submitting unresolved placeholders to the engine will fail.
 
-### 12.3. Kiểm tra lịch trước publish
+### 12.3. Pre-Publish Schedule Checks
 
-1. Đặt dependency đúng giữa các nodes, không chỉ căn giờ 01:00, 02:00, 03:00.
-2. Test một **business date cố định** trong môi trường dev để chứng minh template resolve đúng.
-3. Đặt timeout, retry policy, owner, priority/quota theo SLA; retry chỉ khi biết job idempotent.
-4. Deploy từ DataWorks Data Studio tới Operation Center theo quy trình phê duyệt.
-5. Kiểm tra **generated scheduling instances**, dependency wait time, data quality output và alert khi trễ.
-6. Với production, không vô hiệu hóa upstream checks để “ép DAG chạy” khi dữ liệu chưa đủ.
+1. Configure explicit dependencies between nodes rather than relying solely on staggered clock times (01:00, 02:00, 03:00).
+2. Test a **fixed business date** in dev to confirm templates resolve accurately.
+3. Set timeouts, retry policies, owners, and priority/quotas per SLA; enable retries only for known idempotent jobs.
+4. Deploy from DataWorks Data Studio to Operation Center following approval workflows.
+5. Inspect **generated scheduling instances**, dependency wait times, data quality outputs, and delay alerts.
+6. In production, never disable upstream checks to "force the DAG through" when data is incomplete.
 
-### 12.4. Giới hạn `$bizdate`
+### 12.4. Limitations of `$bizdate`
 
-Nếu ingest theo ngày địa phương nhưng source timestamps là UTC, không lấy `$bizdate` và cho rằng mọi events đều thuộc partition đó. `$bizdate` chỉ truyền **ngày muốn xử lý**, còn logic xác định business date từ source timezone phải nằm trong data contract/extractor.
+If ingesting by local calendar day while source timestamps are UTC, do not grab `$bizdate` assuming every event belongs to that partition. `$bizdate` only passes the **target processing date**; mapping source timezones to business dates must live in the data contract and extractor logic.
 
-## 13. Incremental loads, watermark, late arrivals và backfill
+## 13. Incremental Loads, Watermarks, Late Arrivals, and Backfills
 
-### 13.1. Full snapshot và incremental có gì khác?
+### 13.1. Full Snapshots vs. Incremental Loads
 
-| Loại nạp | Cách làm | Hợp với | Rủi ro |
-| --- | --- | --- | --- |
-| **Full snapshot hàng ngày** | Copy toàn bảng/source snapshot mỗi ngày | Dimension nhỏ, dataset ít | Chi phí/tải nguồn cao khi dữ liệu lớn |
-| **Incremental by updated_at** | Lấy dữ liệu thay đổi sau watermark | OLTP bảng lớn có updated timestamp đáng tin | Hard delete, late commit, trùng timestamp |
-| **CDC/binlog** | Nhận insert/update/delete events theo nguồn log | Chuyển thay đổi cần độ chính xác tốt hơn | Offset, transaction ordering, schema evolution |
-| **Append-only event stream** | Thêm events có ID không thay đổi | Orders/payments/event sourcing | Duplicate/out-of-order cần dedup |
-| **OSS partitioned files** | Nạp file theo prefix ngày/batch manifest | Batch uploads, logs | File thiếu, partial upload, schema drift |
+| Load Type | Mechanism | Best For | Risks |
+|---|---|---|---|
+| **Daily full snapshot** | Copies entire source table daily | Small dimensions, low data volume | High source load/cost as data grows |
+| **Incremental by `updated_at`** | Fetches changes after watermark | Large OLTP tables with reliable update timestamps | Hard deletes, late commits, identical timestamps |
+| **CDC/binlog** | Captures insert/update/delete events from transaction logs | High-accuracy change capture | Offsets, transaction ordering, schema evolution |
+| **Append-only event stream** | Appends immutable events with IDs | Orders/payments/event sourcing | Duplicates/out-of-order requiring dedup |
+| **OSS partitioned files** | Loads files by date prefix/batch manifest | Batch uploads, logs | Missing files, partial uploads, schema drift |
 
-### 13.2. Watermark không được commit trước dữ liệu
+### 13.2. Never Commit a Watermark Before the Data
 
 ```text
 Extract source up to watermark W2
@@ -602,56 +602,56 @@ Extract source up to watermark W2
    -> Validate source count/checksum / quality
    -> Commit batch metadata: last_successful_watermark = W2
 
-Nếu fail trước quality gate:
-   -> KHÔNG nâng last_successful_watermark
+If failure occurs before quality gate:
+   -> DO NOT advance last_successful_watermark
    -> rerun W1..W2 with overlap + dedup/overwrite
 ```
 
-Với event source có commit timestamp/offset, dùng **offset log chính thức** khi có thể. Nếu chỉ có `updated_at`, đặt overlap window theo SLA và chống trùng bằng source ID/version. **Không dùng MAX(updated_at) trên batch vừa nạp làm watermark an toàn** nếu nguồn có transaction commit muộn hoặc clock skew.
+Where event sources expose official commit timestamps/offsets, prefer the **authoritative log offset**. If only `updated_at` is available, add an overlap window sized to SLA and deduplicate by source ID/version. **Never use `MAX(updated_at)` from the ingested batch as a safe watermark** if the source can have late-committing transactions or clock skew.
 
-### 13.3. Late arrivals và cửa sổ sửa dữ liệu
+### 13.3. Late Arrivals and Data Correction Windows
 
-Ví dụ data của ngày 28/11 được đóng lúc 04:00 ngày 29/11, nhưng một payment event với event time 28/11 đến lúc 06:00. Có ba chiến lược:
+Suppose November 28 closes at 04:00 on November 29, yet a payment event timestamped November 28 arrives at 06:00. Three strategies exist:
 
-1. **Cutoff cứng:** chấp nhận late event nằm trong exception queue, được xử lý adjustment riêng; business biết dữ liệu T+1 là provisional.
-2. **Sliding reprocess window:** mỗi đêm tái tính 3–7 business dates gần nhất bằng `INSERT OVERWRITE` đúng partition; cần nguồn ODS đã bao gồm late events.
-3. **Correction ledger:** giữ versioned adjustments có audit, để báo cáo “as of” và replay được.
+1. **Hard cutoff:** send late events to an exception queue for separate adjustment; the business understands T+1 numbers are provisional.
+2. **Sliding reprocess window:** recompute the last 3–7 business dates nightly via `INSERT OVERWRITE` per partition, provided ODS retains late events.
+3. **Correction ledger:** maintain versioned, audited adjustments supporting "as of" reporting and replay.
 
-Không mặc định mọi tổ chức đều chấp nhận số liệu ngày hôm qua bị thay khi job chạy lại. Với báo cáo tài chính đã khóa sổ, corrections có thể phải ghi thành **adjustments** theo chính sách, không overwrite lịch sử mà không có dấu vết.
+Do not assume every organization permits yesterday's published figures to change silently on rerun. For closed financial periods, corrections may need to be recorded as **audited adjustments** rather than silently overwriting history.
 
-### 13.4. Backfill an toàn
+### 13.4. Safe Backfills
 
-Backfill khác rerun một job lỗi: có thể đụng hàng trăm partitions và làm tăng đáng kể compute/storage. Runbook:
+Backfilling differs from rerunning a single failed job: it can touch hundreds of partitions and spike compute/storage. Runbook:
 
-1. Xác định danh sách **business dates và tables** cần xây lại.
-2. Chốt phiên bản code, schema, rule phân loại payment/refund và batch watermark.
-3. Kiểm tra source raw/ODS còn retention; nếu lifecycle đã xóa partition thì phải restore từ nguồn.
-4. Chạy **dev/staging sample**, quality gate và đối soát theo ngày.
-5. Chia backfill thành **small batches**, đặt quota/concurrency, tránh chiếm slot của SLA T+1.
-6. `OVERWRITE` đúng partitions, kiểm tra DWD → DWS → ADS theo phụ thuộc.
-7. Publish data-ready marker/corrected report version và thông báo stakeholder về thay đổi số liệu.
-8. Ghi audit người duyệt, query/job IDs, trước/sau counts/amounts và cost.
+1. List the exact **business dates and tables** requiring rebuild.
+2. Lock the code version, schema, payment/refund classification rules, and batch watermarks.
+3. Verify raw/ODS retention still holds the data; if lifecycle expired a partition, restore from source first.
+4. Test on a **dev/staging sample** with quality gates and daily reconciliation.
+5. Split backfills into **small batches** with capped quotas/concurrency so they do not starve T+1 SLA jobs.
+6. `OVERWRITE` exact partitions, propagating DWD → DWS → ADS in dependency order.
+7. Publish data-ready markers/corrected report versions and notify stakeholders of metric revisions.
+8. Audit approvers, query/job IDs, before/after counts/amounts, and costs.
 
-**Không** dùng `INSERT INTO` cho toàn bộ backfill của bảng aggregate nếu có thể làm double count; không chạy `INSERT OVERWRITE` lên partition Production khi upstream quality còn lỗi.
+**Never** use `INSERT INTO` to backfill aggregates if it can double-count, and never run `INSERT OVERWRITE` onto Production partitions while upstream quality is failing.
 
-## 14. External OSS tables, LOAD và dữ liệu lakehouse
+## 14. External OSS Tables, LOAD, and Lakehouse Data
 
-### 14.1. Internal vs external table
+### 14.1. Internal vs. External Tables
 
-| Yếu tố | Internal table | OSS external table |
-| --- | --- | --- |
-| Dữ liệu nằm ở đâu | MaxCompute managed storage | OSS path được metadata map |
-| Tối ưu cho query lặp | Có thể tốt hơn nhờ internal format/engine | Phụ thuộc file format, directory layout và OSS I/O |
-| Khi xóa table metadata | Tác động tới dữ liệu MaxCompute theo lệnh/lifecycle | Xóa metadata không đồng nghĩa xóa objects OSS |
-| Quyền đọc | Project ACL/policy/labels | Project quyền **và** RAM Role/OSS policy |
-| Partition pruning | Theo internal partition metadata | Cần mapping OSS partition paths chuẩn |
-| Tình huống | DWD/DWS/ADS thường xuyên dùng | Raw files/data lake, occasional query/import |
+| Factor | Internal Table | OSS External Table |
+|---|---|---|
+| Where data lives | MaxCompute managed storage | Mapped OSS path |
+| Repeated-query optimization | Often better via internal format/engine | Depends on file format, directory layout, and OSS I/O |
+| Dropping table metadata | Affects MaxCompute data per command/lifecycle | Dropping metadata does not delete OSS objects |
+| Read permissions | Project ACL/policy/labels | Project permissions **and** RAM Role/OSS policy |
+| Partition pruning | Uses internal partition metadata | Requires properly mapped OSS partition paths |
+| Use case | Frequently queried DWD/DWS/ADS | Raw files/data lake, occasional query/import |
 
-### 14.2. SQL ví dụ external table (cần thay placeholder)
+### 14.2. Example External Table SQL (Replace Placeholders)
 
 ```sql
--- Mẫu cú pháp, PHẢI thay OSS endpoint/bucket/role và format thật.
--- Với format open source như PARQUET, kiểm tra session settings:
+-- Syntax template; MUST replace OSS endpoint/bucket/role and actual format.
+-- For open-source formats like PARQUET, check session settings:
 SET odps.sql.hive.compatible=true;
 
 CREATE EXTERNAL TABLE IF NOT EXISTS ext_orders_parquet (
@@ -666,51 +666,51 @@ PARTITIONED BY (ds STRING)
 STORED AS PARQUET
 LOCATION 'oss://OSS_CLASSIC_ENDPOINT/BUCKET/raw/orders/';
 
--- Khi partitions đã được tạo/đăng ký theo format và layout:
+-- Once partitions are created/registered per format and layout:
 SELECT payment_id, order_id
 FROM ext_orders_parquet
 WHERE ds='20261128';
 ```
 
-**Không chạy nguyên trạng:** location và OSS Role/ARN là placeholders. OSS external tables theo tài liệu cần **Region trùng** với MaxCompute project, file format/schema tương thích, OSS endpoint thuộc loại **classic network endpoint** theo hướng dẫn, file kích thước phù hợp và role có quyền. Đối với paths nhiều cấp, phải tạo/register partitions theo mode hỗ trợ; **chỉ viết `PARTITIONED BY` không tự bảo đảm query đọc đúng toàn bộ prefix**.
+**Do not run verbatim:** location and OSS Role/ARN are placeholders. Per documentation, OSS external tables require the **same Region** as the MaxCompute project, compatible file formats/schemas, the **classic network endpoint** where specified, appropriate file sizes, and an authorized role. For multi-level paths, partitions must be created/registered via supported modes; **merely declaring `PARTITIONED BY` does not guarantee queries scan the whole prefix correctly**.
 
-### 14.3. Khi nào nên LOAD vào internal table?
+### 14.3. When Should You LOAD into an Internal Table?
 
-Nếu cùng một dataset OSS được phân tích hàng chục lần, nhập vào internal table có thể giảm round trips và tận dụng tối ưu lưu trữ nội bộ. MaxCompute hỗ trợ `LOAD INTO` (append) và `LOAD OVERWRITE` (thay data) theo điều kiện nguồn/đích; cần hiểu tác động lên partition và permission. Dù dùng `LOAD` hay `INSERT`, vẫn phải quality gate.
+If the same OSS dataset is analyzed dozens of times, importing it into an internal table reduces round trips and leverages internal storage optimizations. MaxCompute supports `LOAD INTO` (append) and `LOAD OVERWRITE` (replace) under source/target constraints; understand their effects on partitions and permissions. Whether using `LOAD` or `INSERT`, quality gates still apply.
 
-### 14.4. Tại sao small files và schema drift nguy hiểm?
+### 14.4. Why Small Files and Schema Drift Are Dangerous
 
-- Hàng chục nghìn file tiny Parquet/JSON có overhead listing/mở file và nhiều tasks nhỏ.
-- Cột `amount` từ DECIMAL chuyển thành STRING ở file mới có thể làm query error hoặc parse sai.
-- Ký tự đặc biệt/space ở OSS path, archive objects chưa restore hoặc cross-region có thể khiến external reads lỗi.
-- Schema mới phải có **contract version, migration/compatibility plan**, không để kiểu dữ liệu ngầm ép sai.
+- Tens of thousands of tiny Parquet/JSON files create heavy listing/open overhead and numerous small tasks.
+- A column changing from DECIMAL to STRING in newer files can break queries or cause silent parse errors.
+- Spaces/special characters in OSS paths, un-restored Archive objects, or cross-region buckets can break external reads.
+- Schema changes require **contract versioning and migration/compatibility plans** rather than implicit risky casts.
 
-Nếu cần lakehouse đa engine, khảo sát **Data Lake Formation/Open Lake** theo phiên bản và catalog governance; không mặc định mọi OSS file type, Hudi/Iceberg/Delta feature sẽ có cùng API/hành vi trên mọi MaxCompute release.
+For multi-engine lakehouse needs, evaluate **Data Lake Formation/Open Lake** per version and catalog governance; do not assume every OSS file type or Hudi/Iceberg/Delta feature behaves identically across all MaxCompute releases.
 
-## 15. MaxCompute SQL: kiểu dữ liệu, window functions và các sai lầm từ OLTP
+## 15. MaxCompute SQL: Data Types, Window Functions, and OLTP Pitfalls
 
-MaxCompute hỗ trợ SQL phân tích với `JOIN`, `GROUP BY`, aggregate, window functions, SQL UDFs và các mở rộng khác. Tuy có cú pháp giống SQL phổ biến, **không phải lệnh MySQL nào cũng chạy nguyên trạng**. Chọn phiên bản data type/SQL dialect và kiểm tra tài liệu engine thực tế.
+MaxCompute supports analytical SQL with `JOIN`, `GROUP BY`, aggregates, window functions, SQL UDFs, and extensions. Although familiar, **not every MySQL statement runs as-is**. Pick the right data type version/SQL dialect and consult engine documentation.
 
-### 15.1. Chọn type đúng từ nguồn
+### 15.1. Picking the Right Types from the Source
 
-| Loại dữ liệu | Gợi ý | Vấn đề cần tránh |
-| --- | --- | --- |
-| Business IDs | `STRING` nếu có prefix, leading zero, UUID | Ép ID `"000123"` thành số rồi mất zero |
-| Số đếm | `BIGINT` | `INT` không đủ khi event count lớn |
-| Tiền tệ | `DECIMAL(p,s)` theo range và scale | `DOUBLE` gây sai số cộng dồn |
-| Thời gian | `DATE`, `DATETIME`, `TIMESTAMP` theo dialect | Nhầm timezone/precision, cast không kiểm soát |
-| Text/JSON | `STRING`, struct/map theo type version | Đọc JSON bằng substring thủ công |
-| Trạng thái | `STRING` với controlled vocabulary | Nhận `paid`, `PAID `, `Success` như ba trạng thái |
-| Boolean flags | `BOOLEAN` hoặc type phù hợp | Dùng `'false'` như chuỗi rồi sai truthiness |
+| Data Category | Recommendation | Pitfall to Avoid |
+|---|---|---|
+| Business IDs | `STRING` if prefixed, leading zeros, or UUID | Casting `"000123"` to integer and losing zeros |
+| Counts | `BIGINT` | `INT` overflowing at high event volumes |
+| Currency | `DECIMAL(p,s)` sized for range and scale | `DOUBLE` causing accumulation rounding drift |
+| Time | `DATE`, `DATETIME`, `TIMESTAMP` per dialect | Timezone/precision confusion, unchecked casts |
+| Text/JSON | `STRING`, struct/map per type version | Parsing JSON manually via substrings |
+| Status | `STRING` with controlled vocabulary | Treating `paid`, `PAID `, and `Success` as three statuses |
+| Boolean flags | `BOOLEAN` or explicit type | Storing `'false'` as string and mis-evaluating truthiness |
 
-Trong ODS có thể giữ bản raw và những fields như `source_schema_version`, `source_offset`, `ingested_at`; DWD chuyển kiểu **chủ động** và ghi số records chuyển đổi lỗi. Không bỏ rows âm thầm khiến báo cáo thiếu mà quality gate vẫn “success”.
+ODS can keep raw values alongside `source_schema_version`, `source_offset`, and `ingested_at`; DWD casts **explicitly** and logs conversion failure counts. Never silently drop unparseable rows while marking quality gates successful.
 
-### 15.2. Khử trùng với ROW_NUMBER
+### 15.2. Deduplicating with ROW_NUMBER
 
-`ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)` gán thứ tự cho các rows cùng một key. Trường `ORDER BY` cần có cách quyết định khi hai events trùng timestamp; nếu không, kết quả có thể không ổn định giữa những lần chạy.
+`ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)` assigns ranks to rows sharing a key. The `ORDER BY` clause must break ties deterministically when timestamps match; otherwise results fluctuate across runs.
 
 ```sql
--- Chỉ nhìn duplicate keys trong ODS của một ngày.
+-- Inspect duplicate keys in ODS for a single day.
 SELECT payment_id, COUNT(*) AS copies
 FROM ods_payment_events
 WHERE ds='20261128'
@@ -718,178 +718,178 @@ GROUP BY payment_id
 HAVING COUNT(*) > 1;
 ```
 
-Với source CDC, có thể chọn `source_commit_version`, `binlog_position` hoặc một event sequence có ý nghĩa thứ tự thay vì chỉ `ingested_at`. Nếu một payment có nhiều điều chỉnh hợp lệ, việc chỉ lấy bản “mới nhất” có thể làm mất lịch sử; chọn **event fact** hay **latest snapshot** trước khi chọn window function.
+With CDC sources, order by `source_commit_version`, `binlog_position`, or a meaningful event sequence rather than `ingested_at` alone. If a payment undergoes multiple valid adjustments, keeping only the "latest" row can erase history; decide between **event facts** and **latest snapshots** before picking a window function.
 
-### 15.3. Joins và duplicate dimension
+### 15.3. Joins and Duplicate Dimensions
 
-Nếu dimension `dim_merchant` có hai rows cho cùng `merchant_id`, `JOIN` có thể **nhân đôi doanh thu** mà SQL vẫn chạy thành công. Trước join, kiểm tra key uniqueness/version validity (SCD Type 2) và join theo effective time khi cần:
+If dimension `dim_merchant` has two rows for the same `merchant_id`, a `JOIN` can **double revenue** while SQL finishes without error. Before joining, enforce key uniqueness/version validity (SCD Type 2) and join on effective time when needed:
 
 ```text
 Fact payment p100 -> merchant m01
 Dimension merchant m01 has two active rows
-JOIN output -> two rows p100, amount duplicated!
+JOIN output -> two rows for p100, amount duplicated!
 ```
 
-Mọi bảng dimension tham gia calculation phải công bố **grain, uniqueness, effective_from/effective_to**, ví dụ một row active per merchant hoặc bản lịch sử có version boundaries.
+Every dimension used in calculations must publish its **grain, uniqueness, and effective_from/effective_to**—for example, one active row per merchant or version-bounded historical records.
 
-### 15.4. SQL batch khác OLTP
+### 15.4. Batch SQL Differs from OLTP
 
-- Không dùng MaxCompute như nơi xử lý `SELECT ... WHERE order_id=?` cho từng request người dùng, trừ khi đã có serving design chuyên biệt.
-- Không giả định primary key, foreign key và `UPDATE ... WHERE id=?` có hiệu lực như RDS với **ordinary tables**.
-- `INSERT OVERWRITE` ghi lại partition, không phải in-place update một row.
-- `LIMIT 100` trên query không lọc partition **không phải bảo đảm chỉ scan 100 rows** để giảm phí.
-- Không tạo một UDF Python/Java chỉ để thay phép `CAST`, `CASE WHEN`, aggregate đã có built-in; UDF có overhead, cần quản lý package/security/version.
-- Với SQL dùng CTAS/LIKE, kiểm tra lifecycle và partition properties: **CTAS không tự sao chép phân vùng của bảng nguồn** theo tài liệu 2026.
+- Never treat MaxCompute as a per-request user lookup engine (`SELECT ... WHERE order_id=?`) unless using a dedicated serving design.
+- Do not assume primary keys, foreign keys, and `UPDATE ... WHERE id=?` behave like RDS on **ordinary tables**.
+- `INSERT OVERWRITE` rewrites a partition; it is not an in-place single-row update.
+- `LIMIT 100` without a partition filter **does not guarantee only 100 rows are scanned** for billing purposes.
+- Avoid writing Python/Java UDFs for `CAST`, `CASE WHEN`, or built-in aggregates; UDFs add overhead and require package/security/version management.
+- For CTAS/LIKE SQL, check lifecycle and partition properties: **CTAS does not automatically copy partition definitions from the source table** per 2026 docs.
 
-## 16. Hiệu năng: giảm dữ liệu quét trước khi tăng compute
+## 16. Performance: Reduce Data Scanned Before Adding Compute
 
-### 16.1. Tối ưu theo thứ tự tác động
+### 16.1. Optimize in Order of Impact
 
-1. **Partition pruning:** luôn `WHERE ds=...` hoặc range cụ thể trên fact tables.
-2. **Column pruning:** chỉ `SELECT` những cột cần, tránh `SELECT *` khi dataset rộng.
-3. **Filter sớm:** lọc status/currency/date trước join/aggregate khi semantics cho phép.
-4. **Tránh shuffle vô ích:** dùng `GROUP BY` đúng grain; phân bố join keys và loại bỏ duplicate nguồn.
-5. **Giảm data skew:** join key null/hot merchant có thể khiến một reducer/job stage chậm.
-6. **Nhỏ hóa dimension/broadcast:** thử cơ chế broadcast/MapJoin được engine hỗ trợ khi bảng nhỏ; kiểm tra plan, không ép với bảng quá lớn.
-7. **Quản lý file size/partition count:** tránh quá nhiều partitions hoặc tiny OSS files.
-8. **Tài nguyên/quota:** khi SQL đã hợp lý, mới tăng quota/concurrency hoặc phân lịch batch.
+1. **Partition pruning:** always filter `WHERE ds=...` or explicit ranges on fact tables.
+2. **Column pruning:** `SELECT` only needed columns; avoid `SELECT *` on wide tables.
+3. **Filter early:** filter status/currency/date before joins/aggregations when semantics allow.
+4. **Avoid wasted shuffles:** `GROUP BY` at the right grain; balance join keys and deduplicate upstream.
+5. **Mitigate data skew:** null join keys or hot merchants can stall single reducers/stages.
+6. **Shrink dimensions/broadcast:** try engine-supported broadcast/MapJoin for small tables; check plans and avoid forcing it on large tables.
+7. **Manage file sizes/partition counts:** avoid excessive partitions or tiny OSS files.
+8. **Resources/quotas:** only after SQL is sound, increase quotas/concurrency or adjust batch windows.
 
-### 16.2. Partition pruning so với full scan
+### 16.2. Partition Pruning vs. Full Scan
 
-Một bảng fact có 365 partitions ngày và mỗi partition 100 GiB. Một query chỉ cần ngày hôm qua nên tham chiếu trực tiếp `ds`. Nếu engine buộc đọc tất cả vì thiếu filter, dữ liệu phải scan có thể lớn hơn rất nhiều. Kích thước và phí thực tế phụ thuộc nén, cột được đọc, optimizer và billing mode; đừng tính chi phí chính xác chỉ từ số partition.
+Suppose a fact table has 365 daily partitions of 100 GiB each. A query needing only yesterday should reference `ds` directly. If missing filters force reading everything, scanned volume grows massively. Actual bytes and cost depend on compression, columns read, optimizer behavior, and billing mode; never estimate exact cost solely from partition count.
 
 ```sql
--- Không nên dùng làm dashboard daily:
+-- Avoid for daily dashboards:
 SELECT merchant_id, COUNT(*)
 FROM dwd_paid_payment_day
 GROUP BY merchant_id;
 
--- Hợp lý hơn nếu dashboard chỉ cần ngày cụ thể:
+-- Better when dashboard only needs a specific day:
 SELECT merchant_id, COUNT(*)
 FROM dwd_paid_payment_day
 WHERE ds='20261128'
 GROUP BY merchant_id;
 ```
 
-Trong một số project, full scan partitioned table bị hạn chế trừ khi bật setting riêng. **Đừng dùng setting bỏ bảo vệ làm tối ưu hiệu năng**; sửa điều kiện filter và data model.
+In some projects, full scans on partitioned tables are blocked unless explicitly enabled. **Do not disable safeguards as a performance fix**; fix filter predicates and data models.
 
-### 16.3. Join skew do keys nóng
+### 16.3. Join Skew from Hot Keys
 
-Giả sử 80% rows thuộc merchant `m01`, một `JOIN/GROUP BY merchant_id` có thể dồn dữ liệu tới một nhóm tasks trong shuffle. Dù cluster có compute quota lớn, một stage vẫn kéo dài.
+Suppose 80% of rows belong to merchant `m01`; a `JOIN/GROUP BY merchant_id` funnels most data to a small set of shuffle tasks. Even with large compute quotas, one stage drags on.
 
-| Dấu hiệu | Phân tích | Hướng xử lý |
-| --- | --- | --- |
-| Chỉ một vài tasks rất chậm | Skew hot key hoặc một partition quá lớn | Xem key distribution, repartition/salt khi phép toán cho phép |
-| Scan bytes lớn bất thường | Thiếu `ds`, `SELECT *`, input sai | Push filter/projection, sửa data contract |
-| Hàng DWS đếm gấp đôi | Dimension duplicate hoặc join many-to-many | Uniqueness checks, join grain và effective time |
-| Input nhỏ nhưng job khởi động chậm | Metadata nhiều partitions, quota queue | Coalescing data/partitions, xem job scheduling |
-| Query chậm khi OSS external | Tiny files, OSS rate/bandwidth, SerDe | Import internal hoặc gộp files phù hợp |
+| Symptom | Diagnosis | Remediation |
+|---|---|---|
+| A few tasks lag severely | Skewed hot key or oversized partition | Inspect key distribution; repartition/salt where math allows |
+| Unusually large scan bytes | Missing `ds`, `SELECT *`, bad input | Push filters/projections, fix data contract |
+| DWS rows double-counted | Duplicate dimensions or many-to-many join | Uniqueness checks, join grain, effective timestamps |
+| Small input yet slow startup | Excessive partition metadata, quota queueing | Coalesce data/partitions, inspect job scheduling |
+| Slow external OSS queries | Tiny files, OSS rate/bandwidth, SerDe | Import internal or compact files appropriately |
 
-Nếu dùng **salting** để giải skew trên aggregation, cần tổng hợp lại salt buckets ở bước sau để không thay đổi kết quả nghiệp vụ. Không áp kỹ thuật này với `COUNT(DISTINCT)` hoặc transaction semantics mà chưa chứng minh tương đương.
+When using **salting** to resolve aggregation skew, you must re-aggregate across salt buckets afterward to preserve exact business results. Never apply salting to `COUNT(DISTINCT)` or transaction semantics without proving equivalence.
 
-### 16.4. Kế hoạch thực thi và đo đạc
+### 16.4. Execution Plans and Measurement
 
-Khi có quyền/engine hỗ trợ, dùng **EXPLAIN/plan diagnostics**, job logs, task/stage metrics và thông tin data scanned/CPU/IO trong MaxCompute Console/DataWorks Operation Center. Đo:
+When permissions/engine support allow, inspect **EXPLAIN/plan diagnostics**, job logs, task/stage metrics, and scanned bytes/CPU/IO in the MaxCompute Console/DataWorks Operation Center. Track:
 
-- Runtime và wait-for-quota time.
-- Data scanned/read/write, partitions touched.
-- Shuffle bytes, stage skew, records rejected.
-- Source ingestion delay và data-ready publication time.
-- Quality gate results và số liệu đối soát.
+- Runtime and quota queue wait time.
+- Data scanned/read/written and partitions touched.
+- Shuffle bytes, stage skew, and rejected records.
+- Source ingestion delay and data-ready publication time.
+- Quality gate results and reconciliation totals.
 
-Một job giảm từ 15 xuống 10 phút chưa chắc tiết kiệm nếu cần compute quota gấp bốn. So sánh **compute cost, duration, freshness và correctness** cùng lúc.
+A job dropping from 15 to 10 minutes is not necessarily cheaper if it consumes four times the compute quota. Evaluate **compute cost, duration, freshness, and correctness** together.
 
-## 17. Bảo mật: RAM, MaxCompute roles, DataWorks và dữ liệu nhạy cảm
+## 17. Security: RAM, MaxCompute Roles, DataWorks, and Sensitive Data
 
-### 17.1. Ba lớp quyền độc lập
+### 17.1. Three Independent Permission Layers
 
-| Lớp | Được quản lý ở đâu | Quản lý gì? |
-| --- | --- | --- |
-| **RAM / Cloud API** | Alibaba Cloud RAM | Ai được tạo project, gọi Console/OpenAPI, truy cập OSS/RDS theo policy |
-| **MaxCompute project** | MaxCompute users/roles, ACL/policy/labels | Ai được SELECT/UPDATE/CREATE/ALTER/DOWNLOAD trên bảng/dữ liệu |
-| **DataWorks workspace** | DataWorks roles và môi trường develop/production | Ai được viết, review, deploy và schedule tasks |
+| Layer | Where Managed | Controls What? |
+|---|---|---|
+| **RAM / Cloud API** | Alibaba Cloud RAM | Who can create projects, call Console/OpenAPI, access OSS/RDS per policy |
+| **MaxCompute project** | MaxCompute users/roles, ACL/policy/labels | Who can SELECT/UPDATE/CREATE/ALTER/DOWNLOAD on tables/data |
+| **DataWorks workspace** | DataWorks roles and dev/prod environments | Who can author, review, deploy, and schedule tasks |
 
-Có quyền **DataWorks workspace editor** không đồng nghĩa tự có `SELECT` mọi bảng MaxCompute Production. Có quyền RAM tạo project không tự cấp quyền đọc bảng trong project theo mọi trường hợp. Gán least privilege theo từng service account/data engineer/analyst/BI, không chia sẻ AccessKey của tài khoản chính.
+Holding **DataWorks workspace editor** does not automatically grant `SELECT` on Production MaxCompute tables. Holding RAM permission to create projects does not automatically grant table read access inside every project. Apply least privilege per service account, data engineer, analyst, and BI role, and never share primary-account AccessKeys.
 
-### 17.2. Ví dụ role design
+### 17.2. Example Role Design
 
-| Chủ thể | Quyền phù hợp | Quyền không cần |
-| --- | --- | --- |
-| Data Integration executor | Đọc source cần thiết, ghi `ods_payment_events` đúng project/partition | DROP toàn project |
-| DWD transformer | SELECT ODS, ghi DWD | Đọc raw PII không cần thiết ngoài input contract |
-| DWS/ADS transformer | SELECT DWD, ghi DWS/ADS | Tạo project/bucket/network |
-| Analyst | SELECT ADS đã kiểm duyệt | SELECT raw payment PII/Download toàn nguồn |
-| Auditor/SRE | Log/lineage/jobs/metrics theo quyền | Ghi đè lịch sử doanh thu |
-| Security owner | Phê duyệt labels/masking/download policy | Dùng account vận hành để chạy SQL thủ công |
+| Principal | Appropriate Permissions | Unnecessary Permissions |
+|---|---|---|
+| Data Integration executor | Read required sources, write `ods_payment_events` in target project/partition | DROP entire project |
+| DWD transformer | SELECT ODS, write DWD | Unnecessary raw PII outside input contract |
+| DWS/ADS transformer | SELECT DWD, write DWS/ADS | Create projects/buckets/networks |
+| Analyst | SELECT vetted ADS | SELECT raw payment PII / download entire sources |
+| Auditor/SRE | Read logs/lineage/jobs/metrics per role | Overwrite historical revenue |
+| Security owner | Approve labels/masking/download policies | Run manual SQL under operational accounts |
 
-### 17.3. Label-based Access Control
+### 17.3. Label-Based Access Control
 
-MaxCompute hỗ trợ **LabelSecurity** để phân cấp độ nhạy cảm cho bảng/cột và mức quyền của users/roles, có thể bật bởi project owner theo quy trình. Tài liệu tháng **05/2026** nêu tính năng này **tắt mặc định**; khi bật, user vừa cần **SELECT permission**, vừa phải đạt mức sensitivity label cho dữ liệu đó.
+MaxCompute supports **LabelSecurity** to classify table/column sensitivity levels and user/role clearance levels, configurable by project owners per procedure. Documentation from **May 2026** notes this feature is **disabled by default**; when enabled, users need both **SELECT permission** and sufficient sensitivity label clearance.
 
-Ví dụ trường `customer_phone`, `identity_number`, `payment_token` có mức bảo vệ cao hơn `merchant_id` hoặc metric aggregate. Không cho một analyst “xem toàn bộ” chỉ để đếm doanh thu; **mask/tokenize** trước DWD/ADS nếu cần. Không lưu card PAN/secret raw vào warehouse như một cột bình thường.
+For example, `customer_phone`, `identity_number`, and `payment_token` require higher protection than `merchant_id` or aggregated metrics. Never grant analysts "access to everything" just to count revenue; **mask/tokenize** prior to DWD/ADS as needed. Never store raw card PANs or secrets in ordinary warehouse columns.
 
-### 17.4. OSS external và service roles
+### 17.4. OSS External Tables and Service Roles
 
-Khi MaxCompute đọc OSS external tables, cần RAM Role có `GetObject/ListBucket` đúng bucket/prefix tùy mode và gắn role ARN theo tài liệu; tránh `oss:*` toàn account. Với source RDS, DataWorks resource group có network path và DB user giới hạn `SELECT` bảng cần đồng bộ; không dùng root DBA password.
+When MaxCompute reads OSS external tables, configure a RAM Role with `GetObject/ListBucket` scoped to the exact bucket/prefix per mode and attach the role ARN per docs; avoid account-wide `oss:*`. For RDS sources, ensure the DataWorks resource group has a network path and a DB user restricted to `SELECT` on synchronized tables; never use the root DBA password.
 
-### 17.5. Mã hóa, audit và khả năng phục hồi
+### 17.5. Encryption, Auditing, and Recoverability
 
-- MaxCompute cung cấp lưu trữ được nền tảng quản lý; kiểm tra KMS/encryption-at-rest settings, network controls và điều kiện Region/edition.
-- Kiểm soát export/download: chính sách download permissions, request audit và giới hạn dữ liệu xuất khỏi Region.
-- Không lưu AccessKey/password/OSS signed URL vào SQL source, SLS hoặc file CSV nộp bài.
-- Quản lý lineage/source-to-target và thời điểm overwrite/backfill để truy vết số liệu.
-- Lifecycle, backup retention, project deletion và data governance phải phối hợp; **three replicas không thay backup/restore** khi dữ liệu bị ghi sai hoặc xóa logic.
+- MaxCompute provides platform-managed storage; verify KMS/encryption-at-rest settings, network controls, and Region/edition support.
+- Control exports/downloads: manage download permissions, request audits, and restrictions on exporting data out of the Region.
+- Never store AccessKeys, passwords, or signed OSS URLs in SQL sources, SLS logs, or submission CSVs.
+- Track source-to-target lineage and overwrite/backfill timestamps for metric traceability.
+- Coordinate lifecycle, backup retention, project deletion, and data governance; **three storage replicas do not replace backups/restores** against bad writes or logical deletions.
 
-## 18. Vận hành batch: metrics, cảnh báo, lỗi và dữ liệu đầu ra
+## 18. Batch Operations: Metrics, Alerts, Failures, and Outputs
 
-### 18.1. Hai dòng quan sát độc lập
+### 18.1. Two Independent Observability Streams
 
-**Hạ tầng thực thi:** thời lượng sync, job queue wait, MaxCompute instance success/failure, quota usage, SQL error, retry count, data scanned, OSS/RDS connectivity.
+**Execution infrastructure:** sync duration, queue wait times, MaxCompute instance success/failure, quota usage, SQL errors, retry counts, data scanned, OSS/RDS connectivity.
 
-**Chất lượng dữ liệu:** partition xuất hiện đúng thời hạn, count/amount reconciliation, duplicate payment IDs, null critical fields, valid currency, last source event timestamp, late arrivals và sự khác biệt giữa DWS/ADS.
+**Data quality:** on-time partition arrival, count/amount reconciliation, duplicate payment IDs, nulls in critical fields, valid currencies, latest source event timestamp, late arrivals, and DWS/ADS consistency.
 
-Không được coi job `Succeeded` là đạt data SLA. Một batch ghi 0 rows vì source job trỏ nhầm `ds` vẫn có thể được engine báo thành công.
+Never equate `Succeeded` job status with meeting data SLAs. A batch writing 0 rows because a source job targeted the wrong `ds` can still report engine success.
 
-### 18.2. Bảng monitor và phản ứng
+### 18.2. Monitoring and Response Table
 
-| Chỉ số | Ví dụ cảnh báo | Phản ứng |
-| --- | --- | --- |
-| `ods_ready` | Chưa hoàn tất trước 03:00 | Xem nguồn/Data Integration, quota/network |
-| `dwd_uniqueness` | `payment_id` trùng trong DWD | Chặn DWS, kiểm tra dedup |
-| `row_count_delta` | Giảm vượt ngưỡng so với nguồn | Chặn publish, kiểm tra filter/lateness |
-| `amount_reconciliation` | Sai lệch theo currency > threshold | Xem source ledger, refunds, rounding |
-| `job_duration` | DWS chạy lâu gấp đôi baseline | EXPLAIN, skew, quota wait |
-| `data_freshness` | Dashboard chưa có ds của ngày T lúc 07:00 | Incident dữ liệu, giữ bản trước và gắn stale banner |
-| `storage_lifecycle` | ODS partition chuẩn bị hết hạn trước kỳ backfill | Archive hoặc chỉnh retention có approval |
-| `cost_spike` | Scan/compute/storage tăng mạnh | SQL regression/full scan, small files, retries |
-| `security_change` | Role/LabelSecurity/download policy bị đổi | Audit và security review |
+| Metric | Example Alert | Response |
+|---|---|---|
+| `ods_ready` | Not complete by 03:00 | Check source/Data Integration, quota/network |
+| `dwd_uniqueness` | Duplicate `payment_id` in DWD | Block DWS, inspect dedup logic |
+| `row_count_delta` | Drops past threshold vs. source | Block publish, check filters/lateness |
+| `amount_reconciliation` | Variance by currency > threshold | Inspect source ledger, refunds, rounding |
+| `job_duration` | DWS runs 2× baseline | EXPLAIN, skew, quota wait |
+| `data_freshness` | Dashboard lacks day T's `ds` at 07:00 | Data incident; keep prior version and show stale banner |
+| `storage_lifecycle` | ODS partition nearing expiration before backfill | Archive or extend retention with approval |
+| `cost_spike` | Sharp rise in scan/compute/storage | SQL regression/full scan, small files, retries |
+| `security_change` | Role/LabelSecurity/download policy changed | Audit and security review |
 
-### 18.3. Phân biệt retry kỹ thuật và chạy lại nghiệp vụ
+### 18.3. Technical Retries vs. Business Reruns
 
-- **Transient infrastructure failures:** có thể retry MaxCompute job theo chính sách giới hạn nếu statement idempotent và input đầy đủ.
-- **Data-quality failures:** không retry cùng SQL vô hạn; cần sửa nguồn/rule hoặc quarantine records.
-- **Backfill/correction:** phải xác định danh sách partitions, data owner, version và publish change log.
-- **Systemic incident:** nếu cả RDS, OSS hoặc quota thất bại, cần pause downstream DAG và bảo vệ nguồn thay vì cho hàng trăm tasks chạy lại đồng loạt.
+- **Transient infrastructure failures:** MaxCompute jobs can be retried up to a cap if statements are idempotent and inputs are complete.
+- **Data-quality failures:** do not retry identical SQL infinitely; fix source/rules or quarantine bad records.
+- **Backfills/corrections:** explicitly document partition lists, data owners, versions, and publish changelogs.
+- **Systemic incidents:** if RDS, OSS, or quotas fail globally, pause downstream DAGs and protect sources instead of launching hundreds of concurrent retries.
 
-## 19. Chi phí MaxCompute, DataWorks và OSS: tối ưu đúng hạng mục
+## 19. MaxCompute, DataWorks, and OSS Costs: Optimizing the Right Items
 
-Theo tài liệu MaxCompute cập nhật **10/10/2026**, các khoản phí có thể gồm **storage, compute và download**, với lựa chọn tính phí theo use hoặc subscription theo tài nguyên. Bên cạnh đó còn phí DataWorks resource groups/scheduling hoặc tính năng khác, OSS storage/requests/traffic, DTS/network và hệ BI/serving theo cách dùng.
+Per MaxCompute docs updated **October 10, 2026**, billable items can include **storage, compute, and downloads**, with pay-as-you-go or subscription resource plans. Additional charges cover DataWorks resource groups/scheduling/features, OSS storage/requests/traffic, DTS/networking, and BI/serving systems as used.
 
-| Hạng mục | Nguồn tính phí | Cách tối ưu |
-| --- | --- | --- |
-| **MaxCompute storage** | Bảng nội bộ, kích thước nén, thời gian lưu | Lifecycle đúng retention, bỏ intermediate không cần |
-| **Backup storage** | Phần vượt mức miễn phí/retention theo policy | Chốt retention và restore needs |
-| **SQL compute** | Job scan/CPU/compute resource theo billing model | Partition pruning, query plan, giảm full scans |
-| **Subscription quota** | Tài nguyên reserved và mức sử dụng | Đặt đúng peak batch window và concurrency |
-| **Downloads/exports** | Data export theo quy định/size | Không xuất raw tables nhiều lần ra local |
-| **DataWorks** | Data Integration resource group/edition/scheduler | Dồn lịch phù hợp, giảm redundant sync |
-| **OSS** | Files, storage classes, requests, egress | Internal endpoints cùng Region, định dạng columnar |
-| **Monitoring/audit/BI** | SLS/CloudMonitor/Hologres/BI khi dùng | Sampling, retention và data marts gọn |
-| **Source OLTP** | RDS CPU/IO/network khi extract | Tránh full copy tải lớn trong giờ checkout |
+| Item | Cost Driver | Optimization |
+|---|---|---|
+| **MaxCompute storage** | Internal tables, compressed size, retention duration | Appropriate lifecycle retention, drop unneeded intermediates |
+| **Backup storage** | Usage beyond free retention per policy | Lock retention and restore requirements |
+| **SQL compute** | Job scan/CPU/compute resources per billing model | Partition pruning, query plan optimization, cut full scans |
+| **Subscription quota** | Reserved capacity and utilization | Right-size for peak batch windows and concurrency |
+| **Downloads/exports** | Data exports per rules/volume | Avoid repeatedly exporting raw tables locally |
+| **DataWorks** | Data Integration resource groups/edition/scheduler | Stagger schedules, cut redundant syncs |
+| **OSS** | Files, storage classes, requests, egress | Same-Region internal endpoints, columnar formats |
+| **Monitoring/audit/BI** | SLS/CloudMonitor/Hologres/BI when used | Sampling, retention, lean data marts |
+| **Source OLTP** | RDS CPU/IO/network during extraction | Avoid heavy full copies during checkout peaks |
 
-**Không đưa một bảng giá USD giả định** vì Region, edition, subscription, quota và chính sách thay đổi. Tra **Pricing Calculator**, MaxCompute billing report và hóa đơn theo project/resource tags trước khi phê duyệt.
+**Do not publish fixed USD rate tables** because Regions, editions, subscriptions, quotas, and policies change. Check the **Pricing Calculator**, MaxCompute billing reports, and project/resource-tagged invoices prior to approval.
 
-### 19.1. Công thức tư duy
+### 19.1. Conceptual Cost Formula
 
 ```text
 Monthly_total_cost ≈
@@ -903,170 +903,170 @@ Monthly_total_cost ≈
   + downstream_Hologres_BI_and_monitoring
 ```
 
-Ví dụ một query bảng 365 partitions chỉ cần ngày T: thêm `WHERE ds=...` có thể giảm scan đáng kể, nhưng mức phí giảm còn phụ thuộc cách tính phí **compute** cụ thể. Đừng giả định phí luôn tỉ lệ tuyến tính với số GiB nén; cần xem billable metering và job statistics.
+For example, adding `WHERE ds=...` on a 365-partition table can sharply lower scanned bytes, yet actual savings depend on your specific **compute** billing model. Never assume costs scale strictly linearly with compressed GiB; inspect billable metering and job statistics.
 
-### 19.2. Lifecycle và phí dữ liệu bị giữ ngoài ý muốn
+### 19.2. Lifecycle and Unintended Retention Costs
 
-Với một ODS table 30-day lifecycle, partitions có thể bị xóa theo **LastModifiedTime** sau 30 ngày không cập nhật; backfill partition cũ có thể khiến thời gian tính lại. Một pipeline chạy lại mỗi ngày trên **cả 365 partitions** có thể vô tình giữ dữ liệu lâu hơn kỳ vọng. Định kỳ đối soát số partitions, tuổi sửa đổi, table bytes và policy pháp lý; không dùng lifecycle thay data ownership.
+In an ODS table with a 30-day lifecycle, partitions expire 30 days after **LastModifiedTime**; backfilling an older partition resets its timer. A daily pipeline rewriting **all 365 partitions** can accidentally retain data far longer than intended. Periodically audit partition counts, modification ages, table bytes, and legal policies; never use lifecycle as a substitute for data ownership.
 
-## 20. Troubleshooting: vì sao batch chậm, sai số liệu hoặc không chạy?
+## 20. Troubleshooting: Slow Batches, Wrong Figures, or Stalled Jobs
 
-### 20.1. Quy trình chẩn đoán theo thứ tự
+### 20.1. Ordered Diagnostic Flow
 
 ```text
-Dashboard chưa có số liệu ngày T?
+Dashboard missing day T metrics?
   |
-  +-- DataWorks instance đã được sinh đúng schedule/bizdate?
+  +-- Did DataWorks generate the instance with right schedule/bizdate?
   |       |
-  |       +-- Dependency upstream đang Waiting/Failed?
+  |       +-- Is an upstream dependency Waiting/Failed?
   |
-  +-- Data Integration đã nạp ODS vào ds của ngày T?
+  +-- Did Data Integration load ODS for day T's ds?
   |       |
   |       +-- RDS network/DB user/filter/watermark?
   |       +-- OSS endpoint/role/file/schema/partition registration?
   |
-  +-- ODS quality gate count/amount/schema đã PASS?
+  +-- Did ODS quality gate count/amount/schema PASS?
   |
-  +-- MaxCompute DWD SQL thành công?
+  +-- Did MaxCompute DWD SQL succeed?
   |       |
   |       +-- Missing table/partition/permissions, data types?
-  |       +-- Query full scan, skew, quota wait, resource timeout?
+  |       +-- Full scan, skew, quota wait, resource timeout?
   |
-  +-- DWS/ADS đã overwrite đúng partition ds=T?
+  +-- Did DWS/ADS overwrite the exact ds=T partition?
   |
-  +-- Source vs DWD vs DWS reconciliation đạt?
+  +-- Did Source vs. DWD vs. DWS reconciliation pass?
   |
-  +-- Dashboard/BI đọc đúng project/endpoint/partition?
+  +-- Is the Dashboard/BI reading the right project/endpoint/partition?
 ```
 
-### 20.2. Các lỗi thường gặp
+### 20.2. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Bước xử lý |
-| --- | --- | --- |
-| `Table not found` | Sai project/schema/table name hoặc chưa deploy SQL DDL | Xác minh project context và bảng của môi trường |
-| `Partition not found` / query 0 rows | Sai `ds`, partition chưa được tạo/nạp, schedule sai ngày | Check `SHOW PARTITIONS`/metadata và bizdate |
-| `Permission denied` khi SELECT | User/role chưa có `Select` hoặc LabelSecurity ngăn | Kiểm tra RAM, project ACL/labels; không cấp Admin bừa |
-| DataWorks sync không kết nối MySQL | Network route/VPC/resource group, whitelist, RDS account | Kiểm tra connectivity và quyền source |
-| OSS external table không đọc được | Region khác, role ARN, SerDe, path/format, archive data | Kiểm tra đúng classic endpoint, OSS Role, partition mapping |
-| DWD tăng row count sau rerun | `INSERT INTO` append hoặc upstream duplicate | Chuyển sang idempotent staging/overwrite đúng partition, dedup |
-| DWS có GMV tăng gấp đôi | Duplicate `payment_id`, join dimension many-to-many | Xác định grain, unique tests và source reconciliation |
-| DWS bị 0 rows dù SQL success | ODS partition rỗng, `ds` sai, filter quá chặt | Chặn publish, kiểm tra count và data contract |
-| Job chậm sau thêm data | Quét nhiều partitions, big join, skew/small files | Filter `ds`, xem plan/metrics và split workloads |
-| Job `Waiting` lâu | Upstream chưa xong hoặc quota/concurrency thiếu | Xem Operation Center dependencies và compute quota |
-| Backfill ngày cũ không có input | ODS lifecycle đã thu hồi hoặc raw source không còn | Restore nguồn/OSS archive trước khi reprocess |
-| Schema thay đổi làm SQL lỗi | Source đổi type/column, SerDe/DDL chưa cập nhật | Version schema, cast có kiểm soát, test Staging |
-| Report sai một ngày | Timezone conversion hoặc `bizdate` mapping sai | Kiểm tra event time/business date vs scheduled time |
-| Phí tăng đột biến | Full scan, failed retries, storage lifecycle, exports | Xem job stats/billing và truy vấn gần nhất |
-| External data thiếu | Upload mới một phần, manifest chưa ready | Chỉ đọc published/committed batch files |
+| Symptom | Possible Cause | Resolution |
+|---|---|---|
+| `Table not found` | Wrong project/schema/table name or undeployed DDL | Verify environment project context and table existence |
+| `Partition not found` / 0 rows | Wrong `ds`, partition uncreated/unloaded, wrong schedule date | Check `SHOW PARTITIONS`/metadata and bizdate |
+| `Permission denied` on SELECT | Missing `Select` grant or blocked by LabelSecurity | Check RAM, project ACL/labels; never grant Admin blindly |
+| DataWorks sync fails to reach MySQL | VPC/resource group route, whitelist, RDS credentials | Check network connectivity and source privileges |
+| OSS external table unreadable | Region mismatch, role ARN, SerDe, path/format, archived objects | Verify classic endpoint, OSS Role, partition mappings |
+| DWD rows grow on rerun | `INSERT INTO` append or upstream duplicates | Switch to idempotent staging/partition overwrite and dedup |
+| DWS GMV doubled | Duplicate `payment_id`, many-to-many dimension join | Verify grain, uniqueness tests, source reconciliation |
+| DWS returns 0 rows despite SQL success | Empty ODS partition, wrong `ds`, overly strict filter | Block publish, inspect counts and data contract |
+| Job slows down after data growth | Multi-partition scan, large join, skew/small files | Filter `ds`, inspect plan/metrics, split workloads |
+| Job `Waiting` too long | Upstream incomplete or quota/concurrency exhausted | Check Operation Center dependencies and compute quotas |
+| Old date backfill lacks input | ODS lifecycle expired data or raw source gone | Restore source/OSS archive before reprocessing |
+| Schema change breaks SQL | Source changed type/column, SerDe/DDL outdated | Version schemas, cast safely, test in Staging |
+| Report off by one day | Timezone conversion or `bizdate` mapping error | Check event/business date vs. schedule time |
+| Sudden bill spike | Full scans, failed retries, storage lifecycle, exports | Review job stats/billing and recent queries |
+| External data incomplete | Partial upload, manifest not ready | Read only published/committed batch files |
 
-### 20.3. Câu SQL chỉ đọc để điều tra
+### 20.3. Read-Only Diagnostic SQL
 
 ```sql
--- Có input cho ngày T không?
+-- Is there input for day T?
 SELECT COUNT(*) AS ods_rows,
        COUNT(DISTINCT payment_id) AS ods_payment_ids
 FROM ods_payment_events
 WHERE ds='20261128';
 
--- Đếm DWD theo currency; không cộng VND và USD thành một số.
+-- Count DWD by currency; never combine VND and USD into one sum.
 SELECT currency, COUNT(*) AS payments, SUM(paid_amount) AS amount
 FROM dwd_paid_payment_day
 WHERE ds='20261128'
 GROUP BY currency;
 
--- Kiểm tra DWS đã aggregate chưa.
+-- Verify DWS aggregation completed.
 SELECT merchant_id, currency, paid_count, gross_amount
 FROM dws_merchant_sales_day
 WHERE ds='20261128'
 ORDER BY merchant_id;
 ```
 
-Chạy những truy vấn này với user có quyền đã duyệt. Tránh **export toàn bộ ODS nhạy cảm** chỉ để gửi ticket; ưu tiên aggregate metrics, IDs đã ẩn danh và job instance logs.
+Run these queries using an authorized user. Avoid **exporting sensitive raw ODS data** just to attach to support tickets; prefer aggregate metrics, anonymized IDs, and job instance logs.
 
-### 20.4. Runbook khi có số liệu sai
+### 20.4. Runbook When Numbers Are Wrong
 
-1. Gắn trạng thái dashboard là **data delayed/provisional** thay vì hiển thị âm thầm kết quả sai.
-2. Tạm dừng bước **publish ADS** của partition đang lỗi; tránh ghi đè dữ liệu đã xác nhận.
-3. Lưu job instance ID, code version, bizdate, source watermark, row counts và SQL plan/billing.
-4. Khoanh vùng theo DAG: source → ODS → DWD → DWS → ADS; xác định bước đầu tiên có chênh lệch.
-5. Khắc phục source/transform/quality gate, diễn tập lại trong Staging với đúng business date.
-6. Dùng **backfill có danh sách partition rõ**, quality gate và reconcile, không chạy query fullscan tùy tiện.
-7. Chỉ publish lại khi owner data/business phê duyệt; lưu thời điểm correction và ảnh hưởng báo cáo.
-8. Bổ sung kiểm thử tự động/monitoring để lỗi tương tự được chặn ở lần tiếp theo.
+1. Flag the dashboard as **data delayed/provisional** instead of silently serving bad metrics.
+2. Pause **ADS publication** for the affected partition to avoid overwriting verified data.
+3. Capture job instance IDs, code versions, bizdate, source watermarks, row counts, and SQL plans/billing.
+4. Isolate along the DAG: source → ODS → DWD → DWS → ADS; find the first diverging step.
+5. Fix source/transform/quality gate and rehearse in Staging with the exact business date.
+6. Execute a **targeted backfill with an explicit partition list**, quality gates, and reconciliation—never run arbitrary full scans.
+7. Republish only after data/business owner sign-off; record correction timestamp and report impact.
+8. Add automated tests/monitoring so the same failure is caught next time.
 
-## 21. Bài thực hành: xây kho dữ liệu thanh toán T+1 từ ODS đến ADS
+## 21. Lab: Building a T+1 Payment Warehouse from ODS to ADS
 
-### 21.1. Phạm vi và yêu cầu an toàn
+### 21.1. Scope and Safety Requirements
 
-Thực hành trên **MaxCompute project lab** có quyền tạo bảng và quota/phí đã được phê duyệt. DataWorks workspace dành cho lab có thể cấu hình scheduler; nếu không có DataWorks, học viên có thể chạy SQL thủ công theo thứ tự nhưng **phải ghi rõ không kiểm thử scheduling thật**. Dữ liệu mẫu hoàn toàn giả lập.
+Execute in an authorized **MaxCompute lab project** with table creation permissions and approved quotas/budget. A lab DataWorks workspace can configure scheduling; if DataWorks is unavailable, learners can execute SQL manually in sequence while **explicitly noting that real scheduling was not tested**. All sample data is synthetic.
 
-Đầu ra yêu cầu: schema ODS/DWD/DWS/ADS, code SQL, pipeline DAG, data quality results, mô tả watermark/bizdate/late-event, chi phí ước lượng theo hạng mục và runbook cleanup.
+Required deliverables: ODS/DWD/DWS/ADS schemas, SQL code, pipeline DAG, data quality results, watermark/bizdate/late-event documentation, itemized cost estimates, and a cleanup runbook.
 
-### 21.2. Chuẩn bị
+### 21.2. Setup
 
-1. Xác nhận current MaxCompute project/Region, SQL dialect/data type settings và available quota.
-2. Tạo bốn tables trong **mục 7**; chọn lifecycle chỉ cho project lab.
-3. Nạp bốn events vào `ods_payment_events ds='20261128'` như **mục 9**. Không chạy `INSERT INTO` nhiều lần nếu chưa xóa/khôi phục partition mẫu có kiểm soát.
-4. Chụp/ghi lại `SELECT COUNT(*)` ODS và số `COUNT(DISTINCT payment_id)`; expected: 4 events, 3 payment IDs, trong đó hai PAID.
-5. Chạy transformation `INSERT OVERWRITE` của **mục 10–11**; xác minh DWD có đúng p100/p101, DWS m01 tổng 400.000 VND.
+1. Verify current MaxCompute project/Region, SQL dialect/data type settings, and available quotas.
+2. Create the four tables from **Section 7**, setting lifecycle solely for the lab project.
+3. Insert the four events into `ods_payment_events ds='20261128'` as in **Section 9**. Do not rerun `INSERT INTO` multiple times without controlled partition cleanup/reset.
+4. Capture `SELECT COUNT(*)` and `COUNT(DISTINCT payment_id)` on ODS; expected: 4 events, 3 distinct payment IDs, two of which are PAID.
+5. Run the `INSERT OVERWRITE` transforms from **Sections 10–11**; verify DWD holds `p100`/`p101` and DWS `m01` totals 400,000 VND.
 
-### 21.3. Thử tính idempotent
+### 21.3. Testing Idempotency
 
-1. Ghi row count và amount hiện tại của DWD/DWS/ADS partition `20261128`.
-2. Chạy lại **chỉ** DWD, DWS, ADS `INSERT OVERWRITE` với cùng ODS, không chạy lệnh ODS `INSERT INTO` thêm lần nữa.
-3. Kiểm tra row count/amount **không đổi** và job logs cho biết partition nào bị ghi đè.
-4. Thử trên lab thêm một event PAID trùng `payment_id=p101` vào ODS, chạy lại transformation, vẫn phải có đúng hai paid payments.
-5. Nêu rõ **giới hạn**: dedup đúng trong ngày, không chứng minh đúng xuyên business dates hoặc refunds; cần hợp đồng nguồn và reconciliation nâng cao.
+1. Record current row counts and amounts for DWD/DWS/ADS partition `20261128`.
+2. Rerun **only** the DWD, DWS, and ADS `INSERT OVERWRITE` queries against unchanged ODS—do not rerun the ODS `INSERT INTO`.
+3. Confirm row counts/amounts **remain unchanged** and inspect job logs showing which partitions were overwritten.
+4. In the lab, insert an extra duplicate PAID event for `payment_id=p101` into ODS, rerun the transforms, and verify there are still exactly two paid payments.
+5. State the **limitation**: deduplication holds within that day, without proving multi-day transitions or refunds; full production requires source contracts and advanced reconciliation.
 
-### 21.4. Thử quality gate trước khi publish
+### 21.4. Testing Pre-Publish Quality Gates
 
-1. Cố tình tạo một event có currency không hợp lệ trong ODS lab.
-2. Nếu pipeline **có quality gate nghiêm**, node validation phải báo lỗi/quarantine và **không cho ADS được publish**.
-3. Nếu SQL DWD chỉ lọc currency rồi tiếp tục, giải thích vì sao kết quả thiếu dữ liệu có thể bị coi là success, và sửa workflow để count invalid records được báo rõ.
-4. Với một ODS partition rỗng hoặc sai `ds`, thiết kế gate không cho `INSERT OVERWRITE` xóa DWS hợp lệ.
+1. Intentionally insert an event with an invalid currency into lab ODS.
+2. Under a **strict quality gate**, the validation node must fail/quarantine and **prevent ADS publication**.
+3. If DWD SQL simply filters out bad currencies and proceeds, explain why missing data might falsely appear as success, and adjust the workflow to surface rejected record counts explicitly.
+4. For an empty ODS partition or wrong `ds`, design a gate preventing `INSERT OVERWRITE` from wiping out valid DWS data.
 
-### 21.5. Thử chạy lịch DataWorks
+### 21.5. Testing DataWorks Scheduling
 
-1. Tạo workflow có các nodes: sync/prepare ODS → validate → DWD → validate → DWS → reconcile → ADS → publish.
-2. Cấu hình tham số `bizdate=$bizdate`, test trả `20261128` khi job lịch chạy 29/11/2026.
-3. Trong node SQL, thay literal `'20261128'` bằng placeholder DataWorks tương ứng; test **parameter expansion** trước deploy.
-4. Đặt downstream dependency vào upstream success **và** quality status.
-5. Thiết lập alert job Failed/timeout, freshness SLA và retries chỉ cho idempotent tasks.
-6. Nếu không triển khai môi trường thật, nộp sơ đồ DAG và expected values, không khẳng định đã có production scheduler.
+1. Build a workflow with nodes: sync/prepare ODS → validate → DWD → validate → DWS → reconcile → ADS → publish.
+2. Configure `bizdate=$bizdate` and test that a scheduled run on November 29, 2026 resolves to `20261128`.
+3. In SQL nodes, replace literal `'20261128'` with the DataWorks parameter placeholder and test **parameter expansion** before deployment.
+4. Bind downstream dependencies to upstream success **and** quality status.
+5. Set up failed/timeout alerts, freshness SLAs, and retries restricted to idempotent tasks.
+6. If not deploying to a live environment, submit the DAG diagram and expected values without claiming a live production scheduler was tested.
 
-### 21.6. Thử late event và backfill
+### 21.6. Testing Late Events and Backfills
 
-1. Thêm trong lab payment p103 với **event time 28/11** nhưng **ingested_at 29/11**; vẫn nạp vào partition theo **business date 28/11**.
-2. Chạy lại DWD/DWS/ADS cho đúng partition; số paid_count tăng từ 2 lên 3 và amount tăng đúng theo p103.
-3. Chốt báo cáo correction và xác định ADS đã thay đổi sau lần publish trước.
-4. Giải thích nếu ODS được partition theo ingestion date thay vì business date thì SQL phải đổi logic reading/backfill thế nào.
-5. Giải thích vì sao một lệnh backfill trên 30 days phải có quota/concurrency/cost guard.
+1. Insert lab payment `p103` with **event time Nov 28** and **`ingested_at` Nov 29**, routing it to the **Nov 28 business-date** partition.
+2. Rerun DWD/DWS/ADS for that partition; `paid_count` increases from 2 to 3 and amount increases accurately by `p103`.
+3. Document the correction report noting how ADS changed after the earlier publication.
+4. Explain how SQL reading and backfill logic would change if ODS were partitioned by ingestion date instead of business date.
+5. Explain why a 30-day backfill requires quota, concurrency, and cost guardrails.
 
-### 21.7. Ma trận nghiệm thu
+### 21.7. Acceptance Matrix
 
-| Mã | Kiểm thử | Kỳ vọng/bằng chứng |
-| --- | --- | --- |
-| T01 | Đúng project và Region | Không dùng Production; có owner/quota/budget |
-| T02 | Tạo schema | ODS/DWD/DWS/ADS, `ds`, lifecycle đúng |
-| T03 | Nạp ODS | 4 source events, 3 unique payment IDs |
-| T04 | Dedup | DWD chỉ 2 paid payments, không có p102 |
-| T05 | GMV | DWS merchant m01/VND = 400.000, count=2 |
-| T06 | ADS | Partition `ds=20261128` có snapshot đúng |
-| T07 | Rerun | Cùng source, rerun DWD/DWS/ADS không tăng số liệu |
-| T08 | Duplicate event | ODS trùng thêm nhưng DWD không double count |
-| T09 | Invalid currency | Quality gate phát hiện và chặn/đưa quarantine |
-| T10 | ODS rỗng | Pipeline không overwrite mất report hợp lệ |
-| T11 | Partition pruning | Query có `WHERE ds=...` và so plan/cost với query bất hợp lý |
-| T12 | DataWorks DAG | Dependency và bizdate của ngày trước được giải thích |
-| T13 | Late event | Backfill đúng partition ngày nghiệp vụ, có correction audit |
-| T14 | External OSS design | Có quyền/Region/path/format và không nhầm external/internal |
-| T15 | Least privilege | Tách RAM, MaxCompute ACL và DataWorks workspace |
-| T16 | Lifecycle | Hiểu LastModifiedTime và chính sách retention |
-| T17 | FinOps | Phân biệt storage, compute, download, DataWorks, OSS |
-| T18 | Incident runbook | Có troubleshooting, quyết định pause/publish và recovery |
-| T19 | Cleanup | Không còn tài nguyên lab trả phí ngoài retention đã phê duyệt |
+| ID | Test | Expected / Evidence |
+|---|---|---|
+| T01 | Project and Region | Non-Production; owner/quota/budget assigned |
+| T02 | Schema creation | ODS/DWD/DWS/ADS, `ds`, proper lifecycle |
+| T03 | ODS load | 4 source events, 3 unique payment IDs |
+| T04 | Deduplication | DWD holds only 2 paid payments, excludes `p102` |
+| T05 | GMV | DWS merchant `m01`/VND = 400,000, count = 2 |
+| T06 | ADS | Partition `ds=20261128` holds accurate snapshot |
+| T07 | Rerun | Unchanged source; rerunning DWD/DWS/ADS does not inflate numbers |
+| T08 | Duplicate event | Extra ODS duplicate does not double-count DWD |
+| T09 | Invalid currency | Quality gate detects and blocks/quarantines |
+| T10 | Empty ODS | Pipeline refuses to overwrite valid reports |
+| T11 | Partition pruning | Query uses `WHERE ds=...`; plan/cost compared against anti-pattern |
+| T12 | DataWorks DAG | Dependencies and prior-day `bizdate` explained |
+| T13 | Late event | Correct business-date partition backfilled with correction audit |
+| T14 | External OSS design | Permissions/Region/path/format specified; external vs. internal distinguished |
+| T15 | Least privilege | RAM, MaxCompute ACL, and DataWorks workspace permissions separated |
+| T16 | Lifecycle | LastModifiedTime behavior and retention policy understood |
+| T17 | FinOps | Storage, compute, download, DataWorks, and OSS distinguished |
+| T18 | Incident runbook | Covers troubleshooting, pause/publish decisions, and recovery |
+| T19 | Cleanup | No billable lab resources left active past approved retention |
 
-### 21.8. Mẫu báo cáo kết quả
+### 21.8. Result Report Template
 
 ```text
 Project / Region / DataWorks workspace:
@@ -1083,61 +1083,59 @@ Costs by compute, storage, downloads, DataWorks and OSS:
 Incidents or blockers / go-no-go for Production:
 ```
 
-Không nộp raw payment/customer PII, AccessKeys, database passwords hoặc signed OSS URLs. Tất cả ảnh/chụp màn hình cần che dữ liệu nhận dạng. Cleanup tables/partitions chỉ khi chủ dữ liệu xác nhận không còn dữ liệu cần giữ và không có báo cáo phụ thuộc.
+Never submit raw payment/customer PII, AccessKeys, database passwords, or signed OSS URLs. Redact identifying data from all screenshots. Clean up tables/partitions only after the data owner confirms no dependent reports or retained data remain.
 
-## 22. Checklist Production: warehouse batch có thể vận hành
+## 22. Production Checklist: Operable Batch Warehouse
 
-- [ ] Đã xác định vì sao dùng **MaxCompute**, không đẩy OLTP query sang warehouse hoặc ngược lại.
-- [ ] Có danh sách nguồn RDS/PolarDB, OSS và hợp đồng định dạng/thời gian/retention.
-- [ ] Có owner và sơ đồ lineage **ODS → DWD → DWS → ADS**.
-- [ ] Mỗi bảng có grain, unique keys logic, business metric definitions và currency handling.
-- [ ] Tách event time/ingest time/processing time, đã chuẩn hóa timezone/business date.
-- [ ] Có `ds` partitioning hợp lý, không tạo partition per order/tenant quá nhỏ.
-- [ ] Các fact queries có partition predicates; không full scan thường xuyên.
-- [ ] ODS có event ID/source offsets, policy replay/CDC/late events và schema version.
-- [ ] `INSERT INTO` append và `INSERT OVERWRITE` được dùng đúng, có gate trước overwrite.
-- [ ] DWD có dedup và kiểm tra trường dữ liệu bắt buộc.
-- [ ] DWS/ADS reconciliation và checks chặn publish khi fail.
-- [ ] DataWorks workflow dùng **upstream dependencies** và **bizdate** đúng, không chỉ chạy theo giờ.
-- [ ] Rerun, backfill, correction có version/approval/cost limit và kiểm chứng trên Staging.
-- [ ] Tài nguyên/compute quota đáp ứng daily SLA và có alert quota wait/job duration.
-- [ ] DataWorks resource group có đường mạng vào source theo least privilege.
-- [ ] OSS external table dùng đúng Region, role ARN và file format/path; khi cần hiệu năng nhập internal.
-- [ ] MaxCompute RAM, project roles, DataWorks workspace permissions được tách biệt.
-- [ ] Có LabelSecurity/masking/download controls cho dữ liệu nhạy cảm.
-- [ ] Có lifecycle, backup/restore strategy, legal hold và audit hoạt động.
-- [ ] Có metric freshness/completeness/validity/uniqueness và báo cáo source reconciliation.
-- [ ] Có dashboard/BI serving layer phù hợp; không sử dụng MaxCompute batch trực tiếp cho từng request OLTP.
-- [ ] Có báo cáo billing compute/storage/download/DataWorks/OSS, phân loại owner và alerts.
-- [ ] Có runbook tình huống source thiếu, partition rỗng, SQL sai, late event, schema drift và quá hạn SLA.
+- [ ] Clearly justified **MaxCompute**, avoiding pushing OLTP queries to the warehouse or vice versa.
+- [ ] Documented RDS/PolarDB and OSS sources along with format, time, and retention contracts.
+- [ ] Defined owners and **ODS → DWD → DWS → ADS** lineage diagram.
+- [ ] Every table specifies grain, logical unique keys, business metric definitions, and currency rules.
+- [ ] Separated event time, ingest time, and processing time with normalized timezones/business dates.
+- [ ] Rational `ds` partitioning without tiny per-order/per-tenant partitions.
+- [ ] Fact queries include partition predicates; frequent full scans prevented.
+- [ ] ODS preserves event IDs/source offsets, replay/CDC/late-event policies, and schema versions.
+- [ ] `INSERT INTO` append and `INSERT OVERWRITE` applied appropriately with pre-overwrite gates.
+- [ ] DWD enforces deduplication and required-field validation.
+- [ ] DWS/ADS reconciliation and checks block publication on failure.
+- [ ] DataWorks workflows rely on **upstream dependencies** and exact **bizdate**, not clock offsets alone.
+- [ ] Reruns, backfills, and corrections carry versioning, approvals, cost caps, and Staging validation.
+- [ ] Compute quotas/resources meet daily SLAs with alerts on queue waits and job duration.
+- [ ] DataWorks resource groups reach sources over least-privilege network paths.
+- [ ] OSS external tables match Region, role ARN, and format/path; hot datasets imported to internal tables.
+- [ ] MaxCompute RAM, project roles, and DataWorks workspace permissions separated.
+- [ ] LabelSecurity/masking/download controls active for sensitive fields.
+- [ ] Lifecycle, backup/restore strategy, legal holds, and auditing operational.
+- [ ] Freshness/completeness/validity/uniqueness metrics and source reconciliation reports active.
+- [ ] Appropriate BI/dashboard serving layer in place; MaxCompute batch not hit directly per OLTP request.
+- [ ] Compute/storage/download/DataWorks/OSS billing tracked with owner attribution and alerts.
+- [ ] Runbooks ready for missing sources, empty partitions, bad SQL, late events, schema drift, and SLA misses.
 
-## 23. Nguồn tài liệu chính thức Alibaba Cloud tham khảo
+## 23. Official Alibaba Cloud Reference Documentation
 
-Các tài liệu được đối chiếu với sản phẩm năm **2026**; khi triển khai phải xác minh phiên bản, Region, table type, quota và quyền thực tế:
+References checked against **2026** product docs; always verify version, Region, table type, quotas, and permissions before deployment:
 
-- [MaxCompute — Overview of external tables](https://www.alibabacloud.com/help/en/maxcompute/overview-11) — internal/external compute, data warehouse và lakehouse.
+- [MaxCompute — Overview of external tables](https://www.alibabacloud.com/help/en/maxcompute/overview-11) — internal/external compute, data warehouse and lakehouse.
 - [MaxCompute — Storage overview](https://www.alibabacloud.com/help/en/maxcompute/user-guide/storage-overview) — managed columnar storage, storage/compute separation (09/2026).
-- [MaxCompute — Create and manage projects](https://www.alibabacloud.com/help/en/maxcompute/user-guide/manage-projects-in-the-new-maxcompute-console) — project setup, quyền và an toàn dữ liệu (10/2026).
-- [MaxCompute — CREATE TABLE](https://www.alibabacloud.com/help/en/maxcompute/create-table) — partitioned tables, clustering, CTAS và giới hạn (08/2026).
+- [MaxCompute — Create and manage projects](https://www.alibabacloud.com/help/en/maxcompute/user-guide/manage-projects-in-the-new-maxcompute-console) — project setup, permissions, and data safety (10/2026).
+- [MaxCompute — CREATE TABLE](https://www.alibabacloud.com/help/en/maxcompute/create-table) — partitioned tables, clustering, CTAS, and limits (08/2026).
 - [MaxCompute — Partition](https://www.alibabacloud.com/help/en/maxcompute/user-guide/partition) — partition pruning, multi-level partitions (09/2026).
-- [MaxCompute — INSERT INTO/INSERT OVERWRITE](https://www.alibabacloud.com/help/en/maxcompute/insert-or-update-data-into-a-table-or-a-static-partition) — append so với overwrite (09/2026).
-- [MaxCompute — Dynamic partitions](https://www.alibabacloud.com/help/en/maxcompute/insert-or-overwrite-data-into-dynamic-partitions) — phân vùng được resolve từ SELECT (10/2026).
-- [MaxCompute — VALUES](https://www.alibabacloud.com/help/en/maxcompute/values) — dữ liệu SQL lab nạp nhỏ (08/2026).
-- [MaxCompute — Window functions / ROW_NUMBER](https://www.alibabacloud.com/help/en/maxcompute/row-number) — khử trùng dựa trên partition key/order (06/2026).
-- [MaxCompute — Lifecycle](https://www.alibabacloud.com/help/en/maxcompute/user-guide/lifecycle) — retention theo LastModifiedTime (09/2026).
-- [MaxCompute — Manage lifecycle](https://www.alibabacloud.com/help/en/maxcompute/lifecycle-management-operations) — tác động khi partition/table hết hạn (09/2026).
+- [MaxCompute — INSERT INTO/INSERT OVERWRITE](https://www.alibabacloud.com/help/en/maxcompute/insert-or-update-data-into-a-table-or-a-static-partition) — append vs. overwrite (09/2026).
+- [MaxCompute — Dynamic partitions](https://www.alibabacloud.com/help/en/maxcompute/insert-or-overwrite-data-into-dynamic-partitions) — partitions resolved from SELECT (10/2026).
+- [MaxCompute — VALUES](https://www.alibabacloud.com/help/en/maxcompute/values) — small lab SQL data inserts (08/2026).
+- [MaxCompute — Window functions / ROW_NUMBER](https://www.alibabacloud.com/help/en/maxcompute/row-number) — deduplication by partition key/order (06/2026).
+- [MaxCompute — Lifecycle](https://www.alibabacloud.com/help/en/maxcompute/user-guide/lifecycle) — retention by LastModifiedTime (09/2026).
+- [MaxCompute — Manage lifecycle](https://www.alibabacloud.com/help/en/maxcompute/lifecycle-management-operations) — effects when partitions/tables expire (09/2026).
 - [MaxCompute — Data transfer using DataWorks](https://www.alibabacloud.com/help/en/maxcompute/use-dataworks-data-integration-to-run-data-synchronization-jobs) — batch/real-time integration (08/2026).
-- [MaxCompute — Data tunneling overview](https://www.alibabacloud.com/help/en/maxcompute/overview-of-dts) — standard Tunnel và Stream Tunnel (07/2026).
-- [MaxCompute — OSS external tables](https://www.alibabacloud.com/help/en/maxcompute/access-external-tables/) — SerDe/format, OSS Role, Region và 2 GB file limit (10/2026).
-- [MaxCompute — LOAD](https://www.alibabacloud.com/help/en/maxcompute/load-2) — LOAD INTO/OVERWRITE từ external data (09/2026).
-- [DataWorks — Scheduled workflow orchestration](https://www.alibabacloud.com/help/en/dataworks/user-guide/workflow) — DAG dependencies và lịch T+1 (09/2026).
+- [MaxCompute — Data tunneling overview](https://www.alibabacloud.com/help/en/maxcompute/overview-of-dts) — standard Tunnel and Stream Tunnel (07/2026).
+- [MaxCompute — OSS external tables](https://www.alibabacloud.com/help/en/maxcompute/access-external-tables/) — SerDe/formats, OSS Role, Region, and 2 GB file limit (10/2026).
+- [MaxCompute — LOAD](https://www.alibabacloud.com/help/en/maxcompute/load-2) — LOAD INTO/OVERWRITE from external data (09/2026).
+- [DataWorks — Scheduled workflow orchestration](https://www.alibabacloud.com/help/en/dataworks/user-guide/workflow) — DAG dependencies and T+1 schedules (09/2026).
 - [DataWorks — Scheduling parameter formats](https://www.alibabacloud.com/help/en/dataworks/user-guide/supported-formats-for-scheduling-parameters) — business date, scheduled time, syntax (10/2026).
-- [DataWorks — Configure scheduling parameters](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-and-use-scheduling-parameters) — placeholder mapping và validation (08/2026).
-- [MaxCompute — Permissions overview](https://www.alibabacloud.com/help/en/maxcompute/user-guide/permissions) — RAM user/role, project ACL/policy và Download controls (07/2026).
-- [MaxCompute — LabelSecurity](https://www.alibabacloud.com/help/en/maxcompute/user-guide/label-based-access-control) — dữ liệu nhạy cảm và level-based access (05/2026).
-- [MaxCompute — Billing methods](https://www.alibabacloud.com/help/en/maxcompute/overview-price) — compute/storage/download và backup retention (10/2026).
+- [DataWorks — Configure scheduling parameters](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-and-use-scheduling-parameters) — placeholder mapping and validation (08/2026).
+- [MaxCompute — Permissions overview](https://www.alibabacloud.com/help/en/maxcompute/user-guide/permissions) — RAM users/roles, project ACL/policy, and Download controls (07/2026).
+- [MaxCompute — LabelSecurity](https://www.alibabacloud.com/help/en/maxcompute/user-guide/label-based-access-control) — sensitive data and level-based access (05/2026).
+- [MaxCompute — Billing methods](https://www.alibabacloud.com/help/en/maxcompute/overview-price) — compute/storage/download and backup retention (10/2026).
 - [DataWorks — Batch synchronization concepts](https://www.alibabacloud.com/help/en/dataworks/user-guide/supported-data-source-types-and-read-and-write-operations) — source types, periodic/incremental batch, CDC (10/2026).
 
-**Kết luận:** MaxCompute phù hợp làm nền tảng **xử lý phân tích theo lô** và lưu kho dữ liệu lớn trên Alibaba Cloud; DataWorks điều phối ingestion và DAG, còn các hệ OLTP/serving giữ trách nhiệm riêng. Một thiết kế tốt phải kết hợp **partition pruning, SQL đúng grain, idempotent rerun, data quality gates, security và FinOps**. Không triển khai câu lệnh overwrite/drop trong Production nếu chưa có nguồn dữ liệu đầy đủ, bản kiểm tra chất lượng và phê duyệt theo quy trình.
-
-
+**Conclusion:** MaxCompute serves effectively as a **batch analytical processing** and large-scale data warehousing platform on Alibaba Cloud, while DataWorks orchestrates ingestion and DAGs, and OLTP/serving systems retain their specialized responsibilities. A sound design pairs **partition pruning, grain-accurate SQL, idempotent reruns, data quality gates, security, and FinOps**. Never run overwrite or drop statements in Production without verified complete inputs, passing quality checks, and formal change approval.

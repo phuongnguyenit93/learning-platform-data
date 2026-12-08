@@ -1,29 +1,29 @@
-# Đối tượng cấu hình có kiểu và kiểm tra tính hợp lệ
+# Typed Configuration Objects and Validation
 
-Khi học **Dependency Injection (DI)**, ta thường bắt đầu bằng constructor injection: lớp nghiệp vụ nhận dependency qua constructor, còn **composition root** tạo và nối các đối tượng. Tuy nhiên, ở ứng dụng thực tế, composition root còn phải quyết định **nên tạo triển khai nào, với thông số gì**. Những thông số ấy có thể đến từ biến môi trường, tham số dòng lệnh, tệp cấu hình hoặc một hệ thống quản lý cấu hình. Nếu truyền trực tiếp các chuỗi thô này đi khắp ứng dụng, việc kiểm tra sai sót và hiểu ý nghĩa của từng giá trị sẽ trở nên khó khăn.
+When learning **Dependency Injection (DI)**, we usually start with constructor injection: a business class receives its dependencies through its constructor, while the **composition root** creates and wires the objects together. In real-world applications, however, the composition root must also decide **which implementation to create and with what parameters**. Those parameters may come from environment variables, command-line arguments, configuration files, or a configuration management system. Passing these raw strings directly throughout the application makes error checking and understanding each value's meaning difficult.
 
-**Đối tượng cấu hình có kiểu** (*typed configuration object*) giúp chuyển dữ liệu đầu vào chưa đáng tin cậy thành một mô hình Java có ý nghĩa: thời gian chờ là `Duration`, endpoint là `URI`, chế độ hoạt động là `enum`, số lần thử là `int` đã được giới hạn. Sau khi kiểm tra hợp lệ, mã lắp ghép có thể sử dụng các giá trị ấy để tạo adapter mà không cần diễn giải lại chuỗi cấu hình ở nhiều nơi.
+A **typed configuration object** converts untrusted input data into a meaningful Java model: timeouts become `Duration`, endpoints become `URI`, operating modes become `enum`, and retry counts become bounded `int` values. Once validated, the assembly code can use those values to construct adapters without re-interpreting configuration strings in multiple places.
 
-Bài thuộc chương **Cấu hình lắp ghép** trong module **DEPENDENCY_INJECTION**. Ta tập trung vào việc **đọc → chuyển kiểu → kiểm tra → lắp ghép** bằng Java thuần, tách cấu hình vận hành khỏi logic nghiệp vụ, rồi liên hệ với scope, vòng đời và các cơ chế cấu hình do DI container cung cấp.
+This lesson belongs to the **Composition Configuration** chapter in the **DEPENDENCY_INJECTION** module. We focus on **reading → type conversion → validation → composition** in plain Java, separating operational configuration from business logic, and then connecting this to scope, lifecycle, and the configuration mechanisms provided by a DI container.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao không nên đưa `Map<String, String>`, `System.getenv()` hoặc các chuỗi cấu hình rải rác vào lớp nghiệp vụ.
-- Thiết kế đối tượng cấu hình **có kiểu, bất biến và có bất biến hợp lệ** (*invariants*) để biểu diễn nhu cầu khởi động.
-- Phân biệt **kiểm tra cú pháp**, **chuyển kiểu**, **kiểm tra miền giá trị** và **kiểm tra điều kiện liên trường**.
-- Xác định giá trị nào được phép có **mặc định rõ ràng**, giá trị nào bắt buộc và khi nào phải **fail fast**.
-- Dùng cấu hình đã xác thực tại composition root để lựa chọn và tạo dependency qua constructor injection.
-- Không làm lộ thông tin bí mật khi thông báo lỗi, ghi log hoặc hiển thị cấu hình.
-- Kiểm thử parser, validator và wiring độc lập với DI container, sau đó biết những gì vẫn cần kiểm thử tích hợp.
+- Explain why you should not pass `Map<String, String>`, `System.getenv()`, or scattered configuration strings into business classes.
+- Design **typed, immutable configuration objects with enforced invariants** to represent startup requirements.
+- Distinguish **syntax validation**, **type conversion**, **range validation**, and **cross-field validation**.
+- Determine which values may have **explicit defaults**, which are required, and when to **fail fast**.
+- Use validated configuration at the composition root to select and create dependencies via constructor injection.
+- Avoid leaking secrets in error messages, logs, or configuration displays.
+- Test parsers, validators, and wiring independently of any DI container, and understand what still requires integration testing.
 
-## 2. Vì sao cấu hình thô là một dependency khó kiểm soát?
+## 2. Why Is Raw Configuration a Hard-to-Control Dependency?
 
-Xem một lớp nghiệp vụ trực tiếp đọc môi trường:
+Look at a business class reading the environment directly:
 
 ```java
-// Minh họa anti-pattern; RemoteNotifier là adapter giả định.
+// Anti-pattern illustration; RemoteNotifier is a hypothetical adapter.
 final class RegistrationService {
     void register(String email) {
         String mode = System.getenv("NOTIFY_MODE");
@@ -33,36 +33,36 @@ final class RegistrationService {
         if ("remote".equals(mode)) {
             new RemoteNotifier(endpoint, timeout).send(email);
         }
-        // Các quy tắc đăng ký khác...
+        // Other registration rules...
     }
 }
 ```
 
-Ở đây có nhiều vấn đề độc lập:
+There are several independent problems here:
 
-1. **Trộn trách nhiệm:** `RegistrationService` vừa làm nghiệp vụ, vừa biết tên biến môi trường, chọn adapter và chuyển chuỗi thời gian chờ thành số.
-2. **Lỗi xuất hiện muộn:** một giá trị timeout không hợp lệ có thể chỉ bị phát hiện khi người dùng đầu tiên đăng ký, thay vì lúc khởi động ứng dụng.
-3. **Không rõ đơn vị:** giá trị `"2500"` là 2.500 mili giây, giây hay một đơn vị khác? Kiểu `int` không nói lên điều đó.
-4. **Khó phân biệt thiếu và sai:** `null` có thể gây lỗi parse; một chế độ gõ sai có thể khiến service âm thầm không gửi gì.
-5. **Khó kiểm thử:** test nghiệp vụ phải điều khiển môi trường hoặc thay mã khởi tạo, thay vì truyền test double đơn giản.
-6. **Quyền sở hữu bị phân tán:** nếu adapter có socket hoặc thread, tạo nó mỗi lần đăng ký khiến vòng đời và cleanup khó quản lý.
+1. **Mixed responsibilities:** `RegistrationService` handles business logic, knows environment variable names, chooses the adapter, and converts the timeout string into a number.
+2. **Errors appear late:** an invalid timeout value might only be discovered when the first user registers, rather than at application startup.
+3. **Unclear units:** is `"2500"` 2,500 milliseconds, seconds, or something else? The `int` type does not say.
+4. **Hard to distinguish missing from invalid:** `null` can cause a parse failure; a mistyped mode can cause the service to silently send nothing.
+5. **Hard to test:** business tests must manipulate environment state or replace instantiation code instead of passing a simple test double.
+6. **Scattered ownership:** if the adapter holds sockets or threads, creating it on every registration makes lifecycle and cleanup hard to manage.
 
-Thay vì vậy, hãy tách trách nhiệm:
+Instead, separate responsibilities:
 
 ```text
-Nguồn cấu hình thô
-    -> bộ đọc / parser / validator
-    -> đối tượng cấu hình có kiểu, hợp lệ
-    -> composition root lựa chọn và tạo adapter
-    -> constructor injection vào service nghiệp vụ
-    -> service chỉ sử dụng hợp đồng
+Raw configuration source
+    -> reader / parser / validator
+    -> typed, valid configuration object
+    -> composition root selects and creates adapter
+    -> constructor injection into business service
+    -> service uses only the contract
 ```
 
-**Lưu ý:** việc một lớp đọc `System.getenv()` không tự động sai. Nó hợp lý ở **ranh giới bootstrap/configuration**. Vấn đề là để các quyết định về môi trường **lan vào lớp sử dụng dependency** và phải được thực hiện lặp lại mỗi khi xử lý nghiệp vụ.
+**Note:** a class reading `System.getenv()` is not automatically wrong. It makes sense at the **bootstrap/configuration boundary**. The problem is letting environment decisions **leak into the dependency consumer** and repeat on every business operation.
 
-## 3. Cấu hình có kiểu giải quyết được điều gì?
+## 3. What Does Typed Configuration Solve?
 
-Một cấu hình thô thường trông như sau:
+A raw configuration typically looks like this:
 
 ```text
 mode=remote
@@ -71,138 +71,138 @@ timeout-ms=2500
 max-attempts=2
 ```
 
-Sau bước parse/validate, ta mong có một đối tượng mang ý nghĩa rõ:
+After parsing and validation, we want an object with clear meaning:
 
 ```java
-// Phác họa API; các lớp hoàn chỉnh nằm trong ví dụ ở mục 7.
+// API sketch; complete classes are in the example in Section 7.
 enum NotifyMode { CONSOLE, REMOTE }
 
 final class RemoteSettings {
     final java.net.URI endpoint;
     final java.time.Duration timeout;
     final int maxAttempts;
-    // Credential được lưu kín và không in ra log.
+    // Credentials are kept private and never printed to logs.
 }
 ```
 
-So sánh:
+Comparison:
 
-| Cấu hình thô | Cấu hình có kiểu | Lợi ích |
+| Raw Configuration | Typed Configuration | Benefit |
 | --- | --- | --- |
-| `"remote"` | `NotifyMode.REMOTE` | Chỉ có những mode được khai báo; dễ phát hiện giá trị không biết |
-| `"https://..."` | `URI endpoint` | Parse một lần, kiểm tra scheme/host và quy tắc bảo mật |
-| `"2500"` | `Duration.ofMillis(2500)` | Đơn vị được thể hiện tường minh |
-| `"2"` | `int maxAttempts` đã giới hạn | Không tiếp tục mang theo chuỗi không hợp lệ |
-| Thiếu token | Lỗi khởi động có thông báo an toàn | Không tạo adapter remote chưa đủ thông tin |
+| `"remote"` | `NotifyMode.REMOTE` | Only declared modes exist; unknown values are easily caught |
+| `"https://..."` | `URI endpoint` | Parsed once, scheme/host and security rules checked |
+| `"2500"` | `Duration.ofMillis(2500)` | Units are explicitly represented |
+| `"2"` | Bounded `int maxAttempts` | Invalid strings are not carried further |
+| Missing token | Startup error with safe message | Does not build an incomplete remote adapter |
 
-Một kiểu dữ liệu chỉ có giá trị nếu **constructor/factory kiểm tra các bất biến cần thiết**. Đặt tên lớp `ValidatedConfig` nhưng cho phép tạo nó với endpoint HTTP không an toàn, timeout âm hoặc tổ hợp trường vô nghĩa thì chưa giải quyết được bài toán.
+A data type is only valuable if its **constructor/factory enforces the necessary invariants**. Naming a class `ValidatedConfig` while allowing it to be constructed with an insecure HTTP endpoint, a negative timeout, or a nonsensical field combination does not solve the problem.
 
-### 3.1. Bất biến (*immutable*) và hợp lệ (*valid*) là hai thuộc tính khác nhau
+### 3.1. Immutability and Validity Are Two Different Properties
 
-- **Bất biến:** trạng thái cấu hình không bị thay đổi sau khi tạo. Các trường `private final` và không có setter là một cách thực hiện đối với những giá trị bất biến.
-- **Hợp lệ:** trạng thái thỏa mọi điều kiện mà ứng dụng yêu cầu. Một object `final` vẫn có thể chứa `timeout = -1` nếu không kiểm tra.
+- **Immutable:** configuration state cannot be changed after creation. `private final` fields and no setters are one way to achieve this for immutable values.
+- **Valid:** state satisfies all conditions required by the application. A `final` object can still hold `timeout = -1` if unchecked.
 
-Hai thuộc tính nên đi cùng nhau để composition root có thể tin rằng một object đã xác thực **không đổi ý nghĩa giữa lúc kiểm tra và lúc lắp ghép**.
+Both properties should go together so the composition root can trust that a validated object **does not change meaning between validation and assembly**.
 
-Nhưng `final` chỉ khóa **tham chiếu**, không biến một `Map` hay `List` mutable thành immutable. Nếu cấu hình chứa collection, hãy cân nhắc tạo bản sao phòng vệ bằng `List.copyOf(...)`/`Map.copyOf(...)` và không trả ra collection mutable bên trong.
+However, `final` locks only the **reference**; it does not turn a mutable `Map` or `List` into an immutable one. If configuration contains collections, consider making defensive copies with `List.copyOf(...)`/`Map.copyOf(...)` and never returning internal mutable collections.
 
-### 3.2. Không biến mọi chuỗi thành một kiểu riêng
+### 3.2. Do Not Turn Every String into Its Own Type
 
-Không nhất thiết tạo class mới cho từng tham số. `Duration`, `URI`, `enum` và kiểu số chuẩn đã cung cấp nhiều ý nghĩa. Một value object chuyên biệt chỉ nên thêm khi nó bảo vệ một khái niệm hoặc bất biến quan trọng, chẳng hạn `PositivePort`, `RetryPolicySettings` hoặc `RemoteEndpoint`.
+It is not necessary to create a new class for every single parameter. `Duration`, `URI`, `enum`, and standard numeric types already convey rich meaning. A dedicated value object should only be added when it protects an important concept or invariant, such as `PositivePort`, `RetryPolicySettings`, or `RemoteEndpoint`.
 
-Đích đến là **giảm số trạng thái cấu hình vô nghĩa**, không phải tăng lớp/annotation bằng mọi giá.
+The goal is to **reduce invalid configuration states**, not to multiply classes or annotations at all costs.
 
-## 4. Bốn tầng kiểm tra cấu hình
+## 4. Four Layers of Configuration Validation
 
-Hãy tách các bước kiểm tra để thông báo lỗi đúng nguyên nhân:
+Separate validation steps so error messages pinpoint the right root cause:
 
-| Tầng | Ví dụ | Nếu sai thì nên làm gì? |
+| Layer | Examples | What Should Happen if Invalid? |
 | --- | --- | --- |
-| **Cú pháp/định dạng** | Flag phải là `--key=value`, không lặp key, không có key lạ | Báo cấu hình không hợp lệ; không âm thầm bỏ qua |
-| **Chuyển kiểu** | `"2500"` → `int` → `Duration`; chuỗi URL → `URI` | Báo lỗi parse với tên trường; không sử dụng giá trị hỏng |
-| **Miền giá trị** | Timeout phải lớn hơn 0 và không vượt ngưỡng; số lần thử trong khoảng cho phép | Báo lỗi điều kiện, không dựa vào thư viện ngoài xử lý ngẫu nhiên |
-| **Điều kiện liên trường** | Mode remote cần endpoint HTTPS và token; mode console không chấp nhận cấu hình remote | Từ chối tổ hợp vô nghĩa hoặc nguy hiểm |
+| **Syntax/format** | Flags must be `--key=value`, no duplicate keys, no unknown keys | Report invalid configuration; do not silently ignore |
+| **Type conversion** | `"2500"` → `int` → `Duration`; URL string → `URI` | Report parse error with field name; do not use corrupted value |
+| **Value range** | Timeout must be > 0 and within threshold; attempt count within allowed range | Report constraint error instead of relying on external libraries to fail arbitrarily |
+| **Cross-field conditions** | Remote mode requires HTTPS endpoint and token; console mode rejects remote settings | Reject nonsensical or dangerous combinations |
 
-Ta có thể hình dung:
+We can visualize this as:
 
 ```mermaid
 flowchart TD
-    Raw["Nguồn thô: args / env / file"]
-    Syntax{"Đúng cú pháp?"}
-    Convert{"Chuyển kiểu được?"}
-    Range{"Giá trị hợp lệ?"}
-    Cross{"Các trường tương thích?"}
-    Typed["AppConfig bất biến, hợp lệ"]
-    Compose["Composition root lắp graph"]
-    Err["Fail fast với lỗi cấu hình an toàn"]
+    Raw["Raw source: args / env / file"]
+    Syntax{"Valid syntax?"}
+    Convert{"Convertible to types?"}
+    Range{"Values within bounds?"}
+    Cross{"Fields compatible?"}
+    Typed["Immutable, valid AppConfig"]
+    Compose["Composition root wires graph"]
+    Err["Fail fast with safe config error"]
 
     Raw --> Syntax
-    Syntax -->|"Không"| Err
-    Syntax -->|"Có"| Convert
-    Convert -->|"Không"| Err
-    Convert -->|"Có"| Range
-    Range -->|"Không"| Err
-    Range -->|"Có"| Cross
-    Cross -->|"Không"| Err
-    Cross -->|"Có"| Typed
+    Syntax -->|"No"| Err
+    Syntax -->|"Yes"| Convert
+    Convert -->|"No"| Err
+    Convert -->|"Yes"| Range
+    Range -->|"No"| Err
+    Range -->|"Yes"| Cross
+    Cross -->|"No"| Err
+    Cross -->|"Yes"| Typed
     Typed --> Compose
 ```
 
-Đây là **chuỗi trách nhiệm logic**. Trong code, các điều kiện có thể nằm trong một parser và constructor/factory của value object, miễn là dễ theo dõi và mọi đường tạo object đều được bảo vệ.
+This is a **logical chain of responsibility**. In code, conditions can live inside a parser and value object constructors/factories, as long as they are easy to follow and every path creating the object is guarded.
 
-### 4.1. Tránh kiểm tra trùng lặp và bỏ sót
+### 4.1. Avoid Duplicate or Missing Checks
 
-Một cách phân công phổ biến:
+A common division of responsibility:
 
-- **Parser/loader** chịu trách nhiệm hiểu định dạng đầu vào, key được hỗ trợ, báo lỗi parse và chuyển sang kiểu Java.
-- **Typed config/value object** chịu trách nhiệm giữ **bất biến nội tại** của nó: timeout dương, URL đúng chính sách, số lần thử trong khoảng.
-- **Config tổng hợp** chịu trách nhiệm về **điều kiện liên trường**: mode remote phải có remote settings; mode console không được mang tùy chọn remote.
-- **Composition root** dùng giá trị đã hợp lệ để chọn adapter và lắp ghép object graph. Nó không cần parse lại chuỗi hay sửa “ngầm” dữ liệu cấu hình.
+- **Parser/loader** is responsible for understanding the input format, supported keys, reporting parse errors, and converting to Java types.
+- **Typed config/value object** is responsible for preserving its **intrinsic invariants**: positive timeout, policy-compliant URL, attempts within range.
+- **Composite config** is responsible for **cross-field conditions**: remote mode must have remote settings; console mode must not carry remote options.
+- **Composition root** uses validated values to select adapters and wire the object graph. It does not need to re-parse strings or "silently" fix configuration data.
 
-Một số quy tắc cần được kiểm tra thêm khi adapter bắt đầu hoạt động, ví dụ endpoint có thật sự truy cập được, credential có được chấp nhận hay chứng chỉ TLS có hợp lệ không. Đó là **kiểm thử kết nối/readiness** ở ranh giới vận hành, không phải tính hợp lệ cú pháp của `URI`. Đừng đánh đồng “configuration valid” với “remote service healthy”.
+Some rules must be checked further when the adapter starts operating, such as whether the endpoint is actually reachable, credentials are accepted, or TLS certificates are valid. That is a **connectivity/readiness check** at the operational boundary, not `URI` syntax validity. Do not equate "configuration valid" with "remote service healthy."
 
-## 5. Giá trị mặc định phải có phạm vi rõ ràng
+## 5. Default Values Must Have Clear Scope
 
-Cho phép default phù hợp khi thiếu tham số **là một quyết định thiết kế**, không phải phép chữa mọi lỗi.
+Allowing sensible defaults when parameters are omitted **is a design decision**, not a cure-all for errors.
 
-| Trường hợp | Cách xử lý có chủ đích |
+| Case | Intentional Handling |
 | --- | --- |
-| Không chỉ định mode trong công cụ học tập | Dùng `CONSOLE` nếu đã công bố đó là default |
-| Chỉ định `--mode=remtoe` (gõ sai) | Báo lỗi; không chuyển sang console |
-| Mode remote nhưng thiếu endpoint | Báo lỗi; không đoán một URL |
-| Mode remote nhưng thiếu credential bắt buộc | Báo lỗi; không tạo adapter “giả gửi thành công” |
-| Mode console nhưng kèm `--endpoint` | Báo lỗi cấu hình mâu thuẫn hoặc bị bỏ quên |
-| Có timeout hợp lệ nhưng lớn hơn giới hạn cho phép | Báo lỗi miền giá trị |
-| Không chỉ định timeout trong remote mode | Có thể dùng default đã công bố, ví dụ 2 giây |
+| Mode omitted in a learning tool | Use `CONSOLE` if documented as the default |
+| `--mode=remtoe` specified (typo) | Report error; do not fall back to console |
+| Remote mode without endpoint | Report error; do not guess a URL |
+| Remote mode without required credential | Report error; do not create a "pretend success" adapter |
+| Console mode with `--endpoint` | Report conflicting or leftover configuration error |
+| Valid timeout exceeding allowed limit | Report range error |
+| Timeout omitted in remote mode | May use documented default, e.g., 2 seconds |
 
-Đừng dùng các mẫu như `catch (Exception) { return defaultConfig(); }`. Chúng biến lỗi cấu hình thành một cách chạy khác mà người vận hành không hề yêu cầu.
+Do not use patterns like `catch (Exception) { return defaultConfig(); }`. They turn configuration errors into an execution mode the operator never asked for.
 
-Một số tùy chọn **không có default an toàn**: tên database production, credential thanh toán, tenant ID hoặc nơi ghi dữ liệu bền vững. Thiếu chúng cần được phát hiện sớm. Một default dùng cho local/dev chưa chắc được phép trong production.
+Some options **have no safe default**: production database names, payment credentials, tenant IDs, or durable storage targets. Their absence must be caught early. A default suitable for local/dev is not necessarily permissible in production.
 
-## 6. Bảo vệ bí mật ngay từ ranh giới cấu hình
+## 6. Protecting Secrets at the Configuration Boundary
 
-Credential, token và secret thường được cấp qua biến môi trường hoặc secret manager. Dù nguồn là gì, chúng vẫn là **dữ liệu nhạy cảm**. Typed config không tự tạo bảo mật; cách sử dụng mới quyết định rủi ro:
+Credentials, tokens, and secrets are often supplied via environment variables or a secret manager. Regardless of source, they are **sensitive data**. Typed config does not create security on its own; how it is used determines the risk:
 
-- Không ghi `System.getenv()` toàn bộ vào log, không log đối tượng config bằng `toString()` tự động nếu nó chứa secret.
-- Không đưa token vào thông báo exception, query string URL hoặc ví dụ lệnh CLI thật: command line có thể xuất hiện trong lịch sử shell và thông tin tiến trình.
-- Tách **tên cấu hình** được phép hiển thị khỏi **giá trị bí mật**; ví dụ lỗi “APP_NOTIFY_TOKEN is required” không tiết lộ token.
-- Chỉ truyền secret đến adapter **thực sự cần** nó, không tiêm `AppConfig` chứa mọi secret vào mọi service.
-- Với triển khai thực, cần tính đến thời hạn token, rotation, quyền truy cập, TLS và chính sách quản lý secret của môi trường.
+- Do not log all of `System.getenv()`, and do not log a config object via an auto-generated `toString()` if it contains secrets.
+- Do not include tokens in exception messages, URL query strings, or real CLI command examples: command lines can appear in shell history and process listings.
+- Separate **displayable config key names** from **secret values**; e.g., an error `"APP_NOTIFY_TOKEN is required"` does not reveal the token.
+- Pass secrets only to the adapter that **actually needs** them; do not inject an `AppConfig` containing every secret into every service.
+- In real deployments, account for token expiration, rotation, access permissions, TLS, and environment secret-management policies.
 
-Trong Java, `String` là bất biến nhưng nội dung secret có thể còn trong bộ nhớ cho tới khi JVM thu hồi. Đổi sang `char[]` không tự động giải quyết bài toán nếu các thư viện downstream vẫn cần `String`. Hãy dựa vào mô hình đe dọa và API secret manager phù hợp thay vì coi một kiểu dữ liệu là đủ bảo vệ.
+In Java, `String` is immutable, and secret contents may remain in memory until reclaimed by the JVM. Switching to `char[]` does not automatically solve this if downstream libraries still require `String`. Rely on your threat model and appropriate secret manager APIs rather than treating a data type alone as sufficient protection.
 
-## 7. Ví dụ Java thuần: parse, kiểm tra và lắp ghép
+## 7. Plain Java Example: Parse, Validate, and Assemble
 
-Ta xây dựng ứng dụng minh họa gửi thông báo chào mừng khi đăng ký. Có hai cách cung cấp `WelcomeNotifier`:
+We will build a demo application that sends welcome notifications upon registration. There are two ways to provide `WelcomeNotifier`:
 
-- **CONSOLE:** in một thông báo ra console. Đây là **mặc định được phép của bài học**, không phải mặc định production.
-- **REMOTE:** cần endpoint HTTPS, timeout, số lần thử và token. Trong bản demo, adapter remote **chỉ mô phỏng lệnh gửi**, không mở network và không dùng token để xác thực thực tế.
+- **CONSOLE:** prints a message to the console. This is an **allowed default for this lesson**, not a production default.
+- **REMOTE:** requires an HTTPS endpoint, timeout, retry count, and token. In this demo, the remote adapter **only simulates sending**; it does not open network connections or actually authenticate with the token.
 
-`RegistrationService` chỉ biết hợp đồng `WelcomeNotifier`. Toàn bộ công việc đọc và xác thực cấu hình nằm ở `ConfigLoader` và đối tượng có kiểu; việc chọn implementation nằm trong `compose(...)`.
+`RegistrationService` knows only the `WelcomeNotifier` contract. All configuration reading and validation live in `ConfigLoader` and typed objects; implementation selection lives in `compose(...)`.
 
-### 7.1. Chương trình `Main.java` đầy đủ
+### 7.1. Complete `Main.java` Program
 
-Ví dụ sử dụng JDK 11 trở lên và có thể lưu thành **một tệp `Main.java`**:
+This example uses **JDK 11 or higher** and can be saved as **a single `Main.java` file**:
 
 ```java
 import java.net.URI;
@@ -217,7 +217,7 @@ public class Main {
         CONSOLE, REMOTE
     }
 
-    // Value object cho cấu hình của adapter remote.
+    // Value object for remote adapter configuration.
     static final class RemoteSettings {
         final URI endpoint;
         final Duration timeout;
@@ -232,7 +232,7 @@ public class Main {
             Objects.requireNonNull(endpoint, "endpoint");
             Objects.requireNonNull(timeout, "timeout");
 
-            // Chỉ nhận URL HTTPS có host, không kèm credential/query.
+            // Accept only HTTPS URLs with a host, without credentials or query.
             if (!"https".equalsIgnoreCase(endpoint.getScheme())
                     || endpoint.getHost() == null
                     || endpoint.getUserInfo() != null
@@ -263,10 +263,10 @@ public class Main {
             this.apiToken = apiToken;
         }
 
-        // Không tạo toString() in các trường chứa secret.
+        // Do not generate toString() printing fields containing secrets.
     }
 
-    // Cấu hình tổng hợp: remote settings chỉ có ở mode REMOTE.
+    // Composite configuration: remote settings exist only in REMOTE mode.
     static final class AppConfig {
         final NotifyMode mode;
         final RemoteSettings remote;
@@ -291,7 +291,7 @@ public class Main {
         }
     }
 
-    // Ranh giới chuyển cấu hình thô sang đối tượng có kiểu.
+    // Boundary converting raw configuration into typed objects.
     static final class ConfigLoader {
         private static final Set<String> ALLOWED_KEYS = Set.of(
                 "mode", "endpoint", "timeout-ms", "max-attempts");
@@ -326,7 +326,7 @@ public class Main {
 
             String mode = options.getOrDefault("mode", "console");
             if ("console".equals(mode)) {
-                // Không lặng lẽ bỏ qua lựa chọn remote.
+                // Do not silently ignore remote options.
                 if (options.containsKey("endpoint")
                         || options.containsKey("timeout-ms")
                         || options.containsKey("max-attempts")) {
@@ -350,7 +350,7 @@ public class Main {
             try {
                 endpoint = URI.create(rawEndpoint);
             } catch (IllegalArgumentException invalidUri) {
-                // Không đưa URL nguyên văn vào thông báo.
+                // Do not include the verbatim URL in the message.
                 throw new IllegalArgumentException(
                         "endpoint must be a valid HTTPS URL");
             }
@@ -379,7 +379,7 @@ public class Main {
         }
     }
 
-    // Hợp đồng được lớp nghiệp vụ sử dụng.
+    // Contract used by the business class.
     interface WelcomeNotifier {
         void sendWelcome(String email);
     }
@@ -391,7 +391,7 @@ public class Main {
         }
     }
 
-    // Adapter giả lập; KHÔNG kết nối mạng hoặc gửi thông báo thật.
+    // Simulated adapter; DOES NOT connect to network or send real notifications.
     static final class SimulatedRemoteWelcomeNotifier
             implements WelcomeNotifier {
         private final RemoteSettings settings;
@@ -402,14 +402,14 @@ public class Main {
 
         @Override
         public void sendWelcome(String email) {
-            // Chỉ mô phỏng cách sử dụng config, không in token.
+            // Only simulates using config, without printing the token.
             System.out.println(
                     "Simulated remote welcome via "
                     + settings.endpoint.getHost());
         }
     }
 
-    // Business service: không đọc args/env, không chọn implementation.
+    // Business service: does not read args/env, does not choose implementation.
     static final class RegistrationService {
         private final WelcomeNotifier notifier;
 
@@ -435,7 +435,7 @@ public class Main {
         }
     }
 
-    // Composition root: chọn và tiêm adapter từ config đã hợp lệ.
+    // Composition root: selects and injects adapter from validated config.
     static Application compose(AppConfig config) {
         Objects.requireNonNull(config, "config");
         WelcomeNotifier notifier;
@@ -454,7 +454,7 @@ public class Main {
         return new Application(new RegistrationService(notifier));
     }
 
-    // Các phép kiểm tra thuần Java, không cần mở network.
+    // Plain Java checks, no network required.
     static void runChecks() {
         AppConfig defaultConfig =
                 ConfigLoader.load(new String[0], Map.of());
@@ -521,14 +521,14 @@ public class Main {
 }
 ```
 
-Chạy với **JDK 11 trở lên**:
+Run with **JDK 11 or higher**:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến khi không truyền option:
+Expected output when no options are passed:
 
 ```text
 Selected mode: CONSOLE
@@ -536,13 +536,13 @@ Console welcome for learner@example.test
 Plain Java checks: PASS
 ```
 
-Trong chế độ remote, cần cung cấp biến môi trường `APP_NOTIFY_TOKEN` bằng cách quản lý secret phù hợp với hệ điều hành/môi trường, rồi chạy:
+In remote mode, provide the `APP_NOTIFY_TOKEN` environment variable using secret management suitable for your OS/environment, then run:
 
 ```bash
 java Main --mode=remote --endpoint=https://notify.example.test/api --timeout-ms=2500 --max-attempts=2
 ```
 
-Kết quả của adapter **mô phỏng**, khi token đã được cấp:
+Output of the **simulated** adapter when the token is provided:
 
 ```text
 Selected mode: REMOTE
@@ -550,18 +550,18 @@ Simulated remote welcome via notify.example.test
 Plain Java checks: PASS
 ```
 
-Không cần và **không nên** đặt token thật trực tiếp trên command line. Nếu chưa có `APP_NOTIFY_TOKEN`, chương trình sẽ báo lỗi cấu hình; nó **không** giả lập thành công bằng cách tự chuyển sang console. Ví dụ remote chỉ chứng minh **cấu hình và wiring**, không gửi request HTTPS hoặc xác thực token thật.
+There is no need—and you **should not**—put a real token directly on the command line. If `APP_NOTIFY_TOKEN` is missing, the program reports a configuration error; it **does not** simulate success by silently switching to console. The remote example proves only **configuration and wiring**; it does not send HTTPS requests or authenticate a real token.
 
-### 7.2. Quan sát các ranh giới đã tách
+### 7.2. Observing the Separated Boundaries
 
-1. **Nguồn thô:** `main` cung cấp `args` và `System.getenv()` cho `ConfigLoader`. Bộ loader có thể nhận `Map.of(...)` từ test nên không cần sửa biến môi trường của máy.
-2. **Chuyển kiểu:** mode được phân nhánh thành giá trị enum, endpoint thành `URI`, timeout thành `Duration`, số lần thử thành `int`.
-3. **Kiểm tra bất biến:** `RemoteSettings` giới hạn timeout 1–30.000 ms, max attempts 1–5, endpoint HTTPS hợp lệ và token khác rỗng.
-4. **Kiểm tra liên trường:** `AppConfig` chỉ cho phép mode `REMOTE` có remote settings; loader từ chối remote-only options khi ở mode `CONSOLE`.
-5. **Wiring:** `compose(...)` chỉ chọn `WelcomeNotifier`; `RegistrationService` nhận interface qua constructor, không biết chi tiết cấu hình.
-6. **Kiểm thử:** `runChecks()` thử một trường hợp hợp lệ, nhiều lỗi cấu hình, và dùng notifier giả để chứng minh service không phụ thuộc container hay adapter.
+1. **Raw sources:** `main` passes `args` and `System.getenv()` to `ConfigLoader`. The loader can accept `Map.of(...)` from tests, avoiding modifying the machine's environment variables.
+2. **Type conversion:** mode is dispatched into an enum value, endpoint into `URI`, timeout into `Duration`, and retry count into `int`.
+3. **Invariant validation:** `RemoteSettings` bounds timeout to 1–30,000 ms, max attempts to 1–5, requires a valid HTTPS endpoint, and requires a non-blank token.
+4. **Cross-field validation:** `AppConfig` permits remote settings only in `REMOTE` mode; the loader rejects remote-only options in `CONSOLE` mode.
+5. **Wiring:** `compose(...)` only selects `WelcomeNotifier`; `RegistrationService` receives the interface via constructor without knowing configuration details.
+6. **Testing:** `runChecks()` tests a valid case, multiple configuration errors, and uses a fake notifier to prove the service does not depend on a container or adapter.
 
-Sơ đồ phụ thuộc:
+Dependency diagram:
 
 ```mermaid
 flowchart TD
@@ -577,149 +577,149 @@ flowchart TD
     Sources --> Loader
     Loader -->|"parse & validate"| Typed
     Typed --> Root
-    Root -->|"chọn một"| Console
-    Root -->|"chọn một"| Remote
+    Root -->|"selects one"| Console
+    Root -->|"selects one"| Remote
     Console -.->|"implements"| Contract
     Remote -.->|"implements"| Contract
     Root -->|"inject"| Service
-    Service -->|"phụ thuộc mã nguồn"| Contract
+    Service -->|"source-code dependency"| Contract
 ```
 
-Trong ví dụ này, `AppConfig` và `RemoteSettings` là các lớp lồng nhau để mã tự chứa. Ở dự án thực, có thể tách thành package cấu hình và bootstrap. **Không nên tiêm toàn bộ `AppConfig` vào `RegistrationService`** chỉ để nó tự chọn adapter; điều đó sẽ kéo thông tin môi trường trở lại lớp nghiệp vụ.
+In this example, `AppConfig` and `RemoteSettings` are nested classes so the code is self-contained. In a real project, they can be separated into configuration and bootstrap packages. **Do not inject the entire `AppConfig` into `RegistrationService`** just to let it select its own adapter; that pulls environment information back into the business layer.
 
-## 8. Kiểm tra đúng thời điểm, tránh side effect lúc parse
+## 8. Validate at the Right Time, Avoiding Side Effects During Parsing
 
-Một ranh giới cấu hình tốt có thể được **parse và kiểm tra mà chưa mở tài nguyên bên ngoài**:
+A good configuration boundary can be **parsed and validated without opening external resources**:
 
 ```text
-1. Đọc cấu hình từ nguồn
-2. Parse và xác thực object cấu hình
-3. Chọn và tạo các dependency
-4. Lắp ghép object graph
-5. Nếu cần, start kết nối/listener và kiểm tra readiness
-6. Chạy nghiệp vụ
-7. Shutdown và đóng tài nguyên theo ownership
+1. Read configuration from sources
+2. Parse and validate configuration objects
+3. Select and create dependencies
+4. Assemble the object graph
+5. If needed, start connections/listeners and check readiness
+6. Run business logic
+7. Shutdown and close resources according to ownership
 ```
 
-Nếu loader tự kết nối database, đăng ký message consumer hoặc gửi yêu cầu mạng chỉ để kiểm tra một URL có đúng định dạng hay không, ta đã trộn **kiểm tra cấu hình** với **kích hoạt hiệu ứng vận hành**. Khi một bước phía sau thất bại, tài nguyên mở sớm cần được thu dọn và lỗi khó phân loại hơn.
+If a loader connects to a database, registers a message consumer, or makes a network call just to check if a URL is properly formatted, we have mixed **configuration validation** with **triggering operational side effects**. When a later step fails, prematurely opened resources must be cleaned up and failures become harder to classify.
 
-**Phân biệt ba mức “đúng”:**
+**Distinguish three levels of "correct":**
 
-- **Cấu hình hợp lệ về cấu trúc:** URL parse được, mode tồn tại, timeout và số lần thử trong khoảng.
-- **Có thể lắp graph:** adapter được chọn có đầy đủ dependency bắt buộc, không thiếu cấu hình hay binding.
-- **Dịch vụ thật sẵn sàng:** kết nối, xác thực, quyền truy cập, DNS/TLS, cơ sở dữ liệu và tài nguyên vận hành đang hoạt động.
+- **Structurally valid configuration:** URL parses, mode exists, timeout and attempts are in range.
+- **Composable graph:** the selected adapter has all required dependencies without missing config or bindings.
+- **Real service ready:** connections, authentication, permissions, DNS/TLS, databases, and operational resources are working.
 
-Mức thứ ba có thể chỉ kiểm tra khi startup hoặc theo health/readiness policy. Một URI HTTPS hợp lệ **không bảo đảm** host đó truy cập được. DI container cũng không tự cung cấp bảo đảm như vậy.
+The third level may only be checked at startup or under a health/readiness policy. A valid HTTPS URI **does not guarantee** that the host is reachable. Neither does a DI container provide such a guarantee on its own.
 
-## 9. Kiểm tra liên trường và các cấu hình mâu thuẫn
+## 9. Cross-Field Validation and Conflicting Configurations
 
-Nhiều lỗi nguy hiểm không phải là lỗi parse từng trường mà là **tổ hợp không hợp lệ**:
+Many dangerous bugs are not field-level parse errors, but **invalid combinations**:
 
-| Tổ hợp | Vì sao sai | Cách phát hiện |
+| Combination | Why It Is Wrong | How to Catch It |
 | --- | --- | --- |
-| `mode=remote` nhưng không có endpoint | Adapter không biết nơi kết nối | Bắt buộc endpoint trong remote mode |
-| `mode=remote` với URL HTTP | Không đạt chính sách yêu cầu HTTPS | Kiểm tra scheme/host ngay ở typed config |
-| `mode=remote` nhưng token rỗng | Thiếu thông tin xác thực bắt buộc | Từ chối tạo `RemoteSettings` |
-| `mode=console` nhưng có endpoint | Dấu hiệu cấu hình cũ/typo hoặc nhầm mode | Từ chối option không có ý nghĩa ở mode đó |
-| Timeout bằng 0 hoặc âm | Dễ gây hành vi timeout bất ngờ | Giới hạn `Duration` |
-| Số lần thử quá lớn | Có thể tạo tải hoặc vòng retry không kiểm soát | Chặn vượt ngưỡng cho phép |
-| Cấu hình lặp cùng key | Không rõ giá trị nào thắng | Từ chối lặp, không phụ thuộc thứ tự |
-| Key không biết | Dễ là typo trong pipeline triển khai | Báo lỗi thay vì bỏ qua âm thầm |
+| `mode=remote` without endpoint | Adapter does not know where to connect | Require endpoint in remote mode |
+| `mode=remote` with HTTP URL | Violates HTTPS policy requirement | Check scheme/host in typed config |
+| `mode=remote` with blank token | Missing required authentication | Reject creating `RemoteSettings` |
+| `mode=console` with endpoint | Sign of stale config/typo or wrong mode | Reject options meaningless in that mode |
+| Zero or negative timeout | Leads to unexpected timeout behavior | Bound `Duration` |
+| Excessively high max attempts | Can cause load or uncontrolled retry loops | Enforce upper bound |
+| Duplicate keys in config | Unclear which value wins | Reject duplicates instead of depending on order |
+| Unknown key | Likely a typo in deployment pipelines | Fail instead of silently ignoring |
 
-Một số hệ thống cần **tùy chọn chưa đặt** khác với **giá trị rỗng được đặt cố ý**. Hãy phân biệt chúng trong parser; đừng dùng default cho cả hai một cách tự động. Nếu cấu hình có nhiều nguồn như file + env + command line, cần định nghĩa **thứ tự ưu tiên** tường minh và kiểm thử; ở ví dụ này, command line cung cấp mode/endpoint/timeout, còn token chỉ được đọc từ env, nên không có chuyện cùng một key cạnh tranh giữa ba nguồn.
+Some systems need **unset option** to be distinct from **intentionally set empty value**. Distinguish them in the parser; do not apply defaults blindly to both. If configuration has multiple sources such as file + env + command line, define an explicit **precedence order** and test it; in this example, the command line provides mode/endpoint/timeout while the token is read only from env, so the same key does not compete across three sources.
 
-### 9.1. Kiểm tra thứ tự ưu tiên khi có nhiều nguồn
+### 9.1. Checking Precedence When Multiple Sources Exist
 
-Một ứng dụng có thể chọn thứ tự như:
+An application might choose an order such as:
 
 ```text
-CLI (cao nhất) > environment > config file > default (thấp nhất)
+CLI (highest) > environment > config file > default (lowest)
 ```
 
-Đây **chỉ là ví dụ về chính sách precedence**, không phải quy tắc Java hay DI container bắt buộc. Nếu nhiều nguồn được hỗ trợ, hãy ghi rõ:
+This is **only an example of a precedence policy**, not a mandatory Java or DI container rule. If multiple sources are supported, document clearly:
 
-- Key nào được phép override từ nguồn nào?
-- Secret có được phép truyền qua CLI hoặc lưu ở file trong repository không?
-- Khi một nguồn cao hơn có giá trị rỗng, đó là “xóa” giá trị cũ hay là lỗi?
-- Có cần kiểm tra **cấu hình tổng hợp cuối cùng** sau khi merge hay không?
+- Which keys are allowed to be overridden from which sources?
+- Are secrets allowed via CLI or stored in repository files?
+- When a higher-precedence source has an empty value, does it "clear" the previous value or cause an error?
+- Should the **final merged configuration** be validated after merging?
 
-Chỉ sau khi quyết định precedence mới nên parse và tạo typed config. Nếu từng lớp tự đọc môi trường theo cách riêng, cùng một ứng dụng có thể tồn tại nhiều chính sách override mâu thuẫn.
+Only after precedence is resolved should you parse and create typed config. If each class reads the environment in its own way, the same application can end up with conflicting override policies.
 
-## 10. Đối tượng cấu hình có kiểu không thay thế các hợp đồng nghiệp vụ
+## 10. Typed Configuration Objects Do Not Replace Business Contracts
 
-Phân biệt:
+Distinguish:
 
 ```java
-// Cấu hình vận hành được root dùng để tạo adapter.
+// Operational configuration used by the root to create the adapter.
 RemoteSettings remoteSettings = ...;
 WelcomeNotifier notifier =
         new SimulatedRemoteWelcomeNotifier(remoteSettings);
 
-// Service chỉ nhận khả năng nó cần.
+// Service receives only the capability it needs.
 RegistrationService service = new RegistrationService(notifier);
 ```
 
-Nếu `RegistrationService` nhận `RemoteSettings` rồi tự chọn console/remote, nó bắt đầu phụ thuộc cấu hình và implementation. Việc cấu hình có kiểu **không tự động bảo đảm Dependency Inversion Principle (DIP)**. Cần cả **hướng dependency** và **nơi đưa ra quyết định** hợp lý.
+If `RegistrationService` receives `RemoteSettings` and chooses console/remote itself, it starts depending on configuration and implementations. Having typed configuration **does not automatically guarantee the Dependency Inversion Principle (DIP)**. Both proper **dependency direction** and an appropriate **decision boundary** are needed.
 
-Một rule như “khách hàng VIP nhận email ưu tiên” là **chính sách nghiệp vụ theo dữ liệu khách hàng**, không phải chỉ là flag chọn adapter khi khởi động. Composition root có thể tạo một `NotificationPolicy` và tiêm vào service; đối tượng policy mới quyết định hành vi cho từng người dùng. Đừng chuyển mọi điều kiện `if` trong nghiệp vụ sang parser cấu hình chỉ vì đã học DI.
+A rule like "VIP customers receive priority email" is a **business policy based on customer data**, not just a startup adapter selection flag. The composition root can create a `NotificationPolicy` and inject it into the service; that policy object determines per-user behavior. Do not move every business `if` condition into the configuration parser just because you learned DI.
 
-Tương tự, validation của `RemoteSettings` (HTTPS, timeout, max attempts) **khác** validation của người dùng (địa chỉ email hợp lệ, quyền gửi, trạng thái đăng ký) hoặc validation dữ liệu miền. Mỗi loại cần đặt gần thành phần sở hữu quy tắc ấy.
+Similarly, `RemoteSettings` validation (HTTPS, timeout, max attempts) is **different** from user validation (valid email address, sending permission, registration status) or domain data validation. Each kind of validation belongs near the component that owns those rules.
 
-## 11. Cấu hình, scope và vòng đời của component
+## 11. Configuration, Scope, and Component Lifecycle
 
-Typed config thường là dữ liệu bất biến có thể chia sẻ trong phạm vi ứng dụng. Nhưng **adapter được tạo từ config** có thể có vòng đời khác:
+Typed config is usually immutable data shareable across the application. However, **adapters created from config** can have different lifecycles:
 
-- `Duration`, `URI`, `enum` và các value object bất biến thường có thể dùng chung mà không cần `close()`.
-- Một HTTP client được thiết kế để tái sử dụng có thể được tạo ở composition root và chia sẻ nếu API cho phép.
-- Một session, request context hay transaction không nên trở thành singleton chỉ vì nó được cấu hình từ một object dùng chung.
-- Một resource `AutoCloseable` cần owner rõ ràng; root hoặc factory phải xác định ai đóng và đóng khi nào.
-- Nếu adapter mở socket, bind cổng hoặc đăng ký listener, nên xem xét ranh giới **construction vs activation/start** thay vì tự kích hoạt ẩn trong constructor.
+- `Duration`, `URI`, `enum`, and immutable value objects can generally be shared without needing `close()`.
+- An HTTP client designed for reuse can be created at the composition root and shared if its API permits.
+- A session, request context, or transaction should not become a singleton merely because it is configured from a shared object.
+- An `AutoCloseable` resource needs a clear owner; the root or factory must specify who closes it and when.
+- If an adapter opens sockets, binds ports, or registers listeners, consider separating **construction vs. activation/start** instead of implicitly activating inside the constructor.
 
-Khi dùng DI container, các annotation cấu hình có thể hỗ trợ binding, conversion, validation và lifecycle. Nhưng kết quả vẫn phụ thuộc vào **quy tắc của framework và cấu hình thực tế**: không có bảo đảm rằng mọi bean được tạo đúng scope, mọi secret không lộ log hoặc mọi component đã ready chỉ vì nó được inject thành công.
+When using a DI container, configuration annotations can assist with binding, conversion, validation, and lifecycle. Still, outcomes depend on **framework rules and actual configuration**: there is no guarantee that every bean gets the right scope, no secret leaks into logs, or every component is ready solely because it was injected successfully.
 
-### 11.1. Nếu cấu hình thay đổi khi ứng dụng đang chạy
+### 11.1. If Configuration Changes While the Application Is Running
 
-Đối tượng cấu hình bất biến không có nghĩa hệ thống **không thể** cập nhật cấu hình. Nó có nghĩa mỗi instance biểu diễn **một snapshot nhất quán**.
+An immutable configuration object does not mean the system **cannot** update configuration. It means each instance represents **one consistent snapshot**.
 
-Một chiến lược cập nhật an toàn hơn việc sửa từng trường mutable:
+A safer update strategy than mutating individual fields:
 
-1. Đọc cấu hình mới từ nguồn tin cậy.
-2. Parse, kiểm tra và tạo snapshot typed config mới.
-3. Nếu cần, tạo và kiểm tra adapter/graph mới trước khi chuyển.
-4. Chuyển sang phiên bản mới theo một cơ chế có kiểm soát.
-5. Chờ/hủy công việc cũ đúng chính sách rồi đóng tài nguyên cũ.
+1. Read new configuration from a trusted source.
+2. Parse, validate, and build a new typed config snapshot.
+3. If needed, create and verify the new adapter/graph before switching.
+4. Switch to the new version under a controlled mechanism.
+5. Wait for/cancel old work per policy, then close old resources.
 
-Tùy ứng dụng, thay đổi có thể yêu cầu restart thay vì hot reload. Không được giả định chỉ vì `AppConfig` mới đã hợp lệ thì những request đang chạy có thể đổi dependency an toàn ngay tức thì. Đây là bài toán **lifecycle và consistency**, không chỉ bài toán parse.
+Depending on the application, changes may require a restart rather than hot reload. Do not assume that just because a new `AppConfig` is valid, in-flight requests can swap dependencies safely on the fly. This is a **lifecycle and consistency** problem, not just a parsing problem.
 
-## 12. Ma trận kiểm thử cho cấu hình
+## 12. Configuration Test Matrix
 
-Kiểm thử typed config nên bao phủ cả **đường hợp lệ và bất hợp lệ**, không chỉ xem chương trình khởi động với mặc định:
+Testing typed config should cover both **valid and invalid paths**, not just verifying that the program starts with defaults:
 
-| Kiểm tra | Đầu vào | Kết quả mong đợi |
+| Check | Input | Expected Result |
 | --- | --- | --- |
-| Default tường minh | Không có args | `AppConfig.console()` |
-| Remote hợp lệ | Mode remote, HTTPS endpoint, token, timeout 2500 ms, attempts 2 | `AppConfig.remote(...)` |
-| Mode gõ sai | `--mode=remtoe` | Báo lỗi, không dùng console default |
-| Key không biết | `--timout-ms=1000` | Báo lỗi unknown key |
-| Key lặp | `--mode=console --mode=remote` | Báo lỗi duplicate key |
-| Giá trị rỗng | `--mode=` | Báo lỗi cú pháp |
-| Số không hợp lệ | `--timeout-ms=abc` trong remote mode | Báo lỗi parse integer |
-| Timeout ngoài miền | `--timeout-ms=0` hoặc `31000` | Báo lỗi giới hạn |
-| Attempts ngoài miền | `--max-attempts=6` | Báo lỗi giới hạn |
-| Endpoint HTTP | `http://...` | Báo lỗi yêu cầu HTTPS |
-| Endpoint có user info/query | URL chứa thông tin không được cho phép | Từ chối, không đưa raw URL vào lỗi |
-| Remote thiếu token | Không có `APP_NOTIFY_TOKEN` | Báo tên key thiếu, không log giá trị |
-| Console có remote option | `--mode=console --endpoint=...` | Từ chối cấu hình mâu thuẫn |
-| Test service | Fake notifier qua constructor | Không cần parse config hay khởi động container |
+| Explicit default | No args | `AppConfig.console()` |
+| Valid remote | Remote mode, HTTPS endpoint, token, timeout 2500 ms, attempts 2 | `AppConfig.remote(...)` |
+| Mistyped mode | `--mode=remtoe` | Error reported, does not fall back to console default |
+| Unknown key | `--timout-ms=1000` | Unknown key error |
+| Duplicate key | `--mode=console --mode=remote` | Duplicate key error |
+| Empty value | `--mode=` | Syntax error |
+| Invalid number | `--timeout-ms=abc` in remote mode | Integer parse error |
+| Out-of-range timeout | `--timeout-ms=0` or `31000` | Range limit error |
+| Out-of-range attempts | `--max-attempts=6` | Range limit error |
+| HTTP endpoint | `http://...` | HTTPS required error |
+| Endpoint with user info/query | URL containing disallowed info | Rejected, raw URL omitted from error |
+| Remote missing token | No `APP_NOTIFY_TOKEN` | Reports missing key name, does not log value |
+| Console with remote option | `--mode=console --endpoint=...` | Conflicting configuration rejected |
+| Service test | Fake notifier via constructor | No config parsing or container startup needed |
 
-**Hai lớp kiểm thử cần tách:** kiểm thử parser/value object xác minh **hợp lệ và chuyển kiểu**; kiểm thử composition root xác minh **adapter nào được chọn và dependency nào được tiêm**. Khi dùng adapter thật, cần thêm kiểm thử tích hợp cho endpoint, quyền truy cập, timeout, retry và resource cleanup. Ví dụ demo không thực thi network nên không thể xác nhận các điều kiện đó.
+**Two test layers should remain separate:** parser/value object tests verify **validity and type conversion**; composition root tests verify **which adapter is selected and which dependencies are injected**. When using real adapters, add integration tests for endpoints, permissions, timeouts, retries, and resource cleanup. The demo example does not perform network calls and therefore cannot verify those conditions.
 
-### 12.1. Kiểm thử mà không phụ thuộc trạng thái môi trường của máy
+### 12.1. Testing Without Depending on Machine Environment State
 
-Trong ví dụ, `ConfigLoader.load(args, environment)` nhận một `Map<String, String>`, cho phép viết:
+In the example, `ConfigLoader.load(args, environment)` accepts a `Map<String, String>`, allowing you to write:
 
 ```java
-// Sử dụng các lớp lồng của Main.java ở mục 7.
+// Uses the nested classes from Main.java in Section 7.
 Main.AppConfig config = Main.ConfigLoader.load(
         new String[] {
                 "--mode=remote",
@@ -732,81 +732,81 @@ if (config.mode != Main.NotifyMode.REMOTE) {
 }
 ```
 
-Đây là **dependency injection ở ranh giới cấu hình** theo nghĩa rộng: loader nhận nguồn dữ liệu cần thiết thay vì tự đọc process environment ở mọi chỗ. Một unit test có thể kiểm soát input, kiểm tra lỗi và không phụ thuộc vào biến môi trường được đặt trên máy developer.
+This is **dependency injection at the configuration boundary** in a broad sense: the loader receives the data source it needs instead of reading the process environment everywhere. A unit test can control inputs, check error paths, and stay independent of environment variables set on a developer's machine.
 
-Không nên nhầm đây với việc mọi lớp nghiệp vụ phải nhận một map cấu hình: chỉ **loader và bootstrap** cần hiểu các tên biến môi trường. Sau khi chuyển kiểu, các component sử dụng dữ liệu đúng phạm vi trách nhiệm của chúng.
+Do not confuse this with passing a configuration map to every business class: only the **loader and bootstrap** need to understand environment variable names. After conversion, components use data within their respective scopes of responsibility.
 
-## 13. Các anti-pattern thường gặp
+## 13. Common Anti-Patterns
 
-| Dấu hiệu | Vì sao rủi ro | Cách cải thiện |
+| Symptom | Why It Is Risky | Improvement |
 | --- | --- | --- |
-| Mỗi service tự gọi `System.getenv()` | Phụ thuộc cấu hình phân tán, test khó | Đọc ở bootstrap, chuyển thành typed config |
-| Đưa `Map<String,String>` vào mọi constructor | Mọi component phải biết tên key, parse lặp lại | Tiêm đúng contract hoặc value object cần thiết |
-| Dùng `int timeout` mà không chỉ rõ đơn vị | Nhầm ms/giây | Dùng `Duration` hoặc tên tham số có đơn vị rõ |
-| Dùng `String mode` sau khi parse | Có thể có giá trị không biết, điều kiện rải rác | Chuyển thành `enum` và từ chối mode lạ |
-| Catch mọi lỗi rồi lấy default | Che lỗi cấu hình, dễ chạy sai chế độ | Default chỉ khi thiếu tùy chọn được phép; sai thì fail fast |
-| Đặt secret trong `toString()` của config | Rò token qua log/debug/error | Không xuất giá trị nhạy cảm; giới hạn nơi nhận secret |
-| Chỉ kiểm tra từng field | Bỏ sót mode remote thiếu endpoint/token | Kiểm tra điều kiện liên trường |
-| Dùng file cấu hình để chứa quy tắc nghiệp vụ theo từng user | Trách nhiệm domain bị dời sai chỗ | Tách policy/selector được tiêm vào service |
-| Constructor cấu hình mở network ngay | Khó phân biệt parse, wiring và readiness | Parse trước, activation/connect theo vòng đời rõ |
-| Hot reload bằng cách sửa từng trường mutable | Graph có thể quan sát cấu hình nửa cũ/nửa mới | Dùng snapshot có kiểu và chuyển đổi có kiểm soát |
-| Tạo adapter mới mà không đóng adapter cũ | Rò connection/thread hoặc listener | Quy định ownership và shutdown của graph |
+| Every service calls `System.getenv()` | Scattered config dependencies, hard to test | Read at bootstrap, convert into typed config |
+| Passing `Map<String,String>` to every constructor | Every component must know key names, repeated parsing | Inject only the needed contract or value object |
+| Using `int timeout` without clear units | Confusion between ms/seconds | Use `Duration` or parameter names with explicit units |
+| Keeping `String mode` after parsing | Allows unknown values, scattered conditionals | Convert to `enum` and reject unknown modes |
+| Catching all errors and taking defaults | Masks config errors, risks wrong operating mode | Default only when permitted option is omitted; fail fast on invalid input |
+| Putting secrets in config `toString()` | Leaks tokens via logs/debug/errors | Never output sensitive values; restrict who receives secrets |
+| Validating only individual fields | Misses remote mode lacking endpoint/token | Enforce cross-field constraints |
+| Using config files to store per-user business rules | Domain responsibility misplaced | Extract policy/selector injected into service |
+| Config constructor opens network immediately | Blurs parsing, wiring, and readiness | Parse first, activate/connect via explicit lifecycle |
+| Hot reloading by mutating individual fields | Graph may observe half-old/half-new config | Use typed config snapshots and controlled transitions |
+| Creating new adapters without closing old ones | Leaks connections/threads or listeners | Define graph ownership and shutdown |
 
-## 14. Quy trình triển khai cấu hình có kiểu
+## 14. Workflow for Implementing Typed Configuration
 
-Khi đưa một hệ thống Java từ cấu hình thô sang cấu hình rõ ràng:
+When moving a Java system from raw configuration to clear typed configuration:
 
-1. **Liệt kê các biến thực sự cần khi bootstrap.** Ghi tên, kiểu mong muốn, đơn vị, bắt buộc/tùy chọn và nơi đang sử dụng.
-2. **Phân nhóm theo trách nhiệm của adapter hoặc module.** Ví dụ `RemoteSettings` chỉ chứa thông số của remote notifier; không gom mọi cấu hình vào một bag lớn.
-3. **Định nghĩa default được phép.** Phân biệt thiếu thông số với thông số sai; cấm default gây mất dữ liệu hoặc thay đổi chính sách bắt buộc.
-4. **Thiết kế value object có bất biến.** Dùng `Duration`, `URI`, `enum` và kiểm tra miền giá trị; tránh setter công khai làm thay đổi trạng thái sau validate.
-5. **Thiết kế loader ở ranh giới.** Hỗ trợ nguồn cần thiết, kiểm tra key lạ/trùng, phân giải precedence và chuyển kiểu với lỗi dễ hiểu.
-6. **Kiểm tra điều kiện liên trường.** Mode, endpoint, token, timeout, cấu hình bảo mật và khả năng chọn adapter phải tương thích.
-7. **Kiểm tra rò rỉ bí mật.** Lỗi/log không chứa credential; chỉ cấp secret cho component thực sự cần.
-8. **Lắp graph bằng constructor injection.** Root chọn implementation từ typed config; service nghiệp vụ chỉ nhận hợp đồng.
-9. **Phân biệt tính hợp lệ với readiness.** Connection, authentication, DNS/TLS và quyền truy cập được kiểm tra ở lifecycle/adapter phù hợp.
-10. **Kiểm thử cả đường lỗi và vòng đời.** Parser, validation, wiring, scope, resource shutdown và cấu hình production khi có container.
+1. **List variables actually needed at bootstrap.** Record name, desired type, unit, required/optional, and current usage sites.
+2. **Group by adapter or module responsibility.** For example, `RemoteSettings` holds only remote notifier parameters; do not dump everything into one giant bag.
+3. **Define allowed defaults.** Distinguish omitted options from invalid ones; prohibit defaults that cause data loss or bypass required policies.
+4. **Design immutable value objects.** Use `Duration`, `URI`, `enum`, and range checks; avoid public setters that mutate state after validation.
+5. **Design a loader at the boundary.** Support required sources, check unknown/duplicate keys, resolve precedence, and convert types with clear errors.
+6. **Enforce cross-field conditions.** Mode, endpoint, token, timeout, security settings, and adapter selection capability must be compatible.
+7. **Audit for secret leaks.** Errors/logs must not contain credentials; pass secrets only to components that genuinely need them.
+8. **Assemble the graph via constructor injection.** Root selects implementations from typed config; business services receive only contracts.
+9. **Distinguish validity from readiness.** Connectivity, authentication, DNS/TLS, and permissions are checked at the appropriate lifecycle/adapter stage.
+10. **Test both error paths and lifecycle.** Parser, validation, wiring, scope, resource shutdown, and production configuration when using a container.
 
-Checklist này không yêu cầu xây dựng một framework cấu hình riêng. Với ứng dụng lớn, có thể dùng thư viện/framework có hỗ trợ binding và validation; các nguyên lý về typed config, bảo mật và ranh giới trách nhiệm vẫn giữ nguyên.
+This checklist does not require building a custom configuration framework. For large applications, you can use libraries/frameworks with binding and validation support; the principles of typed config, security, and responsibility boundaries remain the same.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Tình huống A.** `EmailService` nhận một `Map<String,String>` rồi trong mỗi lần gửi tự lấy `smtp.host` và `smtp.timeout`, parse và tạo SMTP client. Có nên xem map là một typed configuration object tốt không?
+**Scenario A.** `EmailService` receives a `Map<String,String>` and on each send looks up `smtp.host` and `smtp.timeout`, parses them, and creates an SMTP client. Should the map be considered a good typed configuration object?
 
-**Gợi ý:** Không. Map vẫn chứa chuỗi thô, service phải biết key/đơn vị và tự tạo adapter. Nên parse ở bootstrap thành cấu hình SMTP có kiểu, tạo SMTP adapter rồi tiêm hợp đồng gửi email vào service.
+**Hint:** No. The map still holds raw strings, and the service has to know key names/units and instantiate its own adapter. Parse at bootstrap into typed SMTP configuration, build the SMTP adapter, and inject the email-sending contract into the service.
 
-**Tình huống B.** Tệp cấu hình ghi `timeout-ms=-5`. Loader parse được số `-5` và tạo `Duration.ofMillis(-5)` mà không báo lỗi. Cấu hình đã hợp lệ chưa?
+**Scenario B.** A config file specifies `timeout-ms=-5`. The loader parses `-5` and creates `Duration.ofMillis(-5)` without throwing an error. Is the configuration valid yet?
 
-**Gợi ý:** Chưa. Parse thành công không đồng nghĩa thỏa miền giá trị. Phải kiểm tra `Duration` dương và trong khoảng cho phép.
+**Hint:** Not yet. Successful parsing does not mean value bounds are satisfied. You must verify that `Duration` is positive and within the allowed range.
 
-**Tình huống C.** Hệ thống cho phép mặc định `mode=console` khi không có option. Người vận hành gõ `--mode=remtoe`, loader tự chuyển về console. Vì sao nguy hiểm?
+**Scenario C.** The system allows defaulting `mode=console` when no option is provided. An operator types `--mode=remtoe`, and the loader falls back to console. Why is this dangerous?
 
-**Gợi ý:** Đây là giá trị **được chỉ định nhưng sai**, khác trường hợp không chỉ định. Fallback âm thầm có thể làm mất tác vụ gửi thông báo hoặc che lỗi triển khai. Cần fail fast.
+**Hint:** This is a **specified but invalid** value, different from being omitted. Silent fallback can drop notification tasks or hide deployment mistakes. You should fail fast.
 
-**Tình huống D.** Một `RemoteSettings` có `private final String apiToken` nhưng `toString()` in ra mọi field khi lỗi. Có an toàn chưa?
+**Scenario D.** A `RemoteSettings` class has `private final String apiToken`, but `toString()` prints all fields on error. Is this safe?
 
-**Gợi ý:** Không. `private` và `final` không ngăn mã trong lớp in secret. Cần tránh xuất token trong log, exception và diagnostic.
+**Hint:** No. `private` and `final` do not prevent code inside the class from printing the secret. Avoid outputting tokens in logs, exceptions, and diagnostics.
 
-**Tình huống E.** Root đã validate `URI` HTTPS, nhưng khi `start()` adapter không kết nối được đến host. Có phải validator đã làm sai?
+**Scenario E.** The root validated an HTTPS `URI`, yet when `start()` runs, the adapter cannot connect to the host. Did the validator do something wrong?
 
-**Gợi ý:** Không nhất thiết. Validator kiểm tra cú pháp và chính sách cấu hình; khả năng kết nối thực là vấn đề runtime/readiness. Cần quản lý startup failure và cleanup riêng.
+**Hint:** Not necessarily. The validator checks syntax and configuration policy; actual reachability is a runtime/readiness issue. Startup failure and cleanup should be handled separately.
 
-**Tình huống F.** `RegistrationService` chỉ nhận `WelcomeNotifier`; root đọc typed config và chọn console/remote. Đây có phải DI thủ công dù không có annotation?
+**Scenario F.** `RegistrationService` receives only `WelcomeNotifier`; the root reads typed config and selects console/remote. Is this manual DI even without annotations?
 
-**Gợi ý:** Có. Dependency được cung cấp từ ngoài qua constructor, còn việc chọn implementation nằm ở composition root. Container/annotation không phải điều kiện bắt buộc của DI.
+**Hint:** Yes. Dependencies are provided from outside via constructor, and implementation selection resides in the composition root. Containers and annotations are not prerequisites for DI.
 
-**Tình huống G.** Một ứng dụng hot reload cấu hình bằng cách lần lượt sửa `timeout` và `endpoint` trên cùng object mutable, trong khi các request đang sử dụng nó. Rủi ro là gì?
+**Scenario G.** An application hot-reloads configuration by sequentially updating `timeout` and `endpoint` on the same mutable object while requests are using it. What is the risk?
 
-**Gợi ý:** Các request có thể quan sát cấu hình đang cập nhật dở, trộn thông số cũ/mới. Dùng snapshot typed config bất biến và chuyển graph/adapter theo chính sách nhất quán.
+**Hint:** Requests can observe a partially updated configuration, mixing old and new parameters. Use immutable typed config snapshots and switch graphs/adapters under a consistent policy.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Cấu hình có kiểu** chuyển dữ liệu thô thành Java value object mang ý nghĩa rõ và có bất biến được kiểm tra.
-- **Parse được chưa chắc hợp lệ**: cần kiểm tra cú pháp, chuyển kiểu, miền giá trị và điều kiện liên trường.
-- **Default khác fallback khi lỗi**. Thiếu tùy chọn được phép mặc định khác với một giá trị được chỉ định nhưng không hợp lệ; trường hợp sau nên fail fast.
-- **Composition root đọc cấu hình và chọn adapter; lớp nghiệp vụ chỉ nhận hợp đồng cần sử dụng qua constructor.**
-- **Bất biến không tự bảo đảm bí mật.** Phải tránh đưa secret vào log, exception, command line và những component không cần chúng.
-- **Cấu hình hợp lệ không đồng nghĩa dịch vụ ready.** Khả năng kết nối, startup, scope, quyền sở hữu và cleanup cần thiết kế riêng.
-- **Java thuần là đủ để luyện thiết kế này**, trước khi dùng DI container tự động hóa binding, conversion, validation và lifecycle.
+- **Typed configuration** converts raw data into Java value objects with clear meaning and checked invariants.
+- **Parseable does not guarantee valid**: check syntax, type conversion, value ranges, and cross-field conditions.
+- **Defaults differ from error fallbacks**. Omitting an optional parameter allowed to default differs from specifying an invalid value; the latter should fail fast.
+- **The composition root reads configuration and selects adapters; business classes receive only the contracts they use via constructors.**
+- **Immutability alone does not protect secrets.** Keep secrets out of logs, exceptions, command lines, and components that do not need them.
+- **Valid configuration does not guarantee a ready service.** Connectivity, startup, scope, ownership, and cleanup must be designed separately.
+- **Plain Java is enough to practice this design**, before using a DI container to automate binding, conversion, validation, and lifecycle.
 
-Khi thêm một tham số cấu hình mới, hãy hỏi: **“Nó thuộc trách nhiệm của adapter nào, có kiểu và đơn vị gì, giá trị nào là hợp lệ, tổ hợp nào là vô nghĩa, và ai thực sự cần biết nó?”** Trả lời rõ các câu hỏi ấy giúp composition root đáng tin cậy hơn mà không khiến lớp nghiệp vụ phụ thuộc chi tiết môi trường.
+Whenever adding a new configuration parameter, ask: **"Which adapter owns it, what are its type and unit, which values are valid, which combinations are nonsensical, and who actually needs to know it?"** Answering these questions clearly makes the composition root more reliable without coupling business classes to environment details.

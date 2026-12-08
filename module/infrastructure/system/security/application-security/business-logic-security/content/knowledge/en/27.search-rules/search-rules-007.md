@@ -1,83 +1,83 @@
-# Dấu vết kiểm toán tìm kiếm (Search audit trail)
+# Search audit trail
 
-Một lượt tìm kiếm có thể tiết lộ nhiều dữ liệu mà không sửa bất kỳ bản ghi nghiệp vụ nào. Người dùng có thể lần lượt thay bộ lọc, duyệt nhiều trang, xem dữ liệu đã lưu trữ hoặc dùng số đếm để dò thông tin. Nếu chỉ lưu access log, hệ thống khó biết truy vấn đã bị giới hạn theo quyền ra sao và phần kết quả nào thực sự được chuẩn bị trả.
+A single search operation can expose substantial data without modifying any business record. Users can iteratively alter filters, page through results, view archived data, or use counts to probe information. If only access logs are kept, the system struggles to tell how the query was scoped by permissions and what results were actually prepared for return.
 
-Ngược lại, ghi nguyên query và mọi kết quả vào log có thể tạo một kho dữ liệu nhạy cảm mới. Audit tìm kiếm cần vừa giải thích được quyết định truy cập, vừa giữ đúng tenant, quyền đọc log và mục đích lưu dữ kiện.
+Conversely, logging verbatim queries and every result can create a new sensitive data store. Search auditing must simultaneously explain access decisions and preserve tenant isolation, log read permissions, and retention purposes.
 
-Bài học thuộc chương **Search Rules** trong bảo mật logic nghiệp vụ. Trọng tâm là thiết kế dấu vết có cấu trúc cho toàn luồng tìm kiếm, phân biệt các mốc xử lý và bảo vệ chính thông tin kiểm toán.
+This lesson belongs to the **Search Rules** chapter of Business Logic Security. Its focus is designing structured audit trails across the entire search flow, distinguishing processing milestones, and protecting the audit data itself.
 
-Ví dụ xuyên suốt là tìm đề nghị mua hàng và lịch sử phê duyệt trong hệ thống nhiều tenant.
+The running example searches purchase requests and approval histories in a multi-tenant system.
 
-## 1. Audit tìm kiếm cần trả lời điều gì?
+## 1. What must a search audit answer?
 
-Một dấu vết có ích cần giúp xác định:
+A useful trail should help establish:
 
-1. Ai thực sự gọi, có hoạt động thay ai không?
-2. Tenant, dataset và action nào được xét?
-3. Caller đã đề nghị truy vấn gì và máy chủ đã hiểu nó theo hợp đồng nào?
-4. Scope, visibility và tập trường thực sự được áp dụng là gì?
-5. Policy hoặc căn cứ nào cho phép hay chặn?
-6. Kết quả được chuẩn bị ở mức nào và từ nguồn đọc nào?
-7. Response đã tới mốc xử lý nào phía server?
-8. Ai đã đọc hoặc xuất dữ kiện audit và bằng chứng liên quan?
+1. Who actually made the call, and were they acting on behalf of someone else?
+2. Which tenant, dataset, and action were evaluated?
+3. What query did the caller request, and under which contract did the server interpret it?
+4. What scope, visibility, and field set were actually applied?
+5. Which policy or basis allowed or blocked the request?
+6. At what level were results prepared, and from which read source?
+7. Which server-side response milestone was reached?
+8. Who read or exported the audit records and related evidence?
 
-Không nhất thiết mọi câu trả lời nằm trong một dòng. Các định danh và tham chiếu phải đủ nối những dữ kiện được bảo vệ lại với nhau.
+Every answer need not live in a single log line. Identifiers and references must reliably link the protected facts together.
 
-### 1.1. Phân biệt các loại dấu vết
+### 1.1. Distinguish types of trails
 
-| Loại | Mục đích |
+| Type | Purpose |
 |---|---|
-| Access log | Quan sát request, route và kết quả kỹ thuật ở một tầng |
-| Log vận hành | Chẩn đoán lỗi, độ trễ hoặc nguồn phụ thuộc |
-| Search audit | Giải thích chủ thể, scope, quyết định quyền và các mốc tìm kiếm |
-| Search history của người dùng | Tính năng xem lại một số truy vấn theo quyền và chính sách riêng |
-| Result evidence | Dữ kiện được giữ để kiểm chứng kết quả đã chuẩn bị hoặc công bố |
+| Access log | Observe requests, routes, and technical outcomes at one layer |
+| Operational log | Diagnose errors, latency, or dependency issues |
+| Search audit | Explain principal, scope, authorization decision, and search milestones |
+| User search history | Feature allowing users to revisit queries under separate permissions and policies |
+| Result evidence | Data retained to verify which results were prepared or disclosed |
 
-Một log route thành công chưa chứng minh query đã có tenant predicate đúng. Một dòng ghi số hit cũng chưa chứng minh caller nhận đủ từng bản ghi đó.
+A successful route log does not prove the query enforced the right tenant predicate. A line recording a hit count also does not prove the caller received each of those records.
 
-Search history hiển thị trên giao diện không tự là toàn bộ audit nghiệp vụ. Ngược lại, quyền dùng tính năng tìm kiếm không tự cho phép đọc mọi query hoặc result evidence trong kho audit.
+User-facing search history in the UI is not automatically the full business audit trail. Conversely, permission to use search does not grant permission to read arbitrary queries or result evidence in the audit store.
 
-### 1.2. Audit không thay thế kiểm soát tìm kiếm
+### 1.2. Auditing does not replace search controls
 
-Audit có thể giúp phát hiện một truy vấn sai scope, nhưng không hợp thức hóa việc trả dữ liệu ngoài quyền.
+Auditing helps detect an out-of-scope query, yet it never legitimizes returning unauthorized data.
 
-Máy chủ vẫn phải xác thực, phân quyền dataset, giới hạn tenant, kiểm tra filter, field, visibility và cursor. Không cho phép query rộng rồi coi việc đã ghi log là đủ bảo vệ.
+The server must still authenticate callers, authorize datasets, isolate tenants, and validate filters, fields, visibility, and cursors. Never allow broad queries on the assumption that logging them provides sufficient protection.
 
-## 2. Phân biệt các mốc từ request tới response
+## 2. Distinguish milestones from request to response
 
-Một lượt có thể đi qua:
+One search turn can pass through:
 
 ```text
-nhận request
-    → diễn giải input
-    → xác định scope có thẩm quyền
-    → chạy query
-    → kiểm tra và chiếu kết quả được phép
-    → chuẩn bị response
-    → bắt đầu gửi
-    → hoàn tất thao tác gửi theo khả năng quan sát của server
+receive request
+    → interpret input
+    → resolve authoritative scope
+    → execute query
+    → verify and project permitted results
+    → prepare response
+    → begin sending
+    → complete send operation as observable by the server
 ```
 
-Mỗi mốc chứng minh một điều khác nhau.
+Each milestone proves something different.
 
-| Mốc | Điều đã biết | Điều chưa được chứng minh |
+| Milestone | What is known | What is NOT yet proved |
 |---|---|---|
-| Request nhận được | Có một lần gọi | Input hợp lệ hoặc caller có quyền |
-| Query được cho phép | Có quyết định cho một scope cụ thể | Engine đã chạy hoặc đã có hit |
-| Engine trả candidate | Có dữ liệu ứng viên | Mọi candidate được phép công bố |
-| Response được chuẩn bị | Có payload hoặc kế hoạch kết quả được chấp nhận | Client đã nhận hoặc đã xem |
-| Server hoàn tất thao tác gửi | Tầng đó ghi nhận đã gửi xong theo contract | Con người đã đọc nội dung |
-| Có request mở chi tiết | Có một hành động truy cập tiếp | Người dùng đã hiểu hoặc sử dụng thông tin |
+| Request received | An invocation occurred | Input is valid or caller is authorized |
+| Query authorized | A decision was made for a specific scope | Engine ran or any hits existed |
+| Engine returned candidates | Candidate data was retrieved | Every candidate is permitted for disclosure |
+| Response prepared | An accepted payload or result plan was formed | Client received or viewed it |
+| Server finished sending | That layer observed transfer completion per contract | A human read the contents |
+| Detail-open request occurred | A follow-up access action happened | The user understood or used the information |
 
-### 2.1. Không gọi chuẩn bị kết quả là đã đọc dữ liệu
+### 2.1. Do not equate preparing results with reading data
 
-Một connection có thể đóng sau khi chuẩn bị response nhưng trước khi gửi. Luồng có thể gửi một phần rồi bị ngắt.
+A connection can close after preparing a response yet before sending it. A stream can send part of a response and break mid-transfer.
 
-Audit cần giữ trạng thái quan sát thực tế. Không ghi DELIVERED chỉ vì hàm query trả về hoặc controller tạo DTO thành công.
+Audits must reflect actual observed state. Never record `DELIVERED` simply because a query method returned or a controller built a DTO.
 
-Nếu có client acknowledgement, đó là tín hiệu riêng cần được đánh giá theo nguồn và giới hạn của nó. Không dùng tín hiệu tự khai làm bằng chứng thẩm quyền hay kết luận tuyệt đối rằng người dùng đã xem.
+If client acknowledgements exist, treat them as distinct signals evaluated by their source and limitations. Never treat self-reported client signals as authoritative proof or absolute certainty that a human viewed the data.
 
-### 2.2. Các loại sự kiện minh họa
+### 2.2. Illustrative event types
 
 ```text
 SEARCH_ATTEMPT_RECORDED
@@ -91,23 +91,23 @@ SEARCH_AUDIT_READ
 SEARCH_AUDIT_EXPORTED
 ```
 
-Không phải hệ thống nào cũng cần đúng danh sách này. Tên sự kiện phải khớp mốc thực sự biết được và tránh gộp mọi lỗi thành một lần bị từ chối quyền.
+Not every system needs this exact list. Event names must match what is genuinely observable and avoid lumping every failure into an authorization denial.
 
-Một lỗi sau chuẩn bị khác lỗi cấu trúc đầu vào. Một sự cố nguồn audit khác việc query không có kết quả.
+An error after preparation differs from an input structure error. An audit-store outage differs from a query yielding zero results.
 
-## 3. Ghi đúng query được đề nghị và scope thực tế
+## 3. Record both the requested query and the actual scope
 
-Có ít nhất ba biểu diễn:
+There are at least three representations:
 
-| Biểu diễn | Ý nghĩa |
+| Representation | Meaning |
 |---|---|
-| Input người dùng | Văn bản, filter, sort, view hoặc các tham số được gửi |
-| Query đã diễn giải | Cấu trúc chuẩn mà ứng dụng hiểu theo phiên bản hợp đồng |
-| Read plan có thẩm quyền | Query kết hợp tenant, quyền, visibility và projection thật sự được áp dụng |
+| User input | Text, filters, sorts, views, or parameters submitted |
+| Interpreted query | Canonical structure understood by the application under a contract version |
+| Authoritative read plan | Query combining tenant, permissions, visibility, and projection actually applied |
 
-Không dùng nguyên input làm bằng chứng rằng engine đã chạy đúng plan.
+Never treat raw user input as proof that the engine executed the right plan.
 
-Ví dụ:
+Example:
 
 ```text
 User filter:
@@ -120,9 +120,9 @@ Effective plan:
     AND state = APPROVED
 ```
 
-Audit cần tham chiếu hoặc biểu diễn an toàn để giải thích plan có thẩm quyền đó. Không chỉ ghi một chuỗi state=APPROVED rồi bỏ thông tin scope.
+Audits need safe references or representations explaining that authoritative plan. Never record just `state=APPROVED` while dropping scope context.
 
-### 3.1. Những nhóm trường có thể cần
+### 3.1. Field groups that may be needed
 
 ```text
 schemaVersion
@@ -130,108 +130,108 @@ eventId
 searchSessionId
 searchRequestId
 correlationId
-tenantId có thẩm quyền
+authoritative tenantId
 actualActorId
 effectiveSubjectId
-delegationRef nếu có
-dataset và action
+delegationRef if present
+dataset and action
 queryContractVersion
 normalizationVersion
-queryFingerprint hoặc protectedQueryEvidenceRef
+queryFingerprint or protectedQueryEvidenceRef
 authorizationContextRef
-policyVersion và scope context phù hợp
+policyVersion and appropriate scope context
 effectiveView
 projectionRef
-sortRef và pageSize
-cursorFingerprint nếu cần
-readModelRef hoặc snapshotRef nếu có
-outcome và safeReasonCode
-preparedResultCount nếu được phép giữ
-resultEvidenceRef theo policy
-occurredAt và recordedAt
+sortRef and pageSize
+cursorFingerprint if needed
+readModelRef or snapshotRef if present
+outcome and safeReasonCode
+preparedResultCount if permitted to retain
+resultEvidenceRef per policy
+occurredAt and recordedAt
 ```
 
-Không phải mọi field bắt buộc trong mọi event. Schema nên yêu cầu những dữ kiện tối thiểu theo từng mốc và dataset.
+Not every field is mandatory in every event. Schemas should require minimal facts per milestone and dataset.
 
-### 3.2. Định danh không thay thế nhau
+### 3.2. Identifiers do not substitute for one another
 
-- EventId nhận diện một sự kiện để ghi và chuyển lại không nhân bản.
-- SearchRequestId nhận diện một lần xử lý request hoặc trang theo contract.
-- SearchSessionId có thể nhóm các trang thuộc một lượt tìm kiếm.
-- CorrelationId hỗ trợ liên kết kỹ thuật, không tự là danh tính hoặc quyền.
-- Query fingerprint nhận diện biểu diễn theo quy tắc đã chọn, không tự nhận diện người thực hiện.
+- `eventId` identifies a single event so writing and redelivery do not duplicate it.
+- `searchRequestId` identifies one request or page execution under the contract.
+- `searchSessionId` can group pages belonging to one search session.
+- `correlationId` supports technical tracing and is not identity or authorization.
+- Query fingerprints identify representations under chosen rules and do not identify the actor.
 
-Một lần retry trang có thể dùng cùng criteria nhưng dữ liệu hoặc quyền đã đổi. Không mặc định cùng fingerprint nghĩa là cùng tập kết quả.
+Retrying a page may carry identical criteria after data or permissions changed. Never assume identical fingerprints imply identical result sets.
 
-### 3.3. Actor và tenant phải từ nguồn thật
+### 3.3. Actor and tenant must come from authoritative sources
 
-Role, tenant hoặc userId trong filter có thể là đối tượng caller muốn tìm, không phải dữ kiện xác thực của caller.
+A role, tenant, or `userId` inside a filter may be what the caller wants to search for, not the caller's verified identity.
 
-Nếu query cố chọn tenant khác, audit nên phân biệt phạm vi đã xác minh với giá trị được đề nghị. Không ghi tenant tự khai như thể caller đã có quyền ở đó.
+When a query attempts to select another tenant, audits should distinguish verified scope from requested values. Never record a self-declared tenant as if the caller held privileges there.
 
-Nếu chưa xác định được một đối tượng hoặc tenant ngoài phạm vi, không truy vấn rộng để bổ sung thông tin nhạy cảm cho log từ chối.
+If an out-of-scope object or tenant has not been verified, never run broad queries just to enrich rejection logs with sensitive details.
 
-## 4. Giữ giá trị điều tra mà không thu gom dữ liệu quá mức
+## 4. Preserve investigative value without over-collecting data
 
-Một query có thể chứa tên, mã giao dịch, địa chỉ, số tài khoản hoặc một bí mật người dùng vô tình dán vào.
+Queries can contain names, transaction codes, addresses, bank account numbers, or secrets pasted accidentally by users.
 
-Không nên mặc định ghi nguyên văn query ở mọi tầng hoặc đưa nó vào mọi event.
+Avoid logging verbatim queries at every layer or embedding them in every event by default.
 
-### 4.1. Chọn mức dữ kiện theo mục đích
+### 4.1. Choose evidence detail by purpose
 
-| Mức | Dữ kiện | Giới hạn |
+| Level | Contents | Limitations |
 |---|---|---|
-| Tóm tắt an toàn | Dataset, loại filter, kết quả quyền, số lượng phù hợp | Không tái dựng được đầy đủ query |
-| Fingerprint có ngữ cảnh | Nhận diện theo quy tắc chuẩn hóa đã chọn | Không giải thích toàn bộ nội dung; vẫn có thể là dữ liệu nhạy cảm |
-| Tham chiếu query được bảo vệ | Truy vấn được lưu riêng theo quyền, mục đích và vòng đời | Cần quản lý truy cập, lưu giữ và khả năng diễn giải |
-| Bằng chứng kết quả | ID, revision, projection hoặc snapshot theo yêu cầu | Tăng lượng dữ liệu phải bảo vệ; không luôn cần |
+| Safe summary | Dataset, filter types, authorization outcome, appropriate counts | Cannot reconstruct the exact query |
+| Scoped fingerprint | Identifier computed per chosen normalization rules | Does not explain full contents; may still be sensitive data |
+| Protected query reference | Query stored separately with dedicated permissions, purpose, and lifecycle | Requires access management, retention, and interpretability |
+| Result evidence | IDs, revisions, projections, or snapshots as required | Increases protected data footprint; not always needed |
 
-Mức nào phù hợp phụ thuộc dataset và nhu cầu kiểm chứng. Không tự lưu tất cả rồi dự định giải quyết quyền đọc sau.
+The appropriate level depends on the dataset and verification requirements. Never store everything upfront intending to sort out read permissions later.
 
-### 4.2. Hash không tự làm query vô danh
+### 4.2. Hashing does not automatically anonymize queries
 
-Query ngắn hoặc có ít khả năng có thể bị đoán bằng cách thử các giá trị rồi so hash. Hai hệ thống cũng có thể liên kết cùng một chuỗi nếu dùng cùng cách tính không có ngữ cảnh.
+Short or low-entropy queries can be guessed by hashing candidate values and comparing digests. Two systems can also correlate identical strings if both compute unsalted, context-free hashes.
 
-Có thể cần một cơ chế fingerprint có khóa và ngữ cảnh theo thiết kế đã được chấp nhận, chẳng hạn dựa trên MAC, cùng quản lý khóa phù hợp. Không tự nối chuỗi tùy ý hoặc xem fingerprint như một credential.
+A keyed, context-bound fingerprinting mechanism per an approved design—such as MAC-based with proper key management—may be needed. Never concatenate strings arbitrarily or treat a fingerprint as a credential.
 
-Dù được bảo vệ tốt hơn, fingerprint vẫn có thể phục vụ liên kết hành vi. Quyền đọc và chính sách lưu giữ vẫn cần thiết.
+Even when well protected, fingerprints can still correlate behavior. Read permissions and retention policies remain essential.
 
-### 4.3. Chuẩn hóa phải giữ ý nghĩa
+### 4.3. Normalization must preserve semantics
 
-Fingerprint nên dựa trên query được diễn giải theo một normalizationVersion, cùng những thành phần ngữ cảnh cần thiết.
+Fingerprints should derive from the interpreted query under a specific `normalizationVersion`, along with essential context components.
 
-Không bỏ tenant, dataset, view hoặc filter có ảnh hưởng rồi gộp các truy vấn khác nghĩa. Cũng không tự đổi null thành vắng mặt hoặc bỏ thứ tự khi thứ tự có ý nghĩa.
+Never strip tenant, dataset, view, or impactful filters and collapse semantically distinct queries together. Likewise, do not equate `null` with absence or drop ordering when order matters.
 
-Nếu lưu cả input fingerprint và effective-plan fingerprint, cần đặt tên và mục đích rõ. Hai giá trị không trả lời cùng một câu hỏi.
+If storing both an input fingerprint and an effective-plan fingerprint, name and scope their purposes clearly. The two values answer different questions.
 
-### 4.4. Kiểm soát các nguồn log khác
+### 4.4. Control secondary log sources
 
-Query có thể xuất hiện ở gateway, URL log, trace, exception, log query chậm, analytics hoặc bản xuất.
+Queries can surface in gateways, URL logs, traces, exceptions, slow-query logs, analytics, or exports.
 
-Bảo vệ một bảng search audit không xóa dữ liệu đã bị ghi rộng ở nguồn khác. Chuyển tham số từ một vị trí request sang vị trí khác cũng không tự bảo vệ mọi tầng.
+Securing a search audit table does not erase data logged broadly elsewhere. Moving parameters from one request location to another also does not automatically protect every layer.
 
-Cần hiểu luồng dữ liệu và chỉ giữ các giá trị theo mục đích, phạm vi cùng cơ chế truy cập đã xác định.
+Trace data flows end-to-end and retain values only under defined purposes, scopes, and access controls.
 
-## 5. Đặt audit trong pipeline tìm kiếm
+## 5. Place auditing cleanly in the search pipeline
 
-Một pipeline cần giữ cùng actor, target, scope và kết quả qua các bước:
+A pipeline must preserve consistent actor, target, scope, and results across stages:
 
 ```text
-input theo giới hạn
-    → query hợp lệ
-    → read plan có quyền
-    → candidate từ nguồn
-    → page được kiểm tra và chiếu field
-    → quyết định công bố theo policy
-    → audit phù hợp với page đã chuẩn bị
-    → adapter gửi response
+bounded input
+    → valid query
+    → authorized read plan
+    → candidates from source
+    → verified and projected page
+    → policy release decision
+    → audit matching prepared page
+    → adapter sends response
 ```
 
-Không dùng một event ghi đầu vào làm bằng chứng rằng mọi bước sau đã áp dụng đúng.
+Never use an entry-point attempt event as proof that every downstream step was enforced properly.
 
-### 5.1. Ví dụ Java
+### 5.1. Java illustration
 
-Đây là mã giả theo cú pháp Java, dùng các cổng trừu tượng. Adapter đã áp dụng giới hạn đọc input; các lỗi parse trước khi vào hàm cần đường ghi nhận an toàn riêng nếu chính sách yêu cầu.
+This is Java-style pseudocode using abstract ports. The adapter already bounded input reading; parse failures prior to this method require their own safe recording path if policy mandates it.
 
 ```java
 PreparedSearchResponse searchPurchaseRequests(
@@ -275,26 +275,26 @@ PreparedSearchResponse searchPurchaseRequests(
 }
 ```
 
-Hợp đồng cần có:
+Required contracts:
 
-- VerifiedRequest được tạo từ xác thực có thẩm quyền, không deserialize từ body.
-- AuditPolicy do server chọn theo action, dataset và chính sách. Caller không tự tắt bằng skipAudit.
-- SafeDescriptors không chép nguyên query, credential hoặc payload lạ vào event đầu.
-- ReadPlan giữ tenant, scope, filter, view, projection và nguồn đọc thực sự được phép.
-- CandidatePage không được trả thẳng cho caller hoặc đưa nguyên vào log khi có lỗi.
-- ResultPolicy xác nhận hàng, snippet, metadata và field phù hợp trước khi tạo page được phép.
-- ReleaseDecision gắn với page và ngữ cảnh đang xét; nó không phải một grant chung cho trang hoặc request khác.
-- EvidenceFactory ghi đúng căn cứ và mức bằng chứng được policy cho phép, không mặc định lưu tất cả dữ liệu.
-- RecordPreparedBeforeRelease phải bảo đảm mức ghi theo AuditPlan. Nếu audit bắt buộc không ghi được, không đi tiếp tới trả kết quả.
-- Hàm trả đối tượng đã chuẩn bị, chưa chứng minh tầng mạng đã gửi xong. Các event truyền response do adapter ghi theo khả năng quan sát thực tế.
+- `VerifiedRequest` originates from authoritative authentication, never deserialized from the body.
+- `AuditPolicy` is selected server-side by action, dataset, and policy. Callers cannot disable it via `skipAudit`.
+- `SafeDescriptors` never copy raw queries, credentials, or unexpected payloads into the initial event.
+- `ReadPlan` retains the actually permitted tenant, scope, filters, view, projection, and read source.
+- `CandidatePage` is never returned straight to callers or logged verbatim on error.
+- `ResultPolicy` confirms rows, snippets, metadata, and appropriate fields before forming the authorized page.
+- `ReleaseDecision` binds to the page and current context; it is not a blanket grant for other pages or requests.
+- `EvidenceFactory` captures the basis and evidence level allowed by policy rather than saving everything by default.
+- `RecordPreparedBeforeRelease` must meet the durability level dictated by `AuditPlan`. If mandatory auditing fails to write, do not proceed to release results.
+- The method returns a prepared response, which does not prove network transfer completed. Transfer events are emitted by the adapter per actual observable state.
 
-Nếu scope hoặc quyền có thể đổi giữa các bước, cần quy định mốc quyết định và cơ chế nhất quán. Một lần gọi requireMayRelease không tự tạo bảo đảm thu hồi tức thì ở mọi nguồn và mọi byte tương lai.
+If scope or permissions can change mid-flow, define the decision point and consistency model. Calling `requireMayRelease` once does not automatically establish instant revocation across every source and future byte.
 
-Nếu read plan ban đầu và quyết định công bố dùng các context khác nhau theo policy, audit cần giữ hoặc tham chiếu đúng sự khác biệt. Không ghi context cũ như thể đó là scope cuối đã áp dụng.
+If the initial read plan and release decision use different contexts per policy, the audit must preserve or reference that distinction accurately. Never log a stale context as if it were the final applied scope.
 
-### 5.2. Đường lỗi phải giữ đúng giai đoạn
+### 5.2. Error paths must preserve the exact stage
 
-Middleware hoặc coordinator có thể ghi stage cùng loại lỗi an toàn:
+Middleware or coordinators can record the stage alongside a safe error category:
 
 ```text
 PARSE
@@ -306,399 +306,399 @@ AUDIT_PREPARATION
 RESPONSE_TRANSFER
 ```
 
-Không bắt mọi exception rồi gắn nhãn SEARCH_REJECTED. Lỗi engine hoặc lỗi gửi response không đồng nghĩa caller thiếu quyền.
+Never catch every exception and label it `SEARCH_REJECTED`. An engine outage or response transmission failure does not mean the caller lacked authorization.
 
-Lỗi ghi event thứ cấp cũng không được làm code trả raw candidate như phương án dự phòng. Giữ nguyên nguyên nhân phù hợp để client và vận hành biết đây là một kết quả không được công bố hoặc chưa rõ.
+Secondary event-logging failures must also never cause code to return raw candidates as a fallback. Preserve the proper cause so clients and operations know results were withheld or indeterminate.
 
-### 5.3. Kết quả rỗng là một kết quả có ngữ nghĩa
+### 5.3. An empty result is a semantically meaningful result
 
-Một search hợp lệ có thể không có item được phép khớp. Điều đó khác nguồn lỗi, query bị chặn hoặc chưa xác minh được visibility.
+A valid search may have zero authorized matching items. That differs from a failing source, a blocked query, or unverified visibility.
 
-Audit cần phân biệt các tình huống này mà không trả số candidate ngoài scope cho client.
+Audits must distinguish these cases without returning out-of-scope candidate counts to the client.
 
-Một event nói query được thực hiện thành công với 0 kết quả không nên được dùng khi thực tế engine timeout hoặc policy source không sẵn sàng.
+An event claiming a query succeeded with 0 results must never be emitted when the engine actually timed out or the policy source was unavailable.
 
-## 6. Bằng chứng nào đủ để tái dựng kết quả?
+## 6. What evidence suffices to reconstruct results?
 
-### 6.1. Query và count không đủ chứng minh từng bản ghi
+### 6.1. Queries and counts do not prove individual records
 
-Cùng query chạy lại hôm sau có thể cho kết quả khác vì:
+Re-running the same query the next day can yield different results because:
 
-- Dữ liệu được sửa, xóa hoặc khôi phục.
-- Owner, membership hoặc chia sẻ thay đổi.
-- Policy, mapping hoặc cách chuẩn hóa thay đổi.
-- Nguồn tìm kiếm cập nhật chậm hoặc đã có dữ liệu mới.
-- Thứ tự, ranking hoặc snapshot khác.
-- Các trang được đọc ở những mốc khác nhau.
+- Records were edited, deleted, or restored.
+- Ownership, membership, or sharing changed.
+- Policies, mappings, or normalization rules changed.
+- Search sources lagged or ingested new data.
+- Ordering, ranking, or snapshots differed.
+- Pages were read at different points in time.
 
-Vì vậy, việc chạy lại chỉ là một phép kiểm tra theo dữ liệu hiện tại, không tự là bằng chứng response quá khứ.
+Consequently, re-running a query tests only current data—it is not proof of past responses.
 
-### 6.2. Các mức result evidence
+### 6.2. Levels of result evidence
 
-| Mức | Có thể giúp xác định | Không tự chứng minh |
+| Level | Helps determine | Does NOT prove on its own |
 |---|---|---|
-| Count cùng context | Quy mô page được chuẩn bị và phạm vi quyết định | Những ID hoặc giá trị cụ thể đã có |
-| RecordRef, revision và projectionRef | Những đối tượng, phiên bản và trường dự kiến trả | Payload đầy đủ nếu nguồn phiên bản đã mất |
-| Snapshot kết quả được bảo vệ | Nội dung theo định dạng và phạm vi đã ghi | Người dùng thật sự đã nhìn hoặc hiểu nội dung |
-| Dấu digest hoặc kiểm chứng | So sánh với dữ liệu tương ứng khi còn có nó và nguồn tin cậy | Khôi phục payload đã mất hoặc tự chứng minh quyền nghiệp vụ |
+| Count with context | Size of prepared page and decision scope | Specific IDs or values present |
+| `RecordRef`, revision, and `projectionRef` | Objects, versions, and fields intended for return | Full payload if version history was purged |
+| Protected result snapshot | Contents in recorded format and scope | That a user actually viewed or understood the contents |
+| Digest or verification mark | Matches corresponding data when data and trusted source exist | Recovers lost payloads or proves business authorization |
 
-Chỉ giữ mức cần thiết theo mục đích. Result evidence có thể chứa nhiều dữ liệu hơn bản ghi audit thông thường và cần quyền riêng.
+Retain only the level required by purpose. Result evidence can hold more sensitive data than routine audit records and requires separate access controls.
 
-### 6.3. Bằng chứng phải khớp payload nào?
+### 6.3. Evidence must match the right payload
 
-Nếu tính digest, cần xác định nó bao phủ biểu diễn nào: tập dữ kiện logic, response đã serialize hay một dạng chuẩn đã định nghĩa.
+When computing digests, specify what representation they cover: logical facts, serialized response, or a defined canonical form.
 
-Không ghi digest của candidate rồi gọi đó là bằng chứng của page đã lọc và che field. Cũng không dùng một biểu diễn khác mà không giữ cách diễn giải cần thiết.
+Never record a digest over raw candidates and claim it evidences the filtered, field-redacted page. Likewise, do not switch representations without preserving how to interpret them.
 
-Nếu dùng snapshot, cần ràng buộc với searchRequestId, tenant, actor context, projection và mốc quyết định. Một snapshot không có căn cứ truy cập có thể chỉ lưu lại dữ liệu đã bị trả sai.
+When using snapshots, bind them to `searchRequestId`, tenant, actor context, projection, and decision point. A snapshot lacking access basis may simply preserve data that was wrongly disclosed.
 
-### 6.4. Tham chiếu có ích khi nguồn còn đủ diễn giải
+### 6.4. References remain useful only while sources remain interpretable
 
-Giữ policyVersion nhưng xóa mọi khả năng hiểu policy đó có thể làm điều tra thiếu căn cứ. Tương tự, record revision không hữu ích nếu không còn dữ kiện cần thiết theo nhu cầu đã chọn.
+Keeping `policyVersion` while deleting all means to understand that policy leaves investigations ungrounded. Similarly, a record revision is unhelpful if required underlying data is gone.
 
-Cần phối hợp vòng đời audit, query evidence, result evidence và các nguồn được tham chiếu. Nếu có phần không còn giữ, công cụ phải phản ánh giới hạn thay vì tự suy ra response đầy đủ.
+Coordinate retention across audits, query evidence, result evidence, and referenced sources. When portions are purged, tools must surface those bounds rather than fabricating full past responses.
 
-Không kéo dài lưu dữ liệu vô hạn chỉ để một báo cáo có vẻ tái dựng được mọi thứ.
+Never extend retention indefinitely merely so reports appear able to reconstruct everything.
 
-## 7. Độ bền audit và giới hạn nguyên tử
+## 7. Audit durability and atomicity limits
 
-Search engine, kho audit và đường gửi response thường không nằm trong cùng một transaction.
+Search engines, audit stores, and response senders rarely share a single transaction.
 
-Cần nói rõ bảo đảm nào có thể thực hiện:
-
-```text
-Có dấu vết bền vững về page đã chuẩn bị trước khi cho phép trả
-
-khác với
-
-Có một transaction nguyên tử chứng minh client đã nhận và đọc page
-```
-
-Bảo đảm thứ nhất có thể được thiết kế bằng cổng audit trước công bố. Nó không tự tạo bảo đảm thứ hai.
-
-### 7.1. Tách audit bắt buộc với telemetry bổ sung
-
-Một dataset có thể yêu cầu ghi dấu vết bền vững trước khi cấp kết quả. Khi đó lỗi đường ghi bắt buộc phải ngăn bước công bố theo contract.
-
-Telemetry chẩn đoán có thể có policy khác. Nếu cho phép mất một phần, cần công bố và quan sát đúng mức bao phủ, không mô tả nó như audit đầy đủ.
-
-Không để một tham số debug, một cache hit hoặc một adapter cũ tự bỏ cổng audit bắt buộc.
-
-### 7.2. Ghi local rồi chuyển tới kho tập trung
-
-Có thể ghi event local cùng outbox trong một transaction phù hợp, rồi relay chuyển tới kho tập trung.
-
-Khi relay retry, eventId phải ổn định để bên nhận không đếm một event thành nhiều lượt search.
-
-Nếu kho tập trung chưa có event, có thể do độ trễ chuyển. Cần đối soát với nguồn local thay vì kết luận ngay rằng search không có dấu vết.
-
-Nếu chính sách yêu cầu xác nhận từ chính kho tập trung trước công bố, đó là một hợp đồng mạnh hơn cần cơ chế và khả năng vận hành tương ứng.
-
-### 7.3. Ghi prepared thành công nhưng gửi response thất bại
-
-Tình huống:
+State clearly which guarantees are achievable:
 
 ```text
-ghi SEARCH_RESPONSE_PREPARED bền vững
-    → connection đóng trước khi gửi xong
+Having a durable trail of the prepared page before allowing release
+
+differs from
+
+Having an atomic transaction proving the client received and read the page
 ```
 
-Audit vẫn đúng rằng page đã được chuẩn bị. Không được nâng event đó thành bằng chứng client nhận đủ.
+The first guarantee can be built with a pre-release audit gate. It does not automatically yield the second.
 
-Adapter có thể ghi aborted, completed-at-server hoặc unknown theo điều thực sự biết. Mất event cuối không tự chứng minh không có byte nào được gửi.
+### 7.1. Separate mandatory auditing from supplementary telemetry
 
-Nếu lỗi ghi nhận phát sinh sau khi dữ liệu đã ra ngoài, không thể làm như dữ liệu chưa từng được cấp chỉ bằng cách rollback một bảng audit.
+A dataset may require durable audit recording before releasing results. In that case, failures on the mandatory write path must block release per contract.
 
-### 7.4. Streaming cần mức bằng chứng phù hợp
+Diagnostic telemetry may follow a looser policy. When partial loss is permitted, state and monitor coverage accurately rather than labeling it full auditing.
 
-Với page có giới hạn, có thể chuẩn bị trước rồi qua cổng audit. Với luồng lớn, cần định nghĩa audit của toàn intent, từng chunk hoặc mức quan sát được chọn.
+Never allow debug flags, cache hits, or legacy adapters to bypass mandatory audit gates.
 
-Nếu yêu cầu bằng chứng trước từng chunk, đường gửi phải thực thi đúng cổng đó. Nếu chỉ ghi phạm vi query trước luồng, không được tuyên bố đã giữ danh sách chính xác mọi dòng đã gửi.
+### 7.2. Write locally then relay to a central store
 
-Một luồng ngắt giữa chừng cần kết quả một phần hoặc chưa rõ phù hợp, không ghi toàn bộ manifest như đã được người dùng nhận hết.
+Events can be written locally with an outbox in a suitable transaction and relayed asynchronously to a central store.
 
-## 8. Phân quyền đọc audit và bằng chứng
+When relays retry, `eventId` must remain stable so consumers do not count one event as multiple searches.
 
-Kho audit có thể chứa những dữ kiện mà kết quả tìm kiếm thông thường đã che: query nhạy cảm, danh tính người tìm, scope nội bộ hoặc tham chiếu kết quả.
+If the central store lacks an event yet, relay lag may explain it. Reconcile against the local source before concluding a search left no trace.
 
-Cần phân quyền như một dataset riêng, theo tenant, chủ thể, mục đích và mức dữ kiện.
+If policy demands central-store confirmation prior to release, that is a stronger contract requiring matching mechanisms and operational capacity.
 
-| Khả năng minh họa | Phạm vi cần xác định |
+### 7.3. Prepared write succeeds, but response transmission fails
+
+Scenario:
+
+```text
+write SEARCH_RESPONSE_PREPARED durably
+    → connection closes before transfer completes
+```
+
+The audit remains accurate that the page was prepared. Never promote that event into proof of complete client receipt.
+
+Adapters may record `aborted`, `completed-at-server`, or `unknown` based on what is truly observable. Losing the final event does not prove zero bytes were sent.
+
+If a logging failure occurs after data already left the server, rolling back an audit table cannot pretend the data was never sent.
+
+### 7.4. Streaming requires proportional evidence levels
+
+Bounded pages can be prepared completely before passing the audit gate. For large streams, define auditing at the intent level, per chunk, or per observable milestone.
+
+If policy requires evidence before each chunk, the sender must enforce that gate per chunk. If only query scope is logged before streaming, never claim you retained an exact list of every row sent.
+
+An interrupted stream needs an appropriate partial or indeterminate outcome—never recording the entire manifest as fully received by the user.
+
+## 8. Access control for audits and evidence
+
+Audit stores can contain details hidden by normal search responses: sensitive queries, searcher identities, internal scopes, or result references.
+
+Authorize access as a dedicated dataset scoped by tenant, principal, purpose, and detail level.
+
+| Illustrative capability | Scope to define |
 |---|---|
-| READ_OWN_SEARCH_HISTORY | Những dữ kiện lịch sử cá nhân được phép hiển thị |
-| READ_TENANT_SEARCH_AUDIT | Event trong tenant và nhóm trường được cấp |
-| READ_QUERY_EVIDENCE | Nội dung query được bảo vệ |
-| READ_RESULT_EVIDENCE | RecordRef, revision hoặc snapshot kết quả |
-| EXPORT_SEARCH_AUDIT | Phạm vi được xuất cùng người nhận hoặc kênh phân phối |
-| MANAGE_AUDIT_STORAGE | Thao tác vận hành theo chính sách riêng |
+| `READ_OWN_SEARCH_HISTORY` | Personal history details permitted for display |
+| `READ_TENANT_SEARCH_AUDIT` | Events within granted tenant and field groups |
+| `READ_QUERY_EVIDENCE` | Protected query contents |
+| `READ_RESULT_EVIDENCE` | `RecordRef`, revisions, or result snapshots |
+| `EXPORT_SEARCH_AUDIT` | Exportable scope along with permitted recipients or channels |
+| `MANAGE_AUDIT_STORAGE` | Operational actions under dedicated policy |
 
-Không suy từ tên role quản trị rằng mọi quyền này tự được gộp.
+Never assume an admin role name automatically bundles all of these permissions.
 
-### 8.1. Quyền tìm kiếm và quyền kiểm toán khác nhau
+### 8.1. Search permission differs from audit permission
 
-Một người có thể tìm dữ liệu nghiệp vụ nhưng không được xem query của đồng nghiệp. Một người kiểm tra event có thể chỉ được xem metadata đã che, không có quyền mở snapshot kết quả.
+A user may search business data without permission to inspect colleagues' queries. An auditor reviewing events may see masked metadata without permission to open result snapshots.
 
-Tương tự, đọc một event cũ không tự cấp quyền đọc các record hiện tại được tham chiếu trong event đó.
+Likewise, reading an old event does not grant permission to read the current records referenced inside that event.
 
-Nếu cần quyền lịch sử hoặc quyền điều tra riêng, hãy mô hình hóa rõ, giữ scope và audit hành động tương ứng.
+If dedicated historical or investigative permissions are needed, model them explicitly with proper scope and auditing of those actions.
 
-### 8.2. Tenant của event phải giữ ở mọi đường đọc
+### 8.2. Event tenant boundaries must hold across all read paths
 
-Các truy vấn danh sách audit, count, filter, tải bằng chứng và export đều cần cùng ranh giới phù hợp.
+Audit list queries, counts, filters, evidence downloads, and exports must all enforce identical boundaries.
 
-Không lọc tenant ở event chính rồi lấy queryEvidenceRef bằng một API toàn cục không kiểm tra quan hệ. Đối tượng bằng chứng thật được mở phải khớp event cùng scope được cấp.
+Never filter primary events by tenant and then fetch `queryEvidenceRef` through a global API that skips relationship checks. The opened evidence object must match the event and granted scope.
 
-Một luồng điều tra xuyên tenant có thể tồn tại, nhưng phải có thẩm quyền riêng. Một tham số includeAllTenants không tự tạo quyền đó.
+Cross-tenant investigations may exist, yet require separate authority. An `includeAllTenants` parameter never creates that authority on its own.
 
-### 8.3. Lịch sử cá nhân cũng cần vòng đời rõ
+### 8.3. Personal search history also needs clear lifecycle rules
 
-Một người rời tenant hoặc mất quyền có thể còn thấy phần lịch sử nào phụ thuộc policy. Không mặc định quyền tìm trước đây kéo dài mãi.
+What history a user can still view after leaving a tenant or losing permissions depends on policy. Never assume past search privileges persist forever.
 
-Nếu cho xem một biên nhận hoặc metadata hạn chế, không dùng nó làm đường tải payload hoặc kết quả đầy đủ ngoài quyền.
+If restricted receipts or metadata are shown, never let them become a backdoor to load full payloads or out-of-scope results.
 
-Các query do chính người dùng nhập cũng có thể chứa dữ liệu nhạy cảm vô tình. Tính năng “lịch sử của tôi” không làm mất yêu cầu bảo vệ khi lưu, hiển thị hoặc xuất.
+User-entered queries may also contain accidentally pasted sensitive data. A "My History" feature does not waive protection requirements during storage, display, or export.
 
-## 9. Audit cho phân trang, metadata, cache và index
+## 9. Auditing pagination, metadata, caching, and indexes
 
-### 9.1. Mỗi trang cần context thực tế
+### 9.1. Every page requires its actual runtime context
 
-SearchSessionId có thể nhóm các trang, nhưng không phải một grant cho toàn bộ các request về sau.
+`searchSessionId` can group pages together, yet it is not a blanket grant for all subsequent requests.
 
-Nếu quyền, ownership hoặc visibility đổi giữa các trang, trang sau phải tuân thủ contract hiện tại hoặc mô hình snapshot được cấp rõ. Audit cần thể hiện context đã dùng cho từng page.
+If permissions, ownership, or visibility change between pages, later pages must follow current contracts or explicitly authorized snapshot models. Audits must reflect the exact context used for each page.
 
-Cursor là dữ liệu điều hướng có ràng buộc, không là bằng chứng caller được xem mọi item từng khớp. Nếu cursor bị sửa hoặc không khớp dataset, ghi lý do an toàn thay vì lấy dữ liệu rộng để giải thích.
+Cursors are bound navigation tokens, not proof callers may view every item that once matched. If a cursor is tampered with or mismatches the dataset, record a safe reason without fetching broad data to explain it.
 
-Không cần ghi nguyên cursor nếu nó có dữ kiện nhạy cảm. Một tham chiếu hoặc fingerprint phù hợp có thể đủ cho mục đích đã xác định.
+Avoid logging raw cursors if they hold sensitive facts. A suitable reference or fingerprint may suffice for the defined purpose.
 
-### 9.2. Candidate count khác số kết quả được phép chuẩn bị
+### 9.2. Candidate counts differ from permitted prepared results
 
-Một nguồn có thể trả candidate rồi ứng dụng lọc tiếp theo quyền. Count trước lọc không phải count mà caller được phép biết.
+A source may return candidates that the application filters by permissions. Pre-filter counts are not counts callers are permitted to learn.
 
-Nếu cần quan sát số candidate bị loại để điều tra lỗi scope, dữ kiện đó phải có quyền truy cập và mục đích riêng. Không tự đưa vào audit mà mọi quản trị tenant có thể xem.
+If rejected candidate counts are needed to investigate scope bugs, restrict that data with dedicated access controls and purpose. Never dump it into general audits readable by all tenant admins.
 
-Facets, suggestions, autocomplete, snippet và truy vấn chỉ lấy count cũng là các đường có thể tiết lộ dữ liệu. Audit policy cần bao phủ những action liên quan theo nhu cầu, không chỉ endpoint trả danh sách chính.
+Facets, suggestions, autocomplete, snippets, and count-only queries are also disclosure paths. Audit policies should cover relevant actions rather than only the main list endpoint.
 
-Không biến event audit thành một cách trả tổng số dữ liệu riêng tư mà search response đã cố che.
+Never turn audit events into a backchannel exposing private totals that search responses carefully hid.
 
-### 9.3. Cache hit vẫn là một lần có thể công bố dữ liệu
+### 9.3. Cache hits are still potential data disclosures
 
-Nếu chỉ audit khi engine chạy, các response từ cache có thể mất dấu vết truy cập.
+If auditing runs only when the search engine executes, cached responses leave no access trail.
 
-Cổng kiểm tra quyền và audit bắt buộc phải áp dụng cho đường cache theo contract. Event cần chỉ ra nguồn kết quả thực sự khi điều đó ảnh hưởng khả năng giải thích.
+Mandatory authorization checks and auditing must apply on cache paths per contract. Events should note the actual result source whenever that affects explainability.
 
-Cache cũ không được dùng để vượt chính sách thu hồi, soft delete hoặc scope hiện tại. Ghi audit về việc trả dữ liệu sai không sửa được lỗi truy cập.
+Stale cache entries must never bypass revocations, soft deletes, or current scope. Logging an audit entry for serving bad data does not excuse an access-control violation.
 
-Nếu snapshot hoặc read model có độ trễ, ghi tham chiếu đúng giúp điều tra; nó không tự hợp thức hóa việc trả dữ liệu ngoài quyền.
+When snapshots or read models lag, recording the exact reference aids investigation; it never legitimizes returning unauthorized data.
 
-### 9.4. Chạy lại từ lịch sử là request mới
+### 9.4. Re-running from history is a new request
 
-Một nút “chạy lại query” cần diễn giải hợp đồng, xác thực và phân quyền theo mô hình hiện tại.
+A "rerun query" button must re-interpret the contract, re-authenticate, and re-authorize under current rules.
 
-Có thể liên kết với searchRequestId trước để giải thích nguồn thao tác. Không dùng quyết định ALLOW cũ như một quyền vô thời hạn.
+It may link to the prior `searchRequestId` to explain provenance. Never treat an old `ALLOW` decision as perpetual authorization.
 
-Nếu cú pháp hoặc query contract cũ không còn được hiểu đầy đủ, cần chuyển đổi có chủ đích hoặc từ chối phù hợp. Không bỏ filter không biết rồi chạy một query rộng hơn.
+If legacy syntax or query contracts are no longer fully supported, migrate intentionally or reject cleanly. Never drop unknown filters and run a broader query.
 
-### 9.5. Bằng chứng sai lệch scope cần được bảo vệ
+### 9.5. Evidence of scope anomalies must be protected
 
-Nếu phát hiện candidate sai tenant hoặc ngoài scope, có thể ghi một sự kiện bảo mật với tham chiếu an toàn để điều tra.
+If cross-tenant or out-of-scope candidates are detected, log a security event with safe references for investigation.
 
-Không trả raw row đó trong lỗi, cũng không sao chép nó vào một log tenant thông thường như thể đó là dữ liệu caller được phép đọc.
+Never return that raw row in an error, nor copy it into routine tenant logs as though callers were allowed to read it.
 
-Đường xử lý kết quả không được có fallback trả candidate vì bước kiểm tra hoặc mapper thất bại.
+Result processing paths must never fall back to returning raw candidates when validation or mapping fails.
 
-## 10. Phát hiện lạm dụng mà không suy luận quá mức
+## 10. Detecting abuse without over-inferring
 
-Các tín hiệu có thể cần xem xét:
+Signals worth reviewing include:
 
-- Nhiều lần đổi tenant selector hoặc cố dùng view ngoài quyền.
-- Thay dần ID, tên hoặc bộ lọc nhạy cảm để dò dữ liệu.
-- Liên tục yêu cầu scope rộng, nhiều field hoặc nhiều trang.
-- Tìm count của những tập rất hẹp để kiểm tra sự tồn tại.
-- Thử cursor khác scope hoặc dùng lại sau thu hồi.
-- Tải hoặc xuất nhiều query evidence và result evidence.
-- Nhiều lần lỗi cấu trúc quanh các trường quyền hoặc filter bị bảo vệ.
+- Repeatedly switching tenant selectors or attempting out-of-scope views.
+- Incrementally probing IDs, names, or sensitive filters.
+- Repeatedly requesting broad scopes, many fields, or deep pagination.
+- Querying counts of very narrow sets to probe existence.
+- Testing cursors across scopes or reusing them after revocation.
+- Downloading or exporting large volumes of query and result evidence.
+- Repeated structural errors around protected permission or filter fields.
 
-Một tín hiệu không tự chứng minh cố ý lạm dụng. Người điều tra, công việc theo đợt, lỗi client và retry kỹ thuật có thể tạo hình thái tương tự.
+A single signal does not prove malicious intent. Investigators, batch tasks, client bugs, and technical retries can produce similar patterns.
 
-### 10.1. Đếm đúng đơn vị
+### 10.1. Count the right units
 
 ```text
-một intent tìm kiếm trên giao diện
-    có thể tạo nhiều request trang
+one UI search intent
+    may generate multiple page requests
 
-một request
-    có thể tạo nhiều event theo giai đoạn
+one request
+    may emit multiple stage events
 
-một event
-    có thể được relay nhiều lần
+one event
+    may be relayed multiple times
 ```
 
-Không đếm mọi event thành một lượt tìm kiếm mới.
+Never count every stage event as a brand-new search.
 
-Nhưng cũng không khử mọi request có cùng queryFingerprint thành một event duy nhất. Hai request khác thời điểm có thể là hai lần truy cập thật với quyền và kết quả khác nhau.
+Conversely, never collapse every request sharing `queryFingerprint` into a single event. Two requests at different times represent two distinct access events with potentially different permissions and results.
 
-Dedupe việc chuyển event nên dựa trên eventId ổn định. Phân tích lượt search, page, retry và intent cần định nghĩa riêng.
+Event delivery deduplication should rely on stable `eventId`. Analytics for searches, pages, retries, and user intents need separate definitions.
 
-### 10.2. Alert cần căn cứ và phạm vi
+### 10.2. Alerts need clear grounding and scope
 
-Có thể dùng query shape, tần suất, scope bị từ chối và chuỗi hành động theo policy. Ngưỡng cần phù hợp lưu lượng hợp lệ và dataset.
+Alerts can combine query shape, frequency, denied scopes, and action sequences per policy. Thresholds must reflect legitimate traffic and datasets.
 
-Không cần đưa toàn bộ query hoặc payload kết quả vào mọi cảnh báo. Người nhận cảnh báo cũng cần quyền xem mức dữ kiện đó.
+Avoid dumping full queries or result payloads into every alert. Alert recipients also require authorization for that detail level.
 
-Audit là bằng chứng hỗ trợ kiểm tra. Không tự biến một nhãn role do caller gửi hoặc một query có từ nhạy cảm thành căn cứ cấp quyền hay kết luận chắc chắn.
+Audits provide supporting evidence for review. Never turn a caller-supplied role label or a sensitive query term into authorization authority or absolute proof of wrongdoing.
 
-### 10.3. Không sampling rồi gọi là bao phủ đầy đủ
+### 10.3. Do not sample and call it full coverage
 
-Telemetry hiệu năng có thể có sampling theo thiết kế. Audit bắt buộc cho một loại truy cập cần mức bao phủ mà policy yêu cầu.
+Performance telemetry may use sampling by design. Mandatory access audits must meet policy-required coverage.
 
-Nếu hệ thống gộp các lượt gõ tìm kiếm hoặc giảm dữ kiện để bảo vệ riêng tư và tài nguyên, phải giữ đúng mục đích cùng giới hạn đã chọn. Không mô tả một bản tóm tắt như danh sách chính xác mọi query và kết quả.
+If systems debounce keystrokes or summarize facts for privacy and resource protection, state the intent and chosen bounds clearly. Never describe a summary as an exact log of every query and result.
 
-Khi có khoảng trống do sự cố, cần nhận diện và xử lý theo khả năng thực tế, không tự tạo lại các event “thành công” từ suy đoán.
+When gaps occur due to outages, surface and handle them honestly rather than fabricating "successful" events from guesses.
 
-## 11. Bảo vệ vòng đời và tính toàn vẹn của audit
+## 11. Protect audit lifecycle and integrity
 
-### 11.1. Lưu nối tiếp và sửa sai có dấu vết
+### 11.1. Append-only storage and traceable corrections
 
-Các event đã dùng để giải thích hành động không nên bị cập nhật tùy ý qua endpoint nghiệp vụ.
+Events already used to explain actions should not be mutated arbitrarily through business endpoints.
 
-Nếu cần sửa phân loại hoặc bổ sung kết quả, có thể ghi event liên kết với bản trước theo mô hình. Một projection trạng thái mới nhất có thể được cập nhật, nhưng cần phân biệt với nguồn lịch sử.
+When reclassifying or supplementing outcomes, append linked events per the model. A latest-state projection may update, yet must stay distinct from the historical source.
 
-Quyền ghi thêm không mặc nhiên là quyền xóa hoặc sửa mọi event. Các thao tác vận hành, phục hồi và thay đổi cấu hình liên quan cần thẩm quyền cùng dấu vết phù hợp.
+Append permissions do not automatically grant delete or edit rights across all events. Operational maintenance, recovery, and config changes require separate authority and trails.
 
-Một bảng không có nút sửa vẫn có thể bị thay bằng quyền hạ tầng. Cần bảo đảm thực tế tương ứng mô hình đe dọa, không chỉ đặt tên append-only.
+A table without an edit button can still be altered via infrastructure privileges. Ensure real controls match the threat model rather than relying on an `append-only` label.
 
-### 11.2. Lưu giữ theo mục đích và khả năng diễn giải
+### 11.2. Retain according to purpose and interpretability
 
-Audit event, query evidence, result evidence và dữ kiện policy có thể có vòng đời khác nhau. Cần phối hợp để biết dữ kiện nào còn đủ tái dựng và dữ kiện nào đã hết hiệu lực lưu giữ.
+Audit events, query evidence, result evidence, and policy artifacts may have distinct retention lifecycles. Coordinate them so tools know what remains reconstructible and what has expired.
 
-Nếu xóa hoặc che một phần theo policy, công cụ đọc lịch sử cần thể hiện đúng giới hạn. Không lấy giá trị hiện tại để giả làm giá trị quá khứ đã mất.
+When records are purged or redacted per policy, history viewers must display those limits honestly. Never pull current values to impersonate lost historical values.
 
-Tính năng xóa search history trên giao diện và xử lý dữ kiện audit cần hợp đồng rõ. Không hứa xóa mọi bản sao nếu hệ thống vẫn giữ chúng; cũng không dùng nhãn audit để tự suy ra cần giữ vô hạn.
+UI "clear search history" features and audit retention require an explicit contract. Never promise deletion of every copy if archives remain; likewise, never treat an audit label as justification for indefinite retention.
 
-### 11.3. Thời gian và thứ tự
+### 11.3. Time and ordering
 
-OccurredAt và recordedAt có thể khác nếu relay chậm hoặc ghi nhận qua nhiều tầng.
+`occurredAt` and `recordedAt` can diverge due to relay lag or multi-layer recording.
 
-Cần các định danh, stage và thứ tự theo request đủ để hiểu quan hệ. Không chỉ so timestamp rồi kết luận một page đã được gửi trước khi được cho phép nếu các đồng hồ hoặc nguồn mốc không tương đương.
+Retain per-request identifiers, stages, and ordering sufficient to establish relationships. Never compare raw timestamps alone across unsynchronized clocks or unequal sources to conclude a page was sent before authorization.
 
-Thời gian client cung cấp có thể là tín hiệu bổ sung theo contract, không tự là mốc thẩm quyền của sự kiện server.
+Client-supplied timestamps can serve as supplementary signals per contract, never authoritative server event times.
 
-### 11.4. Giới hạn để audit không thành đường tiêu tốn tài nguyên
+### 11.4. Bound audit inputs against resource exhaustion
 
-Cần giới hạn kích thước query, số lỗi, metadata, bằng chứng và số event theo contract.
+Limit query sizes, error counts, metadata, evidence, and event volumes per contract.
 
-Một payload sai không được làm log tăng không kiểm soát hoặc ghi hàng loạt giá trị bí mật. Quota và cơ chế bảo vệ cần dựa trên ngữ cảnh đã xác minh khi phù hợp, không theo tenant tự khai.
+Malformed payloads must not cause unbounded log growth or flood logs with secret values. Quotas and protections should key off verified context where appropriate, never self-declared tenants.
 
-Khi đường audit bắt buộc thiếu dung lượng hoặc không ghi được, cách xử lý phải giữ đúng policy công bố dữ liệu. Không âm thầm bỏ audit rồi vẫn ghi nhãn bao phủ đầy đủ.
+When mandatory audit paths run out of space or fail writes, follow data-disclosure policy strictly. Never silently drop mandatory audits while still claiming full coverage.
 
-Audit việc đọc audit cũng cần thiết kế tránh vòng gọi đệ quy không kiểm soát. Tách các đường ghi và đọc cùng trách nhiệm rõ ràng, thay vì mỗi thao tác tự kích hoạt vô hạn một thao tác tương tự.
+Auditing reads of audits must also be designed to avoid uncontrolled recursive loops. Separate read and write paths with clear responsibilities rather than letting every operation infinitely trigger itself.
 
-## 12. Kiểm thử search audit theo mốc và quyền
+## 12. Testing search audits across milestones and permissions
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| Search hợp lệ trong tenant A | Actor, tenant, read plan và projection phản ánh nguồn thật |
-| Caller tự khai tenant hoặc role khác | Audit không ghi lời khai thành thẩm quyền thực tế |
-| Query bị chặn trước nguồn dữ liệu | Không có response prepared hoặc hit ngoài quyền |
-| Query có dữ liệu nhạy cảm rồi sai cấu trúc | Lỗi và safe descriptor không lặp nguyên payload |
-| Query hợp lệ không có kết quả | Phân biệt được với denied, timeout và nguồn lỗi |
-| Engine trả candidate ngoài scope | Không công bố hoặc lưu chúng vào bằng chứng tenant thông thường |
-| Field nhạy cảm bị che trong response | Evidence không mặc định giữ bản raw như thể đó là payload đã trả |
-| Cache hit | Giữ kiểm tra quyền và audit bắt buộc tương ứng |
-| Quyền đổi giữa các trang | Event trang sau dùng context thực tế, không kế thừa một grant vô hạn |
-| Cursor sai scope | Từ chối an toàn, không tra cứu rộng để bổ sung dữ kiện log |
-| Audit bắt buộc không ghi được | Không công bố kết quả theo contract |
-| Telemetry tùy chọn mất một phần | Không mô tả như audit đầy đủ đã ghi |
-| Prepared xong nhưng connection đóng | Không tự ghi rằng client đã nhận đủ |
-| Stream ngắt giữa chừng | Không gọi toàn bộ tập dự kiến là đã truyền hoàn tất |
-| Relay giao lại event | Dedupe eventId, không nhân số lượt search |
-| Request mới có cùng queryFingerprint | Không xóa dấu vết truy cập thật bằng dedup sai cấp |
-| Chạy lại query sau khi dữ liệu đổi | Không dùng kết quả mới làm bằng chứng response cũ |
-| Có quyền search nhưng không có quyền xem audit | Không mở query hoặc bằng chứng của người khác |
-| Có quyền xem event nhưng không có quyền đọc result evidence | Tham chiếu không trở thành đường tải ngoài quyền |
-| Xuất audit | Giữ scope, field và kênh phân phối được phép |
-| Query xuất hiện ở gateway hoặc trace | Cơ chế bảo vệ bao phủ đúng nguồn ghi liên quan |
-| Client tự báo đã đọc | Được phân loại theo nguồn, không tự thành bằng chứng quyền hoặc nhận đủ dữ liệu |
+| Valid search in tenant A | Actor, tenant, read plan, and projection reflect authoritative sources |
+| Caller claims another tenant or role | Audit never records claims as actual authority |
+| Query blocked before data source | Zero prepared responses or unauthorized hits |
+| Query has sensitive data followed by invalid syntax | Errors and safe descriptors never echo raw payload |
+| Valid query with zero results | Distinguishable from denied, timeout, and source error |
+| Engine returns out-of-scope candidates | Never disclosed or stored in routine tenant evidence |
+| Sensitive field masked in response | Evidence does not store raw values as if they were returned |
+| Cache hit | Preserves authorization checks and mandatory auditing |
+| Permissions change between pages | Later page event uses current context rather than inheriting unbounded grants |
+| Out-of-scope cursor | Rejected safely without broad queries to enrich logs |
+| Mandatory audit fails to write | Results withheld per contract |
+| Optional telemetry drops partially | Never reported as complete audit coverage |
+| Prepared succeeds, then connection drops | Never records complete client receipt |
+| Stream breaks mid-way | Never marks full expected set as completely transferred |
+| Relay redelivers event | Deduplicated by `eventId`, never multiplying search counts |
+| New request shares `queryFingerprint` | Distinct real accesses are not erased by wrong-level deduplication |
+| Re-running query after data changes | New results are not treated as proof of old responses |
+| Search permission without audit read permission | Cannot open other users' queries or evidence |
+| Event read permission without result evidence permission | References do not become unauthorized download paths |
+| Audit export | Enforces permitted scope, fields, and distribution channels |
+| Queries appearing in gateways or traces | Controls cover all relevant logging sources |
+| Client self-reports read | Classified by source, never becoming authorization or delivery proof |
 
-### 12.2. Chèn lỗi ở ranh giới quan trọng
+### 12.2. Inject faults at critical boundaries
 
-Nên thử:
+Test cases to inject:
 
-1. Attempt đã được ghi nhưng validation hoặc authorization thất bại.
-2. Quyền đã được chấp nhận nhưng engine lỗi.
-3. Page đã được tạo trong bộ nhớ nhưng journal bắt buộc chưa ghi được.
-4. Ghi prepared thành công nhưng truyền response không hoàn tất.
-5. Server đã ghi nhận gửi xong nhưng event cuối không chuyển được tới kho tập trung.
-6. Kho tập trung đã nhận event, relay mất acknowledgement rồi gửi lại.
-7. Query evidence hoặc snapshot được tham chiếu đã hết vòng đời.
-8. Dữ kiện quyền thay đổi giữa read plan và mốc công bố theo contract.
+1. Attempt recorded, then validation or authorization fails.
+2. Authorization succeeds, then the engine fails.
+3. Page built in memory, yet mandatory journal write fails.
+4. Prepared event written durably, yet response transfer fails mid-stream.
+5. Server records send completion, yet final event fails relay to central store.
+6. Central store receives event, relay loses ack and retries.
+7. Referenced query evidence or snapshot has expired.
+8. Permission facts change between read plan and release milestone per contract.
 
-Kiểm tra cả dữ liệu đã được phép ra ngoài, event nguồn, bản sao và trạng thái chưa rõ. Không chỉ assert có một dòng log chứa từ search.
+Verify released data, source events, replicas, and indeterminate states. Never assert merely that a log line contains the word `search`.
 
-Nếu chưa xác nhận một thao tác ghi bắt buộc đã bền vững, không tự coi nó thành công để trả dữ liệu. Đối soát hoặc dừng theo contract.
+If a mandatory durable write has not been confirmed, never treat it as successful to release data. Reconcile or halt per contract.
 
-Ngược lại, sau khi dữ liệu đã được cấp, lỗi audit ở bước cuối không làm các byte đó tự biến mất. Dấu vết cần phản ánh giới hạn biết được.
+Conversely, once data has left the server, a late audit failure cannot erase those bytes. Trails must accurately reflect the limits of what is known.
 
-### 12.3. Kiểm tra query và kết quả bằng fixture phân biệt tenant
+### 12.3. Verify queries and results with tenant-isolated fixtures
 
-Tạo dữ liệu tổng hợp riêng cho A và B, có dấu hiệu khác nhau trong field được phép và field bị che.
+Create distinct synthetic datasets for A and B with separate markers in both permitted and masked fields.
 
-Thực hiện search với các scope khác nhau, rồi kiểm tra:
+Run searches across different scopes and verify:
 
 ```text
-response không có dữ liệu ngoài quyền
-event ghi tenant và actor đúng
-plan reference chỉ đúng scope đã áp dụng
-count có ngữ nghĩa rõ, không lấy tổng ngoài quyền
-query evidence theo đúng mức bảo vệ
-result evidence khớp page đã chuẩn bị, không phải raw candidate
-người đọc audit không mở được bằng chứng ngoài scope
-lỗi và log không chứa dấu hiệu nhạy cảm của tenant khác
+response contains no out-of-scope data
+events record accurate tenant and actor
+plan reference identifies only applied scope
+count has clear semantics without unauthorized totals
+query evidence matches required protection level
+result evidence matches prepared page, not raw candidates
+audit readers cannot open out-of-scope evidence
+errors and logs contain no sensitive markers from another tenant
 ```
 
-Dùng fixture tổng hợp, không cần bí mật thật để kiểm tra chống ghi log.
+Use synthetic fixtures; real secrets are not needed to test anti-logging controls.
 
-### 12.4. Kiểm thử khả năng giải thích lịch sử
+### 12.4. Test historical explainability
 
-Cho một query trả kết quả ở thời điểm đầu, sau đó thay owner, xóa item hoặc đổi policy rồi chạy lại.
+Run a query returning results initially, then change ownership, delete items, or alter policies and rerun.
 
-Công cụ lịch sử phải phân biệt event cũ với request mới. Nếu chỉ lưu query và count, nó không được hiển thị như chắc chắn biết mọi giá trị response trước đó.
+History tools must distinguish historical events from new requests. If only queries and counts were retained, tools must not claim certainty over past response values.
 
-Nếu có record revision hoặc snapshot, kiểm tra nguồn đó còn tồn tại và người mở có quyền tương ứng. Nếu thiếu, hiển thị giới hạn dữ kiện.
+When record revisions or snapshots exist, verify the source still exists and the viewer holds matching permissions. If missing, surface data limitations clearly.
 
-Một history view không được dùng quyền search quá khứ để cấp quyền đọc hiện tại hoặc chạy lại query rộng hơn.
+A history view must never reuse past search permissions to grant current read access or rerun a broader query.
 
-### 12.5. Kiểm tra chất lượng dữ kiện audit
+### 12.5. Verify audit data invariants
 
-Các bất biến có thể gồm:
+Invariants may include:
 
-- EventId ổn định khi relay cùng sự kiện.
-- SearchRequestId và stage không bị nhầm với một intent người dùng.
-- Query fingerprint không làm mất những khác biệt ngữ nghĩa cần thiết.
-- Evidence tham chiếu đúng payload và projection được chuẩn bị.
-- Không có event khẳng định một mốc mà source chưa quan sát.
-- Actor thực không bị ghi đè bằng input.
-- Lỗi hoặc sampling không được che thành bao phủ đầy đủ.
-- Thao tác đọc audit không tạo vòng ghi vô hạn.
-- Luồng search không sửa state nghiệp vụ để vượt qua lỗi query hoặc audit.
+- `eventId` remains stable when relaying the same event.
+- `searchRequestId` and stages are not conflated with a user intent.
+- Query fingerprints preserve essential semantic differences.
+- Evidence references the exact prepared payload and projection.
+- No event asserts a milestone that the source did not observe.
+- Actual actor is never overwritten by input.
+- Failures or sampling are never disguised as full coverage.
+- Reading audits never triggers infinite logging loops.
+- Search flows never mutate business state to work around query or audit errors.
 
-Các kiểm thử cần đi qua adapter và đường ghi thực tế khi bảo đảm phụ thuộc chúng. Mock một logger nhận message chưa chứng minh độ bền, quyền đọc hay tính đúng của mốc truyền response.
+Tests should traverse real adapters and write paths whenever guarantees depend on them. Mocking a logger that accepts messages proves neither durability, read authorization, nor accuracy of response-transfer milestones.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế audit cho search đề nghị mua hàng có phân trang, cache và một nguồn tìm kiếm cập nhật bất đồng bộ.
+Design auditing for purchase-request search featuring pagination, caching, and an asynchronously updated search index.
 
-1. Xác định câu hỏi điều tra cần trả lời và mức dữ kiện tối thiểu.
-2. Tách input query, query đã diễn giải và effective read plan.
-3. Thiết kế event cho attempt, authorization, prepared response và mốc truyền biết được.
-4. Chọn cách giữ query nhạy cảm, fingerprint và normalizationVersion.
-5. Xác định khi nào cần record reference, revision hoặc snapshot kết quả.
-6. Vẽ cổng audit bắt buộc trước công bố và cách xử lý lỗi tại từng giai đoạn.
-7. Phân quyền riêng cho search history, event, query evidence, result evidence và export.
-8. Mô tả pagination, cache hit, quyền đổi và replay từ lịch sử.
-9. Viết ca kiểm thử response bị ngắt, relay trùng và query chứa dữ liệu nhạy cảm.
-10. Chỉ ra những điều audit không thể chứng minh khi không có bằng chứng tương ứng.
+1. Identify the investigative questions to answer and minimal evidence levels.
+2. Separate input queries, interpreted queries, and effective read plans.
+3. Design events for attempts, authorization, prepared responses, and observable transfer milestones.
+4. Choose how to protect sensitive queries, fingerprints, and `normalizationVersion`.
+5. Specify when record references, revisions, or result snapshots are needed.
+6. Sketch the mandatory pre-release audit gate and error handling at each stage.
+7. Partition permissions separately for search history, events, query evidence, result evidence, and exports.
+8. Describe pagination, cache hits, permission changes, and reruns from history.
+9. Write test cases for interrupted responses, duplicate relays, and queries containing sensitive data.
+10. List what auditing cannot prove when corresponding evidence is absent.
 
-Một search audit trail đáng tin cần diễn giải đúng phạm vi đã được cho phép, dữ kiện đã chuẩn bị và mốc xử lý thực sự quan sát được. Bằng chứng phải đủ cho mục đích kiểm tra nhưng vẫn được phân quyền, bảo vệ và giữ theo vòng đời phù hợp, để việc ghi nhận truy cập không trở thành một đường rò rỉ dữ liệu mới.
+A trustworthy search audit trail accurately captures the authorized scope, prepared facts, and genuinely observed execution milestones. Evidence must suffice for verification while remaining properly authorized, protected, and lifecycle-managed so access logging never becomes a new data leak path.

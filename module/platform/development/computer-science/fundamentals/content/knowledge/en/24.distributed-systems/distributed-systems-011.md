@@ -1,37 +1,37 @@
-# Khi nào nên giữ kiến trúc một máy hoặc một khối ứng dụng
+# When to Keep a Single-Machine or Monolithic Architecture
 
-Một nhóm ba lập trình viên xây dựng nền tảng học tập. Sản phẩm cần đăng ký tài khoản, đọc bài, nộp bài tập, chấm điểm và hiển thị tiến độ. Trong cuộc họp thiết kế, một người đề xuất chia thành sáu microservices ngay từ tuần đầu: `identity-service`, `courses-service`, `progress-service`, `grading-service`, `notification-service` và `analytics-service`. Người khác đề xuất bắt đầu bằng **một ứng dụng có các mô-đun rõ ràng**, chạy trên một máy chủ phù hợp, sử dụng một cơ sở dữ liệu giao dịch, rồi phân tách khi có bằng chứng cần thiết.
+A team of three developers is building a learning platform. The product needs account registration, lesson reading, assignment submission, grading, and progress tracking. In a design meeting, one developer proposes splitting the system into six microservices from week one: `identity-service`, `courses-service`, `progress-service`, `grading-service`, `notification-service`, and `analytics-service`. Another proposes starting with **one application with well-defined modules**, running on a right-sized server using a transactional database, and splitting only when there is evidence that it is needed.
 
-Lựa chọn thứ hai không nhất thiết lạc hậu. Trong nhiều trường hợp, đó là cách **giảm số ranh giới có thể lỗi, giữ các bất biến nghiệp vụ dễ kiểm soát và tăng tốc độ học từ người dùng**. Tuy nhiên, một máy không đáp ứng được mọi nhu cầu: giới hạn tài nguyên, yêu cầu sẵn sàng qua nhiều miền lỗi, chủ quyền dữ liệu, phân phối địa lý hoặc nhu cầu mở rộng độc lập có thể đòi hỏi phân tán.
+The second choice is not necessarily outdated. In many cases, it is how you **reduce the number of failure-prone boundaries, keep business invariants easy to enforce, and increase the speed of learning from users**. However, a single machine cannot satisfy every need: resource limits, availability requirements across multiple failure domains, data sovereignty, geographic distribution, or independent scaling needs can all require distribution.
 
-Bài học này trả lời câu hỏi **“Khi nào nên giữ kiến trúc một máy hoặc một khối ứng dụng?”** bằng tiêu chí có thể kiểm chứng thay vì bằng xu hướng công nghệ. Trong chương **Hệ thống phân tán** thuộc mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, chúng ta kết nối tư duy thuật toán, đo độ phức tạp, tổ chức mô-đun, quản lý bộ nhớ, hệ điều hành, mạng và cơ sở dữ liệu để hiểu **chi phí thực của một ranh giới phân tán**.
+This lesson answers the question **"When should you keep a single-machine or monolithic architecture?"** using verifiable criteria rather than technology trends. In the **Distributed Systems** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, we connect algorithmic thinking, complexity measurement, modular organization, memory management, operating systems, networking, and databases to understand **the real cost of a distributed boundary**.
 
-Một nguyên tắc cần ghi nhớ:
+One principle worth remembering:
 
-> **Không có nghĩa vụ phải phân tán hệ thống chỉ vì ứng dụng có nhiều chức năng. Hãy phân tán khi lợi ích được xác định lớn hơn chi phí đồng bộ, vận hành và phục hồi.**
+> **There is no obligation to distribute a system simply because an application has many features. Distribute when the identified benefits outweigh the costs of coordination, operations, and recovery.**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **một máy**, **một process**, **monolith**, **modular monolith**, **nhiều replica** và **microservices**.
-2. Giải thích vì sao một lời gọi trong process khác về độ trễ, lỗi, bảo mật và tính nhất quán so với **RPC qua mạng**.
-3. Đánh giá nhu cầu bằng **throughput, latency, độ sử dụng CPU/RAM/I/O, dung lượng dữ liệu, SLA/SLO, RPO/RTO và ngân sách**.
-4. Vận dụng **Little's law, Amdahl's law, mô hình xếp hàng và chi phí RPC** đúng trong phạm vi giả thiết.
-5. Phân tích lợi thế của **transaction cục bộ, lập trình đơn giản, kiểm thử, gỡ lỗi và triển khai nguyên khối**.
-6. Nhận diện khi một máy/monolith trở thành **nút thắt, miền lỗi quá lớn hoặc ranh giới quyền sở hữu không còn phù hợp**.
-7. Thiết kế **modular monolith có khả năng tách dần**, mà không dựng trước một mạng microservices giả.
-8. Lập kế hoạch **đo đạc → tối ưu → mở rộng dọc → nhân bản → phân tách có mục tiêu**, với khả năng quay lại.
+1. Distinguish between **a single machine**, **a single process**, **a monolith**, **a modular monolith**, **multiple replicas**, and **microservices**.
+2. Explain why an in-process call differs in latency, failure modes, security, and consistency from **an RPC over the network**.
+3. Evaluate requirements using **throughput, latency, CPU/RAM/I/O utilization, data volume, SLA/SLO, RPO/RTO, and budget**.
+4. Apply **Little's law, Amdahl's law, queueing models, and RPC cost models** correctly within their assumptions.
+5. Analyze the advantages of **local transactions, simpler programming, testing, debugging, and monolithic deployment**.
+6. Recognize when a single machine/monolith becomes **a bottleneck, an oversized failure domain, or an unsuitable ownership boundary**.
+7. Design a **modular monolith capable of gradual extraction**, without prematurely building a fake microservices network.
+8. Plan a progression of **measure → optimize → scale vertically → replicate → split with targeted extraction**, while preserving reversibility.
 
-## 1. Trước hết, câu hỏi thiết kế thực sự là gì?
+## 1. First, what is the actual design question?
 
-Thảo luận về monolith và distributed thường lẫn ba quyết định khác nhau:
+Discussions about monoliths vs. distributed systems often conflate three distinct decisions:
 
-- **Cấu trúc mã nguồn:** chức năng được tổ chức thành các mô-đun, package và giao diện nào?
-- **Đơn vị triển khai:** một artifact/process, hay nhiều dịch vụ triển khai độc lập?
-- **Vị trí chạy và sở hữu trạng thái:** một máy/một DB, nhiều máy/replica, hay nhiều miền dữ liệu độc lập?
+- **Code structure:** how are features organized into modules, packages, and interfaces?
+- **Deployment unit:** one artifact/process, or multiple independently deployed services?
+- **Runtime placement and state ownership:** one machine/one DB, multiple machines/replicas, or multiple independent data domains?
 
-Ba quyết định này **có liên quan nhưng không đồng nhất**.
+These three decisions are **related, but not identical**.
 
-### 1.1. Một ứng dụng lớn nhưng tổ chức tốt
+### 1.1. A large but well-organized application
 
 ~~~text
 learning-platform application
@@ -47,9 +47,9 @@ learning-platform application
   +-- one primary transactional database
 ~~~
 
-Các mô-đun có thể có API nội bộ, test riêng và quy tắc phụ thuộc rõ ràng. Chúng vẫn có thể được **biên dịch, phát hành và vận hành như một khối**.
+Modules can have internal APIs, separate tests, and explicit dependency rules. They can still be **built, released, and operated as a single unit**.
 
-### 1.2. Một hệ thống có ít chức năng nhưng phân tán
+### 1.2. A system with few features that is still distributed
 
 ~~~text
 API process -> Network -> Remote database
@@ -57,45 +57,45 @@ API process -> Network -> Remote database
                          +-> Object storage
 ~~~
 
-Ngay cả nếu API chỉ có một endpoint, nó đã có **một số phụ thuộc phân tán**: DB có thể mất kết nối, retry có thể tạo kết quả chưa biết, latency khác gọi hàm cục bộ.
+Even if the API has only one endpoint, it already has **distributed dependencies**: the DB can lose connectivity, retries can produce unknown outcomes, and latency differs from local function calls.
 
-Vì vậy “monolith không dùng mạng” là sai. Nhiều monolith thực tế gọi DB, email, object storage, CDN hoặc dịch vụ thanh toán bên ngoài.
+Therefore, saying "a monolith uses no network" is wrong. Many real-world monoliths call external databases, email providers, object storage, CDNs, or payment gateways.
 
-### 1.3. Quyết định nên được phát biểu có thể kiểm chứng
+### 1.3. Decisions should be stated in testable terms
 
-Thay vì:
+Instead of:
 
-> “Microservices hiện đại hơn nên phải dùng.”
+> "Microservices are more modern, so we must use them."
 
-Hãy hỏi:
+Ask:
 
-> “Với tải hiện tại và tải dự báo, một deployable và một cụm dữ liệu giao dịch có đáp ứng SLO không? Chi phí nào xuất hiện khi chia chức năng, và rủi ro nào thực sự giảm?”
+> "Under current and forecasted load, can one deployable and one transactional data cluster meet our SLOs? What costs appear when splitting capabilities, and which risks are actually reduced?"
 
-Không nên chọn số lượng service theo số menu của sản phẩm hoặc số bảng trong CSDL.
+Do not choose the number of services based on the number of product menus or database tables.
 
-## 2. “Một máy”, “một khối” và “phân tán” là những trục độc lập
+## 2. "Single machine", "monolith", and "distributed" are independent axes
 
-### 2.1. Một máy (*single machine*)
+### 2.1. Single machine
 
-Một máy vật lý hoặc máy ảo có CPU, RAM, lưu trữ, mạng và hệ điều hành. Trên đó có thể chạy:
+A physical or virtual machine has CPU, RAM, storage, networking, and an operating system. On it, you can run:
 
-- Một process ứng dụng.
-- Nhiều process ứng dụng.
-- Web server, worker, cache và DB cùng máy.
-- Nhiều container, mỗi container một tiến trình.
+- One application process.
+- Multiple application processes.
+- A web server, worker, cache, and DB on the same host.
+- Multiple containers, each running a process.
 
-Chạy **nhiều process trên cùng một máy** không tự mang lại khả năng chịu lỗi khi **cả máy mất điện**.
+Running **multiple processes on the same machine** does not automatically provide fault tolerance if **the entire machine loses power**.
 
 ### 2.2. Monolith
 
-Một **monolith** là cách tổ chức/triển khai mà nhiều chức năng ứng dụng được đóng gói và phát hành như một **đơn vị chính**. Nó có thể là:
+A **monolith** is an organizational/deployment approach in which multiple application capabilities are packaged and released as one **primary unit**. It can be:
 
-- **Monolith lộn xộn:** mọi module sửa chung data/code không có ranh giới.
-- **Modular monolith:** cùng deployable nhưng có các mô-đun với interface và quyền sở hữu rõ.
+- **Messy monolith (big ball of mud):** every module edits shared data/code without boundaries.
+- **Modular monolith:** a single deployable, but structured into modules with clear interfaces and ownership.
 
-Tên “monolith” **không tự chứng minh code tệ**, cũng như tên “microservice” không tự chứng minh code có module tốt.
+The label "monolith" **does not prove bad code**, just as the label "microservice" does not prove good modularity.
 
-### 2.3. Nhiều replica của cùng một monolith
+### 2.3. Multiple replicas of the same monolith
 
 ~~~text
                Load balancer
@@ -107,7 +107,7 @@ Tên “monolith” **không tự chứng minh code tệ**, cũng như tên “m
                Shared DB
 ~~~
 
-Đây là một ứng dụng **được triển khai thành nhiều bản sao**, có tính phân tán ở vận hành, nhưng vẫn là **một codebase/deployable monolith**. Nó có thể hỗ trợ cân bằng tải, thay thế một node lỗi, rolling deployment theo điều kiện.
+This is an application **deployed as multiple replicas**, which has operational distribution while still remaining **one monolithic codebase/deployable**. Under appropriate assumptions, it can support load balancing, replacing a failed node, and rolling deployments.
 
 ### 2.4. Microservices
 
@@ -123,219 +123,219 @@ Gateway
   |              +----event/message----> Progress service
 ~~~
 
-Các service có thể có **đơn vị triển khai, hợp đồng API và quyền sở hữu dữ liệu độc lập**. Ưu điểm độc lập đi kèm chi phí **mạng, hợp đồng, tích hợp và tính nhất quán giữa dịch vụ**.
+Services can have **independent deployment units, API contracts, and data ownership**. The benefits of independence come with costs in **networking, contracts, integration, and cross-service consistency**.
 
-### 2.5. Bảng hai trục
+### 2.5. Two-axis comparison table
 
-| Cấu trúc ứng dụng | Triển khai | Có thể hay gặp? | Điều cần chú ý |
+| Application structure | Deployment | Common in practice? | What to watch out for |
 | --- | --- | --- | --- |
-| Một codebase đơn giản | Một máy | Có | Chia sẻ miền lỗi của máy |
-| Modular monolith | Một máy | Có | Modular boundaries và khả năng bảo trì |
-| Modular monolith | Nhiều replica | Có | Session/state, DB, deployment coordination |
-| Nhiều service | Cùng một máy | Có trong dev/edge | Vẫn có IPC/process failures nhưng chung host failure |
-| Nhiều service | Nhiều máy | Có | Network partitions, discovery, tracing, coordination |
-| Một service backend | DB do provider quản lý | Có | Hệ tổng thể vẫn có phụ thuộc phân tán |
+| Simple single codebase | Single machine | Yes | Shares the machine's failure domain |
+| Modular monolith | Single machine | Yes | Modular boundaries and maintainability |
+| Modular monolith | Multiple replicas | Yes | Session/state, DB, deployment coordination |
+| Multiple services | Same machine | Yes in dev/edge | Still has IPC/process failures while sharing host failure |
+| Multiple services | Multiple machines | Yes | Network partitions, discovery, tracing, coordination |
+| Single backend service | Managed DB provider | Yes | Overall system still has distributed dependencies |
 
-**Kết luận:** muốn quyết định đúng, đừng buộc phải chọn “single machine hoặc microservices” như hai cực duy nhất. Có **nhiều bước trung gian**.
+**Conclusion:** to make sound decisions, do not force a false dichotomy between "single machine or microservices." There are **many intermediate steps**.
 
-## 3. Một ranh giới mạng bổ sung những vấn đề gì?
+## 3. What issues does a network boundary add?
 
-Một lời gọi hàm trong process:
+An in-process function call:
 
 ~~~python
 score = grading.grade(submission)
 ~~~
 
-và một lời gọi RPC/HTTP:
+and an RPC/HTTP call:
 
 ~~~text
 POST https://grading.internal/api/grade
 ~~~
 
-có thể cùng phục vụ ý nghĩa “chấm bài”, nhưng **khác về mô hình lỗi**.
+may serve the same "grade submission" intent, but they **differ fundamentally in their failure model**.
 
-### 3.1. Gọi hàm cục bộ
+### 3.1. Local function call
 
-Một lời gọi nội bộ có thể:
+An internal call can:
 
-- Truyền tham chiếu hoặc đối tượng theo giao diện ngôn ngữ.
-- Dùng chung process memory.
-- Trả kết quả hoặc ném exception theo ngữ nghĩa runtime.
-- Được debug trong cùng call stack.
-- Tham gia cùng transaction/locking context nếu thiết kế cho phép.
+- Pass references or objects according to the language interface.
+- Share process memory.
+- Return a result or raise an exception with runtime semantics.
+- Be debugged within the same call stack.
+- Participate in the same transaction/locking context if designed to do so.
 
-Nhưng gọi hàm cục bộ không miễn nhiễm với **bug, deadlock, hết bộ nhớ hoặc lỗi tài nguyên**.
+However, local calls are not immune to **bugs, deadlocks, out-of-memory errors, or resource exhaustion**.
 
-### 3.2. Gọi qua mạng
+### 3.2. Call over the network
 
-Lời gọi từ service A tới B có thêm:
+A call from service A to B adds:
 
 - Encoding/serialization.
-- Authentication/authorization giữa service.
+- Service-to-service authentication/authorization.
 - DNS/service discovery/endpoint routing.
-- Connect timeout, TLS, connection pool.
-- Network latency, packet loss, retransmission.
-- Server B chậm, hỏng hoặc mất kết nối.
-- Retry/circuit breaker/backpressure.
-- Version compatibility giữa API A và B.
-- Trace phân tán.
+- Connect timeouts, TLS, connection pooling.
+- Network latency, packet loss, retransmissions.
+- Slow, crashed, or disconnected server B.
+- Retries/circuit breakers/backpressure.
+- API version compatibility between A and B.
+- Distributed tracing.
 
-Một kết nối timeout **không đồng nghĩa** request chắc chắn chưa được xử lý. Đặc biệt với **side effect** như thanh toán hoặc ghi điểm, ứng dụng cần **idempotency và reconciliation**.
+A connection timeout **does not mean** the request was definitely not processed. Especially for **side effects** such as payments or score recording, the application needs **idempotency and reconciliation**.
 
-### 3.3. Lỗi một phần (*partial failure*)
+### 3.3. Partial failure
 
-Trong một process, khi process chết, những biến trong process đều mất cùng nhau (ngoại trừ dữ liệu bền vững đã ghi). Trong hệ nhiều service:
+Within a single process, when the process crashes, in-memory variables disappear together (aside from persisted durable data). In a multi-service system:
 
 ~~~text
-Service A: đang hoạt động
-Service B: đang hoạt động
-Network A<->B: bị chia cắt
-Database: hoạt động
+Service A: running
+Service B: running
+Network A<->B: partitioned
+Database: running
 ~~~
 
-A không biết B có thực hiện yêu cầu không, dù B vẫn chạy. **Một số thành phần có thể thành công trong lúc thành phần khác thất bại**.
+A does not know whether B executed the request, even though B is still running. **Some components can succeed while others fail**.
 
-### 3.4. Phân tán còn kéo theo dữ liệu khác thời điểm
+### 3.4. Distribution also introduces stale/divergent views over time
 
-Nếu identity và enrollment có CSDL riêng, một thay đổi quyền đăng ký ở identity không nhất thiết xuất hiện ngay bên enrollment. Cần chọn **độ nhất quán, thứ tự event và phạm vi giao dịch**.
+If identity and enrollment have separate databases, an enrollment permission change in identity will not necessarily appear immediately in enrollment. You must choose **consistency guarantees, event ordering, and transaction scopes**.
 
-### 3.5. Ranh giới có lợi khi nào?
+### 3.5. When is a boundary beneficial?
 
-Một RPC không chỉ là chi phí. Nó có thể mang lại:
+An RPC is not purely a cost. It can provide:
 
-- Khả năng mở rộng tài nguyên của một workload riêng.
-- Failure isolation nếu được **cấu hình và kiểm thử thật**.
-- Deploy/release độc lập cho nhóm chịu trách nhiệm.
-- Tách vùng trust hoặc yêu cầu pháp lý.
-- Vị trí dữ liệu/compute gần nguồn dữ liệu hay người dùng.
+- Independent resource scaling for a distinct workload.
+- Failure isolation if **genuinely configured and tested**.
+- Independent deploy/release cycles for owning teams.
+- Separation of trust zones or regulatory compliance boundaries.
+- Placing compute/data closer to data sources or users.
 
-Những lợi ích này cần **đủ lớn để trả cho chi phí**.
+These benefits must be **large enough to pay for the cost**.
 
-## 4. Đi từ yêu cầu đến giả thuyết, không đi từ “kiến trúc đẹp”
+## 4. Start from requirements and hypotheses, not "pretty architecture"
 
-Trước khi thiết kế topology, thu thập yêu cầu **có con số và phạm vi**.
+Before designing a topology, gather requirements **with concrete numbers and scope**.
 
-### 4.1. Yêu cầu chức năng
+### 4.1. Functional requirements
 
-Ví dụ nền tảng học tập:
+Example for a learning platform:
 
-- Đăng ký/đăng nhập.
-- Đọc bài.
-- Nộp bài và chấm.
-- Hiển thị lịch sử, tiến độ và huy hiệu.
-- Gửi thông báo.
+- Registration/login.
+- Reading lessons.
+- Submitting assignments and grading.
+- Viewing history, progress, and badges.
+- Sending notifications.
 
-Các chức năng này **không tự đòi hỏi** mỗi chức năng là một service.
+These features **do not automatically require** each feature to be its own service.
 
-### 4.2. Yêu cầu phi chức năng
+### 4.2. Non-functional requirements
 
-| Câu hỏi | Ví dụ cần đo/định nghĩa |
+| Question | Example metric / definition needed |
 | --- | --- |
-| Lưu lượng hiện tại | 20 requests/s trung bình, 150 requests/s đỉnh |
-| Độ trễ | p95 GET lesson dưới 200 ms theo nơi đo |
-| Dung lượng | 100 GB dữ liệu học viên, tăng 5 GB/tháng |
-| Tính sẵn sàng | Mục tiêu 99.9% trong cửa sổ đo rõ |
-| RPO/RTO | Mất tối đa 15 phút dữ liệu, phục hồi trong 2 giờ |
-| Ngân sách | Trần chi phí hạ tầng và nhân sự vận hành |
-| Nhân lực | 3 kỹ sư phát triển, 0 chuyên gia SRE toàn thời gian |
-| Địa lý | Một khu vực phục vụ hay nhiều châu lục? |
-| Chính sách dữ liệu | Có yêu cầu lưu riêng theo quốc gia/tenant? |
+| Current traffic | 20 requests/s average, 150 requests/s peak |
+| Latency | p95 GET lesson under 200 ms from measurement vantage point |
+| Storage | 100 GB learner data, growing 5 GB/month |
+| Availability | Target 99.9% within a clearly defined measurement window |
+| RPO/RTO | At most 15 minutes of data loss, recovery within 2 hours |
+| Budget | Infrastructure cost ceiling and operational staffing |
+| Staffing | 3 software engineers, 0 dedicated full-time SREs |
+| Geography | Single serving region or multiple continents? |
+| Data policy | Country/tenant data residency isolation required? |
 
-Tất cả con số trong bảng là **giả định minh họa**, không phải benchmark hay yêu cầu thực của một đơn vị.
+All numbers in this table are **illustrative assumptions**, not actual benchmarks or real-world organization requirements.
 
-### 4.3. Một yêu cầu cần có điều kiện đo
+### 4.3. A requirement must include measurement conditions
 
-“Hệ thống phải nhanh” chưa đủ. Cần:
-
-~~~text
-Trong cửa sổ 7 ngày, với tải dự kiến,
-95% GET /courses/{id} hoàn thành trong 200 ms
-tại điểm đo từ client ở khu vực phục vụ,
-không tính thời gian render UI.
-~~~
-
-Nếu không định nghĩa **điểm đo, traffic mix, percentile và cửa sổ**, rất khó xác định monolith có thất bại hay không.
-
-### 4.4. Lập giả thuyết có thể kiểm chứng
+Saying "the system must be fast" is not enough. You need:
 
 ~~~text
-H0: Một deployable + DB hiện tại đáp ứng SLO
-    dưới 2x traffic dự kiến.
-
-Thử nghiệm:
-  - load test theo phân phối request thực
-  - profiler CPU/DB/query
-  - đo p50/p95/p99 và error rate
-  - thử restart/failover
-
-Quyết định:
-  giữ kiến trúc nếu đạt yêu cầu,
-  tối ưu hoặc tách đúng điểm nghẽn nếu không.
+Over a 7-day window, under expected load,
+95% of GET /courses/{id} complete within 200 ms
+measured from a client in the serving region,
+excluding UI rendering time.
 ~~~
 
-**Đưa ra bằng chứng trước khi thêm distributed state** thường rẻ hơn phát triển một hệ phức tạp rồi mới tìm lý do để dùng nó.
+Without defining the **measurement point, traffic mix, percentile, and window**, it is very hard to tell whether a monolith fails or succeeds.
 
-## 5. Quy mô cần đo: người dùng không bằng request/giây
+### 4.4. Formulate a testable hypothesis
 
-Một hệ có một triệu tài khoản đã đăng ký có thể chỉ có vài trăm người sử dụng đồng thời. Một hệ có 5.000 người dùng nhưng tất cả nộp bài lúc đúng 23:59 có thể có một **đỉnh tải sắc**.
+~~~text
+H0: The current single deployable + DB meets SLOs
+    under 2x expected traffic.
 
-### 5.1. Những con số cần tách
+Experiment:
+  - load test matching real request distribution
+  - profile CPU/DB/queries
+  - measure p50/p95/p99 and error rate
+  - test restarts/failover
 
-- Registered users: tổng tài khoản.
-- Daily/monthly active users: hoạt động theo kỳ.
-- Concurrent sessions: số phiên đang dùng.
-- Active requests: số yêu cầu đang xử lý.
+Decision:
+  keep the architecture if requirements are met,
+  optimize or extract the true bottleneck if not.
+~~~
+
+**Producing evidence before adding distributed state** is usually cheaper than building a complex system and later looking for reasons to justify it.
+
+## 5. Measure scale properly: users are not requests per second
+
+A system with one million registered accounts might have only a few hundred concurrent active users. A system with 5,000 users where everyone submits an assignment at exactly 23:59 can experience a **sharp traffic spike**.
+
+### 5.1. Metrics to separate
+
+- Registered users: total accounts.
+- Daily/monthly active users: activity over a period.
+- Concurrent sessions: sessions currently active.
+- Active requests: requests currently in flight.
 - Request rate \( \lambda \): requests/second.
-- CPU demand mỗi request.
+- CPU demand per request.
 - Database transactions/second.
-- Độ dài hàng đợi.
-- Khối lượng byte/s qua mạng, đĩa.
+- Queue depth.
+- Bytes/s across network and disk.
 
-**Không suy từ số lượng tài khoản ra số máy** nếu chưa biết mẫu sử dụng.
+**Do not infer server counts from account counts** without knowing usage patterns.
 
-### 5.2. Peak load không thể thay bằng average
+### 5.2. Average load cannot substitute for peak load
 
-Giả sử:
+Suppose:
 
 ~~~text
-Trung bình:  25 requests/s
-Đỉnh:       400 requests/s trong 3 phút
+Average:  25 requests/s
+Peak:     400 requests/s for 3 minutes
 ~~~
 
-Nếu thiết kế chỉ theo mức 25 requests/s, hệ có thể sập đúng lúc nộp bài đồng loạt. Ngược lại, nếu chỉ có đỉnh hiếm và workload chấp nhận queue, một hàng đợi bền vững có thể giúp xử lý mà không cần 20 microservices.
+If designed only for 25 requests/s, the system may collapse right during simultaneous assignment submissions. Conversely, if spikes are rare and the workload tolerates queueing, a durable queue can absorb them without needing 20 microservices.
 
-### 5.3. Nhận diện tài nguyên bão hòa
+### 5.3. Identifying saturated resources
 
-| Tài nguyên | Dấu hiệu | Hướng kiểm tra trước khi phân tán |
+| Resource | Symptoms | Checks before distributing |
 | --- | --- | --- |
-| CPU | Process dùng nhiều lõi, queue tăng | Profiler, thuật toán, batch, parallelism |
-| RAM | OOM, GC/paging, cache miss | Memory profile, dữ liệu giữ lâu, leak |
-| Disk IOPS | Write/read latency cao | Index, I/O pattern, storage tier |
-| Disk throughput | Backup hoặc dữ liệu lớn chiếm băng thông | Batch, compression, partition I/O |
-| DB connections | Pool exhaustion, lock wait | Pool sizing, slow queries, transaction scope |
-| Network | RTT hoặc link throughput cao | Tránh N+1, cache, CDN, payload size |
-| External API | Rate limit/timeout của provider | Backoff, queue, caching, hợp đồng |
+| CPU | Process saturates cores, queue grows | Profiler, algorithms, batching, parallelism |
+| RAM | OOM, GC/paging, cache misses | Memory profile, retained data, leaks |
+| Disk IOPS | High read/write latency | Indexes, I/O patterns, storage tier |
+| Disk throughput | Backups or large payloads saturate bandwidth | Batching, compression, I/O partitioning |
+| DB connections | Pool exhaustion, lock waits | Pool sizing, slow queries, transaction scope |
+| Network | High RTT or link saturation | Eliminate N+1, caching, CDN, payload size |
+| External API | Provider rate limits/timeouts | Backoff, queueing, caching, contracts |
 
-Chia service **không tăng tổng tốc độ disk** nếu tất cả vẫn dùng một DB đang bão hòa.
+Splitting services **does not increase total disk speed** if all of them still hit the same saturated DB.
 
-### 5.4. Đo tải thực tế bằng phân phối
+### 5.4. Measure real load using distributions
 
-Một bài load test tốt cần xem:
+A good load test examines:
 
-- Request đọc/ghi tỷ lệ bao nhiêu?
-- Payload lớn đến đâu?
-- Có đỉnh theo giờ/đợt thi không?
-- Tỷ lệ cache hit?
-- Một người dùng tạo bao nhiêu request phụ?
-- Có transaction kéo dài hoặc job chấm rất nặng?
+- Read/write request ratio?
+- Payload sizes?
+- Hourly/exam-period spikes?
+- Cache hit ratio?
+- How many secondary requests does one user trigger?
+- Are there long-running transactions or heavy grading jobs?
 
-Mẫu tải **quyết định bottleneck**, không chỉ thông số CPU tối đa.
+The **load pattern determines the bottleneck**, not merely peak CPU specs.
 
-## 6. Mô hình độ trễ: thêm hop là thêm chi phí
+## 6. Latency modeling: every hop adds cost
 
-Giả sử một API đọc tiến độ cần ba thành phần logic: enrollment, grading và progress.
+Suppose an API that reads learner progress needs three logical components: enrollment, grading, and progress.
 
-### 6.1. Trong một monolith
+### 6.1. Inside a monolith
 
 ~~~text
 HTTP request
@@ -349,9 +349,9 @@ progress handler
 HTTP response
 ~~~
 
-Nếu các lời gọi có chung process và DB context phù hợp, không cần ba lần **RPC serialize/deserialize** chỉ để trao đổi giữa logic nội bộ.
+When calls share a process and an appropriate DB context, there is no need for three **RPC serialize/deserialize** cycles just to pass data between internal logic.
 
-### 6.2. Trong một chuỗi service đồng bộ
+### 6.2. Inside a synchronous service chain
 
 ~~~text
 HTTP request
@@ -366,11 +366,11 @@ Progress service
                               +--RPC--> Data service
 ~~~
 
-Một request bị ràng buộc bởi nhiều hop tuần tự. Nếu một dependency chậm, toàn bộ request có thể chậm.
+A single request is constrained by multiple sequential hops. If any dependency slows down, the entire request slows down.
 
-### 6.3. Công thức gần đúng
+### 6.3. Approximate formula
 
-Với \(k\) bước tuần tự, tổng độ trễ:
+With \(k\) sequential steps, total latency is approximately:
 
 \[
 T_{\mathrm{total}} \approx
@@ -381,71 +381,71 @@ T_{\mathrm{service},i}
 \right).
 \]
 
-Giả sử thêm ba RPC tuần tự, mỗi RPC có 3 ms network+serialization và 4 ms xử lý ở service đích, phần chi phí thêm theo giả định:
+Suppose three sequential RPCs are added, each with 3 ms of network+serialization and 4 ms of processing at the target service; the assumed overhead is:
 
 \[
 3(3+4)=21\ \mathrm{ms}.
 \]
 
-Con số minh họa **không phải benchmark mạng chung**: có môi trường RTT cục bộ thấp hơn và môi trường liên vùng cao hơn rất nhiều.
+These illustrative numbers are **not a universal network benchmark**: local environments can have much lower RTT, while cross-region links are much higher.
 
-### 6.4. Parallel RPC có thực sự miễn phí?
+### 6.4. Are parallel RPCs really free?
 
-Nếu ba request **độc lập**, có thể chạy song song:
+If three requests are **independent**, they can run in parallel:
 
 \[
 T_{\mathrm{parallel}} \approx
 \max(T_1,T_2,T_3)+T_{\mathrm{coordination}}.
 \]
 
-Nhưng:
+However:
 
-- Không thể song song hóa bước cần kết quả trước.
-- Fan-out nhiều nhánh làm xác suất gặp một nhánh chậm tăng.
-- Có thêm tài nguyên bị chiếm và giới hạn của downstream.
-- Cần xử lý partial failure.
+- Steps that depend on prior results cannot be parallelized.
+- Fanning out across many branches increases the probability of hitting a slow branch.
+- More resources and downstream limits are consumed concurrently.
+- Partial failures must still be handled.
 
-### 6.5. p99 quan trọng hơn “mỗi RPC trung bình 3 ms”
+### 6.5. p99 matters more than "3 ms average per RPC"
 
-Nếu một trong năm dependency đôi khi mất 2 giây vì GC/queue, request fan-out có thể bị chi phối bởi **slowest dependency**. Tối ưu mean không đủ; cần đo **tail latency và timeout budget**.
+If one of five dependencies occasionally takes 2 seconds due to GC or queueing, a fan-out request can be dominated by the **slowest dependency**. Optimizing the mean is insufficient; you must measure **tail latency and timeout budgets**.
 
-### 6.6. Một N+1 RPC anti-pattern
+### 6.6. An N+1 RPC anti-pattern
 
 ~~~python
-# Giả mã: mỗi học viên tạo một RPC riêng.
+# Pseudocode: each learner triggers a separate RPC.
 for learner in learners:
     progress = progress_service.get_progress(learner.id)
     render_row(learner, progress)
 ~~~
 
-Nếu có \(n=500\) học viên, code có thể tạo 500 network calls. Nên xem:
+With \(n=500\) learners, this code can issue 500 network calls. Consider instead:
 
-- Batch endpoint.
-- Query join/tổng hợp có kiểm soát.
-- Cache/projection.
-- Chuyển logic về cùng data locality.
+- Batch endpoints.
+- Controlled joins/aggregations.
+- Caches/projections.
+- Moving logic closer to data locality.
 
-**Phân tán không sửa bài toán N+1**, thậm chí dễ làm nó tốn kém hơn.
+**Distribution does not fix N+1 problems**; it often makes them far more expensive.
 
-## 7. Mô hình hàng đợi: tải gần năng lực phục vụ rất dễ gây chậm
+## 7. Queueing models: running near capacity causes sharp slowdowns
 
-Một server có năng lực phục vụ trung bình \(\mu\) request/s và nhận \(\lambda\) request/s. Trong mô hình hàng đợi đơn giản **M/M/1** (arrival Poisson, service exponential, một server, giả định ổn định):
+A server has mean service capacity \(\mu\) requests/s and arrival rate \(\lambda\) requests/s. In the simple **M/M/1** queueing model (Poisson arrivals, exponential service times, single server, steady-state assumptions):
 
 \[
 \rho=\frac{\lambda}{\mu},\qquad \rho<1
 \]
 
-là hệ số sử dụng, và thời gian trung bình trong hệ:
+is utilization, and average time in the system is:
 
 \[
 W=\frac{1}{\mu-\lambda}.
 \]
 
-### 7.1. Một ví dụ định lượng
+### 7.1. A quantitative example
 
-Giả sử \(\mu=100\) request/s:
+Suppose \(\mu=100\) requests/s:
 
-| \(\lambda\) | \(\rho\) | \(W\) theo M/M/1 |
+| \(\lambda\) | \(\rho\) | \(W\) under M/M/1 |
 | ---: | ---: | ---: |
 | 20 req/s | 20% | 12.5 ms |
 | 60 req/s | 60% | 25 ms |
@@ -454,144 +454,144 @@ Giả sử \(\mu=100\) request/s:
 | 95 req/s | 95% | 200 ms |
 | 99 req/s | 99% | 1000 ms |
 
-Khi tải tiến sát năng lực, **độ trễ có thể tăng phi tuyến** do xếp hàng.
+As load approaches capacity, **latency rises nonlinearly** due to queueing.
 
-### 7.2. Đây không phải công thức đo mọi web server
+### 7.2. This is not a formula for every web server
 
-Web server thật có nhiều worker, I/O bất đồng bộ, thời gian service không exponential, batch/caching và rate limit. M/M/1 chỉ cho **trực giác**: đừng thiết kế chạy gần 100% công suất liên tục rồi kỳ vọng p99 ổn định.
+Real web servers have multiple workers, async I/O, non-exponential service times, batching/caching, and rate limits. M/M/1 only gives **intuition**: do not plan to run near 100% capacity continuously and expect stable p99 latency.
 
-### 7.3. Hệ đơn máy vẫn có nhiều cách tăng năng lực
+### 7.3. A single-machine system still has many ways to scale capacity
 
-Trước khi chia service:
+Before splitting into services:
 
-- Giảm CPU time từng request.
-- Tối ưu truy vấn chậm và index.
-- Cải thiện cache hit.
-- Đặt concurrency limit hợp lý.
-- Dùng worker process/thread/event loop phù hợp.
-- Batch công việc và tách job không cần trả ngay.
-- Nâng RAM/CPU/storage.
+- Reduce CPU time per request.
+- Optimize slow queries and indexes.
+- Improve cache hit ratios.
+- Set sensible concurrency limits.
+- Use appropriate worker processes/threads/event loops.
+- Batch work and offload tasks that do not need an immediate synchronous response.
+- Upgrade RAM/CPU/storage.
 
-Nếu điểm nghẽn là **một DB lock tranh chấp**, thêm microservices gọi cùng bảng có thể khiến hàng đợi lớn hơn.
+If the bottleneck is **contention on a single DB lock**, adding microservices hitting the same table can make queues grow even longer.
 
-### 7.4. Little's law và concurrency
+### 7.4. Little's law and concurrency
 
-Ở hệ ổn định, với cùng phạm vi đo:
+In a stable system, using the same measurement boundary:
 
 \[
 L=\lambda W
 \]
 
-trong đó \(L\) là số request trung bình đang trong hệ, \(\lambda\) là throughput hoàn tất, \(W\) là thời gian trung bình trong hệ.
+where \(L\) is the average number of requests in the system, \(\lambda\) is completion throughput, and \(W\) is average time in the system.
 
-Ví dụ 50 req/s và mỗi request ở trong hệ trung bình 0.2 s:
+For example, at 50 req/s with each request spending 0.2 s on average in the system:
 
 \[
 L=50\times0.2=10
 \]
 
-request đang xử lý/chờ theo trung bình.
+requests in-flight/waiting on average.
 
-**Little's law không chứng minh request nào cũng chờ 0.2 s**, và không áp dụng máy móc khi hệ không ổn định hoặc đo \(\lambda,L,W\) trên các phạm vi khác nhau.
+**Little's law does not prove every request waits 0.2 s**, and it cannot be applied blindly when the system is unstable or when \(\lambda, L, W\) are measured over mismatched scopes.
 
-## 8. Amdahl's law: thêm lõi cũng có giới hạn
+## 8. Amdahl's law: adding cores also has limits
 
-Một hệ không cần microservices mới có thể dùng **đa lõi**. Process có thể chạy worker processes, threads hoặc thuật toán song song. Nhưng không phải mọi phần việc đều song song hóa.
+A system does not need microservices to use **multiple cores**. A codebase can run worker processes, threads, or parallel algorithms. Still, not all work can be parallelized.
 
-Nếu tỷ lệ phần việc **không thể song song** là \(s\), phần còn lại \(1-s\) có thể chia cho \(p\) bộ xử lý, mô hình Amdahl:
+If the **non-parallelizable (serial)** fraction of work is \(s\), and the remaining \(1-s\) can be split across \(p\) processors, Amdahl's model gives speedup:
 
 \[
 S(p)=\frac{1}{s+\frac{1-s}{p}}.
 \]
 
-### 8.1. Ví dụ
+### 8.1. Example
 
-Nếu \(s=0.2\) và \(p=8\):
+If \(s=0.2\) and \(p=8\):
 
 \[
 S(8)=\frac{1}{0.2+0.8/8}
 =\frac{1}{0.3}\approx3.33.
 \]
 
-Với workload cố định, dù số lõi tiến tới rất lớn:
+For a fixed workload, even as the number of cores grows very large:
 
 \[
 \lim_{p\to\infty}S(p)=\frac1s=5.
 \]
 
-### 8.2. Phân tán không làm biến mất phần tuần tự
+### 8.2. Distribution does not erase the serial portion
 
-Nếu 20% thời gian đang chờ một lock/transaction tuần tự, chia thành 10 service **không tự loại phần chờ đó**. Thậm chí các lời gọi mạng có thể thêm thời gian.
+If 20% of time is spent waiting on a serialized lock/transaction, splitting into 10 services **does not eliminate that wait**. Network calls can even lengthen it.
 
-### 8.3. Khi nào vẫn cần nhiều máy?
+### 8.3. When are multiple machines still needed?
 
-Nếu sau khi tối ưu và dùng tối đa tài nguyên đơn máy phù hợp, throughput/dung lượng vẫn thiếu, nhiều máy có thể cần thiết:
+If, after optimizing and utilizing single-machine resources appropriately, throughput or capacity is still insufficient, multiple machines may be necessary to:
 
-- Map/reduce những bài toán dữ liệu độc lập.
-- Phục vụ lượng request vượt khả năng một host.
-- Lưu dataset lớn hơn khả năng một node.
-- Phân tán theo địa lý hoặc miền lỗi.
+- Map/reduce independent data workloads.
+- Serve request volumes exceeding one host's capacity.
+- Store datasets larger than one node can hold.
+- Distribute across geographic regions or failure domains.
 
-Nhưng bài toán cần có **cách phân vùng công việc và trạng thái**; không chỉ nhân bản process và hy vọng mọi thứ tự cân bằng.
+Even then, the problem needs a **way to partition work and state**—not merely duplicating processes and hoping everything balances automatically.
 
-## 9. Một máy có nhiều tài nguyên, không chỉ một CPU
+## 9. A machine has multiple resources, not just CPU
 
-Nhiều quyết định mở rộng sai vì chỉ xem CPU mà bỏ qua **RAM, page cache, storage và network**.
+Many scaling mistakes happen because teams look only at CPU while ignoring **RAM, page cache, storage, and network**.
 
 ### 9.1. RAM
 
-Một máy có RAM đủ lớn có thể giữ nhiều working set trong memory, giảm disk reads và **network cache misses**. Chia state thành nhiều service có thể nhân đôi object cache, làm tăng tổng memory footprint.
+A host with ample RAM can keep much of its working set in memory, reducing disk reads and **network cache misses**. Splitting state across many services can duplicate object caches and increase total memory footprint.
 
-### 9.2. Ổ đĩa và I/O
+### 9.2. Disk and I/O
 
-Một DB được index tốt trên SSD có thể xử lý nhiều workload hiệu quả. Nhưng khi:
+A well-indexed DB on SSD can handle substantial workloads efficiently. However, when:
 
-- IOPS quá cao.
-- Dung lượng vượt giới hạn node.
-- Backup window kéo dài.
-- Write amplification hoặc lock contention nghiêm trọng.
+- IOPS is too high,
+- Data volume exceeds single-node limits,
+- Backup windows grow too long, or
+- Write amplification or lock contention becomes severe,
 
-cần cân nhắc storage scale, partition, read replica hoặc DB phân tán theo yêu cầu cụ thể.
+you should evaluate storage scaling, partitioning, read replicas, or distributed databases according to requirements.
 
 ### 9.3. Network
 
-Một máy không hề “không có network”: client và remote DB vẫn dùng mạng. Tuy vậy, **giao tiếp giữa các module nội bộ** có thể tránh serialization và thêm RPC so với kiến trúc tách service.
+A single machine is by no means "network-free": clients and remote DBs still traverse the network. Still, **communication among internal modules** avoids serialization and extra RPCs compared to separated services.
 
-### 9.4. GPU và workload tính toán chuyên biệt
+### 9.4. GPUs and specialized compute workloads
 
-Chấm bài có mô hình ML hoặc xử lý video có thể cần GPU. Một giải pháp khả thi là **một worker tính toán riêng** thay vì phân chia toàn bộ ứng dụng thành hàng chục microservices.
+Grading powered by ML models or video processing may require GPUs. A practical solution is a **dedicated compute worker** rather than splitting the entire application into dozens of microservices.
 
-### 9.5. Chi phí tài nguyên khi tách dịch vụ
+### 9.5. Resource overhead when splitting services
 
-Mỗi service thường cần:
+Each service typically needs:
 
 - Base runtime/process memory.
-- Connection pool.
-- Metrics/logging agent.
+- Connection pools.
+- Metrics/logging agents.
 - TLS/config/secret handling.
-- Health checks và deployment artifacts.
+- Health checks and deployment artifacts.
 
-Nếu có \(m\) service và overhead cố định trung bình \(h\) RAM mỗi service, memory overhead xấp xỉ:
+With \(m\) services and average fixed overhead \(h\) RAM per service, memory overhead is roughly:
 
 \[
 M_{\mathrm{overhead}}\approx m h,
 \]
 
-trước khi tính workload thực và cơ chế chia sẻ. Công thức là **ước lượng**, không phải mọi process đều có h cố định.
+before accounting for actual workload and sharing mechanisms. This formula is **an estimate**—not every process has a fixed \(h\).
 
-### 9.6. Một nút thắt không thể giải quyết bằng cách nhân mọi thứ
+### 9.6. A single bottleneck cannot be solved by multiplying everything
 
-Nếu DB ghi tuần tự theo một tài nguyên nóng, thêm application instances có thể tạo nhiều **concurrent writers tranh cùng khóa**. Cần xác định ranh giới dữ liệu, transaction, sharding hoặc thiết kế thuật toán, không đẩy phần tắc nghẽn xuống DB bằng cách tăng số process vô hạn.
+If the DB writes serially on a hot resource, adding application instances creates more **concurrent writers contending on the same lock**. You need to address data boundaries, transactions, sharding, or algorithms—not push congestion down to the DB by spawning unbounded processes.
 
-## 10. Transaction cục bộ là một lợi thế lớn
+## 10. Local transactions are a major advantage
 
-Một nền tảng học tập có quy tắc:
+A learning platform has a rule:
 
-> Khi học viên nộp bài hợp lệ, hệ thống phải ghi **bài nộp**, cập nhật **trạng thái attempt**, và tạo **receipt** cùng một quyết định nghiệp vụ.
+> When a learner submits a valid assignment, the system must record the **submission**, update the **attempt status**, and create a **receipt** as one business decision.
 
-### 10.1. Một CSDL có transaction phù hợp
+### 10.1. One transactional database
 
-Trong kiến trúc đơn giản, có thể tổ chức:
+In a simple architecture, you can structure this as:
 
 ~~~sql
 BEGIN;
@@ -610,11 +610,11 @@ VALUES (:attempt_id, :receipt_id);
 COMMIT;
 ~~~
 
-**Đây là phác thảo nghiệp vụ**, không phải một transaction production hoàn chỉnh: cần kiểm tra số hàng cập nhật, quyền, unique constraint, concurrency control và điều kiện rollback khi attempt không ở trạng thái OPEN.
+**This is a business-logic sketch**, not a complete production transaction: you must check affected row counts, permissions, unique constraints, concurrency control, and rollback conditions when the attempt is not `OPEN`.
 
-Tuy vậy, nếu cả ba bảng thuộc cùng DB transaction, có thể nhờ DBMS bảo vệ **atomicity** theo hợp đồng. Một process và CSDL giao dịch giúp phạm vi bất biến dễ nêu hơn.
+Still, when all three tables live in the same DB transaction, you can rely on the DBMS to enforce **atomicity** by contract. A single process and transactional database make invariant scope easier to state and verify.
 
-### 10.2. Nếu tách ba service với ba database
+### 10.2. If split into three services with three databases
 
 ~~~text
 Submissions service -> DB A
@@ -622,36 +622,36 @@ Attempts service ----> DB B
 Receipts service ----> DB C
 ~~~
 
-Giờ có thể xảy ra:
+Now the following can happen:
 
 ~~~text
 DB A commit SUCCESS
 DB B update FAIL / timeout
-DB C chưa nhận request
+DB C never received request
 ~~~
 
-Không có một transaction DB cục bộ đơn giản bao trùm ba nguồn. Cần chọn:
+There is no simple local DB transaction spanning all three sources. You must choose among:
 
-- Protocol điều phối/transaction phân tán nếu phù hợp và được hỗ trợ.
-- Saga với trạng thái và bước bù.
-- Event-driven workflow và idempotency.
-- Thiết kế lại bất biến để không đòi đồng bộ từng thao tác.
+- Distributed coordination/transaction protocols if appropriate and supported.
+- Sagas with persisted state and compensating steps.
+- Event-driven workflows with idempotency.
+- Redesigning invariants so step-by-step synchronous coupling is unnecessary.
 
-Mỗi lựa chọn có thêm chi phí và trạng thái lỗi.
+Each option introduces extra cost and failure states.
 
-### 10.3. Bảo vệ invariant tại nguồn dữ liệu
+### 10.3. Enforcing invariants at the data source
 
-Ví dụ một khóa học có một chỗ cuối. Hai request đồng thời đăng ký. Invariant:
+For example, a course has one last seat available. Two concurrent enrollment requests arrive. Invariant:
 
 \[
 \text{enrolled\_count}\le\text{capacity}.
 \]
 
-Nếu cùng một DB, có thể dùng **transaction, conditional update, unique constraint và isolation phù hợp** để bảo vệ. Nếu tách số chỗ và đăng ký qua hai hệ dữ liệu, mô hình consistency và failure recovery phức tạp hơn.
+Within a single DB, you can use **transactions, conditional updates, unique constraints, and appropriate isolation levels** to enforce it. If seat count and enrollments are split across two data stores, the consistency model and failure recovery become significantly harder.
 
-### 10.4. “Ở cùng process” chưa chắc atomic
+### 10.4. "In the same process" does not automatically mean atomic
 
-Nếu một monolith dùng:
+If a monolith runs:
 
 ~~~python
 seat_count -= 1
@@ -659,22 +659,22 @@ send_payment_request()
 write_json_file()
 ~~~
 
-ba bước không tự có transaction chung. Monolith giảm **một số ranh giới mạng**, nhưng không biến mọi side effect trở thành nguyên tử.
+these three steps do not automatically share a transaction. A monolith removes **some network boundaries**, but it does not make arbitrary side effects atomic.
 
-### 10.5. Mục tiêu là transaction boundary phù hợp
+### 10.5. The goal is choosing the right transaction boundary
 
-Hãy hỏi:
+Ask:
 
-- Hai dữ liệu nào cần luôn nhất quán ngay sau commit?
-- Những thay đổi nào có thể xử lý bất đồng bộ?
-- Những bước ngoài DB có cần outbox/idempotency không?
-- Có thể **đổi ranh giới nghiệp vụ** để tránh transaction cross-service không?
+- Which pieces of data must always be consistent immediately after commit?
+- Which changes can be processed asynchronously?
+- Do steps outside the DB need an outbox or idempotency?
+- Can **business boundaries be redesigned** to avoid cross-service transactions?
 
-Không nên tách một workflow cần update atomically chỉ vì các bảng có tên khác nhau.
+Do not split a workflow that requires atomic updates simply because the tables have different names.
 
-## 11. “Kết quả chưa biết” làm retry phức tạp
+## 11. "Unknown outcome" makes retries complex
 
-Khi service A gọi B qua mạng, một lỗi timeout có thể xảy ra **trước hoặc sau khi B commit**.
+When service A calls service B over the network, a timeout can occur **before or after B commits**.
 
 ~~~text
 Service A                 Service B
@@ -687,46 +687,46 @@ Service A                 Service B
     +--> TIMEOUT
 ~~~
 
-### 11.1. Timeout không chứng minh “B chưa chạy”
+### 11.1. A timeout does not prove "B did not execute"
 
-Nếu A retry một POST tạo đăng ký mà không dùng operation ID/idempotency, B có thể thực hiện **hai lần**.
+If A retries an enrollment `POST` without an operation ID or idempotency key, B may execute it **twice**.
 
-### 11.2. Mỗi ranh giới làm tăng số nơi phải có hợp đồng
+### 11.2. Every boundary increases the number of contracts needed
 
-Trong monolith có thể có một transaction và một API client→server. Sau khi tách service:
+In a monolith, there may be one DB transaction and one client→server API. After splitting services:
 
 ~~~text
 Client -> Gateway -> Enrollment -> Payment -> Progress
 ~~~
 
-mỗi hop có thể có:
+every hop may need:
 
-- Timeout.
-- Retry.
-- Trạng thái unknown.
-- Idempotency key cần truyền.
-- Observability ID.
-- Chính sách backpressure.
+- Timeouts.
+- Retries.
+- Handling unknown state.
+- Propagated idempotency keys.
+- Observability correlation IDs.
+- Backpressure policies.
 
-Không có nghĩa **mọi call sẽ lỗi**, nhưng số đường lỗi cần thiết kế tăng đáng kể.
+This does not mean **every call will fail**, but the number of failure paths to engineer grows substantially.
 
-### 11.3. Retry storm
+### 11.3. Retry storms
 
-Nếu mỗi tầng retry tối đa ba attempts, một chuỗi ba tầng có thể tạo tới:
+If each layer retries up to three attempts, a three-layer chain can generate up to:
 
 \[
 3^3=27
 \]
 
-lời gọi ở tầng sâu trong kịch bản nhân retry lồng nhau. Đây là **cận ví dụ có giả thiết**, không phải một quy luật cho mọi RPC.
+calls at the deepest layer in a nested retry multiplication scenario. This is **an illustrative bound under stated assumptions**, not a rule for all RPCs.
 
-### 11.4. Một monolith cũng có timeout
+### 11.4. A monolith still has timeouts
 
-Đọc DB qua mạng, gửi email, gọi payment provider hoặc phục vụ request từ browser vẫn cần timeout/retry/idempotency. Lợi thế của việc **không phân tán các module nội bộ khi chưa cần** là giảm **số hop và số điểm kết quả chưa biết**, không xóa hết lỗi phân tán.
+Reading a remote DB over the network, sending email, calling a payment provider, or serving browser requests still requires timeouts, retries, and idempotency. The advantage of **not distributing internal modules prematurely** is reducing **the number of hops and unknown-outcome points**, not eliminating all distributed errors.
 
-### 11.5. Khi tách, cần nguyên tắc end-to-end
+### 11.5. When you do split, apply end-to-end principles
 
-Một TCP ACK xác nhận byte theo TCP, không xác nhận học viên đã được đăng ký. Một HTTP 202 có thể chỉ xác nhận request đã được tiếp nhận. Một operation quan trọng nên có:
+A TCP ACK confirms bytes at the TCP layer, not that a learner has been enrolled. An HTTP `202` may only confirm that a request was accepted. A critical operation should include:
 
 ~~~text
 business_operation_id
@@ -737,44 +737,44 @@ bounded retry/deadline
 reconciliation
 ~~~
 
-Những thứ ấy phải được thiết kế khi chuyển một thao tác nội bộ thành giao tiếp qua mạng.
+These must be designed whenever an internal call is turned into network communication.
 
-## 12. Consistency và CAP: đừng dùng khẩu hiệu thay thiết kế
+## 12. Consistency and CAP: do not replace design with slogans
 
-Một lý do giữ một DB giao dịch là **bất biến liên bảng** có thể dễ kiểm soát hơn. Phân tán dữ liệu đặt ra câu hỏi về replica, consistency và availability khi mạng chia cắt.
+One reason to keep a single transactional DB is that **cross-table invariants** are easier to control. Distributing data raises questions about replicas, consistency, and availability during network partitions.
 
-### 12.1. Ví dụ thay đổi quyền truy cập
+### 12.1. Access-change example
 
-Học viên được cấp quyền xem bài lúc 10:00. Nếu service Identity cập nhật trước, còn service Courses nhận event sau 3 giây, hai nơi có thể thấy **trạng thái khác nhau** trong khoảng đó.
+A learner is granted access to a lesson at 10:00. If the Identity service updates first and the Courses service receives the event 3 seconds later, the two views can observe **different states** during that window.
 
-Điều này có thể:
+This may be:
 
-- Chấp nhận được với số lần xem nội dung.
-- Không chấp nhận được với yêu cầu thu hồi quyền truy cập nhạy cảm tức thì.
+- Acceptable for view-count displays.
+- Unacceptable for immediate revocation of sensitive access.
 
-Quyết định dựa vào **bất biến nghiệp vụ**, không phải “eventual consistency tốt/xấu” chung chung.
+The decision depends on **business invariants**, not vague claims about whether "eventual consistency is good or bad."
 
 ### 12.2. Linearizability
 
-Một thao tác có tính **linearizable** nếu các lời gọi trông như có một **điểm xảy ra nguyên tử** và tôn trọng thứ tự thời gian thực của những thao tác không chồng lấn. Đây là một dạng consistency mạnh ở mức thao tác, không đồng nghĩa tự động với mọi mô hình transaction.
+An operation is **linearizable** if invocations appear to take effect at a single **atomic point in time** and respect the real-time ordering of non-overlapping operations. This is a strong single-operation consistency property and does not automatically imply transactional guarantees across multiple items.
 
 ### 12.3. Serializability
 
-**Serializability** nói về tương đương với một lịch chạy transaction tuần tự theo tiêu chí của hệ thống. Nó không mặc định bảo đảm cùng thứ tự real-time như **strict serializability**.
+**Serializability** means concurrent transactions produce a result equivalent to some serial execution schedule under the system's model. By default, it does not guarantee real-time ordering across transactions like **strict serializability** does.
 
-Giữ local transaction scope có thể giúp đặt mục tiêu phù hợp, nhưng vẫn phải **cấu hình isolation và bảo vệ invariant đúng**.
+Keeping local transaction scope helps target the right level, though you must still **configure isolation levels and enforce invariants properly**.
 
-### 12.4. CAP ở đúng ngữ cảnh
+### 12.4. CAP in its proper context
 
-Trong mô hình hệ lưu trữ dữ liệu phân tán chịu **network partition**, CAP bàn về giới hạn không thể đồng thời đáp ứng:
+In models of distributed data stores subject to **network partitions**, CAP addresses the impossibility of simultaneously guaranteeing:
 
-- **Consistency** theo nghĩa mạnh kiểu single-copy/linearizable trong mô hình được phát biểu.
-- **Availability** theo nghĩa các yêu cầu tới node không lỗi phải nhận phản hồi hợp lệ.
-- **Partition tolerance** trong điều kiện mất kết nối giữa các nhóm node.
+- **Consistency** in the strong single-copy/linearizable sense defined by the model.
+- **Availability** in the sense that every request to a non-failing node receives a valid response.
+- **Partition tolerance** under lost communication between node groups.
 
-Nó **không có nghĩa** “mọi ứng dụng phải chọn đúng hai trong ba thuộc tính mỗi ngày”, hoặc “C trong CAP là mọi loại ACID consistency”.
+It **does not mean** "every application must pick two of three properties every day," or that "C in CAP covers all forms of ACID consistency."
 
-### 12.5. Một ví dụ partition
+### 12.5. A partition example
 
 ~~~text
 Partition A                 Partition B
@@ -783,21 +783,21 @@ Partition A                 Partition B
    Client A                    Client B
 ~~~
 
-Nếu hai bên đều chấp nhận writes như một nguồn duy nhất trong lúc không liên lạc, có thể mất tính nhất quán mạnh. Nếu yêu cầu sự nhất quán ấy, một bên có thể phải **từ chối/đợi**, giảm availability của một số request trong partition.
+If both sides accept writes as an independent authority while disconnected, strong consistency can be lost. If strong consistency is required, one side may have to **reject or block requests**, reducing availability for some requests during the partition.
 
-### 12.6. Một máy không miễn nhiễm với lỗi
+### 12.6. A single machine is not immune to failure
 
-Single-node system có thể dừng hoàn toàn khi máy hỏng. Nhưng nó tránh bài toán **hai nhóm replica phân tán cùng nghĩ mình có quyền commit**. Đây là tradeoff: **đơn giản hóa đồng thuận** đổi lấy một miền lỗi tập trung hơn.
+A single-node system can stop completely when the host fails. However, it avoids **two split replica groups both believing they can commit**. That is the trade-off: **simpler consensus** in exchange for a more concentrated failure domain.
 
-### 12.7. Đừng tự dựng consensus chỉ để phục vụ vài yêu cầu
+### 12.7. Do not build your own consensus just to handle a few requests
 
-Nếu một DB giao dịch đơn giản đáp ứng khả năng chịu lỗi và RPO/RTO, tự triển khai Raft/quorum state cho một ứng dụng nhỏ là chi phí/rủi ro lớn. Nếu thực sự cần consensus, nên sử dụng **thành phần đã được kiểm chứng và vận hành đúng**, không tạo “leader” bằng một biến Boolean trong hai process.
+If a standard transactional DB satisfies your fault-tolerance and RPO/RTO needs, implementing custom Raft/quorum state for a small app brings high cost and risk. If you truly need consensus, use **battle-tested components operated properly**, rather than inventing "leader election" with a boolean flag across two processes.
 
-## 13. Availability: một máy là một failure domain
+## 13. Availability: one machine is one failure domain
 
-Lợi thế của một máy là ít thành phần; nhược điểm là máy ấy có thể trở thành **single point of failure (SPOF)**.
+The advantage of a single machine is having fewer moving parts; the drawback is that the machine can become a **single point of failure (SPOF)**.
 
-### 13.1. Một node bị mất điện
+### 13.1. A node loses power
 
 ~~~text
 Users ---> One app host ---> Local DB
@@ -805,97 +805,97 @@ Users ---> One app host ---> Local DB
             host down
 ~~~
 
-Nếu tất cả phụ thuộc vào cùng host, mất host có thể khiến toàn ứng dụng không phục vụ.
+If everything depends on the same host, losing that host takes the entire application offline.
 
 ### 13.2. Availability SLO
 
-Giả sử mục tiêu availability \(A=99.9\%\) trong một năm 365 ngày:
+Suppose an availability target of \(A=99.9\%\) over a 365-day year:
 
 \[
 \text{unavailable budget}
 =(1-A)\cdot365\cdot24\cdot60.
 \]
 
-Với \(A=0.999\):
+With \(A=0.999\):
 
 \[
-=0.001\cdot525600=525.6\ \text{phút/năm},
+=0.001\cdot525600=525.6\ \text{minutes/year},
 \]
 
-tương đương khoảng **8 giờ 45 phút 36 giây** theo cách tính đơn giản. Một SLA thực có thể loại trừ thời gian bảo trì hoặc quy định riêng về cửa sổ và cách đo; ví dụ trên chỉ minh họa quan hệ phần trăm–thời gian.
+which is roughly **8 hours 45 minutes 36 seconds** under this simple calculation. Real SLAs may exclude scheduled maintenance or define different windows and measurement rules; the calculation above merely illustrates the percentage-to-time relationship.
 
-### 13.3. Nhiều replica có giúp không?
+### 13.3. Do multiple replicas help?
 
-Hai replica ứng dụng ở **hai host** cùng load balancer có thể giúp một host lỗi mà vẫn phục vụ. Nhưng nếu cùng phụ thuộc:
+Two application replicas on **two hosts** behind a load balancer can allow the system to keep serving if one app host fails. But if they share dependencies such as:
 
 ~~~text
-Database single node
+Single-node database
 Shared network switch
 DNS provider
 Identity service
 ~~~
 
-thì những thành phần chung đó vẫn có thể làm hệ thống ngừng hoạt động.
+any of those shared components can still take the system down.
 
-### 13.4. Availability bằng tích các phụ thuộc?
+### 13.4. Is availability just the product of dependencies?
 
-Trong mô hình đơn giản các phụ thuộc nối tiếp **độc lập** với availability \(A_i\), xác suất tất cả cùng sẵn sàng xấp xỉ:
+In a simplified model of **independent** serial dependencies with availabilities \(A_i\), the probability that all are up simultaneously is approximately:
 
 \[
 A_{\mathrm{system}}=\prod_i A_i.
 \]
 
-Nếu ba dependency độc lập đều 99.9%:
+If three independent dependencies are each at 99.9%:
 
 \[
 0.999^3\approx99.7003\%.
 \]
 
-Nhưng các sự cố thực tế có thể **tương quan**, và các đường dự phòng có thể xử lý lỗi một phần; không được lấy phép nhân này làm dự báo chính xác khi chưa kiểm tra topology.
+In reality, failures can be **correlated**, and fallback paths can handle partial outages; do not treat this multiplication as an exact forecast without inspecting the actual topology.
 
-### 13.5. Redundancy có chi phí
+### 13.5. Redundancy has costs
 
-Replication cần:
+Replication requires:
 
-- Health checks và chuyển tuyến.
+- Health checks and traffic routing.
 - State/session management.
-- Database failover hoặc shared storage.
-- Consistency khi nhiều node ghi.
-- Monitoring và diễn tập failover.
+- Database failover or shared storage.
+- Consistency management across writers.
+- Monitoring and failover drills.
 
-Chạy hai instance không tự tạo **RPO=0 hoặc zero downtime**.
+Running two instances does not automatically grant **RPO = 0 or zero downtime**.
 
-### 13.6. Một máy + backup đôi khi đủ
+### 13.6. Single machine + backups is sometimes enough
 
-Với một công cụ nội bộ được phép ngừng 2 giờ khi host hỏng và có RPO/RTO đã được diễn tập, một deployment đơn máy cùng backup độc lập có thể đáp ứng yêu cầu với ít chi phí hơn nhiều node luôn chạy.
+For an internal tool that can tolerate a 2-hour outage on host failure and has tested RPO/RTO procedures, a single-machine deployment with independent backups may meet requirements at lower cost than an always-on multi-node setup.
 
-### 13.7. Khi yêu cầu HA thực sự bắt buộc
+### 13.7. When HA is genuinely mandatory
 
-Nếu không thể ngừng vận hành khi mất một host, cần xem:
+If operations cannot stop when one host fails, evaluate:
 
-- Ít nhất hai miền lỗi độc lập phù hợp.
-- Failover kế hoạch.
-- State replication và xử lý writes.
-- Dependency chung.
-- Test bằng việc **chủ động cắt một node/đường mạng**.
+- At least two independent failure domains where appropriate.
+- Planned failover procedures.
+- State replication and write handling.
+- Shared dependencies.
+- Testing by **deliberately cutting a node or network link**.
 
-**Mục tiêu availability phải được thiết kế toàn đường đi**, không chỉ tăng số service.
+**Availability targets must be engineered end-to-end**, not merely by increasing the number of services.
 
-## 14. Backup và disaster recovery không đồng nghĩa high availability
+## 14. Backup and disaster recovery are not the same as high availability
 
-Một hệ monolith đơn máy có thể có chiến lược backup tốt và RTO vài giờ; một hệ microservices nhiều node có thể phục vụ khi node hỏng, nhưng vẫn **mất dữ liệu do xóa nhầm lan qua replica**.
+A single-machine monolith can have a solid backup strategy and a few hours of RTO; a multi-node microservices system may keep running when a host crashes yet still **lose data when an accidental delete replicates across nodes**.
 
-### 14.1. Ba câu hỏi riêng
+### 14.1. Three separate questions
 
-| Mục tiêu | Câu hỏi |
+| Objective | Question |
 | --- | --- |
-| High availability | Dịch vụ có tiếp tục khi thành phần lỗi không? |
-| Recovery Point Objective (RPO) | Có thể mất tối đa bao nhiêu dữ liệu theo thời gian? |
-| Recovery Time Objective (RTO) | Phục hồi chức năng mất bao lâu? |
+| High availability | Does the service keep running when a component fails? |
+| Recovery Point Objective (RPO) | How much data (measured in time) can we afford to lose? |
+| Recovery Time Objective (RTO) | How long can it take to restore functionality? |
 
-Không lựa chọn monolith/microservices nào tự định nghĩa câu trả lời.
+Neither monoliths nor microservices answer these automatically.
 
-### 14.2. Một máy vẫn có phương án phục hồi
+### 14.2. A single machine still needs a recovery plan
 
 ~~~text
 App + DB primary on Host A
@@ -905,67 +905,67 @@ App + DB primary on Host A
            +-- tested restore runbook to Host B
 ~~~
 
-Nếu Host A hỏng, có thể dựng lại Host B theo quy trình. Điều đó **khác với automatic failover không gián đoạn**.
+If Host A fails, Host B can be provisioned following the runbook. That is **different from uninterrupted automatic failover**.
 
-### 14.3. Một cluster vẫn cần backup
+### 14.3. A cluster still needs backups
 
-Nếu lệnh xóa nhầm dữ liệu đã commit và được replicate, mọi replica có thể cùng mất bản ghi. Cần backup lịch sử/PITR để phục hồi trước thao tác lỗi.
+If an accidental delete is committed and replicated, all replicas lose the records together. You need historical backups / PITR (point-in-time recovery) to restore to before the faulty operation.
 
-### 14.4. Thiết kế theo từng failure mode
+### 14.4. Design for each failure mode
 
-| Failure mode | Biện pháp thường cân nhắc |
+| Failure mode | Measures commonly considered |
 | --- | --- |
 | Process crash | Supervisor/restart, durable state |
-| Host failure | Replica trên host khác hoặc restore từ backup |
-| Disk failure | RAID/redundancy phù hợp + backup độc lập |
-| Region outage | Đa vùng/DR tùy RTO |
-| Delete nhầm | PITR/versioned backup |
-| Credential compromise | Immutable/offline backup, least privilege |
-| Corruption phần mềm | Retention nhiều mốc + kiểm tra phục hồi |
+| Host failure | Replica on another host or restore from backup |
+| Disk failure | Appropriate RAID/redundancy + independent backups |
+| Region outage | Multi-region/DR depending on RTO |
+| Accidental deletion | PITR/versioned backups |
+| Credential compromise | Immutable/offline backups, least privilege |
+| Software corruption | Multi-point retention + restore verification |
 
-RAID không phải backup. Replica cũng không thay bản lịch sử không bị thay đổi.
+RAID is not a backup. Nor does a replica replace immutable historical backups.
 
-### 14.5. Khi một máy là lựa chọn chấp nhận được
+### 14.5. When a single machine is an acceptable choice
 
-Nếu doanh nghiệp **chấp nhận downtime** và có quy trình khôi phục đáp ứng mục tiêu, một máy **không phải quyết định sai**. Không nên tạo cluster HA phức tạp khi chưa có yêu cầu, người vận hành và bài thử chứng minh lợi ích.
+If the business **tolerates bounded downtime** and recovery drills meet targets, a single machine **is not a wrong decision**. Do not build a complex HA cluster without verified requirements, operators, and drills proving its value.
 
-## 15. Chi phí vận hành của hệ phân tán
+## 15. Operational cost of distributed systems
 
-Người phát triển thường ước tính **chi phí viết API**, nhưng đánh giá thấp chi phí **giữ nhiều service hoạt động cùng nhau**.
+Developers often estimate **the cost of writing APIs**, while underestimating the cost of **keeping many services running together**.
 
-### 15.1. Những hệ thống hỗ trợ tối thiểu
+### 15.1. Minimum supporting infrastructure
 
-Với nhiều services, thường cần:
+With many services, you typically need:
 
-- Build pipeline và artifact versioning.
+- Build pipelines and artifact versioning.
 - Deployment orchestration.
 - Service discovery/routing.
-- Secrets/config management.
-- TLS/service identity giữa các thành phần.
-- Metrics, centralized logs và distributed tracing.
-- Monitoring/alerting và trực xử lý sự cố.
+- Secrets/configuration management.
+- TLS/service identity between components.
+- Metrics, centralized logs, and distributed tracing.
+- Monitoring/alerting and on-call incident response.
 - Schema/API version compatibility.
 - Resource quotas, autoscaling, backpressure.
 - Incident runbooks, retries/circuit breakers.
 
-Không phải mọi mục đều bắt buộc phải do đội tự xây; nền tảng quản lý sẵn có có thể giảm gánh nặng, nhưng **vẫn có hợp đồng, chi phí và failure modes**.
+Not every piece has to be built from scratch by the team; managed platforms reduce toil, but **contracts, costs, and failure modes still exist**.
 
-### 15.2. Một service mới là một mục vận hành
+### 15.2. Every new service is an operational unit
 
-Mỗi service có:
+Each service brings:
 
-- Một runtime cần patch/update.
-- Quyền truy cập cần giới hạn.
+- A runtime needing patches/updates.
+- Access permissions to restrict.
 - Resource/cost allocation.
-- SLO và alert thresholds.
-- Khả năng crash, timeout, memory leak.
-- Quan hệ phụ thuộc với service khác.
+- SLOs and alert thresholds.
+- Potential crashes, timeouts, memory leaks.
+- Dependency relationships with other services.
 
-Số lượng cặp service giao tiếp trong một mạng **kết nối tùy ý** có thể tăng theo \(O(n^2)\). Đây không phải kết luận rằng mọi hệ có \(n\) service đều có đúng \(n(n-1)/2\) kết nối: kiến trúc tốt giảm dependency graph và hạn chế coupling.
+The number of service pairs communicating in an **arbitrary mesh** can grow as \(O(n^2)\). This does not mean every system of \(n\) services literally has \(n(n-1)/2\) connections: good architecture trims dependency graphs and limits coupling.
 
 ### 15.3. Observability
 
-Trong monolith, một request có thể được truy theo một call stack và một trace nội bộ. Khi đi qua nhiều service:
+In a monolith, a request can be followed through a single call stack and local trace. Across multiple services:
 
 ~~~text
 request_id -> gateway
@@ -975,57 +975,57 @@ request_id -> gateway
               -> progress-worker
 ~~~
 
-phải truyền **trace/operation ID** xuyên các hop, tôn trọng privacy và đối chiếu log có độ trễ/time skew.
+you must propagate **trace/operation IDs** across hops, respect privacy constraints, and correlate logs with network delay and clock skew.
 
-### 15.4. Vấn đề phiên bản
+### 15.4. Versioning issues
 
-Nếu service A triển khai bản mới trước B, hợp đồng phải cho phép **A mới nói chuyện với B cũ** trong thời gian rollout. Thay một method Python trong cùng deployable có thể ít tình trạng version skew hơn, dù monolith vẫn cần schema migrations có chiến lược đúng.
+If service A rolls out a new version before B, the contract must allow **new A to talk to old B** during rollout. Changing a Python method inside one deployable avoids much of this version skew, though a monolith still needs carefully sequenced schema migrations.
 
-### 15.5. Không có đội vận hành nghĩa là rủi ro cao hơn
+### 15.5. No operations team means higher risk
 
-Một nhóm nhỏ có thể vẫn vận hành microservices nếu có nền tảng phù hợp và chuyên môn, nhưng cần tính thời gian:
+A small team can still run microservices with the right platform and skills, but must budget time for:
 
-- Tìm hiểu incident.
-- Rotate cert/secret.
-- Vá lỗi bảo mật.
-- On-call.
-- Phục hồi dependency.
-- Test deployment giữa các phiên bản.
+- Investigating incidents.
+- Rotating certificates/secrets.
+- Patching security vulnerabilities.
+- On-call rotations.
+- Recovering failed dependencies.
+- Testing cross-version deployments.
 
-Chi phí ấy là **thời gian không dành cho cải thiện sản phẩm**.
+That overhead is **time taken away from improving the product**.
 
-### 15.6. Đừng so hạ tầng theo giá VM đơn thuần
+### 15.6. Do not compare infrastructure solely by VM prices
 
-Giá ba container có thể thấp, nhưng **total cost of ownership (TCO)** gồm nhân công, alert noise, vận hành, downtime và chi phí phát triển chậm do integration.
+Three containers may look cheap on paper, but **total cost of ownership (TCO)** includes engineering hours, alert fatigue, operational toil, downtime, and slower feature delivery due to integration work.
 
-## 16. Quy mô đội ngũ và khả năng triển khai độc lập
+## 16. Team size and independent deployability
 
-Một lý do hợp lý để tách service là nhiều nhóm có **nhịp triển khai, trách nhiệm và mục tiêu kỹ thuật khác nhau**.
+One valid reason to split services is when multiple teams have **different release cadences, responsibilities, and engineering goals**.
 
-### 16.1. Với một nhóm nhỏ
+### 16.1. With a small team
 
-Nếu một nhóm ba người cùng sửa identity, courses và progress, chia thành nhiều service có thể làm:
+If a three-person team jointly modifies identity, courses, and progress, splitting into multiple services can cause:
 
-- Thay một feature cần mở nhiều repository.
-- Chạy nhiều môi trường test.
-- Thay API liên tục.
-- Debug qua nhiều log/network boundaries.
+- A single feature change requiring edits across multiple repositories.
+- Running multiple test environments.
+- Constant API churn.
+- Debugging across log and network boundaries.
 
-Mỗi thay đổi nội bộ giờ trở thành **vấn đề hợp đồng phiên bản** nếu service deploy độc lập.
+Every internal refactoring becomes a **versioned contract problem** when services deploy independently.
 
-### 16.2. Với nhiều nhóm lớn
+### 16.2. With multiple larger teams
 
-Nếu có ba nhóm độc lập:
+If there are three autonomous teams:
 
-- Nhóm A sở hữu thanh toán và tuân thủ.
-- Nhóm B xây chấm bài cần compute riêng.
-- Nhóm C sở hữu nội dung và tìm kiếm.
+- Team A owns billing and compliance.
+- Team B builds grading requiring specialized compute.
+- Team C owns content and search.
 
-thì ranh giới service có thể giúp **deploy, phân quyền và mở rộng** độc lập nếu domain boundaries ổn định.
+then service boundaries can enable independent **deployment, access control, and scaling** once domain boundaries stabilize.
 
-### 16.3. Team boundaries nên theo nghiệp vụ
+### 16.3. Team boundaries should follow business capabilities
 
-Tách:
+Splitting by technical layers:
 
 ~~~text
 Controller service
@@ -1033,81 +1033,81 @@ Business-logic service
 Repository service
 ~~~
 
-có thể tạo nhiều hop cho một workflow đơn giản mà không tạo **quyền sở hữu capability** rõ.
+creates extra network hops for simple workflows without establishing clear **capability ownership**.
 
-Một ranh giới theo nghiệp vụ như `billing` với dữ liệu và hợp đồng riêng thường dễ có lý do hơn, nếu đúng yêu cầu.
+A business-aligned boundary like `billing` with its own data and contracts is far easier to justify when requirements call for it.
 
-### 16.4. Independent deployment không chỉ là có nhiều Dockerfiles
+### 16.4. Independent deployment is more than multiple Dockerfiles
 
-Nếu deploy `progress-service` bắt buộc cùng lúc deploy `courses-service` và chạy schema migration tương thích chặt, hai service **chưa thực sự độc lập** về nhịp phát hành.
+If deploying `progress-service` requires simultaneously deploying `courses-service` and running tightly coupled migrations, the two services are **not truly independent** in release cadence.
 
-Muốn hưởng lợi ích độc lập cần:
+Real independence requires:
 
 - Backward/forward-compatible APIs.
 - Contract testing.
-- Data ownership đúng.
-- Rollout/rollback độc lập.
-- Kiểm soát dependency.
+- Proper data ownership.
+- Independent rollout/rollback.
+- Controlled dependencies.
 
-### 16.5. Monolith cũng có thể giảm xung đột nhóm
+### 16.5. A monolith can also reduce team friction
 
-Một **modular monolith** có boundaries bằng package/module interface, code ownership, lint/test và architecture rules. Các nhóm vẫn có thể phát triển song song, dù cùng phối hợp phát hành artifact.
+A **modular monolith** enforces boundaries using package/module interfaces, code ownership, lint/architecture tests, and rules. Teams can still work in parallel while coordinating releases of a shared artifact.
 
-Khi nỗi đau phối hợp thật sự trở thành bottleneck, mới cân nhắc **đổi đơn vị triển khai**.
+Only when release coordination itself becomes a real bottleneck should you consider **splitting deployment units**.
 
-## 17. Security: ít ranh giới hơn không có nghĩa bảo mật tự động
+## 17. Security: fewer boundaries do not mean automatic security
 
-Một monolith thường có **ít kết nối service-to-service** hơn, nhưng đồng thời một lỗi compromise process có thể có quyền truy cập tới nhiều mô-đun và bảng.
+A monolith typically has **fewer service-to-service connections**, but a compromised process may gain access to many modules and tables at once.
 
-### 17.1. Lợi thế bảo mật khi ít service
+### 17.1. Security advantages of fewer services
 
-- Ít endpoints nội bộ bị phơi bày.
-- Ít certificates/secrets giữa service cần vận hành.
-- Ít đường network policy cần quản lý.
-- Ít loại image/runtime cần cập nhật.
+- Fewer internal endpoints exposed.
+- Fewer inter-service certificates/secrets to rotate.
+- Fewer network policy rules to manage.
+- Fewer image/runtime variants to patch.
 
-### 17.2. Rủi ro của monolith có quyền quá rộng
+### 17.2. Risk of an over-privileged monolith
 
-Nếu process có một DB credential với quyền đọc/ghi toàn bộ bảng, lỗ hổng ở tính năng upload có thể làm lộ nhiều dữ liệu. **Modular boundary trong mã không phải sandbox bảo mật của OS**.
+If the monolith process holds a single DB credential with read/write access to every table, a vulnerability in file upload could expose unrelated sensitive data. **Code-level modular boundaries are not OS security sandboxes**.
 
-### 17.3. Khi cần ranh giới bảo mật mạnh
+### 17.3. When strong security boundaries are needed
 
-Những nhu cầu có thể biện minh cho process/service tách biệt:
+Requirements that can justify separate processes/services:
 
-- Xử lý payment/PII theo yêu cầu tuân thủ.
-- Chạy code người dùng không tin cậy.
-- Cần sandbox, quyền OS hoặc network policy khác.
-- Độc lập credential và audit.
-- Giới hạn blast radius của thành phần có nguy cơ cao.
+- Payment or PII handling under compliance rules.
+- Executing untrusted user-submitted code.
+- Requiring distinct sandboxes, OS privileges, or network policies.
+- Isolating credentials and audit trails.
+- Limiting the blast radius of a high-risk component.
 
-### 17.4. Tách service không tự bảo mật
+### 17.4. Splitting services does not automatically secure a system
 
-Nếu mọi service dùng cùng một admin key, cùng network mở toàn bộ cổng và không có auth giữa chúng, việc chia process có thể chỉ tạo **nhiều điểm tấn công hơn**.
+If every service shares one admin key, sits on an open flat network, and performs no inter-service authentication, splitting processes may simply create **more attack surfaces**.
 
-### 17.5. Chiến lược trung gian
+### 17.5. Middle-ground strategy
 
-Giữ các module nghiệp vụ thông thường trong monolith, nhưng tách **worker thực thi mã không tin cậy** thành process/container sandbox có quyền hạn tối thiểu. Không cần biến toàn bộ hệ thành microservices chỉ để cô lập một workload đặc biệt.
+Keep standard business modules in the monolith, while isolating **workers that execute untrusted code** into minimally privileged sandbox processes/containers. You do not need to convert the whole system to microservices to isolate one special workload.
 
-### 17.6. Principle of least privilege vẫn áp dụng
+### 17.6. Principle of least privilege still applies
 
-Dù một hay nhiều service, áp dụng:
+Whether one service or many, apply:
 
-- Auth và authorization theo request.
-- DB roles phù hợp.
+- Per-request authentication and authorization.
+- Appropriately scoped DB roles.
 - Secret management.
-- Validation ở ranh giới trust.
-- Audit trail.
-- Network policy và egress control khi cần.
+- Validation at trust boundaries.
+- Audit trails.
+- Network policies and egress control where needed.
 
-**Kiến trúc topology không thay cho mô hình đe dọa.**
+**Architecture topology does not replace threat modeling.**
 
-## 18. Lợi thế về lập trình, kiểm thử và thay đổi yêu cầu
+## 18. Advantages for coding, testing, and changing requirements
 
-Trong giai đoạn khám phá sản phẩm, mô hình dữ liệu và hành vi có thể thay đổi hàng tuần. Một ranh giới microservice được đặt quá sớm có thể biến mỗi thay đổi nhỏ thành **versioned API migration**.
+During product discovery, data models and behaviors can change weekly. A premature microservice boundary turns every small change into a **versioned API migration**.
 
-### 18.1. Refactor trong cùng codebase
+### 18.1. Refactoring in a single codebase
 
-Giả sử tính năng “tiến độ bài học” cần thêm khái niệm **hoàn thành một phần**:
+Suppose the "lesson progress" feature adds a notion of **partial completion**:
 
 ~~~text
 Old:
@@ -1118,9 +1118,9 @@ New:
   Lesson.status: NOT_STARTED | IN_PROGRESS | COMPLETED
 ~~~
 
-Trong modular monolith, nhiều hàm/giao diện nội bộ có thể được đổi trong **cùng một refactor có test bao phủ** và cùng release. Với hệ phân tán, thay đổi có thể đòi **schema evolution, dual read/write, contract version và rollout nhiều lần**.
+In a modular monolith, multiple internal functions and interfaces can be updated in **one test-covered refactor** and shipped in one release. In a distributed system, that change may demand **schema evolution, dual reads/writes, contract versioning, and multi-stage rollouts**.
 
-### 18.2. Một đường gọi dễ quan sát hơn
+### 18.2. Easier-to-trace call paths
 
 ~~~text
 HTTP handler
@@ -1130,48 +1130,48 @@ HTTP handler
   -> transaction
 ~~~
 
-Call stack cục bộ giúp debug dễ hơn một mạng nhiều service, nhất là với nhóm nhỏ. Tuy nhiên, monolith lộn xộn với global state vẫn rất khó hiểu; **cấu trúc module** mới là yếu tố then chốt.
+A local call stack is easier to debug than a web of services, especially for small teams. Still, a messy monolith full of global state remains hard to reason about; **modular structure** is what actually makes it manageable.
 
-### 18.3. Integration test
+### 18.3. Integration tests
 
-Một test có thể dựng:
+A single test suite can spin up:
 
-- Ứng dụng.
-- DB test.
-- Một fake payment adapter.
+- The application.
+- A test database.
+- A fake payment adapter.
 
-Sau đó kiểm toàn bộ workflow bằng một transaction/fixture. Với microservices, cần thêm test **phiên bản API, timeout, retry, message order và deployment skew**.
+And verify the entire workflow within one test fixture/transaction. With microservices, you also need to test **API versions, timeouts, retries, message ordering, and deployment skew**.
 
-### 18.4. Không cần đưa mọi logic vào một hàm
+### 18.4. You do not need to put everything into one function
 
-Giữ một deployable **không có nghĩa**:
+Keeping a single deployable **does not mean**:
 
 ~~~python
 def handle_everything(request):
-    # Một hàm 2000 dòng cho mọi nghiệp vụ.
+    # A 2000-line function handling all business logic.
     ...
 ~~~
 
-Một modular monolith có thể tuân thủ **single responsibility, information hiding, dependency inversion và testability** như bất kỳ kiến trúc tốt nào.
+A modular monolith can follow **single responsibility, information hiding, dependency inversion, and testability** just like any well-engineered system.
 
-### 18.5. Đơn giản không đồng nghĩa không có kỷ luật
+### 18.5. Simplicity does not mean lack of discipline
 
-Nếu không có boundary, cùng một bảng bị sửa từ 30 nơi, sự phụ thuộc sẽ tăng dù hệ ở một máy. Cần:
+Without boundaries, if the same table is modified from 30 places, coupling grows even on a single machine. Establish:
 
-- Ownership cho module.
-- Public API và private implementation.
+- Module ownership.
+- Public APIs vs. private implementations.
 - Domain invariants.
-- Lint/architecture tests.
-- Migrations có quy trình.
-- Test unit/integration.
+- Linting/architecture checks.
+- Disciplined migrations.
+- Unit and integration tests.
 
-**Giữ monolith tốt** thường là việc xây các ranh giới code mạnh **trước khi** tạo ranh giới mạng.
+**Keeping a healthy monolith** usually means enforcing strong code boundaries **before** introducing network boundaries.
 
-## 19. Modular monolith: một artifact, nhiều mô-đun có hợp đồng
+## 19. Modular monolith: one artifact, multiple modules with contracts
 
-**Modular monolith** là lựa chọn trung gian đặc biệt quan trọng: ứng dụng vẫn được phát hành như một khối, nhưng các module không được truy cập tùy tiện vào dữ liệu nội bộ của nhau.
+A **modular monolith** is an especially important middle ground: the application ships as a single unit, but modules cannot reach arbitrarily into each other's internal data.
 
-### 19.1. Sơ đồ phụ thuộc
+### 19.1. Dependency diagram
 
 ~~~text
                    HTTP / CLI / Jobs
@@ -1188,7 +1188,7 @@ Nếu không có boundary, cùng một bảng bị sửa từ 30 nơi, sự ph�
                           |
                           v
                      Shared kernel
-               (chỉ phần thực sự chung)
+                (only truly shared parts)
 
           Repository interfaces/adapters
                           |
@@ -1196,11 +1196,11 @@ Nếu không có boundary, cùng một bảng bị sửa từ 30 nơi, sự ph�
                     Transactional DB
 ~~~
 
-Sơ đồ là một cách tổ chức, **không phải lệnh phải có một shared kernel lớn**. Phần dùng chung quá lớn có thể làm mọi module phụ thuộc chặt trở lại.
+This diagram shows one way to organize code—it is **not a mandate to create a massive shared kernel**. An oversized shared kernel tightly couples all modules again.
 
 ### 19.2. Module ownership
 
-Ví dụ:
+Example layout:
 
 ~~~text
 courses/
@@ -1222,9 +1222,9 @@ grading/
   _internal/
 ~~~
 
-Mỗi module công bố interface trong `api.py`. Module khác không tự import `_internal` hoặc trực tiếp sửa dữ liệu mà nó không sở hữu.
+Each module exposes its interface in `api.py`. Other modules must not import `_internal` or directly mutate data they do not own.
 
-### 19.3. Ví dụ giao diện Python bằng Protocol
+### 19.3. Python interface example using Protocol
 
 ~~~python
 from typing import Protocol
@@ -1243,15 +1243,15 @@ class CourseAccessPolicy:
         return self.enrollment.is_enrolled(learner_id, course_id)
 ~~~
 
-Đây là ví dụ **interface nội bộ**. Nếu sau này enrollment được tách thành service, có thể tạo một adapter RPC thực hiện cùng ý nghĩa hợp đồng, nhưng phải thêm **timeout/error semantics** mới. Không phải chỉ thay một dòng constructor mà mọi hành vi phân tán tự đúng.
+This is an **internal interface**. If enrollment is later extracted into its own service, you can implement an RPC adapter preserving the contract semantics—while adding new **timeout and error semantics**. Swapping one constructor line alone does not make distributed behavior automatically correct.
 
-### 19.4. Chỉ expose năng lực cần thiết
+### 19.4. Expose only needed capabilities
 
-Nếu module Courses chỉ cần hỏi “người học có quyền truy cập không?”, đừng expose toàn bộ bảng enrollment và phương thức sửa tùy ý. Một interface nhỏ giảm khả năng coupling và là **điểm phân tách có thể lựa chọn sau này**.
+If Courses only needs to ask "does this learner have access?", do not expose the entire enrollment table and arbitrary mutation methods. A narrow interface reduces coupling and serves as a **clean future extraction seam**.
 
-### 19.5. Đường phụ thuộc không có chu trình
+### 19.5. Acyclic dependency paths
 
-Một sơ đồ tốt cố giữ:
+A clean structure maintains:
 
 ~~~text
 web -> application -> domain -> port
@@ -1260,9 +1260,9 @@ web -> application -> domain -> port
                             persistence adapter
 ~~~
 
-Nếu Courses import Enrollment, Enrollment import Grading, Grading import Courses, ranh giới module thiếu rõ. Giảm vòng phụ thuộc bằng **chuyển policy vào đúng owner, dùng event nội bộ hoặc extract interface nhỏ**, không phải mặc định biến mỗi vòng import thành HTTP call.
+If Courses imports Enrollment, Enrollment imports Grading, and Grading imports Courses, module boundaries are blurred. Break dependency cycles by **moving policy to the proper owner, using internal events, or extracting small interfaces**—not by turning circular imports into HTTP calls.
 
-### 19.6. Test ở cấp module
+### 19.6. Module-level testing
 
 ~~~python
 class FakeEnrollment:
@@ -1275,17 +1275,17 @@ assert policy.can_access("L42", "CS101")
 assert not policy.can_access("L43", "CS101")
 ~~~
 
-Test này không cần một mạng service chỉ để kiểm tra quy tắc quyền. Ở production, policy còn cần xử lý **thu hồi quyền, dữ liệu bất biến, nguồn có thẩm quyền** theo hợp đồng thực.
+This test does not require a network of services just to verify an access rule. In production, the policy also needs to account for **access revocation, invariant enforcement, and authoritative data sources** per the real contract.
 
-### 19.7. Khi modular monolith vẫn là giải pháp lâu dài
+### 19.7. When a modular monolith remains a long-term solution
 
-Nếu business domains có quan hệ gần, cùng nhịp release, cùng transaction scope, và tải nằm trong năng lực hạ tầng, kiến trúc này có thể **tiếp tục nhiều năm**. Không có quy luật “đến mốc người dùng N thì nhất thiết phải tách”.
+If business domains are closely related, share release cadences, share transaction scopes, and load fits infrastructure capacity, this architecture can **remain effective for years**. There is no law stating "at user count N, you must split."
 
-## 20. Cơ sở dữ liệu trong modular monolith: chia quyền sở hữu mà không chia DB sớm
+## 20. Databases in a modular monolith: separate ownership without premature DB splitting
 
-Một DB chung có thể giúp transaction đơn giản, nhưng nó cũng có nguy cơ **mọi module sửa mọi bảng**.
+A shared DB simplifies transactions, yet creates the temptation for **every module to edit every table**.
 
-### 20.1. Đặt ownership cho schema/bảng
+### 20.1. Assign schema/table ownership
 
 ~~~text
 Courses module owns:
@@ -1298,78 +1298,78 @@ Grading module owns:
   submissions, scores
 ~~~
 
-Việc “sở hữu” ở đây là **quy ước mã và chính sách truy cập**, không bắt buộc mỗi module phải có một máy DB riêng.
+"Ownership" here refers to **code conventions and access policies**, not forcing each module onto a separate DB server.
 
-### 20.2. Cấm ghi trực tiếp qua boundary
+### 20.2. Forbid direct writes across boundaries
 
-Nếu Courses muốn cấp quyền:
+If Courses wants to grant access:
 
 ~~~text
 Courses -> EnrollmentAPI.grant_access(...)
 ~~~
 
-thay vì:
+instead of:
 
 ~~~text
 Courses -> UPDATE enrollments SET ...
 ~~~
 
-cho dù cả hai module cùng một DB, interface giúp **cô lập invariant**.
+even when both modules share one DB, the interface **protects invariants**.
 
-### 20.3. Có nên cấm mọi join liên module?
+### 20.3. Should all cross-module joins be forbidden?
 
-Không có quy tắc tuyệt đối. Một báo cáo tổng hợp có thể dùng SQL join/readonly view để đạt hiệu năng và tính nhất quán theo snapshot. Nhưng cần:
+There is no absolute rule. An aggregated report may use a SQL join or read-only view for performance and snapshot consistency. Still, you should:
 
-- Biết bảng nào thuộc module nào.
-- Không đưa logic sửa nghiệp vụ vào một query rải rác.
-- Xem xét chi phí migration nếu sau này tách DB.
-- Dùng reporting model hoặc materialized view khi phù hợp.
+- Know which table belongs to which module.
+- Avoid scattering business write logic across ad-hoc queries.
+- Account for migration cost if DBs are split later.
+- Use reporting models or materialized views where appropriate.
 
-Nếu áp dụng “mỗi module tuyệt đối không bao giờ biết dữ liệu module khác” một cách cực đoan, có thể tạo **N+1 calls/khó báo cáo** mà chưa có lợi ích thực tế.
+Dogmatically enforcing "no module may ever read another's tables" inside a shared DB can cause **N+1 calls and painful reporting** with no real payoff.
 
-### 20.4. Một transaction xuyên module trong cùng DB
+### 20.4. Cross-module transactions in the same DB
 
-Trong monolith, một application service có thể điều phối thay đổi của hai module trong **cùng DB transaction** khi invariant thực sự đòi hỏi. Điều này thuận lợi nhưng cũng chỉ ra hai module **có coupling giao dịch**.
+In a monolith, an application service can coordinate changes across two modules inside the **same DB transaction** when an invariant truly requires it. This is convenient, while also making visible that the two modules have **transactional coupling**.
 
-Trước khi tách, cần quyết định **ai sở hữu invariant** hoặc có thể chuyển sang eventual consistency hay không.
+Before splitting later, decide **who owns the invariant** or whether eventual consistency is acceptable.
 
-### 20.5. Migration schema
+### 20.5. Schema migrations
 
-Khi đổi từ `completed BOOLEAN` sang `status ENUM`, nên dùng cách:
+When changing `completed BOOLEAN` to `status ENUM`, use:
 
-1. Add field mới tương thích.
-2. Backfill có kiểm soát.
-3. Code chuyển dần sang field mới.
-4. Kiểm bất biến và quan sát.
-5. Remove field cũ sau khi không còn dependency.
+1. Add the new compatible field.
+2. Backfill in a controlled way.
+3. Gradually switch code to the new field.
+4. Verify invariants and monitor.
+5. Remove the old field once no dependencies remain.
 
-Đây là tư duy **expand–migrate–contract**, có ích ngay cả với monolith và càng quan trọng khi có nhiều version chạy đồng thời.
+This **expand–migrate–contract** discipline helps even inside a monolith, and becomes critical when multiple versions run concurrently.
 
-### 20.6. Một DB chung không phải vô hạn
+### 20.6. A shared DB is not infinite
 
-Nếu database bão hòa vì CPU, locking, I/O hoặc kích thước, vẫn cần:
+If the database saturates on CPU, locking, I/O, or size, you still need to:
 
-- Tối ưu query/index.
-- Cân đối isolation/transaction duration.
-- Read replicas nếu read-heavy và chấp nhận consistency.
-- Partitioning hoặc sharding khi cần.
-- Loại workload analytics khỏi đường giao dịch nếu phù hợp.
+- Tune queries and indexes.
+- Balance isolation levels and transaction durations.
+- Add read replicas if read-heavy and consistency permits.
+- Partition or shard when needed.
+- Offload analytics workloads off the transactional path where appropriate.
 
-**Không nhân thêm application services để giả vờ DB đã được scale.**
+**Do not multiply application services to pretend the DB has been scaled.**
 
-## 21. Background job không đòi hỏi microservices toàn hệ
+## 21. Background jobs do not require system-wide microservices
 
-Một số tác vụ không cần hoàn thành trước response của người dùng:
+Some tasks do not need to finish before responding to the user:
 
-- Gửi email thông báo.
-- Tạo thumbnail.
-- Chấm một bài nặng.
-- Tính báo cáo tổng hợp.
-- Rebuild search index.
+- Sending notification emails.
+- Generating thumbnails.
+- Running heavy grading jobs.
+- Computing aggregate reports.
+- Rebuilding search indexes.
 
-Có thể tổ chức **worker chạy nền** mà vẫn giữ business code trong cùng repo/artifact hoặc một nhóm package.
+You can run **background workers** while keeping business logic in the same repository/artifact or package group.
 
-### 21.1. Một ứng dụng, hai loại process
+### 21.1. One application, two process types
 
 ~~~text
                 +----------------------+
@@ -1385,32 +1385,32 @@ Web requests -> | Application codebase |
                       Database
 ~~~
 
-Các process có thể chạy cùng host trong giai đoạn đầu hoặc khác host khi cần, nhưng vẫn chia sẻ **một vòng release code** nếu thiết kế như vậy.
+These processes can run on the same host initially or on separate hosts later, while still sharing **one code release cycle** if designed that way.
 
-### 21.2. Tránh giữ job quan trọng chỉ trong RAM
+### 21.2. Avoid storing critical jobs only in RAM
 
 ~~~python
-# Phản mẫu nếu job phải sống sót sau process crash.
+# Anti-pattern if jobs must survive process crashes.
 pending_jobs.append(("grade", submission_id))
 ~~~
 
-Khi process restart, danh sách RAM mất. Nếu xử lý job bền vững, cần queue/table/outbox có bảo đảm phù hợp và worker có **idempotency**.
+When the process restarts, the in-memory list disappears. If jobs must be durable, use a queue/table/outbox with appropriate guarantees and **idempotent workers**.
 
-### 21.3. Trạng thái job
+### 21.3. Job states
 
 ~~~text
 QUEUED -> RUNNING -> COMPLETED
     |        |
     |        +--> RETRYABLE_FAILURE -> QUEUED
     |
-    +--> CANCELLED (theo business rules)
+    +--> CANCELLED (per business rules)
 ~~~
 
-Một worker crash sau khi commit điểm nhưng trước ack có thể khiến job được nhận lại. Phải **khử trùng theo ID bài nộp**, kể cả khi worker cùng codebase.
+A worker crashing after committing a score but before acknowledging the job can cause redelivery. You must **deduplicate by submission ID**, even when web and worker share the same codebase.
 
-### 21.4. Lợi thế của async job
+### 21.4. Advantages of async jobs
 
-Nếu thao tác chấm mất 20 giây, browser không nhất thiết phải chờ một request HTTP 20 giây:
+If grading takes 20 seconds, the browser does not have to hold an HTTP request open for 20 seconds:
 
 ~~~text
 POST /submissions -> 202 Accepted + operation_id
@@ -1418,28 +1418,28 @@ Worker grades asynchronously
 GET /operations/{id} -> COMPLETED / PENDING
 ~~~
 
-Đây là API giả định. Cần xác định khi nào job được nhận **bền vững**, tránh trả 202 trước khi công việc có thể phục hồi.
+This is an illustrative API. Define when the job is **durably persisted** so you never return `202` before the work can survive a crash.
 
-### 21.5. Tách workload thay vì tách mọi domain
+### 21.5. Extract workloads rather than every domain
 
-Nếu job chấm cần GPU, có thể đặt **worker grading** trên máy GPU, trong khi API và các module khác vẫn một monolith. Đó là giải pháp **tách đúng điểm nghẽn**, không cần microservices cho identity, lessons và progress.
+If grading needs GPUs, you can place **grading workers** on GPU machines while keeping the API and remaining modules in one monolith. That **extracts the real bottleneck**, without creating microservices for identity, lessons, and progress.
 
-### 21.6. Lưu ý triển khai chung
+### 21.6. Deployment notes for shared codebases
 
-Nếu web và worker dùng chung codebase nhưng khác process, vẫn có:
+Even when web and worker share a codebase across separate processes, you still face:
 
-- Version compatibility giữa job payload và worker.
-- Retry/redelivery.
+- Version compatibility between job payloads and workers.
+- Retries and redeliveries.
 - Queue latency.
-- Lifecycle của worker.
+- Worker lifecycle management.
 
-“Cùng repo” không xóa những vấn đề ấy; chỉ giúp quản lý source/release chung dễ hơn.
+"Same repo" does not eliminate these concerns; it just makes managing shared source and releases easier.
 
-## 22. Cache, CDN và dữ liệu đọc: mở rộng mà không tách toàn bộ nghiệp vụ
+## 22. Caching, CDNs, and read data: scale without splitting all business logic
 
-Nhiều hệ thống có phần lớn lưu lượng là **đọc nội dung**. Đây thường là cơ hội tối ưu lớn trước khi chia microservices.
+Many systems see the majority of traffic in **content reads**. This is often a large optimization opportunity before splitting into microservices.
 
-### 22.1. Cache ở các lớp khác nhau
+### 22.1. Caching at multiple layers
 
 ~~~text
 Browser cache
@@ -1454,73 +1454,73 @@ App process cache
 Database
 ~~~
 
-Không phải mọi request đều phải đi tới DB. Bài học tĩnh, hình ảnh và tài liệu có thể phù hợp với **cache/CDN** theo policy.
+Not every request needs to reach the DB. Static lessons, images, and documents can often be served via **caches/CDNs** according to policy.
 
-### 22.2. Cache hit giảm tải
+### 22.2. Cache hits reduce origin load
 
-Nếu có 1.000 request/s và 90% request được cache phục vụ trước khi đến origin, trong mô hình giản lược:
+If there are 1,000 requests/s and 90% are served by cache before hitting the origin, in a simplified model:
 
 \[
 \lambda_{\mathrm{origin}}=1000(1-0.9)=100\ \mathrm{req/s}.
 \]
 
-Đây là quan hệ toán học theo giả thiết cache hit trên đúng tập request; không tự tính thêm invalidation, refresh và traffic nội bộ.
+This mathematical relation assumes the hit rate applies uniformly to that request set and omits invalidation, refreshes, and internal traffic.
 
-### 22.3. Nhưng cache có thể sai
+### 22.3. But caches can serve stale or wrong data
 
-Điểm số, quyền truy cập và trạng thái thanh toán cần chính sách:
+Scores, access permissions, and payment status require policies for:
 
 - TTL.
 - Invalidation.
-- Tên phiên bản.
+- Versioning.
 - Per-user/tenant isolation.
-- Consistency freshness.
+- Freshness consistency.
 
-Đặt cache cho dữ liệu nhạy cảm mà không kiểm soát key/quyền có thể **lộ dữ liệu giữa người dùng**.
+Caching sensitive data without scoping keys and authorization checks can **leak data across users**.
 
-### 22.4. Không dùng cache làm source of truth
+### 22.4. Do not use a cache as the source of truth
 
-Một cache mất khi restart không nên là nơi duy nhất lưu **điểm thi đã commit**. Bản có thẩm quyền cần durable storage và quy tắc phục hồi.
+A cache cleared on restart must never be the sole store for **committed exam scores**. The authoritative record requires durable storage and recovery rules.
 
-### 22.5. Read replica
+### 22.5. Read replicas
 
-Nếu DB đọc là bottleneck, có thể bổ sung read replica theo DBMS. Nhưng:
+If DB reads are the bottleneck, you can add read replicas supported by your DBMS. Keep in mind:
 
-- Dữ liệu có thể trễ.
-- Read-your-writes không luôn được bảo đảm.
-- Replica có thể nhận lỗi logic đã commit.
-- Phải có backup độc lập.
+- Data may lag.
+- Read-your-writes is not always guaranteed.
+- Replicas also apply committed logical bugs.
+- You still need independent backups.
 
-**Thêm read replica** vẫn có yếu tố phân tán nhưng không yêu cầu chia ứng dụng thành microservices.
+**Adding a read replica** introduces a distributed element, yet still does not require splitting the application into microservices.
 
-## 23. Mở rộng dọc, nhiều process và nhiều replica của monolith
+## 23. Vertical scaling, multiple processes, and monolith replicas
 
-Thay vì chuyển ngay sang distributed domain services, có một “thang mở rộng” hợp lý.
+Rather than jumping straight to distributed domain services, there is a sensible "scaling ladder."
 
-### 23.1. Bậc 1 — Tối ưu phần đang chậm
+### 23.1. Step 1 — Optimize what is slow
 
-Đo profiler, SQL query plan, memory allocation, connection pool, cache behavior. Một index đúng có thể cải thiện query nhiều hơn việc tách một service.
+Use profilers, SQL query plans, memory allocation profiles, connection pool metrics, and cache analysis. A proper index can improve a query far more than extracting a service.
 
-### 23.2. Bậc 2 — Mở rộng dọc
+### 23.2. Step 2 — Vertical scaling
 
-**Vertical scaling** là nâng tài nguyên cho một máy/node: CPU, RAM, storage hoặc I/O tier. Ưu điểm có thể:
+**Vertical scaling** upgrades resources on one machine/node: CPU, RAM, storage, or I/O tier. Benefits include:
 
-- Không thay đổi business APIs.
-- Giữ transaction boundary.
-- Dễ triển khai và gỡ lỗi.
+- No changes to business APIs.
+- Preserved transaction boundaries.
+- Simple deployment and debugging.
 
-Giới hạn:
+Limits:
 
-- Trần cấu hình của máy.
-- Chi phí không tuyến tính.
-- Có thể phải downtime khi nâng cấu hình.
-- Vẫn một failure domain nếu không có replica/failover.
+- Hardware ceiling of a single machine.
+- Nonlinear cost at high tiers.
+- Possible downtime during resizing.
+- Still a single failure domain without replicas/failover.
 
-### 23.3. Bậc 3 — Tăng mức đồng thời trong host
+### 23.3. Step 3 — Increase intra-host concurrency
 
-Nhiều web workers, thread hoặc async I/O có thể tận dụng đa lõi và che độ trễ I/O. Nhưng **state trong RAM giữa process không tự chia sẻ**; session/counter quan trọng phải có nguồn chung phù hợp.
+Multiple web workers, threads, or async I/O can exploit multi-core CPUs and hide I/O latency. However, **in-memory RAM state is not shared across processes**; important sessions/counters must use an appropriate shared store.
 
-### 23.4. Bậc 4 — Nhân bản monolith
+### 23.4. Step 4 — Replicate the monolith
 
 ~~~text
                      Load balancer
@@ -1532,57 +1532,57 @@ Nhiều web workers, thread hoặc async I/O có thể tận dụng đa lõi và
                         DB
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Tăng năng lực HTTP nếu app tier là bottleneck.
-- Cho phép một node hỏng mà còn node khác trong giả thiết.
-- Triển khai rolling/canary theo chiến lược.
+- Increases HTTP capacity when the app tier is the bottleneck.
+- Tolerates loss of one app node under proper assumptions.
+- Enables rolling/canary deployments.
 
-Chi phí:
+Costs:
 
 - Session management.
 - Shared caches/stores.
-- Idempotency giữa instances.
-- Health checks và load balancing.
-- DB có thể thành bottleneck.
+- Cross-instance idempotency.
+- Health checks and load balancing.
+- The DB can still become the bottleneck.
 
 ### 23.5. Stateless app tier
 
-Để dễ nhân bản, giảm phụ thuộc vào **state duy nhất trong RAM của một instance**. Dùng:
+To replicate easily, minimize reliance on **unique in-memory state in a single instance**. Use:
 
-- Signed session/token thích hợp, hoặc state store chung theo policy.
-- Stable operation ID.
+- Appropriate signed sessions/tokens or a shared state store per policy.
+- Stable operation IDs.
 - Durable queues.
-- DB cho nghiệp vụ và nguồn trạng thái có thẩm quyền.
+- The DB for business data and authoritative state.
 
-“Stateless” không có nghĩa app **không dùng database**, mà là mỗi instance có thể thay thế nhau mà không mất trạng thái phiên/operation cần được giữ.
+"Stateless" does not mean the app **has no database**; it means any instance can be replaced without losing required session or operation state.
 
-### 23.6. Bậc 5 — Tách workload đặc biệt
+### 23.6. Step 5 — Extract specialized workloads
 
-Ví dụ:
+Examples:
 
-- Search index/query trên hệ chuyên dụng.
-- GPU grading worker.
+- Dedicated search indexing/query engine.
+- GPU grading workers.
 - Analytics batch store.
 - Media transcoding.
 
-Tách từng **nút thắt có bằng chứng** thường dễ kiểm soát hơn tách mọi chức năng trong một lần.
+Extracting one **proven bottleneck** is much easier to control than splitting every feature at once.
 
-### 23.7. Bậc 6 — Tách bounded context độc lập
+### 23.7. Step 6 — Extract independent bounded contexts
 
-Chỉ khi có nhu cầu vận hành/đội ngũ/dữ liệu rõ ràng mới xét tách nhiều domain services. Cần đo lại **latency, consistency và tổng chi phí** sau mỗi bước.
+Consider splitting into multiple domain services only when operational, team, or data pressures are clear. Re-measure **latency, consistency, and total cost** after each extraction.
 
-### 23.8. Thang không bắt buộc đi theo đúng thứ tự
+### 23.8. The ladder does not have to be followed rigidly
 
-Nếu yêu cầu luật pháp buộc dữ liệu ở hai khu vực, hoặc cần sandbox mã không tin cậy ngay từ ngày đầu, có thể tách một số thành phần **trước khi đạt giới hạn CPU**. Đây là **khung suy nghĩ**, không phải quy tắc cứng.
+If regulatory requirements force regional data isolation or you must sandbox untrusted code from day one, you can isolate specific components **before hitting CPU limits**. This ladder is a **mental framework**, not a rigid law.
 
-## 24. Tổng chi phí sở hữu: bài toán kinh tế kỹ thuật
+## 24. Total cost of ownership: an engineering economics problem
 
-Quyết định kiến trúc không chỉ là tổng chi phí server; phải xem **thời gian xây dựng, số người vận hành, ảnh hưởng khi lỗi và cơ hội kinh doanh bị bỏ lỡ**.
+Architecture choices are not just server bills; you must consider **build time, operational staffing, outage impact, and missed business opportunities**.
 
-### 24.1. Mô hình TCO
+### 24.1. A TCO model
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 C_{\mathrm{total}}
@@ -1593,209 +1593,209 @@ C_{\mathrm{total}}
 +C_{\mathrm{migration}}.
 \]
 
-Các số hạng có thể tính trong một quý/năm:
+Terms can be estimated per quarter or year:
 
-- \(C_{\mathrm{infra}}\): compute, DB, storage, bandwidth, queue.
-- \(C_{\mathrm{operations}}\): công bảo trì, on-call, đào tạo, bảo mật.
-- \(C_{\mathrm{development}}\): tích hợp, contract tests, CI/CD, feature changes.
-- \(C_{\mathrm{incidents}}\): downtime và công phục hồi, theo mô hình rủi ro.
-- \(C_{\mathrm{migration}}\): một lần hoặc phân bổ cho nhiều năm.
+- \(C_{\mathrm{infra}}\): compute, DB, storage, bandwidth, queues.
+- \(C_{\mathrm{operations}}\): maintenance labor, on-call, training, security.
+- \(C_{\mathrm{development}}\): integration, contract tests, CI/CD, feature changes.
+- \(C_{\mathrm{incidents}}\): downtime and recovery labor under a risk model.
+- \(C_{\mathrm{migration}}\): one-time or amortized across years.
 
-### 24.2. So sánh hai phương án giả định
+### 24.2. Hypothetical comparison of two approaches
 
-| Chi phí mỗi tháng | Monolith có module | Nhiều domain services |
+| Monthly cost | Modular monolith | Multiple domain services |
 | --- | ---: | ---: |
-| App compute | 200 đơn vị | 300 đơn vị |
+| App compute | 200 units | 300 units |
 | DB/storage | 300 | 400 |
-| Networking, tracing, queue bổ sung | 50 | 250 |
-| Vận hành kỹ thuật | 400 | 1.000 |
-| **Tổng ví dụ** | **950** | **1.950** |
+| Extra networking, tracing, queues | 50 | 250 |
+| Engineering operations | 400 | 1,000 |
+| **Example total** | **950** | **1,950** |
 
-Đơn vị tùy chọn, **số minh họa hoàn toàn giả định**, chưa đưa các khoản phát triển và incident vào. Bảng không chứng minh monolith luôn rẻ: hệ lớn có thể tiết kiệm đáng kể khi **chỉ autoscale một service nóng**.
+The units are arbitrary and **purely hypothetical**, excluding development drag and incident costs. This table does not prove a monolith is always cheaper: large systems can save substantially by **autoscaling only one hot service**.
 
-### 24.3. Khi tách service có thể tiết kiệm
+### 24.3. When splitting a service can save money
 
-Giả sử chấm bài cần GPU đắt, phần đọc bài chỉ cần CPU nhỏ:
+Suppose grading needs expensive GPUs while reading lessons only needs small CPUs:
 
 ~~~text
 All-in-one monolith instances:
-  mọi instance đều phải mang GPU?
+  every instance carries a GPU?
 
 Separated grading worker:
   API instances: CPU
   Grading pool: GPU only when needed
 ~~~
 
-Tách workload có thể giảm chi phí **nếu thực tế workload và platform buộc resource đồng vị** trong phương án đầu. Nhưng vẫn có thể có một codebase với worker pool GPU riêng; **tách tài nguyên không đòi tách mọi domain và ownership dữ liệu**.
+Extracting that workload can cut costs **if the workload and platform would otherwise force co-located hardware** in the monolithic setup. Even so, you can keep one codebase with a separate GPU worker pool; **splitting compute resources does not require splitting all business domains and data ownership**.
 
-### 24.4. Chi phí của rủi ro
+### 24.4. Expected cost of risk
 
-Một mô hình kỳ vọng:
+An expected-value model:
 
 \[
 E[C_{\mathrm{incident}}]
 =\sum_i P_i\cdot L_i
 \]
 
-với \(P_i\) là xác suất sự cố loại \(i\) theo kỳ và \(L_i\) là tổn thất ước lượng. Cần hiểu con số ước lượng có độ bất định cao và sự cố **có thể tương quan**.
+where \(P_i\) is the probability of incident type \(i\) per period and \(L_i\) is estimated loss. Keep in mind such estimates carry high uncertainty and incidents **can be correlated**.
 
-### 24.5. Đừng tối ưu theo tổng máy nhỏ nhất
+### 24.5. Do not optimize for the lowest VM bill alone
 
-Một hệ giá hạ tầng thấp nhưng không ai biết restore có thể gây rủi ro lớn. Một hệ microservices mạnh trên giấy nhưng quá nhiều alert cũng có thể làm nhóm bỏ qua tín hiệu quan trọng. TCO nên bao gồm **tính đáng tin và khả năng đội ngũ vận hành thực sự**.
+A cheap infrastructure setup where nobody knows how to restore backups carries huge risk. A microservices setup that looks impressive on paper yet floods the team with alerts can cause critical signals to be missed. TCO should reflect **reliability and actual operational capacity**.
 
-### 24.6. Giá trị của khả năng đổi quyết định
+### 24.6. The option value of deferring irreversible splits
 
-Một modular monolith rõ boundaries thường tạo **option value**: ta có thể đợi tới khi biết rõ domain nào thật sự nóng hoặc cần độc lập, rồi tách nó sau. Không phải mọi lựa chọn sớm đều tạo lợi ích nếu sản phẩm còn thay đổi.
+A modular monolith with clean boundaries creates **option value**: you can wait until you know for certain which domain is hot or needs independence, and extract it then. Early commitments rarely pay off while the product is still shifting.
 
-## 25. Những dấu hiệu nên tiếp tục giữ một máy hoặc một khối
+## 25. Signals favoring keeping a single machine or monolith
 
-Đây là danh sách các **điều kiện hỗ trợ quyết định**, không phải điều kiện cần và đủ theo toán học.
+This is a list of **decision-supporting conditions**, not mathematical necessary-and-sufficient criteria.
 
-### 25.1. Sản phẩm mới và mô hình nghiệp vụ còn đổi nhanh
+### 25.1. New product with rapidly changing domain models
 
-Nếu nhóm đang kiểm chứng ý tưởng, tập trung vào **phát hành và học từ phản hồi** quan trọng hơn độc lập deployment cho những domain chưa ổn định.
+When validating product ideas, **shipping and learning from feedback** matters more than independent deployments for unstable domains.
 
-### 25.2. Tải vẫn dưới năng lực có dự phòng
+### 25.2. Load remains comfortably below capacity
 
-Nếu load test thực tế cho thấy:
+If realistic load tests show:
 
-- Latency và error rate đạt SLO.
-- CPU/RAM/DB còn headroom thích hợp.
-- Backup/restore đáp ứng RPO/RTO.
-- Đỉnh tải có thể xử lý bằng queue/cache.
+- Latency and error rates meet SLOs,
+- CPU/RAM/DB retain healthy headroom,
+- Backups/restores meet RPO/RTO, and
+- Spikes can be handled via queues/caches,
 
-thì chưa có lý do về capacity buộc phân tán domain services.
+then capacity gives no reason to split into distributed domain services.
 
-### 25.3. Các nghiệp vụ cần transaction liên bảng
+### 25.3. Workflows require cross-table transactions
 
-Nếu enrolment, capacity và receipt liên quan chặt trong một transaction, giữ một DB và ranh giới application đơn giản có thể giảm đáng kể rủi ro **partial commit**.
+If enrollment, capacity, and receipts are tightly tied in one transaction, keeping one DB and simple application boundaries greatly reduces the risk of **partial commits**.
 
-### 25.4. Một nhóm nhỏ sở hữu toàn bộ hệ
+### 25.4. One small team owns the whole system
 
-Không có nhiều release schedules độc lập, nên tách service có thể chỉ tạo thêm deployment và contract churn.
+Without multiple independent release schedules, splitting services mostly adds deployment and contract churn.
 
-### 25.5. Dữ liệu và giao tiếp có quan hệ chặt
+### 25.5. Tightly coupled data and queries
 
-Nếu một request thường cần join nhiều domain và nhất quán ngay, tách DB theo tên module dễ gây **distributed joins, API fan-out và lag**.
+If a single request frequently joins across domains with immediate consistency, splitting DBs along module names invites **distributed joins, API fan-out, and replication lag**.
 
-### 25.6. Mục tiêu phục hồi cho phép đơn máy
+### 25.6. Recovery targets permit a single host
 
-Nếu mất một host được phép gây gián đoạn có giới hạn, có backup/DR drill đáp ứng, single machine có thể hợp lý về availability. Điều này cần được **chấp thuận từ yêu cầu nghiệp vụ**, không chỉ do team thích đơn giản.
+If losing a host allows bounded downtime and tested backup/DR drills meet targets, single-machine hosting can satisfy availability needs. This must be **approved against business requirements**, not chosen merely because the team likes simplicity.
 
-### 25.7. Chưa có vận hành phân tán trưởng thành
+### 25.7. Immature distributed operations
 
-Nếu chưa có quan sát request xuyên dịch vụ, testing lỗi mạng hoặc quy trình trực xử lý sự cố, tăng số service có thể làm **giảm reliability thực tế**.
+Without cross-service request tracing, network-fault testing, or on-call practices, increasing the number of services can **lower real-world reliability**.
 
-### 25.8. Chỉ một chức năng có tải riêng
+### 25.8. Only one capability has a distinct workload profile
 
-Ví dụ chỉ grading cần GPU: tách worker grading là đủ ở giai đoạn này. Không có lý do tự nhiên phải tách identity, courses, enrolment và notifications ngay.
+For example, only grading requires GPUs: extracting a grading worker is enough at this stage. There is no inherent reason to break out identity, courses, enrollment, and notifications right away.
 
-### 25.9. Không có yêu cầu geographical/data sovereignty
+### 25.9. No geographical or data sovereignty constraints
 
-Nếu dữ liệu được phép tập trung, latency tới một vùng đáp ứng SLO, không cần phân vùng theo pháp lý và không có yêu cầu offline multi-site, một vùng/một primary có thể đủ theo kịch bản.
+If data can reside centrally, latency from one region meets SLOs, legal partitioning is unnecessary, and multi-site offline use is not required, one region and one primary store may suffice.
 
-### 25.10. Đội đã có mô-đun hóa hiệu quả
+### 25.10. The team already has effective modularization
 
-Nếu thay một tính năng chỉ sửa code của module chủ và ít làm vỡ module khác, các **lợi ích bảo trì** mà microservices hứa hẹn đã đạt được một phần mà không cần thêm mạng.
+If changing a feature mostly edits the owning module without breaking others, many of the **maintainability benefits** promised by microservices are already being achieved without adding a network layer.
 
-## 26. Những tín hiệu cần cân nhắc phân tán hoặc tách dịch vụ
+## 26. Signals to consider distribution or service extraction
 
-Không có một mốc duy nhất như “100.000 user” để bật microservices. Các tín hiệu đáng chú ý:
+There is no single threshold like "100,000 users" to turn on microservices. Notable signals include:
 
-### 26.1. Tải vượt khả năng máy phù hợp sau tối ưu
+### 26.1. Load exceeds single-machine capacity after optimization
 
-Profiler, load test, capacity planning cho thấy một host không còn đáp ứng **latency/throughput/cost SLO** dù đã tối ưu phần hợp lý.
+Profilers, load tests, and capacity planning show a single host can no longer satisfy **latency/throughput/cost SLOs** despite reasonable optimization.
 
-### 26.2. Dữ liệu vượt phạm vi một DB/node
+### 26.2. Data outgrows a single DB node
 
-Dataset lớn hơn năng lực storage/IOPS hoặc write throughput của một node; cần partition/sharding, phân chia dữ liệu hoặc kho lưu trữ chuyên biệt.
+The dataset exceeds the storage, IOPS, or write throughput of one node; partitioning/sharding, data separation, or specialized stores are needed.
 
-Đây là **quyết định dữ liệu phân tán**, không nhất thiết đồng thời phải chia mọi application module.
+This is a **distributed data decision**, not necessarily a reason to split every application module simultaneously.
 
-### 26.3. SLO availability cao hơn một host đáp ứng
+### 26.3. Availability SLOs exceed what one host can offer
 
-Yêu cầu tiếp tục phục vụ khi **host/AZ/region** lỗi có thể buộc triển khai dự phòng trong miền lỗi khác. Có thể đạt bằng **nhiều monolith replicas và HA DB**, không bắt buộc microservices.
+Requiring uninterrupted service across a **host/AZ/region** failure calls for redundancy across independent failure domains. This can be achieved with **multiple monolith replicas and HA databases**—microservices are not mandatory.
 
-### 26.4. Workload quá khác nhau
+### 26.4. Sharply different workload profiles
 
-Search, video processing, AI inference, transactional checkout có những **resource/latency patterns khác**. Tách worker/compute pool có thể cho autoscale và isolation hiệu quả.
+Search, video processing, AI inference, and transactional checkout have **different resource and latency profiles**. Separating worker/compute pools enables efficient autoscaling and isolation.
 
-### 26.5. Khả năng tách sự cố thực sự cần thiết
+### 26.5. Genuine fault-isolation requirements
 
-Nếu một thành phần không tin cậy/ngốn CPU có thể làm crash toàn process, **process isolation/resource quotas** có thể là yêu cầu. Cần test rằng failure ở một thành phần **không làm ngừng** những chức năng trọng yếu.
+If an untrusted or CPU-hungry component can crash an entire process, **process isolation and resource quotas** may be mandatory. Test to verify that failure in that component **does not halt** critical capabilities.
 
-### 26.6. Nhiều đội sở hữu domain ổn định
+### 26.6. Multiple teams owning stable domains
 
-Các nhóm cần tự triển khai, có hợp đồng rõ và quy trình thay đổi độc lập; thay đổi của một domain làm cả monolith release trở thành bottleneck thường xuyên.
+Teams need independent deployments, clear contracts, and autonomous change processes; monolith release coordination across domains has become a recurring bottleneck.
 
-### 26.7. Ranh giới pháp lý/bảo mật
+### 26.7. Legal or security boundaries
 
-Yêu cầu dữ liệu phải ở những vùng, hệ thống hay mức quyền khác nhau có thể đòi hỏi ranh giới cứng hơn module code.
+Requirements separating data by region, system, or privilege level can demand harder boundaries than in-process code modules.
 
-### 26.8. Hệ có nhiều nơi cần hoạt động độc lập khi mạng mất
+### 26.8. Multi-site operation required when disconnected
 
-Ví dụ cơ sở giáo dục ở nhiều địa điểm phải cho phép học offline, sau đó đồng bộ. Đây là **yêu cầu phân tán thực sự**, cần xung đột dữ liệu/merge protocol, không thể giải quyết chỉ bằng đặt app một máy trung tâm.
+For example, schools at multiple locations needing offline operation and later synchronization. That is a **true distributed requirement** needing conflict resolution and merge protocols—impossible to satisfy purely with a central single-machine app.
 
-### 26.9. Phân tích thay đổi thường xuyên kéo theo coupling
+### 26.9. Change analysis shows persistent cross-team coupling
 
-Nếu hai domain đã ổn định nhưng vẫn phải liên tục phát hành chung do shared code/config và ownership khác nhau, có thể xem **extract** một bounded context. Trước đó hãy kiểm xem có thể xử lý bằng module boundary trong cùng deployable hay không.
+If two stable domains continually force joint releases due to shared code/configs and separate ownership, consider **extracting** a bounded context—after checking whether stricter module boundaries inside the deployable can solve it first.
 
-### 26.10. Tín hiệu phải dẫn tới giải pháp vừa đủ
+### 26.10. Signals should lead to proportionate solutions
 
-| Tín hiệu | Giải pháp đầu tiên nên xem | Không tự suy ra |
+| Signal | First option to evaluate | Do not jump blindly to |
 | --- | --- | --- |
-| CPU app tăng | Profile, tăng worker/CPU, replica | Chia 20 microservices |
-| DB query chậm | Index, schema, query plan | Tách DB cho từng endpoint |
-| API chấm ảnh hưởng đọc bài | Worker pool và resource isolation | Phân tán mọi business domain |
-| Host lỗi làm downtime | Replica, failover, DR | Service-per-table |
-| Nhiều nhóm deploy xung đột | Modular boundaries, release process | Microservice ngay |
-| Data residency theo vùng | Regional data design | Một global DB vô điều kiện |
-| Write throughput vượt một node | Partition/sharding/appropriate store | Chuyển mọi logic sang RPC |
+| App CPU rising | Profile, add workers/CPU, replicas | 20 microservices |
+| Slow DB queries | Indexes, schema, query plans | Separate DB per endpoint |
+| Grading API hurts lesson reads | Worker pool and resource isolation | Distributing every domain |
+| Host crash causes downtime | Replicas, failover, DR | Service-per-table |
+| Multi-team deploy conflicts | Modular boundaries, release process | Instant microservices |
+| Regional data residency | Regional data architecture | One global DB unconditionally |
+| Write throughput exceeds one node | Partitioning/sharding/right store | Turning all logic into RPCs |
 
-### 26.11. Khi quyết định tách, viết rõ giả thuyết
+### 26.11. When deciding to split, write an explicit hypothesis
 
-Ví dụ:
+Example:
 
 ~~~text
-Tách Grading worker sang GPU pool sẽ:
-  - giảm p95 latency API đọc bài dưới 200 ms
-  - giảm chi phí GPU khi tải thấp
-  - không làm mất/nhân đôi job khi worker crash
-  - giữ nguyên quyền truy cập và nguồn dữ liệu điểm
+Extracting the Grading worker to a GPU pool will:
+  - keep lesson-reading API p95 latency under 200 ms
+  - reduce GPU cost during low load
+  - avoid losing or duplicating jobs on worker crashes
+  - preserve existing access controls and authoritative grade data
 
-Chấp nhận thêm:
-  - queue và job versioning
-  - retry, idempotency, dead-letter
-  - monitoring backlog
+Accepted additional overhead:
+  - queue and job versioning
+  - retries, idempotency, dead-letter handling
+  - backlog monitoring
 ~~~
 
-Một quyết định như vậy **có thể kiểm bằng benchmark và fault test**.
+Such a decision **can be verified with benchmarks and fault tests**.
 
-## 27. Phản mẫu: một khối quá chặt và phân tán quá sớm
+## 27. Anti-patterns: an over-tangled monolith vs. premature distribution
 
-Không nên biến “giữ monolith” thành cái cớ không thiết kế:
+Do not turn "keeping a monolith" into an excuse to avoid design:
 
-### 27.1. Ball of mud
+### 27.1. Big ball of mud
 
 ~~~text
 courses imports progress
 progress imports billing
 billing imports courses
-mọi module cùng ghi users table
+every module writes directly to the users table
 ~~~
 
-Đây là dấu hiệu **coupling code và dữ liệu**, không phải bằng chứng phải thêm network. Cần chỉnh boundary và ownership trước.
+This signals **code and data coupling**, not proof that a network boundary is needed. Fix boundaries and ownership first.
 
 ### 27.2. Distributed monolith
 
-Một hệ có 15 services nhưng:
+A system with 15 services where:
 
-- Mọi feature phải deploy đồng thời.
-- Các service đọc/ghi cùng bảng tùy ý.
-- Có chuỗi RPC đồng bộ dài.
-- Các service dùng chung một model package luôn phải update.
+- Every feature requires deploying all of them together,
+- Services freely read/write the same tables,
+- Long synchronous RPC chains exist, and
+- Services share a common model package requiring lockstep updates,
 
-thì đã có **chi phí phân tán** mà chưa đạt **lợi ích độc lập**.
+pays **distributed costs** without gaining **independent benefits**.
 
 ### 27.3. Microservice per table
 
@@ -1806,43 +1806,43 @@ lessons table -> lessons service
 submissions table -> submissions service
 ~~~
 
-Nếu mỗi workflow cần join qua bốn services, thiết kế có thể gây **chatty network** và khó transaction. Chia theo **business capability/bounded context và dữ liệu được sở hữu** mới là một hướng đáng xem, không phải một bảng = một service.
+If every workflow must join across four services, the design creates **chatty networks** and difficult transactions. Splitting by **business capability / bounded context and owned data** is sensible; one table = one service is not.
 
-### 27.4. Shared database không có ownership
+### 27.4. Shared database without ownership
 
-Các services triển khai độc lập nhưng cùng trực tiếp sửa một schema không có hợp đồng. Một thay đổi migration từ service A có thể làm service B lỗi bất ngờ. Nếu muốn ownership độc lập, cần **thiết kế quyền sở hữu dữ liệu và API**, không chỉ Dockerfiles riêng.
+Independently deployed services directly mutate one schema without contracts. A migration in service A can break service B unexpectedly. For real independence, you need **data ownership and API design**, not just separate Dockerfiles.
 
-### 27.5. Sử dụng event cho mọi lời gọi
+### 27.5. Using events for every interaction
 
-Một thao tác cần đọc kết quả tức thì và có invariant chặt không nhất thiết thích hợp với eventual consistency. Dùng event “vì hiện đại” có thể làm tăng độ khó debugging và correctness.
+An operation requiring an immediate read result and strict invariants does not automatically fit eventual consistency. Using events "because it is modern" can increase debugging difficulty and correctness risk.
 
-### 27.6. Đồng bộ hóa mọi thứ qua RPC
+### 27.6. Turning every internal call into synchronous RPC
 
-Tách một module nhưng giữ mọi lời gọi nội bộ nguyên trạng theo HTTP có thể tạo **N+1, fan-out và timeout chain**. Trước khi tách, cần thiết kế API **coarse-grained** theo nghiệp vụ.
+Extracting a module while converting every fine-grained internal method directly to HTTP creates **N+1 calls, fan-out, and timeout chains**. Design **coarse-grained** business APIs before splitting.
 
-### 27.7. Một host cho tất cả “microservices” để có HA
+### 27.7. Putting all "microservices" on one host for HA
 
-Chạy 12 container trên cùng một host không giải quyết mất host. Chúng vẫn chung failure domain; có thể còn nhiều nơi lỗi process khác nhau.
+Running 12 containers on the same VM does not survive losing that VM. They still share the host failure domain, while adding more distinct process failure points.
 
-### 27.8. Kube-first mà không có yêu cầu
+### 27.8. Kube-first without requirements
 
-Container orchestration có thể rất hữu ích ở quy mô phù hợp. Nhưng xây đầy đủ service mesh, autoscaling và tracing khi chỉ có một deployment nhỏ có thể làm **thời gian vận hành tăng** mà chưa cải thiện mục tiêu kinh doanh. Chọn công nghệ dựa trên yêu cầu cụ thể.
+Container orchestration is valuable at the right scale. Building a full service mesh, autoscaling, and tracing stack for a small deployment can **increase operational toil** without advancing business goals. Choose tooling based on concrete needs.
 
-### 27.9. “Monolith không bao giờ scale”
+### 27.9. "Monoliths never scale"
 
-Monolith có thể scale dọc, tăng worker, cache/CDN, nhân bản app tier và dùng DB phù hợp. Giới hạn chỉ hiện ra ở **workload và deployment cụ thể**, không phải tên kiến trúc.
+A monolith can scale vertically, add workers, leverage caches/CDNs, replicate the app tier, and scale its DB appropriately. Limits appear for **specific workloads and deployments**, not from the architectural label.
 
-### 27.10. “Microservices tự tăng availability”
+### 27.10. "Microservices automatically increase availability"
 
-Nếu thêm các dependency nối tiếp không có fallback và failover, availability end-to-end có thể **giảm**. Cần xác định blast radius và fault isolation bằng thử nghiệm, không bằng sơ đồ.
+Adding serial dependencies without fallbacks and failover can **reduce** end-to-end availability. Verify blast radius and fault isolation by testing, not on architecture diagrams.
 
-## 28. Lộ trình tách dần: giữ khả năng quay lại
+## 28. Gradual extraction roadmap: preserve reversibility
 
-Khi bằng chứng chỉ ra một bounded context nên tách, quá trình an toàn thường **đi từng bước**, không phải rewrite toàn hệ.
+When evidence shows a bounded context should be extracted, the safe path is usually **incremental**, not a full rewrite.
 
-### 28.1. Bước 1 — Dọn boundary trong code
+### 28.1. Step 1 — Clean up boundaries in code
 
-Trước:
+Before:
 
 ~~~text
 Progress reads grading internal table
@@ -1850,7 +1850,7 @@ Enrollment edits grading status
 Grading imports progress internals
 ~~~
 
-Sau:
+After:
 
 ~~~text
 Progress -> GradingReadPort
@@ -1858,24 +1858,24 @@ Enrollment -> GradingCommandPort
 Grading owns its data/invariants
 ~~~
 
-Đây là thay đổi **trong monolith**, chưa có network và có thể test đầy đủ.
+This happens **inside the monolith**, with no network yet, and can be thoroughly tested.
 
-### 28.2. Bước 2 — Đo dữ liệu trao đổi
+### 28.2. Step 2 — Measure cross-boundary traffic
 
-Ghi lại:
+Record:
 
-- Các method và payload.
-- Số calls/second, payload size.
-- Các query cross-module.
-- Những transaction xuyên boundary.
+- Methods and payloads.
+- Calls/second and payload sizes.
+- Cross-module queries.
+- Cross-boundary transactions.
 - Latency/error budgets.
-- Ownership của invariant.
+- Invariant ownership.
 
-Nếu vẫn cần 1.000 calls/second với payload nhỏ tuần tự, cần thiết kế lại API trước khi thêm RPC.
+If a boundary still needs 1,000 tiny sequential calls/second, redesign the API before putting an RPC in the middle.
 
-### 28.3. Bước 3 — Chọn một capability có đầu vào/đầu ra rõ
+### 28.3. Step 3 — Pick a capability with clean inputs/outputs
 
-Ví dụ worker chấm bài nhận:
+For example, a grading worker accepts:
 
 ~~~json
 {
@@ -1885,96 +1885,96 @@ Ví dụ worker chấm bài nhận:
 }
 ~~~
 
-Job được xử lý có idempotency và tạo kết quả trong nguồn dữ liệu đúng hợp đồng. Tách workflow này thường dễ kiểm hơn tách một module trung tâm mà toàn hệ gọi mọi request.
+The job executes idempotently and writes results to the authoritative store per contract. Extracting such a capability is usually much easier to validate than extracting a central module called on every request.
 
-### 28.4. Bước 4 — Strangler pattern
+### 28.4. Step 4 — Strangler pattern
 
-Đường cũ và đường mới có thể cùng tồn tại có kiểm soát:
+Old and new paths can coexist under control:
 
 ~~~text
                        Router / feature flag
                        /                   \
                       v                     v
-                Old grading          New grading worker
+                 Old grading         New grading worker
 ~~~
 
-Chạy song song có thể hỗ trợ **shadow read/compare** cho các phép toán thuần hoặc read-only. Với **writes/side effects**, không được gửi hai bản production tạo hai kết quả chỉ để đối chiếu; cần shadow mode không gây side effect hoặc kiểm thử dữ liệu giả.
+Running in parallel can support **shadow reads/comparisons** for pure or read-only operations. For **writes/side effects**, never trigger two real production side effects just to compare outputs; use a side-effect-free shadow mode or synthetic test data.
 
-### 28.5. Bước 5 — Hợp đồng và tương thích
+### 28.5. Step 5 — Contracts and compatibility
 
-Thiết kế:
+Design:
 
-- Versioned schema/payload.
-- Timeout và retry.
+- Versioned schemas/payloads.
+- Timeouts and retries.
 - Idempotency/operation IDs.
-- Auth/service identity.
+- Service auth/identity.
 - Consistency semantics.
 - Backward compatibility.
 - Observability.
 - Contract tests.
 
-### 28.6. Bước 6 — Migrate dữ liệu cẩn thận
+### 28.6. Step 6 — Migrate data carefully
 
-Nếu cần tách DB:
+If a DB split is needed:
 
-1. Xác định nguồn có thẩm quyền.
-2. Snapshot/backfill dữ liệu theo mốc.
-3. CDC/outbox cho các cập nhật mới theo quy tắc.
-4. Đối soát số lượng/hash/invariants.
-5. Chuyển quyền ghi có kiểm soát.
-6. Có rollback plan nhưng **không giả định rollback dễ sau khi đã phát sinh writes trên hai phía**.
+1. Identify the authoritative source of truth.
+2. Take a snapshot / backfill data at a defined point.
+3. Use CDC/outbox for ongoing updates according to rules.
+4. Reconcile counts, hashes, and invariants.
+5. Cut over write ownership in a controlled step.
+6. Keep a rollback plan, while **not assuming rollback is trivial once writes occur on both sides**.
 
-Một giai đoạn **dual write** không nguyên tử dễ gây lệch, nên cần protocol và cơ chế reconciliation.
+Non-atomic **dual writes** easily drift, requiring strict protocols and reconciliation.
 
-### 28.7. Bước 7 — Canary và quan sát
+### 28.7. Step 7 — Canary and observe
 
-Chuyển một phần traffic theo điều kiện, đo:
+Shift a fraction of traffic under guardrails and measure:
 
 - Correctness/invariant violations.
-- p95/p99.
+- p95/p99 latency.
 - Error rate.
 - Queue backlog.
 - Retry/duplicate counts.
-- Cost và incident burden.
+- Cost and incident burden.
 
-Nếu mục tiêu không đạt, nên **có điều kiện rollback hoặc dừng mở rộng**, không tiếp tục chỉ vì đã đầu tư.
+If targets are missed, have **conditions to roll back or halt expansion**, rather than pressing onward solely due to sunk cost.
 
-### 28.8. Bước 8 — Dọn code cũ khi đã đủ bằng chứng
+### 28.8. Step 8 — Remove old code only with evidence
 
-Chỉ xóa đường cũ sau khi:
+Delete the legacy path only after:
 
-- Không còn callers.
-- Dữ liệu được đối soát.
-- Retention/restore path đúng.
-- Service mới đáp ứng SLO và on-call readiness.
-- Không có side effect cũ cần tiếp tục xử lý.
+- Zero remaining callers,
+- Reconciled data,
+- Verified retention/restore paths,
+- The new service meets SLOs and on-call readiness, and
+- No pending legacy side effects remain.
 
-### 28.9. Khả năng quay lại là một yêu cầu kỹ thuật
+### 28.9. Reversibility is an engineering requirement
 
-Một phân tách không có rollback/data reconciliation thường rủi ro. Hãy giới hạn phạm vi chuyển đổi để **nếu thử nghiệm không đạt, có thể khôi phục hành vi mà không làm mất dữ liệu hợp lệ**.
+An extraction without rollback or data reconciliation is risky. Limit the blast radius of each step so that **if an experiment fails, prior behavior can be restored without losing valid data**.
 
-## 29. Case study A: nền tảng học tập ở giai đoạn ra mắt
+## 29. Case study A: learning platform at launch
 
-Một nhóm phát triển sản phẩm học lập trình cho 15 trường thử nghiệm. Đây là ví dụ **giả định** để thực hành ra quyết định, không phải dữ liệu của một công ty thật.
+A team is building a coding platform for 15 pilot schools. This is a **hypothetical** decision-making exercise, not data from a real company.
 
-### 29.1. Yêu cầu
+### 29.1. Requirements
 
 ~~~text
 Users registered:          12,000
 Peak concurrent learners:  600
 Peak requests/s:           120
-App p95 target:            300 ms (các API đọc chính)
+App p95 target:            300 ms (primary read APIs)
 Submissions/day:           7,000
 Dataset DB:                80 GB
 Team:                      4 developers
-Availability objective:    99.5% theo cửa sổ đo được định nghĩa
-RPO:                       <= 30 phút
-RTO:                       <= 3 giờ
+Availability objective:    99.5% over defined measurement window
+RPO:                       <= 30 minutes
+RTO:                       <= 3 hours
 ~~~
 
-Những con số chỉ tạo **bối cảnh bài tập**. Không suy ra một máy bất kỳ chắc chắn xử lý được 120 req/s: kết quả phụ thuộc code, query, máy, payload và điều kiện tải.
+These numbers simply provide **exercise context**. Do not conclude any arbitrary server automatically handles 120 req/s: actual capacity depends on code, queries, hardware, payloads, and load profile.
 
-### 29.2. Đề xuất ban đầu
+### 29.2. Initial proposal
 
 ~~~text
                   Browser / mobile
@@ -2001,76 +2001,76 @@ Những con số chỉ tạo **bối cảnh bài tập**. Không suy ra một m�
                    Grading worker
 ~~~
 
-Nếu worker chạy cùng host, vẫn một failure domain về host. Nếu queue/DB ở dịch vụ quản lý riêng, **hệ tổng thể đã có phụ thuộc phân tán**, dù domain logic chủ yếu nằm trong modular monolith.
+If the worker runs on the same host, it still shares a single host failure domain. If the queue/DB are managed external services, the **overall system already has distributed dependencies**, even while domain logic mostly stays inside a modular monolith.
 
-### 29.3. Tại sao chưa tách sáu microservices?
+### 29.3. Why not split into six microservices yet?
 
-Đội chỉ có bốn người, business rules còn thay đổi, enrollment và progress có quan hệ dữ liệu chặt. Sáu services có thể tạo:
+The team has four developers, business rules are still shifting, and enrollment and progress are tightly linked in data. Six services would introduce:
 
-- Nhiều API/version contracts.
-- Nhiều unit deployments.
-- Chạy integration tests phức tạp hơn.
-- Thêm RPC cho một trang học.
-- Nhiều nguồn state cần phục hồi.
+- Multiple API/version contracts.
+- Multiple deployment units.
+- More complex integration tests.
+- Extra RPCs to render a single lesson page.
+- Multiple state stores needing recovery procedures.
 
-Chưa có bằng chứng các chi phí ấy được bù lại bằng năng lực độc lập.
+There is no evidence yet that those costs are offset by gains from independence.
 
-### 29.4. Nhưng có những việc phải thiết kế ngay
+### 29.4. What still must be designed from day one
 
-Ngay cả monolith nhỏ cũng cần:
+Even a small monolith needs:
 
-- Module boundary và code ownership.
-- DB constraints/transactions.
-- Bảo vệ session/permission.
-- Backup thử restore.
-- Timeout/retry cho provider ngoài.
-- Queue/job idempotency nếu có job bền vững.
-- Metrics và load test.
+- Module boundaries and code ownership.
+- DB constraints and transactions.
+- Session/permission enforcement.
+- Tested backup restores.
+- Timeouts/retries for external providers.
+- Queue/job idempotency for durable background jobs.
+- Metrics and load testing.
 
-**Giữ đơn giản không đồng nghĩa chấp nhận thiếu tính đúng hoặc thiếu phục hồi.**
+**Keeping things simple does not mean accepting poor correctness or missing recovery.**
 
-### 29.5. Một bài đo thực nghiệm
+### 29.5. An empirical measurement run
 
-Giả sử load test theo workload đã mô phỏng cho kết quả:
+Suppose a load test simulating the expected workload yields:
 
-| Mức tải | p95 API đọc | Error rate | CPU app | DB CPU |
+| Load level | Read API p95 | Error rate | App CPU | DB CPU |
 | --- | ---: | ---: | ---: | ---: |
 | 60 req/s | 80 ms | 0.0% | 18% | 15% |
 | 120 req/s | 125 ms | 0.0% | 37% | 28% |
 | 240 req/s | 220 ms | 0.1% | 70% | 53% |
 | 360 req/s | 510 ms | 1.8% | 95% | 69% |
 
-**Các số liệu này được dựng cho bài học**, không phải kết quả benchmark thực. Nếu target p95 dưới 300 ms ở 120 req/s và headroom dự kiến 2x, hệ này **có cơ sở** để giữ modular monolith trong ngắn hạn; nhưng cần test đỉnh nộp bài, dependency errors và định nghĩa load mix.
+**These figures are fabricated for the lesson**, not real benchmark results. With a p95 target under 300 ms at 120 req/s and 2x expected headroom, the team has **evidence** to keep the modular monolith in the near term—while still testing submission bursts, dependency failures, and verifying the load mix.
 
-### 29.6. Quyết định về chấm bài
+### 29.6. Grading decision
 
-Job chấm bài có thể làm CPU tăng đột biến. Thay vì tách mọi domain, dùng:
+Grading jobs can cause sharp CPU spikes. Instead of splitting every domain, use:
 
-- Durable job queue/outbox.
-- Worker riêng có concurrency limit.
-- Trạng thái `QUEUED/RUNNING/COMPLETED`.
-- Idempotency theo submission ID.
+- A durable job queue/outbox.
+- Dedicated workers with concurrency limits.
+- Explicit states (`QUEUED/RUNNING/COMPLETED`).
+- Idempotency keyed by submission ID.
 
-Nếu sau này cần GPU, chỉ di chuyển worker sang host GPU, giữ cùng domain contract.
+If GPUs are needed later, move only the worker onto GPU hosts while keeping the same domain contract.
 
-### 29.7. Quyết định về availability
+### 29.7. Availability decision
 
-Mục tiêu availability 99.5% không tự cho phép bỏ qua sự cố. Cần:
+A 99.5% availability target does not justify ignoring outages. You still need:
 
-- Single-host failure runbook.
-- Backup độc lập có test.
-- RPO/RTO chứng minh bằng diễn tập.
-- Giám sát và restart automation.
+- A single-host failure runbook.
+- Independent, tested backups.
+- Drill-verified RPO/RTO.
+- Monitoring and automated restarts.
 
-Nếu ứng dụng buộc phải phục vụ **ngay cả khi một host hỏng**, bước kế tiếp có thể là thêm **replica app tier + DB failover phù hợp**, không nhất thiết tách microservices.
+If the business later requires staying online **even when a host fails**, the next step can be **replicated app instances + DB failover**, without necessarily adopting microservices.
 
-### 29.8. Kết luận case A
+### 29.8. Case A conclusion
 
-**Quyết định có căn cứ:** modular monolith, database transaction, worker nền bền vững, backup/observability và kiểm tra giới hạn theo tải thực. Không thêm network boundaries cho các chức năng chưa có nhu cầu độc lập.
+**Evidence-backed decision:** modular monolith, DB transactions, durable background workers, backups/observability, and load testing against realistic traffic. Do not add network boundaries for capabilities that do not yet need independence.
 
-## 30. Case study B: cùng sản phẩm, khi tăng trưởng
+## 30. Case study B: the same product after growth
 
-Ba năm sau, tình hình giả định đã khác:
+Three years later, the hypothetical situation has changed:
 
 ~~~text
 Registered learners:       3,000,000
@@ -2080,14 +2080,14 @@ Media uploaded/day:        8 TB
 Regions served:            3
 Engineering teams:         12
 Strict score correctness:  required
-Availability target:       cao hơn giai đoạn A
+Availability target:       higher than stage A
 ~~~
 
-**Không tự suy ra từ số này rằng mọi module phải trở thành service**. Ta phân tích từng bottleneck và yêu cầu.
+**Do not conclude from these numbers that every module must become a service.** Analyze each bottleneck and requirement individually.
 
-### 30.1. Dấu hiệu thứ nhất: traffic đọc bài cao
+### 30.1. Signal one: heavy lesson-read traffic
 
-Nếu phần lớn request đọc nội dung tĩnh:
+If most traffic reads static content:
 
 ~~~text
 Browser -> CDN -> static lesson/media
@@ -2095,11 +2095,11 @@ Browser -> CDN -> static lesson/media
             +-> Origin on cache miss
 ~~~
 
-Một CDN/versioned static content có thể giảm đáng kể origin load **mà không chia Courses domain thành nhiều microservices**.
+A CDN and versioned static content can dramatically reduce origin load **without splitting the Courses domain into multiple microservices**.
 
-### 30.2. Dấu hiệu thứ hai: grading cần GPU và batch
+### 30.2. Signal two: grading needs GPUs and batching
 
-Grading có thể được tách thành pool chuyên dụng:
+Grading can be extracted into a specialized worker pool:
 
 ~~~text
 API monolith -> durable queue -> GPU grading workers
@@ -2107,52 +2107,52 @@ API monolith -> durable queue -> GPU grading workers
       +----------- DB/state --------+
 ~~~
 
-Ở đây đã có phân tán một workload, với yêu cầu **job ID, retry, idempotency, ordering và model version**. Tuy nhiên identity, courses và enrollment vẫn có thể cùng deployable.
+Here one workload is distributed, requiring **job IDs, retries, idempotency, ordering, and model versioning**. Identity, courses, and enrollment can still remain in one deployable.
 
-### 30.3. Dấu hiệu thứ ba: database ghi quá tải
+### 30.3. Signal three: database writes saturated
 
-Nếu 9.000 req/s nhưng chỉ một phần nhỏ ghi, query/index/cache có thể vẫn đủ. Nếu write throughput/bottleneck thật sự vượt một node, cần:
+If 9,000 req/s is mostly reads, queries/indexes/caches might still suffice. If write throughput or lock contention genuinely exceeds one node, consider:
 
-- Phân tích transaction nóng.
-- Kiểm tra partition keys.
-- Read/write separation khi hợp đồng cho phép.
-- Chọn DB/storage hỗ trợ scale theo nhu cầu.
-- Đánh giá cross-partition transaction cost.
+- Analyzing hot transactions.
+- Evaluating partition keys.
+- Read/write separation where contracts allow.
+- Choosing storage/DB architectures suited to the required scale.
+- Assessing cross-partition transaction costs.
 
-**Tách application code mà giữ đúng một DB đang nghẽn** sẽ không giải quyết gốc vấn đề.
+**Splitting application code while still pointing everything at one bottlenecked DB** will not solve the root issue.
 
-### 30.4. Dấu hiệu thứ tư: đội ngũ và release cycles
+### 30.4. Signal four: teams and release cycles
 
-Nhóm thanh toán có compliance, release và security controls khác nhóm nội dung. Nếu bounded context ổn định và cần quyền sở hữu độc lập, có thể tách **Billing** thành service với datastore và protocol phù hợp.
+The payments team faces different compliance, release, and security controls than the content team. If the bounded context is stable and needs independent ownership, **Billing** can be extracted into a service with its own datastore and protocols.
 
-Nhưng việc tách Billing cần:
+Extracting Billing requires:
 
 - Stable operation/payment IDs.
-- Idempotency và reconciliation.
-- Source of truth.
-- Auth/audit.
-- Trạng thái saga nếu workflow xuyên DB.
+- Idempotency and reconciliation.
+- Clear source of truth.
+- Auth and audit trails.
+- Saga state if workflows span DBs.
 
-Không nên tách billing chỉ vì “mỗi nhóm cần một tên service”.
+Do not extract billing just because "every team wants its own service name."
 
-### 30.5. Dấu hiệu thứ năm: nhiều khu vực địa lý
+### 30.5. Signal five: multiple geographic regions
 
-Nếu người dùng trải ở ba vùng có RTT lớn và yêu cầu data residency:
+If users span three regions with high RTT and data residency rules:
 
-- Static content có thể cache gần người dùng.
-- API đọc có thể cần regional replicas.
-- Personal data có thể phải lưu theo vùng.
-- Một số operations có thể cần global coordination.
+- Static content can be cached close to users.
+- Read APIs may need regional replicas.
+- Personal data may need regional storage.
+- Some operations may require global coordination.
 
-Đây là **bài toán phân tán thực sự**. Cần xác định dữ liệu nào **được phép eventual** và dữ liệu nào đòi **strong consistency**.
+This is a **true distributed systems problem**. Determine which data **allows eventual consistency** and which requires **strong consistency**.
 
-### 30.6. Nguy cơ khi cố giữ mọi thứ trên một máy
+### 30.6. Danger of forcing everything onto a single machine
 
-Nếu measured capacity cho thấy host duy nhất không đáp ứng đỉnh tải, backup quá lâu, không đủ HA và một nhóm cần release độc lập, cố giữ đúng **một host** có thể gây sự cố thường xuyên. “Đơn giản” không được biến thành **bỏ qua giới hạn vật lý**.
+If measured capacity shows a single host cannot handle peak load, backups run too slowly, HA fails targets, and a team needs independent releases, insisting on **one host** invites frequent outages. "Simplicity" must never mean **ignoring physical limits**.
 
-### 30.7. Quyết định không nhất thiết là “chuyển toàn bộ”
+### 30.7. You do not have to move everything at once
 
-Một phương án:
+One possible architecture:
 
 ~~~text
              Regional frontend / CDN
@@ -2167,117 +2167,117 @@ Một phương án:
                   \--> Billing service (independent)
 ~~~
 
-Topology thực phụ thuộc RPO/RTO và pháp lý; sơ đồ chỉ minh họa **kiến trúc lai**.
+The actual topology depends on RPO/RTO and compliance rules; this diagram illustrates a **hybrid architecture**.
 
-### 30.8. So sánh before/after có tiêu chí
+### 30.8. Criteria-based before/after comparison
 
-| Chỉ tiêu | Trước khi tách | Mục tiêu sau tách | Cách kiểm |
+| Metric | Before split | Target after split | How verified |
 | --- | --- | --- | --- |
-| p95 đọc bài | Quá SLO lúc đỉnh | Đạt SLO | Load test/canary |
-| Tải GPU | Làm nghẽn API | Cô lập grading | Saturation test |
-| Mất job chấm | Chưa rõ | Không mất effect theo hợp đồng | Kill worker/replay test |
-| Billing releases | Phụ thuộc core | Independent deployments | Contract/rollout test |
-| RTO khi hỏng host | Quá dài | Đạt mục tiêu | DR drill |
-| Chi phí | Baseline đo được | Chấp nhận tradeoff | TCO theo kỳ |
+| Lesson read p95 | Exceeds SLO at peak | Meets SLO | Load test / canary |
+| GPU load | Starves API | Grading isolated | Saturation test |
+| Lost grading jobs | Unverified | No lost effects per contract | Kill worker / replay test |
+| Billing releases | Coupled to core | Independent deployments | Contract / rollout test |
+| Host-failure RTO | Too long | Meets target | DR drill |
+| Cost | Measured baseline | Acceptable trade-off | Periodic TCO review |
 
-Không có test nào trong bảng được phép bỏ qua vì sơ đồ “trông có vẻ scalable”.
+No verification test in this table may be skipped simply because a diagram "looks scalable."
 
-### 30.9. Kết luận case B
+### 30.9. Case B conclusion
 
-Khi nhu cầu đã khác, **một số phần nên phân tán**. Nhưng bước hợp lý thường là tách **điểm nóng hoặc bounded context rõ**, giữ phần còn lại đơn giản cho tới khi có tín hiệu mới. Quyết định có thể thay đổi theo thời gian mà không phủ định lựa chọn ban đầu.
+When requirements evolve, **some parts should be distributed**. Usually the right move is extracting **specific hotspots or clear bounded contexts**, keeping the rest simple until new signals appear. Decisions can evolve over time without invalidating the initial choice.
 
-## 31. Những trường hợp cần phân tán ngay từ đầu
+## 31. Cases that require distribution from day one
 
-Không nên giáo điều rằng “mọi sản phẩm phải monolith trước”. Một số bài toán có yêu cầu phân tán **ngay trong đặc tả**, dù người dùng chưa đông.
+Do not turn "always start with a monolith" into dogma. Certain problems carry distributed requirements **directly in their specification**, even with few users.
 
-### 31.1. Hệ thống offline-first đa địa điểm
+### 31.1. Multi-site offline-first systems
 
-Ba trường học cần dùng ứng dụng ngay cả khi Internet tới trung tâm bị mất. Mỗi nơi phải có **bản dữ liệu local và khả năng xử lý offline**, rồi đồng bộ sau.
+Three schools must keep using the app even when Internet connectivity to headquarters drops. Each site needs **local data and offline processing**, syncing later.
 
-Phát sinh:
+This introduces:
 
 - Conflict resolution.
-- Replication/causal ordering.
-- Ownership của dữ liệu.
-- Quy tắc merge và idempotency.
-- Giới hạn stale data.
+- Replication and causal ordering.
+- Data ownership.
+- Merge rules and idempotency.
+- Stale-data bounds.
 
-Không thể chỉ đặt một monolith trên server trung tâm để đáp ứng điều kiện **phải hoạt động khi mất đường truyền**.
+A single monolith on a central server cannot meet the requirement to **keep operating when the link is down**.
 
 ### 31.2. Data sovereignty
 
-Dữ liệu một nhóm người dùng bắt buộc lưu ở một khu vực, nhóm khác ở khu vực khác. Một DB trung tâm duy nhất không đáp ứng nếu chính sách thật sự yêu cầu phân vùng theo nơi lưu/điều khiển.
+Regulations require one user group's data to stay in one region and another group's in another. A single central DB cannot satisfy strict regional storage/control policies.
 
-Tuy vậy có thể dùng **cùng một monolith codebase** được triển khai riêng theo vùng và quản lý dữ liệu vùng, thay vì phải chia mỗi chức năng thành microservice.
+Even so, you may be able to deploy **the same monolithic codebase** independently per region with regional databases, rather than splitting every capability into microservices.
 
-### 31.3. Quản lý thiết bị/edge computing
+### 31.3. Device control / edge computing
 
-Một thiết bị cần xử lý cảm biến trong vài mili-giây, ngay khi mất kết nối cloud. Một phần tính toán phải ở **edge node**, còn cloud tập hợp/kết nối; đây là hệ phân tán do **data locality và tính độc lập khi offline**.
+A device must process sensor input within milliseconds even without cloud connectivity. Some computation must reside on **edge nodes**, while the cloud aggregates and coordinates; this is inherently distributed due to **data locality and offline autonomy**.
 
-### 31.4. Nhu cầu riêng về quyền và sandbox
+### 31.4. Distinct privilege and sandboxing needs
 
-Ứng dụng nhận code người dùng để chạy kiểm thử. Tác vụ này không nên chạy trong cùng process và cùng quyền với API giữ mật khẩu và dữ liệu điểm.
+The app accepts untrusted user code for automated testing. That workload should not run in the same process or under the same credentials as the API holding passwords and grade records.
 
-Cần sandbox/process isolation với chính sách tài nguyên và mạng phù hợp. Nhưng nó có thể là **một worker riêng** chứ không phải toàn bộ domain thành microservices.
+You need sandbox/process isolation with strict resource and network limits—which can be a **separate worker**, without forcing every business domain into microservices.
 
-### 31.5. Yêu cầu chống mất một vùng
+### 31.5. Surviving an entire region outage
 
-Nếu hệ phải chịu outage cả một region mà vẫn ghi dữ liệu với mục tiêu cụ thể, cần thiết kế **multi-region replication, quorum/failover hoặc mô hình chấp nhận ghi offline**. Đây là vấn đề khó, không thể giải quyết bằng một máy lớn.
+If a system must survive a full region outage while continuing to accept writes under strict guarantees, it requires **multi-region replication, quorum/failover, or offline-write models**. That is a hard problem no single oversized machine can solve.
 
-### 31.6. Dữ liệu lớn hơn nhiều so với một node
+### 31.6. Data vastly exceeding a single node
 
-Nếu workload yêu cầu xử lý hàng PB dữ liệu hoặc throughput vượt một host hợp lý, hệ lưu trữ/tính toán có thể phải **phân vùng và phối hợp nhiều node** ngay từ đầu. Tuy vậy phần business API phía trước vẫn có thể được tổ chức như monolith nhỏ.
+If a workload processes petabytes of data or throughput beyond any reasonable single host, storage/compute must **partition and coordinate across multiple nodes** from the start. Even then, the front-end business API might remain a small monolith.
 
-### 31.7. Phân tán đúng lớp
+### 31.7. Distribute at the right layer
 
-Khi yêu cầu buộc phân tán, hãy hỏi **lớp nào phải phân tán**:
+When distribution is required, ask **which layer must be distributed**:
 
 - Storage?
 - Compute?
 - Deployment?
 - Trust boundary?
 - Geographic locations?
-- Ownership/team?
+- Team ownership?
 
-Đôi khi chỉ **một** trong các lớp ấy cần thay đổi.
+Sometimes only **one** of those layers needs to change.
 
-## 32. Bảng quyết định kiến trúc và phương pháp chấm điểm
+## 32. Architecture decision matrix and scoring method
 
-Để tránh tranh luận cảm tính, có thể lập một bảng **những bằng chứng ủng hộ từng hướng**.
+To avoid emotional debates, build a table of **evidence supporting each direction**.
 
-### 32.1. Bảng tiêu chí
+### 32.1. Criteria table
 
-| Tiêu chí | Thường ủng hộ giữ một khối | Thường ủng hộ tách đúng thành phần |
+| Criterion | Usually favors keeping a monolith | Usually favors targeted extraction |
 | --- | --- | --- |
-| Tải/CPU/RAM | Còn headroom rõ | Đã bão hòa sau tối ưu |
-| Dữ liệu | Fits trong DB/node với RPO/RTO | Cần phân vùng/storage độc lập |
-| Consistency | Nhiều invariant cần atomic transaction | Boundary có thể độc lập |
-| Quy mô team | Một nhóm cùng release | Nhiều đội ownership ổn định |
-| Availability | Được phép downtime phục hồi | Phải chịu node/region failure |
-| Latency | RPC có thể chi phối | Compute gần dữ liệu/người dùng giảm latency |
-| Security | Cùng trust domain có kiểm soát | Bắt buộc sandbox/permission isolation |
-| Workload | Các tài nguyên tương tự nhau | GPU/batch/search có profile riêng |
-| Operations | Năng lực vận hành hạn chế | Có công cụ/quy trình trực đầy đủ |
-| Cost | Thêm service tăng TCO | Targeted scaling giảm TCO đo được |
+| Load/CPU/RAM | Clear headroom remains | Saturated even after optimization |
+| Data | Fits one DB/node within RPO/RTO | Needs partitioning or independent store |
+| Consistency | Many invariants need atomic transactions | Boundaries can operate independently |
+| Team size | One team releasing together | Multiple teams with stable ownership |
+| Availability | Planned recovery downtime allowed | Must survive node/region failures |
+| Latency | RPCs would dominate request time | Compute near data/users reduces latency |
+| Security | Single controlled trust domain | Mandatory sandbox/permission isolation |
+| Workload | Uniform resource profiles | GPU/batch/search have distinct profiles |
+| Operations | Limited ops capacity | Mature tooling and on-call practices |
+| Cost | Extra services raise TCO | Targeted scaling measurably cuts TCO |
 
-### 32.2. Có nên cộng điểm?
+### 32.2. Should you sum scores?
 
-Có thể định nghĩa điểm **hỗ trợ thảo luận**, ví dụ mỗi tiêu chí:
+You can assign numbers **to support discussion**, for instance per criterion:
 
 ~~~text
-0 = không có áp lực tách
-1 = có dấu hiệu nhưng chưa kiểm chứng
-2 = có bằng chứng đo được
-3 = có yêu cầu bắt buộc
+0 = no pressure to split
+1 = early signs, unverified
+2 = measured evidence
+3 = mandatory requirement
 ~~~
 
-Sau đó ghi **bằng chứng, nguồn dữ liệu, người chịu trách nhiệm và kỳ đo**. Không nên cộng tất cả thành một con số rồi mặc định:
+Then document **the evidence, data source, owner, and measurement window**. Do not blindly sum everything into a single total and conclude:
 
-> “Tổng 12 điểm nên dùng microservices”.
+> "Total score is 12, so we must use microservices."
 
-Vì một yêu cầu pháp lý bắt buộc có thể quan trọng hơn mười tiêu chí hiệu năng không liên quan. **Decision matrix là công cụ đặt câu hỏi, không phải thuật toán ra quyết định tuyệt đối**.
+One mandatory legal requirement can outweigh ten irrelevant performance criteria. **A decision matrix is a tool for structured questioning, not a mechanical decision algorithm.**
 
-### 32.3. Template Architecture Decision Record (ADR)
+### 32.3. Architecture Decision Record (ADR) template
 
 ~~~text
 Title: Keep core learning platform as modular monolith
@@ -2311,27 +2311,27 @@ Revisit when:
   - data locality/security boundary changes
 ~~~
 
-Các ngưỡng cần điền bằng **số đo và yêu cầu thực**, không copy ví dụ như thông số production.
+Fill thresholds with **real measurements and requirements**, rather than copying example numbers into production specs.
 
-### 32.4. Điểm dừng và điều kiện đảo quyết định
+### 32.4. Stopping points and reversal conditions
 
-Một ADR tốt ghi:
+A strong ADR records:
 
-- Điều gì chứng minh kiến trúc đang không đáp ứng?
-- Cách kiểm chứng phương án mới?
-- Điều kiện rollback?
-- Dữ liệu nào cần migrate và reconcile?
-- Ai vận hành sau khi chuyển?
+- What proves the current architecture is no longer sufficient?
+- How will a new alternative be validated?
+- What are the rollback conditions?
+- What data must be migrated and reconciled?
+- Who operates it after transition?
 
-Chính điều kiện **xem xét lại** giúp quyết định ban đầu không biến thành nợ kỹ thuật không thể thay đổi.
+Explicit **revisit triggers** prevent an initial choice from turning into irreversible technical debt.
 
-## 33. Một quy trình kiểm chứng kiến trúc bằng thí nghiệm
+## 33. An experimental process to validate architecture
 
-Kiến trúc không chỉ được quyết định bằng sơ đồ. Cần **benchmark, load test, fault test và phản hồi vận hành** để biết lựa chọn có đạt điều kiện đề ra hay không.
+Architecture is not validated by diagrams alone. You need **benchmarks, load tests, fault tests, and operational feedback** to verify whether a choice meets requirements.
 
-### 33.1. Bắt đầu bằng một workload đại diện
+### 33.1. Start with a representative workload
 
-Một workload có thể gồm:
+A workload mix might look like:
 
 ~~~text
 GET /lessons/{id}          70%
@@ -2340,41 +2340,41 @@ POST /submissions          10%
 POST /enrollments           5%
 ~~~
 
-Tỷ lệ minh họa; dữ liệu thật phải lấy từ **quan sát/đặc tả có thẩm quyền**. Chạy 100% GET mà không có writes sẽ che đi lock contention và transaction bottlenecks.
+These percentages are illustrative; real mixes come from **production telemetry or authoritative specs**. Testing 100% `GET` requests with no writes hides lock contention and transaction bottlenecks.
 
-### 33.2. Xác định baseline
+### 33.2. Establish a baseline
 
-Ghi:
+Record:
 
-- Số request/s hoàn tất.
+- Completed requests/s.
 - p50/p95/p99 latency.
-- HTTP errors, timeouts và retry counts.
+- HTTP errors, timeouts, and retry counts.
 - CPU/RAM/disk IOPS/DB locks.
-- Queue size/age.
+- Queue depth/age.
 - DB connection pool utilization.
-- Chi phí hạ tầng.
+- Infrastructure cost.
 
-**Không đổi kiến trúc trước khi có baseline** nếu mục tiêu là chứng minh cải thiện hiệu năng/chi phí.
+**Do not change architecture without a baseline** if your goal is proving performance or cost improvement.
 
-### 33.3. Warm-up và cache
+### 33.3. Warm-up and caches
 
-Một benchmark chạy lần đầu có thể khác sau khi:
+Initial benchmark runs can behave very differently from steady-state after:
 
-- JIT warm-up.
-- Connection pool đầy đủ.
-- OS page cache đã nóng.
-- DB buffer cache đã nạp.
-- Autoscaler đã phản ứng.
+- JIT warm-up,
+- Full connection pools,
+- Warm OS page caches,
+- Primed DB buffer caches, and
+- Autoscaler stabilization.
 
-Cần nêu rõ **cold/warm conditions** và không chỉ chọn kết quả tốt nhất.
+State **cold vs. warm conditions** explicitly and do not cherry-pick only the best run.
 
-### 33.4. Open-loop và closed-loop load
+### 33.4. Open-loop vs. closed-loop load
 
-Một load generator kiểu **closed-loop** chờ response rồi mới gửi tiếp. Khi server chậm, tốc độ phát request tự giảm, có thể che hiện tượng queue khi người dùng thật tiếp tục gửi theo lịch.
+A **closed-loop** load generator waits for each response before sending the next request. When the server slows down, the client automatically backs off, hiding queue buildup that occurs when real users keep arriving on schedule.
 
-Một bài thử **open-loop** đặt arrival rate độc lập hơn với thời gian response và có thể bộc lộ khả năng overload. Cả hai có giá trị tùy mục tiêu; cần biết bài test của mình thuộc kiểu nào.
+An **open-loop** test drives arrival rates independently of response time and exposes overload behavior. Both are useful depending on the goal; know which kind you are running.
 
-### 33.5. Thử đỉnh, không chỉ trung bình
+### 33.5. Test spikes, not just steady averages
 
 ~~~text
 0-5 min:    100 req/s
@@ -2382,42 +2382,42 @@ Một bài thử **open-loop** đặt arrival rate độc lập hơn với thờ
 8-15 min:   150 req/s
 ~~~
 
-Quan sát hệ có **hồi phục sau spike** không, hay queue backlog tiếp tục tăng dù traffic đã giảm.
+Observe whether the system **recovers after the spike**, or if queue backlogs keep growing even after traffic subsides.
 
-### 33.6. Mô phỏng sự cố
+### 33.6. Fault injection tests
 
-Các ca fault test:
+Test cases:
 
-1. Kill web process.
-2. Kill một replica trong cụm.
-3. Làm DB chậm hoặc mất kết nối.
-4. Làm job worker crash sau commit trước ack.
-5. Drop response của RPC sau khi remote side effect đã xảy ra.
-6. Giới hạn network bandwidth/đặt RTT cao.
-7. Đưa một dependency vào trạng thái overload.
-8. Thử phục hồi host từ backup trong môi trường cô lập.
+1. Kill a web worker process.
+2. Kill one replica in the cluster.
+3. Slow down or disconnect the DB.
+4. Crash a job worker after commit but before ack.
+5. Drop an RPC response after remote side effects occur.
+6. Throttle network bandwidth or inject high RTT.
+7. Push a dependency into overload.
+8. Restore a host from backup in an isolated environment.
 
-Mục tiêu là kiểm tra **bất biến, error budget, recovery time và khả năng quan sát**, không chỉ “ứng dụng còn chạy”.
+The goal is verifying **invariants, error budgets, recovery time, and observability**—not just checking whether "the app is still up."
 
-### 33.7. Nếu so sánh monolith và hai services
+### 33.7. Comparing a monolith against two services
 
-Đặt cùng:
+Hold constant or explicitly account for:
 
-- Hardware/cost baseline hoặc giải thích chênh lệch.
+- Hardware/cost baseline (or explain differences).
 - Request distribution.
 - Dataset.
-- Chính sách cache.
-- Mức bền vững và consistency.
-- Thời gian warm-up.
-- Error budget.
+- Caching policy.
+- Durability and consistency guarantees.
+- Warm-up duration.
+- Error budgets.
 
-Nếu phương án microservices dùng RAM/CPU gấp ba còn monolith dùng một VM nhỏ, không thể chỉ so request/s mà không tính **chi phí và mức tài nguyên**.
+If a microservices setup uses 3x the CPU/RAM of a small VM monolith, you cannot compare requests/s while ignoring **cost and resource usage**.
 
-### 33.8. Kiểm thử correctness song song với performance
+### 33.8. Verify correctness alongside performance
 
-Giả sử tăng số worker làm throughput từ 500 lên 1.000 req/s, nhưng **đăng ký vượt sức chứa** do race. Đây không phải cải thiện hợp lệ.
+Suppose adding workers raises throughput from 500 to 1,000 req/s, but **enrollments exceed course capacity** due to a race condition. That is not a valid improvement.
 
-Những bất biến phải kiểm:
+Invariants to verify:
 
 ~~~text
 enrolled_count <= course.capacity
@@ -2427,20 +2427,20 @@ no unauthorized cross-tenant data access
 durable job not silently lost
 ~~~
 
-### 33.9. Kiểm thử rollback
+### 33.9. Test rollback
 
-Nếu tách Grading, thử:
+When extracting Grading, test:
 
-- Trả traffic về đường cũ.
-- Không làm mất/nhân đôi job ở queue.
-- Reconcile state.
-- Không phá schema dùng chung.
+- Shifting traffic back to the legacy path.
+- Not losing or duplicating queued jobs.
+- Reconciling state.
+- Not breaking shared schemas.
 
-Một phương án không có **đường quay về an toàn** phải được đánh giá rủi ro cao hơn.
+An option lacking a **safe path back** must be rated as higher risk.
 
-### 33.10. Kết luận từ thí nghiệm
+### 33.10. Summarize experiment findings
 
-Kết quả nên viết:
+Document results clearly:
 
 ~~~text
 Baseline:
@@ -2456,377 +2456,377 @@ Decision:
   Reassess when forecast traffic or SLO changes.
 ~~~
 
-Tất cả số liệu chỉ minh họa cách **ghi quyết định dựa trên số đo**. Nếu tối ưu cục bộ đã đạt yêu cầu, phân tán để “chữa performance” không còn bằng chứng cấp thiết.
+Numbers here only illustrate **measurement-driven decision records**. If local optimization already meets requirements, distributing to "fix performance" lacks urgent evidence.
 
-## 34. Bài tập thực hành có hướng dẫn giải
+## 34. Guided practice exercises
 
-### Bài 1 — Một máy có phải một process?
+### Exercise 1 — Is one machine the same as one process?
 
-**Đề:** Một VM chạy hai web workers, một job worker và một DB process. Đây là “một process” hay “một máy”?
+**Problem:** A VM runs two web workers, one job worker, and one DB process. Is this "one process" or "one machine"?
 
-**Hướng dẫn giải:** **Một máy** nhưng **nhiều process**. Chúng chia sẻ failure domain ở cấp host, không chia sẻ RAM tùy ý như các thread cùng process.
+**Solution guide:** **One machine** running **multiple processes**. They share a host-level failure domain, rather than arbitrarily sharing RAM like threads inside one process.
 
-### Bài 2 — Monolith có được chạy nhiều node?
+### Exercise 2 — Can a monolith run on multiple nodes?
 
-**Đề:** Hai replica cùng chạy một ứng dụng và cùng truy cập DB. Codebase vẫn có thể là monolith không?
+**Problem:** Two replicas run the same application and access a shared DB. Can the codebase still be a monolith?
 
-**Hướng dẫn giải:** Có. **Đơn vị logic/release** có thể là một monolith dù được nhân bản trên nhiều máy. Tuy nhiên triển khai đã có các yếu tố phân tán.
+**Solution guide:** Yes. The **logical/release unit** can remain a monolith even when replicated across hosts, though the deployment now has distributed characteristics.
 
-### Bài 3 — Modular monolith khác ball of mud
+### Exercise 3 — Modular monolith vs. ball of mud
 
-**Đề:** Hai hệ đều một deployable. Hệ A có module APIs và ownership; hệ B mọi module ghi mọi bảng. Hệ nào dễ bảo trì hơn theo giả thiết?
+**Problem:** Two systems each have one deployable. System A has module APIs and ownership; in System B every module writes to every table. Which is assumed easier to maintain?
 
-**Hướng dẫn giải:** A có boundaries rõ, giảm coupling và tạo lựa chọn tách sau này. Một deployable tự nó **không bảo đảm code tốt**.
+**Solution guide:** System A has clear boundaries, reduced coupling, and preserves future extraction options. Being a single deployable **does not guarantee good code**.
 
-### Bài 4 — Một ứng dụng dùng remote DB
+### Exercise 4 — Single app with a remote DB
 
-**Đề:** API một process nhưng truy vấn DB managed ở máy khác. Có những lỗi phân tán nào?
+**Problem:** A single-process API queries a managed DB on another host. Which distributed failure modes apply?
 
-**Hướng dẫn giải:** Network timeout, connection loss, DB failover, unknown commit outcome, retry và latency vẫn tồn tại. Monolith không có nghĩa hoàn toàn không dùng mạng.
+**Solution guide:** Network timeouts, dropped connections, DB failover, unknown commit outcomes, retries, and network latency still occur. Monolith does not mean zero networking.
 
-### Bài 5 — Số chức năng và số service
+### Exercise 5 — Feature count vs. service count
 
-**Đề:** Sản phẩm có tám menu. Có thể kết luận phải có tám services không?
+**Problem:** A product has eight menus. Can you conclude it needs eight services?
 
-**Hướng dẫn giải:** Không. Số menu không xác định bounded contexts, workload, team ownership hoặc transaction boundary.
+**Solution guide:** No. Menu count does not determine bounded contexts, workloads, team ownership, or transaction boundaries.
 
-### Bài 6 — Người dùng và tải
+### Exercise 6 — Users vs. load
 
-**Đề:** Một hệ có một triệu tài khoản nhưng chỉ 40 req/s lúc đỉnh. Một hệ khác có 10.000 tài khoản nhưng 700 req/s lúc đỉnh. Số tài khoản nào là tiêu chí tốt hơn để size hệ?
+**Problem:** One system has 1M accounts and peaks at 40 req/s; another has 10,000 accounts and peaks at 700 req/s. Which is a better sizing basis?
 
-**Hướng dẫn giải:** Cần đo **request rate, workload mix, CPU/IO demand, concurrency và SLO**; registered users đơn độc không đủ.
+**Solution guide:** Measure **request rate, workload mix, CPU/IO demand, concurrency, and SLOs**; registered users alone are insufficient.
 
-### Bài 7 — Đỉnh tải
+### Exercise 7 — Peak load
 
-**Đề:** Trung bình 20 req/s, nhưng lúc nộp bài 500 req/s. Thiết kế theo 20 req/s có rủi ro gì?
+**Problem:** Average load is 20 req/s, but submission deadlines spike to 500 req/s. What is the risk of sizing for 20 req/s?
 
-**Hướng dẫn giải:** Queue/CPU/DB có thể bão hòa ở đỉnh, gây timeout. Cần peak test, headroom và có thể queue/backpressure.
+**Solution guide:** Queues/CPU/DB can saturate during peaks, causing timeouts. Design for peaks with headroom and potentially queues/backpressure.
 
-### Bài 8 — Tính latency RPC
+### Exercise 8 — Calculating RPC latency
 
-**Đề:** Một workflow thêm ba RPC tuần tự, mỗi RPC thêm 2 ms network và 5 ms service time. Tổng phần này theo phép cộng giản lược?
+**Problem:** A workflow adds three sequential RPCs, each adding 2 ms network and 5 ms service time. What is the simplified additive total?
 
-**Hướng dẫn giải:** \(3(2+5)=21\) ms, chưa kể queueing và đuôi độ trễ.
+**Solution guide:** \(3(2+5)=21\) ms, excluding queueing and tail-latency effects.
 
-### Bài 9 — RPC song song
+### Exercise 9 — Parallel RPCs
 
-**Đề:** Ba RPC độc lập có thời gian 20, 35, 15 ms. Không tính coordination, tổng tối thiểu khi gọi song song là bao nhiêu?
+**Problem:** Three independent RPCs take 20, 35, and 15 ms. Ignoring coordination overhead, what is the minimum parallel time?
 
-**Hướng dẫn giải:** Bị chi phối bởi thời gian lâu nhất, khoảng **35 ms**. Không được áp dụng nếu các RPC có phụ thuộc dữ liệu.
+**Solution guide:** Governed by the slowest branch, around **35 ms**. This does not apply if data dependencies exist among the calls.
 
-### Bài 10 — N+1 calls
+### Exercise 10 — N+1 calls
 
-**Đề:** Một trang liệt kê 500 học viên và gọi progress service một lần cho mỗi người. Rủi ro và một giải pháp?
+**Problem:** A page lists 500 learners and calls the progress service once per learner. What is the risk and one fix?
 
-**Hướng dẫn giải:** Tạo **500 network calls**, tăng latency và tải. Có thể batch query/API, projection hoặc query tổng hợp phù hợp.
+**Solution guide:** It triggers **500 network calls**, inflating latency and load. Use a batch endpoint/query, projection, or controlled aggregation.
 
-### Bài 11 — M/M/1
+### Exercise 11 — M/M/1
 
-**Đề:** Theo mô hình M/M/1, \(\mu=100\) req/s, \(\lambda=80\) req/s. Tính \(\rho\) và \(W\).
+**Problem:** Under an M/M/1 model with \(\mu=100\) req/s and \(\lambda=80\) req/s, compute \(\rho\) and \(W\).
 
-**Hướng dẫn giải:** \(\rho=80/100=0.8\). \(W=1/(100-80)=0.05\) s = **50 ms**. Kết quả chỉ áp dụng trong giả thiết M/M/1 ổn định.
+**Solution guide:** \(\rho=80/100=0.8\). \(W=1/(100-80)=0.05\) s = **50 ms**. Valid only under steady-state M/M/1 assumptions.
 
-### Bài 12 — Gần bão hòa
+### Exercise 12 — Near saturation
 
-**Đề:** Vẫn M/M/1, tăng \(\lambda\) từ 80 lên 95 req/s. Thời gian trung bình biến đổi?
+**Problem:** Still in M/M/1, increase \(\lambda\) from 80 to 95 req/s. How does average system time change?
 
-**Hướng dẫn giải:** Từ 50 ms lên \(1/(100-95)=200\) ms. Tăng tải 18.75% trong ví dụ làm latency tăng 4 lần, thể hiện tác động queueing.
+**Solution guide:** From 50 ms to \(1/(100-95)=200\) ms. An 18.75% load increase quadruples latency here, showing queueing nonlinearities.
 
-### Bài 13 — Little's law
+### Exercise 13 — Little's law
 
-**Đề:** Throughput ổn định 60 req/s, thời gian trong hệ trung bình 0.25 s. Số request trung bình trong hệ?
+**Problem:** Steady throughput is 60 req/s with average time in system 0.25 s. What is the average number of requests in the system?
 
-**Hướng dẫn giải:** \(L=\lambda W=60\cdot0.25=15\). Không kết luận mỗi thời điểm luôn có đúng 15 requests.
+**Solution guide:** \(L=\lambda W=60\cdot0.25=15\). Do not assume exactly 15 requests are present at every instant.
 
-### Bài 14 — Amdahl
+### Exercise 14 — Amdahl's law
 
-**Đề:** 25% workload tuần tự, 75% song song được trên 4 lõi. Theo Amdahl speedup tối đa theo mô hình?
+**Problem:** 25% of a workload is serial and 75% parallelizes across 4 cores. What is the modeled speedup?
 
-**Hướng dẫn giải:** \(S=1/(0.25+0.75/4)=1/0.4375\approx2.29\).
+**Solution guide:** \(S=1/(0.25+0.75/4)=1/0.4375\approx2.29\).
 
-### Bài 15 — Amdahl ở vô hạn lõi
+### Exercise 15 — Amdahl at infinite cores
 
-**Đề:** Nếu phần tuần tự \(s=0.1\), speedup giới hạn khi số lõi rất lớn theo mô hình?
+**Problem:** With serial fraction \(s=0.1\), what is the asymptotic speedup limit as cores grow very large?
 
-**Hướng dẫn giải:** \(1/s=10\). Thêm service/node không tự xóa phần việc không thể song song.
+**Solution guide:** \(1/s=10\). Adding services or nodes does not eliminate non-parallelizable work.
 
-### Bài 16 — Bottleneck DB
+### Exercise 16 — DB bottleneck
 
-**Đề:** API app CPU 25% nhưng DB CPU 95%, slow queries cao. Có nên đầu tiên nhân app từ 2 lên 20 replicas?
+**Problem:** App CPU is 25% while DB CPU is 95% with many slow queries. Should you first scale app replicas from 2 to 20?
 
-**Hướng dẫn giải:** Cần xử lý **DB bottleneck** (query plan/index/lock/pool/partition). Nhân app có thể tăng concurrent queries và làm DB chậm hơn.
+**Solution guide:** Fix the **DB bottleneck** (query plans/indexes/locks/pools/partitioning). Scaling app instances can increase concurrent queries and slow the DB further.
 
-### Bài 17 — Transaction
+### Exercise 17 — Transactions
 
-**Đề:** Tạo submission, cập nhật attempt và ghi receipt phải atomic. Một DB transaction hỗ trợ điều gì so với ba independent DB?
+**Problem:** Creating a submission, updating an attempt, and writing a receipt must be atomic. What does one DB transaction offer compared to three independent DBs?
 
-**Hướng dẫn giải:** Có thể commit/rollback cùng ranh giới ở một DB. Ba DB riêng cần protocol/distributed workflow và xử lý partial commit.
+**Solution guide:** Atomic commit/rollback at one DB boundary. Three separate DBs require distributed workflows/protocols and partial-commit handling.
 
-### Bài 18 — Monolith không tự atomic
+### Exercise 18 — Monoliths are not automatically atomic
 
-**Đề:** Một hàm gọi payment provider rồi ghi file JSON. Vì sao ở cùng process vẫn có thể dở dang?
+**Problem:** A function calls a payment provider and then writes a JSON file. Why can it fail halfway even in one process?
 
-**Hướng dẫn giải:** Hai side effects không tự nằm trong cùng transaction. Crash/timeout có thể tạo payment thành công nhưng file chưa ghi.
+**Solution guide:** Two separate side effects do not automatically share a transaction. A crash or timeout can succeed on payment while skipping the file write.
 
-### Bài 19 — Timeout và unknown outcome
+### Exercise 19 — Timeouts and unknown outcomes
 
-**Đề:** Service A gọi B tạo đơn hàng, B commit nhưng response mất. A thấy timeout. Có thể khẳng định chưa tạo đơn không?
+**Problem:** Service A calls B to create an order; B commits, but the response is lost. A times out. Can A conclude no order was created?
 
-**Hướng dẫn giải:** Không. A ở trạng thái **UNKNOWN**; cần operation ID, idempotency và query/reconciliation.
+**Solution guide:** No. A faces an **UNKNOWN** outcome; operation IDs, idempotency, and status queries/reconciliation are required.
 
-### Bài 20 — Retry nhân tầng
+### Exercise 20 — Layered retry amplification
 
-**Đề:** Ba tầng gọi lồng nhau, mỗi tầng tối đa ba attempts. Trong kịch bản nhân hoàn toàn, tối đa bao nhiêu lần gọi sâu?
+**Problem:** Three nested layers each try up to 3 attempts. Under full multiplicative retries, what is the maximum number of calls reaching the bottom layer?
 
-**Hướng dẫn giải:** \(3^3=27\), cho thấy nguy cơ retry amplification.
+**Solution guide:** \(3^3=27\), illustrating retry-amplification risk.
 
-### Bài 21 — CAP
+### Exercise 21 — CAP
 
-**Đề:** Phát biểu “CAP nói microservices phải chọn hai trong C, A, P bất kể có partition hay không” đúng không?
+**Problem:** Is the statement "CAP says microservices must pick two of C, A, P regardless of whether partitions occur" accurate?
 
-**Hướng dẫn giải:** Không chính xác. CAP nói tới giới hạn **một dạng consistency mạnh và availability trong điều kiện network partition** của hệ lưu trữ phân tán theo mô hình định nghĩa.
+**Solution guide:** No. CAP concerns the trade-off between a **strong form of consistency and availability during a network partition** in distributed data stores as defined by the model.
 
-### Bài 22 — Linearizability và serializability
+### Exercise 22 — Linearizability vs. serializability
 
-**Đề:** Hai tính chất này có đồng nghĩa tuyệt đối?
+**Problem:** Are these two properties strictly synonymous?
 
-**Hướng dẫn giải:** Không. Linearizability chú ý thứ tự real-time của thao tác; serializability chú ý lịch transaction tương đương một lịch tuần tự. Strict serializability kết hợp các điều kiện mạnh hơn.
+**Solution guide:** No. Linearizability concerns real-time ordering of individual operations; serializability concerns equivalence of a transaction schedule to some serial schedule. Strict serializability combines stronger guarantees.
 
-### Bài 23 — Availability budget
+### Exercise 23 — Availability budget
 
-**Đề:** Availability 99.9% trong một năm 365 ngày cho phép tối đa khoảng bao nhiêu downtime theo phép tính đơn giản?
+**Problem:** Under a simple calculation over a 365-day year, how much downtime does 99.9% availability permit?
 
-**Hướng dẫn giải:** \(0.001\times525600=525.6\) phút, khoảng **8 giờ 45 phút 36 giây**. SLA thực có thể có quy tắc đo khác.
+**Solution guide:** \(0.001\times525600=525.6\) minutes, about **8 hours 45 minutes 36 seconds**. Actual SLAs may specify different measurement rules.
 
-### Bài 24 — Availability các phụ thuộc
+### Exercise 24 — Availability of dependencies
 
-**Đề:** Ba dependency nối tiếp, độc lập, mỗi cái sẵn sàng 99.9%. Availability tổng theo mô hình nhân?
+**Problem:** Three independent serial dependencies each have 99.9% availability. Under the multiplicative model, what is combined availability?
 
-**Hướng dẫn giải:** \(0.999^3\approx0.997003=99.7003\%\). Kết quả không áp dụng nguyên xi nếu lỗi tương quan hoặc có fallback.
+**Solution guide:** \(0.999^3\approx0.997003=99.7003\%\). Real failures may be correlated or mitigated by fallbacks.
 
-### Bài 25 — Hai service trên một host
+### Exercise 25 — Two services on one host
 
-**Đề:** Chạy identity và grading trong hai container trên cùng một VM có chống được sự cố mất VM?
+**Problem:** Does running identity and grading in two containers on the same VM protect against losing the VM?
 
-**Hướng dẫn giải:** Không. Hai process/container có thể cô lập một số lỗi, nhưng vẫn chung failure domain của host.
+**Solution guide:** No. Separate processes/containers isolate certain faults, yet still share the host failure domain.
 
-### Bài 26 — HA khác DR
+### Exercise 26 — HA vs. DR
 
-**Đề:** Hệ có backup có thể restore sau 3 giờ nhưng không có replica. Có phải zero-downtime HA không?
+**Problem:** A system has backups restoring within 3 hours and no replicas. Does it have zero-downtime HA?
 
-**Hướng dẫn giải:** Không. Có **disaster recovery** theo quy trình, nhưng failover không gián đoạn chưa được đảm bảo.
+**Solution guide:** No. It has procedural **disaster recovery**, not uninterrupted failover.
 
-### Bài 27 — Replica và xóa nhầm
+### Exercise 27 — Replicas and accidental deletion
 
-**Đề:** Primary xóa nhầm row và replica áp dụng delete. Replica có thay bản backup lịch sử được không?
+**Problem:** Primary accidentally deletes rows and replicas apply the delete. Do replicas replace historical backups?
 
-**Hướng dẫn giải:** Không. Replication có thể nhân lỗi logic; cần backup/PITR hoặc versioned history.
+**Solution guide:** No. Replication propagates logical mistakes too; backups/PITR or versioned history are needed.
 
-### Bài 28 — TCO
+### Exercise 28 — TCO
 
-**Đề:** Một phương án có VM rẻ hơn nhưng cần gấp đôi số giờ on-call. Vì sao không kết luận rẻ hơn từ VM bill?
+**Problem:** Option A has cheaper VMs yet requires twice as many on-call hours. Why is a VM bill insufficient to conclude A is cheaper?
 
-**Hướng dẫn giải:** TCO gồm nhân lực vận hành, incident, phát triển, hạ tầng và migration; phải tính cùng phạm vi.
+**Solution guide:** TCO covers operations labor, incidents, development, infrastructure, and migration; compare across the same full scope.
 
-### Bài 29 — Service-per-table
+### Exercise 29 — Service-per-table
 
-**Đề:** Một nhóm muốn tạo một service cho mỗi bảng DB. Bất lợi có thể xảy ra?
+**Problem:** A team proposes one service per DB table. What drawbacks can arise?
 
-**Hướng dẫn giải:** Một nghiệp vụ cần nhiều join/transaction bị biến thành RPC fan-out và consistency problem; boundary nên dựa vào **business capability/data ownership**.
+**Solution guide:** Workflows needing joins/transactions turn into RPC fan-outs and consistency headaches; boundaries should follow **business capabilities and data ownership**.
 
-### Bài 30 — Triển khai độc lập
+### Exercise 30 — Independent deployment
 
-**Đề:** Hai services bắt buộc deploy cùng phiên bản và cùng migration mỗi lần. Chúng có thực sự independent deployment không?
+**Problem:** Two services must always deploy together with synchronized migrations. Do they really have independent deployment?
 
-**Hướng dẫn giải:** Chưa. Chúng có deployment units khác nhưng **coupling phiên bản** vẫn cao. Cần contract compatibility và ownership.
+**Solution guide:** Not yet. They have separate deployment artifacts yet tight **version coupling**. Contract compatibility and ownership are needed.
 
-### Bài 31 — Modular monolith
+### Exercise 31 — Modular monolith
 
-**Đề:** Progress module import trực tiếp `grading._internal.repository`. Có nên sửa bằng cách thêm HTTP call lập tức?
+**Problem:** Progress directly imports `grading._internal.repository`. Should you fix this by immediately adding an HTTP call?
 
-**Hướng dẫn giải:** Trước hết xác định **public interface** của Grading và dependency rule; RPC chỉ cần khi có lợi ích deploy/scale/isolation được chứng minh.
+**Solution guide:** First define Grading's **public interface** and dependency rules; add RPC only when deployment, scaling, or isolation benefits are proven.
 
-### Bài 32 — Quyền sở hữu DB
+### Exercise 32 — DB ownership
 
-**Đề:** Hai module chung DB. Module A sửa trực tiếp bảng của B. Rủi ro gì?
+**Problem:** Two modules share a DB and Module A directly updates Module B's table. What is the risk?
 
-**Hướng dẫn giải:** Phá invariant/đổi schema ảnh hưởng B. Nên gọi API module B hoặc có quy tắc truy cập được quản lý.
+**Solution guide:** Breaking invariants and silent breakage during B's schema changes. Call B's API or enforce governed access policies.
 
-### Bài 33 — Worker GPU
+### Exercise 33 — GPU workers
 
-**Đề:** Chỉ grading cần GPU. Có cần biến toàn bộ Courses, Identity và Progress thành microservices?
+**Problem:** Only grading needs GPUs. Must Courses, Identity, and Progress all become microservices?
 
-**Hướng dẫn giải:** Không. Có thể tách **GPU job worker** với queue/bền vững và giữ core modular monolith.
+**Solution guide:** No. Extract a **GPU job worker** backed by a durable queue while keeping the core as a modular monolith.
 
-### Bài 34 — Durable job
+### Exercise 34 — Durable jobs
 
-**Đề:** Server trả 202 rồi chỉ giữ job trong list RAM. Crash làm mất job. Bảo đảm nào thiếu?
+**Problem:** A server returns `202` and appends jobs to an in-memory Python list; crashes lose jobs. Which promise is broken?
 
-**Hướng dẫn giải:** Lời hứa **đã tiếp nhận để xử lý bền vững** không được đáp ứng. Cần durable queue/table/outbox và recovery.
+**Solution guide:** The guarantee of **durable acceptance for processing** is violated. Use a durable queue/table/outbox and crash recovery.
 
-### Bài 35 — Cache
+### Exercise 35 — Caching
 
-**Đề:** 1.000 req/s, 80% được cache phục vụ trước origin. Tải origin xấp xỉ bao nhiêu theo mô hình?
+**Problem:** At 1,000 req/s with 80% served from cache before origin, roughly what load reaches the origin under the simple model?
 
-**Hướng dẫn giải:** \(1000(1-0.8)=200\) req/s, chưa tính refresh và những nhóm request không cache được.
+**Solution guide:** \(1000(1-0.8)=200\) req/s, excluding refreshes and uncacheable requests.
 
-### Bài 36 — Cache điểm số
+### Exercise 36 — Caching scores
 
-**Đề:** Có nên cache điểm từng người với một key chung `latest_score`?
+**Problem:** Should individual learner scores be cached under a single shared key `latest_score`?
 
-**Hướng dẫn giải:** Không. Có thể lộ dữ liệu xuyên người dùng. Cần cache key/policy theo user/tenant, kiểm quyền và freshness.
+**Solution guide:** No. That risks cross-user data leakage. Scope cache keys/policies by user/tenant, authorization, and freshness.
 
-### Bài 37 — Mở rộng dọc
+### Exercise 37 — Vertical scaling
 
-**Đề:** Nâng VM từ 4 CPU lên 16 CPU có loại bỏ SPOF của host không?
+**Problem:** Does upgrading a VM from 4 CPUs to 16 CPUs eliminate host SPOF?
 
-**Hướng dẫn giải:** Không. Vertical scaling tăng năng lực nhưng **host vẫn là một failure domain** nếu chưa thêm redundancy.
+**Solution guide:** No. Vertical scaling increases capacity, yet **the host remains a single failure domain** without redundancy.
 
-### Bài 38 — Nhân bản monolith
+### Exercise 38 — Replicating a monolith
 
-**Đề:** Khi chạy ba monolith replicas, vì sao không thể giữ session đăng nhập duy nhất trong RAM của replica A nếu load balancer đưa request sang B?
+**Problem:** With three monolith replicas behind a load balancer, why can't login sessions stay exclusively in replica A's RAM if requests reach replica B?
 
-**Hướng dẫn giải:** B không có session đó. Cần session protocol, shared store hoặc token phù hợp; không giả định local RAM dùng chung.
+**Solution guide:** B lacks that session state. Use a shared session store, signed tokens, or proper session management rather than assuming shared local RAM.
 
-### Bài 39 — Dữ liệu vượt một node
+### Exercise 39 — Data exceeding one node
 
-**Đề:** Dataset vượt khả năng một DB node, nhưng API logic còn đơn giản. Có bắt buộc chia mọi business module thành service không?
+**Problem:** A dataset outgrows one DB node while API business logic remains simple. Must every business module become a microservice?
 
-**Hướng dẫn giải:** Không. Có thể cần **distributed storage/partitioning** mà application vẫn một deployable.
+**Solution guide:** No. You may need **distributed storage/partitioning** while keeping the application as a single deployable.
 
-### Bài 40 — Offline-first
+### Exercise 40 — Offline-first
 
-**Đề:** Một trường cần chấm điểm khi mất Internet trong nhiều giờ. Một monolith chỉ ở cloud có đáp ứng không?
+**Problem:** A school needs grading to work for hours without Internet access. Can a cloud-only monolith meet that requirement?
 
-**Hướng dẫn giải:** Không nếu không có local capability. Cần logic/data tại điểm offline và **giao thức đồng bộ/merge** sau đó.
+**Solution guide:** No without local capability. You need local logic/storage at the offline site and a **sync/merge protocol** afterward.
 
-### Bài 41 — Phân quyền và sandbox
+### Exercise 41 — Privileges and sandboxing
 
-**Đề:** Hệ cho chạy code tùy ý do học viên nộp. Có nên chạy trong cùng process có DB admin credential?
+**Problem:** Learners submit arbitrary code to execute. Should it run inside the same process holding DB admin credentials?
 
-**Hướng dẫn giải:** Không. Cần sandbox/process isolation, least privilege và giới hạn tài nguyên/mạng. Không nhất thiết mọi domain đều phải thành microservice.
+**Solution guide:** No. Use sandbox/process isolation, least privilege, and resource/network limits—without necessarily splitting every domain into microservices.
 
-### Bài 42 — Distributed monolith
+### Exercise 42 — Distributed monolith
 
-**Đề:** Hệ có 15 service, mỗi feature phải deploy tất cả và cùng ghi một schema. Nêu vấn đề.
+**Problem:** A system has 15 services where every feature requires deploying all of them and writing directly to one shared schema. Identify the problem.
 
-**Hướng dẫn giải:** Hệ mang chi phí phân tán nhưng chưa đạt independent deployment/ownership. Cần giảm shared DB coupling và redesign boundaries.
+**Solution guide:** It incurs distributed operational costs without achieving independent deployment or ownership. Reduce shared DB coupling and redesign boundaries.
 
-### Bài 43 — Migration an toàn
+### Exercise 43 — Safe migration
 
-**Đề:** Vì sao chuyển data ownership sang service mới bằng dual write không nguyên tử có rủi ro?
+**Problem:** Why is migrating data ownership to a new service via non-atomic dual writes risky?
 
-**Hướng dẫn giải:** Một write có thể thành công ở DB cũ nhưng thất bại ở DB mới, tạo diverged state. Cần outbox/CDC, reconcile, ownership cutover và rollback plan phù hợp.
+**Solution guide:** One write can succeed in the old DB while failing in the new DB, causing state divergence. Use outbox/CDC, reconciliation, controlled ownership cutover, and rollback plans.
 
-### Bài 44 — Shadow traffic
+### Exercise 44 — Shadow traffic
 
-**Đề:** Có nên nhân đôi một request thanh toán thật tới service cũ và mới để so phản hồi?
+**Problem:** Should live payment requests be duplicated to both old and new services just to compare responses?
 
-**Hướng dẫn giải:** Không khi hai đường có thể thu tiền. Chỉ shadow read/pure computation hoặc dùng side-effect-free mode/fake provider theo hợp đồng.
+**Solution guide:** No if both paths can charge real money. Shadow only reads/pure computations, or use a side-effect-free mode or fake provider per contract.
 
-### Bài 45 — Quyết định dựa trên benchmark
+### Exercise 45 — Benchmark-driven decisions
 
-**Đề:** Monolith p95 450 ms; sau index+cache p95 180 ms, SLO 250 ms; traffic dự kiến vẫn vừa. Có nhất thiết tách microservices để đạt SLO không?
+**Problem:** Monolith p95 is 450 ms; after indexing and caching, p95 drops to 180 ms against a 250 ms SLO, and forecasted traffic remains moderate. Must you extract microservices to meet the SLO?
 
-**Hướng dẫn giải:** Không. Đã có bằng chứng đạt SLO theo phép thử; tiếp tục đo headroom, correctness, peak traffic và reliability.
+**Solution guide:** No. Experiments show the SLO is met; continue monitoring headroom, correctness, spikes, and reliability.
 
-### Bài 46 — Tính khả dụng không phải mọi thứ
+### Exercise 46 — Availability isn't just app instances
 
-**Đề:** Hai replica ở hai host nhưng dùng một DB node duy nhất. Database hỏng. Điều gì xảy ra?
+**Problem:** Two app replicas run on separate hosts sharing one single-node DB. The DB fails. What happens?
 
-**Hướng dẫn giải:** Hệ vẫn có **SPOF ở DB**. App redundancy không giải quyết mọi dependency chung.
+**Solution guide:** The system still has a **DB SPOF**. App redundancy alone does not remove shared dependencies.
 
-### Bài 47 — Ngưỡng tách theo người dùng
+### Exercise 47 — User-count thresholds
 
-**Đề:** Quy tắc “đạt 100.000 users thì bắt buộc microservices” có phải định luật khoa học máy tính không?
+**Problem:** Is "at 100,000 users you must switch to microservices" a law of computer science?
 
-**Hướng dẫn giải:** Không. Cần đo load, data size, team ownership, latency, consistency, cost và failure requirements thực tế.
+**Solution guide:** No. Decisions depend on measured load, data size, team ownership, latency, consistency, cost, and failure requirements.
 
-### Bài 48 — Một requirement bắt buộc
+### Exercise 48 — Mandatory compliance requirement
 
-**Đề:** Cơ quan quản lý yêu cầu dữ liệu hai nhóm lưu tại hai vùng riêng. Benchmark cho thấy một máy vẫn chạy rất nhanh. Có bỏ yêu cầu phân vùng được không?
+**Problem:** Regulators require two user groups' data to reside in separate regions. Benchmarks show one fast server handles all traffic easily. Can regional separation be skipped?
 
-**Hướng dẫn giải:** Không. **Data sovereignty** là ràng buộc độc lập với performance. Có thể triển khai cùng codebase ở nhiều vùng.
+**Solution guide:** No. **Data sovereignty** is an independent constraint regardless of performance. You can still deploy the same codebase separately per region.
 
-### Bài 49 — ADR
+### Exercise 49 — ADR
 
-**Đề:** Một ADR chỉ viết “chọn monolith vì đơn giản”, không có tải, RTO/RPO hay điều kiện xem xét lại. Thiếu gì?
+**Problem:** An ADR states only "Choose monolith for simplicity," omitting load, RTO/RPO, and revisit criteria. What is missing?
 
-**Hướng dẫn giải:** Thiếu context đo được, alternatives, tradeoffs, failure requirements, assumptions và **triggers để đánh giá lại**.
+**Solution guide:** Measurable context, alternatives, trade-offs, failure requirements, assumptions, and **triggers to re-evaluate**.
 
-### Bài 50 — Kết luận kiến trúc lai
+### Exercise 50 — Hybrid architecture label
 
-**Đề:** Core dùng modular monolith, chấm bài trên GPU workers, media qua CDN, DB có replica và backup. Đây là monolith hay distributed system?
+**Problem:** The core is a modular monolith, grading runs on GPU workers, media is served via CDN, and the DB has replicas and backups. Is this a monolith or a distributed system?
 
-**Hướng dẫn giải:** **Cả hai mô tả có thể đúng ở phạm vi khác nhau**: core là modular monolith, nhưng toàn hệ là distributed vì có nhiều host/dịch vụ. Không nên ép nhãn một chiều.
+**Solution guide:** **Both descriptions apply at different scopes**: the core application is a modular monolith, while the overall system is distributed across hosts and services. Avoid forcing a one-dimensional label.
 
-## 35. Checklist trước khi quyết định giữ hay phân tán
+## 35. Pre-decision checklist: keep or distribute?
 
 ~~~text
-[ ] Tôi phân biệt code architecture, deployment unit và host topology.
-[ ] Tôi không đồng nhất một máy với một process.
-[ ] Tôi biết modular monolith có thể chạy trên nhiều replica.
-[ ] Tôi không suy số service từ số menu hoặc số bảng.
-[ ] Tôi đã nêu business invariants trước khi chọn kiến trúc.
-[ ] Tôi có SLO cụ thể với điểm đo và traffic mix.
-[ ] Tôi biết average load, peak load và độ lệch theo giờ.
-[ ] Tôi đo requests/s, throughput, CPU, RAM, storage và network.
-[ ] Tôi biết bottleneck thực thay vì chỉ dự đoán.
-[ ] Tôi kiểm tra slow SQL queries, index và DB connection pool.
-[ ] Tôi hiểu RPC thêm latency, timeout, retry và version compatibility.
-[ ] Tôi kiểm tra N+1 calls và fan-out đồng bộ.
-[ ] Tôi xem xét tail latency p95/p99, không chỉ mean.
-[ ] Tôi hiểu M/M/1 là mô hình có giả thiết, không phải benchmark.
-[ ] Tôi biết Little's law cần hệ ổn định và phạm vi đo thống nhất.
-[ ] Tôi hiểu giới hạn phần tuần tự qua Amdahl's law.
-[ ] Tôi không tưởng nhân app instances sẽ tăng năng lực DB nóng.
-[ ] Tôi đã xét cải thiện cache/CDN/batch trước khi chia domain.
-[ ] Tôi có kế hoạch vertical scaling và giới hạn phù hợp.
-[ ] Tôi phân biệt worker/thread/async với service chạy trên mạng.
-[ ] Tôi biết thêm process không tự chống lỗi mất host.
-[ ] Tôi nêu rõ transaction boundary trong DB.
-[ ] Tôi biết ở cùng process không tự làm mọi side effect atomic.
-[ ] Tôi không tách các dữ liệu cần atomicity khi chưa có giải pháp.
-[ ] Tôi hiểu unknown outcome khi request/response qua mạng mất.
-[ ] Tôi có idempotency, deadline và reconciliation khi cần retry.
-[ ] Tôi không xây một chain nhiều RPC chỉ để thay function calls.
-[ ] Tôi phân biệt serializability, linearizability và CAP.
-[ ] Tôi biết consistency requirement theo từng nghiệp vụ.
-[ ] Tôi phân biệt HA với backup/PITR và disaster recovery.
-[ ] Tôi nêu RPO/RTO và failure domain được chấp nhận.
-[ ] Tôi không nghĩ nhiều replicas tự loại mọi SPOF.
-[ ] Tôi tính availability toàn đường đi và lỗi tương quan.
-[ ] Tôi có DR runbook và restore test phù hợp.
-[ ] Tôi xem TCO gồm nhân lực, incident và development.
-[ ] Tôi đánh giá khả năng on-call, tracing, security và CI/CD.
-[ ] Tôi biết team nào sở hữu từng module/dataset.
-[ ] Tôi kiểm tra modular boundaries và dependency graph.
-[ ] Tôi không để module tùy tiện sửa internal data của module khác.
-[ ] Tôi tránh vòng import và shared common module quá lớn.
-[ ] Tôi có test unit/module và integration trong cùng deployable.
-[ ] Tôi có schema migrations tương thích theo quy trình.
-[ ] Tôi biết dữ liệu nào có thể đọc trễ và dữ liệu nào không.
-[ ] Tôi đã xét cần sandbox/process isolation cho code không tin cậy.
-[ ] Tôi không coi microservices tự đảm bảo zero trust.
-[ ] Tôi có thể tách workload GPU/analytics mà giữ core monolith.
-[ ] Tôi xác định yêu cầu data residency hoặc offline-first nếu có.
-[ ] Tôi chỉ tách khi có tín hiệu được đo hoặc yêu cầu bắt buộc.
-[ ] Tôi viết ADR: context, decision, alternatives, consequences.
-[ ] Tôi biết điều kiện nào khiến cần xem xét lại ADR.
-[ ] Tôi có baseline, thí nghiệm và cách đo trước/sau thay đổi.
-[ ] Tôi test correctness và failure recovery, không chỉ throughput.
-[ ] Tôi biết migrate dữ liệu cần cutover, reconciliation và rollback.
-[ ] Tôi không shadow writes có side effect thật mà thiếu bảo vệ.
-[ ] Tôi đã xét liệu tách service có làm TCO/rủi ro tăng vô ích.
-[ ] Tôi giữ khả năng đảo quyết định an toàn khi bằng chứng thay đổi.
+[ ] I distinguish code architecture, deployment units, and host topology.
+[ ] I do not equate one machine with one process.
+[ ] I know a modular monolith can run across multiple replicas.
+[ ] I do not derive service count from menu count or table count.
+[ ] I have stated business invariants before choosing an architecture.
+[ ] I have concrete SLOs with measurement points and traffic mix.
+[ ] I know average load, peak load, and time-of-day variance.
+[ ] I measure requests/s, throughput, CPU, RAM, storage, and network.
+[ ] I identified the true bottleneck rather than guessing.
+[ ] I checked slow SQL queries, indexes, and DB connection pools.
+[ ] I understand RPCs add latency, timeouts, retries, and version compatibility.
+[ ] I checked for N+1 calls and synchronous fan-out.
+[ ] I evaluate tail latency (p95/p99), not just averages.
+[ ] I know M/M/1 is an assumption-bound model, not a benchmark.
+[ ] I know Little's law requires stability and consistent measurement scope.
+[ ] I understand serial bottlenecks via Amdahl's law.
+[ ] I do not assume multiplying app instances scales a hot DB.
+[ ] I considered caching/CDN/batching before splitting domains.
+[ ] I evaluated vertical scaling and its limits.
+[ ] I distinguish workers/threads/async execution from network services.
+[ ] I know adding local processes does not survive host loss.
+[ ] I mapped explicit DB transaction boundaries.
+[ ] I know sharing a process does not make external side effects atomic.
+[ ] I do not split data needing atomicity without a solid solution.
+[ ] I understand unknown outcomes when network requests/responses drop.
+[ ] I plan idempotency, deadlines, and reconciliation where retries occur.
+[ ] I do not replace local calls with deep synchronous RPC chains.
+[ ] I distinguish serializability, linearizability, and CAP.
+[ ] I know consistency needs per business operation.
+[ ] I distinguish HA from backups/PITR and disaster recovery.
+[ ] I defined RPO/RTO and acceptable failure domains.
+[ ] I do not assume replicas automatically eliminate all SPOFs.
+[ ] I evaluate end-to-end availability and correlated failures.
+[ ] I have a DR runbook and tested restore procedures.
+[ ] I include labor, incidents, and development in TCO.
+[ ] I assessed on-call readiness, tracing, security, and CI/CD capacity.
+[ ] I know which team owns each module and dataset.
+[ ] I verify modular boundaries and dependency graphs.
+[ ] I forbid modules from arbitrarily modifying other modules' internal data.
+[ ] I avoid circular imports and bloated shared common modules.
+[ ] I have unit/module and integration tests within the deployable.
+[ ] I follow compatible schema migration practices.
+[ ] I know which data can tolerate stale reads and which cannot.
+[ ] I evaluated sandbox/process isolation for untrusted code.
+[ ] I do not treat microservices as providing automatic zero trust.
+[ ] I can isolate GPU/analytics workloads while keeping the core monolithic.
+[ ] I checked for data residency or offline-first requirements.
+[ ] I split only when supported by measured signals or mandatory constraints.
+[ ] I write ADRs covering context, decision, alternatives, and consequences.
+[ ] I know which triggers require revisiting the ADR.
+[ ] I have baselines, experiments, and before/after measurements.
+[ ] I test correctness and failure recovery, not just throughput.
+[ ] I know data migration needs cutover, reconciliation, and rollback.
+[ ] I never shadow live writes with real side effects unprotected.
+[ ] I verified splitting services will not pointlessly inflate TCO or risk.
+[ ] I preserve safe reversibility as evidence evolves.
 ~~~
 
-## 36. Tổng kết: lựa chọn ít phân tán nhất vẫn đáp ứng yêu cầu
+## 36. Summary: the least-distributed option that still meets requirements
 
-**Một máy** nói về vị trí tài nguyên và failure domain; **monolith** nói về cách đóng gói và phát hành phần mềm; **modular monolith** nói về kỷ luật tổ chức bên trong một deployable. Một ứng dụng có thể có **nhiều mô-đun tốt**, chạy trên **một hoặc nhiều máy**, mà chưa cần tạo nhiều domain services. Ngược lại, một ứng dụng trông đơn giản vẫn có thể là hệ phân tán vì gọi database, object storage hoặc nhà cung cấp ngoài qua mạng.
+**Single machine** describes resource placement and failure domains; **monolith** describes how software is packaged and released; **modular monolith** describes organizational discipline inside one deployable. An application can have **clean, well-structured modules** running on **one or more machines** without creating multiple domain services. Conversely, a deceptively simple app can already be a distributed system because it talks to a database, object storage, or external providers over the network.
 
-Khi dữ liệu vừa phải, SLO đạt với headroom, nhóm phát triển nhỏ, nghiệp vụ cần transaction liên bảng và ranh giới domain còn thay đổi, **giữ modular monolith hoặc một deployment đơn máy có thể là quyết định kỹ thuật đúng**. Nó giảm RPC, version skew, số điểm partial failure và chi phí vận hành. Nhưng “đơn giản” chỉ có giá trị nếu vẫn có **backup, bảo mật, transaction, giám sát, kiểm thử và quy trình phục hồi**. Một khối mã không có module boundary không phải giải pháp lâu dài chỉ vì nó chạy trên một máy.
+When data volumes are moderate, SLOs are met with headroom, teams are small, business rules need cross-table transactions, and domain boundaries are still evolving, **keeping a modular monolith or single-machine deployment can be the right engineering call**. It cuts RPCs, version skew, partial-failure modes, and operational overhead. Yet "simplicity" is only valuable if paired with **backups, security, transactions, monitoring, testing, and recovery procedures**. An unmodularized tangle of code is not a sustainable solution simply because it runs on one server.
 
-Khi workload vượt tài nguyên một node, cần chịu host/region failure, xử lý offline đa địa điểm, cô lập trust boundary hoặc cho phép các nhóm phát hành độc lập, **phân tán đúng ranh giới có lý do** trở thành cần thiết. Tách có thể diễn ra tại **compute pool, storage, replica, khu vực dữ liệu hoặc business capability**, không nhất thiết tách toàn bộ sản phẩm thành hàng chục microservices.
+When workloads outgrow a single node, host/region failure tolerance is mandatory, multi-site offline work is required, trust boundaries must be hardened, or multiple teams need independent releases, **distributing at justified boundaries** becomes necessary. Extraction can target **compute pools, storage, replicas, data regions, or specific business capabilities**—without breaking the entire product into dozens of microservices.
 
-Quy trình bền vững là **đặc tả → đo đạc → tối ưu trong phạm vi hiện có → mở rộng có mục tiêu → thử sự cố → kiểm chứng lợi ích → điều chỉnh**. Quyết định kiến trúc tốt không phải nhãn “monolith” hay “microservices”; đó là **một tập giả thiết được kiểm chứng và một lộ trình cho phép hệ thống đáp ứng tính đúng, hiệu năng, chi phí và khả năng phục hồi khi yêu cầu thay đổi**.
+The sustainable workflow is **specify → measure → optimize within current bounds → scale deliberately → inject faults → verify gains → adjust**. Good architectural judgment is not choosing the label "monolith" or "microservices"; it is **a set of tested hypotheses and an adaptable path that satisfies correctness, performance, cost, and resilience as requirements change**.

@@ -1,183 +1,183 @@
-# Permanent account restriction — Hạn chế tài khoản vĩnh viễn
+# Permanent account restriction
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Abuse Controls**, permanent account restriction là quyết định duy trì một tập hạn chế đối với tài khoản mà không có thời điểm tự hết hạn. Tùy chính sách sản phẩm, tài khoản có thể bị ngừng toàn bộ hoạt động nghiệp vụ hoặc bị giới hạn trong một phạm vi tổ chức xác định, trong khi vẫn được truy cập một số chức năng hỗ trợ.
+In the **Abuse Controls** chapter, a permanent account restriction is a decision to maintain a set of restrictions on an account without an automatic expiration time. Depending on product policy, the account may have all business activity halted or be restricted within a defined organizational scope, while retaining access to certain support functions.
 
-Trong bảo mật logic nghiệp vụ, quyết định này phải được thực thi tại nơi cấp quyền tạo tác động. Đổi một cờ trong cơ sở dữ liệu, ẩn nút trên giao diện hoặc chặn lần đăng nhập tiếp theo chưa đủ: phiên đang hoạt động, token cũ, API khác và công việc nền vẫn có thể tiếp tục phát hành mã ưu đãi, gửi lời mời hoặc thực hiện thao tác có giá trị.
+In business logic security, this decision must be enforced where permission to create impact is granted. Flipping a flag in the database, hiding a UI button, or blocking the next login is not enough: active sessions, old tokens, alternative APIs, and background jobs can continue issuing promo codes, sending invitations, or performing valuable operations.
 
-Bài học tập trung vào business invariants, state machine, quyền theo đối tượng, transaction và idempotency để bảo đảm một quyết định hạn chế có hiệu lực đúng phạm vi, không bị lách và có thể xem xét lại một cách có kiểm soát.
+This lesson focuses on business invariants, state machines, object-level authorization, transactions, and idempotency to ensure a restriction decision takes effect across the right scope, cannot be bypassed, and can be reviewed in a controlled manner.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hạn chế vĩnh viễn với tạm khóa, thu hồi phiên và xóa tài khoản.
-- Xác định bằng chứng, thẩm quyền, phạm vi và các chuyển trạng thái hợp lệ.
-- Thiết kế điểm thực thi cho API, token, công việc nền và thao tác đang xử lý.
-- Bảo vệ quyết định áp dụng hoặc gỡ bỏ hạn chế khỏi vượt quyền, cạnh tranh và yêu cầu trùng.
-- Kiểm thử hiệu lực thực tế của hạn chế thay vì chỉ kiểm tra giá trị một trường trạng thái.
+- Distinguish permanent restriction from temporary suspension, session revocation, and account deletion.
+- Define evidence, authority, scope, and valid state transitions.
+- Design enforcement points for APIs, tokens, background jobs, and in-flight operations.
+- Protect decisions applying or lifting restrictions from privilege escalation, concurrency races, and duplicate requests.
+- Test actual enforcement of restrictions rather than merely checking a status field value.
 
-## 1. “Vĩnh viễn” cần được định nghĩa rõ
+## 1. "Permanent" must be clearly defined
 
-Trong bài này, **vĩnh viễn** có nghĩa là hạn chế không tự hết hạn theo thời gian và không được gỡ bằng luồng tự phục vụ thông thường. Nếu tổ chức cho phép sửa quyết định sai hoặc chấp nhận đề nghị xem xét lại, việc gỡ bỏ phải là một quyết định mới, có thẩm quyền và có dấu vết.
+In this lesson, **permanent** means the restriction does not auto-expire over time and cannot be lifted through normal self-service flows. If the organization permits correcting mistaken decisions or granting reconsideration requests, lifting the restriction must be a new, authorized, and audited decision.
 
-Điều đó khác với thiết kế tuyệt đối không có cách khôi phục. Một hệ thống không cho sửa sai có thể duy trì tác động nghiêm trọng từ bằng chứng sai, tài khoản bị chiếm quyền hoặc lỗi vận hành. Chính sách phải nêu rõ hạn chế nào được xem xét lại, ai được quyết định và điều kiện nào phải thỏa.
+That differs from a design with zero recovery mechanism. A system that never allows error correction can perpetuate severe harm caused by bad evidence, compromised accounts, or operational mistakes. Policy must specify which restrictions are reviewable, who decides, and which conditions must be met.
 
-| Biện pháp | Ý nghĩa chính | Không tự bảo đảm điều gì? |
+| Measure | Core meaning | What does it not guarantee by itself? |
 |---|---|---|
-| Rate limit | Giảm lượng yêu cầu trong một khoảng thời gian | Không duy trì quyết định cấm hoạt động lâu dài. |
-| Tạm khóa | Tạm ngừng một số khả năng để điều tra hoặc chờ điều kiện khôi phục | Không đồng nghĩa đã có kết luận lạm dụng. |
-| Hạn chế vĩnh viễn | Duy trì tập khả năng bị cấm mà không tự hết hạn | Không tự vô hiệu hóa token hoặc công việc đã được tiếp nhận. |
-| Thu hồi thông tin xác thực hoặc phiên | Ngừng sử dụng một phương tiện truy cập | Không thay thế quyết định về quyền nghiệp vụ của tài khoản. |
-| Xóa hoặc đóng tài khoản | Thay đổi vòng đời tài khoản và dữ liệu theo chính sách sản phẩm | Không tự giải quyết tác động đã xảy ra, công việc đang chạy hoặc việc đăng ký lại. |
+| Rate limit | Reduce request volume over a time window | Does not maintain a long-term ban on activity. |
+| Temporary suspension | Pause certain capabilities for investigation or recovery conditions | Does not imply abuse is concluded. |
+| Permanent restriction | Maintain a set of prohibited capabilities without auto-expiration | Does not automatically invalidate tokens or already-accepted jobs. |
+| Credential or session revocation | Stop use of an access mechanism | Does not replace decisions about the account's business permissions. |
+| Account deletion or closure | Change account and data lifecycle per product policy | Does not automatically resolve prior impacts, running jobs, or re-registration. |
 
-Một hạn chế chỉ áp dụng cho tính năng gửi lời mời là hạn chế tính năng lâu dài; không nên hiển thị nó như thể toàn bộ tài khoản đã bị cấm hoạt động. Tên gọi và giao diện cần phản ánh đúng phạm vi được thực thi.
+A restriction applying only to sending invitations is a long-term feature restriction; it should not be presented as if the entire account were banned. Naming and UI should accurately reflect the enforced scope.
 
-## 2. Tình huống: tài khoản lạm dụng phát hành mã ưu đãi
+## 2. Scenario: an account abusing promo code issuance
 
-Giả sử một nền tảng cho phép nhân viên được phân quyền phát hành mã ưu đãi trong tổ chức của mình. Một tài khoản liên tục cấp mã cho các người nhận do cùng một nhóm kiểm soát. Hệ thống đã áp dụng ngưỡng theo nhân viên và người nhận, nhưng điều tra xác nhận tài khoản tiếp tục phối hợp lách chính sách qua nhiều chiến dịch.
+Suppose a platform lets authorized employees issue promo codes within their organization. One account repeatedly issues codes to recipients controlled by the same group. The system had employee and recipient thresholds, yet investigation confirms the account continues coordinated policy evasion across multiple campaigns.
 
-Nhóm vận hành quyết định hạn chế vĩnh viễn tài khoản trong tổ chức A. Những kết quả cần đạt gồm:
+Operations decides to permanently restrict the account in organization A. Required outcomes include:
 
-- Không tiếp nhận thao tác phát hành mới của tài khoản trong tổ chức A sau thời điểm quyết định có hiệu lực.
-- Không cho tài khoản dùng API quản trị khác hoặc phiên đăng nhập cũ để phát hành.
-- Xử lý rõ các thao tác đang chờ và trường hợp đã gửi yêu cầu ra hệ thống bên ngoài.
-- Không vô tình hạn chế tài khoản ở tổ chức B nếu quyết định chỉ có phạm vi A.
-- Vẫn cung cấp đường truy cập xem thông báo hoặc đề nghị xem xét lại nếu chính sách cho phép.
-- Không làm sai ngân sách, không hoàn hạn mức hai lần và không phát hành lại do retry.
+- Accept no new issuance operations from the account in organization A after the decision takes effect.
+- Prevent the account from using another admin API or an old login session to issue codes.
+- Explicitly handle pending operations and cases where requests were already sent externally.
+- Avoid accidentally restricting the account in organization B if the decision is scoped only to A.
+- Still provide access to view notices or submit reconsideration requests if policy allows.
+- Never corrupt budgets, refund quotas twice, or re-issue due to retries.
 
-Đây là một bài toán về quyền và trạng thái xuyên suốt vòng đời thao tác. Một câu lệnh cập nhật `restricted = true` chỉ là một phần nhỏ của giải pháp.
+This is an authorization and state problem across the full operation lifecycle. An update statement `restricted = true` is only a small part of the solution.
 
-## 3. Xác định các invariant của cơ chế hạn chế
+## 3. Define invariants for the restriction mechanism
 
-Trước khi thiết kế API quản trị, hãy viết các điều kiện luôn phải đúng:
+Before designing admin APIs, write the conditions that must always hold:
 
-1. **Đúng thẩm quyền:** chỉ chủ thể có quyền tương ứng mới được áp dụng hoặc gỡ hạn chế cho đúng đối tượng, trong đúng phạm vi.
-2. **Không tự hết hạn:** hạn chế vĩnh viễn không được gỡ chỉ vì hết phiên, đổi mật khẩu, chạy tác vụ dọn dữ liệu hoặc đến một mốc thời gian mặc định.
-3. **Không tạo quyền từ xác minh:** hoàn thành MFA, CAPTCHA hoặc đăng nhập lại không tự khôi phục quyền nghiệp vụ đã bị hạn chế.
-4. **Không tiếp nhận mới trái quyết định:** trong ranh giới nhất quán đã chọn, thao tác nghiệp vụ mới không được tiếp nhận sau khi hạn chế có hiệu lực nếu thuộc tập bị cấm.
-5. **Không lặp quyết định:** retry cùng một lệnh áp dụng hạn chế không tạo thêm các tác động quản trị tương đương.
-6. **Không phục hồi bằng đường vòng:** sửa hồ sơ, chuyển vai trò, liên kết SSO hoặc gửi đề nghị xem xét không tự chuyển tài khoản về hoạt động bình thường.
-7. **Không phá invariant nghiệp vụ khác:** hạn chế không cho phép ngân sách âm, phát hành trùng hoặc hoàn giá trị khi chưa xác định tác động thực tế.
-8. **Có thể giải thích và đối soát:** mọi thay đổi hiệu lực có quyết định, lý do và phiên bản tương ứng.
+1. **Proper authority:** only subjects with appropriate permissions may apply or lift restrictions for the exact object and scope.
+2. **No automatic expiration:** a permanent restriction must never be lifted merely by session expiry, password changes, cleanup jobs, or reaching a default timestamp.
+3. **No permissions granted from verification:** completing MFA, CAPTCHA, or re-logging in does not automatically restore restricted business permissions.
+4. **No new acceptance violating the decision:** within the chosen consistency boundary, new business operations are rejected once the restriction is effective if within the prohibited set.
+5. **No duplicate decisions:** retrying the same restriction command does not create additional equivalent administrative effects.
+6. **No bypass recovery:** editing profile info, switching roles, linking SSO, or submitting an appeal does not automatically return the account to normal operation.
+7. **Do not break other business invariants:** restricting must never permit negative budgets, duplicate issuance, or refunding value without determining actual impact.
+8. **Explainable and reconcilable:** every effective change has a corresponding decision, reason, and version.
 
-Điều kiện thứ tư cần một định nghĩa chính xác về **tiếp nhận**. Trong thiết kế tham chiếu của bài, đó là thời điểm giao dịch ghi bền vững một operation mới và cấp quyền cho nó đi tiếp. Không dùng thời điểm request đến máy chủ hoặc thời điểm giao diện nhận phản hồi để suy ra thứ tự giao dịch.
+The fourth condition needs a precise definition of **acceptance**. In this lesson's reference design, it is the moment a transaction durably persists a new operation and authorizes it to proceed. Never use request arrival time at the server or response receipt time at the UI to infer transaction ordering.
 
-## 4. Bằng chứng và quy trình ra quyết định
+## 4. Evidence and decision workflow
 
-### 4.1. Tín hiệu nghi ngờ khác với kết luận
+### 4.1. Suspicious signals differ from conclusions
 
-Các tín hiệu như nhiều tài khoản dùng chung IP, điểm rủi ro cao, số báo cáo lớn hoặc cùng loại thiết bị có thể hỗ trợ điều tra. Chúng không tự chứng minh rằng chủ tài khoản cố ý lạm dụng.
+Signals like multiple accounts sharing an IP, high risk scores, high report counts, or matching device types can support investigation. They do not by themselves prove the account owner intentionally committed abuse.
 
-Ví dụ, một doanh nghiệp có thể có nhiều nhân viên truy cập qua cùng một mạng. Một tài khoản bị đánh cắp thông tin xác thực cũng có thể tạo hành vi xấu mà người sở hữu hợp lệ chưa biết. Trong tình huống này, biện pháp ban đầu có thể là thu hồi phiên, tạm ngừng thao tác nhạy cảm và khôi phục quyền kiểm soát tài khoản.
+For example, a company may have many employees accessing over one network. A credential-compromised account can also generate bad behavior unknown to the legitimate owner. Here, initial measures may involve revoking sessions, pausing sensitive actions, and restoring account control.
 
-Quy trình cần phân biệt ít nhất:
+Workflows must distinguish at least:
 
-- Lạm dụng đã được xác minh theo tiêu chí của sản phẩm.
-- Dấu hiệu chiếm quyền tài khoản cần xử lý sự cố.
-- Bất thường chưa đủ kết luận, cần điều tra thêm.
-- Sử dụng hợp lệ nhưng khác phân bố thông thường.
+- Verified abuse per product criteria.
+- Signs of account takeover requiring incident handling.
+- Inconclusive anomaly needing further investigation.
+- Legitimate usage differing from normal distributions.
 
-Không để người gửi báo cáo điều khiển trực tiếp trạng thái tài khoản khác. Nếu chỉ cần đủ số báo cáo để hạn chế vĩnh viễn, kẻ tấn công có thể biến cơ chế chống lạm dụng thành công cụ từ chối dịch vụ đối với người dùng hợp lệ.
+Never let reporters directly control another account's state. If enough reports alone trigger a permanent restriction, attackers can turn abuse controls into a denial-of-service weapon against legitimate users.
 
-### 4.2. Hồ sơ quyết định
+### 4.2. Decision record
 
-Một hồ sơ nên liên kết được tới các sự kiện đáng tin cậy: operation ID, tổ chức, đối tượng đích, thời điểm, trạng thái, kết quả và phiên bản chính sách. Thông tin client tự khai cần được phân biệt với dữ liệu server đã xác minh.
+A case record should link to trusted events: operation ID, organization, target object, timestamp, state, outcome, and policy version. Client-reported information must be separated from server-verified data.
 
-Với thao tác quản trị có tác động lớn, chính sách có thể yêu cầu người đề xuất và người phê duyệt khác nhau. Nếu áp dụng nguyên tắc này, backend phải kiểm tra trên danh tính đã xác thực; không tin các trường `requestedBy` hoặc `approvedBy` do client gửi.
+For high-impact admin actions, policy may require different proposer and approver identities. Where applied, the backend must check authenticated identities; never trust client-submitted `requestedBy` or `approvedBy` fields.
 
-Phê duyệt phải ràng buộc với nội dung quyết định: tài khoản, phạm vi, tập tác động, lý do và phiên bản bằng chứng liên quan. Nếu người vận hành đổi đối tượng hoặc phạm vi sau khi được duyệt, phê duyệt cũ không còn đủ để thực hiện nội dung mới.
+Approval must bind to the decision content: account, scope, restricted action set, reason, and relevant evidence version. If an operator changes the target or scope after approval, the prior approval is no longer valid for the new content.
 
-Một luồng ví dụ:
+An example flow:
 
 ```text
-Tín hiệu phát hiện
-  -> lập hồ sơ và bảo toàn sự kiện liên quan
-  -> tạm hạn chế nếu có rủi ro cần ngăn ngay
-  -> đánh giá bằng chứng và khả năng tài khoản bị chiếm quyền
-  -> đề xuất phạm vi và tác động cụ thể
-  -> phê duyệt theo chính sách
-  -> áp dụng quyết định bằng giao dịch có kiểm soát
-  -> thông báo phù hợp, theo dõi và xử lý đề nghị xem xét lại
+Detection signal
+  -> open case and preserve related events
+  -> temporarily restrict if immediate risk must be contained
+  -> evaluate evidence and possibility of account takeover
+  -> propose exact scope and restrictions
+  -> approve per policy
+  -> apply decision via controlled transaction
+  -> notify appropriately, monitor, and handle reconsideration requests
 ```
 
-Không đồng nhất trạng thái “hồ sơ đã được duyệt” với “hạn chế đã có hiệu lực”. Giao dịch áp dụng có thể thất bại hoặc gặp xung đột phiên bản; hệ thống cần hiển thị và đối soát được khoảng cách này.
+Do not equate "case approved" with "restriction effective". The enforcement transaction can fail or hit a version conflict; the system must surface and reconcile that gap.
 
-## 5. Phạm vi và tập khả năng bị hạn chế
+## 5. Scope and restricted capability set
 
-### 5.1. Hạn chế ai, ở đâu?
+### 5.1. Restrict whom, and where?
 
-Danh tính đích nên là ID tài khoản nội bộ ổn định. Email, tên hiển thị hoặc số điện thoại có thể thay đổi, được tái sử dụng hoặc chưa được xác minh; chúng không nên là khóa duy nhất để quyết định tài khoản nào bị hạn chế.
+Target identity should be a stable internal account ID. Email, display name, or phone number can change, be reused, or be unverified; they should not be the sole key deciding which account is restricted.
 
-Các phạm vi thường cần phân biệt:
+Scopes commonly needing distinction:
 
-- **Toàn nền tảng:** áp dụng đối với các hoạt động đã định nghĩa trên toàn bộ sản phẩm.
-- **Một tổ chức:** chỉ áp dụng khi tài khoản hoạt động trong tổ chức đó.
-- **Một tập tính năng:** giới hạn một số quyền năng cụ thể; cần gọi đúng là hạn chế tính năng nếu không cấm toàn bộ hoạt động tài khoản.
+- **Platform-wide:** applies to defined activities across the entire product.
+- **Single organization:** applies only when the account operates inside that organization.
+- **Feature set:** restricts specific capabilities; should accurately be called a feature restriction if not banning all account activity.
 
-Backend phải kiểm tra người ra quyết định có quyền trên tài khoản và phạm vi đó. Quản trị viên của tổ chức A không được chuyển một hạn chế nội bộ thành hạn chế toàn nền tảng bằng cách sửa trường `scope`.
+The backend must verify the decider has authority over that account and scope. An admin of organization A must not escalate a local restriction into a platform-wide restriction by editing the `scope` field.
 
-Nếu một tài khoản có nhiều hạn chế đang hoạt động, kết quả hiệu lực phải xét mọi hạn chế áp dụng cho khả năng đang yêu cầu. Gỡ một hạn chế cấp tổ chức không được làm mất hạn chế cấp nền tảng. Chỉ lấy một giá trị “mức độ cao nhất” mà bỏ qua phạm vi có thể khiến hệ thống chặn nhầm hoặc cho phép nhầm.
+If an account has multiple active restrictions, effective outcome must evaluate every restriction applicable to the requested capability. Lifting an organization-level restriction must not drop a platform-level restriction. Picking only a single "highest severity" value while ignoring scope can cause false blocks or false allowances.
 
-### 5.2. Có thể vẫn cần một đường truy cập tối thiểu
+### 5.2. Minimal access paths may still be required
 
-Ví dụ dưới đây là lựa chọn chính sách cho tài khoản bị hạn chế nghiệp vụ trong tổ chức A:
+The example below shows policy choices for an account with business restrictions in organization A:
 
-| Khả năng | Hành vi mong muốn trong ví dụ |
+| Capability | Desired behavior in example |
 |---|---|
-| Phát hành mã, tạo chiến dịch hoặc cấp quyền cho thành viên khác | Từ chối. |
-| Gọi cùng thao tác qua API, SDK hoặc giao diện quản trị | Từ chối như nhau. |
-| Xem thông báo hạn chế của chính mình | Cho phép qua đường truy cập được xác thực và giới hạn. |
-| Gửi đề nghị xem xét lại | Cho phép theo chính sách, có kiểm soát chống spam riêng. |
-| Đăng xuất hoặc xử lý an toàn thông tin xác thực | Duy trì đường xử lý phù hợp, không tự gỡ hạn chế. |
-| Xem trạng thái một thao tác cũ | Xét quyền đọc hiện tại; không tạo lại tác động. |
-| Hoạt động trong tổ chức B | Đánh giá độc lập nếu quyết định chỉ áp dụng cho A. |
+| Issue codes, create campaigns, or grant permissions to other members | Reject. |
+| Invoke the same operation via API, SDK, or admin UI | Reject identically. |
+| View own restriction notice | Allow via an authenticated, restricted path. |
+| Submit reconsideration request | Allow per policy, with separate anti-spam controls. |
+| Log out or safely manage credentials | Maintain appropriate paths without auto-lifting restrictions. |
+| View status of a prior operation | Check current read permission; never re-create impact. |
+| Operate in organization B | Evaluate independently if decision applies only to A. |
 
-Không cho một phiên hỗ trợ có quyền truy cập toàn bộ API chỉ vì người dùng cần xem thông báo. Có thể cần một phiên có mục đích riêng với tập khả năng hẹp. Đồng thời, không nên thiết kế việc thu hồi mọi phiên khiến đường đề nghị xem xét lại đã được hứa trong sản phẩm trở nên không thể sử dụng.
+Never give a support session full API access just because the user needs to view a notice. A purpose-built session with a narrow capability set may be needed. Likewise, do not design session revocation so aggressively that a product-promised appeal path becomes unusable.
 
-## 6. State machine và mô hình dữ liệu
+## 6. State machine and data model
 
-### 6.1. Chuyển trạng thái phải tường minh
+### 6.1. Explicit state transitions
 
-Sơ đồ sau là mô hình đơn giản cho quyền hoạt động trong **một phạm vi xác định**:
+The following diagram models operational permission within **one defined scope**:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> TEMP_SUSPENDED: Tạm hạn chế để xử lý rủi ro
-    TEMP_SUSPENDED --> ACTIVE: Khôi phục có thẩm quyền
-    ACTIVE --> PERMANENTLY_RESTRICTED: Quyết định được phê duyệt
-    TEMP_SUSPENDED --> PERMANENTLY_RESTRICTED: Xác nhận quyết định
-    PERMANENTLY_RESTRICTED --> ACTIVE: Quyết định gỡ bỏ đặc biệt
+    ACTIVE --> TEMP_SUSPENDED: Temporary restriction for risk handling
+    TEMP_SUSPENDED --> ACTIVE: Authorized restoration
+    ACTIVE --> PERMANENTLY_RESTRICTED: Approved decision
+    TEMP_SUSPENDED --> PERMANENTLY_RESTRICTED: Confirmed decision
+    PERMANENTLY_RESTRICTED --> ACTIVE: Exceptional lift decision
 ```
 
-Không có chuyển đổi từ `PERMANENTLY_RESTRICTED` về `ACTIVE` do hết thời gian. Nếu sản phẩm không cho phép gỡ bỏ một loại hạn chế, bỏ chuyển đổi đặc biệt đó khỏi chính sách tương ứng.
+There is no transition from `PERMANENTLY_RESTRICTED` to `ACTIVE` due to time expiration. If the product prohibits lifting a restriction class, remove that exceptional transition from the corresponding policy.
 
-Đề nghị xem xét lại có state machine riêng, chẳng hạn `SUBMITTED -> REVIEWING -> UPHELD/OVERTURNED`. Chỉ gửi hoặc tiếp nhận đề nghị không thay đổi hạn chế đang hiệu lực. Khi kết luận là gỡ bỏ, vẫn cần thực thi quyết định qua luồng có quyền tương ứng.
+Reconsideration requests have their own state machine, such as `SUBMITTED -> REVIEWING -> UPHELD/OVERTURNED`. Simply submitting or accepting an appeal does not alter active restrictions. When the verdict is to lift, the decision still executes through an appropriately authorized flow.
 
-Trạng thái đóng tài khoản, trạng thái thông tin xác thực và trạng thái xử lý hồ sơ cũng nên được phân biệt. Dồn tất cả vào một trường `status` làm mất khả năng diễn đạt các tình huống như “tài khoản đã bị thu hồi phiên và hồ sơ đang được xem xét, hạn chế vẫn có hiệu lực”.
+Account closure status, credential status, and case processing status should also remain distinct. Collapsing everything into one `status` field loses the ability to express states like "sessions revoked and appeal under review, restriction still active".
 
-### 6.2. Dữ liệu tối thiểu của một hạn chế
+### 6.2. Minimum data for a restriction
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative fields | Purpose |
 |---|---|---|
-| Định danh | `restrictionId`, `accountId` | Gắn quyết định với tài khoản ổn định. |
-| Phạm vi | `scopeType`, `tenantId`, tập khả năng bị cấm | Xác định nơi và hành động được áp dụng. |
-| Hiệu lực | `duration = INDEFINITE`, `status = ACTIVE`, `effectiveAt` | Phân biệt không tự hết hạn với hạn chế tạm thời. |
-| Căn cứ | `caseId`, `reasonCode`, phiên bản bằng chứng và chính sách | Giải thích quyết định. |
-| Thẩm quyền | Danh tính người đề xuất, người duyệt và dịch vụ thực thi | Kiểm tra trách nhiệm và phân tách nhiệm vụ. |
-| Cạnh tranh | Phiên bản điều khiển tài khoản, phiên bản hạn chế | Ngăn cập nhật cũ ghi đè quyết định mới. |
-| Xử lý lệnh | `commandId`, dấu vân tay nội dung | Làm cho retry có tính idempotent. |
-| Lịch sử | Quyết định áp dụng, sửa phạm vi hoặc gỡ bỏ | Giữ được diễn tiến, không chỉ trạng thái cuối. |
+| Identity | `restrictionId`, `accountId` | Bind decision to stable account. |
+| Scope | `scopeType`, `tenantId`, prohibited capability set | Identify where and which actions apply. |
+| Effectiveness | `duration = INDEFINITE`, `status = ACTIVE`, `effectiveAt` | Distinguish non-expiring from temporary restrictions. |
+| Grounds | `caseId`, `reasonCode`, evidence and policy versions | Explain the decision. |
+| Authority | Proposer, approver, and executor identities | Verify accountability and separation of duties. |
+| Concurrency | Account control version, restriction version | Prevent stale updates from overwriting new decisions. |
+| Command handling | `commandId`, canonical content fingerprint | Make retries idempotent. |
+| History | Decisions applying, amending scope, or lifting | Preserve progression, not just final state. |
 
-Với hạn chế không tự hết hạn, không gán một thời hạn giả như “100 năm” rồi dùng chung logic hết hạn. Hãy biểu diễn ý nghĩa không hết hạn một cách rõ ràng và kiểm tra ràng buộc dữ liệu tương ứng.
+For non-expiring restrictions, do not assign a fake expiration like "100 years" and share expiration logic. Express non-expiration explicitly and validate corresponding data constraints.
 
-Khi gỡ bỏ, có thể cập nhật bản ghi trạng thái phục vụ truy vấn, nhưng vẫn giữ sự kiện quyết định gỡ bỏ và quan hệ với quyết định cũ. Không xóa sạch lịch sử để làm tài khoản trông như chưa từng có quyết định.
+When lifted, queryable status records may update while keeping the lift-decision event and its link to the prior decision. Never erase history to make an account look as though it never had a decision.
 
-## 7. Bảo vệ lệnh áp dụng và gỡ bỏ hạn chế
+## 7. Protecting apply and lift restriction commands
 
-API quản trị cũng là một bề mặt tấn công logic nghiệp vụ. Ngoài kiểm tra đăng nhập, cần kiểm tra quyền hành động, đối tượng và phạm vi. Quyền xem hồ sơ không mặc nhiên bao gồm quyền hạn chế; quyền áp dụng không nhất thiết bao gồm quyền gỡ bỏ.
+Admin APIs are also a business logic attack surface. Beyond login checks, verify action permission, target object, and scope. Permission to view cases does not imply permission to restrict; permission to apply does not imply permission to lift.
 
-Ví dụ nội dung một lệnh áp dụng:
+Example payload of an apply command:
 
 ```json
 {
@@ -195,97 +195,97 @@ Ví dụ nội dung một lệnh áp dụng:
 }
 ```
 
-Các giá trị trên chỉ mô tả điều client yêu cầu. Server phải tải hồ sơ, xác minh quan hệ với tài khoản, kiểm tra phê duyệt và lấy danh tính người thao tác từ ngữ cảnh xác thực. Một ID hồ sơ tồn tại không tự chứng minh rằng người gọi có quyền thực thi quyết định của hồ sơ đó.
+These values only describe what the client requests. The server must load the case, verify its relationship to the account, verify approvals, and obtain the operator's identity from authentication context. An existing case ID does not prove the caller has authority to enforce that case's decision.
 
-Một luồng giao dịch tham chiếu:
+A reference transaction flow:
 
 ```text
 BEGIN TRANSACTION
-  Xác minh quyền thực thi của người gọi trên đối tượng và phạm vi.
-  Phân xử commandId bằng cơ chế duy nhất phù hợp.
-  Nếu lệnh đã hoàn tất với cùng nội dung: trả kết quả được phép xem.
-  Nếu cùng commandId nhưng khác nội dung: từ chối xung đột.
+  Verify caller's execution authority on target and scope.
+  Arbitrate commandId via appropriate uniqueness mechanism.
+  If command already completed with identical content: return authorized outcome.
+  If same commandId with different content: reject with conflict.
 
-  Khóa bản ghi điều khiển ổn định của tài khoản.
-  Kiểm tra expectedControlVersion và trạng thái hiện tại.
-  Kiểm tra hồ sơ, phiên bản và phê duyệt còn hiệu lực.
-  Kiểm tra chuyển trạng thái có được phép không.
+  Lock the account's stable control record.
+  Verify expectedControlVersion and current state.
+  Verify case, version, and approvals remain valid.
+  Verify state transition is permitted.
 
-  Ghi quyết định và trạng thái hạn chế.
-  Tăng phiên bản điều khiển tài khoản.
-  Ghi kết quả của lệnh và sự kiện outbox cần phát đi.
+  Record decision and restriction state.
+  Increment account control version.
+  Record command result and outbox events to emit.
 COMMIT
 ```
 
-Việc chống trùng phải xử lý cả khi chưa có bản ghi `commandId`, chẳng hạn bằng ràng buộc duy nhất và xử lý xung đột. Đọc không thấy dòng rồi tự tạo ở hai giao dịch không bảo đảm tính duy nhất.
+Deduplication must handle the case where no `commandId` record exists yet, e.g., via unique constraints and conflict handling. Reading no row and then inserting in two concurrent transactions does not guarantee uniqueness.
 
-Hai lệnh khác nhau có thể cạnh tranh: một người áp dụng hạn chế trong khi người khác đang gỡ bỏ theo dữ liệu cũ. Không dùng quy tắc “ghi sau thắng” mà không kiểm tra phiên bản. Lệnh dùng phiên bản cũ cần nhận xung đột để đánh giá lại trạng thái và căn cứ, thay vì âm thầm ghi đè.
+Two distinct commands can compete: one person applying a restriction while another lifts based on stale data. Never use "last write wins" without version checks. Commands using stale versions must receive a conflict to re-evaluate state and grounds rather than silently overwriting.
 
-Luồng sửa hồ sơ cá nhân, đồng bộ SSO hoặc thay vai trò thông thường không được cho phép ghi các trường điều khiển nội bộ. Dùng đầu vào tường minh cho từng hành động; không ánh xạ toàn bộ payload client vào thực thể tài khoản chứa `restrictionStatus` hoặc quyền quản trị.
+Normal profile edits, SSO syncs, or role changes must not allow writing internal control fields. Use explicit inputs per action; never bind raw client payloads directly onto account entities containing `restrictionStatus` or admin permissions.
 
-## 8. Thực thi trên mọi đường tạo tác động
+## 8. Enforce across every impact-creating path
 
-### 8.1. Đăng nhập và token chỉ là một lớp
+### 8.1. Login and tokens are only one layer
 
-Một access token có thể vẫn hợp lệ về chữ ký và thời hạn sau khi tài khoản bị hạn chế. Nếu API chỉ kiểm tra hai điều kiện đó rồi tin toàn bộ quyền trong token, quyết định mới sẽ chưa có hiệu lực trên phiên cũ.
+An access token can remain valid in signature and expiration after an account is restricted. If an API checks only those two conditions and trusts all claims inside the token, the new decision has not taken effect on old sessions.
 
-Những biện pháp thường cần phối hợp:
+Measures commonly needed together:
 
-- Thu hồi hoặc ngừng cấp refresh token theo chính sách phiên.
-- Kiểm tra trạng thái quyền hiện tại trước thao tác nhạy cảm.
-- Dùng phiên bản điều khiển trong token và đối chiếu với phiên bản đáng tin cậy hiện hành nếu chọn cơ chế này.
-- Cập nhật hoặc loại bỏ các phiên và kết nối dài hạn có thể tiếp tục gửi lệnh.
-- Bảo vệ cả API key, tài khoản tích hợp và luồng ủy quyền nếu chúng thực hiện thay cho chủ thể bị hạn chế.
+- Revoke or stop issuing refresh tokens per session policy.
+- Check current permission status before sensitive operations.
+- Include a control version in tokens and compare against the current authoritative version if choosing that mechanism.
+- Update or close long-lived sessions and connections that can keep sending commands.
+- Protect API keys, integration accounts, and delegation flows acting on behalf of the restricted subject.
 
-Phiên bản trong token không có ích cho việc thu hồi nếu server không so sánh nó với nguồn trạng thái hiện hành. Rút ngắn thời hạn token chỉ giảm khoảng thời gian có thể tiếp tục sử dụng; không tạo bảo đảm thu hồi ngay lập tức.
+A version inside a token adds no revocation benefit unless the server compares it against an authoritative state source. Shortening token lifetimes only bounds the window of continued usage; it does not provide immediate revocation.
 
-Nếu cho phép tài khoản bị hạn chế đăng nhập để xem thông báo, kết quả đăng nhập phải phản ánh tập khả năng còn lại. Không cấp một token đầy đủ rồi hy vọng giao diện sẽ giấu các chức năng bị cấm.
+If allowing restricted accounts to log in to view notices, login results must reflect remaining capabilities. Never issue a full-privilege token and hope the UI hides banned features.
 
-### 8.2. Điểm thực thi thuộc tầng nghiệp vụ
+### 8.2. Enforcement points belong in the business layer
 
-Các đường REST, GraphQL, SDK, giao diện quản trị và tác vụ nền cần đi qua kiểm soát tương ứng tại dịch vụ nghiệp vụ. Gateway hoặc giao diện có thể kiểm tra sớm, nhưng không thay thế kiểm tra tại nơi tiếp nhận thao tác.
+REST, GraphQL, SDK, admin UI, and background job paths must go through corresponding checks in the business service. Gateways or UIs may check early, yet never replace checks where operations are accepted.
 
-Cần xác định cả người thực hiện lẫn người được đại diện. Nếu một tích hợp dùng thông tin xác thực riêng nhưng thao tác thay cho tài khoản bị hạn chế, việc chỉ kiểm tra danh tính tích hợp có thể tạo đường vòng. Ngược lại, không nên tự động cấm mọi thao tác chỉ vì tài khoản bị hạn chế xuất hiện như người nhận hoặc bên liên quan.
+Identify both the actor and the represented party. If an integration uses its own credentials while acting on behalf of a restricted account, checking only the integration's identity creates a bypass. Conversely, do not blindly block every action merely because a restricted account appears as a recipient or related party.
 
-Ví dụ, một dịch vụ nội bộ thực hiện hoàn tất giao dịch cũ hoặc hoàn trả giá trị không nhất thiết là “người dùng tiếp tục sử dụng tính năng”. Luồng này cần quyền và invariant riêng, phạm vi hẹp, có lưu vết; không phải một cờ bỏ qua toàn bộ kiểm soát.
+For instance, an internal service completing a prior transaction or refunding value is not necessarily "the user continuing to use the feature". That flow needs its own permissions, invariants, narrow scope, and audit trail; never a blanket bypass flag.
 
-### 8.3. Cache là điểm dễ tạo hiệu lực giả
+### 8.3. Caches are a common source of false enforcement
 
-Nếu cache vẫn giữ quyết định cho phép trong 10 phút, thay đổi trạng thái ở cơ sở dữ liệu không tự khiến mọi thao tác bị chặn ngay. Cần xác định độ trễ chấp nhận được cho từng loại thao tác.
+If a cache retains an allow decision for 10 minutes, updating the database does not automatically block operations immediately. Define acceptable lag per operation type.
 
-Với thao tác có tác động lớn, thiết kế tham chiếu dùng kiểm tra trạng thái có tính nhất quán tại giao dịch tiếp nhận. Với dữ liệu chiếu hoặc giao diện, có thể chấp nhận đồng bộ trễ nếu không dùng nó để cấp quyền tạo tác động.
+For high-impact operations, the reference design uses consistent state checks in the acceptance transaction. For projections or UI displays, delayed synchronization can be acceptable provided it is never used to authorize impact creation.
 
-Khóa cache cần đúng tài khoản, phạm vi và khả năng. Không dùng một kết quả cho phép tại tổ chức B để quyết định tại tổ chức A. Đồng thời, cache từ chối đã cũ có thể khiến tài khoản tiếp tục bị chặn sau khi quyết định được gỡ; đây cũng là lỗi cần đo và sửa.
+Cache keys must match exact account, scope, and capability. Never reuse an allow result from organization B to decide in organization A. Likewise, a stale deny cache can keep an account blocked after a lift decision; that too is a bug to measure and fix.
 
-## 9. Cạnh tranh giữa hạn chế và thao tác nghiệp vụ
+## 9. Concurrency between restrictions and business operations
 
-### 9.1. Lỗi check-then-act
+### 9.1. Check-then-act flaws
 
-Một chuỗi xử lý nguy hiểm:
+A dangerous sequence:
 
 ```text
-T1: Request đọc tài khoản đang ACTIVE.
-T2: Quản trị viên áp dụng hạn chế và commit.
-T3: Request dùng kết quả cũ để tạo operation mới và commit.
+T1: Request reads account as ACTIVE.
+T2: Admin applies restriction and commits.
+T3: Request uses stale read to create a new operation and commits.
 ```
 
-Kiểm tra tại T1 là đúng ở thời điểm đọc, nhưng không bảo vệ quyết định tại T3. Thêm một câu `if` trong controller không giải quyết được khoảng cách này.
+The check at T1 was true when read, yet does not protect the decision at T3. Adding an `if` statement in a controller does not close this gap.
 
-Trong thiết kế cùng cơ sở dữ liệu, có thể dùng một bản ghi điều khiển tài khoản ổn định làm điểm phân xử. Cả giao dịch áp dụng hạn chế và giao dịch tiếp nhận thao tác đều khóa bản ghi này trước khi quyết định, giữ khóa đến commit. Các lần thay đổi hạn chế liên quan cũng phải tuân thủ giao thức đó.
+In a single-database design, a stable account control record can serve as the arbitration point. Both the restriction transaction and the operation-acceptance transaction lock this record before deciding, holding the lock until commit. Related restriction updates must also obey that protocol.
 
-Nếu thao tác nghiệp vụ có khóa trước, nó có thể được tiếp nhận trước quyết định hạn chế. Nếu giao dịch hạn chế có khóa và commit trước, thao tác tiếp theo phải nhìn thấy hạn chế và bị từ chối. Bảo đảm được phát biểu theo thứ tự tiếp nhận bền vững, không theo thứ tự request bắt đầu.
+If the business operation acquires the lock first, it may be accepted prior to the restriction decision. If the restriction transaction acquires the lock and commits first, the subsequent operation must observe the restriction and be rejected. Guarantees are stated in terms of durable acceptance ordering, not request arrival ordering.
 
-### 9.2. Giả mã Java cho điểm tiếp nhận
+### 9.2. Java pseudocode for the acceptance point
 
-Đoạn sau minh họa hợp đồng giữa các thành phần, không phải chương trình có thể chạy độc lập:
+The following illustrates contracts between components, not a standalone runnable program:
 
 ```java
 OperationResult issuePromotion(Actor actor, IssueCommand command) {
     return transaction.required(() -> {
-        // Điểm khóa chung với mọi lệnh đổi hạn chế của tài khoản.
+        // Shared lock point with all commands altering this account's restrictions.
         accountControl.lockByAccountId(actor.accountId());
 
-        // Actor lấy từ xác thực; tenant và campaign phải có quan hệ hợp lệ.
+        // Actor comes from auth; tenant and campaign relationship must be valid.
         authorization.requireCanIssue(actor, command.campaignId());
 
         restrictions.requireAllowed(
@@ -294,196 +294,196 @@ OperationResult issuePromotion(Actor actor, IssueCommand command) {
             Capability.ISSUE_PROMOTION
         );
 
-        // Trong cùng giao dịch: kiểm tra state, ngân sách, hạn mức,
-        // idempotency; ghi operation và outbox, không gọi mạng bên ngoài.
+        // Inside the same transaction: check state, budget, quotas,
+        // idempotency; write operation and outbox, no external network calls.
         return issuance.acceptOnce(actor, command);
     });
 }
 ```
 
-`lockByAccountId` không được chỉ là khóa trong bộ nhớ của một tiến trình. Ở mô hình tham chiếu, đó là cơ chế phân xử chung ở cơ sở dữ liệu, được mọi luồng liên quan tuân thủ. Dữ liệu hạn chế phải được đọc theo mức nhất quán tương ứng, không qua bản sao chậm hoặc cache cho phép đã cũ.
+`lockByAccountId` must not be merely an in-process memory lock. In the reference model, it is a shared database arbitration mechanism obeyed by all relevant flows. Restriction data must be read at corresponding consistency, never from a lagging replica or stale allow cache.
 
-Khóa tài khoản không tự bảo vệ ngân sách chiến dịch hoặc hạn mức người nhận. `acceptOnce` vẫn cần bảo vệ các invariant đó bằng transaction, ràng buộc và thứ tự khóa phù hợp. Nếu idempotency key đã tồn tại, không tạo thêm operation; quyền đọc kết quả có thể được cung cấp qua một luồng truy vấn riêng theo chính sách.
+Locking the account does not automatically protect campaign budgets or recipient limits. `acceptOnce` still needs to protect those invariants via transactions, constraints, and proper lock ordering. If the idempotency key already exists, create no new operation; read access to the outcome can be served via a separate query flow per policy.
 
-Mô hình này có chi phí tuần tự hóa các thao tác của cùng tài khoản. Có thể dùng thiết kế khác như kiểm tra phiên bản có điều kiện, nhưng phải chứng minh rằng thay đổi quyền và tiếp nhận thao tác không cùng thành công trên một trạng thái đã hết hiệu lực.
+This model incurs serialization cost across operations for the same account. Alternative designs such as conditional version checks can be used, provided they prove permission updates and operation acceptance cannot both succeed on a stale state.
 
-Nếu quyền và nghiệp vụ nằm ở các hệ thống khác nhau, một transaction cục bộ không bao phủ cả hai. Cần thiết kế giao thức cấp quyền và nơi tiếp nhận tương ứng, hoặc công bố rõ độ trễ hiệu lực có thể xảy ra. Không mô tả một kiểm tra từ xa trước khi ghi là bảo đảm nguyên tử xuyên hệ thống.
+If authorization and business logic live in separate systems, a local transaction cannot span both. Design matching grant/acceptance protocols, or explicitly document possible enforcement lag. Never describe a remote pre-write check as a cross-system atomic guarantee.
 
-## 10. Công việc đang chờ và tác động bên ngoài
+## 10. Pending work and external side effects
 
-Chặn thao tác mới không tự giải quyết các operation đã được tiếp nhận trước đó. Cần chính sách theo trạng thái:
+Blocking new operations does not automatically resolve operations accepted beforehand. Policies by state are required:
 
-| Trạng thái operation | Hướng xử lý có thể áp dụng |
+| Operation state | Applicable handling approach |
 |---|---|
-| Chưa được tiếp nhận | Từ chối nếu thuộc tập khả năng bị cấm. |
-| Đã tiếp nhận, còn chờ và chưa tạo tác động | Giữ lại, hủy hoặc chuyển sang xét duyệt theo chính sách; chuyển trạng thái có điều kiện và idempotent. |
-| Đang xử lý nội bộ | Kiểm tra điểm có thể dừng an toàn; không giải phóng tài nguyên khi worker vẫn có thể tạo tác động. |
-| Đã gửi yêu cầu ra nhà cung cấp, chưa rõ kết quả | Đối soát và khử trùng lặp; không coi timeout là thất bại chắc chắn. |
-| Đã hoàn tất | Giữ kết quả; xử lý bù trừ nếu nghiệp vụ cho phép bằng một thao tác riêng có quyền. |
+| Not yet accepted | Reject if within prohibited capability set. |
+| Accepted, pending, no impact yet | Hold, cancel, or route to review per policy; transition conditionally and idempotently. |
+| Processing internally | Check safe stopping points; never release resources while workers can still create impact. |
+| Request sent to provider, outcome unknown | Reconcile and deduplicate; never treat timeout as confirmed failure. |
+| Completed | Keep outcome; compensate if business rules allow via a separate authorized action. |
 
-Trong ví dụ mã ưu đãi, hệ thống có thể đưa operation chưa thực hiện vào trạng thái `HELD_BY_RESTRICTION`. Việc này không có nghĩa tự động xóa ngân sách giữ chỗ: trước hết phải xác định công việc không còn có thể phát hành mã và việc hoàn có đúng chính sách hay không.
+In the promo code example, the system can place unexecuted operations into `HELD_BY_RESTRICTION`. This does not mean automatically releasing reserved budget: first determine the job can no longer issue a code and whether refunding complies with policy.
 
-Worker cần kiểm tra quyền thực thi tại điểm phù hợp và khử trùng lặp theo operation ID. Tuy nhiên, kiểm tra ngay trước khi gọi nhà cung cấp vẫn có khoảng cạnh tranh: hạn chế có thể được áp dụng sau kiểm tra nhưng trước khi yêu cầu ra ngoài thực sự có hiệu lực.
+Workers must verify execution authority at appropriate points and deduplicate by operation ID. However, checking right before calling a provider still leaves a race window: a restriction can be applied after the check yet before the external request takes effect.
 
-Vì vậy, phải tách hai cam kết:
+Therefore, separate two commitments:
 
-- **Không tiếp nhận thao tác mới sau quyết định:** có thể bảo vệ bằng ranh giới nhất quán tại nơi tiếp nhận.
-- **Không có tác động bên ngoài nào xảy ra sau một thời điểm:** đòi hỏi kiểm soát sâu hơn đối với thao tác đang chạy và hệ thống bên ngoài; không thể suy ra chỉ từ một lần kiểm tra trạng thái.
+- **No new operations accepted after decision:** enforceable via a consistency boundary at acceptance.
+- **No external side effects occur after a timestamp:** requires deeper control over in-flight work and external systems; cannot be inferred solely from one status check.
 
-Nếu nhà cung cấp không hỗ trợ hủy hoặc cơ chế phân xử tương ứng, cần ghi rõ giới hạn này và có đối soát. Không hứa một hiệu lực tuyệt đối mà hệ thống thực tế không bảo đảm được.
+If the provider does not support cancellation or corresponding arbitration, document that limitation and reconcile. Never promise absolute effectiveness the real system cannot guarantee.
 
-Outbox giúp ghi công việc bền vững cùng giao dịch áp dụng hạn chế hoặc tiếp nhận operation. Nó không tự bảo đảm bên nhận thực hiện một lần duy nhất. Sự kiện bị gửi lại và worker khởi động lại vẫn cần xử lý idempotent.
+An outbox persists work durably alongside transactions applying restrictions or accepting operations. It does not by itself guarantee once-only execution at receivers. Redelivered events and restarted workers still require idempotent handling.
 
-## 11. Sự kiện, phiên bản và idempotency
+## 11. Events, versions, and idempotency
 
-### 11.1. Lệnh trùng không được tạo tác động trùng
+### 11.1. Duplicate commands must not create duplicate effects
 
-Nếu phản hồi áp dụng hạn chế bị mất sau commit, client quản trị có thể gửi lại cùng lệnh. Với cùng `commandId` và cùng nội dung, server trả kết quả đã có sau khi kiểm tra quyền hiện tại. Không gửi thông báo mới, tăng phiên bản hoặc tạo thêm hồ sơ chỉ vì client retry.
+If the response to applying a restriction is lost after commit, an admin client may resend the same command. With the same `commandId` and content, the server returns the existing result after checking current authorization. Do not send new notifications, bump versions, or create extra cases merely because the client retried.
 
-Cùng khóa nhưng khác tài khoản, phạm vi hoặc hành động phải bị từ chối xung đột. Không dùng một khóa cũ làm quyền thay đổi quyết định. Phạm vi duy nhất của khóa và thời gian lưu kết quả cần được quy định rõ.
+Same key with a different account, scope, or action must be rejected with conflict. Never reuse an old key as authority to alter a decision. Key uniqueness scope and result retention must be clearly defined.
 
-Với một lệnh mới nhưng tài khoản đã có hạn chế tương đương, chính sách có thể trả trạng thái đã áp dụng hoặc bổ sung một căn cứ độc lập. Cần xác định lựa chọn đó thay vì vô tình tạo hàng loạt hạn chế giống nhau khiến việc gỡ bỏ không thể dự đoán.
+For a new command when the account already has an equivalent restriction, policy may return the already-applied status or attach an independent ground. Define that choice explicitly rather than accidentally stacking identical restrictions that make lifting unpredictable.
 
-### 11.2. Sự kiện đến sai thứ tự
+### 11.2. Out-of-order events
 
-Giả sử phiên bản 13 áp dụng hạn chế, phiên bản 14 gỡ bỏ. Nếu consumer nhận sự kiện 14 rồi mới nhận 13, nó không được đưa dữ liệu chiếu quay lại trạng thái cũ.
+Suppose version 13 applies a restriction and version 14 lifts it. If a consumer receives event 14 and then event 13, it must not revert projection data back to the old state.
 
-Nhưng chỉ bỏ qua mọi sự kiện có phiên bản thấp hơn cũng chưa đủ với tất cả thiết kế. Nếu sự kiện chỉ chứa thay đổi từng phần, bỏ qua một phiên bản có thể làm mất một hạn chế độc lập ở phạm vi khác. Cần chọn một hợp đồng rõ:
+Yet ignoring every lower-version event does not suffice for all designs. If events carry partial diffs, skipping a version can drop an independent restriction in another scope. Choose a clear contract:
 
-- Sự kiện chứa snapshot đầy đủ cho phạm vi phiên bản được quản lý; consumer chỉ áp dụng snapshot mới hơn.
-- Hoặc sự kiện là thay đổi từng phần; consumer bảo đảm xử lý đúng thứ tự, phát hiện khoảng trống và tải lại trạng thái khi cần.
+- Events carry full snapshots for the versioned scope; consumers apply only newer snapshots.
+- Or events carry incremental diffs; consumers guarantee ordered processing, detect gaps, and reload state when needed.
 
-Consumer còn cần khử trùng lặp theo event ID và có cách đối soát với nguồn sự thật. Xóa cache, cập nhật chỉ mục và đóng kết nối dài hạn có thể diễn ra bất đồng bộ, nhưng không nên là cơ sở duy nhất của bảo đảm chặn tại giao dịch nhạy cảm.
+Consumers also need event-ID deduplication and reconciliation against the source of truth. Cache invalidation, index updates, and closing long-lived connections can happen asynchronously, yet must never be the sole enforcement guarantee for sensitive transactions.
 
-## 12. Gỡ bỏ hạn chế và khôi phục có kiểm soát
+## 12. Lifting restrictions and controlled recovery
 
-Đề nghị xem xét lại cần một đường xử lý thật sự sử dụng được, nhưng đường này cũng phải có kiểm tra danh tính, quyền xem hồ sơ và kiểm soát spam riêng. Không cho phép người gửi đọc bằng chứng nhạy cảm của tài khoản khác bằng cách đổi `caseId`.
+Reconsideration requests need a genuinely usable processing path, yet that path must also enforce identity checks, case read authorization, and anti-spam controls. Never let submitters read sensitive evidence of another account by changing `caseId`.
 
-Khi có quyết định gỡ bỏ:
+When a lift decision is made:
 
-1. Kiểm tra quyền gỡ hạn chế, phạm vi và phê duyệt cần thiết.
-2. Khóa trạng thái điều khiển và kiểm tra phiên bản hiện tại.
-3. Xác định chính xác hạn chế nào được gỡ; giữ nguyên các hạn chế độc lập còn hiệu lực.
-4. Ghi quyết định mới, cập nhật trạng thái và tăng phiên bản trong cùng giao dịch.
-5. Đồng bộ dữ liệu chiếu, phiên và thông báo theo hợp đồng.
-6. Đánh giá riêng công việc đã giữ lại; không tự chạy lại toàn bộ công việc cũ.
+1. Verify lift authority, scope, and required approvals.
+2. Lock control state and verify current version.
+3. Identify precisely which restriction is lifted; keep other active independent restrictions intact.
+4. Record the new decision, update state, and bump version in the same transaction.
+5. Synchronize projections, sessions, and notifications per contract.
+6. Separately evaluate held jobs; never auto-run all old jobs.
 
-Gỡ hạn chế không có nghĩa khôi phục tất cả role, token hoặc tích hợp từng bị thu hồi. Nếu sự cố liên quan đến chiếm quyền tài khoản, cần đáp ứng điều kiện khôi phục thông tin xác thực. Các quyền khác cũng có thể đã thay đổi trong thời gian hạn chế.
+Lifting a restriction does not mean restoring every previously revoked role, token, or integration. If the incident involved account takeover, credential recovery conditions must be met. Other permissions may also have changed while restricted.
 
-Không phát hành token toàn quyền dựa trên kết quả cũ được cache từ trước hạn chế. Ngược lại, một cache từ chối đã cũ cũng không nên khiến quyết định gỡ bỏ tồn tại trên giấy nhưng không có hiệu lực thực tế.
+Never issue full-privilege tokens based on stale cached results from before the restriction. Conversely, a stale deny cache must not leave a lift decision existing only on paper without practical effect.
 
-Việc người dùng đổi mật khẩu, đổi email, rời tổ chức rồi được mời lại hoặc liên kết nhà cung cấp SSO không tự được coi là quyết định gỡ bỏ. Luồng vòng đời tài khoản cần giữ hoặc đánh giá lại hạn chế theo chính sách đã xác định, không âm thầm reset về `ACTIVE`.
+Changing passwords, changing emails, leaving an organization and being re-invited, or linking an SSO provider must not count as a lift decision. Account lifecycle flows must preserve or re-evaluate restrictions per defined policy rather than silently resetting to `ACTIVE`.
 
-## 13. Đăng ký lại và giới hạn của nhận diện
+## 13. Re-registration and limits of identification
 
-Một hạn chế gắn với account ID cũ không tự chặn một tài khoản mới. Tuy nhiên, chuyển từ hạn chế một tài khoản sang ngăn một người hoặc tổ chức đăng ký lại là một quyết định phạm vi khác, cần tiêu chí nhận diện và bằng chứng phù hợp.
+A restriction tied to an old account ID does not automatically block a new account. Moving from restricting one account to preventing a person or organization from re-registering is a different scope decision requiring appropriate identification criteria and evidence.
 
-Không đồng nhất các tài khoản chỉ vì dùng chung IP hoặc thiết bị. Những tín hiệu này có thể hỗ trợ điều tra, nhưng cũng xuất hiện ở gia đình, doanh nghiệp và mạng công cộng. Việc liên kết sai có thể làm nhiều người hợp lệ bị hạn chế theo dây chuyền.
+Never equate accounts solely because they share an IP or device. Those signals can aid investigation, yet also occur in households, offices, and public networks. False linking can cascade restrictions onto many legitimate people.
 
-Nếu sản phẩm có quy tắc “một lợi ích cho một khách hàng đã xác minh trong một chiến dịch”, cần thực thi invariant đó trên định danh nghiệp vụ phù hợp, thay vì chỉ dựa vào số tài khoản. Khi đó tạo email mới không tự tạo thêm quyền hưởng lợi.
+If a product enforces "one benefit per verified customer per campaign", enforce that invariant on the appropriate business identifier rather than relying on account count. Creating a new email then does not create extra entitlement.
 
-Đổi email không được làm account ID thay đổi. Đồng bộ hoặc cấp lại tài khoản từ SSO cũng không được ghi đè trạng thái điều khiển bằng giá trị mặc định. Việc gộp tài khoản cần đánh giá các hạn chế đang hiệu lực, không chọn trạng thái hoạt động chỉ vì một phía đang `ACTIVE`.
+Changing an email must not change the account ID. Provisioning or syncing accounts from SSO must not overwrite control states with default values. Account merges must evaluate active restrictions rather than picking active status merely because one side is `ACTIVE`.
 
-Xóa tài khoản và lưu dữ liệu phục vụ kiểm soát là các quyết định cần chính sách vòng đời riêng. Không giữ vô hạn toàn bộ dữ liệu chỉ vì hạn chế không tự hết hạn. Đồng thời, đừng để một tác vụ dọn bản ghi vô tình làm mất nguồn trạng thái mà điểm thực thi đang dựa vào. Cần xác định rõ dữ liệu tối thiểu, quyền truy cập và cách xử lý khi định danh được thay đổi hoặc tái sử dụng.
+Account deletion and retaining control-enforcement data are decisions requiring separate lifecycle policies. Do not retain all data indefinitely just because restrictions have no auto-expiry. At the same time, do not let a cleanup job accidentally delete the state source on which enforcement points depend. Explicitly specify minimal data, access rights, and handling when identifiers change or are reused.
 
-## 14. Thông báo, audit và vận hành khi có lỗi
+## 14. Notifications, audits, and operations during failures
 
-### 14.1. Phản hồi cho người dùng
+### 14.1. User-facing responses
 
-API có thể dùng mã lỗi nghiệp vụ ổn định như `ACCOUNT_RESTRICTED` cho thao tác bị cấm, cùng hướng dẫn xem thông báo hoặc đề nghị xem xét lại nếu có. Với một người đã được xác thực nhưng không được phép thực hiện hành động, phản hồi HTTP cần theo hợp đồng phân quyền của API; không giả vờ rằng hết hạn đăng nhập là nguyên nhân của mọi trường hợp hạn chế.
+APIs can use a stable business error code such as `ACCOUNT_RESTRICTED` for prohibited actions, along with instructions for viewing notices or submitting reconsideration requests where available. For an authenticated user lacking permission to perform an action, HTTP responses must follow the API's authorization contract; never pretend expired login caused every restriction.
 
-Không trả toàn bộ bằng chứng, điểm rủi ro, danh tính người báo cáo hoặc chi tiết có thể gây hại cho điều tra. Người dùng vẫn cần biết phạm vi bị ảnh hưởng và bước tiếp theo có thể thực hiện. Không hứa thời gian tự mở lại nếu hạn chế không có thời điểm hết hạn.
+Never return full evidence, risk scores, reporter identities, or details harmful to investigations. Users still need to know the affected scope and possible next steps. Never promise an automatic unlock time if the restriction has no expiration.
 
-Hạn chế không chỉ tồn tại trong giao diện. Tắt JavaScript, gọi HTTP trực tiếp hoặc dùng phiên bản ứng dụng cũ vẫn phải nhận kết quả tương đương tại backend.
+Restrictions do not exist only in the UI. Disabling JavaScript, making direct HTTP calls, or using old app versions must yield equivalent backend outcomes.
 
-### 14.2. Dấu vết quyết định
+### 14.2. Decision trail
 
-Audit nên ghi được ai yêu cầu, ai phê duyệt, ai thực thi, tài khoản và phạm vi đích, lý do, hồ sơ và phiên bản liên quan, thời điểm hiệu lực, phiên bản trước/sau và kết quả. Ghi cả các nỗ lực quản trị bị từ chối quan trọng mà không làm lộ dữ liệu cho người gọi trái quyền.
+Audits should capture who requested, who approved, who executed, target account and scope, reason, linked case and version, effective time, before/after versions, and outcome. Log significant rejected admin attempts too, without leaking data to unauthorized callers.
 
-Dấu vết cần được bảo vệ khỏi sửa hoặc xóa tùy ý bằng quyền truy cập và cơ chế lưu trữ phù hợp. Không gọi một bảng bình thường là bất biến chỉ vì ứng dụng hiện chưa có nút xóa. Hạn chế ghi dữ liệu cá nhân hoặc bí mật vào log; tham chiếu có kiểm soát tới bằng chứng thường phù hợp hơn sao chép toàn bộ nội dung.
+Protect the trail from arbitrary modification or deletion via access controls and suitable storage mechanisms. Never call a regular table immutable merely because the app currently lacks a delete button. Minimize logging personal data or secrets; access-controlled references to evidence usually fit better than copying entire contents.
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-- Thời gian từ commit quyết định đến cập nhật các dữ liệu chiếu và phiên liên quan.
-- Số thao tác bị tiếp nhận trái chính sách sau thời điểm hiệu lực.
-- Số công việc bị giữ lại, đang chưa rõ kết quả hoặc chưa được đối soát.
-- Lỗi xung đột phiên bản, lệnh trùng và lỗi đồng bộ sự kiện.
-- Trường hợp xem xét lại dẫn đến sửa quyết định, phân theo căn cứ đã được xác minh.
-- Trường hợp tài khoản đã được gỡ hạn chế nhưng tiếp tục bị chặn do dữ liệu cũ.
+- Time from decision commit to updating related projections and sessions.
+- Count of operations erroneously accepted post-effective time.
+- Count of held jobs, indeterminate outcomes, or unreconciled items.
+- Version conflicts, duplicate commands, and event sync errors.
+- Reconsideration cases resulting in amended decisions, broken down by verified grounds.
+- Cases where an account was unblocked yet continued being blocked due to stale data.
 
-Không đếm mọi truy cập sau hạn chế là vi phạm: xem thông báo hoặc gửi đề nghị có thể là hoạt động được phép. Cũng không suy ra hiệu quả chống lạm dụng chỉ từ số tài khoản bị hạn chế; cần đối chiếu thiệt hại đã ngăn, sai sót đã xác minh và các đường vòng còn tồn tại.
+Do not count every post-restriction access as a violation: viewing notices or submitting appeals may be permitted activity. Nor infer anti-abuse effectiveness solely from the count of restricted accounts; compare against prevented loss, verified errors, and remaining bypasses.
 
-### 14.3. Khi nguồn trạng thái không hoạt động
+### 14.3. When the state source is down
 
-Không đọc được trạng thái hạn chế không đồng nghĩa tài khoản đang hoạt động bình thường. Với thao tác tạo giá trị có rủi ro cao, có thể tạm từ chối tiếp nhận mới hoặc chuyển sang chờ theo chính sách. Luồng đọc thông báo, đăng xuất hoặc hỗ trợ có thể có hành vi dự phòng khác.
+Inability to read restriction state does not mean the account is operating normally. For high-risk value-creating operations, temporarily reject new acceptance or route to pending per policy. Flows for reading notices, logging out, or support may have different fallback behavior.
 
-Nếu dùng cache cho phép làm dự phòng, phải nêu rõ thời gian và tác động có thể lọt qua. Một bản sao đồng bộ trễ không cung cấp cùng bảo đảm với kiểm tra nhất quán tại nơi tiếp nhận. Cần quan sát và đối soát khi dịch vụ phục hồi, thay vì im lặng coi mọi lần kiểm tra lỗi là cho phép.
+If using a permissive cache as fallback, explicitly state the duration and potential leakage impact. An eventually synced replica does not provide the same guarantee as consistent checks at acceptance. Monitor and reconcile when the service recovers rather than silently treating every failed check as allowed.
 
-## 15. Kiểm thử tình huống tấn công logic
+## 15. Testing logic attack scenarios
 
-### 15.1. Quyền, phạm vi và chuyển trạng thái
+### 15.1. Authorization, scope, and state transitions
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected outcome to verify |
 |---|---|
-| Quản trị viên tổ chức A yêu cầu hạn chế tài khoản trong B | Từ chối, không thay đổi trạng thái hoặc tạo quyết định hiệu lực. |
-| Người có quyền xem hồ sơ gọi lệnh áp dụng | Không mặc nhiên được phép áp dụng. |
-| Người có quyền áp dụng nhưng không có quyền gỡ bỏ gọi lệnh gỡ | Từ chối theo phân quyền. |
-| Client tự gửi `approvedBy` hoặc sửa phạm vi sau khi được duyệt | Không chấp nhận dữ liệu tự khai làm thẩm quyền; yêu cầu phê duyệt đúng nội dung. |
-| Tài khoản bị hạn chế cập nhật hồ sơ với `status = ACTIVE` | Trường điều khiển không bị thay đổi. |
-| Gửi đề nghị xem xét lại, đổi mật khẩu hoặc đăng nhập lại | Không tự gỡ hạn chế. |
-| Gỡ một hạn chế cấp tổ chức khi còn hạn chế cấp nền tảng | Tập khả năng vẫn bị chặn theo hạn chế còn hiệu lực. |
-| Chạy tác vụ hết hạn hoặc dọn dữ liệu | Không tự hết hiệu lực hạn chế vĩnh viễn ngoài chính sách. |
+| Admin of org A requests restricting an account in B | Rejected, no state change or effective decision created. |
+| Case viewer calls apply restriction command | Not implicitly authorized to apply. |
+| User with apply permission but no lift permission calls lift | Rejected per authorization rules. |
+| Client submits `approvedBy` or alters scope post-approval | Self-declared data not accepted as authority; requires approval on exact content. |
+| Restricted account updates profile with `status = ACTIVE` | Control field remains unchanged. |
+| Submit appeal, change password, or log in again | Does not auto-lift restriction. |
+| Lift org-level restriction while platform-level restriction remains | Capabilities remain blocked by active restriction. |
+| Run expiration or cleanup jobs | Never auto-expires permanent restrictions outside policy. |
 
-### 15.2. Token, API và chủ thể đại diện
+### 15.2. Tokens, APIs, and acting representatives
 
-Trước khi áp dụng hạn chế, tạo phiên web, access token, refresh token và thông tin tích hợp thuộc phạm vi thử nghiệm. Sau khi quyết định commit, thử thao tác bị cấm qua từng đường:
+Before applying a restriction, establish a web session, access token, refresh token, and integration credentials in the test scope. After the decision commits, try the prohibited action via every path:
 
-- Token cũ còn thời hạn và token vừa được cấp lại.
-- API chính, API quản trị, SDK và kết nối dài hạn.
-- Tenant khác và tài nguyên ngoài quyền.
-- Luồng tích hợp đại diện cho tài khoản.
-- Phiên chỉ được phép xem thông báo hoặc gửi đề nghị.
+- Old unexpired access tokens and newly refreshed tokens.
+- Primary API, admin API, SDK, and long-lived connections.
+- Different tenants and unauthorized resources.
+- Integration flows acting on behalf of the account.
+- Sessions permitted only to view notices or submit appeals.
 
-Kiểm tra không có operation nghiệp vụ mới được ghi nhận trái chính sách, không chỉ kiểm tra nút bị ẩn hoặc mã phản hồi. Đồng thời xác minh các khả năng hỗ trợ được phép vẫn sử dụng được và không mở rộng thành quyền thao tác đầy đủ.
+Verify no new business operations are recorded violating policy, rather than merely checking hidden buttons or response codes. Also verify permitted support capabilities remain usable without expanding into full operational permissions.
 
-### 15.3. Kiểm thử cạnh tranh có điều phối
+### 15.3. Coordinated concurrency tests
 
-Tạo hai giao dịch thực sự cạnh tranh trên cơ chế lưu trữ cần bảo vệ:
+Create two genuinely competing transactions against the storage mechanism being protected:
 
-1. Giao dịch tiếp nhận phát hành mã giữ điểm khóa điều khiển; giao dịch hạn chế chờ. Khi thao tác commit trước, nó được phân loại là đã tiếp nhận trước hạn chế, và đi theo chính sách công việc đang chờ.
-2. Giao dịch hạn chế giữ điểm khóa rồi commit; thao tác phát hành chờ. Sau khi tiếp tục, thao tác phải nhìn thấy hạn chế và không tạo operation mới.
-3. Hai lệnh áp dụng và gỡ bỏ cùng dùng phiên bản cũ. Không được để cả hai ghi đè nhau mà không có phân xử hoặc xung đột phù hợp.
+1. Promo issuance acceptance holds the control lock; restriction transaction waits. When the operation commits first, it classifies as accepted pre-restriction and follows pending-job policy.
+2. Restriction transaction holds the lock and commits; issuance waits. Upon resuming, issuance observes the restriction and creates no new operation.
+3. Apply and lift commands both use a stale version. Neither may silently overwrite the other without proper arbitration or conflict.
 
-Dùng điểm đồng bộ trong kiểm thử để tái hiện thứ tự; chỉ gửi nhiều request ngẫu nhiên có thể không chạm đúng khoảng cạnh tranh. Kiểm tra trạng thái bền vững, phiên bản, giữ chỗ ngân sách và outbox sau giao dịch.
+Use synchronization points in tests to reproduce exact orderings; sending many random requests may miss the race window. Inspect persistent state, versions, budget reservations, and outbox post-transaction.
 
-### 15.4. Retry, sự kiện và lỗi chưa rõ kết quả
+### 15.4. Retries, events, and unknown failures
 
-- Mất phản hồi sau commit rồi retry cùng `commandId`: chỉ có một quyết định tương ứng và một tập tác động quản trị.
-- Cùng khóa nhưng khác tài khoản hoặc phạm vi: xung đột, không đổi đối tượng của lệnh cũ.
-- Consumer nhận cùng sự kiện nhiều lần: không tạo thêm thông báo hoặc tác động không mong muốn.
-- Nhận snapshot phiên bản mới rồi bản cũ: dữ liệu chiếu không lùi trạng thái.
-- Mất một sự kiện thay đổi từng phần: phát hiện khoảng trống và đồng bộ lại theo hợp đồng.
-- Worker bị dừng sau khi gọi nhà cung cấp nhưng trước khi ghi kết quả: đối soát, không phát hành lại hoặc hoàn ngân sách chỉ vì timeout.
-- Nguồn trạng thái không truy cập được: hành vi dự phòng đúng chính sách, không tự cho phép thao tác rủi ro cao.
-- Gỡ hạn chế trong khi còn công việc bị giữ: không tự chạy lại tất cả, không tiêu thụ hoặc hoàn hạn mức hai lần.
+- Lose response after commit then retry with same `commandId`: at most one corresponding decision and one set of administrative effects.
+- Same key with different account or scope: conflict, old command target unaltered.
+- Consumer receives the same event multiple times: creates no extra notifications or unintended effects.
+- Receive newer snapshot then older one: projection never regresses state.
+- Drop an incremental change event: gap detected and resynchronized per contract.
+- Worker stops after calling provider but before saving result: reconciles, never re-issues or refunds budget solely on timeout.
+- State source unreachable: fallback matches policy, never auto-permits high-risk operations.
+- Lift restriction while held jobs exist: does not auto-run everything, does not consume or refund quota twice.
 
-Các kiểm thử cần nêu invariant quan sát được, chẳng hạn “không có operation mới sau quyết định theo thứ tự commit” hoặc “mỗi operation có tối đa một tác động nghiệp vụ được ghi nhận”, thay vì chỉ xác nhận một hàm kiểm tra trạng thái đã được gọi.
+Tests should state observable invariants, such as "no new operations after decision in commit order" or "each operation has at most one recorded business effect", rather than merely asserting a status-check function ran.
 
-## 16. Bài tập thiết kế
+## 16. Design exercise
 
-Một tài khoản trong tổ chức A bị hạn chế vĩnh viễn lúc giao dịch điều khiển tài khoản commit. Khi đó có ba yêu cầu:
+An account in organization A is permanently restricted at the moment the account-control transaction commits. At that moment three requests exist:
 
-- Operation X đã được tiếp nhận nhưng chưa có worker nhận.
-- Operation Y đã gửi yêu cầu phát hành mã ra nhà cung cấp và đang timeout.
-- Request Z đang chờ điểm khóa điều khiển để được tiếp nhận.
+- Operation X was accepted but no worker has picked it up yet.
+- Operation Y already sent a code-issuance request to the provider and is timing out.
+- Request Z is waiting on the control lock to be accepted.
 
-Hãy mô tả chính sách và các chuyển trạng thái cho từng trường hợp. Thiết kế cần trả lời được:
+Describe the policy and state transitions for each case. Your design should answer:
 
-1. Z có thể tạo operation mới không, và ranh giới nào bảo đảm điều đó?
-2. X bị giữ hay bị hủy; điều kiện nào cho phép hoàn ngân sách giữ chỗ?
-3. Y được đối soát bằng định danh nào; vì sao timeout không đủ để hoàn ngân sách?
-4. Retry cùng idempotency key có tạo thêm mã hoặc công việc không?
-5. Nếu quyết định được gỡ sau đó, X và Y được đánh giá lại thế nào?
-6. Tài khoản vẫn được truy cập đường hỗ trợ nào mà không được cấp lại quyền phát hành?
-7. Nếu tài khoản cũng thuộc tổ chức B, dữ liệu và khóa kiểm soát nào ngăn việc áp dụng sai phạm vi?
-8. Bằng chứng bền vững nào cho phép xác minh toàn bộ các kết quả trên sau một sự cố?
+1. Can Z create a new operation, and which boundary guarantees that?
+2. Is X held or cancelled; which conditions allow refunding reserved budget?
+3. By which identifier is Y reconciled; why is a timeout insufficient to refund budget?
+4. Do retries with the same idempotency key create extra codes or jobs?
+5. If the decision is lifted later, how are X and Y re-evaluated?
+6. Which support paths can the account still access without regaining issuance permissions?
+7. If the account also belongs to organization B, which data and control locks prevent mis-scoping?
+8. Which durable evidence allows verifying all these outcomes after an incident?

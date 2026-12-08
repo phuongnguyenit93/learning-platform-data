@@ -1,84 +1,84 @@
-# Khác biệt giữa replication và backup
+# Differences Between Replication and Backup
 
-Bài học thuộc chương **Sẵn sàng và liên cluster** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Cross-Cluster Availability** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. The content also covers hands-on shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration.
 
-Một hệ thống Elasticsearch cần duy trì khả năng phục vụ khi node hoặc cả cluster gặp sự cố, đồng thời có thể phục hồi dữ liệu khi xảy ra xóa nhầm, lỗi ứng dụng hoặc sự cố hạ tầng. Replication và backup đều tạo ra khả năng khôi phục, nhưng giải quyết những loại rủi ro khác nhau.
+An Elasticsearch system needs to maintain availability when a node or an entire cluster fails, while also being able to recover data after accidental deletions, application bugs, or infrastructure failures. Both replication and backups provide recoverability, but they address different types of risk.
 
-Replication duy trì bản sao dữ liệu gần với trạng thái hiện tại để tiếp tục phục vụ hoặc chuyển đổi sang cluster dự phòng. Backup lưu lại một mốc dữ liệu có thể khôi phục về sau. Nếu chỉ có replication, lỗi logic có thể lan sang bản sao. Nếu chỉ có backup, thời gian phục hồi có thể dài và dữ liệu phát sinh sau lần backup gần nhất có thể bị mất. Hệ thống quan trọng thường cần cả hai.
+Replication maintains a copy of data close to the current state so service can continue or fail over to a standby cluster. Backups store a point-in-time dataset that can be restored later. With replication alone, logical errors can propagate to the replica. With backups alone, recovery time can be long and data generated since the last backup may be lost. Critical systems typically need both.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt replica shard trong một cluster, cross-cluster replication (CCR) và snapshot backup.
-- Giải thích replication lag, RPO và RTO trong một kiến trúc dự phòng.
-- Xác định loại sự cố mà replication có thể xử lý và loại sự cố cần backup.
-- Cấu hình một follower index cơ bản bằng CCR và theo dõi tiến độ đồng bộ.
-- Lập kế hoạch snapshot, retention và kiểm thử restore.
-- Thiết kế failover, failback và quy trình phục hồi mà không tạo hai nguồn ghi đồng thời.
-- Kết hợp replication với backup độc lập để giảm thời gian gián đoạn và nguy cơ mất dữ liệu.
+- Distinguish between intra-cluster replica shards, cross-cluster replication (CCR), and snapshot backups.
+- Explain replication lag, RPO, and RTO in a redundancy architecture.
+- Identify which incident types replication handles and which require backups.
+- Configure a basic follower index using CCR and monitor synchronization progress.
+- Plan snapshots, retention, and restore testing.
+- Design failover, failback, and recovery procedures without creating two simultaneous write sources.
+- Combine replication with independent backups to reduce downtime and data loss risk.
 
-## 1. Replication và backup giải quyết vấn đề gì?
+## 1. What problems do replication and backup solve?
 
 ### 1.1. Replication
 
-Replication là quá trình duy trì một hoặc nhiều bản sao dữ liệu từ một nguồn. Trong Elasticsearch có hai khái niệm cần phân biệt:
+Replication is the process of maintaining one or more copies of data from a source. In Elasticsearch, two concepts must be distinguished:
 
-- **Replica shard trong cùng cluster:** mỗi primary shard có thể có một hoặc nhiều replica shard. Replica thường được đặt trên node khác để tăng khả năng chịu lỗi node và hỗ trợ tải đọc.
-- **Cross-cluster replication (CCR):** một follower index ở cluster đích liên tục nhận các thao tác đã được lập chỉ mục từ leader index ở cluster nguồn. CCR thường được dùng để dự phòng ở một cluster hoặc khu vực khác, phục vụ truy vấn gần nguồn, hoặc chuẩn bị failover.
+- **Intra-cluster replica shards:** each primary shard can have one or more replica shards. Replicas are typically placed on different nodes to increase node fault tolerance and support read load.
+- **Cross-cluster replication (CCR):** a follower index on a target cluster continuously pulls indexed operations from a leader index on a source cluster. CCR is commonly used for standby redundancy in another cluster or region, serving local reads, or preparing for failover.
 
-Replica shard trong cùng cluster giúp cluster chịu được một số lỗi node. Nó không bảo vệ trước sự cố làm mất toàn bộ cluster, vùng triển khai hoặc tài khoản quản trị của cluster.
+Intra-cluster replica shards help a cluster survive certain node failures. They do not protect against failures that take out the entire cluster, deployment region, or cluster administrative credentials.
 
-CCR mở rộng bản sao sang cluster độc lập hơn. Khi leader cluster không còn khả dụng, follower có thể được chuyển thành index có thể ghi và dùng để tiếp tục dịch vụ sau khi hoàn thành quy trình failover. Trong thời gian còn theo dõi leader, follower index được quản lý theo chế độ read-only và không phải nơi để ứng dụng ghi trực tiếp.
+CCR extends copies to a more independent cluster. When the leader cluster becomes unavailable, the follower can be converted into a writable index and used to continue service after completing the failover procedure. While still following the leader, the follower index is managed in read-only mode and is not meant for direct application writes.
 
-Replication thường là bất đồng bộ. Follower có thể chậm hơn leader một khoảng thời gian do độ trễ mạng, tải indexing, tốc độ xử lý shard hoặc lỗi kết nối. Khoảng chênh lệch này gọi là replication lag.
+Replication is typically asynchronous. The follower may lag behind the leader by some interval due to network latency, indexing load, shard processing throughput, or connectivity errors. This gap is called replication lag.
 
 ### 1.2. Backup
 
-Backup là bản lưu dữ liệu tại một thời điểm, được giữ trong một repository để có thể restore khi cần. Với Elasticsearch, cơ chế backup tiêu chuẩn là snapshot.
+A backup is a point-in-time copy of data stored in a repository so it can be restored when needed. In Elasticsearch, the standard backup mechanism is snapshots.
 
-Snapshot lưu dữ liệu index và metadata cần thiết cho việc phục hồi. Tùy cấu hình snapshot, có thể bao gồm global cluster state và feature state. Snapshot repository thường nằm trên filesystem dùng chung hoặc object storage, độc lập với thư mục dữ liệu của node Elasticsearch.
+Snapshots store index data and metadata needed for recovery. Depending on snapshot configuration, they can also include global cluster state and feature states. Snapshot repositories typically reside on a shared filesystem or object storage, independent of Elasticsearch node data directories.
 
-Snapshot có thể được giữ qua nhiều mốc thời gian. Khi dữ liệu bị xóa nhầm hoặc ghi sai, người vận hành có thể chọn snapshot trước thời điểm xảy ra lỗi để phục hồi. Đây là điểm khác biệt quan trọng so với replication đang liên tục chuyển các thay đổi mới sang bản sao.
+Snapshots can be retained across multiple points in time. When data is accidentally deleted or corrupted, operators can select a snapshot from before the error occurred to restore. This is a crucial difference from replication, which continuously forwards new changes to the replica.
 
-Backup cũng có giới hạn. Snapshot gần nhất có thể cách thời điểm sự cố một khoảng thời gian; restore cần tài nguyên, dung lượng và thời gian. Snapshot chưa được kiểm thử restore không chứng minh rằng tổ chức có thể phục hồi trong RTO đã cam kết.
+Backups also have limitations. The latest snapshot may lag behind the outage timestamp by some interval; restoring requires resources, storage capacity, and time. An untested snapshot does not prove an organization can recover within its committed RTO.
 
-### 1.3. Bảng so sánh
+### 1.3. Comparison table
 
-| Tiêu chí | Replica shard | CCR | Snapshot backup |
+| Criterion | Replica shard | CCR | Snapshot backup |
 |---|---|---|---|
-| Phạm vi | Node trong cùng cluster | Hai cluster độc lập | Repository backup |
-| Mục đích chính | Chịu lỗi node, tăng khả năng đọc | Dự phòng cluster, giảm thời gian failover | Phục hồi về một mốc dữ liệu |
-| Cách cập nhật | Đồng bộ theo hoạt động shard trong cluster | Liên tục sao chép thao tác từ leader sang follower | Chụp theo lịch hoặc theo yêu cầu |
-| Độ trễ dữ liệu | Theo cơ chế replication nội cluster | Có replication lag | Phụ thuộc lịch snapshot |
-| Xóa nhầm hoặc ghi sai | Có thể xuất hiện trên mọi shard copy | Thường được chuyển tiếp sang follower | Có thể restore snapshot trước sự cố |
-| Phục hồi | Cluster tự phân bổ shard copy | Cần chuyển follower thành index độc lập khi failover | Cần restore index hoặc feature state |
-| Lưu giữ nhiều mốc lịch sử | Không | Không phải mục tiêu chính | Có retention theo chính sách |
-| Phụ thuộc hạ tầng | Node và disk của cluster | Network, hai cluster và cấu hình remote | Repository, credential và quy trình restore |
+| Scope | Nodes within the same cluster | Two independent clusters | Backup repository |
+| Primary purpose | Node fault tolerance, scale read capacity | Cluster standby, reduce failover time | Restore to a point in time |
+| Update mechanism | Synchronized via intra-cluster shard operations | Continuously replicates operations from leader to follower | Captured on schedule or on demand |
+| Data latency | Follows intra-cluster replication mechanics | Has replication lag | Depends on snapshot schedule |
+| Accidental deletion or bad writes | Can appear on every shard copy | Typically forwarded to follower | Can restore a pre-incident snapshot |
+| Recovery | Cluster reallocates shard copies automatically | Requires converting follower to standalone index on failover | Requires restoring indices or feature states |
+| Retaining multiple historical points | No | Not its primary goal | Policy-based retention |
+| Infrastructure dependencies | Cluster nodes and disks | Network, two clusters, and remote configuration | Repository, credentials, and restore procedures |
 
-Không nên dùng một cột duy nhất để đánh giá mức bảo vệ dữ liệu. Một thiết kế có thể cần replica để chịu lỗi node, CCR để chuyển đổi cluster và snapshot để phục hồi dữ liệu lịch sử.
+Never rely on a single column to evaluate data protection. A design may need replicas for node fault tolerance, CCR for cluster failover, and snapshots for historical data recovery.
 
-## 2. Các loại sự cố và cơ chế phù hợp
+## 2. Failure types and appropriate mechanisms
 
-| Sự cố | Replica shard | CCR | Snapshot backup |
+| Failure | Replica shard | CCR | Snapshot backup |
 |---|---|---|---|
-| Một data node bị dừng | Có thể tiếp tục phục vụ nếu shard copy còn hoạt động | Không trực tiếp thay thế việc phục hồi node trong cluster nguồn | Có thể phục hồi nếu cần dựng lại dữ liệu |
-| Mất toàn bộ cluster nguồn | Không đủ nếu mọi node cùng failure domain | Follower có thể được promote nếu dữ liệu đã theo kịp | Dựng cluster mới và restore |
-| Mất cả vùng triển khai | Không đủ nếu replica cùng vùng | Có thể tiếp tục ở vùng khác nếu follower độc lập | Có thể restore ở vùng khác nếu repository còn truy cập |
-| Người dùng xóa nhầm index hoặc document | Xóa có thể lan tới replica | Thao tác xóa có thể được replicate | Restore từ snapshot trước thời điểm xóa |
-| Ứng dụng ghi dữ liệu sai | Dữ liệu sai có thể được nhân bản | Dữ liệu sai có thể được nhân bản | Có thể quay lại snapshot trước khi dữ liệu sai được ghi |
-| Credential hoặc role bị thay đổi sai | Không phải cơ chế lưu lịch sử cấu hình | Không tự động thay thế backup cấu hình | Có thể phục hồi feature state hoặc cấu hình nếu snapshot đã lưu |
-| Repository backup bị xóa | Không ảnh hưởng trực tiếp | Không ảnh hưởng trực tiếp | Backup có thể không còn khả dụng |
+| One data node stops | Can keep serving if shard copies remain active | Does not directly replace node recovery in source cluster | Can recover if data must be rebuilt |
+| Entire source cluster lost | Insufficient if all nodes share a failure domain | Follower can be promoted if data is caught up | Build new cluster and restore |
+| Entire deployment region lost | Insufficient if replicas are in the same region | Can continue in another region if follower is independent | Can restore in another region if repository remains accessible |
+| User accidentally deletes index or documents | Deletions can propagate to replicas | Deletions can be replicated | Restore from pre-deletion snapshot |
+| Application writes corrupted data | Bad data can be replicated | Bad data can be replicated | Can revert to snapshot before bad data was written |
+| Credentials or roles misconfigured | Not a configuration history mechanism | Does not automatically replace configuration backup | Can recover feature states or config if snapshots saved them |
+| Backup repository deleted | Not directly affected | Not directly affected | Backups may become unavailable |
 
-Replication bảo vệ tính sẵn sàng khi bản sao còn hoạt động. Backup bảo vệ khả năng quay về trạng thái trước đó. Cần đặt bản sao và backup trong các failure domain khác nhau để tránh một sự cố duy nhất làm mất tất cả.
+Replication protects availability while copies remain functional. Backups protect the ability to revert to an earlier state. Place replicas and backups in separate failure domains so a single incident cannot destroy everything.
 
-## 3. Replication trong Elasticsearch
+## 3. Replication in Elasticsearch
 
-### 3.1. Replica shard trong cùng cluster
+### 3.1. Intra-cluster replica shards
 
-Một index có primary shard và số replica được xác định bởi `index.number_of_replicas`.
+An index has primary shards and a replica count controlled by `index.number_of_replicas`.
 
-Ví dụ tạo index có ba primary shard và một replica:
+Example creating an index with three primary shards and one replica:
 
 ```http
 PUT /orders
@@ -97,22 +97,22 @@ PUT /orders
 }
 ```
 
-Mỗi replica shard là một bản sao của primary shard tương ứng. Elasticsearch không đặt primary và replica của cùng một shard trên cùng node. Khi node chứa primary gặp sự cố, một replica phù hợp có thể được promote thành primary.
+Each replica shard is a copy of its corresponding primary shard. Elasticsearch never places a primary and replica of the same shard on the same node. When a node hosting a primary fails, an eligible replica can be promoted to primary.
 
-Kiểm tra shard allocation:
+Inspect shard allocation:
 
 ```http
 GET /_cat/shards/orders?v
 GET /_cluster/health/orders
 ```
 
-Nếu cluster chỉ có một node và index yêu cầu một replica, replica không thể được phân bổ cùng node với primary. Index có thể ở trạng thái yellow dù primary vẫn phục vụ. Muốn có khả năng chịu lỗi node, cần topology có đủ node và quy tắc phân bổ phù hợp.
+If a cluster has only one node and an index requests one replica, the replica cannot be allocated onto the same node as the primary. The index can stay yellow even while the primary continues serving. To achieve node fault tolerance, the topology needs enough nodes and appropriate allocation rules.
 
-Replica shard không phải một bản backup độc lập. Nếu ứng dụng xóa nhầm document, thao tác xóa được xử lý như thay đổi dữ liệu và các shard copy sẽ hội tụ về trạng thái mới. Replica không cung cấp lịch sử để quay lại trước thao tác xóa.
+Replica shards are not an independent backup. If an application accidentally deletes a document, the deletion is processed as a data mutation and shard copies converge to the new state. Replicas do not provide history to roll back prior to the deletion.
 
 ### 3.2. Cross-cluster replication (CCR)
 
-CCR tạo quan hệ một chiều từ leader index ở cluster nguồn đến follower index ở cluster đích.
+CCR establishes a unidirectional relationship from a leader index on the source cluster to a follower index on the target cluster.
 
 ```mermaid
 flowchart LR
@@ -122,20 +122,20 @@ flowchart LR
     E["Snapshot repository"] -.->|"independent backup"| F["Restore when needed"]
 ```
 
-Leader tiếp tục nhận ghi. Follower đọc các thao tác từ leader và áp dụng chúng theo thứ tự cần thiết. Ứng dụng có thể truy vấn follower để phục vụ workload đọc, nhưng không ghi trực tiếp vào follower trong khi nó còn ở trạng thái following.
+The leader continues accepting writes. The follower reads operations from the leader and applies them in the required order. Applications can query the follower for read workloads, but cannot write directly to the follower while it remains in the following state.
 
-CCR có thể hữu ích trong các tình huống:
+CCR is useful in scenarios such as:
 
-- Duy trì bản sao ở một khu vực khác để chuẩn bị disaster recovery.
-- Phục vụ truy vấn ở khu vực gần người dùng hơn.
-- Tách tải đọc báo cáo khỏi cluster leader.
-- Chuẩn bị chuyển đổi cluster trong bảo trì hoặc sự cố.
+- Maintaining a copy in another region in preparation for disaster recovery.
+- Serving queries in a region closer to users.
+- Offloading reporting read traffic from the leader cluster.
+- Preparing cluster switches during maintenance or outages.
 
-CCR không tự động đồng bộ mọi thành phần cấp cluster. Template, ingest pipeline, ILM policy, user, role, cluster settings, plugin, certificate và cấu hình ứng dụng cần được quản lý hoặc triển khai riêng. Hãy lập danh sách dependency để follower có thể tiếp tục phục vụ sau khi được promote.
+CCR does not automatically synchronize all cluster-level components. Templates, ingest pipelines, ILM policies, users, roles, cluster settings, plugins, certificates, and application configurations must be managed or deployed separately. Maintain a dependency checklist so the follower can serve immediately once promoted.
 
-### 3.3. Chuẩn bị kết nối remote cluster
+### 3.3. Preparing the remote cluster connection
 
-Cluster follower cần khai báo cluster leader như một remote cluster. Ví dụ dưới đây dùng chế độ seed với địa chỉ transport của các node phù hợp:
+The follower cluster must declare the leader cluster as a remote cluster. The example below uses seed mode with transport addresses of eligible nodes:
 
 ```http
 PUT /_cluster/settings
@@ -149,19 +149,19 @@ PUT /_cluster/settings
 }
 ```
 
-Tên `production` là alias remote cluster được dùng trong các API CCR. Địa chỉ và cổng phải truy cập được từ các node follower theo topology mạng, TLS và chính sách bảo mật của hệ thống.
+`production` is the remote cluster alias used in CCR APIs. Addresses and ports must be reachable from follower nodes according to the system's network topology, TLS, and security policies.
 
-Kiểm tra remote cluster:
+Verify the remote cluster:
 
 ```http
 GET /_remote/info
 ```
 
-Xác minh kết nối đã được thiết lập, trạng thái kết nối và thông tin remote cluster trước khi tạo follower. Nếu kết nối không ổn định, follower có thể bị trễ hoặc liên tục retry.
+Verify that the connection is established, check connection status, and confirm remote cluster details before creating followers. If the connection is unstable, the follower may fall behind or retry continuously.
 
-### 3.4. Tạo follower index
+### 3.4. Creating a follower index
 
-Follower index cần có cấu hình tương thích với leader, bao gồm số primary shard và mapping phù hợp. Ví dụ leader có index `orders` với ba primary shard. Tạo index follower tương ứng:
+The follower index needs configuration compatible with the leader, including matching primary shard count and appropriate mappings. Suppose the leader has an `orders` index with three primary shards. Create the corresponding follower index:
 
 ```http
 PUT /orders-follower
@@ -180,7 +180,7 @@ PUT /orders-follower
 }
 ```
 
-Sau đó bắt đầu follow:
+Then start following:
 
 ```http
 PUT /orders-follower/_ccr/follow
@@ -190,9 +190,9 @@ PUT /orders-follower/_ccr/follow
 }
 ```
 
-Follower index phải được tạo và cấu hình theo yêu cầu của CCR trên phiên bản Elasticsearch đang sử dụng. Không ghi document trực tiếp vào follower trong khi nó đang follow leader.
+The follower index must be created and configured according to CCR requirements in your Elasticsearch version. Never write documents directly to the follower while it is following the leader.
 
-Kiểm tra trạng thái và thống kê:
+Inspect status and statistics:
 
 ```http
 GET /orders-follower/_ccr/stats
@@ -200,13 +200,13 @@ GET /_remote/info
 GET /_cluster/health/orders-follower
 ```
 
-Theo dõi các chỉ số liên quan đến checkpoint của leader và follower, số operation đang chờ, lỗi đọc/ghi và thời gian xử lý. Một follower có trạng thái index green nhưng vẫn có thể bị trễ so với leader; cần xem replication lag thay vì chỉ dựa vào cluster health.
+Monitor metrics related to leader and follower checkpoints, pending operations, read/write errors, and processing times. A follower with a green index status can still lag behind the leader; inspect replication lag instead of relying solely on cluster health.
 
-### 3.5. Auto-follow index mới
+### 3.5. Auto-following new indices
 
-Khi leader liên tục tạo index mới theo rollover, có thể dùng auto-follow pattern để follower tự theo dõi các index phù hợp. Điều này thường hữu ích với index theo ngày hoặc data stream có backing index thay đổi liên tục.
+When the leader continuously creates new indices via rollover, you can use an auto-follow pattern so the follower automatically tracks matching indices. This is typically helpful for daily indices or data streams with continuously changing backing indices.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /_ccr/auto_follow/orders-pattern
@@ -216,65 +216,65 @@ PUT /_ccr/auto_follow/orders-pattern
 }
 ```
 
-Auto-follow giúp tránh phải tạo follow request thủ công cho từng index mới. Tuy nhiên, cần kiểm tra pattern để không sao chép nhầm index ngoài phạm vi ứng dụng. Cấu hình mapping, template, alias và lifecycle ở cluster follower vẫn cần được thiết kế phù hợp.
+Auto-follow avoids manually issuing follow requests for each new index. However, validate patterns so you do not accidentally replicate indices outside the application's scope. Mappings, templates, aliases, and lifecycle settings on the follower cluster still require proper design.
 
-## 4. Replication lag và khả năng mất dữ liệu
+## 4. Replication lag and data loss risk
 
-### 4.1. Vì sao follower bị trễ?
+### 4.1. Why does a follower lag behind?
 
-Follower có thể chậm hơn leader vì:
+A follower can fall behind the leader due to:
 
-- Băng thông hoặc độ trễ giữa hai cluster.
-- Leader có tốc độ ghi cao hơn khả năng follower xử lý.
-- CPU, disk I/O hoặc heap của follower bị quá tải.
-- Shard allocation hoặc recovery đang diễn ra.
-- Remote cluster mất kết nối hoặc có lỗi xác thực.
-- Batch replication và lịch polling chưa theo kịp workload.
+- Bandwidth or latency between the two clusters.
+- Leader write rates exceeding follower processing capacity.
+- Saturated CPU, disk I/O, or heap on the follower.
+- Ongoing shard allocation or recovery.
+- Remote cluster disconnects or authentication failures.
+- Replication batching and polling schedules unable to keep pace with workload.
 
-Khi replication lag tăng, follower có thể vẫn trả kết quả tìm kiếm hợp lệ nhưng kết quả chưa bao gồm những thao tác mới nhất từ leader.
+When replication lag grows, the follower can still return valid search results, but those results will omit the latest operations from the leader.
 
-### 4.2. Đo lag và cảnh báo
+### 4.2. Measuring lag and alerting
 
-Theo dõi CCR stats định kỳ:
+Monitor CCR stats regularly:
 
 ```http
 GET /orders-follower/_ccr/stats
 ```
 
-Cần quan sát checkpoint của leader và follower, thời gian từ lần đọc gần nhất, lỗi follow task, số request retry và mức sử dụng tài nguyên trên cả hai cluster. Tên trường chi tiết có thể thay đổi theo phiên bản, vì vậy nên đối chiếu response với tài liệu của phiên bản triển khai.
+Watch leader and follower checkpoints, time since last read, follow task errors, retry counts, and resource utilization on both clusters. Exact field names can vary by version, so cross-check responses against your deployed version's documentation.
 
-Một cách diễn giải đơn giản:
+A simple interpretation:
 
 ```text
 checkpoint_gap = leader_global_checkpoint - follower_global_checkpoint
 ```
 
-Checkpoint gap lớn kéo dài là dấu hiệu follower chưa theo kịp leader. Đây là chỉ số theo số operation, không phải thời gian trực tiếp. Cần kết hợp timestamp, tốc độ ghi và thời gian đồng bộ để ước lượng độ trễ theo giây hoặc phút.
+A persistently large checkpoint gap signals the follower is failing to keep up with the leader. This metric counts operations rather than direct time. Combine timestamps, write rates, and sync durations to estimate lag in seconds or minutes.
 
-Thiết lập cảnh báo theo:
+Set alerts for:
 
-- Replication lag vượt ngưỡng RPO.
-- Follow task có lỗi liên tục.
-- Remote cluster mất kết nối.
-- Follower disk hoặc CPU gần giới hạn.
-- Follower không thể phân bổ shard.
-- Khoảng cách checkpoint tăng liên tục thay vì giảm về mức ổn định.
+- Replication lag exceeding RPO thresholds.
+- Persistent follow task errors.
+- Remote cluster disconnection.
+- Follower disk or CPU nearing capacity limits.
+- Follower unable to allocate shards.
+- Continuously growing checkpoint gap rather than converging to a steady level.
 
-### 4.3. RPO của CCR
+### 4.3. CCR RPO
 
-RPO (Recovery Point Objective) là lượng dữ liệu tối đa tổ chức chấp nhận mất khi xảy ra sự cố.
+RPO (Recovery Point Objective) is the maximum amount of data an organization is willing to lose during an outage.
 
-Với CCR bất đồng bộ, RPO thực tế phụ thuộc vào replication lag tại thời điểm leader ngừng hoạt động. Nếu follower đã theo kịp leader trước khi failover, phần dữ liệu chưa sao chép sẽ nhỏ. Nếu follower chậm 90 giây, các thao tác trong khoảng đó có thể chưa hiện diện ở follower.
+With asynchronous CCR, actual RPO depends on replication lag at the moment the leader stops operating. If the follower had caught up with the leader prior to failover, unreplicated data is minimal. If the follower lagged by 90 seconds, operations from that window may be absent on the follower.
 
-Không nên tuyên bố CCR có RPO bằng 0 nếu chưa có cơ chế xác nhận follower đã nhận và áp dụng mọi thao tác cần thiết trước khi xác nhận giao dịch với người dùng. Hãy đo lag trong điều kiện tải cao và đặt ngưỡng vận hành dựa trên số liệu thực tế.
+Do not claim a zero RPO for CCR without a mechanism confirming the follower has received and applied all required operations before acknowledging transactions to users. Measure lag under heavy load and set operational thresholds based on real metrics.
 
-## 5. Backup bằng snapshot
+## 5. Backups with snapshots
 
 ### 5.1. Snapshot repository
 
-Elasticsearch dùng snapshot repository để lưu snapshot. Repository có thể đặt trên filesystem được chia sẻ hoặc object storage thông qua repository plugin phù hợp.
+Elasticsearch uses snapshot repositories to store snapshots. A repository can sit on a shared filesystem or object storage through an appropriate repository plugin.
 
-Đăng ký filesystem repository là ví dụ đơn giản:
+Registering a filesystem repository is a simple example:
 
 ```http
 PUT /_snapshot/dr_repo
@@ -286,13 +286,13 @@ PUT /_snapshot/dr_repo
 }
 ```
 
-Đường dẫn phải được khai báo trong `path.repo` trên các node cần truy cập và filesystem phải được mount đúng cách. Với object storage, dùng plugin, quyền truy cập và credential phù hợp với môi trường.
+The path must be declared in `path.repo` on nodes requiring access, and the filesystem must be properly mounted. For object storage, use plugins, permissions, and credentials suited to your environment.
 
-Nếu nhiều cluster cùng truy cập một repository, chỉ một cluster được phép ghi vào repository tại một thời điểm. Cluster khác nên đăng ký repository ở chế độ read-only. Không sao chép, đổi tên hoặc xóa thủ công các file nội bộ của repository.
+If multiple clusters access the same repository, only one cluster may write to the repository at a time. Other clusters should register the repository in read-only mode. Never manually copy, rename, or delete internal repository files.
 
-### 5.2. Tạo snapshot
+### 5.2. Creating snapshots
 
-Ví dụ snapshot dữ liệu đơn hàng, không bao gồm global cluster state và feature state:
+Example snapshot of order data, excluding global cluster state and feature states:
 
 ```http
 PUT /_snapshot/dr_repo/orders-20261129
@@ -303,20 +303,20 @@ PUT /_snapshot/dr_repo/orders-20261129
 }
 ```
 
-Kiểm tra snapshot:
+Inspect snapshots:
 
 ```http
 GET /_snapshot/dr_repo/orders-20261129
 GET /_snapshot/dr_repo/_all
 ```
 
-Snapshot được lưu theo cơ chế incremental ở cấp segment. Các snapshot sau có thể tái sử dụng segment đã tồn tại trong repository; dung lượng mới chủ yếu phát sinh từ segment mới hoặc segment được tạo lại qua merge. Vì vậy, không nên ước lượng dung lượng repository bằng cách nhân dung lượng index với số snapshot.
+Snapshots are stored incrementally at the segment level. Subsequent snapshots reuse segments already present in the repository; new storage consumption primarily comes from new segments or segments rewritten via merges. Thus, do not estimate repository size by multiplying index size by snapshot count.
 
-### 5.3. Lập lịch snapshot và retention
+### 5.3. Scheduling snapshots and retention
 
-Snapshot Lifecycle Management (SLM) có thể tự động tạo snapshot và xóa snapshot hết hạn theo chính sách.
+Snapshot Lifecycle Management (SLM) automates snapshot creation and expired snapshot deletion per policy.
 
-Ví dụ snapshot mỗi ngày và giữ theo thời gian:
+Example daily snapshot with time-based retention:
 
 ```http
 PUT /_slm/policy/orders-daily
@@ -337,13 +337,13 @@ PUT /_slm/policy/orders-daily
 }
 ```
 
-Retention cần phản ánh yêu cầu khôi phục, thời gian lưu trữ và khả năng chịu mất dữ liệu. Nếu snapshot chạy mỗi ngày, RPO dựa trên snapshot có thể gần một ngày hoặc lớn hơn nếu lịch chạy thất bại. Với index quan trọng, có thể cần lịch snapshot thường xuyên hơn hoặc kết hợp CCR.
+Retention must reflect recovery requirements, archive duration, and data loss tolerance. If snapshots run daily, snapshot-based RPO can be nearly a day—or longer if scheduled runs fail. For critical indices, schedule snapshots more frequently or combine with CCR.
 
-Backup repository cần có failure domain riêng. Nếu snapshot và cluster production cùng nằm trên một hệ thống lưu trữ hoặc cùng credential có quyền xóa, một sự cố hoặc hành vi độc hại có thể làm mất cả dữ liệu live lẫn backup. Nên cân nhắc quyền ghi tách biệt, credential giới hạn, versioning hoặc immutability của object storage theo chính sách tổ chức.
+The backup repository needs its own failure domain. If snapshots and the production cluster share the same storage system or delete-capable credentials, a single failure or malicious act can wipe out both live data and backups. Consider separate write permissions, restricted credentials, versioning, or object storage immutability per organizational policy.
 
-### 5.4. Kiểm thử restore
+### 5.4. Testing restores
 
-Một snapshot có trạng thái thành công vẫn cần được thử restore. Có thể restore index vào tên khác để xác minh dữ liệu mà không thay thế index đang chạy:
+A snapshot showing a successful status still requires restore verification. You can restore indices under a different name to validate data without replacing live indices:
 
 ```http
 POST /_snapshot/dr_repo/orders-20261129/_restore
@@ -356,7 +356,7 @@ POST /_snapshot/dr_repo/orders-20261129/_restore
 }
 ```
 
-Sau restore, kiểm tra:
+After restoring, inspect:
 
 ```http
 GET /_cat/indices/restore-orders-*?v
@@ -365,40 +365,40 @@ GET /restore-orders-000001/_mapping
 GET /_cluster/health
 ```
 
-Thử các truy vấn nghiệp vụ đại diện, so sánh document count và xác minh alias, template, pipeline hoặc cấu hình phụ thuộc. Đo thời gian restore và thời gian replica recovery để tính RTO thực tế.
+Run representative business queries, compare document counts, and verify aliases, templates, pipelines, or dependent configurations. Measure restore duration and replica recovery time to calculate realistic RTO.
 
-## 6. Failover từ leader sang follower
+## 6. Failover from leader to follower
 
-Failover là quá trình chuyển dịch vụ từ cluster leader sang follower khi leader không thể tiếp tục phục vụ hoặc khi có kế hoạch chuyển vùng.
+Failover is the process of shifting service from the leader cluster to the follower when the leader can no longer serve or during a planned region switch.
 
-### 6.1. Chuẩn bị trước sự cố
+### 6.1. Pre-incident preparation
 
-Một cluster follower chỉ hữu ích nếu có thể vận hành độc lập. Cần chuẩn bị:
+A follower cluster is only useful if it can operate independently. Prepare:
 
-- CCR đang hoạt động và lag nằm trong giới hạn RPO.
-- Đủ dung lượng, node và replica trong follower cluster.
-- Template, pipeline, ILM policy, alias và các cấu hình cluster đã được triển khai.
-- Tài khoản, role, API key, certificate và secret cần thiết.
-- DNS, load balancer hoặc service discovery có thể chuyển traffic.
-- Quy trình ngăn ứng dụng tiếp tục ghi vào leader cũ.
-- Bài diễn tập promote follower và failback đã được thực hiện.
+- CCR running with lag within RPO limits.
+- Sufficient storage, nodes, and replicas in the follower cluster.
+- Templates, pipelines, ILM policies, aliases, and cluster configurations already deployed.
+- Required accounts, roles, API keys, certificates, and secrets.
+- DNS, load balancers, or service discovery able to shift traffic.
+- Procedures to prevent applications from continuing to write to the old leader.
+- Executed drills for follower promotion and failback.
 
-Đừng chờ tới khi leader hỏng mới kiểm tra follower. Một follower chưa được theo dõi hoặc thiếu cấu hình phụ thuộc có thể không đủ điều kiện tiếp quản.
+Do not wait until the leader fails to inspect the follower. An unmonitored follower or one missing dependent configs may be unfit to take over.
 
-### 6.2. Failover có kế hoạch
+### 6.2. Planned failover
 
-Với một lần chuyển vùng có kế hoạch, có thể thực hiện theo thứ tự:
+For a planned region switch, execute in order:
 
-1. Thông báo cửa sổ chuyển đổi và giảm hoặc tạm dừng ghi vào leader.
-2. Xác nhận follower đã theo kịp checkpoint cần thiết.
-3. Chặn các writer còn lại để tránh phát sinh dữ liệu mới trên leader.
-4. Pause follow trên follower.
-5. Đóng follower index và gọi unfollow theo quy trình CCR.
-6. Mở lại index như một index độc lập.
-7. Chuyển ứng dụng sang cluster mới và kiểm tra đọc/ghi.
-8. Theo dõi lỗi, latency, indexing và sức khỏe cluster sau chuyển đổi.
+1. Announce the cutover window and throttle or pause writes to the leader.
+2. Confirm the follower has caught up to the required checkpoint.
+3. Block remaining writers to avoid generating new data on the leader.
+4. Pause follow on the follower.
+5. Close the follower index and call unfollow per the CCR procedure.
+6. Reopen the index as a standalone index.
+7. Switch applications to the new cluster and verify reads/writes.
+8. Monitor errors, latency, indexing, and cluster health after cutover.
 
-Ví dụ API chuyển follower thành index độc lập:
+Example APIs to convert a follower into a standalone index:
 
 ```http
 POST /orders-follower/_ccr/pause_follow
@@ -407,107 +407,107 @@ POST /orders-follower/_ccr/unfollow
 POST /orders-follower/_open
 ```
 
-Các bước phải được thực hiện tuần tự. Unfollow yêu cầu index follower ở trạng thái đóng. Hãy kiểm tra response của từng thao tác và trạng thái index trước khi chuyển traffic. Không chạy đồng thời các request này.
+Steps must run sequentially. Unfollow requires the follower index to be closed. Verify each operation's response and index state before switching traffic. Do not run these requests concurrently.
 
-### 6.3. Failover khẩn cấp
+### 6.3. Emergency failover
 
-Khi leader đã mất kết nối, có thể không còn khả năng xác nhận follower đã nhận mọi thao tác cuối cùng. Đội vận hành cần:
+When the leader has lost connectivity, you may no longer be able to verify whether the follower received all final operations. Operations teams should:
 
-1. Xác nhận leader thực sự không thể tiếp tục ghi hoặc cô lập nó khỏi ứng dụng.
-2. Kiểm tra checkpoint và replication lag cuối cùng mà follower ghi nhận.
-3. Thông báo rõ thời điểm dữ liệu cuối cùng đã được replicate và RPO ước tính.
-4. Pause follow, close, unfollow và open follower theo trình tự.
-5. Chuyển traffic sang follower sau khi kiểm tra quyền, index và dependency.
-6. Ghi nhận các giao dịch có thể bị thiếu để đối soát với nguồn dữ liệu nghiệp vụ.
+1. Confirm the leader truly cannot continue accepting writes or isolate it from applications.
+2. Inspect the last checkpoint and replication lag recorded by the follower.
+3. Clearly communicate the timestamp of the last replicated data and estimated RPO.
+4. Pause follow, close, unfollow, and open the follower sequentially.
+5. Switch traffic to the follower after verifying permissions, indices, and dependencies.
+6. Log potentially missing transactions for reconciliation against business data sources.
 
-Nếu leader chỉ bị phân vùng mạng mà vẫn nhận ghi, promote follower có thể tạo hai cluster cùng nhận write. Đây là tình huống split-brain ở cấp ứng dụng. Cần có cơ chế fencing hoặc quyết định rõ cluster nào là nguồn ghi duy nhất trước khi mở traffic.
+If the leader merely suffered a network partition and still receives writes, promoting the follower can create two clusters accepting writes simultaneously. This is application-level split brain. Ensure fencing mechanisms or a clear single-writer decision before opening write traffic.
 
-### 6.4. Failback về cluster cũ
+### 6.4. Failback to the old cluster
 
-Failback là quá trình quay lại cluster ban đầu sau khi sự cố đã được xử lý. Không nên bật lại quan hệ cũ và để hai bên cùng nhận ghi.
+Failback is returning to the original cluster after the outage is resolved. Never re-enable the old relationship and allow both sides to write.
 
-Quy trình tổng quát:
+General procedure:
 
-1. Xác định cluster hiện tại là nguồn dữ liệu chính.
-2. Đối soát dữ liệu được ghi trong thời gian chạy trên follower.
-3. Dựng lại hoặc làm sạch cluster cũ theo kế hoạch.
-4. Thiết lập hướng replication mới từ cluster đang hoạt động sang cluster cũ, hoặc dùng snapshot/restore để bootstrap lại.
-5. Chờ follower mới theo kịp và xác minh lag.
-6. Thực hiện chuyển đổi có kế hoạch tương tự failover.
-7. Chỉ mở write trên cluster đích sau khi đã cô lập writer ở cluster nguồn.
+1. Designate the currently active cluster as the primary data source.
+2. Reconcile data written while running on the follower.
+3. Rebuild or clean up the old cluster per plan.
+4. Establish a new replication direction from the active cluster to the old cluster, or use snapshot/restore to re-bootstrap.
+5. Wait for the new follower to catch up and verify lag.
+6. Execute a planned cutover similar to failover.
+7. Enable writes on the target cluster only after isolating writers on the source cluster.
 
-Hướng replication sau failover phải được thiết kế lại rõ ràng. Không mặc định rằng follower cũ có thể tự trở thành leader và tự đồng bộ ngược mà không có thao tác phục hồi thích hợp.
+Post-failover replication direction must be explicitly redesigned. Never assume the old follower can automatically become a leader and reverse-sync without proper recovery operations.
 
-## 7. RPO, RTO và chọn chiến lược
+## 7. RPO, RTO, and choosing a strategy
 
-### 7.1. Phân biệt RPO và RTO
+### 7.1. Distinguishing RPO and RTO
 
-- **RPO:** lượng dữ liệu tối đa có thể mất, thường được biểu diễn bằng thời gian.
-- **RTO:** thời gian tối đa để khôi phục dịch vụ về trạng thái chấp nhận được.
+- **RPO:** maximum acceptable data loss, typically expressed as time.
+- **RTO:** maximum time to restore service to an acceptable state.
 
-Replication lag ảnh hưởng đến RPO của CCR. Snapshot interval và thời điểm snapshot thành công ảnh hưởng đến RPO của backup. Failover sang follower thường nhanh hơn restore một cluster lớn, nhưng chỉ khi follower đủ mới và có đầy đủ cấu hình phụ thuộc.
+Replication lag affects CCR's RPO. Snapshot intervals and successful snapshot timestamps affect backup RPO. Failing over to a follower is generally faster than restoring a large cluster, but only when the follower is sufficiently fresh and has all dependent configurations ready.
 
-RTO của snapshot phụ thuộc vào dung lượng dữ liệu, băng thông repository, tốc độ đĩa, số shard, mức song song của restore và thời gian kiểm tra ứng dụng. RTO không thể suy ra chỉ từ thời gian API restore trả về.
+Snapshot RTO depends on data volume, repository bandwidth, disk speed, shard count, restore parallelism, and application validation time. RTO cannot be inferred solely from the restore API returning.
 
-### 7.2. Ví dụ chọn chiến lược
+### 7.2. Strategy selection examples
 
-| Yêu cầu | Chiến lược phù hợp |
+| Requirement | Appropriate strategy |
 |---|---|
-| Chỉ cần chịu lỗi một node | Replica shard trên các node khác nhau |
-| Cần chuyển vùng nhanh khi cluster hỏng | CCR sang cluster độc lập, có diễn tập failover |
-| Cần quay lại trước thời điểm xóa nhầm | Snapshot có retention |
-| Cần phục hồi sau ransomware hoặc xóa repository | Snapshot ở failure domain riêng, quyền xóa được kiểm soát và backup bất biến nếu phù hợp |
-| Cần cả thời gian gián đoạn thấp và lịch sử dữ liệu | Kết hợp replica, CCR và snapshot |
+| Only need single-node fault tolerance | Replica shards on different nodes |
+| Need fast region failover when a cluster fails | CCR to an independent cluster, with rehearsed failover |
+| Need to revert prior to accidental deletion | Snapshots with retention |
+| Need recovery from ransomware or repository deletion | Snapshots in a separate failure domain, controlled delete permissions, and immutable backups if appropriate |
+| Need both low downtime and data history | Combine replicas, CCR, and snapshots |
 
-Ví dụ, một hệ thống đặt mục tiêu RPO 1 phút và RTO 15 phút có thể dùng CCR với follower được theo dõi liên tục, đồng thời giữ snapshot mỗi giờ hoặc theo yêu cầu lưu trữ dài hạn. Tuy nhiên, phải kiểm thử tải thực tế để chứng minh lag dưới 1 phút và promote/đổi traffic hoàn tất trong 15 phút. Các con số SLA không tự đạt được chỉ bằng cách bật CCR.
+For example, a system targeting a 1-minute RPO and 15-minute RTO might use continuously monitored CCR with followers alongside hourly snapshots or long-term archive schedules. However, real load testing is required to prove lag stays under 1 minute and promotion/traffic cutover finishes within 15 minutes. SLA numbers are not met automatically simply by turning on CCR.
 
-### 7.3. Ma trận quyết định
+### 7.3. Decision matrix
 
-Khi chọn giải pháp, đánh giá đồng thời:
+When selecting a solution, evaluate simultaneously:
 
-- Mức mất dữ liệu chấp nhận được.
-- Thời gian phục hồi dịch vụ.
-- Tần suất và loại sự cố dự kiến.
-- Chi phí cluster dự phòng và repository.
-- Băng thông replication giữa các khu vực.
-- Khả năng vận hành, giám sát và diễn tập.
-- Yêu cầu lưu trữ lịch sử hoặc kiểm toán.
-- Quyền truy cập và tính độc lập của backup.
+- Acceptable data loss level.
+- Service recovery time target.
+- Expected frequency and type of failures.
+- Cost of standby clusters and repositories.
+- Cross-region replication bandwidth.
+- Operational, monitoring, and drill capabilities.
+- Historical retention or auditing requirements.
+- Backup access controls and independence.
 
-Nếu yêu cầu chỉ là chịu lỗi node, replica shard có thể đủ. Nếu yêu cầu là chuyển đổi cluster, CCR phù hợp hơn. Nếu cần quay lại dữ liệu trước lỗi logic hoặc giữ lịch sử, snapshot là bắt buộc.
+If only node fault tolerance is needed, replica shards may suffice. If cluster failover is required, CCR is more appropriate. If reverting before logic errors or keeping history is necessary, snapshots are mandatory.
 
-## 8. Giám sát và vận hành
+## 8. Monitoring and operations
 
-### 8.1. Chỉ số cho replication
+### 8.1. Replication metrics
 
-Theo dõi trên cả leader và follower:
+Monitor on both leader and follower:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Kết nối | Remote cluster connected, reconnect count, lỗi TLS hoặc authentication |
-| Đồng bộ | Leader/follower checkpoint, checkpoint gap, thời gian từ lần đọc gần nhất |
-| Tải | Operations read/write, batch size, queue và retry |
-| Tài nguyên | CPU, heap, disk I/O, disk free, network throughput |
-| Shard | Follower shard health, unassigned shard, recovery và allocation |
-| Ứng dụng | Độ trễ search, tỷ lệ lỗi, traffic đọc/ghi và khả năng chuyển vùng |
+| Connectivity | Remote cluster connected, reconnect count, TLS or authentication errors |
+| Synchronization | Leader/follower checkpoints, checkpoint gap, time since last read |
+| Load | Operations read/write, batch size, queues, and retries |
+| Resources | CPU, heap, disk I/O, disk free, network throughput |
+| Shards | Follower shard health, unassigned shards, recovery, and allocation |
+| Application | Search latency, error rate, read/write traffic, and region-switch capability |
 
-Cảnh báo nên phản ánh cả mức lag và thời gian lag kéo dài. Một spike ngắn có thể tự phục hồi; lag liên tục tăng cho thấy follower không theo kịp tốc độ ingest.
+Alerts should reflect both lag magnitude and lag duration. A brief spike may recover on its own; continuously growing lag indicates the follower cannot keep up with ingest rates.
 
-### 8.2. Chỉ số cho backup
+### 8.2. Backup metrics
 
-Theo dõi:
+Monitor:
 
 - Snapshot success/failure.
-- Thời gian hoàn thành snapshot.
-- Thời điểm snapshot thành công gần nhất.
-- Dung lượng repository và tốc độ tăng theo ngày.
-- Retention và số snapshot còn giữ.
-- Lỗi repository, credential, quota hoặc network.
-- Kết quả restore test và thời gian phục hồi đo được.
+- Snapshot completion duration.
+- Timestamp of the most recent successful snapshot.
+- Repository size and daily growth rate.
+- Retention and number of retained snapshots.
+- Repository, credential, quota, or network errors.
+- Restore test results and measured recovery times.
 
-Không chỉ cảnh báo khi snapshot thất bại. Cũng cần cảnh báo khi snapshot không chạy đúng lịch, repository sắp đầy hoặc thời gian snapshot tăng vượt cửa sổ cho phép.
+Do not alert only when snapshots fail. Also alert when snapshots miss schedules, repositories near capacity, or snapshot durations exceed allowed windows.
 
-### 8.3. API kiểm tra thường dùng
+### 8.3. Common diagnostic APIs
 
 CCR:
 
@@ -519,7 +519,7 @@ GET /_cat/indices?v
 GET /_cluster/health
 ```
 
-Snapshot:
+Snapshots:
 
 ```http
 GET /_snapshot/dr_repo/_all
@@ -528,67 +528,66 @@ GET /_slm/status
 GET /_slm/policy
 ```
 
-Các API này cung cấp thông tin để dashboard hoặc automation thu thập. Cần xác định chính sách quyền phù hợp để tài khoản giám sát chỉ có quyền đọc.
+These APIs provide data for dashboards or automation collectors. Define appropriate permission policies so monitoring accounts hold read-only access.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-- **Coi replica shard là backup:** xóa nhầm hoặc dữ liệu sai có thể xuất hiện trên mọi shard copy.
-- **Coi CCR là backup:** CCR liên tục chuyển thao tác mới, bao gồm cả update và delete. Nó không cung cấp lịch sử độc lập để quay lại trạng thái trước sự cố.
-- **Không đo replication lag:** follower có thể bị trễ nhiều phút mà dashboard chỉ hiển thị cluster health green.
-- **Chỉ kiểm tra kết nối remote:** remote cluster connected không có nghĩa mọi follower shard đều đang theo kịp.
-- **Không chuẩn bị cluster follower độc lập:** thiếu role, template, pipeline, alias, certificate hoặc secret khiến follower không thể tiếp quản ứng dụng.
-- **Cho phép hai cluster cùng ghi:** sau failover, leader cũ vẫn nhận write có thể gây phân nhánh dữ liệu.
-- **Không có snapshot ngoài failure domain:** sự cố hạ tầng hoặc quyền quản trị có thể làm mất cả cluster lẫn backup.
-- **Không kiểm thử restore:** snapshot có thể tồn tại nhưng restore thất bại do phiên bản, plugin, repository hoặc thiếu dung lượng.
-- **Không diễn tập failover:** quy trình pause, close, unfollow, open và chuyển traffic có thể kéo dài hơn RTO.
-- **Không diễn tập failback:** dữ liệu được ghi trên follower sau failover có thể không có trên cluster cũ.
+- **Treating replica shards as backups:** accidental deletions or corrupted data appear across all shard copies.
+- **Treating CCR as backups:** CCR continuously forwards new operations, including updates and deletes. It provides no independent history to roll back to a pre-incident state.
+- **Failing to measure replication lag:** a follower can lag by many minutes while dashboards only show green cluster health.
+- **Checking only remote connectivity:** a connected remote cluster does not mean every follower shard is keeping up.
+- **Failing to prepare an independent follower cluster:** missing roles, templates, pipelines, aliases, certificates, or secrets prevent the follower from taking over applications.
+- **Allowing both clusters to write:** after failover, an old leader still accepting writes creates diverged data.
+- **Having no snapshots outside the failure domain:** infrastructure outages or admin privilege compromises can wipe out both cluster and backups.
+- **Never testing restores:** snapshots may exist yet fail to restore due to versions, plugins, repositories, or insufficient disk space.
+- **Never rehearsing failover:** pause, close, unfollow, open, and traffic cutover can exceed RTO.
+- **Never rehearsing failback:** data written to the follower post-failover may be absent on the old cluster.
 
-## 10. Bài thực hành
+## 10. Hands-on exercise
 
-Giả sử hệ thống thương mại điện tử có index `orders` trên cluster production. Yêu cầu vận hành là tiếp tục đọc/ghi nếu mất cluster ở khu vực chính và có thể khôi phục dữ liệu về trạng thái trước khi người dùng xóa nhầm.
+Suppose an e-commerce system has an `orders` index on a production cluster. Operational requirements demand continuing reads/writes if the primary region cluster is lost and being able to restore data to a state before a user's accidental deletion.
 
-Thực hiện trên môi trường thử nghiệm:
+Execute in a testing environment:
 
-1. Tạo leader index `orders` với mapping và ba primary shard.
-2. Dựng cluster follower ở một môi trường độc lập, cấu hình remote cluster.
-3. Tạo `orders-follower` và bắt đầu follow leader.
-4. Nạp document vào leader, kiểm tra follower nhận được document.
-5. Theo dõi CCR stats khi tăng tải indexing và quan sát checkpoint gap.
-6. Tạm ngắt kết nối remote trong môi trường lab, đo lag và thời gian follower bắt kịp sau khi kết nối lại.
-7. Tạo snapshot của `orders` vào repository độc lập và xác nhận snapshot thành công.
-8. Xóa một document trên leader, quan sát thay đổi được phản ánh trên follower.
-9. Restore snapshot trước thời điểm xóa vào index có tên mới, xác minh document đã xuất hiện trong bản phục hồi.
-10. Thực hiện failover có kế hoạch: dừng ghi leader, xác nhận follower bắt kịp, pause/close/unfollow/open follower.
-11. Chuyển ứng dụng lab sang follower và kiểm tra đọc/ghi.
-12. Ghi lại RPO, RTO, replication lag lớn nhất, thời gian restore và các dependency còn thiếu.
+1. Create leader index `orders` with mappings and three primary shards.
+2. Build a follower cluster in an independent environment and configure the remote cluster.
+3. Create `orders-follower` and start following the leader.
+4. Ingest documents into the leader and verify the follower receives them.
+5. Monitor CCR stats while increasing indexing load and observe the checkpoint gap.
+6. Temporarily disconnect the remote link in the lab, measure lag and catch-up time after reconnecting.
+7. Take a snapshot of `orders` into an independent repository and verify snapshot success.
+8. Delete a document on the leader and observe the change reflected on the follower.
+9. Restore the pre-deletion snapshot into a newly named index and verify the document reappears in the restored copy.
+10. Perform a planned failover: stop writes to leader, confirm follower catches up, pause/close/unfollow/open the follower.
+11. Point the lab application to the follower and test reads/writes.
+12. Record RPO, RTO, peak replication lag, restore duration, and missing dependencies.
 
-Câu hỏi thảo luận:
+Discussion questions:
 
-- Vì sao follower có thể phục vụ truy vấn nhưng vẫn chưa có những thao tác mới nhất?
-- Khi xóa một document trên leader, điều gì xảy ra với follower? Snapshot trước thao tác xóa giúp ích ra sao?
-- Tại sao CCR không thay thế snapshot backup?
-- Khi nào replica shard trong cùng cluster là đủ?
-- Trước khi promote follower, làm thế nào bảo đảm leader cũ không tiếp tục nhận write?
-- Những cấu hình nào cần triển khai riêng trên cluster follower?
-- Nếu snapshot thành công nhưng restore mất 2 giờ trong khi RTO là 30 phút, cần cải thiện điều gì?
-- Làm thế nào để chứng minh backup có thể phục hồi chứ không chỉ tồn tại trong repository?
+- Why can a follower serve queries yet lack the very latest operations?
+- When a document is deleted on the leader, what happens on the follower? How does a pre-deletion snapshot help?
+- Why does CCR not replace snapshot backups?
+- When are intra-cluster replica shards sufficient?
+- Before promoting a follower, how do you ensure the old leader stops accepting writes?
+- Which configurations must be deployed separately on the follower cluster?
+- If snapshots succeed but restoring takes 2 hours against a 30-minute RTO, what must be improved?
+- How do you prove backups are recoverable rather than merely present in a repository?
 
-## 11. Checklist thiết kế replication và backup
+## 11. Replication and backup design checklist
 
-- [ ] Đã xác định RPO và RTO cho từng workload.
-- [ ] Đã phân biệt replica shard, CCR và snapshot backup.
-- [ ] Đã phân bổ replica shard trên các node khác nhau.
-- [ ] Đã đặt follower cluster trong failure domain phù hợp.
-- [ ] Đã kiểm tra kết nối remote, TLS và quyền CCR.
-- [ ] Đã theo dõi replication lag và checkpoint gap.
-- [ ] Đã chuẩn bị template, pipeline, ILM, alias, role và secret cho follower.
-- [ ] Đã có cơ chế ngăn hai cluster cùng nhận write sau failover.
-- [ ] Đã lưu snapshot trong repository độc lập với production cluster.
-- [ ] Đã thiết lập retention và quyền truy cập repository phù hợp.
-- [ ] Đã kiểm tra snapshot success và thời điểm snapshot gần nhất.
-- [ ] Đã diễn tập restore vào index hoặc cluster thử nghiệm.
-- [ ] Đã diễn tập failover và failback.
-- [ ] Đã đo RPO/RTO thực tế và cập nhật runbook sau mỗi lần diễn tập.
+- [ ] Defined RPO and RTO for every workload.
+- [ ] Distinguished replica shards, CCR, and snapshot backups.
+- [ ] Distributed replica shards across different nodes.
+- [ ] Placed the follower cluster in an appropriate failure domain.
+- [ ] Verified remote connections, TLS, and CCR privileges.
+- [ ] Monitored replication lag and checkpoint gaps.
+- [ ] Prepared templates, pipelines, ILM, aliases, roles, and secrets for the follower.
+- [ ] Implemented mechanisms preventing two clusters from accepting writes post-failover.
+- [ ] Stored snapshots in a repository independent of the production cluster.
+- [ ] Configured appropriate retention and repository access controls.
+- [ ] Monitored snapshot success and timestamp of the latest snapshot.
+- [ ] Rehearsed restores into test indices or clusters.
+- [ ] Rehearsed failover and failback.
+- [ ] Measured actual RPO/RTO and updated runbooks after every drill.
 
-Replication và backup là hai lớp bảo vệ bổ sung cho nhau. Replica shard giúp cluster chịu lỗi node; CCR duy trì bản sao ở cluster khác để hỗ trợ chuyển đổi nhanh; snapshot giữ các mốc dữ liệu độc lập để phục hồi sau lỗi logic hoặc sự cố diện rộng. Hãy thiết kế cả ba theo RPO, RTO, failure domain và khả năng vận hành thực tế, sau đó diễn tập định kỳ để xác nhận hệ thống có thể phục hồi như mong đợi.
-
+Replication and backups are two complementary layers of protection. Replica shards help clusters survive node failures; CCR maintains copies on another cluster to support rapid cutover; snapshots preserve independent points in time for recovering from logical errors or widespread disasters. Design all three around RPO, RTO, failure domains, and real operational capacity, then drill regularly to verify the system recovers as expected.

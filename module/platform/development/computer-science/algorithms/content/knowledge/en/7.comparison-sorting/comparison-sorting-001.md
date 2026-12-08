@@ -1,74 +1,74 @@
-# Khóa sắp xếp, bộ so sánh và yêu cầu thứ tự nhất quán
+# Sort Keys, Comparators, and Consistent Ordering Requirements
 
-## 1. Sắp xếp phụ thuộc vào một quan hệ thứ tự được đặc tả
+## 1. Sorting Depends on a Specified Ordering Relation
 
-Trong thuật toán sắp xếp so sánh, ta không chỉ nói “tăng dần” hoặc “giảm dần” mà phải xác định **khóa sắp xếp** và quy tắc so sánh mọi cặp phần tử. Với bản ghi có nhiều thuộc tính, cùng một danh sách có thể được xếp theo điểm, tên, thời điểm tạo hoặc nhiều tiêu chí kết hợp.
+In comparison sorting algorithms, we do not merely say "ascending" or "descending"; we must specify the **sort key** and the rule for comparing every pair of elements. For records with multiple attributes, the same list can be sorted by score, name, creation timestamp, or a combination of criteria.
 
-Ví dụ đề bài xếp học viên theo ba tiêu chí:
-1. Điểm **giảm dần**.
-2. Nếu điểm bằng nhau, tên **tăng dần**, bỏ qua khác biệt hoa/thường; tên không có giá trị (null) đứng cuối nhóm cùng điểm.
-3. Nếu điểm và tên vẫn ngang mức, mã học viên **tăng dần**.
+For example, consider a problem that ranks students by three criteria:
+1. Score **descending**.
+2. If scores are equal, name **ascending**, ignoring case differences; null names appear last within the same score group.
+3. If both score and name are tied, student ID **ascending**.
 
-Đây là **thứ tự từ điển theo khóa ghép**: so sánh điểm trước, chỉ khi điểm bằng nhau mới so tên, chỉ khi tên ngang mức mới so mã. Không được đảo hướng của tất cả trường chỉ vì một trường cần giảm dần.
+This is **lexicographical order over a composite key**: compare score first, compare name only when scores are equal, and compare ID only when names are also tied. You must not reverse the direction of all fields just because one field needs to be descending.
 
-Cần phân biệt hai thành phần: **thuật toán sắp xếp** (quicksort, mergesort...) quyết định cách tổ chức phép so sánh/di chuyển; **bộ so sánh** quyết định a đứng trước b, đứng sau b hay bằng b theo yêu cầu của bài toán. Bộ so sánh phải nhất quán thì kết quả mới đáng tin.
+Two components must be distinguished: the **sorting algorithm** (quicksort, mergesort, etc.) determines how comparisons and data movements are organized; the **comparator** determines whether a comes before b, after b, or is tied with b according to the problem requirements. The comparator must be consistent for the result to be reliable.
 
-## 2. Khóa sắp xếp và khóa ghép
+## 2. Sort Keys and Composite Keys
 
-**Khóa sắp xếp (sort key)** là giá trị rút ra từ một phần tử dùng để xác định thứ tự. Ví dụ khóa của số nguyên là giá trị số; khóa của đơn hàng có thể là tổng tiền; khóa của sự kiện có thể là timestamp.
+A **sort key** is a value extracted from an element used to determine its order. For example, the key of an integer is its numeric value; the key of an order might be its total amount; the key of an event might be its timestamp.
 
-Một khóa ghép chứa nhiều trường theo thứ tự ưu tiên. Với học viên x, có thể mô tả ý tưởng bằng bộ:
+A composite key contains multiple fields in priority order. For a student x, the idea can be described as a tuple:
 
 \[
 K(x)=(-score(x),\ normalizedName(x),\ id(x)).
 \]
 
-Dấu âm trong biểu thức chỉ mô tả cách đưa điểm giảm dần về thứ tự tăng dần **trong toán học**. Khi lập trình với số nguyên hữu hạn, phép lấy số đối hoặc trừ hai số có thể tràn; nên sử dụng phương thức so sánh an toàn của Java và đảo comparator thay vì tự đổi dấu.
+The negative sign in the expression only describes **mathematically** how to turn descending scores into ascending order. When programming with finite integers, negating or subtracting two numbers can overflow; use Java's safe comparison methods and reverse the comparator instead of negating values manually.
 
-So sánh từ điển nghĩa là: tại trường đầu tiên mà hai phần tử khác nhau, dùng kết quả so trường đó; nếu tất cả trường bằng nhau thì hai phần tử cùng thứ hạng theo khóa đã chọn. Quy tắc này giúp biến yêu cầu nghiệp vụ thành điều kiện kiểm thử được.
+Lexicographical comparison means: at the first field where two elements differ, use the comparison result of that field; if all fields are equal, the two elements have the same rank under the chosen key. This rule turns business requirements into testable conditions.
 
-Khóa không nhất thiết chứa mọi thuộc tính. Hai học viên khác mã có thể được coi ngang mức nếu comparator chỉ xét điểm. Điều này hữu ích trong stable sort nhưng có hậu quả khi dùng với TreeSet hoặc TreeMap.
+A key does not necessarily include every attribute. Two students with different IDs may be considered tied if the comparator only examines score. This is useful in stable sorting, but has consequences when used with TreeSet or TreeMap.
 
-## 3. Ý nghĩa trả về của Comparator trong Java
+## 3. Return Meaning of Comparator in Java
 
-Giao diện java.util.Comparator<T> định nghĩa phương thức:
+The `java.util.Comparator<T>` interface defines the method:
 
 ~~~java
 int compare(T a, T b);
 ~~~
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| compare(a,b) nhỏ hơn 0 | a đứng **trước** b |
-| compare(a,b) bằng 0 | a và b **ngang mức** theo quan hệ được định nghĩa |
-| compare(a,b) lớn hơn 0 | a đứng **sau** b |
+| compare(a,b) less than 0 | a comes **before** b |
+| compare(a,b) equal to 0 | a and b are **tied** under the defined relation |
+| compare(a,b) greater than 0 | a comes **after** b |
 
-Kết quả chỉ cần có **dấu đúng**, không buộc là −1, 0 hoặc 1.
+The result only needs the **correct sign**; it is not required to be −1, 0, or 1.
 
-### 3.1. Đối xứng dấu
+### 3.1. Antisymmetry (Sign Symmetry)
 
-Đặt sgn(x) là dấu của x: −1, 0 hoặc 1. Bộ so sánh phải thỏa:
+Let sgn(x) be the sign of x: −1, 0, or 1. A comparator must satisfy:
 
 \[
 sgn(compare(a,b))=-sgn(compare(b,a)).
 \]
 
-Nếu a đứng trước b, khi đổi chiều thì b phải đứng sau a. Điều này cũng kéo theo compare(a,a)=0.
+If a comes before b, then reversing the arguments must place b after a. This also implies compare(a,a)=0.
 
-### 3.2. Tính bắc cầu
+### 3.2. Transitivity
 
-Nếu a đứng sau b, và b đứng sau c, thì a phải đứng sau c:
+If a comes after b, and b comes after c, then a must come after c:
 
 \[
 compare(a,b)>0\ \land\ compare(b,c)>0
 \Rightarrow compare(a,c)>0.
 \]
 
-Tương tự với quan hệ nhỏ hơn 0. Comparator không được đưa ra một vòng thứ tự kiểu A trước B, B trước C, C trước A. Một quy tắc trò chơi vòng tròn như kéo–búa–bao không phải quan hệ thứ tự phù hợp cho sort.
+The same holds for the less-than-0 relation. A comparator must never produce a cycle such as A before B, B before C, and C before A. A cyclic game rule like rock–paper–scissors is not a valid ordering relation for sorting.
 
-### 3.3. Nhất quán của nhóm ngang mức
+### 3.3. Consistency of Tie Groups
 
-Nếu comparator xem a và b ngang mức thì chúng phải có cùng quan hệ thứ tự với **mọi c**:
+If a comparator considers a and b tied, they must have the exact same ordering relation with **every c**:
 
 \[
 compare(a,b)=0
@@ -76,37 +76,37 @@ compare(a,b)=0
 sgn(compare(a,c))=sgn(compare(b,c)).
 \]
 
-Ví dụ, không thể vừa tuyên bố a ngang mức b, lại tuyên bố a trước c trong khi b sau c. Điều kiện này cùng đối xứng dấu và bắc cầu làm các nhóm ngang mức thành những lớp tương đương có thứ tự nhất quán.
+For instance, it cannot declare a tied with b while declaring a before c and b after c. Together with sign symmetry and transitivity, this condition turns tie groups into consistently ordered equivalence classes.
 
-Comparator đúng mô tả một thứ tự toàn phần trên các **lớp tương đương** của những phần tử mà nó so bằng 0. Nếu cần phân biệt tất cả bản ghi, có thể thêm khóa phụ có tính duy nhất; nếu cố ý nhóm theo điểm, các bản ghi có thể so bằng 0 mà vẫn là những đối tượng khác nhau.
+A valid comparator defines a total order on the **equivalence classes** of elements that compare equal to 0. If all records need to be distinguished, a unique secondary key can be added; if grouping by score is intentional, distinct objects may compare as 0 while remaining different objects.
 
-### 3.4. “Nhất quán với equals” là yêu cầu bổ sung
+### 3.4. "Consistent with equals" Is an Additional Requirement
 
-Hợp đồng Comparator không bắt buộc compare(a,b)==0 tương đương a.equals(b). Ví dụ hai học viên khác mã cùng điểm 90: comparator chỉ xét điểm trả 0, còn equals của record có thể trả false.
+The Comparator contract does not require compare(a,b)==0 to be equivalent to a.equals(b). For example, two students with different IDs both having score 90: a comparator checking only score returns 0, whereas the record's equals method may return false.
 
-Khi sắp xếp List, điều đó có thể đúng ý định vì hai phần tử ngang hạng. Nhưng TreeSet/TreeMap dùng **so sánh bằng 0** để xác định phần tử hoặc khóa trùng; chúng có thể gộp hai đối tượng mà equals cho là khác nhau. Vì vậy, trước khi dùng comparator trong tập/bản đồ có thứ tự, phải xác định rõ cách nhận diện phần tử/khóa.
+When sorting a List, this may be intended because the two elements share the same rank. However, TreeSet/TreeMap use **comparison equal to 0** to detect duplicate elements or keys; they may merge two objects that equals considers distinct. Therefore, before using a comparator in an ordered set/map, you must clearly decide how elements/keys are identified.
 
-**Phân biệt:** một comparator có thể **nhất quán về thứ tự** nhưng **không nhất quán với equals**. Đây là hai khái niệm khác nhau.
+**Distinction:** a comparator can be **order-consistent** yet **inconsistent with equals**. These are two different concepts.
 
-## 4. Comparable và Comparator: chọn công cụ
+## 4. Comparable vs. Comparator: Choosing the Right Tool
 
-**Comparable<T>**: lớp cung cấp thứ tự tự nhiên qua compareTo. Integer, Long, String có thứ tự tự nhiên. Thích hợp khi bản thân kiểu có một thứ tự mặc định rõ ràng.
+**Comparable<T>**: a class provides a natural order via compareTo. Integer, Long, and String have natural orders. Suitable when the type itself has a single clear default ordering.
 
-**Comparator<T>**: đối tượng mô tả một cách so sánh độc lập. Cùng một lớp Student có thể có comparator theo điểm, theo tên, theo mã hoặc khóa ghép. Dùng khi gọi List.sort, Collections.sort, Arrays.sort cho đối tượng, hoặc khi tạo TreeSet/TreeMap.
+**Comparator<T>**: an object describing an independent comparison strategy. The same Student class can have comparators by score, by name, by ID, or by a composite key. Used when calling List.sort, Collections.sort, Arrays.sort for objects, or when creating a TreeSet/TreeMap.
 
-Java 17 có các phương thức hỗ trợ:
+Java 17 provides helper methods:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| Comparator.comparing(Student::name) | So theo khóa tham chiếu có thứ tự tự nhiên |
-| Comparator.comparingInt(Student::score) | So khóa int mà không cần boxing |
-| thenComparing(...) | Dùng tiêu chí phụ nếu tiêu chí trước ngang mức |
-| reversed() | Đảo hướng của toàn comparator hiện tại |
-| Comparator.nullsFirst(...) / nullsLast(...) | Quy định vị trí giá trị null |
-| Comparator.naturalOrder() / reverseOrder() | Dùng thứ tự tự nhiên hoặc đảo thứ tự |
-| String.CASE_INSENSITIVE_ORDER | So chuỗi không phân biệt chữ hoa/thường theo quy tắc tích hợp |
+| Comparator.comparing(Student::name) | Compare by a reference key with a natural order |
+| Comparator.comparingInt(Student::score) | Compare an int key without boxing |
+| thenComparing(...) | Use a secondary criterion when the preceding one is tied |
+| reversed() | Reverse the direction of the current entire comparator |
+| Comparator.nullsFirst(...) / nullsLast(...) | Specify the placement of null values |
+| Comparator.naturalOrder() / reverseOrder() | Use natural order or reverse natural order |
+| String.CASE_INSENSITIVE_ORDER | Compare strings case-insensitively using built-in rules |
 
-Để điểm **giảm** nhưng tên **tăng**, đảo chỉ comparator của điểm, rồi mới nối comparator tên:
+To sort score **descending** but name **ascending**, reverse only the score comparator before chaining the name comparator:
 
 ~~~java
 Comparator<Student> ranking =
@@ -116,13 +116,13 @@ Comparator<Student> ranking =
                 .thenComparingInt(Student::id);
 ~~~
 
-Nếu gọi reversed() ở **cuối toàn chuỗi**, cả điểm, tên và id đều đảo. Đặc biệt, nullsLast của tiêu chí tên cũng có thể bị đảo thành nullsFirst. Đặt reversed() đúng vị trí là một phần của việc triển khai hợp đồng.
+If `reversed()` is called at the **end of the whole chain**, score, name, and id are all reversed. In particular, `nullsLast` on the name criterion can also be inverted to `nullsFirst`. Placing `reversed()` in the right spot is part of implementing the contract.
 
-Comparator.nullsLast ở ví dụ trên xử lý **trường name null**, không có nghĩa danh sách được phép chứa Student null. Nếu bản thân phần tử Student có thể null, phải bọc comparator của **toàn phần tử** bằng Comparator.nullsLast hoặc nullsFirst phù hợp.
+`Comparator.nullsLast` in the example above handles a **null name field**; it does not mean the list is allowed to contain null `Student` elements. If the `Student` element itself can be null, you must wrap the **whole-element** comparator with `Comparator.nullsLast` or `nullsFirst` as appropriate.
 
-## 5. Ví dụ Java 17+ chạy độc lập
+## 5. Standalone Runnable Java 17+ Example
 
-Lưu dưới tên **SortingComparatorDemo.java**:
+Save as **SortingComparatorDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -152,8 +152,8 @@ public final class SortingComparatorDemo {
                 new Student(44, "Minh", 90)
         );
 
-        // Điểm giảm, tên tăng không phân biệt hoa/thường,
-        // tên null cuối; cuối cùng dùng mã tăng.
+        // Score descending, name ascending case-insensitively,
+        // null names last; finally ID ascending.
         Comparator<Student> byRanking =
                 Comparator.comparingInt(Student::score).reversed()
                         .thenComparing(Student::name,
@@ -165,19 +165,19 @@ public final class SortingComparatorDemo {
         ranking.sort(byRanking);
         System.out.println("Ranking ids: " + ids(ranking));
 
-        // Java List.sort là stable sort: bằng điểm giữ nguyên thứ tự nguồn.
+        // Java List.sort is stable: equal scores preserve input order.
         List<Student> stable = new ArrayList<>(source);
         stable.sort(Comparator.comparingInt(Student::score).reversed());
         System.out.println("Stable score-only ids: " + ids(stable));
 
-        // TreeSet dùng compare==0 để phát hiện phần tử cùng khóa.
+        // TreeSet uses compare==0 to detect elements with the same key.
         Set<Student> byScore =
                 new TreeSet<>(Comparator.comparingInt(Student::score));
         byScore.add(new Student(1, "A", 90));
         byScore.add(new Student(2, "B", 90));
         System.out.println("TreeSet by score size: " + byScore.size());
 
-        // Trừ hai int có thể tràn số và đảo ngược dấu.
+        // Subtracting two ints can overflow and flip the sign.
         System.out.println("Safe integer compare: "
                 + Integer.compare(Integer.MAX_VALUE, -1));
         System.out.println("Unsafe subtraction: "
@@ -186,14 +186,14 @@ public final class SortingComparatorDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac SortingComparatorDemo.java
 java SortingComparatorDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Ranking ids: [12, 18, 17, 31, 44, 23]
@@ -203,132 +203,132 @@ Safe integer compare: 1
 Unsafe subtraction: -2147483648
 ~~~
 
-**Giải thích kết quả:**
-- Nhóm 95 đứng trước nhóm 90. Trong nhóm 95, An và an ngang mức theo CASE_INSENSITIVE_ORDER, nên id 12 đứng trước id 18; Binh theo sau. Trong nhóm 90, Lan rồi Minh rồi tên null.
-- Khi chỉ so theo điểm, stable sort giữ thứ tự gốc của các phần tử cùng điểm: nhóm 95 vẫn 12,17,18 và nhóm 90 vẫn 31,23,44.
-- TreeSet chỉ xét điểm coi hai học viên đều điểm 90 là cùng khóa, nên size bằng 1; hai đối tượng vẫn có id và name khác nhau.
-- Integer.MAX_VALUE − (−1) vượt miền int 32 bit, tạo giá trị âm. Integer.compare trả dấu đúng. Với long dùng Long.compare thay vì phép trừ.
+**Output explanation:**
+- The 95 group precedes the 90 group. Within the 95 group, An and an tie under CASE_INSENSITIVE_ORDER, so id 12 precedes id 18; Binh follows. Within the 90 group, Lan comes first, then Minh, then the null name.
+- When comparing only by score, stable sort preserves the original order of equal-score elements: the 95 group remains 12,17,18 and the 90 group remains 31,23,44.
+- TreeSet comparing only by score treats two students both with score 90 as having the same key, so size is 1; the two objects still have different id and name values.
+- Integer.MAX_VALUE − (−1) overflows the 32-bit int range, producing a negative value. Integer.compare returns the correct sign. For long values, use Long.compare instead of subtraction.
 
-Mã dùng List.of chứa các **đối tượng Student không null**; trường name bên trong một đối tượng được phép null. List.of tạo danh sách không thể thay đổi cấu trúc, vì thế cần tạo ArrayList mới trước khi gọi sort.
+The code uses `List.of` containing **non-null Student objects**; the `name` field inside an object is allowed to be null. `List.of` produces a structurally unmodifiable list, so a new `ArrayList` must be created before calling `sort`.
 
-## 6. Stable sort: xử lý thứ tự giữa các phần tử bằng khóa
+## 6. Stable Sort: Handling Order Among Equal-Key Elements
 
-Một phép sắp xếp gọi là **ổn định (stable)** nếu những phần tử được comparator so bằng 0 **giữ nguyên thứ tự tương đối** như trong đầu vào.
+A sort is called **stable** if elements that the comparator compares as 0 **preserve their relative order** from the input.
 
-Ví dụ đầu vào A(80), B(90), C(80), sắp điểm tăng dần ổn định tạo [A,C,B]: A và C cùng điểm, A vẫn đứng trước C. Phép sắp xếp không ổn định có thể đặt C trước A.
+For example, given input A(80), B(90), C(80), a stable ascending sort by score produces [A,C,B]: A and C have the same score, and A still precedes C. An unstable sort may place C before A.
 
-Khi nào cần stable sort?
-- Nếu đề yêu cầu nhóm phần tử cùng khóa giữ nguyên thứ tự nhận dữ liệu, cần phép sort ổn định và comparator chỉ xét đúng các khóa đã được yêu cầu.
-- Nếu cần thứ tự đầu ra **không phụ thuộc thứ tự đầu vào**, một khóa phụ duy nhất như id có thể tạo một thứ tự xác định. Nhưng bổ sung id có thể **làm sai** yêu cầu giữ thứ tự nhận ban đầu nếu id không cùng thứ tự.
-- Nếu muốn sắp xếp hai lần bằng stable sort, hãy sắp theo **tiêu chí phụ trước, tiêu chí chính sau**. Khi sắp theo chính, thứ tự phụ bên trong nhóm bằng nhau vẫn được bảo toàn.
+When is stable sort needed?
+- If the specification requires elements with the same key to preserve data arrival order, a stable sort is needed and the comparator must examine only the requested keys.
+- If the output order must be **independent of input order**, a unique secondary key such as id can produce a deterministic order. However, adding id can **violate** a requirement to keep original arrival order if id is not in that same order.
+- If sorting in two passes with a stable sort, sort by the **secondary criterion first, primary criterion second**. When sorting by the primary criterion, the secondary order within equal groups is preserved.
 
-Trong Java, List.sort và Arrays.sort đối với **mảng đối tượng** được đặc tả là stable. Không nên suy ra một thuật toán sort tùy ý cũng ổn định; cần kiểm tra hợp đồng và triển khai. Với mảng nguyên thủy, không có danh tính bản ghi riêng gắn với các giá trị bằng nhau để quan sát tính ổn định theo cách thông thường.
+In Java, `List.sort` and `Arrays.sort` for **object arrays** are specified as stable. Do not assume an arbitrary sorting algorithm is also stable; check the contract and implementation. For primitive arrays, equal values carry no distinct record identity to observe stability in the usual way.
 
-**Stable không đồng nghĩa deterministic giữa mọi hoán vị đầu vào.** Nó bảo toàn thứ tự ngang khóa của **chính đầu vào đang xét**. Nếu hoán vị đầu vào thay đổi, thứ tự các phần tử cùng khóa trong kết quả cũng có thể thay đổi.
+**Stable does not mean deterministic across all input permutations.** It preserves the tie order of **the specific input being sorted**. If the input permutation changes, the order of equal-key elements in the output can change as well.
 
-## 7. Những lỗi so sánh thường gặp
+## 7. Common Comparison Pitfalls
 
-### 7.1. Dùng phép trừ int hoặc lấy số đối
+### 7.1. Using int Subtraction or Negation
 
 ~~~java
-// Sai với một số cặp int vì có thể tràn:
+// Wrong for some int pairs due to overflow:
 Comparator<Integer> broken = (a, b) -> a - b;
 
-// Đúng:
+// Correct:
 Comparator<Integer> safe = Integer::compare;
 ~~~
 
-Trường hợp a=MAX_VALUE, b=−1 đã minh họa phép trừ tràn làm dấu bị đảo. Các so sánh long cũng nên dùng Long.compare.
+The case a=MAX_VALUE, b=−1 demonstrated subtraction overflowing and flipping the sign. Long comparisons should likewise use `Long.compare`.
 
-### 7.2. Comparator không bắc cầu
+### 7.2. Non-Transitive Comparator
 
-Nếu A trước B, B trước C mà C trước A, quan hệ có chu trình, không thể sắp thành một thứ tự nhất quán. Một số triển khai sort của Java có thể phát hiện hợp đồng bị vi phạm và ném IllegalArgumentException; ở trường hợp khác có thể cho kết quả khó dự đoán. Việc một lần sort chạy xong **không chứng minh** comparator đúng cho mọi đầu vào.
+If A precedes B, B precedes C, and C precedes A, the relation has a cycle and cannot be arranged into a consistent order. Some Java sort implementations may detect the contract violation and throw `IllegalArgumentException`; in other cases it may yield unpredictable results. A single sort completing without error **does not prove** the comparator is valid for all inputs.
 
-### 7.3. Khóa thay đổi trong lúc sort
+### 7.3. Keys Mutating During Sorting
 
-Nếu comparator đọc giá, thời điểm hoặc trạng thái mà luồng khác liên tục thay đổi, cùng một cặp có thể nhận kết quả so sánh khác nhau trong một lần chạy. Với dữ liệu biến động, nên cố định phiên bản dữ liệu hoặc tiền tính khóa trên một ảnh chụp ổn định trước khi sắp xếp.
+If a comparator reads a price, timestamp, or state that another thread continuously mutates, the same pair may receive different comparison results within a single run. For volatile data, freeze a data version or precompute keys on a stable snapshot before sorting.
 
-### 7.4. Dùng reversed sai phạm vi
+### 7.4. Applying reversed to the Wrong Scope
 
 ~~~java
-// Đảo cả điểm và tên: không đúng nếu chỉ điểm cần giảm.
+// Reverses both score and name: wrong if only score should be descending.
 Comparator<Student> wrong =
         Comparator.comparingInt(Student::score)
                 .thenComparing(Student::name,
                         Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
                 .reversed();
 
-// Chỉ đảo tiêu chí điểm:
+// Reverses only the score criterion:
 Comparator<Student> correct =
         Comparator.comparingInt(Student::score).reversed()
                 .thenComparing(Student::name,
                         Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
 ~~~
 
-### 7.5. Nhầm compare==0 với equals
+### 7.5. Confusing compare==0 with equals
 
-Record Student mặc định xét tất cả trường trong equals, nhưng comparator chỉ xét score có thể cho 0 dù hai Student khác id. Đây có thể là điều đúng khi **xếp nhóm** nhưng tạo kết quả không mong muốn trong TreeSet/TreeMap nếu muốn lưu hai khóa khác nhau.
+By default, a `Student` record checks all fields in `equals`, whereas a comparator checking only `score` can return 0 even when two `Student` instances have different `id` values. This may be right for **grouping**, yet produce unexpected behavior in `TreeSet`/`TreeMap` if you intend to store two distinct keys.
 
-### 7.6. Bỏ quên null và giá trị đặc biệt
+### 7.6. Overlooking null and Special Values
 
-Comparator.comparing(Student::name) sẽ không tự xử lý null. Quy định rõ null đứng đầu, cuối hoặc là đầu vào không hợp lệ. Khi dùng float/double phải quyết định cách xử lý NaN, +0.0, −0.0 và vô cực; Double.compare/Float.compare có hợp đồng xác định trong Java, còn so sánh tùy tiện kiểu “nếu a>b thì trả 1, còn lại trả −1” có thể sai ngay với a=b hoặc NaN.
+`Comparator.comparing(Student::name)` does not automatically handle null. Explicitly specify whether null comes first, comes last, or is invalid input. When using float/double, decide how to handle NaN, +0.0, −0.0, and infinities; `Double.compare`/`Float.compare` have a well-defined contract in Java, whereas ad-hoc comparisons like "if a>b return 1 else return −1" fail immediately on a=b or NaN.
 
-## 8. Chuỗi tiếng Việt, Locale và chi phí trích xuất khóa
+## 8. Vietnamese Strings, Locale, and Key Extraction Cost
 
-String.compareTo so các chuỗi theo quy tắc thứ tự đơn vị UTF-16 của String, không phải từ điển tiếng Việt có xét dấu theo quy tắc địa phương. String.CASE_INSENSITIVE_ORDER chỉ giải quyết nhu cầu so không phân biệt hoa/thường theo quy tắc được tích hợp; nó **không đồng nghĩa** sắp xếp tên tiếng Việt theo chuẩn ngôn ngữ.
+`String.compareTo` compares strings by UTF-16 code unit order, not Vietnamese dictionary order with locale-aware diacritics. `String.CASE_INSENSITIVE_ORDER` only addresses built-in case-insensitive comparison; it is **not equivalent** to sorting Vietnamese names according to linguistic standards.
 
-Khi cần phân loại theo ngôn ngữ, có thể sử dụng java.text.Collator với Locale và mức so sánh được cấu hình, rồi kiểm thử chuỗi có dấu, chữ hoa/thường và các trường hợp đặc biệt theo hợp đồng sản phẩm. Locale và mức độ mạnh của Collator là một phần của chính sách sort, nên cần cố định chúng để đầu ra ổn định giữa các môi trường.
+When linguistic collation is needed, you can use `java.text.Collator` with a configured `Locale` and comparison strength, then test accented strings, casing, and special cases against the product contract. Both the `Locale` and the `Collator` strength are part of the sort policy and should be pinned so output remains consistent across environments.
 
-Comparator.comparing có thể gọi hàm trích xuất khóa nhiều lần trong n log n lần so sánh. Nếu mỗi lần trích xuất phải phân tích một tài liệu lớn, đọc đĩa hoặc gọi dịch vụ mạng, tổng thời gian có thể tăng mạnh và khóa có thể biến động. Với khóa tốn công và dữ liệu tĩnh, hãy **tiền tính khóa**, giữ khóa cùng đối tượng trong một cấu trúc trung gian, sắp theo khóa đã tính và ánh xạ trở lại bản ghi.
+`Comparator.comparing` may invoke the key extractor function many times across n log n comparisons. If each extraction has to parse a large document, read from disk, or make a network call, total time can surge and keys may vary. For expensive keys on static data, **precompute keys**, store each key alongside its object in an intermediate structure, sort by the precomputed key, and map back to the records.
 
-Comparator nên là phép so sánh **thuần**, không sửa dữ liệu, không phụ thuộc thứ tự gọi và không có tác dụng phụ quan trọng. Những thuộc tính này giúp dễ chứng minh và kiểm thử.
+A comparator should be a **pure** comparison: it must not mutate data, depend on call order, or have significant side effects. These properties make it easier to reason about and test.
 
-## 9. Độ phức tạp khi dùng comparator
+## 9. Complexity When Using a Comparator
 
-Với n phần tử có khóa phân biệt, thuật toán sắp xếp dựa vào các phép so sánh có chặn dưới Ω(n log n) phép so sánh trong trường hợp xấu nhất theo mô hình cây quyết định. Một thuật toán so sánh có bảo đảm O(n log n), chẳng hạn mergesort, đạt bậc chặt Θ(n log n) theo số phép so sánh trong mô hình chung; các triển khai khác có thể có thời gian xấu nhất O(n²).
+For n elements with distinct keys, comparison-based sorting algorithms have a lower bound of Ω(n log n) comparisons in the worst case under the decision-tree model. A comparison sort with an O(n log n) guarantee, such as mergesort, achieves a tight Θ(n log n) bound on comparison count in the general model; other implementations can have O(n²) worst-case time.
 
-Nếu mỗi lần compare tốn O(1), thời gian sort tỉ lệ theo số phép so sánh cộng chi phí di chuyển dữ liệu. Với khóa chuỗi dài tối đa L ký tự, mỗi phép so sánh từ điển có thể mất O(L) ở trường hợp xấu. Nếu có m tiêu chí ghép, có thể cần xét tới m tiêu chí cho một cặp; chi phí comparator không nên bị bỏ qua.
+If each `compare` call takes O(1), sort time is proportional to the number of comparisons plus data movement cost. For string keys up to length L characters, each lexicographical comparison can take O(L) in the worst case. With m composite criteria, a single pair may need up to m criteria evaluated; comparator cost should not be ignored.
 
-**Số phép so sánh và tính đúng là hai vấn đề khác nhau.** Thuật toán dù nhanh vẫn có thể cho kết quả không hợp lệ nếu comparator vi phạm tính bắc cầu hoặc quy tắc bằng nhau.
+**Comparison count and correctness are separate concerns.** Even a fast algorithm can produce invalid output if the comparator violates transitivity or equality rules.
 
-## 10. Kiểm thử hợp đồng comparator và kết quả
+## 10. Testing the Comparator Contract and Results
 
-Bộ kiểm thử nên gồm cả giá trị thường, giá trị biên, phần tử bằng khóa và nhiều cách sắp xếp thứ tự đầu vào:
+A test suite should cover normal values, boundary values, equal-key elements, and multiple input orderings:
 
-| Dữ liệu | Điều cần kiểm tra |
+| Data | What to Check |
 |---|---|
-| Điểm khác nhau | Điểm cao đứng trước |
-| Điểm bằng, tên khác | Áp dụng chính xác thứ tự tên |
-| Tên cùng chữ khác hoa/thường | Đi tới tiêu chí phụ id nếu tên ngang mức |
-| Tên null và không null | Đúng quy tắc nullsLast trong nhóm cùng điểm |
-| Cùng điểm và tên, id khác | Mã tăng dần nếu là khóa phụ cuối |
-| Integer.MIN_VALUE và MAX_VALUE | Không có so sánh sai do tràn phép trừ |
-| Hai đối tượng khác nhau nhưng cùng score | Stable sort giữ thứ tự nếu comparator chỉ so score |
-| Hai đối tượng cùng score trong TreeSet | Biết rõ một phần tử có thể bị xem là trùng khóa |
+| Different scores | Higher score comes first |
+| Equal scores, different names | Name ordering is applied accurately |
+| Same letters, different casing | Falls back to secondary criterion id when names tie |
+| Null and non-null names | Follows nullsLast rule within the same score group |
+| Same score and name, different id | Ascending ID if it is the final tie-breaker |
+| Integer.MIN_VALUE and MAX_VALUE | No misordering from subtraction overflow |
+| Two distinct objects with same score | Stable sort preserves order if comparator only checks score |
+| Two objects with same score in TreeSet | Awareness that one element may be treated as a duplicate key |
 
-Kiểm tra tính chất trên tập ví dụ nhỏ, bằng nhiều cặp hoặc bộ ba phần tử:
-1. Với mọi a,b, dấu compare(a,b) đối xứng ngược với dấu compare(b,a); compare(a,a)==0.
-2. Nếu compare(a,b)>0 và compare(b,c)>0, phải có compare(a,c)>0.
-3. Nếu compare(a,b)==0, dấu compare(a,c) phải bằng dấu compare(b,c) với mọi c.
-4. Sau sort, các cặp phần tử liên tiếp trong kết quả phải thỏa compare(result[i],result[i+1])<=0. Điều này cần thiết nhưng **chưa đủ** để chứng minh comparator đúng cho mọi đầu vào.
+Check properties on small sample sets across many pairs or triples of elements:
+1. For all a,b, the sign of compare(a,b) is the opposite of compare(b,a); compare(a,a)==0.
+2. If compare(a,b)>0 and compare(b,c)>0, then compare(a,c)>0 must hold.
+3. If compare(a,b)==0, the sign of compare(a,c) must equal the sign of compare(b,c) for all c.
+4. After sorting, consecutive pairs in the result must satisfy compare(result[i],result[i+1])<=0. This is necessary but **not sufficient** to prove the comparator is valid for all inputs.
 
-Với hệ thống thực, kiểm thử thêm thay đổi thứ tự đầu vào, giá trị null, chuỗi Unicode, cùng khóa ở nhiều bản ghi và dữ liệu lớn. Nếu đầu ra phải tái lập bất kể thứ tự nguồn, kiểm tra các khóa phụ đã phân biệt đúng những phần tử mà nghiệp vụ yêu cầu.
+For real systems, also test varying input orders, null values, Unicode strings, many records sharing keys, and large datasets. If output must be reproducible regardless of source order, verify that the secondary keys distinguish every element required by the business logic.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Hai học viên khác id nhưng cùng điểm. Comparator chỉ xét điểm trả 0 có sai không?  
-**Đáp án:** Không tự động sai; đây là nhóm ngang điểm hợp lệ. Tuy nhiên TreeSet theo comparator này có thể chỉ giữ một trong hai. Muốn phân biệt học viên cần khóa phụ đúng yêu cầu.
+**Question 1.** Two students have different IDs but the same score. Is a comparator that checks only score and returns 0 wrong?  
+**Answer:** Not automatically wrong; that is a valid score tie group. However, a TreeSet with this comparator may keep only one of the two. To distinguish students, add the secondary key required by the specification.
 
-**Câu 2.** Đề yêu cầu điểm giảm, tên tăng. Vì sao gọi reversed() sau thenComparing(name) dễ sai?  
-**Đáp án:** Nó đảo **cả** điểm và tên. Đảo comparator điểm trước, rồi mới nối tên tăng.
+**Question 2.** The requirement asks for score descending, name ascending. Why is calling reversed() after thenComparing(name) prone to error?  
+**Answer:** It reverses **both** score and name. Reverse the score comparator first, then chain the ascending name comparator.
 
-**Câu 3.** Tại sao không dùng a−b để so hai int?  
-**Đáp án:** Có thể tràn số nguyên và trả dấu trái quan hệ thứ tự. Dùng Integer.compare.
+**Question 3.** Why shouldn't you use a−b to compare two ints?  
+**Answer:** It can overflow the integer range and return a sign opposite to the true ordering relation. Use Integer.compare.
 
-**Câu 4.** Stable sort có bảo đảm một thứ tự tuyệt đối cho các phần tử cùng khóa không?  
-**Đáp án:** Không. Stable chỉ giữ **thứ tự tương đối từ đầu vào**. Muốn thứ tự độc lập đầu vào phải bổ sung khóa phụ thích hợp nếu hợp đồng cho phép.
+**Question 4.** Does stable sort guarantee an absolute order for elements with the same key?  
+**Answer:** No. Stable only preserves the **relative order from the input**. To make the order independent of input, add an appropriate secondary key if the contract allows it.
 
-**Câu 5.** Nếu compare(a,b)=0, compare(a,c)<0 nhưng compare(b,c)>0, điều gì sai?  
-**Đáp án:** Tính nhất quán của nhóm ngang mức bị vi phạm. Phải sửa bộ so sánh trước khi sắp xếp.
+**Question 5.** If compare(a,b)=0, compare(a,c)<0, yet compare(b,c)>0, what is wrong?  
+**Answer:** Consistency of tie groups is violated. You must fix the comparator before sorting.
 
-**Ghi nhớ:** Xác định rõ **khóa chính/phụ, hướng tăng giảm, chính sách null, nhóm bằng khóa, tính ổn định và quan hệ với equals**. Bộ so sánh đúng là nền tảng để thuật toán sắp xếp cho kết quả chính xác, tái lập và có thể kiểm chứng.
+**Remember:** Clearly define **primary/secondary keys, ascending/descending direction, null policy, equal-key grouping, stability, and relationship to equals**. A correct comparator is the foundation for a sorting algorithm to produce accurate, reproducible, and verifiable results.

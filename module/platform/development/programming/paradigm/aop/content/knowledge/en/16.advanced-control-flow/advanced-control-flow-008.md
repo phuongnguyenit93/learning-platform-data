@@ -1,21 +1,21 @@
-# Chi phí theo dõi ngữ cảnh động và phương án đơn giản hơn trong AOP
+# Cost of Dynamic Context Tracking and Simpler Alternatives in AOP
 
-## 1. Bài toán: chỉ áp advice khi đang ở trong một luồng gọi cụ thể
+## 1. Problem: Applying Advice Only While Inside a Specific Call Flow
 
-Trong **Aspect-Oriented Programming (AOP)**, một pointcut có thể lựa chọn join point dựa trên những thuộc tính tương đối **tĩnh** như loại method, tên/signature, annotation hoặc vị trí lexical trong mã nguồn. Nhưng đôi khi yêu cầu lại nói về **lịch sử gọi hàm đang hoạt động ở runtime**:
+In **Aspect-Oriented Programming (AOP)**, a pointcut can select join points based on relatively **static** attributes such as method kind, name/signature, annotations, or lexical position in source code. Sometimes, however, requirements refer to **the runtime call history currently active**:
 
-- Ghi log các thao tác khi đang xử lý một lệnh nhập dữ liệu, nhưng không ghi cùng thao tác nếu nó được gọi từ nơi khác.
-- Đo các lệnh truy cập tài nguyên phát sinh **trong luồng điều khiển** của một yêu cầu cha.
-- Áp dụng một chính sách chỉ khi một scope nghiệp vụ cụ thể đã được kích hoạt.
-- Gắn trace hoặc correlation context cho những method được gọi gián tiếp nhiều tầng.
-- Phân biệt method được gọi ở top-level với cùng method được gọi do một hoạt động khác dẫn đến.
+- Log operations while processing a data import batch, yet do not log the same operation if called from elsewhere.
+- Measure resource access calls arising **within the control flow** of a parent request.
+- Apply a policy only when a specific business scope has been activated.
+- Attach trace or correlation context to methods called indirectly across multiple layers.
+- Distinguish a top-level method call from the same method called as a consequence of another operation.
 
-Ví dụ:
+For example:
 
 ~~~text
 User request
   |
-  +--> importBatch()                 <-- điểm kích hoạt scope
+  +--> importBatch()                 <-- scope trigger point
           |
           +--> validateRow()
           |      |
@@ -26,53 +26,53 @@ User request
                  +--> encode()
 ~~~
 
-Nếu muốn advice cho **normalize** và **encode** chỉ khi chúng nằm trong luồng gọi động do **importBatch** khởi đầu, một pointcut dựa duy nhất vào tên method không đủ phân biệt. Cần kiểm tra **dynamic control-flow context** hoặc thay đổi thiết kế để truyền điều kiện rõ hơn.
+If you want advice for **normalize** and **encode** only when they lie in the dynamic call flow initiated by **importBatch**, a pointcut relying solely on method names cannot tell them apart. You must check **dynamic control-flow context** or redesign to pass the condition more explicitly.
 
-Một số ngôn ngữ AOP, ví dụ AspectJ, cung cấp **cflow(pointcut)** và **cflowbelow(pointcut)** để match các join point nằm trong luồng điều khiển động của join point anchor. Đây là một lựa chọn biểu đạt mạnh, nhưng có thể kéo theo chi phí runtime cao hơn phương pháp nhận diện hoàn toàn tĩnh.
+Some AOP languages, such as AspectJ, offer **cflow(pointcut)** and **cflowbelow(pointcut)** to match join points lying within the dynamic control flow of an anchor join point. This is an expressive option, yet can entail higher runtime costs than purely static matching.
 
-**Ý chính:** theo dõi ngữ cảnh động hữu ích khi điều kiện phụ thuộc lịch sử gọi đang hoạt động. Nhưng nó không miễn phí, không phải hình thức duy nhất để biểu đạt cùng yêu cầu và không tự xử lý đúng async/thread boundaries. Cần cân nhắc lợi ích biểu đạt so với overhead, tính dễ kiểm thử và khả năng bảo trì.
+**Main point:** dynamic context tracking is useful when the condition depends on active call history. However, it is not free, not the only way to express the same requirement, and does not automatically handle async/thread boundaries correctly. Weigh expressive benefits against overhead, testability, and maintainability.
 
-Bài trình bày **AOP nói chung**, không giả định một framework ứng dụng cụ thể. Các ví dụ về cflow/cflowbelow được giải thích trong ngữ cảnh một ngôn ngữ AOP hỗ trợ chúng; mã Java 17 runnable mô phỏng scope bằng ThreadLocal để minh họa cơ chế, **không tuyên bố đó là cách mọi weaver cài đặt cflow**.
+This article presents **general AOP** without assuming a specific application framework. Examples of cflow/cflowbelow are explained in the context of an AOP language that supports them; the runnable Java 17 code simulates scope with ThreadLocal to illustrate the mechanism, **without claiming that is how every weaver implements cflow**.
 
-## 2. Phân biệt pointcut tĩnh và điểm chọn động
+## 2. Distinguishing Static Pointcuts from Dynamic Selectors
 
-| Tiêu chí | Điều kiện tĩnh/lexical | Điều kiện theo luồng điều khiển động |
+| Criterion | Static/Lexical Condition | Dynamic Control-Flow Condition |
 |---|---|---|
-| Quyết định phụ thuộc | Signature, type, annotation, source location hoặc metadata ổn định | Call stack/scope của invocation runtime |
-| Có thể xác định phần lớn khi weave? | Nhiều trường hợp có | Chỉ một phần: trạng thái động vẫn cần theo dõi |
-| Cùng method được gọi từ hai callers | Thường match giống nhau nếu các điều kiện tĩnh giống | Có thể khác nhau tùy scope đang active |
-| Runtime state | Có thể ít hoặc không cần | Có thể cần counter, stack, scope bit, thread context |
-| Chi phí | Có cơ hội tối ưu bằng static matching | Có thể tăng chi phí enter/exit/check tại nhiều điểm |
-| Độ khó reasoning | Thường dễ theo code location | Cần hiểu call path, nested calls, async, recursion |
-| Khả năng thay thế | Annotation, interface boundary, explicit predicate | Parameter/context, riêng service boundary, event correlation |
+| Decision depends on | Signature, type, annotation, source location, or stable metadata | Call stack/scope of runtime invocation |
+| Largely resolvable at weave time? | Often yes | Only partially: dynamic state still needs tracking |
+| Same method called from two callers | Usually matches identically if static conditions match | Can differ depending on active scope |
+| Runtime state | Little or none needed | May need counters, stacks, scope bits, thread context |
+| Cost | Opportunity to optimize via static matching | Can increase enter/exit/check costs at many points |
+| Difficulty of reasoning | Usually easy to follow by code location | Needs understanding of call paths, nested calls, async, recursion |
+| Alternatives | Annotations, interface boundaries, explicit predicates | Parameters/contexts, separate service boundaries, event correlation |
 
-### 2.1. Tĩnh không có nghĩa hoàn toàn zero-cost
+### 2.1. Static Does Not Mean Zero-Cost
 
-Một pointcut chọn được join point ở compile/weave time vẫn có thể cần advice invocation, đo thời gian, logging, reflection hoặc một runtime guard cho một điều kiện động khác. Chi phí thực phụ thuộc advice body và công nghệ weave. Không nên so sánh “static = 0, dynamic = tốn kém” như một định luật.
+A pointcut resolving join points at compile/weave time can still require advice invocations, timing, logging, reflection, or runtime guards for another dynamic condition. Real cost depends on the advice body and weaving technology. Do not treat "static = 0, dynamic = expensive" as an absolute law.
 
-### 2.2. Động không đồng nghĩa chậm trong mọi tình huống
+### 2.2. Dynamic Does Not Mean Slow in All Situations
 
-Một weaver có thể tối ưu hóa cflow bằng counter hoặc context marker, giới hạn instrumentation, cache trạng thái hay loại bỏ phần kiểm tra không cần thiết. Với số điểm được chọn ít, overhead có thể không đáng kể. **Chỉ benchmark workload thật mới cho câu trả lời đáng tin.**
+A weaver can optimize cflow using counters or context markers, limit instrumentation, cache state, or eliminate unnecessary checks. When few points are selected, overhead can be negligible. **Only benchmarking realistic workloads gives trustworthy answers.**
 
-## 3. Chi phí của cflow bắt đầu từ phạm vi cần theo dõi
+## 3. The Cost of `cflow` Starts with the Scope That Needs Tracking
 
-Trong các cơ chế hỗ trợ, **`cflow(P)`** áp dụng trong dynamic control flow bắt đầu ở P, kể cả root; **`cflowbelow(P)`** chỉ chọn join point **bên dưới một P occurrence đang hoạt động**. Nếu P gọi P lần nữa, inner P vẫn có thể nằm dưới outer P. Những điều kiện này dựa vào **trạng thái runtime**, không phải chỉ vào tên/position của method.
+In supporting mechanisms, **`cflow(P)`** applies within the dynamic control flow starting at P, including the root; **`cflowbelow(P)`** selects only join points **below an active occurrence of P**. If P calls P again, inner P can still lie below outer P. These conditions rely on **runtime state**, not merely method names/positions.
 
 ~~~text
 importBatch() [root: enter scope]
-   ├─ validateRow()   ← kiểm tra scope động
-   └─ persist()       ← kiểm tra scope động
+   ├─ validateRow()   ← dynamic scope check
+   └─ persist()       ← dynamic scope check
 importBatch() returns [exit scope]
-normalize() outside  ← không thuộc scope đó
+normalize() outside  ← not in that scope
 ~~~
 
-Khi tối ưu, câu hỏi quan trọng không phải chỉ “cflow hay cflowbelow”, mà là **bao nhiêu lần root phải cập nhật state**, **bao nhiêu candidate join point phải kiểm tra state** và **mỗi lượt advice phát sinh bao nhiêu công việc bổ sung**. Lời gọi async sau khi root đã kết thúc không được mặc định mang cùng call-stack flow; context propagation là lựa chọn kiến trúc riêng.
+When optimizing, the critical question is not just "cflow or cflowbelow," but **how often the root must update state**, **how many candidate join points must check state**, and **how much extra work each advice invocation triggers**. Async calls running after the root finishes do not inherit the same call-stack flow by default; context propagation is a separate architectural choice.
 
-Một `ThreadLocal<Boolean>` dùng để mô phỏng scope có thể thiếu thông tin root occurrence/depth khi nested hoặc đệ quy; không đồng nhất nó với đầy đủ semantics của một pointcut engine.
+A `ThreadLocal<Boolean>` used to simulate scope may lack root occurrence/depth info when nested or recursive; do not equate it with the full semantics of a pointcut engine.
 
-## 4. Vì sao phải theo dõi runtime state?
+## 4. Why Track Runtime State?
 
-Một điều kiện như “method encode xảy ra trong importBatch” không thể chỉ suy từ method encode vì nó có thể được gọi qua nhiều callers:
+A condition like "method encode occurs inside importBatch" cannot be inferred from method encode alone because it can be invoked through multiple callers:
 
 ~~~text
 ImportBatch -> Store -> encode
@@ -80,9 +80,9 @@ ManualEdit  -> Store -> encode
 Background  -> Store -> encode
 ~~~
 
-Nếu tất cả các đường đều gọi **cùng method body**, lexical execution pointcut thấy cùng một method. Để phân biệt, runtime phải biết **lần invocation hiện tại đang thuộc dynamic flow nào**.
+If all paths invoke the **same method body**, a lexical execution pointcut sees the exact same method. To tell them apart, the runtime must know **which dynamic flow the current invocation belongs to**.
 
-Một cơ chế khái niệm:
+A conceptual mechanism:
 
 ~~~text
 On entering anchor:
@@ -95,117 +95,117 @@ On leaving anchor:
     pop marker / decrement counter
 ~~~
 
-Chi phí có thể đến từ:
+Costs can come from:
 
-1. **Instrument anchor entry/exit** để duy trì marker.
-2. **Kiểm tra runtime** trên những candidate join points cần biết flow status.
-3. **Lưu và phục hồi scope** khi nested/reentrant calls xảy ra.
-4. **Lưu dữ liệu binding** nếu pointcut cần context như actor, ID hoặc đối số từ anchor.
-5. **Đồng bộ hóa/context isolation** giữa threads hoặc execution contexts.
-6. **Allocation và GC** nếu tạo scope objects, stacks, context snapshots hoặc wrappers.
+1. **Instrumenting anchor entry/exit** to maintain markers.
+2. **Runtime checks** at candidate join points needing flow status.
+3. **Saving and restoring scope** when nested/reentrant calls occur.
+4. **Storing binding data** if the pointcut needs context such as actor, ID, or anchor arguments.
+5. **Synchronization/context isolation** across threads or execution contexts.
+6. **Allocations and GC** if creating scope objects, stacks, context snapshots, or wrappers.
 
-Đây là **cost model khái niệm**. Không phải mọi ngôn ngữ AOP hoặc compiler nhất thiết dùng call stack đầy đủ hay một ThreadLocal ArrayDeque; một số trường hợp có thể dùng counter, bitmask, mapping hoặc weaving chuyên biệt.
+This is a **conceptual cost model**. Not every AOP language or compiler necessarily uses a full call stack or a ThreadLocal ArrayDeque; some cases use counters, bitmasks, mappings, or specialized weaving.
 
-## 5. Chi phí CPU: enter, check, exit
+## 5. CPU Cost: Enter, Check, Exit
 
-Xét:
+Consider:
 
-- \(N_a\): số lần vào/ra anchor.
-- \(N_c\): số lần candidate join points thực sự cần kiểm tra flow.
-- \(C_e\): chi phí trung bình enter/exit marker.
-- \(C_c\): chi phí trung bình mỗi lần kiểm tra membership.
-- \(C_b\): chi phí advice body nếu được kích hoạt.
+- \(N_a\): number of anchor entries/exits.
+- \(N_c\): number of times candidate join points actually check flow.
+- \(C_e\): average cost of entering/exiting the marker.
+- \(C_c\): average cost per membership check.
+- \(C_b\): cost of the advice body when triggered.
 
-Một mô hình sơ bộ:
+A rough model:
 
 \[
 T_{\text{flow}} \approx N_a C_e + N_c C_c + N_{\text{matched}} C_b
 \]
 
-Mô hình giúp tìm nguyên nhân overhead, **không phải công thức dự báo chính xác**; JIT, cache, branch prediction, contention, object allocation và compiler optimizations có thể khiến các đại lượng thay đổi theo workload.
+The model helps locate sources of overhead, **not an exact predictive formula**; JIT, caches, branch prediction, contention, object allocations, and compiler optimizations can cause quantities to vary by workload.
 
-Điểm đáng chú ý: nếu anchor chỉ chạy một lần nhưng candidate join point nằm trên hot loop với hàng triệu lần gọi, **\(N_c C_c\)** có thể chi phối overhead. Ngược lại, nếu matcher có ít candidates, dynamic tracking có thể không đáng kể so với I/O.
+Notice: if the anchor runs only once while a candidate join point sits in a hot loop invoked millions of times, **\(N_c C_c\)** can dominate overhead. Conversely, if the matcher has few candidates, dynamic tracking can be negligible compared to I/O.
 
-### 5.1. Member check O(1) hay O(depth)?
+### 5.1. Is Member Check O(1) or O(depth)?
 
-Nếu chỉ cần biết một loại anchor có đang active không, runtime có thể quản lý một **counter** theo context và kiểm tra activeCount > 0, tương tự O(1) về số stack frames.
+If it only needs to know whether a kind of anchor is currently active, the runtime can maintain a **per-context counter** and check `activeCount > 0`, which is like O(1) with respect to stack frames.
 
-Nếu phải tìm marker cụ thể, binding hoặc so khớp một tập flow contexts, một giải pháp đơn giản dùng stack search có thể có chi phí **O(depth)**, trong đó depth là số nested scopes. Chi phí này thay đổi theo implementation.
+If it must search for a specific marker, binding, or match a set of flow contexts, a simple stack-search implementation can cost **O(depth)**, where depth is the number of nested scopes. This cost varies by implementation.
 
-Không nên phát biểu “mọi cflow check luôn duyệt toàn bộ stack” hoặc “luôn O(1)” khi chưa biết code được tạo bởi weaver.
+Do not claim "every cflow check always walks the whole stack" or "is always O(1)" without inspecting the code generated by the weaver.
 
-### 5.2. Chi phí ở hot methods
+### 5.2. Cost on Hot Methods
 
-Các leaf methods nhỏ như getter, encoder, parser helper có thể chỉ mất ít nanoseconds tới microseconds trong một workload nhất định. Nếu advice/cflow check được chèn vào từng leaf call, phần overhead tương đối có thể lớn hơn so với một phương thức I/O chậm.
+Small leaf methods like getters, encoders, and parser helpers may take only nanoseconds to microseconds in a given workload. If advice/cflow checks are inserted into every leaf call, the relative overhead can be much larger than on a slow I/O method.
 
-**Mức chi phí phải được đo**, không tự gán con số tuyệt đối cho mọi JVM hoặc mọi AOP engine.
+**Cost levels must be measured**, not assigned arbitrary absolute numbers for all JVMs or all AOP engines.
 
-## 6. Chi phí bộ nhớ, allocation và GC
+## 6. Memory, Allocation, and GC Cost
 
-Một cơ chế dynamic context có thể cần:
+A dynamic context mechanism may require:
 
-- Thread-local storage entry.
-- Một counter hoặc stack dữ liệu theo thread.
-- Các objects chứa bindings hoặc metadata của mỗi invocation.
-- Context snapshot khi chuyển qua async boundary.
-- Callback wrappers để restore context.
-- Trace/log events nếu advice active.
+- Thread-local storage entries.
+- Per-thread counters or data stacks.
+- Objects holding bindings or per-invocation metadata.
+- Context snapshots when crossing async boundaries.
+- Callback wrappers to restore context.
+- Trace/log events when advice is active.
 
-Một flow scope object rất nhỏ vẫn có thể trở thành lượng allocation lớn nếu được tạo hàng triệu lần trong một hot path. Nhưng JIT có thể thực hiện escape analysis và loại bỏ một số allocations trong điều kiện thích hợp. Tránh khẳng định mọi marker gây heap allocation không tránh được.
+Even a tiny flow scope object can become substantial allocation volume if created millions of times on a hot path. However, the JIT may perform escape analysis and eliminate certain allocations under suitable conditions. Avoid claiming every marker causes unavoidable heap allocations.
 
-### 6.1. Thread pools và lifetime
+### 6.1. Thread Pools and Lifetime
 
-Nếu ThreadLocal giữ một stack/context rồi **không remove khi scope kết thúc**, worker thread trong pool có thể giữ dữ liệu cũ lâu hơn mong muốn. Điều đó gây:
+If ThreadLocal holds a stack/context and **fails to remove it when scope ends**, worker threads in a pool can hold old data longer than intended. That causes:
 
 - Memory retention.
 - Leaked business identity/tracing metadata.
-- Context nhầm giữa hai requests trên cùng worker.
-- Khó debug vì lỗi phụ thuộc thread reuse.
+- Cross-request context mix-ups on the same worker.
+- Hard-to-debug issues dependent on thread reuse.
 
-Khi dùng scoped context tự quản, phải restore/remove trong finally. Đừng thay thế việc giải phóng đúng bằng cách chờ GC.
+When using self-managed scoped context, restore/remove in `finally`. Do not substitute waiting for GC for proper release.
 
-### 6.2. Depth lớn và recursion
+### 6.2. Large Depth and Recursion
 
-Một call tree đệ quy hoặc nhiều around advice lồng nhau có thể tạo depth lớn. Stack marker thiết kế sai có thể tăng chi phí kiểm tra membership, giữ nhiều objects hoặc làm sai cách suy luận về anchor đã active.
+A recursive call tree or many nested around advices can create large depth. Poorly designed stack markers can increase membership check cost, retain many objects, or distort reasoning about active anchors.
 
-## 7. Chi phí gỡ lỗi và độ phức tạp ngữ nghĩa
+## 7. Debugging Cost and Semantic Complexity
 
-Chi phí không chỉ nằm ở CPU:
+Cost is not solely CPU:
 
-- **Khó đọc:** một method được advice ở đường gọi này nhưng không được advice ở đường gọi khác.
-- **Khó dự đoán:** thêm một lớp wrapper hoặc thay cách gọi helper có thể thay dynamic flow.
-- **Khó test:** phải dựng đúng call path, recursion, exception, async và nested anchors.
-- **Khó quan sát:** logs không ghi rõ vì sao một pointcut match hoặc không match.
-- **Tính phụ thuộc:** code nghiệp vụ có thể âm thầm dựa vào presence của một call stack scope.
-- **Độ mong manh:** tách một method thành task async có thể phá dynamic-flow membership.
+- **Harder to read:** a method receives advice on one call path and not on another.
+- **Harder to predict:** adding a wrapper layer or changing how a helper is called alters dynamic flow.
+- **Harder to test:** must construct call paths, recursion, exceptions, async, and nested anchors accurately.
+- **Harder to observe:** logs do not state clearly why a pointcut matched or did not match.
+- **Implicit coupling:** business code may silently depend on the presence of a call-stack scope.
+- **Fragility:** extracting a method into an async task can break dynamic-flow membership.
 
-Đây là các chi phí bảo trì quan trọng khi quyết định có nên dùng cflow thay cho một thiết kế rõ ràng hơn.
+These are major maintenance costs when deciding whether to use cflow over a clearer design.
 
-### 7.1. Những câu hỏi reviewer nên hỏi
+### 7.1. Questions Reviewers Should Ask
 
-1. Điều kiện thật sự cần dynamic call history không?
-2. Có thể mô tả điều kiện bằng một parameter hoặc explicit context không?
-3. Cùng một method cần hai hành vi tùy caller hay vì API chưa phân tách trách nhiệm?
-4. Có async/thread boundaries hay RPC khiến stack dynamic thay đổi không?
-5. Điều kiện có thuộc policy bảo mật bắt buộc không? Có đường bypass không?
-6. Có kiểm thử được anchor/candidate match và exclude anchor riêng cho cflowbelow không?
-7. Có resource scopes cần restore khi exception không?
+1. Does the condition genuinely require dynamic call history?
+2. Can the condition be expressed with a parameter or explicit context?
+3. Does the same method need two behaviors depending on caller, or have APIs failed to separate responsibilities?
+4. Are there async/thread boundaries or RPCs changing the dynamic stack?
+5. Is the condition part of a mandatory security policy? Are there bypass paths?
+6. Can anchor/candidate matching and cflowbelow anchor exclusion be tested?
+7. Are there resource scopes requiring restoration on exceptions?
 
-## 8. Ví dụ Java 17 runnable: context động qua ThreadLocal
+## 8. Runnable Java 17 Example: Dynamic Context via ThreadLocal
 
-Ví dụ sau **mô phỏng ý tưởng flow membership** bằng ThreadLocal stack. Nó đủ để minh họa:
+The following example **simulates flow membership** with a ThreadLocal stack. It suffices to show:
 
-- Đang ngoài scope: active=false.
-- Vào anchor: active=true.
-- Trong nested scope: anchor vẫn active.
-- Nếu nested operation throw: finally pop scope.
-- Ra khỏi anchor: active=false và ThreadLocal.remove.
-- Chuyển work sang ExecutorService: worker thread **không tự kế thừa** ThreadLocal của caller.
-- Truyền boolean/context tường minh: worker nhận đúng ý nghĩa do caller chuyển.
+- Outside scope: active=false.
+- Entering anchor: active=true.
+- Inside nested scope: anchor remains active.
+- If nested operation throws: `finally` pops scope.
+- Leaving anchor: active=false and ThreadLocal.remove.
+- Handing work to ExecutorService: worker thread **does not automatically inherit** caller's ThreadLocal.
+- Passing boolean/context explicitly: worker receives exact intent passed by caller.
 
-**Quan trọng:** helper Flow.active("top") chỉ minh họa membership của một marker; nó **không cài đặt toàn bộ semantics của cflow/cflowbelow**. Không đưa đoạn demo này vào production như một runtime AOP engine.
+**Important:** helper `Flow.active("top")` only illustrates membership of a marker; it **does not implement the full semantics of cflow/cflowbelow**. Do not ship this demo snippet to production as a runtime AOP engine.
 
-Tạo tệp **DynamicFlowCostDemo.java**:
+Create the file **`DynamicFlowCostDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -297,14 +297,14 @@ public class DynamicFlowCostDemo {
 }
 ~~~
 
-Chạy trên JDK 17:
+Run on JDK 17:
 
 ~~~bash
 javac --release 17 DynamicFlowCostDemo.java
 java DynamicFlowCostDemo
 ~~~
 
-**Stdout chính xác đã được kiểm chứng:**
+**Verified exact stdout:**
 
 ~~~text
 leaf:outside cflow(top)=false depth=0
@@ -320,35 +320,35 @@ leaf:after cflow(top)=false depth=0
 final-depth=0
 ~~~
 
-### 8.1. Outside và inside
+### 8.1. Outside and Inside
 
-Trước khi Flow.within("top") được gọi, ThreadLocal chưa có stack nên active("top") false. Sau push("top"), nó true; depth là 1.
+Before `Flow.within("top")` is called, ThreadLocal has no stack yet so `active("top")` is false. After `push("top")`, it is true; depth is 1.
 
-### 8.2. Nested context và recursion
+### 8.2. Nested Context and Recursion
 
-Trong Flow.within("nested"), stack có ["nested", "top"]; active("top") true, depth 2. Việc một marker cũ vẫn active khi có marker mới bên trên là điều ta muốn quan sát ở một flow-membership demo.
+Inside `Flow.within("nested")`, the stack holds `["nested", "top"]`; `active("top")` is true, depth 2. An older marker staying active while a new marker sits above it is what we expect to observe in a flow-membership demo.
 
-Nếu dùng cflowbelow thật, cần thêm logic nhận diện current join point và anchor activation, không chỉ tìm marker trong stack.
+To implement true `cflowbelow`, extra logic identifying the current join point and anchor activation is required, rather than merely checking whether a marker exists in the stack.
 
-### 8.3. Exception không làm rò context
+### 8.3. Exceptions Do Not Leak Context
 
-Inside scope "fail", body throw "boom"; finally pop fail, khôi phục top. Vì vậy ngay sau catch, active("top") vẫn true và depth về 1. Khi top scope kết thúc, pop cuối cùng rồi remove ThreadLocal, depth về 0.
+Inside scope `"fail"`, body throws `"boom"`; `finally` pops fail, restoring top. Therefore right after catch, `active("top")` remains true and depth returns to 1. When the top scope finishes, the final pop runs and removes ThreadLocal, depth returning to 0.
 
-### 8.4. Async worker không có marker
+### 8.4. Async Worker Lacks the Marker
 
-Executor worker chạy trên thread khác, nên Flow.active("top") false dù caller vẫn đang trong top scope. Đây là kết quả **của mô hình ThreadLocal ở demo**, không tuyên bố mọi AOP engine luôn tạo worker có semantics giống vậy. Một hệ thống async-aware có thể truyền context bằng cơ chế khác.
+The executor worker runs on a different thread, so `Flow.active("top")` is false even though the caller is still inside the top scope. This is an outcome **of the ThreadLocal model in the demo**, not a claim that every AOP engine creates workers with identical semantics. An async-aware system may propagate context via another mechanism.
 
-### 8.5. Phương án truyền tường minh
+### 8.5. Explicit Passing Alternative
 
-Caller truyền underTop=true cho task, nên worker in **explicit:worker underTop=true** mà không cần flow stack. Trong thực tế nên dùng **một immutable context object** có các thuộc tính cần thiết thay vì truyền một boolean mơ hồ nếu có nhiều điều kiện.
+The caller passes `underTop=true` to the task, so the worker prints **explicit:worker underTop=true** without needing a flow stack. In practice, use **an immutable context object** holding required attributes rather than passing an ambiguous boolean when multiple conditions exist.
 
-### 8.6. Kết quả này không phải benchmark
+### 8.6. This Output Is Not a Benchmark
 
-Ví dụ có println và Future.get, không đo overhead hiệu năng. Số depth là minh họa kỹ thuật chứ không phải duration. Không dùng số dòng output để suy dynamic pointcuts tốn bao nhiêu nanoseconds.
+The example uses `println` and `Future.get`, and does not measure performance overhead. Depth numbers are a technical illustration, not duration. Do not use output line counts to infer how many nanoseconds dynamic pointcuts cost.
 
-## 9. Phương án đơn giản hơn 1: pointcut tĩnh theo type/method/annotation
+## 9. Simpler Alternative 1: Static Pointcut by Type/Method/Annotation
 
-Nếu yêu cầu chỉ là “log mọi lời gọi vào những operation xử lý import”, bạn có thể chọn **method execution** hoặc **annotation** phù hợp ở một entrypoint thay vì kiểm tra cflow ở từng helper.
+If the requirement is simply "log all calls to import-processing operations," you can select **method execution** or an appropriate **annotation** at an entrypoint instead of checking cflow at every helper.
 
 ~~~text
 @ObservedImport
@@ -357,28 +357,28 @@ importBatch()
     -> persist()
 ~~~
 
-Đoạn này là sơ đồ, không phải Java runnable với một annotation đã định nghĩa.
+This is a diagram, not runnable Java with a defined annotation.
 
-Một static matcher có thể áp advice cho **importBatch** một lần:
+A static matcher can apply advice to **importBatch** once:
 
-- Ghi start timestamp.
-- Ghi result/failure.
-- Ghi số bản ghi xử lý.
-- Kết thúc trong finally.
+- Record start timestamp.
+- Record result/failure.
+- Record number of processed records.
+- Finish in `finally`.
 
-Nếu không cần log từng helper, đây có thể là giải pháp **nhỏ hơn, dễ test hơn và ít candidate checks hơn**.
+If per-helper logging is unnecessary, this can be a **smaller, easier-to-test solution with fewer candidate checks**.
 
-### 9.1. Hạn chế của phương án tĩnh
+### 9.1. Limitation of the Static Option
 
-Nếu business requirement thực sự cần chặn riêng normalize() chỉ khi nó được gọi gián tiếp từ importBatch(), static method matcher **không đủ thông tin** để phân biệt call paths. Không được thay yêu cầu mà không xem semantics. Có thể cần refactor service boundary hoặc explicit context.
+If the business requirement genuinely needs to intercept `normalize()` specifically only when called indirectly from `importBatch()`, a static method matcher **lacks sufficient information** to distinguish call paths. Do not alter the requirement without checking semantics. Service boundary refactoring or explicit context may be needed.
 
-### 9.2. Annotation không tự bằng dynamic control flow
+### 9.2. Annotations Do Not Automatically Equal Dynamic Control Flow
 
-Annotation đặt ở entrypoint là metadata tĩnh. Nếu helper cần biết nó đang xử lý một operation có annotation ở ancestor, vẫn phải có context propagation hoặc một cơ chế khác, trừ khi bạn chỉ cần quan sát entrypoint.
+An annotation placed on an entrypoint is static metadata. If a helper needs to know it is processing an operation annotated at an ancestor, context propagation or another mechanism is still needed, unless observing only the entrypoint suffices.
 
-## 10. Phương án đơn giản hơn 2: truyền context qua tham số
+## 10. Simpler Alternative 2: Passing Context via Parameters
 
-Thay vì để helper đoán lịch sử call stack, bạn có thể truyền context tường minh.
+Instead of letting helpers guess call-stack history, you can pass context explicitly.
 
 ~~~java
 record OperationContext(String correlationId,
@@ -386,38 +386,38 @@ record OperationContext(String correlationId,
 
 void normalize(String row, OperationContext context) {
     if (context.importMode()) {
-        // Hành vi được chọn theo context đã truyền.
+        // Behavior selected based on passed context.
     }
 }
 ~~~
 
-Đây là snippet minh họa, cần class/import context và phần thân đầy đủ nếu muốn biên dịch độc lập.
+This is an illustrative snippet, requiring enclosing class/imports and full bodies to compile standalone.
 
-Lợi ích:
+Benefits:
 
-- Dễ nhìn dependency từ signature.
-- Test trực tiếp từng mode.
-- Không phụ thuộc hình dạng call stack.
-- Dễ chuyển qua Executor/CompletableFuture hoặc RPC khi đã thiết kế serialization/bảo mật.
-- Có thể dùng immutable context và giảm hidden mutable state.
-- Không cần instrument mọi candidate pointcut.
+- Dependencies are easy to see from the signature.
+- Each mode can be unit-tested directly.
+- Independent of call-stack shape.
+- Easy to carry across Executor/CompletableFuture or RPC once serialization/security are designed.
+- Can use immutable contexts and reduce hidden mutable state.
+- No need to instrument every candidate pointcut.
 
-Chi phí đánh đổi:
+Trade-offs:
 
-- Phải cập nhật signatures hoặc truyền qua nhiều cấp.
-- Có thể làm API dài nếu context quá lớn.
-- Caller có thể truyền context giả nếu đó là thông tin bảo mật không được xác thực.
-- Dữ liệu context có thể nhạy cảm và cần policy rõ.
+- Must update signatures or pass through multiple levels.
+- Can bloat APIs if context grows too large.
+- Callers might supply fake context if security info goes unverified.
+- Context data may be sensitive and need explicit policies.
 
-**Không chuyển authorization từ một nguồn tin cậy sang một boolean caller tự kiểm soát** khi nó quyết định quyền truy cập. Explicit parameter là lựa chọn kỹ thuật biểu đạt context, không tự thay thế authentication/trust boundary.
+**Do not shift authorization from a trusted source to a caller-controlled boolean** when it decides access permissions. Explicit parameters are a technical choice for expressing context, not a replacement for authentication/trust boundaries.
 
-### 10.1. Context object thay vì nhiều flags
+### 10.1. Context Object Instead of Many Flags
 
-Nếu nghiệp vụ cần correlationId, tenant, operationKind, traceSpanId, actor và policyVersion, dùng một immutable record/DTO hợp lý hơn bảy boolean rời rạc. Tuy nhiên chỉ đưa các fields thật sự cần thiết; không biến context object thành một “global mutable bag”.
+If business logic needs correlationId, tenant, operationKind, traceSpanId, actor, and policyVersion, using one immutable record/DTO is cleaner than seven separate booleans. Still include only truly needed fields; avoid turning the context object into a "global mutable bag."
 
-## 11. Phương án đơn giản hơn 3: tách boundary nghiệp vụ
+## 11. Simpler Alternative 3: Separating Business Boundaries
 
-Khi cùng một helper phải xử lý hai hành vi khác nhau tùy call origin, có thể refactor thành hai explicit operations:
+When the same helper must perform two different behaviors depending on call origin, you can refactor into two explicit operations:
 
 ~~~text
 ImportService.normalizeForImport(...)
@@ -427,25 +427,25 @@ EditService.normalizeForEdit(...)
 PureNormalizer.normalize(...)
 ~~~
 
-Thay vì chọn method PureNormalizer.normalize bằng cflow(importBatch), mỗi entrypoint quyết định behavior/correlation một lần rồi chuyển tham số cần thiết xuống pure helper.
+Instead of selecting `PureNormalizer.normalize` via `cflow(importBatch)`, each entrypoint decides behavior/correlation once and passes required arguments down to the pure helper.
 
-Lợi ích:
+Benefits:
 
-- Tách trách nhiệm rõ, dễ unit test.
-- Core helper có thể trở nên pure/stateless.
-- Tránh phụ thuộc vào stack layout.
-- Dễ đánh giá đúng các đường async, batch, scheduled.
-- Có thể giảm số join points cần instrument.
+- Clear separation of responsibilities, easy to unit test.
+- Core helper can become pure/stateless.
+- Avoids depending on stack layout.
+- Easy to reason accurately about async, batch, and scheduled paths.
+- Can reduce the number of join points needing instrumentation.
 
-Đánh đổi: thêm API/layer, có thể gây duplication nếu refactor không tốt; nếu nhiều cross-cutting concerns thực sự không thuộc service boundary nào, AOP vẫn có giá trị.
+Trade-offs: adds APIs/layers, risks duplication if poorly refactored; when numerous cross-cutting concerns genuinely belong to no single service boundary, AOP remains valuable.
 
-### 11.1. Không lặp mã chỉ để loại bỏ cflow bằng mọi giá
+### 11.1. Do Not Duplicate Code Just to Eliminate cflow at All Costs
 
-Một đích thiết kế tốt là **rõ semantics với mức lặp hợp lý**. Nếu việc tách boundary tạo hàng chục wrappers khó duy trì, một dynamic aspect đã được kiểm chứng có thể hợp lý hơn.
+Good design aims for **clear semantics with reasonable duplication**. If splitting boundaries creates dozens of hard-to-maintain wrappers, a well-tested dynamic aspect can be more sensible.
 
-## 12. Phương án đơn giản hơn 4: một outer around advice
+## 12. Simpler Alternative 4: A Single Outer Around Advice
 
-Nếu chỉ cần biết **một operation hoàn tất thế nào**, thay vì ghi từng inner join point, đặt một around advice ở entrypoint:
+If you only need to know **how an operation finished**, instead of recording every inner join point, put one around advice at the entrypoint:
 
 ~~~text
 Around(importBatch):
@@ -461,17 +461,17 @@ Around(importBatch):
         release scope
 ~~~
 
-Đây là giả mã, không phải Java độc lập. Một advice như thế đo **toàn bộ thời gian từ entry đến return của continuation mà nó bao**, trong phạm vi synchronous boundary.
+This is pseudocode, not standalone Java. Such advice measures **the full duration from entry to return of the wrapped continuation**, within the synchronous boundary.
 
-Nếu cần đếm records hoặc bytes xử lý, core có thể trả một **summary object** cho outer advice. Không cần cflow instrumentation ở mỗi normalize/encode call.
+If processed record or byte counts are needed, the core can return a **summary object** to the outer advice. There is no need for cflow instrumentation at every normalize/encode call.
 
-### 12.1. Khi một boundary chưa đủ
+### 12.1. When One Boundary Is Not Enough
 
-Nếu nghiệp vụ yêu cầu độ trễ từng bước hoặc danh sách các lệnh I/O cụ thể, một outer timer không cho thông tin đó. Có thể thêm một số **explicit spans** tại những đoạn thật sự có ý nghĩa thay vì instrument tất cả inner methods.
+If business requirements demand per-step latency or a list of specific I/O calls, a single outer timer will not supply that information. You can add a few **explicit spans** at truly meaningful steps instead of instrumenting all inner methods.
 
-## 13. Phương án đơn giản hơn 5: scoped ThreadLocal khi API không thể đổi
+## 13. Simpler Alternative 5: Scoped ThreadLocal When APIs Cannot Change
 
-Khi phải tích hợp thư viện sâu không nhận context param, một ThreadLocal scope có thể là thỏa hiệp:
+When integrating deeply with a library that does not accept context parameters, a ThreadLocal scope can be a compromise:
 
 ~~~text
 enter:
@@ -483,38 +483,38 @@ finally:
     restore previous / remove
 ~~~
 
-Nếu đây là nhu cầu **truyền một request context giữa các helper trên cùng thread**, scoped ThreadLocal có thể đơn giản hơn một pointcut cflow phức tạp và cho phép helper đọc context chủ động.
+If the need is **passing a request context between helpers on the same thread**, a scoped ThreadLocal can be simpler than a complex cflow pointcut and lets helpers read context actively.
 
-Nhưng ThreadLocal **vẫn có overhead và hidden dependency**, không được mô tả là zero-cost hoặc hoàn toàn thay thế được cflow.
+Yet ThreadLocal **still carries overhead and hidden dependencies**; do not describe it as zero-cost or a complete replacement for cflow.
 
-### 13.1. Những giới hạn
+### 13.1. Limitations
 
-- Context theo thread, không tự theo một async task trên thread khác.
-- Cần restore nested scopes trong finally.
-- Thread pool reuse có thể gây leak nếu quên remove.
-- Một ThreadLocal chứa mutable shared object vẫn có data race.
-- Nếu chỉ cần truy vấn marker cho một condition, stack search có thể đắt hơn counter.
-- Nếu nhiều nested scopes mang các values khác nhau, cần semantics của stack/binding rõ.
+- Context is per-thread, not automatically following an async task on another thread.
+- Must restore nested scopes in `finally`.
+- Thread pool reuse can leak if `remove` is forgotten.
+- A ThreadLocal holding a mutable shared object still has data races.
+- If only querying a marker for one condition, stack searching can be costlier than a counter.
+- If multiple nested scopes carry different values, stack/binding semantics must be explicit.
 
-### 13.2. An toàn khi exception
+### 13.2. Exception Safety
 
-Một scope utility cần đảm bảo pop/restore khi body throw; demo đã minh họa điều này. Nếu stack.pop hoặc cleanup itself throw, exception gốc có thể bị che; code production cần ownership và error policy phù hợp.
+A scope utility must ensure pop/restore when the body throws; the demo illustrated this. If `stack.pop` or cleanup itself throws, the original exception can be masked; production code needs clear ownership and error policies.
 
-## 14. Phương án đơn giản hơn 6: event/correlation thay cho dynamic stack
+## 14. Simpler Alternative 6: Event/Correlation Instead of a Dynamic Stack
 
-Đôi khi yêu cầu ban đầu không phải “có đang trong call stack importBatch không” mà là “mọi event thuộc cùng một logical operation phải có correlation ID”.
+Sometimes the original requirement is not "is this inside importBatch's call stack?" but "every event belonging to the same logical operation must carry a correlation ID."
 
-Logical operation có thể vượt qua:
+A logical operation can cross:
 
 - Executor workers.
 - Reactive/async continuations.
 - Message queues.
 - HTTP/RPC boundaries.
-- Retries hoặc resumed tasks.
+- Retries or resumed tasks.
 
-Dynamic call stack là đại diện thiếu chính xác cho logical operation nếu execution phân tán qua nhiều threads/processes.
+A dynamic call stack is an inaccurate proxy for a logical operation when execution is distributed across threads/processes.
 
-Một phương án là tạo **correlation context** ở entrypoint, truyền rõ qua các boundaries và ghi structured events:
+One approach is creating a **correlation context** at the entrypoint, passing it explicitly across boundaries, and recording structured events:
 
 ~~~text
 Request creates correlationId = X
@@ -524,151 +524,151 @@ Request creates correlationId = X
   -> remote service event tagged X
 ~~~
 
-Cách này cần context propagation/security validation, có thể có serialization và truyền dữ liệu; đổi lại không phụ thuộc synchronous call stack.
+This approach requires context propagation/security validation, possibly serialization and data transfer; in return, it does not depend on synchronous call stacks.
 
-**Đừng tự tin rằng một trace ID là bằng chứng một method nằm bên dưới cflow anchor.** Correlation là quan hệ logic, còn cflow là quan hệ của active dynamic execution context theo ngôn ngữ AOP.
+**Never assume a trace ID is proof that a method lies beneath a cflow anchor.** Correlation is a logical relationship, whereas cflow is a relationship of active dynamic execution context in an AOP language.
 
-## 15. So sánh các phương án
+## 15. Comparing Alternatives
 
-| Yêu cầu | Giải pháp thường cân nhắc | Chi phí/giới hạn |
+| Requirement | Commonly considered solution | Cost/Limitation |
 |---|---|---|
-| Log toàn operation | Static entrypoint pointcut + around | Không thấy từng inner method |
-| Helper cần cờ mode | Explicit parameter/immutable context | Signatures có thể phình |
-| Hai workflow có behavior khác | Tách service boundary + pure helper | Thêm API/refactor |
-| Library không nhận context param, synchronous thread | Scoped ThreadLocal | Hidden context, cleanup, thread affinity |
-| Theo dõi dynamic ancestor join point chính xác | cflow/cflowbelow của engine | Runtime instrumentation và test semantics |
-| Correlation qua async/messaging | Explicit correlation propagation | Serialization/trust/observability policy |
-| Chỉ đo vài nested phases | Explicit spans/events | Instrument thủ công tại điểm cần |
-| Security policy dựa quyền thực | Authorized policy/context từ nguồn tin cậy | Không tin boolean tùy ý của caller |
-| Công việc rất nóng/call count lớn | Static matching/refactor hoặc optimized flow | Phải benchmark trước/sau |
-| Scope lồng nhau có bindings khác | AOP binding hoặc scoped context object | Semantics nested/recursion phức tạp |
+| Log whole operation | Static entrypoint pointcut + around | Does not see individual inner methods |
+| Helper needs mode flag | Explicit parameter/immutable context | Signatures may grow |
+| Two workflows with different behavior | Separate service boundaries + pure helper | Adds API/refactoring |
+| Library rejects context param, sync thread | Scoped ThreadLocal | Hidden context, cleanup, thread affinity |
+| Track exact dynamic ancestor join point | Engine's cflow/cflowbelow | Runtime instrumentation and test semantics |
+| Correlation across async/messaging | Explicit correlation propagation | Serialization/trust/observability policy |
+| Measure only a few nested phases | Explicit spans/events | Manual instrumentation at needed points |
+| Security policy based on real permissions | Authorized policy/context from trusted source | Do not trust arbitrary caller booleans |
+| Very hot work / high call count | Static matching/refactor or optimized flow | Must benchmark before/after |
+| Nested scopes with different bindings | AOP binding or scoped context object | Complex nested/recursion semantics |
 
-Đây là bảng **định hướng**, không phải quyết định mặc định cho mọi dự án.
+This is a **directional** table, not a default prescription for every project.
 
-## 16. Những yếu tố làm overhead tăng nhanh
+## 16. Factors That Make Overhead Grow Rapidly
 
-### 16.1. Candidate density
+### 16.1. Candidate Density
 
-Càng nhiều method có thể là candidate cho một dynamic pointcut, càng nhiều lần cần runtime check nếu weaver không loại trừ được chúng từ trước. Có thể giảm candidate set bằng type/package/signature constraints nếu ngôn ngữ AOP hỗ trợ.
+The more methods eligible as candidates for a dynamic pointcut, the more runtime checks are needed if the weaver cannot eliminate them ahead of time. Candidate sets can be shrunk using type/package/signature constraints if the AOP language supports them.
 
-### 16.2. Nested anchors
+### 16.2. Nested Anchors
 
-Nhiều dynamic scopes hoạt động cùng lúc có thể đòi hỏi counters riêng, marker bindings hoặc stack nhiều tầng. Nếu một pointcut chỉ cần biết số anchor activations đang active, counter có thể đủ; nếu cần binding của anchor gần nhất, phải giữ thông tin sâu hơn.
+Multiple simultaneously active dynamic scopes may require separate counters, marker bindings, or multi-level stacks. If a pointcut only needs to know whether any anchor activation is active, a counter can suffice; if binding from the nearest anchor is needed, deeper info must be retained.
 
-### 16.3. Lời gọi cực nhỏ
+### 16.3. Tiny Calls
 
-Một getter vài phép toán có thể không xứng với check/interceptor trên mọi invocation. Nhưng không suy từ source lines: JIT inlining và code generation ảnh hưởng cost đáng kể.
+A getter of a few operations may not justify checks/interceptors on every invocation. Yet do not infer purely from source lines: JIT inlining and code generation affect cost substantially.
 
-### 16.4. Allocation và boxing
+### 16.4. Allocation and Boxing
 
-Nếu mỗi match tạo context object, đóng gói primitive hoặc ghi event, allocation có thể đáng kể. Phải phân biệt cost **flow tracking** với cost **logging/serialization**. Tối ưu flow marker nhưng giữ một expensive logger trong hot path có thể không cải thiện đáng kể.
+If every match allocates a context object, boxes primitives, or logs an event, allocations can be significant. Separate **flow tracking** cost from **logging/serialization** cost. Optimizing flow markers while leaving an expensive logger on a hot path may barely improve things.
 
-### 16.5. Lock/contention
+### 16.5. Lock/Contention
 
-Nếu dynamic context được lưu trong một shared global map có locking, cost có thể tệ hơn thread-confined state. Nhưng ThreadLocal context lại có các chi phí và propagation constraints riêng. Không đánh đồng “shared” và “thread-local” như hai implementation duy nhất.
+If dynamic context is stored in a shared global map with locking, cost can be worse than thread-confined state. However, ThreadLocal context has its own costs and propagation constraints. Do not treat "shared" and "thread-local" as the only two implementations.
 
-### 16.6. Async handoff
+### 16.6. Async Handoff
 
-Capture/restore context ở mỗi task có chi phí wrapper/allocation, và phải xác định security, tracing, cancellation semantics. Không nên mô phỏng sync cflow như một stack liên tục xuyên thread boundaries nếu ngôn ngữ AOP không định nghĩa điều đó.
+Capturing/restoring context per task incurs wrapper/allocation costs, and requires defining security, tracing, and cancellation semantics. Do not model synchronous cflow as a continuous stack across thread boundaries unless the AOP language defines it.
 
-## 17. Benchmark công bằng: đo thứ gì?
+## 17. Fair Benchmarking: What to Measure?
 
-Một benchmark hợp lý cần trả lời:
+A sound benchmark should compare:
 
-1. **Baseline không advice:** cùng nghiệp vụ không dùng dynamic pointcut.
-2. **Static advice:** chọn method bằng pointcut tĩnh, cùng advice body.
-3. **Dynamic flow advice:** điều kiện cflow/cflowbelow, cùng advice body.
-4. **Explicit context:** truy vấn context được truyền, cùng nghiệp vụ quan sát.
-5. **Scoped ThreadLocal:** context marker tự quản, cùng độ sâu/candidate count.
+1. **No-advice baseline:** same business logic without dynamic pointcuts.
+2. **Static advice:** selecting methods via static pointcut, identical advice body.
+3. **Dynamic flow advice:** `cflow`/`cflowbelow` condition, identical advice body.
+4. **Explicit context:** inspecting passed context, identical observed business logic.
+5. **Scoped ThreadLocal:** self-managed context marker, identical depth/candidate count.
 
-Các workloads cần thay đổi:
+Workloads should vary:
 
-- Số candidate join points trên một request.
-- Số anchor activations.
-- Depth của nested scopes.
-- Tỷ lệ match/không match.
-- Tỷ lệ ngoại lệ hoặc short-circuit.
-- Sync versus async boundary.
-- Số threads và contention.
-- Khối lượng advice body (empty/no-op, counters, logging, I/O).
+- Number of candidate join points per request.
+- Number of anchor activations.
+- Depth of nested scopes.
+- Match vs. non-match ratio.
+- Exception or short-circuit rate.
+- Sync versus async boundaries.
+- Thread count and contention.
+- Advice body weight (empty/no-op, counters, logging, I/O).
 
-Chỉ khi so apples-to-apples mới đo được **mức chi phí tăng thêm** do dynamic tracking thay vì do code log khác nhau.
+Only an apples-to-apples comparison measures the **incremental cost** of dynamic tracking rather than differing log code.
 
-### 17.1. Dùng JMH cho microbenchmark
+### 17.1. Use JMH for Microbenchmarks
 
-Để benchmark Java hot paths, JMH có công cụ thiết kế cho warmup, forks, đo throughput/latency và hạn chế dead-code elimination. Cần tránh:
+For benchmarking Java hot paths, JMH provides tooling designed for warmup, forks, throughput/latency measurement, and preventing dead-code elimination. Avoid:
 
-- Đo bằng System.out.println trong vòng lặp.
-- Dùng một lần currentTimeMillis rồi coi là accurate.
-- Để JIT loại bỏ hoàn toàn work của benchmark.
-- So code khác behavior.
-- Quên allocation rate, GC và multithreaded scenarios.
-- Tổng quát hóa kết quả máy local thành số cố định cho mọi deployments.
+- Measuring with `System.out.println` inside loops.
+- Using a single `currentTimeMillis` call and treating it as accurate.
+- Letting the JIT eliminate benchmark work completely.
+- Comparing code with different behavior.
+- Forgetting allocation rate, GC, and multithreaded scenarios.
+- Generalizing local machine numbers as fixed figures for all deployments.
 
-### 17.2. End-to-end profiling
+### 17.2. End-to-End Profiling
 
-Trong hệ thống thật, có thể dùng CPU profiler, allocation profiler, async profiler và tracing phù hợp để xem:
+In real systems, use CPU profilers, allocation profilers, async profilers, and appropriate tracing to inspect:
 
-- Thời gian enter/exit flow scope.
-- Thời gian pointcut match/check.
+- Time entering/exiting flow scopes.
+- Time matching/checking pointcuts.
 - Advice body (logging, serializer, network).
-- Allocations thuộc scope/binding.
+- Allocations belonging to scope/binding.
 - GC pressure, p95/p99 latency.
-- Lock contention và thread scheduling.
+- Lock contention and thread scheduling.
 
-Không nên tối ưu cflow trước khi chứng minh nó nằm trong hot path đáng kể.
+Do not optimize cflow before proving it sits on a significant hot path.
 
-### 17.3. Các chỉ số cần báo
+### 17.3. Metrics to Report
 
-Một báo cáo benchmark tốt nêu JDK, hardware, OS, loại engine/weaver, số join points, input size, depth, concurrency, warmup, forks, time unit, confidence interval và test harness. Nếu không có số thực đo, **đừng bịa mức overhead % hoặc nanoseconds**.
+A good benchmark report states JDK, hardware, OS, engine/weaver kind, join point count, input size, depth, concurrency, warmup, forks, time unit, confidence intervals, and test harness. Without real measurements, **do not invent overhead percentages or nanoseconds**.
 
-## 18. Test correctness cho cflow/cflowbelow
+## 18. Testing Correctness for `cflow`/`cflowbelow`
 
-Một test suite nên phân biệt các tình huống:
+A test suite should cover these distinct situations:
 
-| Tình huống | Điểm cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Candidate gọi ngoài anchor | Không match dynamic flow |
-| Candidate gọi trong anchor | Match theo cflow yêu cầu |
-| Chính anchor join point | Phân biệt cflow với cflowbelow |
-| Nested helper | Membership còn active |
-| Anchor tự đệ quy | Activation identity và depth |
-| Hai anchor lồng nhau | Binding của anchor nào được chọn |
-| Target throw | Scope được cleanup trong finally |
-| Advice throw trước proceed | Không rò marker |
-| Advice throw sau proceed | Marker vẫn cleanup |
-| Around short-circuit | Không giả định inner points chạy |
-| Around retry/proceed nhiều lần | Số invocations và bindings đúng |
-| Thread pool boundary | Không tự suy context được truyền |
-| Async completion sau anchor return | Không nhầm stack với logical task |
-| Multiple aspect scopes | Precedence và cleanup LIFO |
-| Static filter + cflow | Filter không loại nhầm candidates |
-| Unmatched hot method | Không thực hiện advice ngoài ý muốn |
-| Context leak qua reused thread | Request mới không thấy marker cũ |
-| cflowbelow dưới cùng anchor | Kiểm tra excluded anchor đúng semantics |
+| Candidate called outside anchor | Does not match dynamic flow |
+| Candidate called inside anchor | Matches per required cflow |
+| Anchor join point itself | Distinguishes cflow from cflowbelow |
+| Nested helper | Membership remains active |
+| Self-recursive anchor | Activation identity and depth |
+| Two nested anchors | Which anchor's binding is chosen |
+| Target throws | Scope cleaned up in `finally` |
+| Advice throws before proceed | No marker leak |
+| Advice throws after proceed | Marker still cleaned up |
+| Around short-circuit | Do not assume inner points ran |
+| Around retries/proceeds multiple times | Invocation counts and bindings correct |
+| Thread pool boundary | Do not assume context auto-propagates |
+| Async completion after anchor returns | Do not confuse stack with logical task |
+| Multiple aspect scopes | Precedence and LIFO cleanup |
+| Static filter + cflow | Filter does not drop valid candidates |
+| Unmatched hot method | Advice does not run unexpectedly |
+| Context leak via reused thread | New request does not see old marker |
+| cflowbelow under same anchor | Check excluded anchor matches exact semantics |
 
-**Chạy cả negative tests** rất quan trọng. Chỉ thấy advice chạy trong một flow đúng không chứng minh nó **không chạy sai** ở flow khác.
+**Running negative tests** is crucial. Seeing advice run inside one valid flow does not prove it **does not misfire** under other callers.
 
-## 19. Tính đúng và an toàn: cflow không phải security boundary tự đủ
+## 19. Correctness and Safety: `cflow` Is Not a Self-Sufficient Security Boundary
 
-Một runtime flow marker có thể bị bypass nếu:
+A runtime flow marker can be bypassed if:
 
-- Caller gọi trực tiếp target ở một đường không đi qua anchor mong muốn.
-- Proxy-based interception không quan sát self-invocation ở những method nhất định.
-- Call tree được tách ra async và marker không được propagate.
-- Exception làm scope restore sai.
-- Reentrant flow trộn thông tin hai anchors.
-- Code không đáng tin điều khiển được boolean context dùng thay security policy.
+- A caller invokes the target directly on a path bypassing the intended anchor.
+- Proxy-based interception misses self-invocation in certain methods.
+- Call trees split asynchronously and markers are not propagated.
+- Exceptions corrupt scope restoration.
+- Reentrant flows mix information between two anchors.
+- Untrusted code controls a context boolean used in place of security policy.
 
-Nếu advice mang tính bảo mật bắt buộc, chỉ dùng “đang trong luồng gọi X” không tự xác minh quyền của actor. Cần authentication, authorization và kiểm tra resource invariant ở boundary đáng tin.
+If advice enforces mandatory security, simply checking "currently in call flow X" does not verify the actor's authority. Authentication, authorization, and resource invariant checks belong at trustworthy boundaries.
 
-### 19.1. Context binding có thể chứa dữ liệu nhạy cảm
+### 19.1. Context Binding Can Contain Sensitive Data
 
-Flow binding có thể lưu user ID, tenant ID hoặc token. Không log/copy context indiscriminately vào shared caches, task queues hoặc diagnostic errors. Chọn context fields tối thiểu và phân biệt trusted versus untrusted sources.
+Flow bindings may store user ID, tenant ID, or tokens. Do not log/copy context indiscriminately into shared caches, task queues, or diagnostic errors. Select minimal context fields and distinguish trusted versus untrusted sources.
 
-## 20. Retry, transaction và lifecycle
+## 20. Retries, Transactions, and Lifecycle
 
-Giả sử dynamic flow scope bao một transaction/retry chain:
+Suppose a dynamic flow scope wraps a transaction/retry chain:
 
 ~~~text
 FlowAnchor(
@@ -680,9 +680,9 @@ FlowAnchor(
 )
 ~~~
 
-Nếu retry gọi proceed ba lần, FlowAnchor có thể chỉ push một marker cho toàn request, nhưng Business có thể execute ba lần. Một cflow pointcut trên nested operations có thể match ở cả ba attempts; metrics bên trong có thể ghi ba events.
+If retry calls `proceed` three times, FlowAnchor may push only one marker for the whole request, while Business executes three times. A `cflow` pointcut on nested operations can match across all three attempts; inner metrics may record three events.
 
-Nếu thay thứ tự:
+If the order is reversed:
 
 ~~~text
 Retry(
@@ -694,19 +694,19 @@ Retry(
 )
 ~~~
 
-Mỗi attempt có thể enter/exit một flow scope riêng. Chi phí tracking và ngữ nghĩa correlation khác nhau. Nếu binding chứa attempt ID, scope per-attempt có thể rõ hơn.
+Each attempt can enter/exit its own flow scope. Tracking cost and correlation semantics differ. If bindings hold an attempt ID, per-attempt scope can be clearer.
 
-### 20.1. Transaction scope khác flow scope
+### 20.1. Transaction Scope Differs from Flow Scope
 
-Transaction state có isolation, commit/rollback rules và thread/resource ownership. Chỉ vì một cflow marker active không chứng minh DB transaction vẫn mở, hoặc một async task đã nằm trong cùng transaction. Các contexts có vòng đời và guarantees khác nhau.
+Transaction state has isolation, commit/rollback rules, and thread/resource ownership. Just because a cflow marker is active does not prove a DB transaction is still open, or that an async task lies inside the same transaction. Contexts have different lifecycles and guarantees.
 
-### 20.2. Lỗi khi cleanup
+### 20.2. Errors During Cleanup
 
-Scope marker phải được restore/pop trong finally khi continuation throw. Nhưng finally itself có thể throw, che lỗi target. Một helper production nên có invariants rõ, nested restoration, error handling phù hợp và tests với failure injection.
+Scope markers must be restored/popped in `finally` when the continuation throws. Yet `finally` itself can throw, masking the target error. A production helper needs clear invariants, nested restoration, proper error handling, and tests with failure injection.
 
-## 21. Reentrancy và recursion
+## 21. Reentrancy and Recursion
 
-Cflow có thể trở nên khó reasoning khi anchor gọi lại chính nó hoặc một advice kích hoạt method nằm trong pointcut của nó.
+Cflow can become hard to reason about when an anchor calls itself or advice triggers a method matching its own pointcut.
 
 ~~~text
 importBatch()
@@ -715,162 +715,162 @@ importBatch()
           -> helper()
 ~~~
 
-Nếu theo dõi bằng boolean active, không thể phân biệt depth 1 và 2. Nếu scope trong set false khi rời nested anchor, outer anchor vẫn đang hoạt động nhưng marker bị tắt sai. Vì vậy counter/stack với enter++ và exit-- theo LIFO có lợi hơn boolean naive trong nested/recursive scenarios.
+If tracked via an active boolean, depths 1 and 2 cannot be distinguished. If the inner scope sets false upon leaving the nested anchor, the outer anchor is still running yet the marker gets wrongly turned off. Hence counters/stacks with LIFO enter++ and exit-- outperform naive booleans in nested/recursive scenarios.
 
-Một ThreadLocal stack như demo có thể xử lý nested markers đơn giản, nhưng còn cần semantics chính xác nếu pointcut bind arguments của từng anchor.
+A ThreadLocal stack like in the demo handles simple nested markers, yet exact semantics are still needed if pointcuts bind arguments from individual anchors.
 
-### 21.1. Advice tự instrument helper của nó
+### 21.1. Advice Instrumenting Its Own Helpers
 
-Một logging advice gọi logger.write(), mà logger.write() cũng được pointcut chọn, có thể gây recursion vô hạn. Cần exclude infrastructure join points, hoặc dùng một reentrancy guard được restore trong finally.
+Logging advice calling `logger.write()`, where `logger.write()` also matches the pointcut, can cause infinite recursion. Exclude infrastructure join points, or use a reentrancy guard restored in `finally`.
 
-Đây là vấn đề độc lập với cflow overhead, nhưng dynamic flow tracking làm call paths khó đọc hơn nếu scope markers cũng bị advice reenter.
+This is independent of cflow overhead, yet dynamic flow tracking makes call paths harder to read if scope markers also suffer advice re-entry.
 
-## 22. Quy trình quyết định có dùng cflow không
+## 22. Decision Process for Whether to Use `cflow`
 
-1. **Viết requirement chính xác:** đang cần lexical location, runtime ancestry hay logical correlation?
-2. **Xác định anchor join point:** call hay execution, loại method nào, cflow hay cflowbelow?
-3. **Kiểm tra alternative rẻ hơn:** static pointcut, một outer around, explicit context hoặc refactor service boundary.
-4. **Xác định số candidates:** những hot methods nào phải kiểm tra runtime?
-5. **Vẽ nested/recursive flows:** có binding cần lưu và restore không?
-6. **Vẽ async boundaries:** stack flow có kết thúc trước task không?
-7. **Định nghĩa error semantics:** marker cleanup khi target/advice throw.
-8. **Thiết kế context trust/ownership:** không lộ dữ liệu nhạy cảm.
-9. **Viết positive/negative tests:** cả anchor match và excluded anchor của cflowbelow.
-10. **Đo baseline:** so static/dynamic/explicit context với cùng business behavior.
-11. **Tối ưu điểm nóng được chứng minh:** thu hẹp candidate set hoặc giảm dynamic checks.
-12. **Ghi kiến trúc rõ:** khi nào pointcut này cần dynamic control flow, rủi ro còn lại và phương án fallback.
+1. **Write the exact requirement:** do we need lexical location, runtime ancestry, or logical correlation?
+2. **Identify the anchor join point:** call or execution, which method kind, cflow or cflowbelow?
+3. **Check cheaper alternatives:** static pointcut, a single outer around, explicit context, or refactoring service boundaries.
+4. **Estimate candidate count:** which hot methods must run runtime checks?
+5. **Draw nested/recursive flows:** are there bindings needing saving and restoration?
+6. **Draw async boundaries:** does stack flow end before the task runs?
+7. **Define error semantics:** marker cleanup when target/advice throws.
+8. **Design context trust/ownership:** avoid leaking sensitive data.
+9. **Write positive/negative tests:** both anchor matching and cflowbelow anchor exclusion.
+10. **Measure baseline:** compare static/dynamic/explicit context with identical business behavior.
+11. **Optimize proven hotspots:** narrow candidate sets or reduce dynamic checks.
+12. **Document architecture clearly:** why this pointcut needs dynamic control flow, remaining risks, and fallback plans.
 
-Không chọn một phương án chỉ vì ngắn code nhất. Một annotation gắn ở entrypoint có thể không thay được một policy thật sự dựa trên call ancestry; ngược lại, dùng cflow chỉ để đo tổng thời gian request thường là quá phức tạp.
+Do not pick an approach merely because it takes the fewest lines of code. An annotation on an entrypoint cannot replace a policy genuinely based on call ancestry; conversely, using cflow just to time total request duration is usually over-engineered.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-**Lỗi 1 — Cflow giống call stack history vĩnh viễn.** Sai: nó gắn với dynamic flow đang active, không ghi nhớ mọi lời gọi trong quá khứ.
+**Mistake 1 — Cflow acts like permanent call-stack history.** Wrong: it attaches to active dynamic flows, not remembering every past call.
 
-**Lỗi 2 — Cflowbelow chỉ cần kiểm tra boolean active.** Không đủ để exclude anchor join point chính xác.
+**Mistake 2 — Cflowbelow only needs checking an active boolean.** Insufficient to exclude the anchor join point accurately.
 
-**Lỗi 3 — Mọi cflow check phải duyệt toàn bộ Java stack.** Implementation có thể dùng counter/optimized instrumentation.
+**Mistake 3 — Every cflow check must walk the entire Java stack.** Implementations can use counters or optimized instrumentation.
 
-**Lỗi 4 — Mọi cflow check luôn O(1).** Các bindings/scopes/stack searches có thể phức tạp hơn.
+**Mistake 4 — Every cflow check is always O(1).** Bindings/scopes/stack searches can be more complex.
 
-**Lỗi 5 — ThreadLocal tự theo Executor workers.** Không đúng mặc định.
+**Mistake 5 — ThreadLocal automatically follows Executor workers.** False by default.
 
-**Lỗi 6 — Dùng InheritableThreadLocal giải quyết hoàn toàn thread pools.** Worker reuse và timing làm kết quả dễ sai.
+**Mistake 6 — InheritableThreadLocal completely solves thread pools.** Worker reuse and timing easily produce wrong results.
 
-**Lỗi 7 — Quên pop/remove sau exception.** Dẫn đến context leak sang request khác.
+**Mistake 7 — Forgetting pop/remove after exceptions.** Leads to context leaking into another request.
 
-**Lỗi 8 — Dùng một boolean cho recursive anchors.** Nested scope exit có thể tắt marker khi outer scope vẫn active.
+**Mistake 8 — Using a single boolean for recursive anchors.** Exiting a nested scope can clear the marker while outer scope remains active.
 
-**Lỗi 9 — Đo bằng println rồi kết luận overhead của cflow.** Logging I/O che gần hết overhead tracking.
+**Mistake 9 — Measuring with println and concluding cflow overhead.** Logging I/O masks nearly all tracking overhead.
 
-**Lỗi 10 — Static matcher không có runtime cost.** Advice body và runtime guards khác vẫn có thể tốn.
+**Mistake 10 — Static matchers have zero runtime cost.** Advice bodies and other runtime guards still cost time.
 
-**Lỗi 11 — Dùng cflow cho mọi helper thay vì instrument một operation boundary.** Có thể làm tăng candidate checks và khó bảo trì.
+**Mistake 11 — Using cflow for every helper instead of instrumenting an operation boundary.** Can inflate candidate checks and harm maintainability.
 
-**Lỗi 12 — Truyền mutable context object cho async workers không synchronization.** Có thể tạo data race.
+**Mistake 12 — Passing mutable context objects to async workers without synchronization.** Can create data races.
 
-**Lỗi 13 — Coi correlation ID tương đương cflow ancestry.** Một ID có thể trải qua threads/processes ngoài call stack.
+**Mistake 13 — Equating correlation ID with cflow ancestry.** An ID can span threads/processes beyond any call stack.
 
-**Lỗi 14 — Coi cflow là authentication/authorization.** Dynamic ancestry không tự chứng minh caller có quyền.
+**Mistake 14 — Treating cflow as authentication/authorization.** Dynamic ancestry does not prove caller permissions.
 
-**Lỗi 15 — Không test negative flows.** Advice có thể match sai ở những callers khác.
+**Mistake 15 — Not testing negative flows.** Advice may misfire under other callers.
 
-**Lỗi 16 — So overhead mà không giữ advice body giống nhau.** Benchmark không cô lập dynamic tracking.
+**Mistake 16 — Comparing overhead without keeping advice bodies identical.** The benchmark fails to isolate dynamic tracking.
 
-**Lỗi 17 — Rely vào type/name của helper để suy logical operation.** Cùng helper có thể được gọi từ nhiều flows.
+**Mistake 17 — Relying on helper type/name to infer logical operation.** The same helper can be called from multiple flows.
 
-**Lỗi 18 — Retry không ảnh hưởng metric.** Retry có thể chạy nested pointcuts nhiều lần.
+**Mistake 18 — Assuming retries do not affect metrics.** Retries can trigger nested pointcuts multiple times.
 
-**Lỗi 19 — Context không cần restore khi nested scopes.** Outer context có thể bị xóa hoặc thay bằng inner value.
+**Mistake 19 — Context needs no restoration in nested scopes.** Outer context can be deleted or replaced with inner values.
 
-**Lỗi 20 — Java ThreadLocal stack demo là implementation cflow chuẩn.** Nó chỉ minh họa membership, không có compiler join point semantics.
+**Mistake 20 — The Java ThreadLocal stack demo is a standard cflow implementation.** It only illustrates membership and lacks compiler join point semantics.
 
-## 24. Câu hỏi ôn tập và đáp án
+## 24. Review Questions and Answers
 
-**Câu 1.** Vì sao method encode có thể match pointcut ở lần gọi này nhưng không match ở lần khác?
+**Question 1.** Why can method `encode` match a pointcut on one call yet not match on another?
 
-**Đáp:** Vì dynamic control flow đang active khác nhau, dù method body giống nhau.
+**Answer:** Because the active dynamic control flow differs, even though the method body is identical.
 
-**Câu 2.** Cflowbelow khác cflow ở điểm nào?
+**Question 2.** How does `cflowbelow` differ from `cflow`?
 
-**Đáp:** Theo semantics của ngôn ngữ hỗ trợ, cflowbelow loại chính anchor join point và chọn các join points bên dưới; cflow gồm anchor.
+**Answer:** Per supporting language semantics, cflowbelow excludes the anchor join point itself and selects join points below; cflow includes the anchor.
 
-**Câu 3.** Vì sao boolean active có thể sai với recursive anchors?
+**Question 3.** Why can an active boolean fail with recursive anchors?
 
-**Đáp:** Nested anchor exit có thể set false trong khi outer anchor vẫn active. Cần counter/stack đúng scope.
+**Answer:** Exiting a nested anchor can set false while the outer anchor is still active. Scope-accurate counters/stacks are needed.
 
-**Câu 4.** Chi phí cflow đến từ đâu?
+**Question 4.** Where does `cflow` cost come from?
 
-**Đáp:** Anchor enter/exit tracking, runtime membership checks, bindings/context storage, allocations/GC nếu có và advice body.
+**Answer:** Anchor enter/exit tracking, runtime membership checks, bindings/context storage, allocations/GC if present, and advice body.
 
-**Câu 5.** Có bắt buộc implementation duyệt Java stack để check cflow?
+**Question 5.** Must an implementation walk the Java stack to check `cflow`?
 
-**Đáp:** Không. Có thể dùng counter, marker hoặc optimized weaving; phụ thuộc engine.
+**Answer:** No. Counters, markers, or optimized weaving can be used; depends on the engine.
 
-**Câu 6.** Vì sao dynamic pointcut ở hot helper có thể tốn đáng kể?
+**Question 6.** Why can a dynamic pointcut on a hot helper be significantly expensive?
 
-**Đáp:** Vì rất nhiều candidate invocations phải chạy runtime check dù chỉ ít flow matches.
+**Answer:** Because huge numbers of candidate invocations must run runtime checks even when few flows match.
 
-**Câu 7.** Khi chỉ cần đo tổng thời gian importBatch, cần cflow ở normalize không?
+**Question 7.** When needing only total duration of `importBatch`, is `cflow` on `normalize` needed?
 
-**Đáp:** Thường không; một outer around advice ở importBatch có thể đủ.
+**Answer:** Usually not; a single outer around advice on `importBatch` can suffice.
 
-**Câu 8.** Khi helper cần biết importMode, giải pháp nào dễ unit test hơn?
+**Question 8.** When a helper needs to know `importMode`, which solution is easier to unit test?
 
-**Đáp:** Truyền một explicit immutable context hoặc parameter nếu thiết kế API cho phép.
+**Answer:** Passing an explicit immutable context or parameter if API design permits.
 
-**Câu 9.** ThreadLocal context có tự đi qua ExecutorService không?
+**Question 9.** Does ThreadLocal context automatically cross `ExecutorService`?
 
-**Đáp:** Không mặc định. Cần capture/transfer context theo API và restore worker scope.
+**Answer:** Not by default. Context must be captured/transferred per API and worker scope restored.
 
-**Câu 10.** Trong demo vì sao worker cflow(top)=false?
+**Question 10.** In the demo, why is `worker cflow(top)=false`?
 
-**Đáp:** Worker chạy thread khác và không nhận ThreadLocal marker từ caller.
+**Answer:** The worker runs on another thread and did not receive the ThreadLocal marker from the caller.
 
-**Câu 11.** Vì sao Flow.within dùng finally?
+**Question 11.** Why does `Flow.within` use `finally`?
 
-**Đáp:** Để pop marker khi body return hoặc throw, tránh giữ state cũ trên reused thread.
+**Answer:** To pop the marker whether body returns or throws, preventing stale state on reused threads.
 
-**Câu 12.** Cflow có bảo đảm mọi async task sinh bởi importBatch vẫn được match không?
+**Question 12.** Does `cflow` guarantee all async tasks spawned by `importBatch` still match?
 
-**Đáp:** Không có bảo đảm chung; phải xem language/runtime async context semantics.
+**Answer:** No universal guarantee; check language/runtime async context semantics.
 
-**Câu 13.** Một correlation ID bằng nhau chứng minh cùng dynamic call stack không?
+**Question 13.** Does an identical correlation ID prove the same dynamic call stack?
 
-**Đáp:** Không. Đó là logical grouping, có thể vượt qua các threads/processes.
+**Answer:** No. That is logical grouping, which can cross threads/processes.
 
-**Câu 14.** Cần benchmark những phiên bản nào để so overhead?
+**Question 14.** Which versions should be benchmarked to compare overhead?
 
-**Đáp:** Baseline, static pointcut cùng advice body, dynamic cflow cùng advice body, explicit context và scoped marker nếu liên quan.
+**Answer:** Baseline, static pointcut with same advice body, dynamic cflow with same advice body, explicit context, and scoped marker if relevant.
 
-**Câu 15.** Vì sao test đúng một case trong anchor chưa đủ?
+**Question 15.** Why is testing one matching case inside the anchor insufficient?
 
-**Đáp:** Cần đảm bảo các cases ngoài anchor không bị advice chọn nhầm và nested/exception paths đúng.
+**Answer:** Must verify cases outside the anchor are not wrongly selected and that nested/exception paths behave correctly.
 
-**Câu 16.** Có thể dùng boolean importMode được caller tự gửi để cấp quyền bảo mật không?
+**Question 16.** Can a caller-supplied `importMode` boolean be used to grant security permissions?
 
-**Đáp:** Không nếu caller không đáng tin. Authorization cần dữ liệu và policy có nguồn tin cậy.
+**Answer:** Not if the caller is untrusted. Authorization needs data and policy from trusted sources.
 
-## 25. Sơ đồ tổng kết
+## 25. Summary Diagram
 
 ~~~text
-Requirement: chỉ chạy advice trong luồng import?
+Requirement: run advice only in import flow?
                         |
                         v
-          Cần biết call ancestry thật?
+          Need true call ancestry?
              /                    \
-           KHÔNG                   CÓ
+            NO                    YES
             |                      |
             v                      v
- Static pointcut /         Có thể refactor hoặc
- outer around advice       truyền context rõ?
+ Static pointcut /         Can refactor or pass
+ outer around advice       explicit context?
             |                 /          \
-            v               CÓ            KHÔNG
-          Ít flow         Explicit        cflow /
-          checks          context         cflowbelow
+            v               YES           NO
+        Fewer flow        Explicit       cflow /
+        checks            context        cflowbelow
                               |                 |
                               v                 v
-                     Dễ qua async        Phải theo dõi flow
-                     và kiểm thử         runtime + nested
+                     Easy across async    Must track runtime
+                     and to test          flow + nesting
                               |                 |
                               +--------+--------+
                                        |
@@ -880,13 +880,13 @@ Requirement: chỉ chạy advice trong luồng import?
                         Preserve security and context
 ~~~
 
-**Kết luận:** theo dõi ngữ cảnh động bằng cflow/cflowbelow là công cụ diễn đạt mạnh khi advice thật sự cần biết ancestry của join point đang active. Nhưng nó có thể thêm runtime checks, state tracking, allocation và độ phức tạp nested/async. Hãy cân nhắc static pointcuts, một outer around advice, explicit immutable context hoặc refactor boundary trước khi chọn dynamic flow. Nếu vẫn cần cflow, phải làm rõ semantics của anchor/cflowbelow, giảm candidate set, bảo đảm cleanup và **đo overhead trên workload thực** thay vì đưa ra con số không có bằng chứng.
+**Conclusion:** dynamic context tracking via `cflow`/`cflowbelow` is a powerful expressive tool when advice genuinely needs ancestry of an active join point. Yet it can add runtime checks, state tracking, allocations, and nested/async complexity. Consider static pointcuts, a single outer around advice, explicit immutable contexts, or refactoring boundaries before choosing dynamic flow. If `cflow` is still needed, clarify anchor/`cflowbelow` semantics, shrink candidate sets, ensure cleanup, and **measure overhead on realistic workloads** instead of citing unsubstantiated numbers.
 
-## Tài liệu tham khảo
+## References
 
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): cflow, cflowbelow, pointcut, advice và dynamic control flow trong một ngôn ngữ AOP cụ thể.
-- [Java SE 17 — ThreadLocal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): thread-specific state và lifecycle.
-- [Java SE 17 — ArrayDeque](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayDeque.html): stack/deque operations dùng trong demo.
-- [Java SE 17 — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): task execution và worker threads.
-- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): task completion và get.
-- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): thiết kế microbenchmark đáng tin cho JVM.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): cflow, cflowbelow, pointcuts, advice, and dynamic control flow in a specific AOP language.
+- [Java SE 17 — ThreadLocal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): thread-specific state and lifecycle.
+- [Java SE 17 — ArrayDeque](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayDeque.html): stack/deque operations used in the demo.
+- [Java SE 17 — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): task execution and worker threads.
+- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): task completion and get.
+- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): designing reliable microbenchmarks for the JVM.

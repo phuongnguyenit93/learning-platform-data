@@ -1,122 +1,122 @@
-# Đối chiếu thư viện native và tính năng TLS
+# Comparing Native Libraries and TLS Features
 
-Apache Tomcat có thể kết thúc kết nối HTTPS bằng JSSE của Java hoặc bằng OpenSSL thông qua lớp tích hợp native. Hai lựa chọn cùng phục vụ TLS cho HTTP Connector, nhưng khác nhau ở thư viện mật mã, cách nạp thư viện, định dạng chứng thư, khả năng mở rộng và yêu cầu vận hành. Khi bảo trì hoặc nâng cấp Tomcat, cần hiểu rõ lựa chọn đang chạy để giữ nguyên hành vi TLS, tránh lỗi nạp thư viện và tận dụng đúng tính năng của phiên bản mới.
+Apache Tomcat can terminate HTTPS connections using Java's JSSE or OpenSSL through a native integration layer. Both options serve TLS for the HTTP Connector, but they differ in cryptographic libraries, library loading, certificate formats, scalability, and operational requirements. During Tomcat maintenance or upgrades, understanding the active choice is essential to preserve TLS behavior, avoid library-loading failures, and properly leverage features of new releases.
 
-Trong bài này, “thư viện native” nói đến Apache Tomcat Native, thường được đóng gói dưới dạng `libtcnative-2` trên Linux hoặc `tcnative-2.dll` trên Windows. Đây là lớp JNI kết nối Tomcat với các thư viện native như APR và OpenSSL. Nó không phải thư viện Java mà ứng dụng web cần thêm vào classpath.
+In this lesson, "native library" refers to Apache Tomcat Native, typically packaged as `libtcnative-2` on Linux or `tcnative-2.dll` on Windows. It is the JNI layer connecting Tomcat to native libraries such as APR and OpenSSL. It is not a Java library that web applications need to add to their classpath.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JSSE, Tomcat Native và OpenSSL trong đường xử lý TLS.
-- Đối chiếu các khác biệt thực tế về giao thức, cipher, chứng thư, OCSP, hiệu năng và vận hành.
-- Chọn cấu hình phù hợp cho NIO/NIO2 và nhận biết thay đổi khi nâng cấp Tomcat.
-- Kiểm tra TLS sau khi đổi backend, phát hiện lỗi nạp thư viện và xử lý lỗi handshake.
+- Distinguish JSSE, Tomcat Native, and OpenSSL in the TLS processing path.
+- Compare practical differences in protocols, ciphers, certificates, OCSP, performance, and operations.
+- Choose appropriate configurations for NIO/NIO2 and recognize changes when upgrading Tomcat.
+- Verify TLS after switching backends, detect library-loading errors, and troubleshoot handshake failures.
 
-## 1. TLS nằm ở đâu trong kiến trúc Tomcat?
+## 1. Where Does TLS Sit in Tomcat's Architecture?
 
-Khi Tomcat trực tiếp nhận HTTPS, Connector nhận kết nối TCP, thực hiện TLS handshake, giải mã dữ liệu rồi chuyển HTTP request vào Catalina. Phần ứng dụng Servlet xử lý request sau khi TLS đã hoàn tất. Backend TLS vì vậy tác động đến quá trình bắt tay, mã hóa, xác thực chứng thư và một số tính năng của kết nối; nó không thay đổi API Servlet hay logic nghiệp vụ của ứng dụng.
+When Tomcat directly terminates HTTPS, the Connector accepts the TCP connection, performs the TLS handshake, decrypts data, and passes the HTTP request into Catalina. The Servlet application processes the request after TLS is complete. The TLS backend therefore affects handshaking, encryption, certificate validation, and certain connection features; it does not alter the Servlet API or application business logic.
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be illustrated as follows:
 
 ~~~mermaid
 flowchart LR
-    C[Trình duyệt hoặc client] --> TCP[Kết nối TCP]
-    TCP --> NIO[Tomcat NIO hoặc NIO2 Connector]
+    C[Browser or client] --> TCP[TCP connection]
+    TCP --> NIO[Tomcat NIO or NIO2 Connector]
     NIO --> TLS[SSL implementation]
-    TLS -->|JSSE| JDK[JSSE provider trong JVM]
+    TLS -->|JSSE| JDK[JSSE provider in JVM]
     TLS -->|OpenSSL| NAT[Tomcat Native JNI]
-    NAT --> APR[APR và OpenSSL native]
-    JDK --> HTTP[HTTP request đã giải mã]
+    NAT --> APR[APR and native OpenSSL]
+    JDK --> HTTP[Decrypted HTTP request]
     APR --> HTTP
-    HTTP --> CAT[Tomcat Catalina và ứng dụng]
+    HTTP --> CAT[Tomcat Catalina and application]
 ~~~
 
-Hai điểm cần tách biệt:
+Two aspects must be kept separate:
 
-1. **Connector I/O** quyết định cách Tomcat chấp nhận và xử lý socket, ví dụ NIO hoặc NIO2.
-2. **SSL implementation** quyết định thư viện nào thực hiện TLS, ví dụ JSSE hoặc OpenSSL.
+1. **Connector I/O** determines how Tomcat accepts and processes sockets, such as NIO or NIO2.
+2. **SSL implementation** determines which library performs TLS, such as JSSE or OpenSSL.
 
-NIO không đồng nghĩa với JSSE. Connector NIO/NIO2 có thể dùng JSSE hoặc OpenSSL. Vì vậy, cài Tomcat Native không có nghĩa phải chuyển sang APR Connector cũ.
+NIO does not mean JSSE. Both NIO and NIO2 Connectors can use JSSE or OpenSSL. Therefore, installing Tomcat Native does not mean you must switch to the legacy APR Connector.
 
-Nếu Tomcat đứng sau reverse proxy hoặc load balancer đã kết thúc TLS, thiết bị ở phía trước mới là nơi thương lượng TLS với client. Khi đó cần cấu hình đúng thông tin scheme, cổng và địa chỉ proxy mà Tomcat tin cậy; thay backend TLS của Tomcat có thể không ảnh hưởng đến kết nối HTTPS bên ngoài.
+If Tomcat sits behind a reverse proxy or load balancer that already terminates TLS, the upstream device negotiates TLS with the client. In that case, configure the correct scheme, port, and trusted proxy addresses in Tomcat; changing Tomcat's TLS backend may not affect external HTTPS connections.
 
-## 2. Ba lựa chọn thường gặp
+## 2. Three Common Options
 
-### 2.1 JSSE của Java
+### 2.1 Java's JSSE
 
-JSSE (Java Secure Socket Extension) là bộ API và implementation TLS có sẵn trong Java. Tomcat dùng JSSE provider mặc định của JVM, thường là provider đi kèm JDK, hoặc provider khác nếu JVM được cấu hình như vậy.
+JSSE (Java Secure Socket Extension) is the built-in TLS API and implementation in Java. Tomcat uses the JVM's default JSSE provider—usually the provider bundled with the JDK—or another provider if the JVM is configured accordingly.
 
-Đặc điểm:
+Characteristics:
 
-- Không cần cài Tomcat Native hay thư viện OpenSSL riêng.
-- Dùng được với NIO và NIO2.
-- Thường cấu hình khóa và chứng thư qua Java KeyStore, ví dụ PKCS12 hoặc JKS.
-- Thuật toán, phiên bản TLS và cipher phụ thuộc vào phiên bản JDK, provider và security policy.
-- Triển khai đơn giản hơn vì ít phụ thuộc native và ít vấn đề về kiến trúc CPU hoặc đường dẫn thư viện.
+- Does not require installing Tomcat Native or a separate OpenSSL library.
+- Works with both NIO and NIO2.
+- Keys and certificates are typically configured via a Java KeyStore, such as PKCS12 or JKS.
+- Algorithms, TLS versions, and ciphers depend on the JDK version, provider, and security policy.
+- Simpler deployment with fewer native dependencies and fewer CPU architecture or library-path issues.
 
-JSSE thường là điểm bắt đầu phù hợp khi đội vận hành muốn giảm số thành phần phải cập nhật, hoặc khi chứng thư được lưu trong Java KeyStore hay Windows Certificate Store.
+JSSE is often the right starting point when the operations team wants fewer components to patch, or when certificates are stored in a Java KeyStore or the Windows Certificate Store.
 
-### 2.2 OpenSSL thông qua Tomcat Native
+### 2.2 OpenSSL via Tomcat Native
 
-Tomcat Native cung cấp lớp JNI để Tomcat gọi OpenSSL. Tùy cách đóng gói và hệ điều hành, thư viện native có thể phụ thuộc vào APR và OpenSSL được cài riêng, hoặc một gói nhị phân có thể đóng gói các thành phần này cùng nhau.
+Tomcat Native provides the JNI layer for Tomcat to call OpenSSL. Depending on packaging and operating system, the native library may depend on separately installed APR and OpenSSL, or a binary package may bundle them together.
 
-Đặc điểm:
+Characteristics:
 
-- NIO/NIO2 có thể dùng OpenSSL làm TLS implementation.
-- Có thể sử dụng định dạng PEM cho chứng thư và private key.
-- Bộ giao thức và thuật toán phụ thuộc phiên bản, cách build và cấu hình OpenSSL đang được nạp.
-- Có thể cung cấp những tính năng chỉ có ở một số cấu hình OpenSSL, ví dụ OCSP trong các cấu hình được Tomcat hỗ trợ.
-- Thêm yêu cầu quản lý thư viện native, quyền truy cập private key, đường dẫn loader, kiến trúc 32/64 bit và bản vá bảo mật của OpenSSL.
+- NIO/NIO2 can use OpenSSL as the TLS implementation.
+- Can use PEM format for certificates and private keys.
+- Supported protocols and algorithms depend on the loaded OpenSSL version, build options, and configuration.
+- Can provide features available only in certain OpenSSL configurations, such as OCSP in Tomcat-supported setups.
+- Adds operational requirements for managing native libraries, private key permissions, loader paths, 32/64-bit architecture, and OpenSSL security patches.
 
-OpenSSL không mặc nhiên nhanh hơn JSSE trong mọi tải. Tài liệu Tomcat lưu ý OpenSSL có thể được tối ưu hơn tùy bộ xử lý; quyết định hiệu năng cần dựa trên benchmark của hệ thống thực tế.
+OpenSSL is not automatically faster than JSSE under every workload. Tomcat documentation notes that OpenSSL may be more optimized depending on the processor; performance decisions should rely on benchmarks of the actual system.
 
-### 2.3 OpenSSL thông qua Java Foreign Function and Memory API
+### 2.3 OpenSSL via Java Foreign Function and Memory API
 
-Ở Tomcat 11, có thêm lựa chọn tích hợp OpenSSL qua Java Foreign Function and Memory API (FFM), với Java 25 trở lên. Cách này dùng implementation:
+In Tomcat 11, an additional option integrates OpenSSL via the Java Foreign Function and Memory (FFM) API on Java 25 or later. This approach uses:
 
-- `org.apache.tomcat.util.net.openssl.panama.OpenSSLImplementation`
-- Listener toàn cục: `org.apache.catalina.core.OpenSSLLifecycleListener`
+- Implementation: `org.apache.tomcat.util.net.openssl.panama.OpenSSLImplementation`
+- Global listener: `org.apache.catalina.core.OpenSSLLifecycleListener`
 
-FFM cho phép Java gọi thư viện native mà không cần lớp JNI Tomcat Native theo cách truyền thống. Đây là lựa chọn dành cho môi trường Tomcat 11 và Java tương thích; không thể sao chép cấu hình này sang Tomcat 10.1 hoặc JDK cũ. Việc dùng FFM cũng không loại bỏ nhu cầu cài và vá thư viện OpenSSL mà implementation cần liên kết.
+FFM allows Java to invoke native libraries without the traditional Tomcat Native JNI layer. This option is specific to Tomcat 11 and compatible Java versions; you cannot copy this configuration to Tomcat 10.1 or older JDKs. Using FFM also does not remove the need to install and patch the OpenSSL library that the implementation links against.
 
-## 3. Bảng đối chiếu JSSE và OpenSSL
+## 3. Comparison Table: JSSE vs. OpenSSL
 
-| Tiêu chí | JSSE trong JVM | OpenSSL qua Tomcat Native | OpenSSL qua Java FFM |
+| Criterion | JSSE in JVM | OpenSSL via Tomcat Native | OpenSSL via Java FFM |
 |---|---|---|---|
-| Thành phần TLS | JSSE provider của JVM | OpenSSL được gọi qua JNI | OpenSSL được gọi qua Java FFM |
-| Yêu cầu chính | JDK có JSSE | Tomcat Native và các thư viện native tương thích | Tomcat 11, Java 25+ và thư viện OpenSSL phù hợp |
-| Connector | NIO hoặc NIO2 | NIO hoặc NIO2 | NIO hoặc NIO2 |
-| Định dạng khóa phổ biến | JKS, PKCS12, kho chứng thư của nền tảng | PEM hoặc cấu hình kiểu JSSE được hỗ trợ | Cấu hình OpenSSL hoặc JSSE theo hỗ trợ của phiên bản |
-| Nguồn thuật toán | JDK và JSSE provider | Phiên bản và build OpenSSL | Phiên bản và build OpenSSL |
-| OCSP trong Tomcat | Không được hỗ trợ cho implementation JSSE | Có, nếu build Native bật OCSP và dùng cấu hình OpenSSL | Có, nếu dùng cấu hình OpenSSL và đáp ứng yêu cầu FFM |
-| Phụ thuộc native | Thấp | Cao hơn; cần theo dõi JNI, APR/OpenSSL và loader | Có OpenSSL native, nhưng không cần JNI wrapper Tomcat Native |
-| Vận hành | Ít thành phần, quen thuộc với Java | Cần quản lý thêm thư viện hệ điều hành | Cần quản lý JDK mới và thư viện OpenSSL |
-| Lựa chọn phù hợp | Ưu tiên đơn giản, tương thích và vận hành Java thuần | Cần OpenSSL hoặc tính năng cụ thể của OpenSSL | Đã dùng Tomcat 11 và muốn tích hợp OpenSSL qua FFM |
+| TLS component | JVM JSSE provider | OpenSSL invoked via JNI | OpenSSL invoked via Java FFM |
+| Primary requirements | JDK with JSSE | Tomcat Native and compatible native libraries | Tomcat 11, Java 25+, and suitable OpenSSL library |
+| Connector | NIO or NIO2 | NIO or NIO2 | NIO or NIO2 |
+| Common key formats | JKS, PKCS12, platform cert stores | PEM or supported JSSE-style configuration | OpenSSL or JSSE-style config per version support |
+| Algorithm source | JDK and JSSE provider | OpenSSL version and build | OpenSSL version and build |
+| OCSP in Tomcat | Not supported for JSSE implementation | Yes, if Native is built with OCSP and OpenSSL-style config is used | Yes, if OpenSSL-style config is used and FFM requirements are met |
+| Native dependencies | Low | Higher; must track JNI, APR/OpenSSL, and loader | Native OpenSSL present, without Tomcat Native JNI wrapper |
+| Operations | Fewer components, familiar to Java teams | Requires managing OS-level native libraries | Requires managing newer JDK and OpenSSL library |
+| Best suited for | Simplicity, compatibility, pure-Java operations | OpenSSL requirement or OpenSSL-specific features | Already on Tomcat 11 and wanting OpenSSL via FFM |
 
-Không nên suy ra một tính năng chỉ từ tên backend. Hỗ trợ TLS 1.2, TLS 1.3, cipher, thuật toán chữ ký và nhóm khóa còn phụ thuộc JDK hoặc OpenSSL cụ thể, bản build, cấu hình bảo mật và client kết nối. Hãy xác minh bằng handshake thực tế trên đúng phiên bản triển khai.
+Do not infer feature support solely from the backend name. TLS 1.2, TLS 1.3, ciphers, signature algorithms, and key groups also depend on the specific JDK or OpenSSL build, security configuration, and connecting clients. Verify with actual handshakes on the exact deployment version.
 
-## 4. Những khác biệt TLS cần đánh giá
+## 4. TLS Differences to Evaluate
 
-### 4.1 Phiên bản TLS và cipher suite
+### 4.1 TLS Versions and Cipher Suites
 
-JSSE lấy khả năng giao thức và thuật toán từ JDK cùng provider. OpenSSL lấy khả năng đó từ phiên bản và cấu hình OpenSSL được Tomcat nạp. Hai máy chủ có cùng file `server.xml` vẫn có thể thương lượng TLS khác nhau nếu JDK hoặc OpenSSL khác phiên bản.
+JSSE derives protocol and algorithm capabilities from the JDK and its provider. OpenSSL derives them from the OpenSSL version and configuration loaded by Tomcat. Two servers with identical `server.xml` files can still negotiate TLS differently if their JDK or OpenSSL versions differ.
 
-Trong môi trường mới, thường nên cho phép TLS 1.2 và TLS 1.3 nếu toàn bộ client cần hỗ trợ hai phiên bản này. Không bật SSLv3, TLS 1.0 hoặc TLS 1.1 chỉ để giữ tương thích với client cũ mà chưa có đánh giá rủi ro. Khi cần duy trì client cũ, hãy xác định client cụ thể, giới hạn phạm vi tương thích và có kế hoạch loại bỏ.
+In new environments, generally allow TLS 1.2 and TLS 1.3 if all clients support both. Do not enable SSLv3, TLS 1.0, or TLS 1.1 just to preserve compatibility with legacy clients without a risk assessment. When legacy clients must be supported, identify the exact clients, narrow the compatibility scope, and establish a retirement plan.
 
-Ví dụ giới hạn protocol trong `SSLHostConfig`:
+Example restricting protocols in `SSLHostConfig`:
 
 ~~~xml
 <SSLHostConfig protocols="TLSv1.2,TLSv1.3">
-    <!-- Khai báo Certificate tại đây -->
+    <!-- Declare Certificate here -->
 </SSLHostConfig>
 ~~~
 
-Danh sách cipher của TLS 1.2 và TLS 1.3 có cơ chế cấu hình khác nhau. Với OpenSSL, Tomcat còn hỗ trợ `OpenSSLConf` và `OpenSSLConfCmd` để gọi OpenSSL `SSL_CONF` API. Chỉ dùng các lệnh này khi thuộc tính chuẩn của `SSLHostConfig` không đáp ứng nhu cầu; tập lệnh hợp lệ phụ thuộc phiên bản OpenSSL.
+TLS 1.2 and TLS 1.3 cipher lists use different configuration mechanisms. With OpenSSL, Tomcat also supports `OpenSSLConf` and `OpenSSLConfCmd` to invoke OpenSSL's `SSL_CONF` API. Use these commands only when standard `SSLHostConfig` attributes do not meet requirements; valid commands depend on the OpenSSL version.
 
-### 4.2 Chứng thư và private key
+### 4.2 Certificates and Private Keys
 
-Với JSSE, cấu hình thường tham chiếu KeyStore:
+With JSSE, configuration usually references a KeyStore:
 
 ~~~xml
 <Certificate
@@ -126,7 +126,7 @@ Với JSSE, cấu hình thường tham chiếu KeyStore:
     type="RSA" />
 ~~~
 
-Với OpenSSL, cấu hình có thể tham chiếu trực tiếp PEM:
+With OpenSSL, configuration can reference PEM files directly:
 
 ~~~xml
 <Certificate
@@ -136,74 +136,74 @@ Với OpenSSL, cấu hình có thể tham chiếu trực tiếp PEM:
     type="RSA" />
 ~~~
 
-Trong ví dụ, `REPLACE_WITH_SECRET` chỉ là chỗ giữ chỗ. Hãy cung cấp mật khẩu qua cơ chế quản lý secret hoặc property source đã được cấu hình và bảo vệ; không commit mật khẩu thật vào Git. Giới hạn quyền đọc private key cho tài khoản dịch vụ Tomcat. Kiểm tra SAN, thời hạn, chuỗi chứng thư và sự khớp giữa certificate với private key trước khi triển khai.
+In these examples, `REPLACE_WITH_SECRET` is just a placeholder. Supply passwords through a configured, protected secret manager or property source; never commit real passwords to Git. Restrict private key read permissions to the Tomcat service account. Verify SANs, expiration, certificate chain, and certificate-to-private-key match before deployment.
 
-Khi dùng OpenSSL, không được giả định rằng mọi private key từ kho chứng thư của hệ điều hành đều có thể đọc được dưới dạng file. Ví dụ, private key trong Windows Certificate Store không được Java cung cấp ở dạng encoded cho OpenSSL implementation; trong trường hợp đó cần ghim JSSE bằng `sslImplementationName`.
+When using OpenSSL, do not assume every private key from an OS certificate store can be read as a file. For instance, private keys in the Windows Certificate Store are not exposed by Java in encoded form to the OpenSSL implementation; in such cases, pin JSSE via `sslImplementationName`.
 
-### 4.3 SNI và nhiều virtual host
+### 4.3 SNI and Multiple Virtual Hosts
 
-SNI cho phép client gửi hostname trong TLS ClientHello để máy chủ chọn cấu hình chứng thư tương ứng. Tomcat dùng `SSLHostConfig` để khai báo cấu hình theo host. Khi chuyển backend, hãy kiểm tra cả hostname mặc định lẫn từng hostname phụ; kiểm tra bằng client gửi đúng SNI.
+SNI allows clients to send the hostname in the TLS ClientHello so the server selects the matching certificate configuration. Tomcat uses `SSLHostConfig` to declare per-host settings. When switching backends, test both the default hostname and every secondary hostname using clients that send proper SNI.
 
-Nếu client không gửi SNI hoặc gửi hostname không khớp, Tomcat có thể sử dụng cấu hình mặc định. Hiện tượng trả về chứng thư của website khác thường là lỗi chọn cấu hình host, không nhất thiết là lỗi của certificate.
+If a client omits SNI or sends an unmatched hostname, Tomcat may fall back to the default configuration. Returning the wrong website's certificate is often a host-selection configuration issue rather than a certificate defect.
 
-### 4.4 ALPN và HTTP/2
+### 4.4 ALPN and HTTP/2
 
-HTTP/2 trên TLS cần thương lượng giao thức ứng dụng qua ALPN. Khả năng ALPN chịu ảnh hưởng từ phiên bản JDK hoặc OpenSSL, Connector và cấu hình HTTP/2 của Tomcat. Sau khi thay backend, hãy kiểm tra client thực sự thương lượng `h2`; chỉ thấy trang web mở được qua HTTPS chưa chứng minh HTTP/2 đang hoạt động.
+HTTP/2 over TLS requires application-protocol negotiation via ALPN. ALPN capability depends on the JDK or OpenSSL version, Connector, and Tomcat's HTTP/2 configuration. After changing backends, verify that clients actually negotiate `h2`; simply loading a web page over HTTPS does not prove HTTP/2 is active.
 
-### 4.5 Mutual TLS và trust store
+### 4.5 Mutual TLS and Trust Stores
 
-Với mutual TLS (mTLS), client cũng gửi chứng thư để Tomcat xác thực. Cần kiểm tra:
+For mutual TLS (mTLS), clients also present certificates for Tomcat to authenticate. Verify:
 
-- CA dùng để xác thực client được cấu hình đúng trong trust store hoặc cấu hình OpenSSL tương ứng.
-- Chế độ `certificateVerification` phù hợp với yêu cầu ứng dụng.
-- Chuỗi chứng thư client có thể được xác minh và chính sách thu hồi chứng thư phù hợp.
-- Ứng dụng chỉ tin các thông tin chứng thư do Connector đã xác minh cung cấp.
+- The CA used to validate client certificates is properly configured in the trust store or corresponding OpenSSL configuration.
+- The `certificateVerification` mode matches application requirements.
+- Client certificate chains can be validated and revocation policies are appropriate.
+- The application trusts only certificate details supplied after Connector verification.
 
-Không nhầm chứng thư server với trust store xác thực client. Hai phần có mục đích và vòng đời khác nhau.
+Do not confuse the server certificate with the client-authentication trust store. The two serve different purposes and lifecycles.
 
-### 4.6 OCSP và kiểm tra trạng thái chứng thư
+### 4.6 OCSP and Certificate Status Checking
 
-OCSP giúp kiểm tra trạng thái chứng thư client thông qua responder. Theo tài liệu Tomcat, hỗ trợ OCSP giới hạn ở NIO/NIO2 với OpenSSL implementation, build Tomcat Native có bật OCSP hoặc OpenSSL qua FFM trên Java 25 trở lên, đồng thời phải dùng cấu hình kiểu OpenSSL. OCSP không được hỗ trợ khi dùng JSSE implementation hoặc kiểu cấu hình JSSE.
+OCSP checks client certificate status via a responder. According to Tomcat documentation, OCSP support is limited to NIO/NIO2 with the OpenSSL implementation—either Tomcat Native built with OCSP enabled or OpenSSL via FFM on Java 25+—and requires OpenSSL-style configuration. OCSP is not supported with the JSSE implementation or JSSE-style configuration.
 
-Do đó, nếu hệ thống đang dùng OCSP cho mTLS, đổi từ OpenSSL sang JSSE có thể làm mất tính năng này. Phải kiểm tra lại kiến trúc xác thực và phương án thay thế trước khi chuyển đổi.
+Therefore, if a system relies on OCSP for mTLS, switching from OpenSSL to JSSE can break that capability. Review the authentication architecture and alternatives before converting.
 
-### 4.7 FIPS và yêu cầu tuân thủ
+### 4.7 FIPS and Compliance Requirements
 
-Không thể kết luận hệ thống đạt FIPS chỉ vì dùng OpenSSL hoặc JSSE. Trạng thái tuân thủ phụ thuộc module mật mã đã được chứng nhận, phiên bản, chế độ vận hành, cách triển khai, cấu hình và phạm vi kiểm toán. Nếu có yêu cầu FIPS, hãy xác minh chính xác provider/module được phê duyệt và cách Tomcat sử dụng nó; lưu bằng chứng cấu hình và phiên bản trong hồ sơ vận hành.
+You cannot conclude a system is FIPS-compliant merely because it uses OpenSSL or JSSE. Compliance depends on a certified cryptographic module, version, operating mode, deployment method, configuration, and audit scope. If FIPS is required, verify the exact approved provider/module and how Tomcat uses it, and record configuration and version evidence in operational records.
 
-### 4.8 Hiệu năng
+### 4.8 Performance
 
-Hiệu năng TLS gồm chi phí handshake, mã hóa dữ liệu, cấp phát bộ nhớ và tương tác với Connector. Kết quả thay đổi theo CPU, JDK, OpenSSL, bộ cipher, kích thước chứng thư, tần suất tạo kết nối mới, session resumption và tỷ lệ request keep-alive.
+TLS performance encompasses handshake cost, data encryption, memory allocation, and Connector interaction. Results vary by CPU, JDK, OpenSSL, cipher suite, certificate size, new-connection rate, session resumption, and keep-alive ratio.
 
-Không nên đổi sang OpenSSL chỉ dựa trên benchmark tổng quát. Hãy đo ít nhất:
+Do not switch to OpenSSL based solely on generic benchmarks. Measure at least:
 
-- Throughput và độ trễ khi tải ổn định.
-- Số handshake mới mỗi giây và tỷ lệ tái sử dụng session.
-- CPU, heap, native memory và số kết nối đồng thời.
-- Hành vi khi tải tăng đột biến và khi client dùng nhiều phiên bản TLS.
+- Throughput and latency under steady load.
+- New handshakes per second and session reuse ratio.
+- CPU, heap, native memory, and concurrent connections.
+- Behavior during traffic spikes and across clients using different TLS versions.
 
-Giữ nguyên máy, JDK, bộ cipher, chứng thư và dữ liệu tải giữa hai lần đo để kết quả có thể so sánh.
+Keep the machine, JDK, cipher suites, certificates, and load profile identical between measurements so results remain comparable.
 
-## 5. Khác biệt theo phiên bản Tomcat
+## 5. Differences by Tomcat Version
 
-Khi nâng cấp, cần phân biệt APR Connector cũ với OpenSSL integration của NIO/NIO2:
+When upgrading, distinguish the legacy APR Connector from NIO/NIO2 OpenSSL integration:
 
-| Dòng Tomcat | Điều cần lưu ý |
+| Tomcat Line | Points to Note |
 |---|---|
-| Các bản cũ có APR Connector | Có thể gặp cấu hình `Http11AprProtocol` hoặc `AjpAprProtocol`; cần kiểm tra trạng thái hỗ trợ của đúng nhánh trước khi nâng cấp. |
-| Tomcat 10.0 | APR/Native HTTP và AJP Connector đã bị đánh dấu deprecated. |
-| Tomcat 10.1 | APR/Native HTTP và AJP Connector đã bị loại bỏ. Tomcat Native vẫn có thể cung cấp OpenSSL cho NIO/NIO2. |
-| Tomcat 11 | Tiếp tục hỗ trợ OpenSSL qua Tomcat Native; bổ sung lựa chọn OpenSSL qua Java FFM khi dùng Java 25 trở lên. |
+| Older versions with APR Connector | May contain `Http11AprProtocol` or `AjpAprProtocol`; verify support status of the exact branch before upgrading. |
+| Tomcat 10.0 | APR/Native HTTP and AJP Connectors were deprecated. |
+| Tomcat 10.1 | APR/Native HTTP and AJP Connectors were removed. Tomcat Native can still provide OpenSSL for NIO/NIO2. |
+| Tomcat 11 | Continues OpenSSL support via Tomcat Native; adds OpenSSL via Java FFM on Java 25+. |
 
-Nếu cấu hình cũ dùng `Http11AprProtocol`, không thể chỉ nâng phiên bản JAR hoặc DLL rồi giữ nguyên Connector. Hãy chuyển sang `Http11NioProtocol` hoặc `Http11Nio2Protocol`, sau đó chọn JSSE hay OpenSSL implementation. Nếu muốn tiếp tục dùng OpenSSL trên Tomcat 10.1, hãy kiểm tra và cấu hình Tomcat Native cho NIO/NIO2.
+If the old configuration uses `Http11AprProtocol`, you cannot simply upgrade JARs or DLLs and keep the Connector as-is. Switch to `Http11NioProtocol` or `Http11Nio2Protocol`, then choose the JSSE or OpenSSL implementation. To keep using OpenSSL on Tomcat 10.1, verify and configure Tomcat Native for NIO/NIO2.
 
-Tên `AprLifecycleListener` vẫn xuất hiện trong cấu hình tích hợp Tomcat Native ở các phiên bản hiện hành. Điều đó không có nghĩa APR HTTP Connector cũ vẫn còn. Listener hỗ trợ khởi tạo native integration; Connector xử lý HTTP vẫn có thể là NIO hoặc NIO2.
+The name `AprLifecycleListener` still appears in Tomcat Native integration configs in current releases. That does not mean the old APR HTTP Connector still exists. The listener initializes native integration; the HTTP Connector remains NIO or NIO2.
 
-## 6. Cấu hình mẫu
+## 6. Sample Configurations
 
-Các ví dụ dưới đây minh họa cấu trúc chính cho một Connector HTTPS thử nghiệm. Hãy điều chỉnh port, đường dẫn, loại chứng thư và secret theo môi trường. Không sao chép mật khẩu mẫu vào production.
+The examples below illustrate the core structure for a test HTTPS Connector. Adjust ports, paths, certificate types, and secrets to match your environment. Do not copy sample passwords into production.
 
-### 6.1 NIO với JSSE
+### 6.1 NIO with JSSE
 
 ~~~xml
 <Connector
@@ -223,17 +223,17 @@ Các ví dụ dưới đây minh họa cấu trúc chính cho một Connector HT
 </Connector>
 ~~~
 
-Cấu hình này dùng JSSE mặc định nếu không có chỉ định khác và Tomcat không tự chọn OpenSSL. Để cố định JSSE ngay cả khi Tomcat Native đã được cài, khai báo:
+This configuration uses JSSE by default unless overridden and Tomcat does not auto-select OpenSSL. To pin JSSE even when Tomcat Native is installed, declare:
 
 ~~~xml
 sslImplementationName="org.apache.tomcat.util.net.jsse.JSSEImplementation"
 ~~~
 
-Thuộc tính trên đặt ở phần tử `Connector`.
+Place that attribute on the `Connector` element.
 
-### 6.2 NIO với OpenSSL qua Tomcat Native
+### 6.2 NIO with OpenSSL via Tomcat Native
 
-Trước tiên cài Tomcat Native cùng các thư viện phụ thuộc tương thích với hệ điều hành, kiến trúc CPU và JDK. Sau đó cấu hình Connector:
+First install Tomcat Native along with dependencies compatible with the OS, CPU architecture, and JDK. Then configure the Connector:
 
 ~~~xml
 <Listener className="org.apache.catalina.core.AprLifecycleListener" />
@@ -256,11 +256,11 @@ Trước tiên cài Tomcat Native cùng các thư viện phụ thuộc tương t
 </Connector>
 ~~~
 
-Listener giúp khởi tạo Tomcat Native. Thuộc tính `sslImplementationName` chỉ định rõ OpenSSL implementation để cấu hình không phụ thuộc vào lựa chọn tự động. Nếu triển khai nhiều Connector, có thể cân nhắc cấu hình listener và cách chọn implementation theo tài liệu của đúng phiên bản.
+The listener initializes Tomcat Native. The `sslImplementationName` attribute explicitly selects the OpenSSL implementation so behavior does not depend on automatic selection. When deploying multiple Connectors, review listener settings and implementation selection in the documentation for your exact version.
 
-### 6.3 NIO với OpenSSL qua FFM trên Tomcat 11
+### 6.3 NIO with OpenSSL via FFM on Tomcat 11
 
-Chỉ dùng ví dụ này khi Tomcat 11 chạy trên Java 25 trở lên và môi trường có OpenSSL đáp ứng yêu cầu:
+Use this example only when Tomcat 11 runs on Java 25 or later and the environment has a qualifying OpenSSL library:
 
 ~~~xml
 <Listener className="org.apache.catalina.core.OpenSSLLifecycleListener" />
@@ -283,64 +283,64 @@ Chỉ dùng ví dụ này khi Tomcat 11 chạy trên Java 25 trở lên và môi
 </Connector>
 ~~~
 
-Không khai báo đồng thời `AprLifecycleListener` và `OpenSSLLifecycleListener` theo kiểu sao chép máy móc. Chọn listener tương ứng với cách tích hợp OpenSSL đang sử dụng.
+Do not mechanically declare both `AprLifecycleListener` and `OpenSSLLifecycleListener` together. Select the listener matching the OpenSSL integration method in use.
 
-### 6.4 Không trộn hai kiểu thuộc tính chứng thư
+### 6.4 Do Not Mix Two Certificate Attribute Styles
 
-Tomcat hỗ trợ kiểu cấu hình JSSE và kiểu cấu hình OpenSSL. Ví dụ, `certificateKeystoreFile` thuộc kiểu JSSE, còn `certificateFile` và `certificateKeyFile` thuộc kiểu OpenSSL. Không ghép các thuộc tính hai kiểu vào cùng một nhóm cấu hình `SSLHostConfig` hoặc `Certificate`. Nếu cấu hình trust và certificate có yêu cầu khác nhau, kiểm tra quy tắc nhất quán của đúng phiên bản Connector trước khi triển khai.
+Tomcat supports JSSE-style and OpenSSL-style configuration. For example, `certificateKeystoreFile` belongs to JSSE style, whereas `certificateFile` and `certificateKeyFile` belong to OpenSSL style. Do not mix attributes from both styles within the same `SSLHostConfig` or `Certificate` block. If trust and certificate stores have distinct requirements, verify consistency rules for the exact Connector version before deploying.
 
-## 7. Quy trình nâng cấp hoặc chuyển backend
+## 7. Upgrade or Backend-Switch Process
 
-Một lần nâng cấp TLS nên có bản ghi cấu hình hiện tại và kế hoạch quay lui.
+Any TLS upgrade should have a recorded current state and a rollback plan.
 
-1. **Ghi nhận baseline.** Lưu phiên bản Tomcat, JDK, Connector, SSL implementation, phiên bản OpenSSL, protocol, cipher, loại chứng thư, trust store, mTLS, OCSP và hostname SNI.
-2. **Đọc cấu hình thực tế.** Kiểm tra `server.xml`, file include, system properties và cơ chế secret. Tìm `Http11AprProtocol`, `sslImplementationName`, `SSLHostConfig` và các thuộc tính chứng thư.
-3. **Kiểm tra tương thích.** Đối chiếu phiên bản Tomcat Native với nhánh Tomcat và JDK; kiểm tra kiến trúc CPU, ABI, thư viện APR/OpenSSL, đường dẫn loader và quyền đọc file.
-4. **Chọn backend mục tiêu.** Chọn JSSE nếu cần giảm phụ thuộc native; chọn OpenSSL nếu có yêu cầu kỹ thuật đã xác minh; chỉ chọn FFM khi phiên bản Tomcat và Java đáp ứng điều kiện.
-5. **Chuyển cấu hình.** Nếu bỏ APR Connector cũ, chuyển sang NIO/NIO2. Chọn một kiểu cấu hình chứng thư nhất quán, bảo toàn SNI, trust store, mTLS, protocol và cipher đã được phê duyệt.
-6. **Kiểm tra ở staging.** Khởi động Tomcat, đọc log nạp thư viện và handshake; kiểm tra hostname, chain, protocol, cipher, ALPN, OCSP và client cũ cần hỗ trợ.
-7. **Đo tải và triển khai có kiểm soát.** So sánh CPU, latency, throughput và lỗi handshake. Triển khai theo từng instance hoặc nhóm nhỏ, theo dõi trước khi mở rộng.
-8. **Giữ phương án quay lui.** Lưu cấu hình cũ, bộ thư viện tương ứng và phiên bản artifact. Chỉ quay lui khi có thể khôi phục cả cấu hình lẫn tập thư viện tương thích; không ghép thư viện native mới với Tomcat cũ nếu chưa xác minh tương thích.
+1. **Capture baseline.** Record Tomcat, JDK, Connector, SSL implementation, OpenSSL version, protocols, ciphers, certificate types, trust store, mTLS, OCSP, and SNI hostnames.
+2. **Inspect active configuration.** Review `server.xml`, included files, system properties, and secret injection. Look for `Http11AprProtocol`, `sslImplementationName`, `SSLHostConfig`, and certificate attributes.
+3. **Check compatibility.** Cross-reference Tomcat Native version against Tomcat branch and JDK; check CPU architecture, ABI, APR/OpenSSL libraries, loader paths, and file permissions.
+4. **Select target backend.** Pick JSSE if reducing native dependencies; pick OpenSSL if there is a verified technical need; pick FFM only when Tomcat and Java meet requirements.
+5. **Convert configuration.** If retiring the legacy APR Connector, switch to NIO/NIO2. Pick one consistent certificate configuration style while preserving SNI, trust store, mTLS, protocols, and approved ciphers.
+6. **Verify in staging.** Start Tomcat and read library-loading and handshake logs; test hostnames, chain, protocols, ciphers, ALPN, OCSP, and legacy clients that must be supported.
+7. **Load test and roll out carefully.** Compare CPU, latency, throughput, and handshake errors. Roll out instance by instance or in small batches, monitoring before expanding.
+8. **Maintain rollback capability.** Keep the old configuration, matching libraries, and artifact versions. Roll back only if you can restore both compatible configuration and compatible libraries together; do not pair new native libraries with an old Tomcat without verifying compatibility.
 
-## 8. Kiểm tra sau khi cấu hình
+## 8. Post-Configuration Verification
 
-### 8.1 Xác minh KeyStore
+### 8.1 Verifying the KeyStore
 
-Với cấu hình JSSE, dùng `keytool` để kiểm tra alias, loại chứng thư, thời hạn và chuỗi chứng thư:
+For JSSE configurations, use `keytool` to inspect aliases, certificate types, validity dates, and certificate chains:
 
 ~~~bash
 "$JAVA_HOME/bin/keytool" -list -v   -keystore "$CATALINA_BASE/conf/server.p12"   -storetype PKCS12
 ~~~
 
-Không đưa mật khẩu thật vào lịch sử shell hoặc log dùng chung. Nếu cần nhập mật khẩu, ưu tiên cơ chế nhập tương tác hoặc secret manager của môi trường.
+Do not expose real passwords in shell history or shared logs. If a password prompt is needed, prefer interactive entry or the environment's secret manager.
 
-### 8.2 Xác minh thư viện OpenSSL
+### 8.2 Verifying the OpenSSL Library
 
-Kiểm tra phiên bản OpenSSL của hệ điều hành là bước tham khảo:
+Checking the OS OpenSSL version is only a reference step:
 
 ~~~bash
 openssl version -a
 ~~~
 
-Kết quả lệnh này chưa chứng minh Tomcat đã nạp đúng thư viện đó. Tomcat có thể nạp một bản OpenSSL khác qua thư viện native hoặc loader path. Hãy đối chiếu log khởi động của Tomcat để xác định native library, phiên bản OpenSSL và SSL implementation thực tế.
+This command's output does not prove Tomcat loaded that exact library. Tomcat may load a different OpenSSL build via the native library or loader path. Check Tomcat startup logs to identify the actual native library, OpenSSL version, and SSL implementation.
 
-Trên Linux, có thể kiểm tra dependency của thư viện native bằng công cụ hệ điều hành, ví dụ:
+On Linux, you can check native library dependencies with OS tools, for example:
 
 ~~~bash
 ldd /path/to/libtcnative-2.so
 ~~~
 
-Nếu có dependency hiển thị `not found`, cần cài đúng thư viện hoặc sửa cấu hình loader trước khi khởi động lại. Trên Windows, dùng công cụ kiểm tra dependency DLL và xác nhận kiến trúc DLL khớp với tiến trình JVM.
+If any dependency reports `not found`, install the proper library or fix the loader configuration before restarting. On Windows, use a DLL dependency checker and confirm DLL architecture matches the JVM process.
 
-### 8.3 Kiểm tra handshake từ client
+### 8.3 Testing Handshakes from a Client
 
-Kiểm tra SNI, chuỗi chứng thư và kết quả xác minh:
+Check SNI, certificate chain, and verification result:
 
 ~~~bash
 openssl s_client   -connect app.example.com:8443   -servername app.example.com   -showcerts   -verify_return_error   -CAfile ca-bundle.pem
 ~~~
 
-Kiểm tra riêng TLS 1.2 và TLS 1.3:
+Test TLS 1.2 and TLS 1.3 individually:
 
 ~~~bash
 openssl s_client -connect app.example.com:8443   -servername app.example.com -tls1_2
@@ -348,99 +348,99 @@ openssl s_client -connect app.example.com:8443   -servername app.example.com -tl
 openssl s_client -connect app.example.com:8443   -servername app.example.com -tls1_3
 ~~~
 
-Kiểm tra ALPN:
+Test ALPN:
 
 ~~~bash
 openssl s_client -connect app.example.com:8443   -servername app.example.com   -alpn h2,http/1.1
 ~~~
 
-Đọc phần kết quả để xác nhận protocol, cipher, chứng thư server, trạng thái xác minh và ALPN được chọn. Nếu OpenSSL CLI quá cũ để hỗ trợ TLS 1.3 hoặc ALPN, dùng một client hiện hành khác; lỗi của công cụ kiểm thử không tự chứng minh server thiếu tính năng.
+Read the output to verify the negotiated protocol, cipher, server certificate, verification status, and selected ALPN protocol. If the OpenSSL CLI is too old to support TLS 1.3 or ALPN, use a current client; a test tool limitation does not prove the server lacks the feature.
 
-Có thể kiểm tra HTTP từ client:
+You can test HTTP from a client:
 
 ~~~bash
 curl -v https://app.example.com/
 ~~~
 
-Chỉ dùng `-k` trong bước chẩn đoán có chủ đích vì tùy chọn đó bỏ qua xác minh chứng thư. Một bài kiểm tra đạt yêu cầu phải xác minh được chuỗi chứng thư và hostname.
+Use `-k` only during intentional diagnostics because it skips certificate verification. A passing check must verify both the certificate chain and hostname.
 
-### 8.4 Kiểm tra trong Tomcat
+### 8.4 Checking Inside Tomcat
 
-Sau khi khởi động:
+After startup:
 
-- Xem log để xác nhận Connector đã bind đúng port và SSL implementation mong muốn đã được khởi tạo.
-- Kiểm tra cảnh báo về native library, dependency, certificate, private key và cipher.
-- Gọi từng hostname SNI và endpoint mTLS nếu có.
-- Kiểm tra HTTP/2 nếu hệ thống bật HTTP/2.
-- Theo dõi lỗi handshake, số kết nối, CPU, heap và native memory trong thời gian tải đại diện.
+- Review logs to confirm the Connector bound to the right port and the intended SSL implementation initialized.
+- Check for warnings regarding native libraries, dependencies, certificates, private keys, and ciphers.
+- Call each SNI hostname and mTLS endpoint if applicable.
+- Test HTTP/2 if enabled.
+- Monitor handshake failures, connection counts, CPU, heap, and native memory under representative load.
 
-Không chỉ dựa vào việc Tomcat khởi động thành công. Một Connector có thể khởi động nhưng vẫn không phục vụ đúng protocol, certificate hoặc hostname mà client cần.
+Do not rely solely on Tomcat starting successfully. A Connector can start yet fail to serve the protocol, certificate, or hostname required by clients.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Failures and Remediation
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Investigation and Fix |
 |---|---|---|
-| Tomcat không nạp được Tomcat Native | Sai đường dẫn loader, thiếu dependency, sai kiến trúc hoặc quyền file | Đọc log khởi động, kiểm tra dependency của DLL/SO, xác nhận 32/64 bit và quyền đọc |
-| Không tìm thấy OpenSSL implementation | Phiên bản Tomcat không hỗ trợ class được cấu hình hoặc thư viện chưa được nạp | Đối chiếu class với tài liệu đúng nhánh Tomcat; kiểm tra native initialization |
-| TLS handshake thất bại | Không có protocol/cipher chung, certificate sai hoặc client gửi SNI không đúng | Dùng `openssl s_client`, đọc alert và kiểm tra protocol, cipher, hostname |
-| Private key không đọc được | Sai đường dẫn, quyền truy cập hoặc định dạng key không phù hợp | Kiểm tra user chạy Tomcat, quyền file, định dạng PEM/KeyStore và cặp key-certificate |
-| Trả về sai certificate | SNI không khớp hoặc cấu hình mặc định đang được chọn | Kiểm tra `server_name` client gửi, tên `SSLHostConfig` và cấu hình mặc định |
-| Chuyển sang JSSE làm OCSP ngừng hoạt động | OCSP trong Tomcat không hỗ trợ JSSE implementation hoặc kiểu cấu hình JSSE | Xác minh backend, cấu hình OpenSSL và thiết kế lại kiểm tra trạng thái chứng thư |
-| TLS 1.3 không thương lượng được | JDK/OpenSSL hoặc client không hỗ trợ, hoặc protocol bị giới hạn | Kiểm tra phiên bản thực tế được nạp và thử handshake bằng client tương thích |
-| HTTP/2 chuyển về HTTP/1.1 | ALPN không thương lượng được hoặc cấu hình HTTP/2 chưa đầy đủ | Kiểm tra kết quả ALPN, phiên bản TLS provider và cấu hình HTTP/2 |
-| Lỗi sau nâng cấp Tomcat 10.1 | Cấu hình vẫn dùng APR HTTP/AJP Connector đã bị loại bỏ | Chuyển sang NIO/NIO2 và cấu hình lại SSL implementation |
+| Tomcat fails to load Tomcat Native | Wrong loader path, missing dependency, wrong architecture, or file permissions | Read startup logs, check DLL/SO dependencies, confirm 32/64-bit match and read permissions |
+| OpenSSL implementation not found | Tomcat version does not support configured class or native library not loaded | Cross-reference class with the exact Tomcat branch docs; verify native initialization |
+| TLS handshake fails | No common protocol/cipher, wrong certificate, or client sends wrong SNI | Use `openssl s_client`, read alerts, and inspect protocols, ciphers, and hostname |
+| Private key unreadable | Wrong path, access permissions, or unsupported key format | Check Tomcat service user, file permissions, PEM/KeyStore format, and key-certificate match |
+| Wrong certificate returned | SNI mismatch or default configuration selected | Inspect `server_name` sent by client, `SSLHostConfig` names, and default config |
+| Switching to JSSE breaks OCSP | OCSP in Tomcat does not support JSSE implementation or JSSE-style config | Verify backend, OpenSSL configuration, and redesign certificate status checking |
+| TLS 1.3 not negotiated | JDK/OpenSSL or client lacks support, or protocol restricted | Check actual loaded versions and test handshake with a compatible client |
+| HTTP/2 falls back to HTTP/1.1 | ALPN not negotiated or incomplete HTTP/2 config | Inspect ALPN result, TLS provider version, and HTTP/2 configuration |
+| Failure after upgrading to Tomcat 10.1 | Config still uses removed APR HTTP/AJP Connector | Switch to NIO/NIO2 and reconfigure SSL implementation |
 
-Khi điều tra, phân loại lỗi theo ba lớp: Connector không khởi tạo, TLS provider không khởi tạo, hoặc handshake với client thất bại. Phân loại đúng giúp tránh thay certificate khi nguyên nhân thực tế là thư viện native không được nạp.
+When investigating, classify failures into three layers: Connector fails to initialize, TLS provider fails to initialize, or client handshake fails. Accurate classification prevents replacing certificates when the actual root cause is an unloaded native library.
 
-## 10. Nguyên tắc bảo trì an toàn
+## 10. Safe Maintenance Principles
 
-- Theo dõi bản vá của Tomcat, JDK, Tomcat Native, APR và OpenSSL. Một hệ thống dùng OpenSSL cần quy trình cập nhật thư viện native riêng, kể cả khi Tomcat không đổi phiên bản.
-- Không dùng thư viện native lấy từ máy khác nếu chưa xác minh hệ điều hành, kiến trúc, ABI, JDK và phiên bản Tomcat tương thích.
-- Không để private key có quyền đọc rộng. Hạn chế quyền thư mục chứa key và kiểm soát người có thể thay đổi cấu hình Connector.
-- Gia hạn certificate trước thời điểm hết hạn; kiểm tra lại quyền đọc private key mới, alias và chuỗi intermediate sau khi gia hạn.
-- Giữ cấu hình TLS theo baseline đã được kiểm duyệt. Mọi thay đổi protocol hoặc cipher cần được kiểm tra với tập client thực tế.
-- Ghi nhận backend TLS và phiên bản provider trong inventory vận hành để nhóm xử lý sự cố biết Tomcat đang dùng JSSE hay OpenSSL.
-- Nếu TLS được kết thúc ở load balancer, quản lý TLS policy tại điểm kết thúc đó và bảo vệ đường truyền từ proxy đến Tomcat theo mô hình mạng của hệ thống.
+- Track patches for Tomcat, JDK, Tomcat Native, APR, and OpenSSL. Systems using OpenSSL need a dedicated native-library patching process even when Tomcat's version stays unchanged.
+- Do not copy native libraries from another host without verifying OS, architecture, ABI, JDK, and Tomcat compatibility.
+- Do not leave private keys broadly readable. Restrict directory permissions and control who can modify Connector configs.
+- Renew certificates before expiration; re-verify read permissions on the new private key, alias, and intermediate chain after renewal.
+- Keep TLS configuration aligned with an approved baseline. Any protocol or cipher change must be tested against real client sets.
+- Document the TLS backend and provider versions in operational inventory so incident responders know whether Tomcat uses JSSE or OpenSSL.
+- If TLS terminates at a load balancer, manage TLS policy at that termination point and secure proxy-to-Tomcat traffic according to the system's network model.
 
-## 11. Tình huống thực hành
+## 11. Practical Scenario
 
-Một hệ thống đang chạy Tomcat cũ với cấu hình APR HTTP Connector và OpenSSL. Kế hoạch nâng cấp chuyển ứng dụng sang Tomcat 10.1. Nhóm vận hành muốn giữ TLS bằng OpenSSL vì đang dùng chứng thư PEM và cần kiểm tra OCSP cho client certificate.
+A system currently runs an older Tomcat with an APR HTTP Connector and OpenSSL. The upgrade plan moves the application to Tomcat 10.1. Operations wants to retain OpenSSL for TLS because they use PEM certificates and require OCSP checking for client certificates.
 
-Cách xử lý:
+Approach:
 
-1. Ghi lại protocol, cipher, SNI, mTLS, OCSP, certificate chain và kết quả handshake hiện tại.
-2. Xác nhận Tomcat Native tương thích với Tomcat 10.1, JDK và OpenSSL của môi trường mới.
-3. Thay APR HTTP Connector bằng NIO hoặc NIO2 Connector.
-4. Cấu hình OpenSSL implementation cho Connector và chuyển các thuộc tính chứng thư sang kiểu OpenSSL nhất quán.
-5. Xác nhận build Tomcat Native có bật OCSP và cấu hình responder, chứng thư client đáp ứng yêu cầu.
-6. Kiểm tra TLS 1.2, TLS 1.3, SNI, ALPN, mTLS và OCSP trong staging.
-7. Đo tải và triển khai từng instance; theo dõi lỗi handshake và khả năng xác minh chứng thư.
+1. Record current protocols, ciphers, SNI, mTLS, OCSP, certificate chains, and handshake results.
+2. Verify Tomcat Native compatibility with Tomcat 10.1, JDK, and OpenSSL in the new environment.
+3. Replace the APR HTTP Connector with an NIO or NIO2 Connector.
+4. Configure the OpenSSL implementation for the Connector and migrate certificate attributes to consistent OpenSSL style.
+5. Verify Tomcat Native is built with OCSP enabled and confirm the responder and client certificates meet requirements.
+6. Test TLS 1.2, TLS 1.3, SNI, ALPN, mTLS, and OCSP in staging.
+7. Load test and roll out instance by instance; monitor handshake errors and certificate verification.
 
-Nếu không có yêu cầu đặc thù của OpenSSL, nhóm có thể đánh giá JSSE như phương án giảm phụ thuộc native. Tuy nhiên, vì tình huống này phụ thuộc OCSP trong Tomcat, việc chuyển sang JSSE cần được xem là thay đổi chức năng và phải có thiết kế thay thế được kiểm chứng.
+Without an OpenSSL-specific requirement, the team could evaluate JSSE to reduce native dependencies. However, because this scenario depends on Tomcat OCSP, switching to JSSE must be treated as a functional change requiring a verified alternative design.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Tomcat Native có vai trò gì trong quá trình xử lý TLS? Thành phần nào thực hiện mã hóa và giải mã?
-2. Vì sao NIO Connector vẫn có thể sử dụng OpenSSL?
-3. Nêu ba khác biệt vận hành giữa JSSE và OpenSSL qua Tomcat Native.
-4. Khi nâng cấp lên Tomcat 10.1, cần xử lý thế nào nếu `server.xml` vẫn dùng `Http11AprProtocol`?
-5. Tại sao lệnh `openssl version -a` trên máy chủ chưa đủ để xác nhận phiên bản OpenSSL mà Tomcat đang sử dụng?
-6. Vì sao đổi từ OpenSSL sang JSSE có thể làm mất khả năng OCSP trong một cấu hình Tomcat?
-7. Những phép đo nào cần giữ giống nhau khi benchmark hai backend TLS?
-8. Nếu handshake thành công nhưng HTTP/2 không được thương lượng, cần kiểm tra thông tin nào?
+1. What role does Tomcat Native play in TLS processing? Which component performs encryption and decryption?
+2. Why can an NIO Connector still use OpenSSL?
+3. Name three operational differences between JSSE and OpenSSL via Tomcat Native.
+4. When upgrading to Tomcat 10.1, how should you handle `server.xml` if it still uses `Http11AprProtocol`?
+5. Why is running `openssl version -a` on the server insufficient to confirm the OpenSSL version Tomcat is using?
+6. Why can switching from OpenSSL to JSSE disable OCSP capability in a Tomcat configuration?
+7. Which measurements must stay identical when benchmarking two TLS backends?
+8. If handshakes succeed but HTTP/2 is not negotiated, what information should you inspect?
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-Production Checklist
 
-- [ ] Đã xác định chính xác Tomcat, JDK, Connector và SSL implementation.
-- [ ] Đã xác minh thư viện native cùng các dependency và kiến trúc tương thích.
-- [ ] Đã kiểm tra protocol, cipher, SNI, certificate chain và hostname.
-- [ ] Đã kiểm tra mTLS, trust store và OCSP nếu hệ thống sử dụng.
-- [ ] Đã kiểm tra ALPN và HTTP/2 nếu hệ thống bật HTTP/2.
-- [ ] Private key được bảo vệ và Tomcat có đúng quyền truy cập.
-- [ ] Đã thử tải đại diện và so sánh với baseline.
-- [ ] Có cấu hình, thư viện và quy trình quay lui đã được xác minh.
+- [ ] Exact Tomcat, JDK, Connector, and SSL implementation identified.
+- [ ] Native libraries, dependencies, and architecture compatibility verified.
+- [ ] Protocols, ciphers, SNI, certificate chain, and hostnames tested.
+- [ ] mTLS, trust store, and OCSP verified if used by the system.
+- [ ] ALPN and HTTP/2 verified if HTTP/2 is enabled.
+- [ ] Private keys protected and Tomcat has proper read permissions.
+- [ ] Representative load tested and compared with baseline.
+- [ ] Verified rollback configuration, libraries, and procedures in place.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 10.1 – SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html)
 - [Apache Tomcat 10.1 – HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html)
@@ -448,5 +448,4 @@ Nếu không có yêu cầu đặc thù của OpenSSL, nhóm có thể đánh gi
 - [Apache Tomcat – Migration Guide for 10.1.x](https://tomcat.apache.org/migration-10.1.html)
 - [Apache Tomcat 11 – SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-11.0-doc/ssl-howto.html)
 
-Khi áp dụng vào hệ thống thật, luôn dùng tài liệu của đúng nhánh Tomcat đang triển khai. Các thuộc tính Connector, implementation class và khả năng TLS có thể thay đổi giữa các nhánh và giữa các bản cập nhật.
-
+When applying to a real system, always consult the documentation for the exact Tomcat branch deployed. Connector attributes, implementation classes, and TLS capabilities can vary across branches and updates.

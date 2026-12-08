@@ -1,74 +1,74 @@
-# Chọn cơ chế phân bổ instance qua nhiều Availability Zone trên Alibaba Cloud
+# Choosing Instance Allocation Policies Across Multiple Availability Zones on Alibaba Cloud
 
-> **Chương:** Co giãn và lựa chọn compute
+> **Chapter:** Compute Scaling and Selection
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Phạm vi:** Tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Thực hành thiết kế hạ tầng an toàn, có khả năng mở rộng, giám sát và kiểm soát chi phí.
+> **Scope:** Learn how to build and operate applications on Alibaba Cloud—from accounts, access control, VPC, ECS, OSS, and databases to containers, serverless, and event integration. Practice designing secure, scalable, observable, and cost-controlled infrastructure.
 
-Một ứng dụng Spring Boot phục vụ khách hàng bằng nhóm ECS ở Alibaba Cloud cần chịu được khi một Availability Zone (AZ) thiếu máy, mất kết nối hoặc tạm ngừng khả dụng. Chỉ chọn hai vSwitch ở hai AZ **chưa đủ**: nếu Auto Scaling ưu tiên một vSwitch trước, tất cả ECS có thể vẫn được tạo trong một AZ cho tới khi AZ đó hết hàng. Ngược lại, buộc chia đều tuyệt đối có thể khiến việc scale-out bị từ chối khi một AZ thiếu tài nguyên, mặc dù AZ khác vẫn có chỗ.
+A Spring Boot application serving customers from an ECS group on Alibaba Cloud must withstand an Availability Zone (AZ) running out of instances, losing connectivity, or becoming temporarily unavailable. Simply selecting two vSwitches in two AZs **is not enough**: if Auto Scaling prioritizes one vSwitch first, all ECS instances may still be created in a single AZ until that AZ runs out of stock. Conversely, forcing strict even balancing can cause scale-out requests to be rejected when one AZ lacks resources even though the other AZ still has capacity.
 
-Vì thế, câu hỏi thực tế không phải “nên chọn hai hay ba AZ?”, mà là: **khi cần thêm hoặc bớt instance, Alibaba Cloud Auto Scaling (ESS) sẽ phân bổ chúng theo nguyên tắc nào, và nguyên tắc đó phù hợp ưu tiên sẵn sàng, năng lực cung ứng và chi phí đến đâu?**
+Thus, the practical question is not "should we pick two or three AZs?", but rather: **when adding or removing instances, what principle does Alibaba Cloud Auto Scaling (ESS) follow to allocate them, and how well does that principle fit our availability, provisioning, and cost priorities?**
 
-Bài này tập trung vào **ECS-type scaling group trong VPC**, giải thích bốn chính sách `MultiAZPolicy` gồm `PRIORITY`, `BALANCE`, `COST_OPTIMIZED` và `COMPOSABLE`; cách kết hợp vSwitch, ALB, instance type, Spot và kiểm thử sự cố. Các giá trị về số lượng, CIDR, CPU và cấu hình lab đều là **ví dụ minh họa**, không phải dự đoán năng lực cấp phát hay giá thực tế của một AZ.
+This lesson focuses on **ECS-type scaling groups in a VPC**, explaining the four `MultiAZPolicy` policies—`PRIORITY`, `BALANCE`, `COST_OPTIMIZED`, and `COMPOSABLE`—as well as combining vSwitches, ALB, instance types, Spot, and failure testing. Instance counts, CIDRs, CPU numbers, and lab settings are **illustrative examples**, not forecasts of actual AZ provisioning capacity or real pricing.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khác biệt giữa **Region**, **Availability Zone**, **VPC**, **vSwitch**, **ECS instance**, **scaling group** và **ALB server group**.
-2. Đọc đúng ý nghĩa của `MinSize`, `MaxSize`, `DesiredCapacity`, instance configuration/launch template và `MultiAZPolicy`.
-3. Phân biệt cách phân bổ **Priority**, **Distribution Balancing**, **Cost Optimization** và **Custom Combination**, kể cả điều kiện áp dụng.
-4. Giải thích hai chế độ `BalancedBestEffort` và `BalancedOnly`, vai trò của `AutoRebalance` và rủi ro thiếu hàng theo AZ.
-5. Chọn chính sách cho ứng dụng ưu tiên **HA**, **khả năng cấp phát đủ máy** hoặc **chi phí**; trình bày được đánh đổi với Spot/preemptible instances.
-6. Xây dựng scaling group trên nhiều vSwitch/AZ, kết nối với ALB và dịch vụ dữ liệu private, lập kế hoạch capacity khi một AZ lỗi.
-7. Quan sát scale-out/scale-in, phân bố instance theo AZ, hành vi drain và rebalancing mà không nhầm “đủ tổng instance” với “dịch vụ khỏe”.
-8. Viết bảng kiểm trước production, ma trận ALLOW/DENY/success-failure và phương án rollback an toàn.
+1. Explain differences among **Region**, **Availability Zone**, **VPC**, **vSwitch**, **ECS instance**, **scaling group**, and **ALB server group**.
+2. Correctly interpret `MinSize`, `MaxSize`, `DesiredCapacity`, instance configuration/launch template, and `MultiAZPolicy`.
+3. Distinguish **Priority**, **Distribution Balancing**, **Cost Optimization**, and **Custom Combination** allocation strategies, including applicability rules.
+4. Explain the `BalancedBestEffort` and `BalancedOnly` modes, the role of `AutoRebalance`, and per-AZ stockout risks.
+5. Select policies for applications prioritizing **HA**, **capacity fulfillment**, or **cost**; explain trade-offs with Spot/preemptible instances.
+6. Build a scaling group across multiple vSwitches/AZs, integrate it with ALB and private data services, and plan capacity for a single-AZ failure.
+7. Observe scale-out/scale-in, per-AZ distribution, drain behavior, and rebalancing without confusing "enough total instances" with "healthy service."
+8. Write a pre-production checklist, an ALLOW/DENY/success-failure test matrix, and a safe rollback plan.
 
-## 2. Tình huống xuất phát: sáu ECS cho một API
+## 2. Starting scenario: six ECS instances for an API
 
-Một đội triển khai API Spring Boot như sau:
+A team deploys a Spring Boot API as follows:
 
-- Khách hàng Internet truy cập HTTPS qua **Internet-facing Application Load Balancer (ALB)**.
-- ALB gửi request tới ECS API trên cổng nội bộ `8080`.
-- ECS được Auto Scaling quản lý, mỗi máy chạy cùng image/version ứng dụng và không lưu trạng thái phiên trong ổ cục bộ.
-- Trạng thái bền vững nằm ở **RDS**, file ở **OSS**; session hoặc cache có thể chuyển sang sản phẩm lưu trữ dùng chung phù hợp.
-- Nhóm dự định giữ **6 ECS** bình thường, có thể mở rộng đến **12 ECS** khi tăng tải.
-- VPC có hai private vSwitch: `vsw-app-a` ở Zone A và `vsw-app-b` ở Zone B.
+- Internet clients connect over HTTPS via an **Internet-facing Application Load Balancer (ALB)**.
+- ALB forwards requests to API ECS instances on internal port `8080`.
+- ECS instances are managed by Auto Scaling, run the same application image/version, and store no session state on local disks.
+- Persistent state lives in **RDS** and files in **OSS**; sessions or caches can move to an appropriate shared store.
+- The team plans to maintain **6 ECS** normally, scaling up to **12 ECS** under peak load.
+- The VPC has two private vSwitches: `vsw-app-a` in Zone A and `vsw-app-b` in Zone B.
 
-Khi tải bình thường, mục tiêu lý tưởng có thể là:
+Under normal load, the ideal distribution may be:
 
-| Zone | Số ECS ban đầu | Công việc |
+| Zone | Initial ECS count | Workload |
 |---|---:|---|
-| Zone A | 3 | API Spring Boot, health check OK |
-| Zone B | 3 | API Spring Boot, health check OK |
-| **Tổng** | **6** | Một ALB phân phối traffic sang hai Zone |
+| Zone A | 3 | Spring Boot API, health check OK |
+| Zone B | 3 | Spring Boot API, health check OK |
+| **Total** | **6** | One ALB distributes traffic across both Zones |
 
-Tuy nhiên, kết quả **3 + 3 không tự xảy ra chỉ vì scaling group được gắn hai vSwitch**. Phải chọn chính sách phân bổ thích hợp. Nếu chọn **Priority** với vSwitch A đứng đầu, hệ thống có thể chọn **6 + 0** khi Zone A còn tài nguyên.
+However, a **3 + 3 split does not happen automatically just because the scaling group has two vSwitches**. You must pick the right allocation policy. If **Priority** is selected with vSwitch A listed first, the system may create **6 + 0** whenever Zone A has available capacity.
 
-Đây là bài toán **bố trí capacity**. Một bài toán khác là **khi nào scale-out/scale-in** (do CPU, QPS, lịch, target tracking). Không được dùng hai khái niệm này thay nhau.
+This is a **capacity placement** problem. A separate problem is **when to scale out/in** (driven by CPU, QPS, schedules, or target tracking). Never confuse the two concepts.
 
-## 3. Nền tảng đa AZ và đường đi của một instance
+## 3. Multi-AZ foundation and an instance's path
 
-### 3.1. Region, AZ, VPC và vSwitch
+### 3.1. Region, AZ, VPC, and vSwitch
 
-- **Region:** vị trí triển khai logic của các dịch vụ Alibaba Cloud; một Region có thể có nhiều Zone.
-- **Availability Zone:** đơn vị hạ tầng độc lập ở mức được nhà cung cấp thiết kế. Phân bố nhiều AZ giảm phụ thuộc một vị trí, nhưng không có nghĩa mọi rủi ro cấp Region hoặc phụ thuộc chung đều biến mất.
-- **VPC:** mạng ảo trong Region, có CIDR, route và các chính sách kết nối.
-- **vSwitch:** mạng con thuộc **một AZ**; mọi ECS tạo trong vSwitch đó thuộc AZ của vSwitch.
-- **Auto Scaling group (ESS):** nhóm logic quản lý số lượng ECS/ECI theo cấu hình và hoạt động scaling. Nhóm ECS trong VPC có thể chọn **nhiều vSwitch** của cùng VPC để tạo máy ở nhiều AZ.
-- **Scaling configuration hoặc Launch Template:** định nghĩa loại ECS, image, disk, security group, RAM role và bootstrap cho **instance mới**.
-- **Scaling policy (`MultiAZPolicy`):** quyết định cách ESS lựa chọn **AZ/vSwitch/instance type/cost** khi scaling. Không phải quy tắc xác định ngưỡng CPU.
+- **Region:** logical deployment location of Alibaba Cloud services; one Region can contain multiple Zones.
+- **Availability Zone:** an infrastructure unit isolated at the provider-designed level. Multi-AZ distribution reduces single-location dependency, though not all Region-level risks or shared dependencies vanish.
+- **VPC:** virtual network within a Region with CIDRs, routes, and connectivity policies.
+- **vSwitch:** subnet belonging to **one AZ**; every ECS created in that vSwitch resides in that vSwitch's AZ.
+- **Auto Scaling group (ESS):** logical group managing ECS/ECI instance counts via configurations and scaling activities. An ECS group in a VPC can select **multiple vSwitches** in the same VPC to launch machines across multiple AZs.
+- **Scaling configuration or Launch Template:** defines ECS type, image, disks, security group, RAM role, and bootstrap for **new instances**.
+- **Scaling policy (`MultiAZPolicy`):** determines how ESS selects **AZ/vSwitch/instance type/cost** during scaling. It is not a rule setting CPU thresholds.
 
-Một scaling group ECS chỉ gắn với **một VPC**; các vSwitch do group chọn phải thuộc cùng VPC. VPC được chọn khi tạo group **không đổi được bằng thao tác sửa scaling group thông thường**, vì vậy cần quyết định đúng CIDR/Region/VPC trước.
+An ECS scaling group binds to **one VPC**; all vSwitches chosen by the group must belong to that same VPC. The VPC selected at group creation **cannot be changed via normal scaling group edits**, so finalize CIDR/Region/VPC decisions upfront.
 
-### 3.2. Kiến trúc tham chiếu
+### 3.2. Reference architecture
 
 ```mermaid
 flowchart TB
-    Internet["Khách hàng Internet"] -->|"HTTPS :443"| ALB["ALB đa AZ\nListener + Health Check"]
-    ESS["Auto Scaling Group ECS\nMin / Desired / Max\nMultiAZPolicy"] -.->|"Tạo / loại ECS"| A
-    ESS -.->|"Tạo / loại ECS"| B
+    Internet["Internet clients"] -->|"HTTPS :443"| ALB["Multi-AZ ALB\nListener + Health Check"]
+    ESS["ECS Auto Scaling Group\nMin / Desired / Max\nMultiAZPolicy"] -.->|"Create / remove ECS"| A
+    ESS -.->|"Create / remove ECS"| B
     subgraph VPC["VPC Region X"]
       subgraph AZA["Zone A"]
         A["vsw-app-a\nECS API A1, A2, A3"]
@@ -78,147 +78,147 @@ flowchart TB
       end
       DB["RDS HA / private endpoint"]
     end
-    ALB -->|"Traffic tới backend khỏe"| A
-    ALB -->|"Traffic tới backend khỏe"| B
+    ALB -->|"Traffic to healthy backends"| A
+    ALB -->|"Traffic to healthy backends"| B
     A --> DB
     B --> DB
     A --> OSS["OSS private + RAM role"]
     B --> OSS
 ```
 
-Trong thực tế, ESS tạo ECS từ launch template/config, đăng ký hoặc gỡ ECS khỏi **ALB server group** nếu đã liên kết; ALB health check quyết định backend nào có thể nhận traffic. ESS và ALB có nhiệm vụ khác nhau:
+In practice, ESS launches ECS from the launch template/config and registers or deregisters them with the **ALB server group** when linked; ALB health checks govern which backends receive traffic. ESS and ALB hold distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| ESS | Duy trì và thay đổi số lượng/capacity ECS, lựa chọn nguồn cấp phát theo policy |
-| vSwitch/AZ | Xác định nơi instance có IP riêng và chạy về mặt hạ tầng |
-| ALB | Phân phối request đến backend theo listener, server group và health |
-| ECS | Chạy ứng dụng/agent, nhận traffic khi sẵn sàng |
-| RDS/OSS | Cung cấp dữ liệu bền vững, không phụ thuộc ổ đĩa ECS bị loại |
-| CloudMonitor | Đo CPU/QPS/metric; kích hoạt alarm/rule theo cấu hình |
+| ESS | Maintains and adjusts ECS count/capacity, selecting provisioning sources per policy |
+| vSwitch/AZ | Determines where instances get private IPs and run physically |
+| ALB | Distributes requests to backends per listeners, server groups, and health |
+| ECS | Runs the application/agents and serves requests once ready |
+| RDS/OSS | Provides durable storage independent of terminated ECS disks |
+| CloudMonitor | Measures CPU/QPS/metrics; triggers configured alarms/rules |
 
-**Lưu ý:** trải ECS hai AZ là một phần của khả năng chịu lỗi. ALB phải cấu hình nhiều Zone phù hợp, RDS cần HA/khôi phục riêng, ứng dụng phải stateless, và quy trình startup/registration/drain phải đúng. Không được kết luận “production HA” chỉ dựa trên số vSwitch.
+**Note:** spreading ECS across two AZs is only part of fault tolerance. ALB must span multiple Zones appropriately, RDS needs its own HA/recovery, the app must be stateless, and startup/registration/drain flows must work cleanly. Never declare "production HA" based solely on vSwitch count.
 
-## 4. Hai trục quyết định dễ bị nhầm
+## 4. Two commonly confused decision axes
 
-Có hai nhóm quyết định độc lập:
+There are two independent decision axes:
 
-**Trục A — *Khi nào* thay đổi số instance?**
+**Axis A — *When* do we change the instance count?**
 
-- `MinSize`: mức tối thiểu cần duy trì.
-- `MaxSize`: giới hạn phía trên.
-- `DesiredCapacity`: mục tiêu capacity/instance theo cấu hình khi tính năng này được bật.
-- Scaling rule: simple, step, target tracking, predictive (tùy loại group).
-- Trigger: scheduled task hoặc CloudMonitor event-triggered task.
-- Cooldown, instance warmup, threshold và health check: điều tiết tốc độ/cách scale.
+- `MinSize`: minimum floor to maintain.
+- `MaxSize`: upper limit.
+- `DesiredCapacity`: target capacity/instance count when that feature is enabled.
+- Scaling rules: simple, step, target tracking, predictive (depending on group type).
+- Triggers: scheduled tasks or CloudMonitor event-triggered tasks.
+- Cooldown, instance warmup, thresholds, and health checks: govern scaling speed and behavior.
 
-**Trục B — *Thêm/bớt instance ở đâu và loại nào?***
+**Axis B — *Where and what kind* of instances do we add/remove?**
 
-- Chọn **vSwitch nào** trong các AZ đã cấu hình.
-- Chọn **instance type** nào trong các loại hợp lệ.
-- Chọn **Spot/preemptible** hay **pay-as-you-go**.
-- Khi scale-in, ưu tiên loại instance/Zone nào để giải phóng.
-- Có cần chủ động **rebalance** khi AZ thiếu/dư machine?
+- Which **vSwitch** among configured AZs to select.
+- Which **instance type** among eligible types to select.
+- Whether to pick **Spot/preemptible** or **pay-as-you-go**.
+- During scale-in, which instance type/Zone to release first.
+- Whether to proactively **rebalance** when AZs become imbalanced.
 
-`MultiAZPolicy` nằm ở **Trục B**. Một scaling group có thể có auto scaling trigger hoàn hảo nhưng vẫn tập trung ECS vào một AZ vì **Priority policy**. Ngược lại, chọn **BALANCE** không khiến group tự tăng số lượng khi CPU tăng nếu không có scaling rule/trigger hoặc DesiredCapacity phù hợp.
+`MultiAZPolicy` sits on **Axis B**. A scaling group can have flawless autoscaling triggers yet still pile all ECS into one AZ under a **Priority policy**. Conversely, picking **BALANCE** will not make a group auto-scale on high CPU without scaling rules/triggers or DesiredCapacity adjustments.
 
-## 5. Bốn cơ chế phân bổ ECS qua nhiều AZ
+## 5. Four multi-AZ ECS allocation policies
 
-Alibaba Cloud Auto Scaling cung cấp các chính sách sau với **ECS-type scaling group dùng VPC**:
+Alibaba Cloud Auto Scaling offers these policies for **ECS-type scaling groups in a VPC**:
 
-| Chính sách console | API `MultiAZPolicy` | Cách chọn instance | Tình huống phù hợp |
+| Console policy | API `MultiAZPolicy` | Instance selection logic | Suitable scenarios |
 |---|---|---|---|
-| **Priority** | `PRIORITY` | Ưu tiên vSwitch theo thứ tự cấu hình, thiếu capacity mới thử vSwitch kế tiếp | Muốn ưu tiên một AZ vì dữ liệu, độ trễ hoặc quy hoạch có kiểm soát |
-| **Distribution Balancing** | `BALANCE` | Tìm cách chia ECS đồng đều qua các AZ đã chọn, có mode fallback hoặc balanced-only | Stateless web/API ưu tiên tính sẵn sàng đa AZ |
-| **Cost Optimization** | `COST_OPTIMIZED` | Ưu tiên loại máy có **đơn giá vCPU** thấp và/hoặc Spot theo cấu hình; scale-in thường bỏ máy đắt trước | Batch/stateless có thể chấp nhận biến động placement để giảm phí |
-| **Custom Combination** | `COMPOSABLE` | Tùy chọn phối hợp chia AZ, tỷ lệ pay-as-you-go/Spot, thứ tự loại máy hoặc giá | Nhu cầu vừa HA vừa kiểm soát chi phí và mức nền capacity |
+| **Priority** | `PRIORITY` | Prioritizes vSwitches in configured order; tries next vSwitch only when capacity is lacking | Preferring a primary AZ for data locality, latency, or controlled placement |
+| **Distribution Balancing** | `BALANCE` | Aims to distribute ECS evenly across selected AZs, with fallback or balanced-only modes | Stateless web/API prioritizing multi-AZ availability |
+| **Cost Optimization** | `COST_OPTIMIZED` | Prioritizes instance types with lowest **vCPU unit price** and/or Spot per config; scale-in tends to remove pricier machines first | Batch/stateless workloads tolerating placement shifts to cut costs |
+| **Custom Combination** | `COMPOSABLE` | Customizable mix of AZ balancing, pay-as-you-go/Spot ratios, instance type order, or price | Workloads balancing HA with cost control and baseline capacity |
 
-**Phạm vi:** cấu hình `MultiAZPolicy` được phép thay đổi cho **ECS + VPC**. Với **ECI-type scaling group**, chính sách mặc định là Priority và không áp dụng trực tiếp bộ tùy chỉnh như ECS. Nếu nhóm chạy ACK, không mặc định ESS policy này thay cho lịch trình Pod và ràng buộc topology của Kubernetes.
+**Scope:** `MultiAZPolicy` is configurable for **ECS + VPC**. For **ECI-type scaling groups**, the default policy is Priority and the full ECS customization suite does not apply directly. If a group backs ACK, do not assume this ESS policy replaces Kubernetes Pod scheduling and topology constraints.
 
-### 5.1. Một bảng lựa chọn nhanh
+### 5.1. Quick selection table
 
-| Mục tiêu ưu tiên | Lựa chọn khởi đầu | Cần chấp nhận/kiểm soát |
+| Priority objective | Starting choice | Trade-offs to accept/control |
 |---|---|---|
-| Phân bổ tương đối đều qua Zone và vẫn cố đạt tổng instance | `BALANCE` + `BalancedBestEffort` | Có lúc lệch Zone khi một bên không còn capacity |
-| Muốn giữ tỷ lệ các Zone, không chấp nhận fallback lệch | `BALANCE` + `BalancedOnly` | Scale-out có thể không đạt Desired/Min khi Zone được chọn thiếu hàng |
-| Chủ động phục hồi phân bổ sau lệch Zone | `BALANCE` + `BalancedOnly` + `AutoRebalance` (khi phù hợp) | Tăng hoạt động tạo/loại instance, cần kiểm capacity, disruption |
-| Ưu tiên một Zone, Zone khác là dự phòng cấp phát | `PRIORITY` | Bình thường có thể dồn gần hết capacity vào Zone ưu tiên |
-| Phần lớn workload rẻ và co giãn nhanh | `COST_OPTIMIZED` | Biến động giá, Spot reclaim, không bảo đảm cân bằng AZ |
-| Baseline On-Demand + phần bổ sung Spot nhưng vẫn muốn AZ balance | `COMPOSABLE`, `AzBalance=true` và các tham số mix | Phức tạp hơn, cần thử rule, quota, instance types và cơ chế scale-in |
+| Relatively even Zone split while still trying to hit total count | `BALANCE` + `BalancedBestEffort` | Temporary Zone skew when one AZ lacks capacity |
+| Preserve Zone ratio strictly, reject skewed fallback | `BALANCE` + `BalancedOnly` | Scale-out may miss Desired/Min if a target Zone lacks stock |
+| Proactively restore balance after Zone skew | `BALANCE` + `BalancedOnly` + `AutoRebalance` (where suitable) | Extra instance churn; check capacity and disruption |
+| Prefer one Zone with others as provisioning fallback | `PRIORITY` | Normally packs most capacity into the priority Zone |
+| Mostly cheap, fast-scaling workloads | `COST_OPTIMIZED` | Price fluctuations, Spot reclaims, no AZ-balance guarantee |
+| On-Demand baseline + Spot burst while preserving AZ balance | `COMPOSABLE`, `AzBalance=true`, and mix params | More complex; test rules, quotas, types, and scale-in |
 
-Đây là **quy tắc chọn thiết kế**, không phải bảo đảm kết quả cấp phát khi tài khoản hết quota, vSwitch hết IP, hoặc AZ thiếu stock.
+These are **design heuristics**, not provisioning guarantees if the account exhausts quotas, vSwitches run out of IPs, or AZs lack stock.
 
-## 6. Priority: phân bổ theo thứ tự vSwitch
+## 6. Priority: allocation by vSwitch order
 
-Với `PRIORITY`, các vSwitch có thứ tự ưu tiên. Auto Scaling ưu tiên tạo ECS ở Zone của vSwitch đứng đầu; nếu không thể tạo do năng lực cung ứng/điều kiện khác, thử Zone tiếp theo.
+With `PRIORITY`, vSwitches follow a prioritized list. Auto Scaling launches ECS first in the Zone of the first vSwitch; if provisioning fails due to capacity or other constraints, it tries the next Zone.
 
-Ví dụ:
+Example:
 
 ```text
 VPC: vpc-app
-VSwitchIds.1 = vsw-app-a   (Zone A, ưu tiên 1)
-VSwitchIds.2 = vsw-app-b   (Zone B, ưu tiên 2)
+VSwitchIds.1 = vsw-app-a   (Zone A, priority 1)
+VSwitchIds.2 = vsw-app-b   (Zone B, priority 2)
 DesiredCapacity = 6
 MultiAZPolicy = PRIORITY
 ```
 
-Khi Zone A còn hàng và IP đủ, nhóm có thể đạt **6 ECS tại A, 0 ECS tại B**. Nếu Zone A không tạo thêm được, ESS có thể thử Zone B để đạt tổng capacity. Trường hợp “có hai vSwitch” không phải là điều kiện đủ để cân bằng.
+While Zone A has stock and IPs, the group can reach **6 ECS in A, 0 ECS in B**. If Zone A cannot launch more, ESS tries Zone B to meet total capacity. Having "two vSwitches" does not guarantee balance.
 
-### 6.1. Khi nào Priority có lý?
+### 6.1. When does Priority make sense?
 
-- Ứng dụng có độ trễ rất nhạy với tài nguyên ở một Zone nhất định, trong khi chấp nhận rủi ro dồn máy.
-- Muốn chọn Zone ưu tiên trước vì chính sách đặt tài nguyên hoặc quy hoạch dung lượng.
-- Workload không đặt yêu cầu **phân bổ đều** để chịu lỗi Zone, nhưng vẫn muốn có **lựa chọn cấp phát thứ hai** nếu Zone đầu thiếu hàng.
+- The app is highly latency-sensitive to resources hosted in one specific Zone and accepts instance concentration risk.
+- You intentionally want a preferred Zone first for resource placement or capacity planning.
+- The workload does not require **even distribution** for Zone fault tolerance, yet wants a **secondary provisioning option** if the primary Zone runs out of stock.
 
-### 6.2. Vì sao không dùng Priority mặc định cho mọi API production?
+### 6.2. Why not default to Priority for every production API?
 
-Nếu cả sáu ECS nằm ở Zone A, lỗi Zone A có thể lấy đi **100% backend** cùng lúc. Khi đó ESS phải tạo instance tại B theo điều kiện còn tài nguyên, chạy bootstrap, vượt health check và đưa vào ALB; quá trình không xảy ra tức thì.
+If all six ECS live in Zone A, a Zone A outage removes **100% of backends** simultaneously. ESS must then launch instances in B subject to remaining capacity, run bootstrap, pass health checks, and register with ALB—none of which happens instantaneously.
 
-Trong hệ thống có yêu cầu chịu lỗi một Zone với RTO thấp, **Priority không phải cách đơn giản để bảo đảm phân tán sẵn**. Đừng hiểu fallback cấp phát của Priority là cơ chế disaster recovery đầy đủ.
+For systems requiring single-AZ fault tolerance with low RTO, **Priority is not a straightforward way to maintain pre-distributed capacity**. Do not mistake Priority's provisioning fallback for full disaster recovery.
 
-## 7. Distribution Balancing: chia máy đều theo AZ
+## 7. Distribution Balancing: spreading instances evenly across AZs
 
-`BALANCE` hướng tới **phân bố ECS đều** qua các AZ gắn với scaling group. Với hai Zone và DesiredCapacity = 6, mục tiêu thông thường là **3 + 3**. Với ba Zone, DesiredCapacity = 8 có thể là **3 + 3 + 2** khi mọi Zone đều cấp phát thành công. Các con số thực tế phụ thuộc tồn kho, loại máy, IP, trạng thái scale, các instance có sẵn và chế độ balance.
+`BALANCE` aims to **distribute ECS evenly** across the AZs attached to the scaling group. With two Zones and DesiredCapacity = 6, the usual target is **3 + 3**. With three Zones and DesiredCapacity = 8, it may aim for **3 + 3 + 2** when every Zone provisions cleanly. Actual counts depend on inventory, instance types, IPs, scaling state, existing instances, and balance mode.
 
-### 7.1. BalancedBestEffort — ưu tiên đủ số instance
+### 7.1. BalancedBestEffort — prioritizing instance count completion
 
-Chế độ `BalancedBestEffort` (*Best-effort Delivery*, mặc định của `BALANCE`):
+`BalancedBestEffort` (*Best-effort Delivery*, default for `BALANCE`):
 
-- ESS tìm cách chia đều trước.
-- Nếu không tạo được instance trong một Zone vì giới hạn tài nguyên, ESS **chuyển sang Zone khác** để cố đạt capacity yêu cầu.
-- Kết quả có thể **lệch** so với mục tiêu 50/50; đổi lại có cơ hội tốt hơn để duy trì tổng số ECS.
+- ESS attempts even distribution first.
+- If a Zone cannot launch an instance due to resource limits, ESS **falls back to another Zone** to meet requested capacity.
+- Placement may become **skewed** away from 50/50, trading symmetry for a better chance of hitting total ECS count.
 
-Ví dụ group cần 6 ECS; Zone A tạm hết loại máy được phép, Zone B còn:
+Example: group needs 6 ECS; Zone A temporarily runs out of eligible types while Zone B has stock:
 
-| Thời điểm | Zone A | Zone B | Diễn giải |
+| Moment | Zone A | Zone B | Interpretation |
 |---|---:|---:|---|
-| Bình thường | 3 | 3 | Đã cân bằng |
-| Cần thêm 2 và A không còn hàng | 3 | 5 | Hệ thống cố đạt tổng 8, chấp nhận lệch |
-| A hồi phục | 3 | 5 | **Không mặc định** kết luận mọi máy sẽ tự chuyển về 4 + 4; cần xem policy/rebalance |
+| Normal | 3 | 3 | Balanced |
+| Need +2 and A is out of stock | 3 | 5 | System aims for total 8, accepting skew |
+| A recovers | 3 | 5 | **Do not assume** machines automatically migrate back to 4 + 4; check policy/rebalance |
 
-Nếu mục tiêu số máy quan trọng hơn tỷ lệ từng AZ, `BalancedBestEffort` thường là lựa chọn khởi đầu thực dụng cho API stateless.
+When total machine count matters more than exact per-AZ parity, `BalancedBestEffort` is usually a pragmatic starting choice for stateless APIs.
 
-### 7.2. BalancedOnly — ưu tiên ràng buộc cân bằng
+### 7.2. BalancedOnly — prioritizing balance constraints
 
-Chế độ `BalancedOnly` quy định **không fallback sang Zone khác** khi việc cấp phát vào Zone cần thiết để giữ cân bằng bị thất bại.
+`BalancedOnly` specifies **no fallback to other Zones** when provisioning into the Zone needed for balance fails.
 
-Ví dụ nhóm có 3 ECS ở A và 3 ở B, muốn thêm 2; nếu không thể cấp ở A, nhóm có thể **không hoàn thành** scale-out dự kiến dù B còn hàng. Điều này tránh tăng lệch Zone chỉ để đạt số máy.
+For example, with 3 ECS in A and 3 in B wanting +2, if A cannot provision, the group may **not complete** the full expected scale-out even if B has stock. This prevents increasing Zone skew merely to reach total count.
 
-Đánh đổi:
+Trade-off comparison:
 
-| Tiêu chí | BalancedBestEffort | BalancedOnly |
+| Criterion | BalancedBestEffort | BalancedOnly |
 |---|---|---|
-| Ưu tiên hoàn thành tổng capacity | Cao hơn khi còn Zone khác | Có thể thấp khi một Zone bị thiếu hàng |
-| Giữ đúng phân bố cân bằng | Mục tiêu best effort | Ràng buộc chặt hơn |
-| Có thể fallback sang Zone khác | Có | Không |
-| Thích hợp | Cần availability và đủ backend khi tải tăng | Yêu cầu placement rõ, chấp nhận fail scale-out |
-| Rủi ro chính | Lệch Zone làm tăng blast radius | Thiếu instance dù tổng capacity các Zone còn đủ |
+| Priority on hitting total capacity | Higher when other Zones have capacity | Lower when one Zone lacks stock |
+| Preserving even balance | Best-effort goal | Stricter constraint |
+| Can fall back to another Zone | Yes | No |
+| Suited for | Needing availability and full backend count on spikes | Strict placement parity, tolerating scale-out shortfalls |
+| Primary risk | Zone skew enlarges blast radius | Instance shortfall despite aggregate multi-Zone capacity |
 
-**Không gọi BalancedOnly là “bảo đảm HA”.** Nếu nhóm không tạo đủ máy, hiệu năng và khả năng chịu tải cũng có thể giảm. Bảo đảm SLA vẫn phải dựa trên năng lực dự phòng và kế hoạch ứng phó từng tình huống.
+**Do not call BalancedOnly an "HA guarantee."** Failing to launch enough machines can still degrade performance and load capacity. Meeting SLAs still requires reserve headroom and incident contingencies.
 
-### 7.3. AutoRebalance và manual rebalance
+### 7.3. AutoRebalance and manual rebalance
 
-Theo cấu hình API hiện hành, `AutoRebalance` có hiệu lực khi:
+Per current API specs, `AutoRebalance` takes effect when:
 
 ```text
 MultiAZPolicy = BALANCE
@@ -226,65 +226,65 @@ BalanceMode = BalancedOnly
 AutoRebalance = true
 ```
 
-Khi Zone bị mất cân bằng, ESS có thể chủ động bố trí lại capacity; với `BalancedBestEffort`, không nên giả định bật một checkbox AutoRebalance sẽ có tác dụng giống như BalancedOnly. Đọc điều kiện hiệu lực tại tài liệu phiên bản hiện hành.
+When Zones become imbalanced, ESS can proactively redistribute capacity; under `BalancedBestEffort`, do not assume toggling an AutoRebalance checkbox behaves identically to BalancedOnly. Verify active conditions in current version docs.
 
-Nếu nhóm đã lệch rõ sau thiếu hàng, Alibaba Cloud có API **`RebalanceInstances`** (và tính năng rebalance trên console theo hỗ trợ) để thay ECS cũ bằng ECS mới ở Zone phù hợp. Quy tắc cần lưu ý:
+If a group becomes skewed after a stockout, Alibaba Cloud offers the **`RebalanceInstances`** API (and console rebalance features where supported) to replace older ECS with new ones in target Zones. Key rules to note:
 
-- Group phải **Enabled**, dùng **VPC**, chọn **`BALANCE`**, có vSwitch ở **ít nhất hai AZ**.
-- Rebalance **không phải** lệnh “di chuyển live ECS sang AZ khác” mà là tạo instance thay thế, sau đó giải phóng instance cũ.
-- Một đợt rebalance có thể thay tối đa **20 ECS** theo giới hạn tài liệu; các tác vụ lớn phải chia phù hợp.
-- Khi gần `MaxSize`, hệ thống có thể vượt `MaxSize` **tạm thời tối đa 10%** để tạo bản thay thế.
-- Dù tài liệu mô tả tạo mới trước khi xóa cũ, **ứng dụng vẫn phải có health check, session draining và readiness thực tế**. Không mặc định không có lỗi người dùng nếu bootstrap hoặc data phụ thuộc Zone bị lỗi.
+- Group must be **Enabled**, use **VPC**, use **`BALANCE`**, and span **at least two AZs**.
+- Rebalance is **not** a "live-migrate ECS across AZs" command; it provisions replacement instances first, then releases old ones.
+- One rebalance operation replaces up to **20 ECS** per documentation limits; larger fleets must be batched.
+- Near `MaxSize`, the system may **temporarily exceed `MaxSize` by up to 10%** to spin up replacements.
+- Even though docs describe creating new instances before releasing old ones, **the app still needs real health checks, session draining, and readiness**. Never assume zero user errors if bootstrap or Zone-specific data paths fail.
 
-Vì rebalance thay server, hãy đặt **giới hạn biến động, quan sát ALB và cổng dữ liệu**, chạy ngoài giờ cao điểm nếu chưa kiểm chứng production.
+Because rebalance replaces live servers, set **churn limits, monitor ALB and data ports**, and run off-peak unless tested in production.
 
-## 8. Cost Optimization: ưu tiên giá thay vì vị trí cân bằng
+## 8. Cost Optimization: prioritizing price over balanced placement
 
-`COST_OPTIMIZED` ưu tiên lựa chọn ECS theo **đơn giá vCPU** của các instance types có thể dùng. Với cấu hình hỗ trợ Spot/preemptible instances, hệ thống có thể tạo Spot trước, sau đó fallback pay-as-you-go nếu chính sách cho phép. Trong scale-in, máy có đơn giá vCPU cao có thể được loại trước.
+`COST_OPTIMIZED` prioritizes ECS selection by **unit vCPU price** across eligible instance types. With configurations supporting Spot/preemptible instances, it can create Spot first and fall back to pay-as-you-go if allowed. During scale-in, higher-vCPU-price instances may be removed first.
 
-Chính sách này chỉ có ý nghĩa rõ ràng khi scaling configuration cho phép **nhiều instance types** hoặc dùng **Spot instances**. Nếu chỉ có một loại ECS duy nhất, lợi thế tối ưu chọn loại máy rất hạn chế.
+This policy shows clear benefit only when the scaling configuration permits **multiple instance types** or **Spot instances**. With a single ECS type, cost-optimization flexibility is minimal.
 
-### 8.1. Spot/preemptible có rủi ro nào?
+### 8.1. What risks do Spot/preemptible instances carry?
 
-- Spot có thể bị **reclaim** khi giá/tồn kho/điều kiện dịch vụ thay đổi.
-- Một Zone có giá rẻ nhưng thiếu hàng không phải nơi đặt workload luôn phải chạy.
-- Nếu phần lớn baseline đặt ở Spot, nhiều ECS có thể bị thu hồi đồng thời hoặc không tạo bù kịp.
-- Trước khi dùng Spot, ứng dụng phải stateless, có graceful shutdown, retry/idempotency và hệ thống hàng đợi hoặc dữ liệu bên ngoài instance.
+- Spot instances can be **reclaimed** as market prices, inventory, or service conditions shift.
+- A cheap Zone with scarce supply is unsuitable for always-on critical workloads.
+- Putting most of the baseline on Spot risks simultaneous reclaims or slow replacements.
+- Before using Spot, apps must be stateless with graceful shutdown, retries/idempotency, and external queues/data stores.
 
-Các tham số cần hiểu trong Cost Optimization:
+Key Cost Optimization parameters:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| **Minimum Number of Pay-as-you-go Instances** / `OnDemandBaseCapacity` | Số ECS pay-as-you-go nền tối thiểu |
-| **Percentage of Pay-as-you-go Instances** / `OnDemandPercentageAboveBaseCapacity` | Tỷ lệ On-Demand trên phần capacity vượt baseline |
-| **Lowest Cost Instance Types** / `SpotInstancePools` | Số instance types giá thấp được cân nhắc/phân phối khi dùng nhiều loại |
-| **Supplemental Spot Instances** / `SpotInstanceRemedy` | Thử tạo bổ sung trước thời điểm thu hồi dự kiến theo thông báo |
-| **Use Pay-as-you-go to Supplement Spot** / `CompensateWithOnDemand` | Nếu Spot không sẵn, thử cấp On-Demand thay thế |
-| **Replace Pay-as-you-go with Spot** | Tùy chọn thay instance On-Demand bổ sung bằng Spot khi điều kiện phù hợp |
+| **Minimum Number of Pay-as-you-go Instances** / `OnDemandBaseCapacity` | Minimum baseline pay-as-you-go ECS count |
+| **Percentage of Pay-as-you-go Instances** / `OnDemandPercentageAboveBaseCapacity` | On-Demand ratio for capacity above the baseline |
+| **Lowest Cost Instance Types** / `SpotInstancePools` | Number of lowest-priced instance type pools considered/distributed across |
+| **Supplemental Spot Instances** / `SpotInstanceRemedy` | Attempts to launch replacements ahead of expected reclamation notices |
+| **Use Pay-as-you-go to Supplement Spot** / `CompensateWithOnDemand` | Falls back to On-Demand if Spot capacity is unavailable |
+| **Replace Pay-as-you-go with Spot** | Option to swap supplemental On-Demand instances back to Spot when eligible |
 
-**Lưu ý về giá:** “rẻ nhất theo vCPU” không đồng nghĩa “rẻ nhất theo request xử lý”. Máy có 4 vCPU nhưng RAM thiếu, ổ đĩa chậm hoặc network bottleneck có thể khiến chi phí trên mỗi request **cao hơn** máy đắt. Giá Spot thay đổi theo loại, Zone và thời điểm. Cần thử hiệu suất ứng dụng và dự toán từ giá đang áp dụng ở Region thực tế.
+**Pricing note:** "cheapest per vCPU" does not equal "cheapest per processed request." A 4-vCPU machine starved of RAM, slow disk, or network bandwidth can yield a **higher** cost per request than a pricier type. Spot prices vary by type, Zone, and time. Benchmark app performance and estimate using live regional pricing.
 
-### 8.2. Khi nào nên ưu tiên COST_OPTIMIZED?
+### 8.2. When should you prefer COST_OPTIMIZED?
 
-- Batch xử lý ảnh, tác vụ có queue và có thể retry.
-- CI runner, workload ngắn hạn, analytics không có deadline quá chặt.
-- API stateless có baseline ổn định trên pay-as-you-go và phần tăng thêm chấp nhận Spot, **nhưng phải hiểu rằng chính sách giá không tự đặt ưu tiên cân bằng AZ**.
+- Image processing batches and queue-backed retryable tasks.
+- CI runners, short-lived jobs, and non-urgent analytics.
+- Stateless APIs with a steady pay-as-you-go baseline and Spot-tolerant burst capacity, **while understanding that price optimization does not prioritize AZ balance**.
 
-Nếu mục tiêu “vừa giữ AZ balance chặt vừa giới hạn chi phí”, xem `COMPOSABLE` ở mục tiếp theo.
+If you need "both tight AZ balance and cost bounds," look at `COMPOSABLE` next.
 
-## 9. Custom Combination: phối hợp AZ balance và chi phí
+## 9. Custom Combination: combining AZ balance and cost
 
-`COMPOSABLE` là chế độ cho phép kết hợp:
+`COMPOSABLE` allows combining:
 
-- `AzBalance`: cân bằng capacity qua các AZ được chọn.
-- `OnDemandBaseCapacity`: tối thiểu On-Demand.
-- `OnDemandPercentageAboveBaseCapacity`: tỷ lệ On-Demand của phần vượt baseline.
-- `AllocationStrategy`: chọn instance type theo **`priority`** hoặc **`lowestPrice`**.
-- `SpotAllocationStrategy`: chiến lược riêng cho Spot nếu cấu hình hỗ trợ.
-- `SpotInstancePools`: nhóm instance types giá thấp khi dùng chiến lược phù hợp.
-- Các tùy chọn Spot bổ sung/thay thế theo API/console hỗ trợ.
+- `AzBalance`: balances capacity across selected AZs.
+- `OnDemandBaseCapacity`: minimum On-Demand count.
+- `OnDemandPercentageAboveBaseCapacity`: On-Demand share above baseline.
+- `AllocationStrategy`: selects instance types by **`priority`** or **`lowestPrice`**.
+- `SpotAllocationStrategy`: Spot-specific strategy where supported.
+- `SpotInstancePools`: lowest-price pools when using eligible strategies.
+- Supported supplemental/replacement Spot options per API/console.
 
-Ví dụ yêu cầu cho một API: baseline **4 ECS pay-as-you-go** (2 AZ × 2), phần tăng thêm có thể là **50% On-Demand và 50% Spot**, phân bổ giữa Zone A/B.
+Example API requirement: **4 pay-as-you-go ECS baseline** (2 AZs × 2), with burst capacity split **50% On-Demand and 50% Spot**, distributed across Zones A/B.
 
 ```text
 MultiAZPolicy = COMPOSABLE
@@ -295,191 +295,191 @@ AllocationStrategy = priority
 SpotAllocationStrategy = lowestPrice
 ```
 
-**Đây là mô hình hoạch định, không phải cam kết tỷ lệ thực tế ở mọi thời điểm.** Vì Spot thiếu hàng và fallback, số máy On-Demand có thể tăng hơn tỷ lệ mục tiêu; cân bằng AZ còn phụ thuộc nguồn lực theo Zone.
+**This is a planning model, not a guarantee of exact ratios at all times.** Due to Spot stockouts and fallbacks, On-Demand counts may rise above the target ratio, and AZ balance remains subject to per-Zone stock.
 
-Các tham số API có giá trị mặc định **khác nhau theo policy**, và bảng mô tả console không luôn trình bày cùng một giá trị mặc định như API. Ví dụ cần đối chiếu bản tài liệu API `ModifyScalingGroup` đang sử dụng thay vì sao chép một công thức duy nhất cho tất cả tài khoản.
+API parameter defaults **differ by policy**, and console tables do not always display identical defaults as the API. Cross-check the `ModifyScalingGroup` API docs for your version instead of copying one formula blindly across accounts.
 
-### 9.1. Ưu và nhược điểm
+### 9.1. Pros and cons
 
-**Lợi ích:** đặt baseline chắc chắn, dùng Spot ở phần co giãn, vẫn duy trì ý định phân bố qua nhiều AZ và linh hoạt khi một instance type khan hiếm.
+**Benefits:** guarantees a steady baseline, leverages Spot for elastic bursts, maintains multi-AZ distribution intent, and adapts when one instance type runs scarce.
 
-**Chi phí vận hành:** nhiều tham số tương tác, khó dự đoán kết quả trong thiếu hàng; cần monitor thực tế theo AZ/Spot/On-Demand và kiểm thử từng kịch bản scale-in. Không bật mọi tùy chọn rồi cho rằng hệ thống tự có HA lẫn chi phí tối ưu.
+**Operational overhead:** many interacting parameters make stockout behavior harder to predict; requires tracking actual counts by AZ/Spot/On-Demand and testing every scale-in scenario. Never toggle every option assuming you automatically get both HA and lowest cost.
 
-## 10. Chuẩn bị vSwitch, instance types và mạng đúng cách
+## 10. Preparing vSwitches, instance types, and networking properly
 
-### 10.1. Ví dụ quy hoạch địa chỉ
+### 10.1. Example IP addressing plan
 
-VPC tham khảo `10.52.0.0/16` trong một Region có Zone A/B. Chỉ tạo nếu CIDR không xung đột với VPC, IDC, CEN và các mạng hiện hữu.
+Reference VPC `10.52.0.0/16` in a Region with Zones A/B. Create only if CIDRs do not conflict with existing VPCs, IDCs, CENs, or peer networks.
 
-| Vai trò | AZ | vSwitch | CIDR | Trạng thái |
+| Role | AZ | vSwitch | CIDR | Status |
 |---|---|---|---|---|
-| Public ingress | A | `vsw-ingress-a` | `10.52.0.0/24` | ALB phù hợp loại mạng/Zone |
-| Public ingress | B | `vsw-ingress-b` | `10.52.1.0/24` | ALB phù hợp loại mạng/Zone |
-| Private application | A | `vsw-app-a` | `10.52.10.0/24` | ECS của scaling group |
-| Private application | B | `vsw-app-b` | `10.52.11.0/24` | ECS của scaling group |
-| Private data | A | `vsw-data-a` | `10.52.20.0/24` | RDS/dữ liệu theo khả năng dịch vụ |
-| Private data | B | `vsw-data-b` | `10.52.21.0/24` | Data HA nếu dịch vụ hỗ trợ |
+| Public ingress | A | `vsw-ingress-a` | `10.52.0.0/24` | ALB matching network type/Zone |
+| Public ingress | B | `vsw-ingress-b` | `10.52.1.0/24` | ALB matching network type/Zone |
+| Private application | A | `vsw-app-a` | `10.52.10.0/24` | Scaling group ECS instances |
+| Private application | B | `vsw-app-b` | `10.52.11.0/24` | Scaling group ECS instances |
+| Private data | A | `vsw-data-a` | `10.52.20.0/24` | RDS/data per service capabilities |
+| Private data | B | `vsw-data-b` | `10.52.21.0/24` | Data HA if service supports it |
 
-**Không chọn vSwitch ingress công khai làm nơi ECS backend** nếu chỉ cần nhận request từ ALB. Scaling group nên dùng `vsw-app-a` và `vsw-app-b` để các ECS mới có private IP và theo đúng SG của ứng dụng. Nếu vSwitch hết địa chỉ IP khả dụng, ESS cũng có thể thất bại dù Zone còn tồn kho loại máy.
+**Never place backend ECS in public ingress vSwitches** if they only serve traffic through ALB. Bind the scaling group to `vsw-app-a` and `vsw-app-b` so new ECS receive private IPs and inherit app SGs. If a vSwitch runs out of free IPs, ESS fails even when the Zone still has compute stock.
 
-### 10.2. Instance types và capacity pools
+### 10.2. Instance types and capacity pools
 
-Một AZ không phải lúc nào cũng có mọi instance type:
+A single AZ does not always stock every instance type:
 
-- Cho phép **nhiều instance types tương đương** sau khi benchmark CPU/RAM/network để tăng xác suất scale-out.
-- Không chọn máy chỉ theo tên family. Spring Boot có thể phụ thuộc throughput, heap, GC, băng thông, disk IOPS; cần đo latency và throughput thực.
-- Instance type phải khả dụng trong **Zone của những vSwitch** và đúng image/disk/security requirements.
-- Kiểm quota ECS, giới hạn scaling group, EIP, ENI/IP, RAM role và khả năng load balancer liên kết.
-- Nếu dùng instance type có **weighted capacity**, cách đếm capacity có thể khác số lượng máy thật: một ECS loại lớn đóng góp nhiều đơn vị capacity. Phải đối chiếu ý nghĩa `MinSize/DesiredCapacity` theo weighted mode, tránh lấy “6 capacity units” thành “6 máy”.
+- Permit **multiple equivalent instance types** after benchmarking CPU/RAM/network to improve scale-out success.
+- Do not pick machines solely by family name. Spring Boot depends on throughput, heap, GC, bandwidth, and disk IOPS; measure real latency and throughput.
+- Candidate instance types must be available in **the vSwitches' Zones** and match image/disk/security requirements.
+- Verify ECS quotas, scaling group limits, EIPs, ENIs/IPs, RAM roles, and load balancer capacity.
+- If using **weighted capacity** instance types, capacity accounting differs from raw machine count: a larger ECS contributes multiple capacity units. Verify what `MinSize/DesiredCapacity` mean in weighted mode so you do not mistake "6 capacity units" for "6 machines."
 
-Alibaba Cloud Auto Scaling có tài liệu API cho danh sách `VSwitchIds.N`: thường giới hạn **tối đa năm vSwitch** trong các API sử dụng tham số này; hãy kiểm phiên bản API và quota thực tế trước khi dùng. Mọi vSwitch vẫn phải thuộc **cùng VPC**.
+Alibaba Cloud Auto Scaling API docs for `VSwitchIds.N` commonly cap the list at **up to five vSwitches** in APIs using that parameter; check current API versions and quotas before use. All vSwitches must still reside in **the same VPC**.
 
-### 10.3. Dữ liệu và phiên phải tách khỏi ECS
+### 10.3. Externalizing data and sessions from ECS
 
-Một scaling group có thể tạo hoặc release ECS bất cứ lúc nào theo policy. Vì vậy:
+A scaling group can launch or release ECS at any time per policy. Therefore:
 
-- Lưu giao dịch trong **RDS/ApsaraDB**, truy cập qua private endpoint và whitelist/SG phù hợp.
-- Lưu object ở **OSS** qua RAM instance role và endpoint phù hợp, không để AccessKey lâu dài trong AMI/image.
-- Lưu session/cache dùng chung ở hệ thống phù hợp như Tair/Redis theo nhu cầu, không phụ thuộc `localhost`.
-- Gửi application logs tới **SLS**; không chỉ lưu ở local disk ECS có thể bị release.
-- Dùng startup script/image có version, health endpoint và thao tác deploy idempotent để ECS mới trở thành backend giống ECS cũ.
-- Đặt secrets ở hệ thống bí mật được quản lý; không nhúng mật khẩu vào launch template/user-data.
+- Store transactions in **RDS/ApsaraDB**, accessed over private endpoints and proper whitelists/SGs.
+- Store objects in **OSS** via RAM instance roles and appropriate endpoints; never bake long-lived AccessKeys into images.
+- Store shared sessions/caches in appropriate systems like Tair/Redis as needed, never `localhost`.
+- Ship application logs to **SLS**; never keep logs solely on local disks of releasable ECS instances.
+- Use versioned startup scripts/images, health endpoints, and idempotent deploy steps so new ECS behave identically to existing ones.
+- Keep secrets in managed secret stores; never embed passwords in launch templates/user-data.
 
-Khi liên kết scaling group với một số loại cơ sở dữ liệu do ESS hỗ trợ, Auto Scaling có thể hỗ trợ **thêm private IP của instance mới vào database whitelist** theo giới hạn dịch vụ. Dù có tích hợp, vẫn phải kiểm whitelist hiệu lực, thời điểm cập nhật và quyền database. Không mở `0.0.0.0/0` cho RDS chỉ vì máy mới chưa kết nối được.
+When associating a scaling group with supported ESS database types, Auto Scaling can **automatically add new instances' private IPs to database whitelists** within service limits. Even with integration enabled, verify effective whitelists, update timing, and DB permissions. Never open `0.0.0.0/0` on RDS just because a new instance fails to connect.
 
-## 11. Thiết kế đủ capacity khi một AZ gặp sự cố
+## 11. Designing enough capacity for a single-AZ failure
 
-### 11.1. “3 + 3” không phải tự động chịu được mất một Zone
+### 11.1. "3 + 3" does not automatically survive losing a Zone
 
-Giả sử ứng dụng cần **6 ECS cùng loại** để đạt SLO ở tải cao. Khi mọi thứ bình thường, `BALANCE` phân bổ 3 ECS ở A và 3 ở B. Nếu A mất hoàn toàn, chỉ còn 3 ECS ở B.
+Suppose the app needs **6 identical ECS** to meet peak SLOs. Normally, `BALANCE` places 3 ECS in A and 3 in B. If A fails completely, only 3 ECS remain in B.
 
-| Trạng thái | Zone A | Zone B | Còn lại | So với yêu cầu 6 ECS |
+| State | Zone A | Zone B | Remaining | Relative to 6-ECS requirement |
 |---|---:|---:|---:|---|
-| Bình thường | 3 | 3 | 6 | Đủ |
-| Zone A lỗi, trước khi tạo bù | 0 | 3 | 3 | Thiếu 3 |
-| ESS tạo thêm 3 ở B và app sẵn sàng | 0 | 6 | 6 | Đủ nếu B còn stock/IP/quota |
-| B không còn loại máy phù hợp | 0 | 3–5 | 3–5 | Có thể vẫn thiếu |
+| Normal | 3 | 3 | 6 | Sufficient |
+| Zone A fails, before replacement | 0 | 3 | 3 | Short by 3 |
+| ESS launches 3 more in B and app readies | 0 | 6 | 6 | Sufficient if B has stock/IPs/quotas |
+| B lacks matching instance types | 0 | 3–5 | 3–5 | Potentially still short |
 
-**Hệ quả:** Distribution Balancing làm giảm rủi ro mất toàn bộ backend ở một AZ, nhưng **không bảo đảm đủ công suất ngay khi mất Zone**. Cần xác định RTO, sức chịu tải tạm thời, số máy nền, giới hạn scale-out và khả năng cấp phát dự phòng.
+**Implication:** Distribution Balancing lowers the risk of losing every backend in an AZ outage, yet **does not guarantee instant full capacity when a Zone fails**. Define RTO, temporary overload tolerance, baseline count, scale-out limits, and reserve provisioning options.
 
-### 11.2. Hai chiến lược năng lực phục hồi
+### 11.2. Two resilience capacity strategies
 
-**Chiến lược A — Dư capacity thường trực (hot capacity):** nếu toàn bộ tải bắt buộc phục vụ ngay sau lỗi một AZ, mỗi AZ sống sót phải có capacity đủ gánh toàn bộ tải. Với hai Zone và yêu cầu tương đương 6 máy, ví dụ cần khoảng **6 ECS/Zone** (12 tổng) trước sự cố, chưa kể biên dự phòng/khác biệt instance type. Chi phí cao hơn nhưng phụ thuộc ít vào thời gian tạo máy.
+**Strategy A — Permanent headroom (hot capacity):** if full traffic must survive a Zone failure instantaneously, each surviving AZ must hold enough capacity to carry the whole load. With two Zones and a 6-machine requirement, this means roughly **6 ECS/Zone** (12 total) pre-incident, before extra margins or instance-type variance. Higher cost, minimal reliance on provisioning speed.
 
-**Chiến lược B — Co giãn sau lỗi (reactive recovery):** giữ 3 + 3 thường trực, khi một AZ lỗi tạo thêm ở Zone còn sống. Chi phí thường trực thấp hơn nhưng cần **thời gian khởi tạo, bootstrap, health check, ALB registration và dự trữ stock**. Nếu SLO cho phép giảm tạm thời hoặc hệ thống queue request, đây có thể là lựa chọn hợp lý.
+**Strategy B — Reactive recovery scaling:** run 3 + 3 normally and scale up in the surviving Zone when an AZ fails. Lower steady-state cost, but incurs **provisioning, bootstrap, health check, ALB registration time, and stock availability risk**. Viable if SLOs tolerate brief degradation or requests can queue.
 
-**Khả năng có stock ở một AZ là bất định**; MaxSize = 12 không đặt trước 12 ECS. Nếu SLO nghiêm ngặt, cân nhắc capacity reservation hoặc chiến lược cấp phát khác theo dịch vụ và kinh phí thay vì tin rằng ESS sẽ luôn mua được máy đúng lúc.
+**Zone stock availability is never deterministic**; setting MaxSize = 12 does not reserve 12 ECS. For strict SLOs, evaluate capacity reservations or alternative provisioning strategies based on service terms and budget rather than assuming ESS can always buy machines on demand.
 
-### 11.3. Cân bằng với ba AZ
+### 11.3. Balancing across three AZs
 
-Nếu Region hỗ trợ ba AZ và workload cần chia nhỏ blast radius, một group có thể chọn vSwitch ở A/B/C. Với 9 ECS, mục tiêu phân bố là 3 + 3 + 3. Nếu mất A, còn 6/9 (~67%) trước scale-out.
+If the Region supports three AZs and the workload benefits from a smaller blast radius, bind vSwitches in A/B/C. With 9 ECS, target placement is 3 + 3 + 3. Losing A leaves 6/9 (~67%) before scale-out.
 
-Ba AZ có thể giảm tỷ lệ capacity mất khi lỗi một Zone so với 2 AZ, nhưng cũng có chi phí/cấu trúc khác: traffic giữa AZ, latency tới database, số vSwitch/IP pool, tính khả dụng của instance type theo Zone. Không chọn ba AZ nếu một Zone không hỗ trợ đủ loại máy hoặc phụ thuộc data vẫn nằm đơn AZ mà chưa có giải pháp.
+Three AZs cut single-Zone capacity loss compared to two AZs, but add architectural/cost factors: cross-AZ traffic, database latency, vSwitch/IP pools, and per-Zone instance type availability. Avoid three AZs if one Zone lacks required instance types or if data dependencies remain single-AZ without a solution.
 
-### 11.4. Health check không thay capacity planning
+### 11.4. Health checks do not replace capacity planning
 
-ALB có thể ngừng gửi traffic vào backend unhealthy, ESS có thể tạo máy thay thế theo cấu hình, nhưng:
+ALB can stop routing to unhealthy backends and ESS can launch replacements per config, yet:
 
-- Nếu **toàn bộ RDS** ở một Zone và không có HA, API ở Zone khác vẫn lỗi.
-- Nếu **toàn bộ bootstrap** tải package từ một nơi hoặc DNS phụ thuộc single point of failure, máy mới có thể không khởi động.
-- Nếu một Zone còn mạng nhưng không kết nối tới phụ thuộc data, ALB health check quá đơn giản có thể đánh dấu máy healthy dù request thực lỗi.
-- Nếu scale-out chạy chậm hơn tốc độ tải tăng, group vẫn có thể thiếu capacity.
+- If **all RDS** sits in a single Zone without HA, APIs in the surviving Zone still fail.
+- If **bootstrap** pulls packages from one location or DNS relies on a single point of failure, new machines fail to start.
+- If a Zone retains network reachability but loses data-tier access, overly shallow ALB health checks may mark backends healthy while real requests fail.
+- If scale-out lags traffic growth, capacity still falls short.
 
-Phải thử ứng dụng end-to-end, không chỉ thấy ESS đã tạo instance `Running`.
+Test the application end-to-end rather than stopping once ESS reports instances `Running`.
 
-## 12. Quy tắc scale-in và rebalancing an toàn
+## 12. Safe scale-in and rebalancing rules
 
-Scale-in không đơn giản là “xóa máy bất kỳ”. `MultiAZPolicy` ảnh hưởng Zone được chọn; **instance removing policy** tiếp tục quyết định instance cụ thể nào được loại.
+Scale-in is not simply "delete any machine." `MultiAZPolicy` influences which Zone is chosen; the **instance removing policy** then determines which specific instance is removed.
 
-Ví dụ với `BALANCE`, nếu Zone A có 5 ECS và Zone B có 3 ECS, scale-in thường ưu tiên loại từ Zone **nhiều ECS hơn** nhằm đưa phân bố về cân bằng. Với `COST_OPTIMIZED`, ưu tiên giảm chi phí có thể chọn loại máy đắt hơn. Sau khi chọn Zone/loại máy, cấu hình removing policy quyết định tiêu chí tiếp theo.
+For example, under `BALANCE`, if Zone A holds 5 ECS and Zone B holds 3 ECS, scale-in generally removes from the **more populated Zone** to restore balance. Under `COST_OPTIMIZED`, cost priority may remove pricier instances first. Once Zone/type criteria apply, the removing policy chooses the exact instance.
 
-### 12.1. Chu trình scale-in đúng
+### 12.1. Proper scale-in cycle
 
-1. CloudMonitor/event/rule yêu cầu giảm capacity.
-2. ESS chọn instance theo MultiAZPolicy và instance removing policy.
-3. Instance được rút khỏi ALB server group hoặc dừng nhận request theo cơ chế tích hợp và health/drain.
-4. **Lifecycle hook** nếu có tạm dừng thao tác để ứng dụng xử lý in-flight request/job.
-5. Application nhận tín hiệu shutdown, dừng nhận việc mới, hoàn thành công việc đang xử lý hoặc lưu checkpoint.
-6. ESS release/recycle instance theo reclaim mode và chính sách thực tế.
-7. Kiểm SLO và số backend healthy còn lại ở từng Zone.
+1. CloudMonitor/event/rule requests capacity reduction.
+2. ESS selects target instance via MultiAZPolicy and instance removing policy.
+3. Instance is removed from ALB server group or stops receiving requests via integrated health/drain.
+4. **Lifecycle hook** (if present) pauses termination so the app finishes in-flight requests/jobs.
+5. Application handles shutdown signal, pauses intake, finishes work, or saves checkpoints.
+6. ESS releases/recycles the instance per reclaim mode and policy.
+7. Verify SLOs and remaining healthy backends per Zone.
 
-Không giả định lifecycle hook hoạt động cho mọi thao tác **xóa/dừng instance trực tiếp bằng tay**; phải tuân theo cơ chế scale-in được thiết kế. Không cài session hoặc queue state độc quyền trên instance sẽ bị release.
+Never assume lifecycle hooks run for every **manual direct stop/delete** operation; follow the designed scale-in path. Never store exclusive session or queue state on a releasable instance.
 
-### 12.2. Rebalance và graceful termination
+### 12.2. Rebalancing and graceful termination
 
-Rebalance là hoạt động thay thế máy giữa các Zone. Trước production:
+Rebalancing replaces machines across Zones. Before production:
 
-- Đặt độ sẵn sàng tối thiểu của backend, đủ buffer để tạo mới trước khi gỡ cũ.
-- Giữ launch template và image có khả năng tạo **instance giống hệt về ứng dụng**.
-- Kiểm data whitelist, secrets, DNS và metric agent ở Zone đích.
-- Bật health check đường ứng dụng, không chỉ trạng thái ECS.
-- Có lifecycle hook để drain kết nối, shutdown Spring Boot và hoàn thành background job.
-- Kiểm khả năng ngừng/thu hồi Spot và tăng/giảm capacity bị trigger đồng thời.
+- Set minimum backend availability with enough buffer to launch new nodes before removing old ones.
+- Keep launch templates and images capable of creating **application-identical instances**.
+- Verify data whitelists, secrets, DNS, and metric agents in target Zones.
+- Enable application-level health checks, not just ECS running state.
+- Use lifecycle hooks to drain connections, gracefully stop Spring Boot, and complete background jobs.
+- Account for Spot interruptions and concurrent scale-out/in triggers.
 
-**Độ cân bằng hình thức** (số ECS ở mỗi AZ gần bằng nhau) không hữu ích nếu máy vừa tạo ra chưa có readiness hoặc không kết nối được RDS.
+**Cosmetic balance** (equal ECS counts across AZs) helps nobody if newly created instances fail readiness or cannot reach RDS.
 
-## 13. Chọn policy theo kịch bản — cây quyết định
+## 13. Selecting a policy by scenario — decision tree
 
 ```mermaid
 flowchart TD
-    S["Chọn policy cho ECS group đa AZ"] --> H{"Phải phân bố đều\nkhi bình thường?"}
-    H -->|"Không"| C{"Ưu tiên giá/Spot\nhơn vị trí?"}
-    C -->|"Không, ưu tiên Zone cụ thể"| P["PRIORITY"]
-    C -->|"Có"| CO["COST_OPTIMIZED"]
-    H -->|"Có"| MIX{"Cần kết hợp Spot,\nOn-Demand baseline?"}
-    MIX -->|"Có"| COM["COMPOSABLE\nAzBalance + capacity mix"]
-    MIX -->|"Không"| B{"Khi 1 Zone hết hàng,\ncho phép fallback AZ khác?"}
-    B -->|"Có"| BE["BALANCE\nBalancedBestEffort"]
-    B -->|"Không"| BO["BALANCE\nBalancedOnly\ncân nhắc AutoRebalance"]
-    P --> V["Kiểm quota, stock, RTO,\nALB/health và test failover"]
+    S["Choose policy for multi-AZ ECS group"] --> H{"Must distribute evenly\nunder normal state?"}
+    H -->|"No"| C{"Prioritize price/Spot\nover placement?"}
+    C -->|"No, prefer specific Zone"| P["PRIORITY"]
+    C -->|"Yes"| CO["COST_OPTIMIZED"]
+    H -->|"Yes"| MIX{"Need Spot mix\nplus On-Demand baseline?"}
+    MIX -->|"Yes"| COM["COMPOSABLE\nAzBalance + capacity mix"]
+    MIX -->|"No"| B{"If 1 Zone runs out of stock,\nallow fallback to another AZ?"}
+    B -->|"Yes"| BE["BALANCE\nBalancedBestEffort"]
+    B -->|"No"| BO["BALANCE\nBalancedOnly\nconsider AutoRebalance"]
+    P --> V["Verify quotas, stock, RTO,\nALB/health, and failover tests"]
     CO --> V
     COM --> V
     BE --> V
     BO --> V
 ```
 
-Cây quyết định hỗ trợ trao đổi trong nhóm, không thay yêu cầu nghiệp vụ. Ví dụ dịch vụ phải chịu lỗi Zone **ngay lập tức** có thể cần hot capacity dù đã chọn BALANCE. Nếu chi phí là ưu tiên cao nhưng hầu hết yêu cầu cần response ổn định, COMPOSABLE với baseline On-Demand có thể hợp lý hơn COST_OPTIMIZED toàn Spot.
+Decision trees guide team discussions rather than overriding business requirements. For instance, services needing **zero-lag Zone failover** may require hot capacity even with BALANCE. If cost matters yet steady responses are critical, COMPOSABLE with an On-Demand baseline may outperform all-Spot COST_OPTIMIZED.
 
-### 13.1. Ma trận đánh đổi
+### 13.1. Trade-off matrix
 
-| Tiêu chí | PRIORITY | BALANCE + BestEffort | BALANCE + Only | COST_OPTIMIZED | COMPOSABLE |
+| Criterion | PRIORITY | BALANCE + BestEffort | BALANCE + Only | COST_OPTIMIZED | COMPOSABLE |
 |---|---|---|---|---|---|
-| Ý định chia đều theo AZ | Thấp | Cao nhưng không tuyệt đối | Cao, ràng buộc hơn | Không mặc định | Có nếu `AzBalance=true` |
-| Khi Zone được ưu tiên thiếu stock | Thử Zone kế | Có thể fallback | Không fallback khi cần giữ balance | Chọn theo giá/availability | Theo các thành phần policy |
-| Mức phức tạp | Thấp | Thấp–trung bình | Trung bình | Trung bình | Cao |
-| Khả năng tối ưu Spot/giá | Không phải ưu tiên | Không phải ưu tiên | Không phải ưu tiên | Cao | Cao, có điều kiện |
-| Rủi ro cần quản lý | Dồn Zone | Tạm lệch Zone | Không đạt desired capacity | Spot reclaim, placement lệch | Interaction policy, monitoring |
-| Khuyến nghị điển hình | Zone ưu tiên | Web API HA thực dụng | Placement chặt | Batch/CI | API/worker pha trộn |
+| Intent to spread evenly across AZs | Low | High but not strict | High, stricter | Not by default | Yes if `AzBalance=true` |
+| When preferred Zone lacks stock | Tries next Zone | Can fall back | No fallback when preserving balance | Picks by price/availability | Depends on policy components |
+| Complexity | Low | Low–medium | Medium | Medium | High |
+| Spot/price optimization | Not a priority | Not a priority | Not a priority | High | High, configurable |
+| Risks to manage | Zone concentration | Temporary Zone skew | Short of desired capacity | Spot reclaim, skewed placement | Policy interactions, monitoring |
+| Typical recommendation | Preferred-Zone apps | Pragmatic HA web APIs | Strict placement parity | Batch/CI | Mixed API/worker fleets |
 
-## 14. Lab 1 — Tạo scaling group ECS hai AZ với BALANCE
+## 14. Lab 1 — Create a two-AZ ECS scaling group with BALANCE
 
-**Mục tiêu:** tạo 6 ECS API ở hai AZ, liên kết ALB và kiểm tra phân bố. Thực hành trong account/Region lab đã được duyệt; có chi phí ECS, disk, ALB, traffic, log và có thể RDS/OSS nếu tạo.
+**Goal:** deploy 6 API ECS across two AZs, link ALB, and verify distribution. Practice in an approved lab account/Region; costs apply for ECS, disks, ALB, traffic, logs, and optionally RDS/OSS.
 
-### 14.1. Chuẩn bị
+### 14.1. Preparation
 
-- Region có ít nhất hai Zone hỗ trợ loại ECS cần dùng.
-- VPC `10.52.0.0/16` hoặc VPC lab hợp lệ đã quy hoạch không trùng CIDR.
-- `vsw-app-a` và `vsw-app-b` là hai **private vSwitch ở hai AZ khác nhau**, đủ IP.
-- Một **ALB** với server group nội bộ phù hợp đã cấu hình listener/health check.
-- RAM role và security group cho ECS API; các máy **không cần EIP** nếu chỉ phục vụ ALB.
-- Launch Template/scaling configuration dùng image ECS hợp lệ, loại máy còn tồn kho ở **cả hai Zone**, hệ điều hành có môi trường Spring Boot.
-- Quyền ESS/RAM và budget/cleanup plan đã được phê duyệt.
+- A Region with at least two Zones supporting the chosen ECS types.
+- VPC `10.52.0.0/16` or an approved lab VPC without CIDR conflicts.
+- `vsw-app-a` and `vsw-app-b` as two **private vSwitches in two distinct AZs** with ample IPs.
+- An **ALB** with an appropriate internal server group, listener, and health check configured.
+- RAM role and security group for API ECS; instances **need no EIP** if serving solely behind ALB.
+- Launch Template/scaling configuration with a valid ECS image, instance types stocked in **both Zones**, and an OS configured for Spring Boot.
+- Approved ESS/RAM permissions, budget, and cleanup plan.
 
-**Không sử dụng production RDS/password và không đổi policy của group đang chạy dịch vụ thật** để làm lab.
+**Never use production RDS/passwords or modify live service group policies** for labs.
 
-### 14.2. Bước 1 — Tạo launch template/scaling configuration
+### 14.2. Step 1 — Create launch template/scaling configuration
 
-Chọn:
+Select:
 
-1. Linux image đã cài Java/runtime phù hợp, hoặc image có bootstrap idempotent.
-2. Instance type có đủ vCPU/RAM cho Spring Boot; nên cho phép nhiều loại tương thích nếu giao diện hỗ trợ.
-3. System disk theo yêu cầu OS/agent; dữ liệu bền vững không lưu độc nhất trên disk của ECS.
-4. `sg-app-api` chỉ nhận port `8080` từ ALB/backend source hợp lệ, không mở public SSH.
-5. RAM instance role tối thiểu để lấy secrets/OSS object khi cần.
-6. User data chỉ chứa bootstrap **không có secrets**, dùng biến môi trường/secret manager trong quá trình khởi động.
-7. CloudMonitor/SLS agent và health endpoint.
+1. A Linux image with Java/runtime installed or an idempotent bootstrap.
+2. Instance types with adequate vCPU/RAM for Spring Boot; allow multiple compatible types where supported.
+3. System disk sized for OS/agents; keep durable data off ECS disks.
+4. `sg-app-api` allowing port `8080` only from ALB/authorized backends; no public SSH.
+5. Least-privilege instance RAM role for secrets/OSS objects if needed.
+6. Secret-free bootstrap user data, using environment variables/secret managers at startup.
+7. CloudMonitor/SLS agents and health endpoint.
 
-Ví dụ cấu trúc launch plan (để trao đổi cấu hình, **không phải JSON API đầy đủ**):
+Illustrative launch plan structure (for config discussion, **not a full API JSON payload**):
 
 ```yaml
 application: spring-boot-orders-api
@@ -501,71 +501,71 @@ runtime:
   healthPath: /actuator/health/readiness
 ```
 
-Hai tên instance type trong ví dụ là placeholder **không tồn tại như SKU để mua**; thay bằng loại ECS thực sự hỗ trợ trong Region/AZ, kiểm bằng console/capacity inquiry.
+Both instance type names above are placeholders that **do not exist as purchasable SKUs**; replace with actual supported ECS types verified via console/capacity inquiry in your Region/AZ.
 
-### 14.3. Bước 2 — Tạo scaling group
+### 14.3. Step 2 — Create scaling group
 
-Mở **Auto Scaling console → Scaling Groups → Create Scaling Group**:
+Open **Auto Scaling console -> Scaling Groups -> Create Scaling Group**:
 
-| Mục | Giá trị lab | Giải thích |
+| Item | Lab value | Explanation |
 |---|---|---|
-| Type | **ECS** | Policy nhiều AZ áp dụng cho ECS-type |
-| Network Type | **VPC** | VPC cần dùng |
-| VPC | `vpc-app-lab` | Không đổi VPC sau khi tạo |
-| vSwitch | `vsw-app-a` và `vsw-app-b` | Phải ở hai AZ |
+| Type | **ECS** | Multi-AZ policies apply to ECS-type |
+| Network Type | **VPC** | Target VPC |
+| VPC | `vpc-app-lab` | Fixed once created |
+| vSwitch | `vsw-app-a` and `vsw-app-b` | Must span two AZs |
 | Scaling Policy | **Distribution Balancing** | `MultiAZPolicy=BALANCE` |
 | Balanced Mode | **Best-effort Delivery** | `BalanceMode=BalancedBestEffort` |
-| MinSize | **4** | Không giảm dưới bốn ECS |
-| DesiredCapacity | **6** nếu bật | Mục tiêu sáu ECS |
-| MaxSize | **12** | Chừa không gian mở rộng |
-| Health check | ECS và ALB nếu cấu hình hỗ trợ | Xác định backend bị lỗi |
-| ALB server group | Group có health check HTTP `/actuator/health/readiness` | ESS đăng ký/rút ECS theo scaling |
+| MinSize | **4** | Never drop below four ECS |
+| DesiredCapacity | **6** if enabled | Target six ECS |
+| MaxSize | **12** | Headroom for scale-out |
+| Health check | ECS and ALB if supported | Detects unhealthy backends |
+| ALB server group | Group checking HTTP `/actuator/health/readiness` | ESS registers/removes ECS during scaling |
 
-Giá trị Min/Desired/Max chỉ phù hợp khi workload/chi phí lab cho phép sáu instance. Nếu ngân sách thấp, có thể dùng **Min=2, Desired=2, Max=4** để chứng minh chia 1 + 1 mà không giữ sáu máy.
+These Min/Desired/Max figures suit labs whose budget allows six instances. On tighter budgets, use **Min=2, Desired=2, Max=4** to prove a 1 + 1 split without running six machines.
 
-### 14.4. Bước 3 — Enable và kiểm chứng nhóm
+### 14.4. Step 3 — Enable and verify the group
 
-1. Tạo group và đảm bảo instance configuration/launch template đã hoạt động.
-2. **Enable** scaling group: một group vừa tạo không tự scale nếu chưa được bật.
-3. Chờ hoạt động tạo instance và ghi lại instance ID, AZ, vSwitch, trạng thái `InService`/`Healthy`.
-4. Vào ALB server group xác minh backend được đăng ký và health check PASS.
-5. Từ máy client, gọi ALB URL để kiểm request trả response phù hợp; không gọi trực tiếp private IP qua Internet.
-6. Nếu một AZ thiếu stock, ghi kết quả thực tế và xem **Activity History/Scaling Activities** để biết ESS có fallback hay không.
+1. Create the group and confirm the instance configuration/launch template is active.
+2. **Enable** the scaling group: a newly created group does not scale until enabled.
+3. Wait for provisioning and record instance IDs, AZs, vSwitches, and `InService`/`Healthy` states.
+4. Inspect the ALB server group to verify backends are registered and passing health checks.
+5. From a client, call the ALB URL to confirm proper responses; never hit private IPs over the Internet.
+6. If one AZ lacks stock, record actual outcomes and inspect **Activity History/Scaling Activities** to verify whether ESS fell back.
 
-**Quan sát cần đạt:** nếu hai Zone có đầy đủ inventory, sáu instance thường phân bố **3 + 3** dưới BALANCE. Nếu thực tế 4 + 2 hoặc 5 + 1, cần điều tra thay vì coi là đã đạt cân bằng chỉ vì tổng sáu ECS.
+**Expected observation:** if both Zones hold full stock, six instances normally distribute **3 + 3** under BALANCE. Seeing 4 + 2 or 5 + 1 warrants investigation instead of declaring balance achieved solely because total count equals six.
 
-### 14.5. Bước 4 — Dùng scale-out nhỏ để kiểm chứng
+### 14.5. Step 4 — Verify with a small scale-out
 
-Tạo một **Simple Scaling Rule** tăng capacity theo bước thích hợp (ví dụ +2) rồi thực thi trong lab, hoặc điều chỉnh DesiredCapacity từ 6 lên 8 khi feature cho phép.
+Create a **Simple Scaling Rule** adding an appropriate step (e.g., +2) and execute it in lab, or adjust DesiredCapacity from 6 to 8 where supported.
 
-Kỳ vọng khi cả hai AZ đủ tài nguyên: số ECS từ 3 + 3 sang khoảng **4 + 4**. Sau đó giảm về 6 và quan sát scale-in chọn instance trong từng Zone, ALB drain và trạng thái của Spring Boot.
+Expected result when both AZs have stock: ECS count shifts from 3 + 3 to roughly **4 + 4**. Then return to 6 and observe which Zone's instances scale-in targets, ALB draining, and Spring Boot shutdown behavior.
 
-**Không áp dụng cách đổi DesiredCapacity này cho production ngoài lịch/phê duyệt**, vì nó có thể tạo phí ECS mới hoặc release máy đang phục vụ traffic.
+**Never change DesiredCapacity like this in production outside approved schedules/change windows**, as it creates billed ECS or releases traffic-serving machines.
 
-## 15. Lab 2 — So sánh BALANCE, PRIORITY và tình huống thiếu hàng
+## 15. Lab 2 — Comparing BALANCE, PRIORITY, and stockout scenarios
 
-Để bài học có bằng chứng rõ, chia lab thành các kịch bản nhỏ trên group thử nghiệm:
+To gather clear evidence, break the lab into focused experiments on a test group:
 
-| Thí nghiệm | Thao tác | Kết quả dự kiến |
+| Experiment | Action | Expected result |
 |---|---|---|
-| A: BALANCE đủ stock | Group 2 AZ, Desired=6, BestEffort | Ưu tiên 3 + 3 |
-| B: PRIORITY | Đổi `MultiAZPolicy=PRIORITY`, vSwitch A ưu tiên | Lần cấp phát tiếp có thể tập trung vào A |
-| C: BALANCE BestEffort thiếu A | Mô phỏng hoặc quan sát A không cấp được máy | Có thể fallback sang B để đạt capacity |
-| D: BALANCE Only thiếu A | `BalancedOnly` | Không fallback chỉ để đạt tổng nếu làm mất cân bằng |
-| E: Đã lệch Zone rồi hết thiếu hàng | Xem trạng thái và cân nhắc rebalance có kiểm soát | Không mặc định các ECS tự “di chuyển” |
-| F: COST_OPTIMIZED, nhiều loại máy | Cho phép nhiều instance types hoặc Spot | Kiểm lựa chọn theo giá/tồn kho thực |
-| G: COMPOSABLE + AzBalance | Baseline pay-as-you-go + Spot | Quan sát cả số máy theo Zone và mix billing |
+| A: BALANCE with stock | 2-AZ group, Desired=6, BestEffort | Aims for 3 + 3 |
+| B: PRIORITY | Switch to `MultiAZPolicy=PRIORITY`, vSwitch A first | Subsequent provisioning can pack into A |
+| C: BALANCE BestEffort, A out of stock | Simulate or observe A failing to provision | Can fall back to B to meet capacity |
+| D: BALANCE Only, A out of stock | `BalancedOnly` | Refuses fallback solely to reach total if it breaks balance |
+| E: Skewed Zones after stock recovers | Inspect status and consider controlled rebalance | Do not assume existing ECS automatically "move" |
+| F: COST_OPTIMIZED, multiple types | Allow multiple instance types or Spot | Observe selection by real price/inventory |
+| G: COMPOSABLE + AzBalance | Pay-as-you-go baseline + Spot | Observe both per-Zone count and billing mix |
 
-Việc **cố tình làm cạn quota, chặn API hoặc gây thiếu hàng trên AZ thật** không phải phép thử an toàn. Với lab nhỏ, dùng **bảng mô phỏng tình huống** hoặc quan sát trường hợp thiếu hàng đã xảy ra tự nhiên; chỉ thử lỗi thật trên môi trường được phê duyệt và có giới hạn chi phí.
+**Intentionally exhausting quotas, blocking APIs, or inducing real AZ stockouts** is unsafe. In small labs, use **scenario simulation tables** or inspect naturally occurring stockout events; run live fault tests only in approved, budget-capped environments.
 
-### 15.1. Đổi policy bằng console và API minh họa
+### 15.1. Changing policies via console and API examples
 
-Tại **Scaling Groups → Edit → Scaling Policy**, có thể chuyển policy khi không xung đột hoạt động scaling và đáp ứng điều kiện ESS. Đổi policy thường ảnh hưởng **những hoạt động scale sau đó**; không xem đó là lệnh bắt buộc di chuyển toàn bộ máy hiện có ngay lập tức.
+Under **Scaling Groups -> Edit -> Scaling Policy**, you can switch policies when no conflicting scaling activities are running and ESS prerequisites are met. Policy changes generally govern **subsequent scaling activities**; never treat switching policies as a command that instantly migrates existing machines.
 
-Ví dụ với Alibaba Cloud CLI (đã cài, cấu hình RAM credentials tạm và Region hợp lệ):
+Alibaba Cloud CLI example (assuming CLI is installed with temporary RAM credentials and a valid Region):
 
 ```bash
-# CLI minh họa: thay region, scaling group ID và profile thực tế
+# Illustrative CLI: replace with real region, scaling group ID, and profile
 aliyun ess ModifyScalingGroup \
   --RegionId ap-southeast-1 \
   --ScalingGroupId asg-example-lab \
@@ -574,9 +574,9 @@ aliyun ess ModifyScalingGroup \
   --profile lab-ess
 ```
 
-Các ID mang tiền tố `asg-example-lab` chỉ là placeholder; không thể gọi nguyên xi. CLI/SDK có thể yêu cầu hình thức tham số/endpoint khác theo phiên bản. Với `AutoRebalance`, chỉ đặt khi dùng mode hỗ trợ và đã hiểu tác động thay thế ECS.
+IDs prefixed with `asg-example-lab` are placeholders and cannot be called verbatim. CLI/SDK parameter formats and endpoints may vary by version. Only set `AutoRebalance` when using a supported mode and after understanding instance replacement impacts.
 
-Tương đương **tham số API mức ý tưởng** (không phải một JSON request API chuẩn):
+Conceptual **API parameter payload** (not a literal full API JSON request):
 
 ```json
 {
@@ -587,191 +587,191 @@ Tương đương **tham số API mức ý tưởng** (không phải một JSON r
 }
 ```
 
-Hãy dùng tài liệu `ModifyScalingGroup` phiên bản phù hợp; kiểm HTTP status, RequestId và **DescribeScalingGroups** sau khi sửa. Với yêu cầu chặt chẽ, tạo kế hoạch thay đổi/rollback trước khi thực thi.
+Consult the exact `ModifyScalingGroup` doc version; verify HTTP status, RequestId, and **DescribeScalingGroups** afterward. For strict environments, draft a change/rollback plan beforehand.
 
-### 15.2. Quan sát qua API/console
+### 15.2. Inspecting via API/console
 
-- **DescribeScalingGroups**: xem `MultiAZPolicy`, `VSwitchIds`, `MinSize`, `MaxSize`, `DesiredCapacity`, `BalanceMode`.
-- **DescribeScalingInstances**: liệt kê ECS thuộc group; kết hợp ECS describe để biết AZ, vSwitch, loại máy và lifecycle status.
-- **DescribeScalingActivities**: xem tạo/loại máy thành công, thất bại, lý do cấp phát.
-- **ALB server group health**: kiểm từng backend ở Zone A/B thực sự xử lý được request.
-- **RebalanceInstances**: chỉ sử dụng nếu group phù hợp và đã lên phương án thay thế máy.
+- **DescribeScalingGroups**: verify `MultiAZPolicy`, `VSwitchIds`, `MinSize`, `MaxSize`, `DesiredCapacity`, `BalanceMode`.
+- **DescribeScalingInstances**: list group ECS instances; combine with ECS describe to inspect AZ, vSwitch, type, and lifecycle status.
+- **DescribeScalingActivities**: review successful/failed creations/removals and allocation reasons.
+- **ALB server group health**: verify each backend in Zones A/B actually serves requests.
+- **RebalanceInstances**: use only on eligible groups with a clear replacement plan.
 
-Đừng chỉ dựa vào một biểu đồ tổng instance; bảng báo cáo phải hiển thị **số instance theo AZ, theo billing type và theo trạng thái ready**.
+Never rely solely on a total instance chart; reporting dashboards must show **instance counts by AZ, by billing type, and by readiness state**.
 
-## 16. Ma trận kiểm thử trước production
+## 16. Pre-production test matrix
 
-| Test | Điều kiện | Điều cần chứng minh |
+| Test | Condition | What to prove |
 |---|---|---|
-| T1 | Group dùng hai vSwitch **cùng AZ** | Không thể chứng minh HA đa AZ dù có hai vSwitch |
-| T2 | Group dùng hai vSwitch **khác AZ**, `PRIORITY` | Có thể dồn instance vào Zone ưu tiên |
-| T3 | `BALANCE/BestEffort`, đủ quota/stock | Phân bố gần đều theo Zone |
-| T4 | `BALANCE/BestEffort`, Zone A không cấp thêm | ESS có thể fallback sang B |
-| T5 | `BALANCE/BalancedOnly`, Zone A thiếu hàng | Scale-out có thể không hoàn thành dù B còn tài nguyên |
-| T6 | Group đã lệch Zone, kích hoạt/manual rebalance hợp lệ | Tạo ECS thay thế, rồi release ECS cũ theo điều kiện |
-| T7 | Desired=6, 3 + 3; backend Zone A không healthy | ALB chỉ gửi tới backend healthy ở B, capacity thực giảm |
-| T8 | ALB health check sai path/port | ECS có thể Running nhưng không Ready/Healthy cho user traffic |
-| T9 | Launch template mới thiếu RAM role/secret | ECS tạo được nhưng API startup lỗi; cần điều tra readiness |
-| T10 | Chọn một instance type bị thiếu stock | Thử các instance types khác nếu đã cấu hình tương thích |
-| T11 | Spot instance bị reclamation trong lab được phép | Không mất dữ liệu bền vững, task retry/drain |
-| T12 | Hạ DesiredCapacity từ 8 xuống 6 | Instance removing policy, Zone và connection drain đúng |
-| T13 | ECS mới có IP riêng khác trước | RDS whitelist/SG vẫn cho phép đúng, ứng dụng kết nối được |
-| T14 | ECS mới nằm ở private vSwitch | Không có public IP và không mở SSH công khai |
-| T15 | Thay policy nhưng không trigger scaling | Không giả định instance hiện có lập tức chuyển Zone |
-| T16 | Quota/stock/IP vSwitch không đủ | Activity log nêu lỗi, có cảnh báo và kế hoạch khắc phục |
+| T1 | Group uses two vSwitches in the **same AZ** | Cannot prove multi-AZ HA despite two vSwitches |
+| T2 | Group uses two vSwitches in **different AZs**, `PRIORITY` | Instances can concentrate in the priority Zone |
+| T3 | `BALANCE/BestEffort`, sufficient quota/stock | Near-even distribution across Zones |
+| T4 | `BALANCE/BestEffort`, Zone A cannot add more | ESS can fall back to B |
+| T5 | `BALANCE/BalancedOnly`, Zone A out of stock | Scale-out may stay incomplete even though B has capacity |
+| T6 | Skewed group, valid auto/manual rebalance triggered | Launches replacement ECS, then releases old ECS per rules |
+| T7 | Desired=6, 3 + 3; Zone A backends unhealthy | ALB routes only to healthy backends in B; effective capacity drops |
+| T8 | ALB health check misconfigured path/port | ECS can be Running yet not Ready/Healthy for user traffic |
+| T9 | New launch template missing RAM role/secret | ECS launches, but API startup fails; inspect readiness |
+| T10 | One candidate instance type out of stock | Falls back to other compatible configured instance types |
+| T11 | Spot instance reclaimed in approved lab | Zero durable data loss; tasks retry/drain |
+| T12 | Lower DesiredCapacity from 8 to 6 | Instance removing policy, Zone choice, and connection drain behave properly |
+| T13 | New ECS gets a different private IP | RDS whitelist/SG still permits it; app connects |
+| T14 | New ECS sits in private vSwitch | No public IP and no open public SSH |
+| T15 | Change policy without triggering scaling | Existing instances do not magically migrate Zones |
+| T16 | Insufficient quota/stock/vSwitch IPs | Activity log records failure; alerts and remediation trigger |
 
-**Không cần cố ý tắt một AZ hoặc làm quá tải production** để đánh dấu T4–T7. Có thể dùng instance lab, mock/test API có kiểm soát hoặc phân tích activity history từ sự kiện đã có. Chỉ thực hiện thử failover gây gián đoạn khi được phê duyệt, có cửa sổ bảo trì và rollback.
+**You do not need to force an AZ outage or overload production** to validate T4–T7. Use lab instances, controlled mocks/tests, or historical activity records. Execute disruptive failover tests only with approval, maintenance windows, and rollback plans.
 
-### 16.1. Ghi kết quả có ý nghĩa
+### 16.1. Recording meaningful results
 
 ```text
-Region/VPC: [Region lab]/vpc-app-lab
+Region/VPC: [Lab Region]/vpc-app-lab
 AZ/vSwitch: A/vsw-app-a, B/vsw-app-b
-Scaling group: [ID chỉ dùng trong nội bộ]
+Scaling group: [Internal ID only]
 MultiAZPolicy: BALANCE
 BalanceMode: BalancedBestEffort
 Capacity: Min=4, Desired=6, Max=12
-Instance types: [các type đã xác minh còn bán]
+Instance types: [Verified available types]
 Distribution: A=3, B=3
 Ready backends: A=3, B=3
-OnDemand/Spot: [đếm thực tế]
+OnDemand/Spot: [Actual counts]
 ALB health: 6/6 healthy
-Scale-out +2: A=4, B=4 (nếu cấp phát đủ)
-Scale-in -2: phân bố sau khi drain
-Thất bại: error code / AZ / quota / vSwitch IP / instance type
-Rollback: policy và capacity cũ / launch template version cũ
+Scale-out +2: A=4, B=4 (if stock permits)
+Scale-in -2: post-drain distribution
+Failures: error code / AZ / quota / vSwitch IP / instance type
+Rollback: previous policy and capacity / previous launch template version
 ```
 
-Không ghi AccessKey, STS tokens, mật khẩu RDS, secrets hoặc thông tin nhạy cảm của khách hàng vào báo cáo lab.
+Never record AccessKeys, STS tokens, RDS passwords, secrets, or sensitive customer data in lab reports.
 
-## 17. Troubleshooting: vì sao đã chọn đa AZ nhưng vẫn lỗi?
+## 17. Troubleshooting: why did multi-AZ still fail?
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Remediation |
 |---|---|---|
-| Tất cả ECS tập trung ở một AZ | Group đang dùng `PRIORITY` hoặc hai vSwitch thuộc cùng Zone | Kiểm `MultiAZPolicy` và AZ từng vSwitch; đổi policy phù hợp |
-| `BALANCE` nhưng đếm A/B lệch | Thiếu stock, vSwitch hết IP, instance cũ, BestEffort fallback | Kiểm scaling activities, inventory/quota, cân nhắc rebalance |
-| `BalancedOnly` không tăng đến Desired | Zone mục tiêu thiếu instance type/IP/quota, mode không fallback | Bổ sung type, IP/quota hoặc cân nhắc BestEffort theo SLO |
-| Đã chuyển policy nhưng máy cũ vẫn ở Zone A | Policy tác động future scaling, không tự chuyển máy | Thiết kế scale/rebalance hợp lệ, tránh xóa tay |
-| ESS báo đủ 6 nhưng ALB chỉ healthy 3 | Bootstrap lỗi, SG cổng 8080, readiness fail, RDS không tới được | Xem ALB health, ECS logs, user-data, SG/RDS whitelist |
-| Instance mới không nhận traffic | Chưa liên kết ALB server group hoặc health check chưa PASS | Kiểm group association, instance registration, health |
-| AZ B không cấp được máy dù quota ECS còn | Thiếu type/stock tại B, ENI/vSwitch IP, disk/image constraints | Kiểm quota theo loại và stock/instance type/Zone |
-| COST_OPTIMIZED tạo nhiều On-Demand hơn dự kiến | Spot thiếu hàng, fallback được bật | Kiểm `CompensateWithOnDemand`, billing mix, chi phí |
-| Spot bị reclaim khiến throughput giảm | Không có baseline, warmup chậm, thiếu loại máy thay thế | Tăng On-Demand baseline, nhiều type, retry/queue |
-| Scale-in làm mất request đang xử lý | Chưa drain/lifecycle hook, shutdown đột ngột | Graceful shutdown và hook, SLO/timeout đúng |
-| Spring Boot startup thất bại sau scale-out | Launch template image/secret/role/port sai | Test bootstrap trên ECS độc lập, dùng version đã duyệt |
-| Không thay đổi capacity dù alarm CPU vượt ngưỡng | Group chưa enable, rule/trigger chưa gắn, cooldown, metric sai | Xem group lifecycle, rule history và CloudMonitor |
-| Scale-out liên tục rồi scale-in ngay | Ngưỡng quá nhạy, cooldown/warmup không phù hợp | Tuning threshold, step size, cooldown và đánh giá QPS |
-| Chi phí cao sau bật multi-AZ | Giữ hot capacity nhiều hơn, cross-AZ traffic, Spot fallback, log | Kiểm Cost Center, instance hours, ALB/RDS/network |
-| Lỗi RDS chỉ từ Zone B | Network route, whitelist, SG/NACL, private endpoint | Kiểm đường dữ liệu của từng Zone riêng |
-| Không thể chạy rebalance | Policy không đúng `BALANCE`, ít AZ, group disabled, phân bố chưa đủ lệch | Đối chiếu prerequisites RebalanceInstances |
+| All ECS concentrated in one AZ | Group uses `PRIORITY` or both vSwitches sit in the same Zone | Check `MultiAZPolicy` and each vSwitch's AZ; switch policy |
+| `BALANCE` yet A/B counts skewed | Stockout, vSwitch IP exhaustion, older instances, BestEffort fallback | Inspect scaling activities, inventory/quotas; consider rebalance |
+| `BalancedOnly` fails to reach Desired | Target Zone lacks instance type/IP/quota; mode forbids fallback | Add types, IPs/quotas, or consider BestEffort per SLO |
+| Switched policy yet old VMs stay in Zone A | Policy governs future scaling, does not auto-move VMs | Use controlled scale/rebalance; avoid manual deletion |
+| ESS reports 6 total, ALB shows only 3 healthy | Bootstrap failure, SG port 8080, readiness failure, RDS unreachable | Inspect ALB health, ECS logs, user-data, SG/RDS whitelist |
+| New instance receives no traffic | Not linked to ALB server group or health check failing | Check group association, target registration, health checks |
+| AZ B fails to launch despite ECS quota | Type/stock shortage in B, ENI/vSwitch IPs, disk/image constraints | Verify per-type quotas and per-Zone instance stock |
+| COST_OPTIMIZED creates more On-Demand than expected | Spot stockout with fallback enabled | Check `CompensateWithOnDemand`, billing mix, costs |
+| Spot reclaims drop throughput | Missing baseline, slow warmup, too few candidate types | Raise On-Demand baseline, diversify types, add retries/queues |
+| Scale-in drops in-flight requests | Missing drain/lifecycle hook, abrupt shutdown | Enable graceful shutdown and hooks with tuned SLO/timeouts |
+| Spring Boot fails startup after scale-out | Launch template wrong image/secret/role/port | Test bootstrap on standalone ECS; pin approved versions |
+| Capacity unchanged despite CPU alarm breach | Group disabled, rule/trigger unbound, cooldown, wrong metric | Inspect group lifecycle, rule history, and CloudMonitor |
+| Rapidly scales out then immediately scales in | Overly tight thresholds, bad cooldown/warmup | Tune thresholds, step sizes, cooldown, and evaluate QPS |
+| Multi-AZ increases costs sharply | Holding higher hot capacity, cross-AZ traffic, Spot fallback, logs | Review Cost Center, instance hours, ALB/RDS/network |
+| RDS errors only from Zone B | Network routes, whitelists, SGs/NACLs, private endpoints | Verify data path for each Zone independently |
+| Rebalance refuses to run | Policy not `BALANCE`, single AZ, group disabled, distribution not skewed enough | Verify `RebalanceInstances` prerequisites |
 
-**Trình tự chẩn đoán:** (1) chính sách và target capacity → (2) AZ/vSwitch đúng → (3) quota/stock/IP → (4) scaling activity/result → (5) ALB registration/health → (6) ứng dụng/data/RAM → (7) chi phí và báo động. Một lỗi ALB HTTP 503 không thể sửa chỉ bằng cách đổi `PRIORITY` sang `BALANCE`.
+**Diagnostic order:** (1) policy and target capacity -> (2) correct AZs/vSwitches -> (3) quotas/stock/IPs -> (4) scaling activity/results -> (5) ALB registration/health -> (6) app/data/RAM -> (7) costs and alerts. An ALB HTTP 503 cannot be fixed simply by switching `PRIORITY` to `BALANCE`.
 
-## 18. Giám sát, bảo mật và tối ưu chi phí
+## 18. Monitoring, security, and cost optimization
 
-### 18.1. Dashboard nên hiển thị gì?
+### 18.1. What should dashboards display?
 
-| Nhóm metric | Dữ liệu | Ý nghĩa |
+| Metric group | Data | Significance |
 |---|---|---|
-| **Capacity theo AZ** | Active/InService ECS count và weighted capacity ở A/B/C | Đo sự lệch Zone theo policy |
-| **Healthy backend theo AZ** | ALB health status, response rate, p95/p99 latency | Biết capacity **phục vụ được**, không chỉ `Running` |
-| **Scaling activity** | Success/failure, reason code, time-to-ready | Phát hiện thiếu stock/quota hoặc bootstrap |
-| **Workload** | CPU, memory, requests/second, ALB QPS/backend | Scale theo tải thực |
-| **Availability** | 5xx, error budget, timeout, DB connection failures | SLO của ứng dụng |
-| **Spot mix** | On-Demand vs Spot, reclaim events, price pool | Biết rủi ro và fallback cost |
-| **Network** | Inter-AZ traffic, NAT/ALB bandwidth, egress | Tránh tiết kiệm ECS nhưng tăng phí traffic |
-| **Security** | SG changes, RAM grants, launch template version, Cloud Assistant logs | Kiểm soát quyền và nguồn image |
+| **Capacity per AZ** | Active/InService ECS counts and weighted capacity in A/B/C | Measures Zone skew under policy |
+| **Healthy backends per AZ** | ALB health status, response rate, p95/p99 latency | Shows **serving** capacity, not just `Running` |
+| **Scaling activities** | Success/failure, reason codes, time-to-ready | Catches stock/quota or bootstrap failures |
+| **Workload** | CPU, memory, requests/second, ALB QPS/backend | Scales on real demand |
+| **Availability** | 5xx, error budget, timeouts, DB connection errors | Tracks application SLOs |
+| **Spot mix** | On-Demand vs. Spot, reclaim events, price pools | Tracks preemption exposure and fallback costs |
+| **Network** | Inter-AZ traffic, NAT/ALB bandwidth, egress | Prevents saving on ECS only to spike network bills |
+| **Security** | SG edits, RAM grants, launch template versions, Cloud Assistant logs | Audits permissions and image provenance |
 
-Thiết lập cảnh báo khi **zone distribution quá lệch**, hoạt động scale-out thất bại, instance ready thấp hơn ngưỡng cần thiết, ALB healthy backends quá ít, Spot reclaim bất thường hoặc chi phí dự kiến vượt budget. Khi giới hạn khả năng cấp phát do lỗi kéo dài, group có thể bị ngừng auto scaling theo cơ chế sản phẩm; cần có cảnh báo chủ động thay vì đợi autoscaler mãi mãi.
+Set alerts for **severe zone skew**, failed scale-out activities, ready instances below minimum threshold, low healthy ALB backends, abnormal Spot reclaims, and forecasted budget overruns. Under sustained provisioning errors, a group may halt autoscaling per product protections; configure proactive alerts rather than waiting indefinitely on the autoscaler.
 
-### 18.2. Bảo mật và tính nhất quán của các instance mới
+### 18.2. Security and consistency of new instances
 
-- **RAM:** pipeline/operator chỉ được thay group, policy, launch template và ALB theo scope được duyệt. Cẩn trọng với quyền tạo/release ECS và gọi lifecycle hook.
-- **Image và patches:** dùng image version được kiểm soát. Đổi launch template không tự cập nhật ECS đang chạy; cần rolling replacement có kế hoạch.
-- **Security Group:** tất cả ECS mới thừa hưởng policy hẹp, chỉ nhận từ ALB/private source hợp lệ, không có EIP tràn lan.
-- **Secrets:** lấy từ hệ quản lý secret; instance RAM role cấp STS tạm thời, không hardcode AccessKey trong launch template/user-data.
-- **Dữ liệu:** backup/HA RDS, OSS private và logging tập trung; không lưu duy nhất state trên ECS có thể release.
-- **Audit:** dùng ActionTrail, scaling activities và nhật ký thao tác cấu hình; rà soát việc ai đổi `MultiAZPolicy`, `DesiredCapacity` hoặc `MaxSize`.
+- **RAM:** pipelines/operators may only modify groups, policies, launch templates, and ALB within approved scope. Guard permissions for creating/releasing ECS and completing lifecycle hooks.
+- **Images and patches:** use version-controlled images. Updating a launch template does not update running ECS; schedule rolling replacements.
+- **Security Groups:** all new ECS inherit tight policies accepting traffic only from ALB/authorized private sources, with no sprawling EIPs.
+- **Secrets:** fetch from secret managers via temporary STS tokens from instance RAM roles; never hardcode AccessKeys in launch templates/user-data.
+- **Data:** enable RDS HA/backups, private OSS, and centralized logging; never keep exclusive state on releasable ECS.
+- **Audit:** use ActionTrail, scaling activities, and config change logs; review who alters `MultiAZPolicy`, `DesiredCapacity`, or `MaxSize`.
 
-### 18.3. Kiểm soát chi phí
+### 18.3. Cost control
 
-Auto Scaling giúp điều chỉnh chi phí bằng số máy thực sự chạy, nhưng một kiến trúc đa AZ có thể có thêm:
+Auto Scaling aligns compute bills with running machines, yet multi-AZ architectures carry additional factors:
 
-- **ECS compute/disk/IOPS**, khác nhau theo instance type/Zone/billing.
-- **ALB và traffic**: hệ thống cân bằng tải và băng thông, health checks.
-- **Dữ liệu giữa AZ và Region**: phí/độ trễ có thể ảnh hưởng tổng chi phí.
-- **NAT/EIP** nếu instance private cần outbound.
-- **RDS HA**, OSS, backup, CloudMonitor/SLS, snapshots.
-- **Spot fallback sang On-Demand**, khiến chi phí tăng khi Spot không còn hàng.
-- **Hot standby capacity** để chịu lỗi Zone ngay lập tức: các máy dự phòng vẫn có chi phí.
+- **ECS compute/disks/IOPS**, varying by instance type/Zone/billing method.
+- **ALB and traffic**: load balancer capacity, bandwidth, and health checks.
+- **Cross-AZ and cross-Region data**: fees and latency can impact total cost.
+- **NAT/EIP** if private instances need Internet egress.
+- **RDS HA**, OSS, backups, CloudMonitor/SLS, snapshots.
+- **Spot fallback to On-Demand**, raising bills when Spot runs out.
+- **Hot standby capacity** for zero-lag Zone failover: standby instances still cost money.
 
-Để tối ưu, xác định ba con số: **chi phí nền** khi tải bình thường, **chi phí đỉnh** khi scale-out, và **chi phí phục hồi** khi mất một AZ. Không chỉ so sánh đơn giá ECS; cần tính cost per successful request và tác động đến SLO.
+To optimize, track three numbers: **baseline cost** at normal load, **peak cost** at scale-out, and **recovery cost** during an AZ outage. Never compare ECS unit prices alone; evaluate cost per successful request and SLO impact.
 
-## 19. Bài thực hành tổng hợp — chọn chính sách có lập luận
+## 19. Comprehensive lab exercise — justifying a policy choice
 
-**Tình huống:** một nền tảng học trực tuyến dùng Spring Boot ở ECS, người học truy cập qua ALB, thông tin khóa học nằm tại RDS và video/tài liệu tại OSS. Lưu lượng bình thường tương đương 4 ECS, cao điểm cần 10 ECS. Công ty có hai Zone, muốn chịu lỗi Zone tốt nhưng có ngân sách hữu hạn.
+**Scenario:** an online learning platform runs Spring Boot on ECS behind ALB, storing course data in RDS and videos/materials in OSS. Normal traffic needs 4 ECS; peak needs 10 ECS. The company has two Zones, wants strong Zone fault tolerance, and operates under a finite budget.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phác thảo kiến trúc một Region, một VPC, hai vSwitch application ở hai AZ, ALB và RDS/OSS.
-2. Xác định **RTO/RPO/SLO**, nhu cầu capacity bình thường/đỉnh và mức giảm tải chấp nhận được khi một AZ lỗi.
-3. Chọn giữa:
-   - `BALANCE + BalancedBestEffort` và 4 ECS On-Demand nền.
-   - `BALANCE + BalancedOnly` nếu ràng buộc phân bổ phải giữ, chấp nhận khó scale-out.
-   - `COMPOSABLE + AzBalance=true` và phần tăng thêm là hỗn hợp Spot/On-Demand.
-4. Giải thích vì sao `PRIORITY` có thể không phù hợp nếu mục tiêu không mất cả backend vì lỗi một Zone.
-5. Thiết kế ít nhất hai instance types tương thích và các quota/stock checks trước deploy.
-6. Cấu hình group Min/Desired/Max, server group ALB, health check, cooldown/warmup và graceful scale-in.
-7. Tạo bảng test T1–T16; xác định test nào chỉ mô phỏng thay vì gây thiếu hàng thật.
-8. Quan sát phân bổ theo AZ, Spot/On-Demand, time-to-ready và số healthy ALB backend.
-9. Mô tả chiến lược khi Zone A lỗi: có đủ hot capacity ở B hay chờ scale-out, cần bao lâu và hậu quả với SLO.
-10. Tính khoảng chi phí nền/đỉnh/khôi phục bằng đơn giá thực ở Region, gồm ECS, ALB và network.
-11. Lập phương án rollback: policy cũ, DesiredCapacity cũ, launch template version, tạm dừng scaling rules gây xung đột và cảnh báo.
-12. Viết kết luận chọn policy rõ ràng dựa trên HA, khả năng tạo máy, Spot risk và chi phí — không chỉ dựa vào sở thích cá nhân.
+1. Sketch the architecture: one Region, one VPC, two application vSwitches in two AZs, ALB, and RDS/OSS.
+2. Define **RTO/RPO/SLO**, normal/peak capacity needs, and acceptable load degradation during a single-AZ failure.
+3. Choose among:
+   - `BALANCE + BalancedBestEffort` with 4 baseline On-Demand ECS.
+   - `BALANCE + BalancedOnly` if strict distribution parity must hold, accepting scale-out risk.
+   - `COMPOSABLE + AzBalance=true` with burst capacity split between Spot and On-Demand.
+4. Explain why `PRIORITY` may be unsuitable if the goal is avoiding losing every backend in a single-Zone failure.
+5. Specify at least two compatible instance types and pre-deployment quota/stock checks.
+6. Configure group Min/Desired/Max, ALB server group, health checks, cooldown/warmup, and graceful scale-in.
+7. Build test matrix T1–T16; note which tests should be simulated rather than inducing live stockouts.
+8. Observe distribution by AZ, Spot/On-Demand, time-to-ready, and healthy ALB backends.
+9. Describe the Zone A failure strategy: enough hot capacity in B or waiting for scale-out, how long it takes, and SLO consequences.
+10. Estimate baseline/peak/recovery cost ranges using real regional pricing across ECS, ALB, and networking.
+11. Draft a rollback plan: old policy, old DesiredCapacity, launch template version, pausing conflicting scaling rules, and alerts.
+12. Write a clear policy recommendation justified by HA, provisioning probability, Spot risk, and cost—not personal preference.
 
-### Ví dụ bảng đánh giá
+### Sample evaluation table
 
-| Tiêu chí (trọng số nhóm tự định) | BALANCE BestEffort | BALANCE Only | COST_OPTIMIZED | COMPOSABLE |
+| Criterion (team-defined weights) | BALANCE BestEffort | BALANCE Only | COST_OPTIMIZED | COMPOSABLE |
 |---|---|---|---|---|
-| Giữ nhiều AZ trong trạng thái bình thường | Tốt | Tốt | Không mặc định | Tốt nếu AzBalance |
-| Khi một AZ hết hàng | Có fallback | Không fallback | Tùy stock/giá | Tùy kết hợp |
-| Chặn nguy cơ mất capacity vì Spot | Dễ hơn nếu toàn On-Demand | Dễ hơn nếu toàn On-Demand | Cần baseline | Có thể đặt baseline |
-| Quản trị/giải thích | Dễ | Trung bình | Trung bình | Phức tạp |
-| Phù hợp API không lưu state | Cao | Tùy SLA | Tùy Spot risk | Cao nếu cấu hình và test tốt |
+| Preserves multi-AZ in normal state | Good | Good | Not by default | Good if AzBalance |
+| When one AZ runs out of stock | Falls back | No fallback | Depends on stock/price | Depends on mix |
+| Protects against Spot capacity loss | Easier if 100% On-Demand | Easier if 100% On-Demand | Requires baseline | Can set explicit baseline |
+| Governance/explainability | Easy | Medium | Medium | Complex |
+| Fit for stateless APIs | High | Depends on SLA | Depends on Spot risk | High if configured & tested well |
 
-**Tiêu chí đạt:** trình bày được ảnh hưởng của từng policy đến placement, demo scaling group ít nhất hai AZ, biết kiểm quota/stock, có test scale-in/ALB/DB, có phương án RTO và có dự toán thực tế.
+**Passing criteria:** clearly explain each policy's placement impact, demo a scaling group across at least two AZs, verify quotas/stock, test scale-in/ALB/DB, define an RTO plan, and present realistic cost estimates.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Đặt hai vSwitch ở hai AZ có tự khiến ESS tạo 50/50 instance không?** Không. Default `PRIORITY` có thể dồn vào vSwitch đầu.
-2. **Policy nào phân bố đều ở trạng thái bình thường?** `BALANCE`, hoặc `COMPOSABLE` với `AzBalance=true`, khi điều kiện cấp phát đủ.
-3. **`BalancedBestEffort` khác `BalancedOnly` ở đâu?** BestEffort fallback sang Zone khác khi thiếu hàng; Only không fallback chỉ để đạt tổng capacity.
-4. **Có thể bật AutoRebalance tùy ý với mọi BalanceMode?** Không. API nêu `AutoRebalance` có hiệu lực khi `BalanceMode=BalancedOnly`.
-5. **`COST_OPTIMIZED` có đồng nghĩa cân bằng AZ không?** Không; nó ưu tiên giá/Spot theo cấu hình.
-6. **`COMPOSABLE` được dùng khi nào?** Khi cần phối hợp zone balancing, baseline On-Demand và chi phí/Spot, chấp nhận cấu hình phức tạp.
-7. **Mất một AZ trong nhóm 3 + 3 thì còn đủ capacity cho workload cần 6 ECS không?** Không; còn khoảng ba ECS trước khi cấp phát bù.
-8. **Group `Running` sáu instance có chứng minh người dùng được phục vụ tốt?** Không; phải xem readiness và ALB healthy backends, kết nối RDS/OSS.
-9. **Rebalance có chuyển một instance ECS đang chạy sang Zone khác tại chỗ không?** Không; tạo instance mới rồi thay instance cũ theo quy trình.
-10. **Spot instance có phù hợp cho database chính không?** Thường không cho dữ liệu có trạng thái bền vững; dùng dịch vụ data HA và chọn Spot cho compute có khả năng mất máy.
-11. **Đổi MultiAZPolicy có lập tức chuyển toàn bộ máy hiện hữu theo policy mới không?** Không được giả định; xem scaling activity và rebalance có kiểm soát.
-12. **Mức phí nào dễ bị bỏ sót khi trải ECS nhiều AZ?** Cross-AZ data traffic, ALB/NAT/EIP, logs và capacity dự phòng ngoài compute.
+1. **Does putting two vSwitches in two AZs automatically make ESS place instances 50/50?** No. Default `PRIORITY` can pack into the first vSwitch.
+2. **Which policies distribute evenly under normal conditions?** `BALANCE`, or `COMPOSABLE` with `AzBalance=true`, when provisioning conditions permit.
+3. **How do `BalancedBestEffort` and `BalancedOnly` differ?** BestEffort falls back to another Zone on stockout; Only refuses fallback solely to reach total capacity.
+4. **Can AutoRebalance be enabled freely with any BalanceMode?** No. API specs state `AutoRebalance` applies when `BalanceMode=BalancedOnly`.
+5. **Does `COST_OPTIMIZED` guarantee AZ balance?** No; it prioritizes price/Spot per configuration.
+6. **When should `COMPOSABLE` be used?** When you need zone balancing, an On-Demand baseline, and Spot cost optimization together, accepting higher config complexity.
+7. **If a 3 + 3 group loses one AZ, does it still have enough capacity for a 6-ECS workload?** No; roughly three ECS remain before replacement provisioning.
+8. **Does a group with six `Running` instances prove users are served properly?** No; verify readiness, ALB healthy backends, and RDS/OSS connectivity.
+9. **Does Rebalance live-migrate a running ECS instance to another Zone?** No; it creates replacement instances and then retires old ones per workflow.
+10. **Are Spot instances suitable for primary databases?** Usually not for durable stateful data; use HA data services and keep Spot for replaceable compute.
+11. **Does changing MultiAZPolicy immediately move all existing machines to match the new policy?** Never assume so; check scaling activities and controlled rebalancing.
+12. **Which charges are easy to overlook when spreading ECS across AZs?** Cross-AZ data transfer, ALB/NAT/EIP, logs, and non-compute standby overhead.
 
-## 20. Tài liệu chính thức Alibaba Cloud
+## 20. Official Alibaba Cloud documentation
 
-Các liên kết dưới đây là tài liệu sản phẩm chính về **Auto Scaling (ESS) cho ECS-type scaling group trong VPC**. Các giới hạn, giá và tên thao tác console có thể khác theo Region, account và phiên bản API, nên kiểm tra lại trước khi cấu hình production.
+The links below are primary product references for **Auto Scaling (ESS) on ECS-type scaling groups in VPC**. Limits, pricing, and console labels vary by Region, account, and API version; verify before configuring production.
 
-1. [Auto Scaling — Scaling policies](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/scaling-policy): định nghĩa `PRIORITY`, `BALANCE`, `COST_OPTIMIZED`, `COMPOSABLE`; `BalanceMode` và `AutoRebalance`.
-2. [Auto Scaling — Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group): VPC/vSwitch, Min/Max/Desired, launch template/config và ALB association.
-3. [Auto Scaling API — ModifyScalingGroup](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2014-08-28-modifyscalinggroup): giá trị `MultiAZPolicy` và các tham số kết hợp, InstanceWeights, Spot.
-4. [Auto Scaling API — CreateScalingGroup](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2014-08-28-createscalinggroup): tạo nhóm, `VSwitchIds.N` và thuộc tính multi-AZ.
-5. [Auto Scaling — Rebalance ECS instances](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/rebalance-the-distribution-of-ecs-instances): điều kiện và lưu ý rebalance theo Zone.
-6. [Auto Scaling API — RebalanceInstances](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2022-02-22-rebalanceinstances.md): tạo mới trước khi giải phóng, giới hạn một lần và MaxSize tạm thời.
-7. [Auto Scaling — Use Auto Scaling to manage ALB backends](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-a-scaling-group-to-scale-an-alb-instance): tích hợp ALB server group và scaling activities.
-8. [Auto Scaling — Configure scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-rules): simple/step/target tracking/predictive, metric CPU và QPS backend.
-9. [Auto Scaling — Graceful scale-in guide](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/scale-in-guide): instance removing policy, lifecycle hook và drain.
-10. [Auto Scaling — Functional and quantity limits](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/limits): stateless workload, quota, ALB/RDS associations.
-11. [Auto Scaling — Select multiple instance types and AZs for cost efficiency](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/reduce-costs-through-scaling-strategies): instance diversity, Spot và tối ưu nguồn lực.
-12. [Auto Scaling — Configure event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-event-triggered-tasks): CloudMonitor alarm và tự động scale theo metric.
-13. [Auto Scaling — Scale-in instance selection](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/configure-a-combination-policy-for-removing-instances): kết hợp multi-AZ và instance removing policy.
+1. [Auto Scaling — Scaling policies](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/scaling-policy): definitions of `PRIORITY`, `BALANCE`, `COST_OPTIMIZED`, `COMPOSABLE`; `BalanceMode` and `AutoRebalance`.
+2. [Auto Scaling — Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group): VPC/vSwitch, Min/Max/Desired, launch template/config, and ALB association.
+3. [Auto Scaling API — ModifyScalingGroup](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2014-08-28-modifyscalinggroup): `MultiAZPolicy` values and combined parameters, InstanceWeights, Spot.
+4. [Auto Scaling API — CreateScalingGroup](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2014-08-28-createscalinggroup): creating groups, `VSwitchIds.N`, and multi-AZ attributes.
+5. [Auto Scaling — Rebalance ECS instances](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/rebalance-the-distribution-of-ecs-instances): conditions and notes for per-Zone rebalancing.
+6. [Auto Scaling API — RebalanceInstances](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2022-02-22-rebalanceinstances.md): create-before-release behavior, per-run limit, and temporary MaxSize.
+7. [Auto Scaling — Use Auto Scaling to manage ALB backends](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-a-scaling-group-to-scale-an-alb-instance): ALB server group integration and scaling activities.
+8. [Auto Scaling — Configure scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-rules): simple/step/target tracking/predictive rules, CPU and backend QPS metrics.
+9. [Auto Scaling — Graceful scale-in guide](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/scale-in-guide): instance removing policy, lifecycle hooks, and draining.
+10. [Auto Scaling — Functional and quantity limits](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/limits): stateless workloads, quotas, ALB/RDS associations.
+11. [Auto Scaling — Select multiple instance types and AZs for cost efficiency](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/reduce-costs-through-scaling-strategies): instance diversity, Spot, and resource optimization.
+12. [Auto Scaling — Configure event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-event-triggered-tasks): CloudMonitor alarms and metric-driven scaling.
+13. [Auto Scaling — Scale-in instance selection](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/configure-a-combination-policy-for-removing-instances): combining multi-AZ and instance removing policies.
 
-**Ghi nhớ:** **nhiều AZ không tự tạo cân bằng**; `MultiAZPolicy` quyết định *nơi* và *loại* ECS được tạo, còn scaling rule quyết định *khi nào* điều chỉnh capacity. Với web/API stateless, `BALANCE + BalancedBestEffort` thường là điểm khởi đầu có tính thực dụng, nhưng vẫn cần ALB, data HA, health check, graceful scale-in và kế hoạch đủ capacity khi mất một Zone. Khi yêu cầu thay đổi, chọn lại policy bằng **bằng chứng từ thử nghiệm và SLO/chi phí**, không dựa vào tên “balanced” hoặc “optimized” đơn lẻ.
+**Key takeaway:** **multiple AZs do not create balance automatically**; `MultiAZPolicy` decides *where* and *what type* of ECS are created, while scaling rules decide *when* to adjust capacity. For stateless web/APIs, `BALANCE + BalancedBestEffort` is often a pragmatic baseline, yet you still need ALB, data HA, health checks, graceful scale-in, and a capacity plan for losing a Zone. When requirements change, re-select policies using **evidence from tests and SLO/cost metrics**, never merely from labels like "balanced" or "optimized."

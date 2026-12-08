@@ -1,129 +1,129 @@
-# Phân biệt cache cấu hình với cache đầu ra tác vụ
+# Distinguishing the configuration cache from the task output build cache
 
-Gradle có nhiều cơ chế giúp build nhanh hơn khi chạy lặp lại. Hai cơ chế thường được nhắc tới là **Configuration Cache** và **Build Cache**. Tên gọi gần nhau nhưng chúng lưu những loại dữ liệu khác nhau và tối ưu những giai đoạn khác nhau của build.
+Gradle provides several mechanisms to speed up repeated builds. Two frequently mentioned mechanisms are the **Configuration Cache** and the **Build Cache**. Their names are similar, yet they store different kinds of data and optimize different phases of a build.
 
-Configuration Cache lưu trạng thái cấu hình của build, bao gồm đồ thị tác vụ đã được cấu hình, để Gradle có thể bỏ qua phần lớn giai đoạn configuration ở lần chạy sau. Build Cache lưu đầu ra của các task có thể cache, để Gradle có thể tái sử dụng kết quả thay vì thực hiện lại task. Ngoài hai cơ chế này, Gradle còn có up-to-date checking để xác định đầu ra hiện có trong workspace có còn hợp lệ hay không.
+The Configuration Cache stores the build's configuration state, including the configured task graph, so Gradle can skip most of the configuration phase on subsequent runs. The Build Cache stores outputs of cacheable tasks so Gradle can reuse results rather than re-executing tasks. Alongside these two, Gradle also has up-to-date checking to determine whether existing outputs in the workspace remain valid.
 
-Phân biệt ba cơ chế này giúp đọc log chính xác, cấu hình build đúng và tránh kỳ vọng sai, chẳng hạn nghĩ rằng bật Configuration Cache sẽ tự động tránh biên dịch lại, hoặc nghĩ rằng Build Cache sẽ giúp Gradle bỏ qua toàn bộ giai đoạn cấu hình.
+Distinguishing these three mechanisms helps read logs accurately, configure builds properly, and avoid false expectations—such as assuming enabling the Configuration Cache automatically skips compilation, or thinking the Build Cache lets Gradle skip the entire configuration phase.
 
-## 1. Ba cơ chế thường gặp khi chạy build lặp lại
+## 1. Three common mechanisms in repeated builds
 
-Một lần build Gradle có thể trải qua các giai đoạn:
+A Gradle build can pass through these phases:
 
-    Khởi tạo build
+    Build initialization
           |
           v
-    Cấu hình project và task
+    Configure projects and tasks
           |
           v
-    Tạo task graph
+    Build task graph
           |
           v
-    Thực thi task
+    Execute tasks
           |
           v
-    Tạo hoặc cập nhật đầu ra
+    Create or update outputs
 
-Ba cơ chế tối ưu tác động vào những phần khác nhau:
+The three optimization mechanisms target different parts:
 
-| Cơ chế | Dữ liệu được tái sử dụng | Công việc có thể tránh |
+| Mechanism | Reused data | Work avoided |
 | --- | --- | --- |
-| Configuration Cache | Trạng thái cấu hình và task graph đã được lưu | Đánh giá lại build scripts và cấu hình task khi đầu vào cấu hình không đổi |
-| Up-to-date checking | Đầu ra đã có trong workspace cùng trạng thái đầu vào/đầu ra đã ghi nhận | Thực thi task khi đầu vào không đổi và đầu ra hiện tại còn hợp lệ |
-| Build Cache | Đầu ra của task cacheable từ một lần build trước | Thực thi task khi có cache entry phù hợp; Gradle khôi phục đầu ra từ cache |
+| Configuration Cache | Saved configuration state and task graph | Re-evaluating build scripts and configuring tasks when configuration inputs are unchanged |
+| Up-to-date checking | Existing workspace outputs plus recorded input/output state | Executing tasks when inputs are unchanged and current outputs remain valid |
+| Build Cache | Outputs of cacheable tasks from a previous build | Executing tasks when a matching cache entry exists; Gradle restores outputs from cache |
 
-Configuration Cache giúp giảm thời gian chuẩn bị build. Up-to-date checking và Build Cache giúp giảm công việc trong giai đoạn thực thi task. Một lần build có thể dùng cả ba cơ chế trong cùng một lần chạy.
+The Configuration Cache reduces build preparation time. Up-to-date checking and the Build Cache reduce work during task execution. A single build can use all three mechanisms in the same run.
 
-## 2. Configuration Cache lưu gì?
+## 2. What does the Configuration Cache store?
 
-Configuration Cache lưu kết quả của giai đoạn cấu hình build để Gradle có thể dùng lại trong lần chạy tiếp theo. Trạng thái này bao gồm thông tin cần thiết để tiếp tục với task graph đã được cấu hình, cùng dữ liệu cấu hình mà Gradle cần khôi phục.
+The Configuration Cache stores the result of the build configuration phase so Gradle can reuse it in the next run. This state includes the information required to proceed with the configured task graph, along with configuration data Gradle needs to restore.
 
-Khi chạy lần đầu với Configuration Cache:
+On the first run with Configuration Cache:
 
-1. Gradle khởi tạo build và đọc settings.
-2. Gradle đánh giá build scripts và cấu hình project/task.
-3. Gradle tạo task graph cho các task được yêu cầu.
-4. Gradle lưu trạng thái cấu hình nếu build tương thích và không có vấn đề ngăn cản việc lưu.
-5. Gradle thực thi task như bình thường.
+1. Gradle initializes the build and reads settings.
+2. Gradle evaluates build scripts and configures projects/tasks.
+3. Gradle constructs the task graph for the requested tasks.
+4. Gradle stores the configuration state if the build is compatible and nothing prevents storing it.
+5. Gradle executes tasks normally.
 
-Khi chạy lại cùng yêu cầu và các đầu vào cấu hình vẫn phù hợp, Gradle có thể nạp trạng thái đã lưu thay vì thực hiện lại toàn bộ giai đoạn configuration.
+When rerunning the same request and configuration inputs still match, Gradle can load the saved state rather than re-running the entire configuration phase.
 
-Configuration Cache không lưu nội dung JAR được biên dịch, báo cáo kiểm thử hoặc thư mục build/classes như một bản sao đầu ra task. Những dữ liệu đó thuộc phạm vi up-to-date checking hoặc Build Cache.
+The Configuration Cache does not store compiled JAR contents, test reports, or the build/classes directory as a copy of task outputs. That data belongs to up-to-date checking or the Build Cache.
 
-### Cấu hình được lưu có liên quan tới yêu cầu task
+### Stored configuration relates to the task request
 
-Configuration Cache gắn với yêu cầu build và trạng thái cấu hình cần thiết để thực hiện yêu cầu đó. Ví dụ, cấu hình cho:
+The Configuration Cache is tied to a build request and the configuration state needed to fulfill that request. For instance, the configuration for:
 
     ./gradlew :app:build
 
-có thể khác cấu hình cho:
+can differ from the configuration for:
 
     ./gradlew :app:test
 
-Vì task selector và cấu hình liên quan có thể khác, không nên giả định một entry duy nhất luôn phục vụ mọi lệnh build. Gradle quản lý các entry phù hợp với những yêu cầu và đầu vào cấu hình.
+Because task selectors and related configuration may differ, do not assume a single entry always serves every build command. Gradle manages entries matching specific requests and configuration inputs.
 
-## 3. Bật và sử dụng Configuration Cache
+## 3. Enabling and using the Configuration Cache
 
-Có thể bật Configuration Cache cho một lần chạy:
+You can enable the Configuration Cache for a single run:
 
     ./gradlew build --configuration-cache
 
-Trên Windows:
+On Windows:
 
     gradlew.bat build --configuration-cache
 
-Lần đầu, Gradle thực hiện cấu hình rồi lưu cache. Lần chạy sau:
+On the first run, Gradle runs configuration and stores the cache. On a subsequent run:
 
     ./gradlew build --configuration-cache
 
-nếu các đầu vào cấu hình không thay đổi và build tương thích, log có thể hiển thị thông báo tương tự:
+if configuration inputs have not changed and the build is compatible, the log may display a message like:
 
     Reusing configuration cache.
 
-Có thể bật lâu dài trong gradle.properties:
+It can be enabled persistently in gradle.properties:
 
     org.gradle.configuration-cache=true
 
-Khi cần tắt cho một lần chạy:
+When needing to disable it for a single run:
 
     ./gradlew build --no-configuration-cache
 
-Tên tùy chọn là --configuration-cache và --no-configuration-cache. Việc bật cache không có nghĩa Gradle sẽ luôn tái sử dụng entry; nó còn phụ thuộc vào tính hợp lệ của trạng thái đã lưu và các đầu vào cấu hình hiện tại.
+The option names are --configuration-cache and --no-configuration-cache. Enabling the cache does not guarantee Gradle will always reuse an entry; reuse depends on validity of saved state and current configuration inputs.
 
-## 4. Khi nào Configuration Cache được tái sử dụng?
+## 4. When is the Configuration Cache reused?
 
-Gradle cần xác định những đầu vào ảnh hưởng đến giai đoạn cấu hình. Nếu một đầu vào liên quan thay đổi, trạng thái đã lưu có thể không còn phù hợp và Gradle cần cấu hình lại.
+Gradle needs to identify which inputs affect the configuration phase. If a relevant input changes, the saved state may no longer be valid and Gradle must reconfigure.
 
-Những thay đổi có thể làm Configuration Cache phải được tạo lại gồm:
+Changes that can force the Configuration Cache to be regenerated include:
 
-- Build scripts như build.gradle hoặc build.gradle.kts thay đổi.
-- settings.gradle hoặc settings.gradle.kts thay đổi.
-- Build logic, convention plugin hoặc plugin được dùng trong cấu hình thay đổi.
-- Gradle version hoặc một số thành phần môi trường cấu hình thay đổi.
-- Giá trị property, system property hoặc biến môi trường được đọc trong giai đoạn cấu hình thay đổi.
-- Nội dung file được build script đọc để quyết định cấu hình thay đổi.
-- Task selector hoặc yêu cầu build cần một trạng thái cấu hình khác.
-- Các đối tượng hoặc hành động cấu hình không thể được lưu/khôi phục theo yêu cầu của Configuration Cache.
+- Build scripts such as build.gradle or build.gradle.kts change.
+- settings.gradle or settings.gradle.kts changes.
+- Build logic, convention plugins, or plugins used in configuration change.
+- The Gradle version or certain configuration environment elements change.
+- Values of properties, system properties, or environment variables read during the configuration phase change.
+- Contents of files read by build scripts to decide configuration change.
+- Task selectors or build requests require a different configuration state.
+- Configuration objects or actions cannot be serialized/restored per Configuration Cache requirements.
 
-Ví dụ:
+Example:
 
     val useCloud = providers.gradleProperty("useCloud").orNull == "true"
 
     if (useCloud) {
-        // Cấu hình dependency hoặc task dành cho môi trường cloud
+        // Configure dependencies or tasks for the cloud environment
     }
 
-Nếu giá trị useCloud thay đổi, cấu hình có thể thay đổi theo. Gradle cần một entry tương ứng với giá trị mới.
+If the value of useCloud changes, configuration may change accordingly. Gradle needs an entry corresponding to the new value.
 
-Ngược lại, thay đổi một tệp Java thông thường thường không bắt buộc phải cấu hình lại toàn bộ build nếu tệp đó chỉ là đầu vào của task biên dịch và không được build script đọc trong giai đoạn configuration. Task biên dịch vẫn có thể phải chạy lại hoặc được kiểm tra up-to-date riêng.
+Conversely, editing an ordinary Java file does not normally force reconfiguring the entire build if that file is only an input to the compilation task and is not read by build scripts during configuration. The compilation task itself may still need to rerun or undergo up-to-date checking separately.
 
-## 5. Những điều kiện khiến build chưa tương thích Configuration Cache
+## 5. Conditions making a build incompatible with the Configuration Cache
 
-Để lưu và khôi phục trạng thái cấu hình, Gradle cần build logic tuân thủ các quy tắc về configuration cache. Một số cách viết build script hoặc custom task cũ có thể truy cập trạng thái project ở thời điểm thực thi, giữ tham chiếu không thể tuần tự hóa hoặc đọc dữ liệu bên ngoài mà không khai báo đúng.
+To store and restore configuration state, Gradle requires build logic to obey configuration cache rules. Older build scripts or custom tasks might access project state at execution time, hold non-serializable references, or read external data without proper declarations.
 
-Ví dụ, custom task không nên giữ đối tượng Project để sử dụng tùy ý trong action. Thay vào đó, hãy truyền dữ liệu cần thiết qua task properties và Provider API.
+For example, a custom task should not retain the Project object for arbitrary use inside its action. Instead, pass required data via task properties and the Provider API.
 
-Ví dụ minh họa một kiểu viết nên tránh:
+Illustrative style to avoid:
 
     tasks.register("printVersion") {
         doLast {
@@ -131,7 +131,7 @@ Ví dụ minh họa một kiểu viết nên tránh:
         }
     }
 
-Task action truy cập trực tiếp Project trong giai đoạn thực thi có thể không tương thích với Configuration Cache. Có thể lấy giá trị trong giai đoạn cấu hình và truyền vào property của task:
+A task action directly accessing Project during the execution phase may be incompatible with the Configuration Cache. Capture the value during configuration and pass it to a task property:
 
     abstract class PrintVersion : DefaultTask() {
         @get:Input
@@ -147,17 +147,17 @@ Task action truy cập trực tiếp Project trong giai đoạn thực thi có t
         versionText.set(project.version.toString())
     }
 
-Ví dụ cho thấy dữ liệu cần dùng được chuyển thành property rõ ràng. Trong dự án thực tế, task type thường được đặt trong build logic hoặc convention plugin thay vì định nghĩa trực tiếp trong build script.
+This example shows the needed data converted into an explicit property. In real projects, task types are typically placed in build logic or convention plugins rather than defined directly inside build scripts.
 
-Khi chạy với --configuration-cache, Gradle có thể báo các vấn đề tương thích. Hãy đọc báo cáo được tạo và sửa từng vấn đề theo API được khuyến nghị. Một số phiên bản Gradle có tùy chọn cấu hình mức xử lý vấn đề như warning hoặc fail; cần dùng tài liệu tương ứng với Gradle Wrapper của dự án.
+When running with --configuration-cache, Gradle may report compatibility problems. Read the generated report and fix each issue using recommended APIs. Some Gradle versions provide options to control issue severity such as warning or fail; consult documentation matching the project's Gradle Wrapper.
 
-Không nên bỏ qua cảnh báo bằng cách ép build tiếp tục nếu mục tiêu là bảo đảm cache được lưu và tái sử dụng ổn định. Cần xác nhận lần chạy sau thực sự hiển thị cache được tái sử dụng.
+Do not ignore warnings by forcing builds to continue if the goal is reliable cache storage and reuse. Confirm that a subsequent run actually reports cache reuse.
 
-## 6. Build Cache lưu gì?
+## 6. What does the Build Cache store?
 
-Build Cache lưu đầu ra của task có thể cache. Khi một task cacheable đã chạy với một tập đầu vào cụ thể, Gradle có thể lưu đầu ra tương ứng. Nếu một lần build khác có cùng khóa đầu vào và task có thể cache, Gradle có thể khôi phục đầu ra đó thay vì chạy lại action.
+The Build Cache stores outputs of cacheable tasks. Once a cacheable task has run with a specific set of inputs, Gradle can store the corresponding outputs. If another build produces the same input key and the task is cacheable, Gradle can restore those outputs instead of re-running the action.
 
-Ví dụ task biên dịch Java:
+Java compilation task example:
 
     src/main/java/com/example/Main.java
                 |
@@ -167,65 +167,65 @@ Ví dụ task biên dịch Java:
                 v
     build/classes/java/main/com/example/Main.class
 
-Task compileJava có đầu vào như mã nguồn, classpath và tùy chọn compiler. Khi đầu vào được khai báo và tạo khóa giống một lần build trước, Gradle có thể lấy các tệp .class từ Build Cache.
+The compileJava task has inputs such as source code, classpath, and compiler options. When inputs are declared and yield the same key as a previous build, Gradle can retrieve .class files from the Build Cache.
 
-Build Cache có thể gồm:
+The Build Cache can include:
 
-- **Local build cache:** cache trên máy hiện tại.
-- **Remote build cache:** cache dùng chung qua máy chủ hoặc dịch vụ được cấu hình.
+- **Local build cache:** cache on the current machine.
+- **Remote build cache:** shared cache via a configured server or service.
 
-Nhờ remote cache, một máy CI hoặc máy phát triển có thể tái sử dụng đầu ra được tạo bởi một máy khác, miễn là task cacheable và khóa đầu vào phù hợp.
+With a remote cache, a CI machine or developer machine can reuse outputs generated by another machine, provided the task is cacheable and input keys match.
 
-Build Cache không lưu toàn bộ task graph đã cấu hình. Nó lưu kết quả đầu ra của task.
+The Build Cache does not store the entire configured task graph. It stores task output results.
 
-## 7. Bật và sử dụng Build Cache
+## 7. Enabling and using the Build Cache
 
-Có thể bật Build Cache cho một lần chạy:
+You can enable the Build Cache for a single run:
 
     ./gradlew build --build-cache
 
-Trên Windows:
+On Windows:
 
     gradlew.bat build --build-cache
 
-Hoặc bật trong gradle.properties:
+Or enable in gradle.properties:
 
     org.gradle.caching=true
 
-Tắt cho một lần chạy:
+Disable for a single run:
 
     ./gradlew build --no-build-cache
 
-Khi Build Cache được bật, task cacheable có thể lấy kết quả từ cache. Log thường hiển thị trạng thái:
+When the Build Cache is enabled, cacheable tasks can fetch results from cache. Logs typically display the status:
 
     FROM-CACHE
 
-Điều này cho biết Gradle đã khôi phục đầu ra từ cache thay vì thực thi task trên workspace hiện tại.
+This indicates Gradle restored outputs from cache rather than executing the task in the current workspace.
 
-Build Cache không buộc mọi task phải cacheable. Một task cần được thiết kế và khai báo đúng để có thể lưu đầu ra an toàn. Một số task có tác dụng phụ, phụ thuộc trạng thái ngoài hoặc tạo kết quả không ổn định không nên được cache.
+The Build Cache does not force every task to be cacheable. A task must be designed and declared properly to cache outputs safely. Tasks with side effects, external state dependencies, or unstable results should not be cached.
 
-## 8. Điều kiện để đầu ra task được tái sử dụng từ Build Cache
+## 8. Conditions for task outputs to be reused from the Build Cache
 
-Gradle xác định cache key từ thông tin liên quan tới task và các đầu vào đã khai báo. Những yếu tố có thể tham gia gồm:
+Gradle derives the cache key from information about the task and declared inputs. Contributing factors can include:
 
-- Kiểu task và implementation của task.
-- Action và classpath của task implementation.
-- Giá trị các input properties.
-- Nội dung các input files hoặc file collections.
-- Classpath và các thuộc tính compiler liên quan.
-- Output/cache configuration và các thuộc tính ảnh hưởng kết quả.
+- Task type and task implementation.
+- Actions and implementation classpath of the task.
+- Values of input properties.
+- Contents of input files or file collections.
+- Classpaths and related compiler properties.
+- Output/cache configuration and properties affecting results.
 
-Khi cache key khớp với một entry có sẵn và task có thể cache, Gradle có thể khôi phục đầu ra.
+When the cache key matches an available entry and the task is cacheable, Gradle can restore outputs.
 
-Điều này phụ thuộc vào việc khai báo đầu vào đầy đủ. Nếu task đọc một biến môi trường, file cấu hình hoặc dữ liệu ngoài nhưng không khai báo nó là input, Gradle có thể tính cache key không phản ánh toàn bộ công việc thực tế. Khi đó, đầu ra được tái sử dụng có thể sai.
+This depends on complete input declarations. If a task reads an environment variable, config file, or external data without declaring it as an input, Gradle may compute a cache key that fails to reflect the actual work. Reused outputs can then be wrong.
 
-Ngược lại, nếu khai báo đầu vào không ổn định hoặc chứa dữ liệu thay đổi không cần thiết, cache key có thể thay đổi liên tục và làm giảm tỷ lệ cache hit.
+Conversely, declaring unstable inputs or data that changes unnecessarily can cause cache keys to change constantly and reduce cache hit rates.
 
-## 9. @CacheableTask và task custom
+## 9. @CacheableTask and custom tasks
 
-Với custom task, Gradle không thể tự đoán mọi đầu vào và đầu ra mà action sử dụng. Task cần khai báo properties phù hợp.
+For custom tasks, Gradle cannot automatically guess all inputs and outputs used by the action. The task must declare appropriate properties.
 
-Ví dụ task tạo tệp thông tin từ một tệp đầu vào:
+Example of a task creating an info file from an input file:
 
     @CacheableTask
     abstract class GenerateInfo : DefaultTask() {
@@ -250,98 +250,98 @@ Ví dụ task tạo tệp thông tin từ một tệp đầu vào:
         outputFile.set(layout.buildDirectory.file("generated/info.txt"))
     }
 
-Trong ví dụ:
+In this example:
 
-- @CacheableTask cho biết task được thiết kế để hỗ trợ output caching.
-- @InputFile khai báo tệp đầu vào.
-- @OutputFile khai báo tệp đầu ra.
-- PathSensitivity xác định cách đường dẫn tệp tham gia nhận diện input.
+- @CacheableTask indicates the task is designed to support output caching.
+- @InputFile declares the input file.
+- @OutputFile declares the output file.
+- PathSensitivity defines how file paths participate in input identification.
 
-Nếu version.txt thay đổi, cache key thay đổi và đầu ra cũ không còn phù hợp. Nếu đầu vào không đổi, Gradle có thể tái sử dụng đầu ra từ cache.
+If version.txt changes, the cache key changes and old outputs are no longer valid. If inputs are unchanged, Gradle can reuse outputs from cache.
 
-Task thực tế cần khai báo mọi input property có ảnh hưởng kết quả. Nếu task còn đọc một cờ chế độ, locale hoặc một file cấu hình khác, những giá trị đó cũng phải được khai báo. Không khai báo đủ input có thể tạo cache hit sai.
+Real-world tasks must declare every input property affecting the result. If a task also reads a mode flag, locale, or another config file, those values must also be declared. Incomplete input declarations can produce false cache hits.
 
-## 10. Up-to-date checking khác Build Cache như thế nào?
+## 10. How does up-to-date checking differ from the Build Cache?
 
-Up-to-date checking là cơ chế kiểm tra đầu ra task đã có trong workspace hiện tại. Gradle so sánh trạng thái đầu vào và đầu ra với lần thực thi trước.
+Up-to-date checking is the mechanism for checking task outputs already existing in the current workspace. Gradle compares input and output states against the previous execution.
 
-Nếu đầu vào không thay đổi và đầu ra vẫn tồn tại, task có thể được đánh dấu:
+If inputs have not changed and outputs still exist, the task can be marked:
 
     UP-TO-DATE
 
-Task không cần chạy lại vì đầu ra trong workspace đã hợp lệ.
+The task does not need to rerun because outputs in the workspace are already valid.
 
-Build Cache hoạt động khác: nếu đầu ra không có sẵn trong workspace nhưng có entry phù hợp trong cache, Gradle có thể khôi phục đầu ra và đánh dấu:
+The Build Cache works differently: if outputs are not available in the workspace yet a matching entry exists in cache, Gradle can restore outputs and mark the task:
 
     FROM-CACHE
 
-Bảng so sánh:
+Comparison table:
 
-| Tình huống | Up-to-date checking | Build Cache |
+| Scenario | Up-to-date checking | Build Cache |
 | --- | --- | --- |
-| Đầu ra hiện có trong workspace và còn hợp lệ | Bỏ qua task, dùng đầu ra hiện tại | Không cần lấy cache |
-| Đầu ra bị xóa nhưng cache có entry phù hợp | Không thể dùng đầu ra thiếu | Khôi phục đầu ra từ cache |
-| Đầu vào thay đổi và cache có kết quả cho đầu vào mới | Đầu ra hiện tại không up-to-date | Có thể khôi phục entry tương ứng nếu đã được tạo trước |
-| Đầu vào thay đổi và chưa có cache entry | Chạy task | Chạy task rồi có thể lưu đầu ra |
+| Outputs exist in workspace and remain valid | Skips task, uses current outputs | No need to pull from cache |
+| Outputs deleted yet cache has matching entry | Cannot use missing outputs | Restores outputs from cache |
+| Inputs changed and cache has result for new inputs | Current outputs are not up-to-date | Can restore matching entry if built before |
+| Inputs changed and no cache entry exists | Runs task | Runs task and may store outputs |
 
-Up-to-date checking thường hoạt động dựa trên trạng thái local của task. Build Cache có thể chia sẻ kết quả giữa các workspace. Hai cơ chế bổ sung cho nhau.
+Up-to-date checking generally operates based on local task state. The Build Cache can share results across workspaces. The two mechanisms complement each other.
 
-## 11. Ba trạng thái thường thấy trong log
+## 11. Three common statuses seen in logs
 
-Khi đọc output Gradle, cần phân biệt:
+When reading Gradle output, distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **UP-TO-DATE** | Đầu ra đã có trong workspace và đầu vào không thay đổi theo cơ chế kiểm tra. |
-| **FROM-CACHE** | Đầu ra được khôi phục từ Build Cache. |
-| **EXECUTED** hoặc task không có trạng thái reuse | Task đã thực hiện action trong lần build hiện tại. |
+| **UP-TO-DATE** | Outputs already exist in workspace and inputs have not changed per checking rules. |
+| **FROM-CACHE** | Outputs were restored from the Build Cache. |
+| **EXECUTED** or task with no reuse suffix | The task executed its action in the current build. |
 
-Configuration Cache không phải trạng thái của task theo cùng cách. Nó thường được thể hiện bằng thông báo ở phần cấu hình, ví dụ:
+The Configuration Cache is not a task status in the same way. It is normally shown via a message in the configuration section, for example:
 
     Reusing configuration cache.
 
-Một lần build có thể hiển thị cả:
+A single build can show all of these together:
 
     Reusing configuration cache.
     :compileJava UP-TO-DATE
     :test FROM-CACHE
     :jar
 
-Điều này có nghĩa Gradle đã tái sử dụng trạng thái cấu hình; compileJava dùng đầu ra local còn hợp lệ; test khôi phục kết quả từ Build Cache; jar vẫn thực thi vì cần cập nhật đầu ra hoặc không có cache entry phù hợp.
+This means Gradle reused configuration state; compileJava used still-valid local outputs; test restored results from the Build Cache; and jar still executed because it needed to update outputs or lacked a matching cache entry.
 
-## 12. Configuration Cache và Build Cache có thể dùng độc lập
+## 12. Configuration Cache and Build Cache can be used independently
 
-Hai cache giải quyết hai vấn đề khác nhau. Có thể bật một cache mà không bật cache còn lại.
+The two caches solve two different problems. You can enable one without enabling the other.
 
-| Configuration Cache | Build Cache | Hành vi |
+| Configuration Cache | Build Cache | Behavior |
 | --- | --- | --- |
-| Tắt | Tắt | Gradle cấu hình build mỗi lần; task dùng up-to-date checking nhưng không lấy output từ Build Cache. |
-| Bật | Tắt | Có thể bỏ qua configuration khi entry hợp lệ; task vẫn thực thi hoặc up-to-date theo workspace. |
-| Tắt | Bật | Gradle vẫn cấu hình build; task cacheable có thể lấy output từ Build Cache. |
-| Bật | Bật | Có thể tái sử dụng cả trạng thái cấu hình và đầu ra task. |
+| Off | Off | Gradle configures the build every time; tasks use up-to-date checking without pulling outputs from Build Cache. |
+| On | Off | Can skip configuration when entry is valid; tasks still execute or become up-to-date per workspace. |
+| Off | On | Gradle still configures the build; cacheable tasks can pull outputs from Build Cache. |
+| On | On | Can reuse both configuration state and task outputs. |
 
-Ví dụ bật cả hai:
+Example enabling both:
 
     ./gradlew build --configuration-cache --build-cache
 
-Hoặc trong gradle.properties:
+Or in gradle.properties:
 
     org.gradle.configuration-cache=true
     org.gradle.caching=true
 
-Không nên suy luận rằng một cache đã bật thì cache kia cũng tự bật. Cần kiểm tra tùy chọn và log riêng.
+Do not assume that enabling one cache automatically enables the other. Check options and logs separately.
 
-## 13. Ví dụ một lần build đầu và lần build sau
+## 13. Example of a first build and subsequent builds
 
-Giả sử project có task compileJava, processResources, test và jar.
+Suppose a project has tasks compileJava, processResources, test, and jar.
 
-### Lần đầu
+### First run
 
-Chạy:
+Run:
 
     ./gradlew build --configuration-cache --build-cache
 
-Gradle chưa có Configuration Cache entry và chưa có output cache cho task:
+Gradle has no Configuration Cache entry and no output cache entries yet:
 
     Configuration phase: executed
     compileJava: executed
@@ -349,15 +349,15 @@ Gradle chưa có Configuration Cache entry và chưa có output cache cho task:
     test: executed
     jar: executed
 
-Sau lần chạy, Gradle có thể lưu configuration state và output của những task cacheable.
+After the run, Gradle can store configuration state and outputs of cacheable tasks.
 
-### Lần thứ hai, không có thay đổi
+### Second run, no changes
 
-Chạy lại:
+Run again:
 
     ./gradlew build --configuration-cache --build-cache
 
-Có thể nhận:
+Possible result:
 
     Configuration Cache: reused
     compileJava: UP-TO-DATE
@@ -365,16 +365,16 @@ Có thể nhận:
     test: UP-TO-DATE
     jar: UP-TO-DATE
 
-Gradle tái sử dụng cấu hình và dùng đầu ra local còn hợp lệ. Build Cache không cần thiết nếu mọi output đã có trong workspace.
+Gradle reuses configuration and uses still-valid local outputs. The Build Cache is unnecessary when all outputs already exist in the workspace.
 
-### Sau khi xóa thư mục build
+### After deleting the build directory
 
-Chạy:
+Run:
 
     ./gradlew clean
     ./gradlew build --configuration-cache --build-cache
 
-Task output đã bị xóa. Nếu Build Cache có entry phù hợp, Gradle có thể khôi phục output:
+Task outputs were deleted. If the Build Cache has matching entries, Gradle can restore outputs:
 
     Configuration Cache: reused
     compileJava: FROM-CACHE
@@ -382,22 +382,22 @@ Task output đã bị xóa. Nếu Build Cache có entry phù hợp, Gradle có t
     test: FROM-CACHE
     jar: FROM-CACHE
 
-Configuration Cache vẫn có thể được tái sử dụng vì việc clean output không nhất thiết làm thay đổi đầu vào cấu hình. Build Cache cung cấp lại đầu ra task.
+The Configuration Cache can still be reused because cleaning outputs does not necessarily change configuration inputs. The Build Cache supplies task outputs again.
 
-Đây là ví dụ minh họa; trạng thái thực tế phụ thuộc task có cacheable hay không, output có được khai báo đúng, cache entry có tồn tại và cấu hình clean của dự án.
+This is an illustrative example; actual statuses depend on whether tasks are cacheable, whether outputs are properly declared, whether cache entries exist, and the project's clean configuration.
 
 ## 14. Remote Build Cache
 
-Local Build Cache chỉ có lợi khi máy hiện tại đã tạo ra kết quả tương ứng trước đó. Remote Build Cache cho phép nhiều máy dùng chung output cache.
+A local Build Cache helps only when the current machine previously generated a matching result. A remote Build Cache lets multiple machines share output caches.
 
-Một build có thể:
+A build can:
 
-1. Chạy trên máy CI A và tạo output của task compileJava.
-2. Lưu output vào remote cache.
-3. Chạy trên máy CI B với cùng input và task implementation.
-4. Khôi phục output từ remote cache mà không phải biên dịch lại.
+1. Run on CI machine A and produce outputs of compileJava.
+2. Store outputs in the remote cache.
+3. Run on CI machine B with identical inputs and task implementation.
+4. Restore outputs from the remote cache without recompiling.
 
-Gradle có thể cấu hình remote cache trong settings.gradle:
+Gradle can configure a remote cache in settings.gradle:
 
     buildCache {
         remote(HttpBuildCache) {
@@ -407,7 +407,7 @@ Gradle có thể cấu hình remote cache trong settings.gradle:
         }
     }
 
-Ví dụ này minh họa remote HTTP cache chỉ đọc. Một máy build đáng tin cậy có thể được cấu hình push:
+This example illustrates a read-only remote HTTP cache. A trusted build machine can be configured to push:
 
     buildCache {
         remote(HttpBuildCache) {
@@ -417,234 +417,234 @@ Ví dụ này minh họa remote HTTP cache chỉ đọc. Một máy build đáng
         }
     }
 
-Trong thực tế, cần cấu hình xác thực và quyền truy cập phù hợp. Chỉ những máy hoặc pipeline đáng tin cậy mới nên có quyền ghi cache dùng chung, vì đầu ra cache có thể được các build khác tái sử dụng.
+In practice, configure appropriate authentication and access control. Only trusted machines or pipelines should have write permission to shared caches, since cached outputs can be reused by other builds.
 
-Remote Build Cache không phải Configuration Cache từ xa. Nó lưu đầu ra task. Configuration Cache có cơ chế lưu trạng thái cấu hình riêng trong workspace Gradle.
+The remote Build Cache is not a remote Configuration Cache. It stores task outputs. The Configuration Cache has its own mechanism for storing configuration state in the Gradle workspace.
 
-## 15. Clean ảnh hưởng đến các cache ra sao?
+## 15. How does clean affect caches?
 
-Lệnh:
+The command:
 
     ./gradlew clean
 
-thường xóa thư mục build của project, tức các đầu ra task nằm trong build directory. Nó không đồng nghĩa với việc xóa toàn bộ Configuration Cache hoặc Build Cache.
+typically deletes the project's build directory, meaning task outputs residing in the build directory. It does not mean deleting the entire Configuration Cache or Build Cache.
 
-Sau clean:
+After clean:
 
-- Đầu ra local của task có thể bị xóa.
-- Up-to-date checking không thể dùng đầu ra đã mất.
-- Build Cache vẫn có thể chứa output phù hợp và khôi phục chúng.
-- Configuration Cache có thể vẫn còn hợp lệ nếu đầu vào cấu hình không đổi.
+- Local task outputs may be deleted.
+- Up-to-date checking cannot use lost outputs.
+- The Build Cache may still hold matching outputs and restore them.
+- The Configuration Cache may remain valid if configuration inputs did not change.
 
-Vì vậy, clean build không nhất thiết là build hoàn toàn không dùng cache. Nó thường có nghĩa đầu ra build trong workspace được tạo lại hoặc khôi phục từ Build Cache.
+Therefore, a clean build is not necessarily a completely uncached build. It normally means build outputs in the workspace are regenerated or restored from the Build Cache.
 
-Muốn kiểm tra một lần build không dùng Build Cache:
+To test a build without the Build Cache:
 
     ./gradlew clean build --no-build-cache
 
-Muốn kiểm tra không dùng Configuration Cache:
+To test without the Configuration Cache:
 
     ./gradlew clean build --no-configuration-cache
 
-Nếu cần kiểm tra thật sự trên môi trường sạch, hãy cân nhắc workspace mới và Gradle User Home riêng, vì cache có thể nằm ngoài thư mục project. Không xóa cache toàn cục tùy tiện trên máy dùng chung.
+If truly testing in a clean environment is required, consider a fresh workspace and a separate Gradle User Home, because caches can live outside the project directory. Do not arbitrarily delete global caches on shared machines.
 
-## 16. Vì sao Configuration Cache có thể bị vô hiệu hóa?
+## 16. Why can the Configuration Cache be invalidated?
 
-Một số thay đổi không nhất thiết làm task output mất hiệu lực nhưng lại làm trạng thái cấu hình không còn hợp lệ.
+Some changes do not necessarily invalidate task outputs, yet invalidate configuration state.
 
-Ví dụ:
+Examples:
 
-- Thay đổi build.gradle hoặc settings.gradle.
-- Thay đổi version plugin.
-- Thay đổi một file được đọc trong giai đoạn cấu hình.
-- Thay đổi Gradle property dùng để chọn module hoặc cấu hình task.
-- Thay đổi biến môi trường được build script đọc trực tiếp.
-- Thay đổi task selector hoặc cấu hình liên quan.
+- Modifying build.gradle or settings.gradle.
+- Changing plugin versions.
+- Modifying a file read during the configuration phase.
+- Changing a Gradle property used to select modules or configure tasks.
+- Changing an environment variable read directly by build scripts.
+- Changing task selectors or related configuration.
 
-Khi đó, Gradle có thể cấu hình lại build và tạo Configuration Cache entry mới. Task vẫn có thể được đánh dấu UP-TO-DATE hoặc FROM-CACHE nếu đầu vào task và cache key không đổi.
+In those cases, Gradle may reconfigure the build and create a new Configuration Cache entry. Tasks can still be marked UP-TO-DATE or FROM-CACHE if task inputs and cache keys have not changed.
 
-Đây là một khác biệt quan trọng: cache cấu hình bị miss không có nghĩa tất cả task output cache cũng bị miss.
+This is an important distinction: a configuration cache miss does not mean all task output caches also miss.
 
-## 17. Vì sao Build Cache có thể bị miss?
+## 17. Why can the Build Cache miss?
 
-Một task có thể không tìm thấy cache entry vì:
+A task may fail to find a cache entry because:
 
-- Input file thay đổi.
-- Input property thay đổi.
-- Compiler option hoặc classpath thay đổi.
-- Task implementation hoặc plugin implementation thay đổi.
-- Cache key khác do đường dẫn hoặc thuộc tính input được khai báo.
-- Task không được đánh dấu cacheable.
-- Task đọc dữ liệu không được khai báo hoặc không xác định output.
-- Cache entry không có trong local hoặc remote cache.
-- Remote cache không truy cập được hoặc bị từ chối quyền.
+- Input files changed.
+- Input properties changed.
+- Compiler options or classpaths changed.
+- Task implementation or plugin implementation changed.
+- Cache keys differ due to paths or declared input properties.
+- The task is not marked cacheable.
+- The task reads undeclared data or produces non-deterministic outputs.
+- No cache entry exists in local or remote cache.
+- The remote cache is unreachable or denies permissions.
 
-Nếu task được thực thi thay vì FROM-CACHE, không có nghĩa Build Cache bị lỗi. Có thể đầu vào thực sự đã thay đổi hoặc task chưa từng tạo cache entry tương ứng.
+If a task executes instead of showing FROM-CACHE, that does not mean the Build Cache is broken. Inputs may genuinely have changed, or the task may never have created a matching cache entry.
 
-Hãy dùng log và build scan nếu tổ chức có cấu hình để xem lý do task không được cache. Không nên thêm @CacheableTask cho một task chỉ để tăng cache hit khi chưa bảo đảm tính xác định và khai báo đầu vào/đầu ra đúng.
+Use logs and build scans if configured by the organization to see why a task was not cached. Do not add @CacheableTask to a task just to increase cache hits before ensuring determinism and proper input/output declarations.
 
-## 18. Task không cacheable và tác dụng phụ
+## 18. Non-cacheable tasks and side effects
 
-Một số task không phù hợp với output caching:
+Some tasks are unsuitable for output caching:
 
-- Task gửi email hoặc gọi API bên ngoài.
-- Task triển khai ứng dụng lên môi trường.
-- Task ghi dữ liệu vào hệ thống ngoài.
-- Task phụ thuộc vào thời gian hiện tại hoặc dữ liệu mạng không được khai báo.
-- Task tạo output không xác định theo đầu vào.
-- Task có tác dụng phụ cần thực hiện mỗi lần, không chỉ tạo file đầu ra.
+- Tasks sending emails or calling external APIs.
+- Tasks deploying applications to environments.
+- Tasks writing data to external systems.
+- Tasks depending on current time or undeclared network data.
+- Tasks producing non-deterministic outputs for given inputs.
+- Tasks with side effects that must occur each time, not just creating output files.
 
-Nếu cache một task có tác dụng phụ, Gradle có thể bỏ qua action khi có cache hit. Điều đó có thể khiến thao tác bên ngoài không xảy ra dù build vẫn thành công.
+If a side-effecting task is cached, Gradle may skip its action on a cache hit. That can prevent external operations from happening even though the build succeeds.
 
-Task cacheable nên là phép biến đổi có thể tái lập từ input đã khai báo sang output đã khai báo. Những tác vụ deploy hoặc publish thường không nên được coi như tác vụ tạo artifact thuần túy có thể tái sử dụng.
+A cacheable task should be a reproducible transformation from declared inputs to declared outputs. Operations like deploy or publish should generally not be treated as pure reusable artifact-generation tasks.
 
-## 19. Configuration Cache và configuration avoidance
+## 19. Configuration Cache and configuration avoidance
 
-Gradle có API configuration avoidance như:
+Gradle has configuration avoidance APIs such as:
 
     tasks.register("generateReport") {
-        // Cấu hình task khi cần
+        // Configure task when needed
     }
 
     tasks.named("test") {
-        // Cấu hình task đã được đăng ký
+        // Configure an already-registered task
     }
 
-Configuration avoidance trì hoãn việc tạo/cấu hình task không cần thiết. Configuration Cache lưu trạng thái cấu hình đã thực hiện để tái sử dụng ở lần chạy sau.
+Configuration avoidance defers creating/configuring unnecessary tasks. The Configuration Cache stores completed configuration state for reuse in subsequent runs.
 
-Hai cơ chế bổ sung nhưng không giống nhau:
+The two mechanisms complement each other, yet are not identical:
 
-- Configuration avoidance giảm lượng công việc cấu hình ngay trong một lần build.
-- Configuration Cache giảm việc lặp lại giai đoạn cấu hình giữa nhiều lần build.
+- Configuration avoidance reduces configuration work within a single build.
+- Configuration Cache reduces repeating the configuration phase across multiple builds.
 
-Một build nên dùng API register/named và Provider API đúng cách, ngay cả khi chưa bật Configuration Cache. Điều đó giúp build hiệu quả hơn và dễ tương thích với các cơ chế mới.
+A build should use register/named APIs and the Provider API properly even before enabling the Configuration Cache. That makes builds more efficient and more compatible with newer mechanisms.
 
-## 20. Chẩn đoán cache cấu hình không được tái sử dụng
+## 20. Diagnosing why the Configuration Cache is not reused
 
-Nếu mỗi lần build đều thấy Gradle cấu hình lại, hãy kiểm tra:
+If Gradle appears to reconfigure on every build, check:
 
-1. Lệnh có bật --configuration-cache hoặc org.gradle.configuration-cache=true không?
-2. Lần trước có lưu cache thành công không?
-3. Log có thông báo Configuration Cache entry được lưu hay có vấn đề ngăn lưu?
-4. Build scripts, settings, plugin hoặc build logic có thay đổi không?
-5. Property, biến môi trường hoặc file cấu hình nào được đọc trong giai đoạn configuration?
-6. Có task hoặc plugin truy cập API không tương thích không?
-7. Lệnh hiện tại có cùng task selector và yêu cầu cấu hình không?
-8. Gradle có đang dùng workspace hoặc Gradle User Home khác không?
+1. Does the command enable --configuration-cache or org.gradle.configuration-cache=true?
+2. Did the previous run store the cache successfully?
+3. Did logs report a Configuration Cache entry stored, or an issue preventing storage?
+4. Did build scripts, settings, plugins, or build logic change?
+5. Were any properties, environment variables, or config files read during the configuration phase?
+6. Did a task or plugin access incompatible APIs?
+7. Does the current command use the same task selector and configuration requests?
+8. Is Gradle using a different workspace or Gradle User Home?
 
-Chạy với:
+Run with:
 
     ./gradlew build --configuration-cache --configuration-cache-problems=warn
 
-Tùy chọn problems=warn có thể hữu ích trong giai đoạn chuyển đổi ở các phiên bản Gradle hỗ trợ. Hãy kiểm tra tài liệu đúng phiên bản wrapper và không coi warning mode là bằng chứng build đã hoàn toàn tương thích.
+The problems=warn option can be helpful during migration on Gradle versions that support it. Check documentation for your exact wrapper version and do not treat warning mode as proof that a build is fully compatible.
 
-Đọc báo cáo Configuration Cache mà Gradle cung cấp để tìm vị trí build script, plugin hoặc task gây vấn đề. Sau khi sửa, chạy lại và xác nhận lần tiếp theo có thông báo tái sử dụng.
+Read the Configuration Cache report generated by Gradle to locate the build script, plugin, or task causing issues. After fixing, rerun and confirm the next run prints the reuse message.
 
-## 21. Chẩn đoán Build Cache không có hit
+## 21. Diagnosing why the Build Cache has no hits
 
-Nếu task luôn thực thi mà không hiển thị FROM-CACHE, hãy kiểm tra:
+If a task always executes without showing FROM-CACHE, check:
 
-1. Build Cache đã bật chưa?
-2. Task có cacheable không?
-3. Task đã khai báo đầy đủ input và output chưa?
-4. Các input có thật sự giống lần build trước không?
-5. Task implementation hoặc compiler/plugin version có thay đổi không?
-6. Local/remote cache có entry tương ứng không?
-7. Remote cache có được truy cập và có quyền đọc không?
-8. Task có tạo output không xác định hoặc đọc dữ liệu ngầm không?
+1. Is the Build Cache enabled?
+2. Is the task cacheable?
+3. Did the task declare all inputs and outputs?
+4. Are inputs genuinely identical to the previous build?
+5. Did task implementation or compiler/plugin versions change?
+6. Does the local/remote cache hold a matching entry?
+7. Is the remote cache reachable with read permissions?
+8. Does the task produce non-deterministic outputs or read implicit data?
 
-Lệnh:
+The command:
 
     ./gradlew build --build-cache --info
 
-có thể cung cấp thêm thông tin về cache key và lý do task thực thi tùy phiên bản Gradle. Nếu task có output bị xóa nhưng không được cache, task phải chạy lại để tạo output.
+can provide additional details on cache keys and why tasks executed depending on the Gradle version. If a task's outputs were deleted and it is not cached, the task must rerun to recreate outputs.
 
-Đối với custom task, hãy kiểm tra annotation và property input/output. Một task thiếu khai báo input có thể cho cache hit sai; một task thiếu output declaration có thể không hỗ trợ output caching như mong muốn.
+For custom tasks, check annotations and input/output properties. A task missing input declarations can yield false cache hits; a task missing output declarations may fail to support output caching as intended.
 
-## 22. Cách thử riêng từng cơ chế
+## 22. Testing each mechanism independently
 
-Để hiểu build đang được tăng tốc ở giai đoạn nào, có thể thử các cấu hình riêng biệt trên một project mẫu hoặc workspace thử nghiệm.
+To understand which phase is accelerating the build, test separate configurations on a sample project or test workspace.
 
-### Chỉ bật Configuration Cache
+### Enabling only Configuration Cache
 
     ./gradlew clean build --configuration-cache --no-build-cache
     ./gradlew build --configuration-cache --no-build-cache
 
-Lần đầu Gradle cấu hình và thực thi task. Lần sau có thể tái sử dụng cấu hình, còn task dựa vào up-to-date checking tại workspace.
+First run configures and executes tasks. Next run can reuse configuration while tasks rely on workspace up-to-date checking.
 
-### Chỉ bật Build Cache
+### Enabling only Build Cache
 
     ./gradlew clean build --no-configuration-cache --build-cache
     ./gradlew clean build --no-configuration-cache --build-cache
 
-Configuration vẫn được thực hiện lại. Do clean xóa output, task cacheable có thể khôi phục đầu ra từ Build Cache.
+Configuration still runs again. Because clean deletes outputs, cacheable tasks can restore outputs from the Build Cache.
 
-### Bật cả hai
+### Enabling both
 
     ./gradlew clean build --configuration-cache --build-cache
     ./gradlew build --configuration-cache --build-cache
 
-Lần sau có thể tái sử dụng configuration state và các đầu ra task phù hợp.
+Subsequent runs can reuse configuration state and eligible task outputs.
 
-Khi thử nghiệm, hãy ghi lại thời gian, trạng thái task và log. Không so sánh thời gian của một lần build với cache nóng với một lần build cache lạnh mà không ghi rõ điều kiện.
+When benchmarking, record timings, task statuses, and logs. Do not compare a warm-cache build time against a cold-cache build time without stating the conditions explicitly.
 
-## 23. Các hiểu lầm thường gặp
+## 23. Common misconceptions
 
-### Nghĩ Configuration Cache lưu JAR hoặc class file
+### Thinking Configuration Cache stores JARs or class files
 
-Không đúng. Nó lưu trạng thái cấu hình và task graph. Đầu ra task thuộc up-to-date checking hoặc Build Cache.
+Incorrect. It stores configuration state and the task graph. Task outputs belong to up-to-date checking or the Build Cache.
 
-### Nghĩ Build Cache bỏ qua giai đoạn configuration
+### Thinking Build Cache skips the configuration phase
 
-Không đúng. Gradle vẫn cần khởi tạo và cấu hình build để xác định task và đầu vào. Configuration Cache mới là cơ chế giảm công việc ở giai đoạn đó.
+Incorrect. Gradle still needs to initialize and configure the build to determine tasks and inputs. The Configuration Cache is the mechanism that reduces work in that phase.
 
-### Nghĩ clean xóa mọi loại cache
+### Thinking clean deletes all caches
 
-Không đúng. clean thường xóa output trong build directory. Configuration Cache và Build Cache có thể nằm ở Gradle User Home và tiếp tục tồn tại.
+Incorrect. clean typically deletes outputs in the build directory. The Configuration Cache and Build Cache can reside in Gradle User Home and continue persisting.
 
-### Nghĩ UP-TO-DATE và FROM-CACHE giống nhau
+### Thinking UP-TO-DATE and FROM-CACHE are the same
 
-Không đúng. UP-TO-DATE dùng output hiện có trong workspace; FROM-CACHE khôi phục output từ cache.
+Incorrect. UP-TO-DATE uses existing workspace outputs; FROM-CACHE restores outputs from cache.
 
-### Nghĩ task nào cũng cache được
+### Thinking every task can be cached
 
-Không đúng. Task cần có tính chất phù hợp và khai báo đúng input/output. Task có tác dụng phụ hoặc đầu vào không xác định có thể không an toàn khi cache.
+Incorrect. Tasks need suitable characteristics and proper input/output declarations. Tasks with side effects or non-deterministic inputs can be unsafe to cache.
 
-### Nghĩ cache hit chứng minh output đúng
+### Thinking a cache hit proves outputs are right
 
-Cache hit chỉ cho biết Gradle tìm thấy entry theo cache key và khôi phục nó. Tính đúng đắn phụ thuộc vào việc khai báo input, task implementation, độ tin cậy của cache và quy trình xác minh.
+A cache hit only shows Gradle found an entry by cache key and restored it. Correctness depends on input declarations, task implementation, cache trustworthiness, and verification workflows.
 
-### Nghĩ hai máy có cùng source là có cùng build
+### Thinking two machines with the same source have the same build
 
-Không nhất thiết. Plugin, toolchain, dependency graph, property, repository, task configuration và môi trường có thể khác. Cần kiểm soát các đầu vào này để build có thể tái lập.
+Not necessarily. Plugins, toolchains, dependency graphs, properties, repositories, task configuration, and environments can differ. Control these inputs for reproducible builds.
 
-## 24. Bảng so sánh tổng hợp
+## 24. Summary comparison table
 
-| Tiêu chí | Configuration Cache | Build Cache | Up-to-date checking |
+| Criterion | Configuration Cache | Build Cache | Up-to-date checking |
 | --- | --- | --- | --- |
-| Mục tiêu | Tăng tốc cấu hình | Tái sử dụng đầu ra task | Tránh chạy lại task khi output local còn hợp lệ |
-| Dữ liệu lưu | Trạng thái cấu hình/task graph | Output của task cacheable | Lịch sử/trạng thái input-output local |
-| Phạm vi | Yêu cầu build đã cấu hình | Task và cache key | Task trong workspace hiện tại |
-| Có thể chia sẻ qua máy? | Không phải cơ chế chia sẻ output task | Có, qua remote build cache | Không theo cơ chế chia sẻ output |
-| Thay đổi build script | Có thể làm entry không còn hợp lệ | Chỉ ảnh hưởng nếu thay task implementation/input tương ứng | Không trực tiếp quyết định nếu input/output task không đổi |
-| Xóa thư mục build | Thường không xóa entry cấu hình | Cache entry có thể vẫn còn | Output local bị mất nên task không còn up-to-date |
-| Dấu hiệu trong log | Reusing configuration cache | FROM-CACHE | UP-TO-DATE |
+| Goal | Speed up configuration | Reuse task outputs | Avoid re-running tasks when local outputs remain valid |
+| Stored data | Configuration state / task graph | Outputs of cacheable tasks | Local input-output history/state |
+| Scope | Configured build request | Task and cache key | Task in current workspace |
+| Shareable across machines? | Not a task-output sharing mechanism | Yes, via remote build cache | Not an output-sharing mechanism |
+| Build script changes | May invalidate entry | Affects only if corresponding task implementation/inputs change | Does not directly decide if task inputs/outputs are unchanged |
+| Deleting build directory | Typically does not delete config entry | Cache entries may still remain | Local outputs are lost so tasks are no longer up-to-date |
+| Log indicator | Reusing configuration cache | FROM-CACHE | UP-TO-DATE |
 
-## 25. Nguyên tắc sử dụng trong dự án thực tế
+## 25. Practical guidelines for real projects
 
-- Bật Configuration Cache để giảm thời gian cấu hình khi build tương thích.
-- Dùng configuration avoidance và Provider API để viết build logic hiện đại.
-- Sửa các vấn đề tương thích thay vì che giấu cảnh báo.
-- Bật Build Cache cho task có thể tái lập và khai báo input/output đầy đủ.
-- Dùng remote Build Cache cho CI hoặc nhóm nhiều người khi có hạ tầng phù hợp.
-- Không cache task có tác dụng phụ cần thực hiện mỗi lần.
-- Phân biệt output local còn hợp lệ với output được khôi phục từ cache.
-- Không dùng clean như cách hiểu rằng mọi cache đã bị xóa.
-- Ghi log và đo thời gian riêng cho configuration và task execution.
-- Kiểm tra kết quả task, test report và artifact sau khi bật cache.
+- Enable Configuration Cache to reduce configuration time when the build is compatible.
+- Use configuration avoidance and the Provider API to write modern build logic.
+- Fix compatibility issues rather than hiding warnings.
+- Enable Build Cache for reproducible tasks with complete input/output declarations.
+- Use a remote Build Cache for CI or multi-developer teams when suitable infrastructure exists.
+- Do not cache tasks with side effects that must execute every time.
+- Distinguish valid local outputs from outputs restored from cache.
+- Do not treat clean as deleting all caches.
+- Log and measure configuration and task execution times separately.
+- Verify task results, test reports, and artifacts after enabling caching.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Configuration Cache và Build Cache giải quyết hai phần khác nhau của build Gradle. Configuration Cache lưu trạng thái cấu hình để giảm việc đánh giá lại build scripts và tạo task graph. Build Cache lưu đầu ra của task cacheable để tái sử dụng khi input và task implementation tạo ra cùng cache key. Up-to-date checking là cơ chế thứ ba, dùng đầu ra đã có trong workspace khi trạng thái đầu vào và đầu ra vẫn hợp lệ.
+The Configuration Cache and the Build Cache address two different parts of a Gradle build. The Configuration Cache stores configuration state to reduce re-evaluating build scripts and building the task graph. The Build Cache stores outputs of cacheable tasks for reuse when inputs and task implementations produce the same cache key. Up-to-date checking is a third mechanism that reuses outputs already present in the workspace when input and output states remain valid.
 
-Một build có thể tái sử dụng Configuration Cache, bỏ qua compileJava vì UP-TO-DATE, và khôi phục test output từ Build Cache trong cùng một lần chạy. Hiểu đúng nguồn của từng trạng thái giúp xác định build đang tiết kiệm thời gian ở đâu, điều tra cache miss và thiết kế task an toàn. Hiệu quả chỉ đáng tin cậy khi build logic tương thích, đầu vào/đầu ra được khai báo đầy đủ và task tạo kết quả ổn định.
+A single build can reuse the Configuration Cache, skip compileJava as UP-TO-DATE, and restore test outputs from the Build Cache in the same run. Understanding the exact origin of each status helps pinpoint where a build saves time, investigate cache misses, and design safe tasks. Efficiency is trustworthy only when build logic is compatible, inputs/outputs are fully declared, and tasks produce deterministic results.

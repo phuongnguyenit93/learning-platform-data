@@ -1,518 +1,518 @@
-# Giữ một nguồn công việc rõ ràng khi nhiều bên cùng đề xuất
+# Keeping a Single Clear Source of Work When Multiple Stakeholders Propose Requests
 
-Một sản phẩm phần mềm hiếm khi chỉ có một người đề xuất công việc. Người dùng muốn bớt thao tác; bộ phận kinh doanh muốn thêm chức năng bán hàng; chăm sóc khách hàng muốn sửa điểm gây khiếu nại; vận hành cần khắc phục sự cố; đội kỹ thuật cần giảm rủi ro bảo mật và cải thiện khả năng bảo trì. Mỗi đề xuất có thể hợp lý trong góc nhìn riêng, nhưng **nhóm không thể thực hiện tất cả cùng một lúc**.
+A software product rarely has just one person proposing work. Users want fewer clicks; sales wants selling features; customer support wants complaints fixed; operations needs incidents resolved; engineering needs lower security risk and better maintainability. Every proposal may look reasonable from its own angle, yet **the team cannot do everything at once**.
 
-Nếu công việc nằm rải rác trong email, tin nhắn, bảng tính của từng phòng ban và danh sách riêng của lập trình viên, đội phát triển dễ gặp ba vấn đề:
+If work sits scattered across emails, chat messages, departmental spreadsheets, and developers' private lists, the delivery team runs into three problems:
 
-1. **Không biết đâu là ưu tiên chung.** Hai bên cùng tuyên bố việc của mình là “gấp nhất”.
-2. **Không thấy toàn bộ nhu cầu và giới hạn năng lực.** Việc mới được chen vào trong khi những hạng mục đã bắt đầu còn dang dở.
-3. **Không theo dõi được quyết định.** Người đề xuất không biết ý tưởng đã được ghi nhận, chấp nhận, trì hoãn hay bác bỏ vì lý do gì.
+1. **Nobody knows the shared priority.** Two teams both claim their item is “most urgent.”
+2. **Nobody sees full demand and capacity limits.** New tasks get slipped in while already-started items remain unfinished.
+3. **Decisions cannot be traced.** Submitters do not know whether their idea was logged, accepted, deferred, or declined—or why.
 
-Giải pháp theo tinh thần Agile là duy trì **một nguồn công việc có thẩm quyền, minh bạch, được làm rõ và sắp thứ tự**, trong đó đề xuất của nhiều bên được xem xét theo mục tiêu sản phẩm và bằng chứng thực tế. Trong **Scrum**, **Product Backlog** chính là danh sách công việc cần thiết để cải thiện sản phẩm, được sắp thứ tự và liên tục phát triển; Scrum Guide mô tả đây là **nguồn công việc duy nhất mà Scrum Team thực hiện**. Với nhóm dùng Kanban hoặc phương thức phối hợp khác, nguyên tắc tương tự có thể được hiện thực qua một luồng tiếp nhận và bảng công việc với chính sách rõ ràng.
+The Agile solution is maintaining **one authoritative, transparent, refined, and ordered source of work**, where proposals from multiple parties are weighed against product goals and real evidence. In **Scrum**, the **Product Backlog** is that emergent, ordered list of what is needed to improve the product; the Scrum Guide describes it as the **single source of work undertaken by the Scrum Team**. For teams using Kanban or other collaboration methods, the same principle works through a unified intake flow and work board with explicit policies.
 
-Bài học thuộc chương **Ưu tiên và backlog** của mô-đun **AGILE_DEVELOPMENT**. Nội dung kết nối Product Goal, Product Backlog, user story, refinement, Scrum, Kanban, vòng phản hồi và các chỉ số dòng công việc để giúp nhóm chọn **điều đáng làm tiếp**, giải thích quyết định và thích ứng khi có thông tin mới.
+This lesson belongs to the **Prioritization and Backlog** chapter of the **AGILE_DEVELOPMENT** module. It connects Product Goal, Product Backlog, user stories, refinement, Scrum, Kanban, feedback loops, and workflow metrics to help teams pick **what is worth doing next**, explain decisions, and adapt as new information surfaces.
 
-## 1. Hiểu đúng “một nguồn công việc”
+## 1. Understanding “a single source of work” properly
 
-**Một nguồn công việc rõ ràng** là nơi mọi người có thể tra cứu các hạng mục được nhóm sản phẩm quản lý, xem **mục đích, thứ tự, trạng thái và quyết định** theo cách nhất quán. Nó cung cấp câu trả lời đáng tin cho các câu hỏi:
+**A single clear source of work** is where anyone can look up items managed by the product team and see **purpose, order, status, and decisions** consistently. It provides trustworthy answers to:
 
-- Sản phẩm đang hướng tới mục tiêu gì?
-- Đề xuất của tôi đã được tiếp nhận và ai đang xem xét?
-- Hạng mục nào đang được ưu tiên, và vì sao?
-- Việc nào đang làm, bị chặn, đã hoàn thành hoặc chưa được chọn?
-- Thay đổi mới ảnh hưởng thế nào tới những việc đã cam kết?
-- Khi nào nhóm có thể kiểm chứng kết quả và điều chỉnh backlog?
+- What goal is the product currently pursuing?
+- Was my request received and who is reviewing it?
+- Which items are prioritized right now, and why?
+- What is active, blocked, finished, or not yet selected?
+- How do new changes affect committed work?
+- When can the team verify outcomes and adjust the backlog?
 
-Điều này **không có nghĩa** mọi trao đổi, nhật ký kỹ thuật, tài liệu thiết kế, sự cố và ý tưởng đều phải nằm trong một tệp duy nhất. Nhóm có thể dùng các công cụ chuyên biệt; điều cần giữ là **một bản ghi có thẩm quyền về thứ tự và trạng thái công việc**, các hệ thống khác liên kết đến bản ghi đó thay vì tạo danh sách ưu tiên cạnh tranh.
+This **does not mean** every conversation, technical log, design doc, incident record, and brainstorm must live inside one giant file. Teams can use specialized tools; what must remain intact is **one authoritative record for work order and status**, with other systems linking back to it rather than creating competing priority lists.
 
-| Khái niệm | Vai trò | Điều dễ nhầm |
+| Concept | Role | Common Confusion |
 | --- | --- | --- |
-| **Kênh tiếp nhận** | Nơi người dùng, kinh doanh, hỗ trợ hoặc kỹ thuật gửi đề xuất | Mỗi kênh tự cấp quyền ưu tiên và giao việc trực tiếp |
-| **Hộp ý tưởng / yêu cầu cần xem xét** | Giữ thông tin đầu vào chưa xác minh hoặc chưa quyết định | Mọi ý tưởng ở đây đều mặc nhiên là việc phải làm |
-| **Product Backlog** | Danh sách hạng mục cần thiết để cải thiện sản phẩm, được làm rõ và sắp thứ tự | Một danh sách bất biến hoặc tập hợp mọi mong muốn không phân biệt |
-| **Sprint Backlog** | Trong Scrum, gồm Sprint Goal, các Product Backlog Item được chọn và kế hoạch thực hiện | Nơi các bên liên quan tự thêm việc vào giữa Sprint |
-| **Bảng công việc / workflow** | Thể hiện hạng mục đang ở bước nào và đang chờ điều gì | Một danh sách ưu tiên thứ hai không đồng bộ với Product Backlog |
-| **Nhật ký quyết định / tài liệu liên quan** | Ghi bối cảnh và lý do của lựa chọn quan trọng | Nguồn ưu tiên riêng biệt, không có liên kết đến hạng mục |
+| **Intake channel** | Where users, sales, support, or engineering submit ideas | Treating each channel as authorized to assign priority and work directly |
+| **Idea box / triage inbox** | Holds unverified or undecided inputs | Assuming every logged idea is automatically committed work |
+| **Product Backlog** | Refined, ordered list of what is needed to improve the product | An immutable list or indiscriminate wish dump |
+| **Sprint Backlog** | In Scrum, Sprint Goal, selected PBIs, and execution plan | A place for stakeholders to inject tasks mid-Sprint |
+| **Work board / workflow** | Shows which stage an item is in and what it awaits | A second priority list out of sync with the Product Backlog |
+| **Decision log / related docs** | Captures context and rationale of major choices | Separate priority source unlinked from work items |
 
-Một Product Backlog có thể chứa **tính năng, lỗi, cải tiến chất lượng, nghiên cứu, công việc kỹ thuật, bảo mật và giảm rủi ro**. Những việc này không nhất thiết phải được viết dưới dạng user story. Giá trị của chúng có thể là trải nghiệm tốt hơn hoặc khả năng tạo giá trị ổn định trong tương lai.
+A Product Backlog can hold **features, bugs, quality improvements, research, technical work, security, and risk reduction**. Not all of them must be written as user stories. Their value can lie in better UX or sustaining reliable value delivery in the future.
 
-### Nguồn công việc rõ ràng không phải “hàng đợi FIFO”
+### A clear source of work is not a “FIFO queue”
 
-**FIFO (first in, first out)** nghĩa là yêu cầu gửi trước được xử lý trước. Cách này có thể phù hợp với một số loại tác vụ đơn giản, nhưng **Product Backlog được sắp thứ tự theo quyết định về giá trị, rủi ro, mục tiêu và bối cảnh**. Một lỗi làm mất tiến độ học tập có thể cần được xử lý trước một đề xuất giao diện đã gửi từ lâu.
+**FIFO (first in, first out)** processes requests in arrival order. That may work for simple service tasks, yet **a Product Backlog is ordered by decisions on value, risk, goals, and context**. A bug losing learner study progress may need fixing long before an older UI suggestion.
 
-“Được ghi nhận” cũng không đồng nghĩa “được lên lịch”. Người đề xuất cần biết yêu cầu đang ở bước nào, nhưng nhóm phải có quyền cân nhắc và chọn công việc phù hợp với năng lực.
+“Logged” also does not equal “scheduled.” Submitters deserve visibility into where their request sits, while the team must retain the right to evaluate and select work fitting its capacity.
 
-## 2. Khi nhiều bên cùng đề xuất, xung đột đến từ đâu?
+## 2. When multiple stakeholders propose work, where does conflict come from?
 
-Giả sử một nền tảng học trực tuyến đang hướng tới mục tiêu: **học viên mới có thể dễ dàng bắt đầu và hoàn thành bài học đầu tiên**. Trong cùng một tuần, nhiều yêu cầu xuất hiện:
+Suppose an online learning platform aims at the goal: **new learners can easily start and finish their first lesson**. In the same week, multiple requests arrive:
 
-| Người đề xuất | Đề xuất | Lý do từ góc nhìn của họ |
+| Requester | Proposal | Rationale from Their View |
 | --- | --- | --- |
-| Bộ phận kinh doanh | Làm trang mã giảm giá cho khóa học | Muốn tăng đăng ký trả phí |
-| Marketing | Thêm hiệu ứng động cho trang giới thiệu | Muốn tăng hấp dẫn khi chạy chiến dịch |
-| Chăm sóc học viên | Sửa lỗi mất tiến độ khi mạng chập chờn | Học viên phải học lại và gửi khiếu nại |
-| Nhóm nội dung | Gợi ý bài khởi đầu theo trình độ | Người mới khó biết nên học gì |
-| Nhóm kỹ thuật | Cải thiện xử lý đăng nhập và phiên làm việc | Đã có rủi ro bảo mật hoặc lỗi phiên cần giải quyết |
-| Người quản lý sản phẩm | Đo tỷ lệ bắt đầu và hoàn thành bài đầu | Chưa đủ dữ liệu để xác định điểm gây bỏ dở |
+| Sales | Build a course promo-code page | Wants to boost paid signups |
+| Marketing | Add intro-page animations | Wants stronger campaign appeal |
+| Learner support | Fix progress loss on flaky networks | Learners redo lessons and complain |
+| Content team | Suggest starter lesson by skill level | New learners struggle choosing |
+| Engineering | Harden login and session handling | Security risk or session bugs need fixing |
+| Product manager | Track first-lesson start and completion rates | Lacks data pinpointing drop-off causes |
 
-Không nên kết luận một bên “đúng” và bên khác “sai” chỉ từ tên phòng ban. Xung đột xuất hiện vì mỗi bên đang tối ưu **một mục tiêu cục bộ**. Nhiệm vụ quản lý sản phẩm là liên kết đề xuất với **Product Goal**, hiểu tác động tới người dùng, xem bằng chứng, rủi ro và chi phí cơ hội để quyết định thứ tự chung.
+Never judge one side “right” and another “wrong” based on department name. Conflicts arise because each group optimizes a **local goal**. Product management's job is connecting proposals to the **Product Goal**, understanding user impact, checking evidence, risks, and opportunity cost to set a unified order.
 
-**Chi phí cơ hội** là giá trị mà nhóm phải trì hoãn khi chọn làm một hạng mục khác. Nếu nhóm dành hai tuần cho hiệu ứng trang giới thiệu, điều đó cũng có thể nghĩa là lỗi mất tiến độ tiếp tục ảnh hưởng học viên trong hai tuần ấy.
+**Opportunity cost** is the value delayed when choosing another item. Spending two weeks on intro-page animations may mean the progress-loss bug keeps hurting learners for those two weeks.
 
-### Quy tắc quan trọng: mọi ý kiến đều có đường vào, không phải ý kiến nào cũng có quyền xếp thứ tự
+### Key rule: everyone gets an entry path, not everyone gets ordering authority
 
-Tạo điều kiện để các bên gửi đề xuất, kèm vấn đề và bằng chứng, nhưng **quyền quyết định thứ tự công việc phải rõ ràng**. Nhóm không nên phải đoán xem yêu cầu nào có hiệu lực chỉ vì nó đến từ người có chức vụ cao hoặc được nhắc đi nhắc lại nhiều lần.
+Make it easy for stakeholders to submit ideas along with problems and evidence, while keeping **authority over work ordering crystal clear**. The team should never have to guess whose request counts simply because of seniority or repeated pinging.
 
-## 3. Product Owner và các bên liên quan có trách nhiệm gì?
+## 3. What are the Product Owner's and stakeholders' accountabilities?
 
-Trong Scrum, **Product Owner là một người chịu trách nhiệm (accountable) tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả**. Trách nhiệm quản lý gồm phát triển, truyền đạt Product Goal, tạo và truyền đạt rõ Product Backlog Item, sắp thứ tự và bảo đảm backlog minh bạch, dễ hiểu. Product Owner có thể giao người khác thực hiện một phần công việc quản lý nhưng **vẫn chịu trách nhiệm cuối cùng**.
+In Scrum, the **Product Owner is one accountable person for maximizing product value and effective Product Backlog management**. Management includes developing and communicating the Product Goal, creating and clearly communicating Product Backlog Items, ordering them, and keeping the backlog transparent and understood. The Product Owner may delegate parts of the work yet **remains ultimately accountable**.
 
-Product Owner **không cần biết mọi vấn đề một mình**. Họ cần lắng nghe stakeholder, sử dụng dữ liệu và hợp tác với Developers để hiểu rủi ro, khả năng triển khai và các lựa chọn. Trong Scrum, tổ chức cần tôn trọng quyết định về nội dung và thứ tự của Product Backlog, thay vì liên tục thay thế chúng qua các kênh chỉ đạo khác.
+The Product Owner **does not need to know everything alone**. They listen to stakeholders, examine data, and partner with Developers to weigh risks, feasibility, and options. In Scrum, the organization must respect the Product Owner's decisions on Product Backlog content and order rather than overriding them via side channels.
 
-| Vai trò / góc nhìn | Đóng góp | Điều cần rõ |
+| Role / Perspective | Contribution | What Must Stay Clear |
 | --- | --- | --- |
-| **Người dùng và khách hàng** | Khó khăn, hành vi thực tế, phản hồi khi sử dụng | Phản hồi cần được kiểm chứng; đề xuất giải pháp chưa chắc là nhu cầu gốc |
-| **Stakeholder kinh doanh / marketing / vận hành** | Mục tiêu, cơ hội, ràng buộc và hệ quả của việc trì hoãn | Có thể đề xuất và trao đổi đánh đổi, không tự động áp thứ tự lên nhóm |
-| **Product Owner** | Duy trì mục tiêu, xem xét giá trị và sắp thứ tự Product Backlog | Là đầu mối chịu trách nhiệm trong Scrum |
-| **Developers** | Đánh giá khả năng, phụ thuộc, ước lượng, chất lượng và giải pháp kỹ thuật | Được tham gia làm rõ và đề xuất thay đổi, không chỉ nhận lệnh |
-| **Người kiểm thử, bảo mật, vận hành** | Rủi ro, ví dụ kiểm chứng, sự cố và tiêu chuẩn cần tuân thủ | Rủi ro bắt buộc cần được đưa vào quyết định kịp thời |
-| **Scrum Master** | Hỗ trợ Scrum Team và tổ chức áp dụng Scrum hiệu quả, cải thiện phối hợp | Không thay Product Owner quyết định thứ tự Product Backlog |
+| **Users & customers** | Pain points, actual behavior, usage feedback | Feedback needs verifying; solution wishes may mask root needs |
+| **Business / marketing / ops stakeholders** | Goals, opportunities, constraints, delay consequences | Can propose and discuss trade-offs; do not unilaterally force order |
+| **Product Owner** | Guards goals, weighs value, orders Product Backlog | Single accountable point in Scrum |
+| **Developers** | Assess feasibility, dependencies, sizing, quality, technical design | Join refinement and propose options rather than blindly taking orders |
+| **Testing, security, operations** | Risks, verification examples, incidents, compliance standards | Mandatory risks must enter decisions on time |
+| **Scrum Master** | Helps Scrum Team and organization apply Scrum well, improves collaboration | Does not replace the Product Owner in ordering the Product Backlog |
 
-### Ai có quyền phê duyệt những ràng buộc bắt buộc?
+### Who approves mandatory constraints?
 
-Ưu tiên sản phẩm không thay thế cơ chế thẩm quyền ở các lĩnh vực như bảo mật, quyền riêng tư, pháp lý hoặc chính sách thương mại. Nếu một đề xuất có thể vi phạm ràng buộc bắt buộc, người có chuyên môn và thẩm quyền liên quan cần tham gia quyết định.
+Product prioritization never overrides domain authority in security, privacy, legal, or commercial policy. When a proposal risks violating a mandatory constraint, people with relevant expertise and authority must join the decision.
 
-Điều tốt nhất là ghi rõ **quyết định sản phẩm** và **quyết định kiểm soát rủi ro**, để tránh hai hiểu lầm: Product Owner có thể tự bỏ qua quy định, hoặc mọi thay đổi nhỏ đều phải qua một chuỗi phê duyệt không cần thiết.
+The cleanest practice is separating **product decisions** from **risk-control approvals**, avoiding two traps: the Product Owner bypassing rules, or trivial tweaks getting stuck in needless approval chains.
 
-## 4. Thiết kế luồng tiếp nhận tập trung, từ đề xuất đến quyết định
+## 4. Designing a centralized intake flow from proposal to decision
 
-Một quy trình tiếp nhận có thể đơn giản nhưng nhất quán:
+An intake flow can be simple yet consistent:
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất từ người dùng / các phòng ban / kỹ thuật"] --> B["Điểm tiếp nhận chung"]
-    B --> C["Ghi vấn đề, bối cảnh, bằng chứng"]
-    C --> D{"Có đủ để hiểu và phân loại?"}
-    D -->|Chưa| E["Hỏi thêm / quan sát / kiểm chứng"]
+    A["Proposals from users / departments / engineering"] --> B["Shared intake point"]
+    B --> C["Record problem, context, evidence"]
+    C --> D{"Clear enough to understand & classify?"}
+    D -->|Not yet| E["Ask more / observe / verify"]
     E --> D
-    D -->|Có| F["Xem mục tiêu, giá trị, rủi ro, chi phí"]
-    F --> G{"Quyết định"}
-    G -->|Chọn để theo dõi và ưu tiên| H["Product Backlog được sắp thứ tự"]
-    G -->|Chưa phù hợp| I["Ghi lý do và phản hồi"]
-    G -->|Cần học thêm| E
-    H --> J["Refinement / chọn công việc / bàn giao"]
-    J --> K["Kiểm chứng kết quả và điều chỉnh backlog"]
+    D -->|Yes| F["Assess goal, value, risk, cost"]
+    F --> G{"Decision"}
+    G -->|Pick to track & prioritize| H["Ordered Product Backlog"]
+    G -->|Not suitable yet| I["Log reason & reply"]
+    G -->|Need more learning| E
+    H --> J["Refinement / selection / delivery"]
+    J --> K["Verify outcome & adjust backlog"]
     K --> F
 ~~~
 
-**Điểm tiếp nhận chung** có thể là một biểu mẫu, một nhãn ticket, kênh hỗ trợ có đồng bộ hoặc một bảng ý tưởng gắn với backlog. Không nhất thiết buộc người dùng tự tạo Product Backlog Item trong công cụ của Developers. Điều cốt lõi là **không làm mất đề xuất và không tạo nguồn ưu tiên song song**.
+A **shared intake point** can be a form, a ticket tag, a synced support channel, or an idea board linked to the backlog. Users do not have to create Product Backlog Items directly in engineering's tracker. The vital principle is **losing no proposals and creating no parallel priority lists**.
 
-### Tối thiểu cần ghi gì khi nhận đề xuất?
+### Minimum fields when receiving a proposal
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| **Mã tham chiếu** | Tra cứu và tránh trùng lặp | IDEA-024 |
-| **Người gửi / đầu mối** | Hỏi thêm và phản hồi kết quả | Nhóm hỗ trợ học viên |
-| **Vấn đề và người bị ảnh hưởng** | Tránh nhầm giải pháp với nhu cầu | Học viên mất tiến độ khi mạng gián đoạn |
-| **Bằng chứng hiện có** | Hiểu mức độ tin cậy | Ba ticket hỗ trợ, log lỗi, khả năng tái hiện |
-| **Tác động nếu chờ** | Nhận biết sự khẩn cấp và hậu quả | Học viên phải làm lại bài; có thể mất niềm tin |
-| **Mục tiêu liên quan** | Gắn đề xuất với Product Goal | Hoàn thành bài học đầu tiên đáng tin cậy |
-| **Trạng thái và quyết định** | Biết đề xuất đang ở đâu | Cần làm rõ / Được đưa vào backlog / Hoãn |
-| **Liên kết đến PBI / quyết định** | Giữ dấu vết mà không chép dữ liệu nhiều nơi | PBI-108, DEC-012 |
+| **Reference ID** | Trace and prevent duplicates | IDEA-024 |
+| **Submitter / contact** | Follow up and share outcomes | Learner support team |
+| **Problem & affected users** | Avoid confusing solutions with needs | Learners lose progress when connection drops |
+| **Existing evidence** | Gauge confidence | Three support tickets, error logs, repro steps |
+| **Impact if delayed** | Spot urgency and fallout | Learners redo lessons; risk losing trust |
+| **Related goal** | Link to Product Goal | Reliable first-lesson completion |
+| **Status & decision** | Show where proposal stands | Needs clarity / Added to backlog / Deferred |
+| **Link to PBI / decision** | Preserve traceability without duplicating data | PBI-108, DEC-012 |
 
-Các trường này chỉ là **gợi ý**. Khi thu thập thông tin, cần tuân thủ giới hạn quyền truy cập và tránh sao chép dữ liệu cá nhân nhạy cảm từ ticket hỗ trợ vào backlog rộng quyền xem.
+These fields are **suggestions**. Respect access limits when collecting info and avoid copying sensitive customer data from support tickets into broadly visible backlog boards.
 
-### Xử lý yêu cầu trùng và đề xuất mâu thuẫn
+### Handling duplicate requests and conflicting proposals
 
-Nếu nhiều người cùng báo “tiến độ không lưu”, nhóm nên gộp hoặc liên kết những báo cáo tương đương vào **một vấn đề gốc**, vẫn giữ số lượng và hoàn cảnh phát sinh để đánh giá mức độ ảnh hưởng. Tránh tạo năm story gần giống nhau chỉ vì năm người gửi.
+When multiple people report “progress not saving,” merge or link equivalent reports into **one root problem**, keeping counts and contexts to assess severity. Never build five near-identical stories just because five people wrote in.
 
-Nếu hai đề xuất trái nhau — ví dụ “tự động phát video bài tiếp theo” và “không bao giờ tự phát video” — hãy tìm **nhu cầu và bối cảnh**: người dùng di động có dữ liệu giới hạn có thể có ưu tiên khác người đang học trên máy tính. Có thể phải thử lựa chọn tùy chỉnh hoặc kiểm chứng theo nhóm thay vì chọn bên gửi yêu cầu có tiếng nói lớn hơn.
+When two proposals clash—say “auto-play next lesson video” vs. “never auto-play videos”—dig into **needs and context**: mobile users on limited data differ from desktop learners. You may test user preferences or segment needs rather than siding with the louder requester.
 
-## 5. Phân biệt ý tưởng, vấn đề được xác nhận và việc đã cam kết
+## 5. Separating ideas, verified problems, and committed work
 
-Một nguồn rõ ràng cần ngăn việc **đề xuất biến thành cam kết một cách vô thức**.
+A clear source must prevent **suggestions from silently turning into commitments**.
 
-| Mức | Ý nghĩa | Điều nhóm có thể nói với người đề xuất |
+| Stage | Meaning | What the Team Can Tell the Submitter |
 | --- | --- | --- |
-| **Đã nhận** | Hệ thống đã ghi nhận đầu vào | “Chúng tôi đã tiếp nhận và có mã theo dõi.” |
-| **Cần tìm hiểu** | Vấn đề hoặc bằng chứng chưa rõ | “Chúng tôi đang kiểm tra trường hợp và mức ảnh hưởng.” |
-| **Đã đánh giá** | Đã xem xét mục tiêu, giá trị, rủi ro và chi phí cơ hội | “Đề xuất có ích nhưng hiện ưu tiên những vấn đề khác.” |
-| **Trong Product Backlog** | Được quản lý như công việc cần cải thiện sản phẩm, có thứ tự tương đối | “Đã ghi trong backlog; thứ tự có thể đổi khi có thông tin mới.” |
-| **Được chọn thực hiện** | Nhóm đã chọn theo cách lập kế hoạch phù hợp | “Đang thực hiện trong phạm vi mục tiêu hiện tại.” |
-| **Đã bàn giao / đang kiểm chứng** | Có kết quả cần đo hoặc phản hồi | “Phần mềm đã thay đổi; chúng tôi đang xem tác động thực tế.” |
-| **Không theo đuổi hiện tại** | Có quyết định chưa làm hoặc không làm | “Lý do là ...; có thể xem lại khi điều kiện thay đổi.” |
+| **Received** | Input recorded in system | “We logged your input with a tracking ID.” |
+| **Investigating** | Problem or evidence unclear | “We are checking scenarios and impact.” |
+| **Evaluated** | Reviewed against goals, value, risk, opportunity cost | “Helpful idea, though other issues currently take priority.” |
+| **In Product Backlog** | Managed as product-improvement option with relative order | “Added to backlog; order may shift with new info.” |
+| **Selected for execution** | Pulled by team under planning process | “In progress under current goal scope.” |
+| **Delivered / verifying** | Results being measured or reviewed | “Software updated; watching real-world impact.” |
+| **Not pursuing now** | Decided not to build or paused | “Reason is ...; can revisit if conditions change.” |
 
-Đây là **mô hình trạng thái gợi ý**, không phải một workflow chuẩn của Scrum. Trong thực hành, một ý tưởng chưa đủ căn cứ có thể ở nơi tiếp nhận trước khi trở thành Product Backlog Item; nhóm cần **liên kết và có đường tra cứu** giữa nơi tiếp nhận với backlog.
+This is a **suggested status model**, not a standard Scrum workflow. In practice, an unvalidated idea can stay in intake before becoming a Product Backlog Item; maintain **links and traceability** between intake and backlog.
 
-**Một Product Backlog Item được đưa vào backlog không đồng nghĩa với lời hứa về ngày bàn giao.** Thời gian dự kiến chỉ nên trao đổi khi có căn cứ về phạm vi, năng lực, phụ thuộc và mức độ bất định.
+**Entering the Product Backlog is not a promise of a delivery date.** Expected timing should only be shared when backed by scope, capacity, dependencies, and uncertainty context.
 
-## 6. Duy trì thứ tự ưu tiên minh bạch, thay vì coi mọi việc là “P0”
+## 6. Maintaining transparent ordering instead of calling everything “P0”
 
-Product Owner có thể xem xét các chiều sau khi quyết định:
+The Product Owner can weigh these dimensions when deciding:
 
-1. **Giá trị đối với người dùng và Product Goal:** Hạng mục giúp nhóm tiến gần kết quả nào?
-2. **Mức độ ảnh hưởng và rủi ro:** Có gây mất dữ liệu, sự cố bảo mật, lỗi thanh toán hoặc phá vỡ chức năng chính không?
-3. **Mức độ khẩn cấp theo thời gian:** Có hạn chót bắt buộc hay cơ hội chỉ tồn tại trong thời gian ngắn?
-4. **Bằng chứng và độ chắc chắn:** Có dữ liệu, tình huống đã tái hiện hoặc chỉ có suy đoán?
-5. **Chi phí, kích thước và phụ thuộc:** Có thể tạo lát cắt nhỏ hoặc kiểm chứng rẻ trước khi đầu tư lớn không?
-6. **Sức khỏe dòng công việc:** Nếu bắt đầu mục này, việc đang làm nào bị kéo dài hoặc thiếu người xử lý?
+1. **Value to users and Product Goal:** Which target outcome does this advance?
+2. **Impact and risk:** Does it risk data loss, security breaches, billing errors, or core breakage?
+3. **Time criticality:** Is there a hard deadline or fleeting opportunity window?
+4. **Evidence and certainty:** Are there metrics and reproducible cases, or just guesses?
+5. **Cost, size, and dependencies:** Can a small slice or cheap test run before major investment?
+6. **Workflow health:** If started, which active items slow down or lose people?
 
-Không có một phép cộng điểm nào tự động quyết định đúng thứ tự cho mọi sản phẩm. **Đặt ưu tiên là một quyết định về đánh đổi**, cần được giải thích và cập nhật khi bối cảnh thay đổi.
+No single scoring addition automatically gets the order right for every product. **Prioritizing is a trade-off decision** requiring explanation and updates as context changes.
 
-### Ví dụ cùng một backlog của nền tảng học trực tuyến
+### Example across one e-learning backlog
 
-Giả sử nhóm ghi nhận các hạng mục sau; mọi mức đánh giá chỉ là **giả định minh họa**:
+Suppose the team logs these items; all assessments are **illustrative assumptions**:
 
-| ID | Hạng mục | Giá trị / rủi ro | Bằng chứng | Lựa chọn trước mắt |
+| ID | Item | Value / Risk | Evidence | Near-Term Choice |
 | --- | --- | --- | --- | --- |
-| PBI-101 | Sửa lỗi mất tiến độ sau khi mạng gián đoạn | Tác động trực tiếp đến khả năng hoàn thành bài; nguy cơ mất dữ liệu | Có lỗi tái hiện và phản hồi hỗ trợ | Điều tra và xử lý sớm |
-| PBI-102 | Làm rõ nút “Bắt đầu bài đầu tiên” | Gắn Product Goal; có thể giảm bỏ dở | Quan sát một số học viên không tìm được đường vào bài | Thử bản mẫu/lát cắt nhỏ |
-| PBI-103 | Bổ sung sự kiện đo hoàn thành bài | Giúp kiểm chứng kết quả thay vì suy đoán | Thiếu dữ liệu hiện tại | Thực hiện đủ sớm để đo thay đổi |
-| PBI-104 | Gợi ý khóa học bằng AI trên toàn bộ danh mục | Cơ hội chưa được xác minh; chi phí lớn và phụ thuộc dữ liệu | Mới là đề xuất | Kiểm chứng nhu cầu bằng cách rẻ hơn |
-| PBI-105 | Trang quản lý mã giảm giá nâng cao | Có thể tạo doanh thu, nhưng liên hệ Product Goal hiện tại chưa rõ | Ước tính của kinh doanh, chưa có thử nghiệm | Tiếp tục làm rõ, cân nhắc thời điểm |
-| PBI-106 | Khắc phục điểm yếu truy cập dữ liệu học viên | Rủi ro bảo mật có thể nghiêm trọng | Có phát hiện kỹ thuật cần xác minh và xử lý theo mức độ | Đánh giá khẩn cấp với đầu mối bảo mật |
+| PBI-101 | Fix progress loss after network drop | Direct impact on lesson completion; data-loss risk | Reproducible bug and support feedback | Investigate and address early |
+| PBI-102 | Clarify “Start First Lesson” button | Tied to Product Goal; may cut drop-off | Observed learners missing lesson entry | Test prototype/small slice |
+| PBI-103 | Add lesson-completion tracking event | Lets team verify outcomes instead of guessing | Currently missing telemetry | Ship early enough to measure changes |
+| PBI-104 | Platform-wide AI course recommendations | Unverified opportunity; high cost and data needs | Just a proposal so far | Validate demand more cheaply first |
+| PBI-105 | Advanced promo-code admin page | May drive revenue, unclear link to current Product Goal | Sales estimate, untested | Clarify further, weigh timing |
+| PBI-106 | Fix learner profile access flaw | Potentially severe security risk | Technical finding needing severity check | Urgent evaluation with security contact |
 
-**Không nên suy từ thứ tự trình bày trong bảng ra thứ tự ưu tiên đã được chốt.** Nếu PBI-106 là rủi ro nghiêm trọng đã được xác thực, việc xử lý có thể vượt lên trên các cải tiến tính năng. Nếu chỉ là cảnh báo chưa được xác minh, bước tiếp theo là kiểm tra mức độ tác động. Nếu PBI-101 làm mất tiến độ học tập, nó có thể cần được ưu tiên trước trang mã giảm giá ngay cả khi giá trị tài chính của trang ấy hấp dẫn.
+**Do not infer final priority from row order in the table.** If PBI-106 confirms as severe, remediation can leapfrog feature work. If it is merely an unconfirmed alert, checking severity comes first. If PBI-101 destroys learner progress, it may outrank the promo page even if promo revenue looks tempting.
 
-### Sử dụng điểm số như công cụ trao đổi, không thay quyền phán đoán
+### Use scores as conversation tools, not replacements for judgment
 
-Một số nhóm dùng phương pháp định lượng như RICE (Reach, Impact, Confidence, Effort) hoặc mô hình điểm số do họ thống nhất. Điều hữu ích là **làm lộ giả định đang nằm sau thứ tự**: phạm vi ảnh hưởng bao nhiêu người, hiệu quả kỳ vọng, độ tin cậy, công sức.
+Some teams use quantitative models like RICE (Reach, Impact, Confidence, Effort) or custom scoring. Their benefit is **exposing assumptions behind ordering**: affected reach, expected effect, confidence, and effort.
 
-Nhưng điểm số có giới hạn:
+Yet scores carry limits:
 
-- Các ước lượng dựa trên ít bằng chứng có thể tạo cảm giác chính xác giả.
-- Những ràng buộc bảo mật, pháp lý hoặc vận hành nghiêm trọng **không nên bị hạ ưu tiên chỉ vì thiếu điểm “reach”**.
-- Một hạng mục chỉ có thể bắt đầu sau khi xử lý phụ thuộc cần thiết.
-- Các chỉ số được tính ở những kỳ khác nhau không nên so sánh như thể cùng độ tin cậy.
+- Guesses built on weak evidence create false precision.
+- Critical security, legal, or operational constraints **must never be demoted just for low “reach” scores**.
+- An item cannot start until prerequisite dependencies resolve.
+- Scores calculated in different periods shouldn't be compared as equally reliable.
 
-Do đó, hãy ghi **lý do quyết định, giả định quan trọng và điều kiện xem lại**. Điểm số có thể hỗ trợ cuộc trao đổi nhưng không tự chịu trách nhiệm về kết quả.
+Therefore, record **decision rationale, key assumptions, and review triggers**. Scores aid discussion yet bear zero accountability for outcomes.
 
-## 7. Refinement giúp backlog rõ ràng và có thể hành động
+## 7. Refinement keeps the backlog clear and actionable
 
-**Product Backlog refinement** là hoạt động liên tục làm rõ và chia nhỏ Product Backlog Item. Nó có thể bổ sung mô tả, điều kiện chấp nhận, thứ tự, kích thước và thông tin cần thiết. Đây không phải một nghi thức bắt buộc với thời lượng cố định trong Scrum Guide.
+**Product Backlog refinement** is the continuous activity of clarifying and breaking down Product Backlog Items. It adds descriptions, acceptance conditions, order, sizing, and needed context. It is not a mandatory ceremony with a fixed timebox in the Scrum Guide.
 
-Mỗi lần refinement nên giúp nhóm trả lời:
+Each refinement pass should help answer:
 
-- Người dùng hoặc hệ thống đang gặp vấn đề cụ thể nào?
-- Hạng mục gắn với Product Goal hay rủi ro bắt buộc nào?
-- Nhóm biết gì và vẫn đang giả định điều gì?
-- Có thể chia nhỏ để giao phần giá trị có thể kiểm chứng sớm không?
-- Có quy tắc nghiệp vụ, dữ liệu, phụ thuộc kỹ thuật hoặc ngoại lệ nào phải làm rõ?
-- Có tiêu chí chấp nhận và cách kiểm chứng phù hợp chưa?
+- What specific user or system problem exists?
+- Which Product Goal or mandatory risk does the item tie to?
+- What does the team know vs. still assume?
+- Can it be split to deliver verifiable value earlier?
+- Which business rules, data, technical dependencies, or edge cases need clarifying?
+- Are acceptance criteria and verification methods ready?
 
-### Ví dụ chuyển đề xuất thành user story
+### Example turning a proposal into a user story
 
-Đề xuất từ chăm sóc học viên:
+Proposal from learner support:
 
-> “Cần có nút lưu tiến độ thật nổi bật vì học viên thường mất bài.”
+> “Need a super prominent Save Progress button because learners lose lessons.”
 
-Sau khi tìm hiểu, nhóm phát hiện một số phiên học **không lưu tiến độ khi mạng gián đoạn**. Vấn đề gốc là độ tin cậy của việc lưu, không nhất thiết là kích thước nút.
+Upon investigation, the team finds sessions **fail to save when connectivity drops**. The root problem is save reliability, not button size.
 
-**User story có thể được làm rõ:**
+**Refined user story:**
 
-> Là học viên đang học dở một bài, tôi muốn tiến độ đã được lưu có thể khôi phục khi quay lại, để không phải học lại những phần đã hoàn thành.
+> As a learner partway through a lesson, I want saved progress restored when returning, so that I don't have to redo completed parts.
 
-**Tiêu chí chấp nhận minh họa:**
+**Illustrative acceptance criteria:**
 
-1. Khi hệ thống xác nhận đã lưu tiến độ, học viên có thể mở lại bài và thấy vị trí đã được ghi nhận.
-2. Khi mạng mất trước lúc lưu thành công, giao diện không báo “đã lưu” sai.
-3. Sau khi kết nối được phục hồi, hệ thống xử lý thử lại theo quy tắc đã thống nhất, tránh ghi đè dữ liệu mới hơn bằng dữ liệu cũ.
-4. Người học được thông báo rõ khi tiến độ chưa được đồng bộ.
+1. Once the system confirms progress saved, reopening the lesson displays the recorded position.
+2. If connection drops before saving succeeds, the UI never falsely displays “Saved.”
+3. When connectivity returns, the system retries per agreed rules without overwriting newer progress with stale data.
+4. Learners receive clear feedback while progress remains unsynced.
 
-Nếu yêu cầu liên quan đến nhiều thiết bị hoặc đồng bộ offline phức tạp, nhóm cần làm rõ cách xử lý xung đột trước khi cam kết khả năng ấy. Các kiểm thử kỹ thuật có thể chứng minh hành vi lưu/khôi phục, còn phản hồi người học giúp kiểm chứng trải nghiệm và giá trị.
+If multi-device or complex offline sync is involved, clarify conflict rules before committing to that capability. Technical tests prove save/restore mechanics, while learner feedback validates experience and value.
 
-### Dùng INVEST để hỏi về chất lượng story
+### Using INVEST to question story quality
 
-| Chữ | Câu hỏi khi refinement |
+| Letter | Refinement Question |
 | --- | --- |
-| **I – Independent** | Có thể bàn giao và kiểm chứng hạng mục với ít phụ thuộc không cần thiết không? |
-| **N – Negotiable** | Mục tiêu đã rõ, còn không gian thương lượng cách làm không? |
-| **V – Valuable** | Hạng mục tạo giá trị hoặc giảm rủi ro cho ai, theo mục tiêu nào? |
-| **E – Estimable** | Nhóm hiểu đủ để ước lượng hữu ích hoặc cần kiểm chứng bất định trước? |
-| **S – Small** | Lát cắt có đủ nhỏ để hoàn thành và nhận phản hồi trong kỳ phù hợp không? |
-| **T – Testable** | Có ví dụ và bằng chứng đủ để đánh giá đạt/chưa đạt không? |
+| **I – Independent** | Can the item be delivered and verified without unnecessary dependencies? |
+| **N – Negotiable** | Is the goal clear with room left to negotiate implementation? |
+| **V – Valuable** | Who gains value or lower risk, and toward which goal? |
+| **E – Estimable** | Does the team understand enough to size usefully, or must uncertainty be tested first? |
+| **S – Small** | Is the slice small enough to finish and get feedback in an appropriate period? |
+| **T – Testable** | Are examples and evidence clear enough to judge pass/fail? |
 
-INVEST là **hướng dẫn thảo luận cho user story**, không phải điều kiện bắt buộc mọi Product Backlog Item đều phải viết thành story. Một hoạt động nghiên cứu kỹ thuật có thể cần đầu ra là **bằng chứng và quyết định**, còn một hạng mục bảo mật có thể mang giá trị giảm rủi ro.
+INVEST is a **discussion guide for user stories**, not a rule forcing every Product Backlog Item into story format. A technical spike may output **evidence and a decision**, while a security item delivers risk-reduction value.
 
-## 8. Kết nối Product Backlog, Sprint Backlog và công việc đang làm
+## 8. Connecting Product Backlog, Sprint Backlog, and active work
 
-Trong Scrum, mỗi artifact có mục đích và commitment riêng:
+In Scrum, each artifact has a distinct purpose and commitment:
 
-| Artifact | Commitment | Vai trò |
+| Artifact | Commitment | Role |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Hướng đi dài hạn và công việc cần cải thiện sản phẩm |
-| **Sprint Backlog** | **Sprint Goal** | Mục tiêu Sprint, các PBI được chọn và kế hoạch của Developers |
-| **Increment** | **Definition of Done** | Kết quả sản phẩm đạt tiêu chuẩn chất lượng |
+| **Product Backlog** | **Product Goal** | Long-term direction and work needed to improve the product |
+| **Sprint Backlog** | **Sprint Goal** | Sprint objective, selected PBIs, and Developers' plan |
+| **Increment** | **Definition of Done** | Product result meeting quality standards |
 
-**Sprint Planning** sử dụng Product Backlog để Scrum Team thảo luận vì sao Sprint có giá trị, mục tiêu Sprint, những gì có thể thực hiện và cách tạo Increment. Developers chọn Product Backlog Item cho Sprint thông qua thảo luận với Product Owner; Developers chịu trách nhiệm về kế hoạch triển khai trong Sprint Backlog.
+**Sprint Planning** uses the Product Backlog so the Scrum Team discusses why the Sprint is valuable, the Sprint Goal, what can be built, and how to create the Increment. Developers select Product Backlog Items through discussion with the Product Owner; Developers own the implementation plan in the Sprint Backlog.
 
-### Khi stakeholder gửi yêu cầu mới giữa Sprint
+### When a stakeholder sends a new request mid-Sprint
 
-Không nên để một phòng ban tự gán việc vào Sprint Backlog chỉ vì yêu cầu vừa xuất hiện. Nhóm cần:
+Never let a department push work into the Sprint Backlog just because it arrived. The team should:
 
-1. Ghi nhận và hiểu vấn đề, mức ảnh hưởng và bằng chứng.
-2. Phân biệt yêu cầu quan trọng với sự cố hoặc rủi ro buộc phải xử lý ngay.
-3. Trao đổi với Product Owner và Developers về tác động đến Sprint Goal, năng lực và công việc đang làm.
-4. Nếu phù hợp, cập nhật Product Backlog và chọn thời điểm thực hiện; nếu cần thay đổi phạm vi Sprint, Developers thương lượng với Product Owner trong khi giữ Sprint Goal không bị ảnh hưởng.
-5. Minh bạch thay đổi cho người liên quan, kể cả công việc nào bị trì hoãn.
+1. Record and understand the problem, blast radius, and evidence.
+2. Distinguish important requests from incidents or risks demanding immediate action.
+3. Discuss with the Product Owner and Developers impacts on the Sprint Goal, capacity, and active work.
+4. If fitting, update the Product Backlog and choose execution timing; if Sprint scope must change, Developers negotiate with the Product Owner while keeping the Sprint Goal safe.
+5. Communicate changes transparently to stakeholders, including which work moves back.
 
-Trong Scrum, **Sprint Goal tạo sự tập trung**, nhưng không có nghĩa nhóm phải bỏ qua sự cố nghiêm trọng chỉ vì không nằm trong kế hoạch đầu Sprint. Khi Sprint Goal không còn phù hợp với hoàn cảnh, **chỉ Product Owner có quyền hủy Sprint**.
+In Scrum, **the Sprint Goal provides focus**, yet never forces the team to ignore severe incidents just because they weren't in the initial plan. When circumstances make the Sprint Goal obsolete, **only the Product Owner can cancel the Sprint**.
 
-### Bảo vệ công việc đang làm khỏi luồng yêu cầu ngầm
+### Protecting active work from hidden side-requests
 
-Một ví dụ thường gặp: lập trình viên nhận yêu cầu trực tiếp qua tin nhắn và “làm giúp cho nhanh”, nhưng backlog vẫn ghi họ đang hoàn thành story khác. Sau vài ngày, nhóm tưởng chậm tiến độ do năng suất thấp, trong khi thực tế công sức đã chuyển sang việc không được ghi nhận.
+A classic trap: an engineer gets a direct chat message asking for a “quick favor” and builds it while the board still shows them working on another story. Days later, velocity looks slow when capacity actually went to unrecorded side work.
 
-Cần có nguyên tắc: **việc ảnh hưởng tới khả năng bàn giao, mức ưu tiên hoặc năng lực phải được nhìn thấy trong nguồn công việc chung**. Câu hỏi kỹ thuật nhỏ hoặc trao đổi hỗ trợ vẫn có thể xử lý ngay theo cách nhóm thống nhất, nhưng không nên để một hạng mục đủ lớn trở thành “dự án bí mật”.
+Apply a clear principle: **anything impacting delivery capability, priority, or capacity must be visible in the shared work source**. Quick questions or minor help can still happen under team norms, without letting substantial work become a “secret project.”
 
-## 9. Kanban: một luồng nhìn thấy được và chính sách xử lý rõ ràng
+## 9. Kanban: one visible flow and explicit handling policies
 
-Nhóm sử dụng Kanban không bắt buộc có Sprint hay Sprint Backlog theo Scrum. Họ vẫn cần **đường vào công việc rõ**, **thứ tự hoặc chính sách chọn việc**, **giới hạn WIP** và **các trạng thái phản ánh công việc thực tế**.
+Teams using Kanban do not require Sprints or a Scrum Sprint Backlog. They still need **a clear intake path**, **ordering or selection policies**, **WIP limits**, and **states reflecting actual work**.
 
-Ví dụ luồng:
+Example flow:
 
 ~~~text
-Đề xuất / Phản hồi
-       ↓
-Tiếp nhận → Làm rõ → Đã chọn theo thứ tự → Sẵn sàng
-                                               ↓
-                                         Đang phát triển
-                                               ↓
-                                       Review / Kiểm thử
-                                               ↓
-                                        Đã bàn giao
-                                               ↓
-                                    Quan sát và học hỏi
+Proposals / Feedback
+         ↓
+Intake → Clarify → Ordered Selection → Ready
+                                         ↓
+                                   In Development
+                                         ↓
+                                   Review / Testing
+                                         ↓
+                                      Delivered
+                                         ↓
+                                  Observe & Learn
 ~~~
 
-Một số nhóm giữ vùng khám phá và vùng thực hiện trên hai bảng khác nhau để dễ quản lý, nhưng cần **liên kết hạng mục và quy tắc chuyển giao** để không tạo hai danh sách ưu tiên đối lập.
+Some teams keep discovery and delivery on two separate boards for clarity, provided they **link items and handoff rules** so two opposing priority lists never form.
 
-### Chính sách minh bạch của một workflow
+### Explicit policies of a workflow
 
-| Điểm quyết định | Chính sách mẫu |
+| Decision Point | Sample Policy |
 | --- | --- |
-| **Từ tiếp nhận sang làm rõ** | Có mô tả vấn đề, người bị ảnh hưởng, đầu mối và bằng chứng sơ bộ |
-| **Từ làm rõ sang sẵn sàng** | Đã xác định giá trị, điều kiện chấp nhận chính và phụ thuộc ảnh hưởng lớn |
-| **Bắt đầu thực hiện** | Chọn hạng mục phù hợp ưu tiên và năng lực WIP hiện có |
-| **Bị chặn** | Đánh dấu nguyên nhân, người có thể tháo gỡ và ngày cần xem lại |
-| **Hoàn thành** | Đạt tiêu chuẩn chất lượng và điều kiện bàn giao đã thống nhất |
-| **Sau bàn giao** | Có cách nhận phản hồi và cập nhật quyết định nếu cần |
+| **Intake to Clarify** | Includes problem summary, affected users, contact, and initial evidence |
+| **Clarify to Ready** | Value, main acceptance criteria, and major dependencies identified |
+| **Start execution** | Pick item matching priority and available WIP capacity |
+| **Blocked** | Flag cause, who can unblock, and review date |
+| **Done** | Meets agreed quality standards and delivery conditions |
+| **Post-delivery** | Path exists to gather feedback and update decisions if needed |
 
-Các chính sách trên là **ví dụ để nhóm tùy chỉnh**. “Ready” không phải artifact bắt buộc của Scrum; không nên biến nó thành cửa phê duyệt kéo dài nếu yêu cầu có thể được làm rõ nhanh trong quá trình phối hợp.
+These policies are **examples to tailor**. “Ready” is not a mandatory Scrum artifact; never turn it into a sluggish approval gate when items can be clarified swiftly through direct collaboration.
 
-### Giới hạn WIP giúp ưu tiên có hiệu lực
+### WIP limits make prioritization stick
 
-Nếu nhóm mở đồng thời mười hạng mục nhưng chỉ có khả năng kiểm thử hai hạng mục, nhiều việc sẽ chờ lâu trước khi đến tay người dùng. **Giới hạn công việc đang làm (WIP)**, hỗ trợ hoàn tất những việc gần xong và tháo gỡ nút thắt thường giúp dòng chảy rõ hơn.
+If a team opens ten items simultaneously while testing capacity only handles two, work piles up waiting before reaching users. **Limiting work in progress (WIP)**, helping finish near-done work, and clearing bottlenecks keep flow smooth.
 
-Một backlog được sắp thứ tự đẹp vẫn kém hiệu quả nếu mọi người liên tục bỏ việc đang làm để chạy theo đề xuất mới. Quy tắc WIP làm lộ **chi phí của việc chen ngang** và thúc đẩy nhóm thống nhất đánh đổi.
+Even a beautifully ordered backlog fails if people drop active work to chase every new request. WIP rules expose **the cost of cutting in line** and prompt explicit trade-off agreements.
 
-## 10. Xử lý yêu cầu khẩn cấp mà vẫn minh bạch
+## 10. Handling urgent requests transparently
 
-Không phải mọi việc đều có thể đợi vòng refinement định kỳ. Ví dụ: lỗi làm mất dữ liệu học viên, sự cố không đăng nhập được trên diện rộng hoặc lỗ hổng bảo mật đã được xác nhận có thể đòi hỏi phản ứng theo cơ chế khẩn cấp.
+Not everything can wait for routine refinement. Examples like learner data loss, widespread login outages, or confirmed security flaws may demand urgent response mechanisms.
 
-### Phân biệt “được gọi là gấp” với “có ảnh hưởng khẩn cấp”
+### Separate “called urgent” from “urgently impactful”
 
-| Tình huống | Cách nhìn nhận phù hợp |
+| Situation | Appropriate Perspective |
 | --- | --- |
-| “Lãnh đạo cần bản demo chiều mai” | Có hạn thời gian; cần đánh giá phạm vi và công việc bị trì hoãn |
-| “Học viên đang mất tiến độ và không khôi phục được” | Có khả năng gây tổn hại dữ liệu/nghiệp vụ; cần xác minh và xử lý sớm |
-| “Tính năng đối thủ vừa ra mắt” | Có thể là tín hiệu thị trường; cần đánh giá giá trị và bằng chứng |
-| “Có lỗ hổng cho phép xem dữ liệu học viên khác” | Rủi ro bảo mật nghiêm trọng; kích hoạt xử lý theo quy trình sự cố và thẩm quyền phù hợp |
-| “Ý tưởng mới được nhắc lại nhiều lần” | Tần suất yêu cầu là thông tin, không tự chứng minh giá trị hoặc độ khẩn cấp |
+| “Exec needs a demo tomorrow afternoon” | Time-constrained; evaluate scope and deferred work |
+| “Learners are losing progress unrecoverably” | Risks data/business harm; verify and act early |
+| “Competitor just launched feature X” | Market signal; evaluate value and evidence |
+| “Flaw exposes other learners' data” | Critical security risk; trigger incident process and proper authority |
+| “New idea brought up repeatedly” | Request frequency is data, not automatic proof of value or urgency |
 
-### Luồng khẩn cấp gợi ý
+### Suggested urgent flow
 
-1. **Tiếp nhận và xác minh ảnh hưởng.** Ai bị ảnh hưởng? Có bằng chứng gì? Có nguy cơ an toàn, dữ liệu hoặc dịch vụ không?
-2. **Kích hoạt người chịu trách nhiệm xử lý.** Dùng quy trình sự cố phù hợp; không chờ một cuộc họp backlog thường kỳ nếu cần giảm tác động ngay.
-3. **Hiển thị công việc và năng lực được chuyển hướng.** Ghi sự cố hoặc PBI liên quan vào nguồn quản lý và liên kết nhật ký sự cố; minh bạch hạng mục nào sẽ chậm.
-4. **Khắc phục và kiểm chứng.** Cần đáp ứng các yêu cầu chất lượng và giám sát phù hợp trước khi khẳng định đã giải quyết.
-5. **Học hỏi sau sự cố.** Ghi nguyên nhân, biện pháp phòng ngừa, backlog item cần làm và mức ưu tiên mới.
+1. **Intake and verify impact.** Who is affected? What evidence exists? Is safety, data, or service availability threatened?
+2. **Engage the incident owner.** Use proper incident workflows; don't wait for scheduled backlog meetings when immediate containment is needed.
+3. **Expose shifted work and capacity.** Log the incident or PBI in the shared system linked to incident logs; show which items slip.
+4. **Fix and verify.** Meet appropriate quality and monitoring checks before calling it resolved.
+5. **Post-incident learning.** Document root cause, prevention steps, follow-up backlog items, and revised priorities.
 
-Khi áp dụng Scrum, trách nhiệm của Product Owner, Developers và các quy tắc xử lý rủi ro của tổ chức vẫn có hiệu lực. Không phải mọi thao tác khắc phục tức thời đều phải đợi Product Owner nhập ticket trước khi nhóm bảo vệ hệ thống; tuy nhiên **công việc và ảnh hưởng đến kế hoạch phải được ghi nhận minh bạch** ngay khi có thể.
+In Scrum, Product Owner and Developers accountabilities plus organizational risk rules still apply. Not every immediate fix needs the Product Owner typing a ticket before protecting the system; yet **the work and plan impacts must be recorded transparently** as soon as possible.
 
-### Minh bạch cả quyết định “không làm”
+### Be transparent about “not doing” decisions too
 
-Một yêu cầu có thể hợp lý nhưng chưa đáng đầu tư. Phản hồi tốt nên nói rõ:
+A request may be sensible yet not worth current investment. A good reply states:
 
-> “Đề xuất gợi ý khóa học bằng AI đã được ghi nhận. Hiện nhóm ưu tiên khắc phục lỗi mất tiến độ và đo tỷ lệ hoàn thành bài đầu tiên vì hai vấn đề này gắn trực tiếp với Product Goal. Chúng tôi giữ liên kết đến đề xuất để xem lại khi có thêm bằng chứng về nhu cầu gợi ý.”
+> “Your AI course-recommendation idea has been logged. Right now the team is prioritizing the progress-loss bug and tracking first-lesson completion because both link directly to our Product Goal. We kept the link to your proposal to revisit once stronger demand evidence arrives.”
 
-Đây là một **mẫu phản hồi minh họa**, không phải cam kết thời hạn. Nó giúp người đề xuất hiểu quyết định và gửi thêm bằng chứng nếu có.
+This is an **illustrative response**, not a deadline promise. It helps the submitter understand the call and contribute stronger evidence later.
 
-## 11. Khi nhiều đội phát triển cùng một sản phẩm
+## 11. When multiple teams develop one product
 
-Trong Scrum, nếu nhiều Scrum Team cùng làm việc trên **một sản phẩm**, họ cần chia sẻ **Product Goal, Product Backlog và Product Owner**. Tạo Product Backlog riêng độc lập cho mỗi đội với quyền ưu tiên mâu thuẫn có thể làm các đội tối ưu cục bộ và bỏ lỡ kết quả chung.
+In Scrum, if multiple Scrum Teams work on **one product**, they share **one Product Goal, one Product Backlog, and one Product Owner**. Creating separate independent backlogs per team with clashing priorities drives local optimization at the expense of whole-product outcomes.
 
-Những đội khác nhau vẫn có thể có cách hiển thị công việc, kế hoạch Sprint và kỹ thuật phối hợp riêng. Điều quan trọng là:
+Different teams can still organize their own boards, Sprint plans, and engineering tactics. What matters is:
 
-- Nhìn được **cùng mục tiêu sản phẩm** và thứ tự ưu tiên tổng thể.
-- Có thể phát hiện **phụ thuộc giữa các đội** trước khi hứa thời hạn hoặc chia lát cắt.
-- Cùng thống nhất **định nghĩa chất lượng của Increment** theo yêu cầu tổ chức và sản phẩm.
-- Biết ai chịu trách nhiệm khi có xung đột ưu tiên hoặc phạm vi.
-- Tránh một PBI được nhiều đội làm trùng hoặc bị bỏ qua vì ai cũng nghĩ đội khác sở hữu.
+- Seeing the **same product goal** and overall priority order.
+- Spotting **cross-team dependencies** before promising dates or slicing work.
+- Aligning on **Increment quality definitions** per organizational and product requirements.
+- Knowing who decides when priority or scope conflicts arise.
+- Avoiding two teams building the same PBI or dropping it because each assumes the other owns it.
 
-Nếu tổ chức có nhiều sản phẩm độc lập, **mỗi sản phẩm có thể có backlog riêng**, miễn ranh giới sản phẩm và quyền quyết định rõ ràng. “Một nguồn công việc” cần được hiểu **theo phạm vi sản phẩm/nhóm phù hợp**, không có nghĩa toàn công ty phải gộp mọi việc vào một backlog khổng lồ.
+If an organization has multiple independent products, **each product can have its own backlog**, as long as product boundaries and decision authority stay clear. “A single source of work” applies **at the appropriate product/team scope**, not dumping an entire company into one giant backlog file.
 
-## 12. Đo mức minh bạch và hiệu quả của luồng ưu tiên
+## 12. Measuring transparency and effectiveness of priority flow
 
-Nên đánh giá bằng **khả năng quyết định, thời gian nhận phản hồi và kết quả người dùng**, thay vì số lượng ticket được tạo.
+Evaluate via **decision quality, time to feedback, and user outcomes**, not ticket creation counts.
 
-| Chỉ số / tín hiệu | Câu hỏi giúp trả lời | Giới hạn |
+| Metric / Signal | Question It Helps Answer | Limitation |
 | --- | --- | --- |
-| **Thời gian từ tiếp nhận đến quyết định** | Đề xuất có bị bỏ quên hoặc chờ quá lâu không? | Quyết định nhanh nhưng thiếu bằng chứng vẫn có thể sai |
-| **Số hạng mục trùng lặp / không rõ đầu mối** | Nguồn công việc đã được đồng bộ và ghi rõ trách nhiệm chưa? | Số trùng giảm có thể do người dùng ngại gửi phản hồi |
-| **WIP và số việc bị chặn** | Nhóm có mở quá nhiều việc hoặc bị tắc ở một bước không? | Ít WIP không tự chứng minh nhiều giá trị |
-| **Cycle time** | Hạng mục mất bao lâu từ lúc bắt đầu làm đến khi hoàn thành theo quy ước? | Giảm bằng cách bỏ kiểm thử không phải cải tiến |
-| **Lead time** | Hạng mục mất bao lâu từ mốc tiếp nhận quy định đến khi được bàn giao? | Cần thống nhất mốc, vì có thể bao gồm thời gian chờ backlog |
-| **Tần suất chen ngang và ảnh hưởng** | Việc khẩn cấp làm thay đổi công việc đang làm ra sao? | Không nên coi mọi việc khẩn cấp là sai; cần xem tác động thật |
-| **Time to feedback / learning** | Bao lâu mới có bằng chứng để điều chỉnh quyết định sản phẩm? | Có bản phát hành không đồng nghĩa đã học đủ |
-| **Outcome và chỉ số bảo vệ** | Người dùng có đạt mục tiêu tốt hơn mà không tăng lỗi, rủi ro không? | Cần thiết kế phép đo có bối cảnh, tránh quy kết vội |
+| **Time from intake to decision** | Are proposals forgotten or waiting too long? | Fast calls without evidence can still be wrong |
+| **Duplicates / unclear ownership count** | Is the work source synced with clear accountability? | Fewer duplicates could mean users stopped bothering to give feedback |
+| **WIP and blocked items** | Is the team opening too much or stuck at one stage? | Low WIP doesn't prove high value |
+| **Cycle time** | How long from starting work until agreed completion? | Shrinking it by skipping tests isn't improvement |
+| **Lead time** | How long from defined intake point to delivery? | Must agree on start marker, as it may include backlog wait |
+| **Interruption rate and impact** | How severely does urgent work disrupt active work? | Not all urgent work is wrong; inspect real impact |
+| **Time to feedback / learning** | How fast do we get evidence to adjust product calls? | Releasing builds doesn't prove enough learning happened |
+| **Outcomes and guardrails** | Do users reach goals better without rising bugs or risk? | Design contextual measurement; avoid hasty causation |
 
-### Ví dụ tìm nút thắt bằng dữ liệu
+### Example spotting bottlenecks with data
 
-Giả sử nhóm đo một số hạng mục đã hoàn tất và thấy mô hình thời gian điển hình:
+Suppose a team measures completed items and observes a typical timing breakdown:
 
-| Bước | Thời gian minh họa |
+| Step | Illustrative Time |
 | --- | ---: |
-| Chờ làm rõ sau khi được ưu tiên | 3 ngày |
-| Phát triển | 2 ngày |
-| Chờ review và kiểm thử | 4 ngày |
-| Triển khai | 1 ngày |
-| **Tổng tuần tự** | **10 ngày** |
+| Waiting for clarity after prioritization | 3 days |
+| Development | 2 days |
+| Waiting for review and testing | 4 days |
+| Deployment | 1 day |
+| **Sequential total** | **10 days** |
 
-Nếu chỉ yêu cầu Developers viết mã nhanh hơn 20%, mức tiết kiệm lý thuyết cho 2 ngày phát triển chỉ là **0,4 ngày**, trong khi 7 ngày nằm ở hai khoảng chờ. Cách cải tiến hợp lý hơn có thể là **làm rõ hạng mục sớm hơn, giới hạn WIP, hỗ trợ review và tự động hóa kiểm tra phù hợp**, rồi đo xu hướng qua nhiều hạng mục.
+Telling Developers to code 20% faster saves at best **0.4 days** on the 2-day coding step, while 7 days sit in waiting queues. Higher-leverage improvements are **clarifying items earlier, limiting WIP, supporting reviews, and automating appropriate checks**, then watching trends across many items.
 
-Các số này chỉ minh họa số học; dữ liệu thật có thể chồng lấn bước, có ngày nghỉ, phát sinh lỗi và độ biến động lớn. Cần đo bằng quy ước ổn định, nhìn phân phối và tác động tới chất lượng.
+These figures are purely arithmetic illustrations; real data involves overlapping stages, weekends, defects, and high variance. Measure with stable definitions, inspect distributions, and watch quality impacts.
 
-## 13. Những phản mẫu cần tránh
+## 13. Anti-patterns to avoid
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Mỗi phòng ban có một backlog “ưu tiên số một” | Developers nhận chỉ đạo mâu thuẫn | Tạo một nguồn thứ tự có thẩm quyền theo sản phẩm |
-| Mọi ý tưởng tự động thành việc đã cam kết | Backlog phình lớn, kỳ vọng sai | Tách ghi nhận, đánh giá, ưu tiên và cam kết |
-| Ưu tiên dựa trên chức danh người gửi | Bỏ qua bằng chứng và Product Goal | Minh bạch tiêu chí, quyền quyết định và đánh đổi |
-| PO là nút cổ chai cho mọi câu hỏi nhỏ | Nhiều việc chờ dù thông tin có thể được chia sẻ | Trao quyền làm rõ phù hợp, PO vẫn giữ trách nhiệm Product Backlog |
-| Không ghi lý do hoãn hoặc từ chối | Người đề xuất gửi lại nhiều lần; giảm niềm tin | Ghi quyết định và điều kiện xem lại |
-| Gom mọi đề xuất trùng thành một câu quá chung | Mất dữ liệu về đối tượng và mức ảnh hưởng | Liên kết báo cáo, giữ bằng chứng và bối cảnh |
-| Backlog chứa toàn task kỹ thuật rời rạc | Không thấy dòng giá trị người dùng | Liên kết task vào lát cắt/PBI có mục tiêu |
-| Mọi hạng mục đều là P0 | Không có thứ tự thật; nhóm làm quá nhiều | Đánh giá tác động, khẩn cấp, chi phí cơ hội |
-| Dùng điểm số để thay mọi quyết định | Độ chính xác giả, bỏ qua rủi ro bắt buộc | Dùng điểm để thảo luận, ghi ngoại lệ và lý do |
-| Chen việc qua tin nhắn riêng | Mất khả năng dự báo, công việc không hiện trên bảng | Đồng bộ việc ảnh hưởng năng lực vào nguồn chung |
-| Đóng ticket ngay khi code xong | Người dùng chưa nhận giá trị, lỗi có thể chưa được phát hiện | Phân biệt Done theo DoD, bàn giao và đo outcome |
-| Không điều chỉnh backlog sau khi học | Nhóm làm theo kế hoạch cũ dù bằng chứng đã thay đổi | Tổ chức vòng phản hồi và quyết định cập nhật |
-| “Một nguồn” = một file chứa mọi thứ | Khó tra cứu, lộ thông tin nhạy cảm, cản phối hợp | Duy trì một bản ghi có thẩm quyền và liên kết nguồn chuyên biệt |
+| Every department runs its own “priority #1” backlog | Developers get conflicting orders | Create one authoritative ordering source per product |
+| Every idea automatically becomes committed work | Bloated backlog, misaligned expectations | Separate intake, evaluation, prioritization, and commitment |
+| Prioritizing by requester title | Ignores evidence and Product Goal | Make criteria, decision authority, and trade-offs explicit |
+| PO becomes a bottleneck for every tiny question | Work stalls waiting for shareable info | Empower appropriate clarification while PO keeps Product Backlog accountability |
+| Never logging why requests were deferred or declined | Submitters re-send repeatedly; trust erodes | Record decisions and review triggers |
+| Merging duplicates into one overly generic line | Loses user segment and impact data | Link reports, keep evidence and context |
+| Backlog filled with isolated technical tasks | User value flow disappears | Tie tasks to goal-aligned slices/PBIs |
+| Every item is P0 | Zero real ordering; team overcommits | Assess impact, urgency, opportunity cost |
+| Letting scores make every decision | False precision, misses mandatory risks | Use scores for dialogue; log exceptions and rationale |
+| Injecting tasks via private messages | Kills predictability, work vanishes off boards | Sync capacity-affecting work into shared source |
+| Closing tickets as soon as coding ends | Users see no value, bugs go uncaught | Separate DoD completion, delivery, and outcome measurement |
+| Never updating backlog after learning | Team follows stale plan despite changed evidence | Run feedback loops and update decisions |
+| “Single source” = one massive file holding everything | Hard to search, leaks sensitive info, slows teamwork | Keep one authoritative record linked to specialized sources |
 
-## 14. Bài thực hành: xử lý sáu đề xuất cho cùng một sản phẩm
+## 14. Practice exercise: handling six proposals for one product
 
-**Bối cảnh:** Một đội phát triển nền tảng học trực tuyến có Product Goal: “Học viên mới có thể bắt đầu và hoàn thành bài học đầu tiên một cách đáng tin cậy trong tuần đầu”. Đội có năng lực hữu hạn và đang chuẩn bị chọn công việc ngắn hạn.
+**Context:** An e-learning platform team has the Product Goal: “New learners can reliably start and complete their first lesson within week one.” Capacity is finite and short-term selections are approaching.
 
-### Nhiệm vụ 1 — Phân loại đầu vào
+### Task 1 — Classify inputs
 
-Các đề xuất:
+Proposals:
 
-1. **Hỗ trợ học viên:** Có báo cáo mất tiến độ sau khi dùng mạng di động.
-2. **Marketing:** Muốn thêm hoạt ảnh trang chủ trước chiến dịch tháng tới.
-3. **Đội nội dung:** Muốn người mới được gợi ý đúng bài đầu.
-4. **Bảo mật:** Có cảnh báo về quyền truy cập hồ sơ học viên cần xác minh.
-5. **Kinh doanh:** Muốn có mã giảm giá theo từng nhóm khách hàng.
-6. **Phân tích sản phẩm:** Muốn đo sự kiện hoàn thành bài học đầu.
+1. **Learner support:** Reports of progress loss over mobile networks.
+2. **Marketing:** Wants homepage animations before next month's campaign.
+3. **Content team:** Wants new users guided to the right first lesson.
+4. **Security:** Alert about learner profile access permissions needing verification.
+5. **Sales:** Wants customer-segment promo codes.
+6. **Product analytics:** Wants tracking events for first-lesson completion.
 
-Với mỗi đề xuất, hãy ghi:
+For each proposal, note:
 
-- **Ai bị ảnh hưởng** và vấn đề gốc cần giải quyết?
-- Đây là **bằng chứng đã có**, **giả định** hay **đề xuất giải pháp**?
-- Có **rủi ro bắt buộc** hoặc thời hạn thực sự không?
-- Nó đóng góp trực tiếp, gián tiếp hay chưa rõ cho Product Goal?
-- **Cần hỏi ai** và **bước kiểm chứng nhỏ nhất** là gì?
+- **Who is affected** and the root problem to solve?
+- Is this **existing evidence**, an **assumption**, or a **solution suggestion**?
+- Any **mandatory risk** or real deadline?
+- Does it contribute directly, indirectly, or unclearly to the Product Goal?
+- **Who to consult** and what is the **smallest verification step**?
 
-### Nhiệm vụ 2 — Tạo bảng quyết định minh bạch
+### Task 2 — Build a transparent decision table
 
-Một cách ghi nhận ban đầu:
+Initial example record:
 
-| Đề xuất | Bước tiếp theo có căn cứ | Lý do |
+| Proposal | Evidence-Based Next Step | Rationale |
 | --- | --- | --- |
-| Mất tiến độ | Tái hiện lỗi, đo ảnh hưởng và xử lý theo mức nghiêm trọng | Có nguy cơ làm người dùng mất kết quả học |
-| Hoạt ảnh trang chủ | Ghi lại mục tiêu chiến dịch và bằng chứng kỳ vọng | Chưa chứng minh tác động tới việc hoàn thành bài |
-| Gợi ý bài đầu | Phỏng vấn và quan sát một nhóm học viên mới; thử lát cắt nhỏ | Gắn Product Goal nhưng giải pháp còn cần kiểm chứng |
-| Cảnh báo quyền truy cập | Kiểm tra khẩn cấp theo quy trình bảo mật; giảm tác động nếu xác thực | Rủi ro dữ liệu có thể vượt ưu tiên tính năng |
-| Mã giảm giá | Đánh giá tác động doanh thu, thời điểm và chi phí cơ hội | Có thể hợp lý cho mục tiêu khác, nhưng cần so với mục tiêu hiện tại |
-| Sự kiện đo hoàn thành | Làm rõ định nghĩa “hoàn thành”, triển khai cách đo đáng tin | Giúp nhóm biết những thay đổi có tạo outcome không |
+| Progress loss | Reproduce bug, gauge impact, handle by severity | Risks losing learner study progress |
+| Homepage animations | Record campaign goal and expected evidence | Unproven impact on lesson completion |
+| First-lesson suggestion | Interview/observe new learners; test small slice | Fits Product Goal yet solution needs validation |
+| Access permission alert | Urgent check under security process; mitigate if confirmed | Data risk can outrank feature priorities |
+| Promo codes | Assess revenue impact, timing, opportunity cost | Valid for another goal, must weigh against current goal |
+| Completion tracking event | Define “complete,” implement reliable tracking | Lets team observe whether changes create outcomes |
 
-Đây là **gợi ý về hành động**, chưa phải bảng xếp hạng chắc chắn. Nếu cảnh báo bảo mật được xác thực nghiêm trọng, phải xử lý theo thẩm quyền phù hợp. Nếu lỗi mất tiến độ chỉ xảy ra ở một phiên bản cũ không còn được dùng, mức ưu tiên có thể thay đổi.
+These are **action suggestions**, not a fixed final ranking. If the security alert confirms severe, handle under proper authority. If progress loss affects only a retired legacy version, priority may drop.
 
-### Nhiệm vụ 3 — Viết hai Product Backlog Item đủ rõ
+### Task 3 — Write two clear Product Backlog Items
 
-**PBI A — Khôi phục tiến độ:**
+**PBI A — Progress recovery:**
 
-> Là học viên đang học dở, tôi muốn khi quay lại bài có thể tiếp tục từ tiến độ đã được lưu thành công, để không phải học lại.
+> As a learner partway through a lesson, I want to resume from my last successfully saved progress when returning, so that I don't have to redo work.
 
-**Ví dụ chấp nhận:** Khi hệ thống xác nhận lưu tiến độ ở mốc A, tải lại trang hiển thị đúng mốc A; khi không lưu được do lỗi mạng, giao diện không thông báo sai là đã lưu.
+**Acceptance example:** When the system confirms progress saved at checkpoint A, reloading displays checkpoint A; when saving fails due to network loss, the UI never falsely shows saved.
 
-**PBI B — Bắt đầu bài đầu tiên:**
+**PBI B — Start first lesson:**
 
-> Là học viên mới, tôi muốn thấy đường dẫn rõ ràng đến bài khởi đầu phù hợp sau khi đăng ký, để không phải tìm kiếm trong toàn bộ danh mục.
+> As a new learner, I want a clear path to an appropriate starter lesson right after signing up, so that I don't have to search the whole catalog.
 
-**Ví dụ chấp nhận:** Với học viên thuộc nhóm đầu vào đã thống nhất, trang sau đăng ký hiển thị bài khởi đầu; nếu chưa có đủ dữ liệu để cá nhân hóa, hiển thị lựa chọn mặc định đã được Product Owner và chuyên gia nội dung thống nhất.
+**Acceptance example:** For learners in the agreed onboarding segment, the post-signup page displays the starter lesson; if personalization data is missing, it shows a default choice agreed by the Product Owner and content experts.
 
-Hãy thảo luận **INVEST** cho hai story: phần nào còn phụ thuộc, cách giải quyết có thể thương lượng không, có kiểm chứng được không và lát cắt đầu tiên có đủ nhỏ không?
+Discuss **INVEST** for both stories: which dependencies remain, is the solution negotiable, is it verifiable, and is the first slice small enough?
 
-### Nhiệm vụ 4 — Diễn tập một yêu cầu chen ngang
+### Task 4 — Rehearse an interruption request
 
-Giữa Sprint, trưởng bộ phận kinh doanh gửi tin:
+Mid-Sprint, the head of sales messages:
 
-> “Bên tôi cần trang mã giảm giá hôm nay. Nhờ lập trình viên dừng việc lưu tiến độ và làm trước.”
+> “We need the promo-code page today. Have a developer pause progress-saving work and build it first.”
 
-Hãy viết phản hồi của nhóm theo các ý:
+Write the team's reply covering:
 
-1. Ghi nhận nhu cầu và xác định hậu quả của việc không làm ngay.
-2. Đưa yêu cầu qua **đầu mối ưu tiên** thay vì giao việc ngầm.
-3. Nêu Sprint Goal hiện tại và ảnh hưởng nếu đổi phạm vi.
-4. Thảo luận với Product Owner và Developers về cách xử lý thích hợp.
-5. Ghi lại quyết định, công việc bị dời và thời điểm xem lại.
+1. Acknowledge the need and clarify consequences of not doing it today.
+2. Route the request through the **priority owner** instead of hidden work assignment.
+3. State the current Sprint Goal and impact of changing scope.
+4. Discuss proper handling with the Product Owner and Developers.
+5. Record the decision, displaced work, and review point.
 
-**Mẫu phản hồi tham khảo:**
+**Sample reply:**
 
-> “Nhóm đã ghi nhận yêu cầu mã giảm giá và cần biết mục tiêu, hạn chót thực tế cùng tác động nếu lùi. Hiện Sprint đang tập trung vào khả năng học viên tiếp tục bài từ tiến độ đã lưu. Product Owner sẽ đánh giá yêu cầu với Developers để xác định phạm vi có thể xử lý và công việc phải đánh đổi; kết quả sẽ được cập nhật tại hạng mục chung để các bên cùng theo dõi.”
+> “We logged the promo-code request and need its goal, real deadline, and deferral impact. Right now the Sprint focuses on letting learners resume from saved progress. The Product Owner will evaluate this with Developers to determine feasible scope and trade-offs; we'll update the shared item so everyone can track the outcome.”
 
-### Nhiệm vụ 5 — Chọn chỉ số theo dõi
+### Task 5 — Select tracking metrics
 
-Đề xuất ít nhất ba phép đo, trong đó:
+Propose at least three metrics, including:
 
-- Một phép đo **độ minh bạch tiếp nhận** (ví dụ thời gian từ tiếp nhận đến quyết định).
-- Một phép đo **dòng công việc** (ví dụ cycle time hoặc thời gian bị chặn).
-- Một phép đo **giá trị sản phẩm** (ví dụ tỷ lệ học viên hoàn thành bài đầu trong bảy ngày, kèm tỷ lệ lỗi lưu tiến độ).
+- One **intake transparency** metric (e.g., time from intake to decision).
+- One **workflow** metric (e.g., cycle time or blocked time).
+- One **product value** metric (e.g., seven-day first-lesson completion rate paired with progress-save error rate).
 
-Hãy giải thích cách định nghĩa mẫu và cách tránh ngộ nhận từ từng phép đo. Không nên coi “đã xử lý 50 ticket” là bằng chứng duy nhất rằng sản phẩm tốt hơn.
+Explain sample definitions and how to avoid misinterpreting each metric. Never treat “closed 50 tickets” as standalone proof the product improved.
 
-## 15. Checklist vận hành nguồn công việc chung
+## 15. Checklist for running a shared work source
 
-Trước khi kết thúc một buổi xem xét backlog hoặc lập kế hoạch, nhóm có thể kiểm tra:
+Before closing a backlog review or planning session, check:
 
-- [ ] Có **một bản ghi có thẩm quyền** về công việc và thứ tự theo phạm vi sản phẩm.
-- [ ] Các kênh gửi đề xuất có **đầu mối tiếp nhận và liên kết tra cứu**.
-- [ ] Đề xuất được phân biệt rõ với **việc đã được ưu tiên hoặc chọn thực hiện**.
-- [ ] Product Goal hoặc mục tiêu tương đương được dùng để giải thích lựa chọn.
-- [ ] Người có trách nhiệm quản lý thứ tự và các thẩm quyền liên quan được xác định.
-- [ ] Những vấn đề trùng được liên kết, không làm mất bằng chứng về tác động.
-- [ ] Các hạng mục sắp thực hiện đủ rõ về giá trị, rủi ro, phụ thuộc và tiêu chí chấp nhận.
-- [ ] Công việc kỹ thuật, chất lượng và bảo mật được nhìn thấy khi cần thiết.
-- [ ] Việc đang làm, việc bị chặn và yêu cầu chen ngang có trạng thái minh bạch.
-- [ ] Người gửi nhận được **quyết định và lý do**, kể cả khi chưa làm.
-- [ ] Kết quả bàn giao được kiểm chứng và phản hồi quay lại backlog.
+- [ ] One **authoritative record** of work and order exists at product scope.
+- [ ] Submission channels have a **clear intake point and traceable links**.
+- [ ] Proposals stay clearly distinct from **prioritized or selected work**.
+- [ ] The Product Goal or equivalent target explains choices.
+- [ ] Ordering accountability and relevant approval authorities are clear.
+- [ ] Duplicates are linked without losing impact evidence.
+- [ ] Upcoming items clearly state value, risks, dependencies, and acceptance criteria.
+- [ ] Technical, quality, and security work are visible when needed.
+- [ ] Active work, blocked items, and interruptions show transparent status.
+- [ ] Submitters receive **decisions and rationale**, including when deferred.
+- [ ] Delivered outcomes are verified and feedback returns to the backlog.
 
-Checklist này là công cụ tự rà soát. Nhóm có thể rút gọn hoặc điều chỉnh theo quy mô, nhưng cần giữ khả năng trả lời câu hỏi **“ai đang quyết định điều gì, dựa trên căn cứ nào, và công việc tiếp theo là gì?”**.
+This checklist is a self-review aid. Scale or tailor it to team size while preserving the ability to answer **“who is deciding what, on what basis, and what comes next?”**
 
-## 16. Câu hỏi ôn tập
+## 16. Review questions
 
-1. “Một nguồn công việc” có nghĩa tất cả thông tin dự án phải nằm trong một file duy nhất không? Vì sao?
-2. Trong Scrum, Product Backlog có vai trò gì và ai chịu trách nhiệm quản lý hiệu quả?
-3. Vì sao người gửi đề xuất không mặc nhiên được quyết định thứ tự công việc?
-4. Điểm khác nhau giữa yêu cầu đã tiếp nhận, Product Backlog Item đã được sắp thứ tự và công việc đã chọn cho Sprint là gì?
-5. Nếu ba phòng ban gửi ba yêu cầu có cùng nhãn “khẩn cấp”, nhóm cần bằng chứng và tiêu chí nào để đánh giá?
-6. Tại sao một sửa lỗi mất dữ liệu có thể đáng ưu tiên hơn tính năng giao diện mới, dù ít người nhìn thấy thay đổi?
-7. Làm sao kết hợp các báo cáo trùng mà vẫn giữ thông tin về mức độ ảnh hưởng?
-8. Nếu stakeholder yêu cầu đổi việc giữa Sprint, trách nhiệm của Product Owner và Developers được thực hiện như thế nào?
-9. Trong Kanban, WIP và chính sách chuyển trạng thái giúp duy trì sự rõ ràng ra sao?
-10. Với nhiều Scrum Team cùng làm một sản phẩm, những yếu tố nào phải được chia sẻ?
-11. Vì sao điểm ưu tiên tính bằng công thức không thể thay thế mọi quyết định?
-12. Chỉ số nào cho thấy minh bạch backlog đang cải thiện **việc học và tạo giá trị**, không chỉ tăng số ticket đã đóng?
+1. Does “a single source of work” mean every project detail must sit in one file? Why or why not?
+2. In Scrum, what is the role of the Product Backlog and who is accountable for managing it effectively?
+3. Why shouldn't whoever submits a request automatically dictate work order?
+4. What separates a logged intake request, an ordered Product Backlog Item, and Sprint-selected work?
+5. If three departments submit three requests all labeled “urgent,” what evidence and criteria help evaluate them?
+6. Why might fixing a data-loss bug outrank a new UI feature even if fewer people notice the visual change?
+7. How do you consolidate duplicate reports without losing impact magnitude?
+8. If a stakeholder asks to swap work mid-Sprint, how do Product Owner and Developers exercise their accountabilities?
+9. In Kanban, how do WIP limits and transition policies preserve clarity?
+10. When multiple Scrum Teams build one product, what must be shared?
+11. Why can't formula-computed priority scores replace every human decision?
+12. Which metrics show backlog clarity is improving **learning and value**, not just ticket-closing counts?
 
-**Ghi nhớ:** Khi nhiều bên cùng đề xuất, Agile cần **một đường tiếp nhận rõ và một nguồn công việc có thẩm quyền để nhìn thấy, sắp thứ tự và điều chỉnh quyết định**. Trong Scrum, Product Backlog tạo tính minh bạch cho công việc của Scrum Team và Product Owner chịu trách nhiệm quản lý hiệu quả. Cộng tác tốt không phải là nhận hết mọi yêu cầu; đó là **lắng nghe đủ rộng, đánh giá bằng giá trị và bằng chứng, nêu rõ chi phí cơ hội, bảo vệ dòng công việc và phản hồi quyết định cho người liên quan**. Khi kết quả sử dụng thay đổi hiểu biết, backlog cũng phải được thích ứng để nhóm tiếp tục hướng tới giá trị sản phẩm.
+**Key takeaway:** When many stakeholders propose work, Agile needs **a clear intake path and one authoritative work source to see, order, and adapt decisions**. In Scrum, the Product Backlog provides transparency for the Scrum Team's work and the Product Owner is accountable for effective management. Strong collaboration does not mean accepting every request; it means **listening broadly, evaluating by value and evidence, surfacing opportunity costs, protecting workflow, and feeding decisions back to stakeholders**. As real usage updates understanding, the backlog adapts too so the team keeps moving toward product value.

@@ -1,12 +1,12 @@
-# Chuyển đổi đường dẫn bằng pathconvert và định dạng theo hệ điều hành trong Apache Ant
+# Converting paths with pathconvert and formatting by operating system in Apache Ant
 
-Trong Apache Ant, một đường dẫn có thể được biểu diễn dưới dạng cấu trúc dữ liệu gồm nhiều file và thư mục. Cấu trúc này thuận tiện khi build cần classpath, danh sách thư viện hoặc tập thư mục nguồn. Tuy nhiên, khi truyền đường dẫn sang chương trình khác, in ra log hoặc ghi vào file cấu hình, đôi khi bạn cần một chuỗi văn bản có dấu phân cách phù hợp với hệ điều hành đích.
+In Apache Ant, a path can be represented as a data structure consisting of multiple files and directories. This structure is convenient when the build needs a classpath, a library list, or a set of source directories. However, when passing paths to another program, printing them to logs, or writing them into a configuration file, you sometimes need a plain text string with separators appropriate for the target operating system.
 
-Task **pathconvert** nhận dữ liệu đường dẫn của Ant, chuyển thành chuỗi và lưu vào property. Bạn có thể chọn định dạng cho Windows, Unix hoặc hệ điều hành khác, tự đặt dấu phân cách giữa các phần tử và chuẩn hóa đường dẫn bằng quy tắc ánh xạ.
+The **pathconvert** task takes an Ant path data structure, converts it into a string, and stores it in a property. You can choose formatting for Windows, Unix, or another operating system, specify custom separators between elements, and normalize paths using mapping rules.
 
-## 1. Vì sao cần chuyển đổi đường dẫn?
+## 1. Why do you need to convert paths?
 
-Một classpath thường gồm nhiều thư mục và file JAR. Cấu trúc path của Ant cho phép khai báo các phần tử mà không phải tự nối chuỗi:
+A classpath usually consists of multiple directories and JAR files. Ant's path structure lets you declare elements without manually concatenating strings:
 
 ~~~xml
 <path id="compile.path">
@@ -16,7 +16,7 @@ Một classpath thường gồm nhiều thư mục và file JAR. Cấu trúc pat
 </path>
 ~~~
 
-Khi task như javac nhận path, Ant có thể sử dụng cấu trúc này trực tiếp:
+When a task such as javac takes a path, Ant can use this structure directly:
 
 ~~~xml
 <javac srcdir="src" destdir="build/classes">
@@ -24,26 +24,26 @@ Khi task như javac nhận path, Ant có thể sử dụng cấu trúc này tr�
 </javac>
 ~~~
 
-Nhưng có lúc bạn cần một chuỗi đơn, ví dụ để truyền cho chương trình bên ngoài, in ra log hoặc ghi vào cấu hình. Một chuỗi đường dẫn phụ thuộc hệ điều hành:
+However, sometimes you need a single string—for instance, to pass to an external program, print to the log, or write into a configuration. A path string is operating-system dependent:
 
-| Thành phần | Windows | Unix/Linux |
+| Component | Windows | Unix/Linux |
 |---|---|---|
-| Dấu phân cách giữa các mục trong classpath | dấu chấm phẩy | dấu hai chấm |
-| Dấu phân cách thư mục | dấu gạch chéo ngược | dấu gạch chéo xuôi |
-| Ví dụ classpath | lib\core.jar;lib\logging.jar | lib/core.jar:lib/logging.jar |
+| Separator between classpath entries | semicolon | colon |
+| Directory separator | backslash | forward slash |
+| Example classpath | lib\core.jar;lib\logging.jar | lib/core.jar:lib/logging.jar |
 
-Hai loại dấu phân cách này có vai trò khác nhau:
+These two types of separators serve different roles:
 
-- **Path separator** phân tách các phần tử độc lập trong danh sách đường dẫn.
-- **Directory separator** phân tách các cấp thư mục bên trong một đường dẫn.
+- **Path separator** separates independent entries in a list of paths.
+- **Directory separator** separates directory levels within a single path.
 
-Nhầm lẫn hai loại dấu phân cách là lỗi phổ biến khi tạo classpath bằng cách nối chuỗi thủ công. Task pathconvert cho phép kiểm soát riêng hai thành phần này.
+Confusing these two separators is a common mistake when building classpaths via manual string concatenation. The pathconvert task lets you control both components independently.
 
-## 2. pathconvert làm gì?
+## 2. What does pathconvert do?
 
-Task pathconvert chuyển một cấu trúc đường dẫn của Ant thành một chuỗi. Nguồn dữ liệu thường là path, nhưng có thể sử dụng các phần tử đường dẫn tương thích như pathelement, fileset, dirset hoặc filelist.
+The pathconvert task converts an Ant path structure into a string. The data source is typically a path, though compatible path elements such as pathelement, fileset, dirset, or filelist can be used.
 
-Kết quả thường được lưu trong một property để những task sau sử dụng:
+The result is usually stored in a property for subsequent tasks to use:
 
 ~~~xml
 <pathconvert property="compile.classpath.text">
@@ -53,16 +53,16 @@ Kết quả thường được lưu trong một property để những task sau 
 <echo message="Classpath: ${compile.classpath.text}"/>
 ~~~
 
-Ở đây:
+Here:
 
-- compile.path là cấu trúc path đã khai báo trước.
-- pathconvert duyệt các phần tử của path và tạo chuỗi biểu diễn.
-- compile.classpath.text là property nhận chuỗi kết quả.
-- echo in chuỗi để người dùng quan sát.
+- compile.path is the previously declared path structure.
+- pathconvert iterates over the elements of the path and produces a string representation.
+- compile.classpath.text is the property that receives the resulting string.
+- echo prints the string for the user to inspect.
 
-pathconvert **chuyển cách biểu diễn dữ liệu đường dẫn**. Nó không sao chép file, không tạo thư mục và không biến một file thành file khác.
+pathconvert **converts the representation of path data**. It does not copy files, create directories, or transform one file into another.
 
-### 2.1. Cú pháp cơ bản
+### 2.1. Basic syntax
 
 ~~~xml
 <pathconvert property="property.name">
@@ -70,7 +70,7 @@ pathconvert **chuyển cách biểu diễn dữ liệu đường dẫn**. Nó kh
 </pathconvert>
 ~~~
 
-Có thể khai báo cấu trúc path ngay bên trong task:
+You can also declare the path structure directly inside the task:
 
 ~~~xml
 <pathconvert property="library.list">
@@ -81,30 +81,30 @@ Có thể khai báo cấu trúc path ngay bên trong task:
 </pathconvert>
 ~~~
 
-Cách đầu tiên phù hợp khi path đã được khai báo và cần dùng lại. Cách thứ hai tiện khi danh sách đường dẫn chỉ phục vụ một lần chuyển đổi.
+The first form fits when the path is already declared and needs to be reused. The second form is convenient when the path list is only needed for a single conversion.
 
-### 2.2. Các thuộc tính quan trọng
+### 2.2. Important attributes
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| property | Tên property nhận chuỗi đường dẫn sau chuyển đổi. |
-| targetos | Hệ điều hành đích dùng để chọn quy tắc dấu phân cách mặc định. |
-| pathsep | Ký tự phân cách giữa các phần tử đường dẫn trong chuỗi kết quả. |
-| dirsep | Ký tự phân cách các cấp thư mục bên trong mỗi đường dẫn. |
-| setonempty | Có đặt property khi path không chứa phần tử nào hay không. |
-| preserveduplicates | Có giữ lại các phần tử đường dẫn trùng lặp hay loại bỏ chúng. |
+| property | Name of the property that receives the converted path string. |
+| targetos | Target operating system used to select default separator rules. |
+| pathsep | Character separating path elements in the resulting string. |
+| dirsep | Character separating directory levels within each path. |
+| setonempty | Whether to set the property when the path contains no elements. |
+| preserveduplicates | Whether to retain duplicate path elements or remove them. |
 
-Nếu không chỉ định quy tắc riêng, Ant sử dụng định dạng mặc định theo môi trường đang chạy. Khi cần chuỗi có định dạng dành cho hệ điều hành khác, hãy chỉ định targetos hoặc đặt rõ pathsep và dirsep.
+If no custom rules are specified, Ant uses the default format for the currently running environment. When you need a string formatted for a different operating system, specify targetos or explicitly set pathsep and dirsep.
 
-Property của Ant tuân theo nguyên tắc first definition wins. Vì vậy, nên dùng tên property mới cho mỗi lần chuyển đổi với định dạng khác nhau.
+Ant properties follow the first-definition-wins principle. Therefore, use a new property name for each conversion with a different format.
 
-## 3. Chọn định dạng theo hệ điều hành bằng targetos
+## 3. Choosing formatting by operating system with targetos
 
-### 3.1. targetos tự chọn hai loại dấu phân cách
+### 3.1. targetos automatically selects both separators
 
-Thuộc tính targetos cho biết chuỗi kết quả được định dạng cho hệ điều hành nào. Ant chọn dấu phân cách giữa các phần tử và dấu phân cách thư mục theo hệ điều hành đích.
+The targetos attribute specifies which operating system the resulting string should be formatted for. Ant selects the separator between elements and the directory separator according to the target operating system.
 
-Ví dụ chuyển path sang định dạng Unix:
+Example converting a path to Unix format:
 
 ~~~xml
 <pathconvert
@@ -114,7 +114,7 @@ Ví dụ chuyển path sang định dạng Unix:
 </pathconvert>
 ~~~
 
-Chuyển cùng path sang định dạng Windows:
+Converting the same path to Windows format:
 
 ~~~xml
 <pathconvert
@@ -124,7 +124,7 @@ Chuyển cùng path sang định dạng Windows:
 </pathconvert>
 ~~~
 
-Với các đường dẫn tương ứng trong project, kết quả có hình thức minh họa:
+For the corresponding paths in a project, the output takes an illustrative form like:
 
 ~~~text
 Unix:
@@ -134,11 +134,11 @@ Windows:
 <project-base>\build\classes;<project-base>\lib\core.jar;<project-base>\lib\logging.jar
 ~~~
 
-Phần project-base biểu thị thư mục cơ sở thực tế của project; đường dẫn kết quả cụ thể phụ thuộc vị trí build file và cách các phần tử path được khai báo.
+The project-base portion represents the actual base directory of the project; the exact resulting paths depend on the build file location and how the path elements are declared.
 
-### 3.2. Các giá trị targetos
+### 3.2. targetos values
 
-Ant hỗ trợ các tên hệ điều hành đích thường gặp như:
+Ant supports common target operating system names such as:
 
 - windows
 - unix
@@ -148,13 +148,13 @@ Ant hỗ trợ các tên hệ điều hành đích thường gặp như:
 - openvms
 - mac
 
-Các định dạng cũ vẫn có thể xuất hiện trong build file dùng chung với môi trường đặc thù. Trong project hiện đại, hai lựa chọn thường gặp nhất là Windows và Unix.
+Legacy formats may still appear in build files shared with specialized environments. In modern projects, the two most common choices are Windows and Unix.
 
-Tên targetos là giá trị định dạng mà pathconvert nhận diện. Hãy dùng đúng tên được task hỗ trợ; không thay bằng tên tùy ý như linux-server hoặc my-os.
+The targetos name is a formatting value recognized by pathconvert. Use the exact names supported by the task; do not substitute arbitrary names such as linux-server or my-os.
 
-### 3.3. targetos không thay đổi hệ điều hành đang chạy
+### 3.3. targetos does not change the running operating system
 
-Ví dụ:
+Example:
 
 ~~~xml
 <pathconvert
@@ -164,17 +164,17 @@ Ví dụ:
 </pathconvert>
 ~~~
 
-Lệnh này yêu cầu pathconvert tạo chuỗi theo quy tắc Unix. Nó không chuyển máy đang chạy Ant sang Unix và cũng không cài đặt hay di chuyển các thư viện sang máy Unix.
+This directive tells pathconvert to produce a string following Unix conventions. It does not switch the machine running Ant to Unix, nor does it install or move libraries to a Unix machine.
 
-Nếu build chạy trên Windows nhưng tạo lệnh hoặc cấu hình dành cho môi trường Unix, targetos giúp định dạng chuỗi phù hợp với bên nhận. Tuy nhiên, việc các file thực sự tồn tại ở vị trí tương ứng trên hệ thống đích là vấn đề riêng mà build phải bảo đảm.
+If the build runs on Windows but generates commands or configurations for a Unix environment, targetos helps format the string appropriately for the consumer. However, whether the files actually exist at those corresponding locations on the target system is a separate concern that the build must ensure.
 
-## 4. Tự đặt pathsep và dirsep
+## 4. Setting pathsep and dirsep manually
 
-targetos tiện lợi khi muốn dùng bộ quy tắc chuẩn. Trong một số trường hợp, bạn chỉ muốn thay đổi một dấu phân cách hoặc định dạng theo quy ước riêng. Khi đó, có thể đặt pathsep và dirsep trực tiếp.
+targetos is convenient when you want standard rules. In some cases, you may only want to change one separator or format according to a custom convention. In that situation, you can set pathsep and dirsep directly.
 
-### 4.1. pathsep: dấu phân cách giữa các phần tử
+### 4.1. pathsep: separator between elements
 
-Ví dụ:
+Example:
 
 ~~~xml
 <pathconvert
@@ -184,9 +184,9 @@ Ví dụ:
 </pathconvert>
 ~~~
 
-Chuỗi kết quả dùng dấu chấm phẩy giữa các mục, bất kể giá trị mặc định của hệ điều hành đang chạy.
+The resulting string uses semicolons between entries, regardless of the default on the running operating system.
 
-Tương tự, có thể dùng dấu hai chấm:
+Similarly, you can use a colon:
 
 ~~~xml
 <pathconvert
@@ -196,11 +196,11 @@ Tương tự, có thể dùng dấu hai chấm:
 </pathconvert>
 ~~~
 
-Hãy chọn dấu phân cách theo định dạng mà chương trình nhận chuỗi yêu cầu. Ví dụ, classpath của Java trên Windows dùng dấu chấm phẩy, còn trên Unix/Linux dùng dấu hai chấm.
+Choose the separator according to the format required by the receiving program. For example, a Java classpath uses semicolons on Windows and colons on Unix/Linux.
 
-### 4.2. dirsep: dấu phân cách cấp thư mục
+### 4.2. dirsep: directory-level separator
 
-Ví dụ buộc các đường dẫn dùng dấu gạch chéo xuôi:
+Example forcing paths to use forward slashes:
 
 ~~~xml
 <pathconvert
@@ -210,7 +210,7 @@ Ví dụ buộc các đường dẫn dùng dấu gạch chéo xuôi:
 </pathconvert>
 ~~~
 
-Hoặc buộc dùng dấu gạch chéo ngược:
+Or forcing backslashes:
 
 ~~~xml
 <pathconvert
@@ -220,11 +220,11 @@ Hoặc buộc dùng dấu gạch chéo ngược:
 </pathconvert>
 ~~~
 
-dirsep chỉ điều khiển dấu phân cách bên trong đường dẫn. Nó không thay đổi dấu phân cách giữa các phần tử trong danh sách.
+dirsep only controls the separator inside each path. It does not change the separator between elements in the list.
 
-### 4.3. Kết hợp pathsep và dirsep
+### 4.3. Combining pathsep and dirsep
 
-Có thể đặt cả hai:
+You can set both:
 
 ~~~xml
 <pathconvert
@@ -235,19 +235,19 @@ Có thể đặt cả hai:
 </pathconvert>
 ~~~
 
-Chuỗi kết quả có dạng:
+The resulting string looks like:
 
 ~~~text
 <path-1>/<folder>/<file.jar>;<path-2>/<folder>/<file.jar>
 ~~~
 
-Đây là định dạng tùy chỉnh: các mục cách nhau bằng dấu chấm phẩy, còn các cấp thư mục cách nhau bằng dấu gạch chéo xuôi.
+This is a custom format: entries are separated by semicolons, while directory levels are separated by forward slashes.
 
-### 4.4. Thứ tự ưu tiên khi cấu hình
+### 4.4. Configuration precedence
 
-Có thể dùng targetos để chọn bộ quy tắc mặc định, sau đó dùng pathsep hoặc dirsep để ghi đè riêng từng thành phần.
+You can use targetos to choose a default rule set, then use pathsep or dirsep to override individual components.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <pathconvert
@@ -258,17 +258,17 @@ Ví dụ:
 </pathconvert>
 ~~~
 
-Trong ví dụ này, định dạng thư mục theo Unix, còn các phần tử path được phân tách bằng dấu chấm phẩy do pathsep được chỉ định trực tiếp.
+In this example, directory formatting follows Unix rules, while path elements are separated by semicolons because pathsep is explicitly specified.
 
-Cách kết hợp này hữu ích khi định dạng đích là một quy ước đặc biệt, không trùng hoàn toàn với định dạng chuẩn của một hệ điều hành.
+This combination is useful when the target format follows a special convention that does not match a single operating system's standard format completely.
 
-## 5. Chuyển đổi đường dẫn với map
+## 5. Transforming paths with map
 
-### 5.1. map dùng để ánh xạ tiền tố đường dẫn
+### 5.1. map is used to map path prefixes
 
-Ngoài dấu phân cách, đôi khi bạn cần thay đổi một phần gốc của đường dẫn. Ví dụ, đường dẫn trong môi trường build nằm dưới một thư mục, còn môi trường triển khai dùng thư mục gốc khác.
+Beyond separators, you sometimes need to change a root portion of a path. For example, paths in the build environment may reside under one directory, while the deployment environment uses a different root directory.
 
-Phần tử map cho phép khai báo ánh xạ từ một tiền tố sang tiền tố khác:
+The map element lets you declare a mapping from one prefix to another:
 
 ~~~xml
 <pathconvert property="deployment.classpath" targetos="unix">
@@ -279,27 +279,27 @@ Phần tử map cho phép khai báo ánh xạ từ một tiền tố sang tiền
 </pathconvert>
 ~~~
 
-Nếu một phần tử path bắt đầu bằng tiền tố from, pathconvert thay phần tiền tố đó bằng giá trị to khi tạo kết quả.
+If a path element starts with the from prefix, pathconvert replaces that prefix with the to value when generating the result.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Đường dẫn đầu vào:
+Input path:
 /workspace/inventory/lib/core.jar
 
-Ánh xạ:
+Mapping:
 from = /workspace/inventory/lib
 to   = /opt/inventory/lib
 
-Đường dẫn sau ánh xạ:
+Mapped path:
 /opt/inventory/lib/core.jar
 ~~~
 
-map phù hợp khi bạn cần chuyển đổi một gốc đường dẫn đã biết, chẳng hạn từ thư mục workspace sang thư mục cài đặt của môi trường đích.
+map is suitable when you need to translate a known path root, such as from a workspace directory to an installation directory on the target environment.
 
-### 5.2. Ánh xạ nhiều tiền tố
+### 5.2. Mapping multiple prefixes
 
-Có thể khai báo nhiều map trong cùng một pathconvert:
+You can declare multiple map elements inside a single pathconvert:
 
 ~~~xml
 <pathconvert property="deployment.classpath" targetos="unix">
@@ -313,25 +313,25 @@ Có thể khai báo nhiều map trong cùng một pathconvert:
 </pathconvert>
 ~~~
 
-Mỗi map mô tả một cặp tiền tố nguồn và đích. Điều này hữu ích khi thư viện và lớp biên dịch nằm ở những thư mục khác nhau trong môi trường triển khai.
+Each map describes a source-and-target prefix pair. This is useful when libraries and compiled classes reside in different directories in the deployment environment.
 
-Nên khai báo ánh xạ cụ thể, dễ đọc và tránh các tiền tố chồng lấn khó dự đoán. Khi một đường dẫn không khớp với map nào, phần đường dẫn đó được chuyển đổi theo quy tắc định dạng chung.
+Declare specific, readable mappings and avoid overlapping prefixes that behave unpredictably. When a path does not match any map, that path is converted using the general formatting rules.
 
-### 5.3. map không di chuyển file
+### 5.3. map does not move files
 
-map chỉ thay đổi chuỗi đường dẫn được tạo ra. Nó không tạo thư mục đích, không sao chép JAR và không kiểm tra rằng file đích có tồn tại.
+map only alters the generated path string. It does not create target directories, copy JARs, or verify that target files exist.
 
-Nếu cần triển khai thư viện, hãy dùng task thao tác file như copy hoặc các task triển khai phù hợp. pathconvert chỉ giúp tạo biểu diễn đường dẫn theo quy ước mà bước tiếp theo cần.
+If you need to deploy libraries, use file manipulation tasks such as copy or appropriate deployment tasks. pathconvert only helps produce the path representation expected by the next step.
 
-## 6. setonempty và preserveduplicates
+## 6. setonempty and preserveduplicates
 
-Hai thuộc tính này điều khiển cách pathconvert xử lý danh sách đầu vào đặc biệt.
+These two attributes control how pathconvert handles special input lists.
 
 ### 6.1. setonempty
 
-Nếu path không có phần tử nào, setonempty quyết định có tạo property kết quả hay không.
+If the path has no elements, setonempty decides whether to create the result property.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="optional.path"/>
@@ -343,15 +343,15 @@ Ví dụ:
 </pathconvert>
 ~~~
 
-Với setonempty="false", pathconvert không đặt property optional.classpath khi danh sách đầu vào rỗng. Điều này hữu ích khi sự vắng mặt của đường dẫn có ý nghĩa và task phía sau cần phân biệt property chưa được đặt với property chứa chuỗi rỗng.
+With setonempty="false", pathconvert does not set the optional.classpath property when the input list is empty. This is useful when the absence of paths is meaningful and downstream tasks need to distinguish an unset property from a property containing an empty string.
 
-Nếu muốn property được đặt ngay cả khi kết quả rỗng, dùng setonempty="true".
+If you want the property to be set even when the result is empty, use setonempty="true".
 
-Lưu ý rằng property Ant đã có sẵn trước đó không bị xóa chỉ vì pathconvert không đặt giá trị mới. Do nguyên tắc first definition wins, hãy dùng tên property riêng nếu cần kiểm soát trạng thái rõ ràng.
+Note that an existing Ant property is not unset simply because pathconvert does not assign a new value. Because of the first-definition-wins rule, use a distinct property name if you need explicit state control.
 
 ### 6.2. preserveduplicates
 
-Một path có thể chứa cùng một phần tử nhiều lần, chẳng hạn do hai nhóm thư viện cùng thêm một JAR. Thuộc tính preserveduplicates điều khiển việc giữ các phần tử lặp lại trong chuỗi kết quả.
+A path may contain the same element multiple times, for instance because two library groups both include a JAR. The preserveduplicates attribute controls whether repeated elements are kept in the resulting string.
 
 ~~~xml
 <path id="repeated.path">
@@ -367,15 +367,15 @@ Một path có thể chứa cùng một phần tử nhiều lần, chẳng hạn
 </pathconvert>
 ~~~
 
-Với preserveduplicates="false", các mục trùng lặp được loại khỏi kết quả chuyển đổi.
+With preserveduplicates="false", duplicate entries are removed from the converted result.
 
-Nếu cần giữ nguyên thứ tự và số lần xuất hiện của từng phần tử, dùng preserveduplicates="true".
+If you want to preserve the original order and occurrences of every element, use preserveduplicates="true".
 
-Không nên loại trùng một cách máy móc. Một số công cụ có quy tắc xử lý classpath riêng; trước khi loại phần tử lặp, hãy xác định liệu thứ tự và sự lặp lại có mang ý nghĩa với chương trình nhận chuỗi hay không.
+Do not deduplicate mechanically. Some tools have specific classpath handling rules; before removing repeated entries, determine whether ordering and repetition carry meaning for the receiving program.
 
-## 7. Ví dụ: tạo classpath dành cho Windows và Unix
+## 7. Example: generating classpaths for Windows and Unix
 
-Giả sử project có cấu trúc:
+Suppose a project has the following structure:
 
 ~~~text
 inventory-app/
@@ -388,7 +388,7 @@ inventory-app/
     └── logging.jar
 ~~~
 
-Khai báo path dùng chung:
+Declare a shared path:
 
 ~~~xml
 <path id="compile.path">
@@ -398,7 +398,7 @@ Khai báo path dùng chung:
 </path>
 ~~~
 
-Chuyển sang định dạng Unix:
+Convert to Unix format:
 
 ~~~xml
 <pathconvert
@@ -408,7 +408,7 @@ Chuyển sang định dạng Unix:
 </pathconvert>
 ~~~
 
-Chuyển sang định dạng Windows:
+Convert to Windows format:
 
 ~~~xml
 <pathconvert
@@ -418,7 +418,7 @@ Chuyển sang định dạng Windows:
 </pathconvert>
 ~~~
 
-Dùng hai property:
+Use the two properties:
 
 ~~~xml
 <target name="show-classpaths">
@@ -427,11 +427,11 @@ Dùng hai property:
 </target>
 ~~~
 
-Nếu cần chuyển tiếp chuỗi cho công cụ bên ngoài, có thể truyền property phù hợp vào thuộc tính của task đó. Ví dụ dùng echo chỉ để hiển thị chuỗi; trong build thực tế, hãy truyền property cho task nhận định dạng đường dẫn tương ứng.
+If you need to forward the string to an external tool, pass the appropriate property to that task's attribute. The example uses echo just to display the strings; in an actual build, pass the property to the task expecting that path format.
 
-### 7.1. Tạo cả hai chuỗi trong một lần build
+### 7.1. Generating both strings in a single build
 
-Bạn có thể khai báo hai lần pathconvert từ cùng một path:
+You can declare two pathconvert invocations from the same path:
 
 ~~~xml
 <pathconvert property="classpath.unix" targetos="unix">
@@ -443,11 +443,11 @@ Bạn có thể khai báo hai lần pathconvert từ cùng một path:
 </pathconvert>
 ~~~
 
-Hai lần chuyển đổi dùng chung cấu trúc dữ liệu nhưng lưu kết quả vào hai property khác nhau. Điều này hữu ích khi build tạo script hoặc file cấu hình cho nhiều nền tảng.
+Both conversions share the same data structure while saving their results into two different properties. This is helpful when a build generates scripts or configuration files for multiple platforms.
 
-### 7.2. Dùng một định dạng tùy chỉnh
+### 7.2. Using a custom format
 
-Nếu công cụ đích yêu cầu dấu phân cách riêng, có thể đặt trực tiếp:
+If the target tool requires a custom separator, you can set it directly:
 
 ~~~xml
 <pathconvert
@@ -458,19 +458,19 @@ Nếu công cụ đích yêu cầu dấu phân cách riêng, có thể đặt tr
 </pathconvert>
 ~~~
 
-Chuỗi kết quả có hình thức:
+The resulting string looks like:
 
 ~~~text
 <path-1>/<folder>/<file.jar>|<path-2>/<folder>/<file.jar>
 ~~~
 
-Dấu | ở đây chỉ là ví dụ minh họa. Chỉ sử dụng dấu phân cách này nếu chương trình nhận chuỗi hiểu nó theo đúng quy ước.
+The | character here is only an illustrative example. Only use this separator if the receiving program understands it according to that exact convention.
 
-## 8. Kết hợp pathconvert với property và target
+## 8. Combining pathconvert with properties and targets
 
-pathconvert thường được đặt ở cấp project nếu kết quả cần dùng ở nhiều target. Nếu chỉ một target cần chuỗi chuyển đổi, có thể đặt task bên trong target đó.
+pathconvert is often placed at the project level if its result is needed across multiple targets. If only one target needs the converted string, you can place the task inside that target.
 
-### 8.1. Chuyển đổi một lần và tái sử dụng
+### 8.1. Converting once and reusing
 
 ~~~xml
 <project name="inventory-app" default="show-classpath" basedir=".">
@@ -498,11 +498,11 @@ pathconvert thường được đặt ở cấp project nếu kết quả cần 
 </project>
 ~~~
 
-Khi Ant nạp project, path và pathconvert ở cấp project được xử lý để tạo property. Các target có thể dùng property đó.
+When Ant loads the project, project-level path and pathconvert elements are processed to create the property. Targets can then use that property.
 
-### 8.2. Chuyển đổi bên trong target
+### 8.2. Converting inside a target
 
-Nếu chuỗi chỉ cần cho một bước, đặt pathconvert trong target:
+If the string is only needed for a single step, put pathconvert inside the target:
 
 ~~~xml
 <target name="prepare-external-command">
@@ -516,106 +516,105 @@ Nếu chuỗi chỉ cần cho một bước, đặt pathconvert trong target:
 </target>
 ~~~
 
-Cách này đặt thao tác chuyển đổi gần nơi sử dụng. Tuy nhiên, property Ant vẫn có tính bất biến: nếu property đã được đặt trước đó, lần chuyển đổi sau không thể ghi đè giá trị cũ theo cách thông thường. Hãy chọn tên property phù hợp với từng cấu hình.
+This keeps the conversion close to where it is used. However, Ant properties remain immutable: if the property was already set earlier, a subsequent conversion cannot overwrite the old value in the normal way. Choose property names suited to each configuration.
 
-## 9. Xử lý đường dẫn có khoảng trắng và ký tự đặc biệt
+## 9. Handling paths with spaces and special characters
 
-Một đường dẫn có thể chứa khoảng trắng:
+A path may contain spaces:
 
 ~~~text
 C:\Program Files\Inventory\lib\core.jar
 ~~~
 
-pathconvert tạo chuỗi đường dẫn, nhưng **không tự động trích dẫn từng phần tử** theo cú pháp của shell hoặc chương trình nhận chuỗi.
+pathconvert generates the path string, but **does not automatically quote individual elements** according to the syntax of a shell or receiving program.
 
-Nếu chuỗi kết quả được truyền vào command line, cần xử lý quoting theo quy tắc của shell hoặc task thực thi. Dấu nháy kép quanh toàn bộ classpath không phải lúc nào cũng tương đương với việc trích dẫn từng phần tử; điều đó phụ thuộc cú pháp của chương trình nhận.
+If the resulting string is passed to a command line, quoting must be handled according to the rules of the shell or executing task. Double quotes around the entire classpath are not always equivalent to quoting individual entries; that depends on the receiving program's syntax.
 
-Ví dụ một classpath Windows chứa hai đường dẫn có khoảng trắng:
+For example, a Windows classpath containing two paths with spaces:
 
 ~~~text
 C:\Program Files\Inventory\lib\core.jar;C:\Shared Libraries\logging.jar
 ~~~
 
-Dấu chấm phẩy phân tách hai phần tử classpath. Nếu tự nối và đặt dấu nháy sai vị trí, chương trình có thể hiểu cả chuỗi là một đường dẫn duy nhất hoặc tách sai đối số.
+The semicolon separates the two classpath elements. If you concatenate manually and misplace quotes, the program may treat the entire string as a single path or split arguments incorrectly.
 
-Nên để task nhận classpath xử lý cấu trúc path trực tiếp khi có thể. Chỉ chuyển thành chuỗi khi giao diện của chương trình hoặc file cấu hình thực sự yêu cầu chuỗi.
+Let tasks that accept classpaths handle path structures directly whenever possible. Only convert to a string when an external program interface or configuration file genuinely requires a string.
 
-## 10. Những giới hạn cần hiểu
+## 10. Limitations to understand
 
-### 10.1. pathconvert không xác minh file đích trên máy khác
+### 10.1. pathconvert does not verify target files on another machine
 
-Chọn targetos="unix" không chứng minh rằng đường dẫn tương ứng tồn tại trên máy Unix. Task tạo chuỗi theo quy tắc định dạng; build vẫn phải bảo đảm thư viện và thư mục có mặt ở môi trường đích.
+Choosing targetos="unix" does not prove that the corresponding paths exist on a Unix machine. The task formats a string according to formatting rules; the build must still ensure that libraries and directories are present in the target environment.
 
-### 10.2. Chuyển dấu phân cách không đồng nghĩa ánh xạ gốc đường dẫn
+### 10.2. Converting separators does not mean mapping path roots
 
-Đổi dirsep từ dấu gạch chéo ngược sang dấu gạch chéo xuôi chỉ điều chỉnh ký tự phân cách thư mục. Nếu đường dẫn bắt đầu bằng một ổ đĩa Windows nhưng môi trường đích dùng cây thư mục Unix khác, bạn cần map hoặc một cấu hình đường dẫn đích thích hợp.
+Changing dirsep from backslash to forward slash only adjusts the directory separator character. If a path starts with a Windows drive letter while the target environment uses a different Unix directory tree, you need map or an appropriate target path configuration.
 
-### 10.3. Path separator khác directory separator
+### 10.3. Path separator differs from directory separator
 
-Ví dụ:
+Example:
 
 ~~~text
 lib/core.jar;lib/logging.jar
 ~~~
 
-Dấu chấm phẩy phân tách hai phần tử path trên Windows. Dấu gạch chéo ngược hoặc dấu gạch chéo xuôi phân tách các thư mục bên trong từng phần tử.
+The semicolon separates two path elements on Windows. Backslashes or forward slashes separate directories inside each element.
 
-Nếu đặt nhầm pathsep thành dấu gạch chéo, danh sách thư viện có thể trở thành một chuỗi không còn phân tách được thành các mục.
+If you mistakenly set pathsep to a slash, the library list can turn into a string that can no longer be split into entries.
 
-### 10.4. Property kết quả không tự cập nhật
+### 10.4. Result properties do not update automatically
 
-Nếu property đích đã được đặt, một lần pathconvert sau đó không thay thế giá trị cũ theo cơ chế property thông thường. Hãy dùng tên property khác nhau cho các kết quả như classpath.unix và classpath.windows.
+If the target property is already set, a subsequent pathconvert does not replace the old value under standard property behavior. Use distinct property names for outputs such as classpath.unix and classpath.windows.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-### 11.1. Nghĩ pathconvert chỉ đổi dấu gạch chéo
+### 11.1. Thinking pathconvert only flips slashes
 
-Task còn nối các phần tử path thành một chuỗi, chọn path separator, xử lý phần tử trùng lặp và có thể ánh xạ tiền tố đường dẫn.
+The task also joins path elements into one string, selects the path separator, handles duplicate elements, and can map path prefixes.
 
-### 11.2. Dùng pathsep thay cho dirsep
+### 11.2. Using pathsep instead of dirsep
 
-pathsep phân tách các phần tử độc lập. dirsep phân tách các cấp thư mục bên trong một phần tử. Hai thuộc tính không thay thế cho nhau.
+pathsep separates independent elements. dirsep separates directory levels within one element. The two attributes are not interchangeable.
 
-### 11.3. Nghĩ targetos thay đổi máy chạy Ant
+### 11.3. Thinking targetos changes the machine running Ant
 
-targetos chỉ chọn định dạng chuỗi đầu ra. Nó không thay đổi hệ điều hành, không di chuyển file và không chuyển đổi môi trường thực thi.
+targetos only selects the output string formatting. It does not change the operating system, move files, or switch execution environments.
 
-### 11.4. Nghĩ map sao chép thư mục
+### 11.4. Thinking map copies directories
 
-map chỉ ánh xạ tiền tố trong chuỗi đường dẫn. Muốn sao chép file, cần dùng task như copy.
+map only maps prefixes in the path string. To copy files, you need a task such as copy.
 
-### 11.5. Nghĩ pathconvert kiểm tra thư viện có tồn tại
+### 11.5. Thinking pathconvert checks whether libraries exist
 
-pathconvert chuyển đổi cấu trúc đường dẫn đã cung cấp. Nếu cần kiểm tra file tồn tại, hãy dùng điều kiện hoặc task phù hợp như available trước khi sử dụng đường dẫn.
+pathconvert converts the provided path structure. If you need to verify file existence, use an appropriate condition or task such as available before using the path.
 
-### 11.6. Tự nối classpath bằng chuỗi
+### 11.6. Concatenating classpaths as strings manually
 
-Tự nối bằng dấu hai chấm hoặc dấu chấm phẩy dễ tạo kết quả sai khi chạy trên nền tảng khác. Nên khai báo path bằng các phần tử Ant rồi dùng pathconvert khi thật sự cần chuỗi.
+Manually joining with colons or semicolons easily produces incorrect output when running on another platform. Declare paths using Ant elements and use pathconvert when a string is truly needed.
 
-## 12. Quy trình chọn cấu hình pathconvert
+## 12. Process for choosing pathconvert configuration
 
-Khi chuyển một path thành chuỗi, hãy quyết định lần lượt:
+When converting a path to a string, decide in order:
 
-1. Xác định cấu trúc path đầu vào và các phần tử cần đưa vào kết quả.
-2. Xác định hệ điều hành mà chương trình nhận chuỗi sẽ sử dụng.
-3. Chọn targetos nếu muốn dùng bộ dấu phân cách chuẩn của hệ điều hành đó.
-4. Đặt pathsep hoặc dirsep riêng nếu giao diện chương trình yêu cầu quy ước khác.
-5. Dùng map khi cần đổi tiền tố thư mục gốc.
-6. Quyết định có giữ phần tử trùng lặp bằng preserveduplicates hay không.
-7. Quyết định có đặt property khi path rỗng bằng setonempty hay không.
-8. Lưu kết quả vào một property riêng và truyền nó cho đúng task hoặc chương trình nhận.
+1. Identify the input path structure and the elements to include in the result.
+2. Identify the operating system that the receiving program will use.
+3. Choose targetos if you want to use that operating system's standard separator set.
+4. Set pathsep or dirsep explicitly if the program interface requires a different convention.
+5. Use map when you need to change a root directory prefix.
+6. Decide whether to keep duplicate elements using preserveduplicates.
+7. Decide whether to set the property when the path is empty using setonempty.
+8. Save the result into a dedicated property and pass it to the appropriate receiving task or program.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **pathconvert** chuyển cấu trúc đường dẫn của Ant thành một chuỗi văn bản.
-- **targetos** chọn định dạng theo hệ điều hành đích, thường là Windows hoặc Unix.
-- **pathsep** phân tách các phần tử trong danh sách đường dẫn.
-- **dirsep** phân tách các cấp thư mục bên trong từng đường dẫn.
-- **map** thay thế một tiền tố đường dẫn bằng tiền tố khác trong chuỗi kết quả.
-- **setonempty** điều khiển việc đặt property khi đầu vào rỗng.
-- **preserveduplicates** điều khiển việc giữ hay loại bỏ các phần tử lặp.
-- pathconvert chỉ định dạng đường dẫn; nó không sao chép file, triển khai thư viện hay xác minh máy đích có các đường dẫn đó.
-- Khi có thể, hãy giữ cấu trúc path để task Ant sử dụng trực tiếp; chỉ chuyển sang chuỗi khi một giao diện bên ngoài yêu cầu.
+- **pathconvert** converts an Ant path structure into a text string.
+- **targetos** selects formatting for a target operating system, usually Windows or Unix.
+- **pathsep** separates elements in a path list.
+- **dirsep** separates directory levels within each path.
+- **map** replaces one path prefix with another in the resulting string.
+- **setonempty** controls whether the property is set when the input is empty.
+- **preserveduplicates** controls whether repeated elements are kept or removed.
+- pathconvert only formats paths; it does not copy files, deploy libraries, or verify that the target machine has those paths.
+- Whenever possible, keep the path structure for Ant tasks to use directly; convert to a string only when an external interface requires it.
 
-Khi phân biệt đúng path separator và directory separator, đồng thời biết cách dùng targetos, pathsep, dirsep và map, bạn có thể tạo chuỗi classpath hoặc danh sách đường dẫn nhất quán cho nhiều hệ điều hành mà không phải tự nối chuỗi theo từng nền tảng.
-
+When you properly distinguish between the path separator and directory separator, and know how to use targetos, pathsep, dirsep, and map, you can produce consistent classpath strings or path lists for multiple operating systems without manually concatenating strings per platform.

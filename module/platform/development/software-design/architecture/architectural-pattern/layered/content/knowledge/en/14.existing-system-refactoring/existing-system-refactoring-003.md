@@ -1,14 +1,14 @@
-# Tách nghiệp vụ khỏi controller lớn bằng ca sử dụng có hợp đồng rõ ràng
+# Extracting Business Logic from Fat Controllers Using Use Cases with Clear Contracts
 
-> Chương: **Cải tiến hệ thống hiện có**
+> Chapter: **Existing System Refactoring**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chúng ta học cách tổ chức phần mềm theo kiến trúc phân tầng. Khi một ứng dụng đã phát triển lâu, controller thường dần nhận thêm nhiều trách nhiệm: đọc request, kiểm tra dữ liệu, truy vấn repository, quyết định quy tắc nghiệp vụ, điều phối giao dịch, gọi dịch vụ ngoài và tạo response. Bài này trình bày cách tách phần nghiệp vụ và điều phối đó thành các ca sử dụng có hợp đồng rõ ràng, từng bước và có thể kiểm chứng mà không làm thay đổi hành vi API ngoài ý muốn.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, we learn how to organize software using layered architecture. When an application has grown over time, controllers often accumulate extra responsibilities: reading requests, validating data, querying repositories, deciding business rules, coordinating transactions, calling external services, and building responses. This lesson explains how to extract that business logic and orchestration into use cases with clear contracts, step by step and verifiably, without unintentionally changing API behavior.
 
-Mục tiêu của refactoring không phải là tạo thật nhiều class. Mục tiêu là để controller chịu trách nhiệm giao tiếp HTTP, Application biểu diễn và điều phối mục tiêu của người dùng, còn Domain giữ các quy tắc nghiệp vụ. Mỗi ranh giới cần có hợp đồng dễ hiểu về dữ liệu đầu vào, kết quả và lỗi có thể xảy ra.
+The goal of refactoring is not to create as many classes as possible. The goal is for controllers to handle HTTP communication, Application to represent and orchestrate user goals, and Domain to hold business rules. Every boundary needs an understandable contract covering input data, outcomes, and possible errors.
 
-## 1. Dấu hiệu controller đang gánh quá nhiều trách nhiệm
+## 1. Signs a controller is taking on too many responsibilities
 
-Hãy xem một controller tạo đơn hàng trong hệ thống cũ:
+Consider an order creation controller in a legacy system:
 
 ```java
 @RestController
@@ -59,45 +59,45 @@ public class OrderController {
 }
 ```
 
-Đây là ví dụ minh họa một controller đã phình to. Các dấu hiệu đáng chú ý:
+This illustrates a bloated controller. Notable signs include:
 
-- Controller cần biết nhiều repository và client kỹ thuật.
-- Điều kiện nghiệp vụ như sản phẩm có được bán hay khách hàng có được đặt hàng được viết trực tiếp trong method HTTP.
-- Việc tính tiền và tạo đơn nằm cạnh logic tạo response.
-- Khó kiểm thử quy trình mà không dựng MVC hoặc mock nhiều dependency.
-- Nếu thêm một điểm vào khác như message consumer hoặc batch job, logic có nguy cơ bị sao chép.
-- Thay đổi response hoặc URL có thể vô tình làm thay đổi code nghiệp vụ vốn không liên quan.
+- The controller needs to know multiple repositories and technical clients.
+- Business conditions such as whether a product is sellable or whether a customer may place an order are written directly inside the HTTP method.
+- Price calculation and order creation sit right next to response construction logic.
+- It is hard to test the workflow without standing up MVC or mocking many dependencies.
+- If another entry point is added, such as a message consumer or batch job, the logic risks being duplicated.
+- Changing the response or URL could accidentally affect unrelated business code.
 
-Không phải controller nào có vài dòng điều kiện cũng cần refactor. Vấn đề xuất hiện khi controller có nhiều lý do thay đổi, chứa quy tắc được dùng lại hoặc khó kiểm thử độc lập.
+Not every controller with a few conditional lines needs refactoring. The issue arises when a controller has multiple reasons to change, contains reusable rules, or is difficult to test in isolation.
 
-## 2. Ca sử dụng là ranh giới theo mục tiêu nghiệp vụ
+## 2. A use case as a boundary around a business goal
 
-**Ca sử dụng (use case)** mô tả một mục tiêu mà người dùng hoặc một hệ thống khác muốn đạt được, chẳng hạn tạo đơn hàng, hủy đơn, đăng ký tài khoản hoặc hoàn tiền. Một ca sử dụng xác định dữ liệu cần thiết, các bước phối hợp, kết quả và những trường hợp không thể hoàn tất.
+A **use case** describes a goal that a user or another system wants to achieve, such as creating an order, cancelling an order, registering an account, or issuing a refund. A use case defines the required data, coordination steps, outcomes, and cases where it cannot complete.
 
-Trong kiến trúc phân tầng:
+In layered architecture:
 
-- **Presentation** nhận giao tiếp HTTP, kiểm tra cấu trúc request, chuyển đổi dữ liệu và biểu diễn response.
-- **Application** cung cấp ca sử dụng, tải dữ liệu cần thiết, điều phối các hành vi, xác định ranh giới giao dịch và trả kết quả.
-- **Domain** bảo vệ quy tắc, trạng thái hợp lệ và bất biến nghiệp vụ.
-- **Infrastructure** hiện thực việc truy cập database, thanh toán, gửi message hoặc tích hợp hệ thống ngoài.
+- **Presentation** handles HTTP communication, validates request structure, transforms data, and renders responses.
+- **Application** provides use cases, loads required data, orchestrates behaviors, defines transaction boundaries, and returns results.
+- **Domain** protects rules, valid states, and business invariants.
+- **Infrastructure** implements database access, payments, messaging, or external system integrations.
 
-Một controller có thể gọi một hoặc nhiều ca sử dụng tùy endpoint. Một ca sử dụng cũng có thể được gọi từ REST controller, message consumer hoặc tác vụ nền. Vì vậy, hợp đồng ca sử dụng nên diễn đạt mục tiêu nghiệp vụ, không gắn với giao thức HTTP.
+A controller may invoke one or more use cases depending on the endpoint. A single use case can also be called from a REST controller, message consumer, or background task. Therefore, the use case contract should express the business goal rather than coupling to the HTTP protocol.
 
-## 3. Xác định hợp đồng của ca sử dụng
+## 3. Defining the use case contract
 
-Trước khi chuyển code, hãy viết rõ ca sử dụng cần gì và cung cấp điều gì. Với `CreateOrder`, một hợp đồng có thể gồm:
+Before moving code, write down what the use case needs and what it provides. For `CreateOrder`, a contract might consist of:
 
-| Thành phần | Nội dung |
+| Element | Content |
 |---|---|
-| Mục tiêu | Tạo một đơn hàng cho khách hàng hiện tại |
-| Đầu vào | Mã khách hàng, mã sản phẩm, số lượng, địa chỉ giao hàng |
-| Kết quả thành công | Mã đơn hàng, tổng tiền, trạng thái ban đầu |
-| Điều kiện từ chối | Không tìm thấy khách hàng/sản phẩm, sản phẩm ngừng bán, khách hàng bị chặn, số lượng không hợp lệ |
-| Tác động | Tạo đơn hàng; các thao tác liên quan được thực hiện theo chính sách giao dịch đã chọn |
+| Goal | Create an order for the current customer |
+| Input | Customer ID, product ID, quantity, shipping address |
+| Success outcome | Order ID, total amount, initial status |
+| Rejection conditions | Customer/product not found, product discontinued, customer blocked, invalid quantity |
+| Effects | Create the order; related operations run under the chosen transaction policy |
 
-Hợp đồng cần đủ rõ để bên gọi không phải biết cách thực hiện bên trong. Không đưa `HttpServletRequest`, `ResponseEntity`, `@RequestBody`, JPA entity hoặc response riêng của SDK vào API Application. Những kiểu này thuộc Presentation hoặc Infrastructure.
+The contract must be clear enough that callers do not need to know internal implementation details. Do not put `HttpServletRequest`, `ResponseEntity`, `@RequestBody`, JPA entities, or SDK-specific responses into the Application API. Those types belong to Presentation or Infrastructure.
 
-Ví dụ command và result độc lập với HTTP:
+Example of HTTP-independent command and result:
 
 ```java
 public record CreateOrderCommand(
@@ -114,13 +114,13 @@ public record CreateOrderResult(
 ) {}
 ```
 
-Command là dữ liệu mà ca sử dụng cần để thực hiện mục tiêu. Result là dữ liệu mà bên gọi cần sau khi ca sử dụng hoàn tất. Chúng không nhất thiết phải sao chép toàn bộ request/response DTO. Chỉ đưa vào hợp đồng những trường có ý nghĩa với ca sử dụng.
+The command is the data the use case needs to fulfill its goal. The result is the data the caller needs after the use case finishes. They do not need to mirror every field of request/response DTOs. Include only fields meaningful to the use case.
 
-Một hợp đồng tốt cũng mô tả các lỗi có thể xảy ra. Có thể dùng exception ứng dụng/domain có kiểu rõ ràng hoặc một kiểu kết quả phân biệt thành công và thất bại. Điều quan trọng là bên gọi biết các trường hợp cần xử lý, còn Application không phụ thuộc exception của servlet, Jackson hoặc JDBC driver.
+A good contract also describes potential failures. You can use typed application/domain exceptions or a result type that distinguishes success from failure. What matters is that callers know which cases to handle, while Application does not depend on servlet, Jackson, or JDBC driver exceptions.
 
-## 4. Tạo API Application cho ca sử dụng
+## 4. Creating an Application API for the use case
 
-Một interface giúp công bố ranh giới mà Presentation cần sử dụng:
+An interface publishes the boundary that Presentation needs to use:
 
 ```java
 public interface CreateOrderUseCase {
@@ -128,9 +128,9 @@ public interface CreateOrderUseCase {
 }
 ```
 
-Interface này có thể đặt trong package API của Application. Tên method `execute` là quy ước thường gặp; dự án cũng có thể chọn tên cụ thể hơn như `createOrder`. Tên nên làm rõ mục tiêu và tránh tạo một API tổng quát khó hiểu.
+This interface can live in an Application API package. Naming the method `execute` is a common convention; a project can also pick a more specific name such as `createOrder`. Names should clarify intent and avoid creating an unclear generic API.
 
-Implementation thực hiện việc điều phối:
+The implementation performs orchestration:
 
 ```java
 @Service
@@ -169,11 +169,11 @@ public class CreateOrderService implements CreateOrderUseCase {
 }
 ```
 
-Ví dụ tập trung vào việc tải dữ liệu, gọi hành vi Domain, lưu kết quả và trả result. Các repository ở đây là hợp đồng mà Application sử dụng; adapter persistence hiện thực chúng bằng JPA hoặc công nghệ khác. Nếu entity đang được quản lý trong persistence context, dirty checking có thể đồng bộ thay đổi khi flush; lời gọi `save` được giữ trong ví dụ để làm rõ yêu cầu lưu của ca sử dụng.
+This example focuses on loading data, invoking Domain behavior, saving the outcome, and returning the result. The repositories here are contracts used by Application; persistence adapters implement them using JPA or another technology. If entities are managed inside a persistence context, dirty checking may synchronize changes on flush; the `save` call is kept in the example to make the use case's persistence requirement explicit.
 
-## 5. Đưa quyết định nghiệp vụ về Domain
+## 5. Moving business decisions to Domain
 
-Application service nên điều phối trình tự, không trở thành nơi chứa tất cả điều kiện. Các quy tắc thuộc về trạng thái và hành vi của đơn hàng nên được bảo vệ bởi mô hình Domain:
+Application services should coordinate the sequence, not become a dumping ground for every conditional check. Rules governing order state and behavior should be protected by the Domain model:
 
 ```java
 public class Order {
@@ -217,13 +217,13 @@ public class Order {
 }
 ```
 
-Đoạn mã là minh họa và lược bỏ một số chi tiết như `ShippingAddress` value object, constructor persistence và getter. Quy tắc được đặt tại nơi có thể bảo vệ bất biến của đơn hàng. Nếu chính sách liên quan nhiều aggregate hoặc không thuộc riêng entity nào, có thể dùng domain service hoặc policy phù hợp.
+This snippet is illustrative and omits details such as a `ShippingAddress` value object, persistence constructors, and getters. Rules are placed where order invariants can be enforced. If a policy spans multiple aggregates or does not naturally belong to a single entity, an appropriate domain service or policy can be used.
 
-Không cần chuyển mọi phép kiểm tra vào Domain. Kiểm tra JSON có đúng cấu trúc, trường có bị thiếu hoặc chuỗi có vượt giới hạn của request là trách nhiệm của Presentation. Application có thể kiểm tra điều kiện điều phối như tìm thấy dữ liệu cần thiết. Domain chịu trách nhiệm cho quyết định nghiệp vụ và trạng thái hợp lệ.
+You do not need to move every validation into Domain. Checking whether JSON is well-formed, whether fields are missing, or whether strings exceed request limits is Presentation's responsibility. Application can check orchestration conditions such as whether required data exists. Domain is responsible for business decisions and valid states.
 
-## 6. Giữ controller tập trung vào HTTP
+## 6. Keeping the controller focused on HTTP
 
-Sau khi có use case, controller chỉ chuyển đổi hợp đồng HTTP sang hợp đồng Application và ngược lại:
+Once the use case exists, the controller only converts between the HTTP contract and the Application contract:
 
 ```java
 public record CreateOrderRequest(
@@ -264,77 +264,77 @@ public class OrderController {
 }
 ```
 
-`CreateOrderRequest` và `OrderResponse` thuộc Presentation; `CreateOrderCommand` và `CreateOrderResult` thuộc hợp đồng Application. Danh tính khách hàng được lấy từ principal đã xác thực, không mặc định tin `customerId` do client tự gửi. Tùy ứng dụng, việc xác thực quyền có thể nằm trong security layer, Application policy hoặc cả hai ở các mục đích khác nhau.
+`CreateOrderRequest` and `OrderResponse` belong to Presentation; `CreateOrderCommand` and `CreateOrderResult` belong to the Application contract. Customer identity is obtained from the authenticated principal rather than blindly trusting a `customerId` supplied by the client. Depending on the application, authorization checks may reside in the security layer, an Application policy, or both for different purposes.
 
-Controller vẫn có trách nhiệm HTTP như route, method, status code, header, validation request và response mapping. “Controller mỏng” không có nghĩa controller không còn logic nào; nó có nghĩa controller không chứa quy trình nghiệp vụ và không trực tiếp thao tác với repository hay SDK chỉ để hoàn thành ca sử dụng.
+The controller still owns HTTP responsibilities such as routes, methods, status codes, headers, request validation, and response mapping. A "thin controller" does not mean a controller with zero logic; it means the controller contains no business workflow and does not directly manipulate repositories or SDKs just to complete a use case.
 
-Ví dụ cũ trả `200 OK` sau khi tạo đơn, vì vậy ví dụ sau refactor cũng giữ `200 OK`. Nếu hệ thống muốn chuyển sang `201 Created` và thêm `Location`, đó là một thay đổi hợp đồng API riêng, cần được đánh giá và triển khai có chủ đích. Tương tự, các exception Domain cần được ánh xạ về status/error body cũ bằng handler ở Presentation để client không nhận thay đổi ngoài ý muốn.
+The legacy example returned `200 OK` after creating an order, so the refactored example also keeps `200 OK`. If the system wants to switch to `201 Created` and add a `Location` header, that is a separate API contract change that must be evaluated and rolled out intentionally. Likewise, Domain exceptions must be mapped to the old status/error bodies using a Presentation handler so clients do not receive unexpected changes.
 
-## 7. Bảo toàn hợp đồng API trong lúc refactor
+## 7. Preserving the API contract during refactoring
 
-Khi tách một controller đang chạy trong production, thay đổi cấu trúc bên trong không nên tự động làm thay đổi cách client sử dụng API. Trước khi refactor, ghi nhận các hành vi hiện tại:
+When splitting a controller running in production, internal structural changes should not automatically change how clients use the API. Before refactoring, record the existing behaviors:
 
-- HTTP method, URL, path/query parameter và header được yêu cầu.
-- Các trường JSON bắt buộc, tùy chọn, giá trị mặc định và quy tắc validation.
-- Status code và response body khi thành công.
-- Status code, error code và body khi lỗi.
-- Authentication, authorization và danh tính người dùng được xác định thế nào.
-- Transaction boundary, side effect, thứ tự gọi dịch vụ ngoài và hành vi khi lỗi.
+- HTTP method, URL, and required path/query parameters and headers.
+- Required/optional JSON fields, default values, and validation rules.
+- Status code and response body on success.
+- Status code, error code, and body on error.
+- How authentication, authorization, and user identity are determined.
+- Transaction boundaries, side effects, external service call ordering, and error behavior.
 
-Ví dụ, nếu API cũ trả `200 OK` sau khi tạo đơn, không tự ý đổi thành `201 Created` trong cùng lần refactor chỉ vì đó là lựa chọn REST phổ biến. Nếu muốn sửa hợp đồng, hãy xem đó là thay đổi API riêng, có kế hoạch tương thích và cập nhật client.
+For example, if the old API returns `200 OK` after creating an order, do not unilaterally change it to `201 Created` in the same refactoring simply because it is a common REST convention. If you want to change the contract, treat it as a separate API change with a compatibility and client migration plan.
 
-Tương tự, đừng vô tình thay đổi cách xử lý null, rounding tiền, thứ tự side effect hoặc loại exception. Một refactoring an toàn thường giữ nguyên hành vi quan sát được trong khi thay đổi vị trí và cấu trúc code.
+Similarly, do not accidentally change null handling, currency rounding, side-effect ordering, or exception types. A safe refactoring preserves observable behavior while changing code placement and structure.
 
-## 8. Chiến lược refactor từng bước
+## 8. Step-by-step refactoring strategy
 
-Không cần viết lại toàn bộ module trong một lần. Có thể thực hiện theo trình tự:
+You do not need to rewrite the entire module in one go. You can proceed in sequence:
 
-### Bước 1: Lập bản đồ method hiện tại
+### Step 1: Map the current method
 
-Liệt kê các trách nhiệm trong controller: HTTP binding, validation, xác thực, truy vấn, quyết định nghiệp vụ, ghi dữ liệu, gọi dịch vụ ngoài, mapping response và xử lý lỗi. Xác định phần nào thuộc một mục tiêu người dùng cụ thể.
+List the responsibilities in the controller: HTTP binding, validation, authentication, queries, business decisions, data writes, external service calls, response mapping, and error handling. Identify which parts serve a specific user goal.
 
-### Bước 2: Tạo characterization test
+### Step 2: Create characterization tests
 
-Trước khi di chuyển code, viết test mô tả hành vi đang tồn tại: request hợp lệ, request không hợp lệ, các nhánh lỗi quan trọng, response status/body và side effect cần có. Những test này giúp phát hiện thay đổi ngoài ý muốn khi cấu trúc được thay đổi.
+Before moving code, write tests describing existing behavior: valid requests, invalid requests, important error branches, response status/body, and expected side effects. These tests help detect unintended changes while structure is altered.
 
-Nếu controller hiện tại khó test, có thể bắt đầu bằng test tích hợp qua MockMvc hoặc test ở cấp hiện đang khả thi. Mục tiêu là ghi lại hành vi quan sát được trước khi tách, không cần chờ có bộ test hoàn hảo.
+If the current controller is hard to test, start with integration tests via `MockMvc` or tests at whatever level is currently feasible. The goal is to record observable behavior before splitting—not to wait for a perfect test suite.
 
-### Bước 3: Trích xuất một method theo mục tiêu
+### Step 3: Extract a goal-oriented method
 
-Tìm một nhóm thao tác cùng phục vụ một mục tiêu, ví dụ tạo đơn. Đặt chúng vào method riêng với tên thể hiện ca sử dụng. Bước này có thể vẫn nằm trong controller ban đầu, giúp tách logic trước khi thay đổi nhiều class.
+Find a group of operations serving a single goal, such as creating an order. Place them in a separate method named after the use case. This step can stay inside the original controller at first, helping isolate logic before touching multiple classes.
 
-### Bước 4: Di chuyển method sang Application service
+### Step 4: Move the method to an Application service
 
-Tạo `CreateOrderService`, chuyển phần điều phối và dependency cần thiết sang class mới. Dùng constructor injection. Controller gọi service thay vì tự truy cập repository. Giữ nguyên thứ tự thao tác, điều kiện và kết quả.
+Create `CreateOrderService`, moving the orchestration and required dependencies into the new class. Use constructor injection. Have the controller call the service instead of accessing repositories directly. Preserve the exact operation order, conditions, and outcomes.
 
-### Bước 5: Xác định command/result và công bố hợp đồng
+### Step 5: Define command/result and publish the contract
 
-Tách request/response HTTP khỏi kiểu dữ liệu Application. Tạo command/result chỉ chứa dữ liệu ca sử dụng cần. Nếu đây là ranh giới được nhiều adapter sử dụng hoặc cần thay implementation, công bố interface use case rõ ràng.
+Separate HTTP request/response types from Application data types. Create a command and result containing only the data the use case needs. If this boundary is used by multiple adapters or needs interchangeable implementations, publish a clear use case interface.
 
-### Bước 6: Chuyển quy tắc nghiệp vụ về Domain
+### Step 6: Move business rules to Domain
 
-Tách các quyết định về trạng thái, giới hạn, tính tiền hoặc điều kiện chuyển trạng thái khỏi controller/Application service và đặt chúng trong entity, value object, domain service hoặc policy thích hợp. Làm từng quy tắc và bổ sung test Domain.
+Extract decisions about status, limits, pricing, or state transition conditions from the controller/Application service and place them in the appropriate entity, value object, domain service, or policy. Do this one rule at a time and add Domain tests.
 
-### Bước 7: Kiểm tra lại transaction và side effect
+### Step 7: Re-verify transactions and side effects
 
-Đặt transaction ở ranh giới ca sử dụng nếu các thao tác database cần cùng commit/rollback. Kiểm tra propagation, rollback rule, lời gọi dịch vụ ngoài và event. Việc chuyển method từ controller sang service có thể thay đổi thời điểm Spring proxy áp dụng `@Transactional`; cần xác minh thay vì chỉ di chuyển annotation theo vị trí.
+Place the transaction at the use case boundary if database operations must commit/rollback together. Check propagation, rollback rules, external service calls, and events. Moving a method from a controller to a service can change when Spring proxies apply `@Transactional`; verify this instead of merely moving the annotation across files.
 
-### Bước 8: Chạy test và loại bỏ code cũ
+### Step 8: Run tests and remove legacy code
 
-Chạy lại characterization test, controller test, Application test và Domain test. Khi kết quả tương đương, xóa dependency repository hoặc client không còn cần trong controller. Không giữ một bản logic cũ song song với service mới vì hai nơi có thể lệch nhau theo thời gian.
+Re-run characterization tests, controller tests, Application tests, and Domain tests. Once results match, remove repository or client dependencies no longer needed in the controller. Do not keep a duplicate copy of the old logic alongside the new service, as the two can drift apart over time.
 
-## 9. Ví dụ trước và sau khi tách
+## 9. Before-and-after extraction example
 
-| Trước refactor | Sau refactor |
+| Before refactoring | After refactoring |
 |---|---|
-| Controller gọi nhiều repository | Controller gọi `CreateOrderUseCase` |
-| Controller tự kiểm tra sản phẩm có được bán | `Order.create(...)` bảo vệ quy tắc này |
-| Controller tính tiền và tạo entity | Domain tạo đơn và xác định tổng tiền theo chính sách |
-| Controller quyết định các bước lưu | Application điều phối repository và giao dịch |
-| Controller tạo response từ entity persistence | Controller ánh xạ `CreateOrderResult` thành `OrderResponse` |
-| Khó gọi quy trình từ nguồn khác | REST, message consumer hoặc job có thể gọi cùng use case |
+| Controller calls multiple repositories | Controller calls `CreateOrderUseCase` |
+| Controller checks whether product is sellable | `Order.create(...)` enforces this rule |
+| Controller calculates total and constructs entity | Domain creates the order and determines total per policy |
+| Controller decides persistence steps | Application coordinates repositories and transactions |
+| Controller builds response from persistence entity | Controller maps `CreateOrderResult` to `OrderResponse` |
+| Hard to invoke workflow from other sources | REST, message consumers, or jobs can call the same use case |
 
-Luồng sau refactor:
+Post-refactoring flow:
 
 ```mermaid
 flowchart TD
@@ -351,85 +351,85 @@ flowchart TD
     B --> J[HTTP response]
 ```
 
-Sơ đồ thể hiện các trách nhiệm chính. Tùy cách triển khai, Application có thể tải dữ liệu trước khi gọi Domain rồi yêu cầu repository lưu kết quả. Adapter persistence hiện thực các hợp đồng truy cập dữ liệu; controller chỉ quan tâm đến API của ca sử dụng.
+The diagram shows the primary responsibilities. Depending on implementation, Application may load data before calling Domain and then instruct the repository to save the result. Persistence adapters implement data access contracts; the controller cares only about the use case API.
 
-## 10. Kiểm thử sau khi tách
+## 10. Testing after extraction
 
-Sau refactor, mỗi ranh giới có thể được kiểm thử theo mục tiêu riêng:
+After refactoring, each boundary can be tested for its own purpose:
 
-| Loại kiểm thử | Nội dung xác minh | Ví dụ |
+| Test type | What is verified | Example |
 |---|---|---|
-| Presentation/Web test | Request binding, validation, HTTP status, header và response mapping | MockMvc xác minh `POST /orders` trả response đúng |
-| Application unit test | Trình tự điều phối, repository được gọi, kết quả và lỗi được xử lý | Fake repository trả Product/Customer; kiểm tra Order được lưu |
-| Domain unit test | Bất biến và quy tắc nghiệp vụ | Không tạo đơn khi quantity không dương hoặc sản phẩm ngừng bán |
-| Persistence integration test | Mapping, truy vấn, transaction và constraint | Lưu và tải lại đơn bằng database kiểm thử |
-| Integration test chọn lọc | Các tầng phối hợp trong một luồng quan trọng | Tạo đơn qua HTTP và xác minh dữ liệu đã lưu |
+| Presentation/Web test | Request binding, validation, HTTP status, headers, and response mapping | `MockMvc` verifies `POST /orders` returns the right response |
+| Application unit test | Orchestration sequence, repository calls, result and error handling | Fake repositories return Product/Customer; check Order is saved |
+| Domain unit test | Invariants and business rules | Do not create order when quantity is non-positive or product is discontinued |
+| Persistence integration test | Mapping, queries, transactions, and constraints | Save and reload an order using a test database |
+| Selective integration test | Layers collaborating across a critical flow | Create an order via HTTP and verify persisted data |
 
-Ví dụ Application test có thể dùng fake repository để xác minh luồng mà không cần Spring context. Domain test không cần mock database nếu quy tắc đã được đặt trong đối tượng nghiệp vụ. Presentation test có thể mock use case để xác minh hợp đồng HTTP độc lập với logic bên trong.
+For example, Application tests can use fake repositories to verify the flow without a Spring context. Domain tests need no database mocks when rules reside in business objects. Presentation tests can mock the use case to verify the HTTP contract independently of internal logic.
 
-Đừng chỉ kiểm tra rằng controller đã gọi service. Cần xác minh dữ liệu command chính xác, kết quả được ánh xạ đúng và các nhánh lỗi quan trọng vẫn giữ hành vi cũ. Một refactor chỉ chuyển code sang class mới nhưng không làm rõ trách nhiệm hoặc không có test bảo vệ hành vi sẽ khó đánh giá an toàn.
+Do not merely assert that the controller called the service. Verify that command data is accurate, results map properly, and important error branches preserve old behavior. A refactoring that only moves code into a new class without clarifying responsibilities or adding behavioral protection is hard to evaluate as safe.
 
-## 11. Những điểm dễ sai khi di chuyển logic
+## 11. Common pitfalls when moving logic
 
-### Di chuyển cả request DTO vào Application
+### Moving the request DTO into Application
 
-Request DTO phản ánh hợp đồng HTTP và có thể chứa annotation hoặc kiểu riêng của giao thức. Application nên nhận command độc lập. Nếu dùng chung một class vì tiện, hãy cân nhắc mức phụ thuộc framework và khả năng thay đổi API.
+Request DTOs reflect HTTP contracts and may carry protocol-specific annotations or types. Application should accept an independent command. If sharing a single class for convenience, weigh framework coupling and API changeability.
 
-### Đưa mọi điều kiện vào Application service
+### Putting every conditional into the Application service
 
-Application có thể chứa điều kiện điều phối, nhưng không nên trở thành một controller thứ hai. Quy tắc về trạng thái và hành vi cần được bảo vệ ở Domain để các điểm gọi khác không phải lặp lại.
+Application can hold orchestration conditions, but it should not become a second controller. State and behavioral rules must be protected in Domain so other callers do not have to duplicate them.
 
-### Chuyển transaction mà không kiểm tra proxy
+### Moving transactions without checking proxies
 
-Spring thường áp dụng `@Transactional` thông qua proxy. Gọi method transactional từ một method khác trong cùng instance (self-invocation) không đi qua proxy mặc định. Khi tách class, kiểm tra bean được gọi qua proxy và transaction bắt đầu/kết thúc ở đúng phạm vi.
+Spring typically applies `@Transactional` through proxies. Calling a transactional method from another method on the same instance (self-invocation) bypasses the proxy by default. When splitting classes, check that beans are invoked through proxies and that transactions begin/end at the right scope.
 
-### Thay đổi thứ tự side effect
+### Changing the order of side effects
 
-Nếu code cũ lưu đơn rồi gọi thanh toán, việc đảo thứ tự có thể thay đổi trạng thái khi thanh toán lỗi. Nếu gửi email hoặc message trong transaction, cần hiểu rõ side effect có thể xảy ra trước hay sau commit. Không đổi thứ tự chỉ để code trông gọn hơn.
+If old code saved the order and then called payment, reversing the order can change state when payment fails. If emails or messages are sent inside a transaction, understand whether side effects occur before or after commit. Do not reorder calls merely to make code look neater.
 
-### Tạo một service tổng quát cho mọi thao tác
+### Creating one generic service for every operation
 
-Một `OrderService` có thể chứa hàng chục method không cùng mục tiêu và lại trở thành class lớn mới. Hãy tổ chức theo ca sử dụng hoặc nhóm trách nhiệm có liên quan, ví dụ `CreateOrderService`, `CancelOrderService`, `RefundOrderService`. Không cần một class riêng cho mọi method nhỏ nếu việc tách không tạo ra ranh giới có ý nghĩa.
+A single `OrderService` can accumulate dozens of unrelated methods and become a new bloated class. Organize by use case or related group of responsibilities—for example `CreateOrderService`, `CancelOrderService`, `RefundOrderService`. You do not need a separate class for every tiny method if splitting creates no meaningful boundary.
 
-### Giữ logic ở cả controller cũ và use case mới
+### Keeping logic in both the old controller and the new use case
 
-Nếu controller tiếp tục kiểm tra hoặc cập nhật dữ liệu trong khi service mới cũng làm điều đó, hai luồng có thể khác nhau. Sau khi chuyển và kiểm thử, xóa phần cũ và dependency không còn dùng.
+If the controller keeps validating or updating data while the new service also does so, the two flows can diverge. After migrating and testing, delete old logic and unused dependencies.
 
-## 12. Khi nào cần interface cho ca sử dụng?
+## 12. When is a use case interface needed?
 
-Một interface như `CreateOrderUseCase` giúp tách bên gọi khỏi implementation, hỗ trợ thay thế hoặc kiểm thử. Tuy nhiên, không phải mọi Application service đều bắt buộc phải có interface.
+An interface like `CreateOrderUseCase` decouples callers from implementations and supports substitution or testing. However, not every Application service strictly requires an interface.
 
-Interface có ích khi:
+An interface is useful when:
 
-- Nhiều adapter đầu vào cần gọi cùng một ca sử dụng.
-- Module Presentation cần phụ thuộc vào một hợp đồng ổn định của Application.
-- Cần thay implementation hoặc cấu hình implementation theo môi trường.
-- Muốn đặt quy tắc phụ thuộc rõ giữa module và dễ kiểm tra kiến trúc.
+- Multiple input adapters need to invoke the same use case.
+- The Presentation module needs to depend on a stable Application contract.
+- Implementations need to be swapped or configured per environment.
+- You want clear dependency rules between modules that are easy to verify architecturally.
 
-Nếu ứng dụng nhỏ, chỉ có một caller và interface không tạo ra ranh giới cần bảo vệ, một class service với method công khai rõ ràng có thể đủ. Dù có interface hay không, command/result, trách nhiệm và hành vi lỗi vẫn cần được định nghĩa rõ.
+If the application is small, has only one caller, and an interface creates no boundary worth protecting, a service class with a clear public method can suffice. Whether or not an interface exists, command/result types, responsibilities, and error behavior still need clear definitions.
 
-## 13. Checklist refactor một controller lớn
+## 13. Checklist for refactoring a fat controller
 
-Trước khi kết thúc, hãy kiểm tra:
+Before finishing, check:
 
-1. Đã ghi nhận hành vi API cũ bằng characterization test chưa?
-2. Mỗi nhóm logic đã gắn với một mục tiêu ca sử dụng rõ ràng chưa?
-3. Application contract có độc lập với HTTP, JPA và SDK không?
-4. Controller chỉ xử lý giao tiếp, validation đầu vào và mapping response chưa?
-5. Quy tắc nghiệp vụ có được bảo vệ ở Domain thay vì lặp trong nhiều caller không?
-6. Transaction boundary, rollback và thứ tự side effect có giữ đúng ý nghĩa không?
-7. Các lỗi cũ có được ánh xạ thành response tương thích không?
-8. Test Presentation, Application và Domain đã xác minh đúng ranh giới chưa?
-9. Dependency cũ và logic trùng trong controller đã được loại bỏ chưa?
-10. Refactor có thể được chia thành commit nhỏ, dễ review và dễ rollback không?
+1. Has legacy API behavior been recorded with characterization tests?
+2. Is each group of logic tied to a clear use case goal?
+3. Is the Application contract independent of HTTP, JPA, and SDKs?
+4. Does the controller handle only communication, input validation, and response mapping?
+5. Are business rules protected in Domain rather than duplicated across callers?
+6. Do transaction boundaries, rollbacks, and side-effect ordering preserve their intended semantics?
+7. Are legacy errors mapped to compatible responses?
+8. Do Presentation, Application, and Domain tests verify the right boundaries?
+9. Have old dependencies and duplicate logic in the controller been removed?
+10. Can the refactoring be split into small, easy-to-review, easy-to-rollback commits?
 
-Hãy chọn một ca sử dụng có phạm vi vừa phải để bắt đầu, giữ nguyên hợp đồng bên ngoài, di chuyển phần điều phối sang Application và đưa các quy tắc phù hợp về Domain. Sau mỗi bước, chạy các kiểm thử đặc trưng để biết hành vi nào đã được bảo toàn. Khi một ca sử dụng đã rõ ràng và ổn định, tiếp tục áp dụng cách làm tương tự cho các phần còn lại.
+Choose a moderately scoped use case to begin with, preserve the external contract, move orchestration to Application, and bring appropriate rules into Domain. After each step, run characterization tests to confirm which behaviors have been preserved. Once one use case is clear and stable, continue applying the same approach to the remaining parts.
 
-## Ghi nhớ
+## Key takeaways
 
-- Controller lớn thường là dấu hiệu nhiều lý do thay đổi đang bị trộn trong một nơi: HTTP, điều phối, nghiệp vụ và hạ tầng.
-- Ca sử dụng biểu diễn một mục tiêu nghiệp vụ với command, result và các trường hợp lỗi rõ ràng.
-- Presentation chuyển đổi giữa request/response HTTP và hợp đồng Application; Application điều phối; Domain bảo vệ quy tắc; Infrastructure thực hiện kỹ thuật.
-- Refactor an toàn bắt đầu bằng việc ghi nhận hành vi cũ, sau đó trích xuất từng ca sử dụng và kiểm thử lại hợp đồng.
-- Giữ nguyên status, payload, validation, authorization, transaction và thứ tự side effect trừ khi có thay đổi API/nghiệp vụ được chủ động thiết kế.
-- Interface use case hữu ích khi bảo vệ ranh giới; không cần tạo interface hoặc class mới một cách máy móc.
+- A fat controller is usually a sign that multiple reasons to change are mixed in one place: HTTP, orchestration, business logic, and infrastructure.
+- A use case represents a business goal with clear commands, results, and failure cases.
+- Presentation translates between HTTP requests/responses and Application contracts; Application orchestrates; Domain enforces rules; Infrastructure handles technical details.
+- Safe refactoring starts by recording legacy behavior, then extracting one use case at a time and re-testing the contract.
+- Preserve status codes, payloads, validation, authorization, transactions, and side-effect ordering unless an API/business change is deliberately designed.
+- Use case interfaces help protect boundaries; do not create interfaces or new classes mechanically.

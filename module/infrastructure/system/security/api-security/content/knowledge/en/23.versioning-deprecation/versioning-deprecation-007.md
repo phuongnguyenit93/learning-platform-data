@@ -1,255 +1,255 @@
-# Đo traffic trước khi tắt endpoint
+# Measuring Traffic Before Shutting Down Endpoints
 
-Một endpoint được đánh dấu `deprecated` hoặc có phiên bản thay thế không có nghĩa là client đã ngừng sử dụng nó. Ứng dụng mobile cũ có thể còn được cài trên thiết bị, một đối tác có thể chỉ gọi API vào cuối tháng, một job nội bộ có thể chạy mỗi quý, hoặc một client không có owner vẫn đang gửi request tới endpoint cũ. Nếu chỉ nhìn tổng số request trong vài ngày rồi tắt route, tổ chức có thể làm gián đoạn một nghiệp vụ quan trọng mà không biết trước.
+An endpoint marked `deprecated` or having a replacement version does not mean clients have stopped using it. Old mobile apps may still be installed on devices, a partner may call the API only at month-end, an internal job may run quarterly, or an unowned client may still be sending requests to the old endpoint. Checking only total requests over a few days before disabling a route can silently disrupt a critical business workflow.
 
-Trước khi tắt endpoint, cần đo traffic đủ lâu, xác định ai đang gọi, họ dùng endpoint cho mục đích gì, request còn tạo tác động nghiệp vụ hay không và các consumer đã chuyển sang phiên bản mới chưa. Việc đo phải bao phủ toàn bộ đường truy cập, phân biệt consumer thật với health check/retry/bot, đồng thời giữ dữ liệu quan sát đủ tin cậy để đưa ra quyết định go/no-go.
+Before shutting down an endpoint, measure traffic long enough to identify who is calling, what they use the endpoint for, whether requests still create business side effects, and whether consumers have moved to the new version. Measurement must cover every access path, distinguish real consumers from health checks/retries/bots, and maintain reliable observability data for a go/no-go decision.
 
-Trong API Security, đây là một phần của quản lý vòng đời API. Endpoint cũ vẫn phải được bảo vệ cho đến khi retire thực sự; traffic measurement giúp giảm nguy cơ tắt nhầm, phát hiện zombie API và tìm các consumer chưa được quản lý.
+In API Security, this is part of API lifecycle management. Old endpoints must remain protected until actual retirement; traffic measurement reduces accidental outages, uncovers zombie APIs, and identifies unmanaged consumers.
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Xác định phạm vi telemetry cần thu thập trước khi tắt endpoint.
-- Đo request volume, unique consumer, last seen, tần suất và tác động nghiệp vụ.
-- Chọn cửa sổ đo phù hợp với chu kỳ sử dụng thường xuyên và hiếm gặp.
-- Phân biệt traffic của client thật với health check, retry, scanner và traffic nội bộ.
-- Lập kế hoạch thông báo deprecation, theo dõi migration và thử nghiệm ngừng phục vụ có kiểm soát.
-- Đặt tiêu chí go/no-go, rollback và bằng chứng xác minh sau khi retire.
+- Define the scope of telemetry to collect before shutting down an endpoint.
+- Measure request volume, unique consumers, last seen, frequency, and business impact.
+- Select a measurement window suited to both frequent and rare usage cycles.
+- Distinguish real client traffic from health checks, retries, scanners, and internal traffic.
+- Plan deprecation notices, monitor migration, and conduct controlled shutdown rehearsals.
+- Establish go/no-go criteria, rollbacks, and post-retirement verification evidence.
 
-## 1. Vì sao phải đo traffic trước khi tắt endpoint?
+## 1. Why Must Traffic Be Measured Before Shutting Down Endpoints?
 
-Traffic measurement trả lời một câu hỏi thực tế: endpoint còn được sử dụng ở đâu, bởi ai và cho nghiệp vụ nào? Một endpoint có thể ít request nhưng vẫn rất quan trọng. Ví dụ, API xác nhận bảng lương chỉ được gọi một lần mỗi tháng; API khôi phục tài khoản chỉ được gọi khi có sự cố; webhook đối tác có thể chỉ gửi sự kiện khi một giao dịch hiếm xảy ra.
+Traffic measurement answers a practical question: where is the endpoint still used, by whom, and for which business purpose? An endpoint may receive few requests yet still be critical. For instance, a payroll confirmation API is called only once a month; an account recovery API is called only during incidents; a partner webhook may emit events only when a rare transaction occurs.
 
-Không nên dùng một ngưỡng request đơn giản như “dưới 100 request/ngày thì có thể tắt”. Tổng volume không thể hiện số consumer, mức độ quan trọng hoặc thời điểm sử dụng. Một consumer duy nhất có thể là hệ thống thanh toán trọng yếu; hàng triệu request có thể chỉ đến từ một health check cấu hình sai.
+Do not use a naive request threshold like “fewer than 100 requests/day can be turned off.” Total volume does not reflect consumer count, criticality, or timing. A single consumer could be a critical payment system; millions of requests could come merely from a misconfigured health check.
 
-### 1.1. Rủi ro khi tắt mà chưa đo đủ
+### 1.1. Risks of Shutting Down Without Adequate Measurement
 
-- **Gián đoạn client còn hoạt động:** mobile app hoặc SDK cũ vẫn gọi endpoint.
-- **Đứt tích hợp đối tác:** partner có lịch gọi riêng và không thường xuyên.
-- **Mất nghiệp vụ định kỳ:** batch cuối tháng, báo cáo quý hoặc tác vụ năm không xuất hiện trong cửa sổ đo ngắn.
-- **Bỏ sót đường truy cập:** endpoint được gọi trực tiếp qua load balancer, ingress hoặc host cũ ngoài API Gateway.
-- **Không nhận diện consumer:** traffic còn nhưng chỉ có IP hoặc user-agent, không xác định được tổ chức/chủ sở hữu.
-- **Đánh giá sai mức độ sử dụng:** retry, bot hoặc health check làm volume cao giả tạo; log sampling làm volume thấp giả tạo.
-- **Không có đường rollback:** sau khi tắt mới phát hiện một client quan trọng và không thể khôi phục nhanh.
+- **Disrupting active clients:** legacy mobile apps or SDKs still call the endpoint.
+- **Breaking partner integrations:** partners operate on independent, infrequent schedules.
+- **Losing periodic workflows:** month-end batches, quarterly reports, or annual tasks never appear in a short measurement window.
+- **Missing access paths:** the endpoint is called directly via load balancers, ingress, or old hosts outside the API Gateway.
+- **Unidentified consumers:** traffic remains, but only IP or user-agent is visible, leaving organization/owner unknown.
+- **Misjudging usage levels:** retries, bots, or health checks inflate volume artificially; log sampling undercounts volume artificially.
+- **No rollback path:** discovering a critical client only after shutdown with no fast recovery mechanism.
 
-### 1.2. Đo traffic không thay thế inventory và xác nhận owner
+### 1.2. Traffic Measurement Does Not Replace Inventory and Owner Confirmation
 
-Telemetry cho biết request đã xảy ra, nhưng không luôn cho biết mục đích và mức độ quan trọng. Một endpoint không có traffic trong log có thể do logging bị thiếu; một endpoint có traffic chưa chắc là client hợp lệ. Cần kết hợp inventory, owner confirmation, deployment metadata, client registry, lịch nghiệp vụ và quan sát runtime.
+Telemetry proves requests happened, but does not always explain intent or criticality. An endpoint with zero logged traffic may suffer from missing logging; an endpoint with traffic is not necessarily a valid client. Combine inventory, owner confirmation, deployment metadata, client registries, business calendars, and runtime observation.
 
-## 2. Xác định chính xác endpoint cần đo
+## 2. Identifying the Exact Endpoint to Measure
 
-Trước khi tạo dashboard, chuẩn hóa phạm vi cần retire. Không chỉ ghi một path chung như `/v1/orders`; hãy xác định endpoint theo tổ hợp:
+Before creating dashboards, standardize the retirement scope. Do not list only a generic path like `/v1/orders`; identify the endpoint by the combination of:
 
-- Hostname/base URL và môi trường.
-- API/service và phiên bản.
+- Hostname/base URL and environment.
+- API/service and version.
 - HTTP method.
-- Route template, ví dụ `/v1/orders/{orderId}` thay vì mỗi ID cụ thể.
-- Query parameter hoặc content type có ý nghĩa với routing nếu cần.
-- Gateway/ingress/load balancer/upstream xử lý request.
-- Region/cluster hoặc tenant boundary nếu triển khai phân tán.
+- Route template, e.g., `/v1/orders/{orderId}` rather than individual concrete IDs.
+- Query parameters or content types significant to routing if needed.
+- Gateway/ingress/load balancer/upstream handling requests.
+- Region/cluster or tenant boundary if distributed.
 
-Ví dụ, `GET /v1/orders/{id}` và `POST /v1/orders/{id}/refunds` có thể thuộc cùng phiên bản nhưng có consumer, rủi ro và kế hoạch migration khác nhau. Không gộp tất cả traffic của `/v1` thành một số liệu rồi kết luận mọi endpoint đều không còn dùng.
+For example, `GET /v1/orders/{id}` and `POST /v1/orders/{id}/refunds` may belong to the same version yet have different consumers, risks, and migration plans. Do not aggregate all `/v1` traffic into one number and conclude every endpoint is unused.
 
-Inventory cần liên kết endpoint cũ với endpoint thay thế, ngày deprecation, ngày dự kiến sunset, owner service, owner client và danh sách consumer đã biết. Nếu API có nhiều hostname hoặc alias, tất cả phải được đưa vào phạm vi đo.
+The inventory should link old endpoints to replacement endpoints, deprecation dates, planned sunset dates, service owners, client owners, and known consumer lists. If the API has multiple hostnames or aliases, all must be included in the measurement scope.
 
-## 3. Thu thập telemetry từ mọi đường truy cập
+## 3. Collecting Telemetry from Every Access Path
 
-Không một nguồn log nào bảo đảm nhìn thấy toàn bộ request. Kết hợp các nguồn sau:
+No single log source guarantees visibility into all requests. Combine the following sources:
 
-| Nguồn | Thông tin hữu ích | Điểm mù cần kiểm tra |
+| Source | Useful Information | Blind Spots to Check |
 |---|---|---|
-| API Gateway/API management | Route, method, client credential ID, status, quota, host | Traffic bypass gateway hoặc gateway khác |
-| Ingress/reverse proxy/load balancer | Host, route, upstream, status, request time | Internal service gọi trực tiếp hoặc listener riêng |
-| Service access log | Route thực tế, kết quả xử lý, latency, business outcome | Log sampling, log level hoặc instance không đồng nhất |
-| Service mesh/network flow | Service caller, destination, port, protocol | Không phải lúc nào cũng thấy HTTP route hoặc consumer cuối |
-| WAF/security telemetry | Scanner, bot, request bị chặn, nguồn bất thường | Không đại diện cho request đã tới ứng dụng |
-| Distributed tracing | Chuỗi downstream, caller service, correlation ID | Sampling và trace propagation có thể làm thiếu mẫu |
-| Client registry/SDK analytics | App version, partner/client ID, phiên bản SDK | Client không đăng ký hoặc telemetry bị tắt |
-| CI/CD/cloud inventory | Deployment, hostname, ingress và service version | Không chứng minh request thực sự được sử dụng |
+| API Gateway/API management | Route, method, client credential ID, status, quota, host | Traffic bypassing the gateway or using another gateway |
+| Ingress/reverse proxy/load balancer | Host, route, upstream, status, request time | Direct internal service calls or separate listeners |
+| Service access logs | Actual route, processing outcome, latency, business result | Log sampling, log levels, or inconsistent instances |
+| Service mesh/network flows | Caller service, destination, port, protocol | May not always expose HTTP routes or end consumers |
+| WAF/security telemetry | Scanners, bots, blocked requests, anomalous sources | Does not represent requests reaching the application |
+| Distributed tracing | Downstream chains, caller services, correlation IDs | Sampling and trace propagation can drop samples |
+| Client registry/SDK analytics | App version, partner/client ID, SDK version | Unregistered clients or disabled telemetry |
+| CI/CD/cloud inventory | Deployments, hostnames, ingress, and service versions | Does not prove requests are actively served |
 
-Đối chiếu các nguồn để phát hiện đường truy cập trực tiếp, alias DNS, endpoint chạy trên cluster khác hoặc traffic không đi qua lớp quan sát chính. Nếu hệ thống có nhiều region, cluster, account cloud hoặc gateway, phải xác nhận tất cả đều nằm trong phạm vi.
+Cross-reference sources to uncover direct access paths, DNS aliases, endpoints running on other clusters, or traffic bypassing the primary observability layer. If the system spans multiple regions, clusters, cloud accounts, or gateways, confirm all are within scope.
 
-### 3.1. Kiểm tra độ phủ trước khi bắt đầu cửa sổ đo
+### 3.1. Checking Coverage Before Starting the Measurement Window
 
-Trước khi kết luận endpoint không còn được gọi, xác minh:
+Before concluding an endpoint is no longer called, verify that:
 
-1. Mọi host và route liên quan đều được thu thập.
-2. Log/metric được bật trên tất cả instance và môi trường production liên quan.
-3. Log không bị sampling theo cách làm mất request hiếm hoặc client ít hoạt động.
-4. Thời gian hệ thống được đồng bộ và timestamp có thể so sánh.
-5. Retention của log dài hơn cửa sổ đo và đủ để truy vấn lại.
-6. Route template được chuẩn hóa đúng, không tách cùng endpoint thành nhiều nhãn hoặc gộp nhầm endpoint khác nhau.
-7. Có thể phân biệt request thành công, request bị chặn và request lỗi trước khi tới ứng dụng.
+1. All relevant hosts and routes are collected.
+2. Logs/metrics are enabled across all relevant production instances and environments.
+3. Logs are not sampled in ways that drop rare requests or low-activity clients.
+4. System clocks are synchronized so timestamps are comparable.
+5. Log retention exceeds the measurement window and allows querying back.
+6. Route templates are normalized properly, neither splitting one endpoint into multiple labels nor merging distinct endpoints.
+7. Successful requests, blocked requests, and pre-application failures can be distinguished.
 
-Nếu một nguồn telemetry bị mất dữ liệu trong một khoảng thời gian, đánh dấu khoảng đó là **không đủ bằng chứng**; không coi nó là khoảng không có traffic.
+If a telemetry source loses data during a period, mark that window as **insufficient evidence**; never treat it as a zero-traffic period.
 
-## 4. Gắn request với consumer có thể liên hệ
+## 4. Attributing Requests to Contactable Consumers
 
-Đếm request theo IP không đủ để xác định ai đang sử dụng API. IP có thể thay đổi, nhiều client dùng chung NAT, proxy hoặc cloud egress; một client có thể chạy ở nhiều vùng. Cần dùng định danh ổn định hơn khi có thể.
+Counting requests by IP is insufficient to determine who uses an API. IPs can change, and multiple clients share NATs, proxies, or cloud egress; a single client may also run across multiple regions. Use more stable identifiers whenever possible.
 
-Các thuộc tính nên thu thập:
+Attributes to collect:
 
-| Thuộc tính | Ví dụ | Lưu ý |
+| Attribute | Example | Notes |
 |---|---|---|
-| OAuth `client_id` | `mobile-app-prod` | Thường là khóa nhận diện client tốt nếu được quản lý đúng |
-| API key identifier | ID/key label đã cấp | Chỉ lưu ID hoặc fingerprint; không lưu API key thô |
-| Service/workload identity | `billing-worker` | Hữu ích cho traffic nội bộ và service-to-service |
-| Partner/integration ID | `partner-042` | Liên kết với hợp đồng và technical contact |
-| App/SDK version | `ios-5.8.1` | Giúp nhận diện client cũ cần nâng cấp |
-| Tenant/account ID | `tenant-17` | Chỉ thu thập khi cần và được phép; bảo vệ dữ liệu định danh |
-| User-Agent family | `Android app`, `Java SDK` | Tín hiệu phụ, có thể giả mạo hoặc không ổn định |
-| Source network | IP range hoặc ASN | Dùng bổ trợ, không làm định danh duy nhất |
-| Correlation/request ID | `req-abc123` | Liên kết log qua nhiều service, không dùng làm identity |
+| OAuth `client_id` | `mobile-app-prod` | Usually the best client identifier when properly managed |
+| API key identifier | Issued ID/key label | Store ID or fingerprint only; never store raw API keys |
+| Service/workload identity | `billing-worker` | Useful for internal and service-to-service traffic |
+| Partner/integration ID | `partner-042` | Links to contracts and technical contacts |
+| App/SDK version | `ios-5.8.1` | Helps identify old clients needing upgrades |
+| Tenant/account ID | `tenant-17` | Collect only when needed and permitted; protect identifying data |
+| User-Agent family | `Android app`, `Java SDK` | Secondary signal, easily spoofed or unstable |
+| Source network | IP range or ASN | Supplemental only, never sole identifier |
+| Correlation/request ID | `req-abc123` | Links logs across services; not an identity |
 
-Không dùng `User-Agent` hoặc IP làm bằng chứng duy nhất về consumer. Ưu tiên danh tính client được xác thực như OAuth client ID, mTLS workload identity hoặc API key identifier. Nếu chưa có định danh, ghi nhận consumer là `UNKNOWN`, kèm nguồn và mức tin cậy để triage.
+Never use `User-Agent` or IP as sole evidence of a consumer. Prioritize authenticated client identities such as OAuth client IDs, mTLS workload identities, or API key identifiers. When no identifier exists, classify the consumer as `UNKNOWN` along with source and confidence level for triage.
 
-### 4.1. Bảo vệ dữ liệu telemetry
+### 4.1. Protecting Telemetry Data
 
-Log traffic có thể chứa định danh cá nhân, ID tài khoản, query string, token hoặc dữ liệu nghiệp vụ. Chỉ thu thập metadata cần thiết để đo mức sử dụng. Không ghi `Authorization`, cookie, API key, refresh token hoặc request body nhạy cảm. Có thể hash/pseudonymize định danh để phân tích unique consumer, áp dụng quyền truy cập log và retention phù hợp.
+Traffic logs may contain personal identifiers, account IDs, query strings, tokens, or business data. Collect only metadata needed to measure usage. Never record `Authorization` headers, cookies, API keys, refresh tokens, or sensitive request bodies. Identifiers can be hashed/pseudonymized to analyze unique consumers while applying appropriate log access controls and retention.
 
-Không đưa user ID, email, token hoặc object ID có cardinality lớn vào metric label nếu điều đó làm lộ dữ liệu hoặc tạo chi phí lưu trữ cao. Dùng metric tổng hợp và truy vấn log có kiểm soát khi cần điều tra một consumer cụ thể.
+Avoid putting high-cardinality user IDs, emails, tokens, or object IDs into metric labels if doing so leaks data or drives high storage costs. Use aggregate metrics and access-controlled log queries when investigating specific consumers.
 
-## 5. Đo những chỉ số nào?
+## 5. Which Metrics Should Be Measured?
 
-Một dashboard trước khi retire nên thể hiện nhiều chiều, không chỉ tổng request.
+A pre-retirement dashboard should show multiple dimensions, not just total requests.
 
-### 5.1. Request volume và phân bố theo thời gian
+### 5.1. Request Volume and Time Distribution
 
-- Tổng request theo ngày/tuần/tháng.
-- Request theo method, route, version, host và environment.
-- Peak traffic theo giờ và ngày trong tuần.
-- Tỷ lệ thành công, `4xx`, `5xx`, timeout và request bị WAF/gateway chặn.
-- Tỷ lệ retry và request trùng nếu có thể nhận diện.
+- Total requests per day/week/month.
+- Requests by method, route, version, host, and environment.
+- Peak traffic by hour and day of week.
+- Rates of success, `4xx`, `5xx`, timeouts, and WAF/gateway-blocked requests.
+- Retry and duplicate request rates where identifiable.
 
-Volume giúp hiểu xu hướng nhưng không chứng minh client nào còn hoạt động. Hãy xem cả tổng số và phân bố theo consumer.
+Volume reveals trends but does not prove which clients remain active. Inspect both totals and distributions by consumer.
 
-### 5.2. Unique consumer và last seen
+### 5.2. Unique Consumers and Last Seen
 
-Với mỗi consumer, ghi nhận:
+For each consumer, record:
 
-- Lần đầu nhìn thấy (`first seen`).
-- Lần cuối nhìn thấy (`last seen`).
-- Số ngày có hoạt động và số request trong cửa sổ đo.
-- Tần suất và lịch gọi thường gặp.
-- Endpoint/method được sử dụng.
-- Status code và tỷ lệ thành công.
-- Owner, ứng dụng, phiên bản và mục đích nghiệp vụ đã xác nhận.
-- Endpoint thay thế và trạng thái migration.
+- First seen timestamp (`first seen`).
+- Last seen timestamp (`last seen`).
+- Active days and request count within the measurement window.
+- Frequency and typical calling schedule.
+- Endpoints/methods used.
+- Status codes and success rates.
+- Confirmed owner, application, version, and business purpose.
+- Replacement endpoint and migration status.
 
-Một client chỉ gọi một request trong 90 ngày vẫn là consumer đang hoạt động nếu request đó là một nghiệp vụ hợp lệ. `Last seen` cần được xem cùng lịch nghiệp vụ và owner confirmation.
+A client making just one request in 90 days is still an active consumer if that request is a valid business operation. `Last seen` must be interpreted alongside business calendars and owner confirmations.
 
-### 5.3. Tác động nghiệp vụ
+### 5.3. Business Impact
 
-Request volume không cho biết request có tạo giao dịch thành công hay không. Với endpoint quan trọng, đo thêm business event hoặc kết quả xử lý:
+Request volume does not indicate whether requests produced successful transactions. For critical endpoints, also measure business events or processing outcomes:
 
-- Số đơn hàng được tạo qua endpoint cũ.
-- Số payment/refund/webhook được xử lý thành công.
-- Số export hoặc báo cáo hoàn tất.
-- Số callback đối tác được chấp nhận.
-- Số tác vụ nền được khởi tạo hoặc hoàn thành.
+- Orders created via the old endpoint.
+- Payments/refunds/webhooks processed successfully.
+- Exports or reports completed.
+- Partner callbacks accepted.
+- Background tasks initiated or completed.
 
-Chỉ thu thập business metric ở mức tổng hợp và không ghi dữ liệu nhạy cảm không cần thiết. Đối chiếu request với event giúp phân biệt traffic thử nghiệm, health check và giao dịch thực.
+Collect business metrics only in aggregate and avoid recording unnecessary sensitive data. Reconciling requests with events helps separate test traffic, health checks, and real transactions.
 
-### 5.4. Đo theo trạng thái consumer
+### 5.4. Measuring by Consumer State
 
-Phân loại consumer thành các trạng thái có thể hành động:
+Classify consumers into actionable states:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 |---|---|---|
-| `ACTIVE_CONFIRMED` | Có traffic gần đây và owner xác nhận còn dùng | Chưa tắt; hoàn tất migration |
-| `ACTIVE_UNKNOWN_OWNER` | Có traffic nhưng chưa biết ai sở hữu | Tìm owner, không retire tự động |
-| `MIGRATING` | Đã có traffic trên API mới nhưng vẫn gọi API cũ | Theo dõi song song và xác minh cutover |
-| `NO_RECENT_TRAFFIC` | Không thấy traffic trong cửa sổ đã đo | Kiểm tra chu kỳ hiếm, độ phủ và owner |
-| `MIGRATED_CONFIRMED` | Owner xác nhận chuyển xong, API mới hoạt động | Có thể đưa vào giai đoạn disable có kiểm soát |
-| `EXEMPTED` | Có exception được phê duyệt và hạn chót | Ghi rõ lý do, owner, ngày hết hạn |
+| `ACTIVE_CONFIRMED` | Recent traffic and owner confirms active use | Do not shut down; complete migration |
+| `ACTIVE_UNKNOWN_OWNER` | Traffic exists but owner is unknown | Find owner; do not auto-retire |
+| `MIGRATING` | Traffic seen on new API while still calling old API | Monitor both and verify cutover |
+| `NO_RECENT_TRAFFIC` | No traffic seen in measured window | Check rare cycles, coverage, and owner |
+| `MIGRATED_CONFIRMED` | Owner confirmed migration complete and new API works | Eligible for controlled disable phase |
+| `EXEMPTED` | Approved exception with deadline | Document reason, owner, and expiration date |
 
-Không tự động đổi `NO_RECENT_TRAFFIC` thành `MIGRATED_CONFIRMED`. Hai trạng thái này có ý nghĩa khác nhau.
+Never automatically flip `NO_RECENT_TRAFFIC` to `MIGRATED_CONFIRMED`. These two states have distinct meanings.
 
-## 6. Chọn cửa sổ đo phù hợp với chu kỳ sử dụng
+## 6. Choosing a Measurement Window Matching Usage Cycles
 
-Độ dài cửa sổ cần dựa trên chu kỳ nghiệp vụ dài nhất mà endpoint có thể phục vụ, không chỉ dựa trên sự tiện lợi của dashboard.
+Window length must be based on the longest business cycle the endpoint might serve, not merely dashboard convenience.
 
-Ví dụ:
+Examples:
 
-- API được gọi liên tục bởi ứng dụng người dùng: cửa sổ vài tuần có thể cho thấy xu hướng, nhưng cần xét release cycle và người dùng hoạt động theo mùa.
-- API tích hợp đối tác chạy hàng tháng: cần quan sát ít nhất một chu kỳ tháng đầy đủ, cộng thời gian để đối tác chạy job và xử lý retry.
-- API báo cáo quý hoặc tác vụ cuối năm: cửa sổ 30 ngày không đủ; cần dữ liệu lịch sử dài hơn và xác nhận owner.
-- API phục vụ sự kiện theo mùa: cần đối chiếu cùng mùa của năm trước hoặc kế hoạch sự kiện sắp tới.
-- API khôi phục tài khoản/khẩn cấp: traffic hiếm không đồng nghĩa không cần; cần xác nhận có đường thay thế và quy trình hỗ trợ.
+- APIs called continuously by user-facing apps: a window of several weeks may show trends, but must account for release cycles and seasonal user activity.
+- Partner integration APIs running monthly: observe at least one full monthly cycle, plus buffer time for partner job runs and retries.
+- Quarterly reporting APIs or year-end tasks: a 30-day window is insufficient; longer historical data and owner confirmation are needed.
+- Seasonal event APIs: cross-check the same season from the prior year or upcoming event calendars.
+- Account recovery/emergency APIs: rare traffic does not mean unneeded; confirm replacement paths and support procedures exist.
 
-Không có một con số ngày phù hợp cho mọi endpoint. Hãy xác định chu kỳ tối đa dự kiến, thêm khoảng đệm cho lịch chạy trễ, ngày nghỉ, retry và sự cố; sau đó ghi rõ cửa sổ đo và các giới hạn dữ liệu.
+No single day count fits all endpoints. Identify the maximum expected cycle, add buffer for delayed runs, holidays, retries, and incidents, then document the measurement window and data limitations.
 
-### 6.1. Ví dụ chọn cửa sổ đo
+### 6.1. Measurement Window Selection Example
 
-Giả sử endpoint `/v1/reports/monthly` được gọi vào ngày làm việc đầu tiên của tháng. Nếu bắt đầu đo giữa tháng và kết thúc sau 30 ngày, cửa sổ có thể bỏ lỡ một lần gọi do lịch chạy đầu tháng. Cần đo qua ít nhất một chu kỳ chạy hoàn chỉnh và xác minh với owner rằng không có lịch quý/năm hoặc job thủ công.
+Suppose `/v1/reports/monthly` is called on the first business day of each month. If measurement starts mid-month and ends 30 days later, the window could miss a call due to the start-of-month schedule. Measure across at least one complete execution cycle and confirm with the owner that no quarterly/annual schedules or manual jobs exist.
 
-Với endpoint thanh toán của đối tác, một tháng không có request có thể chỉ là tháng không có giao dịch. Cần xem hợp đồng tích hợp, webhook registration và kiểm tra đối tác có thể gửi sự kiện bất cứ lúc nào hay không. Có thể phải giữ endpoint callback hoặc chuyển tiếp endpoint cũ trong thời gian dài hơn.
+For partner payment endpoints, a month with zero requests might simply be a month with zero transactions. Inspect integration contracts, webhook registrations, and whether partners can emit events at any time. Callback endpoints or legacy forwarding may need to remain active longer.
 
-### 6.2. Đừng coi log không có record là bằng chứng không có traffic
+### 6.2. Do Not Treat Empty Logs as Proof of Zero Traffic
 
-Trước khi kết luận zero traffic, xác minh retention, sampling, log pipeline, parser route và các khoảng mất dữ liệu. Kiểm tra cả metric gateway, access log upstream, trace và business event. Nếu một instance không gửi log hoặc một region không được thu thập, dữ liệu không đủ để đưa ra quyết định tắt.
+Before concluding zero traffic, verify retention, sampling, log pipelines, route parsers, and data gaps. Check gateway metrics, upstream access logs, traces, and business events. If an instance stopped shipping logs or a region was uncollected, data is insufficient to make a shutdown decision.
 
-## 7. Phân biệt consumer thật với traffic gây nhiễu
+## 7. Separating Real Consumers from Noise Traffic
 
-Traffic có thể đến từ nhiều nguồn không đại diện cho client nghiệp vụ:
+Traffic can originate from sources that do not represent business clients:
 
-- Health check và readiness/liveness probe.
-- Synthetic monitoring hoặc uptime check.
-- WAF scanner, crawler và bot.
-- Retry của gateway, client SDK hoặc service mesh.
-- Request nội bộ dùng để warm cache hoặc kiểm tra tương thích.
-- Traffic test/staging bị gửi nhầm vào production.
-- Client thử nghiệm hoặc script một lần.
+- Health checks and readiness/liveness probes.
+- Synthetic monitoring or uptime checks.
+- WAF scanners, crawlers, and bots.
+- Retries from gateways, client SDKs, or service meshes.
+- Internal requests warming caches or checking compatibility.
+- Test/staging traffic mistakenly sent to production.
+- Experimental clients or one-off scripts.
 
-Không xóa tất cả traffic này khỏi dữ liệu. Hãy phân loại và hiển thị riêng để hiểu tải thực tế. Ví dụ health check có thể cần giữ route `/health` nhưng không phải consumer của business endpoint; retry có thể làm số request cao hơn số giao dịch; synthetic test có thể chứng minh route còn hoạt động nhưng không chứng minh có client nghiệp vụ.
+Do not delete all such traffic from the dataset. Classify and display it separately to understand real load. For instance, health checks may need `/health` preserved but are not consumers of business endpoints; retries can inflate request counts above transaction counts; synthetic tests prove a route responds, not that business clients use it.
 
-Đối với mỗi nhóm, xác định nguồn nhận diện và quy tắc phân loại. Không loại bỏ traffic chỉ vì nó có user-agent giống bot; client hợp lệ có thể dùng thư viện HTTP tự động. Giữ lại raw/aggregated evidence đủ để điều tra khi cần.
+For each category, define identification sources and classification rules. Do not discard traffic solely because its user-agent resembles a bot; legitimate clients may use automated HTTP libraries. Keep enough raw/aggregated evidence for investigation when needed.
 
-## 8. Đối chiếu traffic với inventory và owner
+## 8. Reconciling Traffic with Inventory and Owners
 
-Sau khi thu thập dữ liệu, tạo bảng consumer cho từng endpoint/version. Ví dụ:
+After gathering data, build a consumer table per endpoint/version. Example:
 
-| Consumer | Last seen | Mức sử dụng | Owner | Migration | Quyết định |
+| Consumer | Last seen | Usage Level | Owner | Migration | Decision |
 |---|---|---:|---|---|---|
-| `mobile-app-v4` | Hôm qua | Cao | Mobile team | Đang chuyển v2 | Chưa tắt |
-| `partner-042` | 2 ngày trước | Thấp | Partner integration | Chưa xác nhận | Liên hệ partner |
-| `billing-worker` | 30 ngày trước | 1 lần/tháng | Billing team | Đã có v2 nhưng chưa cutover | Chờ chu kỳ kế tiếp |
-| `synthetic-monitor` | 1 phút trước | Rất cao | SRE | Không phải business consumer | Tách riêng, cập nhật probe |
-| `unknown-client` | 10 ngày trước | Thấp | Chưa rõ | Chưa biết | Triage, chưa tắt |
+| `mobile-app-v4` | Yesterday | High | Mobile team | Migrating to v2 | Keep active |
+| `partner-042` | 2 days ago | Low | Partner integration | Unconfirmed | Contact partner |
+| `billing-worker` | 30 days ago | 1 time/month | Billing team | v2 ready, not cut over | Wait for next cycle |
+| `synthetic-monitor` | 1 minute ago | Very high | SRE | Not a business consumer | Separate, update probe |
+| `unknown-client` | 10 days ago | Low | Unknown | Unknown | Triage, do not shut down |
 
-Đây là ví dụ minh họa; trạng thái và thời gian phải lấy từ telemetry thực tế. Mỗi consumer còn hoạt động cần có owner/contact, mục đích, phiên bản client, dữ liệu sử dụng và kế hoạch chuyển đổi. Nếu không tìm được owner, ghi nhận là rủi ro tồn đọng thay vì coi như traffic vô danh có thể bỏ qua.
+This is an illustrative example; statuses and timestamps must come from real telemetry. Every active consumer needs an owner/contact, purpose, client version, usage data, and migration plan. If no owner can be found, track it as unresolved backlog risk rather than ignoring it as anonymous traffic.
 
-### 8.1. Liên hệ consumer và xác nhận migration
+### 8.1. Contacting Consumers and Confirming Migration
 
-Đối với client nội bộ, liên hệ owner service/repository và xác minh deployment đang dùng endpoint mới. Đối với đối tác, dùng contact trong hợp đồng/portal, gửi ngày deprecation và hướng dẫn migration. Đối với mobile app, xem tỷ lệ phiên bản còn hoạt động và thời gian người dùng cập nhật app; không giả định mọi thiết bị cập nhật ngay sau khi phát hành bản mới.
+For internal clients, contact the service/repository owner and verify deployments use the new endpoint. For partners, use contract/portal contacts to send deprecation dates and migration guides. For mobile apps, track active version percentages and user update timelines; never assume all devices update right after a new release.
 
-Yêu cầu owner xác nhận bằng chứng cụ thể:
+Ask owners to confirm concrete evidence:
 
-- Phiên bản client đã chuyển sang endpoint mới.
-- Request trên endpoint mới thành công trong production.
-- Các luồng lỗi, retry, webhook và tác vụ nền đã được chuyển.
-- Không còn dependency hoặc cấu hình fallback trỏ tới endpoint cũ.
-- Có kế hoạch rollback ở phía client nếu endpoint mới gặp sự cố.
+- Client versions have switched to the new endpoint.
+- Production requests to the new endpoint are succeeding.
+- Error, retry, webhook, and background flows have been migrated.
+- No dependencies or fallback configs still point to the old endpoint.
+- Client-side rollback plans exist if the new endpoint encounters issues.
 
-## 9. Phát thông báo deprecation và theo dõi migration
+## 9. Issuing Deprecation Notices and Monitoring Migration
 
-Đo traffic nên bắt đầu trước ngày tắt đủ lâu để thông báo tới consumer và cho họ thời gian chuyển đổi. Một kế hoạch thường có các giai đoạn:
+Traffic measurement should begin well before the shutdown date to notify consumers and give them transition time. A plan typically includes these phases:
 
-1. **Announce:** công bố endpoint/version bị ảnh hưởng, lý do, phiên bản thay thế, hướng dẫn và mốc thời gian.
-2. **Observe:** thêm telemetry để nhận diện consumer, theo dõi traffic cũ/mới và xác minh độ phủ.
-3. **Migrate:** hỗ trợ client, theo dõi tỷ lệ chuyển đổi, xử lý consumer chưa rõ owner.
-4. **Warn:** phát tín hiệu deprecation và sunset trong response/documentation khi phù hợp.
-5. **Rehearse:** mô phỏng việc từ chối hoặc tắt theo nhóm consumer trong môi trường an toàn.
-6. **Disable:** tắt route theo kế hoạch đã phê duyệt, có rollback và giám sát.
-7. **Verify:** xác minh không còn route, credential, DNS hoặc deployment ngoài dự kiến; cập nhật inventory.
+1. **Announce:** publish affected endpoints/versions, rationale, replacement version, guides, and timeline.
+2. **Observe:** add telemetry to identify consumers, monitor old/new traffic, and verify coverage.
+3. **Migrate:** support clients, track migration ratios, and resolve unknown-owner consumers.
+4. **Warn:** emit deprecation and sunset signals in responses/documentation where appropriate.
+5. **Rehearse:** simulate denials or shutdowns per consumer group in a safe environment.
+6. **Disable:** shut down the route per approved plan with rollback and monitoring ready.
+7. **Verify:** verify no unexpected routes, credentials, DNS entries, or deployments remain; update inventory.
 
-### 9.1. Header deprecation và sunset
+### 9.1. Deprecation and Sunset Headers
 
-Có thể dùng các HTTP response header tiêu chuẩn để thông báo vòng đời:
+Standard HTTP response headers can signal lifecycle state:
 
-- `Deprecation` theo RFC 9745 biểu thị tài nguyên/API đã bị đánh dấu deprecated; header có định dạng Structured Field Date. Có thể kèm `Link` với quan hệ `deprecation` để trỏ tới tài liệu giải thích.
-- `Sunset` theo RFC 8594 thông báo thời điểm tài nguyên dự kiến không còn khả dụng; giá trị dùng định dạng HTTP-date.
+- `Deprecation` per RFC 9745 indicates the resource/API is deprecated; the header uses Structured Field Date format. `Link` with relation `deprecation` can point to explanatory documentation.
+- `Sunset` per RFC 8594 announces when the resource is expected to become unavailable; its value uses HTTP-date format.
 
-Ví dụ `Sunset`:
+`Sunset` example:
 
 ```http
 HTTP/1.1 200 OK
@@ -257,95 +257,95 @@ Sunset: Fri, 30 Apr 2027 00:00:00 GMT
 Link: <https://developer.example.com/migrations/orders-v1>; rel="deprecation"
 ```
 
-Ví dụ trên minh họa `Sunset` và link tài liệu. Khi phát `Deprecation`, cần serialize đúng Structured Field Date theo RFC 9745; không tự dùng chuỗi ngày tùy ý nếu thư viện không hỗ trợ định dạng này. Header chỉ là tín hiệu bổ sung: cần thông báo qua developer portal, email liên hệ đã đăng ký, changelog và tài liệu tích hợp.
+The example above illustrates `Sunset` and a documentation link. When emitting `Deprecation`, serialize a valid Structured Field Date per RFC 9745; do not invent arbitrary date strings if the library lacks support for that format. Headers are supplementary signals: notify via developer portals, registered contact emails, changelogs, and integration docs as well.
 
-Không dùng header deprecation thay cho xác nhận consumer. Một client có thể không đọc hoặc không ghi log các header này; một SDK cũ có thể bỏ qua chúng.
+Do not substitute deprecation headers for consumer confirmation. Clients may not read or log these headers; older SDKs may ignore them.
 
-### 9.2. Theo dõi traffic cũ và traffic mới song song
+### 9.2. Tracking Old and New Traffic in Parallel
 
-Dashboard nên hiển thị:
+Dashboards should display:
 
-- Request cũ theo consumer và endpoint.
-- Request mới theo consumer và endpoint tương ứng.
-- Consumer đã có traffic mới nhưng vẫn còn traffic cũ.
-- Consumer chỉ có traffic cũ.
-- Consumer chưa thấy ở cả hai phiên bản.
-- Tỷ lệ lỗi và kết quả nghiệp vụ ở API mới.
+- Old requests by consumer and endpoint.
+- New requests by consumer and corresponding endpoint.
+- Consumers with new traffic that still send old traffic.
+- Consumers with old traffic only.
+- Consumers not seen on either version.
+- Error rates and business outcomes on the new API.
 
-Một consumer có request ở API mới chưa chắc đã cutover hoàn toàn. Có thể một luồng đã chuyển nhưng webhook hoặc fallback vẫn gọi API cũ. Cần đối chiếu theo use case/operation chứ không chỉ theo client ID tổng thể.
+A consumer calling the new API has not necessarily completed cutover. One flow may have migrated while webhooks or fallbacks still call the old API. Reconcile by use case/operation, not just overall client ID.
 
-## 10. Thử nghiệm trước khi disable
+## 10. Testing Before Disabling
 
-Trước khi tắt production, thực hiện một buổi diễn tập có kiểm soát:
+Before shutting down in production, run a controlled rehearsal:
 
-- Kiểm tra route mới xử lý các use case mà endpoint cũ từng hỗ trợ.
-- Chạy contract/integration test với phiên bản client được hỗ trợ.
-- Tìm hard-coded URL, DNS alias, config và retry fallback trong source code/deployment.
-- Tắt endpoint trong staging hoặc môi trường tương đương để quan sát lỗi client.
-- Nếu hạ tầng hỗ trợ, dùng chế độ shadow decision để ghi nhận request nào sẽ bị chặn nhưng vẫn cho phép xử lý trong giai đoạn diễn tập.
-- Có thể thử deny theo một nhóm consumer đã xác nhận, với allowlist rollback và giám sát sát sao.
+- Verify the new route handles all use cases the old endpoint supported.
+- Run contract/integration tests with supported client versions.
+- Search source code/deployments for hard-coded URLs, DNS aliases, configs, and retry fallbacks.
+- Disable the endpoint in staging or equivalent environments to observe client errors.
+- If infrastructure supports it, use shadow decision mode to record which requests would be blocked while still processing them during rehearsal.
+- Test denying a confirmed consumer group, with an allowlist rollback and close monitoring.
 
-Không thực hiện “shadow disable” bằng cách giả vờ trả thành công nếu nghiệp vụ thực tế không được xử lý; điều đó có thể khiến client tin giao dịch đã hoàn tất. Chế độ quan sát chỉ nên ghi quyết định dự kiến, còn response thật phải phản ánh đúng kết quả xử lý.
+Never perform a “shadow disable” by faking success responses when business logic is not actually executed; doing so tricks clients into believing transactions succeeded. Observation mode must only log intended decisions, while real responses reflect actual processing results.
 
-### 10.1. Phản hồi khi endpoint đã retired
+### 10.1. Response When an Endpoint Is Retired
 
-Sau khi tắt, có thể trả `410 Gone` để biểu thị endpoint/tài nguyên không còn khả dụng và việc ngừng là có chủ đích. `404 Not Found` có thể phù hợp nếu chính sách không muốn tiết lộ route hoặc nếu hạ tầng không phân biệt được. Hãy thống nhất hành vi và cung cấp đường dẫn migration an toàn nếu phù hợp.
+After disabling, `410 Gone` can be returned to indicate the endpoint/resource is no longer available and the removal is intentional. `404 Not Found` may be appropriate if policy forbids revealing routes or if infrastructure cannot distinguish them. Keep behavior consistent and provide safe migration guidance when appropriate.
 
-Không redirect tự động mọi request cũ sang endpoint mới nếu method, body, authorization hoặc ngữ nghĩa nghiệp vụ đã thay đổi. Redirect có thể làm client gửi credential hoặc payload tới host/path khác; với request ghi dữ liệu, hành vi redirect còn phụ thuộc status code và client. Tốt hơn là trả lỗi có hướng dẫn rõ ràng để client chủ động migration.
+Never automatically redirect all old requests to the new endpoint if methods, bodies, authorization, or business semantics changed. Redirects can cause clients to send credentials or payloads to another host/path; for write requests, redirect behavior also depends on status codes and client handling. Returning a clear guiding error so clients migrate proactively is safer.
 
-## 11. Tiêu chí go/no-go trước khi tắt
+## 11. Go/No-Go Criteria Before Shutdown
 
-Quyết định disable nên dựa trên bằng chứng và được owner/service owner phê duyệt.
+The disable decision must be evidence-based and approved by the owner/service owner.
 
-### Go — có thể tiến hành tắt khi
+### Go — Proceed with Shutdown When
 
-- Phạm vi host, method, route, version và môi trường đã được xác định đầy đủ.
-- Telemetry bao phủ tất cả đường truy cập và cửa sổ đo đủ dài so với chu kỳ nghiệp vụ.
-- Không còn consumer hợp lệ chưa được giải quyết; mọi consumer đã xác nhận migration hoặc có exception được phê duyệt.
-- Traffic còn lại chỉ là traffic đã phân loại và có kế hoạch xử lý, ví dụ probe đã được chuyển hoặc scanner không phải client nghiệp vụ.
-- Endpoint thay thế đã được xác minh trong production cho các use case cần thiết.
-- Owner, đối tác và đội hỗ trợ đã nhận thông báo theo kế hoạch.
-- Có rollback plan, người trực và dashboard giám sát trong thời gian disable.
+- Exact host, method, route, version, and environment scope are fully defined.
+- Telemetry covers all access paths and the measurement window spans relevant business cycles.
+- No unresolved valid consumers remain; all consumers have confirmed migration or approved exceptions.
+- Remaining traffic consists only of classified traffic with handling plans, e.g., probes being moved or non-business scanners.
+- The replacement endpoint is verified in production for required use cases.
+- Owners, partners, and support teams have been notified as planned.
+- Rollback plan, on-call responders, and monitoring dashboards are ready during shutdown.
 
-### No-go — chưa được tắt khi
+### No-Go — Do Not Shut Down When
 
-- Có traffic thành công từ consumer chưa rõ owner.
-- Cửa sổ đo không bao phủ chu kỳ tháng/quý/năm hoặc mùa cao điểm liên quan.
-- Một region, gateway, host hoặc instance không có telemetry đáng tin cậy.
-- Client mới chỉ được phát hành nhưng chưa có bằng chứng production migration.
-- Endpoint mới chưa hỗ trợ đầy đủ webhook, batch, error handling hoặc use case đặc biệt.
-- Có exception chưa được phê duyệt hoặc chưa có hạn chót.
-- Không có cách khôi phục route/credential/config nếu phát sinh sự cố.
+- Successful traffic exists from consumers with unknown owners.
+- The measurement window misses relevant monthly/quarterly/annual cycles or peak seasons.
+- Any region, gateway, host, or instance lacks reliable telemetry.
+- New clients were released without production evidence of migration.
+- The new endpoint does not yet fully support webhooks, batches, error handling, or special use cases.
+- Unapproved exceptions exist or exceptions lack deadlines.
+- There is no way to restore routes/credentials/configs if an incident occurs.
 
-Không nên đặt tiêu chí “zero request trong 7 ngày” làm điều kiện duy nhất. Một endpoint ít dùng có thể hợp lệ; ngược lại, một endpoint có traffic cao do scanner không có nghĩa cần giữ nó. Cần đánh giá consumer và tác động nghiệp vụ.
+Do not use “zero requests in 7 days” as the sole criterion. A rarely used endpoint may still be valid; conversely, high traffic from scanners does not mean the endpoint must stay alive. Evaluate consumers and business impact.
 
-## 12. Kế hoạch rollback và xác minh sau khi tắt
+## 12. Rollback Plan and Post-Shutdown Verification
 
-Rollback cần được chuẩn bị trước, không đợi đến khi client gặp lỗi mới tìm cách khôi phục.
+Rollback must be prepared in advance—never wait until clients break to figure out recovery.
 
-Kế hoạch nên xác định:
+The plan should define:
 
-- Ai có quyền bật lại route và trong thời gian bao lâu?
-- Cấu hình gateway/ingress, deployment và DNS nào cần khôi phục?
-- Credential/client registration cũ đã thu hồi chưa; có thể khôi phục an toàn hay phải cấp credential mới?
-- Có thay đổi database hoặc schema khiến API cũ không còn tương thích không?
-- Cách nhận diện request thất bại và liên hệ consumer bị ảnh hưởng?
-- Điều kiện kết thúc rollback và kế hoạch migration lại?
+- Who has authority to re-enable the route and within what timeframe?
+- Which gateway/ingress configs, deployments, and DNS records must be restored?
+- Have old credentials/client registrations been revoked; can they be safely restored or must new credentials be issued?
+- Have database or schema changes made the old API incompatible?
+- How will failed requests be identified and affected consumers contacted?
+- What are the rollback exit criteria and re-migration plan?
 
-Trong một khoảng giám sát sau disable, theo dõi request bị từ chối tới route cũ, `404`/`410`, lỗi từ client, ticket hỗ trợ, webhook thất bại và business metric bị giảm. Không log payload/token chỉ để biết client nào bị ảnh hưởng; dùng client ID, request ID và metadata đã chuẩn hóa.
+During a post-disable monitoring period, watch rejected requests to the old route, `404`/`410` counts, client errors, support tickets, failed webhooks, and drops in business metrics. Do not log payloads/tokens just to identify affected clients; use client IDs, request IDs, and normalized metadata.
 
-Sau khi xác minh ổn định:
+After confirming stability:
 
-1. Tắt route và deployment liên quan.
-2. Thu hồi API key, OAuth client registration hoặc credential không còn cần.
-3. Gỡ DNS/ingress/load balancer/certificate liên quan nếu không dùng cho tài sản khác.
-4. Xóa hoặc cập nhật tài liệu và SDK cũ; giữ migration guide/lịch sử cần thiết.
-5. Cập nhật inventory thành `RETIRED` cùng ngày, owner và bằng chứng.
-6. Xác minh lại bằng discovery từ gateway, cloud, DNS, source và runtime.
+1. Disable associated routes and deployments.
+2. Revoke unneeded API keys, OAuth client registrations, or credentials.
+3. Remove related DNS/ingress/load balancer/certificate resources if unused by other assets.
+4. Remove or update old docs and SDKs; keep necessary migration guides/history.
+5. Update inventory to `RETIRED` with date, owner, and evidence.
+6. Re-verify via discovery across gateways, cloud, DNS, source code, and runtime.
 
-## 13. Ví dụ truy vấn tổng hợp traffic
+## 13. Traffic Aggregation Query Example
 
-Giả sử access log đã được chuẩn hóa vào bảng `api_access_events`. Truy vấn dưới đây minh họa cách tổng hợp theo consumer và route:
+Suppose access logs are normalized into an `api_access_events` table. The query below illustrates aggregating by consumer and route:
 
 ```sql
 SELECT
@@ -370,44 +370,44 @@ GROUP BY api_version, http_method, route_template, client_id
 ORDER BY last_seen DESC;
 ```
 
-Đây là truy vấn minh họa; cú pháp date cast và schema log phụ thuộc database. Cần lọc đúng method/version/host, loại trừ hoặc phân nhóm probe/test traffic và xử lý client ID null thành nhóm `UNKNOWN`. Nếu log bị sampling, `COUNT(*)` không phải tổng request thực tế; cần dùng metric counter không sampling để đo volume và log để điều tra consumer.
+This query is illustrative; date-casting syntax and log schemas depend on the database. Filter accurately by method/version/host, exclude or group probe/test traffic separately, and map null client IDs into an `UNKNOWN` group. If logs are sampled, `COUNT(*)` is not the true total request count; use unsampled metric counters for volume and logs for consumer investigation.
 
-Không đưa raw token, API key hoặc user PII vào bảng sự kiện. `client_id` phải là định danh đã được xác thực hoặc đã pseudonymize theo chính sách.
+Never store raw tokens, API keys, or user PII in the event table. `client_id` must be an authenticated identifier or pseudonymized per policy.
 
-## 14. Kiểm thử trước và sau khi disable
+## 14. Testing Before and After Disabling
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Outcome |
 |---|---|---|
-| Consumer hoạt động thường xuyên | Gọi endpoint từ client đã đăng ký | Có telemetry đúng client, route và method |
-| Consumer định kỳ | Chạy job theo lịch tháng/quý trong test | Cửa sổ đo/owner xác nhận phản ánh chu kỳ |
-| Consumer không có ID | Gọi qua đường chưa xác thực hoặc credential không map được | Ghi nhóm unknown để triage |
-| Traffic bypass gateway | Gọi qua ingress/host trực tiếp trong môi trường test | Nguồn telemetry khác phát hiện request |
-| Log pipeline mất dữ liệu | Tắt collector hoặc tạo khoảng gap test | Dashboard đánh dấu coverage thiếu, không kết luận zero traffic |
-| Retry/synthetic traffic | Tạo probe và retry có nhận diện | Phân nhóm riêng, không tính nhầm thành consumer nghiệp vụ |
-| Client đã migration | Gọi API mới và cũ theo từng use case | Xác nhận không còn luồng quan trọng gọi API cũ |
-| Endpoint mới lỗi | Tạo lỗi có kiểm soát trong staging | Go/no-go bị chặn nếu use case chưa đáp ứng |
-| Disable canary | Chặn một nhóm consumer test | Phát hiện lỗi và rollback hoạt động |
-| Request sau retirement | Gọi route đã tắt | Trả `410`/`404` theo contract, không xử lý nghiệp vụ |
-| Credential cũ | Thử credential sau khi thu hồi | Bị từ chối và không có fallback quyền rộng |
-| Discovery sau retire | Quét lại các nguồn inventory | Không còn route/deployment/alias ngoài dự kiến |
+| Frequent consumer | Call endpoint from registered client | Telemetry captures accurate client, route, and method |
+| Periodic consumer | Run monthly/quarterly scheduled job in test | Measurement window/owner confirmation reflects cycle |
+| Consumer without ID | Call via unauthenticated path or unmapped credential | Recorded under unknown group for triage |
+| Traffic bypassing gateway | Call direct ingress/host in test environment | Another telemetry source detects the request |
+| Log pipeline data loss | Stop collector or inject test gap | Dashboard flags incomplete coverage, does not conclude zero traffic |
+| Retry/synthetic traffic | Generate identifiable probes and retries | Grouped separately, not counted as business consumers |
+| Migrated client | Call new and old APIs per use case | Confirm no critical flows still call the old API |
+| Failing new endpoint | Inject controlled failure in staging | Go/no-go blocked if use cases are unmet |
+| Disable canary | Block a test consumer group | Failures detected and rollback works |
+| Post-retirement request | Call disabled route | Returns `410`/`404` per contract, no business processing |
+| Old credentials | Test credentials after revocation | Rejected with no fallback to broad permissions |
+| Post-retirement discovery | Re-scan inventory sources | No unexpected routes/deployments/aliases remain |
 
-## 15. Checklist trước khi tắt endpoint
+## 15. Pre-Shutdown Endpoint Checklist
 
-- [ ] Đã xác định host, environment, version, method và route template chính xác.
-- [ ] Đã đo từ gateway, ingress/load balancer, service log, mesh và các đường truy cập trực tiếp.
-- [ ] Đã kiểm tra telemetry coverage, sampling, retention và khoảng mất dữ liệu.
-- [ ] Đã nhận diện consumer bằng client/workload/partner ID; không dựa riêng vào IP hoặc User-Agent.
-- [ ] Đã đo volume, unique consumer, last seen, active days và business outcome.
-- [ ] Đã phân loại health check, scanner, retry, test và traffic nghiệp vụ.
-- [ ] Cửa sổ đo bao phủ chu kỳ sử dụng dài nhất có liên quan và có buffer phù hợp.
-- [ ] Consumer chưa rõ owner đã được triage; consumer còn hoạt động có owner và migration plan.
-- [ ] API mới đã được kiểm chứng production cho tất cả use case, webhook và batch cần thiết.
-- [ ] Đã thông báo deprecation/sunset và theo dõi traffic cũ/mới song song.
-- [ ] Đã diễn tập disable/canary và có tiêu chí go/no-go rõ ràng.
-- [ ] Có rollback plan, người trực, dashboard và cách khôi phục route/credential.
-- [ ] Sau khi tắt, đã xác minh route, DNS, ingress, deployment và credential được xử lý đúng.
-- [ ] Inventory được cập nhật `RETIRED` với bằng chứng và thời điểm xác minh.
+- [ ] Exact host, environment, version, method, and route template are identified.
+- [ ] Measured across gateway, ingress/load balancer, service logs, mesh, and direct paths.
+- [ ] Checked telemetry coverage, sampling, retention, and data gaps.
+- [ ] Consumers identified by client/workload/partner ID; never solely by IP or User-Agent.
+- [ ] Measured volume, unique consumers, last seen, active days, and business outcomes.
+- [ ] Classified health checks, scanners, retries, tests, and business traffic.
+- [ ] Measurement window covers the longest relevant usage cycle with appropriate buffer.
+- [ ] Unknown-owner consumers triaged; active consumers have owners and migration plans.
+- [ ] New API verified in production for all required use cases, webhooks, and batches.
+- [ ] Deprecation/sunset announced and old/new traffic tracked in parallel.
+- [ ] Disable/canary rehearsed with clear go/no-go criteria.
+- [ ] Rollback plan, on-call owner, dashboard, and route/credential recovery ready.
+- [ ] Post-shutdown verification completed for routes, DNS, ingress, deployments, and credentials.
+- [ ] Inventory updated to `RETIRED` with evidence and verification timestamp.
 
-## Kết luận
+## Conclusion
 
-Đo traffic trước khi tắt endpoint là quá trình xác định consumer và tác động nghiệp vụ bằng telemetry có độ phủ đủ tin cậy. Cần đo theo host, method, route, version và client identity; xem cả last seen, unique consumer, lịch gọi và business outcome; chọn cửa sổ phù hợp với chu kỳ sử dụng; rồi đối chiếu với inventory và xác nhận owner. Chỉ disable khi migration đã được chứng minh, consumer còn lại đã được xử lý và rollback sẵn sàng. Traffic bằng không trong một khoảng ngắn không phải bằng chứng đủ để retire API an toàn.
+Measuring traffic before shutting down an endpoint is the process of identifying consumers and business impact using telemetry with trustworthy coverage. Measure by host, method, route, version, and client identity; examine last seen, unique consumers, calling schedules, and business outcomes; choose a window matching usage cycles; then reconcile with inventory and owner confirmation. Disable only once migration is proven, remaining consumers are addressed, and rollback is ready. Zero traffic over a short period is not sufficient evidence to retire an API safely.

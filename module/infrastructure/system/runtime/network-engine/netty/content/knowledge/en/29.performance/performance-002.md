@@ -1,151 +1,151 @@
-# Phân biệt benchmark thông lượng với benchmark độ trễ
+# Distinguishing Throughput Benchmarks from Latency Benchmarks
 
-## 1. Bài toán: thông lượng cao chưa chắc phản hồi nhanh
+## 1. The Problem: High Throughput Does Not Guarantee Fast Responses
 
-Netty xây dựng client/server bất đồng bộ dựa trên `EventLoop`, `Channel`, pipeline handler, codec, `ByteBuf` và các transport TCP/UDP. Một server có thể xử lý rất nhiều request trong một giây mà vẫn khiến một phần người dùng phải chờ lâu. Đó là lý do phải phân biệt **benchmark thông lượng (throughput)** với **benchmark độ trễ (latency)**.
+Netty builds asynchronous clients/servers around `EventLoop`, `Channel`, pipeline handlers, codecs, `ByteBuf`, and TCP/UDP transports. A server can process a large number of requests per second while still forcing a portion of users to wait a long time. That is why you must distinguish **throughput benchmarks** from **latency benchmarks**.
 
-Xét hai cấu hình server xử lý cùng loại request 1 KiB:
+Consider two server configurations handling the same 1 KiB request type:
 
-| Cấu hình | Response thành công/giây | Độ trễ p50 | Độ trễ p99 |
+| Configuration | Successful Responses/sec | p50 Latency | p99 Latency |
 | --- | ---: | ---: | ---: |
-| A: concurrency vừa đủ, queue ngắn | 7.500 | 3 ms | 18 ms |
-| B: concurrency lớn, queue dài | 9.000 | 8 ms | 420 ms |
+| A: Moderate concurrency, short queue | 7,500 | 3 ms | 18 ms |
+| B: High concurrency, long queue | 9,000 | 8 ms | 420 ms |
 
-Đây là số liệu minh họa, không phải kết quả thử nghiệm thực tế. B có throughput cao hơn nhưng có thể **vi phạm SLO** nếu 99% request cần hoàn tất dưới 100 ms. Chỉ báo “Netty đạt 9.000 RPS” sẽ che khuất độ trễ đuôi (tail latency) và rủi ro timeout.
+These are illustrative figures, not actual experimental results. Configuration B achieves higher throughput but may **violate the SLO** if 99% of requests must complete under 100 ms. Reporting only "Netty achieves 9,000 RPS" hides tail latency and timeout risk.
 
-**Sau bài này**, người học có thể xác định đơn vị và mốc đo, xây dựng workload đại diện, chọn cách phát tải open-loop/closed-loop, nhận diện coordinated omission, tính và diễn giải p50/p95/p99, đo đúng trên pipeline Netty, và công bố năng lực bền vững đi kèm độ trễ/tỷ lệ lỗi.
+**After this lesson**, learners can define units and measurement boundaries, construct representative workloads, choose open-loop or closed-loop load generation, detect coordinated omission, compute and interpret p50/p95/p99, instrument a Netty pipeline properly, and report sustainable capacity alongside latency and error rates.
 
-## 2. Thông lượng đo điều gì?
+## 2. What Does Throughput Measure?
 
-**Throughput** là lượng công việc *hoàn tất* trong một khoảng thời gian. Với request/response:
+**Throughput** is the amount of *completed* work over a period of time. For request/response workloads:
 
 \[
-\text{Completed RPS}=\frac{\text{số response hoàn tất trong cửa sổ}}{\text{thời gian đo (giây)}}
+\text{Completed RPS}=\frac{\text{completed responses in window}}{\text{measurement duration (seconds)}}
 \]
 
-Ví dụ 600.000 request thành công trong 120 giây thì thông lượng thành công trung bình bằng 5.000 RPS. Nhưng nếu server còn phát 30.000 lỗi thì `responses/s` tính cả lỗi có thể cao hơn, trong khi **goodput** (công việc hữu ích) không tăng.
+For example, 600,000 successful requests in 120 seconds gives an average successful throughput of 5,000 RPS. However, if the server also returns 30,000 errors, `responses/s` counting errors may look higher while **goodput** (useful work) does not increase.
 
-| Đơn vị | Phù hợp khi | Phải làm rõ |
+| Unit | Appropriate When | Must Clarify |
 | --- | --- | --- |
-| RPS (requests/s) | RPC, HTTP, protocol request/response | Request thành công là gì, có tính response lỗi hay không |
-| TPS (transactions/s) | Giao dịch gồm nhiều bước | Một transaction hoàn tất tại commit hay ACK nào |
-| Messages/s | Chat, telemetry, TCP/UDP message | Đã nhận, đã xử lý hay đã được peer xác nhận |
-| MiB/s, MB/s, Gbit/s | Payload lớn, streaming, truyền file | Đếm payload hay toàn bộ wire bytes; MiB khác MB |
-| Goodput/s | Công việc thành công đúng cam kết | Deadline, status hợp lệ, dữ liệu hợp lệ và tỉ lệ mất |
+| RPS (requests/s) | RPC, HTTP, request/response protocols | What counts as a successful request; whether error responses are included |
+| TPS (transactions/s) | Multi-step transactions | Which commit or ACK completes a transaction |
+| Messages/s | Chat, telemetry, TCP/UDP messaging | Whether counted at receipt, processing, or peer acknowledgment |
+| MiB/s, MB/s, Gbit/s | Large payloads, streaming, file transfer | Payload bytes vs. total wire bytes; MiB differs from MB |
+| Goodput/s | Successful work meeting commitments | Deadlines, valid status, valid data, and loss rate |
 
-Nên tách bốn số:
+Four numbers should be separated:
 
-- **Offered rate:** tốc độ bộ phát tải *muốn* gửi, ví dụ 8.000 request/giây.
-- **Attempted/admitted rate:** tốc độ request thực sự gửi/được server nhận theo định nghĩa phép đo.
-- **Completed rate:** tốc độ request có kết quả (thành công hoặc lỗi) trong cửa sổ.
-- **Goodput:** tốc độ request hoàn tất *đúng hạn và hợp lệ* theo định nghĩa SLO.
+- **Offered rate:** the rate the load generator *intends* to send, e.g., 8,000 requests/second.
+- **Attempted/admitted rate:** the rate actually sent or admitted by the server per the measurement definition.
+- **Completed rate:** the rate of requests reaching an outcome (success or error) within the window.
+- **Goodput:** the rate of requests completing *on time and validly* per the SLO definition.
 
-`writeAndFlush` thành công ở Netty chỉ phản ánh kết quả ghi của pipeline/transport; không đồng nghĩa client đã đọc, ứng dụng peer đã xử lý hoặc giao dịch đã commit. Với UDP, số datagram gửi ra còn khác số datagram nhận và xử lý hữu ích. Không nhầm các mốc đó với throughput nghiệp vụ.
+A successful `writeAndFlush` in Netty only reflects the write result of the pipeline/transport; it does not mean the client has read it, the peer application has processed it, or the transaction has committed. For UDP, the number of datagrams sent also differs from datagrams received and usefully processed. Do not confuse these milestones with business throughput.
 
-## 3. Độ trễ đo điều gì?
+## 3. What Does Latency Measure?
 
-Latency của request `i` là:
+The latency of request `i` is:
 
 \[
 L_i=t_{\mathrm{finish},i}-t_{\mathrm{start},i}
 \]
 
-Khó khăn nằm ở chỗ xác định `start` và `finish`:
+The challenge lies in defining `start` and `finish`:
 
-| Phép đo | Mốc bắt đầu → kết thúc | Phạm vi |
+| Measurement | Start → Finish Boundary | Scope |
 | --- | --- | --- |
-| TCP connect | `Bootstrap.connect` → connect future thành công/thất bại | Chỉ thiết lập TCP |
-| TLS handshake | Bắt đầu handshake → `SslHandler.handshakeFuture` hoàn tất | Chỉ giai đoạn bảo mật |
-| Queue wait tại server | Request được nhận → worker bắt đầu | Thời gian chờ trước nghiệp vụ |
-| Business service time | Worker bắt đầu → xử lý nghiệp vụ xong | Không gồm network và queue bên ngoài |
-| Write-promise latency | Gọi `ctx.write` → `ChannelFuture` hoàn tất | Ghi qua pipeline; không phải ACK nghiệp vụ |
-| Client round trip | Trước khi gửi request → nhận đủ response tương ứng | Mạng + queue + service + phản hồi |
-| Scheduled-to-response | Mốc *dự định* gửi → nhận response | Bao gồm cả trễ lịch của load generator |
+| TCP connect | `Bootstrap.connect` → connect future succeeds/fails | TCP establishment only |
+| TLS handshake | Handshake starts → `SslHandler.handshakeFuture` completes | Security handshake phase only |
+| Server queue wait | Request received → worker starts | Waiting time before business logic |
+| Business service time | Worker starts → business processing finishes | Excludes network and external queues |
+| Write-promise latency | Calling `ctx.write` → `ChannelFuture` completes | Pipeline write; not a business ACK |
+| Client round trip | Before sending request → complete corresponding response received | Network + queues + service + response |
+| Scheduled-to-response | *Planned* send time → response received | Includes load generator scheduling delay |
 
-Với API streaming còn cần **time-to-first-byte** và **time-to-last-byte**. Dùng từ “latency 10 ms” mà không nói là từ đâu đến đâu sẽ làm báo cáo khó so sánh.
+For streaming APIs, you also need **time-to-first-byte** and **time-to-last-byte**. Saying "10 ms latency" without specifying from where to where makes reports hard to compare.
 
-### 3.1. Trung bình không đủ mô tả trải nghiệm
+### 3.1. Averages Are Not Enough to Describe Experience
 
-- **p50:** 50% mẫu không lớn hơn ngưỡng này (median).
-- **p95/p99/p99.9:** lần lượt 95%, 99%, 99,9% mẫu không lớn hơn ngưỡng tương ứng.
-- **Mean:** trung bình số học; hữu ích cho phân tích tải nhưng dễ che sự cố hiếm.
-- **Max:** giá trị lớn nhất quan sát được, nhạy với số lượng mẫu và nhiễu.
+- **p50:** 50% of samples do not exceed this threshold (median).
+- **p95/p99/p99.9:** 95%, 99%, and 99.9% of samples respectively do not exceed the threshold.
+- **Mean:** arithmetic average; useful for load analysis but easily hides rare failures.
+- **Max:** maximum observed value, sensitive to sample count and noise.
 
-Ví dụ 990 request mất 10 ms và 10 request mất 2.000 ms: mean xấp xỉ 29,9 ms, nhưng khoảng 1% request mất tới 2 giây. Bảng benchmark chỉ ghi mean sẽ không phơi bày trải nghiệm của nhóm người dùng chậm nhất.
+For example, 990 requests take 10 ms and 10 requests take 2,000 ms: the mean is roughly 29.9 ms, yet 1% of requests take 2 seconds. A benchmark table listing only the mean hides the experience of the slowest users.
 
-Báo p99 phải đi cùng **số mẫu, thời lượng đo, timeout và lỗi**. p99.9 từ một lần chạy chỉ 1.000 request gần như phụ thuộc vào một mẫu duy nhất; nên lặp lại và dùng histogram/hệ thống thống kê nhất quán. Không lấy trung bình hai p99 từ các node để suy ra p99 của cụm; cần gộp mẫu hoặc histogram tương thích rồi tính lại.
+Reporting p99 must accompany **sample count, measurement duration, timeouts, and errors**. A p99.9 from a run of only 1,000 requests depends almost entirely on a single sample; repeat runs and use compatible histograms/statistics. Do not average two p99 values from separate nodes to claim a cluster p99; merge compatible samples or histograms and recompute.
 
-### 3.2. Benchmark thông lượng so với benchmark độ trễ
+### 3.2. Throughput Benchmarks vs. Latency Benchmarks
 
-| Tiêu chí | Thông lượng | Độ trễ |
+| Criterion | Throughput | Latency |
 | --- | --- | --- |
-| Câu hỏi | Hoàn thành tối đa bao nhiêu công việc hữu ích mỗi giây? | Từng công việc phải chờ bao lâu tại một mức tải? |
-| Điều chỉnh | Tăng concurrency hoặc offered RPS từng nấc | Giữ offered RPS/payload ở mức mục tiêu, quan sát phân phối |
-| Metric trung tâm | Goodput RPS, MiB/s và sử dụng tài nguyên | p50/p95/p99/p99.9, deadline, timeout |
-| Dấu hiệu giới hạn | Goodput ngừng tăng, CPU/queue/errors tăng | Tail latency và timeout tăng khi tiến gần bão hòa |
-| Sai lầm phổ biến | Đếm cả lỗi là công việc hữu ích | Chỉ tính response thành công, bỏ mọi timeout |
+| Question | How much useful work per second can be completed at peak? | How long must each unit of work wait at a given load? |
+| Adjustment | Step up concurrency or offered RPS | Hold offered RPS/payload at target level, observe distribution |
+| Core metrics | Goodput RPS, MiB/s, and resource utilization | p50/p95/p99/p99.9, deadlines, timeouts |
+| Limit signals | Goodput stops rising; CPU/queues/errors climb | Tail latency and timeouts spike near saturation |
+| Common pitfall | Counting errors as useful work | Counting only successful responses and dropping timeouts |
 
-Một bài test tốt luôn ghi **cả throughput và latency**; tên benchmark chỉ xác định mục tiêu tối ưu và tiêu chí quyết định.
+A good test always records **both throughput and latency**; the benchmark name only specifies the optimization target and decision criteria.
 
-## 4. Phát tải closed-loop và open-loop
+## 4. Closed-Loop and Open-Loop Load Generation
 
-### 4.1. Closed-loop: đợi xong rồi mới gửi tiếp
+### 4.1. Closed-Loop: Wait for Completion Before Sending Next
 
-Một user ảo hoặc một slot concurrency gửi request mới khi request trước đã hoàn tất:
+A virtual user or concurrency slot sends a new request only after the previous request finishes:
 
 ```text
 send request → wait response → optional think time → send next request
 ```
 
-Khi server chậm, bộ phát cũng tự giảm tốc. Cách này thích hợp mô phỏng user phụ thuộc response trước, hoặc khảo sát năng lực ở concurrency cố định. Nhưng nếu server ngừng đáp ứng 2 giây, client có thể ngừng phát thêm request trong 2 giây; histogram sẽ có rất ít request chậm.
+When the server slows down, the generator automatically slows down. This works well for simulating users dependent on prior responses or probing capacity at fixed concurrency. However, if the server stalls for 2 seconds, the client may stop sending for 2 seconds; the histogram will show very few slow requests.
 
-### 4.2. Open-loop: lịch phát độc lập với kết quả
+### 4.2. Open-Loop: Schedule Independent of Results
 
-Một nguồn tải đặt lịch chẳng hạn 5.000 request/giây, không chờ response trước khi lên lịch request mới:
+A load source schedules, say, 5,000 requests/second without waiting for responses before scheduling new requests:
 
 ```text
 planned send: 0 ms | 0.2 ms | 0.4 ms | 0.6 ms | ...
 response:           |     req1      | req2 ... req3 ...
 ```
 
-Khi server chậm, số request đang chờ tăng và có thể dẫn đến queue, timeout/reject, phản ánh arrival rate từ bên ngoài tốt hơn. **Open-loop không có nghĩa cấp phát vô hạn**: load generator vẫn phải có `maxInFlight`/memory limit, và đếm số slot trễ hoặc bỏ khi quá tải. Phải báo cả target rate lẫn tốc độ phát thực tế.
+When the server slows down, in-flight requests accumulate and can cause queuing and timeouts/rejections, better reflecting external arrival rates. **Open-loop does not mean unbounded allocation**: the load generator must still enforce `maxInFlight`/memory limits and count delayed or skipped slots under overload. Report both target rate and actual send rate.
 
-### 4.3. Coordinated omission: mẫu bị mất vì người phát cũng chờ
+### 4.3. Coordinated Omission: Samples Lost Because the Sender Also Waited
 
-Giả sử một hệ thống được kỳ vọng nhận một request mỗi 10 ms và đứng lại trong 1 giây. Closed-loop chỉ ghi một request treo trong một giây, vì không phát khoảng 100 request đáng lẽ đã đến trong khoảng đó. Kết quả có thể tạo ảo tưởng rằng chỉ một request bị ảnh hưởng.
+Suppose a system is expected to receive a request every 10 ms and freezes for 1 second. Closed-loop records only one request stalled for one second, because it never emitted the ~100 requests that should have arrived during that interval. Results can create the illusion that only one request was affected.
 
-Với open-loop, nếu load generator chính nó bị treo, đo từ **lúc thực gửi** vẫn che phần chờ lịch của những request bị trì hoãn. Vì vậy:
+With open-loop, if the load generator itself stalls, measuring from **actual send time** still hides the scheduling wait of delayed requests. Therefore:
 
-1. Ghi `plannedNanos` của từng lịch phát, `actualSendNanos`, và thời điểm nhận response.
-2. Ghi số slot không thể phát (`missed/skipped slots`), số request bị từ chối và số timeout.
-3. Tính hai phân phối `send-to-response` và `scheduled-to-response` khi thích hợp.
-4. Không tự dồn hàng nghìn slot bị bỏ thành một burst khi scheduler hoạt động trở lại trừ khi mục tiêu test là burst.
+1. Record each schedule's `plannedNanos`, `actualSendNanos`, and response receipt timestamp.
+2. Record unemitted slots (`missed/skipped slots`), rejected requests, and timeouts.
+3. Compute both `send-to-response` and `scheduled-to-response` distributions when appropriate.
+4. Do not flush thousands of skipped slots as a sudden burst when the scheduler recovers unless burst testing is the goal.
 
-Một số histogram hỗ trợ điều chỉnh coordinated omission theo giả định khoảng phát, nhưng hiệu chỉnh không thay thế thiết kế workload và báo cáo missed slots.
+Some histograms support coordinated omission correction assuming regular intervals, but correction does not replace proper workload design and reporting missed slots.
 
-### 4.4. Quan hệ concurrency, throughput và latency
+### 4.4. Relationship Between Concurrency, Throughput, and Latency
 
-Khi hệ thống ở trạng thái ổn định và các phạm vi đo trùng khớp, định luật Little cho:
+When the system is in steady state and measurement scopes match, Little's Law states:
 
 \[
 \overline N \approx \lambda \cdot \overline W
 \]
 
-`\overline N` là số request trung bình trong hệ thống, `\lambda` là throughput hoàn tất trung bình (request/giây), `\overline W` là **mean** thời gian nằm trong hệ thống (giây). Ví dụ 8.000 RPS với mean latency 20 ms tương ứng khoảng 160 request in-flight. Không thay mean bằng p99 trong công thức này.
+`\overline N` is the average number of requests in the system, `\lambda` is the average completed throughput (requests/second), and `\overline W` is the **mean** time spent in the system (seconds). For example, 8,000 RPS with 20 ms mean latency corresponds to roughly 160 in-flight requests. Do not substitute p99 for the mean in this formula.
 
-Đến khi offered load vượt công suất bền vững, queue tích lũy liên tục, hệ thống không còn ổn định và công thức không thể dùng để suy ra capacity dài hạn một cách đơn giản.
+Once offered load exceeds sustainable capacity, queues grow continuously, the system is no longer stable, and the formula cannot simply predict long-term capacity.
 
 ```mermaid
 flowchart TD
-    A[Offered RPS tăng] --> B{Còn năng lực phục vụ?}
-    B -- Có --> C[Goodput tăng, p99 ít thay đổi]
-    B -- Sắp bão hòa --> D[Queue wait và p99 tăng nhanh]
-    B -- Không --> E[Timeout / reject / shedding]
-    E --> F[Goodput chững hoặc giảm]
+    A[Offered RPS increases] --> B{Service capacity remaining?}
+    B -- Yes --> C[Goodput rises, p99 changes little]
+    B -- Near saturation --> D[Queue wait and p99 rise rapidly]
+    B -- No --> E[Timeouts / rejects / shedding]
+    E --> F[Goodput stalls or drops]
 ```
-## 5. Chọn mốc đo đúng trong pipeline Netty
+## 5. Choosing the Right Measurement Points in a Netty Pipeline
 
-Một response đi qua nhiều tầng xử lý; đặt timestamp ở từng vị trí khác nhau sẽ tạo ra những metric khác nhau:
+A response traverses multiple processing layers; placing timestamps at different points yields different metrics:
 
 ```text
 CLIENT                                         SERVER
@@ -170,40 +170,40 @@ receive COMPLETE response: nanoTime()
 match request-id, record success / timeout / reject
 ```
 
-### 5.1. Dùng đồng hồ đo duration và request-id
+### 5.1. Using a Monotonic Clock and Request IDs
 
-- Trong **cùng JVM**, dùng `System.nanoTime()` để lấy hiệu hai mốc thời gian. Không dùng giờ wall clock để tính elapsed time vì đồng hồ có thể bị chỉnh.
-- Ở client, đo round trip từ trước `writeAndFlush` đến sau khi decoder nhận **đủ** response tương ứng. Timestamp tại server chỉ cho biết các bước trong server.
-- Khi multiplex nhiều request trên cùng `Channel`, gắn `request-id` và ghép đúng response; đừng suy luận rằng thứ tự callback luôn giống thứ tự gửi nếu giao thức cho phép thực thi song song.
-- `ChannelFuture` của write được hoàn tất không có nghĩa bên nhận đã xử lý. Nếu yêu cầu application ACK hoặc commit, phải đo đến mốc đó.
-- Không truyền giá trị `System.nanoTime()` của máy này cho máy khác rồi trực tiếp trừ: mốc đồng hồ đơn điệu không chung giữa các process/máy.
+- Within the **same JVM**, use `System.nanoTime()` to take the difference between two timestamps. Do not use wall-clock time for elapsed durations because the clock can be adjusted.
+- On the client, measure round trip from before `writeAndFlush` until after the decoder receives the **complete** corresponding response. Server timestamps only reveal internal server stages.
+- When multiplexing multiple requests over one `Channel`, attach a `request-id` and correlate responses accurately; do not assume callback order always matches send order if the protocol allows concurrent execution.
+- Completion of a write `ChannelFuture` does not mean the receiver has processed it. If an application ACK or commit is required, measure up to that milestone.
+- Do not pass one machine's `System.nanoTime()` value to another machine and subtract directly: monotonic clocks are not shared across processes or hosts.
 
-### 5.2. Thu thập thời gian queue, nghiệp vụ và outbound
+### 5.2. Collecting Queue, Business, and Outbound Times
 
-Ví dụ các mốc trong server:
+Example timestamps inside a server:
 
 ```java
 long acceptedAt = System.nanoTime();
 
-// Được chạy trên worker thực sự, sau khi rời queue:
+// Executed on the actual worker, after leaving the queue:
 long startedAt = System.nanoTime();
 long queueWaitNanos = startedAt - acceptedAt;
 
-// Sau khi hoàn tất xử lý nghiệp vụ:
+// After completing business processing:
 long finishedAt = System.nanoTime();
 long businessNanos = finishedAt - startedAt;
 
-// Ghi riêng write-promise duration ở listener của ChannelFuture.
-// Không gọi .sync() hoặc .await() trên EventLoop.
+// Record write-promise duration separately in the ChannelFuture listener.
+// Do not call .sync() or .await() on the EventLoop.
 ```
 
-Metric cần thu cùng throughput/latency: `inFlight`, `workerQueueDepth`, `workerActive`, backlog, `Channel.isWritable()`, byte outbound chưa gửi, độ trễ scheduling của `EventLoop`, CPU, GC pause, heap/direct memory và số `ByteBuf` chưa được giải phóng. Server có thể ghi business 3 ms nhưng request chờ queue 250 ms hoặc bị client chậm đọc kéo dài write.
+Metrics to collect alongside throughput/latency: `inFlight`, `workerQueueDepth`, `workerActive`, backlog, `Channel.isWritable()`, pending outbound bytes, `EventLoop` scheduling lag, CPU, GC pauses, heap/direct memory, and unreleased `ByteBuf` counts. A server may log 3 ms business time while requests wait 250 ms in a queue or stall on writes to slow-reading clients.
 
-`ReadTimeoutHandler` theo dõi khoảng **không có inbound activity** mà handler thấy; `WriteTimeoutHandler` theo dõi một write còn pending quá lâu. Chúng không thay thế deadline theo từng request; thiếu deadline có thể làm bộ đo latency bỏ các request treo vĩnh viễn.
+`ReadTimeoutHandler` monitors intervals of **no inbound activity** seen by the handler; `WriteTimeoutHandler` monitors a write staying pending too long. They do not replace per-request deadlines; missing deadlines can cause latency recorders to omit hung requests indefinitely.
 
-## 6. Ví dụ Netty 4.x: benchmark echo có framing rõ ràng
+## 6. Netty 4.x Example: Echo Benchmark with Explicit Framing
 
-Ví dụ server TCP dưới đây echo lại payload có prefix độ dài 4 byte. Mỗi payload tối đa 4 KiB, client cần đặt request-id trong 8 byte đầu và đối chiếu response khi nhận. Server minh họa chi phí mạng/codec/scheduling, **chưa bao gồm DB, xác thực hay nghiệp vụ thực tế**.
+The TCP server example below echoes back payloads with a 4-byte length prefix. Each payload is at most 4 KiB; the client should put a request-id in the first 8 bytes and correlate responses upon receipt. The server illustrates network/codec/scheduling costs and **does not include DB, authentication, or real business logic**.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -249,7 +249,7 @@ public final class EchoBenchmarkServer {
                                         ctx.close();
                                         return;
                                     }
-                                    // auto-release input; retain 1 reference cho write
+                                    // auto-release input; retain 1 reference for write
                                     ctx.writeAndFlush(msg.retainedDuplicate())
                                         .addListener(
                                             ChannelFutureListener.CLOSE_ON_FAILURE);
@@ -275,11 +275,11 @@ public final class EchoBenchmarkServer {
 }
 ```
 
-Handler xử lý trên `EventLoop` và không chạy việc nặng. `LengthFieldBasedFrameDecoder` ráp những mảnh TCP thành frame; `LengthFieldPrepender` thêm prefix 4 byte vào phản hồi. `SimpleChannelInboundHandler<ByteBuf>` tự release message inbound sau `channelRead0`; `retainedDuplicate()` giữ reference cho outbound write, tránh `IllegalReferenceCountException` khi message gốc được release. Cần bổ sung kiểm soát lỗi, auth, rate limit và bảo vệ client chậm ở sản phẩm thực tế.
+The handler runs on the `EventLoop` and performs no heavy work. `LengthFieldBasedFrameDecoder` reassembles TCP chunks into frames; `LengthFieldPrepender` prepends a 4-byte length to responses. `SimpleChannelInboundHandler<ByteBuf>` automatically releases the inbound message after `channelRead0`; `retainedDuplicate()` retains a reference for the outbound write, preventing `IllegalReferenceCountException` when the original message is released. Production systems must add error handling, authentication, rate limiting, and slow-client protection.
 
-### 6.1. Handler đo latency ở client
+### 6.1. Client Latency Measurement Handler
 
-Client có thể dùng cùng cặp `LengthFieldBasedFrameDecoder(MAX_PAYLOAD + 4, 0, 4, 0, 4)` và `LengthFieldPrepender(4)` trước `ProbeHandler`. Mỗi request có 8 byte request-id và một payload cố định. `Recorder` là giao diện của bộ thu metric/histogram riêng, vì việc lựa chọn thư viện ghi percentile không thuộc logic giao thức.
+The client can use the same `LengthFieldBasedFrameDecoder(MAX_PAYLOAD + 4, 0, 4, 0, 4)` and `LengthFieldPrepender(4)` pair before `ProbeHandler`. Each request contains an 8-byte request-id and a fixed payload. `Recorder` is an interface for a dedicated metric/histogram collector, since choosing a percentile recording library is separate from protocol logic.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -324,7 +324,7 @@ final class ProbeHandler extends SimpleChannelInboundHandler<ByteBuf> {
         ctx = context;
     }
 
-    // Sender chỉ gọi từ EventLoop sở hữu Channel.
+    // Sender must only be called from the EventLoop owning the Channel.
     void send(long id, long plannedNanos, int extraPayloadBytes) {
         if (!ctx.executor().inEventLoop()) {
             throw new IllegalStateException("Must run on EventLoop");
@@ -335,7 +335,7 @@ final class ProbeHandler extends SimpleChannelInboundHandler<ByteBuf> {
         if (!ctx.channel().isActive()
                 || !ctx.channel().isWritable()
                 || pending.size() >= maxInflight) {
-            recorder.skipped(); // Đếm slot không phát được.
+            recorder.skipped(); // Count slots that could not be emitted.
             return;
         }
         if (pending.containsKey(id)) {
@@ -384,11 +384,11 @@ final class ProbeHandler extends SimpleChannelInboundHandler<ByteBuf> {
 }
 ```
 
-**Phạm vi đoạn mã:** đây là handler minh họa cách tương quan response với request-id, đặt timestamp và giới hạn `pending`, chưa phải chương trình benchmark có thể khởi chạy độc lập. Sender phải quản lý `Bootstrap`/connection, gọi `send` trên `EventLoop` và khởi tạo `Recorder`. Để đo đúng cần **thêm deadline theo từng request**, timeout callback giải phóng `pending` đúng một lần, tổng kết response muộn và drain những request chưa xong ở cuối cửa sổ; xác minh response đúng loại/trạng thái trước khi ghi `success`. Không lưu vô hạn toàn bộ latency trong một `ArrayList`; dùng histogram có giới hạn bộ nhớ và độ phân giải phù hợp, chẳng hạn HDR Histogram.
+**Code scope:** this handler illustrates how to correlate responses by request-id, record timestamps, and bound `pending`; it is not a standalone runnable benchmark program. The sender must manage `Bootstrap`/connections, invoke `send` on the `EventLoop`, and initialize `Recorder`. Accurate measurement also requires **adding per-request deadlines**, timeout callbacks that remove from `pending` exactly once, accounting for late responses, and draining unfinished requests at the end of the window; verify response type/status before recording `success`. Do not store all latencies in an unbounded `ArrayList`; use a bounded-memory histogram with appropriate resolution, such as HDR Histogram.
 
-Khi client nhận response bình thường, `SimpleChannelInboundHandler` tự release `ByteBuf`. Khi truyền buffer bất đồng bộ sang worker, phải `retain()` hoặc copy trước khi rời handler và `release()` đúng một lần khi dùng xong. Không để code đo tự chặn `EventLoop` bằng `System.out.println` cho từng request.
+When the client receives a response normally, `SimpleChannelInboundHandler` automatically releases the `ByteBuf`. When passing buffers asynchronously to a worker, call `retain()` or copy before leaving the handler and `release()` exactly once when finished. Do not let instrumentation code block the `EventLoop` with `System.out.println` per request.
 
-### 6.2. Pseudocode tạo tải open-loop
+### 6.2. Open-Loop Load Generation Pseudocode
 
 ```text
 targetRate = 5_000 requests/second
@@ -406,120 +406,120 @@ onTick():
         countSkippedSlot(nextDue)
     else:
         sendRequest(plannedTime=nextDue)
-        // Lưu cả actual-send và planned-send time.
+        // Store both actual-send and planned-send time.
 
     nextDue += intervalNanos
     scheduleNextTick(delay=max(0, nextDue - nowMonotonic()))
 ```
 
-Pseudocode này minh họa bộ phát có lịch độc lập và không dồn toàn bộ slot trễ thành burst. Trong implementation, scheduler cần tránh vòng lặp quá lâu ngay trên `EventLoop` nếu bỏ lỡ quá nhiều slot (có thể tính số slot trễ bằng phép chia), và phải báo lỗi load generator khi không theo kịp target. Không gán latency bằng 0 cho slot bỏ qua; cần thống kê bỏ tải riêng.
-## 7. Quy trình benchmark thông lượng
+This pseudocode illustrates a generator with an independent schedule that does not coalesce all late slots into a burst. In an implementation, the scheduler should avoid long loops directly on the `EventLoop` if too many slots are missed (missed slots can be computed via division), and must report load generator errors when falling behind target. Do not record zero latency for skipped slots; track skipped load separately.
+## 7. Throughput Benchmark Procedure
 
-Để tìm giới hạn năng lực của một server Netty có ý nghĩa trong thực tế, thực hiện theo thứ tự:
+To find the meaningful capacity limit of a Netty server, proceed in order:
 
-1. **Định nghĩa workload:** xác định TCP hay HTTP/WebSocket, payload size/mix, có TLS hay không, codec, tỷ lệ đọc/ghi, business work, số channel, số worker và môi trường mạng. Cần phân biệt một kết nối có nhiều request đồng thời với nhiều kết nối độc lập.
-2. **Cố định môi trường:** phiên bản JDK/Netty, CPU, RAM, heap/direct memory, cấu hình GC, event loop thread, `TCP_NODELAY`, kernel tuning và cấu hình downstream. Không thay nhiều biến cùng lúc.
-3. **Warm-up riêng:** để JIT, class loading, allocator pools và cache ổn định; không đưa warm-up vào histogram kết quả.
-4. **Tăng tải theo nấc:** ví dụ target 2.000 → 4.000 → 6.000 → 8.000 → 10.000 RPS; mỗi nấc giữ đủ lâu để backlog, p99, timeout và CPU ổn định. Số nấc và thời lượng phải điều chỉnh theo thực nghiệm.
-5. **Đo cùng lúc:** offered/attempted/admitted, completed, goodput, rejected, timeout, percentile latency và tài nguyên. Khi generator không theo kịp, đánh dấu run không hợp lệ cho mục tiêu target.
-6. **Kết thúc có drain:** ngừng phát, cho pending hoàn tất trong deadline hợp lý; báo phần còn lại là timeout/cancel, không cắt bỏ khỏi mẫu số.
-7. **Lặp lại:** chạy nhiều lần ở cùng điều kiện, công bố phân tán kết quả. Kiểm tra điểm nghẽn nằm ở server hay máy phát tải.
+1. **Define the workload:** specify TCP vs. HTTP/WebSocket, payload size/mix, TLS or plaintext, codecs, read/write ratio, business work, channel count, worker count, and network environment. Distinguish a single connection carrying concurrent requests from many independent connections.
+2. **Fix the environment:** JDK/Netty versions, CPU, RAM, heap/direct memory, GC flags, event loop threads, `TCP_NODELAY`, kernel tuning, and downstream configuration. Do not change multiple variables at once.
+3. **Separate warm-up:** let JIT, class loading, allocator pools, and caches stabilize; exclude warm-up from result histograms.
+4. **Step up the load:** e.g., targets of 2,000 → 4,000 → 6,000 → 8,000 → 10,000 RPS; hold each step long enough for backlog, p99, timeouts, and CPU to stabilize. Step counts and durations must be adjusted empirically.
+5. **Measure simultaneously:** offered/attempted/admitted, completed, goodput, rejected, timeouts, latency percentiles, and resources. If the generator cannot keep up, mark the run invalid for that target.
+6. **Finish with draining:** stop emitting, let pending work complete within a reasonable deadline; report the remainder as timeouts/canceled rather than omitting them from the denominator.
+7. **Repeat:** run multiple times under identical conditions and report variance. Check whether the bottleneck lies in the server or the load generator.
 
-Tốc độ **đỉnh** trong một cửa sổ rất ngắn ít giá trị hơn tốc độ **bền vững với error/latency trong SLO**. Ví dụ hệ thống đạt 12.000 RPS trong 5 giây rồi queue tăng không ngừng thì không thể gọi 12.000 RPS là capacity ổn định.
+A **peak** rate over a very short window is worth far less than the **sustainable rate with errors/latency within SLO**. For example, if a system reaches 12,000 RPS for 5 seconds while queues grow continuously, 12,000 RPS cannot be called stable capacity.
 
-### 7.1. Khi nào phải dùng TPS hoặc byte throughput?
+### 7.1. When Must You Use TPS or Byte Throughput?
 
-Một request có thể trả 100 byte hoặc 10 MiB, hoặc có thể chứa một batch gồm 100 lệnh. Vì vậy 5.000 RPS ở workload 100 byte không thể so trực tiếp với 5.000 RPS ở workload 1 MiB. Với truyền file, nên báo MiB/s và latency phản hồi đầu/đuôi; với nghiệp vụ batch, nên báo cả TPS/goodput theo số giao dịch hợp lệ.
+One request may return 100 bytes or 10 MiB, or contain a batch of 100 commands. Thus 5,000 RPS with 100-byte payloads cannot be compared directly to 5,000 RPS with 1 MiB payloads. For file transfers, report MiB/s and first/last-byte latency; for batched operations, also report TPS/goodput by valid transactions.
 
-Nếu dùng TLS, ghi rõ có tính chi phí handshake, session reuse, mã hóa/giải mã và connection establishment vào benchmark hay không. Benchmark chỉ qua loopback trên một máy không đại diện cho network RTT, packet loss và congestion của production.
+If TLS is used, state clearly whether handshake cost, session reuse, encryption/decryption, and connection establishment are included in the benchmark. Loopback benchmarks on a single host do not represent production network RTT, packet loss, and congestion.
 
-## 8. Quy trình benchmark độ trễ
+## 8. Latency Benchmark Procedure
 
-Chọn một **mức tải mục tiêu**, ví dụ 6.000 request/giây và SLO p99 ≤ 80 ms, timeout ≤ 0,1%, rồi thiết kế phép đo từ góc nhìn client:
+Pick a **target load level**, e.g., 6,000 requests/second with an SLO of p99 ≤ 80 ms and timeouts ≤ 0.1%, then design measurements from the client's perspective:
 
-1. Đặt mốc `plannedSend` và `actualSend` rõ ràng; đo đến khi nhận **đủ response** và xác thực request-id/status.
-2. Sử dụng nguồn tải độc lập, có rate và phân phối arrival đại diện thực tế; nếu sử dụng burst thì phải công bố burst profile.
-3. Ghi p50/p95/p99/p99.9, mean, max, sample count, timeout/reject, dropped/missed slots. Không loại bỏ timeout chỉ để làm histogram đẹp.
-4. Khảo sát nhiều nấc tải, chẳng hạn 30%, 50%, 70%, 90% và 110% mức capacity ước lượng, để tìm ngưỡng tail latency bắt đầu tăng nhanh.
-5. Đo server-side queue wait, business execution, downstream, `ChannelFuture` write-pending, GC, EventLoop lag và số byte outbound pending để giải thích các đỉnh chậm.
-6. Chạy đủ lâu, có lặp lại và công bố khác biệt giữa các run. Nếu phép đo chỉ 30 giây nhưng gặp GC pause mỗi vài phút, kết luận về tail latency sẽ thiếu tin cậy.
+1. Define `plannedSend` and `actualSend` timestamps clearly; measure until the **complete response** is received and request-id/status are verified.
+2. Use an independent load source with representative arrival rate and distribution; if bursts are used, publish the burst profile.
+3. Record p50/p95/p99/p99.9, mean, max, sample count, timeouts/rejects, and dropped/missed slots. Do not discard timeouts just to make the histogram look clean.
+4. Probe multiple load levels, such as 30%, 50%, 70%, 90%, and 110% of estimated capacity, to locate where tail latency begins rising sharply.
+5. Measure server-side queue wait, business execution, downstream, `ChannelFuture` write-pending, GC, EventLoop lag, and pending outbound bytes to explain latency spikes.
+6. Run long enough, repeat, and report run-to-run variance. If a run lasts only 30 seconds while GC pauses occur every few minutes, tail latency conclusions will be unreliable.
 
-Điểm đặc biệt quan trọng: **p99 trên những response thành công không chứng minh SLO p99 toàn bộ request**. Nếu 100.000 request có 2.000 timeout, tỷ lệ không đáp ứng deadline đã là 2% ngay cả khi latency của 98.000 success chỉ vài millisecond.
+Crucially: **p99 of successful responses does not prove the overall request p99 SLO**. If 100,000 requests have 2,000 timeouts, the rate failing the deadline is already 2% even if the 98,000 successes take only a few milliseconds.
 
-### 8.1. Phân tích latency theo giai đoạn
+### 8.1. Breaking Down Latency by Stage
 
-Giả sử p99 RTT là 300 ms trong khi p99 business execution chỉ 8 ms. Chưa thể nói Netty network chậm: phần còn lại có thể ở queue worker, TCP retransmission, ghi socket bị backpressure, client decoder, hoặc GC. Quan sát từng giai đoạn để khoanh vùng. **Không cộng các percentile p99 của từng giai đoạn** rồi coi là p99 end-to-end, vì các mẫu chậm của từng giai đoạn có thể đến từ request khác nhau.
+Suppose p99 RTT is 300 ms while p99 business execution is only 8 ms. You cannot blame Netty networking yet: the remainder could be in the worker queue, TCP retransmissions, backpressured socket writes, client decoding, or GC. Inspect each stage to isolate the cause. **Do not sum the p99 percentiles of individual stages** to treat as end-to-end p99, because the slow samples in each stage may belong to different requests.
 
-Một benchmark latency hữu ích sẽ có biểu đồ thời gian cho p99 cùng queue depth, CPU, GC pause, connection count và outbound writability. Khi p99 tăng đồng thời với queue wait và `inFlight`, cần xem admission control và giới hạn worker. Khi p99 tăng cùng write pending và số channel không writable, cần xem client đọc chậm hoặc giới hạn mạng.
+A useful latency benchmark includes time-series plots of p99 alongside queue depth, CPU, GC pauses, connection count, and outbound writability. When p99 rises together with queue wait and `inFlight`, examine admission control and worker limits. When p99 rises together with write pending bytes and non-writable channels, examine slow-reading clients or network limits.
 
-## 9. Đọc kết quả: phân biệt đỉnh RPS và vùng đạt SLO
+## 9. Reading Results: Distinguishing Peak RPS from the SLO-Compliant Region
 
-Bảng sau là **số liệu giả định** cho cùng một service, payload và thời gian đo, không phải kết quả benchmark thực tế:
+The following table contains **hypothetical numbers** for the same service, payload, and duration, not actual benchmark results:
 
-| Offered RPS | Goodput RPS | Không đúng hạn/từ chối | p99 của response thành công | Đánh giá |
+| Offered RPS | Goodput RPS | Late / Rejected | p99 of Successful Responses | Assessment |
 | ---: | ---: | ---: | ---: | --- |
-| 3.000 | 3.000 | 0% | 12 ms | Còn dư năng lực |
-| 6.000 | 6.000 | 0% | 26 ms | Đạt SLO p99 ≤ 100 ms |
-| 9.000 | 8.820 | 2% | 180 ms | Goodput cao hơn nhưng SLO bị vi phạm |
-| 12.000 | 8.400 | 30% | 700 ms | Quá tải, goodput giảm |
+| 3,000 | 3,000 | 0% | 12 ms | Headroom available |
+| 6,000 | 6,000 | 0% | 26 ms | Meets SLO p99 ≤ 100 ms |
+| 9,000 | 8,820 | 2% | 180 ms | Higher goodput but SLO violated |
+| 12,000 | 8,400 | 30% | 700 ms | Overloaded, goodput drops |
 
-Ở ví dụ này, offered rate là số slot phát đúng theo cấu hình và toàn bộ kết quả được phân loại; với số liệu thật còn phải ghi rõ request đang pending/drain hoặc lỗi của load generator để các tỷ lệ nhất quán. Cấu hình tối ưu cho **đỉnh thông lượng** chưa chắc là cấu hình tối ưu cho **SLO latency**. Mức công bố nên là goodput bền vững **khi cả tail latency và tỷ lệ không đúng hạn đều đạt mục tiêu**.
+In this example, the offered rate represents properly scheduled slots and all outcomes are classified; with real data, pending/draining requests or load generator errors must also be stated so ratios remain consistent. The optimal configuration for **peak throughput** is not necessarily optimal for the **latency SLO**. Publish sustainable goodput **where both tail latency and late/error ratios meet targets**.
 
-Tăng kích thước queue hoặc `WRITE_BUFFER_WATER_MARK` đôi khi làm `completed RPS` tăng trong một khoảng đo nhưng đồng thời kéo dài thời gian chờ và tăng memory. Giới hạn concurrency, shedding và backpressure có thể làm RPS *được chấp nhận* giảm nhưng bảo vệ goodput đúng hạn và ngăn hệ thống sụp đổ khi quá tải.
+Increasing queue size or `WRITE_BUFFER_WATER_MARK` can sometimes raise `completed RPS` during one window while also increasing wait time and memory. Concurrency limits, load shedding, and backpressure may reduce *accepted* RPS, yet protect timely goodput and prevent collapse under overload.
 
-## 10. Những sai lệch khiến benchmark Netty thiếu tin cậy
+## 10. Biases That Make Netty Benchmarks Unreliable
 
-| Sai lệch | Cách phát hiện/khắc phục |
+| Bias | How to Detect / Fix |
 | --- | --- |
-| Load generator hết CPU hoặc scheduler trễ | Ghi target, actual attempts, missed slots, CPU generator; dùng thêm máy phát nếu cần |
-| Chỉ đo thành công, bỏ timeout | Đếm success, failed, rejected, timed-out, late và pending riêng |
-| Dừng test ngay khi còn backlog | Có chính sách drain, deadline và tổng kết pending |
-| Khác payload hoặc logic nghiệp vụ | Công bố mix kích thước, tính nén, auth, downstream, TLS và kết nối |
-| Server/driver cùng máy cạnh tranh CPU | Tách host hoặc phân tích CPU contention và băng thông |
-| Thiếu warm-up JVM, GC, JIT | Chạy warm-up, kiểm tra pause và allocation; công bố JDK/GC |
-| Viết log mỗi request trên EventLoop | Chỉ ghi bộ đếm/histogram nhẹ, xuất/log ở luồng khác |
-| `ByteBuf` bị retain nhưng không release | Theo dõi direct memory, reference leak, test chạy dài |
-| `CallerRunsPolicy` chạy business trên EventLoop | Dùng executor queue hữu hạn và rejection rõ; không chặn I/O |
-| p99 của các node bị lấy trung bình | Gộp histogram/samples tương thích rồi tính lại |
-| Tập trung vào RPS mà bỏ client chậm | Đo `isWritable`, write pending bytes, `WriteTimeoutHandler` và latency ACK |
-| Thay nhiều tham số cùng lúc | Ghi cấu hình và thay từng biến có kiểm soát; lặp lại run |
+| Load generator out of CPU or scheduler lag | Record target, actual attempts, missed slots, generator CPU; add load generator hosts if needed |
+| Measuring successes only, ignoring timeouts | Count success, failed, rejected, timed-out, late, and pending separately |
+| Stopping test while backlog remains | Define a drain policy, deadline, and pending accounting |
+| Different payloads or business logic | Publish size mix, compression, auth, downstream, TLS, and connection details |
+| Server/driver competing for CPU on same host | Separate hosts or analyze CPU contention and bandwidth |
+| Missing JVM, GC, JIT warm-up | Run warm-up, check pauses and allocations; publish JDK/GC settings |
+| Logging every request on the EventLoop | Record only lightweight counters/histograms, export/log off-loop |
+| `ByteBuf` retained but not released | Monitor direct memory, reference leaks, soak tests |
+| `CallerRunsPolicy` running business work on EventLoop | Use bounded-queue executors with explicit rejection; do not block I/O |
+| Averaging p99 across nodes | Merge compatible histograms/samples and recompute |
+| Focusing on RPS while ignoring slow clients | Measure `isWritable`, pending write bytes, `WriteTimeoutHandler`, and ACK latency |
+| Changing multiple parameters at once | Record config and vary one parameter deliberately; repeat runs |
 
-### 10.1. JMH và benchmark đầu-cuối có vai trò khác nhau
+### 10.1. JMH and End-to-End Benchmarks Have Different Roles
 
-**JMH** đo các đoạn mã JVM nhỏ, ví dụ encode/decode một frame, checksum hoặc copy `ByteBuf`. Nó có cơ chế warm-up, đo và chống tối ưu hóa sai lệch của microbenchmark. JMH **không** đo toàn bộ đường đi TCP/TLS, EventLoop, kernel, scheduling, queue, downstream và client RTT.
+**JMH** measures small JVM code snippets, such as encoding/decoding a frame, computing a checksum, or copying a `ByteBuf`. It provides warm-up, measurement, and safeguards against microbenchmark optimization pitfalls. JMH **does not** measure the full TCP/TLS path, EventLoop, kernel, scheduling, queues, downstream, or client RTT.
 
-Benchmark end-to-end mô tả hành vi người dùng và SLO nhưng khó xác định nguyên nhân nếu thiếu metric từng tầng. Dùng JMH khi muốn tối ưu một codec, rồi đo lại end-to-end để biết tối ưu đó có thực sự cải thiện throughput/latency nghiệp vụ hay không.
+End-to-end benchmarks capture user behavior and SLOs, but make root-cause analysis difficult without per-layer metrics. Use JMH when optimizing a codec, then re-measure end-to-end to verify whether that optimization actually improves business throughput or latency.
 
-### 10.2. Checklist kết quả để có thể tái lập
+### 10.2. Reproducibility Checklist
 
-Trước khi chấp nhận tuyên bố “Netty đạt X RPS và Y ms”, hãy hỏi:
+Before accepting a claim that "Netty achieves X RPS and Y ms," ask:
 
-- Request có nội dung gì, payload bao nhiêu, dùng TLS hay plaintext, số connection/stream bao nhiêu?
-- `Y ms` là server execution, write promise, client RTT hay scheduled-to-response?
-- Target offered rate và actual attempts có trùng không; load generator có bỏ slot?
-- Goodput, timeout, rejection, failed response và incomplete requests được tính vào đâu?
-- Histogram p50/p95/p99, sample count, thời lượng đo, warm-up, drain và số lần lặp có đủ rõ?
-- Máy phát và server có CPU, heap/direct memory, GC, event loop lag, queue depth và network metrics để giải thích điểm nghẽn?
-- Giá trị công bố là đỉnh từng thời điểm hay năng lực ổn định đạt SLO?
+- What is the request content, payload size, TLS vs. plaintext, and number of connections/streams?
+- Is `Y ms` server execution, write promise, client RTT, or scheduled-to-response?
+- Do target offered rate and actual attempts match; did the load generator drop slots?
+- How are goodput, timeouts, rejections, failed responses, and incomplete requests accounted for?
+- Are p50/p95/p99 histograms, sample count, measurement duration, warm-up, drain, and repeat counts clear?
+- Do both generator and server report CPU, heap/direct memory, GC, event loop lag, queue depth, and network metrics to explain bottlenecks?
+- Is the reported figure a momentary peak or sustainable capacity meeting the SLO?
 
-## 11. Bài tập ứng dụng
+## 11. Practice Exercise
 
-Một gateway Netty nhận request TCP có TLS, payload trung bình 2 KiB, sử dụng 16 worker nghiệp vụ và gọi downstream có thể chậm đột ngột. SLO của hệ thống: **p99 client round trip ≤ 100 ms**, **không quá 0,1% request không đúng hạn** ở mức tải mục tiêu **7.000 RPS**.
+A Netty gateway receives TLS-encrypted TCP requests with a 2 KiB average payload, uses 16 business workers, and calls a downstream service that can suddenly slow down. System SLO: **client round-trip p99 ≤ 100 ms**, **no more than 0.1% of requests late** at a target load of **7,000 RPS**.
 
-Hãy thiết kế hai chương trình:
+Design two programs:
 
-1. **Throughput benchmark:** tăng offered rate theo nấc để tìm goodput tối đa bền vững, xác định vùng vẫn đạt SLO và công bố lỗi/timeout ở mỗi nấc.
-2. **Latency benchmark:** giữ offered rate 3.000, 5.000, 7.000, 9.000 RPS và ghi p50/p95/p99, `scheduled-to-response`, queue wait, downstream wait, write pending, GC/EventLoop lag.
-3. Giải thích vì sao closed-loop với 100 kết nối có thể che một đợt downstream ngưng đáp ứng trong 2 giây, và cách bộ phát open-loop công bố missed slots.
-4. Nếu tăng `WRITE_BUFFER_WATER_MARK` trong khi nhiều client ngừng đọc phản hồi, dự đoán diễn biến memory, p99, goodput và thời điểm server từ chối.
-5. Nếu p99 của *response thành công* bằng 40 ms nhưng 3% request timeout, gateway đã đạt SLO chưa? Cần bổ sung metric nào để báo cáo không gây hiểu nhầm?
+1. **Throughput benchmark:** step up offered rate to find maximum sustainable goodput, identify the SLO-compliant region, and report errors/timeouts at each step.
+2. **Latency benchmark:** hold offered rate at 3,000, 5,000, 7,000, and 9,000 RPS and record p50/p95/p99, `scheduled-to-response`, queue wait, downstream wait, write pending, and GC/EventLoop lag.
+3. Explain why closed-loop with 100 connections can hide a 2-second downstream stall, and how an open-loop generator reports missed slots.
+4. If `WRITE_BUFFER_WATER_MARK` is increased while many clients stop reading responses, predict the trajectory of memory, p99, goodput, and when the server starts rejecting.
+5. If p99 of *successful responses* is 40 ms but 3% of requests time out, has the gateway met its SLO? Which metrics must be added so the report is not misleading?
 
-Một lời giải đạt yêu cầu phải định nghĩa mốc đo rõ ràng, giữ điều kiện thử nghiệm nhất quán, thống kê toàn bộ request trong mẫu số, tách lỗi của load generator khỏi lỗi server và công bố **vùng goodput đạt SLO**. Chỉ khi đó benchmark mới hỗ trợ quyết định số EventLoop/worker, chính sách backpressure và capacity của hệ thống.
+An acceptable solution defines clear measurement boundaries, keeps test conditions consistent, includes all requests in the denominator, separates load generator errors from server errors, and reports the **SLO-compliant goodput region**. Only then can benchmarks inform EventLoop/worker sizing, backpressure policies, and system capacity.
 
-## Tài liệu tra cứu
+## References
 
-- [Netty 4.1 — ChannelFuture](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html): hoàn tất thao tác I/O bất đồng bộ.
-- [Netty 4.1 — ByteBuf](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html): mô hình buffer và reference counting.
-- [Netty 4.1 — WriteBufferWaterMark](https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html): tín hiệu áp lực ghi của Channel.
-- [OpenJDK — Java Microbenchmark Harness (JMH)](https://openjdk.org/projects/code-tools/jmh/): microbenchmark cho đoạn mã JVM.
-- [Gil Tene — How NOT to Measure Latency](https://www.youtube.com/watch?v=lJ8ydIuPFeU): giải thích các sai lệch đo latency, bao gồm coordinated omission.
+- [Netty 4.1 — ChannelFuture](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html): completion of asynchronous I/O operations.
+- [Netty 4.1 — ByteBuf](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html): buffer model and reference counting.
+- [Netty 4.1 — WriteBufferWaterMark](https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html): Channel write-pressure signaling.
+- [OpenJDK — Java Microbenchmark Harness (JMH)](https://openjdk.org/projects/code-tools/jmh/): microbenchmarking JVM code snippets.
+- [Gil Tene — How NOT to Measure Latency](https://www.youtube.com/watch?v=lJ8ydIuPFeU): explains latency measurement biases, including coordinated omission.

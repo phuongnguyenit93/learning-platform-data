@@ -1,135 +1,135 @@
-# Các họ kỹ thuật thiết kế thuật toán và cách nhận diện
+# Algorithm Design Paradigms and How to Recognize Them
 
-> **Nhánh kiến thức:** Bản đồ thuật toán — Computer Science Algorithms.  
-> **Mục tiêu:** Khi gặp một bài toán mới, nhận ra cấu trúc của nó, đề xuất vài họ kỹ thuật phù hợp, biết điều kiện để mỗi kỹ thuật đúng, và chọn phương án dựa trên chứng minh cùng độ phức tạp.
+> **Knowledge Branch:** Algorithms Map — Computer Science Algorithms.  
+> **Goal:** When encountering a new problem, recognize its structure, propose several suitable design paradigms, understand the conditions required for each technique to be correct, and choose an approach based on proofs and complexity.
 
-## 1. Đọc bài toán trước khi chọn thuật toán
+## 1. Read the Problem Before Choosing an Algorithm
 
-Một **họ kỹ thuật thiết kế thuật toán** (*algorithm design paradigm*) là cách tổ chức lời giải có thể tái sử dụng trên nhiều bài toán: thử mọi khả năng, chia bài toán, ra quyết định tham lam, lưu trạng thái con, tìm kiếm có cắt tỉa... Tên một thuật toán cụ thể như merge sort, Dijkstra hay Kruskal thường chỉ là một ví dụ thuộc hoặc kết hợp nhiều kỹ thuật.
+An **algorithm design paradigm** is a reusable way to structure a solution across many problems: trying all possibilities, splitting the problem, making greedy choices, caching subproblem states, searching with pruning, and so on. Specific algorithm names like merge sort, Dijkstra, or Kruskal are usually just instances belonging to or combining multiple paradigms.
 
-Không nên phân loại cứng theo một nhãn duy nhất. Ví dụ, Dijkstra vừa giải bài toán đường đi trên đồ thị, vừa dùng lựa chọn tham lam và hàng đợi ưu tiên; một bài quy hoạch động có thể dùng tìm kiếm nhị phân để tăng tốc chuyển trạng thái.
+Do not force a problem rigidly into a single label. For example, Dijkstra both solves a graph shortest-path problem and combines greedy selection with a priority queue; a dynamic programming problem can use binary search to speed up state transitions.
 
-Trước khi chọn họ kỹ thuật, xác định rõ:
+Before selecting a paradigm, clarify:
 
-1. **Đầu vào:** kích thước `n`, miền giá trị, dữ liệu có thứ tự không, có phần tử âm/trùng không, có cạnh trọng số âm không, đầu vào có thay đổi theo thời gian không?
-2. **Đầu ra:** cần tìm *một* nghiệm, *mọi* nghiệm, đếm số nghiệm, tối ưu giá trị, hay chỉ kiểm tra tính khả thi?
-3. **Ràng buộc:** thời gian, bộ nhớ, cần nghiệm chính xác hay cho phép xấp xỉ, có được tiền xử lý, có truy vấn lặp lại không?
-4. **Cấu trúc:** các phần có độc lập không, bài toán con có lặp lại không, có thể chứng minh một lựa chọn cục bộ luôn an toàn không, điều kiện đúng/sai có đơn điệu không?
-5. **Chứng cứ đúng:** bất biến vòng lặp, quy nạp, lập luận trao đổi, quan hệ truy hồi, hoặc tính đầy đủ của phép liệt kê.
+1. **Input:** size `n`, value domain, whether data is ordered, whether there are negative/duplicate elements, negative-weight edges, or whether the input changes over time.
+2. **Output:** find *one* solution, *all* solutions, count solutions, optimize a value, or only check feasibility?
+3. **Constraints:** time, memory, exact solution required or approximation allowed, preprocessing allowed, repeated queries?
+4. **Structure:** are parts independent, do subproblems overlap, can a local choice be proven safe, is a true/false predicate monotonic?
+5. **Correctness proof:** loop invariant, induction, exchange argument, recurrence relation, or completeness of enumeration.
 
-**Bản đồ nhận diện nhanh**
+**Quick Recognition Map**
 
-| Dấu hiệu nổi bật | Họ/pattern nên xét | Câu hỏi kiểm tra quyết định |
+| Prominent Clue | Paradigm/Pattern to Consider | Decisive Check Question |
 |---|---|---|
-| Không gian nghiệm nhỏ; cần chuẩn đối chiếu | Vét cạn (*brute force*) | Liệt kê hết có nằm trong giới hạn không? |
-| Chia thành nhiều bài toán con tương đối độc lập | Chia để trị (*divide and conquer*) | Có cách kết hợp kết quả nhanh và đúng không? |
-| Mỗi bước giảm về một bài toán nhỏ hơn | Giảm để trị (*decrease and conquer*) | Phần còn lại có giữ nguyên tính chất cần tìm không? |
-| Muốn chốt lựa chọn ngay, không quay lại | Tham lam (*greedy*) | Có chứng minh lựa chọn cục bộ dẫn đến nghiệm toàn cục không? |
-| Tối ưu/đếm; trạng thái con lặp lại | Quy hoạch động (*dynamic programming*, DP) | Xác định được trạng thái và công thức chuyển đúng không? |
-| Cần dựng nghiệm thỏa nhiều ràng buộc | Quay lui (*backtracking*) | Có thể loại sớm nhánh vi phạm ràng buộc không? |
-| Tối ưu tổ hợp, có cận tốt | Nhánh cận (*branch and bound*) | Cận có bảo đảm không bỏ mất nghiệm tốt hơn không? |
-| Sắp xếp/biến đổi giúp lộ cấu trúc | Biến đổi và tiền xử lý | Chi phí chuẩn bị có được bù bởi truy vấn/xử lý sau không? |
-| Tính khả thi theo đáp án có tính đơn điệu | Tìm kiếm nhị phân trên đáp án | Nếu mức `x` khả thi thì mọi mức lớn hơn/nhỏ hơn tương ứng cũng khả thi chứ? |
-| Dữ liệu nằm trên đỉnh/cạnh, quan hệ phụ thuộc | Thuật toán đồ thị | Bài toán thực sự là kết nối, thứ tự, đường đi, cây khung hay luồng? |
-| Cần thuật toán nhanh theo kỳ vọng | Ngẫu nhiên hóa | Cam kết là đúng tuyệt đối hay đúng với xác suất cao? |
-| Bài toán tối ưu quá khó để giải chính xác ở quy mô lớn | Xấp xỉ/heuristic | Cần bảo đảm chất lượng nghiệm hay chỉ một phương án thực dụng? |
+| Small solution space; need a reference oracle | Brute force | Does full enumeration fit within the limits? |
+| Splits into relatively independent subproblems | Divide and conquer | Can subproblem results be combined quickly and correctly? |
+| Each step reduces to one smaller subproblem | Decrease and conquer | Does the remaining part preserve the target property? |
+| Want to commit a choice immediately without revisiting | Greedy | Can you prove the local choice leads to a global optimum? |
+| Optimization/counting; overlapping subproblem states | Dynamic programming (DP) | Can you define clean states and valid transitions? |
+| Need to build a solution under multiple constraints | Backtracking | Can constraint-violating branches be pruned early? |
+| Combinatorial optimization with strong bounds | Branch and bound | Does the bound guarantee never pruning a better solution? |
+| Sorting/transforming exposes structure | Transform and preprocess | Do downstream queries/processing offset setup cost? |
+| Feasibility wrt. answer is monotonic | Binary search on answer | If level `x` is feasible, are all larger/smaller levels feasible too? |
+| Data lives on vertices/edges with dependencies | Graph algorithms | Is the problem truly connectivity, ordering, paths, MST, or flow? |
+| Need an algorithm fast in expectation | Randomization | Is the guarantee absolute correctness or high probability? |
+| Optimization too hard to solve exactly at scale | Approximation/heuristic | Is a formal quality guarantee needed or just a practical solution? |
 
-Bảng này là **điểm xuất phát**, không thay thế chứng minh. Một bài toán có thể cần tổ hợp: sắp xếp → hai con trỏ; tìm kiếm nhị phân đáp án → kiểm tra khả thi bằng tham lam; DP → tối ưu bằng cấu trúc dữ liệu.
+This table is a **starting point**, not a substitute for proof. A single problem may require a combination: sort → two pointers; binary search on answer → greedy feasibility check; DP → speed up with a data structure.
 
-## 2. Vét cạn và tìm kiếm có hệ thống
+## 2. Brute Force and Systematic Search
 
-### 2.1. Vét cạn (*brute force*)
+### 2.1. Brute Force
 
-**Ý tưởng:** kiểm tra tất cả ứng viên theo một thứ tự xác định, giữ lại nghiệm hợp lệ/tốt nhất. Ưu điểm là rõ tính đầy đủ, dễ làm lời giải mẫu để kiểm chứng thuật toán tối ưu.
+**Idea:** inspect every candidate in a systematic order, keeping valid/best solutions. Its strengths are clear completeness and serving easily as an oracle to verify optimized algorithms.
 
-**Dấu hiệu:** `n` nhỏ; không có cấu trúc rõ; cần kiểm thử bằng đối chiếu. Nếu có `n` quyết định nhị phân, tìm hết có thể cần `2^n` nhánh; hoán vị `n` phần tử có thể đến `n!` trường hợp. Đừng suy từ tên “vét cạn” ra một độ phức tạp cố định: còn phụ thuộc số ứng viên và thời gian kiểm tra mỗi ứng viên.
+**Clues:** small `n`; no obvious structure; needed for differential testing. With `n` binary decisions, full search can take `2^n` branches; permuting `n` elements can reach `n!` cases. Do not infer a fixed complexity from the label "brute force": it depends on both candidate count and verification cost per candidate.
 
-**Khi tránh:** `n` lớn và không có cắt tỉa; không giả định máy sẽ chạy nổi chỉ vì vòng lặp ngắn. Với `n ≈ 20`, `2^n` đôi khi khả thi; với `n ≈ 100`, liệt kê toàn bộ thường bất khả thi.
+**When to avoid:** large `n` without pruning; never assume a machine can finish just because the loop code is short. At `n ≈ 20`, `2^n` is sometimes viable; at `n ≈ 100`, full enumeration is generally impossible.
 
-### 2.2. Quay lui (*backtracking*)
+### 2.2. Backtracking
 
-**Ý tưởng:** xây nghiệm từng phần, thử một lựa chọn, đi sâu, rồi hoàn tác để thử lựa chọn khác. Khi một nghiệm bộ phận chắc chắn không thể dẫn đến nghiệm hợp lệ, **cắt ngay nhánh đó**. Ví dụ: xếp N quân hậu, tô màu đồ thị, Sudoku, sinh tổ hợp có điều kiện.
+**Idea:** construct a solution incrementally, try a choice, recurse deeper, then undo it to try another choice. Whenever a partial solution definitely cannot extend to a valid full solution, **prune that branch immediately**. Examples: N-Queens, graph coloring, Sudoku, constrained combination generation.
 
-**Cách nhận diện:** yêu cầu liệt kê nghiệm, hoặc tìm một cấu hình hợp lệ dưới nhiều ràng buộc phụ thuộc lẫn nhau. Câu hỏi quan trọng là có kiểm tra được ràng buộc ngay khi thêm một phần tử không.
+**How to recognize:** requires enumerating solutions, or finding one valid configuration under interdependent constraints. A key question is whether constraints can be checked incrementally as each element is added.
 
-**Đảm bảo:** nếu chỉ cắt nhánh **không thể** dẫn đến nghiệm hợp lệ, thuật toán vẫn đầy đủ. Độ phức tạp xấu nhất thường vẫn hàm mũ. Khi cài đặt với mảng/danh sách trạng thái dùng chung, phải hoàn tác chính xác sau lời gọi đệ quy; nếu không các nhánh sẽ nhiễm trạng thái.
+**Guarantee:** as long as you prune only branches that **cannot** lead to a valid solution, the algorithm remains complete. Worst-case complexity is still usually exponential. When implementing with shared mutable state (arrays/lists), undo changes precisely after recursive calls; otherwise branches leak state into each other.
 
-### 2.3. Nhánh cận (*branch and bound*)
+### 2.3. Branch and Bound
 
-Cũng duyệt cây nghiệm, nhưng phục vụ **tối ưu hóa**: giữ nghiệm tốt nhất đã biết (*incumbent*) và tính cận lạc quan cho mỗi nhánh. Với bài toán **tối thiểu hóa**, nếu cận dưới của nhánh đã lớn hơn hoặc bằng nghiệm tốt nhất thì có thể bỏ nhánh; với **tối đa hóa**, dùng cận trên nhỏ hơn hoặc bằng nghiệm tốt nhất.
+Also searches a solution tree, but targets **optimization**: maintain the best known solution (*incumbent*) and compute an optimistic bound for each branch. For **minimization**, if a branch's lower bound is already greater than or equal to the incumbent, prune it; for **maximization**, prune when the upper bound is less than or equal to the incumbent.
 
-Cận phải **hợp lệ**; cận ước lượng tùy ý có thể loại nhầm nghiệm tối ưu. Ví dụ áp dụng: bài toán người du lịch, phân công, ba lô nguyên trong các trường hợp cần nghiệm tối ưu chính xác. Nhánh cận có thể nhanh trong thực tế, nhưng không mặc nhiên biến bài toán hàm mũ thành đa thức.
+Bounds must be **valid**; an arbitrary heuristic estimate can mistakenly discard the optimal solution. Typical uses: TSP, assignment, integer knapsack when exact optimal solutions are required. Branch and bound can be fast in practice, but does not turn an exponential problem into polynomial time in the worst case.
 
-**Phân biệt nhanh:** quay lui chủ yếu cắt vì *không hợp lệ*; nhánh cận còn cắt vì *không thể tốt hơn nghiệm hiện có*.
+**Quick distinction:** backtracking prunes primarily for *infeasibility*; branch and bound also prunes for *inability to beat the current best*.
 
-## 3. Chia để trị và giảm để trị
+## 3. Divide and Conquer vs. Decrease and Conquer
 
-### 3.1. Chia để trị (*divide and conquer*)
+### 3.1. Divide and Conquer
 
-Gồm ba bước: **chia** đầu vào thành các phần nhỏ, **giải đệ quy** các phần, **kết hợp** kết quả. Phù hợp nếu các phần tương đối độc lập và phép kết hợp hiệu quả.
+Consists of three steps: **divide** input into smaller parts, **solve** parts recursively, **combine** results. Works well when parts are relatively independent and the combine step is efficient.
 
-- **Merge sort:** chia đôi, sắp xếp mỗi nửa, trộn hai nửa đã sắp xếp; thời gian `O(n log n)`, bộ nhớ phụ `O(n)` ở cài đặt mảng thông dụng.
-- **Quicksort:** phân hoạch quanh pivot rồi xử lý các đoạn; trung bình `O(n log n)` với lựa chọn pivot phù hợp, trường hợp xấu `O(n²)`.
-- **Bài toán đoạn:** tính thống kê mỗi nửa và ghép qua biên khi có công thức hợp lệ.
+- **Merge sort:** split in half, sort each half, merge two sorted halves; `O(n log n)` time, `O(n)` auxiliary space in standard array implementations.
+- **Quicksort:** partition around a pivot and process subarrays; `O(n log n)` average time with good pivot selection, `O(n²)` worst case.
+- **Range problems:** compute statistics per half and merge across the midpoint when a valid merge formula exists.
 
-Một cách đánh giá thường gặp là truy hồi `T(n) = aT(n/b) + f(n)`, với `f(n)` là chi phí chia/ghép. Không áp dụng công thức này máy móc nếu kích thước các nhánh không cân bằng hoặc nhánh có chồng lặp lớn.
+A common analysis tool is the recurrence `T(n) = aT(n/b) + f(n)`, where `f(n)` is the divide/combine cost. Do not apply it mechanically when branch sizes are unbalanced or subproblems overlap heavily.
 
-### 3.2. Giảm để trị (*decrease and conquer*)
+### 3.2. Decrease and Conquer
 
-Mỗi bước chỉ tiếp tục với **một** bài toán nhỏ hơn, như binary search trên một mảng đã sắp xếp. Khác biệt cốt lõi với merge sort: không giải cả hai nửa.
+Each step continues with only **one** smaller subproblem, such as binary search on a sorted array. Key difference from merge sort: it does not solve both halves.
 
-**Tìm kiếm nhị phân trên dữ liệu có thứ tự:** sau mỗi phép so sánh, loại bỏ chắc chắn một nửa miền tìm kiếm; `O(log n)` phép so sánh. Điều kiện then chốt là thứ tự và phép so sánh phù hợp.
+**Binary search on ordered data:** after each comparison, safely discard half the search space; `O(log n)` comparisons. The essential requirement is ordering and a matching comparator.
 
-**Tìm kiếm nhị phân trên đáp án:** không cần mảng đã sắp xếp; cần một mệnh đề khả thi **đơn điệu**. Chẳng hạn, nếu chở hàng được với sức chứa `C` thì mọi sức chứa lớn hơn cũng chở được. Ta tìm sức chứa nhỏ nhất khả thi bằng một hàm kiểm tra.
+**Binary search on the answer:** does not require a sorted array; requires a **monotonic** feasibility predicate. For instance, if cargo can be shipped with capacity `C`, any larger capacity works too. We find the smallest feasible capacity using a check function.
 
-Dù dùng kiểu nào, phải nói rõ bất biến của `low/high`, giới hạn biên, xử lý khi không có đáp án và cách tính `mid = low + (high - low) / 2` để tránh tràn số ở dạng số nguyên thông thường.
+Whichever form you use, state clearly the invariant on `low/high`, boundary bounds, how "no answer" is handled, and compute `mid = low + (high - low) / 2` to avoid integer overflow.
 
-## 4. Tham lam và quy hoạch động: cặp dễ nhầm nhất
+## 4. Greedy vs. Dynamic Programming: The Most Easily Confused Pair
 
-### 4.1. Tham lam (*greedy*)
+### 4.1. Greedy
 
-Từng bước chọn phương án tốt nhất theo tiêu chí cục bộ, **không xét lại**. Ưu thế thường là đơn giản, nhanh và ít bộ nhớ. Nhưng câu “chọn tốt nhất lúc này” chỉ là **trực giác**, không phải bằng chứng đúng.
+At each step, pick the locally best option according to some criterion, **never reconsidering**. Strengths are simplicity, speed, and low memory. Yet "pick the best right now" is only **intuition**, not a proof of correctness.
 
-**Dấu hiệu khả quan:** có thể sắp xếp các đối tượng theo một khóa và chứng minh chọn đối tượng đầu tiên luôn không làm mất nghiệm tối ưu. Hai dạng chứng minh phổ biến:
+**Promising signs:** objects can be ordered by a key such that choosing the first object never precludes an optimal solution. Two common proof patterns:
 
-- **Lập luận trao đổi (*exchange argument*):** từ một nghiệm tối ưu bất kỳ, thay lựa chọn đầu bằng lựa chọn tham lam mà không làm xấu kết quả; lặp lại trên phần còn lại.
-- **Bất biến/đi trước (*stays ahead*):** sau mỗi bước, nghiệm tham lam không thua một nghiệm khác theo một đại lượng đã xác định.
+- **Exchange argument:** starting from an arbitrary optimal solution, replace its first choice with the greedy choice without worsening the outcome; repeat inductively on the remainder.
+- **Stays ahead:** after each step, the greedy solution is at least as good as any competing solution under a chosen measure.
 
-**Ví dụ đúng:** chọn nhiều khoảng thời gian **không giao nhau** nhất, mỗi lần chọn khoảng có thời điểm kết thúc sớm nhất trong các khoảng còn khả dụng. Sắp xếp `O(n log n)`, duyệt `O(n)`. Nếu mỗi khoảng có **trọng số/lợi ích riêng** và mục tiêu là tổng lợi ích tối đa, quy tắc này không còn bảo đảm đúng: thường dùng *weighted interval scheduling DP*.
+**Valid example:** select the maximum number of **non-overlapping** intervals by repeatedly picking the available interval with the earliest finish time. Sorting takes `O(n log n)`, scanning `O(n)`. If each interval carries a **weight/profit** and the goal is maximum total weight, this rule is no longer guaranteed correct: use *weighted interval scheduling DP* instead.
 
-**Ví dụ sai:** đổi ít đồng nhất với mệnh giá `{1, 3, 4}`, tổng `6`. Lấy đồng lớn nhất mỗi lần cho `4 + 1 + 1` (3 đồng), trong khi `3 + 3` chỉ cần 2 đồng. Tham lam không được suy ra từ việc có thể chọn đồng lớn nhất.
+**Counterexample:** minimum coins for amount `6` with denominations `{1, 3, 4}`. Picking the largest coin each step yields `4 + 1 + 1` (3 coins), whereas `3 + 3` takes only 2 coins. Greedy correctness cannot be deduced just because picking the largest coin is allowed.
 
-### 4.2. Quy hoạch động (*dynamic programming*, DP)
+### 4.2. Dynamic Programming (DP)
 
-DP dùng khi có thể mô tả lời giải bằng **bài toán con và quan hệ chuyển trạng thái**; đặc biệt hữu ích khi các bài toán con **chồng lặp**. Lưu kết quả để không tính lại, bằng:
+DP applies when a solution can be expressed via **subproblems and state transitions**, and is especially useful when subproblems **overlap**. Cache results to avoid recomputation using:
 
-- **Memoization (top-down):** đệ quy + bộ nhớ đệm, chỉ tính trạng thái được thăm.
-- **Tabulation (bottom-up):** tính trạng thái theo thứ tự phụ thuộc; dễ tối ưu bộ nhớ khi chỉ cần vài lớp trước.
+- **Memoization (top-down):** recursion + cache, computing only reachable states.
+- **Tabulation (bottom-up):** compute states in dependency order; easy to optimize memory when only recent layers are needed.
 
-Quy trình thiết kế DP:
+DP design workflow:
 
-1. Định nghĩa `dp[state]` bằng một câu chính xác, gồm ý nghĩa của các chỉ số.
-2. Xác định **trạng thái cơ sở**.
-3. Liệt kê **mọi quyết định hợp lệ** ở một trạng thái và tạo quan hệ chuyển.
-4. Chỉ rõ thứ tự tính không dùng giá trị chưa xác định; nếu dùng đệ quy, phải có điều kiện dừng.
-5. Lập luận rằng mọi nghiệm tối ưu thuộc một nhánh đã xét và lời giải con tối ưu được sử dụng đúng.
-6. Đếm số trạng thái × chi phí mỗi chuyển; xét khả năng nén bộ nhớ.
+1. Define `dp[state]` in one exact sentence, including index meanings.
+2. Identify **base states**.
+3. List **all valid decisions** at a state to form the transition recurrence.
+4. Ensure evaluation order never reads uncomputed states; for recursion, ensure termination.
+5. Argue that every optimal solution follows a considered transition and optimal subproblem solutions compose properly.
+6. Compute state count × transition cost; consider space compression.
 
-Ví dụ: đổi ít đồng nhất với mệnh giá không giới hạn, `dp[x]` là số đồng ít nhất để tạo tổng `x`:
+Example: minimum coins with unlimited supply, where `dp[x]` is the minimum coins needed to form sum `x`:
 
-`dp[0] = 0`; với `x > 0`, `dp[x] = 1 + min(dp[x - c])` trên mọi mệnh giá `c ≤ x` có trạng thái trước đó khả thi. Trạng thái không tạo được biểu diễn bằng vô cực. Nếu có `k` mệnh giá và tổng `W`, thời gian `O(kW)`, bộ nhớ `O(W)`. Đây là **giả đa thức** theo trị số `W`, không nhất thiết đa thức theo số bit biểu diễn `W`.
+`dp[0] = 0`; for `x > 0`, `dp[x] = 1 + min(dp[x - c])` over all denominations `c ≤ x` whose prior state is feasible. Unreachable states are represented as infinity. With `k` denominations and target `W`, time is `O(kW)` and space is `O(W)`. This is **pseudo-polynomial** in the numeric value `W`, not necessarily polynomial in the bit length of `W`.
 
-**Đừng gắn nhãn DP chỉ vì có đệ quy.** Đệ quy cây không lưu trạng thái có thể tính lặp; một bài có cấu trúc con tối ưu nhưng không chồng lặp đôi khi chia để trị là đủ. Ngược lại, DP có thể dùng trên DAG, chuỗi, đoạn, tập con hoặc chữ số — hình dạng bảng không quyết định bản chất.
+**Do not label something DP just because it uses recursion.** Tree recursion without memoization recomputes subproblems; a problem with optimal substructure but no overlap may only need divide and conquer. Conversely, DP can run on DAGs, strings, intervals, bitmask subsets, or digits—table shape does not define the paradigm.
 
-### 4.3. Ví dụ Java 17: phản ví dụ tham lam, lời giải DP
+### 4.3. Java 17 Example: Greedy Counterexample vs. DP Solution
 
-Lưu tệp `CoinChangeFamilies.java`:
+Save file `CoinChangeFamilies.java`:
 
 ```java
 import java.util.Arrays;
 
 public class CoinChangeFamilies {
-    // Tiền đề: coins tăng dần, mọi mệnh giá dương; ví dụ có đồng 1.
+    // Assumption: coins sorted ascending, all positive; e.g., includes coin 1.
     static int greedyCount(int[] coins, int amount) {
         int count = 0;
         for (int i = coins.length - 1; i >= 0; i--) {
@@ -139,7 +139,7 @@ public class CoinChangeFamilies {
         return amount == 0 ? count : -1;
     }
 
-    // Mỗi mệnh giá được sử dụng không giới hạn số lần.
+    // Each denomination can be used unlimited times.
     static int dpCount(int[] coins, int amount) {
         int inf = amount + 1;
         int[] dp = new int[amount + 1];
@@ -165,57 +165,57 @@ public class CoinChangeFamilies {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 CoinChangeFamilies.java
 java CoinChangeFamilies
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Greedy: 3
 DP: 2
 ```
 
-Với `coins` đã sắp xếp, phép tham lam ở đây tốn `O(k)`, nhưng **sai mục tiêu tối ưu** trên bộ mệnh giá này; DP tốn `O(kW)` và trả số đồng ít nhất nếu mô hình “dùng vô hạn đồng” đúng. Nếu bài toán giới hạn số lượng từng đồng, trạng thái/chuyển cần thay đổi: không dùng công thức này mà không kiểm tra điều kiện.
+With sorted `coins`, the greedy routine takes `O(k)`, yet **fails optimality** for this coin set; DP takes `O(kW)` and returns the minimum coins under the "unlimited supply" model. If the problem limits coin quantities, both state and transitions must change: never reuse this formula without checking the assumptions.
 
-## 5. Biến đổi, tiền xử lý và giảm bài toán
+## 5. Transform, Preprocess, and Problem Reduction
 
-**Transform and conquer** tìm một biểu diễn làm lời giải trở nên dễ hơn, thường thông qua sắp xếp, băm, nén tọa độ, tổng tiền tố, cấu trúc dữ liệu, hoặc chuyển bài toán về một bài toán đã biết.
+**Transform and conquer** finds a representation that makes solving easier, typically via sorting, hashing, coordinate compression, prefix sums, data structures, or reducing to a known problem.
 
-- **Sắp xếp:** làm lộ thứ tự để dùng hai con trỏ, greedy theo mốc thời gian, quét sự kiện; phải tính thêm `O(n log n)` và xem có cần giữ chỉ số gốc không.
-- **Hash map / hash set:** tra cứu trung bình gần `O(1)` mỗi thao tác; thích hợp cho đếm tần suất và bài toán bù. Phải xử lý trùng, khóa và bộ nhớ; độ phức tạp trung bình không đồng nghĩa chặn xấu nhất tuyệt đối.
-- **Prefix sum:** sau chuẩn bị `O(n)`, tổng đoạn `[l, r)` là `prefix[r] - prefix[l]` trong `O(1)`; với số âm, có thể kết hợp hash map để đếm đoạn có tổng cho trước.
-- **Nén tọa độ:** thay giá trị lớn/rời rạc bằng thứ hạng sau sắp xếp, giữ **thứ tự so sánh**; không giữ khoảng cách số học, nên không dùng các thứ hạng đó để thay thế phép trừ khoảng cách.
-- **Giảm về đồ thị/matching/flow:** hữu ích khi cấu trúc quan hệ khớp một mô hình chuẩn, nhưng phải chứng minh ánh xạ hai chiều: nghiệm bài gốc ↔ nghiệm bài biến đổi.
+- **Sorting:** reveals order for two pointers, timeline greedy, or event sweeps; adds `O(n log n)` and requires checking whether original indices must be preserved.
+- **Hash map / hash set:** near `O(1)` average lookup per operation; suited for frequency counting and complement lookups. Must account for duplicates, key semantics, and memory; average complexity is not a strict worst-case guarantee.
+- **Prefix sum:** after `O(n)` preprocessing, range sum `[l, r)` is `prefix[r] - prefix[l]` in `O(1)`; with negative numbers, combine with a hash map to count subarrays of a target sum.
+- **Coordinate compression:** replaces large/sparse values with sorted ranks, preserving **comparison order**; does not preserve arithmetic distances, so never subtract ranks in place of actual differences.
+- **Reduction to graphs/matching/flow:** useful when relational constraints fit a standard model, provided you prove a two-way correspondence: original solutions ↔ transformed solutions.
 
-Một biến đổi có thể **thay đổi điều kiện áp dụng kỹ thuật khác**: sắp xếp giúp hai con trỏ, nhưng làm mất thứ tự thời gian ban đầu; chỉ nên làm khi việc đổi thứ tự không phá yêu cầu.
+A transformation can **alter preconditions for other techniques**: sorting enables two pointers, yet destroys original chronological order; apply it only when reordering does not break requirements.
 
-## 6. Những pattern cần nhận diện sớm
+## 6. Patterns to Recognize Early
 
-Các pattern sau thường *kết hợp* với họ kỹ thuật ở trên, thay vì là các họ hoàn toàn tách biệt.
+The following patterns typically *combine* with the paradigms above rather than forming completely separate paradigms.
 
-| Cấu trúc dữ liệu/yêu cầu | Pattern hiệu quả thường gặp | Điều kiện và cạm bẫy |
+| Data Structure / Requirement | Common Effective Pattern | Conditions and Pitfalls |
 |---|---|---|
-| Cặp phần tử trên mảng đã sắp xếp thỏa tổng | Hai con trỏ từ hai đầu | Dựa vào tính đơn điệu khi dịch con trỏ; cần xử lý trùng |
-| Đoạn liên tiếp, cần duy trì tính chất đơn điệu khi mở rộng/thu hẹp | Cửa sổ trượt (*sliding window*) | Với tổng đoạn và số âm, quy tắc co khi tổng quá lớn thường sai |
-| Đếm/tìm đoạn có tổng mục tiêu, có số âm | Prefix sum + hash map | Duy trì tần suất tổng tiền tố; xử lý tiền tố rỗng |
-| Tổng min/max trên nhiều cửa sổ cố định | Deque đơn điệu | Cần loại phần tử hết hạn và phần tử kém hữu ích |
-| Phần tử lớn hơn gần nhất, ngoặc, histogram | Stack đơn điệu | Mỗi phần tử vào/ra stack tối đa một lần trong pattern điển hình |
-| Các sự kiện theo thời gian/tọa độ; đoạn giao nhau | Sắp xếp + sweep line | Quy tắc xử lý sự kiện cùng tọa độ ảnh hưởng đáp án |
-| Nhiều truy vấn về tổng đoạn, mảng tĩnh | Prefix sum | Có cập nhật điểm thường xuyên thì cân nhắc Fenwick/segment tree |
-| Truy vấn/cập nhật theo đoạn | Fenwick tree / segment tree | Xác định phép gộp và thao tác cập nhật, `O(log n)` điển hình |
-| Truy vấn gộp nhóm kết nối khi thêm cạnh | Disjoint Set Union (DSU) | Tối ưu union-by-size/rank và path compression |
-| Tối ưu đáp án số nguyên, kiểm tra khả thi đơn điệu | Binary search on answer | Hàm feasibility phải đúng, biên có đáp án, tránh overflow |
-| Top-`k`, lấy phần tử ưu tiên liên tục | Heap / priority queue | `O(log n)` mỗi thêm/xóa đỉnh điển hình |
+| Pair in sorted array meeting a sum | Two pointers from both ends | Relies on monotonicity when moving pointers; handle duplicates |
+| Contiguous segment maintaining a monotonic property on expand/shrink | Sliding window | For subarray sums with negative numbers, shrinking when sum is too large usually fails |
+| Count/find subarrays with target sum, with negatives | Prefix sum + hash map | Maintain prefix-sum frequencies; include empty prefix |
+| Min/max over multiple fixed-size windows | Monotonic deque | Evict expired elements and dominated elements |
+| Next greater element, parentheses, histogram | Monotonic stack | Each element typically pushed/popped at most once |
+| Events by time/coordinate; intersecting intervals | Sorting + sweep line | Tie-breaking rules at equal coordinates affect the answer |
+| Many range-sum queries on static array | Prefix sum | With frequent point updates, consider Fenwick/segment tree |
+| Range queries and updates | Fenwick tree / segment tree | Define merge and update operations, typically `O(log n)` |
+| Merging connected components as edges are added | Disjoint Set Union (DSU) | Optimize with union-by-size/rank and path compression |
+| Optimize integer answer with monotonic feasibility | Binary search on answer | Feasibility check must be exact, bounds valid, avoid overflow |
+| Top-`k`, repeatedly extracting highest-priority element | Heap / priority queue | Typically `O(log n)` per insertion/top removal |
 
-**Ví dụ phân biệt sliding window và prefix sum.** Với các số **không âm**, khi mở rộng cửa sổ, tổng không giảm; với mục tiêu tổng không vượt `K`, có thể co cửa sổ khi tổng vượt giới hạn. Nếu có số âm, mở rộng có thể làm tổng giảm, nên lập luận đó sụp đổ. Đếm số đoạn có tổng bằng `K` trong mảng chứa số âm thường dùng prefix sum + hash map.
+**Distinguishing sliding window and prefix sum.** With **non-negative** numbers, expanding the window never decreases the sum; for a goal of sum ≤ `K`, you can shrink the window whenever the sum exceeds the limit. With negative numbers, expanding can decrease the sum, breaking that invariant. Counting subarrays summing to `K` in arrays with negative numbers typically uses prefix sums + a hash map.
 
-### Java 17: đếm đoạn tổng cho trước dù có số âm
+### Java 17: Counting Subarrays with a Target Sum Despite Negative Numbers
 
-Lưu tệp `SubarrayTechniqueDemo.java`:
+Save file `SubarrayTechniqueDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -224,7 +224,7 @@ import java.util.Map;
 public class SubarrayTechniqueDemo {
     static long countSubarrays(int[] values, long target) {
         Map<Long, Long> frequency = new HashMap<>();
-        frequency.put(0L, 1L); // Tiền tố rỗng.
+        frequency.put(0L, 1L); // Empty prefix.
         long prefix = 0L;
         long answer = 0L;
 
@@ -252,33 +252,33 @@ java SubarrayTechniqueDemo
 Subarrays: 3
 ```
 
-Ba đoạn thỏa mãn (chỉ số 0-based, biên phải loại trừ) là `[0,1)`, `[0,3)`, `[2,3)`. Vì tổng đoạn `[l,r) = prefix[r] - prefix[l]`, tại mỗi `r` ta đếm các tổng tiền tố trước đó bằng `prefix[r] - target`. **Phải cộng đáp án trước khi thêm tiền tố hiện tại** để chỉ đếm các đoạn không rỗng theo đúng thứ tự. Độ phức tạp kỳ vọng `O(n)`, bộ nhớ `O(n)`.
+The three valid subarrays (0-based, right-exclusive) are `[0,1)`, `[0,3)`, and `[2,3)`. Since the sum of `[l,r)` equals `prefix[r] - prefix[l]`, at each `r` we count prior prefix sums equal to `prefix[r] - target`. **You must add to the answer before inserting the current prefix** so only non-empty subarrays in valid order are counted. Expected time complexity is `O(n)`, space `O(n)`.
 
-## 7. Nhận diện bài toán đồ thị
+## 7. Recognizing Graph Problems
 
-Đồ thị là **mô hình dữ liệu**, không phải một họ chứng minh duy nhất. Sau khi mô hình hóa đỉnh/cạnh, chọn mục tiêu chính xác:
+A graph is a **data model**, not a single proof paradigm. Once vertices and edges are modeled, identify the exact goal:
 
-| Bài toán thực chất | Thuật toán cần xét | Giả thiết/giới hạn cốt lõi |
+| Underlying Problem | Algorithms to Consider | Core Assumptions/Limits |
 |---|---|---|
-| Duyệt thành phần liên thông, tìm đường đi bất kỳ | DFS hoặc BFS | `O(V + E)` trên biểu diễn danh sách kề |
-| Đường đi **ít cạnh nhất** | BFS | Đồ thị không trọng số, hoặc mọi cạnh có cùng chi phí |
-| Thứ tự thực hiện các công việc có quan hệ trước–sau | Topological sort | Phải là DAG; có chu trình thì không tồn tại thứ tự topo đầy đủ |
-| Đường đi ngắn nhất từ một nguồn, trọng số không âm | Dijkstra + priority queue | Cạnh âm làm hỏng bảo đảm của Dijkstra chuẩn |
-| Đường đi ngắn nhất có cạnh âm | Bellman–Ford | Không có chu trình âm *tới được từ nguồn* khiến khoảng cách nhỏ nhất không xác định hữu hạn |
-| Đường đi trên DAG có trọng số bất kỳ | DP theo thứ tự topo | Đúng nhờ không có chu trình, kể cả trọng số âm |
-| Kết nối tất cả đỉnh với tổng chi phí cạnh nhỏ nhất | Kruskal/Prim (MST) | Bài toán cây khung vô hướng; khác đường đi ngắn nhất |
-| Chia nhóm kết nối khi thêm cạnh, xử lý offline | DSU | DSU cơ bản không trực tiếp hỗ trợ xóa cạnh động tổng quát |
-| Luồng tối đa qua mạng có sức chứa | Max-flow | Cần mô hình đúng bảo toàn luồng, năng lực cạnh và nguồn/đích |
+| Traverse connected components, find any path | DFS or BFS | `O(V + E)` on adjacency list representation |
+| Path with **fewest edges** | BFS | Unweighted graph, or all edges have equal cost |
+| Execution order of tasks with precedence constraints | Topological sort | Must be a DAG; if a cycle exists, no complete topological order exists |
+| Single-source shortest paths, non-negative weights | Dijkstra + priority queue | Negative edges break standard Dijkstra's guarantee |
+| Shortest paths with negative edges | Bellman–Ford | Negative cycles *reachable from source* make shortest distances undefined (unbounded below) |
+| Paths on a DAG with arbitrary weights | DP in topological order | Valid due to acyclicity, even with negative weights |
+| Connect all vertices with minimum total edge cost | Kruskal/Prim (MST) | Undirected spanning tree problem; distinct from shortest paths |
+| Maintain connected components as edges are added, offline | DSU | Basic DSU does not directly support general dynamic edge deletion |
+| Maximum flow through a capacitated network | Max-flow | Requires valid flow conservation, edge capacities, and source/sink |
 
-**Dấu hiệu “đi từ A đến B” chưa đủ để chọn BFS/Dijkstra.** Cần hỏi tối ưu **số cạnh**, **tổng trọng số**, **số bước theo trạng thái**, **chi phí nhỏ nhất với ràng buộc bổ sung**, hay chỉ cần **tồn tại đường đi**. Khi thêm điều kiện (ví dụ số lần được giảm giá), có thể cần mở rộng trạng thái đồ thị hoặc dùng DP.
+**The cue "go from A to B" is not enough to pick BFS/Dijkstra.** Ask whether you are optimizing **edge count**, **total weight**, **steps in state space**, **minimum cost with extra constraints**, or merely **path existence**. Adding constraints (such as a limited number of discounts) may require expanding the graph state or using DP.
 
-## 8. Tìm kiếm nhị phân trên đáp án: ví dụ đầy đủ
+## 8. Binary Search on Answer: Complete Example
 
-Bài toán: có các kiện hàng có trọng lượng dương theo đúng thứ tự. Mỗi ngày chở một đoạn liên tiếp và tổng khối lượng không vượt sức chứa `C`. Tìm `C` nhỏ nhất để chở hết trong **không quá** `D` ngày.
+Problem: given packages with positive weights in fixed order, ship one contiguous batch per day without exceeding capacity `C`. Find the smallest `C` to ship all packages in **at most** `D` days.
 
-Nhận diện: với `C` càng lớn, càng dễ hoàn thành trong `D` ngày. Điều kiện khả thi đơn điệu từ **false → true**. Với một `C` cố định, đi từ trái sang phải và xếp nhiều kiện nhất có thể vào mỗi ngày là đủ để kiểm tra số ngày ít nhất trong ràng buộc giữ nguyên thứ tự.
+Recognition: as `C` increases, finishing within `D` days only gets easier. Feasibility is monotonic from **false → true**. For a fixed `C`, greedily packing as many packages as possible left-to-right into each day suffices to check the minimum days needed while preserving order.
 
-Lưu tệp `ShipCapacitySearch.java`:
+Save file `ShipCapacitySearch.java`:
 
 ```java
 public class ShipCapacitySearch {
@@ -338,68 +338,68 @@ java ShipCapacitySearch
 Capacity: 6
 ```
 
-Với sức chứa 6 có thể chia thành `[1,2,3] | [4] | [5]` trong 3 ngày; sức chứa 5 cần 4 ngày. Cận dưới là trọng lượng kiện lớn nhất, cận trên là tổng trọng lượng. Mỗi kiểm tra tốn `O(n)`, tìm kiếm tốn `O(log S)` phép kiểm tra với `S` là khoảng độ lớn cần tìm, tổng `O(n log S)`, bộ nhớ phụ `O(1)`. Dùng `long` cho tổng và sức chứa để giảm nguy cơ tràn `int`.
+With capacity `6`, we can split into `[1,2,3] | [4] | [5]` in 3 days; capacity `5` requires 4 days. The lower bound is the heaviest single package, and the upper bound is the sum of all weights. Each check takes `O(n)`, binary search performs `O(log S)` checks where `S` is the search range width, totaling `O(n log S)` time and `O(1)` auxiliary space. Use `long` for sums and capacity to prevent `int` overflow.
 
-Đây là ví dụ **kết hợp**: bài toán tối ưu + tính đơn điệu → tìm kiếm nhị phân; phép kiểm tra khả thi → chiến lược tham lam có thể chứng minh. Không phải mọi phép kiểm tra “tham lam trông hợp lý” đều dùng được.
+This is a **hybrid** example: optimization + monotonicity → binary search; feasibility check → provable greedy strategy. Not every "plausible greedy check" is valid.
 
-## 9. Ngẫu nhiên hóa, xấp xỉ và heuristic
+## 9. Randomization, Approximation, and Heuristics
 
-**Randomized algorithms** dùng quyết định ngẫu nhiên để cải thiện hành vi trung bình hoặc giảm phụ thuộc đầu vào. Cần phân biệt:
+**Randomized algorithms** use random choices to improve average behavior or reduce input-specific worst cases. Distinguish:
 
-- **Las Vegas:** kết quả luôn đúng (theo giả thiết thuật toán), thời gian chạy là biến ngẫu nhiên; ví dụ quicksort chọn pivot ngẫu nhiên vẫn sắp xếp đúng và có thời gian kỳ vọng `O(n log n)`.
-- **Monte Carlo:** thời gian chạy thường bị khống chế, nhưng có xác suất trả lời sai hoặc không đạt mức chất lượng mong muốn; cần nêu xác suất lỗi và cách giảm lỗi.
+- **Las Vegas:** always produces the correct result (under algorithm assumptions), while runtime is a random variable; e.g., randomized-pivot quicksort always sorts correctly and has expected time `O(n log n)`.
+- **Monte Carlo:** runtime is usually bounded, with some probability of an incorrect answer or suboptimal quality; state error probability and error-reduction methods.
 
-**Approximation algorithms** cho lời giải gần tối ưu với một **bảo đảm định lượng** (ví dụ tỷ lệ xấp xỉ) theo mô hình/giả thiết xác định. **Heuristic** là quy tắc thực nghiệm có thể cho kết quả tốt nhưng không có bảo đảm tổng quát tương ứng. Cả hai có giá trị khi tìm tối ưu chính xác quá tốn kém, nhưng không được báo nghiệm heuristic là “tối ưu” nếu chưa chứng minh.
+**Approximation algorithms** produce near-optimal solutions with a **quantitative guarantee** (such as an approximation ratio) under stated models/assumptions. A **heuristic** is an empirical rule that may perform well in practice without a corresponding general guarantee. Both are valuable when exact optimization is too costly, but never report a heuristic solution as "optimal" without proof.
 
-**Online/streaming algorithms** xử lý dữ liệu khi nó đến, có thể không giữ toàn bộ đầu vào; cần xem giới hạn bộ nhớ, số lượt quét và khả năng phải ra quyết định trước khi thấy tương lai. Chúng có thể kết hợp với greedy, heap, ngẫu nhiên hoặc cấu trúc dữ liệu khác.
+**Online/streaming algorithms** process data as it arrives, possibly without retaining the whole input; watch memory limits, pass counts, and the requirement to make decisions before seeing future elements. They can combine with greedy, heaps, randomization, or other data structures.
 
-## 10. Quy trình lựa chọn và kiểm chứng
+## 10. Selection and Verification Workflow
 
-Khi nhận đề, có thể đi theo chuỗi câu hỏi sau:
+When tackling a problem, follow this sequence of questions:
 
-1. **Chuẩn hóa yêu cầu:** đầu ra đúng nghĩa gì? Phân biệt tìm một nghiệm, đếm, kiểm tra tồn tại, tối thiểu/tối đa.
-2. **Ước lượng giới hạn:** nếu `n` lớn, tránh mặc định duyệt `2^n`; nếu có `n` và `W`, kiểm tra cả hai trước khi dùng `O(nW)`. Cũng xét số test và bộ nhớ.
-3. **Tìm cấu trúc mạnh nhất:** có thứ tự/đơn điệu, đoạn liên tiếp, đồ thị, các lựa chọn độc lập, trạng thái lặp lại, ràng buộc để cắt tỉa?
-4. **Đề xuất ít nhất hai hướng khi chưa chắc:** lời giải đúng đơn giản để kiểm chứng và lời giải có độ phức tạp tốt hơn.
-5. **Chứng minh điều kiện:** greedy cần lập luận trao đổi/bất biến; binary search cần đơn điệu; DP cần quan hệ truy hồi bao phủ mọi lựa chọn; pruning cần cận an toàn.
-6. **Đếm chi phí thực tế:** tiền xử lý + thao tác chính + số truy vấn; phân biệt worst-case, trung bình/kỳ vọng và giả đa thức. Với `n` lớn, khoảng `O(n log n)` thường đáng xem xét, nhưng còn phụ thuộc hằng số và giới hạn cụ thể.
-7. **Kiểm thử phản ví dụ:** đầu vào rỗng/nếu hợp lệ, một phần tử, tất cả bằng nhau, âm/0, trùng, biên lớn, đồ thị không liên thông, không có nghiệm, và các tình huống vi phạm giả thiết.
+1. **Normalize requirements:** what is the exact output? Distinguish finding one solution, counting, checking existence, and minimizing/maximizing.
+2. **Estimate bounds:** if `n` is large, avoid defaulting to `2^n` search; if `n` and `W` appear, check both before adopting `O(nW)`. Also check test count and memory limits.
+3. **Find the strongest structure:** is there ordering/monotonicity, contiguous segments, graph structure, independent choices, overlapping states, or prunable constraints?
+4. **Propose at least two approaches when unsure:** a simple correct baseline for verification and a faster alternative.
+5. **Prove preconditions:** greedy needs an exchange/invariant argument; binary search needs monotonicity; DP needs transitions covering all choices; pruning needs valid bounds.
+6. **Count actual costs:** preprocessing + core operations + query count; distinguish worst-case, average/expected, and pseudo-polynomial. For large `n`, `O(n log n)` is often viable, though constants and specific constraints still matter.
+7. **Test counterexamples:** empty input (if valid), single element, all equal, negative/`0`, duplicates, large bounds, disconnected graphs, infeasible cases, and assumption-violating inputs.
 
-**Mẫu chứng minh tương ứng với họ kỹ thuật**
+**Proof Templates by Paradigm**
 
-| Họ kỹ thuật | Bằng chứng nên trình bày |
+| Paradigm | Proof to Present |
 |---|---|
-| Vét cạn/quay lui | Mỗi nghiệm hợp lệ có thể được sinh; các nhánh bị cắt chắc chắn không chứa nghiệm cần tìm |
-| Chia để trị | Bài toán con bao phủ các trường hợp; bước ghép bảo toàn tính đúng |
-| Tham lam | Lựa chọn đầu an toàn (trao đổi hoặc bất biến), rồi quy nạp cho phần còn lại |
-| DP | Định nghĩa trạng thái, cơ sở, chuyển trạng thái và quy nạp theo thứ tự phụ thuộc |
-| Nhánh cận | Cận luôn hợp lệ; loại nhánh không thể cải thiện nghiệm tốt nhất |
-| Binary search | Điều kiện đơn điệu, bất biến biên và điều kiện dừng |
-| Ngẫu nhiên/xấp xỉ | Mô hình xác suất hoặc tỷ lệ bảo đảm được nêu rõ |
+| Brute force / backtracking | Every valid solution can be generated; pruned branches provably contain no target solution |
+| Divide and conquer | Subproblems cover all cases; combine step preserves correctness |
+| Greedy | First choice is safe (exchange or stays-ahead invariant), then induct on the rest |
+| DP | State definition, base cases, state transitions, and induction in dependency order |
+| Branch and bound | Bounds are always valid; pruned branches cannot improve on the incumbent |
+| Binary search | Monotonicity condition, boundary invariants, and termination condition |
+| Randomized / approximation | Explicitly stated probability model or approximation guarantee |
 
-## 11. Bài tập nhận diện nhanh có đáp án
+## 11. Quick Recognition Drills with Answers
 
-1. **Tối đa số cuộc họp không giao nhau, mỗi cuộc họp giá trị như nhau.** Sắp xếp theo thời gian kết thúc và chọn tham lam; cần chứng minh bằng trao đổi.
-2. **Tối đa tổng lợi ích các cuộc họp không giao nhau, lợi ích khác nhau.** Sắp xếp theo thời gian kết thúc + DP với chỉ số cuộc họp tương thích trước đó (có thể dùng binary search).
-3. **Tìm đường ít cạnh nhất trong mê cung ô vuông, mỗi bước cùng chi phí.** BFS trên đồ thị ô; nếu có khóa/cửa, trạng thái có thể gồm vị trí và tập khóa.
-4. **Tìm đường ngắn nhất trong đồ thị có trọng số âm.** Không dùng Dijkstra chuẩn; xét Bellman–Ford hoặc DP trên DAG nếu không có chu trình. Kiểm tra chu trình âm khi mục tiêu yêu cầu khoảng cách hữu hạn.
-5. **Chia dãy theo thứ tự thành ít ngày nhất với sức chứa giới hạn, rồi tìm sức chứa nhỏ nhất cho trước số ngày.** Tìm kiếm nhị phân đáp án + kiểm tra khả thi.
-6. **Đếm đoạn con có tổng `K` khi mảng có phần tử âm.** Prefix sum + map tần suất; sliding window cộng/trừ đơn giản không có tính đơn điệu cần thiết.
-7. **Xếp N quân hậu không ăn nhau.** Quay lui, cắt ngay khi trùng cột/đường chéo; worst-case vẫn có thể rất lớn.
-8. **Nhiều thao tác thêm cạnh và hỏi hai đỉnh có liên thông không.** DSU nếu chỉ thêm cạnh; nếu có xóa cạnh cần kỹ thuật động/offline khác.
-9. **Bài ba lô 0/1, mỗi món chỉ chọn một lần, sức chứa nguyên `W` vừa phải.** DP theo món và sức chứa; đừng nhầm với ba lô phân số, nơi greedy theo tỷ lệ giá trị/trọng lượng có thể đúng.
-10. **Tìm phương án nhanh cho bài tối ưu NP-khó với dữ liệu rất lớn.** Cân nhắc xấp xỉ có bảo đảm hoặc heuristic, và công bố rõ chất lượng nghiệm được bảo đảm đến đâu.
+1. **Maximize the number of non-overlapping meetings, all equal value.** Sort by end time and pick greedily; prove with an exchange argument.
+2. **Maximize total profit of non-overlapping meetings with differing profits.** Sort by end time + DP using the index of the latest compatible prior meeting (binary search can find it).
+3. **Find the path with fewest steps in a grid maze, equal step cost.** BFS on the grid graph; with keys/doors, state can be `(position, key bitmask)`.
+4. **Find shortest paths in a graph with negative edge weights.** Do not use standard Dijkstra; consider Bellman–Ford or DAG DP if acyclic. Check for negative cycles when finite distances are required.
+5. **Split a sequence in order into the fewest days for a given capacity, then find the smallest capacity for a given day limit.** Binary search on answer + feasibility check.
+6. **Count subarrays summing to `K` when the array has negative elements.** Prefix sum + frequency map; a simple add/subtract sliding window lacks the required monotonicity.
+7. **Place N queens so none attack each other.** Backtracking, pruning immediately on column/diagonal conflicts; worst case can still be large.
+8. **Many operations adding edges and querying whether two vertices are connected.** DSU if edges are only added; if edges are deleted, other dynamic/offline techniques are needed.
+9. **0/1 knapsack, each item picked at most once, moderate integer capacity `W`.** DP over items and capacity; do not confuse with fractional knapsack, where greedy by value/weight ratio works.
+10. **Find a fast solution for an NP-hard optimization problem on huge inputs.** Consider approximation with guarantees or heuristics, and state clearly what solution quality is guaranteed.
 
-## 12. Những lỗi lựa chọn thường gặp
+## 12. Common Selection Mistakes
 
-- **Dùng greedy vì “có vẻ hợp lý”:** luôn chủ động tìm phản ví dụ nhỏ, nhất là khi lợi ích cục bộ ảnh hưởng các quyết định sau.
-- **Dùng DP thiếu định nghĩa trạng thái:** nếu hai lịch sử cho cùng chỉ số nhưng kết quả tương lai khác nhau, trạng thái còn thiếu thông tin.
-- **Dùng binary search mà predicate không đơn điệu:** đáp án kiểm tra bị lẫn nhiều tiêu chí có thể tạo chuỗi true/false xen kẽ.
-- **Dùng sliding window trên tổng có số âm:** mở rộng không còn bảo đảm tổng tăng; chuyển sang prefix sum/map hoặc cấu trúc phù hợp.
-- **Nhầm bài toán đồ thị:** MST không giải đường đi ngắn nhất; DFS không tự cho đường ít cạnh nhất; Dijkstra chuẩn không chịu cạnh âm.
-- **Không tính chi phí tiền xử lý:** sắp xếp `O(n log n)` rồi hai con trỏ `O(n)` vẫn là `O(n log n)` cho cả lượt.
-- **Cắt nhánh thiếu an toàn:** một “ước lượng có vẻ tệ” không đủ để loại nhánh trong bài cần tối ưu chính xác.
-- **Đánh đồng trung bình với xấu nhất:** hash, quicksort, randomized algorithms có các bảo đảm khác nhau.
-- **Tràn số và lỗi biên:** tổng lớn nên dùng `long`; kiểm tra `<`, `≤`, chỉ số 0/1-based, đoạn đóng/mở và trường hợp không có nghiệm.
+- **Using greedy because "it looks reasonable":** always search actively for small counterexamples, especially when local rewards affect future choices.
+- **Using DP with an incomplete state definition:** if two histories reach the same state indices yet have different valid continuations, the state is missing information.
+- **Using binary search on a non-monotonic predicate:** checking multiple mixed criteria can produce alternating `true`/`false` outcomes.
+- **Using sliding window on sums with negatives:** expanding no longer guarantees the sum increases; switch to prefix sum/map or an appropriate structure.
+- **Confusing graph problems:** MST does not solve shortest paths; DFS does not guarantee fewest-edge paths; standard Dijkstra fails with negative edges.
+- **Ignoring preprocessing costs:** sorting in `O(n log n)` followed by `O(n)` two pointers is still `O(n log n)` overall.
+- **Unsafe branch pruning:** an "unpromising estimate" is insufficient to discard a branch in exact optimization.
+- **Equating average case with worst case:** hash tables, quicksort, and randomized algorithms have distinct guarantees.
+- **Overflow and boundary bugs:** use `long` for large sums; double-check `<`, `≤`, 0/1-based indexing, closed/open intervals, and no-solution cases.
 
-**Ghi nhớ:** nhận diện kỹ thuật là phát hiện *cấu trúc và điều kiện đúng* của bài toán. Một lời giải tốt phải trả lời được đồng thời ba câu: **vì sao chọn kỹ thuật này, vì sao nó đúng, và vì sao nó đủ nhanh trong ràng buộc thực tế?**
+**Key Takeaway:** recognizing a technique means identifying the *structure and correctness conditions* of the problem. A strong solution must simultaneously answer three questions: **why pick this technique, why is it correct, and why is it fast enough within real constraints?**

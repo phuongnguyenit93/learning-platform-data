@@ -1,16 +1,16 @@
-# Truyền mã theo dõi yêu cầu qua luồng con và ranh giới thực thi
+# Propagating request tracking IDs across child streams and execution boundaries
 
-Một yêu cầu trong ứng dụng reactive thường đi qua nhiều bước: nhận HTTP request, đọc dữ liệu, gọi dịch vụ phụ thuộc, chuyển sang scheduler khác, ghi audit và trả response. Khi có lỗi hoặc độ trễ, nhóm vận hành cần biết các log và thao tác đó thuộc cùng một yêu cầu nào.
+A request in a reactive application typically flows through multiple steps: receiving an HTTP request, reading data, calling dependent services, switching to another scheduler, writing an audit record, and returning a response. When an error or latency occurs, operations teams need to know which logs and operations belong to the same request.
 
-Mã theo dõi (correlation ID hoặc trace ID) cung cấp mối liên hệ này. Trong Project Reactor, cách phù hợp để mang metadata theo một lần đăng ký là **Reactor Context**. Context gắn với subscriber và subscription, vì vậy có thể đi cùng tín hiệu qua các toán tử và ranh giới scheduler mà không phụ thuộc thread hiện tại.
+A tracking ID (correlation ID or trace ID) provides this link. In Project Reactor, the appropriate way to carry metadata along a subscription is **Reactor Context**. Context is bound to the subscriber and subscription, so it can travel with signals across operators and scheduler boundaries without depending on the current thread.
 
-Bài học này trình bày cách đưa mã theo dõi vào Context tại ranh giới request, đọc nó trong các Publisher con, giữ nó qua `publishOn` và `flatMap`, tích hợp với logging dựa trên ThreadLocal và kiểm thử việc truyền ngữ cảnh.
+This lesson explains how to place a tracking ID into Context at the request boundary, read it in inner Publishers, preserve it across `publishOn` and `flatMap`, integrate with ThreadLocal-based logging, and test context propagation.
 
-Các kiểu `Order`, `OrderView`, `Inventory`, `UserProfile` và những client trong ví dụ là kiểu miền minh họa do ứng dụng định nghĩa; các đoạn mã tập trung vào phần xử lý Context và có thể cần thêm import theo dự án.
+Types such as `Order`, `OrderView`, `Inventory`, `UserProfile`, and the clients in the examples are illustrative domain types defined by the application; code snippets focus on Context handling and may require additional imports depending on the project.
 
-## 1. Vì sao cần truyền mã theo dõi?
+## 1. Why is propagating a tracking ID needed?
 
-Giả sử một request tạo ra pipeline sau:
+Suppose a request creates the following pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -21,32 +21,32 @@ flowchart LR
     E --> F["HTTP response"]
 ~~~
 
-Mỗi bước có thể chạy trên thread khác nhau hoặc gọi một Publisher con. Nếu log chỉ ghi thread name, việc tìm các dòng thuộc cùng một request trở nên khó khăn. Nếu mỗi phương thức tự tạo một mã mới, các log không còn liên kết với nhau.
+Each step may run on a different thread or invoke an inner Publisher. If logs only record the thread name, finding lines belonging to the same request becomes difficult. If each method generates a new ID, logs are no longer linked together.
 
-Một mã theo dõi được tạo hoặc tiếp nhận ở ranh giới vào ứng dụng và được truyền qua toàn bộ pipeline giúp:
+A tracking ID generated or accepted at the application ingress boundary and propagated through the entire pipeline helps:
 
-- Ghép log từ nhiều bước xử lý thành một luồng yêu cầu.
-- Tìm các thao tác chậm hoặc lỗi trong một request cụ thể.
-- Truyền metadata tới client hoặc service được gọi nếu giao thức yêu cầu.
-- Tránh truyền tham số kỹ thuật qua mọi chữ ký phương thức nghiệp vụ.
-- Phân biệt các lần đăng ký đồng thời dù chúng chạy xen kẽ trên cùng scheduler.
+- Correlate logs from multiple processing steps into one request flow.
+- Locate slow operations or failures within a specific request.
+- Forward metadata to called clients or services when required by the protocol.
+- Avoid passing technical parameters through every business method signature.
+- Distinguish concurrent subscriptions even when they interleave on the same scheduler.
 
-Mã theo dõi là metadata của quá trình xử lý. Nó thường phù hợp với Context hơn là trở thành một trường trong mọi object nghiệp vụ.
+A tracking ID is processing metadata. It usually fits Context better than becoming a field in every business object.
 
-## 2. Reactor Context gắn với subscription
+## 2. Reactor Context is bound to a subscription
 
-Reactor Context là cấu trúc key-value bất biến gắn với subscriber. Nó được dùng để truyền metadata qua pipeline, chẳng hạn trace ID, tenant ID hoặc thông tin phục vụ quan sát.
+Reactor Context is an immutable key-value structure bound to the subscriber. It is used to propagate metadata through a pipeline, such as trace ID, tenant ID, or observability information.
 
-Một vài đặc điểm cần nhớ:
+A few characteristics to remember:
 
-- Context thuộc về một subscription, không phải một thread.
-- Mỗi subscription có Context riêng; hai request đồng thời không ghi đè Context của nhau.
-- Context bất biến. Các thao tác như `put` tạo Context mới thay vì sửa object hiện tại.
-- Context có thể đi qua các toán tử Reactor và ranh giới scheduler.
-- Context không tự động biến thành `ThreadLocal` hoặc MDC.
-- Context nên chứa metadata nhỏ, ổn định; không nên dùng làm nơi lưu object nghiệp vụ lớn.
+- Context belongs to a subscription, not to a thread.
+- Each subscription has its own Context; two concurrent requests do not overwrite each other's Context.
+- Context is immutable. Operations such as `put` create a new Context rather than mutating the existing object.
+- Context can traverse Reactor operators and scheduler boundaries.
+- Context does not automatically become `ThreadLocal` or MDC.
+- Context should hold small, stable metadata; it should not be used to store large business objects.
 
-Có thể định nghĩa một key dùng chung:
+You can define a shared key:
 
 ~~~java
 final class TraceContext {
@@ -56,13 +56,13 @@ final class TraceContext {
 }
 ~~~
 
-Nên đặt tên key có namespace để giảm nguy cơ trùng với key của thư viện hoặc module khác. Với hệ thống lớn, có thể gom key vào một lớp hằng số hoặc dùng kiểu key riêng theo quy ước của ứng dụng.
+Namespaced key names are recommended to reduce the risk of colliding with keys from other libraries or modules. In larger systems, keys can be grouped in a constants class or use a custom key type following application conventions.
 
-## 3. Đưa trace ID vào Context tại ranh giới request
+## 3. Putting trace ID into Context at the request boundary
 
-Ở tầng HTTP, mã theo dõi có thể được đọc từ header do gateway gửi đến hoặc được tạo mới nếu request chưa có mã. Header đầu vào cần được kiểm tra độ dài và ký tự hợp lệ trước khi dùng trong log.
+At the HTTP layer, the tracking ID may be read from a header sent by a gateway or newly generated if the request does not have one. Incoming headers must be validated for length and allowed characters before being used in logs.
 
-Ví dụ với Spring WebFlux `WebFilter`:
+Example with Spring WebFlux `WebFilter`:
 
 ~~~java
 import java.util.UUID;
@@ -103,13 +103,13 @@ final class TraceIdWebFilter implements WebFilter {
 }
 ~~~
 
-`contextWrite` đặt trace ID vào Context của subscription xử lý request. Các toán tử nằm phía upstream của ranh giới này có thể đọc giá trị đó. Việc trả header response giúp client và log phía server cùng tham chiếu một mã.
+`contextWrite` puts the trace ID into the Context of the subscription handling the request. Operators upstream of this boundary can read that value. Returning the response header lets the client and server logs reference the same ID.
 
-Trong môi trường có gateway tin cậy, cần quy định rõ thành phần nào được phép cung cấp trace ID. Không nên tin một header tùy ý từ Internet nếu giá trị đó có thể chứa ký tự điều khiển, dữ liệu nhạy cảm hoặc gây nhầm lẫn khi truy vấn log. Có thể thay thế bằng trace ID do server sinh hoặc dùng chuẩn tracing do hạ tầng đã quản lý.
+In an environment with a trusted gateway, clearly specify which component is allowed to supply the trace ID. Do not trust an arbitrary header from the Internet if that value could contain control characters, sensitive data, or cause confusion when querying logs. You can replace it with a server-generated trace ID or use a tracing standard managed by infrastructure.
 
-## 4. Đọc Context bằng deferContextual
+## 4. Reading Context with deferContextual
 
-Để đọc Context, dùng `deferContextual`. Hàm nhận `ContextView`, chỉ đọc được các key đang có trong subscription:
+To read Context, use `deferContextual`. The function receives a `ContextView`, which can only read keys currently present in the subscription:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -119,9 +119,9 @@ Mono<String> currentTraceId = Mono.deferContextual(contextView ->
 );
 ~~~
 
-`deferContextual` trì hoãn việc đọc cho đến lúc có subscription. Vì vậy, mỗi subscription có thể nhận trace ID riêng.
+`deferContextual` defers reading until subscription time. Thus, each subscription can receive its own trace ID.
 
-Có thể dùng `getOrDefault` khi metadata là tùy chọn:
+`getOrDefault` can be used when metadata is optional:
 
 ~~~java
 Mono<String> currentTraceId = Mono.deferContextual(contextView ->
@@ -131,13 +131,13 @@ Mono<String> currentTraceId = Mono.deferContextual(contextView ->
 );
 ~~~
 
-Nếu trace ID bắt buộc phải có, dùng `get` để phát hiện cấu hình thiếu sớm. Nếu có thể thiếu trong một số đường gọi nội bộ, dùng `getOrEmpty` hoặc `getOrDefault` và định nghĩa rõ hành vi dự phòng.
+If the trace ID is required, use `get` to detect missing configuration early. If it may be absent in certain internal call paths, use `getOrEmpty` or `getOrDefault` and define clear fallback behavior.
 
-Không nên đọc Context lúc xây dựng pipeline bằng một biến toàn cục hoặc lưu giá trị vào static field. Pipeline có thể được tái sử dụng cho nhiều subscription; giá trị cần được đọc trong subscription tương ứng.
+Do not read Context when constructing the pipeline using a global variable or store the value in a static field. A pipeline can be reused across many subscriptions; values must be read within the corresponding subscription.
 
-## 5. Context đi cùng các Publisher con
+## 5. Context accompanies inner Publishers
 
-Khi một bước tạo Publisher con bằng `flatMap`, Context của subscriber được truyền cho quá trình xử lý bên trong. Vì vậy, Publisher con có thể dùng `deferContextual` để lấy cùng trace ID mà không cần thêm tham số vào mapper.
+When a step creates an inner Publisher using `flatMap`, the subscriber's Context is propagated to the inner execution. Thus, the inner Publisher can use `deferContextual` to retrieve the same trace ID without adding parameters to the mapper.
 
 ~~~java
 Mono<OrderView> loadOrderView(String orderId) {
@@ -160,9 +160,9 @@ Mono<OrderView> loadOrderView(String orderId) {
 }
 ~~~
 
-Mapper của `flatMap` tạo Publisher con theo đơn hàng. `deferContextual` đọc Context tại thời điểm Publisher con được subscribe. Các bước kiểm tra tồn kho và ghi audit có thể sử dụng cùng trace ID.
+The `flatMap` mapper creates an inner Publisher per order. `deferContextual` reads Context when the inner Publisher is subscribed to. The inventory check and audit recording steps can use the same trace ID.
 
-Có thể đọc Context ở nhiều tầng nếu cần:
+Context can be read at multiple layers if needed:
 
 ~~~java
 Mono<Order> findOrder(String orderId) {
@@ -174,11 +174,11 @@ Mono<Order> findOrder(String orderId) {
 }
 ~~~
 
-Tuy nhiên, không nên lặp lại việc đọc và ghi log ở mọi phương thức. Hãy đặt instrumentation tại các ranh giới có giá trị: nhận request, gọi dịch vụ ngoài, thao tác dữ liệu quan trọng và xử lý lỗi. Context giúp truyền metadata; nó không bắt buộc mọi hàm nghiệp vụ phải biết về tracing.
+However, avoid repeating Context reads and logging in every method. Place instrumentation at meaningful boundaries: receiving requests, calling external services, key data operations, and error handling. Context helps carry metadata; it does not require every business function to know about tracing.
 
-## 6. Context vẫn tồn tại qua publishOn và subscribeOn
+## 6. Context persists across publishOn and subscribeOn
 
-`publishOn` chuyển việc xử lý các toán tử phía sau sang scheduler được chỉ định. `subscribeOn` ảnh hưởng nơi quá trình subscribe và yêu cầu nguồn bắt đầu thực thi. Hai toán tử này có thể làm tín hiệu được xử lý trên thread khác, nhưng Reactor Context vẫn gắn với subscriber.
+`publishOn` moves processing of subsequent operators to the specified scheduler. `subscribeOn` affects where the subscription process and source requests begin executing. These two operators can cause signals to be handled on different threads, yet Reactor Context remains attached to the subscriber.
 
 ~~~java
 Mono<String> result = Mono.deferContextual(contextView -> {
@@ -190,20 +190,20 @@ Mono<String> result = Mono.deferContextual(contextView -> {
     .map(value -> "result=" + value);
 ~~~
 
-Trong ví dụ, `deferContextual` đọc Context khi subscription chạy. Công việc chặn được chuyển sang `boundedElastic`; bước xử lý phía sau `publishOn` chuyển sang `parallel`. Việc đổi thread không làm mất key trong Reactor Context.
+In the example, `deferContextual` reads Context when the subscription runs. Blocking work moves to `boundedElastic`; processing after `publishOn` moves to `parallel`. Switching threads does not lose keys in Reactor Context.
 
-Cần phân biệt hai khái niệm:
+Two concepts must be distinguished:
 
-- **Reactor Context:** metadata gắn với subscription, có thể được đọc bằng `deferContextual`.
-- **ThreadLocal:** dữ liệu gắn với thread hiện tại, chỉ có giá trị trên thread đã đặt nó trừ khi có cơ chế truyền riêng.
+- **Reactor Context:** metadata bound to a subscription, readable via `deferContextual`.
+- **ThreadLocal:** data bound to the current thread, valid only on the thread where it was set unless a separate propagation mechanism exists.
 
-Nếu code gọi `MDC.get("traceId")` sau một lần `publishOn`, giá trị có thể không tồn tại hoặc có thể là giá trị cũ do thread được tái sử dụng. Context còn nguyên không có nghĩa ThreadLocal cũng tự động được khôi phục.
+If code calls `MDC.get("traceId")` after a `publishOn`, the value may be missing or may be a stale value from thread reuse. Reactor Context remaining intact does not mean ThreadLocal is automatically restored as well.
 
-## 7. Vị trí của contextWrite rất quan trọng
+## 7. Placement of contextWrite is critical
 
-Context được truyền từ subscriber downstream ngược về phía upstream. `contextWrite` tạo Context mà các toán tử phía upstream nhìn thấy. Vì thế, vị trí của nó trong chuỗi operator ảnh hưởng đến nơi có thể đọc key.
+Context propagates from the downstream subscriber upstream. `contextWrite` creates the Context seen by upstream operators. Therefore, its position in the operator chain determines where the key can be read.
 
-Cách thường dùng là đặt `contextWrite` ở cuối pipeline được trả về:
+The standard pattern is placing `contextWrite` at the end of the returned pipeline:
 
 ~~~java
 Mono<String> pipeline = Mono.deferContextual(contextView ->
@@ -215,37 +215,37 @@ Mono<String> pipeline = Mono.deferContextual(contextView ->
     );
 ~~~
 
-Ở đây, `deferContextual` nằm upstream của `contextWrite`, nên nhìn thấy `req-42`.
+Here, `deferContextual` sits upstream of `contextWrite`, so it sees `req-42`.
 
-Ngược lại, `contextWrite` đặt trước một toán tử downstream không tự động làm Context xuất hiện trong callback của toán tử đó. Hãy đọc chuỗi operator theo hướng subscription: Context được truyền từ cuối chuỗi về đầu chuỗi, không chảy như một phần tử dữ liệu từ trên xuống.
+Conversely, a `contextWrite` placed before a downstream operator does not automatically make Context appear inside that operator's callback. Read the operator chain in subscription order: Context flows from the end of the chain toward the start, not downward like a data element.
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~text
 Subscriber
    |
    v
-contextWrite(put traceId)   -- tạo Context cho phía upstream
+contextWrite(put traceId)   -- creates Context for upstream
    |
    v
 map(...)
    |
    v
-deferContextual(...)        -- đọc traceId
+deferContextual(...)        -- reads traceId
    |
    v
 Source
 ~~~
 
-Khi có nhiều `contextWrite`, thao tác ở gần subscriber hơn có thể bổ sung hoặc ghi đè key mà upstream nhìn thấy. Nếu hai tầng cùng dùng một key, cần thống nhất quy tắc sở hữu để tránh một tầng vô tình thay trace ID của tầng khác.
+When multiple `contextWrite` operators exist, the one closer to the subscriber can add or override keys seen by upstream. If two layers share a key, establish clear ownership rules so one layer does not unintentionally alter another layer's trace ID.
 
-## 8. Context và ThreadLocal/MDC trong logging
+## 8. Context and ThreadLocal/MDC in logging
 
-Nhiều thư viện logging lấy metadata từ MDC, vốn dựa trên ThreadLocal. Reactor Context không tự động cập nhật MDC trong mọi cấu hình. Có hai cách tiếp cận thường gặp.
+Many logging libraries obtain metadata from MDC, which is based on ThreadLocal. Reactor Context does not automatically update MDC in every configuration. There are two common approaches.
 
-### Cách rõ ràng: đọc Context tại điểm ghi log
+### Explicit approach: read Context at the logging site
 
-Với một callback logging cụ thể, có thể đọc Context từ `Signal` rồi đặt MDC trong phạm vi callback. Phải khôi phục hoặc xóa giá trị sau khi ghi log vì thread có thể được tái sử dụng:
+For a specific logging callback, you can read Context from `Signal` and set MDC for the scope of that callback. You must restore or remove the value after logging because threads may be reused:
 
 ~~~java
 import org.slf4j.MDC;
@@ -262,7 +262,7 @@ static void logWithTrace(Signal<?> signal) {
     String previous = MDC.get("traceId");
     MDC.put("traceId", traceId);
     try {
-        log.info("Đã nhận kết quả {}", signal.get());
+        log.info("Received result {}", signal.get());
     } finally {
         if (previous == null) {
             MDC.remove("traceId");
@@ -273,26 +273,26 @@ static void logWithTrace(Signal<?> signal) {
 }
 ~~~
 
-Có thể gắn helper vào pipeline:
+The helper can be attached to the pipeline:
 
 ~~~java
 Mono<Order> order = orderRepository.findById(orderId)
     .doOnEach(MyLogging::logWithTrace);
 ~~~
 
-Callback trên chỉ minh họa cách đặt MDC cho chính lần ghi log đó. Không nên đặt MDC rồi để nó tồn tại sau khi callback kết thúc, vì một tác vụ khác có thể dùng lại cùng thread và nhận nhầm trace ID.
+The callback above illustrates setting MDC just for that log statement. Do not set MDC and leave it present after the callback finishes, as another task may reuse the same thread and pick up the wrong trace ID.
 
-### Cách tích hợp: Micrometer Context Propagation
+### Integrated approach: Micrometer Context Propagation
 
-Trong ứng dụng dùng Micrometer Context Propagation, có thể đăng ký accessor để ánh xạ một ThreadLocal như MDC vào cơ chế Context Propagation. Reactor hỗ trợ tích hợp này ở các phiên bản tương thích; ứng dụng có thể bật automatic context propagation bằng `Hooks.enableAutomaticContextPropagation()` khi khởi động.
+In applications using Micrometer Context Propagation, accessors can be registered to map a ThreadLocal such as MDC into the Context Propagation mechanism. Reactor supports this integration in compatible versions; applications can enable automatic context propagation via `Hooks.enableAutomaticContextPropagation()` at startup.
 
-Cách tích hợp cụ thể phụ thuộc phiên bản Reactor, Micrometer và accessor được đăng ký. Chỉ bật hook sau khi đã cấu hình accessor và kiểm tra phạm vi khôi phục ThreadLocal. Đây là cấu hình cấp ứng dụng, không nên bật hoặc tắt tùy tiện trong từng request.
+Exact integration details depend on the Reactor version, Micrometer version, and registered accessors. Enable the hook only after configuring accessors and verifying ThreadLocal restoration scope. This is an application-level configuration and should not be toggled per request.
 
-Dù dùng bridge tự động, Reactor Context vẫn nên là nguồn metadata chính của pipeline. MDC chỉ là bản chiếu tạm thời để thư viện logging đọc được metadata trên thread đang thực thi.
+Even when using an automatic bridge, Reactor Context should remain the pipeline's primary metadata source. MDC is merely a temporary projection so the logging library can read metadata on the executing thread.
 
-## 9. Truyền metadata tới dịch vụ ngoài
+## 9. Propagating metadata to external services
 
-Context không tự động trở thành HTTP header của request gửi đi. Nếu dịch vụ đích cần correlation ID, hãy đọc Context và đưa giá trị vào request tại ranh giới client:
+Context does not automatically become an HTTP header on outgoing requests. If a target service needs the correlation ID, read Context and place the value into the request at the client boundary:
 
 ~~~java
 Mono<Inventory> checkInventory(String productId) {
@@ -309,13 +309,13 @@ Mono<Inventory> checkInventory(String productId) {
 }
 ~~~
 
-Ở đây, `deferContextual` đọc mã theo dõi của subscription hiện tại. WebClient nhận header rõ ràng. Nếu hệ thống sử dụng chuẩn distributed tracing như W3C Trace Context, nên dùng instrumentation tracing tương ứng để truyền `traceparent` và span context thay vì tự tạo một giao thức header riêng.
+Here, `deferContextual` reads the tracking ID of the current subscription. `WebClient` receives the header explicitly. If the system uses a distributed tracing standard such as W3C Trace Context, use the corresponding tracing instrumentation to propagate `traceparent` and span context instead of inventing a custom header protocol.
 
-Không gửi metadata nội bộ tùy tiện ra ngoài. Chỉ truyền các trường đã được thống nhất trong hợp đồng giữa các service, tránh đưa token, thông tin xác thực hoặc dữ liệu nhạy cảm vào header theo dõi.
+Do not send internal metadata externally without care. Only transmit fields agreed upon in the service contract, avoiding placing tokens, credentials, or sensitive data into tracking headers.
 
-## 10. Context trong xử lý lỗi và cancellation
+## 10. Context in error handling and cancellation
 
-Context vẫn hữu ích khi pipeline đi vào nhánh xử lý lỗi. Có thể đọc trace ID trong `onErrorResume` để bổ sung thông tin cho log hoặc tạo lỗi miền có correlation ID:
+Context remains useful when a pipeline enters an error-handling branch. You can read the trace ID inside `onErrorResume` to enrich logs or build a domain error carrying a correlation ID:
 
 ~~~java
 Mono<Order> result = orderRepository.findById(orderId)
@@ -324,7 +324,7 @@ Mono<Order> result = orderRepository.findById(orderId)
             String traceId =
                 contextView.getOrDefault(TraceContext.TRACE_ID, "unknown");
 
-            log.error("trace={} không tải được order={}",
+            log.error("trace={} failed to load order={}",
                 traceId, orderId, error);
 
             return Mono.error(
@@ -334,13 +334,13 @@ Mono<Order> result = orderRepository.findById(orderId)
     );
 ~~~
 
-Context không biến lỗi thành dữ liệu và cũng không thay đổi quy tắc terminal. Nó chỉ cung cấp metadata để ghi nhận hoặc quyết định cách xử lý.
+Context does not convert errors into data, nor does it alter terminal signal rules. It only provides metadata for recording or deciding how to handle the situation.
 
-Khi downstream hủy subscription, các nguồn upstream nhận cancellation theo giao thức. Không nên dựa vào một callback `onComplete` để ghi nhận mọi trường hợp kết thúc; cancellation không phải tín hiệu hoàn tất bình thường. Nếu cần quan sát cả complete, error và cancel, có thể dùng `doFinally` để nhận `SignalType`, kết hợp với Context ở một hook thích hợp hoặc ghi nhận trace ID trước khi bắt đầu công việc.
+When downstream cancels a subscription, upstream sources receive cancellation per protocol. Do not rely on an `onComplete` callback to observe all termination cases; cancellation is not a normal completion signal. If you need to observe completion, error, and cancellation, use `doFinally` to receive `SignalType`, combined with Context in an appropriate hook or by capturing the trace ID before starting work.
 
-## 11. Kiểm thử Context bằng StepVerifier
+## 11. Testing Context with StepVerifier
 
-`StepVerifier` hỗ trợ xác minh Context của subscription. Có thể kiểm tra key được đặt và đọc trong pipeline:
+`StepVerifier` supports verifying a subscription's Context. You can test that keys are set and read in the pipeline:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -348,7 +348,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 @Test
-void contextWriteTruyenTraceIdDenUpstream() {
+void contextWritePropagatesTraceIdUpstream() {
     Mono<String> traceId = Mono.deferContextual(contextView ->
         Mono.just(contextView.get(TraceContext.TRACE_ID))
     ).contextWrite(context ->
@@ -364,7 +364,7 @@ void contextWriteTruyenTraceIdDenUpstream() {
 }
 ~~~
 
-Có thể kiểm tra Context được giữ trong Publisher con và qua scheduler:
+You can verify Context is preserved in inner Publishers and across schedulers:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -373,7 +373,7 @@ import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
 @Test
-void contextGiuTrongPublisherConQuaScheduler() {
+void contextPreservedInInnerPublisherAcrossScheduler() {
     Mono<String> nested = Mono.just("order-1")
         .publishOn(Schedulers.parallel())
         .flatMap(orderId ->
@@ -394,43 +394,42 @@ void contextGiuTrongPublisherConQuaScheduler() {
 }
 ~~~
 
-Phép thử xác nhận Publisher con đọc được Context sau khi `publishOn` chuyển việc xử lý sang scheduler khác.
+The test verifies that the inner Publisher reads Context after `publishOn` shifts execution to another scheduler.
 
-Các trường hợp nên kiểm thử thêm:
+Additional scenarios worth testing:
 
-- Mỗi subscription đồng thời nhận đúng trace ID riêng.
-- Thiếu key bắt buộc được phát hiện theo chính sách đã chọn.
-- `contextWrite` ghi đè key theo đúng quy tắc sở hữu.
-- Publisher con tạo bởi `flatMap` đọc được Context của subscription cha.
-- `publishOn` và `subscribeOn` không làm mất Reactor Context.
-- Header gửi tới service ngoài chứa đúng mã theo dõi.
-- MDC được khôi phục hoặc xóa sau callback để không rò giá trị giữa các tác vụ.
-- Nhánh lỗi ghi nhận đúng trace ID và cancellation được quan sát riêng với completion.
+- Each concurrent subscription receives its own trace ID.
+- Missing required keys are detected according to the chosen policy.
+- `contextWrite` overrides keys according to ownership rules.
+- Inner Publishers created by `flatMap` read the parent subscription's Context.
+- `publishOn` and `subscribeOn` do not lose Reactor Context.
+- Outgoing headers to external services contain the correct tracking ID.
+- MDC is restored or cleared after callbacks so values do not leak between tasks.
+- Error branches record the right trace ID and cancellation is observed separately from completion.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Remedy |
 |---|---|---|
-| Dùng ThreadLocal làm nơi lưu duy nhất trace ID | Giá trị có thể mất hoặc lẫn khi đổi thread. | Lưu metadata trong Reactor Context; dùng bridge khi cần MDC. |
-| Đặt `contextWrite` sai phía của operator | `deferContextual` không nhìn thấy key mong muốn. | Nhớ Context đi từ downstream ngược lên upstream. |
-| Đọc Context khi xây pipeline thay vì khi subscribe | Nhiều subscription có thể dùng chung giá trị cũ. | Dùng `deferContextual` tại thời điểm cần đọc. |
-| Lưu toàn bộ request hoặc session vào Context | Giữ object graph lớn và kéo dài vòng đời dữ liệu. | Chỉ lưu ID hoặc metadata nhỏ, bất biến. |
-| Nghĩ Context tự tạo HTTP header | Service đích không nhận được correlation ID. | Ánh xạ Context thành header tại ranh giới client. |
-| Để MDC tồn tại sau callback | Thread tái sử dụng có thể mang trace ID cũ. | Khôi phục hoặc xóa MDC trong `finally`. |
-| Dùng một static trace ID cho mọi request | Các request đồng thời bị gộp log. | Đặt Context riêng cho từng subscription. |
+| Using ThreadLocal as the sole storage for trace ID | Value may be lost or mixed up when switching threads. | Store metadata in Reactor Context; use a bridge when MDC is needed. |
+| Placing `contextWrite` on the wrong side of an operator | `deferContextual` does not see the intended key. | Remember Context travels from downstream upstream. |
+| Reading Context at pipeline assembly time instead of subscribe time | Multiple subscriptions may share a stale value. | Use `deferContextual` at the point where reading is needed. |
+| Storing the entire request or session in Context | Retains large object graphs and extends data lifetime. | Store only IDs or small, immutable metadata. |
+| Assuming Context automatically generates HTTP headers | Target services do not receive the correlation ID. | Map Context to headers at the client boundary. |
+| Leaving MDC populated after a callback | Reused threads may carry stale trace IDs. | Restore or clear MDC inside `finally`. |
+| Using a static trace ID for all requests | Concurrent requests have their logs merged. | Set a separate Context per subscription. |
 
-## 13. Quy trình thiết kế propagation
+## 13. Propagation design workflow
 
-Khi thêm correlation ID vào một ứng dụng Reactor, có thể triển khai theo trình tự:
+When adding a correlation ID to a Reactor application, you can implement it in this sequence:
 
-1. Xác định ranh giới tạo hoặc tiếp nhận trace ID, thường là WebFilter hoặc message consumer.
-2. Kiểm tra định dạng và độ dài nếu ID đến từ bên ngoài.
-3. Đưa ID vào Reactor Context bằng `contextWrite`.
-4. Đọc ID bằng `deferContextual` tại nơi cần gọi service, ghi audit hoặc tạo log.
-5. Giữ Context qua các toán tử và scheduler; không dựa vào tên thread.
-6. Chỉ chuyển sang MDC hoặc HTTP header tại ranh giới tích hợp cần metadata đó.
-7. Kiểm thử subscription đồng thời, Publisher con, lỗi và cancellation.
-8. Theo dõi để bảo đảm callback, subscription và cache không giữ request context quá vòng đời cần thiết.
+1. Identify the boundary that creates or receives the trace ID, usually a WebFilter or message consumer.
+2. Validate format and length if the ID originates externally.
+3. Put the ID into Reactor Context using `contextWrite`.
+4. Read the ID using `deferContextual` where calling services, recording audits, or writing logs.
+5. Preserve Context across operators and schedulers; do not rely on thread names.
+6. Translate to MDC or HTTP headers only at integration boundaries requiring that metadata.
+7. Test concurrent subscriptions, inner Publishers, errors, and cancellation.
+8. Monitor to ensure callbacks, subscriptions, and caches do not retain request context past its required lifetime.
 
-Trong hệ sinh thái Java reactive, Reactor Context cung cấp cách truyền metadata theo subscription qua các luồng con và ranh giới thực thi. Correlation ID được đặt một lần ở ranh giới request, đọc ở các bước cần thiết và giữ độc lập giữa những request chạy đồng thời. Khi phân biệt rõ Context với ThreadLocal, đặt `contextWrite` đúng vị trí và kiểm thử propagation, việc truy vết pipeline Mono và Flux trở nên nhất quán mà không phải truyền tham số kỹ thuật qua mọi tầng nghiệp vụ.
-
+In the reactive Java ecosystem, Reactor Context provides a way to propagate per-subscription metadata across child streams and execution boundaries. The correlation ID is set once at the request boundary, read at the steps that need it, and kept isolated across concurrent requests. By clearly separating Context from ThreadLocal, placing `contextWrite` properly, and testing propagation, tracing `Mono` and `Flux` pipelines becomes consistent without passing technical parameters through every business layer.

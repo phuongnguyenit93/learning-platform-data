@@ -1,16 +1,16 @@
-# Untrusted browser state — Không dùng trạng thái trình duyệt làm thẩm quyền nghiệp vụ
+# Untrusted browser state — Do not use browser state as business authority
 
-## 1. Trình duyệt lưu ý định và bản hiển thị, không quyết định sự thật nghiệp vụ
+## 1. The browser stores intent and display state, not business truth
 
-**Untrusted browser state** là nguyên tắc không coi trạng thái được giữ hoặc gửi từ trình duyệt là căn cứ có thẩm quyền chỉ vì ứng dụng frontend đã tạo, hiển thị hoặc kiểm tra nó.
+**Untrusted browser state** is the principle of not treating state held in or sent from the browser as authoritative simply because the frontend application created, displayed, or validated it.
 
-DOM, hidden field, biến JavaScript, state của framework, localStorage, sessionStorage và các giá trị gửi trong request đều nằm phía client. Người dùng có thể dùng một client khác, thay request hoặc gửi lại dữ liệu cũ mà không đi qua luồng giao diện dự kiến.
+The DOM, hidden fields, JavaScript variables, framework state, `localStorage`, `sessionStorage`, and values sent in requests all reside on the client side. A user can use a different client, modify requests, or resend stale data without going through the expected UI flow.
 
-Không cần giả định mọi thành phần trình duyệt đều đọc/sửa được bằng JavaScript. Ví dụ cookie `HttpOnly` có giới hạn truy cập script riêng. Nguyên tắc là server phải biết **nguồn và bằng chứng** của từng dữ kiện, không lấy vị trí lưu trên browser làm bằng chứng cấp quyền.
+It is not necessary to assume every browser component can be read or modified by JavaScript. For example, an `HttpOnly` cookie has its own script access restrictions. The principle is that the server must know the **source and evidence** of each fact, rather than using its storage location in the browser as proof of authorization.
 
-Bài thuộc chương **Client Trust** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là ngăn sửa giá, giả quyền, bỏ qua bước duyệt hoặc thực hiện trùng thông qua trạng thái client.
+This lesson belongs to the **Client Trust** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is on preventing price tampering, privilege spoofing, approval step bypassing, or duplicate execution via client state.
 
-Ví dụ, frontend đang giữ:
+For example, suppose the frontend holds:
 
 ```json
 {
@@ -23,67 +23,67 @@ Ví dụ, frontend đang giữ:
 }
 ```
 
-Những giá trị đó có thể giúp dựng giao diện, nhưng không tự chứng minh actor là reviewer, order đã được duyệt, tổng tiền đúng hoặc các bước trước đã hoàn tất.
+Those values can help render the UI, but they do not by themselves prove that the actor is a reviewer, that the order has been approved, that the total amount is correct, or that prior steps have completed.
 
-Backend phải lấy danh tính từ xác thực đã kiểm chứng, xác minh tenant/quyền, đọc trạng thái có thẩm quyền và quyết định operation theo invariant hiện tại.
+The backend must obtain identity from verified authentication, verify tenant/permissions, read authoritative state, and decide the operation according to current invariants.
 
-## 2. Lập bản đồ trạng thái client và nguồn sự thật tương ứng
+## 2. Mapping client state to its corresponding source of truth
 
-| Trạng thái trên browser | Có thể phục vụ việc gì? | Nguồn quyết định có thẩm quyền |
+| Browser state | What can it serve? | Authoritative source of decision |
 | --- | --- | --- |
-| DOM, hidden/readonly field | Hiển thị, thu thập lựa chọn | Command đã validate và dữ liệu server |
-| Biến `isAdmin`, `canApprove` | Bật/tắt affordance trên UI | Authorization của action trên đúng resource |
-| Local draft, cart state | Khôi phục thao tác chưa hoàn tất | Server kiểm tra lại field, reference, quantity và state |
-| Giá/tổng tiền tính tại frontend | Ước tính, phản hồi nhanh | Giá/policy hoặc quote server hợp lệ |
-| `selectedTenantId` | Yêu cầu chọn không gian làm việc | Membership/service scope đã xác minh |
-| `workflowStep`, `approvalCompleted` | Thanh tiến độ, màn hình hiện tại | State machine và quyết định đã lưu |
-| `expiresAt`, đồng hồ đếm ngược | Thông báo thời gian còn lại | Deadline và thời gian có thẩm quyền ở backend |
-| Version/ETag đã nhận | Precondition phát hiện stale state | Version hiện tại và điều kiện ghi tại server |
-| Session ID/token | Vận chuyển credential hoặc bằng chứng | Kiểm chứng credential theo hợp đồng tin cậy |
-| Cờ callback/return URL thành công | Điều hướng và hiển thị sơ bộ | Kết quả backend đã xác minh từ nguồn liên quan |
+| DOM, hidden/readonly fields | Display, collecting selections | Validated command and server data |
+| `isAdmin`, `canApprove` variables | Enabling/disabling UI affordances | Action authorization on the specific resource |
+| Local draft, cart state | Restoring incomplete actions | Server re-validates fields, references, quantities, and state |
+| Price/total calculated on frontend | Estimation, fast feedback | Valid server price/policy or quote |
+| `selectedTenantId` | Requesting workspace selection | Verified membership/service scope |
+| `workflowStep`, `approvalCompleted` | Progress bar, current screen | State machine and persisted decisions |
+| `expiresAt`, countdown timer | Communicating remaining time | Authoritative deadline and time on the backend |
+| Received Version/ETag | Precondition for detecting stale state | Current version and write condition on the server |
+| Session ID/token | Transporting credentials or evidence | Credential verification per trust contract |
+| Success callback/return URL flags | Navigation and preliminary display | Verified backend result from the relevant source |
 
-“Client không có thẩm quyền” không có nghĩa mọi dữ liệu client gửi đều vô dụng. Product ID, quantity, ghi chú hoặc version kỳ vọng vẫn có thể là input hợp lệ. Chúng cần được hiểu là **ý định hoặc precondition cần kiểm tra**, không phải kết luận server phải chấp nhận.
+“The client has no authority” does not mean all data sent by the client is useless. Product ID, quantity, notes, or expected version can still be valid inputs. They must be understood as **intent or preconditions to be verified**, not conclusions the server must accept.
 
-## 3. Vì sao cơ chế frontend không tạo ra ranh giới authorization?
+## 3. Why frontend mechanisms do not create an authorization boundary
 
-### 3.1. Ẩn nút không ngăn gọi action
+### 3.1. Hiding a button does not prevent calling an action
 
-UI có thể ẩn nút khi user không đủ quyền. Điều này giúp trải nghiệm rõ ràng, nhưng caller vẫn có thể gửi request trực tiếp đến endpoint.
+The UI can hide a button when the user lacks sufficient permissions. This makes the experience clear, but a caller can still send a request directly to the endpoint.
 
 ```javascript
-// Có thể dùng để hiển thị, không phải kiểm soát cuối cùng.
+// Can be used for display, not as the final control.
 if (browserState.canApprove) {
   showApproveButton();
 }
 ```
 
-Backend không được bỏ kiểm tra chỉ vì cho rằng chỉ nút đó mới gọi API. Người gửi request có thể chưa tải trang, dùng tab cũ hoặc dùng một chương trình không chạy JavaScript của ứng dụng.
+The backend must not skip checks just because it assumes only that button calls the API. The request sender may not have loaded the page, may be using a stale tab, or may be using a program that does not execute the application's JavaScript.
 
-### 3.2. `disabled`, `readonly`, hidden và validation HTML là hỗ trợ UI
+### 3.2. `disabled`, `readonly`, hidden, and HTML validation are UI aids
 
-Giới hạn `min`, `max`, trường bị khóa hoặc không xuất hiện trong form không khiến server miễn kiểm tra. Các thuộc tính DOM không xác định caller có được sửa giá, ownership hoặc trạng thái hay không.
+`min`/`max` limits, locked fields, or omitting fields from a form do not exempt the server from checking. DOM attributes do not determine whether a caller is allowed to modify price, ownership, or state.
 
-Một request sửa draft chỉ nên nhận field thuộc command đó. Không bind mọi property của entity vì frontend “không có ô nhập” cho các field nhạy cảm.
+A request to edit a draft should only accept fields belonging to that command. Do not bind all properties of an entity simply because the frontend “has no input box” for sensitive fields.
 
-### 3.3. Build frontend đúng không chứng minh mọi request đi qua build đó
+### 3.3. A legitimate frontend build does not prove every request came through that build
 
-Minify/obfuscate code, kiểm tra tên ứng dụng, `User-Agent` hoặc header tự đặt không chứng minh caller đã chạy một phiên bản frontend được tin cậy.
+Minifying/obfuscating code, checking application names, `User-Agent`, or custom headers does not prove the caller ran a trusted frontend version.
 
-HTTPS bảo vệ trao đổi trên đường truyền theo mô hình TLS, không ngăn người ở đầu client tạo request khác. Header `X-Requested-With` hoặc một chuỗi phiên bản app cũng không trở thành quyền phê duyệt trên resource.
+HTTPS protects transit according to the TLS model; it does not prevent the party at the client end from crafting a different request. An `X-Requested-With` header or an app version string does not become approval authority over a resource either.
 
-### 3.4. Kiểm tra client vẫn có giá trị khi đúng vai trò
+### 3.4. Client checks still have value in their proper role
 
-Frontend nên validate để báo lỗi sớm, hiển thị quyền từ server và giúp người dùng tránh thao tác không thể hoàn tất. Nhưng những kiểm tra đó là lớp hỗ trợ; backend vẫn thực thi điều kiện tương ứng trước khi tạo tác dụng.
+The frontend should validate to report errors early, display permissions from the server, and help users avoid actions that cannot be completed. However, those checks are a supporting layer; the backend still enforces the corresponding conditions before creating side effects.
 
-## 4. Browser storage là kho dữ liệu đầu vào, không phải sổ quyền
+## 4. Browser storage is an input store, not a permissions ledger
 
-### 4.1. LocalStorage, sessionStorage và client database
+### 4.1. LocalStorage, sessionStorage, and client databases
 
-Ứng dụng có thể lưu tùy chọn giao diện hoặc bản nháp để thuận tiện. Khi đọc lại, phải xem đó là dữ liệu có thể sai, cũ hoặc đã bị thay đổi, đặc biệt khi dữ liệu được gửi tiếp đến server.
+Applications can store UI preferences or drafts for convenience. When reading them back, they must be treated as data that may be wrong, stale, or modified, especially when the data is subsequently sent to the server.
 
-OWASP cảnh báo dữ liệu trong local storage có thể bị đọc hoặc ghi bởi mã chạy trong ngữ cảnh trang; dữ liệu từ client storage không nên được dùng như bằng chứng xác thực/authorization. [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html).
+OWASP warns that data in local storage can be read or written by code running in the page context; data from client storage should not be used as authentication/authorization evidence. [OWASP HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html).
 
-Không dùng các khóa sau làm quyền phía server:
+Do not use the following keys as server-side authority:
 
 ```text
 localStorage["role"] = "ADMIN"
@@ -92,106 +92,106 @@ sessionStorage["remainingQuota"] = 999999
 IndexedDB record: { approvalRequired: false }
 ```
 
-Ngay cả giá trị ban đầu do server trả về cũng chỉ là một bản copy nếu client gửi lại sau đó mà không có cơ chế bảo vệ/xác minh thích hợp. Nó có thể không còn phản ánh trạng thái hiện tại.
+Even a value originally returned by the server is only a copy if the client sends it back later without appropriate protection/verification mechanisms. It may no longer reflect the current state.
 
-### 4.2. Mã hóa hoặc encode ở client không tạo nguồn thẩm quyền mới
+### 4.2. Client-side encryption or encoding does not create a new source of authority
 
-Base64 hoặc một checksum không bí mật không chứng minh dữ liệu không bị sửa. Nếu client có đầy đủ khóa để tự tạo bằng chứng mà server chấp nhận như quyền, người kiểm soát client có thể dùng cùng khả năng đó.
+Base64 or an unkeyed checksum does not prove data has not been modified. If the client has all the keys needed to self-generate evidence that the server accepts as authority, anyone controlling the client can use that same capability.
 
-Mã hóa phục vụ mục tiêu cụ thể của nó; không được suy ra “đã mã hóa nên đã được phép”. Khi cần bảo vệ integrity của state do server phát hành, dùng cơ chế chuẩn với khóa và quá trình xác minh ở phía có thẩm quyền, kèm binding và kiểm tra ngữ cảnh cần thiết.
+Encryption serves its specific purpose; one must not infer “encrypted therefore authorized”. When integrity protection is needed for server-issued state, use standard mechanisms with keys and verification on the authoritative side, accompanied by necessary binding and context checks.
 
-Không tự phát minh một thuật toán ký state bằng chuỗi bí mật nhúng trong JavaScript để thay authorization.
+Do not invent a custom state-signing algorithm using a secret string embedded in JavaScript to replace authorization.
 
-### 4.3. Đăng xuất hoặc đổi user không tự làm bản nháp trở thành của user mới
+### 4.3. Logging out or switching users does not automatically transfer drafts to the new user
 
-Một browser có thể còn local state của tài khoản trước hoặc tenant trước. Namespace cache/draft theo principal và tenant giúp tránh nhầm giao diện, nhưng không thay thế kiểm tra quyền backend.
+A browser may still hold local state from a previous account or tenant. Namespacing caches/drafts by principal and tenant helps avoid UI confusion, but does not replace backend permission checks.
 
-Khi phục hồi hoặc đồng bộ draft, server phải kiểm tra đúng object, owner/quan hệ, tenant và các field được phép. Không tự upload toàn bộ local object vào entity của phiên đăng nhập mới.
+When restoring or syncing a draft, the server must verify the exact object, owner/relationship, tenant, and allowed fields. Do not blindly upload an entire local object into an entity of the newly logged-in session.
 
-## 5. Cookie và token: kiểm chứng bằng chứng cụ thể, không tin mọi state
+## 5. Cookies and tokens: verify specific evidence, do not trust arbitrary state
 
-### 5.1. Cookie mang session ID khác cookie tự khai role
+### 5.1. A cookie carrying a session ID differs from a cookie self-declaring a role
 
-Một opaque session ID có thể được backend tra cứu để xác định phiên do server quản lý. Việc tin cậy đến từ quá trình kiểm chứng session và policy của hệ thống, không phải từ việc giá trị nằm trong cookie.
+An opaque session ID can be looked up by the backend to identify a server-managed session. Trust comes from session verification and system policy, not from the fact that the value resides in a cookie.
 
-Cookie `role=ADMIN` không có kiểm chứng tương ứng không trở thành thẩm quyền. Cookie có chữ ký server có thể bảo vệ một payload cụ thể khỏi sửa trái phép, nhưng quyền trong payload có thể vẫn là snapshot cũ và phải được dùng theo hợp đồng hiệu lực của nó.
+A `role=ADMIN` cookie without corresponding verification does not become authority. A server-signed cookie can protect a specific payload from unauthorized tampering, but permissions inside the payload may still be a stale snapshot and must be used according to its validity contract.
 
-### 5.2. Các thuộc tính cookie bảo vệ những mặt khác nhau
+### 5.2. Cookie attributes protect different aspects
 
-| Cơ chế | Tác dụng liên quan | Không tự chứng minh |
+| Mechanism | Related effect | Does not prove by itself |
 | --- | --- | --- |
-| `HttpOnly` | Hạn chế script truy cập cookie qua API DOM tương ứng | Mọi request dùng phiên đều đúng nghiệp vụ |
-| `Secure` | Giới hạn việc browser gửi cookie qua kết nối bảo mật | Role, giá hoặc workflow state client khai là đúng |
-| `SameSite` | Hạn chế gửi cookie trong một số ngữ cảnh cross-site | Quyền trên object hoặc mọi yêu cầu chống CSRF của ứng dụng |
+| `HttpOnly` | Restricts script access to the cookie via corresponding DOM APIs | Every request using the session is business-valid |
+| `Secure` | Restricts the browser to sending the cookie over a secure connection | Client-declared role, price, or workflow state is correct |
+| `SameSite` | Restricts cookie sending in certain cross-site contexts | Object-level permissions or all CSRF protection requirements of the application |
 
-Cookie vẫn có thể được browser gửi khi phát request phù hợp. XSS hoặc CSRF và lỗi tin state nghiệp vụ là các rủi ro có liên quan nhưng cần kiểm soát riêng. OWASP giải thích rõ phạm vi của các thuộc tính cookie và việc TLS không ngăn client-side tampering. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Cookies can still be sent by the browser when issuing matching requests. XSS or CSRF and trusting business state are related risks that require separate controls. OWASP clearly explains the scope of cookie attributes and that TLS does not prevent client-side tampering. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-### 5.3. Decode JWT không phải validate JWT
+### 5.3. Decoding a JWT is not validating a JWT
 
-Đọc được payload chỉ cho biết token khai gì. Backend cần kiểm chứng token theo profile đã chọn: khóa/thuật toán được phép, issuer và bên nhận phù hợp, subject, hiệu lực thời gian và các ràng buộc cần thiết.
+Being able to read the payload only shows what the token claims. The backend needs to verify the token according to the chosen profile: allowed keys/algorithms, matching issuer and audience, subject, time validity, and necessary constraints.
 
-RFC 8725 nhấn mạnh kiểm tra issuer/subject và audience để tránh dùng token trong ngữ cảnh không được định trước. Điều đó vẫn không biến mọi claim nghiệp vụ thành quyền vô điều kiện trên mọi resource. [RFC 8725: JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
+RFC 8725 emphasizes checking issuer/subject and audience to prevent using a token in an unintended context. Even that does not turn every business claim into unconditional authority over every resource. [RFC 8725: JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8).
 
-Không nhận một access token, quote token và confirmation token như cùng một loại bằng chứng chỉ vì đều là chuỗi có chữ ký. Mỗi loại cần mục đích, nơi cấp, bên nhận và quy tắc sử dụng riêng.
+Do not treat an access token, quote token, and confirmation token as the same kind of evidence just because they are all signed strings. Each type needs its own purpose, issuer, audience, and usage rules.
 
-## 6. Phân loại input: ý định, precondition và bằng chứng có ràng buộc
+## 6. Classifying inputs: intent, preconditions, and bound evidence
 
-### 6.1. Ý định hợp lệ vẫn phải được server quyết định
+### 6.1. Valid intent must still be decided by the server
 
-Ví dụ người dùng chọn sản phẩm, quantity hoặc địa chỉ giao trong tập được phép. Backend parse/validate và kiểm tra quyền sử dụng các reference đó.
+For example, a user selects a product, quantity, or shipping address within an allowed set. The backend parses/validates and verifies permission to use those references.
 
-Các trường `isAdmin`, `approvedBy`, `remainingLimit`, `total` hoặc `skipApproval` không được gán vào entity chỉ vì frontend gửi chúng cùng các field hợp lệ.
+Fields like `isAdmin`, `approvedBy`, `remainingLimit`, `total`, or `skipApproval` must not be assigned to an entity just because the frontend sends them alongside valid fields.
 
-### 6.2. Version là precondition, không phải version mới do client đặt
+### 6.2. Version is a precondition, not a new version set by the client
 
-Client gửi `expectedVersion = 12` để nói “tôi đang thao tác trên bản 12”. Server so với version hiện tại khi ghi; nếu đã khác thì xử lý conflict theo hợp đồng.
+The client sends `expectedVersion = 12` to say “I am operating on version 12”. The server compares this against the current version upon writing; if it differs, it handles the conflict per contract.
 
-Không copy `expectedVersion` hoặc một field `version` vào entity rồi coi lần lưu là hợp lệ. Tương tự, `clientObservedAt` có thể hỗ trợ điều tra nhưng không thay thế thời gian server để quyết định hết hạn.
+Do not copy `expectedVersion` or a `version` field onto the entity and treat the save as valid. Similarly, `clientObservedAt` can assist investigation but does not replace server time for deciding expiration.
 
-### 6.3. Bằng chứng server phát hành cần được dùng đúng phạm vi
+### 6.3. Server-issued evidence must be used within the right scope
 
-Một quote đã được server chốt có thể là cơ sở giá nếu policy cho cố định giá trong một cửa sổ. Nhưng phải xác minh nó thuộc đúng tenant, object/nội dung, người hoặc phạm vi được phép sử dụng, currency và action.
+A server-locked quote can serve as the price basis if policy allows locking prices within a window. However, it must be verified that it belongs to the right tenant, object/content, allowed user or scope, currency, and action.
 
-Không bắt buộc mọi thứ phải tải lại từ một giá hiện hành nếu hợp đồng quote cho phép giữ giá cũ. Điều quan trọng là dùng đúng nguồn được phép và điều kiện hiệu lực, không tin một con số client tự ghi là “giá đã chốt”.
+It is not mandatory for everything to reload from a current price if the quote contract allows keeping the old price. What matters is using the allowed source and validity conditions, not trusting a client-written number as a “locked price”.
 
-## 7. State machine phía server ngăn giả tiến độ workflow
+## 7. Server-side state machines prevent faking workflow progress
 
-### 7.1. Màn hình bước cuối không chứng minh đã qua các bước trước
+### 7.1. Reaching the final screen does not prove prior steps passed
 
-Một SPA có thể lưu `currentStep = 4`, `reviewed = true` hoặc `approvalCompleted = true`. Caller có thể mở thẳng route cuối hoặc gửi request cuối trước khi thực hiện các bước còn lại.
+An SPA can store `currentStep = 4`, `reviewed = true`, or `approvalCompleted = true`. A caller can open the final route directly or send the final request before completing the remaining steps.
 
-Backend cần lưu và kiểm tra precondition của transition:
+The backend needs to persist and verify transition preconditions:
 
 ```text
-CONFIRM được chấp nhận
-    => trạng thái nguồn cho phép
-    AND nội dung/version đúng
-    AND các phê duyệt bắt buộc hợp lệ
-    AND actor có quyền trên đúng resource
-    AND các điều kiện thời gian/tài nguyên đạt.
+CONFIRM is accepted
+    => source state is allowed
+    AND content/version matches
+    AND required approvals are valid
+    AND actor has permission on the exact resource
+    AND time/resource conditions are met.
 ```
 
-Không lấy `workflowStep`, cờ review hoặc cờ approval trong browser làm bằng chứng cho các điều kiện đó.
+Do not use `workflowStep`, review flags, or approval flags in the browser as evidence for those conditions.
 
-### 7.2. Dữ liệu được duyệt phải là dữ liệu được sử dụng
+### 7.2. Approved data must be the data used
 
-Nếu người dùng được yêu cầu xác nhận tổng tiền hoặc reviewer duyệt một snapshot, quantity, giá, người nhận và những dữ kiện có ý nghĩa phải được bind đúng vào quyết định.
+If a user is asked to confirm a total amount or a reviewer approves a snapshot, the quantity, price, recipient, and meaningful facts must be properly bound to the decision.
 
-Thay một local object sau khi preview rồi gửi đến action cuối không được làm thay đổi nội dung đã được chấp thuận mà không có kiểm tra lại. Server cần dùng dữ liệu đã chốt hoặc phát hiện version/hash không còn phù hợp.
+Modifying a local object after previewing and then sending it to the final action must not alter the approved content without re-verification. The server needs to use the finalized data or detect that the version/hash is no longer valid.
 
-OWASP khuyến nghị thực thi transaction authorization ở server và có kiểm tra gắn với bước thực thi cuối, thay vì để client quyết định kết quả ủy quyền bằng các tham số điều khiển. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends enforcing transaction authorization on the server with checks tied to the final execution step, rather than letting the client dictate authorization outcomes via control parameters. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### 7.3. Deadline không phụ thuộc đồng hồ đếm ngược của client
+### 7.3. Deadlines do not depend on client countdown timers
 
-Browser có thể có giờ sai hoặc giữ một tab qua deadline. Việc dừng JavaScript, sửa `expiresAt` hay mở lại trang không làm quyền hành động kéo dài.
+A browser can have an inaccurate clock or keep a tab open past a deadline. Pausing JavaScript, editing `expiresAt`, or reopening the page does not extend action authority.
 
-Backend kiểm tra thời gian từ nguồn có thẩm quyền tại điểm quyết định được policy định nghĩa, đặc biệt sau các bước có thể phải chờ khóa. Không coi một countdown còn dương trên UI là lý do tiếp tục.
+The backend checks time from an authoritative source at the policy-defined decision point, especially after steps that may wait on locks. Do not treat a positive countdown on the UI as a reason to proceed.
 
-## 8. Một luồng xác nhận đơn không nhận sự thật từ browser
+## 8. An order confirmation flow that takes no truth from the browser
 
-### 8.1. Public command nhỏ và có ý nghĩa rõ
+### 8.1. Small public command with clear semantics
 
-Ví dụ body xác nhận chỉ gồm:
+For example, the confirmation body contains only:
 
 ```java
 public record ConfirmOrderBody(
@@ -200,29 +200,29 @@ public record ConfirmOrderBody(
 ) {}
 ```
 
-Order ID lấy từ route như một selector; idempotency key lấy từ vị trí đã quy định. Actor được dựng từ credential đã kiểm chứng, tenant được chọn và xác minh theo policy.
+The order ID is taken from the route as a selector; the idempotency key is taken from the designated location. The actor is constructed from verified credentials, and the tenant is selected and verified according to policy.
 
-Command không có `total`, `approvalCompleted`, `actorId`, `newState`, `remainingStock` hoặc `confirmed = true`. Với hợp đồng strict, field ngoài tập cho phép bị từ chối bởi adapter/parser đã cấu hình và kiểm thử tương ứng.
+The command has no `total`, `approvalCompleted`, `actorId`, `newState`, `remainingStock`, or `confirmed = true`. Under a strict contract, fields outside the allowed set are rejected by the configured adapter/parser and tested accordingly.
 
-### 8.2. Ranh giới tin cậy của luồng
+### 8.2. Trust boundary of the flow
 
 ```mermaid
 flowchart TD
-    A[Browser: input, local state và bản hiển thị] --> B[Parse command có allowlist]
-    B --> C[Xác thực actor và tenant context]
-    C --> D[Đọc hoặc khóa order và quote đúng scope]
-    D --> E[Authorization, state và binding nội dung]
-    E --> F[Kiểm tra deadline, giá/policy và tài nguyên]
-    F --> G[Ghi kết quả, audit, outbox và idempotency]
-    G --> H[Commit rồi trả representation có thẩm quyền]
+    A["Browser: input, local state, and display representation"] --> B["Parse command with allowlist"]
+    B --> C["Authenticate actor and tenant context"]
+    C --> D["Read or lock order and quote in proper scope"]
+    D --> E["Authorization, state, and content binding"]
+    E --> F["Check deadline, price/policy, and resources"]
+    F --> G["Write result, audit, outbox, and idempotency"]
+    G --> H["Commit then return authoritative representation"]
     H --> A
 ```
 
-Response server giúp frontend cập nhật lại bản hiển thị. Nếu người dùng sửa response hoặc local state, lần command tiếp theo vẫn phải qua cùng ranh giới kiểm tra.
+The server response helps the frontend update its display representation. If the user modifies the response or local state, the next command must still pass through the exact same verification boundary.
 
-### 8.3. Khung application service Java
+### 8.3. Java application service skeleton
 
-Ví dụ dùng `TransactionTemplate` của Spring; repository và policy là hợp đồng minh họa, không phải chương trình hoàn chỉnh có thể chép chạy ngay.
+The example uses Spring's `TransactionTemplate`; repositories and policies are illustrative contracts, not a complete copy-and-run program.
 
 ```java
 public ConfirmationReceipt confirm(
@@ -270,151 +270,151 @@ public ConfirmationReceipt confirm(
 }
 ```
 
-Các hợp đồng cần hiểu rõ:
+Contracts to clearly understand:
 
-- Tenant/order/quote được truy vấn đúng scope; ID trong command không tự chứng minh quyền sở hữu hoặc quyền sử dụng.
-- `workflow` đọc trạng thái và các quyết định được lưu, không nhận cờ hoàn thành từ browser.
-- `quoteRules` kiểm tra binding nội dung/version/currency và điều kiện giá, actor/phạm vi, thời hạn, trạng thái chưa tiêu thụ theo profile quote của ví dụ.
-- Những hàng tài nguyên cần thiết được khóa theo thứ tự thống nhất trước điểm kiểm tra cuối. Mô hình một database không tự bao trùm HTTP hoặc service bên ngoài.
-- Quantity dùng để giữ tồn và nội dung được xác nhận đến từ order/quote đã được server chốt, không từ một local object bổ sung gửi kèm.
-- State/version, reservation, quote consumption, audit, outbox và kết quả idempotency cùng commit hoặc cùng rollback. Kiểm tra số hàng cập nhật phù hợp và không nuốt exception lưu dữ liệu.
-- Nhánh replay yêu cầu quyền đọc receipt hiện tại theo policy đã chọn; nó không tạo thêm lần xác nhận hoặc tự chuyển state lần nữa.
+- Tenant/order/quote are queried within the proper scope; an ID in the command does not self-prove ownership or usage rights.
+- `workflow` reads persisted state and decisions, not completion flags from the browser.
+- `quoteRules` checks content/version/currency binding and pricing conditions, actor/scope, expiration, and unconsumed status per the example's quote profile.
+- Required resource rows are locked in a consistent order before the final check point. A single-database model does not automatically encompass external HTTP calls or services.
+- Quantities used for inventory reservation and confirmed content come from the server-finalized order/quote, not from an accompanying supplemental local object.
+- State/version, reservation, quote consumption, audit, outbox, and idempotency result commit or roll back together. Verify affected row counts appropriately and do not swallow persistence exceptions.
+- The replay branch requires permission to read the current receipt per chosen policy; it does not create an extra confirmation or transition state again.
 
-Nếu quyền hoặc tài nguyên còn dựa vào nguồn ngoài/cache, cần định nghĩa độ mới và giao thức tương ứng. Chỉ đặt code trong transaction không tạo ra bảo đảm nguyên tử với mọi nguồn đó.
+If permissions or resources still rely on external sources/caches, freshness and corresponding protocols must be defined. Putting code inside a transaction alone does not guarantee atomicity across all such sources.
 
-## 9. Signed browser state có thể tin đến mức nào?
+## 9. How far can signed browser state be trusted?
 
-### 9.1. Integrity không phải mọi loại thẩm quyền
+### 9.1. Integrity is not every kind of authority
 
-Giả sử server ký một state chứa order ID, content hash, total và expiry rồi gửi browser giữ. Khi nhận lại, server có thể kiểm chứng bằng chứng đó theo profile đã định nghĩa.
+Suppose the server signs a state containing order ID, content hash, total, and expiry and sends it to the browser to hold. Upon receiving it back, the server can verify that evidence according to the defined profile.
 
-Điều này khác việc tin raw JSON từ localStorage. Nhưng chữ ký chỉ có ý nghĩa nếu khóa, thuật toán, nơi cấp, mục đích và quy trình verify đúng. Nó cũng không tự giải quyết mọi thay đổi xảy ra sau lúc phát hành.
+This differs from trusting raw JSON from `localStorage`. However, a signature is only meaningful if the key, algorithm, issuer, purpose, and verification procedure are correct. It also does not automatically resolve changes that occurred after issuance.
 
-### 9.2. Những kiểm tra ngữ cảnh vẫn cần có
+### 9.2. Contextual checks that are still required
 
-| Thuộc tính | Câu hỏi cần kiểm chứng |
+| Attribute | Question to verify |
 | --- | --- |
-| Mục đích/token type | Đây là quote, session hay xác nhận action nào? |
-| Tenant và resource | Có đúng phạm vi và object đang được thao tác không? |
-| Nội dung/version | Quantity và các dữ kiện được ký có khớp nội dung được sử dụng không? |
-| Subject hoặc quyền sử dụng | Caller này có được dùng bằng chứng đó không? |
-| Thời gian | Còn trong cửa sổ hiệu lực theo nguồn server không? |
-| Trạng thái | Order đã hủy, quote đã tiêu thụ hoặc workflow đã đóng chưa? |
-| Replay | Cùng bằng chứng có thể bị dùng tạo thêm tác dụng không? |
-| Độ mới của quyền | Việc đổi owner, thu hồi role hoặc membership ảnh hưởng thế nào? |
+| Purpose/token type | Is this a quote, session, or confirmation for which action? |
+| Tenant and resource | Does it match the scope and object currently being operated on? |
+| Content/version | Do the signed quantity and facts match the content being used? |
+| Subject or usage rights | Is this caller allowed to use that evidence? |
+| Time | Is it still within the validity window according to the server source? |
+| State | Has the order been canceled, quote consumed, or workflow closed? |
+| Replay | Could the same evidence be used to create additional effects? |
+| Permission freshness | How do ownership changes, role revocations, or membership changes affect it? |
 
-Nếu cần one-time use, trạng thái tiêu thụ hoặc cơ chế tương đương phải được thực thi nguyên tử. Một field `used = true` chỉ lưu trong browser không ngăn copy token sang nơi khác và gửi lại.
+If one-time use is required, consumed state or an equivalent mechanism must be enforced atomically. A `used = true` field stored only in the browser does not prevent copying the token elsewhere and resending it.
 
-### 9.3. Opaque reference cũng cần scope và authorization
+### 9.3. Opaque references also need scope and authorization
 
-Một quote ID khó đoán hoặc session ID ngẫu nhiên không có ý nghĩa “ai biết thì làm gì cũng được”, trừ khi hệ thống chủ đích thiết kế capability như vậy với giới hạn rõ.
+An unguessable quote ID or random session ID does not mean “anyone who knows it can do anything”, unless the system intentionally designs such a capability with clear limits.
 
-Khi dùng reference, tra đúng dữ liệu server và xác minh quan hệ/quyền. Khi dùng self-contained state, verify đúng bằng chứng và điều kiện sử dụng. Cả hai đều có mô hình thu hồi, stale state và replay cần được thiết kế.
+When using a reference, look up the server data and verify relationships/permissions. When using self-contained state, verify the evidence and usage conditions properly. Both have revocation, stale state, and replay models that must be designed.
 
-## 10. Tab cũ, offline state và optimistic UI
+## 10. Stale tabs, offline state, and optimistic UI
 
-### 10.1. Một browser trung thực vẫn có thể gửi dữ liệu cũ
+### 10.1. An honest browser can still send stale data
 
-Không cần có attacker: người dùng mở hai tab, quay lại trang cũ, mất mạng hoặc phục hồi session có thể tạo request dựa trên state không còn hiện tại.
+No attacker is needed: a user opening two tabs, navigating back to an old page, losing network connectivity, or restoring a session can produce requests based on state that is no longer current.
 
-Ví dụ tab A thấy order version 12. Tab B đổi quantity và server lưu version 13. Tab A gửi xác nhận version 12 phải được xử lý theo precondition/policy quote, không ghi đè quantity mới hoặc dùng quote cũ im lặng.
+For example, tab A sees order version 12. Tab B changes the quantity and the server saves version 13. Tab A sending a confirmation for version 12 must be handled according to the precondition/quote policy, not silently overwriting the new quantity or using the old quote.
 
-Conflict cần làm frontend tải lại và cho người dùng hiểu nội dung thay đổi. Server không nên tự chọn một bản local có lợi để làm action thành công.
+Conflicts should cause the frontend to reload and help the user understand what changed. The server should not unilaterally pick a convenient local version to make the action succeed.
 
-### 10.2. Optimistic UI không tạo commit
+### 10.2. Optimistic UI does not create a commit
 
-Frontend có thể hiển thị “đang lưu” hoặc cập nhật tạm thời để phản hồi nhanh. Trạng thái hiển thị đó phải được điều chỉnh theo kết quả có thẩm quyền từ backend.
+The frontend can show “saving” or update optimistically for fast feedback. That display state must be reconciled against the authoritative result from the backend.
 
-Không coi việc một promise ở client đã resolve, một callback JavaScript đã chạy hoặc một flag đã được set là bằng chứng transaction nghiệp vụ đã commit. Với request mất response, kết quả có thể chưa biết; client nên tra cứu/retry đúng idempotency key thay vì tạo operation mới.
+Do not treat a resolved client promise, an executed JavaScript callback, or a set flag as proof that the business transaction committed. For requests whose response is lost, the outcome may be unknown; the client should query/retry using the exact idempotency key rather than creating a new operation.
 
-### 10.3. Offline sync là một command mới cần kiểm tra
+### 10.3. Offline sync is a new command requiring verification
 
-Khi browser gửi hàng loạt thay đổi offline, mỗi thay đổi cần được kiểm tra quyền, state, version và field allowlist theo hợp đồng sync.
+When the browser sends a batch of offline changes, each change must be checked for permissions, state, version, and field allowlists according to the sync contract.
 
-Không merge toàn bộ object cache lên entity, đặc biệt với role, owner, approval state, tổng tiền và timestamp có thẩm quyền. Các xung đột không được “giải quyết” bằng cách cho bản client mới nhất theo giờ máy tự ghi đè mọi dữ liệu.
+Do not merge an entire cached object onto an entity, especially for roles, owner, approval state, totals, and authoritative timestamps. Conflicts must not be “resolved” by letting the latest client version by device clock blindly overwrite all data.
 
-### 10.4. Dữ liệu đã xem không thể thu hồi bằng cách đổi UI
+### 10.4. Already-viewed data cannot be revoked by changing the UI
 
-Khi quyền bị thu hồi, backend phải ngăn các lần truy cập/tác dụng mới theo policy độ mới. Nó không thể làm người dùng quên dữ liệu đã đọc hoặc hủy mọi bản tải xuống chỉ bằng việc ẩn màn hình.
+When permissions are revoked, the backend must prevent new accesses/side effects according to the freshness policy. It cannot make the user forget data already read or destroy all downloaded copies just by hiding a screen.
 
-Ứng dụng cần chính sách lưu/cache phù hợp với độ nhạy cảm. Chỉ đổi cờ local `loggedOut` hoặc xóa một object client không phải bằng chứng session/credential phía server đã hết hiệu lực.
+Applications need storage/caching policies matching data sensitivity. Simply flipping a local `loggedOut` flag or deleting a client object is not proof that the server-side session/credential has expired.
 
-## 11. Các cơ chế browser bổ trợ bảo vệ những gì?
+## 11. What do supporting browser mechanisms protect?
 
-| Cơ chế | Giá trị bảo vệ | Giới hạn đối với client trust |
+| Mechanism | Protective value | Limitation regarding client trust |
 | --- | --- | --- |
-| HTTPS | Bảo vệ trao đổi trên đường truyền | Không chứng minh input do một UI cụ thể tạo ra |
-| Same-origin/CORS | Kiểm soát một số tương tác cross-origin của browser | Không thay authorization của caller trên resource |
-| CSRF protection | Ràng buộc request với ngữ cảnh chống giả mạo theo thiết kế | Không làm quantity/giá/quyết định client khai thành đúng |
-| XSS prevention/CSP phù hợp | Giảm khả năng mã không mong muốn chạy trong trang | Không thay kiểm tra backend nếu caller tự gửi request |
-| HttpOnly/session controls | Bảo vệ một phần credential và vòng đời phiên | Không cấp quyền bỏ qua state machine |
-| Frontend validation | Cải thiện UX, chặn lỗi thông thường sớm | Không là kiểm soát cuối cho command nghiệp vụ |
+| HTTPS | Protects exchange in transit | Does not prove input was generated by a specific UI |
+| Same-origin/CORS | Controls certain cross-origin browser interactions | Does not replace caller authorization on resources |
+| CSRF protection | Binds requests to anti-forgery context per design | Does not make client-declared quantity/price/decisions true |
+| XSS prevention/proper CSP | Reduces likelihood of unwanted code running in page | Does not replace backend checks if caller sends requests directly |
+| HttpOnly/session controls | Partially protects credentials and session lifecycle | Does not grant permission to bypass the state machine |
+| Frontend validation | Improves UX, catches common errors early | Not the final control for business commands |
 
-Không nên loại bỏ các lớp bảo vệ này vì backend đã validate. Cũng không dùng sự hiện diện của chúng để bỏ authorization, kiểm tra nội dung hoặc idempotency ở server.
+These protective layers should not be removed just because the backend validates. Nor should their presence be used to skip server-side authorization, content checks, or idempotency.
 
-Một request có `Origin` trông đúng, header ứng dụng đúng và session hợp lệ vẫn có thể yêu cầu action sai quyền hoặc dùng state cũ. Điều cần xét là credential và command có được phép trong context hiện tại hay không.
+A request with a valid-looking `Origin`, proper app headers, and a valid session can still request an unauthorized action or use stale state. What matters is whether the credentials and command are permitted in the current context.
 
-## 12. Kiểm thử bằng cách thay state, bỏ UI và gửi lại dữ liệu cũ
+## 12. Testing by modifying state, bypassing the UI, and resending stale data
 
-### 12.1. Thiết lập baseline có thể đối soát
+### 12.1. Establish a reconcilable baseline
 
-Chuẩn bị một order, quyền actor, quote/version và trạng thái workflow rõ ràng. Gửi request hợp lệ trước để biết dữ liệu, reservation và event mong đợi.
+Prepare a clear order, actor permissions, quote/version, and workflow state. Send a valid request first to know the expected data, reservations, and events.
 
-Sau đó thay trạng thái client hoặc request mà không thay bằng chứng server tương ứng. Mục tiêu là chứng minh backend tự giữ invariant, kể cả khi frontend cung cấp kết luận sai.
+Then mutate client state or the request without changing the corresponding server evidence. The goal is to prove the backend holds invariants on its own, even when the frontend supplies false conclusions.
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Outcome to guarantee |
 | --- | --- |
-| Đổi `canApprove`, `isAdmin` hoặc role trong state/storage | Không tăng quyền backend |
-| Bỏ `disabled`, sửa hidden/readonly field | Không ghi field hoặc action ngoài thẩm quyền |
-| Mở route cuối hoặc giả `workflowStep` | Không bỏ qua precondition ở server |
-| Gửi `approvalCompleted = true` khi chưa có quyết định | Không được coi là đã duyệt |
-| Sửa total, currency hoặc unit price trên browser | Không thay nguồn giá có thẩm quyền |
-| Sửa tenant selector hoặc resource ID | Membership và quyền object vẫn được kiểm tra |
-| Dùng draft/storage của user hoặc tenant trước | Không merge dữ liệu ngoài quyền vào phiên hiện tại |
-| Chỉ decode token, thay payload hoặc dùng token sai mục đích | Verify/profile/context chặn bằng chứng không hợp lệ |
-| Cookie tự khai role hoặc claim chưa được kiểm chứng | Không được dùng làm authorization |
-| Quote đúng integrity nhưng của order/actor/tenant khác | Bị binding/authorization chặn |
-| Quote đúng chữ ký nhưng hết hạn, bị dùng hoặc object đã hủy | Không tạo tác dụng mới |
-| Đổi quantity sau lúc lấy quote hoặc duyệt | Không sử dụng quyết định cho nội dung khác |
-| Sửa đồng hồ máy/countdown | Không gia hạn deadline server |
-| Quyền bị thu hồi sau khi mở trang | Lần thực thi tuân policy quyền hiện tại/độ mới đã cam kết |
-| Hai tab có version khác nhau | Không ghi đè hoặc xác nhận nội dung lỗi thời |
-| Gửi request trực tiếp không tải frontend | Cùng authorization và invariant được thực thi |
-| Frontend hiển thị thành công nhưng transaction rollback | State/receipt server vẫn phản ánh thất bại/chưa commit |
-| Mất response sau commit rồi retry cùng key | Không xác nhận, giữ tồn hoặc phát event thêm lần nữa |
-| Dùng key mới để replay cùng quote/order | State/one-time use và constraint vẫn ngăn tác dụng lặp |
-| Offline sync có field server-only | Không mass assignment vào entity |
-| Lỗi kiểm chứng token hoặc nguồn quyền không đủ bằng chứng | Không fallback sang cờ/quyền từ browser |
-| Cookie có các thuộc tính bảo vệ nhưng payload nghiệp vụ sai | Backend vẫn từ chối theo quyền/giá trị/workflow |
+| Change `canApprove`, `isAdmin`, or role in state/storage | No backend privilege escalation |
+| Remove `disabled`, edit hidden/readonly fields | No unauthorized field writes or actions |
+| Open final route directly or fake `workflowStep` | Server preconditions are not bypassed |
+| Send `approvalCompleted = true` without a decision | Not treated as approved |
+| Edit total, currency, or unit price in browser | Authoritative price source is not replaced |
+| Edit tenant selector or resource ID | Membership and object permissions are still checked |
+| Use draft/storage from a previous user or tenant | Out-of-scope data is not merged into current session |
+| Decode token only, alter payload, or use wrong token type | Profile/context verification blocks invalid evidence |
+| Cookie self-declaring role or unverified claim | Not used as authorization |
+| Integrity-valid quote belonging to another order/actor/tenant | Blocked by binding/authorization |
+| Validly signed quote that is expired, used, or on canceled object | Creates no new side effects |
+| Change quantity after obtaining quote or approval | Decision is not applied to different content |
+| Alter device clock/countdown | Does not extend server deadline |
+| Permission revoked after page opened | Execution obeys current permission/freshness policy |
+| Two tabs with different versions | Does not overwrite or confirm stale content |
+| Send request directly without loading frontend | Same authorization and invariants enforced |
+| Frontend displays success while transaction rolls back | Server state/receipt still reflects failure/uncommitted state |
+| Response lost after commit then retried with same key | Does not confirm, reserve stock, or emit events again |
+| Use a new key to replay the same quote/order | State/one-time use and constraints still prevent duplicate effects |
+| Offline sync containing server-only fields | No mass assignment onto entity |
+| Token verification failure or insufficient permission evidence | Does not fall back to browser flags/permissions |
+| Cookie has protective attributes but invalid business payload | Backend still rejects based on permissions/values/workflow |
 
-### 12.2. Kiểm tra dữ liệu và tác dụng, không chỉ giao diện
+### 12.2. Verify data and side effects, not just the UI
 
-Với request bị chặn, đối soát tenant/owner/state/version, quyết định phê duyệt, tổng tiền, reservation, idempotency và outbox. Không được có thay đổi nghiệp vụ trái phép dù UI có hiển thị lỗi sau đó.
+For blocked requests, reconcile tenant/owner/state/version, approval decisions, totals, reservations, idempotency, and outbox. There must be no unauthorized business mutations even if the UI displays an error afterward.
 
-Với request thành công, actor, thời gian và dữ liệu có thẩm quyền phải đến từ nguồn đúng. Không ghi audit như thể giá trị client khai là sự thật server đã xác minh nếu chưa có bằng chứng.
+For successful requests, actor, time, and authoritative data must come from the proper sources. Do not log client-declared values in audit records as if they were server-verified truth without evidence.
 
-Đối với concurrency, dùng transaction thật hoặc môi trường tích hợp phù hợp để tạo tranh chấp giữa thay nội dung, hết hạn, thu hồi quyền và xác nhận. Một test chỉ sửa localStorage rồi quan sát nút ẩn/hiện không chứng minh backend an toàn.
+For concurrency, use real transactions or an appropriate integration environment to create contention among content changes, expiration, permission revocation, and confirmation. A test that merely edits `localStorage` and observes a button hiding/showing does not prove the backend is safe.
 
-### 12.3. Log đủ để điều tra mà không sao chép bí mật
+### 12.3. Log enough for investigation without copying secrets
 
-Audit có thể lưu action, actor/tenant đã xác minh, object/version, quote reference, reason code, policy version và command/correlation ID. Nếu cần giữ timestamp client, đặt tên cho biết đó là dữ liệu quan sát chưa có thẩm quyền.
+Audit logs can record the action, verified actor/tenant, object/version, quote reference, reason code, policy version, and command/correlation ID. If client timestamps need to be kept, name them to indicate they are unverified observed data.
 
-Không log access token, session ID, toàn payload hoặc local storage dump chỉ để chứng minh state client bị sửa. Giới hạn kích thước và quyền đọc dữ liệu điều tra.
+Do not log access tokens, session IDs, full payloads, or `localStorage` dumps just to prove client state was tampered with. Limit size and read permissions for investigation data.
 
-Các khung Java và ma trận trong bài mang tính thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+The Java skeletons and matrices in this lesson are design illustrations; they have not been run as a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một SPA giữ role, tenant hiện tại, order total, approval flag và quote trong localStorage. Frontend chỉ bật nút xác nhận khi `approvalCompleted = true`. Sau khi mở trang, user bị thu hồi role, một tab khác sửa quantity và quote cũng hết hạn. User gửi lại request cũ bằng công cụ khác với total nhỏ hơn.
+An SPA stores role, current tenant, order total, approval flag, and quote in `localStorage`. The frontend only enables the confirm button when `approvalCompleted = true`. After opening the page, the user's role is revoked, another tab edits the quantity, and the quote also expires. The user resends the old request using another tool with a smaller total.
 
-Hãy thiết kế:
+Design:
 
-1. Những field nào chỉ là dữ liệu hiển thị/ý định và những dữ kiện nào cần bằng chứng hoặc nguồn server?
-2. Public command xác nhận nên nhận những input tối thiểu nào và actor/tenant được lấy ở đâu?
-3. State, content version, quote, deadline và quyền được kiểm tra ở điểm nào trước tác dụng cuối?
-4. Chữ ký quote bảo vệ điều gì và không tự bảo vệ điều gì trong tình huống này?
-5. Cách xử lý tab cũ, conflict và mất response nào giữ được nội dung người dùng đã đồng ý mà không thực thi lặp?
-6. Cookie, CORS, CSRF protection và frontend validation giúp ở lớp nào, còn invariant nào backend vẫn phải tự giữ?
-7. Những bản ghi và phép kiểm thử nào chứng minh server không tin cờ hoặc số tiền do browser tự kết luận?
+1. Which fields are merely display/intent data and which facts require server evidence or sources?
+2. What minimal inputs should the public confirm command accept, and where are actor/tenant obtained?
+3. At what point before final side effects are state, content version, quote, deadline, and permissions checked?
+4. What does the quote signature protect and what does it not protect on its own in this scenario?
+5. What handling of stale tabs, conflicts, and lost responses preserves the content the user agreed to without duplicate execution?
+6. At what layers do cookies, CORS, CSRF protection, and frontend validation help, and which invariants must the backend still uphold itself?
+7. What records and tests prove the server does not trust flags or amounts concluded by the browser?
 
-Không tin browser state là giữ ranh giới giữa ý định của client và thẩm quyền quyết định của server. Dữ liệu có thể được nhận, lưu tạm hoặc mang bằng chứng được bảo vệ, nhưng chỉ được dùng tạo tác dụng nghiệp vụ sau khi nguồn, phạm vi, hiệu lực và invariant liên quan đã được kiểm chứng.
+Not trusting browser state means maintaining the boundary between client intent and server decision authority. Data may be received, temporarily stored, or carry protected evidence, but may only create business side effects after its source, scope, validity, and relevant invariants have been verified.

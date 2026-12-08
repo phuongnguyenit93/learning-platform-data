@@ -1,35 +1,35 @@
-# CRUD, optimistic concurrency và xử lý ElasticsearchException
+# CRUD, Optimistic Concurrency, and Handling ElasticsearchException
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, ứng dụng Java thường cần tạo, đọc, cập nhật và xóa document trong Elasticsearch. Những thao tác này có vẻ đơn giản, nhưng khi nhiều request cùng sửa một document, khi ứng dụng gửi lại request sau timeout hoặc khi cluster trả lỗi, dữ liệu có thể bị ghi đè, cập nhật trùng hoặc mất thay đổi của người dùng khác.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Java applications frequently need to create, read, update, and delete documents in Elasticsearch. These operations appear straightforward, yet when multiple requests modify the same document concurrently, when an application retries after a timeout, or when the cluster returns an error, data can be overwritten, duplicated, or lose another user's changes.
 
-Elasticsearch cung cấp Java API Client chính thức trong package `co.elastic.clients.elasticsearch`. Client có API kiểu hóa cho request/response, hỗ trợ ánh xạ JSON sang lớp Java và cung cấp cả API đồng bộ lẫn bất đồng bộ. Bài học tập trung vào CRUD, optimistic concurrency control (OCC) bằng `seq_no`/`primary_term` và cách phân loại ngoại lệ.
+Elasticsearch provides the official Java API Client in the `co.elastic.clients.elasticsearch` package. The client offers typed APIs for requests/responses, supports JSON mapping to Java classes, and provides both synchronous and asynchronous APIs. This lesson focuses on CRUD, optimistic concurrency control (OCC) using `seq_no`/`primary_term`, and exception classification.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Cấu hình Elasticsearch Java API Client và quản lý vòng đời kết nối.
-2. Ánh xạ document giữa Java record/class và JSON trong Elasticsearch.
-3. Phân biệt `index`, `create`, `get`, `update` và `delete`.
-4. Đọc response của CRUD, bao gồm `result`, `_version`, `_seq_no`, `_primary_term` và shard statistics.
-5. Thực hiện cập nhật có điều kiện bằng `if_seq_no` và `if_primary_term`.
-6. Nhận diện version conflict HTTP 409 và xử lý theo nghiệp vụ.
-7. Phân biệt `ElasticsearchException`, `TransportException` và lỗi I/O/serialization.
-8. Thiết kế retry có giới hạn, có backoff và an toàn với tính idempotent của thao tác.
-9. Kiểm tra lỗi từng item trong Bulk API.
-10. Xây dựng repository/service Java có thể kiểm thử và vận hành ổn định.
+1. Configure the Elasticsearch Java API Client and manage connection lifecycles.
+2. Map documents between Java records/classes and JSON in Elasticsearch.
+3. Distinguish `index`, `create`, `get`, `update`, and `delete`.
+4. Read CRUD responses, including `result`, `_version`, `_seq_no`, `_primary_term`, and shard statistics.
+5. Perform conditional updates using `if_seq_no` and `if_primary_term`.
+6. Identify HTTP 409 version conflicts and handle them per business rules.
+7. Distinguish `ElasticsearchException`, `TransportException`, and I/O/serialization errors.
+8. Design bounded retries with backoff that respect operation idempotency.
+9. Inspect per-item errors in the Bulk API.
+10. Build testable and production-stable Java repositories/services.
 
-## 2. Java API Client trong kiến trúc ứng dụng
+## 2. Java API Client in Application Architecture
 
-### 2.1. Ba thành phần chính
+### 2.1. Three main components
 
-Java API Client gồm ba phần:
+The Java API Client consists of three parts:
 
-- **API client**: các lớp như `ElasticsearchClient` cung cấp phương thức typed cho API của Elasticsearch.
-- **JSON mapper**: chuyển đổi object Java sang JSON và ngược lại. Cấu hình mặc định hiện dùng Jackson 2.
-- **Transport**: thực hiện HTTP, quản lý kết nối và truyền request/response. Java API Client 9.x dùng REST 5 client làm transport mặc định.
+- **API client**: classes such as `ElasticsearchClient` providing typed methods for Elasticsearch APIs.
+- **JSON mapper**: converts Java objects to JSON and back. Default configurations currently use Jackson 2.
+- **Transport**: handles HTTP, manages connections, and transmits requests/responses. Java API Client 9.x uses the REST 5 client as its default transport.
 
-Luồng gọi điển hình:
+Typical call flow:
 
 ```mermaid
 flowchart LR
@@ -46,21 +46,21 @@ flowchart LR
     B --> A
 ```
 
-Ứng dụng làm việc với các kiểu Java và builder của client; transport đảm nhiệm giao tiếp HTTP. Điều này giúp code không phải tự ghép URL, serialize JSON hoặc parse response thủ công.
+The application works with Java types and client builders; the transport handles HTTP communication. This spares application code from manually constructing URLs, serializing JSON, or parsing responses.
 
-### 2.2. Chọn đúng client và phiên bản
+### 2.2. Choosing the right client and version
 
-Java API Client là client chính thức hiện hành cho ứng dụng Java. Không nhầm nó với:
+The Java API Client is the current official client for Java applications. Do not confuse it with:
 
-- **Transport Client** cũ: đã bị loại bỏ khỏi các phiên bản Elasticsearch hiện đại.
-- **Java High Level REST Client**: client đời trước, đã deprecated trong nhánh 7.x và không phải lựa chọn cho code mới.
-- **Elasticsearch server internal Java API**: các lớp nội bộ của server không phải API để ứng dụng bên ngoài phụ thuộc.
+- The old **Transport Client**: removed from modern Elasticsearch versions.
+- The **Java High Level REST Client**: previous-generation client, deprecated in 7.x and not an option for new code.
+- **Elasticsearch server internal Java APIs**: internal server classes that external applications must not depend on.
 
-Tại thời điểm tài liệu được cập nhật, trang cài đặt chính thức minh họa Java API Client `9.5.0` và yêu cầu Java 17 trở lên. Hãy chọn client theo major version tương thích với cluster; client 9.x dùng với server 9.x, client 8.x dùng theo nhánh server 8.x còn được hỗ trợ. Client forward-compatible trong cùng major theo chính sách Elastic, nhưng tính năng mới của server chỉ được client hiểu khi phiên bản client có API tương ứng.
+At the time of writing, the official installation page illustrates Java API Client `9.5.0` and requires Java 17 or higher. Choose a client matching the major version compatible with your cluster; 9.x clients are for 9.x servers, and 8.x clients follow the supported 8.x server branch. Clients are forward-compatible within the same major version per Elastic policy, but new server features are only understood when the client version includes the corresponding APIs.
 
-### 2.3. Cài dependency
+### 2.3. Installing the dependency
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -70,7 +70,7 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -78,13 +78,13 @@ dependencies {
 }
 ```
 
-Nếu cluster đang chạy nhánh 8.x, thay dependency bằng phiên bản Java API Client tương ứng với nhánh 8.x được hỗ trợ. Không ép ứng dụng dùng client 9.x chỉ vì đó là ví dụ mới nhất.
+If the cluster is running 8.x, replace the dependency with the corresponding supported 8.x Java API Client version. Do not force an application to use the 9.x client just because it is the latest example.
 
-## 3. Kết nối và quản lý vòng đời client
+## 3. Connecting and Managing Client Lifecycle
 
-### 3.1. Kết nối bằng API key
+### 3.1. Connecting with an API key
 
-Với Elastic Cloud hoặc endpoint đã cấp API key:
+For Elastic Cloud or endpoints with an issued API key:
 
 ```java
 String endpoint = System.getenv("ES_URL");
@@ -101,18 +101,18 @@ ElasticsearchClient client = ElasticsearchClient.of(builder -> builder
 );
 ```
 
-`ES_URL` là endpoint HTTPS của deployment; `ES_API_KEY` lấy từ secret manager hoặc biến môi trường. Không hard-code API key, password hoặc certificate private key trong source code, file cấu hình commit vào Git hay log.
+`ES_URL` is the HTTPS endpoint of the deployment; `ES_API_KEY` is fetched from a secret manager or environment variable. Do not hardcode API keys, passwords, or certificate private keys in source code, config files committed to Git, or logs.
 
-### 3.2. Kết nối self-managed bằng CA fingerprint
+### 3.2. Connecting to self-managed clusters with a CA fingerprint
 
-Với cluster self-managed đã bật security, cần xác thực và kiểm tra certificate TLS. Có thể tạo `SSLContext` từ fingerprint của HTTP CA:
+With security enabled on a self-managed cluster, authentication and TLS certificate verification are required. You can create an `SSLContext` from the HTTP CA fingerprint:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.transport.TransportUtils;
 import javax.net.ssl.SSLContext;
 
-String endpoint = System.getenv("ES_URL"); // ví dụ https://localhost:9200
+String endpoint = System.getenv("ES_URL"); // e.g. https://localhost:9200
 String username = System.getenv("ES_USERNAME");
 String password = System.getenv("ES_PASSWORD");
 String fingerprint = System.getenv("ES_CA_FINGERPRINT");
@@ -127,27 +127,27 @@ ElasticsearchClient client = ElasticsearchClient.of(builder -> builder
 );
 ```
 
-Có thể dùng `TransportUtils.sslContextFromHttpCaCrt(...)` nếu ứng dụng có file `http_ca.crt`. Không dùng `insecureSSLContext()` trong production vì nó chấp nhận certificate không đáng tin cậy và tạo nguy cơ man-in-the-middle.
+You can use `TransportUtils.sslContextFromHttpCaCrt(...)` if the application has the `http_ca.crt` file. Do not use `insecureSSLContext()` in production because it accepts untrusted certificates and introduces man-in-the-middle risk.
 
-### 3.3. Đóng client đúng lúc
+### 3.3. Closing the client properly
 
-Client giữ transport và connection pool. Không tạo một client mới cho mỗi request hoặc mỗi lần gọi repository. Trong ứng dụng server, tạo client một lần ở application lifecycle, chia sẻ cho các service/repository và đóng khi ứng dụng shutdown. Trong chương trình nhỏ hoặc lab, có thể dùng try-with-resources:
+The client holds the transport and connection pool. Do not create a new client for every request or repository call. In server applications, create the client once in the application lifecycle, share it across services/repositories, and close it when the application shuts down. In small programs or labs, you can use try-with-resources:
 
 ```java
 try (ElasticsearchClient client = ElasticsearchClient.of(builder -> builder
         .host(endpoint)
         .apiKey(apiKey))) {
-    // Thực hiện các thao tác CRUD.
+    // Perform CRUD operations.
 }
 ```
 
-Đóng client sẽ đóng transport và các kết nối mạng bên dưới. Nếu dùng dependency injection, đăng ký client như một bean có lifecycle rõ ràng và cấu hình destroy/close khi context dừng.
+Closing the client closes the transport and underlying network connections. If using dependency injection, register the client as a bean with an explicit lifecycle and configure destroy/close when the context stops.
 
-## 4. Mô hình document và mapping
+## 4. Document Models and Mappings
 
-### 4.1. Java record đại diện document
+### 4.1. Java records representing documents
 
-Ví dụ một sản phẩm:
+Example product:
 
 ```java
 public record Product(
@@ -160,13 +160,13 @@ public record Product(
 public record ProductStatusPatch(String status) {}
 ```
 
-`Product` là document đầy đủ; `ProductStatusPatch` là phần dữ liệu nhỏ dùng khi update. Java API Client dùng JSON mapper để serialize/deserialize các object này. Record phù hợp với Java 17+, nhưng lớp Java phải tương thích với mapping và tên field thực tế trong index.
+`Product` is the full document; `ProductStatusPatch` is a partial payload used during updates. The Java API Client uses the JSON mapper to serialize/deserialize these objects. Records fit Java 17+, but Java classes must match the actual mappings and field names in the index.
 
-Đặt mỗi public record trong file Java cùng tên, hoặc khai báo chúng như nested record trong một class nếu muốn gom ví dụ vào một file.
+Place each public record in a Java file of the same name, or declare them as nested records inside a class if grouping examples into one file.
 
-### 4.2. Mapping phải khớp kiểu dữ liệu
+### 4.2. Mappings must match data types
 
-Ví dụ mapping cho index `products`:
+Example mapping for the `products` index:
 
 ```http
 PUT /products
@@ -196,19 +196,19 @@ PUT /products
 }
 ```
 
-Mapping cần được tạo trước khi index dữ liệu production, thường qua index template hoặc migration. Dynamic mapping tiện cho lab, nhưng có thể suy luận kiểu field sai nếu document đầu tiên gửi giá trị không đúng định dạng. Nếu Java record đổi tên field hoặc kiểu dữ liệu, hãy đánh giá migration/mapping tương ứng.
+Mappings should be created before indexing production data, typically via index templates or migrations. Dynamic mapping is convenient for labs, but it can infer wrong field types if the first document sends improperly formatted values. If a Java record renames fields or changes types, evaluate corresponding mapping/data migrations.
 
-### 4.3. ID và routing
+### 4.3. IDs and routing
 
-Document ID có thể do ứng dụng cung cấp, ví dụ SKU, hoặc để Elasticsearch tự sinh. ID xác định document trong index; nếu cùng ID được index lại, thao tác index mặc định thay thế nội dung document.
+Document IDs can be supplied by the application, such as an SKU, or generated by Elasticsearch. The ID identifies a document within an index; if the same ID is indexed again, the default `index` operation replaces the document content.
 
-Nếu mapping dùng custom routing, mọi thao tác đọc, update và delete phải truyền cùng routing value đã dùng khi ghi. Thiếu routing có thể khiến GET không tìm thấy document hoặc DELETE/UPDATE báo lỗi nếu `_routing` được đặt `required`.
+If the mapping uses custom routing, every read, update, and delete operation must pass the same routing value used when writing. Missing routing can cause `GET` not to find the document or `DELETE`/`UPDATE` to fail if `_routing` is set to `required`.
 
-## 5. CRUD bằng ElasticsearchClient
+## 5. CRUD with ElasticsearchClient
 
-### 5.1. Tạo index
+### 5.1. Creating an index
 
-Trong lab, có thể tạo index bằng client:
+In a lab, you can create an index via the client:
 
 ```java
 client.indices().create(create -> create
@@ -216,11 +216,11 @@ client.indices().create(create -> create
 );
 ```
 
-Trong môi trường thực tế, tạo index qua template/migration với mapping và settings đã được duyệt. Lệnh tạo index sẽ lỗi nếu index cùng tên đã tồn tại; không bắt lỗi rồi bỏ qua mà không xác nhận mapping hiện hữu có đúng không.
+In real environments, create indices via templates/migrations with approved mappings and settings. The create command fails if an index with the same name already exists; do not catch and ignore the error without verifying that the existing mapping is correct.
 
-### 5.2. Create: chỉ tạo nếu ID chưa tồn tại
+### 5.2. Create: create only if ID does not exist
 
-`opType(OpType.Create)` bảo đảm thao tác chỉ thành công nếu document ID chưa có:
+`opType(OpType.Create)` guarantees the operation succeeds only if the document ID does not yet exist:
 
 ```java
 import co.elastic.clients.elasticsearch._types.OpType;
@@ -246,11 +246,11 @@ System.out.println("seq_no = " + response.seqNo());
 System.out.println("primary_term = " + response.primaryTerm());
 ```
 
-Nếu ID đã tồn tại, server trả version conflict `409`. Đây là hành vi đúng của create-only, không phải lỗi cần retry vô điều kiện. Có thể dùng ID ổn định để chống tạo trùng khi ứng dụng gửi lại một event; khi nhận conflict sau timeout, đọc document hiện có để xác minh request trước có thể đã thành công hay không.
+If the ID already exists, the server returns a `409` version conflict. This is expected behavior for create-only, not an error to retry unconditionally. You can use deterministic IDs to prevent duplicates when an application resends an event; when receiving a conflict after a timeout, read the existing document to verify whether the previous request already succeeded.
 
-### 5.3. Index: tạo mới hoặc thay toàn bộ document
+### 5.3. Index: create or replace the entire document
 
-Nếu bỏ `opType(Create)`, thao tác index mặc định tạo document nếu chưa có hoặc thay toàn bộ `_source` của document cùng ID:
+If `opType(Create)` is omitted, the `index` operation defaults to creating the document if absent or replacing the entire `_source` of a document with the same ID:
 
 ```java
 IndexResponse response = client.index(index -> index
@@ -263,9 +263,9 @@ System.out.println("version = " + response.version());
 System.out.println("result = " + response.result());
 ```
 
-Không dùng index để gửi một object chỉ chứa vài field với ý định patch. Những field không có trong object có thể biến mất khỏi document vì index thay toàn bộ source.
+Do not use `index` to send an object containing only a few fields intending to patch. Fields omitted from that object will disappear from the document because `index` replaces the entire source.
 
-### 5.4. Get: đọc document theo ID
+### 5.4. Get: read a document by ID
 
 ```java
 import co.elastic.clients.elasticsearch.core.GetResponse;
@@ -286,11 +286,11 @@ if (response.found()) {
 }
 ```
 
-GET theo ID là realtime theo mặc định và không phụ thuộc chu kỳ refresh như Search API. Vì vậy document vừa index có thể đọc bằng GET ngay cả khi chưa xuất hiện trong kết quả search. Khi `found()` là false, đó là document không tồn tại trong index đích; index không tồn tại hoặc request không được phép vẫn có thể trả exception.
+`GET` by ID is real-time by default and does not depend on the refresh cycle like the Search API. Therefore, a newly indexed document can be read with `GET` even before it appears in search results. When `found()` is `false`, the document does not exist in the target index; a missing index or unauthorized request still throws an exception.
 
-### 5.5. Update: cập nhật một phần document
+### 5.5. Update: partially update a document
 
-Update API nhận partial document qua `doc(...)`, hoặc script. Ví dụ chỉ đổi trạng thái:
+The Update API accepts a partial document via `doc(...)` or a script. For example, changing only the status:
 
 ```java
 import co.elastic.clients.elasticsearch.core.UpdateResponse;
@@ -306,18 +306,18 @@ System.out.println("result = " + response.result());
 System.out.println("version = " + response.version());
 ```
 
-Update API yêu cầu `_source` được bật. Elasticsearch đọc document trên shard, áp dụng partial document/script rồi index lại kết quả. Việc này giảm round-trip giữa ứng dụng và server, nhưng document vẫn phải được ghi lại trong Lucene.
+The Update API requires `_source` to be enabled. Elasticsearch reads the document on the shard, applies the partial document or script, and reindexes the result. This avoids a round-trip between the application and server, though the document still gets rewritten in Lucene.
 
-Một số kết quả thường gặp:
+Common results:
 
-- `updated`: source đã thay đổi.
-- `noop`: không có thay đổi cần ghi, nếu `detect_noop` được bật.
-- `created`: document mới được tạo thông qua upsert.
-- `not_found`: script/update operation không tìm thấy document theo cách được cấu hình.
+- `updated`: source changed.
+- `noop`: no changes needed to be written, if `detect_noop` is enabled.
+- `created`: a new document was created via upsert.
+- `not_found`: the script/update operation did not find the document as configured.
 
 ### 5.6. Upsert
 
-Khi muốn tạo document nếu chưa tồn tại và patch nếu đã có, có thể dùng `docAsUpsert(true)`:
+When you want to create the document if it does not exist and patch it if it does, use `docAsUpsert(true)`:
 
 ```java
 Product newProduct = new Product(
@@ -336,7 +336,7 @@ UpdateResponse<Product> response = client.update(update -> update
 );
 ```
 
-`docAsUpsert` dùng nội dung `doc` làm document khi ID chưa tồn tại. Nếu ID đã tồn tại, `doc` được merge vào source hiện tại. Không nhầm upsert với create-only: upsert cho phép update document đã có.
+`docAsUpsert` uses the `doc` content as the full document when the ID does not yet exist. If the ID exists, `doc` is merged into the current source. Do not confuse upsert with create-only: upsert allows updating existing documents.
 
 ### 5.7. Delete
 
@@ -351,40 +351,40 @@ DeleteResponse response = client.delete(delete -> delete
 System.out.println("result = " + response.result());
 ```
 
-Delete document không đồng nghĩa xóa index. Xóa document không tồn tại thường trả kết quả `not_found`; xóa index không tồn tại là một lỗi khác. Không gửi Delete API trực tiếp đến data stream: cần xác định backing index chứa document nếu phải xóa một document trong data stream.
+Deleting a document does not mean deleting an index. Deleting a non-existent document normally returns `not_found`; deleting from a non-existent index is a different error. Do not send the Delete API directly to a data stream: locate the backing index containing the document if you must delete a document inside a data stream.
 
-### 5.8. Refresh và khả năng nhìn thấy dữ liệu
+### 5.8. Refresh and data visibility
 
-Write API mặc định không ép refresh ngay sau từng thao tác. GET theo ID là realtime, nhưng Search chỉ nhìn thấy document sau refresh. Có ba lựa chọn phổ biến:
+Write APIs do not force a refresh after each operation by default. `GET` by ID is real-time, whereas Search sees documents only after a refresh. There are three common options:
 
-| Refresh option | Hành vi | Khi dùng |
+| Refresh option | Behavior | When to use |
 | --- | --- | --- |
-| `false` (mặc định) | Không yêu cầu refresh | Throughput cao; chấp nhận độ trễ search bình thường. |
-| `wait_for` | Chờ refresh kế tiếp làm thay đổi nhìn thấy được qua search | Request cần xác nhận document có thể được search ngay sau write. |
-| `true` | Buộc refresh shard liên quan | Chỉ dùng khi thật sự cần; có thể ảnh hưởng hiệu năng. |
+| `false` (default) | Does not request a refresh | High throughput; normal search visibility delay is acceptable. |
+| `wait_for` | Waits for the next refresh to make changes visible to search | Requests needing confirmation that the document is immediately searchable after writing. |
+| `true` | Forces a refresh of the affected shards | Use only when truly necessary; can impact performance. |
 
-Tránh đặt refresh ngay lập tức cho mọi write trong luồng ingestion. Nếu ứng dụng cần đọc lại ngay, cân nhắc GET theo ID thay vì buộc refresh toàn bộ shard.
+Avoid setting immediate refresh on every write in an ingestion pipeline. If an application needs to read back immediately, consider `GET` by ID instead of forcing a refresh on entire shards.
 
-## 6. Optimistic concurrency control
+## 6. Optimistic Concurrency Control
 
-### 6.1. Vấn đề lost update
+### 6.1. The lost update problem
 
-Giả sử hai request cùng đọc một sản phẩm có giá 100:
+Suppose two requests concurrently read a product priced at 100:
 
-1. Request A đọc giá 100.
-2. Request B đọc giá 100.
-3. A đổi giá thành 120 và ghi thành công.
-4. B đổi trạng thái rồi gửi lại toàn bộ document cũ với giá 100.
+1. Request A reads price 100.
+2. Request B reads price 100.
+3. A changes the price to 120 and writes successfully.
+4. B changes the status and sends back the old full document with price 100.
 
-Nếu không có kiểm soát concurrency, B có thể ghi đè thay đổi giá của A. Đây là lost update.
+Without concurrency control, B overwrites A's price change. This is a lost update.
 
-Optimistic concurrency control cho phép ứng dụng ghi chỉ khi document chưa bị thay đổi kể từ lần đọc mà ứng dụng đang dựa vào. Elasticsearch không khóa document trong suốt thời gian ứng dụng xử lý; thay vào đó nó kiểm tra token phiên bản tại thời điểm write.
+Optimistic concurrency control allows an application to write only if the document has not changed since the read the application is basing its update on. Elasticsearch does not lock the document while the application processes; instead, it checks a version token at write time.
 
-### 6.2. Sequence number và primary term
+### 6.2. Sequence number and primary term
 
-Mỗi thao tác thay đổi document được primary shard gán sequence number. `seq_no` tăng theo lịch sử operation của shard. `primary_term` thay đổi khi primary shard được bầu lại, giúp phân biệt lịch sử primary trước và sau failover.
+Every document-modifying operation is assigned a sequence number by the primary shard. `seq_no` increases with the shard's operation history. `primary_term` increments whenever a primary shard is re-elected, distinguishing primary history before and after failover.
 
-Cặp `(seq_no, primary_term)` xác định lần thay đổi cuối cùng của document. GET response trả hai giá trị này. Khi gửi index/update/delete, ứng dụng có thể truyền lại cặp đó bằng `if_seq_no` và `if_primary_term`. Server chỉ thực hiện write nếu cặp hiện tại vẫn khớp.
+The pair `(seq_no, primary_term)` uniquely identifies the last modification of a document. The `GET` response returns both values. When sending index/update/delete, the application can pass that pair back via `if_seq_no` and `if_primary_term`. The server executes the write only if the current pair still matches.
 
 ```mermaid
 sequenceDiagram
@@ -403,11 +403,11 @@ sequenceDiagram
     ES-->>B: 200 updated (seq=12, term=3)
 ```
 
-OCC dựa trên sequence numbers. Nếu index đã tắt sequence numbers bằng setting `index.disable_sequence_numbers`, `if_seq_no` và `if_primary_term` sẽ bị từ chối.
+OCC relies on sequence numbers. If an index has disabled sequence numbers via `index.disable_sequence_numbers`, `if_seq_no` and `if_primary_term` will be rejected.
 
-### 6.3. Đọc token và cập nhật có điều kiện
+### 6.3. Reading tokens and conditional updates
 
-Ví dụ service đọc document, giữ token rồi update:
+Example of a service reading a document, retaining the token, and updating:
 
 ```java
 GetResponse<Product> current = client.get(get -> get
@@ -430,14 +430,14 @@ UpdateResponse<Product> updated = client.update(update -> update
 );
 ```
 
-Nếu một client khác thay document sau GET nhưng trước UPDATE, request này thất bại với HTTP 409. Ứng dụng không ghi đè thay đổi của client kia.
+If another client modifies the document after `GET` and before `UPDATE`, this request fails with HTTP 409. The application avoids overwriting the other client's change.
 
-### 6.4. OCC cho index và delete
+### 6.4. OCC for index and delete
 
-OCC không chỉ dùng với Update API. Index full replacement và Delete API cũng hỗ trợ cặp token:
+OCC is not limited to the Update API. Full-replacement `index` and the Delete API also support the token pair:
 
 ```java
-// Chọn một trong hai thao tác cho mỗi luồng nghiệp vụ; không chạy cả hai với cùng token.
+// Choose one of the two operations per business flow; do not run both with the same token.
 IndexResponse replaced = client.index(index -> index
     .index("products")
     .id("bk-100")
@@ -454,60 +454,60 @@ DeleteResponse deleted = client.delete(delete -> delete
 );
 ```
 
-Chỉ dùng một trong hai thao tác trên trong một luồng xử lý cụ thể. Ví dụ code minh họa cách gắn token; nếu đã dùng token cho một write thành công thì token cũ không còn hợp lệ cho write kế tiếp.
+Use only one of these operations in a given processing flow. The code illustrates how to attach tokens; once a token is used for a successful write, the old token is no longer valid for subsequent writes.
 
-### 6.5. Xử lý version conflict đúng cách
+### 6.5. Handling version conflicts properly
 
-Khi server trả `409`, điều đó có nghĩa document đã thay đổi hoặc điều kiện version không còn đúng. Cách xử lý phụ thuộc nghiệp vụ:
+When the server returns `409`, the document has changed or the version condition no longer holds. How to handle it depends on business rules:
 
-1. Đọc lại document mới nhất.
-2. So sánh thay đổi mới với ý định của người dùng/request hiện tại.
-3. Merge các thay đổi không xung đột nếu có thể.
-4. Tính lại giá trị dẫn xuất từ trạng thái mới.
-5. Gửi write mới với `seq_no`/`primary_term` vừa đọc.
-6. Giới hạn số lần thử và trả conflict cho caller nếu vẫn không thể merge.
+1. Re-read the latest document.
+2. Compare the new changes against the current user/request intent.
+3. Merge non-conflicting changes if possible.
+4. Recompute derived values from the new state.
+5. Submit a new write with the newly read `seq_no`/`primary_term`.
+6. Limit the number of attempts and return a conflict to the caller if still unmergeable.
 
-Không lặp lại request cũ với cùng token. Nó sẽ tiếp tục conflict. Cũng không tự động đọc lại rồi ghi đè nếu nghiệp vụ yêu cầu người dùng xác nhận khi dữ liệu đã thay đổi.
+Do not resend the old request with the same token; it will keep conflicting. Likewise, do not automatically re-read and overwrite if business rules require user confirmation when data has changed.
 
-### 6.6. `retry_on_conflict` khác với OCC ở tầng ứng dụng
+### 6.6. How `retry_on_conflict` differs from application-layer OCC
 
-Update API có tùy chọn `retry_on_conflict`. Nó cho phép Elasticsearch thử lại phần update nội bộ nếu có xung đột giữa bước đọc document và bước ghi kết quả trong cùng update operation. Đây là cơ chế retry ở server.
+The Update API provides a `retry_on_conflict` option. It tells Elasticsearch to internally retry the update if a conflict occurs between reading the document and writing the result within the same update operation. This is a server-side retry mechanism.
 
-`retry_on_conflict` không giải quyết lost update trong ứng dụng khi client đã đọc một snapshot cũ, tính toán nghiệp vụ ở ngoài Elasticsearch rồi gửi update sau đó. Với trường hợp này, cần `if_seq_no` và `if_primary_term`, sau đó xử lý 409 bằng cách đọc lại và hòa giải thay đổi.
+`retry_on_conflict` does not solve lost updates in the application when a client read an old snapshot, ran business calculations outside Elasticsearch, and sent an update afterward. In that case, use `if_seq_no` and `if_primary_term`, then handle 409 by re-reading and reconciling changes.
 
-### 6.7. OCC và external versioning
+### 6.7. OCC vs. external versioning
 
-Hai cách này giải quyết hai bài toán khác nhau:
+These two approaches solve different problems:
 
-| Cơ chế | Token do ai cấp? | Use case |
+| Mechanism | Who issues the token? | Use case |
 | --- | --- | --- |
-| `if_seq_no` + `if_primary_term` | Elasticsearch | Chỉ ghi nếu document chưa thay đổi kể từ lần đọc gần nhất. |
-| External versioning | Hệ thống nguồn | Chấp nhận write theo version tăng dần do database/event source cấp. |
+| `if_seq_no` + `if_primary_term` | Elasticsearch | Write only if the document has not changed since the last read. |
+| External versioning | Source system | Accept writes according to monotonically increasing versions issued by a database/event source. |
 
-Nếu đồng bộ từ một hệ thống nguồn có version đơn điệu, external versioning có thể phù hợp. Không tự lấy timestamp ngẫu nhiên làm external version, và không trộn hai cơ chế nếu chưa xác định rõ nguồn chân lý.
+If syncing from a source system with monotonic versions, external versioning may fit. Do not use arbitrary timestamps as external versions, and do not mix both mechanisms without defining a single source of truth.
 
-## 7. Xử lý ElasticsearchException và lỗi transport
+## 7. Handling ElasticsearchException and Transport Errors
 
-### 7.1. Hai nhóm ngoại lệ chính
+### 7.1. Two primary exception groups
 
-Java API Client phân biệt:
+The Java API Client distinguishes:
 
-- `ElasticsearchException`: request đã đến Elasticsearch nhưng server từ chối hoặc không xử lý được. Exception chứa status code và error response do server trả về.
-- `TransportException`: request không hoàn tất được ở tầng transport, ví dụ không kết nối được node, timeout mạng hoặc lỗi HTTP transport. Nó là một `IOException` và có thể giữ cause/response của tầng HTTP bên dưới.
+- `ElasticsearchException`: the request reached Elasticsearch, but the server rejected or could not process it. The exception carries the status code and error response returned by the server.
+- `TransportException`: the request could not complete at the transport layer—for example, inability to connect to a node, network timeout, or HTTP transport error. It is an `IOException` and may hold the underlying HTTP cause/response.
 
-Các API đồng bộ thường khai báo `IOException` và `ElasticsearchException`. Vì `TransportException` kế thừa `IOException`, cần bắt nó trước `IOException` nếu muốn phân loại riêng.
+Synchronous APIs typically declare `IOException` and `ElasticsearchException`. Since `TransportException` extends `IOException`, catch it before `IOException` if you want to classify it separately.
 
-### 7.2. Đọc error response
+### 7.2. Reading the error response
 
-`ElasticsearchException` cung cấp:
+`ElasticsearchException` provides:
 
-- `status()`: HTTP status do Elasticsearch trả về.
-- `error().type()`: loại lỗi Elasticsearch.
-- `error().reason()`: mô tả nguyên nhân.
-- `endpointId()`: API endpoint gây lỗi.
-- `response()`: error response đầy đủ.
+- `status()`: HTTP status returned by Elasticsearch.
+- `error().type()`: Elasticsearch error type.
+- `error().reason()`: description of the cause.
+- `endpointId()`: API endpoint that failed.
+- `response()`: full error response.
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -528,16 +528,16 @@ try {
     System.err.println("reason = " + reason);
     throw e;
 } catch (IOException e) {
-    // TransportException cũng đi vào nhánh IOException này.
+    // TransportException also enters this IOException branch.
     throw new IllegalStateException("I/O failure calling Elasticsearch", e);
 }
 ```
 
-Trong code production, bắt `TransportException` trước `IOException` để ghi nhận riêng lỗi mạng/transport:
+In production code, catch `TransportException` before `IOException` to record network/transport errors separately:
 
 ```java
 try {
-    // Gọi Elasticsearch API.
+    // Call Elasticsearch API.
 } catch (ElasticsearchException e) {
     log.error(
         "Elasticsearch rejected request: endpoint={}, status={}, type={}, reason={}",
@@ -562,110 +562,110 @@ try {
 }
 ```
 
-Không log API key, password, request chứa PII hoặc toàn bộ `_source` khi lỗi. Nếu cần lưu request/response để điều tra, hãy lọc secret và dữ liệu cá nhân trước.
+Do not log API keys, passwords, requests containing PII, or full `_source` on errors. If storing requests/responses for investigation, redact secrets and personal data first.
 
-### 7.3. Phân loại status code thường gặp
+### 7.3. Classifying common status codes
 
-| Status | Nguyên nhân thường gặp | Hướng xử lý |
+| Status | Common cause | Resolution |
 | --- | --- | --- |
-| 400 | JSON/query/mapping sai, field type không tương thích hoặc request validation lỗi | Sửa request/data; không retry cùng payload. |
-| 401 | Thiếu hoặc sai authentication | Kiểm tra API key/token, expiration và credential source. |
-| 403 | Principal không có index/cluster privilege cần thiết | Cấp quyền tối thiểu đúng index và operation. |
-| 404 | Index/alias không tồn tại hoặc endpoint/resource không tìm thấy | Kiểm tra target; GET document không tồn tại thường trả `found=false`. |
-| 409 | Version conflict, create trùng ID hoặc trạng thái xung đột | Đọc lại/reconcile; không retry mù cùng token. |
-| 429 | Quá tải hoặc bị từ chối bởi giới hạn tài nguyên | Backoff, giảm concurrency/batch size và theo dõi cluster. |
-| 5xx | Lỗi server, timeout hoặc trạng thái cluster tạm thời | Ghi correlation context, kiểm tra cluster và retry có điều kiện. |
+| 400 | Malformed JSON/query/mapping, incompatible field type, or request validation error | Fix the request/data; do not retry the same payload. |
+| 401 | Missing or invalid authentication | Check API key/token, expiration, and credential source. |
+| 403 | Principal lacks required index/cluster privileges | Grant least-privilege access for the exact indices and operations. |
+| 404 | Index/alias does not exist or endpoint/resource not found | Check target; `GET` on a missing document typically returns `found=false`. |
+| 409 | Version conflict, duplicate ID on create, or conflicting state | Re-read/reconcile; do not blindly retry with the same token. |
+| 429 | Overloaded or rejected by resource limits | Backoff, reduce concurrency/batch size, and monitor the cluster. |
+| 5xx | Server error, timeout, or transient cluster state | Log correlation context, inspect cluster, and retry conditionally. |
 
-Status code chỉ là một phần của chẩn đoán. Cần đọc `error.type`, `reason`, `endpointId`, cause và log phía server khi cần.
+Status code is only part of diagnosis. Inspect `error.type`, `reason`, `endpointId`, `cause`, and server-side logs when needed.
 
-### 7.4. Phân biệt document không tồn tại với lỗi request
+### 7.4. Distinguishing non-existent documents from request errors
 
-Không phải mọi trường hợp “không tìm thấy” đều là exception:
+Not every "not found" case is an exception:
 
-- GET document có thể trả `found=false`.
-- DELETE document có thể trả `result=not_found`.
-- GET index/resource không tồn tại có thể trả `ElasticsearchException` với 404.
-- UPDATE document không tồn tại thường báo lỗi nếu không cấu hình upsert.
+- `GET` document can return `found=false`.
+- `DELETE` document can return `result=not_found`.
+- `GET` on a non-existent index/resource can throw `ElasticsearchException` with 404.
+- `UPDATE` on a non-existent document normally errors unless upsert is configured.
 
-Service nên chuyển từng kết quả thành hành vi nghiệp vụ rõ ràng, ví dụ trả `Optional.empty()`, `NotFoundException` của ứng dụng hoặc kết quả delete idempotent.
+Services should translate each outcome into clear business behavior—such as returning `Optional.empty()`, an application `NotFoundException`, or an idempotent delete result.
 
-### 7.5. Lỗi serialization/deserialization
+### 7.5. Serialization/deserialization errors
 
-Nếu Java object không serialize được hoặc response không ánh xạ được vào lớp Java, lỗi có thể phát sinh ở JSON mapper trước hoặc sau khi server xử lý request. Kiểm tra field type, constructor/record, custom serializer, unknown fields và cause của exception. Đây là lỗi mapping ở phía client; không mặc định coi nó là `ElasticsearchException` từ server.
+If a Java object fails to serialize or a response cannot be mapped into a Java class, the error can occur in the JSON mapper before or after the server processes the request. Check field types, constructors/records, custom serializers, unknown fields, and the exception cause. This is a client-side mapping error; do not assume it is a server `ElasticsearchException`.
 
-## 8. Retry, idempotency và xử lý lỗi từng phần
+## 8. Retries, Idempotency, and Partial Failure Handling
 
-### 8.1. Khi nào có thể retry?
+### 8.1. When is it safe to retry?
 
-Retry phù hợp với lỗi tạm thời như một số lỗi kết nối, timeout, 429 hoặc 5xx, nhưng phải xét thao tác có an toàn khi gửi lại hay không. Dùng exponential backoff có jitter, giới hạn số lần và tổng thời gian chờ.
+Retries fit transient failures such as certain connection errors, timeouts, 429, or 5xx, provided the operation is safe to resend. Use exponential backoff with jitter, bounded attempt counts, and a total wait cap.
 
-| Operation | Retry có điều kiện | Điều cần chú ý |
+| Operation | Conditional retry | What to watch out for |
 | --- | --- | --- |
-| GET | Thường an toàn | Có thể đọc trạng thái mới hơn ở lần retry. |
-| Create với ID ổn định | Có thể dùng để chống trùng | Nếu response lần đầu bị mất nhưng server đã tạo document, lần retry có thể nhận 409; cần GET để xác minh. |
-| Index full replacement với ID ổn định | Có thể lặp nếu payload giống hệt và không phụ thuộc state cũ | Có thể ghi đè thay đổi mới hơn; dùng OCC nếu dựa trên snapshot đã đọc. |
-| Update partial đặt giá trị cố định | Có thể idempotent tùy payload | Script tăng counter hoặc append array không tự động idempotent. |
-| Delete với ID cố định | Thường idempotent ở cấp nghiệp vụ | Cần cân nhắc OCC nếu không muốn xóa document đã thay đổi sau lần đọc. |
-| Update có OCC | Không retry cùng token | Đọc lại và tính lại thay đổi với token mới. |
+| `GET` | Usually safe | May read a newer state on retry. |
+| Create with stable ID | Can prevent duplicates | If the first response was lost after the server created the document, retry may return 409; `GET` to verify. |
+| Full-replacement `index` with stable ID | Repeatable if payload is identical and independent of old state | Could overwrite newer changes; use OCC if based on an earlier read snapshot. |
+| Partial update setting fixed values | May be idempotent depending on payload | Scripts incrementing counters or appending arrays are not automatically idempotent. |
+| Delete with fixed ID | Usually business-idempotent | Consider OCC if you must avoid deleting a document modified after reading. |
+| Update with OCC | Do not retry with same token | Re-read and recompute changes with the fresh token. |
 
-### 8.2. Không retry mù sau timeout
+### 8.2. Do not blindly retry after timeouts
 
-Timeout có thể xảy ra sau khi server đã ghi thành công nhưng trước khi client nhận response. Vì vậy ứng dụng không thể suy ra “server chưa thực hiện” chỉ từ việc client không nhận được kết quả.
+A timeout can occur after the server already wrote successfully but before the client received the response. Therefore, the application cannot infer "the server did not execute it" merely because the client received no result.
 
-Để xử lý:
+To handle this:
 
-- Dùng ID ổn định cho event/document khi có thể.
-- Với create-only, xử lý 409 sau retry bằng cách đọc document và xác minh nội dung/operation ID.
-- Với update có tác động cộng dồn, dùng event ID/idempotency key hoặc thiết kế script có điều kiện để tránh áp dụng hai lần.
-- Với update dựa trên dữ liệu đã đọc, dùng OCC.
-- Ghi operation ID/correlation ID để điều tra request đã được thực hiện hay chưa.
+- Use stable IDs for events/documents wherever possible.
+- For create-only, handle 409 after a retry by reading the document and verifying content/operation ID.
+- For cumulative updates, use an event ID/idempotency key or design conditional scripts to avoid double-application.
+- For updates based on read data, use OCC.
+- Log an operation ID/correlation ID to investigate whether the request executed.
 
-### 8.3. Retry của transport
+### 8.3. Transport-level retries
 
-Java API Client có cấu hình `RetryConfig` ở tầng transport. Cần cấu hình rõ exception/status nào được retry và backoff bao nhiêu lần. Không bật retry cho mọi lỗi và mọi request; retry mặc định của transport trong cấu hình `TransportOptions` hiện được tắt nếu không chỉ định.
+The Java API Client has `RetryConfig` at the transport layer. Explicitly configure which exceptions/statuses are retried and how many backoff attempts are allowed. Do not enable retries for all errors and all requests; transport retries in `TransportOptions` are currently disabled by default unless specified.
 
-Nếu transport retry một request, hãy chắc rằng request có thể lặp an toàn. Với create ID ngẫu nhiên, scripted increment hoặc thao tác có side effect, retry có thể tạo duplicate hoặc áp dụng thay đổi nhiều lần.
+If the transport retries a request, ensure the request is safe to repeat. With random IDs on create, scripted increments, or operations with side effects, retries can create duplicates or apply updates multiple times.
 
-### 8.4. Bulk API có thể trả lỗi từng item
+### 8.4. Bulk API can return per-item errors
 
-Bulk request có thể trả HTTP thành công nhưng một số item thất bại. Sau khi gọi Bulk API, kiểm tra `errors()` và từng item trong response; không chỉ kiểm tra việc method không ném exception.
+A bulk request can return an HTTP success while individual items fail. After calling the Bulk API, inspect `errors()` and every item in the response; do not check only that the method did not throw an exception.
 
-Những lỗi như mapping error, version conflict hoặc thiếu privilege có thể chỉ xuất hiện ở một số item. Retry chỉ các item thất bại có thể retry an toàn; giữ lại ID, action và nguyên nhân lỗi để không gửi lại toàn bộ batch một cách mù quáng.
+Errors like mapping errors, version conflicts, or missing privileges can appear on only a subset of items. Retry only failed items that are safe to retry; retain IDs, actions, and error causes so you do not blindly resend the entire batch.
 
-## 9. Quyền truy cập và các lưu ý vận hành
+## 9. Access Permissions and Operational Considerations
 
 ### 9.1. Index privileges
 
-Với security bật, thao tác CRUD cần privilege phù hợp trên index hoặc alias:
+With security enabled, CRUD operations require appropriate privileges on the index or alias:
 
-| Operation | Privilege thường cần |
+| Operation | Typical privilege required |
 | --- | --- |
-| Index/Create | `index` hoặc `write` |
+| Index/Create | `index` or `write` |
 | Get | `read` |
-| Update | `index` hoặc `write` |
-| Delete | `delete` hoặc privilege write phù hợp theo API |
+| Update | `index` or `write` |
+| Delete | `delete` or appropriate write privilege per API |
 
-Không cấp `superuser` cho service account của ứng dụng. Tạo API key theo workload, giới hạn index patterns và operation thực sự cần.
+Do not grant `superuser` to application service accounts. Create workload-specific API keys, restricting index patterns and operations to what is strictly necessary.
 
 ### 9.2. Custom routing
 
-Nếu document được ghi với `routing("tenant-42")`, phải truyền routing tương ứng khi get/update/delete. Routing là một phần của cách xác định shard chứa document. Dùng sai routing có thể khiến ứng dụng báo không tìm thấy document dù document tồn tại trên shard khác.
+If a document is written with `routing("tenant-42")`, the same routing must be passed for `get`/`update`/`delete`. Routing determines which shard holds the document. Using the wrong routing can cause the application to report a document missing even though it exists on another shard.
 
 ### 9.3. Data streams
 
-Data stream được thiết kế cho append-oriented indexing. Index document vào data stream phải tuân thủ quy tắc create-only và timestamp/mapping của stream. Không thể dùng Delete API trực tiếp trên tên data stream để xóa một document; cần tìm backing index chứa document và tuân thủ lifecycle/retention của data stream.
+Data streams are designed for append-oriented indexing. Indexing documents into a data stream must obey create-only semantics and the stream's timestamp/mapping rules. You cannot invoke the Delete API directly on a data stream name to delete a document; locate the backing index holding the document and follow the data stream's lifecycle/retention policies.
 
-### 9.4. Refresh và search visibility
+### 9.4. Refresh and search visibility
 
-GET theo ID và Search có semantics khác nhau. GET realtime mặc định; Search chỉ thấy write sau refresh. Nếu test CRUD bằng cách index rồi search ngay, kết quả rỗng có thể do refresh chứ không phải index thất bại. Trong integration test, dùng `refresh=wait_for` khi cần xác nhận search visibility, hoặc GET theo ID để kiểm tra write trực tiếp.
+`GET` by ID and Search have different semantics. `GET` is real-time by default; Search sees writes only after a refresh. If testing CRUD by indexing and immediately searching, empty results may be due to refresh timing rather than an indexing failure. In integration tests, use `refresh=wait_for` when verifying search visibility, or `GET` by ID to verify writes directly.
 
-## 10. Lab: CRUD và optimistic concurrency với Java API Client
+## 10. Lab: CRUD and Optimistic Concurrency with Java API Client
 
-Lab dùng index riêng `products-java-lab-006`. Chạy trên cluster thử nghiệm, không dùng index production.
+The lab uses a dedicated index `products-java-lab-006`. Run it on a test cluster, never on production indices.
 
-### Bước 1 — Tạo index và mapping
+### Step 1 — Create index and mapping
 
-Trong Kibana Dev Tools:
+In Kibana Dev Tools:
 
 ```http
 PUT /products-java-lab-006
@@ -695,7 +695,7 @@ PUT /products-java-lab-006
 }
 ```
 
-### Bước 2 — Khai báo model Java
+### Step 2 — Declare Java models
 
 ```java
 public record Product(
@@ -708,7 +708,7 @@ public record Product(
 public record ProductStatusPatch(String status) {}
 ```
 
-### Bước 3 — Kết nối và tạo document
+### Step 3 — Connect and create a document
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -763,11 +763,11 @@ public class ProductCrudLab {
 }
 ```
 
-Đặt `ES_URL` và `ES_API_KEY` trong môi trường chạy. Chạy lần đầu sẽ tạo document; chạy lại cùng ID sẽ nhận conflict vì thao tác là create-only.
+Set `ES_URL` and `ES_API_KEY` in the runtime environment. The first run creates the document; re-running with the same ID triggers a conflict because the operation is create-only.
 
-### Bước 4 — Đọc document và lấy concurrency token
+### Step 4 — Read document and retrieve concurrency token
 
-Thêm vào trong khối `try` sau khi tạo document:
+Add inside the `try` block after creating the document:
 
 ```java
 GetResponse<Product> current = client.get(get -> get
@@ -785,9 +785,9 @@ System.out.println("read seq_no = " + current.seqNo());
 System.out.println("read primary_term = " + current.primaryTerm());
 ```
 
-### Bước 5 — Update có điều kiện
+### Step 5 — Conditional update
 
-Dùng chính token lấy ở bước trước:
+Use the token retrieved in the previous step:
 
 ```java
 UpdateResponse<Product> updated = client.update(update -> update
@@ -803,9 +803,9 @@ System.out.println("update result = " + updated.result());
 System.out.println("new seq_no = " + updated.seqNo());
 ```
 
-### Bước 6 — Tái hiện conflict
+### Step 6 — Reproduce a conflict
 
-Đọc hai snapshot trước khi write:
+Read two snapshots before writing:
 
 ```java
 GetResponse<Product> snapshotA = client.get(
@@ -845,9 +845,9 @@ try {
 }
 ```
 
-Lần update thứ hai dùng token cũ nên phải bị từ chối. Đọc document mới nhất, quyết định trạng thái nào cần giữ và tạo update mới với token mới.
+The second update uses an outdated token and must be rejected. Read the latest document, decide which status should win, and issue a new update with the fresh token.
 
-### Bước 7 — Delete có điều kiện
+### Step 7 — Conditional delete
 
 ```java
 GetResponse<Product> beforeDelete = client.get(
@@ -865,89 +865,89 @@ DeleteResponse deleted = client.delete(delete -> delete
 System.out.println("delete result = " + deleted.result());
 ```
 
-### Bước 8 — Tiêu chí pass
+### Step 8 — Pass criteria
 
-- Client kết nối được bằng API key qua HTTPS.
-- Document được tạo bằng ID ổn định và create-only.
-- GET trả `found=true`, đúng source và có seq_no/primary_term.
-- Partial update chỉ thay field mong muốn.
-- Update với token cũ bị từ chối bằng HTTP 409.
-- Ứng dụng nhận diện conflict và không retry mù.
-- Delete có điều kiện thành công khi dùng token mới nhất.
-- Chạy lại lab giải thích được conflict create-only do ID đã tồn tại.
+- The client connects using an API key over HTTPS.
+- The document is created with a stable ID and create-only semantics.
+- `GET` returns `found=true`, the right source, and `seq_no`/`primary_term`.
+- Partial update alters only the intended field.
+- An update with a stale token is rejected with HTTP 409.
+- The application detects the conflict and does not blindly retry.
+- Conditional delete succeeds using the latest token.
+- Re-running the lab demonstrates the create-only conflict when the ID already exists.
 
 ## 11. Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `ElasticsearchException` 400 | Mapping/type hoặc request body không hợp lệ | Đọc `error().type()` và `reason()`; sửa model/mapping/request. |
-| 401 | API key/password sai hoặc hết hạn | Kiểm tra secret source, key expiration và endpoint. |
-| 403 | Thiếu index privilege | Cấp quyền tối thiểu cho đúng index và operation. |
-| 404 khi GET | Index không tồn tại hoặc resource không tồn tại | Phân biệt index missing với `found=false` của document. |
-| 409 khi create | ID đã tồn tại | Đọc document hiện tại; xác định create trùng hay request trước đã thành công. |
-| 409 khi update/delete có OCC | Document đã đổi sau lần đọc | GET lại, merge và gửi token mới. |
-| `TransportException` | DNS, TLS, socket timeout, node unavailable hoặc lỗi transport | Kiểm tra cause, endpoint, certificate, network và cluster availability. |
-| `IOException` | Lỗi I/O trong transport/mapper | Ghi cause và phân loại theo tầng phát sinh. |
-| Document không xuất hiện trong Search ngay sau write | Chưa refresh | Dùng GET theo ID hoặc `refresh=wait_for`. |
-| GET không tìm thấy document có custom routing | Thiếu hoặc sai routing | Truyền đúng routing value khi đọc/ghi/xóa. |
-| Update không chạy | `_source` bị tắt hoặc request không đúng mapping | Bật source cho index phù hợp và kiểm tra update payload. |
-| Bulk response có `errors=true` | Một hoặc nhiều item thất bại dù request tổng thể được xử lý | Duyệt từng item, lưu ID và error; retry có chọn lọc. |
-| Duplicate sau retry | Request đầu có thể đã thành công nhưng response bị mất; ID ngẫu nhiên hoặc operation không idempotent | Dùng ID ổn định/idempotency key và xác minh trạng thái trước khi lặp. |
+| `ElasticsearchException` 400 | Invalid mapping/type or request body | Read `error().type()` and `reason()`; fix model/mapping/request. |
+| 401 | Wrong or expired API key/password | Check secret source, key expiration, and endpoint. |
+| 403 | Missing index privilege | Grant least-privilege permissions for the exact index and operation. |
+| 404 on `GET` | Missing index or missing resource | Distinguish missing index from `found=false` for a missing document. |
+| 409 on create | ID already exists | Read current document; determine if it is a duplicate create or an earlier request succeeded. |
+| 409 on update/delete with OCC | Document changed after reading | Re-read (`GET`), merge, and submit the new token. |
+| `TransportException` | DNS, TLS, socket timeout, node unavailable, or transport error | Check cause, endpoint, certificate, network, and cluster availability. |
+| `IOException` | I/O failure in transport/mapper | Record cause and classify by the originating layer. |
+| Document not visible in Search right after write | Not refreshed yet | Use `GET` by ID or `refresh=wait_for`. |
+| `GET` fails to find document with custom routing | Missing or wrong routing | Pass the exact routing value when reading/writing/deleting. |
+| Update fails to run | `_source` disabled or request violates mapping | Enable `_source` on appropriate indices and inspect update payload. |
+| Bulk response has `errors=true` | One or more items failed despite overall request processing | Iterate items, record IDs and errors; retry selectively. |
+| Duplicates after retry | First request succeeded with lost response; random ID or non-idempotent operation | Use stable IDs/idempotency keys and verify state before repeating. |
 
-## 12. Checklist trước khi đưa CRUD service vào production
+## 12. Checklist Before Taking a CRUD Service to Production
 
-### Client và kết nối
+### Client and connection
 
-1. Client version có tương thích major version với cluster không?
-2. Java runtime có đáp ứng yêu cầu của client không?
-3. HTTPS/TLS và certificate validation đã được bật đúng chưa?
-4. Secret có được lấy từ secret manager/environment và không bị log không?
-5. Client có được tạo một lần và đóng theo application lifecycle không?
+1. Is the client version major-compatible with the cluster?
+2. Does the Java runtime meet the client's requirements?
+3. Are HTTPS/TLS and certificate validation properly enabled?
+4. Are secrets fetched from a secret manager/environment and kept out of logs?
+5. Is the client created once and closed with the application lifecycle?
 
-### CRUD và data model
+### CRUD and data model
 
-1. Mapping đã được định nghĩa trước khi ghi dữ liệu production chưa?
-2. ID có ổn định và phù hợp idempotency không?
-3. Create-only và full replace có được phân biệt rõ không?
-4. Partial update có gửi đúng các field cần đổi không?
-5. Upsert có document đầy đủ khi ID chưa tồn tại không?
-6. Routing có được truyền nhất quán không?
+1. Are mappings defined before writing production data?
+2. Are IDs stable and suitable for idempotency?
+3. Are create-only and full replace clearly distinguished?
+4. Do partial updates send only the fields intended to change?
+5. Do upserts supply a full document when the ID does not yet exist?
+6. Is routing passed consistently?
 
-### Concurrency và retry
+### Concurrency and retries
 
-1. Luồng read-modify-write có dùng `seq_no`/`primary_term` không?
-2. Conflict 409 có được phân biệt với lỗi mạng không?
-3. Khi conflict, ứng dụng có đọc lại và merge theo nghiệp vụ không?
-4. Có giới hạn số lần retry và backoff không?
-5. Script tăng số đếm hoặc append dữ liệu có idempotency key không?
-6. Transport retry chỉ bật cho operation an toàn không?
+1. Do read-modify-write flows use `seq_no`/`primary_term`?
+2. Are 409 conflicts distinguished from network errors?
+3. On conflict, does the application re-read and merge per business rules?
+4. Are retry attempts bounded with backoff?
+5. Do counter-increment or array-append scripts have idempotency keys?
+6. Are transport retries enabled only for safe operations?
 
-### Exception và observability
+### Exceptions and observability
 
-1. Log có endpoint, status, error type và correlation ID không?
-2. Có phân loại `ElasticsearchException` và `TransportException` không?
-3. Bulk response có kiểm tra từng item không?
-4. Log có loại bỏ credential, PII và raw document source không?
-5. Có metric cho 409, 429, 5xx, timeout và retry rate không?
+1. Do logs include endpoint, status, error type, and correlation ID?
+2. Are `ElasticsearchException` and `TransportException` classified separately?
+3. Are bulk responses checked per item?
+4. Do logs strip credentials, PII, and raw document sources?
+5. Are metrics tracked for 409, 429, 5xx, timeouts, and retry rates?
 
-## 13. Bài tập củng cố
+## 13. Reinforcement Exercises
 
-1. Viết repository có `create`, `findById`, `replace`, `patchStatus` và `delete`.
-2. Thay ID ngẫu nhiên bằng ID nghiệp vụ ổn định; giải thích ảnh hưởng đến retry.
-3. Tạo hai client cùng đọc một document, cập nhật cạnh tranh và quan sát 409.
-4. Viết hàm retry OCC có giới hạn, đọc lại và merge thay đổi.
-5. So sánh `index` với `update(doc)` khi chỉ thay một field.
-6. Viết upsert và kiểm tra source khi document đã tồn tại/chưa tồn tại.
-7. Mô phỏng 401, 403, 404 và 409; ánh xạ sang exception nghiệp vụ của ứng dụng.
-8. Mô phỏng endpoint không truy cập được và xử lý `TransportException`.
-9. Viết Bulk request có một item lỗi; chỉ retry item có thể retry an toàn.
-10. Thêm routing cho document theo tenant và chứng minh GET thiếu routing không tìm thấy document.
-11. Tạo integration test kiểm tra refresh visibility bằng `wait_for`.
-12. Thiết kế log/metric để phân biệt server rejection, version conflict và network timeout.
+1. Write a repository with `create`, `findById`, `replace`, `patchStatus`, and `delete`.
+2. Replace random IDs with stable business IDs; explain the impact on retries.
+3. Have two clients concurrently read the same document, issue competing updates, and observe 409.
+4. Write a bounded OCC retry helper that re-reads and merges changes.
+5. Compare `index` with `update(doc)` when changing only a single field.
+6. Write an upsert and check `_source` when the document already exists versus when it does not.
+7. Simulate 401, 403, 404, and 409; map them to application business exceptions.
+8. Simulate an unreachable endpoint and handle `TransportException`.
+9. Write a Bulk request containing one failing item; retry only items safe to retry.
+10. Add tenant routing to documents and prove `GET` without routing fails to find the document.
+11. Write an integration test verifying refresh visibility using `wait_for`.
+12. Design logs/metrics to distinguish server rejections, version conflicts, and network timeouts.
 
-**Tiêu chí hoàn thành:** người học triển khai được CRUD typed bằng Java API Client, sử dụng đúng seq_no/primary_term để ngăn lost update, giải thích và xử lý được HTTP 409, phân biệt server exception với transport exception và chỉ retry những thao tác có chiến lược idempotency rõ ràng.
+**Completion criteria:** learners implement typed CRUD with the Java API Client, properly use `seq_no`/`primary_term` to prevent lost updates, explain and handle HTTP 409, distinguish server exceptions from transport exceptions, and retry only operations with a clear idempotency strategy.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
 - [Elastic — Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java)
 - [Elastic — Getting started with the Elasticsearch Java client](https://www.elastic.co/docs/reference/elasticsearch/clients/java/getting-started)
@@ -961,4 +961,4 @@ System.out.println("delete result = " + deleted.result());
 - [Elastic — Java API Client 9.5.0 IndexRequest.Builder](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/core/IndexRequest.Builder.html)
 - [Elastic — Java API Client 9.5.0 UpdateRequest.Builder](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/core/UpdateRequest.Builder.html)
 
-Ví dụ dependency và API trong bài dùng tài liệu Java API Client 9.5.0 hiện hành. Hãy điều chỉnh client dependency theo major version cluster đang vận hành. Trước khi release, chạy integration test với đúng Elasticsearch version, security settings, mapping và routing của môi trường đích.
+Dependency and API examples in this lesson follow current Java API Client 9.5.0 documentation. Adjust the client dependency to match the major version of your running cluster. Before releasing, run integration tests against the exact target Elasticsearch version, security settings, mappings, and routing.

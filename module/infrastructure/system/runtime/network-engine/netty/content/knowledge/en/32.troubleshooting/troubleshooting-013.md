@@ -1,64 +1,64 @@
-# SSLException và lỗi handshake hoặc trust
+# SSLException and Handshake or Trust Errors
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, TLS là lớp bảo vệ kết nối TCP trước khi dữ liệu ứng dụng đi qua `ChannelPipeline`. Netty thực hiện phần lớn công việc TLS qua `SslContext` và `SslHandler`, nhưng một kết nối vẫn có thể thất bại nếu chứng chỉ, trust store, tên máy chủ, cấu hình giao thức hoặc thứ tự handler không khớp. Chẩn đoán đúng cần xác định handshake dừng ở bước nào và thành phần nào đang từ chối kết nối.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, TLS is the layer securing TCP connections before application data flows through `ChannelPipeline`. Netty handles most TLS work through `SslContext` and `SslHandler`, yet a connection can still fail if certificates, trust stores, hostnames, protocol settings, or handler ordering do not match. Accurate diagnosis requires identifying which step the handshake stopped at and which component is rejecting the connection.
 
-Bài này tập trung vào lỗi `SSLException`, lỗi bắt tay TLS và lỗi xác thực chứng chỉ trong ứng dụng Netty client/server. Các ví dụ dùng API Netty 4.x và Java; hãy đối chiếu phiên bản Netty, JDK và TLS provider đang chạy trước khi áp dụng cấu hình cụ thể.
+This article focuses on `SSLException`, TLS handshake failures, and certificate validation errors in Netty client/server applications. Examples use Netty 4.x and Java APIs; verify against your running Netty, JDK, and TLS provider versions before applying specific configurations.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt lỗi thiết lập TCP, lỗi TLS handshake, lỗi xác thực certificate chain và lỗi xác minh hostname.
-- Đọc nguyên nhân gốc phía sau `SSLHandshakeException`, `CertPathValidatorException` và các alert TLS.
-- Kiểm tra trust store, certificate chain, SAN, SNI, mTLS, phiên bản TLS, cipher suite và ALPN.
-- Đặt `SslHandler` đúng vị trí trong pipeline, theo dõi kết quả handshake và xử lý lỗi theo từng `Channel`.
-- Thu thập bằng chứng bằng OpenSSL, `keytool`, log JSSE và sự kiện của Netty mà không làm lộ private key hay dữ liệu phiên.
+- Distinguish TCP establishment errors, TLS handshake errors, certificate chain validation errors, and hostname verification errors.
+- Read root causes behind `SSLHandshakeException`, `CertPathValidatorException`, and TLS alerts.
+- Inspect trust stores, certificate chains, SAN, SNI, mTLS, TLS versions, cipher suites, and ALPN.
+- Place `SslHandler` at the right position in the pipeline, track handshake outcomes, and handle per-`Channel` errors.
+- Collect evidence using OpenSSL, `keytool`, JSSE logs, and Netty events without exposing private keys or session data.
 
-## 1. Hiểu handshake trước khi đọc stack trace
+## 1. Understanding the Handshake Before Reading Stack Traces
 
-TLS handshake là quá trình hai đầu kết nối thống nhất tham số bảo mật và xác thực danh tính của nhau. Với một kết nối TLS thông thường, trình tự khái quát gồm:
+The TLS handshake is the process where both ends of a connection agree on security parameters and authenticate each other's identity. For a typical TLS connection, the high-level sequence includes:
 
-1. Client gửi `ClientHello`, trong đó có các phiên bản TLS và cipher suite hỗ trợ; có thể kèm SNI để chỉ định hostname và ALPN để thương lượng giao thức ứng dụng.
-2. Server chọn tham số phù hợp, gửi chứng chỉ và các thông điệp cần thiết để thiết lập khóa phiên.
-3. Client kiểm tra chứng chỉ server: xây dựng đường dẫn chứng chỉ tới một CA được tin cậy, kiểm tra thời hạn và mục đích sử dụng, sau đó xác minh danh tính server theo hostname/IP mà client định kết nối.
-4. Nếu server yêu cầu xác thực hai chiều (mTLS), client gửi chứng chỉ của mình; server kiểm tra chứng chỉ đó theo trust store dành cho client.
-5. Hai bên hoàn tất handshake. Sau đó `SslHandler` giải mã dữ liệu inbound và mã hóa dữ liệu outbound trước khi dữ liệu tới các handler ứng dụng.
+1. The client sends `ClientHello`, advertising supported TLS versions and cipher suites; it may include SNI to specify the hostname and ALPN to negotiate the application protocol.
+2. The server selects compatible parameters, sends its certificate, and sends messages required to establish session keys.
+3. The client validates the server certificate: building a certification path to a trusted CA, checking validity dates and key usages, and verifying the server identity against the hostname/IP the client intended to connect to.
+4. If the server requires mutual authentication (mTLS), the client sends its own certificate; the server validates that certificate against its client trust store.
+5. Both sides complete the handshake. Afterward, `SslHandler` decrypts inbound data and encrypts outbound data before data reaches application handlers.
 
-TLS 1.3 thay đổi một số thông điệp và mã hóa phần lớn handshake sau `ServerHello`, nhưng các nhóm kiểm tra về trust, danh tính, tham số giao thức và xác thực hai chiều vẫn hữu ích.
+TLS 1.3 changes several messages and encrypts most of the handshake after `ServerHello`, yet the diagnostic categories around trust, identity, protocol parameters, and mutual authentication remain useful.
 
-Cần phân biệt ba khái niệm thường bị gộp chung:
+Distinguish three concepts that are often conflated:
 
-- **Trust chain** trả lời: chứng chỉ được ký bởi CA nào và CA đó có được tin cậy trong trust store của bên xác minh hay không?
-- **Hostname verification** trả lời: chứng chỉ hợp lệ đó có đại diện đúng hostname hoặc IP mà client yêu cầu hay không?
-- **mTLS** bổ sung xác thực client: server có yêu cầu chứng chỉ client không, và client có gửi chứng chỉ được server tin cậy không?
+- **Trust chain** answers: which CA signed the certificate, and is that CA trusted in the verifier's trust store?
+- **Hostname verification** answers: does that valid certificate actually represent the exact hostname or IP the client requested?
+- **mTLS** adds client authentication: does the server require a client certificate, and did the client send one trusted by the server?
 
-Một chứng chỉ có thể nối được tới CA đáng tin cậy nhưng vẫn không hợp lệ cho hostname đang kết nối. Ngược lại, SAN có thể chứa đúng hostname nhưng chain vẫn bị từ chối vì CA không được tin cậy.
+A certificate may chain up to a trusted CA yet still be invalid for the hostname being connected to. Conversely, the SAN may contain the exact hostname while the chain is still rejected because the CA is untrusted.
 
-Trong Netty, `SslContext` chứa cấu hình TLS có thể tái sử dụng; `SslHandler` gắn với một kết nối cụ thể và quản lý handshake cùng việc mã hóa/giải mã dữ liệu trên channel đó.
+In Netty, `SslContext` holds reusable TLS configuration; `SslHandler` is bound to a specific connection and manages the handshake along with encryption/decryption on that channel.
 
-## 2. Đọc lỗi theo nhóm nguyên nhân
+## 2. Reading Errors by Root Cause Category
 
-Thông báo ngoài cùng thường chỉ cho biết handshake thất bại. Hãy đọc toàn bộ chuỗi `Caused by` và tìm lỗi sâu nhất có ý nghĩa. Một số dạng thường gặp:
+The outermost message typically indicates only that the handshake failed. Read the entire `Caused by` chain and find the deepest meaningful error. Common patterns include:
 
-| Dấu hiệu trong log | Nhóm nguyên nhân cần kiểm tra |
+| Log symptom | Root cause category to check |
 |---|---|
-| `PKIX path building failed`, `unable to find valid certification path` | Trust store thiếu CA gốc hoặc CA trung gian; server không gửi đủ chain; ứng dụng đang dùng trust store khác dự kiến. |
-| `CertificateExpiredException`, `NotAfter` | Chứng chỉ đã hết hạn; kiểm tra cả đồng hồ hệ thống và chứng chỉ trung gian. |
-| `CertificateNotYetValidException`, `NotBefore` | Đồng hồ máy bị sai hoặc chứng chỉ chưa tới thời điểm hiệu lực. |
-| `No subject alternative DNS name matching ...` | Hostname không khớp SAN của chứng chỉ; có thể client đang dùng sai hostname hoặc server trả chứng chỉ của virtual host khác. |
-| `unknown_ca`, `certificate_unknown` | Một phía không tin CA của chứng chỉ phía bên kia; xác định alert do client hay server gửi. |
-| `bad_certificate`, `certificate_required` | Chứng chỉ client thiếu, không hợp lệ, không đúng mục đích hoặc không được server chấp nhận trong cấu hình mTLS. |
-| `protocol_version`, `no cipher suites in common`, `handshake_failure` | Hai đầu không có phiên bản TLS, cipher suite hoặc cấu hình mở rộng chung; `handshake_failure` tự nó chưa đủ để kết luận nguyên nhân. |
-| Handshake timeout hoặc peer đóng kết nối | Server chậm, mạng/proxy ngắt kết nối, event loop bị chặn, hoặc phía đối tác chủ động từ chối handshake. |
-| `NotSslRecordException` hoặc lỗi bản ghi TLS không hợp lệ | Client gửi dữ liệu thường vào cổng TLS, kết nối nhầm cổng, hoặc TLS termination/proxy được cấu hình sai. |
+| `PKIX path building failed`, `unable to find valid certification path` | Trust store lacks the root or intermediate CA; server failed to send full chain; application uses a different trust store than expected. |
+| `CertificateExpiredException`, `NotAfter` | Certificate has expired; check both system clocks and intermediate certificates. |
+| `CertificateNotYetValidException`, `NotBefore` | Machine clock is skewed or certificate is not yet within its validity period. |
+| `No subject alternative DNS name matching ...` | Hostname does not match the certificate's SAN; client may be using the wrong hostname or server returned a certificate for another virtual host. |
+| `unknown_ca`, `certificate_unknown` | One side does not trust the other side's CA; determine whether the alert was sent by the client or server. |
+| `bad_certificate`, `certificate_required` | Client certificate is missing, invalid, wrong purpose, or not accepted by the server under mTLS configuration. |
+| `protocol_version`, `no cipher suites in common`, `handshake_failure` | Both sides share no common TLS version, cipher suite, or extension config; `handshake_failure` alone is insufficient to pinpoint the cause. |
+| Handshake timeout or peer closed connection | Slow server, network/proxy dropped connection, blocked event loop, or peer actively rejected the handshake. |
+| `NotSslRecordException` or invalid TLS record error | Client sent plaintext data to a TLS port, connected to the wrong port, or TLS termination/proxy is misconfigured. |
 
-Một số lỗi xuất hiện dưới dạng `DecoderException` hoặc exception bọc khác do đi qua pipeline. Khi đó cần lần theo `getCause()` đến `SSLException` hoặc nguyên nhân thấp hơn, đồng thời ghi nhận handler nào phát sinh lỗi.
+Some errors surface as `DecoderException` or another wrapper exception while traversing the pipeline. Follow `getCause()` down to `SSLException` or lower causes, and note which handler threw the error.
 
-Không suy luận rằng mọi `SSLHandshakeException` đều là lỗi trust. Ví dụ, `handshake_failure` có thể liên quan đến phiên bản TLS, cipher suite, SNI, ALPN hoặc chính sách mTLS. Hãy đối chiếu log của cả client và server nếu có thể; một phía thường chỉ thấy alert mà phía kia gửi.
+Do not assume every `SSLHandshakeException` is a trust error. For instance, `handshake_failure` can relate to TLS version, cipher suite, SNI, ALPN, or mTLS policy. Correlate client and server logs whenever possible; one side often sees only the alert sent by the other side.
 
-## 3. Kiểm tra cấu hình và thứ tự SslHandler trong Netty
+## 3. Checking SslHandler Configuration and Order in Netty
 
-`SslHandler` phải xử lý dữ liệu TLS trước decoder và handler nghiệp vụ. Với pipeline thông thường, hãy thêm handler TLS trước các handler giải mã frame hoặc giao thức ứng dụng:
+`SslHandler` must process TLS bytes before decoders and business handlers. In a typical pipeline, add the TLS handler before frame or application-protocol decoders:
 
 ```java
 public final class SecureClientInitializer
@@ -82,8 +82,8 @@ public final class SecureClientInitializer
 
         sslHandler.setHandshakeTimeout(10, TimeUnit.SECONDS);
 
-        // Với JDK SSLEngine, bật xác minh hostname theo HTTPS.
-        // Cấu hình này phải được đặt trước khi SslHandler bắt đầu handshake.
+        // With JDK SSLEngine, enable HTTPS hostname verification.
+        // This must be configured before SslHandler starts the handshake.
         SSLEngine engine = sslHandler.engine();
         SSLParameters parameters = engine.getSSLParameters();
         parameters.setEndpointIdentificationAlgorithm("HTTPS");
@@ -98,15 +98,15 @@ public final class SecureClientInitializer
 }
 ```
 
-Ví dụ trên minh họa client TCP dùng JDK `SSLEngine`. Khi sử dụng native OpenSSL provider hoặc provider khác, hãy kiểm tra cách provider đó hỗ trợ endpoint identification và bật xác minh hostname bằng cơ chế tương ứng. Không được xem việc chain đã được trust là bằng chứng hostname đã được xác minh.
+This example illustrates a TCP client using JDK `SSLEngine`. When using a native OpenSSL provider or another provider, verify how that provider supports endpoint identification and enable hostname verification via the corresponding mechanism. Never treat a trusted chain as proof that the hostname was verified.
 
-Thứ tự pipeline có ý nghĩa vì inbound event đi từ đầu pipeline về cuối pipeline, còn outbound event đi theo chiều ngược lại. Khi `SslHandler` đứng trước decoder, dữ liệu inbound được giải mã trước khi decoder đọc frame; dữ liệu outbound từ handler ứng dụng đi ngược qua `SslHandler` để được mã hóa. Nếu đặt decoder trước TLS handler, decoder có thể đọc trực tiếp các byte TLS và báo lỗi frame hoặc protocol khó hiểu.
+Pipeline order matters because inbound events travel from head to tail, while outbound events travel in reverse. When `SslHandler` precedes decoders, inbound data is decrypted before decoders read frames; outbound data from application handlers travels back through `SslHandler` to be encrypted. Placing a decoder before the TLS handler causes the decoder to read raw TLS bytes and emit confusing framing or protocol errors.
 
-Không chia sẻ một instance `SslHandler` giữa nhiều channel. Tạo handler mới cho mỗi channel, trong khi `SslContext` có thể được tạo một lần lúc khởi động và tái sử dụng.
+Never share a single `SslHandler` instance across multiple channels. Create a fresh handler per channel, while `SslContext` can be built once at startup and reused.
 
-### 3.1. Cấu hình trust cho client
+### 3.1. Configuring Trust for Clients
 
-Nếu client kết nối tới server dùng CA nội bộ, trust store của client phải tin CA phát hành chứng chỉ server. Ví dụ dùng file PEM chứa CA đáng tin:
+If a client connects to a server using an internal CA, the client's trust store must trust the CA that issued the server certificate. Example using a PEM file containing trusted CAs:
 
 ```java
 SslContext clientContext = SslContextBuilder.forClient()
@@ -114,13 +114,13 @@ SslContext clientContext = SslContextBuilder.forClient()
         .build();
 ```
 
-Nếu không chỉ định trust manager riêng, cấu hình mặc định phụ thuộc trust manager mặc định của runtime/provider. Trong môi trường có nhiều JDK, container hoặc cấu hình `javax.net.ssl.trustStore`, hãy xác minh tiến trình thực sự nạp trust store nào; đừng chỉ kiểm tra file trên máy phát triển.
+If no custom trust manager is specified, default behavior depends on the runtime/provider's default trust store. In environments with multiple JDKs, containers, or `javax.net.ssl.trustStore` overrides, verify which trust store the process actually loads; do not just check files on a dev machine.
 
-Chỉ thêm CA cần thiết vào trust store. Tránh tắt xác minh chứng chỉ hoặc dùng trust manager chấp nhận mọi certificate để “sửa nhanh” lỗi. Cách đó biến lỗi kết nối thành lỗ hổng giả mạo server và che khuất nguyên nhân thật.
+Add only necessary CAs to the trust store. Avoid disabling certificate verification or installing a trust-all manager as a "quick fix." Doing so turns connection errors into server-impersonation vulnerabilities and masks the real cause.
 
-### 3.2. Cấu hình chứng chỉ server
+### 3.2. Configuring Server Certificates
 
-Server cần certificate chain và private key tương ứng:
+The server needs its certificate chain and matching private key:
 
 ```java
 SslContext serverContext = SslContextBuilder
@@ -130,11 +130,11 @@ SslContext serverContext = SslContextBuilder
         .build();
 ```
 
-File chain thường đặt chứng chỉ leaf của server trước, sau đó là các intermediate certificate cần thiết. Server thường không cần gửi root CA tự ký vì root phải nằm trong trust store của client. Đảm bảo private key khớp với certificate leaf, đúng định dạng mà provider hỗ trợ và tiến trình có quyền đọc file.
+The chain file normally places the server's leaf certificate first, followed by required intermediate certificates. Servers normally do not need to send a self-signed root CA because the root must reside in the client's trust store. Verify the private key matches the leaf certificate, uses a format supported by the provider, and is readable by the process.
 
-### 3.3. Cấu hình mTLS
+### 3.3. Configuring mTLS
 
-Trong mTLS, server yêu cầu client gửi certificate và server dùng CA riêng để xác minh certificate đó:
+In mTLS, the server requires the client to send a certificate and uses its own CA trust store to verify it:
 
 ```java
 SslContext mutualTlsServerContext = SslContextBuilder
@@ -146,7 +146,7 @@ SslContext mutualTlsServerContext = SslContextBuilder
         .build();
 ```
 
-Client phải tin CA của server và cung cấp certificate/private key của chính nó:
+The client must trust the server's CA and supply its own certificate/private key:
 
 ```java
 SslContext mutualTlsClientContext = SslContextBuilder.forClient()
@@ -157,76 +157,76 @@ SslContext mutualTlsClientContext = SslContextBuilder.forClient()
         .build();
 ```
 
-Phân biệt rõ hai phía: `trustManager` xác định certificate CA mà phía hiện tại chấp nhận; `keyManager` cung cấp danh tính và private key của phía hiện tại. Trên server, `clientAuth(ClientAuth.REQUIRE)` yêu cầu client có certificate. Nếu server yêu cầu client certificate nhưng client không có hoặc không gửi được certificate phù hợp, handshake sẽ thất bại dù certificate server hoàn toàn hợp lệ.
+Clearly distinguish both sides: `trustManager` defines which CA certificates the current side accepts from the peer; `keyManager` provides the current side's own identity and private key. On the server, `clientAuth(ClientAuth.REQUIRE)` mandates a client certificate. If the server requires a client certificate while the client has none or fails to send a valid one, the handshake fails even if the server's own certificate is completely valid.
 
-## 4. Các nguyên nhân cụ thể và cách xử lý
+## 4. Specific Causes and Fixes
 
-### 4.1. Thiếu CA hoặc thiếu intermediate certificate
+### 4.1. Missing CA or Missing Intermediate Certificate
 
-Dấu hiệu thường là `PKIX path building failed` hoặc `unable to find valid certification path`.
+Typical signs are `PKIX path building failed` or `unable to find valid certification path`.
 
-Kiểm tra:
+Check:
 
-- Client đang dùng đúng trust store cho môi trường hiện tại hay chưa.
-- CA gốc phát hành certificate server có nằm trong trust store không.
-- Server có gửi đầy đủ intermediate certificate không.
-- Certificate chain có bị ghép sai thứ tự, hết hạn hoặc thuộc một CA khác không.
-- Ứng dụng Netty có đang dùng trust manager riêng khác với cấu hình JVM mà nhóm vận hành vừa cập nhật không.
+- Whether the client uses the right trust store for the current environment.
+- Whether the root CA issuing the server certificate is in the trust store.
+- Whether the server sends the complete intermediate certificate chain.
+- Whether the certificate chain is out of order, expired, or issued by a different CA.
+- Whether the Netty app uses a custom trust manager different from the JVM trust store recently updated by operations.
 
-Nếu server thiếu intermediate, sửa chain được cấu hình trên server/load balancer. Nếu CA nội bộ chưa được client tin, phân phối CA qua kênh quản trị tin cậy rồi cập nhật trust store. Không nhập certificate nhận được từ kết nối lỗi vào trust store một cách mù quáng.
+If the server lacks an intermediate certificate, fix the chain configured on the server/load balancer. If an internal CA is not yet trusted by the client, distribute the CA via a trusted administrative channel and update the trust store. Never blindly import certificates captured from failing connections into a trust store.
 
-### 4.2. Hostname không khớp Subject Alternative Name
+### 4.2. Hostname Does Not Match Subject Alternative Name
 
-Certificate server phải đại diện đúng tên mà client dùng để kết nối. Kiểm tra trường SAN, ví dụ `DNS:api.example.internal` hoặc `IP Address:192.0.2.10`. Kết nối bằng IP yêu cầu SAN kiểu IP tương ứng; một SAN DNS chỉ chứa tên miền không xác minh được địa chỉ IP.
+The server certificate must represent the exact name the client connects to. Inspect the SAN field, such as `DNS:api.example.internal` or `IP Address:192.0.2.10`. Connecting by IP requires a matching IP-type SAN; a DNS SAN alone cannot validate an IP address.
 
-SNI và hostname verification có liên quan nhưng là hai việc khác nhau:
+SNI and hostname verification are related yet distinct:
 
-- SNI được gửi trong ClientHello để server hoặc load balancer chọn certificate/virtual host phù hợp.
-- Hostname verification kiểm tra certificate nhận được có đại diện cho peer mà client định kết nối hay không.
+- SNI is sent in `ClientHello` so the server or load balancer selects the right certificate/virtual host.
+- Hostname verification checks that the received certificate represents the peer the client intended to reach.
 
-Nếu client gọi `newHandler(alloc, host, port)`, truyền hostname dự kiến thay vì một tên alias tùy tiện. Với JDK provider, đặt endpoint identification algorithm như ví dụ ở trên. Nếu dùng native provider, xác minh endpoint identification được bật theo API/provider tương ứng. Không giải quyết lỗi bằng cách bỏ hostname verification.
+When calling `newHandler(alloc, host, port)`, pass the expected hostname rather than an arbitrary alias. With JDK providers, configure the endpoint identification algorithm as shown earlier. With native providers, verify endpoint identification is enabled via the corresponding provider API. Never resolve mismatches by disabling hostname verification.
 
-### 4.3. Certificate hết hạn, chưa hiệu lực hoặc sai mục đích
+### 4.3. Expired, Not-Yet-Valid, or Wrong-Purpose Certificate
 
-Đối chiếu thời gian hiện tại của máy client, server và thời hạn `NotBefore`/`NotAfter` trong certificate. Đồng hồ lệch có thể làm certificate hợp lệ bị đánh giá là chưa hiệu lực hoặc đã hết hạn.
+Compare current system time on client and server against `NotBefore`/`NotAfter` timestamps in the certificate. Clock skew can make a valid certificate fail as not yet valid or expired.
 
-Kiểm tra Extended Key Usage và Key Usage phù hợp với vai trò. Certificate dùng cho server authentication phải phù hợp mục đích server; certificate client trong mTLS phải phù hợp mục đích client authentication theo chính sách PKI. Kiểm tra cả intermediate certificate, không chỉ leaf.
+Check that Extended Key Usage and Key Usage match the role. Server authentication certificates must permit server auth; mTLS client certificates must permit client auth per PKI policy. Check intermediate certificates too, not just the leaf.
 
-### 4.4. mTLS thiếu hoặc sai client certificate
+### 4.4. Missing or Invalid mTLS Client Certificate
 
-Nếu server đặt `ClientAuth.REQUIRE`, client phải gửi certificate được CA cấu hình ở trust manager của server chấp nhận. Kiểm tra:
+If the server configures `ClientAuth.REQUIRE`, the client must present a certificate accepted by the server's trust manager CA. Check:
 
-- Client đã cấu hình `keyManager` chưa.
-- Certificate client có chain đầy đủ và còn hiệu lực không.
-- Private key có khớp với certificate không.
-- CA phát hành client certificate có nằm trong trust store của server không.
-- Certificate có đúng mục đích client authentication và đáp ứng chính sách tên/thuộc tính của server không.
+- Whether the client configured `keyManager`.
+- Whether the client certificate has a complete chain and is within validity dates.
+- Whether the private key matches the certificate.
+- Whether the CA issuing the client certificate sits in the server's trust store.
+- Whether the certificate permits client authentication and satisfies server name/attribute policies.
 
-Alert `unknown_ca` có thể được gửi bởi server khi server không tin certificate client, hoặc bởi client khi client không tin certificate server. Phải xác định bên gửi alert trước khi thay trust store.
+An `unknown_ca` alert can be sent by the server when rejecting a client certificate, or by the client when rejecting a server certificate. Identify which side sent the alert before modifying trust stores.
 
-### 4.5. Không thống nhất phiên bản TLS, cipher suite hoặc ALPN
+### 4.5. Mismatched TLS Version, Cipher Suite, or ALPN
 
-Nếu một phía chỉ cho phép TLS 1.3 còn phía kia chỉ hỗ trợ TLS 1.2, handshake không thể chọn phiên bản chung. Tương tự, cipher suite bị giới hạn quá chặt hoặc provider không hỗ trợ suite được cấu hình có thể dẫn tới `handshake_failure` hoặc `no cipher suites in common`.
+If one side allows only TLS 1.3 while the other supports only TLS 1.2, the handshake cannot negotiate a shared version. Similarly, overly restrictive cipher suites or unsupported provider suites lead to `handshake_failure` or `no cipher suites in common`.
 
-Kiểm tra cấu hình `protocols`, cipher suite và TLS provider ở cả hai phía. Chỉ ép phiên bản/cipher khi có yêu cầu tương thích hoặc chính sách rõ ràng; nếu không, ưu tiên tập cấu hình bảo mật được hỗ trợ chung. Với HTTP/2, kiểm tra thêm ALPN có thương lượng được `h2` hay không. ALPN thất bại có thể khiến tầng ứng dụng không dùng được giao thức mong đợi dù TLS handshake cơ bản đã thành công.
+Compare `protocols`, cipher suites, and TLS providers on both sides. Pin versions/ciphers only when clear compatibility or policy requirements dictate; otherwise prefer a shared secure baseline. For HTTP/2, also verify ALPN negotiates `h2`. ALPN failure can prevent the application layer from speaking the expected protocol even when the basic TLS handshake succeeds.
 
-### 4.6. Nhầm cổng TLS và cổng plaintext
+### 4.6. Mixing Up TLS Ports and Plaintext Ports
 
-`NotSslRecordException` thường cho thấy `SslHandler` nhận byte không phải TLS record. Kiểm tra client có kết nối nhầm cổng HTTP thường hay không, server có bật TLS trên cổng đó không, proxy có đang chuyển tiếp plaintext tới listener TLS không, và TLS có bị terminate tại load balancer hay không.
+`NotSslRecordException` typically indicates `SslHandler` received bytes that are not TLS records. Check whether the client connected to a plain HTTP port by mistake, whether TLS is enabled on that server port, whether a proxy is forwarding plaintext to a TLS listener, and whether TLS is terminated at a load balancer.
 
-Vẽ rõ các chặng kết nối: client → load balancer/proxy → Netty server. Mỗi chặng phải thống nhất nơi TLS bắt đầu và kết thúc. Nếu proxy terminate TLS, kết nối proxy tới Netty có thể là plaintext hoặc TLS riêng; không cấu hình cả hai đầu theo giả định khác nhau.
+Map out every connection hop clearly: client -> load balancer/proxy -> Netty server. Every hop must agree on where TLS begins and ends. If a proxy terminates TLS, proxy-to-Netty traffic may be plaintext or separate TLS; never configure the two ends under conflicting assumptions.
 
-### 4.7. Handshake timeout hoặc event loop bị chặn
+### 4.7. Handshake Timeout or Blocked Event Loop
 
-Handshake timeout có thể do server phản hồi chậm, mạng bị gián đoạn, proxy chờ upstream, hoặc event loop không được chạy đủ nhanh. Một tác vụ chặn trong handler như gọi database đồng bộ, đọc file lớn, chờ lock hoặc gọi dịch vụ ngoài có thể làm các channel dùng chung event loop bị đình trệ.
+Handshake timeouts can stem from slow server responses, network interruptions, proxies waiting on upstreams, or an event loop starved of execution time. Blocking operations inside handlers—such as synchronous database queries, large file reads, lock waits, or synchronous external calls—can stall all channels sharing that event loop.
 
-Đặt handshake timeout phù hợp với môi trường và theo dõi riêng connect timeout, handshake timeout, read timeout. Chuyển tác vụ blocking sang executor phù hợp; không tăng timeout vô hạn để che một event loop đang bị nghẽn. Nếu lỗi chỉ xảy ra dưới tải, kiểm tra độ dài hàng đợi, thời gian xử lý event loop và thời điểm handshake bắt đầu/kết thúc.
+Configure handshake timeouts suitable for the environment and track connect timeout, handshake timeout, and read timeout separately. Offload blocking work to an appropriate executor; never set huge timeouts to mask a congested event loop. If failures occur only under load, inspect queue depths, event loop processing times, and handshake start/end timestamps.
 
-## 5. Thu thập bằng chứng bên ngoài Netty
+## 5. Gathering Evidence Outside Netty
 
-### 5.1. Dùng OpenSSL kiểm tra endpoint
+### 5.1. Using OpenSSL to Probe an Endpoint
 
-Từ máy có đường mạng tương đương với ứng dụng, chạy:
+From a host with network reachability equivalent to the application, run:
 
 ```bash
 openssl s_client \
@@ -237,57 +237,57 @@ openssl s_client \
   -CAfile ./certs/server-ca.pem
 ```
 
-Các tùy chọn quan trọng:
+Key options:
 
-- `-connect` chỉ định địa chỉ và cổng TCP.
-- `-servername` gửi SNI; bỏ qua tùy chọn này có thể khiến server trả certificate mặc định của virtual host khác.
-- `-showcerts` hiển thị chain server gửi.
-- `-verify_return_error` khiến lỗi xác minh được trả về rõ ràng.
-- `-CAfile` chỉ định CA dùng để xác minh trong lần kiểm tra này.
+- `-connect` specifies the TCP address and port.
+- `-servername` sends SNI; omitting this can cause the server to return a default certificate for another virtual host.
+- `-showcerts` displays the chain sent by the server.
+- `-verify_return_error` returns explicit verification failure codes.
+- `-CAfile` specifies the CA bundle used for verification in this test.
 
-Nếu nghi ngờ khác biệt phiên bản, thử từng phiên bản mà OpenSSL hỗ trợ:
+If version mismatch is suspected, test individual versions supported by OpenSSL:
 
 ```bash
 openssl s_client -connect api.example.com:443 -servername api.example.com -tls1_2
 openssl s_client -connect api.example.com:443 -servername api.example.com -tls1_3
 ```
 
-Nếu cần kiểm tra ALPN, thêm `-alpn h2,http/1.1`. Với mTLS, dùng certificate và private key thử nghiệm được cấp đúng mục đích, qua `-cert` và `-key`; không đưa private key sản xuất vào máy chẩn đoán tùy tiện.
+To check ALPN, add `-alpn h2,http/1.1`. For mTLS, use dedicated test certificates and keys via `-cert` and `-key`; never copy production private keys onto arbitrary diagnostic hosts.
 
-OpenSSL thành công không chứng minh cấu hình Netty chắc chắn đúng: ứng dụng có thể dùng trust store, JDK, provider, hostname hoặc proxy khác. Kết quả này giúp phân biệt lỗi endpoint/chứng chỉ với khác biệt trong runtime Java.
+OpenSSL succeeding does not guarantee Netty configuration is valid: the Java app may use a different trust store, JDK, provider, hostname, or proxy. This check separates endpoint/certificate issues from Java runtime differences.
 
-### 5.2. Kiểm tra certificate và trust store
+### 5.2. Inspecting Certificates and Trust Stores
 
-Xem chi tiết certificate PEM:
+View PEM certificate details:
 
 ```bash
 openssl x509 -in server-leaf.pem -noout -text
 ```
 
-Tập trung vào Subject, Issuer, thời hạn, Subject Alternative Name, Key Usage và Extended Key Usage. Có thể dùng `keytool` để xem certificate hoặc nội dung trust store:
+Focus on Subject, Issuer, validity dates, Subject Alternative Name, Key Usage, and Extended Key Usage. Use `keytool` to inspect certificates or trust store entries:
 
 ```bash
 keytool -printcert -file server-leaf.pem -v
 keytool -list -keystore truststore.p12 -storetype PKCS12 -v
 ```
 
-Lệnh thứ hai có thể yêu cầu mật khẩu trust store; không ghi mật khẩu vào lịch sử shell hoặc log chia sẻ. Khi so sánh certificate và private key, chỉ so sánh public key fingerprint/giá trị public key theo quy trình nội bộ; tuyệt đối không in hoặc gửi nội dung private key.
+The second command may prompt for the trust store password; never record passwords in shell history or shared logs. When checking whether a certificate matches a private key, compare only public key fingerprints or public key values following internal procedures; never print or transmit private key contents.
 
-### 5.3. Bật log TLS của JDK khi dùng JSSE
+### 5.3. Enabling JDK TLS Debug Logging for JSSE
 
-Khi Netty dùng JDK `SSLEngine`, có thể chạy tiến trình thử nghiệm với:
+When Netty uses JDK `SSLEngine`, you can run a diagnostic process with:
 
 ```bash
 -Djavax.net.debug=ssl,handshake,trustmanager
 ```
 
-Log giúp thấy phiên bản, cipher, certificate chain và quyết định trust manager. Tùy phiên bản JDK, nội dung và mức chi tiết có thể khác nhau. Nếu Netty dùng native OpenSSL provider, log JSSE không phản ánh đầy đủ handshake do OpenSSL xử lý; hãy bật log của provider hoặc thu thập bằng chứng ở endpoint tương ứng.
+Logs reveal protocol version, cipher, certificate chain, and trust manager decisions. Exact formatting and verbosity vary by JDK version. If Netty uses a native OpenSSL provider, JSSE debug logs will not reflect OpenSSL-handled handshakes fully; enable provider-level diagnostics or capture endpoint evidence instead.
 
-Chỉ bật debug trong môi trường có kiểm soát vì log rất lớn và có thể chứa thông tin định danh, metadata phiên hoặc dữ liệu vận hành nhạy cảm. Không ghi private key, mật khẩu, token hay bí mật cấu hình vào log.
+Enable debug logging only in controlled environments because output is verbose and may include identities, session metadata, or sensitive operational info. Never log private keys, passwords, tokens, or application secrets.
 
-## 6. Theo dõi handshake trong ChannelPipeline
+## 6. Tracking Handshakes Inside ChannelPipeline
 
-Netty phát `SslHandshakeCompletionEvent` khi handshake thành công hoặc thất bại. Có thể quan sát sự kiện này trong handler để ghi nhận kết quả theo channel:
+Netty fires `SslHandshakeCompletionEvent` when a handshake succeeds or fails. Observe this event in a handler to record per-channel outcomes:
 
 ```java
 public final class TlsDiagnosticHandler extends ChannelInboundHandlerAdapter {
@@ -298,10 +298,10 @@ public final class TlsDiagnosticHandler extends ChannelInboundHandlerAdapter {
 
         if (event instanceof SslHandshakeCompletionEvent handshake) {
             if (handshake.isSuccess()) {
-                // Ghi nhận channel và trạng thái handshake thành công.
-                // Có thể lấy protocol/cipher từ SSLSession nếu cần.
+                // Record the channel and successful handshake state.
+                // Protocol/cipher can be read from SSLSession if needed.
             } else {
-                // Ghi nguyên nhân gốc cùng channel/peer đã được xác định.
+                // Log the root cause along with the identified channel/peer.
                 log.warn("TLS handshake failed for {}", ctx.channel(),
                         handshake.cause());
                 ctx.close();
@@ -320,70 +320,69 @@ public final class TlsDiagnosticHandler extends ChannelInboundHandlerAdapter {
 }
 ```
 
-Đặt handler chẩn đoán sau `SslHandler` nếu cần quan sát sự kiện TLS mà `SslHandler` phát ra. Trong triển khai thực tế, tránh ghi cùng một exception ở nhiều tầng gây trùng log; gắn correlation ID, địa chỉ peer, vai trò client/server và thời điểm để ghép log hai phía.
+Place this diagnostic handler after `SslHandler` so it observes TLS events emitted by `SslHandler`. In production code, avoid logging the same exception redundantly across multiple layers; attach correlation IDs, peer addresses, client/server role, and timestamps to correlate logs across both ends.
 
-Nên thu thập các trường sau khi phù hợp:
+Useful fields to collect where appropriate:
 
-- Peer hostname/IP và cổng, vai trò của channel, tên môi trường.
-- TLS provider, phiên bản giao thức và cipher suite sau khi handshake thành công.
-- Loại lỗi gốc, alert nhận được/gửi đi nếu provider cung cấp, và trạng thái trust/hostname verification.
-- Thời gian TCP connect, thời gian handshake và thời điểm channel đóng.
-- Phiên bản JDK, Netty và cấu hình listener/proxy liên quan.
+- Peer hostname/IP and port, channel role, environment name.
+- TLS provider, negotiated protocol version, and cipher suite upon success.
+- Root error class, alert sent/received if exposed by the provider, and trust/hostname verification status.
+- TCP connect duration, handshake duration, and channel close timestamp.
+- JDK and Netty versions, plus relevant listener/proxy config.
 
-Không ghi private key, mật khẩu trust store, nội dung token hoặc dữ liệu ứng dụng. Chỉ log subject/issuer và fingerprint certificate khi cần điều tra, theo chính sách dữ liệu của hệ thống.
+Never log private keys, trust store passwords, tokens, or application payloads. Log certificate subjects/issuers and fingerprints only when needed for investigation, complying with your system's data policy.
 
-## 7. Quy trình chẩn đoán có thứ tự
+## 7. Ordered Diagnostic Procedure
 
-Thực hiện theo trình tự dưới đây để tránh thay đổi nhiều cấu hình cùng lúc:
+Follow this sequence to avoid changing multiple settings simultaneously:
 
-1. **Xác định chặng bị lỗi.** Xác định TCP connect đã thành công chưa, TLS kết thúc tại Netty hay proxy, và bên nào là client/server trong handshake.
-2. **Lấy nguyên nhân gốc.** Ghi toàn bộ stack trace, event `SslHandshakeCompletionEvent`, alert và log của phía còn lại. Phân biệt lỗi trust, hostname, mTLS, protocol và timeout.
-3. **Kiểm tra danh tính endpoint.** Xác nhận hostname client dùng, SNI được gửi, certificate leaf server trả về và SAN có khớp hostname/IP không.
-4. **Kiểm tra chain và trust store.** Xác nhận intermediate chain, CA tin cậy, thời hạn certificate, mục đích sử dụng và trust manager mà tiến trình thực sự nạp.
-5. **Kiểm tra mTLS.** Nếu server yêu cầu client certificate, xác nhận client có key manager, certificate phù hợp và server trust CA phát hành client certificate.
-6. **Kiểm tra tham số TLS.** So sánh phiên bản TLS, cipher suite, provider và ALPN ở hai đầu; xác minh chính sách không loại bỏ toàn bộ lựa chọn chung.
-7. **Kiểm tra Netty pipeline và tải.** Xác nhận `SslHandler` đứng trước decoder, mỗi channel có handler riêng, handshake timeout hợp lý và event loop không chạy tác vụ blocking.
-8. **Tái hiện độc lập.** Dùng OpenSSL với đúng hostname, SNI, CA và phiên bản TLS; sau đó so sánh kết quả với cùng runtime Java và cấu hình Netty.
-9. **Thay đổi một nguyên nhân mỗi lần.** Cập nhật chain/trust/certificate hoặc cấu hình giao thức, triển khai thử, xác nhận handshake và kiểm tra lại kết nối âm tính để chắc rằng xác minh vẫn được bật.
+1. **Pinpoint the failing hop.** Verify TCP connect succeeded, determine whether TLS terminates at Netty or a proxy, and identify client/server roles in the handshake.
+2. **Capture the root cause.** Record the full stack trace, `SslHandshakeCompletionEvent`, alerts, and logs from the opposite side. Separate trust, hostname, mTLS, protocol, and timeout failures.
+3. **Verify endpoint identity.** Confirm the hostname the client used, SNI sent, leaf certificate returned by the server, and whether SAN matches the hostname/IP.
+4. **Verify chain and trust store.** Check intermediate chains, trusted CAs, certificate validity periods, key usages, and the trust manager actually loaded by the process.
+5. **Verify mTLS.** If the server requires client certificates, verify the client has a valid key manager and certificate, and the server trusts the client's issuing CA.
+6. **Verify TLS parameters.** Compare TLS versions, cipher suites, providers, and ALPN on both sides; confirm policies leave at least one shared option.
+7. **Verify Netty pipeline and load.** Ensure `SslHandler` precedes decoders, each channel gets its own handler, handshake timeouts are sensible, and event loops run no blocking tasks.
+8. **Reproduce independently.** Use OpenSSL with the exact hostname, SNI, CA, and TLS version; then compare against the same Java runtime and Netty settings.
+9. **Change one cause at a time.** Update chain/trust/certificate or protocol config, deploy to test, verify handshake success, and run negative tests to prove verification remains enforced.
 
-Bảng định hướng nhanh:
+Quick triage table:
 
-| Nếu thấy | Ưu tiên kiểm tra đầu tiên |
+| If you see | Inspect first |
 |---|---|
-| `PKIX path building failed` | Trust store và intermediate chain |
-| Hostname/SAN mismatch | Host client dùng, SNI và SAN |
-| `unknown_ca` trong mTLS | Trust store của phía gửi alert |
-| `certificate_required` | Client certificate và `ClientAuth` |
-| `protocol_version` | Phiên bản TLS chung |
-| `no cipher suites in common` | Cipher suite và provider |
-| `NotSslRecordException` | Cổng, proxy và điểm TLS termination |
-| Handshake timeout dưới tải | Event loop, proxy, mạng và thời gian xử lý handshake |
+| `PKIX path building failed` | Trust store and intermediate chain |
+| Hostname/SAN mismatch | Client target host, SNI, and SAN |
+| `unknown_ca` in mTLS | Trust store on the side that sent the alert |
+| `certificate_required` | Client certificate and `ClientAuth` |
+| `protocol_version` | Common TLS version |
+| `no cipher suites in common` | Cipher suites and provider |
+| `NotSslRecordException` | Port, proxy, and TLS termination point |
+| Handshake timeout under load | Event loop, proxy, network, and handshake processing time |
 
-## 8. Những lỗi xử lý cần tránh
+## 8. Troubleshooting Pitfalls to Avoid
 
-- **Tắt xác minh certificate để hết lỗi.** Trust-all manager hoặc bỏ hostname verification cho phép kết nối tới server giả mạo. Hãy sửa CA chain, SAN hoặc trust store.
-- **Chỉ kiểm tra certificate leaf.** Một leaf hợp lệ vẫn có thể thất bại vì thiếu intermediate, CA không được trust hoặc mục đích sử dụng không đúng.
-- **Nhầm SNI với hostname verification.** Gửi SNI đúng giúp server chọn certificate; client vẫn cần xác minh certificate đó đại diện cho peer dự kiến.
-- **Dùng chung SslHandler.** Handler giữ trạng thái theo channel; tạo một instance mới cho mỗi kết nối.
-- **Tạo SslContext cho từng request/kết nối.** Việc nạp và phân tích key/certificate tốn tài nguyên; khởi tạo context lúc startup hoặc khi cấu hình được thay đổi có kiểm soát.
-- **Chặn event loop trong lúc handshake.** Không thực hiện I/O đồng bộ, chờ lock hoặc xử lý nặng trong handler chạy trên event loop.
-- **Chỉ log thông báo ngoài cùng.** Luôn giữ nguyên cause chain và tương quan log hai đầu để tránh kết luận sai.
-- **Ép cipher/protocol tùy tiện.** Một cấu hình quá chặt có thể loại bỏ lựa chọn chung hoặc làm hỏng tương thích; chỉ điều chỉnh dựa trên chính sách bảo mật và bằng chứng.
+- **Disabling certificate verification to clear errors.** Trust-all managers or skipping hostname verification lets clients connect to spoofed servers. Fix the CA chain, SAN, or trust store instead.
+- **Inspecting only the leaf certificate.** A valid leaf still fails if an intermediate is missing, the CA is untrusted, or key usage is wrong.
+- **Confusing SNI with hostname verification.** Sending the right SNI helps the server pick a certificate; the client must still verify that certificate matches the intended peer.
+- **Sharing an SslHandler.** The handler keeps per-channel state; instantiate a new one per connection.
+- **Creating SslContext per request/connection.** Loading and parsing keys/certificates is expensive; build contexts at startup or on controlled config reloads.
+- **Blocking the event loop during handshakes.** Never run synchronous I/O, lock waits, or heavy processing inside handlers running on the event loop.
+- **Logging only the outermost message.** Always keep the full cause chain and correlate logs from both sides to avoid wrong conclusions.
+- **Pinning ciphers/protocols arbitrarily.** Overly strict settings can eliminate common options or break compatibility; adjust only based on security policy and evidence.
 
-## 9. Checklist trước khi đóng sự cố
+## 9. Pre-Closure Incident Checklist
 
-- [ ] Đã xác định đúng endpoint, vai trò client/server và điểm TLS termination.
-- [ ] TCP connect thành công; lỗi được xác định là ở TLS handshake hay bước sau handshake.
-- [ ] Certificate chain đầy đủ, đúng thứ tự, còn hiệu lực và có mục đích sử dụng phù hợp.
-- [ ] Trust store thực tế của tiến trình chứa CA cần thiết.
-- [ ] SAN khớp hostname/IP; hostname verification vẫn được bật.
-- [ ] SNI trỏ tới đúng virtual host nếu endpoint cần SNI.
-- [ ] Cấu hình mTLS nhất quán: server yêu cầu gì, client gửi gì, server tin CA nào.
-- [ ] Hai phía có phiên bản TLS, cipher suite và ALPN tương thích.
-- [ ] `SslHandler` đứng trước decoder; mỗi channel có một handler riêng.
-- [ ] Handshake timeout, event loop và proxy đã được kiểm tra dưới tải đại diện.
-- [ ] Log đủ để tái hiện và đối chiếu nhưng không chứa private key, mật khẩu hay bí mật ứng dụng.
-- [ ] Đã kiểm thử cả kết nối hợp lệ và kết nối phải bị từ chối, nhằm xác nhận xác minh TLS vẫn hoạt động.
+- [ ] Identified the exact endpoint, client/server role, and TLS termination point.
+- [ ] Confirmed TCP connect succeeded; confirmed the failure occurred during TLS handshake rather than post-handshake.
+- [ ] Certificate chain is complete, properly ordered, valid in date, and has appropriate key usages.
+- [ ] The process's actual trust store contains the required CAs.
+- [ ] SAN matches the hostname/IP; hostname verification remains enabled.
+- [ ] SNI targets the right virtual host if the endpoint requires SNI.
+- [ ] mTLS configuration is consistent: what the server requires, what the client sends, and which CAs the server trusts.
+- [ ] Both ends share compatible TLS versions, cipher suites, and ALPN.
+- [ ] `SslHandler` precedes decoders; each channel has its own handler instance.
+- [ ] Handshake timeouts, event loops, and proxies have been checked under representative load.
+- [ ] Logs suffice for reproduction and correlation without leaking private keys, passwords, or application secrets.
+- [ ] Tested both valid connections and connections that must be rejected to verify TLS validation remains active.
 
-Một sự cố TLS chỉ nên được đóng khi nguyên nhân gốc đã được xác định, cấu hình sửa lỗi được xác minh ở đúng runtime và các kiểm tra âm tính vẫn chứng minh hệ thống từ chối certificate hoặc danh tính không hợp lệ. Điều này giữ cho lớp bảo vệ TLS của Netty hoạt động đúng trong cả client lẫn server.
-
+A TLS incident should be closed only when the root cause is confirmed, the fix is verified in the exact target runtime, and negative tests confirm the system still rejects invalid certificates or identities. This keeps Netty's TLS protection sound across both clients and servers.

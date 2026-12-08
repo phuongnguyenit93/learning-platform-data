@@ -1,87 +1,87 @@
-# Unit và integration test cho authentication
+# Unit and integration tests for authentication
 
-Authentication là quá trình xác minh danh tính của người hoặc workload đang gọi API. Một endpoint có thể được viết đúng nhưng vẫn không an toàn nếu cấu hình JWT chấp nhận sai issuer, password encoder bị cấu hình yếu, session không bị thu hồi sau logout hoặc refresh token cũ vẫn dùng được sau khi rotation. Vì vậy, kiểm thử authentication phải xác minh cả logic nhỏ bên trong lẫn toàn bộ đường đi từ HTTP request qua security filter, credential verifier và identity provider tới principal được tạo.
+Authentication is the process of verifying the identity of the person or workload calling an API. An endpoint can be written correctly and still be insecure if the JWT configuration accepts the wrong issuer, the password encoder is configured weakly, sessions are not revoked after logout, or old refresh tokens remain usable after rotation. Therefore, authentication testing must verify both the small internal logic and the entire path from the HTTP request through the security filter, credential verifier, and identity provider to the created principal.
 
-Unit test giúp kiểm tra các quy tắc xác thực riêng lẻ như kiểm tra password, thời hạn token, trạng thái tài khoản và chính sách MFA. Integration test xác minh các thành phần thật phối hợp đúng: HTTP filter chain, JWT decoder, JWKS, session repository, database, cookie và cấu hình endpoint. Chỉ mock principal trong mọi test có thể làm suite xanh trong khi ứng dụng thực tế vẫn chấp nhận token sai hoặc bỏ qua authentication filter.
+Unit tests help check isolated verification rules such as password checking, token expiration, account state, and MFA policy. Integration tests verify that real components work together properly: the HTTP filter chain, JWT decoder, JWKS, session repository, database, cookies, and endpoint configuration. Only mocking the principal in every test can keep the suite green while the actual application still accepts invalid tokens or bypasses the authentication filter.
 
-Trong API Security, authentication cần được kiểm thử độc lập với authorization. Authentication trả lời “caller là ai và credential có hợp lệ không”; authorization trả lời “caller được làm gì trên endpoint, object và property nào”. Bài này tập trung vào kiểm chứng danh tính, credential và vòng đời phiên/token; quyền truy cập nghiệp vụ cần có test riêng.
+In API Security, authentication must be tested independently from authorization. Authentication answers "who is the caller and is the credential valid"; authorization answers "what can the caller do on which endpoint, object, and property". This lesson focuses on verifying identity, credentials, and session/token lifecycle; business access permissions need separate tests.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Xác định ranh giới unit test và integration test cho authentication.
-- Kiểm thử password, account state, MFA, session, API key và JWT/OAuth token.
-- Kiểm tra issuer, audience, signature, expiry, not-before, algorithm và key rotation.
-- Viết integration test đi qua Spring Security filter chain thật.
-- Kiểm tra các trường hợp thiếu, sai, hết hạn, bị thu hồi hoặc giả mạo credential.
-- Tạo test fixture an toàn, ổn định và không phụ thuộc secret production.
-- Kiểm tra chống account enumeration, brute force, replay và lỗi cấu hình fail-open.
-- Tổ chức test suite chạy được lặp lại trong CI.
+- Define the boundary between unit tests and integration tests for authentication.
+- Test passwords, account state, MFA, sessions, API keys, and JWT/OAuth tokens.
+- Verify issuer, audience, signature, expiry, not-before, algorithm, and key rotation.
+- Write integration tests that go through a real Spring Security filter chain.
+- Test cases of missing, invalid, expired, revoked, or forged credentials.
+- Create safe, stable test fixtures that do not depend on production secrets.
+- Test against account enumeration, brute force, replay, and fail-open misconfigurations.
+- Organize a repeatable test suite in CI.
 
-## 1. Xác định chính xác điều gì cần được kiểm thử
+## 1. Identify exactly what needs to be tested
 
-Trước khi viết test, mô tả authentication flow đang được sử dụng. Một API có thể chấp nhận nhiều loại credential hoặc nhiều cách xác minh danh tính.
+Before writing tests, describe the authentication flow being used. An API may accept multiple credential types or multiple ways of verifying identity.
 
-| Cơ chế | Đầu vào cần xác minh | Kết quả cần kiểm tra |
+| Mechanism | Input to verify | Outcome to check |
 |---|---|---|
-| Password login | Username/email và password | Đúng danh tính, password sai bị từ chối, trạng thái tài khoản được xét |
-| Session cookie | Session ID/cookie | Session được tìm thấy, còn hạn, chưa bị thu hồi và gắn đúng principal |
-| JWT bearer token | Compact token hoặc signed JWT | Chữ ký, thuật toán, issuer, audience, thời gian và claim bắt buộc |
-| Opaque access token | Bearer token | Introspection/lookup trả active và đúng metadata |
-| API key | Key hoặc key identifier/secret | Key hợp lệ, còn hiệu lực, thuộc client đúng và không bị lộ trong log |
-| mTLS/workload identity | Client certificate | Chain, validity, SAN/identity và trust policy hợp lệ |
-| MFA | OTP, WebAuthn assertion hoặc factor khác | Factor được xác minh, chống replay và gắn đúng phiên đăng nhập |
-| Refresh token | Refresh credential | Rotation, reuse detection, expiry và revocation đúng |
+| Password login | Username/email and password | Correct identity, wrong password rejected, account state considered |
+| Session cookie | Session ID/cookie | Session found, not expired, not revoked, and bound to the right principal |
+| JWT bearer token | Compact token or signed JWT | Signature, algorithm, issuer, audience, timestamps, and required claims |
+| Opaque access token | Bearer token | Introspection/lookup returns active and correct metadata |
+| API key | Key or key identifier/secret | Valid key, still active, belongs to the right client, and not leaked in logs |
+| mTLS/workload identity | Client certificate | Valid chain, validity, SAN/identity, and trust policy |
+| MFA | OTP, WebAuthn assertion, or other factor | Factor verified, replay prevented, and bound to the right login session |
+| Refresh token | Refresh credential | Correct rotation, reuse detection, expiry, and revocation |
 
-Không giả định mọi API dùng cùng một flow. Test phải phản ánh cơ chế thực tế và các điểm tin cậy: nơi credential được nhận, nơi xác minh, nơi tạo principal, nơi lưu session/token state và nơi thu hồi.
+Do not assume every API uses the same flow. Tests must reflect the actual mechanism and trust points: where credentials are received, where they are verified, where the principal is created, where session/token state is stored, and where it is revoked.
 
-### 1.1. Phân biệt authentication với authorization trong test
+### 1.1. Distinguish authentication from authorization in tests
 
-Một test `401 Unauthorized` thường kiểm tra authentication chưa thành công hoặc thiếu credential. `403 Forbidden` thường thể hiện caller đã được xác thực nhưng không có quyền. Tuy nhiên, status code cụ thể còn phụ thuộc contract và chính sách che giấu tài nguyên.
+A `401 Unauthorized` test typically checks that authentication has not succeeded or credentials are missing. `403 Forbidden` typically indicates the caller is authenticated but lacks permission. However, the specific status code also depends on the contract and resource-hiding policy.
 
-Ví dụ:
+For example:
 
-- Không có bearer token tới endpoint cần đăng nhập: kiểm tra authentication, thường mong đợi `401`.
-- Token sai chữ ký hoặc hết hạn: authentication thất bại, thường `401`.
-- Token hợp lệ nhưng thiếu scope/role: authentication thành công, authorization có thể trả `403`.
-- Token hợp lệ của user A gọi object user B: đây là object authorization test; không nên để test đó bị nhầm thành token validation.
+- No bearer token sent to an endpoint requiring login: tests authentication, usually expecting `401`.
+- Token with an invalid signature or expired: authentication fails, usually `401`.
+- Valid token but missing scope/role: authentication succeeds, authorization may return `403`.
+- Valid token of user A calling user B's object: this is an object authorization test; do not confuse it with token validation.
 
-Test suite nên đặt tên theo lớp đang xác minh. Điều này giúp khi test fail, nhóm phát triển biết lỗi thuộc credential verification hay access policy.
+The test suite should be named after the layer being verified. This helps the development team know when a test fails whether the bug belongs to credential verification or access policy.
 
-## 2. Phân lớp test và chọn đúng mức kiểm thử
+## 2. Layer tests and choose the right test level
 
-Một chiến lược thực tế kết hợp ba lớp:
+A practical strategy combines three layers:
 
-1. **Unit test:** kiểm tra quy tắc xác thực thuần, không cần khởi động web server hoặc database thật. Dùng fake clock, fixture token và dependency mock/fake có kiểm soát.
-2. **Integration test:** khởi động ứng dụng hoặc phần lớn security stack, gửi HTTP request thật qua filter chain, kết nối database/session store hoặc test identity provider.
-3. **End-to-end/contract test:** kiểm tra luồng từ client tới identity provider/resource server hoặc OAuth authorization server trong môi trường kiểm thử gần production.
+1. **Unit test:** checks pure verification rules without starting a web server or real database. Uses a fake clock, token fixtures, and controlled mocks/fakes.
+2. **Integration test:** starts the application or most of the security stack, sends real HTTP requests through the filter chain, and connects to a database/session store or test identity provider.
+3. **End-to-end/contract test:** checks the flow from client to identity provider/resource server or OAuth authorization server in a production-like test environment.
 
-| Câu hỏi | Unit test | Integration test |
+| Question | Unit test | Integration test |
 |---|---|---|
-| Password đúng/sai được xử lý thế nào? | Có | Có thể kiểm tra thêm qua login endpoint |
-| Password encoder được cấu hình và gọi đúng không? | Kiểm tra service với encoder thật hoặc test vector | Xác minh bean/config thực tế |
-| JWT decoder từ chối sai issuer/audience không? | Có thể test validator riêng | Phải test decoder/filter chain đang được ứng dụng sử dụng |
-| Endpoint có thực sự yêu cầu authentication không? | Không đủ | Có, gửi HTTP request không credential |
-| Cookie/session được tạo, rotate và revoke đúng không? | Test service logic | Test cookie, repository và filter chain thật |
-| JWKS/key rotation hoạt động không? | Test key selection/validator | Test fetch/cache/refresh của decoder với JWKS server giả lập |
-| MFA factor có chống replay không? | Test verifier và state logic | Test enrollment/challenge/verification endpoint |
+| How are correct/incorrect passwords handled? | Yes | Can additionally be verified through the login endpoint |
+| Is the password encoder configured and called properly? | Test the service with a real encoder or test vectors | Verify the actual bean/config |
+| Does the JWT decoder reject wrong issuer/audience? | Can test the validator separately | Must test the decoder/filter chain used by the application |
+| Does the endpoint actually require authentication? | Insufficient | Yes, send an HTTP request without credentials |
+| Are cookies/sessions created, rotated, and revoked properly? | Test service logic | Test cookies, repository, and real filter chain |
+| Does JWKS/key rotation work? | Test key selection/validator | Test decoder fetch/cache/refresh against a simulated JWKS server |
+| Does the MFA factor prevent replay? | Test verifier and state logic | Test enrollment/challenge/verification endpoints |
 
-Không cần mock mọi thứ trong unit test. Một thuật toán validator hoặc password encoder có thể được dùng thật với key/test data cố định. Mock những boundary bên ngoài như email, SMS, identity provider hoặc secret store khi mục tiêu test không phải tích hợp với nhà cung cấp đó.
+It is not necessary to mock everything in unit tests. A validator algorithm or password encoder can be used directly with fixed keys/test data. Mock external boundaries such as email, SMS, identity providers, or secret stores when the test's goal is not integrating with that provider.
 
-## 3. Unit test cho password authentication
+## 3. Unit tests for password authentication
 
-Password authentication thường có các bước: chuẩn hóa định danh, tìm tài khoản, kiểm tra trạng thái, xác minh password hash, áp dụng rate limit/lockout và tạo session hoặc token. Test nên kiểm tra từng nhánh và các side effect quan trọng.
+Password authentication typically includes these steps: normalizing the identifier, looking up the account, checking account state, verifying the password hash, applying rate limit/lockout, and creating a session or token. Tests should check each branch and important side effects.
 
-### 3.1. Password đúng và sai
+### 3.1. Correct and incorrect passwords
 
-Các trường hợp cơ bản:
+Basic cases:
 
-- Password đúng với hash đã lưu: xác thực thành công.
-- Password sai: xác thực thất bại và không tạo session/access token.
-- Tài khoản không tồn tại: trả lỗi tổng quát giống trường hợp password sai nếu chính sách chống enumeration yêu cầu.
-- Password hash không hợp lệ hoặc encoder lỗi: không coi là đăng nhập thành công.
-- Password input rỗng hoặc vượt giới hạn: xử lý theo contract và giới hạn tài nguyên.
+- Password matches stored hash: authentication succeeds.
+- Incorrect password: authentication fails and no session/access token is created.
+- Non-existent account: returns a generic error identical to the wrong-password case if anti-enumeration policy requires it.
+- Invalid password hash or encoder error: do not treat as a successful login.
+- Empty password input or exceeding length limits: handle according to the contract and resource limits.
 
-Ví dụ JUnit với password encoder thật:
+JUnit example with a real password encoder:
 
 ```java
 class PasswordVerifierTest {
@@ -105,59 +105,59 @@ class PasswordVerifierTest {
 }
 ```
 
-Ví dụ chỉ minh họa hành vi. Work factor cần được chọn theo benchmark và policy của hệ thống; không nhất thiết dùng cùng con số cho mọi môi trường. Test không nên assert chuỗi hash cụ thể vì password hashing có salt ngẫu nhiên. Hãy assert match đúng/sai và kiểm tra format/algorithm metadata theo contract.
+The example only illustrates behavior. The work factor needs to be chosen according to system benchmarks and policy; the same number does not necessarily apply to every environment. Tests should not assert a specific hash string because password hashing uses a random salt. Assert correct/incorrect matching and verify format/algorithm metadata per the contract.
 
-### 3.2. Không làm lộ tài khoản tồn tại
+### 3.2. Do not leak account existence
 
-Nếu API login trả “email không tồn tại” khác với “password sai”, attacker có thể dò danh sách tài khoản. Unit test service có thể xác minh cả hai trường hợp trả cùng error code/message và không tạo token.
+If the login API returns "email does not exist" differently from "wrong password", an attacker can enumerate the account list. Service unit tests can verify both cases return the same error code/message and create no token.
 
-Một số triển khai dùng dummy password hash để giảm khác biệt timing khi user không tồn tại. Nếu có, test nên xác minh dummy hash path được gọi và không vô tình bypass rate limiting. Không nên viết test timing quá cứng trên CI dùng chung vì nhiễu hệ thống có thể lớn; kiểm tra cấu trúc flow và dùng security/performance test chuyên biệt cho timing.
+Some implementations use a dummy password hash to reduce timing differences when a user does not exist. If present, tests should verify the dummy hash path is invoked and does not accidentally bypass rate limiting. Do not write overly strict timing tests on shared CI because system noise can be high; check flow structure and use dedicated security/performance tests for timing.
 
 ### 3.3. Account state
 
-Kiểm tra tài khoản:
+Account checks:
 
-- `ACTIVE`: có thể xác thực nếu credential đúng.
-- `LOCKED`: không cấp session/token dù password đúng.
-- `DISABLED` hoặc `SUSPENDED`: từ chối theo policy.
-- `PENDING_VERIFICATION`: yêu cầu xác minh trước khi cho phép login đầy đủ.
-- `PASSWORD_RESET_REQUIRED`: có thể chỉ cấp quyền vào flow đổi password, không cấp access token thông thường.
-- `DELETED`: không xác thực được theo chính sách retention/restore.
+- `ACTIVE`: can authenticate if credentials are correct.
+- `LOCKED`: do not issue a session/token even if the password is correct.
+- `DISABLED` or `SUSPENDED`: reject according to policy.
+- `PENDING_VERIFICATION`: require verification before allowing full login.
+- `PASSWORD_RESET_REQUIRED`: may only grant access to the password change flow, not issue normal access tokens.
+- `DELETED`: cannot authenticate per retention/restore policy.
 
-Không chỉ test giá trị trả về. Xác minh session/token không được tạo, refresh token không được cấp và audit/security event có reason code phù hợp.
+Do not just test the return value. Verify that no session/token is created, no refresh token is issued, and the audit/security event has an appropriate reason code.
 
-### 3.4. Password migration và rehash
+### 3.4. Password migration and rehash
 
-Khi nâng thuật toán hoặc work factor, hệ thống có thể rehash password sau lần login thành công. Test nên xác minh:
+When upgrading the algorithm or work factor, the system may rehash the password after a successful login. Tests should verify:
 
-- Hash cũ được xác minh bằng encoder tương ứng.
-- Rehash chỉ xảy ra sau khi password đúng.
-- Hash mới dùng thuật toán/work factor hiện hành.
-- Không ghi password hoặc hash vào log.
-- Nếu lưu hash mới thất bại, hệ thống không tạo trạng thái đăng nhập không nhất quán theo policy.
+- The old hash is verified using the corresponding encoder.
+- Rehashing only occurs after the password is verified as correct.
+- The new hash uses the current algorithm/work factor.
+- Neither the password nor the hash is written to logs.
+- If saving the new hash fails, the system does not create an inconsistent login state per policy.
 
-Không cần test mọi implementation detail của thư viện mật mã. Tập trung vào hợp đồng ứng dụng và cấu hình được triển khai.
+There is no need to test every implementation detail of the cryptographic library. Focus on the application contract and deployed configuration.
 
-## 4. Unit test cho JWT validation
+## 4. Unit tests for JWT validation
 
-JWT là dữ liệu có chữ ký hoặc MAC, nhưng không phải mọi JWT đều đáng tin. Resource server cần xác minh chữ ký và các claim bắt buộc trước khi tạo authenticated principal.
+A JWT is signed or MAC-protected data, but not every JWT is trustworthy. The resource server needs to verify the signature and required claims before creating an authenticated principal.
 
-Các kiểm tra thường cần có:
+Checks typically needed:
 
-- Chữ ký hợp lệ bằng key được tin cậy.
-- Thuật toán nằm trong allowlist; từ chối `alg=none` và algorithm confusion.
-- `iss` đúng issuer đã cấu hình.
-- `aud` chứa audience dành cho API hiện tại.
-- `exp` chưa hết hạn.
-- `nbf` đã có hiệu lực.
-- `iat` không nằm trong tương lai vượt policy và token không quá cũ nếu có giới hạn.
-- Claim bắt buộc có đúng kiểu/format.
-- `kid` chọn key trong tập key được tin cậy, không cho token điều khiển URL tải key.
-- Token bị revoke/denylist nếu hệ thống có hỗ trợ trạng thái thu hồi.
+- Valid signature using a trusted key.
+- Algorithm is in the allowlist; reject `alg=none` and algorithm confusion.
+- `iss` matches the configured issuer.
+- `aud` contains the audience intended for the current API.
+- `exp` has not expired.
+- `nbf` is already effective.
+- `iat` is not in the future beyond policy and the token is not too old if a limit exists.
+- Required claims have the right type/format.
+- `kid` selects a key from the trusted key set, not letting the token control the key-fetch URL.
+- Token is revoked/denylisted if the system supports revocation state.
 
-### 4.1. Dùng Clock cố định
+### 4.1. Use a fixed Clock
 
-Không viết test expiry phụ thuộc thời gian thực và `Thread.sleep`. Inject `Clock` để kiểm tra chính xác trước/sau mốc thời gian.
+Do not write expiry tests that depend on real wall-clock time and `Thread.sleep`. Inject `Clock` to check precisely before/after timestamps.
 
 ```java
 class TokenTimeValidatorTest {
@@ -183,123 +183,123 @@ class TokenTimeValidatorTest {
 }
 ```
 
-Đây là ví dụ validator đơn giản. Trong JWT thực tế, `exp`, `nbf` và clock skew phải tuân theo thư viện/contract đang dùng. Test biên tại đúng thời điểm hết hạn, lệch clock cho phép và vượt clock skew.
+This is a simple validator example. In real JWTs, `exp`, `nbf`, and clock skew must follow the library/contract in use. Test boundaries at the exact expiration instant, within allowed clock skew, and beyond clock skew.
 
-### 4.2. Test signature và claim riêng biệt
+### 4.2. Test signature and claims separately
 
-Tạo fixture bằng test key cố định trong test resources hoặc generate key trong test setup. Không dùng private key production. Tạo các token:
+Create fixtures using fixed test keys in test resources or generate keys in test setup. Do not use production private keys. Create tokens:
 
-- Signed bằng trusted key và claim hợp lệ.
-- Signed bằng key khác.
-- Payload bị thay đổi sau khi ký.
-- Sai issuer hoặc audience.
-- Thiếu `exp`/`sub` nếu claim đó bắt buộc.
-- Sai kiểu claim, ví dụ `aud` dạng string khi parser/policy yêu cầu array hoặc ngược lại.
+- Signed with a trusted key and valid claims.
+- Signed with another key.
+- Payload modified after signing.
+- Wrong issuer or audience.
+- Missing `exp`/`sub` if those claims are required.
+- Wrong claim type, for example `aud` as a string when the parser/policy requires an array or vice versa.
 - Unknown `kid`.
-- Thuật toán không được phép.
+- Disallowed algorithm.
 
-Đảm bảo test xác minh toàn bộ validator chain, không chỉ decode payload. Decode JWT mà không verify chữ ký không chứng minh token hợp lệ.
+Ensure tests verify the entire validator chain, not just decoding the payload. Decoding a JWT without verifying the signature does not prove the token is valid.
 
-### 4.3. JWKS và key rotation
+### 4.3. JWKS and key rotation
 
-Nếu ứng dụng lấy public key từ JWKS endpoint, test integration nên mô phỏng:
+If the application fetches public keys from a JWKS endpoint, integration tests should simulate:
 
-- JWKS có key hiện hành: token ký bằng key tương ứng được chấp nhận.
-- Key ID không tồn tại: token bị từ chối.
-- JWKS rotate thêm key mới: decoder có thể refresh theo cache policy và chấp nhận token mới.
-- Key cũ bị loại: token cũ bị từ chối sau khi cache/overlap policy hết hiệu lực.
-- JWKS endpoint timeout hoặc trả dữ liệu sai: không chấp nhận token không xác minh được.
-- Token có `jku`/`x5u` trỏ tới host do attacker chọn: verifier không tự tải key từ URL đó nếu profile không cho phép.
+- JWKS has the current key: tokens signed with the corresponding key are accepted.
+- Key ID does not exist: token is rejected.
+- JWKS rotates to add a new key: the decoder can refresh per cache policy and accept the new token.
+- Old key is removed: old tokens are rejected after the cache/overlap policy expires.
+- JWKS endpoint times out or returns malformed data: do not accept unverifiable tokens.
+- Token has `jku`/`x5u` pointing to an attacker-chosen host: verifier does not fetch keys from that URL if the profile forbids it.
 
-Test rotation cần tính tới cache TTL và overlap giữa key cũ/mới. Không viết test kỳ vọng key cũ bị từ chối ngay lập tức nếu thiết kế có thời gian chuyển tiếp hợp lệ.
+Rotation tests must account for cache TTL and overlap between old/new keys. Do not write tests expecting the old key to be rejected immediately if the design includes a valid transition period.
 
-## 5. Unit test cho opaque token, API key và mTLS identity
+## 5. Unit tests for opaque tokens, API keys, and mTLS identity
 
 ### 5.1. Opaque access token
 
-Với token opaque, resource server thường gọi introspection endpoint hoặc tra trạng thái trong hệ thống tin cậy. Kiểm tra:
+For opaque tokens, the resource server usually calls an introspection endpoint or looks up state in a trusted system. Check:
 
-- Token active được map đúng subject/client/scope/expiry.
-- Token inactive, expired hoặc revoked bị từ chối.
-- Introspection timeout/5xx không biến thành active.
-- Audience/resource không khớp bị từ chối.
-- Cache introspection không giữ trạng thái active lâu hơn policy revocation.
-- Không log token thô trong request hoặc introspection call.
+- Active token maps to the right subject/client/scope/expiry.
+- Inactive, expired, or revoked token is rejected.
+- Introspection timeout/5xx does not turn into active.
+- Mismatched audience/resource is rejected.
+- Introspection cache does not retain active state longer than revocation policy.
+- Raw tokens are not logged in requests or introspection calls.
 
 ### 5.2. API key
 
-API key nên có định danh để tìm record và secret ngẫu nhiên đủ mạnh. Test cần xác minh:
+An API key should have an identifier to look up the record and a sufficiently strong random secret. Tests must verify:
 
-- Key hợp lệ map đúng client/workload.
-- Key sai, hết hạn, disabled hoặc revoked bị từ chối.
-- Key thuộc môi trường/tenant khác không được dùng chéo.
-- Rotation cho phép overlap đúng thời hạn và thu hồi key cũ.
-- Secret chỉ hiển thị khi tạo nếu thiết kế yêu cầu; database lưu hash/HMAC phù hợp, không lưu plain text.
-- Rate limit và lockout áp dụng theo key/client mà không làm lộ key trong log.
+- Valid key maps to the right client/workload.
+- Invalid, expired, disabled, or revoked key is rejected.
+- Key from another environment/tenant cannot be used across boundaries.
+- Rotation allows overlap for the proper duration and revokes the old key.
+- The secret is only shown upon creation if required by the design; the database stores an appropriate hash/HMAC, not plaintext.
+- Rate limiting and lockout apply per key/client without exposing the key in logs.
 
-Không dùng API key dễ đoán như `client-123`. Nếu dùng prefix để tra cứu nhanh, prefix không được xem là secret; phần secret cần entropy cao và được so sánh an toàn.
+Do not use predictable API keys like `client-123`. If a prefix is used for fast lookup, the prefix must not be treated as secret; the secret portion needs high entropy and constant-time/safe comparison.
 
 ### 5.3. mTLS/workload identity
 
-Nếu authentication dựa trên client certificate, test trust policy:
+If authentication relies on client certificates, test the trust policy:
 
-- Certificate chain được CA tin cậy ký.
-- Certificate còn hạn và chưa bị revoke theo cơ chế triển khai.
-- SAN/subject identity khớp workload được phép.
-- Certificate từ CA khác hoặc identity không đúng bị từ chối.
-- Client không có certificate bị từ chối nếu endpoint yêu cầu mTLS.
-- Proxy terminate TLS truyền identity qua trust channel đã xác thực, không qua header client tự đặt.
+- Certificate chain signed by a trusted CA.
+- Certificate is valid (not expired) and not revoked per the implemented mechanism.
+- SAN/subject identity matches an allowed workload.
+- Certificate from another CA or with the wrong identity is rejected.
+- Client without a certificate is rejected if the endpoint requires mTLS.
+- TLS-terminating proxy passes identity over an authenticated trust channel, not via client-settable headers.
 
-Không chỉ test certificate chain hợp lệ; cần test mapping certificate sang service identity vì đây là bước quyết định workload nào đang gọi API.
+Do not only test a valid certificate chain; test mapping the certificate to a service identity because this step determines which workload is calling the API.
 
-## 6. Unit test cho MFA và step-up authentication
+## 6. Unit tests for MFA and step-up authentication
 
-MFA flow có thể gồm enrollment, challenge, verification, recovery và session upgrade. Test các quy tắc:
+An MFA flow may include enrollment, challenge, verification, recovery, and session upgrade. Test these rules:
 
-- OTP đúng và trong time window được chấp nhận.
-- OTP sai, hết hạn hoặc đã dùng bị từ chối.
-- Counter/attempt limit được áp dụng.
-- TOTP không được chấp nhận lại nếu policy yêu cầu chống replay bằng last accepted timestep.
-- WebAuthn assertion kiểm tra challenge, origin, RP ID, signature và counter theo policy.
-- Recovery code chỉ dùng một lần và được lưu dạng an toàn.
-- Thay đổi MFA factor yêu cầu xác minh phù hợp.
-- Step-up authentication tạo mức assurance/session state mới đúng thời hạn.
+- Correct OTP within the time window is accepted.
+- Incorrect, expired, or already-used OTP is rejected.
+- Counter/attempt limit is enforced.
+- TOTP is not accepted again if policy requires replay protection via last accepted timestep.
+- WebAuthn assertion checks challenge, origin, RP ID, signature, and counter per policy.
+- Recovery codes are single-use and stored securely.
+- Changing MFA factors requires appropriate verification.
+- Step-up authentication creates a new assurance level/session state with the right expiration.
 
-Không test TOTP bằng cách đợi thời gian thật đổi mã. Dùng Clock cố định và secret test. Không lưu seed/OTP/recovery code thật trong fixture hoặc log.
+Do not test TOTP by waiting for real time to rotate codes. Use a fixed Clock and test secrets. Do not store real seeds/OTPs/recovery codes in fixtures or logs.
 
-## 7. Unit test cho refresh token và session lifecycle
+## 7. Unit tests for refresh token and session lifecycle
 
-Refresh token thường có vòng đời dài hơn access token nên cần test rotation và thu hồi chặt chẽ.
+Refresh tokens typically have a longer lifetime than access tokens, so rotation and revocation must be tested strictly.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Refresh token hợp lệ, chưa dùng | Cấp access token mới và refresh token mới theo rotation policy |
-| Dùng lại refresh token cũ | Từ chối; có thể revoke token family theo policy |
-| Token hết hạn/revoked | Từ chối |
-| Token thuộc client/session khác | Từ chối |
-| Logout | Session/refresh token bị revoke theo contract |
-| Password reset hoặc account disable | Các session/token cần thu hồi bị vô hiệu |
-| Hai request refresh đồng thời | Không tạo hai nhánh token hợp lệ ngoài policy |
-| Token store unavailable | Không fallback cấp token không xác minh được |
+| Valid, unused refresh token | Issues new access token and new refresh token per rotation policy |
+| Reuse of old refresh token | Rejects; may revoke token family per policy |
+| Expired/revoked token | Rejects |
+| Token belonging to another client/session | Rejects |
+| Logout | Session/refresh token revoked per contract |
+| Password reset or account disable | Sessions/tokens requiring revocation are invalidated |
+| Two concurrent refresh requests | Does not create two valid token branches outside policy |
+| Token store unavailable | Does not fall back to issuing unverified tokens |
 
-Với session cookie, test tạo session, cookie flags (`Secure`, `HttpOnly`, `SameSite`), expiry, rotation sau login/privilege change, logout và server-side invalidation. Kiểm tra session fixation: session ID trước login không được giữ nguyên như session đã xác thực nếu framework/policy yêu cầu rotate.
+For session cookies, test session creation, cookie flags (`Secure`, `HttpOnly`, `SameSite`), expiry, rotation after login/privilege change, logout, and server-side invalidation. Check session fixation: the pre-login session ID must not remain identical as the authenticated session if the framework/policy requires rotation.
 
-## 8. Integration test phải đi qua security filter chain thật
+## 8. Integration tests must go through the real security filter chain
 
-Một lỗi phổ biến là dùng `@WithMockUser` hoặc `SecurityMockMvcRequestPostProcessors.user()` cho tất cả test rồi kết luận authentication hoạt động. Những helper này thường thiết lập SecurityContext trực tiếp và bỏ qua bước xác minh password/JWT/session ở filter chain. Chúng hữu ích cho authorization test, nhưng không đủ để kiểm tra authentication mechanism.
+A common mistake is using `@WithMockUser` or `SecurityMockMvcRequestPostProcessors.user()` for all tests and concluding authentication works. These helpers usually set the SecurityContext directly and skip password/JWT/session verification in the filter chain. They are useful for authorization tests, but insufficient to test the authentication mechanism.
 
-Đối với authentication integration test:
+For authentication integration tests:
 
-- Khởi động `SecurityFilterChain` thực tế của ứng dụng.
-- Gửi request HTTP với credential thực tế theo contract.
-- Không inject principal giả nếu mục tiêu là kiểm tra credential validation.
-- Xác minh response status, headers/cookies và principal được tạo trong controller/service test probe.
-- Kiểm tra request không credential, credential sai và credential hợp lệ.
-- Đảm bảo endpoint thật sự được bảo vệ; không chỉ test một controller method gọi trực tiếp.
+- Start the application's actual `SecurityFilterChain`.
+- Send HTTP requests with real credentials per the contract.
+- Do not inject a fake principal when the goal is to test credential validation.
+- Verify response status, headers/cookies, and the principal created in a test controller/service probe.
+- Test requests with no credentials, invalid credentials, and valid credentials.
+- Ensure the endpoint is truly protected; do not just invoke a controller method directly.
 
-### 8.1. Ví dụ MockMvc với JWT Resource Server
+### 8.1. MockMvc example with JWT Resource Server
 
-Ví dụ cấu hình test dùng decoder thật với public key test cố định và gửi bearer token ký bởi private key test:
+Example test configuration using a real decoder with a fixed test public key and sending a bearer token signed by a test private key:
 
 ```java
 @SpringBootTest
@@ -338,40 +338,40 @@ class JwtAuthenticationIntegrationTest {
 }
 ```
 
-Đây là skeleton; `TestJwtIssuer`, public key và validator cần được cấu hình cho đúng ứng dụng. Dùng `Clock` test hoặc thời gian cố định thay `Instant.now()` trực tiếp nếu cần test expiry chính xác. Endpoint `/api/me` phải đi qua filter chain đang dùng trong production profile tương ứng.
+This is a skeleton; `TestJwtIssuer`, the public key, and the validator must be configured to match the application. Use a test `Clock` or fixed timestamp instead of `Instant.now()` directly if exact expiry testing is needed. The `/api/me` endpoint must go through the filter chain used in the corresponding production profile.
 
-### 8.2. Vì sao không dùng `jwt()` helper cho mọi JWT test?
+### 8.2. Why not use the `jwt()` helper for all JWT tests?
 
-Spring Security cung cấp helper như `jwt()` để tạo authentication token trong test mà không cần ký JWT thật. Đây là cách nhanh để kiểm tra controller hoặc authorization rule sau khi principal đã được tạo. Nhưng helper không xác minh chữ ký, issuer, audience, expiry hoặc JWKS. Dùng nó cho test authorization; dùng bearer token thật được ký bằng test key để kiểm tra resource server authentication.
+Spring Security provides helpers like `jwt()` to create an authentication token in tests without signing a real JWT. This is a fast way to test controllers or authorization rules once a principal has been created. However, the helper does not verify signatures, issuer, audience, expiry, or JWKS. Use it for authorization tests; use real bearer tokens signed with test keys to test resource server authentication.
 
-### 8.3. Kiểm tra endpoint protection theo ma trận
+### 8.3. Matrix testing for endpoint protection
 
-Gọi từng nhóm endpoint với:
+Call each group of endpoints with:
 
-- Không có credential.
-- Header Authorization rỗng hoặc sai scheme.
-- Token malformed.
-- Token hết hạn.
-- Token sai chữ ký.
-- Token đúng chữ ký nhưng sai issuer/audience.
-- Token hợp lệ.
+- No credentials.
+- Empty `Authorization` header or wrong scheme.
+- Malformed token.
+- Expired token.
+- Token with invalid signature.
+- Token with valid signature but wrong issuer/audience.
+- Valid token.
 
-Kết quả phải khớp security contract. Không để một endpoint bị bỏ quên do matcher order hoặc cấu hình `permitAll` quá rộng. Test endpoint inventory có thể tạo danh sách route cần authentication và kiểm tra từng route, nhưng danh sách đó phải được duy trì theo API contract.
+Results must match the security contract. Do not let an endpoint be overlooked due to matcher order or overly broad `permitAll` configuration. Endpoint inventory tests can build a list of routes requiring authentication and verify each route, but that list must be maintained against the API contract.
 
-## 9. Integration test cho password login và session cookie
+## 9. Integration tests for password login and session cookies
 
-Với login endpoint, gửi request HTTP thực tế và kiểm tra:
+For the login endpoint, send real HTTP requests and check:
 
-1. Password đúng tạo session hoặc token đúng contract.
-2. Cookie có flags phù hợp nếu dùng session cookie.
-3. Password sai trả lỗi tổng quát và không tạo session.
-4. User locked/disabled không được cấp credential.
-5. Login nhiều lần thất bại áp dụng rate limit/lockout.
-6. Session ID được rotate sau authentication nếu cấu hình yêu cầu.
-7. Logout thu hồi session và cookie bị xóa/expire theo contract.
-8. Session cũ không còn truy cập endpoint protected.
+1. Correct password creates a session or token per the contract.
+2. Cookie has appropriate flags if session cookies are used.
+3. Wrong password returns a generic error and creates no session.
+4. Locked/disabled users are not issued credentials.
+5. Multiple failed logins apply rate limit/lockout.
+6. Session ID is rotated after authentication if required by configuration.
+7. Logout revokes the session and deletes/expires the cookie per the contract.
+8. Old session can no longer access protected endpoints.
 
-Ví dụ kiểm tra cookie:
+Example cookie check:
 
 ```java
 mockMvc.perform(post("/login")
@@ -384,181 +384,181 @@ mockMvc.perform(post("/login")
     .andExpect(cookie().secure("SESSION", true));
 ```
 
-Status và cookie name phụ thuộc ứng dụng. Với REST login có thể trả JSON/token thay vì redirect. `SameSite` thường cần kiểm tra trực tiếp `Set-Cookie` header vì matcher của test framework có thể không cung cấp assertion chuyên biệt.
+Status and cookie name depend on the application. For REST login, it may return JSON/tokens instead of a redirect. `SameSite` often needs to be inspected directly on the `Set-Cookie` header because test framework matchers may not provide a dedicated assertion.
 
-### 9.1. CSRF trong session-based login
+### 9.1. CSRF in session-based login
 
-Nếu authentication dựa trên cookie tự động được browser gửi, integration test cần xác minh CSRF protection cho request thay đổi trạng thái. Kiểm tra request POST/PATCH/DELETE không có CSRF token bị từ chối và request có token hợp lệ được xử lý. Đây là test CSRF riêng nhưng có liên hệ trực tiếp với cách session authentication được sử dụng.
+If authentication relies on cookies automatically sent by the browser, integration tests must verify CSRF protection for state-changing requests. Check that POST/PATCH/DELETE requests without a CSRF token are rejected and requests with a valid token are processed. This is a separate CSRF test, but directly tied to how session authentication is used.
 
-Không tắt CSRF trong test chỉ để MockMvc request dễ chạy nếu production dùng session cookie. Nếu API dùng stateless bearer token trong Authorization header, cấu hình CSRF có thể khác; test phải phản ánh authentication model thực tế.
+Do not disable CSRF in tests just to make MockMvc requests easier to run if production uses session cookies. If the API uses stateless bearer tokens in the Authorization header, CSRF configuration may differ; tests must reflect the real authentication model.
 
-## 10. Integration test với identity provider hoặc JWKS
+## 10. Integration tests with identity provider or JWKS
 
-Không nên phụ thuộc Internet hoặc identity provider production trong CI. Dùng test authorization server/JWKS endpoint giả lập hoặc container riêng với key test.
+Do not depend on the Internet or a production identity provider in CI. Use a test authorization server/simulated JWKS endpoint or an isolated container with test keys.
 
-Test cần bao phủ:
+Tests should cover:
 
-- Discovery/JWKS endpoint đúng host đã cấu hình.
-- Token từ issuer được tin cậy.
-- Unknown issuer và audience bị từ chối.
-- JWKS rotate key và decoder refresh theo policy.
-- JWKS trả `404`, `500`, timeout, JSON lỗi hoặc key không hợp lệ.
-- Cache key không giữ key bị thu hồi quá lâu so với policy.
-- Opaque token introspection trả `active=false` hoặc unavailable.
-- TLS certificate của identity provider được xác minh; không tắt hostname verification trong test rồi vô tình đưa cấu hình đó vào production.
+- Discovery/JWKS endpoint matches the configured host.
+- Tokens from a trusted issuer.
+- Unknown issuer and audience are rejected.
+- JWKS key rotation and decoder refresh per policy.
+- JWKS returning `404`, `500`, timeout, malformed JSON, or invalid keys.
+- Key cache does not keep revoked keys longer than policy allows.
+- Opaque token introspection returning `active=false` or unavailable.
+- TLS certificate of the identity provider is verified; do not disable hostname verification in tests and accidentally carry that configuration into production.
 
-Khi identity provider không khả dụng, hệ thống không được chấp nhận token chưa xác minh. Có thể trả `503` hoặc `401` tùy điểm lỗi và contract, nhưng không được fail open.
+When the identity provider is unavailable, the system must not accept unverified tokens. It may return `503` or `401` depending on the failure point and contract, but must not fail open.
 
-## 11. Rate limit, lockout và chống brute force
+## 11. Rate limit, lockout, and brute-force protection
 
-Authentication endpoint là mục tiêu thường xuyên của credential stuffing và brute force. Test các kiểm soát:
+Authentication endpoints are frequent targets of credential stuffing and brute force. Test these controls:
 
-- Rate limit theo account, IP/network, client ID hoặc kết hợp theo policy.
-- Lockout hoặc progressive delay không cho attacker dễ dàng khóa tài khoản người khác vĩnh viễn.
-- Không tiết lộ account tồn tại qua message/status/timing quá rõ.
-- MFA challenge có giới hạn attempt và cooldown.
-- Password reset/OTP endpoint có quota riêng.
-- Distributed rate limit hoạt động giữa nhiều instance, không chỉ trong memory của một JVM.
-- Retry của client/proxy không vô tình nhân đôi lần kiểm tra hoặc bypass counter.
+- Rate limiting per account, IP/network, client ID, or combination per policy.
+- Lockout or progressive delay does not let an attacker easily lock someone else's account permanently.
+- Do not reveal account existence via overly clear messages/status/timing.
+- MFA challenges have attempt limits and cooldowns.
+- Password reset/OTP endpoints have separate quotas.
+- Distributed rate limiting works across multiple instances, not only in the memory of a single JVM.
+- Client/proxy retries do not accidentally double-count checks or bypass counters.
 
-Test unit có thể xác minh quyết định rate limiter và lockout policy với Clock cố định. Integration test cần dùng store thực tế hoặc Testcontainers để xác minh counter được chia sẻ giữa instance/transaction nếu hệ thống phân tán.
+Unit tests can verify rate limiter decisions and lockout policy with a fixed Clock. Integration tests need a real store or Testcontainers to verify counters are shared across instances/transactions if the system is distributed.
 
-Không đặt ngưỡng quá thấp trong test làm hỏng test song song; dùng test profile và namespace riêng. Test lockout cần xác minh cả khả năng mở khóa an toàn, audit và tránh reset counter do thay đổi node.
+Do not set thresholds too low in tests such that parallel tests break; use a separate test profile and namespace. Lockout tests must also verify safe unlocking, auditing, and avoiding counter resets due to node changes.
 
-## 12. Test error handling và không rò rỉ thông tin
+## 12. Test error handling and prevent information leaks
 
-Authentication failure response cần nhất quán và không chứa:
+Authentication failure responses must be consistent and must not contain:
 
-- Password hoặc token nhận được.
-- Secret/key material hoặc nội dung JWKS nội bộ.
-- Stack trace, SQL, đường dẫn file hoặc tên class.
-- Chi tiết cho biết account cụ thể có tồn tại hay không nếu policy chống enumeration.
-- Thông tin nội bộ về thuật toán/secret rotation có thể giúp attacker.
+- Received passwords or tokens.
+- Secret/key material or internal JWKS content.
+- Stack traces, SQL, file paths, or class names.
+- Details revealing whether a specific account exists if anti-enumeration policy applies.
+- Internal information about algorithms/secret rotation that could help an attacker.
 
-Test response body, header và log output. Một API có thể trả `401` đúng nhưng logger lại ghi toàn bộ `Authorization` header. Test redaction phải quét cả structured log và exception.
+Test response bodies, headers, and log output. An API might return `401` properly while a logger records the entire `Authorization` header. Redaction tests must scan both structured logs and exceptions.
 
-Kiểm tra `WWW-Authenticate` header theo authentication scheme và error semantics của API. Không đưa token hoặc thông tin bí mật vào error description. Tránh trả cùng một response `500` cho lỗi cấu hình nội bộ nếu cần phân biệt operational alert; client vẫn chỉ nhận thông báo an toàn.
+Check the `WWW-Authenticate` header according to the authentication scheme and API error semantics. Do not put tokens or secrets into error descriptions. Avoid returning the same `500` response for internal configuration errors if operational alerts need to distinguish them; clients still receive only a safe message.
 
-## 13. Test concurrency và failure mode
+## 13. Test concurrency and failure modes
 
-Authentication thường liên quan trạng thái thay đổi đồng thời. Những race condition có thể xuất hiện khi:
+Authentication often involves concurrently changing state. Race conditions can appear when:
 
-- Hai request cùng refresh một refresh token.
-- User logout trong lúc một request protected đang được xử lý.
-- Admin disable account khi token/session vẫn còn hạn.
-- MFA OTP được submit đồng thời hai lần.
-- Password reset và login xảy ra cùng lúc.
-- Key rotation diễn ra khi nhiều instance đang cache JWKS khác nhau.
+- Two requests simultaneously refresh the same refresh token.
+- A user logs out while a protected request is being processed.
+- An admin disables an account while a token/session is still valid.
+- An MFA OTP is submitted twice concurrently.
+- Password reset and login happen simultaneously.
+- Key rotation happens while multiple instances have different cached JWKS.
 
-Test concurrency nên dùng barrier/latch hoặc cơ chế đồng bộ rõ ràng thay vì `sleep`. Xác minh chỉ một refresh token rotation được chấp nhận theo policy, OTP one-time không thể dùng hai lần và trạng thái disable/revoke có hiệu lực trong giới hạn thời gian đã cam kết.
+Concurrency tests should use barriers/latches or explicit synchronization mechanisms instead of `sleep`. Verify that only one refresh token rotation is accepted per policy, one-time OTPs cannot be used twice, and disable/revoke states take effect within the committed time bound.
 
-Mô phỏng dependency failure:
+Simulate dependency failures:
 
 - Database user lookup timeout.
 - Session store unavailable.
 - JWKS/introspection endpoint timeout.
-- Secret manager không truy cập được.
-- Clock skew hoặc clock source lỗi.
+- Secret manager unreachable.
+- Clock skew or clock source failure.
 
-Hệ thống phải từ chối credential khi không thể xác minh. Không dùng cache stale hoặc service account quyền rộng làm fallback nếu điều đó phá vỡ policy đã định nghĩa. Nếu có chế độ offline validation, phải nêu rõ giới hạn revocation và test chính sách đó.
+The system must reject credentials when it cannot verify them. Do not fall back to stale caches or overly broad service accounts if that breaks defined policy. If an offline validation mode exists, revocation limits must be stated explicitly and that policy tested.
 
-## 14. Test fixture và dữ liệu kiểm thử an toàn
+## 14. Safe test fixtures and test data
 
-Test authentication thường xử lý dữ liệu nhạy cảm. Hãy thiết kế fixture an toàn:
+Authentication tests often handle sensitive data. Design safe fixtures:
 
-- Chỉ dùng account giả và email domain dành cho test.
-- Dùng password test không được tái sử dụng ở production.
-- Dùng keypair, shared secret và certificate được tạo riêng cho test.
-- Không import database dump production chứa password hash, token hoặc PII.
-- Không ghi credential vào test report, snapshot, CI artifact hoặc console output.
-- Dùng clock cố định và test data có thể tái tạo.
-- Mỗi test tạo namespace/account/session riêng để tránh ảnh hưởng test chạy song song.
-- Dọn session, token, key và record sau test.
+- Use only fake accounts and test-dedicated email domains.
+- Use test passwords that are never reused in production.
+- Use keypairs, shared secrets, and certificates generated specifically for tests.
+- Do not import production database dumps containing password hashes, tokens, or PII.
+- Do not write credentials to test reports, snapshots, CI artifacts, or console output.
+- Use a fixed clock and reproducible test data.
+- Each test creates its own namespace/account/session to avoid affecting parallel tests.
+- Clean up sessions, tokens, keys, and records after tests.
 
-Với Testcontainers hoặc external test service, dùng network/profile tách biệt và pin image/version phù hợp. Không để test vô tình gọi SMS/email thật hoặc gửi thông báo tới người dùng thật; thay bằng adapter fake hoặc mailbox sandbox.
+With Testcontainers or external test services, use isolated networks/profiles and pin appropriate image/versions. Do not let tests accidentally call real SMS/email services or send notifications to real users; substitute fake adapters or sandbox mailboxes.
 
-## 15. Ví dụ test matrix cho authentication
+## 15. Example test matrix for authentication
 
-| Nhóm | Test case | Kết quả cần xác minh |
+| Group | Test case | Outcome to verify |
 |---|---|---|
-| Password | Password đúng | Principal/session/token được tạo đúng |
-| Password | Password sai | Từ chối, không tạo session/token |
-| Account | User disabled/locked | Từ chối dù password đúng |
-| Enumeration | User không tồn tại vs password sai | Response không tiết lộ account tồn tại theo policy |
-| JWT | Signature sai | `401`, không tạo authenticated principal |
-| JWT | `alg=none`/algorithm ngoài allowlist | Từ chối |
-| JWT | Issuer/audience sai | Từ chối |
-| JWT | Expired/not-before | Từ chối theo clock skew policy |
-| JWKS | Unknown kid/key rotation | Refresh hoặc từ chối theo policy, không tin key tùy ý |
-| Opaque token | Introspection inactive/timeout | Từ chối, không fail open |
-| API key | Invalid/expired/revoked | Từ chối và không log secret |
-| mTLS | Certificate không tin cậy/SAN sai | Handshake hoặc identity mapping thất bại |
-| MFA | OTP sai/hết hạn/replay | Từ chối, attempt counter được cập nhật |
-| Refresh | Reuse token cũ | Từ chối và xử lý token family theo policy |
-| Session | Logout/expiry/rotation | Session cũ không còn hợp lệ |
-| Brute force | Vượt rate limit | Throttle/lockout đúng policy |
-| Failure | Identity provider/store unavailable | Fail closed, alert phù hợp |
-| Logging | Credential sai | Không log password/token/secret |
-| Filter chain | Endpoint protected không credential | Request bị chặn trước controller |
+| Password | Correct password | Principal/session/token created properly |
+| Password | Wrong password | Rejected, no session/token created |
+| Account | User disabled/locked | Rejected even with correct password |
+| Enumeration | Non-existent user vs wrong password | Response does not reveal account existence per policy |
+| JWT | Invalid signature | `401`, no authenticated principal created |
+| JWT | `alg=none`/algorithm outside allowlist | Rejected |
+| JWT | Wrong issuer/audience | Rejected |
+| JWT | Expired/not-before | Rejected per clock skew policy |
+| JWKS | Unknown kid/key rotation | Refreshed or rejected per policy, no arbitrary keys trusted |
+| Opaque token | Introspection inactive/timeout | Rejected, does not fail open |
+| API key | Invalid/expired/revoked | Rejected and secret not logged |
+| mTLS | Untrusted certificate/wrong SAN | Handshake or identity mapping fails |
+| MFA | Wrong/expired/replayed OTP | Rejected, attempt counter updated |
+| Refresh | Reuse of old token | Rejected and token family handled per policy |
+| Session | Logout/expiry/rotation | Old session no longer valid |
+| Brute force | Exceeds rate limit | Throttled/locked out per policy |
+| Failure | Identity provider/store unavailable | Fail closed, appropriate alert |
+| Logging | Invalid credential | Password/token/secret not logged |
+| Filter chain | Protected endpoint without credentials | Request blocked before controller |
 
-## 16. Tổ chức test suite trong CI
+## 16. Organize the test suite in CI
 
-Một pipeline có thể chạy theo thứ tự:
+A pipeline can run in this order:
 
 ```mermaid
 flowchart TD
-    A[Compile và static checks] --> B[Unit tests: password/token/MFA policy]
+    A[Compile and static checks] --> B[Unit tests: password/token/MFA policy]
     B --> C[Security config tests]
     C --> D[Integration: MockMvc + filter chain]
     D --> E[Integration: database/session/JWKS test service]
-    E --> F[Concurrency và failure-mode tests]
+    E --> F[Concurrency and failure-mode tests]
     F --> G[Security regression report]
 ```
 
-Unit test chạy nhanh và thường xuyên. Integration test có thể chạy trong pull request hoặc pipeline kiểm soát; test concurrency/failure injection có thể chạy theo lịch hoặc trước release nếu chi phí cao. Các test quan trọng như endpoint protection, token validation và fail-closed không nên chỉ chạy thủ công.
+Unit tests run fast and frequently. Integration tests can run on pull requests or gated pipelines; concurrency/failure injection tests can run on a schedule or before release if costly. Critical tests such as endpoint protection, token validation, and fail-closed behavior should not be manual-only.
 
-### 16.1. Giữ test ổn định
+### 16.1. Keep tests stable
 
-- Không dùng `sleep` để đợi token hết hạn; dùng Clock.
-- Không phụ thuộc public identity provider hoặc Internet.
-- Không dùng shared account/key giữa test chạy song song.
-- Không assert timing quá chính xác trong unit test thông thường.
-- Pin version thư viện/test container và cập nhật có chủ đích.
-- Khi test thất bại, in reason code an toàn, không in credential.
-- Tách test cần Docker hoặc external dependency để báo rõ điều kiện môi trường.
+- Do not use `sleep` to wait for token expiry; use Clock.
+- Do not depend on public identity providers or the Internet.
+- Do not share accounts/keys across parallel tests.
+- Do not assert overly tight timings in regular unit tests.
+- Pin library/test container versions and update intentionally.
+- When a test fails, print safe reason codes, never credentials.
+- Separate tests requiring Docker or external dependencies so environment requirements are reported clearly.
 
-### 16.2. Security regression test
+### 16.2. Security regression tests
 
-Mỗi lỗi authentication từng xảy ra nên có test tái hiện trước khi fix được merge. Ví dụ:
+Every authentication bug that occurred should have a reproduction test before the fix is merged. For example:
 
-- JWT decoder chấp nhận sai audience.
-- Logout không revoke refresh token.
-- Endpoint mới vô tình được `permitAll`.
-- Key rotation không refresh JWKS.
-- Login response phân biệt user không tồn tại.
-- OTP được chấp nhận lại.
-- Header identity từ client bị tin cậy.
+- JWT decoder accepted the wrong audience.
+- Logout did not revoke the refresh token.
+- New endpoint was accidentally set to `permitAll`.
+- Key rotation did not refresh JWKS.
+- Login response distinguished non-existent users.
+- OTP was accepted again.
+- Client-supplied identity header was trusted.
 
-Test regression phải đi qua lớp nơi lỗi xuất hiện. Nếu lỗi nằm ở filter ordering, unit test validator không đủ; cần integration test với filter chain thực.
+Regression tests must go through the layer where the bug occurred. If the bug is in filter ordering, a validator unit test is insufficient; an integration test with the real filter chain is required.
 
-## 17. Checklist review trước khi phát hành
+## 17. Pre-release review checklist
 
-- [ ] Authentication flow và credential types đã được liệt kê.
-- [ ] Unit test bao phủ password, account state, token claims, expiry và MFA theo phạm vi sử dụng.
-- [ ] JWT test xác minh chữ ký và allowlist thuật toán, issuer, audience, `exp`, `nbf`, `kid`.
-- [ ] Opaque token/API key/mTLS có test invalid, expired, revoked và wrong identity.
-- [ ] Refresh token rotation, reuse detection, logout và session invalidation được kiểm tra.
-- [ ] Integration test gửi HTTP request qua security filter chain thật.
-- [ ] Không dùng mock principal làm bằng chứng duy nhất cho authentication.
-- [ ] Endpoint protected từ chối request thiếu/sai credential.
-- [ ] Preflight/health/public endpoint có policy rõ và không vô tình mở endpoint nhạy cảm.
-- [ ] MFA, rate limit, lockout và chống account enumeration được kiểm tra.
-- [ ] Dependency failure không khiến hệ thống fail open.
-- [ ] Test fixture dùng key/account/password riêng, không chứa secret production.
-- [ ] Response, log và trace không làm lộ credential hoặc thông tin nội bộ.
-- [ ] Có test concurrency cho refresh, OTP, revoke và key rotation khi cần.
-- [ ] Security regression tests chạy tự động trong CI.
+- [ ] Authentication flows and credential types are listed.
+- [ ] Unit tests cover password, account state, token claims, expiry, and MFA within scope.
+- [ ] JWT tests verify signature and allowlist of algorithms, issuer, audience, `exp`, `nbf`, `kid`.
+- [ ] Opaque token/API key/mTLS have invalid, expired, revoked, and wrong-identity tests.
+- [ ] Refresh token rotation, reuse detection, logout, and session invalidation are tested.
+- [ ] Integration tests send HTTP requests through the real security filter chain.
+- [ ] Mock principals are not used as the sole proof of authentication.
+- [ ] Protected endpoints reject requests with missing/invalid credentials.
+- [ ] Preflight/health/public endpoints have clear policies and do not accidentally expose sensitive endpoints.
+- [ ] MFA, rate limiting, lockout, and anti-account enumeration are tested.
+- [ ] Dependency failures do not cause the system to fail open.
+- [ ] Test fixtures use dedicated keys/accounts/passwords and contain no production secrets.
+- [ ] Responses, logs, and traces do not leak credentials or internal details.
+- [ ] Concurrency tests exist for refresh, OTP, revocation, and key rotation where needed.
+- [ ] Security regression tests run automatically in CI.
 
-## Kết luận
+## Conclusion
 
-Unit test kiểm tra quy tắc xác minh credential và trạng thái danh tính; integration test xác minh các quy tắc đó thực sự được áp dụng qua HTTP filter chain, decoder, session store và identity provider. Hãy kiểm tra cả đường thành công lẫn token/password sai, hết hạn, bị thu hồi, sai issuer/audience, MFA replay và dependency failure. Với Spring Security, dùng mock principal cho test authorization phù hợp, nhưng authentication integration test phải gửi credential thật được tạo bằng test key hoặc test account qua filter chain. Fixture an toàn, Clock cố định, test rotation/concurrency và regression test giúp phát hiện lỗi xác thực trước khi phát hành.
+Unit tests check credential verification rules and identity state; integration tests verify those rules are actually enforced through the HTTP filter chain, decoder, session store, and identity provider. Test both the success path and invalid, expired, revoked tokens/passwords, wrong issuer/audience, MFA replay, and dependency failures. With Spring Security, using mock principals is appropriate for authorization tests, but authentication integration tests must send real credentials created with test keys or test accounts through the filter chain. Safe fixtures, a fixed Clock, rotation/concurrency tests, and regression tests help detect authentication bugs before release.

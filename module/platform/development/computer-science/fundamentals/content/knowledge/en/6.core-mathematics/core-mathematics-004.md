@@ -1,70 +1,70 @@
-# Hàm, miền xác định, miền giá trị và phép hợp thành
+# Functions, Domain, Range, and Composition
 
-Khi lập trình, ta thường gặp những phép biến đổi như **đọc chuỗi → kiểm tra dữ liệu → chuyển thành số → tính toán → trả kết quả**. Trong toán học, cách mô tả nền tảng của một phép biến đổi có đầu vào và đầu ra là **hàm số**. Hiểu hàm giúp trả lời những câu hỏi thiết yếu: đầu vào nào hợp lệ, đầu ra nào có thể xuất hiện, khi nào có thể ghép hai phép biến đổi, và vì sao cùng một công thức có thể đúng trên miền này nhưng không dùng được trên miền khác.
+In programming, we frequently encounter transformations like **read string → validate data → convert to number → compute → return result**. In mathematics, the foundational way to describe a transformation with inputs and outputs is a **function**. Understanding functions helps answer essential questions: which inputs are valid, which outputs can occur, when two transformations can be chained, and why the same formula can be valid on one domain yet unusable on another.
 
-Bài thuộc chương **Toán học cốt lõi** của **COMPUTER_SCIENCE_FUNDAMENTALS**, một chương trình xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp. Các ví dụ nối kiến thức toán học với hàm trong chương trình, xử lý dữ liệu, API, cơ sở dữ liệu, hệ điều hành và mạng.
+This lesson belongs to the **Core Mathematics** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, a curriculum building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity. The examples connect mathematical knowledge to functions in programs, data processing, APIs, databases, operating systems, and networks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Giải thích định nghĩa hàm và phân biệt **miền xác định**, **tập đích** và **miền giá trị thực tế**.
-2. Xác định miền xác định của các biểu thức chứa phân thức, căn bậc hai, logarit và phép biến đổi ghép.
-3. Tìm hoặc mô tả miền giá trị của hàm trên miền đầu vào đã cho; nêu được vai trò của việc **giới hạn miền xác định**.
-4. Kiểm tra một quan hệ có phải hàm hay không bằng quy tắc “mỗi đầu vào cho đúng một đầu ra”.
-5. Tính **hợp thành hàm**, xác định thứ tự áp dụng và miền xác định của hàm hợp thành.
-6. Nhận diện hàm một-một, hàm phủ, hàm song ánh và điều kiện để xây dựng hàm ngược.
-7. Áp dụng tư duy về hàm vào đặc tả dữ liệu, kiểu dữ liệu, tính hợp lệ, phép biến đổi và kiểm thử chương trình.
+1. Explain the definition of a function and distinguish **domain**, **codomain**, and **actual range (image)**.
+2. Determine the domain of expressions involving rational functions, square roots, logarithms, and composed transformations.
+3. Find or describe the range of a function over a given input domain; explain the role of **restricting the domain**.
+4. Check whether a relation is a function using the rule "each input yields exactly one output".
+5. Compute **function composition**, determine the order of application, and find the domain of a composite function.
+6. Recognize injective (one-to-one), surjective (onto), and bijective functions, as well as the conditions for constructing an inverse function.
+7. Apply functional thinking to data specifications, data types, validation, transformations, and program testing.
 
-## 2. Hàm là gì?
+## 2. What Is a Function?
 
-### 2.1. Định nghĩa chính xác
+### 2.1. Exact Definition
 
-Một **hàm** \(f:A\rightarrow B\) là quy tắc gán cho **mỗi phần tử** \(x\in A\) **đúng một** phần tử \(f(x)\in B\).
+A **function** \(f:A\rightarrow B\) is a rule assigning to **each element** \(x\in A\) **exactly one** element \(f(x)\in B\).
 
-Trong ký hiệu này:
+In this notation:
 
-- \(A\): **miền xác định (domain)**, gồm mọi đầu vào mà hàm được khai báo.
-- \(B\): **tập đích (codomain)**, tập được khai báo để chứa đầu ra.
-- \(f(x)\): **giá trị của hàm tại x**, tức kết quả tương ứng với đầu vào x.
-- \(f(A)=\{f(x)\mid x\in A\}\): **miền giá trị / tập ảnh (range, image)**, những giá trị đầu ra hàm thực sự đạt được.
+- \(A\): **domain**, consisting of all inputs for which the function is declared.
+- \(B\): **codomain**, the declared set containing possible outputs.
+- \(f(x)\): **value of the function at x**, i.e., the output corresponding to input x.
+- \(f(A)=\{f(x)\mid x\in A\}\): **range / image**, the output values the function actually attains.
 
-Hai yêu cầu then chốt:
+Two key requirements:
 
-1. Với **mọi x thuộc A**, phải xác định được một kết quả \(f(x)\).
-2. Với **một x cố định**, không thể có hai kết quả khác nhau nếu vẫn gọi là cùng một hàm theo đúng định nghĩa.
+1. For **every x in A**, a result \(f(x)\) must be determined.
+2. For **a fixed x**, there cannot be two different results if it is still called the same function by definition.
 
-**Nhiều đầu vào được phép cho cùng một đầu ra.** Hàm không bắt buộc phải là quan hệ một-một.
+**Multiple inputs are allowed to produce the same output.** A function is not required to be one-to-one.
 
-Ví dụ: \(f(x)=x^2\) trên các số thực. Ta có \(f(2)=4\) và \(f(-2)=4\). Điều này hoàn toàn hợp lệ vì mỗi **đầu vào riêng** vẫn chỉ nhận một kết quả.
+Example: \(f(x)=x^2\) on real numbers. We have \(f(2)=4\) and \(f(-2)=4\). This is completely valid because each **individual input** still receives only one result.
 
-### 2.2. Hàm có thể không phải công thức đại số
+### 2.2. A Function Need Not Be an Algebraic Formula
 
-Một hàm cũng có thể được mô tả bằng bảng, quy tắc rẽ nhánh, biểu đồ ánh xạ hoặc thuật toán.
+A function can also be described by a table, branching rule, mapping diagram, or algorithm.
 
-Ví dụ, một ứng dụng phân nhóm yêu cầu học tập dựa trên mức ưu tiên:
+For example, an application routing learning requests based on priority level:
 
-| Đầu vào: mức ưu tiên | Đầu ra: hàng đợi |
+| Input: priority level | Output: queue |
 | --- | --- |
-| Khẩn cấp | Hàng đợi A |
-| Cao | Hàng đợi A |
-| Bình thường | Hàng đợi B |
-| Thấp | Hàng đợi C |
+| Urgent | Queue A |
+| High | Queue A |
+| Normal | Queue B |
+| Low | Queue C |
 
-Nếu bốn mức ưu tiên là toàn bộ miền xác định và quy tắc không đổi, đây là một hàm từ tập mức ưu tiên sang tập hàng đợi. Hai đầu vào khác nhau cùng dẫn tới hàng đợi A vẫn hợp lệ.
+If those four priority levels are the entire domain and the rule is fixed, this is a function from the set of priority levels to the set of queues. Two different inputs mapping to Queue A is still valid.
 
-Ngược lại, một bảng ghi cùng mã yêu cầu **R17** đồng thời được gán hai trạng thái đầu ra khác nhau, mà không chỉ rõ thời điểm hoặc phiên bản, **không mô tả một hàm đơn trị** từ mã yêu cầu sang trạng thái. Muốn mô hình hóa đúng, có thể bổ sung thời điểm: \(f(\text{mã},\text{thời điểm})=\text{trạng thái}\).
+Conversely, a table recording the same request ID **R17** assigned two different output statuses at once, without specifying a timestamp or version, **does not describe a single-valued function** from request ID to status. To model it properly, add the timestamp: \(f(\text{ID},\text{timestamp})=\text{status}\).
 
-### 2.3. Sơ đồ ánh xạ
+### 2.3. Mapping Diagram
 
 ~~~mermaid
 flowchart LR
-    subgraph A["Miền xác định A"]
+    subgraph A["Domain A"]
       x1["-2"]
       x2["0"]
       x3["2"]
     end
-    subgraph B["Tập đích B"]
+    subgraph B["Codomain B"]
       y0["0"]
       y1["1"]
       y4["4"]
@@ -75,209 +75,209 @@ flowchart LR
     x3 --> y4
 ~~~
 
-Sơ đồ minh họa \(f(x)=x^2\) trên \(A=\{-2,0,2\}\), với tập đích được chọn là \(B=\{0,1,4,9\}\). **Miền giá trị thực tế** chỉ là \(\{0,4\}\), vì hàm không cho ra 1 hoặc 9 trên ba đầu vào đó.
+The diagram illustrates \(f(x)=x^2\) on \(A=\{-2,0,2\}\), with chosen codomain \(B=\{0,1,4,9\}\). The **actual range** is only \(\{0,4\}\), because the function does not output 1 or 9 on those three inputs.
 
-Sự khác biệt giữa **tập đích** và **miền giá trị** rất quan trọng khi xét hàm phủ và hàm ngược.
+The difference between **codomain** and **range** is crucial when examining surjectivity and inverse functions.
 
-## 3. Miền xác định, tập đích và miền giá trị
+## 3. Domain, Codomain, and Range
 
-### 3.1. Phân biệt ba tập hợp
+### 3.1. Distinguishing the Three Sets
 
-Xét:
+Consider:
 
 \[
 f:\mathbb{R}\rightarrow\mathbb{R},\qquad f(x)=x^2.
 \]
 
-- **Miền xác định:** \(D_f=\mathbb{R}\).
-- **Tập đích:** \(B=\mathbb{R}\) vì ta đã khai báo như vậy.
-- **Miền giá trị:** \(f(D_f)=[0,+\infty)\) vì bình phương số thực không âm và mọi giá trị không âm đều đạt được.
+- **Domain:** \(D_f=\mathbb{R}\).
+- **Codomain:** \(B=\mathbb{R}\) because we declared it so.
+- **Range:** \(f(D_f)=[0,+\infty)\) because the square of a real number is non-negative and every non-negative value is attained.
 
-Ta có quan hệ bao hàm:
+We have the inclusion relation:
 
 \[
 f(D_f)\subseteq B.
 \]
 
-Trong ví dụ, bao hàm là **chặt**: một số thực âm thuộc tập đích \(\mathbb R\) nhưng không thuộc miền giá trị.
+In this example, the inclusion is **strict**: negative real numbers belong to the codomain \(\mathbb R\) yet not to the range.
 
-Nếu định nghĩa lại:
+If we redefine:
 
 \[
 g:\mathbb{R}\rightarrow[0,+\infty),\qquad g(x)=x^2,
 \]
 
-thì **quy tắc và miền xác định vẫn giống f**, nhưng **tập đích khác**. Với định nghĩa này, \(g(\mathbb{R})=[0,+\infty)\) bằng tập đích, do đó g là **hàm phủ**. Đây là lý do phải nêu cả tập đầu vào và tập đích khi thảo luận các tính chất của một ánh xạ.
+then **the rule and domain remain the same as f**, while **the codomain differs**. Under this definition, \(g(\mathbb{R})=[0,+\infty)\) equals the codomain, so `g` is **surjective**. This is why both the input domain and the codomain must be stated when discussing properties of a mapping.
 
-> **Quy ước dùng trong bài:** “Miền giá trị” là **tập các giá trị thực sự đạt được** (*range/image*). Một số tài liệu dùng từ “miền giá trị” theo nghĩa tập đích; để tránh nhầm, bài này gọi rõ **tập đích** (*codomain*) khi nói về tập B được khai báo.
+> **Convention used in this lesson:** "Range" refers to the **set of values actually attained** (*range/image*). Some texts use "range" to mean codomain; to avoid confusion, this lesson explicitly says **codomain** when referring to the declared set `B`.
 
-### 3.2. Không đồng nhất ký hiệu với ngữ cảnh dữ liệu
+### 3.2. Do Not Equate a Formula with a Data Context
 
-Hàm \(f(x)=x^2\) tự nó **chưa xác định hoàn toàn** miền và tập đích nếu chưa chỉ rõ x thuộc tập nào.
+The formula \(f(x)=x^2\) by itself **does not fully specify** the domain and codomain without stating what set `x` belongs to.
 
-| Cách định nghĩa | Miền xác định | Tập đích | Miền giá trị |
+| Definition | Domain | Codomain | Range |
 | --- | --- | --- | --- |
 | \(f:\mathbb R\to\mathbb R,\ f(x)=x^2\) | \(\mathbb R\) | \(\mathbb R\) | \([0,+\infty)\) |
 | \(f:[-2,3]\to\mathbb R,\ f(x)=x^2\) | \([-2,3]\) | \(\mathbb R\) | \([0,9]\) |
 | \(f:\{-2,0,2\}\to\mathbb N_0,\ f(x)=x^2\) | \(\{-2,0,2\}\) | \(\mathbb N_0\) | \(\{0,4\}\) |
 
-Ở đây \(\mathbb N_0=\{0,1,2,\ldots\}\). Cùng một công thức có thể tạo các tập giá trị khác nhau vì đầu vào được phép khác nhau.
+Here \(\mathbb N_0=\{0,1,2,\ldots\}\). The same formula can produce different value sets because the allowed inputs differ.
 
-## 4. Tìm miền xác định từ một công thức
+## 4. Finding the Domain from a Formula
 
-Khi bài toán chưa khai báo miền xác định, ta thường tìm **miền xác định tự nhiên lớn nhất trên số thực**: tập mọi số thực khiến các phép toán trong công thức có nghĩa thực.
+When a problem does not state a domain explicitly, we usually find the **largest natural domain over real numbers**: the set of all real numbers for which the operations in the formula are real-defined.
 
-Không nên tìm miền bằng cách chỉ thử một vài giá trị. Hãy xác định **tất cả ràng buộc**, sau đó lấy giao các tập thỏa mãn.
+Do not find a domain by merely testing a few values. Identify **all constraints**, then take the intersection of the sets satisfying them.
 
-### 4.1. Những điều kiện thường gặp
+### 4.1. Common Conditions
 
-| Thành phần biểu thức | Điều kiện trên số thực | Ví dụ |
+| Expression component | Condition over real numbers | Example |
 | --- | --- | --- |
-| Đa thức | Không có hạn chế bổ sung | \(x^2-3x+1\): mọi \(x\in\mathbb R\) |
-| Mẫu số | Khác 0 | \(1/(x-4)\): \(x\ne4\) |
-| Căn bậc hai | Biểu thức dưới căn \(\ge0\) | \(\sqrt{x+2}\): \(x\ge-2\) |
-| Căn bậc chẵn | Biểu thức dưới căn \(\ge0\) | \(\sqrt[4]{3-x}\): \(x\le3\) |
-| Căn bậc lẻ | Có nghĩa với mọi số thực trong căn | \(\sqrt[3]{x-8}\): mọi x thực |
-| Logarit \(\log_a u\) | \(u>0\), cơ số \(a>0,\ a\ne1\) | \(\ln(x-5)\): \(x>5\) |
-| Phân thức ở trong căn hoặc logarit | Phải thỏa đồng thời điều kiện của phân thức và phép ngoài | \(\sqrt{(x-1)/(x+2)}\): mẫu khác 0 và phân thức không âm |
+| Polynomial | No additional restriction | \(x^2-3x+1\): all \(x\in\mathbb R\) |
+| Denominator | Non-zero | \(1/(x-4)\): \(x\ne4\) |
+| Square root | Radicand \(\ge0\) | \(\sqrt{x+2}\): \(x\ge-2\) |
+| Even root | Radicand \(\ge0\) | \(\sqrt[4]{3-x}\): \(x\le3\) |
+| Odd root | Defined for any real number inside | \(\sqrt[3]{x-8}\): all real `x` |
+| Logarithm \(\log_a u\) | \(u>0\), base \(a>0,\ a\ne1\) | \(\ln(x-5)\): \(x>5\) |
+| Fraction inside a root or logarithm | Must satisfy both fraction and outer operation conditions | \(\sqrt{(x-1)/(x+2)}\): non-zero denominator and non-negative fraction |
 
-Các điều kiện trên xét **hàm thực**. Chẳng hạn \(\sqrt{-1}\) không có giá trị thực, nhưng có giá trị trong tập số phức. Miền xác định luôn gắn với **không gian giá trị đã chọn**.
+These conditions apply to **real-valued functions**. For instance, \(\sqrt{-1}\) has no real value, though it has a value in complex numbers. A domain is always tied to the **chosen value space**.
 
-### 4.2. Ví dụ 1: hàm phân thức
+### 4.2. Example 1: Rational Function
 
 \[
 f(x)=\frac{2x+1}{x-3}.
 \]
 
-Mẫu số khác 0 khi \(x\ne3\). Vì vậy:
+The denominator is non-zero when \(x\ne3\). Therefore:
 
 \[
 D_f=\mathbb R\setminus\{3\}.
 \]
 
-Không có lý do loại bỏ \(x=-1/2\): tại đó tử bằng 0 nhưng **phép chia cho mẫu khác 0 vẫn hợp lệ**.
+There is no reason to exclude \(x=-1/2\): there the numerator is 0, and **dividing 0 by a non-zero denominator is still valid**.
 
-### 4.3. Ví dụ 2: căn bậc hai và logarit
+### 4.3. Example 2: Square Root and Logarithm
 
 \[
 g(x)=\sqrt{5-2x}.
 \]
 
-Điều kiện:
+Condition:
 
 \[
 5-2x\ge0\quad\Longleftrightarrow\quad x\le\frac52.
 \]
 
-Vậy \(D_g=(-\infty,5/2]\).
+Thus \(D_g=(-\infty,5/2]\).
 
-Xét:
+Consider:
 
 \[
 h(x)=\ln(x-1)+\sqrt{6-x}.
 \]
 
-Cần đồng thời:
+We need simultaneously:
 
 \[
 x-1>0,\qquad 6-x\ge0.
 \]
 
-Lấy giao hai điều kiện được:
+Taking the intersection of the two conditions gives:
 
 \[
 D_h=(1,6].
 \]
 
-Dấu **ngoặc tròn ở 1** vì logarit không nhận 0; dấu **ngoặc vuông ở 6** vì căn bậc hai của 0 được phép.
+**Parenthesis at 1** because logarithm does not accept 0; **square bracket at 6** because the square root of 0 is permitted.
 
-### 4.4. Ví dụ 3: biểu thức hữu tỉ dưới căn
+### 4.4. Example 3: Rational Expression Under a Root
 
 \[
 k(x)=\sqrt{\frac{x-1}{x+2}}.
 \]
 
-Bước 1: \(x\ne-2\).
+Step 1: \(x\ne-2\).
 
-Bước 2: cần:
+Step 2: require:
 
 \[
 \frac{x-1}{x+2}\ge0.
 \]
 
-Các điểm cần xét dấu là \(x=-2\) và \(x=1\):
+The critical points for sign analysis are \(x=-2\) and \(x=1\):
 
-| Khoảng | Dấu tử \(x-1\) | Dấu mẫu \(x+2\) | Dấu phân thức | Hợp lệ? |
+| Interval | Sign of numerator \(x-1\) | Sign of denominator \(x+2\) | Sign of fraction | Valid? |
 | --- | --- | --- | --- | --- |
-| \(x<-2\) | Âm | Âm | Dương | Có |
-| \(-2<x<1\) | Âm | Dương | Âm | Không |
-| \(x=1\) | 0 | Dương | 0 | Có |
-| \(x>1\) | Dương | Dương | Dương | Có |
+| \(x<-2\) | Negative | Negative | Positive | Yes |
+| \(-2<x<1\) | Negative | Positive | Negative | No |
+| \(x=1\) | 0 | Positive | 0 | Yes |
+| \(x>1\) | Positive | Positive | Positive | Yes |
 
-Vậy:
+Thus:
 
 \[
 D_k=(-\infty,-2)\cup[1,+\infty).
 \]
 
-**Không được** rút điều kiện thành \(x-1\ge0\) một cách máy móc, vì thương có thể không âm khi cả tử và mẫu cùng âm.
+**Do not** mechanically simplify the condition to \(x-1\ge0\), because a quotient can be non-negative when both numerator and denominator are negative.
 
-### 4.5. Quy trình thực hành
+### 4.5. Practical Procedure
 
-1. Ghi rõ đang xét số thực, số nguyên, số phức hay một tập dữ liệu cụ thể.
-2. Tìm mọi phép có ràng buộc: mẫu số, căn bậc chẵn, logarit, hàm đã ghép.
-3. Viết các bất đẳng thức hoặc điều kiện loại trừ.
-4. Giải từng điều kiện và lấy **giao** của chúng.
-5. Kiểm tra các **điểm biên** có được lấy hay không.
-6. Nếu bài toán cung cấp miền ban đầu A, lấy thêm giao với A thay vì tự mở rộng miền.
+1. State clearly whether you are working over real numbers, integers, complex numbers, or a specific dataset.
+2. Locate every constrained operation: denominators, even roots, logarithms, composed functions.
+3. Write down the inequalities or exclusion conditions.
+4. Solve each condition and take their **intersection**.
+5. Check whether **boundary points** are included.
+6. If the problem provides an initial domain `A`, intersect with `A` rather than expanding the domain on your own.
 
-## 5. Tìm miền giá trị của một hàm
+## 5. Finding the Range of a Function
 
-Miền giá trị trả lời: **Hàm có thể cho ra những giá trị nào khi x chạy trên miền xác định?**
+The range answers: **Which values can the function output as x varies across the domain?**
 
-Có nhiều cách tìm:
+Several ways to find it:
 
-- Dựa vào đặc tính phép toán: bình phương không âm, căn bậc hai không âm.
-- Dùng biến đổi \(y=f(x)\), giải x theo y, rồi xét khi nào tồn tại x hợp lệ.
-- Dùng tính đơn điệu, cực trị hoặc liên tục trên một khoảng thích hợp.
-- Với miền hữu hạn, liệt kê ảnh của từng phần tử.
-- Với bài toán tính toán thực tế, kiểm chứng bằng số liệu có thể **gợi ý** miền giá trị nhưng không thay thế chứng minh cho miền vô hạn.
+- Use operation properties: squares are non-negative, square roots are non-negative.
+- Solve \(y=f(x)\) for `x` in terms of `y`, then determine when a valid `x` exists.
+- Use monotonicity, extrema, or continuity on a suitable interval.
+- For finite domains, list the image of every element.
+- In practical numerical problems, testing with sample numbers can **suggest** a range, yet cannot replace a proof over an infinite domain.
 
-### 5.1. Ví dụ: bình phương và giá trị tuyệt đối
+### 5.1. Example: Square and Absolute Value
 
 \[
 f(x)=(x-2)^2,\qquad D_f=\mathbb R.
 \]
 
-Vì bình phương không âm và \(f(2)=0\), đồng thời với mọi \(y\ge0\) ta chọn \(x=2+\sqrt y\) để có \(f(x)=y\), nên:
+Because squares are non-negative and \(f(2)=0\), and for every \(y\ge0\) we can choose \(x=2+\sqrt y\) to get \(f(x)=y\):
 
 \[
 f(D_f)=[0,+\infty).
 \]
 
-Tương tự \(g(x)=|x-2|\) trên \(\mathbb R\) cũng có miền giá trị \([0,+\infty)\). Hai hàm có **cùng miền giá trị** nhưng **khác quy tắc**: cùng miền giá trị không có nghĩa là cùng hàm.
+Similarly, \(g(x)=|x-2|\) on \(\mathbb R\) also has range \([0,+\infty)\). Two functions have the **same range** yet **different rules**: having the same range does not make them the same function.
 
-### 5.2. Ví dụ: ảnh bị thu hẹp khi giới hạn miền
+### 5.2. Example: Image Shrinks When Domain Is Restricted
 
-Cho \(f(x)=x^2\) nhưng miền chỉ là \(D_f=[-2,1]\).
+Given \(f(x)=x^2\) but with domain restricted to \(D_f=[-2,1]\).
 
-- Giá trị nhỏ nhất là 0, đạt khi \(x=0\).
-- Giá trị lớn nhất là 4, đạt khi \(x=-2\).
-- Vì hàm liên tục trên đoạn và nhận mọi giá trị trung gian, miền giá trị là:
+- Minimum value is 0, attained at \(x=0\).
+- Maximum value is 4, attained at \(x=-2\).
+- Because the function is continuous on the closed interval and attains every intermediate value, the range is:
 
 \[
 f([-2,1])=[0,4].
 \]
 
-Nếu miền là tập rời rạc \(A=\{-2,0,1\}\), thì miền giá trị chỉ là \(\{0,1,4\}\), **không phải cả đoạn** \([0,4]\).
+If the domain is the discrete set \(A=\{-2,0,1\}\), then the range is only \(\{0,1,4\}\), **not the entire interval** \([0,4]\).
 
-### 5.3. Ví dụ: hàm nghịch đảo
+### 5.3. Example: Reciprocal Function
 
 \[
 g(x)=\frac{1}{x-3},\qquad D_g=\mathbb R\setminus\{3\}.
 \]
 
-Không có giá trị đầu ra bằng 0 vì tử số 1 không bằng 0. Ngược lại, với mọi \(y\ne0\), giải:
+No output equals 0 because numerator 1 is non-zero. Conversely, for any \(y\ne0\), solve:
 
 \[
 y=\frac1{x-3}
@@ -285,17 +285,17 @@ y=\frac1{x-3}
 x=3+\frac1y.
 \]
 
-Giá trị x thu được khác 3 nên hợp lệ. Do đó:
+The resulting `x` differs from 3 and is therefore valid. Hence:
 
 \[
 g(D_g)=\mathbb R\setminus\{0\}.
 \]
 
-Lập luận gồm **hai chiều**: chứng minh 0 không thể đạt và mọi giá trị khác 0 đều có một đầu vào tạo ra nó.
+The argument has **two directions**: prove 0 cannot be attained, and prove every non-zero value has an input producing it.
 
-### 5.4. Miền giá trị không nhất thiết là khoảng
+### 5.4. Range Need Not Be an Interval
 
-Xét hàm rẽ nhánh:
+Consider the piecewise function:
 
 \[
 h(x)=
@@ -305,298 +305,298 @@ h(x)=
 \end{cases}
 \]
 
-Với \(D_h=\mathbb R\), miền giá trị là \(\{0,1\}\). Không có đầu ra 0,5 dù 0,5 nằm giữa 0 và 1.
+With \(D_h=\mathbb R\), the range is \(\{0,1\}\). There is no output 0.5 even though 0.5 lies between 0 and 1.
 
-Đây là kiểu hàm thường gặp trong các chương trình phân loại: đầu vào có thể liên tục, nhưng kết quả chỉ là một tập nhãn hữu hạn.
+This kind of function frequently appears in classification programs: inputs may be continuous, yet outputs belong to a finite set of labels.
 
-## 6. Kiểm tra một quan hệ có phải hàm hay không
+## 6. Checking Whether a Relation Is a Function
 
-Một **quan hệ** từ A sang B là tập các cặp \((x,y)\). Nó là một hàm **trên toàn bộ A** khi mỗi x thuộc A xuất hiện với **đúng một** giá trị y tương ứng.
+A **relation** from `A` to `B` is a set of pairs \((x,y)\). It is a function **over all of A** when every `x` in `A` appears with **exactly one** corresponding value `y`.
 
-Xét:
+Consider:
 
 \[
 R_1=\{(1,2),(2,4),(3,6)\}.
 \]
 
-Nếu miền xác định được chọn là \(A=\{1,2,3\}\), \(R_1\) là hàm.
+If the chosen domain is \(A=\{1,2,3\}\), `R_1` is a function.
 
-Xét:
+Consider:
 
 \[
 R_2=\{(1,2),(1,5),(2,4)\}.
 \]
 
-Đây **không phải hàm** trên miền có chứa 1, vì đầu vào 1 có hai đầu ra khác nhau.
+This is **not a function** on any domain containing 1, because input 1 has two different outputs.
 
-Xét:
+Consider:
 
 \[
 R_3=\{(1,2),(2,4)\}.
 \]
 
-Nó là hàm trên \(\{1,2\}\). Nhưng nếu khai báo miền là \(\{1,2,3\}\), nó **chưa là hàm toàn phần** vì không có giá trị cho 3.
+It is a function on \(\{1,2\}\). However, if the declared domain is \(\{1,2,3\}\), it is **not a total function** because there is no value for 3.
 
-### 6.1. Phép thử đường thẳng đứng
+### 6.1. Vertical Line Test
 
-Với một đồ thị trên mặt phẳng tọa độ, mỗi giá trị x được gán tối đa một y khi **mọi đường thẳng đứng** giao đồ thị tại nhiều nhất một điểm.
+For a graph in the coordinate plane, each `x` value is assigned at most one `y` value when **every vertical line** intersects the graph in at most one point.
 
-- Đồ thị \(y=x^2\) thỏa điều kiện này.
-- Đường tròn \(x^2+y^2=1\) **không** biểu diễn y như một hàm đơn trị của x trên \((-1,1)\): cùng \(x=0\) có \(y=1\) và \(y=-1\).
+- The graph \(y=x^2\) satisfies this condition.
+- The circle \(x^2+y^2=1\) does **not** represent `y` as a single-valued function of `x` on \((-1,1)\): at \(x=0\), both \(y=1\) and \(y=-1\) lie on the circle.
 
-Đường tròn có thể tách thành hai nhánh \(y=\sqrt{1-x^2}\) và \(y=-\sqrt{1-x^2}\), mỗi nhánh là một hàm trên \([-1,1]\). Nhưng phép thử đường thẳng đứng chỉ kiểm tra **tính đơn trị**; muốn là hàm trên A vẫn phải có giá trị với **mọi x thuộc A**.
+The circle can be split into two branches \(y=\sqrt{1-x^2}\) and \(y=-\sqrt{1-x^2}\), each a function on \([-1,1]\). However, the vertical line test only checks **single-valuedness**; to be a function on `A`, a value must also exist for **every x in A**.
 
-## 7. Phép hợp thành hàm là gì?
+## 7. What Is Function Composition?
 
-### 7.1. Định nghĩa và thứ tự thực hiện
+### 7.1. Definition and Order of Evaluation
 
-Giả sử:
+Suppose:
 
 \[
 f:A\rightarrow B,\qquad g:B\rightarrow C.
 \]
 
-**Hợp thành** \(g\circ f:A\rightarrow C\) được định nghĩa:
+The **composition** \(g\circ f:A\rightarrow C\) is defined by:
 
 \[
 (g\circ f)(x)=g(f(x)).
 \]
 
-Ta **làm f trước, rồi làm g**. Cách đọc “g hợp thành f” đôi khi dễ khiến người mới làm g trước; hãy luôn nhìn biểu thức từ trong ra ngoài: \(g(\underline{f(x)})\).
+We **apply f first, then g**. Reading "g composed with f" sometimes tempts beginners to apply `g` first; always read the expression from the inside out: \(g(\underline{f(x)})\).
 
 ~~~mermaid
 flowchart LR
-    A["Đầu vào x thuộc A"] --> F["Áp dụng f"]
-    F --> B["Giá trị f(x) thuộc B"]
-    B --> G["Áp dụng g"]
-    G --> C["Đầu ra g(f(x)) thuộc C"]
+    A["Input x in A"] --> F["Apply f"]
+    F --> B["Value f(x) in B"]
+    B --> G["Apply g"]
+    G --> C["Output g(f(x)) in C"]
 ~~~
 
-Ví dụ:
+Example:
 
 \[
 f(x)=x+1,\qquad g(x)=x^2.
 \]
 
-Khi đó:
+Then:
 
 \[
 (g\circ f)(x)=g(x+1)=(x+1)^2,
 \]
 
-trong khi:
+whereas:
 
 \[
 (f\circ g)(x)=f(x^2)=x^2+1.
 \]
 
-Tại \(x=2\):
+At \(x=2\):
 
 \[
 (g\circ f)(2)=9,\qquad (f\circ g)(2)=5.
 \]
 
-**Phép hợp thành nhìn chung không giao hoán**: \(g\circ f\ne f\circ g\). Thứ tự các bước trong một quy trình xử lý dữ liệu cũng thường quan trọng: “làm tròn rồi nhân” có thể cho kết quả khác “nhân rồi làm tròn”.
+**Composition is generally not commutative**: \(g\circ f\ne f\circ g\). The order of steps in a data-processing pipeline usually matters too: "round then multiply" can produce a different result from "multiply then round".
 
-### 7.2. Không phải hai hàm nào cũng ghép được theo cùng cách
+### 7.2. Not Any Two Functions Can Be Composed the Same Way
 
-Nếu f trả về chuỗi còn g chỉ nhận số nguyên, \(g(f(x))\) chưa có nghĩa với toàn bộ đầu ra của f. Trong toán học, điều kiện đủ dễ nhận thấy là **tập giá trị của f nằm trong miền xác định của g**.
+If `f` returns a string while `g` only accepts integers, \(g(f(x))\) is not meaningful for all outputs of `f`. In mathematics, an obvious sufficient condition is that **the range of f lies inside the domain of g**.
 
-Khi cả hai hàm được khai báo toàn phần \(f:A\to B\) và \(g:B\to C\), hợp thành được định nghĩa trên toàn bộ A.
+When both functions are declared as total maps \(f:A\to B\) and \(g:B\to C\), composition is defined on all of `A`.
 
-Nếu chỉ dùng công thức có **miền tự nhiên** và có giá trị không hợp lệ, miền của hợp thành phải được tính lại.
+If using formulas with **natural domains** where invalid values can arise, the domain of the composition must be recomputed.
 
-## 8. Miền xác định của hàm hợp thành
+## 8. Domain of a Composite Function
 
-Với các hàm có miền xác định \(D_f,D_g\), ta có:
+For functions with domains \(D_f,D_g\), we have:
 
 \[
 D_{g\circ f}=\{x\in D_f\mid f(x)\in D_g\}.
 \]
 
-Nói cách khác:
+In other words:
 
-1. x phải là đầu vào hợp lệ của f.
-2. Đầu ra f(x) phải là đầu vào hợp lệ của g.
+1. `x` must be a valid input to `f`.
+2. The output `f(x)` must be a valid input to `g`.
 
-Không được chỉ lấy giao \(D_f\cap D_g\), vì **g nhận f(x)** chứ không nhận trực tiếp x.
+Never just take the intersection \(D_f\cap D_g\), because **g receives f(x)** rather than `x` directly.
 
-### 8.1. Ví dụ trọng tâm: căn bậc hai và phân thức
+### 8.1. Key Example: Square Root and Rational Function
 
-Cho:
+Given:
 
 \[
 f(x)=\sqrt{x-1},\qquad D_f=[1,+\infty),
 \]
 
-và:
+and:
 
 \[
 g(t)=\frac{1}{t-2},\qquad D_g=\mathbb R\setminus\{2\}.
 \]
 
-Tính \(g\circ f\):
+Compute \(g\circ f\):
 
 \[
 (g\circ f)(x)=\frac{1}{\sqrt{x-1}-2}.
 \]
 
-Điều kiện:
+Conditions:
 
-- \(x-1\ge0\), tức \(x\ge1\).
-- \(\sqrt{x-1}\ne2\), tức \(x-1\ne4\), hay \(x\ne5\).
+- \(x-1\ge0\), i.e. \(x\ge1\).
+- \(\sqrt{x-1}\ne2\), i.e. \(x-1\ne4\), or \(x\ne5\).
 
-Vậy:
+Thus:
 
 \[
 \boxed{D_{g\circ f}=[1,+\infty)\setminus\{5\}.}
 \]
 
-Tại \(x=1\), đầu ra bằng \(1/(0-2)=-1/2\), hoàn toàn hợp lệ. Tại \(x=5\), mẫu bằng 0 nên phải loại bỏ.
+At \(x=1\), the output is \(1/(0-2)=-1/2\), completely valid. At \(x=5\), the denominator is 0, so 5 must be excluded.
 
-Bây giờ **đảo thứ tự**:
+Now **reverse the order**:
 
 \[
 (f\circ g)(x)=\sqrt{\frac{1}{x-2}-1}.
 \]
 
-Cần:
+We need:
 
 \[
 x\ne2,\qquad\frac{1}{x-2}-1\ge0.
 \]
 
-Chuyển vế:
+Combine over a common denominator:
 
 \[
 \frac{3-x}{x-2}\ge0.
 \]
 
-Xét dấu theo các mốc 2 và 3, suy ra:
+Checking signs around 2 and 3 yields:
 
 \[
 \boxed{D_{f\circ g}=(2,3].}
 \]
 
-Đây là ví dụ quan trọng: **đổi thứ tự không chỉ đổi công thức, mà có thể đổi cả miền xác định**.
+This is an important example: **reversing the order not only changes the formula, it can also change the domain**.
 
-### 8.2. Lỗi thường gặp
+### 8.2. Common Mistakes
 
-| Cách nghĩ sai | Vì sao sai? | Cách làm đúng |
+| Wrong assumption | Why is it wrong? | Correct approach |
 | --- | --- | --- |
-| “Cả f và g đều là hàm thực nên ghép được với mọi số thực” | Có thể gặp căn âm hoặc mẫu 0 ở bước giữa | Kiểm tra đầu vào của từng bước |
-| “Lấy \(D_f\cap D_g\)” | g nhận giá trị \(f(x)\), không nhận x | Dùng \(x\in D_f\) và \(f(x)\in D_g\) |
-| “Tính \(g\circ f\) tức làm g trước” | Sai thứ tự theo ký hiệu | Áp dụng hàm ở trong trước |
-| “Nếu công thức đại số rút gọn thì miền cũng tự mở rộng” | Phép biến đổi có thể làm mất điều kiện ban đầu | Giữ điều kiện của từng phép trong biểu thức gốc |
+| "Both f and g are real functions, so they compose for all reals." | Intermediate steps can hit negative roots or zero denominators. | Check the input domain of each step. |
+| "Take \(D_f\cap D_g\)." | `g` receives \(f(x)\), not `x`. | Require \(x\in D_f\) and \(f(x)\in D_g\). |
+| "Computing \(g\circ f\) means doing g first." | Misreads composition notation. | Apply the inner function first. |
+| "If the algebraic formula simplifies, the domain expands too." | Simplification can erase original restrictions. | Preserve the constraints of every operation in the original expression. |
 
-### 8.3. Rút gọn không tự xóa điều kiện miền
+### 8.3. Simplifying Does Not Automatically Remove Domain Restrictions
 
-Xét:
+Consider:
 
 \[
 h(x)=\frac{x^2-1}{x-1}.
 \]
 
-Từ công thức gốc, \(x\ne1\). Trên miền đó:
+From the original formula, \(x\ne1\). On that domain:
 
 \[
 h(x)=x+1.
 \]
 
-Nhưng \(h(1)\) **vẫn không được xác định** theo định nghĩa ban đầu. Hàm \(k(x)=x+1\) trên toàn bộ \(\mathbb R\) là **một hàm khác**, dù \(h(x)=k(x)\) với mọi \(x\ne1\).
+Yet \(h(1)\) **remains undefined** under the original definition. The function \(k(x)=x+1\) over all of \(\mathbb R\) is **a different function**, even though \(h(x)=k(x)\) for all \(x\ne1\).
 
-Trong lập trình, một phép tối ưu bỏ bước kiểm tra có thể biến một đầu vào từng bị từ chối thành đầu vào hợp lệ ngoài ý muốn. **Tương đương biểu thức trên miền đang xét** phải đi cùng quy tắc về miền.
+In programming, an optimization that skips a validation step can turn an input that was previously rejected into an unintended valid input. **Expression equivalence on a domain** must travel with the domain rules.
 
-## 9. Phép hợp thành có những tính chất gì?
+## 9. Properties of Function Composition
 
-### 9.1. Tính kết hợp
+### 9.1. Associativity
 
-Khi các miền và tập đích tương thích:
+When domains and codomains match:
 
 \[
 h\circ(g\circ f)=(h\circ g)\circ f.
 \]
 
-Vì hai vế đều đưa x qua ba bước:
+Because both sides pass `x` through the same three steps:
 
 \[
 h(g(f(x))).
 \]
 
-Điều này cho phép nhóm các bước theo cấu trúc thuận tiện khi thiết kế chương trình. **Thứ tự thực hiện f → g → h vẫn giữ nguyên**; tính kết hợp không cho phép đảo bước.
+This lets us group steps in convenient ways when designing programs. **The execution order f → g → h stays the same**; associativity does not allow reordering steps.
 
-### 9.2. Hàm đồng nhất
+### 9.2. Identity Function
 
-Hàm đồng nhất trên tập A là:
+The identity function on set `A` is:
 
 \[
 \operatorname{id}_A:A\to A,\qquad \operatorname{id}_A(x)=x.
 \]
 
-Nếu \(f:A\to B\), ta có:
+If \(f:A\to B\), we have:
 
 \[
 f\circ\operatorname{id}_A=f,\qquad
 \operatorname{id}_B\circ f=f.
 \]
 
-Trong một pipeline dữ liệu, bước đồng nhất tương tự một phép biến đổi giữ nguyên giá trị. Tuy nhiên, trong chương trình thực, “trả lại đối tượng nguyên vẹn” và “tạo bản sao bằng giá trị” có thể khác nhau về **định danh đối tượng và khả năng thay đổi trạng thái**.
+In a data pipeline, an identity step resembles a transformation that leaves values unchanged. However, in a real program, "returning the same object untouched" and "creating a copy by value" may differ in **object identity and mutability**.
 
-### 9.3. Không giao hoán
+### 9.3. Non-Commutativity
 
-Thông thường:
+In general:
 
 \[
 g\circ f\ne f\circ g.
 \]
 
-Các phép biến đổi có thể giao hoán trong **những trường hợp riêng**, nhưng phải chứng minh chứ không được mặc định.
+Transformations may commute in **special cases**, which must be proved rather than assumed.
 
-Ví dụ \(f(x)=x+2,\ g(x)=x+5\) trên \(\mathbb R\): cả hai thứ tự đều cho \(x+7\). Nhưng với \(f(x)=2x,\ g(x)=x+5\), hai thứ tự lần lượt cho \(2x+5\) và \(2x+10\).
+For example, \(f(x)=x+2,\ g(x)=x+5\) on \(\mathbb R\): both orders yield \(x+7\). Yet with \(f(x)=2x,\ g(x)=x+5\), the two orders yield \(2x+5\) and \(2x+10\) respectively.
 
-## 10. Hàm đơn ánh, toàn ánh, song ánh và hàm ngược
+## 10. Injective, Surjective, Bijective Functions, and Inverse Functions
 
-Bốn khái niệm này giúp hiểu khi nào một phép biến đổi có thể **khôi phục lại đầu vào** và khi nào đầu ra bao phủ toàn bộ tập đích.
+These four concepts clarify when a transformation can **recover the original input** and when outputs cover the entire codomain.
 
-### 10.1. Đơn ánh (injective)
+### 10.1. Injective (One-to-One)
 
-Hàm \(f:A\to B\) **đơn ánh** khi hai đầu vào khác nhau luôn cho hai đầu ra khác nhau. Phát biểu tương đương:
+A function \(f:A\to B\) is **injective** when distinct inputs always yield distinct outputs. Equivalent statement:
 
 \[
 f(x_1)=f(x_2)\Longrightarrow x_1=x_2.
 \]
 
-Ví dụ \(f(x)=2x+1\) trên \(\mathbb R\) đơn ánh. Nếu \(2x_1+1=2x_2+1\), ta suy ra \(x_1=x_2\).
+For example, \(f(x)=2x+1\) on \(\mathbb R\) is injective: if \(2x_1+1=2x_2+1\), then \(x_1=x_2\).
 
-Hàm \(f(x)=x^2\) trên \(\mathbb R\) **không đơn ánh**, vì \(-2\) và 2 đều cho 4.
+The function \(f(x)=x^2\) on \(\mathbb R\) is **not injective**, because \(-2\) and 2 both yield 4.
 
-### 10.2. Toàn ánh / phủ (surjective)
+### 10.2. Surjective (Onto)
 
-Hàm \(f:A\to B\) **toàn ánh** khi **mọi** \(y\in B\) đều có ít nhất một \(x\in A\) sao cho \(f(x)=y\):
+A function \(f:A\to B\) is **surjective** when **every** \(y\in B\) has at least one \(x\in A\) such that \(f(x)=y\):
 
 \[
 f(A)=B.
 \]
 
-Ví dụ \(f:\mathbb R\to\mathbb R,\ f(x)=x^2\) **không toàn ánh**, vì các số âm trong B không có tiền ảnh.
+For example, \(f:\mathbb R\to\mathbb R,\ f(x)=x^2\) is **not surjective**, because negative numbers in `B` have no preimage.
 
-Nhưng \(g:\mathbb R\to[0,+\infty),\ g(x)=x^2\) **toàn ánh**. Tính chất này phụ thuộc **tập đích được khai báo**, không chỉ công thức.
+However, \(g:\mathbb R\to[0,+\infty),\ g(x)=x^2\) **is surjective**. This property depends on the **declared codomain**, not just the formula.
 
-### 10.3. Song ánh (bijective)
+### 10.3. Bijective
 
-Một hàm **song ánh** khi vừa **đơn ánh** vừa **toàn ánh**: mọi phần tử của tập đích có **đúng một** tiền ảnh.
+A function is **bijective** when it is both **injective** and **surjective**: every element of the codomain has **exactly one** preimage.
 
-Ví dụ:
+Example:
 
 \[
 f:\mathbb R\to\mathbb R,\qquad f(x)=3x-2
 \]
 
-là song ánh. Với bất kỳ y thực, chọn \(x=(y+2)/3\) sẽ cho \(f(x)=y\); đầu vào này cũng là duy nhất.
+is bijective. For any real `y`, choosing \(x=(y+2)/3\) yields \(f(x)=y\), and this input is unique.
 
-### 10.4. Hàm ngược (inverse function)
+### 10.4. Inverse Function
 
-Một hàm \(f:A\to B\) có hàm ngược **toàn phần** \(f^{-1}:B\to A\) khi f là song ánh. Hai công thức:
+A function \(f:A\to B\) has a **total inverse function** \(f^{-1}:B\to A\) when `f` is bijective. Two identities:
 
 \[
 f^{-1}(f(x))=x,\quad x\in A,
@@ -606,29 +606,29 @@ f^{-1}(f(x))=x,\quad x\in A,
 f(f^{-1}(y))=y,\quad y\in B.
 \]
 
-Với \(f(x)=3x-2\), hàm ngược là:
+For \(f(x)=3x-2\), the inverse function is:
 
 \[
 f^{-1}(y)=\frac{y+2}{3}.
 \]
 
-Với \(f(x)=x^2\) trên toàn bộ \(\mathbb R\), **không có hàm ngược đơn trị** trên miền giá trị vì \(y=4\) có hai tiền ảnh \(-2\) và 2. Nếu **giới hạn miền** của f thành \([0,+\infty)\) và chọn tập đích \([0,+\infty)\), hàm trở thành song ánh, có ngược:
+For \(f(x)=x^2\) over all of \(\mathbb R\), **there is no single-valued inverse** on the range because \(y=4\) has two preimages \(-2\) and 2. If we **restrict the domain** of `f` to \([0,+\infty)\) and choose codomain \([0,+\infty)\), the function becomes bijective with inverse:
 
 \[
 f^{-1}(y)=\sqrt{y}.
 \]
 
-**Chú ý:** \(f^{-1}\) là ký hiệu **hàm ngược**, không phải \(1/f(x)\). Với hàm \(f(x)=3x-2\), hai biểu thức \((f^{-1})(x)\) và \(1/f(x)\) hoàn toàn khác nhau.
+**Note:** \(f^{-1}\) denotes the **inverse function**, not \(1/f(x)\). For \(f(x)=3x-2\), the expressions \((f^{-1})(x)\) and \(1/f(x)\) are completely different.
 
-### 10.5. Liên hệ tới lưu trữ và bảo mật
+### 10.5. Connection to Storage and Security
 
-Một phép **làm tròn, cắt bớt chữ số hoặc băm** thường là nhiều-đến-một, nên không thể khôi phục chính xác đầu vào chỉ từ đầu ra. Nhưng không được suy luận rằng mọi hàm không đơn ánh đều “bảo mật”: tính không đảo ngược về mặt thực tế của hàm băm mật mã đòi hỏi **thiết kế và giả định bảo mật chuyên biệt**, khác với nhận xét toán học rằng có nhiều đầu vào chung một đầu ra.
+Operations such as **rounding, digit truncation, or hashing** are usually many-to-one, so the exact input cannot be recovered from the output alone. Yet one must not conclude that every non-injective function is "secure": the practical non-invertibility of a cryptographic hash requires **dedicated design and security assumptions**, unlike the purely mathematical observation that multiple inputs share an output.
 
-## 11. Hàm từng đoạn và các quy tắc rẽ nhánh
+## 11. Piecewise Functions and Branching Rules
 
-Nhiều hệ thống thực tế có quy tắc **tùy điều kiện**. Hàm từng đoạn là cách biểu diễn toán học của phép rẽ nhánh.
+Many real systems follow **conditional** rules. Piecewise functions are the mathematical representation of branching.
 
-Ví dụ, tính phí theo số lượt truy cập n là số nguyên không âm:
+For example, computing a fee based on access count `n` (a non-negative integer):
 
 \[
 c(n)=
@@ -638,18 +638,18 @@ c(n)=
 \end{cases}
 \]
 
-Ở đây:
+Here:
 
-- Miền xác định: \(\mathbb N_0\).
-- Đầu ra là số tiền theo đơn vị quy ước trong bài toán.
-- Miền giá trị thực tế: \(\{0,2,4,6,\ldots\}\).
+- Domain: \(\mathbb N_0\).
+- Output is the fee amount in the problem's currency unit.
+- Actual range: \(\{0,2,4,6,\ldots\}\).
 
-Mã Python tương ứng:
+Corresponding Python code:
 
 ~~~python
 def phi_truy_cap(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phai la so nguyen khong am")
+        raise ValueError("n must be a non-negative integer")
     if n <= 100:
         return 0
     return 2 * (n - 100)
@@ -659,19 +659,19 @@ print(phi_truy_cap(101))  # 2
 print(phi_truy_cap(103))  # 6
 ~~~
 
-Việc kiểm tra kiểu và n ≥ 0 là **triển khai điều kiện miền**. Nếu bỏ kiểm tra, Python vẫn có thể tính giá trị cho đầu vào âm, nhưng giá trị đó không thuộc **đặc tả của hàm phí**.
+Checking the type and `n ≥ 0` **implements the domain condition**. Without that check, Python could compute a value for negative inputs, yet that value would not belong to the **specification of the fee function**.
 
-Với hàm từng đoạn, cần bảo đảm:
+For piecewise functions, ensure:
 
-1. **Không có khoảng trống:** mọi đầu vào thuộc miền đều rơi vào ít nhất một nhánh.
-2. **Không có kết quả xung đột:** nếu các nhánh giao nhau, chúng phải cho cùng kết quả hoặc có thứ tự ưu tiên được đặc tả.
-3. **Điểm biên rõ ràng:** n = 100 ở nhánh nào, n = 101 ở nhánh nào.
+1. **No gaps:** every input in the domain falls into at least one branch.
+2. **No conflicting results:** if branches overlap, they must yield identical outputs or have a specified priority order.
+3. **Clear boundary points:** which branch handles `n = 100`, and which handles `n = 101`.
 
-## 12. Hàm trong chương trình: kiểu dữ liệu và tính hợp lệ
+## 12. Functions in Programs: Data Types and Validity
 
-### 12.1. Chữ ký kiểu dữ liệu tương tự ký hiệu hàm
+### 12.1. Type Signatures Resemble Function Notation
 
-Trong lập trình, một hàm có thể được mô tả là:
+In programming, a function may be written with a signature like:
 
 ~~~text
 parse_temperature : String -> Float
@@ -679,45 +679,45 @@ to_kelvin        : Float  -> Float
 classify          : Float  -> Label
 ~~~
 
-Ký hiệu gần giống:
+The notation resembles:
 
 \[
 f:A\rightarrow B.
 \]
 
-Tuy nhiên, **kiểu dữ liệu không luôn là toàn bộ miền hợp lệ**.
+However, **a data type is not always the entire valid domain**.
 
-Ví dụ:
+For example:
 
-- Một chuỗi bất kỳ thuộc kiểu String, nhưng không phải chuỗi nào cũng phân tích được thành nhiệt độ.
-- Một số kiểu Float có thể chứa NaN hoặc vô cực, trong khi thuật toán chỉ nhận số hữu hạn.
-- Một giá trị nhiệt độ C phải được kiểm tra đơn vị và miền vật lý phù hợp với mục tiêu.
-- Có thể có ngoại lệ, trả về giá trị lỗi hoặc giao tiếp mạng thất bại.
+- Any string has type `String`, yet not every string parses into a temperature.
+- Some `Float` values can be `NaN` or infinity, whereas an algorithm only accepts finite numbers.
+- A temperature in Celsius must be checked for units and a physically meaningful range matching the goal.
+- Exceptions, error returns, or network failures may occur.
 
-Vì vậy, với chương trình, ta thường cần phân biệt:
+Therefore, in programs, we often need to distinguish:
 
-- **Miền kiểu (type domain):** mọi giá trị biểu diễn được bởi kiểu.
-- **Miền nghiệp vụ hợp lệ:** tập con thỏa quy tắc đã đặc tả.
-- **Kết quả thành công:** kiểu và tập giá trị mà tác vụ thực sự trả về khi chạy thành công.
-- **Đường thất bại:** ngoại lệ, kết quả lỗi, timeout hoặc trạng thái chưa xác định.
+- **Type domain:** all values representable by the type.
+- **Valid business domain:** the subset satisfying specified rules.
+- **Success output:** the type and value set returned when the task succeeds.
+- **Failure path:** exceptions, error objects, timeouts, or undefined states.
 
-Một chương trình có thể mô hình hóa hàm **toàn phần** bằng cách cho mọi đầu vào một kết quả thuộc kiểu tổng như *Success(value) hoặc Error(reason)*. Đây là cách rõ ràng để không giấu lỗi trong giá trị mặc định.
+A program can model a **total** function by giving every input a result of a sum type such as *Success(value) or Error(reason)*. This makes errors explicit instead of hiding them behind default values.
 
-### 12.2. Ví dụ Python: bảo vệ miền khi hợp thành
+### 12.2. Python Example: Guarding Domains During Composition
 
 ~~~python
 import math
 
 def f(x: float) -> float:
-    """f(x) = sqrt(x - 1), chi nhan x >= 1."""
+    """f(x) = sqrt(x - 1), accepts only x >= 1."""
     if not math.isfinite(x) or x < 1:
-        raise ValueError("x phai huu han va x >= 1")
+        raise ValueError("x must be finite and x >= 1")
     return math.sqrt(x - 1)
 
 def g(t: float) -> float:
-    """g(t) = 1 / (t - 2), chi nhan t != 2."""
+    """g(t) = 1 / (t - 2), accepts only t != 2."""
     if not math.isfinite(t) or t == 2:
-        raise ValueError("t phai huu han va khac 2")
+        raise ValueError("t must be finite and != 2")
     return 1 / (t - 2)
 
 def hop_thanh(ham_ngoai, ham_trong):
@@ -730,74 +730,74 @@ print(g_sau_f(1.0))  # -0.5
 print(f_sau_g(3.0))  # 0.0
 
 try:
-    print(g_sau_f(5.0))  # f(5) = 2, g(2) khong xac dinh
+    print(g_sau_f(5.0))  # f(5) = 2, g(2) is undefined
 except ValueError as exc:
-    print("Khong thuoc mien hop thanh:", exc)
+    print("Outside composition domain:", exc)
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Hàm **f** tự kiểm tra điều kiện \(x\ge1\).
-2. Hàm **g** tự kiểm tra điều kiện đầu vào khác 2.
-3. Hàm **hop_thanh** không tự tạo miền mới; nó áp dụng hàm trong rồi đưa kết quả cho hàm ngoài.
-4. Khi \(x=5\), lỗi xuất hiện ở **bước g**, dù đầu vào ban đầu hợp lệ cho f.
+1. Function **f** checks its own condition \(x\ge1\).
+2. Function **g** checks its own condition that input differs from 2.
+3. Function **hop_thanh** does not invent a new domain; it applies the inner function and passes the output to the outer function.
+4. When \(x=5\), the failure occurs at **step g**, even though the initial input was valid for `f`.
 
-Mã minh họa dùng **số dấu phẩy động** (*floating point*) trong máy tính. So sánh chính xác với 2 có thể không phù hợp cho dữ liệu tính gần đúng; khi thiết kế ứng dụng thật cần xác định yêu cầu về **sai số, độ chính xác và vùng số không ổn định** thay vì chỉ sao chép điều kiện toán học.
+The illustration uses **floating-point** numbers in computers. Exact equality comparison with 2 may be inappropriate for approximated data; when designing real applications, specify requirements for **error tolerance, precision, and numerically unstable regions** rather than copying mathematical conditions verbatim.
 
-### 12.3. Hàm toán học và hàm có tác dụng phụ
+### 12.3. Mathematical Functions vs. Functions with Side Effects
 
-Hàm toán học có tính chất: với cùng đầu vào, giá trị đầu ra của nó được xác định duy nhất và không phụ thuộc vào việc gọi vào lúc nào.
+A mathematical function has the property that for the same input, its output is uniquely determined and does not depend on when it is called.
 
-Nhưng một hàm trong chương trình có thể:
+In contrast, a program function may:
 
-- Đọc giờ hiện tại.
-- Lấy số ngẫu nhiên.
-- Truy vấn trạng thái cơ sở dữ liệu đang thay đổi.
-- Gửi yêu cầu qua mạng.
-- Ghi tệp hoặc thay đổi đối tượng.
+- Read the current clock time.
+- Draw random numbers.
+- Query changing database state.
+- Send network requests.
+- Write files or mutate objects.
 
-Ví dụ hàm **lay_so_du(account_id)** có thể trả số khác nhau vào hai thời điểm dù account_id không đổi. Để mô hình hóa bằng hàm toán học, ta có thể bổ sung **trạng thái hoặc thời điểm** vào đầu vào:
+For example, `lay_so_du(account_id)` may return different numbers at two points in time even when `account_id` is unchanged. To model this as a mathematical function, include **state or time** in the input:
 
 \[
 \operatorname{balance}(\text{account\_id},\text{state})=\text{amount}.
 \]
 
-Tư duy này giúp phân biệt **hàm thuần** và **tác vụ có trạng thái/tác dụng phụ**, đồng thời giúp kiểm thử và lý giải hệ thống chính xác hơn.
+This mindset helps separate **pure functions** from **stateful or side-effecting operations**, making systems easier to test and reason about.
 
-## 13. Hợp thành hàm trong pipeline xử lý dữ liệu
+## 13. Function Composition in Data-Processing Pipelines
 
-Giả sử cảm biến gửi nhiệt độ dưới dạng chuỗi. Hệ thống cần:
+Suppose a sensor sends temperature as a string. The system needs to:
 
-1. Chuyển chuỗi thành số.
-2. Kiểm tra số hữu hạn và nhiệt độ có ý nghĩa vật lý theo chính sách.
-3. Chuyển từ độ C sang Kelvin.
-4. Gắn nhãn cho báo cáo.
+1. Parse the string into a number.
+2. Check that the number is finite and physically meaningful per policy.
+3. Convert from Celsius to Kelvin.
+4. Assign a label for reporting.
 
 ~~~mermaid
 flowchart LR
-    I["Chuỗi '25.0'"] --> P["parse: chuỗi thành số C"]
-    P --> V["validate: kiểm tra miền hợp lệ"]
+    I["String '25.0'"] --> P["parse: string to Celsius"]
+    P --> V["validate: check valid domain"]
     V --> K["to_kelvin: C + 273.15"]
-    K --> L["label: phân loại"]
-    L --> O["Nhãn báo cáo"]
+    K --> L["label: classify"]
+    L --> O["Report label"]
 ~~~
 
-Một ví dụ triển khai minh họa:
+An illustrative implementation:
 
 ~~~python
 import math
 
 def parse_celsius(text: str) -> float:
-    """Chuyen chuoi bieu dien so thanh do C."""
-    value = float(text)  # Co the raise ValueError
+    """Convert numeric string to degrees C."""
+    value = float(text)  # May raise ValueError
     if not math.isfinite(value):
-        raise ValueError("Nhiet do phai la so huu han")
+        raise ValueError("Temperature must be finite")
     return value
 
 def validate_celsius(value: float) -> float:
-    """Tu choi gia tri thap hon do khong tuyet doi."""
+    """Reject values below absolute zero."""
     if value < -273.15:
-        raise ValueError("Thap hon do khong tuyet doi")
+        raise ValueError("Below absolute zero")
     return value
 
 def to_kelvin(value: float) -> float:
@@ -820,52 +820,52 @@ print(process("25.0"))   # on_dinh
 print(process("45.0"))   # nong
 ~~~
 
-Trong quy trình này, mỗi bước có một **hợp đồng đầu vào/đầu ra**. Nếu chuỗi là “unknown”, bước chuyển số không thành công. Nếu giá trị nhỏ hơn −273,15 °C, bước kiểm tra từ chối. Nếu dữ liệu hợp lệ, giá trị tiếp tục đi qua các bước.
+In this pipeline, each step has an **input/output contract**. If the string is `"unknown"`, the parsing step fails. If the value is below −273.15 °C, the validation step rejects it. When the data is valid, it flows through all steps.
 
-Hàm **label_kelvin** làm mất thông tin: nhiều nhiệt độ khác nhau cùng nhận một nhãn. Do đó không thể dựa vào nhãn “on_dinh” để khôi phục chính xác giá trị ban đầu. Đây là một ví dụ về **hợp thành có bước không đơn ánh**.
+The **label_kelvin** function loses information: many different temperatures receive the same label. Hence one cannot recover the exact initial value from the `"on_dinh"` label. This is an example of **composition containing a non-injective step**.
 
-Các ngưỡng 290 K và 310 K là ví dụ phân loại minh họa, không phải ngưỡng an toàn hay tiêu chuẩn y tế.
+The thresholds 290 K and 310 K are illustrative classification examples, not safety thresholds or medical standards.
 
-## 14. Liên hệ với cấu trúc dữ liệu và cơ sở dữ liệu
+## 14. Connections to Data Structures and Databases
 
-### 14.1. Bảng ánh xạ và khóa duy nhất
+### 14.1. Lookup Maps and Unique Keys
 
-Một cấu trúc **dictionary/map** có thể lưu ánh xạ từ khóa đến giá trị. Nếu mỗi khóa chỉ có một giá trị hiện hành, tra cứu theo khóa tương tự một hàm:
+A **dictionary/map** structure can store a mapping from keys to values. If each key has a single current value, key lookup behaves like a function:
 
 \[
 f(\text{user\_id})=\text{email}.
 \]
 
-Trong cơ sở dữ liệu quan hệ, một **khóa chính** xác định duy nhất mỗi bản ghi. Một thuộc tính phụ thuộc hàm vào khóa nếu mỗi giá trị khóa quyết định đúng một giá trị thuộc tính trong một trạng thái dữ liệu thỏa ràng buộc.
+In relational databases, a **primary key** uniquely identifies each record. An attribute is functionally dependent on a key if each key value determines exactly one attribute value in any constraint-satisfying database state.
 
-Ví dụ:
+Example:
 
 ~~~text
 student_id -> student_name
 student_id -> enrollment_date
 ~~~
 
-Ký hiệu trên mô tả **phụ thuộc hàm** khi thiết kế lược đồ, không có nghĩa tên học viên không thể thay đổi theo thời gian. Phụ thuộc được hiểu trong **mỗi trạng thái hợp lệ của bảng**; khi cần lưu lịch sử, mô hình có thể bổ sung thời điểm hoặc phiên bản.
+This notation describes **functional dependencies** in schema design; it does not mean a student's name can never change over time. Dependencies hold within **each valid snapshot of the table**; when history must be preserved, the model can add timestamps or versions.
 
-### 14.2. Không phải quan hệ nào cũng đơn trị
+### 14.2. Not Every Relation Is Single-Valued
 
-Một học viên có thể đăng ký **nhiều** lớp. Quan hệ:
+A learner can enroll in **many** classes. The relation:
 
 ~~~text
 student_id -> class_id
 ~~~
 
-không phải phụ thuộc hàm nói chung, vì một student_id có thể xuất hiện với nhiều class_id. Có thể mô hình hóa:
+is not a functional dependency in general, because one `student_id` may appear with multiple `class_id` values. We can model this as:
 
-- Ánh xạ từ student_id sang **tập** class_id, tức một hàm trả về collection.
-- Quan hệ nhiều-nhiều được lưu trong bảng nối với khóa thích hợp.
-- Hàm tra cứu một đăng ký theo khóa ghép \((student\_id,class\_id)\).
+- A mapping from `student_id` to a **set** of `class_id` values—a collection-returning function.
+- A many-to-many relation stored in a join table with appropriate keys.
+- A function looking up an enrollment by composite key \((student\_id,class\_id)\).
 
-Việc chọn mô hình ảnh hưởng tới dữ liệu, truy vấn và thuật toán. Không được nhầm “mỗi lần gọi API chỉ trả một dòng” với “quan hệ nghiệp vụ vốn là một-một”.
+Choosing the model affects data storage, queries, and algorithms. Do not confuse "an API call happens to return one row" with "the business relation is inherently one-to-one".
 
-### 14.3. Hợp thành truy vấn
+### 14.3. Composing Queries
 
-Ví dụ muốn lấy tên lớp của một đăng ký:
+Suppose we want the class name for a given registration:
 
 \[
 \text{registration\_id}
@@ -875,46 +875,46 @@ Ví dụ muốn lấy tên lớp của một đăng ký:
 \text{class\_name}.
 \]
 
-Hàm hợp thành \(g\circ f\) chỉ có kết quả khi:
+The composite lookup \(g\circ f\) yields a result only when:
 
-1. Mã đăng ký tồn tại.
-2. Bản ghi đăng ký có mã lớp hợp lệ.
-3. Mã lớp được tìm thấy trong bảng lớp theo hợp đồng dữ liệu.
+1. The registration ID exists.
+2. The registration record contains a valid class ID.
+3. The class ID is found in the class table per the data contract.
 
-Nếu khóa ngoại bị lỗi hoặc bản ghi bị xóa, hợp thành **không thành công** trừ khi thiết kế có kết quả lỗi rõ ràng. Trong cơ sở dữ liệu thực, điều kiện này liên quan đến **ràng buộc toàn vẹn tham chiếu**, giao dịch và cách xử lý thiếu dữ liệu.
+If a foreign key is broken or a record was deleted, the composition **fails** unless the design defines an explicit error result. In real databases, this relates to **referential integrity constraints**, transactions, and missing-data handling.
 
-## 15. Liên hệ với thuật toán, hệ điều hành và mạng
+## 15. Connections to Algorithms, Operating Systems, and Networks
 
-### 15.1. Hợp thành và độ phức tạp
+### 15.1. Composition and Complexity
 
-Xét \(h=g\circ f\). Giả sử để tính f cần \(T_f(n)\) bước với đầu vào kích thước n; kết quả f có kích thước m; tính g cần \(T_g(m)\) bước. Chi phí tổng quát có dạng:
+Consider \(h=g\circ f\). Suppose computing `f` takes \(T_f(n)\) steps on input size `n`, produces an output of size `m`, and computing `g` takes \(T_g(m)\) steps. The total cost has the form:
 
 \[
-T_h(n)=T_f(n)+T_g(m(n))+\text{chi phí chuyển giao dữ liệu}.
+T_h(n)=T_f(n)+T_g(m(n))+\text{data-transfer overhead}.
 \]
 
-Không thể đơn giản kết luận mọi hợp thành có thời gian O(1). Ví dụ:
+One cannot naively assume every composition takes `O(1)` time. For instance:
 
-- f sắp xếp n bản ghi: thường \(O(n\log n)\).
-- g duyệt bản ghi đã sắp xếp: \(O(n)\).
-- Hợp thành có chi phí \(O(n\log n)\) nếu không có chi phí khác lớn hơn.
+- `f` sorts `n` records: typically \(O(n\log n)\).
+- `g` scans the sorted records: \(O(n)\).
+- The composition costs \(O(n\log n)\) if no other cost dominates.
 
-Ngược lại, nếu f lọc từ n phần tử thành m phần tử và g xử lý \(O(m^2)\), tổng chi phí có thể là \(O(n+m^2)\). Cần biết m phụ thuộc n thế nào để biểu diễn theo n.
+Conversely, if `f` filters `n` elements down to `m` elements and `g` takes \(O(m^2)\), the total cost may be \(O(n+m^2)\). One must know how `m` depends on `n` to express the bound in terms of `n`.
 
-Về bộ nhớ, nếu f tạo ra m phần tử để g dùng, chi phí có thể thêm \(O(m)\). Một pipeline **lazy/streaming** có thể giảm việc giữ toàn bộ trung gian, nhưng không phải thuật toán nào cũng hỗ trợ xử lý luồng.
+For memory, if `f` materializes `m` elements for `g`, space may increase by \(O(m)\). A **lazy/streaming** pipeline can avoid holding all intermediate data, though not every algorithm supports streaming.
 
-### 15.2. Hàm tổng quát và trạng thái lỗi
+### 15.2. Total Functions and Error States
 
-Một hàm đọc tài nguyên từ đĩa không chỉ “đầu vào là đường dẫn, đầu ra là nội dung”. Nó có thể thất bại vì:
+A function reading a resource from disk is not merely "input path, output contents". It can fail because:
 
-- Tệp không tồn tại.
-- Người gọi thiếu quyền.
-- Tệp đang bị thay đổi.
-- Đĩa hoặc hệ thống tệp lỗi.
+- The file does not exist.
+- The caller lacks permissions.
+- The file is concurrently modified.
+- Disk or filesystem errors occur.
 
-Tương tự, một bước gọi API mạng có thể bị timeout, trả dữ liệu sai định dạng hoặc nhận kết quả không rõ đã được xử lý hay chưa. Vì vậy một pipeline thực tế thường phải hợp thành **cả kết quả thành công và đường lỗi**, thay vì giả định mọi phép biến đổi đều xác định trên mọi đầu vào.
+Likewise, a network API call can time out, return malformed data, or leave uncertain whether it was processed. Thus a real pipeline must compose **both success values and error paths**, instead of assuming every transformation is defined on all inputs.
 
-Một hợp đồng đơn giản có thể là:
+A simple contract might be:
 
 ~~~text
 read_file : Path -> Result[Bytes, FileError]
@@ -922,212 +922,211 @@ decode    : Bytes -> Result[Text, DecodeError]
 parse     : Text -> Result[Record, ParseError]
 ~~~
 
-Muốn hợp thành ba bước này, không thể truyền trực tiếp đối tượng **Result[Bytes, FileError]** vào hàm **decode(Bytes)**. Cần lấy **giá trị thành công** hoặc **truyền tiếp lỗi**. Các kỹ thuật như xử lý ngoại lệ, Option/Maybe, Result/Either và phép kết hợp xử lý lỗi giúp mô hình hóa điều đó.
+To compose these three steps, you cannot pass a `Result[Bytes, FileError]` directly into `decode(Bytes)`. You must unwrap the **success value** or **propagate the error**. Techniques like exception handling, `Option/Maybe`, `Result/Either`, and error-handling combinators model this cleanly.
 
-### 15.3. Hợp thành không đảm bảo an toàn khi đồng thời
+### 15.3. Composition Does Not Guarantee Concurrency Safety
 
-Giả sử bước f đọc “số chỗ còn lại” và bước g xác nhận đặt chỗ. Ngay cả khi cả hai bước riêng lẻ được viết đúng, **trạng thái có thể thay đổi ở giữa** do tiến trình khác. Toán học của hợp thành không tự cấp phát khóa hay giao dịch.
+Suppose step `f` reads "remaining seats" and step `g` confirms a booking. Even when both individual steps are written correctly, **state can change in between** due to another process. Mathematical composition does not automatically acquire locks or transactions.
 
-Một quy tắc “số chỗ đã nhận không vượt sức chứa” cần được bảo đảm bằng cơ chế cập nhật nguyên tử phù hợp trong cơ sở dữ liệu hoặc hệ thống điều phối, cùng kiểm thử các tình huống tranh chấp. Đây là ví dụ kết nối giữa **quy tắc hàm**, **trạng thái hệ điều hành**, **mạng** và **tính nhất quán dữ liệu**.
+An invariant such as "booked seats never exceed capacity" must be enforced via atomic updates in the database or coordination layer, alongside race-condition tests. This illustrates the link between **function rules**, **operating system state**, **networks**, and **data consistency**.
 
-## 16. Kiểm thử hàm và hợp thành
+## 16. Testing Functions and Composition
 
-Kiểm thử tốt xuất phát từ **miền xác định và miền giá trị**, không chỉ từ vài giá trị “chạy được”.
+Good tests derive from **domains and ranges**, not merely a few inputs that "happen to work".
 
-### 16.1. Bốn nhóm kiểm thử
+### 16.1. Four Test Categories
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Category | Question | Example |
 | --- | --- | --- |
-| **Đầu vào điển hình** | Hàm có cho kết quả đúng trong miền thông thường? | \(f(4)=2\) với \(f(x)=\sqrt{x}\) |
-| **Điểm biên** | Có nhận đúng biên được phép? | \(f(0)=0\) hợp lệ |
-| **Ngoài miền** | Hàm xử lý đầu vào không hợp lệ thế nào? | \(f(-1)\) bị từ chối trong tập số thực |
-| **Hợp thành** | Đầu ra bước trước có hợp lệ cho bước sau? | \(g(f(5))\) không xác định khi \(g(t)=1/(t-2)\), \(f(x)=\sqrt{x-1}\) |
+| **Typical inputs** | Does the function return the right result inside the normal domain? | \(f(4)=2\) for \(f(x)=\sqrt{x}\) |
+| **Boundary points** | Does it accept allowed endpoints properly? | \(f(0)=0\) is valid |
+| **Out-of-domain** | How does the function handle invalid inputs? | \(f(-1)\) is rejected over real numbers |
+| **Composition** | Is the previous step's output valid for the next step? | \(g(f(5))\) undefined when \(g(t)=1/(t-2)\), \(f(x)=\sqrt{x-1}\) |
 
-### 16.2. Kiểm thử tính chất
+### 16.2. Property Testing
 
-Ngoài kiểm thử vài giá trị cụ thể, có thể kiểm tra **tính chất toán học**:
+Beyond checking specific values, we can test **mathematical properties**:
 
-- Với mọi x trong miền \(f(x)=x^2\) trên số thực, \(f(x)\ge0\).
-- Với mọi x thực, \(f(x)=2x+1\) đơn ánh.
-- Với x thuộc miền của \(g\circ f\), kết quả hợp thành phải trùng kết quả áp dụng f rồi g.
-- Với hàm song ánh, \(f^{-1}(f(x))=x\) trên miền của f.
-- Với một hàm phí được đặc tả trên số nguyên không âm, đầu ra không âm.
+- For all `x` in the domain of \(f(x)=x^2\) over reals, \(f(x)\ge0\).
+- For all real `x`, \(f(x)=2x+1\) is injective.
+- For `x` in the domain of \(g\circ f\), the composite output matches applying `f` then `g`.
+- For a bijective function, \(f^{-1}(f(x))=x\) on the domain of `f`.
+- For a fee function specified on non-negative integers, the output is non-negative.
 
-Đây có thể là các **property-based tests** được tạo đầu vào tự động, nhưng phép kiểm thử hữu hạn **không thay thế chứng minh tổng quát**. Với số thực biểu diễn bằng float, một tính chất đại số đúng trong toán có thể sai số do làm tròn; nên có chính sách sai số phù hợp thay vì dùng so sánh tuyệt đối cho mọi phép tính.
+These can be automated **property-based tests**, yet finite testing **does not replace general proof**. With real numbers represented as floats, algebraic identities exact in math may incur rounding error; use an appropriate tolerance policy rather than exact equality everywhere.
 
-### 16.3. Kiểm thử điểm biên của hàm hợp thành
+### 16.3. Testing Boundary Points of a Composite Function
 
-Với \(g(f(x))=1/(\sqrt{x-1}-2)\):
+For \(g(f(x))=1/(\sqrt{x-1}-2)\):
 
-| x | Trạng thái | Lý do |
+| x | Status | Reason |
 | --- | --- | --- |
-| 0 | Không hợp lệ | Căn của số âm |
-| 1 | Hợp lệ, kết quả \(-1/2\) | Căn bằng 0, mẫu bằng −2 |
-| 4 | Hợp lệ | Căn bằng \(\sqrt3\), mẫu khác 0 |
-| 5 | Không hợp lệ | Đầu ra f bằng 2, khiến mẫu của g bằng 0 |
-| 6 | Hợp lệ | Căn bằng \(\sqrt5\), mẫu khác 0 |
+| 0 | Invalid | Square root of a negative number |
+| 1 | Valid, result \(-1/2\) | Root is 0, denominator is −2 |
+| 4 | Valid | Root is \(\sqrt3\), denominator non-zero |
+| 5 | Invalid | Output of `f` is 2, making `g`'s denominator 0 |
+| 6 | Valid | Root is \(\sqrt5\), denominator non-zero |
 
-Một hệ thống cần kiểm thử **đúng tại điểm loại trừ** và cả các điểm lân cận khi độ chính xác số ảnh hưởng kết quả.
+A system should test **right at excluded points** and adjacent points when numerical precision affects results.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Phân biệt đúng |
+| Misconception | Correct distinction |
 | --- | --- |
-| “Hàm chỉ là một công thức” | Hàm còn có thể là bảng ánh xạ, thuật toán hoặc quy tắc từng đoạn; cần biết miền và tập đích |
-| “Tập đích và miền giá trị luôn giống nhau” | Miền giá trị là tập các kết quả đạt được, có thể là tập con thực sự của tập đích |
-| “Hai đầu vào cùng một đầu ra nghĩa là không phải hàm” | Đó vẫn có thể là hàm; chỉ không đơn ánh |
-| “Một đầu vào có hai đầu ra vẫn là hàm” | Không phải hàm đơn trị nếu thiếu thông tin bổ sung để phân biệt các kết quả |
-| “Tìm miền bằng cách thử vài số” | Cần giải tất cả điều kiện từ phép toán và miền đầu vào |
-| “Miền giá trị của x² luôn là \([0,\infty)\)” | Phụ thuộc miền xác định; trên \(\{-2,0,1\}\) chỉ là \(\{0,1,4\}\) |
-| “\(g\circ f\) là làm g rồi f” | Ký hiệu \(g(f(x))\): f trước, g sau |
-| “Miền hợp thành là \(D_f\cap D_g\)” | Phải yêu cầu \(x\in D_f\) và \(f(x)\in D_g\) |
-| “Rút gọn công thức thì điểm bị loại tự trở lại” | Miền của biểu thức gốc vẫn cần được giữ |
-| “Hàm có ngược nếu giải được phương trình y=f(x)” | Cần nghiệm **duy nhất** và bao phủ đúng tập đích để có ngược toàn phần |
-| “Hàm máy tính trả cùng giá trị nếu gọi cùng tham số” | Hàm có trạng thái, đọc thời gian/mạng có thể khác; cần mô hình hóa trạng thái và tác dụng phụ |
-| “Kiểu dữ liệu giống miền xác định” | Kiểu thường rộng hơn miền nghiệp vụ hợp lệ; có ngoại lệ, dữ liệu thiếu, NaN |
-| “Ghép các bước đúng thì toàn pipeline chắc chắn đúng” | Còn phải xét hợp đồng dữ liệu, tác dụng phụ, xử lý lỗi, đồng thời và môi trường chạy |
+| "A function is just a formula." | A function can also be a lookup table, algorithm, or piecewise rule; domain and codomain must be known. |
+| "Codomain and range are always the same." | Range is the set of actually attained outputs, which can be a proper subset of the codomain. |
+| "Two inputs having the same output means it's not a function." | It can still be a function; it is merely not injective. |
+| "One input having two outputs is still a function." | Not a single-valued function unless extra information distinguishes the results. |
+| "Find the domain by plugging in a few numbers." | Solve all constraints arising from operations and the input domain. |
+| "The range of x² is always \([0,\infty)\)." | Depends on the domain; on \(\{-2,0,1\}\) it is only \(\{0,1,4\}\). |
+| "\(g\circ f\) means apply g then f." | Notation \(g(f(x))\): `f` first, `g` second. |
+| "The domain of composition is \(D_f\cap D_g\)." | Must require \(x\in D_f\) and \(f(x)\in D_g\). |
+| "Simplifying the formula restores excluded points." | The domain of the original expression must be preserved. |
+| "A function has an inverse if you can solve y=f(x)." | Requires a **unique** solution covering the entire codomain for a total inverse. |
+| "A program function returns the same value for the same arguments." | Stateful functions reading time/network can vary; state and side effects must be modeled. |
+| "A data type is identical to the domain." | Types are usually broader than valid business domains; consider exceptions, missing data, NaN. |
+| "Composing correct steps guarantees the whole pipeline is right." | Must also consider data contracts, side effects, error handling, concurrency, and runtime environment. |
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-### Bài 1 — Phân biệt ba tập
+### Exercise 1 — Distinguishing the Three Sets
 
-Cho:
+Given:
 
 \[
 f:\{-2,-1,0,1,2\}\to\{0,1,2,3,4,5\},\qquad f(x)=x^2.
 \]
 
-Hãy nêu **miền xác định**, **tập đích** và **miền giá trị**. Hàm có đơn ánh không? Có toàn ánh lên tập đích đã khai báo không?
+State the **domain**, **codomain**, and **range**. Is the function injective? Is it surjective onto the declared codomain?
 
-### Bài 2 — Miền xác định của phân thức
+### Exercise 2 — Domain of a Rational Function
 
-Tìm miền xác định của:
+Find the domain of:
 
 \[
 f(x)=\frac{x+4}{x^2-9}.
 \]
 
-### Bài 3 — Miền xác định với căn và logarit
+### Exercise 3 — Domain with Square Root and Logarithm
 
-Tìm miền xác định của:
+Find the domain of:
 
 \[
 g(x)=\sqrt{x+2}+\ln(5-x).
 \]
 
-### Bài 4 — Miền xác định của căn phân thức
+### Exercise 4 — Domain of Root of a Fraction
 
-Tìm miền xác định của:
+Find the domain of:
 
 \[
 h(x)=\sqrt{\frac{x-2}{x+1}}.
 \]
 
-### Bài 5 — Miền giá trị trên đoạn
+### Exercise 5 — Range on an Interval
 
-Cho \(f(x)=(x-1)^2\) với \(x\in[-1,3]\). Tìm miền giá trị. Nếu chỉ cho x thuộc \(\{-1,1,3\}\), miền giá trị thay đổi thế nào?
+Given \(f(x)=(x-1)^2\) with \(x\in[-1,3]\). Find the range. If `x` is restricted to \(\{-1,1,3\}\), how does the range change?
 
-### Bài 6 — Hợp thành không giao hoán
+### Exercise 6 — Non-Commutative Composition
 
-Cho \(f(x)=3x+1\) và \(g(x)=x^2\), với x thực. Tính:
+Given \(f(x)=3x+1\) and \(g(x)=x^2\), for real `x`. Compute:
 
 1. \((g\circ f)(x)\).
 2. \((f\circ g)(x)\).
-3. Hai hàm hợp thành có giống nhau không? Tìm một x cho hai kết quả khác nhau.
+3. Are the two composite functions identical? Find an `x` giving different outputs.
 
-### Bài 7 — Miền của hợp thành
+### Exercise 7 — Domain of Composition
 
-Cho:
+Given:
 
 \[
 f(x)=\sqrt{x+1},\qquad g(t)=\frac1{t-3}.
 \]
 
-Tìm công thức và miền xác định của \(g\circ f\).
+Find the formula and domain of \(g\circ f\).
 
-### Bài 8 — Tính hợp lệ của một ánh xạ
+### Exercise 8 — Validity of a Mapping
 
-Cho quan hệ \(R=\{(a,1),(b,2),(b,3),(c,1)\}\). R có phải hàm từ \(A=\{a,b,c\}\) sang tập \(\{1,2,3\}\) không? Sửa quan hệ theo một cách để trở thành hàm.
+Given relation \(R=\{(a,1),(b,2),(b,3),(c,1)\}\). Is `R` a function from \(A=\{a,b,c\}\) to \(\{1,2,3\}\)? Modify the relation in one way to make it a function.
 
-### Bài 9 — Hàm ngược
+### Exercise 9 — Inverse Function
 
-Xét \(f:\mathbb R\to\mathbb R,\ f(x)=5x-10\).
+Consider \(f:\mathbb R\to\mathbb R,\ f(x)=5x-10\).
 
-1. Chứng minh f là song ánh.
-2. Tìm hàm ngược.
-3. Kiểm tra hai phép hợp thành \(f^{-1}\circ f\) và \(f\circ f^{-1}\).
+1. Prove `f` is bijective.
+2. Find the inverse function.
+3. Verify both compositions \(f^{-1}\circ f\) and \(f\circ f^{-1}\).
 
-### Bài 10 — Bài toán pipeline
+### Exercise 10 — Pipeline Problem
 
-Một dịch vụ nhận số lượng sản phẩm dưới dạng chuỗi, sau đó đổi sang số nguyên, kiểm tra số lượng \(\ge0\), rồi tính tiền theo đơn giá 15 đơn vị tiền.
+A service receives product quantity as a string, converts it to an integer, checks quantity \(\ge0\), and multiplies by unit price 15 currency units.
 
-Hãy mô tả:
+Describe:
 
-1. Đầu vào và đầu ra của mỗi bước.
-2. Điều gì xảy ra nếu chuỗi là “abc”, “-2” hoặc “3.5”?
-3. Vì sao không nên thay lỗi phân tích dữ liệu bằng số 0 mà không có quy tắc nghiệp vụ?
-4. Nếu đơn giá được lấy từ API đang thay đổi, cần bổ sung đầu vào nào để mô hình hóa kết quả thành một hàm có nghĩa toán học?
+1. Input and output of each step.
+2. What happens if the string is `"abc"`, `"-2"`, or `"3.5"`?
+3. Why should parsing errors not be replaced by 0 without a business rule?
+4. If the unit price comes from a changing API, what extra input is needed to model the result as a mathematically well-defined function?
 
-### Bài 11 — So sánh độ phức tạp
+### Exercise 11 — Complexity Comparison
 
-Một quy trình có f lọc n bản ghi thành m bản ghi trong \(O(n)\), và g sắp xếp m bản ghi trong \(O(m\log m)\). Nêu chi phí tổng theo n và m. Nếu \(m\le n\), suy ra chặn trên theo n.
+A workflow has `f` filtering `n` records to `m` records in \(O(n)\), and `g` sorting `m` records in \(O(m\log m)\). State the total cost in terms of `n` and `m`. Given \(m\le n\), derive an upper bound in terms of `n`.
 
-### Bài 12 — Thiết kế tình huống thực tế
+### Exercise 12 — Real-World Modeling
 
-Một ứng dụng ánh xạ **mã học viên → danh sách khóa học**. Mỗi học viên có thể có nhiều khóa học.
+An application maps **learner ID → list of courses**. Each learner can have multiple courses.
 
-1. Đây có thể là một hàm không, nếu **đầu ra là cả danh sách**?
-2. Nếu đổi đầu ra thành “một mã khóa học”, liệu quan hệ còn là hàm không?
-3. Nếu cùng một mã học viên cho danh sách khác nhau ở hai thời điểm, cần thêm điều gì vào mô hình?
+1. Can this be a function if **the output is the entire list**?
+2. If the output is changed to "a single course ID", is the relation still a function?
+3. If the same learner ID yields different lists at two times, what must be added to the model?
 
-## 19. Gợi ý lời giải
+## 19. Solution Hints
 
-**Bài 1.** Miền xác định \(\{-2,-1,0,1,2\}\). Tập đích \(\{0,1,2,3,4,5\}\). Miền giá trị \(\{0,1,4\}\). Không đơn ánh vì \(f(-1)=f(1)=1\). Không toàn ánh vì 2, 3, 5 trong tập đích không đạt được.
+**Exercise 1.** Domain \(\{-2,-1,0,1,2\}\). Codomain \(\{0,1,2,3,4,5\}\). Range \(\{0,1,4\}\). Not injective because \(f(-1)=f(1)=1\). Not surjective because 2, 3, and 5 in the codomain are never attained.
 
-**Bài 2.** Mẫu \(x^2-9=(x-3)(x+3)\ne0\); do đó \(D_f=\mathbb R\setminus\{-3,3\}\).
+**Exercise 2.** Denominator \(x^2-9=(x-3)(x+3)\ne0\); hence \(D_f=\mathbb R\setminus\{-3,3\}\).
 
-**Bài 3.** Cần \(x+2\ge0\) và \(5-x>0\), suy ra \(D_g=[-2,5)\).
+**Exercise 3.** Require \(x+2\ge0\) and \(5-x>0\), giving \(D_g=[-2,5)\).
 
-**Bài 4.** Cần \(x\ne-1\) và \((x-2)/(x+1)\ge0\). Xét dấu tại \(-1,2\), được \(D_h=(-\infty,-1)\cup[2,+\infty)\).
+**Exercise 4.** Require \(x\ne-1\) and \((x-2)/(x+1)\ge0\). Testing signs at \(-1,2\) gives \(D_h=(-\infty,-1)\cup[2,+\infty)\).
 
-**Bài 5.** Trên \([-1,3]\), hàm đạt cực tiểu 0 tại x=1 và cực đại 4 tại x=-1 hoặc x=3; miền giá trị \([0,4]\). Trên \(\{-1,1,3\}\), miền giá trị chỉ \(\{0,4\}\).
+**Exercise 5.** On \([-1,3]\), minimum 0 at `x=1` and maximum 4 at `x=-1` or `x=3`; range \([0,4]\). On \(\{-1,1,3\}\), range is only \(\{0,4\}\).
 
-**Bài 6.** \(g(f(x))=(3x+1)^2\); \(f(g(x))=3x^2+1\). Tại x=1, hai kết quả lần lượt bằng 16 và 4, nên không bằng nhau.
+**Exercise 6.** \(g(f(x))=(3x+1)^2\); \(f(g(x))=3x^2+1\). At `x=1`, they give 16 and 4, so they are not equal.
 
-**Bài 7.** \((g\circ f)(x)=1/(\sqrt{x+1}-3)\). Cần \(x\ge-1\) và \(\sqrt{x+1}\ne3\), tức \(x\ne8\). Miền \(D_{g\circ f}=[-1,+\infty)\setminus\{8\}\).
+**Exercise 7.** \((g\circ f)(x)=1/(\sqrt{x+1}-3)\). Require \(x\ge-1\) and \(\sqrt{x+1}\ne3\), i.e., \(x\ne8\). Domain \(D_{g\circ f}=[-1,+\infty)\setminus\{8\}\).
 
-**Bài 8.** Không phải hàm vì b được gán cả 2 lẫn 3. Có thể bỏ cặp \((b,3)\), giữ \(\{(a,1),(b,2),(c,1)\}\). Khi đó mỗi đầu vào thuộc A có đúng một đầu ra.
+**Exercise 8.** Not a function because `b` maps to both 2 and 3. Dropping \((b,3)\) leaves \(\{(a,1),(b,2),(c,1)\}\), giving each input in `A` a unique output.
 
-**Bài 9.** Nếu \(5x_1-10=5x_2-10\) thì \(x_1=x_2\): đơn ánh. Với mọi y thực, chọn \(x=(y+10)/5\): toàn ánh. Vậy \(f^{-1}(y)=(y+10)/5\). Hai hợp thành đều cho lại đầu vào tương ứng.
+**Exercise 9.** If \(5x_1-10=5x_2-10\) then \(x_1=x_2\): injective. For any real `y`, choosing \(x=(y+10)/5\) yields `y`: surjective. Thus \(f^{-1}(y)=(y+10)/5\). Both compositions return the respective identity.
 
-**Bài 10.** Bước 1 chuyển chuỗi hợp lệ thành số nguyên; bước 2 kiểm tra số nguyên không âm; bước 3 nhân 15. Chuỗi “abc” và “3.5” không hợp lệ nếu yêu cầu biểu diễn số nguyên thập phân theo quy tắc đã xác định; “-2” phân tích được nhưng vi phạm miền nghiệp vụ. Thay lỗi thành 0 làm mất phân biệt giữa số lượng bằng 0 thật và dữ liệu lỗi. Nếu giá lấy từ API, cần có giá áp dụng hoặc phiên bản/trạng thái bảng giá tại thời điểm xác định.
+**Exercise 10.** Step 1 parses valid strings to integers; step 2 checks non-negative integer; step 3 multiplies by 15. `"abc"` and `"3.5"` are invalid if decimal integer syntax is required; `"-2"` parses yet violates the business domain. Replacing errors with 0 conflates genuine zero quantity with malformed input. If unit price comes from an API, include the applied price or price-table version/state at a defined timestamp.
 
-**Bài 11.** Chi phí \(O(n+m\log m)\). Vì \(m\le n\), có chặn trên \(O(n\log n)\) khi n đủ lớn. Nếu m nhỏ hơn n nhiều, dạng biểu thức theo n và m phản ánh chi phí tốt hơn.
+**Exercise 11.** Cost \(O(n+m\log m)\). Since \(m\le n\), an upper bound is \(O(n\log n)\) for large `n`. When `m` is much smaller than `n`, expressing in `n` and `m` reflects cost more accurately.
 
-**Bài 12.** (1) Có: mỗi mã học viên được gán **một danh sách/tập kết quả** tại một trạng thái xác định. (2) Không luôn đúng, vì một học viên có thể tương ứng nhiều mã khóa học nếu không bổ sung quy tắc chọn. (3) Bổ sung thời điểm hoặc trạng thái dữ liệu vào đầu vào, ví dụ \(f(\text{student\_id},\text{snapshot})\).
+**Exercise 12.** (1) Yes: each learner ID is assigned **one result list/set** at a defined state. (2) Not in general, because one learner can correspond to multiple course IDs without a selection rule. (3) Include timestamp or data state in the input, e.g., \(f(\text{student\_id},\text{snapshot})\).
 
-## 20. Danh sách tự kiểm tra
+## 20. Self-Check List
 
-Trước khi sử dụng hoặc hợp thành hàm, hãy hỏi:
+Before using or composing functions, ask:
 
-- [ ] **Miền xác định** đã được nêu rõ chưa?
-- [ ] **Tập đích** và **miền giá trị thực tế** có đang bị nhầm không?
-- [ ] Với **mỗi đầu vào hợp lệ**, hàm có đúng một kết quả theo mô hình không?
-- [ ] Các phép chia, căn, logarit và nhánh điều kiện có ràng buộc miền nào?
-- [ ] Nếu giới hạn miền, miền giá trị có thay đổi không?
-- [ ] Hợp thành có áp dụng **hàm trong trước, hàm ngoài sau** không?
-- [ ] Đầu ra của mỗi bước có thuộc miền hợp lệ của bước tiếp theo không?
-- [ ] Có giữ các điểm bị loại sau khi rút gọn công thức không?
-- [ ] Có thực sự cần hàm ngược và đã kiểm tra **song ánh** chưa?
-- [ ] Kiểu dữ liệu và miền nghiệp vụ có được kiểm tra riêng?
-- [ ] Tác dụng phụ, dữ liệu thiếu, timeout hoặc trạng thái thay đổi có ảnh hưởng nghĩa của hàm?
-- [ ] Độ phức tạp và bộ nhớ của toàn chuỗi có được ước lượng theo kích thước đầu vào và dữ liệu trung gian?
+- [ ] Is the **domain** explicitly stated?
+- [ ] Are **codomain** and **actual range** being confused?
+- [ ] For **every valid input**, does the function have a unique result under the model?
+- [ ] What domain restrictions arise from divisions, roots, logarithms, and conditional branches?
+- [ ] If the domain is restricted, does the range change?
+- [ ] Does composition apply the **inner function first, outer function second**?
+- [ ] Does each step's output lie in the valid domain of the next step?
+- [ ] Are excluded points preserved after algebraic simplification?
+- [ ] Is an inverse truly needed, and has **bijectivity** been checked?
+- [ ] Are data type and valid business domain validated separately?
+- [ ] Do side effects, missing data, timeouts, or mutable state affect the function's meaning?
+- [ ] Have the complexity and memory of the full chain been estimated in terms of input and intermediate sizes?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Hàm** là cách mô tả một quy tắc đưa mỗi đầu vào thuộc miền xác định tới đúng một đầu ra. **Miền xác định** cho biết đầu vào hợp lệ; **tập đích** là tập đầu ra được khai báo; **miền giá trị** là những kết quả thực sự có thể đạt. Ba khái niệm này giúp tránh nhầm lẫn khi giải toán, mô tả dữ liệu và viết đặc tả chương trình.
+A **function** describes a rule mapping each input in its domain to exactly one output. The **domain** specifies valid inputs; the **codomain** is the declared output set; the **range** is the set of outputs actually attained. These three concepts prevent confusion in mathematical proofs, data modeling, and program specifications.
 
-**Phép hợp thành** \(g\circ f\) thực hiện f trước rồi g; điều kiện cốt lõi là **đầu ra của f phải hợp lệ cho g**. Hợp thành có tính kết hợp nhưng nhìn chung không giao hoán, có thể thay đổi miền xác định khi đảo thứ tự và không tự xử lý ngoại lệ hay trạng thái hệ thống.
+**Composition** \(g\circ f\) applies `f` then `g`; its core condition is that **f's output must be valid for g**. Composition is associative yet not commutative in general, can change domains when reversed, and does not automatically handle exceptions or system state.
 
-Trong khoa học máy tính, tư duy về hàm xuất hiện ở mọi cấp độ: từ một biểu thức số học, hàm có kiểu dữ liệu, pipeline xử lý, phép ánh xạ cấu trúc dữ liệu đến truy vấn cơ sở dữ liệu và tương tác mạng. Việc kiểm tra **hợp đồng đầu vào → biến đổi → đầu ra** giúp chương trình đúng hơn, dễ kiểm thử hơn và dễ lý giải hơn khi quy mô hệ thống tăng.
-
+In computer science, functional thinking appears at every level: from arithmetic expressions, typed functions, processing pipelines, and data-structure mappings to database queries and network interactions. Checking the **input → transformation → output contract** makes programs more correct, testable, and easier to reason about as systems scale.

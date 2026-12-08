@@ -1,8 +1,8 @@
-# Ranh giới giao dịch Redis và giao dịch cơ sở dữ liệu quan hệ
+# Transaction Boundaries Between Redis and Relational Databases
 
-## 1. Một phương thức Java không đồng nghĩa một điểm commit
+## 1. One Java Method Does Not Equal One Commit Point
 
-Xét một phương thức cập nhật sản phẩm:
+Consider a method updating a product:
 
 ```java
 @Transactional
@@ -14,20 +14,20 @@ public void renameProduct(long productId, String name) {
 }
 ```
 
-Nhìn ở mức mã nguồn, hai lệnh nằm trong cùng một phương thức có `@Transactional`. Nhưng có ít nhất hai hệ thống tài nguyên: database quan hệ và Redis. Cần biết transaction manager đang quản lý gì, RedisTemplate có tham gia synchronization không, và nếu một bên commit rồi bên kia lỗi thì ai sửa trạng thái.
+In source code, both statements sit inside one `@Transactional` method. Yet at least two resource systems are involved: the relational database and Redis. You need to know what the transaction manager actually manages, whether `RedisTemplate` participates in synchronization, and who repairs state if one side commits and the other fails.
 
-Các khái niệm phải tách biệt:
+Separate these distinct concepts:
 
-- **Transaction cục bộ của database:** các thay đổi thuộc database và connection do transaction manager quản lý.
-- **Redis transaction:** các lệnh được xếp hàng bằng `MULTI` và thực thi bằng `EXEC` trên một phạm vi Redis phù hợp.
-- **Spring transaction synchronization:** callback phối hợp tài nguyên theo vòng đời một transaction đang được quản lý.
-- **Giao dịch phân tán nguyên tử:** tất cả tài nguyên cùng đi đến một kết quả commit/abort theo một giao thức hỗ trợ tương ứng.
+- **Database local transaction:** changes belonging to the database and connection managed by the transaction manager.
+- **Redis transaction:** commands queued with `MULTI` and executed with `EXEC` within an appropriate Redis scope.
+- **Spring transaction synchronization:** callbacks coordinating resources along a managed transaction's lifecycle.
+- **Atomic distributed transaction:** all participating resources reaching one unified commit/abort outcome via a supporting protocol.
 
-Bật một tính năng thuộc nhóm thứ ba không tự cung cấp nhóm thứ tư.
+Enabling a feature in the third category does not automatically grant the fourth.
 
-## 2. Redis transaction bảo đảm điều gì?
+## 2. What Does a Redis Transaction Guarantee?
 
-Một Redis transaction cơ bản:
+A basic Redis transaction:
 
 ```redis
 MULTI
@@ -36,26 +36,26 @@ INCR demo:{42}:updates
 EXEC
 ```
 
-Các lệnh sau `MULTI` được xếp hàng; `EXEC` kích hoạt thực thi. Trong lúc thực thi batch, lệnh từ client khác không chen vào giữa các lệnh của batch đó. `DISCARD` bỏ các lệnh còn đang xếp hàng, không đảo ngược lệnh đã được thực thi trước đó.
+Commands after `MULTI` are queued; `EXEC` triggers execution. During batch execution, commands from other clients do not interleave with commands in that batch. `DISCARD` drops queued commands; it does not undo commands executed earlier.
 
-`WATCH` cung cấp kiểm tra thay đổi theo cơ chế optimistic locking cho key Redis. Nó không theo dõi một hàng trong database quan hệ và không tạo liên kết transaction với JDBC. Xem [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
+`WATCH` provides optimistic change detection on Redis keys. It does not watch a row in a relational database and creates no transactional link with JDBC. See [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
 
-So sánh ở mức cần thiết:
+Key comparison:
 
-| Khía cạnh | Redis `MULTI`/`EXEC` | Database quan hệ |
-| --- | --- | --- |
-| Phạm vi chính | Batch lệnh Redis trên kết nối và phạm vi triển khai cho phép | Tài nguyên database thuộc transaction đó |
-| Chờ thực thi | Lệnh được queue cho tới EXEC | Tùy DB; thay đổi thường thực hiện trong transaction trước commit |
-| Đọc kết quả giữa batch | Lệnh queue chưa có kết quả thực thi | Có semantics đọc trong transaction theo isolation của DB |
-| Rollback lỗi runtime | Không có rollback tổng quát của lệnh đã chạy | Theo transaction engine và quy tắc lỗi tương ứng |
-| Ràng buộc nghiệp vụ | Lệnh/script và kiểm tra do ứng dụng thiết kế | Có thể có constraint, lock, isolation theo cấu hình |
-| Tự bao gồm hệ thống khác | Không | Một transaction DB cục bộ cũng không tự bao gồm Redis |
+| Aspect | Redis `MULTI`/`EXEC` | Relational Database |
+|---|---|---|
+| Primary scope | Batch of Redis commands within allowed connection and cluster scope | Database resources inside that transaction |
+| Execution timing | Commands queue until `EXEC` | DB-dependent; writes usually execute inside transaction prior to commit |
+| Reading mid-batch results | Queued commands have no execution result yet | Supports in-transaction reads per DB isolation level |
+| Rollback on runtime error | No general rollback of already-executed commands | Handled by transaction engine and error rules |
+| Business constraints | Commands/scripts and application-designed checks | Can enforce constraints, locks, and isolation per config |
+| Automatically includes other systems | No | A local DB transaction does not include Redis either |
 
-Không suy từ từ “transaction” rằng mọi hệ thống có cùng cơ chế undo, isolation hay lưu bền. Với Cluster, các thao tác transaction nhiều key còn chịu ràng buộc hash slot; một annotation Java không loại bỏ giới hạn đó.
+Do not assume from the word "transaction" that every system shares identical undo, isolation, or durability mechanisms. In Cluster deployments, multi-key transactions are also bound by hash-slot rules; a Java annotation does not remove that constraint.
 
-## 3. Lỗi trong Redis transaction không luôn có nghĩa không lệnh nào chạy
+## 3. An Error in a Redis Transaction Does Not Always Mean Zero Commands Ran
 
-Ví dụ trên key thử nghiệm:
+Example on test keys:
 
 ```redis
 SET demo:{42}:counter not-an-integer
@@ -65,19 +65,19 @@ SET demo:{42}:flag completed
 EXEC
 ```
 
-`INCR` có thể lỗi vì value không phải số nguyên, trong khi lệnh `SET` sau đó vẫn thực hiện. Đây khác kỳ vọng “một câu lệnh lỗi thì hoàn tác tất cả” mà người học thường mang từ database sang Redis.
+`INCR` can fail because the value is not an integer, while the subsequent `SET` still executes. This differs from the "one statement fails, roll back everything" expectation learners often carry over from relational databases.
 
-Cần phân biệt lỗi ở giai đoạn queue với lỗi khi batch được thực thi. Lỗi cú pháp hoặc điều kiện khiến Redis từ chối queue có thể dẫn tới batch không được thực hiện; lỗi kiểu/value khi chạy là một trường hợp khác. Ứng dụng phải đọc kết quả hoặc exception theo driver, không coi “đã gọi EXEC” là bằng chứng mọi command thành công.
+Distinguish queueing-time errors from execution-time errors. Syntax errors or queueing rejections can cause the whole batch to be rejected; type/value errors at runtime behave differently. Applications must inspect results or driver exceptions rather than treating "called `EXEC`" as proof that every command succeeded.
 
-Nếu mất kết nối sau khi gửi `EXEC` nhưng trước khi nhận kết quả, client có thể không biết batch đã chạy hay chưa. Gửi lại toàn bộ batch có thể làm `INCR`, `XADD` hoặc thao tác có tác dụng phụ lặp. Idempotency và đối soát vẫn cần thiết.
+If the connection drops after sending `EXEC` and before receiving the reply, the client may not know whether the batch ran. Re-sending the entire batch can repeat `INCR`, `XADD`, or other side effects. Idempotency and reconciliation remain essential.
 
-`DISCARD` sau một lỗi kết nối chỉ là nỗ lực dọn trạng thái queue nếu còn; nó không thu hồi một EXEC đã được Redis thực hiện.
+Calling `DISCARD` after a connection error only attempts to clear queued state if any remains; it never revokes an `EXEC` already executed by Redis.
 
-## 4. RedisTemplate mặc định và `@Transactional`
+## 4. Default RedisTemplate and `@Transactional`
 
-Mặc định RedisTemplate không tham gia transaction được Spring quản lý. Một `@Transactional` dùng transaction manager JDBC/JPA không tự làm các lệnh Redis được rollback cùng database.
+By default, `RedisTemplate` does not join Spring-managed transactions. A `@Transactional` annotation backed by a JDBC/JPA transaction manager does not roll back Redis writes alongside the database.
 
-Để RedisTemplate dùng Redis transaction gắn với một Spring transaction đang hoạt động, có thể bật transaction support cho template đó:
+To make `RedisTemplate` use Redis transactions bound to an active Spring transaction, enable transaction support on that template:
 
 ```java
 @Bean("transactionalRedis")
@@ -88,78 +88,78 @@ StringRedisTemplate transactionalRedis(RedisConnectionFactory factory) {
 }
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình connection factory và một `PlatformTransactionManager` phù hợp. Spring Data Redis không cung cấp sẵn một `PlatformTransactionManager` riêng để biến Redis thành database transaction theo nghĩa JDBC. Hướng dẫn và điều kiện có tại [Spring Data Redis: Redis Transactions](https://docs.spring.io/spring-data/redis/reference/redis/transactions.html).
+This example assumes the application already configured a connection factory and a suitable `PlatformTransactionManager`. Spring Data Redis does not provide a standalone `PlatformTransactionManager` that turns Redis into a JDBC-style transactional database. Rules and caveats are documented in [Spring Data Redis: Redis Transactions](https://docs.spring.io/spring-data/redis/reference/redis/transactions.html).
 
-Những điều cấu hình này **không** có nghĩa:
+Enabling this flag does **not** mean:
 
-- Không tự tạo transaction đang hoạt động chỉ bằng cách bật cờ.
-- Không thay mọi template/connection khác trong ứng dụng.
-- Không tạo XA resource hoặc pha prepare cho Redis.
-- Không tạo khả năng rollback Redis sau khi lệnh đã thực thi.
+- It does not create an active transaction just by flipping the flag.
+- It does not alter other templates or connections in the application.
+- It does not create an XA resource or prepare phase for Redis.
+- It does not enable rolling back Redis writes after commands have executed.
 
-Nên có tên bean và mục đích rõ ràng. Template dùng cho cache đọc thường xuyên có thể không cần cùng chính sách với template dùng để queue một batch Redis theo vòng đời transaction.
+Use clear bean names and purposes. A template for frequent cache reads likely should not share the same transaction-queueing policy as a template queueing Redis batches along a transaction lifecycle.
 
-## 5. Hai timeline khác nhau khi database rollback
+## 5. Two Different Timelines When the Database Rolls Back
 
-### 5.1. Transaction support tắt
+### 5.1. Transaction Support Disabled
 
 ```text
-T1: transaction database bắt đầu
-T2: UPDATE product trong database
-T3: Redis SET thực hiện ngay và trả thành công
-T4: có lỗi nghiệp vụ
+T1: database transaction begins
+T2: UPDATE product in database
+T3: Redis SET executes immediately and returns success
+T4: business error occurs
 T5: database ROLLBACK
 
-Kết quả có thể là: database giữ dữ liệu cũ, Redis chứa dữ liệu mới.
+Possible outcome: database retains old data, Redis holds new data.
 ```
 
-Việc exception xảy ra sau `SET` không tự phát một lệnh Redis bù hoặc khôi phục value trước đó. Nếu Redis là cache, ứng dụng có thể đã làm lộ dữ liệu chưa từng commit.
+An exception occurring after `SET` does not automatically emit a compensating Redis command or restore the previous value. If Redis acts as a cache, the application may have exposed uncommitted data.
 
-### 5.2. Transaction support bật và tham gia đúng transaction
+### 5.2. Transaction Support Enabled and Participating Properly
 
 ```text
-T1: transaction database bắt đầu
-T2: UPDATE product trong database
-T3: Redis SET được xếp hàng trên kết nối transaction-bound
-T4: có lỗi khiến transaction chính rollback
-T5: Redis queue được bỏ theo synchronization
+T1: database transaction begins
+T2: UPDATE product in database
+T3: Redis SET is queued on the transaction-bound connection
+T4: an error causes the primary transaction to roll back
+T5: Redis queue is discarded via synchronization
 
-Các lệnh Redis đang queue chưa được thực thi sẽ không được áp dụng.
+Queued Redis commands that have not executed are not applied.
 ```
 
-Hành vi thứ hai hữu ích, nhưng chỉ mô tả đường rollback trước khi Redis batch thực thi. Nó chưa giải quyết cửa sổ database commit thành công rồi Redis EXEC lỗi.
+The second behavior is helpful, yet it only covers rollback *before* the Redis batch runs. It still does not close the window where the database commits successfully and Redis `EXEC` fails afterward.
 
-Cũng cần xác định exception có thực sự làm transaction rollback hay không. Nếu bắt lỗi rồi trả bình thường, hoặc dùng loại lỗi không nằm trong quy tắc rollback được cấu hình, kết quả transaction có thể khác kỳ vọng.
+Also verify whether an exception actually triggers a rollback. Catching an exception and returning normally, or throwing an exception outside configured rollback rules, can yield a different transaction outcome than expected.
 
-## 6. Điểm commit của database và EXEC Redis vẫn tách rời
+## 6. Database Commit and Redis EXEC Remain Separate Commit Points
 
-Trong cơ chế synchronization hiện hành của Spring Data Redis, Redis transaction được kết thúc ở callback `afterCompletion`: trạng thái chính đã commit thì gọi `EXEC`, rollback/unknown thì bỏ queue theo nhánh tương ứng. Có thể đối chiếu tại [RedisConnectionUtils](https://raw.githubusercontent.com/spring-projects/spring-data-redis/main/src/main/java/org/springframework/data/redis/core/RedisConnectionUtils.java).
+In Spring Data Redis's synchronization mechanism, the Redis transaction concludes in the `afterCompletion` callback: if the primary status committed, `EXEC` runs; if rolled back or unknown, the queue is discarded accordingly. Inspect [RedisConnectionUtils](https://raw.githubusercontent.com/spring-projects/spring-data-redis/main/src/main/java/org/springframework/data/redis/core/RedisConnectionUtils.java).
 
-Một đường thất bại vẫn tồn tại:
+A failure window still exists:
 
 ```text
 Database                         Redis
    │                               │
 UPDATE                             MULTI + queue
    │                               │
-COMMIT thành công                  │
+COMMIT succeeds                    │
    │                               │
-   ├── JVM chết / mạng lỗi ─────────┤
+   ├── JVM crash / network drop ───┤
    │                               │
-Dữ liệu mới đã bền             EXEC chưa chạy hoặc chưa biết kết quả
+New data is durable            EXEC did not run or outcome is unknown
 ```
 
-Không thể rollback database đã commit chỉ bằng việc callback Redis báo lỗi. Cách exception được log hoặc phản hồi về caller còn phụ thuộc callback/framework; dù caller có thấy lỗi, không được suy rằng database chắc chắn đã rollback.
+You cannot roll back an already-committed database simply because the Redis callback failed. How exceptions are logged or surfaced to callers depends on callback/framework handling; even if the caller sees an error, never assume the database rolled back.
 
-Các callback sau commit/hoàn tất chạy sau khi transaction chính đã có kết quả. Spring mô tả rõ thời điểm này trong [TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html).
+Post-commit and completion callbacks run *after* the primary transaction has already reached its outcome. Spring documents this timing in [TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html).
 
-Đảo thứ tự thành Redis commit trước database chỉ đổi loại cửa sổ lỗi: Redis có thể đã đổi trong khi database rollback. Hai điểm commit độc lập không trở thành một điểm commit chung chỉ vì được gọi gần nhau.
+Reversing the order to commit Redis before the database merely changes which failure window you face: Redis can change while the database rolls back. Two independent commit points never merge into one simply by occurring close together.
 
-## 7. Không dựa vào read-your-writes của một Redis queue
+## 7. Do Not Rely on Read-Your-Writes from a Redis Queue
 
-Khi Redis transaction support tham gia transaction Spring, các lệnh ghi được queue. Những phép đọc được Spring phân loại là read-only có thể đi qua một kết nối không bị ràng buộc để có kết quả đọc ngay.
+When Redis transaction support joins a Spring transaction, writes are queued. Reads classified by Spring as read-only may execute over an unbound connection to obtain immediate replies.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -169,17 +169,17 @@ public String updateAndRead(long id, String newName) {
 }
 ```
 
-Không nên kỳ vọng kết quả chắc chắn bằng `newName`: lệnh ghi có thể chưa thực hiện. Nếu key đã tồn tại, phép đọc có thể thấy value cũ; nếu chưa có, có thể thấy thiếu.
+Do not expect the result to reliably equal `newName`: the write may not have executed yet. If the key already existed, the read can see the stale value; if absent, it can return missing.
 
-Với manual `MULTI`, command queue cũng chưa có kết quả thật tại thời điểm gọi. Các giá trị `null` trong ngữ cảnh deferred response không luôn là cache miss hoặc điều kiện nghiệp vụ thất bại.
+With manual `MULTI`, queued commands likewise lack actual results at call time. `null` values in deferred-response contexts do not always signify cache misses or failed business checks.
 
-Nếu cần tính toán dựa vào dữ liệu Redis rồi cập nhật nguyên tử, cân nhắc một script hoặc cơ chế WATCH/CAS phù hợp trong Redis. Nếu điều kiện dựa trên dữ liệu quan hệ authoritative, thực hiện kiểm tra và thay đổi quan hệ trong transaction database đúng ranh giới.
+If you need to compute from Redis data and update atomically, consider a Lua script or `WATCH`/CAS within Redis. If conditions depend on authoritative relational data, check and mutate relational state inside the database transaction boundary.
 
-## 8. Transaction Redis cục bộ bằng SessionCallback
+## 8. Local Redis Transactions with SessionCallback
 
-Khi cần gom các lệnh Redis trên cùng một connection, dùng `SessionCallback`; không tự ghép các lời gọi `multi()`/ghi/`exec()` độc lập mà bỏ qua cách template lấy connection.
+When grouping Redis commands onto a single connection, use `SessionCallback`; never stitch together standalone `multi()`/write/`exec()` template calls while ignoring how templates acquire connections.
 
-Ví dụ manual transaction riêng cho Redis, gọi ngoài transaction Spring khác đang hoạt động:
+Example of a standalone manual Redis transaction invoked outside an active Spring transaction:
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -215,40 +215,40 @@ List<Object> results = stringRedisTemplate.execute(
 );
 ```
 
-Đoạn callback dùng kiểu raw ở điểm hợp đồng generic của `SessionCallback`, theo phạm vi `StringRedisTemplate` của ví dụ; các key/value ở đây đều là String. Giữ serializer nhất quán khi đọc kết quả EXEC.
+This callback uses raw types at the `SessionCallback` generic boundary, consistent with `StringRedisTemplate` where keys and values are Strings. Keep serializers consistent when reading `EXEC` results.
 
-Hai key có cùng tag `{42}` để phù hợp với transaction cùng slot nếu dùng Redis Cluster. Kết quả/exception cần được kiểm tra theo phiên bản driver và Spring; client có thể biểu diễn lỗi batch bằng exception thay vì chỉ một phần tử lỗi trong list.
+Both keys share the `{42}` tag for same-slot compatibility in Redis Cluster. Inspect results and exceptions per driver and Spring version; clients may surface batch errors as exceptions rather than solely as error entries inside the returned list.
 
-Nhánh cleanup cố bỏ queue khi có lỗi. Nếu mất mạng khiến không xác định được trạng thái kết nối, cần cơ chế loại bỏ/reset kết nối theo driver/pool; không trả một kết nối còn ở trạng thái transaction không rõ ràng để request khác dùng. Một DISCARD thành công cũng không chứng minh EXEC trước đó chưa từng chạy.
+The cleanup branch attempts to discard the queue on error. If a network drop leaves the connection's transaction state uncertain, ensure the driver/pool evicts or resets the connection rather than returning an ambiguous-state connection to other requests. A successful `DISCARD` also does not prove an earlier `EXEC` never ran.
 
-`SessionCallback` giải quyết phạm vi kết nối Redis cho nhiều lời gọi. Nó không tạo transaction với JDBC chỉ vì được gọi từ cùng service.
+`SessionCallback` scopes Redis connections across multiple template calls. It does not include JDBC in a transaction merely by running inside the same service.
 
-## 9. Vai trò của transaction manager, proxy và luồng
+## 9. Role of Transaction Managers, Proxies, and Threads
 
-Một annotation chỉ có tác dụng khi đi qua hạ tầng transaction tương ứng. Cần kiểm tra:
+An annotation takes effect only when routed through the corresponding transaction infrastructure. Verify:
 
-| Điểm cấu hình | Câu hỏi |
-| --- | --- |
-| Transaction manager | JDBC/JPA nào đang được chọn? Có nhiều manager không? |
-| Entry point | Lời gọi có đi qua Spring proxy không? |
-| Rollback rule | Loại lỗi này có làm rollback không? |
-| Redis template | Có bật transaction support và đúng factory đang dùng không? |
-| Luồng | Redis/JDBC có chạy trong cùng ngữ cảnh transaction không? |
-| Propagation | Có transaction độc lập hoặc savepoint nào làm kỳ vọng thay đổi không? |
+| Configuration Point | Question |
+|---|---|
+| Transaction manager | Which JDBC/JPA manager is selected? Are there multiple managers? |
+| Entry point | Does the call pass through the Spring proxy? |
+| Rollback rules | Does this exception type trigger rollback? |
+| Redis template | Is transaction support enabled and is it using the right factory? |
+| Threads | Are Redis and JDBC running inside the same transaction context? |
+| Propagation | Do independent transactions or savepoints change expectations? |
 
-Trong proxy mode thông thường, self-invocation không tự kích hoạt transaction mới chỉ vì phương thức được gọi có annotation. Không suy transaction còn nguyên khi chuyển việc sang `@Async`, một executor tự tạo hoặc callback chạy ở luồng khác. Hướng dẫn về proxy và chọn manager có tại [Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+In normal proxy mode, self-invocation does not start a new transaction merely because the target method carries `@Transactional`. Also never assume a transaction propagates across `@Async`, custom executors, or callbacks on other threads. Guidance on proxies and manager selection is in [Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-`REQUIRES_NEW` mở một transaction quan hệ độc lập theo manager đó, không gắn hai hệ thống thành một commit. Một database savepoint cũng không tự ánh xạ thành khả năng undo một phần Redis queue hoặc các lệnh Redis đã thực thi.
+`REQUIRES_NEW` starts an independent relational transaction under that manager; it does not bind two systems into a single commit. A database savepoint likewise does not translate into partial undo of a Redis queue or executed Redis commands.
 
-Các ví dụ của bài thuộc mô hình imperative. Transaction reactive dùng context và manager khác; không chuyển nguyên giả định ThreadLocal của template imperative sang reactive rồi coi là cùng cơ chế.
+The examples in this lesson follow the imperative model. Reactive transactions use different contexts and managers; never copy ThreadLocal assumptions from imperative templates onto reactive flows and treat them as equivalent.
 
-## 10. Khi Redis là cache: chờ database commit rồi mới làm cache
+## 10. When Redis Is a Cache: Wait for Database Commit Before Touching Cache
 
-Với database là nguồn authoritative, cache nên phản ánh dữ liệu đã commit. Một hướng thường dùng là cập nhật database trước rồi invalidation cache sau commit.
+When the database is the authoritative source, cache contents should reflect committed state. A common pattern updates the database first and invalidates the cache after commit.
 
-### 10.1. Event gắn với commit
+### 10.1. Commit-Bound Events
 
-Ví dụ sau minh họa luồng cập nhật rồi phát event trong transaction JDBC. `jdbcTemplate` và transaction manager phải dùng cùng DataSource theo cấu hình ứng dụng.
+The following example illustrates updating data and publishing an event inside a JDBC transaction. `jdbcTemplate` and the transaction manager must share the same `DataSource` per application configuration.
 
 ```java
 public record ProductChanged(long productId) {}
@@ -276,7 +276,7 @@ public class ProductService {
 }
 ```
 
-Một listener:
+A listener:
 
 ```java
 @Component
@@ -295,25 +295,25 @@ public class ProductCacheInvalidator {
 }
 ```
 
-Các annotation, event publisher, JDBC và template thuộc Spring tương ứng. Ví dụ yêu cầu `cacheRedis` là đường cache thực hiện thao tác ngay tại listener, không đang bị giữ trong một Redis MULTI chưa EXEC. Nếu ứng dụng còn dùng template transaction-aware trên cùng connection factory, phải kiểm tra tài nguyên bound; chỉ đặt tên bean khác hoặc tắt cờ trên một template không tự tạo factory/kết nối độc lập.
+The annotations, event publisher, JDBC template, and Redis template belong to their respective Spring modules. This example assumes `cacheRedis` executes immediately inside the listener rather than being held inside an unexecuted Redis `MULTI`. If the app also uses a transaction-aware template on the same connection factory, check bound resources; simply naming a bean differently or disabling the flag on one template does not create an independent factory or connection.
 
-Listener `AFTER_COMMIT` chỉ chạy theo điều kiện transaction đã commit; mặc định khi không có transaction, event listener kiểu này không chạy nếu không bật fallback tương ứng. Xem [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+An `AFTER_COMMIT` listener fires only when a transaction actually commits; by default, when no transaction is active, such listeners do not run unless fallback execution is enabled. See [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-### 10.2. Những gì after-commit chưa giải quyết
+### 10.2. What After-Commit Listeners Do Not Solve
 
-- JVM có thể chết sau database commit nhưng trước khi invalidation chạy.
-- Redis có thể không truy cập được khi listener chạy.
-- Một event trong bộ nhớ không tự được giữ lại sau restart.
-- Lỗi sau commit không quay lại rollback dữ liệu quan hệ đã commit.
-- Reader đang tái tạo cache đồng thời có thể ghi dữ liệu cũ sau invalidation.
+- The JVM can crash after database commit and before invalidation executes.
+- Redis may be unreachable when the listener runs.
+- In-memory events do not survive process restarts.
+- Post-commit errors cannot roll back committed relational data.
+- A concurrent reader refilling the cache can write stale data right after invalidation.
 
-Vì thế after-commit cải thiện thứ tự và tránh ghi cache cho một transaction rollback, nhưng chưa phải cơ chế chuyển giao bền cho mọi thay đổi.
+Thus, after-commit listeners improve ordering and prevent caching uncommitted rolled-back data, but they are not durable delivery guarantees for every change.
 
-Không ghi một hàng database mới trong listener sau commit rồi giả định nó sẽ được commit thêm bởi transaction cũ. Nếu cần một ghi database mới, dùng một transaction mới theo cơ chế phù hợp; tốt hơn, bản ghi cần được bảo đảm cùng nghiệp vụ nên được tạo trước commit trong transaction gốc.
+Do not insert a new database row inside an `AFTER_COMMIT` listener expecting the original transaction to commit it too. If another database write is needed, run it in a new transaction explicitly; better yet, records guaranteed together with the business change should be written before commit in the original transaction.
 
-## 11. Transaction-aware cache khác transaction support của template
+## 11. Transaction-Aware Caching Differs from Template Transaction Support
 
-Spring Cache có thể dùng `RedisCacheManager` cấu hình transaction-aware:
+Spring Cache can configure `RedisCacheManager` as transaction-aware:
 
 ```java
 RedisCacheManager manager = RedisCacheManager.builder(connectionFactory)
@@ -321,147 +321,147 @@ RedisCacheManager manager = RedisCacheManager.builder(connectionFactory)
     .build();
 ```
 
-Đây là cơ chế của cache abstraction. Nó không tương đương với `RedisTemplate.setEnableTransactionSupport(true)` và không tự thay đổi mọi thao tác trực tiếp qua template. Xem [Redis Cache](https://docs.spring.io/spring-data/redis/reference/redis/redis-cache.html).
+This belongs to the cache abstraction. It is not identical to `RedisTemplate.setEnableTransactionSupport(true)` and does not change direct template operations. See [Redis Cache](https://docs.spring.io/spring-data/redis/reference/redis/redis-cache.html).
 
-Transaction-aware cache có thể trì hoãn các thao tác như `put`, `evict`, `clear` tới sau commit thành công của transaction Spring. Những thao tác cần có kết quả tức thời như `putIfAbsent` hoặc `evictIfPresent` có semantics khác và không được trì hoãn theo cùng cách. Quy tắc được mô tả tại [TransactionAwareCacheDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/transaction/TransactionAwareCacheDecorator.html).
+A transaction-aware cache can defer operations like `put`, `evict`, and `clear` until after a Spring transaction commits successfully. Operations requiring immediate return values such as `putIfAbsent` or `evictIfPresent` have different semantics and are not deferred the same way. Rules are described in [TransactionAwareCacheDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/cache/transaction/TransactionAwareCacheDecorator.html).
 
-Vẫn cần giải quyết lỗi Redis sau database commit, cửa sổ mất tác vụ do crash và các đua cache-fill. “Transaction-aware” nghĩa là nhận biết vòng đời transaction, không có nghĩa Redis đã trở thành một phần XA của database.
+You must still handle post-commit Redis failures, crash windows, and cache-fill races. "Transaction-aware" means aware of transaction lifecycle, not that Redis became an XA participant with the database.
 
-## 12. Vì sao invalidation sau commit vẫn có thể đọc cũ?
+## 12. Why Post-Commit Invalidation Can Still Leave Stale Reads
 
-Một race có thể xảy ra:
+A classic race condition:
 
 ```text
 Reader A                            Writer B
    │                                    │
 cache miss                              │
-đọc DB phiên bản 1                       │
-   │                              cập nhật DB phiên bản 2
+reads DB version 1                      │
+   │                              updates DB to version 2
    │                              COMMIT
    │                              DEL cache
-SET cache phiên bản 1                   │
+SET cache version 1                     │
    │                                    │
-Reader sau có thể thấy phiên bản 1 cho tới khi cache được sửa/hết hạn.
+Subsequent readers may see version 1 until the cache is corrected/expires.
 ```
 
-Thứ tự “commit rồi DEL” đã đúng hơn việc cache dữ liệu chưa commit, nhưng không tự ngăn một cache fill cũ hoàn tất muộn.
+"Commit then `DEL`" is already better than caching uncommitted data, yet it cannot prevent a slow cache fill from completing late.
 
-Các lựa chọn phụ thuộc yêu cầu:
+Options depend on requirements:
 
-- Chấp nhận cửa sổ stale có giới hạn và đặt TTL/fallback theo hợp đồng.
-- Dùng version/revision để không cho một bản cũ ghi đè bản mới đã biết.
-- Phối hợp generation/fencing cho cache fill và invalidation theo một giao thức được thiết kế rõ.
-- Với thao tác bắt buộc thấy dữ liệu mới, đọc nguồn authoritative hoặc xác nhận revision cần thiết.
+- Accept a bounded stale window with contract-defined TTL and fallbacks.
+- Use version/revision checks so stale writes cannot overwrite a known newer revision.
+- Coordinate cache fills and invalidations with explicit generation/fencing protocols.
+- For reads requiring strict freshness, query the authoritative source or verify the required revision.
 
-Không hứa rằng một Lua script chỉ nhìn dữ liệu Redis có thể tự chứng minh transaction database nào đã commit. Script cần đầu vào và quy tắc phối hợp đúng; nó không quan sát được database quan hệ một cách nguyên tử.
+Never promise that a Lua script inspecting only Redis data can determine which database transaction committed. Scripts need proper inputs and coordination protocols; they cannot observe the relational database atomically.
 
-## 13. Outbox: lưu ý định đồng bộ cùng với dữ liệu nghiệp vụ
+## 13. Outbox: Persisting Sync Intent Alongside Business Data
 
-Nếu không được phép mất ý định invalidation/phát sự kiện sau commit, dùng một bản ghi outbox nằm trong **cùng database và cùng transaction** với cập nhật nghiệp vụ.
+When invalidation or event publication intent must not be lost after commit, store an outbox record inside the **same database and same transaction** as the business update.
 
 ```text
-Transaction database:
+Database transaction:
     UPDATE product
     INSERT outbox_event
-    COMMIT cả hai hoặc rollback cả hai trong phạm vi database
+    COMMIT both or roll back both within database scope
 
 Relay:
-    đọc outbox đã commit
-    → cập nhật/invalidate Redis hoặc phát message
-    → ghi nhận đã chuyển giao theo giao thức
+    reads committed outbox rows
+    → updates/invalidates Redis or publishes message
+    → records delivery per protocol
 ```
 
-Một cấu trúc dữ liệu minh họa:
+Illustrative schema:
 
 ```text
 outbox_event
-  event_id             định danh duy nhất
-  aggregate_id         sản phẩm liên quan
-  aggregate_version    revision nếu dùng
+  event_id             unique identifier
+  aggregate_id         related product
+  aggregate_version    revision if used
   event_type
   payload
   created_at
-  published_at         hoặc trạng thái chuyển giao
+  published_at         or delivery status
   attempts
   next_attempt_at
 ```
 
-Outbox không làm Redis và database commit cùng lúc. Nó biến ý định cần thực hiện sau thành dữ liệu bền trong transaction nguồn, để relay có thể tiếp tục sau khi ứng dụng phục hồi.
+An outbox does not make Redis and the database commit simultaneously. It turns post-commit intent into durable data inside the source transaction so a relay can resume after recovery.
 
-Điều kiện quan trọng:
+Key requirements:
 
-1. Ghi outbox phải thực sự dùng cùng transaction/database của dữ liệu nghiệp vụ.
-2. Relay chỉ đọc các bản ghi đã commit theo cơ chế claim/phân công phù hợp.
-3. Không đánh dấu đã chuyển trước khi thực hiện bước chuyển giao theo hợp đồng.
-4. Chịu được crash sau khi Redis đã nhận nhưng trước khi outbox được đánh dấu.
-5. Có retry có giới hạn/tần suất, cảnh báo và quy trình xử lý sự kiện bị kẹt.
+1. Writing to the outbox must genuinely share the business data's database and transaction.
+2. Relays read only committed records using an appropriate claiming/assignment mechanism.
+3. Never mark an event published before completing the delivery step per contract.
+4. Tolerate crashes after Redis receives the update but before the outbox row is marked delivered.
+5. Enforce bounded/rate-limited retries, alerting, and dead-letter handling for stuck events.
 
-Nếu relay dùng Redis Streams, có thể phát cùng `event_id` nhiều lần khi mất response. Consumer phải idempotent theo sự kiện/nghiệp vụ; `XADD` có ID mới không tự loại trùng. Nếu relay chỉ invalidation cache, lặp DEL thường phù hợp hơn lặp một phép tăng số, nhưng vẫn cần hiểu ảnh hưởng tới cache fill đang diễn ra.
+If a relay publishes to Redis Streams, lost responses can cause duplicate deliveries of the same `event_id`. Consumers must be idempotent by event or business key; `XADD` generating a new stream ID does not deduplicate. If the relay only invalidates cache keys, repeating `DEL` is safer than repeating increments, though interactions with concurrent cache fills still matter.
 
-Tính bền cuối cùng còn phụ thuộc cấu hình Redis, retention và cách xác nhận chuyển giao. Không coi một response nhận ở primary là bảo đảm vô hạn rằng mọi replica/đĩa đã giữ sự kiện.
+Final durability also depends on Redis persistence, retention, and write acknowledgments. Never treat a primary reply as an infinite guarantee that every replica and disk already persisted the event.
 
-## 14. Idempotency, thứ tự và đối soát
+## 14. Idempotency, Ordering, and Reconciliation
 
-Một retry đáng tin cần định danh ổn định. Với yêu cầu tạo/cập nhật nghiệp vụ quan trọng, ràng buộc duy nhất hoặc sổ idempotency tại nguồn authoritative giúp tránh thực hiện lại khi caller không biết commit đã thành công hay chưa.
+Reliable retries need stable identifiers. For critical business creates/updates, unique constraints or an idempotency ledger in the authoritative store prevent duplicate execution when callers do not know if a commit succeeded.
 
-Dấu Redis có TTL có thể hữu ích trong một cửa sổ chống lặp cụ thể, nhưng không tự thay thế một ràng buộc bền của nghiệp vụ nếu dữ liệu Redis bị mất hoặc TTL kết thúc.
+TTL-bounded markers in Redis help within a specific deduplication window, but cannot replace durable business constraints if Redis loses data or the TTL expires.
 
-Khi xử lý sự kiện theo aggregate:
+When processing events per aggregate:
 
-- Dùng `event_id` để nhận diện bản gửi lặp.
-- Dùng revision/thứ tự phù hợp để phát hiện sự kiện cũ hơn trạng thái đã áp dụng.
-- Xác định hành động khi có khoảng trống version, đảo thứ tự hoặc payload chưa hỗ trợ.
-- Có đường đối soát từ nguồn authoritative khi trạng thái phụ không khớp.
+- Use `event_id` to detect duplicate deliveries.
+- Use revisions or sequence numbers to detect events older than already-applied state.
+- Define handling for version gaps, out-of-order arrivals, or unsupported payloads.
+- Maintain a reconciliation path from the authoritative source when derived state drifts.
 
-Với cache, việc tái tạo lại từ database có thể đơn giản hơn cố hoàn tác từng lần ghi. Với chỉ mục, bộ đếm hoặc một hệ thống phụ có tác dụng riêng, cần hợp đồng phục hồi cụ thể thay vì một catch chung rồi DEL mọi thứ.
+For caches, rebuilding from the database is often simpler than undoing individual writes. For indexes, counters, or side-effecting projections, define explicit recovery contracts instead of a blanket catch block deleting keys.
 
-## 15. Những cách phối hợp không tạo nguyên tử phân tán
+## 15. Coordination Patterns That Do Not Create Distributed Atomicity
 
-| Cách làm | Điều nó giúp | Điều còn thiếu |
-| --- | --- | --- |
-| `@Transactional` với JDBC | Transaction quan hệ theo manager | Redis không tự tham gia |
-| Bật transaction support của template | Queue Redis theo vòng đời transaction | Hai điểm commit vẫn tách |
-| `SessionCallback` + MULTI/EXEC | Cùng connection và batch Redis | Không bao gồm JDBC |
-| Lua | Logic nguyên tử trong Redis theo phạm vi cho phép | Không bao gồm database/API ngoài |
-| After-commit listener | Chạy tác vụ sau DB commit | Không tự lưu tác vụ qua crash |
-| Transaction-aware cache | Trì hoãn một số thao tác cache | Không XA, vẫn có lỗi sau commit |
-| Lock Redis bao quanh cập nhật DB | Điều phối cạnh tranh trong một giao thức | Không hợp nhất commit, cần xét lease/fencing |
-| Outbox | Giữ bền ý định chuyển giao tại nguồn | Đồng bộ đích vẫn có độ trễ và cần chống lặp |
+| Approach | What It Provides | What It Still Lacks |
+|---|---|---|
+| `@Transactional` with JDBC | Relational transaction per manager | Redis does not automatically participate |
+| Template transaction support enabled | Queues Redis commands along transaction lifecycle | Two commit points remain separate |
+| `SessionCallback` + `MULTI/EXEC` | Single connection and Redis batch | Does not cover JDBC |
+| Lua | Atomic logic inside Redis within allowed scope | Does not cover external databases or APIs |
+| After-commit listener | Executes work after DB commit | Does not persist intent across crashes |
+| Transaction-aware cache | Defers certain cache mutations | Not XA; post-commit failures still occur |
+| Redis lock around DB update | Coordinates concurrency within a protocol | Does not unify commits; requires lease/fencing analysis |
+| Outbox | Persists delivery intent durably at source | Target sync still has lag and requires deduplication |
 
-Redis `MULTI`/`EXEC` native không cung cấp pha XA prepare/commit để tự ghép với JDBC thành 2PC. Một cơ chế tuần tự commit hai resource hoặc một khóa phân tán cũng không tạo được khả năng rollback nguyên tử khi tiến trình chết giữa chừng.
+Native Redis `MULTI`/`EXEC` offers no XA prepare/commit phases to join JDBC in 2PC. Sequentially committing two resources or holding a distributed lock does not grant atomic rollback if a process crashes mid-flight.
 
-Nếu hệ thống yêu cầu mọi bất biến quan trọng được commit tại một điểm, ưu tiên đặt dữ liệu quyết định bất biến đó trong một nguồn transaction phù hợp. Redis có thể là cache hoặc projection được tái tạo theo hợp đồng nhất quán riêng.
+When an invariant must commit at one atomic point, keep the authoritative decision data inside a single transactional store. Redis can serve as a cache or projection rebuilt under its own consistency contract.
 
-## 16. Kiểm thử các cửa sổ lỗi, không chỉ kết quả cuối
+## 16. Testing Failure Windows, Not Just Final Happy Paths
 
-Các bài kiểm thử tích hợp nên dùng database và Redis theo phiên bản thực tế, gọi qua proxy Spring và có cách quan sát kết quả sau khi transaction thật sự kết thúc.
+Integration tests should run against real database and Redis versions, invoke through Spring proxies, and inspect state after transactions truly finish.
 
-| Kịch bản | Điều cần xác nhận |
-| --- | --- |
-| DB rollback, Redis support tắt | Lệnh Redis ghi ngay có thể vẫn tồn tại |
-| DB rollback, Redis support bật | Queue phù hợp bị bỏ, không nhầm kết quả với đường mặc định |
-| DB commit, Redis lỗi ở giai đoạn hoàn tất | DB không tự quay lại trạng thái cũ |
-| Redis runtime error trong EXEC | Các command khác có thể đã chạy |
-| GET sau queued SET | Không giả định đọc được value vừa queue |
-| Self-invocation | Annotation có thực sự tạo transaction trong đường gọi đó không? |
-| Chuyển sang executor | Không tự mang nguyên transaction ThreadLocal |
-| Crash sau DB commit trước listener | Event in-memory có thể bị mất |
-| Relay gửi xong rồi chết trước đánh dấu | Sự kiện gửi lặp không làm tác dụng phụ lặp |
-| Cache fill cũ kết thúc sau invalidation | Có chính sách stale/version rõ |
+| Scenario | What to Verify |
+|---|---|
+| DB rollback, Redis support disabled | Immediate Redis writes remain persisted |
+| DB rollback, Redis support enabled | Queued commands are discarded rather than committed |
+| DB commit, Redis fails at completion | DB does not automatically revert to prior state |
+| Redis runtime error inside `EXEC` | Other commands in the batch may still execute |
+| `GET` after queued `SET` | Do not assume queued values are readable immediately |
+| Self-invocation | Confirm whether `@Transactional` actually intercepts that call path |
+| Offloading to an executor | ThreadLocal transaction context does not carry over automatically |
+| Crash after DB commit before listener | In-memory events can be lost |
+| Relay delivers then crashes before marking | Redelivered events do not duplicate side effects |
+| Stale cache fill finishes after invalidation | Defined stale/version policy handles it |
 
-Một test tự được đánh dấu `@Transactional` và rollback ở cuối có thể không kích hoạt nhánh after-commit cần kiểm tra. Cần chủ động commit hoặc dùng ranh giới test phù hợp; xác nhận sau commit bằng một ngữ cảnh/connection thích hợp, không chỉ đọc trạng thái chưa commit trong cùng transaction.
+A test method annotated with `@Transactional` that rolls back at the end may never trigger `AFTER_COMMIT` branches. Explicitly commit or structure test transaction boundaries properly, and verify committed state using an independent context/connection rather than reading uncommitted state within the same transaction.
 
-Theo dõi thêm outbox lag, retry, decode error, invalidation failure, số trường hợp kết quả chưa biết và thời gian dữ liệu phụ lệch nguồn. Lỗi synchronization bị log mà không làm caller thất bại vẫn là lỗi cần quan sát.
+Also monitor outbox lag, retries, decode errors, invalidation failures, indeterminate-outcome counts, and drift duration. Synchronization errors logged silently without failing callers are still errors that need observability.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Một phương thức có JDBC và Redis nằm dưới `@Transactional` bảo đảm điều gì khi Redis transaction support chưa bật?
-2. Bật `setEnableTransactionSupport(true)` có biến Redis thành XA resource không?
-3. Vì sao database đã commit nhưng Redis EXEC vẫn có thể thất bại?
-4. `DISCARD` khác rollback của một thay đổi Redis đã thực thi như thế nào?
-5. Vì sao đọc sau queued SET có thể thấy value cũ hoặc thiếu?
-6. `SessionCallback` giải quyết phạm vi nào và không giải quyết phạm vi nào?
-7. After-commit listener khác outbox ở khả năng giữ ý định qua crash như thế nào?
-8. Vì sao TTL và DEL cache sau commit vẫn chưa đủ hứa hẹn mọi reader luôn thấy dữ liệu mới nhất?
+1. What does a `@Transactional` method containing both JDBC and Redis guarantee when Redis transaction support is disabled?
+2. Does enabling `setEnableTransactionSupport(true)` make Redis an XA resource?
+3. Why can Redis `EXEC` still fail after the database has committed?
+4. How does `DISCARD` differ from rolling back an already-executed Redis change?
+5. Why can a read after a queued `SET` observe stale or missing data?
+6. What scope does `SessionCallback` address, and what scope does it leave unsolved?
+7. How does an after-commit listener differ from an outbox regarding surviving crashes?
+8. Why are TTLs and post-commit `DEL` insufficient on their own to guarantee readers always see the latest data?
 
-Một thiết kế đúng ranh giới giao dịch phải nêu rõ nguồn authoritative, thời điểm commit của từng hệ thống và cách xử lý khi một bước đã thành công còn bước sau chưa hoàn tất. Spring giúp phối hợp vòng đời; tính nhất quán giữa Redis và database vẫn cần một hợp đồng dữ liệu, chuyển giao và phục hồi được thiết kế cụ thể.
+A sound transaction-boundary design names the authoritative source, each system's commit point, and how partial failures are handled when an earlier step succeeds and a later step does not. Spring helps coordinate lifecycles; consistency between Redis and databases still requires explicit data, delivery, and recovery contracts.

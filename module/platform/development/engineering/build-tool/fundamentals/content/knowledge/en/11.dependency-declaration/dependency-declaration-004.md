@@ -1,12 +1,12 @@
-# Phạm vi hoặc cấu hình phụ thuộc theo nhu cầu sử dụng
+# Dependency Scope or Configuration by Usage Need
 
-Khi khai báo dependency trong Gradle, cần chọn configuration phản ánh đúng cách project sử dụng thành phần đó. Một thư viện có thể cần để biên dịch mã nguồn chính, chỉ cần khi chạy ứng dụng, chỉ dùng trong test, hoặc phải xuất hiện trong API công khai của một thư viện khác. Chọn đúng configuration giúp Gradle tạo classpath phù hợp, công bố đúng dependency cho project tiêu thụ và tránh đưa những thư viện không cần thiết vào môi trường runtime.
+When declaring a dependency in Gradle, you need to choose a configuration that accurately reflects how the project uses that component. A library might be needed to compile main source code, needed only when running the application, used only in tests, or required to appear in the public API of another library. Choosing the right configuration helps Gradle construct appropriate classpaths, expose the right dependencies to consuming projects, and avoid bringing unnecessary libraries into the runtime environment.
 
-Trong Gradle, những tên như `implementation`, `api`, `compileOnly` và `runtimeOnly` là **dependency configurations**. Chúng biểu diễn phạm vi sử dụng và cách dependency tham gia vào các classpath hoặc variant. Không nên chọn configuration chỉ theo thói quen; hãy bắt đầu từ câu hỏi: dependency được dùng ở source set nào, cần ở compile time hay runtime, và có phải là một phần của API mà consumer nhìn thấy hay không?
+In Gradle, names like `implementation`, `api`, `compileOnly`, and `runtimeOnly` are **dependency configurations**. They represent the scope of usage and how a dependency participates in classpaths or variants. You should not pick a configuration merely by habit; start with these questions: which source set uses the dependency, is it needed at compile time or runtime, and is it part of the API visible to consumers?
 
-## 1. Configuration quyết định dependency được dùng ở đâu
+## 1. Configurations Determine Where Dependencies Are Used
 
-Ví dụ khai báo cơ bản:
+Basic declaration example:
 
 ~~~groovy
 dependencies {
@@ -16,15 +16,15 @@ dependencies {
 }
 ~~~
 
-Ba dependency trên có mục đích khác nhau:
+The three dependencies above have different purposes:
 
-- `core-library` cần cho mã nguồn chính và runtime của project.
-- `database-driver` chỉ cần khi chạy ứng dụng.
-- `test-support` chỉ phục vụ việc biên dịch và chạy test.
+- `core-library` is needed for the project's main source code and runtime.
+- `database-driver` is needed only when running the application.
+- `test-support` serves only compiling and running tests.
 
-Gradle dùng configuration để xây dựng dependency graph và các classpath tương ứng. Khi task biên dịch cần compile classpath, Gradle resolve configuration dành cho biên dịch. Khi task chạy ứng dụng hoặc test cần runtime classpath, Gradle resolve configuration dành cho runtime.
+Gradle uses configurations to construct the dependency graph and corresponding classpaths. When a compilation task needs the compile classpath, Gradle resolves the configuration designated for compilation. When a task running the application or tests needs the runtime classpath, Gradle resolves the configuration designated for runtime.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 dependencies {}
@@ -41,38 +41,38 @@ compileClasspath           runtimeClasspath
 Java compiler              Application / test runtime
 ~~~
 
-Configuration là một đối tượng trong Gradle model. Nó có thể chứa dependency được khai báo trực tiếp, kế thừa dependency từ configuration khác, có attributes để chọn variant, và có vai trò trong việc cung cấp hoặc tiêu thụ thành phần.
+A configuration is an object in the Gradle model. It can contain directly declared dependencies, inherit dependencies from other configurations, have attributes for variant selection, and play a role in providing or consuming components.
 
-## 2. Bắt đầu từ nhu cầu sử dụng dependency
+## 2. Start from the Dependency Usage Need
 
-Trước khi chọn configuration, hãy xác định bốn yếu tố:
+Before choosing a configuration, determine four factors:
 
-1. **Source set nào sử dụng thư viện?** Mã nguồn chính, mã nguồn test hay một source set riêng?
-2. **Cần ở giai đoạn nào?** Biên dịch, chạy ứng dụng, chạy test hay xử lý annotation?
-3. **Có xuất hiện trong API công khai không?** Consumer của thư viện có cần dependency đó trên compile classpath của họ không?
-4. **Ai cung cấp dependency khi runtime?** Project tự đóng gói thư viện, hay môi trường triển khai đã cung cấp nó?
+1. **Which source set uses the library?** Main source code, test source code, or a separate source set?
+2. **At which stage is it needed?** Compilation, running the application, running tests, or annotation processing?
+3. **Does it appear in the public API?** Do consumers of the library need that dependency on their compile classpath?
+4. **Who supplies the dependency at runtime?** Does the project package the library itself, or does the deployment environment already provide it?
 
-Bảng định hướng:
+Guidance table:
 
-| Nhu cầu | Configuration thường dùng |
+| Need | Commonly Used Configuration |
 |---|---|
-| Mã nguồn chính dùng thư viện khi biên dịch và ứng dụng cần nó khi chạy | `implementation` |
-| Thư viện được công khai qua API của một Java library | `api` |
-| Chỉ cần thư viện để biên dịch; runtime được cung cấp từ môi trường khác | `compileOnly` |
-| Chỉ cần thư viện khi chạy ứng dụng | `runtimeOnly` |
-| Chỉ dùng trong mã nguồn test | `testImplementation` |
-| Chỉ cần khi biên dịch mã nguồn test | `testCompileOnly` |
-| Chỉ cần khi chạy test | `testRuntimeOnly` |
-| Công cụ xử lý annotation lúc biên dịch | `annotationProcessor` hoặc `testAnnotationProcessor` |
-| Dependency chỉ dùng trong API compile của consumer nhưng không cần ở runtime | `compileOnlyApi` trong Java Library plugin |
+| Main source code uses the library at compile time and the application needs it at runtime | `implementation` |
+| Library exposed through the API of a Java library | `api` |
+| Only needed for compilation; runtime is supplied by another environment | `compileOnly` |
+| Only needed when running the application | `runtimeOnly` |
+| Used only in test source code | `testImplementation` |
+| Only needed when compiling test source code | `testCompileOnly` |
+| Only needed when running tests | `testRuntimeOnly` |
+| Annotation processing tool at compile time | `annotationProcessor` or `testAnnotationProcessor` |
+| Dependency used only in the consumer's compile API but not needed at runtime | `compileOnlyApi` in the Java Library plugin |
 
-Các configuration cụ thể có sẵn phụ thuộc plugin đã áp dụng. Java plugin cung cấp các configuration chính cho ứng dụng Java; Java Library plugin bổ sung các configuration liên quan đến API công khai của thư viện.
+The specific configurations available depend on applied plugins. The Java plugin provides the core configurations for a Java application; the Java Library plugin adds configurations related to a library's public API.
 
-## 3. implementation: dependency nội bộ của project
+## 3. implementation: Internal Dependency of the Project
 
-`implementation` là lựa chọn phổ biến cho dependency mà mã nguồn chính cần để biên dịch và ứng dụng cần trên runtime classpath.
+`implementation` is the common choice for dependencies that main source code needs to compile and the application needs on the runtime classpath.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -84,29 +84,29 @@ dependencies {
 }
 ~~~
 
-Project có thể import class của validation library trong `src/main/java`. Dependency đó xuất hiện trên compile classpath của chính project và runtime classpath của ứng dụng.
+The project can import classes from the validation library in `src/main/java`. That dependency appears on the project's own compile classpath and the application's runtime classpath.
 
-Với một ứng dụng Java thông thường, phần lớn thư viện trực tiếp mà mã nguồn ứng dụng sử dụng nên bắt đầu ở `implementation`.
+For a typical Java application, most direct libraries used by the application's source code should start in `implementation`.
 
-### Vì sao implementation thường là mặc định tốt?
+### Why Is implementation Usually a Good Default?
 
-Trong một thư viện được tiêu thụ bởi project khác, `implementation` cho biết dependency phục vụ cách thư viện thực hiện công việc bên trong. Consumer không cần nhìn thấy dependency đó trên compile API của họ chỉ vì thư viện sử dụng nó nội bộ.
+In a library consumed by other projects, `implementation` indicates that the dependency serves how the library performs its work internally. Consumers do not need to see that dependency on their compile API just because the library uses it internally.
 
-Ví dụ, một thư viện có class nội bộ dùng JSON parser để đọc file cấu hình, nhưng các phương thức public chỉ nhận và trả về kiểu do chính thư viện định nghĩa. Consumer không cần import kiểu của JSON parser để gọi API công khai. Dependency JSON parser có thể nằm trong `implementation`.
+For example, a library has an internal class that uses a JSON parser to read configuration files, while public methods only accept and return types defined by the library itself. Consumers do not need to import the JSON parser's types to call the public API. The JSON parser dependency can stay in `implementation`.
 
-Cách khai báo này giúp giới hạn compile classpath của consumer và giảm việc vô tình công khai dependency như một phần API.
+This way of declaring helps limit the consumer's compile classpath and reduces accidentally exposing dependencies as part of the API.
 
-### implementation không có nghĩa dependency không được dùng lúc chạy
+### implementation Does Not Mean the Dependency Is Not Used at Runtime
 
-Một nhầm lẫn phổ biến là nghĩ `implementation` chỉ dùng khi compile. Thực tế, dependency `implementation` tham gia compile classpath của project và runtime variant/classpath tương ứng. Nó không được công khai trên compile API của consumer như dependency `api`, nhưng vẫn có thể cần thiết khi consumer chạy thư viện.
+A common confusion is thinking `implementation` is only for compile time. In fact, an `implementation` dependency participates in the project's compile classpath and the corresponding runtime variant/classpath. It is not exposed on the consumer's compile API like an `api` dependency, yet it can still be needed when a consumer runs the library.
 
-Vì vậy, nếu code của project gọi một thư viện trong runtime, không nên chuyển nó sang `compileOnly` chỉ để giảm số dependency tải xuống.
+Therefore, if project code calls a library at runtime, you should not switch it to `compileOnly` just to reduce the number of downloaded dependencies.
 
-## 4. api: dependency được công khai qua API của thư viện
+## 4. api: Dependency Exposed Through a Library's API
 
-`api` được cung cấp bởi Java Library plugin. Nó dành cho dependency mà kiểu hoặc thành phần của nó xuất hiện trong API công khai của thư viện và consumer cần dependency đó khi biên dịch mã nguồn sử dụng thư viện.
+`api` is provided by the Java Library plugin. It is meant for dependencies whose types or components appear in the library's public API and that consumers need when compiling source code that uses the library.
 
-Áp dụng plugin:
+Apply the plugin:
 
 ~~~groovy
 plugins {
@@ -114,7 +114,7 @@ plugins {
 }
 ~~~
 
-Khai báo dependency API:
+Declare the API dependency:
 
 ~~~groovy
 dependencies {
@@ -123,7 +123,7 @@ dependencies {
 }
 ~~~
 
-Giả sử thư viện cung cấp:
+Suppose the library provides:
 
 ~~~java
 package org.example.catalog;
@@ -135,26 +135,26 @@ public interface CatalogService {
 }
 ~~~
 
-Nếu `Product` đến từ dependency `public-model`, kiểu này xuất hiện trong chữ ký public của `CatalogService`. Consumer cần biết kiểu `Product` khi biên dịch mã nguồn gọi `findById`. Vì thế, dependency tương ứng nên được khai báo bằng `api`.
+If `Product` comes from the `public-model` dependency, this type appears in the public signature of `CatalogService`. Consumers need to know the `Product` type when compiling source code that calls `findById`. Therefore, the corresponding dependency should be declared using `api`.
 
-Ngược lại, nếu `internal-engine` chỉ được dùng bên trong implementation và không xuất hiện trong chữ ký public, `implementation` phù hợp hơn.
+Conversely, if `internal-engine` is used only inside the implementation and does not appear in public signatures, `implementation` is more appropriate.
 
-### Những vị trí có thể làm dependency trở thành API
+### Places That Can Make a Dependency Become Part of the API
 
-Một dependency thường cần khai báo bằng `api` nếu kiểu của nó xuất hiện trong:
+A dependency usually needs to be declared with `api` if its types appear in:
 
-- Kiểu trả về của public/protected method.
-- Tham số của public/protected method hoặc constructor.
-- Public field hoặc property.
-- Superclass hoặc interface mà consumer cần nhìn thấy.
-- Generic signature hoặc kiểu lồng nhau trong API công khai.
-- Annotation hoặc kiểu public khác mà consumer cần để biên dịch/diễn giải API.
+- The return type of a public/protected method.
+- A parameter of a public/protected method or constructor.
+- A public field or property.
+- A superclass or interface that consumers need to see.
+- A generic signature or nested type in the public API.
+- An annotation or other public type that consumers need to compile/interpret the API.
 
-Không cần biến mọi dependency thành `api` chỉ vì nó được import trong một class public. Điều quan trọng là consumer có cần dependency đó để biên dịch và sử dụng API hay không.
+You should not turn every dependency into `api` just because it is imported in a public class. What matters is whether consumers need that dependency to compile and use the API.
 
-### api và implementation trong dependency graph
+### api and implementation in the Dependency Graph
 
-Với Java Library plugin, dependency `api` được công bố trong API variant của thư viện để consumer có thể dùng khi biên dịch. Dependency `implementation` không được đưa vào compile API của consumer, nhưng vẫn thuộc runtime variant để thư viện hoạt động khi chạy.
+With the Java Library plugin, an `api` dependency is published in the library's API variant so consumers can use it at compile time. An `implementation` dependency is not placed on the consumer's compile API, but still belongs to the runtime variant so the library works when running.
 
 ~~~text
 Java Library
@@ -168,16 +168,16 @@ Java Library
             |
             +--> Library compile classpath
             +--> Runtime variant
-            +--> Không công khai trên consumer compile API
+            +--> Not exposed on consumer compile API
 ~~~
 
-Nếu một ứng dụng chỉ là consumer cuối cùng, thường không cần áp dụng Java Library plugin chỉ để khai báo `api`. Dùng `implementation` cho dependency trực tiếp của ứng dụng là cách phổ biến.
+If an application is purely a final consumer, you usually do not need to apply the Java Library plugin just to declare `api`. Using `implementation` for the application's direct dependencies is standard practice.
 
-## 5. compileOnly: chỉ cần trên compile classpath
+## 5. compileOnly: Needed Only on the Compile Classpath
 
-`compileOnly` dành cho dependency mà source code cần để biên dịch, nhưng dependency đó không được đưa vào runtime classpath thông thường của project.
+`compileOnly` is for dependencies that source code needs in order to compile, but that are not placed on the project's regular runtime classpath.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -185,23 +185,23 @@ dependencies {
 }
 ~~~
 
-Trường hợp sử dụng thường gặp là API được môi trường triển khai cung cấp. Ví dụ, một servlet container có thể cung cấp Servlet API lúc chạy ứng dụng; project cần API đó để biên dịch controller/filter nhưng không muốn đóng gói thêm một bản API vào artifact.
+A common use case is an API supplied by the deployment environment. For example, a servlet container can provide the Servlet API when the application runs; the project needs that API to compile controllers/filters without wanting to package another copy of the API into the artifact.
 
-`compileOnly` cũng có thể phù hợp với annotation hoặc API chỉ cần trong quá trình biên dịch, tùy cách công cụ xử lý chúng.
+`compileOnly` can also suit annotations or APIs needed only during compilation, depending on how tools process them.
 
-### Điều cần kiểm tra trước khi dùng compileOnly
+### What to Check Before Using compileOnly
 
-Câu hỏi quan trọng là: **ai sẽ cung cấp class đó khi ứng dụng chạy?**
+The critical question is: **who will provide that class when the application runs?**
 
-Nếu không có thư viện trong runtime classpath hoặc môi trường triển khai, ứng dụng có thể gặp lỗi như `ClassNotFoundException` hoặc `NoClassDefFoundError` khi đường thực thi cần class đó.
+If the library is absent from the runtime classpath or deployment environment, the application may encounter errors such as `ClassNotFoundException` or `NoClassDefFoundError` when execution paths require that class.
 
-Do đó, `compileOnly` chỉ phù hợp khi có một nguồn cung cấp runtime rõ ràng hoặc class đó thực sự không cần ở runtime.
+Therefore, `compileOnly` is appropriate only when there is a clear runtime provider or the class is genuinely not needed at runtime.
 
-### compileOnly không thay thế annotationProcessor
+### compileOnly Does Not Replace annotationProcessor
 
-Một thư viện annotation processor cần được chạy bởi compiler trong quá trình biên dịch. Chỉ khai báo nó bằng `compileOnly` không có nghĩa compiler sẽ tự động thực thi processor. Với Java plugin, cần dùng configuration `annotationProcessor` cho processor của source set chính.
+An annotation processor library must be executed by the compiler during compilation. Declaring it only with `compileOnly` does not mean the compiler will automatically run the processor. With the Java plugin, you need to use the `annotationProcessor` configuration for processors of the main source set.
 
-Ví dụ với Lombok:
+Example with Lombok:
 
 ~~~groovy
 dependencies {
@@ -210,13 +210,13 @@ dependencies {
 }
 ~~~
 
-Phiên bản minh họa cần được thay bằng phiên bản thực tế tương thích của project. Hai khai báo có hai vai trò: annotation có thể cần trên compile classpath để source code nhận diện; processor được cung cấp cho compiler để thực hiện xử lý annotation.
+The illustrative version needs to be replaced with an actual version compatible with the project. The two declarations serve two roles: the annotations may be needed on the compile classpath for source code to recognize them; the processor is provided to the compiler to perform annotation processing.
 
-## 6. runtimeOnly: chỉ cần khi chạy ứng dụng
+## 6. runtimeOnly: Needed Only When Running the Application
 
-`runtimeOnly` dành cho dependency không cần để biên dịch mã nguồn, nhưng cần có khi ứng dụng chạy.
+`runtimeOnly` is for dependencies that are not needed to compile source code, but must be present when the application runs.
 
-Ví dụ điển hình là JDBC driver:
+A classic example is a JDBC driver:
 
 ~~~groovy
 dependencies {
@@ -224,28 +224,28 @@ dependencies {
 }
 ~~~
 
-Mã nguồn có thể chỉ sử dụng JDBC API chuẩn, còn driver được nạp khi runtime theo cấu hình kết nối. Compiler không cần driver để biên dịch mã nguồn sử dụng các interface JDBC chuẩn.
+Source code may use only the standard JDBC API, while the driver is loaded at runtime according to connection configuration. The compiler does not need the driver to compile source code using standard JDBC interfaces.
 
-Một số ví dụ khác:
+Several other examples:
 
-- JDBC driver được chọn qua cấu hình runtime.
-- Logging implementation/provider khi API logging được compile riêng.
-- Thư viện chỉ được nạp động qua reflection hoặc service loading.
-- Module bổ sung chỉ cần trong một chế độ chạy cụ thể.
+- A JDBC driver selected through runtime configuration.
+- A logging implementation/provider when the logging API is compiled separately.
+- Libraries loaded dynamically via reflection or service loading.
+- Additional modules needed only in a specific execution mode.
 
-### runtimeOnly không có trên compile classpath
+### runtimeOnly Is Not on the Compile Classpath
 
-Nếu mã nguồn trực tiếp import class từ dependency, `runtimeOnly` sẽ không phù hợp vì compiler không nhìn thấy dependency đó trên compile classpath.
+If source code directly imports classes from a dependency, `runtimeOnly` will not work because the compiler does not see that dependency on the compile classpath.
 
-Nếu code cần class ở cả compile và runtime, dùng `implementation` hoặc `api` tùy việc dependency có thuộc API công khai của thư viện hay không.
+If the code needs the class at both compile time and runtime, use `implementation` or `api` depending on whether the dependency belongs to the library's public API.
 
-## 7. Các configuration dành cho test
+## 7. Configurations for Testing
 
-Java plugin tách dependency của mã nguồn test khỏi dependency của mã nguồn chính. Điều này giúp thư viện chỉ dùng trong test không bị đưa vào artifact ứng dụng.
+The Java plugin separates test source dependencies from main source dependencies. This prevents test-only libraries from being included in the application artifact.
 
 ### testImplementation
 
-`testImplementation` dành cho dependency mà test cần khi biên dịch và chạy.
+`testImplementation` is for dependencies that tests need when compiling and running.
 
 ~~~groovy
 dependencies {
@@ -253,21 +253,21 @@ dependencies {
 }
 ~~~
 
-Ví dụ: JUnit Jupiter API, Mockito hoặc thư viện tạo dữ liệu test. Các dependency này được dùng bởi test source set và thường không thuộc runtime của ứng dụng chính.
+Examples: JUnit Jupiter API, Mockito, or test data generation libraries. These dependencies are used by the test source set and typically do not belong in the main application's runtime.
 
-Trong Java plugin, `testImplementation` kế thừa dependency từ `implementation`, vì test thường cần dùng cả code chính và dependency mà code chính sử dụng.
+In the Java plugin, `testImplementation` inherits dependencies from `implementation`, because tests usually need both main code and the dependencies used by main code.
 
 ### testCompileOnly
 
-`testCompileOnly` dành cho dependency chỉ cần khi biên dịch test. Ví dụ có thể là một annotation hoặc API được môi trường test cung cấp ở runtime.
+`testCompileOnly` is for dependencies needed only when compiling tests. Examples might be annotations or APIs provided at runtime by the test environment.
 
-Nếu test thực sự cần class đó khi chạy, phải đảm bảo runtime có dependency tương ứng qua configuration phù hợp.
+If tests actually require that class when running, you must ensure test runtime has the corresponding dependency via an appropriate configuration.
 
 ### testRuntimeOnly
 
-`testRuntimeOnly` dành cho dependency chỉ cần khi chạy test.
+`testRuntimeOnly` is for dependencies needed only when running tests.
 
-Ví dụ, một test framework có thể cần launcher ở runtime, hoặc test dùng một database driver chỉ trong quá trình thực thi.
+For instance, a test framework may need a launcher at runtime, or tests may use a database driver only during execution.
 
 ~~~groovy
 dependencies {
@@ -275,11 +275,11 @@ dependencies {
 }
 ~~~
 
-### Test annotation processor
+### Test Annotation Processor
 
-Nếu test source set sử dụng annotation processor riêng, có thể khai báo vào `testAnnotationProcessor`.
+If the test source set uses its own annotation processor, you can declare it in `testAnnotationProcessor`.
 
-Ví dụ tổng quát:
+General example:
 
 ~~~groovy
 dependencies {
@@ -287,24 +287,24 @@ dependencies {
 }
 ~~~
 
-### Bảng phân biệt dependency test
+### Test Dependency Comparison Table
 
-| Configuration | Biên dịch test | Chạy test | Runtime ứng dụng chính |
+| Configuration | Compile tests | Run tests | Main application runtime |
 |---|---:|---:|---:|
-| `testImplementation` | Có | Có | Không |
-| `testCompileOnly` | Có | Không theo configuration này | Không |
-| `testRuntimeOnly` | Không | Có | Không |
-| `testAnnotationProcessor` | Processor được dùng khi compile test | Không phải dependency test runtime | Không |
+| `testImplementation` | Yes | Yes | No |
+| `testCompileOnly` | Yes | Not from this configuration | No |
+| `testRuntimeOnly` | No | Yes | No |
+| `testAnnotationProcessor` | Processor used when compiling tests | Not a test runtime dependency | No |
 
-Các cấu hình test có quan hệ kế thừa với cấu hình chính theo Java plugin. Vì vậy, test thường nhìn thấy các dependency chính cần thiết để compile và chạy test. Điều đó không có nghĩa dependency chỉ dùng trong test sẽ tự động đi vào runtime của ứng dụng.
+Test configurations have inheritance relationships with main configurations defined by the Java plugin. Therefore, tests generally see the main dependencies needed to compile and run tests. That does not mean test-only dependencies automatically enter the application runtime.
 
-## 8. annotationProcessor: công cụ chạy trong lúc biên dịch
+## 8. annotationProcessor: Tools Running During Compilation
 
-Annotation processor là công cụ được Java compiler thực thi để đọc annotation và có thể sinh mã nguồn hoặc tài nguyên bổ sung trong quá trình compile.
+An annotation processor is a tool executed by the Java compiler to read annotations and potentially generate additional source code or resources during compilation.
 
-Java plugin cung cấp configuration `annotationProcessor` cho source set chính. Với test, dùng `testAnnotationProcessor`.
+The Java plugin provides the `annotationProcessor` configuration for the main source set. For tests, use `testAnnotationProcessor`.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -313,22 +313,22 @@ dependencies {
 }
 ~~~
 
-Cần phân biệt:
+Distinguish the following:
 
-- Thư viện annotation có thể cần để source code biên dịch được.
-- Annotation processor là thành phần compiler thực thi.
-- Mã nguồn được sinh ra có thể trở thành input cho các task biên dịch tiếp theo.
-- Processor không tự động là dependency runtime của ứng dụng.
+- The annotation library may be needed for source code to compile.
+- The annotation processor is the component executed by the compiler.
+- Generated source code can become inputs for subsequent compilation tasks.
+- The processor is not automatically a runtime dependency of the application.
 
-Không nên đặt processor vào `implementation` chỉ vì nó có liên quan đến compile. Làm vậy có thể đưa công cụ build vào runtime classpath dù ứng dụng không cần nó.
+You should not place a processor in `implementation` merely because it is involved in compilation. Doing so can put build tools onto the runtime classpath even though the application does not need them.
 
-Một số framework gom annotation và processor trong cùng artifact, một số tách thành artifact riêng. Hãy đọc hướng dẫn của thư viện để biết cần khai báo một hay nhiều dependency.
+Some frameworks bundle annotations and processors in the same artifact, while others split them into separate artifacts. Read the library's documentation to know whether to declare one or multiple dependencies.
 
-## 9. compileOnlyApi: chỉ công khai cho compile API của consumer
+## 9. compileOnlyApi: Exposed Only to the Consumer's Compile API
 
-Java Library plugin cung cấp `compileOnlyApi` cho dependency cần có trên compile classpath của chính thư viện và compile API của consumer, nhưng không cần ở runtime variant.
+The Java Library plugin provides `compileOnlyApi` for dependencies needed on the library's own compile classpath and the consumer's compile API, but not needed in the runtime variant.
 
-Ví dụ, một thư viện có public API tham chiếu đến một kiểu annotation hoặc kiểu compile-time mà môi trường runtime không cần:
+For example, a library has a public API referencing an annotation type or compile-time type that the runtime environment does not need:
 
 ~~~groovy
 plugins {
@@ -340,25 +340,25 @@ dependencies {
 }
 ~~~
 
-Configuration này ít dùng hơn `api` và `implementation`. Chỉ chọn nó khi đã xác định dependency phải được nhìn thấy khi consumer biên dịch, đồng thời không phải dependency runtime của thư viện.
+This configuration is used less often than `api` and `implementation`. Choose it only when you have confirmed the dependency must be visible when consumers compile, while not being a runtime dependency of the library.
 
-Nếu consumer cần dependency đó để chạy, `compileOnlyApi` không đáp ứng yêu cầu runtime. Khi không chắc chắn, hãy kiểm tra chữ ký API, classpath của consumer và metadata publication của library.
+If consumers need that dependency to run, `compileOnlyApi` does not satisfy runtime requirements. When unsure, check API signatures, consumer classpaths, and the library's publication metadata.
 
-## 10. Configuration không chỉ là tên scope
+## 10. Configurations Are More Than Scope Names
 
-Trong Gradle, configuration là một đối tượng có thể tham gia vào nhiều vai trò. Để hiểu dependency được khai báo ở đâu và được dùng như thế nào, cần phân biệt ba vai trò phổ biến:
+In Gradle, a configuration is an object that can participate in multiple roles. To understand where dependencies are declared and how they are used, distinguish three common roles:
 
-| Vai trò | Ý nghĩa | Ví dụ |
+| Role | Meaning | Example |
 |---|---|---|
-| Declarable | Nơi khai báo dependency hoặc constraint | `implementation`, `api`, `runtimeOnly` |
-| Resolvable | Configuration được resolve thành dependency graph/classpath | `compileClasspath`, `runtimeClasspath` |
-| Consumable | Configuration cung cấp variant/artifact cho project khác | `apiElements`, `runtimeElements` |
+| Declarable | Where dependencies or constraints are declared | `implementation`, `api`, `runtimeOnly` |
+| Resolvable | Configuration resolved into a dependency graph/classpath | `compileClasspath`, `runtimeClasspath` |
+| Consumable | Configuration providing variants/artifacts to other projects | `apiElements`, `runtimeElements` |
 
-Các plugin thường tạo các configuration riêng cho từng vai trò. Cách tách này giúp build script khai báo nhu cầu, task resolve classpath và project khác tiêu thụ variant theo mục đích.
+Plugins typically create separate configurations for each role. This separation lets build scripts declare needs, tasks resolve classpaths, and other projects consume variants according to purpose.
 
-### Configuration khai báo dependency
+### Declarable Configurations
 
-`implementation`, `api` và `runtimeOnly` là các ví dụ về configuration mà người dùng thường khai báo dependency trong khối `dependencies`.
+`implementation`, `api`, and `runtimeOnly` are examples of configurations where users typically declare dependencies inside the `dependencies` block.
 
 ~~~groovy
 dependencies {
@@ -366,28 +366,28 @@ dependencies {
 }
 ~~~
 
-Đây là nơi mô tả project cần dependency nào và dependency đó có vai trò gì.
+This is where you describe which dependencies the project needs and what role each dependency plays.
 
-### Configuration có thể resolve
+### Resolvable Configurations
 
-`compileClasspath` và `runtimeClasspath` là các configuration được Gradle resolve để tạo tập hợp dependency cho một mục đích.
+`compileClasspath` and `runtimeClasspath` are configurations resolved by Gradle to build a set of dependencies for a purpose.
 
-- `compileClasspath` chứa những dependency cần cho compiler của source set.
-- `runtimeClasspath` chứa những dependency cần khi chạy source set.
+- `compileClasspath` contains dependencies needed by the source set's compiler.
+- `runtimeClasspath` contains dependencies needed when running the source set.
 
-Thông thường, không khai báo dependency trực tiếp vào configuration resolvable như thể nó là bucket khai báo. Hãy khai báo vào configuration đúng mục đích như `implementation` hoặc `runtimeOnly` để các configuration classpath kế thừa và resolve theo mô hình plugin.
+Normally, you do not declare dependencies directly into a resolvable configuration as if it were a declaration bucket. Declare them in the appropriate purpose configuration such as `implementation` or `runtimeOnly` so classpath configurations inherit and resolve according to the plugin model.
 
-### Configuration có thể được consumer sử dụng
+### Consumable Configurations
 
-Với Java Library plugin, các configuration như `apiElements` và `runtimeElements` đại diện cho variant mà project khác có thể tiêu thụ. Chúng có attributes và artifact phù hợp với mục đích compile hoặc runtime.
+With the Java Library plugin, configurations such as `apiElements` and `runtimeElements` represent variants that other projects can consume. They carry attributes and artifacts tailored to compile or runtime purposes.
 
-Consumer không nhất thiết tải đúng cùng một tập dependency cho mọi mục đích. Gradle có thể chọn variant API khi consumer cần compile classpath và variant runtime khi consumer cần runtime classpath.
+Consumers do not necessarily download the exact same set of dependencies for every purpose. Gradle can select the API variant when the consumer needs a compile classpath and the runtime variant when the consumer needs a runtime classpath.
 
-## 11. Quan hệ kế thừa giữa các configuration
+## 11. Inheritance Relationships Between Configurations
 
-Configuration có thể kế thừa dependency từ configuration khác thông qua quan hệ `extendsFrom`. Plugin Java thiết lập các quan hệ để test và runtime nhận được những dependency cần thiết.
+A configuration can inherit dependencies from another configuration via `extendsFrom` relationships. The Java plugin sets up relationships so tests and runtime receive the dependencies they need.
 
-Mô hình đơn giản:
+Simplified model:
 
 ~~~text
 implementation
@@ -405,13 +405,13 @@ testImplementation
 testCompileClasspath / testRuntimeClasspath
 ~~~
 
-Đây là sơ đồ khái quát; quan hệ cụ thể có thêm các configuration như `compileOnly`, `runtimeOnly` và những variant khác.
+This is a high-level diagram; exact relationships also include configurations such as `compileOnly`, `runtimeOnly`, and other variants.
 
-Khi tự tạo configuration, cần hiểu rõ nó có kế thừa dependency nào và được resolve ở đâu. Nếu vô tình kế thừa một configuration quá rộng, task có thể nhận nhiều dependency hơn cần thiết. Nếu không kế thừa đúng, task có thể thiếu thư viện dù dependency đã được khai báo ở nơi khác.
+When creating a custom configuration, understand which dependencies it inherits and where it is resolved. If you accidentally inherit an overly broad configuration, tasks may receive more dependencies than needed. If you fail to inherit properly, tasks may lack libraries even though the dependencies are declared elsewhere.
 
-### extendsFrom trong custom configuration
+### extendsFrom in Custom Configurations
 
-Ví dụ, một công cụ kiểm tra riêng cần dùng chung dependency từ một configuration khác:
+For example, a custom check tool needs to share dependencies from another configuration:
 
 ~~~groovy
 configurations {
@@ -421,13 +421,13 @@ configurations {
 configurations.customTool.extendsFrom(configurations.implementation)
 ~~~
 
-Đây chỉ là minh họa API kế thừa. Trong thiết kế thực tế, cần cân nhắc có thực sự muốn custom tool nhận toàn bộ dependency ứng dụng hay nên có một configuration riêng chỉ chứa các thư viện của công cụ đó. Không nên dùng kế thừa rộng chỉ để khắc phục lỗi thiếu classpath.
+This only illustrates the inheritance API. In real design, consider whether you truly want the custom tool to receive all application dependencies or whether it should have its own separate configuration containing only the tool's libraries. Do not use broad inheritance just to work around a missing classpath error.
 
-## 12. Dependency scope ảnh hưởng đến consumer như thế nào?
+## 12. How Does Dependency Scope Affect Consumers?
 
-Khác biệt giữa `api` và `implementation` thể hiện rõ khi project là thư viện được project khác sử dụng.
+The difference between `api` and `implementation` stands out clearly when a project is a library used by another project.
 
-Giả sử có hai project:
+Suppose there are two projects:
 
 ~~~text
 :catalog-library
@@ -437,20 +437,20 @@ Giả sử có hai project:
 :catalog-app
 ~~~
 
-`catalog-library` có dependency `public-model` và `internal-engine`.
+`catalog-library` has dependencies `public-model` and `internal-engine`.
 
-Nếu `public-model` xuất hiện trong public API, khai báo bằng `api`. Nếu `internal-engine` chỉ được dùng trong implementation, khai báo bằng `implementation`.
+If `public-model` appears in the public API, declare it with `api`. If `internal-engine` is used only in the implementation, declare it with `implementation`.
 
-Khi `catalog-app` biên dịch:
+When `catalog-app` compiles:
 
-- Nó cần nhìn thấy `public-model` để biên dịch mã nguồn sử dụng API của catalog library.
-- Nó không cần nhìn thấy `internal-engine` trên compile classpath chỉ vì catalog library dùng engine nội bộ.
+- It needs to see `public-model` to compile source code using the catalog library's API.
+- It does not need to see `internal-engine` on its compile classpath just because the catalog library uses an internal engine.
 
-Khi `catalog-app` chạy, runtime variant của catalog library vẫn phải cung cấp dependency cần thiết để thư viện hoạt động.
+When `catalog-app` runs, the catalog library's runtime variant must still supply the dependencies needed for the library to function.
 
-Điều này có ý nghĩa với module hóa: API compile của consumer nên chỉ chứa những dependency mà consumer thực sự cần nhìn thấy. Công khai quá nhiều dependency khiến thay đổi implementation của library dễ ảnh hưởng compile graph của các project khác.
+This matters for modularity: the consumer's compile API should contain only the dependencies the consumer genuinely needs to see. Exposing too many dependencies makes internal implementation changes in the library easily affect the compile graphs of other projects.
 
-### Ví dụ hai project
+### Two-Project Example
 
 Library:
 
@@ -477,31 +477,31 @@ dependencies {
 }
 ~~~
 
-Ứng dụng tiêu thụ library qua project dependency. Gradle dùng metadata và variant của library để xây dựng compile/runtime classpath tương ứng.
+The application consumes the library via a project dependency. Gradle uses the library's metadata and variants to construct the corresponding compile/runtime classpaths.
 
-Nếu public API của library đổi và loại bỏ dependency `public-model` khỏi chữ ký public, dependency đó có thể được chuyển từ `api` sang `implementation` nếu vẫn cần nội bộ. Đây là thay đổi về contract mà library công bố cho consumer.
+If the library's public API changes and removes `public-model` from public signatures, that dependency can be moved from `api` to `implementation` if still needed internally. This is a change to the contract the library exposes to consumers.
 
-## 13. Dependency configuration và variant selection
+## 13. Dependency Configurations and Variant Selection
 
-Một dependency module có thể cung cấp nhiều variant. Ví dụ, cùng một module có variant cho compile và runtime, hoặc variant cho những nền tảng/phiên bản JVM khác nhau.
+A dependency module can provide multiple variants. For example, the same module may have variants for compile and runtime, or variants for different JVM platforms/versions.
 
-Gradle sử dụng metadata và attributes để chọn variant phù hợp với configuration đang resolve. Những thuộc tính thường liên quan gồm:
+Gradle uses metadata and attributes to select the variant matching the configuration being resolved. Commonly involved attributes include:
 
-- Usage: thành phần dành cho compile hay runtime.
-- Category: library, platform hoặc documentation.
-- Library elements: dạng artifact, ví dụ JAR.
-- Target JVM version: phiên bản JVM mà variant hướng tới.
-- Các attribute do plugin hoặc nền tảng bổ sung.
+- Usage: whether the component is for compile or runtime.
+- Category: library, platform, or documentation.
+- Library elements: artifact form, such as JAR.
+- Target JVM version: the JVM version the variant targets.
+- Attributes added by plugins or platforms.
 
-Do đó, configuration không chỉ quyết định dependency nào được nhìn thấy; nó còn góp phần quyết định **variant nào** của dependency được chọn.
+Thus, a configuration does not only determine which dependencies are visible; it also contributes to deciding **which variant** of a dependency is selected.
 
-Nếu Gradle báo lỗi không tìm được variant phù hợp, cần xem attributes của consumer configuration và attributes của các variant mà producer cung cấp. Chỉ đổi từ `implementation` sang `runtimeOnly` theo cảm tính có thể che khuất vấn đề thực sự.
+If Gradle reports an error failing to find a matching variant, inspect the attributes of the consumer configuration and the attributes of the variants provided by the producer. Switching from `implementation` to `runtimeOnly` by guesswork can mask the real problem.
 
-## 14. Platform và dependency constraints
+## 14. Platforms and Dependency Constraints
 
-Configuration cũng có thể nhận platform/BOM hoặc dependency constraint để quản lý phiên bản thống nhất. Đây là cách quản lý version; nó không thay thế việc chọn scope theo nhu cầu sử dụng.
+Configurations can also accept platforms/BOMs or dependency constraints for unified version management. This is a way to manage versions; it does not replace choosing a scope according to usage need.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -511,9 +511,9 @@ dependencies {
 }
 ~~~
 
-Platform cung cấp constraints để Gradle chọn phiên bản phù hợp cho các module liên quan. Dependency module vẫn cần được khai báo vào configuration đúng với cách project sử dụng.
+The platform supplies constraints so Gradle selects matching versions for related modules. Module dependencies still need to be declared in configurations matching how the project uses them.
 
-Một version catalog như `gradle/libs.versions.toml` có thể đặt tên alias và tập trung version:
+A version catalog such as `gradle/libs.versions.toml` can define aliases and centralize versions:
 
 ~~~toml
 [versions]
@@ -523,7 +523,7 @@ example = "1.0"
 core = { module = "org.example:core", version.ref = "example" }
 ~~~
 
-Build script có thể dùng alias đó:
+The build script can use that alias:
 
 ~~~groovy
 dependencies {
@@ -531,15 +531,15 @@ dependencies {
 }
 ~~~
 
-Version catalog giúp quản lý tọa độ/version dễ đọc và nhất quán; configuration `implementation` vẫn quyết định phạm vi sử dụng của dependency. Đổi alias không tự biến dependency từ runtime thành compile-only hoặc API.
+A version catalog makes coordinates/versions readable and consistent; the `implementation` configuration still determines the dependency's usage scope. Changing an alias does not automatically turn a runtime dependency into compile-only or API.
 
-## 15. Dependency bên ngoài, project dependency và file dependency
+## 15. External Dependencies, Project Dependencies, and File Dependencies
 
-Configuration được chọn dựa trên mục đích sử dụng, bất kể dependency đến từ repository hay project khác. Tuy vậy, nguồn dependency có thể ảnh hưởng metadata và khả năng variant selection.
+A configuration is chosen based on usage purpose regardless of whether the dependency comes from a repository or another project. Nevertheless, the dependency source can affect metadata and variant selection capabilities.
 
-### External module dependency
+### External Module Dependency
 
-Được khai báo bằng tọa độ module:
+Declared using module coordinates:
 
 ~~~groovy
 dependencies {
@@ -547,11 +547,11 @@ dependencies {
 }
 ~~~
 
-Gradle tìm metadata và artifact trong repository đã cấu hình, sau đó resolve dependency graph.
+Gradle locates metadata and artifacts in configured repositories, then resolves the dependency graph.
 
-### Project dependency
+### Project Dependency
 
-Dùng khi một project cần project khác trong cùng build:
+Used when one project needs another project in the same build:
 
 ~~~groovy
 dependencies {
@@ -559,11 +559,11 @@ dependencies {
 }
 ~~~
 
-Gradle có thể sử dụng variant của project được tham chiếu. Với Java Library, consumer nhận API/runtime variant phù hợp thay vì chỉ nhìn vào một file JAR không có metadata.
+Gradle can use the variants of the referenced project. With Java Library, consumers receive the appropriate API/runtime variant rather than looking only at a JAR file lacking metadata.
 
-### File dependency
+### File Dependency
 
-Dùng khi cần tham chiếu trực tiếp một file:
+Used when needing to reference a file directly:
 
 ~~~groovy
 dependencies {
@@ -571,13 +571,13 @@ dependencies {
 }
 ~~~
 
-File dependency thường không mang metadata module đầy đủ như dependency được phân phối qua repository. Gradle không thể suy ra đầy đủ dependency bắc cầu chỉ từ file JAR. Nếu cần quản lý dependency lâu dài, module repository hoặc project dependency thường cung cấp thông tin tốt hơn.
+File dependencies typically do not carry full module metadata like dependencies distributed via repositories. Gradle cannot fully infer transitive dependencies from a JAR file alone. If long-term dependency management is needed, repository modules or project dependencies usually provide better information.
 
-Dù là external module, project hay file dependency, vẫn cần đặt nó vào configuration phù hợp: compile/runtime/test/API.
+Whether it is an external module, project, or file dependency, you still need to place it in the appropriate configuration: compile/runtime/test/API.
 
-## 16. Ví dụ tổng hợp cho một Java library
+## 16. Complete Example for a Java Library
 
-Giả sử project tạo một thư viện Java có public API, dùng JSON parser nội bộ, annotation processor, và test bằng JUnit.
+Suppose a project builds a Java library that has a public API, uses an internal JSON parser, uses an annotation processor, and tests with JUnit.
 
 ~~~groovy
 plugins {
@@ -609,91 +609,91 @@ dependencies {
 }
 ~~~
 
-Có thể đọc từng khai báo theo nhu cầu:
+You can read each declaration by its need:
 
-| Dependency | Configuration | Lý do |
+| Dependency | Configuration | Reason |
 |---|---|---|
-| public-model | `api` | Kiểu của dependency xuất hiện trong public API |
-| json-engine | `implementation` | Chỉ dùng bên trong library |
-| provided-api | `compileOnly` | Compile cần, runtime do môi trường cung cấp |
-| code-processor | `annotationProcessor` | Compiler cần thực thi processor |
-| test-framework | `testImplementation` | Test cần compile và runtime |
-| test-launcher | `testRuntimeOnly` | Chỉ cần khi chạy test |
+| public-model | `api` | Types of the dependency appear in the public API |
+| json-engine | `implementation` | Used only inside the library |
+| provided-api | `compileOnly` | Needed at compile time; runtime supplied by the environment |
+| code-processor | `annotationProcessor` | Compiler needs to execute the processor |
+| test-framework | `testImplementation` | Tests need it at compile and runtime |
+| test-launcher | `testRuntimeOnly` | Needed only when running tests |
 
-Nếu project là application cuối cùng thay vì library, thông thường sẽ không cần `api` cho dependency trực tiếp. Phần lớn dependency của ứng dụng có thể dùng `implementation`, còn driver hoặc provider chỉ cần lúc chạy dùng `runtimeOnly`.
+If the project is a final application rather than a library, you normally will not need `api` for direct dependencies. Most application dependencies can use `implementation`, while drivers or providers needed only at runtime use `runtimeOnly`.
 
-## 17. Cách kiểm tra dependency đã vào đúng configuration chưa
+## 17. How to Verify Dependencies Are in the Right Configuration
 
-Không nên chỉ nhìn vào khối `dependencies` rồi kết luận classpath đã đúng. Hãy xem report mà Gradle resolve.
+Do not just look at the `dependencies` block and conclude the classpath is right. Inspect the reports that Gradle resolves.
 
-### Xem compile classpath
+### Inspecting the Compile Classpath
 
 ~~~shell
 ./gradlew :app:dependencies --configuration compileClasspath
 ~~~
 
-Lệnh này hiển thị dependency graph của compile classpath trong project `app`.
+This command displays the dependency graph of the compile classpath in project `app`.
 
-### Xem runtime classpath
+### Inspecting the Runtime Classpath
 
 ~~~shell
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-So sánh hai report giúp nhận biết dependency nào chỉ có khi compile, dependency nào xuất hiện ở runtime và dependency nào được kéo vào bắc cầu.
+Comparing the two reports helps identify which dependencies exist only at compile time, which appear at runtime, and which are pulled in transitively.
 
-### Xem vì sao một dependency được chọn
+### Inspecting Why a Dependency Was Selected
 
 ~~~shell
 ./gradlew :app:dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ~~~
 
-Thay tên dependency và configuration theo project cần điều tra. Report có thể cho biết dependency đến từ nhánh nào, phiên bản nào được chọn và các lý do phân giải liên quan.
+Replace the dependency name and configuration according to the project being investigated. The report shows which branch the dependency came from, which version was selected, and related resolution reasons.
 
-### Kiểm tra configuration của test
+### Checking Test Configurations
 
 ~~~shell
 ./gradlew :app:dependencies --configuration testRuntimeClasspath
 ~~~
 
-Lệnh này giúp xác định thư viện test và dependency chính nào xuất hiện trong runtime classpath của test.
+This command helps determine which test libraries and main dependencies appear on the test runtime classpath.
 
-Các report này chỉ phản ánh project và configuration được resolve trong lần chạy. Với project nhiều module, cần chỉ rõ project path; cùng tên configuration có thể tồn tại ở nhiều project với nội dung khác nhau.
+These reports reflect only the project and configuration resolved in that run. For multi-module projects, specify the project path; the same configuration name can exist in multiple projects with different contents.
 
-## 18. Những lỗi chọn configuration thường gặp
+## 18. Common Configuration Selection Mistakes
 
-| Lỗi khai báo | Hậu quả có thể gặp | Cách xử lý |
+| Declaration Mistake | Possible Consequence | Resolution |
 |---|---|---|
-| Dùng `compileOnly` cho thư viện cần ở runtime | Thiếu class khi chạy | Chuyển sang `implementation` hoặc bảo đảm môi trường runtime cung cấp |
-| Dùng `runtimeOnly` cho class được import trực tiếp | Compiler không tìm thấy class | Dùng `implementation` hoặc `api` theo vai trò |
-| Dùng `implementation` cho kiểu xuất hiện trong public API của library | Consumer có thể không compile được khi sử dụng API | Dùng `api` nếu consumer cần dependency đó để compile |
-| Dùng `api` cho mọi dependency | Compile API của consumer bị mở rộng không cần thiết | Giữ dependency nội bộ ở `implementation` |
-| Khai báo annotation processor bằng compileOnly | Processor không được compiler thực thi đúng cách | Dùng `annotationProcessor` hoặc configuration tương ứng |
-| Đưa thư viện test vào `implementation` | Dependency test có thể đi vào runtime sản phẩm | Dùng `testImplementation` |
-| Đưa dependency vào configuration resolvable tùy tiện | Cấu trúc dependency không theo vai trò plugin mong đợi | Khai báo vào configuration dành cho dependency |
-| Dùng file dependency cho thư viện có nhiều transitive dependencies | Thiếu metadata và dependency bắc cầu | Ưu tiên module repository hoặc project dependency |
-| Cho rằng version catalog quyết định scope | Dependency vẫn có thể vào sai classpath | Chọn configuration trong khối dependencies |
+| Using `compileOnly` for a library needed at runtime | Missing class when running | Switch to `implementation` or ensure the runtime environment provides it |
+| Using `runtimeOnly` for classes imported directly | Compiler cannot find class | Use `implementation` or `api` depending on role |
+| Using `implementation` for types appearing in a library's public API | Consumers may fail to compile when using the API | Use `api` if consumers need that dependency to compile |
+| Using `api` for every dependency | Consumer's compile API expands unnecessarily | Keep internal dependencies in `implementation` |
+| Declaring an annotation processor with compileOnly | Processor is not executed properly by the compiler | Use `annotationProcessor` or the corresponding configuration |
+| Putting test libraries into `implementation` | Test dependencies may leak into production runtime | Use `testImplementation` |
+| Adding dependencies directly to resolvable configurations arbitrarily | Dependency structure does not match plugin role expectations | Declare in configurations intended for dependencies |
+| Using file dependencies for libraries with many transitive dependencies | Missing metadata and transitive dependencies | Prefer repository modules or project dependencies |
+| Assuming version catalogs determine scope | Dependencies can still end up on the wrong classpath | Choose the configuration in the dependencies block |
 
-## 19. Quy trình chọn configuration theo nhu cầu
+## 19. Workflow for Choosing a Configuration by Need
 
-Khi thêm một dependency mới, có thể đi theo quy trình:
+When adding a new dependency, you can follow this workflow:
 
-1. **Xác định source set**: mã nguồn chính, test hay source set riêng?
-2. **Xác định compile/runtime**: code có import class trực tiếp không? Runtime có cần thư viện đó không?
-3. **Xác định API visibility**: nếu là library, consumer có cần dependency trên compile classpath để dùng public API không?
-4. **Xác định ai cung cấp runtime**: project đóng gói thư viện hay container/môi trường triển khai cung cấp?
-5. **Xác định loại công cụ**: đây là thư viện runtime, annotation processor hay công cụ chỉ phục vụ build?
-6. **Chọn configuration**: implementation, api, compileOnly, runtimeOnly hoặc cấu hình test/processor tương ứng.
-7. **Resolve và kiểm tra**: xem compileClasspath, runtimeClasspath hoặc testRuntimeClasspath để xác nhận kết quả.
+1. **Identify the source set**: main source code, tests, or a custom source set?
+2. **Identify compile/runtime**: does the code import classes directly? Does runtime need that library?
+3. **Identify API visibility**: if it is a library, do consumers need the dependency on their compile classpath to use the public API?
+4. **Identify who provides runtime**: does the project package the library or does the container/deployment environment provide it?
+5. **Identify the tool type**: is this a runtime library, an annotation processor, or a build-only tool?
+6. **Choose the configuration**: implementation, api, compileOnly, runtimeOnly, or the corresponding test/processor configuration.
+7. **Resolve and verify**: inspect compileClasspath, runtimeClasspath, or testRuntimeClasspath to confirm the result.
 
-Có thể dùng bảng quyết định ngắn:
+You can use a short decision table:
 
-| Câu hỏi | Nếu có | Nếu không |
+| Question | If yes | If no |
 |---|---|---|
-| Mã nguồn chính import hoặc cần dependency để compile? | Xem `implementation`, `api` hoặc `compileOnly` | Xem `runtimeOnly` nếu chỉ cần lúc chạy |
-| Dependency cần trong runtime của ứng dụng? | Chọn configuration có runtime participation | `compileOnly` nếu chỉ compile |
-| Dependency xuất hiện trong public API của library? | `api` | `implementation` nếu dùng nội bộ |
-| Dependency chỉ dùng cho test? | `testImplementation` / `testCompileOnly` / `testRuntimeOnly` | Configuration của source set chính |
-| Đây là annotation processor? | `annotationProcessor` hoặc `testAnnotationProcessor` | Configuration theo cách code sử dụng |
+| Does main source code import or need the dependency to compile? | Consider `implementation`, `api`, or `compileOnly` | Consider `runtimeOnly` if needed only at runtime |
+| Is the dependency needed in the application runtime? | Choose a configuration with runtime participation | `compileOnly` if compile-only |
+| Does the dependency appear in the library's public API? | `api` | `implementation` if used internally |
+| Is the dependency used only for tests? | `testImplementation` / `testCompileOnly` / `testRuntimeOnly` | Main source set configuration |
+| Is this an annotation processor? | `annotationProcessor` or `testAnnotationProcessor` | Configuration matching how code uses it |
 
-Một configuration đúng phải mô tả đúng nhu cầu thực tế của dependency, không chỉ làm cho build hiện tại hết lỗi. Khi chọn đúng, compile classpath của project có đủ kiểu cần thiết, runtime có đúng thư viện cần thiết, consumer chỉ nhìn thấy API dependencies cần công khai, và các thư viện phục vụ test/build không bị đưa nhầm vào sản phẩm.
+A proper configuration must describe the actual need of the dependency, not merely make the current build stop failing. When chosen properly, the project's compile classpath has the necessary types, runtime has the exact libraries required, consumers see only the API dependencies meant to be exposed, and test/build libraries do not accidentally end up in the final product.

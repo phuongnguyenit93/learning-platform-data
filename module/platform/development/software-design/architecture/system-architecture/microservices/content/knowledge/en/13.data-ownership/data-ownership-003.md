@@ -1,138 +1,138 @@
-# Cấm truy cập trực tiếp bảng của dịch vụ khác bằng ràng buộc thiết kế
+# Prohibiting Direct Access to Another Service's Tables Through Design Constraints
 
-## 1. Bối cảnh: quyền sở hữu dữ liệu trong Microservices
+## 1. Context: data ownership in Microservices
 
-Khi chia một hệ thống thành microservices, điều quan trọng không chỉ là tách code thành các repository hoặc triển khai thành nhiều container. **Mỗi dịch vụ cần có quyền sở hữu rõ đối với dữ liệu mà nó chịu trách nhiệm**, bao gồm quy tắc tạo, sửa, xóa, kiểm tra bất biến và công bố dữ liệu cho bên khác sử dụng.
+When splitting a system into microservices, what matters is not merely separating code into repositories or deploying multiple containers. **Each service must have clear ownership over the data it is responsible for**, including rules for creation, modification, deletion, invariant validation, and publishing data for others to consume.
 
-Ví dụ trong hệ thống bán hàng:
+For example, in an e-commerce system:
 
-- **Catalog** sở hữu sản phẩm, danh mục, mô tả và các thuộc tính chuẩn.
-- **Inventory** sở hữu tồn kho khả dụng, lượng đặt giữ (reservation) và quy tắc trừ/hoàn tồn.
-- **Order** sở hữu đơn hàng, dòng đơn, lịch sử trạng thái và snapshot lúc đặt hàng.
-- **Payment** sở hữu payment attempt, trạng thái authorization/refund và dấu vết giao dịch.
-- **Customer** sở hữu hồ sơ và những thông tin khách hàng nằm trong phạm vi của nó.
+- **Catalog** owns products, categories, descriptions, and canonical attributes.
+- **Inventory** owns available stock, reservations, and stock deduction/restoration rules.
+- **Order** owns orders, order lines, status history, and snapshots at order placement.
+- **Payment** owns payment attempts, authorization/refund statuses, and transaction trails.
+- **Customer** owns profiles and customer information within its scope.
 
-Nếu Order có thể dùng SQL trực tiếp để ```UPDATE inventory.stock```, hoặc Payment tự ```SELECT orders.order_line``` để xây dựng quy tắc, ranh giới microservice đã bị xuyên thủng dù ứng dụng vẫn giao tiếp bằng HTTP ở những luồng khác.
+If Order can run direct SQL to ```UPDATE inventory.stock```, or Payment runs ```SELECT orders.order_line``` on its own to enforce business rules, microservice boundaries have been breached even if the applications use HTTP in other flows.
 
-**Nguyên tắc thiết kế:**
+**Design principle:**
 
-> Một dịch vụ chỉ được đọc/ghi dữ liệu thuộc quyền sở hữu của mình qua lớp truy cập dữ liệu do chính nó kiểm soát. Dịch vụ khác muốn dùng hoặc thay đổi dữ liệu phải đi qua **hợp đồng công khai của chủ sở hữu**: command/query API, domain event, dữ liệu được xuất bản có quản trị hoặc một giao diện tích hợp được xác định rõ.
+> A service may only read/write data it owns through a data access layer under its own control. Other services wanting to consume or modify that data must go through **the owner's public contract**: command/query APIs, domain events, governed published datasets, or a well-defined integration interface.
 
-Đây không chỉ là “quy ước không nên làm”. Với hệ thống thật, cần biến nó thành **ràng buộc có thể kiểm chứng** ở thiết kế, mã nguồn, quyền truy cập database, hạ tầng, CI/CD và vận hành.
+This is not merely a "convention not to do it." In real systems, it must become **verifiable constraints** across design, source code, database permissions, infrastructure, CI/CD, and operations.
 
-### Mục tiêu của bài học
+### Lesson objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao cross-service table access tạo **data coupling**, phá độc lập triển khai và có thể làm sai invariant.
-2. Phân biệt **đọc dữ liệu được công bố hợp lệ** với việc tự query bảng nội bộ dịch vụ khác.
-3. Xây dựng mô hình ownership, contracts và data-access matrix rõ ràng.
-4. Áp dụng database-per-service hoặc schema-per-service cùng principal/role tách biệt.
-5. Thiết kế quyền SQL tối thiểu để service không đọc/ghi trực tiếp bảng của service khác.
-6. Thêm kiểm soát code, kiến trúc, review, static checks và integration tests vào CI/CD.
-7. Chuyển một hệ thống còn dùng shared database và cross-service join sang giao tiếp qua API, event hoặc read projection.
-8. Thiết kế ngoại lệ analytics, CDC, data migration và break-glass mà không xóa bỏ ranh giới nghiệp vụ.
+1. Explain why cross-service table access creates **data coupling**, breaks deployment independence, and can violate invariants.
+2. Distinguish **valid consumption of published data** from querying another service's internal tables directly.
+3. Build clear ownership models, contracts, and data-access matrices.
+4. Apply database-per-service or schema-per-service with isolated principals/roles.
+5. Design least-privilege SQL permissions so services cannot directly read/write another service's tables.
+6. Add code, architecture, review, static checks, and integration tests to CI/CD.
+7. Migrate a system using a shared database and cross-service joins to APIs, events, or read projections.
+8. Design exceptions for analytics, CDC, data migrations, and break-glass access without erasing domain boundaries.
 
-## 2. Tại sao truy cập trực tiếp bảng khác dịch vụ nguy hiểm?
+## 2. Why is directly accessing another service's tables dangerous?
 
-### 2.1. Phá quyền sở hữu bất biến nghiệp vụ
+### 2.1. Breaking ownership of business invariants
 
-Giả sử Inventory có quy tắc **không được giữ hàng vượt lượng có thể bán**. Một thao tác ReserveStock chính thức cần:
+Suppose Inventory enforces the rule **do not reserve more stock than is sellable**. An official `ReserveStock` operation must:
 
-1. Kiểm tra reservationId để chống yêu cầu trùng.
-2. Kiểm tra lượng tồn khả dụng trong transaction phù hợp.
-3. Tạo reservation và thay đổi số lượng bằng cơ chế concurrency an toàn.
-4. Ghi outbox event nếu cần downstream nhận thông báo.
-5. Commit hoặc rollback toàn bộ thay đổi.
+1. Check `reservationId` to guard against duplicate requests.
+2. Verify available stock inside an appropriate transaction.
+3. Create the reservation and update quantities using safe concurrency control.
+4. Record an outbox event if downstream notification is needed.
+5. Commit or roll back all changes atomically.
 
-Nếu Order bỏ qua Inventory API và chạy:
+If Order bypasses the Inventory API and executes:
 
 ```sql
--- Anti-pattern: Order tự sửa bảng do Inventory sở hữu.
+-- Anti-pattern: Order mutates a table owned by Inventory directly.
 UPDATE inventory.stock
 SET available = available - 2
 WHERE sku = 'SKU-42';
 ```
 
-thì transaction có thể không tạo reservation, không ghi audit, không phát StockReserved và không bảo vệ điều kiện available >= 2. Một đường truy cập tắt đã phá invariant, ngay cả khi API chính thức được thiết kế đúng.
+then the transaction may skip creating a reservation, skip writing audit trails, skip emitting `StockReserved`, and fail to protect `available >= 2`. One shortcut breaks the invariant even when the official API is designed properly.
 
-**Mọi đường ghi có ý nghĩa nghiệp vụ phải đi qua chủ thể có quyền bảo vệ invariant**. Một service khác không được trở thành người cùng sở hữu chỉ vì nó có account database đủ quyền.
+**Every write with business meaning must pass through the principal authorized to protect invariants.** Another service must not become a co-owner simply because its database account has broad privileges.
 
-### 2.2. Coupling theo schema
+### 2.2. Schema coupling
 
-Ví dụ Order đọc ```inventory.stock.available``` và dựa vào tên cột hoặc cách Inventory chuẩn hóa dữ liệu. Khi Inventory đổi schema:
+Suppose Order reads ```inventory.stock.available``` and depends on column names or Inventory's normalization layout. When Inventory changes its schema:
 
-- Rename ```available``` thành dữ liệu dẫn xuất từ balances + reservations.
-- Tách một bảng thành nhiều bảng.
-- Thay đổi biểu diễn tiền tệ, status, thời điểm hiệu lực.
-- Thêm quy tắc reservation theo warehouse/lot.
+- Renaming ```available``` into a value derived from balances + reservations.
+- Splitting one table into several tables.
+- Changing representations for currency, status, or effective timestamps.
+- Adding reservation rules per warehouse/lot.
 
-Order có thể hỏng mà không hề có thay đổi hợp đồng API. Inventory buộc phải trì hoãn migration hoặc triển khai đồng bộ với Order. **Database schema nội bộ đã vô tình trở thành public API không có versioning.**
+Order can break without any API contract change. Inventory is forced to delay migrations or deploy in lockstep with Order. **An internal database schema has inadvertently become an unversioned public API.**
 
-### 2.3. Coupling theo transaction và thời điểm đọc
+### 2.3. Transaction and read-timing coupling
 
-Một JOIN SQL xuyên schema trong cùng database có thể trông thuận tiện. Nhưng khi dịch vụ tách sang database độc lập, JOIN ấy không còn chạy được. Nếu hai service tự sửa bảng của nhau trong cùng transaction, việc tách database sẽ đẩy business invariant sang giao dịch phân tán khó quản lý.
+A cross-schema SQL `JOIN` within the same database may look convenient. Yet when services move to independent databases, that `JOIN` stops working. If two services mutate each other's tables in one transaction, separating databases pushes business invariants into unmanageable distributed transactions.
 
-Đồng thời, việc đọc bảng trực tiếp không bảo đảm có đủ **ngữ nghĩa nghiệp vụ**. Ví dụ cột ```status='PENDING'``` ở Payment có thể có nghĩa “đang đối soát với gateway”, không phải “thất bại”. Đọc dữ liệu thô rồi tự suy diễn dễ tạo quyết định sai.
+Moreover, reading tables directly does not guarantee full **business semantics**. For instance, ```status='PENDING'``` in Payment might mean "reconciling with gateway," not "failed." Reading raw data and inferring meaning easily leads to wrong decisions.
 
-### 2.4. Rủi ro bảo mật và vận hành
+### 2.4. Security and operational risks
 
-Tài khoản có quyền quá rộng làm tăng blast radius khi một service có lỗ hổng hoặc bị đánh cắp credential:
+Over-privileged accounts expand the blast radius if a service suffers a vulnerability or credential leak:
 
-- Một bug trong Order có thể xóa dữ liệu Customer.
-- SQL injection ở một service có thể đọc các bảng nhạy cảm ngoài miền.
-- Database migration do service A chạy có thể chặn hoặc phá schema của B.
-- Việc audit không còn phân biệt ai có thẩm quyền đã thay đổi dữ liệu.
-- Các nhóm có thể vô tình phụ thuộc vào read/write path không được owner giám sát.
+- A bug in Order could delete Customer data.
+- SQL injection in one service could read sensitive tables outside its domain.
+- A database migration run by service A could lock or break B's schema.
+- Audits can no longer distinguish which authorized actor mutated data.
+- Teams can accidentally depend on read/write paths unmonitored by the owner.
 
-**Least privilege và service-owned credentials** là biện pháp kỹ thuật phòng ngừa hậu quả, không chỉ là bài học tổ chức code.
+**Least privilege and service-owned credentials** are technical safeguards against real damage, not merely code organization advice.
 
-## 3. Định nghĩa ranh giới đúng: dữ liệu do ai sở hữu?
+## 3. Defining proper boundaries: who owns the data?
 
-### 3.1. Ownership theo ngữ nghĩa, không theo tên bảng
+### 3.1. Ownership by semantics, not by table name
 
-Một dịch vụ có thể sở hữu **bản sao dữ liệu có ngữ nghĩa khác** so với nguồn gốc.
+A service can own **a copy of data with different semantics** from the original source.
 
-Ví dụ:
+Examples:
 
-- Customer sở hữu địa chỉ mặc định hiện tại.
-- Order sở hữu **deliveryAddressSnapshot** đã được xác nhận cho từng đơn.
-- Catalog sở hữu tên sản phẩm hiện tại.
-- Order sở hữu **productNameAtPurchase** để hiển thị hóa đơn lịch sử.
-- Payment sở hữu trạng thái authorization của gateway.
-- Order sở hữu trạng thái đơn hàng suy ra từ kết quả thanh toán.
+- Customer owns the current default address.
+- Order owns the **deliveryAddressSnapshot** confirmed for each order.
+- Catalog owns the current product name.
+- Order owns **productNameAtPurchase** for displaying historical invoices.
+- Payment owns the gateway authorization status.
+- Order owns the order status derived from payment outcomes.
 
-Những giá trị trông giống nhau không nhất thiết là một bản ghi dùng chung. Quyết định owner cần dựa trên **ai có quyền ra quyết định, cập nhật và bảo vệ invariant của dữ liệu**.
+Values that look alike are not necessarily a shared record. Determining the owner rests on **who has authority to decide, update, and protect the data's invariants**.
 
-### 3.2. Bảng ownership mẫu
+### 3.2. Sample ownership table
 
-| Miền dữ liệu | Service sở hữu | Ai được ghi? | Bên khác sử dụng bằng cách nào? |
+| Data domain | Owner service | Who may write? | How do others use it? |
 | --- | --- | --- | --- |
-| Product, category | Catalog | Catalog | Catalog API; ProductChanged event; search projection |
-| Stock balance, reservation | Inventory | Inventory | Reserve/Release command; Availability query/event |
-| Order, order lines | Order | Order | Order API; OrderPlaced/Confirmed events |
-| Payment attempt, refund | Payment | Payment | Payment API; PaymentAuthorized/Declined events |
-| Customer profile | Customer | Customer | Customer API; bản sao tối thiểu có kiểm soát |
-| Analytics aggregates | Reporting | Reporting pipeline | Read model, event projection hoặc governed dataset |
+| Product, category | Catalog | Catalog | Catalog API; `ProductChanged` event; search projection |
+| Stock balance, reservation | Inventory | Inventory | Reserve/Release commands; Availability query/events |
+| Order, order lines | Order | Order | Order API; `OrderPlaced`/`Confirmed` events |
+| Payment attempt, refund | Payment | Payment | Payment API; `PaymentAuthorized`/`Declined` events |
+| Customer profile | Customer | Customer | Customer API; controlled minimal copies |
+| Analytics aggregates | Reporting | Reporting pipeline | Read models, event projections, or governed datasets |
 
-Tại ranh giới dịch vụ, **chủ dữ liệu định nghĩa quyền đọc được công bố và hành vi ghi hợp lệ**. Consumer không được tự quyết định rằng đọc bảng gốc chỉ vì API chưa có endpoint cần dùng.
+At service boundaries, **the data owner defines publishable reads and valid write behaviors**. Consumers must not unilaterally read source tables simply because the API lacks a needed endpoint yet.
 
-### 3.3. Phân biệt ownership với vị trí vật lý
+### 3.3. Distinguishing ownership from physical placement
 
-Có nhiều mô hình triển khai:
+Several deployment models exist:
 
-1. **Database-per-service:** mỗi service có database/cluster hoặc logical database riêng, credential riêng.
-2. **Schema-per-service trên một DB server:** từng service có schema và role riêng; được cấp quyền chỉ trên schema của mình.
-3. **Shared database không có ranh giới quyền:** nhiều service cùng dùng credential có quyền trên nhiều bảng; đây là tình trạng cần xử lý.
-4. **Event-driven read models:** service lưu bản sao được nhận từ hợp đồng event, nhưng không có quyền ghi vào nguồn authoritative của service khác.
+1. **Database-per-service:** each service has a dedicated database/cluster or logical database and dedicated credentials.
+2. **Schema-per-service on one DB server:** each service has its own schema and role, granted privileges solely within its own schema.
+3. **Shared database without privilege boundaries:** multiple services share credentials holding privileges across tables; this state requires remediation.
+4. **Event-driven read models:** services store copies received from event contracts, without write access to another service's authoritative source.
 
-Mô hình 1 thường tạo biên bảo vệ rõ hơn, nhưng **không bắt buộc mỗi service phải có một máy chủ database riêng**. Với mô hình 2, tách schema và quyền bằng role có thể cung cấp hàng rào tốt cho giai đoạn chuyển đổi. Nếu tất cả service dùng một tài khoản superuser hoặc một role chung, chia schema chỉ là tổ chức tên, chưa phải biện pháp enforcement.
+Model 1 usually yields clearer protective walls, yet **a separate database server per service is not mandatory**. With model 2, separating schemas and roles provides solid guardrails for transition stages. If every service uses one superuser account or shared role, splitting schemas is merely naming organization, not enforcement.
 
-## 4. Thiết kế hợp đồng công khai thay cho bảng dùng chung
+## 4. Designing public contracts instead of shared tables
 
-### 4.1. Command API cho thao tác ghi
+### 4.1. Command APIs for write operations
 
-Nếu Order cần giữ hàng, nó gửi **lệnh nghiệp vụ** tới Inventory, không ```UPDATE``` trực tiếp vào stock table.
+If Order needs to hold stock, it sends a **business command** to Inventory rather than running `UPDATE` directly on stock tables.
 
 ```http
 POST /reservations
@@ -147,25 +147,25 @@ Content-Type: application/json
 }
 ```
 
-Inventory thực hiện invariant, transaction và ghi nhận reservation. Response mang ý nghĩa nghiệp vụ như RESERVED, OUT_OF_STOCK, ALREADY_RESERVED hoặc PROCESSING, tùy hợp đồng.
+Inventory enforces invariants, runs its transaction, and records the reservation. The response carries business meanings like `RESERVED`, `OUT_OF_STOCK`, `ALREADY_RESERVED`, or `PROCESSING`, per contract.
 
-Command API giúp:
+Command APIs help:
 
-- Ẩn cấu trúc bảng, chỉ công bố năng lực hợp lệ.
-- Chủ dịch vụ kiểm soát authorization và validation.
-- Cùng một cơ chế bảo vệ invariant cho REST, message consumer và batch.
-- Có thể thay storage schema mà giữ contract ổn định.
-- Truy vết requestId, business operation và version.
+- Hide table structures, exposing only valid capabilities.
+- Let the owner service enforce authorization and validation.
+- Apply one invariant-protection mechanism across REST, message consumers, and batches.
+- Allow internal storage schemas to change while keeping contracts stable.
+- Trace `requestId`, business operation, and version.
 
-### 4.2. Query API khi cần dữ liệu mới và authoritative
+### 4.2. Query APIs when fresh, authoritative data is required
 
-Nếu Order cần kiểm tra trạng thái reservation hiện tại để trả lời người dùng, Inventory có thể cung cấp:
+If Order needs to check current reservation status to answer a user, Inventory can provide:
 
 ```http
 GET /reservations/R-123
 ```
 
-Response nên mô tả **ngữ nghĩa được hỗ trợ** thay vì lộ bản ghi thô từ DB. Ví dụ:
+The response should express **supported semantics** rather than exposing raw DB rows. For example:
 
 ```json
 {
@@ -176,11 +176,11 @@ Response nên mô tả **ngữ nghĩa được hỗ trợ** thay vì lộ bản 
 }
 ```
 
-Khi dữ liệu phải mới tại thời điểm quyết định, query API hoặc một command có kiểm tra trong owner có thể phù hợp hơn read projection cũ. Tuy nhiên, **đọc trạng thái rồi ghi quyết định ở service khác** có thể tạo TOCTOU race; invariant cuối cần được kiểm tra tại owner khi commit.
+When data must be fresh at decision time, a query API or a command checked inside the owner is more appropriate than a stale read projection. However, **reading state in one call and writing decisions in another service** can create a TOCTOU race; final invariants must be checked at the owner upon commit.
 
-### 4.3. Domain event khi cần phản ứng bất đồng bộ
+### 4.3. Domain events for asynchronous reactions
 
-Ví dụ Inventory publish ```StockReserved``` sau khi local transaction đã commit; Order consume để cập nhật workflow.
+For example, Inventory publishes ```StockReserved``` after its local transaction commits; Order consumes it to advance the workflow.
 
 ```json
 {
@@ -195,34 +195,34 @@ Ví dụ Inventory publish ```StockReserved``` sau khi local transaction đã co
 }
 ```
 
-Consumer cần idempotency và handling cho event trùng/sai thứ tự. Event nên biểu đạt điều **đã xảy ra**, không công bố toàn bộ row schema như một thứ hợp đồng bất biến.
+Consumers need idempotency and handling for duplicate or out-of-order events. Events should state what **has occurred**, rather than publishing entire row schemas as immutable contracts.
 
-### 4.4. Read projection và snapshot
+### 4.4. Read projections and snapshots
 
-Khi một màn hình phải hiển thị Orders, Product và Shipment cùng lúc, gọi ba dịch vụ đồng bộ cho mọi hàng có thể làm tăng latency. Có thể:
+When a screen displays Orders, Products, and Shipments together, synchronously calling three services for every row raises latency. You can:
 
-- Dùng API composition/BFF để lấy dữ liệu từ các owner.
-- Lưu **snapshot tại thời điểm nghiệp vụ** (ví dụ tên sản phẩm lúc mua) do Order sở hữu.
-- Tạo **read projection** chuyên phục vụ query, nhận dữ liệu từ event công khai.
-- Tạo search index hoặc analytics store đã được cấp quyền dữ liệu và quản trị riêng.
+- Use API composition/BFF to fetch from owners.
+- Store **point-in-time snapshots** (e.g., product name at purchase) owned by Order.
+- Build a dedicated **read projection** for queries fed by public events.
+- Create a search index or analytics store with dedicated data permissions and governance.
 
-Projection là dữ liệu **dẫn xuất**, không được âm thầm trở thành nguồn ghi mới cho owner. Cần biết độ trễ cập nhật, cơ chế replay/backfill và khả năng hiển thị dữ liệu cũ.
+Projections are **derived data** and must never silently become a new write source for the owner. Track update lag, replay/backfill mechanisms, and stale-data visibility.
 
-## 5. Sơ đồ đúng và sai
+## 5. Right and wrong diagrams
 
-### 5.1. Anti-pattern: đọc/ghi qua bảng của nhau
+### 5.1. Anti-pattern: reading/writing across each other's tables
 
 ```mermaid
 flowchart LR
     O["Order Service"] --> ODB[("orders schema")]
     I["Inventory Service"] --> IDB[("inventory schema")]
-    O -. "SELECT / UPDATE trực tiếp" .-> IDB
-    I -. "JOIN / UPDATE trực tiếp" .-> ODB
+    O -. "Direct SELECT / UPDATE" .-> IDB
+    I -. "Direct JOIN / UPDATE" .-> ODB
 ```
 
-Dù các service triển khai độc lập, chúng có **data coupling xuyên ranh giới**. Một thay đổi DB nội bộ có thể phá phần còn lại.
+Even when services deploy independently, they have **cross-boundary data coupling**. One internal DB change can break the rest.
 
-### 5.2. Ranh giới dữ liệu rõ ràng
+### 5.2. Clear data boundaries
 
 ```mermaid
 flowchart LR
@@ -234,35 +234,35 @@ flowchart LR
     Q["Reporting / Query API"] --> P
 ```
 
-Ở sơ đồ thứ hai:
+In the second diagram:
 
-- Order chỉ có database credential cho dữ liệu Order.
-- Inventory chỉ có credential cho dữ liệu Inventory.
-- Order muốn thay đổi reservation phải dùng Inventory contract.
-- Reporting không đọc trực tiếp bảng live Inventory, mà dùng projection hoặc dataset được xuất bản có kiểm soát.
+- Order holds database credentials only for Order data.
+- Inventory holds credentials only for Inventory data.
+- Order must use the Inventory contract to modify reservations.
+- Reporting does not read live Inventory tables directly, using projections or controlled published datasets instead.
 
-Lưu ý: sơ đồ đúng chưa đủ nếu credential Order vẫn được cấp quyền UPDATE bảng Inventory. **Ranh giới phải được kiểm chứng bằng quyền thực tế**.
+Note: a clean diagram is insufficient if Order's credential still holds `UPDATE` privileges on Inventory tables. **Boundaries must be verified with real permissions.**
 
-## 6. Defense in depth: nhiều lớp ràng buộc
+## 6. Defense in depth: multiple layers of constraints
 
-Không một cơ chế đơn lẻ đủ bảo vệ mọi tình huống. Thiết kế nên có các lớp sau:
+No single mechanism protects every situation. Design should include these layers:
 
-| Lớp | Ràng buộc | Điều nó ngăn chặn |
+| Layer | Constraint | What it prevents |
 | --- | --- | --- |
-| Domain design | Owner, aggregate, invariant, contract được ghi rõ | Nhầm trách nhiệm dữ liệu và đường ghi |
-| Code architecture | Package/module dependency rules, repository/adapter riêng | Code dùng API nội bộ hoặc DAO sai ranh giới |
-| Database permissions | Per-service roles, least privilege, schema grants | Cross-service SELECT/INSERT/UPDATE/DELETE trực tiếp |
-| Network/IAM | Segmentation, identity và secret isolation | Service kết nối tới DB không thuộc quyền |
-| Contracts | REST/gRPC/event schemas với versioning | Consumer bám vào layout bảng nội bộ |
-| CI/CD | Static checks, tests quyền, migration gates | Vi phạm mới lọt vào bản build/release |
-| Observability | Audit truy cập, denied queries, dependency map | Vi phạm chưa được phát hiện và điều tra |
-| Governance | Ownership registry, ADR, ngoại lệ có hạn | “Đường tắt tạm thời” biến thành coupling vĩnh viễn |
+| Domain design | Documented owners, aggregates, invariants, contracts | Confused data responsibilities and write paths |
+| Code architecture | Package/module dependency rules, separate repositories/adapters | Code calling internal APIs or crossing DAO boundaries |
+| Database permissions | Per-service roles, least privilege, schema grants | Direct cross-service `SELECT`/`INSERT`/`UPDATE`/`DELETE` |
+| Network/IAM | Segmentation, identity, and secret isolation | Services connecting to unowned DBs |
+| Contracts | Versioned REST/gRPC/event schemas | Consumers binding to internal table layouts |
+| CI/CD | Static checks, privilege tests, migration gates | New violations slipping into builds/releases |
+| Observability | Access audits, denied queries, dependency maps | Undetected violations and blind investigations |
+| Governance | Ownership registry, ADRs, time-bound exceptions | "Temporary shortcuts" hardening into permanent coupling |
 
-**Database permissions** là hàng rào mạnh đối với truy cập SQL trực tiếp; **architectural tests** là cảnh báo sớm ở build time; **contract design** cung cấp đường hợp pháp để đáp ứng nhu cầu nghiệp vụ.
+**Database permissions** form a strong barrier against direct SQL access; **architectural tests** give early warnings at build time; **contract design** provides legitimate paths to meet business needs.
 
-## 7. Database-per-service: ranh giới vật lý rõ
+## 7. Database-per-service: clear physical boundaries
 
-Một kiến trúc dữ liệu tách biệt:
+An isolated data architecture:
 
 ```mermaid
 flowchart TB
@@ -273,50 +273,50 @@ flowchart TB
     O -. "No DB access" .-> IDB
 ```
 
-Ưu điểm:
+Advantages:
 
-- Mỗi service có endpoint và principal database riêng.
-- Migration của Inventory không cần chỉnh quyền trên bảng Order.
-- Có thể chọn storage phù hợp từng miền khi thực sự cần.
-- Backup, restore, scale và cấu hình isolation theo dịch vụ rõ ràng hơn.
-- Credential của một service không mặc nhiên đọc/ghi dữ liệu khác.
+- Each service has its own database endpoint and principal.
+- Inventory migrations do not touch permissions on Order tables.
+- Storage engines can be tailored per domain when genuinely needed.
+- Backup, restore, scaling, and isolation settings become clearer per service.
+- One service's credentials do not implicitly read/write another's data.
 
-Đánh đổi:
+Trade-offs:
 
-- Nhiều database/cluster làm tăng chi phí vận hành, backup, migration, monitoring và secrets.
-- JOIN xuyên miền không còn chạy trực tiếp.
-- Giao dịch xuyên database phải được thiết kế lại bằng quy trình nghiệp vụ, không thể chỉ dùng một local ACID transaction.
-- Reporting cần đường dữ liệu dẫn xuất hoặc data platform.
+- More databases/clusters raise operational, backup, migration, monitoring, and secrets overhead.
+- Cross-domain `JOIN`s can no longer run directly.
+- Cross-database transactions must be redesigned as business workflows rather than a single local ACID transaction.
+- Reporting requires derived data paths or a data platform.
 
-**Không phải mục tiêu là “mọi service có một server PostgreSQL riêng bằng mọi giá”.** Mục tiêu là ownership, isolation và khả năng thay đổi độc lập; hạ tầng vật lý có thể được dùng chung khi quyền và rủi ro được quản lý.
+**The goal is not "give every service a dedicated PostgreSQL server at all costs."** The goal is ownership, isolation, and independent changeability; physical infrastructure can be shared when permissions and risks are properly managed.
 
-## 8. Schema-per-service: bắt đầu bằng tách schema và role
+## 8. Schema-per-service: starting by separating schemas and roles
 
-Khi nhiều dịch vụ đang dùng một PostgreSQL database, có thể giữ cùng cluster nhưng áp dụng:
+When multiple services share one PostgreSQL database, you can keep the same cluster while enforcing:
 
-- ```orders``` schema cho Order.
-- ```inventory``` schema cho Inventory.
-- Role runtime ```orders_app``` chỉ đọc/ghi bảng Order cần thiết.
-- Role runtime ```inventory_app``` chỉ đọc/ghi bảng Inventory cần thiết.
-- Role migration/DDL **khác** role runtime, được cấp quyền qua pipeline có kiểm soát.
-- Không dùng shared application role có toàn quyền, không cấp SUPERUSER/BYPASSRLS cho runtime.
-- Không tạo ```GRANT SELECT ON ALL TABLES IN SCHEMA public TO PUBLIC``` và không giữ quyền rộng do các bước legacy provisioning.
+- ```orders``` schema for Order.
+- ```inventory``` schema for Inventory.
+- Runtime role ```orders_app``` reading/writing only required Order tables.
+- Runtime role ```inventory_app``` reading/writing only required Inventory tables.
+- Migration/DDL roles **separate** from runtime roles, granted via controlled pipelines.
+- No shared all-powerful application role, and no `SUPERUSER`/`BYPASSRLS` for runtime accounts.
+- Avoid ```GRANT SELECT ON ALL TABLES IN SCHEMA public TO PUBLIC``` and clean up overly broad legacy provisioning grants.
 
-### 8.1. Nguyên tắc cấp quyền
+### 8.1. Privilege principles
 
-Ở PostgreSQL, permission liên quan nhiều mức: quyền CONNECT trên database, USAGE trên schema, quyền trên bảng/sequence/function, membership giữa các roles và các mặc định đang có. Một role có thể nhận quyền **gián tiếp qua membership hoặc PUBLIC**.
+In PostgreSQL, permissions span multiple layers: `CONNECT` on databases, `USAGE` on schemas, table/sequence/function grants, role memberships, and existing defaults. A role can inherit privileges **indirectly via role membership or `PUBLIC`**.
 
-Vì vậy, không thể chỉ nhìn một lệnh REVOKE trực tiếp rồi kết luận đã cô lập. Cần kiểm tra **effective privileges** bằng một phiên đăng nhập thực tế với service role.
+Therefore, do not look at a single direct `REVOKE` command and assume isolation holds. Verify **effective privileges** by opening an actual session with the service role.
 
-### 8.2. Mẫu SQL minh họa cho PostgreSQL
+### 8.2. Illustrative PostgreSQL SQL template
 
-Ví dụ sau nhằm minh họa việc thiết lập **tài khoản ứng dụng riêng và schema isolation** trong database đã có owner/migration role do người quản trị kiểm soát. Thực thi với role quản trị có quyền phù hợp; xác nhận grants/ownership hiện hành trước khi áp dụng trên hệ thống thật.
+The following example illustrates setting up **separate application accounts and schema isolation** inside a database managed by an admin-controlled owner/migration role. Execute with an appropriately privileged admin role; inspect current grants/ownership before applying to real systems.
 
 ```sql
--- Chạy bởi DBA/provisioning automation có đủ đặc quyền.
--- Ví dụ database: commerce.
--- Credential và mật khẩu được quản lý ở secret manager/IAM,
--- KHÔNG nhúng mật khẩu vào source code hay migration.
+-- Run by DBA/provisioning automation with sufficient privileges.
+-- Example database: commerce.
+-- Credentials and passwords are managed in secret manager/IAM;
+-- DO NOT embed passwords in source code or migrations.
 
 CREATE ROLE orders_app LOGIN;
 CREATE ROLE inventory_app LOGIN;
@@ -324,25 +324,25 @@ CREATE ROLE inventory_app LOGIN;
 CREATE SCHEMA IF NOT EXISTS orders;
 CREATE SCHEMA IF NOT EXISTS inventory;
 
--- Chỉ cấp quyền dùng schema cần thiết.
+-- Grant USAGE only on the required schema.
 GRANT USAGE ON SCHEMA orders TO orders_app;
 GRANT USAGE ON SCHEMA inventory TO inventory_app;
 
--- Quyền runtime trên những bảng mà mỗi service sở hữu.
+-- Runtime privileges on tables owned by each service.
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON ALL TABLES IN SCHEMA orders TO orders_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON ALL TABLES IN SCHEMA inventory TO inventory_app;
 
--- Nếu service dùng sequence; chỉ cấp quyền tối thiểu cần thiết.
+-- If services use sequences; grant only minimal necessary privileges.
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA orders
 TO orders_app;
 
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA inventory
 TO inventory_app;
 
--- Ngăn các quyền cấp trực tiếp ngoài ý muốn (chỉ là một phần).
+-- Revoke accidental direct grants (only part of the setup).
 REVOKE ALL ON SCHEMA inventory FROM orders_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA inventory FROM orders_app;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA inventory FROM orders_app;
@@ -352,22 +352,22 @@ REVOKE ALL ON ALL TABLES IN SCHEMA orders FROM inventory_app;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA orders FROM inventory_app;
 ```
 
-**Những điểm cần hiểu trước khi chạy:**
+**Important points before executing:**
 
-1. ```CREATE ROLE ... LOGIN``` chưa cấu hình mật khẩu hoặc cơ chế auth cụ thể; sử dụng credential do hạ tầng quản lý. Vai trò có thể tồn tại sẵn, nên provisioning phải idempotent theo môi trường.
-2. ```GRANT ON ALL TABLES``` áp dụng cho các bảng hiện có tại thời điểm lệnh chạy, không tự động cấp quyền cho mọi bảng tạo trong tương lai.
-3. Nếu ```orders_app``` là owner của bảng, hoặc nhận quyền qua role membership hay PUBLIC, REVOKE một grant trực tiếp có thể **không** loại bỏ effective access.
-4. Cần xác định ai có quyền CREATE trên các schema và dùng role migration riêng. Runtime role thông thường không cần CREATE/ALTER/DROP.
-5. Schema ```public``` và các grants legacy có thể đã cấp quyền cho nhiều role; cần kiểm kê và xử lý trước khi tin tưởng isolation.
-6. Nếu database có các hàm ```SECURITY DEFINER```, views có quyền owner, FDW hoặc các proxy có credential rộng, phải xem chúng như những đường truy cập dữ liệu khác cần kiểm soát.
-7. Không áp dụng lệnh REVOKE vào production khi chưa biết những ứng dụng legacy đang phụ thuộc; có thể làm dừng hệ thống đang hoạt động. Thực hiện theo kế hoạch di trú và kiểm thử quyền.
+1. ```CREATE ROLE ... LOGIN``` does not configure passwords or specific auth mechanisms; use infrastructure-managed credentials. Roles may already exist, so provisioning must be environment-idempotent.
+2. ```GRANT ON ALL TABLES``` applies to existing tables at execution time and does not automatically grant privileges on future tables.
+3. If ```orders_app``` owns a table, or receives privileges via role membership or `PUBLIC`, revoking a direct grant may **not** remove effective access.
+4. Determine who holds `CREATE` rights on schemas and use dedicated migration roles. Normal runtime roles do not need `CREATE`/`ALTER`/`DROP`.
+5. The ```public``` schema and legacy grants may expose objects to many roles; audit and clean them up before trusting isolation.
+6. If the database contains ```SECURITY DEFINER``` functions, views running with owner privileges, FDWs, or proxies with broad credentials, treat them as additional data access paths to control.
+7. Do not run `REVOKE` in production without knowing which legacy apps still depend on those privileges; it could cause outages. Execute alongside a migration plan and privilege testing.
 
-### 8.3. Default privileges dành cho bảng mới
+### 8.3. Default privileges for new tables
 
-Nếu các bảng tương lai được tạo bởi role DDL chuyên trách như ```orders_ddl```, có thể cấu hình quyền mặc định **cho những object do role ấy tạo**:
+If future tables are created by a dedicated DDL role such as ```orders_ddl```, configure default privileges **for objects created by that role**:
 
 ```sql
--- Chạy bởi orders_ddl (hoặc role có quyền quản lý phù hợp).
+-- Run as orders_ddl (or an appropriately privileged management role).
 ALTER DEFAULT PRIVILEGES FOR ROLE orders_ddl
 IN SCHEMA orders
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orders_app;
@@ -377,28 +377,28 @@ IN SCHEMA orders
 GRANT USAGE, SELECT ON SEQUENCES TO orders_app;
 ```
 
-Lưu ý: default privileges là theo **object creator role** và phạm vi đã khai báo; nếu migration tạo bảng bằng role khác, quy tắc này có thể không áp dụng. Phải thiết kế migration pipeline rõ ai là owner và mỗi lần phát hành cần xác nhận hiệu lực.
+Note: default privileges apply per **object creator role** and declared scope; if migrations run under another role, these rules will not trigger. Migration pipelines must clarify object ownership and confirm effective grants on each release.
 
-### 8.4. Kiểm chứng role không thể đọc bảng bên ngoài
+### 8.4. Verifying a role cannot read outside tables
 
-Một bài test chạy bằng connection thực của ```orders_app```:
+A test running on an actual ```orders_app``` connection:
 
 ```sql
--- Kết nối bằng orders_app, không phải DBA/superuser.
+-- Connect as orders_app, NOT DBA/superuser.
 SELECT * FROM orders.order_header LIMIT 1;
 
--- Phải bị từ chối nếu ranh giới được cấu hình đúng:
+-- Must be denied if boundaries are configured properly:
 SELECT * FROM inventory.stock LIMIT 1;
 
--- Phải bị từ chối:
+-- Must be denied:
 UPDATE inventory.stock
 SET available = 0
 WHERE sku = 'SKU-42';
 ```
 
-Đây là ví dụ truy vấn kiểm tra quyền, **không thực thi câu UPDATE phá dữ liệu trên production**. Dùng database thử nghiệm, transaction rollback và fixture thích hợp; test có thể kiểm tra privilege metadata thay vì gửi destructive SQL.
+This is a privilege verification example—**do not run destructive `UPDATE` queries in production**. Use test databases, rolled-back transactions, and proper fixtures; tests can also inspect privilege metadata instead of issuing destructive SQL.
 
-Ngoài kiểm tra runtime, PostgreSQL có thể cung cấp các hàm như:
+Beyond runtime probes, PostgreSQL provides functions such as:
 
 ```sql
 SELECT
@@ -410,38 +410,38 @@ SELECT
     AS can_update_inventory_stock;
 ```
 
-Kết quả mong đợi cho quyền cross-service là false khi bảng tồn tại và chính sách cô lập được áp dụng. Phải xét grants qua membership/PUBLIC, database owner, object owner và các lối đi gián tiếp, không chỉ ba cột kiểm tra trên.
+Expected values for cross-service access are `false` when the table exists and isolation policy applies. Check grants inherited via membership/`PUBLIC`, database owners, object owners, and indirect paths—not just these three columns.
 
-## 9. Không bỏ quên credential và connection pool
+## 9. Do not overlook credentials and connection pools
 
-Cô lập bằng roles sẽ thất bại nếu:
+Role-based isolation fails if:
 
-- Mọi service dùng một tài khoản ```db_admin``` trong biến môi trường.
-- Đội ngũ chia sẻ cùng chuỗi connection vì “tiện cấu hình”.
-- App runtime chạy dưới role migration/DDL.
-- Connection pool/proxy phía trước DB đăng nhập bằng một role toàn quyền thay cho identity riêng.
-- Secret của Inventory nằm trong cấu hình hoặc CI job của Order.
-- Sidecar hoặc scheduled job có credential dùng chung nhưng không được quản trị như một chủ thể truy cập.
+- Every service uses a single ```db_admin``` account in environment variables.
+- Teams share the same connection string for "configuration convenience."
+- App runtime runs under the migration/DDL role.
+- A connection pool/proxy in front of the DB logs in as one all-powerful role instead of per-service identities.
+- Inventory secrets sit inside Order configs or CI jobs.
+- Sidecars or scheduled jobs carry shared credentials unmanaged as distinct access principals.
 
-Thiết kế tốt:
+Good design:
 
-1. Một **runtime principal** riêng cho từng service và môi trường.
-2. Một **migration/DDL principal** riêng có quyền cao hơn, chỉ được pipeline tin cậy sử dụng.
-3. Secret management/IAM và rotation; không commit credential vào Git.
-4. Hạn chế quyền kết nối từ mạng/identity không được phép, tùy kiến trúc DB và hạ tầng.
-5. Audit DB username, client application name và workload identity.
-6. Không dùng service account của production trong local development/test.
-7. Cấu hình connection proxy giữ được ownership hoặc mapping user, tránh gom mọi traffic thành superuser.
+1. A separate **runtime principal** per service and environment.
+2. A separate higher-privilege **migration/DDL principal**, usable only by trusted pipelines.
+3. Secret management/IAM and rotation; never commit credentials to Git.
+4. Restrict network/identity connections where supported by DB architecture and infrastructure.
+5. Audit DB username, client application name, and workload identity.
+6. Never use production service accounts in local development/testing.
+7. Configure connection proxies to preserve identity or user mapping rather than collapsing traffic into superuser.
 
-Nếu bắt buộc dùng một proxy pool, cần xác nhận cách proxy chuyển tiếp hoặc đại diện identity để **database vẫn thực thi đúng quyền**. Quyền ở client không đủ khi proxy thực tế chạy một role toàn quyền.
+If a proxy pool is mandatory, verify how it forwards or impersonates identities so **the database still enforces proper permissions**. Client-side restrictions mean little if the proxy executes everything as superuser.
 
-## 10. Kiểm soát ở lớp mạng và hạ tầng
+## 10. Controls at the network and infrastructure layers
 
 ### 10.1. Separate DB endpoints
 
-Nếu Order và Inventory có database endpoints riêng, dùng firewall/security group hoặc network policy để Order chỉ kết nối được tới Order DB và Inventory chỉ kết nối tới Inventory DB.
+When Order and Inventory have distinct database endpoints, use firewalls/security groups or network policies so Order connects only to Order DB and Inventory only to Inventory DB.
 
-Một mô hình:
+A model:
 
 ```mermaid
 flowchart LR
@@ -451,31 +451,31 @@ flowchart LR
     I -. "Denied by network/IAM" .-> ODB
 ```
 
-Đây là hàng rào bổ sung. **Network segmentation không thay thế database permissions** nếu một endpoint chung phục vụ nhiều schemas/tenants: cho phép Order kết nối tới shared PostgreSQL không có nghĩa Order được quyền đọc tất cả schema trong đó.
+This is a supplementary guardrail. **Network segmentation does not replace database permissions** when a shared endpoint serves multiple schemas/tenants: letting Order reach the shared PostgreSQL port does not mean Order may read every schema inside.
 
 ### 10.2. Kubernetes NetworkPolicy
 
-Trong cluster Kubernetes, chính sách egress của Order có thể chỉ cho phép TCP tới DB endpoint được cấp phép, DNS và những dịch vụ công khai cần gọi. Nhưng:
+In a Kubernetes cluster, Order's egress policy can restrict TCP traffic strictly to allowed DB endpoints, DNS, and required public services. However:
 
-- NetworkPolicy được thực thi theo khả năng CNI/network plugin; phải kiểm chứng implementation.
-- Policy ở Kubernetes không tự đặt quyền SQL.
-- Nếu mọi service dùng cùng database host/port, chặn theo IP/port **không phân biệt được schema**.
-- Việc dùng external managed DB, NAT, service mesh và DNS cần được thiết kế hợp lý.
-- Rule quá rộng như allow egress toàn namespace dễ vô hiệu hóa mục tiêu.
+- `NetworkPolicy` enforcement depends on CNI/network plugin capabilities; verify the implementation.
+- Kubernetes policies do not configure SQL permissions.
+- If every service uses the same database host/port, IP/port blocking **cannot distinguish schemas**.
+- External managed DBs, NAT, service meshes, and DNS require thoughtful design.
+- Overly broad rules such as allowing egress across an entire namespace defeat the goal.
 
-Vì vậy dùng **network policy để hạn chế đường kết nối**, và **role/privileges để hạn chế object bên trong DB**.
+Use **network policies to restrict connectivity paths** and **roles/privileges to restrict objects inside the DB**.
 
-### 10.3. Cloud IAM và identity
+### 10.3. Cloud IAM and identity
 
-Với database hỗ trợ IAM authentication hoặc workload identity, map service identity sang database role được giới hạn. Bảo đảm đường quản trị DB và migration có quyền riêng. Không mặc nhiên dùng một IAM role chung cho tất cả workloads.
+For databases supporting IAM authentication or workload identity, map each service identity to a scoped database role. Ensure DB administration and migration paths have distinct identities. Never default to sharing one IAM role across all workloads.
 
-Cần phân quyền cả control plane: ai có thể thay secret, sửa DB IAM policy, đổi service account hoặc chạy migration. Nếu bất kỳ pipeline nào cũng tự cấp full DB access, ranh giới runtime dễ bị vượt qua.
+Control plane permissions must also be separated: who can rotate secrets, edit DB IAM policies, switch service accounts, or run migrations? If any pipeline can grant itself full DB access, runtime boundaries are easily bypassed.
 
-## 11. Kiểm soát code: repository và adapter chỉ biết dữ liệu của mình
+## 11. Code controls: repositories and adapters know only their own data
 
 ### 11.1. Ports and Adapters / Layered Architecture
 
-Trong Order service, ứng dụng nên có:
+Inside the Order service, structure the codebase like:
 
 ```text
 order-service/
@@ -498,9 +498,9 @@ order-service/
       Wiring.java
 ```
 
-**OrderRepositoryPort** là hợp đồng lưu dữ liệu thuộc Order. **InventoryReservationPort** là cổng gọi năng lực nghiệp vụ công khai của Inventory, không phải interface cho Order truy cập ```inventory.stock```.
+**`OrderRepositoryPort`** is the contract for storing Order-owned data. **`InventoryReservationPort`** is a port calling Inventory's public business capability—not an interface letting Order touch ```inventory.stock```.
 
-Ví dụ port:
+Port example:
 
 ```java
 package com.example.order.application.port.out;
@@ -515,7 +515,7 @@ public interface InventoryReservationPort {
 }
 ```
 
-Adapter HTTP có thể thực hiện:
+An HTTP adapter may implement it:
 
 ```java
 package com.example.order.adapter.out.inventory;
@@ -540,40 +540,40 @@ public final class InventoryHttpAdapter
 }
 ```
 
-```InventoryClient``` là client cho API công khai; implementation cần timeout, idempotency key, error classification và contract tests. Nó **không phải** JDBC client kết nối tới database Inventory.
+```InventoryClient``` is a client for the public API; its implementation requires timeouts, idempotency keys, error classification, and contract tests. It is **not** a JDBC client connecting to the Inventory database.
 
-### 11.2. Tránh shared entity library giữa services
+### 11.2. Avoid shared entity libraries across services
 
-Nếu Order import JPA entity ```InventoryStockEntity``` từ một thư viện chung, entity ấy sẽ kéo theo schema assumptions và có thể khiến các service cùng migration một bảng.
+If Order imports JPA entity ```InventoryStockEntity``` from a shared library, that entity brings schema assumptions along and can force services to coordinate table migrations.
 
-Thay vào đó:
+Instead:
 
-- Dùng API/event DTO có version, được định nghĩa và quản trị như **public contract**.
-- Giữ JPA entity, repository và migration scripts **private** trong service owner.
-- Không tạo shared “common database models” để tất cả service dùng trực tiếp.
-- Chỉ chia sẻ utility thật sự chung và ổn định nếu hữu ích, không nhét domain ownership vào common module.
+- Use versioned API/event DTOs defined and governed as **public contracts**.
+- Keep JPA entities, repositories, and migration scripts **private** inside the owner service.
+- Do not create shared "common database models" used directly by all services.
+- Share only genuinely generic, stable utilities if helpful; never put domain ownership into a common module.
 
-Một hợp đồng công khai có thể là OpenAPI/gRPC proto/event schema. Nó cần semantics và version policy rõ, không chỉ serialize nguyên trạng bảng nội bộ.
+A public contract can be OpenAPI/gRPC proto/event schema. It needs clear semantics and a versioning policy, not raw serialization of internal tables.
 
-### 11.3. Package-private và module boundary
+### 11.3. Package-private and module boundaries
 
-Với Java, visibility (package-private), modules, Maven/Gradle module dependencies và các kiến trúc test có thể hạn chế việc import sai. Chúng giúp phát hiện coupling code ở thời điểm build.
+In Java, visibility (`package-private`), modules, Maven/Gradle dependencies, and architecture tests restrict invalid imports. They catch code coupling at build time.
 
-Nhưng **source code tách package không thể ngăn một đoạn SQL string được thực thi qua credential rộng**. Vì vậy code architecture phải đi kèm quyền database.
+However, **separating source packages cannot stop a raw SQL string from executing over an over-privileged credential**. Code architecture must therefore be paired with database permissions.
 
-## 12. Kiểm soát tự động trong CI/CD
+## 12. Automated checks in CI/CD
 
-### 12.1. Kiểm tra dependency
+### 12.1. Dependency checks
 
-Pipeline có thể cấm:
+Pipelines can forbid:
 
-- Order module phụ thuộc vào package ```com.example.inventory.persistence..```.
-- Import trực tiếp Inventory JPA entities/repositories.
-- Dùng shared schema migration jar không có owner rõ.
-- Viết SQL tham chiếu schema Inventory trong Order source hoặc migration, trừ những chỗ ngoại lệ đã được quản lý.
-- Tạo database connection tới service khác từ runtime configuration.
+- Order modules depending on package ```com.example.inventory.persistence..```.
+- Directly importing Inventory JPA entities/repositories.
+- Using shared schema-migration JARs lacking a single clear owner.
+- Writing SQL referencing the Inventory schema in Order source or migrations, except explicitly governed entries.
+- Opening database connections to another service from runtime configuration.
 
-Ví dụ ArchUnit mang tính minh họa:
+Illustrative ArchUnit example:
 
 ```java
 @AnalyzeClasses(packages = "com.example.order")
@@ -591,54 +591,54 @@ class OrderArchitectureTest {
 }
 ```
 
-Rule này phát hiện **compile-time dependency**, không nhận diện mọi SQL string hoặc reflection. Cần thêm static scan và runtime authorization tests.
+This rule detects **compile-time dependencies**, not all SQL strings or reflection. Add static scanning and runtime authorization tests as well.
 
 ### 12.2. Static SQL checks
 
-Có thể đưa vào CI một kiểm tra tĩnh:
+CI can include static checks:
 
-- Danh sách schema/table được service cho phép dùng.
-- Phân tích SQL migrations, jOOQ generated sources, native queries và repository annotations.
-- Báo lỗi khi service tham chiếu qualified name của schema ngoài quyền.
-- Review có chủ đích khi dùng dynamic SQL, stored procedures, views hoặc FDW.
-- Chỉ cho phép override có lý do và thời hạn.
+- An allowlist of schemas/tables each service may use.
+- Scanning SQL migrations, jOOQ generated sources, native queries, and repository annotations.
+- Failing builds when a service references qualified names of unauthorized schemas.
+- Mandatory deliberate review for dynamic SQL, stored procedures, views, or FDWs.
+- Allowing overrides only with justification and expiration dates.
 
-Không nên chỉ ```grep "inventory."``` rồi tin rằng mọi truy cập đã được bắt. Query có thể dùng unqualified table name, search_path, alias, view, stored procedure, dynamic SQL hoặc metadata. Static checks hữu ích để **cảnh báo sớm**, còn database permissions là hàng rào cuối.
+Do not simply run ```grep "inventory."``` and assume every violation is caught. Queries can use unqualified table names, `search_path`, aliases, views, stored procedures, dynamic SQL, or metadata. Static checks provide **early warning**, while database permissions act as the final barrier.
 
-### 12.3. Integration test bằng service runtime role
+### 12.3. Integration tests using the service runtime role
 
-Tạo database fixture có ít nhất hai schemas và hai roles. Khi chạy integration tests của Order:
+Create a test database fixture with at least two schemas and two roles. When running Order integration tests:
 
-1. Kết nối bằng ```orders_app```, không dùng role DBA.
-2. Kiểm tra các use case Order được cấp quyền đúng trên bảng Order.
-3. Xác minh truy cập trực tiếp bảng Inventory bị từ chối.
-4. Chạy concurrent tests cho các invariant quan trọng.
-5. Kiểm tra role runtime không thể CREATE/ALTER/DROP bảng hoặc schema không thuộc quyền nếu không cần.
-6. Kiểm tra migrations chạy bằng DDL role riêng, không yêu cầu app runtime tự nâng quyền.
-7. Kiểm tra quyền trên bảng/sequence mới sau migration.
+1. Connect as ```orders_app```, not a DBA role.
+2. Verify Order use cases succeed with proper privileges on Order tables.
+3. Verify direct access to Inventory tables is rejected.
+4. Run concurrency tests for critical invariants.
+5. Verify runtime roles cannot `CREATE`/`ALTER`/`DROP` unowned tables or schemas unless needed.
+6. Verify migrations run via a dedicated DDL role without requiring runtime privilege escalation.
+7. Verify privileges on newly created tables/sequences post-migration.
 
-Đây là **negative security tests**: build chỉ đạt khi cả hành vi được phép lẫn hành vi bị cấm đều đúng.
+These are **negative security tests**: the build passes only when permitted behaviors succeed and forbidden behaviors fail.
 
 ### 12.4. Migration gates
 
-Khi một PR thêm bảng, pipeline cần biết:
+When a PR adds a table, the pipeline needs to know:
 
-- Service owner nào sở hữu bảng?
-- Schema nằm ở đâu?
-- Migration chạy bằng role nào?
-- Runtime grants mới có vừa đủ không?
-- Có vô tình thêm foreign key/JOIN cần cross-service transaction?
-- Có public API/event contract nào cần cập nhật không?
-- Có application role khác được cấp quyền trực tiếp ngoài ranh giới không?
+- Which owner service owns the table?
+- Which schema does it live in?
+- Which role executes the migration?
+- Are new runtime grants minimal and sufficient?
+- Does it accidentally add foreign keys/`JOIN`s requiring cross-service transactions?
+- Must any public API/event contract be updated?
+- Is any other application role granted direct cross-boundary access?
 
-Đặt ownership metadata hoặc ADR gần mã nguồn để reviewer có căn cứ. Không để “một lần cấp quyền tạm” tồn tại mãi trong IaC/migration.
+Keep ownership metadata or ADRs close to source code so reviewers have clear grounds. Never let a "one-off temporary grant" linger forever in IaC/migrations.
 
-## 13. Cross-service JOIN: thay bằng gì?
+## 13. Cross-service JOINs: what replaces them?
 
-Giả sử trang Order History hiển thị mã đơn, tên sản phẩm, số lượng và trạng thái giao hàng. Trước đây có truy vấn:
+Suppose an Order History page displays order ID, product name, quantity, and shipment status. Previously a query ran:
 
 ```sql
--- Anti-pattern khi mỗi schema là miền riêng.
+-- Anti-pattern when each schema is a separate domain.
 SELECT o.order_id, p.name, oi.quantity, s.status
 FROM orders.order_header o
 JOIN orders.order_item oi ON oi.order_id = o.order_id
@@ -646,65 +646,65 @@ JOIN catalog.product p ON p.id = oi.product_id
 JOIN fulfillment.shipment s ON s.order_id = o.order_id;
 ```
 
-Truy vấn này làm Order lệ thuộc trực tiếp schema Catalog và Fulfillment. Các lựa chọn thay thế:
+This query couples Order directly to the Catalog and Fulfillment schemas. Alternatives:
 
-### 13.1. Snapshot tại thời điểm phát sinh giao dịch
+### 13.1. Snapshot at transaction creation time
 
-Order giữ ```product_name_at_purchase```, ```unit_price_at_purchase``` và currency trong các dòng đơn. Đây là **dữ liệu thuộc Order** vì hóa đơn lịch sử phải phản ánh giá/tên đã chốt khi mua, không thay đổi theo Catalog hiện tại.
+Order stores ```product_name_at_purchase```, ```unit_price_at_purchase```, and currency on order items. This is **data owned by Order**, because historical invoices must reflect the name/price locked at purchase rather than shifting whenever Catalog changes.
 
-Ưu điểm: không phải gọi Catalog để dựng lịch sử và phản ánh đúng ngữ nghĩa thời điểm mua.
+Advantage: avoids calling Catalog to render history and accurately reflects purchase-time semantics.
 
-Giới hạn: không phù hợp nếu UI muốn hiển thị trạng thái sản phẩm **hiện tại** (ví dụ còn bán không) mà không có nguồn cập nhật khác.
+Limitation: unsuitable if the UI wants **current** product status (e.g., whether it is still for sale) without an update feed.
 
-### 13.2. API composition hoặc BFF
+### 13.2. API composition or BFF
 
-Một query service/BFF gọi Order API, Catalog API và Fulfillment API, ghép DTO phục vụ màn hình. Từng service vẫn có owner.
+A query service/BFF calls Order API, Catalog API, and Fulfillment API, merging DTOs for the screen. Each service retains ownership.
 
-Ưu điểm: dữ liệu có thể gần thời gian thực, không cần sao chép toàn bộ.
+Advantage: data can be near real-time without full replication.
 
-Đánh đổi: fan-out, latency và tính sẵn sàng đầu cuối; nên dùng batch endpoints, caching và timeouts phù hợp. Không biến BFF thành nơi ghi dữ liệu trực tiếp vào các service databases.
+Trade-offs: fan-out, latency, and end-to-end availability; apply batch endpoints, caching, and appropriate timeouts. Do not turn the BFF into a writer mutating service databases directly.
 
 ### 13.3. Materialized read projection
 
-Tạo ```order_history_view``` trong read store riêng, nhận events từ Order, Catalog và Fulfillment qua hợp đồng công khai.
+Create ```order_history_view``` in a separate read store consuming events from Order, Catalog, and Fulfillment via public contracts.
 
-Ưu điểm: truy vấn nhanh, không cần nhiều synchronous hops.
+Advantage: fast queries without multiple synchronous hops.
 
-Đánh đổi: eventual consistency, replay, backfill, schema evolution và vấn đề thứ tự event. Read projection **không sở hữu dữ liệu gốc**, chỉ được cập nhật bằng dữ liệu đã công bố.
+Trade-offs: eventual consistency, replay, backfill, schema evolution, and event-ordering issues. A read projection **does not own source data** and is updated only from published data.
 
 ### 13.4. Governed analytical dataset
 
-Data warehouse hoặc lakehouse có thể thu nhận dữ liệu từ các dịch vụ theo chính sách bảo mật và ownership, phục vụ reporting/BI. Đây là **hệ thống phân tích** với SLA và quyền riêng, không phải cách cho Order đọc trực tiếp schema Inventory trong transaction xử lý đơn.
+A data warehouse or lakehouse can ingest data from services under security and ownership policies for reporting/BI. This is an **analytical system** with separate SLAs and permissions—not a way for Order to read Inventory schemas directly inside order-processing transactions.
 
-Cần phân định operational path và analytical path: báo cáo tổng hợp có thể chấp nhận dữ liệu trễ; quyết định giữ hàng hoặc trả tiền thường cần invariant và độ mới chặt hơn.
+Distinguish operational paths from analytical paths: aggregate reports can tolerate delayed data; stock-hold or payment decisions typically require tighter invariants and freshness.
 
-## 14. CDC có phải ngoại lệ hợp lệ không?
+## 14. Is CDC a valid exception?
 
-**Change Data Capture (CDC)** có thể đọc change stream từ database owner để xây projection hoặc đồng bộ dữ liệu. Tuy nhiên, việc một service consumer tự SELECT/UPDATE bảng của owner khác không trở nên hợp lệ chỉ vì nó được gọi là “CDC”.
+**Change Data Capture (CDC)** reads a change stream from an owner database to build projections or synchronize data. However, a consumer service running `SELECT`/`UPDATE` directly against another owner's tables does not become valid just by calling it "CDC."
 
-CDC nên có các ràng buộc:
+CDC requires these constraints:
 
-1. **Owner chủ động công bố stream** hoặc dữ liệu xuất bản theo hợp đồng rõ.
-2. Quyền replication/logical decoding chỉ cấp cho connector/pipeline được quản trị, không cho mọi service.
-3. Consumer chỉ sử dụng schema dữ liệu đã công bố hoặc thông qua lớp mapping ổn định, không coi physical table schema là API vĩnh viễn.
-4. Khi owner thay schema, có cơ chế tương thích, versioning và migration consumer.
-5. Có giới hạn PII, dữ liệu nhạy cảm, retention, reprocessing, audit và deletion.
-6. Projection xây từ CDC không được dùng để bypass command API khi thay đổi authoritative data.
-7. Nguồn dữ liệu đã xuất bản phải có mục đích và trách nhiệm rõ, không mở toàn bộ database log tùy ý.
+1. **The owner actively publishes the stream** or published dataset under a clear contract.
+2. Replication/logical decoding privileges are granted only to governed connectors/pipelines, not arbitrary services.
+3. Consumers rely on a published data schema or stable mapping layer rather than treating physical table layouts as permanent APIs.
+4. When the owner alters schemas, compatibility, versioning, and consumer migration mechanisms exist.
+5. Controls cover PII, sensitive data, retention, reprocessing, auditing, and deletion.
+6. Projections built from CDC must never bypass command APIs to change authoritative data.
+7. Published data sources have explicit purpose and accountability—never expose the entire database log indiscriminately.
 
-Với CDC thô gắn chặt vào table schema, coupling vẫn tồn tại. Nếu tổ chức chọn nó vì lý do hiệu năng hoặc legacy migration, hãy **công nhận và quản trị coupling đó**, thay vì tuyên bố đã độc lập hoàn toàn.
+With raw CDC tightly tied to table schemas, coupling still exists. If an organization chooses it for performance or legacy migration, **acknowledge and govern that coupling** rather than claiming full independence.
 
-## 15. Thiết kế giao dịch sau khi cấm cross-service writes
+## 15. Designing transactions after banning cross-service writes
 
-Một phản đối thường gặp là:
+A common objection is:
 
-> “Hiện tại Order UPDATE hai bảng của Order và Inventory trong cùng transaction. Nếu cấm, làm sao bảo đảm đơn và tồn kho luôn khớp?”
+> "Currently Order updates both Order and Inventory tables in one transaction. If we forbid that, how do we keep orders and stock matched?"
 
-Câu trả lời bắt đầu từ **bất biến nghiệp vụ** chứ không phải nỗ lực duy trì một SQL transaction xuyên miền bằng mọi giá.
+The answer starts from **business invariants**, not from trying to keep a cross-domain SQL transaction alive at all costs.
 
-### 15.1. Local transaction theo owner
+### 15.1. Local transactions per owner
 
-Order tạo Order Pending và ghi outbox event trong local transaction của Order. Inventory nhận command ReserveStock, tự commit reservation trong local transaction của Inventory. Order cập nhật trạng thái dựa trên kết quả/sự kiện.
+Order creates a `Pending` Order and writes an outbox event in Order's local transaction. Inventory receives `ReserveStock` and commits the reservation in Inventory's local transaction. Order updates its state based on the result/event.
 
 ```mermaid
 sequenceDiagram
@@ -724,169 +724,169 @@ sequenceDiagram
     O->>ODB: Local transaction: Pending -> Confirmed
 ```
 
-Đây là một phương án minh họa. Nếu response cần trả đồng bộ, thiết kế có thể chờ kết quả ReserveStock trong thời hạn hợp lý, nhưng **không giữ transaction Order mở khi gọi mạng** nếu không có lý do cực kỳ đặc biệt và kiểm soát chặt.
+This is an illustrative approach. If a synchronous response is required, the design may await `ReserveStock` within a bounded timeout, but **never keep the Order DB transaction open across network calls** absent extreme, tightly controlled justification.
 
-### 15.2. Những điểm phải bảo vệ
+### 15.2. Safeguards to enforce
 
-- Inventory bảo vệ invariant không reserve vượt tồn khi concurrency.
-- Order bảo vệ trạng thái đơn hợp lệ và chống tạo đơn trùng theo request ID.
-- Giao tiếp có idempotency, timeout, retry budget và xử lý unknown outcome.
-- Khi Inventory đã reserve nhưng Order thất bại, có khả năng retry hoặc release reservation theo quy trình.
-- Có reconciliation cho trạng thái Pending kẹt.
-- Outbox/inbox nếu cần bảo đảm phát và xử lý thông điệp bền vững.
-- Không coi saga compensation là rollback SQL tuyệt đối.
+- Inventory protects the invariant against over-reserving under concurrency.
+- Order enforces valid order states and guards against duplicate creation per request ID.
+- Communications implement idempotency, timeouts, retry budgets, and unknown-outcome handling.
+- When Inventory reserves stock but Order fails, support retries or controlled reservation release.
+- Reconcile stuck `Pending` states.
+- Use outbox/inbox when durable message emission and consumption are needed.
+- Never equate Saga compensation with absolute SQL rollback.
 
-**Không phải invariant nào cũng nên tách.** Nếu một tập dữ liệu thật sự phải được quyết định nguyên tử, không thể bù trừ và không có protocol phù hợp, hãy xem xét giữ nó trong cùng một owner/service boundary thay vì cố chia quá nhỏ.
+**Not every invariant should be split.** If a dataset truly requires atomic decisions, cannot be compensated, and lacks a suitable protocol, consider keeping it inside a single owner/service boundary rather than over-fragmenting.
 
-## 16. Hợp đồng dữ liệu phải có version và semantics
+## 16. Data contracts must carry versions and semantics
 
-Một API/event public nên xác định rõ:
+A public API/event should clearly define:
 
-- Mục đích nghiệp vụ, không chỉ tên field.
-- Schema và validation.
-- Ý nghĩa của status và các chuyển trạng thái hợp lệ.
-- Consistency model: tức thời, read-after-write hay eventual consistency.
+- Business intent, not just field names.
+- Schema and validation.
+- Meaning of statuses and valid state transitions.
+- Consistency model: immediate, read-after-write, or eventual consistency.
 - Idempotency/duplicate/retry semantics.
-- Authorization và phạm vi truy cập.
+- Authorization and access scope.
 - Backward/forward compatibility.
-- Trách nhiệm owner khi thay đổi.
-- SLA/SLO và giới hạn truy vấn.
-- Retention, privacy và data deletion policy nếu liên quan.
+- Owner responsibilities upon change.
+- SLA/SLO and query limits.
+- Retention, privacy, and data deletion policies where relevant.
 
-Ví dụ ```InventoryAvailabilityChanged``` nên định nghĩa rõ “available” có tính cả reservation đang giữ hay không, phiên bản aggregate, warehouse và thời điểm hiệu lực. Nếu không, consumer có thể hiểu sai dù không đọc bảng trực tiếp.
+For example, ```InventoryAvailabilityChanged``` should specify whether "available" already deducts active holds, aggregate version, warehouse, and effective timestamp. Otherwise consumers can misinterpret data even without reading tables directly.
 
-### 16.1. Contract-first giúp giảm áp lực “xin truy cập DB”
+### 16.1. Contract-first reduces pressure to "ask for DB access"
 
-Khi owner không cung cấp query hoặc event cần thiết, các nhóm dễ chọn đường tắt. Thay vì cấp SELECT bảng, đưa nhu cầu đó vào backlog contract:
+When owners fail to expose needed queries or events, teams turn to shortcuts. Instead of granting table `SELECT`, put the need into the contract backlog:
 
-1. Consumer mô tả quyết định nghiệp vụ hoặc màn hình cần dữ liệu.
-2. Owner xác nhận dữ liệu có thể công bố và consistency cần thiết.
-3. Chọn query API, event, snapshot hoặc read projection.
-4. Định nghĩa schema/version và kiểm thử contract.
-5. Đo chi phí latency/traffic và điều chỉnh batch/cache.
-6. Chỉ sau đó từ chối hoặc xóa quyền SQL trực tiếp cũ.
+1. Consumer describes the business decision or UI screen requiring the data.
+2. Owner confirms publishable fields and required consistency.
+3. Choose query API, event, snapshot, or read projection.
+4. Define schema/version and run contract tests.
+5. Measure latency/traffic costs and tune batching/caching.
+6. Only afterward deny or revoke legacy direct SQL privileges.
 
-Đảm bảo **đường hợp pháp đủ dùng và dễ dùng** là điều kiện để enforcement không trở thành lực cản phát triển.
+Ensuring **the legitimate path is capable and ergonomic** is essential so enforcement does not obstruct delivery.
 
-## 17. Quy trình di trú từ shared database sang ownership rõ
+## 17. Migration process from a shared database to clear ownership
 
-Một hệ thống legacy có thể có rất nhiều cross-schema queries; REVOKE ngay lập tức sẽ gây outage. Cần di trú từng bước.
+A legacy system may hold numerous cross-schema queries; an immediate `REVOKE` will cause outages. Migrate incrementally.
 
-### Giai đoạn 1: Lập bản đồ hiện trạng
+### Phase 1: Map the current state
 
-Thu thập có phạm vi:
+Gather scoped inventory:
 
-- Ứng dụng/service accounts đang kết nối.
-- Bảng nào được service nào đọc/ghi.
-- Các truy vấn JOIN xuyên schema và stored procedures.
-- Các batch jobs/BI scripts có quyền vượt miền.
-- Các ORM entities/repositories đang chia sẻ.
-- Những transaction nhiều miền có invariant cứng.
-- Các credential/bí mật dùng chung và pipeline migrations.
+- Applications/service accounts currently connecting.
+- Which tables are read/written by which services.
+- Cross-schema `JOIN` queries and stored procedures.
+- Batch jobs/BI scripts holding cross-domain permissions.
+- Shared ORM entities/repositories.
+- Multi-domain transactions enforcing hard invariants.
+- Shared credentials/secrets and migration pipelines.
 
-Nguồn có thể gồm database audit/query logs, connection metadata, source code, mapping ORM, application metrics và phỏng vấn owner. Chú ý **đường hiếm** như cuối tháng, backfill, sửa dữ liệu thủ công.
+Sources include database audit/query logs, connection metadata, source code, ORM mappings, application metrics, and owner interviews. Watch for **rare paths** like month-end jobs, backfills, and manual data fixes.
 
-### Giai đoạn 2: Xác lập owner và hợp đồng
+### Phase 2: Establish owners and contracts
 
-Lập ownership matrix cho từng nhóm bảng/aggregate. Với dữ liệu dùng chung, quyết định:
+Build an ownership matrix per table/aggregate group. For shared data, decide:
 
-- Dịch vụ nào là authoritative writer?
-- Bên khác cần dữ liệu hiện tại hay snapshot lịch sử?
-- Đường đọc/ghi nào phải tách trước?
-- Có invariant nào buộc hai module phải cùng owner?
-- Có thể chuyển sang API, event hoặc read model không?
+- Which service is the authoritative writer?
+- Do others need current data or historical snapshots?
+- Which read/write paths should be separated first?
+- Do any invariants compel two modules to share an owner?
+- Can interactions move to APIs, events, or read models?
 
-Ghi quyết định bằng ADR nếu ảnh hưởng lớn. Không chỉ đổi schema name mà giữ cùng quyền UPDATE.
+Document major decisions with ADRs. Do not merely rename schemas while keeping the same shared `UPDATE` rights.
 
-### Giai đoạn 3: Tách đường ghi trước
+### Phase 3: Separate write paths first
 
-Thường nên ưu tiên **loại cross-service writes** vì chúng trực tiếp phá invariant. Chuyển update/delete sang command API do owner kiểm soát. Với hai service phải phối hợp, thiết kế state machine, outbox và compensation khi phù hợp.
+Prioritize **eliminating cross-service writes**, as they directly break invariants. Move updates/deletes to owner-controlled command APIs. When two services must coordinate, design state machines, outbox, and compensation where appropriate.
 
-Đảm bảo không có **dual authoritative writers**. Nếu cần dual-write khi migration, phải xác định nguồn sự thật, replay/idempotency và giai đoạn chuyển đổi, tránh hai nguồn cùng quyết định độc lập.
+Ensure there are **no dual authoritative writers**. If dual-write is needed during migration, define the source of truth, replay/idempotency, and transition phases so two sources never make independent decisions.
 
-### Giai đoạn 4: Tách đường đọc
+### Phase 4: Separate read paths
 
-Chuyển SELECT/JOIN sang query API, batch API, snapshot hoặc projection. Với các query đọc rất nóng, đo tải và độ mới trước khi chọn. Không ép mọi read thành synchronous API nếu sẽ tạo N+1, latency cao hoặc availability coupling lớn.
+Move `SELECT`/`JOIN` queries to query APIs, batch APIs, snapshots, or projections. For hot reads, measure load and freshness requirements before choosing. Avoid turning every read into synchronous calls if that creates N+1 patterns, high latency, or tight availability coupling.
 
-### Giai đoạn 5: Tách runtime credentials
+### Phase 5: Separate runtime credentials
 
-Tạo riêng ```orders_app```, ```inventory_app``` và migration roles; cấp quyền tối thiểu. Chạy staging với quyền chuẩn tương lai và integration tests.
+Create dedicated ```orders_app```, ```inventory_app```, and migration roles with least privilege. Run staging with future-state permissions and integration tests.
 
-Không dùng quyền admin trong test vì sẽ che lỗi permissions. Tìm các grants qua PUBLIC, membership, views, functions và proxy credentials.
+Do not use admin credentials in tests, as that masks permission bugs. Check for grants via `PUBLIC`, role memberships, views, functions, and proxy credentials.
 
-### Giai đoạn 6: Thu hồi quyền cũ từng bước
+### Phase 6: Revoke legacy privileges incrementally
 
-Trong môi trường có kiểm soát:
+In controlled stages:
 
-1. Quan sát cross-access thực tế sau khi đổi code.
-2. Cảnh báo nếu còn truy vấn cũ.
-3. Chặn ở staging, rồi canary/nhóm nhỏ có rollback plan.
-4. REVOKE grants ngoài ownership sau khi dependency đã được xử lý.
-5. Chạy negative permission tests và giám sát error log.
-6. Mở rộng rollout nếu ổn, tránh để tài khoản cũ còn full quyền mãi.
+1. Observe live cross-access after code changes.
+2. Alert if legacy queries still appear.
+3. Enforce blocking in staging, then canary/small groups with a rollback plan.
+4. `REVOKE` out-of-ownership grants after dependencies are resolved.
+5. Run negative permission tests and watch error logs.
+6. Expand rollout steadily; do not leave old accounts with full privileges indefinitely.
 
-Quy trình rollback cần **khôi phục service behavior** mà không âm thầm làm ranh giới yếu đi vô thời hạn. Nếu một ngoại lệ tạm thời bắt buộc, cần có owner, thời hạn và lộ trình xóa.
+Rollback procedures must **restore service behavior** without quietly weakening boundaries indefinitely. If a temporary exception is unavoidable, record an owner, deadline, and removal plan.
 
-### Giai đoạn 7: Chuyển database vật lý nếu có lợi ích
+### Phase 7: Move to physical databases if beneficial
 
-Khi schema/role isolation và code contracts đã ổn định, có thể cân nhắc tách physical database để tối ưu isolation, backup, scale và independent deployment.
+Once schema/role isolation and code contracts stabilize, consider separating physical databases to optimize isolation, backups, scaling, and independent deployments.
 
-**Tách database quá sớm**, khi code còn dựa vào cross-schema joins, có thể biến một bài toán refactor tương đối cục bộ thành một cuộc migration rủi ro.
+**Splitting databases too early**, while code still relies on cross-schema joins, turns a relatively localized refactor into a risky migration.
 
-## 18. Ngoại lệ cần quản trị: reporting, support, backfill và break-glass
+## 18. Governed exceptions: reporting, support, backfill, and break-glass
 
-Không nên diễn giải nguyên tắc thành “không ai ngoài service owner được chạm dữ liệu dưới mọi hoàn cảnh”. Có những **chủ thể vận hành có quản trị** cần truy cập vì mục đích khác, nhưng chúng không phải là runtime business logic của một service.
+Do not interpret the principle as "nobody outside the owner service may ever touch data under any circumstance." **Governed operational principals** need access for distinct purposes, outside normal runtime business logic of another service.
 
-### 18.1. Analytics và data platform
+### 18.1. Analytics and data platforms
 
-Data pipelines có thể được cấp quyền đọc dữ liệu được phép phục vụ báo cáo, tuân thủ phân loại dữ liệu, masking, retention và audit. Tốt nhất truy cập qua CDC/public export hoặc read replica/projection được chủ quản kiểm soát.
+Data pipelines may be granted read access to permitted published datasets for reporting, obeying data classification, masking, retention, and auditing. Prefer access via CDC/public exports or owner-controlled read replicas/projections.
 
-Điểm mấu chốt: **Order runtime** không được mượn account analytics để SELECT Inventory tables. Analytics account cần được giám sát, chỉ đọc dữ liệu phù hợp mục đích và không dùng như đường tắt giao dịch.
+Key rule: **Order runtime** must never borrow analytics credentials to `SELECT` Inventory tables. Analytics accounts must be monitored, scoped to approved datasets, and never used as transactional shortcuts.
 
-### 18.2. Support và troubleshooting
+### 18.2. Support and troubleshooting
 
-Kỹ sư vận hành có thể cần xem trạng thái hệ thống để giải quyết sự cố. Dùng:
+Operations engineers may need to inspect system state during incidents. Use:
 
-- Read-only diagnostic roles với quyền đúng nhu cầu.
-- Just-in-time access có phê duyệt nếu dữ liệu nhạy cảm.
-- Audit truy vấn và giới hạn môi trường.
-- Công cụ support/API có che PII khi phù hợp.
-- Không dùng credential production admin trong automation hằng ngày.
+- Read-only diagnostic roles scoped to actual needs.
+- Just-in-time access with approval for sensitive data.
+- Query auditing and environment boundaries.
+- Support tools/APIs masking PII where appropriate.
+- Never use production admin credentials in daily automation.
 
-### 18.3. Backfill và migration
+### 18.3. Backfill and migration
 
-Một migration có thể cần đọc nguồn dữ liệu cũ từ nhiều miền hoặc chạy CDC để đồng bộ sang mô hình mới. Đây phải là **một tác vụ hữu hạn với phạm vi được phê duyệt**, có idempotency, checkpoint, reconciliation và kế hoạch dừng.
+A migration may need to read legacy sources across domains or run CDC to populate a new model. This must be **a bounded job with an approved scope**, featuring idempotency, checkpoints, reconciliation, and a stop plan.
 
-Không biến migration script thành một service thường trực với full quyền cross-domain và không có ownership.
+Never let a migration script turn into a permanent service holding broad cross-domain privileges without ownership.
 
 ### 18.4. Break-glass
 
-Khi sự cố nghiêm trọng cần quyền khẩn cấp, triển khai:
+When critical incidents require emergency access, enforce:
 
-- Principal khẩn cấp tách khỏi service runtime.
-- Phê duyệt/logging/giới hạn thời gian.
-- Truy vết ai truy cập và thay đổi gì.
-- Thu hồi quyền sau sự cố.
-- Post-incident review để xử lý nguyên nhân.
+- An emergency principal separate from service runtime accounts.
+- Approval, logging, and time limits.
+- Tracking who accessed what and what changed.
+- Privilege revocation immediately post-incident.
+- Post-incident review to address root causes.
 
-**Ngoại lệ vận hành được quản trị không đồng nghĩa chấp nhận service A phụ thuộc trực tiếp bảng của service B** trong luồng sản phẩm thường ngày.
+**Governed operational exceptions do not justify service A directly depending on service B's tables** in routine production flows.
 
-## 19. Mẫu data-access matrix cho một hệ thống
+## 19. Sample data-access matrix for a system
 
-| Caller / principal | orders tables | inventory tables | payment tables | Contract được phép |
+| Caller / principal | orders tables | inventory tables | payment tables | Permitted contract |
 | --- | --- | --- | --- | --- |
-| orders_app | Read/Write trong phạm vi Order | **Deny** | **Deny** | Inventory API, Payment API/event |
-| inventory_app | **Deny** | Read/Write trong phạm vi Inventory | **Deny** | Order command/event contract phù hợp |
-| payment_app | **Deny** | **Deny** | Read/Write trong phạm vi Payment | Payment gateway, Order events |
-| reporting_pipeline | Read dữ liệu xuất bản đã cho phép | Read dữ liệu xuất bản đã cho phép | Read dữ liệu đã phân loại/cho phép | CDC/export/warehouse, không ghi OLTP |
-| ddl_migration_orders | DDL Order theo phê duyệt | **Deny** | **Deny** | Migration được quản trị |
-| admin_breakglass | Theo phạm vi phê duyệt | Theo phạm vi phê duyệt | Theo phạm vi phê duyệt | Có audit, TTL và kiểm soát |
+| `orders_app` | Read/Write within Order scope | **Deny** | **Deny** | Inventory API, Payment API/events |
+| `inventory_app` | **Deny** | Read/Write within Inventory scope | **Deny** | Appropriate Order command/event contracts |
+| `payment_app` | **Deny** | **Deny** | Read/Write within Payment scope | Payment gateway, Order events |
+| `reporting_pipeline` | Read approved published data | Read approved published data | Read classified/approved data | CDC/export/warehouse; no OLTP writes |
+| `ddl_migration_orders` | Approved Order DDL | **Deny** | **Deny** | Governed migrations |
+| `admin_breakglass` | Per approved scope | Per approved scope | Per approved scope | Audited, time-bound, controlled |
 
-Trong thực tế, quyền không nhất thiết là toàn bộ Read/Write đối với mọi bảng nội bộ. Có thể cấp theo table, view hoặc stored procedure nếu phù hợp. Nhưng **mức service boundary** vẫn là: runtime principal của dịch vụ không thể trực tiếp thao tác dữ liệu authoritative thuộc dịch vụ khác.
+In practice, privileges do not have to be blanket Read/Write on every internal table. Grants can be scoped per table, view, or stored procedure where appropriate. Yet the **service-boundary rule** remains: a service's runtime principal cannot directly manipulate authoritative data owned by another service.
 
-### 19.1. Đặt owner của dữ liệu trong tài liệu
+### 19.1. Documenting data owners
 
-Một mẫu ghi ngắn:
+A concise manifest example:
 
 ```yaml
 data_domains:
@@ -917,57 +917,57 @@ data_domains:
     cross_domain_direct_sql: prohibited
 ```
 
-Đây là ví dụ metadata. Đừng để manifest chỉ tồn tại trên giấy; nối nó với code ownership, CI tests và provisioning permissions nếu tổ chức có thể.
+This is illustrative metadata. Do not leave manifests as paper-only artifacts; wire them to code ownership, CI tests, and permission provisioning where possible.
 
-## 20. Chẩn đoán những lối tắt thường bị bỏ sót
+## 20. Diagnosing commonly overlooked shortcuts
 
-### 20.1. Đọc chung qua views
+### 20.1. Shared reads through views
 
-Một service không được SELECT bảng Inventory nhưng có thể SELECT một view trong schema của chính nó do admin tạo, view lại đọc Inventory table bằng quyền owner. Về bản chất, đây vẫn có thể là đường **truy cập gián tiếp** và coupling vào schema Inventory.
+A service cannot `SELECT` Inventory tables directly, yet it can `SELECT` a view in its own schema created by an admin, which reads Inventory tables with owner privileges. Fundamentally, this remains **indirect access** and coupling to Inventory's schema.
 
-Nếu view là **public data contract** được owner cho phép, có version, ownership và kiểm soát thay đổi, có thể xem như giao diện được quản trị. Nếu nó tự ý phản chiếu toàn bộ table nội bộ, vi phạm tinh thần độc lập.
+If a view is an owner-approved **public data contract** with versioning, ownership, and change control, it can act as a governed interface. If it blindly mirrors internal tables, it violates independence.
 
-### 20.2. Stored procedures và SECURITY DEFINER
+### 20.2. Stored procedures and SECURITY DEFINER
 
-Một function/procedure chạy bằng quyền owner có thể cho runtime role thực hiện thay đổi bảng mà role đó không trực tiếp được grant UPDATE. Cần rà soát các hàm callable, đặc biệt khi dùng SECURITY DEFINER, quyền EXECUTE và search_path an toàn.
+A function/procedure executing with owner privileges can allow a runtime role to mutate tables on which that role lacks direct `UPDATE` grants. Audit callable routines, especially `SECURITY DEFINER`, `EXECUTE` privileges, and safe `search_path` settings.
 
-Đừng nhầm “SELECT inventory.stock bị từ chối” với “không còn đường nào có thể sửa stock”.
+Do not confuse "`SELECT inventory.stock` is denied" with "no path exists to mutate stock."
 
-### 20.3. Shared database migration library
+### 20.3. Shared database migration libraries
 
-Hai service cùng phụ thuộc một JAR chứa tất cả JPA entities/migrations; khi một bảng đổi, cả hai phải cập nhật version và deploy. Đây là coupling ở tầng code/deploy dù credentials đã tách.
+Two services both depend on one JAR containing all JPA entities/migrations; changing one table forces both to bump versions and deploy together. This is code/deployment coupling even when credentials are split.
 
-Hãy tách migrations theo data owner; public contract artifacts tách khỏi persistence models.
+Separate migrations by data owner; separate public contract artifacts from persistence models.
 
-### 20.4. Direct DB access trong batch jobs
+### 20.4. Direct DB access in batch jobs
 
-Một tác vụ theo lịch chạy trong repository Order nhưng dùng tài khoản admin để query Inventory khi cuối tháng. Vì ít chạy nên thường bị bỏ qua. Nó vẫn là cross-service read/write path cần đưa vào inventory access map và di trú.
+A scheduled job inside the Order repository uses an admin account to query Inventory at month-end. Because it runs rarely, it is easily missed. It remains a cross-service read/write path requiring mapping and migration.
 
-### 20.5. Join qua foreign data wrapper hoặc federated query
+### 20.5. Joins via foreign data wrappers or federated queries
 
-Foreign data wrapper, cross-database link hoặc federated engine khiến một service “trông như” vẫn SELECT bảng cục bộ, nhưng thực chất đọc schema của dịch vụ khác. Đánh giá theo **ownership và contract**, không theo cú pháp SQL hay công cụ.
+Foreign data wrappers, cross-database links, or federated engines make a service "look like" it selects local tables while actually reading another service's schema. Judge by **ownership and contracts**, not SQL syntax or tooling.
 
-### 20.6. Read replica của owner không mặc nhiên là public interface
+### 20.6. An owner's read replica is not automatically a public interface
 
-Một replica riêng phục vụ analytics có thể an toàn cho truy vấn nặng, nhưng nếu Order truy vấn trực tiếp table Inventory từ replica, Order vẫn phụ thuộc schema và semantics thô.
+A dedicated replica for analytics can protect OLTP load, yet if Order queries raw Inventory tables on that replica, Order still couples to internal schemas and raw semantics.
 
-Read replica giải quyết một phần vấn đề tải hoặc availability, **không tự giải quyết coupling**. Cần một giao diện xuất bản, data contract hoặc read model được quản trị.
+Read replicas partially solve load or availability, **not coupling**. You still need published interfaces, data contracts, or governed read models.
 
-### 20.7. Đồng bộ bằng shared cache
+### 20.7. Syncing via shared caches
 
-Nếu Order ghi trực tiếp Redis keys được Inventory dùng làm source of truth, chỉ thay PostgreSQL bằng Redis không giải quyết ranh giới. Cache keys cũng là dữ liệu có owner, TTL, consistency và schema/version.
+If Order writes directly to Redis keys that Inventory uses as a source of truth, swapping PostgreSQL for Redis does not fix boundaries. Cache keys are also data with owners, TTLs, consistency, and schemas/versions.
 
-### 20.8. “Read-only thì vô hại”
+### 20.8. "Read-only is harmless"
 
-Đọc trực tiếp bảng của dịch vụ khác không phá dữ liệu ngay như UPDATE, nhưng vẫn tạo schema coupling, security exposure và có thể ảnh hưởng workload/locking/latency. Nếu đọc làm cơ sở quyết định nghiệp vụ mà dữ liệu đã stale hoặc thiếu semantics, hậu quả có thể nghiêm trọng.
+Directly reading another service's tables does not corrupt data immediately like `UPDATE`, yet it creates schema coupling, security exposure, and potential workload/locking/latency impacts. If reads drive business decisions using stale data or missing semantics, consequences can be severe.
 
-## 21. Kịch bản thực hành: Order và Inventory còn dùng chung database
+## 21. Practical scenario: Order and Inventory still sharing a database
 
-### 21.1. Trạng thái ban đầu
+### 21.1. Initial state
 
-Ứng dụng có một PostgreSQL cluster, hai schemas nhưng cùng credential ```commerce_user``` với quyền SELECT/UPDATE trên cả hai.
+The application has one PostgreSQL cluster and two schemas, yet shares a single ```commerce_user``` credential with `SELECT`/`UPDATE` across both.
 
-Order đặt hàng bằng transaction:
+Order places an order in one transaction:
 
 ```sql
 BEGIN;
@@ -986,54 +986,54 @@ WHERE order_id = 'O-100';
 COMMIT;
 ```
 
-Các vấn đề:
+Problems:
 
-- Order trực tiếp bảo vệ/không bảo vệ stock invariant theo cách riêng.
-- Không tạo stock reservation có ID nhất quán.
-- Không có Inventory domain event/audit nếu chính sách yêu cầu.
-- Inventory không thể thay schema một cách độc lập.
-- Credential bị lộ làm lộ cả hai miền.
+- Order protects/fails to protect stock invariants on its own terms.
+- No stock reservation with a consistent ID is created.
+- No Inventory domain event/audit is recorded when policy requires it.
+- Inventory cannot evolve its schema independently.
+- Leaking one credential exposes both domains.
 
-### 21.2. Đề xuất điểm chuyển
+### 21.2. Proposed migration steps
 
-1. Inventory tạo command ReserveStock(reservationId, orderId, sku, quantity).
-2. Inventory kiểm tra invariant, ghi stock + reservation + outbox trong local transaction.
-3. Order chuyển sang tạo Pending, phát lệnh hoặc gọi command API.
-4. Inventory trả kết quả hoặc phát StockReserved/Rejected theo hợp đồng.
-5. Order chuyển trạng thái trên thông điệp/kết quả có idempotency.
-6. Hệ thống đối soát đơn Pending và reservation hết hạn.
-7. Khi luồng mới ổn định, Order bỏ toàn bộ SQL tham chiếu ```inventory.*```.
-8. Cấp ```orders_app``` chỉ quyền trên ```orders```; kiểm thử Order không thể SELECT/UPDATE Inventory.
-9. Thu hồi credential cũ, migrate secret và thêm CI rule ngăn tái phạm.
+1. Inventory exposes `ReserveStock(reservationId, orderId, sku, quantity)`.
+2. Inventory validates invariants and writes stock + reservation + outbox in a local transaction.
+3. Order shifts to creating `Pending` orders and issuing commands or calling the command API.
+4. Inventory returns results or emits `StockReserved`/`Rejected` per contract.
+5. Order transitions state idempotently on incoming messages/results.
+6. Reconcile `Pending` orders and expired reservations.
+7. Once stable, remove all SQL referencing ```inventory.*``` from Order.
+8. Restrict ```orders_app``` privileges strictly to ```orders```; test that Order cannot `SELECT`/`UPDATE` Inventory.
+9. Revoke legacy credentials, rotate secrets, and add CI rules preventing regression.
 
-### 21.3. Kết quả mong đợi
+### 21.3. Expected outcomes
 
-- Mỗi business decision có một owner.
-- Schema Inventory không còn là dependency compile-time/SQL của Order.
-- Đổi cấu trúc stock table không phải triển khai Order theo.
-- Các trường hợp timeout/redelivery có protocol rõ thay vì một transaction SQL xuyên miền.
-- Việc phát hiện và ngăn cross-domain SQL có thể tự động hóa.
-- Audit cho biết service nào đã thực hiện command và tại sao.
+- Every business decision has one owner.
+- Inventory schemas are no longer compile-time/SQL dependencies of Order.
+- Restructuring the stock table no longer forces Order deployments.
+- Timeout/redelivery scenarios follow explicit protocols instead of cross-domain SQL transactions.
+- Detecting and blocking cross-domain SQL is automated.
+- Audits show which service executed a command and why.
 
-### 21.4. Trade-off cần công khai
+### 21.4. Trade-offs to state openly
 
-Giải pháp mới có thể tốn thêm network round trip, trạng thái Pending và phức tạp ở outbox/retry/reconciliation. Đây là **giá của việc tách đúng ranh giới giao dịch**. Nếu nghiệp vụ yêu cầu một commit nguyên tử không thể bù trừ, nhóm phải xem lại ranh giới domain; không nên tuyên bố service đã độc lập chỉ nhờ có REST API.
+The new design may add network round trips, `Pending` states, and outbox/retry/reconciliation complexity. This is **the cost of cleanly separating transaction boundaries**. If the business genuinely requires an uncompensable atomic commit, revisit domain boundaries; never claim services are independent solely because REST APIs exist.
 
-## 22. Kiểm thử tiêu cực: cấm truy cập phải thất bại có chủ đích
+## 22. Negative testing: forbidden access must fail deliberately
 
-Một bộ test không chỉ hỏi “ReserveStock trả 200 không?” mà còn hỏi:
+A test suite should ask not only "does `ReserveStock` return 200?" but also:
 
-- Order kết nối bằng ```orders_app``` có SELECT ```inventory.stock``` được không? **Không.**
-- Order có INSERT/UPDATE/DELETE ```inventory.stock``` được không? **Không.**
-- Order có CREATE view/function trong schema Inventory được không? **Không.**
-- Inventory có truy cập ```orders.order_header``` được không? **Không**, trừ một public contract có quản trị.
-- Một secret bị lộ chỉ cấp đúng privileges cần thiết không? **Có.**
-- Migration role có tách runtime role không? **Có.**
-- Một bảng Inventory mới được tạo có tự vô tình grant cho Order không? **Không.**
-- Service đang dùng FDW/view/proxy shared credential để vượt quyền không? **Không.**
-- Cross-schema SQL trong Order repository bị CI phát hiện hoặc runtime DB từ chối không? **Có.**
+- Can Order connected as ```orders_app``` `SELECT` ```inventory.stock```? **No.**
+- Can Order `INSERT`/`UPDATE`/`DELETE` ```inventory.stock```? **No.**
+- Can Order `CREATE` views/functions inside Inventory's schema? **No.**
+- Can Inventory access ```orders.order_header```? **No**, unless via a governed public contract.
+- Does a leaked secret expose only its minimum required privileges? **Yes.**
+- Is the migration role separated from the runtime role? **Yes.**
+- Does a newly created Inventory table accidentally grant access to Order? **No.**
+- Is any service bypassing privileges via FDWs/views/shared proxy credentials? **No.**
+- Is cross-schema SQL in Order repositories caught by CI or rejected by the runtime DB? **Yes.**
 
-### 22.1. Mẫu pseudocode integration test
+### 22.1. Integration test pseudocode sample
 
 ```text
 test("orders_app cannot access inventory schema"):
@@ -1058,144 +1058,144 @@ test("no accidental grants after migration"):
     assert newly created orders table is inaccessible
 ```
 
-Các destructive tests chỉ chạy trên **fixture database** hoặc giao dịch được thiết kế an toàn; không thử UPDATE bảng production để “xác minh” sự cấm đoán. SQL privilege metadata hữu ích nhưng nên kết hợp test bằng role thật.
+Destructive tests must run strictly on **fixture databases** or safely rolled-back transactions; never try updating production tables to "verify" denial. SQL privilege metadata checks are helpful, but combine them with tests running under actual roles.
 
-## 23. Định nghĩa hoàn tất cho một ranh giới dữ liệu
+## 23. Definition of done for a data boundary
 
-Một service có thể được xem là đã được cô lập ở mức thiết kế và runtime khi thỏa những dấu hiệu:
+A service can be considered isolated at design and runtime when it meets these criteria:
 
-1. **Owner:** dữ liệu authoritative có service và nhóm chịu trách nhiệm rõ.
-2. **Write path:** không service khác trực tiếp INSERT/UPDATE/DELETE dữ liệu owner.
-3. **Read path:** consumer không SELECT table nội bộ; mọi nhu cầu được đáp ứng bằng contract hoặc dữ liệu được xuất bản có quản trị.
-4. **Credentials:** runtime principal riêng, không dùng superuser/admin hoặc cross-service shared role.
-5. **Privileges:** effective permissions bị giới hạn đúng schema/table/functions/sequence cần thiết.
-6. **Deployment:** migrations thuộc owner, không phá schema của service khác.
-7. **Contracts:** API/event/exports versioned, semantics và consistency được tài liệu hóa.
-8. **CI:** có code architecture checks, static SQL checks và negative permission tests.
-9. **Observability:** truy cập bị từ chối, role misuse và dependency violations được ghi nhận/cảnh báo.
-10. **Migration/exception:** đường legacy và ngoại lệ có owner, thời hạn và kế hoạch loại bỏ.
+1. **Owner:** authoritative data has a clear responsible service and team.
+2. **Write path:** no other service directly runs `INSERT`/`UPDATE`/`DELETE` on owner data.
+3. **Read path:** consumers do not `SELECT` internal tables; all read needs are met via contracts or governed published data.
+4. **Credentials:** dedicated runtime principals, free of superuser/admin or cross-service shared roles.
+5. **Privileges:** effective permissions restricted strictly to required schemas/tables/functions/sequences.
+6. **Deployment:** migrations belong to the owner and cannot break another service's schema.
+7. **Contracts:** APIs/events/exports are versioned, with documented semantics and consistency.
+8. **CI:** enforces code architecture checks, static SQL checks, and negative permission tests.
+9. **Observability:** denied accesses, role misuse, and dependency violations are logged and alerted.
+10. **Migration/exceptions:** legacy paths and exceptions have owners, deadlines, and removal plans.
 
-Không cần chờ hoàn thành mọi hạng mục cùng lúc để bắt đầu cải thiện; nên ưu tiên các **cross-domain writes có nguy cơ phá invariant**, rồi xử lý shared reads và permission hardening.
+You do not need every item finished simultaneously before starting; prioritize **cross-domain writes threatening invariants**, then address shared reads and privilege hardening.
 
-## 24. Mẫu ADR ngắn cho quyết định cấm SQL xuyên dịch vụ
+## 24. Short ADR template for banning cross-service SQL
 
 ```markdown
 # ADR: Service-owned data access
 
 ## Context
-Order và Inventory cùng dùng PostgreSQL, có SQL truy cập
-bảng của nhau làm schema/transaction coupling.
+Order and Inventory share PostgreSQL, with SQL queries accessing
+each other's tables causing schema/transaction coupling.
 
 ## Decision
-- Inventory là owner duy nhất của stock và reservation.
-- Order không SELECT/INSERT/UPDATE/DELETE bảng Inventory.
-- Order gửi ReserveStock/ReleaseReservation qua public contract.
-- Inventory publish StockReserved/Rejected; Order consumer idempotent.
-- Runtime dùng orders_app và inventory_app với privileges tách biệt.
-- Migration role riêng; CI kiểm tra cross-schema SQL và grants.
+- Inventory is the sole owner of stock and reservations.
+- Order does not SELECT/INSERT/UPDATE/DELETE Inventory tables.
+- Order sends ReserveStock/ReleaseReservation via public contracts.
+- Inventory publishes StockReserved/Rejected; Order consumes idempotently.
+- Runtime uses orders_app and inventory_app with separated privileges.
+- Separate migration roles; CI checks cross-schema SQL and grants.
 
 ## Consequences
-- Tăng network call và cần xử lý Pending/retry/reconciliation.
-- Có thể thay schema Inventory độc lập hơn.
-- Cần contract/versioning và integration tests giữa dịch vụ.
-- Không thể giữ SQL transaction xuyên hai miền theo cách cũ.
+- Increases network calls and requires Pending/retry/reconciliation handling.
+- Enables more independent Inventory schema evolution.
+- Requires contract/versioning and cross-service integration tests.
+- Can no longer maintain a cross-domain SQL transaction the old way.
 
 ## Validation
 - Negative permission tests.
 - Contract/integration tests.
-- Tracing số cross-service calls, duplicate, Pending age.
-- Audit xác nhận không còn SQL ngoài owner.
+- Tracing cross-service call counts, duplicates, Pending age.
+- Audits confirming zero out-of-owner SQL remains.
 
 ## Exceptions
-- Chỉ tác vụ data migration/reporting được phê duyệt,
-  có identity riêng, audit và ngày hết hạn.
+- Only approved data migration/reporting jobs,
+  with dedicated identities, auditing, and expiration dates.
 ```
 
-## 25. Bài tập áp dụng
+## 25. Applied exercises
 
-### Bài 1 — Tìm vi phạm ownership
+### Exercise 1 — Finding ownership violations
 
-Cho ba service:
+Given three services:
 
-- Catalog sở hữu bảng product.
-- Order sở hữu order_header và order_item.
-- Payment sở hữu payment_attempt.
+- Catalog owns `product`.
+- Order owns `order_header` and `order_item`.
+- Payment owns `payment_attempt`.
 
-Trong code Order có ba thao tác:
+Order's code contains three operations:
 
 1. ```SELECT * FROM catalog.product WHERE id = ?```.
 2. ```INSERT INTO orders.order_header ...```.
-3. ```POST /payments/authorize``` với paymentAttemptId ổn định.
+3. ```POST /payments/authorize``` with a stable `paymentAttemptId`.
 
-Hãy xác định thao tác nào vi phạm ranh giới dữ liệu, vì sao, và đề xuất API/snapshot/read model thay thế. Xem xét trường hợp Order cần **tên sản phẩm tại lúc đặt hàng** khác tên hiện tại.
+Identify which operation violates data boundaries, why, and propose replacement APIs/snapshots/read models. Consider the case where Order needs the **product name at order placement** separately from the current name.
 
-**Gợi ý:** thao tác (1) là phụ thuộc trực tiếp vào bảng của Catalog; (2) hợp lệ trong owner Order; (3) hợp lệ nếu Payment cung cấp public command và có xử lý retry/idempotency.
+**Hint:** operation (1) directly depends on Catalog's table; (2) is valid inside owner Order; (3) is valid if Payment exposes a public command handling retries/idempotency.
 
-### Bài 2 — Permission tests
+### Exercise 2 — Permission tests
 
-Hệ thống dùng PostgreSQL schemas orders và inventory. Hai service đều dùng một role full quyền.
+A system uses PostgreSQL schemas `orders` and `inventory`. Both services use a single full-privilege role.
 
-Hãy đề xuất:
+Propose:
 
-- Runtime roles, migration roles và schema grants.
-- Cách kiểm tra quyền đã nhận qua PUBLIC/membership.
+- Runtime roles, migration roles, and schema grants.
+- How to audit privileges inherited via `PUBLIC`/membership.
 - Negative integration tests.
-- Phương án di trú không làm service đang chạy ngừng hoạt động đột ngột.
+- A migration strategy that avoids sudden downtime for running services.
 
-**Gợi ý:** tạo roles riêng trước, chuyển code và secrets, kiểm thử, rồi REVOKE quyền legacy theo rollout có quan sát.
+**Hint:** create separate roles first, switch code and secrets, test thoroughly, and then `REVOKE` legacy grants in an observed rollout.
 
-### Bài 3 — Báo cáo cần JOIN ba miền
+### Exercise 3 — Report requiring a three-domain JOIN
 
-Màn hình Order History cần tên sản phẩm, trạng thái đơn, trạng thái giao hàng.
+An Order History screen needs product name, order status, and delivery status.
 
-So sánh:
+Compare:
 
 - Query API composition.
-- Snapshot tên sản phẩm tại lúc đặt hàng.
-- Materialized read projection từ events.
+- Product-name snapshot at order placement.
+- Materialized read projection from events.
 
-Hãy chỉ rõ độ mới dữ liệu, latency, chi phí vận hành và đường lỗi của từng phương án. **Không dùng cross-schema JOIN của runtime Order như giải pháp mặc định.**
+Specify data freshness, latency, operational cost, and failure modes for each option. **Do not default to cross-schema `JOIN`s inside runtime Order.**
 
-### Bài 4 — External reporting account
+### Exercise 4 — External reporting account
 
-Data platform đề nghị cấp SELECT mọi bảng production cho một tài khoản dùng chung, sau đó cho mọi nhóm dùng.
+The data platform requests `SELECT` on all production tables for one shared account, which is then shared across teams.
 
-Hãy chỉ ra nguy cơ lộ dữ liệu, blast radius, audit thiếu chi tiết và coupling theo schema. Đề xuất dữ liệu được xuất bản có quản trị, account chỉ đọc theo mục đích, masking, retention và cơ chế cấp quyền có thời hạn.
+Identify risks of data exposure, blast radius, coarse auditing, and schema coupling. Propose governed published datasets, purpose-scoped read-only accounts, masking, retention, and time-bound granting.
 
-## 26. Checklist trước khi triển khai
+## 26. Pre-deployment checklist
 
-- [ ] Mỗi bounded context và authoritative dataset có owner cụ thể.
-- [ ] Không có đường ghi cross-service bằng SQL trực tiếp.
-- [ ] Không có đường đọc vào bảng nội bộ service khác từ runtime business service.
-- [ ] Nhu cầu đọc/ghi được thiết kế bằng API, event, snapshot hoặc projection có contract.
-- [ ] Runtime DB identity riêng theo service và môi trường, không dùng superuser/DDL.
-- [ ] Effective grants trên schema, tables, sequences, functions, views và role membership đã được xét.
-- [ ] Legacy PUBLIC/shared grants được xử lý có kế hoạch.
-- [ ] Migration role tách runtime; bảng mới không tự mở quyền cho dịch vụ khác.
-- [ ] Credential, connection pools/proxies và secret management không bỏ qua identity.
-- [ ] Network/IAM policy hạn chế kết nối, không nhầm network isolation với SQL object privileges.
-- [ ] CI ngăn dependency vào persistence package/entities của service khác.
-- [ ] Static SQL/ORM/migration checks cảnh báo cross-schema references.
-- [ ] Negative integration tests xác minh SQL không hợp lệ bị từ chối.
-- [ ] Contracts có version, semantics, consistency, auth và owner.
-- [ ] Có idempotency, local transaction, outbox/saga khi tách cross-service writes cần thiết.
-- [ ] Các read projections có kiểm soát freshness, replay, backfill và deletion.
-- [ ] Analytics/CDC/migration/support dùng principal riêng, được phê duyệt và audit.
-- [ ] Break-glass có thời hạn, log và post-incident review.
-- [ ] Có metrics/audit về denied access và đường legacy còn tồn tại.
-- [ ] Thay đổi được rollout từng bước và có rollback/khôi phục được thiết kế.
-- [ ] Đã xem xét trường hợp phải giữ hai trách nhiệm trong cùng owner để bảo vệ invariant cứng.
+- [ ] Every bounded context and authoritative dataset has a designated owner.
+- [ ] Zero cross-service write paths via direct SQL.
+- [ ] Zero runtime business service reads into another service's internal tables.
+- [ ] Read/write needs are satisfied through contracted APIs, events, snapshots, or projections.
+- [ ] Dedicated runtime DB identities per service and environment, avoiding superuser/DDL rights.
+- [ ] Effective grants across schemas, tables, sequences, functions, views, and role memberships audited.
+- [ ] Legacy `PUBLIC`/shared grants cleaned up under a plan.
+- [ ] Migration roles separated from runtime; new tables do not auto-grant access to other services.
+- [ ] Credentials, connection pools/proxies, and secret management preserve identity isolation.
+- [ ] Network/IAM policies restrict connectivity without conflating network isolation with SQL object privileges.
+- [ ] CI blocks dependencies on another service's persistence packages/entities.
+- [ ] Static SQL/ORM/migration checks flag cross-schema references.
+- [ ] Negative integration tests verify disallowed SQL fails.
+- [ ] Contracts define versions, semantics, consistency, auth, and owners.
+- [ ] Idempotency, local transactions, and outbox/sagas exist where cross-service writes are separated.
+- [ ] Read projections govern freshness, replay, backfill, and deletion.
+- [ ] Analytics/CDC/migrations/support use dedicated, approved, audited principals.
+- [ ] Break-glass access is time-bound, logged, and post-incident reviewed.
+- [ ] Metrics/audits track denied accesses and remaining legacy paths.
+- [ ] Changes roll out incrementally with rollback/recovery designed.
+- [ ] Cases requiring two responsibilities under one owner to guard hard invariants have been evaluated.
 
-## 27. Kết luận
+## 27. Conclusion
 
-**Quyền sở hữu dữ liệu là ranh giới kiến trúc phải có hiệu lực ở runtime, không chỉ là sơ đồ nhóm dịch vụ.** Nếu Order có thể trực tiếp query và sửa bảng Inventory, hệ thống vẫn chia sẻ implementation schema, quyền ghi và rủi ro giao dịch dù chạy thành hai microservices.
+**Data ownership is an architectural boundary that must hold at runtime, not just on service diagrams.** If Order can directly query and modify Inventory tables, the system still shares implementation schemas, write authority, and transaction risks even when deployed as two microservices.
 
-Thiết kế tốt gồm ba phần gắn kết:
+Good design rests on three connected pillars:
 
-1. **Một owner cho dữ liệu authoritative và invariant.**
-2. **Một đường giao tiếp hợp lệ** qua command/query API, domain event hoặc data product được công bố có quản trị.
-3. **Ràng buộc phòng ngừa có thể kiểm chứng** bằng per-service credentials, least privileges, network/IAM, code architecture rules, CI tests và audit.
+1. **One owner for authoritative data and invariants.**
+2. **Valid communication paths** via command/query APIs, domain events, or governed published data products.
+3. **Verifiable preventive constraints** through per-service credentials, least privilege, network/IAM, code architecture rules, CI tests, and auditing.
 
-Đối với hệ thống legacy dùng shared DB, hãy di trú theo thứ tự hợp lý: lập ownership, tách cross-domain writes, thay shared reads bằng public contracts/projections, áp dụng runtime roles riêng, thu hồi quyền cũ và duy trì negative tests. Đừng bắt đầu bằng một lần REVOKE mù gây downtime; cũng đừng trì hoãn enforcement vô hạn vì “mọi người đã thống nhất không query chéo”.
+For legacy systems sharing a database, migrate in sensible order: establish ownership, split cross-domain writes, replace shared reads with public contracts/projections, apply separate runtime roles, revoke legacy grants, and keep negative tests active. Never start with a blind `REVOKE` causing downtime; nor delay enforcement indefinitely because "everyone agreed not to cross-query."
 
-**Một service thực sự sở hữu dữ liệu khi nó là nơi duy nhất có quyền quyết định và thay đổi dữ liệu đó trong luồng nghiệp vụ, còn những dịch vụ khác phải tương tác qua hợp đồng mà owner có thể thay đổi implementation bên dưới mà không phá vỡ consumer.**
+**A service genuinely owns its data when it is the sole authority to decide and modify that data in business flows, and all other services interact through contracts whose underlying implementation the owner can change without breaking consumers.**

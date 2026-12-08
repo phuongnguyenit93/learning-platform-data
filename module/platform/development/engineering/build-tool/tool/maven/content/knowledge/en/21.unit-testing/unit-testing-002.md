@@ -1,21 +1,21 @@
-# JUnit Platform, test engine và các phụ thuộc kiểm thử cần thiết
+# JUnit Platform, Test Engines, and Required Testing Dependencies
 
-## 1. Từ một annotation đến một bài test thực sự được chạy
+## 1. From an annotation to a test that actually runs
 
-Một dự án Java dùng Maven có thể biên dịch được tệp test chứa `@Test` nhưng vẫn không chạy bài kiểm thử nào. Nguyên nhân là **viết test**, **phát hiện test** và **thực thi test** không phải một công việc duy nhất.
+A Java project using Maven can successfully compile a test file containing `@Test` and still run zero tests. The reason is that **writing tests**, **discovering tests**, and **executing tests** are not a single job.
 
-Với JUnit 5, có ba vai trò cần hiểu rõ:
+With JUnit 5, there are three roles to understand clearly:
 
-- **JUnit Jupiter API**: cung cấp `@Test`, `@ParameterizedTest`, `assertEquals`, `assertThrows` và nhiều API khác để lập trình viên viết test.
-- **JUnit Platform + TestEngine**: nền tảng tổ chức quá trình discovery/execution. Một **TestEngine implementation** như Jupiter Engine biết cách nhận diện và thực thi mô hình kiểm thử tương ứng.
-- **Maven Surefire Plugin**: tích hợp vào Maven lifecycle và điều phối việc chạy unit tests, thông qua provider hỗ trợ JUnit Platform.
+- **JUnit Jupiter API**: provides `@Test`, `@ParameterizedTest`, `assertEquals`, `assertThrows`, and other APIs for developers to write tests.
+- **JUnit Platform + TestEngine**: the platform that organizes discovery and execution. A **TestEngine implementation** such as the Jupiter Engine knows how to recognize and execute the corresponding testing model.
+- **Maven Surefire Plugin**: integrates into the Maven lifecycle and orchestrates running unit tests via a provider that supports JUnit Platform.
 
-Một dependency API đúng **chưa tự chứng minh** rằng engine và runner hoạt động đúng. Ngược lại, engine có mặt nhưng Surefire không quét lớp test hoặc test bị filter thì số test thực thi có thể vẫn là 0.
+Having the right API dependency **does not automatically prove** that the engine and runner work properly. Conversely, if the engine is present but Surefire does not scan the test class or tests are filtered out, the executed test count can still be 0.
 
 ```text
 src/test/java/dev/lesson/InvoiceTest.java
          |
-         | import JUnit Jupiter API / Params
+         | imports JUnit Jupiter API / Params
          v
 Maven Compiler Plugin: test-compile
          |
@@ -25,7 +25,7 @@ target/test-classes/*.class
          v
 Maven Surefire Plugin: test phase
          |
-         | Surefire provider (cầu nối)
+         | Surefire provider (bridge)
          v
 JUnit Platform Launcher
          |
@@ -34,8 +34,8 @@ JUnit Platform Launcher
 JUnit TestEngine implementations
          |
          +-- Jupiter Engine --> Jupiter @Test / @ParameterizedTest
-         +-- Vintage Engine --> JUnit 3/4 khi cấu hình migration
-         +-- Suite Engine   --> declarative suites khi cần
+         +-- Vintage Engine --> JUnit 3/4 during migration setup
+         +-- Suite Engine   --> declarative suites when needed
          |
          v
 Test results: tests / failures / errors / skipped
@@ -44,77 +44,77 @@ Test results: tests / failures / errors / skipped
 target/surefire-reports
 ```
 
-Bài học tập trung vào **JUnit Platform, test engine và bộ dependencies tối thiểu nhưng đủ dùng**. Ta sẽ dùng một POM Java 17 chạy được, phân biệt API/engine/launcher/provider, dùng JUnit BOM để đồng bộ versions, xem reports và thực hành sửa các lỗi “0 tests”, “thiếu engine” hoặc “Maven không thấy test”.
+This lesson focuses on **JUnit Platform, test engines, and the minimal yet sufficient dependency set**. We will use a runnable Java 17 POM, distinguish API/engine/launcher/provider, use the JUnit BOM to align versions, inspect reports, and practice fixing "0 tests", "missing engine", and "Maven does not see tests" errors.
 
-## 2. JUnit Platform, Jupiter và Vintage là ba khái niệm khác nhau
+## 2. JUnit Platform, Jupiter, and Vintage are three different concepts
 
-**JUnit Platform** là nền tảng chuẩn hóa cách các công cụ như IDE, Maven, Gradle và Console Launcher tìm, chạy, thu thập kết quả kiểm thử. Nó định nghĩa các API như `TestEngine`, discovery selectors/filters, test descriptors, `Launcher` và listeners.
+**JUnit Platform** is the foundation that standardizes how tools such as IDEs, Maven, Gradle, and Console Launcher discover, run, and collect test results. It defines APIs such as `TestEngine`, discovery selectors/filters, test descriptors, `Launcher`, and listeners.
 
-**JUnit Jupiter** là mô hình lập trình JUnit hiện đại. Nó có:
+**JUnit Jupiter** is the modern JUnit programming model. It includes:
 
-- `junit-jupiter-api`: annotations, assertions, lifecycle callbacks và extension API.
-- `junit-jupiter-params`: parameterized tests và argument sources.
-- `junit-jupiter-engine`: **TestEngine implementation** để chạy những bài test viết theo Jupiter.
-- `junit-jupiter`: artifact aggregator kéo các thành phần trên theo metadata Maven.
+- `junit-jupiter-api`: annotations, assertions, lifecycle callbacks, and the extension API.
+- `junit-jupiter-params`: parameterized tests and argument sources.
+- `junit-jupiter-engine`: the **TestEngine implementation** to run tests written with Jupiter.
+- `junit-jupiter`: an aggregator artifact that pulls in the components above via Maven metadata.
 
-**JUnit Vintage** cung cấp một TestEngine cho những bài JUnit cũ khi muốn chạy chúng qua JUnit Platform. Dự án mới chỉ dùng Jupiter không cần thêm Vintage.
+**JUnit Vintage** provides a TestEngine for legacy JUnit tests when you want to run them through JUnit Platform. New projects using only Jupiter do not need Vintage.
 
-**JUnit Platform Suite** có API/engine dành cho việc định nghĩa bộ test theo suite; không phải thứ bắt buộc để chạy một lớp `InvoiceTest` thông thường.
+**JUnit Platform Suite** provides an API/engine for defining declarative test suites; it is not required to run a regular `InvoiceTest` class.
 
-| Khái niệm | Đối tượng | Trả lời câu hỏi |
+| Concept | Subject | Question answered |
 | --- | --- | --- |
-| Jupiter API | Code test Java | Tôi viết test và assertions bằng gì? |
-| Jupiter Engine | Test runtime | Ai hiểu và chạy `@Test` của Jupiter? |
-| JUnit Platform | Hạ tầng discovery/execution | Nền tảng quản lý engine và test plan là gì? |
-| Platform Launcher | Tooling/runner integration | Công cụ gửi yêu cầu discovery/execution qua API nào? |
-| Maven Surefire | Maven plugin | Ai chạy unit tests ở phase `test`? |
-| Vintage Engine | Test migration | Ai chạy JUnit 4/3 qua Platform khi cần? |
-| JUnit BOM | Dependency management | Làm sao đồng bộ versions của các module JUnit? |
+| Jupiter API | Java test code | What do I write tests and assertions with? |
+| Jupiter Engine | Test runtime | What understands and runs Jupiter `@Test`? |
+| JUnit Platform | Discovery/execution infrastructure | What foundation manages engines and the test plan? |
+| Platform Launcher | Tooling/runner integration | Through which API do tools submit discovery/execution requests? |
+| Maven Surefire | Maven plugin | What runs unit tests in the `test` phase? |
+| Vintage Engine | Test migration | What runs JUnit 4/3 via Platform when needed? |
+| JUnit BOM | Dependency management | How do we synchronize versions across JUnit modules? |
 
-Đừng nhầm `org.junit.jupiter.api.Test` với `org.junit.Test`. Hai annotation có tên đơn giản giống nhau nhưng thuộc hai programming models khác nhau.
+Do not confuse `org.junit.jupiter.api.Test` with `org.junit.Test`. The two annotations share the same simple name but belong to two different programming models.
 
-## 3. TestEngine là gì?
+## 3. What is a TestEngine?
 
-`org.junit.platform.engine.TestEngine` là **SPI** (Service Provider Interface) do JUnit Platform định nghĩa. Một implementation có thể:
+`org.junit.platform.engine.TestEngine` is an **SPI** (Service Provider Interface) defined by JUnit Platform. An implementation can:
 
-1. Cung cấp engine ID riêng để nền tảng phân biệt các engines.
-2. Nhận một yêu cầu discovery để tìm test containers/test cases phù hợp.
-3. Xây dựng descriptors/test plan.
-4. Thực thi các test và báo trạng thái qua listener/events.
+1. Provide its own engine ID so the platform distinguishes engines.
+2. Receive a discovery request to find matching test containers/test cases.
+3. Build descriptors and a test plan.
+4. Execute tests and report status via listeners/events.
 
-Ví dụ:
+Examples:
 
-| Artifact implementation | Engine ID thường dùng | Kiểu test |
+| Implementation artifact | Common engine ID | Test type |
 | --- | --- | --- |
 | `junit-jupiter-engine` | `junit-jupiter` | JUnit Jupiter |
-| `junit-vintage-engine` | `junit-vintage` | JUnit 3/4 qua Vintage |
+| `junit-vintage-engine` | `junit-vintage` | JUnit 3/4 via Vintage |
 | `junit-platform-suite-engine` | `junit-platform-suite` | Declarative suites |
 
-**Lưu ý quan trọng:** `junit-platform-engine` là artifact **chứa API của TestEngine**, không đồng nghĩa với việc đã có một engine cụ thể chạy Jupiter tests. Cần một implementation, chẳng hạn `junit-jupiter-engine`.
+**Important note:** `junit-platform-engine` is the artifact **containing the TestEngine API**, which does not mean a concrete engine to run Jupiter tests is present. You need an implementation such as `junit-jupiter-engine`.
 
-Với các JAR JUnit phát hành chính thức, cơ chế service registration phục vụ discovery được đóng gói cùng artifact. Trong dự án Maven thông thường, bạn chỉ cần khai báo dependencies đúng; không phải tự viết lớp `TestEngine` hoặc cấu hình `META-INF/services` bằng tay.
+In official JUnit release JARs, the service registration mechanism for discovery is packaged inside the artifact. In a typical Maven project, you only need to declare the right dependencies; you do not have to write a `TestEngine` class or configure `META-INF/services` manually.
 
-## 4. Các artifact cần thiết: tránh vừa thiếu vừa khai báo thừa
+## 4. Required artifacts: avoid both missing and redundant declarations
 
-Dùng họ version **JUnit Jupiter 5.11.4 và JUnit Platform 1.11.4** làm ví dụ cố định để học; đây không phải tuyên bố phiên bản mới nhất.
+This lesson uses the **JUnit Jupiter 5.11.4 and JUnit Platform 1.11.4** version family as a fixed learning example; this is not a claim of the latest version.
 
-| Artifact Maven | Tác dụng | Cần khai báo tường minh? |
+| Maven artifact | Purpose | Explicit declaration needed? |
 | --- | --- | --- |
-| `org.junit.jupiter:junit-jupiter-api` | `@Test`, assertions, Jupiter lifecycle API | Khi khai báo tách thành phần |
-| `org.junit.jupiter:junit-jupiter-params` | `@ParameterizedTest`, `@CsvSource`, `@ValueSource` | Khi dùng parameterized tests và không dùng aggregator |
-| `org.junit.jupiter:junit-jupiter-engine` | Engine thực thi Jupiter test | Phải có trên test runtime, trực tiếp hoặc transitively |
-| `org.junit.jupiter:junit-jupiter` | Aggregator API + Params + Engine | **Cách đơn giản nhất** cho đa số dự án mới |
-| `org.junit.platform:junit-platform-engine` | API dành cho engine | Thường tự kéo qua transitive dependencies |
-| `org.junit.platform:junit-platform-launcher` | Launcher API cho IDE/build tool hoặc tool tự viết | Tùy nhu cầu tích hợp; **không thay thế engine** |
-| `org.junit.platform:junit-platform-commons` | Common helpers | Thường transitive |
-| `org.junit.vintage:junit-vintage-engine` | Engine cho JUnit cũ | Chỉ khi migration |
-| `org.junit:junit-bom` | BOM quản lý phiên bản module JUnit | Khuyến nghị khi dùng nhiều module JUnit |
-| `org.opentest4j:opentest4j` | API báo lỗi assertion/test | Thường transitive |
-| `org.apiguardian:apiguardian-api` | Thông tin mức độ ổn định API | Thường transitive |
+| `org.junit.jupiter:junit-jupiter-api` | `@Test`, assertions, Jupiter lifecycle API | When declaring split components |
+| `org.junit.jupiter:junit-jupiter-params` | `@ParameterizedTest`, `@CsvSource`, `@ValueSource` | When using parameterized tests without the aggregator |
+| `org.junit.jupiter:junit-jupiter-engine` | Engine that executes Jupiter tests | Must be on test runtime, directly or transitively |
+| `org.junit.jupiter:junit-jupiter` | Aggregator for API + Params + Engine | **Simplest option** for most new projects |
+| `org.junit.platform:junit-platform-engine` | Engine API | Usually pulled in via transitive dependencies |
+| `org.junit.platform:junit-platform-launcher` | Launcher API for IDEs/build tools or custom tools | Depends on integration needs; **does not replace engine** |
+| `org.junit.platform:junit-platform-commons` | Common helpers | Usually transitive |
+| `org.junit.vintage:junit-vintage-engine` | Engine for legacy JUnit | Only during migration |
+| `org.junit:junit-bom` | BOM managing JUnit module versions | Recommended when using multiple JUnit modules |
+| `org.opentest4j:opentest4j` | Assertion/test failure API | Usually transitive |
+| `org.apiguardian:apiguardian-api` | API stability annotations | Usually transitive |
 
-Maven dùng metadata của artifact để giải quyết graph. Không nên thêm mọi JAR trong bảng vào POM chỉ vì chúng xuất hiện trong tài liệu.
+Maven uses artifact metadata to resolve the graph. Do not add every JAR in the table to your POM merely because it appears in documentation.
 
-### 4.1. Cách A: khai báo một aggregator
+### 4.1. Option A: declare a single aggregator
 
 ```xml
 <dependencies>
@@ -127,9 +127,9 @@ Maven dùng metadata của artifact để giải quyết graph. Không nên thê
 </dependencies>
 ```
 
-Artifact `junit-jupiter` 5.11.4 có các dependencies tới `junit-jupiter-api`, `junit-jupiter-params` và `junit-jupiter-engine`. Nhờ vậy chỉ một khai báo dễ hiểu là đủ để viết `@Test` và `@ParameterizedTest` rồi chạy qua một Surefire tương thích.
+The `junit-jupiter` 5.11.4 artifact depends on `junit-jupiter-api`, `junit-jupiter-params`, and `junit-jupiter-engine`. Thus, one clear declaration is enough to write `@Test` and `@ParameterizedTest` and run them via a compatible Surefire version.
 
-### 4.2. Cách B: tách API, Params và Engine
+### 4.2. Option B: separate API, Params, and Engine
 
 ```xml
 <dependencies>
@@ -154,11 +154,11 @@ Artifact `junit-jupiter` 5.11.4 có các dependencies tới `junit-jupiter-api`,
 </dependencies>
 ```
 
-Đây là **một lựa chọn thay cho aggregator**, không cần khai báo cả hai cấu hình cùng lúc. Cách này làm rõ trách nhiệm mỗi module nhưng phải quản lý version đồng nhất.
+This is an **alternative to the aggregator**; do not declare both setups at the same time. This approach clarifies each module's responsibility, though versions must be kept aligned.
 
-### 4.3. Vì sao API-only không phải một cấu hình đủ tin cậy?
+### 4.3. Why API-only is not a reliable configuration
 
-POM chỉ có:
+A POM with only:
 
 ```xml
 <dependency>
@@ -169,11 +169,11 @@ POM chỉ có:
 </dependency>
 ```
 
-có thể cho mã `import org.junit.jupiter.api.Test` **biên dịch**. Nhưng POM không chủ động bảo đảm runtime có một TestEngine implementation. Một số versions/configurations của Surefire có cơ chế tự giải quyết engine thích hợp; **không nên dựa vào điều đó để phát biểu rằng API và Engine là một**. Sử dụng aggregator hoặc khai báo engine rõ ràng làm hành vi minh bạch và dễ debug.
+allows `import org.junit.jupiter.api.Test` code to **compile**. However, the POM does not explicitly guarantee a TestEngine implementation at runtime. Some Surefire versions/configurations have mechanisms to resolve a suitable engine automatically; **do not rely on that to claim API and Engine are the same thing**. Using the aggregator or declaring the engine explicitly makes behavior transparent and easier to debug.
 
-## 5. Provider của Surefire khác TestEngine ra sao?
+## 5. How does a Surefire provider differ from a TestEngine?
 
-Maven Surefire Plugin thuộc khu vực `<build><plugins>` của POM. Nó chịu trách nhiệm điều phối kiểm thử trong Maven default lifecycle, thường ở phase `test`:
+Maven Surefire Plugin resides in the `<build><plugins>` section of the POM. It orchestrates testing within the Maven default lifecycle, usually in the `test` phase:
 
 ```xml
 <plugin>
@@ -183,19 +183,19 @@ Maven Surefire Plugin thuộc khu vực `<build><plugins>` của POM. Nó chịu
 </plugin>
 ```
 
-Khi Surefire chạy JUnit Platform, **Surefire provider** tích hợp Maven plugin với JUnit Platform Launcher, và Platform chuyển discovery/execution cho TestEngine phù hợp.
+When Surefire runs JUnit Platform, the **Surefire provider** integrates the Maven plugin with the JUnit Platform Launcher, and the Platform delegates discovery/execution to the appropriate TestEngine.
 
-- `surefire-junit-platform`: một provider thuộc hệ thống Surefire.
-- `junit-jupiter-engine`: implementation của JUnit Platform `TestEngine`.
-- `junit-platform-launcher`: API cho khởi động test plan và nhận kết quả.
+- `surefire-junit-platform`: a provider belonging to the Surefire system.
+- `junit-jupiter-engine`: an implementation of the JUnit Platform `TestEngine`.
+- `junit-platform-launcher`: the API for launching a test plan and receiving results.
 
-**Ba thứ không thay thế lẫn nhau.**
+**The three do not replace each other.**
 
-Với Surefire 3.5.2, JUnit Platform đã được hỗ trợ. Khi dự án khai báo một engine phù hợp, Surefire có thể dùng provider thích hợp mà bạn không cần đặt trực tiếp `surefire-junit-platform` vào project `<dependencies>`.
+In Surefire 3.5.2, JUnit Platform is already supported. When a project declares an appropriate engine, Surefire can use the matching provider without needing `surefire-junit-platform` added directly to project `<dependencies>`.
 
-Lưu ý các phiên bản Surefire **3.6.0 trở lên** có cơ chế thống nhất JUnit Platform cho nhiều framework theo tài liệu mới. Bài học này sử dụng Surefire **3.5.2** được ghim cụ thể, nên không gán mọi hành vi mặc định của bản 3.6.x cho bản 3.5.x.
+Note that Surefire versions **3.6.0 and above** introduce a unified JUnit Platform mechanism for multiple frameworks per newer documentation. This lesson specifically pins Surefire **3.5.2**, so do not assume every default behavior of 3.6.x applies to 3.5.x.
 
-### 5.1. Test execution thực tế gồm những bước nào?
+### 5.1. What steps make up actual test execution?
 
 ```text
 mvn test
@@ -210,20 +210,20 @@ target/test-classes
 surefire:test
    |
    +--> scan class names (patterns / include / exclude)
-   +--> chọn provider và test runtime classpath
+   +--> select provider and test runtime classpath
    +--> JUnit Platform Launcher
-   +--> discover qua Jupiter Engine
-   +--> execute và thu thập sự kiện
+   +--> discover via Jupiter Engine
+   +--> execute and collect events
    |
    v
 target/surefire-reports/*.txt, *.xml
 ```
 
-Một lỗi ở bước scan có thể làm số test bằng 0 **dù TestEngine đã có**. Ngược lại, tên class hợp lệ không đảm bảo engine được cung cấp. Cần tìm lỗi ở đúng tầng.
+An error in the scan step can leave the test count at 0 **even when TestEngine is present**. Conversely, a valid class name does not guarantee the engine is supplied. Troubleshoot at the right layer.
 
-## 6. Scope test và classpath đúng
+## 6. Test scope and the right classpath
 
-JUnit dependencies phục vụ mã trong `src/test/java`, vì thế scope thường dùng là `test`:
+JUnit dependencies serve code in `src/test/java`, so the typical scope is `test`:
 
 ```xml
 <dependency>
@@ -234,22 +234,22 @@ JUnit dependencies phục vụ mã trong `src/test/java`, vì thế scope thư�
 </dependency>
 ```
 
-Bảng phạm vi rút gọn:
+Condensed scope table:
 
-| Phạm vi | Main compile classpath | Main runtime classpath | Test compile/runtime |
+| Scope | Main compile classpath | Main runtime classpath | Test compile/runtime |
 | --- | --- | --- | --- |
-| `compile` (mặc định) | Có | Có | Có |
-| `runtime` | Không trực tiếp | Có | Có |
-| `provided` | Có | Không được Maven tự đưa vào runtime thông thường | Có |
-| `test` | Không | Không | **Có** |
+| `compile` (default) | Yes | Yes | Yes |
+| `runtime` | Not directly | Yes | Yes |
+| `provided` | Yes | Not automatically included by Maven in standard runtime | Yes |
+| `test` | No | No | **Yes** |
 
-Đặt JUnit ở `compile` chỉ để “test chạy được” thường làm thư viện kiểm thử xuất hiện không cần thiết trong dependency graph của consumer. Đúng giải pháp là đặt test code ở `src/test/java` và JUnit dependencies ở scope `test`.
+Putting JUnit in `compile` just to "make tests run" needlessly exposes the testing library in consumers' dependency graphs. The right solution is to keep test code in `src/test/java` and JUnit dependencies in `test` scope.
 
-Lớp ứng dụng thông thường không nên import `org.junit.jupiter.api.*`. Nếu main code cần một API phục vụ logic nghiệp vụ, đó là thiết kế khác với framework để kiểm thử.
+Regular application classes should not import `org.junit.jupiter.api.*`. If main code needs an API for business logic, that is a separate design concern from a testing framework.
 
-## 7. JUnit BOM giúp tránh version mismatch
+## 7. JUnit BOM prevents version mismatches
 
-JUnit Jupiter và JUnit Platform **không có chuỗi version giống nhau**:
+JUnit Jupiter and JUnit Platform **do not share the same version sequence**:
 
 ```text
 JUnit Jupiter:  5.11.4
@@ -258,9 +258,9 @@ JUnit Vintage:  5.11.4
 JUnit BOM:      5.11.4
 ```
 
-Đây là version family tương thích của JUnit 5.11.4, không phải lỗi version lệch. Bạn không nên đặt version `5.11.4` cho `junit-platform-launcher` (nhóm Platform phát hành ở version `1.11.4` tương ứng).
+This is the compatible version family for JUnit 5.11.4, not a mismatched version error. You should not assign version `5.11.4` to `junit-platform-launcher` (the Platform group releases under the corresponding `1.11.4` version).
 
-Cách quản lý trong POM:
+Management in the POM:
 
 ```xml
 <dependencyManagement>
@@ -276,7 +276,7 @@ Cách quản lý trong POM:
 </dependencyManagement>
 ```
 
-Trong `<dependencies>`, sau đó có thể bỏ version của các JUnit artifacts BOM quản lý:
+Under `<dependencies>`, you can then omit versions for BOM-managed JUnit artifacts:
 
 ```xml
 <dependencies>
@@ -293,13 +293,13 @@ Trong `<dependencies>`, sau đó có thể bỏ version của các JUnit artifac
 </dependencies>
 ```
 
-BOM là dependency management, **không tự thêm** JUnit Jupiter, Jupiter Engine hoặc Launcher vào classpath. Trong một dự án có parent/framework quản lý JUnit sẵn (ví dụ một số cấu hình Spring Boot), cần đối chiếu effective POM trước khi import thêm BOM trùng.
+A BOM is dependency management; it **does not automatically add** JUnit Jupiter, Jupiter Engine, or Launcher to the classpath. In a project where a parent/framework already manages JUnit (such as certain Spring Boot setups), check the effective POM before importing a duplicate BOM.
 
-## 8. Dự án thực hành Java 17: 5 lượt test được Jupiter Engine thực thi
+## 8. Hands-on Java 17 project: 5 test runs executed by Jupiter Engine
 
-Ta sẽ tạo một dự án nhỏ tính tổng tiền. Mã Java sản phẩm độc lập JUnit; bộ test có hai phương thức `@Test` và một `@ParameterizedTest` với ba bộ dữ liệu. Khi JUnit Platform/Engine và Surefire cấu hình chính xác, nó tạo **5 lượt kiểm thử**.
+We will create a small project that calculates invoice totals. Production Java code is independent of JUnit; the test suite has two `@Test` methods and one `@ParameterizedTest` with three data rows. When JUnit Platform/Engine and Surefire are configured properly, it generates **5 test invocations**.
 
-### 8.1. Cấu trúc
+### 8.1. Structure
 
 ```text
 junit-platform-demo/
@@ -312,11 +312,11 @@ junit-platform-demo/
         └── InvoiceTest.java
 ```
 
-Điều kiện: JDK 17+, Maven tương thích như Maven 3.9.x, repository có thể tải các artifact nếu local cache chưa có. Các version ghim trong POM phục vụ ví dụ ổn định, không phải tuyên bố phiên bản mới nhất hiện tại.
+Prerequisites: JDK 17+, a compatible Maven such as Maven 3.9.x, and a repository capable of downloading artifacts if the local cache does not have them yet. Versions pinned in the POM serve as a stable example, not a claim of the latest available versions.
 
-### 8.2. POM đầy đủ
+### 8.2. Complete POM
 
-Tạo `junit-platform-demo/pom.xml`:
+Create `junit-platform-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -355,7 +355,7 @@ Tạo `junit-platform-demo/pom.xml`:
             <scope>test</scope>
         </dependency>
 
-        <!-- Tường minh hóa Launcher; BOM quản lý version Platform -->
+        <!-- Explicit Launcher; BOM manages the Platform version -->
         <dependency>
             <groupId>org.junit.platform</groupId>
             <artifactId>junit-platform-launcher</artifactId>
@@ -393,17 +393,17 @@ Tạo `junit-platform-demo/pom.xml`:
 </project>
 ```
 
-Điểm cần chú ý:
+Key notes:
 
-1. JUnit BOM quản lý versions của các artifact JUnit, **không tự thêm dependency**.
-2. `junit-jupiter` aggregator giúp test code nhìn thấy API/Params và test runner tìm thấy Jupiter Engine.
-3. `junit-platform-launcher` ở scope test minh họa dependency phục vụ tooling. Các versions Surefire hỗ trợ hiện đại có thể tự cấp Launcher; dependency trực tiếp này **không bắt buộc cho mọi POM**.
-4. Surefire ở `build/plugins`, không nằm trong `dependencies` của project.
-5. `failIfNoTests=true` là một guardrail: khi không có test nào được Surefire tìm thấy, build phải báo lỗi thay vì âm thầm coi đó là thành công. Nó không tự tăng test coverage.
+1. The JUnit BOM manages versions of JUnit artifacts; it **does not add dependencies by itself**.
+2. The `junit-jupiter` aggregator exposes API/Params to test code and Jupiter Engine to the test runner.
+3. `junit-platform-launcher` in `test` scope illustrates a tooling dependency. Modern supported Surefire versions can supply the Launcher themselves; this direct dependency is **not mandatory for every POM**.
+4. Surefire goes in `build/plugins`, not inside project `dependencies`.
+5. `failIfNoTests=true` is a guardrail: when Surefire finds no tests, the build must fail instead of silently reporting success. It does not increase test coverage by itself.
 
-### 8.3. Mã chính
+### 8.3. Main code
 
-Tạo `src/main/java/dev/lesson/Invoice.java`:
+Create `src/main/java/dev/lesson/Invoice.java`:
 
 ```java
 package dev.lesson;
@@ -426,7 +426,7 @@ public final class Invoice {
 }
 ```
 
-Tạo `src/main/java/dev/lesson/App.java`:
+Create `src/main/java/dev/lesson/App.java`:
 
 ```java
 package dev.lesson;
@@ -442,11 +442,11 @@ public final class App {
 }
 ```
 
-Hàm `Math.multiplyExact` là Java API tiêu chuẩn; nó không trả kết quả tràn số nguyên im lặng. Chương trình sản phẩm không import bất kỳ lớp nào thuộc JUnit.
+`Math.multiplyExact` is a standard Java API; it does not silently wrap around on integer overflow. Production code does not import any JUnit class.
 
-### 8.4. Test code dùng Jupiter API và Params
+### 8.4. Test code using Jupiter API and Params
 
-Tạo `src/test/java/dev/lesson/InvoiceTest.java`:
+Create `src/test/java/dev/lesson/InvoiceTest.java`:
 
 ```java
 package dev.lesson;
@@ -482,17 +482,17 @@ class InvoiceTest {
 }
 ```
 
-Có **3 phương thức kiểm thử** nhưng **5 lượt thực thi**:
+There are **3 test methods** but **5 execution runs**:
 
-- `calculatesInvoice`: một lượt.
-- `rejectsNegativeQuantity`: một lượt.
-- `totalFromTable`: ba lượt từ ba dòng `@CsvSource`.
+- `calculatesInvoice`: one run.
+- `rejectsNegativeQuantity`: one run.
+- `totalFromTable`: three runs from the three `@CsvSource` rows.
 
-Không cần khai báo class/method là `public` khi dùng Jupiter đúng cách. Test runner phát hiện class top-level `InvoiceTest` theo quy ước tên Surefire, còn Jupiter Engine nhận diện annotations và tạo các invocations tương ứng.
+You do not need to declare the class/methods `public` when using Jupiter properly. The test runner detects top-level class `InvoiceTest` via Surefire naming conventions, and Jupiter Engine recognizes the annotations and generates the corresponding invocations.
 
-### 8.5. Lệnh chạy và kết quả
+### 8.5. Run commands and results
 
-Trong thư mục chứa `pom.xml`:
+In the directory containing `pom.xml`:
 
 ```bash
 mvn -version
@@ -500,22 +500,22 @@ mvn clean verify
 java -cp target/classes dev.lesson.App
 ```
 
-Nếu Maven và JDK tương thích, dependencies/plugins tải được và nguồn được lưu đúng UTF-8, Surefire chạy 5 lượt tests. Những **số liệu cần đối chiếu** thường hiển thị ở dạng:
+If Maven and JDK are compatible, dependencies/plugins download, and sources are saved in UTF-8, Surefire runs 5 test invocations. The **metrics to check** typically appear like:
 
 ```text
 Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là đoạn đại diện cho kết quả mong đợi, **không phải bản chép nguyên văn toàn bộ log**; Maven có thể thêm prefix/timing và các thông tin plugin khác.
+This represents the expected result, **not a verbatim copy of the full log**; Maven may add prefixes/timing and other plugin details.
 
-Ứng dụng in chính xác một dòng stdout:
+The application prints exactly one line to stdout:
 
 ```text
 Thành tiền: 750 xu
 ```
 
-Các file đầu ra điển hình:
+Typical output files:
 
 ```text
 target/classes/dev/lesson/Invoice.class
@@ -525,11 +525,11 @@ target/surefire-reports/
 target/junit-platform-demo-1.0.0-SNAPSHOT.jar
 ```
 
-JAR chuẩn không tự kèm test classes hoặc JUnit dependencies. POM ví dụ không khai báo `Main-Class` trong manifest, vì thế không dùng `java -jar target/junit-platform-demo-1.0.0-SNAPSHOT.jar` rồi kỳ vọng đó là executable JAR; lệnh chạy đúng đã nêu là `java -cp target/classes dev.lesson.App`.
+A standard JAR does not bundle test classes or JUnit dependencies. The example POM does not declare `Main-Class` in its manifest, so do not run `java -jar target/junit-platform-demo-1.0.0-SNAPSHOT.jar` expecting an executable JAR; the proper run command shown is `java -cp target/classes dev.lesson.App`.
 
-### 8.6. Biên dịch trực tiếp mã chính, không chạy test
+### 8.6. Compiling main code directly without running tests
 
-Vì mã chính chỉ dùng Java Standard Library, có thể minh họa bằng lệnh thủ công trên Bash:
+Since the main code uses only the Java Standard Library, you can illustrate manual compilation on Bash:
 
 ```bash
 mkdir -p target/manual-main
@@ -547,11 +547,11 @@ javac -encoding UTF-8 --release 17 -d target/manual-main src/main/java/dev/lesso
 java -cp target/manual-main dev.lesson.App
 ```
 
-Dòng stdout vẫn là `Thành tiền: 750 xu`. Lệnh trên **không compile hoặc chạy InvoiceTest**; để chạy unit tests cần test classpath, provider/Launcher và engine phù hợp. Đừng lấy thành công của lệnh `javac` này thay cho kết quả `mvn test`.
+The stdout line remains `Thành tiền: 750 xu`. The command above **neither compiles nor runs `InvoiceTest`**; running unit tests requires the test classpath, provider/Launcher, and appropriate engine. Do not mistake a successful `javac` command for `mvn test` results.
 
-## 9. Xem engine và API thực tế trong dependency tree
+## 9. Inspecting the actual engine and API in the dependency tree
 
-Chạy:
+Run:
 
 ```bash
 mvn dependency:tree
@@ -559,7 +559,7 @@ mvn dependency:tree -Dincludes=org.junit.jupiter
 mvn dependency:tree -Dincludes=org.junit.platform
 ```
 
-Trong dependency graph của demo, bạn sẽ tìm thấy những artifact như:
+In the demo's dependency graph, you will find artifacts such as:
 
 ```text
 org.junit.jupiter:junit-jupiter:jar:5.11.4:test
@@ -569,25 +569,25 @@ org.junit.jupiter:junit-jupiter-engine:jar:5.11.4:test
 org.junit.platform:junit-platform-launcher:jar:1.11.4:test
 ```
 
-Đây là **danh sách rút gọn các thành phần cần quan sát**, không phải output đầy đủ; thực tế sẽ có các dependencies bắc cầu khác như JUnit Platform Commons, Engine API, OpenTest4J, API Guardian.
+This is a **condensed list of components to look for**, not the complete output; in practice there will be other transitive dependencies such as JUnit Platform Commons, Engine API, OpenTest4J, and API Guardian.
 
-Một lệnh lọc engine:
+An engine filter command:
 
 ```bash
 mvn dependency:tree -Dincludes=org.junit.jupiter:junit-jupiter-engine
 ```
 
-Nếu engine không nằm trong test runtime graph do dependency bị loại hoặc version thay đổi, hãy xem POM và dependencyManagement. Nếu engine có mặt nhưng số test vẫn bằng 0, kiểm tra Surefire class patterns, imports, filters và skip flags; **không tự kết luận là thiếu engine**.
+If the engine is missing from the test runtime graph because a dependency was excluded or a version changed, inspect the POM and `dependencyManagement`. If the engine is present yet the test count is still 0, check Surefire class patterns, imports, filters, and skip flags; **do not automatically conclude the engine is missing**.
 
-### 9.1. Launcher không phải TestEngine
+### 9.1. Launcher is not a TestEngine
 
-`junit-platform-launcher` cung cấp API để công cụ điều phối discovery và execution. Nó có thể được Surefire/IDE sử dụng, nhưng **không tự quyết định cách chạy Jupiter @Test**. Vai trò đó là của `junit-jupiter-engine`.
+`junit-platform-launcher` provides the API for tools to coordinate discovery and execution. It can be used by Surefire/IDEs, but **it does not decide how to run Jupiter `@Test` methods itself**. That role belongs to `junit-jupiter-engine`.
 
-Ngược lại, `junit-platform-engine` chứa API dành cho engine writers, cũng không phải một engine implementation đủ để chạy Jupiter tests. Kiểm tra artifact ID khi debug vì ba tên này rất dễ nhầm.
+Conversely, `junit-platform-engine` holds the API for engine writers and is not an engine implementation sufficient to run Jupiter tests either. Check artifact IDs when debugging because these three names are easily confused.
 
-## 10. Maven nhận diện tên lớp test thế nào?
+## 10. How does Maven recognize test class names?
 
-Maven Surefire Plugin mặc định quét các test classes phù hợp mẫu tên như:
+Maven Surefire Plugin by default scans test classes matching name patterns such as:
 
 ```text
 **/Test*.java
@@ -596,20 +596,20 @@ Maven Surefire Plugin mặc định quét các test classes phù hợp mẫu tê
 **/*TestCase.java
 ```
 
-Ví dụ:
+Examples:
 
-| Tên lớp/tệp | Mặc định thường được Surefire xét? |
+| Class/file name | Typically considered by Surefire by default? |
 | --- | --- |
-| `InvoiceTest.java` | Có |
-| `TestInvoice.java` | Có |
-| `InvoiceTests.java` | Có |
-| `InvoiceTestCase.java` | Có |
-| `InvoiceSpec.java` | Không, nếu không cấu hình includes |
-| `InvoiceIT.java` | Thường dành cho Failsafe, không theo pattern unit-test mặc định |
+| `InvoiceTest.java` | Yes |
+| `TestInvoice.java` | Yes |
+| `InvoiceTests.java` | Yes |
+| `InvoiceTestCase.java` | Yes |
+| `InvoiceSpec.java` | No, unless includes are configured |
+| `InvoiceIT.java` | Usually meant for Failsafe, not default unit-test patterns |
 
-**Quét class ở Surefire khác với discovery method trong Jupiter Engine.** Surefire có thể chọn `InvoiceTest` theo tên, sau đó Jupiter engine tìm các test descriptors bên trong class đó.
+**Class scanning in Surefire differs from method discovery in Jupiter Engine.** Surefire can select `InvoiceTest` by name, after which Jupiter Engine finds test descriptors inside that class.
 
-Một lớp được biên dịch nhưng không khớp include patterns có thể khiến `Tests run: 0` mà không có lỗi thiếu API. Nếu muốn dùng hậu tố `Spec`, cần đổi tên hoặc cấu hình Surefire includes:
+A compiled class that does not match include patterns can result in `Tests run: 0` without a missing-API error. If you want to use a `Spec` suffix, rename the class or configure Surefire includes:
 
 ```xml
 <configuration>
@@ -621,13 +621,13 @@ Một lớp được biên dịch nhưng không khớp include patterns có th�
 </configuration>
 ```
 
-Đây là **đoạn thay thế configuration của Surefire Plugin**, không phải POM hoàn chỉnh. Nếu dự án có thêm những quy ước tên khác, hãy giữ các patterns cần thiết khi tùy biến thay vì vô tình loại chúng.
+This is a **configuration replacement snippet for Surefire Plugin**, not a complete POM. If the project has other naming conventions, preserve the needed patterns when customizing instead of accidentally dropping them.
 
-Nested tests của Jupiter nằm trong class top-level đã được tìm thấy có thể vẫn được engine xử lý. Việc Surefire không quét trực tiếp mọi nested class không có nghĩa JUnit Jupiter `@Nested` không dùng được.
+Jupiter nested tests inside a discovered top-level class can still be processed by the engine. The fact that Surefire does not scan every nested class directly does not mean JUnit Jupiter `@Nested` cannot be used.
 
-## 11. Cấu hình test runner: failIfNoTests và chọn test
+## 11. Test runner configuration: failIfNoTests and selecting tests
 
-Trong POM demo:
+In the demo POM:
 
 ```xml
 <configuration>
@@ -635,33 +635,33 @@ Trong POM demo:
 </configuration>
 ```
 
-Tham số này ngăn trường hợp **không có test nào được Surefire tìm thấy** mà vẫn báo build xanh. Nó không đảm bảo kiểm thử đầy đủ hoặc không có test nào bị filter khi vẫn còn test khác.
+This parameter prevents cases where **Surefire finds no tests** yet still reports a green build. It does not guarantee full testing or that no test was filtered out while other tests remain.
 
-Chạy riêng lớp:
+Run a single class:
 
 ```bash
 mvn -Dtest=InvoiceTest test
 ```
 
-Chạy một phương thức:
+Run a single method:
 
 ```bash
 mvn -Dtest=InvoiceTest#calculatesInvoice test
 ```
 
-Khi chọn đúng phương thức `calculatesInvoice`, kỳ vọng là **1** lượt test, không phải 5.
+When selecting only `calculatesInvoice`, the expected count is **1** test run, not 5.
 
-Với Windows PowerShell, có thể quote đối số để tránh tác động của ký tự đặc biệt:
+With Windows PowerShell, quote the argument to avoid special character issues:
 
 ```powershell
 mvn '-Dtest=InvoiceTest#calculatesInvoice' test
 ```
 
-Nếu dùng `-Dtest=NonExistentTest`, Surefire có thể thất bại bởi chế độ kiểm tra test được chỉ định riêng (tham số `failIfNoSpecifiedTests`). Đó là cơ chế khác với `failIfNoTests` cho trường hợp không có test tổng quát.
+If you pass `-Dtest=NonExistentTest`, Surefire may fail due to its check for explicitly specified tests (`failIfNoSpecifiedTests` parameter). That is a different mechanism from `failIfNoTests` for the general no-tests case.
 
-## 12. Lọc theo @Tag và engine
+## 12. Filtering by @Tag and engine
 
-JUnit Jupiter hỗ trợ gắn nhãn qua `@Tag`:
+JUnit Jupiter supports labeling via `@Tag`:
 
 ```java
 package dev.lesson;
@@ -679,9 +679,9 @@ class SmokeInvoiceTest {
 }
 ```
 
-**Đây là một lớp test bổ sung**, không phải phần của ví dụ 5 lượt test. Nếu thêm vào `src/test/java/dev/lesson/` với cấu hình demo ban đầu, full test suite sẽ có thêm một test (tổng 6).
+**This is an additional test class**, not part of the 5-run example. If added to `src/test/java/dev/lesson/` with the original demo config, the full test suite gains one more test (6 total).
 
-Với Surefire hỗ trợ JUnit Platform, tag filter thường được cấu hình bằng:
+With a JUnit Platform-capable Surefire, tag filters are typically configured with:
 
 ```xml
 <configuration>
@@ -689,28 +689,28 @@ Với Surefire hỗ trợ JUnit Platform, tag filter thường được cấu h�
 </configuration>
 ```
 
-Hoặc trong cấu hình phù hợp dùng property:
+Or in matching configurations using the property:
 
 ```bash
 mvn -Dgroups=smoke test
 ```
 
-Chỉ những test phù hợp filter mới được xét chạy. Đừng đổi filters rồi cho rằng số test của full suite vẫn phải là 5; phải xác định rõ bài nào đang được chọn.
+Only tests matching the filter are considered for execution. Do not change filters and still assume the full suite count remains 5; clearly identify which tests are being selected.
 
-JUnit Platform còn cho phép engine filters (chọn `junit-jupiter`, `junit-vintage`...). Trước khi dùng, hãy xác nhận engine ID và plugin version hỗ trợ đúng cấu hình. Một engine filter sai có thể làm test của mô hình khác biến mất khỏi báo cáo.
+JUnit Platform also supports engine filters (selecting `junit-jupiter`, `junit-vintage`, etc.). Before using them, confirm the engine ID and that the plugin version supports that configuration. A wrong engine filter can make tests from another model disappear from reports.
 
-## 13. JUnit 4 và Vintage: migration có chủ đích
+## 13. JUnit 4 and Vintage: intentional migration
 
-JUnit 4 dùng API khác Jupiter, ví dụ:
+JUnit 4 uses a different API from Jupiter, for example:
 
 ```java
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 ```
 
-Khi muốn chạy những test cũ qua JUnit Platform, thường cần JUnit 4 API và Vintage Engine ở scope `test`.
+When you want to run legacy tests via JUnit Platform, you typically need the JUnit 4 API and Vintage Engine in `test` scope.
 
-**Đoạn XML bổ sung** cho POM đã import JUnit BOM:
+**Additional XML snippet** for a POM that already imports the JUnit BOM:
 
 ```xml
 <dependency>
@@ -726,9 +726,9 @@ Khi muốn chạy những test cũ qua JUnit Platform, thường cần JUnit 4 A
 </dependency>
 ```
 
-JUnit BOM quản lý `junit-vintage-engine`, nhưng version của artifact JUnit 4 `junit:junit:4.13.2` được khai báo rõ.
+The JUnit BOM manages `junit-vintage-engine`, while the JUnit 4 artifact `junit:junit:4.13.2` has its version explicitly declared.
 
-Một class JUnit 4 dành cho nhánh migration:
+A JUnit 4 class for a migration branch:
 
 ```java
 package dev.lesson;
@@ -744,23 +744,23 @@ public class LegacyInvoiceTest {
 }
 ```
 
-Đây **không phải phần của dự án demo 5 tests**. Nếu thêm class này và cấu hình Vintage hoạt động cùng Jupiter, số test của full suite tăng lên, và phải kiểm tra cả provider/filters/report.
+This **is not part of the 5-test demo project**. If you add this class and Vintage works alongside Jupiter, the full suite test count increases, and you should verify providers, filters, and reports.
 
-Không thêm Vintage trong dự án chỉ có Jupiter tests. Với migration, trước/sau khi bỏ Vintage phải so sánh test count, bởi những test JUnit 4 chưa được viết lại có thể không còn chạy.
+Do not add Vintage in a project that only has Jupiter tests. During migration, compare test counts before and after removing Vintage, because unrewritten JUnit 4 tests may stop running.
 
-## 14. Surefire và Failsafe cùng dùng engine nhưng phục vụ giai đoạn khác nhau
+## 14. Surefire and Failsafe share engines but serve different stages
 
-Maven Surefire Plugin thường chạy **unit tests** ở phase `test`. Maven Failsafe Plugin được cấu hình để chạy **integration tests** ở phase `integration-test` và đánh giá kết quả ở `verify`.
+Maven Surefire Plugin typically runs **unit tests** in the `test` phase. Maven Failsafe Plugin is configured to run **integration tests** in the `integration-test` phase and evaluate results in `verify`.
 
-| Nội dung | Surefire | Failsafe |
+| Item | Surefire | Failsafe |
 | --- | --- | --- |
-| Mục đích thông dụng | Unit tests | Integration tests |
+| Typical purpose | Unit tests | Integration tests |
 | Phase | `test` | `integration-test` + `verify` |
-| Mẫu tên | `*Test`, `Test*`, `*Tests`, `*TestCase` | `*IT`, `IT*`, `*ITCase` |
+| Name patterns | `*Test`, `Test*`, `*Tests`, `*TestCase` | `*IT`, `IT*`, `*ITCase` |
 | Report | `target/surefire-reports` | `target/failsafe-reports` |
-| TestEngine | Có thể dùng Jupiter Engine | Cũng có thể dùng Jupiter Engine |
+| TestEngine | Can use Jupiter Engine | Can also use Jupiter Engine |
 
-Ví dụ cấu hình Failsafe **chỉ dành cho dự án thật sự có integration tests**:
+Example Failsafe configuration **only for projects that genuinely have integration tests**:
 
 ```xml
 <plugin>
@@ -778,65 +778,65 @@ Ví dụ cấu hình Failsafe **chỉ dành cho dự án thật sự có integra
 </plugin>
 ```
 
-POM demo mục 8 **không cấu hình Failsafe**. Vì vậy không nói rằng `mvn clean verify` của demo tự chạy integration tests; nó dùng Surefire để chạy các unit tests đang có.
+The demo POM in Section 8 **does not configure Failsafe**. Therefore, do not say that `mvn clean verify` in the demo automatically runs integration tests; it uses Surefire to run the existing unit tests.
 
-Goal `verify` của Failsafe có vai trò kiểm tra kết quả sau giai đoạn integration-test và các hoạt động liên quan, tránh dừng quá sớm trước khi thực hiện những bước teardown đã cấu hình.
+Failsafe's `verify` goal checks results after the integration-test stage and related activities, avoiding premature termination before configured teardown steps execute.
 
-## 15. Cấu hình JUnit Platform qua file resource
+## 15. Configuring JUnit Platform via a resource file
 
-Trong dự án có nhu cầu, tạo:
+In projects that need it, create:
 
 ```text
 src/test/resources/junit-platform.properties
 ```
 
-Ví dụ tùy chọn:
+Example options:
 
 ```properties
 junit.jupiter.testinstance.lifecycle.default = per_method
 junit.jupiter.execution.parallel.enabled = false
 ```
 
-Đây là **file tùy chọn**; không cần để chạy POM demo. Maven đưa `src/test/resources` vào test runtime classpath, và JUnit Platform/Jupiter đọc các configuration parameters phù hợp.
+This is an **optional file**; it is not needed to run the demo POM. Maven places `src/test/resources` on the test runtime classpath, and JUnit Platform/Jupiter reads the relevant configuration parameters.
 
-**File này không thay thế engine dependency.** Nó không tự thêm `junit-jupiter-engine`, không sửa Maven Surefire plugin version và không bảo đảm các test classes phù hợp patterns đã được chọn.
+**This file does not replace the engine dependency.** It does not add `junit-jupiter-engine`, change the Maven Surefire plugin version, or guarantee that test classes matching patterns were selected.
 
-Các dự án có thể cấu hình parameters qua Surefire `configurationParameters` hoặc system properties, nhưng nên quản lý một nguồn cấu hình rõ ràng. Nếu nhiều nơi đặt giá trị mâu thuẫn, hãy xem nguyên tắc ưu tiên theo JUnit Platform và đối chiếu hiệu lực thực tế.
+Projects can configure parameters via Surefire `configurationParameters` or system properties, but you should manage one clear source of configuration. If multiple places set conflicting values, check JUnit Platform precedence rules and verify effective values.
 
-## 16. Phân biệt 0 test, test bị skip và test bị filter
+## 16. Distinguishing 0 tests, skipped tests, and filtered tests
 
-Khi CI có ít test hơn mong đợi, hãy phân loại:
+When CI runs fewer tests than expected, classify the cause:
 
-- **Không được phát hiện**: Surefire không chọn class, không có annotations phù hợp hoặc engine không phát hiện test case.
-- **Filter loại bỏ**: chỉ chạy một tag, method, class hoặc engine; những test khác không được chọn cho lượt này.
-- **Disabled**: Jupiter `@Disabled` báo skip theo cơ chế Jupiter, thường góp vào skipped statistics.
-- **Skip Maven**: `-DskipTests` thường bỏ thực thi test; `-Dmaven.test.skip=true` có thể bỏ biên dịch và chạy test với các plugin hỗ trợ.
-- **Test thất bại**: assertion sai dẫn tới failure; exception không dự đoán hoặc lỗi khởi tạo có thể là error.
-- **Test không có trong module đang build**: chạy sai thư mục hoặc chỉ chọn `-pl` một module khác.
+- **Not discovered**: Surefire did not select the class, annotations are missing/wrong, or the engine did not discover test cases.
+- **Excluded by filter**: only one tag, method, class, or engine was run; other tests were not selected for this run.
+- **Disabled**: Jupiter `@Disabled` reports a skip via Jupiter's mechanism, usually contributing to skipped statistics.
+- **Maven skip**: `-DskipTests` typically skips test execution; `-Dmaven.test.skip=true` can skip compiling and running tests with supporting plugins.
+- **Test failure**: assertion mismatch causes a failure; unexpected exceptions or initialization errors may become errors.
+- **Tests not in the built module**: running in the wrong directory or using `-pl` to select another module.
 
-Hai lệnh minh họa:
+Two illustrative commands:
 
 ```bash
 mvn -DskipTests clean package
 mvn -Dmaven.test.skip=true clean package
 ```
 
-Chúng không phải quy trình QA bình thường. Một build có `BUILD SUCCESS` khi test bị bỏ qua **không chứng minh kiểm thử đã pass**.
+These are not normal QA workflows. A `BUILD SUCCESS` build when tests were skipped **does not prove tests passed**.
 
-Tương tự, khi có test khác vẫn chạy, `failIfNoTests=true` không bắt buộc phát hiện mọi test vô tình bị loại; cần so sánh test count và reports với kỳ vọng của dự án.
+Likewise, when other tests still run, `failIfNoTests=true` will not necessarily catch an accidentally excluded test; compare test counts and reports against project expectations.
 
-## 17. Vì sao cùng một POM nhưng IDE chạy được, Maven không chạy?
+## 17. Why does the same POM run in the IDE but not in Maven?
 
-IDE và Maven có thể dùng:
+The IDE and Maven may use:
 
-- JDK và test runner khác.
-- Classpath do IDE tạo gồm engine/launcher mà Maven chưa có.
-- Phương thức phát hiện test không giống Surefire naming patterns.
-- Profile Maven, dependencyManagement hoặc module context khác.
-- Version JUnit Platform/Jupiter đã được IDE bundle hoặc tải riêng.
-- Flags filter, parallel execution hoặc skip khác.
+- Different JDKs and test runners.
+- An IDE-constructed classpath containing an engine/launcher that Maven does not have.
+- Test discovery methods different from Surefire naming patterns.
+- Different Maven profiles, `dependencyManagement`, or module contexts.
+- JUnit Platform/Jupiter versions bundled or separately downloaded by the IDE.
+- Different filter, parallel execution, or skip flags.
 
-Lệnh điều tra:
+Investigation commands:
 
 ```bash
 mvn -version
@@ -845,75 +845,75 @@ mvn dependency:tree
 mvn clean test
 ```
 
-Nếu Maven build thất bại do lỗi tải artifact, trước hết cần xử lý repository/mirror/settings; đừng coi đó là lỗi `@Test`. Nếu API có nhưng engine thiếu hoặc không tương thích, xem dependency graph. Nếu test source compile xong nhưng không được chạy, xem Surefire scan patterns và reports.
+If the Maven build fails due to an artifact download error, resolve repository/mirror/settings issues first; do not treat it as a `@Test` bug. If the API is present but the engine is missing or incompatible, inspect the dependency graph. If test sources compile but do not run, check Surefire scan patterns and reports.
 
-**Ưu tiên kết quả Maven CLI của đúng module khi đánh giá CI**, không chỉ nút Run Test trong IDE.
+**Prioritize Maven CLI results in the right module when evaluating CI**, not just the Run Test button in the IDE.
 
-## 18. Những lỗi và hướng xử lý phổ biến
+## 18. Common errors and resolutions
 
-| Triệu chứng | Khả năng chính | Cách xử lý |
+| Symptom | Primary possibility | Resolution |
 | --- | --- | --- |
-| `package org.junit.jupiter.api does not exist` | Chưa có Jupiter API trên test compile classpath | Thêm aggregator/API đúng scope test, kiểm tra GAV |
-| `package org.junit.jupiter.params does not exist` | Thiếu Params hoặc aggregator | Thêm `junit-jupiter-params` hoặc `junit-jupiter` |
-| `No TestEngine available` hoặc lỗi launcher | Engine runtime thiếu hoặc version xung đột | Xem `dependency:tree`, thêm engine, align BOM |
-| `Tests run: 0` | Surefire patterns, filters, skip, module hoặc engine | Kiểm tra `InvoiceTest`, reports, plugin config |
-| Test JUnit 4 không chạy | Dùng annotation cũ nhưng thiếu Vintage/provider phù hợp | Thêm JUnit 4 + Vintage cho migration |
-| Test Java class chạy được bằng IDE nhưng Maven không | Chênh dependency/runner hoặc naming | Kiểm tra Maven CLI và effective POM |
-| `NoSuchMethodError` trong JUnit Platform | Module JUnit bị lệch versions | Import BOM, bỏ overrides, kiểm tra graph |
-| Maven báo missing version | BOM không được import đúng hoặc không quản lý artifact | Kiểm tra `dependencyManagement`, groupId/artifactId |
-| Mất parameterized tests | Thiếu `junit-jupiter-params` hoặc filter | Kiểm tra imports, graph và report |
-| Không thấy Surefire reports | Chưa chạy phase test, skip hoặc plugin fail sớm | Chạy `mvn clean test`, đọc log |
-| 0 tests nhưng `BUILD SUCCESS` | Không bật guardrail, hoặc test phase không chạy | Xem `failIfNoTests` và số test thực tế |
-| Failsafe không chạy IT | Chưa cấu hình executions | Bind goals `integration-test` và `verify` |
-| JUnit có mặt trong production dependencies | Dùng scope `compile` không cần thiết | Chuyển JUnit test dependencies về scope `test` |
-| ConsoleLauncher dùng version không khớp | Chạy JAR/launcher riêng không đồng nhất | Chọn phiên bản Platform tương thích và classpath chính xác |
-| Test bị chạy hai lần | Trùng runner/provider/config hoặc gọi nhiều goals | Kiểm tra execution plan và reports |
+| `package org.junit.jupiter.api does not exist` | Jupiter API missing from test compile classpath | Add aggregator/API in test scope, check GAV |
+| `package org.junit.jupiter.params does not exist` | Missing Params or aggregator | Add `junit-jupiter-params` or `junit-jupiter` |
+| `No TestEngine available` or launcher error | Missing runtime engine or version conflict | Check `dependency:tree`, add engine, align BOM |
+| `Tests run: 0` | Surefire patterns, filters, skip, module, or engine | Check `InvoiceTest`, reports, plugin config |
+| JUnit 4 tests do not run | Using old annotations without Vintage/suitable provider | Add JUnit 4 + Vintage for migration |
+| Java test class runs in IDE but not Maven | Runner/dependency mismatch or naming | Check Maven CLI and effective POM |
+| `NoSuchMethodError` in JUnit Platform | Mismatched JUnit module versions | Import BOM, remove overrides, inspect graph |
+| Maven reports missing version | BOM not properly imported or does not manage artifact | Check `dependencyManagement`, groupId/artifactId |
+| Missing parameterized tests | Missing `junit-jupiter-params` or filter | Check imports, graph, and reports |
+| Missing Surefire reports | `test` phase not reached, skipped, or plugin failed early | Run `mvn clean test`, inspect logs |
+| 0 tests yet `BUILD SUCCESS` | Guardrail disabled or `test` phase did not run | Check `failIfNoTests` and actual test count |
+| Failsafe does not run ITs | Executions not configured | Bind `integration-test` and `verify` goals |
+| JUnit appears in production dependencies | Unnecessary `compile` scope | Move JUnit test dependencies to `test` scope |
+| ConsoleLauncher version mismatch | Standalone JAR/launcher misaligned | Choose matching Platform version and exact classpath |
+| Tests run twice | Duplicate runner/provider/config or multiple goal invocations | Inspect execution plan and reports |
 
-Không sửa bằng cách sao chép thêm nhiều JUnit JAR không rõ version vào `lib/` hoặc toàn bộ Maven local repository. Điều đó có thể che xung đột và làm CI không tái lập.
+Do not fix by copying arbitrary JUnit JARs of unknown versions into `lib/` or the local Maven repository. That masks conflicts and makes CI non-reproducible.
 
-## 19. Bài tập kiểm chứng
+## 19. Verification exercises
 
-1. Viết lại bằng lời vai trò của JUnit Platform, Jupiter API, Jupiter Engine, Launcher và Maven Surefire provider. Thành phần nào **không phải** một TestEngine?
-2. Tạo POM và ba file Java ở mục 8; chạy `mvn clean verify` và xác nhận **5 lượt kiểm thử**, không có failure/error/skip.
-3. Chạy `java -cp target/classes dev.lesson.App` và đối chiếu stdout với `Thành tiền: 750 xu`. Vì sao không cần JUnit ở runtime?
-4. Thay aggregator `junit-jupiter` bằng API, Params và Engine riêng. Số test thực thi có nên đổi không?
-5. Bỏ `junit-jupiter-params` trong cấu hình tách riêng nhưng vẫn dùng `@CsvSource`; dự đoán lỗi compile.
-6. Giữ API nhưng không khai báo engine tường minh, thử với Surefire 3.5.2 và xem graph. Vì sao không nên suy luận mọi runner tự tải engine?
-7. Đổi tên test class thành `InvoiceSpec`, giữ source nhưng không sửa Surefire includes. Vì sao nó có thể compile mà không được chạy?
-8. Dùng `-Dtest=InvoiceTest#calculatesInvoice` chạy riêng một method; so sánh với full suite năm lượt.
-9. Import BOM và xem version Launcher. Vì sao Platform 1.11.4 tương thích với Jupiter 5.11.4?
-10. Thêm test JUnit 4 vào nhánh thử nghiệm, rồi cấu hình Vintage; so sánh số test được Surefire chạy.
-11. Thêm `SmokeInvoiceTest` từ mục 12, dùng filter `smoke` và giải thích sự thay đổi số lượng test.
-12. So sánh `@Disabled`, `skipTests` và tag filter; tình huống nào cho thấy test bị skipped so với không được chọn?
-13. Nêu khác biệt giữa Surefire và Failsafe về phase, tên test và báo cáo.
-14. Một CI report nói `BUILD SUCCESS` nhưng số tests giảm một nửa sau khi nâng JUnit. Liệt kê các bằng chứng cần kiểm tra trước khi chấp nhận build.
-15. Vì sao `junit-platform-engine` không thể thay `junit-jupiter-engine` để chạy Jupiter annotations?
+1. Explain in your own words the roles of JUnit Platform, Jupiter API, Jupiter Engine, Launcher, and Maven Surefire provider. Which component is **not** a TestEngine?
+2. Create the POM and three Java files from Section 8; run `mvn clean verify` and confirm **5 test runs**, with zero failures/errors/skips.
+3. Run `java -cp target/classes dev.lesson.App` and verify stdout matches `Thành tiền: 750 xu`. Why is JUnit not needed at runtime?
+4. Replace the `junit-jupiter` aggregator with separate API, Params, and Engine dependencies. Should the executed test count change?
+5. Remove `junit-jupiter-params` in the separated configuration while still using `@CsvSource`; predict the compilation error.
+6. Keep only the API without explicitly declaring the engine, test with Surefire 3.5.2, and inspect the graph. Why shouldn't you assume every runner auto-fetches an engine?
+7. Rename the test class to `InvoiceSpec`, keep the source, and do not change Surefire includes. Why can it compile without being executed?
+8. Use `-Dtest=InvoiceTest#calculatesInvoice` to run one method alone; compare with the five-run full suite.
+9. Import the BOM and check the Launcher version. Why is Platform 1.11.4 compatible with Jupiter 5.11.4?
+10. Add a JUnit 4 test on an experimental branch, then configure Vintage; compare the number of tests Surefire runs.
+11. Add `SmokeInvoiceTest` from Section 12, apply the `smoke` filter, and explain the test count change.
+12. Compare `@Disabled`, `skipTests`, and tag filters; which case reports tests as skipped versus not selected?
+13. State the differences between Surefire and Failsafe in terms of phases, test naming, and reports.
+14. A CI report says `BUILD SUCCESS` while the test count dropped by half after upgrading JUnit. List the evidence to check before accepting the build.
+15. Why can't `junit-platform-engine` replace `junit-jupiter-engine` for running Jupiter annotations?
 
-## 20. Checklist cấu hình đáng tin
+## 20. Reliable configuration checklist
 
-- [ ] Tên test class đúng conventions Surefire và nằm trong `src/test/java`.
-- [ ] Jupiter API và Params (nếu dùng) có mặt ở test compile classpath.
-- [ ] Jupiter Engine có mặt ở test runtime, trực tiếp hoặc qua aggregator.
-- [ ] Surefire Plugin có version hỗ trợ Platform và được ghim trong POM.
-- [ ] Nếu khai báo Launcher, version của nó cùng family Platform được BOM quản lý.
-- [ ] Không trộn JUnit Jupiter API/Engine/Platform ở version không tương thích.
-- [ ] Không dùng Vintage nếu không cần chạy test cũ; nếu có JUnit 4 thì kiểm chứng migration.
-- [ ] Không có skip hoặc class/tag/engine filters ngoài ý muốn.
-- [ ] Dự án thực sự chạy full tests trên Maven CLI của đúng module.
-- [ ] Số tests, failures, errors, skipped được kiểm tra từ báo cáo.
-- [ ] Nếu module phải có test, bật guardrail như `failIfNoTests`.
-- [ ] JUnit dependencies chỉ nằm ở scope `test` khi phục vụ kiểm thử.
-- [ ] Khi nâng JUnit/Surefire, review changelog và chạy lại full suite trong CI.
+- [ ] Test class names follow Surefire conventions and reside in `src/test/java`.
+- [ ] Jupiter API and Params (if used) are present on the test compile classpath.
+- [ ] Jupiter Engine is present at test runtime, directly or via aggregator.
+- [ ] Surefire Plugin has a Platform-supporting version pinned in the POM.
+- [ ] If Launcher is declared, its version belongs to the Platform family managed by the BOM.
+- [ ] Do not mix incompatible versions of JUnit Jupiter API/Engine/Platform.
+- [ ] Do not include Vintage unless legacy tests are needed; if JUnit 4 exists, verify migration.
+- [ ] No unintended skips or class/tag/engine filters are active.
+- [ ] The project runs full tests via Maven CLI in the right module.
+- [ ] Test counts, failures, errors, and skipped counts are verified from reports.
+- [ ] If the module must have tests, enable a guardrail such as `failIfNoTests`.
+- [ ] JUnit dependencies remain in `test` scope when used only for testing.
+- [ ] When upgrading JUnit/Surefire, review changelogs and re-run the full suite in CI.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Để JUnit tests chạy được trong Maven, **không chỉ cần `@Test`**. Bạn cần API thích hợp để viết và compile, một **TestEngine** phù hợp trên test runtime classpath, và một công cụ thực thi như Maven Surefire sử dụng JUnit Platform thông qua provider/launcher.
+For JUnit tests to run in Maven, **`@Test` alone is not enough**. You need the right API to write and compile tests, a matching **TestEngine** on the test runtime classpath, and an execution tool like Maven Surefire using JUnit Platform via a provider/launcher.
 
-Với JUnit 5.11.4, cách dễ bảo trì là dùng `org.junit:junit-bom` để quản lý version, `org.junit.jupiter:junit-jupiter` scope test để có API/Params/Engine, và một Maven Surefire Plugin tương thích được ghim version. Có thể thêm `junit-platform-launcher` scope test khi cần đồng bộ tooling; **Launcher không phải Engine**.
+With JUnit 5.11.4, a maintainable setup uses `org.junit:junit-bom` for version management, `org.junit.jupiter:junit-jupiter` in `test` scope for API/Params/Engine, and a pinned compatible Maven Surefire Plugin. You can add `junit-platform-launcher` in `test` scope when tooling alignment is needed; **Launcher is not an Engine**.
 
-Cấu hình đúng phải được kiểm chứng bằng **kết quả chạy thực tế**, không chỉ đọc POM: dự án mẫu có 3 phương thức test nhưng 5 lượt thực thi, `mvn clean verify` đạt thành công và báo cáo cho biết số tests. Khi có lỗi, xác định đúng tầng API, engine, provider, discovery hoặc filter thay vì thay đổi dependencies tùy tiện.
+Proper configuration must be verified by **actual execution results**, not just by reading the POM: the sample project has 3 test methods producing 5 test runs, `mvn clean verify` succeeds, and the reports show the test counts. When errors occur, pinpoint the exact layer — API, engine, provider, discovery, or filter — instead of randomly changing dependencies.
 
-## 22. Nguồn tài liệu
+## 22. Reference documentation
 
 - [JUnit 5.11.4 User Guide — Maven support](https://docs.junit.org/5.11.4/user-guide/#running-tests-build-maven)
 - [JUnit 5.11.4 User Guide — Test engines](https://docs.junit.org/5.11.4/user-guide/#advanced-topics-test-engines)

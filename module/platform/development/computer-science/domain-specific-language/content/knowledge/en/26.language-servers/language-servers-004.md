@@ -1,14 +1,14 @@
-# Chẩn đoán thời gian thực
+# Real-Time Diagnostics
 
-## 1. Chẩn đoán thời gian thực trong Language Server
+## 1. Real-time diagnostics in a Language Server
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường có cú pháp, kiểu dữ liệu, quy tắc nghiệp vụ và tài nguyên riêng. Khi người dùng viết DSL trong editor, họ cần biết sớm đoạn nào sai cú pháp, tên nào chưa được khai báo, biểu thức nào không tương thích kiểu hoặc cấu hình nào vi phạm quy tắc miền.
+A Domain-Specific Language (DSL) typically has its own syntax, data types, business rules, and resources. When users write a DSL in an editor, they need early feedback on which parts have syntax errors, which names are undeclared, which expressions have incompatible types, or which configurations violate domain rules.
 
-**Chẩn đoán thời gian thực (real-time diagnostics)** là khả năng phân tích tài liệu trong khi người dùng đang soạn thảo và gửi kết quả chẩn đoán về editor với độ trễ thấp. Chẩn đoán có thể xuất hiện ngay sau khi người dùng dừng gõ trong một khoảng ngắn, sau khi lưu file hoặc khi một tài liệu phụ thuộc thay đổi.
+**Real-time diagnostics** is the ability to analyze a document while the user is editing it and send diagnostic results back to the editor with low latency. Diagnostics can appear shortly after the user pauses typing, after saving a file, or when a dependent document changes.
 
-Trong kiến trúc Language Server Protocol (LSP), language server thực hiện phân tích ngôn ngữ và gửi hoặc trả về các diagnostics cho language client. Editor có thể hiển thị gạch chân lỗi, biểu tượng cảnh báo, nội dung giải thích khi hover, danh sách Problems và các hành động sửa lỗi.
+In the Language Server Protocol (LSP) architecture, the language server performs language analysis and sends or returns diagnostics to the language client. The editor can render error squiggles, warning icons, hover explanations, the Problems list, and code fix actions.
 
-Ví dụ, người dùng đang viết:
+For example, the user is writing:
 
 ~~~text
 pipeline "daily-sales" {
@@ -18,27 +18,27 @@ pipeline "daily-sales" {
 }
 ~~~
 
-Parser có thể nhận diện cấu trúc câu lệnh. Semantic analyzer biết amount là số, trong khi "high" là chuỗi, nên tạo diagnostic về phép so sánh không tương thích kiểu. Language server chuyển diagnostic đó thành vị trí và thông tin theo LSP để editor đánh dấu biểu thức gây lỗi.
+The parser can recognize the statement structure. The semantic analyzer knows `amount` is numeric while `"high"` is a string, so it creates a diagnostic for an incompatible type comparison. The language server converts that diagnostic into LSP positions and metadata so the editor highlights the offending expression.
 
-Chẩn đoán thời gian thực có các mục tiêu:
+Real-time diagnostics aim to:
 
-- Phát hiện lỗi cú pháp và ngữ nghĩa càng sớm càng tốt.
-- Chỉ ra chính xác vị trí liên quan trong tài liệu.
-- Giải thích nguyên nhân bằng thông báo dễ hiểu.
-- Cập nhật kết quả khi nội dung thay đổi.
-- Tránh hiển thị kết quả cũ của phiên bản tài liệu trước.
-- Giữ editor phản hồi nhanh ngay cả khi workspace lớn.
-- Cung cấp thông tin đủ ổn định để tích hợp với Problems, code actions và công cụ khác.
+- Detect syntactic and semantic errors as early as possible.
+- Pinpoint the exact relevant location in the document.
+- Explain the cause with understandable messages.
+- Update results as content changes.
+- Avoid showing stale results from previous document versions.
+- Keep the editor responsive even in large workspaces.
+- Provide stable metadata to integrate with the Problems panel, code actions, and other tools.
 
-Từ “thời gian thực” ở đây không có nghĩa mọi ký tự đều phải được phân tích đồng bộ ngay trong thao tác gõ. Một language server tốt thường dùng debounce, hủy công việc cũ, phân tích gia tăng và xử lý nền để cân bằng độ trễ với chi phí tính toán.
+Here, "real-time" does not mean every keystroke must be analyzed synchronously during typing. A good language server typically uses debouncing, cancellation of stale work, incremental analysis, and background processing to balance latency against computational cost.
 
-## 2. Diagnostics và các loại lỗi
+## 2. Diagnostics and error categories
 
-Diagnostic là một mô tả có cấu trúc về vấn đề hoặc thông tin mà language server muốn gắn với một vị trí trong tài liệu. Nó không nhất thiết là lỗi nghiêm trọng. Diagnostic có thể là error, warning, information hoặc hint.
+A diagnostic is a structured description of an issue or piece of information that the language server attaches to a document location. It is not necessarily a fatal error. A diagnostic can be an error, warning, information, or hint.
 
-### 2.1. Chẩn đoán cú pháp
+### 2.1. Syntax diagnostics
 
-Parser phát hiện văn bản không tuân theo grammar:
+The parser detects text that violates the grammar:
 
 ~~~text
 pipeline "daily" {
@@ -47,27 +47,27 @@ pipeline "daily" {
 }
 ~~~
 
-Sau dấu lớn hơn, parser mong đợi một biểu thức. Language server có thể báo thiếu toán hạng tại cuối dòng hoặc vị trí ngay sau toán tử.
+After the greater-than sign, the parser expects an expression. The language server can report a missing operand at the end of the line or immediately after the operator.
 
-### 2.2. Chẩn đoán ngữ nghĩa
+### 2.2. Semantic diagnostics
 
-Cú pháp có thể hợp lệ nhưng ý nghĩa không hợp lệ:
+The syntax may be valid while the meaning is invalid:
 
 ~~~text
 filter unknown_field > 10
 ~~~
 
-Nếu schema nguồn không có unknown_field, name resolver hoặc semantic analyzer báo tham chiếu chưa được nhận diện.
+If the source schema has no `unknown_field`, the name resolver or semantic analyzer reports an unrecognized reference.
 
-### 2.3. Chẩn đoán kiểu
+### 2.3. Type diagnostics
 
 ~~~text
 filter order_total > "expensive"
 ~~~
 
-Nếu order_total có kiểu số, phép so sánh với chuỗi có thể không hợp lệ. Diagnostic nên chỉ ra kiểu thực tế và kiểu được yêu cầu.
+If `order_total` is numeric, comparing it with a string may be invalid. The diagnostic should indicate the actual type and the expected type.
 
-### 2.4. Chẩn đoán quy tắc miền
+### 2.4. Domain rule diagnostics
 
 ~~~text
 service "billing" {
@@ -75,23 +75,23 @@ service "billing" {
 }
 ~~~
 
-Giá trị có thể đúng kiểu Integer nhưng vi phạm quy tắc miền yêu cầu replicas lớn hơn hoặc bằng 1. Đây là validation diagnostic, không phải lỗi parser.
+The value may have the valid type `Integer` yet violate a domain rule requiring `replicas` to be greater than or equal to 1. This is a validation diagnostic, not a parser error.
 
-### 2.5. Chẩn đoán lint và chất lượng
+### 2.5. Lint and quality diagnostics
 
 ~~~text
 let unused_limit = 100
 ~~~
 
-Một biến không được sử dụng có thể tạo warning hoặc hint. Đây là gợi ý chất lượng mã, không nhất thiết làm chương trình không thể chạy.
+An unused variable can produce a warning or hint. This is a code quality suggestion and does not necessarily prevent the program from running.
 
-### 2.6. Chẩn đoán môi trường
+### 2.6. Environment diagnostics
 
-Language server có thể báo không tìm thấy file nguồn, plugin chưa được cài, schema không tải được hoặc phiên bản runtime không tương thích. Nên phân biệt lỗi trong tài liệu với lỗi môi trường để người dùng biết cần sửa mã hay cấu hình hệ thống.
+The language server may report a missing source file, an uninstalled plugin, an unloadable schema, or an incompatible runtime version. Document errors should be distinguished from environment errors so users know whether to fix their code or system configuration.
 
-## 3. Kiến trúc xử lý diagnostics
+## 3. Diagnostic processing architecture
 
-Một language server thường nhận các sự kiện từ client, cập nhật trạng thái tài liệu, chạy phân tích và chuyển kết quả thành thông điệp LSP.
+A language server typically receives client events, updates document state, runs analysis, and converts results into LSP messages.
 
 ~~~text
 Editor
@@ -125,53 +125,53 @@ LSP Diagnostics
 Editor Problems / Decorations
 ~~~
 
-Các thành phần chính:
+Core components:
 
-- **Document Store:** giữ nội dung hiện tại, URI và version của tài liệu đang mở.
-- **Scheduler:** quyết định thời điểm phân tích, quản lý debounce và hủy công việc lỗi thời.
-- **Parser:** tạo cấu trúc cú pháp và phát hiện lỗi grammar.
-- **Semantic Analyzer:** resolve symbol, kiểm tra kiểu và quy tắc miền.
-- **Diagnostic Collector:** thu thập các vấn đề từ nhiều giai đoạn.
-- **Diagnostic Mapper:** chuyển source span nội bộ thành LSP Range và Diagnostic.
-- **Publisher hoặc Request Handler:** gửi notification hoặc trả kết quả pull diagnostics.
+- **Document Store:** retains current content, URI, and version of open documents.
+- **Scheduler:** decides when analysis runs, manages debouncing, and cancels obsolete work.
+- **Parser:** constructs syntax structures and detects grammar errors.
+- **Semantic Analyzer:** resolves symbols, checks types, and validates domain rules.
+- **Diagnostic Collector:** gathers issues across multiple stages.
+- **Diagnostic Mapper:** translates internal source spans into LSP `Range` and `Diagnostic` objects.
+- **Publisher or Request Handler:** sends notifications or responds to pull diagnostic requests.
 
-Không phải language server nào cũng cần các lớp riêng biệt. Tuy nhiên, tách trách nhiệm giúp kiểm soát version, vị trí nguồn và chính sách cập nhật dễ hơn.
+Not every language server needs strictly separate classes. However, separating responsibilities makes version control, source positioning, and update policies easier to manage.
 
-## 4. Vòng đời tài liệu trong LSP
+## 4. Document lifecycle in LSP
 
-Language server cần theo dõi tài liệu để biết nội dung nào đang được phân tích.
+The language server must track documents to know which content is being analyzed.
 
 ### 4.1. didOpen
 
-Khi người dùng mở tài liệu, client gửi textDocument/didOpen với URI, languageId, version và nội dung hiện tại. Server tạo document state và có thể bắt đầu phân tích ngay.
+When a user opens a document, the client sends `textDocument/didOpen` with URI, `languageId`, `version`, and current content. The server creates document state and can start analyzing immediately.
 
 ### 4.2. didChange
 
-Khi nội dung thay đổi, client gửi textDocument/didChange. Thông điệp có thể chứa toàn bộ văn bản mới hoặc các incremental text edits tùy cách đồng bộ tài liệu đã thương lượng.
+When content changes, the client sends `textDocument/didChange`. The message may contain the full new text or incremental text edits depending on the negotiated document synchronization mode.
 
-Server cập nhật nội dung và version trước khi khởi chạy phân tích cho trạng thái mới.
+The server updates the content and version before starting analysis for the new state.
 
 ### 4.3. didSave
 
-Client có thể gửi textDocument/didSave khi lưu file. Server có thể dùng sự kiện này để chạy kiểm tra cần thao tác trên đĩa hoặc cập nhật artifact phụ thuộc vào nội dung đã lưu.
+The client may send `textDocument/didSave` when saving a file. The server can use this event to run checks requiring disk operations or update artifacts tied to saved content.
 
-Không nên mặc định rằng chỉ khi save mới được cập nhật diagnostics. Với cấu hình đồng bộ phù hợp, diagnostics có thể được cập nhật trong lúc soạn thảo.
+Do not assume diagnostics only update on save. With proper synchronization settings, diagnostics can update as the user types.
 
 ### 4.4. didClose
 
-Khi tài liệu đóng, server cần dọn trạng thái tạm, hủy phân tích còn chạy và xóa diagnostics đã publish nếu giao thức hoặc chính sách client yêu cầu. Tài liệu có thể vẫn tồn tại trên đĩa; đóng editor không có nghĩa xóa file.
+When a document closes, the server needs to clean up temporary state, cancel running analyses, and clear published diagnostics if required by protocol or client policy. The document may still exist on disk; closing the editor does not mean deleting the file.
 
 ### 4.5. Document version
 
-Version giúp xác định diagnostics thuộc phiên bản văn bản nào. Nếu kết quả phân tích cho version 7 hoàn tất sau khi tài liệu đã chuyển sang version 8, server không nên publish kết quả cũ như thể nó áp dụng cho nội dung mới.
+The version identifies which text revision diagnostics belong to. If analysis for version 7 finishes after the document has moved to version 8, the server must not publish the stale results as if they applied to the new content.
 
-## 5. Push diagnostics và pull diagnostics
+## 5. Push diagnostics and pull diagnostics
 
-LSP hỗ trợ hai mô hình trao đổi diagnostics: server push kết quả bằng notification và client pull kết quả bằng request.
+LSP supports two diagnostic exchange models: server-pushed notifications and client-pulled requests.
 
 ### 5.1. Push diagnostics
 
-Trong mô hình push, server gửi notification textDocument/publishDiagnostics khi có kết quả:
+In the push model, the server sends the `textDocument/publishDiagnostics` notification when results are ready:
 
 ~~~json
 {
@@ -189,32 +189,32 @@ Trong mô hình push, server gửi notification textDocument/publishDiagnostics 
         "severity": 1,
         "source": "dsl-semantic",
         "code": "DSL-TYPE-004",
-        "message": "Không thể so sánh giá trị Decimal với String."
+        "message": "Cannot compare Decimal value with String."
       }
     ]
   }
 }
 ~~~
 
-Ví dụ minh họa JSON-RPC. Trong LSP, line và character là vị trí zero-based; cách diễn giải character phụ thuộc position encoding đã thương lượng, với UTF-16 là mặc định khi không có thương lượng encoding khác.
+Illustrative JSON-RPC example. In LSP, `line` and `character` are zero-based positions; `character` interpretation depends on the negotiated position encoding, defaulting to UTF-16 when no other encoding is negotiated.
 
-Ưu điểm của push:
+Advantages of push:
 
-- Server chủ động cập nhật khi đã phân tích xong.
-- Phù hợp với luồng editor truyền thống.
-- Không cần client liên tục hỏi kết quả.
+- Server proactively pushes updates once analysis completes.
+- Fits traditional editor workflows.
+- Client does not need to poll for results repeatedly.
 
-Điểm cần chú ý:
+Caveats:
 
-- Server phải quản lý kết quả cũ và thứ tự publish.
-- Notification cho một URI thay thế tập diagnostics trước đó của URI đó.
-- Phải gửi danh sách rỗng khi không còn vấn đề để xóa dấu lỗi cũ.
+- Server must manage stale results and publishing order.
+- A notification for a URI replaces the previous diagnostic set for that URI.
+- Must send an empty list when no issues remain to clear old error markers.
 
 ### 5.2. Pull diagnostics
 
-Trong mô hình pull, client gửi request textDocument/diagnostic và server trả về report. Mô hình pull diagnostics được bổ sung trong LSP 3.17.
+In the pull model, the client sends a `textDocument/diagnostic` request and the server returns a report. Pull diagnostics were added in LSP 3.17.
 
-Ví dụ request:
+Request example:
 
 ~~~json
 {
@@ -229,9 +229,9 @@ Ví dụ request:
 }
 ~~~
 
-Server có thể trả về full report chứa danh sách diagnostics hoặc unchanged report nếu kết quả không thay đổi so với resultId mà client cung cấp.
+The server can return a full report containing the diagnostic list, or an unchanged report if results have not changed relative to the `resultId` supplied by the client.
 
-Ví dụ full report:
+Full report example:
 
 ~~~json
 {
@@ -245,202 +245,202 @@ Ví dụ full report:
 }
 ~~~
 
-ResultId cho phép server và client tránh truyền lại dữ liệu không thay đổi. Server chỉ nên trả unchanged khi có thể xác nhận report hiện tại tương ứng chính xác với kết quả đã được client biết.
+`resultId` lets server and client avoid retransmitting unchanged data. The server should only return `unchanged` when it can verify the current report matches the exact result already known by the client.
 
 ### 5.3. Workspace diagnostics
 
-Pull diagnostics còn hỗ trợ truy vấn diagnostics cho workspace. Server có thể trả kết quả theo từng tài liệu và dùng partial result/progress để truyền nhiều phần khi workspace lớn.
+Pull diagnostics also support querying diagnostics across the workspace. The server can return results per document and use partial results/progress to stream chunks when the workspace is large.
 
-Workspace diagnostics hữu ích khi:
+Workspace diagnostics are helpful when:
 
-- Người dùng muốn xem lỗi của các file chưa mở.
-- Server cần cập nhật kết quả sau khi schema hoặc module dùng chung thay đổi.
-- Công cụ muốn hiển thị tình trạng tổng thể của dự án.
+- Users want to see errors in unopened files.
+- The server needs to update results after shared schemas or modules change.
+- Tools want to display overall project health.
 
-Server cần tôn trọng capability client đã quảng bá và không giả định mọi client hỗ trợ cùng một dạng pull diagnostics.
+The server must respect advertised client capabilities and not assume all clients support the same form of pull diagnostics.
 
-### 5.4. Chọn push hay pull
+### 5.4. Choosing push or pull
 
-| Tiêu chí | Push | Pull |
+| Criterion | Push | Pull |
 |---|---|---|
-| Bên khởi tạo trao đổi | Server | Client |
-| Cách cập nhật | Notification publishDiagnostics | Request diagnostic |
-| Caching | Server tự quản lý publish state | Có resultId và report unchanged |
-| Workspace lớn | Cần chiến lược publish và giới hạn | Có thể dùng workspace report và partial result |
-| Tương thích | Phổ biến trong nhiều language client | Phụ thuộc capability và phiên bản LSP |
+| Initiator | Server | Client |
+| Update mechanism | `publishDiagnostics` notification | `diagnostic` request |
+| Caching | Server manages publish state itself | Uses `resultId` and `unchanged` reports |
+| Large workspaces | Needs publish strategies and caps | Can use workspace reports and partial results |
+| Compatibility | Widely supported by language clients | Depends on capabilities and LSP version |
 
-Một server có thể hỗ trợ một hoặc cả hai mô hình theo capability negotiation. Cần tránh gửi hai luồng kết quả trùng lặp nếu client không mong đợi.
+A server can support one or both models via capability negotiation. Avoid sending duplicate streams of results if the client does not expect them.
 
-## 6. Cấu trúc Diagnostic của LSP
+## 6. Structure of an LSP Diagnostic
 
-Diagnostic là một object có các trường mô tả vị trí, mức độ, mã lỗi, nguồn và nội dung giải thích.
+A `Diagnostic` is an object with fields describing location, severity, error code, source, and explanatory message.
 
-Các trường thường dùng:
+Common fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| range | Vùng văn bản liên quan |
-| severity | Error, Warning, Information hoặc Hint |
-| code | Mã định danh loại diagnostic |
-| codeDescription | URI đến tài liệu giải thích mã, nếu có |
-| source | Tên thành phần tạo diagnostic |
-| message | Nội dung giải thích |
-| tags | Nhãn như Unnecessary hoặc Deprecated |
-| relatedInformation | Các vị trí liên quan trong một hoặc nhiều tài liệu |
-| data | Dữ liệu bổ sung để server dùng trong code action hoặc xử lý tiếp |
+| `range` | Affected text range |
+| `severity` | Error, Warning, Information, or Hint |
+| `code` | Diagnostic kind identifier |
+| `codeDescription` | URI to documentation explaining the code, if any |
+| `source` | Name of the component generating the diagnostic |
+| `message` | Explanatory text |
+| `tags` | Tags such as `Unnecessary` or `Deprecated` |
+| `relatedInformation` | Related locations in one or more documents |
+| `data` | Extra data preserved for the server to use in code actions or follow-up handling |
 
-Không phải trường nào cũng bắt buộc. Server nên cung cấp thông tin đủ dùng và giữ định dạng ổn định.
+Not every field is mandatory. The server should provide sufficient information and keep formatting stable.
 
 ### 6.1. Range
 
-Range gồm start và end. Vị trí dòng và ký tự bắt đầu từ 0. End thường được hiểu là vị trí kết thúc không bao gồm ký tự tại đó.
+A range consists of `start` and `end`. Line and character positions are zero-based. `end` is typically exclusive.
 
-Ví dụ:
+Example:
 
 ~~~text
 filter amount > "high"
        ^^^^^^^^^^^^^^^
 ~~~
 
-Diagnostic có thể gắn với toàn biểu thức so sánh hoặc chỉ phần chuỗi sai kiểu. Vùng nên đủ chính xác để editor đánh dấu đúng nội dung mà người dùng cần sửa.
+The diagnostic can attach to the entire comparison expression or just the mistyped string. The range should be precise enough for the editor to highlight the exact text the user needs to fix.
 
 ### 6.2. Severity
 
-LSP định nghĩa bốn mức:
+LSP defines four levels:
 
-| Giá trị | Mức | Ý nghĩa thường dùng |
+| Value | Level | Common meaning |
 |---:|---|---|
-| 1 | Error | Chương trình hoặc phần cấu trúc không hợp lệ |
-| 2 | Warning | Có vấn đề đáng chú ý nhưng có thể tiếp tục |
-| 3 | Information | Thông tin hữu ích |
-| 4 | Hint | Gợi ý nhẹ hoặc đề xuất cải thiện |
+| 1 | Error | Program or construct is invalid |
+| 2 | Warning | Notable issue, though execution/processing may continue |
+| 3 | Information | Helpful informational note |
+| 4 | Hint | Light suggestion or improvement tip |
 
-Severity phản ánh mức độ của diagnostic theo chính sách DSL, không nhất thiết là mức ưu tiên xử lý trong mọi editor.
+Severity reflects the diagnostic level under DSL policy, not necessarily priority across every editor UI.
 
-### 6.3. Code và source
+### 6.3. Code and source
 
-Code nên ổn định qua các phiên bản nếu công cụ bên ngoài dùng nó để lọc, liên kết tài liệu hoặc kiểm thử. Ví dụ:
+Codes should remain stable across releases if external tools use them for filtering, documentation links, or tests. Examples:
 
-- DSL-PARSE-001: thiếu dấu đóng block.
-- DSL-NAME-002: tên chưa được khai báo.
-- DSL-TYPE-004: kiểu toán hạng không tương thích.
-- DSL-DEPRECATION-003: dùng cú pháp đã lỗi thời.
+- `DSL-PARSE-001`: missing closing brace for block.
+- `DSL-NAME-002`: undeclared name.
+- `DSL-TYPE-004`: incompatible operand types.
+- `DSL-DEPRECATION-003`: deprecated syntax used.
 
-Source cho biết thành phần phát sinh diagnostic, ví dụ dsl-parser, dsl-typechecker hoặc dsl-linter.
+`source` indicates the component emitting the diagnostic, such as `dsl-parser`, `dsl-typechecker`, or `dsl-linter`.
 
 ### 6.4. Tags
 
-DiagnosticTag.Unnecessary có thể đánh dấu đoạn mã không cần thiết. DiagnosticTag.Deprecated đánh dấu thành phần đã lỗi thời. Tag hỗ trợ editor trình bày phù hợp, nhưng không thay thế message và severity.
+`DiagnosticTag.Unnecessary` can mark redundant code. `DiagnosticTag.Deprecated` marks deprecated constructs. Tags help editors style markers appropriately, but do not replace `message` and `severity`.
 
 ### 6.5. Related information
 
-Một lỗi có thể liên quan đến nhiều vị trí:
+An error can involve multiple locations:
 
 ~~~text
 let total = amount + tax
 let amount = "unknown"
 ~~~
 
-Diagnostic tại phép cộng có thể trỏ thêm đến khai báo amount để giải thích nguồn gốc kiểu String. relatedInformation cho phép client hiển thị các vị trí liên quan, kể cả trong tài liệu khác nếu client hỗ trợ.
+A diagnostic on the addition can also link to the `amount` declaration to explain where the `String` type came from. `relatedInformation` lets the client display related locations, including in other documents if supported by the client.
 
 ### 6.6. Data
 
-Trường data có thể giữ dữ liệu opaque mà server cần khi xử lý code action sau đó. Không nên dùng data để nhúng payload lớn hoặc thông tin nhạy cảm. Client có thể gửi lại data trong một request tiếp theo; server cần xác thực và xử lý như dữ liệu không tin cậy.
+The `data` field can carry opaque data needed later by the server when handling code actions. Do not use `data` to embed large payloads or sensitive information. Clients may send `data` back in subsequent requests; the server must validate and treat it as untrusted input.
 
-## 7. Ánh xạ vị trí nguồn sang LSP Range
+## 7. Mapping source positions to LSP Ranges
 
-Compiler thường lưu vị trí theo byte offset hoặc code point, trong khi LSP dùng Position gồm line và character. Diagnostic mapper phải chuyển đổi chính xác.
+Compilers often store positions as byte offsets or code points, while LSP uses `Position` with `line` and `character`. The diagnostic mapper must convert accurately.
 
-### 7.1. Line và character zero-based
+### 7.1. Zero-based line and character
 
-Trong LSP:
+In LSP:
 
-- Dòng đầu tiên có line = 0.
-- Ký tự đầu dòng có character = 0.
-- End position xác định ranh giới kết thúc của range.
+- The first line has `line = 0`.
+- The first character of a line has `character = 0`.
+- `end` position marks the closing boundary of the range.
 
-Nếu parser dùng line/column bắt đầu từ 1, mapper cần chuyển về chỉ số zero-based.
+If the parser uses 1-based lines/columns, the mapper must convert them to zero-based indices.
 
 ### 7.2. Position encoding
 
-LSP sử dụng position encoding được thương lượng giữa client và server. UTF-16 là mặc định khi không có encoding khác được thương lượng. Một số client/server có thể hỗ trợ UTF-8 hoặc UTF-32.
+LSP uses the position encoding negotiated between client and server. UTF-16 is the default when no other encoding is negotiated. Some clients/servers support UTF-8 or UTF-32.
 
-Với Unicode ngoài Basic Multilingual Plane, số byte UTF-8, số code point và số UTF-16 code unit có thể khác nhau. Nếu parser tính column theo code point nhưng client mong UTF-16, range sẽ lệch trên dòng có emoji hoặc ký tự ngoài BMP.
+For Unicode outside the Basic Multilingual Plane, the number of UTF-8 bytes, code points, and UTF-16 code units can differ. If the parser computes columns by code point while the client expects UTF-16, ranges will drift on lines with emojis or non-BMP characters.
 
-Ví dụ ký tự:
+Character example:
 
 ~~~text
 A😀B
 ~~~
 
-Trong chuỗi này, emoji chiếm một Unicode code point, hai UTF-16 code units và bốn byte UTF-8. Character offset của B vì vậy phụ thuộc encoding.
+In this string, the emoji takes one Unicode code point, two UTF-16 code units, and four UTF-8 bytes. The character offset of `B` therefore depends on the encoding.
 
 ### 7.3. Offset to position
 
-Một mapper có thể:
+A mapper can:
 
-1. Giữ bảng offset bắt đầu của từng dòng.
-2. Tìm dòng chứa offset bắt đầu và kết thúc.
-3. Tính số đơn vị mã từ đầu dòng đến offset.
-4. Chuyển sang đơn vị encoding đã thương lượng.
-5. Tạo Range.
+1. Maintain a table of line start offsets.
+2. Find the line containing the start and end offsets.
+3. Compute the distance in code units from line start to offset.
+4. Convert to the negotiated encoding units.
+5. Construct the `Range`.
 
-Nếu xử lý incremental edits, bảng line offset cần được cập nhật hoặc tính lại theo phiên bản văn bản mới.
+When handling incremental edits, the line offset table must be updated or recomputed for the new text version.
 
 ### 7.4. End of file
 
-Lỗi thiếu thành phần ở cuối file có thể cần range zero-width tại vị trí EOF. Ví dụ parser mong đợi dấu đóng ngoặc nhưng đã hết đầu vào. Server nên đặt vị trí tại cuối tài liệu thay vì tạo range vượt ngoài giới hạn.
+Errors for missing tokens at the end of a file may require a zero-width range at EOF. For instance, the parser expects a closing brace when input ends. The server should place the position at the end of the document rather than creating an out-of-bounds range.
 
-### 7.5. Multi-line range
+### 7.5. Multi-line ranges
 
-Một diagnostic có thể trải qua nhiều dòng. Tuy nhiên, range quá rộng làm editor đánh dấu cả khối lớn và khó xác định lỗi. Nên chọn vùng nhỏ nhất vẫn giải thích đúng vấn đề.
+A diagnostic can span multiple lines. However, an overly wide range causes the editor to underline an entire large block, making it hard to pinpoint the error. Pick the smallest span that still clearly explains the problem.
 
-## 8. Phân tích cú pháp khi tài liệu chưa hoàn chỉnh
+## 8. Parsing incomplete documents
 
-Trong lúc gõ, văn bản thường ở trạng thái chưa hoàn chỉnh. Một parser chỉ chấp nhận chương trình hoàn chỉnh có thể báo quá nhiều lỗi tạm thời.
+While typing, text is often incomplete. A parser that only accepts complete programs may report too many transient errors.
 
-Ví dụ người dùng vừa nhập:
+For example, the user just typed:
 
 ~~~text
 pipeline "daily" {
     filter amount >
 ~~~
 
-Parser có thể phát hiện block chưa đóng và biểu thức còn thiếu. Tuy nhiên, người dùng có thể đang chuẩn bị nhập toán hạng ở dòng tiếp theo.
+The parser can detect the unclosed block and missing expression. Yet the user might simply be about to type the operand on the next line.
 
 ### 8.1. Error recovery
 
-Parser phục hồi lỗi cố gắng tiếp tục phân tích sau một lỗi để vẫn nhận diện được các cấu trúc phía sau.
+An error-recovering parser tries to keep parsing after an error so subsequent constructs are still recognized.
 
-Các kỹ thuật:
+Techniques:
 
-- Panic-mode recovery: bỏ qua token đến điểm đồng bộ như newline, dấu chấm phẩy hoặc dấu đóng block.
-- Insertion: giả định thiếu một token và tiếp tục mà không sửa nguồn thật.
-- Deletion: bỏ qua token không mong đợi trong quá trình phân tích.
-- Error node: tạo node lỗi trong AST để các bước sau có thể tiếp tục.
+- Panic-mode recovery: skip tokens until a synchronization point like a newline, semicolon, or closing brace.
+- Insertion: pretend a missing token exists and continue without modifying actual source.
+- Deletion: skip an unexpected token during parsing.
+- Error nodes: emit an error node in the AST so later stages can proceed.
 
-### 8.2. Điểm đồng bộ
+### 8.2. Synchronization points
 
-Điểm đồng bộ phụ thuộc grammar DSL. Với DSL theo dòng, newline có thể là điểm tốt. Với DSL dùng block, dấu đóng block hoặc dấu chấm phẩy có thể phù hợp hơn.
+Synchronization points depend on the DSL grammar. For line-oriented DSLs, newlines can work well. For block-oriented DSLs, closing braces or semicolons may be more appropriate.
 
-### 8.3. Tránh cascade diagnostics
+### 8.3. Avoiding cascade diagnostics
 
-Một lỗi cú pháp có thể khiến nhiều rule sau đó thất bại. Nếu phát ra mọi lỗi phụ thuộc, editor có thể hiển thị hàng chục gạch chân cho một dấu ngoặc bị thiếu.
+One syntax error can cause many subsequent rules to fail. Emitting every dependent error can flood the editor with dozens of squiggles caused by a single missing brace.
 
-Có thể:
+You can:
 
-- Ưu tiên lỗi gốc gần vị trí đầu tiên.
-- Dùng error node để cô lập vùng hỏng.
-- Tránh chạy semantic checks trên node không đủ thông tin.
-- Giảm severity hoặc ẩn diagnostics được suy ra từ cùng một lỗi gốc.
+- Prioritize the root error closest to the first position.
+- Use error nodes to isolate damaged regions.
+- Skip semantic checks on nodes lacking sufficient information.
+- Downgrade severity or suppress diagnostics inferred from the same root cause.
 
 ### 8.4. Provisional diagnostics
 
-Trong lúc người dùng đang gõ, một số lỗi có thể tạm thời. Server có thể đợi debounce ngắn trước khi phân tích hoặc đánh dấu trạng thái đang xử lý trong UI nếu client hỗ trợ. Không nên kéo dài debounce đến mức người dùng cảm thấy editor không phản hồi.
+While the user is typing, some errors may be transient. The server can wait for a short debounce before analyzing or indicate processing status in the UI if supported by the client. Do not extend debouncing so long that the editor feels unresponsive.
 
-## 9. Pipeline tạo diagnostics
+## 9. Diagnostic generation pipeline
 
-Một pipeline có thể gom kết quả từ nhiều giai đoạn:
+A pipeline can aggregate results from multiple stages:
 
 ~~~text
 Current document snapshot
@@ -472,41 +472,41 @@ LSP mapping and publication
 
 ### 9.1. Lexical diagnostics
 
-Phát hiện literal không đóng, escape sequence không hợp lệ hoặc ký tự không được hỗ trợ.
+Detects unclosed literals, invalid escape sequences, or unsupported characters.
 
 ### 9.2. Parse diagnostics
 
-Phát hiện token không mong đợi, thành phần bắt buộc bị thiếu hoặc cấu trúc block sai.
+Detects unexpected tokens, missing mandatory clauses, or malformed block structures.
 
 ### 9.3. Name resolution diagnostics
 
-Phát hiện symbol chưa khai báo, import không tồn tại, tên trùng hoặc tham chiếu mơ hồ.
+Detects undeclared symbols, nonexistent imports, duplicate names, or ambiguous references.
 
 ### 9.4. Type diagnostics
 
-Kiểm tra toán hạng, kiểu trả về, tham số hàm, chuyển đổi và ràng buộc kiểu.
+Checks operands, return types, function arguments, conversions, and type constraints.
 
 ### 9.5. Domain diagnostics
 
-Kiểm tra required attribute, giá trị ngoài miền, quan hệ giữa thuộc tính và quy tắc nghiệp vụ.
+Checks required attributes, out-of-range values, inter-attribute relationships, and business rules.
 
 ### 9.6. Lint diagnostics
 
-Phát hiện biến không dùng, cú pháp deprecated, cách viết không nhất quán hoặc pattern dễ gây lỗi.
+Detects unused variables, deprecated syntax, inconsistent style, or error-prone patterns.
 
-### 9.7. Normalize và deduplicate
+### 9.7. Normalize and deduplicate
 
-Nhiều pass có thể phát hiện cùng một vấn đề. Diagnostic collector có thể chuẩn hóa code, source, range và severity, sau đó loại các bản trùng theo khóa phù hợp.
+Multiple passes may detect the same issue. The diagnostic collector can normalize code, source, range, and severity, then remove duplicates using an appropriate key.
 
-Không nên gộp hai diagnostic chỉ vì message giống nhau nếu chúng đề cập hai vị trí hoặc hai nguyên nhân khác nhau.
+Do not merge two diagnostics merely because their messages match if they refer to different locations or root causes.
 
-## 10. Cập nhật diagnostics nhanh và hiệu quả
+## 10. Updating diagnostics quickly and efficiently
 
-Phân tích sau mỗi ký tự có thể tốn tài nguyên. Language server thường dùng các kỹ thuật điều phối để giảm công việc không cần thiết.
+Running full analysis after every character can waste resources. Language servers commonly use coordination techniques to avoid unnecessary work.
 
 ### 10.1. Debounce
 
-Debounce đợi một khoảng thời gian ngắn sau thay đổi cuối cùng rồi mới bắt đầu phân tích:
+Debouncing waits for a brief quiet period after the last change before starting analysis:
 
 ~~~text
 onDocumentChange:
@@ -514,118 +514,118 @@ onDocumentChange:
     schedule analysis after quiet interval
 ~~~
 
-Nếu người dùng gõ liên tục, server chỉ phân tích sau khi họ tạm dừng. Khoảng chờ cần cân bằng giữa độ phản hồi và số lần chạy parser.
+If the user types continuously, the server only analyzes once they pause. The delay must balance responsiveness against parser invocation frequency.
 
 ### 10.2. Throttle
 
-Throttle giới hạn tần suất phân tích tối đa, ví dụ không chạy quá một lần trong mỗi khoảng thời gian nhất định. Khác với debounce, throttle vẫn có thể chạy khi người dùng đang gõ liên tục.
+Throttling caps the maximum analysis frequency, such as running at most once per fixed interval. Unlike debouncing, throttling can still execute while the user types continuously.
 
 ### 10.3. Cancellation
 
-Khi document thay đổi, công việc phân tích cho version cũ có thể không còn hữu ích. Server nên hủy hoặc đánh dấu kết quả đó là stale.
+When a document changes, analysis work for an older version may no longer be useful. The server should cancel it or mark its output stale.
 
-Cancellation giúp tiết kiệm CPU, nhưng không phải mọi thao tác đều hủy được ngay. Các bước parser hoặc thư viện không hỗ trợ cancellation có thể cần kiểm tra token giữa các giai đoạn.
+Cancellation saves CPU, though not every operation can be cancelled immediately. Parser stages or libraries lacking cancellation support may need to check tokens between stages.
 
-### 10.4. Snapshot bất biến
+### 10.4. Immutable snapshots
 
-Mỗi lần phân tích nên dùng một snapshot nội dung cùng version xác định. Không để parser đọc một buffer đang bị thay đổi đồng thời bởi event didChange.
+Every analysis pass should read a content snapshot with a fixed version. Never let the parser read a buffer being mutated concurrently by `didChange` events.
 
-### 10.5. Bỏ kết quả cũ
+### 10.5. Dropping stale results
 
-Ngay trước khi publish, server kiểm tra version của snapshot với version hiện tại. Nếu không còn khớp, bỏ kết quả hoặc giữ lại chỉ khi protocol semantics cho phép và client có thể nhận biết version.
+Right before publishing, the server compares the snapshot version with the current version. If they no longer match, discard the result or retain it only if protocol semantics allow and the client can identify the version.
 
-### 10.6. Ưu tiên công việc
+### 10.6. Prioritizing work
 
-Tài liệu đang được chỉnh sửa có thể được ưu tiên hơn các file không mở. Workspace scan hoặc lint sâu có thể chạy nền với mức ưu tiên thấp hơn.
+Actively edited documents can be prioritized over unopened files. Workspace scans or deep linting can run in the background at lower priority.
 
-## 11. Incremental parsing và incremental analysis
+## 11. Incremental parsing and incremental analysis
 
-Với tài liệu lớn, phân tích lại toàn bộ sau mỗi thay đổi có thể chậm. Incremental processing chỉ tính lại phần bị ảnh hưởng khi có thể.
+For large documents, re-analyzing everything on every change can be slow. Incremental processing recomputes only affected parts when possible.
 
 ### 11.1. Incremental parsing
 
-Parser có thể tái sử dụng các node hoặc vùng cú pháp không bị ảnh hưởng bởi edit. Điều này đòi hỏi parser giữ cấu trúc và mapping từ offset cũ sang offset mới.
+The parser can reuse syntax nodes or regions unaffected by an edit. This requires the parser to maintain structure and map old offsets to new offsets.
 
 ### 11.2. Incremental name resolution
 
-Nếu một khai báo thay đổi, chỉ các tham chiếu phụ thuộc vào symbol đó có thể cần resolve lại. Dependency graph giúp xác định phạm vi.
+If a declaration changes, only references depending on that symbol may need re-resolution. A dependency graph helps determine the scope.
 
 ### 11.3. Incremental type checking
 
-Thay đổi một biểu thức có thể ảnh hưởng kiểu của các node cha và các use phụ thuộc. Type checker có thể lưu kết quả theo node/version và invalidate khi dependency đổi.
+Changing an expression can affect types of parent nodes and dependent uses. A type checker can cache results per node/version and invalidate them when dependencies change.
 
 ### 11.4. Workspace dependency graph
 
-Một module DSL có thể import module khác hoặc tham chiếu schema dùng chung. Khi file schema đổi, diagnostics của nhiều tài liệu có thể cần cập nhật dù nội dung các file đó không thay đổi.
+One DSL module may import another module or reference a shared schema. When a schema file changes, diagnostics across many documents may need updating even if those files' own contents did not change.
 
 ### 11.5. Correct invalidation
 
-Incremental analysis chỉ đúng nếu mọi dependency liên quan đều được ghi nhận. Nếu quên dependency, server có thể giữ diagnostic cũ hoặc bỏ sót lỗi mới. Khi không chắc chắn, có thể fallback sang phân tích đầy đủ.
+Incremental analysis is only correct if all relevant dependencies are recorded. Missing a dependency causes the server to retain stale diagnostics or miss new errors. When uncertain, fall back to full analysis.
 
-## 12. Tránh diagnostics lỗi thời và race condition
+## 12. Avoiding stale diagnostics and race conditions
 
-Language server thường có nhiều yêu cầu phân tích đang chạy cùng lúc. Kết quả có thể hoàn thành không theo thứ tự khởi chạy.
+Language servers often run multiple analysis jobs concurrently. Jobs may complete out of launch order.
 
-Ví dụ:
+Example:
 
-1. Version 10 bắt đầu phân tích.
-2. Người dùng sửa file thành version 11.
-3. Version 11 được phân tích nhanh và hoàn tất.
-4. Version 10 hoàn tất muộn hơn.
+1. Version 10 starts analyzing.
+2. User edits the file to version 11.
+3. Version 11 analyzes quickly and finishes.
+4. Version 10 finishes later.
 
-Nếu server publish cả hai mà không kiểm tra version, lỗi của version 10 có thể ghi đè diagnostics mới.
+If the server publishes both without checking versions, errors from version 10 can overwrite the newer diagnostics.
 
 ### 12.1. Version guard
 
-Gắn version vào mỗi analysis job và chỉ publish khi version vẫn là version hiện tại của document.
+Attach a version to every analysis job and publish only if that version is still the document's current version.
 
 ### 12.2. Generation token
 
-Mỗi lần thay đổi nội dung, tăng generation counter. Job chỉ được publish nếu generation của nó vẫn khớp với generation hiện tại.
+Increment a generation counter on every content change. A job may publish only if its generation still matches the current generation.
 
 ### 12.3. Cancellation token
 
-Truyền cancellation token đến parser, analyzer và các bước truy cập workspace. Các bước dài kiểm tra token định kỳ.
+Pass a cancellation token to the parser, analyzer, and workspace access steps. Long-running stages check the token periodically.
 
 ### 12.4. Per-document serialization
 
-Có thể tuần tự hóa cập nhật state cho cùng một document, trong khi phân tích các document khác song song. Cách này giảm race trên document store nhưng không ngăn mọi lỗi nếu analyzer dùng shared cache mutable.
+State updates for a single document can be serialized, while different documents are analyzed in parallel. This reduces races on the document store, though it will not prevent bugs if the analyzer relies on shared mutable caches.
 
 ### 12.5. Workspace snapshot
 
-Nếu diagnostic phụ thuộc nhiều file, cần xác định snapshot hoặc version của dependency đã dùng. Một kết quả có thể đúng với file hiện tại nhưng dựa trên schema cũ.
+If diagnostics depend on multiple files, track the snapshot or version of the dependencies used. A result might be valid for the current file yet computed against an outdated schema.
 
-## 13. Quản lý diagnostics đã publish
+## 13. Managing published diagnostics
 
-Diagnostics là trạng thái hiển thị trong client. Server cần quản lý việc thay thế và xóa kết quả.
+Diagnostics are visible state in the client. The server must manage replacing and clearing results.
 
-### 13.1. Publish tập đầy đủ
+### 13.1. Publish the complete set
 
-Với push diagnostics, notification publishDiagnostics cho một URI thường thay thế toàn bộ diagnostics trước đó của URI đó. Vì vậy, server nên gửi tập đầy đủ hiện tại, không chỉ gửi phần vừa thay đổi.
+With push diagnostics, a `publishDiagnostics` notification for a URI normally replaces all prior diagnostics for that URI. Therefore, the server must send the complete current set, not just the newly changed items.
 
-Nếu server chỉ gửi diagnostic mới mà không giữ các diagnostic cũ vẫn còn hiệu lực, chúng có thể biến mất khỏi editor. Ngược lại, nếu không gửi danh sách rỗng khi lỗi đã hết, dấu lỗi cũ có thể còn tồn tại.
+If the server sends only a new diagnostic without preserving valid existing ones, the existing markers disappear from the editor. Conversely, failing to send an empty list when errors are resolved leaves stale markers visible.
 
-### 13.2. Xóa diagnostics
+### 13.2. Clearing diagnostics
 
-Khi tài liệu không còn lỗi, gửi publishDiagnostics với diagnostics là mảng rỗng cho URI tương ứng nếu đang dùng push.
+When a document no longer has errors, send `publishDiagnostics` with an empty diagnostics array for the corresponding URI if using push mode.
 
-### 13.3. Tài liệu đóng
+### 13.3. Closed documents
 
-Khi tài liệu đóng, server cần dọn trạng thái và xử lý diagnostics theo quy ước LSP/client. Không nên giữ kết quả trong cache như thể tài liệu vẫn đang mở nếu version hoặc nội dung đã thay đổi.
+When a document closes, the server must clean up state and handle diagnostics according to LSP/client conventions. Do not keep results cached as if the document were still open if version or content may have changed.
 
-### 13.4. Diagnostics liên tài liệu
+### 13.4. Cross-document diagnostics
 
-Một thay đổi trong schema có thể làm lỗi xuất hiện trong các module phụ thuộc. Server cần xác định URI nào bị ảnh hưởng và cập nhật diagnostics cho các tài liệu đó, hoặc dùng workspace pull diagnostics nếu client hỗ trợ.
+A change in a schema can cause errors to appear in dependent modules. The server must identify affected URIs and update diagnostics for those documents, or use workspace pull diagnostics if supported by the client.
 
 ### 13.5. Diagnostic ownership
 
-Nếu parser, linter và plugin cùng phát diagnostics, server cần hợp nhất kết quả và tránh một thành phần vô tình xóa diagnostics của thành phần khác. Có thể lưu kết quả theo source/pass rồi tổng hợp thành tập publish cuối.
+If the parser, linter, and plugins all emit diagnostics, the server must merge results and prevent one component from accidentally wiping out another component's diagnostics. Results can be stored per source/pass and aggregated into the final published set.
 
-## 14. Related information và lỗi liên tài liệu
+## 14. Related information and cross-document errors
 
-Nhiều lỗi DSL chỉ có thể giải thích khi liên kết nhiều vị trí.
+Many DSL errors can only be explained by linking multiple locations.
 
-Ví dụ:
+Example:
 
 ~~~text
 module billing {
@@ -634,325 +634,325 @@ module billing {
 }
 ~~~
 
-Nếu fee được khai báo trong common.money với kiểu khác, diagnostic tại phép cộng có thể liên kết đến khai báo fee trong tài liệu được import.
+If `fee` is declared in `common.money` with a different type, the diagnostic on the addition can link to the `fee` declaration in the imported document.
 
 ### 14.1. RelatedInformation
 
-Related information có thể chứa location và message cho mỗi vị trí liên quan. Editor có thể hiển thị vị trí khai báo hoặc nguồn gốc của lỗi.
+Related information can contain a location and message for each related site. The editor can display the declaration location or origin of the error.
 
 ### 14.2. Cross-file diagnostics
 
-Một số lỗi không thuộc duy nhất một file:
+Some errors do not belong solely to a single file:
 
-- Import cycle.
-- Tên trùng giữa module.
-- Schema không tương thích.
-- Hai khai báo cùng sở hữu một tài nguyên.
-- Dependency version conflict.
+- Import cycles.
+- Duplicate names across modules.
+- Incompatible schemas.
+- Two declarations claiming the same resource.
+- Dependency version conflicts.
 
-Server nên xác định URI chính cho diagnostic và bổ sung các vị trí liên quan.
+The server should pick a primary URI for the diagnostic and attach related locations.
 
 ### 14.3. Workspace analysis
 
-Workspace analyzer có thể chạy khi mở project, khi một file quan trọng thay đổi hoặc theo yêu cầu. Không nên quét toàn bộ workspace sau mỗi ký tự nếu chi phí quá lớn.
+The workspace analyzer can run on project open, when a key file changes, or on demand. Avoid scanning the entire workspace after every keystroke if the cost is too high.
 
-### 14.4. File chưa mở
+### 14.4. Unopened files
 
-Client có thể không có buffer cho file liên quan. Server vẫn có thể đọc nội dung từ filesystem hoặc cache theo quyền và chính sách. Cần phân biệt nội dung trên đĩa với buffer chưa lưu của tài liệu đang mở.
+The client may not hold an open buffer for a related file. The server can still read its content from the filesystem or cache subject to permissions and policy. Distinguish disk content from unsaved buffers of open documents.
 
-## 15. Diagnostic code, severity và cấu hình người dùng
+## 15. Diagnostic codes, severity, and user configuration
 
-Một language server thường cần cho phép điều chỉnh mức độ của một số quy tắc.
+A language server often needs to allow configuring the severity of certain rules.
 
-### 15.1. Severity theo quy tắc
+### 15.1. Per-rule severity
 
-Ví dụ:
+Example:
 
-| Rule | Mặc định | Có thể cấu hình |
+| Rule | Default | Configurable |
 |---|---|---|
-| Syntax error | Error | Không nên hạ nếu tài liệu không parse được |
-| Unknown symbol | Error | Tùy chế độ permissive |
-| Unused variable | Warning | Có |
-| Deprecated syntax | Warning | Có |
-| Style preference | Hint | Có |
+| Syntax error | Error | Should not be downgraded if document cannot parse |
+| Unknown symbol | Error | Depends on permissive mode |
+| Unused variable | Warning | Yes |
+| Deprecated syntax | Warning | Yes |
+| Style preference | Hint | Yes |
 
-Không nên cho cấu hình làm mất những điều kiện cần thiết để bảo đảm runtime an toàn nếu DSL yêu cầu bắt buộc.
+Configuration should not disable conditions required to guarantee safe runtime behavior if the DSL mandates them.
 
-### 15.2. Disable rule
+### 15.2. Disabling rules
 
-Có thể cho phép tắt một số lint rule theo workspace hoặc file. Quy tắc tắt cần được xác định rõ phạm vi và không nên ảnh hưởng các diagnostic từ parser hoặc type checker cốt lõi.
+Lint rules can be allowed to be disabled per workspace or file. Disabled scopes must be clearly bounded and must not suppress diagnostics from the core parser or type checker.
 
-### 15.3. Suppression directive
+### 15.3. Suppression directives
 
-DSL có thể hỗ trợ directive bỏ qua một rule:
+A DSL can support directives to suppress a rule:
 
 ~~~text
 # diagnostic: disable DSL-LINT-012
 let legacy_name = 1
 ~~~
 
-Suppression cần giới hạn phạm vi và lưu dấu để nhóm có thể quản lý. Nếu directive sai mã hoặc bỏ qua rule không tồn tại, server có thể báo diagnostic riêng.
+Suppression should have bounded scope and leave a trace so teams can manage it. If a directive uses an invalid code or targets a nonexistent rule, the server can emit a dedicated diagnostic.
 
 ### 15.4. Stable diagnostic codes
 
-Code nên ổn định qua các lần phát hành. Message có thể được diễn đạt lại hoặc dịch, nhưng code là định danh phù hợp cho công cụ, tài liệu và cấu hình.
+Codes should remain stable across releases. Messages can be reworded or translated, while codes serve as reliable identifiers for tooling, documentation, and configuration.
 
 ### 15.5. Localization
 
-Message có thể được dịch theo locale của client hoặc server. Nội dung code và cấu trúc diagnostic nên không phụ thuộc ngôn ngữ hiển thị.
+Messages can be localized according to the client or server locale. Diagnostic codes and structure should remain independent of the display language.
 
-## 16. Code actions và quick fixes
+## 16. Code actions and quick fixes
 
-Diagnostic mô tả vấn đề; code action đề xuất thao tác để sửa hoặc xử lý vấn đề. Hai khái niệm liên quan nhưng tách biệt.
+A diagnostic describes a problem; a code action proposes an edit or operation to fix or address it. The two concepts are related yet distinct.
 
-Ví dụ diagnostic:
+Diagnostic example:
 
 ~~~text
 Unknown attribute "replica_count".
 Did you mean "replicas"?
 ~~~
 
-Code action có thể đổi tên replica_count thành replicas.
+A code action can rename `replica_count` to `replicas`.
 
-### 16.1. Code action theo diagnostic
+### 16.1. Code actions from diagnostics
 
-Client có thể yêu cầu textDocument/codeAction với vùng hoặc diagnostics liên quan. Server trả về các action phù hợp.
+The client can send `textDocument/codeAction` with a range or associated diagnostics. The server returns matching actions.
 
-### 16.2. Quick fix
+### 16.2. Quick fixes
 
-Quick fix là code action nhằm sửa vấn đề cụ thể:
+A quick fix is a code action targeting a specific issue:
 
-- Thêm thuộc tính bắt buộc.
-- Sửa tên symbol gần giống.
-- Thêm import.
-- Đổi kiểu literal.
-- Thêm dấu đóng block.
+- Add a missing required attribute.
+- Fix a closely misspelled symbol name.
+- Add an import.
+- Convert a literal type.
+- Insert a missing closing brace.
 
-### 16.3. Không tự sửa nguồn trong diagnostic
+### 16.3. Do not auto-modify source inside diagnostics
 
-Diagnostic chỉ báo vấn đề. Server không nên tự sửa nội dung tài liệu khi chỉ publish diagnostics, trừ khi có một protocol feature hoặc hành động riêng được client yêu cầu.
+Diagnostics only report problems. The server must not silently edit document contents merely when publishing diagnostics, unless via a separate protocol feature or explicit client-requested action.
 
 ### 16.4. Versioned edits
 
-WorkspaceEdit có thể cần version để tránh áp dụng sửa đổi trên nội dung đã thay đổi kể từ lúc code action được tính. Server nên kiểm tra document version hoặc dùng cơ chế versioned edit phù hợp.
+A `WorkspaceEdit` may need document versions to avoid applying edits to content that changed since the code action was computed. The server should check document versions or use versioned edits as appropriate.
 
-### 16.5. Resolve code action
+### 16.5. Resolving code actions
 
-Nếu có nhiều action hoặc dữ liệu bổ sung chỉ cần khi người dùng chọn, server có thể dùng resolve để tính chi tiết muộn, tùy capability client.
+If there are many actions or extra data is needed only when the user selects one, the server can use `codeAction/resolve` to compute details lazily, subject to client capabilities.
 
-## 17. Pull diagnostics và result caching
+## 17. Pull diagnostics and result caching
 
-Pull diagnostics có thể giảm truyền dữ liệu lặp khi nội dung không đổi.
+Pull diagnostics can reduce redundant data transfer when content has not changed.
 
 ### 17.1. Result ID
 
-Server có thể tạo resultId đại diện cho một tập diagnostics của tài liệu. Khi client gửi lại resultId, server so sánh với trạng thái hiện tại.
+The server can generate a `resultId` representing a document's diagnostic set. When the client sends that `resultId` back, the server compares it against the current state.
 
-Nếu kết quả vẫn không đổi, server trả report unchanged. Nếu thay đổi, server trả full report mới.
+If results are unchanged, the server returns an `unchanged` report. If changed, it returns a new `full` report.
 
-### 17.2. Result ID phải gắn với đúng trạng thái
+### 17.2. Result ID must capture all relevant state
 
-ResultId nên phản ánh các yếu tố ảnh hưởng diagnostics:
+`resultId` should reflect every factor affecting diagnostics:
 
-- Document version hoặc content hash.
+- Document version or content hash.
 - Compiler/language server version.
 - Schema version.
 - Dependency state.
-- Cấu hình diagnostics.
-- Các tài nguyên workspace liên quan.
+- Diagnostic configuration.
+- Related workspace resources.
 
-Nếu schema thay đổi nhưng document không đổi, diagnostics có thể thay đổi. Khi đó resultId cũ không còn hợp lệ.
+If a schema changes while the document remains untouched, diagnostics can change. In that case, the old `resultId` is no longer valid.
 
 ### 17.3. Full report
 
-Full report chứa toàn bộ diagnostics hiện tại cho tài liệu. Client có thể thay thế kết quả cũ bằng report mới.
+A `full` report contains all current diagnostics for the document. The client can replace old results with the new report.
 
 ### 17.4. Unchanged report
 
-Unchanged report nói rằng kết quả gắn với resultId đã biết vẫn còn hiệu lực. Server không nên dùng unchanged chỉ vì nội dung tài liệu không đổi nếu dependency hoặc cấu hình có thể đã thay đổi.
+An `unchanged` report states that results tied to the known `resultId` remain valid. The server must not return `unchanged` merely because document text is unchanged if dependencies or configuration might have changed.
 
-### 17.5. Workspace diagnostic
+### 17.5. Workspace diagnostics
 
-Workspace diagnostics có thể trả nhiều tài liệu, kết hợp partial result và progress để không phải đợi toàn bộ workspace trước khi client nhận phần đầu tiên. Server cần tuân thủ capability đã thương lượng và đảm bảo report không trộn version không nhất quán.
+Workspace diagnostics can return multiple documents, combining partial results and progress so clients do not wait for the entire workspace before receiving initial results. The server must respect negotiated capabilities and ensure reports do not mix inconsistent versions.
 
-## 18. Performance và khả năng mở rộng
+## 18. Performance and scalability
 
-Chẩn đoán thời gian thực phải đủ nhanh để không làm gián đoạn thao tác soạn thảo.
+Real-time diagnostics must be fast enough not to disrupt editing.
 
-### 18.1. Phân tích theo tầng
+### 18.1. Tiered analysis
 
-Có thể chạy các bước nhanh trước:
+Fast passes can run first:
 
-1. Lexing và parsing.
-2. Kiểm tra cú pháp cơ bản.
-3. Resolve symbol cục bộ.
+1. Lexing and parsing.
+2. Basic syntax checks.
+3. Local symbol resolution.
 4. Type checking.
-5. Phân tích liên tài liệu.
-6. Lint sâu hoặc kiểm tra tốn kém.
+5. Cross-document analysis.
+6. Deep linting or expensive checks.
 
-Kết quả nhanh có thể được cập nhật trước, trong khi phân tích sâu chạy nền. Nếu dùng push diagnostics, cần hợp nhất đúng tập kết quả thay vì để lần publish nhanh xóa các diagnostics sâu vẫn còn hiệu lực.
+Fast results can be updated immediately while deep analysis runs in the background. When using push diagnostics, merge result sets properly rather than letting a fast publish wipe out valid deep diagnostics.
 
 ### 18.2. Caching
 
-Cache có thể lưu:
+Caches can store:
 
-- AST theo document version.
-- Symbol table theo module.
-- Schema đã resolve.
-- Kết quả phân tích theo node.
-- Diagnostics theo content/dependency fingerprint.
+- AST by document version.
+- Symbol table by module.
+- Resolved schemas.
+- Per-node analysis results.
+- Diagnostics keyed by content/dependency fingerprint.
 
-Cache cần invalidation đúng khi source, schema, config hoặc dependency thay đổi.
+Caches must invalidate properly when source, schema, config, or dependencies change.
 
-### 18.3. Giới hạn workspace scan
+### 18.3. Limiting workspace scans
 
-Workspace lớn có thể có hàng nghìn file. Server có thể:
+Large workspaces can contain thousands of files. The server can:
 
-- Quét theo module hoặc thư mục.
-- Ưu tiên file đang mở và dependency gần.
-- Dùng file watcher để cập nhật phần thay đổi.
-- Chạy kiểm tra sâu theo yêu cầu.
-- Dùng giới hạn thời gian và số diagnostics.
+- Scan by module or directory.
+- Prioritize open files and nearby dependencies.
+- Use file watchers to update changed parts.
+- Run deep checks on demand.
+- Enforce time limits and diagnostic caps.
 
-### 18.4. Giới hạn diagnostics
+### 18.4. Capping diagnostics
 
-Một lỗi cú pháp có thể tạo hàng nghìn lỗi phụ. Server có thể giới hạn số diagnostics trên mỗi file hoặc mỗi đợt, đồng thời phát một thông báo tổng hợp nếu đã cắt bớt kết quả.
+A single syntax error can trigger thousands of cascading errors. The server can cap diagnostics per file or pass and emit a summary notice if results were truncated.
 
-### 18.5. Không chặn event loop của server
+### 18.5. Do not block the server event loop
 
-Nếu transport hoặc server framework dùng event loop, các phép phân tích CPU-bound dài không nên chạy trực tiếp trên event loop. Dùng worker executor phù hợp và trả kết quả qua cơ chế an toàn luồng.
+If the transport or server framework uses an event loop, long CPU-bound analyses must not run directly on the event loop. Use a suitable worker executor and return results through thread-safe mechanisms.
 
-### 18.6. Đo độ trễ
+### 18.6. Measuring latency
 
-Đo các mốc:
+Measure milestones:
 
-- Thời điểm nhận didChange.
-- Thời điểm job bắt đầu.
-- Thời gian parse.
-- Thời gian semantic analysis.
-- Thời gian mapping.
-- Thời điểm publish hoặc trả response.
+- Time `didChange` is received.
+- Time the job starts.
+- Parse duration.
+- Semantic analysis duration.
+- Mapping duration.
+- Time published or response returned.
 
-Các số liệu này giúp xác định chậm ở scheduler, parser, dependency lookup hay giao tiếp LSP.
+These metrics help pinpoint slowdowns in the scheduler, parser, dependency lookups, or LSP communication.
 
-## 19. Diagnostics trong DSL có schema và tài nguyên ngoài
+## 19. Diagnostics in DSLs with schemas and external resources
 
-DSL có thể tham chiếu schema database, file, plugin hoặc dịch vụ. Chẩn đoán phụ thuộc vào các nguồn này cần được quản lý riêng.
+DSLs can reference database schemas, files, plugins, or services. Diagnostics depending on these sources need separate handling.
 
 ### 19.1. Schema loading
 
-Nếu schema chưa tải xong, server có thể tạm thời chưa xác định được kiểu của field. Cần phân biệt trạng thái pending với lỗi field không tồn tại.
+If a schema has not finished loading, the server may temporarily be unable to determine a field's type. Distinguish pending state from a nonexistent-field error.
 
-### 19.2. External resource
+### 19.2. External resources
 
-Nếu file nguồn không tồn tại, diagnostic có thể chỉ ra đường dẫn. Nếu filesystem hoặc network tạm thời không truy cập được, nên phân loại là environment issue thay vì kết luận chắc chắn rằng tham chiếu sai.
+If a source file does not exist, the diagnostic can point out the path. If the filesystem or network is temporarily unreachable, classify it as an environment issue rather than asserting the reference itself is invalid.
 
-### 19.3. Stale schema
+### 19.3. Stale schemas
 
-Một diagnostic có thể được tính theo schema cũ. Khi schema mới được tải, server cần invalidate các kết quả phụ thuộc và phân tích lại.
+A diagnostic may have been computed against an old schema. When a new schema loads, the server must invalidate dependent results and re-analyze.
 
 ### 19.4. Plugin diagnostics
 
-Plugin có thể đóng góp diagnostics. Server cần xác định nguồn, giới hạn thời gian, xử lý lỗi plugin và ngăn plugin làm treo toàn bộ language server.
+Plugins can contribute diagnostics. The server must identify the source, enforce timeouts, handle plugin failures, and prevent plugins from hanging the language server.
 
 ### 19.5. Partial availability
 
-Nếu một nguồn metadata không sẵn sàng, server có thể tiếp tục cung cấp diagnostics cú pháp và các kiểm tra không phụ thuộc nguồn đó. Cần tránh biến lỗi tạm thời thành hàng loạt unknown symbol giả.
+If a metadata source is unavailable, the server can still provide syntax diagnostics and checks that do not depend on that source. Avoid turning temporary unavailability into a flood of false unknown-symbol errors.
 
-## 20. Diagnostics cho tài liệu sinh ra và tài liệu ảo
+## 20. Diagnostics for generated and virtual documents
 
-Một số DSL có generated file, notebook cell, embedded language hoặc virtual document.
+Some DSLs have generated files, notebook cells, embedded languages, or virtual documents.
 
 ### 20.1. Generated source
 
-Compiler có thể tạo một file trung gian từ DSL. Lỗi ở file sinh ra cần được ánh xạ về nguồn DSL để người dùng sửa đúng chỗ.
+The compiler might produce an intermediate file from the DSL. Errors in the generated file should map back to the DSL source so users fix the right spot.
 
-### 20.2. Embedded language
+### 20.2. Embedded languages
 
-Một block DSL có thể chứa SQL hoặc expression language khác. Language server có thể gọi analyzer riêng rồi chuyển diagnostics về vùng tương ứng trong tài liệu chủ.
+A DSL block might contain SQL or another expression language. The language server can invoke a dedicated analyzer and translate diagnostics back to the corresponding region in the host document.
 
-### 20.3. Virtual document
+### 20.3. Virtual documents
 
-Một virtual document có URI riêng nhưng không nhất thiết tồn tại trên filesystem. Server cần quản lý mapping từ virtual URI về source document và xử lý vòng đời khi nội dung gốc thay đổi.
+A virtual document has its own URI but does not necessarily exist on the filesystem. The server must manage mappings from virtual URIs back to source documents and handle lifecycle updates when the original content changes.
 
-### 20.4. Generated diagnostics không có source span trực tiếp
+### 20.4. Generated diagnostics without direct source spans
 
-Nếu compiler tạo node synthetic, diagnostic có thể gắn với cấu trúc nguồn đã tạo ra node đó hoặc dùng related information để giải thích. Tránh trả range không hợp lệ hoặc range vượt ngoài tài liệu.
+If the compiler creates synthetic nodes, diagnostics can attach to the source construct that generated those nodes or use related information to explain them. Avoid returning invalid or out-of-bounds ranges.
 
-## 21. Bảo mật và quyền riêng tư của diagnostics
+## 21. Security and privacy of diagnostics
 
-Diagnostics có thể vô tình tiết lộ thông tin từ hệ thống ngoài:
+Diagnostics can inadvertently leak information from external systems:
 
-- Đường dẫn tuyệt đối trên máy.
-- Tên host hoặc endpoint nội bộ.
-- Giá trị cấu hình nhạy cảm.
-- Nội dung secret trong thông báo lỗi.
-- Tên người dùng hoặc tài nguyên không được phép xem.
+- Absolute machine paths.
+- Internal hostnames or endpoints.
+- Sensitive configuration values.
+- Secrets embedded in error messages.
+- Usernames or unauthorized resources.
 
-Một số nguyên tắc:
+Principles:
 
-- Không đưa secret hoặc credential vào message.
-- Giới hạn thông tin đường dẫn theo workspace và quyền.
-- Xác thực URI và đường dẫn trước khi truy cập file.
-- Không tin dữ liệu diagnostic.data do client gửi lại.
-- Kiểm soát plugin và extension có quyền phân tích workspace.
-- Không thực hiện truy cập network tùy ý chỉ vì nội dung DSL yêu cầu.
-- Giới hạn kích thước message và số diagnostics.
+- Do not include secrets or credentials in messages.
+- Restrict path details to the workspace and user permissions.
+- Validate URIs and paths before accessing files.
+- Do not trust `diagnostic.data` sent back by the client.
+- Control plugins and extensions permitted to analyze the workspace.
+- Do not make arbitrary network requests simply because DSL content asks for them.
+- Limit message size and diagnostic counts.
 
-Thông báo nên giải thích đủ để sửa lỗi nhưng không tiết lộ dữ liệu ngoài phạm vi người dùng được phép truy cập.
+Messages should explain enough to fix the issue without exposing data outside what the user is permitted to access.
 
-## 22. Kiểm thử real-time diagnostics
+## 22. Testing real-time diagnostics
 
-Kiểm thử cần xác nhận cả nội dung diagnostic lẫn thời điểm và vòng đời cập nhật.
+Testing must verify diagnostic content as well as update timing and lifecycle.
 
-### 22.1. Kiểm thử mapping vị trí
+### 22.1. Position mapping tests
 
-Bao phủ:
+Cover:
 
-- Dòng đầu và dòng cuối.
-- Ký tự Unicode ngoài BMP.
-- Tab và newline.
-- Range zero-width tại EOF.
-- Range nhiều dòng.
-- Thay đổi encoding nếu client/server thương lượng.
+- First and last lines.
+- Unicode characters outside the BMP.
+- Tabs and newlines.
+- Zero-width ranges at EOF.
+- Multi-line ranges.
+- Encoding switches when negotiated by client/server.
 
-### 22.2. Kiểm thử version
+### 22.2. Version tests
 
-Tạo hai analysis job cho hai version và cố ý cho job cũ hoàn tất sau job mới. Xác nhận kết quả cũ không ghi đè diagnostics mới.
+Launch two analysis jobs for two versions and deliberately let the older job finish after the newer one. Verify stale results do not overwrite newer diagnostics.
 
-### 22.3. Kiểm thử xóa diagnostics
+### 22.3. Clearing diagnostics tests
 
-Tạo một lỗi, xác nhận diagnostic được publish, sau đó sửa lỗi và xác nhận tập diagnostics được thay bằng tập mới hoặc rỗng.
+Introduce an error, verify the diagnostic is published, then fix the error and verify the diagnostic set is replaced with the updated or empty list.
 
-### 22.4. Kiểm thử incremental edits
+### 22.4. Incremental edit tests
 
-Gửi các thay đổi theo range và xác nhận document store có nội dung giống client. Bao phủ nhiều edit trong cùng notification nếu sync mode cho phép.
+Send ranged edits and verify the document store matches client content. Cover multiple edits in a single notification if the sync mode permits.
 
-### 22.5. Kiểm thử error recovery
+### 22.5. Error recovery tests
 
-Dùng tài liệu chưa hoàn chỉnh và xác nhận server vẫn tìm được các lỗi độc lập phía sau mà không tạo quá nhiều lỗi dây chuyền.
+Use incomplete documents and verify the server still finds independent errors further down without generating excessive cascading errors.
 
-### 22.6. Kiểm thử cross-file
+### 22.6. Cross-file tests
 
-Thay schema hoặc module được import và xác nhận diagnostics của các tài liệu phụ thuộc được cập nhật.
+Modify a schema or imported module and verify diagnostics in dependent documents update.
 
-### 22.7. Kiểm thử cancellation
+### 22.7. Cancellation tests
 
-Gửi nhiều thay đổi liên tiếp và xác nhận công việc cũ được hủy hoặc bỏ kết quả, không tiêu tốn tài nguyên không cần thiết.
+Send rapid consecutive changes and verify older work is cancelled or discarded without wasting resources.
 
-### 22.8. Kiểm thử push/pull
+### 22.8. Push/pull tests
 
-Với push, kiểm tra publishDiagnostics thay thế tập cũ và xóa đúng khi rỗng. Với pull, kiểm tra full, unchanged, resultId và workspace report theo capability.
+For push, verify `publishDiagnostics` replaces older sets and clears properly when empty. For pull, verify `full`, `unchanged`, `resultId`, and workspace reports per capability.
 
-### 22.9. Kiểm thử hiệu năng
+### 22.9. Performance tests
 
-Đo độ trễ trên file nhỏ, file lớn, workspace lớn và tài liệu có nhiều lỗi. Xác nhận server vẫn phản hồi các request tương tác khác trong khi phân tích sâu chạy nền.
+Measure latency on small files, large files, large workspaces, and files with many errors. Verify the server remains responsive to interactive requests while deep analysis runs in the background.
 
-## 23. Triển khai diagnostics bằng Java
+## 23. Implementing diagnostics in Java
 
-Java language server có thể dùng thư viện LSP4J để trao đổi LSP. Ví dụ dưới đây minh họa cách tạo và publish diagnostics; tên lớp thuộc API LSP4J phổ biến và có thể thay đổi theo phiên bản thư viện.
+A Java language server can use the LSP4J library for LSP communication. The examples below illustrate creating and publishing diagnostics; class names come from common LSP4J APIs and may vary by library version.
 
-### 23.1. Tạo Diagnostic
+### 23.1. Creating a Diagnostic
 
 ~~~java
 import org.eclipse.lsp4j.Diagnostic;
@@ -970,15 +970,15 @@ Diagnostic createTypeDiagnostic() {
     diagnostic.setCode("DSL-TYPE-004");
     diagnostic.setSource("dsl-typechecker");
     diagnostic.setMessage(
-        "Không thể so sánh giá trị Decimal với String."
+        "Cannot compare Decimal value with String."
     );
     return diagnostic;
 }
 ~~~
 
-Vị trí trong ví dụ là zero-based và giả định encoding phù hợp. Trong server thực tế, range phải được tính từ source span theo position encoding đã thương lượng, không nên hard-code.
+Positions in this example are zero-based and assume the appropriate encoding. In a real server, ranges must be computed from source spans according to the negotiated position encoding, never hard-coded.
 
-### 23.2. Publish diagnostics
+### 23.2. Publishing diagnostics
 
 ~~~java
 import java.util.List;
@@ -996,11 +996,11 @@ void publish(
 }
 ~~~
 
-Ví dụ giả định client là LanguageClient của server. Trước khi gọi publish, cần xác nhận documentVersion vẫn là phiên bản hiện tại. Khi không còn lỗi, truyền danh sách rỗng.
+This example assumes `client` is the server's `LanguageClient`. Before calling `publish`, verify `documentVersion` is still the current version. When no errors remain, pass an empty list.
 
 ### 23.3. Diagnostic collector
 
-Có thể dùng collector nội bộ để gom kết quả:
+An internal collector can gather results:
 
 ~~~java
 import java.util.ArrayList;
@@ -1019,9 +1019,9 @@ final class DiagnosticCollector {
 }
 ~~~
 
-Mỗi analysis phase có thể đóng góp diagnostics. Trước khi publish, server có thể chuẩn hóa, sắp xếp và loại bỏ bản trùng theo chính sách.
+Each analysis phase can contribute diagnostics. Before publishing, the server can normalize, sort, and deduplicate according to policy.
 
-### 23.4. Phân tích bất đồng bộ và version guard
+### 23.4. Asynchronous analysis and version guard
 
 ~~~java
 void analyzeDocument(DocumentSnapshot snapshot) {
@@ -1048,138 +1048,138 @@ void analyzeDocument(DocumentSnapshot snapshot) {
 }
 ~~~
 
-Đây là pseudocode Java. DocumentSnapshot nên bất biến để analyzer luôn đọc đúng nội dung của một version. Trong triển khai thực tế, cần xử lý cancellation, lỗi executor và trạng thái document đóng.
+This is Java pseudocode. `DocumentSnapshot` should be immutable so the analyzer always reads consistent content for a single version. In a real implementation, handle cancellation, executor errors, and closed document state.
 
-### 23.5. Debounce
+### 23.5. Debouncing
 
-Có thể giữ một scheduled task theo URI. Mỗi didChange hủy lịch cũ và đặt lịch mới. Khi tác vụ chạy, nó lấy snapshot version mới nhất và bắt đầu phân tích.
+A scheduled task can be tracked per URI. Each `didChange` cancels the old schedule and schedules a new one. When the task runs, it grabs the latest snapshot version and starts analysis.
 
-Không nên dùng một timer toàn cục cho mọi file nếu việc gõ trong file này có thể liên tục trì hoãn diagnostics của file khác.
+Avoid using a single global timer for all files if typing in one file could continually delay diagnostics for another file.
 
-## 24. Thiết kế diagnostics ổn định và dễ dùng
+## 24. Designing stable and usable diagnostics
 
-Diagnostic là giao diện giữa compiler và người dùng. Message cần tập trung vào vấn đề có thể hành động.
+Diagnostics are the interface between the compiler and the user. Messages should focus on actionable issues.
 
-### 24.1. Message cụ thể
+### 24.1. Specific messages
 
-Message yếu:
+Weak message:
 
 ~~~text
 Invalid expression.
 ~~~
 
-Message hữu ích hơn:
+More helpful message:
 
 ~~~text
-Không thể so sánh amount kiểu Decimal với "high" kiểu String.
-Hãy dùng một giá trị số hoặc chuyển đổi tường minh.
+Cannot compare amount of type Decimal with "high" of type String.
+Use a numeric value or convert explicitly.
 ~~~
 
-### 24.2. Phân biệt lỗi gốc và lỗi hệ quả
+### 24.2. Distinguishing root errors from cascading consequences
 
-Nếu thiếu import khiến nhiều symbol không resolve, nên ưu tiên diagnostic về import và tránh tạo quá nhiều lỗi unknown symbol dây chuyền.
+If a missing import leaves many symbols unresolved, prioritize the import diagnostic and avoid generating excessive cascading unknown-symbol errors.
 
-### 24.3. Vị trí đúng
+### 24.3. Accurate locations
 
-Gắn diagnostic vào phần nhỏ nhất có liên quan. Nếu lỗi do một khai báo định nghĩa sai kiểu, có thể đặt diagnostic ở khai báo và dùng relatedInformation tại chỗ sử dụng.
+Attach the diagnostic to the smallest relevant span. If an error stems from a declaration with the wrong type, place the diagnostic on the declaration and use `relatedInformation` at the usage site.
 
-### 24.4. Code ổn định
+### 24.4. Stable codes
 
-Giữ mã diagnostic ổn định để người dùng có thể cấu hình lint, viết test và tra tài liệu. Thay đổi message không nên bắt buộc đổi code nếu bản chất rule không đổi.
+Keep diagnostic codes stable so users can configure lint rules, write tests, and consult documentation. Changing message wording should not require changing codes if the underlying rule remains the same.
 
-### 24.5. Phân biệt trạng thái phân tích
+### 24.5. Distinguishing analysis states
 
-Không tìm thấy lỗi có thể có nghĩa tài liệu hợp lệ, hoặc phân tích chưa hoàn tất, hoặc một dependency chưa tải. Server nên tránh hiển thị trạng thái “không lỗi” nếu thực tế chưa thể kiểm tra các quy tắc quan trọng.
+Finding zero errors can mean the document is valid, or analysis is incomplete, or a dependency has not loaded yet. The server should avoid displaying a "no errors" state if important rules could not actually be checked yet.
 
-## 25. Những sai lầm thường gặp
+## 25. Common pitfalls
 
-### 25.1. Phân tích đồng bộ trên luồng giao tiếp
+### 25.1. Synchronous analysis on the communication thread
 
-Parser hoặc semantic analysis dài có thể làm server không xử lý kịp các request khác. Chạy công việc nặng trên executor phù hợp và trả kết quả khi hoàn tất.
+Long parses or semantic analyses can prevent the server from handling other requests promptly. Run heavy work on an appropriate executor and return results when finished.
 
-### 25.2. Không gắn diagnostics với document version
+### 25.2. Failing to tie diagnostics to document version
 
-Job cũ có thể hoàn tất sau job mới và ghi đè kết quả. Dùng snapshot, version hoặc generation token để loại kết quả stale.
+An older job can finish after a newer job and overwrite results. Use snapshots, versions, or generation tokens to reject stale results.
 
-### 25.3. Chỉ publish phần diagnostic vừa thay đổi
+### 25.3. Publishing only changed diagnostics
 
-Push diagnostics thường thay thế toàn bộ danh sách của URI. Gửi một phần có thể làm mất diagnostics còn hiệu lực. Hãy publish tập đầy đủ hoặc dùng cơ chế pull/delta đúng protocol.
+Push diagnostics normally replace the entire list for a URI. Sending a partial subset can erase still-valid diagnostics. Publish the complete set or use pull/delta mechanisms per protocol.
 
-### 25.4. Không gửi danh sách rỗng
+### 25.4. Not sending an empty list
 
-Khi lỗi đã được sửa, server cần xóa diagnostics cũ. Nếu không, editor có thể tiếp tục hiển thị gạch chân không còn đúng.
+When errors are fixed, the server must clear old diagnostics. Otherwise, the editor may continue showing outdated squiggles.
 
-### 25.5. Range sai vì Unicode
+### 25.5. Range drift due to Unicode
 
-Dùng code point hoặc byte offset như thể đó là UTF-16 character offset có thể làm range lệch. Chuyển đổi theo encoding đã thương lượng.
+Using code points or byte offsets as if they were UTF-16 character offsets causes range drift. Convert according to the negotiated encoding.
 
-### 25.6. Báo quá nhiều lỗi dây chuyền
+### 25.6. Emitting too many cascading errors
 
-Parser recovery kém có thể tạo nhiều lỗi từ một nguyên nhân. Dùng error node, synchronization point và kiểm soát semantic checks trên vùng hỏng.
+Poor parser recovery can produce many errors from a single cause. Use error nodes, synchronization points, and gate semantic checks on damaged regions.
 
-### 25.7. Bỏ qua dependency ngoài tài liệu
+### 25.7. Ignoring external dependencies
 
-Schema hoặc module thay đổi có thể làm diagnostics cũ không còn đúng. Cần dependency graph và invalidation.
+Schema or module changes can invalidate old diagnostics. Use a dependency graph and invalidation.
 
-### 25.8. Dùng severity tùy tiện
+### 25.8. Arbitrary severity choices
 
-Nếu mọi vấn đề đều là Error, Problems view mất giá trị ưu tiên. Phân loại severity theo khả năng ảnh hưởng chương trình và chính sách DSL.
+If everything is an Error, the Problems view loses prioritization value. Classify severity based on impact on program validity and DSL policy.
 
-### 25.9. Nhầm diagnostic với code action
+### 25.9. Confusing diagnostics with code actions
 
-Diagnostic giải thích vấn đề; code action là thao tác sửa. Tách hai trách nhiệm giúp client kiểm soát khi nào thay đổi văn bản.
+Diagnostics explain issues; code actions apply fixes. Separating the two keeps the client in control of when text changes occur.
 
-### 25.10. Không kiểm tra capability
+### 25.10. Not checking capabilities
 
-Không phải client nào cũng hỗ trợ mọi tính năng pull, related information, code action hoặc progress. Server cần thương lượng capability và có fallback phù hợp.
+Not all clients support every feature for pull diagnostics, related information, code actions, or progress. The server must negotiate capabilities and provide fallbacks.
 
-### 25.11. Cache resultId không bao gồm dependency
+### 25.11. Caching resultId without dependencies
 
-Document không đổi nhưng schema có thể đổi. Nếu resultId chỉ dựa vào nội dung file, server có thể trả unchanged sai.
+A document may not change while a schema changes. If `resultId` relies solely on file content, the server can return `unchanged` erroneously.
 
-### 25.12. Message làm lộ dữ liệu
+### 25.12. Messages leaking data
 
-Thông báo lỗi có thể chứa path, endpoint hoặc giá trị cấu hình nhạy cảm. Chỉ đưa thông tin người dùng có quyền xem.
+Error messages can contain paths, endpoints, or sensitive configuration values. Only expose information the user is authorized to see.
 
-## 26. Quy trình xây dựng real-time diagnostics cho DSL
+## 26. Workflow for building real-time diagnostics for a DSL
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow can include:
 
-1. **Xác định các loại diagnostic.** Liệt kê lỗi lexer, parser, name resolution, type, domain, lint và môi trường.
-2. **Thiết kế mô hình nội bộ.** Chuẩn hóa code, severity, message, source span, related location và dữ liệu bổ sung.
-3. **Xây document store.** Theo dõi URI, nội dung, version và trạng thái mở/đóng.
-4. **Tích hợp parser recovery.** Cho phép phân tích tài liệu chưa hoàn chỉnh mà hạn chế lỗi dây chuyền.
-5. **Tích hợp semantic analysis.** Resolve symbol, kiểu và dependency.
-6. **Xây diagnostic mapper.** Chuyển source span sang LSP Range theo position encoding.
-7. **Chọn push hoặc pull.** Thương lượng capability và xác định cách cache kết quả.
-8. **Thêm scheduler.** Debounce, cancellation, ưu tiên và worker executor.
-9. **Bảo vệ version.** Dùng snapshot và guard trước khi publish hoặc trả report.
-10. **Quản lý tập diagnostics.** Thay thế đầy đủ, xóa khi hết lỗi và cập nhật tài liệu phụ thuộc.
-11. **Thêm code actions.** Cung cấp quick fixes riêng với diagnostics.
-12. **Tối ưu incremental analysis.** Cache và invalidate theo dependency.
-13. **Bổ sung observability.** Đo thời gian nhận thay đổi, phân tích và publish.
-14. **Kiểm thử protocol và vị trí.** Bao phủ Unicode, version, cancellation, pull/push, workspace và lỗi liên tài liệu.
-15. **Kiểm soát quyền và dữ liệu.** Tránh tiết lộ secret hoặc truy cập tài nguyên ngoài phạm vi.
+1. **Identify diagnostic categories.** List lexer, parser, name resolution, type, domain, lint, and environment errors.
+2. **Design an internal model.** Standardize codes, severities, messages, source spans, related locations, and extra data.
+3. **Build a document store.** Track URIs, content, versions, and open/closed states.
+4. **Integrate parser recovery.** Allow analyzing incomplete documents while limiting cascading errors.
+5. **Integrate semantic analysis.** Resolve symbols, types, and dependencies.
+6. **Build a diagnostic mapper.** Translate source spans to LSP `Range`s according to position encoding.
+7. **Choose push or pull.** Negotiate capabilities and determine how results are cached.
+8. **Add a scheduler.** Debounce, cancellation, prioritization, and worker executors.
+9. **Guard versions.** Use snapshots and guards before publishing or returning reports.
+10. **Manage diagnostic sets.** Replace in full, clear when empty, and update dependent documents.
+11. **Add code actions.** Provide quick fixes decoupled from diagnostics.
+12. **Optimize incremental analysis.** Cache and invalidate based on dependencies.
+13. **Add observability.** Measure change receipt, analysis, and publish durations.
+14. **Test protocol and positions.** Cover Unicode, versions, cancellation, pull/push, workspace, and cross-document errors.
+15. **Control permissions and data.** Prevent secret leakage or out-of-scope resource access.
 
-Mục tiêu là làm cho diagnostic chính xác, cập nhật đúng phiên bản và đủ nhanh để hỗ trợ người dùng trong lúc viết DSL.
+The goal is to make diagnostics accurate, version-consistent, and fast enough to support users while writing the DSL.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-assessment questions
 
-1. Chẩn đoán thời gian thực là gì và Language Server đóng vai trò nào?
-2. Phân biệt diagnostic cú pháp, ngữ nghĩa, kiểu, quy tắc miền và lint.
-3. Push diagnostics và pull diagnostics khác nhau như thế nào?
-4. Những trường quan trọng của LSP Diagnostic là gì?
-5. Severity trong LSP có những mức nào?
-6. Vì sao LSP Position dùng chỉ số zero-based và vì sao position encoding quan trọng?
-7. UTF-8, UTF-16 và Unicode code point có thể tạo ra offset khác nhau như thế nào?
-8. Parser recovery giúp diagnostics hữu ích hơn trong lúc người dùng đang gõ ra sao?
-9. Debounce, throttle và cancellation giải quyết những vấn đề nào?
-10. Vì sao phải gắn analysis result với document version?
-11. Incremental analysis cần dependency graph và invalidation như thế nào?
-12. Vì sao publishDiagnostics nên gửi tập đầy đủ và gửi danh sách rỗng khi không còn lỗi?
-13. RelatedInformation hỗ trợ chẩn đoán liên tài liệu như thế nào?
-14. Diagnostic khác code action và quick fix ra sao?
-15. ResultId trong pull diagnostics cần phản ánh những yếu tố nào ngoài nội dung tài liệu?
-16. Hãy mô tả cách xử lý khi schema được import thay đổi nhưng file DSL đang mở không đổi.
-17. Những chỉ số nào giúp đánh giá độ trễ và khả năng mở rộng của real-time diagnostics?
-18. Hãy đề xuất kiến trúc diagnostics cho một DSL có parser, type checker, schema ngoài và nhiều file phụ thuộc; nêu cách tránh kết quả stale.
+1. What are real-time diagnostics and what role does a Language Server play?
+2. Distinguish between syntax, semantic, type, domain-rule, and lint diagnostics.
+3. How do push diagnostics differ from pull diagnostics?
+4. What are the key fields of an LSP `Diagnostic`?
+5. What severity levels exist in LSP?
+6. Why do LSP `Position`s use zero-based indices and why does position encoding matter?
+7. How can UTF-8, UTF-16, and Unicode code points produce different offsets?
+8. How does parser recovery make diagnostics more useful while the user is typing?
+9. What problems do debouncing, throttling, and cancellation solve?
+10. Why must analysis results be tied to document versions?
+11. How does incremental analysis require a dependency graph and invalidation?
+12. Why should `publishDiagnostics` send the complete set and send an empty list when no errors remain?
+13. How does `RelatedInformation` assist cross-document diagnostics?
+14. How does a diagnostic differ from a code action and a quick fix?
+15. Beyond document content, what factors must `resultId` in pull diagnostics reflect?
+16. Describe how to handle an imported schema changing when the open DSL file itself has not changed.
+17. Which metrics help evaluate latency and scalability of real-time diagnostics?
+18. Propose a diagnostic architecture for a DSL with a parser, type checker, external schema, and multiple dependent files; explain how to avoid stale results.

@@ -1,47 +1,47 @@
-# Thách thức của tiếng Việt: dấu, tách từ và từ ghép trong Elasticsearch
+# Challenges of Vietnamese: Diacritics, Word Segmentation, and Compound Words in Elasticsearch
 
-Tìm kiếm tiếng Việt có những khó khăn riêng vì chữ viết dùng nhiều dấu thanh và dấu nguyên âm, khoảng trắng thường phân cách **âm tiết** chứ không nhất thiết phân cách **từ**, và nhiều khái niệm được biểu đạt bằng cụm nhiều âm tiết như “học sinh”, “điện thoại”, “công nghệ thông tin”, “bảo hiểm xã hội”. Một công cụ tìm kiếm đơn giản có thể tìm thiếu kết quả khi người dùng bỏ dấu, hoặc trả nhầm kết quả khi cắt câu thành các âm tiết không liên quan.
+Vietnamese search presents unique challenges because the writing system uses extensive tone marks and vowel diacritics, spaces generally separate **syllables** rather than necessarily separating **words**, and many concepts are expressed as multi-syllable phrases such as “học sinh”, “điện thoại”, “công nghệ thông tin”, and “bảo hiểm xã hội”. A naive search engine may miss results when users omit diacritics, or return wrong results when splitting sentences into unrelated syllables.
 
-Trong chương **Ngôn ngữ tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, bài này đặt nền tảng để thiết kế mapping, analyzer, Query DSL, relevance scoring và đánh giá chất lượng tìm kiếm. Các ví dụ cũng liên hệ đến aggregation, tối ưu truy vấn, quản trị index, Java/Spring Data Elasticsearch và cách triển khai một hệ thống tìm kiếm bài học hoặc sản phẩm có dữ liệu tiếng Việt.
+In the **Search Language** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, this lesson lays the foundation for designing mappings, analyzers, Query DSL, relevance scoring, and search quality evaluation. The examples also connect to aggregations, query optimization, index management, Java/Spring Data Elasticsearch, and how to build a search system for lessons or products containing Vietnamese data.
 
-Mục tiêu sau bài học:
+Learning objectives after this lesson:
 
-1. Nhận diện ba khó khăn chính: **dấu và Unicode**, **ranh giới âm tiết/từ**, **từ ghép và nhập nhằng ngữ nghĩa**.
-2. Hiểu luồng `char_filter → tokenizer → token_filter` trong Elasticsearch và biết dùng `_analyze` để kiểm chứng token.
-3. Thiết kế **multi-field** vừa giữ dấu để tăng precision, vừa bỏ dấu để tăng recall, mà không phá dữ liệu gốc.
-4. Phân biệt `match`, `match_phrase`, `operator: and`, `multi_match` và giới hạn của từng cách khi truy vấn tiếng Việt.
-5. Biết khi nào cần bộ tách từ chuyên biệt, xử lý từ đồng nghĩa nhiều âm tiết và đánh giá kết quả trên tập câu hỏi thực tế.
-6. Thực hành index/search qua REST API, sau đó tích hợp ý tưởng vào Java/Spring Boot.
+1. Identify the three main challenges: **diacritics and Unicode**, **syllable/word boundaries**, and **compound words and semantic ambiguity**.
+2. Understand the `char_filter → tokenizer → token_filter` pipeline in Elasticsearch and know how to use `_analyze` to verify tokens.
+3. Design a **multi-field** that preserves diacritics to improve precision while folding diacritics to improve recall, without destroying the original data.
+4. Distinguish `match`, `match_phrase`, `operator: and`, and `multi_match`, along with the limitations of each approach when querying Vietnamese.
+5. Know when a dedicated word segmenter is needed, how to handle multi-syllable synonyms, and how to evaluate results on a realistic query set.
+6. Practice indexing and searching via the REST API, then integrate the concepts into Java/Spring Boot.
 
-> **Phạm vi:** Lab dùng các thành phần analysis sẵn có trong Elasticsearch 8.19/9.x. Ví dụ không cần cài plugin, vì vậy có thể chạy trên môi trường hỗ trợ các built-in analyzers. Phần nâng cao mô tả ICU và bộ tách từ tiếng Việt nhưng không giả định chúng luôn có sẵn trên mọi cluster, đặc biệt Elastic Cloud Serverless.
+> **Scope:** The labs use built-in analysis components available in Elasticsearch 8.19/9.x. The examples do not require installing plugins, so they can run on environments that support built-in analyzers. The advanced sections describe ICU and Vietnamese word segmenters, without assuming they are always available on every cluster, especially Elastic Cloud Serverless.
 
-## 1. Ba lớp khó khăn của ngôn ngữ tiếng Việt
+## 1. Three Categories of Vietnamese Language Challenges
 
-### 1.1. Dấu thay đổi cách viết và đôi khi thay đổi nghĩa
+### 1.1. Diacritics Change Spelling and Sometimes Meaning
 
-Tiếng Việt dùng dấu thanh (`sắc`, `huyền`, `hỏi`, `ngã`, `nặng`) và dấu/kiểu nguyên âm như `ă`, `â`, `ê`, `ô`, `ơ`, `ư`. Chữ `đ` là một chữ riêng trong bảng chữ cái, không chỉ là một dấu thanh gắn vào `d`.
+Vietnamese uses tone marks (`sắc`, `huyền`, `hỏi`, `ngã`, `nặng`) and vowel diacritics/forms such as `ă`, `â`, `ê`, `ô`, `ơ`, `ư`. The letter `đ` is a distinct letter in the alphabet, not merely a tone mark attached to `d`.
 
-| Có dấu | Thường được gõ không dấu | Điều bị mất khi bỏ dấu |
+| With diacritics | Commonly typed without diacritics | What is lost when stripping diacritics |
 |---|---|---|
-| `điện thoại` | `dien thoai` | Sự phân biệt `đ`/`d` và dấu trên nguyên âm |
-| `học sinh` | `hoc sinh` | Các dấu trên `ọ` và `i`/âm tiết liên quan |
-| `bán`, `bàn`, `bạn`, `ban` | `ban` | Bốn biểu thức có thể mang nghĩa khác nhau |
-| `má`, `mà`, `mả`, `mã`, `mạ`, `ma` | `ma` | Nhiều cách viết/ý nghĩa hội tụ vào một chuỗi |
-| `bảo hiểm xã hội` | `bao hiem xa hoi` | Từ/cụm chuyên ngành mất toàn bộ dấu |
+| `điện thoại` | `dien thoai` | Distinction between `đ`/`d` and diacritics on vowels |
+| `học sinh` | `hoc sinh` | Diacritics on `ọ` and related syllables |
+| `bán`, `bàn`, `bạn`, `ban` | `ban` | Four expressions that can carry different meanings |
+| `má`, `mà`, `mả`, `mã`, `mạ`, `ma` | `ma` | Multiple spellings/meanings collapse into one string |
+| `bảo hiểm xã hội` | `bao hiem xa hoi` | Domain-specific words/phrases lose all diacritics |
 
-Trong tìm kiếm, **bỏ dấu giúp recall** khi người dùng gõ `dien thoai` nhưng dữ liệu ghi `điện thoại`. Tuy nhiên, nếu chỉ lập chỉ mục bản bỏ dấu, hệ thống mất thông tin dùng để ưu tiên kết quả đúng. Ví dụ query `bán` có thể khớp cả `bàn` hay `ban`.
+In search, **stripping diacritics improves recall** when a user types `dien thoai` while the data stores `điện thoại`. However, if only the diacritic-folded version is indexed, the system loses the signal needed to prioritize exact matches. For example, a query for `bán` could match `bàn` or `ban`.
 
-**Nguyên tắc:** lưu nguyên văn có dấu; nếu cần tìm không dấu, tạo một **phiên bản phân tích thứ hai** cho tìm kiếm, sau đó điều chỉnh relevance để khớp có dấu được ưu tiên khi phù hợp. Không xóa dấu trong `_source` và không coi dạng bỏ dấu là văn bản chuẩn duy nhất.
+**Principle:** store the original text with diacritics; if accent-insensitive search is needed, create a **second analyzed representation** for searching, then tune relevance so that accented matches are prioritized when appropriate. Do not strip diacritics in `_source` and do not treat the folded form as the sole canonical text.
 
-### 1.2. Khoảng trắng thường phân cách âm tiết, không phải từ
+### 1.2. Spaces Usually Separate Syllables, Not Words
 
-Trong nhiều ngôn ngữ, khoảng trắng thường gần tương ứng với ranh giới từ. Với tiếng Việt, một đơn vị từ có thể gồm nhiều âm tiết được viết cách nhau bởi khoảng trắng:
+In many languages, whitespace roughly corresponds to word boundaries. In Vietnamese, a single lexical word can consist of multiple syllables separated by spaces:
 
-- `học sinh`: hai âm tiết nhưng thường biểu đạt một đơn vị từ/ngữ nghĩa;
+- `học sinh`: two syllables, but usually expresses one lexical/semantic unit;
 - `công nghệ`, `thông tin`, `điện thoại`, `phần mềm`;
 - `trí tuệ nhân tạo`, `bảo hiểm xã hội`.
 
-Tokenizer chung của Elasticsearch, như `standard`, dựa trên Unicode word boundaries (UAX #29). Với ví dụ thông thường, nó tách:
+Elasticsearch's general-purpose tokenizer, such as `standard`, is based on Unicode word boundaries (UAX #29). For typical examples, it splits:
 
 ```text
 "công nghệ thông tin" → ["công", "nghệ", "thông", "tin"]
@@ -49,113 +49,113 @@ Tokenizer chung của Elasticsearch, như `standard`, dựa trên Unicode word b
 "sinh học"           → ["sinh", "học"]
 ```
 
-Đây là **tách token theo ký tự/quy tắc chung**, chưa phải **tách từ tiếng Việt theo ngữ cảnh**. Khi thông tin “học_sinh” hay “sinh_học” là một từ ghép, tokenizer tổng quát không tự gắn nhãn từ ghép. Nếu chỉ kiểm tra có cả token `học` và `sinh`, câu `sinh học` có thể khớp query `học sinh` dù nghĩa khác.
+This is **character/general-rule tokenization**, not **context-aware Vietnamese word segmentation**. When “học_sinh” or “sinh_học” is a compound word, a general-purpose tokenizer does not automatically label compound words. If a query only checks that both `học` and `sinh` tokens exist, the phrase `sinh học` may match the query `học sinh` despite having a different meaning.
 
-### 1.3. Từ ghép và nhập nhằng ngữ nghĩa
+### 1.3. Compound Words and Semantic Ambiguity
 
-Một âm tiết có thể tham gia nhiều từ/cụm với nghĩa khác nhau:
+A single syllable can participate in multiple words/phrases with different meanings:
 
-| Chuỗi | Cách hiểu có thể gặp | Rủi ro trong tìm kiếm |
+| String | Possible interpretations | Risk in search |
 |---|---|---|
-| `học sinh` / `sinh học` | Người học / môn học | Cùng hai token ở thứ tự ngược |
-| `bàn học` / `bàn là` | Bàn dùng để học / thiết bị ủi quần áo | `bàn` xuất hiện ở nhiều ngữ cảnh |
-| `phần mềm` / `phần cứng` | Hai loại sản phẩm công nghệ | Query chỉ chứa `phần` kém chọn lọc |
-| `công nghệ thông tin` | Một ngành/lĩnh vực | Query cần quan tâm cụm từ, không chỉ các âm tiết lẻ |
-| `AI` / `trí tuệ nhân tạo` | Viết tắt / cách viết đầy đủ | Cần xử lý từ đồng nghĩa nhiều token |
-| `điện thoại` / `smartphone` | Cách diễn đạt tiếng Việt / từ vay mượn | Không thể giải quyết chỉ bằng bỏ dấu |
+| `học sinh` / `sinh học` | Student / biology | Same two tokens in reverse order |
+| `bàn học` / `bàn là` | Study desk / clothes iron | `bàn` appears in many contexts |
+| `phần mềm` / `phần cứng` | Two types of technology products | A query containing only `phần` has low selectivity |
+| `công nghệ thông tin` | A field/industry | Queries need to care about the phrase, not just individual syllables |
+| `AI` / `trí tuệ nhân tạo` | Abbreviation / full phrase | Requires multi-token synonym handling |
+| `điện thoại` / `smartphone` | Vietnamese expression / loanword | Cannot be solved by diacritic folding alone |
 
-Vấn đề có hai tầng: **khớp ký tự/token** và **hiểu ý nghĩa**. Analyzer, synonyms và phrase query giúp điều khiển tầng token; chúng không tự tạo ra khả năng hiểu đầy đủ ngữ cảnh như một mô hình ngữ nghĩa. Với bài toán tìm kiếm semantic, có thể kết hợp vector search và lexical search, nhưng vẫn cần dữ liệu/benchmark phù hợp.
+The problem has two layers: **character/token matching** and **meaning understanding**. Analyzers, synonyms, and phrase queries help control the token layer; they do not automatically provide full contextual understanding like a semantic model. For semantic search problems, vector search and lexical search can be combined, though appropriate data and benchmarks are still required.
 
-## 2. Pipeline phân tích văn bản của Elasticsearch
+## 2. Elasticsearch Text Analysis Pipeline
 
-Với field `text`, Elasticsearch có thể áp dụng analysis lúc **index time** và **search time**:
+For a `text` field, Elasticsearch can apply analysis at **index time** and **search time**:
 
 ```text
-Giá trị document / Query string
+Document value / Query string
                |
           Character filters
-     (thay thế hoặc chuẩn hóa ký tự)
+    (replace or normalize characters)
                |
             Tokenizer
-       (xác định ranh giới token)
+       (determine token boundaries)
                |
            Token filters
-  (lowercase, folding, synonyms, ...)
+   (lowercase, folding, synonyms, ...)
                |
        Token stream + positions
                |
     Inverted index / Search query
 ```
 
-| Thành phần | Ví dụ | Chức năng và giới hạn |
+| Component | Example | Function and limitations |
 |---|---|---|
-| **Character filter** | `mapping` thay `đ` → `d` | Biến đổi chuỗi trước khi tokenizer hoạt động |
-| **Tokenizer** | `standard`, `whitespace`, `icu_tokenizer` nếu có plugin | Chia chuỗi thành token; tokenizer chung không mặc định phân đoạn từ ghép tiếng Việt |
-| **Token filter** | `lowercase`, `asciifolding`, `synonym_graph` | Đổi dạng token hoặc mở rộng token graph |
-| **Analyzer** | `vi_exact`, `vi_folded` tự khai báo | Kết hợp các thành phần thành pipeline |
-| **`search_analyzer`** | Analyzer khác cho query | Phải tương thích với token đã index; khác biệt thường dùng cho search-time synonyms/autocomplete |
+| **Character filter** | `mapping` replacing `đ` → `d` | Transforms the string before the tokenizer runs |
+| **Tokenizer** | `standard`, `whitespace`, `icu_tokenizer` if plugin installed | Splits the string into tokens; general tokenizers do not segment Vietnamese compound words by default |
+| **Token filter** | `lowercase`, `asciifolding`, `synonym_graph` | Transforms token forms or expands a token graph |
+| **Analyzer** | Custom-declared `vi_exact`, `vi_folded` | Combines the components into a pipeline |
+| **`search_analyzer`** | Different analyzer for queries | Must be compatible with indexed tokens; differences are commonly used for search-time synonyms/autocomplete |
 
-Ví dụ, chuỗi `"Điện thoại cho học sinh"` có thể được phân tích theo hai hướng:
+For example, the string `"Điện thoại cho học sinh"` can be analyzed in two ways:
 
 ```text
-Giữ dấu (vi_exact):
+Preserve diacritics (vi_exact):
   ["điện", "thoại", "cho", "học", "sinh"]
 
-Bỏ dấu (vi_folded):
+Fold diacritics (vi_folded):
   ["dien", "thoai", "cho", "hoc", "sinh"]
 ```
 
-Đây là các token dự kiến theo analyzer sẽ định nghĩa trong lab; cần xác nhận bằng `_analyze` trên bản server thật. Đáng chú ý, **cả hai hướng vẫn tách `điện thoại` thành hai token**, chưa giải quyết ranh giới từ ghép.
+These are the expected tokens based on the analyzers we will define in the lab; verify them with `_analyze` on a real server instance. Notably, **both approaches still split `điện thoại` into two tokens**, without resolving compound word boundaries.
 
-### 2.1. Index analyzer phải tương thích với search analyzer
+### 2.1. The Index Analyzer Must Be Compatible with the Search Analyzer
 
-Nếu lúc index, field chỉ lưu token `điện` nhưng lúc search lại chuyển query thành `dien`, hai token **không khớp**. Việc chỉ thêm `search_analyzer: vi_folded` cho một field vốn index có dấu **không đủ** để tìm không dấu.
+If a field only stores the token `điện` at index time, but at search time converts the query to `dien`, the two tokens **will not match**. Simply adding `search_analyzer: vi_folded` to a field indexed with diacritics is **not enough** for accent-insensitive search.
 
-Giải pháp phổ biến là **multi-field**: cùng một chuỗi `title` được index theo hai analyzer khác nhau:
+A common solution is a **multi-field**: the same `title` string is indexed with two different analyzers:
 
 ```text
 _source.title = "Điện thoại thông minh"
         |
-        +-- title           text / giữ dấu
+        +-- title           text / preserve diacritics
         |     ["điện", "thoại", "thông", "minh"]
         |
-        +-- title.folded    text / bỏ dấu
+        +-- title.folded    text / fold diacritics
         |     ["dien", "thoai", "thong", "minh"]
         |
-        +-- title.raw       keyword / nguyên chuỗi
+        +-- title.raw       keyword / exact string
               "Điện thoại thông minh"
 ```
 
-Khi search, mỗi subfield tự phân tích query tương ứng. `multi_match` có thể kết hợp kết quả, tăng trọng số của field giữ dấu. `title.raw` dành cho lọc exact, sort/aggregation khi thích hợp; nó **không thay thế** field `text` trong full-text search.
+At search time, each subfield analyzes the query accordingly. `multi_match` can combine scores and boost the diacritic-preserving field. `title.raw` is for exact filtering and sorting/aggregations where appropriate; it **does not replace** `text` fields for full-text search.
 
-## 3. Dấu, Unicode normalization và các biến thể cách viết
+## 3. Diacritics, Unicode Normalization, and Spelling Variants
 
-### 3.1. NFC và NFD: giống khi nhìn, khác ở chuỗi ký tự
+### 3.1. NFC and NFD: Identical Visually, Different in Character Sequence
 
-Unicode có thể biểu diễn một chữ có dấu bằng ký tự dựng sẵn (**NFC**) hoặc ký tự cơ sở cộng dấu tổ hợp (**NFD**). Ví dụ chữ `à` có thể là một code point hoặc `a` + combining grave accent. Hai chuỗi có thể nhìn giống nhưng byte/code point khác nhau.
+Unicode can represent an accented character as a precomposed character (**NFC**) or a base character plus combining marks (**NFD**). For example, the letter `à` can be a single code point or `a` + combining grave accent. Two strings can look identical while having different bytes/code points.
 
-Một số đầu vào dùng các biến thể đặt dấu kiểu chính tả, ví dụ `hòa` và `hoà`; **Unicode NFC không tự đồng nhất mọi biến thể vị trí dấu mang cùng cách đọc**. Với từ/cụm đặc thù, cần quy tắc chuẩn hóa ngôn ngữ hoặc synonym riêng.
+Some inputs use different orthographical diacritic placements, such as `hòa` and `hoà`; **Unicode NFC does not automatically unify all diacritic placement variants that have the same pronunciation**. For specific words or phrases, language normalization rules or custom synonyms are needed.
 
-Quy trình phù hợp:
+Recommended workflow:
 
-1. Chuẩn hóa input Unicode ở **biên dữ liệu** (thường là NFC), nhất quán cho document và query.
-2. Giữ bản gốc trong `_source` nếu nghiệp vụ cần; đừng sửa văn bản hiển thị thiếu kiểm soát.
-3. Dùng analyzer để tạo phiên bản có dấu và không dấu.
-4. Xử lý các cách viết khác (`hoà`/`hòa`, viết tắt, từ vay mượn) bằng dictionary/synonym có kiểm thử.
+1. Normalize Unicode input at the **data boundary** (typically NFC), consistently for both documents and queries.
+2. Keep the original version in `_source` if business logic requires it; do not alter display text uncontrollably.
+3. Use analyzers to generate both diacritic-preserving and diacritic-folded representations.
+4. Handle alternative spellings (`hoà`/`hòa`, abbreviations, loanwords) with tested dictionaries/synonyms.
 
-### 3.2. `asciifolding` có tác dụng gì?
+### 3.2. What Does `asciifolding` Do?
 
-Elasticsearch có token filter `asciifolding` để chuyển ký tự không thuộc Basic Latin về dạng ASCII tương đương **nếu có quy tắc**. Ví dụ `à` → `a`. Nếu mục tiêu gồm chữ `đ`, cần kiểm tra đầu ra thực tế; trong lab sẽ bổ sung character filter thay `đ`/`Đ` thành `d`/`D` để hành vi có thể quan sát rõ.
+Elasticsearch provides the `asciifolding` token filter to convert non-Basic Latin characters into ASCII equivalents **where rules exist**. For example, `à` → `a`. If the target includes `đ`, verify the actual output; in the lab, we add a character filter to replace `đ`/`Đ` with `d`/`D` so the behavior is clearly observable.
 
-`asciifolding` có tham số `preserve_original`. Khi bật, token stream có thể chứa cả bản có dấu và bản đã gấp dấu ở cùng vị trí. Điều đó hữu ích trong một số thiết kế, nhưng làm scoring và token graph phức tạp hơn; bài lab dùng **hai subfield riêng**, dễ điều chỉnh trọng số và debug.
+`asciifolding` has a `preserve_original` parameter. When enabled, the token stream can contain both the accented form and the folded form at the same position. This is useful in some designs, but makes scoring and token graphs more complex; this lab uses **two separate subfields**, making weights easier to tune and debug.
 
-Không nên coi việc gấp dấu là **Unicode canonical normalization** đầy đủ hoặc giải pháp chuẩn hóa mọi chữ viết. Nếu yêu cầu xử lý Unicode sâu hơn, xem plugin `analysis-icu` và cơ chế normalization tương ứng.
+Do not treat accent folding as full **Unicode canonical normalization** or a universal normalization solution for all scripts. For deeper Unicode handling, review the `analysis-icu` plugin and its normalization mechanisms.
 
-## 4. Lab 1 — Index tiếng Việt giữ dấu và tìm không dấu
+## 4. Lab 1 — Indexing Vietnamese with Diacritics and Searching Without Diacritics
 
-Chạy các request sau trong **Kibana Dev Tools → Console** trên môi trường lab có quyền tạo index, ghi document và search. Bài tập dùng duy nhất các thành phần analysis có sẵn, không cần cài plugin. `number_of_replicas: 0` phục vụ lab một node; không phải mặc định khuyến nghị cho production cần chịu lỗi.
+Run the following requests in **Kibana Dev Tools → Console** on a lab environment with permissions to create indices, write documents, and search. The exercise uses only built-in analysis components without installing plugins. `number_of_replicas: 0` is for a single-node lab; it is not recommended as a default for fault-tolerant production.
 
-### 4.1. Tạo analyzers và multi-fields
+### 4.1. Creating Analyzers and Multi-fields
 
 ```http
 PUT /vi_search_lab
@@ -230,17 +230,17 @@ PUT /vi_search_lab
 }
 ```
 
-Ý nghĩa:
+Explanation:
 
-- `title` và `body` giữ token có dấu, hữu ích cho **precision** khi người dùng gõ chính xác.
-- `title.folded` và `body.folded` tạo token bỏ dấu, giúp **recall** khi người dùng không gõ dấu.
-- `title.raw` giữ nguyên chuỗi cho một số thao tác exact/sort; không dùng `match` toàn văn trên `keyword`.
-- `title_seg` minh họa **đầu vào đã được ứng dụng tách từ** bằng ký hiệu `_` trong ví dụ. Elasticsearch chỉ dùng `whitespace` để giữ nguyên mỗi token phân đoạn, **không tự tách từ tiếng Việt**.
-- `vi_d_to_d` tác động lên pipeline bỏ dấu; `_source.title` vẫn giữ nguyên nội dung người dùng gửi.
+- `title` and `body` preserve accented tokens, useful for **precision** when users type accurately.
+- `title.folded` and `body.folded` produce folded tokens, helping **recall** when users omit diacritics.
+- `title.raw` preserves the raw string for certain exact/sort operations; do not use full-text `match` on `keyword`.
+- `title_seg` illustrates **input already segmented by the application** using the `_` convention in the example. Elasticsearch only uses `whitespace` to keep each segmented token intact, **it does not automatically segment Vietnamese words**.
+- `vi_d_to_d` applies only to the folded pipeline; `_source.title` still keeps the exact content sent by the user.
 
-Thay đổi analyzer của một field đã được index thường yêu cầu tạo index mới và reindex để các token lịch sử nhất quán. Vì vậy, cần lưu cấu hình analyzer và phiên bản thuật toán phân đoạn cùng cấu hình ứng dụng.
+Changing the analyzer of an already-indexed field usually requires creating a new index and reindexing so historical tokens remain consistent. Therefore, store the analyzer configuration and word segmenter version alongside your application configuration.
 
-### 4.2. Kiểm chứng bằng Analyze API
+### 4.2. Verifying with the Analyze API
 
 ```http
 POST /vi_search_lab/_analyze
@@ -262,15 +262,15 @@ POST /vi_search_lab/_analyze
 }
 ```
 
-Quan sát mảng `tokens` gồm `token`, `start_offset`, `end_offset`, `type`, `position`. Với analyzer đã khai báo, hai request đầu dự kiến cho các token ở mục 2, còn request cuối dự kiến giữ ba token:
+Inspect the `tokens` array containing `token`, `start_offset`, `end_offset`, `type`, and `position`. With the declared analyzers, the first two requests are expected to produce the tokens shown in Section 2, while the last request is expected to preserve three tokens:
 
 ```text
 ["học_sinh", "sinh_học", "công_nghệ_thông_tin"]
 ```
 
-Dấu gạch dưới ở đây là **quy ước nội bộ do pipeline tiền xử lý tạo**, không phải quy tắc chính tả áp cho tài liệu hiển thị. Nó chỉ có ích nếu cả **index input và user query** được phân đoạn nhất quán.
+The underscore here is an **internal convention created by the preprocessing pipeline**, not an orthographical rule applied to displayed documents. It is only useful if both **index input and user query** are segmented consistently.
 
-### 4.3. Ghi dữ liệu mẫu
+### 4.3. Indexing Sample Documents
 
 ```http
 PUT /vi_search_lab/_doc/1?refresh=wait_for
@@ -328,9 +328,9 @@ PUT /vi_search_lab/_doc/6?refresh=wait_for
 }
 ```
 
-`refresh=wait_for` giúp document có thể được search sau lần refresh phù hợp; không nên luôn ép refresh thủ công cho từng document khi ingest lớn. Trong production, bulk indexing thường có cách kiểm soát throughput và độ mới dữ liệu riêng.
+`refresh=wait_for` allows documents to become searchable after an appropriate refresh; avoid forcing manual refreshes per document during high-volume ingestion. In production, bulk indexing typically uses dedicated mechanisms to control throughput and data freshness.
 
-### 4.4. Tìm nguyên văn có dấu
+### 4.4. Searching Exact Accented Text
 
 ```http
 GET /vi_search_lab/_search
@@ -346,9 +346,9 @@ GET /vi_search_lab/_search
 }
 ```
 
-Kỳ vọng document `1` chứa `Điện thoại` sẽ khớp. Document `2` viết không dấu (`Dien thoai`) **không chắc khớp** với field giữ dấu, vì token khác nhau. Trường `title` vẫn phân tích bằng `vi_exact`, không tự bỏ dấu.
+Document `1` containing `Điện thoại` is expected to match. Document `2`, written without diacritics (`Dien thoai`), **will not necessarily match** the diacritic-preserving field because the tokens differ. The `title` field is still analyzed with `vi_exact` and does not strip diacritics.
 
-### 4.5. Tìm không dấu trên subfield
+### 4.5. Searching Without Diacritics on the Subfield
 
 ```http
 GET /vi_search_lab/_search
@@ -364,11 +364,11 @@ GET /vi_search_lab/_search
 }
 ```
 
-Kỳ vọng lấy cả document `1` và `2`; cả hai được index với token `dien` và `thoai` trong `title.folded`. Nếu query có dấu (`điện thoại`), pipeline của subfield cũng chuyển query về không dấu.
+This is expected to match both documents `1` and `2`; both are indexed with tokens `dien` and `thoai` in `title.folded`. If the query has diacritics (`điện thoại`), the subfield's pipeline also folds the query to unaccented tokens.
 
-**Đánh đổi:** Tìm `"ban"` trong `title.folded` có thể khớp cả `Bán sách` và `Bàn học`. Đây là hậu quả **mất phân biệt dấu**. Không dùng tập kết quả bỏ dấu làm khẳng định nghĩa từ.
+**Trade-off:** Searching for `"ban"` in `title.folded` can match both `Bán sách` and `Bàn học`. This is a consequence of **losing diacritic distinctions**. Do not treat the folded result set as semantic confirmation of word meaning.
 
-### 4.6. Kết hợp hai subfield và ưu tiên khớp có dấu
+### 4.6. Combining Both Subfields and Prioritizing Accented Matches
 
 ```http
 GET /vi_search_lab/_search
@@ -387,15 +387,15 @@ GET /vi_search_lab/_search
 }
 ```
 
-`most_fields` phù hợp khi **cùng một nội dung được index theo nhiều analyzer**. Điểm số từ các field được kết hợp. Boost `title^3` thể hiện ý định ưu tiên token có dấu khi chúng khớp, đồng thời giữ đường tìm kiếm không dấu trên `title.folded`.
+`most_fields` is suitable when **the same content is indexed with multiple analyzers**. Scores from the fields are combined. The `title^3` boost expresses the intent to prioritize accented tokens when they match, while keeping the accent-insensitive path on `title.folded`.
 
-**Không hard-code thứ tự kết quả** chỉ dựa vào boost: `_score` còn phụ thuộc BM25, tần suất term, chiều dài field, số document và nội dung corpus. Hãy đo với tập câu hỏi đại diện rồi điều chỉnh trọng số; khi thêm `body`/`body.folded`, xem mức boost và điều kiện AND/OR có còn hợp lý không.
+**Do not hard-code result ordering** solely based on boost values: `_score` also depends on BM25, term frequency, field length, document count, and corpus content. Measure with a representative query set and tune weights accordingly; when adding `body`/`body.folded`, verify whether the boosts and AND/OR conditions remain reasonable.
 
-## 5. Lab 2 — Tách âm tiết, từ ghép và `match_phrase`
+## 5. Lab 2 — Syllable Splitting, Compound Words, and `match_phrase`
 
-### 5.1. `match` với OR mặc định có thể quá rộng
+### 5.1. Default `match` with OR Can Be Too Broad
 
-Query thường:
+Standard query:
 
 ```http
 GET /vi_search_lab/_search
@@ -408,9 +408,9 @@ GET /vi_search_lab/_search
 }
 ```
 
-`match` mặc định dùng `operator: or`; chỉ cần khớp một token có thể đã được trả về. Vì vậy tài liệu `Sinh học ứng dụng`, `Máy tính cho học sinh` và nhiều tiêu đề chứa `học` hoặc `sinh` đều có thể xuất hiện. Điều này tăng recall nhưng dễ giảm precision.
+`match` defaults to `operator: or`; matching a single token may be enough to return a document. Therefore, `Sinh học ứng dụng`, `Máy tính cho học sinh`, and many titles containing either `học` or `sinh` can appear. This increases recall but tends to reduce precision.
 
-Đặt `operator: and`:
+Setting `operator: and`:
 
 ```http
 GET /vi_search_lab/_search
@@ -426,9 +426,9 @@ GET /vi_search_lab/_search
 }
 ```
 
-Cả token `hoc` và `sinh` phải khớp trong field, **nhưng không bắt buộc đúng thứ tự**. Vì vậy `Sinh học ứng dụng` vẫn có thể khớp, dù người dùng tìm `học sinh`.
+Both `hoc` and `sinh` tokens must match within the field, **but not necessarily in order**. Therefore `Sinh học ứng dụng` can still match, even though the user searched for `học sinh`.
 
-### 5.2. `match_phrase` kiểm tra thứ tự và vị trí token
+### 5.2. `match_phrase` Checks Token Order and Position
 
 ```http
 GET /vi_search_lab/_search
@@ -444,33 +444,33 @@ GET /vi_search_lab/_search
 }
 ```
 
-Theo tokenization trong lab, query này đòi `hoc` đứng ngay trước `sinh` theo vị trí token. Nó dự kiến khớp tiêu đề `Máy tính cho học sinh` (document `3`) và `Dien thoai gia re cho hoc sinh` (document `2`), nhưng **không** khớp `Sinh học ứng dụng` (document `4`) vì thứ tự ngược lại.
+Under the tokenization in this lab, this query requires `hoc` to appear immediately before `sinh` by token position. It is expected to match `Máy tính cho học sinh` (document `3`) and `Dien thoai gia re cho hoc sinh` (document `2`), but **not** `Sinh học ứng dụng` (document `4`) because the order is reversed.
 
-`slop: 0` yêu cầu vị trí liền nhau; tăng `slop` cho phép khoảng cách/đảo thứ tự theo quy tắc phrase query, nên có thể mở rộng kết quả theo cách không mong muốn. Phrase query giải quyết một phần bài toán **trật tự token**, nhưng **không biến hai âm tiết thành một từ** hay hiểu ngữ nghĩa tiếng Việt.
+`slop: 0` requires adjacent positions; increasing `slop` allows gaps or reordering under phrase query rules, which can broaden results unexpectedly. Phrase queries partially address **token order**, but **do not turn two syllables into a single word** or understand Vietnamese semantics.
 
-### 5.3. Khi cần tách từ ghép thực sự
+### 5.3. When True Compound Word Segmentation Is Needed
 
-Một giải pháp tiến xa hơn là dùng **Vietnamese word segmenter** phù hợp để phân đoạn theo ngữ cảnh, ví dụ:
+A further step is to use an appropriate **Vietnamese word segmenter** for context-aware segmentation, for example:
 
 ```text
-Input gốc:           "Sinh viên học công nghệ thông tin"
-Output minh họa:      "Sinh_viên học công_nghệ_thông_tin"
+Original input:       "Sinh viên học công nghệ thông tin"
+Illustrative output:  "Sinh_viên học công_nghệ_thông_tin"
 
-Input gốc:           "Học sinh tìm hiểu sinh học"
-Output minh họa:      "Học_sinh tìm_hiểu sinh_học"
+Original input:       "Học sinh tìm hiểu sinh học"
+Illustrative output:  "Học_sinh tìm_hiểu sinh_học"
 ```
 
-Các token có gạch dưới là **ví dụ do bộ tách từ tạo ra**, không phải output mặc định của Elasticsearch. Có nhiều bộ tách từ với quy ước/giao diện/độ chính xác khác nhau. Chất lượng phân đoạn còn phụ thuộc domain, dữ liệu huấn luyện, từ mới, tên riêng và kiểu văn bản chat.
+Tokens with underscores are **illustrative examples produced by a segmenter**, not default Elasticsearch output. Different word segmenters have different conventions, interfaces, and accuracy. Segmentation quality also depends on the domain, training data, new words, proper nouns, and chat-style text.
 
-Trong mapping lab, field `title_seg` dùng tokenizer `whitespace`: nếu ứng dụng index `"học_sinh"`, nhưng khi tìm lại gửi `"học sinh"` mà **không tách từ cùng cách**, query tạo hai token `học` và `sinh` và có thể bỏ lỡ `học_sinh`. Ứng dụng cần:
+In the lab mapping, `title_seg` uses the `whitespace` tokenizer: if the application indexes `"học_sinh"`, but at search time sends `"học sinh"` **without applying the same segmentation**, the query produces two tokens `học` and `sinh` and may miss `học_sinh`. The application needs to:
 
-1. Chuẩn hóa Unicode và dấu theo quy tắc thống nhất.
-2. Chạy **cùng công cụ/phiên bản tách từ** lúc index và lúc search, hoặc thiết kế rõ cơ chế tương thích.
-3. Lưu văn bản gốc để hiển thị, highlight và kiểm tra chất lượng.
-4. Tổ chức trường riêng cho dữ liệu đã phân đoạn, không ghi đè tiêu đề gốc.
-5. Dùng tập truy vấn thực tế để đánh giá từ ghép mơ hồ, từ riêng, từ tiếng Anh và sai chính tả.
+1. Normalize Unicode and diacritics using consistent rules.
+2. Run the **same segmenter tool and version** at both index time and search time, or explicitly design a compatibility mechanism.
+3. Store the original text for display, highlighting, and quality inspection.
+4. Use a separate field for segmented data rather than overwriting the original title.
+5. Use a realistic query set to evaluate ambiguous compounds, proper nouns, English words, and typos.
 
-Nếu muốn kiểm tra field đã phân đoạn trong lab, dùng query có token tương ứng:
+To test the segmented field in the lab, use a query with the corresponding token:
 
 ```http
 GET /vi_search_lab/_search
@@ -483,22 +483,22 @@ GET /vi_search_lab/_search
 }
 ```
 
-Kỳ vọng document `3`. Document `2` dùng `hoc_sinh` không dấu nên **không khớp** với field `title_seg` giữ dấu; nếu muốn hỗ trợ cả hai, thiết kế subfield đã segment + folded riêng và áp cùng quy tắc ở query. Query `term` không tự chạy analyzer; vì vậy ví dụ truyền chính xác token đã index.
+Document `3` is expected. Document `2` uses unaccented `hoc_sinh`, so it **does not match** the diacritic-preserving `title_seg` field; to support both, design a dedicated segmented-and-folded subfield and apply the same rule to queries. A `term` query does not run an analyzer, so the example passes the exact indexed token.
 
-## 6. Plugin ICU và các giải pháp tách từ chuyên biệt
+## 6. ICU Plugin and Dedicated Word Segmentation Solutions
 
-### 6.1. ICU giúp Unicode, nhưng không mặc nhiên hiểu từ ghép tiếng Việt
+### 6.1. ICU Helps with Unicode, Not Automatically with Vietnamese Compound Words
 
-Elastic cung cấp plugin `analysis-icu` với `icu_normalizer`, `icu_folding`, `icu_tokenizer` và các thành phần liên quan. Nó hỗ trợ Unicode normalization/case folding và cải thiện segmentation cho **một số ngôn ngữ châu Á**.
+Elastic provides the `analysis-icu` plugin with `icu_normalizer`, `icu_folding`, `icu_tokenizer`, and related components. It supports Unicode normalization/case folding and improves segmentation for **several Asian languages**.
 
-Theo tài liệu `icu_tokenizer`, cơ chế dựa trên Unicode Text Segmentation và dictionary segmentation đặc biệt cho **Thai, Lao, Chinese, Japanese, Korean**, cùng một số quy tắc bổ sung cho Myanmar/Khmer. Danh sách đó **không bảo đảm** phân đoạn từ ghép tiếng Việt như `học_sinh` và `sinh_học`. Vì vậy:
+According to the `icu_tokenizer` documentation, it relies on Unicode Text Segmentation and dictionary segmentation specifically for **Thai, Lao, Chinese, Japanese, and Korean**, along with special rules for Myanmar/Khmer. That list **does not guarantee** segmentation of Vietnamese compound words like `học_sinh` and `sinh_học`. Therefore:
 
-- Dùng ICU khi cần Unicode normalization/folding rộng hơn và các tính năng plugin phù hợp.
-- Không quảng cáo `icu_tokenizer` là bộ tách từ chuyên dụng cho tiếng Việt nếu chưa đo chất lượng thực tế.
-- Nếu cần tách từ theo nghĩa từ ghép, dùng bộ tách từ tiếng Việt ở pipeline ingest/query hoặc plugin phù hợp **đúng phiên bản**.
-- Xác nhận điều kiện cài plugin trên từng môi trường; trên self-managed, plugin cần tương thích phiên bản và thường phải có trên các node liên quan. Cloud và Serverless có hạn chế riêng.
+- Use ICU when broader Unicode normalization/folding and appropriate plugin features are needed.
+- Do not advertise `icu_tokenizer` as a dedicated Vietnamese word segmenter without measuring actual quality.
+- If compound word segmentation is needed, use a Vietnamese word segmenter in the ingest/query pipeline or an appropriate plugin of the **exact compatible version**.
+- Verify plugin installation eligibility in each environment; on self-managed clusters, plugins require version compatibility and must generally be installed on all relevant nodes. Cloud and Serverless environments have their own constraints.
 
-Ví dụ **chỉ dùng khi `analysis-icu` đã cài**:
+Example **for use only when `analysis-icu` is installed**:
 
 ```http
 POST /_analyze
@@ -509,21 +509,21 @@ POST /_analyze
 }
 ```
 
-Hãy xem `tokens` thực tế để biết bộ tokenizer có phân đoạn phù hợp hay không. Không mặc định kết quả sẽ chứa token duy nhất `"điện_thoại"` hoặc `"công_nghệ_thông_tin"`.
+Inspect the actual `tokens` to see whether the tokenizer segments appropriately. Do not assume the output will contain a single token `"điện_thoại"` or `"công_nghệ_thông_tin"`.
 
-### 6.2. Plugin bên thứ ba có điều kiện vận hành
+### 6.2. Third-Party Plugins Have Operational Requirements
 
-Các community Vietnamese analysis plugins có thể cung cấp tokenizer/phân tích từ chuyên biệt. Khi xem xét một plugin, cần kiểm tra giấy phép, phiên bản Elasticsearch mà plugin hỗ trợ, tính tương thích API, cập nhật bảo mật, khả năng cài trên mọi node và chất lượng xử lý tiếng Việt theo domain. Một plugin không được cài đặt đúng hoặc không tương thích khi nâng cấp cluster có thể làm index không mở được hoặc các request analysis không hoạt động.
+Community Vietnamese analysis plugins can provide specialized tokenizers/analyzers. When evaluating a plugin, check its license, supported Elasticsearch versions, API compatibility, security updates, ability to install on every node, and Vietnamese handling quality for your domain. A plugin that is improperly installed or incompatible during a cluster upgrade can prevent indices from opening or break analysis requests.
 
-Đối với kiến trúc có nhiều source dữ liệu và yêu cầu phân đoạn ổn định, một dịch vụ tiền xử lý chuyên biệt cũng là lựa chọn: Java/Spring Boot gửi văn bản đến service segmenter hoặc thư viện địa phương trước khi index; query cũng qua cùng pipeline. Cần quản lý version của model/dictionary phân đoạn như một phần **phiên bản schema tìm kiếm**.
+For architectures with multiple data sources and stable segmentation requirements, a dedicated preprocessing service is also an option: Java/Spring Boot sends text to a segmenter service or local library before indexing, and queries pass through the same pipeline. Version the segmentation model/dictionary as part of the **search schema version**.
 
-## 7. Từ đồng nghĩa, viết tắt và từ vay mượn
+## 7. Synonyms, Abbreviations, and Loanwords
 
-Bỏ dấu không giải quyết `AI` ↔ `trí tuệ nhân tạo`, `điện thoại` ↔ `smartphone`, `sv` ↔ `sinh viên`, `CNTT` ↔ `công nghệ thông tin`. Đây là **synonym expansion**.
+Accent folding does not resolve `AI` ↔ `trí tuệ nhân tạo`, `điện thoại` ↔ `smartphone`, `sv` ↔ `sinh viên`, or `CNTT` ↔ `công nghệ thông tin`. This requires **synonym expansion**.
 
-Elasticsearch có token filter `synonym_graph` để xử lý **từ đồng nghĩa nhiều token** đúng dạng token graph tại **search time**. Nó được thiết kế cho **search analyzers**; không nên dùng `synonym_graph` như index-time synonym filter. Thứ tự token filters và analyzer dùng để parse synonym rule cũng quan trọng.
+Elasticsearch provides the `synonym_graph` token filter to handle **multi-token synonyms** properly as a token graph at **search time**. It is designed for **search analyzers**; do not use `synonym_graph` as an index-time synonym filter. Token filter order and the analyzer used to parse synonym rules also matter.
 
-Ví dụ **cấu hình minh họa cần được thêm khi tạo index mới**, vì analyzer có tên và cấu hình khác lab hiện có:
+Illustrative **configuration snippet to be included when creating a new index**, since the analyzer names and settings differ from the current lab:
 
 ```json
 {
@@ -551,28 +551,28 @@ Ví dụ **cấu hình minh họa cần được thêm khi tạo index mới**, 
 }
 ```
 
-Đây là đoạn cấu hình `settings` rút gọn, **không phải request tạo index hoàn chỉnh**. Phải tích hợp với analyzer/mapping của index mới, dùng trường index theo analyzer tương thích, rồi cấu hình `search_analyzer` hoặc chỉ định analyzer query tương ứng. Không gửi thẳng fragment này cho `PUT /{index}/_settings` của một index đang mở và giả định mọi thứ có hiệu lực.
+This is a truncated `settings` snippet, **not a complete create-index request**. Integrate it with the new index's analyzers and mappings, use a field indexed with a compatible analyzer, and then configure `search_analyzer` or specify the analyzer on the query. Do not send this fragment directly to `PUT /{index}/_settings` on an open index and assume everything takes effect.
 
-**Khi dùng synonyms:**
+**When using synonyms:**
 
-- Synonym rules phải chính xác với domain và dạng token sau các filter đứng trước. Bỏ dấu/chuẩn hóa nên được kiểm thử cùng synonyms để tránh một rule không bao giờ khớp.
-- Cụm có nhiều token nên dùng `synonym_graph` khi search. Query parser có thể sinh phrase query cho multi-word synonyms.
-- Không coi mọi cặp từ đồng nghĩa là hoán đổi vô điều kiện: `điện thoại` và `smartphone` có sự khác biệt trong một số ngữ cảnh, `AI` có thể là một chuỗi ký tự trùng chữ viết tắt khác.
-- Quản lý bộ quy tắc tập trung, version hóa và xây kiểm thử trước khi reload. Tập synonym lớn có chi phí bộ nhớ.
-- Từ viết tắt, tên sản phẩm, lỗi chính tả và cách gõ tiếng Anh nên được đánh giá riêng.
+- Synonym rules must align with the domain and the token forms produced by preceding filters. Test accent folding/normalization together with synonyms so a rule never fails to match.
+- Multi-token phrases should use `synonym_graph` at search time. Query parsers can generate phrase queries for multi-word synonyms.
+- Do not treat every synonym pair as unconditionally interchangeable: `điện thoại` and `smartphone` differ in some contexts, and `AI` could collide with another acronym.
+- Manage rule sets centrally, version them, and build tests before reloading. Large synonym sets have memory overhead.
+- Abbreviations, product names, typos, and English spellings should be evaluated separately.
 
-## 8. Relevance scoring: cân bằng precision và recall
+## 8. Relevance Scoring: Balancing Precision and Recall
 
-Hai mục tiêu cần đo độc lập:
+Two goals must be measured independently:
 
-- **Precision:** trong các kết quả được trả về, bao nhiêu kết quả thực sự phù hợp?
-- **Recall:** trong tất cả kết quả phù hợp có trong corpus, hệ thống tìm ra bao nhiêu?
+- **Precision:** out of the returned results, how many are actually relevant?
+- **Recall:** out of all relevant results in the corpus, how many did the system find?
 
-Bỏ dấu có thể tăng recall nhưng làm giảm precision. Phrase query có thể tăng precision cho cụm nhiều âm tiết nhưng có thể bỏ sót biến thể cách diễn đạt. Tách từ chuyên biệt có thể cải thiện từ ghép nhưng cũng có khả năng phân đoạn sai từ mới hoặc câu thiếu dấu.
+Accent folding can increase recall but lower precision. Phrase queries can improve precision for multi-syllable phrases but may miss phrasing variations. Dedicated word segmentation can improve compound word matching, but may also mis-segment new words or unaccented sentences.
 
-### 8.1. Kết hợp nhiều tín hiệu có thứ tự ưu tiên
+### 8.1. Combining Multiple Signals with Priority Ordering
 
-Ví dụ một truy vấn dùng `bool.should` để thưởng thêm cho cụm có dấu, bên cạnh điều kiện khớp mở rộng:
+Example query using `bool.should` to reward accented phrase matches alongside broader matching clauses:
 
 ```http
 GET /vi_search_lab/_search
@@ -608,9 +608,9 @@ GET /vi_search_lab/_search
 }
 ```
 
-`must` bảo đảm có đường khớp; `should` tăng điểm nếu title giữ dấu chứa đúng cụm. Điểm số phụ thuộc BM25/corpus và boost; cần benchmark thứ tự kết quả, không khẳng định truy vấn này luôn tốt hơn cho mọi tập dữ liệu. Nếu dùng filter category, đưa vào `bool.filter` để không làm thay đổi `_score` vì điều kiện lọc.
+`must` ensures a matching path exists; `should` boosts the score if the diacritic-preserving title contains the exact phrase. Scores depend on BM25/corpus statistics and boost values; benchmark the result ordering rather than assuming this query is always optimal for every dataset. When filtering by category, place it inside `bool.filter` so filtering conditions do not alter `_score`.
 
-Ví dụ lọc danh mục:
+Category filter example:
 
 ```http
 GET /vi_search_lab/_search
@@ -638,60 +638,60 @@ GET /vi_search_lab/_search
 }
 ```
 
-### 8.2. Lỗi thường gặp khi tối ưu scoring
+### 8.2. Common Pitfalls When Tuning Scoring
 
-| Hành động | Lợi ích có thể có | Rủi ro |
+| Action | Potential benefit | Risk |
 |---|---|---|
-| Boost trường giữ dấu | Ưu tiên khớp chính xác | Có thể đẩy tài liệu không liên quan lên cao nếu boost quá mạnh |
-| Dùng field bỏ dấu | Hỗ trợ query không dấu | Nhầm các từ khác nghĩa nhưng cùng dạng không dấu |
-| `operator: and` | Hạn chế kết quả chứa quá ít token | Bỏ sót query dài, viết tắt, thiếu token |
-| `match_phrase` | Bảo toàn thứ tự và vị trí | Bỏ sót từ chen vào, từ ghép phân đoạn khác |
-| Synonyms | Mở rộng từ viết tắt/tương đương | Mở rộng sang sai ngữ nghĩa, tăng độ phức tạp query |
-| Fuzziness | Hỗ trợ một số lỗi gõ | Dễ nhầm các âm tiết ngắn, tăng chi phí search |
-| Edge n-gram/autocomplete | Gợi ý khi đang gõ | Tăng kích thước index và có thể giảm độ chọn lọc |
-| Vector/semantic search | Có thể tìm câu gần nghĩa | Chi phí inference/lưu trữ, cần đo chất lượng và kết hợp lexical |
+| Boost diacritic-preserving fields | Prioritizes exact matches | Can push irrelevant documents too high if boosted excessively |
+| Use diacritic-folded fields | Supports unaccented queries | Confuses words with different meanings that share the same unaccented form |
+| `operator: and` | Limits results with too few matching tokens | Misses long queries, abbreviations, or queries missing a token |
+| `match_phrase` | Preserves word order and position | Misses inserted words or differently segmented compound words |
+| Synonyms | Expands abbreviations/equivalents | Expands to wrong semantics, increases query complexity |
+| Fuzziness | Handles some typing errors | Easily confuses short syllables, increases search cost |
+| Edge n-gram/autocomplete | Suggestions while typing | Increases index size and can reduce selectivity |
+| Vector/semantic search | Can find semantically similar sentences | Inference/storage cost; requires quality measurement and lexical pairing |
 
-**Fuzziness không sửa mọi lỗi tiếng Việt.** Nó dựa trên khoảng cách chỉnh sửa token, không hiểu ngữ nghĩa dấu hay từ ghép. Với token quá ngắn, fuzziness có thể làm nhiều từ không liên quan khớp nhau. Khi dùng `fuzziness: AUTO`, cần đo trên dữ liệu thật và kiểm soát các truy vấn đắt.
+**Fuzziness does not fix all Vietnamese errors.** It relies on token edit distance and does not understand tone marks or compound words. With very short tokens, fuzziness can cause many unrelated words to match each other. When using `fuzziness: AUTO`, measure on real data and control expensive queries.
 
-## 9. Kiểm thử chất lượng tìm kiếm tiếng Việt
+## 9. Testing Vietnamese Search Quality
 
-Một hệ thống search tiếng Việt cần **bộ dữ liệu đánh giá** gồm câu truy vấn thực tế và danh sách tài liệu được gắn nhãn phù hợp. Không nên chỉ dùng vài kết quả hiển thị trên Kibana để suy ra mức chất lượng đủ cho production.
+A Vietnamese search system needs an **evaluation dataset** consisting of realistic queries and a list of labeled relevant documents. Do not infer production-ready quality from a handful of results displayed in Kibana.
 
-### 9.1. Ma trận test nên có
+### 9.1. Recommended Test Matrix
 
-| Nhóm | Query mẫu | Điều cần quan sát |
+| Group | Sample query | What to observe |
 |---|---|---|
-| Có dấu đầy đủ | `điện thoại` | Trường giữ dấu có được ưu tiên không? |
-| Không dấu | `dien thoai` | Có tìm ra document `Điện thoại` không? |
-| Dấu và nghĩa khác nhau | `bán sách`, `bàn học` | Folding có tạo false positives không? |
-| Từ ghép đảo âm tiết | `học sinh` và `sinh học` | `match_phrase` có giảm kết quả sai không? |
-| Cụm nhiều từ | `công nghệ thông tin` | Bộ tách từ có xử lý cụm nhất quán không? |
-| Từ viết tắt | `CNTT`, `AI`, `sv` | Synonym có đúng theo domain không? |
-| Từ vay mượn | `smartphone` vs `điện thoại` | Có mở rộng đúng ngữ cảnh không? |
-| Lỗi gõ | `dien thoia` | Typo tolerance có tăng recall mà không quá nhiều nhiễu? |
-| Unicode composed/decomposed | `cà`, `ca\u0300` | Chuẩn hóa giữa index/query có nhất quán không? |
-| Tên riêng | `Đà Nẵng`, `Hồ Chí Minh` | Không phá biệt danh, cách viết hay địa danh |
-| Ký tự đặc biệt | `C++`, `C#`, `AI/ML` | Tokenizer có làm mất thông tin cần cho domain không? |
-| Trộn Việt/Anh | `Spring Boot cơ bản` | Analyzer có xử lý ổn định từ tiếng Anh lẫn tiếng Việt không? |
+| Full diacritics | `điện thoại` | Are diacritic-preserving fields prioritized? |
+| Unaccented | `dien thoai` | Are `Điện thoại` documents found? |
+| Different diacritics and meanings | `bán sách`, `bàn học` | Does folding produce false positives? |
+| Reversed-syllable compounds | `học sinh` and `sinh học` | Does `match_phrase` reduce wrong matches? |
+| Multi-word phrases | `công nghệ thông tin` | Does the segmenter handle the phrase consistently? |
+| Abbreviations | `CNTT`, `AI`, `sv` | Are synonyms domain-accurate? |
+| Loanwords | `smartphone` vs `điện thoại` | Is expansion contextually appropriate? |
+| Typos | `dien thoia` | Does typo tolerance improve recall without excessive noise? |
+| Composed/decomposed Unicode | `cà`, `ca\u0300` | Is normalization consistent between index and query? |
+| Proper nouns | `Đà Nẵng`, `Hồ Chí Minh` | Do not break nicknames, spelling variants, or place names |
+| Special characters | `C++`, `C#`, `AI/ML` | Does the tokenizer strip domain-critical symbols? |
+| Mixed Vietnamese/English | `Spring Boot cơ bản` | Does the analyzer handle both English and Vietnamese stably? |
 
-Cần gắn nhãn theo **ý định** người dùng: người tìm `bàn học` sẽ xem document `Bàn học gỗ` là liên quan, còn `Bán sách tiếng Việt` là nhiễu, dù cùng token `ban` sau folding.
+Labels should reflect **user intent**: a user searching for `bàn học` considers `Bàn học gỗ` relevant and `Bán sách tiếng Việt` noise, even though both share the token `ban` after folding.
 
-### 9.2. Metrics hữu ích
+### 9.2. Useful Metrics
 
-- **Precision@k:** tỷ lệ tài liệu phù hợp trong k kết quả đầu (ví dụ k = 5, 10).
-- **Recall@k:** trong các tài liệu phù hợp đã gắn nhãn, bao nhiêu tài liệu xuất hiện trong k kết quả đầu?
-- **MRR:** dựa trên thứ hạng của kết quả liên quan đầu tiên; hữu ích khi người dùng thường muốn tìm một đáp án chính.
-- **NDCG@k:** đánh giá thứ hạng có mức độ phù hợp nhiều cấp (rất phù hợp, khá phù hợp, không phù hợp).
-- **Zero-result rate:** tỷ lệ query không có hit; nên tách query có dấu/không dấu và query từ viết tắt.
-- **Latency p95/p99:** chi phí trả về kết quả dưới tải; cần đo cùng error/timeout rate, không chỉ `took` của server.
+- **Precision@k:** proportion of relevant documents in the top `k` results (e.g., `k = 5, 10`).
+- **Recall@k:** out of all labeled relevant documents, how many appear in the top `k` results?
+- **MRR:** based on the rank of the first relevant result; useful when users typically want one primary answer.
+- **NDCG@k:** evaluates ranking with graded relevance levels (highly relevant, fairly relevant, irrelevant).
+- **Zero-result rate:** proportion of queries returning no hits; break down by accented, unaccented, and abbreviated queries.
+- **Latency p95/p99:** cost of returning results under load; measure alongside error/timeout rate, not just server `took`.
 
-Thử lần lượt baseline `vi_exact`, bổ sung `vi_folded`, phrase boost, synonym và word segmentation. Giữ nguyên corpus/query set khi so sánh, sau đó phân tích các query tiến bộ và thoái lui. Thay analyzer thường làm thay đổi inverted index, vì vậy benchmark phải ghi nhận version và trạng thái index.
+Test incrementally from the `vi_exact` baseline, adding `vi_folded`, phrase boost, synonyms, and word segmentation. Keep the corpus and query set fixed when comparing, then analyze improved and regressed queries. Changing analyzers typically changes the inverted index, so benchmarks must record the version and index state.
 
-## 10. Tích hợp Java/Spring Boot
+## 10. Java/Spring Boot Integration
 
-### 10.1. Chuẩn hóa Unicode trước khi gửi
+### 10.1. Normalizing Unicode Before Sending
 
-Java có `java.text.Normalizer` để chuyển Unicode về NFC:
+Java provides `java.text.Normalizer` to convert Unicode to NFC:
 
 ```java
 import java.text.Normalizer;
@@ -708,11 +708,11 @@ public final class VietnameseText {
 }
 ```
 
-NFC xử lý canonical composition/decomposition; nó **không tự bỏ dấu, sửa từ sai chính tả hoặc chuẩn hóa mọi biến thể đặt dấu tiếng Việt**. Dùng cùng chính sách ở cả pipeline index và query. Tránh ghi đè văn bản cần hiển thị hoặc lưu trữ pháp lý; có thể giữ bản gốc và dùng dạng chuẩn hóa cho search.
+NFC handles canonical composition/decomposition; it **does not strip diacritics, fix spelling errors, or normalize all Vietnamese tone-placement variants**. Apply the same policy in both index and query pipelines. Avoid overwriting text needed for display or legal retention; keep the original and use the normalized form for search.
 
-### 10.2. Ví dụ Elasticsearch Java API Client
+### 10.2. Elasticsearch Java API Client Example
 
-Đoạn Java sau minh họa gửi `multi_match` vào index từ một client đã được cấu hình (đã có TLS và credentials hợp lệ):
+The following Java snippet illustrates sending a `multi_match` query to the index from a configured client (with valid TLS and credentials):
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -728,42 +728,42 @@ SearchResponse<Article> response = client.search(
     Article.class
 );
 
-// Article là DTO/record phù hợp với JSON _source.
-// Duyệt response.hits().hits(), đọc hit.source(), hit.score() nếu cần.
+// Article is a DTO/record matching the JSON _source.
+// Iterate response.hits().hits(), read hit.source() and hit.score() if needed.
 ```
 
-Ví dụ giả định đã có `ElasticsearchClient client`, `userInput` và lớp `Article`; chưa phải chương trình Java độc lập. Trong ứng dụng thực tế, thêm timeout, giới hạn kích thước query, phân trang, xác thực, logging không rò rỉ dữ liệu nhạy cảm và monitoring.
+The example assumes `ElasticsearchClient client`, `userInput`, and the `Article` class already exist; it is not a standalone Java program. In a real application, add timeouts, query size limits, pagination, authentication, logging that does not leak sensitive data, and monitoring.
 
-Với Spring Data Elasticsearch, có thể dùng `ElasticsearchOperations` hoặc repository theo release train tương thích để tạo truy vấn tương ứng. Nếu cần quyền điều khiển analyzer/multi_match chuyên sâu, lựa chọn cách dựng native query dựa trên API của phiên bản Spring Data đang dùng. Tránh thay tên index tùy ý trong request người dùng; dùng alias quản lý và quyền `read` tối thiểu.
+With Spring Data Elasticsearch, you can use `ElasticsearchOperations` or a repository matching a compatible release train to build the corresponding query. If fine-grained control over analyzers/`multi_match` is needed, choose how to construct a native query based on the API of your Spring Data version. Avoid accepting arbitrary index names from user requests; use managed aliases and least-privilege `read` permissions.
 
-### 10.3. Quy trình cập nhật analyzer trong production
+### 10.3. Production Analyzer Update Workflow
 
-1. Lưu version cấu hình analysis và version của word segmenter/dictionary cùng code.
-2. Tạo index mới với mapping/analyzer mới; Elasticsearch không tự reanalyze document đã nằm trong index cũ khi đổi logic analyzer.
-3. Reindex nguồn dữ liệu, tạo lại trường đã phân đoạn, đồng bộ các ghi phát sinh trong quá trình chuyển đổi.
-4. So sánh tập query có nhãn, latency, kích thước index, CPU/heap, lỗi parse, kết quả không dấu và có dấu.
-5. Chuyển alias truy cập trong một request sau khi dữ liệu đã xác minh; giữ phương án phục hồi nếu ranking suy giảm.
+1. Version the analysis configuration and word segmenter/dictionary version alongside your code.
+2. Create a new index with the updated mappings/analyzers; Elasticsearch does not automatically reanalyze documents already in an old index when analyzer logic changes.
+3. Reindex the data source, regenerate segmented fields, and synchronize writes occurring during cutover.
+4. Compare the labeled query set, latency, index size, CPU/heap, parse errors, and accented/unaccented results.
+5. Switch the read alias in a single request after data verification; retain a rollback plan in case ranking degrades.
 
-Không cho service người dùng cuối quyền `manage` mapping hoặc cài plugin. Cluster quản lý phân quyền và TLS riêng; logic analyzer không thay thế các biện pháp bảo mật.
+Do not grant end-user services `manage` permissions on mappings or plugin installation. Manage cluster authorization and TLS separately; analyzer logic does not replace security controls.
 
-## 11. Chẩn đoán lỗi và quyết định thiết kế
+## 11. Troubleshooting and Design Decisions
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `dien thoai` không tìm được `Điện thoại` | Query/index đi vào field chỉ giữ dấu | Dùng `title.folded` đã index cùng analyzer bỏ dấu |
-| `bán` tìm ra `bàn` | Folding làm mất phân biệt từ | Ưu tiên field giữ dấu, phrase boost, đánh giá query intent |
-| `học sinh` trả `sinh học` | Query match các âm tiết không quan tâm thứ tự | Thử `match_phrase` hoặc word segmentation |
-| `học_sinh` không khớp `hoc sinh` | Pipeline tách từ và bỏ dấu không nhất quán | Đồng bộ index/query analysis, thêm segmented-folded field |
-| `match` chỉ tìm ra một phần của query | `operator: or` là mặc định | Điều chỉnh `operator`/`minimum_should_match` dựa trên yêu cầu |
-| Một cụm được phân tích thành nhiều token dù đã cài ICU | ICU tokenizer không phải bộ tách từ ghép tiếng Việt chuyên biệt | Kiểm thử tokenizer, cân nhắc word segmenter chuyên dụng |
-| Keyword exact không khớp do viết hoa/dấu | `keyword` không phân tích như `text` | Dùng normalizer/field chuyên dụng khi nghiệp vụ yêu cầu |
-| `synonym_graph` không mở rộng cụm từ | Rule không khớp token sau analyzer, config/filter sai hoặc thiếu plugin/quyền | Kiểm tra `_analyze`, token positions, search analyzer |
-| Fuzzy trả quá nhiều kết quả không liên quan | Token ngắn và khoảng cách sửa quá rộng | Giới hạn fuzziness, query class, benchmark |
-| Query mới khác thứ hạng sau reindex | BM25, tokenization, synonym, số shard và corpus thay đổi | Đối chiếu analyzer, `_explain`/`_profile`, đo NDCG |
-| Gõ dấu tổ hợp cho kết quả khác | Unicode normalization giữa nguồn và query không giống nhau | Chuẩn hóa NFC ở cả hai phía, test composed/decomposed |
-| Bộ tách từ phụ thuộc plugin không khởi động sau nâng cấp | Plugin không tương thích Elasticsearch version | Kiểm tra tương thích/cài đặt trước khi nâng, thử staging |
+| `dien thoai` does not find `Điện thoại` | Query/index goes only to a diacritic-preserving field | Use `title.folded` indexed with a diacritic-folding analyzer |
+| `bán` returns `bàn` | Folding removes word distinctions | Prioritize diacritic-preserving fields, phrase boost, evaluate query intent |
+| `học sinh` returns `sinh học` | Query matches syllables regardless of order | Try `match_phrase` or word segmentation |
+| `học_sinh` does not match `hoc sinh` | Segmentation and folding pipelines are inconsistent | Align index/query analysis, add a segmented-folded field |
+| `match` returns partial query matches | `operator: or` is the default | Tune `operator`/`minimum_should_match` based on requirements |
+| A phrase splits into multiple tokens even with ICU installed | ICU tokenizer is not a dedicated Vietnamese compound word segmenter | Test the tokenizer, consider a dedicated word segmenter |
+| Exact keyword fails due to casing/diacritics | `keyword` is not analyzed like `text` | Use a normalizer or dedicated field when required by business logic |
+| `synonym_graph` does not expand phrases | Rules do not match post-analyzer tokens, wrong config/filter, or missing plugin/permissions | Inspect `_analyze`, token positions, and search analyzer |
+| Fuzzy returns too many unrelated results | Short tokens and overly wide edit distance | Restrict fuzziness, query class, and benchmark |
+| New queries rank differently after reindex | BM25, tokenization, synonyms, shard count, and corpus changed | Compare analyzers, `_explain`/`_profile`, measure NDCG |
+| Typing combining marks yields different results | Unicode normalization differs between source and query | Normalize to NFC on both sides, test composed/decomposed |
+| Plugin-dependent segmenter fails to start after upgrade | Plugin is incompatible with the Elasticsearch version | Check compatibility/installation before upgrading, test on staging |
 
-Các lệnh hữu ích để điều tra:
+Useful commands for investigation:
 
 ```http
 GET /vi_search_lab/_mapping
@@ -785,62 +785,62 @@ GET /vi_search_lab/_explain/1
 }
 ```
 
-`_explain` giải thích cách tính score cho một document và query; `profile` có thể phân tích thời gian thực thi các phần Query DSL, nhưng có overhead và không phản ánh toàn bộ network/coordinator. Dùng chúng trong quá trình chẩn đoán, không suy kết luận hiệu năng chỉ từ một request.
+`_explain` shows how a score is computed for a document and query; `profile` breaks down execution time across Query DSL parts, but adds overhead and does not reflect all network/coordinator time. Use them for diagnostics rather than drawing performance conclusions from a single request.
 
-## 12. Câu hỏi kiểm tra
+## 12. Review Questions
 
-**Câu 1.** Vì sao `asciifolding` giúp tìm kiếm `điện thoại` bằng `dien thoai` nhưng có thể gây sai lệch ở `bán` và `bàn`?  
-*Gợi ý:* Nó tăng khả năng khớp bằng việc mất thông tin dấu; precision có thể giảm.
+**Question 1.** Why does `asciifolding` help search `điện thoại` using `dien thoai`, yet cause ambiguity between `bán` and `bàn`?  
+*Hint:* It increases matchability by discarding diacritic information; precision may decrease.
 
-**Câu 2.** Chuỗi `học sinh` và `sinh học` cùng hai âm tiết. `operator: and` có đủ để phân biệt?  
-*Gợi ý:* Không. Nó chỉ yêu cầu có đủ token; `match_phrase` xét thứ tự và vị trí.
+**Question 2.** The strings `học sinh` and `sinh học` share the same two syllables. Is `operator: and` enough to tell them apart?  
+*Hint:* No. It only requires all tokens to be present; `match_phrase` checks order and position.
 
-**Câu 3.** `match_phrase` có giải quyết đầy đủ tách từ ghép tiếng Việt không?  
-*Gợi ý:* Không. Nó dùng token positions của analyzer, chưa tự suy ra ranh giới từ.
+**Question 3.** Does `match_phrase` completely solve Vietnamese compound word segmentation?  
+*Hint:* No. It uses the analyzer's token positions and does not infer word boundaries by itself.
 
-**Câu 4.** Vì sao chỉ đặt `search_analyzer: vi_folded` cho field được index bằng `vi_exact` có thể làm tìm kiếm thất bại?  
-*Gợi ý:* Query tạo token không dấu, trong khi inverted index chỉ có token có dấu.
+**Question 4.** Why can simply setting `search_analyzer: vi_folded` on a field indexed with `vi_exact` cause searches to fail?  
+*Hint:* The query produces unaccented tokens, while the inverted index only contains accented tokens.
 
-**Câu 5.** Khi sử dụng word segmenter ngoài Elasticsearch, phải xử lý pipeline ở đâu?  
-*Gợi ý:* Cả lúc index và search; đồng bộ phiên bản của bộ tách từ.
+**Question 5.** When using an external word segmenter outside Elasticsearch, where must the pipeline be applied?  
+*Hint:* At both index time and search time; synchronize the segmenter version.
 
-**Câu 6.** ICU tokenizer có mặc nhiên hiểu từ ghép tiếng Việt như một NLP word segmenter chuyên dụng không?  
-*Gợi ý:* Không có bảo đảm đó; phải kiểm thử.
+**Question 6.** Does the ICU tokenizer automatically understand Vietnamese compound words like a dedicated NLP word segmenter?  
+*Hint:* There is no such guarantee; you must test it.
 
-**Câu 7.** Muốn `AI` khớp `trí tuệ nhân tạo`, nên xem thành phần nào?  
-*Gợi ý:* `synonym_graph` ở search time với multi-word synonym rules, kiểm tra token analysis.
+**Question 7.** To make `AI` match `trí tuệ nhân tạo`, which component should you look at?  
+*Hint:* `synonym_graph` at search time with multi-word synonym rules, verifying token analysis.
 
-**Câu 8.** Khi thêm `title.folded` vào một index đã có dữ liệu, document cũ có tự được index theo field mới không?  
-*Gợi ý:* Không; cần backfill bằng update-by-query hoặc reindex phù hợp.
+**Question 8.** When adding `title.folded` to an index that already has data, are existing documents automatically indexed into the new field?  
+*Hint:* No; backfill via update-by-query or an appropriate reindex.
 
-**Câu 9.** Vì sao cần đo NDCG/Precision@k bên cạnh zero-result rate?  
-*Gợi ý:* Nhiều kết quả hơn không có nghĩa kết quả **đúng** xuất hiện ở vị trí cao.
+**Question 9.** Why should you measure NDCG/Precision@k alongside zero-result rate?  
+*Hint:* More results do not mean the **right** results appear at the top.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-1. [Standard analyzer và Unicode word boundaries](https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer).
+1. [Standard analyzer and Unicode word boundaries](https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer).
 2. [ASCII folding token filter, preserve_original](https://www.elastic.co/docs/reference/text-analysis/analysis-asciifolding-tokenfilter).
 3. [Mapping character filter](https://www.elastic.co/docs/reference/text-analysis/analysis-mapping-charfilter).
 4. [Analyze API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-analyze).
-5. [Multi-fields — index cùng nội dung bằng nhiều analyzer](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/multi-fields).
-6. [Index and search analysis — analyzer cần tương thích](https://www.elastic.co/docs/manage-data/data-store/text-analysis/index-search-analysis).
-7. [search_analyzer — cấu hình search-time analyzer](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-analyzer).
-8. [Match query và operator/fuzziness](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
-9. [Match phrase query và slop](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase).
-10. [Multi-match query — most_fields và boost](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query).
+5. [Multi-fields — indexing the same content with multiple analyzers](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/multi-fields).
+6. [Index and search analysis — compatible analyzers](https://www.elastic.co/docs/manage-data/data-store/text-analysis/index-search-analysis).
+7. [search_analyzer — configuring a search-time analyzer](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-analyzer).
+8. [Match query and operator/fuzziness](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query).
+9. [Match phrase query and slop](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase).
+10. [Multi-match query — most_fields and boost](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query).
 11. [Synonym graph token filter — multi-word synonyms](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter).
-12. [ICU analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu), [ICU tokenizer](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-tokenizer) và [ICU folding](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-folding).
-13. [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) và [Spring Data Elasticsearch](https://docs.spring.io/spring-data/elasticsearch/reference/).
-14. [Search explain API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-explain) và [Search Profile API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile).
+12. [ICU analysis plugin](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu), [ICU tokenizer](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-tokenizer), and [ICU folding](https://www.elastic.co/docs/reference/elasticsearch/plugins/analysis-icu-folding).
+13. [Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) and [Spring Data Elasticsearch](https://docs.spring.io/spring-data/elasticsearch/reference/).
+14. [Search explain API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-explain) and [Search Profile API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile).
 
-Những trang tài liệu tham khảo có thể mô tả phiên bản Elasticsearch hiện hành. Đối với plugin phân tích tiếng Việt, thuật toán phân đoạn và synonyms, cần xác minh **đúng phiên bản cluster** cũng như dữ liệu thực tế trước khi triển khai.
+These reference pages may describe the current Elasticsearch release. For Vietnamese analysis plugins, segmentation algorithms, and synonyms, verify against your **exact cluster version** and real data before deploying.
 
-## 14. Dọn dữ liệu lab
+## 14. Cleaning Up Lab Data
 
-Khi đã hoàn tất thực hành trên **môi trường lab riêng**, có thể xóa index mẫu:
+Once you have finished practicing in an **isolated lab environment**, you can delete the sample index:
 
 ```http
 DELETE /vi_search_lab
 ```
 
-Lệnh này xóa index và mọi document trong đó. Không chạy trên tài nguyên production hoặc index dùng chung.
+This command deletes the index and all documents inside it. Do not run it on production resources or shared indices.

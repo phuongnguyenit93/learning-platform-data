@@ -1,14 +1,14 @@
-# Queue và retry không bypass verification
+# Queues and Retries Must Not Bypass Verification
 
-Webhook thường được gửi qua HTTP đến một endpoint công khai, sau đó hệ thống đưa sự kiện vào queue để xử lý bất đồng bộ. Queue giúp giảm thời gian phản hồi, hấp thụ tải và retry khi dependency tạm thời lỗi. Tuy nhiên, việc chuyển một webhook từ HTTP sang queue không làm dữ liệu trở nên đáng tin cậy. Nếu chữ ký chỉ được kiểm tra ở một đường xử lý, nếu worker tin một field verified do message tự khai báo, hoặc nếu retry/DLQ có thể gọi thẳng domain handler, attacker có thể đi vòng qua bước xác minh ban đầu.
+Webhooks are commonly delivered over HTTP to a public endpoint, after which the system pushes the event into a queue for asynchronous processing. Queues improve response times, absorb load spikes, and enable retries when dependencies fail temporarily. However, moving a webhook from HTTP into a queue does not make the data trustworthy. If signatures are checked only on one code path, if a worker blindly trusts a self-declared `verified` field on a message, or if retry/DLQ handlers can invoke domain handlers directly, an attacker can bypass initial verification.
 
-Nguyên tắc cốt lõi là **mọi đường đi đến side effect nghiệp vụ đều phải có bằng chứng xác minh hợp lệ gắn với đúng payload và đúng nguồn gửi**. Việc xác minh có thể diễn ra trước khi enqueue hoặc trong worker, tùy kiến trúc. Nhưng queue, retry, dead-letter queue và thao tác redrive không được tạo ra một đường xử lý ít kiểm soát hơn.
+The core principle is that **every path reaching a business side effect must carry valid verification evidence bound to the exact payload and sender origin**. Verification may occur before enqueuing or inside the worker, depending on the architecture. Yet queues, retries, dead-letter queues, and redrive operations must never introduce a less-controlled execution path.
 
-Trong bảo mật API, webhook là một trust boundary: request đến từ hệ thống bên ngoài, có thể được gửi lặp, đến sai thứ tự, đến trễ hoặc bị giả mạo. Queue là một trust boundary tiếp theo: message được lưu, chuyển tiếp, retry và có thể được vận hành viên phát lại. Cần thiết kế cả hai ranh giới cùng với trạng thái workflow và idempotency.
+In API security, a webhook is a trust boundary: requests arrive from external systems and may be duplicated, out of order, delayed, or forged. A queue is a subsequent trust boundary: messages are stored, forwarded, retried, and potentially replayed by operators. Both boundaries must be designed alongside workflow state and idempotency.
 
-## 1. Hiểu luồng webhook và các điểm xác minh
+## 1. Understanding the webhook flow and verification points
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 flowchart TD
@@ -28,97 +28,97 @@ flowchart TD
     X --> DLQ[Dead-letter queue]
 ~~~
 
-Luồng trên thể hiện một lựa chọn: ingress xác minh chữ ký trước khi enqueue. Một kiến trúc khác có thể enqueue raw webhook trước, rồi worker xác minh trước mọi xử lý nghiệp vụ. Cả hai có thể an toàn nếu ranh giới tin cậy được xác định rõ và không có side effect nào xảy ra trước verification.
+The flow above shows one option: the ingress verifies signatures before enqueuing. Another architecture may enqueue raw webhooks first and have workers verify before any business logic runs. Both can be safe if trust boundaries are explicitly defined and no side effects happen prior to verification.
 
-### 1.1. Các bước có trách nhiệm khác nhau
+### 1.1. Components have distinct responsibilities
 
-| Thành phần | Trách nhiệm chính | Không được giả định |
+| Component | Primary responsibility | Must never assume |
 |---|---|---|
-| Webhook ingress | Giới hạn request, xác minh nguồn/chữ ký, xác định provider và endpoint | Request đến đúng URL thì chắc chắn đến từ provider |
-| Queue producer | Tạo message envelope có nguồn gốc và metadata rõ ràng | Có thể enqueue mọi payload chưa xác minh vào luồng trusted |
-| Message broker | Bảo vệ lưu trữ, quyền publish/consume, delivery và retry | Message trong queue luôn nguyên vẹn hoặc đúng nghiệp vụ |
-| Worker | Xác minh nguồn message, envelope, payload, event state và quyền thực thi | Message có field verified là đã được xác minh |
-| Retry handler | Thử lại lỗi tạm thời theo policy và idempotency | Lần xử lý trước đã xác minh nên lần sau không cần kiểm tra trạng thái |
-| DLQ/redrive | Cách ly message lỗi và phát lại có kiểm soát | Vận hành viên có thể sửa payload rồi replay tùy ý |
+| Webhook ingress | Rate/size-limit requests, verify origin/signature, identify provider and endpoint | A request hitting the right URL definitely came from the provider |
+| Queue producer | Create message envelopes with clear provenance and metadata | Any unverified payload can be enqueued into a trusted stream |
+| Message broker | Protect storage, publish/consume permissions, delivery, and retries | Messages in the queue are always intact or business-valid |
+| Worker | Authenticate message source, verify envelope, payload, event state, and execution rights | A message with a `verified` field has actually been verified |
+| Retry handler | Retry transient errors per policy and idempotency rules | Prior attempts already verified so state checks can be skipped |
+| DLQ/redrive | Quarantine failed messages and replay under strict controls | Operators may edit payloads and replay arbitrarily |
 
-### 1.2. Phân biệt xác minh chữ ký và xác thực message nội bộ
+### 1.2. Distinguishing webhook signature verification from internal message authentication
 
-Chữ ký webhook xác minh rằng payload được tạo bởi bên nắm giữ secret/private key của provider theo cơ chế đã thỏa thuận. Sau khi ingress xác minh, hệ thống có thể tạo một message nội bộ đã được attest. Nhưng worker vẫn cần xác thực message đến từ producer đáng tin, kiểm tra tính toàn vẹn và xác nhận envelope thuộc đúng provider, endpoint, tenant và loại event.
+Webhook signatures prove that a payload was created by the holder of the provider's secret/private key under the agreed mechanism. Once ingress verifies this, the system can build an attested internal message. Nevertheless, the worker must still authenticate that the message originated from a trusted producer, verify integrity, and confirm the envelope matches the right provider, endpoint, tenant, and event type.
 
-Hai bước bảo vệ hai trust boundary khác nhau:
+Two steps guard two distinct trust boundaries:
 
-- **Provider → ingress:** xác minh chữ ký, timestamp, key và nội dung gốc.
-- **Ingress → broker → worker:** xác minh workload identity, quyền broker, tính toàn vẹn và provenance của message nội bộ.
+- **Provider → ingress:** verify signature, timestamp, key, and original content.
+- **Ingress → broker → worker:** verify workload identity, broker permissions, integrity, and internal message provenance.
 
-Không dùng kết quả xác minh ở ranh giới thứ nhất để bỏ qua ranh giới thứ hai.
+Never use verification at the first boundary as an excuse to skip controls at the second boundary.
 
-## 2. Chọn thời điểm verification: trước queue hay trong worker
+## 2. Choosing when to verify: before the queue vs. inside the worker
 
-Có hai mô hình thường dùng. Việc chọn phụ thuộc vào thời gian xác minh, tải, khả năng lưu raw body và yêu cầu phản hồi của provider.
+Two patterns are common. The choice depends on verification cost, load, ability to retain raw bodies, and provider response timeouts.
 
-### 2.1. Verify tại ingress rồi enqueue trusted event
+### 2.1. Verify at ingress then enqueue trusted events
 
-Trong mô hình này, endpoint nhận webhook đọc raw body, kiểm tra chữ ký và timestamp, xác định provider/account, rồi mới tạo message nội bộ.
+In this pattern, the webhook-receiving endpoint reads the raw body, verifies signature and timestamp, identifies the provider/account, and then creates an internal message.
 
-Ưu điểm:
+Advantages:
 
-- Payload sai chữ ký bị loại trước khi chiếm queue và worker capacity.
-- Broker chỉ nhận event đã vượt qua kiểm tra nguồn ở ingress.
-- Provider nhận response HTTP nhanh sau khi message được ghi bền vững.
-- Worker có thể tập trung vào schema, deduplication và xử lý nghiệp vụ.
+- Invalid signatures are dropped before consuming queue and worker capacity.
+- The broker receives only events that passed origin checks at ingress.
+- Providers receive a fast HTTP response right after durable persistence.
+- Workers can focus on schema checks, deduplication, and business processing.
 
-Điều kiện:
+Requirements:
 
-- Ingress phải xác minh chữ ký trên đúng raw bytes theo contract của provider.
-- Queue producer phải là service identity được tin cậy và chỉ có quyền publish vào đúng topic.
-- Envelope cần gắn với hash payload, provider/account, event ID và verification metadata.
-- Worker phải xác thực producer/message và kiểm tra envelope trước side effect.
-- Không cho phép client hoặc một service khác tự gửi message vào trusted topic.
+- Ingress must verify signatures over exact raw bytes per the provider contract.
+- The queue producer must use a trusted service identity permitted to publish only to the designated topic.
+- Envelopes must bind the payload hash, provider/account, event ID, and verification metadata.
+- Workers must authenticate the producer/message and validate the envelope prior to side effects.
+- Clients and unrelated services must never be permitted to publish directly to trusted topics.
 
-Không nên lưu một boolean verified đơn lẻ rồi tin tuyệt đối. Bằng chứng phải gắn với payload bất biến, provider, key context, thời điểm và phiên bản policy đã dùng để xác minh.
+Never store and blindly trust a standalone boolean `verified` flag. Evidence must be bound to an immutable payload, provider, key context, timestamp, and policy version used during verification.
 
-### 2.2. Enqueue raw event rồi verify trong worker
+### 2.2. Enqueue raw events then verify inside workers
 
-Một số hệ thống muốn trả lời webhook nhanh hoặc cần xử lý xác minh tốn thời gian trong worker. Khi đó ingress có thể enqueue raw request vào một queue dành riêng cho dữ liệu chưa tin cậy.
+Some systems want immediate webhook responses or must run expensive verification inside workers. Here, ingress can enqueue the raw request into a dedicated queue reserved for untrusted input.
 
-Điều kiện bắt buộc:
+Mandatory requirements:
 
-- Queue này phải được phân loại là untrusted input.
-- Worker phải xác minh chữ ký và timestamp trước khi gọi domain handler.
-- Không có consumer, retry hook hoặc side channel nào gọi business logic trực tiếp từ raw queue.
-- Raw body và signature headers phải được giữ nguyên theo yêu cầu của provider.
-- Message cần giới hạn kích thước và thời hạn lưu.
-- Queue và worker phải được bảo vệ khỏi message giả mạo hoặc sửa đổi.
-- Chỉ sau khi verification thành công mới chuyển thành trusted event hoặc cập nhật trạng thái đã xác minh.
+- This queue must be classified as untrusted input.
+- Workers must verify signature and timestamp before invoking any domain handler.
+- No consumer, retry hook, or side channel may invoke business logic directly from the raw queue.
+- Raw bodies and signature headers must remain unaltered per provider requirements.
+- Messages require size and retention limits.
+- Queues and workers must be protected against forged or tampered messages.
+- Only after verification succeeds should the event transition to a trusted event or verified state.
 
-Mô hình này giảm tải xử lý đồng bộ cho ingress nhưng cần cẩn thận với timestamp freshness. Timestamp webhook được kiểm tra theo thời điểm nhận ban đầu, không nên bị đánh giá như một request mới khi worker retry nhiều phút sau. Worker cần dùng received-at được ghi nhận đáng tin cậy và policy về cửa sổ xác minh ban đầu.
+This model reduces synchronous load on ingress, yet requires care regarding timestamp freshness. Webhook timestamps must be evaluated against original receipt time, not treated as fresh requests when a worker retries minutes later. Workers must rely on a reliably recorded `received-at` timestamp and an initial verification window policy.
 
-### 2.3. Không trộn hai mô hình tùy tiện
+### 2.3. Never mix the two patterns arbitrarily
 
-Không enqueue raw payload vào topic trusted rồi trông chờ worker nhớ kiểm tra một field. Cũng không enqueue event đã xác minh nhưng sau đó cho phép một endpoint nội bộ nhận message không có provenance. Tách rõ topic/schema/trạng thái:
+Do not push raw payloads onto a trusted topic hoping workers remember to check a flag. Likewise, do not enqueue verified events while letting an internal endpoint ingest unverified messages lacking provenance. Clearly separate topics, schemas, and states:
 
-- Raw/unverified event.
-- Verified internal event.
-- Retry event có provenance.
-- Dead-letter event chờ điều tra.
+- Raw/unverified events.
+- Verified internal events.
+- Retry events carrying provenance.
+- Dead-letter events awaiting investigation.
 
-Quyền publish và consume cần khác nhau theo từng loại. Chuyển từ unverified sang verified phải là một bước có kiểm soát, có thể audit và không thể bị caller bên ngoài tự thực hiện.
+Publish and consume permissions must differ by tier. Transitioning from unverified to verified must be a controlled, auditable step unreachable by external callers.
 
-## 3. Xác minh chữ ký trên đúng payload
+## 3. Verifying signatures on the exact payload
 
-Nhiều provider ký trên raw HTTP body, có thể kèm timestamp, event ID hoặc một chuỗi canonical theo tài liệu của họ. Nếu ứng dụng parse JSON rồi serialize lại trước khi verify, khoảng trắng, thứ tự field, escape sequence hoặc encoding có thể thay đổi và làm sai chữ ký.
+Many providers sign the raw HTTP body, optionally alongside a timestamp, event ID, or canonical string per their documentation. If the application parses JSON and re-serializes it before verification, whitespace, field ordering, escape sequences, or encoding can change and invalidate the signature.
 
-Nguyên tắc:
+Principles:
 
-- Đọc raw bytes đúng một lần theo giới hạn kích thước.
-- Lấy signature header và timestamp theo đúng tên/format provider quy định.
-- Dùng thuật toán, canonicalization và encoding đúng tài liệu.
-- Không parse rồi serialize lại trước khi xác minh nếu provider ký raw body.
-- So sánh MAC/signature bằng hàm constant-time phù hợp.
-- Chỉ parse JSON sau khi verification thành công, nếu kiến trúc xác minh ở ingress.
-- Không tự chấp nhận thuật toán yếu hoặc thuật toán do request tự chọn.
+- Read raw bytes once within size limits.
+- Extract signature headers and timestamps using the exact names/formats defined by the provider.
+- Use the exact algorithm, canonicalization, and encoding specified in documentation.
+- Never parse and re-serialize before verification if the provider signs raw bodies.
+- Compare MACs/signatures using an appropriate constant-time function.
+- Parse JSON only after verification succeeds when verifying at ingress.
+- Never accept weak algorithms or algorithms chosen dynamically by the request.
 
-Ví dụ generic HMAC-SHA256:
+Generic HMAC-SHA256 example:
 
 ~~~java
 byte[] expected = hmacSha256(secret, signedPayload);
@@ -129,181 +129,181 @@ if (!MessageDigest.isEqual(expected, supplied)) {
 }
 ~~~
 
-Đây là minh họa nguyên tắc, không phải contract chung cho mọi provider. Một số provider ký timestamp nối với body, một số dùng RSA/ECDSA hoặc định dạng signature khác. Hãy triển khai đúng SDK/spec chính thức, xác minh độ dài và encoding, và không tự ghép signedPayload khác với quy tắc của provider.
+This illustrates the principle, not a universal contract across providers. Some providers sign timestamps concatenated with bodies, while others use RSA/ECDSA or distinct signature formats. Implement strictly per official SDKs/specs, validate lengths and encodings, and never assemble `signedPayload` differently from provider rules.
 
-### 3.1. Xác minh timestamp và chống replay
+### 3.1. Timestamp verification and replay protection
 
-Chữ ký hợp lệ có thể bị phát lại nếu attacker lấy được một request cũ. Nếu provider hỗ trợ timestamp:
+Valid signatures can be replayed if an attacker captures an older request. If the provider supports timestamps:
 
-- Kiểm tra timestamp nằm trong cửa sổ chấp nhận quanh thời điểm nhận.
-- Dùng đồng hồ hệ thống đồng bộ và theo dõi clock drift.
-- Ghi nhận event ID hoặc delivery ID để deduplicate.
-- Có thể dùng nonce nếu protocol hỗ trợ.
-- Từ chối signature thiếu timestamp khi contract yêu cầu.
-- Không cho phép client tự đặt received-at hoặc thời điểm xác minh.
+- Verify the timestamp falls within an acceptable window around receipt time.
+- Keep system clocks synchronized and monitor clock drift.
+- Record event IDs or delivery IDs for deduplication.
+- Use nonces as well if supported by the protocol.
+- Reject signatures missing timestamps when required by contract.
+- Never let clients supply `received-at` or verification timestamps.
 
-Timestamp giúp giới hạn tuổi request nhưng không thay thế idempotency. Một webhook hợp lệ có thể được provider gửi lại nhiều lần trong cửa sổ hợp lệ; event ID và trạng thái xử lý vẫn cần ngăn side effect lặp.
+Timestamps bound request age, yet do not replace idempotency. A valid webhook can be delivered multiple times by the provider within the acceptance window; event IDs and processing state must still prevent duplicate side effects.
 
 ### 3.2. Key rotation
 
-Provider có thể xoay secret hoặc signing key. Hệ thống cần:
+Providers rotate secrets or signing keys. The system must:
 
-- Lưu nhiều key đang hợp lệ trong overlap window theo contract.
-- Dùng key ID hoặc cấu hình endpoint để chọn tập key được phép.
-- Không cho request tự chỉ định URL hoặc secret source tùy ý.
-- Theo dõi key version đã xác minh và thời điểm hiệu lực.
-- Loại bỏ key cũ sau thời gian chuyển tiếp.
-- Có quy trình khẩn cấp khi secret bị lộ.
+- Retain multiple valid keys during the contract's overlap window.
+- Use the key ID or endpoint configuration to select allowed keys.
+- Never allow requests to specify arbitrary URLs or secret sources.
+- Track the verified key version and validity period.
+- Retire old keys after the transition window.
+- Maintain an emergency revocation process for compromised secrets.
 
-Nếu key ID đến từ header, chỉ dùng nó để chọn trong một tập key đã cấu hình cho provider/endpoint đó. Không dùng giá trị này để truy cập một secret path tùy ý.
+If a key ID arrives via a header, use it solely to look up within the preconfigured key set for that provider/endpoint. Never use that value to access an arbitrary secret path.
 
-## 4. Tạo trusted event envelope có provenance
+## 4. Creating a trusted event envelope with provenance
 
-Khi verification thành công, ingress nên tạo một envelope nội bộ chứa đủ thông tin để worker xác định nguồn gốc và kiểm tra tính toàn vẹn.
+Upon successful verification, ingress should construct an internal envelope containing enough context for workers to establish origin and check integrity.
 
-Các trường thường cần:
+Typical fields needed:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| provider | Xác định nhà cung cấp |
-| provider_account | Phân biệt merchant/account hoặc webhook endpoint |
-| event_id | ID ổn định do provider cấp, dùng deduplication |
-| event_type | Loại sự kiện theo allowlist |
-| payload | Nội dung đã xác minh hoặc raw bytes cần thiết |
-| payload_hash | Hash của đúng payload đã được xác minh |
-| signature_key_id | Key version đã dùng |
-| signature_timestamp | Timestamp được provider ký, nếu có |
-| verified_at | Thời điểm ingress xác minh |
-| received_at | Thời điểm ingress nhận request |
-| verification_policy_version | Phiên bản quy tắc xác minh |
-| correlation_id | Liên kết log/trace và operation |
-| tenant_mapping | Tenant nội bộ đã được xác định từ mapping tin cậy |
+| provider | Identifies the provider |
+| provider_account | Distinguishes merchant/account or webhook endpoint |
+| event_id | Provider-issued stable ID used for deduplication |
+| event_type | Allowlisted event type |
+| payload | Verified content or necessary raw bytes |
+| payload_hash | Hash of the exact verified payload |
+| signature_key_id | Key version used |
+| signature_timestamp | Timestamp signed by the provider, if present |
+| verified_at | Timestamp when ingress verified |
+| received_at | Timestamp when ingress received the request |
+| verification_policy_version | Version of verification rules applied |
+| correlation_id | Links logs/traces and operations |
+| tenant_mapping | Internal tenant resolved from trusted mapping |
 
-Envelope không nên chứa secret dùng để xác minh. Không đưa Authorization header đầy đủ hoặc signature secret vào queue. Có thể lưu signature gốc nếu cần bằng chứng điều tra, nhưng cần đánh giá retention và quyền truy cập; nhiều trường hợp chỉ cần key ID, timestamp, payload hash và kết quả verification đã được attest.
+Envelopes must never contain verification secrets. Never put full Authorization headers or signature secrets into queues. Storing raw signatures for forensic evidence is optional if retention and access controls are evaluated; in most cases, key ID, timestamp, payload hash, and attested verification outcomes suffice.
 
-### 4.1. Bảo vệ verified attestation
+### 4.1. Protecting verified attestation
 
-Worker không nên tin một field verified=true chỉ vì nó có trong JSON. Cần bảo vệ nguồn và tính toàn vẹn của envelope bằng một hoặc nhiều cách:
+Workers must not trust a `verified=true` field merely because it sits in JSON. Protect envelope origin and integrity through one or more controls:
 
-- Broker ACL chỉ cho ingress service identity publish vào verified topic.
-- TLS/mTLS hoặc workload identity cho producer/consumer.
-- Schema/topic riêng cho verified event.
-- Message signing hoặc MAC nội bộ nếu message đi qua nhiều miền tin cậy.
-- Immutable storage hoặc append-only record cho bằng chứng verification khi cần.
-- Hash payload được kiểm tra lại trước khi xử lý.
+- Broker ACLs allowing only the ingress service identity to publish to verified topics.
+- TLS/mTLS or workload identity for producers and consumers.
+- Dedicated schemas/topics for verified events.
+- Internal message signing or MACs when messages cross multiple trust domains.
+- Immutable storage or append-only records for verification evidence where required.
+- Re-verifying the payload hash prior to processing.
 
-Nếu một service khác có quyền publish vào verified topic, nó có thể giả event đã xác minh. Quyền broker phải theo least privilege và được kiểm tra định kỳ.
+If another service has permission to publish onto the verified topic, it can spoof verified events. Broker permissions must follow least privilege and undergo periodic review.
 
-### 4.2. Payload bất biến
+### 4.2. Immutable payloads
 
-Verification chỉ có ý nghĩa đối với đúng bytes đã được ký. Nếu payload được transform, enrich hoặc sửa trước khi worker xử lý, phải phân biệt:
+Verification applies strictly to the exact bytes that were signed. If payloads are transformed, enriched, or modified before workers process them, distinguish:
 
-- Raw payload đã ký.
-- Parsed DTO được tạo từ raw payload.
-- Internal domain event sau mapping.
+- Signed raw payload.
+- Parsed DTO derived from raw payload.
+- Internal domain event after mapping.
 
-Giữ hash của raw payload để đối chiếu. Mọi enrichment nội bộ cần ghi rõ nguồn và không được ghi đè các field gốc có ý nghĩa xác minh như event ID, account reference hoặc amount. Nếu cần thay đổi payload, tạo một bản ghi mới có quan hệ với event gốc và audit.
+Retain the raw payload hash for verification. Any internal enrichment must record its source and never overwrite original security-relevant fields such as event ID, account reference, or amount. If payload edits are needed, create a new linked record tied to the original event and audit it.
 
-## 5. Worker phải xác minh trước side effect
+## 5. Workers must verify before side effects
 
-Worker là một consumer có quyền thực hiện thay đổi nghiệp vụ. Không nên xem nó là một tiến trình nội bộ tự động an toàn. Worker cần xác thực message source, kiểm tra schema, provenance, tenant mapping và trạng thái operation trước khi xử lý.
+A worker is a consumer authorized to execute business mutations. Do not treat it as an inherently safe internal process. Workers must authenticate message sources, validate schemas, provenance, tenant mappings, and operation states before processing.
 
-Một trình tự tham khảo:
+Reference sequence:
 
-1. Xác thực workload identity hoặc broker principal của message.
-2. Kiểm tra topic, schema version và message size.
-3. Xác minh producer có quyền phát loại event này.
-4. Kiểm tra provider/account/event type thuộc cấu hình được phép.
-5. Kiểm tra payload hash khớp với attestation.
-6. Nếu kiến trúc xác minh tại worker, kiểm tra signature và timestamp trước khi parse/dispatch.
-7. Parse vào DTO biên giới và validate field, enum, size và business invariant.
-8. Resolve tenant/object từ mapping tin cậy.
-9. Kiểm tra event deduplication, trạng thái workflow và quyền service identity.
-10. Thực hiện side effect theo transaction/idempotency.
-11. Ghi audit và acknowledge message sau khi commit.
+1. Authenticate the workload identity or broker principal of the message.
+2. Validate topic, schema version, and message size.
+3. Verify the producer is authorized to emit this event type.
+4. Confirm provider/account/event type match allowed configuration.
+5. Verify payload hash matches the attestation.
+6. If verifying at the worker, check signature and timestamp prior to parsing/dispatching.
+7. Parse into a boundary DTO and validate fields, enums, sizes, and business invariants.
+8. Resolve tenant/object from trusted mappings.
+9. Check event deduplication, workflow state, and service identity permissions.
+10. Execute side effects transactionally and idempotently.
+11. Record audit logs and acknowledge the message after commit.
 
-Không để worker có quyền rộng hơn mức cần thiết. Worker chỉ nên có thể cập nhật domain object và phát event phục vụ nhiệm vụ của nó; không dùng credential quản trị toàn hệ thống cho mọi consumer.
+Never grant workers broader permissions than necessary. Workers should only update domain objects and emit events required for their specific duties; never share system-wide administrative credentials across all consumers.
 
-### 5.1. Không dùng queue như bằng chứng authorization
+### 5.1. Never treat queues as proof of authorization
 
-Message đến từ queue nội bộ không chứng minh user hoặc tenant được phép thực hiện mọi action. Với webhook provider, authorization thường là authorization của provider đối với account/event đã đăng ký, sau đó hệ thống map event vào tenant và workflow nội bộ.
+A message arriving from an internal queue does not prove a user or tenant is authorized for arbitrary actions. For provider webhooks, authorization reflects the provider's authority over registered accounts/events, mapped into internal tenants and workflows.
 
-Worker cần xác minh:
+Workers must verify:
 
-- Provider account thuộc tenant nào theo mapping do hệ thống quản lý.
-- Object reference có khớp operation đã tạo hay không.
-- Event type có được phép thay đổi trạng thái hiện tại không.
-- Service identity có quyền thực hiện transition đó không.
-- Tenant/object có còn hợp lệ hoặc bị khóa theo policy hiện tại không.
+- Which tenant owns the provider account per system-managed mappings.
+- Whether object references match previously created operations.
+- Whether the event type is allowed to trigger a transition from the current state.
+- Whether the service identity is permitted to execute that transition.
+- Whether the tenant/object remains active and unblocked under current policy.
 
-Không dùng tenant ID trong payload webhook làm căn cứ duy nhất để chọn tenant database. Hãy đối chiếu provider account/reference với mapping nội bộ đã được xác minh.
+Never rely solely on a tenant ID inside a webhook payload to pick a tenant database. Cross-check provider account/references against verified internal mappings.
 
-## 6. Retry không được bỏ qua verification hoặc business checks
+## 6. Retries must not skip verification or business checks
 
-Retry là việc thử lại một lần xử lý thất bại. Nó không phải một đường tắt để gọi handler trực tiếp mà bỏ qua validation, provenance hoặc idempotency.
+A retry re-executes a failed processing attempt. It is not a shortcut to invoke a domain handler directly while bypassing validation, provenance, or idempotency.
 
-Một lần retry cần giữ nguyên:
+Every retry must preserve:
 
-- Event ID và provider/account identity.
-- Payload hash hoặc raw payload bất biến.
-- Verification attestation hoặc dữ liệu đủ để xác minh lại.
-- Tenant mapping và correlation ID.
-- Idempotency key của operation.
-- Phiên bản schema/policy có ý nghĩa đối với event.
+- Event ID and provider/account identity.
+- Payload hash or immutable raw payload.
+- Verification attestation or sufficient data to re-verify.
+- Tenant mapping and correlation ID.
+- Operation idempotency key.
+- Relevant schema/policy version for the event.
 
-Trước khi thực hiện side effect ở mỗi lần retry, worker vẫn cần kiểm tra event đã xử lý chưa, operation còn hợp lệ không, trạng thái hiện tại có cho phép transition không và dependency có đang ở trạng thái phù hợp không.
+Before applying side effects on each retry, the worker must still check whether the event has already been processed, whether the operation remains valid, whether current state allows the transition, and whether dependencies are in an appropriate state.
 
-### 6.1. Phân loại lỗi trước khi retry
+### 6.1. Classifying errors before retrying
 
-| Loại lỗi | Hành vi |
+| Error type | Behavior |
 |---|---|
-| Signature invalid hoặc timestamp ngoài cửa sổ tại ingress | Từ chối; không retry như lỗi tạm thời |
-| Message provenance hoặc payload hash sai | Cách ly, cảnh báo và không dispatch |
-| Schema/enum không hỗ trợ | DLQ hoặc quarantine để điều tra; không retry vô hạn |
-| Business invariant không đạt | Từ chối hoặc manual review theo nghiệp vụ |
-| Database/network timeout tạm thời | Retry có giới hạn và backoff |
-| Dependency 429/5xx | Tôn trọng Retry-After, retry budget và deadline |
-| Credential worker hết hạn | Dừng consumer, cảnh báo và khôi phục credential |
-| Event đã xử lý | Acknowledge như duplicate đã nhận diện, không lặp side effect |
-| Trạng thái không xác định sau timeout | Tra cứu operation/idempotency trước khi chạy lại |
+| Invalid signature or out-of-window timestamp at ingress | Reject; do not retry as a transient failure |
+| Invalid message provenance or payload hash | Quarantine, alert, and do not dispatch |
+| Unsupported schema/enum | Send to DLQ or quarantine for investigation; never retry infinitely |
+| Failed business invariant | Reject or route to manual review per business rules |
+| Transient database/network timeout | Bounded retries with backoff |
+| Dependency 429/5xx | Honor Retry-After, retry budgets, and deadlines |
+| Expired worker credentials | Pause consumer, alert, and rotate/restore credentials |
+| Event already processed | Acknowledge as known duplicate without repeating side effects |
+| Indeterminate state after timeout | Query operation/idempotency status before re-executing |
 
-Không retry lỗi xác minh như thể provider chỉ đang chậm. Việc gửi lại cùng payload sai chữ ký không làm nó trở nên hợp lệ.
+Do not retry verification errors as if the provider were merely slow. Re-sending the same invalidly signed payload will never make it valid.
 
-### 6.2. Backoff, jitter và retry budget
+### 6.2. Backoff, jitter, and retry budgets
 
-Dùng exponential backoff có jitter để tránh nhiều worker retry cùng lúc. Đặt số lần retry tối đa, tổng thời gian tối đa và giới hạn số message đang retry. Tôn trọng Retry-After khi provider/dependency trả về. Tránh retry ở nhiều tầng cùng lúc vì một request có thể bị nhân số lần gọi theo tích của retry ở gateway, service, queue và HTTP client.
+Use exponential backoff with jitter to avoid synchronized worker retries. Cap maximum attempts, total retry duration, and concurrent retrying messages. Honor `Retry-After` headers returned by providers/dependencies. Avoid stacked retries across layers—otherwise a single request can multiply across gateway, service, queue, and HTTP client retries.
 
-Một policy cần xác định:
+A policy must define:
 
-- Lỗi nào được retry.
-- Số lần retry và khoảng thời gian giữa các lần.
-- Tổng deadline của event.
-- Retry budget theo provider, tenant hoặc loại event.
-- Điều kiện đưa vào DLQ.
-- Cách vận hành viên redrive sau khi khắc phục.
+- Which errors are retryable.
+- Retry counts and intervals.
+- Overall event deadline.
+- Retry budgets per provider, tenant, or event type.
+- Conditions for routing to a DLQ.
+- Operator redrive procedures once issues are resolved.
 
-### 6.3. Không làm mới timestamp của webhook khi retry
+### 6.3. Never refresh webhook timestamps on retry
 
-Không sửa timestamp ký trong payload hoặc tạo timestamp mới rồi coi đó là một webhook mới. Timestamp là một phần của bằng chứng ban đầu. Khi retry, giữ nguyên dữ liệu ký và verification metadata; thời điểm retry chỉ là metadata nội bộ.
+Do not alter signed timestamps in payloads or inject new timestamps to make an event look fresh. The timestamp is part of the original evidence. On retry, preserve signed data and verification metadata; retry timestamps are strictly internal metadata.
 
-Nếu worker xác minh chữ ký lại, cần phân biệt hai câu hỏi:
+If a worker re-verifies signatures, separate two questions:
 
-- Chữ ký có khớp với payload và key context tại thời điểm nhận ban đầu không?
-- Request ban đầu có nằm trong cửa sổ freshness khi ingress nhận nó không?
+- Does the signature match the payload and key context from initial receipt?
+- Did the initial request arrive within the freshness window when ingress received it?
 
-Không áp dụng cửa sổ timestamp tính từ hiện tại cho một event đã được nhận hợp lệ nhưng nằm trong queue lâu. Ngược lại, cũng không được cho phép một raw webhook cũ chưa từng được xác minh đi vào worker như một event mới hợp lệ.
+Do not evaluate freshness against the current wall-clock time for a valid event that sat in a queue for a long period. Conversely, never let an old unverified raw webhook enter a worker as a valid new event.
 
-## 7. Idempotency và deduplication
+## 7. Idempotency and deduplication
 
-Provider có thể gửi cùng một event nhiều lần do timeout, không nhận được HTTP response hoặc retry theo lịch của họ. Queue cũng có thể deliver lại message khi worker crash trước khi acknowledge. Vì vậy, deduplication phải được thực hiện ở tầng lưu trữ hoặc transaction có tính nguyên tử, không chỉ dựa vào bộ nhớ của worker.
+Providers may send the same event multiple times due to timeouts, missed HTTP responses, or scheduled retries. Queues may also redeliver messages if a worker crashes before acknowledging. Consequently, deduplication must be enforced at the storage or transaction layer atomically, never solely in worker memory.
 
-Một khóa deduplication thường dựa trên:
+A deduplication key typically combines:
 
 - Provider.
-- Provider account hoặc webhook endpoint.
-- Event ID của provider.
+- Provider account or webhook endpoint.
+- Provider event ID.
 
-Ví dụ unique key trong inbox table:
+Example unique key in an inbox table:
 
 ~~~sql
 CREATE TABLE webhook_inbox (
@@ -318,160 +318,160 @@ CREATE TABLE webhook_inbox (
 );
 ~~~
 
-Đây là schema minh họa. Cần chọn độ dài, kiểu timestamp và cách lưu hash theo database thực tế. Nếu cùng event ID xuất hiện lại với payload hash khác, không coi đó là duplicate bình thường; cách ly và cảnh báo vì có thể là lỗi provider, collision hoặc hành vi giả mạo.
+This is an illustrative schema. Choose column lengths, timestamp types, and hash formats suited to your database. If the same event ID reappears with a different payload hash, do not treat it as a normal duplicate; quarantine and alert because it may indicate a provider bug, collision, or tampering.
 
-### 7.1. Commit side effect và inbox state nhất quán
+### 7.1. Committing side effects and inbox state consistently
 
-Không đánh dấu event processed trước khi side effect được commit. Nếu worker ghi processed rồi crash trước khi cập nhật payment, lần retry có thể bị bỏ qua và giao dịch bị kẹt. Nếu cập nhật payment xong rồi crash trước khi ghi processed, retry có thể lặp side effect.
+Never mark an event processed before side effects commit. If a worker records `processed` and crashes before updating a payment, retries get skipped and transactions hang. If it updates a payment and crashes before marking `processed`, retries can repeat side effects.
 
-Giải pháp thường dùng là transaction database bao gồm:
+The standard solution uses a database transaction encompassing:
 
-1. Insert/claim inbox event với unique key.
-2. Kiểm tra trạng thái operation.
-3. Áp dụng domain transition.
-4. Ghi outbox event nếu cần phát message tiếp.
-5. Đánh dấu inbox event processed.
-6. Commit tất cả thay đổi nội bộ cùng nhau.
+1. Inserting/claiming the inbox event with a unique key.
+2. Checking operation state.
+3. Applying the domain transition.
+4. Writing outbox events if further messaging is needed.
+5. Marking the inbox event processed.
+6. Committing all internal mutations together.
 
-Với side effect ở provider bên ngoài, database transaction không thể bao trùm request HTTP. Dùng idempotency key phía provider, operation state machine và reconciliation để xử lý kết quả không xác định.
+For side effects against external providers, a database transaction cannot cover HTTP calls. Use provider-side idempotency keys, operation state machines, and reconciliation to handle indeterminate outcomes.
 
-### 7.2. Event ID không thay thế business idempotency
+### 7.2. Event IDs do not replace business idempotency
 
-Hai event ID khác nhau có thể mô tả cùng một operation hoặc cùng một trạng thái. Ngược lại, cùng một event có thể được gửi lại. Ngoài dedup theo event ID, domain handler cần kiểm tra operation ID, payment reference và transition hiện tại để tránh xử lý trùng về mặt nghiệp vụ.
+Two distinct event IDs can describe the same operation or state. Conversely, the same event can be redelivered. Beyond deduplicating by event ID, domain handlers must inspect operation IDs, payment references, and current transitions to prevent duplicate business effects.
 
-## 8. Ordering và event đến sai thứ tự
+## 8. Ordering and out-of-order events
 
-Queue có thể đảm bảo thứ tự trong một partition hoặc message group, nhưng không phải mọi broker và cấu hình đều bảo đảm ordering toàn cục. Provider cũng có thể gửi event mới trước event cũ.
+Queues can preserve ordering within a partition or message group, yet not all brokers and topologies guarantee global ordering. Providers can also deliver newer events ahead of older ones.
 
-Ví dụ:
+Examples:
 
-- payment.succeeded đến trước payment.processing.
-- subscription.cancelled đến trước subscription.updated cũ.
-- account.disabled đến sau một event đã được tạo trước đó nhưng gửi trễ.
+- `payment.succeeded` arrives before `payment.processing`.
+- `subscription.cancelled` arrives before an older `subscription.updated`.
+- `account.disabled` arrives after an earlier-created event that was delayed in transit.
 
-Không dùng thời điểm nhận queue làm thứ tự nghiệp vụ duy nhất. Nên:
+Never rely solely on queue arrival time for business ordering. Instead:
 
-- Dùng provider sequence/version nếu có.
-- Kiểm tra transition hợp lệ trong state machine.
-- So sánh event creation time hoặc version theo contract, có xử lý clock skew.
-- Lưu event đến muộn để audit thay vì lùi trạng thái hiện tại.
-- Với event cần trạng thái mới nhất, truy vấn provider qua API đã xác thực trước khi quyết định.
-- Không để event cũ ghi đè trạng thái mới hơn.
+- Use provider sequence/version numbers when available.
+- Validate transitions against a state machine.
+- Compare event creation times or versions per contract, accounting for clock skew.
+- Persist late-arriving events for audit rather than regressing current state.
+- For events requiring the latest truth, query the provider via an authenticated API before deciding.
+- Never allow older events to overwrite newer state.
 
-### 8.1. State machine cho event
+### 8.1. State machine for events
 
-Ví dụ payment có thể chuyển theo các trạng thái CREATED, PENDING, AUTHORIZED, CAPTURED, FAILED và REFUNDED. Event chỉ được phép tạo transition hợp lệ. Một event FAILED đến sau CAPTURED không nên tự động chuyển payment về FAILED nếu contract không cho phép. Trường hợp mâu thuẫn cần được đưa vào reconciliation hoặc manual review.
+For instance, a payment might move through `CREATED`, `PENDING`, `AUTHORIZED`, `CAPTURED`, `FAILED`, and `REFUNDED`. Events may only trigger valid transitions. A `FAILED` event arriving after `CAPTURED` should not automatically revert the payment to `FAILED` unless permitted by contract. Conflicting cases should route to reconciliation or manual review.
 
-## 9. Dead-letter queue và redrive an toàn
+## 9. Dead-letter queues and safe redrives
 
-DLQ cách ly message không thể xử lý sau số lần retry hoặc do lỗi vĩnh viễn. DLQ là nơi chứa dữ liệu bên ngoài, có thể có PII, transaction reference, signature metadata hoặc payload độc hại. Không nên cấp quyền đọc rộng hoặc cho phép sửa rồi replay tùy ý.
+A DLQ isolates messages that fail after retry exhaustion or hit permanent errors. DLQs hold external data that may contain PII, transaction references, signature metadata, or malicious payloads. Never grant broad read access or permit arbitrary editing and replay.
 
-Kiểm soát DLQ:
+DLQ controls:
 
-- Topic/queue riêng với ACL tối thiểu.
-- Encryption in transit và at rest.
-- Retention có giới hạn và chính sách xóa.
-- Redaction trong dashboard/log.
-- Quyền xem payload thô chỉ dành cho nhóm được phê duyệt.
-- Ghi audit mọi lần inspect, export, retry hoặc redrive.
-- Cảnh báo khi DLQ tăng đột biến hoặc có loại event mới.
-- Không tự động redrive toàn bộ DLQ khi dependency vừa phục hồi.
+- Dedicated topic/queue with minimal ACLs.
+- Encryption in transit and at rest.
+- Bounded retention and deletion policies.
+- Redaction in dashboards and logs.
+- Raw payload visibility restricted strictly to approved teams.
+- Auditing for every inspect, export, retry, or redrive action.
+- Alerts on sudden DLQ spikes or new failing event types.
+- Never blindly auto-redrive an entire DLQ the instant a dependency recovers.
 
-### 9.1. Redrive không phải enqueue lại payload tùy ý
+### 9.1. Redrive is not re-enqueuing arbitrary payloads
 
-Trước khi redrive:
+Before redriving:
 
-1. Xác định nguyên nhân ban đầu và khắc phục dependency/policy.
-2. Xác minh message provenance và payload hash.
-3. Giữ nguyên provider, account, event ID và verification attestation.
-4. Kiểm tra event chưa được xử lý qua đường khác.
-5. Kiểm tra operation và state machine còn cho phép transition.
-6. Xác định redrive có cần re-verify chữ ký theo policy hay không.
-7. Thực hiện với batch size/rate limit nhỏ.
-8. Ghi actor, lý do, ticket, số lượng và kết quả.
+1. Identify the root cause and fix the dependency or policy.
+2. Verify message provenance and payload hash.
+3. Preserve original provider, account, event ID, and verification attestation.
+4. Confirm the event was not already processed via another path.
+5. Confirm the operation and state machine still permit the transition.
+6. Check whether policy requires signature re-verification on redrive.
+7. Execute in small batches with rate limits.
+8. Audit actor, reason, ticket, count, and outcome.
 
-Không chỉnh payload để làm cho event vượt validation rồi redrive dưới danh nghĩa event gốc. Nếu cần sửa dữ liệu nghiệp vụ, tạo correction operation có actor, approval và audit riêng.
+Never edit payloads just to force validation to pass and redrive under the original event's name. If business data corrections are needed, issue a separate correction operation with its own actor, approval, and audit trail.
 
-### 9.2. Phân biệt retry tự động và replay thủ công
+### 9.2. Distinguishing automatic retries from manual replays
 
-Retry tự động xử lý lỗi tạm thời theo policy đã định. Replay thủ công là một thao tác vận hành có thể gây side effect tài chính hoặc thay đổi dữ liệu. Replay cần permission riêng, step-up/approval khi phù hợp và phải hiển thị event ID, tenant, action, payload hash cùng trạng thái hiện tại trước khi thực hiện.
+Automatic retries handle transient errors under predefined policies. Manual replay is an operational action capable of causing financial side effects or data mutations. Replays require dedicated permissions, step-up authentication/approvals where appropriate, and must display event ID, tenant, action, payload hash, and current state prior to execution.
 
-## 10. Queue security và quyền producer/consumer
+## 10. Queue security and producer/consumer permissions
 
-Broker là thành phần bảo mật quan trọng. Nếu một workload không đáng tin có thể publish vào topic webhook verified, mọi kiểm soát ở ingress có thể bị vô hiệu hóa.
+The broker is a critical security boundary. If an untrusted workload can publish to a verified webhook topic, all ingress controls are rendered useless.
 
-Áp dụng:
+Enforce:
 
-- Authentication workload-to-broker bằng identity phù hợp.
-- ACL theo topic và action: publish, consume, inspect, purge, redrive.
-- Producer chỉ publish vào topic được giao.
-- Consumer chỉ consume nhóm topic cần thiết.
-- DLQ và retry topic có quyền riêng.
-- Không dùng credential broker chung cho toàn bộ service.
-- TLS/mTLS và encryption at rest theo khả năng broker.
-- Rotation credential và thu hồi khi workload bị xâm nhập.
-- Giới hạn message size, retention, partition và consumer concurrency.
-- Theo dõi thay đổi ACL và quyền quản trị broker.
+- Workload-to-broker authentication using appropriate identities.
+- Per-topic and per-action ACLs: publish, consume, inspect, purge, redrive.
+- Producers may publish only to assigned topics.
+- Consumers may consume only required topics.
+- Separate permissions for DLQs and retry topics.
+- No shared broker credentials across all services.
+- TLS/mTLS and encryption at rest per broker capabilities.
+- Credential rotation and revocation upon workload compromise.
+- Limits on message size, retention, partitions, and consumer concurrency.
+- Monitoring of ACL changes and broker administrative privileges.
 
-Nếu broker hỗ trợ message-level encryption hoặc signing, cân nhắc khi message đi qua nhiều miền quản trị hoặc cần bảo vệ provenance độc lập với broker ACL. Không tự xây crypto envelope nếu chưa có thiết kế và quản lý key phù hợp.
+If the broker supports message-level encryption or signing, consider them when messages traverse multiple administrative domains or when provenance must hold independently of broker ACLs. Do not roll custom crypto envelopes without proper key management and design.
 
-### 10.1. Tách topic theo trust level
+### 10.1. Separating topics by trust level
 
-Một cách tổ chức:
+One way to organize topics:
 
-| Topic | Nội dung | Producer được phép | Consumer được phép |
+| Topic | Content | Allowed producer | Allowed consumer |
 |---|---|---|---|
-| webhook.raw | Raw request chưa xác minh | Webhook ingress | Verification workers |
-| webhook.verified | Event đã xác minh và có provenance | Verification service | Domain workers |
-| webhook.retry | Event chờ retry theo policy | Worker/retry scheduler | Consumer được chỉ định |
-| webhook.dlq | Event lỗi cần điều tra | Broker/dead-letter handler | Operator/service được phê duyệt |
+| webhook.raw | Unverified raw requests | Webhook ingress | Verification workers |
+| webhook.verified | Verified events with provenance | Verification service | Domain workers |
+| webhook.retry | Events awaiting policy-based retry | Workers / retry scheduler | Designated consumers |
+| webhook.dlq | Failed events needing investigation | Broker / dead-letter handler | Approved operators/services |
 
-Tên topic chỉ là ví dụ. Điều quan trọng là trust level được thể hiện trong schema, ACL, monitoring và quy trình vận hành, không chỉ bằng convention trong tên.
+Topic names are examples only. What matters is enforcing trust levels via schemas, ACLs, monitoring, and operational procedures—not merely naming conventions.
 
-## 11. Tenant isolation và provider mapping
+## 11. Tenant isolation and provider mappings
 
-Webhook endpoint có thể dùng chung cho nhiều merchant hoặc tenant. Một payload có thể chứa account ID, customer ID hoặc object reference từ provider. Không lấy tenant ID trong body làm căn cứ duy nhất để truy cập dữ liệu nội bộ.
+A webhook endpoint may serve multiple merchants or tenants. Payloads can include provider account IDs, customer IDs, or object references. Never rely solely on a tenant ID inside the body to access internal data.
 
-Quy trình mapping:
+Mapping workflow:
 
-1. Xác định endpoint/credential/key set đã nhận webhook.
-2. Xác minh signature theo provider account tương ứng.
-3. Đọc provider account/reference từ payload đã xác minh.
-4. Tra cứu mapping nội bộ được quản lý bởi admin workflow.
-5. Kiểm tra mapping đang active và thuộc đúng provider.
-6. Xác minh object reference nằm trong tenant được map.
-7. Gắn tenant context tin cậy vào internal envelope.
+1. Identify the endpoint, credentials, or key set that received the webhook.
+2. Verify the signature against the corresponding provider account.
+3. Extract the provider account/reference from the verified payload.
+4. Look up the internal mapping managed via admin workflows.
+5. Confirm the mapping is active and belongs to the right provider.
+6. Confirm object references reside within the mapped tenant.
+7. Attach trusted tenant context to the internal envelope.
 
-Nếu không xác định được tenant hoặc mapping mâu thuẫn, cách ly event để điều tra. Không thử lần lượt mọi tenant cho đến khi tìm thấy object khớp.
+If the tenant cannot be resolved or mappings conflict, quarantine the event for investigation. Never brute-force iterate across tenants until a matching object is found.
 
-## 12. Giới hạn tài nguyên và chống message poisoning
+## 12. Resource limits and preventing message poisoning
 
-Kẻ tấn công có thể gửi nhiều webhook không hợp lệ, payload rất lớn hoặc cấu trúc gây tốn CPU parser. Nếu ingress enqueue mọi request, queue có thể bị lấp đầy trước khi worker xác minh.
+Attackers can send floods of invalid webhooks, massive payloads, or parser-exhausting structures. If ingress blindly enqueues every request, queues can fill up before workers ever verify them.
 
-Giới hạn tại ingress:
+Ingress limits:
 
-- Request body bytes và header size.
-- Số header và độ dài signature header.
-- Request timeout và connection limits.
-- Rate limit theo provider endpoint/IP đã xác minh ở proxy.
-- Content-Type và encoding được hỗ trợ.
-- Giới hạn giải nén và parser depth.
+- Request body bytes and header sizes.
+- Header counts and signature header lengths.
+- Request timeouts and connection limits.
+- Rate limits per verified provider endpoint/IP at the proxy.
+- Supported `Content-Type` and encodings.
+- Decompression limits and parser depth bounds.
 
-Nếu xác minh chữ ký trước queue, payload sai chữ ký không nên chiếm worker queue. Nếu phải enqueue raw input, dùng raw queue có quota, retention ngắn và worker capacity riêng; không để raw traffic làm cạn queue nghiệp vụ.
+If verifying signatures prior to queuing, invalidly signed payloads never reach worker queues. If raw inputs must be enqueued, use a raw queue with dedicated quotas, short retention, and isolated worker capacity; never let raw traffic starve business queues.
 
 ### 12.1. Queue backpressure
 
-Theo dõi queue depth, oldest message age, consumer lag, retry rate và DLQ count. Đặt giới hạn concurrency để worker không mở quá nhiều connection đến database/provider. Khi queue đầy, ingress cần trả response theo contract để provider retry có kiểm soát; không trả 2xx nếu event chưa được lưu bền vững.
+Monitor queue depth, oldest message age, consumer lag, retry rates, and DLQ counts. Cap worker concurrency so workers do not open excessive database or provider connections. When queues fill, ingress must return a contract-appropriate status so providers retry controllably; never return `2xx` if the event was not durably persisted.
 
-### 12.2. Poison message
+### 12.2. Poison messages
 
-Poison message là message luôn gây lỗi khi xử lý, ví dụ schema không hợp lệ, parser crash hoặc state transition không thể thực hiện. Không để message này retry vô hạn và chiếm worker. Đặt max delivery count, quarantine và alert. Không bỏ qua validation để message qua được; cần sửa nguyên nhân hoặc tạo correction event có audit.
+A poison message consistently crashes processing—for example, invalid schemas, parser crashes, or impossible state transitions. Never let poison messages retry infinitely and tie up workers. Enforce a max delivery count, quarantine, and alert. Never disable validation to push a message through; fix the root cause or issue an audited correction event.
 
-## 13. Ví dụ trình tự xử lý với Java
+## 13. Java processing sequence example
 
-Ví dụ dưới đây minh họa ranh giới trách nhiệm, không phải SDK đầy đủ cho một provider cụ thể.
+The examples below illustrate responsibility boundaries, not a complete SDK for a specific provider.
 
-### 13.1. Ingress xác minh trước khi enqueue
+### 13.1. Ingress verifying before enqueuing
 
 ~~~java
 public ResponseEntity<Void> receive(
@@ -501,9 +501,9 @@ public ResponseEntity<Void> receive(
 }
 ~~~
 
-Endpoint và provider config cần được resolve từ route/config đã quản lý, không để header tùy ý chọn secret hoặc provider URL. Response 202 chỉ được trả sau khi broker xác nhận message đã được ghi bền vững theo durability requirement. Mã minh họa cần bổ sung exception mapping, timeout, audit và contract status cụ thể.
+Endpoints and provider configurations must resolve from managed routes/configs; never let arbitrary headers pick secrets or provider URLs. Return `202` only after the broker confirms durable persistence per durability requirements. Production code must add exception mapping, timeouts, auditing, and exact contract status codes.
 
-### 13.2. Worker kiểm tra provenance và idempotency
+### 13.2. Worker verifying provenance and idempotency
 
 ~~~java
 public void handle(VerifiedWebhookEnvelope envelope) {
@@ -530,113 +530,113 @@ public void handle(VerifiedWebhookEnvelope envelope) {
 }
 ~~~
 
-Đây là pseudocode để minh họa thứ tự. Việc claim event phải có unique constraint và xử lý race condition nguyên tử; kiểm tra exists rồi insert riêng rẽ có thể cho phép hai worker cùng chạy. Trong triển khai thật, dùng insert-if-absent/unique constraint hoặc lock phù hợp. Không acknowledge message trước khi transaction commit thành công.
+This is pseudocode illustrating step order. Event claiming must rely on unique constraints and atomic race-condition handling; checking `exists` followed by a separate insert can let two workers execute concurrently. In real implementations, use insert-if-absent/unique constraints or appropriate locks. Never acknowledge messages prior to successful transaction commit.
 
-### 13.3. Retry không gọi handler bỏ qua guard
+### 13.3. Retries never call handlers bypassing guards
 
-Retry scheduler nên phát lại envelope gốc có provenance và delivery metadata mới, hoặc yêu cầu worker xử lý lại cùng event ID. Không tạo một route nội bộ gọi trực tiếp domain handler mà bỏ qua message authentication, envelope validation, deduplication và state check.
+Retry schedulers should replay the original envelope with fresh delivery metadata, or instruct workers to reprocess the same event ID. Never create an internal route that invokes domain handlers directly while skipping message authentication, envelope validation, deduplication, and state checks.
 
-## 14. Giám sát và audit
+## 14. Monitoring and auditing
 
-Các metric cần theo dõi:
+Metrics to monitor:
 
-- Webhook received, signature valid/invalid và timestamp rejected.
-- Event accepted, verified, queued và processing latency.
-- Queue depth, oldest message age và consumer lag.
-- Retry count theo provider/event type/reason.
-- Duplicate event và payload hash mismatch.
-- DLQ count, redrive count và redrive success/failure.
-- Schema validation/business invariant failure.
-- Provider account/tenant mapping failure.
-- Broker authentication/ACL denial.
-- Idempotency conflict và operation pending quá lâu.
+- Webhooks received, valid/invalid signatures, and rejected timestamps.
+- Events accepted, verified, queued, and processing latency.
+- Queue depth, oldest message age, and consumer lag.
+- Retry counts by provider/event type/reason.
+- Duplicate events and payload hash mismatches.
+- DLQ counts, redrive counts, and redrive success/failure rates.
+- Schema validation and business invariant failures.
+- Provider account/tenant mapping failures.
+- Broker authentication and ACL denials.
+- Idempotency conflicts and long-pending operations.
 
-Audit event nên ghi provider, provider account reference, event ID, payload hash, verification result/reason, key ID, policy version, received-at, verified-at, worker identity, tenant mapping, operation ID và kết quả xử lý. Không ghi secret, token, raw signature secret hoặc payload nhạy cảm đầy đủ.
+Audit events should record provider, provider account reference, event ID, payload hash, verification result/reason, key ID, policy version, `received-at`, `verified-at`, worker identity, tenant mapping, operation ID, and processing outcome. Never record secrets, tokens, raw signature secrets, or full sensitive payloads.
 
-Log cần có correlation ID để nối ingress, broker, worker, retry và domain event. Khi redrive, giữ event ID gốc và tạo redrive operation ID riêng. Điều này giúp phân biệt một lần provider gửi lại với một lần operator chủ động phát lại.
+Logs require correlation IDs linking ingress, broker, worker, retries, and domain events. On redrive, preserve the original event ID and assign a separate redrive operation ID. This distinguishes a provider redelivery from an operator-initiated replay.
 
-## 15. Kiểm thử queue, retry và verification
+## 15. Testing queues, retries, and verification
 
-Test cần chứng minh mọi đường xử lý đều giữ được verification và không tạo side effect trùng.
+Tests must prove every execution path preserves verification and avoids duplicate side effects.
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Signature | Sai signature, thiếu header hoặc key không hợp lệ | Không có domain side effect |
-| Raw bytes | JSON được parse/serialize lại trước khi verify | Verification không chấp nhận bytes khác |
-| Timestamp | Timestamp quá cũ/tương lai ngoài ngưỡng | Bị từ chối theo policy |
-| Replay | Gửi lại event ID đã xử lý | Không lặp side effect |
-| Queue source | Principal lạ publish vào verified topic | Broker từ chối |
-| Envelope integrity | Sửa payload nhưng giữ attestation/hash cũ | Worker từ chối và quarantine |
-| Worker path | Gọi worker handler với event chưa verified | Không dispatch domain handler |
-| Retry | Retry message sau timeout | Giữ nguyên event ID/hash/provenance |
-| Timestamp on retry | Event hợp lệ nằm queue lâu | Không bị coi là webhook mới; freshness gắn với ingress time |
-| Idempotency race | Hai worker xử lý cùng event đồng thời | Chỉ một transaction áp dụng side effect |
-| Ordering | Event cũ đến sau event mới | State machine không bị lùi trạng thái |
-| DLQ/redrive | Redrive event đã xử lý hoặc payload bị sửa | Không tạo side effect; audit rõ |
-| Tenant mapping | Provider account map sang tenant khác | Không ghi vào tenant không đúng |
-| Resource limits | Body lớn, header lớn, queue flood | Bị giới hạn và có backpressure |
-| Poison message | Schema luôn lỗi | Đưa DLQ sau ngưỡng, không retry vô hạn |
-| Broker outage | Queue không ghi bền vững | Ingress không trả success giả |
-| Logging | Payload có PII/token | Log đã redact, không lộ secret |
+| Signature | Invalid signature, missing header, or invalid key | No domain side effects |
+| Raw bytes | JSON parsed/re-serialized before verification | Verification rejects altered bytes |
+| Timestamp | Timestamp too old or too far in the future | Rejected per policy |
+| Replay | Resending an already-processed event ID | No repeated side effects |
+| Queue source | Unauthorized principal publishes to verified topic | Broker rejects publish |
+| Envelope integrity | Payload modified while keeping old attestation/hash | Worker rejects and quarantines |
+| Worker path | Invoking worker handler with unverified event | Domain handler not dispatched |
+| Retry | Retrying message after timeout | Event ID, hash, and provenance preserved |
+| Timestamp on retry | Valid event sits in queue for a long time | Not treated as a new webhook; freshness anchored to ingress time |
+| Idempotency race | Two workers process the same event concurrently | Only one transaction applies side effects |
+| Ordering | Older event arrives after newer event | State machine does not regress |
+| DLQ/redrive | Redriving processed event or altered payload | No side effects; audited clearly |
+| Tenant mapping | Provider account maps to a different tenant | Does not write to wrong tenant |
+| Resource limits | Large bodies, huge headers, queue floods | Bounded with backpressure |
+| Poison messages | Schema consistently fails | Routed to DLQ after threshold; no infinite retries |
+| Broker outage | Queue cannot persist durably | Ingress never returns fake success |
+| Logging | Payload contains PII/tokens | Logs redacted; secrets never exposed |
 
-### 15.1. Test end-to-end
+### 15.1. End-to-end tests
 
-Một test end-to-end nên:
+An end-to-end test should:
 
-1. Tạo payload fixture đúng contract của provider.
-2. Ký payload bằng test key.
-3. Gửi qua public ingress.
-4. Xác minh event được enqueue với envelope đúng.
-5. Chạy worker và kiểm tra domain transition.
-6. Gửi lại cùng event và xác nhận không có side effect thứ hai.
-7. Làm worker lỗi tạm thời rồi retry.
-8. Sửa payload/hash để thử bypass và xác nhận bị từ chối.
-9. Đưa message vào DLQ và redrive theo quyền được cấp.
-10. Kiểm tra audit từ ingress đến kết quả cuối.
+1. Construct a fixture payload matching the provider contract.
+2. Sign the payload with a test key.
+3. Submit through public ingress.
+4. Verify the event is enqueued with the expected envelope.
+5. Run the worker and verify domain transitions.
+6. Resend the same event and verify no second side effect occurs.
+7. Induce a transient worker failure and verify retry behavior.
+8. Tamper with payload/hash to attempt bypass and confirm rejection.
+9. Route a message to the DLQ and perform an authorized redrive.
+10. Verify audit trails from ingress to final outcome.
 
-Test cần dùng key và dữ liệu giả; không dùng secret hoặc webhook production thật.
+Tests must use mock keys and synthetic data; never use production secrets or webhooks.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-- **Chỉ verify ở ingress rồi tin mọi message nội bộ:** producer hoặc broker khác có thể giả message verified.
-- **Chỉ verify ở một worker path:** retry, redrive hoặc consumer phụ có thể gọi handler trực tiếp.
-- **Tin field verified=true:** không ràng buộc với producer identity và payload hash.
-- **Parse rồi serialize trước khi verify:** chữ ký không còn được kiểm tra trên đúng bytes.
-- **Làm mới timestamp khi retry:** biến một event cũ thành request có vẻ mới.
-- **Retry lỗi chữ ký:** lãng phí tài nguyên và làm tăng tải mà không sửa được lỗi.
-- **Không có deduplication bền vững:** worker crash có thể tạo side effect trùng.
-- **Đánh dấu processed trước commit:** event bị mất khi worker crash giữa các bước.
-- **Exists rồi insert không nguyên tử:** hai worker có thể cùng xử lý một event.
-- **Cho phép sửa payload trong DLQ:** phá vỡ bằng chứng chữ ký và provenance.
-- **Queue ACL quá rộng:** service không đáng tin publish vào trusted topic.
-- **Tin tenant ID trong webhook:** có thể ghi dữ liệu vào tenant khác.
-- **Không kiểm soát ordering:** event cũ ghi đè trạng thái mới.
-- **Retry vô hạn:** poison message chiếm queue và worker.
-- **Trả 2xx trước khi enqueue bền vững:** provider không retry dù event đã mất.
-- **Log raw payload/signature:** lộ PII, token hoặc dữ liệu giao dịch.
+- **Verifying only at ingress and trusting all internal messages:** other producers or brokers could forge verified messages.
+- **Verifying on only one worker path:** retries, redrives, or secondary consumers might invoke handlers directly.
+- **Trusting `verified=true` blindly:** lacks binding to producer identity and payload hash.
+- **Parsing then re-serializing before verification:** signature no longer checks the exact bytes.
+- **Refreshing timestamps on retry:** makes stale events look like fresh requests.
+- **Retrying signature failures:** wastes resources and increases load without fixing invalid requests.
+- **Lacking durable deduplication:** worker crashes create duplicate side effects.
+- **Marking processed before commit:** events are lost if workers crash mid-flight.
+- **Non-atomic exists-then-insert:** two workers process the same event simultaneously.
+- **Allowing payload edits in DLQs:** breaks signature proof and provenance.
+- **Overly permissive queue ACLs:** untrusted services publish to trusted topics.
+- **Trusting tenant IDs in webhooks:** writes data into another tenant's scope.
+- **Ignoring ordering:** older events overwrite newer states.
+- **Infinite retries:** poison messages choke queues and workers.
+- **Returning 2xx before durable enqueue:** provider stops retrying even though the event was lost.
+- **Logging raw payloads/signatures:** leaks PII, tokens, or transaction data.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-release checklist
 
-- [ ] Chọn rõ verification tại ingress hay worker; mọi đường đến side effect đều phải qua verification.
-- [ ] Raw/unverified và verified event được tách topic/schema/ACL.
-- [ ] Signature được xác minh trên đúng raw bytes theo contract provider.
-- [ ] Timestamp freshness và replay protection được kiểm tra ở thời điểm nhận ban đầu.
-- [ ] Key rotation có overlap window, key ID allowlist và quy trình revoke.
-- [ ] Trusted envelope gắn provider/account/event ID, payload hash, received-at, verified-at và policy version.
-- [ ] Worker xác thực producer, broker principal và message provenance.
-- [ ] Field verified không được tin nếu thiếu bằng chứng nguồn và tính toàn vẹn.
-- [ ] Worker validate schema, event type, tenant mapping, object reference và state transition.
-- [ ] Retry giữ nguyên payload, event ID, hash và verification provenance.
-- [ ] Retry chỉ áp dụng cho lỗi tạm thời, có backoff, jitter, budget và deadline.
-- [ ] Idempotency/deduplication dùng unique constraint hoặc cơ chế nguyên tử.
-- [ ] Side effect, inbox state và outbox event được commit nhất quán.
-- [ ] Ordering/version và event đến muộn được xử lý bằng state machine.
-- [ ] DLQ có ACL, encryption, retention, audit và redrive có phê duyệt.
-- [ ] Broker producer/consumer/admin permissions theo least privilege.
-- [ ] Tenant được resolve từ provider mapping tin cậy, không chỉ từ payload.
-- [ ] Có giới hạn request size, header, parser, queue depth và worker concurrency.
-- [ ] Ingress chỉ trả success sau khi event được lưu bền vững theo contract.
-- [ ] Có metric cho signature failure, retry, duplicate, DLQ, lag và mapping failure.
-- [ ] Có test signature, replay, tampering, race, retry, ordering, DLQ và broker ACL.
+- [ ] Verification placement (ingress or worker) clearly chosen; every path to side effects passes verification.
+- [ ] Raw/unverified and verified events isolated by topic, schema, and ACL.
+- [ ] Signatures verified over exact raw bytes per provider contract.
+- [ ] Timestamp freshness and replay protection enforced at initial receipt time.
+- [ ] Key rotation supports overlap windows, key ID allowlists, and revocation procedures.
+- [ ] Trusted envelopes carry provider/account/event ID, payload hash, `received-at`, `verified-at`, and policy version.
+- [ ] Workers authenticate producers, broker principals, and message provenance.
+- [ ] A `verified` flag is never trusted without origin and integrity proof.
+- [ ] Workers validate schema, event type, tenant mapping, object references, and state transitions.
+- [ ] Retries preserve payloads, event IDs, hashes, and verification provenance.
+- [ ] Retries apply only to transient failures with backoff, jitter, budgets, and deadlines.
+- [ ] Idempotency/deduplication uses unique constraints or atomic operations.
+- [ ] Side effects, inbox state, and outbox events commit consistently.
+- [ ] Ordering/versioning and late arrivals are enforced via state machines.
+- [ ] DLQs enforce ACLs, encryption, retention, auditing, and approved redrives.
+- [ ] Broker producer/consumer/admin permissions follow least privilege.
+- [ ] Tenants resolve from trusted provider mappings, not solely payload fields.
+- [ ] Request size, headers, parsers, queue depth, and worker concurrency are bounded.
+- [ ] Ingress returns success only after durable persistence per contract.
+- [ ] Metrics track signature failures, retries, duplicates, DLQs, lag, and mapping failures.
+- [ ] Tests cover signatures, replays, tampering, races, retries, ordering, DLQs, and broker ACLs.
 
-Queue và retry giúp webhook chịu lỗi tốt hơn, nhưng không làm giảm yêu cầu xác minh. Khi hệ thống bảo toàn provenance từ raw request đến trusted event, kiểm tra message ở worker, giữ idempotency qua mọi lần delivery và quản lý DLQ/redrive như thao tác nhạy cảm, đường xử lý bất đồng bộ sẽ không trở thành lối tắt vượt qua verification.
+Queues and retries improve webhook resilience, yet never relax verification requirements. When a system preserves provenance from raw requests to trusted events, validates messages inside workers, maintains idempotency across all deliveries, and governs DLQs/redrives as sensitive operations, asynchronous processing will never become a bypass around verification.

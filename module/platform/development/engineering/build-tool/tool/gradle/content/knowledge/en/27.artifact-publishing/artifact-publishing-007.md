@@ -1,31 +1,31 @@
-# Ký artifact bằng Gradle Signing plugin và quản lý khóa bên ngoài source
+# Signing Artifacts with the Gradle Signing Plugin and Managing Keys Outside Source
 
-## 1. Mục tiêu và vấn đề thực tế
+## 1. Goal and real-world problem
 
-Một nhóm Java có thể tạo **JAR**, **sources JAR**, **Javadoc JAR** và **Maven publication** bằng Gradle. Nhưng khi một artifact được tải từ repository, người dùng còn cần biết: **nội dung đó có bị sửa đổi sau khi được bên phát hành ký không, và khóa ký thuộc về ai?** Đó là lý do quy trình xuất bản thường có **chữ ký số**.
+A Java team can produce a **JAR**, **sources JAR**, **Javadoc JAR**, and **Maven publication** with Gradle. However, when an artifact is downloaded from a repository, users also need to know: **were these contents modified after being signed by the publisher, and who owns the signing key?** That is why publishing workflows commonly include **digital signatures**.
 
-Gradle cung cấp **Signing plugin** để ký artifact và metadata bằng **OpenPGP**. Chữ ký thường được phát hành ở dạng tệp **.asc** nằm cạnh JAR/POM/module metadata. Một bên nhận có thể dùng **public key đáng tin cậy** để kiểm chứng nội dung chưa bị thay đổi kể từ khi người nắm private key ký.
+Gradle provides the **Signing plugin** to sign artifacts and metadata with **OpenPGP**. Signatures are typically published as **`.asc`** files alongside the JAR/POM/module metadata. A recipient can use a **trusted public key** to verify that the contents have not changed since the holder of the private key signed them.
 
-Tuy nhiên, việc có chữ ký **không tự làm artifact an toàn**. Nếu private key bị lộ, CI bị xâm nhập, khóa công khai không được xác thực từ kênh đáng tin hoặc mã đã chứa lỗ hổng, chữ ký vẫn có thể hợp lệ về mặt mật mã. Signing là một lớp của **software supply-chain security**, không thay thế kiểm thử, dependency verification, SBOM, provenance, code review và quyền phát hành.
+However, having a signature **does not automatically make an artifact safe**. If the private key is leaked, CI is compromised, the public key is not verified through a trusted channel, or the code already contains vulnerabilities, the signature can still be cryptographically valid. Signing is one layer of **software supply-chain security**; it does not replace testing, dependency verification, SBOMs, provenance, code review, and release authorization.
 
-Bài thuộc nhóm **Xuất bản artifact** của **Build Tool Gradle**, trực tiếp giải quyết **“Ký artifact bằng Signing plugin và quản lý khóa bên ngoài source”**.
+This lesson belongs to the **Artifact Publishing** group of **Build Tool Gradle**, directly addressing **"Signing artifacts with the Signing plugin and managing keys outside source"**.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích chữ ký số OpenPGP, private/public key, fingerprint, passphrase và detached signature.
-2. Biết Signing plugin cung cấp task nào và cách liên kết với **maven-publish**.
-3. Ký **MavenPublication**, task output hoặc configuration artifacts bằng cú pháp Gradle Groovy DSL.
-4. Dùng **useInMemoryPgpKeys(...)** để nhận private key từ biến môi trường/CI secret store, không viết private key trong repository.
-5. Biết lựa chọn **useGpgCmd()** khi muốn GnuPG và gpg-agent giữ khóa ngoài Gradle build script.
-6. Thiết kế signing bắt buộc với release và không bắt buộc cho snapshot/local development theo chính sách.
-7. Chạy ví dụ **Java 17 + Gradle** tạo JAR, sources/Javadoc JAR, POM, Gradle Module Metadata và signatures.
-8. Dùng **gpg --verify** kiểm chứng detached signature bằng public key được xác thực.
-9. Phân biệt **sign**, **publish**, **publishToMavenLocal**, **assemble** và **build**, và tránh ký trước rồi thay đổi bytes.
-10. Cấu hình CI release an toàn, không cấp khóa cho pull request không tin cậy, không in secrets và kiểm tra đầy đủ kết quả.
-11. Chẩn đoán các lỗi missing credentials, wrong passphrase, missing signature, fingerprint mismatch, revoked/expired key và publication task wiring.
-12. Đặt quy trình rotation, revocation, backup, least privilege, secret retention và audit.
+1. Explain OpenPGP digital signatures, private/public keys, fingerprints, passphrases, and detached signatures.
+2. Know which tasks the Signing plugin provides and how it integrates with **`maven-publish`**.
+3. Sign a **`MavenPublication`**, task output, or configuration artifacts using Gradle Groovy DSL syntax.
+4. Use **`useInMemoryPgpKeys(...)`** to receive a private key from environment variables/CI secret stores without writing private keys into the repository.
+5. Know the **`useGpgCmd()`** option when keeping keys in GnuPG and `gpg-agent` outside the Gradle build script.
+6. Design mandatory signing for releases and optional signing for snapshots/local development per policy.
+7. Run a **Java 17 + Gradle** example producing a JAR, sources/Javadoc JARs, POM, Gradle Module Metadata, and signatures.
+8. Use **`gpg --verify`** to verify detached signatures with an authenticated public key.
+9. Distinguish **`sign`**, **`publish`**, **`publishToMavenLocal`**, **`assemble`**, and **`build`**, and avoid signing first and modifying bytes afterward.
+10. Configure secure release CI without exposing keys to untrusted pull requests, without printing secrets, and while thoroughly verifying outputs.
+11. Diagnose missing credentials, wrong passphrases, missing signatures, fingerprint mismatches, revoked/expired keys, and publication task wiring errors.
+12. Establish key rotation, revocation, backup, least privilege, secret retention, and audit procedures.
 
-## 2. Mô hình tư duy: build, ký, xuất bản, xác minh
+## 2. Mental model: build, sign, publish, verify
 
 ~~~text
 Source code + dependency graph
@@ -63,34 +63,34 @@ Source code + dependency graph
                +-- Artifact coordinate/version?
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **Build artifact:** tạo JAR/POM/module metadata.
-- **Sign artifact:** dùng private key tạo chữ ký xác thực bytes của từng tệp.
-- **Publish artifact:** upload artifact, metadata và signatures tới repository.
-- **Verify artifact:** kiểm tra chữ ký dựa trên public key và danh tính/fingerprint mong đợi.
-- **Trust artifact:** quyết định sử dụng artifact dựa trên cả chữ ký, nguồn phân phối, review, SBOM, kiểm thử và chính sách.
+- **Build artifact:** creates JAR/POM/module metadata.
+- **Sign artifact:** uses a private key to generate signatures authenticating each file's bytes.
+- **Publish artifact:** uploads artifacts, metadata, and signatures to a repository.
+- **Verify artifact:** checks the signature against a public key and expected identity/fingerprint.
+- **Trust artifact:** decides to use the artifact based on signature, distribution source, review, SBOM, tests, and policy combined.
 
-Một **.asc** không phải bản mã hóa của JAR: JAR vẫn có thể được đọc công khai. Detached signature giúp **kiểm chứng tính toàn vẹn và mối liên hệ với khóa ký**, không nhằm giữ bí mật nội dung.
+A **`.asc`** file is not an encrypted JAR: the JAR remains publicly readable. A detached signature serves to **verify integrity and association with a signing key**, not to keep contents confidential.
 
-## 3. OpenPGP, khóa và chữ ký rời
+## 3. OpenPGP, keys, and detached signatures
 
-### 3.1. Public key và private key
+### 3.1. Public key and private key
 
-Một cặp OpenPGP key gồm:
+An OpenPGP key pair consists of:
 
-- **Private/secret key**: dùng để tạo chữ ký; phải được bảo vệ, không commit, không in ra log.
-- **Public key**: cho consumer kiểm chứng chữ ký; có thể được phân phối rộng, nhưng phải xác thực danh tính/fingerprint.
-- **Fingerprint**: định danh khóa mạnh hơn short key ID; dùng để đối chiếu trên kênh đáng tin.
-- **Passphrase**: bảo vệ private key khi lưu trữ; không phải public key, và không thay thế phân quyền trên key material.
-- **Key ID**: một phần của fingerprint; hữu ích để tìm khóa nhưng short ID có thể bị trùng, không nên coi là bằng chứng tin cậy duy nhất.
-- **Signing subkey**: subkey chuyên dùng để ký, có thể rotate/revoke mà không cần cung cấp master private key cho CI.
+- **Private/secret key**: used to create signatures; must be protected, never committed, and never printed to logs.
+- **Public key**: allows consumers to verify signatures; can be distributed widely, though identity/fingerprint must be authenticated.
+- **Fingerprint**: stronger key identifier than a short key ID; used for verification over trusted channels.
+- **Passphrase**: protects the private key at rest; not the public key, and not a substitute for access controls on key material.
+- **Key ID**: part of a fingerprint; helpful for searching keys, though short IDs can collide and must not be treated as sole proof of trust.
+- **Signing subkey**: a subkey dedicated to signing, which can be rotated/revoked without handing the master private key to CI.
 
-Private key có thể bị lộ qua source repository, build log, command history, CI environment dump, untrusted PR build, artifact upload hoặc máy runner còn giữ secrets sau job. Do đó việc **không commit key** mới chỉ là yêu cầu tối thiểu.
+A private key can leak via source repositories, build logs, command history, CI environment dumps, untrusted PR builds, artifact uploads, or runners retaining secrets after a job. Therefore **not committing the key** is only the bare minimum requirement.
 
 ### 3.2. Detached ASCII-armored signature
 
-Một Maven repository có thể chứa:
+A Maven repository may contain:
 
 ~~~text
 signed-artifact-lab-1.0.0.jar
@@ -105,28 +105,28 @@ signed-artifact-lab-1.0.0.module
 signed-artifact-lab-1.0.0.module.asc
 ~~~
 
-Danh sách trên là **các tệp có thể xuất hiện** khi cấu hình publication gồm JAR, sources, Javadoc và Gradle metadata; không phải mọi Maven repository đều lưu/hiển thị mọi tệp giống nhau. Những ký hiệu **.asc** là detached signatures: **mỗi tệp artifact/metadata có một signature tương ứng**.
+The list above shows **files that can appear** when a publication includes JAR, sources, Javadoc, and Gradle metadata; not every Maven repository stores or displays identical files. The **`.asc`** entries are detached signatures: **each artifact/metadata file has its own matching signature**.
 
-**Một chữ ký của JAR không tự ký POM hoặc Gradle Module Metadata.** Những file này cũng là một phần của hợp đồng dependency distribution và có thể bị thay đổi độc lập; signing publication giải quyết phạm vi rộng hơn ký riêng một JAR.
+**A signature on the JAR does not sign the POM or Gradle Module Metadata.** Those files are also part of the dependency distribution contract and can be altered independently; signing the publication covers a broader scope than signing only a single JAR.
 
-### 3.3. Xác minh là hai câu hỏi khác nhau
+### 3.3. Verification answers two different questions
 
-Lệnh **gpg --verify** có thể trả chữ ký hợp lệ về mặt mật mã. Nhưng vẫn cần hỏi **public key đó có đúng người phát hành mà tổ chức tin cậy không?**
+**`gpg --verify`** may report a cryptographically valid signature. Yet you must still ask: **does that public key actually belong to the publisher your organization trusts?**
 
-Một khóa lạ có thể ký một JAR giả và tự công bố public key tương ứng. Nếu người kiểm tra chỉ thấy dòng “Good signature” rồi kết luận đúng nhà phát hành, họ đã bỏ qua việc xác thực nguồn khóa. Hãy đối chiếu **full fingerprint** từ kênh tin cậy độc lập, kiểm tra trạng thái khóa và gắn với quy trình release đã được phê duyệt.
+An unknown key can sign a forged JAR and publish its own matching public key. If a verifier sees "Good signature" and immediately trusts the publisher, they have skipped verifying the key's origin. Compare the **full fingerprint** from an independent trusted channel, check key status, and tie it to an approved release process.
 
-### 3.4. Chữ ký khác checksum, encryption và provenance
+### 3.4. Signatures differ from checksums, encryption, and provenance
 
-| Cơ chế | Giải quyết | Không tự giải quyết |
+| Mechanism | Solves | Does not automatically solve |
 | --- | --- | --- |
-| **SHA-256 checksum** | Phát hiện bytes khác khi so với digest đáng tin | Không xác thực người phát hành nếu digest cũng bị thay |
-| **OpenPGP signature** | Kiểm chứng bytes và khóa đã ký | Không chứng minh code an toàn hoặc builder chưa bị xâm nhập |
-| **Encryption** | Bảo mật nội dung khỏi người không có quyền giải mã | Không tự xác thực chất lượng artifact |
-| **SBOM** | Liệt kê software components/dependencies | Không tự xác minh artifact do ai ký |
-| **Provenance/attestation** | Bằng chứng quy trình build/nguồn đầu vào theo hệ thống tin cậy | Không thay việc kiểm thử logic |
-| **Repository TLS/authentication** | Bảo vệ kênh truyền và quyền upload | Không phải chữ ký detached độc lập của bytes |
+| **SHA-256 checksum** | Detects byte changes against a trusted digest | Does not authenticate the publisher if the digest was also replaced |
+| **OpenPGP signature** | Verifies bytes and the signing key | Does not prove code is safe or the builder wasn't compromised |
+| **Encryption** | Keeps contents confidential from unauthorized readers | Does not authenticate artifact quality |
+| **SBOM** | Lists software components/dependencies | Does not verify who signed the artifact |
+| **Provenance/attestation** | Evidence of build process/inputs under a trusted system | Does not replace logic testing |
+| **Repository TLS/authentication** | Protects transport channel and upload permissions | Not an independent detached signature over the bytes |
 
-## 4. Gradle Signing plugin cung cấp gì?
+## 4. What does the Gradle Signing plugin provide?
 
 Core plugin:
 
@@ -136,17 +136,17 @@ plugins {
 }
 ~~~
 
-Signing plugin do Gradle cung cấp, không cần tải một plugin version bên ngoài từ Plugin Portal như nhiều community plugins. Nó cung cấp:
+The Signing plugin is built into Gradle, requiring no external plugin version from the Plugin Portal like many community plugins. It provides:
 
-- **signing extension** để cấu hình signatory, chính sách **required** và targets.
-- Task loại **Sign** khi bạn gọi **sign(...)** trên publication, configuration hoặc output task.
-- Đầu ra OpenPGP signatures cho những tệp được chọn.
-- Tích hợp với **maven-publish** hoặc **ivy-publish** để publication tasks đưa signatures lên repository.
-- Các cơ chế **in-memory PGP**, legacy keyring và **GnuPG command/gpg-agent**.
+- The **`signing` extension** to configure signatories, the **`required`** policy, and targets.
+- Tasks of type **`Sign`** when calling **`sign(...)`** on a publication, configuration, or output task.
+- OpenPGP signature outputs for the selected files.
+- Integration with **`maven-publish`** or **`ivy-publish`** so publication tasks upload signatures to repositories.
+- Support for **in-memory PGP**, legacy keyrings, and **GnuPG command/`gpg-agent`**.
 
-Signing plugin **không tự tạo Maven publication**. Nếu bạn chỉ viết **id 'signing'** mà không khai báo sẽ ký cái gì, không thể kết luận mọi JAR trong build được ký.
+The Signing plugin **does not create a Maven publication on its own**. If you write only **`id 'signing'`** without declaring what to sign, you cannot assume every JAR in the build is signed.
 
-### 4.1. Tạo chữ ký cho Maven publication
+### 4.1. Generating signatures for a Maven publication
 
 ~~~groovy
 plugins {
@@ -168,33 +168,33 @@ signing {
 }
 ~~~
 
-**Đây là snippet minh họa cấu trúc**, chưa có signing credentials/repository và không phải toàn bộ lab runnable. Điểm chính: **signing.sign(publication)** tạo task tương ứng, thường là **signMavenJavaPublication**.
+**This is a structural illustrative snippet**, lacking signing credentials/repository and not the full runnable lab. Key point: **`signing.sign(publication)`** creates the corresponding task, typically **`signMavenJavaPublication`**.
 
-Khi publication gồm JAR, POM, Gradle Module Metadata và các archives bổ sung, Gradle signing sẽ tính chữ ký cho publication artifacts/metadata phù hợp. Publishing task có thể phụ thuộc task sign theo wiring của plugin, do đó lệnh publish sẽ có các signatures cần thiết.
+When a publication contains JAR, POM, Gradle Module Metadata, and supplementary archives, Gradle signing computes signatures for the publication's artifacts and metadata as appropriate. The publishing task depends on the sign task via plugin wiring, so running `publish` includes the required signatures.
 
-### 4.2. Không nhầm các tác vụ
+### 4.2. Do not confuse the tasks
 
-| Task | Trách nhiệm |
+| Task | Responsibility |
 | --- | --- |
-| **jar** | Đóng gói Java main classes/resources |
-| **sourcesJar** | Đóng gói Java sources khi bật |
-| **javadocJar** | Đóng gói Javadoc khi bật |
-| **generatePomFileForMavenJavaPublication** | Tạo POM metadata cho publication |
-| **generateMetadataFileForMavenJavaPublication** | Tạo Gradle Module Metadata cho publication |
-| **signMavenJavaPublication** | Sinh chữ ký cho publication đã định nghĩa |
-| **publishMavenJavaPublicationTo...Repository** | Upload publication và chữ ký tới repository |
-| **publish** | Lifecycle task xuất bản publications tới các repositories được cấu hình |
-| **publishToMavenLocal** | Publish vào Maven local repository |
-| **assemble** | Tạo local artifacts, không phải một lệnh publish |
-| **build** | Đóng gói và kiểm tra theo lifecycle, không mặc định publish |
+| **`jar`** | Packages Java main classes/resources |
+| **`sourcesJar`** | Packages Java sources when enabled |
+| **`javadocJar`** | Packages Javadoc when enabled |
+| **`generatePomFileForMavenJavaPublication`** | Generates POM metadata for the publication |
+| **`generateMetadataFileForMavenJavaPublication`** | Generates Gradle Module Metadata for the publication |
+| **`signMavenJavaPublication`** | Generates signatures for the defined publication |
+| **`publishMavenJavaPublicationTo...Repository`** | Uploads the publication and signatures to the repository |
+| **`publish`** | Lifecycle task publishing publications to configured repositories |
+| **`publishToMavenLocal`** | Publishes to the Maven local repository |
+| **`assemble`** | Builds local artifacts, not a publish command |
+| **`build`** | Packages and runs lifecycle checks, does not publish by default |
 
-Khi bạn chạy **./gradlew build**, không tự suy chữ ký hoặc public release đã được xuất bản. Khi bạn chạy **./gradlew publish**, phải xác nhận repository, credentials, publication/signing policy và đường dẫn artifact thật.
+When running **`./gradlew build`**, do not assume signatures or a public release were published. When running **`./gradlew publish`**, verify the repository, credentials, publication/signing policy, and actual artifact paths.
 
-## 5. Ký publication khác ký riêng một task output
+## 5. Signing a publication vs. signing a single task output
 
-Signing plugin hỗ trợ nhiều target.
+The Signing plugin supports multiple targets.
 
-### 5.1. Publication: trường hợp nên dùng cho Maven
+### 5.1. Publication: recommended approach for Maven
 
 ~~~groovy
 signing {
@@ -202,11 +202,11 @@ signing {
 }
 ~~~
 
-Đây là cách bao phủ các artifacts và metadata của publication. Tên **mavenJava** phải trùng tên đã khai báo trong **publishing.publications**.
+This covers the publication's artifacts and metadata. The name **`mavenJava`** must match the name declared inside **`publishing.publications`**.
 
-### 5.2. Configuration artifact
+### 5.2. Configuration artifacts
 
-Khi muốn ký artifacts mà một consumable configuration công bố:
+When wanting to sign artifacts published by a consumable configuration:
 
 ~~~groovy
 signing {
@@ -214,11 +214,11 @@ signing {
 }
 ~~~
 
-Gradle tạo Sign task tên dạng **signRuntimeElements**. Đoạn này chỉ minh họa và yêu cầu Java plugin đã tạo **runtimeElements**. Ký một configuration **không tự** bảo đảm mọi Maven publication đều mang chữ ký của POM và các metadata khác.
+Gradle creates a `Sign` task named like **`signRuntimeElements`**. This snippet is illustrative only and requires the Java plugin to have created **`runtimeElements`**. Signing a configuration **does not automatically** ensure every Maven publication includes signatures for the POM and other metadata.
 
 ### 5.3. Task output
 
-Nếu có task **distZip** tạo một ZIP độc lập:
+If a **`distZip`** task produces an independent ZIP:
 
 ~~~groovy
 signing {
@@ -226,60 +226,60 @@ signing {
 }
 ~~~
 
-Đoạn này giả định project đã áp dụng plugin cung cấp **distZip** và đang dùng một bản Gradle hỗ trợ sign task outputs; không được dán nguyên vào Java library lab nếu project chưa có distZip.
+This snippet assumes the project applied a plugin providing **`distZip`** and uses a Gradle version supporting signing task outputs; do not paste it verbatim into the Java library lab if the project has no `distZip`.
 
-**Ký task output** thích hợp khi chỉ muốn ký một ZIP/JAR riêng. **Ký Maven publication** thích hợp khi cần phát hành cả JAR và metadata có chữ ký. Đừng cấu hình cả hai lên cùng artifact một cách vô ý rồi sinh nhiều Sign tasks/outputs gây khó quản lý.
+**Signing a task output** suits signing a standalone ZIP/JAR. **Signing a Maven publication** suits releasing both the JAR and signed metadata. Do not accidentally configure both on the same artifact and create duplicate `Sign` tasks/outputs that are hard to manage.
 
-## 6. Quản lý khóa: nguyên tắc không đưa private key vào source
+## 6. Key management: the rule against putting private keys in source
 
-**Quy tắc bất biến:** Không commit private key, password, token xuất bản, keyring secret hoặc tệp chứa bản export secret key vào Git, kể cả repository private.
+**Invariable rule:** Never commit private keys, passwords, publishing tokens, secret keyrings, or exported secret key files into Git—not even in private repositories.
 
-Những nơi nên tránh:
+Places to avoid:
 
 ~~~text
-project/gradle.properties                 # khi bị commit
-project/secring.gpg                       # private keyring trong repo
-project/signing-private.asc               # ASCII-armored secret key trong repo
+project/gradle.properties                 # when committed
+project/secring.gpg                       # private keyring in repo
+project/signing-private.asc               # ASCII-armored secret key in repo
 project/build.gradle                      # hardcoded private key/password
-project/.github/workflows/release.yml     # secrets viết literal
-src/main/resources/private-key.asc        # dễ vô tình đóng gói vào JAR
+project/.github/workflows/release.yml     # literal secrets written inline
+src/main/resources/private-key.asc        # easily packaged into the JAR accidentally
 ~~~
 
-**Public key** có thể được phát hành qua kênh xác thực để consumer verify. Tuy nhiên cũng cần ghi full fingerprint và kiểm soát việc thay/rotate public key để tránh thay thế khóa giả.
+**Public keys** may be published through authenticated channels so consumers can verify signatures. Even then, record the full fingerprint and control public key rotation to prevent counterfeit key substitution.
 
-### 6.1. Chọn nguồn bí mật
+### 6.1. Choosing a secret source
 
-| Cơ chế | Thích hợp | Cần chú ý |
+| Mechanism | Suitable for | Watch out for |
 | --- | --- | --- |
-| **CI secret store → environment variables** | CI release job | Chỉ inject cho trusted releases, hạn chế quyền xem/in logs |
-| **Vault / secret manager** | Tổ chức có quản trị secrets | Truy cập theo workload identity, audit và rotation |
-| **GnuPG secret keyring + gpg-agent** | Máy developer/release host | Khóa lưu ngoài repo, passphrase qua agent, kiểm soát filesystem |
-| **GRADLE_USER_HOME/gradle.properties** | Local development không có secret manager | Quyền file, không đưa vào VCS, cân nhắc key plaintext/passphrase |
-| **Managed signing service/HSM** | Yêu cầu bảo mật cao | Có thể cần integration/plugin phù hợp, đừng giả Gradle OpenPGP hỗ trợ mọi KMS trực tiếp |
+| **CI secret store -> environment variables** | CI release jobs | Inject only for trusted releases; restrict log viewing/printing |
+| **Vault / secret manager** | Organizations with secret governance | Access via workload identity, auditing, and rotation |
+| **GnuPG secret keyring + `gpg-agent`** | Developer/release host | Keys stored outside repo, passphrase via agent, filesystem controls |
+| **`GRADLE_USER_HOME/gradle.properties`** | Local dev without a secret manager | File permissions, keep out of VCS, consider plaintext key/passphrase risk |
+| **Managed signing service/HSM** | High security requirements | May require dedicated integration/plugin; do not assume Gradle OpenPGP supports every KMS directly |
 
-**Environment variable không phải một két sắt tuyệt đối.** Process con, debug tools, environment dumps, shell tracing hoặc code Gradle/plugin độc hại có thể đọc biến đó. Cần tránh chạy build untrusted code cùng secrets và hạn chế thời gian sống của key material.
+**An environment variable is not an impenetrable vault.** Child processes, debug tools, environment dumps, shell tracing, or malicious Gradle/plugin code can read it. Avoid running untrusted build code alongside secrets and minimize the lifetime of key material.
 
-### 6.2. Không đặt secret trong command-line arguments
+### 6.2. Never put secrets in command-line arguments
 
-Tránh:
+Avoid:
 
 ~~~bash
 ./gradlew publish -PsigningPassword=actual-secret
 ~~~
 
-Đây là **mẫu cố ý không nên dùng** vì giá trị có thể bị lưu trong shell history, process arguments, logs hoặc telemetry. Dùng CI secret manager hoặc bảo vệ local user Gradle home nếu phù hợp.
+This is an **intentional anti-pattern** because values can persist in shell history, process arguments, logs, or telemetry. Use a CI secret manager or protect local user Gradle home where appropriate.
 
-Không in:
+Never print:
 
 ~~~groovy
 println providers.gradleProperty('signingKey').get()
 ~~~
 
-Đây cũng là **antipattern cố ý**, có thể lộ private key nguyên văn vào build log. Không dùng **--debug** trên release jobs nếu logging hoặc plugin có khả năng hiển thị secrets.
+This is also an **intentional anti-pattern**, leaking the private key verbatim into build logs. Never run **`--debug`** on release jobs if logging or plugins might expose secrets.
 
-## 7. Ký với private key ASCII-armored trong biến môi trường
+## 7. Signing with an ASCII-armored private key in environment variables
 
-Gradle Signing plugin có API:
+The Gradle Signing plugin provides the API:
 
 ~~~groovy
 signing {
@@ -291,11 +291,11 @@ signing {
 }
 ~~~
 
-Đây là cú pháp cơ bản theo tài liệu Gradle. Trong lab, ta sẽ dùng **providers.gradleProperty(...)** để đọc project properties và chỉ gọi useInMemoryPgpKeys khi key được cấp.
+This is the basic syntax per Gradle documentation. In the lab, we will use **`providers.gradleProperty(...)`** to read project properties and invoke `useInMemoryPgpKeys` only when a key is supplied.
 
-### 7.1. ORG_GRADLE_PROJECT_ là gì?
+### 7.1. What is `ORG_GRADLE_PROJECT_`?
 
-Gradle hỗ trợ tự chuyển môi trường:
+Gradle automatically maps environment variables:
 
 ~~~text
 ORG_GRADLE_PROJECT_signingKey       -> project property signingKey
@@ -303,9 +303,9 @@ ORG_GRADLE_PROJECT_signingPassword  -> project property signingPassword
 ORG_GRADLE_PROJECT_signingKeyId     -> project property signingKeyId
 ~~~
 
-Dùng **providers.gradleProperty('signingKey')** sẽ đọc project property theo Gradle Provider API, bao gồm nguồn từ environment variables có prefix trên.
+Using **`providers.gradleProperty('signingKey')`** reads the project property via Gradle's Provider API, including sources from environment variables with the prefix above.
 
-CI secret phải chứa **ASCII-armored OpenPGP secret key đầy đủ, nhiều dòng**:
+The CI secret must contain the **complete, multiline ASCII-armored OpenPGP secret key**:
 
 ~~~text
 -----BEGIN PGP PRIVATE KEY BLOCK-----
@@ -313,11 +313,11 @@ CI secret phải chứa **ASCII-armored OpenPGP secret key đầy đủ, nhiều
 -----END PGP PRIVATE KEY BLOCK-----
 ~~~
 
-Khối trên **chỉ minh họa dạng định dạng**, không phải secret key hợp lệ, không được dùng để ký. Trong repository không bao giờ lưu một khối private key thật, kể cả file README, Git history hoặc example configuration.
+The block above **only illustrates the format**; it is not a valid secret key and cannot be used for signing. Never store a real private key block anywhere in the repository—including README files, Git history, or example configurations.
 
-CI secret store cần bảo toàn newline nguyên vẹn. Không tự biến chuỗi nhiều dòng thành một dòng nếu build script không decode đúng. **useInMemoryPgpKeys** theo tài liệu nhận chuỗi ASCII-armored, không tự yêu cầu base64; nếu tổ chức chọn lưu base64 thì phải có bước decode an toàn và kiểm soát logging riêng.
+The CI secret store must preserve newlines intact. Do not collapse a multiline string into a single line unless the build script decodes it properly. Per documentation, **`useInMemoryPgpKeys`** expects an ASCII-armored string and does not require base64 by default; if an organization chooses base64 storage, it must perform safe decoding and control logging separately.
 
-### 7.2. Dùng Provider API
+### 7.2. Using the Provider API
 
 ~~~groovy
 def signingKeyProvider =
@@ -338,11 +338,11 @@ signing {
 }
 ~~~
 
-Đây là **snippet có thể đặt trong build.gradle đã áp dụng signing và maven-publish**. **providers.gradleProperty** giúp biểu diễn nguồn của giá trị theo API, nhưng **useInMemoryPgpKeys** vẫn cần chuỗi key thực khi cấu hình signatory. Không coi việc dùng Provider là private key không bao giờ được nạp vào bộ nhớ Gradle.
+This is a **snippet you can place in a `build.gradle` that already applies `signing` and `maven-publish`**. **`providers.gradleProperty`** models the source of the value cleanly, yet **`useInMemoryPgpKeys`** still needs the real key string when configuring the signatory. Do not mistake using `Provider` for the private key never being loaded into Gradle's memory.
 
-### 7.3. Dùng signing subkey
+### 7.3. Using a signing subkey
 
-Khi key material là một OpenPGP subkey export, Gradle docs hướng dẫn overload ba tham số:
+When the key material is an exported OpenPGP subkey, Gradle docs describe the three-argument overload:
 
 ~~~groovy
 signing {
@@ -358,28 +358,28 @@ signing {
 }
 ~~~
 
-Đây là **phương án thay thế** phần in-memory block trong lab nếu tổ chức dùng signing subkeys; không cần dùng đồng thời cả hai overload. **signingKeyId** phải trỏ tới subkey phù hợp; tránh chọn nhầm khóa. Khi verify, vẫn đối chiếu **full fingerprint** và trust chain, không chỉ short ID.
+This is an **alternative** to the in-memory block in the lab if your organization uses signing subkeys; do not use both overloads together. **`signingKeyId`** must identify the right subkey; avoid picking the wrong key. When verifying, always compare the **full fingerprint** and trust chain, not merely a short ID.
 
-### 7.4. Lợi ích và giới hạn của in-memory key
+### 7.4. Benefits and limitations of in-memory keys
 
-Ưu điểm:
+Benefits:
 
-- Không cần đặt tệp secret keyring vào repository/workspace.
-- Có thể dùng secret store của CI.
-- Không phụ thuộc GnuPG executable trên runner nếu plugin dùng Java-based PGP implementation.
-- Dễ xây release pipeline nhất quán cho Java library.
+- No need to place a secret keyring file in the repository/workspace.
+- Integrates smoothly with CI secret stores.
+- Does not depend on a GnuPG executable on the runner when the plugin uses its Java-based PGP implementation.
+- Easy to construct a consistent release pipeline for Java libraries.
 
-Giới hạn:
+Limitations:
 
-- Private key tồn tại trong environment và Gradle process memory trong thời gian ký.
-- Nếu build script hoặc third-party plugin độc hại, nó có thể đọc key.
-- Secret có thể vô tình xuất hiện trong Gradle diagnostics nếu code in ra.
-- Khi CI job kết thúc cần xóa/temp cleanup theo runner policy.
-- Không phải phần cứng HSM và không bảo đảm non-exportable key.
+- The private key exists in the environment and Gradle process memory during signing.
+- Malicious build scripts or third-party plugins can read the key.
+- Secrets could accidentally appear in Gradle diagnostics if printed by code.
+- Temp/runner cleanup is required per runner policy once the CI job finishes.
+- Not hardware HSM security and does not guarantee non-exportable keys.
 
-## 8. GnuPG và gpg-agent: phương án khác
+## 8. GnuPG and `gpg-agent`: an alternative approach
 
-Nếu developer/release host dùng GnuPG keyring ngoài project, Gradle có thể đổi signatory:
+If a developer or release host keeps a GnuPG keyring outside the project, Gradle can switch signatories:
 
 ~~~groovy
 signing {
@@ -388,65 +388,65 @@ signing {
 }
 ~~~
 
-**Đây là cấu hình thay thế cho in-memory key**, không phải block thứ hai để tự động chạy song song. Theo Gradle docs, **useGpgCmd()** gọi GnuPG executable và có thể dùng **gpg-agent** để lấy passphrase. Cần cài GnuPG đúng cách, có secret key trong keyring và chọn key phù hợp.
+**This is an alternative to in-memory keys**, not a second block to run alongside them automatically. Per Gradle docs, **`useGpgCmd()`** invokes the GnuPG executable and can rely on **`gpg-agent`** to obtain passphrases. GnuPG must be properly installed with the secret key in the keyring and the right key selected.
 
-Các project properties nâng cao có thể gồm:
+Advanced project properties may include:
 
 ~~~properties
 signing.gnupg.executable=gpg
 signing.gnupg.keyName=FINGERPRINT_OR_KEY_ID
 ~~~
 
-Đoạn trên là **mẫu tùy chọn** cho cấu hình GnuPG; **FINGERPRINT_OR_KEY_ID** là ký hiệu giải thích, không phải giá trị để copy nguyên. Nên đặt cấu hình thật vào Gradle user home hoặc secret manager ngoài repo và chỉ khi cần.
+These are **optional sample properties** for GnuPG configuration; **`FINGERPRINT_OR_KEY_ID`** is an explanatory placeholder, not a literal value to copy. Store real configuration in Gradle user home or an external secret manager, and only when needed.
 
-### 8.1. Xem khóa trên máy phát hành
+### 8.1. Inspecting keys on the release machine
 
 ~~~bash
 gpg --list-secret-keys --keyid-format LONG
 gpg --fingerprint
 ~~~
 
-Lệnh **gpg --list-secret-keys** cho biết có secret key được GnuPG quản lý; **gpg --fingerprint** giúp xem fingerprint. GnuPG thường giữ secret key trong **GNUPGHOME**, không phải **src/** hoặc **build/** của ứng dụng.
+**`gpg --list-secret-keys`** shows whether GnuPG manages a secret key; **`gpg --fingerprint`** displays fingerprints. GnuPG normally keeps secret keys inside **`GNUPGHOME`**, never in the application's **`src/`** or **`build/`**.
 
-Đừng copy toàn bộ thư mục **~/.gnupg/** vào CI artifacts. Nó có thể chứa private keys, trust database hoặc thông tin nhạy cảm.
+Never copy the entire **`~/.gnupg/`** directory into CI artifacts. It can contain private keys, trust databases, or sensitive data.
 
-### 8.2. Tạo khóa thử nghiệm một cách có kiểm soát
+### 8.2. Generating a test key in a controlled way
 
-Trên máy thử nghiệm cá nhân, có thể chạy:
+On a personal testing machine, you can run:
 
 ~~~bash
 gpg --full-generate-key
 gpg --list-secret-keys --keyid-format LONG
 ~~~
 
-GnuPG sẽ hỏi thông tin key type, độ dài, email/UID và passphrase theo cấu hình. Chọn thuật toán và chính sách phù hợp yêu cầu repository/đơn vị phát hành. Đối với release thật, dùng identity được xác minh và quy trình tổ chức phê duyệt; không ký bằng một khóa test vô danh rồi tuyên bố nó là khóa chính thức.
+GnuPG will prompt for key type, length, email/UID, and passphrase according to configuration. Pick algorithms and policies meeting your repository/publisher requirements. For real releases, use verified identities and organization-approved workflows; never sign with an anonymous test key and claim it is official.
 
-**Không sử dụng private key production làm bài tập chia sẻ trong lớp học, chat hoặc CI không được bảo vệ.**
+**Never use a production private key as a shared exercise in a classroom, chat, or unprotected CI.**
 
-### 8.3. Lưu public key để verify
+### 8.3. Exporting the public key for verification
 
-Lệnh xuất public key:
+Command to export the public key:
 
 ~~~bash
 gpg --armor --export KEY_FINGERPRINT > release-public.asc
 ~~~
 
-**KEY_FINGERPRINT** là ký hiệu cần thay bằng full fingerprint thực, không phải khóa bí mật. Public key có thể được chia sẻ để verify, nhưng người dùng vẫn phải xác nhận fingerprint từ kênh đáng tin (chẳng hạn tài liệu phát hành chính thức có kiểm soát).
+**`KEY_FINGERPRINT`** is a placeholder to replace with the actual full fingerprint, not a secret key. Public keys can be shared for verification, though users must still confirm the fingerprint via a trusted channel (such as controlled official release documentation).
 
-Lệnh xuất secret key **khác** lệnh export public key. Không dùng **--export-secret-keys** khi mục đích chỉ là chia sẻ public key cho consumer.
+Exporting a public key is **different** from exporting a secret key. Never run **`--export-secret-keys`** when the goal is only to share a public key with consumers.
 
-## 9. Conditional signing: SNAPSHOT và release
+## 9. Conditional signing: SNAPSHOT vs. release
 
-Trong một workflow Java:
+In a Java workflow:
 
-- **SNAPSHOT/local build** thường cần compile/test nhanh, không nhất thiết có private key ở mọi máy.
-- **Release/publish chính thức** thường yêu cầu artifact và metadata được ký.
-- Không nên khiến **./gradlew help** hoặc **./gradlew test** trên máy developer fail chỉ vì chưa có secret release.
-- Không được cho phép **release publish unsigned** chỉ vì secrets chưa được cấp.
+- **SNAPSHOT/local builds** need fast compile/test loops and do not necessarily have private keys on every machine.
+- **Official releases/publishes** typically require signed artifacts and metadata.
+- **`./gradlew help`** or **`./gradlew test`** on a developer machine should not fail just because release secrets are absent.
+- **Release publishes must not go unsigned** just because secrets were not provided.
 
-Gradle Signing plugin có thuộc tính **required** để quyết định khi nào chữ ký là bắt buộc.
+The Gradle Signing plugin provides the **`required`** property to decide when signing is mandatory.
 
-### 9.1. Trường hợp đơn giản theo version
+### 9.1. Simple case by version
 
 ~~~groovy
 def isRelease =
@@ -458,45 +458,45 @@ signing {
 }
 ~~~
 
-Nếu version là **1.0.0-SNAPSHOT**, Signing plugin có thể bỏ qua signing khi không có credentials. Nếu version là **1.0.0**, signing được yêu cầu khi task ký phải chạy; thiếu signatory credentials sẽ làm lệnh phát hành lỗi thay vì âm thầm công bố unsigned artifact.
+If the version is **`1.0.0-SNAPSHOT`**, the Signing plugin can skip signing when credentials are missing. If the version is **`1.0.0`**, signing is required when the sign task must run; missing signatory credentials will fail the publish instead of silently publishing an unsigned artifact.
 
-**Cần phân biệt “required” với “bắt buộc mọi task đều phải ký”.** Thuộc tính này ảnh hưởng Sign tasks khi được thực thi. Một lệnh **test** không cần tự chạy signing publication; nhưng lệnh **publish** theo wiring của publication sẽ yêu cầu ký release.
+**Distinguish `required` from "every task must sign".** This property affects `Sign` tasks when they are executed. A **`test`** run does not invoke publication signing; however, **`publish`** via publication wiring will require release signing.
 
-### 9.2. Release flag phải đến từ nguồn đáng tin
+### 9.2. The release flag must come from a trusted source
 
-Chỉ kiểm tra hậu tố **-SNAPSHOT** là ví dụ phù hợp để học. Pipeline thực tế còn cần:
+Checking only the **`-SNAPSHOT`** suffix is suitable for learning. Real pipelines also need:
 
-- Xác nhận tag/release policy.
-- Xác nhận branch và approvals.
-- Chỉ cấp secrets cho trusted release jobs.
-- Từ chối version rỗng, mutable hoặc chưa được phê duyệt.
-- Không cho untrusted PR tự đặt **isRelease=false** để bypass publishing policy.
+- Tag/release policy verification.
+- Branch and approval checks.
+- Injecting secrets only into trusted release jobs.
+- Rejecting empty, mutable, or unapproved versions.
+- Preventing untrusted PRs from setting **`isRelease=false`** to bypass publishing policy.
 
-Trong hệ thống doanh nghiệp, nên enforce rule ở cả CI/repository permissions và build logic; đừng chỉ tin một dòng if trong build.gradle để quản lý mọi quyền release.
+In enterprise systems, enforce rules in both CI/repository permissions and build logic; never rely on a single `if` line in `build.gradle` to govern all release authorization.
 
-### 9.3. Không dùng taskGraph API nếu không cần
+### 9.3. Avoid the `taskGraph` API when unnecessary
 
-Gradle docs có ví dụ **required = { isReleaseVersion && gradle.taskGraph.hasTask('publish') }**. Tuy nhiên, với build muốn hỗ trợ configuration cache, nên tránh phụ thuộc vào taskGraph access/Gradle model từ closure khi có giải pháp dựa trên version/properties và CI release gate rõ ràng.
+Gradle docs show **`required = { isReleaseVersion && gradle.taskGraph.hasTask('publish') }`**. However, for builds aiming to support the configuration cache, avoid closures accessing `taskGraph`/Gradle model state when clear version/property checks and CI release gates suffice.
 
-Mẫu trong lab dùng **required = isRelease** và chỉ ký khi Gradle publication Sign task được chọn qua publish task graph. Nó đơn giản, dễ giải thích và không cần truy cập runtime task graph trong cấu hình signing.
+The lab pattern uses **`required = isRelease`** and signs only when the publication's `Sign` task is pulled into the publish task graph. It is simple, easy to explain, and avoids inspecting the runtime task graph inside signing configuration.
 
-## 10. Lab hoàn chỉnh: Java 17 library, Maven publication và ký OpenPGP
+## 10. Complete lab: Java 17 library, Maven publication, and OpenPGP signing
 
-Bài thực hành xây một thư viện nhỏ **signed-artifact-lab**, có:
+The hands-on exercise builds a small library **`signed-artifact-lab`** with:
 
 - Java 17 production code.
-- Hai JUnit 5 tests.
-- **jar**, **sourcesJar**, **javadocJar**.
-- Maven publication tên **mavenJava**.
-- Repository **localStaging** dưới **build/staging-repo**, không upload Internet.
-- Gradle Signing plugin ký publication bằng ASCII-armored key đọc từ environment-backed project properties.
-- Version mặc định **1.0.0-SNAPSHOT** để developer build/test không cần private key.
-- Tham số **-PreleaseVersion=1.0.0** để giả lập release và yêu cầu signing.
-- Lệnh **gpg --verify** để consumer kiểm tra từng detached signature.
+- Two JUnit 5 tests.
+- **`jar`**, **`sourcesJar`**, **`javadocJar`**.
+- Maven publication named **`mavenJava`**.
+- Repository **`localStaging`** under **`build/staging-repo`**, uploading nothing to the Internet.
+- Gradle Signing plugin signing the publication with an ASCII-armored key read from environment-backed project properties.
+- Default version **`1.0.0-SNAPSHOT`** so developers can build/test without a private key.
+- Parameter **`-PreleaseVersion=1.0.0`** to simulate a release and require signing.
+- **`gpg --verify`** commands for consumers to verify each detached signature.
 
-**Trong lab, “publish” chỉ đưa artifact vào thư mục local staging để học cách ký/xuất bản an toàn.** Nó không publish lên Maven Central. Để phát hành thật cần đăng ký namespace/groupId, repository credentials, thông tin POM hợp lệ, release governance và policy của kho đích.
+**In this lab, "publish" writes artifacts only to a local staging directory to learn safe signing/publishing.** It does not publish to Maven Central. Real public releases require namespace/`groupId` registration, repository credentials, valid POM metadata, release governance, and target repository policies.
 
-### 10.1. Cây thư mục
+### 10.1. Directory tree
 
 ~~~text
 signed-artifact-lab/
@@ -515,9 +515,9 @@ signed-artifact-lab/
             └── ReceiptTest.java
 ~~~
 
-Cần JDK 17, Gradle Wrapper phiên bản phù hợp và Internet/mirror để resolve JUnit Jupiter/Platform dependencies. Nếu repo mới chưa có Wrapper, tạo Wrapper một lần bằng Gradle CLI tương thích, rồi commit **gradlew**, **gradlew.bat** và **gradle/wrapper/**. **Không** commit private key hoặc secret properties.
+You need JDK 17, a compatible Gradle Wrapper, and Internet/mirror access to resolve JUnit Jupiter/Platform dependencies. If starting from a new repo without a Wrapper, generate the Wrapper once using a compatible Gradle CLI, then commit **`gradlew`**, **`gradlew.bat`**, and **`gradle/wrapper/`**. **Never** commit private keys or secret properties.
 
-### 10.2. settings.gradle
+### 10.2. `settings.gradle`
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -531,9 +531,9 @@ dependencyResolutionManagement {
 rootProject.name = 'signed-artifact-lab'
 ~~~
 
-Dự án chỉ dùng Gradle core plugins nên không cần một external plugin ID/version. **mavenCentral()** phục vụ JUnit dependencies của lab. Chính sách **FAIL_ON_PROJECT_REPOS** yêu cầu libraries repositories được khai báo tập trung, không tự thêm trong build.gradle.
+The project uses only Gradle core plugins, requiring no external plugin ID/version. **`mavenCentral()`** supplies JUnit dependencies for the lab. **`FAIL_ON_PROJECT_REPOS`** requires dependency repositories to be declared centrally rather than inside `build.gradle`.
 
-### 10.3. build.gradle — toàn bộ file
+### 10.3. `build.gradle` — full file
 
 ~~~groovy
 plugins {
@@ -606,39 +606,39 @@ signing {
 }
 ~~~
 
-Đây là **file build.gradle hoàn chỉnh**, không cần plugin buildSrc hay custom build-logic khác.
+This is the **complete `build.gradle` file**, needing no `buildSrc` plugins or other custom build logic.
 
-### 10.4. Giải thích từng nhóm cấu hình
+### 10.4. Explaining each configuration block
 
-1. **java-library** tạo Java source sets, task compile/test/jar và Java component.
-2. **maven-publish** tạo publishing extension, MavenPublication model và publication tasks.
-3. **signing** tạo signing extension và Sign tasks khi chúng ta gọi **sign**.
-4. **version** nhận từ **releaseVersion** project property, mặc định SNAPSHOT.
-5. **java.toolchain.languageVersion = 17** yêu cầu Java 17 toolchain để compile/test.
-6. **withSourcesJar()/withJavadocJar()** thêm hai archive tasks và variants bổ sung cho Java component.
-7. **JUnit dependencies** chỉ ở test scopes, không được đưa vào publication library main JAR.
-8. **publishing.publications.mavenJava** xuất Java component; JAR, POM, metadata, sources và javadoc có thể thành phần của publication.
-9. **localStaging** là Maven repository ở **build/staging-repo** của project, không cần credentials.
-10. **isRelease** phân biệt **1.0.0-SNAPSHOT** và **1.0.0**.
-11. **required = isRelease** khiến release signing là bắt buộc khi Sign task chạy.
-12. **providers.gradleProperty('signingKey')** đọc project property, có thể được cấp qua **ORG_GRADLE_PROJECT_signingKey**.
-13. **useInMemoryPgpKeys** nạp ASCII-armored secret key vào signatory, không ghi private key ra source tree.
-14. **sign publishing.publications.mavenJava** yêu cầu ký artifacts và metadata của publication.
+1. **`java-library`** creates Java source sets, compile/test/jar tasks, and the Java component.
+2. **`maven-publish`** creates the `publishing` extension, `MavenPublication` model, and publication tasks.
+3. **`signing`** creates the `signing` extension and `Sign` tasks when **`sign`** is called.
+4. **`version`** reads from the **`releaseVersion`** project property, defaulting to SNAPSHOT.
+5. **`java.toolchain.languageVersion = 17`** requires a Java 17 toolchain to compile/test.
+6. **`withSourcesJar()`/`withJavadocJar()`** add two archive tasks and supplementary variants to the Java component.
+7. **JUnit dependencies** belong only to test scopes, excluded from the main library JAR publication.
+8. **`publishing.publications.mavenJava`** publishes the Java component; JAR, POM, metadata, sources, and javadoc can all be part of the publication.
+9. **`localStaging`** is a Maven repository in the project's **`build/staging-repo`**, needing no credentials.
+10. **`isRelease`** distinguishes **`1.0.0-SNAPSHOT`** from **`1.0.0`**.
+11. **`required = isRelease`** makes release signing mandatory whenever the `Sign` task executes.
+12. **`providers.gradleProperty('signingKey')`** reads the project property, which can be supplied via **`ORG_GRADLE_PROJECT_signingKey`**.
+13. **`useInMemoryPgpKeys`** loads the ASCII-armored secret key into the signatory without writing a private key to the source tree.
+14. **`sign publishing.publications.mavenJava`** requests signing of the publication's artifacts and metadata.
 
-**Một điểm quan trọng:** Provider API mô tả nguồn config nhưng **khi gọi useInMemoryPgpKeys, key string vẫn nằm trong bộ nhớ Gradle**. Chỉ cấp key trong trusted release job, không in nó ra log hoặc expose cho plugin bên ngoài không đáng tin.
+**Important note:** The Provider API describes the config source, yet **when `useInMemoryPgpKeys` is called, the key string resides in Gradle memory**. Inject the key only in trusted release jobs, never print it to logs, and never expose it to untrusted external plugins.
 
-### 10.5. src/main/java/demo/signing/Receipt.java
+### 10.5. `src/main/java/demo/signing/Receipt.java`
 
 ~~~java
 package demo.signing;
 
 /**
- * Biểu diễn một biên nhận đơn giản cho bài thực hành.
+ * Represents a simple receipt for the practice lab.
  */
 public record Receipt(String code, long cents) {
 
     /**
-     * Kiểm tra dữ liệu khi tạo biên nhận.
+     * Validates data when creating a receipt.
      */
     public Receipt {
         if (code == null || code.isBlank()) {
@@ -652,9 +652,9 @@ public record Receipt(String code, long cents) {
     }
 
     /**
-     * Trả về dòng văn bản xác định cho kiểm thử.
+     * Returns a deterministic line of text for testing.
      *
-     * @return chuỗi mô tả biên nhận
+     * @return receipt summary string
      */
     public String summary() {
         return "RECEIPT=" + code + ";CENTS=" + cents;
@@ -662,24 +662,24 @@ public record Receipt(String code, long cents) {
 }
 ~~~
 
-**record** và compact constructor được Java 17 hỗ trợ. Không có dependency bên ngoài trong source production. **summary()** cho một dòng output ổn định, hữu ích cho smoke test.
+**`record`** and compact constructors are supported in Java 17. Production source has no external dependencies. **`summary()`** provides stable single-line output useful for smoke tests.
 
-### 10.6. src/main/java/demo/signing/Main.java
+### 10.6. `src/main/java/demo/signing/Main.java`
 
 ~~~java
 package demo.signing;
 
 /**
- * Chương trình demo đọc library class sau khi build.
+ * Demo program reading the library class after build.
  */
 public final class Main {
     private Main() {
     }
 
     /**
-     * Entry point cho lệnh java -cp.
+     * Entry point for the java -cp command.
      *
-     * @param args không sử dụng
+     * @param args unused
      */
     public static void main(String[] args) {
         Receipt receipt = new Receipt("A17", 2500);
@@ -688,13 +688,13 @@ public final class Main {
 }
 ~~~
 
-Stdout chính xác của Java Main:
+Exact stdout of Java `Main`:
 
 ~~~text
 RECEIPT=A17;CENTS=2500
 ~~~
 
-### 10.7. src/test/java/demo/signing/ReceiptTest.java
+### 10.7. `src/test/java/demo/signing/ReceiptTest.java`
 
 ~~~java
 package demo.signing;
@@ -722,11 +722,11 @@ class ReceiptTest {
 }
 ~~~
 
-Hai JUnit Jupiter test methods được thiết kế để pass. Task **test** của Gradle mới thực thi JUnit và tạo test reports; **javac/java** tự chạy Main ở phần sau chỉ chứng minh Java source chạy được, không kiểm chứng signing hoặc publishing.
+Two JUnit Jupiter test methods designed to pass. Gradle's **`test`** task executes JUnit and produces test reports; running `Main` directly via **`javac`/`java`** later only proves the Java source runs, not signing or publishing.
 
-## 11. Chạy build không cần private key
+## 11. Running builds without needing a private key
 
-Ở chế độ SNAPSHOT mặc định:
+In default SNAPSHOT mode:
 
 ~~~bash
 ./gradlew --version
@@ -736,19 +736,19 @@ Hai JUnit Jupiter test methods được thiết kế để pass. Task **test** c
 ./gradlew -q help
 ~~~
 
-Những lệnh này không cần private key release. **signMavenJavaPublication** có thể tồn tại trong task list nhưng không nhất thiết được chọn khi chạy **test/jar/help**.
+These commands require no release private key. **`signMavenJavaPublication`** may appear in the task list yet is not selected when running **`test`/`jar`/`help`**.
 
-Có thể tạo local SNAPSHOT publication:
+You can create a local SNAPSHOT publication:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-Với **version=1.0.0-SNAPSHOT** và không có signatory credentials, signing không bắt buộc theo config lab. Các artifacts/POM có thể được xuất bản không có chữ ký, phù hợp một staging SNAPSHOT demo nhưng **không được dùng kết quả đó làm release chính thức**.
+With **`version=1.0.0-SNAPSHOT`** and no signatory credentials, signing is not required under the lab config. Artifacts/POM can be published unsigned, appropriate for a staging SNAPSHOT demo, though **never treat that output as an official release**.
 
-Bên nhận muốn yêu cầu mọi artifact có chữ ký cần kiểm tra policy riêng; đừng đồng nhất “Gradle publish thành công” với “artifact đã được ký”.
+Recipients requiring every artifact to be signed must check their own policy; never equate "Gradle publish succeeded" with "the artifact was signed".
 
-### 11.1. Xem task names
+### 11.1. Inspecting task names
 
 ~~~bash
 ./gradlew tasks --all
@@ -756,7 +756,7 @@ Bên nhận muốn yêu cầu mọi artifact có chữ ký cần kiểm tra poli
 ./gradlew help --task publish
 ~~~
 
-Những tên chính:
+Key names:
 
 ~~~text
 jar
@@ -769,33 +769,33 @@ publish
 publishToMavenLocal
 ~~~
 
-Một số task names phụ thuộc tên publication/repository. Với lab, **mavenJava** và **localStaging** đã được khai báo chính xác. Nếu sau này đổi name, cập nhật lệnh theo report của Gradle, không copy task path cũ một cách máy móc.
+Some task names depend on the publication/repository names. In the lab, **`mavenJava`** and **`localStaging`** are explicitly declared. If you rename them later, update commands from Gradle's report instead of blindly copying old task paths.
 
-## 12. Thực hiện ký release với secrets bên ngoài repository
+## 12. Signing a release with secrets outside the repository
 
-Để giả lập release, đặt **releaseVersion=1.0.0**. Gradle cần private key và passphrase hợp lệ để tạo chữ ký.
+To simulate a release, set **`releaseVersion=1.0.0`**. Gradle needs a valid private key and passphrase to generate signatures.
 
-### 12.1. Cấp secrets qua CI environment
+### 12.1. Supplying secrets via CI environment
 
-CI secret manager lưu hai giá trị:
+The CI secret manager stores two values:
 
 ~~~text
 PGP_SIGNING_PRIVATE_KEY_ASC
 PGP_SIGNING_PASSPHRASE
 ~~~
 
-Đây là **tên secrets**, không phải giá trị bí mật. Trước khi gọi Gradle, CI ánh xạ chúng sang environment variables được Gradle nhận:
+These are **secret names**, not secret values. Before invoking Gradle, CI maps them to environment variables recognized by Gradle:
 
 ~~~text
 ORG_GRADLE_PROJECT_signingKey
 ORG_GRADLE_PROJECT_signingPassword
 ~~~
 
-Đặc biệt, **key phải là ASCII-armored private key đúng định dạng**, nhiều dòng và với passphrase tương ứng. Không đặt secret thực vào README, workflow YAML hoặc tệp **gradle.properties** được commit.
+Specifically, **the key must be a properly formatted, multiline ASCII-armored private key** with its matching passphrase. Never place real secrets in a README, workflow YAML, or a committed **`gradle.properties`** file.
 
-### 12.2. Lệnh Gradle release
+### 12.2. Gradle release command
 
-Linux/macOS (sau khi môi trường đáng tin đã cấp hai biến):
+Linux/macOS (after a trusted environment supplies the two variables):
 
 ~~~bash
 ./gradlew -PreleaseVersion=1.0.0 clean test publish
@@ -807,13 +807,13 @@ Windows PowerShell:
 .\gradlew.bat -PreleaseVersion=1.0.0 clean test publish
 ~~~
 
-Nếu key/password đúng và publication hợp lệ, Gradle dự kiến chạy **signMavenJavaPublication** trong task graph khi publish, tạo các **.asc** và đưa chúng cùng các artifact vào **build/staging-repo**.
+If the key/password are valid and the publication is valid, Gradle runs **`signMavenJavaPublication`** in the task graph during `publish`, creates the **`.asc`** files, and copies them alongside the artifacts into **`build/staging-repo`**.
 
-Nếu key/password thiếu hoặc sai, **release signing phải fail**. Đây là cơ chế bảo vệ được yêu cầu, không phải một lỗi nên sửa bằng **required = false** cho release.
+If the key/password are missing or wrong, **release signing must fail**. This is an intended safeguard, not a bug to work around by setting **`required = false`** for releases.
 
-### 12.3. Artifact paths trong localStaging
+### 12.3. Artifact paths in `localStaging`
 
-Với:
+With:
 
 ~~~text
 group   = dev.training
@@ -821,7 +821,7 @@ artifactId = signed-artifact-lab
 version = 1.0.0
 ~~~
 
-Maven repository layout sẽ có dạng:
+the Maven repository layout will look like:
 
 ~~~text
 build/staging-repo/
@@ -834,12 +834,12 @@ build/staging-repo/
     ├── signed-artifact-lab-1.0.0-javadoc.jar.asc
     ├── signed-artifact-lab-1.0.0.pom
     ├── signed-artifact-lab-1.0.0.pom.asc
-    └── ... Gradle metadata/checksum files nếu được publish
+    └── ... Gradle metadata/checksum files if published
 ~~~
 
-**Đây là layout dự kiến**, không phải liệt kê cố định mọi checksum/metadata files do từng Gradle/repository version tạo. Điều cần xác nhận là **mọi artifact bắt buộc của publication có tệp signature đúng** và không có private key trong staging directory.
+**This is the expected layout**, not a fixed list of every checksum/metadata file generated across every Gradle/repository version. What must be verified is that **every required artifact of the publication has its matching signature file** and no private key exists in the staging directory.
 
-### 12.4. Kiểm tra reports sau khi publish
+### 12.4. Checking reports after publishing
 
 ~~~bash
 ./gradlew -PreleaseVersion=1.0.0 \
@@ -849,22 +849,22 @@ build/staging-repo/
     tasks --all
 ~~~
 
-Có thể dùng **--info** trên máy/dev environment khi không đưa secrets vào log, nhưng trong CI production cần hạn chế log verbosity và kiểm tra plugin behavior. Không dùng lệnh nào in signingKey hoặc full environment.
+You can use **`--info`** on a dev machine when no secrets enter logs, whereas in production CI you should limit log verbosity while verifying plugin behavior. Never run commands that print `signingKey` or the full environment.
 
-## 13. Xác minh detached signature bằng public key
+## 13. Verifying a detached signature with a public key
 
-Một consumer phải lấy **public key từ kênh tin cậy**, kiểm tra fingerprint, sau đó xác minh chữ ký với artifact chính xác.
+A consumer must obtain the **public key from a trusted channel**, inspect the fingerprint, and then verify the signature against the exact artifact.
 
-### 13.1. Nhập public key
+### 13.1. Importing the public key
 
 ~~~bash
 gpg --import release-public.asc
 gpg --fingerprint
 ~~~
 
-**release-public.asc** là tệp public key đã được xác thực từ nguồn phát hành; không phải private key, không chứa password. Kiểm tra full fingerprint hiển thị so với fingerprint công bố qua kênh tổ chức đáng tin, không chỉ nhìn tên/email trong UID.
+**`release-public.asc`** is the authenticated public key file from the publisher; it is not a private key and holds no password. Compare the displayed full fingerprint against the fingerprint published over a trusted organizational channel rather than just reading the name/email in the UID.
 
-### 13.2. Xác minh JAR
+### 13.2. Verifying the JAR
 
 ~~~bash
 gpg --verify \
@@ -872,11 +872,11 @@ gpg --verify \
   build/staging-repo/dev/training/signed-artifact-lab/1.0.0/signed-artifact-lab-1.0.0.jar
 ~~~
 
-Khi signature khớp và public key đã nhập, GnuPG sẽ báo trạng thái chữ ký theo ngôn ngữ/version cấu hình. **Không đưa ra một dòng stdout cố định**, vì GPG có thể thêm key ID, fingerprint, UID, trust status và ngày ký phụ thuộc môi trường.
+When the signature matches and the public key is imported, GnuPG reports signature status according to locale and version. **Do not assume a single fixed stdout line**, since GPG may include key ID, fingerprint, UID, trust status, and signing date depending on the environment.
 
-Nếu thấy **Good signature** nhưng kèm cảnh báo chưa xác lập trust, điều đó có nghĩa GPG kiểm chứng chữ ký bằng public key hiện có nhưng chưa tự công nhận danh tính người sở hữu khóa. Cần đối chiếu fingerprint và chính sách trust riêng.
+If you see **Good signature** accompanied by a warning that trust is not established, it means GPG verified the signature against the imported public key without yet trusting the owner's identity. Verify the fingerprint and apply your trust policy separately.
 
-### 13.3. Xác minh POM và sources JAR
+### 13.3. Verifying POM and sources JAR
 
 ~~~bash
 gpg --verify \
@@ -888,19 +888,19 @@ gpg --verify \
   build/staging-repo/dev/training/signed-artifact-lab/1.0.0/signed-artifact-lab-1.0.0-sources.jar
 ~~~
 
-Một JAR signature hợp lệ **không đủ** để kết luận POM/sources đã được ký. Phát hành Maven library đúng cần kiểm soát nhiều tệp/metadata.
+A valid JAR signature **is not enough** to conclude the POM/sources were signed. Proper Maven library releases must cover all relevant files and metadata.
 
-### 13.4. Thử thay đổi artifact sau ký
+### 13.4. Testing modifying an artifact after signing
 
-Bài học quan trọng: chữ ký gắn với **bytes đã ký**. Nếu bạn sửa một bản sao của JAR sau khi signing, chữ ký cũ không còn xác minh thành công.
+Key lesson: a signature is bound to **the exact signed bytes**. If you modify a copy of the JAR after signing, the old signature will no longer verify.
 
-Không chỉnh trực tiếp artifact đã publish của release thật để thử nghiệm. Hãy copy một tệp JAR **vào thư mục tạm** và thay đổi bản sao, rồi dùng signature cũ để verify bản sao. Kỳ vọng GPG báo **BAD signature** hoặc verification failure.
+Do not alter a real published release artifact directly to test this. Copy a JAR file **into a temporary folder**, modify the copy, and verify the copy against the old signature. Expect GPG to report **BAD signature** or a verification failure.
 
-Đừng dựa vào extension, tên file hay version trong filename để xác minh integrity; chữ ký chỉ xác thực đúng bytes.
+Do not rely on file extensions, filenames, or versions inside filenames to prove integrity; signatures authenticate only the exact bytes.
 
-## 14. Chạy Java 17 của publication độc lập
+## 14. Running the Java 17 publication standalone
 
-Phần production của lab không dùng external libraries. Có thể biên dịch và chạy bằng Java 17 mà không cần Gradle/JUnit:
+The lab's production code uses no external libraries. It can be compiled and run with Java 17 without Gradle or JUnit:
 
 Linux/macOS:
 
@@ -924,40 +924,40 @@ javac --release 17 -d out src\main\java\demo\signing\Receipt.java src\main\java\
 java -cp out demo.signing.Main
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 RECEIPT=A17;CENTS=2500
 ~~~
 
-Sau khi Gradle tạo JAR, có thể dùng:
+After Gradle builds the JAR, you can run:
 
 ~~~bash
 java -cp build/libs/signed-artifact-lab-1.0.0.jar \
   demo.signing.Main
 ~~~
 
-khi đang ở version SNAPSHOT. Với **-PreleaseVersion=1.0.0**, JAR tên **signed-artifact-lab-1.0.0.jar**:
+when on the release version (or adjust for SNAPSHOT version). With **`-PreleaseVersion=1.0.0`**, the JAR is **`signed-artifact-lab-1.0.0.jar`**:
 
 ~~~bash
 java -cp build/libs/signed-artifact-lab-1.0.0.jar \
   demo.signing.Main
 ~~~
 
-Stdout vẫn như trên. Không dùng **java -jar** nếu JAR chưa có manifest Main-Class; Java Library Plugin không tự khai báo entrypoint cho JAR.
+Stdout remains the same. Do not use **`java -jar`** if the JAR lacks a manifest `Main-Class`; the Java Library Plugin does not declare an entry point on the JAR by default.
 
-**Phạm vi kiểm chứng:**
+**Verification scope:**
 
-- **javac/java** xác nhận source Java 17 compile/run.
-- **Gradle test** xác nhận JUnit dependencies/framework và test code.
-- **signMavenJavaPublication** xác nhận signing tasks được chọn/thực thi.
-- **publish** xác nhận artifacts/signatures được phát hành tới staging repo.
-- **gpg --verify** xác nhận detached signature bằng public key.
-- **Review fingerprint và release policy** xác nhận key identity và tính đáng tin cậy theo tổ chức.
+- **`javac`/`java`** verifies Java 17 source compilation and execution.
+- **Gradle `test`** verifies JUnit dependencies/framework and test code.
+- **`signMavenJavaPublication`** verifies signing tasks are selected and executed.
+- **`publish`** verifies artifacts/signatures are published to the staging repo.
+- **`gpg --verify`** verifies detached signatures against the public key.
+- **Reviewing fingerprints and release policy** verifies key identity and organizational trustworthiness.
 
-## 15. gpg-agent local developer workflow
+## 15. Local developer workflow with `gpg-agent`
 
-Nếu người ký có GnuPG secret key trên máy riêng, một lựa chọn tốt là không xuất private key ASCII-armored vào env. Thay khối signing **trong build.gradle** bằng:
+If the signer keeps a GnuPG secret key on a dedicated local machine, a good option is avoiding exporting an ASCII-armored private key into env. Replace the `signing` block **in `build.gradle`** with:
 
 ~~~groovy
 signing {
@@ -967,20 +967,20 @@ signing {
 }
 ~~~
 
-**Đây là phương án thay thế**, không đặt đồng thời hai cấu hình signing khác nhau rồi hy vọng Gradle tự chọn đúng. GnuPG có thể dùng **gpg-agent** để nhập/giữ passphrase theo thời gian cache chính sách của agent.
+**This is an alternative configuration**—do not leave two conflicting signing configurations side by side hoping Gradle picks the right one. GnuPG can use **`gpg-agent`** to prompt for and cache the passphrase per the agent's cache policy.
 
-Trước khi ký:
+Before signing:
 
 ~~~bash
 gpg --list-secret-keys --keyid-format LONG
 gpg --fingerprint
 ~~~
 
-Nếu có nhiều keys, chọn key tương ứng theo **signing.gnupg.keyName** hoặc GnuPG config. Đừng dựa vào “default key” của máy release server nếu artifact policy yêu cầu khóa cụ thể.
+If multiple keys exist, choose the appropriate key via **`signing.gnupg.keyName`** or GnuPG config. Do not rely on a release server's "default key" when artifact policy mandates a specific key.
 
-### 15.1. Không nhầm keyring file legacy và GPG 2.x
+### 15.1. Do not confuse legacy keyring files with GPG 2.x
 
-Gradle Signing plugin vẫn có cách cấu hình legacy:
+The Gradle Signing plugin still has legacy configuration properties:
 
 ~~~properties
 signing.keyId=KEYID
@@ -988,26 +988,26 @@ signing.secretKeyRingFile=/absolute/path/to/secring.gpg
 signing.password=passphrase
 ~~~
 
-Đây là **mẫu giải thích thuộc tính**, không chứa giá trị thật. GnuPG 2.1+ thay đổi cách lưu private keys và keyring format; đường dẫn **~/.gnupg/** của GPG hiện đại không nhất thiết tương đương một file **secring.gpg** mà Gradle legacy API có thể dùng.
+These are **explanatory property examples**, containing no real values. GnuPG 2.1+ changed how private keys and keyrings are stored; modern GPG's **`~/.gnupg/`** layout is not necessarily equivalent to a **`secring.gpg`** file usable by Gradle's legacy API.
 
-Nếu chọn cách legacy, phải export đúng keyring format được plugin hỗ trợ, đặt ngoài repo và bảo vệ permission. **Không trỏ tùy tiện tới private-keys-v1.d hoặc ~/.gnupg** rồi coi đó là secring.gpg. Với CI hiện đại, **useInMemoryPgpKeys** thường dễ kiểm soát hơn.
+If choosing the legacy route, you must export the keyring format supported by the plugin, store it outside the repo, and protect file permissions. **Do not point arbitrarily at `private-keys-v1.d` or `~/.gnupg`** pretending it is `secring.gpg`. For modern CI, **`useInMemoryPgpKeys`** is usually easier to control.
 
-### 15.2. GPG agent và CI
+### 15.2. GPG agent and CI
 
-gpg-agent có thể phù hợp với workstation hoặc dedicated release host. Trên CI ephemeral runner, cần bảo đảm:
+`gpg-agent` can fit workstations or dedicated release hosts. On ephemeral CI runners, ensure:
 
-- GnuPG executable và agent thực sự có mặt.
-- Secret key được nhập bằng cách không ghi lộ vào logs.
-- Pinentry/loopback handling phù hợp noninteractive environment.
-- Key selection đúng fingerprint.
-- Keyring/temp files được xóa an toàn sau job.
-- Runner không chia sẻ secret state với untrusted jobs.
+- Both the GnuPG executable and agent are actually installed.
+- The secret key is imported without leaking into logs.
+- Pinentry/loopback handling works in a noninteractive environment.
+- Key selection matches the exact fingerprint.
+- Keyrings and temp files are securely deleted after the job.
+- Runners never share secret state with untrusted jobs.
 
-Nếu không thể đảm bảo điều này, CI secret store + in-memory PGP có thể đơn giản hơn, nhưng vẫn phải giới hạn quyền thực thi build code.
+If these guarantees cannot be met, CI secret store + in-memory PGP may be simpler, while still restricting who can execute build code.
 
-## 16. GitHub Actions: ký khi tạo release từ protected tag
+## 16. GitHub Actions: signing when creating a release from a protected tag
 
-Ví dụ workflow ở **.github/workflows/release.yml**. Nó dùng local staging repo trong lab, không phát hành lên Maven Central. Secret injection chỉ có tại release job được bảo vệ.
+Example workflow at **`.github/workflows/release.yml`**. It uses the lab's local staging repo and does not publish to Maven Central. Secret injection is limited to the protected release job.
 
 ~~~yaml
 name: Signed Java release
@@ -1060,53 +1060,53 @@ jobs:
           retention-days: 14
 ~~~
 
-### 16.1. Giải thích an toàn
+### 16.1. Security explanation
 
-- Workflow chỉ trigger khi push tag **v*** theo YAML; cần bảo vệ tag creation và GitHub **environment: release** bằng approvals/permissions phù hợp trong repository settings.
-- **permissions: contents: read** tránh cấp write token khi không cần.
-- Hai secrets được đưa vào **environment** riêng cho step ký. Không in trực tiếp key/password vào console.
-- **VERSION** được lấy từ tên tag (bỏ prefix v) rồi truyền qua **-PreleaseVersion**; trong hệ thống thật nên validate version và đảm bảo tag đã được phê duyệt.
-- **./gradlew clean test publish** vẫn có thể fail; không có **|| true** hoặc **continue-on-error**.
-- Bước upload dùng **if: always()** để giữ những artifact/report đã tạo trong trường hợp thất bại.
-- Artifact upload chỉ lấy output công khai **build/staging-repo** và test reports; không upload Gradle user home, workspace secret files hoặc environment dump.
-- **Release thực tế chỉ nên publish/promote artifact khi tất cả tests, signing và verification pass**. Upload artifact khi fail để debug không đồng nghĩa được phép promote release thất bại.
+- The workflow triggers only on **`v*`** tag pushes per YAML; protect tag creation and the GitHub **`environment: release`** with appropriate approvals/permissions in repository settings.
+- **`permissions: contents: read`** avoids granting a write token unnecessarily.
+- Both secrets are injected into the **`environment`** exclusively for the signing step. Key/password are never printed to the console.
+- **`VERSION`** is derived from the tag name (stripping prefix `v`) and passed via **`-PreleaseVersion`**; real systems should validate version format and confirm the tag was approved.
+- **`./gradlew clean test publish`** can still fail; there is no **`|| true`** or **`continue-on-error`**.
+- The upload step uses **`if: always()`** to preserve generated artifacts/reports on failure for diagnosis.
+- Artifact upload collects only public outputs **`build/staging-repo`** and test reports; never upload Gradle user home, workspace secret files, or environment dumps.
+- **Real releases must publish/promote artifacts only when all tests, signing, and verification pass.** Uploading artifacts on failure for debugging does not authorize promoting a failed release.
 
-### 16.2. Tại sao không chạy signing secrets ở pull_request?
+### 16.2. Why never run signing secrets on `pull_request`?
 
-Pull requests từ nguồn không đáng tin có thể sửa build.gradle, init scripts, plugins hoặc task actions để đọc environment variables và gửi secrets ra ngoài. Vì vậy:
+Pull requests from untrusted sources can alter `build.gradle`, init scripts, plugins, or task actions to read environment variables and exfiltrate secrets. Therefore:
 
-- Không inject private signing key trong PR build, đặc biệt fork/untrusted branches.
-- Không expose key trong workflow chạy trực tiếp code chưa được review.
-- Cân nhắc artifact promotion workflow: build/test từ commit được phê duyệt, rồi ký trên trusted release runner.
-- Dùng environment protection rules và least-privilege identity.
-- Hạn chế bên nào được sửa release workflow/build logic và tạo tags.
-- Pin Gradle Wrapper/actions/plugins/dependencies theo security policy.
+- Never inject signing private keys into PR builds, especially forks/untrusted branches.
+- Never expose keys in workflows executing unreviewed code directly.
+- Consider an artifact promotion workflow: build/test from an approved commit, then sign on a trusted release runner.
+- Enforce environment protection rules and least-privilege identities.
+- Restrict who can modify release workflows/build logic and create tags.
+- Pin Gradle Wrapper/actions/plugins/dependencies per security policy.
 
-Signing key bảo vệ release artifact chỉ khi **quy trình dùng key cũng đáng tin**.
+A signing key protects release artifacts only when **the pipeline using the key is also trustworthy**.
 
-### 16.3. Dùng branch/repository khác nhau cho trusted release
+### 16.3. Using separate branches/repositories for trusted releases
 
-Trong tổ chức lớn, build từ PR và release signing có thể tách thành hai workflows/environments. Nhưng **không ký artifact không xác định nguồn** chỉ vì nó được copy từ job khác. Kết nối theo commit SHA, checksums, artifact provenance và approvals; dùng artifact promotion có integrity verification.
+In larger organizations, PR builds and release signing may be split across separate workflows/environments. Never **sign an unverified artifact** just because it was copied from another job. Link jobs via commit SHA, checksums, artifact provenance, and approvals; use artifact promotion with integrity verification.
 
-### 16.4. Version và mutable artifacts
+### 16.4. Versions and mutable artifacts
 
-Ví dụ lab dùng staging file repository. Maven Central/public release thường yêu cầu version độc nhất/immutable: không overwrite **1.0.0** bằng bytes khác rồi giữ signature cũ. Nếu phải sửa lỗi release, phát hành version mới và chữ ký mới; không tự xóa/rewrite artifact đã được consumer cache.
+The lab uses a staging file repository. Maven Central/public releases generally require unique/immutable versions: never overwrite **`1.0.0`** with different bytes while keeping old signatures. To fix a release bug, publish a new version and new signatures; never silently delete/rewrite artifacts consumers may have cached.
 
-## 17. Khi xuất bản tới Maven repository thực
+## 17. When publishing to a real Maven repository
 
-Cấu hình localStaging chỉ phục vụ thực hành. Một repository ngoài thường yêu cầu:
+The `localStaging` config is strictly for practice. External repositories typically require:
 
-- Đăng ký namespace/groupId và quyền publish.
-- Repository endpoint và cơ chế credentials/token.
-- Metadata POM đầy đủ: name, description, URL, license, developer/SCM theo policy của repository.
-- JAR, sources/Javadoc artifacts nếu yêu cầu.
-- Chữ ký OpenPGP cho artifacts/metadata theo chính sách hiện hành.
+- Registered namespace/`groupId` and publish permissions.
+- Repository endpoint and credentials/token mechanism.
+- Complete POM metadata: `name`, `description`, `url`, `license`, `developers`/`scm` per repository policy.
+- JAR, sources/Javadoc artifacts if required.
+- OpenPGP signatures for artifacts/metadata per current policy.
 - Repository staging/promote/release workflow.
-- Quyền hạn, audit logs và secret rotation.
-- Dependency coordinates/release version không bị thay đổi sau ký.
-- Kiểm tra SHA256/attestation và consumer verification.
+- Access controls, audit logs, and secret rotation.
+- Unmodified dependency coordinates/release versions after signing.
+- SHA-256/attestation checks and consumer verification.
 
-Ví dụ **maven-publish** repository auth (không dùng thật nếu chưa cấu hình URL/secret manager):
+Example **`maven-publish`** repository auth (never run live without configuring real URLs/secret manager):
 
 ~~~groovy
 publishing {
@@ -1128,33 +1128,33 @@ publishing {
 }
 ~~~
 
-**Đoạn này là minh họa bổ sung**, không thể copy độc lập nếu chưa có **maven-publish**, publication và values. Không hardcode username/password; không sử dụng URL placeholder cho production. Cần bảo vệ repository credentials **riêng** với signing private key: quyền upload và quyền ký là hai đặc quyền khác nhau.
+**This snippet is an add-on illustration** and cannot be copied standalone without **`maven-publish`**, a publication, and property values. Never hardcode usernames/passwords; never use placeholder URLs for production. Keep repository credentials **separate** from the signing private key: upload rights and signing rights are distinct privileges.
 
-### 17.1. Ký không tự publish
+### 17.1. Signing does not publish by itself
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew signMavenJavaPublication
 ~~~
 
-chỉ chuẩn bị signature outputs; nó không đưa artifacts tới repository nếu không có publish task. Tương tự:
+only prepares signature outputs; it does not upload artifacts to a repository without a publish task. Similarly:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-khi chưa đăng ký signing targets có thể publish unsigned artifacts. Phải cấu hình **sign publication** đúng và kiểm tra repository contents sau release.
+without registered signing targets can publish unsigned artifacts. Configure **`sign` on the publication** properly and verify repository contents after release.
 
-### 17.2. Publish không tự verify trust
+### 17.2. Publishing does not automatically verify trust
 
-Publisher dùng private key để ký. Consumer mới là bên kiểm tra chữ ký bằng public key. Việc repository chấp nhận file **.asc** không chứng minh key đúng identity, key chưa bị thu hồi hoặc consumer có chính sách verify mạnh. Cần kiểm thử end-to-end với public key đã được tin cậy.
+The publisher uses the private key to sign. The consumer verifies the signature with the public key. A repository accepting **`.asc`** files does not prove the key has the right identity, has not been revoked, or that consumers enforce strict verification. Perform end-to-end testing with a trusted public key.
 
-### 17.3. Gradle dependency verification khác publication signing
+### 17.3. Gradle dependency verification differs from publication signing
 
-Gradle có **dependency verification** để kiểm tra dependencies đã tải dựa trên checksums/signatures/metadata có kiểm soát. Nó bảo vệ **đầu vào của build**. Signing plugin bảo vệ **đầu ra được publish**.
+Gradle has **dependency verification** to validate downloaded dependencies against controlled checksums/signatures/metadata. It protects **build inputs**. The Signing plugin protects **published outputs**.
 
-Cả hai rất hữu ích nhưng khác mục tiêu:
+Both are valuable yet serve different goals:
 
 ~~~text
 Verify third-party dependencies
@@ -1169,114 +1169,114 @@ Verify third-party dependencies
        Consumer verifies it
 ~~~
 
-Không nhầm một file **verification-metadata.xml** của Gradle dependency verification với artifact chữ ký OpenPGP của Maven publication.
+Do not confuse Gradle dependency verification's **`verification-metadata.xml`** file with the OpenPGP signature artifacts of a Maven publication.
 
-## 18. Rotation và revocation của khóa
+## 18. Key rotation and revocation
 
-### 18.1. Vì sao phải có key lifecycle?
+### 18.1. Why have a key lifecycle?
 
-Private key có thể hết hạn, bị lộ, thuộc về người rời team hoặc cần đổi thuật toán. Không nên để một cá nhân giữ khóa duy nhất không có backup/transfer policy.
+Private keys can expire, be compromised, belong to a departing team member, or require algorithm upgrades. Never leave a single individual holding the sole key with no backup or transfer policy.
 
-Quy trình khuyến nghị:
+Recommended lifecycle:
 
-1. Inventory full fingerprint, key owner/role, expiry và mục đích.
-2. Dùng signing subkey/dedicated release key thay vì master key hằng ngày khi phù hợp.
-3. Lưu key material trong secret manager/GPG protected store có access logs.
-4. Quy định ai được phép tạo/rotate/revoke và ai được approve release.
-5. Tạo recovery/revocation plan trước khi sự cố xảy ra.
-6. Đối chiếu public key fingerprint ở kênh công bố chính thức.
-7. Cập nhật CI secret reference và verify pipeline với key mới.
-8. Ghi lại thời điểm cutover và các versions được ký bởi fingerprint nào.
-9. Khi phát hiện lộ khóa, revoke, thông báo consumer và đánh giá lại artifacts đã ký.
-10. Không xóa key cũ/public historical metadata nếu việc verify releases trước đó còn cần, trừ khi retention/policy yêu cầu.
+1. Inventory full fingerprint, key owner/role, expiry, and purpose.
+2. Use a signing subkey/dedicated release key rather than a daily master key where appropriate.
+3. Store key material in a secret manager/protected GPG store with access logs.
+4. Define who may create/rotate/revoke keys and who approves releases.
+5. Establish a recovery/revocation plan before an incident happens.
+6. Publish and cross-check public key fingerprints via official channels.
+7. Update CI secret references and verify the pipeline with the new key.
+8. Record cutover timestamps and which versions were signed by which fingerprint.
+9. If a compromise is detected, revoke immediately, notify consumers, and audit affected signed artifacts.
+10. Keep old public keys/historical metadata if verifying earlier releases is still required, unless retention/policy dictates otherwise.
 
-### 18.2. Khóa hết hạn thì artifact cũ thế nào?
+### 18.2. What happens to old artifacts when a key expires?
 
-Không thể chỉ dựa vào thông báo “expired” rồi kết luận mọi signature của historical releases đều vô giá trị. OpenPGP verification/trust policy có thể xét thời điểm ký, thời gian hiệu lực, revocation và bằng chứng timestamp phù hợp. **Không tự đổi artifact cũ** để “gia hạn chữ ký” mà không có chính sách phát hành.
+Do not treat an "expired" notice alone as rendering all signatures on historical releases invalid. OpenPGP verification/trust policies can evaluate signing time, validity period, revocation status, and timestamp evidence. **Never alter old artifacts** to "renew signatures" outside a proper release policy.
 
-Trong release process, cần có kế hoạch rotate trước khi signing key hết hạn, kiểm thử consumer verification và công bố full fingerprint của khóa mới.
+In your release process, plan rotations ahead of signing key expiration, test consumer verification, and announce the new key's full fingerprint.
 
-### 18.3. Khóa bị lộ
+### 18.3. Compromised keys
 
-Nếu private key bị lộ:
+If a private key is compromised:
 
-- Dừng signing releases bằng khóa đó.
-- Revoke theo quy trình OpenPGP/tổ chức.
-- Điều tra CI, secret store, logs và phạm vi lộ.
-- Xem xét releases được ký trong khoảng nghi ngờ.
-- Rotate sang key mới qua trusted approval.
-- Công bố thông tin xác thực key mới qua kênh độc lập đáng tin.
-- Không chỉ xóa key khỏi Git ở commit mới: **Git history có thể vẫn chứa secret**, cần xử lý/thu hồi key ngay cả khi history được rewrite.
+- Stop signing releases with that key.
+- Revoke it per OpenPGP/organizational procedure.
+- Investigate CI, secret stores, logs, and exposure scope.
+- Audit releases signed during the suspected window.
+- Rotate to a new key via trusted approval.
+- Publish verification details for the new key over an independent trusted channel.
+- Do not merely delete the key from Git in a new commit: **Git history may still contain the secret**, requiring revocation even if history is rewritten.
 
-## 19. Lỗi thường gặp trong Gradle Signing
+## 19. Common errors in Gradle Signing
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| **Task signMavenJavaPublication not found** | Chưa sign publication, sai publication name, plugin chưa áp dụng | Kiểm tra signing DSL, mavenJava và tasks --all |
-| **Cannot perform signing task because it has no configured signatory** | Release required nhưng chưa có key đúng | Cấp ORG_GRADLE_PROJECT_signingKey/signingPassword qua trusted secret store |
-| **Wrong PGP secret key / invalid armored block** | CI secret bị mất newline, copy thiếu header/footer hoặc dùng public key | Kiểm tra định dạng secret ở secret manager, không in key ra log |
-| **Incorrect passphrase** | Mật khẩu không khớp key, secret store chứa phiên bản cũ | Rotate/fix secret reference, không bỏ bảo vệ key |
-| **No signature .asc after publish** | Signing không required ở SNAPSHOT, sign target sai hoặc task skipped | Xem version/policy/task graph/signing credentials |
-| **JAR.asc có nhưng POM.asc không** | Chỉ ký task jar thay vì MavenPublication | Ký publishing.publications.mavenJava |
-| **GPG good signature nhưng cảnh báo untrusted** | Public key có nhưng identity chưa xác minh | So fingerprint theo trusted channel |
-| **BAD signature** | Artifact bị thay bytes hoặc signature ghép nhầm tệp | Verify đúng pair cùng version/checksum, điều tra tampering |
-| **No public key** | GPG chưa import đúng release public key | Lấy khóa từ nguồn tin cậy, kiểm tra fingerprint rồi import |
-| **Different key fingerprint** | Rotate key chưa công bố hoặc giả mạo | Dừng chấp nhận release, xác minh owner/signing policy |
-| **Key expired/revoked** | Key lifecycle chưa được quản lý | Kiểm tra lịch sử/revocation policy, rotate theo quy trình |
-| **gpg executable not found** | useGpgCmd nhưng CI/host chưa cài GnuPG | Cài đúng executable hoặc dùng in-memory PGP |
-| **gpg-agent/pinentry error** | Agent không tương tác được trên CI, key locked | Cấu hình noninteractive GPG/agent đúng hoặc dùng in-memory |
-| **sign works locally but CI fails** | Local keyring hiện có, CI thiếu key/permission/newline | Đưa secrets qua protected env và kiểm tra runtime |
-| **test passes but publish fails signing** | Signing chỉ chạy khi publication được publish | Đây là boundary đúng; kiểm tra credentials/release gate |
-| **SNAPSHOT unsigned** | required=false, không có signatory | Đúng nếu policy cho phép; không promote thành release |
-| **release unsigned dù publish pass** | required bị đặt false/logic release sai | Enforce signing policy và kiểm tra published .asc |
-| **Private key lộ trong CI log** | Debug print/environment dump/set -x | Thu hồi key, làm sạch logs, sửa pipeline và rotate |
-| **Private key xuất hiện trong Git history** | Đã commit file key/gradle.properties | Revoke/rotate ngay; xử lý history theo policy |
-| **Signatures khác nhau giữa runs** | OpenPGP signing chứa thời gian/metadata/algorithm randomness | Không đòi .asc byte-for-byte giống mọi lần; verify từng signature |
-| **Artifact bị thay sau khi sign** | Publisher/transformer đổi bytes | Ký artifact cuối cùng, không chỉnh sau ký |
-| **Maven repository thiếu files** | Publish config/task/repository staging sai | Kiểm tra generated publication files và repo layout |
-| **POM có credentials** | Nhầm repository auth với POM metadata | Không đưa secrets vào POM/build artifacts |
-| **Module metadata signature không tồn tại** | Không publish Gradle Module Metadata hoặc khác Gradle behavior | Kiểm tra publication contents và signing targets |
-| **Only CI secrets available for PRs** | Quyền pipeline sai, không an toàn | Tách PR test và protected release signing |
-| **Cannot find Java 17 toolchain** | JDK/Gradle version/provisioning không phù hợp | Cài JDK17, dùng Gradle Wrapper tương thích |
-| **Signature verification pass nhưng malware vẫn có** | Khóa ký thuộc người phát hành nhưng build compromised | Thêm SLSA/provenance, reviews, tests và supply-chain controls |
+| **`Task signMavenJavaPublication not found`** | Publication not signed, wrong publication name, plugin not applied | Check `signing` DSL, `mavenJava`, and `tasks --all` |
+| **`Cannot perform signing task because it has no configured signatory`** | Release `required` yet no valid key provided | Supply `ORG_GRADLE_PROJECT_signingKey`/`signingPassword` via trusted secret store |
+| **`Wrong PGP secret key` / invalid armored block** | CI secret lost newlines, missing header/footer, or public key used | Inspect format in secret manager; never print key to logs |
+| **`Incorrect passphrase`** | Password doesn't match key, secret store holds stale version | Rotate/fix secret reference; do not strip key protection |
+| **No `.asc` signatures after publish** | Signing not required for SNAPSHOT, wrong sign target, or task skipped | Check version/policy/task graph/signing credentials |
+| **`JAR.asc` exists yet `POM.asc` missing** | Signed only the `jar` task instead of `MavenPublication` | Sign `publishing.publications.mavenJava` |
+| **GPG `good signature` yet untrusted warning** | Public key imported without established identity trust | Compare full fingerprint via trusted channel |
+| **`BAD signature`** | Artifact bytes modified or signature paired with wrong file | Verify matching version/checksum pair; investigate tampering |
+| **`No public key`** | GPG has not imported the right release public key | Fetch key from trusted source, verify fingerprint, import |
+| **`Different key fingerprint`** | Unannounced key rotation or spoofing | Halt release acceptance; verify owner/signing policy |
+| **`Key expired/revoked`** | Key lifecycle unmanaged | Check history/revocation policy; rotate per procedure |
+| **`gpg executable not found`** | `useGpgCmd` used yet GnuPG missing on CI/host | Install proper executable or use in-memory PGP |
+| **`gpg-agent/pinentry error`** | Agent cannot prompt interactively on CI, key locked | Configure noninteractive GPG/agent or use in-memory |
+| **`sign` works locally yet fails in CI** | Local keyring present; CI lacks key/permissions/newlines | Pass secrets via protected env and inspect runtime |
+| **`test` passes yet `publish` fails signing** | Signing runs only when publication is published | Expected boundary; check credentials/release gate |
+| **`SNAPSHOT unsigned`** | `required=false`, no signatory provided | Valid if policy permits; never promote as a release |
+| **`release unsigned` despite passing publish** | `required` set false or faulty release logic | Enforce signing policy and inspect published `.asc` files |
+| **Private key leaked in CI logs** | Debug prints/env dumps/`set -x` | Revoke key, scrub logs, fix pipeline, rotate |
+| **Private key found in Git history** | Committed key file or `gradle.properties` | Revoke/rotate immediately; handle history per policy |
+| **Signatures differ across runs** | OpenPGP signatures embed timestamps/metadata/randomness | Do not expect identical `.asc` bytes every run; verify each signature |
+| **Artifact altered after signing** | Publisher/transformer modified bytes | Sign the final artifact; never mutate after signing |
+| **Maven repository missing files** | Wrong publish config/task/staging repository | Inspect generated publication files and repo layout |
+| **POM contains credentials** | Confused repository auth with POM metadata | Never place secrets in POM/build artifacts |
+| **Module metadata signature missing** | Gradle Module Metadata not published or different Gradle behavior | Check publication contents and signing targets |
+| **CI secrets available to PRs** | Insecure pipeline permissions | Separate PR tests from protected release signing |
+| **`Cannot find Java 17 toolchain`** | JDK/Gradle version/provisioning mismatch | Install JDK 17, use compatible Gradle Wrapper |
+| **Signature passes yet malware present** | Publisher key signed a compromised build | Add SLSA/provenance, reviews, tests, supply-chain controls |
 
-### 19.1. Debug theo thứ tự
+### 19.1. Debugging in order
 
 ~~~text
-Ký/publish release không đúng?
+Signing/publishing release misbehaving?
              |
              v
-1. Đúng project/module và publication name?
+1. Right project/module and publication name?
              |
              v
-2. maven-publish + signing plugins có áp dụng?
+2. Are maven-publish + signing plugins applied?
              |
              v
-3. signMavenJavaPublication có trong task graph?
+3. Is signMavenJavaPublication in the task graph?
              |
              v
-4. isRelease/required quyết định chính sách nào?
+4. What policy do isRelease/required enforce?
              |
              v
-5. CI có cấp đúng signingKey/signingPassword?
+5. Does CI supply the right signingKey/signingPassword?
              |
              v
-6. Khóa có là secret OpenPGP ASCII-armored hợp lệ?
+6. Is the key a valid ASCII-armored OpenPGP secret key?
              |
              v
-7. Sign task có tạo *.asc cho các artifact/metadata?
+7. Did the Sign task generate *.asc for artifacts/metadata?
              |
              v
-8. Publish đưa đúng file vào repository staging?
+8. Did publish place the right files into staging repo?
              |
              v
-9. GPG verify bằng đúng trusted public key/fingerprint?
+9. Does GPG verify pass with the trusted public key/fingerprint?
              |
              v
-10. Release approvals, SBOM, artifact digest và logs đủ?
+10. Are release approvals, SBOM, artifact digests, and logs complete?
 ~~~
 
-Lệnh kiểm tra không in secrets:
+Inspection commands that do not print secrets:
 
 ~~~bash
 ./gradlew --version
@@ -1289,126 +1289,126 @@ gpg --list-keys --keyid-format LONG
 gpg --fingerprint
 ~~~
 
-**--dry-run không thực hiện signing action hoặc publish**, chỉ giúp xem task graph. Không dùng nó làm bằng chứng chữ ký tồn tại.
+**`--dry-run` does not execute signing actions or publish**; it only shows the task graph. Never treat it as proof that signatures exist.
 
-## 20. CI security checklist cụ thể
+## 20. Concrete CI security checklist
 
-Trước khi cho một job nhận secret signing key:
+Before allowing any job to receive a secret signing key:
 
-- [ ] Job chỉ chạy ở protected tags/branches và sau approval.
-- [ ] Untrusted PR/fork code không được nhận signing private key.
-- [ ] Người sửa build scripts/CI workflows được kiểm soát.
-- [ ] CI secret được quản lý ở secret store, không chứa trong YAML/source.
-- [ ] Không có **set -x**, environment dumps, println key hoặc debug logs lộ secrets.
-- [ ] Secret chỉ được inject vào step ký và được hủy sau job theo runner policy.
-- [ ] Key có passphrase và owner/rotation/revocation policy.
-- [ ] Full public fingerprint được công bố từ kênh độc lập đáng tin.
-- [ ] Release signing.required=true theo version/pipeline policy.
-- [ ] Build/tests thành công trước bước promote artifacts.
-- [ ] MavenPublication gồm đúng JAR, sources/Javadoc và metadata.
-- [ ] Không xuất bản SNAPSHOT unsigned dưới version release chính thức.
-- [ ] Detached .asc cho từng artifact quan trọng được tạo và upload.
-- [ ] Consumer verify chữ ký và fingerprint, không chỉ hash.
-- [ ] Repository publish token tách khỏi signing secret và có quyền tối thiểu.
-- [ ] Wrapper, plugins, dependencies được kiểm soát/verify/pin phù hợp.
-- [ ] Không ký artifacts từ unverified external job mà không kiểm tra digest/provenance.
-- [ ] Có audit record: commit SHA, artifact coordinate/version, checksums, signing fingerprint, CI run ID.
-- [ ] Nếu khóa bị lộ, có quy trình revoke/rotate/incident response.
+- [ ] Job runs only on protected tags/branches and after approval.
+- [ ] Untrusted PR/fork code never receives the signing private key.
+- [ ] Who can edit build scripts/CI workflows is strictly controlled.
+- [ ] CI secrets live in a secret store, never in YAML/source.
+- [ ] No **`set -x`**, environment dumps, `println` of keys, or debug logs exposing secrets.
+- [ ] Secrets are injected only into the signing step and cleared after the job per runner policy.
+- [ ] Keys have passphrases and owner/rotation/revocation policies.
+- [ ] Full public fingerprint is published via an independent trusted channel.
+- [ ] Release `signing.required=true` per version/pipeline policy.
+- [ ] Build/tests pass prior to promoting artifacts.
+- [ ] `MavenPublication` includes accurate JAR, sources/Javadoc, and metadata.
+- [ ] Unsigned SNAPSHOTs are never published under official release versions.
+- [ ] Detached `.asc` files are generated and uploaded for every critical artifact.
+- [ ] Consumers verify signatures and fingerprints, not hashes alone.
+- [ ] Repository publish tokens are separate from signing secrets with least privilege.
+- [ ] Wrapper, plugins, and dependencies are controlled/verified/pinned appropriately.
+- [ ] Artifacts from unverified external jobs are never signed without checking digests/provenance.
+- [ ] Audit records capture: commit SHA, artifact coordinates/version, checksums, signing fingerprint, CI run ID.
+- [ ] Revocation/rotation/incident-response procedures exist in case of key compromise.
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-### Bài 1 — Task graph signing
+### Exercise 1 — Signing task graph
 
-Chạy **./gradlew tasks --all** và **./gradlew help --task signMavenJavaPublication**. Giải thích vì sao task ký xuất hiện sau khi **sign publishing.publications.mavenJava**, nhưng lệnh **test** không cần ký.
+Run **`./gradlew tasks --all`** and **`./gradlew help --task signMavenJavaPublication`**. Explain why the sign task appears after **`sign publishing.publications.mavenJava`**, while **`test`** does not require signing.
 
-### Bài 2 — Snapshot không có secret
+### Exercise 2 — Snapshot without secrets
 
-Với version mặc định **1.0.0-SNAPSHOT**, chạy **./gradlew clean test publish**. Quan sát staging repository và giải thích vì sao policy cho phép snapshot không ký mà không nên áp dụng cho release.
+With the default **`1.0.0-SNAPSHOT`** version, run **`./gradlew clean test publish`**. Inspect the staging repository and explain why policy permits unsigned snapshots while forbidding unsigned releases.
 
-### Bài 3 — Release không có secret
+### Exercise 3 — Release without secrets
 
-Trong môi trường không có signingKey/signingPassword, chạy:
+In an environment lacking `signingKey`/`signingPassword`, run:
 
 ~~~bash
 ./gradlew -PreleaseVersion=1.0.0 publish
 ~~~
 
-Quan sát error của Sign task và giải thích vì sao build fail là đúng. Không “chữa” bằng required=false. Không cần private key thật để hoàn thành bài tập này.
+Observe the `Sign` task error and explain why failing the build is the right behavior. Do not "fix" it with `required=false`. No real private key is required to complete this exercise.
 
-### Bài 4 — Ký release trên môi trường riêng
+### Exercise 4 — Signing a release in an isolated environment
 
-Trong một môi trường thử nghiệm được phép, tạo signing key tạm và lưu **bên ngoài repository**. Cấp private key/password qua secret manager, chạy release publish tới localStaging, kiểm tra JAR/POM/sources **.asc**.
+In an authorized test environment, generate a temporary signing key stored **outside the repository**. Supply the private key/password via a secret manager, run a release publish to `localStaging`, and inspect JAR/POM/sources **`.asc`** files.
 
-Không copy/private key vào chat, README hoặc test artifact. Dùng **dedicated test key**, không dùng key production của công ty.
+Never copy a private key into chat, README, or test artifacts. Use a **dedicated test key**, never a company production key.
 
-### Bài 5 — Xác minh public fingerprint
+### Exercise 5 — Verifying the public fingerprint
 
-Import public key của lab vào GPG, kiểm tra full fingerprint và chạy **gpg --verify**. Giải thích vì sao GPG có thể báo chữ ký đúng nhưng vẫn cảnh báo chưa xác lập trust.
+Import the lab's public key into GPG, check the full fingerprint, and run **`gpg --verify`**. Explain why GPG can report a valid signature while still warning that trust is unestablished.
 
-### Bài 6 — Đổi bytes sau signing
+### Exercise 6 — Modifying bytes after signing
 
-Copy JAR sang một thư mục tạm và thay đổi nội dung bản sao, không sửa repository release. Thử verify signature cũ trên bản sao. Giải thích vì sao chữ ký phải gắn với đúng bytes được publish.
+Copy the JAR into a temporary directory and alter the copy's contents without touching the release repository. Try verifying the old signature against the modified copy. Explain why signatures must bind to the exact published bytes.
 
-### Bài 7 — Chỉ ký JAR
+### Exercise 7 — Signing only the JAR
 
-Đổi tạm signing target sang task **jar** thay vì MavenPublication, sau đó so sánh artifacts đã được ký. Vì sao một Maven release đúng có thể cần ký cả POM/metadata? Khôi phục publication signing.
+Temporarily change the signing target to the **`jar`** task instead of `MavenPublication`, then compare the signed artifacts. Why must a proper Maven release also sign POM/metadata? Restore publication signing afterward.
 
-### Bài 8 — Thêm sources/Javadoc
+### Exercise 8 — Removing sources/Javadoc
 
-Tạm bỏ **withSourcesJar()/withJavadocJar()**, kiểm tra publication artifacts và Sign task outputs, sau đó bật lại. Vì sao không nên giả mọi publication đều có đúng năm file?
+Temporarily omit **`withSourcesJar()`/`withJavadocJar()`**, inspect publication artifacts and `Sign` task outputs, then re-enable them. Why shouldn't you assume every publication has exactly five files?
 
-### Bài 9 — Chuyển sang GnuPG
+### Exercise 9 — Switching to GnuPG
 
-Trong một branch thử nghiệm ở máy có GPG-agent, thay in-memory block bằng **useGpgCmd()**, chọn key có kiểm soát và publish local staging. So sánh security tradeoffs với việc đưa ASCII-armored key qua CI env.
+On an experimental branch on a machine with `gpg-agent`, replace the in-memory block with **`useGpgCmd()`**, select a controlled key, and publish to local staging. Compare security tradeoffs with passing an ASCII-armored key via CI env.
 
-### Bài 10 — Mất newline của secret
+### Exercise 10 — Lost newlines in a secret
 
-Trong môi trường test cô lập, cố tình cung cấp một secret string không còn đúng định dạng armor (không dùng private key production) và đọc lỗi. Giải thích vì sao secret manager cần bảo toàn multiline; không in key để debug.
+In an isolated test environment, intentionally supply a malformed armor secret string (never using a production private key) and read the error. Explain why secret managers must preserve multiline formatting; never print keys to debug.
 
-### Bài 11 — Rotation incident
+### Exercise 11 — Rotation incident
 
-Giả lập tình huống signing subkey bị lộ. Viết checklist: revoke, rotate, update public fingerprint, thông báo consumers, kiểm tra releases và CI audit. Không chỉ xóa secret khỏi git ở commit mới.
+Simulate a signing subkey compromise. Write a checklist: revoke, rotate, update public fingerprint, notify consumers, audit releases and CI. Do not merely delete the secret from Git in a new commit.
 
-### Bài 12 — Separation of duties
+### Exercise 12 — Separation of duties
 
-Thiết kế CI cho team: developer có quyền push code, release approver có quyền approve, protected runner có quyền đọc private key, deploy job có quyền publish token. Vì sao một người/step không nhất thiết phải nắm mọi quyền?
+Design CI for a team: developers push code, release approvers approve, protected runners read the private key, and deploy jobs hold the publish token. Why shouldn't a single person or step hold every privilege?
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Gradle Signing plugin tạo loại chữ ký nào?
-2. Tệp **.asc** có phải bản mã hóa của JAR không?
-3. Public key và private key có trách nhiệm khác nhau ra sao?
-4. Vì sao chỉ thấy “Good signature” chưa đủ để tin artifact?
-5. Full fingerprint đáng tin cậy hơn short key ID ở đâu?
-6. **signing** plugin có tự tạo **mavenJava** publication không?
-7. Task **signMavenJavaPublication** xuất hiện từ cấu hình nào?
-8. Vì sao ký riêng JAR không bảo đảm POM đã được ký?
-9. **publish** khác **sign** và **build** như thế nào?
-10. **ORG_GRADLE_PROJECT_signingKey** được Gradle chuyển thành property nào?
-11. **useInMemoryPgpKeys(...)** có tự mã hóa/ẩn secret khỏi mọi build plugin không?
-12. Vì sao không commit **~/.gradle/gradle.properties** có secret vào repo?
-13. Có thể dùng **useGpgCmd()** khi máy không có GnuPG không?
-14. **required=false** ở snapshot có nghĩa release được phép unsigned không?
-15. Vì sao release không có signing key nên thất bại khi publish?
-16. Khi nào CI phải cấp private key?
-17. Vì sao không cấp key cho build từ PR không tin cậy?
-18. **gpg --verify** cần những tệp nào?
-19. Vì sao ký trước rồi sửa JAR khiến verification fail?
-20. Signing key hết hạn hoặc bị revoke cần xử lý ra sao?
-21. Public key có thể chia sẻ rộng rãi không, cần kiểm soát gì?
-22. Chữ ký OpenPGP có thay thế SBOM/provenance/kiểm thử không?
-23. Maven Central/public repository có thể yêu cầu ký những thành phần nào?
-24. Vì sao **publishToMavenLocal** không phải xác nhận release đã lên server?
-25. Java 17 compiler thành công có chứng minh artifact ký đúng không?
-26. Khi dùng signing subkey, API ba tham số của Gradle dùng để làm gì?
-27. Tại sao repository credentials và signing credentials cần tách biệt?
-28. Một snapshot unsigned có được xem là release artifact chính thức không?
-29. Vì sao môi trường CI cần tránh debug environment dump?
-30. Có cần luôn ký toàn bộ nội dung thư mục **build/** không?
+1. What type of signature does the Gradle Signing plugin generate?
+2. Is a **`.asc`** file an encrypted version of the JAR?
+3. How do the responsibilities of public and private keys differ?
+4. Why is seeing "Good signature" alone not enough to trust an artifact?
+5. Why is a full fingerprint more trustworthy than a short key ID?
+6. Does the **`signing`** plugin automatically create the **`mavenJava`** publication?
+7. Which configuration creates the **`signMavenJavaPublication`** task?
+8. Why does signing only the JAR fail to guarantee the POM was signed?
+9. How does **`publish`** differ from **`sign`** and **`build`**?
+10. Which project property does Gradle derive from **`ORG_GRADLE_PROJECT_signingKey`**?
+11. Does **`useInMemoryPgpKeys(...)`** encrypt or hide the secret from build plugins?
+12. Why shouldn't **`~/.gradle/gradle.properties`** containing secrets be committed to a repo?
+13. Can **`useGpgCmd()`** work on a machine without GnuPG installed?
+14. Does **`required=false`** for snapshots mean releases are allowed unsigned?
+15. Why should a release without a signing key fail during `publish`?
+16. When should CI inject the private key?
+17. Why never inject keys into builds from untrusted PRs?
+18. Which files does **`gpg --verify`** require?
+19. Why does signing first and editing the JAR afterward break verification?
+20. How should expired or revoked signing keys be handled?
+21. Can a public key be shared broadly, and what must still be controlled?
+22. Do OpenPGP signatures replace SBOMs, provenance, or testing?
+23. Which components might Maven Central/public repositories require to be signed?
+24. Why isn't **`publishToMavenLocal`** confirmation that a release reached the server?
+25. Does Java 17 compilation success prove an artifact was signed properly?
+26. When using a signing subkey, what is Gradle's three-parameter API used for?
+27. Why should repository credentials and signing credentials be kept separate?
+28. Should an unsigned snapshot be treated as an official release artifact?
+29. Why must CI environments avoid debug environment dumps?
+30. Must you always sign the entire **`build/`** directory?
 
-**Đáp án gợi ý:** (1) OpenPGP; (2) không; (3) private ký, public verify; (4) phải xác minh identity/fingerprint; (5) hạn chế nhầm/giả mạo ID ngắn; (6) không; (7) sign publication; (8) file metadata độc lập; (9) build tạo, sign tạo chữ ký, publish upload; (10) signingKey; (11) không; (12) lộ secret; (13) không; (14) không; (15) signing.required theo release; (16) chỉ trusted release job; (17) build code có thể đọc/lộ secret; (18) detached .asc và artifact đúng bytes, public key đáng tin; (19) chữ ký ràng buộc bytes; (20) rotate/revoke/inform; (21) có, xác minh full fingerprint; (22) không; (23) JAR, POM, sources/Javadoc, metadata theo policy; (24) chỉ local; (25) không; (26) chỉ định subkey ID, secret key, password; (27) least privilege; (28) không; (29) ngăn lộ private key; (30) không, ký targets phục vụ publication/verification contract.
+**Suggested answers:** (1) OpenPGP; (2) no; (3) private signs, public verifies; (4) identity/fingerprint must also be verified; (5) avoids short-ID collisions/spoofing; (6) no; (7) signing the publication; (8) metadata files are independent; (9) `build` produces, `sign` generates signatures, `publish` uploads; (10) `signingKey`; (11) no; (12) leaks secrets; (13) no; (14) no; (15) `signing.required` per release policy; (16) only trusted release jobs; (17) build code can read/exfiltrate secrets; (18) detached `.asc`, exact artifact bytes, and trusted public key; (19) signatures bind to bytes; (20) rotate/revoke/notify; (21) yes, verify full fingerprint; (22) no; (23) JAR, POM, sources/Javadoc, metadata per policy; (24) local only; (25) no; (26) specifying subkey ID, secret key, and password; (27) least privilege; (28) no; (29) prevents leaking private keys; (30) no, sign targets serving the publication/verification contract.
 
-## 23. Tài liệu Gradle và OpenPGP chính thức
+## 23. Official Gradle and OpenPGP documentation
 
 - [Gradle — The Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html)
 - [Gradle — Signing Artifacts](https://docs.gradle.org/current/userguide/publishing_signing.html)
@@ -1422,4 +1422,4 @@ Thiết kế CI cho team: developer có quyền push code, release approver có 
 - [OpenPGP — IETF Standards](https://www.rfc-editor.org/rfc/rfc9580)
 - [GitHub Actions — Using Secrets](https://docs.github.com/en/actions/security-guides/using-secrets-in-github-actions)
 
-**Kết luận:** Gradle Signing plugin giúp ký Maven publication hoặc những artifact outputs được chọn bằng OpenPGP, tạo detached **.asc** để consumer xác minh bằng public key. Nhưng **ký đúng file**, **giữ private key ngoài source**, **chỉ cấp khóa cho trusted release CI**, **bắt buộc ký ở release**, **verify fingerprint từ kênh tin cậy** và **quản lý rotation/revocation** mới tạo nên quy trình phát hành có trách nhiệm. Một chữ ký hợp lệ là bằng chứng về bytes và khóa, không phải giấy chứng nhận tự động rằng phần mềm không có lỗ hổng.
+**Conclusion:** The Gradle Signing plugin signs Maven publications or selected artifact outputs with OpenPGP, creating detached **`.asc`** files for consumers to verify using a public key. Yet **signing the right files**, **keeping private keys outside source**, **granting keys only to trusted release CI**, **mandating signing on releases**, **verifying fingerprints over trusted channels**, and **managing rotation/revocation** are what make a responsible release workflow. A valid signature proves the bytes and the signing key, not an automatic certificate that the software has no vulnerabilities.

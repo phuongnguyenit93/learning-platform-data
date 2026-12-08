@@ -1,22 +1,22 @@
-# Vì sao tự tạo mọi phụ thuộc bên trong lớp gây khó thay đổi và kiểm thử
+# Why Creating Every Dependency Inside a Class Makes Changes and Testing Harder
 
-Trong một ứng dụng Java, một lớp thường cần đến các đối tượng khác để hoàn thành công việc: truy cập cơ sở dữ liệu, gọi HTTP API, gửi email, đọc đồng hồ hệ thống hoặc ghi log. Các đối tượng được lớp đó sử dụng để thực hiện trách nhiệm của mình được gọi là **phụ thuộc (dependency)**.
+In a Java application, a class often relies on other objects to complete its work: accessing a database, calling an HTTP API, sending emails, reading the system clock, or writing logs. The objects used by that class to fulfill its responsibilities are called **dependencies**.
 
-Vấn đề xuất hiện khi lớp vừa thực hiện nghiệp vụ, vừa tự quyết định **phải tạo phụ thuộc nào, bằng cấu hình gì và vào thời điểm nào**. Khi đó, một thay đổi về hạ tầng có thể kéo theo sửa mã nghiệp vụ; một bài kiểm thử nghiệp vụ đơn giản cũng có thể cần cơ sở dữ liệu hoặc mạng thật.
+Problems arise when a class both executes business logic and decides **which dependency to create, with what configuration, and at what time**. When that happens, an infrastructure change can force edits to business code; even a simple business logic test may require a real database or network.
 
-Đây là động lực quan trọng của **Dependency Injection (DI)** và **Inversion of Control (IoC)**: tách việc *sử dụng* phụ thuộc khỏi việc *tạo và lắp ghép* các đối tượng. Ta sẽ thấy vấn đề cụ thể trước, rồi cải tiến bằng Java thuần và constructor injection, chưa cần DI container.
+This is a key motivation behind **Dependency Injection (DI)** and **Inversion of Control (IoC)**: separating *using* dependencies from *creating and wiring* objects. We will look at the concrete problem first, then improve it using plain Java and constructor injection, without needing a DI container yet.
 
-## 1. Tình huống: một lớp xử lý đơn hàng tự tạo tất cả phụ thuộc
+## 1. Scenario: An Order-Handling Class Creates All Its Dependencies
 
-Giả sử `OrderService` thực hiện hai việc khi tiếp nhận đơn hàng:
+Suppose `OrderService` does two things when receiving an order:
 
-1. Lưu đơn hàng.
-2. Gửi thông báo xác nhận cho khách hàng.
+1. Save the order.
+2. Send a confirmation notification to the customer.
 
-Một cách viết có vẻ thuận tiện là:
+A seemingly convenient way to write it is:
 
 ```java
-// Ví dụ minh họa cấu trúc; các lớp hạ tầng được giả định đã tồn tại.
+// Structural illustration example; infrastructure classes are assumed to exist.
 public final class OrderService {
     private final OrderRepository repository =
             new JdbcOrderRepository("jdbc:postgresql://db:5432/shop");
@@ -25,105 +25,105 @@ public final class OrderService {
 
     public void place(Order order) {
         repository.save(order);
-        notifier.send(order.email(), "Đã nhận đơn " + order.id());
+        notifier.send(order.email(), "Received order " + order.id());
     }
 }
 ```
 
-Ở đây `OrderRepository` và `Notifier` có thể đã là interface. Tuy nhiên, `OrderService` vẫn ghi cứng lựa chọn triển khai bằng `new JdbcOrderRepository(...)` và `new SmtpNotifier(...)`. Việc khai báo trường bằng interface **chưa đủ** để tách lớp khỏi cách khởi tạo phụ thuộc.
+Here `OrderRepository` and `Notifier` may already be interfaces. However, `OrderService` still hardcodes the implementation choice via `new JdbcOrderRepository(...)` and `new SmtpNotifier(...)`. Declaring fields with interface types **is not enough** to decouple the class from how its dependencies are instantiated.
 
 ```mermaid
 flowchart TD
-    S["OrderService"] -->|"tự new và sử dụng"| R["JdbcOrderRepository"]
-    S -->|"tự new và sử dụng"| N["SmtpNotifier"]
-    R --> DB["Cơ sở dữ liệu"]
-    N --> SMTP["Máy chủ SMTP"]
+    S["OrderService"] -->|"creates with new and uses"| R["JdbcOrderRepository"]
+    S -->|"creates with new and uses"| N["SmtpNotifier"]
+    R --> DB["Database"]
+    N --> SMTP["SMTP Server"]
 ```
 
-`OrderService` đang gánh hai loại quyết định khác nhau:
+`OrderService` is carrying two different kinds of decisions:
 
-- **Quyết định nghiệp vụ:** khi tiếp nhận đơn, cần lưu đơn rồi gửi thông báo.
-- **Quyết định lắp ghép:** dùng JDBC hay một cách lưu khác, dùng SMTP hay hàng đợi, địa chỉ máy chủ là gì, khi nào tạo hoặc dùng lại kết nối.
+- **Business decisions:** when receiving an order, save the order and then send a notification.
+- **Wiring decisions:** whether to use JDBC or another storage mechanism, SMTP or a message queue, what the server address is, and when to create or reuse connections.
 
-Điểm gây khó khăn là các quyết định lắp ghép nằm ngay trong lớp nghiệp vụ. Không phải mọi lệnh `new` đều có vấn đề; vấn đề nằm ở việc lớp tự tạo những **cộng tác viên (collaborator)** mà nó cần thay thế, cấu hình hoặc kiểm soát vòng đời từ bên ngoài.
+The source of difficulty is that wiring decisions sit directly inside the business class. Not every `new` statement is problematic; the issue lies in a class creating the **collaborators** that it needs to have substituted, configured, or lifecycle-managed from the outside.
 
-## 2. Vì sao thay đổi một phụ thuộc lại buộc sửa mã nghiệp vụ?
+## 2. Why Does Changing One Dependency Force Edits to Business Code?
 
-Hãy xem ba yêu cầu phát sinh trong quá trình phát triển:
+Consider three new requirements that come up during development:
 
-| Yêu cầu mới | Khi lớp tự khởi tạo phụ thuộc | Hệ quả |
+| New requirement | When the class instantiates dependencies itself | Consequence |
 | --- | --- | --- |
-| Chuyển thông báo từ SMTP sang hàng đợi | Phải sửa biểu thức `new SmtpNotifier(...)` ngay trong `OrderService` | Một thay đổi hạ tầng chạm vào mã nghiệp vụ |
-| Dùng cơ sở dữ liệu thử nghiệm cho môi trường kiểm thử | Phải sửa cấu hình bên trong lớp hoặc thêm nhánh điều kiện | Môi trường triển khai bị trộn với hành vi xử lý đơn |
-| Dùng chung một HTTP client hoặc connection pool | Mỗi đối tượng dịch vụ có thể tự tạo tài nguyên riêng | Khó chủ động chia sẻ, giới hạn hoặc đóng tài nguyên |
+| Switch notifications from SMTP to a queue | Must edit the `new SmtpNotifier(...)` expression right inside `OrderService` | An infrastructure change touches business code |
+| Use a test database for the test environment | Must change configuration inside the class or add conditional branches | Deployment environment is mixed with order-processing behavior |
+| Share a single HTTP client or connection pool | Each service object may create its own separate resource | Hard to intentionally share, limit, or close resources |
 
-Có thể thay chuỗi địa chỉ máy chủ bằng biến môi trường, nhưng cách đó chỉ giải quyết **giá trị cấu hình**; nó không giải quyết câu hỏi lớn hơn: ai chọn implementation, ai tạo đối tượng, ai sở hữu vòng đời? Nếu muốn dùng một implementation hoàn toàn khác, lớp vẫn đang tự quyết định.
+The server address string could be replaced with an environment variable, but that only addresses **configuration values**; it does not answer the bigger questions: who chooses the implementation, who creates the object, and who owns its lifecycle? If you want to use an entirely different implementation, the class is still making the decision itself.
 
-Một hệ thống có nhiều dịch vụ tự tạo repository hoặc client còn dễ lặp lại cách đọc cấu hình, khởi tạo và xử lý lỗi kết nối. Thay đổi một quy tắc chung khi ấy phải dò tìm nhiều vị trí `new`, làm tăng nguy cơ bỏ sót.
+A system with many services creating their own repositories or clients also tends to duplicate configuration reading, initialization, and connection error handling. Changing a shared rule then requires hunting down multiple `new` sites, increasing the risk of missing some.
 
-### Phụ thuộc bị ẩn trong mã triển khai
+### Hidden Dependencies in Implementation Code
 
-Nhìn vào API `new OrderService()` của ví dụ ban đầu, người gọi không thấy dịch vụ cần cơ sở dữ liệu và hệ thống email. Chỉ khi đọc thân lớp hoặc chạy chương trình mới phát hiện các điều kiện cần thiết.
+Looking at the `new OrderService()` API of the initial example, callers cannot see that the service needs a database and an email system. Only by reading the class body or running the program are those prerequisites discovered.
 
-Điều này tạo nên **phụ thuộc ngầm**: chữ ký khởi tạo không nói rõ lớp cần những cộng tác viên nào. Khi phụ thuộc thay đổi, người lắp ghép ứng dụng không có một điểm điều khiển rõ ràng để cấu hình lại toàn bộ đồ thị đối tượng.
+This creates **hidden dependencies**: the constructor signature does not reveal which collaborators the class requires. When dependencies change, the application assembler has no single explicit control point to reconfigure the entire object graph.
 
-## 3. Vì sao cách viết này làm kiểm thử khó hơn?
+## 3. Why Does This Style Make Testing Harder?
 
-Giả sử chỉ muốn kiểm tra quy tắc: *sau khi lưu đơn thành công, dịch vụ yêu cầu gửi đúng thông báo*. Đây là hành vi của `OrderService`, không phải bài kiểm tra JDBC hay máy chủ SMTP.
+Suppose we only want to verify the rule: *after saving an order successfully, the service requests sending the right notification*. This is `OrderService`'s behavior, not a test of JDBC or an SMTP server.
 
-Với thiết kế đầu tiên, bài kiểm thử gọi:
+With the initial design, a test calls:
 
 ```java
 OrderService service = new OrderService();
 service.place(order);
 ```
 
-nhưng không có cách thông thường để bảo `OrderService` dùng một repository lưu trong bộ nhớ và một bộ ghi nhận thông báo. Việc khởi tạo các cộng tác viên đã bị khóa bên trong lớp.
+but has no standard way to tell `OrderService` to use an in-memory repository and a notification recorder. Instantiation of the collaborators is locked inside the class.
 
-Các tác động thường gặp là:
+Common impacts include:
 
-1. **Phải chuẩn bị hạ tầng ngoài ý muốn.** Test có thể cần database, SMTP, thông tin đăng nhập và dữ liệu dọn dẹp sau chạy.
-2. **Kết quả thiếu ổn định.** Mạng chậm, máy chủ ngừng hoạt động, trạng thái cơ sở dữ liệu thay đổi hoặc cấu hình môi trường sai có thể làm test thất bại dù quy tắc nghiệp vụ không đổi.
-3. **Khó quan sát hành vi.** Test muốn biết `save` được gọi với đơn nào, thông báo chứa nội dung gì, nhưng cộng tác viên thật thường không cung cấp cơ chế ghi nhận đơn giản.
-4. **Khó mô phỏng lỗi hiếm.** Chẳng hạn, muốn kiểm tra trường hợp lưu đơn thất bại trước khi gửi email; không dễ yêu cầu một repository do lớp tự tạo phải ném lỗi đúng lúc.
-5. **Chi phí thực thi cao.** Một kiểm thử logic vài mili giây có thể phải khởi động dịch vụ, chờ kết nối và dọn tài nguyên.
+1. **Unwanted infrastructure setup.** Tests may need a database, SMTP, credentials, and post-run data cleanup.
+2. **Flaky results.** Slow networks, server downtime, changing database state, or misconfigured environments can cause tests to fail even though business rules have not changed.
+3. **Hard to observe behavior.** A test wants to know which order `save` was called with and what the notification contained, yet real collaborators typically lack simple recording mechanisms.
+4. **Hard to simulate rare failures.** For instance, testing the case where saving the order fails before sending email; it is not easy to instruct an internally created repository to throw an error on cue.
+5. **High execution cost.** A logic test that should take a few milliseconds may have to boot services, wait for connections, and clean up resources.
 
-Điều này **không có nghĩa là không thể kiểm thử**: vẫn có thể viết integration test hoặc dùng công cụ can thiệp vào constructor. Tuy nhiên, đó là những giải pháp phức tạp hơn mức cần thiết đối với một unit test của nghiệp vụ.
+This **does not mean testing is impossible**: one can still write integration tests or use tools that intercept constructors. However, those are unnecessarily complex solutions for a business logic unit test.
 
-Sự phân biệt quan trọng:
+An important distinction:
 
-| Loại kiểm thử | Điều muốn xác minh | Phụ thuộc phù hợp |
+| Test type | What to verify | Appropriate dependencies |
 | --- | --- | --- |
-| Unit test cho `OrderService` | Thứ tự hành vi, dữ liệu truyền đi, cách xử lý khi phụ thuộc báo lỗi | Cộng tác viên giả/lưu trong bộ nhớ/ghi nhận lời gọi |
-| Integration test cho `JdbcOrderRepository` | Câu SQL, ánh xạ dữ liệu, giao dịch với database | Cơ sở dữ liệu thử nghiệm thật |
-| Integration test cho `SmtpNotifier` | Kết nối và giao thức gửi thông báo | Máy chủ SMTP thử nghiệm hoặc môi trường tích hợp tương đương |
+| Unit test for `OrderService` | Sequence of actions, passed data, handling when a dependency fails | Fake / in-memory / call-recording collaborators |
+| Integration test for `JdbcOrderRepository` | SQL queries, data mapping, database transactions | Real test database |
+| Integration test for `SmtpNotifier` | Connection and notification protocol | Test SMTP server or equivalent integration environment |
 
-DI giúp unit test thay thế cộng tác viên dễ dàng; **nó không thay thế nhu cầu kiểm thử tích hợp** giữa ứng dụng và hạ tầng thật.
+DI makes swapping collaborators easy in unit tests; **it does not replace the need for integration testing** between the application and real infrastructure.
 
-## 4. Tự tạo phụ thuộc còn làm khó kiểm soát scope và vòng đời
+## 4. Self-Creating Dependencies Also Makes Scope and Lifecycle Hard to Control
 
-Không phải mọi dependency đều có chi phí và vòng đời giống nhau:
+Not all dependencies have the same cost and lifecycle:
 
-- `Clock` hoặc bộ sinh mã có thể cần được kiểm soát để kết quả test xác định trước.
-- HTTP client hay connection pool có thể cần được dùng lại thay vì tạo trùng lặp.
-- Đối tượng giữ trạng thái theo request có thể không an toàn nếu vô tình dùng chung giữa nhiều request.
-- Đối tượng có `close()` cần một nơi xác định rõ trách nhiệm giải phóng tài nguyên.
+- A `Clock` or ID generator may need to be controlled so test results are deterministic.
+- An HTTP client or connection pool may need to be reused rather than duplicated.
+- An object holding per-request state may be unsafe if accidentally shared across multiple requests.
+- An object with `close()` needs a place that clearly defines responsibility for releasing resources.
 
-Nếu lớp nghiệp vụ tự `new` những đối tượng này, nó đồng thời tự ấn định thời điểm tạo và phạm vi sử dụng. Đổi từ tạo mới cho mỗi dịch vụ sang dùng chung một instance thường lại phải sửa lớp nghiệp vụ. Nếu tạo phụ thuộc trong mỗi lần gọi phương thức, vấn đề có thể nghiêm trọng hơn:
+If a business class calls `new` on these objects itself, it simultaneously dictates their creation time and usage scope. Switching from creating a new instance per service to sharing one instance usually requires editing the business class again. Creating dependencies inside every method call can be even worse:
 
 ```java
 public void place(Order order) {
-    OrderRepository repository = new JdbcOrderRepository(/* cấu hình */);
+    OrderRepository repository = new JdbcOrderRepository(/* configuration */);
     repository.save(order);
     // ...
 }
 ```
 
-Ví dụ trên không chỉ khó thay repository khi test mà còn có thể tạo tài nguyên lặp lại ở mỗi lời gọi. **Không thể kết luận mọi lần `new` đều tốn kém**: tác động thực tế phụ thuộc vào cách adapter được cài đặt. Vấn đề thiết kế chắc chắn hơn là nơi xử lý nghiệp vụ đã tự quyết định cả chính sách khởi tạo.
+The example above is not only hard to swap when testing, it can also repeatedly allocate resources on every call. **One cannot conclude that every `new` is expensive**: actual impact depends on how the adapter is implemented. The more certain design flaw is that the business logic has taken over deciding instantiation policy as well.
 
-## 5. Cải tiến: đưa việc tạo phụ thuộc ra ngoài bằng constructor injection
+## 5. Improvement: Moving Dependency Creation Outside via Constructor Injection
 
-Ta giữ nguyên trách nhiệm xử lý đơn hàng, nhưng để nơi khác tạo và chuyển các cộng tác viên vào `OrderService`.
+We keep the order-processing responsibility intact, while letting another place create and pass the collaborators into `OrderService`.
 
 ```java
 import java.util.Objects;
@@ -139,31 +139,31 @@ public final class OrderService {
 
     public void place(Order order) {
         repository.save(order);
-        notifier.send(order.email(), "Đã nhận đơn " + order.id());
+        notifier.send(order.email(), "Received order " + order.id());
     }
 }
 ```
 
-`OrderService` bây giờ chỉ biết **hợp đồng hành vi** của `OrderRepository` và `Notifier`. Nó không biết JDBC được cấu hình thế nào, email được gửi qua SMTP hay hàng đợi, cũng không cần quyết định lúc nào khởi tạo các đối tượng đó.
+`OrderService` now only knows the **behavioral contracts** of `OrderRepository` and `Notifier`. It does not know how JDBC is configured, whether emails are sent over SMTP or a queue, nor does it decide when to instantiate those objects.
 
-Người tạo `OrderService` phải cung cấp đủ cộng tác viên thông qua constructor, vì vậy hai dependency được thể hiện rõ ở API. Các trường `final` giúp giữ nguyên tham chiếu sau khi khởi tạo; `requireNonNull` giúp phát hiện lỗi lắp ghép sớm.
+Whoever creates `OrderService` must supply all collaborators through the constructor, so both dependencies are explicit in the API. The `final` fields preserve the references after construction; `requireNonNull` catches wiring mistakes early.
 
 ```mermaid
 flowchart TD
-    Root["Main / composition root"] -->|"tạo"| R["JdbcOrderRepository"]
-    Root -->|"tạo"| N["SmtpNotifier"]
-    Root -->|"truyền R và N vào constructor"| S["OrderService"]
-    S -->|"dùng qua OrderRepository"| R
-    S -->|"dùng qua Notifier"| N
+    Root["Main / composition root"] -->|"creates"| R["JdbcOrderRepository"]
+    Root -->|"creates"| N["SmtpNotifier"]
+    Root -->|"passes R and N into constructor"| S["OrderService"]
+    S -->|"uses via OrderRepository"| R
+    S -->|"uses via Notifier"| N
 ```
 
-Nơi tập trung tạo và nối các đối tượng này thường được gọi là **composition root** (điểm lắp ghép ứng dụng), chẳng hạn `main()` hoặc mã khởi động của một dịch vụ. Ở production, nó có thể tạo adapter JDBC và SMTP bằng cấu hình thật; trong test, nó có thể truyền đối tượng giả. Các lệnh `new` **không biến mất**: chúng được chuyển đến nơi có trách nhiệm lắp ghép.
+The place that centralizes creating and connecting these objects is commonly called the **composition root** (the application's wiring point), such as `main()` or a service's startup code. In production, it can create JDBC and SMTP adapters with real configuration; in tests, it can pass fake objects. The `new` statements **do not vanish**: they are moved to the place responsible for wiring.
 
-Đó cũng là biểu hiện của **IoC**: `OrderService` không còn tự kiểm soát việc tạo các cộng tác viên. **DI** là kỹ thuật cụ thể để bên ngoài cung cấp những cộng tác viên đó. Chưa cần Spring, Guice hay DI container để áp dụng cách thiết kế này.
+This is also an expression of **IoC**: `OrderService` no longer controls creating its collaborators. **DI** is the specific technique for providing those collaborators from the outside. Spring, Guice, or a DI container is not needed yet to apply this design.
 
-## 6. Thực hành bằng Java thuần: kiểm thử mà không cần database hoặc SMTP
+## 6. Practice in Plain Java: Testing Without a Database or SMTP
 
-Ví dụ sau là một tệp `Main.java` độc lập, chạy với Java 17 trở lên. Nó dùng hai interface nhỏ, một service nhận dependency qua constructor và các implementation kiểm thử viết bằng lambda. Không cần JUnit hay thư viện DI.
+The following example is a standalone `Main.java` file, runnable on Java 17 and above. It uses two small interfaces, a service receiving dependencies via constructor, and test implementations written as lambdas. No JUnit or DI library is required.
 
 ```java
 import java.util.ArrayList;
@@ -194,7 +194,7 @@ final class OrderService {
     void place(Order order) {
         Objects.requireNonNull(order, "order");
         repository.save(order);
-        notifier.send(order.email(), "Đã nhận đơn " + order.id());
+        notifier.send(order.email(), "Received order " + order.id());
     }
 }
 
@@ -203,7 +203,7 @@ public class Main {
         List<Order> saved = new ArrayList<>();
         List<String> sent = new ArrayList<>();
 
-        // Test double: lưu dữ liệu và ghi nhận thông báo trong bộ nhớ.
+        // Test doubles: store data and record notifications in memory.
         OrderRepository inMemoryRepository = order -> saved.add(order);
         Notifier recordingNotifier =
                 (recipient, message) -> sent.add(recipient + ": " + message);
@@ -214,12 +214,12 @@ public class Main {
 
         service.place(order);
 
-        check(saved.equals(List.of(order)), "Phải lưu đúng đơn hàng");
+        check(saved.equals(List.of(order)), "Must save the right order");
         check(sent.equals(List.of(
-                "buyer@example.test: Đã nhận đơn A-101")),
-                "Phải tạo đúng thông báo");
+                "buyer@example.test: Received order A-101")),
+                "Must generate the right notification");
 
-        // Test đường lỗi: lưu thất bại thì không được gửi thông báo.
+        // Failure path test: if saving fails, no notification must be sent.
         List<String> sentAfterFailure = new ArrayList<>();
         OrderRepository failingRepository = ignored -> {
             throw new IllegalStateException("Storage unavailable");
@@ -234,9 +234,9 @@ public class Main {
             failed = true;
         }
 
-        check(failed, "Lỗi lưu đơn phải được truyền ra");
+        check(failed, "Order save failure must propagate");
         check(sentAfterFailure.isEmpty(),
-                "Không gửi thông báo khi chưa lưu được đơn");
+                "Do not send notification when order could not be saved");
 
         System.out.println("PASS");
     }
@@ -249,84 +249,84 @@ public class Main {
 }
 ```
 
-Lưu đoạn mã vào `Main.java` rồi chạy:
+Save the code to `Main.java` and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Hai tình huống được kiểm tra bằng những đối tượng do test chủ động cung cấp:
+Two scenarios are tested using objects explicitly supplied by the test:
 
-1. Khi lưu thành công, repository nhận đúng `Order` và notifier nhận đúng nội dung.
-2. Khi repository ném `IllegalStateException`, notifier không được gọi.
+1. When saving succeeds, the repository receives the exact `Order` and the notifier receives the exact message.
+2. When the repository throws `IllegalStateException`, the notifier is not called.
 
-Điểm quyết định không phải công cụ mock hay lambda, mà là **service không tự tạo các cộng tác viên**. Vì vậy, test thay hành vi của phụ thuộc mà không thay mã nghiệp vụ. Trong hệ thống thực tế, có thể dùng lớp fake riêng hoặc thư viện mock nếu chúng giúp kiểm thử dễ đọc hơn.
+The decisive factor is not a mocking tool or lambda, but that **the service does not create its collaborators itself**. Consequently, the test changes the dependency's behavior without changing business code. In real systems, dedicated fake classes or mocking libraries can be used if they make tests more readable.
 
-**Giới hạn của ví dụ:** nếu lưu đơn thành công nhưng gửi email thất bại, DI tự nó không xử lý được vấn đề nhất quán dữ liệu, giao dịch hay retry. Đây là các quyết định nghiệp vụ và kiến trúc cần giải quyết riêng.
+**Limitation of the example:** if saving the order succeeds but sending email fails, DI by itself does not handle data consistency, transactions, or retries. Those are business and architectural decisions that must be addressed separately.
 
-## 7. Khi nào `new` là bình thường, khi nào nên tiêm phụ thuộc?
+## 7. When Is `new` Normal, and When Should You Inject Dependencies?
 
-Mục tiêu không phải loại bỏ tất cả `new` khỏi mã Java.
+The goal is not to eliminate all `new` calls from Java code.
 
-| Việc tạo đối tượng | Cách nhìn phù hợp |
+| Object creation | Appropriate perspective |
 | --- | --- |
-| `new Order("A-101", email)` để biểu diễn dữ liệu đơn hàng | Bình thường: đối tượng giá trị được tạo cho thao tác đang thực hiện |
-| `new ArrayList<>()` làm danh sách tạm trong một phương thức | Thường bình thường: chi tiết triển khai cục bộ, không cần thay thế từ bên ngoài |
-| `new JdbcOrderRepository(...)` trong `OrderService` | Nên xem xét DI: đây là cộng tác viên hạ tầng cần thay đổi/cấu hình/giả lập |
-| `new HttpClient...` hoặc tạo connection pool trong từng request | Cần xem xét nơi sở hữu và phạm vi dùng lại tài nguyên |
-| `new OrderService(repository, notifier)` tại composition root | Phù hợp: chính nơi này có trách nhiệm tạo và nối các đối tượng |
+| `new Order("A-101", email)` to represent order data | Normal: a value object created for the current operation |
+| `new ArrayList<>()` as a temporary list inside a method | Usually normal: a local implementation detail that does not need external substitution |
+| `new JdbcOrderRepository(...)` inside `OrderService` | Should consider DI: this is an infrastructure collaborator needing substitution/configuration/faking |
+| `new HttpClient...` or creating a connection pool per request | Needs consideration of resource ownership and reuse scope |
+| `new OrderService(repository, notifier)` at the composition root | Appropriate: this place is responsible for creating and connecting objects |
 
-Một số câu hỏi hữu ích khi quyết định:
+Helpful questions when deciding:
 
-- Đây là **giá trị cục bộ** hay **dịch vụ mà lớp hợp tác cùng**?
-- Khi chạy trong test, ta có muốn cung cấp implementation khác hoặc hành vi lỗi theo ý muốn không?
-- Phụ thuộc có cấu hình, kết nối, trạng thái, tài nguyên hoặc vòng đời cần quản lý từ bên ngoài không?
-- Nếu thay implementation, có hợp lý khi buộc sửa lớp đang sử dụng nó không?
+- Is this a **local value** or a **service the class collaborates with**?
+- When running tests, do we want to supply a different implementation or controlled failure behavior?
+- Does the dependency have configuration, connections, state, resources, or a lifecycle that needs external management?
+- If the implementation changes, is it reasonable to force editing the class using it?
 
-Nếu câu trả lời nghiêng về cộng tác viên cần thay thế hoặc điều khiển, constructor injection thường là điểm khởi đầu rõ ràng. Tuy nhiên, **không nhất thiết phải tạo interface cho mọi dependency**. Một lớp cụ thể cũng có thể được truyền qua constructor khi không có nhu cầu đa triển khai hoặc tạo abstraction; interface hữu ích khi nó diễn đạt một hợp đồng ổn định mà phía sử dụng thật sự cần.
+If the answers lean toward a collaborator that needs substitution or control, constructor injection is usually a clear starting point. However, **it is not necessary to create an interface for every dependency**. A concrete class can also be passed through a constructor when there is no need for multiple implementations or abstraction; an interface is useful when it expresses a stable contract that the consumer genuinely needs.
 
-## 8. Lộ trình sửa một lớp đang tự khởi tạo phụ thuộc
+## 8. Roadmap for Refactoring a Class That Instantiates Its Own Dependencies
 
-Với mã hiện có, có thể refactor từng bước để giữ nguyên hành vi:
+With existing code, you can refactor step by step while preserving behavior:
 
-1. **Liệt kê các cộng tác viên** được tạo trong field initializer, constructor hoặc phương thức, đặc biệt đối tượng truy cập I/O, đồng hồ, hệ thống ngoài.
-2. **Xác định trách nhiệm**: lớp cần thao tác nào từ cộng tác viên; cân nhắc interface nhỏ ở ranh giới sử dụng nếu có nhiều implementation hoặc cần test double.
-3. **Thêm tham số constructor**, gán vào trường `final` và xác thực các dependency bắt buộc.
-4. **Chuyển phần `new` ra nơi lắp ghép** để cấu hình và truyền các đối tượng vào service; quyết định rõ ai đóng các tài nguyên cần đóng.
-5. **Viết unit test với cộng tác viên kiểm soát được**, bao gồm đường thành công, đường lỗi và dữ liệu được chuyển đi.
-6. **Giữ integration test phù hợp** để bảo đảm adapter JDBC, SMTP hoặc thành phần thật vẫn hoạt động đúng.
+1. **List the collaborators** created in field initializers, constructors, or methods, especially objects accessing I/O, clocks, or external systems.
+2. **Identify responsibilities:** what operations the class needs from each collaborator; consider small interfaces at usage boundaries if multiple implementations or test doubles are needed.
+3. **Add constructor parameters**, assign them to `final` fields, and validate required dependencies.
+4. **Move the `new` calls to the wiring site** to configure and pass objects into the service; clearly decide who closes closeable resources.
+5. **Write unit tests with controllable collaborators**, covering the happy path, error paths, and passed data.
+6. **Keep appropriate integration tests** to ensure JDBC, SMTP adapters, or real components continue working properly.
 
-Tránh hai cách sửa nửa vời:
+Avoid two half-measures:
 
 ```java
-// Vẫn khóa implementation ngay bên trong lớp sử dụng:
+// Still locks the implementation right inside the consuming class:
 private final OrderRepository repository = new JdbcOrderRepository(/* ... */);
 
-// Chỉ giấu lệnh new sang một helper gọi từ chính service:
+// Merely hides the new call behind a helper invoked from the service itself:
 private final OrderRepository repository = RepositoryFactory.create();
 ```
 
-Trong trường hợp thứ hai, factory có thể có ích ở nơi lắp ghép, nhưng nếu `OrderService` **tự gọi factory cố định**, việc chọn và thay phụ thuộc vẫn nằm ngoài tầm điều khiển của người tạo service. Điều cần thay đổi là **quyền quyết định đưa cộng tác viên nào vào lớp**.
+In the second case, a factory can be useful at the wiring site, but if `OrderService` **calls a fixed factory itself**, selecting and swapping dependencies remains outside the control of the service's creator. What needs to change is **who holds the authority to supply which collaborator enters the class**.
 
-## 9. Tự kiểm tra mức độ hiểu
+## 9. Self-Check
 
-**Tình huống A.** `ReportService` gọi `LocalDate.now()` để quyết định báo cáo thuộc tháng nào. Một test chạy ngày cuối tháng thường thất bại khi sang tháng mới. Nên cân nhắc truyền `Clock` qua constructor rồi dùng `LocalDate.now(clock)`. Lúc test có thể dùng `Clock.fixed(...)` để ngày giờ xác định trước.
+**Scenario A.** `ReportService` calls `LocalDate.now()` to determine which month a report belongs to. A test run on the last day of a month often fails when the month rolls over. Consider passing a `Clock` through the constructor and using `LocalDate.now(clock)`. During tests, `Clock.fixed(...)` can be used to make the date and time deterministic.
 
-**Tình huống B.** `PaymentService` tạo `new ArrayList<>()` để gom lỗi xác thực đầu vào rồi trả kết quả. Chỉ riêng lệnh `new` này chưa phải lý do để thêm DI: danh sách tạm là chi tiết triển khai cục bộ, không phải cộng tác viên hạ tầng cần tiêm.
+**Scenario B.** `PaymentService` creates `new ArrayList<>()` to collect input validation errors and return the result. That `new` statement alone is not a reason to add DI: the temporary list is a local implementation detail, not an infrastructure collaborator needing injection.
 
-**Tình huống C.** `OrderService` đã nhận `Notifier` từ constructor, nhưng `Main` vẫn dùng `new SmtpNotifier(...)`. Đây là thiết kế hợp lý: mã lắp ghép cần tạo implementation thật ở một nơi; `OrderService` chỉ sử dụng hợp đồng `Notifier`.
+**Scenario C.** `OrderService` already receives `Notifier` via constructor, yet `Main` still uses `new SmtpNotifier(...)`. This is a sound design: the wiring code needs to instantiate the real implementation in one place; `OrderService` only uses the `Notifier` contract.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Tự tạo cộng tác viên bên trong lớp** trộn nghiệp vụ với lựa chọn implementation, cấu hình và vòng đời.
-- Sự ràng buộc đó làm thay đổi hạ tầng lan sang mã nghiệp vụ; unit test khó cô lập side effect và mô phỏng tình huống lỗi.
-- **Constructor injection** công khai dependency và cho phép người gọi quyết định dùng đối tượng thật hay đối tượng kiểm thử.
-- **Composition root** là nơi tạo, cấu hình và lắp ghép các đối tượng; DI thực hiện được bằng Java thuần trước khi học DI container.
-- `new` cho đối tượng giá trị hoặc dữ liệu tạm vẫn là bình thường; mục tiêu là quản lý ranh giới giữa **sử dụng** và **khởi tạo các cộng tác viên cần kiểm soát**.
+- **Creating collaborators inside a class** mixes business logic with implementation selection, configuration, and lifecycle.
+- That coupling causes infrastructure changes to spill into business code; unit tests struggle to isolate side effects and simulate failure cases.
+- **Constructor injection** makes dependencies explicit and lets the caller decide whether to pass real or test objects.
+- The **composition root** is where objects are created, configured, and wired; DI can be practiced in plain Java before learning a DI container.
+- Using `new` for value objects or temporary data remains normal; the goal is managing the boundary between **using** and **instantiating controllable collaborators**.

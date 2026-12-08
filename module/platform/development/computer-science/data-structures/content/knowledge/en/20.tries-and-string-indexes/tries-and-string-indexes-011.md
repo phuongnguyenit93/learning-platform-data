@@ -1,42 +1,42 @@
-# Mảng hậu tố và mảng tiền tố chung dài nhất
+# Suffix Arrays and Longest Common Prefix Arrays
 
-Khi cần tìm một mẫu trong văn bản nhiều lần, liệt kê các chuỗi con lặp lại, hoặc tìm đoạn văn bản chung dài nhất giữa hai chuỗi, việc quét lại toàn bộ văn bản cho từng truy vấn sẽ tốn kém. **Mảng hậu tố (suffix array)** sắp xếp tất cả hậu tố của một chuỗi theo thứ tự từ điển. **Mảng tiền tố chung dài nhất (LCP array)** lưu độ dài tiền tố chung giữa những hậu tố đứng cạnh nhau trong thứ tự đó. Hai cấu trúc kết hợp tạo nên một chỉ mục chuỗi gọn, hỗ trợ nhiều truy vấn hiệu quả.
+When searching for a pattern in text repeatedly, listing repeated substrings, or finding the longest common substring between two strings, rescanning the entire text for each query is costly. A **suffix array** sorts all suffixes of a string in lexicographical order. A **Longest Common Prefix (LCP) array** stores the common prefix length between adjacent suffixes in that sorted order. Together, the two structures form a compact string index supporting many efficient queries.
 
-Bài này dùng thuật ngữ LCP array cho mảng lưu *Longest Common Prefix* giữa các hậu tố kề nhau trong suffix array. Cần phân biệt nó với **prefix-function** của KMP hoặc Z-array: các cấu trúc đó cũng liên quan tới tiền tố, nhưng lưu thông tin khác và phục vụ những thuật toán khác. Để tránh nhầm chỉ số, bài chọn quy ước: nếu **SA[r]** là vị trí bắt đầu của hậu tố đứng thứ r, thì **LCP[r]** là độ dài tiền tố chung của **SA[r−1]** và **SA[r]**; riêng **LCP[0] = 0**.
+This lesson uses the term LCP array for the array storing the *Longest Common Prefix* between adjacent suffixes in the suffix array. Distinguish it from KMP's **prefix-function** or the Z-array: those structures also relate to prefixes, yet store different information and serve different algorithms. To avoid index confusion, this lesson adopts the convention: if **SA[r]** is the start position of the r-th suffix, then **LCP[r]** is the common prefix length of **SA[r−1]** and **SA[r]**; specifically **LCP[0] = 0**.
 
-Bài thuộc chương **Trie và chỉ mục chuỗi** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này trình bày cách sắp xếp hậu tố, xây dựng suffix array bằng prefix doubling, tính LCP bằng Kasai, tìm kiếm mẫu và khai thác hai mảng cho các bài toán chuỗi.
+This lesson belongs to the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to select appropriate structures. This lesson presents suffix sorting, suffix array construction via prefix doubling, LCP computation via Kasai's algorithm, pattern search, and exploiting both arrays for string problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa hậu tố của chuỗi và giải thích thứ tự từ điển giữa các hậu tố.
-2. Xây dựng suffix array và mảng rank nghịch đảo.
-3. Phân biệt suffix array với LCP array, prefix-function KMP và Z-array.
-4. Phát biểu rõ quy ước chỉ số LCP[r] = lcp(SA[r−1], SA[r]).
-5. Mô tả thuật toán prefix doubling để xây dựng suffix array.
-6. Giải thích thuật toán Kasai tính toàn bộ LCP trong O(n).
-7. Tìm tất cả vị trí xuất hiện của một mẫu bằng hai lần tìm kiếm nhị phân trên suffix array.
-8. Tìm chuỗi con lặp dài nhất và đếm số chuỗi con phân biệt.
-9. Kết hợp suffix array với LCP để tìm chuỗi con chung dài nhất giữa hai chuỗi.
-10. Phân tích thời gian, bộ nhớ và những giới hạn khi dùng chỉ mục này.
-11. Chọn suffix array, trie hoặc KMP theo kiểu truy vấn chuỗi.
+1. Define suffixes of a string and explain lexicographical ordering among suffixes.
+2. Construct a suffix array and its inverse rank array.
+3. Distinguish suffix arrays from LCP arrays, KMP prefix-functions, and Z-arrays.
+4. Clearly state the indexing convention `LCP[r] = lcp(SA[r−1], SA[r])`.
+5. Describe the prefix doubling algorithm for building a suffix array.
+6. Explain Kasai's algorithm for computing the entire LCP array in O(n).
+7. Find all occurrences of a pattern using two binary searches on a suffix array.
+8. Find the longest repeated substring and count distinct substrings.
+9. Combine suffix arrays with LCP to find the longest common substring between two strings.
+10. Analyze time, space, and limitations of using this index.
+11. Choose among suffix arrays, tries, or KMP depending on the string query type.
 
-## 2. Hậu tố và thứ tự từ điển
+## 2. Suffixes and Lexicographical Order
 
-### 2.1. Hậu tố là gì?
+### 2.1. What Is a Suffix?
 
-Với chuỗi S có độ dài n, một hậu tố bắt đầu tại vị trí i là phần chuỗi từ i đến cuối:
+For a string S of length n, a suffix starting at position i is the portion of the string from i to the end:
 
 \[
 S[i..n).
 \]
 
-Chuỗi có n hậu tố không rỗng, tương ứng các vị trí bắt đầu từ 0 tới n−1.
+A string has n non-empty suffixes, corresponding to start positions 0 through n−1.
 
-Ví dụ với chuỗi **banana**:
+Example with the string **banana**:
 
-| Vị trí i | Hậu tố S[i..n) |
+| Position i | Suffix S[i..n) |
 | ---: | --- |
 | 0 | banana |
 | 1 | anana |
@@ -45,17 +45,17 @@ Ví dụ với chuỗi **banana**:
 | 4 | na |
 | 5 | a |
 
-Mỗi hậu tố giữ nguyên thứ tự ký tự từ vị trí bắt đầu tới cuối chuỗi. Hậu tố ngắn hơn có thể là tiền tố của hậu tố dài hơn.
+Each suffix preserves character order from its starting position to the end of the string. A shorter suffix can be a prefix of a longer suffix.
 
-### 2.2. So sánh từ điển
+### 2.2. Lexicographical Comparison
 
-Thứ tự từ điển so sánh từng ký tự từ trái sang phải:
+Lexicographical order compares characters from left to right:
 
-- Tại vị trí đầu tiên khác nhau, chuỗi có ký tự nhỏ hơn đứng trước.
-- Nếu một chuỗi là tiền tố của chuỗi kia, chuỗi ngắn hơn đứng trước.
-- Hai chuỗi bằng nhau nếu mọi ký tự và độ dài đều bằng nhau.
+- At the first differing position, the string with the smaller character comes first.
+- If one string is a prefix of the other, the shorter string comes first.
+- Two strings are equal if all characters and lengths match.
 
-Với các hậu tố của **banana**, thứ tự tăng dần là:
+For the suffixes of **banana**, ascending order is:
 
 ~~~text
 a
@@ -66,32 +66,32 @@ na
 nana
 ~~~
 
-Do đó, dãy vị trí bắt đầu tương ứng là:
+Thus, the corresponding sequence of starting positions is:
 
 ~~~text
 SA = [5, 3, 1, 0, 4, 2]
 ~~~
 
-### 2.3. Suffix array lưu gì?
+### 2.3. What Does a Suffix Array Store?
 
-Suffix array là một hoán vị của các vị trí bắt đầu hậu tố:
+A suffix array is a permutation of suffix starting positions:
 
 \[
 SA[0],SA[1],\ldots,SA[n-1].
 \]
 
-Tính chất:
+Properties:
 
-- Mỗi số từ 0 tới n−1 xuất hiện đúng một lần.
-- Hậu tố bắt đầu tại **SA[0]** là hậu tố nhỏ nhất theo thứ tự từ điển.
-- Hậu tố bắt đầu tại **SA[n−1]** là hậu tố lớn nhất.
-- Các hậu tố theo thứ tự SA tăng dần nếu vị trí bắt đầu khác nhau và chuỗi được so sánh theo thứ tự toàn phần.
+- Each integer from 0 to n−1 appears exactly once.
+- The suffix starting at **SA[0]** is the lexicographically smallest suffix.
+- The suffix starting at **SA[n−1]** is the largest suffix.
+- Suffixes in SA order strictly increase if starting positions differ and strings are compared under a total order.
 
-Suffix array **không lưu bản sao của tất cả hậu tố**. Nó chỉ lưu n chỉ số nguyên. Khi cần so sánh hoặc đọc một hậu tố, ta dùng chỉ số đó để truy cập chuỗi gốc.
+A suffix array **does not store copies of all suffixes**. It stores only n integer indices. Whenever a suffix needs to be compared or read, that index is used to access the original string.
 
-### 2.4. Vì sao không lưu trực tiếp danh sách hậu tố?
+### 2.4. Why Not Store the List of Suffix Strings Directly?
 
-Cách đơn giản là tạo n chuỗi con rồi sắp xếp:
+The naive way creates n substrings and sorts them:
 
 ~~~python
 suffixes = [(text[i:], i) for i in range(len(text))]
@@ -99,41 +99,41 @@ suffixes.sort()
 sa = [start for suffix, start in suffixes]
 ~~~
 
-Cách này dễ hiểu nhưng tạo nhiều bản sao ký tự. Tổng số ký tự trong các hậu tố là:
+This is easy to understand yet allocates many character copies. The total number of characters across all suffixes is:
 
 \[
 n+(n-1)+\cdots+1=O(n^2).
 \]
 
-Chi phí so sánh chuỗi cũng có thể phụ thuộc độ dài tiền tố chung. Với văn bản lớn, ta muốn xây suffix array bằng các chỉ số và rank thay vì sao chép toàn bộ hậu tố.
+String comparison cost can also depend on common prefix length. For large texts, we want to build the suffix array using indices and ranks rather than copying all suffixes.
 
-## 3. Xây dựng suffix array bằng prefix doubling
+## 3. Building a Suffix Array with Prefix Doubling
 
-### 3.1. Ý tưởng: xếp hạng các đoạn dài gấp đôi
+### 3.1. Idea: Ranking Segments of Doubling Length
 
-Ban đầu, mỗi hậu tố được xếp hạng theo ký tự đầu tiên. Sau đó, ta tăng độ dài tiền tố được dùng để so sánh:
+Initially, each suffix is ranked by its first character. Afterward, we double the prefix length used for comparison:
 
-- Vòng đầu: xét 1 ký tự.
-- Vòng tiếp theo: xét 2 ký tự.
-- Tiếp theo: 4 ký tự.
-- Rồi 8, 16, ... cho tới khi phân biệt được tất cả hậu tố.
+- Round 1: examine 1 character.
+- Next round: examine 2 characters.
+- Next: 4 characters.
+- Then 8, 16, ... until all suffixes are distinguished.
 
-Ở mỗi vòng với độ dài **step**, hậu tố bắt đầu tại i được biểu diễn bằng cặp rank:
+In each round with length **step**, the suffix starting at i is represented by a rank pair:
 
 \[
 (rank[i], rank[i+step]).
 \]
 
-Nếu i+step vượt cuối chuỗi, thành phần thứ hai dùng giá trị sentinel nhỏ hơn mọi rank hợp lệ, chẳng hạn −1. Cặp rank này mô tả thứ tự của đoạn dài tối đa 2 × step bắt đầu tại i.
+If `i+step` goes past the end of the string, the second component uses a sentinel value smaller than all valid ranks, such as −1. This rank pair describes the order of the segment of length up to `2 × step` starting at i.
 
-Sắp xếp các vị trí theo cặp rank, rồi gán rank mới theo thứ tự cặp. Khi tất cả hậu tố có rank riêng, ta đã có suffix array.
+Sort positions by their rank pairs, then assign new ranks in pair order. Once all suffixes have distinct ranks, we have the suffix array.
 
-### 3.2. Ví dụ với chuỗi banana
+### 3.2. Example with banana
 
-Các ký tự đầu tiên tạo rank theo thứ tự chữ cái:
+First characters establish initial alphabetical ranks:
 
 ~~~text
-Hậu tố   Ký tự đầu
+Suffix   First char
 banana      b
 anana       a
 nana        n
@@ -142,15 +142,15 @@ na          n
 a           a
 ~~~
 
-Ở vòng đầu, các hậu tố bắt đầu bằng a có cùng rank; tương tự những hậu tố bắt đầu bằng n. Khi xét 2 ký tự, các cặp rank phân biệt thêm:
+In the first round, suffixes starting with `a` share the same rank; similarly for suffixes starting with `n`. When examining 2 characters, rank pairs distinguish further:
 
-- a và ana có hai ký tự đầu lần lượt là a và an.
-- ana và anana có cùng tiền tố an, nên cần vòng tiếp theo để phân biệt.
-- Những hậu tố bắt đầu bằng n cũng được sắp theo các ký tự kế tiếp.
+- `a` and `ana` have leading characters `a` and `an`.
+- `ana` and `anana` share prefix `an`, so another round is needed to distinguish them.
+- Suffixes starting with `n` are likewise ordered by subsequent characters.
 
-Các vòng tiếp tục cho tới khi thứ tự của mọi hậu tố được xác định.
+Rounds continue until the ordering of every suffix is determined.
 
-### 3.3. Mã Python
+### 3.3. Python Code
 
 ~~~python
 def suffix_array(text):
@@ -194,7 +194,7 @@ def suffix_array(text):
 
         rank = new_rank
 
-        # Mọi hậu tố đã có một rank riêng.
+        # Every suffix now has a distinct rank.
         if rank[sa[-1]] == n - 1:
             break
 
@@ -203,32 +203,32 @@ def suffix_array(text):
     return sa
 ~~~
 
-Hàm dùng rank ký tự Unicode theo thứ tự code point của Python. Giá trị −1 đại diện phần hậu tố đã đi qua cuối chuỗi và nhỏ hơn mọi rank thật.
+The function ranks Unicode characters according to Python's code point order. The value −1 represents passing past the end of the string and is smaller than any real rank.
 
-### 3.4. Vì sao doubling kết thúc?
+### 3.4. Why Does Doubling Terminate?
 
-Ở mỗi vòng, độ dài đoạn được phân biệt tăng gấp đôi. Khi độ dài xét đạt ít nhất n, hai hậu tố khác vị trí không thể có cùng toàn bộ nội dung vì chúng có độ dài khác nhau hoặc kết thúc ở vị trí khác nhau. Thuật toán cũng có thể dừng sớm khi mọi rank đã khác nhau.
+In each round, the distinguished segment length doubles. Once the inspected length reaches at least n, two suffixes at different positions cannot have identical full contents because they have different lengths or terminate at different places. The algorithm can also stop early once all ranks are distinct.
 
-Vì mỗi vòng sort n chỉ số theo khóa cặp và có O(log n) vòng:
+Since each round sorts n indices by pair keys and there are O(log n) rounds:
 
-- Một vòng sort: O(n log n) phép so sánh theo cách cài đặt Python này.
-- Số vòng: O(log n).
-- Tổng thời gian: O(n log² n).
-- Bộ nhớ phụ: O(n), ngoài chuỗi đầu vào.
+- One sorting round: O(n log n) comparisons in this Python implementation.
+- Number of rounds: O(log n).
+- Total time: O(n log² n).
+- Auxiliary space: O(n), besides the input string.
 
-Có các triển khai dùng counting sort/radix sort cho các cặp rank để đạt O(n log n). Bài này dùng sort của Python để mã ngắn, dễ đọc và dễ kiểm chứng hơn.
+Implementations using counting sort or radix sort on rank pairs can achieve O(n log n). This lesson uses Python's `sort` to keep the code concise, readable, and easy to verify.
 
-## 4. Mảng rank nghịch đảo
+## 4. Inverse Rank Array
 
-Suffix array cho biết hậu tố nào đứng ở thứ hạng r. Nhiều thuật toán cần câu trả lời ngược lại: hậu tố bắt đầu tại i đứng ở thứ hạng nào?
+The suffix array tells which suffix sits at rank r. Many algorithms need the reverse answer: at which rank does the suffix starting at i sit?
 
-Ta tạo mảng **rank**:
+We build the **rank** array:
 
 \[
 rank[SA[r]]=r.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 SA = [5, 3, 1, 0, 4, 2]
@@ -243,46 +243,46 @@ rank[5] = 0
 rank = [3, 2, 5, 1, 4, 0]
 ~~~
 
-Hai mảng là nghịch đảo của nhau:
+The two arrays are inverses of each other:
 
-- **SA[r]** trả vị trí bắt đầu của hậu tố đứng thứ r.
-- **rank[i]** trả thứ hạng của hậu tố bắt đầu tại i.
+- **SA[r]** returns the starting position of the suffix at rank r.
+- **rank[i]** returns the rank of the suffix starting at position i.
 
-Ta cần rank trong thuật toán Kasai để biết hậu tố kế cận của mỗi hậu tố trong thứ tự suffix array.
+We need `rank` in Kasai's algorithm to locate each suffix's neighbor in suffix array order.
 
-## 5. Mảng LCP: tiền tố chung dài nhất giữa các hậu tố kề nhau
+## 5. LCP Array: Longest Common Prefix Between Adjacent Suffixes
 
-### 5.1. Định nghĩa LCP
+### 5.1. Definition of LCP
 
-LCP (Longest Common Prefix) của hai chuỗi là độ dài tiền tố chung dài nhất của chúng.
+LCP (Longest Common Prefix) of two strings is the length of their longest common prefix.
 
-Ví dụ:
+Example:
 
-- LCP(banana, band) = 3, vì cùng bắt đầu bằng ban.
-- LCP(ana, anana) = 3, vì cùng bắt đầu bằng ana.
+- LCP(banana, band) = 3, because both start with `ban`.
+- LCP(ana, anana) = 3, because both start with `ana`.
 - LCP(abc, xyz) = 0.
 
-Trong suffix array, ta chỉ cần tính LCP giữa các hậu tố **đứng cạnh nhau** theo thứ tự từ điển.
+In a suffix array, we only need to compute LCP between **adjacent** suffixes in lexicographical order.
 
-### 5.2. Quy ước chỉ số trong bài
+### 5.2. Indexing Convention in This Lesson
 
-Để thống nhất, bài dùng:
+For consistency, this lesson uses:
 
 \[
 LCP[0]=0
 \]
 
-và với r > 0:
+and for r > 0:
 
 \[
 LCP[r]=lcp(S[SA[r-1]..],S[SA[r]..]).
 \]
 
-Nói cách khác, **LCP[r]** so sánh hậu tố ở hạng r với hậu tố đứng ngay trước nó ở hạng r−1.
+In other words, **LCP[r]** compares the suffix at rank r with the suffix immediately preceding it at rank r−1.
 
-Một số tài liệu dùng quy ước ngược: LCP[r] so sánh SA[r] với SA[r+1] và đặt phần tử cuối bằng 0. Cả hai đều hợp lệ; chỉ số trong công thức và code phải nhất quán.
+Some texts use the opposite convention: `LCP[r]` compares `SA[r]` with `SA[r+1]` and sets the last element to 0. Both are valid; indices in formulas and code must match consistently.
 
-### 5.3. Ví dụ banana
+### 5.3. Example banana
 
 Suffix array:
 
@@ -290,44 +290,44 @@ Suffix array:
 SA = [5, 3, 1, 0, 4, 2]
 ~~~
 
-Bảng hậu tố kề nhau:
+Table of adjacent suffixes:
 
-| r | SA[r] | Hậu tố hiện tại | Hậu tố trước | LCP[r] |
+| r | SA[r] | Current suffix | Previous suffix | LCP[r] |
 | ---: | ---: | --- | --- | ---: |
-| 0 | 5 | a | Không có | 0 |
+| 0 | 5 | a | None | 0 |
 | 1 | 3 | ana | a | 1 |
 | 2 | 1 | anana | ana | 3 |
 | 3 | 0 | banana | anana | 0 |
 | 4 | 4 | na | banana | 0 |
 | 5 | 2 | nana | na | 2 |
 
-Kết quả:
+Result:
 
 ~~~text
 LCP = [0, 1, 3, 0, 0, 2]
 ~~~
 
-Ví dụ **LCP[2] = 3** vì hậu tố anana và ana cùng bắt đầu bằng ana.
+For instance, **LCP[2] = 3** because suffixes `anana` and `ana` both start with `ana`.
 
-### 5.4. LCP lưu thông tin gì và không lưu gì?
+### 5.4. What Information Does LCP Store and Not Store?
 
-LCP array lưu độ dài tiền tố chung giữa những hậu tố kề nhau trong suffix array. Nó không lưu chuỗi con chung trực tiếp; muốn lấy chuỗi, ta dùng một vị trí bắt đầu trong SA và độ dài LCP để cắt từ văn bản gốc.
+The LCP array stores common prefix lengths between adjacent suffixes in the suffix array. It does not store common substrings directly; to retrieve the string, take a starting position from SA and an LCP length to slice the original text.
 
-LCP array cũng không phải:
+The LCP array is also not:
 
-- Prefix-function của KMP, vốn đo tiền tố dài nhất đồng thời là hậu tố của từng tiền tố chuỗi.
-- Z-array, vốn đo LCP giữa chuỗi gốc và hậu tố bắt đầu tại từng vị trí.
-- Mảng lưu LCP giữa mọi cặp hậu tố; lưu mọi cặp sẽ cần O(n²) giá trị.
+- KMP's prefix-function, which measures the longest proper prefix that is also a suffix of each string prefix.
+- The Z-array, which measures the LCP between the original string and the suffix starting at each position.
+- A table storing LCP for all pairs of suffixes; storing all pairs would require O(n²) values.
 
-Điểm mạnh của LCP array là n−1 so sánh kề nhau đủ để suy ra nhiều truy vấn về chuỗi con lặp và các đoạn có tiền tố chung.
+The strength of the LCP array is that n−1 adjacent comparisons suffice to answer many queries about repeated substrings and segments sharing prefixes.
 
-## 6. Tính LCP bằng thuật toán Kasai
+## 6. Computing LCP with Kasai's Algorithm
 
-### 6.1. Cách tính trực tiếp quá tốn kém
+### 6.1. Direct Computation Is Too Costly
 
-Có thể tính LCP của từng cặp hậu tố kề nhau bằng cách so sánh ký tự từ đầu cho tới khi khác nhau. Một cặp có thể cần O(n) thời gian; có n−1 cặp nên tổng thời gian worst-case O(n²).
+We could compute LCP for each pair of adjacent suffixes by comparing characters from the start until they differ. One pair can take O(n) time; there are n−1 pairs, yielding O(n²) worst-case time.
 
-Ví dụ chuỗi gồm toàn ký tự a, các hậu tố kề nhau có LCP rất dài:
+For example, a string of all `a` characters has very long LCPs between adjacent suffixes:
 
 ~~~text
 aaaaaa
@@ -338,35 +338,35 @@ aa
 a
 ~~~
 
-Tính lại từ đầu cho từng cặp sẽ lặp đi lặp lại nhiều phép so sánh.
+Recomputing from scratch for every pair repeats many character comparisons.
 
-### 6.2. Ý tưởng Kasai: tái sử dụng phần đã biết
+### 6.2. Kasai's Idea: Reusing What Is Already Known
 
-Kasai tận dụng tính chất:
+Kasai exploits the property:
 
-> Nếu LCP giữa hậu tố bắt đầu tại i và hậu tố đứng trước nó là h, thì khi chuyển sang hậu tố bắt đầu tại i+1, ta có thể bắt đầu so sánh từ ít nhất h−1 ký tự đầu (nếu vẫn còn hậu tố đứng trước).
+> If the LCP between the suffix starting at i and its predecessor is h, then when moving to the suffix starting at i+1, comparison can start from at least h−1 leading characters (if a predecessor suffix still exists).
 
-Khi bỏ ký tự đầu ở cả hai chuỗi, một tiền tố chung dài h giảm còn ít nhất h−1. Ta không cần kiểm tra lại các ký tự đã biết khớp.
+Dropping the first character from both strings reduces a common prefix of length h to at least h−1. We do not need to re-verify characters already known to match.
 
-Thuật toán:
+Algorithm:
 
-1. Tạo mảng rank nghịch đảo từ suffix array.
-2. Duyệt vị trí i trong chuỗi gốc.
-3. Lấy r = rank[i].
-4. Nếu r = 0, hậu tố i là hậu tố nhỏ nhất; không có hậu tố đứng trước, đặt h = 0.
-5. Nếu r > 0, lấy j = SA[r−1].
-6. Bắt đầu so sánh từ độ dài h đã giữ lại; tăng h khi ký tự bằng nhau.
-7. Ghi LCP[r] = h.
-8. Giảm h đi một trước khi chuyển sang i tiếp theo.
+1. Build the inverse `rank` array from the suffix array.
+2. Iterate positions i in the original string.
+3. Take r = rank[i].
+4. If r = 0, suffix i is the smallest suffix; it has no predecessor, so set h = 0.
+5. If r > 0, take j = SA[r−1].
+6. Start comparing from the retained length h; increment h while characters match.
+7. Record LCP[r] = h.
+8. Decrement h by one before moving to the next i.
 
-### 6.3. Mã Python
+### 6.3. Python Code
 
 ~~~python
 def lcp_array(text, sa):
     n = len(text)
 
     if len(sa) != n or set(sa) != set(range(n)):
-        raise ValueError("sa phải là hoán vị các vị trí 0..n-1")
+        raise ValueError("sa must be a permutation of positions 0..n-1")
 
     rank = [0] * n
     for order, start in enumerate(sa):
@@ -399,7 +399,7 @@ def lcp_array(text, sa):
     return lcp
 ~~~
 
-### 6.4. Dùng thử
+### 6.4. Quick Test
 
 ~~~python
 text = "banana"
@@ -411,51 +411,51 @@ assert sa == [5, 3, 1, 0, 4, 2]
 assert lcp == [0, 1, 3, 0, 0, 2]
 ~~~
 
-### 6.5. Vì sao Kasai là O(n)?
+### 6.5. Why Is Kasai O(n)?
 
-Trong vòng lặp, biến **common** được giữ lại thay vì đặt lại về 0 sau mỗi vị trí. Khi thứ hạng lớn hơn 0, ta giảm common tối đa một trước khi chuyển sang vị trí kế tiếp. Nếu gặp hậu tố có rank bằng 0, không có hậu tố đứng trước nên ta đặt common về 0; trường hợp này chỉ xảy ra tại một vị trí bắt đầu duy nhất.
+Inside the loop, **common** is carried over instead of reset to 0 after each position. When rank is greater than 0, we decrease `common` by at most one before moving to the next position. When hitting the suffix with rank 0, there is no predecessor so we set `common` to 0; this happens at only a single starting position.
 
-Tổng số lần tăng của **common** bị chặn bởi O(n): mỗi lần tăng cần so sánh thêm một ký tự; các lần chuyển vị trí chỉ làm common giảm tối đa một, ngoài một lần reset về 0 tại hậu tố nhỏ nhất. Vì common không vượt n, tổng số phép so sánh ký tự trong toàn thuật toán là O(n), sau khi đã có suffix array và rank.
+The total number of increments of **common** is bounded by O(n): each increment performs one extra character comparison; position steps decrease `common` by at most one, apart from the single reset to 0 at the smallest suffix. Since `common` never exceeds n, total character comparisons across the entire algorithm are O(n), given the suffix array and rank array.
 
-- Thời gian: O(n).
-- Bộ nhớ phụ: O(n) cho rank và LCP.
+- Time: O(n).
+- Auxiliary space: O(n) for `rank` and `LCP`.
 
-Tổng chi phí xây dựng cả hai mảng bằng prefix doubling và Kasai trong bài là O(n log² n), vì bước xây suffix array chi phối.
+Total cost to construct both arrays using prefix doubling and Kasai in this lesson is O(n log² n), dominated by suffix array construction.
 
-## 7. Tìm kiếm mẫu bằng suffix array
+## 7. Pattern Search Using a Suffix Array
 
-### 7.1. Tại sao có thể tìm bằng binary search?
+### 7.1. Why Can Binary Search Be Used?
 
-Các hậu tố đã được sắp xếp theo thứ tự từ điển. Nếu mẫu P là tiền tố của một hậu tố, những hậu tố bắt đầu bằng P nằm cạnh nhau trong suffix array.
+Suffixes are already sorted lexicographically. If pattern P is a prefix of a suffix, suffixes starting with P sit contiguously in the suffix array.
 
-Ví dụ tìm mẫu **ana** trong **banana**:
+Example searching for pattern **ana** in **banana**:
 
 ~~~text
 SA:       [5, 3, 1, 0, 4, 2]
-Hậu tố:   a, ana, anana, banana, na, nana
+Suffixes: a, ana, anana, banana, na, nana
 
-Nhóm khớp:
+Matching group:
            [ana, anana]
-Vị trí:      3,   1
+Positions:   3,   1
 ~~~
 
-Ta dùng hai lần binary search để tìm đoạn chỉ số [left, right) chứa tất cả hậu tố bắt đầu bằng mẫu:
+We use two binary searches to find the index interval `[left, right)` containing all suffixes starting with the pattern:
 
-- **left**: vị trí đầu tiên có hậu tố không nhỏ hơn mẫu theo phép so sánh prefix-aware.
-- **right**: vị trí đầu tiên có hậu tố lớn hơn vùng khớp.
-- Số lần xuất hiện là **right − left**.
+- **left**: first position whose suffix is not less than pattern under prefix-aware comparison.
+- **right**: first position whose suffix is greater than the matching region.
+- Occurrence count is **right − left**.
 
-### 7.2. So sánh hậu tố với mẫu
+### 7.2. Comparing a Suffix to a Pattern
 
-Khi so hậu tố S[i..] với mẫu P:
+When comparing suffix S[i..] to pattern P:
 
-- Nếu gặp ký tự khác nhau, so sánh hai ký tự đó.
-- Nếu toàn bộ P khớp, coi hậu tố bằng P trong phép so sánh này, kể cả hậu tố còn ký tự phía sau.
-- Nếu hậu tố hết trước khi P khớp hết, hậu tố nhỏ hơn P.
+- If differing characters are encountered, compare those two characters.
+- If all of P matches, treat the suffix as equal to P in this comparison, even if the suffix has trailing characters.
+- If the suffix ends before P finishes matching, the suffix is smaller than P.
 
-Quy tắc “coi bằng khi mẫu là tiền tố” giúp mọi hậu tố khớp P tạo thành một đoạn liên tục.
+This rule of "treating equal when pattern is a prefix" groups all suffixes matching P into a single contiguous interval.
 
-### 7.3. Mã Python tìm mọi vị trí
+### 7.3. Python Code to Find All Positions
 
 ~~~python
 def compare_suffix_to_pattern(text, start, pattern):
@@ -471,18 +471,18 @@ def compare_suffix_to_pattern(text, start, pattern):
         if text[position] > char:
             return 1
 
-    # Mẫu đã khớp hết: hậu tố bắt đầu bằng pattern.
+    # Full pattern matched: suffix starts with pattern.
     return 0
 
 
 def find_pattern(text, sa, pattern):
     n = len(sa)
 
-    # Quy ước riêng: chuỗi rỗng khớp tại mọi ranh giới.
+    # Explicit convention: empty string matches at every boundary.
     if pattern == "":
         return list(range(len(text) + 1))
 
-    # Lower bound: phần tử đầu tiên có compare >= 0.
+    # Lower bound: first element with compare >= 0.
     left = 0
     right = n
 
@@ -499,7 +499,7 @@ def find_pattern(text, sa, pattern):
 
     first = left
 
-    # Upper bound: phần tử đầu tiên có compare > 0.
+    # Upper bound: first element with compare > 0.
     left = first
     right = n
 
@@ -517,9 +517,9 @@ def find_pattern(text, sa, pattern):
     return sa[first:left]
 ~~~
 
-Hàm trả vị trí theo **thứ tự suffix array**, không phải thứ tự tăng dần của vị trí trong văn bản. Nếu caller cần vị trí theo thứ tự xuất hiện trong văn bản, có thể sắp xếp kết quả thêm.
+The function returns positions in **suffix array order**, not ascending order of position in the text. If the caller needs positions ordered by appearance in the text, the result can be sorted additionally.
 
-### 7.4. Ví dụ
+### 7.4. Example
 
 ~~~python
 text = "banana"
@@ -531,47 +531,47 @@ assert find_pattern(text, sa, "xyz") == []
 assert find_pattern(text, sa, "") == [0, 1, 2, 3, 4, 5, 6]
 ~~~
 
-### 7.5. Độ phức tạp tìm kiếm
+### 7.5. Search Complexity
 
-Mỗi phép so sánh hậu tố với mẫu tốn tối đa O(m), với m là độ dài mẫu. Binary search thực hiện O(log n) lần so sánh; sau đó trả k vị trí:
+Each suffix-to-pattern comparison takes at most O(m), where m is pattern length. Binary search performs O(log n) comparisons, then returns k positions:
 
 \[
 O(m\log n+k).
 \]
 
-Nếu cần sắp xếp k vị trí theo thứ tự văn bản, cộng thêm O(k log k).
+If the k positions must be sorted in text order, add O(k log k).
 
-Có những thuật toán tìm kiếm trên suffix array dùng LCP-aware binary search để giảm việc so sánh lại tiền tố, nhưng bản cơ bản trên dễ hiểu và phù hợp để học cơ chế định vị đoạn khớp.
+Suffix array search algorithms using LCP-aware binary search exist to avoid re-comparing prefixes, yet the basic version above is straightforward and suitable for learning how the matching interval is located.
 
-## 8. Tìm chuỗi con lặp dài nhất
+## 8. Finding the Longest Repeated Substring
 
-### 8.1. Quan sát từ LCP
+### 8.1. Observation from LCP
 
-Nếu hai hậu tố có LCP bằng h, thì có một chuỗi con độ dài h xuất hiện ở ít nhất hai vị trí.
+If two suffixes have an LCP of h, then a substring of length h occurs at at least two positions.
 
-Để tìm chuỗi con lặp dài nhất giữa mọi cặp vị trí, chỉ cần lấy LCP lớn nhất giữa hai hậu tố kề nhau trong suffix array:
+To find the longest repeated substring across all pairs of positions, simply take the largest LCP between adjacent suffixes in the suffix array:
 
 \[
 L=\max_{1\le r<n} LCP[r].
 \]
 
-Lý do: nếu một chuỗi con P xuất hiện ở nhiều hậu tố, các hậu tố có tiền tố P tạo thành một đoạn liên tục trong thứ tự từ điển. Trong đoạn đó phải có ít nhất một cặp kề nhau cùng chia sẻ tiền tố P.
+Why: if a substring P occurs in multiple suffixes, the suffixes having prefix P form a contiguous segment in lexicographical order. Inside that segment there must be at least one adjacent pair sharing prefix P.
 
-### 8.2. Ví dụ banana
+### 8.2. Example banana
 
 ~~~text
 SA  = [5, 3, 1, 0, 4, 2]
 LCP = [0, 1, 3, 0, 0, 2]
 ~~~
 
-Giá trị lớn nhất là 3, tại **LCP[2]**. Hai hậu tố tương ứng là:
+The maximum value is 3, at **LCP[2]**. The two corresponding suffixes are:
 
-- **SA[1] = 3**: ana
-- **SA[2] = 1**: anana
+- **SA[1] = 3**: `ana`
+- **SA[2] = 1**: `anana`
 
-Chuỗi con chung dài nhất là **ana**, xuất hiện tại vị trí 1 và 3.
+The longest repeated substring is **ana**, occurring at positions 1 and 3.
 
-### 8.3. Mã Python
+### 8.3. Python Code
 
 ~~~python
 def longest_repeated_substring(text, sa, lcp):
@@ -588,39 +588,39 @@ def longest_repeated_substring(text, sa, lcp):
     return text[start:start + best_length]
 ~~~
 
-### 8.4. Nhiều lần xuất hiện
+### 8.4. Multiple Occurrences
 
-Nếu cần chuỗi con xuất hiện ít nhất k lần, ta cần xét một cửa sổ gồm k hậu tố liên tiếp trong suffix array. Độ dài tiền tố chung của cả cửa sổ bằng giá trị nhỏ nhất trong các LCP nằm giữa những hậu tố đó.
+If we need a substring occurring at least k times, we must examine a window of k consecutive suffixes in the suffix array. The common prefix length of the entire window equals the minimum among the LCP values lying between those suffixes.
 
-Bài toán khi đó trở thành tìm cửa sổ k−1 phần tử có minimum lớn nhất trong LCP array; có thể dùng deque đơn điệu để giải trong O(n) sau khi đã có SA và LCP.
+The problem then reduces to finding the (k−1)-element window with the largest minimum in the LCP array; a monotonic deque can solve this in O(n) once SA and LCP are built.
 
-## 9. Đếm số chuỗi con phân biệt
+## 9. Counting Distinct Substrings
 
-Một chuỗi dài n có tổng số chuỗi con không rỗng theo vị trí là:
+A string of length n has a total number of non-empty substrings by position equal to:
 
 \[
 \frac{n(n+1)}{2}.
 \]
 
-Nhưng nhiều chuỗi con có nội dung giống nhau. Suffix array và LCP giúp đếm số nội dung phân biệt.
+Yet many substrings have identical contents. Suffix arrays and LCP help count the number of distinct contents.
 
-### 9.1. Đóng góp của từng hậu tố
+### 9.1. Contribution of Each Suffix
 
-Hậu tố bắt đầu tại vị trí i có độ dài n−i, do đó có n−i tiền tố không rỗng. Mỗi tiền tố tương ứng một chuỗi con bắt đầu tại i.
+The suffix starting at position i has length n−i, and therefore has n−i non-empty prefixes. Each prefix corresponds to a substring starting at i.
 
-Khi xét hậu tố **SA[r]**, những tiền tố có độ dài không vượt **LCP[r]** đã xuất hiện như tiền tố của hậu tố đứng ngay trước nó. Chúng không tạo chuỗi con mới.
+When examining suffix **SA[r]**, prefixes of length at most **LCP[r]** already appeared as prefixes of the immediately preceding suffix. They do not contribute new substrings.
 
-Vì vậy, hậu tố ở hạng r đóng góp:
+Thus, the suffix at rank r contributes:
 
 \[
 (n-SA[r])-LCP[r]
 \]
 
-chuỗi con mới.
+new substrings.
 
-### 9.2. Công thức tổng
+### 9.2. Total Formula
 
-Cộng đóng góp của mọi hậu tố:
+Summing contributions across all suffixes:
 
 \[
 DistinctSubstrings
@@ -630,29 +630,29 @@ DistinctSubstrings
 \sum_{r=0}^{n-1}LCP[r].
 \]
 
-Theo quy ước bài này, LCP[0] = 0 nên có thể cộng toàn bộ mảng.
+Under this lesson's convention, `LCP[0] = 0`, so the entire array can be summed.
 
-### 9.3. Ví dụ banana
+### 9.3. Example banana
 
-Với n = 6:
+With n = 6:
 
 \[
 \frac{6\cdot7}{2}=21.
 \]
 
-Tổng LCP:
+Sum of LCP:
 
 \[
 0+1+3+0+0+2=6.
 \]
 
-Số chuỗi con phân biệt:
+Distinct substrings count:
 
 \[
 21-6=15.
 \]
 
-### 9.4. Mã Python
+### 9.4. Python Code
 
 ~~~python
 def count_distinct_substrings(text, sa, lcp):
@@ -660,37 +660,37 @@ def count_distinct_substrings(text, sa, lcp):
     return n * (n + 1) // 2 - sum(lcp)
 ~~~
 
-Độ phức tạp sau khi đã có SA và LCP là O(n) thời gian và O(1) bộ nhớ phụ cho phép tính tổng.
+Complexity once SA and LCP are available is O(n) time and O(1) auxiliary space for the summation.
 
-## 10. Chuỗi con chung dài nhất giữa hai văn bản
+## 10. Longest Common Substring Between Two Texts
 
-### 10.1. Ghép hai chuỗi bằng ký tự phân cách
+### 10.1. Concatenating Two Strings with a Separator
 
-Cho hai chuỗi A và B. Ta muốn tìm chuỗi con liên tiếp dài nhất xuất hiện trong cả hai.
+Given two strings A and B, we want to find the longest contiguous substring occurring in both.
 
-Có thể tạo chuỗi kết hợp:
+We can build a combined string:
 
 \[
 T=A+\#+B
 \]
 
-trong đó # là ký tự phân cách không xuất hiện trong A hoặc B.
+where `#` is a separator character appearing in neither A nor B.
 
-Sau đó xây suffix array và LCP của T. Mỗi hậu tố bắt đầu:
+Then build the suffix array and LCP of T. Each suffix starts:
 
-- Trước vị trí separator thuộc A.
-- Sau separator thuộc B.
-- Đúng tại separator không thuộc chuỗi nào và được bỏ qua.
+- Before the separator position: belongs to A.
+- After the separator: belongs to B.
+- Right at the separator: belongs to neither string and is ignored.
 
-### 10.2. Tại sao xét hai hậu tố kề nhau khác nguồn?
+### 10.2. Why Inspect Adjacent Suffixes from Different Sources?
 
-Trong suffix array của chuỗi kết hợp, những hậu tố từ A và B được sắp chung. Tiền tố chung dài nhất giữa một hậu tố thuộc A và một hậu tố thuộc B sẽ được thể hiện ở một cặp kề nhau khác nguồn có LCP ít nhất bằng độ dài đó.
+In the combined string's suffix array, suffixes from A and B are sorted together. The longest common prefix between a suffix from A and a suffix from B will show up at an adjacent pair from different sources having an LCP of at least that length.
 
-Vì vậy, chỉ cần quét các cặp kề nhau mà một hậu tố bắt đầu trong A và hậu tố kia bắt đầu trong B, lấy LCP lớn nhất.
+Therefore, simply scan adjacent pairs where one suffix starts in A and the other starts in B, taking the largest LCP.
 
-### 10.3. Mã Python
+### 10.3. Python Code
 
-Hàm dưới đây dùng ký tự NUL làm separator và yêu cầu ký tự này không xuất hiện trong hai đầu vào.
+The function below uses the NUL character as a separator and requires that it not appear in either input.
 
 ~~~python
 def longest_common_substring(a, b):
@@ -700,7 +700,7 @@ def longest_common_substring(a, b):
     separator = "\0"
 
     if separator in a or separator in b:
-        raise ValueError("đầu vào chứa ký tự separator NUL")
+        raise ValueError("input contains the NUL separator character")
 
     combined = a + separator + b
     sa = suffix_array(combined)
@@ -741,7 +741,7 @@ def longest_common_substring(a, b):
     return a[best_start_a:best_start_a + best_length]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 assert longest_common_substring("banana", "ananas") == "anana"
@@ -749,212 +749,212 @@ assert longest_common_substring("abcd", "xyz") == ""
 assert longest_common_substring("", "anything") == ""
 ~~~
 
-Ký tự phân cách phải không xuất hiện trong đầu vào; nếu dữ liệu cho phép mọi ký tự, hãy chuyển chuỗi thành dãy số nguyên và chọn một sentinel ngoài miền ký tự, hoặc dùng thuật toán suffix array tổng quát trên alphabet đã mã hóa.
+The separator character must not appear in the input; if data allows all characters, convert strings to integer sequences and pick an out-of-range sentinel, or run a generalized suffix array algorithm over the encoded alphabet.
 
-## 11. So sánh suffix array với trie và KMP
+## 11. Comparing Suffix Arrays with Tries and KMP
 
-Các cấu trúc chỉ mục chuỗi giải quyết những kiểu truy vấn khác nhau.
+String index structures solve different kinds of queries.
 
-| Cấu trúc | Thông tin lưu | Truy vấn phù hợp | Đặc điểm |
+| Structure | Stored Information | Suitable Queries | Characteristics |
 | --- | --- | --- | --- |
-| Trie | Các tiền tố chung của tập từ | Prefix lookup, autocomplete | Tìm theo ký tự; bộ nhớ phụ thuộc số nút và alphabet |
-| KMP prefix-function | Độ dài border của từng prefix | Tìm một mẫu trong văn bản | Tìm một mẫu trong O(n+m), không cần index nhiều mẫu |
-| Suffix array | Thứ tự tất cả hậu tố | Tìm nhiều mẫu, lặp chuỗi, so sánh hậu tố | Mảng chỉ số gọn, thường cần O(n log² n) để xây bằng cách doubling ở trên |
-| LCP array | LCP của các hậu tố kề nhau trong SA | Chuỗi con lặp, distinct substrings, LCS | Bổ sung cấu trúc thông tin cho suffix array |
+| Trie | Common prefixes of a word set | Prefix lookup, autocomplete | Searches by character; memory depends on node count and alphabet |
+| KMP prefix-function | Border length of each prefix | Single pattern search in text | Finds one pattern in O(n+m), no multi-pattern index needed |
+| Suffix array | Order of all suffixes | Multi-pattern search, repeated substrings, suffix comparisons | Compact index array, typically O(n log² n) to build with doubling above |
+| LCP array | LCP of adjacent suffixes in SA | Repeated substrings, distinct substrings, LCS | Companion info structure for suffix array |
 
-### 11.1. Khi nào chọn trie?
+### 11.1. When to Choose a Trie?
 
-Nếu tập dữ liệu là nhiều từ và truy vấn thường hỏi “có từ nào bắt đầu bằng prefix P không?”, trie thường tự nhiên hơn. Trie chia sẻ các tiền tố chung của nhiều từ.
+If the dataset consists of many words and queries typically ask "does any word start with prefix P?", a trie is usually more natural. Tries share common prefixes across many words.
 
-### 11.2. Khi nào chọn KMP?
+### 11.2. When to Choose KMP?
 
-Nếu chỉ cần tìm một mẫu trong một văn bản một lần, KMP có thể đơn giản và tiết kiệm bộ nhớ hơn việc xây suffix array. KMP tiền xử lý mẫu trong O(m), rồi quét văn bản trong O(n).
+If you only need to search for one pattern in one text once, KMP can be simpler and more memory-efficient than building a suffix array. KMP preprocesses the pattern in O(m), then scans the text in O(n).
 
-### 11.3. Khi nào chọn suffix array?
+### 11.3. When to Choose a Suffix Array?
 
-Suffix array phù hợp khi:
+A suffix array is suitable when:
 
-- Có nhiều truy vấn tìm mẫu trên cùng một văn bản.
-- Cần sắp xếp và so sánh các hậu tố.
-- Cần tìm chuỗi con lặp dài nhất hoặc đếm chuỗi con phân biệt.
-- Cần giải bài toán chuỗi con chung bằng chỉ mục chung.
-- Muốn một biểu diễn gọn hơn suffix tree trong nhiều ứng dụng.
+- There are many pattern search queries on the same text.
+- Suffixes need to be sorted and compared.
+- Longest repeated substrings or distinct substring counts are needed.
+- Common substring problems need solving with a combined index.
+- A more compact representation than a suffix tree is desired in many applications.
 
-## 12. Độ phức tạp tổng hợp
+## 12. Summary of Complexities
 
-Gọi n là độ dài văn bản, m là độ dài mẫu, k là số vị trí khớp.
+Let n be text length, m be pattern length, and k be the number of matching positions.
 
-| Thao tác | Độ phức tạp trong cách cài đặt bài |
+| Operation | Complexity in This Lesson's Implementation |
 | --- | --- |
-| Xây suffix array bằng prefix doubling + sort | O(n log² n) |
-| Xây mảng rank từ SA | O(n) |
-| Xây LCP bằng Kasai | O(n) |
-| Tìm mẫu bằng hai binary search | O(m log n + k) |
-| Lấy LCP lớn nhất | O(n) |
-| Chuỗi con lặp dài nhất sau SA/LCP | O(n) để tìm max, O(1) để cắt kết quả |
-| Đếm chuỗi con phân biệt sau SA/LCP | O(n) |
-| Bộ nhớ SA, rank, LCP | O(n) |
-| Bộ nhớ chuỗi gốc | O(n) |
+| Build suffix array via prefix doubling + sort | O(n log² n) |
+| Build rank array from SA | O(n) |
+| Build LCP via Kasai | O(n) |
+| Pattern search via two binary searches | O(m log n + k) |
+| Find maximum LCP | O(n) |
+| Longest repeated substring after SA/LCP | O(n) to find max, O(1) to slice result |
+| Count distinct substrings after SA/LCP | O(n) |
+| Space for SA, rank, LCP | O(n) |
+| Space for original string | O(n) |
 
-Với cài đặt prefix doubling dùng comparison sort trong Python, xây suffix array là O(n log² n). Các biến thể radix/counting sort có thể đạt O(n log n); không nên gán cận O(n log n) cho đoạn code dùng sort ở mục 3.
+For the prefix doubling implementation using comparison sort in Python, building the suffix array takes O(n log² n). Variants using radix/counting sort can achieve O(n log n); do not assign the O(n log n) bound to the `sort`-based code in Section 3.
 
-Nếu tìm nhiều mẫu trên cùng văn bản, chi phí xây chỉ mục được trả một lần; mỗi truy vấn sau đó dùng suffix array. Nếu chỉ tìm một mẫu duy nhất, thuật toán KMP có thể phù hợp hơn.
+If searching for many patterns on the same text, index construction is paid once; each subsequent query uses the suffix array. If searching for only a single pattern, KMP may be better suited.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-**Lỗi 1 — Nhầm suffix array với danh sách các chuỗi hậu tố đã sao chép.** SA chỉ lưu chỉ số bắt đầu, giúp tránh O(n²) bộ nhớ ký tự.
+**Mistake 1 — Confusing a suffix array with a list of copied suffix strings.** SA stores only start indices, avoiding O(n²) character memory.
 
-**Lỗi 2 — So sánh hậu tố như các chuỗi không có điểm kết thúc.** Khi một hậu tố là tiền tố của hậu tố khác, hậu tố ngắn hơn đứng trước.
+**Mistake 2 — Comparing suffixes as strings without an end point.** When one suffix is a prefix of another, the shorter suffix comes first.
 
-**Lỗi 3 — Quên sentinel nhỏ hơn mọi rank ở cuối chuỗi.** Trong prefix doubling, phần thứ hai của cặp rank ngoài phạm vi phải có giá trị nhỏ nhất.
+**Mistake 3 — Forgetting a sentinel smaller than all ranks at the end of the string.** In prefix doubling, the out-of-range second element of a rank pair must hold the smallest value.
 
-**Lỗi 4 — Gán rank mới không theo thứ tự cặp.** Rank phải tăng khi cặp rank thay đổi; nếu không, vòng doubling tiếp theo không phản ánh thứ tự đúng.
+**Mistake 4 — Assigning new ranks out of pair order.** Ranks must increment when the rank pair changes; otherwise the next doubling round will not reflect the true order.
 
-**Lỗi 5 — Nhầm rank và SA.** SA ánh xạ hạng sang vị trí; rank ánh xạ vị trí sang hạng.
+**Mistake 5 — Confusing `rank` and `SA`.** SA maps rank to position; `rank` maps position to rank.
 
-**Lỗi 6 — Định nghĩa LCP không nhất quán.** Bài này dùng LCP[r] giữa SA[r−1] và SA[r], đặt LCP[0]=0. Nếu dùng convention bên phải, công thức và code phải đổi cùng nhau.
+**Mistake 6 — Inconsistent LCP definition.** This lesson uses `LCP[r]` between `SA[r−1]` and `SA[r]`, setting `LCP[0]=0`. If using the right-neighbor convention, formulas and code must change together.
 
-**Lỗi 7 — Tính từng LCP từ đầu.** Có thể tốn O(n²); Kasai tái sử dụng độ dài chung đã biết để đạt O(n).
+**Mistake 7 — Computing each LCP from scratch.** Can cost O(n²); Kasai reuses known common length to achieve O(n).
 
-**Lỗi 8 — Không reset biến common khi hậu tố là nhỏ nhất.** Với convention so predecessor, khi rank[i]=0 phải đặt common=0 trước khi chuyển tiếp.
+**Mistake 8 — Forgetting to reset `common` at the smallest suffix.** Under the predecessor convention, when `rank[i]=0`, reset `common=0` before continuing.
 
-**Lỗi 9 — Nghĩ LCP là prefix-function KMP.** LCP array trong bài so sánh hai hậu tố kề nhau trong SA; prefix-function so tiền tố với hậu tố của từng prefix.
+**Mistake 9 — Thinking LCP is KMP's prefix-function.** The LCP array here compares two adjacent suffixes in SA; the prefix-function compares prefixes to suffixes of each prefix.
 
-**Lỗi 10 — Dùng binary search thông thường nhưng xử lý sai prefix.** Nếu mẫu đã khớp hết, hậu tố phải được xem là khớp ngay cả khi còn ký tự phía sau.
+**Mistake 10 — Using standard binary search with broken prefix handling.** Once the pattern finishes matching, the suffix must be treated as matching even if trailing characters remain.
 
-**Lỗi 11 — Chỉ tìm một vị trí khớp.** Tất cả hậu tố bắt đầu bằng mẫu tạo thành một đoạn liên tục; cần hai biên lower/upper bound.
+**Mistake 11 — Finding only a single match position.** All suffixes starting with the pattern form a contiguous range; two bounds (lower/upper) are needed.
 
-**Lỗi 12 — Quên quy ước kết quả của mẫu rỗng.** Trong code bài này, mẫu rỗng khớp tại n+1 ranh giới chuỗi; đây là lựa chọn API cần ghi rõ.
+**Mistake 12 — Forgetting the empty-pattern result convention.** In this lesson's code, the empty pattern matches at n+1 string boundaries; this is an API choice that should be documented clearly.
 
-**Lỗi 13 — Dùng LCP lớn nhất nhưng cắt từ sai vị trí.** LCP[r] so sánh SA[r−1] và SA[r]; có thể cắt từ một trong hai vị trí đó.
+**Mistake 13 — Using max LCP yet slicing from the wrong position.** `LCP[r]` compares `SA[r−1]` and `SA[r]`; you can slice from either of those two positions.
 
-**Lỗi 14 — Đếm chuỗi con phân biệt bằng tổng độ dài hậu tố.** Phải trừ đi tổng LCP để loại các tiền tố đã xuất hiện.
+**Mistake 14 — Counting distinct substrings by summing suffix lengths.** You must subtract the sum of LCP to exclude already-seen prefixes.
 
-**Lỗi 15 — Ghép hai chuỗi mà separator xuất hiện trong dữ liệu.** Separator phải là ký tự ngoài alphabet đầu vào, nếu không LCP có thể vượt qua ranh giới ghép.
+**Mistake 15 — Concatenating two strings when the separator appears in the data.** The separator must be a character outside the input alphabet; otherwise LCP can cross the concatenation boundary.
 
-**Lỗi 16 — Giả định thứ tự code point là thứ tự từ điển ngôn ngữ.** Unicode normalization và collation có thể thay đổi cách so sánh; chỉ mục phải dùng cùng quy tắc với truy vấn.
+**Mistake 16 — Assuming code point order equals natural-language dictionary order.** Unicode normalization and collation can alter comparison; the index must use the same rules as queries.
 
-## 14. Bài tập vận dụng có đáp án
+## 14. Practice Exercises with Answers
 
-Dùng chuỗi **banana** với chỉ số bắt đầu từ 0.
+Use the string **banana** with 0-based indexing.
 
 ~~~text
 SA  = [5, 3, 1, 0, 4, 2]
 LCP = [0, 1, 3, 0, 0, 2]
 ~~~
 
-### Bài 1 — Hậu tố tại vị trí 3
+### Exercise 1 — Suffix at Position 3
 
-Hậu tố bắt đầu ở vị trí 3 là gì?
+What is the suffix starting at position 3?
 
-**Đáp án:** ana.
+**Answer:** `ana`.
 
-### Bài 2 — Hậu tố nhỏ nhất
+### Exercise 2 — Smallest Suffix
 
-Hậu tố nhỏ nhất theo thứ tự từ điển bắt đầu ở vị trí nào?
+At which position does the lexicographically smallest suffix start?
 
-**Đáp án:** Vị trí 5, hậu tố a.
+**Answer:** Position 5, suffix `a`.
 
-### Bài 3 — Rank của vị trí 1
+### Exercise 3 — Rank of Position 1
 
-Hậu tố anana đứng ở hạng nào trong SA?
+At what rank does suffix `anana` sit in SA?
 
-**Đáp án:** rank[1] = 2.
+**Answer:** `rank[1] = 2`.
 
-### Bài 4 — LCP giữa hai hậu tố kề nhau
+### Exercise 4 — LCP Between Adjacent Suffixes
 
-LCP[2] bằng bao nhiêu và so sánh hai hậu tố nào?
+What is `LCP[2]` and which two suffixes does it compare?
 
-**Đáp án:** 3; so hậu tố bắt đầu ở SA[1]=3 (ana) với SA[2]=1 (anana).
+**Answer:** 3; compares the suffix starting at `SA[1]=3` (`ana`) with `SA[2]=1` (`anana`).
 
-### Bài 5 — Mẫu ana
+### Exercise 5 — Pattern ana
 
-Tìm mẫu ana trả về những vị trí nào theo thứ tự suffix array?
+Which positions does searching for `ana` return in suffix array order?
 
-**Đáp án:** [3, 1].
+**Answer:** `[3, 1]`.
 
-### Bài 6 — Chuỗi con lặp dài nhất
+### Exercise 6 — Longest Repeated Substring
 
-Chuỗi con lặp dài nhất của banana là gì?
+What is the longest repeated substring of `banana`?
 
-**Đáp án:** ana, độ dài 3.
+**Answer:** `ana`, length 3.
 
-### Bài 7 — Số chuỗi con phân biệt
+### Exercise 7 — Distinct Substrings Count
 
-banana có bao nhiêu chuỗi con không rỗng phân biệt?
+How many distinct non-empty substrings does `banana` have?
 
-**Đáp án:** 15, vì 21 chuỗi con theo vị trí trừ tổng LCP bằng 6.
+**Answer:** 15, since 21 positional substrings minus LCP sum of 6 equals 15.
 
-### Bài 8 — Chuỗi không có ký tự lặp
+### Exercise 8 — String with No Repeated Characters
 
-Chuỗi abc có LCP giữa các hậu tố kề nhau bằng bao nhiêu?
+What are the LCP values between adjacent suffixes of `abc`?
 
-**Đáp án:** Mọi giá trị LCP đều bằng 0; số chuỗi con phân biệt là 6.
+**Answer:** All LCP values are 0; the number of distinct substrings is 6.
 
-### Bài 9 — Chuỗi lặp toàn ký tự
+### Exercise 9 — String Repeating a Single Character
 
-Với chuỗi aaaa, suffix array theo thứ tự là gì?
+For `aaaa`, what is the suffix array in order?
 
-**Đáp án:** [3, 2, 1, 0], vì a đứng trước aa, rồi aaa, aaaa.
+**Answer:** `[3, 2, 1, 0]`, since `a` precedes `aa`, then `aaa`, `aaaa`.
 
-### Bài 10 — Kasai
+### Exercise 10 — Kasai
 
-Tại sao Kasai giảm biến common đi một sau mỗi vị trí?
+Why does Kasai decrement `common` by one after each position?
 
-**Đáp án:** Khi dịch cả hai hậu tố sang phải một ký tự, tiền tố chung đã biết giảm ít nhất một ký tự; có thể bắt đầu so sánh tiếp từ common−1.
+**Answer:** Shifting both suffixes right by one character reduces the known common prefix by at least one character; subsequent comparison can resume from `common−1`.
 
-### Bài 11 — Convention LCP
+### Exercise 11 — LCP Convention
 
-Nếu tài liệu khác định nghĩa LCP[r] là LCP giữa SA[r] và SA[r+1], phần tử 0 nên đặt ở đâu?
+If another text defines `LCP[r]` as the LCP between `SA[r]` and `SA[r+1]`, where should the 0 element be placed?
 
-**Đáp án:** Theo convention đó thường đặt phần tử cuối cùng bằng 0; phải dùng nhất quán với code và công thức.
+**Answer:** Under that convention, the last element is usually set to 0; it must be used consistently with code and formulas.
 
-### Bài 12 — Tìm kiếm mẫu
+### Exercise 12 — Pattern Search
 
-Vì sao cần hai lần binary search khi tìm mẫu?
+Why are two binary searches needed when searching for a pattern?
 
-**Đáp án:** Một lần tìm đầu đoạn hậu tố bắt đầu bằng mẫu, một lần tìm cuối đoạn; nhờ đó lấy được tất cả vị trí xuất hiện.
+**Answer:** One finds the start of the range of suffixes starting with the pattern, and one finds the end of the range; this retrieves all occurrence positions.
 
-### Bài 13 — Chuỗi con chung
+### Exercise 13 — Common Substring
 
-Khi ghép hai chuỗi để tìm longest common substring, vì sao cần separator duy nhất?
+When concatenating two strings to find the longest common substring, why is a unique separator needed?
 
-**Đáp án:** Để tiền tố chung không vượt qua ranh giới ghép và nhầm ký tự kết thúc chuỗi thứ nhất với dữ liệu thật.
+**Answer:** So common prefixes cannot cross the concatenation boundary and confuse the end of the first string with real data.
 
-### Bài 14 — Chọn chỉ mục
+### Exercise 14 — Choosing an Index
 
-Nếu chỉ cần tìm một mẫu trong một văn bản một lần, có nhất thiết xây suffix array không?
+If you only need to search for one pattern in one text once, is building a suffix array strictly necessary?
 
-**Đáp án:** Không. KMP có thể tìm trong O(n+m) mà không cần xây chỉ mục hậu tố; suffix array phù hợp hơn khi có nhiều truy vấn hoặc các bài toán hậu tố/LCP.
+**Answer:** No. KMP can search in O(n+m) without building a suffix index; suffix arrays fit better when there are multiple queries or suffix/LCP problems.
 
-## 15. Quy trình chọn và sử dụng suffix array
+## 15. Workflow for Selecting and Using a Suffix Array
 
-Khi giải bài toán chuỗi, hãy xác định:
+When solving a string problem, determine:
 
-1. **Dữ liệu:** một văn bản hay nhiều văn bản; ký tự được so theo byte, code point hay collation nào?
-2. **Truy vấn:** tìm mẫu, tìm prefix, tìm chuỗi lặp, đếm substring hay tìm chuỗi con chung?
-3. **Chỉ mục:** có nhiều truy vấn trên cùng văn bản để đáng xây suffix array không?
-4. **Quy ước:** SA lưu vị trí bắt đầu; rank là mảng nghịch đảo; xác định rõ LCP so predecessor hay successor.
-5. **Xây dựng:** dùng prefix doubling; nếu cần hiệu năng cao hơn, cân nhắc radix/counting sort.
-6. **LCP:** dùng Kasai để tính O(n), tránh so sánh lại từng cặp từ đầu.
-7. **Tìm mẫu:** dùng lower bound và upper bound với phép so sánh prefix-aware.
-8. **Chuỗi lặp:** lấy max LCP; với ít nhất k lần xuất hiện, xét minimum LCP trên cửa sổ k hậu tố.
-9. **Nhiều văn bản:** ghép bằng separator không xuất hiện trong dữ liệu và phân loại nguồn hậu tố.
-10. **Kiểm thử:** dùng chuỗi rỗng, một ký tự, mọi ký tự giống nhau, ký tự không lặp, mẫu dài hơn văn bản và mẫu xuất hiện ở cuối chuỗi.
-11. **Độ phức tạp:** phân biệt cận của code prefix doubling dùng sort với các thuật toán xây SA tuyến tính hoặc O(n log n).
-12. **Lựa chọn thay thế:** trie cho prefix của nhiều từ; KMP cho một mẫu; suffix array cho nhiều truy vấn và phân tích hậu tố.
+1. **Data:** single text or multiple texts; are characters compared by byte, code point, or which collation?
+2. **Queries:** pattern search, prefix search, repeated substring, substring counting, or common substring?
+3. **Index:** are there enough queries on the same text to justify building a suffix array?
+4. **Conventions:** SA stores start positions; `rank` is the inverse array; specify whether LCP compares predecessor or successor.
+5. **Construction:** use prefix doubling; if higher performance is needed, consider radix/counting sort.
+6. **LCP:** use Kasai to compute in O(n), avoiding pairwise comparison from scratch.
+7. **Pattern search:** use lower bound and upper bound with prefix-aware comparison.
+8. **Repeated substrings:** take max LCP; for at least k occurrences, find minimum LCP over a window of k suffixes.
+9. **Multiple texts:** concatenate using a separator absent from data and classify suffix sources.
+10. **Testing:** test empty string, single character, all identical characters, no repeated characters, pattern longer than text, and pattern at end of string.
+11. **Complexity:** distinguish the bound of sort-based prefix doubling code from linear or O(n log n) SA construction algorithms.
+12. **Alternatives:** trie for prefixes of multiple words; KMP for a single pattern; suffix array for multiple queries and suffix analysis.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Suffix array** sắp xếp tất cả hậu tố của một chuỗi bằng cách lưu vị trí bắt đầu của chúng. Với prefix doubling, ta tăng gấp đôi độ dài đoạn được xếp hạng qua mỗi vòng và xây SA trong O(n log² n) bằng comparison sort trong phiên bản Python của bài.
+A **suffix array** sorts all suffixes of a string by storing their starting positions. With prefix doubling, we double the ranked segment length each round and build SA in O(n log² n) using comparison sort in this lesson's Python version.
 
-**LCP array** lưu độ dài tiền tố chung giữa các hậu tố kề nhau trong suffix array. Bài dùng quy ước LCP[r] so sánh SA[r−1] với SA[r], LCP[0]=0. Thuật toán **Kasai** tận dụng tiền tố chung của vị trí trước để tính toàn bộ LCP trong O(n).
+The **LCP array** stores the common prefix length between adjacent suffixes in the suffix array. This lesson uses the convention `LCP[r]` comparing `SA[r−1]` with `SA[r]`, with `LCP[0]=0`. **Kasai's** algorithm leverages the common prefix from the previous position to compute the entire LCP array in O(n).
 
-Kết hợp SA và LCP giúp:
+Combining SA and LCP enables:
 
-- Tìm mẫu bằng hai binary search trong O(m log n + k).
-- Tìm chuỗi con lặp dài nhất bằng giá trị LCP lớn nhất.
-- Đếm số chuỗi con phân biệt bằng tổng số tiền tố của hậu tố trừ tổng LCP.
-- Tìm chuỗi con chung dài nhất giữa hai văn bản bằng cách ghép chúng với separator duy nhất và xét cặp hậu tố kề nhau khác nguồn.
+- Pattern search via two binary searches in O(m log n + k).
+- Longest repeated substring via the maximum LCP value.
+- Distinct substring counting via total suffix prefixes minus total LCP.
+- Longest common substring between two texts by concatenating them with a unique separator and checking adjacent cross-source suffix pairs.
 
-Hãy giữ nhất quán ba mảng/khái niệm: **SA ánh xạ hạng sang vị trí, rank ánh xạ vị trí sang hạng, LCP đo tiền tố chung của hậu tố kề nhau**. Khi quy ước chỉ số rõ ràng, các thuật toán tìm kiếm và phân tích chuỗi dựa trên chúng sẽ dễ triển khai và kiểm chứng hơn.
+Keep the three arrays/concepts consistent: **SA maps rank to position, rank maps position to rank, and LCP measures common prefixes of adjacent suffixes**. With clear indexing conventions, string search and analysis algorithms built upon them become far easier to implement and verify.

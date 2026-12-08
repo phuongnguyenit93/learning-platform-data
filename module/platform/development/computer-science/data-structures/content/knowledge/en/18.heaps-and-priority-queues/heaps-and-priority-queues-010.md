@@ -1,42 +1,42 @@
-# Heap d-nhánh và đánh đổi chiều cao với số phép so sánh
+# D-ary Heaps and the Trade-Off Between Height and Comparisons
 
-**Heap d-nhánh** (*d-ary heap*) là một heap mà mỗi nút có tối đa d con. Nó mở rộng binary heap bằng cách cho phép một nút có nhiều con hơn, nhưng vẫn giữ hình dạng **cây hoàn chỉnh** và thường được lưu gọn trong mảng. Khi tăng d, cây thấp hơn; đổi lại, mỗi lần đi xuống phải xem xét nhiều con hơn để chọn nút cần đổi chỗ.
+A **d-ary heap** is a heap in which each node has at most `d` children. It generalizes a binary heap by allowing a node to have more children while still preserving **complete tree** shape and typically compact array storage. Increasing `d` makes the tree shallower; in return, each downward step must inspect more children to pick the one to swap with.
 
-Đây là một đánh đổi quan trọng khi thiết kế hàng đợi ưu tiên (*priority queue*). Nếu ứng dụng thường xuyên chèn phần tử hoặc giảm khóa, heap có nhiều nhánh có thể giảm số tầng phải đi qua. Nếu ứng dụng thường xuyên lấy phần tử có độ ưu tiên tốt nhất, mỗi tầng có nhiều con khiến bước chọn con tốt nhất tốn thêm phép so sánh.
+This is an important trade-off when designing a priority queue. If an application inserts or decreases keys frequently, a higher-branching heap can reduce the number of levels traversed. If an application frequently extracts the highest-priority element, having more children per level increases comparisons when selecting the best child.
 
-Bài này dùng **min-heap** làm ví dụ: khóa ở cha nhỏ hơn hoặc bằng khóa ở mọi con. Với max-heap, ta đảo chiều so sánh. Ta sẽ xác định công thức chỉ số, tính chiều cao theo d, phân tích số phép so sánh của sift-up và sift-down, rồi cài đặt một d-ary min-heap bằng Python.
+This lesson uses a **min-heap** as its running example: each parent's key is less than or equal to every child's key. For a max-heap, invert the comparisons. We will derive index formulas, compute height in terms of `d`, analyze comparison counts for sift-up and sift-down, and implement a d-ary min-heap in Python.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả bất biến heap và hình dạng complete d-ary tree.
-2. Tính chỉ số cha/con trong mảng 0-based và 1-based.
-3. Giải thích chiều cao giảm theo log cơ số d.
-4. Phân tích vì sao insert thường có O(log_d n) phép so sánh, còn extract-min có O(d log_d n).
-5. Giải thích build-heap bottom-up có thời gian O(n).
-6. Chọn d phù hợp với tỷ lệ insert, decrease-key và extract-min của workload.
+1. Describe the heap invariant and complete d-ary tree shape.
+2. Compute parent/child indices in 0-based and 1-based arrays.
+3. Explain how height decreases logarithmically with base `d`.
+4. Analyze why insert typically takes O(log_d n) comparisons while extract-min takes O(d log_d n).
+5. Explain why bottom-up build-heap runs in O(n).
+6. Choose `d` to fit a workload's ratio of inserts, decrease-keys, and extract-mins.
 
-## 1. Heap d-nhánh là gì?
+## 1. What Is a D-ary Heap?
 
-Heap là cây có hai đặc điểm:
+A heap is a tree with two defining traits:
 
-- **Hình dạng:** cây hoàn chỉnh (*complete tree*): mọi mức trừ mức cuối đều đầy; mức cuối được lấp từ trái sang phải.
-- **Thứ tự heap:** mỗi nút thỏa quan hệ ưu tiên với các con trực tiếp.
+- **Shape:** complete tree: every level except possibly the last is full; the last level is filled from left to right.
+- **Heap order:** each node satisfies the priority relation with its direct children.
 
-Với min-heap:
+For a min-heap:
 
 \[
 key(parent(v)) \le key(v).
 \]
 
-Với max-heap, dấu so sánh đảo lại:
+For a max-heap, the inequality reverses:
 
 \[
 key(parent(v)) \ge key(v).
 \]
 
-Trong d-ary heap, một nút có tối đa **d con**. Binary heap là trường hợp d=2; ternary heap có d=3; 4-ary heap có d=4.
+In a d-ary heap, each node has at most **d children**. A binary heap is the `d=2` case; a ternary heap has `d=3`; a 4-ary heap has `d=4`.
 
-Ví dụ min-heap 3-nhánh:
+Example 3-ary min-heap:
 
 ~~~text
                  2
@@ -46,60 +46,60 @@ Ví dụ min-heap 3-nhánh:
        9  7  6 11 10 12 15 13 18
 ~~~
 
-Mỗi nút cha nhỏ hơn hoặc bằng từng con. Heap **không yêu cầu** mọi phần tử ở một tầng nhỏ hơn mọi phần tử ở tầng sâu hơn theo thứ tự toàn cục; chỉ quan hệ cha–con được bảo đảm. Vì thế, mảng heap không được sắp xếp tăng dần hoàn toàn.
+Every parent is less than or equal to each of its children. A heap **does not require** every element on one level to be smaller than every element on deeper levels in global order; only parent–child relations are enforced. Hence the heap array is not fully sorted ascending.
 
-### Heap d-nhánh và hàng đợi ưu tiên
+### D-ary Heaps and Priority Queues
 
-Priority queue cần lấy phần tử có độ ưu tiên nhỏ nhất hoặc lớn nhất. Min-heap cung cấp:
+A priority queue needs to retrieve the smallest or largest key. A min-heap provides:
 
-- `peek`: xem phần tử nhỏ nhất ở gốc mà không xóa.
-- `push`: thêm phần tử.
-- `pop_min`: lấy và xóa phần tử nhỏ nhất.
-- `decrease_key`: giảm độ ưu tiên/khóa của một phần tử đã biết vị trí.
+- `peek`: inspect the smallest element at the root without removing it.
+- `push`: insert an element.
+- `pop_min`: extract and remove the smallest element.
+- `decrease_key`: lower the priority/key of an element whose position is known.
 
-Heap d-nhánh giữ các thao tác này hiệu quả bằng cách chỉ điều chỉnh một đường từ nút thay đổi lên hoặc xuống.
+A d-ary heap keeps these operations efficient by adjusting only a single path up or down from the modified node.
 
-## 2. Biểu diễn bằng mảng và công thức chỉ số
+## 2. Array Representation and Index Formulas
 
-Vì cây complete, ta lưu các nút theo thứ tự level-order trong mảng liên tiếp. Không cần cấp phát đối tượng nút hoặc lưu riêng con trỏ cha/con.
+Because the tree is complete, we store nodes in level order in a contiguous array. No node object allocations or explicit parent/child pointers are needed.
 
-### Mảng 0-based
+### 0-Based Array
 
-Với nút ở chỉ số i:
+For a node at index `i`:
 
 \[
 parent(i)=\left\lfloor\frac{i-1}{d}\right\rfloor,\quad i>0
 \]
 
-Các con có chỉ số:
+The children have indices:
 
 \[
 child_j(i)=di+j+1,\quad 0\le j<d.
 \]
 
-Tức là nhóm chỉ số con nằm trong khoảng:
+That is, the child index range is:
 
 \[
 [di+1,\;di+d].
 \]
 
-Chỉ những chỉ số nhỏ hơn n (độ dài mảng) mới tồn tại.
+Only indices less than `n` (the array length) exist.
 
-Ví dụ d=3:
+Example `d=3`:
 
-| Nút ở index | Cha | Nhóm chỉ số con |
+| Node at Index | Parent | Child Index Group |
 | ---: | ---: | --- |
-| 0 | Không có | 1, 2, 3 |
+| 0 | None | 1, 2, 3 |
 | 1 | 0 | 4, 5, 6 |
 | 2 | 0 | 7, 8, 9 |
 | 3 | 0 | 10, 11, 12 |
 | 4 | 1 | 13, 14, 15 |
 
-Với d=3, nút ở index 2 có các con 7, 8, 9; nút ở index 8 có cha `floor((8−1)/3)=2`.
+With `d=3`, node at index 2 has children 7, 8, 9; node at index 8 has parent `floor((8−1)/3)=2`.
 
-### Mảng 1-based
+### 1-Based Array
 
-Nếu dành index 0 làm ô không dùng, công thức là:
+If index 0 is reserved as unused, the formulas are:
 
 \[
 parent(i)=\left\lfloor\frac{i-2}{d}\right\rfloor+1,\quad i>1
@@ -109,74 +109,74 @@ parent(i)=\left\lfloor\frac{i-2}{d}\right\rfloor+1,\quad i>1
 child_j(i)=d(i-1)+j+2,\quad 0\le j<d.
 \]
 
-Nhóm chỉ số con nằm trong:
+The child index range lies in:
 
 \[
 [d(i-1)+2,\;d(i-1)+d+1].
 \]
 
-Đối với d=2, công thức 1-based trở thành cha i//2, con trái 2i, con phải 2i+1 như binary heap quen thuộc.
+For `d=2`, the 1-based formulas simplify to parent `i//2`, left child `2i`, and right child `2i+1` as in the familiar binary heap.
 
-### Vì sao mảng không có khoảng trống?
+### Why Does the Array Have No Gaps?
 
-Một cây d-ary heap luôn complete. Do đó các nút được đánh số liên tục theo level-order: không thể có một vị trí trống ở giữa rồi lại có nút ở vị trí sau. Điều này khác với biểu diễn cây nhị phân tùy ý bằng công thức vị trí, vốn có thể cần placeholder khi cây thưa.
+A d-ary heap is always complete. Nodes are therefore numbered contiguously in level order: there can never be an empty gap followed by a later node. This contrasts with positional encodings of arbitrary trees, which may need placeholders when trees are sparse.
 
-## 3. Chiều cao giảm theo cơ số d
+## 3. Height Decreases with Base d
 
-Ở mức 0 có tối đa 1 nút; mức 1 có tối đa d nút; mức 2 có tối đa d² nút; nói chung mức k có tối đa d^k nút.
+Level 0 holds at most 1 node; level 1 holds at most `d` nodes; level 2 holds at most `d²` nodes; in general, level `k` holds at most `d^k` nodes.
 
-Tổng số nút tối đa từ mức 0 đến h là:
+The maximum total nodes from level 0 through `h` is:
 
 \[
 1+d+d^2+\cdots+d^h
 =\frac{d^{h+1}-1}{d-1}.
 \]
 
-Vì vậy, chiều cao của complete d-ary heap có n nút là:
+Therefore, the height of a complete d-ary heap with `n` nodes is:
 
 \[
 h=\left\lfloor\log_d((d-1)(n-1)+1)\right\rfloor
 =O(\log_d n).
 \]
 
-Với n=1, h=0. Khi d tăng, số tầng cần thiết cho cùng n nút giảm.
+For `n=1`, `h=0`. As `d` grows, the number of levels needed for the same `n` nodes drops.
 
-Ví dụ n xấp xỉ 1.000:
+Example for `n` roughly 1,000:
 
-| Số nhánh d | Số mức gần đúng | Chiều cao gần đúng |
+| Branching Factor d | Approximate Levels | Approximate Height |
 | ---: | ---: | ---: |
 | 2 | 10 | 9 |
 | 3 | 7 | 6 |
 | 4 | 6 | 5 |
 | 8 | 5 | 4 |
 
-Các con số là minh họa cho độ lớn; số mức thực tế còn phụ thuộc phần tử cuối có lấp đầy đến đâu.
+These figures illustrate scale; exact level count depends on how full the last level is.
 
-### Chiều cao thấp hơn có nghĩa là ít so sánh hơn?
+### Does Lower Height Mean Fewer Comparisons?
 
-Không phải cho mọi thao tác. Khi đi **lên**, mỗi tầng chỉ cần so sánh với một cha. Ít tầng hơn thường đồng nghĩa ít so sánh hơn. Khi đi **xuống**, phải tìm con tốt nhất trong tối đa d con ở mỗi tầng. Số tầng giảm nhưng số ứng viên mỗi tầng tăng.
+Not for every operation. Going **up**, each level compares only against a single parent. Fewer levels typically mean fewer comparisons. Going **down**, we must find the best child among up to `d` children at every level. Level count drops while candidates per level rise.
 
-Đây là điểm cốt lõi của bài: cần phân tích cả **chiều cao** lẫn **số phép so sánh tại mỗi tầng**.
+This is the core insight of the lesson: analyze both **height** and **comparisons per level**.
 
-## 4. Sift-up: đi lên qua một cha
+## 4. Sift-Up: Moving Up Through One Parent
 
-Khi chèn phần tử mới:
+When inserting a new element:
 
-1. Thêm phần tử vào cuối mảng, giữ tính complete.
-2. So sánh nó với cha.
-3. Nếu vi phạm thứ tự heap, đổi chỗ với cha.
-4. Tiếp tục cho đến khi quan hệ heap được khôi phục hoặc tới gốc.
+1. Append the element at the end of the array, preserving completeness.
+2. Compare it with its parent.
+3. If heap order is violated, swap with its parent.
+4. Continue until heap order is restored or the root is reached.
 
-Với min-heap, nếu phần tử mới nhỏ hơn cha thì đổi chỗ. Mỗi tầng chỉ cần **một phép so sánh** giữa phần tử đang đi lên và cha của nó.
+In a min-heap, swap whenever the new element is smaller than its parent. Each level takes **one comparison** between the ascending element and its parent.
 
 ~~~text
-Min-heap 3-nhánh trước khi chèn 1:
+3-ary min-heap before inserting 1:
 
                  2
               /  |  \
              5   4   8
 
-Thêm 1 vào cuối:
+Append 1 at the end:
 
                  2
               /  |  \
@@ -184,7 +184,7 @@ Thêm 1 vào cuối:
             /
            1
 
-Sift-up: so sánh 1 với 5, đổi chỗ:
+Sift-up: compare 1 with 5, swap:
 
                  2
               /  |  \
@@ -192,7 +192,7 @@ Sift-up: so sánh 1 với 5, đổi chỗ:
             /
            5
 
-So sánh 1 với 2, đổi chỗ:
+Compare 1 with 2, swap:
 
                  1
               /  |  \
@@ -201,112 +201,112 @@ So sánh 1 với 2, đổi chỗ:
            5
 ~~~
 
-Phần tử mới đi lên tối đa h tầng. Do đó:
+The new element moves up at most `h` levels. Therefore:
 
 \[
 T_{insert}=O(h)=O(\log_d n).
 \]
 
-Số phép so sánh trong sift-up cũng O(log_d n), tối đa một phép so sánh ở mỗi tầng (bỏ qua kiểm tra biên).
+The comparison count in sift-up is also `O(log_d n)`, at most one key comparison per level (ignoring boundary checks).
 
-`decrease_key` trong min-heap có cùng hướng điều chỉnh: khi khóa giảm, nút có thể vi phạm với cha, nên sift-up có O(log_d n) tầng và O(log_d n) phép so sánh. Với max-heap, `increase_key` là thao tác đối xứng.
+`decrease_key` in a min-heap moves in the same direction: lowering a key can violate parent order, so sift-up takes `O(log_d n)` levels and `O(log_d n)` comparisons. In a max-heap, `increase_key` is symmetric.
 
-## 5. Sift-down: phải chọn trong tối đa d con
+## 5. Sift-Down: Choosing Among Up to d Children
 
-Khi lấy phần tử nhỏ nhất:
+When extracting the minimum element:
 
-1. Lưu phần tử ở gốc để trả về.
-2. Lấy phần tử cuối mảng thay vào gốc rồi bỏ ô cuối.
-3. Xét tối đa d con của nút hiện tại, tìm con nhỏ nhất.
-4. Nếu con nhỏ nhất nhỏ hơn nút hiện tại, đổi chỗ.
-5. Tiếp tục tại vị trí mới cho đến khi thứ tự heap hợp lệ.
+1. Save the root element to return.
+2. Move the last array element to the root and remove the last slot.
+3. Inspect up to `d` children of the current node, finding the smallest child.
+4. If the smallest child is smaller than the current node, swap them.
+5. Continue at the new position until heap order holds.
 
-Khác với sift-up, ở mỗi tầng sift-down cần so sánh nhiều con:
+Unlike sift-up, each level in sift-down compares multiple children:
 
-- Có tối đa d con.
-- Để tìm con nhỏ nhất trong d ứng viên, cần tối đa d−1 phép so sánh.
-- Cần thêm một phép so sánh giữa con nhỏ nhất và nút hiện tại.
+- There are at most `d` children.
+- Finding the minimum among `d` candidates takes at most `d−1` comparisons.
+- One more comparison checks the smallest child against the current node.
 
-Vì vậy, một tầng tốn tối đa khoảng **d phép so sánh**. Sift-down đi qua tối đa h tầng:
+Thus one level uses at most roughly **d comparisons**. Sift-down traverses at most `h` levels:
 
 \[
 T_{extract\_min}=O(dh)=O(d\log_d n).
 \]
 
-### Minh họa chọn con tốt nhất
+### Illustrating Best-Child Selection
 
-Giả sử nút hiện tại có khóa 20 và ba con có khóa 9, 5, 12. Với min-heap, phải chọn con có khóa 5 để đổi chỗ với 20. Chọn con đầu tiên mà không so sánh cả nhóm có thể làm heap sai nếu một con khác nhỏ hơn.
+Suppose the current node has key 20 and three children with keys 9, 5, 12. In a min-heap, we must pick child 5 to swap with 20. Picking the first child without comparing the entire group would break the heap if another child is smaller.
 
 ~~~text
                  20
              /   |   \
             9    5    12
 
-Chọn min(9, 5, 12) = 5 rồi đổi:
+Pick min(9, 5, 12) = 5 then swap:
 
                   5
              /   |   \
             9   20    12
 ~~~
 
-Khi nút có ít hơn d con (thường ở tầng cuối), chỉ xét những con thực sự tồn tại.
+When a node has fewer than `d` children (usually on the last level), inspect only the children that actually exist.
 
-## 6. Bảng độ phức tạp theo d
+## 6. Complexity Table in Terms of d
 
-Gọi n là số phần tử, d là số nhánh tối đa, h=O(log_d n). Bảng dưới mô tả min-heap d-nhánh lưu bằng mảng:
+Let `n` be the element count, `d` the maximum branching factor, and `h=O(log_d n)`. The table below describes an array-backed d-ary min-heap:
 
-| Thao tác | Cách thực hiện | Thời gian |
+| Operation | Implementation | Time |
 | --- | --- | --- |
-| Xem min (`peek`) | Đọc gốc | O(1) |
-| Chèn (`push`) | Thêm cuối + sift-up | O(log_d n) |
-| Lấy min (`pop_min`) | Thay gốc bằng cuối + sift-down | O(d log_d n) |
-| Giảm khóa (`decrease_key`) | Sift-up | O(log_d n) |
-| Tìm một giá trị bất kỳ | Quét mảng | O(n) |
-| Xây heap từ mảng (`heapify`) | Sift-down từ các nút trong theo thứ tự ngược | O(n) |
-| Bộ nhớ | Lưu n phần tử trong mảng | O(n) |
+| Peek min (`peek`) | Read root | O(1) |
+| Insert (`push`) | Append + sift-up | O(log_d n) |
+| Extract min (`pop_min`) | Replace root with last + sift-down | O(d log_d n) |
+| Decrease key (`decrease_key`) | Sift-up | O(log_d n) |
+| Search arbitrary value | Array scan | O(n) |
+| Build heap from array (`heapify`) | Sift-down internal nodes in reverse order | O(n) |
+| Space | Store n elements in array | O(n) |
 
-Với d là hằng số, nhiều bảng độ phức tạp giản lược ghi insert và extract-min đều O(log n). Nhưng khi **so sánh số phép so sánh theo d**, phải giữ hệ số d trong sift-down: O(d log_d n).
+When `d` is constant, many complexity tables simplify both insert and extract-min to O(log n). However, when **comparing comparison counts as a function of d**, keep the factor `d` in sift-down: `O(d log_d n)`.
 
-### Số phép so sánh ở từng thao tác
+### Comparisons per Operation
 
-| Thao tác | Số tầng tối đa | So sánh mỗi tầng | Tổng so sánh |
+| Operation | Max Levels | Comparisons per Level | Total Comparisons |
 | --- | ---: | ---: | ---: |
 | Sift-up | O(log_d n) | 1 | O(log_d n) |
-| Sift-down | O(log_d n) | tối đa d | O(d log_d n) |
+| Sift-down | O(log_d n) | up to d | O(d log_d n) |
 
-Các cận này mô tả số phép so sánh khóa theo trường hợp xấu; chi phí đổi chỗ và truy cập bộ nhớ cần được đo riêng trong triển khai thực tế.
+These bounds count key comparisons in the worst case; swap and memory-access costs should be measured separately in real implementations.
 
-## 7. Vì sao build-heap bottom-up là O(n)?
+## 7. Why Is Bottom-Up Build-Heap O(n)?
 
-Một cách dễ nghĩ nhưng kém hiệu quả là chèn lần lượt n phần tử vào heap: O(n log_d n) theo cận trên đơn giản. **Bottom-up heapify** tận dụng việc phần lớn nút nằm gần lá:
+An obvious yet less efficient method inserts `n` elements one by one: `O(n log_d n)` by simple upper bound. **Bottom-up heapify** exploits the fact that most nodes sit near the leaves:
 
-1. Các lá đã là heap vì không có con.
-2. Duyệt các nút trong theo thứ tự từ cuối mảng về gốc.
-3. Sift-down từng nút; khi xử lý một nút, các cây con của nó đã là heap.
+1. Leaves are already heaps because they have no children.
+2. Walk internal nodes backward from the end of the array to the root.
+3. Sift-down each node; when processing a node, its subtrees are already heaps.
 
-Một nút ở độ cao k tính từ lá chỉ có thể đi xuống tối đa k tầng. Số nút có thể đi xuống ít nhất k tầng giảm theo cấp số nhân theo k; mỗi tầng có tối đa d phép so sánh. Cộng chi phí trên tất cả nút cho kết quả O(n) với d cố định, không phải O(n log_d n).
+A node at height `k` above the leaves can move down at most `k` levels. The number of nodes able to drop at least `k` levels shrinks exponentially with `k`; each level takes at most `d` comparisons. Summing across all nodes yields `O(n)` for fixed `d`, not `O(n log_d n)`.
 
-Một trực giác khác: rất nhiều nút chỉ có thể sift-down một hoặc hai bước; chỉ một số ít nút gần gốc mới có thể đi qua nhiều tầng. Có thể chặn tổng công việc bởi:
+Another intuition: very many nodes can sift down at most one or two steps; only a tiny handful near the root can travel across many levels. Total work can be bounded by:
 
 \[
 O\left(dn\sum_{k\ge1}\frac{1}{d^k}\right)=O(n),\quad d\ge2.
 \]
 
-Với d cố định, tổng chuỗi hình học hội tụ; tổng chiều dài các đường sift-down trong build-heap là tuyến tính theo số nút.
+For fixed `d`, the geometric series converges; total length of all sift-down paths in build-heap is linear in node count.
 
-## 8. Đánh đổi d: ít tầng hơn hay nhiều so sánh hơn?
+## 8. The d Trade-Off: Fewer Levels vs. More Comparisons
 
-Tăng d có hai tác động ngược chiều:
+Increasing `d` has two opposing effects:
 
-| Khi tăng d | Tác động |
+| When Increasing d | Effect |
 | --- | --- |
-| Mỗi nút có thể có nhiều con hơn | Cây thấp hơn, h giảm |
-| Sift-up đi qua ít tầng hơn | Insert và decrease-key thường cần ít so sánh hơn |
-| Sift-down phải xem xét nhiều con hơn mỗi tầng | Extract-min cần nhiều so sánh để chọn con tốt nhất |
-| Nhóm con nằm liên tiếp trong mảng | Có thể tận dụng tính cục bộ bộ nhớ khi quét các con |
-| Một nút có nhiều nhánh hơn | Có thể tăng chi phí so sánh, nhánh điều kiện và tải dữ liệu tại mỗi tầng |
+| Each node can have more children | Shallower tree, `h` decreases |
+| Sift-up crosses fewer levels | Insert and decrease-key typically need fewer comparisons |
+| Sift-down inspects more children per level | Extract-min needs more comparisons to find the best child |
+| Sibling children sit contiguously in array | Can leverage memory locality while scanning children |
+| A node has higher fan-out | May increase comparison, branching, and data-loading cost per level |
 
-Ta có thể nhìn cận số so sánh:
+We can inspect the comparison bounds:
 
 \[
 C_{up}=O(\log_d n)
@@ -316,61 +316,61 @@ C_{up}=O(\log_d n)
 C_{down}=O(d\log_d n).
 \]
 
-Vì `\log_d n=\frac{\ln n}{\ln d}`, tăng d làm số tầng giảm theo 1/ln d, nhưng hệ số d của sift-down tăng. Do đó không có một giá trị d tốt nhất cho mọi workload.
+Because `\log_d n=\frac{\ln n}{\ln d}`, increasing `d` lowers level count by `1/ln d`, while the `d` factor in sift-down grows. Hence there is no single best `d` for every workload.
 
-### Một mô hình so sánh đơn giản
+### A Simple Comparison Model
 
-Nếu bỏ qua cache, nhánh điều kiện và chi phí đổi chỗ, ta có thể ước lượng:
+Ignoring cache, branch mispredictions, and swap costs, we can approximate:
 
-- Insert: tỷ lệ với `\ln n/\ln d`.
-- Extract-min: tỷ lệ với `d\ln n/\ln d`.
+- Insert: proportional to `\ln n/\ln d`.
+- Extract-min: proportional to `d\ln n/\ln d`.
 
-Trong mô hình này, d lớn có lợi rõ cho insert; extract-min có xu hướng thích d vừa phải vì số con cần quét tăng. Đây chỉ là mô hình đếm phép so sánh; nó không thay thế benchmark trên dữ liệu và phần cứng thật.
+In this model, larger `d` clearly helps insert; extract-min favors moderate `d` because scanned child count grows. This is purely a comparison-counting model; it does not replace benchmarking on real data and hardware.
 
-## 9. Chọn d theo workload
+## 9. Choosing d by Workload
 
-Hãy đếm tỷ lệ thao tác trong ứng dụng trước khi chọn d.
+Count operation ratios in your application before selecting `d`.
 
-| Workload | Xu hướng lựa chọn | Lý do |
+| Workload | Selection Tendency | Reason |
 | --- | --- | --- |
-| Nhiều insert, ít pop-min | Thử d lớn hơn 2 | Sift-up có ít tầng hơn |
-| Nhiều decrease-key, thỉnh thoảng pop-min | Thử d=4 hoặc d lớn hơn | Decrease-key chỉ đi lên một cha mỗi tầng |
-| Pop-min liên tục | Thử d=2 hoặc d vừa phải | Sift-down phải quét nhóm con ở mỗi tầng |
-| Insert và pop-min cân bằng | Benchmark vài giá trị như 2, 3, 4, 8 | Cần cân bằng chiều cao và số con được quét |
-| Heap nhỏ | d ít ảnh hưởng | Chi phí cố định và cache có thể lấn át khác biệt số tầng |
+| Heavy insert, rare pop-min | Try `d` larger than 2 | Sift-up crosses fewer levels |
+| Heavy decrease-key, occasional pop-min | Try `d=4` or larger `d` | Decrease-key compares against one parent per level |
+| Continuous pop-min | Try `d=2` or moderate `d` | Sift-down must scan child group at each level |
+| Balanced insert and pop-min | Benchmark values like 2, 3, 4, 8 | Balances height and scanned children |
+| Small heap | `d` matters less | Fixed overhead and cache dominate level differences |
 
-### Ví dụ: hàng đợi ưu tiên trong Dijkstra
+### Example: Priority Queue in Dijkstra's Algorithm
 
-Thuật toán Dijkstra với heap thường có hai thao tác đáng chú ý:
+Dijkstra's algorithm with a heap performs two notable operations:
 
-- `extract-min`: lấy đỉnh có khoảng cách tạm thời nhỏ nhất.
-- `decrease-key`: cập nhật khoảng cách khi tìm được đường tốt hơn.
+- `extract-min`: pick the vertex with the smallest tentative distance.
+- `decrease-key`: update distance when a shorter path is found.
 
-Trong Dijkstra, số lần giảm khóa phụ thuộc số cạnh được relax và có thể tới O(m), còn số lần lấy min tối đa O(n), với n là số đỉnh và m là số cạnh. Heap d-nhánh với d lớn hơn 2 có thể giảm chiều cao cho các thao tác đi lên; tuy nhiên, mỗi `extract-min` phải quét nhiều con. Giá trị d phù hợp phụ thuộc mật độ đồ thị, cách triển khai decrease-key và chi phí truy cập bộ nhớ.
+In Dijkstra, the number of key decreases depends on relaxed edges and can reach O(m), while extractions are at most O(n), where n is vertex count and m is edge count. A d-ary heap with `d > 2` can cut tree height for upward adjustments; however, each `extract-min` scans more children. The best `d` depends on graph density, decrease-key implementation, and memory access costs.
 
-Nếu dùng priority queue không hỗ trợ decrease-key trực tiếp mà chèn bản ghi mới mỗi lần cập nhật rồi bỏ qua bản ghi cũ khi pop, tỷ lệ thao tác thay đổi. Khi đó phải benchmark theo đúng cách cài đặt thực tế.
+When using a priority queue without direct decrease-key that pushes a new entry per update and skips stale entries on pop, operation ratios shift. Benchmark using the actual implementation in that case.
 
-## 10. Cài đặt Python: d-ary min-heap
+## 10. Python Implementation: D-ary Min-Heap
 
-Lớp dưới đây hỗ trợ:
+The class below supports:
 
-- Chọn d khi khởi tạo (mặc định 2).
-- Xây heap bottom-up từ một iterable.
+- Choosing `d` at initialization (default 2).
+- Bottom-up heap construction from an iterable.
 - `push`, `peek`, `pop_min`.
-- `decrease_key` theo chỉ số hiện tại trong mảng.
-- Kiểm tra bất biến min-heap.
-- Đếm phép so sánh khóa để quan sát chi phí.
+- `decrease_key` by current array index.
+- Checking the min-heap invariant.
+- Counting key comparisons to observe costs.
 
 ~~~python
 class DaryMinHeap:
     def __init__(self, d=2, values=()):
         if not isinstance(d, int) or d < 2:
-            raise ValueError("d phải >= 2")
+            raise ValueError("d must be >= 2")
         self.d = d
         self.data = list(values)
         self.comparisons = 0
 
-        # Heapify bottom-up: bắt đầu từ nút trong cuối cùng.
+        # Bottom-up heapify: start from the last internal node.
         last_parent = (len(self.data) - 2) // self.d
         for index in range(last_parent, -1, -1):
             self._sift_down(index)
@@ -384,7 +384,7 @@ class DaryMinHeap:
 
     def peek(self):
         if not self.data:
-            raise IndexError("peek từ heap rỗng")
+            raise IndexError("peek from empty heap")
         return self.data[0]
 
     def push(self, value):
@@ -413,12 +413,12 @@ class DaryMinHeap:
             end_child = min(first_child + self.d, size)
             best_child = first_child
 
-            # Tìm con nhỏ nhất trong nhóm con hiện có.
+            # Find the smallest child among existing children.
             for child in range(first_child + 1, end_child):
                 if self._less(self.data[child], self.data[best_child]):
                     best_child = child
 
-            # Chỉ đổi chỗ nếu con tốt nhất nhỏ hơn nút hiện tại.
+            # Swap only if best child is smaller than current node.
             if not self._less(self.data[best_child], self.data[index]):
                 return
 
@@ -430,7 +430,7 @@ class DaryMinHeap:
 
     def pop_min(self):
         if not self.data:
-            raise IndexError("pop_min từ heap rỗng")
+            raise IndexError("pop_min from empty heap")
 
         minimum = self.data[0]
         last = self.data.pop()
@@ -443,9 +443,9 @@ class DaryMinHeap:
 
     def decrease_key(self, index, new_value):
         if not 0 <= index < len(self.data):
-            raise IndexError("index nằm ngoài heap")
+            raise IndexError("index out of heap bounds")
         if self._less(self.data[index], new_value):
-            raise ValueError("new_value phải <= giá trị hiện tại")
+            raise ValueError("new_value must be <= current value")
 
         self.data[index] = new_value
         self._sift_up(index)
@@ -471,185 +471,185 @@ print(ordered)
 # [1, 2, 4, 6, 7, 8, 9]
 ~~~
 
-### Đọc các hàm chính
+### Reading the Main Methods
 
-- `_sift_up` dùng cha `(index - 1) // d`; mỗi vòng so sánh một cặp khóa.
-- `_sift_down` tính con đầu tiên `d * index + 1`, rồi giới hạn cuối nhóm con bằng kích thước mảng.
-- `_sift_down` tìm con nhỏ nhất trước khi so sánh với nút hiện tại.
-- `pop_min` thay gốc bằng phần tử cuối, sau đó chỉ cần sift-down.
-- `validate` kiểm tra mỗi nút không nhỏ hơn cha của nó.
+- `_sift_up` computes parent as `(index - 1) // d`; each iteration compares one pair of keys.
+- `_sift_down` computes the first child `d * index + 1`, capping the child group end with the array size.
+- `_sift_down` finds the smallest child before comparing with the current node.
+- `pop_min` replaces the root with the last element, then only sifts down.
+- `validate` checks that no node is smaller than its parent.
 
-Bộ đếm `comparisons` tăng mỗi khi thuật toán gọi `_less`; nó đếm phép so sánh khóa trong heapify, sift-up, sift-down và kiểm tra tham số của decrease-key. Hàm `validate` dùng phép so sánh trực tiếp nên không cộng vào bộ đếm.
+The `comparisons` counter increments whenever the algorithm calls `_less`; it counts key comparisons in heapify, sift-up, sift-down, and `decrease_key` argument validation. `validate` uses direct comparison so it does not add to the counter.
 
-### Lưu ý về decrease-key và chỉ số
+### Note on decrease-key and Indices
 
-`decrease_key(index, value)` nhận **vị trí hiện tại** của phần tử trong mảng. Sau khi sift-up đổi chỗ, vị trí của phần tử thay đổi. Nếu ứng dụng cần giữ handle ổn định tới một phần tử (ví dụ Dijkstra), hãy lưu thêm bản đồ `item_id -> array_index` và cập nhật bản đồ trong mọi lần swap.
+`decrease_key(index, value)` takes the element's **current position** in the array. After sift-up swaps elements, the element's position changes. If an application needs stable handles to elements (such as Dijkstra), also maintain an `item_id -> array_index` map and update it on every swap.
 
-Mã minh họa dùng số có phép so sánh `<`; có thể mở rộng thành heap tổng quát bằng comparator. Nếu muốn max-heap, đảo chiều comparator hoặc bọc khóa sao cho phần tử ưu tiên lớn nhất được xem là nhỏ nhất theo comparator.
+The example code uses numbers supporting `<`; it can be generalized via a comparator. For a max-heap, invert the comparator or wrap keys so the highest-priority element compares smallest under the comparator.
 
-## 11. Theo dõi các chỉ số trong một heap 3-nhánh
+## 11. Tracing Indices in a 3-ary Heap
 
-Giả sử mảng level-order:
+Suppose the level-order array is:
 
 ~~~text
 Index:  0  1  2  3  4  5  6  7  8  9
 Value:  2  5  4  8  9  7  6 11 10 12
 ~~~
 
-Với d=3:
+With `d=3`:
 
-- Nút index 0 (giá trị 2) có con ở index 1, 2, 3 (giá trị 5, 4, 8).
-- Nút index 1 (giá trị 5) có con ở index 4, 5, 6 (giá trị 9, 7, 6).
-- Nút index 2 (giá trị 4) có con ở index 7, 8, 9 (giá trị 11, 10, 12).
+- Node at index 0 (value 2) has children at indices 1, 2, 3 (values 5, 4, 8).
+- Node at index 1 (value 5) has children at indices 4, 5, 6 (values 9, 7, 6).
+- Node at index 2 (value 4) has children at indices 7, 8, 9 (values 11, 10, 12).
 
-Cha của index 8:
+Parent of index 8:
 
 \[
 \left\lfloor\frac{8-1}{3}\right\rfloor=2.
 \]
 
-Đúng là phần tử index 8 (10) có cha ở index 2 (4). Tất cả quan hệ cha–con đều thỏa min-heap.
+Indeed, element at index 8 (10) has its parent at index 2 (4). All parent–child relations satisfy min-heap order.
 
-### Chèn một phần tử
+### Inserting an Element
 
-Với mảng có 10 phần tử, phần tử mới được thêm tại index 10. Cha của nó là:
+With a 10-element array, a new element is appended at index 10. Its parent is:
 
 \[
 \left\lfloor\frac{10-1}{3}\right\rfloor=3.
 \]
 
-Nó được thêm làm con tiếp theo của nút index 3. Sau đó chỉ cần sift-up theo dãy cha:
+It is added as the next child of node index 3. Sift-up then follows the parent sequence:
 
 \[
 10 \rightarrow 3 \rightarrow 0
 \]
 
-(đây là các **chỉ số** trên đường lên, không phải giá trị khóa).
+(these are **indices** along the upward path, not key values).
 
-### Lấy phần tử nhỏ nhất
+### Extracting the Minimum Element
 
-Sau khi thay gốc bằng phần tử cuối, sift-down phải xét nhóm con hiện tại. Với d=3, mỗi tầng có thể cần tối đa ba so sánh khóa để:
+After replacing the root with the last element, sift-down must inspect the current child group. With `d=3`, each level can take up to three key comparisons to:
 
-1. Tìm con nhỏ nhất trong tối đa ba con.
-2. So sánh con đó với nút hiện tại.
+1. Find the smallest child among up to three children.
+2. Compare that child with the current node.
 
-Nếu nút nhỏ nhất trong nhóm không nhỏ hơn nút hiện tại, dừng ngay.
+If the smallest child in the group is not smaller than the current node, stop immediately.
 
-## 12. Tối ưu thực tế và giới hạn của mô hình Big-O
+## 12. Practical Optimizations and Limits of Big-O Models
 
-### Tính cục bộ bộ nhớ
+### Memory Locality
 
-Heap mảng lưu các con của cùng một nút ở các chỉ số liên tiếp. Khi d tăng, việc quét một nhóm con có thể tận dụng cache line và prefetch tốt hơn, tùy kích thước phần tử và nền tảng. Mặt khác, nếu nhóm con quá lớn, ta đọc và so sánh nhiều khóa hơn mức cần thiết.
+Array-backed heaps store all children of a node at contiguous indices. As `d` rises, scanning a child group can leverage cache lines and prefetching better depending on element size and platform. On the other hand, if the child group gets too large, we read and compare more keys than necessary.
 
-### Phép so sánh không phải chi phí duy nhất
+### Comparisons Are Not the Only Cost
 
-Hiệu năng còn phụ thuộc:
+Performance also depends on:
 
-- Chi phí của comparator (ví dụ so sánh chuỗi hoặc tuple lớn).
-- Số lần đổi chỗ và ghi mảng.
-- Cache miss và độ trễ bộ nhớ.
-- Branch prediction trong vòng lặp chọn con.
-- Cách lưu handle/index khi cần decrease-key.
-- Kích thước heap và phân bố dữ liệu thực tế.
+- Comparator cost (e.g., comparing strings or large tuples).
+- Number of swaps and array writes.
+- Cache misses and memory latency.
+- Branch prediction inside the child-selection loop.
+- Handle/index management when `decrease_key` is needed.
+- Actual heap size and data distribution.
 
-Do đó, hãy đo các giá trị d đại diện như 2, 3, 4, 8 trên workload thật. Đếm phép so sánh giúp giải thích xu hướng, nhưng benchmark mới cho biết cấu hình nào nhanh hơn trong môi trường triển khai.
+Therefore, benchmark representative `d` values such as 2, 3, 4, 8 on real workloads. Counting comparisons explains trends, yet benchmarking reveals which configuration runs fastest in the deployment environment.
 
-### Heap d-nhánh không thay thế mọi cấu trúc ưu tiên
+### D-ary Heaps Do Not Replace Every Priority Structure
 
-- Nếu cần tìm nhanh một khóa bất kỳ, heap không phù hợp vì tìm kiếm tổng quát là O(n).
-- Nếu cần lấy min và max cùng lúc với yêu cầu mạnh, cân nhắc min-max heap hoặc hai heap phối hợp.
-- Nếu cần truy vấn theo khoảng hoặc tìm predecessor/successor tùy ý, cây tìm kiếm có thứ tự có thể phù hợp hơn.
-- Nếu cần giảm khóa thường xuyên, phải có cách tìm đúng vị trí phần tử (handle hoặc index map).
+- If fast lookup of an arbitrary key is needed, a heap is unsuitable because general search is O(n).
+- If strong simultaneous min and max extraction is needed, consider a min-max heap or two coordinated heaps.
+- If range queries or arbitrary predecessor/successor queries are needed, an ordered search tree may fit better.
+- If frequent key decreases are needed, there must be a way to locate the element (handles or an index map).
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng công thức binary heap cho d>2 | Tính sai cha/con | Dùng `parent=(i-1)//d`, nhóm con `d*i+1..d*i+d` |
-| Quên chỉ số cuối mảng | Đọc ngoài phạm vi khi nút có ít hơn d con | Giới hạn nhóm con bằng `min(first_child+d, n)` |
-| Chọn con đầu tiên thay vì con tốt nhất | Có thể vi phạm heap-order | So sánh toàn bộ con hiện có để chọn min/max |
-| Nghĩ heap là mảng đã sắp xếp | Tìm kiếm nhị phân không hợp lệ | Chỉ quan hệ cha–con được sắp theo heap-order |
-| Cho rằng d lớn luôn nhanh hơn | Bỏ qua chi phí quét d con khi sift-down | Chọn d theo tỷ lệ thao tác và benchmark |
-| Cho rằng build-heap là O(n log n) | Bỏ qua việc đa số nút gần lá | Phân tích tổng chiều cao các nút trong bottom-up heapify |
-| Dùng index cũ sau sift-up | decrease-key tác động nhầm phần tử | Dùng index hiện tại hoặc duy trì map handle |
-| Không xử lý heap rỗng | Truy cập index 0 không hợp lệ | Kiểm tra rỗng trước peek/pop |
-| Nhầm min-heap và max-heap | Lấy sai phần tử ưu tiên | Chốt comparator và bất biến ngay từ đầu |
-| Đếm d phép so sánh cho mọi tầng cuối | Ước lượng quá cao hoặc code đọc ngoài mảng | Chỉ xét số con thực sự tồn tại |
+| Using binary heap formulas for `d>2` | Wrong parent/child computation | Use `parent=(i-1)//d`, child range `d*i+1..d*i+d` |
+| Forgetting array upper bound | Out-of-bounds read when node has fewer than `d` children | Cap child range with `min(first_child+d, n)` |
+| Picking first child instead of best child | Can violate heap-order | Compare all existing children to pick min/max |
+| Thinking heap array is sorted | Binary search is invalid | Only parent–child relations obey heap-order |
+| Assuming larger `d` is always faster | Ignores cost of scanning `d` children during sift-down | Choose `d` by operation mix and benchmark |
+| Thinking build-heap is O(n log n) | Overlooks that most nodes are near leaves | Sum node heights in bottom-up heapify |
+| Using stale index after sift-up | `decrease_key` modifies wrong element | Use current index or maintain handle map |
+| Not handling empty heap | Invalid index 0 access | Check emptiness before `peek`/`pop` |
+| Confusing min-heap and max-heap | Extracts wrong priority element | Lock down comparator and invariant upfront |
+| Charging `d` comparisons for every last-level node | Overestimates or causes out-of-bounds reads | Inspect only existing children |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1 — Công thức cha/con
+### Exercise 1 — Parent/Child Formulas
 
-Với d=4 và nút ở index 13 trong mảng 0-based, cha của nó ở index nào? Các con có chỉ số nào?
+With `d=4` and a node at index 13 in a 0-based array, what is its parent index? What are its child indices?
 
-**Đáp án:** Cha là `(13−1)//4=3`. Các con có thể ở index `4×13+1..4×13+4`, tức **53, 54, 55, 56**.
+**Answer:** Parent is `(13−1)//4=3`. Children can sit at indices `4×13+1..4×13+4`, i.e., **53, 54, 55, 56**.
 
-### Bài 2 — Chỉ số 1-based
+### Exercise 2 — 1-Based Indices
 
-Với d=3, nút ở index 5 (1-based) có cha và các con ở đâu?
+With `d=3`, where are the parent and children of the node at index 5 (1-based)?
 
-**Đáp án:** Cha là `floor((5−2)/3)+1=2`. Các con là `3(5−1)+2` đến `3(5−1)+4`, tức **14, 15, 16**.
+**Answer:** Parent is `floor((5−2)/3)+1=2`. Children are `3(5−1)+2` through `3(5−1)+4`, i.e., **14, 15, 16**.
 
-### Bài 3 — Số con thực tế
+### Exercise 3 — Actual Child Count
 
-Một heap 3-nhánh có n=8 phần tử. Nút index 2 có những con nào?
+A 3-ary heap has `n=8` elements. Which children does node index 2 have?
 
-**Đáp án:** Các chỉ số lý thuyết là 7, 8, 9; chỉ index **7** nhỏ hơn n=8 nên nút chỉ có một con.
+**Answer:** Theoretical child indices are 7, 8, 9; only index **7** is less than `n=8`, so the node has only one child.
 
-### Bài 4 — Chiều cao
+### Exercise 4 — Height
 
-Với cùng n, tăng d từ 2 lên 4 ảnh hưởng thế nào tới chiều cao?
+For the same `n`, how does increasing `d` from 2 to 4 affect height?
 
-**Đáp án:** Chiều cao giảm vì mỗi tầng có sức chứa tăng theo lũy thừa của d. Cả hai đều có chiều cao O(log n) nếu d là hằng số, nhưng cơ số log lớn hơn làm số tầng ít hơn.
+**Answer:** Height decreases because each level's capacity grows by powers of `d`. Both remain O(log n) if `d` is constant, yet a larger log base means fewer levels.
 
-### Bài 5 — So sánh trong sift-up
+### Exercise 5 — Comparisons in Sift-Up
 
-Một phần tử mới được chèn ở độ sâu 4. Tối đa cần bao nhiêu phép so sánh khóa trong sift-up?
+A new element is inserted at depth 4. At most how many key comparisons are needed during sift-up?
 
-**Đáp án:** Tối đa **4** phép so sánh với cha, một phép ở mỗi cạnh trên đường lên (không tính kiểm tra biên).
+**Answer:** At most **4** parent comparisons, one per edge along the upward path (excluding bounds checks).
 
-### Bài 6 — So sánh trong sift-down
+### Exercise 6 — Comparisons in Sift-Down
 
-Một nút có đủ d=5 con. Tối đa cần bao nhiêu phép so sánh để chọn con nhỏ nhất rồi so sánh với nút hiện tại?
+A node has all `d=5` children. At most how many comparisons are needed to pick the smallest child and compare it with the current node?
 
-**Đáp án:** 4 phép để tìm min trong 5 con, cộng 1 phép so sánh min đó với nút hiện tại, tổng **5**.
+**Answer:** 4 comparisons to find the minimum among 5 children, plus 1 comparison of that minimum with the current node, totaling **5**.
 
-### Bài 7 — Độ phức tạp extract-min
+### Exercise 7 — Extract-Min Complexity
 
-Vì sao extract-min của d-ary heap có cận O(d log_d n)?
+Why does extract-min of a d-ary heap have bound `O(d log_d n)`?
 
-**Đáp án:** Nút thay thế đi xuống tối đa O(log_d n) tầng; mỗi tầng phải tìm con tốt nhất trong tối đa d con, tốn O(d) so sánh.
+**Answer:** The replacement node travels down at most `O(log_d n)` levels; each level must find the best child among up to `d` children, costing `O(d)` comparisons.
 
-### Bài 8 — Workload insert-heavy
+### Exercise 8 — Insert-Heavy Workload
 
-Một hệ thống chèn rất nhiều phần tử nhưng chỉ thỉnh thoảng pop-min. Vì sao có thể thử heap với d lớn hơn 2?
+A system inserts many elements yet pops min only occasionally. Why might trying a heap with `d > 2` help?
 
-**Đáp án:** Insert chủ yếu sift-up và mỗi tầng chỉ so sánh với một cha. d lớn làm cây thấp hơn, giảm số tầng và số so sánh trên đường đi lên.
+**Answer:** Insert primarily sifts up, comparing against only one parent per level. Larger `d` makes the tree shallower, cutting levels and comparisons on the upward path.
 
-### Bài 9 — Workload pop-heavy
+### Exercise 9 — Pop-Heavy Workload
 
-Một hệ thống liên tục lấy phần tử nhỏ nhất. Vì sao không nên tăng d quá lớn mà không benchmark?
+A system continuously extracts the minimum element. Why shouldn't `d` be raised arbitrarily high without benchmarking?
 
-**Đáp án:** Mỗi tầng sift-down phải quét nhiều con hơn để tìm min. Chiều cao giảm nhưng số so sánh mỗi tầng tăng; d quá lớn có thể làm extract-min chậm hơn.
+**Answer:** Each sift-down level must scan more children to find the minimum. Height drops while per-level comparisons rise; too large a `d` can slow down extract-min.
 
-### Bài 10 — Build-heap
+### Exercise 10 — Build-Heap
 
-Vì sao bottom-up heapify có O(n) thay vì O(n log_d n)?
+Why is bottom-up heapify `O(n)` instead of `O(n log_d n)`?
 
-**Đáp án:** Phần lớn nút nằm gần lá và chỉ có thể sift-down rất ít tầng. Chỉ số ít nút gần gốc cần đi sâu; tổng chi phí trên mọi nút là tuyến tính.
+**Answer:** Most nodes lie near leaves and can sift down very few levels. Only a few nodes near the root travel deep; total cost across all nodes is linear.
 
-### Bài 11 — Tìm kiếm tùy ý
+### Exercise 11 — Arbitrary Search
 
-Heap có 1.000 phần tử. Muốn tìm một khóa bất kỳ không biết trước vị trí, có thể dùng binary search trên mảng heap không?
+A heap has 1,000 elements. To find an arbitrary key whose position is unknown, can you use binary search on the heap array?
 
-**Đáp án:** Không. Heap chỉ bảo đảm quan hệ giữa cha và con, không bảo đảm toàn bộ mảng tăng dần. Tìm tổng quát cần O(n) trong trường hợp xấu.
+**Answer:** No. A heap guarantees only parent–child relations, not an ascending array. General search takes `O(n)` in the worst case.
 
-### Bài 12 — Handle khi decrease-key
+### Exercise 12 — Handles in decrease-key
 
-Vì sao một ứng dụng giữ index của phần tử rồi gọi decrease-key có thể gặp lỗi sau một lần sift-up?
+Why can an application holding an element's index hit bugs when calling `decrease_key` after a sift-up?
 
-**Đáp án:** Sift-up đổi chỗ phần tử với cha, nên index cũ không còn thuộc về phần tử đó. Cần cập nhật bản đồ `item_id -> index` trong mỗi lần swap hoặc dùng handle ổn định.
+**Answer:** Sift-up swaps the element with its parent, so the old index no longer refers to that element. Update an `item_id -> index` map on every swap or use stable handles.
 
 ---
 
-**Ghi nhớ:** d-ary heap là complete tree có tối đa d con mỗi nút. Với mảng 0-based, cha là **(i−1)//d**, nhóm con là **d·i+1 đến d·i+d**. Chiều cao là O(log_d n). Sift-up chỉ so sánh với một cha mỗi tầng nên insert/decrease-key có O(log_d n) phép so sánh; sift-down phải chọn trong tối đa d con nên extract-min có O(d log_d n). Bottom-up heapify vẫn O(n). Chọn d theo tỷ lệ thao tác thực tế: d lớn thường có lợi cho đường đi lên, còn d vừa phải thường giảm số so sánh khi đi xuống. Benchmark và kiểm tra bất biến heap trước khi chốt cấu hình.
+**Key Takeaways:** A d-ary heap is a complete tree with at most `d` children per node. In a 0-based array, parent is **(i−1)//d**, and children are **d·i+1 through d·i+d**. Height is `O(log_d n)`. Sift-up compares with only one parent per level so insert/decrease-key take `O(log_d n)` comparisons; sift-down selects among up to `d` children so extract-min takes `O(d log_d n)`. Bottom-up heapify remains `O(n)`. Choose `d` according to real operation ratios: larger `d` generally helps upward paths, whereas moderate `d` limits downward comparisons. Benchmark and verify heap invariants before locking in a configuration.

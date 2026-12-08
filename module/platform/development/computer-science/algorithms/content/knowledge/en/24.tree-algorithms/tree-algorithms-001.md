@@ -1,53 +1,53 @@
-# Gốc hóa cây và xử lý theo thứ tự trước, sau
+# Tree Rooting and Preorder/Postorder Processing
 
-Khi làm việc với **thuật toán trên cây**, rất nhiều phép tính trở nên đơn giản sau khi ta **chọn một đỉnh làm gốc** rồi xét quan hệ **cha–con**. Những gì phụ thuộc kết quả của cha nên xử lý **trước khi đi vào các con** (*preorder, top-down*); những gì phụ thuộc kết quả của các con nên xử lý **sau khi các con hoàn tất** (*postorder, bottom-up*). Sự phân biệt về thời điểm rất quan trọng đối với kích thước cây con, tổng cây con, độ sâu, giá trị DP và truy vấn tổ tiên.
+When working with **tree algorithms**, many computations become much simpler once you **choose one vertex as the root** and consider **parent–child** relationships. Anything that depends on the parent's result should be processed **before entering the children** (*preorder, top-down*); anything that depends on the children's results should be processed **after the children finish** (*postorder, bottom-up*). This distinction in timing is crucial for subtree sizes, subtree sums, depths, DP values, and ancestor queries.
 
-Bài này thuộc nhóm **Thuật toán trên cây** của Computer Science Algorithms, với đề trực tiếp **“Gốc hóa cây và xử lý theo thứ tự trước, sau”**. Ta sẽ định nghĩa gốc hóa, xây DFS enter/exit, chứng minh các bất biến, trải phẳng cây bằng preorder và đoạn [tin,tout), so sánh BFS/DFS, xử lý từ trên xuống/từ dưới lên, thảo luận đổi gốc và các trường hợp biên. Cuối bài là chương trình **Java 17+ hoàn chỉnh** đã chạy thực tế, có thử nghiệm mọi cây gắn nhãn nhỏ cùng nhiều cây ngẫu nhiên và đường thẳng 20.000 đỉnh.
+This lesson belongs to the **Tree Algorithms** section of Computer Science Algorithms, directly covering **“Tree Rooting and Preorder/Postorder Processing”**. We will define rooting, build enter/exit DFS, prove the invariants, flatten a tree using preorder and `[tin,tout)` intervals, compare BFS/DFS, handle top-down/bottom-up processing, discuss rerooting, and examine edge cases. At the end is a complete, tested **Java 17+** program verified on all small labeled trees as well as many random trees and a 20,000-vertex path.
 
-## 1. Từ cây vô hướng đến cây có gốc
+## 1. From an Undirected Tree to a Rooted Tree
 
-Một cây vô hướng liên thông, không có chu trình, có n≥1 đỉnh và chính xác n−1 cạnh. Giữa hai đỉnh bất kỳ tồn tại đúng **một đường đi đơn**. Khi chưa chọn gốc, cạnh (u,v) không xác định u là cha của v hay ngược lại.
+An undirected tree is connected, acyclic, has n≥1 vertices, and has exactly n−1 edges. Between any two vertices there is a unique **simple path**. Before choosing a root, an edge (u,v) does not specify whether u is the parent of v or vice versa.
 
-Chọn gốc r. Với mỗi đỉnh v≠r, **parent[v]** là đỉnh ngay trước v trên đường đi duy nhất từ r tới v. Mọi đỉnh w thỏa parent[w]=v được gọi là **con của v**. Mã dùng parent[r]=−1 cho gốc.
+Choose a root r. For every vertex v≠r, **parent[v]** is the vertex immediately before v on the unique path from r to v. Any vertex w satisfying parent[w]=v is called a **child of v**. The code uses parent[r]=−1 for the root.
 
-Các khái niệm gắn với gốc:
+Concepts tied to the root:
 
-- **depth[v]**: số cạnh từ r tới v; depth[r]=0.
-- **Ancestor (tổ tiên)**: u nằm trên đường từ r tới v; bài học cho phép u=v.
-- **Subtree(v)**: v và tất cả hậu duệ của v theo gốc đã chọn.
-- **Lá có gốc**: đỉnh không có con. Gốc có bậc 1 của cây vô hướng vẫn có thể có một con và không phải lá theo nghĩa gốc hóa.
+- **depth[v]**: the number of edges from r to v; depth[r]=0.
+- **Ancestor**: u lies on the path from r to v; this lesson allows u=v.
+- **Subtree(v)**: v and all descendants of v under the chosen root.
+- **Rooted leaf**: a vertex with no children. A root with degree 1 in the undirected tree can still have one child and is not a leaf in the rooted sense.
 
-Chọn một root **không sửa tập cạnh**. Đồ thị vẫn vô hướng, thường vẫn lưu hai chiều trong danh sách kề; quan hệ cha–con chỉ tạo hướng tư duy để tính toán.
+Choosing a root **does not modify the edge set**. The graph remains undirected and is usually still stored bidirectionally in an adjacency list; the parent–child relationship only establishes a conceptual direction for computation.
 
-## 2. Hợp đồng đầu vào: phải là một cây
+## 2. Input Contract: Must Be a Tree
 
-Phương pháp DFS trên cây thường duyệt mọi hàng xóm khác **đỉnh cha**. Điều đó an toàn vì cây không có chu trình; nếu đầu vào thực sự là đồ thị tổng quát có vòng, cách viết ấy có thể thăm lại một đỉnh và lặp mãi. Nếu đồ thị không liên thông, một root không đến được tất cả các đỉnh.
+Tree DFS typically iterates over all neighbors other than the **parent vertex**. That is safe because a tree has no cycles; if the input is actually a general graph with cycles, that pattern can revisit a vertex and loop forever. If the graph is disconnected, a single root cannot reach all vertices.
 
-Vì vậy ví dụ Java nhận:
+Therefore, the Java example accepts:
 
 ~~~text
-n từ 1 đến 300000.
-Đỉnh là các số nguyên 0..n-1.
-Danh sách có đúng n-1 cạnh vô hướng vật lý.
-Không khuyên, không cạnh song song gây chu trình.
-Mọi đỉnh cùng một thành phần liên thông.
-root là một đỉnh hợp lệ.
-weight có đúng n trọng số đỉnh kiểu long.
+n from 1 to 300000.
+Vertices are integers 0..n-1.
+The list has exactly n-1 undirected physical edges.
+No self-loops, no parallel edges forming cycles.
+All vertices belong to a single connected component.
+root is a valid vertex.
+weight has exactly n vertex weights of type long.
 ~~~
 
-Mã dùng **DSU/Union-Find** kiểm tra cạnh tạo chu trình, đồng thời xác nhận tất cả các đỉnh liên thông. Về toán học, **n−1 cạnh và không chu trình** đã đủ suy ra liên thông, nhưng việc kiểm tra rõ ràng khiến hợp đồng dễ hiểu.
+The code uses **DSU/Union-Find** to detect edges that form a cycle and simultaneously verify that all vertices are connected. Mathematically, **n−1 edges and acyclicity** are already sufficient to imply connectivity, but explicit verification makes the contract clear.
 
-Nếu input là **rừng**, không thể gốc hóa toàn bộ như một cây liên thông theo nghĩa trên. Ta phải chọn **một root cho từng thành phần**, hoặc dùng siêu gốc ảo theo đặc tả bài toán. Không nên tự nối những thành phần không có cạnh thật chỉ vì muốn có một mảng parent duy nhất.
+If the input is a **forest**, it cannot be rooted as a single connected tree in the sense above. You must choose **one root per component**, or use a virtual super-root according to the problem specification. You should not artificially connect components with no real edge just to obtain a single parent array.
 
-## 3. Ví dụ xuyên suốt: cây bảy đỉnh
+## 3. Running Example: Seven-Vertex Tree
 
-Cho n=7, các cạnh được đưa vào theo thứ tự:
+Given n=7, edges are inserted in the following order:
 
 ~~~text
 (0,1), (0,2), (1,3), (1,4), (2,5), (5,6)
 ~~~
 
-Chọn root=0:
+Choose root=0:
 
 ~~~text
           0
@@ -59,7 +59,7 @@ Chọn root=0:
                  6
 ~~~
 
-Ta có:
+We have:
 
 ~~~text
 parent = [-1,0,0,1,1,2,5]
@@ -70,27 +70,27 @@ subtree(2) = {2,5,6}
 subtree(0) = {0,1,2,3,4,5,6}
 ~~~
 
-Thứ tự cạnh trong adjacency tác động tới **thứ tự thử các con**. Nếu con 1 được xét trước con 2 thì preorder khác với trường hợp xét con 2 trước. Tuy nhiên parent/depth, số đỉnh cây con và quan hệ tổ tiên **không phụ thuộc thứ tự kề** khi gốc và tập cạnh giữ nguyên.
+The order of edges in the adjacency list affects the **order in which children are visited**. If child 1 is visited before child 2, the preorder differs from visiting child 2 first. However, parent/depth, subtree vertex counts, and ancestor relationships **do not depend on adjacency order** when the root and edge set remain fixed.
 
-## 4. Preorder: xử lý khi bước vào đỉnh
+## 4. Preorder: Processing on Entering a Vertex
 
-**Preorder (thứ tự trước)** ghi nhận v khi **vừa được khám phá**, trước khi đi sâu vào bất cứ con nào:
+**Preorder** records v as soon as it is **discovered**, before descending into any child:
 
 ~~~text
 dfs(v, parent):
     ENTER(v)
-    for mỗi w kề v:
+    for each w adjacent to v:
         if w == parent: continue
         dfs(w, v)
 ~~~
 
-Với cây ví dụ, duyệt các con theo thứ tự input:
+For the example tree, visiting children in input order:
 
 ~~~text
 preorder = [0,1,3,4,2,5,6]
 ~~~
 
-**Tính chất:** một đỉnh luôn xuất hiện **trước mọi hậu duệ**. Do đó preorder tự nhiên để tính những giá trị cần cha:
+**Property:** a vertex always appears **before all of its descendants**. Hence preorder is natural for computing values that depend on the parent:
 
 ~~~text
 depth[child] = depth[parent] + 1
@@ -98,41 +98,41 @@ distFromRoot[child] = distFromRoot[parent]
                       + edgeWeight(parent,child)
 ~~~
 
-Cần phân biệt **trọng số cạnh** trong công thức distFromRoot với **trọng số tại đỉnh** dùng để tính subtreeSum của chương trình Java. Đây là hai bài toán khác nhau.
+Be careful to distinguish **edge weights** in the `distFromRoot` formula from **vertex weights** used to compute `subtreeSum` in the Java program. These are two different problems.
 
-Preorder không phải thứ tự đánh số tăng dần và cũng không bắt buộc độ sâu tăng dần toàn cục. DFS có thể đi rất sâu trong nhánh đầu trước khi quay ra xử lý một con khác ở độ sâu 1.
+Preorder is not sorted in ascending vertex ID order, nor does it require depth to increase globally. DFS can go very deep down the first branch before returning to process another child at depth 1.
 
-## 5. Postorder: xử lý khi rời đỉnh
+## 5. Postorder: Processing on Exiting a Vertex
 
-**Postorder (thứ tự sau)** ghi nhận v **sau khi tất cả cây con của v được duyệt xong**:
+**Postorder** records v **after all subtrees of v have finished**:
 
 ~~~text
 dfs(v, parent):
-    for mỗi w kề v:
+    for each w adjacent to v:
         if w == parent: continue
         dfs(w, v)
     EXIT(v)
 ~~~
 
-Cây ví dụ:
+For the example tree:
 
 ~~~text
 postorder = [3,4,1,6,5,2,0]
 ~~~
 
-**Tính chất:** mọi hậu duệ đứng **trước tổ tiên** trong postorder. Vì vậy postorder là thứ tự tự nhiên cho bài toán tính từ con lên cha:
+**Property:** every descendant appears **before its ancestors** in postorder. Therefore postorder is the natural order for bottom-up computations from children to parent:
 
 ~~~text
 subtreeSize[v] = 1 + Σ subtreeSize[w]
 subtreeSum[v]  = weight[v] + Σ subtreeSum[w]
-                 (w chạy qua các con trực tiếp của v)
+                 (w ranges over direct children of v)
 ~~~
 
-Không được tính những tổng này ngay tại enter(v), vì các giá trị của con còn chưa hoàn chỉnh. Một DFS có cả sự kiện enter/exit có thể tạo **cả preorder lẫn postorder trong một lượt**, không cần chạy hai DFS tách biệt.
+You must not compute these sums at enter(v), because the children's values are not yet complete. A single DFS with both enter and exit events can produce **both preorder and postorder in one pass**, without needing two separate DFS traversals.
 
-## 6. Preorder khác BFS và thứ tự độ sâu
+## 6. How Preorder Differs from BFS and Depth Order
 
-BFS từ root đi theo độ sâu tăng dần, nên vẫn có thể xác định đúng parent/depth trên cây. Nhưng thứ tự BFS **khác preorder DFS** nói chung:
+BFS from the root proceeds in increasing order of depth, so it can still correctly determine parent/depth on a tree. However, BFS order **differs from DFS preorder** in general:
 
 ~~~text
 BFS:       [0,1,2,3,4,5,6]
@@ -140,13 +140,13 @@ Preorder:  [0,1,3,4,2,5,6]
 Postorder: [3,4,1,6,5,2,0]
 ~~~
 
-Nếu chỉ cần khoảng cách tính bằng số cạnh tới gốc, BFS đủ đúng. Nếu cần **cây con chiếm đoạn liên tiếp trong một mảng**, không thể tự ý dùng thứ tự BFS thay cho DFS preorder.
+If you only need the edge distance to the root, BFS is sufficient. If you need **every subtree to occupy a contiguous segment in an array**, you cannot arbitrarily substitute BFS order for DFS preorder.
 
-Một thứ tự mà **cha trước con** đủ để truyền thông tin top-down. Một thứ tự mà **con trước cha** đủ để tính các tổng bottom-up. Nhưng tính chất mạnh hơn **mọi cây con là một đoạn liên tiếp** đến từ việc DFS đi hết một cây con trước khi sang nhánh khác.
+An ordering where **parents precede children** suffices for propagating information top-down. An ordering where **children precede parents** suffices for computing bottom-up sums. However, the stronger property that **every subtree is a contiguous segment** comes from DFS completing an entire subtree before moving to another branch.
 
-## 7. DFS enter/exit với đồng hồ tăng khi enter
+## 7. Enter/Exit DFS with an Entry-Incremented Clock
 
-Có thể kết hợp hai lượt xử lý trong một dạng mã ngắn:
+Both processing passes can be combined in one compact form:
 
 ~~~text
 clock = 0
@@ -160,7 +160,7 @@ dfs(v,p):
     subtreeSize[v] = 1
     subtreeSum[v] = weight[v]
 
-    for w kề v:
+    for w adjacent to v:
         if w == p: continue
         depth[w] = depth[v] + 1
         dfs(w,v)
@@ -171,75 +171,75 @@ dfs(v,p):
     postorder.add(v)
 ~~~
 
-**Quy ước đồng hồ cực quan trọng:** clock **chỉ tăng khi enter**, nên tin[v] là **vị trí của v trong preorder** và tout[v] là **chỉ số kết thúc không bao gồm**. Không tăng clock tại exit.
+**Crucial clock convention:** `clock` **increments only on enter**, so `tin[v]` is the **position of v in preorder** and `tout[v]` is the **exclusive ending index**. Do not increment `clock` on exit.
 
-Có một quy ước Euler tour khác tăng timestamp ở cả enter và exit. Quy ước ấy vẫn hữu ích cho các bài khác nhưng **không được lấy tout−tin làm kích thước cây con** nếu dùng 2n thời điểm thay vì n vị trí enter.
+There is another Euler tour convention that increments timestamps on both enter and exit. That convention is useful for other problems, but you **must not take `tout−tin` as the subtree size** if using 2n timestamps instead of n entry positions.
 
-## 8. Cài đặt DFS lặp bằng frame thay vì đệ quy sâu
+## 8. Iterative DFS Using Frames Instead of Deep Recursion
 
-DFS đệ quy đơn giản nhưng một cây hình đường thẳng có chiều cao n−1 có thể làm tràn call stack của JVM (StackOverflowError). Mã hoàn chỉnh dùng ArrayDeque và **frame** lưu:
+Recursive DFS is simple, but a path tree of height n−1 can overflow the JVM call stack (`StackOverflowError`). The complete code uses `ArrayDeque` and a **frame** storing:
 
 ~~~text
-vertex        = đỉnh hiện tại
-parent        = cha trong cây đã chọn gốc
-nextNeighbor  = index hàng xóm tiếp theo chưa xét
+vertex        = current vertex
+parent        = parent in the rooted tree
+nextNeighbor  = index of the next unexamined neighbor
 ~~~
 
-Với mỗi frame trên đỉnh stack:
+For each frame at the top of the stack:
 
-1. Nếu còn hàng xóm, đọc một hàng xóm w rồi tăng nextNeighbor.
-2. Nếu w bằng parent, bỏ qua để không đi ngược cạnh cha.
-3. Nếu w là con, đặt parent[w], depth[w], thực hiện **ENTER(w)** và push frame mới.
-4. Nếu không còn hàng xóm, thực hiện **EXIT(v)**, pop frame và cộng kết quả cây con của v lên cha.
+1. If there are remaining neighbors, read a neighbor w and increment `nextNeighbor`.
+2. If w equals `parent`, skip it so as not to traverse back along the parent edge.
+3. If w is a child, set `parent[w]`, `depth[w]`, perform **ENTER(w)**, and push a new frame.
+4. If no neighbors remain, perform **EXIT(v)**, pop the frame, and accumulate v's subtree results into its parent.
 
-Khác với cách push tất cả con ngay lập tức, frame giữ đỉnh cha **trên stack cho tới khi các cây con hoàn tất**. Điều này mô phỏng đúng đệ quy và bảo đảm thời điểm exit đáng tin cậy.
+Unlike pushing all children immediately, a frame keeps the parent vertex **on the stack until all its subtrees finish**. This accurately simulates recursion and guarantees reliable exit timing.
 
-**Bất biến:** tại enter(v), parent/depth của v đã đúng, còn số lượng/tổng đang được khởi tạo; tại exit(v), mọi hậu duệ đã exit và tổng của v đã nhận đủ từ các con. Mỗi đỉnh được enter và exit đúng một lần vì input đã được xác minh là cây.
+**Invariant:** at `enter(v)`, `parent` and `depth` of v are already correct while counts/sums are initialized; at `exit(v)`, all descendants have exited and v's totals have received all contributions from its children. Every vertex is entered and exited exactly once because the input is verified to be a tree.
 
-## 9. Tính kích thước cây con
+## 9. Computing Subtree Sizes
 
-Đặt subtreeSize[v] là số đỉnh trong cây con v, **bao gồm chính v**. Ban đầu tại enter(v):
+Let `subtreeSize[v]` be the number of vertices in the subtree of v, **including v itself**. Initially at `enter(v)`:
 
 ~~~text
 subtreeSize[v] = 1
 ~~~
 
-Mỗi lần một con w của v hoàn tất:
+Each time a child w of v finishes:
 
 ~~~text
 subtreeSize[v] += subtreeSize[w]
 ~~~
 
-Với cây bảy đỉnh:
+For the seven-vertex tree:
 
-| Đỉnh | Các con | subtreeSize |
+| Vertex | Children | subtreeSize |
 | --- | --- | ---: |
-| 3 | Không | 1 |
-| 4 | Không | 1 |
+| 3 | None | 1 |
+| 4 | None | 1 |
 | 1 | 3, 4 | 3 |
-| 6 | Không | 1 |
+| 6 | None | 1 |
 | 5 | 6 | 2 |
 | 2 | 5 | 3 |
 | 0 | 1, 2 | 7 |
 
-Kết quả mảng:
+Resulting array:
 
 ~~~text
 subtreeSize = [7,3,3,1,1,2,1]
 ~~~
 
-Hai kiểm tra hữu ích: **subtreeSize[root]=n** và mọi lá có cây con kích thước 1. Nếu một đỉnh chưa phải root mà kích thước cây con bằng n trong một cây nhiều đỉnh, có thể đã nhầm gốc hoặc cộng nhầm phía cha.
+Two useful sanity checks: **subtreeSize[root]=n** and every leaf has subtree size 1. If a non-root vertex has subtree size equal to n in a multi-vertex tree, you may have misidentified the root or accumulated toward the parent incorrectly.
 
-## 10. Tính tổng giá trị cây con có số âm
+## 10. Computing Subtree Sums with Negative Numbers
 
-Mỗi đỉnh có trọng số weight[v]. Mục tiêu tính tổng **trọng số đỉnh** trong cây con:
+Each vertex has a weight `weight[v]`. The goal is to compute the sum of **vertex weights** in the subtree:
 
 ~~~text
 subtreeSum[v] = weight[v] + Σ subtreeSum[w]
-                                   với w là con của v.
+                                   where w is a child of v.
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 weight = [5,-2,3,7,1,-4,6]
@@ -257,23 +257,23 @@ sum[0]=5+6+5=16
 subtreeSum = [16,6,5,7,1,2,6].
 ~~~
 
-Số âm không làm công thức mất hiệu lực, vì mỗi cây con là hợp của đỉnh gốc và các cây con của những người con, **không giao nhau**. Số học cần đủ rộng: mã dùng long và Math.addExact để **phát hiện tràn** thay vì âm thầm sai. Nếu kết quả hoặc tổng trung gian vượt giới hạn long, API báo ArithmeticException; bài có tổng rất lớn nên cân nhắc BigInteger hoặc giới hạn đầu vào.
+Negative numbers do not invalidate the formula, because every subtree is the **disjoint** union of its root vertex and the subtrees of its children. The arithmetic type must be wide enough: the code uses `long` and `Math.addExact` to **detect overflow** instead of silently producing wrong results. If the result or an intermediate sum exceeds `long` bounds, the API throws `ArithmeticException`; problems with very large sums should consider `BigInteger` or input constraints.
 
-## 11. Trải phẳng cây bằng preorder
+## 11. Flattening the Tree with Preorder
 
-Với đồng hồ tăng duy nhất ở enter:
+With the clock incremented only on enter:
 
 ~~~text
-tin[v]  = vị trí v trong preorder.
-tout[v] = vị trí ngay sau đỉnh cuối thuộc subtree(v).
+tin[v]  = position of v in preorder.
+tout[v] = position immediately after the last vertex in subtree(v).
 
-subtree(v) tương ứng đoạn nửa mở:
+subtree(v) corresponds to the half-open interval:
 preorder[tin[v] .. tout[v])
 
 subtreeSize[v] = tout[v] - tin[v].
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 preorder = [0,1,3,4,2,5,6]
@@ -287,74 +287,74 @@ subtree(2) = preorder[4..7) = [2,5,6]
 subtree(5) = preorder[5..7) = [5,6].
 ~~~
 
-Vì DFS **hoàn thành toàn bộ nhánh con hiện tại trước khi bắt đầu nhánh khác**, mọi đỉnh trong cùng cây con xuất hiện liên tiếp. Đây là nền tảng để chuyển **truy vấn cây con** thành **truy vấn đoạn của một mảng**.
+Because DFS **completes the entire current child branch before starting another branch**, all vertices in the same subtree appear contiguously. This is the foundation for turning **subtree queries** into **array range queries**.
 
-Nếu đặt flattened[tin[v]]=weight[v], tổng cây con tại v là tổng đoạn flattened[tin[v]..tout[v]). Với dữ liệu tĩnh, dùng **prefix sum** cho O(1) mỗi truy vấn. Với cập nhật trọng số đỉnh và truy vấn tổng cây con, Fenwick tree hoặc segment tree trên mảng đã trải phẳng là lựa chọn tự nhiên.
+If we set `flattened[tin[v]]=weight[v]`, the subtree sum at v is the range sum `flattened[tin[v]..tout[v])`. For static data, **prefix sums** answer each query in O(1). For vertex weight updates and subtree sum queries, a Fenwick tree or segment tree over the flattened array is a natural choice.
 
-## 12. Kiểm tra tổ tiên bằng hai mốc tin/tout
+## 12. Ancestor Checks with tin/tout
 
-Với cùng root, hai đỉnh u,v thỏa u là tổ tiên của v (kể cả u=v) khi và chỉ khi:
+With the same root, two vertices u,v satisfy that u is an ancestor of v (including u=v) if and only if:
 
 ~~~text
 tin[u] <= tin[v] && tin[v] < tout[u]
 ~~~
 
-Giải thích: toàn bộ đỉnh trong subtree(u) chiếm đoạn [tin[u],tout[u]), và v thuộc subtree(u) đúng khi tin[v] nằm trong đoạn đó. Sau tiền xử lý, điều kiện có chi phí O(1).
+Explanation: all vertices in `subtree(u)` occupy the interval `[tin[u],tout[u])`, and v belongs to `subtree(u)` exactly when `tin[v]` lies in that interval. After preprocessing, this check takes O(1) time.
 
-Ví dụ:
+Example:
 
 ~~~text
 isAncestor(1,4) = true.
 isAncestor(2,4) = false.
 isAncestor(5,6) = true.
-isAncestor(0,0) = true theo quy ước không nghiêm ngặt.
+isAncestor(0,0) = true under the non-strict convention.
 ~~~
 
-Hai cây con trong một cây có gốc hoặc **lồng nhau** (một đỉnh là tổ tiên của đỉnh kia) hoặc **rời nhau** (nằm ở các nhánh khác nhau). Vì vậy các khoảng nửa mở của chúng cũng lồng nhau hoặc rời nhau; không có hai subtree giao một phần mà không chứa nhau.
+Two subtrees in a rooted tree are either **nested** (one vertex is an ancestor of the other) or **disjoint** (in different branches). Therefore their half-open intervals are also either nested or disjoint; no two subtrees partially overlap without one containing the other.
 
-Nếu đề hỏi **tổ tiên nghiêm ngặt**, thêm điều kiện u!=v. Nếu thay root, phải tính lại hoặc suy luận lại tin/tout theo root mới; không được giữ mảng cũ nhưng hiểu cây con theo root khác.
+If a problem asks for a **strict ancestor**, add the condition `u!=v`. If you change the root, you must recompute or re-derive `tin/tout` for the new root; never keep the old arrays while interpreting subtrees under a different root.
 
-## 13. Chứng minh thứ tự trước, sau là đúng
+## 13. Proof of Correctness for Preorder and Postorder
 
-Đầu vào là một cây liên thông, không chu trình. Root là đỉnh đầu tiên enter, parent[root]=−1 và depth[root]=0.
+The input is a connected, acyclic tree. The root is entered first, with `parent[root]=−1` and `depth[root]=0`.
 
-Khi từ cha v đi xuống hàng xóm w khác cha của v, đường duy nhất từ root tới w đi qua v. Bởi không có chu trình, w chưa từng được khám phá ở nhánh khác. Do đó gán parent[w]=v và depth[w]=depth[v]+1 là đúng. w được ghi vào preorder **sau v**.
+When stepping from parent v down to a neighbor w other than v's parent, the unique path from `root` to w passes through v. Because there are no cycles, w has never been discovered via another branch. Thus setting `parent[w]=v` and `depth[w]=depth[v]+1` is valid. w is recorded in preorder **after v**.
 
-Frame của v ở trên stack cho đến khi toàn bộ hàng xóm được xử lý; vì vậy mỗi cây con đã được xử lý xong trước khi v exit. v được ghi vào postorder **sau mọi con và hậu duệ**.
+The frame for v remains on the stack until all neighbors are processed; therefore every subtree is completely processed before v exits. v is recorded in postorder **after all its children and descendants**.
 
-Mỗi đỉnh khác root có đúng một parent trên đường tới root và được thăm đúng một lần; vì cây liên thông nên mọi đỉnh được thăm. Bởi vậy:
+Every vertex other than `root` has exactly one parent on the path to `root` and is visited once; because the tree is connected, every vertex is visited. Hence:
 
 ~~~text
-preorder và postorder đều là hoán vị 0..n-1.
+Both preorder and postorder are permutations of 0..n-1.
 preorder[0] = root.
 postorder[n-1] = root.
-Với mọi v != root:
-    vị trí của parent[v] trong preorder < vị trí của v.
-    vị trí của parent[v] trong postorder > vị trí của v.
+For every v != root:
+    position of parent[v] in preorder < position of v.
+    position of parent[v] in postorder > position of v.
 ~~~
 
-Bộ test Java kiểm tra những bất biến này trên hàng nghìn cây, không chỉ trên một ví dụ hình vẽ.
+The Java test suite verifies these invariants across thousands of trees, not just on a single diagram example.
 
-## 14. Chứng minh phép gom cây con là đúng
+## 14. Proof of Correctness for Subtree Aggregation
 
-Chứng minh theo **postorder**.
+Proof by induction along **postorder**.
 
-**Cơ sở:** lá không có con. subtreeSize[leaf]=1 và subtreeSum[leaf]=weight[leaf] đúng vì cây con chỉ có chính nó.
+**Base case:** a leaf has no children. `subtreeSize[leaf]=1` and `subtreeSum[leaf]=weight[leaf]` hold because its subtree contains only itself.
 
-**Bước quy nạp:** giả sử với mọi con w của v, các giá trị đã hoàn tất và đúng. Vì là cây, các cây con của các con trực tiếp **không giao nhau**, và hợp của chúng cộng {v} bằng chính subtree(v). Vì vậy:
+**Inductive step:** assume that for every child w of v, the values are complete and correct. Since it is a tree, the subtrees of direct children are **disjoint**, and their union together with `{v}` equals `subtree(v)`. Therefore:
 
 ~~~text
 subtreeSize[v] = 1 + Σ subtreeSize[w].
 subtreeSum[v] = weight[v] + Σ subtreeSum[w].
 ~~~
 
-Đúng vì cộng đủ từng con đúng một lần. Thuật toán chỉ exit(v) sau khi mọi con xong, nên mọi điều kiện quy nạp được bảo đảm.
+This is exact because each child is added once. The algorithm exits v only after all children finish, so all inductive prerequisites are satisfied.
 
-Với root, subtreeSize[root]=n và subtreeSum[root] là tổng trọng số toàn cây. Đây không phải “phép cộng may mắn” mà là hệ quả cấu trúc của tree.
+At the root, `subtreeSize[root]=n` and `subtreeSum[root]` is the total weight of the entire tree. This is not a “lucky sum” but a structural consequence of trees.
 
-## 15. Đổi gốc thay đổi cây con, không thay tập cạnh
+## 15. Rerooting Changes Subtrees, Not the Edge Set
 
-Nếu chuyển root từ 0 sang 2 trong ví dụ:
+If we move the root from 0 to 2 in the example:
 
 ~~~text
           2
@@ -366,59 +366,59 @@ Nếu chuyển root từ 0 sang 2 trong ví dụ:
      3   4
 ~~~
 
-Ta có:
+We get:
 
 ~~~text
-parent mới = [2,0,-1,1,1,2,5].
-subtree(0) = {0,1,3,4} nên subtreeSize[0]=4.
+new parent = [2,0,-1,1,1,2,5].
+subtree(0) = {0,1,3,4} so subtreeSize[0]=4.
 subtreeSize[2]=7.
 subtreeSum[2]=16.
 ~~~
 
-Khi root=0, subtreeSize[0]=7; root=2 thì subtreeSize[0]=4. Các giá trị **phụ thuộc root**: parent, depth, cây con, tin/tout. Các đại lượng **không đổi**: số đỉnh/cạnh, đường đi vô hướng và tổng trọng số của toàn cây.
+When `root=0`, `subtreeSize[0]=7`; when `root=2`, `subtreeSize[0]=4`. **Root-dependent values**: `parent`, `depth`, subtrees, `tin/tout`. **Invariant quantities**: vertex/edge counts, undirected paths, and the total weight of the entire tree.
 
-Nếu có nhiều yêu cầu đổi root, chạy lại DFS từ đầu tốn O(n) mỗi lần. Với những hàm mục tiêu phù hợp, kỹ thuật **rerooting DP** có thể tính tất cả phương án root qua hai lượt bottom-up/top-down, nhưng đó là nội dung mở rộng. Không được tự động tái sử dụng các đoạn subtree từ root cũ mà chưa có công thức biến đổi.
+If there are many rerooting requests, re-running DFS from scratch takes O(n) per request. For suitable objective functions, **rerooting DP** can compute answers for all roots in two bottom-up/top-down passes, though that is an extension topic. You must never automatically reuse subtree segments from an old root without a transformation formula.
 
-## 16. Phân biệt xử lý từ cha xuống và từ con lên
+## 16. Distinguishing Top-Down and Bottom-Up Processing
 
-| Bài toán | Phụ thuộc | Thứ tự phù hợp |
+| Problem | Dependency | Appropriate Order |
 | --- | --- | --- |
-| parent, depth | Cha đã biết | Preorder / enter |
-| distanceFromRoot | Khoảng cách cha và trọng số cạnh | Preorder |
-| prefix label từ root | Trạng thái cha | Preorder |
-| subtreeSize | Kích thước của tất cả con | Postorder / exit |
-| subtreeSum | Tổng cây con của tất cả con | Postorder |
-| height[v] | 1+max(height[con]) | Postorder |
-| DP đếm cấu hình trong subtree | Kết quả DP của con | Thường postorder |
-| DP tính đại lượng cho mọi root | Kết quả con và phần ngoài subtree | Thường một pass sau + một pass trước |
-| Truy vấn tổng cây con | Đoạn preorder và cấu trúc đoạn | DFS enter/exit |
+| parent, depth | Parent already known | Preorder / enter |
+| distanceFromRoot | Parent distance and edge weight | Preorder |
+| prefix label from root | Parent state | Preorder |
+| subtreeSize | Sizes of all children | Postorder / exit |
+| subtreeSum | Subtree sums of all children | Postorder |
+| height[v] | 1+max(height[child]) | Postorder |
+| DP counting configurations in subtree | Children's DP results | Usually postorder |
+| DP computing quantities for all roots | Children's results and outside-subtree part | Usually one postorder pass + one preorder pass |
+| Subtree sum queries | Preorder interval and segment structure | Enter/exit DFS |
 
-Không nên áp dụng máy móc câu “lúc nào cũng duyệt trước rồi duyệt sau”. Hãy nhìn **đồ thị phụ thuộc** của trạng thái: nếu v cần kết quả của con, đợi con hoàn tất; nếu con cần kết quả của v, tính ở cha trước.
+Do not mechanically apply “always do preorder then postorder.” Look at the **dependency graph** of the state: if v needs its children's results, wait for the children to finish; if a child needs v's result, compute it at the parent first.
 
-## 17. Độ phức tạp và nguy cơ tràn stack
+## 17. Complexity and Stack Overflow Risk
 
-Với một cây n đỉnh có m=n−1 cạnh:
+For an n-vertex tree with m=n−1 edges:
 
-- Dựng danh sách kề: O(n), tổng 2(n−1) entry.
-- Kiểm tra tính hợp lệ bằng DSU: O(n α(n)) amortized, α là nghịch đảo Ackermann tăng rất chậm.
-- DFS lặp: **O(n)** thời gian vì mỗi đỉnh enter/exit một lần, mỗi cạnh được xem theo tối đa hai hướng.
-- Mảng parent, depth, tin, tout, preorder, postorder, subtreeSize, subtreeSum và stack: **O(n)** bộ nhớ.
-- isAncestor sau tiền xử lý: O(1).
-- Truy vấn subtreeSum với trọng số không đổi: O(1).
-- Nếu bỏ bước DSU do input chắc chắn là cây, toàn bộ gốc hóa/duyệt có O(n) thời gian và O(n) bộ nhớ.
+- Building the adjacency list: O(n), totaling 2(n−1) entries.
+- Tree validation with DSU: O(n α(n)) amortized, where α is the very slowly growing inverse Ackermann function.
+- Iterative DFS: **O(n)** time because each vertex is entered and exited once, and each edge is examined from at most two directions.
+- `parent`, `depth`, `tin`, `tout`, `preorder`, `postorder`, `subtreeSize`, `subtreeSum`, and stack arrays: **O(n)** space.
+- `isAncestor` after preprocessing: O(1).
+- `subtreeSum` query with static weights: O(1).
+- If DSU validation is omitted because the input is guaranteed to be a tree, the entire rooting/traversal takes O(n) time and O(n) space.
 
-Trên cây đường thẳng, DFS đệ quy có thể gọi n tầng và gây StackOverflowError. **DFS lặp bằng stack trên heap** tránh lỗi call stack đó, dù vẫn dùng O(n) bộ nhớ; phần bộ nhớ này là chủ động và quản lý được.
+On a path tree, recursive DFS can nest n calls deep and trigger `StackOverflowError`. **Iterative DFS using a heap-allocated stack** avoids that call-stack failure while still using O(n) memory, which is explicit and manageable.
 
-## 18. Java 17+: chương trình hoàn chỉnh
+## 18. Java 17+: Complete Program
 
-Lưu mã bên dưới trong tệp **RootedTreeTraversals.java**. Lớp nhận cây vô hướng và trọng số tại **đỉnh**, xác nhận đầu vào bằng DSU, gốc hóa ở root chỉ định, rồi dùng DFS lặp với frame(vertex,parent,nextNeighbor). Thuật toán ghi:
+Save the code below in a file named **RootedTreeTraversals.java**. The class takes an undirected tree and **vertex** weights, validates the input with DSU, roots the tree at the specified root, and runs iterative DFS with `Frame(vertex,parent,nextNeighbor)`. The algorithm records:
 
-- parent/depth khi bước từ cha tới con;
-- preorder và tin ở sự kiện enter;
-- postorder và tout ở sự kiện exit;
-- subtreeSize/subtreeSum được khởi tạo tại enter và cộng từ con lên cha khi con exit.
+- `parent/depth` when stepping from parent to child;
+- `preorder` and `tin` on the enter event;
+- `postorder` and `tout` on the exit event;
+- `subtreeSize/subtreeSum` initialized on enter and accumulated from child to parent on child exit.
 
-Kiểu record Analysis cung cấp **bản sao phòng vệ** cho các mảng, đồng thời có isAncestor bằng đoạn nửa mở. Mã có kiểm thử độc lập của parent/depth, các tập subtree, tổng trọng số, thứ tự trước/sau và trường hợp cây sâu.
+The `Analysis` record provides **defensive copies** for the arrays, along with `isAncestor` using half-open intervals. The code independently tests `parent/depth`, subtree sets, weight sums, preorder/postorder, and a deep tree case.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -869,16 +869,17 @@ public final class RootedTreeTraversals {
         verify();
     }
 
+}
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac RootedTreeTraversals.java
 java RootedTreeTraversals
 ~~~
 
-**Stdout chính xác** đã quan sát được:
+**Exact observed stdout:**
 
 ~~~text
 Preorder: [0, 1, 3, 4, 2, 5, 6]
@@ -901,92 +902,92 @@ Deep chain of 20000 vertices: PASS
 Invalid inputs and defensive copies: PASS
 ~~~
 
-Trong kết quả, preorder[0]=0, postorder[6]=0, cây con của 1 là đoạn [1,4) chứa [1,3,4], tổng gốc là 16. Sau khi đổi gốc sang 2, parent đổi và subtreeSize[0]=4 trong khi tổng toàn cây vẫn là 16.
+In the output, `preorder[0]=0`, `postorder[6]=0`, the subtree of 1 is the interval `[1,4)` containing `[1,3,4]`, and the root sum is 16. After rerooting at 2, `parent` changes and `subtreeSize[0]=4` while the total tree weight remains 16.
 
-## 19. Oracle độc lập cho parent, depth và cây con
+## 19. Independent Oracle for Parent, Depth, and Subtrees
 
-Để kiểm thử chính xác, không nên chỉ viết một bản DFS khác dùng cùng công thức và so hai kết quả. Chương trình xây một **BFS** độc lập từ root để lấy parent/depth, vì trong cây có **một đường đi duy nhất** từ root đến mọi đỉnh.
+To test accurately, you should not just write another DFS using the same formula and compare the two outputs. The program builds an independent **BFS** from `root` to obtain `parent/depth`, because a tree has a **unique path** from `root` to every vertex.
 
-Với mỗi đỉnh v, để kiểm tra subtree(v):
+For each vertex v, to verify `subtree(v)`:
 
-1. Nếu v≠root, **xóa riêng cạnh nối v với parent[v]**.
-2. BFS từ v trong đồ thị sau khi xóa cạnh ấy.
-3. Thành phần liên thông chứa v đúng là subtree(v).
-4. Đếm số đỉnh và cộng trọng số từ tập độc lập này, so với subtreeSize[v], subtreeSum[v].
-5. So với số vị trí trong đoạn [tin[v],tout[v]) và quan hệ tổ tiên từ đường parent BFS.
+1. If v≠root, **remove only the edge connecting v to parent[v]**.
+2. Run BFS from v in the graph after removing that edge.
+3. The connected component containing v is exactly `subtree(v)`.
+4. Count the vertices and sum the weights from this independent set, then compare against `subtreeSize[v]` and `subtreeSum[v]`.
+5. Compare against the number of positions in `[tin[v],tout[v])` and ancestor relationships derived from the BFS parent paths.
 
-Kết hợp kiểm tra preorder/postorder là **hoán vị** và cha có vị trí đúng chiều, bộ test phát hiện được lỗi ghi đè parent, tính cây con sai, sai đoạn nửa mở hoặc thứ tự exit chưa hoàn tất.
+Combined with checking that `preorder/postorder` are **permutations** and that parents appear in the proper relative order, the test suite catches parent-overwriting bugs, incorrect subtree calculations, wrong half-open intervals, or incomplete exit ordering.
 
-## 20. Vét cạn toàn bộ cây gắn nhãn nhỏ
+## 20. Exhaustive Testing on All Small Labeled Trees
 
-Dùng **mã Prüfer**: với n≥2, mỗi cây vô hướng gắn nhãn n đỉnh tương ứng một dãy có n−2 phần tử, mỗi phần tử thuộc 0..n−1. Do đó có n^(n−2) cây khác nhau. Với n=1, có một cây đơn đỉnh.
+Using **Prüfer codes**: for n≥2, each labeled undirected tree on n vertices corresponds to a sequence of n−2 elements, each in `0..n−1`. Hence there are n^(n−2) distinct trees. For n=1, there is one single-vertex tree.
 
-Mã giải mã mọi dãy Prüfer cho n=1..6, và đối với **mỗi cây** thử **mọi root**:
+The code decodes every Prüfer sequence for n=1..6, and for **each tree** tests **every root**:
 
 ~~~text
-n=1:    1 cây x 1 root =    1.
-n=2:    1 cây x 2 root =    2.
-n=3:    3 cây x 3 root =    9.
-n=4:   16 cây x 4 root =   64.
-n=5:  125 cây x 5 root =  625.
-n=6: 1296 cây x 6 root = 7776.
+n=1:    1 tree x 1 root =    1.
+n=2:    1 tree x 2 roots =   2.
+n=3:    3 trees x 3 roots =  9.
+n=4:   16 trees x 4 roots = 64.
+n=5:  125 trees x 5 roots = 625.
+n=6: 1296 trees x 6 roots = 7776.
 
-Tổng = 8477 trường hợp cây có gốc.
+Total = 8477 rooted-tree test cases.
 ~~~
 
-Trọng số được tạo bằng công thức xác định và gồm giá trị âm, 0 và dương. Mỗi trường hợp được so với oracle BFS/xóa cạnh cha, và kiểm tra interval của tất cả cặp u,v.
+Weights are generated deterministically and include negative, zero, and positive values. Each case is compared against the BFS/parent-edge-removal oracle, and intervals are verified for all pairs u,v.
 
-**8.477 là số lần kiểm thử theo cặp (cây, root)**, không phải số lượng cây vô hướng khác nhau. Việc thử đủ lựa chọn gốc rất quan trọng để phát hiện code chỉ đúng khi root=0 hoặc root có bậc lớn.
+**8,477 is the number of `(tree, root)` test pairs**, not the number of distinct undirected trees. Testing every choice of root is critical for catching code that only works when `root=0` or when the root has large degree.
 
-## 21. Kiểm thử cây có cấu trúc khác và input biên
+## 21. Testing Other Tree Shapes and Boundary Inputs
 
-Mã tạo 300 cây bằng Random(3132026L), kích thước n từ 7 đến 26; với v=1..n−1, nối v với một đỉnh có chỉ số nhỏ hơn v để bảo đảm là cây, rồi **xáo trộn danh sách cạnh** trước khi phân tích. Root ngẫu nhiên, trọng số từng đỉnh từ −20 đến 20, và toàn bộ kết quả được đối chiếu với oracle độc lập.
+The code generates 300 trees using `Random(3132026L)` with sizes n from 7 to 26; for v=1..n−1, it connects v to a vertex with index smaller than v to guarantee a tree, then **shuffles the edge list** before analysis. The root is chosen randomly, vertex weights range from −20 to 20, and all results are cross-checked against the independent oracle.
 
-Ngoài ra, chương trình dựng một **đường thẳng 20.000 đỉnh** và đặt root ở đầu mút n−1; kỳ vọng depth[0]=19.999, subtreeSize[root]=20.000, subtreeSum[root]=20.000 nếu tất cả giá trị bằng 1. Bản lặp vượt qua bài kiểm thử này mà không tràn call stack.
+Additionally, the program builds a **20,000-vertex path** and places the root at endpoint n−1; it expects `depth[0]=19,999`, `subtreeSize[root]=20,000`, and `subtreeSum[root]=20,000` when all vertex weights equal 1. The iterative implementation passes this test without overflowing the call stack.
 
-Các input lỗi được từ chối: n=0; thiếu cạnh; self-loop; đầu mút ngoài phạm vi; hai cạnh trùng gây vòng; tam giác và một đỉnh cô lập; root âm; mảng trọng số sai kích thước. Tràn long được phát hiện bằng ArithmeticException. Bản sao mảng ngoài record không được thay đổi kết quả lưu bên trong.
+Invalid inputs are rejected: n=0; missing edges; self-loops; out-of-range endpoints; two duplicate edges forming a cycle; a triangle plus an isolated vertex; negative root; and wrongly sized weight arrays. `long` overflow is detected via `ArithmeticException`. Mutating arrays copied from the record must not alter the internally stored results.
 
-## 22. Những lỗi rất dễ mắc
+## 22. Common Mistakes
 
-1. Nhầm đồ thị có chu trình là cây rồi chỉ bỏ parent, dẫn tới duyệt lặp hoặc trùng đỉnh.
-2. Không nêu root nhưng lại sử dụng các khái niệm phụ thuộc root.
-3. Quên parent[root]=−1, depth[root]=0.
-4. Quên bỏ cạnh từ v về parent[v] trong adjacency vô hướng.
-5. Tính subtreeSum hoặc subtreeSize quá sớm trước khi mọi con hoàn tất.
-6. Quên tính chính v trong subtreeSize; lá phải có size=1.
-7. Trộn trọng số tại **đỉnh** với trọng số trên **cạnh**.
-8. Tăng clock cả ở exit rồi áp dụng tout−tin=subtreeSize.
-9. Nhầm đoạn [tin,tout) với [tin,tout] bao gồm phần tử cuối.
-10. Coi BFS hoặc thứ tự tăng depth là preorder DFS và dùng truy vấn đoạn subtree.
-11. Duyệt các con bằng stack nhưng không bảo toàn enter/exit theo frame.
-12. Khẳng định preorder và postorder là duy nhất bất chấp thứ tự con.
-13. Tái sử dụng parent/tin/tout sau khi đổi root mà không tính lại.
-14. Dùng DFS đệ quy với đường thẳng có hàng trăm nghìn đỉnh dẫn tới StackOverflowError.
-15. Dùng int để cộng trọng số lớn hoặc không phát hiện overflow.
-16. Không kiểm tra n=1, root ở lá, cây hình sao hoặc cây hình đường.
-17. Chỉ kiểm tra giá trị root mà không kiểm tra từng subtree và thứ tự cha/con.
-18. Nhầm postorder là “mọi đỉnh phải được sắp độ sâu giảm dần”. Điều cần là mỗi **con đứng trước cha**, không phải thứ tự độ sâu giảm toàn cục.
+1. Mistaking a cyclic graph for a tree and only skipping `parent`, causing infinite loops or duplicate visits.
+2. Leaving the root unspecified while using root-dependent concepts.
+3. Forgetting `parent[root]=−1` and `depth[root]=0`.
+4. Forgetting to skip the edge from v back to `parent[v]` in an undirected adjacency list.
+5. Computing `subtreeSum` or `subtreeSize` too early before all children have finished.
+6. Forgetting to count v itself in `subtreeSize`; leaves must have size=1.
+7. Mixing **vertex** weights with **edge** weights.
+8. Incrementing `clock` on exit as well and still applying `tout−tin=subtreeSize`.
+9. Confusing `[tin,tout)` with `[tin,tout]` inclusive of the last element.
+10. Treating BFS or increasing-depth order as DFS preorder and applying subtree range queries.
+11. Iterating children with a stack without preserving frame-based enter/exit timing.
+12. Claiming preorder and postorder are unique regardless of child ordering.
+13. Reusing `parent/tin/tout` after rerooting without recomputing.
+14. Using recursive DFS on a path of hundreds of thousands of vertices, causing `StackOverflowError`.
+15. Using `int` to sum large weights or failing to detect overflow.
+16. Failing to test n=1, a leaf root, a star tree, or a path tree.
+17. Checking only the root value without checking individual subtrees and parent/child ordering.
+18. Confusing postorder with “all vertices sorted by decreasing depth.” What is required is that every **child precedes its parent**, not a global decreasing-depth order.
 
-## 23. Bài tập tự luyện
+## 23. Practice Exercises
 
-**Bài 1:** Vẽ cây ví dụ và ghi sự kiện ENTER/EXIT, preorder/postorder, parent/depth. Chỉ ra tại sao hậu thứ tự kết thúc bằng root.
+**Exercise 1:** Draw the example tree and trace ENTER/EXIT events, preorder/postorder, and parent/depth. Explain why postorder ends with the root.
 
-**Bài 2:** Tính subtreeSize và subtreeSum của các đỉnh trong ví dụ. Kiểm tra subtreeSize=[7,3,3,1,1,2,1] và subtreeSum=[16,6,5,7,1,2,6].
+**Exercise 2:** Compute `subtreeSize` and `subtreeSum` for the vertices in the example. Verify `subtreeSize=[7,3,3,1,1,2,1]` and `subtreeSum=[16,6,5,7,1,2,6]`.
 
-**Bài 3:** Với tin=[0,1,4,2,3,5,6] và tout=[7,4,7,3,4,7,7], tìm đoạn của subtree(1), subtree(5); kiểm tra isAncestor(1,4), isAncestor(2,4), isAncestor(5,6).
+**Exercise 3:** Given `tin=[0,1,4,2,3,5,6]` and `tout=[7,4,7,3,4,7,7]`, find the intervals for `subtree(1)` and `subtree(5)`; check `isAncestor(1,4)`, `isAncestor(2,4)`, and `isAncestor(5,6)`.
 
-**Bài 4:** Đặt root=2 thay vì 0, tính parent và subtreeSize mới tại đỉnh 0. Giải thích tính phụ thuộc gốc của cây con.
+**Exercise 4:** Set `root=2` instead of 0, and compute the new `parent` and `subtreeSize` at vertex 0. Explain the root dependence of subtrees.
 
-**Bài 5:** Định nghĩa height[v]=0 cho lá, height[v]=1+max(height[con]) cho nút khác. Viết phép gom bottom-up theo postorder.
+**Exercise 5:** Define `height[v]=0` for leaves and `height[v]=1+max(height[child])` for other nodes. Write a bottom-up aggregation in postorder.
 
-**Bài 6:** Thêm trọng số cho mỗi cạnh, tính distanceFromRoot trong preorder. Giải thích khác biệt so với tổng trọng số đỉnh subtreeSum.
+**Exercise 6:** Add weights to each edge and compute `distanceFromRoot` in preorder. Explain how this differs from vertex-weight `subtreeSum`.
 
-**Bài 7:** Dùng flattened[tin[v]]=weight[v], xây prefix sum để trả tổng subtree tĩnh trong O(1). Mở rộng sang Fenwick khi một trọng số đỉnh có thể được cập nhật.
+**Exercise 7:** Using `flattened[tin[v]]=weight[v]`, build a prefix sum to answer static subtree sums in O(1). Extend to a Fenwick tree when a vertex weight can be updated.
 
-**Bài 8:** Tự cài DFS lặp theo frame có nextNeighbor, chạy trên đường thẳng 20.000 đỉnh. So với đệ quy về nguy cơ StackOverflowError.
+**Exercise 8:** Implement frame-based iterative DFS with `nextNeighbor` yourself and run it on a 20,000-vertex path. Compare with recursion regarding `StackOverflowError` risk.
 
-**Bài 9:** Tạo một đồ thị có n=4, m=3 nhưng ba cạnh lập tam giác và đỉnh cuối cô lập. Giải thích vì sao m=n−1 không đủ kết luận là cây khi chưa xác nhận liên thông.
+**Exercise 9:** Construct a graph with n=4 and m=3 where three edges form a triangle and the last vertex is isolated. Explain why m=n−1 is insufficient to conclude a graph is a tree before verifying connectivity.
 
-**Bài 10:** Viết một bộ so sánh độc lập bằng cách xóa cạnh cha rồi BFS để xác minh cây con của từng đỉnh. Thử cây sao, cây đường, cây một đỉnh và tất cả root.
+**Exercise 10:** Write an independent verifier using parent-edge deletion followed by BFS to check each vertex's subtree. Test star trees, path trees, a single-vertex tree, and all roots.
 
-**Kết luận:** **Gốc hóa cây** chuyển góc nhìn một đồ thị vô hướng thành quan hệ cha–con. **Preorder** giúp tính những gì phụ thuộc cha; **postorder** giúp tổng hợp những gì phụ thuộc con. Một DFS với sự kiện enter/exit có thể cho parent/depth, preorder/postorder, kích thước/tổng cây con và đoạn nửa mở [tin,tout) trong một lượt. Hiểu đúng bất biến “cha trước con / con trước cha” và “mọi cây con là đoạn liên tiếp trong preorder” là nền tảng quan trọng của DP trên cây, truy vấn cây con và các bài đổi gốc về sau.
+**Conclusion:** **Tree rooting** transforms the view of an undirected graph into a parent–child hierarchy. **Preorder** computes quantities that depend on the parent; **postorder** aggregates quantities that depend on the children. A single DFS with enter/exit events can produce `parent/depth`, `preorder/postorder`, subtree sizes/sums, and half-open `[tin,tout)` intervals in one pass. Understanding the invariants “parents before children / children before parents” and “every subtree is a contiguous segment in preorder” is the essential foundation for tree DP, subtree queries, and rerooting problems later on.

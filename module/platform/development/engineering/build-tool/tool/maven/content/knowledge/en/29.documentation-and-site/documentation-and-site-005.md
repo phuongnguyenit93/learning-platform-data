@@ -1,58 +1,58 @@
-# Javadoc và liên kết tài liệu cho thư viện phụ thuộc trong Maven
+# Javadoc and Documentation Linking for Dependent Libraries in Maven
 
-## 1. Javadoc là gì và vì sao thư viện cần tài liệu liên kết?
+## 1. What Is Javadoc and Why Do Libraries Need Linked Documentation?
 
-Một thư viện Java phát hành ra Maven repository thường có **binary JAR**, POM và đôi khi có thêm sources/Javadoc JAR. Binary JAR giúp ứng dụng compile và chạy. POM cho biết groupId, artifactId, version và dependencies. **Javadoc** giải thích public API: kiểu dữ liệu, tham số, giá trị trả về, ngoại lệ, hợp đồng sử dụng, mức độ tương thích và phiên bản xuất hiện.
+A Java library published to a Maven repository typically includes a **binary JAR**, a POM, and sometimes sources/Javadoc JARs. The binary JAR lets applications compile and run. The POM specifies `groupId`, `artifactId`, `version`, and dependencies. **Javadoc** explains the public API: data types, parameters, return values, exceptions, usage contracts, compatibility level, and version introduced.
 
-Công cụ `javadoc` nằm trong **JDK**. **Apache Maven Javadoc Plugin** dùng công cụ này để biến Java source/comments thành HTML, lấy classpath từ Maven dependencies, tạo external links và đóng gói API docs khi cần.
+The `javadoc` tool is included in the **JDK**. **Apache Maven Javadoc Plugin** uses this tool to turn Java sources/comments into HTML, obtain the classpath from Maven dependencies, generate external links, and package API docs when needed.
 
-Ví dụ thư viện của ta dùng `org.apache.commons.lang3.StringUtils`. Khi tài liệu có `{@link StringUtils#isBlank(CharSequence)}`, người đọc muốn bấm vào đó để thấy **Javadoc của Commons Lang**, thay vì chỉ thấy chữ `StringUtils`.
+For example, our library uses `org.apache.commons.lang3.StringUtils`. When documentation contains `{@link StringUtils#isBlank(CharSequence)}`, readers want to click it to view **Commons Lang's Javadoc**, rather than seeing plain text `StringUtils`.
 
-Để điều này xảy ra phải có hai điều kiện:
+For this to happen, two conditions must be met:
 
-1. **Symbol resolution:** Java source/Javadoc tool biết class `StringUtils` và method `isBlank(CharSequence)` qua dependency trên classpath.
-2. **External documentation resolution:** Javadoc biết **gốc bộ API docs** của Commons Lang và đọc được metadata `package-list` hoặc `element-list`.
+1. **Symbol resolution:** The Java source/Javadoc tool knows about the `StringUtils` class and `isBlank(CharSequence)` method via the dependency on the classpath.
+2. **External documentation resolution:** Javadoc knows the **root of the API docs bundle** for Commons Lang and can read the `package-list` or `element-list` metadata.
 
-Có dependency trong POM **không tự tạo hyperlink Javadoc**. Có external docs URL cũng **không giúp compiler biết một class chưa có dependency**.
+Having a dependency in the POM **does not automatically create Javadoc hyperlinks**. Having an external docs URL also **does not help the compiler know about a class without a dependency**.
 
-Bài học hướng dẫn Maven Javadoc Plugin **3.12.0**, cách dùng `links`/`offlineLinks`, Java 17 Javadoc, Maven Site, Javadoc JAR, cách publish và debug, cùng ví dụ Java 17/JUnit 5 có thể chạy được.
+This lesson covers Maven Javadoc Plugin **3.12.0**, how to use `links`/`offlineLinks`, Java 17 Javadoc, Maven Site, Javadoc JARs, publishing and debugging, along with a runnable Java 17/JUnit 5 example.
 
-## 2. Phân biệt các đầu ra của Maven
+## 2. Distinguishing Maven Outputs
 
-| Đầu ra | Chứa gì | Công cụ/lệnh |
+| Output | Contents | Tool/command |
 | --- | --- | --- |
-| Binary JAR | Compiled `.class` và resources | `mvn package` với packaging jar |
-| HTML Javadoc | Trang HTML mô tả API của project | `javadoc:javadoc` |
-| Maven Site | Trang giới thiệu, reports và API docs | `mvn site` và `<reporting>` |
-| Javadoc JAR | HTML API docs trong archive classifier `javadoc` | `javadoc:jar` |
-| Sources JAR | Java source files | Maven Source Plugin, không phải Javadoc Plugin |
+| Binary JAR | Compiled `.class` files and resources | `mvn package` with `jar` packaging |
+| HTML Javadoc | HTML pages describing the project's API | `javadoc:javadoc` |
+| Maven Site | Intro pages, reports, and API docs | `mvn site` and `<reporting>` |
+| Javadoc JAR | HTML API docs in an archive with classifier `javadoc` | `javadoc:jar` |
+| Sources JAR | Java source files | Maven Source Plugin, not Javadoc Plugin |
 
-External links chỉ là các hyperlink từ HTML của bạn tới **HTML của dependency**. Maven Javadoc Plugin không tự nhúng toàn bộ Javadoc của Commons Lang vào Javadoc JAR chỉ vì đã khai báo link.
+External links are simply hyperlinks from your HTML to **dependency HTML**. Maven Javadoc Plugin does not embed all of Commons Lang's Javadoc into your Javadoc JAR just because a link was declared.
 
-### Vai trò của Javadoc comments
+### Role of Javadoc Comments
 
-Javadoc comment dùng cú pháp comment đặc biệt bắt đầu bằng `/**` trước một declaration. Bên trong có mô tả và tags:
+A Javadoc comment uses a special comment syntax starting with `/**` before a declaration. Inside are descriptions and tags:
 
-| Tag | Tác dụng |
+| Tag | Effect |
 | --- | --- |
-| `@param` | Giải thích tham số và ràng buộc |
-| `@return` | Giải thích kết quả |
-| `@throws` | Điều kiện ném exception |
-| `@see` | Tham chiếu hiển thị ở mục “See Also” |
-| `{@link Type}` | Hyperlink inline đến Java symbol |
-| `{@link Type#method(Type)}` | Hyperlink tới method với signature |
-| `{@code null}` | Code literal, không phải hyperlink |
-| `@since` | Phiên bản API xuất hiện |
-| `@deprecated` | Giải thích API cũ và hướng thay thế |
-| `@apiNote` và `@implNote` | Ghi chú API/implementation khi cần |
+| `@param` | Explains parameter and constraints |
+| `@return` | Explains return value |
+| `@throws` | Conditions under which exceptions are thrown |
+| `@see` | Reference displayed under the "See Also" section |
+| `{@link Type}` | Inline hyperlink to a Java symbol |
+| `{@link Type#method(Type)}` | Hyperlink to a method with signature |
+| `{@code null}` | Code literal, not a hyperlink |
+| `@since` | Version in which the API was introduced |
+| `@deprecated` | Explains legacy API and replacement path |
+| `@apiNote` and `@implNote` | API/implementation notes when needed |
 
-Một comment tốt không chỉ “mô tả tên method” mà nêu rõ behavior, nullability, tính bất biến, exceptions và những điều người dùng API cần biết.
+A good comment does not just "restate the method name" but specifies behavior, nullability, immutability, exceptions, and what API consumers need to know.
 
-**Javadoc không tự coi mọi comment như Markdown README.** Standard Doclet hỗ trợ Javadoc tags và HTML hợp lệ, ví dụ `<p>` và `<ul><li>`. Java code có thể compile trong khi Javadoc tool báo lỗi vì unresolved link hoặc HTML không hợp lệ.
+**Javadoc does not automatically treat every comment like a Markdown README.** The Standard Doclet supports Javadoc tags and valid HTML, such as `<p>` and `<ul><li>`. Java code can compile while the Javadoc tool fails due to unresolved links or invalid HTML.
 
-## 3. Internal link, external link và chữ ký method
+## 3. Internal Links, External Links, and Method Signatures
 
-Một số kiểu reference:
+Several reference styles:
 
 ```text
 {@link #label(String)}
@@ -62,38 +62,38 @@ Một số kiểu reference:
 {@link java.util.List}
 ```
 
-- `#label(String)`: method thuộc class đang được document, thường là **internal link**.
-- `NameFormatter#labels(List)`: method của một type thuộc chính project.
-- `StringUtils`: type **ngoài project**, thuộc Commons Lang dependency.
-- `java.util.List`: JDK API, cũng nằm ngoài source project.
+- `#label(String)`: method belonging to the class being documented, usually an **internal link**.
+- `NameFormatter#labels(List)`: method of a type within the project itself.
+- `StringUtils`: type **external to the project**, belonging to the Commons Lang dependency.
+- `java.util.List`: JDK API, also external to the project's sources.
 
-**Chữ ký trong member reference phải khớp declaration thật.** Ví dụ `StringUtils.isBlank` có tham số `CharSequence`, dù Java caller có thể truyền `String`. Viết `isBlank(String)` trong `@link` có thể khiến Javadoc không resolve method đó.
+**The signature in a member reference must match the actual declaration.** For example, `StringUtils.isBlank` takes a `CharSequence` parameter, even though Java callers can pass a `String`. Writing `isBlank(String)` in `@link` may prevent Javadoc from resolving that method.
 
-`@see StringUtils` là block tag; `{@link StringUtils}` tạo link ngay trong câu. `{@code StringUtils}` chỉ hiển thị chữ kiểu code, không tự mở trang tài liệu.
+`@see StringUtils` is a block tag; `{@link StringUtils}` creates a link inline in prose. `{@code StringUtils}` only renders code-styled text and does not open a documentation page.
 
-## 4. Vì sao external Javadoc URL cần package-list hoặc element-list?
+## 4. Why Do External Javadoc URLs Need `package-list` or `element-list`?
 
-Javadoc tool không thể suy chính xác URL HTML của một type nếu không biết bộ docs ngoài xuất bản packages/modules nào. Khi xử lý tùy chọn link, nó thường tìm metadata ở **gốc bộ Javadoc HTML**:
+The Javadoc tool cannot reliably guess the HTML URL of a type without knowing which packages/modules an external docs bundle publishes. When processing a link option, it typically looks for metadata at the **root of the HTML Javadoc bundle**:
 
 ```text
 https://docs-provider.example/api/package-list
 https://docs-provider.example/api/element-list
 ```
 
-Đây chỉ là URL mẫu. Bộ docs cũ thường có `package-list`; bộ docs cho Java modular APIs có thể có `element-list`. Công cụ Javadoc và plugin phải hỗ trợ định dạng liên quan.
+These are sample URLs only. Older docs bundles usually have `package-list`; docs bundles for modular Java APIs may have `element-list`. The Javadoc tool and plugin must support the corresponding format.
 
-**Không trỏ tới file một class** như `StringUtils.html`, URL trang chủ dự án hoặc binary `.jar`. Phải trỏ tới docs root chứa metadata và các trang class.
+**Do not point to a single class file** like `StringUtils.html`, a project homepage URL, or a binary `.jar`. You must point to the docs root containing metadata and class pages.
 
-Hai docs roots sử dụng trong ví dụ:
+Two docs roots used in the example:
 
 - `https://docs.oracle.com/en/java/javase/17/docs/api/` — Java SE 17 API.
-- `https://javadoc.io/doc/org.apache.commons/commons-lang3/3.14.0/` — Commons Lang Javadoc, phiên bản 3.14.0.
+- `https://javadoc.io/doc/org.apache.commons/commons-lang3/3.14.0/` — Commons Lang Javadoc, version 3.14.0.
 
-**Cần kiểm tra metadata thật trong môi trường build.** CDN, proxy, redirect hoặc HTTP 404 có thể làm một URL vốn mở được trong trình duyệt nhưng không cung cấp list cho Javadoc tool. Khi URL không còn tương thích, chọn root docs khác có metadata hợp lệ hoặc chuẩn bị offlineLinks.
+**Verify actual metadata in the build environment.** CDNs, proxies, redirects, or HTTP 404s can cause a URL that opens in a browser not to serve the list file to the Javadoc tool. When a URL is no longer compatible, choose another docs root with valid metadata or prepare `offlineLinks`.
 
-## 5. Các cách cấu hình external Javadoc links
+## 5. Ways to Configure External Javadoc Links
 
-### 5.1. Khai báo links tường minh
+### 5.1. Declaring Explicit Links
 
 ```xml
 <configuration>
@@ -104,11 +104,11 @@ Hai docs roots sử dụng trong ví dụ:
 </configuration>
 ```
 
-Đây là **đoạn plugin configuration**, không phải POM độc lập. Nó tương ứng với khả năng `-link` của JDK Javadoc.
+This is a **plugin configuration snippet**, not a standalone POM. It corresponds to JDK Javadoc's `-link` capability.
 
-**Pin link version theo dependency binary version**: nếu project dùng `commons-lang3:3.14.0` nhưng docs trỏ `latest`, người đọc có thể xem một API method chỉ xuất hiện trong bản mới hơn.
+**Pin link versions to the dependency binary version**: if a project uses `commons-lang3:3.14.0` while docs point to `latest`, readers may view an API method that only exists in a newer release.
 
-### 5.2. detectLinks
+### 5.2. `detectLinks`
 
 ```xml
 <configuration>
@@ -116,34 +116,34 @@ Hai docs roots sử dụng trong ví dụ:
 </configuration>
 ```
 
-Maven Javadoc Plugin có thể suy ra docs URLs từ metadata/conventions của Maven dependencies. Tuy nhiên:
-- Dependency POM `project.url` có thể trỏ homepage, không phải docs root.
-- Một dự án có thể đổi hosting hoặc đường dẫn.
-- Một URL dùng chung cho nhiều versions có thể luôn trả latest.
-- Một số dependencies không publish API docs metadata.
-- CI offline/proxy có thể chặn URL được suy ra.
+Maven Javadoc Plugin can infer docs URLs from metadata/conventions of Maven dependencies. However:
+- A dependency POM's `project.url` may point to a homepage rather than a docs root.
+- A project may change hosting or paths.
+- A URL shared across multiple versions may always serve `latest`.
+- Some dependencies do not publish API docs metadata.
+- Offline/proxied CI may block inferred URLs.
 
-Vì vậy **detectLinks không đảm bảo liên kết luôn đúng**. Ví dụ chính dùng links tường minh và `detectLinks=false`.
+Therefore, **`detectLinks` does not guarantee links are always accurate**. The main example uses explicit links and `detectLinks=false`.
 
-### 5.3. detectJavaApiLink
+### 5.3. `detectJavaApiLink`
 
-Plugin có thể tự nhận diện Java SE API docs theo source/compile configuration hoặc Javadoc executable. Nếu bạn đã thêm URL **Java SE 17** tường minh vào `links`, có thể đặt:
+The plugin can auto-detect Java SE API docs based on source/compile configuration or the Javadoc executable. If you have already added an explicit **Java SE 17** URL to `links`, you can set:
 
 ```xml
 <detectJavaApiLink>false</detectJavaApiLink>
 ```
 
-để kiểm soát URL JDK và tránh lặp links. Không vô tình gắn docs của JDK cao hơn lên thư viện cam kết tương thích Java 17.
+to control the JDK URL and avoid duplicate links. Do not accidentally attach docs of a higher JDK onto a library that promises Java 17 compatibility.
 
-### 5.4. detectOfflineLinks
+### 5.4. `detectOfflineLinks`
 
-Tham số này hướng tới **cross-links giữa các Maven modules**, khác với links tới thư viện ngoài reactor. Với Maven Javadoc Plugin 3.12.0, release notes ghi nhận default `detectOfflineLinks` đã thay đổi thành false cho **JAR goals**. Nếu cần cross-module docs, cấu hình và kiểm tra rõ từng goal/version thay vì dựa vào mặc định mơ hồ.
+This parameter targets **cross-links between Maven modules**, distinct from links to libraries outside the reactor. With Maven Javadoc Plugin 3.12.0, release notes state that the default for `detectOfflineLinks` changed to `false` for **JAR goals**. If cross-module docs are needed, configure and verify explicitly per goal/version rather than relying on ambiguous defaults.
 
-## 6. Bài thực hành Java 17 và JUnit 5 đầy đủ
+## 6. Complete Java 17 and JUnit 5 Hands-On Exercise
 
-Bài tạo library `name-format-docs`, dùng Commons Lang 3.14.0 và có cả source, Javadoc comment, unit tests.
+The exercise creates library `name-format-docs`, using Commons Lang 3.14.0 and including sources, Javadoc comments, and unit tests.
 
-### 6.1. Cấu trúc file
+### 6.1. File Structure
 
 ```text
 name-format-docs/
@@ -157,9 +157,9 @@ name-format-docs/
         └── NameFormatterTest.java
 ```
 
-Đường dẫn trong sơ đồ là cách viết rút gọn các folders dưới `src/main/java` và `src/test/java`. Package của các Java files là `com.example.docs`.
+Paths in the diagram are shorthand for folders under `src/main/java` and `src/test/java`. The package of the Java files is `com.example.docs`.
 
-### 6.2. pom.xml hoàn chỉnh
+### 6.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -258,35 +258,35 @@ name-format-docs/
 </project>
 ```
 
-**Đây là một POM hoàn chỉnh**. Các lựa chọn chính:
-1. Java release 17 phù hợp với code và phiên bản API JDK.
-2. Commons Lang là compile dependency để source và Javadoc resolve `StringUtils`.
-3. JUnit Jupiter chỉ có test scope.
-4. Javadoc Plugin trong `<build><plugins>` áp dụng cho goals gọi trực tiếp.
-5. Javadoc Plugin trong `<reporting><plugins>` áp dụng cho Maven Site report.
-6. `show=public` hướng tài liệu vào API công khai.
-7. `linksource=true` sinh HTML có liên kết tới source của **project**, không tự tải source dependency.
-8. `detectLinks=false` và `detectJavaApiLink=false` giúp links tường minh là nguồn docs được kiểm soát.
-9. `failOnError=true` khiến Javadoc goal báo lỗi khi generation bị lỗi.
-10. **Chưa bind Javadoc goal vào build lifecycle**: `mvn package` chưa tự tạo Javadoc HTML/JAR.
+**This is a complete POM.** Key choices:
+1. Java release 17 matches the code and JDK API version.
+2. Commons Lang is a compile dependency so source and Javadoc resolve `StringUtils`.
+3. JUnit Jupiter has test scope only.
+4. Javadoc Plugin in `<build><plugins>` applies to directly invoked goals.
+5. Javadoc Plugin in `<reporting><plugins>` applies to the Maven Site report.
+6. `show=public` targets documentation at the public API.
+7. `linksource=true` generates HTML with links to the **project's** sources; it does not auto-download dependency sources.
+8. `detectLinks=false` and `detectJavaApiLink=false` keep explicit links as controlled docs sources.
+9. `failOnError=true` makes the Javadoc goal fail when generation encounters errors.
+10. **No Javadoc goal is bound to the build lifecycle yet**: `mvn package` does not automatically generate Javadoc HTML/JAR.
 
-Nếu Javadoc tool không thể fetch metadata docs ngoài ở hai links, cần xem phần offlineLinks thay vì kết luận Java source sai.
+If the Javadoc tool cannot fetch external docs metadata at the two links, check the `offlineLinks` section instead of concluding the Java source is wrong.
 
-### 6.3. src/main/java/com/example/docs/package-info.java
+### 6.3. `src/main/java/com/example/docs/package-info.java`
 
 ```java
 /**
- * API xử lý tên người dùng, có tham chiếu tới
- * {@link org.apache.commons.lang3.StringUtils} của Commons Lang.
+ * API for formatting user names, referencing
+ * {@link org.apache.commons.lang3.StringUtils} from Commons Lang.
  *
  * @since 1.0.0
  */
 package com.example.docs;
 ```
 
-`package-info.java` là nơi viết **package-level documentation**. Nó giúp tài liệu HTML có trang package summary.
+`package-info.java` is where **package-level documentation** is written. It gives HTML docs a package summary page.
 
-### 6.4. src/main/java/com/example/docs/NameFormatter.java
+### 6.4. `src/main/java/com/example/docs/NameFormatter.java`
 
 ```java
 package com.example.docs;
@@ -297,13 +297,13 @@ import java.util.Objects;
 import org.apache.commons.lang3.StringUtils;
 
 /**
- * Các phương thức định dạng tên dùng trong Java applications.
+ * Name formatting methods for Java applications.
  *
- * <p>{@link #label(String)} dùng
- * {@link StringUtils#isBlank(CharSequence)} và
- * {@link StringUtils#capitalize(String)} từ Commons Lang.
+ * <p>{@link #label(String)} uses
+ * {@link StringUtils#isBlank(CharSequence)} and
+ * {@link StringUtils#capitalize(String)} from Commons Lang.
  *
- * <p>{@link #labels(List)} trả {@link java.util.List}.
+ * <p>{@link #labels(List)} returns a {@link java.util.List}.
  *
  * @see StringUtils
  * @since 1.0.0
@@ -314,10 +314,10 @@ public final class NameFormatter {
     }
 
     /**
-     * Tạo tên hiển thị, hoặc dùng giá trị dự phòng nếu trống.
+     * Produces a display name, or uses a fallback value when blank.
      *
-     * @param input đầu vào, có thể là {@code null}
-     * @return tên chuẩn hóa hoặc {@code "Anonymous"} nếu trống
+     * @param input input string, may be {@code null}
+     * @return normalized name or {@code "Anonymous"} if blank
      * @see StringUtils#isBlank(CharSequence)
      */
     public static String label(String input) {
@@ -328,15 +328,15 @@ public final class NameFormatter {
     }
 
     /**
-     * Định dạng từng phần tử trong danh sách.
+     * Formats each element in a list.
      *
-     * <p>Mỗi phần tử được xử lý như {@link #label(String)}.
-     * Kết quả từ {@link java.util.stream.Stream#toList()}
-     * là một danh sách không cho phép thêm hoặc xóa phần tử.
+     * <p>Each element is processed via {@link #label(String)}.
+     * The result from {@link java.util.stream.Stream#toList()}
+     * is a list that does not allow adding or removing elements.
      *
-     * @param inputs danh sách đầu vào; không cho phép {@code null}
-     * @return danh sách tên đã chuẩn hóa, unmodifiable
-     * @throws NullPointerException nếu {@code inputs} là {@code null}
+     * @param inputs input list; {@code null} is not allowed
+     * @return unmodifiable list of normalized names
+     * @throws NullPointerException if {@code inputs} is {@code null}
      * @see java.util.List
      */
     public static List<String> labels(List<String> inputs) {
@@ -346,19 +346,19 @@ public final class NameFormatter {
 }
 ```
 
-**Đây là Java 17 compilable.** Những liên kết quan trọng:
-- `{@link #label(String)}` là internal member link.
-- `{@link StringUtils#isBlank(CharSequence)}` là external member link tới Commons Lang.
-- `{@link java.util.List}` là link tới Java SE API.
+**This is compilable Java 17.** Important links:
+- `{@link #label(String)}` is an internal member link.
+- `{@link StringUtils#isBlank(CharSequence)}` is an external member link to Commons Lang.
+- `{@link java.util.List}` is a link to the Java SE API.
 
-**Hành vi thật:**
-- `label("  maven  ")` trả `"Maven"`.
-- `label(null)` hoặc `label("   ")` trả `"Anonymous"`.
-- `labels(List.of(" java ", "maven"))` tạo danh sách `[Java, Maven]`.
-- `labels(null)` ném `NullPointerException`.
-- `Stream.toList()` trên Java 17 trả danh sách unmodifiable.
+**Actual behavior:**
+- `label("  maven  ")` returns `"Maven"`.
+- `label(null)` or `label("   ")` returns `"Anonymous"`.
+- `labels(List.of(" java ", "maven"))` produces `[Java, Maven]`.
+- `labels(null)` throws `NullPointerException`.
+- `Stream.toList()` on Java 17 returns an unmodifiable list.
 
-### 6.5. src/main/java/com/example/docs/Demo.java
+### 6.5. `src/main/java/com/example/docs/Demo.java`
 
 ```java
 package com.example.docs;
@@ -366,7 +366,7 @@ package com.example.docs;
 import java.util.List;
 
 /**
- * Ví dụ cách dùng {@link NameFormatter}.
+ * Usage example for {@link NameFormatter}.
  *
  * @since 1.0.0
  */
@@ -376,9 +376,9 @@ public final class Demo {
     }
 
     /**
-     * In các kết quả.
+     * Prints the results.
      *
-     * @param args tham số dòng lệnh (không dùng)
+     * @param args command-line arguments (unused)
      */
     public static void main(String[] args) {
         System.out.println(NameFormatter.label("  maven  "));
@@ -388,7 +388,7 @@ public final class Demo {
 }
 ```
 
-**Stdout chính xác của chương trình** khi runtime có dependency cần thiết:
+**Exact stdout of the program** when the runtime has the required dependency:
 
 ```text
 Maven
@@ -396,7 +396,7 @@ Anonymous
 [Java, Maven]
 ```
 
-### 6.6. src/test/java/com/example/docs/NameFormatterTest.java
+### 6.6. `src/test/java/com/example/docs/NameFormatterTest.java`
 
 ```java
 package com.example.docs;
@@ -433,42 +433,42 @@ class NameFormatterTest {
 }
 ```
 
-Đây là **3 JUnit Jupiter test methods**. Maven Surefire nhận class có hậu tố `Test`. Javadoc goal main-source thông thường không sinh API docs cho test class này; muốn tài liệu test riêng dùng `javadoc:test-javadoc`.
+These are **3 JUnit Jupiter test methods**. Maven Surefire picks up classes with the `Test` suffix. The standard main-source Javadoc goal does not generate API docs for this test class; to document tests separately, use `javadoc:test-javadoc`.
 
-## 7. Build, generate Javadoc, generate Site và chạy Java
+## 7. Build, Generate Javadoc, Generate Site, and Run Java
 
-### Bước 1: kiểm tra Maven/JDK
+### Step 1: Check Maven/JDK
 
-Từ root `name-format-docs`:
+From the `name-format-docs` root:
 
 ```bash
 mvn -version
 java -version
 ```
 
-Cần JDK 17+ có công cụ `javadoc`, Maven tương thích plugin đã ghim và repository có plugins/dependencies. Một bản JRE tối giản có thể không chứa `javadoc`.
+You need JDK 17+ with the `javadoc` tool, a Maven version compatible with the pinned plugins, and a repository with the plugins/dependencies. A minimal JRE may not include `javadoc`.
 
-### Bước 2: build và tests
+### Step 2: Build and Tests
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Project tạo binary JAR và chạy 3 tests. Report thường ở:
+The project builds the binary JAR and runs 3 tests. The report is typically at:
 
 ```text
 target/surefire-reports/TEST-com.example.docs.NameFormatterTest.xml
 ```
 
-**Không nhầm:** vì chưa bind Javadoc goal vào verify, `BUILD SUCCESS` ở bước này **chưa** có nghĩa Javadoc external links đã đạt.
+**Do not confuse:** because no Javadoc goal is bound to `verify`, `BUILD SUCCESS` at this step **does not** mean Javadoc external links succeeded.
 
-### Bước 3: sinh Javadoc HTML riêng
+### Step 3: Generate Standalone HTML Javadoc
 
 ```bash
 mvn -B -ntp javadoc:javadoc
 ```
 
-Với Javadoc Plugin 3.12.0 gọi trực tiếp, một vị trí output thường là:
+With Javadoc Plugin 3.12.0 invoked directly, a common output location is:
 
 ```text
 target/reports/apidocs/index.html
@@ -476,17 +476,17 @@ target/reports/apidocs/com/example/docs/NameFormatter.html
 target/reports/apidocs/com/example/docs/package-summary.html
 ```
 
-Nếu `reportOutputDirectory` đã tùy chỉnh hoặc goal chạy trong Site, output directory có thể khác. Kiểm tra Maven log và file thật.
+If `reportOutputDirectory` was customized or the goal ran inside Site, the output directory may differ. Inspect the Maven log and actual files.
 
-Mở `NameFormatter.html`; tìm internal links, external links tới `StringUtils`/`List`, phần `@param`/`@return`, và HTML source khi `linksource=true`.
+Open `NameFormatter.html`; look for internal links, external links to `StringUtils`/`List`, `@param`/`@return` sections, and HTML source when `linksource=true`.
 
-### Bước 4: sinh Maven Site
+### Step 4: Generate Maven Site
 
 ```bash
 mvn -B -ntp site
 ```
 
-Do POM có `<reporting>`, site thường ở:
+Because the POM has `<reporting>`, the site is typically at:
 
 ```text
 target/site/index.html
@@ -494,17 +494,17 @@ target/site/project-reports.html
 target/site/apidocs/index.html
 ```
 
-**`mvn site` chỉ sinh website local**, không tự deploy lên Internet.
+**`mvn site` only generates a local website**; it does not deploy to the Internet.
 
-### Bước 5: chạy demo với đầy đủ classpath
+### Step 5: Run Demo with Full Classpath
 
-Trên Linux/macOS có Maven local repository mặc định:
+On Linux/macOS with the default Maven local repository:
 
 ```bash
 java -cp "target/classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" com.example.docs.Demo
 ```
 
-Trên Windows, Java classpath thường dùng `;` thay `:`. Nếu local repository tùy biến, thay đường dẫn thực tế.
+On Windows, the Java classpath normally uses `;` instead of `:`. If the local repository is customized, substitute the actual path.
 
 Stdout:
 
@@ -514,28 +514,28 @@ Anonymous
 [Java, Maven]
 ```
 
-Không dùng `java -jar target/name-format-docs-1.0.0.jar` rồi kỳ vọng demo chạy: POM không tạo executable manifest `Main-Class` và không nhúng Commons Lang vào library JAR.
+Do not run `java -jar target/name-format-docs-1.0.0.jar` expecting the demo to run: the POM does not create an executable `Main-Class` manifest and does not embed Commons Lang into the library JAR.
 
-## 8. Phân biệt `<links>` và `<offlineLinks>`
+## 8. Distinguishing `<links>` and `<offlineLinks>`
 
-Khi Javadoc tool có Internet, `<links>` có thể lấy metadata từ docs root. Nhưng trong CI offline hoặc firewall hạn chế, Javadoc tool có thể không đọc được metadata đó.
+When the Javadoc tool has Internet access, `<links>` can fetch metadata from the docs root. However, in offline CI or behind a restricted firewall, the Javadoc tool may fail to read that metadata.
 
-Với `<offlineLinks>` cần hai dữ kiện:
-- **`<url>`**: URL public được ghi vào hyperlink cuối cùng.
-- **`<location>`**: folder/địa chỉ chứa metadata `package-list`/`element-list` mà tool đọc **khi generate**.
+With `<offlineLinks>`, two items are required:
+- **`<url>`**: the public URL written into the final hyperlink.
+- **`<location>`**: the folder/location containing `package-list`/`element-list` metadata that the tool reads **during generation**.
 
-Ví dụ đã giải nén Javadoc HTML của Commons Lang 3.14.0:
+Example with Commons Lang 3.14.0 HTML Javadoc unpacked:
 
 ```text
 name-format-docs/
 └── third-party-javadoc/
     └── commons-lang3-3.14.0/
         ├── index.html
-        ├── element-list  (hoặc package-list)
+        ├── element-list  (or package-list)
         └── org/apache/commons/lang3/...
 ```
 
-Phương án offline dùng **thay thế** phần `<links>` online của plugin:
+The offline option **replaces** the plugin's online `<links>` section:
 
 ```xml
 <configuration>
@@ -550,67 +550,67 @@ Phương án offline dùng **thay thế** phần `<links>` online của plugin:
 </configuration>
 ```
 
-Đây là **fragment cấu hình**, không phải POM đầy đủ và không dùng để thêm một Javadoc Plugin thứ hai.
+This is a **configuration fragment**, not a complete POM and not used to add a second Javadoc Plugin entry.
 
-**Lưu ý:**
-- `location` phải là nơi metadata nằm ngay dưới thư mục đó; file `.jar` chưa giải nén **không tương đương** một directory docs root.
-- Muốn liên kết Java SE 17 offline, chuẩn bị thêm metadata JDK docs cục bộ và thêm `offlineLink` cho Java docs.
-- Maven `-o` cũng cần các build plugins và dependencies đã cache. Offline links không tự làm Maven có Commons Lang binary JAR.
-- Hyperlink HTML có thể vẫn trỏ ra website public, ngay cả khi quá trình generate chỉ đọc metadata local.
-- Không để đồng thời online link và offline link **cho cùng docs root** mà không hiểu cấu hình/ưu tiên.
+**Notes:**
+- `location` must be where the metadata sits directly underneath that folder; an unpacked `.jar` file is **not equivalent** to an unpacked docs root directory.
+- To link Java SE 17 offline, prepare local JDK docs metadata and add an `offlineLink` for Java docs.
+- Maven `-o` also requires build plugins and dependencies to already be cached. Offline links do not supply Maven with the Commons Lang binary JAR.
+- HTML hyperlinks can still point to the public website, even when generation reads metadata locally.
+- Do not specify both an online link and an offline link **for the same docs root** without understanding configuration/precedence.
 
-### Chuẩn bị dependency Javadoc archive khi online
+### Preparing a Dependency Javadoc Archive While Online
 
-Một dependency có thể publish artifact classifier `javadoc`. Có thể thử copy Javadoc JAR bằng Maven Dependency Plugin:
+A dependency may publish an artifact with classifier `javadoc`. You can try copying the Javadoc JAR using Maven Dependency Plugin:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:copy -Dartifact=org.apache.commons:commons-lang3:3.14.0:jar:javadoc -DoutputDirectory=target/external-doc-archives
 ```
 
-Sau đó giải nén vào thư mục đã chọn và kiểm tra metadata. Đây là bước **chuẩn bị có mạng**; không phải mọi third-party library đều publish Javadoc JAR.
+Then unpack it into the chosen directory and inspect the metadata. This is an **online preparation step**; not every third-party library publishes a Javadoc JAR.
 
-## 9. `linksource` không phải nguồn của thư viện phụ thuộc
+## 9. `linksource` Is Not Dependent Library Sources
 
-Cấu hình:
+Configuration:
 
 ```xml
 <linksource>true</linksource>
 ```
 
-yêu cầu Javadoc tool tạo bản HTML có line numbers cho **source files đang được document của chính project**, rồi liên kết các trang API tới HTML source tương ứng.
+instructs the Javadoc tool to generate HTML with line numbers for the **project's own source files being documented**, and then link API pages to the corresponding HTML source.
 
-Nó **không tự**:
-- tải `commons-lang3-sources.jar`;
-- tải toàn bộ Commons Lang Javadoc;
-- tự mở Git repository của dependency;
-- tạo Javadoc cho compiled dependencies mà không có source/docs riêng.
+It **does not automatically**:
+- download `commons-lang3-sources.jar`;
+- download all of Commons Lang's Javadoc;
+- open the dependency's Git repository;
+- generate Javadoc for compiled dependencies without separate sources/docs.
 
-Khi publish tài liệu, hãy kiểm tra chính sách disclosure của project trước khi bật source links trên site public.
+When publishing documentation, check your project's disclosure policy before enabling source links on a public site.
 
-## 10. Javadoc JAR để phát hành thư viện
+## 10. Javadoc JAR for Library Publishing
 
-Sau build, có thể gọi:
+After building, you can invoke:
 
 ```bash
 mvn -B -ntp clean package javadoc:jar
 ```
 
-Javadoc Plugin tạo HTML rồi đóng thành JAR classifier mặc định `javadoc`. Các output cần tìm:
+Javadoc Plugin generates HTML and packages it into a JAR with the default classifier `javadoc`. Outputs to look for:
 
 ```text
 target/name-format-docs-1.0.0.jar
 target/name-format-docs-1.0.0-javadoc.jar
 ```
 
-Kiểm tra nội dung:
+Inspect contents:
 
 ```bash
 jar tf target/name-format-docs-1.0.0-javadoc.jar
 ```
 
-Bạn cần thấy những HTML pages của `com.example.docs`; **không** phải toàn bộ HTML Commons Lang.
+You should see the HTML pages of `com.example.docs`; **not** all of Commons Lang's HTML.
 
-Muốn tự attach Javadoc JAR khi release build tới phase `package`, có thể đặt **fragment execution này vào Javadoc Plugin đang có trong `<build><plugins>`**:
+To automatically attach the Javadoc JAR when a release build reaches the `package` phase, place this **execution fragment into the existing Javadoc Plugin in `<build><plugins>`**:
 
 ```xml
 <executions>
@@ -624,25 +624,25 @@ Muốn tự attach Javadoc JAR khi release build tới phase `package`, có th�
 </executions>
 ```
 
-Gọi `javadoc:jar` trực tiếp chỉ attach artifact **trong Maven session hiện tại**. Nếu muốn cài/phát hành cùng main JAR, cần chạy trong cùng invocation trước `install`/`deploy`, hoặc bind goal vào lifecycle.
+Calling `javadoc:jar` directly attaches the artifact **only within the current Maven session**. If you want to install/deploy it alongside the main JAR, run it in the same invocation before `install`/`deploy`, or bind the goal to the lifecycle.
 
-- `mvn install`: cài artifacts/POM vào **local repository**.
-- `mvn deploy`: publish Maven artifacts lên **remote repository** nếu có distributionManagement/credentials hợp lệ.
-- `mvn site`: tạo website cục bộ.
-- `site:deploy`: publish site theo cơ chế deployment website, khác artifact deploy.
+- `mvn install`: installs artifacts/POM into the **local repository**.
+- `mvn deploy`: publishes Maven artifacts to a **remote repository** if valid `distributionManagement`/credentials exist.
+- `mvn site`: generates the local website.
+- `site:deploy`: publishes the site via website deployment mechanisms, distinct from artifact deploy.
 
-Không gọi deploy trên repository sản phẩm chỉ để thực hành.
+Do not invoke deploy against a production repository just to practice.
 
-## 11. `<reporting>` và `<build><plugins>` khác nhau
+## 11. `<reporting>` and `<build><plugins>` Differ
 
-Trong POM đầy đủ, Maven Javadoc Plugin xuất hiện ở hai vị trí:
+In the full POM, Maven Javadoc Plugin appears in two places:
 
-- `<build><plugins>`: cấu hình goals được gọi trực tiếp, hoặc một execution được bind vào default lifecycle.
-- `<reporting><plugins>`: cấu hình Javadoc **report** khi chạy Maven Site Plugin.
+- `<build><plugins>`: configures goals invoked directly, or an execution bound to the default lifecycle.
+- `<reporting><plugins>`: configures the Javadoc **report** when running Maven Site Plugin.
 
-Chỉ khai báo plugin trong `<reporting>` **không khiến** `mvn package` tự tạo Javadoc JAR. Chỉ khai báo plugin ở `<build>` **không nên bị coi là** cấu hình report/menu Site đầy đủ.
+Declaring the plugin only in `<reporting>` **does not cause** `mvn package` to generate a Javadoc JAR. Declaring the plugin only in `<build>` **should not be assumed** to provide full Site report/menu configuration.
 
-Một Maven Site reporting fragment:
+A Maven Site reporting fragment:
 
 ```xml
 <reporting>
@@ -663,11 +663,11 @@ Một Maven Site reporting fragment:
 </reporting>
 ```
 
-Đây là **fragment minh họa** đã có trong full POM, không cần copy để tạo khối `<reporting>` thứ hai. Nếu có parent POM, xem **effective configuration** và output thực tế vì build/report plugin configuration có inheritance/merge semantics khác nhau.
+This is an **illustrative fragment** already present in the full POM; do not copy it to create a second `<reporting>` block. If a parent POM exists, check the **effective configuration** and actual output because build/report plugin configurations have different inheritance/merge semantics.
 
-## 12. Multi-module Javadoc và aggregate reports
+## 12. Multi-Module Javadoc and Aggregate Reports
 
-Giả sử một Maven reactor:
+Suppose a Maven reactor:
 
 ```text
 root/pom.xml            (packaging=pom)
@@ -676,20 +676,20 @@ root/pom.xml            (packaging=pom)
 └── cli/pom.xml
 ```
 
-Có ba việc khác nhau:
-1. Sinh Javadoc của từng module.
-2. Sinh một bộ Javadoc **aggregate** cho nhiều modules trong reactor.
-3. Tạo external hyperlinks tới dependencies ngoài reactor (Commons Lang, JDK).
+There are three distinct tasks:
+1. Generating Javadoc per module.
+2. Generating an **aggregate** Javadoc bundle across modules in the reactor.
+3. Creating external hyperlinks to dependencies outside the reactor (Commons Lang, JDK).
 
-Khi muốn aggregate:
+When you want an aggregate report:
 
 ```bash
 mvn -B -ntp javadoc:aggregate
 ```
 
-Dùng từ aggregator root hợp lệ, rồi kiểm tra output. `javadoc:aggregate` **không tự tải mọi Javadoc ngoài reactor**. Nếu muốn include dependency sources cần cơ chế và artifacts riêng.
+Run from a valid aggregator root, then inspect output. `javadoc:aggregate` **does not automatically download all Javadoc outside the reactor**. Including dependency sources requires separate mechanisms and artifacts.
 
-Trong root `<reporting>` của multi-module project, có thể dùng reportSets:
+In the root `<reporting>` of a multi-module project, you can use `reportSets`:
 
 ```xml
 <reportSets>
@@ -709,35 +709,35 @@ Trong root `<reporting>` của multi-module project, có thể dùng reportSets:
 </reportSets>
 ```
 
-Đây là **fragment cho multi-module root**, không phải phần bổ sung cần thiết vào POM demo đơn module. Javadoc Plugin từ 3.1.0 có behavior aggregate ở nhiều cấp, nên hãy kiểm soát inheritance/reportSets để tránh sinh báo cáo tổng hợp lặp không mong muốn.
+This is a **fragment for a multi-module root**, not an addition needed in the single-module demo POM. Since Javadoc Plugin 3.1.0, aggregate behavior applies at multiple levels, so control inheritance/`reportSets` to avoid generating unwanted duplicate aggregate reports.
 
-`detectOfflineLinks` giúp một số goals tạo links **giữa modules** khi metadata/module URLs phù hợp; nó không thay `<links>` tới third-party documentation.
+`detectOfflineLinks` helps certain goals create links **between modules** when metadata/module URLs match; it does not replace `<links>` to third-party documentation.
 
-## 13. Version, doclint và tính tái lập
+## 13. Versions, `doclint`, and Reproducibility
 
-Khi thư viện target Java 17 nhưng link sang docs Java 25, người dùng có thể đọc API chưa có trong Java 17. Khi POM dùng Commons Lang 3.14.0 nhưng link docs `latest`, người dùng cũng có thể đọc method không tồn tại ở binary version của họ.
+When a library targets Java 17 but links to Java 25 docs, users may read APIs not yet present in Java 17. When the POM uses Commons Lang 3.14.0 but links to `latest` docs, users may read methods that do not exist in their binary version.
 
-**Khi cập nhật dependency/version:**
-1. Đổi version trong POM.
-2. Đối chiếu source imports và member signatures.
-3. Cập nhật docs URL đúng version.
-4. Chạy compile/tests.
-5. Chạy Javadoc generation.
-6. Mở HTML, click vài external links đại diện và kiểm tra URL đích.
+**When updating a dependency/version:**
+1. Update the version in the POM.
+2. Verify source imports and member signatures.
+3. Update the docs URL to the matching version.
+4. Run compile/tests.
+5. Run Javadoc generation.
+6. Open HTML, click a few representative external links, and verify destination URLs.
 
-Javadoc có thể báo:
+Javadoc may report:
 - Unresolved type/member reference;
-- HTML markup không hợp lệ;
-- Thiếu mô tả tag theo mức doclint đang bật;
-- Encoding sai;
-- External metadata không đọc được;
-- JDK/toolchain quá cũ cho source release.
+- Invalid HTML markup;
+- Missing tag descriptions per the active `doclint` level;
+- Incorrect encoding;
+- Unreadable external metadata;
+- JDK/toolchain too old for the source release.
 
-**Compiler success không bằng Javadoc success.** Hãy sửa Javadoc source/metadata trước khi nghĩ đến cách tắt toàn bộ `doclint` hoặc đặt `failOnError=false`.
+**Compiler success does not equal Javadoc success.** Fix Javadoc sources/metadata before thinking about disabling `doclint` entirely or setting `failOnError=false`.
 
-### UTF-8 và tiếng Việt
+### UTF-8 and Vietnamese Text
 
-Nên đặt:
+Set:
 
 ```xml
 <properties>
@@ -746,55 +746,55 @@ Nên đặt:
 </properties>
 ```
 
-Đây là properties fragment, không phải full POM. Plugin có `encoding`, `docencoding`, `charset` nếu muốn xác định trực tiếp. Java source files phải thực sự được lưu UTF-8.
+This is a properties fragment, not a full POM. The plugin has `encoding`, `docencoding`, and `charset` if you want to specify them directly. Java source files must actually be saved as UTF-8.
 
-## 14. Bảng lỗi thường gặp
+## 14. Common Errors Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Link StringUtils chỉ là text | Không có docs root metadata | Kiểm tra `<links>` và list files |
-| `reference not found` | Type/member signature sai | Đối chiếu Java classpath và declaration |
-| Link `isBlank(String)` fail | Signature thực là `isBlank(CharSequence)` | Sửa Javadoc reference |
-| `package-list` HTTP 404 | URL trỏ class/landing thay docs root | Chọn docs root hợp lệ |
-| Link dẫn bản Commons khác | URL `latest` không cố định | Pin docs theo dependency version |
-| CI offline thiếu external links | Metadata không tải được | Chuẩn bị `<offlineLinks>` |
-| `<location>` trỏ file `.jar` | Chưa giải nén Javadoc JAR | Giải nén và kiểm tra file list |
-| JDK API link không đúng release | detectJavaApiLink/manual URL sai | Chọn Java 17 docs |
-| Javadoc HTML lỗi tiếng Việt | Source/output charset khác | Chốt UTF-8 |
-| `mvn test` xanh nhưng Javadoc fail | Test phase không chạy Javadoc | Gọi `javadoc:javadoc` |
-| `mvn site` thiếu API docs | Reporting thiếu hoặc cấu hình sai | Kiểm tra `<reporting>`/Site output |
-| `mvn package` không có javadoc JAR | Chưa gọi/bind `javadoc:jar` | Thêm execution hoặc gọi goal |
-| Javadoc JAR không có Commons HTML | External docs chỉ được tham chiếu | Hành vi đúng |
-| linksource không tải source dependency | Chỉ tạo HTML source của project | Phân biệt với Maven Source Plugin |
-| Maven dùng JDK cũ | Javadoc tool không hỗ trợ release 17 | Kiểm tra `mvn -version`/toolchain |
-| Javadoc source compile nhưng docs fail | Unresolved tag hoặc HTML doclint | Sửa Javadoc comments |
-| Hosting local đúng nhưng deployed links sai | URL base/layout site khác | Test HTML sau publish |
+| `StringUtils` link is plain text | Missing docs root metadata | Check `<links>` and list files |
+| `reference not found` | Wrong type/member signature | Cross-check Java classpath and declaration |
+| `isBlank(String)` link fails | Actual signature is `isBlank(CharSequence)` | Fix Javadoc reference |
+| `package-list` HTTP 404 | URL points to class/landing page instead of docs root | Choose a valid docs root |
+| Link points to another Commons version | Non-fixed `latest` URL | Pin docs to dependency version |
+| Offline CI lacks external links | Metadata cannot be downloaded | Prepare `<offlineLinks>` |
+| `<location>` points to `.jar` file | Javadoc JAR not unpacked | Unpack and check file list |
+| JDK API link mismatches release | Wrong `detectJavaApiLink`/manual URL | Select Java 17 docs |
+| Javadoc HTML corrupts Vietnamese text | Mismatched source/output charset | Pin UTF-8 |
+| `mvn test` passes, Javadoc fails | Test phase does not run Javadoc | Run `javadoc:javadoc` |
+| `mvn site` lacks API docs | Missing reporting or wrong config | Check `<reporting>`/Site output |
+| `mvn package` has no javadoc JAR | `javadoc:jar` not invoked/bound | Add execution or invoke goal |
+| Javadoc JAR lacks Commons HTML | External docs are only referenced | Expected behavior |
+| `linksource` does not download dependency source | Only creates project's own HTML source | Distinguish from Maven Source Plugin |
+| Maven uses an older JDK | Javadoc tool does not support release 17 | Check `mvn -version`/toolchain |
+| Javadoc source compiles, docs fail | Unresolved tag or HTML `doclint` | Fix Javadoc comments |
+| Local hosting works, deployed links break | Different site base URL/layout | Test HTML after publishing |
 
-### Quy trình debug
+### Debugging Workflow
 
-1. Kiểm tra Maven và JDK bằng `mvn -version`.
-2. Chạy `mvn clean verify` để bảo đảm source/dependencies đúng.
-3. Kiểm tra Javadoc Plugin version/configuration.
-4. Chạy `mvn javadoc:javadoc`; đọc **lỗi đầu tiên**.
-5. Kiểm tra FQCN, method signatures và Java imports.
-6. Kiểm tra docs roots và metadata `package-list`/`element-list`.
-7. Nếu offline, kiểm tra folder ở `<offlineLinks><location>`.
-8. Mở HTML và click external links; kiểm tra version đích.
-9. Với Site, kiểm tra `target/site/apidocs`.
-10. Với Javadoc JAR, dùng `jar tf` để xem contents.
+1. Check Maven and JDK with `mvn -version`.
+2. Run `mvn clean verify` to ensure sources/dependencies are valid.
+3. Check Javadoc Plugin version/configuration.
+4. Run `mvn javadoc:javadoc`; read the **first error**.
+5. Verify FQCNs, method signatures, and Java imports.
+6. Check docs roots and `package-list`/`element-list` metadata.
+7. If offline, check the directory in `<offlineLinks><location>`.
+8. Open HTML and click external links; verify target versions.
+9. For Site, inspect `target/site/apidocs`.
+10. For Javadoc JAR, use `jar tf` to inspect contents.
 
-## 15. CI và quality gate tài liệu
+## 15. CI and Documentation Quality Gate
 
-Một CI job có thể làm hai bước:
+A CI job can perform two steps:
 
 ```bash
 mvn -B -ntp clean verify
 mvn -B -ntp javadoc:javadoc
 ```
 
-Lệnh đầu kiểm tra code/tests; lệnh sau kiểm tra Javadoc source và external links. Trong POM demo, **chỉ `mvn verify` chưa sinh Javadoc**, vì goal chưa bind vào phase đó.
+The first command verifies code/tests; the second verifies Javadoc sources and external links. In the demo POM, **`mvn verify` alone does not generate Javadoc**, because the goal is not bound to that phase.
 
-Một workflow GitHub Actions minh họa:
+An illustrative GitHub Actions workflow:
 
 ```yaml
 name: API documentation
@@ -818,55 +818,55 @@ jobs:
         run: mvn -B -ntp javadoc:javadoc
 ```
 
-Đây là workflow **minh họa**, không tự thiết lập branch protection hoặc deploy site. Với CI offline, chuẩn bị Maven artifact cache và external metadata trước. Đừng xem lỗi kết nối website bên ngoài như một lỗi code mà tắt Javadoc checks vô thời hạn.
+This is an **illustrative** workflow; it does not set up branch protection or deploy the site. For offline CI, prepare the Maven artifact cache and external metadata beforehand. Do not treat an external website connectivity error as a code defect and disable Javadoc checks indefinitely.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Tại sao Maven dependency và external Javadoc URL là hai cấu hình khác nhau?
-2. `{@code StringUtils}` có tạo link như `{@link StringUtils}` không?
-3. `@see` và `{@link}` xuất hiện ở đâu trong HTML?
-4. Tại sao `isBlank(String)` có thể không resolve nhưng `isBlank(CharSequence)` resolve?
-5. `<links>` trỏ docs root hay một class page?
-6. `package-list` và `element-list` có tác dụng gì?
-7. `detectLinks=true` có đảm bảo mọi dependency có docs đúng version không?
-8. `detectJavaApiLink=false` hữu ích khi nào?
-9. Tại sao `linksource` không tải source dependency?
-10. `mvn javadoc:javadoc` và `mvn site` thường xuất HTML ở đâu?
-11. Mục đích của Javadoc JAR classifier `javadoc` là gì?
-12. Tại sao gọi `javadoc:jar` không mặc nhiên đồng nghĩa đã deploy?
-13. `<offlineLinks><url>` và `<location>` khác nhau ra sao?
-14. Vì sao phải giải nén Javadoc archive để dùng local metadata folder?
-15. `javadoc:aggregate` khác external Javadoc links thế nào?
-16. Ba dòng output của `Demo` là gì?
-17. Khi nâng Commons Lang từ 3.14.0, ngoài POM cần đổi gì?
-18. Vì sao nên bấm thử links thật trước khi publish?
+1. Why are Maven dependencies and external Javadoc URLs two separate configurations?
+2. Does `{@code StringUtils}` create a link like `{@link StringUtils}`?
+3. Where do `@see` and `{@link}` appear in the HTML?
+4. Why might `isBlank(String)` fail to resolve while `isBlank(CharSequence)` resolves?
+5. Does `<links>` point to a docs root or a single class page?
+6. What purpose do `package-list` and `element-list` serve?
+7. Does `detectLinks=true` guarantee every dependency has docs of the right version?
+8. When is `detectJavaApiLink=false` useful?
+9. Why does `linksource` not download dependency sources?
+10. Where do `mvn javadoc:javadoc` and `mvn site` typically output HTML?
+11. What is the purpose of a Javadoc JAR with classifier `javadoc`?
+12. Why does invoking `javadoc:jar` not implicitly mean it was deployed?
+13. How do `<offlineLinks><url>` and `<location>` differ?
+14. Why must a Javadoc archive be unpacked to use a local metadata folder?
+15. How does `javadoc:aggregate` differ from external Javadoc links?
+16. What are the three output lines of `Demo`?
+17. When upgrading Commons Lang from 3.14.0, besides the POM dependency, what else needs updating?
+18. Why should you click real links before publishing?
 
-## 17. Checklist phát hành
+## 17. Release Checklist
 
-- [ ] Public API có mô tả Javadoc rõ, không mâu thuẫn implementation.
-- [ ] `@param`, `@return`, `@throws` đầy đủ khi API yêu cầu.
-- [ ] Symbol/member signatures trong `{@link}`/`@see` tồn tại.
-- [ ] Java dependencies đầy đủ cho Javadoc tool resolve.
-- [ ] Maven Javadoc Plugin và Maven Site Plugin được ghim version.
-- [ ] Java release/Java SE docs URL tương thích nhau.
-- [ ] External docs URLs có metadata list hợp lệ.
-- [ ] Docs dependency version tương ứng binary dependency version.
-- [ ] `detectLinks`/`detectJavaApiLink` được chọn có chủ đích.
-- [ ] Offline metadata được chuẩn bị nếu CI không có mạng.
-- [ ] `linksource` phù hợp chính sách public source.
-- [ ] Source/HTML charset nhất quán UTF-8.
-- [ ] `javadoc:javadoc` sinh HTML thật, các links đã được thử.
-- [ ] Maven Site có Javadoc report nếu cần website docs.
-- [ ] `javadoc:jar` được gọi/bind khi cần publish classifier.
-- [ ] Không nhầm binary JAR, sources JAR, Javadoc JAR và Site HTML.
-- [ ] Multi-module dùng aggregate goals khi thực sự cần.
-- [ ] CI không che mọi lỗi docs bằng `failOnError=false`.
-- [ ] Versioned docs được giữ lâu dài cho consumers.
-- [ ] Không đưa secret vào public Javadoc hoặc POM.
+- [ ] Public API has clear Javadoc descriptions that do not contradict the implementation.
+- [ ] `@param`, `@return`, and `@throws` are complete where required by the API.
+- [ ] Symbol/member signatures in `{@link}`/`@see` exist.
+- [ ] Java dependencies are complete for the Javadoc tool to resolve.
+- [ ] Maven Javadoc Plugin and Maven Site Plugin have pinned versions.
+- [ ] Java release and Java SE docs URL are compatible.
+- [ ] External docs URLs have valid metadata list files.
+- [ ] Docs dependency version matches the binary dependency version.
+- [ ] `detectLinks`/`detectJavaApiLink` are chosen intentionally.
+- [ ] Offline metadata is prepared if CI lacks network access.
+- [ ] `linksource` aligns with public source disclosure policy.
+- [ ] Source/HTML charsets are consistently UTF-8.
+- [ ] `javadoc:javadoc` produces real HTML and links have been tested.
+- [ ] Maven Site includes the Javadoc report if website docs are needed.
+- [ ] `javadoc:jar` is invoked/bound when publishing the classifier is needed.
+- [ ] Binary JAR, sources JAR, Javadoc JAR, and Site HTML are not confused.
+- [ ] Multi-module builds use aggregate goals only when genuinely needed.
+- [ ] CI does not hide all docs errors via `failOnError=false`.
+- [ ] Versioned docs are retained long-term for consumers.
+- [ ] No secrets are placed in public Javadoc or the POM.
 
-**Kết luận:** Maven Javadoc Plugin sinh API documentation cho Java library. Để tham chiếu **tài liệu của thư viện phụ thuộc**, source phải resolve đúng class/member và Javadoc tool phải có URL docs root + metadata `package-list`/`element-list`. Dùng `<links>` khi có mạng, `<offlineLinks>` khi cần metadata local; `javadoc:javadoc` sinh HTML standalone, `mvn site` tích hợp Javadoc vào website, còn `javadoc:jar` tạo artifact classifier `javadoc` cho consumers. Ghim versions và kiểm tra HTML/links thật trước khi release là cách bảo đảm docs hữu ích và bền vững.
+**Conclusion:** Maven Javadoc Plugin generates API documentation for Java libraries. To link to **documentation of dependent libraries**, sources must resolve the right classes/members and the Javadoc tool must have a docs root URL + `package-list`/`element-list` metadata. Use `<links>` when online, `<offlineLinks>` when local metadata is needed; `javadoc:javadoc` generates standalone HTML, `mvn site` integrates Javadoc into the website, and `javadoc:jar` produces an artifact with classifier `javadoc` for consumers. Pinning versions and testing real HTML/links before release ensures useful and maintainable docs.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven Javadoc Plugin — Introduction](https://maven.apache.org/plugins/maven-javadoc-plugin/)
 - [Apache Maven Javadoc Plugin — Usage](https://maven.apache.org/plugins/maven-javadoc-plugin/usage.html)

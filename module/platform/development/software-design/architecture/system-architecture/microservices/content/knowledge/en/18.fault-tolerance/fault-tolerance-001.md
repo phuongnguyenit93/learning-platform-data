@@ -1,25 +1,25 @@
-# Lỗi lan truyền và giới hạn phạm vi ảnh hưởng
+# Failure Propagation and Limiting Blast Radius
 
-> **Chủ đề:** Software Design / Software Architecture / System Architecture / Microservices  
-> **Nhóm kiến thức:** Khả năng chịu lỗi (Fault Tolerance)  
-> **Trọng tâm:** Hiểu cách một lỗi cục bộ biến thành sự cố dây chuyền, thiết kế ranh giới cô lập và duy trì chức năng quan trọng khi một phần hệ thống gặp vấn đề.
+> **Topic:** Software Design / Software Architecture / System Architecture / Microservices  
+> **Knowledge Area:** Fault Tolerance  
+> **Focus:** Understand how a local fault turns into a cascading incident, design isolation boundaries, and preserve critical functionality when part of the system experiences issues.
 
-## 1. Vì sao một lỗi nhỏ có thể làm hỏng cả hệ thống?
+## 1. Why Can a Small Fault Bring Down the Whole System?
 
-Trong kiến trúc phân tán, một request thường đi qua nhiều thành phần: API gateway, xác thực, dịch vụ nghiệp vụ, cơ sở dữ liệu, cache, message broker và dịch vụ bên thứ ba. Mỗi thành phần có thể lỗi riêng, nhưng **hậu quả thực tế phụ thuộc vào việc lỗi có vượt qua ranh giới của nó hay không**.
+In a distributed architecture, a single request typically traverses multiple components: API gateway, authentication, business services, databases, caches, message brokers, and third-party services. Each component can fail independently, but **the actual impact depends on whether the fault crosses its boundary**.
 
-Giả sử trang đặt hàng hiển thị cả danh sách sản phẩm đề xuất. Dịch vụ Recommendations bị chậm. Nếu Checkout phải đợi Recommendations rồi mới tạo đơn, chức năng phụ đã trở thành điểm chặn của chức năng chính. Request bị giữ lâu, thread và connection tích tụ, hàng đợi tăng; cuối cùng Checkout cũng lỗi dù mã xử lý tạo đơn và cơ sở dữ liệu đơn hàng vẫn khỏe.
+Suppose the checkout page also displays a list of recommended products. The Recommendations service becomes slow. If Checkout has to wait for Recommendations before creating an order, a secondary feature becomes a blocker for the primary one. Requests are held longer, threads and connections accumulate, and queues grow; eventually Checkout fails as well, even though the order creation code and the order database are still healthy.
 
-Hai khái niệm cần phân biệt:
+Two concepts need to be distinguished:
 
-- **Lỗi lan truyền (failure propagation):** trạng thái bất thường ở thành phần A làm thành phần B bị chậm, lỗi, quá tải hoặc tạo thêm lỗi ở nơi khác. Sự lan truyền có thể qua lời gọi trực tiếp, tài nguyên chia sẻ, hàng đợi, các đợt retry hoặc thay đổi cấu hình.
-- **Phạm vi ảnh hưởng (blast radius):** tập người dùng, request, tenant, dịch vụ, vùng hạ tầng và chức năng bị tác động bởi một lỗi. Có thể mô tả theo số lượng, tỷ lệ hoặc nhóm đối tượng chịu tác động.
+- **Failure propagation:** an abnormal state in component A causes component B to slow down, error, become overloaded, or generate further errors elsewhere. Propagation can occur through direct calls, shared resources, queues, retry waves, or configuration changes.
+- **Blast radius:** the set of users, requests, tenants, services, infrastructure zones, and features affected by a fault. It can be described by count, percentage, or the affected group.
 
-Ví dụ: một instance Recommendations hỏng khiến 1% request đề xuất nhận dữ liệu rỗng thì phạm vi ảnh hưởng nhỏ. Cùng lỗi đó làm nghẽn connection pool dùng chung, khiến mọi giao dịch thanh toán timeout thì phạm vi ảnh hưởng đã vượt xa thành phần hỏng ban đầu.
+For example, a broken Recommendations instance causing 1% of recommendation requests to receive empty data has a small blast radius. That same fault saturating a shared connection pool and causing every payment transaction to time out expands the blast radius far beyond the originally failing component.
 
-**Fault tolerance** không có nghĩa mọi request luôn thành công. Mục tiêu hợp lý là giữ lỗi trong ranh giới dự kiến, bảo vệ nghiệp vụ cốt lõi và phục hồi có kiểm soát.
+**Fault tolerance** does not mean every request always succeeds. A realistic goal is to keep faults within expected boundaries, protect core business operations, and recover in a controlled manner.
 
-## 2. Mô hình nguyên nhân → cơ chế lan truyền → hậu quả
+## 2. Cause → Propagation Mechanism → Consequence Model
 
 ~~~text
 Client
@@ -30,278 +30,278 @@ API Gateway
   v
 Checkout ────────> Inventory ────────> Inventory DB
   |                     |
-  |                     X  DB phản hồi rất chậm
+  |                     X  DB responds very slowly
   |                     |
   +──────> Payment      v
-  |               Inventory giữ connection, request chờ
+  |               Inventory holds connections, requests wait
   +──────> Recommendations
                         |
-            Checkout đợi Inventory / retry
+            Checkout waits for Inventory / retries
                         |
-             Request đang xử lý tăng
+             In-flight requests increase
                         |
-          Thread / connection / queue cạn
+          Threads / connections / queues exhaust
                         |
-           Checkout lỗi trên diện rộng
+            Checkout fails broadly
 ~~~
 
-Diễn tiến thường gặp:
+Typical progression:
 
-1. **Sự kiện khởi đầu:** DB của Inventory bị lock, network bị đứt, pod chết hoặc một downstream trả lời chậm bất thường.
-2. **Chờ đợi:** lời gọi đồng bộ không có timeout hợp lý; tài nguyên ở upstream tiếp tục bị chiếm trong lúc chờ.
-3. **Khuếch đại:** nhiều caller retry đồng thời; mỗi request của người dùng sinh thêm nhiều request nội bộ.
-4. **Cạn kiệt:** thread pool, connection pool, CPU, bộ nhớ, queue hoặc quota bị chiếm hết; request mới cũng chịu ảnh hưởng.
-5. **Lan truyền ngang:** phần chức năng không liên quan sử dụng chung tài nguyên hoặc phụ thuộc upstream đã nghẽn.
-6. **Phục hồi khó khăn:** khi downstream trở lại, backlog và các đợt retry có thể tiếp tục đè hệ thống; auto-scaling thiếu giới hạn đôi khi tăng áp lực vào dependency chung.
+1. **Trigger event:** the Inventory DB hits a lock, the network drops, a pod crashes, or a downstream responds abnormally slowly.
+2. **Waiting:** synchronous calls lack reasonable timeouts; upstream resources remain occupied while waiting.
+3. **Amplification:** multiple callers retry simultaneously; each user request spawns multiple internal requests.
+4. **Exhaustion:** thread pools, connection pools, CPU, memory, queues, or quotas are depleted; new requests are affected too.
+5. **Lateral propagation:** unrelated features share the same resources or depend on the now-congested upstream.
+6. **Difficult recovery:** when the downstream comes back, backlogs and retry waves can keep crushing the system; unbounded auto-scaling sometimes adds more pressure onto a shared dependency.
 
-Các bước này không phải lúc nào cũng xuất hiện theo đúng thứ tự. Một lỗi cấu hình chung có thể đánh sập nhiều dịch vụ ngay lập tức; một sự cố mạng ngắn có thể chỉ gây mất vài request nếu cơ chế cô lập hoạt động tốt.
+These steps do not always occur in exact order. A shared misconfiguration can take down multiple services immediately; a brief network blip may only drop a few requests if isolation mechanisms work well.
 
-### Phân biệt bốn trạng thái
+### Distinguishing Four States
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| Fault | Điều kiện lỗi tiềm ẩn hoặc sự kiện bất thường | Một node DB mất kết nối |
-| Error | Trạng thái bên trong đã sai lệch | Query trả lỗi, pool không lấy được connection |
-| Failure | Hành vi quan sát từ bên ngoài không đáp ứng cam kết | API tạo đơn trả 5xx hoặc vượt hạn thời gian |
-| Cascading failure | Failure ở một nơi gây thêm failure ở nơi khác | Checkout bị quá tải vì Inventory chậm |
+| Fault | Latent defect condition or abnormal event | A DB node loses connectivity |
+| Error | Internal state has deviated | Query returns an error, pool cannot acquire a connection |
+| Failure | Externally observed behavior fails to meet its contract | Order creation API returns 5xx or exceeds its time limit |
+| Cascading failure | A failure in one place triggers additional failures elsewhere | Checkout becomes overloaded because Inventory is slow |
 
-Một timeout hay 5xx có thể là **triệu chứng** ở upstream; không nhất thiết là nguyên nhân gốc tại upstream đó.
+A timeout or 5xx may be a **symptom** upstream; it is not necessarily the root cause at that upstream service.
 
-## 3. Những con đường lan truyền phổ biến
+## 3. Common Propagation Paths
 
-### 3.1. Chuỗi gọi đồng bộ và fan-out
+### 3.1. Synchronous Call Chains and Fan-out
 
-Mô hình A → B → C phụ thuộc vào độ trễ và khả dụng của các chặng. Trong fan-out A gọi song song B, C, D, tổng thời gian hoàn tất thường bị quyết định bởi nhánh chậm nhất **nếu A đợi tất cả các nhánh**. Fan-out cũng tăng số dependency mà mỗi request phải sử dụng.
+An A → B → C model depends on the latency and availability of every hop. In a fan-out where A calls B, C, and D in parallel, total completion time is usually dictated by the slowest branch **if A waits for all branches**. Fan-out also increases the number of dependencies each request relies on.
 
-Ví dụ lý tưởng với 10 dependency độc lập, mỗi dependency có xác suất đáp ứng thành công 99,9%, và request bắt buộc cả 10 thành công:
+An idealized example with 10 independent dependencies, each having a 99.9% probability of responding successfully, where the request requires all 10 to succeed:
 
 ~~~text
-P(thành công cả chuỗi) = 0,999 ^ 10 ≈ 99,0%
+P(entire chain succeeds) = 0.999 ^ 10 ≈ 99.0%
 ~~~
 
-Đây là phép minh họa theo giả định độc lập; trong hệ thống thực tế, dependency thường có lỗi tương quan do dùng chung vùng mạng, database hoặc cấu hình. Không dùng công thức trên như dự báo SLA khi chưa kiểm tra giả định.
+This is an illustration under an independence assumption; in real systems, dependencies often experience correlated failures due to shared network zones, databases, or configurations. Do not use this formula as an SLA forecast without validating its assumptions.
 
-**Câu hỏi thiết kế:** nhánh nào bắt buộc để hoàn thành yêu cầu, nhánh nào có thể trả về sau, dùng cache, hoặc bỏ qua an toàn?
+**Design question:** which branches are mandatory to fulfill the request, and which ones can be returned later, served from cache, or safely omitted?
 
-### 3.2. Cạn tài nguyên dùng chung
+### 3.2. Shared Resource Exhaustion
 
-Một dependency chậm khiến request giữ thread, semaphore, connection hoặc memory lâu hơn. Nếu các chức năng dùng chung một pool, chức năng lỗi có thể lấy hết tài nguyên của chức năng khỏe.
+A slow dependency causes requests to hold threads, semaphores, connections, or memory for longer. If multiple features share a single pool, a failing feature can consume all resources needed by healthy features.
 
-Theo trực giác của Little's Law, tại trạng thái ổn định, lượng công việc đang nằm trong hệ thống xấp xỉ **tốc độ đến × thời gian xử lý**. Ví dụ 300 request/giây và thời gian chờ tăng lên 0,6 giây tương ứng khoảng 180 request đang chờ hoặc xử lý. Nếu còn xếp hàng, retry hoặc fan-out, nhu cầu tài nguyên thực tế có thể cao hơn. Con số này giúp giải thích tại sao tăng latency thường dẫn tới bão hòa trước khi xuất hiện nhiều lỗi trả về.
+Following the intuition of Little's Law, at steady state, the amount of work currently in the system is approximately **arrival rate × processing time**. For example, 300 requests/second with wait time rising to 0.6 seconds corresponds to roughly 180 requests waiting or in flight. With queueing, retries, or fan-out, actual resource demand can be higher. This helps explain why rising latency often leads to saturation before many error responses appear.
 
-Các tài nguyên cần nhận diện: worker thread, HTTP connection, DB connection, executor queue, CPU quota, RAM, file descriptor, broker partition, cache hot key và giới hạn API bên thứ ba.
+Resources to identify: worker threads, HTTP connections, DB connections, executor queues, CPU quota, RAM, file descriptors, broker partitions, cache hot keys, and third-party API limits.
 
-### 3.3. Retry storm và vòng phản hồi dương
+### 3.3. Retry Storms and Positive Feedback Loops
 
-Một request có tối đa hai lần retry có thể tạo **ba lần thử** đến downstream. Nếu 300 request/giây đồng thời đụng dependency hỏng, tải thử gọi có thể tiến gần 900 lần/giây khi retry diễn ra nhanh. Nếu gateway, service A và service B đều retry cùng một thao tác, số lần thử có thể nhân lên qua nhiều tầng.
+A request with up to two retries can generate **three attempts** to a downstream. If 300 requests/second hit a failing dependency simultaneously, attempt traffic can approach 900 calls/second when retries happen quickly. If the gateway, service A, and service B all retry the same operation, attempt counts can multiply across layers.
 
-Retry giúp khắc phục lỗi tạm thời khi được giới hạn đúng cách. Retry vô điều kiện trên timeout, 429 hoặc 503 có thể biến quá tải thành quá tải nặng hơn.
+Retries help overcome transient errors when properly bounded. Unconditional retries on timeouts, 429, or 503 can turn overload into severe overload.
 
-Đặc biệt nguy hiểm: client timeout nhưng server đã thực hiện thành công thao tác ghi. Retry thiếu **idempotency key** có thể tạo đơn, trừ tiền hoặc phát sự kiện trùng.
+Especially dangerous: the client times out, yet the server already succeeded in executing a write operation. Retrying without an **idempotency key** can create duplicate orders, double charges, or duplicate events.
 
-### 3.4. Hàng đợi bất đồng bộ và thông điệp độc
+### 3.4. Asynchronous Queues and Poison Messages
 
-Async messaging tách thời gian sống của caller khỏi consumer nhưng không tự loại bỏ lỗi lan truyền.
+Async messaging decouples caller lifetime from consumer lifetime, but it does not eliminate failure propagation on its own.
 
-- Consumer lỗi liên tục có thể khiến backlog và tuổi của message tăng.
-- Một message độc (poison message) bị xử lý lại vô hạn có thể chiếm worker và làm chậm các message khỏe.
-- Nhiều consumer cạnh tranh cùng DB có thể đẩy bottleneck sang DB.
-- Retry queue không giới hạn có thể trở thành một kho công việc tồn đọng không thể xử lý kịp.
+- Continuously failing consumers can cause backlog and message age to grow.
+- A poison message retried indefinitely can occupy workers and delay healthy messages.
+- Multiple consumers competing on the same DB can shift the bottleneck to the DB.
+- An unbounded retry queue can become an unrecoverable backlog of pending work.
 
-Cần giới hạn lần thử, trì hoãn hợp lý, nơi xử lý message không thành công cuối cùng (dead-letter queue), cơ chế replay có kiểm soát và idempotent consumer.
+You need attempt limits, appropriate backoff, a place to handle messages that ultimately fail (dead-letter queue), controlled replay mechanisms, and idempotent consumers.
 
-### 3.5. Hạ tầng, dữ liệu và cấu hình chia sẻ
+### 3.5. Shared Infrastructure, Data, and Configuration
 
-Hai microservice tách code nhưng dùng chung một database cluster, schema, connection pool, cache cluster, secret, control plane hoặc network egress vẫn nằm chung một failure domain ở cấp đó.
+Two microservices with separate codebases that share a database cluster, schema, connection pool, cache cluster, secret, control plane, or network egress still share a failure domain at that level.
 
-Ví dụ một job báo cáo chạy query nặng trên DB giao dịch có thể khiến dịch vụ đặt hàng chậm. Một cấu hình retry sai được triển khai đồng loạt có thể gây lỗi đồng thời trên nhiều vùng. Tách service chỉ là một ranh giới logic; **cô lập thật phải xét cả tài nguyên vận hành**.
+For example, a reporting job running heavy queries on a transactional DB can slow down the order service. A misconfigured retry setting rolled out across the board can cause simultaneous failures across multiple zones. Splitting services is only a logical boundary; **true isolation must account for operational resources as well**.
 
-## 4. Định nghĩa phạm vi ảnh hưởng và failure domain
+## 4. Defining Blast Radius and Failure Domains
 
-**Failure domain** là nhóm thành phần có khả năng cùng bị ảnh hưởng bởi một loại sự cố. Các ranh giới thường xét gồm:
+A **failure domain** is a group of components likely to be affected together by a single type of incident. Common boundaries to evaluate include:
 
-| Cấp ranh giới | Ví dụ sự cố | Cách giới hạn tác động |
+| Boundary Level | Incident Example | How to Limit Impact |
 |---|---|---|
-| Request | Một request có input lỗi hoặc timeout | Deadline, validation, cancellation |
-| Thread/pool | Worker gọi API chậm chiếm hết pool | Bulkhead, bounded queue, concurrency limit |
-| Instance/pod | Process crash hoặc memory leak | Replica, health check, pod resource limit |
-| Service | Release lỗi toàn bộ instance | Canary, rollback, tách đường triển khai |
-| Tenant/khách hàng | Một tenant phát sinh tải bất thường | Quota và phân vùng tài nguyên theo tenant |
-| Database/shard | Query lock hoặc hot partition | Shard, read replica phù hợp, workload isolation |
-| Zone | Mất một availability zone | Phân tán replica, điều hướng traffic theo zone |
-| Region | Mất vùng hoặc dependency vùng | Multi-region khi RTO/RPO và chi phí yêu cầu |
-| Chức năng nghiệp vụ | Recommendations hỏng | Degrade tính năng phụ, giữ Checkout hoạt động |
+| Request | A request with invalid input or timeout | Deadline, validation, cancellation |
+| Thread/pool | Workers calling a slow API exhaust the pool | Bulkhead, bounded queue, concurrency limit |
+| Instance/pod | Process crash or memory leak | Replicas, health checks, pod resource limits |
+| Service | Faulty release across all instances | Canary, rollback, separate deployment lanes |
+| Tenant/customer | One tenant generates abnormal load | Per-tenant quotas and resource partitioning |
+| Database/shard | Query lock or hot partition | Sharding, appropriate read replicas, workload isolation |
+| Zone | Loss of an availability zone | Spread replicas, zone-aware traffic routing |
+| Region | Loss of a region or regional dependency | Multi-region when justified by RTO/RPO and cost |
+| Business capability | Recommendations fails | Degrade secondary feature, keep Checkout running |
 
-Không có một cách chia tuyệt đối đúng. Ví dụ cô lập theo tenant giúp giữ sự cố của tenant A không lấn sang tenant B, nhưng có thể tăng chi phí pool hoặc giảm hiệu suất sử dụng tài nguyên khi tải mất cân bằng.
+There is no single universally right split. For instance, per-tenant isolation prevents tenant A's incident from spilling into tenant B, but it may increase pool overhead or reduce resource utilization under imbalanced load.
 
-### Đo blast radius cụ thể
+### Measuring Blast Radius Concretely
 
-Phạm vi ảnh hưởng nên được diễn tả bằng đại lượng có thể quan sát:
+Blast radius should be expressed in observable metrics:
 
-- **Theo request:** tỷ lệ request thất bại hoặc vượt deadline trong từng endpoint.
-- **Theo người dùng/tenant:** số lượng và tỷ lệ user hay tenant chịu tác động.
-- **Theo chức năng:** những nghiệp vụ bị mất hoàn toàn so với những tiện ích chỉ bị suy giảm.
-- **Theo không gian:** số instance, shard, zone, region bị ảnh hưởng.
-- **Theo thời gian:** thời gian phát hiện, thời gian cô lập và thời gian trở lại mức dịch vụ bình thường.
+- **By request:** percentage of requests failing or exceeding deadline per endpoint.
+- **By user/tenant:** count and percentage of affected users or tenants.
+- **By capability:** which business operations are completely lost versus utilities that are only degraded.
+- **By scope:** number of affected instances, shards, zones, or regions.
+- **By time:** time to detect, time to isolate, and time to return to normal service levels.
 
-Ví dụ một lỗi Recommendations khiến 15% request nhận danh sách đề xuất rỗng, nhưng 0% request tạo đơn bị ảnh hưởng, là một kết quả cô lập chức năng có thể chấp nhận tùy yêu cầu sản phẩm. Ngược lại, cùng sự cố gây 20% timeout ở API thanh toán là dấu hiệu phạm vi ảnh hưởng đã vượt ranh giới dự định.
+For example, a Recommendations fault causing 15% of requests to receive an empty list of recommendations, while 0% of order creation requests are affected, may be an acceptable capability isolation outcome depending on product requirements. Conversely, the same incident causing 20% timeouts on the payment API indicates that the blast radius has crossed its intended boundary.
 
-## 5. Lớp phòng vệ tại từng lời gọi
+## 5. Defense Layers at Each Call
 
-Không có một cơ chế đơn lẻ ngăn được mọi dạng cascading failure. Thực tế dùng nhiều lớp có mục tiêu rõ ràng.
+No single mechanism prevents every form of cascading failure. In practice, multiple targeted layers are used together.
 
-### 5.1. Deadline và timeout budget
+### 5.1. Deadlines and Timeout Budgets
 
-**Deadline** là thời điểm cuối cùng một thao tác còn có ý nghĩa. **Timeout** giới hạn thời gian đợi ở một bước. Nếu API cam kết đáp ứng trong 900 ms, các dịch vụ downstream không thể mỗi nơi tự đặt timeout 2 giây.
+A **deadline** is the latest point in time at which an operation is still meaningful. A **timeout** limits how long a single step waits. If an API commits to responding within 900 ms, downstream services cannot each independently set a 2-second timeout.
 
-Ví dụ ngân sách minh họa cho đường tạo đơn tuần tự:
+Illustrative budget for a sequential order creation path:
 
-| Công đoạn | Ngân sách tối đa |
+| Stage | Maximum Budget |
 |---|---:|
-| Xác thực | 100 ms |
-| Kiểm tra tồn kho | 200 ms |
-| Thanh toán | 250 ms |
-| Ghi đơn / hoàn tất | 200 ms |
-| Dự phòng mạng, queue, biến động | 150 ms |
-| **Tổng** | **900 ms** |
+| Authentication | 100 ms |
+| Inventory check | 200 ms |
+| Payment | 250 ms |
+| Order write / completion | 200 ms |
+| Network, queue, and variance reserve | 150 ms |
+| **Total** | **900 ms** |
 
-Đây là ngân sách thiết kế, không phải số đo production. Với các nhánh gọi song song, tính theo critical path; không máy móc cộng toàn bộ thời gian của các nhánh. Truyền **remaining deadline** hoặc thời gian còn lại qua mỗi hop; downstream không nên bắt đầu thao tác chắc chắn vượt deadline còn lại.
+This is a design budget, not a production measurement. For parallel branches, calculate along the critical path; do not mechanically sum all branches. Propagate the **remaining deadline** or remaining time across every hop; downstreams should not start an operation that is guaranteed to exceed the remaining deadline.
 
-Cần phân biệt timeout kết nối, timeout đọc/phản hồi, timeout toàn request và giới hạn thời gian lấy connection từ pool. Đặt timeout ở một lớp nhưng để lớp khác chờ vô hạn vẫn có thể làm cạn tài nguyên. Hủy request ở caller không đảm bảo công việc ở server dừng ngay: phải xét hỗ trợ cancellation của thư viện và downstream.
+Distinguish between connect timeout, read/response timeout, overall request timeout, and pool connection acquisition timeout. Setting a timeout at one layer while letting another wait indefinitely can still exhaust resources. Canceling a request on the caller side does not guarantee server-side work stops immediately: you must check cancellation support in libraries and downstreams.
 
-### 5.2. Bulkhead: chia khoang tài nguyên
+### 5.2. Bulkhead: Partitioning Resources
 
-Tên gọi mượn từ vách ngăn tàu: một khoang bị ngập không kéo chìm toàn bộ tàu.
+The name comes from ship bulkheads: a flooded compartment does not sink the entire ship.
 
-Hai dạng quen thuộc:
+Two common forms:
 
-- **Semaphore bulkhead:** giới hạn số lời gọi đồng thời đến một dependency; vượt ngưỡng thì từ chối sớm hoặc dùng fallback.
-- **Thread-pool bulkhead:** mỗi nhóm công việc có executor và queue giới hạn riêng, giảm nguy cơ công việc chậm chiếm hết worker của công việc khác.
+- **Semaphore bulkhead:** limits the number of concurrent calls to a dependency; once the threshold is reached, fail fast or use a fallback.
+- **Thread-pool bulkhead:** each work group has its own bounded executor and queue, reducing the risk that slow work consumes workers needed by other tasks.
 
-Ví dụ tách nhóm quan trọng Checkout/Payment khỏi Recommendations. Nếu Recommendations đạt 32 lời gọi đồng thời, request mới nhận danh sách trống hoặc đáp án cache; không được chiếm slot dành cho thanh toán. Giới hạn phải được tính theo **sức chứa thực tế của dependency**, số replica caller và headroom, vì 32 slot trên mỗi pod nhân với 20 pod có thể thành 640 lời gọi đồng thời.
+For example, separate the critical Checkout/Payment group from Recommendations. If Recommendations reaches 32 concurrent calls, new requests receive an empty list or a cached answer; they must not take slots reserved for payment. Limits must be sized based on **actual dependency capacity**, caller replica count, and headroom, because 32 slots per pod across 20 pods can become 640 concurrent calls.
 
-Bulkhead đặt sai có thể chỉ chuyển bottleneck đến DB chung. Phải xác định tài nguyên nào thực sự được cô lập.
+A poorly placed bulkhead can simply shift the bottleneck to a shared DB. You must identify which resource is actually being isolated.
 
-### 5.3. Circuit breaker: ngắt gọi dependency đang lỗi
+### 5.3. Circuit Breaker: Short-Circuiting Failing Dependencies
 
-Circuit breaker thường có ba trạng thái:
+A circuit breaker typically has three states:
 
-1. **Closed:** cho gọi bình thường và ghi nhận kết quả.
-2. **Open:** khi vượt ngưỡng lỗi/slow-call đã cấu hình, từ chối nhanh lời gọi mới trong một khoảng nghỉ.
-3. **Half-open:** cho một số request thử để xác định downstream đã phục hồi chưa, rồi đóng lại hoặc mở tiếp.
+1. **Closed:** allows calls normally and records outcomes.
+2. **Open:** when configured failure or slow-call thresholds are exceeded, rejects new calls fast for a cooldown period.
+3. **Half-open:** lets a small number of probe requests through to determine whether the downstream has recovered, then either closes again or reopens.
 
-Circuit breaker giảm thời gian chờ vô ích, nhưng không thay thế timeout hoặc concurrency limit. Nếu chỉ dựa vào phần trăm lỗi mà lưu lượng quá thấp, tín hiệu có thể nhiễu; nếu chỉ dựa vào HTTP 5xx mà bỏ qua slow call, breaker có thể mở quá muộn. Thiết lập cửa sổ quan sát, số mẫu tối thiểu và thời gian mở theo đặc tính dịch vụ.
+A circuit breaker reduces wasted wait time, but it does not replace timeouts or concurrency limits. If based only on error percentage when traffic is too low, the signal can be noisy; if based only on HTTP 5xx while ignoring slow calls, the breaker may open too late. Configure the observation window, minimum sample count, and open duration according to service characteristics.
 
-Circuit breaker xử lý tín hiệu lỗi, còn **bulkhead bảo vệ tài nguyên**. Hai cơ chế bổ trợ nhau.
+A circuit breaker handles failure signals, whereas **a bulkhead protects resources**. The two mechanisms complement each other.
 
-### 5.4. Retry có giới hạn, exponential backoff và jitter
+### 5.4. Bounded Retries, Exponential Backoff, and Jitter
 
-Chỉ retry khi lỗi **có khả năng phục hồi nhanh** và thao tác được phép thực hiện lại. Giới hạn số lần thử, tổng thời gian, số request retry đồng thời và ngân sách retry toàn hệ thống.
+Only retry when the failure is **likely to recover quickly** and the operation is safe to repeat. Bound the attempt count, total duration, concurrent retries, and system-wide retry budget.
 
-Ví dụ chuỗi trì hoãn cơ bản 100 ms → 200 ms → 400 ms có thể thêm **jitter**, tức độ ngẫu nhiên, để các caller không cùng thức dậy tại một thời điểm. Retry phải dừng khi hết deadline. Với 429 và Retry-After, tôn trọng chỉ dẫn thích hợp của downstream trong phạm vi deadline.
+For example, a base delay sequence of 100 ms → 200 ms → 400 ms can add **jitter**—randomness—so callers do not wake up at the exact same instant. Retries must stop when the deadline expires. For 429 and Retry-After, respect appropriate downstream guidance within the deadline.
 
-Đặt retry ở một tầng được chủ động chọn, tránh mỗi service đều tự retry nhiều lần. Với giao dịch có side effect, dùng idempotency key hoặc cơ chế deduplication và xác định rõ kết quả chưa biết khi timeout.
+Place retries at a deliberately chosen layer to avoid every service independently retrying multiple times. For operations with side effects, use an idempotency key or deduplication mechanism and explicitly handle unknown outcomes upon timeout.
 
-### 5.5. Load shedding, rate limit và backpressure
+### 5.5. Load Shedding, Rate Limiting, and Backpressure
 
-- **Rate limiting:** đặt giới hạn tốc độ request theo client, tenant, endpoint hoặc dependency; phản hồi phù hợp như 429 khi quá giới hạn chính sách.
-- **Concurrency limiting:** giới hạn số request đang được xử lý hoặc đang chờ dependency; thường phản ánh áp lực thực tốt hơn chỉ giới hạn request/giây.
-- **Load shedding:** bỏ/từ chối nhanh request ít ưu tiên khi hệ thống gần bão hòa, giữ năng lực cho nghiệp vụ quan trọng.
-- **Backpressure:** điều chỉnh tốc độ producer theo năng lực consumer; trong luồng async dùng bounded queue, credit hoặc cơ chế pause; tránh buffer không giới hạn.
+- **Rate limiting:** caps request rate per client, tenant, endpoint, or dependency; respond appropriately such as with 429 when policy limits are exceeded.
+- **Concurrency limiting:** caps the number of requests currently in flight or waiting on a dependency; often reflects actual pressure better than requests/second alone.
+- **Load shedding:** drops or rejects low-priority requests early when the system nears saturation, preserving capacity for critical business operations.
+- **Backpressure:** matches producer speed to consumer capacity; in async flows use bounded queues, credits, or pause mechanisms; avoid unbounded buffers.
 
-Từ chối có chủ đích đôi khi tốt hơn để mọi request xếp hàng rồi cùng timeout. Cần định nghĩa thứ tự ưu tiên nghiệp vụ và phản hồi rõ ràng cho client.
+Intentional rejection is often better than letting every request queue up and time out together. You must define business priority order and return clear responses to clients.
 
-### 5.6. Fallback và graceful degradation
+### 5.6. Fallbacks and Graceful Degradation
 
-Fallback phù hợp khi dữ liệu dự phòng **không làm sai nghiệp vụ**:
+A fallback is appropriate when backup data **does not violate business correctness**:
 
-- Recommendations lỗi → trả danh sách rỗng hoặc cache hợp lệ.
-- Avatar service lỗi → hiển thị biểu tượng mặc định.
-- Search suggestion lỗi → bỏ gợi ý, giữ chức năng tìm kiếm cơ bản.
+- Recommendations fails → return an empty list or a valid cached result.
+- Avatar service fails → display a default icon.
+- Search suggestions fail → omit suggestions while keeping core search working.
 
-Không được che giấu lỗi nghiệp vụ quan trọng:
+Critical business errors must never be masked:
 
-- Payment không xác nhận → **không tự coi đã thu tiền**.
-- Inventory không kiểm tra được → không tự khẳng định còn hàng nếu hợp đồng yêu cầu giữ hàng chắc chắn.
-- Quyền truy cập chưa xác thực → không cho phép mặc định chỉ để giữ tỷ lệ thành công.
+- Payment unconfirmed → **do not assume payment succeeded**.
+- Inventory cannot be checked → do not claim stock is available if the contract requires guaranteed reservation.
+- Access permissions unverified → do not allow access by default just to keep success rates high.
 
-Fallback cần có giới hạn độ cũ của dữ liệu, cảnh báo khi đang được kích hoạt và metric riêng, nếu không hệ thống có thể “xanh” về HTTP 200 nhưng đang phục vụ kết quả suy giảm kéo dài.
+Fallbacks need staleness bounds, alerts when active, and dedicated metrics; otherwise the system may look "green" on HTTP 200s while serving degraded results for an extended period.
 
-## 6. Cô lập từ kiến trúc, không chỉ trong thư viện
+## 6. Isolation at the Architecture Level, Not Just in Libraries
 
-### 6.1. Tách phụ thuộc bắt buộc và phụ thuộc tùy chọn
+### 6.1. Separating Mandatory and Optional Dependencies
 
-Phân loại từng dependency thành:
+Classify each dependency as:
 
-- **Critical:** kết quả không thể thiếu để đảm bảo tính đúng đắn, bảo mật hoặc toàn vẹn giao dịch.
-- **Optional:** thiếu kết quả vẫn có thể trả lời đúng hợp đồng ở chế độ giảm chức năng.
-- **Deferred:** công việc có thể chạy sau khi trả lời bằng event/job với khả năng retry, theo dõi và bù trừ phù hợp.
+- **Critical:** the result is indispensable for correctness, security, or transaction integrity.
+- **Optional:** without the result, the service can still fulfill its contract in degraded mode.
+- **Deferred:** the work can run after responding via events/jobs with proper retry, tracking, and compensation.
 
-Mục tiêu là loại bỏ lời gọi đồng bộ không cần thiết khỏi đường nóng của một request. Ví dụ gửi email xác nhận không cần chặn phản hồi “đã tạo đơn”, miễn có outbox/event đáng tin cậy để không làm mất thông báo khi tiến trình gặp lỗi.
+The goal is to remove unnecessary synchronous calls from the request's hot path. For example, sending a confirmation email does not need to block the "order created" response, provided there is a reliable outbox/event mechanism so notifications are not lost if a process crashes.
 
-### 6.2. Cô lập workload và tenant
+### 6.2. Workload and Tenant Isolation
 
-Một số cách triển khai:
+Common approaches:
 
-- Pool/queue riêng cho API thời gian thực và batch job.
-- Quota, concurrency limit, rate limit theo tenant hoặc tier.
-- Tách read replica cho báo cáo nếu tính nhất quán cho phép; không dùng query báo cáo nặng trên primary giao dịch.
-- Shard hoặc phân vùng theo tenant để giới hạn hot partition; đánh giá nguy cơ hot shard mới hình thành.
-- Resource request/limit, priority và autoscaling policy theo loại workload.
-- **Cell-based architecture:** chia tập người dùng/tenant thành các cell vận hành tương đối độc lập, mỗi cell có phiên bản service và tài nguyên thiết yếu riêng trong phạm vi cần thiết; một cell lỗi chỉ ảnh hưởng tập được phân vào cell đó.
+- Separate pools/queues for real-time APIs and batch jobs.
+- Quotas, concurrency limits, and rate limits per tenant or tier.
+- Separate read replicas for reporting if consistency permits; do not run heavy reporting queries on the transactional primary.
+- Shard or partition by tenant to contain hot partitions; evaluate the risk of new hot shards forming.
+- Resource requests/limits, priority classes, and autoscaling policies per workload type.
+- **Cell-based architecture:** partition users/tenants into relatively independent operational cells, each with its own service instances and essential resources as needed; a failure in one cell affects only the group assigned to that cell.
 
-Càng cô lập mạnh, vận hành càng tốn kém: nhân đôi hạ tầng, mất hiệu quả pooling, tăng phức tạp định tuyến và failover. Thiết kế ranh giới theo SLO và rủi ro, không phải cứ tách nhiều là tốt.
+Stronger isolation increases operational cost: duplicated infrastructure, lost pooling efficiency, and higher routing and failover complexity. Design boundaries based on SLOs and risk rather than splitting everything indiscriminately.
 
-### 6.3. Cô lập thay đổi và triển khai
+### 6.3. Isolating Changes and Deployments
 
-Một release lỗi có thể tạo blast radius lớn hơn cả lỗi runtime. Dùng canary, rollout theo cohort/zone, feature flag có khả năng tắt nhanh và rollback có thử nghiệm. Đừng cập nhật đồng thời toàn bộ instance/region khi cần giữ đường quay về phiên bản ổn định.
+A bad release can create a larger blast radius than a runtime fault. Use canary deployments, cohort/zone-based rollouts, kill-switch feature flags, and tested rollbacks. Do not update all instances or regions simultaneously when you need a safe path back to a stable version.
 
-Failover cũng có thể gây lan truyền: dồn 100% traffic từ vùng hỏng sang vùng còn lại khi vùng đích chỉ đủ chịu tải bình thường sẽ tạo sự cố thứ hai. Phải đo headroom và xác định chính sách điều tiết tải khi chuyển vùng.
+Failover can also propagate failures: shifting 100% of traffic from an impaired region to the remaining region when the target only has capacity for normal load triggers a second outage. You must measure headroom and define load-control policies during regional failover.
 
-### 6.4. Cô lập dữ liệu và giao dịch
+### 6.4. Isolating Data and Transactions
 
-Microservices có schema hoặc database riêng giúp giảm một số dạng coupled failure, nhưng còn phụ thuộc vào cluster, hạ tầng và luồng sự kiện chung. Tránh giao dịch đồng bộ dài qua nhiều service khi có thể dùng state machine, outbox và saga cho quy trình phù hợp.
+Microservices with separate schemas or databases reduce some forms of coupled failure, though they may still share clusters, infrastructure, and event streams. Avoid long synchronous transactions spanning multiple services when state machines, outboxes, and sagas fit the workflow.
 
-Saga không bảo đảm rollback tự động như một transaction DB đơn. Mỗi bước cần định nghĩa side effect, thao tác bù trừ, idempotency, trạng thái trung gian và khả năng người vận hành xử lý tình huống chưa xác định kết quả. Cô lập lỗi phải đi kèm **tính đúng đắn dữ liệu**, không chỉ khả dụng.
+A saga does not guarantee automatic rollback like a single DB transaction. Each step must define side effects, compensating actions, idempotency, intermediate states, and operator handling for indeterminate outcomes. Fault isolation must go hand in hand with **data correctness**, not just availability.
 
-## 7. Ví dụ thiết kế: giữ Checkout hoạt động khi Recommendations lỗi
+## 7. Design Example: Keeping Checkout Working When Recommendations Fails
 
-### Trước khi cô lập
+### Before Isolation
 
 ~~~text
 Checkout request
-  ├─ Auth (bắt buộc)
-  ├─ Inventory (bắt buộc)
-  ├─ Payment (bắt buộc)
-  └─ Recommendations (phụ)
+  ├─ Auth (mandatory)
+  ├─ Inventory (mandatory)
+  ├─ Payment (mandatory)
+  └─ Recommendations (optional)
           |
-          └─ Timeout 3 s, retry 3 lần
+          └─ 3 s timeout, 3 retries
                  |
-                 └─ Giữ worker, gây queue và timeout toàn request
+                 └─ Holds workers, causes queueing and full-request timeouts
 ~~~
 
-Ở mô hình này, latency của Recommendations có thể quyết định latency của Checkout dù dữ liệu đề xuất không liên quan đến việc ghi đơn.
+In this model, Recommendations latency can dictate Checkout latency even though recommendation data has nothing to do with recording the order.
 
-### Sau khi cô lập
+### After Isolation
 
 ~~~text
 Checkout request
-  ├─ Auth, Inventory, Payment: deadline và chính sách lỗi riêng
-  └─ Recommendations: giới hạn 250 ms
+  ├─ Auth, Inventory, Payment: dedicated deadlines and failure policies
+  └─ Recommendations: 250 ms cap
           |
-          ├─ semaphore tối đa 32 call/instance
-          ├─ circuit breaker + metric riêng
-          ├─ không retry đồng bộ vô hạn
-          └─ quá hạn / vượt limit / breaker open → []
+          ├─ semaphore max 32 calls/instance
+          ├─ dedicated circuit breaker + metrics
+          ├─ no unbounded synchronous retries
+          └─ timeout / limit exceeded / breaker open → []
                         |
-                 Checkout vẫn hoàn tất nghiệp vụ chính
+                 Checkout still completes core business flow
 ~~~
 
-**Điều kiện đúng:** trả danh sách đề xuất rỗng là một hành vi được hợp đồng API và sản phẩm chấp nhận. Nếu response tạo đơn có trường Recommendations tùy chọn, nên thể hiện rõ trường đó có thể trống, thay vì giả vờ dữ liệu luôn đầy đủ.
+**Correctness condition:** returning an empty recommendation list is behavior accepted by the API contract and product. If the order creation response includes an optional Recommendations field, make it explicit that the field may be empty rather than pretending data is always populated.
 
-### Ví dụ Java: giới hạn cạnh tranh và thời gian gọi dịch vụ phụ
+### Java Example: Limiting Concurrency and Duration for a Secondary Service Call
 
-Đoạn mã minh họa ý tưởng, sử dụng Java HttpClient và Semaphore của JDK. Nó tập trung vào ranh giới của một dependency tùy chọn; trong hệ thống thực tế còn cần logging, metrics, bảo mật endpoint, xử lý response schema và chính sách circuit breaker.
+This snippet illustrates the idea using JDK `HttpClient` and `Semaphore`. It focuses on the boundary of an optional dependency; a production system also needs logging, metrics, endpoint security, response schema validation, and a circuit breaker policy.
 
 ~~~java
 import java.io.IOException;
@@ -320,7 +320,7 @@ public final class RecommendationGateway {
 
     public String getOptionalRecommendations(URI endpoint) {
         if (!slots.tryAcquire()) {
-            return "[]"; // Không chiếm thêm tài nguyên khi quá tải
+            return "[]"; // Do not consume more resources under overload
         }
 
         try {
@@ -349,115 +349,115 @@ public final class RecommendationGateway {
 }
 ~~~
 
-Những giới hạn cần hiểu khi áp dụng ví dụ:
+Limitations to keep in mind when applying this example:
 
-- **32 slot là trên một instance**, không phải giới hạn toàn cụm; nhân với số instance để xét tải tối đa có thể đổ về Recommendations.
-- **250 ms** là timeout cho HTTP request này; chỉ nên cấu hình sau khi xác định deadline tổng, p95/p99 latency, giới hạn backend và độ nhạy với tail latency.
-- Trả **[]** chỉ hợp lệ cho nhánh thực sự tùy chọn. Không dùng kiểu catch-and-default này cho thanh toán, phân quyền hoặc thao tác ghi quan trọng.
-- Mã ví dụ chưa có circuit breaker, retry budget, metric, điều khiển tải toàn cluster hay kiểm soát kiểu dữ liệu; mỗi thành phần đó cần thiết kế và tích hợp riêng khi hệ thống yêu cầu.
-- Cần ghi nhận số lần vượt slot, timeout, HTTP error và fallback để hệ thống vẫn thấy rõ Recommendations đang suy giảm.
+- **32 slots are per instance**, not a cluster-wide limit; multiply by the instance count to assess the maximum load that could hit Recommendations.
+- **250 ms** is the timeout for this HTTP request; only configure it after determining the overall deadline, p95/p99 latency, backend limits, and sensitivity to tail latency.
+- Returning **[]** is only valid for a truly optional branch. Never use this catch-and-default pattern for payment, authorization, or critical writes.
+- This sample does not yet include a circuit breaker, retry budget, metrics, cluster-wide load control, or data type validation; each of those components must be designed and integrated separately as required.
+- You must record slot rejections, timeouts, HTTP errors, and fallbacks so that Recommendations degradation remains visible.
 
-### Về thứ tự thiết kế
+### On Design Order
 
-Bắt đầu từ **hợp đồng nghiệp vụ**: khi dependency lỗi thì hành vi nào vẫn đúng? Sau đó mới chọn timeout, số slot, circuit breaker và giới hạn tải. Nếu bắt đầu từ thư viện mà không biết điều gì được phép degrade, cơ chế fault tolerance có thể che khuất lỗi dữ liệu nghiêm trọng.
+Start from the **business contract**: when a dependency fails, what behavior is still valid? Only then choose timeouts, slot counts, circuit breakers, and load limits. Starting from library settings without knowing what is allowed to degrade can cause fault-tolerance mechanisms to hide serious data errors.
 
-## 8. Quan sát lỗi lan truyền bằng metric và tracing
+## 8. Observing Failure Propagation with Metrics and Tracing
 
-Không thể kiểm soát blast radius nếu chỉ xem CPU trung bình và tỷ lệ 5xx toàn hệ thống. Cần phân tách theo endpoint, dependency, tenant, vùng, instance và mức độ ưu tiên.
+You cannot control blast radius by looking only at average CPU and system-wide 5xx rates. Break metrics down by endpoint, dependency, tenant, zone, instance, and priority level.
 
-| Tín hiệu | Giúp trả lời |
+| Signal | Helps Answer |
 |---|---|
-| Latency p50/p95/p99 theo hop | Nơi nào bắt đầu chậm, tail latency tăng ra sao? |
-| In-flight requests và queue depth/age | Có đang tích tụ công việc chờ? |
-| Thread, connection, semaphore utilization | Pool nào sắp cạn? |
-| Retry attempts / original requests | Tải có đang bị khuếch đại? |
-| Circuit breaker state, reject count | Lớp bảo vệ có kích hoạt đúng? |
-| HTTP 429/503, timeout, cancellation | Từ chối sớm hay đang chờ đến khi quá hạn? |
-| Fallback count và chất lượng output | Hệ thống có đang suy giảm âm thầm? |
-| Message lag, DLQ, retry queue | Consumer có bắt kịp producer? |
-| Error rate theo tenant/cell/zone | Lỗi có còn nằm trong phạm vi dự kiến? |
-| Độ dài giai đoạn phục hồi | Backlog có tiếp tục gây quá tải sau khi dependency hồi phục? |
+| Per-hop p50/p95/p99 latency | Where did slowness begin, and how is tail latency growing? |
+| In-flight requests and queue depth/age | Is pending work accumulating? |
+| Thread, connection, semaphore utilization | Which pool is nearing exhaustion? |
+| Retry attempts / original requests | Is load being amplified? |
+| Circuit breaker state, reject count | Are protection layers activating properly? |
+| HTTP 429/503, timeouts, cancellations | Are requests failing fast or waiting until expiration? |
+| Fallback count and output quality | Is the system silently degrading? |
+| Message lag, DLQ, retry queue | Are consumers keeping up with producers? |
+| Error rate by tenant/cell/zone | Is the fault still within expected boundaries? |
+| Recovery phase duration | Does the backlog keep overloading the system after the dependency recovers? |
 
-Distributed tracing giúp nối request từ caller đến dependency và chỉ ra đoạn chờ dài. Tuy nhiên, trace bị sampling hoặc thiếu span không đủ để chứng minh hệ thống không lỗi; cần kết hợp metric, log và dữ liệu nghiệp vụ.
+Distributed tracing connects a request from caller to dependency and highlights long waits. However, sampled traces or missing spans cannot prove a system is healthy; combine them with metrics, logs, and business data.
 
-Khi điều tra incident, dựng một dòng thời gian: **dependency nào đổi trạng thái trước, metric nào bắt đầu tăng, ranh giới nào bị vượt, cơ chế nào kích hoạt và vì sao chức năng khác bị ảnh hưởng**. Tỷ lệ 5xx ở Checkout có thể bắt đầu sau lỗi Inventory; nhầm symptom thành root cause có thể khiến sửa sai chỗ.
+During incident investigation, build a timeline: **which dependency changed state first, which metric started climbing, which boundary was crossed, which mechanism triggered, and why other features were affected**. Checkout 5xx rates may begin after an Inventory fault; mistaking symptom for root cause can lead to fixing the wrong place.
 
-## 9. Kiểm chứng khả năng giới hạn phạm vi ảnh hưởng
+## 9. Verifying Blast Radius Containment
 
-Kiểm chứng là một phần của thiết kế độ tin cậy, cần thực hiện trong môi trường và phạm vi đã được kiểm soát.
+Verification is part of reliability design and must be performed in a controlled environment and scope.
 
-### Trường hợp thử nghiệm gợi ý
+### Suggested Test Scenarios
 
-| Tình huống cố ý tạo ra | Hành vi mong đợi |
+| Injected Scenario | Expected Behavior |
 |---|---|
-| Recommendations timeout hoặc 503 | Checkout trả lời trong deadline, trường phụ fallback, metric ghi nhận |
-| Inventory chậm hơn ngân sách | Checkout dừng chờ có giới hạn và báo trạng thái không thể xác nhận tồn kho; không tạo đơn sai |
-| 30–50% request bị lỗi tạm thời | Retry không nhân tải quá ngân sách, có backoff và jitter |
-| Tenant A tăng tải đột biến | Tenant B giữ SLO trong giới hạn thiết kế nhờ quota/partition |
-| Một consumer gặp poison message | Message lỗi được cách ly/DLQ, các message hợp lệ vẫn xử lý |
-| Một zone mất kết nối | Replica còn lại đủ headroom hoặc hệ thống shed tải có kiểm soát |
-| Dependency hồi phục sau outage | Backlog được giải phóng có nhịp, không tạo đợt quá tải thứ hai |
+| Recommendations times out or returns 503 | Checkout responds within deadline, secondary field falls back, metrics recorded |
+| Inventory slower than budget | Checkout stops waiting within bounds and reports unable to confirm stock; does not create invalid orders |
+| 30–50% of requests suffer transient errors | Retries do not amplify load beyond budget, using backoff and jitter |
+| Tenant A spikes in load | Tenant B maintains its SLO within design limits thanks to quotas/partitioning |
+| A consumer receives a poison message | Failing message is isolated/sent to DLQ while valid messages continue processing |
+| One zone loses connectivity | Remaining replicas have enough headroom or the system sheds load cleanly |
+| Dependency recovers after an outage | Backlog drains at a paced rate without triggering a secondary overload wave |
 
-Nên bắt đầu từ thử nghiệm trên một cell hoặc nhóm traffic nhỏ với giới hạn rõ ràng, chuẩn bị cách dừng và quan sát ảnh hưởng. “Tiêm lỗi thành công” không có nghĩa hệ thống hoạt động hoàn hảo; kết quả quan trọng là **nghiệp vụ nào suy giảm, trong bao lâu, và có vượt ranh giới dự kiến không**.
+Start by testing on a single cell or small traffic slice with clear bounds, a kill switch ready, and active impact monitoring. "Successful fault injection" does not mean the system worked flawlessly; the key outcome is **which business capabilities degraded, for how long, and whether expected boundaries were breached**.
 
-### Phân biệt tiêu chí kỹ thuật và tiêu chí nghiệp vụ
+### Distinguishing Technical Criteria from Business Criteria
 
-- **Kỹ thuật:** timeout có giới hạn, queue không tăng vô hạn, breaker mở đúng, không vượt giới hạn tài nguyên.
-- **Nghiệp vụ:** thanh toán không bị nhân đôi, đơn hàng không ghi sai, tỷ lệ tạo đơn và thời gian đáp ứng của tenant khác nằm trong mức cho phép.
+- **Technical:** bounded timeouts, queues do not grow unbounded, breakers open appropriately, resource limits are respected.
+- **Business:** payments are not duplicated, orders are not recorded incorrectly, order creation rates and response times for other tenants stay within acceptable bounds.
 
-Một hệ thống có thể giảm 5xx bằng cách trả 200 với dữ liệu mặc định không hợp lệ. Vì vậy kiểm chứng phải bao gồm **độ đúng của kết quả**, không chỉ HTTP status.
+A system can lower 5xx rates by returning 200 with invalid default data. Verification must therefore check **result correctness**, not just HTTP status codes.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-**“Thêm retry là sẽ chịu lỗi tốt hơn.”** Retry quá nhiều tầng, không có jitter hoặc idempotency, thường làm tăng tải vào dependency đang suy yếu. Chỉ retry lỗi phù hợp trong deadline và retry budget.
+**"Adding retries will make it more fault-tolerant."** Retrying across too many layers, without jitter or idempotency, usually increases load on an already weakened dependency. Only retry appropriate errors within the deadline and retry budget.
 
-**“Có circuit breaker thì không cần timeout.”** Khi breaker đóng, caller vẫn có thể chờ vô hạn nếu timeout thiếu. Breaker cũng không giới hạn số connection đang dùng; cần bulkhead và bounded queue.
+**"With a circuit breaker, timeouts aren't needed."** While the breaker is closed, callers can still wait forever if timeouts are missing. A breaker also does not cap active connections; you still need bulkheads and bounded queues.
 
-**“Tách microservice là đã cách ly.”** Shared DB, shared executor, cùng một cache hot key hoặc một rollout đồng loạt vẫn có thể là điểm lỗi chung.
+**"Splitting into microservices means full isolation."** A shared DB, shared executor, same cache hot key, or simultaneous rollout can still be a single point of failure.
 
-**“Tăng số replica sẽ giải quyết mọi quá tải.”** Replica có thể tăng số connection và query đến DB đang nghẽn, khiến sự cố lan rộng. Xem bottleneck thật trước khi scale.
+**"Adding replicas fixes every overload."** More replicas can increase connections and queries against a congested DB, spreading the incident. Identify the real bottleneck before scaling.
 
-**“Fallback cứ trả 200 là tốt.”** Dữ liệu mặc định sai với thanh toán, tồn kho, xác thực hoặc quyền truy cập là lỗi nghiêm trọng hơn việc từ chối request.
+**"Returning 200 from a fallback is always good."** Wrong default data for payment, inventory, authentication, or authorization is a far worse bug than rejecting the request.
 
-**“Queue async bảo đảm không có cascading failure.”** Queue không giới hạn chỉ đổi sự cố timeout thành sự cố backlog, lag, memory hoặc replay storm.
+**"Async queues guarantee no cascading failures."** Unbounded queues merely convert timeout failures into backlog, lag, memory pressure, or replay storms.
 
-**“Chỉ nhìn tỷ lệ lỗi tổng thể.”** Một tenant quan trọng bị lỗi 100% có thể bị che trong tỷ lệ lỗi chung rất thấp. Đo theo failure domain và chức năng.
+**"Looking only at overall error rate."** One critical tenant experiencing 100% errors can be hidden inside a very low global error rate. Measure by failure domain and capability.
 
-**“Failover luôn tăng khả dụng.”** Chuyển tải sang vùng không đủ sức chứa sẽ tạo lỗi dây chuyền. Failover cần kiểm chứng capacity và điều kiện kích hoạt.
+**"Failover always increases availability."** Shifting traffic to a region without enough capacity triggers a cascading outage. Failover requires verified capacity and activation conditions.
 
-## 11. Một quy trình ra quyết định thiết kế
+## 11. A Design Decision Workflow
 
-Khi thêm dependency mới vào request path, có thể trả lời tuần tự:
+When adding a new dependency to a request path, answer these sequentially:
 
-1. **Xác định nghiệp vụ:** kết quả của dependency là bắt buộc, tùy chọn hay có thể xử lý sau? Nếu nó lỗi, response nào là đúng?
-2. **Vẽ dependency graph:** dịch vụ nào gọi ai, đồng bộ hay async, fan-out ở đâu, có tài nguyên chung nào?
-3. **Đặt deadline đầu cuối:** phân bổ ngân sách cho các bước, xác định cơ chế truyền deadline và cancellation.
-4. **Xác định failure domain:** request, tenant, pool, service, shard, zone hay region nào có thể cùng hỏng?
-5. **Chặn lan truyền:** chọn bulkhead, concurrency limit, bounded queue, rate limit, backpressure, circuit breaker và retry budget đúng chỗ.
-6. **Bảo vệ dữ liệu:** kiểm tra idempotency, deduplication, transactional outbox hoặc compensation khi có side effect.
-7. **Thiết kế chế độ suy giảm:** chỉ dùng fallback đúng với hợp đồng; giám sát chất lượng kết quả.
-8. **Quan sát và thử lỗi:** đặt metric theo ranh giới, diễn tập dependency chậm, quá tải và phục hồi; điều chỉnh ngưỡng từ số đo thực.
+1. **Clarify business semantics:** is the dependency's result mandatory, optional, or deferrable? If it fails, what response is valid?
+2. **Map the dependency graph:** which service calls whom, synchronously or asynchronously, where is fan-out, and what resources are shared?
+3. **Set an end-to-end deadline:** allocate budgets across steps, and define deadline propagation and cancellation mechanisms.
+4. **Identify failure domains:** which requests, tenants, pools, services, shards, zones, or regions can fail together?
+5. **Block propagation:** place bulkheads, concurrency limits, bounded queues, rate limits, backpressure, circuit breakers, and retry budgets appropriately.
+6. **Protect data:** verify idempotency, deduplication, transactional outbox, or compensation wherever side effects exist.
+7. **Design degraded modes:** use fallbacks only when faithful to the contract; monitor output quality.
+8. **Observe and fault-test:** add boundary-level metrics, rehearse slow dependencies, overload, and recovery; tune thresholds from real measurements.
 
-Không cần triển khai mọi cơ chế trong mọi dự án. Ví dụ dịch vụ đơn giản ít phụ thuộc có thể bắt đầu với timeout hợp lý, queue giới hạn và giới hạn concurrent call. Kiến trúc nhiều tenant với SLO nghiêm ngặt có thể cần cell isolation, quota phân lớp và cơ chế failover có kiểm soát.
+Not every project needs every mechanism. For example, a simple service with few dependencies can start with sensible timeouts, bounded queues, and concurrency limits. A multi-tenant architecture with strict SLOs may require cell isolation, tiered quotas, and controlled failover.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-**Bối cảnh:** hệ thống gồm Gateway → Order → Payment và Order → Notification. Notification gửi email qua bên thứ ba. Nhà cung cấp email bắt đầu trả lời sau 10 giây. Order có 100 worker và nhận 200 request/giây. Order hiện chờ Notification xong mới trả kết quả tạo đơn; timeout Notification là 15 giây.
+**Context:** A system consists of Gateway → Order → Payment and Order → Notification. Notification sends emails via a third party. The email provider starts taking 10 seconds to respond. Order has 100 workers and receives 200 requests/second. Order currently waits for Notification to finish before returning the order creation result; the Notification timeout is 15 seconds.
 
-**Câu hỏi tự suy luận:**
+**Self-reflection questions:**
 
-1. Lỗi bắt đầu từ đâu và theo con đường nào nó có thể làm Order cạn worker?
-2. Vì sao thêm ba lần retry tức thì ở Order có thể làm tình hình nặng hơn?
-3. Có thể thay đổi hợp đồng xử lý như thế nào để việc gửi email không quyết định khả năng tạo đơn?
-4. Nếu đưa email vào queue, cần thiết kế thêm những gì để tránh message trùng, backlog vô hạn và poison message?
-5. Sẽ dùng metric nào để chứng minh Payment và tạo đơn vẫn bình thường trong khi email suy giảm?
+1. Where does the fault originate, and along what path can it exhaust Order's workers?
+2. Why would adding three immediate retries in Order make the situation worse?
+3. How can the processing contract be changed so email delivery no longer dictates order creation availability?
+4. If email sending is moved to a queue, what else must be designed to prevent duplicate messages, unbounded backlogs, and poison messages?
+5. Which metrics would prove that Payment and order creation remain healthy while email delivery is degraded?
 
-**Gợi ý lời giải:** nếu email chỉ là thông báo sau giao dịch, có thể ghi đơn và một outbox event trong cùng ranh giới transaction phù hợp; worker async gửi email với concurrency giới hạn, retry có backoff, idempotency/deduplication, DLQ và quan sát message age. API tạo đơn trả kết quả dựa trên trạng thái lưu đơn, không chờ dịch vụ email. Nếu email là điều kiện pháp lý bắt buộc trước khi hoàn tất một loại giao dịch cụ thể, phải điều chỉnh state machine và hợp đồng theo đúng yêu cầu đó, không áp dụng fallback mù.
+**Solution hint:** If email is purely a post-transaction notification, you can record the order and an outbox event within the appropriate transaction boundary; an async worker sends emails with bounded concurrency, backoff retries, idempotency/deduplication, a DLQ, and message age observability. The order creation API responds based on the persisted order state without waiting on the email service. If email is a mandatory legal prerequisite before completing a specific transaction type, the state machine and contract must reflect that requirement directly rather than applying a blind fallback.
 
-## 13. Ghi nhớ cốt lõi
+## 13. Key Takeaways
 
-- **Lỗi cục bộ trở thành sự cố hệ thống khi nó chiếm tài nguyên hoặc phá vỡ phụ thuộc vượt khỏi ranh giới ban đầu.**
-- **Blast radius** cần được xác định bằng người dùng, tenant, request, chức năng, vùng hạ tầng và thời gian bị ảnh hưởng.
-- **Timeout/deadline** giới hạn thời gian chờ; **bulkhead/concurrency limit** giới hạn lượng tài nguyên; **circuit breaker** ngắt các lời gọi đang có nguy cơ lỗi; **rate limit/backpressure** điều tiết tải; **retry có ngân sách** chỉ hỗ trợ lỗi tạm thời phù hợp.
-- **Graceful degradation** phải giữ tính đúng đắn nghiệp vụ. Chức năng phụ có thể tắt; dữ liệu thanh toán, quyền truy cập và toàn vẹn giao dịch không được bịa kết quả.
-- **Thiết kế ranh giới, quan sát theo failure domain và kiểm chứng bằng sự cố có kiểm soát** mới cho biết kiến trúc đã thật sự hạn chế lỗi lan truyền hay chưa.
+- **A local fault becomes a system-wide incident when it consumes resources or breaks dependencies beyond its original boundary.**
+- **Blast radius** must be defined in terms of affected users, tenants, requests, features, infrastructure zones, and duration.
+- **Timeouts/deadlines** bound waiting time; **bulkheads/concurrency limits** bound resource usage; **circuit breakers** short-circuit failing calls; **rate limits/backpressure** regulate load; **budgeted retries** only assist appropriate transient errors.
+- **Graceful degradation** must preserve business correctness. Secondary features can be turned off; payment data, access control, and transaction integrity must never be fabricated.
+- **Boundary design, per-failure-domain observability, and controlled fault testing** are what tell you whether an architecture truly contains failure propagation.

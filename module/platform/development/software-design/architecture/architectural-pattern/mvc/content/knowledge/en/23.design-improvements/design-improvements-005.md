@@ -1,100 +1,100 @@
-# Tách dữ liệu biểu mẫu và dữ liệu trình bày
+# Separating Form Data and Presentation Data
 
-Trong ứng dụng MVC, dữ liệu người dùng gửi lên và dữ liệu giao diện cần hiển thị thường có hình dạng khác nhau. Một biểu mẫu tạo công việc chỉ cần các trường người dùng được phép nhập như tiêu đề, ngày đến hạn và danh mục. Trang hiển thị lại có thể cần thêm nhãn trạng thái, danh sách danh mục, mô tả hướng dẫn, quyền hiển thị nút, thông tin phân trang và thông báo lỗi.
+In an MVC application, the data users submit and the data the UI needs to display often have different shapes. A task-creation form only needs fields the user is allowed to enter, such as title, due date, and category. The display page may additionally need status labels, category lists, instructional text, button-visibility permissions, pagination information, and error messages.
 
-Nếu dùng cùng một đối tượng cho cả hai chiều, ứng dụng dễ gặp các vấn đề: client có thể gửi thêm trường nội bộ, View phụ thuộc vào cấu trúc entity, dữ liệu hiển thị bị trộn với dữ liệu ghi, validation khó kiểm soát và thay đổi giao diện có thể ảnh hưởng hợp đồng API hoặc nghiệp vụ.
+If the same object is used for both directions, the application easily runs into problems: clients can send extra internal fields, the View becomes coupled to entity structure, display data gets mixed with write data, validation becomes hard to control, and UI changes can affect API contracts or business logic.
 
-Cải tiến thiết kế là **tách dữ liệu biểu mẫu (Form/Input Model) khỏi dữ liệu trình bày (Presentation Model/ViewModel)**. Form Model mô tả những gì client được phép gửi cho một thao tác. Presentation Model mô tả những gì View cần để render một màn hình. Application Command và Domain Model tiếp tục giữ trách nhiệm thực hiện use case và bảo vệ quy tắc nghiệp vụ.
+The design improvement is **separating form data (Form/Input Model) from presentation data (Presentation Model/ViewModel)**. The Form Model describes what clients are allowed to send for an operation. The Presentation Model describes what the View needs to render a screen. The Application Command and Domain Model continue to hold responsibility for executing the use case and protecting business rules.
 
-Trong module **MODEL_VIEW_CONTROLLER**, cách tách này làm rõ luồng request, hợp đồng dữ liệu, xử lý biểu mẫu, lỗi, bảo mật và kiểm thử. Controller nhận Form Model, chuyển dữ liệu hợp lệ thành command, gọi use case, sau đó chuẩn bị Presentation Model cho View.
+In the **MODEL_VIEW_CONTROLLER** module, this separation clarifies the request flow, data contracts, form handling, error handling, security, and testing. The Controller receives the Form Model, converts valid data into a command, invokes the use case, and then prepares the Presentation Model for the View.
 
-## 1. Vì sao không nên dùng một object cho cả form và View?
+## 1. Why Should One Object Not Be Used for Both Form and View?
 
-Giả sử một trang chỉnh sửa công việc hiển thị:
+Suppose an edit-task page displays:
 
-- Tiêu đề.
-- Ngày đến hạn.
-- Danh mục.
-- Trạng thái hiện tại.
-- Người tạo.
-- Thời điểm tạo và cập nhật.
-- Nhãn trạng thái đã dịch.
-- Danh sách danh mục có thể chọn.
-- Nút “Hoàn tất” hoặc “Hủy” tùy quyền và trạng thái.
+- Title.
+- Due date.
+- Category.
+- Current status.
+- Creator.
+- Creation and update timestamps.
+- Translated status label.
+- List of selectable categories.
+- A "Complete" or "Cancel" button depending on permissions and status.
 
-Người dùng chỉ được phép sửa tiêu đề, ngày đến hạn và danh mục. Các trường như người tạo, thời điểm tạo, trạng thái hoặc quyền thao tác do server quản lý.
+The user is only allowed to edit the title, due date, and category. Fields such as creator, creation timestamp, status, or action permissions are managed by the server.
 
-Nếu bind request thẳng vào một entity có tất cả thuộc tính, client có thể thử gửi thêm `ownerId`, `status`, `createdAt` hoặc các trường nội bộ khác. Đây là một dạng mass assignment/overposting. Ngay cả khi framework bỏ qua một số trường, việc dùng entity làm hợp đồng request vẫn khiến phạm vi cập nhật không rõ ràng.
+If a request binds directly into an entity containing all attributes, clients can attempt to send extra `ownerId`, `status`, `createdAt`, or other internal fields. This is a form of mass assignment/overposting. Even if the framework ignores certain fields, using an entity as the request contract leaves the update scope unclear.
 
-Nếu dùng chính object form để render, nó lại thiếu các dữ liệu chỉ dành cho giao diện như nhãn trạng thái, danh sách option hoặc thông tin phân trang. Khi đó, các thuộc tính trình bày dễ bị thêm dần vào object đầu vào và làm hai trách nhiệm dính chặt.
+If the form object itself is used for rendering, it lacks UI-only data such as status labels, option lists, or pagination info. Presentation attributes then tend to creep into the input object, tightly coupling two responsibilities.
 
-Tách hai loại dữ liệu giúp xác định rõ:
+Separating the two types of data clarifies:
 
-- Form Model: người dùng được nhập gì?
-- Presentation Model: màn hình cần hiển thị gì?
-- Application Command: use case cần thực hiện điều gì?
-- Domain Model: quy tắc và trạng thái nghiệp vụ được bảo vệ ra sao?
+- Form Model: what is the user allowed to enter?
+- Presentation Model: what does the screen need to display?
+- Application Command: what does the use case need to execute?
+- Domain Model: how are business rules and state protected?
 
-## 2. Bản đồ các loại object trong luồng MVC
+## 2. Map of Object Types in an MVC Flow
 
-Tên gọi có thể khác giữa các framework, nhưng một ứng dụng MVC thường có những hợp đồng dữ liệu sau:
+Naming may vary across frameworks, but an MVC application typically has these data contracts:
 
-| Object | Hướng dữ liệu | Trách nhiệm |
+| Object | Data Direction | Responsibility |
 |---|---|---|
-| Form Model / Input DTO | Client → Controller | Chứa các trường được phép gửi và validation đầu vào |
-| Application Command | Controller → Application | Diễn đạt yêu cầu use case sau khi đã bổ sung ngữ cảnh tin cậy |
-| Domain Model / Entity | Bên trong nghiệp vụ | Giữ trạng thái và bảo vệ bất biến |
-| Query DTO / Application Result | Application → Presentation | Trả dữ liệu cần thiết từ use case truy vấn |
-| Presentation Model / ViewModel | Controller/Presenter → View | Chứa dữ liệu đã chuẩn bị để hiển thị |
-| Response DTO | Server → API client | Định nghĩa hợp đồng JSON hoặc response công khai |
+| Form Model / Input DTO | Client → Controller | Holds allowed submitted fields and input validation |
+| Application Command | Controller → Application | Expresses the use case request after adding trusted context |
+| Domain Model / Entity | Inside business logic | Holds state and protects invariants |
+| Query DTO / Application Result | Application → Presentation | Returns required data from a query use case |
+| Presentation Model / ViewModel | Controller/Presenter → View | Holds data prepared for display |
+| Response DTO | Server → API client | Defines public JSON or response contracts |
 
-Các object này không nhất thiết phải là nhiều class trong mọi ứng dụng. Với một màn hình rất đơn giản, một DTO có thể vừa đủ dùng. Việc tách nên phản ánh sự khác biệt thật về trách nhiệm, quyền sở hữu dữ liệu và vòng đời.
+These objects do not necessarily have to be separate classes in every application. For a very simple screen, a single DTO may suffice. Separation should reflect real differences in responsibility, data ownership, and lifecycle.
 
-### 2.1. Luồng dữ liệu tổng thể
+### 2.1. Overall Data Flow
 
 ~~~mermaid
 flowchart TD
-    A["View: form và dữ liệu hiển thị"] --> B["HTTP request"]
-    B --> C["Controller: binding Form Model"]
-    C --> D{"Đầu vào hợp lệ?"}
-    D -->|Không| E["Giữ Form Model + lỗi"]
-    E --> F["Tạo Presentation Model cho màn hình"]
-    F --> G["Render lại View"]
-    D -->|Có| H["Tạo Application Command"]
+    A["View: form and display data"] --> B["HTTP request"]
+    B --> C["Controller: bind Form Model"]
+    C --> D{"Valid input?"}
+    D -->|No| E["Keep Form Model + errors"]
+    E --> F["Build Presentation Model for screen"]
+    F --> G["Re-render View"]
+    D -->|Yes| H["Build Application Command"]
     H --> I["Application Service / Use Case"]
     I --> J["Domain Model + Repository"]
     J --> K["Application Result"]
-    K --> L["Tạo Presentation Model hoặc Response DTO"]
+    K --> L["Build Presentation Model or Response DTO"]
     L --> M["View / API response"]
 ~~~
 
-Trong luồng này, Form Model không đi thẳng vào database. Controller hoặc application boundary chuyển nó thành command. Application service kiểm tra quyền và điều phối nghiệp vụ. Domain Model bảo vệ bất biến. Kết quả sau đó được ánh xạ thành dữ liệu trình bày phù hợp với màn hình.
+In this flow, the Form Model never goes straight into the database. The Controller or application boundary converts it into a command. The application service checks permissions and orchestrates business logic. The Domain Model protects invariants. The result is then mapped into presentation data tailored to the screen.
 
-## 3. Form Model chỉ chứa dữ liệu client được phép gửi
+## 3. Form Model Only Contains Data the Client Is Allowed to Send
 
-Form Model mô tả hợp đồng đầu vào cho một thao tác cụ thể. Ví dụ tạo công việc:
+A Form Model describes the input contract for a specific operation. Example of creating a task:
 
 ~~~java
 public record CreateTaskForm(
-    @NotBlank(message = "Tiêu đề không được để trống")
-    @Size(max = 120, message = "Tiêu đề tối đa 120 ký tự")
+    @NotBlank(message = "Title must not be blank")
+    @Size(max = 120, message = "Title must be at most 120 characters")
     String title,
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     LocalDate dueDate,
 
-    @NotNull(message = "Hãy chọn danh mục")
+    @NotNull(message = "Please select a category")
     UUID categoryId
 ) {}
 ~~~
 
-Các trường trên là những gì người dùng được phép nhập. Form không có `ownerId`, `status`, `createdAt` hoặc `isAdmin`. Server sẽ lấy owner từ principal đã xác thực và áp dụng trạng thái mặc định theo quy tắc nghiệp vụ.
+These fields are what the user is allowed to enter. The form does not have `ownerId`, `status`, `createdAt`, or `isAdmin`. The server takes the owner from the authenticated principal and applies default status according to business rules.
 
-Form Model có thể chứa annotation validation để kiểm tra cú pháp và giới hạn đầu vào. Tuy nhiên, validation ở form không thay thế quy tắc domain. Ví dụ, categoryId có định dạng UUID hợp lệ chưa có nghĩa danh mục đó tồn tại hoặc người dùng được phép sử dụng.
+The Form Model can contain validation annotations to check syntax and input bounds. However, form validation does not replace domain rules. For example, a `categoryId` in valid UUID format does not mean that category exists or that the user is allowed to use it.
 
-### 3.1. Form Model theo thao tác
+### 3.1. Form Models per Operation
 
-Không nhất thiết dùng một Form Model cho mọi thao tác. Tạo mới và chỉnh sửa có thể có trường khác nhau:
+You do not have to use one Form Model for every operation. Creating and editing may have different fields:
 
 ~~~java
 public record CreateTaskForm(
@@ -110,13 +110,13 @@ public record UpdateTaskForm(
 ) {}
 ~~~
 
-Nếu hai thao tác có cùng hợp đồng và cùng quy tắc, có thể dùng chung một type. Nếu quyền, trường được phép thay đổi hoặc quy tắc khác nhau, tách riêng giúp tránh vô tình mở rộng quyền ghi.
+If two operations share the same contract and rules, they can share a type. If permissions, editable fields, or rules differ, separating them prevents accidentally widening write privileges.
 
-Ví dụ, màn hình cập nhật hồ sơ cá nhân không nên nhận role, trạng thái tài khoản hoặc cờ xác minh email chỉ vì entity User có các thuộc tính đó.
+For instance, a profile update screen should not accept role, account status, or email-verified flags just because the `User` entity has those properties.
 
-### 3.2. Không bind trực tiếp vào Domain Entity
+### 3.2. Do Not Bind Directly into a Domain Entity
 
-Cách dễ gây lỗi:
+Error-prone approach:
 
 ~~~java
 @PostMapping("/tasks")
@@ -126,9 +126,9 @@ String create(@ModelAttribute Task task) {
 }
 ~~~
 
-Ở đây, framework có thể bind các thuộc tính có thể ghi của entity từ request. Phạm vi dữ liệu được phép cập nhật trở nên phụ thuộc vào cấu trúc entity và cơ chế binding.
+Here, the framework can bind writable properties of the entity from the request. The scope of updatable data becomes dependent on the entity structure and binding mechanism.
 
-Cách rõ ràng hơn:
+Clearer approach:
 
 ~~~java
 @PostMapping("/tasks")
@@ -136,15 +136,15 @@ String create(
     @Valid @ModelAttribute("form") CreateTaskForm form,
     BindingResult errors
 ) {
-    // Kiểm tra lỗi, tạo command và gọi use case
+    // Check errors, construct command, and invoke use case
 }
 ~~~
 
-Controller chỉ nhận các trường được định nghĩa trong Form Model. Application service vẫn phải xác minh quyền và quy tắc nghiệp vụ trước khi lưu.
+The Controller only receives the fields defined in the Form Model. The application service must still verify permissions and business rules before saving.
 
-## 4. Presentation Model chỉ chứa dữ liệu cần để render
+## 4. Presentation Model Only Contains Data Needed to Render
 
-Presentation Model mô tả màn hình, không mô tả những gì client được phép ghi. Ví dụ trang tạo công việc cần tiêu đề trang, danh sách danh mục, nội dung trợ giúp và trạng thái hiển thị:
+The Presentation Model describes the screen, not what the client is allowed to write. For example, a task creation page needs the page title, category list, help text, and display state:
 
 ~~~java
 public record CategoryOption(
@@ -164,29 +164,29 @@ public record CreateTaskPageModel(
 }
 ~~~
 
-Presentation Model có thể chứa:
-- Nhãn đã dịch.
-- Giá trị ngày/tiền đã định dạng.
-- Danh sách option cho select.
-- Trạng thái empty/loading/error.
-- Thông tin phân trang.
-- Thông báo hướng dẫn.
-- Cờ hiển thị một thành phần giao diện.
-- Link hoặc action label đã chuẩn bị.
+A Presentation Model can contain:
+- Translated labels.
+- Formatted date/money values.
+- Option lists for selects.
+- Empty/loading/error states.
+- Pagination info.
+- Instructional notices.
+- Visibility flags for UI components.
+- Prepared links or action labels.
 
-Các trường này không nhất thiết được gửi ngược về server khi submit. Chúng là dữ liệu đầu ra để View render.
+These fields are not meant to be sent back to the server on submit. They are output data for the View to render.
 
-### 4.1. ViewModel không phải nơi lưu quy tắc nghiệp vụ
+### 4.1. ViewModel Is Not Where Business Rules Are Stored
 
-Ví dụ Presentation Model có thể chứa `showCompleteButton` để View biết có nên hiển thị nút hoàn tất. Nhưng khi người dùng bấm nút, application service vẫn phải kiểm tra quyền và trạng thái Task. Client có thể tự tạo request dù nút bị ẩn.
+For example, a Presentation Model may contain `showCompleteButton` so the View knows whether to show the complete button. Yet when the user clicks the button, the application service must still check permissions and Task status. Clients can forge requests even when buttons are hidden.
 
-Cờ hiển thị là gợi ý cho giao diện, không phải kiểm soát bảo mật.
+Display flags are UI hints, not security controls.
 
-### 4.2. Trạng thái suy ra và dữ liệu nguồn
+### 4.2. Derived State and Source Data
 
-Presentation Model có thể tính `showEmptyState` từ danh sách hàng hoặc `showPagination` từ totalPages. Nếu có thể suy ra đơn giản từ dữ liệu nguồn, không cần lưu thêm nhiều boolean có thể mâu thuẫn.
+A Presentation Model can compute `showEmptyState` from the list of rows or `showPagination` from `totalPages`. When easily derived from source data, there is no need to store extra booleans that can contradict one another.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record TaskListPageModel(
@@ -204,21 +204,21 @@ public record TaskListPageModel(
 }
 ~~~
 
-Nếu state của màn hình phức tạp hơn, hãy mô hình hóa các trạng thái rõ ràng thay vì kết hợp nhiều cờ rời rạc như isLoading, hasError, isComplete mà không định nghĩa chuyển tiếp hợp lệ.
+If screen state is more complex, model explicit states instead of combining several disconnected flags like `isLoading`, `hasError`, and `isComplete` without defining valid transitions.
 
-## 5. Phân biệt Form Model, Command, Domain Model và ViewModel
+## 5. Distinguishing Form Model, Command, Domain Model, and ViewModel
 
-Bốn object có thể cùng mô tả một công việc nhưng mỗi object trả lời một câu hỏi khác nhau:
+Four objects can describe the same task while each answers a different question:
 
 ~~~java
-// Dữ liệu người dùng được phép nhập.
+// Data the user is allowed to enter.
 public record CreateTaskForm(
     String title,
     LocalDate dueDate,
     UUID categoryId
 ) {}
 
-// Yêu cầu ứng dụng cần thực hiện; owner do server bổ sung.
+// Application request to execute; owner is supplied by the server.
 public record CreateTaskCommand(
     String title,
     LocalDate dueDate,
@@ -226,7 +226,7 @@ public record CreateTaskCommand(
     UUID ownerId
 ) {}
 
-// Dữ liệu kết quả truy vấn phục vụ màn hình.
+// Query result data serving the screen.
 public record TaskDetailQueryResult(
     UUID id,
     String title,
@@ -235,7 +235,7 @@ public record TaskDetailQueryResult(
     String categoryName
 ) {}
 
-// Dữ liệu đã chuẩn bị để render.
+// Data prepared for rendering.
 public record TaskDetailViewModel(
     String title,
     String statusLabel,
@@ -245,34 +245,34 @@ public record TaskDetailViewModel(
 ) {}
 ~~~
 
-Domain Model có thể là một class riêng với phương thức chuyển trạng thái và bất biến. Nó không nhất thiết trùng với TaskDetailQueryResult hoặc TaskDetailViewModel.
+The Domain Model can be a separate class with state transition methods and invariants. It does not have to match `TaskDetailQueryResult` or `TaskDetailViewModel`.
 
-| Câu hỏi | Object trả lời |
+| Question | Answering Object |
 |---|---|
-| Người dùng được nhập gì? | Form Model |
-| Server muốn thực hiện use case nào? | Application Command |
-| Trạng thái nghiệp vụ hợp lệ ra sao? | Domain Model |
-| Màn hình cần hiển thị gì? | Presentation Model |
-| API công khai trả dữ liệu nào? | Response DTO |
+| What is the user allowed to enter? | Form Model |
+| Which use case does the server want to execute? | Application Command |
+| What is the valid business state? | Domain Model |
+| What does the screen need to display? | Presentation Model |
+| What data does the public API return? | Response DTO |
 
-Việc tách này đặc biệt hữu ích khi form và màn hình có vòng đời khác nhau hoặc khi API contract không giống giao diện HTML.
+This separation is especially useful when forms and screens have different lifecycles or when the API contract differs from the HTML UI.
 
-## 6. Ví dụ hoàn chỉnh với Spring MVC
+## 6. Complete Example with Spring MVC
 
-Xét trang tạo công việc. Người dùng nhập tiêu đề, ngày đến hạn và danh mục. Server cần cung cấp danh sách danh mục đang hoạt động, giữ dữ liệu form nếu validation thất bại và gán owner từ principal.
+Consider a task creation page. The user enters a title, due date, and category. The server must supply the list of active categories, preserve form data if validation fails, and assign the owner from the principal.
 
-### 6.1. Form Model và Presentation Model
+### 6.1. Form Model and Presentation Model
 
 ~~~java
 public record CreateTaskForm(
-    @NotBlank(message = "Tiêu đề không được để trống")
-    @Size(max = 120, message = "Tiêu đề tối đa 120 ký tự")
+    @NotBlank(message = "Title must not be blank")
+    @Size(max = 120, message = "Title must be at most 120 characters")
     String title,
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     LocalDate dueDate,
 
-    @NotNull(message = "Hãy chọn danh mục")
+    @NotNull(message = "Please select a category")
     UUID categoryId
 ) {}
 
@@ -293,9 +293,9 @@ public record CreateTaskPageModel(
 }
 ~~~
 
-Form Model chỉ có title, dueDate và categoryId. Page Model chứa dữ liệu phụ để hiển thị form. Chúng có thể được tạo và truyền cùng lúc cho template nhưng không nên bị trộn thành một object đầu vào duy nhất.
+The Form Model only has `title`, `dueDate`, and `categoryId`. The Page Model holds auxiliary data to display the form. They can be created and passed to the template together, but should not be merged into a single input object.
 
-### 6.2. Factory tạo dữ liệu trình bày
+### 6.2. Factory Creating Presentation Data
 
 ~~~java
 @Component
@@ -330,11 +330,11 @@ class CreateTaskPageFactory {
 }
 ~~~
 
-Factory gom việc chuẩn bị dữ liệu dành riêng cho trang. Ví dụ dùng Spring `MessageSource` để lấy nội dung theo locale; các message code được khai báo trong message bundle của ứng dụng. Factory có thể gọi query service để lấy danh sách option và định dạng nhãn. Nó không nên tự lưu Task hoặc thực hiện quy tắc chuyển trạng thái.
+The factory groups page-specific data preparation. The example uses Spring `MessageSource` to look up content by locale; message codes are declared in the application's message bundle. The factory can call a query service to fetch option lists and format labels. It should not save `Task` directly or enforce state transition rules.
 
-Nếu việc lấy option cần nhiều dữ liệu hoặc có quy tắc truy cập, query service phải giới hạn kết quả theo người dùng/tenant. Không lấy mọi danh mục rồi chỉ ẩn những mục không được phép trong template.
+If fetching options requires extensive data or access rules, the query service must scope results by user/tenant. Do not fetch all categories and merely hide disallowed ones in the template.
 
-### 6.3. Application Command và Use Case
+### 6.3. Application Command and Use Case
 
 ~~~java
 public record CreateTaskCommand(
@@ -351,9 +351,9 @@ public interface CreateTaskUseCase {
 }
 ~~~
 
-Controller tạo command sau khi xác thực Form Model. ownerId lấy từ principal, không lấy từ form.
+The Controller builds the command after validating the Form Model. `ownerId` comes from the principal, not from the form.
 
-Application service có thể kiểm tra danh mục thuộc phạm vi được phép, tạo domain object và lưu trong transaction:
+The application service can verify the category is within allowed scope, create the domain object, and save inside a transaction:
 
 ~~~java
 @Service
@@ -391,9 +391,9 @@ class CreateTaskService implements CreateTaskUseCase {
 }
 ~~~
 
-Ví dụ giả định repository cung cấp phương thức giới hạn danh mục theo owner. Quy tắc domain như tiêu đề hợp lệ hoặc trạng thái khởi tạo vẫn cần được bảo vệ trong Task. Transaction nằm quanh use case vì đây là ranh giới điều phối thao tác ghi.
+The example assumes the repository provides a method scoping categories by owner. Domain rules such as valid title or initial status must still be protected inside `Task`. The transaction wraps the use case because that is the boundary orchestrating write operations.
 
-### 6.4. Controller kết hợp hai hợp đồng
+### 6.4. Controller Combining the Two Contracts
 
 ~~~java
 @Controller
@@ -410,7 +410,7 @@ class TaskController {
         this.pageFactory = pageFactory;
     }
 
-    // Các route này được bảo vệ bởi authentication policy của ứng dụng.
+    // These routes are protected by the application's authentication policy.
     @GetMapping("/new")
     String newForm(
         @AuthenticationPrincipal AppPrincipal principal,
@@ -454,7 +454,7 @@ class TaskController {
 
         redirect.addFlashAttribute(
             "notice",
-            "Đã tạo công việc."
+            "Task created."
         );
 
         return "redirect:/tasks/" + result.taskId();
@@ -462,39 +462,39 @@ class TaskController {
 }
 ~~~
 
-Một số điểm quan trọng:
+Several important points:
 
-- `BindingResult` đứng ngay sau tham số `@Valid` mà nó nhận lỗi.
-- Khi validation thất bại, Controller giữ Form Model đã binding và tạo lại Page Model cần thiết để render.
-- Khi hợp lệ, Controller ánh xạ Form Model thành Application Command.
-- ownerId lấy từ principal đã xác thực.
-- Use case quyết định dữ liệu có được tạo hay không.
-- Sau thành công, Controller redirect để áp dụng Post/Redirect/Get.
+- `BindingResult` immediately follows the `@Valid` parameter whose errors it captures.
+- When validation fails, the Controller keeps the bound Form Model and rebuilds the Page Model needed for rendering.
+- When valid, the Controller maps the Form Model into an Application Command.
+- `ownerId` is taken from the authenticated principal.
+- The use case decides whether data is created.
+- On success, the Controller redirects to apply Post/Redirect/Get.
 
-Lỗi nghiệp vụ như danh mục vừa bị vô hiệu hóa có thể xảy ra sau validation. Controller hoặc exception handler cần chuyển lỗi đó thành thông báo phù hợp cho form; không được giả định dữ liệu hợp lệ về cú pháp là luôn hợp lệ về nghiệp vụ.
+Business errors such as a category having just been deactivated can happen after validation. The Controller or exception handler must translate that error into an appropriate form message; never assume syntactically valid data is always business-valid.
 
-### 6.5. View nhận Form Model và Page Model riêng
+### 6.5. View Receiving Separate Form Model and Page Model
 
-Ví dụ Thymeleaf:
+Thymeleaf example:
 
 ~~~html
-<h1 th:text="${page.heading}">Tạo công việc</h1>
+<h1 th:text="${page.heading}">Create task</h1>
 
 <form th:action="@{/tasks}" th:object="${form}" method="post">
-    <label for="title">Tiêu đề</label>
+    <label for="title">Title</label>
     <input id="title" type="text" th:field="*{title}" />
     <p th:if="${#fields.hasErrors('title')}"
        th:errors="*{title}"></p>
 
-    <label for="dueDate">Ngày đến hạn</label>
+    <label for="dueDate">Due date</label>
     <input id="dueDate" type="date" th:field="*{dueDate}" />
     <small th:text="${page.dateHint}"></small>
     <p th:if="${#fields.hasErrors('dueDate')}"
        th:errors="*{dueDate}"></p>
 
-    <label for="categoryId">Danh mục</label>
+    <label for="categoryId">Category</label>
     <select id="categoryId" th:field="*{categoryId}">
-        <option value="">Chọn danh mục</option>
+        <option value="">Select a category</option>
         <option th:each="category : ${page.categories}"
                 th:value="${category.id}"
                 th:text="${category.label}">
@@ -503,31 +503,31 @@ Ví dụ Thymeleaf:
     <p th:if="${#fields.hasErrors('categoryId')}"
        th:errors="*{categoryId}"></p>
 
-    <button type="submit" th:text="${page.submitLabel}">Tạo công việc</button>
+    <button type="submit" th:text="${page.submitLabel}">Create task</button>
 </form>
 ~~~
 
-Form binding dùng `form`; dữ liệu phụ của trang dùng `page`. View không cần biết Application Command hoặc Domain Entity. Với tích hợp Thymeleaf–Spring Security, token CSRF thường được thêm tự động vào form POST; nếu ứng dụng tùy biến cơ chế này, cần bảo đảm form gửi token theo cấu hình bảo mật.
+Form binding uses `form`; auxiliary page data uses `page`. The View does not need to know Application Commands or Domain Entities. With Thymeleaf–Spring Security integration, a CSRF token is usually added automatically to POST forms; if the application customizes this mechanism, ensure the form sends the token per security configuration.
 
-## 7. Xử lý validation mà không trộn hai loại dữ liệu
+## 7. Handling Validation Without Mixing the Two Data Types
 
-Có ít nhất ba nhóm lỗi khác nhau:
+There are at least three distinct error groups:
 
-1. **Binding error:** không thể chuyển chuỗi request thành kiểu dữ liệu mong muốn, ví dụ ngày không đúng định dạng.
-2. **Input validation:** dữ liệu không thỏa constraint của form, ví dụ title rỗng hoặc dài quá giới hạn.
-3. **Business validation:** dữ liệu đúng định dạng nhưng không hợp lệ theo trạng thái hoặc quy tắc nghiệp vụ, ví dụ danh mục đã đóng hoặc người dùng không được tạo task trong dự án đó.
+1. **Binding error:** cannot convert a request string into the expected type, such as a malformed date.
+2. **Input validation:** data does not satisfy form constraints, such as blank title or exceeding max length.
+3. **Business validation:** data is properly formatted but invalid given current state or business rules, such as a closed category or the user not being allowed to create tasks in that project.
 
-Form Model và BindingResult hỗ trợ nhóm đầu và nhóm thứ hai. Application/Domain chịu trách nhiệm nhóm thứ ba. Presentation layer chuyển lỗi thành thông báo mà người dùng hiểu được.
+The Form Model and `BindingResult` support the first and second groups. Application/Domain is responsible for the third group. The presentation layer converts errors into user-understandable messages.
 
-### 7.1. Giữ dữ liệu form khi lỗi
+### 7.1. Preserving Form Data on Error
 
-Với lỗi validation, thường render lại cùng template trong POST để giữ dữ liệu và lỗi. Cần nạp lại các dữ liệu phụ như danh sách danh mục, danh sách quốc gia hoặc lựa chọn tham chiếu. Nếu chỉ trả template mà thiếu Page Model, form có thể không render được dù lỗi đã được phát hiện đúng.
+For validation errors, you typically re-render the same template in POST to keep entered values and errors. Auxiliary data such as category lists, country lists, or reference choices must be reloaded. Returning the template without the Page Model can prevent the form from rendering even though the error was caught properly.
 
-Không nên redirect khi muốn giữ BindingResult mặc định vì redirect tạo request mới và trạng thái lỗi không tự tồn tại. Nếu cần redirect sau lỗi, phải thiết kế cơ chế lưu lỗi và dữ liệu form rõ ràng; cách này phức tạp hơn và có thể làm lộ dữ liệu nếu lưu không đúng.
+Avoid redirecting when you want to keep the default `BindingResult` because a redirect creates a new request and error state does not persist automatically. If redirecting after an error is required, design an explicit mechanism to store errors and form data; this is more complex and can leak data if stored improperly.
 
-### 7.2. Không đưa nguyên exception vào View
+### 7.2. Do Not Pass Raw Exceptions to the View
 
-Một Presentation Model có thể chứa `formError` hoặc danh sách `FieldMessage`:
+A Presentation Model can contain `formError` or a list of `FieldMessage`:
 
 ~~~java
 public record FieldMessage(
@@ -541,11 +541,11 @@ public record FormFeedback(
 ) {}
 ~~~
 
-Controller chuyển exception nghiệp vụ đã biết thành thông điệp an toàn. Không đưa exception message thô, SQL hoặc stack trace vào template. Nếu cần trace ID để hỗ trợ, hiển thị mã tham chiếu ngắn và ghi chi tiết trong log nội bộ.
+The Controller translates known business exceptions into safe messages. Do not pass raw exception messages, SQL, or stack traces into templates. If a trace ID is needed for support, display a short reference code and log details internally.
 
-## 8. Tách dữ liệu form khỏi dữ liệu hiển thị trong trang chỉnh sửa
+## 8. Separating Form Data from Display Data on Edit Pages
 
-Một trang chỉnh sửa thường cần cả dữ liệu ban đầu để nhập và dữ liệu trình bày bổ sung:
+An edit page usually needs both initial editable data and additional presentation data:
 
 ~~~java
 public record EditTaskForm(
@@ -564,13 +564,13 @@ public record EditTaskPageModel(
 ) {}
 ~~~
 
-Form chứa các trường được phép thay đổi. `version` có thể được dùng như optimistic concurrency token nếu ứng dụng muốn phát hiện form cũ; nó không phải quyền truy cập và server phải kiểm tra version khi cập nhật.
+The form holds editable fields. `version` can be used as an optimistic concurrency token if the app wants to detect stale forms; it is not access permission, and the server must verify the version on update.
 
-Page Model chứa trạng thái chỉ đọc như nhãn trạng thái và thời điểm tạo. Không đặt createdAt vào form rồi cho phép client sửa nó. Nếu một trường không được phép thay đổi, nó không nên xuất hiện như một giá trị ghi trong hợp đồng đầu vào.
+The Page Model holds read-only state such as status labels and creation time. Do not put `createdAt` in the form and allow clients to modify it. If a field must not be changed, it should not appear as a writable value in the input contract.
 
-### 8.1. Khởi tạo Form Model từ dữ liệu hiện có
+### 8.1. Initializing the Form Model from Existing Data
 
-GET edit có thể tải query result rồi ánh xạ thành hai object:
+GET edit can load a query result and map it into two objects:
 
 ~~~java
 @GetMapping("/{id}/edit")
@@ -602,49 +602,49 @@ String editForm(
 }
 ~~~
 
-Query service phải xác minh tài nguyên thuộc phạm vi người dùng được phép truy cập. Không tải một entity bất kỳ rồi dựa vào việc View ẩn nút để bảo vệ dữ liệu.
+The query service must verify that the resource belongs to the user's allowed scope. Do not load an arbitrary entity and rely on the View hiding buttons to protect data.
 
-POST update nhận Form Model, kiểm tra validation và chuyển thành UpdateTaskCommand. Application service kiểm tra quyền, version và trạng thái trước khi lưu.
+POST update receives the Form Model, checks validation, and converts it into an `UpdateTaskCommand`. The application service checks permissions, version, and status before saving.
 
-## 9. Form Model và API Request DTO
+## 9. Form Model and API Request DTO
 
-Form HTML và API JSON có thể dùng cùng use case nhưng không nhất thiết phải dùng chung request class.
+HTML forms and JSON APIs can invoke the same use case without necessarily sharing the same request class.
 
-Ví dụ:
-- Form dùng chuỗi ngày theo định dạng HTML date input.
-- API có thể dùng ISO-8601 hoặc một kiểu ngày giờ có timezone.
-- Form có thể gửi categoryId dưới dạng chuỗi.
-- API có thể có metadata, idempotency key hoặc cấu trúc lồng nhau.
-- Form cần giữ giá trị nhập và thông báo theo trường.
-- API cần error code ổn định cho client.
+For example:
+- Forms use date strings matching HTML date input format.
+- APIs may use ISO-8601 or a timestamp with timezone.
+- Forms may submit `categoryId` as a string.
+- APIs may include metadata, idempotency keys, or nested structures.
+- Forms need to preserve entered values and per-field messages.
+- APIs need stable error codes for clients.
 
-Nếu hai hợp đồng khác nhau, tạo Form Model và API Request DTO riêng rồi ánh xạ về cùng Application Command. Nếu hợp đồng thực sự giống nhau, dùng chung type có thể giảm trùng lặp; không cần tách class chỉ vì tên gọi khác.
+If the two contracts differ, create separate Form Models and API Request DTOs and map both to the same Application Command. If the contracts are genuinely identical, sharing a type can reduce duplication; do not split classes solely because of naming differences.
 
-### 9.1. Không trả Form Model làm response mặc định
+### 9.1. Do Not Return the Form Model as a Default Response
 
-Form Model được thiết kế để nhận input. Nó có thể chứa các trường không phù hợp để công khai trong response, hoặc thiếu dữ liệu cần cho UI. Response DTO nên được thiết kế theo nhu cầu client và không vô tình phản chiếu toàn bộ cấu trúc request.
+A Form Model is designed to receive input. It may contain fields unsuitable to expose in responses, or lack data needed by the UI. Response DTOs should be designed for client needs and not accidentally mirror the entire request structure.
 
-Tương tự, không trả Domain Entity thẳng ra JSON chỉ vì serializer có thể đọc được các thuộc tính của nó. Response contract nên ổn định và chỉ chứa trường được phép công khai.
+Similarly, do not return Domain Entities straight as JSON just because a serializer can read their properties. Response contracts should be stable and contain only fields allowed to be exposed.
 
-## 10. Bảo mật khi binding và mapping
+## 10. Security During Binding and Mapping
 
-Tách dữ liệu giúp giảm rủi ro nhưng không tự động bảo đảm an toàn. Cần kiểm soát các điểm sau:
+Separating data reduces risk but does not guarantee safety automatically. Control the following points:
 
-- Chỉ khai báo trong Form Model những trường người dùng được phép gửi.
-- Không lấy ownerId, role, tenantId hoặc trạng thái tin cậy từ form.
-- Lấy danh tính từ security principal đã xác thực.
-- Kiểm tra quyền trên từng tài nguyên trong use case.
-- Giới hạn danh sách option theo owner/tenant.
-- Xác minh ID tham chiếu như categoryId có thuộc phạm vi được phép.
-- Không serialize trường nội bộ hoặc dữ liệu nhạy cảm vào ViewModel/Response DTO.
-- Dùng CSRF protection cho form dựa trên cookie session.
-- Dùng output encoding khi render dữ liệu do người dùng nhập.
+- Declare in the Form Model only fields users are allowed to submit.
+- Never take `ownerId`, `role`, `tenantId`, or trusted status from the form.
+- Obtain identity from the authenticated security principal.
+- Check permissions per resource inside the use case.
+- Scope option lists by owner/tenant.
+- Verify referenced IDs like `categoryId` belong to allowed scope.
+- Do not serialize internal fields or sensitive data into ViewModels/Response DTOs.
+- Use CSRF protection for cookie-session-based forms.
+- Use output encoding when rendering user-entered data.
 
-Một Form Model chỉ có `categoryId` không chứng minh người dùng có quyền chọn danh mục đó. Server phải tải hoặc kiểm tra danh mục trong phạm vi quyền tương ứng.
+A Form Model containing only `categoryId` does not prove the user is allowed to select that category. The server must load or verify the category within the corresponding permission scope.
 
-### 10.1. Mapping không phải validation
+### 10.1. Mapping Is Not Validation
 
-Đoạn mapping:
+The mapping:
 
 ~~~java
 new CreateTaskCommand(
@@ -655,15 +655,15 @@ new CreateTaskCommand(
 )
 ~~~
 
-chỉ chuyển dữ liệu giữa các hợp đồng. Nó không chứng minh categoryId hợp lệ, user có quyền hoặc title thỏa mọi quy tắc nghiệp vụ. Các kiểm tra cần được đặt ở tầng có thẩm quyền.
+merely transfers data between contracts. It does not prove `categoryId` is valid, the user has permission, or `title` satisfies all business rules. Checks must sit at the authoritative layer.
 
-### 10.2. Không dùng hidden field làm nguồn tin cậy
+### 10.2. Do Not Use Hidden Fields as a Trusted Source
 
-Một trường hidden vẫn là dữ liệu client gửi lên. Có thể dùng hidden field cho ID hoặc version như một phần của hợp đồng, nhưng server phải xác minh giá trị và quyền. Không dùng hidden field để tin ownerId, role, price hoặc trạng thái đã được server quyết định.
+A hidden field is still client-submitted data. Hidden fields may be used for an ID or version as part of the contract, but the server must verify both values and permissions. Do not use hidden fields to trust `ownerId`, `role`, `price`, or server-decided status.
 
-## 11. Vòng đời dữ liệu và Post/Redirect/Get
+## 11. Data Lifecycle and Post/Redirect/Get
 
-Form Model thường sống trong một request. Khi validation thất bại và server render lại cùng response, nó giữ giá trị và BindingResult cho request đó. Khi submit thành công, Post/Redirect/Get tạo một GET mới để hiển thị dữ liệu đã lưu.
+A Form Model typically lives within a single request. When validation fails and the server re-renders the same response, it preserves values and `BindingResult` for that request. On successful submission, Post/Redirect/Get issues a new GET to display saved data.
 
 ~~~mermaid
 sequenceDiagram
@@ -671,60 +671,60 @@ sequenceDiagram
     participant View
     participant Controller
     participant UseCase
-    User->>View: Mở form
+    User->>View: Open form
     View->>Controller: GET /tasks/new
-    Controller-->>View: Form Model rỗng + Page Model
-    User->>View: Nhập và submit
+    Controller-->>View: Empty Form Model + Page Model
+    User->>View: Enter and submit
     View->>Controller: POST /tasks
     Controller->>Controller: Bind + validate
-    alt Có lỗi
-        Controller-->>View: Form Model đã nhập + BindingResult + Page Model
-        View-->>User: Render lại form và lỗi
-    else Hợp lệ
+    alt Has errors
+        Controller-->>View: Entered Form Model + BindingResult + Page Model
+        View-->>User: Re-render form and errors
+    else Valid
         Controller->>UseCase: Application Command
-        UseCase-->>Controller: Kết quả tạo
+        UseCase-->>Controller: Creation result
         Controller-->>View: Redirect
         View->>Controller: GET /tasks/{id}
-        Controller-->>View: Presentation Model mới
-        View-->>User: Trang chi tiết
+        Controller-->>View: New Presentation Model
+        View-->>User: Detail page
     end
 ~~~
 
-Không lưu một Form Model mutable trong field của Controller singleton hoặc biến dùng chung giữa người dùng. Controller có thể xử lý nhiều request đồng thời; dữ liệu form phải có phạm vi request hoặc được lưu trong một store có khóa người dùng/session và chính sách bảo mật rõ.
+Never store a mutable Form Model in a singleton Controller field or a variable shared across users. A Controller can handle multiple concurrent requests; form data must be request-scoped or stored in a user/session-keyed store with clear security policies.
 
-Flash attribute có thể mang thông báo ngắn sau redirect. Nó không thay thế database hoặc application state và không phù hợp để lưu toàn bộ dữ liệu nghiệp vụ dài hạn.
+Flash attributes can carry brief notices across redirects. They do not replace databases or application state and are unsuitable for storing long-lived business data.
 
-## 12. Tổ chức mapping ở đâu?
+## 12. Where Should Mapping Live?
 
-Mapping có thể được đặt ở Controller, factory/assembler hoặc application layer tùy chiều dữ liệu và trách nhiệm:
+Mapping can live in the Controller, a factory/assembler, or the application layer depending on data direction and responsibility:
 
-| Mapping | Vị trí thường phù hợp |
+| Mapping | Usually Appropriate Location |
 |---|---|
-| Form Model → Application Command | Controller hoặc request mapper trong presentation |
-| Domain Entity → Application Result/Query DTO | Application/query service hoặc repository projection |
-| Query DTO → Presentation Model | Presenter, factory hoặc assembler trong presentation |
-| Domain Entity → Persistence Entity | Infrastructure mapper nếu tách domain khỏi ORM |
+| Form Model → Application Command | Controller or request mapper in presentation |
+| Domain Entity → Application Result/Query DTO | Application/query service or repository projection |
+| Query DTO → Presentation Model | Presenter, factory, or assembler in presentation |
+| Domain Entity → Persistence Entity | Infrastructure mapper if separating domain from ORM |
 | Application Result → API Response DTO | API adapter/presenter |
 
-Không nên tạo một mapper tổng quát biết mọi tầng và mọi loại object. Mapping nên rõ ràng theo use case hoặc màn hình để người đọc biết dữ liệu nào được phép đi qua ranh giới.
+Do not create a monolithic mapper that knows every layer and every object type. Mapping should be explicit per use case or screen so readers know which data is permitted to cross boundaries.
 
-Với mapping đơn giản vài trường, viết trực tiếp trong Controller có thể dễ hiểu. Khi mapping lặp lại, có nhiều quy tắc format hoặc nhiều màn hình dùng chung, factory/assembler riêng sẽ có giá trị.
+For simple mappings of a few fields, writing directly in the Controller can be easy to read. When mappings repeat, involve many formatting rules, or are shared across screens, a dedicated factory/assembler adds value.
 
-## 13. Kiểm thử hai hợp đồng độc lập
+## 13. Testing the Two Contracts Independently
 
-Tách Form Model và Presentation Model tạo ra các điểm kiểm thử nhỏ, rõ ràng:
+Separating Form Model and Presentation Model creates small, clear test points:
 
-| Phạm vi | Điều cần xác minh |
+| Scope | What to Verify |
 |---|---|
-| Form Model | Binding, validation, trường được phép nhận |
-| Form → Command mapper | Chuyển đúng giá trị và bổ sung principal/tenant từ server |
-| Application service | Quyền, quy tắc nghiệp vụ, transaction |
-| Presentation factory | Nhãn, định dạng, option, derived state |
-| Controller MVC test | Request sai trả form cùng lỗi; request hợp lệ gọi use case và redirect |
-| View test | Template đọc đúng thuộc tính từ Form Model và Page Model |
-| Security integration | Client không thể giả owner, role hoặc truy cập dữ liệu ngoài phạm vi |
+| Form Model | Binding, validation, allowed accepted fields |
+| Form → Command mapper | Correct value transfer and server-supplied principal/tenant |
+| Application service | Permissions, business rules, transactions |
+| Presentation factory | Labels, formatting, options, derived state |
+| Controller MVC test | Invalid request returns form with errors; valid request calls use case and redirects |
+| View test | Template reads expected properties from Form Model and Page Model |
+| Security integration | Client cannot spoof owner, role, or access out-of-scope data |
 
-Ví dụ kiểm thử Form Model:
+Example Form Model test:
 
 ~~~java
 class CreateTaskFormTest {
@@ -747,7 +747,7 @@ class CreateTaskFormTest {
 }
 ~~~
 
-Ví dụ kiểm thử Presentation Factory:
+Example Presentation Factory test:
 
 ~~~java
 @Test
@@ -756,68 +756,68 @@ void createsPageModelWithAvailableCategories() {
     given(categoryQueryService.findAvailableFor(ownerId))
         .willReturn(List.of(category));
     given(messages.getMessage("task.create.heading", null, locale))
-        .willReturn("Tạo công việc");
+        .willReturn("Create task");
     given(messages.getMessage("task.create.due-date-hint", null, locale))
-        .willReturn("Để trống nếu chưa xác định ngày đến hạn");
+        .willReturn("Leave blank if due date is not set");
     given(messages.getMessage("task.create.submit", null, locale))
-        .willReturn("Tạo công việc");
+        .willReturn("Create task");
 
     CreateTaskPageModel page =
         factory.create(ownerId, locale);
 
-    assertThat(page.heading()).isEqualTo("Tạo công việc");
+    assertThat(page.heading()).isEqualTo("Create task");
     assertThat(page.categories())
         .extracting(CategoryOption::id)
         .containsExactly(category.id());
 }
 ~~~
 
-Ví dụ MVC test cho validation nên xác minh:
-- POST với title rỗng trả lại template tạo mới.
-- BindingResult có lỗi tại title.
-- Page Model vẫn có danh sách category.
-- Use case không được gọi.
-- Dữ liệu người dùng nhập ở các trường hợp lệ vẫn được giữ.
+An MVC test for validation should verify:
+- POST with blank title returns the create template.
+- `BindingResult` has an error on `title`.
+- Page Model still includes the category list.
+- The use case is not invoked.
+- User input in valid fields is preserved.
 
-Ví dụ request hợp lệ nên xác minh command nhận ownerId từ principal, không phải từ dữ liệu form. Test bảo mật nên gửi thêm trường giả như ownerId hoặc status và chứng minh chúng không thể ghi đè dữ liệu server quản lý.
+A valid request test should verify the command receives `ownerId` from the principal rather than from form data. Security tests should submit spoofed fields like `ownerId` or `status` and prove they cannot overwrite server-managed data.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Dùng JPA Entity làm Form Model | Client có thể bind trường nội bộ; form phụ thuộc persistence | Dùng Form/Input DTO giới hạn trường |
-| Dùng cùng object cho input và output dù hợp đồng khác nhau | Trộn dữ liệu ghi với dữ liệu hiển thị | Tách Form Model và Presentation Model |
-| Đưa danh sách option vào Form Model | Hợp đồng đầu vào chứa dữ liệu server chỉ cung cấp | Đặt option trong Page/ViewModel |
-| Đưa ownerId hoặc role vào form | Có nguy cơ mass assignment/giả mạo quyền | Lấy từ principal và kiểm tra ở server |
-| Nghĩ validation form bảo vệ mọi quy tắc | Các nguồn gọi khác có thể bỏ qua form | Bảo vệ bất biến trong domain/application |
-| Presentation Model truy cập repository | Logic trình bày phụ thuộc persistence | Dùng query service/factory |
-| View tự định dạng và suy ra nhiều trạng thái | Template phình to, khó kiểm thử | Chuẩn bị Presentation Model |
-| Redirect khi validation lỗi mà không lưu state | Mất dữ liệu nhập và lỗi | Render lại form hoặc thiết kế state transfer rõ |
-| Lưu Form Model mutable trong Controller singleton | Request đồng thời có thể ghi đè dữ liệu nhau | Giữ state theo request |
-| Tách quá nhiều DTO không có khác biệt | Boilerplate và mapping không cần thiết | Chỉ tách khi hợp đồng/vòng đời/trách nhiệm khác nhau |
+| Using a JPA Entity as the Form Model | Clients can bind internal fields; form depends on persistence | Use a Form/Input DTO limiting fields |
+| Using the same object for input and output despite different contracts | Mixes write data with display data | Separate Form Model and Presentation Model |
+| Putting option lists into the Form Model | Input contract contains server-only reference data | Place options in Page/ViewModel |
+| Putting `ownerId` or `role` in the form | Risk of mass assignment / privilege spoofing | Take from principal and check on server |
+| Thinking form validation protects all rules | Other callers can bypass forms | Protect invariants in domain/application |
+| Presentation Model accessing repositories | Presentation logic depends on persistence | Use query services/factories |
+| View formatting and deriving complex state itself | Templates bloat and become hard to test | Prepare a Presentation Model |
+| Redirecting on validation error without saving state | Loses entered input and errors | Re-render form or design explicit state transfer |
+| Storing mutable Form Model in a singleton Controller | Concurrent requests can overwrite each other's data | Keep state request-scoped |
+| Splitting too many DTOs with no differences | Unnecessary boilerplate and mapping | Only split when contracts/lifecycles/responsibilities differ |
 
-## 15. Quy trình refactor một màn hình đang dùng chung Model
+## 15. Process for Refactoring a Screen Sharing a Single Model
 
-Không cần viết lại toàn bộ ứng dụng để áp dụng cách tách này. Có thể refactor từng màn hình:
+You do not need to rewrite the whole application to apply this separation. You can refactor screen by screen:
 
-1. Liệt kê các trường client thực sự được phép sửa.
-2. Tạo Form Model/Input DTO chỉ chứa những trường đó.
-3. Loại owner, role, status nội bộ và timestamp khỏi hợp đồng đầu vào.
-4. Tạo Presentation Model cho option, nhãn, dữ liệu phụ và trạng thái hiển thị.
-5. Chuyển logic format hoặc điều kiện lặp lại ra khỏi template.
-6. Ánh xạ Form Model thành Application Command sau binding/validation.
-7. Lấy danh tính và tenant từ principal hoặc context tin cậy.
-8. Giữ quy tắc nghiệp vụ và authorization trong application/domain.
-9. Kiểm tra lại POST validation để giữ form và dữ liệu phụ.
-10. Bổ sung test binding, mapping, ViewModel và quyền truy cập.
-11. Xóa các thuộc tính entity hoặc logic template không còn cần thiết sau khi đã xác minh mọi caller.
+1. List the fields the client is actually allowed to edit.
+2. Create a Form Model / Input DTO containing only those fields.
+3. Remove owner, role, internal status, and timestamps from the input contract.
+4. Create a Presentation Model for options, labels, auxiliary data, and display state.
+5. Move repeated formatting or conditional logic out of the template.
+6. Map the Form Model into an Application Command after binding/validation.
+7. Obtain identity and tenant from the principal or trusted context.
+8. Keep business rules and authorization in application/domain.
+9. Re-test POST validation to preserve form values and auxiliary data.
+10. Add binding, mapping, ViewModel, and access-control tests.
+11. Remove unneeded entity attributes or template logic after verifying all callers.
 
-Nếu một màn hình chỉ có một trường nhập và không có dữ liệu trình bày bổ sung, việc tạo hai class có thể chưa mang lại lợi ích. Hãy tách khi có sự khác nhau thực sự về quyền ghi, nguồn dữ liệu, định dạng hoặc vòng đời.
+If a screen has only a single input field and no extra presentation data, creating two classes may not bring benefits yet. Split when there are real differences in write permissions, data sources, formatting, or lifecycles.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Form Model và Presentation Model phục vụ hai chiều khác nhau. Form Model mô tả dữ liệu client được phép gửi; Presentation Model mô tả dữ liệu View cần để hiển thị. Application Command diễn đạt use case sau khi server bổ sung ngữ cảnh tin cậy; Domain Model bảo vệ trạng thái và quy tắc nghiệp vụ.
+Form Model and Presentation Model serve two different directions. The Form Model describes the data clients are allowed to send; the Presentation Model describes the data the View needs to display. The Application Command expresses the use case after the server adds trusted context; the Domain Model protects business state and rules.
 
-Không bind trực tiếp Domain/JPA Entity vào form, không đưa owner hoặc role từ client vào command như dữ liệu đáng tin, và không coi cờ hiển thị là authorization. Khi validation thất bại, giữ Form Model cùng lỗi và tạo lại dữ liệu phụ của trang. Khi thành công, chuyển form thành command, gọi use case rồi dùng redirect hoặc response DTO phù hợp.
+Do not bind Domain/JPA Entities directly to forms, do not pass client-supplied owner or role into commands as trusted data, and do not treat display flags as authorization. When validation fails, keep the Form Model with errors and rebuild auxiliary page data. On success, convert the form to a command, invoke the use case, and use an appropriate redirect or response DTO.
 
-Tách hai hợp đồng giúp View không phụ thuộc vào cấu trúc lưu trữ, form không vô tình mở rộng quyền ghi và logic trình bày có thể được kiểm thử độc lập. Hãy tạo đúng số object cần thiết cho khác biệt thực tế của màn hình; mục tiêu là ranh giới rõ, không phải số lượng class nhiều hơn.
+Separating the two contracts keeps the View independent of storage structure, prevents forms from accidentally widening write permissions, and lets presentation logic be tested independently. Create only as many objects as actual screen differences require; the goal is clear boundaries, not a higher class count.

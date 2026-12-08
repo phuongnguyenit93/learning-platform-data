@@ -1,10 +1,10 @@
-# Kiểm thử DSL nội bộ
+# Testing Internal DSLs
 
-## 1. Vì sao cần kiểm thử DSL nội bộ?
+## 1. Why Test Internal DSLs?
 
-DSL nội bộ (internal Domain-Specific Language) là cách biểu diễn một miền nghiệp vụ bằng cú pháp của một ngôn ngữ lập trình có sẵn. Trong Java, DSL nội bộ thường được xây dựng từ fluent API, method chaining, builder, lambda, kiểu dữ liệu miền và các hàm có tên gần với thuật ngữ nghiệp vụ.
+An internal DSL (internal Domain-Specific Language) is a way of expressing a business domain using the syntax of an existing programming language. In Java, internal DSLs are commonly built from fluent APIs, method chaining, builders, lambdas, domain data types, and functions named close to business terminology.
 
-Ví dụ:
+Example:
 
 ~~~java
 Policy policy = policy("Gold member discount")
@@ -13,41 +13,41 @@ Policy policy = policy("Gold member discount")
     .then(discountPercent(10));
 ~~~
 
-Đoạn mã trông giống một câu mô tả chính sách, nhưng nó vẫn là chương trình Java. Compiler kiểm tra cú pháp và kiểu của Java; thư viện DSL định nghĩa các hàm, kiểu và quy tắc tạo nên ý nghĩa nghiệp vụ. Vì vậy, kiểm thử DSL nội bộ cần xác nhận cả hai lớp:
+The snippet looks like a policy statement, yet it remains a Java program. The compiler checks Java syntax and types; the DSL library defines the functions, types, and rules that establish business meaning. Consequently, testing an internal DSL must verify both layers:
 
-- **Cách viết DSL:** API có dễ hiểu, ghép nối đúng, từ chối cấu trúc không hợp lệ và tận dụng được hệ thống kiểu của ngôn ngữ chủ hay không.
-- **Ý nghĩa của DSL:** biểu thức được tạo ra có mô tả đúng quy tắc miền và cho kết quả đúng khi được đánh giá hay thực thi hay không.
+- **How the DSL is written:** whether the API is clear, chains properly, rejects invalid structures, and leverages the host language's type system.
+- **What the DSL means:** whether constructed expressions accurately represent domain rules and produce the right results when evaluated or executed.
 
-Một fluent API có thể biên dịch thành công nhưng vẫn tạo sai mô hình. Một builder có thể cho phép gọi thiếu bước bắt buộc. Một biểu thức có thể đánh giá sai ở đúng ngưỡng hoặc xử lý null không nhất quán. Nếu chỉ kiểm tra rằng đoạn DSL biên dịch được, nhiều lỗi quan trọng vẫn có thể lọt qua.
+A fluent API can compile cleanly and still construct the wrong model. A builder might allow skipping a mandatory step. An expression might evaluate incorrectly right at a threshold or handle null inconsistently. Checking only that a DSL snippet compiles lets many critical bugs slip through.
 
-Kiểm thử DSL nội bộ giúp bảo đảm người dùng có thể diễn đạt đúng ý định, compiler phát hiện được những lỗi thuộc phạm vi kiểu của ngôn ngữ chủ, thư viện DSL giữ đúng ngữ nghĩa miền và các thành phần tích hợp thực hiện đúng kết quả.
+Testing internal DSLs ensures users can express intent accurately, the compiler catches errors within the host type system's reach, the DSL library preserves domain semantics, and integrated components deliver correct outcomes.
 
-## 2. Kiểm thử những lớp nào?
+## 2. Which Layers Should Be Tested?
 
-Không nên gom mọi kiểm tra vào một bài test lớn. Hãy chia theo trách nhiệm của DSL và kiến trúc thực thi.
+Do not lump every check into one large test. Divide tests according to DSL responsibilities and execution architecture.
 
-| Lớp kiểm thử | Điều cần xác nhận | Ví dụ |
+| Testing Layer | What to Verify | Example |
 |---|---|---|
-| Kiểu dữ liệu miền | Giá trị và phép toán có ý nghĩa đúng | Money không cộng được với Duration |
-| Thành phần biểu thức | Hàm DSL tạo đúng node hoặc đối tượng | customerTier().atLeast(GOLD) tạo điều kiện hạng thành viên |
-| Fluent API và builder | Các lời gọi được ghép đúng thứ tự và đúng trạng thái | when(...).and(...).then(...) tạo một policy hoàn chỉnh |
-| Kiểm tra ngữ nghĩa | Tên, kiểu, phạm vi và quy tắc hợp lệ | Thuộc tính không tồn tại bị từ chối |
-| Đánh giá hoặc thực thi | Biểu thức trả kết quả đúng | Đơn hàng đúng ngưỡng được chấp nhận |
-| Kiểm tra tại thời điểm biên dịch | Những cách dùng sai bị compiler từ chối | Không truyền chuỗi vào API yêu cầu Money |
-| Tích hợp | DSL kết nối đúng với ứng dụng và dịch vụ | Policy được nạp và áp dụng trong luồng tạo đơn |
-| Tương thích và tài liệu | Ví dụ công khai vẫn biên dịch và hoạt động | Code sample trong tài liệu chạy được |
+| Domain data types | Values and operations have valid semantics | `Money` cannot be added to `Duration` |
+| Expression components | DSL functions create the expected nodes or objects | `customerTier().atLeast(GOLD)` creates a membership-tier condition |
+| Fluent API and builders | Calls chain in valid order and state | `when(...).and(...).then(...)` forms a complete policy |
+| Semantic validation | Names, types, scopes, and validity rules | Nonexistent attribute is rejected |
+| Evaluation or execution | Expressions return expected results | Order at exact threshold is accepted |
+| Compile-time checks | Invalid usages are rejected by the compiler | Passing a string to an API expecting `Money` fails to compile |
+| Integration | DSL connects properly with applications and services | Policy loads and applies inside the order-creation flow |
+| Compatibility and docs | Public examples still compile and work | Code samples in documentation run cleanly |
 
-Mỗi lớp trả lời một câu hỏi khác nhau. Kiểm thử thành phần biểu thức không thay thế kiểm thử hành vi; kiểm thử hành vi không chứng minh API có trải nghiệm sử dụng tốt; kiểm thử tích hợp không giúp xác định nhanh lỗi trong một toán tử đơn lẻ.
+Each layer answers a different question. Testing expression components does not replace behavioral testing; behavioral tests do not prove good API ergonomics; integration tests do not quickly pinpoint a bug in a single operator.
 
-## 3. Thiết kế DSL để có thể kiểm thử
+## 3. Designing DSLs for Testability
 
-Khả năng kiểm thử bắt đầu từ cách tổ chức thư viện. Một DSL dễ kiểm thử thường phân biệt rõ phần **xây dựng mô tả**, phần **kiểm tra mô tả** và phần **thực thi mô tả**.
+Testability begins with how the library is organized. A testable DSL cleanly separates **building a specification**, **validating a specification**, and **executing a specification**.
 
-### 3.1 Tách xây dựng và thực thi
+### 3.1 Separating Construction and Execution
 
-Nếu mỗi lời gọi DSL lập tức gọi database, gửi HTTP hoặc thay đổi trạng thái bên ngoài, bài test sẽ khó cô lập và dễ phụ thuộc môi trường.
+If every DSL call immediately queries a database, sends HTTP requests, or mutates external state, tests become hard to isolate and overly environment-dependent.
 
-Một thiết kế thường thuận tiện hơn là để DSL tạo ra một mô hình hoặc biểu thức có thể kiểm tra trước:
+A generally more convenient design lets the DSL produce an inspectable model or expression first:
 
 ~~~java
 Policy policy = policy("Gold member discount")
@@ -58,52 +58,52 @@ Policy policy = policy("Gold member discount")
 EvaluationResult result = evaluator.evaluate(policy, context);
 ~~~
 
-Trong thiết kế này:
+In this design:
 
-- Các hàm DSL xây dựng cấu trúc mô tả.
-- Validator kiểm tra cấu trúc và ràng buộc.
-- Evaluator nhận mô tả cùng dữ liệu đầu vào và trả kết quả.
-- Adapter hoặc ứng dụng quyết định cách dùng kết quả.
+- DSL functions construct the descriptive structure.
+- A validator checks structure and constraints.
+- An evaluator takes the specification and input data and returns a result.
+- An adapter or application decides how to act on the result.
 
-Nhờ vậy, có thể kiểm tra cấu trúc mà chưa cần kết nối hệ thống thật; kiểm tra evaluator với dữ liệu nhỏ; và chỉ dùng integration test cho phần kết nối.
+This allows testing structure without connecting to live systems, testing the evaluator with small datasets, and reserving integration tests for wiring.
 
-Không phải DSL nào cũng cần tạo AST riêng. Một DSL có thể dùng object model, specification, predicate hoặc cấu trúc cấu hình. Điều quan trọng là có một ranh giới rõ để kiểm tra ý nghĩa trước khi gây tác dụng phụ.
+Not every DSL needs a custom AST. A DSL can use an object model, specification pattern, predicate, or configuration structure. What matters is a clear boundary for validating meaning before causing side effects.
 
-### 3.2 Ưu tiên kiểu dữ liệu miền
+### 3.2 Prefer Domain Data Types
 
-Kiểu dữ liệu giúp loại bỏ một số cách dùng sai ngay khi biên dịch. Ví dụ, nếu giá trị tiền tệ được biểu diễn bằng Money, API có thể tránh việc truyền một số double không có đơn vị:
+Data types eliminate certain misuse right at compile time. For example, if currency is represented as `Money`, the API avoids passing a unitless `double`:
 
 ~~~java
 Money threshold = Money.of(2_000_000, VND);
 Condition condition = orderTotal().atLeast(threshold);
 ~~~
 
-Thiết kế này rõ ràng hơn một API nhận mọi thứ dưới dạng Object hoặc String:
+This design is clearer than an API accepting everything as `Object` or `String`:
 
 ~~~java
 Condition condition = compare("order.total", ">=", "2000000");
 ~~~
 
-Kiểu mạnh không loại bỏ mọi lỗi nghiệp vụ. Một Money hợp lệ về kiểu vẫn có thể dùng sai loại tiền hoặc sai thời điểm quy đổi. Các quy tắc đó cần được kiểm tra riêng.
+Strong typing does not eliminate every business error. A type-valid `Money` value can still use the wrong currency or wrong conversion timestamp. Such rules must still be verified separately.
 
-### 3.3 Giữ các đối tượng DSL bất biến khi phù hợp
+### 3.3 Keep DSL Objects Immutable When Appropriate
 
-Nếu policy hoặc expression có thể bị thay đổi sau khi tạo, một nơi khác trong chương trình có thể vô tình làm thay đổi kết quả kiểm thử hoặc hành vi thực thi.
+If a policy or expression can be mutated after creation, another part of the program could accidentally alter test outcomes or runtime behavior.
 
-Với mô hình khai báo, nên cân nhắc:
+For declarative models, consider:
 
-- Dùng đối tượng bất biến sau khi hoàn tất builder.
-- Sao chép collection đầu vào thay vì giữ tham chiếu có thể thay đổi.
-- Không để getter trả collection nội bộ có thể sửa.
-- Tách cấu hình mutable trong giai đoạn xây dựng khỏi mô hình đã hoàn tất.
+- Using immutable objects once the builder finishes.
+- Copying input collections instead of holding mutable references.
+- Never letting getters return modifiable internal collections.
+- Separating mutable builder configuration from the finalized model.
 
-Kiểm thử cần xác nhận các thuộc tính này nếu chúng là một phần của hợp đồng API.
+Tests should verify these properties if they form part of the API contract.
 
-### 3.4 Tiêm các phụ thuộc có thể thay đổi
+### 3.4 Inject Variable Dependencies
 
-DSL có thể phụ thuộc vào đồng hồ hệ thống, dịch vụ khách hàng, dữ liệu hoặc cấu hình. Đưa các phụ thuộc đó qua interface hoặc context giúp kiểm thử có thể kiểm soát đầu vào.
+A DSL may depend on the system clock, customer services, data stores, or configuration. Supplying those dependencies through interfaces or a context lets tests control inputs.
 
-Ví dụ, nếu policy kiểm tra thời hạn:
+For example, if a policy checks expiration deadlines:
 
 ~~~java
 EvaluationContext context = EvaluationContext.builder()
@@ -114,15 +114,15 @@ EvaluationContext context = EvaluationContext.builder()
     .build();
 ~~~
 
-Đồng hồ cố định giúp test không thay đổi theo ngày chạy. Cách tương tự có thể áp dụng cho tỷ giá, dữ liệu thành viên hoặc dịch vụ bên ngoài bằng fake hoặc stub.
+A fixed clock keeps tests from changing depending on the day they run. The same approach applies to exchange rates, membership data, or external services via fakes or stubs.
 
-## 4. Kiểm thử kiểu dữ liệu và toán tử miền
+## 4. Testing Domain Data Types and Operators
 
-Kiểu dữ liệu miền là nền tảng của DSL nội bộ. Hãy kiểm thử quy tắc tạo giá trị, tính bất biến và phép toán mà DSL sử dụng.
+Domain data types are the foundation of an internal DSL. Test value-creation rules, immutability, and the operations used by the DSL.
 
-### 4.1 Kiểm thử giá trị hợp lệ và không hợp lệ
+### 4.1 Testing Valid and Invalid Values
 
-Ví dụ với Money:
+Example with `Money`:
 
 ~~~java
 class MoneyTest {
@@ -144,63 +144,63 @@ class MoneyTest {
 }
 ~~~
 
-Ví dụ trên giả định miền có kiểu Money.nonNegative để biểu diễn khoản không âm. Nếu miền cho phép số âm trong một số trường hợp như bút toán điều chỉnh, không nên áp đặt một quy tắc chung cho mọi giá trị tiền. Hãy đặt bất biến đúng ở loại giá trị hoặc nghiệp vụ tương ứng.
+This example assumes the domain provides `Money.nonNegative` for non-negative amounts. If the domain allows negative amounts in cases like adjustment entries, do not impose one blanket rule on all monetary values. Place invariants on the appropriate value type or business operation.
 
-### 4.2 Kiểm thử đơn vị và quy tắc làm tròn
+### 4.2 Testing Units and Rounding Rules
 
-Với tiền tệ, cần kiểm tra:
+For monetary values, verify:
 
-- Cộng và trừ giá trị cùng đơn vị.
-- Hành vi khi hai đơn vị tiền khác nhau.
-- Độ chính xác thập phân.
-- Quy tắc làm tròn và scale.
-- So sánh ở đúng ngưỡng.
-- Giá trị cực lớn hoặc cực nhỏ theo giới hạn miền.
+- Adding and subtracting values with the same currency.
+- Behavior when currencies differ.
+- Decimal precision.
+- Rounding rules and scale.
+- Comparisons right at thresholds.
+- Very large or very small values within domain limits.
 
-Không dùng double cho tiền chỉ vì ví dụ nhỏ có vẻ chính xác. Kiểu số và quy tắc làm tròn cần được xác định rõ trong miền.
+Do not use `double` for money merely because small examples look accurate. Numeric types and rounding rules must be clearly defined by the domain.
 
-### 4.3 Kiểm thử các toán tử logic
+### 4.3 Testing Logical Operators
 
-Nếu DSL cung cấp and, or, not, before, after hoặc các toán tử so sánh, hãy kiểm tra bảng chân trị và các trường hợp biên.
+If the DSL provides `and`, `or`, `not`, `before`, `after`, or comparison operators, test truth tables and edge cases.
 
-Ví dụ với AND:
+Example with `AND`:
 
-| Điều kiện A | Điều kiện B | Kết quả AND |
+| Condition A | Condition B | AND Result |
 |---|---|---|
 | true | true | true |
 | true | false | false |
 | false | true | false |
 | false | false | false |
 
-Nếu DSL có trạng thái không xác định, chẳng hạn thuộc tính bị thiếu, cần xác định bảng chân trị mở rộng và kiểm thử riêng. Không nên ngầm coi null là false nếu ngữ nghĩa miền chưa quy định như vậy.
+If the DSL includes an unknown state—such as a missing attribute—define the extended truth table and test it separately. Never silently treat `null` as `false` unless domain semantics explicitly specify so.
 
-## 5. Kiểm thử các thành phần biểu thức
+## 5. Testing Expression Components
 
-Nhiều DSL nội bộ tạo biểu thức từ các hàm factory hoặc method. Kiểm thử cần xác nhận mỗi hàm tạo đúng loại biểu thức, lưu đúng toán hạng và giữ được kiểu dữ liệu.
+Many internal DSLs build expressions from factory functions or methods. Tests should confirm each function creates the right expression kind, stores the right operands, and preserves data types.
 
-Giả sử API có:
+Suppose the API has:
 
 ~~~java
 Expression<Boolean> eligible =
     customerTier().atLeast(GOLD);
 ~~~
 
-Các kiểm tra có thể gồm:
+Checks can include:
 
-- Biểu thức có đúng kiểu Boolean không?
-- Thuộc tính được tham chiếu có đúng định danh không?
-- Giá trị GOLD có được lưu đúng không?
-- Toán tử là AT_LEAST hay GREATER_THAN?
-- Biểu thức có bất biến sau khi tạo không?
-- Có thể kết hợp biểu thức với toán tử logic hợp lệ không?
+- Does the expression have type `Boolean`?
+- Does the referenced attribute carry the expected identifier?
+- Is the `GOLD` value stored accurately?
+- Is the operator `AT_LEAST` or `GREATER_THAN`?
+- Is the expression immutable after creation?
+- Can the expression be combined with valid logical operators?
 
-Nếu cấu trúc biểu thức là implementation detail, tránh buộc mọi test vào class nội bộ. Có thể kiểm tra thông qua visitor, renderer debug hoặc hành vi công khai. Chỉ kiểm tra trực tiếp AST/model khi cấu trúc đó là hợp đồng có chủ đích hoặc khi cần chẩn đoán lỗi.
+If expression structure is an implementation detail, avoid coupling every test to internal classes. You can inspect via a visitor, debug renderer, or public behavior. Test AST/model internals directly only when that structure is an intentional contract or when diagnosing faults.
 
-### 5.1 Kiểm thử method chaining
+### 5.1 Testing Method Chaining
 
-Method chaining có thể tạo cảm giác API tự nhiên, nhưng thứ tự gọi và kiểu trả về rất quan trọng.
+Method chaining can make an API feel natural, yet call order and return types matter greatly.
 
-Ví dụ:
+Example:
 
 ~~~java
 Policy policy = policy("Shipping")
@@ -209,31 +209,31 @@ Policy policy = policy("Shipping")
     .then(freeShipping());
 ~~~
 
-Test nên xác nhận:
+Tests should verify:
 
-- Hai điều kiện được kết hợp bằng AND.
-- Hành động được gắn vào đúng policy.
-- Tên policy được giữ nguyên hoặc chuẩn hóa theo hợp đồng.
-- Không mất điều kiện khi gọi and nhiều lần.
-- Thứ tự điều kiện không làm thay đổi kết quả nếu ngữ nghĩa quy định AND thuần túy.
+- Both conditions are combined with `AND`.
+- The action is attached to the right policy.
+- The policy name is preserved or normalized per contract.
+- Calling `and` multiple times does not drop conditions.
+- Condition order does not alter results if semantics specify pure `AND`.
 
-Nếu thứ tự có ý nghĩa vì short-circuit hoặc ưu tiên, phải kiểm thử hành vi đó một cách tường minh.
+If ordering matters due to short-circuiting or precedence, test that behavior explicitly.
 
-### 5.2 Kiểm thử builder
+### 5.2 Testing Builders
 
-Builder thường có trạng thái: chưa có điều kiện, đã có điều kiện, đã thêm hành động hoặc đã build. Kiểm thử các chuyển trạng thái:
+Builders typically have states: no condition yet, condition added, action added, or built. Test state transitions:
 
-- Build khi thiếu trường bắt buộc.
-- Gọi then trước when.
-- Gọi when nhiều lần.
-- Thêm điều kiện sau khi build.
-- Build nhiều lần.
-- Dùng lại builder cho hai policy.
-- Truyền collection rỗng hoặc null.
+- Building with missing required fields.
+- Calling `then` before `when`.
+- Calling `when` multiple times.
+- Adding conditions after building.
+- Calling `build` multiple times.
+- Reusing a builder for two policies.
+- Passing empty collections or `null`.
 
-Quy tắc API cần được quyết định rõ. Một số builder có thể cho phép bổ sung nhiều điều kiện; một số chỉ cho phép một khối. Test phải phản ánh hợp đồng đã công bố.
+API rules must be decided explicitly. Some builders permit adding multiple conditions; others permit only a single block. Tests must reflect the published contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -248,13 +248,13 @@ void builderRejectsPolicyWithoutAction() {
 }
 ~~~
 
-Nếu API dùng type-state để không cho phép trạng thái thiếu action ngay từ compile time, test runtime này có thể không cần; thay vào đó cần compile-fail test ở lớp kiểm thử kiểu.
+If the API uses type-state to forbid missing-action states at compile time, this runtime test may not be needed; instead, include a negative compile test in the type-checking layer.
 
-## 6. Kiểm thử ngữ nghĩa của DSL
+## 6. Testing DSL Semantics
 
-Kiểm thử ngữ nghĩa là xác nhận biểu thức DSL có nghĩa đúng với miền và trả kết quả đúng với các đầu vào cụ thể.
+Semantic testing verifies that a DSL expression reflects domain meaning and returns accurate results for concrete inputs.
 
-Giả sử chính sách:
+Consider the policy:
 
 ~~~java
 Policy goldDiscount = policy("Gold discount")
@@ -263,7 +263,7 @@ Policy goldDiscount = policy("Gold discount")
     .then(discountPercent(10));
 ~~~
 
-Một bộ kiểm thử hành vi cần có trường hợp đạt, không đạt và đúng ngưỡng:
+A behavioral test suite should cover passing, failing, and exact-boundary cases:
 
 ~~~java
 class GoldDiscountPolicyTest {
@@ -314,11 +314,11 @@ class GoldDiscountPolicyTest {
 }
 ~~~
 
-Các lớp Evaluator, EvaluationContext và EvaluationResult trong ví dụ là API minh họa. Test thật cần dùng interface và cách khởi tạo thực tế của DSL.
+The classes `Evaluator`, `EvaluationContext`, and `EvaluationResult` in this example are illustrative APIs. Real tests must use the actual interfaces and setup of the DSL.
 
-### 6.1 Kiểm thử theo bảng dữ liệu
+### 6.1 Data-Driven Table Testing
 
-Với nhiều tổ hợp đầu vào, parameterized test giúp giảm lặp:
+For many input combinations, parameterized tests cut repetition:
 
 ~~~java
 @ParameterizedTest
@@ -344,26 +344,26 @@ void evaluatesEligibility(
 }
 ~~~
 
-Nếu định dạng số hoặc dữ liệu phức tạp, có thể dùng MethodSource thay vì CsvSource để tạo object rõ ràng.
+If number formatting or object setup is complex, use `@MethodSource` instead of `@CsvSource` to construct objects cleanly.
 
-### 6.2 Kiểm thử trường hợp biên
+### 6.2 Testing Boundary Cases
 
-Các điều kiện thường có lỗi ở điểm biên:
+Conditions frequently fail at boundaries:
 
-- Bằng đúng ngưỡng.
-- Ngay dưới hoặc trên ngưỡng.
-- Ngày bắt đầu và ngày kết thúc.
-- Giá trị rỗng hoặc thiếu.
-- Collection không có phần tử.
-- Giá trị lớn nhất theo kiểu dữ liệu.
-- Số thập phân có nhiều chữ số.
-- Chuỗi có khoảng trắng hoặc khác biệt chữ hoa/chữ thường.
+- Exactly equal to the threshold.
+- Just below or just above the threshold.
+- Start dates and end dates.
+- Empty or missing values.
+- Empty collections.
+- Maximum values for the data type.
+- Decimals with many fractional digits.
+- Strings with whitespace or case differences.
 
-Với khoảng thời gian, xác định rõ đầu mút bao gồm hay không. Nếu policy có hiệu lực từ 00:00 ngày 1 đến trước 00:00 ngày 1 tháng sau, test cần cố định timezone và clock.
+For time intervals, clarify whether endpoints are inclusive or exclusive. If a policy is active from 00:00 on the 1st until before 00:00 on the 1st of the following month, fix both timezone and clock in tests.
 
-### 6.3 Kiểm thử quy tắc kết hợp
+### 6.3 Testing Combination Rules
 
-Nếu DSL hỗ trợ nhiều điều kiện, hãy kiểm tra từng toán tử và cách lồng biểu thức:
+If a DSL supports combining multiple conditions, test each operator and nesting pattern:
 
 ~~~java
 Condition condition =
@@ -372,36 +372,36 @@ Condition condition =
         .or(employeePurchase());
 ~~~
 
-Test phải xác nhận precedence và grouping. Nếu API không quy định rõ thứ tự ưu tiên, nên yêu cầu người dùng dùng ngoặc hoặc method group rõ ràng thay vì dựa vào thứ tự gọi khó đoán.
+Tests must verify precedence and grouping. If the API does not define explicit operator precedence, require users to use parentheses or explicit grouping methods instead of relying on unpredictable call order.
 
-### 6.4 Kiểm thử short-circuit và số lần đánh giá
+### 6.4 Testing Short-Circuiting and Evaluation Counts
 
-Nếu điều kiện có thể truy cập dữ liệu hoặc gọi hàm, cần quy định một nhánh false có ngăn đánh giá nhánh tiếp theo không. Test có thể dùng fake expression đếm số lần evaluate để kiểm tra:
+If conditions can fetch data or invoke functions, specify whether a `false` branch prevents evaluating the next branch. Tests can use a fake expression counting evaluation invocations to check:
 
-- AND có dừng sau điều kiện false không?
-- OR có dừng sau điều kiện true không?
-- Một biểu thức có bị đánh giá nhiều lần ngoài ý muốn không?
-- Có tác dụng phụ nào xảy ra khi nhánh không cần thiết không?
+- Does `AND` stop after a `false` condition?
+- Does `OR` stop after a `true` condition?
+- Is an expression evaluated multiple times unintentionally?
+- Do any side effects trigger in unneeded branches?
 
-Nếu DSL được thiết kế là khai báo thuần, nên tránh cho biểu thức điều kiện gây tác dụng phụ. Khi đó, thứ tự đánh giá ít gây rủi ro hơn nhưng vẫn cần được định nghĩa.
+If a DSL is designed to be purely declarative, keep condition expressions free of side effects. Evaluation order then carries lower risk, yet still must be defined.
 
-## 7. Kiểm thử lỗi và xác thực DSL
+## 7. Testing Errors and DSL Validation
 
-Một DSL tốt phải từ chối cách dùng không hợp lệ bằng lỗi có ích. Kiểm thử cần xác nhận cả việc phát hiện lỗi lẫn nội dung chẩn đoán.
+A good DSL must reject invalid usage with helpful diagnostics. Tests should confirm both error detection and diagnostic content.
 
-Các nhóm lỗi phổ biến:
+Common error categories:
 
-- Thiếu điều kiện hoặc hành động bắt buộc.
-- Dùng sai kiểu dữ liệu.
-- Tham chiếu thuộc tính không tồn tại.
-- Dùng toán tử không hỗ trợ cho kiểu.
-- Kết hợp biểu thức Boolean với giá trị không phải Boolean.
-- Dùng đơn vị tiền tệ không tương thích.
-- Cấu hình trùng hoặc xung đột.
-- Truy cập dữ liệu ngoài phạm vi.
-- Dùng builder ở trạng thái không hợp lệ.
+- Missing required conditions or actions.
+- Wrong data types.
+- Referencing nonexistent attributes.
+- Using an unsupported operator for a type.
+- Combining Boolean expressions with non-Boolean values.
+- Incompatible currency units.
+- Duplicate or conflicting configuration.
+- Accessing out-of-scope data.
+- Calling a builder in an invalid state.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -415,29 +415,29 @@ void reportsMissingRequiredCondition() {
 }
 ~~~
 
-Trong test thật, tránh phụ thuộc quá chặt vào toàn bộ câu thông báo nếu nội dung có thể được biên tập lại. Nên kiểm tra mã lỗi ổn định, loại lỗi, vị trí nguồn và tham số có ý nghĩa. Ví dụ:
+In real tests, avoid asserting exact full message strings if wording may be edited later. Assert stable error codes, error types, source locations, and meaningful parameters. Example:
 
 ~~~java
 assertEquals("DSL_REQUIRED_CONDITION", error.code());
 assertEquals("policy.discount", error.path());
 ~~~
 
-### 7.1 Phân biệt lỗi xây dựng, lỗi xác thực và lỗi thực thi
+### 7.1 Distinguishing Construction, Validation, and Execution Errors
 
-| Giai đoạn | Ví dụ | Cách kiểm thử |
+| Stage | Example | How to Test |
 |---|---|---|
-| Xây dựng API | Gọi build khi thiếu action | Assert exception hoặc compile-time rejection |
-| Xác thực ngữ nghĩa | Thuộc tính không tồn tại | Assert diagnostic và path |
-| Đánh giá | Dữ liệu đầu vào thiếu | Assert kết quả hoặc lỗi theo hợp đồng |
-| Tích hợp | Service dữ liệu không khả dụng | Assert cách xử lý lỗi hạ tầng |
+| API construction | Calling `build` without an action | Assert exception or compile-time rejection |
+| Semantic validation | Nonexistent attribute | Assert diagnostic and path |
+| Evaluation | Missing input data | Assert outcome or error per contract |
+| Integration | Data service unavailable | Assert infrastructure error handling |
 
-Không nên để mọi lỗi trở thành IllegalArgumentException chung chung. Một mô hình lỗi có mã và ngữ cảnh giúp người dùng sửa mô tả, còn ứng dụng có thể xử lý lỗi vận hành riêng.
+Do not let every failure collapse into a generic `IllegalArgumentException`. An error model with codes and context helps users fix specifications while letting the application handle operational faults separately.
 
-## 8. Kiểm thử các bảo đảm tại thời điểm biên dịch
+## 8. Testing Compile-Time Guarantees
 
-Một lợi ích lớn của DSL nội bộ là tận dụng hệ thống kiểu của ngôn ngữ chủ. Một số cách dùng sai có thể bị từ chối trước khi chương trình chạy.
+A major benefit of internal DSLs is leveraging the host language's type system. Certain misuses can be rejected before the program ever runs.
 
-Ví dụ API định kiểu:
+Typed API example:
 
 ~~~java
 Condition<Money> orderTotal();
@@ -448,13 +448,13 @@ Condition<Boolean> eligible =
     orderTotal().isAtLeast(threshold);
 ~~~
 
-Nếu API chỉ chấp nhận Money, việc truyền String hoặc Duration sẽ không biên dịch. Đây là một bảo đảm cần được giữ qua các thay đổi API.
+If the API accepts only `Money`, passing a `String` or `Duration` will not compile. This guarantee should be preserved across API changes.
 
-### 8.1 Positive compile tests
+### 8.1 Positive Compile Tests
 
-Positive compile test xác nhận các ví dụ hợp lệ vẫn biên dịch. Các ví dụ quan trọng nên được đưa vào test source set hoặc sample project được build trong CI.
+Positive compile tests verify that valid examples still compile. Key examples should live in a test source set or sample project built in CI.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -467,27 +467,27 @@ void documentedPolicyExampleCompiles() {
 }
 ~~~
 
-Kiểm tra biên dịch giúp phát hiện việc đổi tên method, đổi generic type hoặc thay đổi overload làm hỏng người dùng DSL.
+Compile tests catch method renames, generic type changes, or overload changes that break DSL consumers.
 
-### 8.2 Negative compile tests
+### 8.2 Negative Compile Tests
 
-Negative compile test xác nhận một đoạn mã sai phải bị compiler từ chối. Ví dụ:
+Negative compile tests verify that invalid code is rejected by the compiler. Example:
 
 ~~~java
-// Đoạn mã này được kỳ vọng không biên dịch:
+// This code is expected NOT to compile:
 Condition<Boolean> condition =
     orderTotal().isAtLeast("2000000");
 ~~~
 
-Có thể thực hiện bằng Java Compiler API, một compile-testing library hoặc một project mẫu được build với kết quả lỗi mong đợi. Bài test cần xác nhận compile thất bại vì lý do phù hợp; nếu thất bại do thiếu dependency hoặc lỗi cú pháp không liên quan, test vẫn chưa chứng minh được hợp đồng kiểu.
+This can be implemented via the Java Compiler API, a compile-testing library, or a sample project built expecting a failure. Tests must confirm compilation fails for the right reason; failing due to a missing dependency or unrelated syntax error does not prove the type contract.
 
-Không nên kiểm tra nguyên văn toàn bộ thông báo compiler vì thông báo có thể thay đổi theo phiên bản JDK. Hãy xác nhận việc biên dịch thất bại và, nếu công cụ cho phép, xác nhận vị trí hoặc loại lỗi mong đợi.
+Do not assert exact full compiler diagnostic text because messages can change across JDK versions. Verify that compilation fails and, if tooling allows, confirm the expected location or error kind.
 
-### 8.3 Type-state API
+### 8.3 Type-State APIs
 
-Một số DSL dùng generic type để biểu diễn trạng thái builder. Ví dụ, một policy chỉ có thể build sau khi có condition và action. Kiểu trả về của mỗi method giới hạn thao tác tiếp theo.
+Some DSLs use generic or staged types to represent builder states. For example, a policy can only be built after setting a condition and an action. Each method's return type limits the next valid operation.
 
-Ý tưởng:
+Concept:
 
 ~~~java
 PolicyStart start = policy("Discount");
@@ -496,43 +496,43 @@ PolicyComplete complete = configured.then(discountPercent(10));
 Policy policy = complete.build();
 ~~~
 
-Các kiểu trên chỉ là minh họa. Nếu type-state được dùng, hãy viết compile tests cho các chuỗi hợp lệ và không hợp lệ. Đổi lại, API có thể phức tạp hơn và tạo nhiều generic type; cần cân nhắc liệu lợi ích phát hiện lỗi sớm có đáng với độ khó đọc.
+The types above are illustrative. If type-state is used, write compile tests for both valid and invalid sequences. In exchange, the API can become more complex and introduce more generic types; weigh whether early error detection justifies reduced readability.
 
-## 9. Kiểm thử lambda, generic và overload của ngôn ngữ chủ
+## 9. Testing Host-Language Lambdas, Generics, and Overloads
 
-DSL nội bộ thường dựa vào các tính năng nâng cao của ngôn ngữ chủ. Chúng có thể tạo lỗi khó nhận ra khi API phát triển.
+Internal DSLs often rely on advanced features of the host language. These can introduce subtle bugs as the API evolves.
 
-Với Java, cần chú ý:
+In Java, watch out for:
 
-- Overload có thể khiến lambda được suy luận sang interface khác với dự định.
-- Generic type có thể bị mất thông tin do type erasure.
-- Method reference có thể không còn khớp sau khi đổi chữ ký.
-- Null có thể làm overload trở nên mơ hồ hoặc chọn sai nhánh.
-- Checked exception trong lambda có thể khiến API khó sử dụng.
-- Varargs và generic overload có thể gây bất ngờ khi truyền collection.
+- Overloads causing a lambda to resolve to an unintended functional interface.
+- Generic type information lost due to type erasure.
+- Method references failing to match after signature edits.
+- `null` making overloads ambiguous or selecting the wrong branch.
+- Checked exceptions inside lambdas making the API awkward to use.
+- Varargs and generic overloads behaving unexpectedly when collections are passed.
 
-Ví dụ, nếu có hai method nhận Predicate và Function, một lambda ngắn có thể gây ambiguity tùy kiểu trả về:
+For instance, if two methods accept `Predicate` and `Function`, a concise lambda can cause ambiguity depending on its return type:
 
 ~~~java
 builder.when(customer -> customer.isActive());
 ~~~
 
-Khi API có overload, hãy viết compile test với các dạng lambda, method reference và kiểu dữ liệu mà người dùng dự kiến. Tránh thêm overload chỉ vì muốn rút ngắn cú pháp nếu nó làm lời gọi khó phân giải.
+When an API has overloads, write compile tests covering expected lambda forms, method references, and argument types. Avoid adding overloads just to shorten syntax if doing so makes calls hard to resolve.
 
-## 10. Kiểm thử tích hợp với ứng dụng
+## 10. Integration Testing with the Application
 
-Unit test có thể chứng minh evaluator đúng với context giả lập, nhưng chưa chứng minh DSL hoạt động trong ứng dụng thật.
+Unit tests can prove an evaluator works against a mocked context, yet do not prove the DSL works inside the live application.
 
-Integration test nên kiểm tra các ranh giới:
+Integration tests should cover boundaries:
 
-- Cấu hình DSL được nạp từ nguồn lưu trữ.
-- Builder hoặc parser tạo mô hình mà ứng dụng mong đợi.
-- Dependency injection cung cấp đúng evaluator và service.
-- Dữ liệu thật được ánh xạ đúng vào EvaluationContext.
-- Kết quả DSL được ứng dụng chuyển thành quyết định hoặc hành động.
-- Lỗi DSL được hiển thị hoặc ghi nhận đúng.
+- DSL configurations load from storage.
+- Builders or parsers produce the model expected by the application.
+- Dependency injection wires the right evaluator and services.
+- Real domain data maps accurately into `EvaluationContext`.
+- DSL outputs translate into application decisions or actions.
+- DSL errors are displayed or logged properly.
 
-Ví dụ một bài integration test cho policy:
+Example integration test for a policy:
 
 ~~~java
 @SpringBootTest
@@ -555,46 +555,46 @@ class DiscountPolicyIntegrationTest {
 }
 ~~~
 
-Đây là ví dụ Spring Boot mang tính minh họa. Trong test thật, cần kiểm soát dữ liệu, transaction, clock và các dependency ngoài. Chỉ dùng database hoặc service thật khi mục tiêu kiểm thử cần xác nhận chính tích hợp đó.
+This Spring Boot example is illustrative. In real tests, control data, transactions, clocks, and external dependencies. Use real databases or services only when the test specifically aims to verify that integration.
 
-### 10.1 Phân biệt fake, stub và mock
+### 10.1 Distinguishing Fakes, Stubs, and Mocks
 
-- **Fake:** triển khai đơn giản nhưng có hành vi thực tế đủ cho test, ví dụ in-memory repository.
-- **Stub:** trả dữ liệu định trước để test một nhánh.
-- **Mock:** ghi nhận lời gọi để xác nhận một tương tác cụ thể.
+- **Fake:** lightweight implementation with realistic behavior sufficient for tests, such as an in-memory repository.
+- **Stub:** returns canned data to exercise a specific branch.
+- **Mock:** records calls to assert specific interactions.
 
-Với DSL thiên về biểu thức thuần, nên ưu tiên kiểm tra kết quả thay vì xác nhận quá nhiều lời gọi nội bộ. Mock hữu ích khi hợp đồng yêu cầu một dịch vụ phải được gọi đúng số lần hoặc không được gọi trong một nhánh.
+For expression-focused DSLs, favor checking outcomes over asserting internal method calls. Mocks are helpful when the contract requires a service to be invoked an exact number of times or skipped in a branch.
 
-### 10.2 Kiểm thử lỗi dịch vụ ngoài
+### 10.2 Testing External Service Failures
 
-Nếu DSL có biểu thức tra cứu thông tin khách hàng hoặc tỷ giá, cần kiểm tra:
+If a DSL has expressions that look up customer info or exchange rates, test:
 
-- Timeout.
-- Dữ liệu không tồn tại.
-- Lỗi xác thực.
-- Lỗi dịch vụ tạm thời.
-- Retry và giới hạn số lần thử.
-- Hành vi khi kết quả không xác định.
+- Timeouts.
+- Missing records.
+- Authentication errors.
+- Transient service errors.
+- Retries and retry limits.
+- Behavior when results are indeterminate.
 
-Không để test phụ thuộc mạng công cộng hoặc dữ liệu bên ngoài không ổn định. Dùng stub/fake trong unit test và chỉ dành integration test có kiểm soát cho hợp đồng kết nối.
+Never let tests depend on public networks or unstable external data. Use stubs/fakes in unit tests and reserve controlled integration tests for connection contracts.
 
-## 11. Kiểm thử property-based và các thuộc tính tổng quát
+## 11. Property-Based Testing and General Invariants
 
-Ví dụ cụ thể kiểm tra các trường hợp đã biết. Property-based testing sinh nhiều đầu vào để kiểm tra những thuộc tính phải đúng với cả một tập giá trị.
+Concrete examples test known cases. Property-based testing generates many inputs to verify invariants that must hold across an entire value domain.
 
-Ví dụ, với phép cộng tiền cùng loại tiền:
+For example, adding monetary amounts in the same currency:
 
-- Kết quả có cùng currency.
-- amount(a + b) bằng amount(a) + amount(b) theo scale đã định.
-- a + zero bằng a.
+- The result preserves the currency.
+- `amount(a + b)` equals `amount(a) + amount(b)` at the defined scale.
+- `a + zero` equals `a`.
 
-Với điều kiện so sánh:
+For comparison conditions:
 
-- Nếu a lớn hơn b thì a >= b phải đúng.
-- Nếu a bằng b thì a >= b và a <= b phải đúng.
-- Với các giá trị hợp lệ, phủ định của a < b phải tương ứng với a >= b nếu ngữ nghĩa không có trạng thái unknown.
+- If `a` is greater than `b`, `a >= b` must hold.
+- If `a` equals `b`, both `a >= b` and `a <= b` must hold.
+- For valid values, negating `a < b` matches `a >= b` if semantics have no `unknown` state.
 
-Ví dụ giả mã với property-based framework:
+Pseudocode example with a property-based framework:
 
 ~~~java
 @Property
@@ -608,37 +608,37 @@ void addingZeroPreservesMoney(
 }
 ~~~
 
-Property-based test cần định nghĩa generator hợp lệ. Không nên sinh tùy tiện giá trị mà miền không cho phép rồi kết luận implementation sai.
+Property-based tests must define valid generators. Never generate domain-forbidden values arbitrarily and conclude the implementation is broken.
 
-### 11.1 Invariant của builder và expression
+### 11.1 Builder and Expression Invariants
 
-Một số thuộc tính tổng quát:
+Several general properties include:
 
-- Build thành công luôn tạo policy có đủ thành phần bắt buộc.
-- Sửa collection đầu vào sau khi build không làm thay đổi policy bất biến.
-- Cùng một policy và context bất biến tạo cùng kết quả.
-- Serialize rồi deserialize giữ nguyên ý nghĩa nếu DSL hỗ trợ lưu trữ.
-- Chuỗi điều kiện tương đương về mặt logic cho kết quả tương đương trong miền giá trị đã xác định.
+- A successful `build()` always yields a policy with all required components.
+- Mutating input collections after building does not alter an immutable policy.
+- Identical policy and immutable context yield identical results.
+- Serializing and deserializing preserves meaning if the DSL supports persistence.
+- Logically equivalent condition chains produce equivalent results over the defined value domain.
 
-Các thuộc tính này thường phát hiện lỗi mà một vài ví dụ đơn lẻ không bao phủ.
+These properties often catch bugs missed by a handful of hand-picked examples.
 
-## 12. Kiểm thử hồi quy và tương thích API
+## 12. Regression Testing and API Compatibility
 
-DSL nội bộ là API mà các module hoặc ứng dụng khác có thể sử dụng. Đổi tên method, thay generic type hoặc thay đổi hành vi có thể phá vỡ mã nguồn của người dùng.
+An internal DSL is an API used by other modules or applications. Renaming methods, changing generic types, or altering behavior can break consumer code.
 
-Nên duy trì:
+Maintain:
 
-- Bộ ví dụ DSL hợp lệ được biên dịch trong CI.
-- Bộ compile-fail cho những cách dùng bị cấm quan trọng.
-- Bộ ca kiểm thử hành vi đã xác nhận với nghiệp vụ.
-- Kiểm thử tương thích binary nếu thư viện được phân phối dưới dạng artifact.
-- Kiểm thử migration nếu có thay đổi API hoặc ngữ nghĩa.
+- A suite of valid DSL examples compiled in CI.
+- Negative compile tests for critical forbidden usages.
+- Business-verified behavioral test cases.
+- Binary compatibility checks if the library is distributed as an artifact.
+- Migration tests whenever the API or semantics change.
 
-Nếu DSL được phát hành như thư viện, có thể dùng công cụ kiểm tra API compatibility phù hợp với hệ sinh thái build. Việc đổi một method public hoặc generic signature cần được đánh giá theo chính sách versioning của thư viện.
+If the DSL is published as a library, use an API compatibility checker suited to your build ecosystem. Changes to public methods or generic signatures should be evaluated against the library's versioning policy.
 
-### 12.1 Golden test và snapshot
+### 12.1 Golden Tests and Snapshots
 
-Nếu DSL tạo AST, expression tree hoặc mô tả có thể render, snapshot test có thể giúp phát hiện thay đổi cấu trúc:
+If the DSL produces an AST, expression tree, or renderable representation, snapshot tests help detect structural shifts:
 
 ~~~text
 AND
@@ -648,199 +648,199 @@ THEN
   DISCOUNT_PERCENT(10)
 ~~~
 
-Golden test hữu ích khi đầu ra có định dạng ổn định và dễ review. Tuy nhiên, không nên biến snapshot nội bộ thành hợp đồng public nếu nhóm chưa có ý định cam kết cấu trúc đó. Khi snapshot thay đổi, phải hiểu lý do thay đổi thay vì tự động chấp nhận cập nhật.
+Golden tests work well when output formatting is stable and easy to review. However, do not turn internal snapshots into a public contract unless the team intends to commit to that structure. When a snapshot changes, understand why rather than blindly accepting updates.
 
-## 13. Kiểm thử mutation và độ nhạy của test
+## 13. Mutation Testing and Test Sensitivity
 
-Mutation testing thay đổi nhỏ implementation, chẳng hạn thay >= thành >, bỏ một điều kiện AND hoặc đảo true thành false, rồi xem bộ test có phát hiện không.
+Mutation testing introduces small implementation changes—such as changing `>=` to `>`, dropping an `AND` condition, or flipping `true` to `false`—and checks whether the test suite detects them.
 
-Ví dụ:
+Examples:
 
-- Thay toán tử lớn hơn hoặc bằng bằng lớn hơn.
-- Bỏ điều kiện hạng thành viên.
-- Đổi phép AND thành OR.
-- Tính giảm giá trước khi áp dụng giới hạn.
-- Đổi timezone hoặc bỏ kiểm tra thời hạn.
+- Replacing greater-than-or-equal with strictly greater-than.
+- Dropping a membership-tier condition.
+- Changing `AND` to `OR`.
+- Computing a discount before applying a cap.
+- Altering timezone or dropping an expiration check.
 
-Nếu test vẫn qua sau một thay đổi làm sai quy tắc, bộ test chưa đủ nhạy. Mutation testing đặc biệt hữu ích cho evaluator và toán tử miền, nơi một ký tự thay đổi có thể làm thay đổi chính sách.
+If tests still pass after a rule-breaking mutation, the suite lacks sensitivity. Mutation testing is especially valuable for evaluators and domain operators where a single-character bug alters policy outcomes.
 
-Không cần chạy mutation testing cho mọi thay đổi nhỏ. Hãy ưu tiên các thành phần chứa logic nghiệp vụ quan trọng hoặc có nhiều trường hợp biên.
+You do not need to run mutation testing on every minor edit. Prioritize components containing critical business logic or dense boundary conditions.
 
-## 14. Kiểm thử hiệu năng và tài nguyên
+## 14. Performance and Resource Testing
 
-Nếu DSL được đánh giá với số lượng lớn biểu thức hoặc trong luồng có độ trễ nghiêm ngặt, cần đo hiệu năng trên workload đại diện.
+If the DSL evaluates large numbers of expressions or runs on low-latency paths, measure performance on representative workloads.
 
-Các yếu tố nên đo:
+Metrics to measure:
 
-- Thời gian tạo expression hoặc policy.
-- Thời gian validate/build.
-- Thời gian đánh giá một context.
-- Thông lượng khi đánh giá hàng loạt.
-- Allocation và bộ nhớ giữ lại.
-- Chi phí cache hoặc compile nếu có.
-- Hành vi khi policy có nhiều điều kiện lồng nhau.
+- Time to construct an expression or policy.
+- Time to validate/build.
+- Time to evaluate a single context.
+- Throughput under batch evaluation.
+- Allocations and retained memory.
+- Caching or compilation overhead if applicable.
+- Behavior with deeply nested conditions.
 
-Benchmark nên tách chi phí xây dựng khỏi chi phí thực thi. Không so sánh hai DSL bằng một benchmark mà một bên đã cache expression còn bên kia phải parse hoặc build lại ở mỗi lần chạy.
+Benchmarks should separate construction cost from execution cost. Never compare two DSLs where one caches compiled expressions while the other re-parses or re-builds on every run.
 
-Nếu có thể, dùng benchmark harness phù hợp thay vì đo thời gian bằng một lần gọi System.currentTimeMillis trong unit test. Unit test không nên thất bại ngẫu nhiên chỉ vì máy CI chậm.
+Whenever possible, use a proper benchmark harness instead of timing a single `System.currentTimeMillis` call inside a unit test. Unit tests should not flake simply because a CI machine is slow.
 
-## 15. Kiểm thử bảo mật và giới hạn thực thi
+## 15. Security and Execution-Limit Testing
 
-DSL nội bộ có thể chạy trong cùng tiến trình với ứng dụng. Nếu API cho phép callback tùy ý hoặc truy cập object rộng, người viết DSL có thể thực hiện nhiều thao tác hơn dự định.
+An internal DSL may run in the same process as the application. If the API allows arbitrary callbacks or broad object access, DSL authors might perform unintended operations.
 
-Hãy kiểm tra:
+Verify:
 
-- API chỉ công khai những thao tác cần thiết.
-- Không vô tình để lộ repository, credential hoặc service nhạy cảm.
-- Expression không thể sửa dữ liệu nếu chỉ được phép đánh giá.
-- Callback không được thực thi nhiều lần ngoài hợp đồng.
-- Collection lớn hoặc biểu thức lồng sâu không gây tiêu thụ tài nguyên quá mức.
-- Lỗi không làm lộ dữ liệu nhạy cảm.
-- Quyền của người tạo policy được kiểm tra ở đúng ranh giới.
+- The API exposes only necessary operations.
+- Sensitive repositories, credentials, or services are not accidentally exposed.
+- Expressions cannot mutate data when only evaluation is permitted.
+- Callbacks cannot execute more times than specified by contract.
+- Large collections or deeply nested expressions do not cause excessive resource consumption.
+- Errors do not leak sensitive data.
+- Permissions of policy authors are checked at appropriate boundaries.
 
-Nếu DSL nội bộ chỉ được dùng bởi lập trình viên đáng tin cậy trong mã nguồn đã review, mô hình rủi ro khác với DSL do người dùng cuối cấu hình. Cần xác định rõ ai có thể tạo và thực thi DSL trước khi chọn mức kiểm soát.
+If an internal DSL is written solely by trusted developers in reviewed source code, the threat model differs from an end-user-configured DSL. Clarify who can author and execute DSL code before selecting control levels.
 
-## 16. Kiểm thử đồng thời và khả năng tái sử dụng
+## 16. Concurrency and Reusability Testing
 
-Một policy bất biến có thể được dùng đồng thời bởi nhiều request. Nhưng nếu evaluator hoặc builder giữ state mutable, kết quả có thể bị ảnh hưởng giữa các lần chạy.
+An immutable policy can be evaluated concurrently across many requests. Yet if an evaluator or builder retains mutable state, outcomes can bleed across runs.
 
-Nên kiểm tra:
+Check that:
 
-- Cùng một policy được đánh giá song song với context khác nhau có kết quả độc lập.
-- Evaluator có an toàn khi dùng chung thread hay không.
-- Builder có bị dùng đồng thời ngoài ý muốn không.
-- Cache không trả kết quả từ context trước.
-- Context không bị sửa bởi evaluator nếu hợp đồng không cho phép.
+- Evaluating the same policy concurrently with different contexts yields independent results.
+- The evaluator is safe to share across threads (or documented otherwise).
+- Builders are not accidentally used concurrently.
+- Caches do not return results from a prior context.
+- Contexts are not mutated by the evaluator if disallowed by contract.
 
-Ví dụ kiểm thử đồng thời nên dùng dữ liệu xác định và executor có thể đóng đúng cách. Không nên dùng Thread.sleep để chờ race condition; hãy dùng latch, barrier hoặc công cụ đồng bộ phù hợp.
+Concurrency tests should use deterministic inputs and properly shut down executors. Avoid `Thread.sleep` to wait for race conditions; use latches, barriers, or proper synchronization primitives.
 
-Nếu API không cam kết thread-safe, hãy ghi rõ điều đó và kiểm thử hành vi theo hợp đồng. Không nên tự tuyên bố thread-safe chỉ vì một test đồng thời đơn giản chạy thành công.
+If the API does not guarantee thread safety, document that explicitly and test according to the contract. Never declare code thread-safe merely because a simple concurrent test happened to pass.
 
-## 17. Kiểm thử tài liệu và ví dụ sử dụng
+## 17. Testing Documentation and Usage Examples
 
-Tài liệu DSL nội bộ thường chứa code sample để người dùng sao chép. Những ví dụ này là một phần của trải nghiệm API và nên được biên dịch, chạy trong CI khi có thể.
+Internal DSL documentation typically includes copyable code samples. These examples are part of the API experience and should be compiled and run in CI whenever possible.
 
-Kiểm tra:
+Verify that:
 
-- Import và tên hàm trong tài liệu còn hợp lệ.
-- Các ví dụ tối thiểu biên dịch được.
-- Kết quả minh họa đúng với implementation.
-- Ví dụ lỗi cho thấy thông báo dễ hiểu.
-- Các ví dụ không dựa vào dữ liệu hoặc thời gian ngẫu nhiên.
-- Phiên bản thư viện trong hướng dẫn phù hợp với sample project.
+- Imports and function names in documentation remain valid.
+- Minimal examples compile cleanly.
+- Illustrated outputs match the implementation.
+- Error examples demonstrate clear diagnostics.
+- Examples do not depend on random data or wall-clock time.
+- Library versions in guides match the sample project.
 
-Có thể lưu ví dụ trong thư mục sample và dùng build task để biên dịch. Với tài liệu có nhiều đoạn mã, nên tránh sao chép cùng một đoạn ở nhiều nơi vì chúng dễ lệch nhau.
+Examples can be stored in a `samples` directory and compiled via build tasks. When documentation spans multiple files, avoid duplicating the same snippet across pages so they do not drift out of sync.
 
-## 18. Một bộ kiểm thử cân đối
+## 18. A Balanced Test Suite
 
-Không phải mọi DSL đều cần tất cả loại test với cùng mức độ. Một cấu trúc tham khảo:
+Not every DSL needs every test category at the same intensity. A reference layout:
 
-| Loại kiểm thử | Phạm vi | Mục tiêu |
+| Test Type | Scope | Goal |
 |---|---|---|
-| Unit test | Value object, operator, builder | Kiểm tra quy tắc nhỏ và nhanh |
-| Semantic test | Expression và evaluator | Xác nhận ý nghĩa nghiệp vụ |
-| Compile test | API và type-state | Giữ bảo đảm của compiler |
-| Integration test | Ứng dụng, repository, service | Xác nhận ranh giới tích hợp |
-| Property-based test | Invariant và toán tử | Mở rộng độ bao phủ đầu vào |
-| Regression test | Ví dụ đã xác nhận | Giữ hành vi qua thay đổi |
-| Performance test | Workload đại diện | Đo độ trễ và tài nguyên |
-| Security test | API, callback và dữ liệu | Kiểm tra giới hạn quyền và tác dụng |
-| Documentation test | Code sample | Giữ ví dụ hướng dẫn luôn dùng được |
+| Unit test | Value objects, operators, builders | Fast verification of small rules |
+| Semantic test | Expressions and evaluator | Confirm business meaning |
+| Compile test | API and type-state | Preserve compiler guarantees |
+| Integration test | Application, repositories, services | Verify integration boundaries |
+| Property-based test | Invariants and operators | Broaden input coverage |
+| Regression test | Verified examples | Preserve behavior across changes |
+| Performance test | Representative workloads | Measure latency and resource usage |
+| Security test | APIs, callbacks, and data | Verify permission and effect boundaries |
+| Documentation test | Code samples | Keep guide examples working |
 
-Một chiến lược thực tế thường có nhiều unit và semantic test nhanh, một số compile test, một số integration test có kiểm soát và benchmark riêng. Không nên biến toàn bộ test thành end-to-end vì lỗi sẽ khó định vị và thời gian chạy dài.
+A practical strategy typically pairs numerous fast unit and semantic tests with targeted compile tests, controlled integration tests, and separate benchmarks. Avoid turning everything into end-to-end tests, which slow down execution and obscure root causes.
 
-## 19. Quy trình xây dựng test cho một DSL mới
+## 19. Process for Building Tests for a New DSL
 
-Có thể triển khai theo trình tự:
+You can implement testing in this sequence:
 
-1. **Xác định hợp đồng API:** ghi rõ các cấu trúc hợp lệ, trạng thái builder và kiểu dữ liệu.
-2. **Viết ví dụ sử dụng:** tạo các ví dụ nhỏ thể hiện cách người dùng dự kiến viết DSL.
-3. **Kiểm tra kiểu:** xác nhận lời gọi hợp lệ biên dịch và lời gọi sai bị từ chối khi có thể.
-4. **Kiểm tra cấu trúc:** xác nhận builder và factory tạo mô hình đúng.
-5. **Kiểm tra ngữ nghĩa:** dùng ví dụ nghiệp vụ đã xác nhận để kiểm tra evaluator.
-6. **Kiểm tra lỗi:** xác nhận lỗi có mã, vị trí và nguyên nhân đủ rõ.
-7. **Kiểm tra tích hợp:** kết nối DSL với context, service và luồng ứng dụng.
-8. **Mở rộng đầu vào:** dùng parameterized hoặc property-based tests cho điều kiện biên.
-9. **Kiểm tra hồi quy:** giữ lại các ví dụ quan trọng khi thay đổi API hoặc ngữ nghĩa.
-10. **Đưa vào CI:** biên dịch sample, chạy test và xuất kết quả để review.
+1. **Define the API contract:** document valid constructs, builder states, and data types.
+2. **Write usage examples:** create small snippets showing how users are expected to write DSL code.
+3. **Verify types:** confirm valid calls compile and invalid calls fail where possible.
+4. **Verify structure:** confirm builders and factories construct the right model.
+5. **Verify semantics:** test the evaluator against business-confirmed examples.
+6. **Verify errors:** confirm errors carry clear codes, locations, and causes.
+7. **Verify integration:** wire the DSL with contexts, services, and application workflows.
+8. **Expand inputs:** use parameterized or property-based tests for boundary conditions.
+9. **Guard against regressions:** retain critical examples across API or semantic changes.
+10. **Automate in CI:** compile samples, run tests, and publish results for review.
 
-Khi phát hiện lỗi từ một tình huống thực tế, hãy bổ sung một test tái hiện lỗi trước hoặc cùng lúc với việc sửa. Test đó trở thành ví dụ hồi quy để bảo đảm lỗi không quay lại.
+Whenever a bug surfaces in production, add a reproducing test before or alongside the fix. That test becomes a regression case ensuring the bug stays fixed.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-### Chỉ kiểm tra rằng DSL biên dịch được
+### Checking Only That the DSL Compiles
 
-Compiler chỉ kiểm tra cú pháp và kiểu theo ngôn ngữ chủ. Nó không tự xác nhận quy tắc miền có đúng hay không.
+The compiler only verifies host-language syntax and types. It does not automatically verify whether domain rules are right.
 
-**Cách khắc phục:** bổ sung semantic test và test hành vi với dữ liệu đại diện.
+**Fix:** add semantic tests and behavioral tests with representative data.
 
-### Chỉ kiểm tra implementation nội bộ
+### Testing Only Internal Implementation
 
-Test phụ thuộc quá nhiều vào class và field nội bộ có thể hỏng khi refactor dù API công khai vẫn hoạt động.
+Tests overly coupled to internal classes and fields break during refactoring even when the public API works properly.
 
-**Cách khắc phục:** ưu tiên kiểm tra hành vi và hợp đồng công khai; chỉ kiểm tra cấu trúc nội bộ khi đó là mục tiêu cần xác nhận.
+**Fix:** prefer testing observable behavior and public contracts; inspect internal structure only when that structure is the explicit target.
 
-### Bỏ qua trường hợp biên
+### Skipping Boundary Cases
 
-Điều kiện >= có thể bị đổi thành > mà test chỉ dùng giá trị lớn hơn ngưỡng vẫn qua.
+A `>=` condition can be changed to `>` while tests using only above-threshold values continue to pass.
 
-**Cách khắc phục:** luôn có trường hợp ngay dưới, bằng và ngay trên ngưỡng.
+**Fix:** always test values just below, equal to, and just above thresholds.
 
-### Dùng mock cho mọi thứ
+### Mocking Everything
 
-Mock quá sâu có thể khiến test chỉ xác nhận các lời gọi đã được viết sẵn, không xác nhận kết quả thực tế.
+Deep mocking can leave tests verifying pre-scripted calls rather than actual outcomes.
 
-**Cách khắc phục:** dùng object thật cho biểu thức thuần, fake cho dependency đơn giản và mock khi tương tác là một phần của hợp đồng.
+**Fix:** use real objects for pure expressions, fakes for simple dependencies, and mocks when interaction itself is part of the contract.
 
-### Test phụ thuộc thời gian hoặc dữ liệu bên ngoài
+### Tests Dependent on Wall-Clock Time or External Data
 
-Test có thể lúc qua lúc thất bại do timezone, ngày hiện tại hoặc dịch vụ ngoài.
+Tests can pass or fail intermittently due to timezones, current dates, or external services.
 
-**Cách khắc phục:** tiêm Clock, dùng dữ liệu cố định và kiểm soát service bằng stub/fake.
+**Fix:** inject `Clock`, use fixed test data, and control services via stubs/fakes.
 
-### Chấp nhận snapshot mới mà không xem xét
+### Accepting New Snapshots Without Review
 
-Golden file thay đổi có thể che giấu thay đổi ngữ nghĩa.
+Changed golden files can mask semantic changes.
 
-**Cách khắc phục:** review nguyên nhân và xác nhận kết quả trước khi cập nhật snapshot.
+**Fix:** review the cause and confirm expected outcomes before updating snapshots.
 
-### Không kiểm tra ví dụ tài liệu
+### Neglecting Documentation Examples
 
-API thay đổi có thể khiến hướng dẫn cũ không còn biên dịch.
+API changes can quietly break compilation of older guide snippets.
 
-**Cách khắc phục:** đưa sample quan trọng vào build và CI.
+**Fix:** include critical samples in the build and CI pipeline.
 
-## 21. Đầu ra cần có sau khi kiểm thử DSL nội bộ
+## 21. Deliverables After Testing an Internal DSL
 
-Một bộ kiểm thử có thể bảo trì nên có:
+A maintainable test suite should include:
 
-| Đầu ra | Nội dung |
+| Deliverable | Contents |
 |---|---|
-| Hợp đồng API | Cách gọi hợp lệ, trạng thái builder và kiểu dữ liệu |
-| Bộ unit test | Kiểm tra value object, factory, builder và operator |
-| Bộ semantic test | Các ví dụ đầu vào và kết quả nghiệp vụ mong đợi |
-| Compile test | Ví dụ hợp lệ và không hợp lệ ở thời điểm biên dịch |
-| Bộ test lỗi | Mã lỗi, vị trí và cách xử lý |
-| Integration test | Kết nối với ứng dụng và dependency |
-| Bộ regression case | Các lỗi hoặc chính sách đã được xác nhận |
-| Test tài liệu | Ví dụ code có thể biên dịch và chạy |
-| Báo cáo hiệu năng/bảo mật | Kết quả đo hoặc kiểm tra khi yêu cầu của hệ thống cần |
+| API contract | Valid call patterns, builder states, and data types |
+| Unit test suite | Checks for value objects, factories, builders, and operators |
+| Semantic test suite | Input examples and expected business outcomes |
+| Compile tests | Valid and invalid compile-time examples |
+| Error test suite | Error codes, locations, and handling |
+| Integration tests | Application and dependency wiring |
+| Regression cases | Previously confirmed bugs and policies |
+| Documentation tests | Compilable and runnable code examples |
+| Performance/security reports | Measurements or audits when required by the system |
 
-Các test nên chỉ rõ quy tắc nghiệp vụ nào đang được bảo vệ. Khi quy tắc thay đổi, người review có thể xác định test nào cần cập nhật và vì sao.
+Tests should clearly state which business rule they protect. When a rule changes, reviewers can tell which tests need updating and why.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao kiểm thử DSL nội bộ cần kiểm tra cả cách viết API và ý nghĩa biểu thức?
-2. Phân biệt kiểm thử builder, semantic test và integration test.
-3. Vì sao nên tách xây dựng policy khỏi thực thi policy?
-4. Những trường hợp nào cần được kiểm tra với toán tử AND, OR và NOT?
-5. Vì sao phải có test đúng bằng ngưỡng?
-6. Positive compile test và negative compile test xác nhận điều gì?
-7. Khi nào nên dùng fake, stub hoặc mock?
-8. Property-based testing có thể kiểm tra những invariant nào của DSL?
-9. Vì sao snapshot test không đủ để chứng minh ngữ nghĩa đúng?
-10. Cần kiểm tra những rủi ro nào nếu DSL có lambda hoặc callback?
-11. Làm thế nào để giữ các ví dụ trong tài liệu luôn tương thích với API?
-12. Một bộ test nên thay đổi thế nào khi DSL được dùng đồng thời bởi nhiều request?
+1. Why must internal DSL testing verify both API usage and expression semantics?
+2. Distinguish builder testing, semantic testing, and integration testing.
+3. Why should policy construction be separated from policy execution?
+4. Which cases must be tested for `AND`, `OR`, and `NOT` operators?
+5. Why are tests right at exact thresholds essential?
+6. What do positive compile tests and negative compile tests verify?
+7. When should you use a fake, a stub, or a mock?
+8. Which DSL invariants can property-based testing verify?
+9. Why are snapshot tests alone insufficient to prove semantic correctness?
+10. Which risks must be tested when a DSL accepts lambdas or callbacks?
+11. How can documentation examples be kept compatible with the API?
+12. How should a test suite adapt when a DSL is evaluated concurrently across many requests?
 
-Khi xây dựng DSL nội bộ, hãy xem các ví dụ sử dụng như hợp đồng của thư viện. Kiểm tra chúng từ lúc biên dịch, lúc tạo mô hình, lúc đánh giá quy tắc cho đến khi tích hợp vào ứng dụng. Nhờ vậy, DSL vừa dễ sử dụng vừa giữ được ý nghĩa nghiệp vụ qua các lần thay đổi.
+When building an internal DSL, treat usage examples as part of the library's contract. Test them from compilation, model construction, and rule evaluation through application integration. Doing so keeps the DSL both ergonomic and faithful to business meaning across changes.

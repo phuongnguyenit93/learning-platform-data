@@ -1,118 +1,118 @@
-# Instance metadata và bảo vệ truy cập metadata
+# Instance Metadata and Protecting Metadata Access
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Khi khởi chạy một máy chủ **Elastic Compute Service (ECS)** trên Alibaba Cloud, hệ điều hành và ứng dụng thường cần instance ID, region, zone, VPC, private IP, image và thông tin RAM role. Nếu ghi sẵn những giá trị này vào image, mỗi lần scale, tạo máy mới hoặc chuyển vùng đều có nguy cơ sai cấu hình. **Instance Metadata Service (IMDS)** cho phép process bên trong ECS đọc thuộc tính của chính máy đang chạy qua một endpoint đặc biệt.
+When launching an **Elastic Compute Service (ECS)** server on Alibaba Cloud, the operating system and applications often need the instance ID, region, zone, VPC, private IP, image, and RAM role information. Hardcoding those values into an image risks misconfiguration whenever scaling, provisioning new servers, or changing regions. The **Instance Metadata Service (IMDS)** lets processes inside an ECS query attributes of that running instance through a dedicated endpoint.
 
-IMDS còn có một chức năng bảo mật quan trọng: cung cấp **STS credentials tạm thời** cho RAM role gắn với ECS để workload có thể gọi OSS hay API Alibaba Cloud mà không nhúng AccessKey dài hạn. Nhưng nếu attacker tận dụng lỗi **Server-Side Request Forgery (SSRF)** hoặc quyền truy cập container để đọc metadata nhạy cảm, các quyền cloud của role có thể bị lạm dụng.
+IMDS also serves a critical security function: it provides **temporary STS credentials** for an attached ECS RAM role so workloads can call OSS or Alibaba Cloud APIs without embedding long-term AccessKeys. However, if an attacker exploits a **Server-Side Request Forgery (SSRF)** bug or container access to read sensitive metadata, the role's cloud permissions can be abused.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu tới container, serverless, sự kiện, giám sát và chi phí. Bài thuộc chương **Máy chủ ảo ECS** này tập trung vào **Instance metadata và bảo vệ truy cập metadata**: nhận diện, khai thác đúng chức năng, dùng IMDSv2, least privilege và phòng vệ nhiều lớp.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud applications from accounts, RAM, VPC, ECS, OSS, and databases through containers, serverless, events, monitoring, and cost. This lesson in the **ECS Virtual Machines** chapter focuses on **Instance Metadata and Protecting Metadata Access**: identifying and properly using IMDS, enforcing IMDSv2, least privilege, and defense in depth.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả endpoint IMDS, loại thông tin được trả và phạm vi truy cập.
-- Phân biệt normal mode **IMDSv1**, security hardening mode **IMDSv2**, `HttpEndpoint` và `HttpTokens`.
-- Thực hiện đúng luồng **PUT để lấy token → GET metadata với token**.
-- Phân biệt **metadata access token** với **STS credentials** của instance RAM role.
-- Tích hợp SDK Credentials tool cho Java/Spring Boot, quản lý refresh và quyền tối thiểu.
-- Giảm nguy cơ SSRF, lộ user-data, truy cập metadata host từ container hoặc agent không đáng tin.
-- Lập kế hoạch ép IMDSv2 trên ECS Linux tương thích, giám sát, chẩn đoán lỗi và ứng cứu sự cố.
+- Describe the IMDS endpoint, the categories of data returned, and its access scope.
+- Distinguish normal mode (**IMDSv1**), security hardening mode (**IMDSv2**), `HttpEndpoint`, and `HttpTokens`.
+- Correctly implement the **PUT to get token → GET metadata with token** flow.
+- Distinguish a **metadata access token** from an instance RAM role's **STS credentials**.
+- Integrate the Credentials tool SDK for Java/Spring Boot, managing refreshes and least privilege.
+- Mitigate risks of SSRF, user-data exposure, and host metadata access from containers or untrusted agents.
+- Plan IMDSv2 enforcement on compatible Linux ECS instances, monitoring, troubleshooting, and incident response.
 
-## 2. Vị trí IMDS trong ECS
+## 2. Where IMDS Lives in ECS
 
-Alibaba Cloud ECS sử dụng endpoint sau:
+Alibaba Cloud ECS uses the following endpoints:
 
 ```text
 Metadata root:
   http://100.100.100.200/latest/meta-data/
 
-Đọc instance ID:
+Read instance ID:
   http://100.100.100.200/latest/meta-data/instance-id
 
-Lấy token IMDSv2:
+Obtain IMDSv2 token:
   http://100.100.100.200/latest/api/token
 
 Instance user-data:
   http://100.100.100.200/latest/user-data
 ```
 
-Địa chỉ `100.100.100.200` là **địa chỉ nội bộ cho ECS truy vấn metadata của nó**, không phải API công khai để máy ngoài Internet truy vấn ECS bất kỳ. Điều này không có nghĩa mọi process trên instance đều đáng tin: một web server bị SSRF, agent bên thứ ba hoặc container có network path phù hợp đều cần được xem xét.
+The address `100.100.100.200` is an **internal address for an ECS to query its own metadata**, not a public API for external Internet hosts to query arbitrary instances. That does not mean every process on the instance is trustworthy: a web server vulnerable to SSRF, a third-party agent, or a container with a network path to it must all be accounted for.
 
 ```mermaid
 flowchart LR
-    subgraph VM["ECS trong VPC"]
-       OS["Cloud-init / hệ điều hành"]
-       APP["Ứng dụng Spring Boot"]
+    subgraph VM["ECS inside VPC"]
+       OS["Cloud-init / OS"]
+       APP["Spring Boot App"]
        SDK["Credentials provider"]
        IMDS["IMDS 100.100.100.200"]
        OS -->|"ID, network, user-data"| IMDS
-       APP -->|"Metadata cần thiết"| IMDS
+       APP -->|"Required metadata"| IMDS
        SDK -->|"IMDSv2 + role credentials"| IMDS
     end
-    ROLE["RAM role gắn ECS"]
-    OSS["OSS / API Alibaba Cloud"]
-    ROLE -. "Permission của role" .-> IMDS
-    SDK -->|"Ký API bằng STS credential"| OSS
+    ROLE["RAM role attached to ECS"]
+    OSS["OSS / Alibaba Cloud API"]
+    ROLE -. "Role permissions" .-> IMDS
+    SDK -->|"Sign API calls with STS credentials"| OSS
 ```
 
-| Thành phần | Chức năng | Không nên nhầm với |
+| Component | Function | Do Not Confuse With |
 |---|---|---|
-ECS/OS/VPC | Compute, network và process | Identity của người dùng cuối |
-IMDS | Thuộc tính instance và role credentials | Kho secrets nghiệp vụ |
-IMDSv2 token | Xác thực **request đọc metadata** | STS credentials/API credentials |
-RAM role | Identity và quyền cloud của ECS | RAM user AccessKey dài hạn |
-STS credentials | Ký API dịch vụ theo role, có Expiration | Metadata access token |
-Cloud-init | Khởi tạo máy, có thể đọc user-data | Secret manager |
-CloudMonitor/ActionTrail | Telemetry và audit thay đổi | Tường lửa bảo vệ metadata |
+| ECS/OS/VPC | Compute, network, and processes | End-user identity |
+| IMDS | Instance attributes and role credentials | Business secrets vault |
+| IMDSv2 token | Authenticates **metadata read requests** | STS credentials / API credentials |
+| RAM role | Cloud identity and permissions of the ECS | Long-term RAM user AccessKeys |
+| STS credentials | Signs service APIs per role, has `Expiration` | Metadata access token |
+| Cloud-init | Initializes machine; can read user-data | Secret manager |
+| CloudMonitor/ActionTrail | Telemetry and configuration change audits | Firewall protecting metadata |
 
-## 3. Các nhóm instance metadata
+## 3. Instance Metadata Categories
 
-Đường dẫn sau là tương đối từ `/latest/meta-data/`, trừ user-data. Không phải mục nào cũng có trên mọi máy hoặc image.
+The paths below are relative to `/latest/meta-data/`, except for user-data. Not every entry is present on every machine or image.
 
-| Nhóm | Đường dẫn | Giá trị sử dụng | Rủi ro cần nhớ |
+| Category | Path | Operational Use | Risks to Remember |
 |---|---|---|---|
-Định danh | `instance-id`, `hostname`, `instance/instance-name` | Inventory, log correlation | Lộ cấu trúc hạ tầng |
-Vị trí | `region-id`, `zone-id` | Chọn endpoint, logging | Không thay IAM authorization |
-Network | `vpc-id`, `vswitch-id`, `private-ipv4`, `mac` | Debug địa chỉ và routing | Tiết lộ topology |
-Compute | `instance/instance-type`, `image-id` | Quản trị fleet | Cho biết image và cấu hình |
-Owner | `owner-account-id` | Phân biệt account đang chạy | Không phải credential |
-Tags | `tags/instance/<tagKey>` | Environment/owner nếu đã bật | Không đặt secret vào tag |
-RAM role | `ram/security-credentials/<role-name>` | STS credential tạm thời | **Rất nhạy cảm** |
-User-data | `/latest/user-data` | Bootstrap/cloud-init | Có thể chứa secret nếu thiết kế sai |
+| Identity | `instance-id`, `hostname`, `instance/instance-name` | Inventory, log correlation | Exposes infrastructure structure |
+| Location | `region-id`, `zone-id` | Endpoint selection, logging | Does not replace IAM authorization |
+| Network | `vpc-id`, `vswitch-id`, `private-ipv4`, `mac` | Address and routing debugging | Reveals network topology |
+| Compute | `instance/instance-type`, `image-id` | Fleet management | Reveals image and hardware spec |
+| Owner | `owner-account-id` | Identifying owning account | Not a credential |
+| Tags | `tags/instance/<tagKey>` | Environment/owner if enabled | Never store secrets in tags |
+| RAM role | `ram/security-credentials/<role-name>` | Temporary STS credentials | **Highly sensitive** |
+| User-data | `/latest/user-data` | Bootstrap/cloud-init | May contain secrets if poorly designed |
 
-Metadata tags cần cấu hình `InstanceMetadataTags=enabled` khi được hỗ trợ; không tự xuất hiện trên mọi ECS. Role credentials chỉ khả dụng khi có role phù hợp được attach; **không in** response chứa AccessKeySecret/SecurityToken vào terminal hoặc log dùng chung.
+Metadata tags require `InstanceMetadataTags=enabled` where supported; they do not appear automatically on every ECS. Role credentials are available only when an eligible role is attached; **never print** responses containing `AccessKeySecret`/`SecurityToken` to terminals or shared logs.
 
-## 4. Normal mode và security hardening mode
+## 4. Normal Mode and Security Hardening Mode
 
-Hai tham số quan trọng là `HttpEndpoint` và `HttpTokens`:
+Two critical parameters are `HttpEndpoint` and `HttpTokens`:
 
-| `HttpEndpoint` | `HttpTokens` | Hành vi | Khuyến nghị |
+| `HttpEndpoint` | `HttpTokens` | Behavior | Recommendation |
 |---|---|---|---|
-`enabled` | `optional` | Cho cả **GET không token** (IMDSv1) và **GET có token** (IMDSv2) | Chỉ tạm thời khi chuyển đổi legacy |
-`enabled` | `required` | **Bắt buộc** dùng IMDSv2 token cho request metadata | Ưu tiên trên ECS Linux tương thích |
-`disabled` | Không còn tác dụng truy cập | Tắt metadata endpoint | Chỉ khi không agent/script/SDK nào cần |
+| `enabled` | `optional` | Allows both **tokenless GET** (IMDSv1) and **token-based GET** (IMDSv2) | Temporary only during legacy migration |
+| `enabled` | `required` | **Enforces** IMDSv2 tokens for metadata requests | Preferred on compatible Linux ECS |
+| `disabled` | No longer affects access | Disables metadata endpoint | Only when no agent/script/SDK needs it |
 
-Tài liệu API `ModifyInstanceMetadataOptions` cập nhật năm 2026 mô tả default `HttpEndpoint=enabled`, `HttpTokens=optional`. Việc một SDK đã dùng token **không chứng minh** máy chặn IMDSv1; phải thiết lập chế độ `required` tại ECS.
+`ModifyInstanceMetadataOptions` API documentation updated in 2026 notes defaults of `HttpEndpoint=enabled` and `HttpTokens=optional`. An SDK already using tokens **does not prove** the machine blocks IMDSv1; you must explicitly configure `required` mode on the ECS.
 
-**IMDSv1 / normal mode** cho phép GET metadata không cần bước token:
+**IMDSv1 / normal mode** allows GET metadata requests without a token step:
 
 ```text
 GET http://100.100.100.200/latest/meta-data/instance-id
-  -> dữ liệu nếu HttpTokens=optional
+  -> returns data if HttpTokens=optional
 ```
 
-Đây là mô tả hành vi cũ, **không phải cấu hình khuyến nghị**. Nếu ứng dụng có SSRF và role mạnh, attacker có thể khiến backend truy vấn metadata nhạy cảm.
+This describes legacy behavior and is **not recommended**. If an application has an SSRF vulnerability and a broad role, an attacker can trick the backend into fetching sensitive metadata.
 
-**IMDSv2 / security hardening mode** yêu cầu token từ một HTTP PUT, rồi gửi token trong header ở mỗi GET. Khi `HttpTokens=required`, lối IMDSv1 bị chặn. Bước này ngăn nhiều dạng SSRF chỉ làm GET, nhưng **không ngăn mọi trường hợp** như RCE, SSRF tùy ý method/header hoặc token bị đánh cắp.
+**IMDSv2 / security hardening mode** requires obtaining a token via an HTTP PUT, then sending that token in a header on every GET. When `HttpTokens=required`, IMDSv1 requests are rejected. This blocks many GET-only SSRF exploits, though it **does not stop all cases**, such as RCE, arbitrary-method/header SSRF, or stolen tokens.
 
-Tắt hẳn endpoint (`HttpEndpoint=disabled`) có thể làm hỏng credential provider, Cloud-init hoặc bootstrap scripts. Chỉ dùng sau kiểm kê và thử cả khởi động lẫn credential refresh.
+Disabling the endpoint completely (`HttpEndpoint=disabled`) can break credential providers, Cloud-init, or bootstrap scripts. Do so only after inventorying callers and testing both startup and credential refresh.
 
-## 5. IMDSv2: hai lượt HTTP và hai loại token
+## 5. IMDSv2: Two HTTP Round-Trips and Two Token Types
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant A as Process/SDK trên ECS
+    participant A as Process/SDK on ECS
     participant M as IMDS 100.100.100.200
     participant O as OSS API
     A->>M: PUT /latest/api/token + TTL header
@@ -121,27 +121,27 @@ sequenceDiagram
     M-->>A: instance-id
     A->>M: GET /latest/meta-data/ram/security-credentials/role + token
     M-->>A: STS AK/SK/SecurityToken/Expiration
-    A->>O: Gọi API ký bởi STS credentials
-    O-->>A: Kết quả theo RAM permission
+    A->>O: Call API signed with STS credentials
+    O-->>A: Result per RAM permissions
 ```
 
-| Loại | Được cấp từ đâu? | Dùng để làm gì? | Thời hạn |
+| Type | Issued By | Purpose | Lifetime |
 |---|---|---|---|
-**IMDS access token** | `PUT /latest/api/token` | Xác thực request **đọc metadata** | TTL 1–21.600 giây |
-**STS credentials** | `ram/security-credentials/<role>` | Ký API Alibaba Cloud theo role | Theo `Expiration` trả về |
+| **IMDS access token** | `PUT /latest/api/token` | Authenticates requests to **read metadata** | TTL 1–21,600 seconds |
+| **STS credentials** | `ram/security-credentials/<role>` | Signs Alibaba Cloud APIs per role | Per returned `Expiration` |
 
-Metadata token **không** dùng ký API OSS, và STS SecurityToken **không** thay thế header IMDS. Hạn dùng IMDS token và STS credential độc lập; không kéo dài credential STS cũ bằng một token IMDS mới.
+A metadata token **cannot** sign OSS API calls, and an STS `SecurityToken` **cannot** replace the IMDS token header. IMDS token lifetime and STS credential expiration are independent; a fresh IMDS token does not extend expired STS credentials.
 
-### 5.1. Linux: đọc instance ID, không xuất bí mật
+### 5.1. Linux: Reading Instance ID Without Printing Secrets
 
-Chạy bên trong **ECS Linux thử nghiệm**, không phải laptop. Script không đọc hay in STS credentials:
+Run inside a **test Linux ECS**, not on a laptop. This script neither reads nor prints STS credentials:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 base="http://100.100.100.200"
 
-# Chỉ lấy token metadata, TTL 180 giây.
+# Obtain only a metadata token with a 180-second TTL.
 token="$(curl --silent --show-error --fail --noproxy '*' \
   --connect-timeout 2 --max-time 5 \
   -X PUT "${base}/latest/api/token" \
@@ -156,32 +156,32 @@ printf 'Instance ID: %s\n' "${instance_id}"
 unset token
 ```
 
-Đây chỉ là lab: token xuất hiện trong header của tiến trình `curl` và đối số dòng lệnh có thể bị quan sát trên hệ thống nhiều người dùng tùy quyền. **Production nên dùng SDK provider** và không bật `set -x`, debug HTTP headers hay log token.
+This is a lab script only: the token appears in `curl` process headers, and command-line arguments can be observable on multi-user systems depending on permissions. **Production should use an SDK provider** and never enable `set -x`, HTTP header debugging, or token logging.
 
-### 5.2. Header, TTL và lỗi
+### 5.2. Headers, TTL, and Errors
 
-| Request | Header bắt buộc | Ghi chú |
+| Request | Required Header | Notes |
 |---|---|---|
-`PUT /latest/api/token` | `X-aliyun-ecs-metadata-token-ttl-seconds: 180` | TTL hợp lệ từ 1 đến 21.600 giây |
-`GET /latest/meta-data/instance-id` | `X-aliyun-ecs-metadata-token: <TOKEN>` | Metadata token còn hạn |
-`GET /latest/meta-data/ram/security-credentials/<ROLE>` | `X-aliyun-ecs-metadata-token: <TOKEN>` | Không log response chứa STS secrets |
+| `PUT /latest/api/token` | `X-aliyun-ecs-metadata-token-ttl-seconds: 180` | Valid TTL ranges from 1 to 21,600 seconds |
+| `GET /latest/meta-data/instance-id` | `X-aliyun-ecs-metadata-token: <TOKEN>` | Unexpired metadata token |
+| `GET /latest/meta-data/ram/security-credentials/<ROLE>` | `X-aliyun-ecs-metadata-token: <TOKEN>` | Never log responses containing STS secrets |
 
-TTL ngoài phạm vi có thể trả **400**; request PUT có `X-Forwarded-For` có thể trả **403**; token thiếu/sai/hết hạn có thể gây **401**. GET không token trong chế độ required bị từ chối. Không tự động retry mọi lỗi như thể đều là lỗi mạng.
+Out-of-range TTLs may return **400**; PUT requests containing `X-Forwarded-For` may return **403**; missing/invalid/expired tokens may trigger **401**. Tokenless GETs in `required` mode are rejected. Do not blindly retry every error as if it were a transient network fault.
 
-### 5.3. Windows: giới hạn quan trọng
+### 5.3. Windows: Important Limitation
 
-Tài liệu ECS về IMDS cập nhật **17/07/2026** ghi **Windows ECS không hỗ trợ ép hardened-only mode**; việc buộc có thể gây lỗi khởi tạo, hostname và KMS activation. Tài liệu có ví dụ truy vấn metadata bằng PowerShell nhưng **không suy ra** `HttpTokens=required` đã được hỗ trợ cho Windows. Cần tuân thủ ma trận OS/image khi cấu hình; các bước migration dưới đây dành cho ECS Linux đủ điều kiện.
+ECS IMDS documentation updated **July 17, 2026** states that **Windows ECS does not support enforcing hardened-only mode**; forcing it can break initialization, hostname setup, and KMS activation. Although documentation includes PowerShell examples for querying metadata, **do not infer** that `HttpTokens=required` is supported on Windows. Always follow the OS/image compatibility matrix; the migration steps below apply to eligible Linux ECS instances.
 
-## 6. RAM role và credentials qua metadata
+## 6. RAM Roles and Credentials via Metadata
 
-Với backend trên ECS cần đọc file OSS, đừng lưu RAM user AccessKey dài hạn trong `application.yml` hoặc image. Thay bằng:
+For a backend on ECS that needs to read OSS files, do not store long-term RAM user AccessKeys in `application.yml` or images. Instead:
 
-1. Tạo **RAM role tin cậy dịch vụ ECS** và attach permission policy ít quyền.
-2. Attach role đó vào ECS đúng account/môi trường. Alibaba Cloud hiện chỉ hỗ trợ **một RAM role trên một ECS**.
-3. Dùng Credentials tool loại `ecs_ram_role` để nhận và tự làm mới STS từ IMDS.
-4. SDK gọi OSS hoặc API được phép, không log key/token.
+1. Create a **RAM role trusting the ECS service** and attach a least-privilege permission policy.
+2. Attach that role to the ECS in the target account/environment. Alibaba Cloud currently supports **one RAM role per ECS**.
+3. Use the `ecs_ram_role` Credentials tool to fetch and auto-refresh STS credentials from IMDS.
+4. Let the SDK call OSS or permitted APIs without logging keys/tokens.
 
-Ví dụ trust policy:
+Example trust policy:
 
 ```json
 {
@@ -196,7 +196,7 @@ Ví dụ trust policy:
 }
 ```
 
-Permission policy minh họa chỉ đọc một prefix OSS:
+Illustrative permission policy granting read-only access to one OSS prefix:
 
 ```json
 {
@@ -211,9 +211,9 @@ Permission policy minh họa chỉ đọc một prefix OSS:
 }
 ```
 
-Policy cần đối chiếu syntax/resource và bucket policy trước khi dùng thật. Quyền **attach role** của người quản trị (có thể bao gồm `ram:PassRole`) khác với quyền workload trong role. Không gắn `AdministratorAccess` chỉ để “chữa” lỗi OSS `AccessDenied`.
+Verify policy syntax/resources and bucket policies before production use. The administrator's permission to **attach roles** (which may include `ram:PassRole`) is separate from the workload's permissions inside the role. Never attach `AdministratorAccess` just to "fix" an OSS `AccessDenied` error.
 
-Response metadata role là bộ STS credentials, ví dụ đã **redact toàn bộ secret**:
+The role metadata response returns STS credentials, shown below with **all secrets redacted**:
 
 ```json
 {
@@ -225,14 +225,14 @@ Response metadata role là bộ STS credentials, ví dụ đã **redact toàn b�
 }
 ```
 
-Bộ STS này có Expiration riêng. Không đưa nó qua API web, log, trace, issue tracker; không ghép key/token từ các phiên khác nhau.
+This STS set has its own `Expiration`. Never expose it through web APIs, logs, traces, or issue trackers, and never mix keys/tokens from different sessions.
 
-## 7. Java/Spring Boot: dùng Credentials tool hỗ trợ IMDSv2
+## 7. Java/Spring Boot: Using an IMDSv2-Compatible Credentials Tool
 
-Theo tài liệu ECS ngày **23/10/2026**, Credentials tool Java cần `credentials-java` **0.3.10 trở lên** cho security hardening mode. Bản tối thiểu này không nhất thiết là bản mới nhất; trên production chọn release ổn định đã được kiểm chứng cùng SDK.
+Per ECS documentation dated **October 23, 2026**, the Java Credentials tool requires `credentials-java` **0.3.10 or later** for security hardening mode. This minimum version is not necessarily the latest; in production, select a stable release validated with your SDK.
 
 ```xml
-<!-- Maven, version tối thiểu được tài liệu hóa -->
+<!-- Maven, minimum documented version -->
 <dependency>
   <groupId>com.aliyun</groupId>
   <artifactId>credentials-java</artifactId>
@@ -240,7 +240,7 @@ Theo tài liệu ECS ngày **23/10/2026**, Credentials tool Java cần `credenti
 </dependency>
 ```
 
-Ví dụ tạo Credentials Client **vô hiệu hóa fallback IMDSv1**:
+Example creating a Credentials Client that **disables IMDSv1 fallback**:
 
 ```java
 import com.aliyun.credentials.Client;
@@ -259,21 +259,21 @@ public final class EcsCredentialsFactory {
 }
 ```
 
-Mặc định `disableIMDSv1=false` có thể cho phép thư viện thử IMDSv2 rồi fallback IMDSv1. `setDisableIMDSv1(true)` giúp client không fallback, nhưng **vẫn phải bật `HttpTokens=required` tại instance** để chặn các process khác. Trong Spring Boot, khởi tạo provider một lần và truyền vào SDK phù hợp; không lấy credential từ IMDS trong mỗi HTTP controller/request, không export ra Actuator.
+By default, `disableIMDSv1=false` may allow the library to try IMDSv2 and then fall back to IMDSv1. Setting `setDisableIMDSv1(true)` prevents client fallback, yet you **must still enable `HttpTokens=required` on the instance** to block other processes. In Spring Boot, initialize the provider once and pass it into the target SDK; never query IMDS per HTTP controller/request or expose credentials via Actuator.
 
 ```text
 Spring Boot -> OSS SDK -> ECS RAM role credentials provider
                          -> IMDSv2 token
-                         -> STS credentials và auto refresh
-            -> OSS API theo quyền RAM
+                         -> STS credentials with auto-refresh
+            -> OSS API per RAM permissions
 ```
 
-## 8. User-data, tags và bootstrap
+## 8. User-Data, Tags, and Bootstrap
 
-ECS **user-data** thường dùng cho script Cloud-init và cấu hình ban đầu, và có thể được đọc qua metadata trong các điều kiện được phép. Đừng coi user-data là secret manager. Ví dụ **không an toàn**:
+ECS **user-data** is typically used for Cloud-init scripts and initial configuration and can be read via metadata under permitted conditions. Never treat user-data as a secrets manager. **Insecure** example:
 
 ```yaml
-# Ví dụ phản diện: đừng lưu password thật trong user-data.
+# Anti-pattern: never store real passwords inside user-data.
 #cloud-config
 write_files:
   - path: /etc/shop/secret.yml
@@ -281,17 +281,17 @@ write_files:
       database_password: "hardcoded-production-password"
 ```
 
-Thay bằng RAM role ít quyền và một hệ thống secret được quản trị; bảo vệ file, log, backup và environment trong runtime. Với `tags/instance/<tagKey>`, tính năng cần `InstanceMetadataTags=enabled` khi hỗ trợ. Tag không phải secret, cũng không thể thay thế authorization: `environment=prod` không chứng minh process được đọc dữ liệu production.
+Replace this with a least-privilege RAM role and a managed secrets system; protect runtime files, logs, backups, and environment variables. For `tags/instance/<tagKey>`, the feature requires `InstanceMetadataTags=enabled` where supported. Tags are not secrets, nor do they substitute for authorization: `environment=prod` does not prove a process is allowed to read production data.
 
-## 9. Threat model: SSRF dẫn tới metadata
+## 9. Threat Model: SSRF Leading to Metadata Exposure
 
-Một endpoint “nhập URL ảnh” nhận chuỗi từ client rồi backend tải URL có thể bị lợi dụng để gọi nội bộ:
+An "import image from URL" endpoint that takes a client string and fetches it from the backend can be abused to make internal requests:
 
 ```text
 POST /api/import-image
   { "url": "<UNTRUSTED_URL>" }
 
-Backend lỗi:
+Vulnerable backend:
   httpClient.get(userUrl)
   returnOrUploadResponse()
 ```
@@ -299,109 +299,109 @@ Backend lỗi:
 ```mermaid
 flowchart LR
     U["Attacker"]
-    WEB["Ứng dụng SSRF"]
+    WEB["SSRF-Vulnerable App"]
     M["IMDS"]
-    S["STS credentials của RAM role"]
-    O["OSS / API Cloud"]
-    U -->|"Điều khiển URL/redirect"| WEB
-    WEB -->|"Request trái phép"| M
-    M -->|"Nếu lấy/tiết lộ credential"| S
-    S -->|"Lạm dụng quyền role"| O
+    S["RAM Role STS Credentials"]
+    O["OSS / Cloud APIs"]
+    U -->|"Control URL/redirect"| WEB
+    WEB -->|"Unauthorized request"| M
+    M -->|"If credentials retrieved/leaked"| S
+    S -->|"Abuse role permissions"| O
 ```
 
-IMDSv2 là một lớp chống nhiều SSRF chỉ cho phép GET đơn giản, **không chống mọi SSRF linh hoạt hoặc RCE**. Bảo vệ metadata không chỉ là đổi một HTTP header: cần sửa SSRF, giới hạn egress, RAM ít quyền, giám sát và vận hành an toàn.
+IMDSv2 helps defend against many GET-only SSRF attacks, **but does not stop all flexible SSRF or RCE**. Protecting metadata requires more than changing an HTTP header: fix the SSRF flaw, restrict egress, enforce RAM least privilege, monitor, and operate securely.
 
-## 10. Defense in depth: bảo vệ IMDS từ nhiều phía
+## 10. Defense in Depth: Protecting IMDS from Multiple Layers
 
-| Lớp | Kiểm soát | Vì sao cần thiết |
+| Layer | Control | Why Needed |
 |---|---|---|
-Instance metadata options | `HttpTokens=required` trên Linux đủ điều kiện | Ngăn đường GET metadata không token |
-IAM/RAM | Role theo workload, quyền tối thiểu đến đúng resource | Hạn chế thiệt hại nếu credential bị lộ |
-Application security | Kiểm soát URL nhập vào, redirect, DNS, host/IP | Giảm xác suất SSRF |
-Host OS | User không đặc quyền, patch, egress firewall theo process nếu phù hợp | Giảm quyền nội bộ của tiến trình bị khai thác |
-Container/ACK | Workload identity, namespace/egress isolation, node role ít quyền | Tránh pod không tin cậy lấy quyền của ECS host |
-Secret hygiene | Không ghi token vào log, dump, user-data hoặc tag | Giảm khả năng lộ credential qua công cụ vận hành |
-Monitoring | Metric IMDSv1, audit thay đổi mode và role | Nhận ra cấu hình yếu hoặc bất thường |
-Incident response | Phương án hạn quyền, thay secret, điều tra API | Hạn chế hậu quả sau sự cố |
+| Instance metadata options | `HttpTokens=required` on eligible Linux | Blocks tokenless metadata GET paths |
+| IAM/RAM | Workload-specific roles, least privilege scoped to exact resources | Limits blast radius if credentials leak |
+| Application security | Validate input URLs, redirects, DNS, and host/IP | Reduces likelihood of SSRF |
+| Host OS | Non-privileged users, patches, process-level egress firewall where appropriate | Limits internal reach of a compromised process |
+| Container/ACK | Workload identity, namespace/egress isolation, minimal node roles | Prevents untrusted pods from inheriting ECS host permissions |
+| Secret hygiene | Never write tokens into logs, dumps, user-data, or tags | Prevents credential leakage through ops tooling |
+| Monitoring | IMDSv1 metrics, audits on mode and role changes | Detects weak configs or anomalies |
+| Incident response | Plans to revoke privileges, rotate secrets, and audit APIs | Contains damage after compromise |
 
-### 10.1. Chặn SSRF tại ứng dụng
+### 10.1. Blocking SSRF at the Application Layer
 
-Nếu bắt buộc phải tải nội dung từ URL người dùng cung cấp:
+If the business truly requires fetching content from user-supplied URLs:
 
-1. **Allowlist** domain, scheme `https` và loại tài nguyên hợp lệ khi nghiệp vụ cho phép. Không nhận URL nội bộ tùy ý.
-2. Phân giải và kiểm tra **mọi IP đích**; từ chối loopback, private, link-local, multicast, reserved và endpoint metadata; xử lý cả IPv4 và IPv6.
-3. Không chỉ kiểm regex ở chuỗi URL: địa chỉ có thể xuất hiện dưới dạng mã hóa, IPv4 biểu diễn khác, hostname có CNAME, hoặc DNS rebinding.
-4. Nếu follow redirect, kiểm tra **lại đích sau từng redirect**. Không được kiểm tra URL đầu rồi tự động cho phép redirect sang mạng nội bộ.
-5. Không forward cookie, header xác thực, `X-aliyun-ecs-metadata-token` hoặc secret của người dùng sang URL bên ngoài.
-6. Giới hạn phương thức HTTP, kết nối, timeout, số byte và loại MIME; không gửi trả response nội bộ chưa kiểm duyệt.
-7. Với nội dung không đáng tin cậy, dùng **worker sandbox riêng** có network egress giới hạn và role cloud rất ít quyền.
+1. **Allowlist** domains, `https` scheme, and valid resource types whenever business logic permits. Never accept arbitrary internal URLs.
+2. Resolve and validate **every target IP**; reject loopback, private, link-local, multicast, reserved, and metadata endpoints across both IPv4 and IPv6.
+3. Do not rely solely on regex matching on the URL string: addresses can be obfuscated via alternate IPv4 notations, CNAME chains, or DNS rebinding.
+4. When following redirects, re-validate **every redirect destination**. Never validate only the initial URL and automatically follow redirects into internal networks.
+5. Never forward cookies, auth headers, `X-aliyun-ecs-metadata-token`, or user secrets to external URLs.
+6. Restrict HTTP methods, connections, timeouts, byte limits, and MIME types; never return unvalidated internal responses to clients.
+7. For untrusted URLs, use a **dedicated sandboxed worker** with restricted network egress and minimal cloud role permissions.
 
-Một allowlist ở ứng dụng là lớp quan trọng nhưng không thay thế cấu hình IMDSv2. Ngược lại, IMDSv2 cũng không bảo vệ cơ sở dữ liệu/private HTTP endpoint khác khỏi SSRF nếu chúng không có kiểm soát riêng.
+An application allowlist is essential but does not replace IMDSv2. Conversely, IMDSv2 does not protect databases or other private HTTP endpoints from SSRF if they lack independent controls.
 
-### 10.2. Kiểm soát trên host Linux
+### 10.2. Controls on the Linux Host
 
-Không chạy ứng dụng bằng `root` nếu không cần; cập nhật OS, kernel, Cloud-init và agent. Có thể cân nhắc rule host firewall hạn chế traffic tới `100.100.100.200` của một nhóm process/UID/container không được phép. **Không áp một rule chặn toàn host một cách máy móc**, vì Cloud-init, CLI/SDK provider hoặc các agent được phép có thể cần truy cập IMDS. Khi cần phân đoạn, thiết kế rõ process nào được truy cập và kiểm thử sau reboot, scale/auto-healing.
+Avoid running applications as `root` unnecessarily; keep OS, kernel, Cloud-init, and agents patched. You may consider host firewall rules restricting traffic to `100.100.100.200` for specific untrusted processes/UIDs/containers. **Never blindly block the whole host**, because Cloud-init, CLI/SDK providers, or authorized agents may require IMDS access. When segmenting, explicitly design which processes need access and test across reboots and scaling/auto-healing.
 
-VPC security group không nên được coi là biện pháp duy nhất để ngăn một process trên cùng ECS đọc địa chỉ metadata đặc biệt. Cần đặt bảo vệ ở đúng **metadata access mode + host/runtime + application**.
+VPC security groups must not be treated as the sole control preventing processes on the same ECS from querying the special metadata address. Place protections across **metadata access mode + host/runtime + application**.
 
-## 11. ECS chạy container và ACK: identity của host khác pod
+## 11. ECS Running Containers and ACK: Host Identity vs. Pod Identity
 
-Trong Docker hoặc ACK, một ECS có thể chạy nhiều container với các mức tin cậy khác nhau. **Instance RAM role** áp dụng cho ECS, không tự phân chia quyền theo từng ứng dụng/pod chạy trên đó.
+In Docker or ACK, one ECS host may run multiple containers with different trust levels. An **instance RAM role** applies to the ECS instance and does not automatically divide permissions by application or pod.
 
-| Nơi chạy | Cách cấp quyền nên đánh giá | Điểm yếu nếu không bảo vệ |
+| Runtime Context | Permission Approach to Evaluate | Weakness If Unprotected |
 |---|---|---|
-Ứng dụng chạy trực tiếp trên ECS | Instance RAM role + IMDSv2 | SSRF/RCE trong process có thể đọc metadata |
-Docker container trên ECS | Isolation và egress theo container, quyền host tối thiểu | Container có thể tới IMDS host trong một số cấu hình mạng |
-ACK worker node | Node RAM role cho thành phần node; workload identity riêng (như RRSA khi hỗ trợ) | Pod không đáng tin dùng quyền rộng của node |
-Job tải URL do user gửi | Worker ít quyền, chặn mạng nội bộ và metadata | URL fetcher thành kênh lộ STS |
-Agent vận hành | Quyền đúng nhu cầu, giám sát metadata access | Agent được cấp role rộng và tạo đường đi không kiểm soát |
+| Application directly on ECS | Instance RAM role + IMDSv2 | SSRF/RCE in the process can read metadata |
+| Docker container on ECS | Per-container isolation and egress, minimal host privileges | Containers may reach host IMDS under certain network modes |
+| ACK worker node | Node RAM role for node components; separate workload identity (e.g., RRSA where supported) | Untrusted pods assume broad node role permissions |
+| Job fetching user URLs | Minimal-privilege worker, block internal networks and metadata | URL fetcher becomes an STS leak vector |
+| Ops agents | Strictly scoped permissions, monitor metadata access | Agents granted overly broad roles create unmonitored paths |
 
-**IMDSv2 không phải cơ chế per-container authentication.** Một process có quyền gọi IMDS phù hợp có thể tự lấy metadata token; không giả định chỉ vì service chạy trong Docker thì token của host không đến được. Thiết kế egress/identity theo khả năng thực tế của CNI, network namespace, hostNetwork, node pool và runtime; thử trong non-production trước khi đưa vào production.
+**IMDSv2 is not per-container authentication.** Any process allowed to reach IMDS can request its own metadata token; never assume running inside Docker isolates a service from host tokens. Design egress and identity according to your CNI, network namespace, `hostNetwork`, node pools, and runtime; test in non-production before production rollout.
 
-Khi dùng workload identity cho pod, vẫn cần kiểm tra **hai hệ phân quyền**: Kubernetes RBAC kiểm soát hoạt động trên cluster; RAM kiểm soát API cloud. Không đưa cùng AccessKey dài hạn vào Secret của mọi namespace để “đơn giản hóa”.
+When using pod workload identity, verify **both permission systems**: Kubernetes RBAC controls cluster actions; RAM controls cloud APIs. Never drop one long-term AccessKey into Secrets across every namespace to "simplify."
 
-## 12. Chuyển đổi ECS Linux đang chạy sang IMDSv2 bắt buộc
+## 12. Migrating Running Linux ECS Instances to Mandatory IMDSv2
 
-Đây là thay đổi có nguy cơ gây sự cố khởi tạo hoặc ứng dụng. Tài liệu Alibaba Cloud ECS cập nhật **17/07/2026** mô tả:
+This change can break initialization or applications if unprepared. Alibaba Cloud ECS documentation updated **July 17, 2026** notes:
 
-- ECS Linux hỗ trợ hardening-only với điều kiện tương thích, nhưng khi nâng cấp instance đang chạy cần **Cloud-init 23.2.2 trở lên**.
-- Mọi script, app, SDK và agent dùng metadata cần hỗ trợ token PUT/GET. Việc một ứng dụng chính đã nâng cấp không bảo đảm bootstrap script đã tương thích.
-- ECS Windows **không hỗ trợ ép security hardening mode** theo tài liệu đó; không áp lệnh Linux cho Windows.
-- Custom Linux image có thể cần nâng Cloud-init, ứng dụng và xác nhận `Features.ImdsSupport=v2` qua `ModifyImageAttribute` theo quy trình chính thức.
-- Credentials tool cần version hỗ trợ; Java tối thiểu `credentials-java 0.3.10` theo tài liệu instance RAM role.
+- Linux ECS supports hardened-only mode under compatibility requirements, and upgrading running instances requires **Cloud-init 23.2.2 or later**.
+- Every script, app, SDK, and agent querying metadata must support PUT/GET tokens. Upgrading just the main app does not ensure bootstrap scripts are compatible.
+- Windows ECS **does not support enforcing security hardening mode** per that documentation; do not apply Linux commands to Windows.
+- Custom Linux images may need updated Cloud-init, updated apps, and setting `Features.ImdsSupport=v2` via `ModifyImageAttribute` per official procedures.
+- Credentials tools require supported versions; Java requires at least `credentials-java 0.3.10` per instance RAM role docs.
 
-### 12.1. Kế hoạch migration theo pha
+### 12.1. Phased Migration Plan
 
 ```mermaid
 flowchart TD
-    INV["Kiểm kê OS, image, agent và metadata callers"]
-    FIND["Tìm process vẫn dùng normal mode"]
-    UP["Nâng Cloud-init, SDK và script"]
-    LAB["Kiểm thử IMDSv2 trên dev/test"]
-    CANARY["Bật HttpTokens=required ở canary Linux"]
-    OK{"Boot, API, refresh đều hoạt động?"}
-    PROD["Mở rộng production theo nhóm"]
-    RB["Rollback tạm thời và sửa dependency"]
+    INV["Inventory OS, images, agents, and metadata callers"]
+    FIND["Find processes still using normal mode"]
+    UP["Upgrade Cloud-init, SDKs, and scripts"]
+    LAB["Test IMDSv2 on dev/test"]
+    CANARY["Enable HttpTokens=required on Linux canary"]
+    OK{"Boot, APIs, refresh all working?"}
+    PROD["Roll out to production in batches"]
+    RB["Temporarily roll back and fix dependencies"]
     INV --> FIND --> UP --> LAB --> CANARY --> OK
-    OK -- "Đạt" --> PROD
-    OK -- "Không" --> RB --> UP
+    OK -- "Pass" --> PROD
+    OK -- "Fail" --> RB --> UP
 ```
 
-**Bước 1 — Inventory:** ghi ECS ID, region, image, OS, phiên bản Cloud-init, SDK/agent, role, các ứng dụng dùng metadata và dependency vào STS token. Kiểm tra đường user-data, monitoring agent và scripts chạy lúc boot.
+**Step 1 — Inventory:** record ECS IDs, regions, images, OS, Cloud-init versions, SDKs/agents, roles, metadata-reading apps, and STS token dependencies. Check user-data paths, monitoring agents, and boot scripts.
 
-**Bước 2 — Tìm legacy:** trong CloudMonitor, trang **ECS Metadata monitoring**, xem metric **Successful Normal Mode Accesses**. Nếu vẫn khác 0, tìm thủ phạm trước khi bật required. Alibaba Cloud còn mô tả Cloud Assistant plugin `ACS-ECS-ImdsPacketAnalyzer` để xác định PID/process trên OS được hỗ trợ; plugin tiêu thụ tài nguyên và phải kiểm tra điều kiện áp dụng.
+**Step 2 — Find legacy callers:** in CloudMonitor under **ECS Metadata monitoring**, inspect the **Successful Normal Mode Accesses** metric. If non-zero, track down callers before requiring tokens. Alibaba Cloud also documents Cloud Assistant plugin `ACS-ECS-ImdsPacketAnalyzer` to identify legacy PIDs/processes on supported OSes; the plugin consumes resources and its applicability must be verified.
 
-**Bước 3 — Nâng cấp:** cập nhật Cloud-init, SDK Credentials tool và tất cả script GET metadata không token. Dùng `setDisableIMDSv1(true)` hoặc cấu hình tương đương khi SDK hỗ trợ để tránh âm thầm fallback.
+**Step 3 — Upgrade:** update Cloud-init, SDK Credentials tools, and all tokenless metadata GET scripts. Use `setDisableIMDSv1(true)` or equivalent where supported so clients fail loudly instead of silently falling back.
 
-**Bước 4 — Test:** trên dev/test Linux, xác minh PUT/GET, instance ID, role credentials provider, startup/reboot, background agent, refresh và API thực tế tới OSS.
+**Step 4 — Test:** on Linux dev/test, test PUT/GET, instance ID retrieval, role credentials provider, startup/reboot, background agents, credential refresh, and actual OSS API calls.
 
-**Bước 5 — Canary production:** bật required theo nhóm ECS nhỏ, theo dõi CloudMonitor và lỗi ứng dụng qua ít nhất một chu kỳ credential refresh. Có kế hoạch rollback cấu hình nếu dependency quan trọng chưa được nâng.
+**Step 5 — Production canary:** enable `required` on a small ECS batch, watching CloudMonitor and app error rates across at least one full credential refresh cycle. Keep a rollback plan ready in case a critical dependency was missed.
 
-**Bước 6 — Mở rộng:** đưa metadata mode vào IaC và quy định tạo ECS, giám sát drift và hạn quyền thay đổi `ModifyInstanceMetadataOptions`.
+**Step 6 — Expand:** enforce metadata mode in IaC and ECS launch standards, monitor drift, and restrict permissions on `ModifyInstanceMetadataOptions`.
 
-### 12.2. CLI/API để bật hardened-only
+### 12.2. CLI/API to Enable Hardened-Only Mode
 
-Ví dụ **mẫu lệnh cho ECS Linux đã được kiểm tra tương thích**; phải thay placeholder và được phê duyệt trước khi chạy production:
+Example **command template for compatibility-verified Linux ECS instances**; substitute placeholders and obtain approval before running in production:
 
 ```bash
 aliyun ecs ModifyInstanceMetadataOptions \
@@ -412,11 +412,11 @@ aliyun ecs ModifyInstanceMetadataOptions \
   --HttpTokens required
 ```
 
-API `ModifyInstanceMetadataOptions` còn hỗ trợ `HttpEndpoint=disabled` và `HttpTokens=optional`. Nếu chuyển sang required khiến ứng dụng legacy lỗi, tài liệu mô tả có thể **tạm thời** phục hồi chế độ normal + hardening để sửa dependency; đừng coi `optional` là đích lâu dài. Không áp cấu hình ép hardened-only cho ECS Windows trong phạm vi tài liệu hiện hành chưa hỗ trợ.
+The `ModifyInstanceMetadataOptions` API also supports `HttpEndpoint=disabled` and `HttpTokens=optional`. If switching to `required` breaks legacy apps, documentation notes you can **temporarily** revert to normal mode while fixing dependencies; never treat `optional` as the permanent target. Do not apply hardened-only enforcement to Windows ECS where unsupported by current documentation.
 
-### 12.3. Guardrail cấp tổ chức
+### 12.3. Organization-Wide Guardrail
 
-Để giảm việc tạo ECS mới với normal mode, doanh nghiệp có thể dùng RAM/Resource Directory control policy với condition `ecs:SecurityHardeningMode` khi tính năng hỗ trợ:
+To prevent launching new ECS instances in normal mode, enterprises can apply a RAM/Resource Directory control policy using condition `ecs:SecurityHardeningMode` where supported:
 
 ```json
 {
@@ -440,180 +440,180 @@ API `ModifyInstanceMetadataOptions` còn hỗ trợ `HttpEndpoint=disabled` và 
 }
 ```
 
-Đây là mẫu chính sách từ hướng dẫn bảo mật cần **kiểm thử và điều chỉnh**: có thể ảnh hưởng OS/image chưa tương thích, ECS Windows và các yêu cầu chưa khai báo tham số. Chỉ áp vào tổ chức khi đã thiết kế phạm vi/ngoại lệ và xác minh hiệu lực bằng role test. Control policy chặn thao tác **không tự cấp quyền** thực hiện thao tác khác.
+This sample policy from security guidance must be **tested and tailored**: it may impact incompatible OSes/images, Windows ECS, and requests omitting the parameter. Deploy organization-wide only after defining scopes/exceptions and validating with test roles. A Deny control policy **does not grant permissions** to perform other actions.
 
-## 13. Quan sát và kiểm toán metadata
+## 13. Observing and Auditing Metadata
 
-Cần phân biệt **request đọc metadata nội bộ**, **API thay đổi cấu hình ECS** và **API gọi bằng STS credential**. ActionTrail có thể cho thấy thay đổi RAM role, metadata options hoặc tài nguyên cloud, nhưng **không được suy ra mỗi GET nội bộ tới IMDS đều có một event ActionTrail**.
+Distinguish **internal metadata read requests**, **ECS configuration change APIs**, and **cloud API calls signed with STS credentials**. ActionTrail records changes to RAM roles, metadata options, or cloud resources, but **do not assume every internal GET to IMDS generates an ActionTrail event**.
 
-| Nguồn | Dữ liệu nên xem | Mục tiêu |
+| Source | Data to Inspect | Goal |
 |---|---|---|
-CloudMonitor ECS Metadata | **Successful Normal Mode Accesses** và metric được hỗ trợ | Xác định ECS còn dùng IMDSv1 |
-Cloud Assistant IMDS Packet Analyzer | PID/process legacy trên OS tương thích | Nâng script/agent trước migration |
-ActionTrail | Thay đổi ECS, attach/detach role, metadata options | Truy trách nhiệm thay đổi cấu hình |
-App/OS logs | Cloud-init, SDK errors, timeout, 401/403/429 | Tìm nguyên nhân ứng dụng lỗi |
-OSS/API audit | STS role thực hiện thao tác cloud | Điều tra phạm vi lạm dụng quyền |
-Application metrics | Credential refresh success/failure, expiry margin, latency | Phát hiện sớm vấn đề availability |
+| CloudMonitor ECS Metadata | **Successful Normal Mode Accesses** and supported metrics | Identify ECS instances still using IMDSv1 |
+| Cloud Assistant IMDS Packet Analyzer | Legacy PIDs/processes on compatible OSes | Upgrade scripts/agents before migration |
+| ActionTrail | ECS edits, attach/detach role, metadata options | Accountability for configuration changes |
+| App/OS logs | Cloud-init, SDK errors, timeouts, 401/403/429 | Find root causes of application errors |
+| OSS/API audits | Cloud actions taken by the STS role | Investigate scope of privilege abuse |
+| Application metrics | Credential refresh success/failure, expiry margin, latency | Catch availability issues early |
 
-**Cảnh báo hữu ích:** máy dự kiến đã hardened mà có IMDSv1 success; `HttpTokens` bị đổi về optional ngoài change window; SDK lấy credential liên tục lỗi; refresh đang thất bại sát Expiration; role bị mở quyền bất thường. Không đưa AccessKeySecret, IMDS token hoặc SecurityToken vào label metric, trace, log hoặc alert payload.
+**Useful alerts:** instances expected to be hardened showing IMDSv1 successes; `HttpTokens` switched back to `optional` outside a change window; repeated SDK credential fetch failures; refreshes failing near `Expiration`; or unexpected role permission expansions. Never put `AccessKeySecret`, IMDS tokens, or `SecurityToken` into metric labels, traces, logs, or alert payloads.
 
-## 14. Chẩn đoán vấn đề IMDS và quyền
+## 14. Troubleshooting IMDS and Permission Issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common Cause | How to Verify |
 |---|---|---|
-PUT token trả **400** | TTL ngoài 1–21.600 hoặc header sai | Kiểm tra TTL, method và cú pháp |
-PUT token trả **403** | Header `X-Forwarded-For` hoặc rule chặn | Kiểm tra proxy/client tự thêm header |
-GET metadata trả **401** | IMDS token sai/hết hạn/thiếu | Xin token mới, gửi đúng header |
-GET không token trả **403** | `HttpTokens=required` | Nâng client lên IMDSv2, không fallback |
-Không tới `100.100.100.200` | Chạy ngoài ECS, endpoint disabled, proxy/firewall | Xác định host, no-proxy, HTTP endpoint |
-Role metadata trả rỗng/404 | Role chưa attach, sai path/tên, không hỗ trợ | Kiểm tra RAM role và ECS settings |
-Ứng dụng sau đổi mode lỗi | Legacy script, Cloud-init, Credentials tool cũ | Xem normal mode callers và dependency |
-Metadata request bị throttling | Gọi metadata mỗi HTTP request | Cache thuộc tính ít đổi và dùng provider |
-Lấy STS được, OSS `AccessDenied` | RAM/bucket policy thiếu quyền | Debug role action/resource, không đổi HttpTokens |
-Container đọc được IMDS host | Egress isolation/role node chưa chặt | Kiểm tra network và workload identity |
-Windows instance lỗi khi ép required | Chế độ không tương thích OS | Khôi phục theo hướng dẫn và rà soát thiết kế |
+| PUT token returns **400** | TTL outside 1–21,600 or invalid header | Check TTL, HTTP method, and syntax |
+| PUT token returns **403** | `X-Forwarded-For` header present or blocked | Check proxies/clients injecting headers |
+| GET metadata returns **401** | Invalid/expired/missing IMDS token | Request a fresh token and send proper header |
+| Tokenless GET returns **403** | `HttpTokens=required` | Upgrade client to IMDSv2; do not fall back |
+| Cannot reach `100.100.100.200` | Running outside ECS, endpoint disabled, proxy/firewall | Verify host, no-proxy settings, and HTTP endpoint |
+| Role metadata empty/404 | Role unattached, wrong path/name, unsupported | Check RAM role and ECS settings |
+| App fails after switching mode | Legacy scripts, Cloud-init, old Credentials tool | Check normal-mode callers and dependencies |
+| Metadata requests throttled | Querying metadata on every HTTP request | Cache static attributes and use SDK provider |
+| STS fetched, OSS returns `AccessDenied` | Missing RAM/bucket policy permissions | Debug role actions/resources; do not change `HttpTokens` |
+| Container reads host IMDS | Weak egress isolation / node role | Check networking and workload identity |
+| Windows instance breaks when forced to required | OS mode incompatibility | Recover per guidelines and review design |
 
-Một phương pháp chẩn đoán ngắn:
+A short diagnostic flow:
 
 ```text
-Không gọi được API OSS
+Unable to call OSS API
     |
-    +-- IMDSv2 PUT lấy token thành công?
-    |     +-- Không: HTTP status, TTL, proxy, endpoint
+    +-- Did IMDSv2 PUT token succeed?
+    |     +-- No: check HTTP status, TTL, proxy, endpoint
     |
-    +-- Đọc được STS credentials từ role?
-    |     +-- Không: role attach, tên role, provider, IMDS GET
+    +-- Were STS credentials retrieved from the role?
+    |     +-- No: check attached role, role name, provider, IMDS GET
     |
-    +-- STS credentials còn hạn, đủ ba trường?
-    |     +-- Không: refresh và Expiration
+    +-- Are STS credentials unexpired with all three fields?
+    |     +-- No: check refresh and Expiration
     |
     +-- OSS AccessDenied?
-          +-- Có: RAM permission, bucket policy, action/resource
+          +-- Yes: check RAM permissions, bucket policy, action/resource
 ```
 
-Không “sửa” lỗi role thiếu `oss:GetObject` bằng cách chuyển `HttpTokens` từ required về optional: đây là **hai lớp hoàn toàn khác nhau**.
+Never "fix" a role missing `oss:GetObject` by changing `HttpTokens` from `required` to `optional`: these are **two completely different layers**.
 
-## 15. Hiệu năng và vòng đời truy cập metadata
+## 15. Performance and Lifecycle of Metadata Access
 
-Metadata service có rate limit và không phải database được thiết kế để đọc trên mỗi request nghiệp vụ. Ví dụ:
+The metadata service is rate-limited and is not a database meant to be queried on every business HTTP request. For example:
 
-| Thông tin | Lúc lấy thích hợp | Refresh/cache |
+| Data | When to Fetch | Refresh/Cache |
 |---|---|---|
-Instance ID, region, zone | Startup/khởi tạo agent | Cache trong memory |
-ENI/network details | Bootstrap hoặc khi thay network | Cập nhật theo nhu cầu |
-Metadata access token | Provider cần gọi IMDSv2 | Reuse tới trước TTL, không log |
-STS role credentials | SDK cần gọi API cloud | SDK tự refresh theo Expiration |
-User-data | Bootstrap | Không gọi lặp, không chứa secret |
-Tags nếu bật | Inventory/config phân loại | Cache theo freshness nghiệp vụ |
+| Instance ID, region, zone | Startup / agent initialization | Cache in memory |
+| ENI/network details | Bootstrap or network change | Update as needed |
+| Metadata access token | When provider needs IMDSv2 calls | Reuse until near TTL; never log |
+| STS role credentials | When SDK needs to call cloud APIs | SDK auto-refreshes per `Expiration` |
+| User-data | Bootstrap | Avoid repeated calls; keep secret-free |
+| Tags (if enabled) | Inventory/config classification | Cache per business freshness needs |
 
-Token metadata và STS có **hai thời gian hết hạn riêng**. Một provider tốt tránh nhiều thread đồng thời refresh gây stampede; có retry/backoff hợp lý khi IMDS lỗi tạm thời. Khi STS đã hết hạn, không được tiếp tục ký API bằng credential cũ hoặc âm thầm chuyển sang AccessKey admin dài hạn. Dùng SDK tự refresh làm giảm nguy cơ race condition và token expiry giữa các request.
+Metadata tokens and STS credentials have **two separate lifetimes**. A good provider prevents multi-threaded refresh stampedes and uses bounded retries/backoff for transient IMDS faults. Once STS credentials expire, never keep signing APIs with stale credentials or silently fall back to long-term admin AccessKeys. Auto-refreshing SDK providers reduce race conditions and mid-request expiry issues.
 
-## 16. Ứng cứu khi nghi rò rỉ metadata hoặc STS
+## 16. Responding to Suspected Metadata or STS Leakage
 
-Tình huống: phát hiện endpoint web có SSRF với yêu cầu tới `100.100.100.200`.
+Scenario: a web endpoint is found vulnerable to SSRF with requests reaching `100.100.100.200`.
 
-1. **Khoanh vùng** ECS, account, region, thời điểm, process, URL, loại dữ liệu có thể bị đọc; hạn chế endpoint lỗi để chặn tiếp tục khai thác.
-2. **Phân loại** dữ liệu lộ: thông tin instance/network, user-data, IMDS access token hay STS AccessKey/Secret/SecurityToken.
-3. **Giảm quyền** role và chặn đường lạm dụng trong phạm vi được phê duyệt; sửa SSRF và cô lập egress của workload không tin cậy.
-4. **Kiểm tra phiên đã cấp:** STS credentials có thể còn dùng được tới expiry hoặc theo cơ chế hiệu lực policy. Đừng giả định việc đổi trust policy, tắt IMDS hay detach role lập tức vô hiệu hóa mọi credential hiện hữu.
-5. **Tra audit** ActionTrail và log của dịch vụ đích, thay đổi RAM, access logs của ứng dụng, cloud metrics.
-6. **Khôi phục** ứng dụng đã vá, hardening mode, RAM least privilege, refresh và smoke tests.
-7. **Hậu kiểm** với bộ test SSRF, policy guardrail, alert và runbook rõ owner.
+1. **Contain:** identify ECS, account, region, timestamps, process, URL, and potentially exposed data; disable or restrict the vulnerable endpoint immediately.
+2. **Classify** leaked data: instance/network info, user-data, IMDS access token, or STS AccessKey/Secret/SecurityToken.
+3. **Reduce privileges** of the role and block abuse paths within authorized procedures; patch the SSRF bug and isolate egress for untrusted workloads.
+4. **Check issued sessions:** STS credentials may remain usable until expiration or per policy enforcement timing. Do not assume changing a trust policy, disabling IMDS, or detaching a role instantly invalidates existing credentials.
+5. **Inspect audits:** ActionTrail and target service logs, RAM edits, application access logs, and cloud metrics.
+6. **Recover:** deploy the patched application, hardened mode, least-privilege RAM, verified refresh, and smoke tests.
+7. **Postmortem:** add SSRF test suites, guardrail policies, alerts, and runbooks with clear owners.
 
-Nếu user-data từng chứa password/token nghiệp vụ, còn phải **rotate các secret đó**; bật IMDSv2 không tự đổi password đã lộ.
+If user-data ever held business passwords or tokens, **rotate those secrets** as well; enabling IMDSv2 does not automatically rotate already-leaked passwords.
 
-## 17. Bài thực hành: bảo vệ ECS dùng RAM role đọc OSS
+## 17. Practice Exercise: Securing an ECS Using a RAM Role to Read OSS
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một backend Spring Boot chạy trên ECS Linux trong account **test** của cửa hàng; cần đọc ảnh từ OSS prefix `public/`. Không được dùng credential môi trường production hoặc chép AccessKey vào repository. Mục tiêu: instance ID đọc bằng IMDSv2, RAM role tối thiểu, credential provider tự refresh, normal mode bị chặn sau migration.
+A Spring Boot backend runs on Linux ECS in a store's **test** account; it must read images from OSS prefix `public/`. Production credentials must never be used, nor AccessKeys committed to repositories. Goal: read instance ID with IMDSv2, enforce a minimal RAM role, use an auto-refreshing credential provider, and block normal mode after migration.
 
-### 17.2. Các nhiệm vụ
+### 17.2. Tasks
 
-1. Ghi lại ECS region/instance ID, OS, image, Cloud-init version, service/agent có dùng IMDS.
-2. Tạo RAM role trust ECS với `oss:GetObject` theo bucket/prefix test, attach role và ghi lại policy đã phê duyệt.
-3. Thử PUT token TTL 180 giây và GET `instance-id` trên ECS Linux. Không log token hay STS.
-4. Nâng SDK/script/Cloud-init nếu cần. Kiểm tra **Successful Normal Mode Accesses** trước khi ép mode.
-5. Bật `HttpEndpoint=enabled` và `HttpTokens=required` trên **ECS Linux đã xác minh hỗ trợ**.
-6. Thử GET metadata không token (phải từ chối); PUT TTL `21700` (phải lỗi); GET có token hợp lệ (phải thành công).
-7. Tạo provider Java với `setDisableIMDSv1(true)`; thử đọc object OSS đúng prefix và thử thao tác nằm ngoài quyền.
-8. Đo refresh sau thời gian sử dụng dài thích hợp; không cần chờ credential hết hạn trong production để chứng minh bằng cách in secrets.
-9. Kiểm tra URL fetcher của ứng dụng không cho gọi loopback/link-local/private và không follow redirect vào metadata.
-10. Ghi bằng chứng metric, logs đã redact, cảnh báo, rollback và kế hoạch dọn tài nguyên test.
+1. Record ECS region/instance ID, OS, image, Cloud-init version, and services/agents using IMDS.
+2. Create an ECS-trusted RAM role with `oss:GetObject` scoped to the test bucket/prefix, attach the role, and record the approved policy.
+3. Test PUT token with 180s TTL and GET `instance-id` on Linux ECS. Do not log tokens or STS credentials.
+4. Upgrade SDK/scripts/Cloud-init if needed. Inspect **Successful Normal Mode Accesses** before enforcing mode.
+5. Enable `HttpEndpoint=enabled` and `HttpTokens=required` on a **compatibility-verified Linux ECS**.
+6. Test tokenless GET metadata (must be denied); PUT TTL `21700` (must error); GET with valid token (must succeed).
+7. Build the Java provider with `setDisableIMDSv1(true)`; test reading an authorized OSS object and test an unauthorized action.
+8. Verify refresh behavior over a suitable run duration; do not wait for credential expiry in production just to prove it by printing secrets.
+9. Verify the application URL fetcher rejects loopback/link-local/private targets and does not follow redirects into metadata.
+10. Document metrics, redacted logs, alerts, rollback steps, and test-resource cleanup plans.
 
-### 17.3. Kết quả mong đợi
+### 17.3. Expected Results
 
-| Phép thử | Kỳ vọng |
+| Test | Expected |
 |---|---|
-IMDSv2 PUT TTL hợp lệ | Lấy token, không ghi lại token |
-GET instance ID có token | Trả đúng ID của ECS |
-GET metadata không token ở required mode | Bị từ chối |
-PUT TTL vượt giới hạn | Trả lỗi |
-Credentials tool Java dùng role ECS | Nhận credentials và tự refresh theo hỗ trợ |
-Đọc OSS object được cho phép | Thành công |
-Đọc prefix khác/xóa object | Bị từ chối nếu không có permission |
-Process SSRF cố gọi metadata | Không trả thông tin metadata ra response ứng dụng |
-Khởi động ECS test sau migration | Cloud-init và agent chạy đúng |
-Metric normal mode | Không còn truy cập normal mode thành công từ thành phần đã sửa |
+| Valid IMDSv2 PUT TTL | Returns token; token is not logged |
+| GET instance ID with token | Returns the exact ECS ID |
+| Tokenless GET metadata in `required` mode | Denied |
+| PUT TTL exceeding limit | Returns error |
+| Java Credentials tool using ECS role | Obtains credentials and auto-refreshes as supported |
+| Read permitted OSS object | Succeeds |
+| Read other prefix / delete object | Denied without permission |
+| SSRF process attempting metadata call | Metadata is not returned in app response |
+| Boot test ECS post-migration | Cloud-init and agents run cleanly |
+| Normal mode metric | Zero successful normal-mode accesses from updated components |
 
-### 17.4. Checklist nộp bài
+### 17.4. Submission Checklist
 
-- [ ] Sơ đồ luồng ECS → IMDSv2 → STS RAM role → OSS.
-- [ ] Bảng phân biệt IMDS token và STS credentials.
-- [ ] RAM trust/permission policy đã giới hạn API/resource.
-- [ ] Metadata options trước và sau, không lộ secret.
-- [ ] Bằng chứng phép thử có token/không token và TTL đúng/sai.
-- [ ] Cloud-init và SDK tương thích, không còn caller IMDSv1.
-- [ ] App gọi OSS đúng quyền và có kiểm thử refresh.
-- [ ] Phòng vệ SSRF, metric/alert và runbook rollback.
+- [ ] Flow diagram: ECS → IMDSv2 → STS RAM role → OSS.
+- [ ] Comparison table distinguishing IMDS tokens from STS credentials.
+- [ ] RAM trust/permission policies scoped by API/resource.
+- [ ] Metadata options before and after, with zero exposed secrets.
+- [ ] Evidence of token/tokenless tests and valid/invalid TTL tests.
+- [ ] Cloud-init and SDK compatibility confirmed; no remaining IMDSv1 callers.
+- [ ] App accesses OSS within scope with tested credential refresh.
+- [ ] SSRF defenses, metrics/alerts, and rollback runbook.
 
-## 18. Sai lầm phổ biến
+## 18. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng |
+| Misconception | Reality |
 |---|---|
-“IMDS là một website công khai.” | Đây là endpoint nội bộ của instance; rủi ro thường từ process/SSRF bên trong. |
-“IMDSv2 token chính là STS token.” | Token IMDS để **đọc metadata**; STS để **ký API cloud**. |
-“SDK hỗ trợ IMDSv2 thì IMDSv1 đã bị khóa.” | `HttpTokens=optional` vẫn có normal mode; phải đặt `required` khi tương thích. |
-“IMDSv2 chống được mọi SSRF.” | Không chặn tất cả SSRF linh hoạt hoặc thực thi mã; cần defense in depth. |
-“Tắt IMDS hoàn toàn luôn tốt nhất.” | Có thể phá Cloud-init, agent và RAM role provider. |
-“Windows và Linux đều ép IMDSv2 như nhau.” | Tài liệu ECS 2026 nêu Windows không hỗ trợ ép hardened-only. |
-“Chỉ đổi flag, không cần nâng Cloud-init.” | Linux đang chạy cần Cloud-init tương thích và mọi script/SDK dùng token. |
-“Gắn role là có quyền admin.” | Quyền xác định bởi role permission policy; cần ít quyền nhất. |
-“Security group chặn mọi truy cập IMDS nội bộ.” | Cần kiểm soát IMDS mode, host/runtime và ứng dụng. |
-“Container luôn không thấy metadata node.” | Phụ thuộc runtime và network; cần cô lập workload và identity. |
-“In STS JSON để debug không sao vì tạm thời.” | AccessKeySecret và SecurityToken tạm thời vẫn là bí mật có giá trị. |
-“Gọi IMDS trên mọi HTTP request sẽ ổn định.” | Có rate limit; cache thuộc tính và dùng SDK refresh. |
-“Đổi trust là mọi phiên STS cũ bị hủy ngay.” | Cần xác minh expiry và cơ chế thu hồi/hiệu lực riêng. |
-“Tag metadata là một secret store.” | Tag không phải nơi lưu mật khẩu hoặc dữ liệu nhạy cảm. |
+| "IMDS is a public website." | It is an instance-local endpoint; risks typically come from internal processes or SSRF. |
+| "An IMDSv2 token is the STS token." | The IMDS token **reads metadata**; STS credentials **sign cloud APIs**. |
+| "If the SDK supports IMDSv2, IMDSv1 is already locked." | `HttpTokens=optional` still permits normal mode; set `required` where compatible. |
+| "IMDSv2 stops all SSRF." | It does not block flexible SSRF or code execution; defense in depth is required. |
+| "Disabling IMDS completely is always best." | That can break Cloud-init, agents, and RAM role providers. |
+| "Windows and Linux enforce IMDSv2 identically." | 2026 ECS docs state Windows does not support enforcing hardened-only mode. |
+| "Just flip the flag without upgrading Cloud-init." | Running Linux instances require compatible Cloud-init and token-aware scripts/SDKs. |
+| "Attaching a role grants admin privileges." | Permissions come from the role's permission policies; follow least privilege. |
+| "Security groups block all internal IMDS calls." | Control must happen via IMDS mode, host/runtime, and application layers. |
+| "Containers never see node metadata." | Depends on runtime and networking; isolate workloads and identities. |
+| "Printing STS JSON for debugging is harmless because it's temporary." | Temporary `AccessKeySecret` and `SecurityToken` remain actionable secrets. |
+| "Calling IMDS on every HTTP request is fine." | Rate limits apply; cache attributes and rely on SDK refresh. |
+| "Editing trust immediately kills all old STS sessions." | Verify expiry and separate revocation/enforcement mechanisms. |
+| "Metadata tags are a secret store." | Tags are never suitable for passwords or sensitive data. |
 
-## 19. Câu hỏi ôn tập
+## 19. Review Questions
 
-1. IMDS trả những nhóm dữ liệu nào, và tại sao role credentials nhạy cảm hơn instance ID?
-2. `HttpEndpoint` và `HttpTokens` khác nhau về chức năng ra sao?
-3. IMDSv1 và IMDSv2 khác nhau ở method/header và mức bảo vệ trước SSRF như thế nào?
-4. Vì sao IMDS token TTL và STS Expiration phải được quản lý riêng?
-5. Chỉ bật `setDisableIMDSv1(true)` trong Java đã đủ chặn process khác dùng IMDSv1 chưa?
-6. Vì sao trước migration Linux phải kiểm tra Cloud-init 23.2.2 và SDK?
-7. Một ECS chỉ cần đọc ảnh trong OSS, tại sao gắn role quản trị account là sai?
-8. URL fetcher của ứng dụng cần kiểm tra redirect, DNS và các họ địa chỉ thế nào để chống SSRF?
-9. Khi ECS chạy nhiều Docker container/ACK Pod, node RAM role cần được bảo vệ ra sao?
-10. Dùng CloudMonitor, ActionTrail và application logs khác nhau thế nào trong điều tra sự cố metadata?
-11. GET metadata lỗi 401 và OSS API trả AccessDenied có cùng nguyên nhân không?
-12. Khi nghi ngờ STS credential bị lộ qua SSRF, quy trình ứng cứu nên tiến hành thế nào?
+1. What categories of data does IMDS return, and why are role credentials far more sensitive than the instance ID?
+2. How do `HttpEndpoint` and `HttpTokens` differ in function?
+3. How do IMDSv1 and IMDSv2 differ in HTTP methods/headers and SSRF mitigation?
+4. Why must IMDS token TTL and STS `Expiration` be managed separately?
+5. Is setting `setDisableIMDSv1(true)` in Java alone enough to stop other processes from using IMDSv1?
+6. Why must Cloud-init 23.2.2 and SDK versions be verified before Linux migration?
+7. If an ECS only needs to read images from OSS, why is attaching an account-admin role wrong?
+8. How should an application URL fetcher validate redirects, DNS, and address families against SSRF?
+9. When an ECS runs multiple Docker containers or ACK pods, how should the node RAM role be protected?
+10. How do CloudMonitor, ActionTrail, and application logs differ when investigating metadata incidents?
+11. Do a 401 metadata GET error and an OSS API `AccessDenied` share the same root cause?
+12. When STS credentials are suspected leaked via SSRF, what sequence should incident response follow?
 
-## 20. Tài liệu tham khảo và giới hạn áp dụng
+## 20. References and Applicability Limits
 
-Các nguồn chính thức Alibaba Cloud đối chiếu tính năng và giới hạn cập nhật trong năm 2026:
+Official Alibaba Cloud sources reflecting features and limits updated in 2026:
 
-- [ECS — Instance metadata: endpoint, mode, trường dữ liệu và FAQ](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/)
+- [ECS — Instance metadata: endpoints, modes, data fields, and FAQ](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/)
 - [ECS — Enforce security hardening mode for instance metadata](https://www.alibabacloud.com/help/en/ecs/user-guide/access-instance-metadata-using-hardened-only-mode)
-- [ECS — Instance RAM roles và Credentials tool](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance)
+- [ECS — Instance RAM roles and Credentials tool](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance)
 - [ECS API — ModifyInstanceMetadataOptions](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-modifyinstancemetadataoptions)
-- [ECS — User-data và Cloud-init initialization](https://www.alibabacloud.com/help/en/ecs/user-guide/customize-the-initialization-configuration-for-an-instance)
-- [ECS — Bảo vệ thông tin xác thực tài khoản](https://www.alibabacloud.com/help/en/ecs/user-guide/protect-alibaba-cloud-accounts-and-prevent-credential-leakage)
+- [ECS — User-data and Cloud-init initialization](https://www.alibabacloud.com/help/en/ecs/user-guide/customize-the-initialization-configuration-for-an-instance)
+- [ECS — Protect Alibaba Cloud accounts and prevent credential leakage](https://www.alibabacloud.com/help/en/ecs/user-guide/protect-alibaba-cloud-accounts-and-prevent-credential-leakage)
 - [Alibaba Cloud CLI — ECS RAM role credentials](https://www.alibabacloud.com/help/en/cli/ecs-ram-role)
 - [RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview)
 
-**Thời điểm đối chiếu:** tháng 11/2026. Các ví dụ dùng cho học tập; production phải kiểm tra lại region, image/OS, SDK version, API limits và điều kiện hỗ trợ hiện hành. Đặc biệt, không áp đặt hardening-only cho Windows khi tài liệu sản phẩm chưa hỗ trợ và không dùng policy guardrail mà chưa kiểm tra ảnh hưởng tới workload legacy.
+**Verification date:** November 2026. Examples are for learning purposes; production deployments must verify region, image/OS, SDK versions, API limits, and current support conditions. In particular, do not enforce hardened-only mode on Windows where unsupported by product documentation, and never deploy policy guardrails without assessing impact on legacy workloads.
 
-**Thông điệp thực hành:** Instance metadata giúp ECS tự nhận diện và sử dụng RAM role mà không cần nhúng AccessKey dài hạn, nhưng endpoint này phải được bảo vệ như một thành phần hạ tầng có thể cung cấp quyền cloud. Một thiết kế an toàn cần phối hợp **IMDSv2 bắt buộc trên Linux tương thích, provider tự refresh, RAM ít quyền, kiểm soát SSRF/container egress, theo dõi normal mode và quy trình chuyển đổi có rollback**. Các lớp này bổ sung cho nhau chứ không thay thế nhau.
+**Operational takeaway:** Instance metadata lets ECS identify itself and use RAM roles without hardcoded long-term AccessKeys, yet this endpoint must be protected like an infrastructure component that issues cloud permissions. A secure design combines **mandatory IMDSv2 on compatible Linux, auto-refreshing providers, least-privilege RAM, SSRF/container egress controls, normal-mode monitoring, and rollback-ready migration workflows**. These layers complement rather than replace each other.

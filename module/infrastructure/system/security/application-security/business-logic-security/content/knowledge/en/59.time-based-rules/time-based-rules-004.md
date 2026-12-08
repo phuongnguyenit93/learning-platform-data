@@ -1,224 +1,224 @@
-# Effective date boundary — Ranh giới ngày hiệu lực
+# Effective date boundary — Effective Date Boundaries
 
-## 1. Một mili giây có thể thay đổi quyền lợi nghiệp vụ
+## 1. One millisecond can alter business entitlements
 
-Một chương trình giảm giá kết thúc lúc 00:00 ngày 01/01. Người dùng bấm thanh toán trước mốc này, nhưng yêu cầu phải chờ khóa dữ liệu và chỉ được xử lý sau đó. Hệ thống nên áp dụng giá nào? Nếu người dùng gửi lại cùng yêu cầu sau khi chương trình hết hạn thì có tạo thêm đơn giảm giá không? Nếu chính sách giá mới bắt đầu đúng lúc chính sách cũ kết thúc, phiên bản nào được chọn?
+A discount campaign ends at 00:00 on January 1. A user clicks pay before this instant, but the request waits for a data lock and is processed only afterward. Which price should the system apply? If the user resends the same request after the campaign expires, should another discounted order be created? If a new pricing policy starts at the exact instant the old policy ends, which version is selected?
 
-Đây là các câu hỏi về **effective date boundary**: ranh giới bắt đầu và kết thúc hiệu lực của một quy tắc nghiệp vụ. Những quy tắc này xuất hiện trong giá bán, ưu đãi, hợp đồng, quyền truy cập tạm thời, hạn nộp hồ sơ, thời hạn phê duyệt và lịch mở bán.
+These are questions about **effective date boundaries**: the start and end validity boundaries of a business rule. Such rules appear in pricing, promotions, contracts, temporary access rights, submission deadlines, approval validity periods, and launch schedules.
 
-Lỗi ở ranh giới hiệu lực có thể cho phép áp dụng ưu đãi hết hạn, dùng quyền chưa có hiệu lực, chọn phiên bản giá có lợi bằng cách đổi múi giờ, hoặc giữ một kết quả kiểm tra cũ để thực hiện thao tác sau thời hạn. Đây là lỗi logic ngay cả khi đầu vào không chứa mã độc và người gọi đã đăng nhập hợp lệ.
+Flaws at effective boundaries can allow applying expired promotions, using rights not yet in effect, picking a favorable price version by switching time zones, or holding a stale check result to execute an action past the deadline. These are logic vulnerabilities even when inputs contain no malicious code and the caller is validly authenticated.
 
-Trong bài học này, ví dụ chính là một chương trình giá ưu đãi của tenant, có phiên bản chính sách và thời gian hiệu lực rõ ràng. Mục tiêu là gắn kiểm tra thời gian với quyền theo đối tượng, trạng thái phê duyệt, giao dịch, idempotency và kiểm thử các lịch sự kiện đối kháng.
+In this lesson, the primary example is a tenant promotional pricing program with explicit policy versions and effective periods. The goal is to bind time checks to object-level permissions, approval states, transactions, idempotency, and testing of adversarial event timelines.
 
-## 2. Phân biệt ngày nghiệp vụ, thời điểm và thời hạn
+## 2. Distinguishing business dates, instants, and durations
 
-### 2.1. Ngày không phải là một thời điểm duy nhất
+### 2.1. A date is not a single instant
 
-`2026-12-01` là một ngày lịch. Nó chưa cho biết một thời điểm toàn cầu nếu thiếu múi giờ và quy tắc chuyển đổi. Ngược lại, `2026-11-30T17:00:00Z` là một thời điểm xác định; nó tương ứng với 00:00 ngày 01/12/2026 ở múi giờ `Asia/Ho_Chi_Minh`.
+`2026-12-01` is a calendar date. It does not specify a global instant without a time zone and conversion rules. Conversely, `2026-11-30T17:00:00Z` is a definite instant; it corresponds to 00:00 on 2026-12-01 in `Asia/Ho_Chi_Minh`.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Ngày lịch nghiệp vụ | `2026-12-01` | Hợp đồng hoặc giao diện cấu hình theo ngày |
-| Múi giờ nghiệp vụ | `Asia/Ho_Chi_Minh` | Diễn giải ngày và giờ theo địa phương |
-| Thời điểm tuyệt đối | `2026-11-30T17:00:00Z` | So sánh và lưu mốc thực thi |
-| Khoảng thời gian | Từ đầu tháng đến đầu tháng kế tiếp | Xác định tập thời điểm được áp dụng |
-| Thời lượng | 15 phút kể từ khi cấp báo giá | Giới hạn độ dài của một quyền lợi tạm thời |
+| Business calendar date | `2026-12-01` | Contract or UI configured by date |
+| Business time zone | `Asia/Ho_Chi_Minh` | Interpreting local dates and times |
+| Absolute instant | `2026-11-30T17:00:00Z` | Comparing and storing execution boundaries |
+| Time window | Start of month to start of next month | Defining the set of eligible instants |
+| Duration | 15 minutes from quote issuance | Limiting the length of a temporary entitlement |
 
-Không dùng múi giờ mặc định của máy chạy ứng dụng để diễn giải chính sách. Cùng một bản ghi không được có hiệu lực khác nhau chỉ vì request đi vào instance ở khu vực khác.
+Do not use the application host's default time zone to interpret policies. The same record must not take effect differently simply because requests land on instances in different regions.
 
-### 2.2. Phân biệt hai kiểu yêu cầu
+### 2.2. Distinguishing two types of requirements
 
-“Có hiệu lực trong ngày 31/12 theo múi giờ cửa hàng” là một quy tắc lịch. “Báo giá có hiệu lực trong 15 phút kể từ khi cấp” là một quy tắc thời lượng. Hai quy tắc có thể dùng chung cách so sánh các mốc `Instant`, nhưng cách tạo mốc kết thúc khác nhau.
+"Effective on December 31 in the store's time zone" is a calendar rule. "Quote valid for 15 minutes from issuance" is a duration rule. Both may share how `Instant` boundaries are compared, but how their end instants are constructed differs.
 
-Với ngày lịch, phải xây mốc bắt đầu ngày theo múi giờ nghiệp vụ. Với thời lượng, phải xác định thời điểm cấp và cộng thời lượng theo hợp đồng. Không thay ngày lịch bằng phép cộng cố định 24 giờ trong mọi múi giờ, vì có nơi ngày chuyển giờ mùa hè không dài đúng 24 giờ.
+For calendar dates, build start-of-day instants in the business time zone. For durations, determine the issuance instant and add the duration per contract. Do not replace a calendar day with a fixed 24-hour addition across all time zones, because daylight saving transition days are not always 24 hours long.
 
-## 3. Quy ước khoảng nửa mở: bắt đầu được tính, kết thúc không được tính
+## 3. Half-open interval convention: start inclusive, end exclusive
 
-Một quy ước dễ kết hợp giữa các phiên bản là khoảng **nửa mở**:
+A convention that composes cleanly across versions is the **half-open** interval:
 
 ```text
 [validFrom, validUntil)
 
-Được áp dụng khi:
+Applies when:
     validFrom <= decisionAt
-    và decisionAt < validUntil
+    and decisionAt < validUntil
 ```
 
-`validFrom` được tính vào khoảng; `validUntil` là thời điểm đầu tiên không còn hiệu lực. Quy ước phải được ghi thành hợp đồng chung cho backend, API quản trị, giao diện và tác vụ nền.
+`validFrom` is included in the interval; `validUntil` is the first instant that is no longer effective. This convention must be documented as a shared contract across backend, admin APIs, UI, and background jobs.
 
-Ví dụ chương trình có hiệu lực trong tháng 12/2026 theo giờ Việt Nam:
+Example of a campaign effective throughout December 2026 in Vietnam time:
 
 ```text
-Mốc theo múi giờ nghiệp vụ:
+Boundaries in business time zone:
     validFrom  = 2026-12-01T00:00:00+07:00
     validUntil = 2027-01-01T00:00:00+07:00
 
-Mốc tuyệt đối tương ứng:
+Corresponding absolute boundaries:
     validFrom  = 2026-11-30T17:00:00Z
     validUntil = 2026-12-31T17:00:00Z
 ```
 
-| Thời điểm quyết định theo giờ nghiệp vụ | Kết quả |
+| Decision Instant in Business Time | Outcome |
 | --- | --- |
-| Ngay trước `2026-12-01T00:00:00+07:00` | Chưa có hiệu lực |
-| Đúng `2026-12-01T00:00:00+07:00` | Có hiệu lực |
-| Ngay trước `2027-01-01T00:00:00+07:00` | Còn hiệu lực |
-| Đúng `2027-01-01T00:00:00+07:00` | Hết hiệu lực |
+| Immediately before `2026-12-01T00:00:00+07:00` | Not yet effective |
+| Exactly `2026-12-01T00:00:00+07:00` | Effective |
+| Immediately before `2027-01-01T00:00:00+07:00` | Still effective |
+| Exactly `2027-01-01T00:00:00+07:00` | Expired |
 
-“Ngay trước” phải được hiểu theo độ chính xác mà hệ thống hỗ trợ. Không mặc định database lưu được mọi nano giây chỉ vì kiểu dữ liệu trong Java biểu diễn được nano giây.
+"Immediately before" must be interpreted at the precision supported by the system. Do not assume the database stores every nanosecond just because Java data types can represent nanoseconds.
 
-### 3.1. Vì sao không đặt kết thúc ở 23:59:59.999?
+### 3.1. Why not set the end to 23:59:59.999?
 
-Mốc “cuối ngày” dạng này phụ thuộc vào độ chính xác. Nếu có dữ liệu micro giây, các thời điểm sau `.999000` vẫn có thể thuộc ngày đó nhưng lại bị loại. Nếu một lớp làm tròn thay vì cắt phần lẻ, ranh giới còn có thể bị dịch sang ngày kế tiếp.
+An "end of day" boundary like this depends on precision. With microsecond data, instants after `.999000` still belong to that day yet would be excluded. If a layer rounds instead of truncating fractional parts, the boundary could even shift into the next day.
 
-Nếu giao diện ghi “áp dụng đến hết ngày 31/12”, hãy chuyển thành mốc loại trừ là đầu ngày 01/01 theo múi giờ nghiệp vụ. Không tạo ranh giới bằng cách đoán giá trị phần giây lớn nhất.
+If the UI says "applies through the end of December 31", convert it into an exclusive boundary at the start of January 1 in the business time zone. Do not construct boundaries by guessing the largest fractional second.
 
-### 3.2. Các phiên bản liền nhau
+### 3.2. Adjacent versions
 
 ```text
 V1: [t0, t1)
 V2: [t1, t2)
 
-Tại t1: chỉ V2 có hiệu lực.
+At t1: only V2 is effective.
 ```
 
-Với hai khoảng hữu hạn hợp lệ A và B, chúng chồng lấn khi:
+For two valid finite intervals A and B, they overlap when:
 
 ```text
 A.from < B.until && B.from < A.until
 ```
 
-Hai khoảng chạm nhau tại một đầu mút không chồng lấn. Nếu hỗ trợ không có ngày kết thúc, cần mô hình hóa rõ đầu mút mở về tương lai và điều chỉnh phép so sánh; không dùng một ngày tùy ý như năm 9999 rồi mặc định mọi thành phần đều xử lý giống nhau.
+Two intervals touching at one endpoint do not overlap. If open-ended future intervals without an end date are supported, model the open future bound explicitly and adjust comparisons; do not pick an arbitrary date like year 9999 and assume every component handles it identically.
 
-## 4. Chọn thời điểm nào để đưa ra quyết định?
+## 4. Which instant should be used to decide?
 
-Một thao tác có thể có nhiều timestamp hợp lệ nhưng mang ý nghĩa khác nhau.
+An operation may involve multiple valid timestamps with different meanings.
 
-| Mốc | Ai tạo hoặc quan sát? | Có thể dùng làm căn cứ gì? |
+| Milestone | Who creates or observes it? | What can it serve as evidence for? |
 | --- | --- | --- |
-| `clientSentAt` | Thiết bị người dùng | Chẩn đoán; không tự chứng minh quyền hưởng ưu đãi |
-| `gatewayReceivedAt` | Cổng vào do hệ thống kiểm soát | Căn cứ nhận hồ sơ nếu hợp đồng và cơ chế ghi nhận quy định như vậy |
-| `decisionAt` | Thành phần có thẩm quyền chốt quyết định | Chọn phiên bản và xác nhận điều kiện nghiệp vụ |
-| `committedAt` | Hệ thống lưu trữ theo cơ chế ghi nhận cụ thể | Điều tra hoặc hợp đồng yêu cầu mốc hoàn tất ghi nhận |
-| `providerEventAt` | Nhà cung cấp ngoài | Căn cứ sự kiện nếu nguồn, loại sự kiện và quy tắc chấp nhận đã được xác định |
-| `processedAt` | Consumer hoặc worker | Theo dõi lúc xử lý, có thể muộn hơn lúc sự kiện xảy ra |
+| `clientSentAt` | User device | Diagnostics; does not prove promotional eligibility |
+| `gatewayReceivedAt` | System-controlled ingress gateway | Intake basis if the contract and recording mechanism specify so |
+| `decisionAt` | Authoritative component locking the decision | Selecting policy version and confirming business rules |
+| `committedAt` | Storage system per specific recording mechanism | Investigation or contracts requiring persistence completion time |
+| `providerEventAt` | External provider | Event basis once source, event type, and acceptance rules are defined |
+| `processedAt` | Consumer or worker | Tracking processing time, which may lag event occurrence |
 
-Đừng gọi mọi cột là `createdAt` rồi dùng thay thế lẫn nhau. Tên trường và hợp đồng phải cho biết mốc đó đo điều gì.
+Do not name every column `createdAt` and use them interchangeably. Field names and contracts must state what each milestone measures.
 
-### 4.1. Hợp đồng minh họa: chốt khi giữ được quyền xử lý
+### 4.1. Illustrative contract: lock in when processing authority is held
 
-Trong ví dụ giá ưu đãi, quy định:
+In the promotional pricing example, define:
 
-> Hệ thống chọn chính sách tại `decisionAt`, sau khi đã giành được các khóa cần thiết để chốt đơn. Phiên bản và giá được lưu cùng quyết định. Commit có thể xảy ra sau đó; việc commit không đổi lại thời điểm lựa chọn giá.
+> The system selects the policy at `decisionAt`, after acquiring the locks needed to finalize the order. Version and price are stored alongside the decision. Commit may happen afterward; committing does not retroactively alter the price-selection instant.
 
-Lịch sự kiện:
+Event timeline:
 
 ```text
-23:59:59.800  Request đến API.
-23:59:59.850  Request bắt đầu chờ khóa.
-00:00:00.020  Giành được khóa.
-00:00:00.021  Lấy decisionAt từ nguồn thời gian có thẩm quyền.
-00:00:00.025  Chọn chính sách theo decisionAt.
+23:59:59.800  Request arrives at API.
+23:59:59.850  Request begins waiting for lock.
+00:00:00.020  Lock acquired.
+00:00:00.021  Read decisionAt from authoritative time source.
+00:00:00.025  Select policy using decisionAt.
 ```
 
-Ưu đãi cũ đã hết hạn theo hợp đồng này. Dùng thời điểm trước khi chờ khóa sẽ làm thao tác nhận ưu đãi dựa trên một kiểm tra không còn phù hợp với thời điểm được chọn để chốt.
+The old promotion has expired under this contract. Using the timestamp from before the lock wait would base the promotional claim on a check no longer valid at the finalization milestone.
 
-Nếu `decisionAt` nằm trước ranh giới và commit xảy ra sau ranh giới, quyết định vẫn có thể hợp lệ theo đúng hợp đồng vừa nêu. Không được tự chuyển yêu cầu thành “phải commit trước hạn” mà vẫn kiểm tra bằng timestamp lấy trước commit.
+If `decisionAt` precedes the boundary and commit occurs after the boundary, the decision can still be valid under the stated contract. Do not silently turn the requirement into "must commit before the deadline" while still checking with a pre-commit timestamp.
 
-### 4.2. Có thể chọn thời điểm nhận yêu cầu, nhưng phải thực thi đúng
+### 4.2. Intake time can be chosen, but must be enforced properly
 
-Một cổng tiếp nhận hồ sơ có thể quy định hồ sơ hợp lệ khi được hệ thống nhận trước hạn, dù được xử lý sau đó. Khi ấy phải ghi nhận mốc tiếp nhận bằng thành phần tin cậy, gắn với đúng hồ sơ và bảo đảm hồ sơ thực sự đã được tiếp nhận bền vững theo hợp đồng.
+An intake gateway may specify that submissions are valid if received by the system before the deadline, even if processed later. In that case, a trusted component must record receipt time, bind it to the exact submission, and ensure durable acceptance per contract.
 
-Không chấp nhận timestamp do client gửi như một giấy chứng nhận đã nộp trước hạn. Không cho phép tạo một “vỏ hồ sơ” trước hạn rồi thay toàn bộ nội dung quan trọng sau hạn, trừ khi chính sách cho phép và kiểm soát rõ việc bổ sung.
+Do not accept a client-supplied timestamp as a certificate of timely submission. Do not permit creating a "placeholder shell" before the deadline and replacing all substantive contents after the deadline, unless policy allows and strictly controls amendments.
 
-### 4.3. Báo giá và thanh toán là hai cửa sổ khác nhau
+### 4.3. Quotes and payments are two separate windows
 
-Một báo giá có thể được cấp khi chiến dịch còn hiệu lực và được giữ trong một khoảng riêng. Cần quyết định báo giá được giữ đến `quoteExpiresAt` độc lập hay bị chặn bởi thời điểm chiến dịch kết thúc:
+A quote may be issued while a campaign is active and held for its own duration. Decide whether the quote is held until `quoteExpiresAt` independently or capped by campaign end:
 
 ```text
-Nếu không cho phép giữ giá qua cuối chiến dịch:
+If holding price past campaign end is disallowed:
     quoteExpiresAt = min(issuedAt + holdDuration, campaign.validUntil)
 
-Nếu cho phép giữ giá qua cuối chiến dịch:
-    quoteExpiresAt được tạo theo chính sách giữ giá riêng,
-    gắn với policyVersionId và snapshot báo giá đã được cấp hợp lệ.
+If holding price past campaign end is allowed:
+    quoteExpiresAt is created under a dedicated price-hold policy,
+    bound to policyVersionId and a validly issued quote snapshot.
 ```
 
-Khi thanh toán, phải kiểm tra quyền sở hữu báo giá, trạng thái chưa sử dụng, hạn báo giá và các điều kiện bắt buộc còn lại. Một token hoặc URL báo giá không được biến thành quyền sửa số tiền hay dùng lại nhiều lần. Chữ ký chỉ giúp phát hiện sửa nội dung; phía server vẫn phải thực thi trạng thái và quy tắc chống dùng lại.
+At payment time, verify quote ownership, unused state, quote expiration, and remaining mandatory conditions. A quote token or URL must not turn into a right to alter amounts or reuse multiple times. Signatures only detect tampering; the server must still enforce state and single-use rules.
 
-## 5. Viết các bất biến trước khi viết điều kiện thời gian
+## 5. Write invariants before writing time conditions
 
-Các bất biến cho chính sách giá có thể gồm:
+Invariants for a pricing policy may include:
 
 ```text
-validFrom < validUntil đối với khoảng hữu hạn.
+validFrom < validUntil for finite windows.
 
-Một quyết định mới chỉ dùng phiên bản có trạng thái được phép áp dụng.
-Phiên bản đó phải thuộc đúng tenant và đối tượng nghiệp vụ.
+A new decision only uses a version in an eligible publication state.
+That version must belong to the exact tenant and business object.
 validFrom <= decisionAt < validUntil.
 
-Với cùng tenant và businessKey, không có hai phiên bản được chọn
-cho cùng decisionAt, trừ khi đã định nghĩa quy tắc kết hợp rõ ràng.
+For the same tenant and businessKey, no two versions are selected
+for the same decisionAt, unless an explicit combination rule is defined.
 
-Giá, policyVersionId, decisionAt và operation phải được lưu nhất quán.
-Retry cùng ý định không tạo thêm tác dụng và không tự chọn lại giá.
+Price, policyVersionId, decisionAt, and operation must be persisted consistently.
+Retries of the same intent create no extra effects and do not re-select price.
 
-Client không tự đặt decisionAt, lùi ngày hiệu lực hoặc chọn phiên bản hết hạn.
+Clients cannot set decisionAt, backdate effective dates, or pick expired versions.
 ```
 
-Nếu nghiệp vụ yêu cầu chính sách liên tục không có khoảng trống, đó là một bất biến bổ sung. Không chồng lấn chưa đồng nghĩa không có khoảng trống. Khi không tìm thấy phiên bản phù hợp, phải có kết quả rõ ràng: từ chối, dùng giá nền đã định nghĩa hoặc xử lý theo quy tắc dự phòng được phê duyệt.
+If the business requires continuous coverage with no gaps, that is an additional invariant. Non-overlapping does not imply gap-free. When no matching version is found, a clear outcome is needed: reject, apply a defined base price, or follow an approved fallback rule.
 
-Thời gian hợp lệ cũng không thay thế quyền và trạng thái. Một chương trình đã bị thu hồi không được áp dụng chỉ vì `decisionAt` vẫn nằm giữa hai mốc. Một người dùng của tenant B không được dùng chính sách của tenant A chỉ vì biết `policyVersionId`.
+Valid timing also does not replace permissions and state. A revoked campaign must not apply merely because `decisionAt` still falls between two boundaries. A user in tenant B must not use tenant A's policy just by knowing `policyVersionId`.
 
-## 6. Múi giờ, giờ mùa hè và độ chính xác
+## 6. Time zones, daylight saving time, and precision
 
-### 6.1. Tách dữ liệu nhập lịch khỏi mốc dùng để so sánh
+### 6.1. Separate calendar input data from comparison boundaries
 
-Với giao diện nhập theo ngày, nên giữ được ý định cấu hình ban đầu:
+For date-based configuration UIs, preserve the original configuration intent:
 
 ```text
-startDate:       2026-12-01
+startDate:        2026-12-01
 endDateExclusive: 2027-01-01
-businessZone:    Asia/Ho_Chi_Minh
+businessZone:     Asia/Ho_Chi_Minh
 
-validFrom:       2026-11-30T17:00:00Z
-validUntil:      2026-12-31T17:00:00Z
+validFrom:        2026-11-30T17:00:00Z
+validUntil:       2026-12-31T17:00:00Z
 ```
 
-Ngày và múi giờ giúp giải thích quy tắc; các mốc tuyệt đối giúp thực thi nhất quán. Múi giờ phải lấy từ cấu hình được phép của tenant hoặc đối tượng, không tùy thuộc múi giờ trình duyệt đang gọi API.
+Dates and time zones explain the rule; absolute instants ensure consistent enforcement. The time zone must come from authorized tenant or object configuration, independent of the calling browser's time zone.
 
-Một offset như `+07:00` mô tả độ lệch tại một thời điểm. Tên vùng như `Asia/Ho_Chi_Minh` thể hiện quy tắc múi giờ dùng để diễn giải lịch. Khi chính sách được định nghĩa theo lịch địa phương, không tùy tiện thay tên vùng bằng một offset cố định cho mọi thời điểm tương lai.
+An offset like `+07:00` describes the offset at a point in time. A zone name like `Asia/Ho_Chi_Minh` represents the time-zone rules used to interpret calendars. When policy is defined on a local calendar, do not arbitrarily replace the zone name with a fixed offset for all future instants.
 
-### 6.2. DST tạo giờ không tồn tại hoặc xuất hiện hai lần
+### 6.2. DST creates non-existent or twice-occurring hours
 
-Ở vùng có chuyển đổi giờ mùa hè, một ngày có thể dài 23 hoặc 25 giờ. Một giờ địa phương có thể không tồn tại khi đồng hồ nhảy tới, hoặc có hai offset hợp lệ khi đồng hồ lùi lại.
+In regions with daylight saving transitions, a day may last 23 or 25 hours. A local hour may not exist when clocks spring forward, or may have two valid offsets when clocks fall back.
 
-Với đầu vào chỉ có ngày, có thể quy định mốc là thời điểm bắt đầu hợp lệ đầu tiên của ngày trong múi giờ đó. Với đầu vào đủ ngày và giờ, phải quy định cách xử lý giờ không tồn tại và giờ nhập nhằng: từ chối để người cấu hình chọn lại, hoặc yêu cầu lựa chọn offset hợp lệ cụ thể.
+For date-only inputs, the boundary can be defined as the first valid instant of that day in that zone. For full date-and-time inputs, define how missing and ambiguous hours are handled: reject so the configurator re-selects, or require specifying an explicit valid offset.
 
-Không để hành vi mặc định khác nhau giữa thư viện frontend và backend âm thầm quyết định ngày hiệu lực. Nếu một ngày lịch bị bỏ qua do thay đổi múi giờ, cần kiểm tra kết quả chuyển đổi và các bất biến, thay vì mặc định mọi ngày nhập đều tạo thành một khoảng có độ dài dương.
+Do not let differing defaults between frontend and backend libraries silently decide effective dates. If a calendar date is skipped due to a time-zone change, verify the conversion output and invariants instead of assuming every input date yields a positive-length window.
 
-### 6.3. Chuẩn hóa độ chính xác có chủ đích
+### 6.3. Deliberately normalize precision
 
-Java `Instant` có phần nano giây, còn nơi lưu trữ hoặc giao thức có thể chỉ giữ mili giây hay micro giây. Phải xác định độ chính xác được hỗ trợ và quy tắc chấp nhận đầu vào.
+Java `Instant` has nanosecond resolution, while storage or protocols may keep only milliseconds or microseconds. Supported precision and input acceptance rules must be defined.
 
-- Chuẩn hóa hoặc từ chối độ chính xác vượt hợp đồng ngay khi cấu hình chính sách.
-- Đọc lại các mốc đã lưu và kiểm tra vẫn còn `validFrom < validUntil`.
-- Kiểm tra các mốc đúng ranh giới theo độ chính xác thực sự đi qua API, driver và database.
-- Nếu làm tròn làm đổi ý nghĩa ranh giới, phải báo lỗi hoặc yêu cầu cấu hình lại, không âm thầm nới hạn.
+- Normalize or reject precision exceeding the contract when configuring policies.
+- Read back stored timestamps and verify `validFrom < validUntil` still holds.
+- Test exact boundaries at the precision that actually passes through API, driver, and database.
+- If rounding alters boundary semantics, raise an error or require reconfiguration rather than silently loosening limits.
 
-Khi dùng epoch, đơn vị phải rõ ràng. Epoch giây bị đọc thành mili giây hoặc ngược lại có thể làm hạn hiệu lực lệch rất xa. Kiểm tra kiểu dữ liệu, đơn vị, khoảng giá trị và lỗi tràn; không chỉ kiểm tra trường có phải một số hay không.
+When using epochs, units must be unambiguous. Epoch seconds read as milliseconds or vice versa can skew effective bounds drastically. Validate data type, unit, value range, and overflow; do not merely check whether a field is numeric.
 
-### 6.4. Quy tắc múi giờ có thể thay đổi
+### 6.4. Time-zone rules can change
 
-Với lịch tương lai, cần chọn một trong các ý nghĩa: giữ cố định `Instant` đã phê duyệt, hoặc giữ ý định giờ địa phương và cho phép tính lại khi quy tắc múi giờ thay đổi. Lựa chọn phải được ghi rõ trong chính sách quản trị.
+For future schedules, choose one of the following meanings: keep the approved `Instant` fixed, or preserve local-time intent and allow recalculation when time-zone rules change. The choice must be documented in governance policy.
 
-Nếu tính lại làm thay đổi thời điểm hiệu lực, nên tạo phiên bản điều chỉnh và ghi audit thay vì âm thầm thay lịch đã công bố. Với quyết định đã thực hiện, cần lưu mốc tuyệt đối và phiên bản đã dùng để không diễn giải lại lịch sử bằng quy tắc mới.
+If recalculation alters effective instants, create an adjustment version with audit logging rather than silently mutating published schedules. For past decisions, persist absolute instants and applied versions so history is never reinterpreted under new rules.
 
-## 7. Biểu diễn cửa sổ hiệu lực trong Java
+## 7. Representing effective windows in Java
 
-### 7.1. Một kiểu dữ liệu có bất biến rõ ràng
+### 7.1. A data type with explicit invariants
 
-Ví dụ dùng Java record và `java.time`; record yêu cầu phiên bản Java hỗ trợ cú pháp này. Kiểu dữ liệu dưới đây chỉ mô hình hóa khoảng hữu hạn, chưa bao gồm quyền, trạng thái hay giao dịch.
+Example uses Java records and `java.time`; records require a Java version supporting this syntax. The type below models only a finite interval, excluding permissions, states, or transactions.
 
 ```java
 import java.time.Instant;
@@ -240,9 +240,9 @@ public record EffectiveWindow(Instant from, Instant until) {
 }
 ```
 
-Không dùng `decisionAt <= until` cho một nhánh và `< until` cho nhánh khác. Việc gom phép kiểm tra vào một kiểu dữ liệu giúp giảm sai lệch, nhưng truy vấn SQL, consumer và công cụ quản trị cũng phải dùng cùng quy ước.
+Do not use `decisionAt <= until` in one branch and `< until` in another. Consolidating checks in one type reduces drift, but SQL queries, consumers, and admin tools must use the same convention.
 
-### 7.2. Chuyển ngày lịch sang mốc tuyệt đối
+### 7.2. Converting calendar dates to absolute boundaries
 
 ```java
 import java.time.LocalDate;
@@ -271,11 +271,11 @@ public final class EffectiveWindows {
 }
 ```
 
-`atStartOfDay(zone)` chọn thời điểm bắt đầu hợp lệ của ngày theo quy tắc vùng; không phải lời khẳng định rằng luôn có đúng 00:00 tại mọi ngày và mọi vùng. Constructor của `EffectiveWindow` tiếp tục chặn kết quả không tạo thành khoảng tăng nghiêm ngặt. Nếu hợp đồng bắt buộc từ chối mọi ngày bị điều chỉnh so với giờ nhập, cần kiểm tra bổ sung thay vì chỉ dựa vào phương thức này.
+`atStartOfDay(zone)` picks the valid start instant of the date per zone rules; it is not a guarantee that 00:00 always exists on every date in every zone. `EffectiveWindow`'s constructor further blocks outputs that do not form a strictly increasing interval. If the contract mandates rejecting any date adjusted relative to entered clock time, add explicit checks rather than relying solely on this method.
 
-Nếu người dùng nhập ngày kết thúc bao gồm cả ngày đó, chuyển sang `endDateExclusive = inclusiveEndDate.plusDays(1)` sau khi kiểm tra miền dữ liệu được hỗ trợ. Không cộng 24 giờ vào một `Instant` để thay cho “ngày lịch kế tiếp” tại mọi múi giờ.
+If a user inputs an inclusive end date, convert it to `endDateExclusive = inclusiveEndDate.plusDays(1)` after validating supported date bounds. Do not add 24 hours to an `Instant` as a substitute for "next calendar day" across time zones.
 
-### 7.3. Lấy thời gian một lần cho một quyết định
+### 7.3. Reading time once per decision
 
 ```java
 import java.time.Clock;
@@ -295,52 +295,52 @@ public final class WindowDecision {
 }
 ```
 
-Tiêm `Clock` giúp kiểm thử đúng mốc mà không phải đợi thời gian thật. Trong dịch vụ đầy đủ, phải gọi nó ở đúng thời điểm mà hợp đồng đã chọn. Nếu database là nguồn thời gian có thẩm quyền cho giao dịch, dùng mốc do database trả về thay cho việc lấy thêm thời gian độc lập từ JVM.
+Injecting `Clock` enables testing exact instants without waiting in real time. In a full service, call it at the exact milestone selected by the contract. If the database is the authoritative time source for the transaction, use the timestamp returned by the database instead of independently sampling JVM time.
 
-Không viết kiểm tra bằng hai lần đọc đồng hồ:
+Do not write checks with two separate clock reads:
 
 ```java
-// Hai phép kiểm tra có thể quan sát hai thời điểm khác nhau.
+// The two checks may observe two different instants.
 boolean effective = !clock.instant().isBefore(window.from())
         && clock.instant().isBefore(window.until());
 ```
 
-Dù khoảng chỉ dài vài mili giây, mỗi quyết định vẫn cần một `decisionAt` duy nhất để so sánh, lưu kết quả và giải thích về sau.
+Even if the interval is only milliseconds apart, each decision needs a single `decisionAt` for comparisons, persistence, and later explanation.
 
-## 8. Gắn kiểm tra thời gian với giao dịch và phiên bản
+## 8. Binding time checks to transactions and versions
 
-### 8.1. Kiểm tra trước rồi dùng sau là một khoảng hở
+### 8.1. Checking early and acting later creates a gap
 
 ```text
-T1: Kiểm tra ưu đãi còn hạn.
-T2: Chờ khóa, gọi dịch vụ ngoài hoặc đứng trong hàng đợi.
-T3: Tạo đơn bằng giá ưu đãi đã kiểm tra ở T1.
+T1: Check promotion is still valid.
+T2: Wait for lock, call external service, or sit in queue.
+T3: Create order using promotional price checked at T1.
 ```
 
-Nếu hợp đồng yêu cầu chốt tại T3, phép kiểm tra T1 không đủ. Ngoài việc đi qua ranh giới thời gian, chính sách có thể bị thu hồi hoặc thay phiên bản trong khoảng chờ.
+If the contract requires finalizing at T3, the T1 check is insufficient. Beyond crossing a time boundary, the policy could be revoked or version-switched during the wait.
 
-Cần đặt điểm quyết định trong giao dịch ghi kết quả, phối hợp với những thay đổi chính sách liên quan. Một cách làm là khóa một bản ghi phạm vi chính sách tồn tại sẵn cho `(tenantId, businessKey)`. Cả thao tác xuất bản, thu hồi và chọn phiên bản để áp dụng đều tuân thủ cùng quy tắc phối hợp.
+Place the decision point inside the transaction that writes the outcome, coordinated with relevant policy mutations. One approach is locking a pre-existing policy-scope record for `(tenantId, businessKey)`. Publishing, revoking, and version-selection operations all follow the same coordination rule.
 
-Chỉ khóa phiên bản đang có chưa chắc ngăn được một phiên bản chồng lấn mới được chèn. Khóa một truy vấn trả về không dòng cũng không tự tạo “khóa cho sự vắng mặt” trong mọi cơ chế database. Cần khóa phạm vi cha, ràng buộc chống chồng lấn hoặc mức cô lập với quy tắc retry phù hợp.
+Locking only currently existing versions does not necessarily stop a new overlapping version from being inserted. Locking a zero-row query also does not automatically create a "lock on absence" in every database engine. Lock the parent scope, use exclusion constraints, or use isolation levels with proper retry rules.
 
-### 8.2. Phác thảo một giao dịch có điểm quyết định rõ ràng
+### 8.2. Sketch of a transaction with an explicit decision point
 
-SQL dưới đây minh họa cú pháp PostgreSQL và thứ tự thao tác. Các biến có dấu `:` là tham số do backend kiểm soát; đây chưa phải triển khai đầy đủ.
+The SQL below illustrates PostgreSQL syntax and operation order. Variables prefixed with `:` are backend-controlled parameters; this is not yet a complete implementation.
 
 ```sql
 BEGIN;
 
--- Mọi đường thay đổi lịch của businessKey cùng phối hợp qua bản ghi này.
+-- All schedule-mutation paths for businessKey coordinate through this row.
 SELECT business_key
 FROM policy_scope
 WHERE tenant_id = :trusted_tenant_id
   AND business_key = :business_key
 FOR UPDATE;
 
--- Lấy đúng một mốc sau khi đã giành các khóa quyết định cần thiết.
+-- Sample a single instant after acquiring necessary decision locks.
 SELECT clock_timestamp() AS decision_at;
 
--- Backend dùng chính giá trị vừa nhận làm :decision_at.
+-- Backend binds the exact value received as :decision_at.
 SELECT policy_version_id, price, currency
 FROM price_policy_version
 WHERE tenant_id = :trusted_tenant_id
@@ -349,152 +349,152 @@ WHERE tenant_id = :trusted_tenant_id
   AND valid_from <= :decision_at
   AND :decision_at < valid_until;
 
--- Xác nhận chỉ có đúng một phiên bản, hoặc xử lý không có phiên bản
--- theo chính sách. Nếu có nhiều phiên bản ngoài dự kiến: không chọn tùy ý.
--- Ghi operation, decision_at, policy_version_id, snapshot giá và outbox
--- trong cùng giao dịch, sau khi kiểm tra các điều kiện nghiệp vụ khác.
+-- Verify exactly one version, or handle missing version per policy.
+-- If unexpectedly multiple versions exist: do not pick arbitrarily.
+-- Persist operation, decision_at, policy_version_id, price snapshot, and outbox
+-- within the same transaction, after checking other business conditions.
 
 COMMIT;
 ```
 
-Trong PostgreSQL, `CURRENT_TIMESTAMP` và `now()` biểu diễn mốc đầu giao dịch; một giao dịch chờ lâu không tự làm các giá trị đó tiến tới thời điểm vừa giành được khóa. `statement_timestamp()` gắn với mốc bắt đầu statement. `clock_timestamp()` đọc thời gian đồng hồ tại lúc gọi. Khi cần thời gian sau chờ khóa, phải chọn đúng hàm và vị trí gọi, rồi giữ lại một kết quả duy nhất.
+In PostgreSQL, `CURRENT_TIMESTAMP` and `now()` represent transaction start time; a transaction that waits a long time does not advance those values to when locks were acquired. `statement_timestamp()` binds to statement start time. `clock_timestamp()` reads wall-clock time when called. When post-lock-wait time is needed, pick the right function and placement, then retain a single result.
 
-Không gọi `clock_timestamp()` độc lập ở từng vế điều kiện hoặc từng dòng để rồi lưu một timestamp khác làm bằng chứng quyết định. Mã giả trên lấy mốc qua một lệnh riêng sau thao tác khóa. Những khóa bổ sung bắt buộc cho điểm quyết định cũng phải được giành trước mốc đó theo thứ tự nhất quán.
+Do not call `clock_timestamp()` independently in different clauses or rows and then store a different timestamp as decision evidence. The sketch above reads the instant via a separate statement after locking. Any additional locks required for the decision point must also be acquired before that instant in a consistent order.
 
-Giao dịch vẫn cần xử lý idempotency, quyền đối tượng, kiểm tra số lượng dòng và rollback khi thất bại. Nếu bản ghi `policy_scope` không tồn tại, phải xử lý rõ ràng; không được tiếp tục như thể đã khóa được phạm vi.
+The transaction must still handle idempotency, object authorization, row-count verification, and rollback on failure. If the `policy_scope` row does not exist, handle it explicitly; do not proceed as if the scope were locked.
 
-### 8.3. Không gọi dịch vụ ngoài dưới giả định transaction bao trùm mọi thứ
+### 8.3. Do not call external services assuming the transaction covers everything
 
-Một database transaction không tự rollback được khoản tiền đã thu ở nhà cung cấp khác. Có thể ghi đơn, snapshot và sự kiện outbox trước, rồi thực hiện thanh toán theo state machine có điều kiện của báo giá hoặc đơn.
+A database transaction cannot automatically roll back funds already captured at an external provider. You can persist the order, snapshot, and outbox event first, then execute payment under the quote's or order's conditional state machine.
 
-Nếu thanh toán cần một cửa sổ hiệu lực riêng, phải kiểm tra cửa sổ đó tại chuyển trạng thái tương ứng. Không lấy việc transaction tạo đơn đã thành công để suy ra rằng mọi hành động tương lai đều được miễn kiểm tra hạn.
+If payment requires its own validity window, enforce that window at the corresponding state transition. Do not infer from a successful order-creation transaction that all future actions are exempt from deadline checks.
 
-## 9. Phiên bản lịch, chồng lấn và lùi ngày hiệu lực
+## 9. Calendar versions, overlaps, and backdating effective dates
 
-### 9.1. Một phiên bản được phê duyệt không nên bị sửa âm thầm
+### 9.1. An approved version should not be silently edited
 
-Thay đổi giá, ngày hiệu lực hoặc phạm vi áp dụng của phiên bản đã xuất bản có thể làm lịch sử không còn giải thích được. Nên tạo phiên bản thay thế với người sửa, lý do, phạm vi, thời điểm ghi nhận và quy trình phê duyệt tương ứng.
+Changing the price, effective dates, or scope of a published version can make history unexplainable. Create a replacement version capturing editor, reason, scope, recording instant, and corresponding approval workflow.
 
 ```text
 DRAFT -> APPROVED -> PUBLISHED
                        |
                        +-> REVOKED
 
-Trạng thái thời gian tại decisionAt được suy ra riêng:
+Time status at decisionAt is derived separately:
     SCHEDULED: decisionAt < validFrom
     EFFECTIVE: validFrom <= decisionAt < validUntil
     ENDED:     validUntil <= decisionAt
 ```
 
-`PUBLISHED` thể hiện đã được phép đưa vào lịch, không có nghĩa luôn đang hiệu lực. Tương tự, việc nằm trong khoảng thời gian không tự chuyển bản nháp thành chính sách đã phê duyệt.
+`PUBLISHED` indicates clearance to enter the schedule, not that it is currently effective at all times. Likewise, falling within the time range does not automatically turn a draft into an approved policy.
 
-### 9.2. Chống chồng lấn phải bao phủ cập nhật đồng thời
+### 9.2. Overlap prevention must cover concurrent updates
 
-Hai quản trị viên có thể cùng đọc thấy “không có khoảng chồng lấn”, rồi mỗi người chèn một phiên bản mới. Kiểm tra bằng truy vấn trước khi ghi mà không có cơ chế chống cạnh tranh không bảo vệ được bất biến.
+Two administrators may simultaneously read "no overlapping windows", and each insert a new version. Pre-write query checks without concurrency control do not protect the invariant.
 
-Đường xuất bản cần phối hợp theo đúng `(tenantId, businessKey)` và kiểm tra tất cả khoảng liên quan trong cùng cơ chế bảo vệ. Nếu database hỗ trợ ràng buộc chống giao nhau phù hợp mô hình dữ liệu, có thể dùng thêm ràng buộc đó làm lớp bảo vệ. Nếu chính sách cho phép nhiều lớp ưu đãi cùng hiệu lực, phải định nghĩa thứ tự hoặc phép kết hợp rõ ràng thay vì dùng “bản ghi đọc được đầu tiên”.
+Publishing paths must coordinate on the exact `(tenantId, businessKey)` and inspect all relevant windows under the same protection mechanism. If the database supports exclusion constraints fitting the data model, add them as an extra layer of defense. If policy allows multiple promotional tiers concurrently, define explicit precedence or combination rules instead of taking "the first row read".
 
-### 9.3. Lùi ngày hiệu lực là quyền nghiệp vụ riêng
+### 9.3. Backdating effective dates is a distinct business permission
 
-Cho phép sửa `validFrom` về quá khứ có thể làm phát sinh hoàn tiền, tính lại phí hoặc thay đổi kết quả duyệt trước đây. Không nên trao quyền này chỉ vì người dùng có quyền chỉnh tên chương trình.
+Allowing `validFrom` to be set into the past can trigger refunds, fee recalculations, or changes to previously approved outcomes. Do not grant this permission simply because a user can edit a campaign name.
 
-Cần tách **thời gian có hiệu lực trong nghiệp vụ** khỏi **thời gian hệ thống ghi nhận thay đổi**:
-
-```text
-validFrom / validUntil: thay đổi được quy định áp dụng cho giai đoạn nào
-recordedAt:             hệ thống biết và ghi nhận thay đổi lúc nào
-decisionAt:             thao tác cụ thể đã chọn chính sách lúc nào
-```
-
-Ví dụ một quyết định điều chỉnh được ghi nhận ngày 10 nhưng có hiệu lực từ ngày 01. Điều đó không có nghĩa hệ thống đã biết chính sách này ở ngày 05. Khi cần điều chỉnh giao dịch cũ, thực hiện quy trình điều chỉnh có tham chiếu, không ghi đè snapshot để làm như giá mới đã luôn được áp dụng.
-
-Quyền lùi ngày cần phạm vi, lý do, phê duyệt và audit phù hợp. Không nhận trường `effectiveAt` tùy ý trong API mua hàng thông thường rồi dùng nó thay cho thời điểm quyết định của server.
-
-## 10. Retry, hàng đợi và sự kiện đến muộn
-
-### 10.1. Retry không phải một quyết định mới nếu kết quả đã được chốt
-
-Giả sử lần đầu tạo đơn thành công lúc 23:59:59 nhưng response bị mất. Người dùng retry cùng idempotency key lúc 00:00:01. Nếu hệ thống kiểm tra ưu đãi hiện tại trước khi tra kết quả cũ, nó có thể trả “hết hạn” dù đơn ưu đãi đã được tạo, khiến người dùng tiếp tục gửi yêu cầu mới hoặc bị thu tiền lần nữa.
-
-Luồng xử lý nên phân biệt phát lại kết quả đã có với thực hiện tác dụng mới:
+Separate **business effective time** from **system recording time**:
 
 ```text
-1. Xác thực người gọi và quyền đối với operation liên quan.
-2. Tra idempotency theo tenant, loại thao tác và key.
-3. Đối chiếu hash của các tham số nghiệp vụ đã chuẩn hóa.
-4. Nếu có kết quả cuối đã lưu: trả lại theo hợp đồng API, không tạo đơn mới.
-5. Nếu chưa có quyết định cuối: phối hợp xử lý và kiểm tra hiệu lực
-   tại điểm quyết định được quy định cho lần thực thi này.
-6. Lưu kết quả, snapshot chính sách và tác dụng nghiệp vụ nguyên tử.
+validFrom / validUntil: period to which the change is specified to apply
+recordedAt:             when the system learned of and recorded the change
+decisionAt:             when a specific operation selected the policy
 ```
 
-Cùng key nhưng khác nội dung phải bị xử lý như xung đột, không được lấy snapshot giá cũ để mua một sản phẩm hay số lượng khác. Phát lại kết quả cũng không cấp quyền xem dữ liệu của operation cho một chủ thể đã mất quyền truy cập; cần kiểm tra quyền trả kết quả theo hợp đồng bảo mật hiện hành.
+For example, an adjustment decision is recorded on the 10th but effective from the 1st. That does not mean the system knew about this policy on the 5th. When old transactions must be adjusted, execute a referenced adjustment workflow rather than overwriting snapshots as if the new price had always been applied.
 
-Tạo một bản ghi `IN_PROGRESS` trước hạn không tự giữ ưu đãi. Nếu nghiệp vụ muốn giữ quyền tại lúc tiếp nhận, phải tạo một reservation hoặc báo giá được cấp hợp lệ, với snapshot, thời hạn và giới hạn sử dụng riêng.
+Backdating permissions require proper scope, justification, approval, and audit. Do not accept an arbitrary `effectiveAt` field in standard purchase APIs and substitute it for the server's decision instant.
 
-Thời gian lưu chống trùng phải bao phủ cửa sổ retry và delivery liên quan. Nếu xóa idempotency record trong khi một sự kiện cũ vẫn có thể được phát lại, cần ràng buộc nghiệp vụ hoặc dấu vết operation đủ để không tạo thêm tác dụng. “Key hết hạn” không có nghĩa một lần mua đã hoàn tất được phép thực hiện lại ngoài ý muốn.
+## 10. Retries, queues, and late-arriving events
 
-### 10.2. Vào hàng đợi trước hạn chưa chắc được thực hiện sau hạn
+### 10.1. Retries are not new decisions if the outcome is already locked
 
-Nếu hợp đồng dùng `decisionAt` tại consumer, thời điểm enqueue không quyết định quyền lợi. Consumer phải kiểm tra tại điểm chốt, không tin một trường `eligible=true` từ bước API chạy trước đó.
+Suppose an order creation succeeds at 23:59:59, but the response is lost. The user retries with the same idempotency key at 00:00:01. If the system checks current promotion validity before looking up prior outcomes, it may return "expired" even though the discounted order was created, causing the user to submit a new request or get charged twice.
 
-Nếu hợp đồng dùng thời điểm tiếp nhận bền vững, consumer có thể xử lý sau hạn dựa trên receipt tin cậy. Receipt phải gắn với nội dung đã được chốt và không cho client tùy ý sửa mốc hoặc thay payload sau đó.
+Processing flows must distinguish replaying an existing outcome from executing a new side effect:
 
-Hai mô hình đều có thể hợp lệ. Lỗi xuất hiện khi API dùng một mô hình còn consumer dùng mô hình khác, hoặc khi retry vô tình thay đổi mốc căn cứ.
+```text
+1. Authenticate caller and verify permissions on the relevant operation.
+2. Look up idempotency by tenant, operation type, and key.
+3. Verify hash of canonicalized business parameters.
+4. If a final stored result exists: return it per API contract; create no new order.
+5. If no final decision exists: coordinate processing and check validity
+   at the decision point specified for this execution.
+6. Persist outcome, policy snapshot, and business side effects atomically.
+```
 
-### 10.3. Event time và processing time
+Same key with different parameters must be treated as a conflict, never reusing an old price snapshot to buy a different product or quantity. Replaying an outcome also does not grant data-read access to a principal who lost access rights; verify result-read permissions per current security contract.
 
-Webhook thanh toán có thể đến sau ranh giới, trong khi nhà cung cấp ghi nhận một sự kiện trước ranh giới. Cần định nghĩa chính xác sự kiện nào có ý nghĩa: khởi tạo thanh toán, ủy quyền, thu tiền thành công hay một trạng thái khác. Không thể thay thế chúng chỉ vì tất cả đều có timestamp.
+Creating an `IN_PROGRESS` record before the deadline does not automatically reserve the promotion. If business rules require locking in the benefit at intake, create a validly issued reservation or quote with its own snapshot, expiration, and usage limits.
 
-Nếu cho phép dùng thời gian từ nhà cung cấp, cần:
+Deduplication retention must cover relevant retry and delivery windows. If idempotency records are purged while an old event can still be replayed, business constraints or operation trails must suffice to avoid duplicating side effects. "Key expired" does not mean an already completed purchase may execute again unintentionally.
 
-- Xác minh nguồn và tính toàn vẹn thông báo theo giao thức của nhà cung cấp.
-- Đối chiếu tenant, đơn, số tiền, loại tiền và mã sự kiện.
-- Ghi riêng `providerEventAt`, `receivedAt` và `processedAt`.
-- Quy định cửa sổ chấp nhận sự kiện đến muộn và cách xử lý sự kiện không hợp lệ.
-- Chống trùng và chống chuyển trạng thái lùi khi sự kiện đến sai thứ tự.
+### 10.2. Entering a queue before the deadline does not guarantee post-deadline execution
 
-Thông báo có chữ ký hợp lệ không tự chứng minh rằng mọi loại timestamp trong đó đều phù hợp làm mốc nghiệp vụ. Phải biết ngữ nghĩa của trường được chọn. Một timestamp do người dùng chèn vào metadata không trở thành thời gian có thẩm quyền chỉ vì nó được gửi lại trong webhook.
+If the contract uses `decisionAt` at the consumer, enqueue time does not decide entitlement. The consumer must evaluate at the finalization point rather than trusting an `eligible=true` flag from an earlier API step.
 
-Nếu thêm thời gian gia hạn, hãy biểu diễn nó thành cửa sổ nghiệp vụ được phê duyệt. Ví dụ thời hạn nhận thông báo có thể khác thời hạn sự kiện được phép xảy ra. Không rải các phép cộng “thêm 30 giây cho chắc” ở nhiều nơi, vì chúng âm thầm thay đổi ranh giới hiệu lực.
+If the contract uses durable intake time, the consumer may process after the deadline based on a trusted receipt. The receipt must bind to the locked content and prevent clients from altering timestamps or payloads afterward.
 
-## 11. Các đường lạm dụng thường gặp
+Both models can be valid. Bugs arise when the API assumes one model and the consumer assumes the other, or when retries inadvertently shift the reference milestone.
 
-| Hành vi | Lỗ hổng bị khai thác | Cách bảo vệ |
+### 10.3. Event time vs. processing time
+
+A payment webhook may arrive after the boundary while the provider recorded an event before the boundary. Define precisely which event is meaningful: payment initiation, authorization, successful capture, or another status. They are not interchangeable merely because all carry timestamps.
+
+If using provider timestamps is permitted, you must:
+
+- Verify message origin and integrity per the provider's protocol.
+- Reconcile tenant, order, amount, currency, and event ID.
+- Record `providerEventAt`, `receivedAt`, and `processedAt` separately.
+- Define late-event acceptance windows and handling for invalid events.
+- Deduplicate and prevent backward state transitions when events arrive out of order.
+
+A validly signed notification does not automatically prove every timestamp inside it is suitable as a business milestone. You must understand the semantics of the chosen field. A user-injected metadata timestamp does not become authoritative time merely by being echoed in a webhook.
+
+If a grace period is added, model it as an approved business window. For example, the deadline to receive notifications may differ from the deadline for events to occur. Do not scatter "add 30 seconds just in case" throughout code, as that silently alters effective boundaries.
+
+## 11. Common abuse vectors
+
+| Behavior | Exploited Flaw | Defense |
 | --- | --- | --- |
-| Đổi đồng hồ điện thoại | Backend tin `clientSentAt` | Lấy thời gian từ nguồn có thẩm quyền; timestamp client chỉ hỗ trợ chẩn đoán |
-| Đổi offset hoặc múi giờ request | Cùng ngày được diễn giải khác nhau | Múi giờ nghiệp vụ do server kiểm soát, định dạng API rõ ràng |
-| Gửi request trước hạn rồi cố tình giữ xử lý lâu | Kiểm tra ở đầu request, dùng kết quả sau chờ | Chốt rõ điểm quyết định hoặc tạo reservation có hạn |
-| Gọi trực tiếp API sau khi nút đã bị khóa | Chỉ frontend kiểm tra countdown | Backend thực thi điều kiện tại thao tác gây tác dụng |
-| Chọn thủ công phiên bản giá cũ | Server tin `policyVersionId` từ client | Server chọn phiên bản; kiểm tra tenant, trạng thái và cửa sổ hiệu lực |
-| Retry qua ranh giới để tạo nhiều kết quả | Chống trùng không gắn với tác dụng nghiệp vụ | Idempotency, định danh operation và ràng buộc duy nhất |
-| Xuất bản hai khoảng chồng lấn đồng thời | Kiểm tra giao nhau không có cơ chế đồng bộ | Phối hợp cấp phạm vi, transaction và ràng buộc phù hợp |
-| Sửa lùi ngày chương trình | Quyền sửa cấu hình quá rộng | Tách quyền lùi ngày, phê duyệt và audit |
-| Dùng cache ưu đãi đã thu hồi | Quyết định dựa trên cache không còn hợp lệ | Kiểm tra trạng thái hoặc phiên bản tại nguồn có thẩm quyền |
-| Dùng lại báo giá đã thanh toán | Token đúng chữ ký nhưng không có trạng thái sử dụng | Kiểm tra ownership, hạn và chuyển trạng thái nguyên tử |
+| Changing phone clock | Backend trusts `clientSentAt` | Read time from authoritative source; client timestamps are diagnostic only |
+| Changing request offset or time zone | Same date interpreted differently | Server-controlled business time zone, explicit API format |
+| Submitting before deadline and delaying processing | Checked at request entry, used after wait | Pin decision point clearly or create time-limited reservation |
+| Calling API directly after UI button disables | Only frontend checks countdown | Backend enforces conditions at side-effecting operation |
+| Manually selecting an old price version | Server trusts client `policyVersionId` | Server selects version; checks tenant, state, and effective window |
+| Retrying across boundary to create multiple outcomes | Deduplication unbound from business effects | Idempotency, operation ID, and unique constraints |
+| Publishing two overlapping windows concurrently | Intersection check lacks synchronization | Scope-level coordination, transactions, and appropriate constraints |
+| Backdating campaign start | Overly broad config edit permissions | Separate backdating permission, approval, and audit |
+| Using cached revoked promotion | Decisions rely on stale cache | Verify state or version at authoritative source |
+| Reusing an already paid quote | Validly signed token lacks usage state | Verify ownership, expiration, and atomic state transition |
 
-Những thao tác này thường dùng đúng endpoint và kiểu dữ liệu hợp lệ. Kiểm thử chỉ tìm chuỗi SQL injection hoặc quyền truy cập route sẽ không phát hiện đầy đủ lỗi về thời gian và thứ tự nghiệp vụ.
+These actions typically hit legitimate endpoints with valid data types. Testing only for SQL injection strings or route access will miss temporal and business-ordering vulnerabilities.
 
-## 12. Kiểm thử ranh giới bằng đồng hồ điều khiển được
+## 12. Testing boundaries with controllable clocks
 
-### 12.1. Ma trận tối thiểu cho một khoảng hữu hạn
+### 12.1. Minimum matrix for a finite interval
 
-Với `from < until`, chọn `epsilon` phù hợp độ chính xác được hỗ trợ và nhỏ hơn độ dài khoảng:
+With `from < until`, pick `epsilon` matching supported precision and smaller than the interval length:
 
-| Mốc kiểm thử | Kết quả mong đợi |
+| Test Milestone | Expected Outcome |
 | --- | --- |
-| `from - epsilon` | Chưa hiệu lực |
-| `from` | Có hiệu lực |
-| `from + epsilon` | Có hiệu lực, nếu vẫn nhỏ hơn `until` |
-| `until - epsilon` | Có hiệu lực |
-| `until` | Hết hiệu lực |
-| `until + epsilon` | Hết hiệu lực |
-| `from == until` | Cấu hình không hợp lệ |
-| `from > until` | Cấu hình không hợp lệ |
+| `from - epsilon` | Not yet effective |
+| `from` | Effective |
+| `from + epsilon` | Effective, if still less than `until` |
+| `until - epsilon` | Effective |
+| `until` | Expired |
+| `until + epsilon` | Expired |
+| `from == until` | Invalid configuration |
+| `from > until` | Invalid configuration |
 
-Nếu phần kiểm tra thuần Java dùng nano giây nhưng database chỉ lưu micro giây, cần có cả kiểm thử qua lưu trữ với `epsilon` tương ứng. Một bộ unit test đúng trong bộ nhớ không chứng minh phép round-trip qua database giữ nguyên ranh giới.
+If pure Java checks use nanoseconds while the database stores microseconds, include storage round-trip tests with corresponding `epsilon`. An in-memory unit test passing does not prove database round-trips preserve boundaries.
 
-Ví dụ tạo đồng hồ cố định cho đúng mốc kết thúc:
+Example creating a fixed clock at the exact end milestone:
 
 ```java
 import java.time.Clock;
@@ -508,114 +508,114 @@ EffectiveWindow window = new EffectiveWindow(from, until);
 Clock atEnd = Clock.fixed(until, ZoneOffset.UTC);
 WindowDecision decision = new WindowDecision(atEnd);
 
-// Giá trị cần được xác nhận là false trong bộ kiểm thử.
+// Must be asserted as false in the test suite.
 boolean effectiveAtEnd = decision.isEffective(window);
 ```
 
-Không dùng `sleep` để hy vọng kiểm thử chạy đúng vào nửa đêm. Đồng hồ điều khiển được giúp tái hiện mốc chính xác; kiểm thử giao dịch cần thêm cách điều khiển thứ tự khóa và sự kiện.
+Do not use `sleep` hoping tests hit midnight cleanly. Controllable clocks reproduce exact milestones; transaction tests additionally require controlling lock and event ordering.
 
-### 12.2. Kiểm thử lịch, parser và múi giờ
+### 12.2. Testing calendars, parsers, and time zones
 
-- Chuyển ngày theo múi giờ nghiệp vụ đã cấu hình; thay múi giờ mặc định JVM không làm đổi kết quả.
-- Một chuỗi có `Z` và một chuỗi có offset khác nhưng biểu diễn cùng `Instant` phải cho cùng kết quả.
-- Ngày đổi tháng, đổi năm và ngày nhuận được chuyển theo lịch, không bằng số giây cố định.
-- Ngày chuyển DST được kiểm tra cả mốc bắt đầu và kết thúc; không mặc định độ dài 24 giờ.
-- Giờ địa phương không tồn tại hoặc có hai offset được xử lý theo chính sách nhập liệu đã công bố.
-- Input thiếu offset khi API yêu cầu timestamp tuyệt đối, sai đơn vị epoch hoặc vượt miền cho phép phải bị từ chối rõ ràng.
-- Mốc sau lưu và đọc lại vẫn giữ đúng độ chính xác, thứ tự và kết quả bao gồm/loại trừ tại đầu mút.
+- Convert dates using the configured business time zone; changing JVM default time zone must not alter results.
+- A `Z` string and an offset string representing the same `Instant` must yield the same outcome.
+- Month-end, year-end, and leap days transition via calendar rules, not fixed second counts.
+- DST transition dates are tested at both start and end boundaries; do not assume 24-hour length.
+- Non-existent or dual-offset local times follow the published input policy.
+- Inputs missing offsets when the API expects absolute timestamps, wrong epoch units, or out-of-range values must be clearly rejected.
+- Boundaries after save and readback retain precision, ordering, and inclusive/exclusive endpoint results.
 
-### 12.3. Kiểm thử cạnh tranh và đi qua hạn
+### 12.3. Concurrency and boundary-crossing tests
 
-| Lịch sự kiện | Điều cần chứng minh |
+| Event Schedule | What Must Be Proven |
 | --- | --- |
-| Request đến trước hạn, giành khóa sau hạn | Chọn mốc theo hợp đồng; không dùng nhầm thời gian trước chờ |
-| Quyết định trước hạn, commit sau hạn | Kết quả tuân thủ chính sách decision-time đã định nghĩa |
-| Hai admin xuất bản hai khoảng giao nhau | Không thể cùng commit thành một lịch trái bất biến |
-| Thu hồi chính sách đua với tạo đơn | Hai thao tác có thứ tự nhất quán; kết quả gắn với phiên bản đã chốt |
-| Retry sau hạn của một operation thành công trước hạn | Không tạo đơn hoặc khoản thu mới; trả kết quả cũ nếu còn quyền xem |
-| Request trước hạn mới chỉ có `IN_PROGRESS` | Không tự được coi là đã giữ ưu đãi |
-| Webhook đến sau hạn nhưng sự kiện đủ điều kiện trước hạn | Áp dụng đúng quy tắc event-time và cửa sổ nhận muộn |
-| Webhook bị gửi lặp hoặc đảo thứ tự | Không ghi hai lần hoặc phục hồi một trạng thái đã kết thúc trái phép |
-| Cache vẫn hiển thị chính sách cũ | Thao tác gây tác dụng vẫn dùng kiểm tra có thẩm quyền |
-| Client gửi thời điểm quá khứ và policy ID cũ | Không được lùi điểm quyết định hoặc vượt quyền đối tượng |
+| Request arrives before deadline, acquires lock after deadline | Picks milestone per contract; does not misuse pre-wait time |
+| Decided before deadline, committed after deadline | Outcome adheres to the defined decision-time policy |
+| Two admins publish overlapping intervals | Cannot both commit into an invariant-violating schedule |
+| Policy revocation races with order creation | Operations have consistent ordering; outcome binds to locked version |
+| Post-deadline retry of an operation succeeded before deadline | Creates no new order or charge; returns old outcome if still authorized to view |
+| Pre-deadline request only reached `IN_PROGRESS` | Not automatically treated as having locked in the offer |
+| Webhook arrives after deadline while event qualified before deadline | Applies event-time and late-acceptance rules properly |
+| Webhook redelivered or reordered | No double writes or unauthorized resurrection of terminal states |
+| Cache still shows old policy | Side-effecting path still uses authoritative checks |
+| Client sends past timestamp and old policy ID | Cannot backdate decision point or bypass object authorization |
 
-Một kịch bản đối kháng hữu ích:
+A useful adversarial scenario:
 
 ```text
 Given:
-    V1 có hiệu lực [t0, t1)
-    V2 có hiệu lực [t1, t2)
-    hợp đồng chọn decisionAt sau khi giành khóa
+    V1 effective [t0, t1)
+    V2 effective [t1, t2)
+    contract selects decisionAt after acquiring locks
 
 When:
-    request X vào hệ thống trước t1
-    X bị chặn ở khóa cho đến sau t1
-    X được chốt, nhưng response bị mất
-    client retry cùng key và cùng nội dung
+    request X enters system before t1
+    X blocks on lock until after t1
+    X commits, but response is lost
+    client retries same key and same payload
 
 Then:
-    X chỉ tạo một operation
-    snapshot của X dùng V2
-    retry không chuyển X về V1 và không tạo thêm đơn
-    audit giải thích được decisionAt và phiên bản đã chọn
+    X creates only one operation
+    X's snapshot uses V2
+    retry does not revert X to V1 and creates no additional order
+    audit explains decisionAt and chosen version
 ```
 
-Kiểm thử thêm trường hợp quyền trên đối tượng bị thu hồi trong lúc chờ. Một phép kiểm tra thời gian đúng không được che mất điều kiện authorization đã thay đổi.
+Also test cases where object permissions are revoked during the wait. A correct time check must not mask changed authorization conditions.
 
-## 13. Vận hành: đồng hồ, cache và tác vụ nền
+## 13. Operations: clocks, caches, and background jobs
 
-### 13.1. Nguồn thời gian phải có ý nghĩa thống nhất
+### 13.1. Time sources must have consistent semantics
 
-Lưu theo UTC giúp thống nhất cách biểu diễn; nó không tự đồng bộ đồng hồ giữa các máy. Nếu các instance lệch giờ, cùng một `Instant` kết thúc vẫn có thể cho kết quả khác nhau khi mỗi instance tự lấy “bây giờ”.
+Storing in UTC standardizes representation; it does not synchronize clocks across hosts. If instances drift, the same end `Instant` can still produce different decisions when each instance samples its own "now".
 
-Chọn nguồn thời gian có thẩm quyền phù hợp với ranh giới giao dịch, theo dõi độ lệch và quy định cách xử lý khi độ tin cậy của đồng hồ không còn đáp ứng yêu cầu. Có thể tạm ngừng các thao tác nhạy cảm với ranh giới hoặc dùng nguồn đã được xác định, thay vì mặc định cộng dung sai để mọi request đều được qua.
+Select an authoritative time source aligned with transaction boundaries, monitor skew, and define behavior when clock reliability no longer meets requirements. Boundary-sensitive operations may be paused or routed to a designated source rather than blindly adding leeway to let every request pass.
 
-Đồng hồ thời gian thực có thể bị điều chỉnh tiến hoặc lùi. Các chuyển trạng thái đã kết thúc không được tự mở lại chỉ vì một phép kiểm tra thời gian sau đó cho kết quả khác. Với đo thời lượng cục bộ như timeout của một lần chờ, có thể dùng đồng hồ đơn điệu thích hợp; giá trị đó không thay thế timestamp tuyệt đối dùng cho lịch nghiệp vụ và không được đem lưu rồi so sánh tùy ý giữa các tiến trình.
+Wall clocks can be stepped forward or backward. Completed terminal state transitions must not reopen merely because a subsequent time check evaluates differently. For local duration measurements like a wait timeout, an appropriate monotonic clock can be used; those values do not replace absolute timestamps for business schedules and must not be persisted and compared across processes.
 
-### 13.2. Cron không phải cơ chế xác thực hiệu lực
+### 13.2. Cron is not a validity enforcement mechanism
 
-Một tác vụ chạy lúc nửa đêm có thể bị trễ, chạy lại hoặc dừng. Không nên dựa duy nhất vào cờ `active=true` mà cron chưa kịp đổi. Tại thời điểm gây tác dụng, vẫn phải kiểm tra khoảng hiệu lực và trạng thái được phép áp dụng.
+A midnight job may be delayed, rerun, or halted. Never rely solely on an `active=true` flag that cron has not flipped yet. At the time of side-effecting execution, always verify the effective window and eligible states.
 
-Cron có thể phục vụ thông báo, làm mới cache hoặc dọn dữ liệu. Nếu chủ động vật chất hóa trạng thái hiệu lực để tối ưu, cần có cơ chế bảo vệ tại ranh giới tương đương với bất biến; không mặc định việc cron “thường chạy đúng giờ” là bằng chứng bảo mật.
+Cron can handle notifications, cache refreshes, or cleanup. If proactively materializing effective status for optimization, enforce boundary guards equivalent to the invariants; never assume cron "usually runs on time" as security proof.
 
-Cache có TTL đến `validUntil` cũng chưa đủ xử lý thu hồi sớm hoặc thay đổi chính sách. Cần quy tắc vô hiệu hóa, phiên bản hóa và kiểm tra cuối phù hợp với yêu cầu nhất quán. Cache hiển thị và quyết định tính giá có thể có mức trễ chấp nhận khác nhau.
+Caches with TTL set to `validUntil` also do not handle early revocations or policy edits. Invalidation rules, versioning, and final checks matching consistency requirements are needed. Display caching and pricing decisions may have different acceptable staleness tolerances.
 
-### 13.3. Audit phải tái dựng được quyết định
+### 13.3. Audits must reconstruct decisions
 
-Một quyết định quan trọng nên lưu đủ thông tin:
+A critical decision should persist enough data:
 
 ```text
 operationId, tenantId, businessObjectId
 policyVersionId, policyRevision
 validFrom, validUntil, businessZone
 decisionAt, timeSource
-snapshot giá hoặc điều kiện đã áp dụng
-receiptAt / providerEventAt nếu thực sự là căn cứ liên quan
-kết quả và mã lý do
+applied price or condition snapshot
+receiptAt / providerEventAt if actually a relevant basis
+outcome and reason code
 ```
 
-Không ghi đè `decisionAt` bằng thời gian retry. Không dựng lại giá lịch sử chỉ bằng cách truy vấn phiên bản đang hiệu lực hôm nay. Snapshot và tham chiếu phiên bản phải được lưu cùng kết quả nghiệp vụ, có quy tắc lưu giữ phù hợp.
+Do not overwrite `decisionAt` with retry time. Do not reconstruct historical prices simply by querying whichever version is active today. Snapshots and version references must be stored with the business result under an appropriate retention policy.
 
-Các chỉ số hữu ích gồm số lần từ chối vì chưa tới hạn hoặc đã hết hạn, chênh lệch giữa tiếp nhận và quyết định, thời gian chờ khóa gần ranh giới, số khoảng chồng lấn bị chặn và độ trễ webhook. Khi cần điều tra, log phải cho biết quy tắc nào đã được dùng; tránh đưa dữ liệu nhạy cảm hoặc token thanh toán vào log.
+Useful metrics include rejection counts for not-yet-effective or expired policies, intake-to-decision lag, lock wait times near boundaries, blocked overlapping intervals, and webhook latency. When investigating, logs must identify which rule was used; avoid placing sensitive data or payment tokens in logs.
 
-## 14. Bài tập thiết kế
+## 14. Design exercise
 
-Thiết kế API áp dụng giá cho một chương trình có ngày bắt đầu và ngày kết thúc theo múi giờ tenant. Người dùng có thể tạo báo giá, trả tiền sau đó và retry khi mất response. Quản trị viên có thể thu hồi chương trình trước hạn.
+Design a pricing API for a campaign with start and end dates in the tenant's time zone. Users can create quotes, pay later, and retry on lost responses. Admins can revoke the campaign before the deadline.
 
-Hãy đưa ra các quyết định sau:
+Make the following design decisions:
 
-1. Ngày kết thúc trên giao diện được chuyển thành mốc loại trừ như thế nào?
-2. Tại tạo báo giá và tại thanh toán, mốc nào quyết định quyền lợi?
-3. Báo giá có được giữ qua cuối chiến dịch không, và tối đa đến khi nào?
-4. Thu hồi chương trình có vô hiệu hóa báo giá đã cấp không? Nếu có, phối hợp trạng thái ra sao?
-5. Retry cùng key sau hạn trả kết quả gì khi lần đầu đã thành công, đang xử lý hoặc chưa được chốt?
-6. Quyền sửa lịch tương lai và quyền lùi ngày có khác nhau không?
-7. Giao dịch, ràng buộc dữ liệu và audit nào bảo vệ các bất biến?
+1. How is the end date on the UI converted into an exclusive boundary?
+2. At quote creation and at payment, which milestones decide entitlement?
+3. Can a quote be held past campaign end, and up to what maximum?
+4. Does revoking the campaign invalidate already issued quotes? If so, how is state coordinated?
+5. What does a post-deadline retry with the same key return when the first attempt succeeded, is in progress, or was never finalized?
+6. Do permissions for editing future schedules differ from backdating permissions?
+7. Which transactions, data constraints, and audits protect the invariants?
 
-Một thiết kế đạt yêu cầu phải trả lời được những câu hỏi này bằng quy tắc có thể kiểm thử. Chỉ nói “lưu UTC” hoặc “so sánh với ngày hiện tại” chưa đủ xác định hành vi khi có chờ khóa, thu hồi, retry hoặc sự kiện đến muộn.
+A satisfactory design must answer these questions with testable rules. Simply saying "store UTC" or "compare with current date" does not specify behavior under lock waits, revocations, retries, or late-arriving events.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Ranh giới ngày hiệu lực là một phần của quyền thực hiện nghiệp vụ. Để bảo vệ nó, cần chọn rõ múi giờ và ý nghĩa ngày, thống nhất khoảng `[from, until)`, xác định nguồn thời gian và điểm quyết định có thẩm quyền.
+Effective date boundaries are part of business execution entitlement. Protecting them requires defining the time zone and date semantics, standardizing on `[from, until)`, and identifying the authoritative time source and decision point.
 
-Kiểm tra thời gian phải đi cùng phiên bản chính sách, trạng thái phê duyệt, quyền trên đối tượng và giao dịch ghi tác dụng. Idempotency giữ nguyên một kết quả đã chốt; reservation và báo giá tạo quyền có thời hạn riêng; audit lưu lại căn cứ thực tế. Khi những phần này được nối đúng, việc đi qua nửa đêm, chờ khóa hoặc gửi lại yêu cầu không còn trở thành cách thay đổi quyền lợi ngoài chính sách.
+Time checks must accompany policy versions, approval states, object-level permissions, and side-effecting transactions. Idempotency preserves locked outcomes; reservations and quotes create bounded entitlements; audits record actual evidence. When these pieces connect properly, crossing midnight, lock contention, or retrying requests can no longer shift entitlements outside policy.

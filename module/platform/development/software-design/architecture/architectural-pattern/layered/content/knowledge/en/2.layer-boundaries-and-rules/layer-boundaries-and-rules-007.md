@@ -1,40 +1,40 @@
-# Giới hạn API và ngăn tầng trên truy cập chi tiết triển khai của tầng dưới
+# Limiting APIs and Preventing Upper Layers from Accessing Lower-Layer Implementation Details
 
-> Chương: **Ranh giới và quy tắc phân tầng**
+> Chapter: **Layer Boundaries and Rules**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chúng ta học cách tổ chức phần mềm theo kiến trúc phân tầng. Bài này tập trung vào một quy tắc thiết kế cụ thể: mỗi tầng chỉ công khai những thao tác mà tầng sử dụng cần biết, còn chi tiết triển khai phải được giữ bên trong tầng sở hữu chúng. Nhờ vậy, tầng phía trên có thể sử dụng một khả năng mà không phải hiểu tầng phía dưới lưu dữ liệu ra sao, dùng thư viện nào hoặc tổ chức nội bộ thế nào.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, we learn how to organize software using layered architecture. This lesson focuses on a specific design rule: each layer exposes only the operations callers need to know, while implementation details must remain inside the layer that owns them. As a result, an upper layer can use a capability without having to understand how the lower layer stores data, which libraries it uses, or how it organizes internals.
 
-## 1. API của một tầng là gì?
+## 1. What Is a Layer's API?
 
-Khi nghe đến API, nhiều người nghĩ ngay tới endpoint HTTP như `GET /orders`. Trong kiến trúc phân tầng, API còn có nghĩa rộng hơn: đó là **hợp đồng lập trình mà một tầng cung cấp cho tầng khác sử dụng**. Hợp đồng có thể là interface, class, method, kiểu dữ liệu đầu vào/đầu ra và quy ước lỗi.
+Upon hearing "API," many people immediately think of HTTP endpoints such as `GET /orders`. In layered architecture, API has a broader meaning: it is **the programmatic contract a layer provides for other layers to use**. That contract can consist of interfaces, classes, methods, input/output data types, and error conventions.
 
-Ví dụ, tầng Application có thể cung cấp khả năng tạo đơn hàng qua `CreateOrderUseCase`. Presentation gọi hợp đồng đó mà không cần biết ca sử dụng được thực hiện bởi class nào. Tương tự, Application có thể cần khả năng lưu đơn hàng qua một interface `OrderStore`; tầng Infrastructure cung cấp adapter hiện thực interface đó bằng JPA.
+For example, the Application layer can provide order-creation capability via `CreateOrderUseCase`. Presentation calls that contract without needing to know which class implements the use case. Similarly, Application may need the ability to persist an order via an `OrderStore` interface; the Infrastructure layer supplies an adapter implementing that interface with JPA.
 
-Một API của tầng nên trả lời được các câu hỏi:
+A layer's API should answer these questions:
 
-- Người gọi được phép yêu cầu thao tác gì?
-- Cần truyền những dữ liệu nào và nhận kết quả gì?
-- Những điều kiện nào phải được đáp ứng?
-- Lỗi hoặc kết quả không thành công được biểu diễn thế nào?
-- Người gọi có cần biết chi tiết về framework, giao thức hay công nghệ lưu trữ không?
+- Which operations are callers allowed to request?
+- What data must be passed in, and what result is returned?
+- Which preconditions must be satisfied?
+- How are errors or failure outcomes represented?
+- Do callers need to know details about frameworks, protocols, or storage technology?
 
-API là phần hợp đồng được phép phụ thuộc vào. Các class hỗ trợ, câu truy vấn, cấu trúc bảng, thuật toán nội bộ và thư viện triển khai không tự động trở thành API chỉ vì chúng đang tồn tại trong source code.
+The API is the contract that callers are permitted to depend on. Helper classes, queries, table schemas, internal algorithms, and implementation libraries do not automatically become part of the API merely because they exist in the source code.
 
-## 2. Vì sao phải giới hạn API?
+## 2. Why Limit the API?
 
-Giả sử một controller gọi thẳng Spring Data repository, nhận về JPA entity rồi tự chuyển thành HTTP response. Controller khi đó biết cả endpoint, kiểu entity, cơ chế truy vấn và một phần cấu trúc lưu trữ. Nếu đổi tên cột, quan hệ entity, cách phân trang hoặc công nghệ persistence, thay đổi có thể lan lên controller và các tầng khác.
+Suppose a controller calls a Spring Data repository directly, receives a JPA entity, and converts it into an HTTP response itself. The controller then knows the endpoint, the entity type, the query mechanism, and part of the storage structure. If column names, entity relationships, pagination style, or persistence technology change, those changes can ripple up into the controller and other layers.
 
-Một vấn đề khác là tầng phía trên có thể sử dụng một chi tiết nội bộ theo cách mà tầng sở hữu không dự định. Ví dụ, controller gọi một method `saveAndFlush()` chỉ vì method đó có sẵn trên `JpaRepository`, dù ca sử dụng không nên quyết định thời điểm flush. Một khi nhiều nơi phụ thuộc vào chi tiết ấy, việc thay đổi triển khai trở nên khó khăn.
+Another problem is that an upper layer may use an internal detail in a way the owning layer never intended. For example, a controller calls `saveAndFlush()` simply because that method is available on `JpaRepository`, even though the use case should not decide flush timing. Once multiple places depend on that detail, changing the implementation becomes difficult.
 
-Giới hạn API đem lại ba lợi ích chính:
+Limiting APIs brings three main benefits:
 
-1. **Giảm phụ thuộc:** bên gọi chỉ biết hợp đồng ổn định, không cần import các class nội bộ.
-2. **Giữ quyền kiểm soát:** tầng sở hữu có thể thay đổi thuật toán, cấu trúc dữ liệu hoặc thư viện bên trong miễn là vẫn đáp ứng hợp đồng.
-3. **Làm rõ trách nhiệm:** API cho thấy tầng muốn cung cấp khả năng gì; các thao tác ngoài hợp đồng được xem là không được phép từ tầng tiêu thụ.
+1. **Reduced coupling:** callers know only a stable contract and do not need to import internal classes.
+2. **Preserved control:** the owning layer can change internal algorithms, data structures, or libraries as long as it continues to satisfy the contract.
+3. **Clarified responsibility:** the API shows what capabilities a layer intends to offer; operations outside the contract are considered off-limits to consuming layers.
 
-## 3. Phân biệt hợp đồng với chi tiết triển khai
+## 3. Distinguishing Contracts from Implementation Details
 
-Hãy xem ví dụ lưu đơn hàng. Hợp đồng mà Application cần có thể chỉ là:
+Consider saving an order. The contract Application needs might simply be:
 
 ```java
 package com.example.shop.application.port.out;
@@ -46,9 +46,9 @@ public interface OrderStore {
 }
 ```
 
-Interface này mô tả khả năng lưu một đơn hàng bằng khái niệm của ứng dụng. Nó không nói rằng dữ liệu phải nằm trong PostgreSQL, phải dùng JPA hay phải có một bảng tên `orders`.
+This interface describes the capability to save an order using application concepts. It does not say that data must reside in PostgreSQL, use JPA, or sit in a table named `orders`.
 
-Infrastructure có thể hiện thực hợp đồng bằng Spring Data JPA:
+Infrastructure can implement the contract using Spring Data JPA:
 
 ```java
 package com.example.shop.infrastructure.persistence;
@@ -74,13 +74,13 @@ public class JpaOrderStore implements OrderStore {
 }
 ```
 
-`SpringDataOrderRepository`, `OrderEntity` và cách chuyển đổi entity là chi tiết triển khai. Chúng thuộc vùng persistence của Infrastructure. Khi Application gọi `OrderStore`, nó không cần biết những class đó tồn tại.
+`SpringDataOrderRepository`, `OrderEntity`, and entity conversion logic are implementation details. They belong to Infrastructure's persistence area. When Application calls `OrderStore`, it does not need to know those classes exist.
 
-Trong cách tổ chức này, interface được đặt ở phía cần khả năng lưu trữ (Application), còn adapter triển khai ở phía kỹ thuật (Infrastructure). Đây là cách áp dụng Dependency Inversion thường gặp. Ở dự án khác, vị trí interface có thể khác tùy quy ước và mô hình kiến trúc; điều cần giữ là hợp đồng mà tầng tiêu thụ dựa vào không bị buộc phải phụ thuộc vào API cụ thể của thư viện lưu trữ.
+In this organization, the interface is placed on the side needing storage capability (Application), while the implementing adapter sits on the technical side (Infrastructure). This is a common application of Dependency Inversion. In other projects, interface placement may differ depending on conventions and architectural style; what matters is that the contract the consuming layer relies on is not forced to depend on a specific storage library's API.
 
-## 4. Không để tầng trên gọi xuyên vào chi tiết của tầng dưới
+## 4. Preventing Upper Layers from Reaching Into Lower-Layer Details
 
-Xét ví dụ không tốt sau đây:
+Consider the following poor example:
 
 ```java
 @RestController
@@ -98,9 +98,9 @@ class OrderController {
 }
 ```
 
-Controller đang phụ thuộc trực tiếp vào repository Spring Data và JPA entity. Nó có thể vô tình để lộ trường persistence, quan hệ lazy, tên thuộc tính hoặc trạng thái kỹ thuật ra HTTP. Nó cũng bỏ qua nơi điều phối ca sử dụng và nơi kiểm tra quy tắc nghiệp vụ.
+The controller directly depends on a Spring Data repository and a JPA entity. It can inadvertently expose persistence fields, lazy relationships, property names, or technical state over HTTP. It also bypasses use case orchestration and business rule checks.
 
-Một thiết kế rõ ràng hơn để Presentation gọi API của Application:
+A clearer design has Presentation call an Application API:
 
 ```java
 package com.example.shop.application.api;
@@ -131,49 +131,49 @@ class OrderController {
 }
 ```
 
-Application cung cấp một hợp đồng hướng theo ca sử dụng. Controller chuyển dữ liệu HTTP thành command và ánh xạ kết quả thành response. Việc tìm dữ liệu, gọi quy tắc domain và lưu đơn được điều phối bên trong Application. Controller không cần gọi repository hoặc biết entity được lưu như thế nào.
+Application provides a use-case-oriented contract. The controller converts HTTP data into a command and maps the result into a response. Fetching data, invoking domain rules, and saving the order are coordinated inside Application. The controller does not need to call repositories or know how entities are persisted.
 
-Trong ví dụ này, `CreateOrderCommand` và `CreateOrderResult` là kiểu dữ liệu của hợp đồng Application. `CreateOrderRequest` và `OrderResponse` thuộc Presentation vì chúng phản ánh định dạng giao tiếp HTTP. Việc chuyển đổi giữa các kiểu dữ liệu giúp tránh để thay đổi API bên ngoài tự động lan vào mô hình nghiệp vụ.
+In this example, `CreateOrderCommand` and `CreateOrderResult` belong to the Application contract. `CreateOrderRequest` and `OrderResponse` belong to Presentation because they reflect HTTP communication formats. Converting between data types prevents external API changes from automatically propagating into the domain model.
 
-## 5. Chọn nội dung API sao cho ổn định
+## 5. Choosing API Contents for Stability
 
-Một API tốt không nhất thiết có thật nhiều interface. Nó cần đủ nhỏ để người gọi hiểu được, đồng thời đủ rõ để tầng sở hữu kiểm soát hành vi.
+A good API does not necessarily have many interfaces. It needs to be small enough for callers to understand, yet clear enough for the owning layer to control behavior.
 
-### Chỉ công khai thao tác mà bên gọi cần
+### Expose Only the Operations Callers Need
 
-Nếu một ca sử dụng chỉ cần lưu đơn hàng, hợp đồng có thể cung cấp `save(Order)`. Không nên đưa toàn bộ method của `JpaRepository` ra ngoài chỉ vì framework đã định nghĩa sẵn. Một API CRUD tổng quát có thể hợp lý cho một số module dữ liệu, nhưng thường quá rộng nếu được dùng làm hợp đồng cho một ca sử dụng nghiệp vụ.
+If a use case only needs to save an order, the contract can provide `save(Order)`. Do not expose all methods of `JpaRepository` outward just because the framework already defines them. A general CRUD API may make sense for certain data modules, yet it is usually too broad when used as a contract for a business use case.
 
-### Dùng kiểu dữ liệu thuộc về hợp đồng
+### Use Data Types Belonging to the Contract
 
-Tránh để API Application trả về `OrderEntity`, `EntityManager`, `JpaRepository`, `HttpServletRequest` hoặc kiểu riêng của một nhà cung cấp database. Những kiểu này kéo theo chi tiết công nghệ vào bên gọi.
+Avoid having Application APIs return `OrderEntity`, `EntityManager`, `JpaRepository`, `HttpServletRequest`, or database-vendor-specific types. Those types drag technology details onto callers.
 
-Nên dùng command, result, DTO hoặc mô hình domain phù hợp với ranh giới đang thiết kế. Ví dụ, Presentation có thể nhận `OrderResponse`, Application trả về `CreateOrderResult`, còn adapter persistence chuyển đổi giữa `Order` và `OrderEntity`. Không phải mọi tầng đều cần một DTO riêng cho mọi method; chỉ tạo kiểu chuyển đổi khi nó giúp bảo vệ hợp đồng hoặc biểu diễn đúng trách nhiệm.
+Use commands, results, DTOs, or domain models matched to the boundary being designed. For example, Presentation can receive `OrderResponse`, Application returns `CreateOrderResult`, and the persistence adapter converts between `Order` and `OrderEntity`. Not every layer needs a separate DTO for every method; create conversion types only when they protect a contract or accurately represent a responsibility.
 
-### Quy định rõ kết quả và lỗi
+### Specify Results and Errors Explicitly
 
-Hợp đồng nên xác định cách biểu diễn các trường hợp như không tìm thấy sản phẩm, số lượng không hợp lệ hoặc không thể tạo đơn. Có thể dùng exception nghiệp vụ, kiểu kết quả hoặc một quy ước khác nhất quán với dự án. Presentation có thể ánh xạ lỗi ứng dụng thành mã HTTP phù hợp, còn Application không nên ném trực tiếp exception đặc thù của servlet hoặc database driver qua ranh giới.
+A contract should define how cases such as product not found, invalid quantity, or inability to create an order are represented. You can use business exceptions, result types, or another convention consistent with the project. Presentation can map application errors to appropriate HTTP codes, while Application should not throw servlet-specific or database-driver exceptions directly across the boundary.
 
-Không nên để hành vi của API phụ thuộc vào chi tiết ngầm như một method trả về `null` trong trường hợp không tìm thấy, hoặc một exception persistence bất kỳ xuất hiện từ sâu bên trong. Người gọi cần biết điều gì có thể xảy ra và phải xử lý ra sao.
+Do not let API behavior rely on implicit details such as a method returning `null` when not found, or an arbitrary persistence exception bubbling up from deep inside. Callers need to know what can happen and how to handle it.
 
-### Đặt giao dịch ở nơi sở hữu ca sử dụng
+### Place Transactions Where the Use Case Is Owned
 
-Trong ứng dụng Spring, ranh giới giao dịch thường được đặt ở Application service vì đây là nơi điều phối một ca sử dụng có thể gồm nhiều thao tác. Controller không nên quyết định flush hoặc commit qua API của repository. Infrastructure thực hiện thao tác lưu trữ trong phạm vi giao dịch đã được thiết lập theo thiết kế. Một số hệ thống có yêu cầu giao dịch khác; vị trí cụ thể cần phản ánh ranh giới nhất quán dữ liệu của ca sử dụng.
+In Spring applications, transaction boundaries are usually placed on the Application service because it coordinates a use case that may involve multiple operations. Controllers should not decide when to flush or commit through a repository API. Infrastructure executes persistence operations within the transaction scope established by the design. Some systems have different transaction requirements; exact placement should reflect the data consistency boundary of the use case.
 
-## 6. Che giấu chi tiết bằng cấu trúc package và module Java
+## 6. Hiding Details with Java Package and Module Structure
 
-Trong Java, từ khóa `public` cho phép class hoặc method được truy cập từ nơi khác nếu package có thể được nhìn thấy; thành viên không ghi modifier có phạm vi package-private, chỉ truy cập được trong cùng package. Có thể tận dụng điều này để giữ các helper hoặc lớp triển khai ở phạm vi hẹp.
+In Java, the `public` keyword makes a class or method accessible from elsewhere if the package is visible; members without an access modifier have package-private visibility, accessible only within the same package. You can leverage this to keep helpers and implementation classes narrowly scoped.
 
-Ví dụ, trong cùng package `application.internal`, class hỗ trợ có thể để package-private:
+For example, within the `application.internal` package, helper classes can be package-private:
 
 ```java
 package com.example.shop.application.internal;
 
 final class OrderPricingPolicy {
-    // Chi tiết tính giá chỉ được dùng bên trong package này.
+    // Pricing detail used only within this package.
 }
 ```
 
-Trong khi đó, hợp đồng cần được Presentation sử dụng có thể nằm trong package API riêng và được khai báo `public`:
+Meanwhile, the contract Presentation needs to use can reside in a separate API package and be declared `public`:
 
 ```java
 package com.example.shop.application.api;
@@ -183,9 +183,9 @@ public interface CreateOrderUseCase {
 }
 ```
 
-Lưu ý rằng package con không phải package con về quyền truy cập của Java. `application.api` và `application.internal` là hai package khác nhau; package-private trong `application.internal` không thể được truy cập từ `application.api` chỉ vì tên thư mục có chung tiền tố.
+Note that subpackages are not child packages with respect to Java access control. `application.api` and `application.internal` are two distinct packages; a package-private type in `application.internal` cannot be accessed from `application.api` just because the directory names share a prefix.
 
-Với hệ thống chia thành Java modules (JPMS), file `module-info.java` có thể chỉ `exports` package API cần công khai, đồng thời không export package triển khai:
+In systems divided into Java modules (JPMS), `module-info.java` can `exports` only the public API packages while leaving implementation packages unexported:
 
 ```java
 module com.example.shop.application {
@@ -193,51 +193,51 @@ module com.example.shop.application {
 }
 ```
 
-Module khác có thể sử dụng các kiểu được export, còn package nội bộ không được export sẽ không trở thành API công khai của module. JPMS là một cơ chế tăng cường ranh giới ở mức module; dự án không dùng JPMS vẫn có thể tổ chức package và áp dụng quy tắc truy cập bằng convention cùng kiểm tra kiến trúc.
+Other modules can use exported types, whereas unexported internal packages do not become part of the module's public API. JPMS is a mechanism that reinforces boundaries at the module level; projects not using JPMS can still organize packages and enforce access rules through conventions and architecture checks.
 
-Đổi tên package thành `internal` hoặc `impl` chỉ là tín hiệu cho người đọc, không tự động chặn truy cập. Muốn quy tắc có hiệu lực, cần kết hợp phạm vi truy cập của Java, module boundary khi phù hợp và kiểm tra phụ thuộc.
+Renaming a package to `internal` or `impl` is only a signal to readers; it does not automatically block access. To give rules teeth, combine Java visibility modifiers, module boundaries where appropriate, and dependency checks.
 
-## 7. Giữ hướng phụ thuộc đúng với ranh giới API
+## 7. Keeping Dependency Direction Aligned with API Boundaries
 
-Trong một luồng phân tầng điển hình, Presentation sử dụng API Application; Application sử dụng Domain và các hợp đồng mà nó cần; Infrastructure hiện thực những hợp đồng truy cập dữ liệu hoặc tích hợp bên ngoài. Luồng thực thi có thể đi từ Application tới adapter để đọc/ghi dữ liệu, trong khi chiều phụ thuộc mã nguồn vẫn hướng vào interface ổn định.
+In a typical layered flow, Presentation uses Application APIs; Application uses Domain and the contracts it needs; Infrastructure implements those data-access or external-integration contracts. Execution flow may travel from Application to an adapter to read/write data, while source-code dependency direction continues to point toward stable interfaces.
 
-Sơ đồ sau minh họa sự khác nhau giữa nơi gọi hợp đồng và nơi hiện thực hợp đồng:
+The diagram below illustrates the difference between where a contract is called and where it is implemented:
 
 ```mermaid
 flowchart TD
-    P[Presentation<br/>OrderController] -->|gọi| A[Application API<br/>CreateOrderUseCase]
-    A --> S[Application service<br/>điều phối ca sử dụng]
-    S -->|phụ thuộc vào| R[OrderStore<br/>port / contract]
+    P[Presentation<br/>OrderController] -->|calls| A[Application API<br/>CreateOrderUseCase]
+    A --> S[Application service<br/>orchestrates use case]
+    S -->|depends on| R[OrderStore<br/>port / contract]
     I[Infrastructure adapter<br/>JpaOrderStore] -.->|implements| R
     I --> J[Spring Data JPA]
     J --> DB[(Database)]
 ```
 
-Mũi tên liền thể hiện lời gọi hoặc phối hợp lúc thực thi ở mức khái quát; mũi tên nét đứt thể hiện adapter hiện thực hợp đồng. Sơ đồ không yêu cầu mọi dự án phải đặt interface đúng package như ví dụ, nhưng giúp nhận ra điểm quan trọng: Application biết `OrderStore`, còn `OrderStore` không cần biết `JpaOrderStore`.
+Solid arrows show runtime calls or high-level coordination; the dashed arrow shows the adapter implementing the contract. The diagram does not require every project to put interfaces in the exact packages shown in the example, yet it highlights a key point: Application knows `OrderStore`, while `OrderStore` does not need to know `JpaOrderStore`.
 
-Một số quy tắc cần tránh:
+Rules to avoid violating:
 
-- Presentation import package `infrastructure.persistence` để gọi repository trực tiếp.
-- Domain import annotation hoặc class HTTP như `@RestController`, `HttpServletRequest`.
-- Application trả entity JPA ra ngoài để controller tự serialize.
-- Infrastructure gọi ngược vào controller hoặc phụ thuộc vào response DTO của HTTP.
-- Một tầng truy cập trực tiếp vào class nội bộ của tầng khác thay vì gọi API đã công bố.
+- Presentation importing `infrastructure.persistence` to call repositories directly.
+- Domain importing HTTP annotations or classes such as `@RestController` or `HttpServletRequest`.
+- Application returning JPA entities outward for the controller to serialize itself.
+- Infrastructure calling back into controllers or depending on HTTP response DTOs.
+- One layer directly accessing internal classes of another layer instead of calling the published API.
 
-Nếu một trường hợp cần đi tắt vì lý do hiệu năng hoặc truy vấn đọc đặc thù, hãy thiết kế một API đọc riêng có mục đích rõ ràng và ghi nhận quy tắc đó. Không nên biến ngoại lệ thành quyền truy cập tự do.
+If a case needs a shortcut for performance or a specialized read query, design a dedicated read API with a clear purpose and document that rule. Do not turn exceptions into unrestricted access.
 
-## 8. Kiểm tra và duy trì ranh giới API
+## 8. Verifying and Maintaining API Boundaries
 
-Ranh giới API cần được kiểm tra thường xuyên, vì một import tiện tay có thể làm mất hiệu lực thiết kế ban đầu. Có thể kết hợp nhiều cách:
+API boundaries need regular verification because one convenient import can undermine the original design. Multiple approaches can be combined:
 
-| Cách kiểm tra | Có thể phát hiện điều gì? | Khi phù hợp |
+| Verification Method | What Can It Detect? | When Appropriate |
 |---|---|---|
-| Review package và import | Tầng trên gọi class triển khai hoặc package nội bộ | Review thay đổi thường ngày |
-| Kiểm tra phạm vi truy cập Java | Helper hoặc implementation bị công khai rộng không cần thiết | Khi thiết kế package và class |
-| JPMS `exports` | Module khác truy cập package không được công khai | Ứng dụng chia thành Java modules |
-| ArchUnit | Package vi phạm quy tắc phụ thuộc, ví dụ presentation phụ thuộc infrastructure | Dự án muốn tự động hóa quy tắc kiến trúc |
-| Kiểm thử hợp đồng/integration | Adapter không đáp ứng hành vi mà interface quy định | Khi có một hoặc nhiều adapter cho cùng hợp đồng |
+| Package and import review | Upper layers calling implementation classes or internal packages | Routine change reviews |
+| Java visibility check | Helpers or implementations exposed more broadly than needed | When designing packages and classes |
+| JPMS `exports` | Other modules accessing unexported packages | Applications split into Java modules |
+| ArchUnit | Packages violating dependency rules, e.g., presentation depending on infrastructure | Projects wanting automated architectural checks |
+| Contract/integration tests | Adapters failing to fulfill behavior specified by an interface | When one or more adapters exist for a contract |
 
-Ví dụ một quy tắc ArchUnit đơn giản để cấm Presentation phụ thuộc Infrastructure:
+Example of a simple ArchUnit rule forbidding Presentation from depending on Infrastructure:
 
 ```java
 @Test
@@ -250,28 +250,28 @@ void presentationMustNotDependOnInfrastructure() {
 }
 ```
 
-Đoạn mã minh họa ý tưởng kiểm tra package; khi áp dụng cần cấu hình đúng package gốc và phiên bản ArchUnit của dự án. Có thể bổ sung quy tắc cho Domain không phụ thuộc Presentation/Infrastructure và Application không phụ thuộc adapter cụ thể.
+This snippet illustrates the idea of package checking; when applying it, configure the root package and ArchUnit version properly for the project. Additional rules can enforce that Domain does not depend on Presentation/Infrastructure and Application does not depend on concrete adapters.
 
-Nếu có nhiều adapter cùng triển khai một port, kiểm thử hợp đồng giúp xác minh chúng đáp ứng cùng một hành vi quan sát được. Chẳng hạn, một adapter JPA và một adapter giả lập trong kiểm thử đều phải lưu đơn và trả lại kết quả theo quy ước của `OrderStore`.
+When multiple adapters implement the same port, contract tests verify that they satisfy the same observable behavior. For instance, a JPA adapter and a fake in-memory test adapter must both save orders and return results according to `OrderStore`'s conventions.
 
-## 9. Những dấu hiệu API đang bị rò rỉ
+## 9. Signs an API Is Leaking
 
-Khi review một thay đổi, hãy chú ý các dấu hiệu sau:
+When reviewing a change, watch for these signs:
 
-- Một tầng phải import nhiều class từ package triển khai của tầng khác.
-- Thay đổi tên cột hoặc annotation persistence lại buộc sửa controller.
-- Controller phải kiểm tra trạng thái lazy loading hoặc tự khởi tạo quan hệ JPA trước khi trả response.
-- Một method công khai nhận hoặc trả về kiểu dữ liệu đặc thù của framework không thuộc trách nhiệm của tầng đó.
-- API cung cấp quá nhiều method nội bộ mà không có người gọi hợp lệ.
-- Một tầng có thể gọi trực tiếp bất kỳ class nào ở tầng thấp hơn, khiến không thể biết hợp đồng nào được hỗ trợ.
+- One layer has to import multiple classes from another layer's implementation package.
+- Renaming a database column or changing persistence annotations forces edits to a controller.
+- A controller must check lazy-loading state or manually initialize JPA relationships before returning a response.
+- A public method accepts or returns framework-specific types outside that layer's responsibility.
+- An API exposes too many internal methods with no legitimate callers.
+- One layer can call any class in a lower layer directly, making it impossible to know which contract is actually supported.
 
-Khi gặp các dấu hiệu này, hãy lần theo người gọi và lý do họ cần dữ liệu. Sau đó xác định thao tác thực sự cần công khai, chọn kiểu dữ liệu phù hợp với hợp đồng, chuyển phần chuyển đổi hoặc điều phối về tầng sở hữu trách nhiệm và bổ sung quy tắc kiểm tra để ngăn phụ thuộc quay trở lại.
+When encountering these signs, trace the callers and why they need the data. Then identify the operation that genuinely needs to be public, choose data types suited to the contract, move conversion or orchestration back to the owning layer, and add verification rules to keep the unwanted dependency from returning.
 
-## Ghi nhớ
+## Key Takeaways
 
-- API của tầng là hợp đồng lập trình giữa các tầng, bao gồm thao tác, kiểu dữ liệu và quy ước hành vi.
-- Tầng trên chỉ nên phụ thuộc vào API được công bố; implementation, entity persistence, câu truy vấn và helper là chi tiết nội bộ.
-- Dùng interface, kiểu dữ liệu theo hợp đồng, phạm vi truy cập Java và package/module boundary để giới hạn phần được nhìn thấy.
-- Với Spring, controller nên gọi API của Application; Application làm việc qua hợp đồng cần thiết; adapter Infrastructure hiện thực hợp đồng bằng công nghệ cụ thể.
-- Convention đặt tên `internal` chưa đủ để cưỡng chế ranh giới. Có thể dùng JPMS, ArchUnit và kiểm thử hợp đồng để duy trì quy tắc.
-- Chỉ công khai điều bên gọi cần và giữ rõ hành vi lỗi, dữ liệu vào/ra cùng trách nhiệm giao dịch.
+- A layer's API is the programmatic contract between layers, covering operations, data types, and behavioral conventions.
+- Upper layers should depend only on published APIs; implementations, persistence entities, queries, and helpers are internal details.
+- Use interfaces, contract-aligned data types, Java access modifiers, and package/module boundaries to restrict visibility.
+- In Spring, controllers should call Application APIs; Application works through required contracts; Infrastructure adapters implement those contracts with concrete technologies.
+- A naming convention like `internal` is not enough to enforce boundaries. Use JPMS, ArchUnit, and contract tests to uphold rules.
+- Expose only what callers need, and keep error behavior, inputs/outputs, and transaction responsibilities explicit.

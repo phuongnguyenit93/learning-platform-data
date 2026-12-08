@@ -1,124 +1,124 @@
-# TCP: luồng byte tin cậy và sự độc lập với ranh giới thông điệp
+# TCP: Reliable Byte Stream and Independence from Message Boundaries
 
-TCP thường được mô tả là giao thức truyền dữ liệu tin cậy. Điều đó có nghĩa ứng dụng nhận được một **luồng byte có thứ tự**, không phải một chuỗi thông điệp được giữ nguyên ranh giới như lúc ứng dụng gửi. Nếu chương trình gọi send() ba lần với ba phần dữ liệu riêng, phía nhận có thể đọc chúng bằng một lần recv(), nhiều lần recv() hoặc các tổ hợp khác. TCP bảo đảm thứ tự byte trong luồng; ứng dụng phải tự xác định nơi một thông điệp kết thúc và thông điệp kế tiếp bắt đầu.
+TCP is commonly described as a reliable data transfer protocol. That means the application receives an **ordered byte stream**, not a sequence of messages whose boundaries are preserved as sent by the application. If a program calls send() three times with three separate chunks of data, the receiving side might read them in one recv(), multiple recv() calls, or other combinations. TCP guarantees byte ordering within the stream; the application must determine where one message ends and the next begins.
 
-Bài học thuộc chương **TCP và UDP** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Hiểu tính chất byte-stream giúp kết nối lập trình socket với hệ điều hành, bộ đệm kernel, bộ điều khiển mạng và các hệ phân tán. Đây là kiến thức quan trọng khi xây dựng HTTP, giao thức RPC, dịch vụ client-server, truyền tệp và xử lý lỗi mạng.
+This lesson belongs to the **TCP and UDP** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. Understanding the byte-stream property connects socket programming with the operating system, kernel buffers, network interface cards, and distributed systems. It is essential knowledge when building HTTP, RPC protocols, client-server services, file transfers, and handling network errors.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích TCP cung cấp luồng byte hai chiều, tin cậy và có thứ tự.
-- Mô tả vai trò của sequence number, ACK, retransmission và checksum.
-- Phân biệt TCP segment với thông điệp ở tầng ứng dụng.
-- Giải thích vì sao ranh giới giữa các lần ghi không được giữ ở phía đọc.
-- Thiết kế framing bằng độ dài cố định, dấu phân cách hoặc tiền tố độ dài.
-- Xử lý partial read, partial write, EOF, timeout và ngắt kết nối.
-- Phân biệt độ tin cậy TCP với xác nhận nghiệp vụ ở tầng ứng dụng.
+- Explain that TCP provides a bidirectional, reliable, and ordered byte stream.
+- Describe the roles of sequence numbers, ACKs, retransmission, and checksums.
+- Distinguish a TCP segment from an application-layer message.
+- Explain why boundaries between write calls are not preserved on the read side.
+- Design framing using fixed length, delimiters, or length prefixes.
+- Handle partial reads, partial writes, EOF, timeouts, and disconnects.
+- Distinguish TCP reliability from business-level acknowledgments at the application layer.
 
-## 1. TCP cung cấp điều gì cho ứng dụng?
+## 1. What Does TCP Provide to Applications?
 
-**Transmission Control Protocol (TCP)** là giao thức tầng giao vận cung cấp kết nối logic giữa hai endpoint. TCP thường được dùng khi ứng dụng cần một luồng dữ liệu có thứ tự và cơ chế truyền lại khi dữ liệu bị mất hoặc hỏng trên đường truyền.
+**Transmission Control Protocol (TCP)** is a transport-layer protocol that provides a logical connection between two endpoints. TCP is commonly used when an application needs an ordered data stream and a retransmission mechanism when data is lost or corrupted in transit.
 
-Một kết nối TCP có các đặc điểm chính:
+A TCP connection has these key characteristics:
 
-- **Connection-oriented:** hai endpoint thiết lập trạng thái kết nối trước khi trao đổi dữ liệu thông thường.
-- **Reliable:** TCP phát hiện mất mát và lỗi truyền, dùng ACK và truyền lại để khôi phục luồng byte trong phạm vi kết nối còn hoạt động.
-- **In-order:** dữ liệu được cung cấp cho ứng dụng theo thứ tự byte đã gửi.
-- **Byte-stream:** TCP không giữ ranh giới thông điệp của ứng dụng.
-- **Full-duplex:** hai hướng gửi và nhận có thể hoạt động đồng thời, mỗi hướng có luồng byte riêng.
-- **Flow control và congestion control:** TCP điều tiết lượng dữ liệu đang truyền để phù hợp khả năng nhận của bên kia và tình trạng mạng.
+- **Connection-oriented:** the two endpoints establish connection state before exchanging normal data.
+- **Reliable:** TCP detects loss and transmission errors, using ACKs and retransmission to recover the byte stream while the connection remains active.
+- **In-order:** data is delivered to the application in the order of bytes sent.
+- **Byte-stream:** TCP does not preserve application message boundaries.
+- **Full-duplex:** both send and receive directions can operate concurrently, each with its own byte stream.
+- **Flow control and congestion control:** TCP regulates the amount of in-flight data to match the peer's receiving capacity and network conditions.
 
-Ứng dụng thao tác với socket như một đầu đọc/ghi luồng dữ liệu. TCP không yêu cầu ứng dụng quan tâm mỗi byte được đặt trong segment nào, segment đi qua bao nhiêu router hoặc phải truyền lại bao nhiêu lần.
+Applications interact with a socket like a stream reader/writer. TCP does not require the application to care which segment each byte was placed in, how many routers a segment crossed, or how many times it had to be retransmitted.
 
-### 1.1. TCP và tầng ứng dụng
+### 1.1. TCP and the Application Layer
 
-Ví dụ một ứng dụng gửi yêu cầu tới máy chủ:
+Consider an application sending requests to a server:
 
 ```text
-Ứng dụng client
+Client application
     |
     | write bytes
     v
-Socket TCP của hệ điều hành
+Operating system TCP socket
     |
-    | chia thành TCP segment khi cần
+    | split into TCP segments as needed
     v
-IP -> Ethernet/Wi-Fi -> mạng
+IP -> Ethernet/Wi-Fi -> network
     |
     v
-Socket TCP của máy chủ
+Server TCP socket
     |
-    | cung cấp byte theo thứ tự
+    | deliver bytes in order
     v
-Ứng dụng server
+Server application
 ```
 
-Các ranh giới giữa những lần ghi của client không nhất thiết xuất hiện lại ở phía server. Server nhìn thấy một luồng byte liên tục; giao thức ứng dụng cần quy định cách nhận diện header, body, record hoặc message.
+Boundaries between client write calls do not necessarily reappear on the server side. The server sees a continuous byte stream; the application protocol must specify how to identify headers, bodies, records, or messages.
 
-### 1.2. TCP không phải một giao thức thông điệp
+### 1.2. TCP Is Not a Message Protocol
 
-Một số giao thức tầng ứng dụng định nghĩa message hoặc record riêng. TCP chỉ vận chuyển các byte của chúng. Nếu ứng dụng muốn gửi một message có header dài 8 byte và payload dài 200 byte, nó phải tự quy định cách bên nhận biết 8 byte đầu là header và 200 byte tiếp theo là payload.
+Some application-layer protocols define their own messages or records. TCP merely transports their bytes. If an application wants to send a message with an 8-byte header and a 200-byte payload, it must define how the receiver knows the first 8 bytes are the header and the next 200 bytes are the payload.
 
-Không nên đồng nhất:
+Do not conflate:
 
-| Khái niệm | Lớp | Ý nghĩa |
+| Concept | Layer | Meaning |
 | --- | --- | --- |
-| Application message | Ứng dụng | Đơn vị logic mà giao thức ứng dụng định nghĩa |
-| TCP byte stream | Giao vận | Dãy byte có thứ tự giữa hai endpoint |
-| TCP segment | Giao vận | Đơn vị TCP đóng gói để truyền qua IP |
-| IP packet | Mạng | Datagram IP mang segment TCP |
-| Ethernet frame | Liên kết | Frame mang packet trên một liên kết LAN |
+| Application message | Application | Logical unit defined by the application protocol |
+| TCP byte stream | Transport | Ordered sequence of bytes between two endpoints |
+| TCP segment | Transport | Unit packaged by TCP for transmission over IP |
+| IP packet | Network | IP datagram carrying a TCP segment |
+| Ethernet frame | Link | Frame carrying a packet on a LAN link |
 
-Một message ứng dụng có thể trải qua nhiều TCP segment; một TCP segment cũng có thể chứa byte thuộc nhiều message ứng dụng nếu cách ghi và bộ đệm cho phép.
+One application message can span multiple TCP segments; one TCP segment can also contain bytes belonging to multiple application messages if writing patterns and buffering allow.
 
-## 2. TCP là luồng byte có thứ tự
+## 2. TCP Is an Ordered Byte Stream
 
-Hãy tưởng tượng client gửi chuỗi byte:
+Imagine a client sends the byte sequence:
 
 ```text
 HELLO-WORLD
 ```
 
-TCP đánh số vị trí byte trong luồng. Nếu byte đầu tiên có sequence number 1000, các byte tiếp theo lần lượt mang số 1001, 1002, ... Trong TCP, sequence number biểu diễn **vị trí byte**, không phải số thứ tự của một thông điệp ứng dụng.
+TCP numbers byte positions in the stream. If the first byte has sequence number 1000, subsequent bytes take numbers 1001, 1002, ... In TCP, a sequence number represents a **byte position**, not the sequence number of an application message.
 
 ```text
 Byte:       H E L L O - W O R L D
 Sequence: 1000 ...                 1010
 ```
 
-Bên nhận có thể nhận segment chứa byte ở vị trí sau trước segment chứa byte ở vị trí trước. TCP giữ các byte đến sớm trong bộ đệm và chỉ cung cấp luồng cho ứng dụng theo thứ tự. Khi phần byte còn thiếu được nhận hoặc truyền lại thành công, luồng có thể tiếp tục.
+The receiver may receive a segment containing bytes at later positions before a segment containing bytes at earlier positions. TCP holds early-arriving bytes in a buffer and only delivers the stream to the application in order. When the missing bytes arrive or are successfully retransmitted, the stream can advance.
 
-### 2.1. Ví dụ dữ liệu bị chia thành segment
+### 2.1. Example of Data Split into Segments
 
-Giả sử ứng dụng ghi 1.000 byte. TCP có thể đóng gói dữ liệu thành các segment có kích thước phù hợp với MSS và điều kiện đường truyền. Ví dụ minh họa:
+Suppose an application writes 1,000 bytes. TCP can package the data into segments sized appropriately for MSS and path conditions. An illustrative example:
 
 ```text
-Ứng dụng ghi:
+Application writes:
   [byte 0 ................................ byte 999]
 
-TCP có thể truyền:
-  Segment A: byte 0   - 399
-  Segment B: byte 400 - 799
-  Segment C: byte 800 - 999
+TCP may transmit:
+  Segment A: bytes 0   - 399
+  Segment B: bytes 400 - 799
+  Segment C: bytes 800 - 999
 ```
 
-Đây chỉ là ví dụ chia dữ liệu, không phải quy tắc TCP luôn dùng đúng ba segment hoặc các kích thước như vậy. Kích thước thực tế phụ thuộc MSS, MTU, congestion window, receive window, cơ chế offload, lịch truyền và nhiều yếu tố khác.
+This is only an example of splitting data, not a rule that TCP always uses exactly three segments or those exact sizes. Actual sizes depend on MSS, MTU, congestion window, receive window, offload mechanisms, transmission scheduling, and many other factors.
 
-### 2.2. Phân mảnh/ghép dữ liệu không theo lời gọi send
+### 2.2. Splitting/Coalescing Data Independent of Send Calls
 
-Ứng dụng có thể gửi:
+An application might send:
 
 ```text
 send("HELLO")
 send("WORLD")
 ```
 
-Phía nhận có thể quan sát:
+The receiving side might observe:
 
 ```text
 recv() -> "HELLOWORLD"
 ```
 
-Hoặc:
+Or:
 
 ```text
 recv() -> "HEL"
@@ -126,43 +126,43 @@ recv() -> "LOWO"
 recv() -> "RLD"
 ```
 
-Hoặc một tổ hợp khác. Những kết quả này đều phù hợp với TCP vì giao thức bảo đảm thứ tự byte chứ không bảo đảm mỗi lần ghi tương ứng một lần đọc.
+Or another combination. All of these outcomes are valid TCP behavior because the protocol guarantees byte order, not that each write corresponds to one read.
 
-Ngay cả khi mỗi lần ghi tạo ra một segment riêng trong một lần chạy thử, ứng dụng cũng không được dựa vào điều đó. TCP stack có thể gộp hoặc chia dữ liệu; mạng có thể làm segment đến trễ hoặc phải truyền lại; API socket trả dữ liệu theo lượng hiện có trong receive buffer.
+Even if each write happens to produce a separate segment during a test run, the application must not rely on that. The TCP stack may coalesce or split data; the network may delay segments or trigger retransmissions; the socket API returns data according to what is currently available in the receive buffer.
 
-### 2.3. TCP segment không phải message
+### 2.3. A TCP Segment Is Not a Message
 
-Một segment TCP có header chứa source port, destination port, sequence number, acknowledgment number, flags, window và checksum cùng các trường khác. Payload của segment chỉ là một phần byte của luồng.
+A TCP segment has a header containing source port, destination port, sequence number, acknowledgment number, flags, window, and checksum, among other fields. A segment's payload is simply a slice of bytes from the stream.
 
-Segment có thể:
+A segment may:
 
-- Chứa một phần message ứng dụng.
-- Chứa trọn một message nhỏ.
-- Chứa phần cuối của message trước và phần đầu của message sau.
-- Không chứa payload ứng dụng, ví dụ segment chỉ mang ACK hoặc điều khiển kết nối.
+- Contain part of an application message.
+- Contain a complete small message.
+- Contain the end of one message and the start of the next message.
+- Contain no application payload, such as a pure ACK or connection-control segment.
 
-Vì vậy, không thể dùng số segment, cờ PSH hoặc một lần đọc socket để xác định ranh giới message của giao thức ứng dụng.
+Therefore, you cannot use segment counts, the PSH flag, or a single socket read to determine application-protocol message boundaries.
 
-## 3. Sequence number, ACK và truyền lại
+## 3. Sequence Numbers, ACKs, and Retransmission
 
-TCP tạo độ tin cậy bằng cách đánh số byte, xác nhận dữ liệu đã nhận và truyền lại khi phát hiện thiếu dữ liệu hoặc hết thời gian chờ. Cơ chế này hoạt động ở hai endpoint TCP; các router trung gian không cần hiểu sequence number của TCP để chuyển tiếp IP packet.
+TCP achieves reliability by numbering bytes, acknowledging received data, and retransmitting when missing data is detected or a timeout expires. This mechanism operates at the two TCP endpoints; intermediate routers do not need to understand TCP sequence numbers to forward IP packets.
 
-### 3.1. Sequence number đánh số byte
+### 3.1. Sequence Numbers Count Bytes
 
-Sequence number trong TCP dài 32 bit và tăng theo số byte dữ liệu được gửi. SYN và FIN cũng tiêu thụ một vị trí sequence number dù không mang byte dữ liệu ứng dụng. Không nên hiểu sequence number như số thứ tự segment đơn giản.
+A TCP sequence number is 32 bits long and advances by the number of data bytes sent. SYN and FIN each consume one sequence number even though they carry no application data bytes. You should not think of a sequence number as a simple segment counter.
 
-Ví dụ một segment có:
+Example of a segment with:
 
 ```text
 Sequence number = 1000
-Payload length   = 500 bytes
+Payload length  = 500 bytes
 ```
 
-Nếu không có tình huống đặc biệt, byte tiếp theo sau payload này có sequence number 1500. TCP dùng phép toán modulo 2^32 và các quy tắc cửa sổ để xử lý việc số thứ tự quay vòng.
+Unless special conditions occur, the next byte after this payload has sequence number 1500. TCP uses modulo 2^32 arithmetic and window rules to handle sequence number wrap-around.
 
-### 3.2. ACK là số byte kế tiếp được mong đợi
+### 3.2. ACK Is the Next Expected Byte Number
 
-ACK thông thường mang tính **cumulative**: ACK number bằng số sequence kế tiếp mà bên nhận mong đợi. Nếu receiver gửi ACK 1500, điều đó có nghĩa nó đã nhận liên tục mọi byte trước 1500 và đang chờ byte 1500 tiếp theo.
+Normal ACKs are **cumulative**: the ACK number equals the next sequence number expected by the receiver. If a receiver sends ACK 1500, it means it has contiguously received every byte before 1500 and is waiting for byte 1500 next.
 
 ```text
 Sender                         Receiver
@@ -173,16 +173,16 @@ Sender                         Receiver
   |                               |
 ```
 
-Nếu segment chứa byte 1500 trở đi đến trước một khoảng byte bị thiếu, receiver có thể giữ dữ liệu ngoài thứ tự và tiếp tục báo ACK tích lũy cho vị trí còn thiếu. Sender dựa trên ACK, timer và các tín hiệu mất mát khác để quyết định truyền lại.
+If a segment containing bytes from 1500 onward arrives before a missing gap of bytes, the receiver can hold the out-of-order data and continue sending cumulative ACKs for the missing position. The sender uses ACKs, timers, and other loss signals to decide when to retransmit.
 
-### 3.3. Mất segment và retransmission
+### 3.3. Segment Loss and Retransmission
 
-Giả sử sender truyền các byte 1000–1499 và 1500–1999. Nếu segment thứ nhất bị mất nhưng segment thứ hai đến nơi, receiver chưa thể cung cấp đoạn sau cho ứng dụng như một luồng liên tục vì còn thiếu byte 1000–1499.
+Suppose the sender transmits bytes 1000–1499 and 1500–1999. If the first segment is lost while the second arrives, the receiver cannot yet deliver the later portion to the application as a continuous stream because bytes 1000–1499 are missing.
 
 ```text
 Sender                         Receiver
   |                               |
-  |--- Seq 1000-1499 ----X        |  (mất)
+  |--- Seq 1000-1499 ----X        |  (lost)
   |                               |
   |--- Seq 1500-1999 ------------>|
   |                               |
@@ -193,70 +193,70 @@ Sender                         Receiver
   |<----------- ACK 2000 ---------|
 ```
 
-Sau khi nhận đủ phần thiếu, receiver có thể xác nhận liên tục tới byte 2000. Dữ liệu sau có thể đã nằm trong buffer, nên không nhất thiết phải truyền lại toàn bộ luồng.
+Once the missing portion arrives, the receiver can acknowledge contiguously up to byte 2000. Subsequent data may already be in the buffer, so the entire stream does not necessarily need to be retransmitted.
 
-### 3.4. Cơ chế phát hiện mất mát
+### 3.4. Loss Detection Mechanisms
 
-TCP có thể suy ra mất dữ liệu từ:
+TCP can infer data loss from:
 
-- **Retransmission timeout (RTO):** không nhận được ACK phù hợp trong khoảng thời gian chờ được tính toán.
-- **Duplicate ACK:** nhiều ACK lặp lại cho cùng một byte còn thiếu có thể gợi ý segment bị mất.
-- **Selective Acknowledgment (SACK):** nếu được thương lượng và sử dụng, receiver có thể thông báo các khối byte đã nhận ngoài thứ tự, giúp sender biết phần nào cần truyền lại.
-- Các thuật toán phát hiện mất mát và phục hồi khác được triển khai theo TCP stack.
+- **Retransmission timeout (RTO):** no matching ACK is received within the calculated waiting interval.
+- **Duplicate ACK:** multiple repeated ACKs for the same missing byte may indicate a lost segment.
+- **Selective Acknowledgment (SACK):** when negotiated and used, the receiver can report blocks of bytes received out of order, helping the sender know which portions need retransmission.
+- Other loss detection and recovery algorithms implemented by the TCP stack.
 
-TCP dùng thuật toán thích nghi để tính timeout và điều khiển retransmission. Không nên giả định một khoảng timeout cố định giống nhau cho mọi kết nối.
+TCP uses adaptive algorithms to compute timeouts and control retransmission. You should not assume a single fixed timeout value applies to every connection.
 
-### 3.5. Checksum và giới hạn của độ tin cậy
+### 3.5. Checksums and Limits of Reliability
 
-TCP checksum giúp phát hiện lỗi trên header/payload TCP trong quá trình truyền end-to-end. Nếu checksum không hợp lệ, segment bị loại bỏ và TCP có thể phục hồi bằng retransmission khi cần. Checksum không phải chữ ký số, không xác thực danh tính sender và không bảo vệ chống sửa đổi có chủ ý bởi kẻ tấn công.
+The TCP checksum helps detect errors in the TCP header and payload during end-to-end transmission. If a checksum is invalid, the segment is discarded and TCP can recover via retransmission if needed. A checksum is not a digital signature, does not authenticate the sender's identity, and does not protect against intentional modification by an attacker.
 
-TCP cũng không thể bảo đảm ứng dụng ở đầu kia đã xử lý dữ liệu theo ý nghĩa nghiệp vụ. TCP có thể xác nhận byte đã tới TCP stack của peer; điều đó không đồng nghĩa dữ liệu đã được ghi vào cơ sở dữ liệu, xử lý thành công hoặc commit giao dịch.
+TCP also cannot guarantee that the application at the other end has processed the data in a business sense. TCP can confirm that bytes reached the peer's TCP stack; that does not mean the data was written to a database, processed successfully, or committed in a transaction.
 
-## 4. Cửa sổ nhận và kiểm soát luồng
+## 4. Receive Window and Flow Control
 
-Receiver có bộ đệm hữu hạn. Nếu sender gửi nhanh hơn khả năng ứng dụng bên nhận đọc dữ liệu, receive buffer có thể đầy. TCP dùng **flow control** để giới hạn lượng dữ liệu chưa được xác nhận mà sender có thể giữ đang bay trên đường truyền.
+The receiver has a finite buffer. If the sender transmits faster than the receiving application reads data, the receive buffer can fill up. TCP uses **flow control** to limit how much unacknowledged data the sender can keep in flight.
 
-### 4.1. Receive window (rwnd)
+### 4.1. Receive Window (rwnd)
 
-Receiver quảng bá **receive window (rwnd)** để cho biết còn có thể nhận thêm bao nhiêu byte ngoài vị trí ACK hiện tại. Sender phải tôn trọng cửa sổ này, tránh làm tràn receive buffer của peer.
+The receiver advertises a **receive window (rwnd)** to indicate how many more bytes it can accept beyond the current ACK position. The sender must respect this window to avoid overflowing the peer's receive buffer.
 
 ```text
 Receiver buffer
-+------------------------------+
-| byte đã nhận, chờ ứng dụng đọc |
-+------------------------------+
-| dung lượng còn trống           | -> advertised receive window
-+------------------------------+
++---------------------------------------+
+| bytes received, awaiting app read     |
++---------------------------------------+
+| remaining free capacity               | -> advertised receive window
++---------------------------------------+
 ```
 
-Nếu ứng dụng server không đọc socket trong thời gian dài, buffer có thể đầy và receive window giảm, thậm chí về 0. Sender phải giảm hoặc dừng gửi dữ liệu mới cho tới khi receiver quảng bá lại cửa sổ mở.
+If the server application does not read from the socket for a long time, the buffer can fill and the receive window shrinks, potentially down to 0. The sender must slow down or stop sending new data until the receiver advertises an open window again.
 
-### 4.2. Flow control khác congestion control
+### 4.2. Flow Control Differs from Congestion Control
 
-Hai cơ chế đều giới hạn dữ liệu đang truyền nhưng bảo vệ hai đối tượng khác nhau:
+Both mechanisms limit in-flight data, but they protect different targets:
 
-| Cơ chế | Bảo vệ điều gì? | Thông tin quan trọng |
+| Mechanism | What Does It Protect? | Key Information |
 | --- | --- | --- |
-| Flow control | Receiver và receive buffer | Receive window (rwnd) |
-| Congestion control | Mạng trên đường đi | Congestion window (cwnd) và tín hiệu tắc nghẽn |
+| Flow control | Receiver and receive buffer | Receive window (rwnd) |
+| Congestion control | Network along the path | Congestion window (cwnd) and congestion signals |
 
-Sender thường bị giới hạn bởi cửa sổ gửi hiệu dụng dựa trên giá trị nhỏ hơn giữa rwnd và cwnd (cùng các quy tắc giao thức khác). Receive window phản ánh khả năng nhận của peer; congestion window phản ánh mức dữ liệu sender được phép đưa vào mạng theo thuật toán kiểm soát tắc nghẽn.
+The sender is typically constrained by an effective send window based on the smaller of rwnd and cwnd (along with other protocol rules). The receive window reflects the peer's capacity to receive; the congestion window reflects how much data the sender is allowed to inject into the network according to the congestion control algorithm.
 
-Congestion control có các thuật toán như slow start, congestion avoidance và cơ chế phục hồi mất gói. Chi tiết phụ thuộc phiên bản TCP và hệ điều hành. Điểm cốt lõi ở đây là TCP không chỉ truyền lại khi mất dữ liệu; nó còn điều chỉnh tốc độ để hạn chế làm mạng quá tải.
+Congestion control includes algorithms such as slow start, congestion avoidance, and packet loss recovery mechanisms. Details depend on the TCP variant and operating system. The core point here is that TCP does not just retransmit upon data loss; it also adjusts its rate to avoid overloading the network.
 
-### 4.3. Backpressure từ ứng dụng
+### 4.3. Backpressure from the Application
 
-Nếu ứng dụng nhận xử lý chậm, dữ liệu tích lại trong socket receive buffer. Khi buffer gần đầy, TCP giảm receive window để tạo **backpressure** lên sender. Đây là cơ chế hữu ích trong dịch vụ streaming, nhưng ứng dụng vẫn cần giới hạn kích thước hàng đợi và xử lý client chậm để tránh tiêu thụ bộ nhớ không giới hạn.
+If the receiving application processes data slowly, data accumulates in the socket receive buffer. As the buffer nears capacity, TCP reduces the receive window to apply **backpressure** on the sender. This is a useful mechanism in streaming services, though applications still need to bound queue sizes and handle slow clients to avoid unbounded memory consumption.
 
-Ở chiều gửi, nếu socket send buffer đầy, thao tác ghi có thể chặn hoặc trả về trạng thái cần thử lại tùy API và chế độ nonblocking. Điều đó không có nghĩa peer đã nhận hoặc xử lý dữ liệu; nó chỉ phản ánh khả năng tiếp nhận thêm dữ liệu của stack cục bộ.
+On the sending side, if the socket send buffer is full, a write operation may block or return a try-again status depending on the API and nonblocking mode. That does not mean the peer has received or processed data; it only reflects the local stack's capacity to accept more data.
 
-## 5. Ranh giới thông điệp thuộc về tầng ứng dụng
+## 5. Message Boundaries Belong to the Application Layer
 
-Vì TCP là byte-stream, giao thức ứng dụng phải định nghĩa **framing**: cách phân biệt message này với message tiếp theo. Có ba cách phổ biến.
+Because TCP is a byte stream, the application protocol must define **framing**: how to distinguish one message from the next. There are three common approaches.
 
-### 5.1. Độ dài cố định
+### 5.1. Fixed Length
 
-Mọi record có cùng số byte. Ví dụ một bản ghi cảm biến luôn gồm 4 byte mã thiết bị, 8 byte timestamp và 4 byte giá trị.
+Every record has the same number of bytes. For instance, a sensor record always consists of a 4-byte device ID, an 8-byte timestamp, and a 4-byte value.
 
 ```text
 Record 1: [16 bytes]
@@ -264,11 +264,11 @@ Record 2: [16 bytes]
 Record 3: [16 bytes]
 ```
 
-Receiver chỉ cần đọc đủ 16 byte cho mỗi record. Cách này đơn giản, nhưng lãng phí nếu nội dung có độ dài thay đổi và phải thống nhất chính xác cách mã hóa từng trường.
+The receiver simply reads 16 bytes for each record. This approach is simple, but wasteful if content varies in length and requires exact agreement on how each field is encoded.
 
-### 5.2. Dấu phân cách (delimiter)
+### 5.2. Delimiter
 
-Message kết thúc bằng một chuỗi byte đặc biệt, ví dụ newline:
+A message ends with a special byte sequence, such as a newline:
 
 ```text
 STATUS OK\n
@@ -276,61 +276,61 @@ COUNT 25\n
 QUIT\n
 ```
 
-Receiver tích lũy byte cho tới khi gặp delimiter, sau đó tách một message và giữ phần dư cho lần xử lý kế tiếp.
+The receiver accumulates bytes until it encounters the delimiter, extracts one message, and keeps the remainder for the next processing step.
 
-Cần quy định cách xử lý delimiter xuất hiện trong nội dung. Ví dụ nếu payload là văn bản tùy ý có thể chứa newline, giao thức cần escaping, quoting hoặc một cơ chế khác để tránh nhầm delimiter nội dung với delimiter kết thúc.
+You must define how to handle delimiters appearing inside the content. For example, if the payload is arbitrary text that may contain newlines, the protocol needs escaping, quoting, or another mechanism to avoid mistaking content delimiters for message-ending delimiters.
 
-Các giao thức dòng văn bản như nhiều giao thức kiểu command/response dùng delimiter. Một số giao thức quy định CRLF (\r\n) thay vì LF đơn; hai phía phải tuân thủ đúng quy tắc.
+Text-line protocols such as many command/response protocols use delimiters. Some protocols specify CRLF (\r\n) instead of a single LF; both sides must follow the exact rule.
 
-### 5.3. Tiền tố độ dài (length prefix)
+### 5.3. Length Prefix
 
-Message bắt đầu bằng trường độ dài cho biết số byte payload tiếp theo:
+A message begins with a length field specifying how many payload bytes follow:
 
 ```text
 +----------------+---------------------------+
-| Length: 4 byte | Payload: Length bytes     |
+| Length: 4 bytes| Payload: Length bytes     |
 +----------------+---------------------------+
 ```
 
-Ví dụ header 4 byte big-endian:
+Example with a 4-byte big-endian header:
 
 ```text
 00 00 00 05 | H E L L O
-     5      | 5 byte payload
+     5      | 5-byte payload
 ```
 
-Receiver đọc đủ 4 byte header, giải mã độ dài, kiểm tra giới hạn rồi đọc chính xác số byte payload đó. Length-prefix phù hợp với message có kích thước thay đổi và payload nhị phân có thể chứa mọi giá trị byte.
+The receiver reads the full 4-byte header, decodes the length, checks bounds, and then reads that exact number of payload bytes. Length-prefix framing suits variable-size messages and binary payloads that may contain any byte value.
 
-Không được cấp phát bộ nhớ theo length chưa kiểm tra. Một header bị lỗi hoặc do client độc hại gửi có thể khai báo kích thước rất lớn để gây cạn bộ nhớ. Giao thức cần quy định maximum frame size và xử lý từ chối khi vượt giới hạn.
+Never allocate memory using an unchecked length. A corrupted header or one sent by a malicious client can declare an enormous size to exhaust memory. The protocol must define a maximum frame size and reject frames that exceed the limit.
 
-### 5.4. So sánh các chiến lược framing
+### 5.4. Comparing Framing Strategies
 
-| Cách framing | Ưu điểm | Hạn chế | Phù hợp khi |
+| Framing Approach | Advantages | Limitations | Best Suited When |
 | --- | --- | --- | --- |
-| Độ dài cố định | Dễ phân tích, ít metadata | Không linh hoạt với payload thay đổi | Record có cấu trúc cố định |
-| Delimiter | Dễ đọc và debug với văn bản | Cần escaping hoặc quy tắc delimiter rõ | Giao thức dòng văn bản |
-| Length prefix | Hỗ trợ payload nhị phân và độ dài biến đổi | Cần đọc header trước, kiểm tra giới hạn | RPC, binary protocol, message có kích thước thay đổi |
+| Fixed length | Easy to parse, minimal metadata | Inflexible for variable payloads | Fixed-structure records |
+| Delimiter | Easy to read and debug with text | Requires escaping or clear delimiter rules | Line-based text protocols |
+| Length prefix | Supports binary payloads and variable lengths | Must read header first and check limits | RPC, binary protocols, variable-sized messages |
 
-Không có chiến lược framing duy nhất tốt nhất. Chọn dựa trên loại dữ liệu, khả năng tương thích, độ phức tạp parser, giới hạn kích thước và nhu cầu streaming.
+There is no single best framing strategy. Choose based on data type, interoperability, parser complexity, size limits, and streaming needs.
 
-## 6. Đọc và ghi socket: partial I/O là bình thường
+## 6. Socket Reads and Writes: Partial I/O Is Normal
 
-API socket thường làm việc với buffer và số byte, không phải message. Vì vậy, một lần đọc có thể trả ít byte hơn số byte ứng dụng yêu cầu; một lần ghi cũng có thể chỉ nhận một phần buffer.
+Socket APIs typically operate on buffers and byte counts, not messages. Consequently, a read call can return fewer bytes than requested by the application; a write call may also accept only part of a buffer.
 
-### 6.1. Partial read
+### 6.1. Partial Read
 
-Với socket TCP dạng stream:
+For a TCP stream socket:
 
-- recv(n) có thể trả từ 1 tới n byte tùy lượng dữ liệu hiện có và trạng thái socket.
-- recv(n) không có nghĩa “đọc đúng một message” hoặc “đọc đủ n byte”.
-- Với socket blocking, lời gọi có thể chờ dữ liệu nhưng vẫn có thể trả ít hơn n byte.
-- Nếu trả về 0 byte khi yêu cầu đọc một lượng dương, đó thường là dấu hiệu peer đã đóng hướng gửi một cách có trật tự và toàn bộ byte đã tới trước FIN đã được đọc hết.
+- recv(n) can return anywhere from 1 to n bytes depending on available data and socket state.
+- recv(n) does not mean "read exactly one message" or "read all n bytes."
+- On a blocking socket, the call may wait for data and still return fewer than n bytes.
+- Returning 0 bytes when a positive amount was requested usually indicates that the peer performed an orderly close of its sending direction and all bytes prior to the FIN have been read.
 
-Ứng dụng cần vòng lặp để tích lũy đủ header/payload theo framing đã chọn.
+The application needs a loop to accumulate enough header/payload bytes according to the chosen framing.
 
-### 6.2. Partial write
+### 6.2. Partial Write
 
-Với API send() trên socket, kết quả trả về có thể nhỏ hơn số byte yêu cầu ghi. Ứng dụng phải tiếp tục từ vị trí byte chưa gửi:
+With the socket send() API, the return value can be less than the number of bytes requested to write. The application must continue from the unsent byte offset:
 
 ```python
 def send_all(sock, data):
@@ -342,11 +342,11 @@ def send_all(sock, data):
         view = view[sent:]
 ```
 
-Đây là ví dụ Python cho socket blocking; mã production cần xử lý thêm timeout, nonblocking I/O, cancellation và exception phù hợp. Một số thư viện cung cấp sendall() để thực hiện vòng lặp tương tự. Nếu sendall() báo lỗi, không nên giả định peer chưa nhận byte nào: một phần dữ liệu có thể đã được gửi trước khi lỗi xảy ra.
+This is a Python example for a blocking socket; production code must also handle timeouts, nonblocking I/O, cancellation, and appropriate exceptions. Some libraries provide sendall() to perform a similar loop. If sendall() raises an error, do not assume the peer received zero bytes: part of the data may have been sent before the error occurred.
 
-### 6.3. Đọc chính xác số byte cần thiết
+### 6.3. Reading the Exact Number of Bytes Needed
 
-Với framing có header và payload, ứng dụng có thể xây dựng hàm đọc đủ số byte:
+With framing consisting of a header and payload, the application can implement a helper to read the exact byte count:
 
 ```python
 def recv_exact(sock, size):
@@ -361,11 +361,11 @@ def recv_exact(sock, size):
     return b"".join(chunks)
 ```
 
-Hàm này minh họa cho socket blocking và giả định size đã được kiểm tra là không âm, nằm trong giới hạn giao thức. Với socket nonblocking, cần xử lý BlockingIOError/readiness notification thay vì chờ trong vòng lặp như trên.
+This function illustrates blocking sockets and assumes size has already been validated as non-negative and within protocol limits. With nonblocking sockets, you must handle BlockingIOError/readiness notifications instead of looping directly as shown above.
 
-### 6.4. Ví dụ đọc một message có length prefix
+### 6.4. Example: Reading a Length-Prefixed Message
 
-Giả sử header là số nguyên không dấu 4 byte theo network byte order (big-endian), payload tối đa 1 MiB:
+Suppose the header is a 4-byte unsigned integer in network byte order (big-endian), with a maximum payload of 1 MiB:
 
 ```python
 import struct
@@ -383,76 +383,76 @@ def recv_frame(sock):
     return payload
 ```
 
-Dấu ! trong struct chỉ network byte order (big-endian) và cách đóng gói chuẩn. Ví dụ này giả định giao thức chỉ dùng một trường length 4 byte và payload ngay sau đó. Giao thức thật cần định nghĩa thêm phiên bản, loại message, xác thực, giới hạn thời gian và hành vi khi header không hợp lệ.
+The ! in struct specifies network byte order (big-endian) and standard packing. This example assumes the protocol uses only a 4-byte length field followed immediately by the payload. A real protocol needs to define version, message type, authentication, timeouts, and behavior when the header is invalid.
 
-### 6.5. Parser phải giữ phần dữ liệu dư
+### 6.5. The Parser Must Retain Leftover Data
 
-Giả sử một lần recv() trả về:
+Suppose a single recv() returns:
 
 ```text
 [length=3][ABC][length=4][WXYZ]
 ```
 
-Đây là hai frame hoàn chỉnh trong cùng một lần đọc. Parser cần xử lý frame thứ nhất, sau đó tiếp tục xử lý frame thứ hai. Ngược lại, header hoặc payload có thể chỉ đến một phần; parser phải giữ dữ liệu chưa đủ trong buffer cho lần đọc tiếp theo.
+This contains two complete frames in one read. The parser must process the first frame and then continue processing the second frame. Conversely, a header or payload might arrive partially; the parser must retain incomplete data in a buffer for the next read.
 
-Một parser streaming thường có trạng thái:
+A streaming parser typically has states:
 
-1. Đang chờ đủ header.
-2. Đã biết length và đang chờ đủ payload.
-3. Đã có một frame hoàn chỉnh để chuyển cho logic ứng dụng.
-4. Còn dữ liệu dư cần phân tích tiếp.
+1. Waiting for a complete header.
+2. Length known and waiting for the complete payload.
+3. One complete frame ready to pass to application logic.
+4. Remaining data left to parse further.
 
-Không nên giả định mỗi lần recv() bắt đầu đúng tại đầu một frame hoặc kết thúc đúng cuối frame.
+Never assume every recv() starts cleanly at the beginning of a frame or ends cleanly at the end of a frame.
 
-## 7. Đóng kết nối, EOF và half-close
+## 7. Closing Connections, EOF, and Half-Close
 
-TCP là full-duplex: hai hướng byte có trạng thái kết thúc độc lập. Khi một bên không còn dữ liệu để gửi, nó có thể đóng hướng gửi bằng FIN mà vẫn tiếp tục nhận dữ liệu từ peer.
+TCP is full-duplex: the two byte directions have independent termination states. When one side has no more data to send, it can close its sending direction with a FIN while continuing to receive data from the peer.
 
-### 7.1. FIN và EOF
+### 7.1. FIN and EOF
 
-Khi một endpoint gửi FIN, nó thông báo rằng không còn byte nào nữa ở hướng gửi của mình. Peer xác nhận FIN và sau khi ứng dụng đọc hết dữ liệu đã nhận trước đó, thao tác đọc có thể trả về 0 byte (EOF).
+When an endpoint sends FIN, it announces that no more bytes will follow in its sending direction. The peer acknowledges the FIN, and once the application has read all previously received data, a read operation can return 0 bytes (EOF).
 
-EOF là một tín hiệu về **kết thúc luồng byte ở hướng đó**, không phải dấu phân cách message thông thường. Nếu giao thức ứng dụng dùng EOF để kết thúc một message, nó cần quy định kết nối chỉ mang một message hoặc định nghĩa rõ cách tái sử dụng luồng.
+EOF is a signal of **the end of the byte stream in that direction**, not an ordinary message delimiter. If an application protocol uses EOF to terminate a message, it must specify that a connection carries only one message or clearly define how streams are reused.
 
-### 7.2. Half-close
+### 7.2. Half-Close
 
-Một client có thể gửi hết yêu cầu, gọi thao tác shutdown hướng gửi, rồi tiếp tục đọc phản hồi:
+A client can send its entire request, shut down its sending direction, and then continue reading the response:
 
 ```text
 Client                         Server
   |--- request bytes ----------->|
   |--- FIN --------------------->|
-  |                              | đọc đủ request, thấy EOF
+  |                              | reads full request, sees EOF
   |<--- response bytes ----------|
   |<--- FIN ---------------------|
-  | đọc response tới EOF         |
+  | reads response until EOF     |
 ```
 
-Half-close hữu ích khi client muốn báo “tôi đã gửi xong yêu cầu” nhưng vẫn chờ server trả kết quả. API cụ thể thường có thao tác tương tự shutdown(SHUT_WR) để đóng hướng gửi mà không đóng ngay hướng nhận.
+Half-close is useful when a client wants to signal "I am done sending my request" while still waiting for the server to return results. Specific APIs typically provide an operation like shutdown(SHUT_WR) to close the sending direction without immediately closing the receiving direction.
 
-### 7.3. FIN khác RST
+### 7.3. FIN vs. RST
 
-- **FIN** biểu thị kết thúc có trật tự của một hướng luồng. Dữ liệu đã gửi trước FIN được xử lý theo thứ tự.
-- **RST** đặt lại kết nối, thường biểu thị lỗi hoặc đóng bất thường; ứng dụng có thể nhận lỗi thay vì một kết thúc luồng bình thường.
+- **FIN** indicates an orderly end to one stream direction. Data sent before FIN is processed in order.
+- **RST** resets the connection, usually indicating an error or abnormal termination; the application may receive an error rather than a normal end of stream.
 
-Ứng dụng cần phân biệt EOF hợp lệ theo giao thức với kết nối bị reset hoặc lỗi timeout. Nếu frame chưa hoàn chỉnh mà peer gửi FIN, đó thường là message bị cắt cụt và cần được xử lý như lỗi giao thức.
+Applications must distinguish a valid protocol EOF from a reset connection or timeout error. If the peer sends FIN before a frame is complete, that is usually a truncated message and should be treated as a protocol error.
 
-## 8. TCP tin cậy không đồng nghĩa nghiệp vụ thành công
+## 8. TCP Reliability Does Not Mean Business Success
 
-TCP xác nhận byte tới TCP stack của peer, nhưng không biết ứng dụng server đã thực hiện thao tác gì với byte đó.
+TCP confirms that bytes reached the peer's TCP stack, but it does not know what the server application did with those bytes.
 
-Ví dụ client gửi yêu cầu chuyển tiền:
+For example, a client sends a money transfer request:
 
-1. TCP truyền toàn bộ byte yêu cầu tới server và nhận ACK.
-2. Server đọc request.
-3. Server thực hiện giao dịch nhưng tiến trình bị lỗi trước khi gửi response.
-4. Client không biết giao dịch đã commit hay chưa.
+1. TCP delivers all request bytes to the server and receives an ACK.
+2. The server reads the request.
+3. The server executes the transaction, but the process crashes before sending the response.
+4. The client does not know whether the transaction committed or not.
 
-Nếu client tự gửi lại yêu cầu, giao dịch có thể bị thực hiện hai lần trừ khi ứng dụng có cơ chế chống lặp. Đây là vấn đề ở tầng ứng dụng, không thể giải quyết chỉ bằng TCP retransmission.
+If the client simply resends the request, the transaction could be executed twice unless the application has duplicate protection. This is an application-layer problem that cannot be solved by TCP retransmission alone.
 
-### 8.1. Application-level acknowledgment
+### 8.1. Application-Level Acknowledgment
 
-Với thao tác quan trọng, giao thức ứng dụng có thể trả về response xác nhận trạng thái đã xử lý, ví dụ:
+For critical operations, the application protocol can return a response confirming processing status, for example:
 
 ```text
 request_id = 8f31
@@ -463,48 +463,48 @@ request_id = 8f31
 status     = committed
 ```
 
-Client cần biết response xác nhận điều gì: server đã nhận request, đã xác thực, đã xếp hàng, hay đã commit dữ liệu bền vững. Những trạng thái này khác nhau và cần được định nghĩa rõ.
+The client needs to know what the response confirms: whether the server received the request, validated it, queued it, or durably committed the data. These states are distinct and must be clearly defined.
 
-### 8.2. Idempotency và retry
+### 8.2. Idempotency and Retries
 
-Nếu client retry sau timeout, server có thể đã xử lý yêu cầu trước đó. Với thao tác có tác động phụ, giao thức nên hỗ trợ **idempotency key** hoặc request ID duy nhất để server nhận ra yêu cầu lặp và trả lại kết quả đã có thay vì thực hiện lần nữa.
+If a client retries after a timeout, the server may have already processed the earlier request. For operations with side effects, the protocol should support an **idempotency key** or unique request ID so the server recognizes duplicate requests and returns the existing result instead of executing the operation again.
 
-Một thiết kế thường gồm:
+A typical design includes:
 
-- Client tạo request ID duy nhất cho một thao tác logic.
-- Server lưu request ID cùng trạng thái/kết quả trong phạm vi thời gian phù hợp.
-- Nếu nhận lại cùng ID, server không thực hiện side effect lần thứ hai.
-- Client retry theo chính sách có giới hạn, backoff và timeout.
+- The client generates a unique request ID for one logical operation.
+- The server stores the request ID alongside its status/result for an appropriate retention window.
+- If the same ID arrives again, the server does not execute the side effect a second time.
+- The client retries according to a policy with limits, backoff, and timeouts.
 
-Idempotency cần được triển khai cùng giao dịch lưu trữ phù hợp; chỉ thêm một ID trong payload nhưng không kiểm tra nguyên tử ở server chưa đủ chống xử lý trùng.
+Idempotency must be implemented alongside appropriate storage transactions; simply adding an ID to the payload without atomic checking on the server is insufficient to prevent duplicate processing.
 
-## 9. Một số yếu tố ảnh hưởng cách dữ liệu xuất hiện
+## 9. Factors Affecting How Data Appears
 
-Ứng dụng không nên dựa vào thời điểm packet hoặc cách TCP chia segment để suy ra message boundary. Một số cơ chế có thể ảnh hưởng độ trễ và cách dữ liệu được gom:
+Applications should not rely on packet timing or how TCP splits segments to infer message boundaries. Several mechanisms can affect latency and how data is coalesced:
 
-### 9.1. Nagle và delayed ACK
+### 9.1. Nagle and Delayed ACK
 
-**Nagle's algorithm** có thể gom các đoạn dữ liệu nhỏ khi còn dữ liệu chưa được ACK, nhằm giảm số segment nhỏ. Receiver cũng có thể trì hoãn ACK trong một số điều kiện để xác nhận cùng dữ liệu gửi ngược hoặc giảm lượng ACK. Kết hợp một số mẫu request/response có thể tạo độ trễ mà ứng dụng không mong muốn.
+**Nagle's algorithm** can coalesce small chunks of data while unacknowledged data is still outstanding, in order to reduce the number of small segments. The receiver may also delay ACKs under certain conditions to piggyback acknowledgments with reverse-direction data or reduce ACK traffic. Certain request/response patterns combined with these behaviors can introduce unwanted latency.
 
-Một số ứng dụng tương tác độ trễ thấp có thể cân nhắc TCP_NODELAY, nhưng cần đo và hiểu workload. Tắt Nagle không tạo ranh giới message và không thay thế framing; nó chỉ ảnh hưởng cách gửi dữ liệu nhỏ.
+Some low-latency interactive applications may consider TCP_NODELAY, but you should measure and understand the workload. Disabling Nagle does not create message boundaries and does not replace framing; it only affects how small writes are transmitted.
 
-### 9.2. PSH không phải dấu kết thúc message
+### 9.2. PSH Is Not a Message Terminator
 
-Cờ **PSH (Push)** trong TCP liên quan việc chuyển dữ liệu tới ứng dụng nhận kịp thời theo ngữ nghĩa giao thức. Ứng dụng không nên dùng PSH như một delimiter hoặc giả định một segment có PSH tương ứng đúng một message. API socket thông thường không cung cấp ranh giới message dựa trên cờ này.
+The **PSH (Push)** flag in TCP relates to delivering data to the receiving application promptly according to protocol semantics. Applications should not use PSH as a delimiter or assume a segment with PSH corresponds to exactly one message. Standard socket APIs do not expose message boundaries based on this flag.
 
-### 9.3. MSS, MTU và kích thước segment
+### 9.3. MSS, MTU, and Segment Size
 
-**MSS (Maximum Segment Size)** là lượng dữ liệu TCP payload tối đa mà một endpoint thông báo sẵn sàng nhận trong một segment; giá trị này được quảng bá bằng MSS option trong SYN. MSS thường liên quan MTU của đường truyền trừ đi header IP/TCP, nhưng options, tunnel và đường truyền thực tế có thể làm tính toán phức tạp hơn.
+**MSS (Maximum Segment Size)** is the maximum amount of TCP payload data an endpoint announces it is willing to receive in one segment; this value is advertised via the MSS option in SYN. MSS is typically related to the path MTU minus IP/TCP headers, though options, tunnels, and actual path conditions can complicate the calculation.
 
-MSS ảnh hưởng cách TCP chia byte stream thành segment. Nó không giới hạn kích thước message ứng dụng: một message có thể lớn hơn MSS rất nhiều và được truyền qua nhiều segment. Ngược lại, một segment có thể chứa byte thuộc nhiều message ứng dụng.
+MSS affects how TCP divides the byte stream into segments. It does not limit application message size: one message can be much larger than MSS and transmitted across many segments. Conversely, one segment can hold bytes from multiple application messages.
 
-### 9.4. Offload và packet capture
+### 9.4. Offloads and Packet Capture
 
-NIC và hệ điều hành có thể dùng TCP segmentation offload (TSO), generic segmentation offload (GSO), receive coalescing (GRO/LRO) hoặc các cơ chế tương tự. Vì vậy, packet capture trên host có thể hiển thị một khối dữ liệu lớn hơn segment thực sự đi trên dây hoặc cho thấy checksum chưa hoàn tất ở thời điểm capture. Muốn phân tích chính xác cần biết capture được thực hiện ở vị trí nào và offload nào đang bật.
+NICs and operating systems can use TCP segmentation offload (TSO), generic segmentation offload (GSO), receive coalescing (GRO/LRO), or similar mechanisms. Consequently, a packet capture on a host may display a data block larger than the actual segment sent on the wire, or show an incomplete checksum at capture time. Accurate analysis requires knowing where the capture was taken and which offloads are enabled.
 
-## 10. Ví dụ thiết kế giao thức TCP nhỏ
+## 10. Small TCP Protocol Design Example
 
-Giả sử xây dựng dịch vụ gửi lệnh điều khiển thiết bị. Mỗi message dùng framing length-prefix:
+Suppose we build a service that sends device control commands. Each message uses length-prefix framing:
 
 ```text
 Header:
@@ -518,83 +518,83 @@ Payload:
 Maximum payload: 64 KiB
 ```
 
-Quy tắc giao thức:
+Protocol rules:
 
-- Receiver phải đọc đủ 6 byte header trước khi phân tích.
-- version phải thuộc phiên bản được hỗ trợ.
-- message_type phải nằm trong danh sách loại message hợp lệ.
-- payload_len không được vượt 65.536 byte.
-- Receiver đọc đúng số byte payload đã khai báo; nếu EOF trước khi đủ thì frame bị cắt cụt.
-- Một TCP connection có thể mang nhiều frame nối tiếp; parser phải xử lý cả trường hợp một lần read có nhiều frame và trường hợp frame đến từng phần.
-- Response phải chứa request ID hoặc correlation ID nếu client cần đối chiếu request/response.
-- Thao tác có side effect cần idempotency key hoặc quy tắc retry rõ ràng.
+- The receiver must read all 6 header bytes before parsing.
+- version must be a supported version.
+- message_type must be in the list of valid message types.
+- payload_len must not exceed 65,536 bytes.
+- The receiver reads the exact declared payload length; if EOF occurs before completion, the frame is truncated.
+- One TCP connection can carry multiple consecutive frames; the parser must handle both multiple frames in one read and frames arriving across partial reads.
+- Responses must contain a request ID or correlation ID if the client needs to match requests and responses.
+- Operations with side effects require an idempotency key or clear retry rules.
 
-Luồng parser:
+Parser flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận thêm bytes từ socket"] --> B{"Đủ 6 byte header?"}
-    B -- "Chưa" --> A
-    B -- "Đủ" --> C["Giải mã version, type, length"]
-    C --> D{"Header hợp lệ và length trong giới hạn?"}
-    D -- "Không" --> E["Từ chối / đóng kết nối theo policy"]
-    D -- "Có" --> F{"Đủ payload_len byte?"}
-    F -- "Chưa" --> A
-    F -- "Đủ" --> G["Tạo message hoàn chỉnh"]
-    G --> H["Chuyển cho logic ứng dụng"]
-    H --> I{"Buffer còn dữ liệu?"}
-    I -- "Có" --> B
-    I -- "Không" --> A
+    A["Receive more bytes from socket"] --> B{"Have 6 header bytes?"}
+    B -- "No" --> A
+    B -- "Yes" --> C["Decode version, type, length"]
+    C --> D{"Valid header and length within limit?"}
+    D -- "No" --> E["Reject / close connection per policy"]
+    D -- "Yes" --> F{"Have payload_len bytes?"}
+    F -- "No" --> A
+    F -- "Yes" --> G["Assemble complete message"]
+    G --> H["Pass to application logic"]
+    H --> I{"Data remaining in buffer?"}
+    I -- "Yes" --> B
+    I -- "No" --> A
 ```
 
-Parser cần xử lý trường hợp payload length bằng 0, nhiều message trong cùng buffer, header không hợp lệ, timeout giữa frame và peer đóng kết nối khi frame chưa hoàn tất. Cũng cần giới hạn tổng buffer cho mỗi connection để client chậm hoặc độc hại không giữ bộ nhớ vô hạn.
+The parser must handle payload length 0, multiple messages in the same buffer, invalid headers, mid-frame timeouts, and the peer closing the connection while a frame is incomplete. It is also necessary to cap total buffered memory per connection so slow or malicious clients cannot hold unbounded memory.
 
-## 11. Những lỗi thường gặp khi lập trình TCP
+## 11. Common Mistakes in TCP Programming
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Giả định một lần send tương ứng một lần recv | Parser nhận message bị gộp hoặc chia nhỏ | Định nghĩa framing ở tầng ứng dụng |
-| Giả định recv(n) luôn trả đủ n byte | Đọc thiếu header/payload | Tích lũy dữ liệu trong vòng lặp đến đủ |
-| Bỏ qua giá trị trả về của send | Mất phần dữ liệu chưa gửi hết | Gửi tiếp từ offset đã trả về hoặc dùng API send-all |
-| Không giới hạn length trong header | Cạn bộ nhớ hoặc DoS | Kiểm tra maximum frame size trước cấp phát |
-| Dùng delimiter nhưng không escaping | Tách message sai khi payload chứa delimiter | Quy định escaping hoặc dùng length-prefix |
-| Coi ACK TCP là nghiệp vụ đã commit | Retry có thể tạo side effect lặp | Response ứng dụng, request ID và idempotency |
-| Coi EOF là một message rỗng | Nhầm đóng kết nối với payload | Xử lý EOF theo trạng thái parser và framing |
-| Không đặt timeout hoặc giới hạn buffer | Kết nối chậm giữ tài nguyên lâu | Timeout, backpressure, giới hạn connection và queue |
-| Dùng PSH hoặc segment boundary làm delimiter | Parser phụ thuộc hành vi TCP không được bảo đảm | Dùng framing rõ ràng |
+| Assuming one send corresponds to one recv | Parser receives merged or split messages | Define framing at the application layer |
+| Assuming recv(n) always returns all n bytes | Incomplete header/payload reads | Accumulate data in a loop until sufficient |
+| Ignoring send return value | Unsent data gets lost | Continue from returned offset or use a send-all API |
+| Not bounding length in header | Memory exhaustion or DoS | Validate maximum frame size before allocating |
+| Using a delimiter without escaping | Incorrect message splitting when payload contains delimiter | Define escaping or use length-prefix |
+| Treating TCP ACK as committed business work | Retries may cause duplicate side effects | Application responses, request IDs, and idempotency |
+| Treating EOF as an empty message | Confusing connection close with payload | Handle EOF based on parser state and framing |
+| Omitting timeouts or buffer limits | Slow connections hold resources long | Timeouts, backpressure, connection and queue limits |
+| Using PSH or segment boundaries as delimiters | Parser relies on unguaranteed TCP behavior | Use explicit framing |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Client gọi send() ba lần, server gọi recv() một lần. Server có nhất thiết nhận được ba khối tách biệt không?
+**Question 1.** A client calls send() three times, and the server calls recv() once. Will the server necessarily receive three separate blocks?
 
-**Trả lời:** Không. TCP cung cấp byte stream; một lần recv() có thể nhận byte từ một, nhiều hoặc một phần các lần send().
+**Answer:** No. TCP provides a byte stream; a single recv() may receive bytes from one, multiple, or partial send() calls.
 
-**Câu 2.** ACK number 5000 trong ACK tích lũy thông thường có ý nghĩa gì?
+**Question 2.** What does ACK number 5000 mean in a standard cumulative ACK?
 
-**Trả lời:** Receiver đã nhận liên tục mọi byte trước sequence number 5000 và đang mong đợi byte 5000 tiếp theo.
+**Answer:** The receiver has contiguously received every byte prior to sequence number 5000 and is expecting byte 5000 next.
 
-**Câu 3.** Nếu segment chứa byte 1000–1499 bị mất nhưng segment 1500–1999 đã tới, ứng dụng nhận có được đọc ngay đoạn sau như luồng liên tục không?
+**Question 3.** If the segment containing bytes 1000–1499 is lost while segment 1500–1999 arrives, can the receiving application immediately read the later segment as a continuous stream?
 
-**Trả lời:** Không. TCP giữ dữ liệu ngoài thứ tự và chờ phần byte còn thiếu để cung cấp luồng theo thứ tự.
+**Answer:** No. TCP buffers out-of-order data and waits for the missing bytes so it can deliver an ordered stream.
 
-**Câu 4.** Vì sao giao thức dùng length-prefix phải giới hạn độ dài tối đa?
+**Question 4.** Why must a length-prefixed protocol enforce a maximum length limit?
 
-**Trả lời:** Header không đáng tin cậy có thể khai báo payload cực lớn, khiến server cấp phát quá nhiều bộ nhớ hoặc giữ tài nguyên để chờ dữ liệu không bao giờ tới.
+**Answer:** An untrusted header can declare an enormous payload length, causing the server to allocate excessive memory or hold resources waiting for data that never arrives.
 
-**Câu 5.** recv() trả về b"" trên socket TCP blocking khi đang yêu cầu đọc số byte dương thường có ý nghĩa gì?
+**Question 5.** What does recv() returning b"" on a blocking TCP socket when requesting a positive byte count usually mean?
 
-**Trả lời:** Peer đã kết thúc hướng gửi một cách có trật tự và dữ liệu trước FIN đã được đọc hết. Nếu parser đang chờ một frame chưa đủ, đó là frame bị cắt cụt.
+**Answer:** The peer has orderly closed its sending direction and all data prior to the FIN has been read. If the parser was waiting for an incomplete frame, that frame is truncated.
 
-**Câu 6.** TCP ACK một yêu cầu chuyển tiền có chứng minh giao dịch đã commit không?
+**Question 6.** Does a TCP ACK for a transfer request prove the transaction was committed?
 
-**Trả lời:** Không. ACK xác nhận dữ liệu tới TCP stack của peer; ứng dụng cần response nghiệp vụ và cơ chế idempotency để xử lý timeout/retry an toàn.
+**Answer:** No. An ACK confirms that data reached the peer's TCP stack; the application needs a business-level response and idempotency mechanisms to handle timeouts/retries safely.
 
-**Câu 7.** Nêu ba cách framing phổ biến cho TCP.
+**Question 7.** Name three common framing approaches for TCP.
 
-**Trả lời:** Độ dài cố định, dấu phân cách và tiền tố độ dài. Cần chọn theo cấu trúc payload và quy tắc giao thức.
+**Answer:** Fixed length, delimiter, and length prefix. Choose based on payload structure and protocol rules.
 
-## Ghi nhớ
+## Key Takeaways
 
-TCP cung cấp **luồng byte hai chiều, tin cậy và có thứ tự**. Sequence number đánh số byte; ACK xác nhận vị trí byte kế tiếp được mong đợi; retransmission giúp khôi phục dữ liệu bị mất; flow control và congestion control điều tiết lượng dữ liệu đang truyền. Những cơ chế này làm cho ứng dụng không cần xử lý từng segment, nhưng TCP **không giữ ranh giới message**.
+TCP provides a **bidirectional, reliable, and ordered byte stream**. Sequence numbers count bytes; ACKs confirm the next expected byte position; retransmission recovers lost data; flow control and congestion control regulate in-flight data. These mechanisms spare the application from handling individual segments, but TCP **does not preserve message boundaries**.
 
-Ứng dụng phải tự định nghĩa framing, xử lý partial read/write, giới hạn kích thước buffer, nhận biết EOF và phân biệt kết thúc luồng với lỗi kết nối. Với thao tác nghiệp vụ quan trọng, cần xác nhận ở tầng ứng dụng và thiết kế retry/idempotency. Khi xây dựng dịch vụ mạng, hãy xem TCP như một luồng byte có thứ tự và để giao thức ứng dụng quyết định cách chia luồng đó thành message.
+Applications must define their own framing, handle partial reads/writes, bound buffer sizes, recognize EOF, and distinguish stream termination from connection errors. For important business operations, application-layer acknowledgments and retry/idempotency designs are essential. When building network services, treat TCP as an ordered byte stream and let the application protocol decide how to divide that stream into messages.

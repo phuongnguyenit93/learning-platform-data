@@ -1,38 +1,38 @@
-# Đóng, mở, xóa index và biện pháp tránh thao tác nhầm trong Elasticsearch
+# Closing, Opening, and Deleting Indices and Safeguards Against Accidental Operations in Elasticsearch
 
-Trong quá trình vận hành Elasticsearch, quản trị viên có thể cần tạm ngừng sử dụng một index, mở lại dữ liệu cũ hoặc loại bỏ index không còn cần thiết. Ba thao tác **close**, **open** và **delete** nghe đơn giản nhưng khác nhau căn bản về khả năng đọc/ghi, dữ liệu còn lưu, quyền thực hiện và khả năng khôi phục. Đặc biệt, một lệnh xóa sai index có thể khiến toàn bộ dữ liệu, mapping và settings của index đó biến mất khỏi cluster.
+During Elasticsearch operations, administrators may need to pause access to an index, reopen historical data, or remove indices that are no longer needed. The three operations—**close**, **open**, and **delete**—sound simple, yet differ fundamentally in read/write availability, retained data, required privileges, and recoverability. In particular, deleting the wrong index can wipe all documents, mappings, and settings of that index from the cluster.
 
-Bài học nằm trong chương **Index và alias** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module này hướng tới việc lập chỉ mục, tìm kiếm toàn văn và phân tích document với mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Trọng tâm của bài là **quản lý vòng đời index một cách có kiểm soát**, bao gồm nhận diện đúng tài nguyên trước khi thao tác, bảo vệ alias/data stream và khôi phục khi cần.
+This lesson belongs to the **Indexes and Aliases** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document indexing, full-text search, and document analysis with mappings, analyzers, Query DSL, relevance scoring, aggregations, and vector search, alongside shard management, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. The focus here is **controlled index lifecycle management**, including accurately identifying target resources before acting, protecting aliases/data streams, and recovering when needed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trạng thái index **open**, **closed** và **deleted**; hiểu tác động tới API tìm kiếm, ghi và dung lượng đĩa.
-2. Thực hiện `POST /{index}/_close`, `POST /{index}/_open` và `DELETE /{index}` với **tên concrete index xác định rõ**.
-3. Kiểm tra trạng thái index, alias, write index, data stream, shard và số lượng document trước khi ra quyết định.
-4. Giải thích vì sao **close không phải backup**, **delete không phải close**, và việc mở index không đảm bảo shard đã sẵn sàng ngay.
-5. Thiết kế trình tự an toàn: xác minh đích → ngừng/đổi hướng ghi nếu cần → snapshot/kiểm chứng → thực thi → kiểm tra sau thao tác.
-6. Dùng alias để chuyển ứng dụng sang index mới, giữ đường lui trước khi xóa index cũ.
-7. Nhận biết các trường hợp đặc biệt như backing index của data stream, quyền `manage`/`delete_index`, wildcard và lỗi thao tác giữa cluster bất ổn.
+1. Distinguish **open**, **closed**, and **deleted** index states; understand their effects on search APIs, writes, and disk usage.
+2. Execute `POST /{index}/_close`, `POST /{index}/_open`, and `DELETE /{index}` using **explicitly verified concrete index names**.
+3. Check index status, aliases, write indices, data streams, shards, and document counts before deciding.
+4. Explain why **close is not a backup**, **delete is not close**, and opening an index does not guarantee shards are immediately ready.
+5. Design a safe sequence: verify target → stop/redirect writes if needed → snapshot/verify → execute → verify post-operation.
+6. Use aliases to switch applications to a new index while keeping a fallback path before deleting the old index.
+7. Recognize special cases such as data stream backing indices, `manage`/`delete_index` permissions, wildcards, and mistakes during cluster instability.
 
-## 2. Ba trạng thái có ý nghĩa vận hành khác nhau
+## 2. Three States with Distinct Operational Meanings
 
-Một index thông thường được tạo ở trạng thái **open**. Khi đóng index, Elasticsearch giữ metadata và dữ liệu trên đĩa nhưng không cho phép truy cập document như một index đang mở. Khi xóa index, Elasticsearch loại bỏ chính tài nguyên index khỏi cluster; muốn có dữ liệu cũ phải có đường khôi phục độc lập, chẳng hạn snapshot hợp lệ.
+A standard index is created in the **open** state. When closing an index, Elasticsearch keeps metadata and data on disk, but disallows document access like an open index. When deleting an index, Elasticsearch removes the index resource itself from the cluster; recovering old data requires an independent recovery path such as a valid snapshot.
 
-| Tiêu chí | Open | Closed | Deleted |
+| Criterion | Open | Closed | Deleted |
 |---|---|---|---|
-| Index còn tồn tại trong metadata cluster | Có | Có | Không |
-| Có thể tìm document bằng `_search` | Có, nếu shard sẵn sàng và đủ quyền | Không | Không |
-| Có thể index/update/delete document | Có, nếu không bị block và đủ quyền | Không | Không |
-| Dữ liệu cũ trên đĩa | Được duy trì | Được duy trì | Dữ liệu thuộc index bị loại bỏ khỏi cluster |
-| Có thể mở bằng `_open` | Đã mở | Có, nếu môi trường cho phép | Không |
-| Có thể khôi phục từ bản thân thao tác | Không cần | Dùng `_open` | Không có undo trực tiếp |
-| Có thay thế snapshot/backup | Không | Không | Không |
+| Index remains in cluster metadata | Yes | Yes | No |
+| Can search documents with `_search` | Yes, if shards are ready and authorized | No | No |
+| Can index/update/delete documents | Yes, if unblocked and authorized | No | No |
+| Existing data on disk | Maintained | Maintained | Index data is removed from the cluster |
+| Can reopen via `_open` | Already open | Yes, if environment allows | No |
+| Can recover from the operation itself | Not needed | Use `_open` | No direct undo |
+| Replaces snapshot/backup | No | No | No |
 
 ```text
     PUT /index                         POST /index/_close
-  (tạo index)                  +------------------------------+
+  (create index)               +------------------------------+
         |                      |                              |
         v                      v                              |
      +--------+             +---------+                      |
@@ -46,18 +46,18 @@ Một index thông thường được tạo ở trạng thái **open**. Khi đó
                                    |
                                    v
                                [DELETED]
-                       (không thể _open trở lại)
+                       (cannot _open again)
 ```
 
-Sơ đồ diễn tả chuyển trạng thái ở mức logic. Trên thực tế, `_close` và `_open` cần thay đổi cluster state, phân bổ/thu hồi tài nguyên shard và có thể chờ điều kiện cụ thể; `acknowledged` không nên được hiểu là mọi replica và truy vấn đã ngay lập tức sẵn sàng.
+This diagram illustrates logical state transitions. In practice, `_close` and `_open` require cluster state updates, shard resource allocation/release, and may wait on specific conditions; `acknowledged` should not be interpreted as all replicas and queries being immediately ready.
 
-### 2.1. Closed index còn chiếm tài nguyên nào?
+### 2.1. What Resources Does a Closed Index Still Consume?
 
-Closed index vẫn chiếm **dung lượng lưu trữ** và **metadata trong cluster state**. Nó giảm các tài nguyên phục vụ lập chỉ mục và tìm kiếm so với open index, nhưng không phải thao tác giải phóng đĩa, xóa log hay thay thế chính sách lưu trữ. Nếu mục tiêu là thu hồi dung lượng lâu dài, cần cân nhắc retention, snapshot và delete theo quy trình.
+A closed index still consumes **disk storage** and **cluster state metadata**. It reduces resources dedicated to indexing and searching compared to an open index, yet it is not a disk-freeing operation, log purge, or storage policy substitute. If the goal is reclaiming capacity long-term, evaluate retention, snapshots, and controlled deletion.
 
-### 2.2. Delete index khác xóa document
+### 2.2. Deleting an Index vs. Deleting Documents
 
-So sánh ba API:
+Compare three APIs:
 
 ```http
 DELETE /orders-v1/_doc/order-1001
@@ -74,28 +74,28 @@ POST /orders-v1/_delete_by_query
 DELETE /orders-v1
 ```
 
-- `DELETE /orders-v1/_doc/order-1001` xóa **một document**.
-- `_delete_by_query` xóa các document thỏa query, phụ thuộc điều kiện, quyền và cơ chế xử lý xung đột.
-- `DELETE /orders-v1` xóa **cả index**: document, mapping, settings và các cấu trúc lưu trữ liên quan tới index đó. Đây là thao tác có mức ảnh hưởng lớn nhất.
+- `DELETE /orders-v1/_doc/order-1001` deletes **one document**.
+- `_delete_by_query` deletes documents matching a query, subject to conditions, permissions, and conflict handling.
+- `DELETE /orders-v1` deletes **the entire index**: documents, mappings, settings, and storage structures associated with that index. This is the highest-impact operation.
 
-Không sử dụng ví dụ cuối trên index nghiệp vụ thật nếu chưa hoàn tất các kiểm tra bảo vệ được trình bày ở phần sau.
+Never run the last example on a real business index until completing the protective checks presented below.
 
-## 3. Nhận diện đúng tài nguyên: concrete index, alias, data stream
+## 3. Identifying the Right Resource: Concrete Index, Alias, Data Stream
 
-Trước khi đóng, mở hoặc xóa, điều quan trọng nhất là biết tên bạn đang nhìn thấy đại diện cho **index thực**, **alias** hay **data stream**.
+Before closing, opening, or deleting, the most important step is knowing whether the name you see represents a **concrete index**, an **alias**, or a **data stream**.
 
-| Loại | Vai trò | Sai lầm cần tránh |
+| Type | Role | Mistake to Avoid |
 |---|---|---|
-| Concrete index, ví dụ `products-v1` | Tài nguyên lưu dữ liệu, có shard, mapping và settings | Xóa nhầm index vẫn được ứng dụng ghi vào |
-| Index alias, ví dụ `products-current` | Tên logic trỏ tới một hoặc nhiều index | Tưởng gỡ alias đồng nghĩa xóa dữ liệu, hoặc tưởng alias luôn trỏ một index |
-| Data stream, ví dụ `events-app` | Tập các backing indices được quản lý theo mô hình dữ liệu sự kiện | Tự ý đóng/xóa **write backing index** đang nhận dữ liệu |
-| Hidden/system index | Index phục vụ thành phần hệ thống hoặc nội bộ | Thao tác theo wildcard/tên gần giống gây hỏng dịch vụ |
+| Concrete index, e.g., `products-v1` | Resource storing data, holding shards, mappings, and settings | Deleting an index applications still write to |
+| Index alias, e.g., `products-current` | Logical name pointing to one or more indices | Thinking removing an alias deletes data, or assuming an alias always points to one index |
+| Data stream, e.g., `events-app` | Collection of backing indices managed for event data | Manually closing/deleting an active **write backing index** |
+| Hidden/system index | Index serving system or internal features | Wildcard or near-match operations breaking services |
 
-Một **alias** không phải bản sao dữ liệu. Gỡ một ánh xạ alias chỉ thay đổi cách truy cập logic; index vật lý còn tồn tại. Ngược lại, một index có thể được nhiều alias tham chiếu, vì vậy xóa index sẽ ảnh hưởng đến mọi alias, pipeline và ứng dụng dựa vào nó.
+An **alias** is not a copy of data. Removing an alias mapping changes only logical access; the physical index remains. Conversely, one index can be referenced by many aliases, so deleting an index impacts every alias, pipeline, and application relying on it.
 
-### 3.1. Xác minh tên trước khi chạm vào index
+### 3.1. Verify Names Before Touching an Index
 
-Các lệnh dưới đây chủ yếu dùng cho mục đích **đọc và xác minh**; có thể chạy trong Kibana Dev Tools:
+The commands below are primarily for **reading and verification**; run them in Kibana Dev Tools:
 
 ```http
 GET /_resolve/index/products-current
@@ -111,19 +111,19 @@ GET /products-v1/_mapping
 GET /_cluster/health/products-v1?pretty
 ```
 
-- `_resolve/index` giúp nhận diện tên đang là index, alias hay data stream trên các phiên bản hỗ trợ API này.
-- `_alias/products-current` cho thấy alias trỏ tới những concrete index nào và có thuộc tính như `is_write_index`, filter hoặc routing hay không.
-- `_cat/indices` hiển thị trạng thái `open`/`close` và một số số liệu quan sát; có thể thiếu thông tin document khi index đã đóng.
-- `_settings` và `_mapping` giúp chắc chắn đang thao tác đúng index với thiết kế dự kiến.
-- `_cluster/health/{index}` giúp kiểm tra tình trạng phân bổ shard trước khi đóng hoặc mở.
+- `_resolve/index` identifies whether a name is an index, alias, or data stream on versions supporting this API.
+- `_alias/products-current` shows which concrete indices the alias points to and properties such as `is_write_index`, filter, or routing.
+- `_cat/indices` shows `open`/`close` status and basic metrics; document stats may be absent while an index is closed.
+- `_settings` and `_mapping` confirm you are acting on the index with the expected design.
+- `_cluster/health/{index}` checks shard allocation health before closing or opening.
 
-Nếu alias không tồn tại, `GET /_alias/...` có thể trả 404; đó là dữ liệu xác minh, chưa đủ để kết luận concrete index cùng tên có hay không. Luôn ghi lại **tên concrete index cụ thể** mà thao tác quản trị sẽ nhắm tới.
+If an alias does not exist, `GET /_alias/...` may return 404; that verifies the alias is absent, not whether a concrete index of the same name exists. Always record the **exact concrete index name** an administrative operation will target.
 
-### 3.2. Có thể xóa qua alias không?
+### 3.2. Can You Delete Through an Alias?
 
-Các API quản trị index có quy tắc nhận tên và wildcard riêng. Đặc biệt, **Delete Index API yêu cầu tên concrete index**, không nên truyền tên alias rồi mong Elasticsearch tự chọn index cần xóa. Nếu tên alias trỏ đến nhiều index, việc chọn “index đầu tiên” là sai về mặt an toàn.
+Index management APIs have specific rules for index names and wildcards. Specifically, the **Delete Index API requires a concrete index name**—do not pass an alias name expecting Elasticsearch to pick an index to delete. If an alias points to multiple indices, picking "the first index" would be unsafe.
 
-Ví dụ hai thao tác rất khác:
+Compare two very different operations:
 
 ```http
 DELETE /products-v1/_alias/products-current
@@ -131,50 +131,50 @@ DELETE /products-v1/_alias/products-current
 DELETE /products-v1
 ```
 
-Lệnh đầu **gỡ alias `products-current` khỏi `products-v1`**; lệnh sau **xóa index `products-v1`**. Nếu alias đang được ứng dụng dùng, gỡ alias cũng có thể làm dịch vụ gián đoạn, dù dữ liệu chưa bị xóa.
+The first command **removes alias `products-current` from `products-v1`**; the second **deletes index `products-v1`**. If applications actively rely on that alias, removing the alias can still disrupt service even though data has not been deleted.
 
-### 3.3. Cẩn trọng với data stream
+### 3.3. Be Careful with Data Streams
 
-Data stream thường có nhiều backing index và một **write index** hiện hành. Không nên thao tác trực tiếp lên backing index còn được data stream dùng để ghi. Với Delete Index API, Elasticsearch không cho xóa **write index hiện hành** của một data stream; cần rollover để có write index mới trước khi xem xét xử lý backing index cũ theo chính sách retention.
+A data stream typically has multiple backing indices and one active **write index**. Avoid acting directly on a backing index still used by the data stream for writes. With the Delete Index API, Elasticsearch prevents deleting the **current write index** of a data stream; roll over to obtain a new write index before handling older backing indices under retention policies.
 
-Kiểm tra một data stream bằng:
+Inspect a data stream with:
 
 ```http
 GET /_data_stream/events-app
 ```
 
-Với dữ liệu log/metrics/time-series, ưu tiên cơ chế **data stream lifecycle hoặc ILM** theo khả năng của phiên bản/triển khai thay vì quy trình thủ công đóng/xóa từng backing index. Tránh nhầm index alias thông thường với data stream alias vì quy tắc ghi và rollover có thể khác.
+For logs/metrics/time-series data, prefer **data stream lifecycle or ILM** according to your version/deployment capabilities instead of manually closing/deleting backing indices one by one. Avoid confusing regular index aliases with data stream aliases, as write and rollover rules can differ.
 
-## 4. Đóng index: `POST /{index}/_close`
+## 4. Closing an Index: `POST /{index}/_close`
 
-**Close index** hữu ích khi cần ngừng sử dụng một tập dữ liệu cũ mà vẫn giữ khả năng mở lại, hoặc khi chính sách vận hành cho phép đưa index ít sử dụng ra khỏi trạng thái searchable.
+**Closing an index** is useful when retiring an older dataset while keeping the option to reopen it, or when operational policy moves rarely accessed indices out of a searchable state.
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ```http
 POST /products-v1/_close
 ```
 
-Tác động ở mức người dùng:
+User-facing effects:
 
-1. Elasticsearch xử lý yêu cầu đóng index và chuyển trạng thái trong cluster.
-2. Document và cấu trúc lưu trữ của index vẫn còn trên đĩa.
-3. Các thao tác tìm kiếm/ghi document lên index bị chặn khi index đã closed.
-4. Trạng thái index được quan sát qua API quản trị; chỉ có thể tìm kiếm lại sau khi mở thành công và shard phục hồi đủ điều kiện.
+1. Elasticsearch processes the close request and updates cluster state.
+2. Documents and storage structures for the index remain on disk.
+3. Search and document write operations on the index are blocked while closed.
+4. Index state is visible via admin APIs; searching resumes only after reopening succeeds and shards recover sufficiently.
 
-Khi được phép, một số phiên bản cho phép đóng nhiều index cùng lúc, nhưng trong quy trình vận hành an toàn nên dùng **tên index tường minh** và xem từng index có đang là write target hay không.
+Where permitted, some versions allow closing multiple indices at once, yet safe operational practice favors **explicit index names** and checking whether each index is an active write target.
 
-### 4.2. Close có giống chặn ghi không?
+### 4.2. Is Closing the Same as Blocking Writes?
 
-Không. Đóng index cũng chặn **tìm kiếm/đọc document**, trong khi nhu cầu thực tế đôi khi chỉ là “dừng ghi vào index cũ nhưng vẫn cho người dùng tra cứu”.
+No. Closing an index also blocks **searching/reading documents**, whereas real-world needs are often "stop writes to the old index while letting users continue querying it."
 
-Nếu muốn giữ index có thể search nhưng tạm thời chặn ghi, có thể cân nhắc **write block**:
+To keep an index searchable while temporarily blocking writes, consider a **write block**:
 
 ```http
 PUT /products-v1/_block/write
 ```
 
-Sau khi đã sẵn sàng cho ghi trở lại và đã xác minh lý do block, có thể gỡ bằng cấu hình tương ứng:
+Once ready for writes again and the block reason is verified, remove it via the corresponding setting:
 
 ```http
 PUT /products-v1/_settings
@@ -183,31 +183,31 @@ PUT /products-v1/_settings
 }
 ```
 
-API thêm write block được thiết kế để hoàn tất việc áp dụng block theo cơ chế Elasticsearch; nó hữu ích trước các quy trình cần ngăn ghi mới. **Không tự ý gỡ block** nếu có nguyên nhân khác như chính sách hệ thống, sự cố dung lượng, quy trình migration hoặc bảo trì. Write block không phải biện pháp backup.
+The write-block API ensures the block takes effect under Elasticsearch mechanics; it is useful before workflows that must halt new writes. **Never remove a block blindly** if another cause placed it—such as system policy, disk capacity alarms, migration workflows, or maintenance. A write block is not a backup measure.
 
-### 4.3. Tác động tới ứng dụng và job
+### 4.3. Impact on Applications and Jobs
 
-Trước khi close, kiểm tra ứng dụng đang dùng index qua tên trực tiếp hay alias; các job ingest, bulk, update, transform, reindex, dashboard hoặc truy vấn vẫn có thể phụ thuộc index đó. Sau close, yêu cầu tìm kiếm/ghi thường gặp lỗi như `index_closed_exception`. Đây là thay đổi hành vi API có thể gây gián đoạn, dù dữ liệu vẫn còn.
+Before closing, verify whether applications reference the index directly or via aliases; ingest jobs, bulk loaders, updates, transforms, reindex tasks, dashboards, or queries might still depend on it. After closing, search/write requests generally fail with errors such as `index_closed_exception`. This is a disruptive API behavior change even though data remains intact.
 
-Nếu là index cũ trong một đợt migration, thường nên chuyển alias/đường ghi sang index mới rồi mới close index cũ. Cũng cần kiểm tra **snapshot policy**: snapshot Elasticsearch thông thường chỉ chứa các **index đang open** đủ điều kiện, vì vậy hãy tạo/kiểm chứng bản sao lưu cần thiết **trước khi close**, thay vì coi closed index tự được bảo vệ trong snapshot về sau.
+If retiring an old index during migration, normally switch aliases/write paths to the new index before closing the old one. Also check **snapshot policies**: standard Elasticsearch snapshots usually cover eligible **open indices** only, so take and verify required backups **before closing**, rather than assuming closed indices will be backed up in future snapshots.
 
-## 5. Mở index: `POST /{index}/_open`
+## 5. Opening an Index: `POST /{index}/_open`
 
-**Open index** đưa một index đã đóng trở lại trạng thái có thể sử dụng. Elasticsearch cần phân bổ shard và phục hồi những tài nguyên cần thiết trước khi index phục vụ truy vấn đầy đủ.
+**Opening an index** returns a closed index to a usable state. Elasticsearch must allocate shards and recover required structures before the index serves full queries.
 
 ```http
 POST /products-v1/_open
 ```
 
-Có thể yêu cầu chờ số shard copy active tối thiểu khi mở:
+You can wait for a minimum number of active shard copies when opening:
 
 ```http
 POST /products-v1/_open?wait_for_active_shards=1&timeout=30s
 ```
 
-Response của thao tác có thể chứa các trường như `acknowledged` và `shards_acknowledged`, tùy phiên bản. **`acknowledged: true` không đồng nghĩa toàn bộ replica đã STARTED**, còn `shards_acknowledged: false` cần được xem cùng cluster health và kết quả kiểm tra sau thao tác.
+The response may contain fields such as `acknowledged` and `shards_acknowledged`, depending on version. **`acknowledged: true` does not mean all replicas are STARTED**, and `shards_acknowledged: false` must be reviewed alongside cluster health and post-operation checks.
 
-Sau khi open, kiểm tra:
+After opening, verify:
 
 ```http
 GET /_cat/indices/products-v1?v=true&h=index,status,health,docs.count
@@ -225,43 +225,43 @@ GET /products-v1/_search
 }
 ```
 
-Ở cluster có primary hoạt động nhưng thiếu replica, health có thể là `yellow`; mở thành công không nhất thiết đưa cluster về `green` ngay. Cần xác định yêu cầu của ứng dụng và số replica thực sự được phân bổ trước khi chuyển production traffic.
+In a cluster with active primaries but missing replicas, health can remain `yellow`; opening successfully does not instantly make the cluster `green`. Verify application expectations and actual allocated replica counts before routing production traffic.
 
-### 5.1. Vì sao `_open` có thể thất bại hoặc chậm?
+### 5.1. Why Can `_open` Fail or Be Slow?
 
-- Cluster thiếu tài nguyên lưu trữ/CPU/I/O để phân bổ shard.
-- Một số primary shard không thể phục hồi hoặc thiếu bản sao hợp lệ.
-- Allocation filtering, disk watermark hoặc quy tắc placement chặn gán shard.
-- Quyền người gọi hoặc tính năng của môi trường managed/serverless không cho phép thao tác.
-- Index chứa nhiều segment/dữ liệu và phục hồi cần thời gian.
+- The cluster lacks storage/CPU/I/O resources to allocate shards.
+- Some primary shards cannot recover or lack valid copies.
+- Allocation filtering, disk watermarks, or placement rules block shard assignment.
+- Caller privileges or managed/serverless environment policies disallow the operation.
+- The index holds many segments/data and recovery takes time.
 
-Không cố “sửa” bằng cách xóa replica hay bỏ qua cảnh báo trước khi hiểu nguyên nhân. Dùng cluster health, shard allocation và logs để xác định vấn đề.
+Do not try to "fix" this by deleting replicas or dismissing warnings before understanding the root cause. Use cluster health, shard allocation explain, and logs to diagnose.
 
-## 6. Xóa index: `DELETE /{index}`
+## 6. Deleting an Index: `DELETE /{index}`
 
-**Delete Index API** là thao tác phá hủy tài nguyên index. Lệnh thành công loại bỏ index và metadata của index khỏi cluster; `_open` không thể hoàn tác việc xóa này.
+The **Delete Index API** destroys an index resource. A successful request removes the index and its metadata from the cluster; `_open` cannot undo this deletion.
 
 ```http
 DELETE /products-v1
 ```
 
-Lệnh trên là **minh họa cú pháp nguy hiểm**. Chỉ thực hiện khi `products-v1` thực sự là index được phép xóa và đã hoàn thành bước bảo vệ dữ liệu. Khi thực hành, sử dụng index test chuyên biệt ở phần 10.
+The command above **illustrates a dangerous syntax**. Execute it only when `products-v1` is truly eligible for deletion and data protection steps are complete. For practice, use the dedicated test index in Section 10.
 
-### 6.1. Các hệ quả cần nắm rõ
+### 6.1. Consequences to Understand Clearly
 
-- **Document, mapping, settings và dữ liệu lưu trong shard** của index bị loại bỏ; truy vấn theo index đó không còn hoạt động.
-- **Alias trỏ tới index bị xóa** sẽ mất đường tham chiếu tương ứng. Nếu alias không còn index nào, ứng dụng có thể lỗi ngay.
-- **Snapshot đã được tạo hoàn tất trước đó** có thể cho phép khôi phục dữ liệu, nhưng phải có repository hoạt động, snapshot hợp lệ và quy trình restore được thử.
-- **Replica không phải bản backup độc lập:** xóa index tác động đến cả primary lẫn replica, không thể “mở replica” để hoàn tác.
-- **Delete Index** khác **Delete Document** và **Delete By Query**; không chọn nhầm API vì tên gần giống.
+- **Documents, mappings, settings, and shard data** for the index are removed; queries against that index stop working.
+- **Aliases pointing to the deleted index** lose that reference. If an alias has no remaining indices, applications may fail immediately.
+- **Previously completed snapshots** can restore data, provided a working repository, valid snapshot, and tested restore procedure exist.
+- **Replicas are not independent backups:** deleting an index removes both primaries and replicas—you cannot "open a replica" to undo it.
+- **Delete Index** differs from **Delete Document** and **Delete By Query**; never mix up similar-looking API names.
 
-Việc filesystem giải phóng chính xác bao nhiêu byte và vào thời điểm nào phụ thuộc trạng thái hệ thống, file handle, shard lifecycle và snapshot repository; không dùng một lần `DELETE` như cách chữa mọi sự cố dung lượng mà không xác minh.
+Exactly how many filesystem bytes are freed and when depends on OS state, open file handles, shard lifecycle, and snapshot repositories; never use `DELETE` as an unverified cure-all for disk alerts.
 
-### 6.2. Cơ chế bảo vệ tên index khi thao tác phá hủy
+### 6.2. Index Name Safeguards on Destructive Operations
 
-Elasticsearch có cluster setting `action.destructive_requires_name` để hạn chế các thao tác phá hủy sử dụng tên mơ hồ như `_all` hoặc wildcard. Trong cấu hình thường gặp, giá trị này là `true` và Delete Index API yêu cầu **tên index xác định**.
+Elasticsearch provides cluster setting `action.destructive_requires_name` to restrict destructive operations using ambiguous names like `_all` or wildcards. In typical setups this is `true`, requiring the Delete Index API to receive an **explicit index name**.
 
-Nên giữ cơ chế bảo vệ này và tránh những cách như:
+Keep this protection enabled and avoid patterns like:
 
 ```text
 DELETE /*
@@ -269,28 +269,28 @@ DELETE /_all
 DELETE /logs-*
 ```
 
-Những dòng trên chỉ để nhận diện thao tác **không được sử dụng trong runbook**. Hỗ trợ wildcard hoặc hành vi cụ thể có thể khác theo phiên bản và cấu hình; không nên vô hiệu hóa cơ chế bảo vệ để “tiện dọn dữ liệu”.
+These lines are shown solely to recognize operations **never to put in runbooks**. Wildcard support or exact behavior can vary by version and configuration; do not disable safeguards for "easier cleanup."
 
-**Phòng ngừa:** mọi công cụ tự động cần lấy **danh sách concrete index dự kiến** ra trước, hiển thị cho người kiểm tra, so sánh với quy tắc cho phép và thực hiện từng đích tường minh. Không ghép biểu thức từ đầu vào không tin cậy rồi gửi thẳng vào Delete Index API.
+**Prevention:** automated tools should first fetch the **list of intended concrete indices**, present it for review, validate against allowlists, and execute against explicit targets one by one. Never concatenate untrusted input directly into the Delete Index API.
 
-### 6.3. Quyền xóa index cần riêng với quyền xóa document
+### 6.3. Index Deletion Requires Separate Privileges from Document Deletion
 
-Elasticsearch phân biệt quyền index-level như `delete` (xóa document) và `delete_index` (xóa cả index). Các API mở/đóng thường cần đặc quyền quản trị index như `manage` đối với index đích; Delete Index API yêu cầu đặc quyền phù hợp, thường là `delete_index`.
+Elasticsearch separates index-level privileges such as `delete` (deleting documents) and `delete_index` (deleting an entire index). Open/close APIs generally require index management privileges such as `manage` on the target index; the Delete Index API requires appropriate privileges, typically `delete_index`.
 
-Một ứng dụng chỉ cần tìm kiếm hoặc ghi dữ liệu **không nên** được cấp `delete_index`. Với tác vụ dọn retention, nên dùng danh tính automation chuyên biệt, phạm vi index cụ thể và audit để truy vết người hoặc job thực thi.
+An application that only searches or writes data **should never** be granted `delete_index`. For retention cleanup jobs, use a dedicated automation identity, scoped to specific index patterns, with auditing to trace who or what executed the deletion.
 
-## 7. Quy trình bắt buộc trước khi xóa index thật
+## 7. Mandatory Checklist Before Deleting a Real Index
 
-Một lần xóa có thể xảy ra sau reindex, migration, kết thúc vòng đời dữ liệu hoặc cleanup. Chỉ định một index cụ thể (ví dụ `orders-v1`) và thực hiện tuần tự:
+A deletion may follow reindexing, migration, end of data retention, or cleanup. Identify one exact index (e.g., `orders-v1`) and proceed step by step:
 
-### Bước 1 — Xác minh môi trường, cluster và danh tính
+### Step 1 — Verify Environment, Cluster, and Identity
 
-- Xác định endpoint và cluster đang kết nối là **dev/staging/production** nào.
-- Kiểm tra tài khoản đang sử dụng, mục đích thao tác và phạm vi index được phép quản trị.
-- Ghi lại tên concrete index, namespace, ngày tạo/phiên bản logic, chủ sở hữu dữ liệu và ticket/runbook liên quan.
-- Không suy luận index từ tiền tố tương tự; tên `orders-v1` và `orders-v10` khác nhau.
+- Confirm which endpoint and cluster you are connected to: **dev/staging/production**.
+- Check the active account, purpose of the operation, and permitted index scope.
+- Record the concrete index name, namespace, creation date/logical version, data owner, and associated ticket/runbook.
+- Never infer an index from similar prefixes; `orders-v1` and `orders-v10` are different indices.
 
-### Bước 2 — Xác minh index và các tham chiếu
+### Step 2 — Verify the Index and All References
 
 ```http
 HEAD /orders-v1
@@ -304,13 +304,13 @@ GET /orders-v1/_settings
 GET /_alias
 ```
 
-`GET /_alias` có thể trả nhiều alias của cluster, nên trong hệ thống lớn chỉ yêu cầu/quan sát phạm vi cần thiết. Mục tiêu là phát hiện alias trỏ đến index và ứng dụng đang dùng alias đó. Đồng thời kiểm tra data stream backing, pipeline ghi, dashboard, transform, batch job, ILM policy và bất kỳ nguồn truy cập trực tiếp nào.
+`GET /_alias` can return all cluster aliases, so on large systems query or inspect only the relevant scope. The goal is spotting aliases pointing to the index and applications using them. Also check data stream backing indices, write pipelines, dashboards, transforms, batch jobs, ILM policies, and any direct callers.
 
-### Bước 3 — Ngừng hoặc chuyển đường ghi và kiểm tra dữ liệu cuối
+### Step 3 — Halt or Redirect Writes and Perform Final Data Checks
 
-Nếu còn writer, việc xóa có thể gây mất dữ liệu phát sinh giữa lúc xác minh và lúc delete. Với migration, đưa ứng dụng sang alias/write index mới theo quy trình. Nếu cần chốt dữ liệu chính xác trước snapshot, kiểm soát writer và dùng write block khi phù hợp.
+If writers remain active, deletion can lose data arriving between verification and deletion. For migrations, move applications to the new alias/write index per procedure. If data must be frozen cleanly before a snapshot, stop writers and apply a write block where appropriate.
 
-Để kiểm tra quy mô dữ liệu một cách có mục đích:
+To check data scale deliberately:
 
 ```http
 GET /orders-v1/_count
@@ -329,11 +329,11 @@ GET /orders-v1/_search
 }
 ```
 
-Số document hoặc vài document mẫu chỉ hỗ trợ xác minh, không chứng minh toàn bộ dữ liệu đã được bảo vệ. Nếu dữ liệu nhạy cảm, không sao chép nội dung trả về vào ticket công khai.
+Document counts or a few sample documents support verification only—they do not prove all data is backed up. If data is sensitive, never paste returned contents into public tickets.
 
-### Bước 4 — Tạo snapshot trước khi xóa, kiểm chứng khả năng restore
+### Step 4 — Take a Snapshot Before Deleting and Verify Restore Capability
 
-Snapshot Elasticsearch thường được tạo qua một **repository đã đăng ký và cấu hình đúng**. Ví dụ, giả sử `ops_repo` đã tồn tại và có quyền truy cập:
+Elasticsearch snapshots are normally created via a **registered, properly configured repository**. Assuming `ops_repo` already exists with proper access:
 
 ```http
 PUT /_snapshot/ops_repo/predelete-orders-v1-20261129?wait_for_completion=true
@@ -343,15 +343,15 @@ PUT /_snapshot/ops_repo/predelete-orders-v1-20261129?wait_for_completion=true
 }
 ```
 
-Sau đó xác minh snapshot:
+Then verify the snapshot:
 
 ```http
 GET /_snapshot/ops_repo/predelete-orders-v1-20261129
 ```
 
-Chỉ tiếp tục quy trình khi snapshot **hoàn thành thành công** và chứa index mong muốn. Không xem việc API nhận yêu cầu tạo snapshot là bằng chứng rằng snapshot đã hoàn tất. Snapshot nên được tạo **khi index còn open**; closed index không nên được trông đợi là được backup trong snapshot thông thường.
+Proceed only once the snapshot **completed successfully** and includes the expected index. Do not treat API acceptance of the snapshot request as proof of completion. Take snapshots **while the index is open**; closed indices should not be assumed to be backed up in normal snapshots.
 
-Đối với hệ thống quan trọng, thử restore vào tên mới trên môi trường phù hợp (và kiểm tra mapping, document count, truy vấn mẫu):
+For critical systems, test restoring under a new name in an appropriate environment (and verify mappings, document count, and sample queries):
 
 ```http
 POST /_snapshot/ops_repo/predelete-orders-v1-20261129/_restore
@@ -363,17 +363,17 @@ POST /_snapshot/ops_repo/predelete-orders-v1-20261129/_restore
 }
 ```
 
-Tên index restore **không được xung đột** với index hiện có; đồng thời cần kiểm tra version compatibility, phân quyền, dung lượng và tài nguyên shard. Nếu có người tiếp tục ghi sau snapshot, snapshot không tự chứa các thao tác phát sinh sau thời điểm dữ liệu của snapshot được chụp; vì vậy quãng chuyển đổi cần được kiểm soát.
+The restored index name **must not collide** with an existing index; also check version compatibility, permissions, disk space, and shard resources. If writes continued after the snapshot, the snapshot will not contain changes occurring after the snapshot point—so the transition window must be controlled.
 
-### Bước 5 — Xác nhận tên và thực thi lệnh xóa
+### Step 5 — Confirm the Name and Execute Deletion
 
-Trước khi gửi request, đối chiếu **chính xác một concrete index** với danh sách đã xét, độ đầy đủ của snapshot và trạng thái đường ghi. Quy trình tổ chức có thể yêu cầu người sở hữu dữ liệu xác nhận, nhất là production.
+Before sending the request, verify **exactly one concrete index** against the approved list, snapshot completeness, and write-path status. Organizational process may require data-owner approval, especially in production.
 
 ```http
 DELETE /orders-v1
 ```
 
-Sau khi server trả thành công, xác minh:
+Once the server returns success, verify:
 
 ```http
 HEAD /orders-v1
@@ -381,32 +381,32 @@ HEAD /orders-v1
 GET /_resolve/index/orders-current
 ```
 
-`HEAD /orders-v1` trả 404 cho biết tên index không còn tồn tại tại thời điểm kiểm tra; cần đồng thời xác minh alias `orders-current` (nếu có) vẫn trỏ tới index hợp lệ và các writer/searcher đang hoạt động như dự kiến. Ghi lại kết quả vào nhật ký vận hành.
+`HEAD /orders-v1` returning 404 shows the index name no longer exists at check time; also verify alias `orders-current` (if any) still points to a valid index and writers/searchers behave as expected. Record the outcome in the operations log.
 
-### Bước 6 — Giữ thông tin khôi phục và quan sát sau thao tác
+### Step 6 — Retain Recovery Info and Monitor Post-Operation
 
-Giữ snapshot và runbook restore theo chính sách retention. Kiểm tra lỗi 404/403/5xx của ứng dụng, tình trạng ingest, số lượng document tại write target mới và health cluster. Nếu phát hiện xóa nhầm, **ngừng những thao tác tiếp theo có thể làm phức tạp việc khôi phục** và thực hiện restore theo kế hoạch; không thử dùng `_open` trên index đã xóa.
+Keep the snapshot and restore runbook per retention policy. Monitor application 404/403/5xx errors, ingestion health, document counts on the new write target, and cluster health. If an accidental deletion is discovered, **stop any further actions that could complicate recovery** and restore per plan; do not try running `_open` on a deleted index.
 
-## 8. Dùng alias để tránh xóa nhầm index đang phục vụ ứng dụng
+## 8. Using Aliases to Avoid Deleting an Index Serving Applications
 
-Mục tiêu của alias là tách **tên logic mà ứng dụng dùng** khỏi **tên index vật lý**. Ví dụ:
+The purpose of an alias is decoupling **the logical name applications use** from **physical index names**. Example:
 
 ```text
-Ban đầu:
+Initially:
     Application ---> products-current (alias) ---> products-v1 (index)
 
-Tạo index mới:
+Create new index:
     Reindex/migrate ---> products-v2 (index)
 
-Chuyển alias:
+Switch alias:
     Application ---> products-current (alias) ---> products-v2 (index)
-    products-v1 vẫn tồn tại để đối chiếu/rollback
+    products-v1 still exists for comparison/rollback
 
-Sau khi hết thời gian lưu giữ và đã backup:
-    Xóa products-v1 theo runbook
+After retention window and backup:
+    Delete products-v1 per runbook
 ```
 
-Giả sử `products-v2` đã được tạo, nhập đủ dữ liệu, kiểm tra mapping/truy vấn và đưa writer về trạng thái nhất quán. Để đổi alias bằng một request cập nhật alias nguyên tử:
+Assuming `products-v2` has been created, populated, verified for mappings/queries, and writers are consistent, switch the alias with one atomic alias update request:
 
 ```http
 POST /_aliases
@@ -429,7 +429,7 @@ POST /_aliases
 }
 ```
 
-Trong ví dụ, action `remove` chỉ gỡ ánh xạ alias khỏi `products-v1`, còn `add` đặt alias vào `products-v2`. Dùng `is_write_index` để chỉ rõ đích ghi; khi alias trỏ tới nhiều index, việc chỉ định write index phù hợp đặc biệt quan trọng. Sau khi đổi:
+Here, `remove` only detaches the alias mapping from `products-v1`, while `add` attaches it to `products-v2`. Use `is_write_index` to specify the write target explicitly; when an alias points to multiple indices, designating the write index is especially critical. After switching:
 
 ```http
 GET /_alias/products-current
@@ -442,39 +442,39 @@ GET /products-current/_count
 }
 ```
 
-**Không đồng nhất các action `remove` và `remove_index` của Aliases API.** `remove_index` có tác dụng xóa index, còn `remove` chỉ gỡ alias; sử dụng nhầm có thể phá hủy dữ liệu. Không ghép `remove_index` vào request cutover nếu mục tiêu chỉ chuyển alias.
+**Never confuse the `remove` and `remove_index` actions in the Aliases API.** `remove_index` deletes the index, whereas `remove` only detaches the alias; using the wrong one destroys data. Never put `remove_index` in a cutover request when the goal is merely switching aliases.
 
-### 8.1. Alias giúp gì và không giúp gì?
+### 8.1. What Aliases Help With—and What They Do Not
 
-Alias giúp chuyển hướng truy cập và giữ index cũ để rollback trong một khoảng thời gian. Tuy nhiên:
+Aliases redirect access and let you keep the old index around for rollback for a period of time. However:
 
-- Alias không đồng bộ dữ liệu giữa `products-v1` và `products-v2`.
-- Reindex/migration cần giải quyết thay đổi phát sinh trong lúc chuyển dữ liệu; có thể cần khóa ghi, đồng bộ chênh lệch hoặc một cơ chế dual-write có kiểm soát.
-- Cắt chuyển alias không thay thế snapshot và xác minh chất lượng dữ liệu.
-- Nếu ứng dụng vẫn dùng tên concrete index `products-v1` trong cấu hình, nó sẽ không tự chuyển theo alias.
-- Một alias có thể có filter/routing; khi chuyển alias phải kiểm tra các thuộc tính này để tránh thay đổi phạm vi đọc hoặc đường ghi ngoài ý muốn.
+- Aliases do not synchronize data between `products-v1` and `products-v2`.
+- Reindex/migration must handle changes occurring during data transfer; write locks, delta catch-up, or controlled dual-write may be required.
+- Switching aliases does not replace snapshots and data quality verification.
+- If an application still uses the concrete index name `products-v1` in config, it will not automatically follow the alias.
+- An alias may carry filters/routing; when switching aliases, verify those properties so read scope or write routing does not change unintentionally.
 
-Trong những pipeline dữ liệu thời gian sử dụng data stream, nên học thêm rollover và lifecycle policy, vì quy trình backing index khác một chuỗi concrete index + alias tự quản lý.
+In time-series pipelines using data streams, also study rollover and lifecycle policies, because backing index workflows differ from a manually managed chain of concrete indices and aliases.
 
-## 9. Chọn thao tác phù hợp với mục tiêu
+## 9. Choosing the Right Operation for Your Goal
 
-| Nhu cầu | Hướng thao tác | Điều phải kiểm tra |
+| Need | Action | What Must Be Checked |
 |---|---|---|
-| Tạm ngừng cả đọc và ghi trên index, giữ dữ liệu | `_close` nếu môi trường cho phép | Alias, job phụ thuộc, khả năng snapshot trước close |
-| Cần truy vấn lại dữ liệu đã đóng | `_open` | Shard recovery, health, quyền, khả năng tìm kiếm |
-| Ngừng ghi nhưng vẫn cho đọc | Write block hoặc chuyển write alias | Writer đã được điều phối, block đúng mục đích |
-| Chuyển sang mapping/schema mới | Tạo index mới, reindex, kiểm tra, đổi alias | Tính đầy đủ dữ liệu, cutover và rollback |
-| Giảm dung lượng do hết thời hạn lưu giữ | Snapshot theo chính sách rồi `DELETE /concrete-index` | Retention, data stream/ILM, danh sách đích, restore |
-| Xóa một document sai | `DELETE /index/_doc/id` | ID, routing và OCC nếu cần |
-| Xóa tập document theo điều kiện | `_delete_by_query` | Query, số document dự kiến, xung đột, tải |
-| Xóa dữ liệu log theo thời gian tự động | Lifecycle/retention phù hợp data stream hoặc ILM | Điều kiện rollover, giai đoạn retention, quyền |
-| Khôi phục index đã xóa | Restore từ snapshot còn hợp lệ | Repository, index name, compatibility, tài nguyên |
+| Pause both reads and writes on an index, keeping data | `_close` if environment permits | Aliases, dependent jobs, taking snapshots before closing |
+| Query previously closed data again | `_open` | Shard recovery, health, permissions, searchability |
+| Stop writes while allowing reads | Write block or switch write alias | Writers coordinated, block applied for the right reason |
+| Move to a new mapping/schema | New index, reindex, verify, switch alias | Data completeness, cutover, and rollback |
+| Reclaim space after retention expires | Snapshot per policy, then `DELETE /concrete-index` | Retention, data stream/ILM, target list, restore readiness |
+| Delete one bad document | `DELETE /index/_doc/id` | ID, routing, and OCC if needed |
+| Delete documents matching a condition | `_delete_by_query` | Query, expected doc count, conflicts, cluster load |
+| Automatically expire time-based log data | Lifecycle/retention for data streams or ILM | Rollover conditions, retention phases, privileges |
+| Recover a deleted index | Restore from a valid snapshot | Repository, index name, compatibility, resources |
 
-## 10. Lab an toàn: tạo → đóng → mở → xóa một index thử nghiệm
+## 10. Safe Lab: Create → Close → Open → Delete a Test Index
 
-Các lệnh sau dành cho **cluster dev/test** có quyền quản trị index, sử dụng một tên dễ nhận diện `lab-index-lifecycle-001`. Chỉ thao tác trên index lab do chính bạn tạo. Nếu tên đã tồn tại, cần chọn tên khác để không ghi đè hay xóa dữ liệu của người khác.
+The commands below are for a **dev/test cluster** with index management privileges, using an easily recognizable name `lab-index-lifecycle-001`. Operate only on lab indices you created yourself. If the name already exists, pick another name so you never overwrite or delete someone else's data.
 
-### 10.1. Tạo index với mapping tối thiểu
+### 10.1. Create an Index with Minimal Mapping
 
 ```http
 PUT /lab-index-lifecycle-001
@@ -489,7 +489,7 @@ PUT /lab-index-lifecycle-001
 }
 ```
 
-Chèn một document và chờ refresh để query nhìn thấy dữ liệu:
+Insert one document and wait for refresh so queries see it:
 
 ```http
 PUT /lab-index-lifecycle-001/_doc/demo-1?refresh=wait_for
@@ -500,7 +500,7 @@ PUT /lab-index-lifecycle-001/_doc/demo-1?refresh=wait_for
 }
 ```
 
-Kiểm tra:
+Verify:
 
 ```http
 GET /_cat/indices/lab-index-lifecycle-001?v=true&h=index,status,health,docs.count,store.size
@@ -508,9 +508,9 @@ GET /_cat/indices/lab-index-lifecycle-001?v=true&h=index,status,health,docs.coun
 GET /lab-index-lifecycle-001/_doc/demo-1
 ```
 
-Kết quả dự kiến: index ở trạng thái `open` và có document `demo-1`.
+Expected result: the index is `open` and contains document `demo-1`.
 
-### 10.2. Đóng index và quan sát lỗi truy cập
+### 10.2. Close the Index and Observe Access Errors
 
 ```http
 POST /lab-index-lifecycle-001/_close
@@ -518,7 +518,7 @@ POST /lab-index-lifecycle-001/_close
 GET /_cat/indices/lab-index-lifecycle-001?v=true&h=index,status,health,docs.count,store.size
 ```
 
-Index chuyển sang `close`. Thử truy vấn:
+The index transitions to `close`. Try querying:
 
 ```http
 GET /lab-index-lifecycle-001/_search
@@ -529,9 +529,9 @@ GET /lab-index-lifecycle-001/_search
 }
 ```
 
-Kết quả dự kiến: truy vấn không thành công do index đang closed (thường có `index_closed_exception`). Không giải thích lỗi này là document bị xóa.
+Expected result: the query fails because the index is closed (typically `index_closed_exception`). Do not misinterpret this error as documents having been deleted.
 
-### 10.3. Mở lại và kiểm tra dữ liệu
+### 10.3. Reopen and Verify Data
 
 ```http
 POST /lab-index-lifecycle-001/_open?wait_for_active_shards=1&timeout=30s
@@ -541,11 +541,11 @@ GET /_cluster/health/lab-index-lifecycle-001?wait_for_status=yellow&timeout=30s
 GET /lab-index-lifecycle-001/_doc/demo-1
 ```
 
-Nếu primary đã active và quyền đúng, đọc lại `demo-1` thành công. Đây là bằng chứng dữ liệu vẫn được giữ sau close/open, không phải bằng chứng backup.
+If primaries are active and permissions are valid, reading `demo-1` succeeds. This proves data survived close/open, not that close acts as a backup.
 
-### 10.4. Xóa index lab sau khi kiểm tra đúng tên
+### 10.4. Delete the Lab Index After Verifying the Exact Name
 
-Trước tiên xác nhận tên và trạng thái:
+First confirm the name and state:
 
 ```http
 GET /_cat/indices/lab-index-lifecycle-001?v=true&h=index,status,health,docs.count
@@ -553,7 +553,7 @@ GET /_cat/indices/lab-index-lifecycle-001?v=true&h=index,status,health,docs.coun
 HEAD /lab-index-lifecycle-001
 ```
 
-Chỉ khi chắc chắn đây là index lab có thể bỏ và không cần giữ dữ liệu, mới chạy:
+Only when certain this is a disposable lab index with no data to keep, run:
 
 ```http
 DELETE /lab-index-lifecycle-001
@@ -561,28 +561,28 @@ DELETE /lab-index-lifecycle-001
 HEAD /lab-index-lifecycle-001
 ```
 
-Kết quả mong đợi: delete thành công, sau đó HEAD trả 404. Thử `POST /lab-index-lifecycle-001/_open` sẽ không làm dữ liệu cũ xuất hiện lại. Nếu index được tạo mới cùng tên, đó là **index mới**, không phải bản khôi phục từ index đã xóa.
+Expected outcome: delete succeeds, and HEAD then returns 404. Trying `POST /lab-index-lifecycle-001/_open` will not bring old data back. If a new index is created with the same name, it is a **brand new index**, not a recovery of the deleted one.
 
-### 10.5. Nếu muốn giữ một điểm khôi phục cho lab
+### 10.5. Keeping a Recovery Point in the Lab
 
-Khi có snapshot repository thử nghiệm đã đăng ký, hãy tạo snapshot lúc lab index còn **open**, trước bước xóa. Việc restore sau đó nên thực hiện sang **tên index khác** để so sánh. Không nên thử quy trình backup bằng cách xóa index thật để “kiểm tra khôi phục”.
+When a test snapshot repository is registered, take a snapshot while the lab index is **open**, prior to deletion. Restore afterward to a **different index name** to compare. Never test backup procedures by deleting a real index to "verify restore."
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Khả năng cao | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-`index_closed_exception` khi tìm kiếm | Index đã close | Kiểm tra trạng thái; mở lại nếu được phép và phù hợp |
-`index_not_found_exception` sau khi delete | Index không tồn tại | Xác minh tên; nếu xóa nhầm, restore từ snapshot |
-`security_exception` hoặc HTTP 403 | Thiếu quyền `manage` / `delete_index` | Kiểm tra role và danh tính; không cấp superuser tràn lan |
-Alias trả sai index | Alias nhiều target hoặc cutover chưa đúng | `GET /_alias/{alias}`, kiểm tra `is_write_index` |
-Open có `acknowledged: true` nhưng truy vấn lỗi | Shard chưa active hoặc recovery chưa xong | Kiểm tra `_cat/shards` và cluster health |
-Delete bị chặn vì tên wildcard | `action.destructive_requires_name` hoặc hạn chế phiên bản | Chỉ định đúng concrete index, giữ nguyên safeguard |
-Không xóa được write backing index | Index hiện là write index của data stream | Kiểm tra data stream, rollover/lifecycle trước |
-Close bị từ chối trong môi trường managed | Chính sách/thiết lập cluster không hỗ trợ | Đọc thông báo, xem chính sách vận hành; cân nhắc ILM, write block hoặc alias |
-Disk không giảm như kỳ vọng sau close | Close vẫn giữ dữ liệu | Dùng retention/snapshot/delete có kiểm soát |
-Không có dữ liệu sau restore | Snapshot thiếu index, restore không đầy đủ, chọn sai tên | Kiểm tra snapshot manifest, trạng thái restore và tên index đích |
+`index_closed_exception` when searching | Index is closed | Check state; reopen if permitted and appropriate |
+`index_not_found_exception` after delete | Index does not exist | Verify name; if deleted by mistake, restore from snapshot |
+`security_exception` or HTTP 403 | Missing `manage` / `delete_index` privilege | Check roles and identity; avoid granting broad superuser |
+Alias returns wrong index | Multi-target alias or incomplete cutover | `GET /_alias/{alias}`, verify `is_write_index` |
+Open returns `acknowledged: true` yet queries fail | Shards not active yet or recovery still running | Check `_cat/shards` and cluster health |
+Delete blocked due to wildcard name | `action.destructive_requires_name` or version restriction | Specify exact concrete index; keep safeguards intact |
+Cannot delete write backing index | Index is currently a data stream's write index | Inspect data stream, roll over/apply lifecycle first |
+Close rejected in managed environment | Cluster policy/deployment disables close | Read message, check ops policy; consider ILM, write block, or aliases |
+Disk usage doesn't drop as expected after close | Close retains data on disk | Use controlled retention/snapshot/delete |
+No data after restore | Snapshot lacked index, incomplete restore, wrong target name | Inspect snapshot manifest, restore status, and target index name |
 
-### 11.1. Kiểm tra index tồn tại và phân bổ shard
+### 11.1. Checking Index Existence and Shard Allocation
 
 ```http
 HEAD /lab-index-lifecycle-001
@@ -592,13 +592,13 @@ GET /_cluster/health/lab-index-lifecycle-001?pretty
 GET /_cat/shards/lab-index-lifecycle-001?v=true&h=index,shard,prirep,state,node
 ```
 
-Trong môi trường lớn, các CAT API chủ yếu phục vụ người vận hành quan sát. Để tích hợp hệ thống giám sát hoặc job tự động, ưu tiên API JSON ổn định phù hợp chức năng, đồng thời lưu trace/audit của request thay đổi cấu hình.
+In large environments, CAT APIs are mainly for human observation. For monitoring systems or automated jobs, prefer stable JSON APIs suited to the task, and retain traces/audit logs for config-mutating requests.
 
-## 12. Tích hợp vào công cụ quản trị Java/Spring
+## 12. Integrating into Java/Spring Admin Tools
 
-Ứng dụng Java hoặc Spring Data Elasticsearch thường làm việc với **document**, không cần quyền xóa toàn index. Các thao tác close/open/delete nên nằm trong **dịch vụ quản trị riêng**, chỉ chạy với danh tính có đủ quyền và cơ chế xác minh đích.
+Java or Spring Data Elasticsearch applications normally work with **documents** and do not need privileges to delete entire indices. Close/open/delete actions belong in a **separate administrative service**, executed only with an appropriately privileged identity and target-verification checks.
 
-Với một `ElasticsearchClient` đã cấu hình sẵn, ví dụ ý tưởng sử dụng Elasticsearch Java API Client 8.x:
+With a configured `ElasticsearchClient`, conceptual example using Elasticsearch Java API Client 8.x:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -618,72 +618,72 @@ public final class IndexLifecycleAdmin {
         client.indices().open(c -> c.index("lab-index-lifecycle-001"));
     }
 
-    // Chỉ dùng với index lab được xác minh là có thể xóa.
+    // Use only on lab indices verified as safe to delete.
     public void deleteLabIndex() throws Exception {
         client.indices().delete(c -> c.index("lab-index-lifecycle-001"));
     }
 }
 ```
 
-Đoạn mã chỉ minh họa việc gọi các API từ SDK; **chưa phải runbook production** và không nên để endpoint xóa index có thể gọi tùy ý từ giao diện người dùng. Khi xây dựng automation thật cần:
+This snippet illustrates SDK API calls only; it is **not a production runbook**, and index-deletion endpoints should never be exposed arbitrarily to user interfaces. Real automation requires:
 
-- Một **allowlist** hoặc cơ chế xác minh tên concrete index và môi trường.
-- Quy trình dry-run chỉ liệt kê tài nguyên dự kiến tác động, không chạy lệnh phá hủy.
-- Phân quyền tối thiểu tách khỏi tài khoản ứng dụng tìm kiếm/ingest.
-- Nhật ký thực thi gồm cluster, tên index, người/job kích hoạt, request ID, kết quả và snapshot liên quan; loại bỏ credential/secret.
-- Xử lý lỗi/timeouts có đối chiếu trạng thái thực tế trước khi retry. Không đoán rằng request timeout nghĩa là thao tác chưa diễn ra.
+- An **allowlist** or validation mechanism for concrete index names and environments.
+- A dry-run mode listing target resources without running destructive commands.
+- Least-privilege separation from search/ingest application accounts.
+- Execution logs capturing cluster, index name, triggering user/job, request ID, outcome, and related snapshot; strip credentials/secrets.
+- Error/timeout handling that checks actual cluster state before retrying. Never assume a timed-out request did not execute.
 
-Tương tự với Spring Data Elasticsearch, nên kiểm tra phiên bản client/abstraction đang dùng và tránh để các thao tác vòng đời index bị gọi tự động trong mỗi lần khởi động ứng dụng, vì chúng ảnh hưởng tới toàn cluster.
+Similarly, in Spring Data Elasticsearch, verify your client/abstraction version and prevent lifecycle operations from running automatically on every application startup, since they affect the whole cluster.
 
-## 13. Bài tập củng cố
+## 13. Reinforcement Exercises
 
-### Bài 1 — Phân biệt close và delete
+### Exercise 1 — Distinguishing Close and Delete
 
-Tạo một index lab có vài document, đóng index rồi thử tìm kiếm. Mở lại và xác minh document vẫn còn. Sau đó xóa index lab, thử mở lại và giải thích vì sao không khôi phục được dữ liệu.
+Create a lab index with a few documents, close it, and try searching. Reopen it and confirm documents remain intact. Then delete the lab index, try reopening it, and explain why the data cannot be recovered.
 
-**Kết quả mong đợi:** phân biệt được dữ liệu còn tồn tại sau close với dữ liệu đã bị xóa; hiểu `_open` không phải restore.
+**Expected outcome:** distinguish surviving data after close from deleted data; understand `_open` is not restore.
 
-### Bài 2 — Tìm nguy cơ từ alias
+### Exercise 2 — Spotting Risks with Aliases
 
-Tạo `orders-v1`, alias `orders-current` và ứng dụng test sử dụng alias. Sau đó tạo `orders-v2` và chuyển alias bằng `POST /_aliases`. Kiểm tra đích ghi, đích tìm kiếm và việc index cũ có còn tồn tại hay không.
+Create `orders-v1`, alias `orders-current`, and a test app using the alias. Next create `orders-v2` and switch the alias via `POST /_aliases`. Check the write target, search target, and whether the old index still exists.
 
-**Kết quả mong đợi:** hiểu khác biệt giữa gỡ alias, chuyển alias và xóa concrete index; không sử dụng action `remove_index` để chuyển alias.
+**Expected outcome:** understand the difference between removing an alias, switching an alias, and deleting a concrete index; never use `remove_index` just to switch aliases.
 
-### Bài 3 — Xây checklist trước thao tác xóa
+### Exercise 3 — Building a Pre-Delete Checklist
 
-Giả sử có yêu cầu xóa `logs-2026.10` khỏi production. Hãy nêu thông tin cần kiểm tra: môi trường, write target, ILM/data stream, alias, số document, snapshot, khả năng restore, quyền và quan sát sau delete.
+Suppose you receive a request to delete `logs-2026.10` from production. List everything to check: environment, write target, ILM/data stream, aliases, document count, snapshot, restore verification, permissions, and post-delete monitoring.
 
-**Kết quả mong đợi:** chỉ chấp nhận thực thi khi đã xác minh rõ tên concrete index và không còn dữ liệu cần giữ.
+**Expected outcome:** proceed only after verifying the exact concrete index name and confirming no data needs to be retained.
 
-### Bài 4 — Giữ khả năng đọc nhưng chặn ghi
+### Exercise 4 — Keeping Reads Alive While Blocking Writes
 
-Trên index lab đang open, thử dùng write block. Kiểm tra rằng thao tác ghi bị chặn trong khi truy vấn đọc vẫn có thể hoạt động; sau đó gỡ block theo quy trình.
+On an open lab index, test applying a write block. Confirm writes are rejected while read queries still succeed; then remove the block properly.
 
-**Kết quả mong đợi:** hiểu vì sao write block phù hợp hơn close trong một số tình huống migration.
+**Expected outcome:** understand why write blocks are better than closing in certain migration scenarios.
 
-### Bài 5 — Khôi phục sang tên mới
+### Exercise 5 — Restoring to a New Name
 
-Với snapshot repository thử nghiệm, tạo snapshot của index lab khi nó còn open, khôi phục vào index mới và so sánh số document/mapping. Đối chiếu với trường hợp đóng/mở index để xác định cơ chế nào thực sự là phục hồi từ bản sao.
+Using a test snapshot repository, snapshot a lab index while it is open, restore it to a new index name, and compare document counts and mappings. Contrast this with closing/opening an index to identify which mechanism truly recovers from a backup copy.
 
-**Kết quả mong đợi:** nắm quan hệ giữa index lifecycle và snapshot/restore, không dựa vào replica hoặc close làm backup.
+**Expected outcome:** grasp the relationship between index lifecycle and snapshot/restore without relying on replicas or closing as backups.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Closed index còn giữ metadata và dung lượng đĩa hay không? Khi nào nên dùng close?
-2. Vì sao `DELETE /index` khác căn bản với `DELETE /index/_doc/id`?
-3. Một alias đang trỏ tới hai index thì cần xem thuộc tính gì trước khi quyết định đích ghi?
-4. Vì sao phải kiểm tra concrete index trước khi gửi Delete Index API?
-5. `action.destructive_requires_name` bảo vệ điều gì? Có nên tắt nó để chạy wildcard cleanup không?
-6. Sau khi open, tại sao nên kiểm tra shard state và cluster health?
-7. Vì sao snapshot cần hoàn thành trước khi delete? Close có thể thay thế snapshot không?
-8. Khi nào nên dùng write block thay vì close?
-9. Vì sao không thể xóa trực tiếp write backing index đang hoạt động của data stream?
-10. Sự khác nhau giữa `remove` và `remove_index` trong Aliases API là gì?
-11. Nếu Delete Index request timeout, có nên lập tức gửi lại lệnh với tên dự đoán không?
-12. Ứng dụng Java dùng Spring Data Elasticsearch có nên mặc định sở hữu quyền `delete_index` không? Vì sao?
+1. Does a closed index still retain metadata and disk space? When should close be used?
+2. Why does `DELETE /index` differ fundamentally from `DELETE /index/_doc/id`?
+3. When an alias points to two indices, which property must be inspected to determine the write target?
+4. Why must you verify the concrete index name before calling the Delete Index API?
+5. What does `action.destructive_requires_name` protect against? Should it be disabled to run wildcard cleanups?
+6. After opening an index, why should you inspect shard states and cluster health?
+7. Why must a snapshot finish before deletion? Can closing substitute for a snapshot?
+8. When should a write block be used instead of closing?
+9. Why can't you directly delete the active write backing index of a data stream?
+10. What is the difference between `remove` and `remove_index` in the Aliases API?
+11. If a Delete Index request times out, should you immediately retry with a guessed name?
+12. Should a Java application using Spring Data Elasticsearch hold `delete_index` privilege by default? Why?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Close** tạm ngừng đọc/ghi nhưng giữ index và dữ liệu trên đĩa; **open** đưa index đã đóng trở lại trạng thái có thể phục vụ sau khi shard sẵn sàng; **delete** loại bỏ index và không có thao tác undo trực tiếp. Quy trình an toàn bắt đầu từ việc biết chính xác tên tài nguyên và các alias/data stream liên quan, sau đó xác minh quyền, ảnh hưởng tới writer/searcher, backup và restore trước khi làm thay đổi trạng thái.
+**Close** pauses reads and writes while keeping the index and data on disk; **open** returns a closed index to service once shards are ready; **delete** removes the index with no direct undo. A safe workflow starts with knowing the exact resource name and any associated aliases/data streams, then verifying privileges, impact on writers/searchers, backups, and restore readiness before changing state.
 
-Khi vận hành Elasticsearch cho tìm kiếm toàn văn, aggregation hoặc vector search, một index có thể được nhiều ứng dụng truy cập, còn tài nguyên bên dưới được phân phối thành shard/replica. Vì vậy, thao tác vòng đời index cần được thiết kế như một thay đổi ở cấp hệ thống, kiểm soát bằng alias, quyền tối thiểu, snapshot và xác minh sau thao tác. Kinh nghiệm này cũng áp dụng khi viết công cụ quản trị bằng Java/Spring Data Elasticsearch: **API gọi lệnh ngắn, nhưng quyết định đúng tài nguyên và có đường khôi phục mới là phần quan trọng nhất.**
+When operating Elasticsearch for full-text search, aggregations, or vector search, a single index can serve multiple applications while underlying resources span shards and replicas. Therefore, index lifecycle actions must be treated as system-level changes—controlled with aliases, least-privilege access, snapshots, and post-action verification. The same principle applies when building admin tooling in Java/Spring Data Elasticsearch: **the API call is short, but verifying the exact target and having a recovery path are what matter most.**

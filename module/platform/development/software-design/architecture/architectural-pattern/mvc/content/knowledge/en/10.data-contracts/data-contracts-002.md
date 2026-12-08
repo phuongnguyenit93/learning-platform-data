@@ -1,46 +1,46 @@
-# Thiết kế dữ liệu nhập theo từng hành động
+# Designing Input Data by Action
 
-Trong một ứng dụng quản lý công việc, người dùng có thể tạo công việc, đổi tiêu đề, phân công người phụ trách, đánh dấu hoàn thành hoặc tìm kiếm danh sách. Các hành động này đều tác động đến cùng một khái niệm **Công việc**, nhưng mỗi hành động cần những dữ liệu đầu vào khác nhau.
+In a task management application, users can create a task, change its title, assign an owner, mark it complete, or search a list. These actions all act on the same **Task** concept, yet each action requires different input data.
 
-Nếu ứng dụng dùng một đối tượng `Task` duy nhất để nhận mọi request, client có thể gửi thêm những trường không thuộc quyền cập nhật của hành động hiện tại. Một request chỉ muốn đổi tiêu đề có thể vô tình ghi đè trạng thái, người tạo hoặc người phụ trách. Một form phân công lại có thể phải gửi cả mô tả và ngày đến hạn dù người dùng không chỉnh sửa chúng.
+If the application uses a single `Task` object to receive every request, clients can send extra fields outside the update permissions of the current action. A request meant only to rename a title could accidentally overwrite the status, creator, or assignee. An assignment form might end up having to send both description and due date even though the user did not edit them.
 
-Trong MVC, Controller là ranh giới tiếp nhận dữ liệu từ giao diện hoặc client API. Vì vậy, mỗi hành động nên có một **hợp đồng dữ liệu nhập** mô tả chính xác client được phép gửi gì, dữ liệu nào bắt buộc, dữ liệu nào tùy chọn và ứng dụng sẽ kiểm tra chúng ra sao. Thiết kế hợp đồng theo hành động giúp giảm phụ thuộc vào cấu trúc lưu trữ, giới hạn bề mặt cập nhật và làm rõ trách nhiệm giữa View, Controller, Service và Model.
+In MVC, the Controller is the boundary that receives data from the UI or API clients. Therefore, each action should have an **input data contract** describing exactly what the client is allowed to send, which data is required, which is optional, and how the application will validate it. Designing contracts per action reduces coupling to the storage structure, limits the update surface area, and clarifies responsibilities across View, Controller, Service, and Model.
 
-## 1. Hợp đồng dữ liệu nhập là gì?
+## 1. What Is an Input Data Contract?
 
-Hợp đồng dữ liệu nhập (input contract) là thỏa thuận giữa client và ứng dụng về dữ liệu được gửi để thực hiện một thao tác. Với ứng dụng web MVC, hợp đồng này thường được thể hiện qua:
+An input data contract is an agreement between the client and the application regarding the data sent to perform an operation. For an MVC web application, this contract is typically expressed through:
 
-- HTTP method và URL của hành động.
-- Nguồn dữ liệu: path variable, query parameter, form field, JSON body hoặc multipart upload.
-- Tên trường, kiểu dữ liệu, định dạng và giới hạn giá trị.
-- Trường bắt buộc, trường tùy chọn và ý nghĩa khi trường bị bỏ qua hoặc có giá trị `null`.
-- Quy tắc kiểm tra dữ liệu và quyền thực hiện hành động.
-- Cách ứng dụng phản hồi khi dữ liệu hợp lệ hoặc không hợp lệ.
+- HTTP method and URL of the action.
+- Data source: path variable, query parameter, form field, JSON body, or multipart upload.
+- Field names, data types, formats, and value constraints.
+- Required fields, optional fields, and the meaning when a field is omitted or has a `null` value.
+- Data validation rules and permissions to perform the action.
+- How the application responds when data is valid or invalid.
 
-Ví dụ, hành động tạo công việc có thể nhận tiêu đề, mô tả và ngày đến hạn. Hành động hoàn thành công việc có thể không cần body nào: mã công việc nằm trong URL, còn danh tính người thực hiện được lấy từ phiên đăng nhập. Hành động phân công cần mã người được phân công, nhưng không cần nhận `ownerId` của người gửi request.
+For example, the create-task action may take title, description, and due date. The complete-task action may need no body at all: the task ID is in the URL, while the actor's identity is obtained from the authenticated session. The assign action needs the assignee's ID, but does not need to accept the requester's `ownerId`.
 
-Hợp đồng nhập không phải là bản sao của bảng cơ sở dữ liệu. Nó được thiết kế theo mục đích của thao tác và nhu cầu thực tế của client.
+An input contract is not a mirror of a database table. It is designed around the purpose of the operation and the actual needs of the client.
 
-## 2. Vì sao nên thiết kế dữ liệu theo từng hành động?
+## 2. Why Design Data per Action?
 
-Một tài nguyên có thể có nhiều hành động với quyền và quy tắc khác nhau. Chia hợp đồng theo hành động mang lại một số lợi ích cụ thể.
+A single resource can have many actions with different permissions and rules. Splitting contracts by action brings several concrete benefits.
 
-**Chỉ nhận dữ liệu cần thiết.** Hành động đổi tiêu đề chỉ nhận tiêu đề. Client không thể vô tình gửi lại những trường không liên quan.
+**Accept only necessary data.** The rename-title action accepts only the title. Clients cannot accidentally re-submit unrelated fields.
 
-**Giới hạn trường được phép thay đổi.** Controller không bind toàn bộ request vào entity, nhờ đó giảm nguy cơ mass assignment, tức client tự thêm trường như `status`, `createdBy` hoặc `isAdmin` để thay đổi dữ liệu ngoài dự kiến.
+**Restrict modifiable fields.** The Controller does not bind the entire request into an entity, reducing the risk of mass assignment—where a client adds fields like `status`, `createdBy`, or `isAdmin` to alter data unexpectedly.
 
-**Diễn đạt quy tắc rõ ràng.** Tạo mới có thể yêu cầu tiêu đề; phân công yêu cầu một người phụ trách hợp lệ; hoàn thành yêu cầu công việc đang ở trạng thái cho phép chuyển đổi.
+**Express rules clearly.** Creation may require a title; assignment requires a valid assignee; completion requires the task to be in a state that permits transition.
 
-**Dễ thay đổi độc lập.** Bổ sung trường cho thao tác tạo không nhất thiết làm thay đổi hợp đồng cập nhật hoặc tìm kiếm.
+**Evolve independently.** Adding a field to the create operation does not force changes to update or search contracts.
 
-**Dễ kiểm thử.** Mỗi hành động có thể kiểm tra trường bắt buộc, dữ liệu không hợp lệ, quyền và kết quả riêng.
+**Test easily.** Each action can independently test required fields, invalid data, permissions, and outcomes.
 
-Ví dụ, một lớp nhận mọi trường của công việc có thể dẫn đến API như sau:
+For instance, a single class accepting all task fields might result in an API like this:
 
 ```json
 {
-  "title": "Chuẩn bị báo cáo",
-  "description": "Tổng hợp số liệu tháng",
+  "title": "Prepare report",
+  "description": "Compile monthly metrics",
   "status": "COMPLETED",
   "ownerId": 7,
   "createdBy": 1,
@@ -48,33 +48,33 @@ Ví dụ, một lớp nhận mọi trường của công việc có thể dẫn 
 }
 ```
 
-Trong khi đó, request hoàn thành công việc chỉ cần định danh tài nguyên:
+Meanwhile, a request to complete a task only needs the resource identifier:
 
 ```http
 POST /api/tasks/42/complete
 ```
 
-Nếu hành động cần thêm ghi chú, body có thể chỉ chứa trường đó. Client không cần gửi lại toàn bộ trạng thái công việc.
+If the action needs an additional note, the body only needs to contain that field. The client does not have to re-send the entire task state.
 
-## 3. Phân biệt dữ liệu nhập với Model và entity lưu trữ
+## 3. Distinguishing Input Data from Models and Storage Entities
 
-Ba loại đối tượng thường có cấu trúc khác nhau:
+The three types of objects usually have different structures:
 
-| Đối tượng | Mục đích | Ví dụ trường |
+| Object | Purpose | Example Fields |
 |---|---|---|
-| Request DTO / Form object | Nhận dữ liệu client được phép gửi cho một hành động | `title`, `description`, `dueDate` |
-| Domain Model | Biểu diễn trạng thái và quy tắc nghiệp vụ | `TaskId`, `TaskStatus`, hành vi `complete()` |
-| Persistence entity | Ánh xạ dữ liệu theo cấu trúc lưu trữ | `id`, `version`, `created_at`, `deleted_at` |
+| Request DTO / Form object | Receive data the client is allowed to send for an action | `title`, `description`, `dueDate` |
+| Domain Model | Represent business state and rules | `TaskId`, `TaskStatus`, `complete()` behavior |
+| Persistence entity | Map data to storage structure | `id`, `version`, `created_at`, `deleted_at` |
 
-Request DTO không nên chứa mọi trường của entity. Các trường như ID do server sinh, thời điểm tạo, version lưu trữ, người tạo hoặc cờ quản trị thường do ứng dụng kiểm soát. Nếu một hành động thực sự cho phép client chọn người phụ trách, DTO có thể nhận `assigneeId`; Service vẫn phải xác minh người đó tồn tại và người gọi có quyền phân công.
+A Request DTO should not contain every field of an entity. Fields like server-generated IDs, creation timestamps, storage versions, creator, or admin flags are typically controlled by the application. If an action genuinely lets the client choose an assignee, the DTO can accept `assigneeId`; the Service must still verify that the user exists and the caller has permission to assign.
 
-Trong Spring MVC, `org.springframework.ui.Model` là vùng chứa thuộc tính chuyển dữ liệu sang View. Nó cũng không phải request DTO hay Domain Model. Các đối tượng có tên gần nhau nhưng có trách nhiệm khác nhau.
+In Spring MVC, `org.springframework.ui.Model` is an attribute container passing data to the View. It is neither a request DTO nor a Domain Model. These objects have similar names but distinct responsibilities.
 
 ```mermaid
 flowchart LR
-    V[View / API client] -->|Form hoặc JSON| D[Request DTO]
+    V[View / API client] -->|Form or JSON| D[Request DTO]
     D --> C[Controller]
-    C -->|Command đã kiểm tra cấu trúc| S[Application Service]
+    C -->|Structurally validated command| S[Application Service]
     S --> M[Domain Model]
     M <--> R[Repository]
     R <--> DB[(Database)]
@@ -83,50 +83,50 @@ flowchart LR
     C --> V
 ```
 
-Luồng trên cho thấy dữ liệu nhập đi qua ranh giới HTTP rồi được chuyển thành yêu cầu nghiệp vụ. Model và Repository quyết định cách biểu diễn, thay đổi và lưu trạng thái. DTO phản hồi hoặc ViewModel được tạo riêng cho nhu cầu hiển thị.
+The flow above shows input data crossing the HTTP boundary and being converted into a business request. The Model and Repository decide how state is represented, modified, and persisted. The response DTO or ViewModel is constructed separately for display needs.
 
-## 4. Bắt đầu bằng danh sách hành động của tài nguyên
+## 4. Start with the Resource's Action List
 
-Trước khi tạo DTO, hãy liệt kê những hành động mà client được phép thực hiện và dữ liệu thực sự cần cho từng hành động.
+Before creating DTOs, list the actions clients are permitted to execute and the data actually required for each action.
 
-Ví dụ với tài nguyên Công việc:
+Example for the Task resource:
 
-| Hành động | Request | Dữ liệu nhập chính | Trường do server kiểm soát |
+| Action | Request | Primary Input Data | Server-Controlled Fields |
 |---|---|---|---|
-| Tạo công việc | `POST /tasks` | Tiêu đề, mô tả, ngày đến hạn | ID, người tạo, thời điểm tạo, trạng thái ban đầu |
-| Sửa nội dung | `PUT /tasks/{id}` hoặc `PATCH /tasks/{id}` | Những trường nội dung được phép sửa | ID, người tạo, version, trạng thái nếu không thuộc hành động này |
-| Phân công | `POST /tasks/{id}/assign` | ID người được phân công | Người thực hiện, thời điểm phân công, quyền phân công |
-| Hoàn thành | `POST /tasks/{id}/complete` | Có thể không cần body hoặc chỉ có ghi chú hoàn thành | Người hoàn thành, thời điểm hoàn thành, trạng thái mới |
-| Hủy | `POST /tasks/{id}/cancel` | Lý do hủy nếu nghiệp vụ yêu cầu | Người hủy, thời điểm hủy, trạng thái mới |
-| Tìm kiếm | `GET /tasks` | Từ khóa, bộ lọc, trang, kích thước trang | Quyền xem dữ liệu và giới hạn truy vấn |
+| Create task | `POST /tasks` | Title, description, due date | ID, creator, creation time, initial status |
+| Edit content | `PUT /tasks/{id}` or `PATCH /tasks/{id}` | Content fields allowed to edit | ID, creator, version, status if outside this action |
+| Assign | `POST /tasks/{id}/assign` | Assignee ID | Actor, assignment time, assignment permission |
+| Complete | `POST /tasks/{id}/complete` | Possibly no body or only completion note | Completer, completion time, new status |
+| Cancel | `POST /tasks/{id}/cancel` | Cancellation reason if required by business | Canceller, cancellation time, new status |
+| Search | `GET /tasks` | Keyword, filters, page, page size | Data viewing permissions and query limits |
 
-Bảng này là điểm bắt đầu để xác định request DTO. Không nhất thiết mỗi URL phải có một lớp DTO nếu hợp đồng thực sự giống nhau, nhưng không nên dùng chung một lớp chỉ vì các hành động tác động đến cùng một entity.
+This table is the starting point for identifying request DTOs. Not every URL needs its own DTO class if contracts are genuinely identical, yet one class should not be shared just because actions affect the same entity.
 
-## 5. Thiết kế DTO cho các hành động cụ thể
+## 5. Designing DTOs for Specific Actions
 
-### Tạo mới
+### Creation
 
-Tạo công việc cần các trường mà người dùng được phép quyết định lúc tạo. Ví dụ:
+Creating a task requires the fields the user is permitted to decide at creation time. Example:
 
 ```java
 public record CreateTaskRequest(
-        @NotBlank(message = "Tiêu đề không được để trống.")
-        @Size(max = 200, message = "Tiêu đề tối đa 200 ký tự.")
+        @NotBlank(message = "Title must not be blank.")
+        @Size(max = 200, message = "Title must be at most 200 characters.")
         String title,
 
-        @Size(max = 1000, message = "Mô tả tối đa 1000 ký tự.")
+        @Size(max = 1000, message = "Description must be at most 1000 characters.")
         String description,
 
-        @FutureOrPresent(message = "Ngày đến hạn không được ở quá khứ.")
+        @FutureOrPresent(message = "Due date cannot be in the past.")
         LocalDate dueDate) {
 }
 ```
 
-DTO không nhận `id`, `createdBy`, `createdAt` hay `status`. Service lấy người tạo từ ngữ cảnh xác thực, sinh ID và đặt trạng thái ban đầu theo quy tắc của ứng dụng.
+The DTO does not accept `id`, `createdBy`, `createdAt`, or `status`. The Service retrieves the creator from the authentication context, generates the ID, and sets the initial status according to application rules.
 
-### Sửa nội dung
+### Content Editing
 
-Nếu `PUT` được dùng theo ngữ nghĩa thay thế toàn bộ biểu diễn có thể chỉnh sửa, request nên thể hiện đầy đủ các trường thuộc phần nội dung đó:
+If `PUT` is used with semantics of replacing the entire editable representation, the request should specify all fields belonging to that content:
 
 ```java
 public record ReplaceTaskContentRequest(
@@ -136,7 +136,7 @@ public record ReplaceTaskContentRequest(
 }
 ```
 
-Controller lấy `id` từ URL và truyền dữ liệu cần thiết vào Service:
+The Controller takes `id` from the URL and passes the required data to the Service:
 
 ```java
 @PutMapping("/{id}/content")
@@ -153,13 +153,13 @@ public ResponseEntity<TaskResponse> replaceContent(
 }
 ```
 
-`ReplaceTaskContentCommand` là kiểu đầu vào của ca sử dụng, có thể được định nghĩa riêng trong tầng ứng dụng. Cách chuyển đổi này giữ cho Service không phụ thuộc vào annotation HTTP hoặc cấu trúc JSON.
+`ReplaceTaskContentCommand` is the use case's input type, which can be defined separately in the application layer. This conversion keeps the Service independent of HTTP annotations or JSON structure.
 
-Nếu chỉ muốn đổi một phần, dùng `PATCH` hoặc một endpoint hành động cụ thể. Hợp đồng cần nói rõ trường nào có thể vắng mặt và ý nghĩa của `null`.
+If only partial modification is desired, use `PATCH` or a specific action endpoint. The contract must clearly state which fields may be absent and the meaning of `null`.
 
-### Phân công
+### Assignment
 
-Phân công cần biết người được giao. Người thực hiện thao tác được lấy từ danh tính đã xác thực:
+Assignment needs to know who is assigned. The actor performing the operation is taken from the authenticated identity:
 
 ```java
 public record AssignTaskRequest(
@@ -180,11 +180,11 @@ public ResponseEntity<TaskResponse> assign(
 }
 ```
 
-`assigneeId` là dữ liệu người dùng lựa chọn nên có thể nhận từ client. `actor.userId()` là danh tính người thực hiện nên phải lấy từ ngữ cảnh xác thực, không tin một trường `actorId` trong JSON. Service cần xác minh người được giao tồn tại, thuộc phạm vi được phép và người gọi có quyền phân công.
+`assigneeId` is user-selected data and can be accepted from the client. `actor.userId()` is the actor's identity and must come from the authentication context, without trusting an `actorId` field in JSON. The Service must verify that the assignee exists, belongs to an allowed scope, and the caller has permission to assign.
 
-### Hoàn thành
+### Completion
 
-Nếu không cần dữ liệu bổ sung, endpoint hoàn thành không cần request DTO:
+If no additional data is needed, the complete endpoint does not need a request DTO:
 
 ```java
 @PostMapping("/{id}/complete")
@@ -197,7 +197,7 @@ public ResponseEntity<Void> complete(
 }
 ```
 
-Nếu nghiệp vụ yêu cầu ghi chú khi hoàn thành, chỉ thêm trường đó:
+If business rules require a note upon completion, add only that field:
 
 ```java
 public record CompleteTaskRequest(
@@ -205,17 +205,17 @@ public record CompleteTaskRequest(
 }
 ```
 
-Không cần gửi `status: "COMPLETED"` để yêu cầu hoàn thành. Chính hành động và quy tắc trong Model quyết định trạng thái mới.
+There is no need to send `status: "COMPLETED"` to request completion. The action itself and the rules inside the Model determine the new status.
 
-### Tìm kiếm và lọc
+### Searching and Filtering
 
-Các điều kiện đọc danh sách thường nằm trong query parameter:
+List-reading criteria usually reside in query parameters:
 
 ```http
 GET /api/tasks?status=IN_PROGRESS&assigneeId=9&page=0&size=20
 ```
 
-Có thể gom chúng vào query object:
+They can be grouped into a query object:
 
 ```java
 public record TaskSearchCriteria(
@@ -227,7 +227,7 @@ public record TaskSearchCriteria(
 }
 ```
 
-Nếu nhận trực tiếp bằng `@RequestParam`, có thể khai báo giá trị mặc định ngay tại ranh giới Controller:
+If received directly via `@RequestParam`, defaults can be declared right at the Controller boundary:
 
 ```java
 @GetMapping
@@ -243,37 +243,37 @@ public Page<TaskResponse> search(
 }
 ```
 
-Với request `GET`, không nên dựa vào body để truyền bộ lọc. Hãy xác định giá trị mặc định cho `page` và `size`, giới hạn kích thước tối đa và kiểm tra người dùng có quyền xem tập dữ liệu được yêu cầu hay không. Nếu dùng query object, hãy cấu hình binder hoặc constructor để áp dụng cùng các giá trị mặc định.
+For `GET` requests, do not rely on a body to pass filters. Define defaults for `page` and `size`, cap the maximum size, and verify whether the user is permitted to view the requested dataset. If using a query object, configure the binder or constructor to apply the same defaults.
 
-## 6. Chọn nguồn dữ liệu đúng cho từng trường
+## 6. Choosing the Right Data Source for Each Field
 
-Không phải mọi giá trị cần cho hành động đều nên nằm trong JSON body. Vị trí của dữ liệu là một phần của hợp đồng.
+Not every value needed for an action belongs in the JSON body. Data placement is part of the contract.
 
-| Nguồn | Dùng cho | Ví dụ |
+| Source | Used For | Example |
 |---|---|---|
-| Path variable | Định danh tài nguyên hoặc hành động trên tài nguyên | `/tasks/42/complete` |
-| Query parameter | Bộ lọc, sắp xếp, phân trang hoặc tùy chọn đọc | `?status=OPEN&page=0` |
-| Form field | Dữ liệu nhập từ biểu mẫu HTML | `title`, `description` |
-| JSON body | Dữ liệu có cấu trúc cho API hoặc thao tác phức tạp | `{"assigneeId":9}` |
-| Header | Metadata của request hoặc điều khiển giao thức | `If-Match`, `Idempotency-Key`, `Accept` |
-| Authentication context | Danh tính và quyền đã được xác thực | ID người đang đăng nhập |
-| Multipart part | File và metadata đi kèm | Tệp đính kèm và mô tả |
+| Path variable | Resource identifier or action on a resource | `/tasks/42/complete` |
+| Query parameter | Filters, sorting, pagination, or read options | `?status=OPEN&page=0` |
+| Form field | Input entered from an HTML form | `title`, `description` |
+| JSON body | Structured data for an API or complex operation | `{"assigneeId":9}` |
+| Header | Request metadata or protocol control | `If-Match`, `Idempotency-Key`, `Accept` |
+| Authentication context | Verified identity and permissions | Logged-in user ID |
+| Multipart part | File and accompanying metadata | Attachment file and description |
 
-Định danh tài nguyên thường đặt ở URL để request có đích rõ ràng. Dữ liệu thay đổi do người dùng nhập đặt trong body hoặc form. Metadata giao thức đặt trong header. Danh tính người gửi lấy từ cơ chế xác thực. Không nên để client tự quyết định các giá trị bảo mật chỉ vì chúng dễ gửi trong JSON.
+Resource identifiers are typically placed in the URL so the request has an explicit target. User-entered change data goes into the body or form. Protocol metadata goes into headers. Sender identity comes from the authentication mechanism. Do not let clients decide security values just because they are easy to send in JSON.
 
-## 7. Phân biệt trường bắt buộc, tùy chọn, bị bỏ qua và null
+## 7. Distinguishing Required, Optional, Omitted, and Null Fields
 
-Một hợp đồng tốt cần định nghĩa rõ ý nghĩa của từng trạng thái đầu vào.
+A good contract clearly defines the meaning of each input state.
 
-| Trạng thái trường | Ý nghĩa cần quy định |
+| Field State | Meaning to Specify |
 |---|---|
-| Bắt buộc | Request thiếu trường sẽ bị từ chối |
-| Tùy chọn khi tạo | Thiếu trường thì dùng giá trị mặc định hoặc để trống theo nghiệp vụ |
-| Bị bỏ qua trong cập nhật từng phần | Giữ nguyên giá trị hiện tại |
-| Có mặt với `null` | Có thể có nghĩa xóa giá trị, đặt về rỗng hoặc bị từ chối |
-| Chuỗi rỗng | Có thể được xem là giá trị rỗng hoặc không hợp lệ; không tự động đồng nhất với thiếu trường |
+| Required | Request missing the field is rejected |
+| Optional on create | Missing field uses a default value or remains empty per business rules |
+| Omitted on partial update | Keeps the current value unchanged |
+| Present with `null` | May mean clearing the value, setting to empty, or being rejected |
+| Empty string | May be treated as an empty value or invalid; do not automatically equate with omitted |
 
-Ví dụ với `PATCH /tasks/42/content`:
+Example with `PATCH /tasks/42/content`:
 
 ```json
 {
@@ -281,27 +281,27 @@ Ví dụ với `PATCH /tasks/42/content`:
 }
 ```
 
-Nếu hợp đồng theo JSON Merge Patch (RFC 7396), trường bị bỏ qua có nghĩa giữ nguyên, còn `null` có nghĩa loại bỏ giá trị tương ứng. Nếu API dùng DTO PATCH riêng, cần tự định nghĩa và tài liệu hóa cùng ngữ nghĩa này. Một DTO Java thông thường có trường nullable có thể không phân biệt được trường bị bỏ qua với trường được gửi rõ ràng là `null` sau khi deserialize.
+If the contract follows JSON Merge Patch (RFC 7396), an omitted field means keep as-is, while `null` means remove the corresponding value. If the API uses a custom PATCH DTO, it must define and document these same semantics. A standard Java DTO with nullable fields may fail to distinguish an omitted field from a field explicitly sent as `null` after deserialization.
 
-Khi cần phân biệt ba trạng thái, có thể dùng một trong các cách:
+When all three states must be distinguished, you can use one of these approaches:
 
-- Dùng JSON Merge Patch và triển khai đúng quy tắc của định dạng.
-- Dùng wrapper biểu diễn rõ `absent`, `null` và `value`.
-- Tách hành động thành endpoint cụ thể, ví dụ `PATCH /tasks/{id}/description` để đặt hoặc xóa mô tả theo một hợp đồng đơn giản.
+- Use JSON Merge Patch and implement the format's rules properly.
+- Use a wrapper that explicitly represents `absent`, `null`, and `value`.
+- Split actions into specific endpoints, such as `PATCH /tasks/{id}/description` to set or clear the description under a simpler contract.
 
-Không nên đoán ý nghĩa của `null` từ cách framework bind dữ liệu. Hợp đồng phải nói rõ client gửi gì và server diễn giải ra sao.
+Do not guess the meaning of `null` from how the framework binds data. The contract must explicitly state what the client sends and how the server interprets it.
 
-## 8. Validation theo nhiều lớp
+## 8. Multi-Layer Validation
 
-Kiểm tra dữ liệu không chỉ là gắn annotation vào DTO. Mỗi lớp có mục đích khác nhau.
+Data checking is not just putting annotations on a DTO. Each layer serves a different purpose.
 
-### Kiểm tra cú pháp và kiểu dữ liệu
+### Syntax and Type Checking
 
-Ở ranh giới HTTP, framework kiểm tra dữ liệu có thể chuyển đổi hay không. Ví dụ `id=abc` không thể chuyển thành `long`, hoặc JSON sai cú pháp không thể deserialize thành DTO.
+At the HTTP boundary, the framework checks whether data can be converted. For example, `id=abc` cannot be converted to `long`, or malformed JSON cannot be deserialized into a DTO.
 
-### Validation cấu trúc và trường
+### Structural and Field Validation
 
-Bean Validation kiểm tra các điều kiện độc lập như bắt buộc, độ dài, định dạng và giới hạn số:
+Bean Validation checks standalone conditions such as requiredness, length, format, and numeric bounds:
 
 ```java
 public record CreateTaskRequest(
@@ -311,40 +311,40 @@ public record CreateTaskRequest(
 }
 ```
 
-Có thể dùng validation cấp lớp cho điều kiện liên quan nhiều trường, ví dụ ngày kết thúc phải sau ngày bắt đầu. Với form HTML, `BindingResult` giúp Controller trả lại biểu mẫu cùng lỗi từng trường. Với API, lỗi validation có thể được chuyển thành response lỗi có cấu trúc.
+Class-level validation can be used for conditions involving multiple fields, such as end date being after start date. For HTML forms, `BindingResult` helps the Controller return the form with per-field errors. For APIs, validation errors can be converted into a structured error response.
 
-### Kiểm tra nghiệp vụ
+### Business Validation
 
-Một giá trị có thể đúng kiểu và đúng định dạng nhưng vẫn không hợp lệ theo nghiệp vụ. Ví dụ:
+A value can have the right type and format yet still be invalid under business rules. Examples:
 
-- Người được phân công không thuộc dự án.
-- Công việc đã bị hủy nên không thể hoàn thành.
-- Người dùng không được phép sửa công việc của nhóm khác.
-- Ngày đến hạn không phù hợp với chính sách của dự án.
+- The assignee does not belong to the project.
+- The task is already cancelled and cannot be completed.
+- The user is not allowed to modify another team's task.
+- The due date violates project policy.
 
-Những quy tắc này cần được kiểm tra trong Service, Model hoặc policy tương ứng. Không nên đặt chúng chỉ trong View hay annotation của DTO, vì cùng nghiệp vụ có thể được gọi từ nhiều loại client.
+These rules must be checked in the corresponding Service, Model, or policy. Do not place them only in the View or DTO annotations, because the same business logic can be invoked from multiple client types.
 
-### Ràng buộc lưu trữ
+### Storage Constraints
 
-Unique constraint, foreign key, not-null và transaction ở cơ sở dữ liệu là lớp bảo vệ cuối cùng cho tính toàn vẹn. Chúng không thay thế validation ở giao diện hoặc nghiệp vụ; chúng bảo vệ dữ liệu ngay cả khi có nhiều request đồng thời hoặc một đường ghi khác đi vào hệ thống.
+Unique constraints, foreign keys, not-null constraints, and transactions at the database serve as the final layer protecting data integrity. They do not replace UI or business validation; they protect data even under concurrent requests or other write paths entering the system.
 
 ```mermaid
 flowchart TD
-    A[HTTP input] --> B[Parse và convert]
+    A[HTTP input] --> B[Parse and convert]
     B --> C[Validate DTO / Form]
-    C --> D[Authenticate và authorize]
-    D --> E[Kiểm tra quy tắc nghiệp vụ]
-    E --> F[Transaction và ràng buộc lưu trữ]
+    C --> D[Authenticate and authorize]
+    D --> E[Check business rules]
+    E --> F[Transaction and storage constraints]
     F --> G[Response]
 ```
 
-Các bước có thể đan xen tùy ứng dụng. Ví dụ kiểm tra quyền truy cập tài nguyên thường cần tải dữ liệu trước khi quyết định; sơ đồ thể hiện những lớp kiểm tra cần có, không áp đặt một thứ tự kỹ thuật duy nhất.
+Steps can interleave depending on the application. For example, checking resource access permissions often requires loading data first before deciding; the diagram shows the necessary validation layers rather than imposing a single technical order.
 
-## 9. Ánh xạ DTO thành Command và Model
+## 9. Mapping DTOs to Commands and Models
 
-Request DTO thuộc ranh giới giao tiếp. Service nên nhận một yêu cầu nghiệp vụ rõ ràng thay vì phụ thuộc trực tiếp vào Servlet request hoặc cấu trúc JSON.
+Request DTOs belong to the communication boundary. The Service should receive an explicit business request rather than depending directly on Servlet requests or JSON structures.
 
-Ví dụ command:
+Example command:
 
 ```java
 public record CreateTaskCommand(
@@ -355,7 +355,7 @@ public record CreateTaskCommand(
 }
 ```
 
-Controller chuyển DTO thành command:
+Controller converts DTO to command:
 
 ```java
 @PostMapping
@@ -375,9 +375,9 @@ public ResponseEntity<TaskResponse> create(
 }
 ```
 
-Ở ví dụ này, Controller thực hiện chuyển đổi đơn giản và bổ sung danh tính đã xác thực. Với hệ thống lớn, mapper hoặc application facade có thể đảm nhận việc chuyển đổi. Việc chuẩn hóa chuỗi cần được thực hiện theo quy tắc miền đã thống nhất; không nên tự ý trim hoặc biến đổi dữ liệu nếu khoảng trắng có ý nghĩa.
+In this example, the Controller performs a simple conversion and adds the authenticated identity. In larger systems, a mapper or application facade can handle conversion. String normalization should follow agreed domain rules; do not arbitrarily trim or alter data if whitespace is meaningful.
 
-Service điều phối nghiệp vụ:
+Service orchestrates business logic:
 
 ```java
 @Transactional
@@ -394,15 +394,15 @@ public TaskResponse create(CreateTaskCommand command) {
 }
 ```
 
-Model tạo trạng thái ban đầu và bảo vệ bất biến. Repository lưu Model. Response DTO được tạo theo hợp đồng trả về, không cần trùng với request DTO.
+The Model establishes initial state and protects invariants. The Repository persists the Model. The Response DTO is built according to the return contract and does not need to match the request DTO.
 
-## 10. Hợp đồng dữ liệu cho biểu mẫu HTML và API
+## 10. Data Contracts for HTML Forms and APIs
 
-Một hành động có thể được gọi từ form HTML hoặc JSON API. Hai giao diện có thể dùng chung nghiệp vụ, nhưng không bắt buộc phải dùng chung một lớp nhận dữ liệu.
+An action may be invoked from an HTML form or a JSON API. Both interfaces can share business logic, but they do not have to share the exact same input class.
 
-### Form object cho HTML
+### Form Object for HTML
 
-Với Spring MVC kết xuất trang, `@ModelAttribute` bind form field vào form object:
+With page-rendering Spring MVC, `@ModelAttribute` binds form fields to a form object:
 
 ```java
 public class CreateTaskForm {
@@ -415,7 +415,7 @@ public class CreateTaskForm {
 
     private LocalDate dueDate;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
@@ -434,16 +434,16 @@ public String create(
     TaskResponse created = taskService.create(new CreateTaskCommand(
             form.getTitle(), form.getDescription(), form.getDueDate(),
             new UserId(currentUser.userId())));
-    redirectAttributes.addFlashAttribute("notice", "Đã tạo công việc.");
+    redirectAttributes.addFlashAttribute("notice", "Task created.");
     return "redirect:/tasks/" + created.id();
 }
 ```
 
-Khi validation thất bại, render lại form giúp giữ dữ liệu người dùng đã nhập và hiển thị lỗi theo trường. Khi thành công, Post/Redirect/Get giúp trình duyệt gửi một request `GET` mới để xem kết quả. CSRF token được xử lý theo cơ chế bảo vệ của ứng dụng, không phải là trường nghiệp vụ của `CreateTaskForm`.
+When validation fails, re-rendering the form preserves user-entered data and displays field-level errors. On success, Post/Redirect/Get causes the browser to send a fresh `GET` request to view the result. The CSRF token is handled by the application's security mechanism, not as a business field on `CreateTaskForm`.
 
-### Request DTO cho JSON API
+### Request DTO for JSON API
 
-Với API, `@RequestBody` đọc JSON và message converter chuyển thành DTO:
+For APIs, `@RequestBody` reads JSON and a message converter transforms it into a DTO:
 
 ```java
 @PostMapping(value = "/api/tasks", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -460,51 +460,51 @@ public ResponseEntity<TaskResponse> create(
 }
 ```
 
-Form object và JSON DTO có thể giống nhau nếu hợp đồng giống nhau, nhưng cũng có thể khác vì HTML cần giữ trạng thái form, định dạng nhập hoặc trường giao diện. Điều quan trọng là cả hai cùng chuyển thành ca sử dụng có quy tắc rõ ràng.
+Form objects and JSON DTOs can be identical if contracts match, or different because HTML needs to maintain form state, input formatting, or UI fields. What matters is that both translate into a use case with clear rules.
 
-## 11. Hợp đồng lỗi cũng là một phần của dữ liệu
+## 11. Error Contracts Are Also Part of the Data
 
-Client cần biết trường nào sai và vì sao request bị từ chối. Không nên chỉ trả một chuỗi lỗi chung hoặc stack trace.
+Clients need to know which field failed and why a request was rejected. Do not simply return a generic error string or stack trace.
 
-Một response lỗi API có thể theo dạng:
+An API error response might look like:
 
 ```json
 {
   "type": "https://example.invalid/problems/validation",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 400,
-  "detail": "Có trường cần được kiểm tra lại.",
+  "detail": "Some fields need review.",
   "errors": [
     {
       "field": "title",
       "code": "NotBlank",
-      "message": "Tiêu đề không được để trống."
+      "message": "Title must not be blank."
     }
   ]
 }
 ```
 
-Đây là ví dụ cấu trúc minh họa; schema thực tế cần được thống nhất với client. Với Spring Framework hỗ trợ `ProblemDetail`, có thể bổ sung thuộc tính mở rộng như `errors` để biểu diễn lỗi trường. Với phiên bản hoặc hợp đồng khác, có thể dùng error DTO riêng.
+This is an illustrative structure; the actual schema must be agreed upon with clients. With Spring Framework's `ProblemDetail` support, extension properties like `errors` can be added to represent field errors. With other versions or contracts, a dedicated error DTO can be used.
 
-Các nhóm lỗi thường gặp:
+Common error categories:
 
-| Loại lỗi | Ví dụ | Phản hồi thường dùng |
+| Error Type | Example | Typical Response |
 |---|---|---|
-| Request sai cú pháp hoặc không chuyển đổi được | JSON sai, ID không phải số | `400 Bad Request` |
-| Validation trường thất bại | Thiếu tiêu đề, độ dài vượt giới hạn | `400` hoặc `422` theo hợp đồng API |
-| Chưa xác thực | Phiên đăng nhập hết hạn | `401 Unauthorized` hoặc điều hướng đăng nhập với ứng dụng HTML |
-| Không đủ quyền | Không được phân công công việc của nhóm khác | `403 Forbidden` hoặc `404` theo chính sách tiết lộ tài nguyên |
-| Không tìm thấy tài nguyên | ID không tồn tại | `404 Not Found` |
-| Xung đột trạng thái | Hoàn thành công việc đã hủy | `409 Conflict` |
-| Lỗi ngoài dự kiến | Database không khả dụng | `500 Internal Server Error` với mã tham chiếu |
+| Malformed syntax or unconvertible request | Malformed JSON, non-numeric ID | `400 Bad Request` |
+| Field validation failure | Missing title, length exceeded | `400` or `422` per API contract |
+| Unauthenticated | Expired login session | `401 Unauthorized` or login redirect for HTML apps |
+| Insufficient permission | Not permitted to assign another team's task | `403 Forbidden` or `404` per resource disclosure policy |
+| Resource not found | ID does not exist | `404 Not Found` |
+| State conflict | Completing a cancelled task | `409 Conflict` |
+| Unexpected error | Database unavailable | `500 Internal Server Error` with reference ID |
 
-Thông báo cho người dùng nên dễ hiểu và không tiết lộ dữ liệu nội bộ. Log có thể lưu chi tiết kỹ thuật cần thiết nhưng phải tránh ghi token, mật khẩu hoặc dữ liệu cá nhân không cần thiết.
+User-facing messages should be understandable and never disclose internal data. Logs may record necessary technical details, but must avoid recording tokens, passwords, or unnecessary personal data.
 
-## 12. Bảo vệ hợp đồng khỏi mass assignment và dữ liệu giả mạo
+## 12. Protecting Contracts from Mass Assignment and Forged Data
 
-Mass assignment xảy ra khi ứng dụng tự động bind dữ liệu client vào một đối tượng có nhiều thuộc tính hơn những gì client được phép thay đổi. Nếu Controller nhận trực tiếp entity, request có thể chứa các trường ngoài biểu mẫu.
+Mass assignment occurs when an application automatically binds client data into an object with more properties than the client is permitted to modify. If a Controller directly accepts an entity, requests may include fields outside the form.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @PostMapping("/tasks/{id}")
@@ -514,75 +514,75 @@ public String update(@PathVariable long id, @ModelAttribute TaskEntity entity) {
 }
 ```
 
-Đoạn mã này có nhiều vấn đề: entity có thể chứa trường nhạy cảm; dữ liệu nhận vào không được giới hạn theo hành động; ID trong URL và ID trong entity có thể không nhất quán; quy tắc nghiệp vụ có thể bị bỏ qua.
+This snippet has multiple issues: the entity may contain sensitive fields; input data is not restricted per action; the URL ID and entity ID may be inconsistent; business rules can be bypassed.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- Nhận form object hoặc request DTO chỉ có trường được phép thay đổi.
-- Lấy định danh tài nguyên từ path và xác minh tài nguyên tồn tại.
-- Lấy actor từ ngữ cảnh xác thực, không tin `actorId` do client gửi.
-- Kiểm tra quyền trên tài nguyên ở server.
-- Gọi hành vi nghiệp vụ thay vì gán tùy ý các trường trạng thái.
-- Không trả dữ liệu nhạy cảm trong response DTO.
+- Accept a form object or request DTO containing only modifiable fields.
+- Take the resource identifier from the path and verify the resource exists.
+- Take the actor from the authentication context, never trusting an `actorId` sent by the client.
+- Check permissions on the resource on the server.
+- Call business behaviors rather than arbitrarily assigning status fields.
+- Do not return sensitive data in response DTOs.
 
-Ví dụ, để hoàn thành công việc, client gọi endpoint `complete`; Model kiểm tra trạng thái hiện tại và chuyển đổi hợp lệ. Client không thể ép trạng thái thành `COMPLETED` chỉ bằng cách gửi một giá trị trong JSON.
+For example, to complete a task, the client calls the `complete` endpoint; the Model checks the current state and performs a valid transition. Clients cannot force the status to `COMPLETED` merely by sending a value in JSON.
 
-## 13. Kiểm soát cập nhật đồng thời và gửi lặp
+## 13. Controlling Concurrent Updates and Duplicate Submissions
 
-Thiết kế dữ liệu nhập cần xem xét trường hợp nhiều request tác động đến cùng một tài nguyên.
+Input data design must account for multiple requests affecting the same resource.
 
-### Optimistic locking
+### Optimistic Locking
 
-Nếu hai người cùng sửa công việc, request thứ hai có thể dựa trên dữ liệu đã cũ. Có thể dùng version trong entity và hợp đồng cập nhật:
+If two users edit a task concurrently, the second request might be based on stale data. A version can be used in the entity and update contract:
 
 ```json
 {
-  "title": "Chuẩn bị báo cáo mới",
+  "title": "Prepare new report",
   "version": 5
 }
 ```
 
-Server chỉ chấp nhận cập nhật nếu version hiện tại vẫn là `5`. Nếu dữ liệu đã đổi, server trả xung đột và client tải lại hoặc yêu cầu người dùng xử lý. Với HTTP, có thể dùng `ETag` và `If-Match` để biểu diễn điều kiện phiên bản ở tầng giao thức. Dù chọn cách nào, ý nghĩa của version phải rõ ràng và được kiểm tra ở server.
+The server accepts the update only if the current version is still `5`. If the data has changed, the server returns a conflict and the client reloads or prompts the user to resolve it. In HTTP, `ETag` and `If-Match` can express version conditions at the protocol layer. Whichever mechanism is chosen, the version semantics must be explicit and checked on the server.
 
-### Idempotency cho thao tác có nguy cơ lặp
+### Idempotency for Operations at Risk of Duplication
 
-Một request `POST` có thể được gửi lại do người dùng nhấn nhiều lần, client retry hoặc mạng mất response sau khi server đã xử lý. Với hành động có tác động không nên lặp, có thể hỗ trợ `Idempotency-Key` hoặc mã yêu cầu duy nhất. Server lưu kết quả gắn với khóa trong phạm vi phù hợp và trả lại kết quả cũ khi nhận lại cùng một thao tác.
+A `POST` request may be re-sent due to multiple clicks by a user, client retries, or network drops losing a response after the server already processed it. For actions whose side effects should not repeat, an `Idempotency-Key` or unique request ID can be supported. The server stores the result tied to the key within an appropriate scope and returns the previous result upon receiving the same operation again.
 
-Không phải mọi form đều cần idempotency key. Hãy áp dụng cho hành động mà việc thực hiện hai lần tạo ra tác động sai hoặc tốn kém, đồng thời vẫn bảo vệ quy tắc ở Service và cơ sở dữ liệu.
+Not every form needs an idempotency key. Apply it to actions where executing twice causes wrong or costly effects, while still protecting rules in the Service and database.
 
-## 14. Tương thích và tiến hóa hợp đồng
+## 14. Compatibility and Contract Evolution
 
-Hợp đồng dữ liệu sẽ thay đổi khi nghiệp vụ phát triển. Thay đổi cần được đánh giá theo ảnh hưởng đến client hiện có.
+Data contracts change as business needs evolve. Changes must be evaluated for their impact on existing clients.
 
-| Thay đổi | Mức độ ảnh hưởng thường gặp | Cách xử lý |
+| Change | Typical Impact | Handling Strategy |
 |---|---|---|
-| Thêm trường tùy chọn | Thường tương thích nếu client cũ bỏ qua được | Cung cấp giá trị mặc định và mô tả ý nghĩa |
-| Thêm trường bắt buộc | Có thể phá vỡ client cũ | Có giai đoạn chuyển tiếp, version mới hoặc quy tắc mặc định |
-| Đổi tên hoặc xóa trường | Thường phá vỡ client hiện tại | Hỗ trợ trường cũ trong giai đoạn chuyển đổi hoặc version hợp đồng |
-| Đổi kiểu dữ liệu | Có thể làm client deserialize thất bại | Dùng trường mới hoặc version mới |
-| Thay đổi ý nghĩa `null` | Dễ gây lỗi cập nhật dữ liệu | Tài liệu hóa và kiểm thử rõ ngữ nghĩa |
-| Thêm giá trị enum | Client cũ có thể không nhận diện | Thiết kế client chịu được giá trị chưa biết hoặc version hóa |
+| Add optional field | Usually compatible if old clients can ignore it | Provide default value and document meaning |
+| Add required field | Can break old clients | Transition period, new version, or default rule |
+| Rename or remove field | Usually breaks current clients | Support old field during transition or version contract |
+| Change data type | May cause client deserialization failures | Use new field or new version |
+| Change meaning of `null` | Prone to data update bugs | Document and test semantics clearly |
+| Add enum value | Old clients may not recognize it | Design clients to tolerate unknown values or version |
 
-Một số nguyên tắc hữu ích:
+Useful principles:
 
-- Ưu tiên thêm trường tùy chọn có ý nghĩa rõ ràng.
-- Không thay đổi ngầm ý nghĩa của trường đã công bố.
-- Chuẩn hóa định dạng ngày giờ, múi giờ, số thập phân và enum.
-- Có ví dụ request/response và mô tả lỗi cho từng hành động.
-- Dùng version API khi thay đổi không tương thích không thể triển khai theo giai đoạn.
-- Kiểm thử contract giữa client và server trước khi phát hành thay đổi lớn.
+- Prefer adding optional fields with clear meanings.
+- Do not silently change the meaning of published fields.
+- Standardize date-time formats, time zones, decimals, and enums.
+- Provide request/response examples and error descriptions for each action.
+- Use API versioning when breaking changes cannot be rolled out in phases.
+- Test contracts between client and server before releasing major changes.
 
-## 15. Kiểm thử hợp đồng dữ liệu nhập
+## 15. Testing Input Data Contracts
 
-Kiểm thử nên bao phủ cả trường hợp hợp lệ và các cách client có thể gửi dữ liệu không mong đợi.
+Tests should cover both valid cases and the ways clients might send unexpected data.
 
-### Kiểm thử DTO và validation
+### Testing DTOs and Validation
 
-Kiểm tra trường bắt buộc, độ dài, định dạng, giới hạn số, điều kiện nhiều trường và các trường hợp null/omitted.
+Verify required fields, lengths, formats, numeric limits, cross-field conditions, and null/omitted cases.
 
-### Kiểm thử Controller
+### Testing Controllers
 
-Với Spring MVC, `MockMvc` có thể xác nhận request được bind đúng và response lỗi có cấu trúc:
+With Spring MVC, `MockMvc` can verify that requests bind properly and error responses are structured:
 
 ```java
 @WebMvcTest(TaskApiController.class)
@@ -595,50 +595,50 @@ class TaskApiControllerTest {
         mockMvc.perform(post("/api/tasks")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"title":" ","description":"Mô tả"}
+                    {"title":" ","description":"Description"}
                     """))
             .andExpect(status().isBadRequest());
     }
 }
 ```
 
-Ví dụ minh họa kiểm tra validation ở ranh giới MVC. Test thực tế cần mock các dependency được Controller sử dụng và xác nhận schema lỗi cụ thể theo hợp đồng của ứng dụng.
+This example illustrates testing validation at the MVC boundary. Real tests need to mock dependencies used by the Controller and assert the specific error schema per the application's contract.
 
-### Kiểm thử Service và Model
+### Testing Services and Models
 
-Kiểm tra quy tắc nghiệp vụ, quyền, trạng thái hiện tại, transaction và hành vi khi request lặp hoặc cập nhật đồng thời. Không nên chỉ dựa vào test DTO để kết luận nghiệp vụ được bảo vệ.
+Verify business rules, permissions, current state, transactions, and behavior on duplicate requests or concurrent updates. Do not rely solely on DTO tests to conclude that business rules are protected.
 
-### Kiểm thử tương thích
+### Compatibility Testing
 
-Lưu các ví dụ request hợp lệ, response và lỗi làm contract fixture. Khi thay đổi DTO, chạy kiểm thử để phát hiện client cũ có thể bị ảnh hưởng. Với hệ thống nhiều dịch vụ, có thể dùng consumer-driven contract testing để xác nhận cả phía cung cấp và phía tiêu thụ tuân thủ thỏa thuận.
+Save valid request, response, and error examples as contract fixtures. When modifying a DTO, run tests to detect whether older clients could be affected. In multi-service systems, consumer-driven contract testing can verify that both provider and consumer comply with the agreement.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Dùng một DTO khổng lồ cho mọi hành động | Trường không liên quan bị gửi và cập nhật ngoài ý muốn | Tách DTO theo hành động hoặc nhóm hợp đồng thực sự giống nhau |
-| Nhận trực tiếp entity ORM | Mass assignment và phụ thuộc vào cấu trúc lưu trữ | Dùng request DTO hoặc form object |
-| Client gửi `actorId` hoặc `createdBy` | Có thể giả mạo danh tính hoặc nguồn tạo | Lấy danh tính từ authentication context |
-| Client gửi trạng thái mới tùy ý | Bỏ qua quy tắc chuyển trạng thái | Tạo endpoint hành động và gọi hành vi Model |
-| Không định nghĩa `null` và trường bị bỏ qua | Cập nhật từng phần có kết quả khó đoán | Quy định semantics rõ ràng hoặc dùng định dạng patch chuẩn |
-| Chỉ validation ở trình duyệt | Request trực tiếp có thể bỏ qua kiểm tra | Validate ở server và kiểm tra nghiệp vụ |
-| Dùng cùng DTO cho request và response | Lộ trường nội bộ, khó tiến hóa độc lập | Tách request DTO và response DTO |
-| Không kiểm tra version hoặc request lặp | Mất cập nhật hoặc thực hiện thao tác nhiều lần | Optimistic locking và idempotency khi cần |
-| Thay đổi hợp đồng mà không kiểm tra client cũ | Client hiện tại bị lỗi | Kiểm thử contract và triển khai thay đổi tương thích |
+| Using one huge DTO for all actions | Unrelated fields get submitted and updated unintentionally | Split DTOs per action or group truly identical contracts |
+| Accepting ORM entities directly | Mass assignment and coupling to storage structure | Use request DTOs or form objects |
+| Client sends `actorId` or `createdBy` | Identity or creator can be forged | Retrieve identity from authentication context |
+| Client sends arbitrary new status | State transition rules bypassed | Create action endpoints and invoke Model behavior |
+| Undefined `null` and omitted fields | Partial updates yield unpredictable results | Define clear semantics or use standard patch formats |
+| Validating only in the browser | Direct requests can bypass checks | Validate on server and check business rules |
+| Sharing the same DTO for request and response | Internal fields exposed, hard to evolve independently | Separate request DTO and response DTO |
+| Ignoring versions or duplicate requests | Lost updates or operations executed multiple times | Use optimistic locking and idempotency when needed |
+| Changing contracts without checking old clients | Existing clients break | Run contract tests and deploy compatible changes |
 
-## 17. Quy trình thiết kế hợp đồng nhập cho một hành động
+## 17. Process for Designing an Input Contract for an Action
 
-Khi thêm một chức năng MVC, có thể đi theo trình tự sau:
+When adding an MVC feature, you can follow this sequence:
 
-1. Xác định hành động và tài nguyên mà hành động tác động đến.
-2. Liệt kê thông tin client thực sự cần cung cấp để thực hiện hành động.
-3. Xác định dữ liệu lấy từ URL, query, body, header và authentication context.
-4. Phân loại trường bắt buộc, tùy chọn, chỉ đọc, do server kiểm soát và có thể bị bỏ qua.
-5. Định nghĩa kiểu dữ liệu, định dạng, giới hạn và ý nghĩa của `null`.
-6. Tạo Request DTO hoặc Form object chỉ chứa trường được phép nhập.
-7. Validate cấu trúc ở Controller boundary; kiểm tra quyền và nghiệp vụ trong các lớp tương ứng.
-8. Chuyển dữ liệu thành command/query để Service xử lý mà không phụ thuộc HTTP.
-9. Chọn response DTO hoặc ViewModel riêng cho client.
-10. Kiểm thử dữ liệu hợp lệ, thiếu trường, sai kiểu, giả mạo trường, xung đột và tương thích.
+1. Identify the action and the resource it affects.
+2. List the information the client genuinely needs to supply to perform the action.
+3. Determine which data comes from URL, query, body, header, and authentication context.
+4. Categorize required, optional, read-only, server-controlled, and omittable fields.
+5. Define data types, formats, limits, and the meaning of `null`.
+6. Create a Request DTO or Form object containing only permitted input fields.
+7. Validate structure at the Controller boundary; check permissions and business rules in their respective layers.
+8. Convert data into a command/query for the Service to process without HTTP dependencies.
+9. Choose a dedicated response DTO or ViewModel for the client.
+10. Test valid data, missing fields, wrong types, forged fields, conflicts, and compatibility.
 
-Thiết kế dữ liệu nhập theo từng hành động giúp hợp đồng phản ánh đúng điều người dùng đang yêu cầu. Mỗi request chỉ mang dữ liệu cần thiết; Controller kiểm soát ranh giới HTTP; Service điều phối ca sử dụng; Model bảo vệ quy tắc và trạng thái. Khi request DTO, command và response DTO được phân định rõ, ứng dụng MVC an toàn hơn, dễ kiểm thử hơn và có thể phát triển mà không buộc mọi giao diện phụ thuộc vào cấu trúc dữ liệu nội bộ.
+Designing input data by action makes the contract accurately reflect what the user is requesting. Each request carries only the necessary data; the Controller guards the HTTP boundary; the Service orchestrates the use case; the Model protects rules and state. When request DTOs, commands, and response DTOs are clearly delineated, the MVC application is safer, easier to test, and able to evolve without forcing all UIs to depend on internal data structures.

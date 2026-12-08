@@ -1,581 +1,581 @@
-# Xử lý giả định chưa được kiểm chứng bằng công việc khảo sát có giới hạn
+# Addressing Unverified Assumptions with Timeboxed Exploration
 
-> **Chương:** Yêu cầu thích ứng  
-> **Học phần:** AGILE_DEVELOPMENT — phát triển phần mềm thích ứng nhờ phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; kết hợp user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để chọn cách phối hợp thích hợp.
+> **Chapter:** Adaptive Requirements  
+> **Module:** AGILE_DEVELOPMENT — adaptive software development through early feedback, incremental product delivery, and continuous improvement; combining user stories, backlogs, Scrum, Kanban, XP, and flow metrics to pick an appropriate way of working.
 
-Khi làm rõ yêu cầu, nhóm thường nghe những phát biểu có vẻ chắc chắn: “Người dùng sẽ thích đăng nhập bằng số điện thoại”, “API đối tác chịu được một nghìn yêu cầu đồng thời”, “Chuyển sang cơ sở dữ liệu mới sẽ giải quyết vấn đề hiệu năng”, “Có thể hoàn tất chức năng này trong một Sprint”. Một số phát biểu là sự thật đã có bằng chứng; số khác mới là **giả định**. Nếu biến giả định quan trọng thành cam kết phạm vi, kiến trúc hay ngày giao mà không kiểm tra, nhóm có thể phát hiện sai lầm khi chi phí sửa đã rất lớn.
+When clarifying requirements, teams regularly hear confident statements: “Users will love phone-number login,” “The partner API handles a thousand concurrent requests,” “Switching to a new database will fix performance,” “We can finish this feature in one Sprint.” Some statements are evidenced facts; others are still **assumptions**. Turning an unverified major assumption into a commitment on scope, architecture, or delivery date risks discovering the mistake only when fixes are prohibitively expensive.
 
-Agile khuyến khích **học sớm để giảm rủi ro cho quyết định tiếp theo**. Một cách thực tế là tạo **công việc khảo sát có giới hạn** (*timeboxed exploration*, thường gọi là *spike* trong phát triển phần mềm): dành một khoảng thời gian và nguồn lực đã xác định để trả lời **một câu hỏi cụ thể**, thu thập bằng chứng vừa đủ, rồi đưa ra quyết định tiếp tục, thay đổi, thử thêm hoặc dừng.
+Agile encourages **early learning to cut risk for the next decision**. One practical approach is **timeboxed exploration** (often called a *spike* in software development): dedicating an agreed window of time and capacity to answer **one specific question**, gather just enough evidence, and then decide whether to proceed, pivot, test further, or stop.
 
-Mục đích của spike không phải “cứ nghiên cứu cho đến khi biết hết”. Giá trị của nó nằm ở việc **giảm bất định có tác động đáng kể đối với một quyết định**, trong giới hạn chi phí hợp lý. Kết quả có thể là lựa chọn kỹ thuật, giả thuyết bị bác bỏ, một prototype, tiêu chí chấp nhận rõ hơn hoặc quyết định chưa nên đầu tư vào tính năng.
+A spike’s purpose is not “research until we know everything.” Its value lies in **reducing uncertainty that significantly impacts a decision**, at reasonable cost. Outputs might be a technical choice, a disproved hypothesis, a prototype, sharper acceptance criteria, or a decision not to invest in a feature yet.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **sự thật, giả định, giả thuyết, rủi ro, bằng chứng và quyết định** trong yêu cầu phần mềm.
-2. Nhận diện giả định nào nên khảo sát trước dựa trên mức độ bất định và hậu quả nếu sai.
-3. Viết một công việc khảo sát có giới hạn với câu hỏi, phạm vi, thời hạn, phương pháp, người phối hợp, tiêu chí dừng và đầu ra có thể kiểm chứng.
-4. Chọn phương pháp phù hợp: phỏng vấn, quan sát, thử bản mẫu, spike kỹ thuật, thử nghiệm tích hợp, đo hiệu năng hoặc kiểm tra dữ liệu.
-5. Chuyển kết quả khảo sát thành quyết định về user story, Product Backlog, thiết kế và kế hoạch giao sản phẩm tăng dần.
-6. Tránh dùng spike để trì hoãn lựa chọn, né kiểm thử, hoặc che một khối công việc xây tính năng chưa rõ phạm vi.
+1. Distinguish **facts, assumptions, hypotheses, risks, evidence, and decisions** in software requirements.
+2. Identify which assumptions warrant early exploration based on uncertainty and consequences if wrong.
+3. Frame a timeboxed exploration with a question, scope, timebox, method, collaborators, stop criteria, and verifiable output.
+4. Pick suitable methods: interviews, observation, prototype testing, technical spikes, integration experiments, performance benchmarks, or data checks.
+5. Turn exploration results into decisions on user stories, the Product Backlog, design, and incremental delivery plans.
+6. Avoid using spikes to stall decisions, dodge testing, or disguise building an ill-defined feature.
 
-## 2. Vì sao yêu cầu thích ứng cần quản lý giả định?
+## 2. Why Adaptive Requirements Need Assumption Management
 
-Một yêu cầu thường chứa đồng thời:
+A requirement typically blends several layers at once:
 
-- **Nhu cầu:** Người dùng muốn hoàn tất tác vụ nào hoặc tránh vấn đề gì?
-- **Giải pháp đề xuất:** Chức năng hoặc thiết kế người liên quan đang hình dung.
-- **Giả định:** Điều nhóm tin là đúng nhưng chưa đủ bằng chứng để dựa vào.
-- **Ràng buộc:** Điều bắt buộc phải tôn trọng, như bảo mật, pháp lý, hợp đồng, chi phí hoặc khả năng vận hành.
-- **Tiêu chí thành công:** Dấu hiệu cho biết giải pháp thật sự cải thiện kết quả.
+- **Need:** Which task is the user trying to finish or problem trying to avoid?
+- **Proposed solution:** The feature or design stakeholders currently picture.
+- **Assumption:** What the team believes is true without sufficient evidence yet.
+- **Constraint:** Mandatory limits such as security, legal, contracts, cost, or operability.
+- **Success criteria:** Signals showing the solution genuinely improves outcomes.
 
-Ví dụ, một yêu cầu viết “Thêm chatbot để giảm số yêu cầu hỗ trợ” bao gồm:
+For instance, a request saying “Add a chatbot to reduce support tickets” contains:
 
-| Thành phần | Cách diễn đạt |
+| Component | Phrasing |
 | --- | --- |
-| Nhu cầu | Người dùng cần nhận câu trả lời chính xác nhanh hơn. |
-| Giải pháp đề xuất | Chatbot tự động. |
-| Giả định về giá trị | Phần lớn câu hỏi có thể giải đáp qua hội thoại tự động. |
-| Giả định kỹ thuật | Hệ thống tra cứu trả kết quả đủ chính xác, có thể vận hành an toàn. |
-| Ràng buộc | Không tiết lộ thông tin cá nhân; biết khi nào phải chuyển tới nhân viên hỗ trợ. |
-| Tín hiệu thành công | Người dùng giải quyết được vấn đề, thời gian hỗ trợ giảm mà chất lượng không giảm. |
+| Need | Users need accurate answers faster. |
+| Proposed solution | Automated chatbot. |
+| Value assumption | Most questions can be answered via automated chat. |
+| Technical assumption | Lookup system returns accurate enough results and operates safely. |
+| Constraint | Never expose personal data; know when to escalate to human agents. |
+| Success signal | Users resolve issues and support handling time drops without losing quality. |
 
-Nếu bắt đầu bằng “xây chatbot trong bốn tuần”, nhóm đã biến **một giải pháp chưa được xác minh** thành kế hoạch. Khảo sát có giới hạn có thể chỉ ra rằng phần lớn câu hỏi là tra cứu trạng thái đơn hàng, và một trang tự phục vụ có thể đem lại giá trị nhanh hơn. Đây là **giảm công việc không cần làm** bằng bằng chứng, phù hợp tinh thần Agile.
+Starting with “build a chatbot in four weeks” turns **an unverified solution** into a delivery plan. A timeboxed exploration might reveal that most inquiries simply check order status, and a self-serve status page delivers value faster. That **eliminates unneeded work** through evidence, true to Agile principles.
 
-### 2.1. Phân biệt năm khái niệm quan trọng
+### 2.1. Five Key Concepts to Distinguish
 
-| Khái niệm | Đặc điểm | Ví dụ trong sản phẩm đặt lịch |
+| Concept | Characteristics | Scheduling Product Example |
 | --- | --- | --- |
-| **Sự thật được ghi nhận** | Quan sát hoặc dữ liệu có nguồn và phạm vi cụ thể; vẫn cần xem chất lượng đo. | Trong mẫu phiên sử dụng đã ghi nhận, 38/100 lượt thử bỏ dở tại bước chọn giờ. |
-| **Giả định** | Một điều đang được coi là đúng để lập kế hoạch nhưng chưa kiểm chứng đủ. | Người dùng bỏ dở vì giao diện chọn giờ quá khó hiểu. |
-| **Giả thuyết kiểm chứng** | Phát biểu có điều kiện, dự kiến quan sát và có khả năng bị bác bỏ. | Nếu hiển thị giờ trống sớm hơn, tỷ lệ hoàn tất đặt lịch sẽ tăng trong nhóm người dùng mục tiêu. |
-| **Rủi ro** | Khả năng một sự kiện hoặc giả định sai gây hậu quả bất lợi. | Nếu hiển thị sai giờ trống, khách có thể tạo lịch trùng và mất niềm tin. |
-| **Quyết định** | Lựa chọn cần đưa ra với bằng chứng và giới hạn hiện tại. | Thử giao diện mới với nhóm nhỏ, giữ cơ chế chống trùng ở phía server. |
+| **Recorded fact** | Observation or data with specific source and scope; measurement quality still needs scrutiny. | In recorded session logs, 38/100 attempts abandoned at the time-picker step. |
+| **Assumption** | Something treated as true for planning without sufficient validation. | Users abandon because the time-picker UI is too confusing. |
+| **Testable hypothesis** | Conditional statement, observable prediction, and falsifiable. | If open slots appear earlier, booking completion will rise in the target segment. |
+| **Risk** | Possibility that an event or wrong assumption causes adverse harm. | Displaying stale slot availability lets customers double-book and lose trust. |
+| **Decision** | Choice made given current evidence and boundaries. | Test the new UI on a small cohort while keeping server-side anti-duplication. |
 
-Ví dụ “38/100” ở đây **chỉ minh họa cách ghi dữ liệu**, không phải thống kê từ nghiên cứu thực tế. Mẫu có thể nhỏ hoặc bị thiên lệch; từ số lượt bỏ dở không thể suy ra ngay **nguyên nhân**. Câu hỏi khảo sát cần nhắm đúng khoảng trống giữa điều đã thấy và điều chưa biết.
+Numbers like “38/100” here **illustrate data notation**, not findings from real research. Samples can be tiny or biased; drop-off counts alone never prove **root cause**. Exploration questions should target the exact gap between what was observed and what remains unknown.
 
-### 2.2. Bốn nhóm giả định thường gặp
+### 2.2. Four Common Assumption Categories
 
-| Nhóm giả định | Câu hỏi | Cách thu thập bằng chứng điển hình |
+| Assumption Category | Question | Typical Evidence-Gathering Methods |
 | --- | --- | --- |
-| **Giá trị / nhu cầu (value, desirability)** | Người dùng có gặp vấn đề và có muốn giải quyết đến mức thay đổi hành vi không? | Quan sát, phỏng vấn theo trải nghiệm thật, dữ liệu hành vi, thử nghiệm đề xuất giá trị. |
-| **Khả năng sử dụng (usability)** | Người dùng mục tiêu có hiểu và hoàn tất tác vụ không? | Bài thử tác vụ với bản mẫu, quan sát điểm vấp, kiểm tra khả năng tiếp cận. |
-| **Khả thi kỹ thuật (feasibility)** | Hệ thống, API và đội ngũ có thực hiện được trong giới hạn không? | Spike tích hợp, proof of concept, benchmark có kiểm soát, kiểm tra hợp đồng API. |
-| **Khả thi kinh doanh/vận hành (viability)** | Giải pháp có phù hợp chi phí, nghĩa vụ, vận hành và mô hình kinh doanh không? | Phân tích chi phí, tham vấn pháp lý/bảo mật, thử quy trình hỗ trợ, kiểm tra SLA. |
+| **Value / desirability** | Do users face this problem and want it solved enough to change behavior? | Observation, past-behavior interviews, usage analytics, value-proposition tests. |
+| **Usability** | Can target users understand and finish the task? | Prototype task testing, friction observation, accessibility checks. |
+| **Technical feasibility** | Can the system, APIs, and team build it within constraints? | Integration spikes, proof of concept, controlled benchmarks, API contract checks. |
+| **Business/operational viability** | Does the solution fit cost, obligations, operations, and business model? | Cost analysis, legal/security consult, support workflow trial, SLA review. |
 
-Bốn loại này liên quan nhau. Một tính năng có thể hấp dẫn người dùng nhưng quá đắt hoặc không đáp ứng quyền riêng tư. Ngược lại, demo kỹ thuật chạy thành công **không chứng minh người dùng cần tính năng**.
+These four overlap. A feature might delight users yet cost too much or violate privacy. Conversely, a working technical demo **never proves users want the feature**.
 
-## 3. Không phải giả định nào cũng cần một spike
+## 3. Not Every Assumption Needs a Spike
 
-Khảo sát cũng tiêu tốn năng lực, nên chỉ dùng khi **giá trị của thông tin mới đủ lớn** so với chi phí thu thập. Một cách sàng lọc thực tế là đặt giả định vào hai chiều:
+Exploration consumes capacity too, so use it only when **the value of new information outweighs the cost of gathering it**. A practical filter maps assumptions on two axes:
 
-1. **Mức bất định:** Hiện nhóm chắc tới đâu? Bằng chứng có mạnh, mới, đại diện và liên quan đến ngữ cảnh thật không?
-2. **Hậu quả nếu sai:** Mất bao nhiêu giá trị, thời gian, dữ liệu hoặc khả năng vận hành? Việc sửa lại có khó và tốn kém không?
+1. **Uncertainty level:** How confident is the team today? Is evidence strong, recent, representative, and tied to real context?
+2. **Consequence if wrong:** How much value, time, data, or operability is lost? How hard and expensive is reversing it?
 
-|  | Hậu quả nếu sai thấp | Hậu quả nếu sai cao |
+|  | Low Consequence If Wrong | High Consequence If Wrong |
 | --- | --- | --- |
-| **Bất định thấp** | Thường có thể tiến hành, giám sát kết quả. | Xác minh các giới hạn quan trọng và chuẩn chất lượng; không mặc nhiên cần nghiên cứu lớn. |
-| **Bất định cao** | Có thể thử nhanh trong phạm vi nhỏ hoặc chấp nhận học sau phát hành an toàn. | **Ứng viên tốt cho spike/timebox sớm** trước khi cam kết giải pháp lớn. |
+| **Low uncertainty** | Usually proceed and monitor outcomes. | Verify critical limits and quality bars; heavy research rarely needed. |
+| **High uncertainty** | Test quickly in a small slice or learn safely post-release. | **Prime candidate for an early timeboxed spike** before committing to a large solution. |
 
-**Ví dụ:** Chọn tên cho một nút phụ dễ đổi và ít rủi ro có thể kiểm tra nhanh bằng bản mẫu hoặc A/B test khi có điều kiện. Nhưng thay công nghệ lưu trữ dữ liệu giao dịch có thể khó đảo ngược và ảnh hưởng tính toàn vẹn; nếu chưa hiểu khả năng di chuyển và khôi phục, một khảo sát kỹ thuật có giới hạn thường đáng đầu tư.
+**Example:** Picking copy for a secondary button is easily reversible and low-risk, testable via prototype or A/B check if appropriate. Switching transactional database technology, however, can be hard to reverse and threaten integrity; if migration and recovery remain unclear, a timeboxed technical spike is well worth it.
 
-### 3.1. Những câu hỏi trước khi tạo việc khảo sát
+### 3.1. Questions Before Creating Exploration Work
 
-- Nếu giả định sai, **quyết định nào** phải thay đổi?
-- Việc đó gây thiệt hại lớn đến đâu và **có thể đảo ngược** không?
-- Có bằng chứng nào đã sẵn có trong log, dữ liệu khách hàng, tài liệu API hoặc người có kinh nghiệm?
-- Có thể **xử lý bằng một lát cắt có giá trị** thay vì tạo hạng mục khảo sát riêng?
-- Có phương pháp ngắn, ít tốn kém hơn: hỏi chuyên gia, chạy một bài test, đọc hợp đồng API?
-- Ai có quyền quyết định dựa trên kết quả; khi nào cần câu trả lời?
+- If this assumption fails, **which decision** changes?
+- How severe is the damage, and is it **reversible**?
+- Does evidence already exist in logs, customer data, API docs, or experienced teammates?
+- Can it be **tested through a small valuable slice** instead of a standalone exploration item?
+- Is there a faster, cheaper path: asking an expert, running one test, reading the API contract?
+- Who holds authority to decide on the results, and when is the answer needed?
 
-**Không tạo spike chỉ vì story chưa được ước lượng.** Nếu nhóm thiếu hiểu biết về một yêu cầu, trước hết nên refinement: làm rõ nghiệp vụ, chia nhỏ, tìm ví dụ chấp nhận. Spike phù hợp khi vẫn còn **một bất định cụ thể ảnh hưởng đến phương án hoặc độ rủi ro** mà việc trao đổi thông thường chưa giải quyết được.
+**Never create a spike merely because a story is unestimated.** If understanding is lacking, start with refinement: clarify business rules, slice smaller, find acceptance examples. A spike fits when **a concrete uncertainty affects solution design or risk** that ordinary conversation cannot resolve.
 
-### 3.2. Tập trung vào “giảm bất định có giá trị”
+### 3.2. Focus on “Valuable Uncertainty Reduction”
 
-Không thể chắc chắn tuyệt đối trước khi xây phần mềm. Một spike được coi là hữu ích ngay cả khi kết luận là “hiện chưa đủ bằng chứng để chọn phương án A”, miễn là nó chỉ ra:
+Absolute certainty before coding is impossible. A spike still succeeds even if its conclusion is “not enough evidence yet to pick option A,” provided it clarifies:
 
-- Điều gì đã biết chắc hơn trước.
-- Điều gì vẫn chưa biết và vì sao.
-- Phương án nào bị loại hoặc trở nên đáng cân nhắc.
-- Bước nhỏ nhất tiếp theo để quyết định hoặc kiểm chứng.
+- What is known more firmly than before.
+- What remains unknown and why.
+- Which options are ruled out or look promising.
+- The smallest next step to decide or verify.
 
-Nếu câu hỏi không ảnh hưởng bất kỳ quyết định nào, nhóm nên xem lại **lý do làm khảo sát** trước khi cấp thêm thời gian.
+If the question changes no decision at all, re-examine **why the exploration exists** before investing more time.
 
-## 4. Spike/timebox là gì và không phải là gì?
+## 4. What a Spike / Timebox Is and Is Not
 
-**Spike** là một hạng mục tìm hiểu, thử nghiệm hoặc điều tra có phạm vi rõ nhằm giảm bất định. Trong XP, khái niệm *spike solution* thường gắn với việc thử một giải pháp kỹ thuật để học trước khi thiết kế và xây chính thức. Trong thực hành Agile rộng hơn, các nhóm còn gọi công việc khám phá nhu cầu hoặc khảo sát rủi ro bằng các tên khác như *discovery task*, *experiment*, *research task*. Tên không quan trọng bằng câu hỏi và cách kết thúc.
+A **spike** is a scoped investigation, experiment, or trial designed to reduce uncertainty. In XP, *spike solution* originally meant building a tiny technical throwaway to learn before formal design and coding. More broadly across Agile, teams call demand discovery or risk checks *discovery tasks*, *experiments*, or *research tasks*. Names matter less than clear questions and endings.
 
-**Timebox** là giới hạn thời gian (và có thể cả công sức, chi phí) được thống nhất **trước khi bắt đầu**. Đến mốc đó, nhóm dừng để trình bày điều đã học và quyết định: dùng kết quả hiện có, đổi phương pháp, mở thêm một khảo sát **được phê duyệt rõ ràng**, hoặc chấp nhận rủi ro còn lại.
+A **timebox** is a time (and possibly effort or budget) cap agreed **before starting**. At the cap, the team stops to present learnings and decide: act on current findings, change method, fund a **newly approved** follow-up, or accept remaining risks.
 
-| Công việc | Mục tiêu trực tiếp | Đầu ra tối thiểu | Tiêu chí hoàn tất |
+| Work Type | Direct Goal | Minimum Output | Completion Criteria |
 | --- | --- | --- | --- |
-| **User story tạo giá trị** | Đưa một hành vi có ích tới người dùng | Increment đáp ứng tiêu chí chấp nhận và chuẩn chất lượng | Hành vi đã tích hợp và kiểm chứng theo DoD |
-| **Spike kỹ thuật** | Trả lời một câu hỏi khả thi hoặc giảm rủi ro triển khai | Bằng chứng thử nghiệm, lựa chọn và hạn chế | Câu hỏi được trả lời tới mức ra quyết định hoặc hết timebox và nêu rõ kết quả/việc tiếp |
-| **Khảo sát nhu cầu** | Kiểm tra giả định về vấn đề, giá trị, cách dùng | Ghi nhận quan sát, mức tin cậy và kết luận | Có bằng chứng đủ cho quyết định tiếp theo hoặc báo rõ chưa đủ |
-| **Sửa lỗi đã rõ nguyên nhân** | Khôi phục hành vi đúng | Thay đổi code, kiểm thử, triển khai/khôi phục | Tiêu chí lỗi được giải quyết; không cần gắn nhãn spike |
-| **Nghiên cứu tự do** | Mở rộng hiểu biết nói chung | Có thể là tài liệu hoặc kỹ năng | Không tự động phù hợp để đưa vào backlog delivery nếu không có quyết định cần hỗ trợ |
+| **Value-delivering user story** | Deliver useful behavior to users | Increment meeting acceptance criteria and quality bars | Behavior integrated and verified per DoD |
+| **Technical spike** | Answer a feasibility question or lower build risk | Test evidence, options, and limitations | Question answered enough to decide, or timebox ends with explicit findings/next steps |
+| **Demand exploration** | Test problem, value, or usability assumptions | Observation notes, confidence level, conclusions | Enough evidence for next decision, or honest note of insufficiency |
+| **Known-cause bug fix** | Restore expected behavior | Code change, tests, deploy/recovery | Defect criteria resolved; no need to label as spike |
+| **Open-ended study** | Broaden general knowledge | Possibly notes or skills | Does not automatically belong in a delivery backlog without a decision it supports |
 
-**Lưu ý về Scrum:** Scrum Guide không quy định một sự kiện hay loại artifact bắt buộc tên “Spike”. Một Scrum Team có thể đưa công việc giảm bất định vào Product Backlog và kế hoạch Sprint nếu việc đó giúp đạt mục tiêu. Tuy nhiên, **một bản báo cáo khảo sát không tự biến thành Increment sản phẩm**; Increment cần đáp ứng Definition of Done và là phần của sản phẩm sử dụng được.
+**Note on Scrum:** The Scrum Guide defines no mandatory event or artifact named “Spike.” A Scrum Team may include uncertainty-reducing work in the Product Backlog and Sprint plan if it helps reach goals. However, **a research report is not automatically a product Increment**; an Increment must meet the Definition of Done and form part of usable product value.
 
-### 4.1. Timebox không phải lời hứa chắc chắn sẽ tìm ra câu trả lời
+### 4.1. A Timebox Does Not Guarantee Finding the Answer
 
-Đặt timebox hai ngày nghĩa là nhóm dành tối đa hai ngày để **thu thập bằng chứng phù hợp**, không bảo đảm thế giới sẽ cung cấp câu trả lời đầy đủ sau đúng hai ngày. Nếu cần dữ liệu do đối tác cung cấp, nhóm nên ghi phụ thuộc và phương án dự phòng. Hết timebox mà còn chưa chắc chắn, hãy **báo trạng thái bất định trung thực**, không bịa ra một câu trả lời cho đủ thủ tục.
+Setting a two-day timebox means spending at most two days **gathering relevant evidence**, not forcing reality to yield every answer in 48 hours. If partner data is required, note dependencies and fallbacks. When the cap expires amid remaining uncertainty, **report uncertainty honestly** rather than inventing answers to tick a box.
 
-### 4.2. Spike không có nghĩa xây gần xong rồi mới gọi là khảo sát
+### 4.2. A Spike Never Means Building Almost Everything and Calling It Research
 
-Nếu một hạng mục “nghiên cứu cách viết chức năng đăng ký” kéo dài ba Sprint, sinh ra gần toàn bộ giao diện và backend, nhưng không có câu hỏi, tiêu chí dừng hoặc kết luận, đó có thể là **công việc triển khai bị đặt tên sai**.
+If an item titled “investigate how to build registration” spans three Sprints, produces nearly the whole UI and backend, yet lacks a clear question, stop rule, or conclusion, it is likely **misnamed implementation work**.
 
-Một prototype/spike code có thể **cố ý bỏ bớt tính năng để kiểm chứng khả thi**, nên không mặc nhiên đủ bảo mật, kiểm thử, vận hành và khả năng bảo trì để đưa vào production. Nếu muốn dùng lại mã, cần đánh giá và nâng cấp theo tiêu chuẩn chất lượng của sản phẩm trước khi tích hợp.
+Prototype or spike code may **deliberately skip safeguards to test feasibility**, so it is rarely secure, tested, operable, or maintainable enough for production. To reuse it, evaluate and rebuild or harden it to full product quality standards before integration.
 
-## 5. Viết một spike có giới hạn đủ rõ để thực hiện
+## 5. Writing a Timeboxed Spike Clearly Enough to Execute
 
-Spike tốt có thể được mô tả trên một trang ngắn. Trước khi bắt đầu, cần điền:
+A solid spike fits on one short page. Before starting, complete:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Questions to Answer |
 | --- | --- |
-| **Bối cảnh quyết định** | Hạng mục hoặc lựa chọn nào đang bị chặn bởi bất định? |
-| **Giả định cần kiểm tra** | Nhóm đang tin điều gì? Nguồn của niềm tin đó? |
-| **Câu hỏi trọng tâm** | Câu hỏi nào nếu trả lời được sẽ thay đổi quyết định? |
-| **Phạm vi và không thuộc phạm vi** | Sẽ khảo sát đúng đối tượng, luồng, API, dữ liệu nào? Điều gì không làm? |
-| **Timebox và năng lực** | Dành bao lâu, bao nhiêu người, khi nào xem kết quả? |
-| **Phương pháp và bằng chứng** | Chạy thử gì, quan sát ai, dùng dữ liệu nào, cách ghi nhận? |
-| **Tiêu chí dừng / tiêu chí kết luận** | Khi nào đủ để ra quyết định? Khi nào dừng vì không còn hữu ích hoặc vượt rủi ro? |
-| **Phương án đang cân nhắc** | Chọn A, B, tiếp tục thử, đổi phạm vi hay dừng? |
-| **Chỉ số và ràng buộc bảo vệ** | Chất lượng, quyền riêng tư, chi phí, vận hành, độ tin cậy nào phải giữ? |
-| **Người chịu trách nhiệm** | Ai làm khảo sát, ai hỗ trợ, ai quyết định theo kết quả? |
-| **Hình thức bàn giao** | Bản tóm tắt bằng chứng, demo, quyết định, backlog update hoặc thí nghiệm tiếp theo. |
+| **Decision context** | Which item or choice is blocked by uncertainty? |
+| **Assumption to test** | What does the team currently believe, and why? |
+| **Core question** | What question, once answered, shifts the decision? |
+| **In scope & out of scope** | Exactly which users, flows, APIs, or data are tested? What is excluded? |
+| **Timebox & capacity** | How long, how many people, and when are results reviewed? |
+| **Method & evidence** | What is tested, who is observed, what data is used, how is it recorded? |
+| **Stop / exit criteria** | When do we know enough to decide? When do we halt if unhelpful or risky? |
+| **Options under consideration** | Pick A, pick B, test more, change scope, or stop? |
+| **Guardrails & constraints** | Which quality, privacy, cost, ops, or reliability limits must hold? |
+| **Accountable roles** | Who runs it, who supports, and who decides on results? |
+| **Deliverable** | Evidence summary, demo, decision, backlog updates, or next experiment. |
 
-### 5.1. Ví dụ một “spike brief” cho tích hợp API
+### 5.1. Example “Spike Brief” for API Integration
 
-Giả sử nhóm chuẩn bị tích hợp một API đặt lịch của đối tác nhưng chưa biết cơ chế **chống tạo lịch trùng** khi người dùng gửi yêu cầu nhiều lần.
+Suppose the team is preparing to integrate a partner booking API and does not know whether it supports **duplicate-booking prevention** on retries.
 
 ~~~yaml
-title: "Spike: API đối tác có hỗ trợ chống tạo lịch trùng khi gửi lại?"
-decision_blocked: "Chọn thiết kế đảm bảo mỗi yêu cầu đặt lịch hợp lệ chỉ tạo một lịch"
-assumption: "API đối tác hỗ trợ idempotency key hoặc cơ chế tương đương"
-question: "Khi gửi cùng yêu cầu hai lần và khi mạng timeout, API trả kết quả nào?"
-timebox: "Tối đa 1 ngày làm việc của 2 người; xem kết quả cuối ngày"
+title: "Spike: Does partner API prevent duplicate bookings on retry?"
+decision_blocked: "Choose design ensuring each valid booking request creates at most one booking"
+assumption: "Partner API supports idempotency keys or an equivalent mechanism"
+question: "When sending the same request twice and after a network timeout, what does the API return?"
+timebox: "Max 1 working day for 2 people; review results end of day"
 in_scope:
-  - "Đọc hợp đồng API và xác nhận với đối tác nếu cần"
-  - "Thử 3 tình huống: lặp tuần tự, lặp đồng thời, timeout rồi gửi lại"
+  - "Read API contract and confirm with partner if needed"
+  - "Test 3 scenarios: sequential retry, concurrent retry, timeout then retry"
 out_of_scope:
-  - "Xây toàn bộ luồng booking production"
-  - "Kiểm thử tải quy mô lớn"
+  - "Building full production booking flow"
+  - "Large-scale load testing"
 evidence:
-  - "Request/response đã ẩn thông tin nhạy cảm"
-  - "Kết quả các tình huống, bản API và điều kiện môi trường thử"
-stop_when: "Có đủ bằng chứng chọn cơ chế chống trùng hoặc hết timebox"
-options: ["Tận dụng khóa idempotency", "Tự kiểm soát tại hệ thống trung gian", "Đổi cách tích hợp"]
-decision_owner: "Nhóm kỹ thuật theo phân quyền, tham vấn Product Owner khi ảnh hưởng phạm vi"
-deliverable: "Bảng so sánh phương án, rủi ro còn lại và story/kiểm thử cần bổ sung"
+  - "Sanitized request/response logs"
+  - "Scenario results, API version, and test environment details"
+stop_when: "Sufficient evidence to pick a deduplication mechanism or timebox expires"
+options: ["Use partner idempotency key", "Enforce middleware state control", "Switch integration pattern"]
+decision_owner: "Engineering team within authority, consulting Product Owner if scope changes"
+deliverable: "Option comparison table, remaining risks, and needed stories/tests"
 ~~~
 
-Các giới hạn “1 ngày”, “2 người” và số tình huống trong mẫu **chỉ để minh họa**, không phải chuẩn chung. Timebox thực tế phải tương xứng với giá trị quyết định, thời hạn và phụ thuộc. Có thể kết thúc sớm nếu đã đủ bằng chứng.
+Limits like “1 day,” “2 people,” and scenario counts are **illustrative only**, not rigid standards. Real timeboxes should fit decision value, deadlines, and dependencies. Finish early whenever sufficient evidence arrives.
 
-### 5.2. Viết câu hỏi đủ hẹp
+### 5.2. Writing Narrow Enough Questions
 
-| Quá rộng, khó kết thúc | Cụ thể, có thể khảo sát trong timebox |
+| Too Broad, Hard to Finish | Specific, Explorable Within a Timebox |
 | --- | --- |
-| “Tìm hiểu toàn bộ công nghệ sự kiện.” | “Trong môi trường thử, giải pháp A có giữ đúng thứ tự xử lý cho một đơn hàng khi retry không?” |
-| “Nghiên cứu người dùng của ứng dụng.” | “Trong 5–8 buổi quan sát được tuyển phù hợp, những bước nào khiến người dùng mục tiêu không hoàn tất đặt lịch?” |
-| “Nghiên cứu hiệu năng hệ thống.” | “Với luồng truy vấn X và bộ dữ liệu thử có đặc điểm Y, p95 độ trễ và tài nguyên của hai phương án ra sao?” |
-| “Thiết kế hệ thống phân quyền mới.” | “Hai mô hình phân quyền đề xuất có đáp ứng ba tình huống nghiệp vụ khó nhất theo yêu cầu hiện tại không?” |
-| “Khảo sát dùng AI.” | “Dịch vụ tìm kiếm có trả được thông tin đặt lịch đúng quyền truy cập với tập kiểm tra đã xác định không?” |
+| “Research all event-driven technologies.” | “In staging, does Option A preserve ordering for a single order across retries?” |
+| “Do user research on the app.” | “Across 5–8 suitably recruited observation sessions, which steps stop target users from finishing booking?” |
+| “Investigate system performance.” | “For query flow X and test dataset Y, how do p95 latency and resource usage compare across two options?” |
+| “Design a new authorization system.” | “Do the two proposed permission models handle our three hardest current business scenarios?” |
+| “Explore using AI.” | “Does the search service return access-compliant booking info against our defined test set?” |
 
-Một spike tốt tìm câu trả lời **đủ để chọn bước kế tiếp**. Từ ngữ như “nghiên cứu toàn diện”, “tìm giải pháp tốt nhất cho mọi trường hợp” hoặc “hết nghi ngờ” thường báo hiệu phạm vi chưa rõ.
+Good spikes seek answers **good enough to pick the next step**. Phrases like “exhaustive study,” “find the optimal solution for all cases,” or “remove all doubt” signal an unbounded scope.
 
-## 6. Quy trình từ giả định tới quyết định
+## 6. Process from Assumption to Decision
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu / tín hiệu mới"] --> B["Tách sự thật và giả định"]
-    B --> C{"Giả định có ảnh hưởng lớn và chưa rõ?"}
-    C -->|Không| D["Refine / làm lát cắt nhỏ và đo"]
-    C -->|Có| E["Viết câu hỏi, timebox, phương pháp"]
-    E --> F["Thu thập bằng chứng an toàn"]
-    F --> G["Đánh giá mức tin cậy và giới hạn"]
-    G --> H{"Đủ cơ sở ra quyết định?"}
-    H -->|Có| I["Chọn phương án, cập nhật backlog"]
-    H -->|Chưa| J["Ghi phần chưa biết, cân nhắc dừng / khảo sát tiếp"]
+    A["New requirement / signal"] --> B["Separate facts and assumptions"]
+    B --> C{"High-impact and unclear assumption?"}
+    C -->|No| D["Refine / build small slice and measure"]
+    C -->|Yes| E["Write question, timebox, and method"]
+    E --> F["Gather evidence safely"]
+    F --> G["Assess confidence and limitations"]
+    G --> H{"Enough basis to decide?"}
+    H -->|Yes| I["Pick option, update backlog"]
+    H -->|No| J["Log unknowns, weigh stopping / next spike"]
     J --> I
-    D --> K["Giao giá trị tăng dần"]
+    D --> K["Deliver incremental value"]
     I --> K
-    K --> L["Đo kết quả và học tiếp"]
+    K --> L["Measure outcomes and keep learning"]
     L --> B
 ~~~
 
-### Bước 1 — Ghi vấn đề và điều chưa biết
+### Step 1 — Record the Problem and Unknowns
 
-Phân tách lời yêu cầu, kết quả mong muốn, ràng buộc và giả định. Hỏi: **Quyết định nào đang bị chặn?** Nếu nhóm đã có đủ thông tin để chọn một lát cắt an toàn và kiểm tra trực tiếp, có thể không cần spike.
+Separate request wording, desired outcomes, constraints, and assumptions. Ask: **Which decision is blocked?** If the team already knows enough to ship a safe slice and test directly, skip the spike.
 
-### Bước 2 — Ưu tiên giả định có ảnh hưởng lớn
+### Step 2 — Prioritize High-Impact Assumptions
 
-Đánh giá mức bất định và hậu quả nếu sai. Tránh làm nghiên cứu chỉ vì tò mò hoặc vì đề tài hấp dẫn. Nếu giả định liên quan đến an toàn dữ liệu hoặc nghĩa vụ pháp lý, phải xác minh với người có thẩm quyền thích hợp.
+Weigh uncertainty and error consequences. Avoid researching merely out of curiosity or novelty. If assumptions touch data safety or legal duties, verify with authorized owners.
 
-### Bước 3 — Chọn phương pháp và giới hạn
+### Step 3 — Choose Method and Boundaries
 
-Xác định rõ câu hỏi, dữ liệu, phương án thử, timebox, người tham gia và điểm dừng. Nếu cần phỏng vấn người dùng, mô tả nhóm người dùng mục tiêu và nguyên tắc xử lý dữ liệu cá nhân. Nếu cần spike kỹ thuật, mô tả môi trường, phiên bản, kích thước dữ liệu và cách tái hiện.
+Specify question, data, test options, timebox, participants, and stop points. For user interviews, define target user criteria and personal-data safeguards. For technical spikes, record environment, versions, data scale, and reproduction steps.
 
-### Bước 4 — Thực hiện khảo sát và ghi bằng chứng
+### Step 4 — Execute Exploration and Log Evidence
 
-Ghi **quan sát thực tế** tách khỏi **diễn giải**. Một bản demo chạy đúng một lần là bằng chứng hẹp; một lần gặp lỗi không luôn chứng minh phương án bất khả thi. Cần ghi điều kiện thử, mẫu, giới hạn và yếu tố có thể làm sai lệch kết luận.
+Separate **raw observations** from **interpretations**. A demo passing once is narrow evidence; a single error rarely proves an option impossible. Log test conditions, samples, limits, and potential confounders.
 
-### Bước 5 — Dừng tại timebox và phân tích
+### Step 5 — Stop at the Timebox and Analyze
 
-Đến mốc đã thống nhất, nhóm trình bày:
+At the agreed cutoff, present:
 
-- Những giả định nào được ủng hộ, bị bác bỏ hoặc vẫn chưa rõ.
-- Bằng chứng nào dẫn tới nhận định, mạnh/yếu ở đâu.
-- Phương án phù hợp và đánh đổi chính.
-- Rủi ro còn lại và điều kiện cần kiểm tra khi delivery.
-- Có nên khảo sát tiếp không; nếu có, **câu hỏi mới và chi phí bổ sung** là gì.
+- Which assumptions were supported, refuted, or remain unclear.
+- Which evidence backs each finding, and where it is strong or weak.
+- Recommended options and core trade-offs.
+- Remaining risks and conditions to verify during delivery.
+- Whether further exploration is warranted; if so, state the **new question and added cost**.
 
-Không tự động kéo dài đến khi có câu trả lời “đẹp”. Việc mở thêm timebox là một **quyết định đầu tư mới**.
+Never automatically extend until a “pretty” answer appears. Extending a timebox is a **fresh investment decision**.
 
-### Bước 6 — Dùng kết quả để đổi backlog và hành động
+### Step 6 — Use Results to Update Backlog and Action
 
-Kết luận khảo sát phải tác động tới điều thực tế: sắp lại backlog, viết tiêu chí chấp nhận, tách user story, chọn thiết kế, cập nhật dự báo, bỏ hướng ít giá trị hoặc mở một thí nghiệm mới. Đừng để báo cáo nghiên cứu nằm yên mà đội delivery vẫn làm theo giả định cũ.
+Exploration succeeds only when it moves real work: reordering the backlog, writing acceptance criteria, splitting stories, choosing designs, revising forecasts, dropping low-value paths, or launching a follow-up experiment. Never leave research docs gathering dust while delivery keeps building on old assumptions.
 
-## 7. Chọn phương pháp thu thập bằng chứng phù hợp
+## 7. Choosing the Right Evidence-Gathering Method
 
-| Câu hỏi cần học | Phương pháp thường hữu ích | Bằng chứng mang lại | Giới hạn cần nhớ |
+| Question to Learn | Usually Useful Method | Evidence Produced | Limitations to Remember |
 | --- | --- | --- | --- |
-| Người dùng đang gặp khó khăn gì? | Phỏng vấn theo tình huống đã xảy ra, quan sát hành vi, phân tích hỗ trợ. | Mô tả trở ngại, ngữ cảnh và động cơ. | Người được hỏi có thể nhớ không chính xác; mẫu phỏng vấn nhỏ không đại diện thống kê. |
-| Người dùng có hoàn tất luồng được không? | Usability test với bản mẫu hoặc lát cắt. | Các bước thất bại, nhầm lẫn, thao tác cần cải thiện. | Chỉ đo hành vi trong điều kiện thử; không tự chứng minh tác động lâu dài. |
-| Thay đổi có cải thiện kết quả không? | Phát hành giới hạn, theo dõi trước/sau, thử nghiệm đối chứng khi khả thi. | Tín hiệu kết quả và độ ổn định. | So sánh trước/sau dễ nhiễu; A/B test cần thiết kế mẫu, tiêu chí và điều kiện phù hợp. |
-| API có hỗ trợ yêu cầu nghiệp vụ không? | Đọc hợp đồng, hỏi nhà cung cấp, prototype tích hợp. | Request/response, giới hạn, lỗi, phương án thay thế. | Sandbox có thể khác production về tải và cấu hình. |
-| Thiết kế có đạt độ trễ mục tiêu không? | Benchmark/đo tải có kiểm soát. | Độ trễ, mức dùng tài nguyên, điểm nghẽn ở điều kiện thử. | Kết quả phụ thuộc dữ liệu, cấu hình, kịch bản và kích thước mẫu. |
-| Phương án có đáp ứng bảo mật/tuân thủ không? | Threat modeling, rà soát chính sách, tham vấn chuyên gia, kiểm thử phù hợp. | Danh sách rủi ro, yêu cầu và biện pháp kiểm soát. | Bản mẫu chạy được không đủ chứng minh an toàn hoặc hợp pháp. |
-| Quy trình làm việc gây chờ ở đâu? | Vẽ workflow, xem WIP/cycle time, phỏng vấn nhóm. | Điểm nghẽn và giả thuyết cải tiến dòng. | Thay đổi số liệu có thể do kích thước việc và nguồn yêu cầu. |
+| What friction do users face? | Past-experience interviews, behavior observation, support analysis. | Friction stories, context, motivation. | Recall bias; small interview samples are not statistically representative. |
+| Can users complete the flow? | Usability tests with prototype or slice. | Failed steps, confusion, UX fixes needed. | Measures test-setting behavior; does not prove long-term retention. |
+| Does the change improve outcomes? | Limited rollout, before/after tracking, controlled trials where feasible. | Outcome and stability signals. | Before/after invites noise; A/B tests need proper sample sizing and criteria. |
+| Does the API support business rules? | Contract reading, vendor Q&A, integration prototype. | Payloads, limits, errors, workarounds. | Sandboxes often differ from production load and config. |
+| Does the design meet latency targets? | Controlled benchmarks / load tests. | Latency, resource usage, bottlenecks under test setup. | Depends heavily on data shape, config, traffic mix, sample size. |
+| Does the option meet security/compliance? | Threat modeling, policy review, expert consult, targeted tests. | Risk list, requirements, required controls. | Working prototypes never prove safety or legality. |
+| Where does workflow stall? | Map workflow, inspect WIP/cycle time, team interviews. | Bottlenecks and flow-improvement hypotheses. | Metric shifts can stem from item sizes or intake mix. |
 
-### 7.1. Không dùng một loại bằng chứng để trả lời câu hỏi khác
+### 7.1. Never Use One Evidence Type to Answer a Different Question
 
-- “Người dùng **nói** sẽ dùng” chưa chắc họ sẽ sử dụng khi sản phẩm thật có chi phí và ràng buộc.
-- “Prototype **chạy được**” chưa chứng minh hệ thống hoạt động ổn định ở tải thực tế.
-- “Hai ngày sau phát hành tỷ lệ chuyển đổi tăng” chưa chứng minh nguyên nhân là thay đổi vừa làm.
-- “Không tìm thấy lỗi trong mười ca thử” chưa chứng minh tính năng không có lỗi.
-- “Chuyên gia dự đoán sẽ ổn” là đầu vào có giá trị, nhưng cần đối chiếu bối cảnh sử dụng.
+- “Users **say** they’ll use it” does not prove real adoption under live costs and friction.
+- “The prototype **runs**” does not prove stability under real load.
+- “Conversion rose two days post-launch” does not prove the launch caused it.
+- “No bugs found in ten manual checks” does not mean zero defects.
+- “An expert thinks it’s fine” is valuable input, yet still needs context checks.
 
-Phương pháp và mức bằng chứng phải phù hợp **quyết định dự kiến đưa ra**. Nếu quyết định khó đảo ngược và hậu quả lớn, một demo vui mắt không đủ.
+Method and evidence depth must match the **intended decision**. For hard-to-reverse, high-stakes choices, a slick demo falls short.
 
-### 7.2. Thực hiện an toàn, có đạo đức
+### 7.2. Conduct Exploration Safely and Ethically
 
-Để kiểm chứng giả định, không được tùy tiện đưa dữ liệu cá nhân thật vào prototype, log hoặc dịch vụ thứ ba. Khi quan sát người dùng, cần có sự đồng ý phù hợp, chỉ thu thập dữ liệu cần thiết và hạn chế định danh. Nếu câu hỏi liên quan tới lỗ hổng bảo mật, sử dụng môi trường và quyền thử nghiệm đã được cho phép. Mức độ khảo sát nhanh không làm giảm nghĩa vụ bảo vệ người dùng.
+Never dump real personal user data carelessly into prototypes, logs, or third-party tools. Obtain proper consent when observing users, collect only needed data, and minimize identifiers. For security testing, stick strictly to authorized environments and permissions. Fast exploration never lowers user-protection duties.
 
-## 8. Hai ví dụ spike với tiêu chí dừng rõ ràng
+## 8. Two Spike Examples with Clear Stop Criteria
 
-### 8.1. Spike kỹ thuật: bảo đảm không tạo lịch trùng khi mạng chập chờn
+### 8.1. Technical Spike: Preventing Duplicate Bookings on Flaky Networks
 
-**Bối cảnh:** Một hệ thống đặt lịch gọi API đối tác để ghi lịch. API có thể timeout sau khi đã lưu dữ liệu. Nếu người dùng bấm lại, hệ thống có nguy cơ tạo hai lịch.
+**Context:** A booking system calls a partner API to reserve slots. The API can time out after persisting data. If the user clicks retry, the system risks creating two bookings.
 
-**Giả định chưa kiểm chứng:** API hỗ trợ khóa idempotency hoặc cách truy vấn trạng thái để nhận biết yêu cầu trước đã thành công.
+**Unverified assumption:** The API supports idempotency keys or status queries to detect prior success.
 
-**Quyết định bị chặn:** Cách thiết kế retry và phục hồi khi mất kết nối.
+**Blocked decision:** How to design retries and recovery on connection drops.
 
-**Timebox minh họa:** Một ngày làm việc, gồm đọc hợp đồng và chạy thử các tình huống quan trọng trong sandbox với dữ liệu thử.
+**Illustrative timebox:** One working day, covering contract review and sandbox test cases with dummy data.
 
-| Phép thử | Dữ liệu cần ghi | Cách diễn giải |
+| Test | Data to Record | Interpretation |
 | --- | --- | --- |
-| Gửi cùng yêu cầu hai lần tuần tự. | Response, mã lịch, trạng thái dữ liệu sau hai lần. | Có tạo hai lịch hay không trong kịch bản đơn giản. |
-| Gửi hai yêu cầu gần như đồng thời. | Thời điểm gửi, mã yêu cầu, số lịch tạo, lỗi. | Cơ chế chống trùng có bảo vệ khỏi cạnh tranh đồng thời không. |
-| Giả lập timeout rồi retry. | Trạng thái của lần đầu, response lần retry, số lịch cuối cùng. | Có cần cơ chế truy vấn trạng thái sau timeout không. |
-| Gửi cùng khóa nhưng nội dung khác. | Mã lỗi hoặc hành vi API. | Điều kiện hợp lệ của khóa idempotency và lỗi cần xử lý. |
+| Send same request twice sequentially. | Responses, booking IDs, resulting data state. | Whether simple retries produce duplicates. |
+| Send two requests near-simultaneously. | Timestamps, request IDs, booking counts, errors. | Whether deduplication protects against concurrency. |
+| Simulate timeout then retry. | First-call backend state, retry response, final count. | Whether post-timeout status polling is required. |
+| Reuse same key with altered payload. | Error code or API behavior. | Idempotency key validation rules and error handling. |
 
-**Tiêu chí dừng:** Khi đã chứng minh đủ để chọn cơ chế và viết yêu cầu kiểm thử cho các trường hợp trọng yếu, hoặc hết timebox và ghi rõ phần chưa biết. Nếu sandbox không phản ánh production, kết luận phải nói rõ giới hạn và điều kiện kiểm tra lại trước phát hành.
+**Stop criteria:** Enough evidence gathered to pick a mechanism and write key test requirements, or timebox ends with unknowns explicitly listed. If sandbox differs from production, document limits and pre-release checks.
 
-**Đầu ra mẫu (giả định):**
+**Sample output (hypothetical):**
 
-> “API chấp nhận khóa idempotency và thử nghiệm trong sandbox không tạo trùng khi retry tuần tự. Chưa đủ bằng chứng cho tải đồng thời và timeout đặc biệt. Đề nghị dùng khóa cho mỗi hành động người dùng, lưu trạng thái yêu cầu ở hệ thống trung gian, bổ sung kiểm thử cạnh tranh và quan sát kết quả khi rollout giới hạn.”
+> “API accepts idempotency keys and sandbox tests created zero duplicates on sequential retries. Insufficient evidence on concurrent load and edge timeouts. Recommend per-action client keys, storing request state in middleware, adding concurrency tests, and monitoring limited rollout.”
 
-Đây là một kết luận hữu ích **dù còn bất định**: nhóm xác định được cách triển khai khả dĩ, kiểm thử bổ sung và rủi ro còn lại. Không nên khẳng định “API đã được chứng minh luôn an toàn” từ vài phép thử.
+This conclusion is valuable **even with remaining uncertainty**: the team knows a workable design, added tests, and residual risks. Never claim “the API is proven always safe” from a handful of trials.
 
-**Backlog sau khảo sát:** User story “đặt một lịch hợp lệ, không sinh trùng khi gửi lại”; các tiêu chí chấp nhận cho retry/timeout; công việc quan sát lỗi; nếu cần thêm thử nghiệm tải, tạo hạng mục có câu hỏi và timebox riêng.
+**Post-spike backlog:** User story “book one valid slot without duplicates on retry”; acceptance criteria for retry/timeout; error observability work; if heavy load testing is needed, open a separate scoped spike.
 
-### 8.2. Khảo sát nhu cầu: vì sao người dùng bỏ dở luồng đặt lịch?
+### 8.2. Demand Exploration: Why Do Users Abandon the Booking Flow?
 
-**Bối cảnh:** Dữ liệu ghi nhận một tỷ lệ bỏ dở cao ở bước chọn giờ trên điện thoại.
+**Context:** Analytics show high abandonment at mobile time selection.
 
-**Giả định:** Người dùng bỏ dở vì danh sách giờ quá dài; nhóm tính xây bộ lọc phức tạp theo địa điểm.
+**Assumption:** Users abandon because the slot list is too long; the team considers building complex location filters.
 
-**Quyết định bị chặn:** Có nên xây bộ lọc, đơn giản hóa màn hình hay thay đổi thứ tự các bước?
+**Blocked decision:** Should we build filters, simplify the screen, or reorder steps?
 
-**Timebox minh họa:** Hai ngày để chuẩn bị kịch bản, quan sát một nhóm người dùng mục tiêu có tiêu chí tuyển chọn rõ và tổng hợp kết quả. Số người tham gia tùy loại câu hỏi, tính đa dạng của người dùng và nguồn lực; **không coi một con số mẫu nhỏ là đại diện thống kê**.
+**Illustrative timebox:** Two days to prepare scripts, observe an appropriately recruited group of target users, and synthesize findings. Participant count varies by question, user diversity, and capacity; **never treat tiny samples as statistically representative**.
 
-**Cách khảo sát:**
+**Method:**
 
-1. Chọn người có bối cảnh sử dụng gần với người dùng sản phẩm; xin phép phù hợp.
-2. Giao tác vụ thực tế: “Hãy đặt một lịch tư vấn phù hợp với thời gian của bạn”.
-3. Quan sát thao tác và câu hỏi người dùng nêu ra, hạn chế gợi ý đáp án.
-4. Ghi lại điểm dừng, nhầm lẫn và lý do người dùng nói ra; đối chiếu với dữ liệu sản phẩm.
-5. Phác thảo hai phương án nhỏ và cho thử lại, tránh kết luận từ ý kiến thích/không thích đơn thuần.
+1. Recruit participants matching real user context; obtain proper consent.
+2. Assign a realistic task: “Book a consultation slot fitting your schedule.”
+3. Observe actions and spontaneous questions, avoiding leading hints.
+4. Note pauses, confusion, and stated reasons; cross-check against product analytics.
+5. Sketch two small alternatives for quick re-testing, avoiding simple “do you like it?” polling.
 
-**Kết quả minh họa:** Người dùng không khó chọn quá nhiều giờ; họ lo không biết giờ còn trống thật hay không và không thấy rõ nút xác nhận. Nhóm quyết định **hoãn bộ lọc** để thử hiển thị tình trạng chỗ và trạng thái xác nhận rõ hơn.
+**Illustrative outcome:** Users did not struggle with too many times; they doubted whether listed slots were genuinely open and missed the confirmation button. The team decides to **defer filters** and test clearer availability badges and confirmation states.
 
-**Điểm dừng:** Khi có đủ bằng chứng định tính để xác định vấn đề ưu tiên và phương án thử tiếp theo, hoặc hết timebox. Kết luận chỉ nên nói “trong các phiên quan sát, chúng tôi thấy…” chứ không gán tỷ lệ ảnh hưởng cho toàn bộ khách hàng nếu chưa có phép đo đại diện.
+**Stop criteria:** Qualitative evidence suffices to identify top friction and pick the next test, or timebox expires. State findings strictly as “in observed sessions, we noticed…” rather than extrapolating exact percentages across all users without representative measurement.
 
-**Backlog sau khảo sát:** Một hoặc hai user story về trạng thái giờ trống và xác nhận; kế hoạch đo tỷ lệ hoàn tất, số yêu cầu lỗi và tỷ lệ lịch trùng sau phát hành giới hạn.
+**Post-spike backlog:** One or two user stories on availability indicators and confirmation clarity; plan to track completion rate, error count, and duplicate rate during limited rollout.
 
-### 8.3. Vì sao không cần nghiên cứu mọi thứ trước khi giao?
+### 8.3. Why Not Research Everything Before Shipping?
 
-Nhóm có thể vẫn chưa biết người dùng có cần hủy lịch qua ứng dụng hay không. Nếu luồng đặt lịch cơ bản an toàn và có thể giao, họ có thể phát hành lát cắt này trước, quan sát nhu cầu rồi quyết định story tiếp theo. **Khảo sát và delivery diễn ra song song**, tập trung vào rủi ro quan trọng nhất tại thời điểm ra quyết định.
+The team may still not know whether users need in-app booking cancellation. If core booking is safe and deliverable, shipping that slice first lets real usage inform cancellation priorities. **Discovery and delivery run in parallel**, targeting the sharpest risks for the decision right ahead.
 
-## 9. Chuyển bằng chứng thành yêu cầu và Product Backlog
+## 9. Turning Evidence into Requirements and Product Backlog Updates
 
-Kết quả khảo sát có giá trị khi thay đổi được một hoặc nhiều yếu tố sau:
+Exploration yields value when it shifts one or more of the following:
 
-- **Product Goal / kết quả:** Có cần điều chỉnh vấn đề ưu tiên hoặc giả thuyết giá trị?
-- **Thứ tự Product Backlog:** Nên làm gì trước, bỏ gì, thử gì tiếp?
-- **User story:** Vai trò, nhu cầu, lợi ích có thay đổi? Có chia lát cắt nhỏ hơn không?
-- **Tiêu chí chấp nhận:** Có trường hợp biên, lỗi, quyền truy cập hay giới hạn cần ghi rõ?
-- **Thiết kế và rủi ro:** Chọn phương án kiến trúc, thêm kiểm thử, giám sát hoặc phương án phục hồi nào?
-- **Kế hoạch và dự báo:** Giả định ước lượng nào sai, phụ thuộc nào phải được xử lý, cần trao đổi với ai?
+- **Product Goal / outcomes:** Should priority problems or value hypotheses adjust?
+- **Product Backlog order:** What comes first, drops off, or gets tested next?
+- **User stories:** Did roles, needs, or benefits shift? Should slices shrink?
+- **Acceptance criteria:** Which boundary cases, errors, permissions, or limits need writing down?
+- **Design and risks:** Which architecture, tests, monitoring, or recovery plans are needed?
+- **Plans and forecasts:** Which estimates proved off, which dependencies surfaced, and who needs updating?
 
-### 9.1. Ví dụ từ spike đến user story
+### 9.1. Example from Spike to User Story
 
-**Trước khảo sát:**
+**Before exploration:**
 
-> “Là khách hàng, tôi muốn đặt lịch qua điện thoại để không cần gọi tổng đài.”
+> “As a customer, I want to book via mobile so I don’t have to call support.”
 
-Story này chưa làm rõ các trường hợp retry và tình trạng giờ trống.
+This story leaves retry behavior and slot status ambiguous.
 
-**Sau khảo sát kỹ thuật và nhu cầu:**
+**After technical and demand exploration:**
 
-> “Là khách đang đặt lịch trên điện thoại, tôi muốn thấy khung giờ còn trống và nhận xác nhận rõ ràng sau một lần gửi, để biết lịch đã được ghi nhận mà không phải gửi lại nhiều lần.”
+> “As a customer booking on mobile, I want to see genuinely available slots and receive clear confirmation after one submit, so I know my appointment is recorded without submitting repeatedly.”
 
-**Ví dụ tiêu chí chấp nhận:**
+**Example acceptance criteria:**
 
 ~~~gherkin
-Feature: Đặt lịch và phản hồi kết quả
+Feature: Booking and outcome feedback
 
-  Scenario: Khung giờ hợp lệ và còn trống
-    Given khách đang xem một khung giờ còn trống
-    When khách gửi yêu cầu đặt lịch hợp lệ
-    Then hệ thống tạo một lịch hẹn
-    And khách thấy xác nhận cùng mã lịch hẹn
+  Scenario: Valid and available time slot
+    Given the customer views an available time slot
+    When the customer submits a valid booking request
+    Then the system creates one appointment
+    And the customer sees confirmation with the booking ID
 
-  Scenario: Khách gửi lại cùng một yêu cầu sau khi mạng timeout
-    Given yêu cầu đầu đã được hệ thống ghi nhận
-    When khách gửi lại cùng yêu cầu theo cơ chế đã thiết kế
-    Then hệ thống không tạo lịch hẹn thứ hai
-    And khách nhận kết quả cuối cùng có thể hiểu được
+  Scenario: Customer retries same request after network timeout
+    Given the initial request was already recorded by the system
+    When the customer retries the same request per designed flow
+    Then the system does not create a second appointment
+    And the customer receives an understandable final outcome
 
-  Scenario: Khung giờ không còn trống
-    Given khung giờ đã được khách khác đặt
-    When khách cố xác nhận khung giờ đó
-    Then hệ thống không tạo lịch trùng
-    And khách được hướng dẫn chọn khung giờ khác
+  Scenario: Slot is no longer available
+    Given the slot was already booked by another customer
+    When the customer attempts to confirm that slot
+    Then the system creates no duplicate booking
+    And the customer is guided to choose another slot
 ~~~
 
-Các tiêu chí trên là ví dụ; nhóm còn phải làm rõ timeout thực tế, quyền xem mã lịch, cạnh tranh đồng thời, múi giờ, bảo vệ dữ liệu và trường hợp kết quả chưa xác định. Spike giúp nhóm **biết cần hỏi và kiểm thử điều gì**, không thay thế thiết kế chi tiết và kiểm thử production.
+These criteria are examples; real timeouts, ID viewing permissions, concurrency, time zones, data protection, and undetermined outcomes still need clarification. A spike reveals **what to ask and verify**, without replacing detailed design or production testing.
 
-### 9.2. Kết quả khảo sát có thể là “không làm”
+### 9.2. An Exploration Outcome Can Be “Do Not Build”
 
-Nếu thử nghiệm cho thấy tính năng đề xuất không giải quyết nhu cầu đáng kể hoặc có chi phí vận hành vượt lợi ích, Product Owner có thể quyết định không ưu tiên. Đây cũng là một kết quả có giá trị: nhóm tránh làm, triển khai và bảo trì phần mềm ít ích lợi. Cần ghi lý do và điều kiện có thể khiến quyết định thay đổi trong tương lai.
+If trials show a proposed feature fails to solve a meaningful need or carries ops costs outweighing benefits, the Product Owner may decide not to prioritize it. That is a valuable win: avoiding building, shipping, and maintaining low-value software. Log the rationale and conditions that could reopen the decision later.
 
-### 9.3. Ghi kết quả ngắn, dễ truy vết
+### 9.3. Recording Concise, Traceable Results
 
-Mẫu báo cáo spike sau khi kết thúc:
+Post-spike summary template:
 
 ~~~text
-ID / chủ đề           : SPIKE-17 — Kiểm chứng khả năng chống lịch trùng
-Quyết định cần hỗ trợ : Chọn cơ chế retry khi API đối tác timeout
-Timebox đã dùng       : 1 ngày
-Giả định ban đầu      : API có idempotency key
-Phương pháp           : Hợp đồng API + 4 kịch bản thử trong sandbox
-Quan sát có bằng chứng: ...
-Giới hạn thử nghiệm   : Sandbox, tải nhỏ, chưa phản ánh toàn bộ production
-Kết luận              : Ủng hộ / bác bỏ / chưa đủ bằng chứng cho từng giả định
-Phương án đề xuất     : ...
-Rủi ro còn lại        : ...
-Người quyết định      : ...
-Thay đổi backlog      : Story A, kiểm thử B, loại bỏ phương án C
-Điều kiện xem lại     : Khi nhận được xác nhận từ đối tác hoặc kết quả rollout
+ID / Topic            : SPIKE-17 — Verify duplicate-booking prevention
+Decision supported    : Pick retry mechanism when partner API times out
+Timebox used          : 1 day
+Initial assumption    : API supports idempotency keys
+Method                : API contract + 4 sandbox test scenarios
+Evidenced observations: ...
+Test limitations      : Sandbox, low load, not full production mirror
+Conclusions           : Supported / refuted / insufficient evidence per assumption
+Recommended option    : ...
+Remaining risks       : ...
+Decision owner        : ...
+Backlog updates       : Story A, test B, drop option C
+Review trigger        : Upon partner confirmation or rollout metrics
 ~~~
 
-Lưu nguồn và cách tái hiện đủ để người khác có thể kiểm tra lập luận. Không cần biến mỗi spike thành tài liệu dài hàng chục trang nếu một bảng quyết định và demo ngắn đã đủ.
+Keep sources and reproduction notes clear enough for peers to audit the reasoning. Never turn every spike into dozens of pages when a crisp decision table and demo suffice.
 
-## 10. Tổ chức công việc khảo sát trong Scrum, Kanban và XP
+## 10. Organizing Exploration Across Scrum, Kanban, and XP
 
-### 10.1. Scrum: khảo sát phục vụ mục tiêu và Increment
+### 10.1. Scrum: Exploration Serving Goals and Increments
 
-Trong Scrum, Product Backlog là một danh sách công việc có thứ tự và được làm rõ khi có thêm hiểu biết. Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý hiệu quả backlog; Developers lập kế hoạch thực hiện để đạt Sprint Goal. Một công việc khảo sát có thể được cân nhắc trong Product Backlog hoặc Sprint Backlog khi nó **giảm bất định cần thiết để đạt mục tiêu**.
+In Scrum, the Product Backlog is an ordered list clarified as understanding grows. The Product Owner is accountable for maximizing value and effective backlog management; Developers plan execution toward the Sprint Goal. Exploration work belongs in the Product Backlog or Sprint Backlog when it **reduces uncertainty needed to achieve goals**.
 
-Ví dụ:
+Examples:
 
-- Trong **refinement**, nhóm nhận ra chưa rõ API có hỗ trợ giữ chỗ. Họ định nghĩa một spike ngắn để đưa ra quyết định triển khai.
-- Ở **Sprint Planning**, Scrum Team xem công việc khảo sát có phục vụ Sprint Goal không; nếu cần, Developers đưa nó vào kế hoạch.
-- Trong Sprint, nhóm thực hiện spike, trao đổi phát hiện với Product Owner và điều chỉnh phương án khi có bằng chứng mới mà không làm giảm chất lượng.
-- Ở **Sprint Review**, nhóm thảo luận với bên liên quan về Increment, thay đổi thị trường và kết quả học được để thích ứng backlog.
-- Ở **Retrospective**, nhóm xem cách khảo sát có đang kéo dài, phụ thuộc nhiều người hoặc tạo điểm chờ không và thử cải tiến.
+- In **refinement**, the team spots uncertainty over API reservation support and defines a short spike to unblock design.
+- In **Sprint Planning**, the Scrum Team checks whether the spike serves the Sprint Goal; if needed, Developers include it in the plan.
+- During the Sprint, the team executes the spike, shares findings with the Product Owner, and adjusts plans on new evidence without cutting quality.
+- In **Sprint Review**, the team discusses the Increment, shifting context, and learnings with stakeholders to adapt the backlog.
+- In **Retrospective**, the team inspects whether exploration drags out, blocks on external dependencies, or creates queues, and tries improvements.
 
-**Điểm phân biệt:** Scrum không có một artifact chính thức tên “spike” và không yêu cầu mỗi spike tạo một Increment. Nếu chưa có một phần sản phẩm đạt Definition of Done, báo cáo nghiên cứu không nên được trình bày như tính năng Done. Tùy mục tiêu, khảo sát có thể được thực hiện ngoài Sprint hoặc song song với delivery; phải quản lý minh bạch năng lực đã dùng.
+**Key distinction:** Scrum defines no formal artifact named “spike” and does not require every spike to emit an Increment. Without software meeting Definition of Done, research notes must never be presented as a Done feature. Depending on goals, discovery may happen outside or alongside delivery; always keep consumed capacity transparent.
 
-### 10.2. Kanban: làm hiện rõ công việc khám phá và giới hạn WIP
+### 10.2. Kanban: Visualizing Discovery and Limiting WIP
 
-Nhóm vận hành theo dòng công việc có thể trực quan hóa các mục khảo sát giống những hạng mục khác, đồng thời dùng chính sách phù hợp:
+Teams running flow-based systems can visualize exploration cards alongside other work using explicit policies:
 
 ~~~text
-Ý tưởng / giả định -> Cần khảo sát -> Khảo sát [WIP: 1] -> Quyết định -> Sẵn sàng delivery
-                                                    |               |
-                                                 Bị chặn?       Bằng chứng / rủi ro?
+Idea / Assumption -> Needs Exploration -> Exploring [WIP: 1] -> Decision -> Ready for Delivery
+                                                |                    |
+                                            Blocked?         Evidence / Risks?
 ~~~
 
-Giới hạn WIP “1” là ví dụ, không phải quy tắc. Nếu mọi người bắt đầu nhiều spike mà không kết thúc, nhóm có thể tích lũy hàng đợi nghiên cứu giống như hàng đợi code. Kanban giúp:
+A WIP limit of “1” is illustrative, not a universal rule. If everyone starts multiple spikes without finishing them, research queues pile up just like coding queues. Kanban helps:
 
-- Xác định chính sách khi nào đưa một giả định vào khảo sát.
-- Giới hạn số khảo sát đang xử lý để bảo vệ khả năng hoàn tất.
-- Làm rõ điểm chặn như “đang chờ đối tác xác nhận” thay vì kéo dài im lặng.
-- Đo **cycle time** từ bắt đầu đến khi kết thúc khảo sát theo định nghĩa thống nhất.
-- Xem bao nhiêu kết quả khảo sát dẫn tới quyết định, thay vì chỉ đếm số trang báo cáo.
+- Set explicit policies for when an assumption enters exploration.
+- Cap concurrent explorations to protect finishing rate.
+- Expose blockers like “awaiting partner confirmation” rather than letting tasks linger silently.
+- Track **cycle time** from start to finish of exploration per agreed boundaries.
+- Track how many explorations drive concrete decisions rather than counting report pages.
 
-Một spike có thể kết thúc với quyết định **không triển khai**; đó là thành công về giảm rủi ro, không nhất thiết là thất bại về throughput.
+A spike ending in a decision **not to build** is a risk-reduction success, not a throughput failure.
 
-### 10.3. XP: spike kỹ thuật nhỏ để học và giữ chất lượng
+### 10.3. XP: Small Technical Spikes for Learning and Quality
 
-Trong Extreme Programming, spike solution giúp thử một rủi ro kỹ thuật theo cách nhỏ nhất. Các thực hành XP khác hỗ trợ chuyển kiến thức thành delivery:
+In Extreme Programming, spike solutions test technical risks in the smallest possible way. Other XP practices convert knowledge into delivery:
 
-- **Test-driven development (TDD):** Biến trường hợp hành vi mới học được thành kiểm thử trước khi triển khai chính thức.
-- **Continuous integration:** Tích hợp thường xuyên, phát hiện bất tương thích và lỗi hồi quy sớm.
-- **Pair programming:** Cùng quan sát kết quả thí nghiệm và chia sẻ hiểu biết về thiết kế.
-- **Refactoring:** Giữ cấu trúc có thể thay đổi khi giả định mới được kiểm chứng.
-- **Thiết kế đơn giản:** Không xây kiến trúc bao quát nhu cầu tưởng tượng chỉ vì spike chưa thể loại bỏ mọi bất định.
+- **Test-driven development (TDD):** turn newly learned behaviors into tests before formal build.
+- **Continuous integration:** integrate frequently, catching incompatibilities and regressions early.
+- **Pair programming:** co-observe experiments and spread design understanding.
+- **Refactoring:** keep structure adaptable as assumptions are validated.
+- **Simple design:** avoid building speculative architecture for imaginary needs just because a spike could not erase every uncertainty.
 
-**Mã trong spike có thể là mã bỏ đi.** Nếu nó chưa đáp ứng yêu cầu kiểm thử, bảo mật, chất lượng, giấy phép thư viện và vận hành, không nên sao chép thẳng vào production chỉ vì “đã chạy được”.
+**Spike code can be throwaway code.** Until it passes product testing, security, quality, licensing, and operational bars, never copy it straight into production merely because “it worked once.”
 
-## 11. Ước lượng, timebox và các chỉ số cần theo dõi
+## 11. Sizing, Timeboxes, and Metrics to Watch
 
-Một timebox nên đủ ngắn để nhóm có thể ra quyết định lại khi chưa chắc chắn, nhưng đủ để tiến hành phép thử có ý nghĩa. Không có “spike chuẩn luôn hai ngày” hoặc “tối đa tám story point”. Các giới hạn phụ thuộc mức rủi ro, phương pháp, khả năng tiếp cận dữ liệu và giá trị của câu trả lời.
+A timebox should stay short enough to revisit decisions promptly while leaving room for a meaningful test. There is no “standard two-day spike” or “max eight story points.” Bounds depend on risk, method, data access, and answer value.
 
-### 11.1. Phân biệt chỉ số khảo sát và chỉ số delivery
+### 11.1. Distinguishing Exploration Metrics from Delivery Metrics
 
-| Cần hiểu | Chỉ số hoặc tín hiệu | Cách sử dụng |
+| What to Understand | Metric or Signal | How to Use It |
 | --- | --- | --- |
-| Khảo sát có giúp quyết định không? | Tỷ lệ hạng mục có kết luận/đề xuất hành động rõ; quyết định được cập nhật vào backlog. | Xem đầu ra có được sử dụng, không chỉ được tạo ra. |
-| Đang tắc ở đâu? | Thời gian chờ chuyên gia/đối tác, WIP, cycle time của spike. | Thấy phụ thuộc và cải tiến đường thu thập bằng chứng. |
-| Dự báo có tốt hơn? | Những bất định lớn được phát hiện trước khi cam kết; số lần phải làm lại vì giả định sai. | Xem xu hướng qua nhiều trường hợp, tránh quy hết nguyên nhân cho một spike. |
-| Sản phẩm có đem lại giá trị? | Tỷ lệ hoàn tất tác vụ, sử dụng tính năng, phản hồi khách hàng. | Cần kiểm chứng sau delivery, không suy ra từ báo cáo spike. |
-| Chất lượng có được bảo vệ? | Lỗi hồi quy, tỷ lệ lỗi, độ trễ, sự cố, thời gian phục hồi. | Làm chỉ số bảo vệ khi thử giải pháp mới. |
+| Does exploration drive decisions? | Share of items ending in clear conclusions/actions; decisions reflected in backlog. | Track whether outputs get used rather than just written. |
+| Where are bottlenecks? | Wait times on experts/partners, WIP, spike cycle time. | Spot dependencies and streamline evidence gathering. |
+| Is forecasting improving? | Major unknowns caught pre-commitment; rework rate from wrong assumptions. | Watch trends across cases; avoid attributing everything to one spike. |
+| Does the product deliver value? | Task completion, feature adoption, customer feedback. | Validate post-delivery; never infer from spike memos. |
+| Is quality protected? | Regressions, error rates, latency, incidents, recovery time. | Act as guardrails when testing novel approaches. |
 
-**Không tối ưu số spike hoàn tất.** Nếu nhóm được thưởng vì số lượng báo cáo nghiên cứu, họ có thể tạo những câu hỏi vụn vặt không ảnh hưởng quyết định. Nếu bị phạt vì một giả thuyết bị bác bỏ, họ sẽ có động cơ che bằng chứng xấu.
+**Never optimize for completed spike counts.** Rewarding teams for research memo volume spawns trivial questions that affect no decisions. Punishing teams when hypotheses get disproved incentivizes hiding bad news.
 
-### 11.2. Khi nào dừng hoặc gia hạn?
+### 11.2. When to Stop or Extend?
 
-Một spike có thể kết thúc trước timebox khi đã có đủ bằng chứng. Đến cuối timebox, nhóm nên chọn một trong các kết quả:
+A spike can finish early once enough evidence is gathered. At the timebox boundary, pick one outcome:
 
-1. **Ra quyết định với bằng chứng hiện có:** Chọn phương án, triển khai có kiểm soát.
-2. **Bác bỏ giả định và đổi hướng:** Loại hoặc thay thứ tự backlog, tránh tiếp tục đầu tư sai.
-3. **Chưa đủ bằng chứng nhưng rủi ro chấp nhận được:** Thử lát cắt nhỏ hơn, giám sát chặt và điều chỉnh khi có tín hiệu.
-4. **Chưa đủ bằng chứng và rủi ro cao:** Không cam kết phương án lớn; trình bày phụ thuộc, đề xuất khảo sát tiếp có câu hỏi và timebox mới.
-5. **Không còn giá trị khảo sát:** Dừng hạng mục, ghi lý do và điều kiện mở lại.
+1. **Decide with current evidence:** choose an option and build with controls.
+2. **Refute assumption and pivot:** drop or reorder backlog items to prevent wasted investment.
+3. **Insufficient evidence yet acceptable risk:** ship a smaller slice, monitor closely, adapt on live signals.
+4. **Insufficient evidence and high risk:** hold big commitments; expose dependencies and propose a follow-up with a fresh question and timebox.
+5. **No longer worth exploring:** close item, log reason, and note conditions to reopen.
 
-Gia hạn không phải mặc định; người chịu trách nhiệm ưu tiên cần cân nhắc chi phí cơ hội của việc chậm giao giá trị khác.
+Extensions are never automatic; prioritization owners must weigh the opportunity cost of delaying other value.
 
-## 12. Các sai lầm thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Nghiên cứu thêm công nghệ X” mà không có câu hỏi quyết định. | Không biết khi nào hoàn tất. | Viết quyết định bị chặn, giả định và câu hỏi có thể kiểm chứng. |
-| Đặt timebox nhưng cứ kéo dài khi hết thời gian. | Chi phí khảo sát mất kiểm soát, backlog không tiến. | Dừng, tổng hợp bằng chứng, quyết định có cấp một timebox mới hay không. |
-| Coi một demo chạy được là chứng minh phương án an toàn ở production. | Lỗi bảo mật, tải, dữ liệu hoặc khả năng vận hành bị phát hiện muộn. | Nêu điều kiện môi trường, giới hạn bằng chứng, kiểm thử và rollout phù hợp. |
-| Dùng mẫu phỏng vấn ít người để tuyên bố tỷ lệ chính xác của cả thị trường. | Quyết định dựa trên suy luận vượt quá dữ liệu. | Dùng quan sát định tính để tìm vấn đề, dùng phép đo phù hợp để ước lượng quy mô. |
-| Nghiên cứu mọi rủi ro trước khi giao phần nhỏ. | Chậm học từ thực tế và trì hoãn giá trị. | Ưu tiên giả định ảnh hưởng lớn; giao lát cắt an toàn để học liên tục. |
-| Ghi kết quả nhưng backlog vẫn không đổi. | Khảo sát không tạo tác động quyết định. | Kết thúc bằng quyết định, hạng mục hành động và người chịu trách nhiệm. |
-| Đẩy mọi việc khó ước lượng thành spike. | Che vấn đề refinement và thiếu năng lực chia nhỏ story. | Làm rõ yêu cầu, dùng spike khi có bất định cụ thể không giải quyết bằng trao đổi thường. |
-| Đưa mã prototype vào production ngay. | Mang theo thiếu sót về kiểm thử, an toàn và bảo trì. | Đánh giá lại, tái triển khai hoặc hoàn thiện mã theo DoD và tiêu chuẩn hệ thống. |
-| Không phân biệt sự thật với giả thuyết. | Nhóm “chứng minh” điều vốn đã tin bằng dữ liệu chọn lọc. | Ghi nguồn, điều kiện thử, giả thuyết thay thế và bằng chứng bất lợi. |
-| Dùng số story point của spike để coi đó là giá trị người dùng đã giao. | Báo cáo tiến độ bị đánh đồng với Increment. | Tách kết quả học hỏi và Increment sản phẩm, nêu rõ rủi ro còn lại. |
+| “Research tech X” without a decision question. | Unclear when it is finished. | State the blocked decision, assumption, and testable question. |
+| Setting a timebox yet keeping it running past deadline. | Exploration cost spirals, backlog stalls. | Stop, synthesize evidence, decide whether to fund a fresh timebox. |
+| Treating a working demo as proof of production safety. | Security, load, data, or ops flaws surface late. | State environment limits, evidence gaps, tests, and rollout controls. |
+| Claiming market-wide percentages from tiny interview samples. | Decisions overreach actual data. | Use qualitative sessions to spot issues; use proper metrics to size impact. |
+| Investigating every risk before delivering anything small. | Slow real-world learning and delayed value. | Tackle high-impact assumptions first; deliver safe slices for continuous learning. |
+| Writing conclusions while leaving the backlog unchanged. | Exploration yields zero decision impact. | Close with decisions, action items, and accountable owners. |
+| Turning every hard-to-estimate task into a spike. | Masks poor refinement and weak story slicing. | Clarify requirements first; use spikes for concrete unknowns unsolvable via talk. |
+| Promoting prototype code straight to production. | Imports missing tests, security, and maintainability. | Reassess, rebuild, or harden per DoD and system standards. |
+| Confusing facts with hypotheses. | Team cherry-picks data to “prove” preconceived beliefs. | Record sources, test setup, alternative hypotheses, and disconfirming evidence. |
+| Counting spike story points as delivered user value. | Progress reports conflate research with Increments. | Separate learning outputs from product Increments; highlight remaining risks. |
 
-## 13. Tình huống thực hành
+## 13. Practice Scenarios
 
-### Tình huống A — Chọn cơ sở dữ liệu mới
+### Scenario A — Choosing a New Database
 
-Nhóm muốn chuyển toàn bộ dữ liệu đơn hàng sang một hệ quản trị khác vì có nhận định “nó sẽ nhanh hơn”. Hiện chưa có benchmark trên truy vấn và dữ liệu điển hình; việc chuyển đổi khó đảo ngược.
+A team wants to migrate all order data to another DBMS because someone claims “it will be faster.” No benchmarks exist yet on typical queries and data; migration is hard to reverse.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Giả định nào cần tách khỏi dữ kiện đã biết?
-2. Quyết định nào đang bị chặn và hậu quả nếu sai là gì?
-3. Thiết kế một spike có giới hạn gồm những phép thử nào?
-4. Kết luận nào đủ để quyết định thử chuyển một thành phần nhỏ thay vì toàn bộ hệ thống?
+1. Which assumptions need separating from known facts?
+2. Which decision is blocked, and what is the cost if wrong?
+3. What tests belong in a timeboxed spike?
+4. What conclusion justifies piloting a small component rather than migrating everything?
 
-**Hướng xử lý:** Xác định truy vấn nghẽn thực tế, đo baseline và chỉ số mục tiêu; thử trên dữ liệu đại diện đã xử lý an toàn, cùng cấu hình có thể so sánh; xem chi phí vận hành, di chuyển, tương thích và khả năng rollback. Kết luận nên có độ trễ, tài nguyên, phạm vi thử, điểm chưa rõ và phương án thử giới hạn trước khi đổi toàn bộ.
+**Suggested direction:** Identify actual slow queries, measure baseline and targets; test on safely anonymized representative data under comparable configs; check ops, migration, compatibility, and rollback costs. Conclusions should cover latency, resources, test bounds, unknowns, and a limited trial before full switch.
 
-### Tình huống B — Nhóm được yêu cầu “thêm AI vào sản phẩm”
+### Scenario B — Asked to “Add AI to the Product”
 
-Một bên liên quan muốn đưa AI vào hệ thống hỗ trợ để giảm nhân công, nhưng chưa biết câu hỏi nào lặp lại nhiều nhất và độ chính xác chấp nhận được.
+A stakeholder wants AI added to support to cut staffing, without yet knowing top recurring questions or acceptable accuracy.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đâu là giả định giá trị, kỹ thuật và vận hành?
-2. Khảo sát nào nên làm trước khi tích hợp mô hình?
-3. Dữ liệu và quyền riêng tư cần bảo vệ thế nào?
-4. Kết quả “một trang tra cứu có ích hơn chatbot” có phải thất bại không?
+1. What are the value, technical, and operational assumptions?
+2. What exploration should run before integrating a model?
+3. How must data and privacy be safeguarded?
+4. Is concluding “a lookup page beats a chatbot” a failure?
 
-**Hướng xử lý:** Xem chủ đề hỗ trợ lặp lại và nhu cầu người dùng, sau đó thử một phương án đơn giản cùng một phương án AI với bộ tình huống kiểm tra có dữ liệu được phép dùng. Đánh giá chất lượng câu trả lời, chuyển tuyến khi không chắc chắn, chi phí và rủi ro riêng tư. Quyết định không dùng AI nếu không tạo giá trị tốt hơn là kết quả có ích.
+**Suggested direction:** Review recurring support topics and user needs, then benchmark a simple approach alongside an AI approach on an authorized evaluation set. Assess answer quality, escalation paths when uncertain, cost, and privacy risks. Choosing not to use AI when it adds no superior value is a positive result.
 
-### Tình huống C — Spike hết hạn nhưng đối tác chưa phản hồi
+### Scenario C — Timebox Expires Before Partner Replies
 
-Nhóm đã dành hai ngày để xác minh giới hạn API, nhưng đối tác chưa cung cấp thông tin về quota. Một thành viên đề xuất kéo dài spike vô thời hạn, người khác đề nghị tự xây giả lập rồi coi như quota không giới hạn.
+A team spent two days checking API quotas, yet the partner still has not replied. One teammate suggests extending indefinitely; another suggests mocking unlimited quotas.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Việc nào đã có bằng chứng và việc nào chưa?
-2. Những lựa chọn nào hợp lệ khi đến cuối timebox?
-3. Khi nào có thể tiếp tục bằng thiết kế dự phòng, khi nào phải dừng cam kết?
+1. What has evidence, and what does not?
+2. Which choices are valid at the end of the timebox?
+3. When can fallback designs proceed, and when must commitments pause?
 
-**Hướng xử lý:** Kết thúc timebox, ghi rõ phụ thuộc chưa được giải quyết. Có thể thử thiết kế giảm tải, giới hạn yêu cầu hoặc lập phương án dự phòng, nhưng không suy ra quota thật từ giả lập. Cập nhật rủi ro vào backlog, phân công liên hệ đối tác và quyết định có khảo sát tiếp dựa trên tác động nếu sai.
+**Suggested direction:** End the timebox and log the unresolved dependency. You can prototype load-shedding, request throttling, or fallbacks, yet never infer real quotas from a mock. Update backlog risks, assign partner follow-up, and decide whether to fund more investigation based on failure impact.
 
-### Bài tập nhóm — Viết một spike brief
+### Group Exercise — Writing a Spike Brief
 
-Chọn một yêu cầu còn mơ hồ trong dự án của bạn và điền:
+Pick an ambiguous requirement in your own project and fill in:
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 | --- | --- |
-| Quyết định đang bị chặn là gì? | ... |
-| Giả định nào chưa đủ bằng chứng? | ... |
-| Nếu giả định sai, hậu quả và khả năng đảo ngược thế nào? | ... |
-| Câu hỏi nhỏ nhất có thể kiểm chứng? | ... |
-| Phương pháp, nguồn dữ liệu, người cần tham gia? | ... |
-| Timebox và giới hạn phạm vi? | ... |
-| Tiêu chí dừng và điều kiện cần thử tiếp? | ... |
-| Các kết quả có thể dẫn tới quyết định nào? | ... |
-| Cần thay đổi user story, backlog hoặc kiểm thử ra sao? | ... |
+| What decision is currently blocked? | ... |
+| Which assumption lacks enough evidence? | ... |
+| If wrong, what are the impact and reversibility? | ... |
+| Smallest testable question? | ... |
+| Method, data source, and participants needed? | ... |
+| Timebox and scope bounds? | ... |
+| Stop criteria and triggers for follow-up? | ... |
+| Which decisions could each outcome drive? | ... |
+| How must user stories, backlog, or tests change? | ... |
 
-Trao đổi brief với Product Owner, Developers, người hiểu nghiệp vụ hoặc chuyên gia phù hợp. Nếu người khác không thể nói được **spike này giúp quyết định việc gì**, cần viết lại trước khi bắt đầu.
+Review the brief with the Product Owner, Developers, domain experts, or relevant specialists. If peers cannot explain **what decision this spike unlocks**, rewrite it before starting.
 
-## 14. Checklist trước và sau khảo sát
+## 14. Pre- and Post-Exploration Checklist
 
-### Trước khi bắt đầu
+### Before Starting
 
-- [ ] Giả định được ghi riêng với sự thật đã có bằng chứng.
-- [ ] Có một quyết định cụ thể chịu ảnh hưởng của giả định.
-- [ ] Bất định và hậu quả nếu sai đủ lớn để đáng đầu tư khảo sát.
-- [ ] Có câu hỏi hẹp, phạm vi rõ, người thực hiện và timebox.
-- [ ] Đã chọn phương pháp khớp với loại giả định cần kiểm chứng.
-- [ ] Có tiêu chí dừng, cách báo cáo khi chưa đủ bằng chứng và ràng buộc an toàn.
-- [ ] Biết ai có quyền ra quyết định sau khi nhận kết quả.
+- [ ] Assumptions separated from evidenced facts.
+- [ ] A concrete decision is tied to the assumption.
+- [ ] Uncertainty and error consequences justify exploration investment.
+- [ ] Narrow question, clear scope, owner, and timebox defined.
+- [ ] Method matches the category of assumption being tested.
+- [ ] Stop criteria, reporting rules for insufficient evidence, and safety bounds set.
+- [ ] Decision maker for post-result action identified.
 
-### Khi kết thúc
+### Upon Finishing
 
-- [ ] Đã dừng và trình bày kết quả ở mốc timebox, kể cả khi chưa có câu trả lời hoàn chỉnh.
-- [ ] Quan sát, cách diễn giải, điều kiện thử và giới hạn bằng chứng được tách rõ.
-- [ ] Đã so sánh các phương án với giá trị, chi phí, rủi ro và khả năng đảo ngược.
-- [ ] Có quyết định hoặc bước học tiếp theo được cấp phạm vi rõ.
-- [ ] User story, backlog, tiêu chí chấp nhận, kiểm thử hoặc kế hoạch đã được cập nhật.
-- [ ] Không coi prototype chưa đạt DoD là Increment production.
-- [ ] Có tín hiệu theo dõi sau delivery để xác nhận lựa chọn trong thực tế.
+- [ ] Stopped and presented findings at timebox end, even if incomplete.
+- [ ] Observations, interpretations, test setup, and evidence limits separated clearly.
+- [ ] Options compared on value, cost, risk, and reversibility.
+- [ ] Clear decision or explicitly scoped next learning step recorded.
+- [ ] User stories, backlog, acceptance criteria, tests, or plans updated.
+- [ ] Prototypes failing DoD are not treated as production Increments.
+- [ ] Post-delivery signals identified to confirm choices in real usage.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-Yêu cầu thích ứng bắt đầu bằng việc **thừa nhận điều nhóm chưa biết**. Spike/timebox là một phương tiện nhỏ để đưa giả định quan trọng ra kiểm chứng trước khi cam kết lớn. Một spike tốt có **quyết định cần hỗ trợ, một câu hỏi hẹp, phương pháp phù hợp, giới hạn rõ, bằng chứng có nguồn và kết luận có thể hành động**.
+Adaptive requirements begin by **admitting what the team does not yet know**. Timeboxed spikes are a lean way to test vital assumptions before heavy commitments. A good spike has **a decision to support, a narrow question, an appropriate method, clear limits, sourced evidence, and actionable conclusions**.
 
-Trong Scrum, khảo sát giúp làm rõ Product Backlog và kế hoạch tạo Increment; trong Kanban, nó cần được nhìn thấy trong luồng và giới hạn WIP; trong XP, spike kỹ thuật giúp kiểm chứng một rủi ro trước khi triển khai bền vững. Dù dùng cách phối hợp nào, **giá trị cuối cùng của khảo sát nằm ở quyết định tốt hơn và phần mềm có ích được giao an toàn**, chứ không nằm ở số giờ nghiên cứu hoặc số báo cáo hoàn thành.
+In Scrum, exploration clarifies the Product Backlog and Increment plans; in Kanban, it stays visible within flow and WIP limits; in XP, technical spikes test risks ahead of sustainable implementation. Regardless of workflow, **the ultimate value of exploration lies in better decisions and safely delivered useful software**, never in research hours logged or memos filed.
 
-### Tài liệu nên đọc tiếp
+### Further Reading
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — ưu tiên phản hồi, phần mềm hoạt động được và đáp ứng thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao thường xuyên, chào đón thay đổi, cải tiến kỹ thuật và đơn giản.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Backlog, Sprint Goal, Increment, Definition of Done và kiểm tra/thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/) — quản lý dòng công việc, WIP và các chỉ số dòng.
-- [Agile Alliance: Spike](https://agilealliance.org/glossary/spike/) — tham khảo thuật ngữ spike trong thực hành Agile.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — valuing feedback, working software, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — frequent delivery, welcoming change, technical excellence, and simplicity.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Backlog, Sprint Goal, Increment, Definition of Done, and empiricism.
+- [The Kanban Guide](https://kanbanguides.org/) — managing workflow, WIP, and flow metrics.
+- [Agile Alliance: Spike](https://agilealliance.org/glossary/spike/) — reference for the spike concept in Agile practice.

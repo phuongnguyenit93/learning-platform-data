@@ -1,34 +1,34 @@
-# Vai trò Client khi chỉ làm việc với factory và product qua abstraction
+# Role of Client When Working with Factories and Products Only Through Abstractions
 
-Trong **Abstract Factory**, Client là thành phần cần sử dụng một **họ sản phẩm liên quan**, nhưng không trực tiếp quyết định lớp cụ thể nào được khởi tạo. Client nhận một **abstract factory**, gọi các phương thức tạo sản phẩm và tiếp tục làm việc với những sản phẩm nhận về thông qua **product interfaces**. Nhờ vậy, cùng một luồng nghiệp vụ có thể hoạt động với nhiều họ sản phẩm khác nhau.
+In **Abstract Factory**, the Client is the component that needs to use a **family of related products**, without directly deciding which concrete classes are instantiated. The Client receives an **abstract factory**, calls product creation methods, and continues working with the returned products through **product interfaces**. Consequently, the same business flow can operate across multiple different product families.
 
-Bài học thuộc chương **Cấu trúc và cộng tác** của module **Học về abstract factory trong design pattern**. Trọng tâm là vai trò của Client trong các mối quan hệ phụ thuộc, các lời gọi khi chạy chương trình và những giới hạn thực tế khi nói rằng Client “chỉ biết abstraction”.
+This lesson belongs to the chapter **Structure and Collaboration** of the module **Learning Abstract Factory in Design Patterns**. The focus is on the Client's role in dependency relationships, runtime calls, and practical limits when saying that the Client "knows only abstractions."
 
-## 1. Client là ai trong cấu trúc Abstract Factory?
+## 1. Who Is the Client in the Abstract Factory Structure?
 
-Ví dụ một màn hình cài đặt có hai loại widget:
+For example, consider a settings screen with two types of widgets:
 
-- `Button`: hiển thị nút Lưu và thực hiện hành động khi được nhấn.
-- `Checkbox`: hiển thị tùy chọn Nhận thông báo, cho phép người dùng bật hoặc tắt.
+- `Button`: displays a Save button and performs an action when clicked.
+- `Checkbox`: displays a Receive notifications option, allowing the user to turn it on or off.
 
-Hệ thống cung cấp hai **họ sản phẩm**: Windows và macOS. Màn hình cài đặt cần cùng một chức năng trên cả hai nền tảng, nhưng cách thể hiện và tích hợp widget do từng họ phụ trách.
+The system provides two **product families**: Windows and macOS. The settings screen needs the same functionality on both platforms, while each family handles widget rendering and integration.
 
-| Vai trò | Đối tượng minh họa | Trách nhiệm chính |
+| Role | Illustrative Object | Main Responsibility |
 | --- | --- | --- |
-| **Abstract Factory** | `WidgetFactory` | Khai báo `createButton()`, `createCheckbox()` trả về interface sản phẩm. |
-| **Concrete Factory** | `WindowsWidgetFactory`, `MacWidgetFactory` | Chọn và khởi tạo các sản phẩm thuộc cùng một họ. |
-| **Abstract Product** | `Button`, `Checkbox` | Xác định hành vi mà Client được phép dùng. |
-| **Concrete Product** | `WindowsButton`, `MacCheckbox`, ... | Triển khai hành vi cho nền tảng tương ứng. |
-| **Client** | `SettingsScreen` | Dùng factory để lấy sản phẩm, phối hợp sản phẩm theo luồng nghiệp vụ. |
-| **Composition root** | `main`, ứng dụng bootstrap hoặc cấu hình DI | Quyết định concrete factory nào được cấp cho Client. |
+| **Abstract Factory** | `WidgetFactory` | Declares `createButton()`, `createCheckbox()` returning product interfaces. |
+| **Concrete Factory** | `WindowsWidgetFactory`, `MacWidgetFactory` | Selects and instantiates products belonging to the same family. |
+| **Abstract Product** | `Button`, `Checkbox` | Defines the behaviors the Client is allowed to use. |
+| **Concrete Product** | `WindowsButton`, `MacCheckbox`, ... | Implements the behaviors for the corresponding platform. |
+| **Client** | `SettingsScreen` | Uses the factory to obtain products and coordinates products in the business flow. |
+| **Composition root** | `main`, application bootstrap, or DI configuration | Decides which concrete factory is supplied to the Client. |
 
-**Phân biệt quan trọng:** Client **không đồng nghĩa với người dùng cuối**. Trong sơ đồ design pattern, Client là mã tiêu thụ các interface; người dùng cuối là người nhấn nút hoặc thay đổi tùy chọn trên màn hình mà Client tổ chức.
+**Important distinction:** Client **is not synonymous with end user**. In design pattern diagrams, the Client is the code that consumes the interfaces; the end user is the person clicking buttons or toggling options on the screen organized by the Client.
 
-Client vẫn có logic riêng: gắn hành động Lưu, kiểm tra trạng thái checkbox, điều phối thứ tự thao tác. Abstract Factory chỉ thay đổi **cách Client nhận sản phẩm** và **mức độ Client phải biết về triển khai**.
+The Client still has its own logic: attaching the Save action, checking checkbox state, coordinating the sequence of operations. Abstract Factory only changes **how the Client receives products** and **how much the Client must know about implementations**.
 
-## 2. Hai tầng trừu tượng mà Client cần phụ thuộc
+## 2. Two Layers of Abstraction the Client Must Depend On
 
-Giả sử viết:
+Suppose we write:
 
 ```java
 interface Button {
@@ -49,7 +49,7 @@ interface WidgetFactory {
 }
 ```
 
-Một Client đúng hướng:
+A well-directed Client:
 
 ```java
 final class SettingsScreen {
@@ -63,17 +63,17 @@ final class SettingsScreen {
 }
 ```
 
-Chỉ có **một** factory được truyền vào constructor, từ đó Client lấy cả hai sản phẩm. Ba kiểu được nhắc đến trong `SettingsScreen` đều là abstraction:
+Only **one** factory is passed into the constructor, from which the Client obtains both products. All three types mentioned in `SettingsScreen` are abstractions:
 
-1. `WidgetFactory` trả lời câu hỏi **cần lấy các loại sản phẩm nào**.
-2. `Button` trả lời câu hỏi **Client có thể yêu cầu một nút làm gì**.
-3. `Checkbox` trả lời câu hỏi **Client có thể yêu cầu một checkbox làm gì**.
+1. `WidgetFactory` answers **which product types to obtain**.
+2. `Button` answers **what the Client can ask a button to do**.
+3. `Checkbox` answers **what the Client can ask a checkbox to do**.
 
-Đây là hai mức tách biệt: **trừu tượng hóa cách tạo** (factory) và **trừu tượng hóa cách sử dụng** (product). Chỉ áp dụng một mức là chưa đủ. Ví dụ factory trả về `WindowsButton` khiến Client vẫn phụ thuộc vào Windows; ngược lại Client lưu `Button` nhưng tự gọi `new WindowsButton()` thì vẫn tự quyết định họ triển khai.
+These are two levels of separation: **abstracting how products are created** (factory) and **abstracting how products are used** (product). Applying only one level is not enough. For example, a factory returning `WindowsButton` still leaves the Client coupled to Windows; conversely, a Client storing `Button` yet calling `new WindowsButton()` directly still decides the implementation family itself.
 
-## 3. Phụ thuộc lúc biên dịch và đối tượng lúc chạy
+## 3. Compile-Time Dependencies vs. Runtime Objects
 
-Nhìn vào sơ đồ cấu trúc sau:
+Look at the following structural diagram:
 
 ```mermaid
 classDiagram
@@ -122,22 +122,22 @@ classDiagram
     MacWidgetFactory ..> MacCheckbox : creates
 ```
 
-Ở **thời điểm biên dịch**, `SettingsScreen` chỉ cần biết chữ ký của `WidgetFactory`, `Button` và `Checkbox`. Nó không cần import `WindowsButton`, `MacCheckbox` hoặc concrete factory.
+At **compile time**, `SettingsScreen` only needs to know the signatures of `WidgetFactory`, `Button`, and `Checkbox`. It does not need to import `WindowsButton`, `MacCheckbox`, or any concrete factory.
 
-Ở **thời điểm chạy**, biến có kiểu `WidgetFactory` trỏ đến một đối tượng cụ thể như `MacWidgetFactory`. Lời gọi `createButton()` dùng cơ chế đa hình để chạy implementation tương ứng và trả về một `MacButton`, nhưng Client tiếp tục giữ nó trong biến kiểu `Button`.
+At **runtime**, a variable of type `WidgetFactory` points to a concrete object such as `MacWidgetFactory`. The `createButton()` call uses polymorphism to run the corresponding implementation and returns a `MacButton`, yet the Client continues holding it in a variable of type `Button`.
 
-Điều này **không có nghĩa** chương trình không có concrete class. Cụ thể vẫn cần tồn tại trong concrete factory, tại nơi cấu hình phụ thuộc và trong hệ thống chạy thực tế. Ý nghĩa của “chỉ làm việc qua abstraction” là **mã Client không gắn hợp đồng hoặc điều kiện nghiệp vụ với chúng**.
+This **does not mean** the program has no concrete classes. Concrete classes still exist inside concrete factories, in dependency configuration, and in the running system. What "working only through abstractions" means is that **Client code does not tie contracts or business conditions to them**.
 
-## 4. Chuỗi cộng tác khi một màn hình được dựng
+## 4. Collaboration Sequence When a Screen Is Built
 
-Khi mở màn hình cài đặt trên macOS:
+When opening the settings screen on macOS:
 
-1. Composition root xác định môi trường và tạo `MacWidgetFactory`.
-2. Composition root truyền factory đó cho `SettingsScreen`.
-3. Client gọi `factory.createButton()` và `factory.createCheckbox()`.
-4. Concrete factory tạo `MacButton` và `MacCheckbox`, sau đó trả về dưới các kiểu `Button` và `Checkbox`.
-5. Client gắn callback cho nút và sử dụng checkbox theo các phương thức đã cam kết.
-6. Người dùng tương tác; mã Client điều phối nghiệp vụ mà không hỏi widget thuộc hệ điều hành nào.
+1. The composition root detects the environment and creates `MacWidgetFactory`.
+2. The composition root passes that factory to `SettingsScreen`.
+3. The Client calls `factory.createButton()` and `factory.createCheckbox()`.
+4. The concrete factory creates `MacButton` and `MacCheckbox`, then returns them under the `Button` and `Checkbox` types.
+5. The Client attaches a callback to the button and uses the checkbox through its promised methods.
+6. The user interacts; Client code coordinates business logic without asking which OS the widgets belong to.
 
 ```mermaid
 sequenceDiagram
@@ -160,15 +160,15 @@ sequenceDiagram
     Check-->>Client: true
 ```
 
-Lưu ý: sơ đồ thể hiện lời gọi dưới góc nhìn Client và dùng `click()` để mô phỏng sự kiện người dùng. Trong một framework UI thực, hệ thống sự kiện của nền tảng có thể phát tín hiệu nhấn và gọi callback mà không cần mã Client trực tiếp gọi `click()`.
+Note: the diagram shows calls from the Client's perspective and uses `click()` to simulate a user event. In a real UI framework, the platform's event system might emit a click signal and invoke the callback without Client code directly calling `click()`.
 
-Việc **Client lấy cả hai sản phẩm từ cùng một factory** giúp tập trung trách nhiệm tạo một bộ cùng họ. Tuy nhiên, interface `WidgetFactory` không tự chứng minh mọi concrete factory đều tạo đúng họ; implementation vẫn cần được kiểm tra.
+Having the **Client obtain both products from the same factory** centralizes the responsibility of creating a same-family set. However, the `WidgetFactory` interface does not automatically prove that every concrete factory creates the right family; implementations still need to be verified.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: Client độc lập với họ sản phẩm
+## 5. Complete Java 17 Example: Client Independent of Product Families
 
-Ví dụ sau chạy bằng Java thuần, dùng console để minh họa. Các implementation Windows/macOS khác nhau ở thông tin hiển thị, nhưng cùng tuân thủ `Button` và `Checkbox`. Client `SettingsScreen` **không tham chiếu bất kỳ lớp triển khai nào**.
+The following example runs in plain Java, using the console for illustration. The Windows/macOS implementations differ in displayed text, yet both adhere to `Button` and `Checkbox`. The `SettingsScreen` Client **does not reference any implementation class**.
 
-Lưu thành `Demo.java`:
+Save as `Demo.java`:
 
 ```java
 import java.util.Objects;
@@ -176,7 +176,7 @@ import java.util.Objects;
 public final class Demo {
     private Demo() {}
 
-    // Các hợp đồng mà Client được phép sử dụng
+    // Contracts that the Client is allowed to use
     public interface Button {
         void render();
         void setOnClick(Runnable action);
@@ -194,7 +194,7 @@ public final class Demo {
         Checkbox createCheckbox();
     }
 
-    // Client chỉ giữ interface, không phân nhánh theo hệ điều hành
+    // Client holds only interfaces, no branching by OS
     public static final class SettingsScreen {
         private final Button saveButton;
         private final Checkbox notifications;
@@ -223,7 +223,7 @@ public final class Demo {
         }
 
         public void save() {
-            saveButton.click(); // Mo phong nguoi dung nhan nut
+            saveButton.click(); // Simulate user clicking the button
         }
 
         public int saveCount() {
@@ -235,7 +235,7 @@ public final class Demo {
         }
     }
 
-    // Sản phẩm thuộc họ Windows
+    // Products belonging to the Windows family
     private static final class WindowsButton implements Button {
         private Runnable onClick = () -> {};
 
@@ -274,7 +274,7 @@ public final class Demo {
         }
     }
 
-    // Sản phẩm thuộc họ macOS
+    // Products belonging to the macOS family
     private static final class MacButton implements Button {
         private Runnable onClick = () -> {};
 
@@ -313,7 +313,7 @@ public final class Demo {
         }
     }
 
-    // Concrete factories: nơi quyết định và khởi tạo cả họ
+    // Concrete factories: where the whole family is decided and instantiated
     private static final class WindowsWidgetFactory implements WidgetFactory {
         @Override
         public Button createButton() {
@@ -338,7 +338,7 @@ public final class Demo {
         }
     }
 
-    // Composition root chọn họ đúng một lần cho màn hình
+    // Composition root selects the family once for the screen
     public enum Platform { WINDOWS, MAC }
 
     public static WidgetFactory factoryFor(Platform platform) {
@@ -364,7 +364,7 @@ public final class Demo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac Demo.java
@@ -372,7 +372,7 @@ java Demo windows
 java Demo mac
 ```
 
-Kết quả dự kiến khi dùng `java Demo mac`:
+Expected output when running `java Demo mac`:
 
 ```text
 [macOS] Thong bao = false
@@ -381,39 +381,39 @@ Da luu; thong bao = true
 So lan luu = 1
 ```
 
-Chạy với Windows thì hai dòng render có tiền tố `[Windows]`, còn các bước chọn thông báo và Lưu có cùng ý nghĩa. `SettingsScreen` không hề được sửa khi thay factory.
+Running with Windows produces `[Windows]` prefixes on the two render lines, while the steps for choosing notifications and saving have the exact same meaning. `SettingsScreen` is not modified at all when swapping the factory.
 
-### 5.1. Chỉ ra chính xác Client làm gì
+### 5.1. Pinpointing Exactly What the Client Does
 
-Trong mã trên, Client:
+In the code above, the Client:
 
-- **Nhận** `WidgetFactory` qua constructor injection.
-- **Yêu cầu tạo** hai product interface từ **cùng một factory**.
-- **Lưu tham chiếu** dưới kiểu `Button` và `Checkbox`.
-- **Gắn sự kiện** cho nút và kết nối sự kiện đó với trạng thái checkbox.
-- **Phối hợp nghiệp vụ** theo chuỗi tương tác của màn hình.
+- **Receives** `WidgetFactory` via constructor injection.
+- **Requests creation** of two product interfaces from **the same factory**.
+- **Stores references** under the types `Button` and `Checkbox`.
+- **Attaches an event** to the button and connects that event to the checkbox state.
+- **Coordinates business logic** along the screen's interaction sequence.
 
-Client không chọn native widget, không quyết định class nào thực hiện `Button`, không ép kiểu sang `MacButton`, cũng không kiểm tra `instanceof WindowsCheckbox`.
+The Client does not pick native widgets, does not decide which class implements `Button`, does not cast to `MacButton`, and does not check `instanceof WindowsCheckbox`.
 
-### 5.2. Đoạn nào biết về lớp cụ thể?
+### 5.2. Which Code Knows About Concrete Classes?
 
-Chỉ các concrete factory và nơi chọn factory mới biết:
+Only the concrete factories and the factory selection point know:
 
 ```java
-// Trong concrete factory
+// Inside concrete factory
 return new MacButton();
 
-// Trong composition root / điểm cấu hình
+// Inside composition root / configuration point
 WidgetFactory factory = Demo.factoryFor(Demo.Platform.MAC);
 ```
 
-Lựa chọn `Platform.MAC` là **quyết định cấu hình ứng dụng**, không phải quy tắc nghiệp vụ của `SettingsScreen`. Sự tách biệt này cho phép cùng mã Client được tái sử dụng.
+Choosing `Platform.MAC` is an **application configuration decision**, not a business rule of `SettingsScreen`. This separation allows the same Client code to be reused.
 
-## 6. Kiểm thử Client bằng fake factory
+## 6. Testing the Client with a Fake Factory
 
-Khi Client chỉ phụ thuộc abstraction, kiểm thử không cần dựng widget thật hoặc thư viện UI của nền tảng. Ta có thể tạo **fake products** để quan sát xem Client có truyền đúng hành vi hay không.
+When the Client depends only on abstractions, tests do not need to spin up real widgets or platform UI libraries. We can create **fake products** to observe whether the Client drives the expected behavior.
 
-Ví dụ JUnit 5 (tệp `SettingsScreenTest.java` đặt cạnh `Demo.java`, dự án đã cấu hình JUnit Jupiter):
+JUnit 5 example (`SettingsScreenTest.java` placed alongside `Demo.java`, with JUnit Jupiter configured in the project):
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -517,39 +517,39 @@ class SettingsScreenTest {
 }
 ```
 
-Test đầu tiên kiểm tra **hành vi Client**: thay trạng thái và nhấn Lưu. Test thứ hai xác nhận cách sử dụng factory theo thiết kế ví dụ; nó hữu ích khi số lượng đối tượng là yêu cầu, nhưng **không nên biến thứ tự gọi `create...` hoặc số lần tạo không có ý nghĩa nghiệp vụ thành ràng buộc cứng**. Test cuối kiểm tra cùng một contract trên cả hai họ thực tế.
+The first test checks **Client behavior**: changing state and clicking Save. The second test confirms factory usage per the example design; it is useful when object counts are a requirement, though **one should not turn `create...` call order or creation counts without business meaning into rigid constraints**. The last test checks the same contract across both real families.
 
-Trong mã ứng dụng, fake chỉ là một implementation khác của abstraction, không đòi hỏi `SettingsScreen` biết về `FakeButton`. Đây cũng là lợi ích của **Dependency Inversion Principle**: logic cấp cao phụ thuộc vào các hợp đồng ổn định thay vì chi tiết bên dưới.
+In application code, a fake is simply another implementation of the abstraction, requiring no awareness of `FakeButton` inside `SettingsScreen`. This is also a benefit of the **Dependency Inversion Principle**: high-level logic depends on stable contracts rather than underlying details.
 
-## 7. Client có trách nhiệm gì, và không có trách nhiệm gì?
+## 7. What Is the Client Responsible For, and What Is It Not Responsible For?
 
-| Client nên thực hiện | Client nên giao cho thành phần khác |
+| Client Should Do | Client Should Delegate to Another Component |
 | --- | --- |
-| Điều phối luồng nghiệp vụ, sự kiện và trạng thái mà màn hình cần | Chọn concrete product nào phù hợp với hệ điều hành |
-| Gọi `factory.create...` theo loại sản phẩm cần dùng | Viết lệnh `new WindowsButton()` hoặc `new MacCheckbox()` |
-| Thao tác qua `Button`, `Checkbox` với ngữ nghĩa đã quy định | Đọc field nội bộ hay gọi API native của widget |
-| Nhận factory đã cấu hình qua constructor | Rải nhánh `if (platform == ...)` trong mọi sự kiện của màn hình |
-| Xử lý lỗi nghiệp vụ hoặc phản hồi từ product theo hợp đồng | Tự hòa giải khác biệt kỹ thuật giữa hai họ sản phẩm |
+| Coordinate business flow, events, and state needed by the screen | Choose which concrete product matches the OS |
+| Call `factory.create...` for the product types it needs | Write `new WindowsButton()` or `new MacCheckbox()` |
+| Operate through `Button`, `Checkbox` with defined semantics | Read internal fields or call native widget APIs |
+| Receive a pre-configured factory via constructor | Scatter `if (platform == ...)` branches across every screen event |
+| Handle business errors or product responses per contract | Manually reconcile technical differences between two product families |
 
-Client vẫn có thể quyết định **cần loại sản phẩm nào**: một màn hình cần một nút và hai checkbox hoàn toàn có thể gọi `createButton()` một lần, `createCheckbox()` hai lần. Abstract Factory không yêu cầu tạo toàn bộ các loại trong mọi lần dùng; nó cung cấp **các khả năng tạo liên quan** trong cùng một họ.
+The Client can still decide **which product types it needs**: a screen needing one button and two checkboxes can perfectly well call `createButton()` once and `createCheckbox()` twice. Abstract Factory does not require creating all types on every use; it provides **related creation capabilities** within the same family.
 
-Client cũng có thể giữ state nghiệp vụ bên ngoài product. Ví dụ màn hình đọc `notifications.isChecked()` để lưu một tùy chọn; nó không nhất thiết phải biết `MacCheckbox` lưu trạng thái bằng field nào.
+The Client can also hold business state outside the products. For instance, the screen reads `notifications.isChecked()` to save a setting; it does not need to know which field `MacCheckbox` uses to store state.
 
-## 8. Các ranh giới phụ thuộc dễ nhầm
+## 8. Easily Confused Dependency Boundaries
 
-### 8.1. Client nhận factory qua abstraction nhưng vẫn ép kiểu product
+### 8.1. Client Receives Factory via Abstraction Yet Still Casts Products
 
 ```java
-WidgetFactory factory = /* được inject từ nơi cấu hình */;
+WidgetFactory factory = /* injected from configuration */;
 Button button = factory.createButton();
 
-// Không nên có trong Client dùng chung:
+// Should not appear in shared Client:
 WindowsButton concrete = (WindowsButton) button;
 ```
 
-Nếu factory thực tế tạo `MacButton`, phép ép kiểu có thể gây `ClassCastException`. Kể cả khi không lỗi ngay, Client đã tự khóa vào một biến thể. Nếu có hành vi thật sự cần cho mọi nút, hãy thiết kế nó trong `Button` với quy tắc chung. Nếu chỉ thuộc một nền tảng, đặt nó ở adapter hoặc một API chuyên biệt thay vì kéo toàn bộ Client xuyên nền tảng về triển khai cụ thể.
+If the runtime factory actually creates `MacButton`, the cast can throw `ClassCastException`. Even if it does not fail immediately, the Client has locked itself to one variant. If a behavior is genuinely needed for all buttons, design it into `Button` with shared rules. If it belongs to only one platform, put it in an adapter or specialized API instead of dragging the entire cross-platform Client back to concrete implementations.
 
-### 8.2. Factory trả về `Object` hoặc kiểu cụ thể
+### 8.2. Factory Returns `Object` or Concrete Types
 
 ```java
 interface WeakFactory {
@@ -558,85 +558,85 @@ interface WeakFactory {
 }
 ```
 
-Client phải tự ép kiểu và đoán sản phẩm nhận được. Dùng `Button`, `Checkbox` làm **kiểu trả về** giúp hệ thống kiểu của Java kiểm tra hành vi mà Client được phép gọi ngay lúc biên dịch.
+The Client must cast and guess the returned product. Using `Button` and `Checkbox` as **return types** lets Java's type system verify at compile time which behaviors the Client is allowed to invoke.
 
-Nếu abstract factory trả về `WindowsButton`, chính hợp đồng tạo lại làm lộ họ Windows. Concrete factory có thể dùng **covariant return** hợp lệ trong Java, nhưng Client dùng chung vẫn nên giữ biến qua `WidgetFactory` để chỉ nhìn thấy kiểu `Button`.
+If the abstract factory returns `WindowsButton`, the creation contract itself exposes the Windows family. A concrete factory can use valid **covariant return types** in Java, yet shared Client code should still hold variables through `WidgetFactory` so it only sees the `Button` type.
 
-### 8.3. Client tự tạo hai factory rồi trộn sản phẩm
+### 8.3. Client Creates Two Factories Itself and Mixes Products
 
 ```java
 Button button = windowsFactory.createButton();
 Checkbox checkbox = macFactory.createCheckbox();
 ```
 
-Đoạn trên có thể hợp lệ về mặt interface nhưng phá vỡ ý nghĩa **bộ sản phẩm cùng họ**. Thiết kế tốt truyền **một factory đã chọn** đến Client. Nếu cần chặn cách lắp ghép sai ở API công khai, constructor của Client nên nhận factory hoặc một family handle, tránh nhận nhiều concrete product rời mà bất kỳ caller nào cũng ghép được.
+The snippet above may be valid at the interface level, yet it breaks the purpose of a **same-family product set**. Good design passes **one chosen factory** to the Client. If you need to prevent invalid assembly in a public API, the Client's constructor should take a factory or family handle, avoiding taking multiple loose concrete products that any caller could mix together.
 
-### 8.4. Client hỏi `instanceof` để tự quyết định logic
+### 8.4. Client Checks `instanceof` to Decide Logic Itself
 
 ```java
 if (button instanceof MacButton) {
-    // Nhánh macOS trong màn hình dùng chung
+    // macOS branch inside a shared screen
 }
 ```
 
-Dấu hiệu này thường cho thấy hợp đồng chung thiếu một hành vi cần thiết, hoặc logic đặc thù đã bị đặt sai nơi. Dù dùng `instanceof` không phải lúc nào cũng sai, dùng nó thường xuyên để phân nhánh theo từng concrete product khiến việc thêm họ mới phải sửa Client.
+This sign usually indicates that the shared contract lacks a necessary behavior, or that platform-specific logic was placed in the wrong spot. Although `instanceof` is not always wrong, using it routinely to branch on concrete products forces Client edits whenever a new family is added.
 
-### 8.5. Client tự tạo factory ở mọi nơi
+### 8.5. Client Instantiates Factories Directly Everywhere
 
 ```java
-// Đặt ngay trong một màn hình dùng chung:
+// Placed directly inside a shared screen:
 WidgetFactory factory = new WindowsWidgetFactory();
 ```
 
-Factory là abstraction nhưng Client đã cố định lựa chọn họ. Đưa `new WindowsWidgetFactory()` vào composition root hoặc DI configuration, rồi inject `WidgetFactory` sẽ giúp Client độc lập thực sự với nền tảng.
+The factory is an abstraction, yet the Client has hardcoded the family choice. Moving `new WindowsWidgetFactory()` to the composition root or DI configuration and injecting `WidgetFactory` keeps the Client truly platform-independent.
 
-## 9. Thay họ sản phẩm và mở rộng loại sản phẩm ảnh hưởng Client thế nào?
+## 9. How Do Swapping Families and Extending Product Types Affect the Client?
 
-**Thêm một họ sản phẩm** như Linux:
+**Adding a product family** such as Linux:
 
-1. Viết `LinuxButton implements Button` và `LinuxCheckbox implements Checkbox`.
-2. Viết `LinuxWidgetFactory implements WidgetFactory`.
-3. Cập nhật nơi chọn factory để có thể tạo họ Linux.
+1. Write `LinuxButton implements Button` and `LinuxCheckbox implements Checkbox`.
+2. Write `LinuxWidgetFactory implements WidgetFactory`.
+3. Update the factory selection point so the Linux family can be created.
 
-`SettingsScreen` không cần sửa nếu hai product interface vẫn bảo đảm cùng hành vi. Đây là hướng mở rộng mà Abstract Factory hỗ trợ rất tốt.
+`SettingsScreen` does not need edits as long as the two product interfaces still guarantee the same behaviors. This is the extension direction that Abstract Factory supports very well.
 
-**Thêm một loại sản phẩm** như `TextField`:
+**Adding a product type** such as `TextField`:
 
-1. Thiết kế `TextField` theo hành vi mà Client cần (nhập, đọc văn bản, kiểm tra hợp lệ nếu phù hợp).
-2. Bổ sung `createTextField()` vào `WidgetFactory`.
-3. Cập nhật **mọi concrete factory** và thêm concrete product của từng họ.
-4. Chỉ thay những Client có nhu cầu sử dụng loại sản phẩm mới.
+1. Design `TextField` around the behaviors the Client needs (input, reading text, validation if appropriate).
+2. Add `createTextField()` to `WidgetFactory`.
+3. Update **every concrete factory** and add the concrete product for each family.
+4. Change only the Clients that actually need the new product type.
 
-Việc bổ sung một loại sản phẩm thường tốn nhiều thay đổi hơn vì mỗi họ phải cung cấp loại đó. Đây là đánh đổi kiến trúc quan trọng; Abstract Factory phù hợp nhất khi **tập loại sản phẩm tương đối ổn định, còn số họ triển khai có thể tăng**.
+Adding a product type generally costs more changes because each family must supply that type. This is an important architectural trade-off; Abstract Factory fits best when **the set of product types is relatively stable while the number of implementation families may grow**.
 
-## 10. Những giới hạn của câu “Client chỉ phụ thuộc abstraction”
+## 10. Limits of Saying "The Client Depends Only on Abstractions"
 
-**Abstraction không tự bảo đảm tương thích ngữ nghĩa.** `MacCheckbox` và `WindowsCheckbox` có thể cùng triển khai `isChecked()`, nhưng một implementation lỗi vẫn có thể trả kết quả sai. Nên kiểm thử contract chung trên mỗi họ.
+**Abstractions do not automatically guarantee semantic compatibility.** `MacCheckbox` and `WindowsCheckbox` can both implement `isChecked()`, yet a buggy implementation can still return the wrong result. Shared contract tests should be run on every family.
 
-**Không đồng nghĩa mọi class trong ứng dụng đều trừu tượng.** Concrete factory vẫn cần tạo object thật; DI container hoặc composition root vẫn cần biết có những class nào. Ranh giới cần bảo vệ là **mã dùng chung và logic nghiệp vụ của Client**.
+**It does not mean every class in the application is abstract.** Concrete factories still need to create real objects; the DI container or composition root still needs to know which classes exist. The boundary to protect is **shared code and the Client's business logic**.
 
-**Không xóa bỏ việc quản lý vòng đời và lỗi.** Nếu widget cần được đóng hoặc giải phóng tài nguyên, hợp đồng sản phẩm hay scope của factory phải diễn tả điều này. Client không thể giả định mọi factory luôn trả sản phẩm mới hoặc luôn trả singleton nếu hợp đồng chưa nói rõ.
+**It does not eliminate lifecycle and error management.** If widgets need to be closed or release resources, product contracts or factory scopes must express this. The Client cannot assume every factory always returns a fresh product or always returns a singleton unless the contract states so.
 
-**Không thay thế thiết kế interface tốt.** Nếu `Button` buộc mọi loại nút cài đặt `setWindowsStyle(...)`, Client vẫn bị ràng buộc nền tảng dù đã dùng interface. Hợp đồng nên mô tả hành vi chung mà mọi triển khai có thể thực hiện với cùng ý nghĩa.
+**It does not replace good interface design.** If `Button` forces every button type to implement `setWindowsStyle(...)`, the Client remains tied to a platform despite using an interface. The contract should describe shared behavior that every implementation can perform with the same meaning.
 
-**Không bắt buộc Client tự gọi factory trong mọi hệ thống.** Một composition root có thể tạo sẵn một bộ sản phẩm và truyền qua một abstraction như `WidgetSet` cho Client. Khi đó Client vẫn làm việc qua product interfaces; trách nhiệm tạo đã được chuyển ra một tầng khác. Hình thức phổ biến trong Abstract Factory là Client nhận factory, nhưng nguyên tắc cốt lõi là giữ chi tiết sản phẩm cụ thể ngoài Client.
+**It does not force the Client to call the factory itself in every system.** A composition root might pre-create a set of products and pass them via an abstraction such as `WidgetSet` to the Client. In that case, the Client still works through product interfaces; creation responsibility has simply moved to another layer. The common form in Abstract Factory is for the Client to receive the factory, while the core principle is keeping concrete product details out of the Client.
 
-## 11. Checklist review sự cộng tác
+## 11. Collaboration Review Checklist
 
-Khi đọc một đoạn mã sử dụng Abstract Factory, hãy đặt các câu hỏi:
+When reading code that uses Abstract Factory, ask these questions:
 
-1. Client đang giữ **kiểu** nào cho factory và sản phẩm?
-2. Có `new Windows...`, `new Mac...`, `instanceof` hoặc ép kiểu nền tảng bên trong Client dùng chung không?
-3. Client lấy các sản phẩm liên quan từ **một factory** đã được cấu hình hay tự ghép nhiều factory?
-4. Nơi nào quyết định concrete factory? Quyết định ấy có nằm ở composition root hay bị lặp trong các màn hình?
-5. Product interfaces có mô tả đủ hành vi mà Client cần mà không lộ API native không?
-6. Một họ mới có thể thay thế họ cũ mà không sửa logic nghiệp vụ của Client không?
-7. Cùng các bài test hành vi có thể chạy với nhiều factory không?
-8. Có quy định về vòng đời, lỗi, null và tính nhất quán giữa sản phẩm không?
+1. Which **types** does the Client hold for the factory and products?
+2. Are there any `new Windows...`, `new Mac...`, `instanceof`, or platform casts inside the shared Client?
+3. Does the Client obtain related products from **one configured factory** or combine multiple factories itself?
+4. Where is the concrete factory decided? Is that decision in the composition root or repeated across screens?
+5. Do the product interfaces describe enough behavior for the Client without exposing native APIs?
+6. Can a new family replace an old one without modifying the Client's business logic?
+7. Can the same behavioral tests run with multiple factories?
+8. Are rules for lifecycle, errors, null, and inter-product consistency defined?
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bài tập 1 — nhận diện phụ thuộc:** Xem mã sau và chỉ ra nơi nào làm mất tính độc lập của Client:
+**Exercise 1 — Identify dependencies:** Inspect the following code and point out where Client independence is lost:
 
 ```java
 final class ReportScreen {
@@ -650,10 +650,10 @@ final class ReportScreen {
 }
 ```
 
-Hãy đổi thành `Header`, `Table` interfaces và cho `ReportFactory` trả về đúng các interface đó. Giải thích chuyện gì xảy ra với phiên bản cũ khi truyền `HtmlReportFactory`.
+Change these to `Header` and `Table` interfaces and make `ReportFactory` return those interfaces directly. Explain what happens in the original version when `HtmlReportFactory` is passed in.
 
-**Bài tập 2 — vẽ chuỗi cộng tác:** Ứng dụng hỗ trợ các họ `DarkThemeFactory` và `LightThemeFactory`, mỗi họ có `Menu` và `Dialog`. Hãy vẽ sequence diagram từ lúc composition root chọn theme, truyền `ThemeFactory` cho `Dashboard`, đến lúc dashboard gọi `createMenu()`, `createDialog()` và sử dụng sản phẩm qua interface. Đánh dấu rõ nơi biết concrete class.
+**Exercise 2 — Draw the collaboration sequence:** An application supports `DarkThemeFactory` and `LightThemeFactory`, each with `Menu` and `Dialog`. Draw a sequence diagram from when the composition root chooses a theme and passes `ThemeFactory` to `Dashboard`, to when the dashboard calls `createMenu()` and `createDialog()` and uses the products through their interfaces. Clearly mark where concrete classes are known.
 
-**Bài tập 3 — kiểm tra khả năng thay thế:** Viết `FakeReportFactory` trả về `FakeHeader` và `FakeTable` để kiểm tra rằng `ReportScreen` tạo một báo cáo đúng dữ liệu mà không có bất kỳ phụ thuộc nào vào PDF, HTML hay native renderer. Sau đó thêm một họ XML và đánh giá xem Client có cần sửa không.
+**Exercise 3 — Test substitutability:** Write `FakeReportFactory` returning `FakeHeader` and `FakeTable` to verify that `ReportScreen` builds a report with the right data without any dependency on PDF, HTML, or native renderers. Then add an XML family and evaluate whether the Client needs any changes.
 
-**Ghi nhớ:** Trong Abstract Factory, **Client phụ thuộc vào factory interface để nhận đối tượng và product interfaces để vận hành đối tượng**. Concrete factory quyết định bộ sản phẩm thực tế, còn composition root chọn concrete factory thích hợp. Tách đúng ba trách nhiệm này giúp thay cả họ sản phẩm mà vẫn giữ nguyên luồng nghiệp vụ của Client, đồng thời làm cho mã dễ kiểm thử và mở rộng hơn.
+**Key Takeaway:** In Abstract Factory, **the Client depends on the factory interface to obtain objects and on product interfaces to operate on those objects**. Concrete factories decide the actual product set, while the composition root selects the appropriate concrete factory. Separating these three responsibilities cleanly allows swapping an entire product family while keeping the Client's business flow unchanged, making the code easier to test and extend.

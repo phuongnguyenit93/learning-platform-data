@@ -1,19 +1,19 @@
-# ZPOPMIN, ZPOPMAX và các biến thể chặn trong Redis Sorted Set
+# ZPOPMIN, ZPOPMAX, and Blocking Variants in Redis Sorted Set
 
-Redis **Sorted Set (ZSet)** chứa những **member duy nhất**, mỗi member đi kèm một **score dạng số thực**. Redis tự sắp xếp member theo score; khi score bằng nhau, thứ tự giữa các member được xác định theo thứ tự từ điển của chuỗi byte member. Vì vậy Sorted Set thích hợp cho bảng xếp hạng, hàng đợi ưu tiên, lịch tác vụ và những tập ID cần truy cập theo thứ tự.
+Redis **Sorted Set (ZSet)** holds **unique members**, each paired with a floating-point **score**. Redis automatically sorts members by score; when scores are equal, member order is determined by byte-level lexicographical order. Thus Sorted Set fits leaderboards, priority queues, task schedules, and ordered ID sets.
 
-Trong chương **Sorted Set** thuộc module `DATABASE_ENGINE_KEY_VALUE_REDIS`, bài này tập trung vào hai thao tác **lấy đồng thời xóa phần tử**:
+In the **Sorted Set** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`, this lesson focuses on **atomic fetch-and-remove** operations:
 
-- **`ZPOPMIN`:** lấy và xóa những member có score nhỏ nhất.
-- **`ZPOPMAX`:** lấy và xóa những member có score lớn nhất.
+- **`ZPOPMIN`:** retrieves and removes the members with the lowest scores.
+- **`ZPOPMAX`:** retrieves and removes the members with the highest scores.
 
-Khi chưa có phần tử và ứng dụng muốn **chờ** công việc mới, Redis cung cấp **`BZPOPMIN`/`BZPOPMAX`**. Ở các phiên bản hỗ trợ, **`ZMPOP`/`BZMPOP`** còn cho phép lựa chọn MIN/MAX trên nhiều key và lấy một batch có `COUNT`.
+When no elements are present and the application wants to **wait** for new work, Redis provides **`BZPOPMIN`/`BZPOPMAX`**. In supporting versions, **`ZMPOP`/`BZMPOP`** also allow choosing MIN/MAX across multiple keys and popping a batch with `COUNT`.
 
-Hiểu đúng những lệnh này giúp triển khai consumer Java, thiết kế queue và chẩn đoán hiệu năng. Tuy nhiên, **pop nguyên tử không đồng nghĩa giao việc đáng tin cậy với acknowledgment**: một task đã bị lấy khỏi Sorted Set có thể mất khỏi queue nếu worker gặp sự cố trước khi xử lý xong.
+Understanding these commands helps implement Java consumers, design queues, and diagnose performance. However, **an atomic pop is not reliable job delivery with acknowledgment**: a task popped from a Sorted Set can be lost from the queue if the worker crashes before finishing work.
 
-## 1. Nhắc lại score và thứ tự trong Sorted Set
+## 1. Reviewing Scores and Ordering in Sorted Set
 
-Mỗi member của một Sorted Set chỉ có **một score tại một thời điểm**. `ZADD` thêm member hoặc cập nhật score của member đã tồn tại:
+Each member of a Sorted Set has only **one score at a time**. `ZADD` adds a member or updates an existing member's score:
 
 ```bash
 redis-cli DEL lab:zpop:jobs
@@ -22,46 +22,46 @@ redis-cli ZCARD lab:zpop:jobs
 redis-cli ZRANGE lab:zpop:jobs 0 -1 WITHSCORES
 ```
 
-Dữ liệu thu được theo thứ tự **score tăng dần**, trong đó các member bằng score 1 đứng theo thứ tự từ điển:
+The resulting data is in **ascending score** order, where members tied at score 1 follow lexicographical order:
 
-| Vị trí theo score tăng | Member | Score |
+| Ascending Position | Member | Score |
 | --- | --- | ---: |
 | 0 | `job:critical` | 1 |
 | 1 | `job:urgent` | 1 |
 | 2 | `job:normal` | 10 |
 | 3 | `job:batch` | 30 |
 
-Đây là **thứ tự có nghĩa**, khác Redis Set thông thường vốn không bảo đảm thứ tự. Trong Sorted Set:
+This is a **meaningful ordering**, unlike a plain Redis Set which gives no ordering guarantees. In a Sorted Set:
 
-- `ZCARD` trả số member.
-- `ZRANGE ... WITHSCORES` **đọc** các member và score, không xóa.
-- `ZPOPMIN`/`ZPOPMAX` vừa **đọc vừa xóa** member.
-- `ZREM` xóa member đã biết mà không dựa vào vị trí score.
+- `ZCARD` returns the member count.
+- `ZRANGE ... WITHSCORES` **reads** members and scores without deleting them.
+- `ZPOPMIN`/`ZPOPMAX` both **read and remove** members.
+- `ZREM` deletes a known member without relying on score position.
 
-### 1.1. Khi nào score nhỏ hoặc lớn là ưu tiên cao?
+### 1.1. When Does a Small or Large Score Mean High Priority?
 
-Redis không tự định nghĩa “score 1 là việc gấp hơn score 30”. Đó là **quy ước của ứng dụng**:
+Redis does not intrinsically define "score 1 is more urgent than score 30". That is an **application convention**:
 
-| Quy tắc nghiệp vụ | Lệnh pop phù hợp |
+| Business Rule | Suitable Pop Command |
 | --- | --- |
-| Score nhỏ hơn nghĩa là ưu tiên cao hơn | `ZPOPMIN` |
-| Score lớn hơn nghĩa là ưu tiên cao hơn | `ZPOPMAX` |
-| Score là thời điểm sớm nhất cần chạy | Cần kiểm tra **đã đến hạn** trước khi pop; không dùng `ZPOPMIN` mù |
-| Score là điểm xếp hạng, lớn nhất đứng đầu | `ZPOPMAX` |
+| Lower score means higher priority | `ZPOPMIN` |
+| Higher score means higher priority | `ZPOPMAX` |
+| Score is the earliest time to execute | Must check **due time** before popping; do not blindly use `ZPOPMIN` |
+| Score is a ranking score, highest on top | `ZPOPMAX` |
 
-Nếu chọn score là Unix timestamp mili giây để biểu diễn lịch, phải hiểu score là số `double`; các số nguyên trong khoảng biểu diễn chính xác của IEEE-754 (tới khoảng `2^53`) phù hợp hơn cho việc giữ chính xác đơn vị ms. Không nên truyền những số vượt phạm vi chính xác rồi giả định không mất thông tin.
+If using millisecond Unix timestamps as scores for a schedule, remember scores are `double`s; integers within IEEE-754's exact integer range (up to around `2^53`) preserve exact millisecond precision. Do not pass numbers exceeding the exact range and assume no information is lost.
 
-## 2. ZPOPMIN: lấy và xóa member có score nhỏ nhất
+## 2. ZPOPMIN: Popping the Lowest-Scoring Members
 
-Cú pháp:
+Syntax:
 
 ```text
 ZPOPMIN key [count]
 ```
 
-`key` phải là Sorted Set hoặc không tồn tại. Nếu bỏ `count`, Redis pop **một** member; nếu `count` được cung cấp, Redis lấy tối đa số member yêu cầu theo thứ tự score tăng dần.
+`key` must be a Sorted Set or not exist. Without `count`, Redis pops **one** member; with `count`, Redis pops up to that many members in ascending score order.
 
-Với dữ liệu `lab:zpop:jobs` tạo ở phần trên:
+Using `lab:zpop:jobs` created above:
 
 ```bash
 redis-cli ZPOPMIN lab:zpop:jobs
@@ -69,52 +69,52 @@ redis-cli ZCARD lab:zpop:jobs
 redis-cli ZRANGE lab:zpop:jobs 0 -1 WITHSCORES
 ```
 
-Phản hồi minh họa của `ZPOPMIN`:
+Illustrative reply of `ZPOPMIN`:
 
 ```text
 1) "job:critical"
 2) "1"
 ```
 
-Redis chọn `job:critical` trước `job:urgent` vì cả hai có score 1 nhưng `job:critical` đứng trước theo thứ tự từ điển. Sau lệnh, `ZCARD` giảm từ 4 xuống 3; `job:critical` không còn trong key đó.
+Redis selects `job:critical` before `job:urgent` because both have score 1 and `job:critical` precedes `job:urgent` lexicographically. After the command, `ZCARD` drops from 4 to 3; `job:critical` is no longer in that key.
 
-**Tính nguyên tử:** việc chọn member có score thấp nhất và xóa nó là một thao tác của **một lệnh Redis**. Nếu nhiều worker cùng `ZPOPMIN` trên một primary, không có hai lệnh pop tuần tự nào cùng lấy được một member chưa được thêm lại giữa hai lần pop.
+**Atomicity:** selecting the lowest-scoring member and removing it happens in **a single Redis command**. If multiple workers run `ZPOPMIN` concurrently on one primary, no two sequential pops receive the same member unless it was re-added in between.
 
-### 2.1. Pop nhiều member với COUNT
+### 2.1. Popping Multiple Members with COUNT
 
 ```bash
-# Lúc này còn urgent(1), normal(10), batch(30).
+# Remaining: urgent(1), normal(10), batch(30).
 redis-cli ZPOPMIN lab:zpop:jobs 2
 redis-cli ZRANGE lab:zpop:jobs 0 -1 WITHSCORES
 ```
 
-Lệnh pop trả hai cặp theo thứ tự:
+The pop returns two pairs in order:
 
 ```text
 job:urgent, score=1
 job:normal, score=10
 ```
 
-Key còn `job:batch` với score 30. `COUNT` là số member tối đa được pop, **không phải số cặp byte trong phản hồi**. Với COUNT lớn hơn số member, Redis chỉ trả các member thực tế có sẵn.
+The key now holds only `job:batch` with score 30. `COUNT` is the maximum number of members to pop, **not the number of bytes or reply array entries**. When `COUNT` exceeds the current member count, Redis returns only the available members.
 
-### 2.2. ZPOPMIN khác ZRANGE thế nào?
+### 2.2. How Does ZPOPMIN Differ from ZRANGE?
 
 ```text
-ZRANGE k 0 0 WITHSCORES  -> đọc member thấp nhất, KHÔNG xóa
-ZPOPMIN k                -> đọc VÀ XÓA member thấp nhất
+ZRANGE k 0 0 WITHSCORES  -> reads lowest member, DOES NOT delete
+ZPOPMIN k                -> reads AND DELETES lowest member
 ```
 
-Không nên triển khai consumer bằng hai lệnh `ZRANGE` rồi `ZREM` riêng mà mặc định chúng nguyên tử: giữa hai lệnh, worker khác có thể đổi hoặc xóa member. Nếu chỉ cần pop phần tử đầu, `ZPOPMIN` giải quyết trực tiếp điều kiện “lấy rồi xóa” trong một lệnh.
+Do not build a consumer using two separate commands `ZRANGE` followed by `ZREM` assuming atomicity: between them, another worker can modify or delete the member. When you just want the front element, `ZPOPMIN` performs "read and delete" in a single command.
 
-## 3. ZPOPMAX: lấy và xóa member có score lớn nhất
+## 3. ZPOPMAX: Popping the Highest-Scoring Members
 
-Cú pháp:
+Syntax:
 
 ```text
 ZPOPMAX key [count]
 ```
 
-Đây là thao tác đối xứng với `ZPOPMIN`, nhưng chọn phía **score lớn nhất**.
+This is symmetric to `ZPOPMIN`, selecting from the **highest score** end.
 
 ```bash
 redis-cli DEL lab:zpop:max-demo
@@ -124,17 +124,17 @@ redis-cli ZPOPMAX lab:zpop:max-demo 2
 redis-cli ZRANGE lab:zpop:max-demo 0 -1 WITHSCORES
 ```
 
-Kết quả được kỳ vọng:
+Expected results:
 
-1. Lệnh thứ nhất lấy `job:batch` với score 30.
-2. Lệnh thứ hai lấy `job:report` (25) rồi `job:normal` (10).
-3. Sorted Set còn `job:urgent` với score 1.
+1. The first command pops `job:batch` with score 30.
+2. The second pops `job:report` (25) then `job:normal` (10).
+3. `job:urgent` with score 1 remains in the Sorted Set.
 
-`ZPOPMAX` đặc biệt hữu ích cho **leaderboard lấy người điểm cao nhất rồi loại khỏi hàng**, chọn phiên bản có score cao hoặc điều phối việc theo quy tắc “score lớn = ưu tiên cao”.
+`ZPOPMAX` is especially useful for **leaderboards removing top scorers**, selecting the highest-scoring version, or dispatching work where "higher score = higher priority".
 
-### 3.1. Bằng score thì thứ tự thế nào?
+### 3.1. What Order Applies on Tied Scores?
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli DEL lab:zpop:ties
@@ -143,23 +143,23 @@ redis-cli ZPOPMIN lab:zpop:ties
 redis-cli ZPOPMAX lab:zpop:ties
 ```
 
-Lần đầu `ZPOPMIN` chọn `alice` (thứ tự từ điển nhỏ nhất), rồi `ZPOPMAX` chọn `carol` (thứ tự từ điển lớn nhất trong các member còn lại có cùng score). Quy tắc tie-break này dựa trên **member** chứ không phải thời điểm `ZADD`.
+First `ZPOPMIN` pops `alice` (smallest lexicographically), then `ZPOPMAX` pops `carol` (largest lexicographically among remaining equal-score members). This tie-breaking relies on **member value**, not `ZADD` insertion time.
 
-Nếu cần đảm bảo **FIFO theo thời điểm tạo trong cùng mức ưu tiên**, phải thiết kế score/member hoặc metadata thứ tự rõ ràng. Không nên trông đợi `ZPOPMIN` mặc định tôn trọng thời điểm chèn các member có score bằng nhau.
+If **FIFO by creation time** within the same priority level is required, encode explicit ordering into the score/member or metadata. Do not expect `ZPOPMIN` to preserve insertion order for tied scores automatically.
 
-## 4. Kiểu phản hồi và các tình huống biên
+## 4. Reply Format and Edge Cases
 
-`ZPOPMIN`/`ZPOPMAX` trả về các cặp **member, score** của những phần tử đã lấy. Ở RESP2 và `redis-cli`, các cặp có thể hiển thị như mảng xen kẽ member/score; RESP3 có thể dùng biểu diễn kiểu dữ liệu khác tùy lệnh và client.
+`ZPOPMIN`/`ZPOPMAX` return **member, score** pairs for the popped elements. In RESP2 and `redis-cli`, pairs appear as an alternating flat list of members and scores; RESP3 may use a nested structure depending on command and client.
 
-| Trạng thái | ZPOPMIN / ZPOPMAX |
+| State | ZPOPMIN / ZPOPMAX |
 | --- | --- |
-| Key là Sorted Set có ít nhất một member | Trả member và score, đồng thời xóa member đó |
-| COUNT lớn hơn số member hiện có | Trả những member có sẵn, tối đa COUNT |
-| Key không tồn tại | Trả kết quả rỗng, không tự tạo key |
-| Key tồn tại nhưng là Hash/String/List/Set | Lỗi `WRONGTYPE` |
-| Pop hết phần tử cuối cùng | Key Sorted Set không còn tồn tại |
+| Key is a Sorted Set with at least one member | Returns member and score, and removes that member |
+| COUNT exceeds available members | Returns available members, up to COUNT |
+| Key does not exist | Returns empty result, does not create key |
+| Key exists as Hash/String/List/Set | `WRONGTYPE` error |
+| Last element popped | Sorted Set key ceases to exist |
 
-Kiểm chứng:
+Verify:
 
 ```bash
 redis-cli DEL lab:zpop:missing
@@ -172,15 +172,15 @@ redis-cli ZPOPMIN lab:zpop:not-zset
 redis-cli ZPOPMAX lab:zpop:not-zset
 ```
 
-`ZCARD` trên key không tồn tại trả 0, còn các lệnh pop trả phản hồi rỗng; **không** hiểu phản hồi rỗng là lỗi. Ngược lại, key sai kiểu gây lỗi và cần sửa cách thiết kế namespace hoặc nguồn tạo key.
+`ZCARD` on a missing key returns 0, whereas pop commands return an empty reply; do **not** treat an empty reply as an error. Conversely, a wrong key type produces an error that requires fixing key naming or producer logic.
 
-### 4.1. Tại sao không nên đọc score như số nguyên tùy ý?
+### 4.1. Why Not Parse Scores as Arbitrary Integers?
 
-Redis lưu score ZSet theo số `double`. Trong phản hồi hiển thị, score có thể được serialize thành chuỗi số, ví dụ `"1"` hoặc `"12.5"`. Khi dùng Java, hãy đọc score theo kiểu số phù hợp (`Double` trong nhiều thư viện), không giả định mọi score đều là `long` nguyên chính xác hoặc một đơn vị thời gian cụ thể.
+Redis stores ZSet scores as `double` values. In formatted replies, scores may be serialized as numeric strings such as `"1"` or `"12.5"`. In Java, parse scores into an appropriate floating-point type (`Double` in most clients) rather than assuming every score is an exact `long` or a specific time unit.
 
-## 5. Vì sao cần blocking pop?
+## 5. Why Blocking Pop?
 
-Nếu queue đang trống, gọi `ZPOPMIN` liên tục là **polling**:
+When a queue is empty, calling `ZPOPMIN` in a tight loop is **polling**:
 
 ```text
 while true:
@@ -189,12 +189,12 @@ while true:
         sleep(100 milliseconds)
 ```
 
-Cách này có hai nhược điểm:
+This has two drawbacks:
 
-1. Client tạo nhiều request rỗng, tiêu thụ network RTT và thời gian Redis.
-2. Phải chọn khoảng sleep: quá ngắn thì tốn tài nguyên, quá dài thì tăng độ trễ nhận việc.
+1. The client sends many empty requests, wasting network RTTs and Redis CPU time.
+2. You must tune the sleep interval: too short wastes resources, too long increases pickup latency.
 
-Lệnh **blocking pop** cho phép Redis giữ kết nối ở trạng thái chờ khi chưa có phần tử, và trả kết quả khi member phù hợp được thêm vào hoặc hết thời gian chờ.
+A **blocking pop** lets Redis hold the connection waiting when no element is available, replying as soon as a suitable member arrives or the timeout expires.
 
 ```mermaid
 sequenceDiagram
@@ -202,43 +202,43 @@ sequenceDiagram
     participant R as Redis
     participant P as Producer
     W->>R: BZPOPMIN queue 10
-    Note over R: Queue trống, chờ trên kết nối W
+    Note over R: Queue empty, blocking on W's connection
     P->>R: ZADD queue 1 job:123
-    R-->>P: Số member đã thêm
+    R-->>P: Added member count
     R-->>W: queue, job:123, 1
-    Note over R: job:123 đã bị xóa khỏi queue
-    W->>W: Xử lý job
+    Note over R: job:123 has been removed from queue
+    W->>W: Process job
 ```
 
-Đây là ví dụ một lần chờ và một producer. **Blocking pop không tự tạo acknowledgment**: nếu worker chết sau khi nhận job, Redis không tự đưa job vào lại Sorted Set.
+This shows a single wait and one producer. **Blocking pop creates no acknowledgment**: if the worker crashes after receiving the job, Redis does not re-insert the job into the Sorted Set.
 
-## 6. BZPOPMIN và BZPOPMAX: chờ rồi pop một phần tử
+## 6. BZPOPMIN and BZPOPMAX: Wait Then Pop One Element
 
-Cú pháp:
+Syntax:
 
 ```text
 BZPOPMIN key [key ...] timeout
 BZPOPMAX key [key ...] timeout
 ```
 
-Các lệnh blocking khác `ZPOPMIN`/`ZPOPMAX` ở ba điểm:
+Blocking commands differ from `ZPOPMIN`/`ZPOPMAX` in three ways:
 
-- Có thể nhận **nhiều key nguồn**.
-- Có tham số `timeout`, đơn vị **giây**; `0` nghĩa là chờ không giới hạn bởi timeout Redis.
-- Khi thành công, phản hồi chứa **tên key được lấy**, member và score; khi hết timeout trước lúc có dữ liệu, trả **Null Reply**.
+- Accept **multiple source keys**.
+- Take a `timeout` parameter in **seconds**; `0` means wait without a Redis-side timeout.
+- On success, return **the source key name**, member, and score; on timeout before data arrives, return a **Null Reply**.
 
-`BZPOPMIN` chọn member ở phía score nhỏ nhất; `BZPOPMAX` chọn phía score lớn nhất. Khác với `ZPOPMIN key count`, cú pháp `BZPOP*` **không có tham số COUNT**: mỗi lần thành công chỉ pop **một member**. Nếu muốn blocking và lấy batch, xem `BZMPOP` ở phần sau.
+`BZPOPMIN` selects from the lowest-score end; `BZPOPMAX` selects from the highest-score end. Unlike `ZPOPMIN key count`, `BZPOP*` **has no COUNT parameter**: each successful call pops **one member**. For blocking batch pops, see `BZMPOP` below.
 
-### 6.1. Thử timeout trên một key trống
+### 6.1. Testing Timeout on an Empty Key
 
 ```bash
 redis-cli DEL lab:zpop:wait
 redis-cli BZPOPMIN lab:zpop:wait 2
 ```
 
-Nếu không có client nào thêm phần tử trong khoảng chờ, lệnh kết thúc sau khoảng 2 giây và trả null. Độ trễ quan sát thực tế còn phụ thuộc client, hệ điều hành và network. `timeout=2` không phải mốc hẹn chính xác đến từng mili giây.
+If no client adds an element during the wait, the command finishes after roughly 2 seconds and returns null. Actual observed latency depends on the client, OS, and network. `timeout=2` is not a millisecond-exact timer.
 
-### 6.2. Thử producer–consumer trên hai terminal
+### 6.2. Testing Producer–Consumer Across Two Terminals
 
 **Terminal A (consumer):**
 
@@ -246,13 +246,13 @@ Nếu không có client nào thêm phần tử trong khoảng chờ, lệnh kế
 redis-cli BZPOPMIN lab:zpop:wait 15
 ```
 
-**Terminal B (producer, gửi trước khi hết 15 giây):**
+**Terminal B (producer, sent before 15 seconds elapse):**
 
 ```bash
 redis-cli ZADD lab:zpop:wait 5 job:email:42
 ```
 
-Terminal A được đánh thức và nhận phản hồi dạng:
+Terminal A wakes up and receives a reply shaped like:
 
 ```text
 1) "lab:zpop:wait"
@@ -260,14 +260,14 @@ Terminal A được đánh thức và nhận phản hồi dạng:
 3) "5"
 ```
 
-Sau đó kiểm tra:
+Then inspect:
 
 ```bash
 redis-cli ZCARD lab:zpop:wait
 redis-cli EXISTS lab:zpop:wait
 ```
 
-Nếu không có thao tác ghi bổ sung, `ZCARD` là 0, `EXISTS` là 0: pop đã xóa phần tử cuối cùng và key Sorted Set biến mất.
+With no extra writes, `ZCARD` is 0 and `EXISTS` is 0: popping removed the last element and the Sorted Set key vanished.
 
 ### 6.3. BZPOPMAX
 
@@ -277,11 +277,11 @@ redis-cli ZADD lab:zpop:highscore 5 job:low 99 job:high
 redis-cli BZPOPMAX lab:zpop:highscore 2
 ```
 
-Vì key đã có dữ liệu, lệnh trả ngay member `job:high`, score 99 cùng tên key; không cần chờ đủ 2 giây. Nếu tiếp tục gọi, member `job:low` sẽ được pop ở lần sau.
+Because the key already contains data, the command immediately returns `job:high`, score 99, and the key name without waiting 2 seconds. Calling again will pop `job:low`.
 
-## 7. Blocking pop nhiều key: thứ tự key là ưu tiên chọn queue
+## 7. Multi-Key Blocking Pop: Key Order Dictates Priority
 
-Đây là một chi tiết dễ gây nhầm: **khi nhiều key được cung cấp và hơn một key đã có phần tử, Redis ưu tiên key theo thứ tự các đối số**. Nó **không** so sánh tất cả score từ mọi key để chọn score nhỏ nhất/lớn nhất toàn cục.
+Here is a subtle detail: **when multiple keys are provided and more than one already has elements, Redis prioritizes keys in argument order**. It does **not** compare scores across all keys to pick a global minimum or maximum.
 
 ```bash
 redis-cli DEL lab:zpop:queueA lab:zpop:queueB
@@ -290,31 +290,31 @@ redis-cli ZADD lab:zpop:queueB 1 job:from-B
 redis-cli BZPOPMIN lab:zpop:queueA lab:zpop:queueB 2
 ```
 
-Mặc dù `job:from-B` có score **1**, Redis lấy `job:from-A` có score **100** bởi `queueA` được liệt kê **trước** và đã có dữ liệu tại thời điểm lệnh xử lý.
+Even though `job:from-B` has score **1**, Redis pops `job:from-A` with score **100** because `queueA` is listed **first** and already has data when the command executes.
 
-Nếu đảo thứ tự key trong một trạng thái tương tự, kết quả có thể khác:
+Reversing key order under the same state changes the outcome:
 
 ```text
-BZPOPMIN queueA queueB 2 -> ưu tiên queueA khi cả hai có dữ liệu
-BZPOPMIN queueB queueA 2 -> ưu tiên queueB khi cả hai có dữ liệu
+BZPOPMIN queueA queueB 2 -> prefers queueA when both have data
+BZPOPMIN queueB queueA 2 -> prefers queueB when both have data
 ```
 
-Trong trường hợp tất cả key đều trống và lệnh đã thực sự **chặn để chờ**, Redis có thể đánh thức client theo thời điểm và quy tắc xử lý những key được cập nhật; không nên giả định thời điểm đến của một job ở key thứ hai luôn được so sánh score toàn cục với mọi key.
+When all keys are empty and the command actually **blocks waiting**, Redis wakes the client according to key arrival order and internal scheduling rules; do not assume arrivals in a second key are globally score-compared across every key.
 
-**Thiết kế:** nếu yêu cầu là “lấy member có score nhỏ nhất trên **tất cả** queue”, các lệnh đa-key này **không trực tiếp cung cấp** phép lựa chọn toàn cục đó. Có thể dùng một Sorted Set chung (với namespace/tenant phù hợp), hoặc thiết kế điều phối riêng.
+**Design implication:** if the requirement is "pop the lowest-scoring member across **all** queues", these multi-key commands **do not provide** that global selection. Use a single shared Sorted Set (with appropriate namespace/tenant tags) or build dedicated coordination.
 
-## 8. ZMPOP và BZMPOP: chọn MIN/MAX, có thể lấy batch
+## 8. ZMPOP and BZMPOP: Selecting MIN/MAX with Batch Support
 
-Từ **Redis 7.0**, Redis cung cấp thêm hai lệnh:
+Starting in **Redis 7.0**, Redis adds two more commands:
 
 ```text
 ZMPOP numkeys key [key ...] MIN|MAX [COUNT count]
 BZMPOP timeout numkeys key [key ...] MIN|MAX [COUNT count]
 ```
 
-`numkeys` là **số key nguồn được liệt kê sau nó**. `MIN` hoặc `MAX` chỉ định đầu nào của Sorted Set sẽ được pop. `COUNT` là số member tối đa muốn lấy từ **một key được chọn**; mặc định là 1.
+`numkeys` is the **count of source keys that follow**. `MIN` or `MAX` specifies which end of the Sorted Set to pop from. `COUNT` is the maximum number of members to pop from **the single chosen key**; default is 1.
 
-### 8.1. ZMPOP không chặn
+### 8.1. Non-Blocking ZMPOP
 
 ```bash
 redis-cli DEL lab:zpop:m1 lab:zpop:m2
@@ -323,9 +323,9 @@ redis-cli ZADD lab:zpop:m2 1 task:c
 redis-cli ZMPOP 2 lab:zpop:m1 lab:zpop:m2 MIN COUNT 2
 ```
 
-Vì `m1` đứng trước và đang có dữ liệu, Redis chọn **m1**, lấy tối đa hai member `task:a` và `task:b`. Nó **không** chọn `task:c` từ m2 dù score của c thấp hơn.
+Because `m1` comes first and is non-empty, Redis picks **m1** and pops up to two members `task:a` and `task:b`. It does **not** pick `task:c` from m2 despite its lower score.
 
-Kết quả `ZMPOP` chứa tên key đã chọn và một **danh sách các cặp member–score**, thường hiển thị dạng lồng nhau trong RESP2:
+The `ZMPOP` reply includes the chosen key name and a **list of member–score pairs**, typically nested in RESP2:
 
 ```text
 1) "lab:zpop:m1"
@@ -335,54 +335,54 @@ Kết quả `ZMPOP` chứa tên key đã chọn và một **danh sách các cặ
       2) "7"
 ```
 
-Nếu **không có key nào chứa member**, `ZMPOP` trả **Null Reply**, không chờ. Lưu ý điểm này khác `ZPOPMIN`/`ZPOPMAX` trên một key trống thường trả mảng rỗng.
+If **no key contains any members**, `ZMPOP` returns a **Null Reply** without waiting. Note how this differs from `ZPOPMIN`/`ZPOPMAX` on an empty key, which normally return an empty array.
 
-### 8.2. BZMPOP có thể chờ và lấy nhiều member
+### 8.2. BZMPOP Can Wait and Pop Multiple Members
 
 ```bash
 redis-cli DEL lab:zpop:batch
 redis-cli BZMPOP 10 1 lab:zpop:batch MIN COUNT 3
 ```
 
-Cú pháp trên có nghĩa: **chờ tối đa 10 giây**, có **1 key**, pop phía **MIN**, tối đa **3 member**. Trên terminal khác, thêm dữ liệu:
+This means: **wait up to 10 seconds**, across **1 key**, pop from the **MIN** end, up to **3 members**. In another terminal, add data:
 
 ```bash
 redis-cli ZADD lab:zpop:batch 2 task:2 1 task:1 3 task:3
 ```
 
-Khi Redis đánh thức consumer, kết quả phụ thuộc **thời điểm các member đã tồn tại lúc lệnh được phục vụ**. Không được giả định một producer phát sinh lần lượt ba lệnh `ZADD` thì consumer luôn nhận đủ ba member trong một batch: consumer có thể được đánh thức ngay khi member đầu tiên xuất hiện.
+When Redis wakes the consumer, the result depends on **which members exist at the instant the command runs**. Never assume a producer sending three separate `ZADD` commands causes the consumer to receive all three in one batch: the consumer can wake as soon as the first member arrives.
 
-**So sánh ngữ nghĩa:**
+**Semantic comparison:**
 
-| Tính năng | `BZPOPMIN` / `BZPOPMAX` | `BZMPOP` |
+| Feature | `BZPOPMIN` / `BZPOPMAX` | `BZMPOP` |
 | --- | --- | --- |
-| Có chờ dữ liệu | Có | Có |
-| Chọn đầu min/max | Hai tên lệnh khác nhau | Đối số `MIN`/`MAX` |
-| Nhiều key đầu vào | Có | Có, thông qua `numkeys` |
-| Lấy nhiều member trong một lần | **Không** | **Có** với `COUNT` |
-| Kiểu phản hồi thành công | key, member, score | key, danh sách (member, score) |
-| Phiên bản hỗ trợ | Redis 5.0+ | Redis 7.0+ |
+| Waits for data | Yes | Yes |
+| Selects min/max end | Two distinct command names | `MIN`/`MAX` argument |
+| Multiple input keys | Yes | Yes, via `numkeys` |
+| Pops multiple members in one call | **No** | **Yes** via `COUNT` |
+| Success reply format | key, member, score | key, list of (member, score) |
+| Supported versions | Redis 5.0+ | Redis 7.0+ |
 
-`BZMPOP` không có khả năng “chờ đến khi đủ COUNT member”. Nó chờ đến khi có **ít nhất một** member để pop và sau đó lấy tối đa COUNT member đang có tại lúc thực thi.
+`BZMPOP` cannot "wait until COUNT members accumulate". It blocks until **at least one** member is available, then pops up to COUNT members present at that instant.
 
-## 9. Bảng chọn lệnh cho các tình huống
+## 9. Command Selection Table by Scenario
 
-| Yêu cầu | Lệnh nên xem xét | Lý do |
+| Requirement | Command to Consider | Reason |
 | --- | --- | --- |
-| Lấy ngay member score thấp nhất từ một key | `ZPOPMIN k` | Một thao tác chọn + xóa |
-| Lấy ngay member score cao nhất từ một key | `ZPOPMAX k` | Chọn phía MAX |
-| Lấy tối đa 20 member thấp nhất từ một key | `ZPOPMIN k 20` | Batch non-blocking |
-| Worker chờ tới khi có một job | `BZPOPMIN k timeout` | Không phải polling rỗng |
-| Worker chờ một job score cao nhất | `BZPOPMAX k timeout` | Blocking MAX |
-| Nhiều queue, chọn key đầu tiên không rỗng rồi lấy batch | `ZMPOP ... MIN COUNT n` | Multi-key không chặn |
-| Chờ queue và lấy batch khi có dữ liệu | `BZMPOP ... MIN COUNT n` | Blocking + batch, Redis 7+ |
-| Chỉ xem top 1 nhưng **không xóa** | `ZRANGE`/`ZREVRANGE` theo phiên bản phù hợp | Không tiêu thụ dữ liệu |
-| Chỉ cần biết queue có bao nhiêu phần tử | `ZCARD k` | Không cần lấy member |
-| Muốn pop **chỉ khi đã đến hạn** | Kiểm tra score deadline rồi xóa nguyên tử bằng logic riêng | `BZPOPMIN` không có điều kiện due-time |
+| Immediately take lowest-scoring member from one key | `ZPOPMIN k` | Atomic select + delete |
+| Immediately take highest-scoring member from one key | `ZPOPMAX k` | Pops from MAX end |
+| Immediately take up to 20 lowest members from one key | `ZPOPMIN k 20` | Non-blocking batch |
+| Worker waits until one job arrives | `BZPOPMIN k timeout` | Avoids empty polling |
+| Worker waits for highest-scoring job | `BZPOPMAX k timeout` | Blocking MAX |
+| Multiple queues, pick first non-empty key and pop batch | `ZMPOP ... MIN COUNT n` | Non-blocking multi-key |
+| Wait on queue and pop batch when ready | `BZMPOP ... MIN COUNT n` | Blocking + batch, Redis 7+ |
+| Inspect top 1 **without deleting** | `ZRANGE`/`ZREVRANGE` per version | Non-destructive read |
+| Just check queue size | `ZCARD k` | Does not fetch members |
+| Pop **only when due** | Check deadline score and delete atomically with custom logic | `BZPOPMIN` has no due-time condition |
 
-## 10. Atomic pop không phải cơ chế queue có ACK
+## 10. Atomic Pop Is Not a Queue with ACK
 
-`ZPOPMIN`/`BZPOPMIN` tránh tình huống **hai consumer cùng lấy một member còn nằm trong queue** trên một primary. Nhưng chúng **xóa member trước khi worker xử lý xong**. Nếu worker chết sau pop, Redis không biết job đã hoàn thành hay thất bại.
+`ZPOPMIN`/`BZPOPMIN` prevent **two consumers from popping the same in-queue member** on a single primary. Yet they **delete the member before the worker finishes processing**. If the worker crashes after popping, Redis does not know whether the job succeeded or failed.
 
 ```mermaid
 sequenceDiagram
@@ -392,56 +392,56 @@ sequenceDiagram
     P->>R: ZADD queue score job:42
     W->>R: BZPOPMIN queue 0
     R-->>W: queue, job:42, score
-    Note over R: job:42 không còn trong queue
-    W-xW: Crash trước khi cập nhật hệ thống nghiệp vụ
-    Note over R: Không có pending/ACK tự động
+    Note over R: job:42 is no longer in queue
+    W-xW: Crashes before updating business system
+    Note over R: No automatic pending/ACK
 ```
 
-Từ đó cần phân biệt:
+Distinguish accordingly:
 
-| Cam kết | Pop trên Sorted Set |
+| Guarantee | Sorted Set Pop |
 | --- | --- |
-| Lấy một member và xóa trong một lệnh trên primary | Có |
-| Hai pop đồng thời thành công với cùng member nếu không có re-add | Không, xét trong luồng thực thi một primary |
-| Worker xử lý thành công sau khi nhận | **Không được bảo đảm** |
-| Job tự quay lại queue khi worker chết | **Không** |
-| Có pending list, ack và idle retry tích hợp | **Không**, cần cơ chế bổ sung |
-| Không mất ghi trong mọi sự cố failover/persistence | **Không được bảo đảm chỉ bằng lệnh pop** |
+| Read one member and delete it in one command on primary | Yes |
+| Two concurrent pops returning the same member without re-add | No, within single-primary execution order |
+| Worker completes processing after receiving | **Not guaranteed** |
+| Job automatically returns to queue on worker crash | **No** |
+| Built-in pending list, ack, and idle retry | **No**, requires extra mechanism |
+| Zero write loss across all failover/persistence failures | **Not guaranteed by pop alone** |
 
-### 10.1. Nếu cần retry, nên thiết kế gì?
+### 10.1. What to Design When Retries Are Needed?
 
-- **Redis Streams** có consumer group, pending entries và các lệnh xác nhận/claim để xây pipeline có retry phù hợp. Vẫn cần xử lý idempotent ở tầng nghiệp vụ.
-- Với Sorted Set, có thể xây **processing set** hoặc cấu trúc pending có deadline, đồng thời ghi nhận trạng thái bằng Lua/Function nguyên tử. Sau đó cần worker watchdog để phát hiện job hết lease, chuyển lại queue và xử lý trùng.
-- Với giao dịch quan trọng như thanh toán/đơn hàng, dùng nguồn sự thật bền vững (DB/outbox hoặc hệ thống message broker phù hợp), không đặt niềm tin đúng-một-lần vào pop Redis đơn thuần.
+- **Redis Streams** provide consumer groups, pending entries, and ack/claim commands to build retryable pipelines. Business-level idempotency is still required.
+- With Sorted Set, you can build a **processing set** or pending structure with lease deadlines, updating state atomically with Lua/Functions. A watchdog worker then detects expired leases, requeues tasks, and handles duplicates.
+- For critical transactions such as payments or orders, rely on a durable source of truth (DB/outbox or a dedicated message broker) rather than trusting bare Redis pops for exactly-once delivery.
 
-Không nên áp dụng `ZPOPMIN` trực tiếp cho job không thể tạo lại mà không có kế hoạch phục hồi khi Redis/client gặp sự cố.
+Never use `ZPOPMIN` directly for irreproducible jobs without a recovery plan for Redis or client crashes.
 
-## 11. Sorted Set cho tác vụ đến hạn: giới hạn rất quan trọng
+## 11. Sorted Set for Due Tasks: A Crucial Limitation
 
-Một mẫu phổ biến dùng score là **thời gian cần chạy**, ví dụ:
+A common pattern uses scores as **scheduled execution times**, e.g.:
 
 ```bash
-# Timestamp tương lai minh họa (ms)
+# Illustrative future timestamp (ms)
 redis-cli ZADD lab:zpop:scheduled 1893456000000 email:42
 ```
 
-Nhưng **`BZPOPMIN` không chờ tới timestamp trong score**. Nếu queue đã chứa `email:42` (cho dù deadline còn vài năm), `BZPOPMIN lab:zpop:scheduled 10` vẫn pop nó **ngay** vì Sorted Set **không rỗng**.
+However, **`BZPOPMIN` does not wait until the timestamp in the score**. If the queue already holds `email:42` (even if its deadline is years away), `BZPOPMIN lab:zpop:scheduled 10` pops it **immediately** because the Sorted Set is **not empty**.
 
-Nói cách khác:
+In other words:
 
-- `timeout` của `BZPOPMIN` = thời gian **chờ một phần tử xuất hiện**.
-- `score` của member = giá trị sắp xếp do **ứng dụng định nghĩa**.
-- Redis không tự hiểu score là deadline và không tự trì hoãn pop tới khi score ≤ thời gian hiện tại.
+- `BZPOPMIN`'s `timeout` = how long to **wait for an element to appear**.
+- Member `score` = an **application-defined** sort value.
+- Redis does not treat scores as wall-clock deadlines and does not delay popping until score ≤ current time.
 
-### 11.1. Mẫu lấy job đã tới hạn
+### 11.1. Pattern for Claiming Due Jobs
 
-Một worker có thể kiểm tra member có score nhỏ nhất, chỉ xóa khi score đã đến hạn. **Hai lệnh `ZRANGE` và `ZREM` riêng lẻ có race condition**, nên nếu yêu cầu nguyên tử, dùng Lua/Redis Function để kiểm tra và xóa trong một lần thực thi.
+A worker can inspect the lowest-scoring member and delete it only if its score is due. **Two separate `ZRANGE` and `ZREM` commands have a race condition**, so when atomicity is required, use a Lua script/Redis Function to check and remove in one execution.
 
-Ví dụ minh họa Lua dùng timestamp mili giây do ứng dụng truyền vào:
+Illustrative Lua script using an application-supplied millisecond timestamp:
 
 ```lua
--- KEYS[1] = sorted set lịch tác vụ
--- ARGV[1] = nowEpochMillis do client cung cấp
+-- KEYS[1] = scheduled tasks sorted set
+-- ARGV[1] = nowEpochMillis supplied by client
 local due = redis.call(
     'ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 1
 )
@@ -454,13 +454,13 @@ redis.call('ZREM', KEYS[1], due[1])
 return due[1]
 ```
 
-Script chỉ lấy member **đã có score ≤ now**, nếu tồn tại. Cần kết hợp với vòng kiểm tra thời gian phù hợp, backoff và cơ chế phục hồi job đã bị lấy nhưng chưa xử lý. Đối với thiết kế production, lựa chọn nguồn thời gian nhất quán và ràng buộc retry/idempotency có ý nghĩa quan trọng hơn việc chỉ viết một script pop.
+The script fetches a member **only if score ≤ now**, if one exists. Pair it with a polling interval, backoff, and a recovery mechanism for jobs popped but not yet finished. In production designs, consistent time sources and retry/idempotency contracts matter more than the pop script alone.
 
-Trong Redis 6.2+ còn có cú pháp `ZRANGE ... BYSCORE` để truy vấn theo score; ví dụ trên sử dụng `ZRANGEBYSCORE` quen thuộc cho minh họa. Cả hai chỉ **đọc**, không tự xóa member.
+Redis 6.2+ also offers `ZRANGE ... BYSCORE` for score queries; the example uses familiar `ZRANGEBYSCORE` for illustration. Both are **read-only** and do not delete members themselves.
 
-## 12. TTL, Sorted Set trống và dữ liệu bền vững
+## 12. TTL, Empty Sorted Sets, and Persistence
 
-TTL của Redis được gắn với **toàn bộ key Sorted Set**, không gắn riêng từng member. `ZPOPMIN`/`ZPOPMAX` xóa member nhưng không tự tạo TTL mới hoặc làm mới TTL cho key còn dữ liệu.
+Redis TTL attaches to the **entire Sorted Set key**, not individual members. `ZPOPMIN`/`ZPOPMAX` delete members without creating or refreshing TTL on remaining data.
 
 ```bash
 redis-cli DEL lab:zpop:ttl
@@ -473,53 +473,53 @@ redis-cli ZPOPMIN lab:zpop:ttl
 redis-cli TTL lab:zpop:ttl
 ```
 
-Sau pop lần đầu, key vẫn còn member `b` và **TTL tiếp tục đếm ngược**. Sau pop lần thứ hai, key rỗng và bị xóa, nên `TTL` trả `-2`.
+After the first pop, the key still holds `b` and **the TTL keeps counting down**. After the second pop, the key becomes empty and disappears, so `TTL` returns `-2`.
 
-### 12.1. Ảnh hưởng RDB/AOF và replication
+### 12.1. Impact of RDB/AOF and Replication
 
-Một lệnh pop là thao tác ghi làm thay đổi keyspace:
+A pop command is a write operation mutating the keyspace:
 
-- Nếu bật RDB/AOF, nội dung phục hồi phụ thuộc snapshot, AOF fsync và trạng thái tại thời điểm crash.
-- Nếu Redis có replica, trạng thái pop phải được truyền đến replica theo cơ chế replication; replication không mặc định biến hệ thống thành giao dịch đồng bộ bền vững tuyệt đối.
-- Nếu worker đã thực hiện tác động bên ngoài sau khi pop nhưng Redis failover/khôi phục từ trạng thái cũ, việc job xuất hiện lại có thể gây **xử lý trùng**.
+- With RDB/AOF enabled, recovery depends on snapshots, AOF fsync policy, and state at crash time.
+- With replicas, pop mutations must replicate asynchronously; replication does not automatically provide zero-loss synchronous commits.
+- If a worker performs an external side effect after popping and Redis fails over or recovers from an older snapshot, the job reappearing can cause **duplicate execution**.
 
-Do đó, cả hai chiều rủi ro đều cần xem xét: **mất job** vì pop trước khi xử lý và **xử lý trùng** vì retry/failover/khôi phục. Tác động nghiệp vụ nên idempotent và có cơ chế lưu trạng thái theo định danh job.
+Therefore, address both risk directions: **lost jobs** (popped before completion) and **duplicate processing** (retries/failover/recovery). Make business effects idempotent and track job status by job ID.
 
-## 13. Hiệu năng, COUNT và chiến lược backpressure
+## 13. Performance, COUNT, and Backpressure Strategies
 
-Các lệnh pop thực hiện công việc với cấu trúc Sorted Set; chi phí thường được biểu diễn theo số member N và số member được pop M:
+Pop commands operate on the Sorted Set structure; cost is typically expressed in member count N and popped count M:
 
-| Lệnh | Chi phí khái quát | Hệ quả |
+| Command | General Cost | Implication |
 | --- | --- | --- |
-| `ZPOPMIN / ZPOPMAX key` | Khoảng O(log N) cho một phần tử | Tốt khi lấy một member theo đầu sắp xếp |
-| `ZPOPMIN / ZPOPMAX key count` | Khoảng O(M log N) | Batch lớn tăng CPU và lượng dữ liệu trả |
-| `BZPOPMIN / BZPOPMAX` | Pop một phần tử khi dữ liệu có sẵn; có thời gian chờ nếu trống | Chờ không phải phép tính CPU chạy liên tục |
-| `ZMPOP / BZMPOP` | Xét các key theo thứ tự, rồi pop tối đa M member | Nhiều key và COUNT lớn có thêm chi phí |
+| `ZPOPMIN / ZPOPMAX key` | Roughly O(log N) for one element | Good for popping single items from either end |
+| `ZPOPMIN / ZPOPMAX key count` | Roughly O(M log N) | Large batches raise CPU and payload size |
+| `BZPOPMIN / BZPOPMAX` | Pops one element once ready; waits if empty | Waiting does not burn CPU continuously |
+| `ZMPOP / BZMPOP` | Checks keys in order, then pops up to M members | Many keys and large COUNT add overhead |
 
-Đây là mô hình để so sánh, không phải bảo đảm latency. Trên Redis thật, thời gian thực còn phụ thuộc kích thước member, CPU/RAM, network, event loop và tải đang phục vụ.
+These models compare scaling behavior, not guaranteed latencies. Real Redis execution time also depends on member sizes, CPU/RAM, network, event loop, and active load.
 
-### 13.1. COUNT không phải “đợi đủ batch”
+### 13.1. COUNT Does Not "Wait for a Full Batch"
 
-`ZPOPMIN k 100` lấy **tối đa** 100 member **đã có**, có thể chỉ 3 nếu lúc gọi chỉ có 3. `BZMPOP ... COUNT 100` chờ tới khi có ít nhất một member chứ **không chờ đủ 100**. Vì thế, batch size thực tế thay đổi theo thời điểm producer ghi.
+`ZPOPMIN k 100` pops **at most** 100 **currently present** members—only 3 if only 3 exist at call time. `BZMPOP ... COUNT 100` waits until at least one member exists, **not until 100 arrive**. Actual batch sizes vary with producer timing.
 
-Nếu worker có thể xử lý tối đa 20 job song song, nên giới hạn số job một lần pop, tránh chuyển toàn bộ hàng triệu job thành dữ liệu đang nằm trong memory của JVM mà chưa xử lý.
+If a worker processes at most 20 jobs concurrently, bound pop batch sizes accordingly rather than pulling millions of pending jobs into JVM memory unthrottled.
 
-### 13.2. Blocking có tốn kết nối không?
+### 13.2. Does Blocking Consume Connections?
 
-Blocking pop duy trì **một kết nối client đang chờ** ở Redis. Trong Java, nếu dùng connection pool và mỗi worker giữ một connection chờ vô hạn, số kết nối có thể tăng theo worker. Cần:
+Blocking pops hold **one waiting client connection** on Redis. In Java, if each worker holds a connection from a pool blocking indefinitely, connection usage scales with workers. You should:
 
-- Dành kết nối thích hợp cho blocking operations, tránh để chúng chiếm hết pool phục vụ request bình thường.
-- Đặt timeout của lệnh, socket/read timeout và thời gian shutdown/reconnect tương thích.
-- Xử lý kết quả timeout (null) như **không có job**, không phải lỗi dữ liệu.
-- Thiết kế vòng reconnect và graceful shutdown, tránh tạo busy loop khi Redis mất kết nối.
+- Dedicate connections appropriately for blocking operations so they do not exhaust pools for normal requests.
+- Align command timeout, socket/read timeout, and shutdown/reconnect timing.
+- Handle timeout replies (null) as **no job available**, not a data error.
+- Design clean reconnect loops and graceful shutdown, avoiding busy loops when Redis disconnects.
 
-`timeout=0` khiến lệnh chờ vô hạn **theo Redis**, không có nghĩa client/library hay hệ điều hành không thể đóng kết nối. Khi ứng dụng cần dừng êm, timeout hữu hạn giúp vòng consumer kiểm tra tín hiệu dừng định kỳ.
+`timeout=0` means wait indefinitely **from Redis's perspective**, not that clients, libraries, or OS sockets cannot close the connection. For graceful application shutdown, finite timeouts allow consumer loops to check stop signals periodically.
 
-## 14. Redis Cluster: quy tắc hash slot với nhiều key
+## 14. Redis Cluster: Hash Slot Rules for Multiple Keys
 
-Các lệnh `ZPOPMIN`/`ZPOPMAX` làm việc với **một key**. Các lệnh `BZPOPMIN`/`BZPOPMAX` và `ZMPOP`/`BZMPOP` có thể làm việc với **nhiều key**, nhưng trên Redis Cluster, những key trong cùng một lệnh đa-key cần thuộc **cùng hash slot** theo quy tắc Cluster.
+`ZPOPMIN`/`ZPOPMAX` operate on **one key**. `BZPOPMIN`/`BZPOPMAX` and `ZMPOP`/`BZMPOP` can take **multiple keys**, which in Redis Cluster must belong to the **same hash slot** per Cluster rules.
 
-Ví dụ dùng hash tag:
+Example using hash tags:
 
 ```text
 queue:{tenant42}:urgent
@@ -527,7 +527,7 @@ queue:{tenant42}:normal
 queue:{tenant42}:background
 ```
 
-Những key có cùng phần trong ngoặc nhọn `{tenant42}` được gán cùng hash slot:
+Keys sharing the brace-enclosed tag `{tenant42}` map to the same hash slot:
 
 ```bash
 redis-cli ZADD 'queue:{tenant42}:urgent' 1 job:1
@@ -535,22 +535,22 @@ redis-cli ZADD 'queue:{tenant42}:normal' 5 job:2
 redis-cli BZPOPMIN 'queue:{tenant42}:urgent' 'queue:{tenant42}:normal' 2
 ```
 
-Ngược lại, hai key khác hash slot khi dùng trong một lệnh đa-key có thể tạo lỗi `CROSSSLOT`. Client Java hỗ trợ Redis Cluster không tự làm phép chọn multi-key vượt slot trở thành hợp lệ.
+Conversely, passing keys from different hash slots in one multi-key command triggers a `CROSSSLOT` error. Java Redis Cluster clients cannot magically make cross-slot multi-key operations valid.
 
-**Đánh đổi:** gom quá nhiều queue vào một hash tag có thể dồn tải vào một primary (hot slot). Chọn phạm vi hash tag theo tenant/nhóm cần thực sự chia sẻ thao tác và benchmark trước khi dùng trong sản phẩm.
+**Trade-off:** forcing too many queues into one hash tag concentrates load on a single primary (hot slot). Scope hash tags to tenants/groups that actually share multi-key operations and benchmark before production rollout.
 
-### 14.1. Những câu hỏi cần trả lời khi deploy
+### 14.1. Deployment Questions to Answer
 
-1. Worker đang kết nối tới primary nào, và client có xử lý redirect/reconnect khi failover không?
-2. Các key của một lệnh `BZPOP*` hoặc `BZMPOP` có cùng hash slot không?
-3. Một consumer bị chặn lâu có chiếm tài nguyên trong connection pool làm nghẽn các thao tác khác không?
-4. Thay đổi topology, replica lag hoặc persistence ảnh hưởng thế nào tới job đã pop nhưng chưa ACK ở tầng nghiệp vụ?
+1. Which primary is the worker connected to, and does the client handle redirects/reconnects on failover?
+2. Are all keys in any `BZPOP*` or `BZMPOP` command mapped to the same hash slot?
+3. Can long-blocked consumers starve connection pools needed by other operations?
+4. How do topology changes, replica lag, or persistence affect jobs already popped but not yet ACKed by business logic?
 
-## 15. Java/Spring Data Redis: pop, blocking và xử lý kết quả
+## 15. Java/Spring Data Redis: Popping, Blocking, and Handling Results
 
-Lettuce, Jedis và Spring Data Redis có API để làm việc với Sorted Set. Với `StringRedisTemplate`, ứng dụng có thể truy cập `ZSetOperations` mà không cần tự giải mã RESP.
+Lettuce, Jedis, and Spring Data Redis provide Sorted Set APIs. With `StringRedisTemplate`, applications use `ZSetOperations` without parsing raw RESP.
 
-Ví dụ minh họa trên các phiên bản Spring Data Redis có các overload pop và blocking pop:
+Example targeting Spring Data Redis versions offering pop and blocking-pop overloads:
 
 ```java
 import java.time.Duration;
@@ -565,7 +565,7 @@ public final class PriorityJobConsumer {
     }
 
     public ZSetOperations.TypedTuple<String> takeNow(String key) {
-        // ZPOPMIN key, trả null nếu Sorted Set không có phần tử.
+        // ZPOPMIN key, returns null if Sorted Set has no elements.
         return redis.opsForZSet().popMin(key);
     }
 
@@ -575,41 +575,41 @@ public final class PriorityJobConsumer {
     }
 
     public void workOnce(String key) {
-        // BZPOPMIN: chờ tối đa 5 giây trên kết nối phù hợp.
+        // BZPOPMIN: wait up to 5 seconds on an appropriate connection.
         ZSetOperations.TypedTuple<String> job =
             redis.opsForZSet().popMin(key, Duration.ofSeconds(5));
 
         if (job == null) {
-            // Hết timeout hoặc không có dữ liệu theo ngữ nghĩa API.
+            // Timed out or no data per API semantics.
             return;
         }
 
         String member = job.getValue();
         Double score = job.getScore();
 
-        // TODO: xử lý công việc bằng cơ chế idempotent và lưu trạng thái
-        //       phù hợp; pop không có ACK tự động.
+        // TODO: execute job idempotently and persist state
+        //       appropriately; pop has no automatic ACK.
         System.out.printf("Popped member=%s, score=%s%n", member, score);
     }
 }
 ```
 
-Chú ý:
+Notes:
 
-- `TypedTuple` chứa **member** và **score**. Kiểu score thường là `Double`, không phải ID của job.
-- API blocking trả null khi hết thời gian chờ theo ngữ nghĩa API thông thường. Lỗi mạng/ACL/WRONGTYPE nên xử lý thành exception phù hợp, không nuốt mọi lỗi thành “queue rỗng”.
-- Các overload và hành vi trong pipeline/transaction có thể khác theo phiên bản Spring Data Redis. Hãy kiểm tra đúng phiên bản đang dùng trước khi đưa code vào production.
-- Nếu dùng nhiều key, cần API client hỗ trợ trực tiếp `BZPOP*`/`BZMPOP`, hoặc gọi lệnh tương ứng bằng kết nối Redis có hỗ trợ; không tự thực hiện “chọn min giữa hai key” bằng hai lời gọi pop riêng rồi hy vọng có tính nguyên tử toàn cục.
+- `TypedTuple` holds **member** and **score**. Score is typically `Double`, not the job ID.
+- Blocking APIs normally return null on timeout. Network/ACL/WRONGTYPE failures should raise exceptions rather than being swallowed as "empty queue".
+- Overloads and pipeline/transaction behavior can vary across Spring Data Redis versions. Verify against your project's version before production use.
+- For multiple keys, use a client API directly supporting `BZPOP*`/`BZMPOP`, or invoke the command via a supporting Redis connection; never try to simulate "pick min across two keys" using two separate pops expecting global atomicity.
 
-### 15.1. Worker loop phải có backpressure và tắt êm
+### 15.1. Worker Loops Need Backpressure and Graceful Shutdown
 
 ```java
-// Pseudocode cho lifecycle worker (không phải một ứng dụng đầy đủ):
+// Pseudocode for worker lifecycle (not a complete application):
 while (running) {
     try {
         Job job = popWithFiniteTimeout();
         if (job == null) {
-            continue; // timeout, kiểm tra running ở vòng kế tiếp
+            continue; // timeout, re-check running on next iteration
         }
         handleIdempotently(job);
         recordOutcome(job);
@@ -619,13 +619,13 @@ while (running) {
 }
 ```
 
-`TransientRedisException` và `Job` ở đây là **kiểu minh họa**; cần thay bằng class và cơ chế exception thực tế của dự án. Với các job không thể mất, chỉ `handleIdempotently()` chưa đủ: phải có pending/lease/retry hoặc dùng hệ thống queue có acknowledgment phù hợp.
+`TransientRedisException` and `Job` here are **illustrative types**; substitute your project's real classes and exception handling. For jobs that must not be lost, `handleIdempotently()` alone is insufficient: use pending/lease/retry tracking or an acknowledgment-capable queue.
 
-## 16. Lab kiểm chứng từ đầu đến cuối
+## 16. End-to-End Verification Lab
 
-Thực hành trên Redis **test riêng**, không sử dụng dữ liệu production. Những ví dụ `DEL` chỉ nhằm đưa dữ liệu lab về trạng thái có thể dự đoán.
+Practice on a **dedicated test Redis**, never against production data. Illustrative `DEL` commands only reset lab keys to a predictable state.
 
-### Bài A — Tạo ZSet và pop hai phía
+### Exercise A — Create a ZSet and Pop Both Ends
 
 ```bash
 redis-cli DEL lab:zpop:a
@@ -637,9 +637,9 @@ redis-cli ZCARD lab:zpop:a
 redis-cli ZRANGE lab:zpop:a 0 -1 WITHSCORES
 ```
 
-Dự đoán: `ZPOPMIN` lấy `job:b` (1); `ZPOPMAX` lấy `job:c` (7); cuối cùng còn hai member `job:d` (2) và `job:a` (5).
+Prediction: `ZPOPMIN` pops `job:b` (1); `ZPOPMAX` pops `job:c` (7); `job:d` (2) and `job:a` (5) remain.
 
-### Bài B — COUNT và Sorted Set không tồn tại
+### Exercise B — COUNT and Non-Existent Sorted Set
 
 ```bash
 redis-cli ZPOPMIN lab:zpop:a 10
@@ -648,9 +648,9 @@ redis-cli EXISTS lab:zpop:a
 redis-cli ZPOPMIN lab:zpop:a
 ```
 
-Dự đoán: lần pop COUNT 10 chỉ lấy hai member còn lại; key bị xóa khi trống; lần `ZPOPMIN` tiếp theo trả mảng rỗng.
+Prediction: popping with COUNT 10 takes only the 2 remaining members; the key vanishes when empty; the next `ZPOPMIN` returns an empty array.
 
-### Bài C — Blocking, timeout và producer
+### Exercise C — Blocking, Timeout, and Producer
 
 **Terminal A:**
 
@@ -665,9 +665,9 @@ redis-cli BZPOPMAX lab:zpop:labwait 10
 redis-cli ZADD lab:zpop:labwait 12 task:priority
 ```
 
-Nếu Terminal B thực hiện kịp thời, Terminal A nhận key, member và score. Nếu quá 10 giây, Terminal A trả null; cần gọi lại lệnh để chờ lần sau.
+If Terminal B runs in time, Terminal A receives key, member, and score. After 10 seconds without input, Terminal A returns null and must issue the command again to wait further.
 
-### Bài D — Nhiều key, không lấy min toàn cục
+### Exercise D — Multiple Keys, Not Global Min
 
 ```bash
 redis-cli DEL lab:zpop:first lab:zpop:second
@@ -676,9 +676,9 @@ redis-cli ZADD lab:zpop:second 1 task:low-number
 redis-cli BZPOPMIN lab:zpop:first lab:zpop:second 1
 ```
 
-Giải thích vì sao lệnh trả `task:high-number` (999) dù tồn tại `task:low-number` (1).
+Explain why the command returns `task:high-number` (999) despite `task:low-number` (1) existing.
 
-### Bài E — ZMPOP và BZMPOP (Redis 7.0+)
+### Exercise E — ZMPOP and BZMPOP (Redis 7.0+)
 
 ```bash
 redis-cli DEL lab:zpop:multi
@@ -688,9 +688,9 @@ redis-cli ZCARD lab:zpop:multi
 redis-cli BZMPOP 2 1 lab:zpop:multi MAX COUNT 4
 ```
 
-`ZMPOP` lấy `b` (2) và `c` (5), còn `a` (9); `BZMPOP` sau đó trả ngay member `a`. `COUNT 4` không khiến consumer chờ thêm ba member khác.
+`ZMPOP` pops `b` (2) and `c` (5), leaving `a` (9); `BZMPOP` then immediately returns `a`. `COUNT 4` does not make the consumer wait for three additional members.
 
-### Bài F — TTL trên queue
+### Exercise F — TTL on a Queue
 
 ```bash
 redis-cli DEL lab:zpop:ttlcheck
@@ -702,42 +702,42 @@ redis-cli ZPOPMIN lab:zpop:ttlcheck
 redis-cli TTL lab:zpop:ttlcheck
 ```
 
-Hãy giải thích vì sao TTL lần đầu vẫn dương (nếu chưa hết 90 giây), còn lần sau là `-2` khi key đã mất.
+Explain why the first `TTL` stays positive (before 90 seconds elapse), whereas the second returns `-2` once the key disappears.
 
-## 17. Lỗi hiểu sai thường gặp
+## 17. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “ZPOPMIN chỉ đọc phần tử đầu.” | Nó **đọc và xóa** member được chọn |
-| “ZPOPMAX luôn phù hợp queue ưu tiên cao.” | Tùy quy ước score: score lớn mới là ưu tiên cao khi dùng MAX |
-| “Hai member cùng score được pop theo FIFO.” | Redis dùng thứ tự từ điển theo member để phá hòa |
-| “BZPOPMIN chờ đến khi score đạt deadline.” | Nó chỉ chờ **có member**, không so score với đồng hồ |
-| “BZPOPMIN có tham số COUNT.” | Không; dùng `BZMPOP ... COUNT` trên Redis 7+ nếu cần batch |
-| “BZPOPMIN A B chọn score nhỏ nhất trên A ∪ B.” | Redis chọn **key nguồn đầu tiên có dữ liệu**, rồi pop trong key đó |
-| “timeout 0 nghĩa là không chờ.” | Với lệnh blocking, `0` biểu thị chờ không giới hạn bởi Redis timeout |
-| “BZMPOP COUNT 100 sẽ đợi đủ 100 member.” | Không, chỉ chờ có dữ liệu rồi lấy **tối đa** 100 |
-| “Không có dữ liệu thì ZPOPMIN và ZMPOP có reply giống hệt.” | ZPOPMIN trả tập kết quả rỗng, ZMPOP có thể trả Null |
-| “Pop thành công nghĩa là worker đã ACK job.” | Pop xóa member **trước xử lý**, không có ACK |
-| “Pop bảo đảm không mất job khi failover.” | Cần cân nhắc persistence/replication, lease, retry và idempotency |
-| “Mỗi key trong BZPOPMIN có thể nằm ở slot khác nhau.” | Redis Cluster yêu cầu các key trong một lệnh đa-key cùng slot |
-| “ZPOPMIN tự kéo dài TTL của queue.” | Nó chỉ xóa member, không gia hạn TTL |
-| “Blocking giúp tăng throughput không giới hạn.” | Cần kiểm soát số worker, kết nối, batch và tải Redis |
+| "ZPOPMIN only reads the first element." | It **reads and deletes** the selected member |
+| "ZPOPMAX always fits high-priority queues." | Depends on score convention: MAX means higher score = higher priority |
+| "Two tied members pop in FIFO order." | Redis uses lexicographical order of member bytes to break ties |
+| "BZPOPMIN waits until the score reaches a deadline." | It waits only for **a member to exist**, never comparing score to wall clock |
+| "BZPOPMIN accepts a COUNT parameter." | No; use `BZMPOP ... COUNT` on Redis 7+ for batches |
+| "BZPOPMIN A B picks the lowest score in A ∪ B." | Redis picks the **first non-empty source key** in argument order, then pops from it |
+| "timeout 0 means do not wait." | In blocking commands, `0` means wait with no Redis-side timeout |
+| "BZMPOP COUNT 100 waits until 100 members exist." | No, it waits for data then pops **up to** 100 |
+| "When empty, ZPOPMIN and ZMPOP return identical replies." | ZPOPMIN returns an empty set/array; ZMPOP returns Null |
+| "Pop succeeding means the worker ACKed the job." | Pop deletes **before processing**, with no ACK |
+| "Pop guarantees zero job loss on failover." | Must consider persistence/replication, leases, retries, and idempotency |
+| "Each key in BZPOPMIN can reside in a different slot." | Redis Cluster requires keys in one multi-key command to share a slot |
+| "ZPOPMIN refreshes the queue's TTL." | It only deletes members without extending TTL |
+| "Blocking grants unlimited throughput." | Must control worker counts, connections, batch sizes, and Redis load |
 
-## 18. Câu hỏi tự kiểm tra và tình huống thiết kế
+## 18. Self-Check Questions and Design Scenarios
 
-1. Cho Sorted Set `{a:1, b:1, c:5, d:9}`. `ZPOPMIN` và `ZPOPMAX` lấy member nào, theo thứ tự nếu gọi liên tiếp?
-2. Vì sao hai lần `ZRANGE key 0 0` và `ZREM` từ hai worker không tương đương một lệnh `ZPOPMIN`?
-3. Khi `ZPOPMIN key 10` được gọi trên key chỉ có ba member, nó lấy bao nhiêu member? Key còn tồn tại không?
-4. `BZPOPMIN queue 3` trả gì khi queue trống suốt ba giây? Khi producer thêm job trong lúc chờ thì sao?
-5. `BZPOPMIN A B 2` với A chứa score 100 và B chứa score 1 sẽ chọn key nào khi cả hai đang có dữ liệu?
-6. Khác nhau giữa `BZPOPMAX` và `BZMPOP timeout 1 key MAX COUNT 5` là gì?
-7. Nếu BZMPOP có COUNT 20 nhưng producer mới thêm một member, consumer có bắt buộc chờ tới khi đủ 20 không?
-8. Score là Unix timestamp của tuần sau. Vì sao `BZPOPMIN` vẫn có thể chạy job ngay hôm nay? Bạn sẽ thiết kế thao tác “pop chỉ khi đến hạn” thế nào?
-9. Worker đã pop một task rồi crash trước khi ghi DB. Vì sao task có thể mất? Hãy đề xuất cơ chế retry và bảo đảm idempotency.
-10. Nếu dùng Redis Cluster, bạn đặt tên hai queue thế nào để gọi một lệnh `BZPOPMIN` trên cả hai mà không bị CROSSSLOT?
-11. Vì sao một worker dùng một kết nối chờ `BZPOPMIN 0` có thể gây thiếu connection trong pool Java? Làm thế nào để dừng worker êm?
-12. Nếu Sorted Set có TTL 60 giây, sau `ZPOPMIN` lấy một trong hai member, TTL có bị xóa không? Sau khi pop member cuối thì sao?
-13. Khi score bằng nhau, tại sao cần quan tâm thứ tự từ điển của member nếu muốn FIFO?
-14. Nêu cách đo độ trễ pop và phát hiện backlog cao bằng `ZCARD`, `INFO`, `SLOWLOG` và metric tại client.
+1. Given Sorted Set `{a:1, b:1, c:5, d:9}`, which members do consecutive `ZPOPMIN` and `ZPOPMAX` calls return?
+2. Why are separate `ZRANGE key 0 0` and `ZREM` calls across two workers not equivalent to one `ZPOPMIN`?
+3. When `ZPOPMIN key 10` is called on a key with only three members, how many does it return? Does the key still exist?
+4. What does `BZPOPMIN queue 3` return if the queue remains empty for three seconds? What if a producer adds a job while waiting?
+5. In `BZPOPMIN A B 2` where A holds score 100 and B holds score 1, which key is chosen when both have data?
+6. What is the difference between `BZPOPMAX` and `BZMPOP timeout 1 key MAX COUNT 5`?
+7. If `BZMPOP` has `COUNT 20` and a producer adds just one member, must the consumer wait until 20 arrive?
+8. Scores are Unix timestamps for next week. Why can `BZPOPMIN` still execute a job today? How do you design "pop only when due"?
+9. A worker pops a task and crashes before writing to the DB. Why can the task be lost? Propose retry and idempotency mechanisms.
+10. Under Redis Cluster, how should you name two queues so a single `BZPOPMIN` across both avoids `CROSSSLOT`?
+11. Why can a worker holding a connection in `BZPOPMIN 0` starve a Java connection pool? How do you shut down workers gracefully?
+12. If a Sorted Set has a 60-second TTL, after `ZPOPMIN` removes one of two members, is the TTL deleted? What happens after popping the last member?
+13. When scores tie, why must you consider member lexicographical order if FIFO is desired?
+14. Describe how to measure pop latency and detect backlogs using `ZCARD`, `INFO`, `SLOWLOG`, and client metrics.
 
-**Ghi nhớ:** `ZPOPMIN`/`ZPOPMAX` **lấy và xóa** member score thấp/cao trong một lệnh nguyên tử. `BZPOPMIN`/`BZPOPMAX` chờ khi queue trống và pop **một member**, còn `ZMPOP`/`BZMPOP` cho phép chọn `MIN`/`MAX` và lấy batch với `COUNT` trên Redis 7+. Khi có nhiều key, thứ tự key quyết định nguồn được ưu tiên, **không** phải phép min/max toàn cục giữa các queue. Blocking không chờ theo score deadline và pop không có ACK, vì vậy một hệ thống job đáng tin cậy cần thêm retry, idempotency, pending state hoặc lựa chọn Redis Streams/queue phù hợp.
+**Key takeaway:** `ZPOPMIN`/`ZPOPMAX` **fetch and delete** lowest/highest-scoring members in one atomic command. `BZPOPMIN`/`BZPOPMAX` block on empty queues and pop **one member**, while `ZMPOP`/`BZMPOP` allow choosing `MIN`/`MAX` and batching with `COUNT` on Redis 7+. With multiple keys, argument order determines key priority—**not** a global min/max across queues. Blocking does not wait for score deadlines and pop provides no ACK, so reliable job systems still need retries, idempotency, pending states, or Redis Streams/dedicated queues.

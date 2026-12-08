@@ -1,39 +1,39 @@
-# Đặt hành vi cùng dữ liệu liên quan để duy trì trạng thái hợp lệ
+# Placing Behavior with Related Data to Maintain Valid State
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, nhằm giúp người học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Tầng nghiệp vụ**, ta tìm hiểu cách đặt hành vi ở cùng nơi với dữ liệu mà hành vi đó quản lý để bảo vệ các quy tắc và trạng thái hợp lệ của miền nghiệp vụ.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aiming to help learners organize software using layered architecture. In the **Business Layer** chapter, we examine how to place behavior together with the data it manages to protect the rules and valid states of the business domain.
 
-## 1. Vì sao dữ liệu và hành vi cần đi cùng nhau?
+## 1. Why must data and behavior stay together?
 
-Một đối tượng nghiệp vụ thường có dữ liệu mô tả trạng thái hiện tại và những hành động được phép làm thay đổi trạng thái đó. Ví dụ, tồn kho của một mặt hàng có số lượng có thể đặt trước và số lượng đã được giữ cho đơn hàng. Quy tắc nghiệp vụ yêu cầu số lượng không âm và không được giữ nhiều hơn lượng đang có.
+A business object typically holds data describing its current state along with the permitted actions that can change that state. For example, inventory for an item has an available quantity that can be reserved and a quantity already reserved for orders. Business rules require non-negative quantities and prohibit reserving more than what is available.
 
-Nếu dữ liệu được công khai để mọi lớp tự sửa, bất kỳ nơi nào cũng có thể vô tình đưa đối tượng vào trạng thái sai. Một lớp có thể trừ tồn kho mà quên kiểm tra số lượng, lớp khác có thể cập nhật số lượng đã giữ mà không giảm số lượng khả dụng. Khi quy tắc chỉ nằm trong các service bên ngoài, mỗi luồng sử dụng dữ liệu phải nhớ thực hiện đầy đủ các bước và thứ tự tương tự.
+If data is exposed publicly for any class to modify directly, any caller can accidentally put the object into an invalid state. One class might deduct stock while forgetting to check availability; another class might increase the reserved count without reducing the available count. When rules live only in external services, every flow using the data must remember to execute the exact same steps in the exact same order.
 
-Đặt hành vi cùng dữ liệu liên quan có nghĩa là đối tượng sở hữu trạng thái cũng cung cấp các thao tác nghiệp vụ để thay đổi trạng thái ấy. Đối tượng tự kiểm tra điều kiện, áp dụng thay đổi và giữ các bất biến của nó. Mã gọi yêu cầu một hành động có ý nghĩa như `reserve(3)` thay vì tự gán các trường như `available = available - 3` và `reserved = reserved + 3`.
+Placing behavior with its related data means the object owning the state also provides the business operations to change that state. The object validates preconditions, applies the change, and preserves its invariants. Calling code requests a meaningful action such as `reserve(3)` rather than assigning fields directly like `available = available - 3` and `reserved = reserved + 3`.
 
-Đây là một cách áp dụng đóng gói trong mô hình miền. Mục tiêu không chỉ là ẩn trường dữ liệu, mà là bảo đảm mọi thay đổi đều đi qua hành vi có ý nghĩa nghiệp vụ.
+This is one way to apply encapsulation in a domain model. The goal is not merely hiding fields, but ensuring every change passes through a behavior with business meaning.
 
-## 2. Trạng thái hợp lệ và bất biến
+## 2. Valid state and invariants
 
-**Bất biến** là điều kiện phải luôn đúng đối với một đối tượng hoặc một nhóm đối tượng trong phạm vi nghiệp vụ đã xác định. Với ví dụ tồn kho, ta có thể chọn các bất biến sau:
+An **invariant** is a condition that must always remain true for an object or group of objects within a defined business scope. For the inventory example, we can choose the following invariants:
 
-- Số lượng khả dụng không âm.
-- Số lượng đã giữ không âm.
-- Chỉ có thể giữ số lượng dương và không vượt quá số lượng khả dụng.
-- Chỉ có thể giải phóng hoặc xuất kho số lượng đã được giữ.
+- Available quantity is non-negative.
+- Reserved quantity is non-negative.
+- Only a positive quantity not exceeding the available quantity can be reserved.
+- Only a quantity already reserved can be released or shipped.
 
-Giả sử một SKU đang có 12 đơn vị khả dụng và 4 đơn vị đã giữ. Khi giữ thêm 3 đơn vị, trạng thái mới phải là 9 khả dụng và 7 đã giữ. Khi giải phóng 2 đơn vị, trạng thái trở thành 11 khả dụng và 5 đã giữ. Trong mọi bước, đối tượng phải duy trì các bất biến đã chọn.
+Suppose an SKU currently has 12 available units and 4 reserved units. Reserving 3 more units yields 9 available and 7 reserved. Releasing 2 units yields 11 available and 5 reserved. At every step, the object must uphold the chosen invariants.
 
-| Hành động | Điều kiện | Thay đổi trạng thái |
+| Action | Precondition | State Change |
 |---|---|---|
-| Giữ hàng (`reserve`) | Số lượng lớn hơn 0 và không vượt quá lượng khả dụng | Giảm khả dụng, tăng đã giữ |
-| Giải phóng (`release`) | Số lượng lớn hơn 0 và không vượt quá lượng đã giữ | Giảm đã giữ, tăng khả dụng |
-| Xuất hàng (`ship`) | Số lượng lớn hơn 0 và không vượt quá lượng đã giữ | Giảm số lượng đã giữ |
+| Reserve (`reserve`) | Quantity greater than 0 and not exceeding available quantity | Decrease available, increase reserved |
+| Release (`release`) | Quantity greater than 0 and not exceeding reserved quantity | Decrease reserved, increase available |
+| Ship (`ship`) | Quantity greater than 0 and not exceeding reserved quantity | Decrease reserved quantity |
 
-Các điều kiện này là chính sách của miền tồn kho. Chúng cần được bảo vệ ở đối tượng nghiệp vụ, bất kể hành động được khởi tạo từ API đặt hàng, tác vụ nền hay giao diện quản trị.
+These conditions are policies of the inventory domain. They must be protected in the business object regardless of whether the action is triggered from an ordering API, a background job, or an admin interface.
 
-## 3. Mô hình đối tượng giữ quyền thay đổi trạng thái
+## 3. Object model retaining authority over state changes
 
-Ví dụ Java sau thể hiện một đối tượng `Stock` đóng gói dữ liệu và các hành vi làm thay đổi dữ liệu đó:
+The following Java example shows a `Stock` object encapsulating data and the behaviors that mutate that data:
 
 ```java
 package com.example.inventory.domain;
@@ -105,23 +105,23 @@ public class Stock {
 }
 ```
 
-Các exception miền như `InsufficientStockException` và `QuantityNotReservedException` được lược bỏ phần khai báo để tập trung vào hành vi. Trong ứng dụng thực tế, chúng có thể mang SKU, số lượng hiện có và số lượng yêu cầu để tầng ứng dụng hoặc tầng trình bày chuyển thành kết quả phù hợp.
+Domain exceptions such as `InsufficientStockException` and `QuantityNotReservedException` have their declarations omitted to keep focus on behavior. In real applications, they can carry the SKU, current available quantity, and requested quantity so the application or presentation layer can translate them into an appropriate outcome.
 
-Có một số điểm đáng chú ý:
+Several points are worth noting:
 
-- Các trường trạng thái là `private`; mã bên ngoài không thể tùy ý gán `available` hoặc `reserved`.
-- Constructor xác lập trạng thái ban đầu hợp lệ.
-- `reserve`, `release` và `ship` diễn đạt hành động nghiệp vụ thay vì phơi bày thao tác số học.
-- Mỗi phương thức kiểm tra điều kiện trước khi thay đổi trường. Nếu điều kiện không đạt, phương thức ném lỗi và không thực hiện một phần thay đổi.
-- Các getter chỉ cung cấp thông tin cần thiết; chúng không trao quyền thay đổi trạng thái.
+- State fields are `private`; external code cannot arbitrarily assign `available` or `reserved`.
+- The constructor establishes a valid initial state.
+- `reserve`, `release`, and `ship` express business actions instead of exposing arithmetic operations.
+- Each method checks preconditions before mutating fields. If a condition fails, the method throws an error and performs no partial mutation.
+- Getters only provide necessary information; they do not grant authority to mutate state.
 
-Với cách thiết kế này, một caller không thể giảm `available` mà quên tăng `reserved`. Quy tắc về sự nhất quán giữa hai trường được giữ tại chính đối tượng quản lý chúng.
+With this design, a caller cannot decrease `available` while forgetting to increase `reserved`. The consistency rule between the two fields is maintained inside the very object that manages them.
 
-## 4. Phối hợp với tầng ứng dụng và tầng truy cập dữ liệu
+## 4. Coordinating with the application layer and data access layer
 
-Đặt hành vi trong miền không có nghĩa đối tượng miền tự tìm dữ liệu trong cơ sở dữ liệu hoặc tự gọi API HTTP. Tầng ứng dụng vẫn chịu trách nhiệm điều phối ca sử dụng: tải đối tượng, yêu cầu đối tượng thực hiện hành vi, rồi lưu kết quả qua một hợp đồng lưu trữ.
+Placing behavior in the domain does not mean domain objects query the database or call HTTP APIs themselves. The application layer remains responsible for orchestrating the use case: loading the object, asking the object to perform behavior, and saving the result through a persistence contract.
 
-Ví dụ, use case giữ hàng có thể được viết như sau:
+For example, the reserve-stock use case can be written as follows:
 
 ```java
 package com.example.inventory.application;
@@ -150,39 +150,39 @@ public class ReserveStockService {
 }
 ```
 
-`StockRepository` là hợp đồng truy xuất tồn kho. Hợp đồng có thể được đặt trong package Domain hoặc Application tùy cách tổ chức kiến trúc; adapter ở tầng hạ tầng sẽ hiện thực hợp đồng đó bằng JPA, SQL hoặc một công nghệ lưu trữ khác. Application service không tự tính lại số lượng khả dụng. Nó điều phối việc tải đối tượng, gọi `reserve` và lưu thay đổi trong giao dịch.
+`StockRepository` is the stock access contract. Depending on how the architecture is organized, the contract may be placed in the Domain or Application package; an adapter in the infrastructure layer implements that contract using JPA, SQL, or another storage technology. The application service does not compute the available quantity itself. It orchestrates loading the object, calling `reserve`, and saving the change within a transaction.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
-    H[HTTP Controller hoặc tác nhân khác] --> A[ReserveStockService]
+    H[HTTP Controller or other actor] --> A[ReserveStockService]
     A --> R[StockRepository port]
     R --> P[Stock aggregate]
-    P --> V{Đủ điều kiện giữ hàng?}
-    V -->|Có| C[Cập nhật trạng thái trong đối tượng]
-    V -->|Không| E[Trả lỗi nghiệp vụ]
-    C --> S[Lưu qua repository adapter]
-    S --> DB[(Cơ sở dữ liệu)]
+    P --> V{Conditions met to reserve?}
+    V -->|Yes| C[Update state inside object]
+    V -->|No| E[Return business error]
+    C --> S[Save via repository adapter]
+    S --> DB[(Database)]
 ```
 
-Trong sơ đồ, `Stock` là nơi quyết định hành động giữ hàng có hợp lệ theo trạng thái miền hiện tại hay không. Application service xác định khi nào gọi hành động đó và phối hợp lưu trữ. Repository adapter chịu trách nhiệm ánh xạ và giao tiếp với cơ sở dữ liệu.
+In this diagram, `Stock` decides whether the reservation action is valid based on current domain state. The application service determines when to invoke that action and coordinates persistence. The repository adapter handles mapping and communicating with the database.
 
-## 5. Từ đóng gói đối tượng đến Aggregate
+## 5. From object encapsulation to Aggregate
 
-Khi một quy tắc liên quan đến nhiều đối tượng, cần xác định nhóm dữ liệu nào phải thay đổi nhất quán cùng nhau. Trong thiết kế miền, một **aggregate** là một cụm đối tượng được quản lý qua một điểm vào gọi là **aggregate root**. Aggregate root bảo vệ các bất biến thuộc phạm vi cụm đó và kiểm soát cách bên ngoài yêu cầu thay đổi.
+When a rule spans multiple objects, you need to identify which group of data must change consistently together. In domain design, an **aggregate** is a cluster of objects managed through a single entry point called the **aggregate root**. The aggregate root protects invariants belonging to that cluster's scope and controls how external code requests changes.
 
-Ví dụ tồn kho ở trên có thể được mô hình hóa thành aggregate `Stock` với SKU, số lượng khả dụng và số lượng đã giữ. Mã bên ngoài tải aggregate qua repository và yêu cầu root thực hiện hành vi. Nếu sau này mô hình có thêm các bản ghi phân bổ theo kho hoặc lô hàng, cần quyết định liệu chúng phải nằm trong cùng aggregate để bảo đảm một bất biến tức thời hay có thể được phối hợp bằng quy trình khác.
+The inventory example above can be modeled as a `Stock` aggregate with SKU, available quantity, and reserved quantity. External code loads the aggregate via the repository and asks the root to perform behaviors. If the model later adds allocation records by warehouse or batch, you must decide whether they must reside in the same aggregate to enforce an immediate invariant or can be coordinated via another process.
 
-Không nên đưa tất cả dữ liệu liên quan đến một nghiệp vụ vào cùng một aggregate. Aggregate lớn làm tăng phạm vi khóa, số dữ liệu phải tải và khả năng xung đột khi nhiều người dùng cập nhật. Hãy gom những dữ liệu cần được kiểm soát nhất quán trong cùng một ranh giới giao dịch; những phần khác có thể được liên kết bằng ID và phối hợp qua application service hoặc sự kiện miền.
+Do not put all data related to a business area into one giant aggregate. Large aggregates increase lock scope, the amount of data loaded, and contention when multiple users update concurrently. Group only the data that must be controlled consistently within the same transaction boundary; other parts can be linked by ID and coordinated through application services or domain events.
 
-Một quy tắc chỉ liên quan đến một đối tượng thường phù hợp với phương thức trên entity hoặc value object đó. Quy tắc phối hợp nhiều khái niệm miền nhưng không thuộc tự nhiên về một entity có thể được đặt trong domain service hoặc domain policy. Không cần ép mọi hành vi vào aggregate root nếu điều đó làm mô hình khó hiểu.
+A rule involving a single object usually fits a method on that entity or value object. A rule coordinating multiple domain concepts that does not naturally belong to one entity can be placed in a domain service or domain policy. There is no need to force every behavior into an aggregate root if doing so makes the model harder to understand.
 
-## 6. Khi nào nên dùng Value Object hoặc Domain Service?
+## 6. When to use a Value Object or Domain Service?
 
-Đặt hành vi cùng dữ liệu liên quan không có nghĩa mọi dữ liệu đều phải trở thành entity có ID và vòng đời riêng.
+Placing behavior with related data does not mean all data must become an entity with an ID and independent lifecycle.
 
-**Value Object** biểu diễn một giá trị được xác định bởi nội dung của nó, thường bất biến. Ví dụ `Money` có thể giữ số tiền và loại tiền, đồng thời cung cấp phép cộng hoặc so sánh có kiểm tra loại tiền. Việc đưa hành vi vào value object giúp tránh các phép tính tiền tùy tiện rải rác trong nhiều service.
+A **Value Object** represents a value defined by its content and is usually immutable. For example, `Money` can hold an amount and currency while providing addition or comparison with currency checking. Putting behavior on value objects avoids arbitrary monetary calculations scattered across services.
 
 ```java
 public record Money(long minorUnits, Currency currency) {
@@ -201,33 +201,33 @@ public record Money(long minorUnits, Currency currency) {
 }
 ```
 
-Ví dụ dùng đơn vị nhỏ nhất của tiền tệ (chẳng hạn xu) để tránh sai số dấu phẩy động. Một ứng dụng thực tế cần quy định rõ cách làm tròn và cách biểu diễn đơn vị tiền tệ theo nghiệp vụ.
+This example uses the smallest currency unit (such as cents) to avoid floating-point inaccuracies. A real application needs to specify rounding and currency unit representation according to business requirements.
 
-**Domain Service** phù hợp với một quyết định nghiệp vụ có ý nghĩa miền nhưng không thuộc tự nhiên về một entity hoặc value object duy nhất. Chẳng hạn, chính sách phân bổ đơn hàng cho nhiều kho có thể cần so sánh khả năng đáp ứng của một số kho. Service này nên nhận các khái niệm miền cần thiết và trả về quyết định hoặc kết quả miền. Việc tải dữ liệu và phối hợp repository thường vẫn do tầng ứng dụng đảm nhiệm.
+A **Domain Service** suits a business decision with domain meaning that does not naturally belong to a single entity or value object. For instance, a policy allocating an order across multiple warehouses may need to compare fulfillment capacity across several warehouses. This service should accept the required domain concepts and return a domain decision or result. Loading data and coordinating repositories usually remain the application layer's job.
 
-## 7. Vì sao mô hình chỉ có getter và setter dễ gây lỗi?
+## 7. Why are getter-and-setter-only models error-prone?
 
-Một mô hình chỉ chứa dữ liệu, thường được gọi là *anemic domain model*, có thể phù hợp với một số ứng dụng thiên về CRUD đơn giản. Nhưng khi có nhiều quy tắc trạng thái, nó dễ dẫn đến việc các service bên ngoài trở thành nơi duy nhất biết cách thay đổi dữ liệu đúng.
+A data-only model, often called an *anemic domain model*, can fit some simple CRUD-oriented applications. However, when there are many state rules, it tends to make external services the only places that know how to mutate data safely.
 
-Ví dụ, một `Stock` chỉ cung cấp `getAvailable()`, `setAvailable(...)`, `getReserved()` và `setReserved(...)`. Mỗi service phải nhớ giảm một trường và tăng trường còn lại, kiểm tra số lượng dương và ngăn vượt mức. Một luồng quên một bước có thể lưu trạng thái không hợp lệ. Khi quy tắc thay đổi, phải tìm và cập nhật mọi nơi đang sửa các trường đó.
+For example, a `Stock` that only exposes `getAvailable()`, `setAvailable(...)`, `getReserved()`, and `setReserved(...)` forces every service to remember to decrement one field, increment the other, verify a positive quantity, and prevent over-reservation. One flow forgetting a step can persist an invalid state. When a rule changes, you must find and update every place modifying those fields.
 
-Mô hình có hành vi giúp caller nói rõ ý định (`reserve`, `release`, `ship`) và để đối tượng tự thực thi điều kiện. Tuy nhiên, không nên xem mọi setter đều sai hoặc mọi lớp dữ liệu đều cần nhiều phương thức. DTO dùng để truyền dữ liệu qua ranh giới HTTP, message hoặc truy vấn có thể chỉ chứa dữ liệu. Điều cần tránh là dùng DTO hoặc entity lưu trữ như một mô hình miền có thể bị sửa tùy tiện trong nhiều tầng.
+A behavioral model lets callers state their intent (`reserve`, `release`, `ship`) and lets the object enforce the preconditions itself. Still, not every setter is wrong and not every data class needs many methods. DTOs used to transfer data across HTTP, messaging, or query boundaries may contain only data. What should be avoided is treating a DTO or persistence entity as a domain model that can be mutated arbitrarily across multiple layers.
 
-## 8. Bảo vệ trạng thái khi có nhiều yêu cầu đồng thời
+## 8. Protecting state under concurrent requests
 
-Các phương thức miền bảo vệ bất biến trong một lần thực thi trên một đối tượng. Nhưng trong ứng dụng nhiều người dùng, hai giao dịch có thể cùng đọc một lượng tồn kho cũ. Nếu mỗi giao dịch đều thấy đủ hàng, cả hai có thể cùng giữ hàng và tổng số lượng yêu cầu vượt quá tồn kho thực tế.
+Domain methods protect invariants within a single execution on an object. Yet in a multi-user application, two transactions can read the same stale stock count at the same time. If both see sufficient stock, both might reserve stock and push the total reserved beyond actual inventory.
 
-Vì vậy, đóng gói trong mô hình miền cần đi cùng cơ chế nhất quán ở tầng lưu trữ. Các lựa chọn thường gặp gồm:
+Therefore, encapsulation in the domain model must be paired with consistency mechanisms in the persistence layer. Common options include:
 
-- **Optimistic locking:** dùng phiên bản (`@Version` trong JPA) để phát hiện một giao dịch đã cập nhật cùng bản ghi trước đó. Giao dịch xung đột cần được thử lại hoặc trả kết quả phù hợp.
-- **Pessimistic locking:** khóa bản ghi trong thời gian giao dịch để hạn chế các cập nhật đồng thời, đổi lại có thể tăng thời gian chờ và nguy cơ tranh chấp khóa.
-- **Cập nhật có điều kiện tại cơ sở dữ liệu:** dùng câu lệnh nguyên tử, chẳng hạn chỉ giảm số lượng nếu `available >= quantity`, rồi kiểm tra số dòng được cập nhật.
+- **Optimistic locking:** uses a version (`@Version` in JPA) to detect whether another transaction updated the same record earlier. Conflicting transactions must be retried or return an appropriate result.
+- **Pessimistic locking:** locks the record for the duration of the transaction to restrict concurrent updates, at the cost of higher wait times and lock contention risk.
+- **Conditional database updates:** uses atomic statements—for example, decrementing quantity only if `available >= quantity`—and checking the number of updated rows.
 
-Chọn cách nào tùy mức độ tranh chấp, yêu cầu hiệu năng và khả năng của hệ quản trị dữ liệu. Giao dịch và khóa bảo vệ tính nhất quán giữa các giao dịch; chúng không thay thế quy tắc nghiệp vụ trong mô hình. Ngược lại, chỉ có phương thức `reserve` trong Java cũng không tự giải quyết được tình huống nhiều tiến trình cập nhật cùng dữ liệu.
+Which option to choose depends on contention levels, performance requirements, and database capabilities. Transactions and locks protect consistency across transactions; they do not replace business rules in the model. Conversely, having a `reserve` method in Java alone cannot solve multiple processes updating the same data simultaneously.
 
-## 9. Kiểm thử hành vi và bất biến
+## 9. Testing behavior and invariants
 
-Vì quy tắc được đặt cùng dữ liệu, có thể kiểm thử trực tiếp đối tượng miền mà không cần khởi động Spring hoặc kết nối cơ sở dữ liệu.
+Because rules live with data, domain objects can be tested directly without booting Spring or connecting to a database.
 
 ```java
 class StockTest {
@@ -265,25 +265,25 @@ class StockTest {
 }
 ```
 
-Các kiểm thử này xác minh cả kết quả hợp lệ lẫn việc đối tượng không đổi trạng thái khi hành động bị từ chối. Ngoài ra, nên có:
+These tests verify both valid outcomes and that the object does not mutate state when an action is rejected. In addition, you should have:
 
-- Kiểm thử application service để xác minh use case tải đúng aggregate, gọi hành vi và lưu khi phù hợp.
-- Kiểm thử tích hợp repository để xác minh dữ liệu được ánh xạ và lưu/đọc đúng.
-- Kiểm thử tích hợp đồng thời nếu nghiệp vụ có nguy cơ tranh chấp cập nhật, nhằm xác minh optimistic locking, khóa hoặc cập nhật có điều kiện hoạt động như mong đợi.
+- Application service tests to verify the use case loads the right aggregate, invokes behavior, and saves when appropriate.
+- Repository integration tests to verify data is mapped, saved, and read back properly.
+- Concurrency integration tests if the business has update contention risks, to verify optimistic locking, locks, or conditional updates behave as expected.
 
-## 10. Cách quyết định nơi đặt hành vi
+## 10. How to decide where to place behavior
 
-Khi thêm một quy tắc hoặc thao tác thay đổi dữ liệu, hãy tự hỏi:
+When adding a rule or data-mutating operation, ask yourself:
 
-1. Dữ liệu nào phải thay đổi cùng nhau để giữ một bất biến?
-2. Đối tượng hoặc aggregate nào có đủ thông tin và ngữ nghĩa để quyết định thao tác có hợp lệ không?
-3. Có thể cung cấp một phương thức diễn đạt ý định nghiệp vụ thay vì cho phép caller sửa từng trường không?
-4. Quy tắc có được bảo vệ khi cùng hành động được gọi từ nhiều use case khác nhau không?
-5. Nếu quy tắc liên quan nhiều aggregate hoặc dữ liệu ngoài, cần domain service, application orchestration hay một quy trình bất đồng bộ?
-6. Cơ chế giao dịch và kiểm soát cập nhật đồng thời nào cần thiết để bảo vệ dữ liệu đã lưu?
+1. Which pieces of data must change together to maintain an invariant?
+2. Which object or aggregate has enough information and semantics to decide whether the operation is valid?
+3. Can we provide a method expressing business intent instead of letting callers modify individual fields?
+4. Is the rule protected when the same action is invoked from multiple different use cases?
+5. If the rule involves multiple aggregates or external data, does it need a domain service, application orchestration, or an asynchronous workflow?
+6. What transaction and concurrency-control mechanisms are needed to protect persisted data?
 
-Đừng gom mọi thứ vào một đối tượng lớn chỉ để nói rằng dữ liệu và hành vi luôn ở cùng nhau. Ranh giới tốt là ranh giới giúp xác định ai sở hữu trạng thái, ai có quyền thay đổi nó và bất biến nào phải được giữ trong mỗi giao dịch.
+Do not cram everything into one massive object merely to claim that data and behavior always stay together. Good boundaries clarify who owns state, who has authority to change it, and which invariants must hold in each transaction.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Đặt hành vi cùng dữ liệu liên quan giúp đối tượng nghiệp vụ kiểm soát cách trạng thái của nó thay đổi. Thay vì để nhiều service đọc rồi sửa các trường công khai, hãy cung cấp hành động có ý nghĩa như `reserve`, `release` hoặc `ship`, kiểm tra điều kiện và cập nhật trạng thái trong cùng một nơi. Dùng aggregate để bảo vệ các bất biến cần nhất quán cùng nhau, value object cho khái niệm giá trị và domain service cho quyết định không thuộc tự nhiên về một đối tượng. Tầng ứng dụng vẫn điều phối ca sử dụng, tầng hạ tầng vẫn lưu trữ dữ liệu; giao dịch và cơ chế kiểm soát đồng thời bảo vệ tính nhất quán khi nhiều yêu cầu cùng cập nhật. Mức độ đóng gói và ranh giới aggregate cần phù hợp với quy tắc thực tế của hệ thống.
+Placing behavior with related data helps a business object control how its state changes. Instead of letting multiple services read and then mutate public fields, provide meaningful actions like `reserve`, `release`, or `ship` that validate preconditions and update state in one place. Use aggregates to protect invariants that must stay consistent together, value objects for value-based concepts, and domain services for decisions that do not naturally belong to a single object. The application layer still orchestrates use cases, and the infrastructure layer still persists data; transactions and concurrency controls protect consistency when multiple requests update together. The degree of encapsulation and aggregate boundaries should match the real rules of the system.

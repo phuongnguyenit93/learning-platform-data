@@ -1,26 +1,26 @@
-# Va chạm băm, nhiều môđun và xác minh kết quả
+# Hash Collisions, Multiple Moduli, and Result Verification
 
-Trong **tìm kiếm chuỗi (string matching)**, băm chuỗi giúp so sánh nhanh dấu vân tay của các đoạn văn bản. Thay vì duyệt từng ký tự của mọi đoạn dài m, ta có thể tính **hash của một đoạn** với thời gian O(1) sau khi tiền xử lý prefix hash và powers. Đây là ý tưởng đứng sau **Rabin–Karp**, so sánh substring bằng rolling hash và nhiều thuật toán trên chuỗi khác.
+In **string matching**, string hashing allows fast comparison of text-segment fingerprints. Instead of scanning every character of every length-`m` slice, we can compute a **slice hash** in O(1) time after precomputing prefix hashes and powers. That is the idea behind **Rabin–Karp**, rolling-hash substring comparison, and many other string algorithms.
 
-Tuy nhiên, một mã băm **không phải chính chuỗi gốc**. Hai chuỗi khác nhau vẫn có thể cho ra cùng hash: đó là **va chạm băm (hash collision)**. Vì vậy cần phân biệt ba mức bảo đảm:
+However, a hash code **is not the original string itself**. Two distinct strings can still produce the same hash: that is a **hash collision**. Therefore we must distinguish three levels of guarantee:
 
-1. **Một môđun:** so sánh một hash, nhanh nhưng có rủi ro va chạm.
-2. **Nhiều môđun:** so sánh nhiều hash, thường giảm rủi ro trong giả định thống kê phù hợp, nhưng **không chứng minh hai chuỗi bằng nhau**.
-3. **Xác minh ký tự gốc:** khi hash trùng, so lại nội dung thực tế. Đây là cách biến một bộ lọc có xác suất sai thành một **thuật toán tìm kiếm cho kết quả chính xác tuyệt đối**.
+1. **Single modulus:** compares one hash; fast, but carries collision risk.
+2. **Multiple moduli:** compares multiple hashes; generally reduces risk under suitable statistical assumptions, yet **does not prove two strings are equal**.
+3. **Original-character verification:** when hashes match, inspect the actual characters. This turns a probabilistic filter into a **string-matching algorithm with absolute exactness**.
 
-Bài học thuộc nhóm **Tìm kiếm chuỗi**, tập trung vào polynomial rolling hash, công thức prefix/substrings, cách chọn base và môđun, việc dùng hai môđun, xác minh kết quả, những giới hạn của mô hình xác suất và code **Java 17+ chạy độc lập**.
+This lesson belongs to **String Searching**, focusing on polynomial rolling hashes, prefix/substring formulas, choosing bases and moduli, double hashing, match verification, limitations of probabilistic models, and **standalone Java 17+** code.
 
-Ví dụ nổi bật: hai chuỗi **"Aa"** và **"BB"** khác nhau nhưng có **cùng hash đa thức với base 31**, ngay cả khi tính trên **hai môđun nguyên tố khác nhau**. Do đó, nhiều môđun **không thay thế** việc xác minh ký tự nếu bài đòi kết quả không sai.
+A striking example: the two distinct strings **"Aa"** and **"BB"** have the **exact same polynomial hash with base 31**, even when evaluated under **two different prime moduli**. Thus multiple moduli **do not replace** character verification when exact results are required.
 
-## 1. Phân biệt chuỗi, hash và kết quả tìm kiếm
+## 1. Distinguishing Strings, Hashes, and Search Results
 
-Bài toán cơ bản: cho văn bản **text** có n ký tự và mẫu **pattern** có m ký tự, tìm mọi vị trí i sao cho:
+The basic problem: given **text** of length `n` and **pattern** of length `m`, find all positions `i` such that:
 
 **text[i .. i+m−1] = pattern**.
 
-Trong bài Java này, vị trí được tính theo **UTF-16 code units**, giống với **String.length()**, **String.charAt()**, **String.substring()** và **String.regionMatches()**. Vị trí đánh số từ 0.
+In this Java lesson, positions are measured in **UTF-16 code units**, matching **String.length()**, **String.charAt()**, **String.substring()**, and **String.regionMatches()**. Positions are 0-based.
 
-Ví dụ:
+Example:
 
 ~~~text
 text    = abracadabra
@@ -28,111 +28,111 @@ pattern = abra
 match positions (0-based) = [0, 7]
 ~~~
 
-Định nghĩa ba khái niệm:
+Define three concepts:
 
-- **Exact match:** mọi ký tự của đoạn text và pattern đều bằng nhau.
-- **Hash candidate:** hash của đoạn text bằng hash của pattern; chỉ cho biết đoạn **có thể** khớp.
-- **False positive / va chạm gây nhận nhầm:** hash bằng nhau nhưng nội dung thực tế khác nhau.
+- **Exact match:** every character of the text slice and pattern are equal.
+- **Hash candidate:** the text slice's hash equals the pattern's hash; indicates only that the slice **might** match.
+- **False positive / collision mismatch:** hashes are equal while actual contents differ.
 
-Một thuật toán an toàn có thể dùng hash để **lọc nhanh ứng viên**, rồi dùng phép so sánh chuỗi để **quyết định chính thức**.
+A safe algorithm can use hashes to **filter candidates quickly**, and then string comparison to **decide officially**.
 
-### Tính chất quan trọng
+### Key Property
 
-Nếu hai chuỗi cùng chiều dài và **thực sự giống nhau**, cùng công thức hash và cùng tham số chắc chắn tạo ra hash bằng nhau.
+If two strings have the same length and are **truly identical**, the same hash formula and parameters always produce equal hashes.
 
-Chiều ngược lại **không đúng**:
+The converse **is false**:
 
-**hash(A)=hash(B) không kéo theo A=B.**
+**hash(A)=hash(B) does not imply A=B.**
 
-Đây là bất đối xứng cơ bản. Hash khác nhau thì chắc chắn hai chuỗi khác nhau; hash trùng nhau thì cần thêm bằng chứng.
+This is the fundamental asymmetry. Unequal hashes prove two strings differ; matching hashes require further evidence.
 
-## 2. Va chạm băm là điều không thể loại trừ bằng môđun hữu hạn
+## 2. Collisions Cannot Be Eliminated by Any Finite Modulus
 
-Giả sử hash nhận giá trị trong tập **{0,1,...,p−1}**, chỉ có p kết quả có thể.
+Suppose a hash takes values in **{0,1,...,p−1}**, giving only `p` possible outputs.
 
-Trong khi đó, số chuỗi có thể tạo ra từ bảng chữ cái nhiều ký tự và độ dài tăng dần là vô hạn. Theo **nguyên lý Dirichlet (pigeonhole principle)**, sẽ tồn tại các chuỗi khác nhau cho cùng hash.
+Meanwhile, the number of strings over a multi-character alphabet of growing length is infinite. By the **pigeonhole principle**, distinct strings producing the same hash must exist.
 
-Ngay cả khi chỉ xét những chuỗi có một độ dài cố định L, nếu số chuỗi có thể có lớn hơn p, va chạm là tất yếu.
+Even restricting to strings of a fixed length `L`, whenever the number of possible strings exceeds `p`, collisions are inevitable.
 
-Với hai môđun p₁,p₂, một cặp hash nhiều nhất có **p₁p₂ khả năng**. Nếu không gian chuỗi lớn hơn số này, vẫn phải có va chạm.
+With two moduli `p₁,p₂`, a hash pair has at most **`p₁p₂` possibilities**. If the string space exceeds that count, collisions still must exist.
 
-**Kết luận:** tăng kích thước hash có thể làm va chạm ít gặp hơn trong mô hình ngẫu nhiên, nhưng **không thể biến hash hữu hạn thành một ánh xạ một-một trên mọi chuỗi**.
+**Conclusion:** enlarging the hash range can make collisions rarer under random models, but **cannot make a finite hash a one-to-one mapping over all strings**.
 
-### Va chạm ngẫu nhiên khác va chạm có chủ đích
+### Accidental Collisions vs. Adversarial Collisions
 
-- **Dữ liệu thông thường:** các chuỗi có thể ít cấu trúc nhằm đánh vào hàm hash; môđun và base tốt giúp giảm xác suất false positive.
-- **Dữ liệu đối kháng:** đối thủ có thể biết thuật toán/base và cố tình tạo chuỗi va chạm. Các tuyên bố kiểu "xác suất chỉ 1 trên 10¹⁸" không tự động đúng với dữ liệu được chọn sau khi biết tham số.
+- **Typical inputs:** strings are unlikely to be structured against the hash function; good moduli and bases lower false-positive probability.
+- **Adversarial inputs:** an adversary can know the algorithm/base and deliberately craft colliding strings. Claims like “probability is only 1 in 10¹⁸” do not automatically hold when inputs are chosen after knowing the parameters.
 
-Trong các bài chấm thuật toán, nhiều trường hợp dữ liệu được thiết kế đặc biệt để bắt lỗi **coi hash bằng nhau là chuỗi bằng nhau**.
+In algorithm grading systems, many test cases are specifically crafted to catch solutions that **treat equal hashes as equal strings**.
 
-## 3. Ví dụ va chạm cụ thể: "Aa" và "BB"
+## 3. Concrete Collision Example: "Aa" and "BB"
 
-Dùng polynomial hash của chuỗi hai ký tự với **base=31**, mã ký tự là giá trị Unicode UTF-16 và cộng thêm 1:
+Using a two-character polynomial hash with **base=31**, character code equal to UTF-16 Unicode value plus 1:
 
 **H(s₀s₁) = (code(s₀)+1)·31 + (code(s₁)+1).**
 
-Đối với **"Aa"**:
+For **"Aa"**:
 
 ~~~text
 'A' = 65, 'a' = 97
 H("Aa") = 66*31 + 98 = 2144
 ~~~
 
-Đối với **"BB"**:
+For **"BB"**:
 
 ~~~text
 'B' = 66
 H("BB") = 67*31 + 67 = 2144
 ~~~
 
-Hai chuỗi **khác nhau** nhưng có cùng hash nguyên **2144**, thậm chí **trước khi lấy môđun**.
+Two **distinct** strings have the exact same integer hash **2144**, even **before taking any modulus**.
 
-Bây giờ chọn **hai số nguyên tố khác nhau**:
+Now choose **two distinct primes**:
 
 - p₁=101 → 2144 mod 101 = **23**.
 - p₂=103 → 2144 mod 103 = **84**.
 
-Cặp hash của cả hai chuỗi đều là:
+The hash pair for both strings is identical:
 
 **(23,84)**.
 
-Nếu text="BB", pattern="Aa" và chỉ tin vào hai hash, thuật toán sẽ báo sai rằng pattern xuất hiện ở vị trí 0.
+If `text="BB"`, `pattern="Aa"` and the solver trusts only the two hashes, it falsely reports a match at position 0.
 
-Nếu kiểm tra ký tự:
+When checking characters:
 
-**"BB" ≠ "Aa"**, nên kết quả đúng là **không có vị trí khớp**.
+**"BB" ≠ "Aa"**, so the true result is **no matches**.
 
-Đây là ví dụ thực tế để chứng minh:
+This concrete example demonstrates:
 
-> **Hai môđun với cùng base vẫn có thể va chạm đồng thời, thậm chí khi mỗi môđun là số nguyên tố.**
+> **Two moduli with the same base can still collide simultaneously, even when both moduli are prime.**
 
-Sử dụng hai base khác nhau sẽ tránh chính ví dụ đồng nhất đa thức trên base=31, nhưng không tạo ra bảo đảm tuyệt đối cho mọi chuỗi.
+Using two different bases avoids this specific integer-polynomial identity at base=31, but provides no absolute guarantee across all strings.
 
-### Liên hệ với String.hashCode() của Java
+### Connection to Java's `String.hashCode()`
 
-Java String.hashCode() cũng sử dụng lược đồ đa thức với hệ số 31 trong số học nguyên 32-bit. Cặp **"Aa"** và **"BB"** là ví dụ va chạm hashCode quen thuộc.
+Java `String.hashCode()` also uses a polynomial scheme with multiplier 31 in 32-bit integer arithmetic. `"Aa"` and `"BB"` are a classic `hashCode` collision pair.
 
-Điều quan trọng: **String.equals() không chỉ so hashCode()**. Hai String có hashCode trùng nhau nhưng nội dung khác nhau vẫn được phân biệt bởi equals().
+Crucially: **`String.equals()` does not compare only `hashCode()`**. Two Strings with the same `hashCode` and different contents are still distinguished by `equals()`.
 
-Không được lấy hashCode() làm **định danh duy nhất** của một chuỗi.
+Never use `hashCode()` as a **unique identifier** of a string.
 
-## 4. Polynomial rolling hash: công thức chuẩn
+## 4. Polynomial Rolling Hash: Standard Formula
 
-Cho chuỗi s có độ dài n, mã hóa mỗi ký tự thành số nguyên aᵢ. Chọn **base B** và **môđun nguyên dương p**.
+Given string `s` of length `n`, encode each character as an integer `aᵢ`. Choose **base `B`** and **positive modulus `p`**.
 
-Ta dùng công thức hash theo chiều trái sang phải:
+Use the left-to-right hash formula:
 
 **H(s) = (a₀·B^(n−1) + a₁·B^(n−2) + ... + aₙ₋₁) mod p.**
 
-Để mã ký tự không bằng 0, chương trình dùng:
+To keep character codes non-zero, the program uses:
 
 **aᵢ = s.charAt(i) + 1**.
 
-Đây là lựa chọn mã hóa; điều kiện bắt buộc là cách mã hóa **nhất quán** giữa text và pattern. Nếu một bên cộng 1 còn bên kia không cộng, kết quả sẽ sai.
+This is an encoding choice; the mandatory condition is that encoding be **consistent** between text and pattern. Adding 1 on one side without the other breaks correctness.
 
-### Tính tăng dần
+### Incremental Computation
 
-Ta có thể tính hash từ trái sang phải:
+We can compute the hash from left to right:
 
 ~~~text
 h = 0
@@ -140,9 +140,9 @@ for each character ch:
     h = (h * B + code(ch)) mod p
 ~~~
 
-Mỗi bước dùng kết quả của prefix trước. Đây là tính chất làm hash "rolling" dễ tính.
+Each step builds on the previous prefix's result. This property is what makes “rolling” hashes straightforward to maintain.
 
-Ví dụ với base=31, mã char+1 và chuỗi "Aa":
+Example with `base=31`, `char+1` encoding, and `"Aa"`:
 
 ~~~text
 h0 = 0
@@ -150,92 +150,92 @@ h1 = (0*31 + 66) = 66
 h2 = (66*31 + 98) = 2144
 ~~~
 
-Sau khi lấy môđun, số luôn nằm trong [0,p−1].
+After taking modulo, values stay within `[0,p−1]`.
 
-### Đặc điểm của mã hóa UTF-16
+### Characteristics of UTF-16 Encoding
 
-Java String.charAt() trả **một UTF-16 code unit**. Với ký tự ngoài Basic Multilingual Plane như emoji, Java dùng **hai code units (surrogate pair)**.
+Java `String.charAt()` returns **one UTF-16 code unit**. For characters outside the Basic Multilingual Plane such as emoji, Java uses **two code units (a surrogate pair)**.
 
-Nếu cần vị trí theo **Unicode code points**, phải chuyển cả text và pattern sang các dãy code points rồi định nghĩa lại chỉ số. Code trong bài giữ **String indexing semantics** vì đây là cách thường gặp ở bài xử lý String Java.
+If positions are required in **Unicode code points**, convert both text and pattern to code-point sequences and redefine indices accordingly. The code here keeps **String indexing semantics**, which is standard for Java String-processing problems.
 
-## 5. Prefix hash và power để lấy hash đoạn O(1)
+## 5. Prefix Hash and Powers for O(1) Substring Hashing
 
-Để so sánh nhiều substring, cần hai mảng:
+To compare many substrings, maintain two arrays:
 
-- **prefix[i]**: hash của s[0..i−1], độ dài i.
-- **power[k]**: B^k mod p.
+- **prefix[i]**: hash of `s[0..i−1]`, of length `i`.
+- **power[k]**: `B^k mod p`.
 
-Khởi tạo:
+Initialization:
 
 **prefix[0]=0**, **power[0]=1**.
 
-Cập nhật:
+Recurrence:
 
 **prefix[i+1] = (prefix[i]·B + aᵢ) mod p**.
 
 **power[i+1] = (power[i]·B) mod p**.
 
-Với đoạn **[l,r)** (l bao gồm, r không bao gồm):
+For segment **[l,r)** (`l` inclusive, `r` exclusive):
 
 **hash(l,r) = (prefix[r] − prefix[l]·power[r−l]) mod p**.
 
-### Vì sao công thức đúng?
+### Why Is the Formula Correct?
 
-Hash của prefix dài r bao gồm:
+The hash of the prefix of length `r` consists of:
 
-- Hash phần s[0..l−1] nhưng được nhân thêm B^(r−l).
-- Cộng hash của đoạn s[l..r−1].
+- The hash of `s[0..l−1]` multiplied further by `B^(r−l)`.
+- Plus the hash of `s[l..r−1]`.
 
-Do đó:
+Hence:
 
 **prefix[r] = prefix[l]·B^(r−l) + hash(l,r) (mod p)**.
 
-Chuyển vế được công thức trên.
+Rearranging yields the formula above.
 
-### Chuẩn hóa kết quả về [0,p−1]
+### Normalizing Results to `[0,p−1]`
 
-Trong Java, phép % với số âm có thể cho kết quả âm. Vì thế dùng:
+In Java, `%` on a negative operand can yield a negative result. Hence write:
 
 ~~~java
 long removed = prefix[l] * power[r - l] % mod;
 long result = (prefix[r] - removed + mod) % mod;
 ~~~
 
-Vì prefix[r] và removed đều trong [0,mod−1], hiệu nằm trong [−(mod−1),mod−1]. Cộng một mod là đủ để không âm trước phép %.
+Since `prefix[r]` and `removed` both lie in `[0,mod−1]`, their difference lies in `[−(mod−1),mod−1]`. Adding `mod` once suffices to keep it non-negative before `%`.
 
-### Công thức dùng cho cả hash text và pattern
+### Using the Formula for Both Text and Pattern
 
-Ta tính hash của pattern cũng bằng cùng base/môđun; sau đó duyệt các vị trí i từ 0 tới n−m, so:
+Compute the pattern's hash with the same base/modulus; then iterate `i` from `0` to `n−m` comparing:
 
 **hashText(i,i+m) == hashPattern(0,m).**
 
-Nhờ công thức đã chuẩn hóa, hai đoạn cùng chiều dài có thể so trực tiếp mà không phụ thuộc vị trí trong chuỗi gốc.
+Thanks to the normalized formula, two equal-length slices can be compared directly regardless of where they appear in the source string.
 
-## 6. Một môđun: nhanh nhưng chưa phải kiểm tra bằng nhau
+## 6. Single Modulus: Fast, Not an Equality Test
 
-Giả sử dùng p=1_000_000_007, B hợp lệ. Mỗi substring có một số hash trong khoảng 0..p−1.
+Suppose `p=1_000_000_007` and `B` is valid. Every substring maps to an integer in `0..p−1`.
 
-Trong dữ liệu giống ngẫu nhiên và dưới một mô hình phân bố hash tương đối đều, hai chuỗi khác nhau có thể được kỳ vọng va chạm khoảng 1/p. Đây là **heuristic xác suất**, không phải định lý cho **mọi cặp chuỗi với base cố định**.
+On random-like data under a roughly uniform hash distribution model, two distinct strings might collide with expected rate `1/p`. That is a **probabilistic heuristic**, not a theorem for **all string pairs under a fixed base**.
 
-Nếu có T phép so sánh độc lập tương tự, rủi ro xuất hiện ít nhất một va chạm có thể tích lũy. Nếu một bài kiểm tra hàng triệu substring hoặc nhiều input do đối thủ thiết kế, chỉ tin vào một hash là nguy hiểm.
+Across `T` similar independent comparisons, the risk of at least one collision accumulates. If a problem compares millions of substrings or faces adversarial inputs, relying on a single hash is risky.
 
-### Không đồng nhất xác suất với tính đúng
+### Never Conflate Probability with Correctness
 
-- **"Thường đúng":** kết quả dựa hoàn toàn vào hash, chấp nhận xác suất sai trong mô hình thích hợp.
-- **"Luôn đúng":** kết quả được xác minh bằng nội dung gốc hoặc dùng thuật toán so khớp xác định.
+- **“Usually right”:** results rely purely on hashes, accepting a failure probability under an appropriate model.
+- **“Always right”:** results are verified against actual content or produced by a deterministic matching algorithm.
 
-Bài cần câu trả lời chính xác nên ưu tiên phương án **hash lọc ứng viên + xác minh** hoặc KMP/Z thay vì dùng lời hứa rằng "môđun đã lớn nên không thể collision".
+When exact answers are required, prefer **hash candidate filtering + verification** or KMP/Z rather than claiming “the modulus is big enough so collisions cannot happen.”
 
-## 7. Hai môđun: tăng độ tin cậy như thế nào?
+## 7. Two Moduli: How Does Reliability Improve?
 
-Dùng đồng thời:
+Use simultaneously:
 
-- Hash thứ nhất: **(B₁,p₁)**.
-- Hash thứ hai: **(B₂,p₂)**.
+- First hash: **(B₁,p₁)**.
+- Second hash: **(B₂,p₂)**.
 
-Mỗi đoạn nhận một **cặp hash (h₁,h₂)**. Chỉ coi là ứng viên khi **cả hai thành phần bằng nhau**.
+Each slice receives a **hash pair `(h₁,h₂)`**. It becomes a candidate only when **both components match**.
 
-Ví dụ cấu hình mạnh hơn trong code:
+Example stronger configuration in code:
 
 ~~~text
 p1 = 1,000,000,007
@@ -245,65 +245,65 @@ p2 = 1,000,000,009
 B2 = 972,663,749
 ~~~
 
-Hai p đều là số nguyên tố lớn, các base nằm trong miền hợp lệ 1<B<p và khác nhau.
+Both `p` values are large primes, and the bases lie within `1<B<p` and are distinct.
 
-Nếu cả hai hash cùng có phân bố gần đều và hành vi va chạm đủ độc lập, mô hình đơn giản cho rủi ro một cặp khác nhau trùng cả hai là khoảng **1/(p₁·p₂)**.
+If both hashes behave roughly uniformly and independently, a simple heuristic for collision probability on a pair of distinct strings is about **`1/(p₁·p₂)`**.
 
-**Nhưng đây không phải bảo đảm phổ quát.** Hai phép băm có thể tương quan; đặc biệt nếu dùng cùng base, va chạm ở cấp đa thức có thể được bảo toàn ở **mọi môđun**, như "Aa" và "BB".
+**Yet this is not a universal guarantee.** Two hashes can correlate; notably, using the same base preserves integer-polynomial collisions across **every modulus**, as seen with `"Aa"` and `"BB"`.
 
-### Điều kiện cần khi dùng ước lượng xác suất
+### Required Assumptions When Using Probabilistic Estimates
 
-Một phân tích xác suất có ý nghĩa phải nêu:
+Any meaningful probabilistic analysis must state:
 
-- Tham số base có được chọn ngẫu nhiên không?
-- Dữ liệu được cố định **trước hay sau** khi biết base?
-- Hai lựa chọn base/môđun có độc lập không?
-- Chuỗi có độ dài bao nhiêu?
-- Mã ký tự có thể trùng modulo p không?
-- Có bao nhiêu phép so sánh được thực hiện?
+- Are the base parameters chosen randomly?
+- Are the inputs fixed **before or after** the bases are known?
+- Are the two base/modulus choices independent?
+- How long are the strings?
+- Can character codes collide modulo `p`?
+- How many comparisons are performed?
 
-Không nêu điều kiện mà khẳng định double hash "chắc chắn không va chạm" là sai.
+Claiming double hashing “cannot collide” without stating these assumptions is invalid.
 
-### Cận với base ngẫu nhiên
+### Bound with Random Bases
 
-Với prime p đủ lớn so với mã ký tự và hai chuỗi khác nhau có cùng độ dài L, hiệu của hai đa thức hash là một đa thức **khác 0** bậc tối đa L−1 trên trường mod p.
+For a prime `p` larger than character codes and two distinct strings of equal length `L`, the difference of their hash polynomials is a **non-zero** polynomial of degree at most `L−1` over the field mod `p`.
 
-Nếu base được chọn **đều ngẫu nhiên** từ các phần tử khác 0 của trường, xác suất hiệu đa thức bằng 0 có cận tối đa:
+If the base is chosen **uniformly at random** from non-zero field elements, the probability that the difference polynomial evaluates to `0` is bounded by:
 
 **min(1, (L−1)/(p−1))**.
 
-Đây là hệ quả đa thức bậc d khác 0 có không quá d nghiệm trên trường. Nếu hai base được chọn độc lập trên hai prime phù hợp, có thể nhân các cận xác suất tương ứng **khi điều kiện độc lập thật sự thỏa**.
+This follows because a non-zero polynomial of degree `d` has at most `d` roots in a field. If two bases are chosen independently over two suitable primes, the bounds multiply **when true independence holds**.
 
-Cận này không áp dụng nguyên xi khi base được ấn định công khai trước và một đối thủ chọn chuỗi sau đó.
+This bound does not apply unchanged when bases are hardcoded publicly in advance and an adversary picks strings afterward.
 
-## 8. Có nên dùng cùng base trên hai môđun?
+## 8. Should Two Moduli Share the Same Base?
 
-Cùng base với hai prime khác nhau thường vẫn là lựa chọn được thấy trong lời giải competitive programming; nó giảm nhiều va chạm do riêng phép lấy mod, nhưng **không khắc phục được các va chạm vốn đã có ở đa thức nguyên**.
+Sharing one base with two distinct primes often appears in competitive programming solutions; it reduces collisions induced solely by a single modulus, yet **does nothing against collisions already present in the integer polynomial**.
 
-Ví dụ "Aa" và "BB" base31 cho giá trị nguyên 2144 như nhau, nên cả:
+For instance `"Aa"` and `"BB"` with base 31 both evaluate to integer 2144, so both:
 
-**2144 mod 101 = 23** và **2144 mod 103 = 84**
+**2144 mod 101 = 23** and **2144 mod 103 = 84**
 
-đều như nhau.
+match identically.
 
-Nếu dùng **hai base khác nhau**, chính cặp chuỗi trên có thể cho hash khác nhau. Điều này làm giảm một dạng tương quan đơn giản, nhưng chỉ cần không gian chuỗi đủ lớn vẫn tồn tại cặp va chạm ở cả hai cặp tham số.
+Using **two distinct bases** can separate that specific pair. That removes one simple form of correlation, though in a large enough string space pairs colliding on both parameter sets still exist.
 
-### Quy tắc thực dụng
+### Practical Rules
 
-- Chọn base có giá trị lớn hơn 1 và nhỏ hơn mod.
-- Dùng hai prime độc lập và có thể dùng hai base khác nhau.
-- Nếu có yêu cầu **zero false positive**, vẫn phải **so sánh ký tự cuối cùng**.
-- Nếu dữ liệu nhạy cảm/đối kháng, không coi các cặp polynomial hash cố định là cơ chế bảo mật.
+- Choose bases satisfying `1 < base < mod`.
+- Use two independent primes and preferably two distinct bases.
+- Whenever **zero false positives** are required, still perform **final character verification**.
+- For sensitive/adversarial data, never treat fixed polynomial hash pairs as a security mechanism.
 
-## 9. Xác minh kết quả: tuyến phòng thủ quyết định
+## 9. Result Verification: The Decisive Line of Defense
 
-Khi hai hash bằng nhau, gọi một phép so sánh chính xác:
+When two hashes match, run an exact comparison:
 
-- Java: **text.regionMatches(i,pattern,0,m)**.
-- Hoặc so từng ký tự bằng **charAt**.
-- Hoặc tạo substring rồi gọi equals (nhưng cách này có thể gây cấp phát thêm).
+- Java: **`text.regionMatches(i,pattern,0,m)`**.
+- Or character-by-character comparison via **`charAt`**.
+- Or creating a substring and calling `equals` (though this can allocate extra memory).
 
-Với regionMatches, nội dung được so trực tiếp và không cần tạo một String substring mới.
+With `regionMatches`, content is compared directly without allocating a new `String` substring.
 
 Pseudocode:
 
@@ -322,56 +322,56 @@ for i from 0 to n-m:
         rejectedCollisions++
 ~~~
 
-### Vì sao chắc chắn không bỏ sót kết quả đúng?
+### Why Are No Valid Matches Missed?
 
-Nếu text[i..i+m) thực sự bằng pattern, hai phép hash dùng **cùng tham số/mã hóa** sẽ cho cặp hash bằng nhau. Do đó mọi vị trí khớp thật **đều vượt qua bước lọc**.
+If `text[i..i+m)` truly equals `pattern`, both hashes using the **same parameters and encoding** produce the same hash pair. Thus every true match **passes the filter**.
 
-### Vì sao chắc chắn không nhận nhầm?
+### Why Are No False Matches Accepted?
 
-Vị trí chỉ được đưa vào danh sách kết quả nếu **regionMatches trả true**. Dù cặp hash va chạm, việc xác minh nội dung sẽ loại ứng viên sai.
+A position is added to the output list only if **`regionMatches` returns `true`**. Even when a hash pair collides, content verification rejects the false candidate.
 
-Như vậy thuật toán có **kết quả đúng tuyệt đối theo định nghĩa chuỗi đã chọn**, ngay cả khi cấu hình hash yếu hoặc có va chạm được tạo ra cố ý.
+Hence the algorithm produces **completely exact results under the chosen string definition**, even with weak hash parameters or deliberately crafted collisions.
 
-## 10. Rabin–Karp với rolling hash và xác minh
+## 10. Rabin–Karp with Rolling/Prefix Hashing and Verification
 
-Rabin–Karp tìm các vị trí xuất hiện của pattern bằng hash của những cửa sổ độ dài m.
+Rabin–Karp finds pattern occurrences using hashes of length-`m` windows.
 
-Có hai lối cài phổ biến:
+There are two common implementations:
 
-1. **Sliding window:** giữ trực tiếp hash của cửa sổ hiện tại; khi cửa sổ trượt một ký tự thì trừ đóng góp của ký tự đầu và thêm ký tự cuối.
-2. **Prefix hash:** tiền xử lý hash của toàn text và powers; lấy hash của mỗi cửa sổ [i,i+m) trong O(1).
+1. **Sliding window:** tracks the current window's hash directly; as the window slides one character, subtract the outgoing first character and add the incoming last character.
+2. **Prefix hash:** precomputes text prefix hashes and powers; retrieves any `[i,i+m)` window hash in O(1).
 
-Code Java dùng cách **prefix hash** vì dễ đối chiếu với công thức substring và dễ mở rộng tới các phép so sánh đoạn tùy ý.
+The Java code uses **prefix hashing** because it maps directly to the substring formula and extends easily to arbitrary segment comparisons.
 
-Đối với mỗi i:
+For each `i`:
 
-- Lấy hai hash đoạn text[i,i+m).
-- So với hai hash của toàn pattern.
-- Nếu khác một trong hai, bỏ.
-- Nếu cả hai bằng, ghi nhận **candidate**.
-- **Xác minh ký tự** để phân loại thành true match hay collision.
+- Retrieve both hashes of `text[i,i+m)`.
+- Compare against both hashes of the whole pattern.
+- If either differs, skip.
+- If both match, record a **candidate**.
+- **Verify characters** to classify it as a true match or a collision.
 
-### Tìm nhiều lần xuất hiện chồng lấp
+### Finding Overlapping Occurrences
 
-Nếu text="aaaaa" và pattern="aa", vị trí khớp là:
+If `text="aaaaa"` and `pattern="aa"`, match positions are:
 
 **[0,1,2,3]**.
 
-Không được tăng chỉ số cửa sổ lên m sau khi gặp match nếu yêu cầu **mọi vị trí xuất hiện**. Mỗi bước trượt chỉ tăng i thêm 1.
+Do not advance window index by `m` after finding a match when **all occurrences** are required. Each step advances `i` by 1.
 
-Nếu text="ababa", pattern="aba", kết quả là **[0,2]**, hai match chồng lên nhau tại một ký tự.
+If `text="ababa"`, `pattern="aba"`, the result is **[0,2]**, two matches overlapping by one character.
 
-## 11. Trường hợp đặc biệt: pattern rỗng và dài hơn text
+## 11. Edge Cases: Empty Pattern and Pattern Longer Than Text
 
-Quy ước của chương trình:
+Program conventions:
 
-- **Pattern rỗng:** khớp tại mọi **ranh giới UTF-16** trong text, từ 0 đến n, tổng **n+1 vị trí**.
-- **m>n:** không có đoạn đủ dài, trả danh sách rỗng.
-- **n=m:** kiểm tra đúng một ứng viên cửa sổ.
-- **n=0,m=0:** một vị trí khớp ở 0.
-- **text rỗng, pattern không rỗng:** không khớp.
+- **Empty pattern:** matches at every **UTF-16 boundary** in `text`, from `0` to `n`, totaling **`n+1` positions**.
+- **`m>n`:** no slice is long enough, return an empty list.
+- **`n=m`:** checks exactly one window candidate.
+- **`n=0,m=0`:** one match at `0`.
+- **Empty text, non-empty pattern:** no match.
 
-Ví dụ:
+Example:
 
 ~~~text
 text = abc
@@ -379,11 +379,11 @@ pattern = (empty)
 matches = [0, 1, 2, 3]
 ~~~
 
-Nếu dùng chuẩn khác (ví dụ pattern rỗng không được phép), phải sửa hợp đồng API và test tương ứng. Không nên bỏ qua trường hợp này vì nó ảnh hưởng vòng lặp i≤n−m và số lượng kết quả.
+If a different convention applies (e.g., empty pattern disallowed), adjust the API contract and tests accordingly. Never ignore this case, as it affects the `i≤n−m` loop and result counts.
 
-### Các ký tự Unicode
+### Unicode Characters
 
-Java String.indexing dùng UTF-16 code units. Với text gồm một emoji, một ký tự x, rồi một emoji nữa:
+Java `String` indexing uses UTF-16 code units. For a text with an emoji, an `'x'`, and another emoji:
 
 ~~~text
 text = 😀x😀
@@ -391,62 +391,62 @@ pattern = 😀
 UTF-16 start positions = [0, 3]
 ~~~
 
-Mỗi emoji ở đây chiếm **hai code units**, vì thế vị trí thứ hai là 3 chứ không phải 2.
+Each emoji here takes **two code units**, so the second position is `3`, not `2`.
 
-Nếu yêu cầu **chỉ số code point** hoặc **vị trí grapheme cluster hiển thị**, cần một lớp chuyển đổi chỉ số riêng. Đừng so kết quả 0-based UTF-16 với các vị trí tính bằng code point mà cho rằng thuật toán sai.
+If **code-point indices** or **visible grapheme-cluster positions** are required, add a separate index-conversion layer. Never compare 0-based UTF-16 results against code-point positions and conclude the algorithm is buggy.
 
-## 12. Chọn hash parameters và tránh tràn số
+## 12. Choosing Hash Parameters and Preventing Overflow
 
-Mã Java dùng hai prime:
+The Java code uses two primes:
 
 **p₁=1_000_000_007**, **p₂=1_000_000_009**.
 
-Các base:
+Bases:
 
 **B₁=911_382_323**, **B₂=972_663_749**.
 
-Vì mọi phần dư nhỏ hơn khoảng 10⁹+9, phép nhân của hai giá trị nhỏ hơn môđun không vượt khoảng 10¹⁸, **nằm trong phạm vi long 64-bit có dấu** (Long.MAX_VALUE xấp xỉ 9,22×10¹⁸).
+Since every remainder is smaller than about `10⁹+9`, multiplying two values smaller than the modulus stays under roughly `10¹⁸`, **safely inside signed 64-bit `long`** (`Long.MAX_VALUE` ≈ `9.22×10¹⁸`).
 
-Trong code, constructor HashParameters giới hạn mod≤1_000_000_009 và 1<base<mod. Điều này cho phép:
+In the code, the `HashParameters` constructor enforces `mod≤1_000_000_009` and `1<base<mod`. This permits:
 
 ~~~java
 long productMod = (x * base) % mod;
 ~~~
 
-mà không tràn long trong miền tham số được khai báo.
+without `long` overflow inside the declared parameter range.
 
-**Không áp dụng công thức ấy nguyên xi cho môđun gần 2⁶³**. Khi x và base cùng lớn, phép nhân long có thể tràn trước khi lấy %. Khi đó cần modular multiplication an toàn bằng chia/tách hoặc BigInteger tùy yêu cầu.
+**Do not apply this formula unchanged to moduli near `2⁶³`.** When `x` and `base` are both large, `long` multiplication can overflow before `%` runs. In that case use safe modular multiplication via splitting/division or `BigInteger` as required.
 
-### Vì sao không dùng Math.pow?
+### Why Not `Math.pow`?
 
-Math.pow trả double. Lũy thừa lớn sẽ mất độ chính xác nguyên và overflow dạng floating-point. Cần tiền xử lý:
+`Math.pow` returns `double`. Large powers lose integer precision and overflow floating-point representation. Instead precompute:
 
 **power[i+1]=power[i]·base mod p**,
 
-mỗi bước dùng số học nguyên.
+using integer arithmetic at every step.
 
-### Vì sao cộng mod một lần trước %?
+### Why Add `mod` Once Before `%`?
 
-Với công thức substring, hiệu **prefix[r]−removed** có thể âm. Cộng mod rồi % đưa về [0,mod−1] và tránh false negative khi hai đoạn thực sự bằng nhau nhưng cách chuẩn hóa sai.
+In the substring formula, `prefix[r]−removed` can be negative. Adding `mod` before `%` brings it into `[0,mod−1]` and prevents false negatives when two slices truly match but negative remainder normalization fails.
 
-### Dấu cộng +1 ở ký tự
+### Why `+1` on Characters?
 
-Công thức dùng **charAt(i)+1L**: chuyển mã UTF-16 0..65535 thành 1..65536. Đây không phải biện pháp chống collision hoàn toàn; nó chỉ là một lựa chọn mã hóa nhất quán và tránh hệ số đầu bằng 0 ở một số trường hợp.
+The formula uses **`charAt(i)+1L`**: mapping UTF-16 codes `0..65535` to `1..65536`. This is not collision prevention by itself; it is simply a consistent encoding that avoids leading zero coefficients in some cases.
 
-## 13. Chương trình Java 17+: double hash và xác minh
+## 13. Java 17+ Program: Double Hashing and Verification
 
-Chương trình dưới đây triển khai đầy đủ:
+The program below implements:
 
-- HashParameters gồm hai môđun và hai base.
-- HashIndex tính hai prefix và hai mảng power.
-- HashPair đại diện chữ ký băm kép.
-- SearchResult lưu **hash candidates** và **exact matches** tách biệt.
-- Hàm search chỉ đưa vị trí vào **matches** sau khi **String.regionMatches** xác nhận.
-- Trường hợp pattern rỗng, pattern dài hơn text và Unicode.
-- Demo cố ý dùng cấu hình **WEAK** với base31, p=101 và 103 để cho thấy "Aa" và "BB" va chạm ngay ở cả hai hash.
-- Demo **STRONG** có hai môđun lớn, hai base khác nhau; vẫn xác minh kết quả, không dựa vào lời hứa xác suất.
+- `HashParameters` with two moduli and two bases.
+- `HashIndex` computing two prefix arrays and two power arrays.
+- `HashPair` representing a double-hash signature.
+- `SearchResult` storing **hash candidates** and **exact matches** separately.
+- `search` adding a position to **matches** only after **`String.regionMatches`** confirms it.
+- Empty pattern, pattern longer than text, and Unicode cases.
+- Intentional **WEAK** demo with base 31, `p=101` and `103` showing `"Aa"` and `"BB"` colliding on both hashes simultaneously.
+- **STRONG** demo with two large moduli and two distinct bases; still verifying results rather than relying on probabilistic promises.
 
-**Tên tệp:** DoubleHashVerifiedSearchDemo.java
+**Filename:** `DoubleHashVerifiedSearchDemo.java`
 
 ~~~java
 import java.util.ArrayList;
@@ -659,14 +659,14 @@ public class DoubleHashVerifiedSearchDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 DoubleHashVerifiedSearchDemo.java
 java DoubleHashVerifiedSearchDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Weak Aa: HashPair[h1=23, h2=84]
@@ -683,207 +683,207 @@ Strong longer pattern: matches=[], candidates=0, rejected=0
 Strong no match: matches=[], candidates=0, rejected=0
 ~~~
 
-### Giải thích các trường kết quả
+### Explaining the Result Fields
 
-- **candidates:** những vị trí có cả hai hash của cửa sổ bằng hash pattern. Đây mới là ứng viên.
-- **matches:** những ứng viên đã vượt qua so sánh ký tự regionMatches.
-- **rejected:** số ứng viên hash bị từ chối do nội dung khác nhau.
+- **candidates:** positions where both hashes of the window equal the pattern's hashes. These are only candidates.
+- **matches:** candidates that passed `regionMatches` character verification.
+- **rejected:** hash candidates rejected due to differing content.
 
-Ở ví dụ va chạm "BB" tìm "Aa": hash-only candidates là [0], nhưng matches rỗng và rejected=1. Chương trình không báo sai nhờ bước xác minh.
+In the `"BB"` / `"Aa"` collision example: hash-only candidates are `[0]`, yet `matches` is empty and `rejected=1`. The program avoids a wrong answer thanks to verification.
 
-### Vì sao có hai mảng power?
+### Why Two Power Arrays?
 
-Một môđun dùng một base, nên mỗi cặp (B,p) cần riêng cả prefix và power. Nếu vô tình dùng **power1** trong công thức loại prefix của hash thứ hai, cùng substring cũng có thể tính ra hash sai và tạo false negative.
+Each modulus pairs with its own base, so each `(B,p)` pair needs its own `prefix` and `power` arrays. Accidentally using **`power1`** in the prefix-removal formula of the second hash can produce wrong hashes on matching substrings and cause false negatives.
 
-### Tại sao String.regionMatches tốt ở đây?
+### Why Is `String.regionMatches` Good Here?
 
-Nó so khớp nội dung thật từ vị trí i mà không cần cấp phát String con. Kết quả dựa trên đúng các UTF-16 code units của Java, không dựa trên xác suất của hash.
+It compares actual content starting at index `i` without allocating a new `String`. Results rely directly on Java's UTF-16 code units rather than hash probability.
 
-## 14. Độ phức tạp có và không có xác minh
+## 14. Complexity With and Without Verification
 
-Gọi:
+Let:
 
-- n = độ dài text.
-- m = độ dài pattern.
-- C = số cửa sổ có **cả hai hash trùng** và trở thành ứng viên.
-- K = số match thật, K≤C.
+- `n` = length of `text`.
+- `m` = length of `pattern`.
+- `C` = number of windows where **both hashes match** and become candidates.
+- `K` = number of true matches, `K≤C`.
 
-Chương trình làm:
+The program performs:
 
-1. Tính prefix và power của text: **O(n)**.
-2. Tính hash pattern: **O(m)**.
-3. Xét n−m+1 cửa sổ; mỗi cửa sổ so cặp hash O(1): **O(n)**.
-4. Với C ứng viên, xác minh từng đoạn bằng regionMatches, tối đa **O(m)** cho một ứng viên.
+1. Compute text prefix and power arrays: **O(n)**.
+2. Compute pattern hash: **O(m)**.
+3. Inspect `n−m+1` windows; each compares the hash pair in O(1): **O(n)**.
+4. For `C` candidates, verify each slice via `regionMatches`, taking up to **O(m)** per candidate.
 
-Do đó tổng thời gian:
+Hence total time:
 
 **O(n + m + C·m)**.
 
-Bộ nhớ:
+Space:
 
-- Hai prefix và hai powers của text: **O(n)**.
-- HashIndex pattern: **O(m)**, trong code digest có mảng trung gian này.
-- Hai danh sách vị trí candidates/matches: **O(C+K)**, hay O(C).
-- Tổng **O(n+m+C)**, không tính bộ nhớ chứa String đầu vào.
+- Two prefix and two power arrays for text: **O(n)**.
+- Pattern `HashIndex`: **O(m)**, as `digest` allocates this intermediate index.
+- Two position lists `candidates`/`matches`: **O(C+K)**, or O(C).
+- Total **O(n+m+C)**, excluding input Strings.
 
-### Vì sao xác minh có thể làm bài chậm O(nm)?
+### Why Can Verification Slow Down to O(nm)?
 
-Với text="aaaa...a" và pattern="aaaa...a" ngắn hơn text một ít, nhiều cửa sổ **thực sự khớp**. C có thể gần n, mỗi lần xác minh lại m ký tự:
+For `text="aaaa...a"` and `pattern="aaaa...a"` slightly shorter than `text`, many windows **truly match**. `C` can approach `n`, each verifying `m` characters:
 
-**O(nm)** trong trường hợp xấu.
+**O(nm)** in the worst case.
 
-Điều này đúng **ngay cả khi không có hash collision nào**, vì tất cả ứng viên đều là true matches.
+This happens **even when zero hash collisions occur**, because all candidates are true matches.
 
-Nếu yêu cầu **bảo đảm thời gian O(n+m) trong trường hợp xấu**, hãy cân nhắc **KMP hoặc Z-algorithm**, thay vì dựa trên hash + xác minh từng cửa sổ.
+If a **worst-case O(n+m) time guarantee** is needed, consider **KMP or the Z-algorithm** instead of hashing + per-window verification.
 
-### Khi nào hashing + verify vẫn nhanh?
+### When Is Hashing + Verify Still Fast?
 
-Nếu pattern đủ dài và số ứng viên C rất nhỏ, đa số cửa sổ được loại trong O(1), còn xác minh xảy ra hiếm. Khi cần so sánh rất nhiều substring bất kỳ, prefix hash cũng cho tốc độ lọc tốt.
+When the pattern is reasonably long and candidate count `C` is very small, most windows are rejected in O(1) and verification runs rarely. When comparing many arbitrary substrings, prefix hashing also filters effectively.
 
-Nhưng benchmark phải tính cả chi phí build arrays và xác minh; không nên chỉ đếm phép so hash.
+However, benchmarks must account for array-building and verification costs, not just hash comparisons.
 
-## 15. Một hash, hai hash và so sánh trực tiếp: bảng quyết định
+## 15. Single Hash, Double Hash, and Direct Comparison: Decision Table
 
-| Cách kiểm tra | Rủi ro sai kết quả | Chi phí so hai đoạn cùng độ dài sau tiền xử lý | Khi nào dùng |
+| Check Method | Risk of Wrong Result | Cost to Compare Two Equal-Length Slices After Preprocessing | When to Use |
 | --- | --- | --- | --- |
-| So trực tiếp từng ký tự | Không | O(L) trong trường hợp xấu | Cần chính xác tuyệt đối, số lần so vừa |
-| Một polynomial hash | Có collision | O(1) | Bộ lọc nhanh hoặc bài cho phép xác suất sai |
-| Hai polynomial hash | Vẫn có collision | O(1) | Giảm false positive theo mô hình phù hợp |
-| Hai hash + so trực tiếp | Không false positive | O(1) cho phần lớn trường hợp; O(L) khi candidate | Cần kết quả đúng, muốn lọc trước |
-| KMP/Z | Không collision | O(n+m) cho tìm pattern | Một pattern trong text, yêu cầu bảo đảm worst-case |
-| Suffix array/tree/automaton | Không dựa trên collision khi triển khai chuẩn | Phụ thuộc cấu trúc/truy vấn | Nhiều truy vấn substring, yêu cầu bảo đảm chắc |
+| Direct character-by-character | None | O(L) worst case | Need exactness, moderate comparison count |
+| Single polynomial hash | Collisions | O(1) | Quick filter or probabilistic tolerance |
+| Double polynomial hash | Still has collisions | O(1) | Lower false positives under suitable model |
+| Double hash + direct compare | Zero false positives | O(1) typical; O(L) on candidates | Need exact results with fast pre-filtering |
+| KMP / Z | No collisions | O(n+m) for pattern search | Single pattern in text, worst-case guarantee required |
+| Suffix array / tree / automaton | Not collision-based in standard form | Depends on structure/query | Many substring queries, deterministic guarantee |
 
-Không phải lúc nào double hash là chọn tốt nhất. Nếu chỉ tìm một pattern và muốn thuật toán đơn giản, bảo đảm O(n+m), **KMP** có thể phù hợp hơn.
+Double hashing is not always the best choice. For finding a single pattern with a simple, guaranteed O(n+m) algorithm, **KMP** may be more appropriate.
 
-Nếu phải trả lời hàng nghìn câu hỏi “hai đoạn này có giống nhau không?”, rolling hash có thể là một **bộ lọc** rất nhanh, nhưng nếu cần chắc chắn, phải có cơ chế xác minh khi trùng.
+When answering thousands of “are these two slices equal?” queries, rolling hashes make a very fast **filter**, provided equality is verified on matches whenever certainty is required.
 
-## 16. So sánh với KMP và Z-algorithm
+## 16. Comparison with KMP and Z-Algorithm
 
-**KMP (Knuth–Morris–Pratt)** xây prefix function cho pattern, rồi quét text một lần. Độ phức tạp **O(n+m)**, không cần hash, không có false positive và trả vị trí xuất hiện chính xác.
+**KMP (Knuth–Morris–Pratt)** builds a prefix function for the pattern, then scans the text once. Complexity is **O(n+m)**, requiring no hashing, with zero false positives and exact match positions.
 
-**Z-algorithm** cũng xử lý các cấu trúc tiền tố/đoạn trùng khớp. Có thể ghép pattern + ký tự phân cách an toàn + text, rồi tìm các Z-values đạt m để biết match. Cũng có thể đạt **O(n+m)**.
+The **Z-algorithm** also exploits prefix/matching-segment structure. Concatenate pattern + safe separator + text and find Z-values reaching `m` to locate matches. This also achieves **O(n+m)**.
 
-### Khi nào Rabin–Karp vẫn đáng học?
+### When Is Rabin–Karp Still Worth Learning?
 
-- Hiểu cơ chế hashing, prefix powers và truy vấn đoạn.
-- So nhiều đoạn tại các vị trí khác nhau sau một lần tiền xử lý.
-- Làm rolling windows hoặc kết hợp tìm kiếm với các cấu trúc băm.
-- Đưa ra bộ lọc thực tế với xác minh cuối cùng.
+- Understanding polynomial hashing, prefix powers, and range queries.
+- Comparing many slices at different positions after a single preprocessing pass.
+- Rolling-window algorithms or combining search with hash structures.
+- Implementing practical filters paired with final verification.
 
-KMP/Z không nhất thiết thuận tiện khi bài hỏi **nhiều cặp substring tùy ý**, trong khi prefix hash cho O(1) để lọc một cặp đoạn cùng chiều dài.
+KMP/Z are not always convenient when a problem compares **many arbitrary substring pairs**, whereas prefix hashing provides O(1) filtering for equal-length slice pairs.
 
-### Aho–Corasick khi có nhiều pattern
+### Aho–Corasick for Many Patterns
 
-Nếu có rất nhiều pattern cần tìm trong cùng text, **Aho–Corasick** cho phép xử lý đa mẫu bằng automaton, đạt cận gần tuyến tính theo text, tổng độ dài pattern và số lần xuất hiện. Chạy Rabin–Karp riêng cho từng pattern có thể không phải phương án tốt nhất.
+When many patterns must be found simultaneously in the same text, **Aho–Corasick** handles multi-pattern search via an automaton, achieving near-linear bounds in text length, total pattern length, and match count. Running Rabin–Karp separately per pattern is generally suboptimal.
 
-Chọn cấu trúc theo **dạng truy vấn và bảo đảm đúng/sai**, không chỉ theo độ quen thuộc của tên thuật toán.
+Choose data structures based on **query shape and correctness guarantees**, not merely algorithm familiarity.
 
-## 17. So sánh hai đoạn bất kỳ và bài LCP
+## 17. Comparing Any Two Slices and the LCP Problem
 
-Sau khi có HashIndex của một chuỗi s, ta có thể lấy hash(s[l..r)) trong O(1) cho mỗi cặp (base,mod).
+Once `HashIndex` is built for string `s`, `hash(s[l..r))` takes O(1) per `(base,mod)` pair.
 
-Nếu cần so hai đoạn có cùng độ dài L:
+To compare two slices of equal length `L`:
 
-1. So hash ở hai môđun.
-2. Nếu khác, kết luận **không bằng nhau**.
-3. Nếu bằng, **xác minh ký tự** nếu yêu cầu kết luận chính xác.
+1. Compare hashes under both moduli.
+2. If they differ, conclude **not equal**.
+3. If they match, **verify characters** if an exact conclusion is required.
 
-### Bài Longest Common Prefix (LCP)
+### Longest Common Prefix (LCP)
 
-Có thể dùng binary search trên độ dài L, mỗi lần hỏi “hai suffix có chung prefix dài ít nhất L không?” bằng hash.
+You can binary search on length `L`, asking “do two suffixes share a prefix of length at least `L`?” via hashes.
 
-Nếu dùng hash-only, một false positive ở một độ dài trung gian có thể khiến binary search đi sai nhánh và trả **LCP lớn hơn thật**.
+Using hash-only checks, a false positive at an intermediate length can send binary search down the wrong branch and return an **LCP longer than the true answer**.
 
-**Xác minh chỉ kết quả cuối** không nhất thiết đủ để sửa được binary search đã đi nhánh sai ở các mức trước đó. Nếu cần **tính đúng xác định**, phải bảo đảm mỗi phép quyết định trong binary search chính xác hoặc dùng thuật toán LCP xác định khác.
+**Verifying only the final answer** cannot fix a binary search that already branched wrong at earlier levels. For **deterministic exactness**, every decision inside the binary search must be exact, or a deterministic LCP algorithm should be used instead.
 
-### Bài longest common substring
+### Longest Common Substring
 
-Khi dùng binary search theo độ dài và lưu hash của nhiều substring, cùng một key hash có thể đại diện cho nhiều chuỗi khác nhau.
+When binary searching on length and storing hashes of many substrings, a single hash key can represent multiple different strings.
 
-Hash map nên lưu **các vị trí gốc hoặc các chuỗi ứng viên**, không chỉ một boolean “hash này tồn tại”. Khi hash trùng, kiểm tra thực sự hai substring có giống nhau hay không.
+A hash map should store **starting indices or candidate slices**, not just a boolean “this hash exists.” On hash matches, check whether the two substrings truly match.
 
-Nếu một collision xuất hiện trong một lượt tìm độ dài L và ta coi nó là bằng nhau, binary search có thể bị lệch. Các điểm quyết định về **sự tồn tại một substring chung** cần được xác minh theo đúng định nghĩa.
+If a collision happens during a length-`L` check and is treated as equal, binary search can skew. Decision points about **the existence of a common substring** must be verified according to exact equality.
 
-## 18. Hash và an ninh: không sử dụng sai mục đích
+## 18. Hashing and Security: Do Not Misuse
 
-Polynomial rolling hash tối ưu cho **tính nhanh** trong thuật toán chuỗi, không phải cho **bảo mật**.
+Polynomial rolling hashing is optimized for **speed** in string algorithms, not **cryptographic security**.
 
-Nó không phải hash mật mã vì:
+It is not a cryptographic hash because:
 
-- Có thể xây va chạm và quan hệ đại số.
-- Không có yêu cầu chống tìm tiền ảnh/tiền ảnh thứ hai theo chuẩn cryptographic hash.
-- Nếu base/mod được biết, đối thủ có thể tận dụng cấu trúc công thức.
-- Số kết quả hữu hạn và cấu trúc tuyến tính khiến nhiều tấn công dễ hơn so với hash mật mã chuẩn.
+- Collisions and algebraic relations can be constructed easily.
+- There is no preimage or second-preimage resistance as required for cryptographic hashes.
+- Once base/mod are known, an attacker can exploit the linear structure.
+- Finite output ranges and linearity make many attacks trivial compared to standard cryptographic hashes.
 
-**Không dùng rolling hash để xác minh mật khẩu, chữ ký số, tính toàn vẹn dữ liệu chống giả mạo hoặc làm MAC.** Các bài bảo mật cần primitive phù hợp, ví dụ password hashing chuyên dụng cho mật khẩu và HMAC/AEAD/signatures cho xác thực tùy ngữ cảnh.
+**Never use rolling hashing for password verification, digital signatures, tamper-resistant integrity, or MACs.** Security tasks require proper primitives, such as dedicated password-hashing schemes for passwords and HMAC/AEAD/signatures for authentication as appropriate.
 
-Ngay cả hash mật mã cũng không phải “chứng minh toán học rằng hai file chắc chắn bằng nhau” chỉ từ một giá trị digest hữu hạn; nhưng mục tiêu thiết kế và khả năng chống tấn công hoàn toàn khác rolling hash.
+Even a cryptographic hash is not “mathematical proof that two files are guaranteed identical” from a finite digest alone; however, its design goals and attack resistance are fundamentally different from rolling hashing.
 
-### HashMap và equals()
+### `HashMap` and `equals()`
 
-Java HashMap sử dụng hashCode để chọn bucket, nhưng **equals** xác định sự bằng nhau giữa key khi cần. Vì vậy HashMap vẫn phân biệt được "Aa" và "BB" dù hashCode trùng nhau.
+Java `HashMap` uses `hashCode` to pick a bucket, while **`equals`** determines key equality when needed. Thus `HashMap` still distinguishes `"Aa"` and `"BB"` despite identical `hashCode`s.
 
-Nếu tự xây Map<Long,Boolean> theo một polynomial hash rồi xem key là định danh duy nhất của substring, ta đã **bỏ mất bước equals** mà HashMap chuẩn vốn có.
+If you build a `Map<Long,Boolean>` keyed by a polynomial hash and treat that key as a unique substring identifier, you have **dropped the `equals` check** that standard `HashMap` relies on.
 
-## 19. Chọn base ngẫu nhiên và xử lý dữ liệu đối kháng
+## 19. Random Bases and Adversarial Inputs
 
-Để giảm việc đối thủ biết trước một base cố định, có thể chọn một base ngẫu nhiên khi chương trình bắt đầu.
+To prevent an adversary from predicting a hardcoded base, a random base can be selected at program startup.
 
-Tuy nhiên cần lưu ý:
+Keep in mind:
 
-- Base phải được chọn trong miền hợp lệ, thường **1<base<p**.
-- Không chọn base=0 hoặc 1: chúng tạo hash rất yếu.
-- Cần tính lại **mọi prefix/power** với base đã chọn.
-- Muốn hai hash hành xử gần độc lập, chọn hai base phù hợp và độc lập trong mô hình xác suất.
-- Cần nguồn ngẫu nhiên thích hợp nếu mô hình đối thủ có thể thích nghi.
-- Không được coi randomized hashing là **bằng chứng chắc chắn** cho mọi trường hợp.
+- The base must be picked in a valid range, usually **`1<base<p`**.
+- Never pick `base=0` or `1`: those yield trivial, weak hashes.
+- Recompute **all prefix/power arrays** using the chosen base.
+- For two hashes to behave nearly independently, select two appropriate bases independently under the probabilistic model.
+- Use a suitable random source if the adversary can adapt.
+- Never treat randomized hashing as **absolute proof** for every case.
 
-Một chương trình dùng **hai prime lớn và base ngẫu nhiên** có thể rất đáng tin trong bài cho phép xác suất lỗi nhỏ. Nhưng nếu đặc tả yêu cầu **không bao giờ in match sai**, việc xác minh ký tự vẫn là hàng rào cuối.
+A program using **two large primes and random bases** can be highly reliable when a tiny error probability is acceptable. Still, if the specification forbids **ever printing a wrong match**, character verification remains the final safeguard.
 
-### Rủi ro ở nhiều phép so
+### Risk Across Many Comparisons
 
-Một cặp khác nhau được so một lần không giống với hàng chục triệu cặp được so. Nếu xác suất va chạm cho từng phép có một cận p nhỏ, cần tính **xác suất hợp của các sự kiện lỗi** qua mọi truy vấn. Union bound cho phép lấy tổng các cận xác suất mà không đòi độc lập giữa mọi truy vấn.
+Comparing one distinct pair once is very different from comparing tens of millions of pairs. If each comparison has a small collision probability bound `p`, bound the **union probability of failure** across all queries. The union bound sums individual bounds without assuming independence across queries.
 
-Nếu không có mô hình xác suất hợp lệ, không nên tự nhân/chia các xác suất rồi đưa ra một tỷ lệ “gần như không thể” như sự thật tuyệt đối.
+Without a valid probabilistic model, do not multiply or divide probabilities and present a “practically impossible” number as absolute truth.
 
-## 20. Các lỗi triển khai thường gặp
+## 20. Common Implementation Mistakes
 
-1. **Coi hash bằng nhau là chuỗi bằng nhau**, bỏ qua collision.
-2. **Dùng hai môđun rồi tuyên bố hoàn toàn không va chạm**.
-3. **Không nhận ra cùng base có thể va chạm trước khi lấy mod**, ví dụ "Aa" và "BB".
-4. **Dùng một base quá yếu như 0 hoặc 1**.
-5. **Thay đổi base/mod ở giữa quá trình** nhưng không xây lại prefix/powers.
-6. **Dùng khác cách mã hóa char ở text và pattern**.
-7. **Nhầm prefix[i] là hash bao gồm ký tự i**, sai off-by-one.
-8. **Dùng power[r] thay cho power[r−l]** trong công thức substring.
-9. **So hai đoạn khác độ dài chỉ bằng hash**, gây kết luận sai.
-10. **Quên cộng mod trước phép % trong Java**, tạo hash đoạn âm.
-11. **Dùng Math.pow kiểu double** để tính B^k, làm mất chính xác nguyên.
-12. **Dùng long nhân hai số quá lớn mà không kiểm tra overflow**.
-13. **Dùng cùng mảng power cho hai base khác nhau**, tính hash thứ hai sai.
-14. **Quên xác minh bằng regionMatches/equals** khi output phải tuyệt đối đúng.
-15. **Xác minh bằng so một vài ký tự đầu/cuối**, không loại hết collision.
-16. **Dùng substring tạo String mới cho mọi cửa sổ**, có thể cấp phát nhiều.
-17. **Nhảy i+=m sau khi tìm một match**, bỏ qua match chồng lấp.
-18. **Không xử lý pattern rỗng**, trả sai số vị trí.
-19. **Không xử lý m>n**, truy cập ngoài bounds.
-20. **Nhầm chỉ số UTF-16 với chỉ số Unicode code point** khi có emoji.
-21. **Bỏ qua chuẩn hóa Unicode**: hai cách mã hóa chữ có dấu có thể hiển thị giống nhưng không bằng String.
-22. **Cho rằng xác minh hash candidate vẫn O(n+m) worst-case**, dù C·m có thể lớn.
-23. **Coi HashMap hashCode là unique ID**, bỏ qua equals.
-24. **Dùng rolling hash cho chứng thực mật khẩu/chữ ký**, nhầm với crypto hash.
-25. **Chỉ kiểm tra các ví dụ ngẫu nhiên mà không thử va chạm cố ý**, không phát hiện lỗi hash-only.
-26. **Đếm nhầm candidates thành matches**, báo thừa vị trí.
-27. **Chỉ xác minh kết quả cuối của binary search LCP**, dù các quyết định trước đã có thể sai.
-28. **Không kiểm tra tổng số candidates và rejected**, khó phát hiện collision trong test.
-29. **Khẳng định xác suất 1/(p₁p₂) dù base cố định và đầu vào đối kháng**, không có điều kiện độc lập.
-30. **Nhầm Java % với modulo toán học trên số âm**, không chuẩn hóa đầy đủ.
+1. **Treating equal hashes as equal strings**, ignoring collisions.
+2. **Using two moduli and claiming zero collisions**.
+3. **Failing to realize the same base can collide before modulo**, e.g., `"Aa"` and `"BB"`.
+4. **Picking a very weak base such as `0` or `1`**.
+5. **Changing base/mod mid-way** without rebuilding prefix/power arrays.
+6. **Encoding characters differently for text and pattern**.
+7. **Confusing `prefix[i]` as including character `i`**, causing off-by-one bugs.
+8. **Using `power[r]` instead of `power[r−l]`** in the substring formula.
+9. **Comparing two slices of different lengths by hash alone**, leading to wrong conclusions.
+10. **Forgetting to add `mod` before `%` in Java**, producing negative slice hashes.
+11. **Using `double` `Math.pow`** to compute `B^k`, losing integer precision.
+12. **Multiplying large `long` values without overflow checks**.
+13. **Sharing one `power` array across two different bases**, corrupting the second hash.
+14. **Forgetting verification via `regionMatches`/`equals`** when exactness is required.
+15. **Verifying only a few leading/trailing characters**, failing to eliminate collisions.
+16. **Calling `substring` to allocate a new `String` per window**, increasing allocation cost.
+17. **Jumping `i+=m` after finding a match**, missing overlapping matches.
+18. **Failing to handle empty patterns**, returning wrong position counts.
+19. **Failing to handle `m>n`**, accessing out of bounds.
+20. **Confusing UTF-16 indices with Unicode code-point indices** when emoji are present.
+21. **Ignoring Unicode normalization**: composed and decomposed accented characters look identical yet fail `String.equals`.
+22. **Assuming candidate verification stays O(n+m) worst-case**, even though `C·m` can be large.
+23. **Treating `HashMap` `hashCode` as a unique ID**, skipping `equals`.
+24. **Using rolling hash for password/signature verification**, confusing it with cryptographic hashing.
+25. **Testing only random examples without intentional collisions**, missing hash-only bugs.
+26. **Confusing `candidates` with `matches`**, over-reporting positions.
+27. **Verifying only the final LCP binary-search answer**, even though earlier steps could branch wrong.
+28. **Not checking `candidates` vs. `rejected` counts**, making collision bugs harder to spot in tests.
+29. **Claiming `1/(p₁p₂)` probability despite fixed bases and adversarial inputs**, violating independence assumptions.
+30. **Confusing Java `%` with mathematical modulo on negatives**, failing to normalize completely.
 
-## 21. Kiểm thử bằng oracle độc lập và property-based tests
+## 21. Independent Oracle Testing and Property-Based Tests
 
-Muốn QA thuật toán rolling hash có xác minh, cách tốt nhất là **so với tìm kiếm trực tiếp bằng ký tự**, không dùng hash trong oracle.
+To QA a verified rolling-hash algorithm, the best check is **comparing against direct character search** without hashing in the oracle.
 
-Oracle đơn giản:
+Simple oracle:
 
 ~~~text
 BRUTE_FORCE(text, pattern):
@@ -908,128 +908,128 @@ BRUTE_FORCE(text, pattern):
     return result
 ~~~
 
-### Những thuộc tính nên kiểm tra
+### Properties to Check
 
-- **Mọi vị trí match thật đều xuất hiện trong candidates**.
-- **matches là tập con của candidates**.
-- **Mọi matches đều bằng oracle**.
-- **Hash của hai đoạn bằng nhau thật sự** phải bằng nhau ở cả hai môđun.
-- **Công thức prefix segment** phải cho kết quả bằng hash tính trực tiếp từ đoạn, với cả hai base.
-- **rejected = candidates − matches**.
-- Các vị trí trả về phải tăng dần và nằm trong [0,n−m], hoặc [0,n] với pattern rỗng.
+- **Every true match position appears in `candidates`**.
+- **`matches` is a subset of `candidates`**.
+- **`matches` equals the oracle output exactly**.
+- **Hashes of truly equal slices** match on both moduli.
+- **The prefix-segment formula** equals direct polynomial hashing of the slice for both bases.
+- **`rejected = candidates − matches`**.
+- Returned positions are strictly increasing within `[0,n−m]`, or `[0,n]` for an empty pattern.
 
-### Bộ test gợi ý
+### Suggested Test Suite
 
-| Text | Pattern | Exact matches (0-based) |
+| Text | Pattern | Exact Matches (0-based) |
 | --- | --- | --- |
 | abracadabra | abra | [0,7] |
 | aaaaa | aa | [0,1,2,3] |
 | ababa | aba | [0,2] |
 | Hello, hello! | hello | [7] |
-| 😀x😀 | 😀 | [0,3] theo UTF-16 |
-| abc | chuỗi rỗng | [0,1,2,3] |
+| 😀x😀 | 😀 | [0,3] in UTF-16 |
+| abc | empty string | [0,1,2,3] |
 | abc | abcd | [] |
-| BB | Aa | [] dù weak hash cùng cặp |
+| BB | Aa | [] despite identical weak hash pair |
 | Aa | Aa | [0] |
-| chuỗi rỗng | chuỗi rỗng | [0] |
+| empty string | empty string | [0] |
 
-**Kiểm thử có chủ đích** với "BB" và "Aa" là rất quan trọng: nó chứng minh thuật toán thật sự xác minh nội dung chứ không chỉ tin vào hai hash.
+**Deliberate testing** on `"BB"` and `"Aa"` is critical: it proves the algorithm genuinely verifies characters rather than trusting both hashes blindly.
 
-### Random testing
+### Random Testing
 
-Sinh hàng trăm hoặc hàng nghìn cặp text/pattern từ bảng chữ cái nhỏ, gồm:
+Generate hundreds or thousands of text/pattern pairs over a small alphabet, including:
 
-- Lặp nhiều ký tự ("aaa...").
-- Chuỗi xen kẽ ("abab...").
-- Mẫu không xuất hiện.
-- Mẫu dài hơn text.
-- Mẫu rỗng.
-- Các ký tự ngoài ASCII và surrogate pairs.
-- Các cấu hình hash nhỏ để tăng tỷ lệ collision kiểm thử.
+- Repeated characters (`"aaa..."`).
+- Alternating patterns (`"abab..."`).
+- Absent patterns.
+- Patterns longer than text.
+- Empty patterns.
+- Non-ASCII characters and surrogate pairs.
+- Small hash configurations to raise test collision rates.
 
-So toàn bộ kết quả verified với oracle trực tiếp. Với cấu hình nhỏ, sẽ có nhiều candidate sai; đó **không phải lỗi** nếu các candidate ấy bị xác minh từ chối.
+Compare every verified result against the direct oracle. Small hash configurations produce many false candidates; that is **not a bug** as long as verification rejects them.
 
-### QA về số học
+### Arithmetic QA
 
-Ngoài kết quả tìm kiếm, thử các đoạn [l,r) bất kỳ:
+Beyond search results, test arbitrary slices `[l,r)`:
 
-1. Tính prefix-based hash(l,r).
-2. Tính polynomial hash trực tiếp bằng vòng lặp trên chính các code units s[l..r).
-3. Hai kết quả phải bằng nhau ở **cả hai môđun**.
+1. Compute prefix-based `hash(l,r)`.
+2. Compute the polynomial hash directly by looping over code units `s[l..r)`.
+3. Both results must match on **both moduli**.
 
-Kiểm tra này bắt các lỗi ít lộ khi chỉ thử tìm kiếm, đặc biệt lỗi **power index**, dấu modulo, và cách mã hóa ký tự.
+This catches subtle bugs often hidden in full-string search tests, especially **power index**, modular sign, and character-encoding errors.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Va chạm băm là gì?  
-**Đáp án:** Hai chuỗi khác nhau cho cùng giá trị hash.
+**Question 1.** What is a hash collision?  
+**Answer:** Two distinct strings producing the same hash value.
 
-**Câu 2.** Hash khác nhau có thể là hai chuỗi bằng nhau không, khi cùng tham số và mã hóa?  
-**Đáp án:** Không; hai chuỗi bằng nhau luôn có hash bằng nhau.
+**Question 2.** Can unequal hashes correspond to two equal strings under the same parameters and encoding?  
+**Answer:** No; equal strings always produce equal hashes.
 
-**Câu 3.** Hai hash bằng nhau có đảm bảo hai chuỗi bằng nhau không?  
-**Đáp án:** Không. Double hashing cũng có thể collision.
+**Question 3.** Do equal hashes guarantee two strings are equal?  
+**Answer:** No. Double hashing can also collide.
 
-**Câu 4.** Vì sao "Aa" và "BB" va chạm với base31?  
-**Đáp án:** Mã char+1 cho cả hai đều tạo giá trị đa thức 2144.
+**Question 4.** Why do `"Aa"` and `"BB"` collide with base 31?  
+**Answer:** Their `char+1` codes both yield the integer polynomial value 2144.
 
-**Câu 5.** Hash cặp của "Aa" và "BB" theo mod101,mod103,base31 là gì?  
-**Đáp án:** Cùng là (23,84).
+**Question 5.** What is the hash pair of `"Aa"` and `"BB"` under mod 101, mod 103, base 31?  
+**Answer:** Both equal `(23,84)`.
 
-**Câu 6.** Công thức hash substring [l,r) là gì?  
-**Đáp án:** (prefix[r]−prefix[l]·power[r−l]) mod p.
+**Question 6.** What is the substring hash formula for `[l,r)`?  
+**Answer:** `(prefix[r]−prefix[l]·power[r−l]) mod p`.
 
-**Câu 7.** Tại sao cần cộng mod trước % trong Java?  
-**Đáp án:** Để loại số âm do phép trừ, chuẩn hóa hash về [0,p−1].
+**Question 7.** Why add `mod` before `%` in Java?  
+**Answer:** To eliminate negative remainders from subtraction, normalizing the hash into `[0,p−1]`.
 
-**Câu 8.** Tại sao phải dùng cùng base/mod và mã hóa để so text với pattern?  
-**Đáp án:** Nếu khác tham số, hash của hai chuỗi bằng nhau không nhất thiết bằng nhau.
+**Question 8.** Why must text and pattern use the same base/mod and encoding?  
+**Answer:** Under different parameters, hashes of equal strings need not match.
 
-**Câu 9.** Sau khi hai hash trùng, làm gì để kết luận chắc chắn?  
-**Đáp án:** So khớp chính xác ký tự, ví dụ regionMatches.
+**Question 9.** Once two hashes match, what must be done for certainty?  
+**Answer:** Exact character comparison, such as `regionMatches`.
 
-**Câu 10.** Nếu dùng double hash + regionMatches, còn false positive không?  
-**Đáp án:** Không, theo định nghĩa String/UTF-16 của API.
+**Question 10.** With double hashing + `regionMatches`, can false positives still occur?  
+**Answer:** No, under the API's String/UTF-16 definition.
 
-**Câu 11.** Vì sao time worst-case sau xác minh có thể là O(nm)?  
-**Đáp án:** Có thể có O(n) candidates, mỗi candidate so tới m ký tự.
+**Question 11.** Why can worst-case time after verification be O(nm)?  
+**Answer:** There can be O(n) candidates, each verifying up to `m` characters.
 
-**Câu 12.** Thuật toán nào bảo đảm O(n+m) cho một pattern mà không cần hash?  
-**Đáp án:** KMP hoặc Z-algorithm.
+**Question 12.** Which algorithms guarantee O(n+m) for a single pattern without hashing?  
+**Answer:** KMP or the Z-algorithm.
 
-**Câu 13.** Pattern "aa" trong text "aaaaa" xuất hiện ở đâu?  
-**Đáp án:** [0,1,2,3], gồm cả các xuất hiện chồng lấp.
+**Question 13.** Where does pattern `"aa"` appear in text `"aaaaa"`?  
+**Answer:** `[0,1,2,3]`, including overlapping occurrences.
 
-**Câu 14.** Với pattern rỗng và text dài n, code chọn bao nhiêu vị trí?  
-**Đáp án:** n+1, từ 0 tới n.
+**Question 14.** For an empty pattern and text of length `n`, how many positions does the code return?  
+**Answer:** `n+1`, from `0` to `n`.
 
-**Câu 15.** Trong Java, emoji thường chiếm bao nhiêu char positions?  
-**Đáp án:** Ký tự ngoài BMP thường chiếm 2 UTF-16 code units.
+**Question 15.** In Java, how many `char` positions does an emoji typically occupy?  
+**Answer:** Non-BMP characters typically take 2 UTF-16 code units.
 
-**Câu 16.** Nếu hai heuristic xác suất được thực hiện trên cùng base, có thể nhân rủi ro collision như độc lập không?  
-**Đáp án:** Không được mặc định; ví dụ collision đa thức nguyên tồn tại ở cả hai prime.
+**Question 16.** If two probabilistic checks share the same base, can collision risks simply be multiplied as independent?  
+**Answer:** Do not assume so; integer-polynomial collisions persist across both primes.
 
-**Câu 17.** Dùng rolling hash để xác minh mật khẩu có phù hợp không?  
-**Đáp án:** Không; đó không phải primitive password hashing bảo mật.
+**Question 17.** Is rolling hashing suitable for verifying passwords?  
+**Answer:** No; it is not a secure password-hashing primitive.
 
-**Câu 18.** Tại sao không đủ để chỉ xác minh kết quả cuối của binary search LCP?  
-**Đáp án:** False positive ở bước giữa đã có thể khiến binary search rẽ sai nhánh.
+**Question 18.** Why is it insufficient to verify only the final answer of binary-search LCP?  
+**Answer:** A false positive at an intermediate step can steer binary search down the wrong branch.
 
-## 23. Tổng kết và quy tắc ra quyết định
+## 23. Summary and Decision Rules
 
-Đối với bài **tìm kiếm chuỗi bằng rolling hash**, cách làm đáng tin:
+For **rolling-hash string searching**, a reliable workflow is:
 
-1. Định nghĩa **chỉ số và quan hệ bằng nhau** của chuỗi (UTF-16, code points, case sensitivity, Unicode normalization).
-2. Chọn một hoặc hai cặp base/mod hợp lệ, nhất quán giữa text và pattern.
-3. Xây prefix hash và power để lấy hash của cửa sổ O(1).
-4. Duyệt mọi cửa sổ độ dài m, không bỏ qua những match chồng lấp.
-5. Dùng **double hash** để giảm số ứng viên cần kiểm tra trong mô hình phù hợp.
-6. **Khi hash trùng, so ký tự gốc** nếu cần đúng tuyệt đối.
-7. Kiểm soát overflow long và chuẩn hóa phép trừ modulo.
-8. Xử lý pattern rỗng, m>n và khác biệt giữa UTF-16 positions với Unicode code points.
-9. Đánh giá thời gian theo **O(n+m+C·m)** nếu xác minh từng candidate.
-10. Nếu cần bảo đảm worst-case O(n+m), cân nhắc KMP/Z.
-11. Nếu input đối kháng, đừng biến cặp polynomial hash thành cơ chế bảo mật hoặc định danh duy nhất.
-12. QA bằng oracle so ký tự và cố ý thử collision "Aa"/"BB".
+1. Define **indexing and equality semantics** (UTF-16, code points, case sensitivity, Unicode normalization).
+2. Choose one or two valid `(base,mod)` pairs consistently for text and pattern.
+3. Build prefix hashes and powers for O(1) window hashing.
+4. Scan every window of length `m`, without skipping overlapping matches.
+5. Use **double hashing** to reduce candidates requiring verification under suitable models.
+6. **Verify actual characters on hash matches** when exactness is required.
+7. Guard against `long` overflow and normalize modular subtraction.
+8. Handle empty patterns, `m>n`, and UTF-16 vs. Unicode code-point differences.
+9. Analyze time as **O(n+m+C·m)** when verifying every candidate.
+10. If O(n+m) worst-case guarantees are needed, consider KMP/Z.
+11. For adversarial inputs, never treat fixed polynomial hash pairs as security mechanisms or unique IDs.
+12. QA with a character-comparing oracle and deliberately test the `"Aa"`/`"BB"` collision.
 
-**Kết luận:** một hash giúp **lọc**, nhiều môđun thường giúp **lọc tin cậy hơn**, còn **xác minh ký tự** mới giúp **kết luận đúng tuyệt đối**. Ba bước này là ba mức bảo đảm khác nhau, không thể thay thế lẫn nhau.
+**Conclusion:** one hash **filters**, multiple moduli typically **filter more reliably**, and **character verification** provides **absolute correctness**. These three steps are three distinct levels of assurance and cannot substitute for one another.

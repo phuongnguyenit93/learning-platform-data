@@ -1,52 +1,52 @@
-# Job cancellation — Hủy tác vụ nền mà vẫn giữ đúng quy tắc nghiệp vụ
+# Job Cancellation — Cancelling Background Jobs While Preserving Business Rules
 
-> Bài học thuộc chương **Background Jobs** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là thiết kế quyền hủy, trạng thái, giao dịch và idempotency để việc dừng tác vụ không trở thành cách vượt quyền, bỏ qua kiểm soát hoặc tạo hiệu ứng trùng.
+> This lesson belongs to the **Background Jobs** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. The focus is on designing cancellation permissions, states, transactions, and idempotency so stopping a job does not become a way to bypass authorization, skip controls, or create duplicate effects.
 
-## 1. Hủy job là một hành động nghiệp vụ
+## 1. Cancelling a Job Is a Business Action
 
-Một tác vụ nền có thể xuất báo cáo, giữ hàng, hoàn tiền, gửi thông báo hoặc xử lý hàng nghìn đối tượng. Khi người dùng bấm “Hủy”, hệ thống cần trả lời nhiều hơn câu hỏi tiến trình có còn chạy hay không:
+A background job might export reports, reserve inventory, issue refunds, send notifications, or process thousands of objects. When a user clicks "Cancel," the system must answer more than just whether a process is still running:
 
-- Người yêu cầu có quyền hủy đúng job và đúng tenant không?
-- Tác vụ chưa bắt đầu, đang chạy hay đã gửi một lệnh ra hệ thống ngoài?
-- Hủy có nghĩa là không cấp phép thêm công việc, dừng xử lý còn lại hay đảo ngược những gì đã làm?
-- Tiền giữ chỗ, hàng đã đặt trước và các kết quả chưa rõ được xử lý thế nào?
-- Worker cũ, retry hoặc message đến muộn có thể tiếp tục gây tác động không?
-- Kết quả cuối phản ánh bao nhiêu việc đã hoàn tất trước khi dừng?
+- Is the requester authorized to cancel the right job and right tenant?
+- Has the job not started yet, is it currently running, or has it already sent a command to an external system?
+- Does cancellation mean authorizing no further work, stopping remaining processing, or reversing what was already done?
+- How are reserved funds, reserved inventory, and unknown outcomes handled?
+- Can an old worker, retry, or late message continue producing effects?
+- Does the final result reflect how much work completed before stopping?
 
-**Job cancellation** nên được hiểu là một giao thức nghiệp vụ có kiểm soát để ngừng công việc còn lại theo một hợp đồng xác định. Nó bao gồm yêu cầu hủy, quyết định chấp nhận, ngăn cấp phép mới, xử lý công việc đang chạy và xác nhận kết quả cuối.
+**Job cancellation** should be understood as a controlled business protocol to halt remaining work under an explicit contract. It encompasses the cancellation request, acceptance decision, halting new step authorization, handling in-flight work, and confirming the final outcome.
 
-Xóa message khỏi queue, ngắt một thread hoặc tắt một container chỉ là thao tác kỹ thuật. Những thao tác đó không tự chứng minh rằng job đã dừng an toàn hoặc chưa gây ra tác động bên ngoài.
+Deleting messages from a queue, interrupting a thread, or terminating a container are merely technical operations. Those actions do not by themselves prove that the job stopped safely or produced no external effects.
 
-## 2. Phân biệt các ý nghĩa thường bị gộp vào “cancel”
+## 2. Distinguish Meanings Often Lumped Under "Cancel"
 
-| Khái niệm | Ý nghĩa | Điều không thể suy ra |
+| Concept | Meaning | What Cannot Be Inferred |
 |---|---|---|
-| Yêu cầu hủy | Hệ thống ghi nhận ý định muốn dừng | Worker đã dừng hoặc không còn tác động đang chạy |
-| Chấp nhận hủy | Quyền và điều kiện hủy hợp lệ; hệ thống sẽ ngừng cấp phép phần còn lại theo hợp đồng | Mọi bước đã được cấp phép đều biến mất |
-| Dừng phần còn lại | Không khởi động thêm bước nghiệp vụ thuộc phạm vi đã hủy | Các bước đã thành công được hoàn tác |
-| Ngắt tiến trình | Một thread hoặc process bị dừng | Giao dịch bên ngoài chưa xảy ra |
-| Rollback giao dịch DB | Các thay đổi chưa commit trong giao dịch đó bị hủy | Một HTTP request đã gửi cũng được rollback |
-| Compensation | Thực hiện nghiệp vụ bù đắp cho hiệu ứng đã xảy ra | Lịch sử cũ được xóa hoặc số dư tự trở lại như trước |
+| Cancellation request | The system records the intent to stop | Worker has stopped or no effects are in flight |
+| Cancellation acceptance | Cancellation permissions and conditions are valid; the system will stop authorizing remaining work per contract | All previously authorized steps disappear |
+| Stop remaining work | No new business steps in the cancelled scope are started | Already-succeeded steps are undone |
+| Process interruption | A thread or process is terminated | External transactions did not occur |
+| DB transaction rollback | Uncommitted changes in that transaction are rolled back | An already-sent HTTP request is rolled back too |
+| Compensation | Executing a compensating business action for effects that occurred | Old history is deleted or balances automatically revert |
 
-Ví dụ: job đã gửi 30 email rồi mới nhận yêu cầu hủy. Hệ thống có thể dừng 70 email còn lại; không thể coi 30 email đầu như chưa được gửi.
+Example: a job already sent 30 emails before receiving a cancellation request. The system can stop the remaining 70 emails; it cannot treat the first 30 emails as never sent.
 
-Với hoàn tiền, hủy job không đồng nghĩa được thu tiền lại từ khách. Nếu cần xử lý một khoản đã hoàn sai, phải có nghiệp vụ riêng, quyền riêng, định danh riêng và kiểm soát chống trùng tương ứng.
+For refunds, cancelling a job does not mean clawing money back from the customer. If an erroneously issued refund must be handled, it requires a separate business process, separate permissions, a separate identifier, and corresponding deduplication controls.
 
-### Hợp đồng hủy tối thiểu
+### Minimal Cancellation Contract
 
-Một hợp đồng thực tế có thể là:
+A practical contract may be:
 
-> Sau khi yêu cầu hủy được commit tại điểm điều khiển có thẩm quyền, hệ thống không cấp phép bước nghiệp vụ mới cho job đó. Các bước đã được cấp phép trước mốc này có thể hoàn tất và phải được theo dõi đến khi có kết quả. Job chỉ được kết thúc khi trạng thái phần đã thực hiện và phần bị dừng được xác định theo hợp đồng.
+> After a cancellation request is committed at the authoritative control point, the system authorizes no new business steps for that job. Steps already authorized before that cutoff may complete and must be tracked until an outcome is known. The job concludes only once the states of executed portions and stopped portions are determined per the contract.
 
-Hợp đồng này có một mốc kiểm chứng rõ ràng. Nó không hứa rằng hệ thống ngoài sẽ ngừng nhận lệnh đúng lúc người dùng bấm nút.
+This contract establishes a verifiable cutoff point. It does not promise that an external system stops accepting commands at the exact instant a user clicks a button.
 
-Nếu nghiệp vụ đòi hỏi một ranh giới mạnh hơn, chẳng hạn nhà cung cấp tuyệt đối không được nhận lệnh sau một mốc, cần cơ chế phối hợp tại ranh giới nhà cung cấp. Cờ hủy trong cơ sở dữ liệu nội bộ không tự đáp ứng được yêu cầu đó.
+If the business requires a stronger boundary—such as guaranteeing a provider never receives a command after a cutoff—a coordination mechanism at the provider boundary is required. A cancellation flag in an internal database cannot satisfy that requirement on its own.
 
-## 3. Quyền hủy theo đối tượng và tenant
+## 3. Cancellation Permissions by Object and Tenant
 
-Quyền tạo, xem, chạy, hủy và bù đắp job là những quyền khác nhau. Người được xem tiến độ chưa chắc được dừng công việc; người tạo job cũng chưa chắc được hủy sau khi đối tượng đã chuyển sang một trạng thái nghiệp vụ đặc biệt.
+Permissions to create, view, run, cancel, and compensate a job are distinct permissions. Someone allowed to view progress is not necessarily allowed to stop the work; even the job creator may not be allowed to cancel once objects enter a special business state.
 
-Một quyết định hủy có thể yêu cầu:
+A cancellation decision may require:
 
 ```text
 mayCancel = authenticatedActor
@@ -57,60 +57,60 @@ mayCancel = authenticatedActor
             AND requiredApprovalSatisfied
 ```
 
-Các điều kiện lấy từ actor đã xác thực, dữ liệu job và đối tượng nghiệp vụ ở phía máy chủ. Không tin `ownerId`, `tenantId`, `isAdmin` hoặc `force` chỉ vì client gửi chúng lên.
+Conditions are derived from the authenticated actor, job record, and business objects on the server. Never trust `ownerId`, `tenantId`, `isAdmin`, or `force` merely because the client sent them.
 
-### 3.1. Tránh quyền toàn hệ thống qua một job ID
+### 3.1. Avoid System-Wide Authority via a Job ID
 
-API minh họa:
+Illustrative API:
 
 ```text
 POST /jobs/{jobId}/cancellation-requests
 ```
 
-Biết hoặc đoán được `jobId` không phải bằng chứng có quyền hủy. Máy chủ phải nạp job trong phạm vi tenant được phép, rồi kiểm tra quyền cụ thể.
+Knowing or guessing `jobId` is not proof of cancellation authority. The server must load the job within the permitted tenant scope, then verify specific permissions.
 
-UUID khó đoán chỉ giảm khả năng tìm ID; nó không thay thế kiểm tra quyền theo đối tượng. Một endpoint quản trị, công cụ hỗ trợ hoặc worker nội bộ cũng cần cùng ranh giới quyền phù hợp.
+Hard-to-guess UUIDs only reduce ID discovery; they do not replace object-level authorization. Administrative endpoints, support tools, and internal workers also require the same appropriate permission boundaries.
 
-### 3.2. Một số job không cho chủ thể tùy ý dừng
+### 3.2. Some Jobs Must Not Allow Arbitrary Stopping by the Subject
 
-Ví dụ, người dùng có thể hủy báo cáo của mình nhưng không được hủy job đối soát hay kiểm tra gian lận đang xem xét tài khoản của họ. Một job đã bước vào giai đoạn quyết toán cũng có thể cần quyền hoặc phê duyệt khác để dừng phần còn lại.
+For example, a user may cancel their own report export, yet must not cancel a reconciliation job or fraud-check job reviewing their account. A job that has entered settlement may also require different permissions or approvals to halt remaining work.
 
-Không nên cho phép `force=true` bỏ qua mọi điều kiện. Nếu hệ thống hỗ trợ hủy khẩn cấp, phải định nghĩa rõ loại job, đối tượng, tác động, người có quyền, thời hạn và bằng chứng cần lưu.
+Do not allow `force=true` to bypass all conditions. If the system supports emergency cancellation, clearly define the job types, objects, effects, authorized roles, deadlines, and required evidence.
 
-Quyền hủy cũng có thể bị lạm dụng để gây gián đoạn: liên tục tạo rồi hủy công việc, dừng job của người khác hoặc ngăn hệ thống hoàn tất một quy trình bắt buộc. Giới hạn tần suất theo chủ thể và loại hành động có thể bổ sung kiểm soát, nhưng không thay thế kiểm tra quyền và trạng thái.
+Cancellation permissions can also be abused to cause disruption: repeatedly creating and cancelling jobs, stopping someone else's job, or preventing a mandatory workflow from finishing. Rate limits per subject and action type can supplement controls, but do not replace permission and state checks.
 
-## 4. Mô hình trạng thái: tách yêu cầu hủy khỏi kết quả cuối
+## 4. State Model: Separate Cancellation Request from Final Outcome
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> READY
-    READY --> RUNNING: Worker nhận việc hợp lệ
-    READY --> CANCELLED: Hủy trước khi cấp phép bước nào
-    RUNNING --> CANCEL_REQUESTED: Chấp nhận yêu cầu hủy
-    RUNNING --> SUCCEEDED: Mọi bước hoàn tất
-    RUNNING --> FAILED: Thất bại đã xác định
-    RUNNING --> RECONCILING: Có kết quả chưa rõ
-    CANCEL_REQUESTED --> CANCELLED: Dừng phần còn lại và xử lý xong phần đang chạy
-    CANCEL_REQUESTED --> RECONCILING: Còn hiệu ứng chưa rõ
-    CANCEL_REQUESTED --> SUCCEEDED: Mọi bước đã được cấp phép đều hoàn tất toàn bộ công việc
-    RECONCILING --> CANCELLED: Hủy có hiệu lực và đã xác định các kết quả
-    RECONCILING --> SUCCEEDED: Xác nhận toàn bộ công việc đã hoàn tất
-    RECONCILING --> FAILED: Xác định thất bại theo hợp đồng
+    READY --> RUNNING: Worker validly claims job
+    READY --> CANCELLED: Cancelled before any step authorized
+    RUNNING --> CANCEL_REQUESTED: Cancellation request accepted
+    RUNNING --> SUCCEEDED: All steps completed
+    RUNNING --> FAILED: Confirmed failure
+    RUNNING --> RECONCILING: Uncertain outcomes exist
+    CANCEL_REQUESTED --> CANCELLED: Remaining work stopped and in-flight work resolved
+    CANCEL_REQUESTED --> RECONCILING: Uncertain effects remain
+    CANCEL_REQUESTED --> SUCCEEDED: All authorized steps completed the entire job
+    RECONCILING --> CANCELLED: Cancellation in effect and outcomes resolved
+    RECONCILING --> SUCCEEDED: Confirmed entire job completed
+    RECONCILING --> FAILED: Failure confirmed per contract
 ```
 
-Sơ đồ không bao quát mọi hệ thống; các điều kiện chuyển phải được định nghĩa cho từng loại job. Trong ví dụ này:
+The diagram does not cover every system; transition conditions must be defined per job type. In this example:
 
-- `CANCEL_REQUESTED` nghĩa là yêu cầu hủy đã được chấp nhận, chưa phải xác nhận mọi tác động đã dừng.
-- `RECONCILING` nghĩa là đang xác minh những thao tác đã được cấp phép hoặc đã gửi; không được dùng trạng thái này để tiếp tục khởi động công việc mới sau yêu cầu hủy.
-- `CANCELLED` nghĩa là phần còn lại đã được dừng theo hợp đồng và các attempt liên quan đã được xử lý đủ để kết luận. Nó có thể đi cùng một phần công việc đã thành công.
-- `SUCCEEDED` vẫn có thể là kết quả cuối sau khi nhận yêu cầu hủy nếu toàn bộ công việc đã được cấp phép và thực tế hoàn tất trước khi có thể dừng phần nào.
-- `FAILED` không nên được dùng để che một hiệu ứng còn chưa rõ, rồi cho phép retry toàn bộ.
+- `CANCEL_REQUESTED` means the cancellation request was accepted, not a confirmation that all effects stopped.
+- `RECONCILING` means verifying previously authorized or dispatched operations; this state must not be used to keep starting new work after a cancellation request.
+- `CANCELLED` means remaining work was stopped per contract and related attempts were resolved enough to conclude. It can coexist with partial completed work.
+- `SUCCEEDED` can still be the final state after receiving a cancellation request if the entire job was already authorized and actually completed before anything could be stopped.
+- `FAILED` must not be used to mask an uncertain effect and then permit retrying the entire job.
 
-### 4.1. Lưu tác động riêng với trạng thái điều phối
+### 4.1. Store Effects Separately from Orchestration Status
 
-Một bản ghi kết quả nên thể hiện thêm:
+A result record should additionally reflect:
 
 ```text
 jobState
@@ -125,71 +125,71 @@ effectSummary
 lastReviewedAt
 ```
 
-`effectSummary` có thể mô tả chưa có tác động, tác động một phần hoặc toàn bộ tác động đã hoàn tất. Các bộ đếm cần có định nghĩa rõ và được tính trên tập công việc cụ thể, không cộng những nhóm có thể chồng lấn.
+`effectSummary` may describe no effect, partial effect, or full effect completed. Counters must have clear definitions and be computed over concrete work sets rather than summing potentially overlapping groups.
 
-Thông báo “Đã hủy; 32 khoản đã hoàn thành, 68 khoản chưa thực hiện” hữu ích hơn một nhãn “Đã hủy” khiến người dùng hiểu rằng không khoản nào được xử lý.
+A message like "Cancelled; 32 items completed, 68 items not executed" is far more informative than a bare "Cancelled" label that misleads users into thinking nothing ran.
 
-### 4.2. Không đưa terminal job trở lại hàng đợi bằng retry
+### 4.2. Never Re-Enqueue a Terminal Job via Retry
 
-Một message đến muộn không được chuyển `CANCELLED` thành `RUNNING`. Nếu nghiệp vụ cho phép tạo công việc mới, dùng lệnh tạo mới có quyền và phạm vi rõ ràng.
+A late message must not transition `CANCELLED` back to `RUNNING`. If the business permits creating new work, use a new creation command with explicit permissions and scope.
 
-Không chỉ đặt lại một cờ `cancelled=false` trên job cũ. Thao tác đó có thể làm sống lại message cũ, attempt cũ và những quyền đã hết hiệu lực.
+Never simply reset a `cancelled=false` flag on the old job. Doing so can resurrect old messages, old attempts, and expired permissions.
 
-## 5. Những bất biến cần bảo vệ
+## 5. Invariants to Protect
 
-### 5.1. Bất biến về cấp phép và phạm vi
+### 5.1. Authorization and Scope Invariants
 
-- Chỉ actor có quyền đối với job và đối tượng liên quan được yêu cầu hủy.
-- Sau mốc chấp nhận hủy, không cấp phép bước nghiệp vụ mới theo hợp đồng đã chọn.
-- Worker không được thực thi đối tượng ngoài tenant hoặc tập đối tượng của job.
-- Hủy không tự cấp quyền bỏ qua phê duyệt, hạn mức hay quyền của đối tượng con.
-- Thao tác đã hoàn tất không bị thực thi lại chỉ vì job dừng rồi được yêu cầu chạy tiếp bằng một lệnh mới.
+- Only actors authorized for the job and related objects may request cancellation.
+- After the cancellation-acceptance cutoff, no new business steps are authorized under the chosen contract.
+- Workers must not execute against objects outside the job's tenant or object set.
+- Cancellation never grants authority to bypass approvals, limits, or child-object permissions.
+- Already-completed actions are not re-executed merely because the job stopped and was asked to resume via a new command.
 
-### 5.2. Bất biến về tiền và tài nguyên giữ chỗ
+### 5.2. Money and Reserved Resource Invariants
 
-Với job hoàn tiền:
+For a refund job:
 
 ```text
 settledRefunds + reservedRefunds <= refundableLimit
 ```
 
-Trong đó, khoản đã gửi nhưng chưa biết kết quả vẫn có thể cần giữ chỗ. Hủy job không phải căn cứ để giải phóng khoản đó.
+Here, items already sent with unknown outcomes may still require holding reservations. Cancelling the job is not a basis for releasing those funds.
 
-Với tồn kho, một đơn hàng đã được xác nhận hoặc gửi sang kho ngoài không được xử lý giống một dòng giữ chỗ chưa sử dụng. Quy tắc trả hàng, giải phóng giữ chỗ và cập nhật đơn phải dựa trên trạng thái thực tế.
+For inventory, an order already confirmed or sent to an external warehouse must not be treated like an unused reservation line. Return rules, reservation releases, and order updates must reflect actual state.
 
-### 5.3. Bất biến về kết quả
+### 5.3. Outcome Invariants
 
-- Một kết quả thành công được xác thực không bị bỏ qua chỉ vì job đã nhận yêu cầu hủy.
-- Không báo “chưa thực hiện” cho một thao tác có thể đã được nhà cung cấp thực hiện.
-- Không báo hủy hoàn tất chỉ vì lease hết hạn trong khi một worker cũ hoặc request đang bay vẫn có thể gây tác động.
-- Lịch sử, audit và định danh chống trùng được giữ để xử lý retry, callback muộn và đối soát.
+- A verified successful outcome is never discarded just because the job received a cancellation request.
+- Never report "not executed" for an operation that the provider may have executed.
+- Never report cancellation complete merely because a lease expired while an old worker or in-flight request can still create effects.
+- History, audit trails, and deduplication identifiers are preserved to handle retries, late callbacks, and reconciliation.
 
-## 6. Điểm quyết định phải bền vững, không phụ thuộc một tiến trình
+## 6. Decision Points Must Be Durable, Not Tied to One Process
 
-Thiết kế chỉ lưu cờ hủy trong bộ nhớ của một worker không đủ cho hệ thống có nhiều instance hoặc có khả năng khởi động lại.
+A design storing cancellation flags only in one worker's memory is insufficient for multi-instance systems or systems capable of restarting.
 
-Một bố cục thường dùng:
+A common layout:
 
 ```text
-API hủy
-  -> kiểm tra quyền và trạng thái
-  -> ghi yêu cầu hủy vào nguồn trạng thái có thẩm quyền
-  -> ghi audit / outbox trong cùng giao dịch
-  -> phát tín hiệu đánh thức worker nếu cần
+Cancel API
+  -> check permissions and state
+  -> write cancellation request to authoritative state store
+  -> write audit / outbox in same transaction
+  -> emit wake-up signal to worker if needed
 
 Worker
-  -> đọc trạng thái có thẩm quyền trước khi cấp phép bước mới
-  -> xử lý phần đang chạy theo hợp đồng
-  -> ghi tiến độ và kết quả
+  -> read authoritative state before authorizing a new step
+  -> handle in-flight work per contract
+  -> persist progress and outcome
 ```
 
-Tín hiệu qua queue hoặc cơ chế thông báo giúp phản ứng nhanh. Nó không nên là bản ghi duy nhất của việc hủy. Nếu tín hiệu bị mất, worker vẫn phải nhận ra trạng thái hủy qua nguồn dữ liệu bền vững.
+Signals via queues or notification mechanisms help speed up reaction. They must not be the sole record of cancellation. If a signal is lost, the worker must still detect the cancelled state via the durable data store.
 
-Xóa message không đủ vì message có thể đã được nhận, đang bị khóa tạm, được giao lại hoặc có bản sao. Tắt một worker cũng không ngăn instance khác nhận cùng công việc.
+Deleting messages is insufficient because messages may already be consumed, temporarily locked, redelivered, or duplicated. Killing one worker also does not stop another instance from picking up the same work.
 
-### 6.1. Ghi yêu cầu hủy theo giao dịch
+### 6.1. Recording Cancellation Requests Transactionally
 
-Giả mã dưới đây minh họa thứ tự nghiệp vụ, không phải cú pháp của một framework hoặc cơ sở dữ liệu cụ thể:
+The pseudocode below illustrates business ordering, not syntax for a specific framework or database:
 
 ```text
 requestCancellation(actor, jobId, requestKey):
@@ -222,25 +222,25 @@ requestCancellation(actor, jobId, requestKey):
   COMMIT
 ```
 
-Mọi đường cấp phép bước mới phải đồng bộ với cập nhật này. Chỉ khóa hàng job trong API hủy nhưng không khóa hoặc kiểm tra tương ứng ở worker sẽ không tạo ra ranh giới có hiệu lực.
+Every path authorizing new steps must synchronize with this update. Locking the job row in the cancel API without corresponding locks or checks in the worker does not establish an effective boundary.
 
-Một yêu cầu lặp lại không cần tạo một lần hủy mới hoặc tăng revision vô hạn. Quy tắc idempotency của lệnh hủy phải rõ ràng, đồng thời mọi lần đọc kết quả vẫn kiểm tra quyền hiện tại.
+A repeated request should not create a new cancellation or increment the revision indefinitely. Idempotency rules for the cancel command must be explicit, while every result read still checks current permissions.
 
-## 7. Đồng bộ lệnh hủy với việc cấp phép từng bước
+## 7. Synchronizing Cancellation with Per-Step Authorization
 
-### 7.1. Khoảng hở kiểm tra rồi thực thi
+### 7.1. Check-Then-Execute Gap
 
-Lịch thực thi nguy hiểm:
+Dangerous execution schedule:
 
 ```text
-T1: Worker đọc cancellationRequested = false.
-T2: API chấp nhận hủy và commit.
-T3: Worker dùng dữ liệu cũ để bắt đầu một bước hoàn tiền mới.
+T1: Worker reads cancellationRequested = false.
+T2: API accepts cancellation and commits.
+T3: Worker uses stale data to start a new refund step.
 ```
 
-Thêm một câu `if` ở đầu job không đóng được khoảng hở. Cần tuần tự hóa việc chấp nhận hủy với việc cấp phép từng bước.
+Adding an `if` statement at the start of the job does not close this gap. Cancellation acceptance must be serialized with per-step authorization.
 
-Một thuật toán cho các thay đổi cùng cơ sở dữ liệu:
+An algorithm for mutations within the same database:
 
 ```text
 authorizeNextStep(jobId, workerToken):
@@ -265,224 +265,224 @@ authorizeNextStep(jobId, workerToken):
   return authorization for that specific attempt
 ```
 
-Trong ví dụ này, `IN_FLIGHT` bao gồm bước đã được cấp phép nhưng có thể chưa gửi ra ngoài. Hệ thống không thể suy ra “chưa gửi” chỉ vì chưa ghi nhận được phản hồi.
+In this example, `IN_FLIGHT` includes a step already authorized even if not yet dispatched externally. The system cannot infer "not sent" solely because no response has been recorded.
 
-API hủy và worker phải dùng một cơ chế đồng bộ thống nhất, chẳng hạn cùng khóa hàng job hoặc một giao thức cập nhật có điều kiện được chứng minh đúng. Việc lựa chọn cần phù hợp với isolation, cách đọc và ngữ nghĩa khóa của hệ quản trị thực tế.
+The cancel API and workers must use a unified synchronization mechanism, such as locking the same job row or a provably correct conditional-update protocol. The choice must align with the actual database's isolation level, read behavior, and locking semantics.
 
-Nếu dùng phiên bản để cập nhật có điều kiện, việc kiểm tra hủy và ghi nhận quyền thực hiện bước phải thuộc cùng quyết định nguyên tử. Một lệnh kiểm tra version riêng rồi một lệnh ghi không có điều kiện vẫn có khoảng hở.
+If using versions for conditional updates, checking cancellation and recording step authorization must belong to the same atomic decision. A separate version read followed by an unconditional write still leaves a gap.
 
-Các đường xử lý cũng cần thứ tự khóa nhất quán, ví dụ job rồi step rồi đối tượng số dư. Retry sau deadlock phải giữ nguyên ý nghĩa idempotency và đánh giá lại yêu cầu hủy.
+Processing paths also need consistent lock ordering—for example job, then step, then balance objects. Retries after deadlocks must preserve idempotency semantics and re-evaluate cancellation requests.
 
-### 7.2. Hai thứ tự hợp lệ
+### 7.2. Two Valid Orderings
 
-Với ranh giới tuần tự hóa đúng, có hai trường hợp:
+With a proper serialization boundary, there are two cases:
 
-| Thứ tự | Kết quả |
+| Ordering | Outcome |
 |---|---|
-| Cấp phép bước commit trước lệnh hủy | Bước thuộc tập đang chạy được phép trước đó; xử lý theo chính sách in-flight |
-| Lệnh hủy commit trước cấp phép bước | Bước mới không được cấp phép |
+| Step authorization commits before cancellation | Step belongs to previously authorized in-flight set; handle under in-flight policy |
+| Cancellation commits before step authorization | New step is not authorized |
 
-Mốc này chính xác hơn thời điểm người dùng gửi HTTP request. Một request hủy còn đang chờ khóa chưa có hiệu lực như một lệnh đã commit.
+This cutoff is more accurate than when the user sent the HTTP request. A cancel request still waiting on a lock has not taken effect like a committed command.
 
-### 7.3. Hệ thống ngoài tạo ra ranh giới khác
+### 7.3. External Systems Create a Different Boundary
 
-Sau khi commit quyền thực hiện một attempt, worker có thể gửi yêu cầu ra nhà cung cấp. Lệnh hủy có thể đến ngay giữa hai việc đó.
+After committing authorization for an attempt, the worker may send a request to the provider. A cancel command can arrive right in between those two events.
 
-Kiểm tra lại trước khi gửi giúp giảm độ trễ phản ứng, nhưng vẫn có khoảng hở giữa lần kiểm tra cuối và hiệu ứng bên ngoài. Không mô tả nó như giao dịch nguyên tử với API hủy.
+Re-checking right before sending reduces reaction latency, yet a gap remains between the final check and the external effect. Never describe it as atomic with the cancel API.
 
-Theo hợp đồng trong bài, attempt đã được cấp phép trước mốc hủy có thể hoàn tất. Nếu cần chặn cả các attempt đã được cấp phép nhưng chưa gửi, phải thiết kế cơ chế thu hồi quyền gửi và xác nhận hiệu lực tại đường gửi. Một cờ bổ sung trong bộ nhớ không đủ cho mọi trường hợp đứt kết nối hoặc tiến trình bị treo.
+Under this lesson's contract, attempts authorized before the cancellation cutoff may complete. If you must block even attempts authorized but not yet dispatched, design a dispatch-revocation mechanism and validity check on the dispatch path. An extra in-memory flag is insufficient across disconnects or hung processes.
 
-Giữ khóa DB trong lúc gọi mạng không tự rollback được nhà cung cấp nếu tiến trình lỗi. Nó cũng có thể giữ tài nguyên lâu; không nên xem đây là lời giải mặc định cho cancellation.
+Holding DB locks during network calls cannot roll back the provider if the process fails. It can also tie up resources for long periods; do not treat it as a default solution for cancellation.
 
-## 8. Lease, worker cũ và fencing token
+## 8. Leases, Stale Workers, and Fencing Tokens
 
-Lease cho biết một worker được xem là chủ sở hữu job trong một khoảng thời gian. Hết lease cho phép hệ thống cân nhắc bàn giao, nhưng không chứng minh worker cũ đã chết. Worker có thể chỉ bị ngừng tạm, mất kết nối hoặc đang chờ một HTTP response.
+A lease indicates a worker is considered the job owner for a period. Lease expiration allows the system to consider handoff, yet does not prove the old worker died. The worker may simply be paused, disconnected, or waiting on an HTTP response.
 
-Một **fencing token** là số thế hệ tăng khi quyền thực thi được bàn giao. Các cập nhật cần kiểm tra token để worker cũ không tiếp tục ghi trạng thái với quyền sở hữu đã hết hiệu lực.
+A **fencing token** is an epoch number incremented whenever execution ownership is handed off. Updates must check the token so a stale worker cannot continue writing state with expired ownership.
 
-Ví dụ:
+Example:
 
 ```text
-Worker A nhận executionEpoch = 41.
-Lease của A hết hạn.
-Worker B nhận executionEpoch = 42.
-A hoạt động lại và thử ghi tiến độ với epoch 41.
-Kho lưu trạng thái từ chối cập nhật điều phối đã lỗi thời.
+Worker A receives executionEpoch = 41.
+A's lease expires.
+Worker B receives executionEpoch = 42.
+A resumes and tries to write progress with epoch 41.
+State store rejects the stale orchestration update.
 ```
 
-`executionEpoch` và `cancelRevision` có mục đích khác nhau:
+`executionEpoch` and `cancelRevision` serve different purposes:
 
-- `executionEpoch` xác định thế hệ sở hữu việc thực thi.
-- `cancelRevision` xác định phiên bản quyết định hủy.
+- `executionEpoch` identifies the execution ownership generation.
+- `cancelRevision` identifies the cancellation decision version.
 
-Có thể dùng một mô hình phiên bản thống nhất nếu thiết kế chứng minh được các tính chất cần thiết, nhưng không được mặc nhiên coi gia hạn lease là xóa yêu cầu hủy hoặc đổi worker là bắt đầu lại nghiệp vụ.
+A unified versioning model may be used if the design proves the required properties, yet never implicitly treat lease renewal as clearing a cancellation request or switching workers as restarting business obligations.
 
-### Giới hạn của fencing nội bộ
+### Limits of Internal Fencing
 
-Kiểm tra token trong DB chặn được cập nhật tại DB đó. Nó không tự chặn một HTTP request của worker cũ nếu nhà cung cấp hoặc đường gửi không kiểm tra token tương ứng.
+Checking tokens in the DB blocks updates to that DB. It does not automatically block an HTTP request from an old worker if the provider or dispatch path does not check the corresponding token.
 
-Do đó:
+Therefore:
 
-1. Mọi lần cấp phép bước mới phải xác minh quyền sở hữu hiện hành và trạng thái hủy.
-2. Các attempt đã được cấp phép trước đó phải có định danh và quy trình xử lý riêng.
-3. Chỉ kết luận hủy hoàn tất khi không còn attempt có khả năng gây thêm tác động chưa được quản lý theo hợp đồng.
-4. Nếu chưa chứng minh được trạng thái của worker cũ hoặc request đang bay, giữ trạng thái đối soát phù hợp thay vì dựa vào lease hết hạn để báo thành công.
+1. Every new step authorization must verify current ownership and cancellation state.
+2. Previously authorized attempts must have dedicated identifiers and handling workflows.
+3. Conclude cancellation only when no attempts remain capable of producing unmanaged effects per the contract.
+4. If the state of an old worker or in-flight request is unproven, maintain an appropriate reconciliation state instead of relying on lease expiration to report success.
 
-Không được bỏ qua một kết quả thanh toán hợp lệ chỉ vì nó đến từ attempt thuộc worker cũ. Worker cũ không được tự ghi đè trạng thái điều phối; bằng chứng kết quả có thể đi qua một luồng tiếp nhận và đối soát được xác thực, chống trùng, gắn đúng đối tượng. Cơ chế này ghi nhận sự thật nghiệp vụ mà không khôi phục quyền thực thi của worker cũ.
+Never discard a valid payment result merely because it came from an attempt belonging to an old worker. The old worker must not overwrite orchestration state directly; result evidence may flow through an authenticated, deduplicated, object-bound ingestion and reconciliation pipeline. This mechanism records business truth without restoring the old worker's execution ownership.
 
-## 9. Idempotency cho job, lệnh hủy và hiệu ứng nghiệp vụ
+## 9. Idempotency for Jobs, Cancel Commands, and Business Effects
 
-Có ba lớp khác nhau:
+There are three distinct layers:
 
-| Lớp | Mục đích |
+| Layer | Purpose |
 |---|---|
-| Tạo hoặc nhận job | Tránh tạo nhiều công việc tương đương ngoài ý muốn do request hoặc message trùng |
-| Yêu cầu hủy | Tránh biến retry của cùng ý định hủy thành nhiều thay đổi điều khiển |
-| Hiệu ứng nghiệp vụ | Tránh một khoản hoàn tiền, gửi hàng hoặc bút toán được thực hiện nhiều lần |
+| Job creation or intake | Prevent creating multiple equivalent jobs from duplicate requests or messages |
+| Cancellation request | Prevent turning retries of the same cancel intent into multiple control changes |
+| Business effect | Prevent a refund, shipment, or ledger entry from executing multiple times |
 
-Chống trùng ở một lớp không thay thế hai lớp còn lại.
+Deduplication at one layer does not replace the other two.
 
-### 9.1. Định danh hiệu ứng phải sống qua retry
+### 9.1. Effect Identifiers Must Survive Retries
 
-Một bước nên giữ ổn định business operation ID qua các lần xử lý. Attempt ID thay đổi khi thử lại; nó không nên được dùng làm khóa chống trùng cho cùng hiệu ứng tại nhà cung cấp.
+A step should keep its business operation ID stable across processing runs. Attempt IDs change on retries; they should not be used as deduplication keys for the same effect at the provider.
 
 ```text
 Job J-70
   Step S-12
     Business operation R-991
       Attempt A-1 -> timeout
-      Attempt A-2 -> truy vấn hoặc retry theo hợp đồng nhà cung cấp
+      Attempt A-2 -> query or retry per provider contract
 ```
 
-Nếu A-2 là một lần gửi lại hợp lệ, nó phải dùng định danh chống trùng phù hợp của R-991, đồng thời tuân thủ quyết định hủy hiện tại. Sau khi hủy, việc đối soát không được âm thầm biến thành một lần gửi mới.
+If A-2 is a valid resend, it must use the proper deduplication identifier of R-991 while respecting the current cancellation decision. After cancellation, reconciliation must not silently turn into a fresh dispatch.
 
-Nếu nhà cung cấp không hỗ trợ chống trùng hoặc không có cách xác minh kết quả đáng tin cậy, cần giữ trạng thái chưa rõ và quy trình xử lý tương ứng. Một unique constraint nội bộ không bảo đảm đúng một hiệu ứng ở hệ thống ngoài.
+If a provider does not support deduplication or has no reliable way to verify outcomes, maintain an unknown state and corresponding workflow. An internal unique constraint does not guarantee exactly-once effects in an external system.
 
-### 9.2. Message đến muộn không tạo lại quyền
+### 9.2. Late Messages Must Not Recreate Authority
 
-Khi nhận message, worker nạp lại job từ nguồn trạng thái có thẩm quyền. Payload không được tự quyết định job vẫn chạy, actor còn quyền hoặc tenant thuộc người nào.
+Upon receiving a message, the worker reloads the job from the authoritative state store. Payloads must not decide on their own that the job still runs, the actor still holds permissions, or which tenant owns it.
 
-Một message cũ có thể được xác nhận xử lý mà không thực hiện nghiệp vụ mới nếu job đã hủy. Hành vi xác nhận hoặc đưa sang luồng lỗi cần phù hợp với hệ thống queue; không retry vô hạn một kết quả dừng hợp lệ như thể đó là lỗi mạng.
+An old message may be acknowledged without performing new business work if the job is already cancelled. Acking or routing to error streams must fit the queue system; never infinitely retry a valid halt outcome as if it were a network error.
 
-Không xóa ngay bản ghi job hoặc thông tin chống trùng sau khi hủy. Việc xóa có thể làm message cũ bị hiểu là công việc mới hoặc làm mất khả năng gắn callback muộn với thao tác gốc. Thời gian lưu cần phù hợp với vòng đời retry, callback và yêu cầu của nghiệp vụ.
+Do not immediately delete job records or deduplication data after cancellation. Deletion can cause old messages to be treated as new jobs or break correlation between late callbacks and the original operation. Retention periods must cover retry lifetimes, callbacks, and business requirements.
 
-### 9.3. Chạy lại là một lệnh có nghĩa rõ ràng
+### 9.3. Rerunning Is a Command with Explicit Semantics
 
-Nếu cho phép chạy lại phần chưa thực hiện, xác định cụ thể tập bước cần chạy và các điều kiện phải đánh giá lại. Với các bước đã thành công hoặc chưa rõ kết quả, không sinh hiệu ứng mới chỉ bằng cách tạo job ID khác.
+If rerunning unexecuted portions is permitted, specify the exact step set to run and the conditions to re-evaluate. For steps already succeeded or with unknown outcomes, never generate new effects simply by creating another job ID.
 
-Nếu nghiệp vụ thật sự yêu cầu một hiệu ứng mới, phải có yêu cầu và căn cứ riêng. Không dùng “rerun” làm đường vòng vượt idempotency của nghĩa vụ cũ.
+If the business genuinely requires a new effect, require a separate request and authorization basis. Never use "rerun" as a backdoor past the old obligation's idempotency.
 
-## 10. Thu dọn tài nguyên và xử lý kết quả đến muộn
+## 10. Resource Cleanup and Handling Late Results
 
-### 10.1. Thu dọn theo bằng chứng trạng thái
+### 10.1. Cleanup Based on State Evidence
 
-| Tình trạng bước | Xử lý khi hủy |
+| Step Status | Handling Upon Cancellation |
 |---|---|
-| Chưa cấp phép, chưa có nghĩa vụ bên ngoài | Dừng bước; giải phóng giữ chỗ nếu đúng quy tắc và không còn người sử dụng |
-| Đã cấp phép nhưng chưa chứng minh chưa gửi | Không mặc định giải phóng; xác minh attempt và khả năng tiếp tục gây hiệu ứng |
-| Đã gửi, chưa rõ kết quả | Tiếp tục đối soát; giữ phần nghĩa vụ cần thiết |
-| Thành công đã xác nhận | Giữ kết quả; chỉ bù đắp qua nghiệp vụ riêng nếu được cho phép |
-| Thất bại chắc chắn, không còn hiệu ứng có thể xuất hiện | Giải phóng theo điều kiện nghiệp vụ và cơ chế cập nhật nguyên tử |
+| Unauthorized, no external obligation | Stop step; release reservation if rules allow and no other consumer remains |
+| Authorized, not proven unsent | Do not release by default; verify attempt and potential to still cause effects |
+| Sent, outcome unknown | Continue reconciliation; retain necessary portion of obligation |
+| Confirmed success | Retain outcome; compensate only via a separate authorized workflow if allowed |
+| Confirmed failure, no further effect possible | Release per business conditions and atomic update mechanisms |
 
-Thu dọn cũng cần idempotency. Hai worker không được cùng giải phóng một reservation, trả tồn kho hai lần hoặc xóa một tệp đang được job khác sử dụng.
+Cleanup also needs idempotency. Two workers must never double-release a reservation, double-return inventory, or delete a file still used by another job.
 
-Reservation nên gắn với chủ sở hữu nghiệp vụ và trạng thái chuyển đổi có điều kiện. Một cờ `cleanupDone` ghi sau thao tác không nguyên tử có thể không ngăn được xử lý lặp khi tiến trình lỗi giữa hai bước.
+Reservations should bind to a business owner and conditional state transitions. A `cleanupDone` flag written after a non-atomic operation may fail to prevent duplicate handling if the process crashes between steps.
 
-### 10.2. Callback không được bị chặn vì nhãn hủy
+### 10.2. Callbacks Must Not Be Blocked Because of a Cancel Label
 
-Sai lầm điển hình:
+Typical mistake:
 
 ```text
 if job is cancelled:
     ignore every provider callback
 ```
 
-Nếu callback xác nhận khoản hoàn tiền đã xảy ra, bỏ qua nó làm sổ nội bộ sai và có thể dẫn đến hoàn lần nữa.
+If a callback confirms a refund actually occurred, ignoring it corrupts internal ledgers and can lead to refunding again.
 
-Luồng nhận kết quả cần xác thực nguồn, kiểm tra đối tượng và tenant, chống sự kiện trùng, đối chiếu business operation ID rồi cập nhật nghĩa vụ phù hợp. Nó không tự cấp quyền khởi động phần công việc đã bị hủy.
+Result-ingestion paths must authenticate the source, verify object and tenant, deduplicate events, match the business operation ID, and update the corresponding obligation. They do not grant authority to restart already-cancelled work.
 
-Một callback cũng không mặc nhiên đáng tin hoặc chỉ có tác dụng đọc. Nếu xử lý callback dẫn tới bước tiền tệ mới, bước đó vẫn phải qua kiểm tra quyền và quyết định hủy tương ứng.
+A callback is also neither implicitly trustworthy nor read-only. If processing a callback triggers a subsequent financial step, that step must still pass corresponding permission and cancellation checks.
 
-### 10.3. Cơ chế đối soát phải tiếp tục hoạt động
+### 10.3. Reconciliation Must Continue Operating
 
-Hủy job không nên ngăn các thao tác cần để biết sự thật: tra cứu trạng thái, tiếp nhận kết quả và ghi nhận bút toán đã xảy ra. Cần tách chúng khỏi quyền tạo hiệu ứng mới.
+Cancelling a job must not block operations needed to learn the truth: status queries, result ingestion, and recording occurred ledger entries. Separate them from authority to create new effects.
 
-Với callback đến rất muộn hoặc thông tin mâu thuẫn sau khi đã kết thúc, lưu sự kiện, mở hồ sơ đối soát hoặc cập nhật kết quả bằng lịch sử có phiên bản theo quy trình. Không âm thầm bật lại job hay sửa lịch sử để che chênh lệch.
+For very late callbacks or conflicting information after closure, record the event, open a reconciliation case, or update results with versioned history per workflow. Never silently reopen a job or alter history to mask discrepancies.
 
-## 11. Job hàng loạt, job con và lịch định kỳ
+## 11. Batch Jobs, Child Jobs, and Recurring Schedules
 
-### 11.1. Hủy một phần của batch
+### 11.1. Partial Cancellation of a Batch
 
-Một batch có thể chứa nhiều trạng thái khác nhau. Chỉ lưu một cờ ở cấp batch mà không có kết quả theo từng đối tượng sẽ khó biết khoản nào đã hoàn thành, khoản nào còn nguy cơ lặp.
+A batch can contain many different states. Storing only a batch-level flag without per-item outcomes makes it hard to know which items finished and which risk duplication.
 
-Cần xác định tập công việc bằng snapshot hoặc quy tắc thành viên rõ ràng. Nếu job dùng truy vấn động, việc hủy phải ngăn cả quá trình sinh thêm bước; không chỉ ngăn worker đang tiêu thụ danh sách hiện tại.
+Define the work set via a snapshot or explicit membership rules. If a job uses dynamic queries, cancellation must stop generating new steps too—not merely stop the worker consuming the current list.
 
-Với một batch chứa nhiều đối tượng, kiểm tra quyền hủy theo phạm vi thực tế. Một người không được hủy toàn bộ batch chỉ vì có quyền đối với một dòng trong đó. Nếu cho phép hủy một phần, phải định danh phần đó và đánh giá quyền tương ứng.
+For batches spanning multiple objects, verify cancellation permissions over the actual scope. One user must not cancel an entire batch merely because they hold permissions on one row inside it. If partial cancellation is allowed, identify that subset and evaluate permissions accordingly.
 
-### 11.2. Hủy lan truyền xuống job con
+### 11.2. Cascading Cancellation to Child Jobs
 
-Job cha có thể tạo nhiều job con. Cần định nghĩa rõ lệnh hủy cha tác động tới:
+A parent job may spawn many child jobs. Clearly define how cancelling the parent affects:
 
-- Việc sinh job con mới.
-- Những job con chưa được cấp phép làm việc.
-- Những bước đang chạy ở job con.
-- Các job chia sẻ kết quả hoặc tài nguyên nhưng không thuộc quyền hủy của job cha.
+- Spawning new child jobs.
+- Child jobs not yet authorized to work.
+- In-progress steps in child jobs.
+- Jobs sharing results or resources outside the parent job's cancellation authority.
 
-Quan hệ cha con phải lấy từ dữ liệu có thẩm quyền. Không tin danh sách child ID do client gửi rồi hủy tất cả mà không kiểm tra tenant và quan hệ.
+Parent-child relationships must come from authoritative data. Never trust a client-sent list of child IDs and cancel all of them without checking tenant and relationships.
 
-Lệnh hủy lan truyền cần bền vững và chống trùng. Nếu process dừng sau khi mới cập nhật một nửa job con, hệ thống phải tiếp tục được phần còn lại mà không làm sống lại các bước đã hủy.
+Cascading cancellation must be durable and idempotent. If a process stops halfway through updating child jobs, the system must resume the rest without reviving already-cancelled steps.
 
-### 11.3. Hủy một lần chạy khác với tắt lịch
+### 11.3. Cancelling One Run Differs from Disabling a Schedule
 
-Hủy lần chạy hôm nay không tự ngăn scheduler tạo lần chạy ngày mai. Ngược lại, tắt lịch có thể không dừng lần chạy hiện tại.
+Cancelling today's run does not automatically stop the scheduler from creating tomorrow's run. Conversely, disabling a schedule may not halt an already-running occurrence.
 
-API và giao diện cần phân biệt hủy occurrence cụ thể, tạm ngừng các lần chạy tương lai và dừng cả hai. Mỗi lựa chọn có quyền, phạm vi và bằng chứng riêng.
+APIs and UIs must distinguish cancelling a specific occurrence, pausing future runs, and stopping both. Each option has distinct permissions, scope, and evidence.
 
-## 12. Tình huống xuyên suốt: hủy batch hoàn tiền
+## 12. Running Scenario: Cancelling a Refund Batch
 
-### 12.1. Trạng thái trước khi yêu cầu hủy
+### 12.1. State Before Cancellation Request
 
-Batch `J-70` của `shop-a` gồm đúng 100 bước hoàn tiền:
+Batch `J-70` of `shop-a` contains exactly 100 refund steps:
 
-| Nhóm | Số bước | Ý nghĩa |
+| Group | Step Count | Meaning |
 |---|---:|---|
-| Thành công đã xác nhận | 30 | Có hiệu ứng và đã được ghi nhận |
-| Đã cấp phép, đang xử lý | 2 | Một lần đang chờ phản hồi, một lần timeout chưa rõ kết quả |
-| Chưa được cấp phép | 68 | Có thể dừng trước khi tạo hiệu ứng |
+| Confirmed success | 30 | Effect occurred and recorded |
+| Authorized, in flight | 2 | One awaiting response, one timed out with unknown outcome |
+| Not yet authorized | 68 | Can be stopped before creating effects |
 
-Những con số là số bước, không phải số attempt. Mỗi bước có định danh hoàn tiền riêng; tổng tiền phải được theo dõi riêng theo từng loại tiền và giới hạn của từng thanh toán.
+These counts represent steps, not attempts. Each step has its own refund identifier; totals must be tracked separately by currency and per-payment limits.
 
-Người có quyền yêu cầu hủy sau khi phát hiện một phần dữ liệu đầu vào sai.
+An authorized user requests cancellation after noticing part of the input data was wrong.
 
-### 12.2. Hành vi đúng
+### 12.2. Correct Behavior
 
-1. API kiểm tra actor, tenant, quyền hủy và trạng thái; ghi yêu cầu hủy cùng audit bền vững.
-2. Ranh giới cấp phép bảo đảm 68 bước chưa được cấp phép không bắt đầu sau mốc chấp nhận hủy.
-3. Worker không tạo thêm job con hoặc các bước mới để thay thế phần đã dừng.
-4. Hai bước đã được cấp phép vẫn được theo dõi. Không giải phóng tiền giữ chỗ của bước timeout chỉ vì batch đang hủy.
-5. Bước chờ phản hồi được xác nhận thành công. Tiến độ trở thành 31 thành công, 1 chưa rõ, 68 bị dừng.
-6. Job ở trạng thái đối soát khi bước cuối chưa rõ. Không báo “đã hủy hoàn tất” nếu điều kiện kết thúc chưa được đáp ứng.
-7. Nhà cung cấp xác nhận bước còn lại cũng thành công bằng cùng mã thao tác. Hệ thống ghi nhận đúng một lần.
-8. Khi không còn attempt chưa xử lý theo hợp đồng, kết thúc job là `CANCELLED` với 32 bước thành công và 68 bước không thực hiện.
+1. The API verifies actor, tenant, cancellation permissions, and state; durably persists the cancellation request and audit record.
+2. The authorization boundary ensures the 68 unauthorized steps never start after the cancellation-acceptance cutoff.
+3. Workers spawn no additional child jobs or new steps to replace stopped portions.
+4. Both already-authorized steps continue being tracked. Reservations for the timed-out step are not released just because the batch is cancelling.
+5. The response-awaiting step is confirmed succeeded. Progress becomes 31 succeeded, 1 unknown, 68 stopped.
+6. The job stays in reconciliation while the final step remains unknown. Never report "fully cancelled" if completion criteria are unmet.
+7. The provider confirms the remaining step also succeeded under the same operation code. The system records it exactly once.
+8. Once no unresolved attempts remain under the contract, the job concludes as `CANCELLED` with 32 succeeded steps and 68 unexecuted steps.
 
-Kết quả này không có nghĩa 32 khoản hoàn tiền đã được hoàn tác. Nếu cần xử lý một khoản trong nhóm đó, tạo nghiệp vụ xử lý riêng sau khi đánh giá quyền, căn cứ và idempotency.
+This outcome does not mean the 32 refunds were reversed. If one of those items needs correction, create a separate handling workflow after evaluating permissions, basis, and idempotency.
 
-### 12.3. Những đường lạm dụng cần chặn
+### 12.3. Abuse Paths to Block
 
-- Actor của `shop-b` gọi cùng job ID để gây gián đoạn: bị chặn bởi quyền theo đối tượng và tenant.
-- Client đặt `force=true` để biến thao tác hủy thành quyền xóa dấu vết: không có quyền như vậy trong hợp đồng.
-- Worker cũ tiếp tục cấp phép bằng dữ liệu trước khi hủy: bị chặn tại ranh giới giao dịch và kiểm tra thế hệ thực thi.
-- Retry tạo job mới cho cả 100 bước: không được thực thi lại 32 nghĩa vụ đã hoàn tất hoặc một bước còn chưa rõ.
-- Cleanup giải phóng toàn bộ tiền giữ chỗ ngay khi nhận lệnh hủy: bị chặn vì chưa có bằng chứng cho hai attempt đang chạy.
-- Callback đến sau lệnh hủy bị bỏ qua: không được phép làm mất sự thật về một khoản đã hoàn.
+- An actor from `shop-b` calls the same job ID to disrupt operations: blocked by object-level and tenant permissions.
+- Client passes `force=true` to turn cancellation into erasing trails: no such permission exists in the contract.
+- A stale worker continues authorizing steps using pre-cancellation data: blocked at the transaction boundary and execution epoch check.
+- Retrying spawns a new job for all 100 steps: must never re-execute the 32 completed obligations or the unknown step.
+- Cleanup releases all reservations immediately on cancel request: blocked due to lacking evidence on the two in-flight attempts.
+- Callbacks arriving after cancellation are ignored: must never lose the truth about an executed refund.
 
-Nếu trong trường hợp khác cả 100 bước đã được cấp phép và cuối cùng đều thành công, hệ thống có thể kết thúc là `SUCCEEDED` cùng thông tin rằng yêu cầu hủy không dừng được phần việc nào. Phản hồi ban đầu chấp nhận yêu cầu không được hiểu là lời hứa kết quả cuối chắc chắn sẽ là `CANCELLED`.
+If in another case all 100 steps had already been authorized and ultimately succeeded, the system may conclude as `SUCCEEDED` with info noting the cancel request could not halt any work. An initial accepted-request response must never be read as a promise that the final outcome is guaranteed to be `CANCELLED`.
 
-## 13. Thiết kế phản hồi API, tiến độ và audit
+## 13. Designing API Responses, Progress, and Auditing
 
-### 13.1. Phản hồi phân biệt yêu cầu với kết quả
+### 13.1. Responses Distinguish Request from Outcome
 
-Ví dụ phản hồi nghiệp vụ khi lệnh hủy được chấp nhận nhưng chưa kết thúc:
+Example business response when cancellation is accepted but not yet finalized:
 
 ```json
 {
@@ -493,105 +493,105 @@ Ví dụ phản hồi nghiệp vụ khi lệnh hủy được chấp nhận như
   "completedCount": 30,
   "inFlightCount": 2,
   "skippedCount": 68,
-  "message": "Da dung cap phep buoc moi; dang xu ly cac buoc da duoc cap phep."
+  "message": "Stopped authorizing new steps; processing already-authorized steps."
 }
 ```
 
-Đây là cấu trúc minh họa, không phải chuẩn API bắt buộc. Trong thiết kế thật, bộ đếm chỉ nên được trả khi đã được xác định nhất quán. Nếu việc đánh dấu 68 bước đang được xử lý bất đồng bộ, phản hồi cần nói rõ số liệu còn đang cập nhật thay vì trình bày một snapshot chưa đúng.
+This is an illustrative structure, not a mandatory API standard. In real designs, counters should only be returned once determined consistently. If marking 68 steps happens asynchronously, the response must state that figures are still updating rather than presenting an inaccurate snapshot.
 
-Có thể dùng phản hồi HTTP thể hiện chấp nhận xử lý bất đồng bộ, nhưng mã HTTP không thay thế ý nghĩa nghiệp vụ. Client cần có cách đọc trạng thái hiện tại và biết số việc đã xảy ra.
+HTTP status codes indicating asynchronous acceptance may be used, yet HTTP codes do not replace business semantics. Clients need a way to read current state and see how many items occurred.
 
-Với yêu cầu lặp, có thể trả kết quả chấp nhận ban đầu kèm trạng thái job hiện tại. Đừng dùng một response cache cũ để khiến client tưởng job vẫn đang chạy hoặc đã chắc chắn dừng theo trạng thái trước đó.
+For duplicate requests, return the initial acceptance result alongside current job state. Do not serve a stale cached response that misleads clients into thinking the job is still running or definitively stopped based on an earlier state.
 
-Nếu job đã thành công trước khi hủy, phản hồi phải cho biết không còn phần việc để dừng hoặc yêu cầu đã quá muộn theo hợp đồng. Không đổi nhãn thành `CANCELLED` chỉ để mọi lần bấm nút đều có vẻ thành công.
+If the job already succeeded before cancellation, the response must indicate no work remained to stop or the request arrived too late per contract. Never relabel it `CANCELLED` just to make every button click look successful.
 
-### 13.2. Audit các quyết định có hậu quả
+### 13.2. Auditing Consequential Decisions
 
-Tối thiểu nên liên kết được:
+At minimum, correlate:
 
-- Job, tenant, kiểu tác vụ và tập đối tượng liên quan.
-- Actor yêu cầu, danh tính thực thi và căn cứ quyền.
-- Request ID, lý do, thời điểm yêu cầu và thời điểm chấp nhận.
-- Trạng thái, cancel revision và execution epoch tại quyết định quan trọng.
-- Bước đã được cấp phép, attempt, định danh chống trùng và mã tham chiếu ngoài.
-- Phần việc bị dừng, kết quả chưa rõ, tài nguyên được giữ hoặc giải phóng.
-- Kết quả cuối, việc đối soát và các hành động bù đắp nếu có.
+- Job, tenant, task type, and affected object set.
+- Requesting actor, execution identity, and authorization basis.
+- Request ID, reason, request timestamp, and acceptance timestamp.
+- State, `cancelRevision`, and `executionEpoch` at key decisions.
+- Authorized steps, attempts, deduplication IDs, and external reference codes.
+- Stopped portions, unknown outcomes, and held or released resources.
+- Final outcome, reconciliation actions, and any compensating actions.
 
-Ghi thay đổi trạng thái và một bản ghi audit hoặc outbox bền vững trong cùng giao dịch giúp tránh trường hợp hủy đã có hiệu lực nhưng tiến trình dừng trước khi ghi nhận sự kiện.
+Writing the state transition and a durable audit or outbox record in the same transaction avoids cases where cancellation takes effect but the process crashes before recording the event.
 
-Không ghi token, bí mật thanh toán hoặc dữ liệu cá nhân không cần thiết vào log. Quyền hủy không nên đi kèm quyền xóa lịch sử của job.
+Never log tokens, payment secrets, or unnecessary personal data. Cancellation permissions must not come with permission to delete job history.
 
-### 13.3. Quan sát độ trễ và trạng thái chưa rõ
+### 13.3. Monitoring Latency and Uncertain States
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-- Thời gian từ lúc nhận yêu cầu đến lúc chấp nhận hủy.
-- Thời gian từ lúc chấp nhận đến lúc không còn công việc đang chạy theo hợp đồng.
-- Số job ở `CANCEL_REQUESTED` hoặc `RECONCILING` quá thời hạn dự kiến.
-- Số bước được cấp phép sai sau mốc hủy đã công bố.
-- Số attempt chưa rõ kết quả và giá trị nghĩa vụ liên quan theo loại tiền.
-- Số lần cập nhật từ worker cũ bị từ chối.
-- Số lệnh hủy bị từ chối do sai tenant, sai quyền hoặc sai trạng thái.
+- Time from receiving request to accepting cancellation.
+- Time from acceptance until no in-flight work remains per contract.
+- Jobs stuck in `CANCEL_REQUESTED` or `RECONCILING` beyond expected SLA.
+- Steps erroneously authorized after the published cancellation cutoff.
+- Attempts with unknown outcomes and associated obligation amounts by currency.
+- Stale-worker updates rejected.
+- Cancel commands rejected due to wrong tenant, missing permissions, or invalid state.
 
-Không đo thành công chỉ bằng việc API hủy trả nhanh. Một hệ thống trả ngay nhưng để worker tiếp tục gửi tiền có độ trễ phản hồi thấp và hợp đồng nghiệp vụ sai.
+Never measure success solely by how fast the cancel API returns. A system that returns immediately while workers keep sending money has low response latency and a broken business contract.
 
-## 14. Ma trận kiểm thử tình huống tấn công và cuộc đua
+## 14. Attack and Race Condition Testing Matrix
 
-Các tình huống sau là đề xuất kiểm thử cho thiết kế áp dụng, không phải báo cáo kiểm thử đã được chạy trong bài học.
+The following scenarios are recommended tests for your applied design, not test results already run in this lesson.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to Verify |
 |---|---|
-| Người dùng đổi job ID sang tenant khác | Không hủy hoặc đọc kết quả ngoài quyền |
-| Actor được xem job nhưng không có quyền hủy | Từ chối hủy dù xem được tiến độ |
-| Job bắt buộc không cho chủ tài khoản tự dừng | Không suy ra quyền hủy từ quyền sở hữu tài khoản |
-| Client gửi `force=true` | Không bỏ qua phê duyệt, trạng thái hoặc tenant |
-| Hủy khi job còn `READY` | Chặn mọi cấp phép đồng thời và kết thúc đúng nếu chưa có attempt |
-| Cấp phép bước đua với lệnh hủy | Kết quả phù hợp thứ tự commit đã định nghĩa |
-| Hai yêu cầu hủy trùng nhau | Một ý định hủy được ghi nhận đúng; không giải phóng tài nguyên hai lần |
-| Message cũ được giao lại sau khi hủy | Không làm job terminal quay lại chạy |
-| Worker mất lease rồi hoạt động lại | Không cập nhật điều phối hoặc cấp phép mới với token cũ |
-| Worker cũ đã gửi lệnh trước khi mất lease | Kết quả thật được ghi nhận qua luồng an toàn, không bị bỏ qua |
-| Nhà cung cấp timeout rồi thành công | Không giải phóng giữ chỗ hoặc tạo khoản mới một cách mù quáng |
-| Callback đến sau yêu cầu hủy | Cập nhật đúng nghĩa vụ, chống trùng, không khởi động phần đã dừng |
-| Process dừng sau khi commit hủy nhưng trước khi phát tín hiệu | Worker vẫn nhận ra yêu cầu qua trạng thái bền vững |
-| Process dừng giữa cleanup và ghi nhận kết quả | Không trả tiền giữ chỗ hoặc tồn kho hai lần |
-| Hủy batch khi producer đang sinh bước | Không tạo thêm bước ngoài ranh giới hủy đã chấp nhận |
-| Hủy cha mới lan truyền được một nửa | Phần còn lại được xử lý bền vững, không hủy nhầm đối tượng khác |
-| Tắt lịch nhưng occurrence đang chạy | Phân biệt rõ tắt lần tương lai và hủy lần hiện tại |
-| Chạy lại bằng job ID mới sau hủy | Không thực thi lại nghĩa vụ đã thành công hoặc chưa rõ kết quả |
-| Quyền thực thi bị thu hồi giữa lúc chờ và lúc chạy | Tuân thủ hợp đồng quyền hiện hành hoặc ủy quyền được thiết kế, không dùng quyền service để vượt kiểm soát |
+| User swaps job ID to another tenant | Cannot cancel or read out-of-scope results |
+| Actor can view job but lacks cancel permission | Cancel rejected despite ability to view progress |
+| Mandatory job prevents account owner from stopping it | Cancellation permission is not inferred from account ownership |
+| Client sends `force=true` | Does not bypass approvals, state, or tenant |
+| Cancel while job is `READY` | Blocks concurrent authorizations and finishes cleanly if no attempts exist |
+| Step authorization races cancellation | Outcome matches defined commit ordering |
+| Two duplicate cancel requests | One cancel intent properly recorded; resources not released twice |
+| Stale message redelivered after cancellation | Does not return terminal job to running |
+| Worker loses lease then resumes | Cannot update orchestration or authorize new steps with old token |
+| Stale worker already dispatched command before losing lease | Real outcome recorded via safe path, not discarded |
+| Provider times out then succeeds | Reservation not blindly released and no new payout created |
+| Callback arrives after cancel request | Obligation updated accurately, deduplicated, stopped work not restarted |
+| Process crashes after committing cancel before emitting signal | Worker still detects request via durable state |
+| Process crashes between cleanup and recording outcome | Reserved funds or inventory not returned twice |
+| Cancel batch while producer is spawning steps | No new steps created beyond accepted cancellation boundary |
+| Parent cancel propagates only halfway | Remaining children handled durably without cancelling unrelated objects |
+| Disable schedule while occurrence is running | Clearly separates disabling future runs from cancelling current run |
+| Rerun with new job ID after cancellation | Does not re-execute already-succeeded or unknown-outcome obligations |
+| Execution permissions revoked between queue and run | Obeys current-permissions or designed delegation contract; never uses service privileges to bypass controls |
 
-Đối với kiểm thử đua tranh, cần điều khiển thứ tự thực thi. Ví dụ, giữ worker ngay trước giao dịch cấp phép, commit lệnh hủy rồi cho worker tiếp tục; hoặc cho cấp phép commit trước rồi gửi lệnh hủy để kiểm tra chính sách in-flight.
+For race tests, actively control execution order. For example, pause a worker right before the step-authorization transaction, commit the cancel command, and resume the worker; or let authorization commit first and send cancellation afterward to verify in-flight policy.
 
-Các kiểm thử với nhà cung cấp nên dùng môi trường giả lập hoặc sandbox phù hợp để tạo timeout, kết quả đến muộn và phản hồi trùng mà không phát sinh chuyển tiền thật. Bằng chứng kiểm thử phải phân biệt số lần gửi, số hiệu ứng và trạng thái sổ nội bộ.
+Provider tests should use simulators or sandboxes to induce timeouts, late results, and duplicate responses without transferring real money. Test assertions must distinguish dispatch counts, effect counts, and internal ledger state.
 
-### Quyền thực thi sau thời gian chờ
+### Execution Authority After Waiting
 
-Một job chạy chậm có thể bắt đầu khi quyền của người tạo đã thay đổi. Cần chọn rõ job dựa trên quyền hiện tại của người dùng hay dựa trên một ủy quyền nghiệp vụ được cấp riêng, có phạm vi và thời hạn.
+A slow job may start after its creator's permissions have changed. Decide explicitly whether the job relies on the user's current permissions or on a separately issued, scoped, time-bounded business delegation.
 
-Nếu dùng ủy quyền riêng, phải kiểm tra tính hợp lệ của ủy quyền đó ở điểm thực thi. Không dùng danh tính service có quyền rộng để biến một request hết quyền thành hành động hợp lệ. Ngược lại, không khẳng định mọi thay đổi vai trò đều tự động hủy tất cả job nếu hợp đồng ủy quyền không được thiết kế như vậy.
+If using a separate delegation, validate that delegation at execution time. Never use a broad service identity to turn a de-authorized request into a valid action. Conversely, do not assert that every role change automatically cancels all jobs if the delegation contract is not designed that way.
 
-## 15. Các thiết kế nên tránh
+## 15. Designs to Avoid
 
-- **Chỉ kiểm tra hủy một lần lúc bắt đầu:** job dài hoặc nhiều bước tiếp tục gây tác động sau khi hủy.
-- **Chỉ xóa message:** bỏ sót message đã nhận, bản sao và worker đang chạy.
-- **Báo hủy hoàn tất ngay khi nhận request:** che giấu tác động đang bay và kết quả chưa rõ.
-- **Coi timeout hoặc hết lease là chưa có hiệu ứng:** dễ giải phóng nghĩa vụ rồi thực thi trùng.
-- **Giải phóng toàn bộ reservation khi hủy:** phá giới hạn tiền hoặc tồn kho khi các bước trước còn có thể hoàn tất.
-- **Bỏ qua mọi callback của job đã hủy:** làm mất bằng chứng về tác động thật.
-- **Đổi operation ID để retry:** làm mất liên kết chống trùng của nghiệp vụ gốc.
-- **Cho worker cũ ghi lại trạng thái chỉ vì nó trả về thành công:** làm mất quyền sở hữu hiện hành; kết quả thật cần được tiếp nhận qua ranh giới được kiểm soát.
-- **Tự động thực thi bù đắp trong cleanup:** gộp một nghiệp vụ mới vào thao tác kỹ thuật mà chưa kiểm tra quyền và idempotency.
-- **Xóa ngay job, audit và khóa chống trùng:** không còn cơ sở xử lý message hoặc callback muộn.
+- **Checking cancellation only once at the start:** long or multi-step jobs keep creating effects after cancellation.
+- **Only deleting queue messages:** misses already-consumed messages, duplicates, and running workers.
+- **Reporting cancellation complete immediately upon receiving request:** hides in-flight effects and unknown outcomes.
+- **Treating timeouts or expired leases as no effect:** easily releases obligations and causes duplicate execution.
+- **Releasing all reservations on cancellation:** breaks financial or inventory limits while prior steps may still complete.
+- **Ignoring all callbacks on cancelled jobs:** loses evidence of real effects.
+- **Changing operation IDs to retry:** breaks deduplication linkage to the original business operation.
+- **Letting stale workers overwrite state just because they returned success:** breaks current ownership; real outcomes must be ingested through controlled boundaries.
+- **Auto-executing compensations inside cleanup:** folds a new business operation into technical cleanup without permission and idempotency checks.
+- **Immediately deleting jobs, audits, and deduplication keys:** leaves no basis to handle late messages or callbacks.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Nút “Hủy” trong hệ thống của bạn cam kết ngừng cấp phép mới, dừng phần còn lại hay hoàn tác tác động? Mốc hiệu lực nào được kiểm chứng?
-2. API hủy và mọi worker có cùng đồng bộ với một nguồn trạng thái có thẩm quyền không?
-3. Người được xem hoặc tạo job có mặc nhiên được hủy mọi loại job không? Quyền có được kiểm tra theo tenant và đối tượng con không?
-4. Lease hết hạn nhưng worker cũ vẫn có thể gửi request thì hệ thống biết và quản lý rủi ro đó như thế nào?
-5. Khoản đã gửi nhưng chưa rõ kết quả có còn giữ đúng nghĩa vụ khi job nhận lệnh hủy không?
-6. Message trùng, callback muộn và lệnh chạy lại có thể làm sống lại phần việc đã dừng hoặc lặp lại phần đã hoàn tất không?
-7. Giao diện có cho người dùng biết phần đã thành công, phần bị dừng và phần đang đối soát không?
+1. Does the "Cancel" button in your system promise stopping new authorizations, halting remaining work, or reversing effects? Which cutoff point is verifiable?
+2. Do the cancel API and all workers synchronize on a single authoritative state store?
+3. Can anyone allowed to view or create a job automatically cancel every job type? Are permissions checked at tenant and child-object levels?
+4. When a lease expires yet an old worker can still send requests, how does the system know and manage that risk?
+5. Do sent items with unknown outcomes retain their obligations when the job receives a cancel command?
+6. Can duplicate messages, late callbacks, or reruns resurrect stopped work or repeat already-completed work?
+7. Does the UI inform users which portions succeeded, which stopped, and which are reconciling?
 
-Một cơ chế hủy đúng cần bảo vệ cùng những quy tắc như cơ chế chạy: đúng quyền, đúng đối tượng, đúng trạng thái và đúng số lần gây tác động. Việc dừng tiến trình chỉ có ý nghĩa nghiệp vụ khi các điều kiện đó vẫn được giữ.
+A proper cancellation mechanism must enforce the same rules as execution: right permissions, right objects, right state, and exact effect counts. Stopping a process has business meaning only when those conditions remain intact.

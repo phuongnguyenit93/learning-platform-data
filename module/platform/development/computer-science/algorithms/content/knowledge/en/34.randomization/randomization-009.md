@@ -1,14 +1,14 @@
-# Lặp độc lập để tăng xác suất thành công
+# Independent Repetition to Increase Success Probability
 
-## 1. Ý tưởng: một lần chưa đủ tin cậy, nhiều lần có thể tốt hơn
+## 1. Idea: one run is not reliable enough, many runs can be better
 
-Trong **thuật toán ngẫu nhiên hóa**, một lần chạy có thể thất bại dù thuật toán được cài đặt đúng. Chẳng hạn một thủ tục tìm ứng viên sử dụng lựa chọn ngẫu nhiên có xác suất **p** tìm được ứng viên hợp lệ ở mỗi lượt chạy. Nếu các lượt đủ độc lập, việc **chạy lại với lựa chọn ngẫu nhiên mới** làm tăng cơ hội thu được ít nhất một lần thành công.
+In **randomized algorithms**, a single run can fail even when the algorithm is implemented correctly. For example, a procedure that searches for a candidate using random choices has probability **p** of finding a valid candidate in one run. If trials are sufficiently independent, **re-running with fresh random choices** increases the chance of obtaining at least one success.
 
-Bài toán trung tâm:
+Central question:
 
-> Mỗi lần thử thành công với xác suất p. Sau tối đa k lần thử độc lập, xác suất có **ít nhất một lần thành công** bằng bao nhiêu? Cần chạy bao nhiêu lần để đạt mức tin cậy mong muốn?
+> Each trial succeeds with probability p. After at most k independent trials, what is the probability of getting **at least one success**? How many trials are needed to reach a desired confidence level?
 
-Với 0≤p≤1 và k nguyên không âm, câu trả lời là:
+For 0≤p≤1 and nonnegative integer k, the answer is:
 
 ~~~text
 P(at least one success in k independent trials)
@@ -18,56 +18,56 @@ P(all k trials fail)
     = (1-p)^k
 ~~~
 
-Nếu mỗi lần thử có xác suất thành công ít nhất p, thì khi có bảo đảm xác suất thành công **có điều kiện sau mọi lịch sử thất bại trước đó** cũng ít nhất p, ta được cận trên cho xác suất k lần đều thất bại:
+If each trial has success probability at least p, then whenever there is a guarantee that the **conditional** success probability **after any prior failure history** is also at least p, we obtain an upper bound for all k trials failing:
 
 ~~~text
 P(all k trials fail) <= (1-p)^k
 ~~~
 
-Dấu **bằng** trong công thức cơ bản áp dụng khi các lượt độc lập và có cùng xác suất thành công đúng bằng p. Khi xác suất chỉ có **cận dưới**, ta nên viết cận **≤/≥**, không tự thay bằng dấu bằng.
+The **equality** in the basic formula applies when trials are independent and share the exact success probability p. When only a **lower bound** on probability is known, write **≤/≥** bounds rather than silently substituting equality.
 
-### Ví dụ trực giác
+### Intuitive example
 
-Một thủ tục tạo ra ứng viên hợp lệ với xác suất 20% trong một lần. Thử một lần có khả năng thành công 0,2, thất bại 0,8. Nếu thử độc lập năm lần:
+A procedure generates a valid candidate with probability 20% per run. One attempt has success chance 0.2 and failure chance 0.8. Trying five times independently gives:
 
 ~~~text
 P(all fail) = 0.8^5 = 0.32768
 P(at least one success) = 1 - 0.32768 = 0.67232
 ~~~
 
-Vậy cơ hội có kết quả tăng từ **20%** lên **67,232%**. Tuy nhiên nó **không bằng 5×20%=100%**, vì các sự kiện “thành công ở lượt i” có thể cùng xảy ra; cộng xác suất đơn giản sẽ đếm trùng những kết quả đó.
+Thus the chance of getting a result rises from **20%** to **67.232%**. However, it **does not equal 5×20%=100%**, because the events “success on trial i” can occur together; simply adding probabilities double-counts those outcomes.
 
-### Ý nghĩa trong thực tế
+### Practical significance
 
-Kỹ thuật này thường được gọi là **amplification by repetition**, **xác suất thành công tăng nhờ lặp** hoặc **restarting randomized algorithm**. Nó xuất hiện khi:
+This technique is commonly called **amplification by repetition**, **success probability amplification**, or **restarting a randomized algorithm**. It arises when:
 
-- Thử những cấu hình ngẫu nhiên khác nhau để tìm lời giải có thể **kiểm chứng**.
-- Chạy lại một thuật toán Monte Carlo có thể thất bại với xác suất có thể chặn trên.
-- Lấy nhiều mẫu độc lập để giảm khả năng bỏ lỡ một sự kiện.
-- Lập ngân sách số lần thử sao cho rủi ro “không tìm được kết quả” dưới một ngưỡng δ.
-- Lặp một thuật toán Las Vegas có thời gian tìm ra kết quả là biến ngẫu nhiên.
-- So sánh lối kết hợp “chỉ cần một lần đúng” với biểu quyết đa số khi thuật toán có lỗi hai phía.
+- Trying different random configurations to find a **verifiable** solution.
+- Re-running a Monte Carlo algorithm that can fail with a bounded probability.
+- Drawing multiple independent samples to reduce the chance of missing an event.
+- Budgeting the number of trials so the risk of “finding no result” stays below a threshold δ.
+- Repeating a Las Vegas algorithm whose time to find an answer is a random variable.
+- Comparing “only need one right run” against majority voting when an algorithm has two-sided error.
 
-**Phạm vi:** tập trung vào lặp độc lập và cận xác suất, không coi lặp lại là bảo đảm chắc chắn thành công hữu hạn khi p<1.
+**Scope:** focuses on independent repetition and probability bounds, without treating repetition as a deterministic guarantee of finite-time success when p<1.
 
-## 2. Mô hình Bernoulli và các biến cố
+## 2. Bernoulli model and events
 
-Một **lượt thử Bernoulli** có hai kết quả: thành công hoặc thất bại. Ký hiệu:
+A **Bernoulli trial** has two outcomes: success or failure. Notation:
 
 ~~~text
-S_i = bien co thanh cong o lan i
-F_i = bien co that bai o lan i
+S_i = event of success on trial i
+F_i = event of failure on trial i
 P(S_i) = p
 P(F_i) = 1-p = q
 ~~~
 
-Ở đây q=1−p là xác suất thất bại trong **một** lượt. Nếu mọi lượt độc lập và có cùng p, việc không thành công lần nào trong k lượt là giao của k biến cố thất bại:
+Here q=1−p is the failure probability in a **single** trial. If all trials are independent with the same p, failing every time across k trials is the intersection of k failure events:
 
 ~~~text
 F_1 AND F_2 AND ... AND F_k
 ~~~
 
-Nhờ độc lập:
+By independence:
 
 ~~~text
 P(F_1 AND ... AND F_k)
@@ -75,7 +75,7 @@ P(F_1 AND ... AND F_k)
     = q^k
 ~~~
 
-Biến cố “ít nhất một lần thành công” chính là **biến cố đối** của “cả k lượt đều thất bại”, nên:
+The event “at least one success” is the **complement** of “all k trials fail”, so:
 
 ~~~text
 P(S_1 OR ... OR S_k)
@@ -84,102 +84,102 @@ P(S_1 OR ... OR S_k)
     = 1 - (1-p)^k
 ~~~
 
-### Vì sao dùng biến cố đối dễ hơn?
+### Why is using the complement easier?
 
-Nếu tính trực tiếp P(S1 OR ... OR Sk) bằng cách cộng từng biến cố, phải xử lý các giao nhiều chiều để tránh đếm trùng. Biến cố đối “tất cả đều thất bại” có thể tính nhanh bằng tích xác suất khi các lượt độc lập.
+Computing P(S1 OR ... OR Sk) directly by summing events requires inclusion–exclusion over multi-way intersections to avoid double-counting. The complement “all fail” is computed quickly as a product of probabilities when trials are independent.
 
-### Điều kiện độc lập là gì?
+### What is the independence condition?
 
-Độc lập có nghĩa là biết kết quả những lượt trước **không làm thay đổi phân phối** của lượt sau trong mô hình. Cụ thể với các lần thử giống nhau:
+Independence means knowing the outcomes of earlier trials **does not change the distribution** of the next trial in the model. Specifically for identical trials:
 
 ~~~text
-P(S_i | lich su cac luot truoc) = p
+P(S_i | history of prior trials) = p
 ~~~
 
-khi xác suất có điều kiện được định nghĩa. Việc gọi một hàm nhiều lần **không tự động** tạo ra các phép thử độc lập: dùng lại chính một mẫu, một seed khởi tạo y hệt hoặc trạng thái cố định có thể tạo các kết quả tương quan.
+whenever the conditional probability is defined. Calling a function multiple times **does not automatically** create independent trials: reusing the same sample, an identical initial seed, or fixed state can produce correlated results.
 
-### Các trường hợp biên
+### Boundary cases
 
-- **k=0:** chưa có phép thử, xác suất đã thành công là 0, xác suất không thành công là 1.
-- **p=0:** không lần nào có cơ hội thành công, tăng k hữu hạn không giúp ích.
-- **p=1:** chỉ cần một lượt là chắc chắn thành công; k=0 vẫn không thực hiện gì.
-- **0<p<1, k hữu hạn:** xác suất thành công **nhỏ hơn 1**, dù có thể rất gần 1.
+- **k=0:** no trials run, success probability is 0, failure probability is 1.
+- **p=0:** no trial can succeed, increasing finite k does not help.
+- **p=1:** a single trial is guaranteed to succeed; k=0 still performs nothing.
+- **0<p<1, finite k:** success probability is **strictly less than 1**, even if very close to 1.
 
-## 3. Bảng xác suất và tốc độ khuếch đại
+## 3. Probability table and amplification speed
 
-Giả sử mỗi lượt thành công độc lập với p=0,2, tức q=0,8:
+Suppose each trial succeeds independently with p=0.2, i.e., q=0.8:
 
-| Số lần tối đa k | P(cả k lần thất bại) = 0,8^k | P(ít nhất một lần thành công) |
+| Max trials k | P(all k fail) = 0.8^k | P(at least one success) |
 | ---: | ---: | ---: |
-| 0 | 1,000000 | 0,000000 |
-| 1 | 0,800000 | 0,200000 |
-| 2 | 0,640000 | 0,360000 |
-| 3 | 0,512000 | 0,488000 |
-| 4 | 0,409600 | 0,590400 |
-| 5 | 0,327680 | 0,672320 |
-| 10 | ≈0,107374 | ≈0,892626 |
-| 14 | ≈0,043980 | ≈0,956020 |
+| 0 | 1.000000 | 0.000000 |
+| 1 | 0.800000 | 0.200000 |
+| 2 | 0.640000 | 0.360000 |
+| 3 | 0.512000 | 0.488000 |
+| 4 | 0.409600 | 0.590400 |
+| 5 | 0.327680 | 0.672320 |
+| 10 | ≈0.107374 | ≈0.892626 |
+| 14 | ≈0.043980 | ≈0.956020 |
 
-Mỗi lần thử thêm **nhân xác suất chưa thành công với 0,8**. Vì thế rủi ro thất bại giảm theo **hàm mũ**, không giảm theo một lượng tuyệt đối cố định.
+Each extra trial **multiplies the remaining failure probability by 0.8**. Thus failure risk decays **exponentially**, not by a fixed additive amount.
 
-### Lợi ích cận biên
+### Marginal gain
 
-Từ k lượt lên k+1 lượt, xác suất thành công tăng:
+Going from k trials to k+1 trials increases success probability by:
 
 ~~~text
 [1-(1-p)^(k+1)] - [1-(1-p)^k]
     = p*(1-p)^k
 ~~~
 
-Giá trị này giảm dần theo k khi 0<p<1: những lượt đầu giúp cải thiện xác suất nhiều hơn các lượt sau. Vì thế cần cân bằng thời gian chạy và mức tin cậy mong muốn.
+This gain shrinks as k grows when 0<p<1: early trials boost probability much more than later ones. You must balance running time against desired confidence.
 
-### Tăng gấp đôi số lượt
+### Doubling the number of trials
 
-Nếu sau k lượt xác suất thất bại là δₖ=(1−p)^k, thì sau 2k lượt độc lập:
+If after k trials failure probability is δₖ=(1−p)^k, then after 2k independent trials:
 
 ~~~text
 delta_2k = (1-p)^(2k) = delta_k^2
 ~~~
 
-Ví dụ nếu k lượt còn rủi ro thất bại 10%, thì 2k lượt theo cùng mô hình còn 1%. Đây là một cách nhìn trực giác về **amplification**: lặp lại một ngân sách thử độc lập sẽ nhân rủi ro thất bại của các khối với nhau.
+For example, if k trials leave a 10% failure risk, 2k trials under the same model leave 1%. This gives an intuitive view of **amplification**: repeating an independent trial budget multiplies the failure risks of the blocks together.
 
-## 4. Chọn số lượt k từ mức thất bại cho phép δ
+## 4. Choosing trial count k from allowable failure δ
 
-Giả sử người thiết kế muốn:
+Suppose the designer wants:
 
 ~~~text
 P(all k trials fail) <= delta
 ~~~
 
-với 0<δ<1. Nếu biết xác suất thành công mỗi lượt ít nhất p>0 và các điều kiện độc lập/cận có điều kiện phù hợp, cần:
+for 0<δ<1. Given single-trial success probability at least p>0 and appropriate independence/conditional-bound assumptions, we require:
 
 ~~~text
 (1-p)^k <= delta
 ~~~
 
-Khi 0<p<1, lấy logarit hai vế:
+When 0<p<1, taking logarithms on both sides:
 
 ~~~text
 k * ln(1-p) <= ln(delta)
 ~~~
 
-Do `ln(1-p)<0`, khi chia hai vế thì chiều bất đẳng thức đảo:
+Since `ln(1-p)<0`, dividing both sides reverses the inequality direction:
 
 ~~~text
 k >= ln(delta) / ln(1-p)
 ~~~
 
-Số lượt nguyên nhỏ nhất là:
+The smallest integer number of trials is:
 
 ~~~text
 k_min = ceil(ln(delta) / ln(1-p))
 ~~~
 
-Nếu chỉ biết mỗi lượt có xác suất thành công **ít nhất p**, công thức trên vẫn cho **ngân sách bảo đảm cận thất bại δ** khi đủ điều kiện nêu ở phần 2, nhưng xác suất thành công thực tế có thể cao hơn cận.
+If each trial only guarantees success probability **at least p**, the formula still gives a **budget guaranteeing failure bound δ** under Section 2’s conditions, while actual success probability may be higher than the bound.
 
-### Ví dụ 1: p=0,2; muốn thành công ít nhất 95%
+### Example 1: p=0.2; wanting at least 95% success
 
-Ngưỡng thất bại δ=0,05:
+Failure threshold δ=0.05:
 
 ~~~text
 k >= ln(0.05) / ln(0.8)
@@ -188,16 +188,16 @@ k >= ln(0.05) / ln(0.8)
 k_min = 14
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~text
 k=13: P(fail)=0.8^13 ≈ 0.054976 > 0.05
 k=14: P(fail)=0.8^14 ≈ 0.043980 <= 0.05
 ~~~
 
-Vậy **14 lượt** là ngân sách nhỏ nhất trong mô hình này để cơ hội thành công đạt ít nhất 95%.
+Thus **14 trials** is the smallest budget in this model to reach at least 95% success chance.
 
-### Ví dụ 2: p=0,1; muốn thành công ít nhất 99%
+### Example 2: p=0.1; wanting at least 99% success
 
 ~~~text
 delta = 0.01
@@ -207,50 +207,50 @@ k >= ln(0.01)/ln(0.9)
 k_min = 44
 ~~~
 
-Kiểm tra: `0,9^44≈0,0096977`, nhỏ hơn 1%; còn `0,9^43≈0,010775`, lớn hơn 1%.
+Check: `0.9^44≈0.0096977`, below 1%; while `0.9^43≈0.010775`, above 1%.
 
-### Các biên đặc biệt
+### Special boundary cases
 
-- Nếu p=1, k_min=1 cho mọi 0<δ<1.
-- Nếu p=0, **không tồn tại k hữu hạn** đạt δ<1.
-- Nếu δ=0 và 0<p<1, **không có số lượt hữu hạn** bảo đảm xác suất thất bại bằng 0.
-- Nếu chấp nhận δ≥1, ngân sách k=0 thỏa bất đẳng thức nhưng không đạt ích lợi tìm kiếm; bài tập trung vào 0<δ<1.
-- Phải làm tròn **lên** (`ceil`), không làm tròn gần nhất.
+- If p=1, k_min=1 for any 0<δ<1.
+- If p=0, **no finite k exists** reaching δ<1.
+- If δ=0 and 0<p<1, **no finite number of trials** guarantees zero failure probability.
+- If δ≥1 is accepted, budget k=0 satisfies the inequality yet achieves no search progress; this lesson focuses on 0<δ<1.
+- Must round **up** (`ceil`), not to the nearest integer.
 
-### Cẩn thận phép so sánh số thực
+### Caution with floating-point comparisons
 
-Khi p rất nhỏ hoặc k rất lớn, tính trực tiếp `(1-p)^k` bằng `double` có thể mất độ chính xác. Trong Java, `Math.log1p(-p)` và `Math.expm1(...)` giúp tính ổn định hơn khi p gần 0. Bản demo dùng **tìm kiếm nhị phân trên số lượt** và so logarit để tránh một số lỗi làm tròn ở ranh giới.
+When p is tiny or k is huge, computing `(1-p)^k` directly in `double` can lose precision. In Java, `Math.log1p(-p)` and `Math.expm1(...)` compute more stably when p is near 0. The demo uses **binary search over trial count** and compares logarithms to avoid certain boundary rounding errors.
 
-## 5. Độc lập thực sự, phụ thuộc và phản ví dụ
+## 5. True independence, dependence, and counterexample
 
-Công thức `1-(1-p)^k` **không đúng cho mọi chuỗi thử có cùng xác suất biên p**.
+The formula `1-(1-p)^k` **does not hold for every trial sequence sharing marginal probability p**.
 
-### Phản ví dụ: dùng một kết quả duy nhất cho mọi lượt
+### Counterexample: reusing a single outcome for every trial
 
-Giả sử rút một đồng xu ngẫu nhiên một lần; nếu mặt được chọn là “thành công” thì tất cả k lượt đều báo thành công, nếu không thì tất cả đều thất bại.
+Suppose you flip a random coin once; if it lands “success” then all k trials report success, otherwise all fail.
 
-Mỗi lượt xét riêng có xác suất thành công p, nhưng các lượt **phụ thuộc hoàn toàn**. Khi đó:
+Each trial individually has success probability p, yet the trials are **completely dependent**. Then:
 
 ~~~text
 P(at least one success) = p
 P(all fail) = 1-p
 ~~~
 
-với mọi k≥1. Lặp 100 lần cũng không thay đổi xác suất thành công, vì không có lựa chọn ngẫu nhiên mới.
+for every k≥1. Repeating 100 times does not change success probability at all, because no fresh randomness is drawn.
 
-Nếu nhầm áp công thức độc lập, ta sẽ tính `1-(1-p)^100`, có thể rất gần 1 và đưa ra cam kết sai.
+Mistakenly applying the independence formula yields `1-(1-p)^100`, potentially very close to 1 and making a false promise.
 
-### Cùng nguồn RNG có đồng nghĩa phụ thuộc?
+### Does sharing one RNG source imply dependence?
 
-Một **pseudorandom generator (PRNG)** có trạng thái, ví dụ `java.util.Random`, phát ra một chuỗi giá trị khi gọi liên tiếp. Trong mô hình thuật toán, ta thường giả sử các lựa chọn giả ngẫu nhiên có chất lượng phù hợp để **xấp xỉ** các lần thử độc lập. Tuy nhiên tính độc lập toán học **không được chứng minh chỉ bằng việc gọi `nextDouble()` nhiều lần**; PRNG là thuật toán xác định nếu biết seed.
+A stateful **pseudorandom generator (PRNG)** such as `java.util.Random` emits a sequence of values across consecutive calls. In algorithm modeling, we typically assume pseudorandom choices have sufficient quality to **approximate** independent trials. However, mathematical independence **is not proved merely by calling `nextDouble()` multiple times**; a PRNG is deterministic if its seed is known.
 
-Cần phân biệt:
+Distinguish:
 
-- **Mô hình xác suất:** các lần thử được giả định độc lập và phân phối đúng.
-- **Cài đặt thực tế:** một PRNG cố định, được đánh giá theo đặc tính thống kê và mục tiêu ứng dụng.
-- **Bảo mật:** kẻ tấn công biết seed hoặc dự đoán được RNG có thể dự đoán chuỗi kết quả, kể cả khi thuật toán amplification được lập luận đúng trong mô hình xác suất.
+- **Probability model:** trials are assumed independent with the right distribution.
+- **Practical implementation:** a concrete PRNG evaluated for statistical properties and application goals.
+- **Security:** an attacker knowing the seed or predicting the RNG can predict outcomes, even if amplification was validly reasoned in the probability model.
 
-### Lỗi tái khởi tạo cùng seed
+### Bug of reinitializing the same seed
 
 ~~~java
 for (int attempt = 0; attempt < k; attempt++) {
@@ -259,21 +259,21 @@ for (int attempt = 0; attempt < k; attempt++) {
 }
 ~~~
 
-Nếu thủ tục bên trong dùng cùng input và cùng số lượng lệnh gọi RNG, mỗi lần có thể đi vào **cùng đường đi**; lặp k lần không phải k cơ hội mới.
+If the inner procedure receives the same input and makes the same RNG calls, every iteration can follow the **exact same path**; repeating k times is not k fresh chances.
 
-Thay vào đó, tạo một nguồn RNG phù hợp một lần và dùng liên tục hoặc quản lý các luồng RNG độc lập theo yêu cầu. **Đừng dùng thời gian hiện tại để tạo seed liên tiếp rồi mặc nhiên cho rằng độc lập tốt**; thời gian có độ phân giải hữu hạn và có thể tạo seed tương quan.
+Instead, create an appropriate RNG source once and advance it continuously, or manage independent RNG streams as required. **Do not use current timestamps to seed consecutive trials and assume good independence**; clocks have finite resolution and can yield correlated seeds.
 
-## 6. Điều kiện mạnh hơn: xác suất thành công có điều kiện tối thiểu
+## 6. Stronger condition: minimum conditional success probability
 
-Công thức dấu bằng đòi mô hình Bernoulli độc lập đồng xác suất. Nhưng có một kết quả **mạnh hơn** rất hữu ích:
+The equality formula requires an i.i.d. Bernoulli model. However, there is a **stronger** and very useful result:
 
-Nếu với mỗi lượt i, **dù các lượt trước đã thất bại**, xác suất thành công của lượt i (có điều kiện trên toàn bộ lịch sử thất bại liên quan) vẫn **ít nhất p**, thì:
+If at every trial i, **even when all earlier trials failed**, the success probability of trial i (conditioned on the entire relevant failure history) remains **at least p**, then:
 
 ~~~text
 P(F_i | F_1 AND ... AND F_(i-1)) <= 1-p
 ~~~
 
-Áp dụng quy tắc nhân xác suất:
+Applying the chain rule of probability:
 
 ~~~text
 P(F_1 AND ... AND F_k)
@@ -284,29 +284,29 @@ P(F_1 AND ... AND F_k)
  <= (1-p)^k
 ~~~
 
-Vì thế:
+Hence:
 
 ~~~text
 P(at least one success) >= 1-(1-p)^k
 ~~~
 
-Định lý cận này **không đòi mọi lượt độc lập hoàn toàn**, mà đòi **cận xác suất thành công có điều kiện sau các lịch sử thất bại**. Cận phải được chứng minh cho quy trình cụ thể.
+This bound theorem **does not require trials to be fully independent**, but rather requires a **conditional lower bound on success probability after failure histories**. That bound must be proved for the specific procedure.
 
-### Phân biệt ba mức bảo đảm
+### Distinguishing three levels of guarantee
 
-1. **Độc lập, mỗi lượt có xác suất đúng p:** xác suất thành công sau k lượt **bằng** `1-(1-p)^k`.
-2. **Cận dưới có điều kiện p:** xác suất thành công sau k lượt **ít nhất** `1-(1-p)^k`.
-3. **Chỉ biết P(S_i)≥p theo từng lượt, không biết phụ thuộc:** không thể tự suy ra cận mũ này.
+1. **Independent, exact probability p each trial:** success probability after k trials **equals** `1-(1-p)^k`.
+2. **Conditional lower bound p:** success probability after k trials is **at least** `1-(1-p)^k`.
+3. **Only marginal P(S_i)≥p per trial known, dependence unknown:** cannot automatically deduce this exponential bound.
 
-Phản ví dụ ở phần 5 thuộc mức thứ ba: mỗi lượt có xác suất biên p nhưng sau khi đã thất bại lần đầu, các lượt sau có xác suất thành công bằng 0.
+The counterexample in Section 5 belongs to the third level: each trial has marginal probability p, yet after the first failure, subsequent trials have 0 success probability.
 
-### Khi thuật toán thay đổi theo lịch sử
+### When an algorithm adapts to history
 
-Một heuristic có thể học từ thất bại trước đó và đổi chiến lược. Điều này **không nhất thiết làm mất khả năng phân tích xác suất**, nhưng phải kiểm tra cận `P(S_i | history)` theo chính cơ chế thích nghi mới. Không dùng công thức độc lập một cách máy móc.
+A heuristic may learn from earlier failures and change strategy. That **does not necessarily prevent probabilistic analysis**, yet you must check `P(S_i | history)` under the adaptive mechanism itself. Do not apply the independence formula mechanically.
 
-## 7. Dừng sớm sau lần thành công đầu tiên
+## 7. Early stopping after the first success
 
-Nếu mục tiêu chỉ cần **một kết quả đúng**, cách cài hiệu quả là:
+When the goal only requires **one right result**, the efficient implementation is:
 
 ~~~text
 repeatUpTo(k):
@@ -318,15 +318,15 @@ repeatUpTo(k):
     return NOT_FOUND_AFTER_BUDGET, attemptsUsed=k
 ~~~
 
-Thuật toán **không cần chạy hết k lượt** nếu một lượt đã thành công. Điều này giữ nguyên biến cố “có ít nhất một lần thành công trong k lượt”, vì dừng sớm chỉ bỏ qua những lượt **không còn cần thiết** sau thành công.
+The algorithm **does not need to run all k trials** once a trial succeeds. This preserves the event “at least one success within k trials”, since early stopping only skips **unnecessary** trials after success.
 
-Nếu hết k lần không tìm được kết quả, trạng thái phải có nghĩa **“chưa tìm được trong ngân sách đã cấp”**. Không được đánh đồng với **“bài toán chắc chắn vô nghiệm”**, trừ khi có một chứng minh độc lập rằng không tồn tại nghiệm.
+If k attempts finish with no result, the status means **“not found within the given budget”**. Do not equate this with **“the problem definitely has no solution”**, unless an independent proof establishes no solution exists.
 
-### Xác minh kết quả là yếu tố then chốt
+### Output verification is the key
 
-Mô hình “lấy bất kỳ kết quả thành công nào” an toàn khi thuật toán trả một **ứng viên** và có thể kiểm tra bằng một **verifier đáng tin cậy**. Nếu verifier chấp nhận cả ứng viên sai (false positive), việc lặp rồi nhận lần “đúng” đầu có thể **khuếch đại rủi ro nhận kết quả sai**.
+The “accept any successful result” pattern is safe when the algorithm returns a **candidate** that can be checked by a **trustworthy verifier**. If the verifier can accept wrong candidates (false positives), repeating and taking the first “success” **amplifies the risk of accepting a wrong result**.
 
-Vì vậy nên tách:
+Thus separate:
 
 ~~~text
 candidate = randomizedAttempt()
@@ -335,11 +335,11 @@ if candidate is present
         accept(candidate)
 ~~~
 
-Với các bài không có verifier rẻ và có thể sai cả hai phía, cần một cơ chế kết hợp kết quả khác, chẳng hạn **biểu quyết đa số**, thay vì lấy OR của những thông báo “đúng”.
+For problems lacking a cheap verifier and having two-sided error, use a different combination rule such as **majority voting**, instead of taking an OR over “true” reports.
 
-## 8. Số lần thử cho tới thành công: phân phối hình học
+## 8. Trials until success: geometric distribution
 
-Nếu các lượt độc lập và xác suất thành công mỗi lượt đúng p, với 0<p≤1, gọi T là **chỉ số lần thành công đầu tiên** (T∈{1,2,...}). Khi đó:
+If trials are independent with exact single-trial success probability p, for 0<p≤1, let T be the **index of the first success** (T∈{1,2,...}). Then:
 
 ~~~text
 P(T=t) = (1-p)^(t-1)*p
@@ -349,39 +349,39 @@ P(T>k) = (1-p)^k
 E[T] = 1/p
 ~~~
 
-Đây là **phân phối hình học**. Ví dụ p=0,25 thì số lượt trung bình cho tới khi thành công là:
+This is the **geometric distribution**. For example, with p=0.25, the average number of trials until success is:
 
 ~~~text
 E[T] = 1/0.25 = 4
 ~~~
 
-Nhưng “trung bình 4 lượt” **không có nghĩa** mọi lần chạy đều kết thúc trong 4 lượt hoặc xác suất thất bại ở 4 lượt bằng 0. Thực tế:
+However, “4 trials on average” **does not mean** every run finishes within 4 trials or that failing 4 trials has probability 0. In fact:
 
 ~~~text
 P(T>4) = 0.75^4 = 81/256
        = 0.31640625
 ~~~
 
-Sau bốn lượt, xác suất chưa thành công vẫn hơn 31%.
+After four attempts, the chance of not having succeeded yet is still over 31%.
 
-### Khi giới hạn ngân sách k
+### When capping budget at k
 
-Nếu luôn dừng ở lần thành công đầu hoặc sau tối đa k lượt, số lượt thực tế là:
+If you always stop at the first success or after at most k trials, the actual number of attempts is:
 
 ~~~text
 N = min(T,k)
 ~~~
 
-Với p>0:
+For p>0:
 
 ~~~text
 E[N] = sum_{j=0..k-1} (1-p)^j
      = [1-(1-p)^k] / p
 ~~~
 
-Với p=0, không có lần thành công nào và E[N]=k. Với k=0, E[N]=0.
+For p=0, no successes occur and E[N]=k. For k=0, E[N]=0.
 
-Ví dụ p=1/4, k=4:
+Example p=1/4, k=4:
 
 ~~~text
 E[N] = (1-0.75^4)/0.25
@@ -389,32 +389,32 @@ E[N] = (1-0.75^4)/0.25
      = 2.734375
 ~~~
 
-Vậy ngân sách tối đa là bốn lượt nhưng **số lượt kỳ vọng** chỉ khoảng 2,734 vì thường dừng sớm.
+So the max budget is four trials yet the **expected number of attempts** is only about 2.734 due to early stopping.
 
-### Cẩn thận với kỳ vọng
+### Caution with expectation
 
-Kỳ vọng thời gian **không phải** cận thời gian chạy chắc chắn. Một thuật toán có E[T]=4 vẫn có thể, với xác suất nhỏ, cần rất nhiều lượt. Lập ngân sách δ giúp kiểm soát **đuôi phân phối** thay vì chỉ nhìn trung bình.
+Expected time is **not** a guaranteed runtime upper bound. An algorithm with E[T]=4 can still, with small probability, need very many attempts. Choosing a budget via δ controls the **tail of the distribution** rather than relying solely on the mean.
 
-## 9. Thời gian chạy, chi phí và ngân sách
+## 9. Running time, cost, and budget
 
-Nếu một lượt thử tốn O(C) thời gian và mỗi lần thử có chi phí tương đương:
+If one trial takes O(C) time and trials have comparable cost:
 
-- **Tệ nhất** khi có ngân sách k: O(k·C).
-- **Kỳ vọng** khi dừng sớm, với p>0 độc lập đồng xác suất: O(C·E[min(T,k)]) = O(C·[1−(1−p)^k]/p).
-- Khi chạy cho tới thành công mà không giới hạn ngân sách và p>0: thời gian kỳ vọng O(C/p), nhưng thời gian thực tế **không có cận hữu hạn chắc chắn**.
-- Nếu cần lưu một kết quả xác minh, bộ nhớ phụ thêm tùy cách lưu ứng viên và verifier; chỉ bộ điều khiển lặp là O(1).
+- **Worst-case** with budget k: O(k·C).
+- **Expected** with early stopping, for i.i.d. p>0: O(C·E[min(T,k)]) = O(C·[1−(1−p)^k]/p).
+- Running until success with no budget limit and p>0: expected time O(C/p), yet actual runtime **has no guaranteed finite bound**.
+- Storing a verified result adds space depending on candidate and verifier size; the retry loop controller alone is O(1).
 
-### Thời gian mỗi lượt có thể thay đổi
+### Per-trial time can vary
 
-Nếu một lượt là thuật toán ngẫu nhiên có chi phí C_i thay đổi theo dữ liệu và randomness, không nên tự viết O(k·C) với C là một hằng không được bảo đảm. Có thể dùng ngân sách thời gian, chi phí tệ nhất mỗi lượt, hoặc phân tích kỳ vọng có điều kiện. Trong môi trường thực tế, việc khởi tạo lại trạng thái cũng có chi phí đáng kể.
+If a single trial is itself a randomized algorithm whose cost C_i varies with data and randomness, do not write O(k·C) with an unguaranteed constant C. Use a time budget, worst-case per-trial cost, or conditional expectation analysis. In real systems, reinitializing state can also carry substantial cost.
 
-### Dừng sớm làm tiết kiệm nhưng không tăng xác suất hơn ngân sách k
+### Early stopping saves work without raising probability beyond budget k
 
-Khi bạn luôn dừng sau thành công đầu tiên, xác suất “có kết quả sau tối đa k lượt” vẫn là `1−(1−p)^k`. Dừng sớm không tạo thêm xác suất; nó chỉ **không tiêu CPU cho những lượt không còn mục đích**.
+Stopping after the first success leaves the probability of “finding a result within at most k trials” at `1−(1−p)^k`. Early stopping does not create extra probability; it simply **avoids spending CPU on pointless extra trials**.
 
-### Chọn k khi p nhỏ
+### Choosing k when p is small
 
-Với p đủ nhỏ và k không quá nhỏ, ta có gần đúng:
+When p is small enough and k is not too small, we have the approximations:
 
 ~~~text
 ln(1-p) ≈ -p
@@ -422,65 +422,65 @@ ln(1-p) ≈ -p
 k ≈ ln(1/delta)/p
 ~~~
 
-Cận đơn giản thường dùng là `1−p≤e^(−p)` nên:
+A widely used simple bound is `1−p≤e^(−p)`, so:
 
 ~~~text
 P(all fail)=(1-p)^k <= exp(-p*k)
 ~~~
 
-Chọn `k >= ln(1/delta)/p` là một **ngân sách đủ** (có thể không tối thiểu). Đây là dạng dễ nhớ khi tính toán giới hạn xác suất trong phân tích thuật toán.
+Choosing `k >= ln(1/delta)/p` gives a **sufficient budget** (possibly not minimal). This is a convenient form when computing probability bounds in algorithm analysis.
 
-## 10. Ví dụ liệt kê toàn bộ các đường đi ngẫu nhiên
+## 10. Example enumerating all random paths
 
-Để kiểm công thức một cách độc lập với một trình sinh số ngẫu nhiên, xét mỗi lượt lấy một số nguyên đều trong:
+To verify the formula independently of any RNG, suppose each trial draws an integer uniformly from:
 
 ~~~text
 {0,1,2,3}
 ~~~
 
-Định nghĩa **thành công khi lấy được 0**, do đó p=1/4, q=3/4. Thử độc lập **k=4 lượt**.
+Define **success as drawing 0**, so p=1/4, q=3/4. Run **k=4 independent trials**.
 
-Mỗi lượt có bốn lựa chọn, nên tổng số **chuỗi kết quả cơ sở** là:
+Each trial has four choices, so the total number of **primitive outcome sequences** is:
 
 ~~~text
 4^4 = 256
 ~~~
 
-Mọi chuỗi có cùng xác suất 1/256 dưới mô hình bốc độc lập, đồng đều. Một chuỗi **thất bại hoàn toàn** khi cả bốn lượt đều nằm trong {1,2,3}:
+Every sequence has equal probability 1/256 under independent uniform draws. A sequence **fails completely** when all four trials land in {1,2,3}:
 
 ~~~text
-3^4 = 81 chuoi that bai
+3^4 = 81 all-fail sequences
 ~~~
 
-Vì thế:
+Therefore:
 
 ~~~text
-so chuoi co it nhat mot thanh cong = 256 - 81 = 175
+sequences with at least one success = 256 - 81 = 175
 P(success by trial 4) = 175/256 = 0.68359375
 P(all fail) = 81/256 = 0.31640625
 ~~~
 
-### Phân bố vị trí thành công đầu tiên
+### Distribution of the first success position
 
-Khi xét toàn bộ 256 chuỗi có độ dài 4, số chuỗi có thành công đầu tiên ở từng lượt:
+Considering all 256 sequences of length 4, the number having their first success at each step:
 
-| Lần thành công đầu | Chuỗi kết quả có vị trí đó |
+| First success | Sequences at that position |
 | ---: | ---: |
-| Lượt 1 | 1×4×4×4 = 64 |
-| Lượt 2 | 3×1×4×4 = 48 |
-| Lượt 3 | 3×3×1×4 = 36 |
-| Lượt 4 | 3×3×3×1 = 27 |
-| Không có thành công | 3×3×3×3 = 81 |
+| Trial 1 | 1×4×4×4 = 64 |
+| Trial 2 | 3×1×4×4 = 48 |
+| Trial 3 | 3×3×1×4 = 36 |
+| Trial 4 | 3×3×3×1 = 27 |
+| No success | 3×3×3×3 = 81 |
 
-Tổng 64+48+36+27+81=256. Tổng bốn hàng có thành công bằng **175**, khớp công thức `256−3^4`.
+Total 64+48+36+27+81=256. The sum of the four success rows equals **175**, matching `256−3^4`.
 
-### Vì sao vẫn tính các lượt sau khi đã thành công?
+### Why still count trials after a success occurred?
 
-Trong phép liệt kê để chứng minh phân phối, ta xét **mọi chuỗi 4 kết quả giả định**, bao gồm cả các giá trị có thể phát sinh sau thời điểm thành công đầu. Còn chương trình thật có thể **dừng sớm**. Việc này không thay đổi xác suất “có ít nhất một thành công trong tối đa bốn lượt”, nhưng làm giảm số lượt đã thực hiện.
+In enumeration to prove the distribution, we examine **all hypothetical 4-outcome sequences**, including values that could arise after the first success. Meanwhile, actual code can **stop early**. This does not change the probability of “at least one success within four trials”, yet reduces actual attempts executed.
 
-### Kiểm thêm k=6
+### Extra check for k=6
 
-Nếu tăng lên sáu lượt với p=1/4:
+Increasing to six trials with p=1/4:
 
 ~~~text
 total paths = 4^6 = 4096
@@ -488,25 +488,25 @@ all-fail paths = 3^6 = 729
 success paths = 4096 - 729 = 3367
 
 P(at least one success) = 3367/4096
-                         ≈ 0.821? (gia tri xap xi)
+                         ≈ 0.821? (approximate value)
 ~~~
 
-Để tránh lệch do làm tròn trên các số ví dụ, khi cần **giá trị chính xác** hãy giữ phân số `3367/4096` hoặc dùng phép tính số thực có kiểm tra, không thay các kết quả phân số bằng số thập phân viết tay.
+To avoid rounding discrepancies on example numbers, when **exact values** are needed keep the fraction `3367/4096` or use verified floating-point computation rather than hand-written decimals.
 
-## 11. Java 17: chương trình độc lập có mô hình xác suất và thử nghiệm
+## 11. Java 17: standalone program with probability models and tests
 
-Chương trình `IndependentRepetitionDemo.java` có thể biên dịch trực tiếp trên JDK 17. Nó minh họa:
+The program `IndependentRepetitionDemo.java` compiles directly on JDK 17. It demonstrates:
 
-- `failureAfter(p,k)`: xác suất toàn bộ k lượt thất bại theo mô hình độc lập.
-- `successAfter(p,k)`: xác suất có ít nhất một thành công, tính bằng `Math.expm1` ổn định hơn khi p nhỏ.
-- `minTrials(p,delta)`: tìm số lượt nhỏ nhất để rủi ro thất bại ≤δ, bằng tìm kiếm nhị phân trên logarit, tránh làm tròn phép `ceil` sai ở ranh giới thông thường.
-- `repeatUpTo(k,BooleanSupplier)`: chạy tối đa k lượt và dừng ngay khi thành công.
-- `expectedAttemptsCapped(p,k)`: kỳ vọng số lượt thực tế nếu dừng sớm hoặc hết k.
-- `enumerateFourIndependentDraws`: liệt kê đúng 256 chuỗi bốn giá trị đều 0..3 và đếm lần thành công đầu, đối chiếu công thức.
-- Ví dụ `java.util.Random` tạo hai dãy test lặp với cùng seed. **Không** suy ra độc lập toán học hoặc bảo mật chỉ từ điều đó.
-- Chương trình in các công thức xác định và các thuộc tính kiểm thử, **không in một mẫu ngẫu nhiên riêng lẻ làm đáp án cố định**.
+- `failureAfter(p,k)`: probability all k trials fail under the independence model.
+- `successAfter(p,k)`: probability of at least one success, computed more stably via `Math.expm1` for tiny p.
+- `minTrials(p,delta)`: finds minimal trials for failure risk ≤δ via binary search in log space, avoiding common boundary `ceil` rounding bugs.
+- `repeatUpTo(k,BooleanSupplier)`: runs at most k trials and stops immediately upon success.
+- `expectedAttemptsCapped(p,k)`: expected actual attempts with early stopping or exhaustion at k.
+- `enumerateFourIndependentDraws`: enumerates all 256 sequences of four uniform draws in 0..3 and counts first successes, cross-checking the formulas.
+- Example of `java.util.Random` producing two identical replay runs with the same seed. **Do not** infer mathematical independence or security from that alone.
+- The program prints deterministic formulas and tested properties, **not a single random sample as a fixed answer**.
 
-**Lưu tệp với tên chính xác `IndependentRepetitionDemo.java`:**
+**Save the file with exact name `IndependentRepetitionDemo.java`:**
 
 ~~~java
 import java.util.Arrays;
@@ -761,14 +761,14 @@ public class IndependentRepetitionDemo {
 }
 ~~~
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ~~~bash
 javac IndependentRepetitionDemo.java
 java IndependentRepetitionDemo
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ~~~text
 p=0.20, k=1: success=0.200000, failure=0.800000
@@ -792,28 +792,28 @@ invalid p: p must be finite in [0,1]
 impossible target: cannot reach target when p=0
 ~~~
 
-### Tại sao chương trình không in kết quả RNG làm ví dụ cố định?
+### Why does the program not print RNG outcomes as fixed examples?
 
-Bài cần kiểm **công thức và điều kiện lặp**, nên đầu ra sử dụng:
+The lesson verifies **formulas and repetition conditions**, so outputs use:
 
-- Công thức `Math.log1p/Math.expm1` với số cụ thể.
-- Bộ thử được chỉ định sẵn, chứng minh **dừng ở lượt ba**.
-- Liệt kê toàn bộ **256 chuỗi** và so đúng 175 thành công/81 thất bại.
-- Hai bộ `Random` cùng seed được dùng để kiểm **khả năng tái lập**, không khẳng định độc lập toán học.
+- `Math.log1p/Math.expm1` formulas with concrete numbers.
+- A prescribed test array proving **early stopping at trial three**.
+- Exhaustive enumeration of **256 sequences** confirming exact 175 successes / 81 failures.
+- Two `Random` instances with the same seed to check **reproducibility**, not claiming mathematical independence.
 
-Kết quả `exhausted: success=false` chỉ có nghĩa **không thành công trong ngân sách đã thử**. Nó không có nghĩa không tồn tại nghiệm trong một bài tìm kiếm.
+Output `exhausted: success=false` only means **no success within the attempted budget**. It does not mean no solution exists in a search problem.
 
-### Tính đúng của các trường hợp biên
+### Correctness of boundary cases
 
-`failureAfter(p,0)=1`, `successAfter(p,0)=0`. Với p=1 và k≥1, lần đầu chắc chắn thành công. Với p=0, `minTrials` từ chối mục tiêu δ<1 vì không có k hữu hạn đáp ứng.
+`failureAfter(p,0)=1`, `successAfter(p,0)=0`. For p=1 and k≥1, the first attempt succeeds with certainty. For p=0, `minTrials` rejects target δ<1 because no finite k satisfies it.
 
-Chương trình cũng kiểm `NaN`, các xác suất ngoài [0,1], số lượt âm và ngưỡng δ không thuộc (0,1). Những kiểm tra này rất cần thiết vì một phép tính xác suất âm hoặc `NaN` không còn ý nghĩa toán học.
+The program also checks `NaN`, probabilities outside [0,1], negative attempt counts, and threshold δ outside (0,1). These checks are essential because negative probabilities or `NaN` lack mathematical meaning.
 
-## 12. Cách dùng trong thuật toán Monte Carlo một phía
+## 12. Use in one-sided Monte Carlo algorithms
 
-Một **thuật toán Monte Carlo một phía** có thể sai theo một hướng nhất định nhưng không sai theo hướng còn lại. Ví dụ khi tồn tại một nghiệm, một lượt thử có xác suất ít nhất p phát hiện được **ứng viên có chứng nhận đúng**; nếu không phát hiện, nó trả “chưa tìm thấy”.
+A **one-sided Monte Carlo algorithm** can err in one direction yet never in the opposite direction. For example, when a solution exists, one trial has probability at least p of finding a **validly certified candidate**; if not found, it reports “not yet found”.
 
-Quy trình:
+Procedure:
 
 ~~~text
 for trial=1..k:
@@ -826,11 +826,11 @@ for trial=1..k:
 return NOT_FOUND_WITHIN_BUDGET
 ~~~
 
-Nếu mỗi lần thử, khi nghiệm thực sự tồn tại, có xác suất tìm được và được verifier chấp nhận ít nhất p với giả thiết phù hợp, xác suất k lần vẫn bỏ lỡ ≤(1−p)^k.
+If each trial, whenever a solution truly exists, has probability at least p of finding and passing the verifier under appropriate assumptions, the probability that k trials all miss it is ≤(1−p)^k.
 
-### Vì sao chỉ nên OR khi có chứng nhận?
+### Why only OR when a certificate exists?
 
-Nếu một lần thử trả **kết quả sai có vẻ thành công** và không có verifier, chiến lược “nhận ngay kết quả nào báo thành công” có thể chọn nhầm. Khi thuật toán có **false positive**, lặp nhiều lần thường làm tăng khả năng gặp ít nhất một false positive:
+If a single trial can return a **wrong result that looks like success** and no verifier exists, the strategy “accept whichever result claims success” can pick wrongly. When the algorithm has **false positives**, repeating multiple times increases the chance of encountering at least one false positive:
 
 ~~~text
 P(at least one false positive in k
@@ -838,55 +838,55 @@ P(at least one false positive in k
 = 1-(1-e)^k
 ~~~
 
-Đó là một sự kiện **xấu** cũng có thể được khuếch đại nếu thiết kế kết hợp kết quả không đúng.
+That is an **undesired** event that can also be amplified if result combination is poorly designed.
 
-### Ví dụ kiểm chứng ứng viên
+### Example of candidate verification
 
-Trong bài tìm một tập con thỏa điều kiện tổng và kích thước, một lần thử ngẫu nhiên có thể đề xuất tập con. Verifier kiểm trực tiếp các phần tử có hợp lệ, không trùng quy định, tổng có đúng mục tiêu và kích thước có đúng yêu cầu. Chỉ ứng viên vượt qua verifier mới được chấp nhận.
+In finding a subset matching sum and size constraints, one random trial can propose a subset. The verifier directly checks elements are valid, satisfy uniqueness rules, sum to the target, and match the required size. Only candidates passing the verifier are accepted.
 
-Trong bài quyết định thuần túy không thể dễ xác minh chứng nhận “đúng”, hãy dùng loại thuật toán và cách amplification được chứng minh phù hợp, thay vì tự ý áp dụng chiến lược OR.
+In pure decision problems lacking an easy “true” certificate, use an algorithm type and amplification method proved appropriate, instead of arbitrarily applying an OR strategy.
 
-## 13. Monte Carlo hai phía và biểu quyết đa số
+## 13. Two-sided Monte Carlo and majority voting
 
-Nếu mỗi lượt là một thuật toán trả lời **đúng/sai**, và cả hai loại câu trả lời đều có thể sai, thì việc nhận câu trả lời đầu tiên hoặc OR mọi câu “đúng” không bảo đảm giảm lỗi chung.
+If each trial is an algorithm answering **true/false**, and both answers can be wrong, accepting the first answer or taking an OR over all “true” answers does not guarantee reducing overall error.
 
-Một kỹ thuật khác là **majority vote (biểu quyết đa số)**:
+Another technique is **majority vote**:
 
-1. Chạy k lượt với randomness đủ độc lập.
-2. Mỗi lượt xuất câu trả lời nhị phân.
-3. Chọn câu trả lời xuất hiện nhiều hơn một nửa số lượt.
+1. Run k trials with sufficiently independent randomness.
+2. Each trial outputs a binary answer.
+3. Choose the answer appearing in more than half the trials.
 
-Giả sử mỗi lượt trả lời **đúng với xác suất ít nhất 1/2+γ**, trong đó γ>0, và các chỉ báo đúng/sai độc lập theo giả thiết thích hợp. Với k lẻ, bất đẳng thức Hoeffding cho cận:
+Suppose each trial answers **correctly with probability at least 1/2+γ**, where γ>0, and correctness indicators are independent under appropriate assumptions. For odd k, Hoeffding’s inequality yields the bound:
 
 ~~~text
 P(majority answer is wrong)
     <= exp(-2*k*gamma^2)
 ~~~
 
-Đây là dạng **amplification cho lỗi hai phía**, không phải cùng công thức với việc lấy OR của các lần “thành công” có thể kiểm chứng.
+This is **amplification for two-sided error**, not the same formula as taking OR over verifiable “successes”.
 
-### Khi nào không được dùng majority?
+### When must majority voting not be used?
 
-- Nếu xác suất đúng mỗi lượt **không hơn 1/2**, majority không tự cải thiện được.
-- Nếu các kết quả **phụ thuộc hoàn toàn** (tất cả trả cùng một câu sai), biểu quyết nhiều lần không giúp.
-- Nếu câu trả lời không thuộc cùng không gian nhãn hoặc có nhiều nghiệm hợp lệ khác nhau, “đa số” phải được định nghĩa rõ.
-- Nếu bài có verifier chính xác, chọn một ứng viên hợp lệ thường đơn giản hơn biểu quyết.
+- If single-trial accuracy is **not strictly above 1/2**, majority voting cannot fix it.
+- If outcomes are **completely dependent** (all return the same wrong answer), voting repeatedly does not help.
+- If answers do not share the same label space or multiple valid solutions exist, “majority” must be well defined.
+- If the problem has an exact verifier, picking one valid candidate is usually simpler than voting.
 
-### Không đồng nhất thuật toán Las Vegas và Monte Carlo
+### Do not conflate Las Vegas and Monte Carlo
 
-- **Las Vegas:** khi trả lời, kết quả đúng; randomness chủ yếu ảnh hưởng thời gian chạy. Có thể thử lại cho tới khi tìm được hoặc hết ngân sách.
-- **Monte Carlo:** thời gian thường bị chặn trước, nhưng có xác suất trả kết quả sai/không đầy đủ; repetition giảm xác suất lỗi nếu có chứng minh.
-- **Randomized heuristic:** có thể không có cận p được chứng minh. Chạy lại nhiều lần có thể hữu ích thực nghiệm, nhưng không tự thành một bảo đảm toán học.
+- **Las Vegas:** when returning an answer, it is correct; randomness mainly affects runtime. Can retry until found or budget runs out.
+- **Monte Carlo:** time is typically bounded beforehand, yet has a probability of returning a wrong/incomplete result; repetition reduces error probability when proved.
+- **Randomized heuristic:** may lack any proved bound p. Repeating multiple times can help empirically, yet does not automatically become a mathematical guarantee.
 
-## 14. Nhiều bài toán con và union bound
+## 14. Multiple subproblems and the union bound
 
-Đôi khi thuật toán cần hoàn thành **m bài toán con**, mỗi bài có nguy cơ thất bại riêng. Muốn xác suất **có ít nhất một bài toán con thất bại** không quá δ, một kỹ thuật an toàn là phân bổ ngân sách:
+Sometimes an algorithm must complete **m subproblems**, each with its own failure risk. To keep the probability that **at least one subproblem fails** at most δ, a safe technique is allocating budget:
 
 ~~~text
 delta_per_subproblem = delta / m
 ~~~
 
-Nếu từng bài toán con có xác suất thất bại sau khi lặp không quá δ/m, thì theo **union bound**:
+If each subproblem has failure probability after repetition at most δ/m, then by the **union bound**:
 
 ~~~text
 P(any subproblem fails)
@@ -895,11 +895,11 @@ P(any subproblem fails)
     = delta
 ~~~
 
-**Union bound không cần các bài toán con độc lập.** Độc lập chỉ liên quan đến cách bạn chứng minh xác suất thất bại của từng bài toán con bằng lặp độc lập.
+**The union bound does not require subproblems to be independent.** Independence only relates to how you prove each subproblem’s failure probability via independent repetition.
 
-### Ví dụ
+### Example
 
-Có 100 yêu cầu ngẫu nhiên cần đều thành công và muốn tổng nguy cơ bất kỳ yêu cầu nào thất bại ≤1%:
+Given 100 randomized requests that must all succeed, wanting total risk of any request failing ≤1%:
 
 ~~~text
 m = 100
@@ -907,7 +907,7 @@ delta_total = 0.01
 delta_each = 0.0001
 ~~~
 
-Với xác suất thành công mỗi lượt của từng yêu cầu ít nhất p=0,2, ta có thể chọn cho mỗi yêu cầu:
+With single-trial success probability for each request at least p=0.2, we can pick for each request:
 
 ~~~text
 k_each >= ln(0.0001)/ln(0.8)
@@ -916,101 +916,101 @@ k_each >= ln(0.0001)/ln(0.8)
 k_each = 42
 ~~~
 
-Sau đó union bound cho xác suất bất kỳ yêu cầu nào còn thất bại ≤1%, không cần giả định các yêu cầu độc lập với nhau.
+Then the union bound guarantees the probability any request still fails is ≤1%, without assuming requests are independent of one another.
 
-### Lưu ý cận có thể bảo thủ
+### Note that bounds can be conservative
 
-Union bound thường không tối ưu, nhưng đơn giản và an toàn. Nếu có thông tin phụ thuộc/độc lập giữa các bài toán con, có thể có cận chặt hơn; không cần sự phức tạp đó trừ khi ngân sách thời gian yêu cầu.
+The union bound is usually not tight, yet simple and safe. When dependence/independence structure between subproblems is known, tighter bounds may exist; avoid that complexity unless runtime budgets demand it.
 
-## 15. Biết p như thế nào và chọn ngưỡng đáng tin
+## 15. How to know p and choose reliable thresholds
 
-Công thức `k_min=ceil(lnδ/ln(1−p))` chỉ hữu ích khi **p có ý nghĩa đáng tin cậy**.
+The formula `k_min=ceil(lnδ/ln(1−p))` is only useful when **p is trustworthy**.
 
-### Trường hợp p đã được chứng minh
+### Case where p is proved
 
-Một phân tích lý thuyết có thể chứng minh trên mọi input hợp lệ, mỗi lần dùng randomness mới có xác suất thành công ít nhất p₀. Khi đó dùng **p₀** để cấp ngân sách, kể cả xác suất thực tế có thể tốt hơn.
+Theoretical analysis may prove that on every valid input, each run with fresh randomness has success probability at least p₀. Then use **p₀** for budgeting, even if actual probability can be higher.
 
-### Trường hợp p được ước lượng qua thực nghiệm
+### Case where p is estimated empirically
 
-Nếu chạy 100 lượt và thấy 20 lượt thành công, ước lượng tỷ lệ mẫu là 0,2. Nhưng **không thể mặc nhiên coi p≥0,2 đã được chứng minh**. Tỷ lệ mẫu có sai số ngẫu nhiên, và dữ liệu test có thể không đại diện cho những input khó hơn.
+If you run 100 trials and see 20 successes, the sample proportion estimate is 0.2. However, **you cannot automatically treat p≥0.2 as proved**. Sample proportions have random sampling error, and test inputs may not represent harder inputs.
 
-Để làm một cam kết xác suất từ dữ liệu, cần mô hình thống kê, tập dữ liệu phù hợp và một **cận dưới độ tin cậy** cho p theo mức tự tin đã chọn. Nếu dùng một cận dưới p_lower thay vì tỷ lệ điểm, ngân sách k sẽ lớn hơn nhưng có cơ sở vững hơn.
+To make a probabilistic commitment from data, you need a statistical model, suitable dataset, and a **confidence lower bound** for p at a chosen confidence level. Using a lower bound p_lower instead of the point estimate yields a larger budget k with stronger justification.
 
-### p thay đổi theo input
+### p varies across inputs
 
-Với một số input dễ, p có thể cao; với input khó, p có thể rất thấp. Nếu bài yêu cầu cận rủi ro trên **mọi input**, phải có cận p áp dụng cho mọi input trong miền đó, không dùng p trung bình của dữ liệu dễ.
+On easy inputs, p may be high; on hard inputs, p may be tiny. If a problem requires a risk bound across **all inputs**, you need a p bound valid for every input in that domain, not the average p over easy data.
 
-### p thay đổi qua các lượt
+### p varies across trials
 
-Nếu xác suất có điều kiện của lượt i là p_i và những lượt đủ độc lập theo mô hình:
+If the conditional probability at trial i is p_i and trials are sufficiently independent under the model:
 
 ~~~text
 P(all fail) = PRODUCT_i (1-p_i)
 ~~~
 
-Nếu chỉ biết các cận dưới có điều kiện p_i, ta được:
+If only conditional lower bounds p_i are known, we get:
 
 ~~~text
 P(all fail) <= PRODUCT_i (1-p_i)
 ~~~
 
-Không tự thay mọi p_i bằng cùng một p nếu không có một cận dưới chung hợp lệ.
+Do not silently replace all p_i with one constant p without a valid common lower bound.
 
-## 16. Những lỗi lập luận và cài đặt thường gặp
+## 16. Common reasoning and implementation mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tính xác suất thành công k lần là k·p | Có thể >1 và đếm trùng biến cố | Dùng `1−(1−p)^k` |
-| Quên giả thiết độc lập | Cận mũ có thể sai | Kiểm độc lập hoặc cận có điều kiện |
-| Tạo RNG mới cùng seed ở mọi lượt | Lặp lại cùng đường đi | Dùng nguồn randomness mới phù hợp |
-| Chỉ đổi tên lượt thử nhưng dùng cùng mẫu | Không tăng cơ hội | Sinh ngẫu nhiên thực sự mới |
-| Tưởng mỗi lượt có marginal p là đủ | Lệch với biến cố phụ thuộc | Xem xác suất sau lịch sử thất bại |
-| Nhầm “ít nhất một thành công” với “tất cả đều thành công” | Sai biến cố | Dùng biến cố đối phù hợp |
-| Chia log nhưng quên đổi chiều bất đẳng thức | Ngân sách k sai | Nhớ ln(1−p)<0 |
-| Làm tròn k xuống | Không đạt δ | Dùng ceil/kiểm cận |
-| Coi 95% nghĩa là chắc chắn | Cam kết không đúng | Báo rõ xác suất còn thất bại |
-| Coi NOT_FOUND_AFTER_BUDGET là không có nghiệm | False negative | Đặt trạng thái chính xác |
-| Chấp nhận bất kỳ kết quả “đúng” không verify | Khuếch đại false positive | Dùng verifier hoặc voting đúng |
-| OR nhiều câu trả lời nhị phân hai phía | Có thể làm sai nhiều hơn | Dùng majority nếu đủ điều kiện |
-| Majority trên các lượt hoàn toàn giống nhau | Không giảm lỗi | Bảo đảm randomness đủ độc lập |
-| Tính kỳ vọng 1/p rồi coi đó là cận worst-case | Bỏ qua tail | Dùng δ để chọn k |
-| Dùng p trung bình từ test làm cận trên mọi input | Không có bảo đảm tổng quát | Chứng minh p_min |
-| Nhân xác suất nhiều bài toán con mà chưa chứng minh độc lập | Sai xác suất toàn hệ | Dùng union bound |
-| Bỏ p=0, p=1, k=0 | Lỗi log0/NaN | Xử lý biên riêng |
-| Tính `1-Math.pow(1-p,k)` khi p cực nhỏ | Cancellation | `log1p/expm1` |
-| Chọn δ=0 với 0<p<1 rồi đòi k hữu hạn | Không thể đáp ứng | Chấp nhận δ>0 hoặc p=1 |
-| Lặp lại không giới hạn trong hệ thống realtime | Thời gian không bị chặn | Cấp budget k/time limit |
-| Đo xác suất chỉ từ ít mẫu | Tỷ lệ nhiễu lớn | Thực nghiệm đủ mạnh và CI |
-| Không kiểm phần dư hoặc tính đúng ứng viên | Sai lặng lẽ | Verifier độc lập |
-| Không tính chi phí khởi động từng lượt | Ước lượng runtime quá thấp | Tính toàn bộ chi phí C_i |
+| Computing k-trial success probability as k·p | Can exceed 1 and double-counts events | Use `1−(1−p)^k` |
+| Forgetting the independence assumption | Exponential bound can be wrong | Verify independence or conditional bound |
+| Creating new RNG with same seed every trial | Repeats the exact same path | Use appropriate fresh randomness |
+| Renaming trial yet reusing same sample | Does not boost success chance | Draw genuinely fresh randomness |
+| Assuming marginal p per trial suffices | Fails for dependent events | Check probability given failure history |
+| Confusing “at least one success” with “all succeed” | Wrong event | Use proper complement event |
+| Dividing logs while forgetting to flip inequality | Wrong budget k | Remember ln(1−p)<0 |
+| Rounding k down | Fails to reach δ | Use ceil / check bound |
+| Treating 95% as certainty | Invalid guarantee | State remaining failure probability |
+| Treating NOT_FOUND_AFTER_BUDGET as no solution exists | False negative | Name status accurately |
+| Accepting any “true” output without verification | Amplifies false positives | Use verifier or proper voting |
+| OR-ing two-sided binary answers | Can increase overall error | Use majority vote if conditions hold |
+| Majority vote over identical dependent runs | Does not reduce error | Ensure sufficiently independent randomness |
+| Computing expectation 1/p and treating it as worst-case bound | Ignores tail | Use δ to pick k |
+| Using average p from tests as bound for all inputs | Lacks general guarantee | Prove p_min |
+| Multiplying probabilities across subproblems without proving independence | Wrong system probability | Use union bound |
+| Omitting p=0, p=1, k=0 | log0/NaN errors | Handle boundaries explicitly |
+| Computing `1-Math.pow(1-p,k)` for tiny p | Cancellation error | `log1p/expm1` |
+| Setting δ=0 with 0<p<1 and demanding finite k | Impossible to satisfy | Accept δ>0 or p=1 |
+| Unbounded retries in real-time systems | Unbounded runtime | Enforce budget k / time limit |
+| Measuring probability from few samples | High estimation noise | Adequate experiments and CIs |
+| Skipping remainder or candidate correctness checks | Silent wrong answers | Independent verifier |
+| Ignoring per-trial setup cost | Underestimates runtime | Include full per-trial cost C_i |
 
-## 17. Kiểm thử, đối chứng và kiểm định xác suất
+## 17. Testing, cross-checking, and probabilistic verification
 
-### Kiểm công thức với ca nhỏ
+### Checking formulas on small cases
 
-- p=0,2,k=1: success=0,2.
-- p=0,2,k=5: success=0,67232.
-- p=0,2,k=14: success≈0,9560195.
-- p=0,25,k=4: success=175/256.
+- p=0.2,k=1: success=0.2.
+- p=0.2,k=5: success=0.67232.
+- p=0.2,k=14: success≈0.9560195.
+- p=0.25,k=4: success=175/256.
 - p=0,k=10: success=0.
 - p=1,k=1: success=1.
-- k=0 với mọi p: success=0.
-- p=0,5,k=3: failure=1/8; tìm số lượt với δ=1/8 phải trả 3.
+- k=0 for any p: success=0.
+- p=0.5,k=3: failure=1/8; `minTrials` with δ=1/8 must return 3.
 
-### Kiểm tính đơn điệu
+### Checking monotonicity
 
-Với 0≤p≤1:
+For 0≤p≤1:
 
 ~~~text
 successAfter(p,k+1) >= successAfter(p,k)
 failureAfter(p,k+1) <= failureAfter(p,k)
 ~~~
 
-Với p cố định và k tăng, xác suất thành công không giảm. Với k>0 cố định và p tăng, xác suất thành công cũng không giảm.
+With fixed p and increasing k, success probability is nondecreasing. With fixed k>0 and increasing p, success probability is also nondecreasing.
 
-### Kiểm công thức bằng enumeration
+### Checking formulas by enumeration
 
-Nếu mỗi lượt có 4 kết quả đồng xác suất, đúng một kết quả được coi là thành công, thì với k=4:
+If each trial has 4 equiprobable outcomes and exactly one outcome counts as success, then for k=4:
 
 ~~~text
 total = 4^4 = 256
@@ -1018,44 +1018,44 @@ all fail = 3^4 = 81
 success = 175
 ~~~
 
-Việc đếm đường đi **độc lập với code tính số thực**. Đây là oracle rất tốt cho các giá trị nhỏ vì không cần lấy mẫu ngẫu nhiên và không có dao động thống kê.
+Counting paths is **independent of floating-point code**. This is an excellent oracle for small values because it needs no random sampling and has zero statistical noise.
 
-### Kiểm thực nghiệm với RNG
+### Empirical testing with an RNG
 
-Nếu chạy mô phỏng nhiều nhóm k lượt và đếm tỷ lệ thành công, kết quả có thể gần `1-(1-p)^k` nhưng không nhất thiết bằng đúng. Test cần một khoảng chấp nhận dựa trên phân phối binomial hoặc kiểm định có mức ý nghĩa rõ; đừng assert đúng từng chữ số trên mẫu ngẫu nhiên hữu hạn.
+When simulating many groups of k trials and counting success rates, results tend to lie near `1-(1-p)^k` yet need not match identically. Tests need an acceptance interval based on the binomial distribution or a test with clear significance level; do not assert digit-exact equality on finite random samples.
 
-### Kiểm tình huống phụ thuộc
+### Testing dependent scenarios
 
-Tạo một biến cố ngẫu nhiên duy nhất rồi dùng lại cờ thành công đó cho k lượt; kết quả phải cho xác suất thành công p, không phải công thức amplification độc lập. Đây là test quan trọng để nhắc lại **điều kiện áp dụng**.
+Create a single random event and reuse that success flag across k trials; results must exhibit success probability p, not the independent amplification formula. This is an important test reinforcing **applicability conditions**.
 
-### Kiểm dừng sớm
+### Testing early stopping
 
-Cho dãy thử cố định `[false,false,true,false]`. Thuật toán phải trả success=true sau **3 lượt**, không thực hiện lượt thứ tư. Cho `[false,false,false,false]`, phải trả chưa thành công sau đủ 4 lượt. Cho k=0, không được gọi callback.
+Provide a fixed trial sequence `[false,false,true,false]`. The algorithm must return success=true after **3 attempts**, without executing the fourth attempt. Provide `[false,false,false,false]`, and it must report failure after all 4 attempts. For k=0, the callback must never be invoked.
 
-### Kiểm bất biến ứng viên
+### Testing candidate invariants
 
-Nếu thủ tục trả lời bằng ứng viên, test verifier trên cả ứng viên đúng và sai. Bộ điều khiển lặp **không được** dừng khi chỉ có thông báo thành công chưa được xác minh, nếu thuật toán có khả năng false positive.
+If the procedure returns a candidate answer, test the verifier on both valid and invalid candidates. The retry controller **must never** stop on an unverified success signal if the algorithm can produce false positives.
 
-## 18. Thiết kế API thử lại trong sản phẩm và dịch vụ
+## 18. Designing retry APIs in products and services
 
-Trong hệ thống thực tế, "thử lại" còn có thể nói về lỗi mạng, thao tác I/O, timeout và tác dụng phụ. Phải phân biệt **repetition for randomized success amplification** với **retry operations** trong hệ thống phân tán.
+In real systems, “retrying” can also refer to network errors, I/O operations, timeouts, and side effects. Distinguish **repetition for randomized success amplification** from **retry operations** in distributed systems.
 
-### Khác biệt giữa hai mô hình
+### Differences between the two models
 
-- Trong thuật toán ngẫu nhiên, mỗi lượt sử dụng randomness mới để có cơ hội tìm ra một kết quả hợp lệ.
-- Trong hệ thống mạng, cùng một yêu cầu gửi lại có thể có trạng thái **không rõ đã thực hiện hay chưa**, có thể gây tác dụng phụ khi retry.
-- Một lỗi có thể có nguyên nhân cố định (quyền truy cập, input sai) khiến xác suất thành công của mọi lượt gần 0; lặp liên tục chỉ lãng phí.
-- Phụ thuộc chung như dịch vụ đang down có thể làm các lần retry **tương quan mạnh**, không thỏa giả định Bernoulli độc lập.
+- In a randomized algorithm, each trial uses fresh randomness for another chance at finding a valid result.
+- In networked systems, re-sending the same request can have **ambiguous execution state**, risking duplicate side effects on retry.
+- An error may have a persistent cause (permissions, bad input) making every retry’s success probability near 0; retrying repeatedly wastes resources.
+- Shared dependencies like a downed service make retries **strongly correlated**, violating independent Bernoulli assumptions.
 
-### Ngân sách, backoff và idempotency
+### Budgets, backoff, and idempotency
 
-Trong dịch vụ, thường cần **giới hạn số lần retry**, **backoff** (có thể kèm jitter), timeout, rate limit và **idempotency key** cho các thao tác cần tránh thực hiện trùng. Những cơ chế này giải quyết an toàn và điều phối tải; chúng **không tự chứng minh** công thức `1-(1-p)^k`.
+In services, one typically needs **retry limits**, **backoff** (often with jitter), timeouts, rate limits, and **idempotency keys** for operations that must avoid duplicate execution. These mechanisms address safety and load control; they **do not themselves prove** `1-(1-p)^k`.
 
-Nếu server trả lỗi xác thực không thể tự phục hồi, retry cùng request không phải một cách làm tăng xác suất theo p độc lập. Nếu yêu cầu ghi dữ liệu có thể đã thành công dù client timeout, retry mù có thể tạo bản ghi trùng. Bài xác suất chỉ cho một mô hình tham khảo **khi giả định thực sự phù hợp**.
+If a server returns an unrecoverable authentication error, retrying the same request does not amplify success via independent p. If a write request may have succeeded despite a client timeout, blind retries can create duplicate records. Probability theory provides only a reference model **when assumptions actually hold**.
 
-### Một thiết kế kết quả an toàn
+### A safe result design
 
-API có thể trả:
+An API can return:
 
 ~~~text
 SUCCESS(validatedResult, attemptsUsed)
@@ -1064,72 +1064,72 @@ PERMANENT_ERROR(reason)
 CANCELLED(attemptsUsed)
 ~~~
 
-Điều này giúp người gọi phân biệt “đã có kết quả”, “chưa tìm được trong số lượt đã thử”, “lỗi cố định không nên retry”, và “bị hủy”. Không gắn `BUDGET_EXHAUSTED` với kết luận toán học `NO_SOLUTION`.
+This helps callers distinguish “result obtained”, “not found within attempted budget”, “fixed error that should not be retried”, and “cancelled”. Never conflate `BUDGET_EXHAUSTED` with a mathematical `NO_SOLUTION`.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-1. Nêu định nghĩa phép thử Bernoulli và xác suất p.
-2. Viết biến cố “cả k lượt thất bại” bằng giao các F_i.
-3. Chứng minh xác suất cả k lượt thất bại là (1−p)^k khi độc lập.
-4. Chứng minh xác suất có ít nhất một thành công là 1−(1−p)^k.
-5. Tính xác suất thành công với p=0,2 và k=3.
-6. Tính xác suất thất bại với p=0,2 và k=5.
-7. Giải thích vì sao k·p không phải công thức đúng.
-8. Tính mức tăng xác suất khi tăng từ k lên k+1.
-9. Chứng minh thất bại sau 2k lượt bằng bình phương thất bại sau k lượt khi độc lập.
-10. Với p=0,2 và δ=0,05, tìm k nhỏ nhất và kiểm k−1.
-11. Với p=0,1 và δ=0,01, tìm k nhỏ nhất.
-12. Chứng minh phải đổi chiều bất đẳng thức khi chia cho ln(1−p).
-13. Xử lý p=0,k>0 và p=1,k>0.
-14. Chứng minh không có ngân sách hữu hạn cho δ=0 khi 0<p<1.
-15. Tạo phản ví dụ các lượt có marginal p nhưng phụ thuộc hoàn toàn.
-16. Viết cận thất bại dưới điều kiện `P(S_i | past failures)≥p`.
-17. Nêu sự khác nhau giữa dấu bằng cho i.i.d. và dấu ≤ cho cận có điều kiện.
-18. Tìm một heuristic thay đổi theo lịch sử và phân tích điều kiện xác suất cần bảo đảm.
-19. Tính P(T=t) cho thời điểm thành công đầu tiên.
-20. Chứng minh E[T]=1/p trong phân phối hình học.
-21. Tính E[min(T,k)] và áp dụng p=1/4,k=4.
-22. Phân biệt thời gian kỳ vọng với cận worst-case.
-23. Tính số chuỗi độ dài 4 khi mỗi lượt có 4 kết quả đồng xác suất.
-24. Đếm 81 chuỗi thất bại hoàn toàn và 175 chuỗi có thành công.
-25. Đếm số chuỗi có thành công đầu ở lượt 1,2,3,4.
-26. Cài một hàm Java trả `successAfter(p,k)` với `log1p/expm1`.
-27. Cài hàm `minTrials` kiểm δ∈(0,1), p∈[0,1].
-28. Viết `repeatUpTo(k,trial)` dừng ở lần thành công đầu tiên.
-29. Test dãy `[false,false,true,false]` và xác nhận chỉ chạy 3 lượt.
-30. Test không lần nào thành công và API trả BUDGET_EXHAUSTED, không trả NO_SOLUTION.
-31. Thử tạo `new Random(seed)` trong mọi lượt và quan sát sự phụ thuộc.
-32. Cài verifier cho một bài toán tìm ứng viên cụ thể.
-33. Nêu ví dụ lấy OR của kết quả Monte Carlo hai phía là sai.
-34. Dẫn xuất một cận biểu quyết đa số bằng Hoeffding khi độ chính xác >1/2.
-35. Với m=100 và δ=0,01, phân bổ δ/m và chọn k khi p=0,2.
-36. Chứng minh union bound không cần độc lập giữa các bài toán con.
-37. Thảo luận vì sao p ước lượng từ 100 lần thử không tự là cận dưới chắc chắn.
-38. So việc dùng p_mean và p_min trên một nhóm input khó.
-39. Phân tích lặp k lần khi mỗi lượt có chi phí biến đổi và giới hạn thời gian.
-40. Thiết kế hệ thống retry có backoff và idempotency, giải thích khác biệt với mô hình amplification.
+1. State the definition of a Bernoulli trial and probability p.
+2. Express the event “all k trials fail” as an intersection of F_i.
+3. Prove the probability all k trials fail is (1−p)^k under independence.
+4. Prove the probability of at least one success is 1−(1−p)^k.
+5. Compute success probability for p=0.2 and k=3.
+6. Compute failure probability for p=0.2 and k=5.
+7. Explain why k·p is not the right formula.
+8. Compute the marginal probability gain when increasing from k to k+1.
+9. Prove failure after 2k trials equals the square of failure after k trials under independence.
+10. For p=0.2 and δ=0.05, find minimal k and check k−1.
+11. For p=0.1 and δ=0.01, find minimal k.
+12. Prove the inequality direction must flip when dividing by ln(1−p).
+13. Handle p=0,k>0 and p=1,k>0.
+14. Prove no finite budget exists for δ=0 when 0<p<1.
+15. Construct a counterexample of trials with marginal p yet complete dependence.
+16. Write the failure bound under condition `P(S_i | past failures)≥p`.
+17. Explain the difference between equality for i.i.d. and ≤ for conditional bounds.
+18. Describe a history-adaptive heuristic and analyze the probability condition it must preserve.
+19. Compute P(T=t) for the first success time.
+20. Prove E[T]=1/p in the geometric distribution.
+21. Compute E[min(T,k)] and apply to p=1/4,k=4.
+22. Distinguish expected time from a worst-case bound.
+23. Compute the number of length-4 sequences when each step has 4 equiprobable outcomes.
+24. Count 81 all-fail sequences and 175 sequences with success.
+25. Count sequences with first success at trials 1,2,3,4.
+26. Implement a Java method returning `successAfter(p,k)` using `log1p/expm1`.
+27. Implement `minTrials` validating δ∈(0,1), p∈[0,1].
+28. Write `repeatUpTo(k,trial)` stopping at the first success.
+29. Test `[false,false,true,false]` and confirm only 3 trials run.
+30. Test zero successes and confirm the API returns BUDGET_EXHAUSTED, not NO_SOLUTION.
+31. Try creating `new Random(seed)` inside every iteration and observe the dependence.
+32. Implement a verifier for a concrete candidate-search problem.
+33. Give an example showing why OR-ing two-sided Monte Carlo outputs is wrong.
+34. Derive a majority-vote bound via Hoeffding when accuracy >1/2.
+35. For m=100 and δ=0.01, allocate δ/m and pick k when p=0.2.
+36. Prove the union bound requires no independence across subproblems.
+37. Discuss why p estimated from 100 trials is not automatically a reliable lower bound.
+38. Compare using p_mean vs. p_min on a group of hard inputs.
+39. Analyze k repetitions when each trial has variable cost and a time limit.
+40. Design a retry system with backoff and idempotency, explaining how it differs from the amplification model.
 
-## 20. Checklist và tổng kết
+## 20. Checklist and summary
 
-Trước khi áp dụng lặp độc lập, hãy kiểm:
+Before applying independent repetition, check:
 
-- **Thành công** được định nghĩa chính xác và có thể xác minh không?
-- Mỗi lượt có xác suất thành công **đúng p**, **ít nhất p**, hay chỉ được ước lượng?
-- Các lượt độc lập, hoặc có cận thành công **có điều kiện sau thất bại** không?
-- Nguồn RNG có thực sự cung cấp randomness mới và phù hợp mục tiêu không?
-- Số lượt k và ngưỡng δ có được chọn với điều kiện 0<p≤1, 0<δ<1 không?
-- Đã tính `1−(1−p)^k` thay vì k·p chưa?
-- Khi lấy logarit, có nhớ `ln(1−p)<0` và làm tròn k lên chưa?
-- Đã xử lý p=0,p=1,k=0 trước khi gọi log1p/expm1 chưa?
-- Có dừng sớm sau khi **verifier** xác nhận kết quả không?
-- Nếu hết ngân sách, có báo **chưa thành công** thay vì **không có nghiệm**?
-- Bài là một phía (có thể OR) hay hai phía (cần cách tổ hợp khác)?
-- Nếu nhiều bài toán con, có phân bổ δ và dùng union bound hợp lệ không?
-- Có kiểm bằng bảng xác suất, enumeration nhỏ và các ca phụ thuộc?
-- Có tính chi phí thử lại, khởi tạo lại, giới hạn thời gian và bộ nhớ?
-- Nếu áp dụng vào API dịch vụ, có xem xét backoff, trạng thái không rõ và idempotency không?
+- Is **success** defined precisely and verifiably?
+- Does each trial have success probability **exactly p**, **at least p**, or only estimated?
+- Are trials independent, or is there a **conditional** success bound after failures?
+- Does the RNG source genuinely supply fresh randomness suitable for the goal?
+- Are trial count k and threshold δ chosen under 0<p≤1, 0<δ<1?
+- Did you compute `1−(1−p)^k` instead of k·p?
+- When taking logs, did you remember `ln(1−p)<0` and round k up?
+- Did you handle p=0,p=1,k=0 before calling log1p/expm1?
+- Do you stop early once the **verifier** certifies a result?
+- On budget exhaustion, do you report **not yet succeeded** rather than **no solution exists**?
+- Is the problem one-sided (OR-able) or two-sided (needing another combiner)?
+- Across multiple subproblems, did you allocate δ and apply the union bound validly?
+- Did you verify with probability tables, small enumerations, and dependent cases?
+- Did you account for retry overhead, reinitialization, time limits, and memory?
+- If applying to service APIs, did you consider backoff, unknown states, and idempotency?
 
-**Tóm lại**, với các lần thử độc lập, mỗi lần thành công xác suất p:
+**In summary**, for independent trials each succeeding with probability p:
 
 ~~~text
 P(success in <= k attempts) = 1-(1-p)^k
@@ -1138,4 +1138,4 @@ k_min for failure at most delta
     = ceil(ln(delta)/ln(1-p))       (0<p<1, 0<delta<1)
 ~~~
 
-Lặp độc lập làm xác suất thất bại giảm theo hàm mũ và cho cách đổi **thời gian chạy lấy độ tin cậy**. Nhưng công thức chỉ có ý nghĩa với giả định xác suất đúng: **phụ thuộc kết quả, random seed lặp lại, false positive, sai số ước lượng p hoặc thay đổi input** đều có thể làm kết luận sai. Để triển khai vững chắc, hãy đặt ngân sách k rõ ràng, dùng nguồn ngẫu nhiên phù hợp, dừng khi đã có **kết quả hợp lệ được xác minh**, và coi “hết ngân sách” là một trạng thái thông tin riêng chứ không phải chứng minh vô nghiệm.
+Independent repetition shrinks failure probability exponentially and lets you trade **runtime for confidence**. Yet the formula is meaningful only under sound probability assumptions: **outcome dependence, repeated random seeds, false positives, p-estimation errors, or shifting inputs** can all invalidate conclusions. For a solid implementation, set an explicit budget k, use an appropriate randomness source, stop once a **valid verified result** is found, and treat “budget exhausted” as its own information state rather than a proof of nonexistence.

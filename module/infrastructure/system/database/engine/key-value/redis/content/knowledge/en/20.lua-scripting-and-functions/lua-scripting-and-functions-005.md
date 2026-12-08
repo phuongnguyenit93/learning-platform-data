@@ -1,49 +1,49 @@
-# Đảm bảo tính nguyên tử và chi phí chặn máy chủ trong Redis Lua và Functions
+# Ensuring Atomicity and Avoiding Server-Blocking Costs in Redis Lua and Functions
 
-## 1. Từ một lệnh nguyên tử đến một quy trình nghiệp vụ nguyên tử
+## 1. From an Atomic Command to an Atomic Business Workflow
 
-Redis là hệ thống dữ liệu khóa–giá trị tốc độ cao, hỗ trợ String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, clustering và tích hợp Java. Trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, khi hệ thống chỉ cần tăng một bộ đếm, một lệnh `INCR` thường là đủ. Nhưng một quy trình thực tế có thể cần:
+Redis is a high-speed key–value data system supporting Strings, Hashes, Sets, Sorted Sets, Streams, TTL, persistence, replication, clustering, and Java integration. In the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, when a system merely needs to increment a counter, a single `INCR` command usually suffices. However, a real workflow may need to:
 
-- Kiểm tra số dư hạn mức rồi trừ hạn mức nếu còn đủ.
-- Kiểm tra chủ sở hữu khóa trước khi xóa một distributed lock.
-- Đặt giá trị mới **và** thiết lập TTL trong cùng một đơn vị xử lý.
-- Cập nhật một vài field trong cùng Hash theo điều kiện.
-- Đảm bảo một event đã xử lý không bị cộng vào bộ đếm lần thứ hai.
+- Check quota balance and deduct it only if sufficient.
+- Verify the lock owner before deleting a distributed lock.
+- Set a new value **and** configure its TTL in one unit of work.
+- Conditionally update several fields in the same Hash.
+- Ensure an already-processed event does not increment a counter a second time.
 
-Nếu ứng dụng Java gửi nhiều lệnh tách rời, giữa các lệnh đó Redis có thể xử lý lệnh của client khác, tạo race condition. Lua scripting và Redis Functions giúp đưa nhiều bước kiểm tra–cập nhật vào **một lần thực thi trên Redis**.
+If a Java application sends separate commands, Redis can execute commands from other clients in between, creating a race condition. Lua scripting and Redis Functions let you pack multiple check–update steps into **a single execution on Redis**.
 
-Tuy nhiên, vì script/function giữ quyền thực thi liên tục đối với các lệnh Redis liên quan, một vòng lặp dài, quét hàng triệu key hoặc xử lý quá nhiều phần tử có thể **làm chậm mọi client khác được phục vụ trên cùng Redis server/shard**.
+However, because a script or function holds continuous execution over the involved Redis commands, a long loop, scanning millions of keys, or processing too many items can **slow down every other client served by the same Redis server/shard**.
 
-> Bài học trung tâm: **Redis Lua bảo đảm các lệnh trong một script không bị lệnh khác xen vào giữa; nó không bảo đảm mọi ghi được rollback khi script lỗi và không miễn phí về CPU/latency.**
+> Core lesson: **Redis Lua guarantees that commands inside one script are not interleaved by other commands; it does not guarantee writes roll back when the script errors, and it is not free in terms of CPU/latency.**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt atomicity, isolation, rollback, durability và idempotency.
-2. Giải thích vì sao `GET` rồi `SET` từ Java có race, trong khi một lệnh `INCR` hoặc script phù hợp có thể tránh race.
-3. Dùng `EVAL`, `EVALSHA`, `SCRIPT LOAD`, `FCALL` và `FUNCTION LOAD` đúng hợp đồng.
-4. Tổ chức `KEYS`, `ARGV`, `redis.call` và `redis.pcall`, kiểm tra lỗi trước khi ghi.
-5. Hiểu script bị lỗi **không tự rollback** các ghi trước đó.
-6. Nhận biết chi phí chặn server, `lua-time-limit`, `BUSY`, `SCRIPT KILL` và `FUNCTION KILL`.
-7. Thiết kế script có công việc hữu hạn, giới hạn input, giảm số Redis commands bên trong.
-8. Áp dụng với Java, retry/idempotency, Redis Cluster, TTL và failover.
+1. Distinguish atomicity, isolation, rollback, durability, and idempotency.
+2. Explain why `GET` then `SET` from Java has a race, whereas a single `INCR` or appropriate script avoids it.
+3. Use `EVAL`, `EVALSHA`, `SCRIPT LOAD`, `FCALL`, and `FUNCTION LOAD` following their contracts.
+4. Structure `KEYS`, `ARGV`, `redis.call`, and `redis.pcall`, validating errors before writing.
+5. Understand that a failing script **does not auto-rollback** earlier writes.
+6. Recognize server-blocking costs, `lua-time-limit`, `BUSY`, `SCRIPT KILL`, and `FUNCTION KILL`.
+7. Design scripts with bounded work, input limits, and minimal internal Redis commands.
+8. Apply these concepts with Java, retries/idempotency, Redis Cluster, TTL, and failover.
 
-## 2. Những thuật ngữ dễ nhầm
+## 2. Commonly Confused Terms
 
-| Thuật ngữ | Câu hỏi nó trả lời | Redis Lua/Functions hỗ trợ thế nào? |
+| Term | Question it answers | How Redis Lua/Functions support it |
 |---|---|---|
-| **Atomic execution** | Client khác có thấy trạng thái giữa các bước không? | Không; script chạy liền mạch trên server thực thi |
-| **Isolation giữa commands** | Command khác có xen vào script không? | Không trong một lần chạy script |
-| **Rollback** | Nếu lỗi giữa chừng, các write trước đó có được khôi phục? | **Không tự động** |
-| **Durability** | Write có chắc còn sau mất điện/failover? | Phụ thuộc AOF/RDB/replication và triển khai |
-| **Idempotency** | Retry cùng request có gây tác động lặp? | Phải thiết kế riêng |
-| **Liveness/latency** | Server có phục vụ client khác kịp thời không? | Script dài **có thể chặn** |
-| **Distributed atomicity** | Cập nhật nhiều shard/db có cùng transaction? | Một script không tự giải quyết |
+| **Atomic execution** | Can other clients see intermediate states? | No; the script runs seamlessly on the executing server |
+| **Isolation between commands** | Can another command interleave inside the script? | No, within a single script invocation |
+| **Rollback** | On a mid-script error, are prior writes restored? | **Not automatically** |
+| **Durability** | Are writes guaranteed to survive power loss/failover? | Depends on AOF/RDB/replication and deployment |
+| **Idempotency** | Does retrying the same request repeat the effect? | Must be designed separately |
+| **Liveness/latency** | Can the server serve other clients promptly? | Long scripts **can block** |
+| **Distributed atomicity** | Do updates across shards/DBs form one transaction? | One script alone does not solve this |
 
-Như vậy, lời hứa “Lua là transaction” chỉ đúng nếu hiểu là **không xen lệnh và đọc/ghi nguyên tử tại Redis trong một lần thực thi**. Nó **không** có đầy đủ tính chất ACID của database quan hệ, đặc biệt ở khía cạnh rollback.
+Thus, the promise "Lua is a transaction" holds only if understood as **no command interleaving and atomic Redis read/write within one execution**. It does **not** carry full relational-database ACID properties, especially regarding rollback.
 
-### 2.1. Redis command đơn cũng đã nguyên tử
+### 2.1. A Single Redis Command Is Already Atomic
 
 ```bash
 redis-cli SET lab:lua:views 0
@@ -52,11 +52,11 @@ redis-cli INCRBY lab:lua:views 5
 redis-cli GET lab:lua:views
 ```
 
-`INCR` đã là một lệnh tăng nguyên tử. Không viết script chỉ để bọc một `INCR` nếu không có logic bổ sung. Tương tự, `SET key value NX PX milliseconds` có thể giải quyết phần lớn nhu cầu “chỉ đặt nếu chưa tồn tại, kèm TTL” trong **một command**, không cần Lua.
+`INCR` is already an atomic increment command. Do not write a script merely to wrap an `INCR` when there is no additional logic. Likewise, `SET key value NX PX milliseconds` solves most "set only if absent, with TTL" needs in **one command**, without Lua.
 
-### 2.2. Race với chuỗi GET/SET ngoài ứng dụng
+### 2.2. Race Condition with Application-Side GET/SET
 
-Giả sử `lab:lua:stock=1`, hai worker cùng muốn đặt một đơn hàng:
+Suppose `lab:lua:stock=1` and two workers both want to place an order:
 
 ```text
 Worker A                         Redis                           Worker B
@@ -65,27 +65,27 @@ Worker A                         Redis                           Worker B
    |<------------- 1 -------------|                               |
    |                              |<---------- GET stock ---------|
    |                              |------------- 1 -------------->|
-   |   A quyết định còn hàng      |        B quyết định còn hàng   |
+   |   A decides stock available  |        B decides stock ok     |
    |-------- SET stock 0 -------->|                               |
    |                              |<--------- SET stock 0 --------|
    |                              |                               |
 
-Hai worker đều tin đơn được xác nhận, nhưng stock cuối chỉ là 0.
+Both workers believe the order was confirmed, yet final stock is 0.
 ```
 
-Kết quả stock không âm **không chứng minh** đúng: hai đơn đã được nhận trong khi chỉ có một sản phẩm. Phải đưa điều kiện kiểm tra và trừ số lượng vào một thao tác nguyên tử, ví dụ Lua kiểm tra–trừ hoặc transaction/constraint ở nguồn dữ liệu chính.
+A non-negative stock value **does not prove correctness**: two orders were accepted when only one item existed. Checking and deducting must be placed inside one atomic operation, such as a check-and-deduct Lua script or a transaction/constraint in the primary data store.
 
-## 3. So sánh lệnh đơn, MULTI/EXEC, WATCH, Lua và Functions
+## 3. Comparing Single Commands, MULTI/EXEC, WATCH, Lua, and Functions
 
-| Cơ chế | Có thể đọc rồi kiểm tra điều kiện trong cùng logic? | Một client khác có chen giữa các bước? | Rollback tự động khi runtime error? | Chú ý |
+| Mechanism | Read then check condition inside same logic? | Can another client interleave between steps? | Auto-rollback on runtime error? | Notes |
 |---|---|---|---|---|
-| Một lệnh `INCR`, `SET NX PX` | Theo điều kiện lệnh có sẵn | Không | Không áp dụng cho nhiều bước | Đơn giản và thường nhanh nhất |
-| `MULTI` / `EXEC` | Không đưa logic nhánh phía client vào giữa các lệnh được xếp hàng | Các lệnh EXEC chạy liên tục | **Không** | Lệnh lỗi runtime không hoàn tác lệnh thành công |
-| `WATCH` + `MULTI/EXEC` | Có, logic ở client với optimistic concurrency | Có trước EXEC, nhưng WATCH phát hiện thay đổi key đã theo dõi | **Không** | Cần retry có giới hạn khi transaction abort |
-| `EVAL` / `EVALSHA` | Có, điều kiện trong Lua | **Không** khi script đang thực thi | **Không** | Script quá dài chặn server |
-| Redis Functions `FCALL` | Có, logic server-side | **Không** khi function đang thực thi | **Không** | Thư viện function được quản lý/persist; vẫn chặn nếu lâu |
+| Single command `INCR`, `SET NX PX` | Per built-in command conditions | No | N/A for multi-step | Simple and usually fastest |
+| `MULTI` / `EXEC` | Cannot put client branching between queued commands | Queued commands run back-to-back | **No** | Runtime errors do not undo successful commands |
+| `WATCH` + `MULTI/EXEC` | Yes, client-side logic with optimistic concurrency | Yes before EXEC, though WATCH detects changes to watched keys | **No** | Requires bounded retries on transaction abort |
+| `EVAL` / `EVALSHA` | Yes, conditions inside Lua | **No** while script runs | **No** | Overly long scripts block the server |
+| Redis Functions `FCALL` | Yes, server-side logic | **No** while function runs | **No** | Function libraries are managed/persisted; still block if long |
 
-### 3.1. MULTI/EXEC không phải if-else trên server
+### 3.1. MULTI/EXEC Is Not Server-Side If-Else
 
 ```redis
 MULTI
@@ -94,117 +94,117 @@ EXPIRE lab:lua:counter 60
 EXEC
 ```
 
-Các lệnh được queue và thực hiện cùng một transaction khi `EXEC`. Client khác không xen vào giữa các lệnh trong EXEC. Nhưng client không thể đọc kết quả `INCR` **giữa hai lệnh queue** rồi quyết định có enqueue EXPIRE hay không theo kết quả đó; logic phụ thuộc phản hồi cần phương án khác.
+Commands are queued and executed as one transaction on `EXEC`. Other clients cannot interleave between commands inside `EXEC`. However, the client cannot read the `INCR` result **between two queued commands** and decide whether to enqueue `EXPIRE` based on it; reply-dependent logic needs a different mechanism.
 
-Redis không rollback write thành công nếu một lệnh trong EXEC lỗi runtime (ví dụ `WRONGTYPE`). Đừng nhầm việc queue/EXEC là cùng một giao dịch với tính năng undo.
+Redis does not roll back successful writes if a command inside `EXEC` hits a runtime error (e.g., `WRONGTYPE`). Do not confuse queuing/`EXEC` grouping with an undo feature.
 
-### 3.2. WATCH là optimistic check
+### 3.2. WATCH Is an Optimistic Check
 
-Với `WATCH lab:lua:stock`, client có thể đọc stock, tính toán, rồi `MULTI`/`EXEC`. Nếu một client khác sửa key đã WATCH trước `EXEC`, transaction bị abort; ứng dụng retry theo policy.
+With `WATCH lab:lua:stock`, a client can read stock, compute, and run `MULTI`/`EXEC`. If another client modifies the watched key before `EXEC`, the transaction aborts and the application retries per policy.
 
-Điểm yếu: nhiều round-trip và nhiều retry khi contention lớn. Lua gom logic trên server và tránh vòng read–compare–write ở client; đổi lại phải giữ script thật ngắn.
+Drawback: multiple round trips and heavy retries under high contention. Lua consolidates logic on the server and avoids client read–compare–write loops; in return, scripts must stay very short.
 
-### 3.3. Redis Functions không tự tăng độ nguyên tử
+### 3.3. Redis Functions Do Not Increase Atomicity
 
-Redis Functions (hỗ trợ từ Redis 7.0) đóng gói logic thành thư viện Lua được nạp và gọi theo tên. `FCALL` được thực thi nguyên tử theo cùng ý nghĩa script, **không “nguyên tử hơn”** `EVAL`. Chọn Functions khi cần quản lý code, rollout và version tốt hơn, chứ không phải để một vòng lặp chặn máy chủ trở nên an toàn.
+Redis Functions (supported since Redis 7.0) package logic into Lua libraries loaded and invoked by name. `FCALL` executes atomically in the exact same sense as scripts—it is **not "more atomic" than `EVAL`**. Choose Functions when you need better code management, rollout, and versioning, not to make a server-blocking loop safe.
 
-## 4. EVAL và cấu trúc một Redis Lua script
+## 4. EVAL and the Structure of a Redis Lua Script
 
-Cú pháp:
+Syntax:
 
 ```text
 EVAL script numkeys [key ...] [arg ...]
 EVALSHA sha1 numkeys [key ...] [arg ...]
 ```
 
-- `script`: source Lua gửi server.
-- `numkeys`: số key được liệt kê ngay sau nó.
-- `KEYS[1]`, `KEYS[2]`…: danh sách key Redis được khai báo.
-- `ARGV[1]`, `ARGV[2]`…: dữ liệu không phải tên key: số lượng, mã request, timestamp...
-- `redis.call(command, ...)`: chạy Redis command, phát sinh Lua error nếu command lỗi.
-- `redis.pcall(command, ...)`: chạy command và trả lỗi dưới dạng value để script tự xử lý.
+- `script`: Lua source sent to the server.
+- `numkeys`: count of keys listed immediately after it.
+- `KEYS[1]`, `KEYS[2]`…: declared Redis keys.
+- `ARGV[1]`, `ARGV[2]`…: non-key data such as quantities, request IDs, timestamps…
+- `redis.call(command, ...)`: executes a Redis command and raises a Lua error if it fails.
+- `redis.pcall(command, ...)`: executes a command and returns any error as a value for the script to handle.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```bash
 redis-cli EVAL "return redis.call('INCR', KEYS[1])" 1 lab:lua:counter
 ```
 
-Đoạn Lua tương đương:
+Equivalent Lua snippet:
 
 ```lua
--- KEYS[1] = tên key counter
+-- KEYS[1] = counter key name
 return redis.call('INCR', KEYS[1])
 ```
 
-### 4.1. Đừng giấu key trong ARGV
+### 4.1. Do Not Hide Keys in ARGV
 
-**Không nên:**
+**Avoid:**
 
 ```lua
--- ARGV[1] là một tên Redis key: vi phạm hợp đồng quản lý key script.
+-- ARGV[1] is a Redis key name: violates the script key management contract.
 return redis.call('GET', ARGV[1])
 ```
 
-**Nên:**
+**Prefer:**
 
 ```lua
--- KEY[1] đã được EVAL liệt kê trong numkeys.
+-- KEYS[1] was listed in EVAL's numkeys.
 return redis.call('GET', KEYS[1])
 ```
 
-Redis cần biết các key mà script đụng tới để kiểm tra slot, định tuyến và tuân thủ hợp đồng script. Trong Redis Cluster, khai báo đúng KEYS **chưa đủ** nếu các key nằm ở nhiều hash slot mà command/script không hỗ trợ; cần thiết kế cùng slot.
+Redis needs to know which keys a script touches to check slots, route requests, and enforce scripting contracts. In Redis Cluster, declaring `KEYS` properly is **still insufficient** if the keys sit in different hash slots unsupported by a single-node script; design them to share a slot.
 
-### 4.2. Index của Lua bắt đầu từ 1
+### 4.2. Lua Indices Start at 1
 
-Lua table dùng index 1 cho danh sách:
+Lua tables use 1-based indexing for lists:
 
 ```lua
 local key = KEYS[1]
 local quantityText = ARGV[1]
 ```
 
-Đừng dùng `KEYS[0]` hoặc `ARGV[0]` vì quen với Java arrays. Thứ tự key/argument là một phần API contract và cần có unit test.
+Do not use `KEYS[0]` or `ARGV[0]` out of habit from Java arrays. Key/argument order is part of the API contract and should be unit tested.
 
-### 4.3. Cách lệnh con trả lỗi
+### 4.3. How Subcommands Return Errors
 
 ```lua
-local a = redis.call('GET', KEYS[1]) -- lỗi sẽ ném Lua error
-local b = redis.pcall('GET', KEYS[2]) -- lỗi trả về object lỗi Lua
+local a = redis.call('GET', KEYS[1]) -- errors throw a Lua error
+local b = redis.pcall('GET', KEYS[2]) -- errors return a Lua error object
 if type(b) == 'table' and b.err then
     return redis.error_reply('second GET failed: ' .. b.err)
 end
 return a
 ```
 
-`redis.pcall` **không** giúp rollback; nó chỉ giúp nhận diện và xử lý một lỗi Redis mà không lập tức dừng Lua script. Khi một command đã ghi thành công rồi command sau lỗi, việc tiếp tục hay return error phải được thiết kế rõ.
+`redis.pcall` **does not enable rollback**; it merely lets you detect and handle a Redis error without immediately aborting the Lua script. When an earlier command already wrote data and a later one fails, continuing vs. returning an error must be explicitly designed.
 
-## 5. Ví dụ chuẩn: trừ quota nguyên tử với điều kiện đủ
+## 5. Canonical Example: Atomic Conditional Quota Deduction
 
-Bài toán: Mỗi user có số lượt sử dụng còn lại. Request tiêu thụ `amount` chỉ được chấp nhận nếu số dư quota lớn hơn hoặc bằng amount.
+Problem: Each user has remaining usage credits. A request consuming `amount` is accepted only if the quota balance is greater than or equal to `amount`.
 
-**Hợp đồng:**
+**Contract:**
 
-- `KEYS[1]`: Redis String chứa số dư quota dưới dạng số nguyên không âm.
-- `ARGV[1]`: amount, số nguyên dương có giới hạn.
-- Trả `-1` nếu thiếu quota.
-- Trả quota **còn lại** nếu thành công.
-- Nếu key thiếu, sai kiểu hoặc amount không hợp lệ, trả error, **không ghi**.
+- `KEYS[1]`: Redis String holding remaining quota as a non-negative integer.
+- `ARGV[1]`: `amount`, a bounded positive integer.
+- Returns `-1` if quota is insufficient.
+- Returns **remaining** quota on success.
+- If the key is missing, wrong type, or `amount` is invalid, returns an error **without writing**.
 
 Script:
 
 ```lua
--- consume_quota.lua (nội dung minh họa, không yêu cầu tạo file riêng)
+-- consume_quota.lua (illustrative contents; no separate file required)
 local key = KEYS[1]
 local amount = tonumber(ARGV[1])
 
--- Giới hạn amount để minh họa an toàn trong Lua numeric range.
+-- Bound amount to keep arithmetic safely within Lua's numeric range for demonstration.
 if not amount or amount < 1 or amount > 1000000
    or amount % 1 ~= 0 then
     return redis.error_reply('ERR invalid amount')
 end
 
--- Kiểm tra kiểu và dữ liệu trước thao tác ghi.
+-- Check type and data before write operations.
 local keyType = redis.call('TYPE', key).ok
 if keyType ~= 'string' then
     return redis.error_reply('ERR quota key must be string')
@@ -226,28 +226,28 @@ redis.call('SET', key, tostring(remaining), 'KEEPTTL')
 return remaining
 ```
 
-**Ghi chú:** script yêu cầu key tồn tại và TYPE string; đây là chính sách **fail closed**, không tự giả định key vắng mặt có quota 0. `SET ... KEEPTTL` giữ TTL cũ nếu có; khi muốn key tồn tại vĩnh viễn hoặc có TTL cụ thể, phải định nghĩa trong domain thay vì vô tình xóa TTL.
+**Note:** the script requires the key to exist with `TYPE` string; this is a **fail-closed** policy, never assuming a missing key has 0 quota. `SET ... KEEPTTL` preserves an existing TTL if present; if a key must live forever or have a specific TTL, define that in the domain instead of accidentally stripping TTLs.
 
-### 5.1. Đường thực thi
+### 5.1. Execution Path
 
 ```text
 quota:alice = "2"
 request A amount=2
 request B amount=1
 
-A bắt đầu script:
+A starts script:
   read 2 -> 2 >= 2 -> set 0 -> return 0
-B chạy sau:
+B runs afterward:
   read 0 -> 0 < 1 -> return -1
 
-Không có trường hợp cả hai cùng đọc giá trị 2 ở giữa lệnh script của A.
+In no case can both read 2 during A's script execution.
 ```
 
-Nếu B chạy trước, B có thể tiêu thụ 1, A sau đó thiếu 2 và thất bại. **Thứ tự xử lý** quyết định request nào thành công, nhưng tổng quota không bị sử dụng vượt giới hạn nếu mọi write đi qua cùng contract.
+If B runs first, B consumes 1, and A subsequently lacks 2 and fails. **Execution order** decides which request succeeds, yet total quota is never overused as long as all writes go through the same contract.
 
-### 5.2. Chạy một bản demo trực tiếp
+### 5.2. Running a Direct Demo
 
-Để không phải tạo thêm file, có thể dùng một Lua script ngắn hơn trên key lab:
+To avoid creating an extra file, you can run a shorter Lua script on a lab key:
 
 ```bash
 redis-cli SET lab:lua:quota:alice 2
@@ -256,29 +256,29 @@ redis-cli GET lab:lua:quota:alice
 redis-cli EVAL "local n=tonumber(redis.call('GET',KEYS[1]));local a=tonumber(ARGV[1]);if not n or not a or a<1 or n<a then return -1 end;return redis.call('DECRBY',KEYS[1],a)" 1 lab:lua:quota:alice 1
 ```
 
-Kết quả logic: lần trừ 2 trả 0, GET là `"0"`, lần trừ 1 trả `-1`. Đây là **demo rút gọn**: không validate đầy đủ kiểu và miền amount, không đặt TTL; production nên dùng hợp đồng rõ như script ở phần 5 và kiểm soát idempotency.
+Logical outcomes: deducting 2 returns `0`, `GET` is `"0"`, and deducting 1 returns `-1`. This is a **condensed demo**: it lacks full type/range validation and TTL handling; production code should enforce an explicit contract like Section 5's script and manage idempotency.
 
-### 5.3. Lưu ý miền số của Lua
+### 5.3. Note on Lua Numeric Range
 
-Lua runtime của Redis có ngữ nghĩa số cần được kiểm tra theo phiên bản. Trong thiết kế Lua phổ biến, `tonumber` và tính toán số lớn có thể bị giới hạn bởi độ chính xác số thực/giới hạn integer. Với các bộ đếm 64-bit vượt miền biểu diễn chính xác, **không chuyển tất cả thành Lua number rồi tính tùy tiện**. Ưu tiên các lệnh integer của Redis như `INCRBY`/`DECRBY` kèm validation phù hợp hoặc đặt phép kiểm tra ở kho dữ liệu chuyên dụng; nếu cần giữ số nguyên rất lớn, kiểm tra toàn bộ đường chuyển đổi.
+Redis's Lua runtime has version-dependent numeric semantics. In standard Lua setups, `tonumber` and large arithmetic can hit floating-point precision or integer limits. For 64-bit counters exceeding exact floating-point representation, **do not convert everything to Lua numbers and compute arbitrarily**. Prefer Redis integer commands like `INCRBY`/`DECRBY` with proper validation or enforce checks in a specialized data store; if preserving huge integers, verify the entire conversion path.
 
-## 6. Ví dụ chống race khi giải phóng distributed lock
+## 6. Example: Preventing Races When Releasing a Distributed Lock
 
-Lệnh `DEL key` không kiểm tra ai đang sở hữu lock. Nếu worker A hết hạn lock rồi worker B lấy lock mới, việc A gọi `DEL` muộn có thể xóa lock của B.
+`DEL key` does not check who owns the lock. If worker A's lock expires and worker B acquires a new lock, a delayed `DEL` from A can delete B's lock.
 
-Quy trình lấy lock thường bắt đầu bằng:
+Lock acquisition usually starts with:
 
 ```redis
 SET lab:lua:lock:job-42 token-A NX PX 30000
 ```
 
-Lệnh `SET NX PX` nguyên tử: chỉ đặt lock nếu chưa tồn tại và gắn TTL 30 giây trong cùng command. Mỗi lần cấp lock cần một token **khó đoán và duy nhất**.
+`SET NX PX` is atomic: it sets the lock only if absent and attaches a 30-second TTL in one command. Each lock lease must use an **unpredictable, unique token**.
 
-### 6.1. Xóa chỉ khi token khớp
+### 6.1. Deleting Only When the Token Matches
 
 ```lua
 -- KEYS[1]: lock key
--- ARGV[1]: token của chủ sở hữu hiện tại
+-- ARGV[1]: current owner's token
 local current = redis.call('GET', KEYS[1])
 if current == ARGV[1] then
     return redis.call('DEL', KEYS[1])
@@ -295,15 +295,15 @@ redis-cli GET lab:lua:lock:job-42
 redis-cli EVAL "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end" 1 lab:lua:lock:job-42 token-B
 ```
 
-Kết quả: token-A không xóa được lock của token-B; token-B xóa được nếu lock còn tồn tại. Đây là mẫu phổ biến của compare-and-delete nguyên tử.
+Result: `token-A` cannot delete `token-B`'s lock; `token-B` deletes it if the lock still exists. This is the classic atomic compare-and-delete pattern.
 
-**Giới hạn quan trọng:** TTL lock chỉ là lease. Khi một worker giữ lock quá lâu, lock hết hạn rồi worker khác có thể nhận lease mới. Script xóa đúng token **không ngăn stale worker A ghi vào database bên ngoài** sau khi lease hết hạn. Các thao tác có rủi ro phải xem xét fencing token, version/conditional update và hệ thống có bảo đảm phù hợp. Ngoài ra, Redis phiên bản mới có thể bổ sung lệnh điều kiện giúp tránh Lua trong một số trường hợp; luôn ưu tiên lệnh core nếu đáp ứng yêu cầu.
+**Important limitation:** a TTL lock is only a lease. If a worker stalls too long, the lock expires and another worker acquires a new lease. A token-matching delete script **does not prevent stale worker A from writing to an external database** after its lease expired. Risky operations need fencing tokens, versioned/conditional updates, and systems with suitable guarantees. Also, newer Redis versions may add conditional core commands that avoid Lua altogether; prefer core commands when they satisfy the requirement.
 
-## 7. Script lỗi sau khi ghi: tính nguyên tử không có rollback
+## 7. Script Errors After Writing: Atomicity Without Rollback
 
-Đây là hiểu lầm quan trọng nhất khi học Lua trong Redis: một script gồm nhiều thao tác được **chạy không bị xen giữa**, nhưng nếu một thao tác sau bị lỗi thì những thao tác ghi thành công trước đó **vẫn có thể đã thay đổi dữ liệu**.
+This is the most critical misconception when learning Redis Lua: a multi-step script **runs without interleaving**, yet if a later step fails, earlier successful writes **remain applied to the data**.
 
-### 7.1. Thí nghiệm an toàn trên key lab
+### 7.1. Safe Experiment on a Lab Key
 
 ```bash
 redis-cli DEL lab:lua:partial
@@ -312,29 +312,29 @@ redis-cli TYPE lab:lua:partial
 redis-cli GET lab:lua:partial
 ```
 
-Kết quả dự kiến:
+Expected results:
 
-1. `SET` đầu tiên tạo String có giá trị `updated`.
-2. `LPUSH` trên **chính key String đó** báo `WRONGTYPE`.
-3. Script trả lỗi ra client; **không hủy SET trước đó**.
-4. `TYPE` vẫn là `string` và `GET` vẫn là `updated`.
+1. The first `SET` creates a String holding `updated`.
+2. `LPUSH` on **that same String key** fails with `WRONGTYPE`.
+3. The script returns an error to the client; **it does not undo the earlier `SET`**.
+4. `TYPE` is still `string` and `GET` is still `updated`.
 
-**Đừng dùng response ERROR để suy ra “không ghi gì xảy ra”.** Điều này có hậu quả đặc biệt lớn nếu client retry toàn bộ script sau lỗi mạng hoặc lỗi runtime.
+**Do not infer from an `ERROR` reply that "no writes occurred."** This has major consequences if clients retry the whole script after network or runtime errors.
 
-### 7.2. Vì sao nên validate trước khi ghi?
+### 7.2. Why Validate Before Writing?
 
-**Thứ tự không an toàn:**
+**Unsafe order:**
 
 ```lua
-redis.call('INCR', KEYS[1])      -- Đã ghi
+redis.call('INCR', KEYS[1])      -- Already wrote
 local x = tonumber(ARGV[1])
 if not x then
     return redis.error_reply('invalid input')
 end
--- Client nhìn thấy lỗi nhưng counter đã tăng.
+-- Client sees an error, yet the counter was incremented.
 ```
 
-**Thứ tự tốt hơn:**
+**Better order:**
 
 ```lua
 local increment = tonumber(ARGV[1])
@@ -348,9 +348,9 @@ end
 return redis.call('INCRBY', KEYS[1], increment)
 ```
 
-Với những thao tác có thể thất bại sau validation (out-of-memory, overflow, schema race với dữ liệu bên ngoài Redis, lỗi runtime của lệnh sau), vẫn cần thiết kế code sao cho **mọi lỗi dự kiến được phát hiện trước lần ghi đầu tiên**, sau đó chỉ sử dụng các lệnh có miền giá trị đã kiểm chứng.
+For failures that can happen even after validation (out-of-memory, overflow, external schema races, runtime errors in later commands), still structure code so **all predictable errors are caught before the first write**, then issue only commands over verified value ranges.
 
-### 7.3. Một script có nhiều thao tác không nhất thiết “all-or-nothing”
+### 7.3. A Multi-Operation Script Is Not Necessarily "All-or-Nothing"
 
 ```text
 Script:
@@ -358,80 +358,80 @@ Script:
   WRITE A
   validate B -> ERROR
 
-Kết quả:
-  A có thể đã ghi; B chưa ghi.
-  Client nhận lỗi.
+Outcome:
+  A may have been written; B was not written.
+  Client receives an error.
 
-Điều đúng: không có command client khác chen vào giữa.
-Điều sai: giả định Redis tự rollback A.
+True: no other client command interleaved in between.
+False: assuming Redis auto-rolled back A.
 ```
 
-Khi quy tắc nghiệp vụ thực sự yêu cầu mọi field cùng thành công, **chuẩn bị và kiểm tra trước toàn bộ input/schema/invariant**, rồi mới thực hiện các writes. Nếu cần rollback/constraint phức tạp xuyên nhiều hệ thống, dùng database giao dịch hoặc một workflow bù trừ với source of truth.
+When business rules truly require all fields to succeed together, **prepare and validate all inputs/schemas/invariants upfront**, then perform writes. If complex rollback/constraints across multiple systems are needed, use a transactional database or a compensating workflow with a source of truth.
 
-### 7.4. redis.pcall không làm giao dịch “an toàn hơn” về rollback
+### 7.4. redis.pcall Does Not Make Transactions "Safer" for Rollback
 
 ```lua
 redis.call('SET', KEYS[1], 'ok')
 local response = redis.pcall('LPUSH', KEYS[1], 'x')
 if type(response) == 'table' and response.err then
-    -- Việc return error không đảo ngược SET trước đó.
+    -- Returning an error does not undo the earlier SET.
     return redis.error_reply('WRONGTYPE after first write')
 end
 return response
 ```
 
-`redis.pcall` có ích để xử lý lỗi có dự kiến, nhưng không thay đổi ngữ nghĩa atomic execution và không phục hồi trạng thái cũ. Trường hợp cần dừng, hãy dừng **trước write** thay vì tự tin rằng `pcall` sẽ undo.
+`redis.pcall` is useful for handling expected errors, but it does not change atomic execution semantics and does not restore prior state. When you need to abort, abort **before writing** rather than trusting `pcall` to undo.
 
-## 8. Script chặn máy chủ: vì sao atomicity có giá thành?
+## 8. Scripts Block the Server: Why Atomicity Has a Cost
 
-Redis phục vụ các lệnh trên một primary theo lịch thực thi tuần tự đối với dữ liệu do primary đó quản lý. Khi một script/function chạy, các lệnh Redis bên ngoài **không xen vào giữa**.
+Redis serves commands on a primary in a sequential execution schedule over the data managed by that primary. While a script/function runs, external Redis commands **do not interleave**.
 
-Điều này cho tính nguyên tử, nhưng nếu script mất 500 ms để quét/duyệt, các yêu cầu khác trên cùng server có thể phải **đợi**. Redis có thể sử dụng I/O threads cho đọc/ghi mạng tùy phiên bản/cấu hình, nhưng không có nghĩa Lua được chạy song song theo từng key để tránh block.
+This gives atomicity, but if a script takes 500 ms to scan/iterate, other requests on the same server must **wait**. Redis may use I/O threads for network reads/writes depending on version and configuration, yet Lua does not run concurrently per key to avoid blocking.
 
 ```text
-Thời gian trên cùng Redis primary:
+Timeline on the same Redis primary:
      0 ms           30 ms                            530 ms
        |             |                                 |
        v             v                                 v
-  GET rất nhanh     EVAL chạy vòng lặp 500 ms       EVAL hoàn tất
+  Very fast GET     EVAL runs 500 ms loop            EVAL completes
                         |                              |
-                        +--- INCR của client B xếp hàng-+
-                        +--- PING của client C chờ -----+
-                        +--- GET của client D chờ ------+
+                        +--- Client B INCR queued -----+
+                        +--- Client C PING waits ------+
+                        +--- Client D GET waits -------+
 
-Atomicity của EVAL => không ai đọc được trạng thái giữa các bước.
-Đánh đổi => các lệnh độc lập cũng phải đợi đến khi script nhường quyền.
+EVAL atomicity => nobody observes mid-step state.
+Trade-off => independent commands must also wait until the script yields.
 ```
 
-### 8.1. Chặn *server/shard*, không tự động toàn bộ Cluster
+### 8.1. Blocking a *Server/Shard*, Not Automatically the Entire Cluster
 
-Khi một script chạy lâu trên primary sở hữu các key được truy cập, server/primary đó bị ảnh hưởng. Các primary khác trong Cluster có thể vẫn xử lý request của chúng. Tuy nhiên, ứng dụng có thể thấy tác động trên toàn cụm do:
+When a long script runs on the primary owning the accessed keys, that server/primary is impacted. Other primaries in the Cluster can still serve their own requests. However, an application may still experience cluster-wide symptoms due to:
 
-- Client phải chờ key nóng tại primary đang bận.
-- Retry/timeout làm tăng QPS đột biến.
-- Một lệnh quản trị/phân tán phụ thuộc node chậm.
-- Replication lag hoặc failover khiến yêu cầu mất thời gian hơn.
+- Clients queuing behind a hot key on the busy primary.
+- Retries/timeouts triggering sudden QPS spikes.
+- Distributed/admin commands depending on the slow node.
+- Replication lag or failovers elongating request times.
 
-Không nói tuyệt đối “EVAL khóa toàn bộ Redis Cluster”. Đơn vị ảnh hưởng chính là **Redis server đang thực thi script**.
+Do not state absolutely that "EVAL locks the entire Redis Cluster." The primary blast radius is **the Redis server executing the script**.
 
-### 8.2. Những pattern rất dễ chặn
+### 8.2. Patterns That Easily Block
 
-| Pattern trong Lua | Nguy cơ | Cách thay thế |
+| Lua pattern | Risk | Alternative |
 |---|---|---|
-| `for i=1,100000000 do ... end` | CPU loop chạy lâu | Giới hạn N, xử lý theo batch ngoài script |
-| `KEYS *` trong script | Quét keyspace, có thể tốn nhiều CPU/memory | Dùng danh sách key cụ thể, lưu index, SCAN ngoài script |
-| `SMEMBERS` của Set rất lớn | Trả toàn bộ members cho Lua và giữ memory | `SCARD`, `SISMEMBER` hoặc batch theo cursor ngoài script |
-| `HGETALL` của Hash lớn | Duyệt toàn bộ field | `HGET`/`HMGET` các field cần thiết |
-| `ZRANGE 0 -1` trên ZSet lớn | Đọc toàn bộ ZSet | Giới hạn phạm vi/count ở mức nhỏ |
-| Duyệt từng member và nhiều `redis.call` | Tổng chi phí O(N) hoặc hơn | Dùng lệnh Redis sẵn có hoặc chia workload |
-| Sinh/ghép chuỗi kết quả rất lớn | CPU/GC/memory network lớn | Chỉ trả trạng thái/kết quả nhỏ |
-| Xử lý JSON hoặc dữ liệu binary cực lớn | Sao chép/parse payload, tốn CPU | Chuyển xử lý nặng ra worker/app |
+| `for i=1,100000000 do ... end` | Long CPU loop | Bound N; process in batches outside the script |
+| `KEYS *` inside script | Scans keyspace, consuming heavy CPU/memory | Pass explicit key lists, maintain indexes, or `SCAN` outside |
+| `SMEMBERS` on a huge Set | Materializes all members into Lua and holds memory | `SCARD`, `SISMEMBER`, or cursor batches outside the script |
+| `HGETALL` on a huge Hash | Iterates over every field | `HGET`/`HMGET` needed fields |
+| `ZRANGE 0 -1` on a huge ZSet | Reads entire ZSet | Bound range/count to small windows |
+| Looping over members with many `redis.call`s | Total cost O(N) or worse | Use built-in Redis commands or split workload |
+| Generating/concatenating giant result strings | High CPU/GC/network memory | Return compact status/results only |
+| Processing huge JSON or binary payloads | Payload copying/parsing CPU cost | Move heavy processing to workers/app |
 
-**Không phải dùng `SCAN` trong Lua là “không chặn”**. SCAN chỉ giúp một lệnh quét từng phần, nhưng nếu script gọi SCAN liên tiếp trong một vòng lặp cho đến khi quét hết dữ liệu, **toàn bộ script vẫn chạy liên tục** và client khác phải đợi.
+**Using `SCAN` inside Lua does NOT make it "non-blocking."** `SCAN` only chunks work per call; if a script loops calling `SCAN` until the cursor finishes, **the entire script still runs continuously** and other clients wait.
 
-### 8.3. Chi phí thuật toán phải đo trên dữ liệu xấu nhất
+### 8.3. Algorithmic Cost Must Be Measured on Worst-Case Data
 
-Nếu một script:
+If a script does:
 
 ```text
 for each of K users:
@@ -439,88 +439,88 @@ for each of K users:
     ZADD leaderboard
 ```
 
-thì chi phí tỷ lệ với K, thậm chí tăng theo log kích thước ZSet. Với K=3 có thể rất nhanh; với K=100.000 có thể gây sự cố. Tham số K nhận từ API phải có cận **ở gateway/app và trong script**, không chỉ ở UI.
+cost scales with K and even logarithmically with ZSet size. At K=3 it looks instant; at K=100,000 it can cause an outage. Any parameter K accepted from an API must be bounded **at the gateway/app and inside the script**, not merely in the UI.
 
-Một script phù hợp với yêu cầu online thường xử lý số lượng nhỏ các key và commands, chi phí dự đoán được, trả kết quả gọn. Tác vụ nặng như backfill, xóa hàng triệu member, rebuild index hoặc tính report nên chia batch bên ngoài Redis Lua.
+A script fit for online requests touches a small number of keys and commands with predictable cost and compact replies. Heavy jobs like backfills, deleting millions of members, rebuilding indexes, or report computation belong in batched workers outside Redis Lua.
 
-## 9. lua-time-limit và trạng thái BUSY
+## 9. lua-time-limit and the BUSY State
 
-Redis có cấu hình `lua-time-limit`, đo theo **mili-giây**; giá trị mặc định thường là **5.000 ms** (5 giây) ở các bản Redis thông dụng.
+Redis has a `lua-time-limit` setting measured in **milliseconds**; the default is typically **5,000 ms** (5 seconds) in common Redis versions.
 
-**Điểm then chốt:** vượt ngưỡng này **không tự động kết thúc script** và không rollback các write. Redis có thể ghi log về script quá lâu và bắt đầu trả lỗi `BUSY` cho các command thông thường, đồng thời cho phép một số lệnh xử lý sự cố.
+**Crucial fact:** exceeding this threshold **does not automatically terminate the script** and does not roll back writes. Redis logs a slow-script warning and starts replying with `BUSY` to normal commands while allowing certain recovery commands.
 
 ```text
-EVAL bắt đầu
+EVAL starts
    |
-   |  0..lua-time-limit ms: script chạy, các lệnh khác chờ
+   |  0..lua-time-limit ms: script runs, other commands wait
    v
-Vượt ngưỡng
+Threshold exceeded
    |
-   +--> Redis chuyển sang xử lý yêu cầu quản trị giới hạn
-   |       để client có thể SCRIPT KILL / FUNCTION KILL
+   +--> Redis enters limited administrative command handling
+   |       so clients can run SCRIPT KILL / FUNCTION KILL
    |
-   +--> Các command khác có thể nhận BUSY
+   +--> Other commands may receive BUSY
    |
-   +--> Script tiếp tục chạy nếu chưa bị kill hoặc tự kết thúc
+   +--> Script keeps running until killed or finished on its own
 ```
 
-### 9.1. Tại sao tăng lua-time-limit không phải cách tối ưu?
+### 9.1. Why Increasing lua-time-limit Is Not Optimization
 
-Đổi từ 5 giây lên 30 giây có thể làm server **chờ lâu hơn trước khi cho phép can thiệp** vào một script treo. Nó không làm script nhanh hơn và không tạo concurrency. Chỉ thay đổi cấu hình này sau khi hiểu rõ tác động và cơ chế giám sát, không dùng như biện pháp che giấu vòng lặp không giới hạn.
+Raising the limit from 5 seconds to 30 seconds only makes the server **wait longer before permitting intervention** on a hung script. It makes nothing faster and adds zero concurrency. Change this setting only after understanding its effects and monitoring—never as a way to hide unbounded loops.
 
-Một service có timeout HTTP 1 giây sẽ không được cứu bởi việc Redis Lua được phép chạy 30 giây. Client có thể bỏ cuộc trong khi server vẫn xử lý script; khi client retry, hậu quả có thể còn tệ hơn.
+A service with a 1-second HTTP timeout is not saved by letting Redis Lua run for 30 seconds. Clients give up while the server keeps running the script; when clients retry, the impact worsens.
 
-### 9.2. SCRIPT KILL và FUNCTION KILL
+### 9.2. SCRIPT KILL and FUNCTION KILL
 
-Lệnh thường dùng để xử lý:
+Commands commonly used for intervention:
 
 ```text
 SCRIPT KILL
 FUNCTION KILL
 ```
 
-Chúng có thể dừng một script/function **đang chạy** nếu script/function **chưa thực hiện write**. Đây là biện pháp ngăn tạo trạng thái ghi dở dang bằng cách kill tùy tiện.
+They can stop a **running** script/function if it **has not executed any write yet**. This prevents leaving half-written state from arbitrary termination.
 
-Nếu script **đã ghi dữ liệu**, Redis thường **từ chối kill bằng lệnh thông thường**; một lựa chọn khẩn cấp của quản trị là `SHUTDOWN NOSAVE` để dừng Redis mà không tạo snapshot mới, nhưng điều này rất nguy hiểm: có thể làm mất write, gián đoạn service, ảnh hưởng replication/failover và không được xem như thao tác thường lệ.
+If the script **has already written data**, Redis normally **refuses to kill it via standard commands**; an emergency administrative option is `SHUTDOWN NOSAVE` to stop Redis without creating a new snapshot, which is extremely dangerous: it can lose writes, disrupt service, affect replication/failover, and must never be treated as routine.
 
-**Không chạy** `SHUTDOWN NOSAVE` trong lab chung hoặc production khi không có quy trình incident và quyền quản trị thích hợp. Không thiết kế script với ý nghĩ “nếu lỗi thì kill để rollback”.
+**Do not run** `SHUTDOWN NOSAVE` in shared labs or production without proper incident procedures and administrative authority. Never design a script thinking "if it fails, we'll kill it to roll back."
 
-### 9.3. SCRIPT KILL không phải hủy giao dịch đã thành công
+### 9.3. SCRIPT KILL Does Not Cancel Completed Transactions
 
-Nếu script đã chạy xong và trả response, `SCRIPT KILL` không có gì để hủy. Nếu nó còn chạy nhưng đã ghi, việc kill bị giới hạn. Nếu nó chưa ghi mà bị kill, script không có write của chính nó để rollback; đây là khác biệt quan trọng giữa **script chưa ghi** và **script đã ghi**.
+Once a script finishes and returns a reply, `SCRIPT KILL` has nothing to cancel. If it is still running and has written data, killing is restricted. If it has not written and gets killed, it had no writes of its own to roll back; this is the crucial difference between **read-only/pre-write scripts** and **scripts that have written**.
 
-### 9.4. Hạn chế thử nghiệm nguy hiểm
+### 9.4. Avoiding Dangerous Experiments
 
-Không tạo một vòng lặp vô hạn:
+Never run an infinite loop:
 
 ```lua
--- KHÔNG CHẠY:
+-- DO NOT RUN:
 while true do
 end
 ```
 
-trên Redis dùng chung chỉ để quan sát BUSY. Một script loại này có thể làm gián đoạn API và cần can thiệp quản trị. Bài thực hành nên **mô phỏng bằng sơ đồ/timeline** hoặc chạy thử vòng lặp nhỏ với cận nghiêm ngặt trên server lab riêng, dưới sự giám sát.
+on a shared Redis just to observe `BUSY`. Such a script disrupts APIs and requires admin intervention. Practice exercises should **model timelines with diagrams** or test strictly bounded small loops on a private, supervised lab server.
 
-## 10. Thiết kế “bounded work”: công việc hữu hạn, kiểm soát được
+## 10. Designing "Bounded Work": Finite, Controlled Execution
 
-Một script online an toàn cần có:
+A safe online script has:
 
-- Số key trong `KEYS` có giới hạn.
-- Số lượng phần tử đọc/ghi có giới hạn.
-- Không có vòng lặp phụ thuộc trực tiếp toàn bộ cardinality key.
-- Không có input được phép nhân lên thành CPU/RAM vô hạn.
-- Không trả payload quá lớn.
-- Có trường hợp lỗi hợp lệ trước khi write.
-- Có lựa chọn phục hồi nếu client timeout sau khi server đã thực thi.
+- A bounded number of keys in `KEYS`.
+- A bounded number of elements read/written.
+- No loop proportional to unbounded key cardinality.
+- No input allowed to multiply into unbounded CPU/RAM.
+- No oversized reply payloads.
+- Proper error branches before any writes.
+- Recovery options if a client times out after server execution.
 
-### 10.1. Giới hạn batch trong script
+### 10.1. Bounding Batches Inside a Script
 
-Ví dụ cho một batch nhỏ cố định các Hash fields:
+Example for a small fixed batch of Hash fields:
 
 ```lua
--- KEYS[1] = Hash chứa counter cho một đối tượng
--- ARGV[1] = số field được cập nhật
--- Sau đó: [field1, increment1, field2, increment2, ...]
+-- KEYS[1] = Hash holding counters for one entity
+-- ARGV[1] = number of fields to update
+-- Followed by: [field1, increment1, field2, increment2, ...]
 local n = tonumber(ARGV[1])
 if not n or n % 1 ~= 0 or n < 1 or n > 20 then
     return redis.error_reply('ERR batch size must be 1..20')
@@ -547,7 +547,7 @@ for i = 1, n do
     increments[i] = amount
 end
 
--- Kiểm tra miền trước khi ghi: ví dụ đơn giản chỉ nhận dữ liệu nhỏ.
+-- Check bounds before writing: simple example accepting small values only.
 for i = 1, n do
     local old = tonumber(redis.call('HGET', KEYS[1], fields[i]) or '0')
     if not old or old < 0 or old > 1000000 then
@@ -562,35 +562,35 @@ end
 return results
 ```
 
-**Đây là ví dụ minh họa giới hạn công việc, không phải mã production hoàn chỉnh.** Nếu cùng một field xuất hiện hai lần trong batch, có thể cộng nhiều lần; nếu cần cận tổng, validate tổng increment theo field trước khi ghi. Còn phải kiểm soát upper bound 64-bit, integer precision và retry. Ưu điểm của ví dụ là `n ≤ 20` và các vòng lặp có **cận rõ ràng**.
+**This example illustrates bounded work, not complete production code.** If the same field appears twice in one batch, it can be incremented multiple times; if per-field total bounds matter, sum increments per field before writing. You must also control 64-bit upper bounds, integer precision, and retries. The strength of the example is `n ≤ 20` and loops with **explicit upper bounds**.
 
-### 10.2. Dùng lệnh Redis đơn khi giải được bài toán
+### 10.2. Use Single Redis Commands When They Solve the Problem
 
-| Nhu cầu | Lệnh đơn có thể thay Lua |
+| Need | Single command replacing Lua |
 |---|---|
-| Tăng số nguyên | `INCR`, `INCRBY`, `HINCRBY` |
-| Ghi nếu chưa tồn tại kèm TTL | `SET key val NX EX seconds` hoặc `PX millis` |
-| Thêm member nếu chưa có | `SADD` trả số member thực sự thêm |
-| Đổi score một member | `ZINCRBY` |
-| Đọc nhiều field Hash | `HMGET` |
-| Ghi nhiều field Hash | `HSET key field value ...` |
-| Set TTL một key | `EXPIRE` hoặc `PEXPIRE` |
+| Increment an integer | `INCR`, `INCRBY`, `HINCRBY` |
+| Write if absent with TTL | `SET key val NX EX seconds` or `PX millis` |
+| Add member if absent | `SADD` returns count of actually added members |
+| Change a member's score | `ZINCRBY` |
+| Read multiple Hash fields | `HMGET` |
+| Write multiple Hash fields | `HSET key field value ...` |
+| Set TTL on a key | `EXPIRE` or `PEXPIRE` |
 
-Lua phù hợp khi **kết hợp điều kiện và cập nhật** không thể diễn đạt đúng bằng một lệnh core. Nhiều script không cần thiết chỉ tăng cost triển khai và tạo khó khăn khi vận hành.
+Lua fits when **combining conditions and updates** cannot be expressed accurately by one core command. Unnecessary scripts only add deployment cost and operational complexity.
 
-## 11. CPU time, network round-trip và latency tổng
+## 11. CPU Time, Network Round Trips, and Total Latency
 
-Một script thường tiết kiệm số round-trip so với client gửi từng lệnh:
+A script typically saves round trips compared to a client sending separate commands:
 
 ```text
-Không Lua (app):
+Without Lua (app):
   RTT GET + app logic + RTT HSET + RTT EXPIRE ...
 
-Có Lua:
-  RTT EVAL + nhiều redis.call trong server + trả kết quả
+With Lua:
+  RTT EVAL + multiple server-side redis.call + return result
 ```
 
-Nhưng:
+However:
 
 \[
 \text{endToEndLatency}
@@ -601,70 +601,70 @@ Nhưng:
 +\text{clientProcessing}
 \]
 
-Script dài có thể giảm RTT của **request đang chạy**, nhưng tăng `queueWait` của hàng trăm request khác. Do đó tối ưu hóa phải nhìn **p95/p99 toàn service**, không chỉ thời gian của một EVAL.
+A long script can reduce RTT for **the current request** while increasing `queueWait` for hundreds of other requests. Optimization must therefore look at **service-wide p95/p99**, not just a single `EVAL`'s runtime.
 
-### 11.1. Ví dụ đánh đổi
+### 11.1. Trade-Off Examples
 
-| Phương án | RTT | CPU/server work | Hệ quả |
+| Approach | RTT | Server CPU/work | Consequence |
 |---|---:|---|---|
-| 3 lệnh riêng | 3 nếu tuần tự | Mỗi lệnh nhỏ | Có race nếu cần điều kiện liên lệnh |
-| 3 lệnh qua pipeline | Có thể 1 RTT gửi/nhận | Mỗi lệnh nhỏ | **Không tự là transaction** |
-| `MULTI/EXEC` | Thường nhiều bước client | Các lệnh EXEC liên tiếp | Không branch theo kết quả giữa EXEC |
-| `EVAL` ngắn | 1 RTT | Có thêm Lua logic nhỏ | Atomic và giảm race |
-| `EVAL` 500 ms | 1 RTT | Giữ server bận 500 ms | Có thể làm queueWait lớn hơn nhiều lần |
+| 3 separate commands | 3 if sequential | Small per command | Race condition if cross-command conditions are needed |
+| 3 commands via pipeline | Potentially 1 RTT send/receive | Small per command | **Not automatically a transaction** |
+| `MULTI/EXEC` | Often multiple client steps | Sequential EXEC commands | Cannot branch on results mid-EXEC |
+| Short `EVAL` | 1 RTT | Minor added Lua logic | Atomic and reduces races |
+| 500 ms `EVAL` | 1 RTT | Keeps server busy 500 ms | Can multiply `queueWait` for others |
 
-**Không coi pipeline là atomicity.** Pipeline gửi nhiều lệnh hiệu quả hơn về mạng, nhưng giữa các lệnh server vẫn có thể xử lý command khác, trừ khi dùng cơ chế transaction/script phù hợp.
+**Do not equate pipelining with atomicity.** Pipelining sends commands more efficiently over the network, yet between commands the server can still process other clients' commands unless a proper transaction or script is used.
 
-### 11.2. Chi phí không chỉ Redis server
+### 11.2. Costs Beyond the Redis Server
 
-Java client còn phải:
+The Java client also has to:
 
-- Encode/decode `KEYS`/`ARGV`, dữ liệu UTF-8/binary.
-- Parse kết quả Lua thành Long/String/List/null đúng kiểu.
-- Giới hạn timeout, connection pooling và cancellation.
-- Phát hiện `NOSCRIPT`, `BUSY`, error reply/WRONGTYPE.
-- Không retry vô điều kiện khi không biết write đã diễn ra chưa.
+- Encode/decode `KEYS`/`ARGV` and UTF-8/binary payloads.
+- Parse Lua results into properly typed `Long`/`String`/`List`/null.
+- Manage timeouts, connection pooling, and cancellation.
+- Detect `NOSCRIPT`, `BUSY`, error replies, and `WRONGTYPE`.
+- Avoid unconditional retries when it is unknown whether writes occurred.
 
-Script thường rất nhanh khi xử lý vài key, nhưng chi phí truyền một response khổng lồ hoặc serializing hàng chục nghìn phần tử vẫn đáng kể. Hạn chế data trả về ở những field cần thiết.
+Scripts are very fast on a few keys, but transmitting a huge reply or serializing tens of thousands of items remains expensive. Restrict returned data to essential fields only.
 
-## 12. EVALSHA và SCRIPT LOAD: giảm gửi source, không tăng atomicity
+## 12. EVALSHA and SCRIPT LOAD: Reducing Source Transmission, Not Increasing Atomicity
 
-Có thể nạp script vào script cache:
+You can load scripts into the script cache:
 
 ```text
 SCRIPT LOAD <script-source>  -> sha1 hex
 EVALSHA <sha1> numkeys key... arg...
 ```
 
-Demo trong CLI:
+CLI demo:
 
 ```bash
 redis-cli SCRIPT LOAD "return redis.call('INCR',KEYS[1])"
 ```
 
-Lệnh trả SHA1 của source. Dùng SHA đó cho:
+Returns the SHA1 of the source. Use that SHA for:
 
 ```text
 EVALSHA <sha-received> 1 lab:lua:counter
 ```
 
-**Điều kiện:** SHA phải đúng với source, script đã được cache trên node xử lý request. `EVALSHA` chỉ tránh gửi lại source nhiều lần; không làm code chạy nhanh hơn chắc chắn ở mọi workload và không làm script không chặn.
+**Condition:** the SHA must match the source, and the script must be cached on the node handling the request. `EVALSHA` merely avoids resending source repeatedly; it does not guarantee faster execution across all workloads and does not make scripts non-blocking.
 
-### 12.1. NOSCRIPT khi cache trống
+### 12.1. NOSCRIPT When Cache Is Empty
 
-Sau restart, `SCRIPT FLUSH`, failover, hoặc khi script không nằm trong cache của node, `EVALSHA` có thể trả lỗi `NOSCRIPT`. Với Redis 7.4 trở lên, các script được tạo từ `EVAL`/`EVAL_RO` có thể bị loại khỏi cache theo cơ chế LRU khi tích lũy nhiều script.
+After a restart, `SCRIPT FLUSH`, failover, or when the script is missing from the node's cache, `EVALSHA` can return `NOSCRIPT`. In Redis 7.4+, scripts created via `EVAL`/`EVAL_RO` may be evicted by LRU as many scripts accumulate.
 
-Chiến lược Java client:
+Java client strategy:
 
-1. Biết source theo version của ứng dụng.
-2. Thử `EVALSHA`.
-3. Chỉ khi nhận **NOSCRIPT**, có thể gửi `EVAL` cùng source đã kiểm soát (hoặc `SCRIPT LOAD` rồi retry EVALSHA).
-4. Không dùng fallback này cho mọi loại error.
-5. Với tác vụ không idempotent, **không retry mù** sau timeout; `NOSCRIPT` là trường hợp server xác nhận script chưa chạy từ lệnh đó, còn timeout là trạng thái không rõ.
+1. Know the source per application version.
+2. Try `EVALSHA`.
+3. Only upon receiving **`NOSCRIPT`**, send `EVAL` with the controlled source (or `SCRIPT LOAD` then retry `EVALSHA`).
+4. Do not apply this fallback to every error category.
+5. For non-idempotent operations, **never retry blindly** after a timeout; `NOSCRIPT` confirms the script did not run on that call, whereas timeout leaves state unknown.
 
-### 12.2. Không dựng source Lua mới cho từng request
+### 12.2. Do Not Build New Lua Source Per Request
 
-**Không nên:**
+**Avoid:**
 
 ```text
 EVAL "return redis.call('INCRBY', 'counter', 1)" 0
@@ -672,21 +672,21 @@ EVAL "return redis.call('INCRBY', 'counter', 2)" 0
 EVAL "return redis.call('INCRBY', 'counter', 3)" 0
 ```
 
-Mỗi biến thể source có SHA khác nhau, có thể gây bùng cache script và vi phạm nguyên tắc khai báo key.
+Every source variant produces a distinct SHA, bloating the script cache and violating key-declaration rules.
 
-**Nên:** một source cố định, truyền key ở KEYS và số lượng ở ARGV:
+**Prefer:** one fixed source, passing keys in `KEYS` and quantities in `ARGV`:
 
 ```lua
 return redis.call('INCRBY', KEYS[1], ARGV[1])
 ```
 
-Mỗi request truyền những args khác nhau nhưng **source/sha giữ nguyên**.
+Each request sends different args while **the source/SHA remains constant**.
 
-## 13. Redis Functions: lưu logic ở server với FCALL
+## 13. Redis Functions: Storing Logic Server-Side with FCALL
 
-Redis Functions cho phép đóng gói các function vào **library** có tên, quản lý trên server. Thay vì gửi Lua source với mỗi lệnh `EVAL`, ứng dụng gọi function đã nạp qua `FCALL`.
+Redis Functions let you package functions into named **libraries** managed on the server. Rather than sending Lua source on every `EVAL`, applications call loaded functions via `FCALL`.
 
-Các lệnh chính:
+Main commands:
 
 ```text
 FUNCTION LOAD [REPLACE] <library-source>
@@ -697,7 +697,7 @@ FCALL_RO function numkeys [key ...] [arg ...]
 FUNCTION DELETE library
 ```
 
-Library Lua sử dụng dòng khai báo:
+Lua libraries use a declaration header:
 
 ```lua
 #!lua name=quota_lib
@@ -726,43 +726,43 @@ redis.register_function('quota_take', function(keys, args)
 end)
 ```
 
-Đây là toàn bộ **nội dung library source**, dùng khi `FUNCTION LOAD`. Sau khi thư viện được nạp thành công, ứng dụng gọi:
+This is the complete **library source**, passed to `FUNCTION LOAD`. Once the library is loaded, applications invoke:
 
 ```text
 FCALL quota_take 1 quota:{user42} 1
 ```
 
-Trong Redis Functions, callback nhận `keys` và `args`, không sử dụng cặp global `KEYS`/`ARGV` như trong EVAL. Các tham số lệnh vẫn theo thứ tự: **tên function → numkeys → keys → args**.
+In Redis Functions, callbacks receive `keys` and `args`, rather than `EVAL`'s global `KEYS`/`ARGV`. Command argument order remains: **function name → numkeys → keys → args**.
 
-### 13.1. Cách nạp, dùng và kiểm tra
+### 13.1. Loading, Using, and Verifying
 
-Quy trình triển khai:
+Deployment workflow:
 
-1. Giữ source library trong mã nguồn **ứng dụng/infra**, có version review.
-2. Dùng cơ chế triển khai được kiểm soát để gọi `FUNCTION LOAD` trên Redis deployment.
-3. Kiểm tra `FUNCTION LIST`, `FUNCTION STATS` và chức năng smoke test với key lab.
-4. Chỉ khi đã nạp và kiểm tra, application gọi `FCALL quota_take...`.
-5. Khi rollout thư viện mới, đánh giá tương thích API, rollback và thời điểm thay thế.
+1. Keep library source in **application/infra source control**, versioned and reviewed.
+2. Use a controlled deployment step to run `FUNCTION LOAD` on the Redis deployment.
+3. Verify `FUNCTION LIST`, `FUNCTION STATS`, and smoke tests with lab keys.
+4. Only after loading and verification should apps call `FCALL quota_take...`.
+5. When rolling out a new library version, evaluate API compatibility, rollback, and replacement timing.
 
-Không sử dụng `FUNCTION LOAD REPLACE` tùy tiện trong traffic production. Một version mới có thể thay đổi tên/signature/logic mà Java service cũ vẫn gọi, tạo lỗi hoặc thay đổi kết quả nghiệp vụ. Nên có lịch triển khai và hợp đồng phiên bản.
+Do not run `FUNCTION LOAD REPLACE` casually under production traffic. A new version might change names, signatures, or logic while older Java services are still calling it, causing errors or altered business outcomes. Follow a rollout plan and versioned contracts.
 
-### 13.2. Function lifecycle khác EVALSHA script cache
+### 13.2. Function Lifecycle vs. EVALSHA Script Cache
 
-| Thuộc tính | EVAL/EVALSHA | Redis Functions |
+| Property | EVAL/EVALSHA | Redis Functions |
 |---|---|---|
-| Code được gửi | EVAL gửi source; EVALSHA dùng SHA cache | Nạp library rồi gọi tên function |
-| Triển khai | Có thể theo ứng dụng | Quản lý code trên server |
-| Bền vững qua restart | Script cache không nên giả định bền | Functions được lưu cùng cơ chế persistence/replication Redis |
-| Khi thiếu code | EVALSHA trả NOSCRIPT | FCALL báo không có function |
-| Thay đổi code | Source/SHA mới | FUNCTION LOAD REPLACE hoặc library/version mới |
-| Nguyên tử khi chạy | Có | Có |
-| Chi phí chặn server khi loop dài | Có | **Cũng có** |
+| How code is sent | `EVAL` sends source; `EVALSHA` uses SHA cache | Load library, then call function name |
+| Deployment | Can travel with application | Code managed on server |
+| Survival across restart | Script cache must not be assumed durable | Functions are stored via Redis persistence/replication |
+| When code is missing | `EVALSHA` returns `NOSCRIPT` | `FCALL` reports missing function |
+| Updating code | New source/SHA | `FUNCTION LOAD REPLACE` or new library/version |
+| Atomicity at runtime | Yes | Yes |
+| Server-blocking cost on long loops | Yes | **Also yes** |
 
-Functions được xem như một phần trạng thái database và được Redis lưu/replicate theo cơ chế tương ứng, **không có nghĩa** mọi update đều được fsync đồng bộ hoặc không thể mất khi failover. Vẫn cần RPO/RTO, backup và kế hoạch khôi phục.
+Functions are treated as part of database state and persisted/replicated accordingly, which **does not mean** every update is synchronously fsynced or immune to failover loss. RPO/RTO, backups, and recovery plans are still required.
 
-### 13.3. FCALL_RO cho function chỉ đọc
+### 13.3. FCALL_RO for Read-Only Functions
 
-Có thể đăng ký callback với flag `no-writes` rồi gọi `FCALL_RO`:
+You can register a callback with the `no-writes` flag and invoke `FCALL_RO`:
 
 ```lua
 #!lua name=quota_read_lib
@@ -776,54 +776,54 @@ redis.register_function{
 }
 ```
 
-Sau khi nạp:
+After loading:
 
 ```text
 FCALL_RO quota_get 1 quota:{user42}
 ```
 
-**Không cố gọi function có ghi bằng FCALL_RO**. Function có flag `no-writes` bị ràng buộc không được thực hiện các command ghi. Redis có thêm các cờ và quy tắc cho môi trường replica, OOM và scripts; cần đọc tài liệu theo phiên bản trước khi đăng ký những flags đặc biệt.
+**Do not try calling a writing function with `FCALL_RO`.** Functions flagged `no-writes` are restricted from executing write commands. Redis has additional flags and rules for replicas, OOM, and scripts; consult your version's docs before registering specialized flags.
 
-### 13.4. Đừng biến Function thành job scheduler
+### 13.4. Do Not Turn Functions into a Job Scheduler
 
-Thư viện function rất tiện tái sử dụng code giữa nhiều service, nhưng không phù hợp để chứa vòng lặp xử lý toàn bộ 1 triệu user. Việc function đã được nạp vào Redis **không tạo ra một background worker** chạy đồng thời và nhường quyền tự động cho những command khác.
+Function libraries make code reuse across services convenient, but they are unsuitable for looping over 1 million users. Loading a function into Redis **does not create a concurrent background worker** that yields automatically to other commands.
 
-Nếu cần xử lý batch lớn, hãy làm ngoài Redis bằng một worker Java xử lý theo từng lô, dùng Streams/queue, checkpoint, retry có idempotency rồi gọi một function ngắn cho mỗi đơn vị nghiệp vụ.
+For large batch processing, process batches outside Redis via a Java worker using Streams/queues, checkpoints, and idempotent retries, calling a short function per business unit.
 
-## 14. Idempotency: atomic không đồng nghĩa “chỉ thực thi một lần”
+## 14. Idempotency: Atomic Does Not Mean "Executed Only Once"
 
-Giả sử application gửi:
+Suppose an application sends:
 
 ```text
 EVAL consume_quota 1 quota:{alice} 1
 ```
 
-Redis xử lý thành công và trừ 1, nhưng kết nối đứt trước khi response đến Java. Java chỉ thấy **timeout**. Nếu retry mù, quota có thể bị trừ tiếp.
+Redis succeeds and deducts 1, but the connection drops before the response reaches Java. Java only sees a **timeout**. If it retries blindly, quota can be deducted again.
 
 ```text
 Java                           Redis
   |--- request id=R1 ---------->|
-  |                             | tiêu thụ quota: 3 -> 2
-  X (mất kết nối)               | trả response nhưng response bị mất
+  |                             | consumes quota: 3 -> 2
+  X (connection lost)           | sends response, but response is lost
   |                             |
   |--- retry id=R1 ------------>|
-  |                             | tiêu thụ quota: 2 -> 1
-  |<------- thành công ----------|
+  |                             | consumes quota: 2 -> 1
+  |<------- success ------------|
 
-Một request nghiệp vụ R1 đã tác động hai lần.
+A single business request R1 applied twice.
 ```
 
-### 14.1. Gộp check request ID với cập nhật trong cùng script
+### 14.1. Combining Request-ID Check and Update in the Same Script
 
-Mô hình gồm:
+Design:
 
-- `KEYS[1]`: quota.
-- `KEYS[2]`: một key dedup cho request ID.
+- `KEYS[1]`: quota key.
+- `KEYS[2]`: dedup key for the request ID.
 - `ARGV[1]`: amount.
-- `ARGV[2]`: TTL của marker (mili-giây).
+- `ARGV[2]`: marker TTL (milliseconds).
 
 ```lua
--- Chỉ để học; production cần cận dữ liệu và error policy riêng.
+-- For learning only; production needs tailored data bounds and error policies.
 local quotaKey = KEYS[1]
 local requestKey = KEYS[2]
 local amount = tonumber(ARGV[1])
@@ -843,7 +843,7 @@ if markerType ~= 'none' and markerType ~= 'string' then
     return redis.error_reply('ERR invalid marker type')
 end
 if markerType == 'string' then
-    -- Quy ước marker lưu kết quả quota ở lần xử lý đầu.
+    -- Convention: marker stores the quota result from the first run.
     return {0, tonumber(redis.call('GET', requestKey))}
 end
 
@@ -856,8 +856,8 @@ if not available or available < 0 or available > 1000000
     return redis.error_reply('ERR invalid quota state')
 end
 if available < amount then
-    -- Tùy domain, có thể lưu marker cho lần bị từ chối để retry
-    -- trả kết quả không thay đổi, hoặc cho phép đánh giá lại.
+    -- Depending on domain, you could store a rejection marker so retries
+    -- return the same result, or allow re-evaluation later.
     return {-1, available}
 end
 
@@ -866,24 +866,24 @@ redis.call('SET', requestKey, tostring(remaining), 'PX', markerTtlMs)
 return {1, remaining}
 ```
 
-Quy ước phản hồi:
+Response convention:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| `1` | Request mới đã tiêu thụ quota; phần tử thứ hai là số dư mới |
-| `0` | Request đã được xử lý trước đó; trả lại kết quả đã ghi trong marker |
-| `-1` | Quota không đủ; từ chối, không trừ |
+| `1` | New request consumed quota; second element is the new balance |
+| `0` | Request already processed; returns the result recorded in the marker |
+| `-1` | Insufficient quota; rejected without deducting |
 
-**Cảnh báo cần đọc kỹ:**
+**Warnings to read carefully:**
 
-1. Đây là minh họa cách kiểm tra dedup và quota **không bị client khác xen lệnh**.
-2. Nếu `DECRBY` thành công nhưng `SET requestKey` sau đó lỗi (ví dụ OOM), script **không rollback quota**. Thiết kế yêu cầu độ tin cậy cao cần bảo đảm tài nguyên, kiểm tra lỗi và dùng nguồn transaction/idempotency chính đáng tin cậy.
-3. Marker TTL 24 giờ có nghĩa retry sau thời hạn đó **không còn được nhận diện là trùng**. TTL phải dài hơn retry window và phù hợp SLA.
-4. Script mẫu không lưu request fingerprint/payload để phát hiện cùng ID nhưng amount khác nhau. Production phải kiểm tra payload và policy reuse ID.
-5. Trường hợp quota không đủ **không được ghi marker** trong ví dụ; retry sau khi quota nạp thêm có thể thành công. Đây là chính sách domain cần xác định.
-6. Trong Redis Cluster, quotaKey và requestKey phải **cùng hash slot**.
+1. This illustrates checking dedup and quota **without other clients interleaving**.
+2. If `DECRBY` succeeds but the subsequent `SET requestKey` fails (e.g., OOM), the script **does not roll back the quota**. High-reliability designs must ensure resources, error checks, and a trustworthy authoritative transaction/idempotency store.
+3. A 24-hour marker TTL means retries after that window **are no longer recognized as duplicates**. TTL must exceed the retry window and align with SLAs.
+4. The sample script does not store a request fingerprint/payload to catch the same ID reused with a different amount. Production must validate payload matching and ID-reuse policies.
+5. Insufficient-quota cases **do not write a marker** here; retrying after quota top-up can succeed. That is a domain policy to define explicitly.
+6. In Redis Cluster, `quotaKey` and `requestKey` must share **the same hash slot**.
 
-### 14.2. Ví dụ naming cùng slot
+### 14.2. Same-Slot Naming Example
 
 ```text
 quota:{alice}
@@ -891,141 +891,141 @@ quota-request:{alice}:R1
 quota-request:{alice}:R2
 ```
 
-Cả ba key có hash tag `{alice}`, nên thuộc cùng slot. Tuy nhiên, nếu user có QPS cực lớn, toàn bộ hoạt động của user dồn về một slot; phải đánh giá contention, giới hạn request rate và cấu trúc dữ liệu dedup.
+All three keys share hash tag `{alice}`, placing them in the same slot. However, if a single user has massive QPS, all activity for that user concentrates in one slot; evaluate contention, request rate limits, and dedup data structures.
 
-### 14.3. Nếu Redis không phải nguồn truth
+### 14.3. When Redis Is Not the Source of Truth
 
-Khi quota/tiền nằm ở database chính, không nên giả định script trên Redis có thể đảm bảo **exactly-once end-to-end** với database. Trạng thái có thể:
+When quota or money lives in a primary database, do not assume a Redis script can guarantee **end-to-end exactly-once** with the database. State can diverge:
 
 ```text
-Redis cập nhật xong, database chưa commit
-hoặc
-Database commit xong, Redis chưa cập nhật
+Redis updated, database failed to commit
+or
+Database committed, Redis not yet updated
 ```
 
-Hướng bền vững hơn là idempotency key/unique constraint ở database, outbox để cập nhật Redis và reconciliation/replay có kiểm soát. Redis script vẫn hữu ích làm lớp tăng tốc atomic cho một shard, nhưng không thay transaction xuyên hệ thống.
+More durable approaches use an idempotency key/unique constraint in the database, an outbox to update Redis, and controlled reconciliation/replay. Redis scripts remain useful as an atomic single-shard accelerator, not a cross-system transaction replacement.
 
-## 15. Redis Cluster: key routing và atomicity có giới hạn
+## 15. Redis Cluster: Key Routing and Bounded Atomicity
 
-Một Redis script/function được thực thi trên **một server**. Trong Redis Cluster:
+A Redis script/function executes on **one server**. In Redis Cluster:
 
-- Các key được truyền qua `KEYS` phải hợp lệ theo routing/slot.
-- Các key mà lệnh bên trong truy cập cần tuân thủ giới hạn **cùng hash slot** của thao tác liên quan.
-- Không được dùng `ARGV` chứa tên key giấu để vượt giới hạn định tuyến.
-- Một script không thể tự khóa hay giao dịch nguyên tử giữa nhiều primary.
+- Keys passed through `KEYS` must obey routing/slot rules.
+- Keys accessed by internal commands must obey the operation's **same hash slot** constraint.
+- Never hide key names in `ARGV` to bypass routing constraints.
+- A single script cannot lock or atomically transact across multiple primaries.
 
-### 15.1. Khi hai key thuộc slot khác nhau
+### 15.1. When Two Keys Belong to Different Slots
 
 ```text
 quota:user:alice
 request:operation:R1
 ```
 
-Hai key này **có thể** rơi vào hai slot khác nhau. Nếu chạy script cập nhật cả hai, Redis Cluster có thể trả lỗi `CROSSSLOT` hoặc lỗi truy cập không hợp lệ theo giới hạn script. Không sửa bằng cách catch rồi tiếp tục ghi một key: đó sẽ làm hỏng tính nhất quán domain.
+These two keys **can** land in different slots. Running a script updating both may return `CROSSSLOT` or an invalid access error on Redis Cluster. Never "fix" this by catching the error and writing only one key: that breaks domain consistency.
 
-### 15.2. Khi dùng hash tag
+### 15.2. Using Hash Tags
 
 ```text
 quota:{alice}
 request:{alice}:R1
 ```
 
-Tag `{alice}` giúp cùng slot. Nhưng:
+Tag `{alice}` aligns their slots. Still:
 
-- Nếu một worker phải đồng thời cập nhật quota của Alice và Bob, hai tag khác nhau vẫn không giao dịch nguyên tử bằng một script trên Cluster.
-- Không dùng tag `{global}` cho mọi key vì dễ tạo hot shard.
-- Ranh giới atomicity nên thiết kế theo entity/account/order sao cho những key cần bảo đảm cùng biến đổi nằm cùng slot mà không dồn quá tải.
+- If a worker must update Alice's and Bob's quotas simultaneously, two distinct tags cannot transact atomically inside one Cluster script.
+- Never use `{global}` for all keys, as it creates a hot shard.
+- Scope atomicity boundaries per entity/account/order so keys that must change together share a slot without overloading one shard.
 
-### 15.3. Quản lý functions/scripts trên Cluster
+### 15.3. Managing Functions/Scripts Across Cluster
 
-Script cache và function library phải sẵn sàng ở những node có thể xử lý các key được định tuyến. Khi deployment có nhiều primary, **không suy luận** từ việc load thành công trên một node rằng mọi primary khác đều đã có cùng source/function theo đúng version.
+Script caches and function libraries must be ready on whichever nodes can handle routed keys. In a multi-primary deployment, **do not infer** from loading successfully on one node that every other primary already has the matching source/function version.
 
-Giải pháp triển khai cần xét orchestration, failover, resharding, client routing, replication và script/function distribution theo kiến trúc của Redis deployment. Kiểm tra thực tế bằng smoke test trên các slot đại diện.
+Deployment solutions must account for orchestration, failover, resharding, client routing, replication, and script/function distribution matching the Redis topology. Verify in practice with smoke tests across representative slots.
 
-## 16. Replication, persistence và tính nguyên tử nhìn từ failover
+## 16. Replication, Persistence, and Atomicity Viewed Through Failover
 
-Giả sử script tiêu thụ quota đã trả thành công cho Java. Những câu hỏi còn lại:
+Suppose the quota-consumption script returned success to Java. Remaining questions:
 
-1. Write đã được ghi vào AOF và fsync chưa?
-2. Replica đã nhận các write chưa?
-3. Nếu primary gặp sự cố ngay sau response, client kết nối primary mới có nhìn thấy write không?
-4. Nếu request chưa nhận response, có cách biết script đã thực thi một phần/toàn phần không?
+1. Was the write appended to AOF and fsynced?
+2. Did the replica receive the writes?
+3. If the primary crashes right after replying, will clients connecting to the new primary see the write?
+4. If the request timed out without a reply, is there a way to know whether the script executed partially or completely?
 
-**Atomicity của script không trả lời được các câu hỏi này.**
+**Script atomicity cannot answer these questions.**
 
-### 16.1. Effects replication và các phiên bản Redis
+### 16.1. Replication of Effects and Redis Versions
 
-Redis hiện đại (đặc biệt Redis 7.0+) sử dụng cơ chế replication cho **effects của script**: các thao tác ghi được thực hiện được biểu diễn phù hợp để replicate/AOF. Dù triển khai nội bộ thay đổi theo phiên bản, ý nghĩa nghiệp vụ vẫn là:
+Modern Redis (especially Redis 7.0+) replicates **script effects**: the write operations actually performed are emitted cleanly for replication/AOF, rather than relying on replicas re-running scripts whose inputs might be non-deterministic. Regardless of internal implementation details across versions, the business takeaway remains:
 
-- Script được thực thi liền mạch trên primary.
-- Replica/AOF/failover có cơ chế và độ trễ riêng.
-- Server trả kết quả thành công **không tự nghĩa tất cả replicas đã bền vững nhận dữ liệu**.
-- Những write đã thực hiện trước khi script lỗi có thể là trạng thái đã tồn tại, không tự rollback.
+- The script executes seamlessly on the primary.
+- Replicas/AOF/failover have their own mechanisms and lag.
+- Returning success from the server **does not mean all replicas have durably received the data**.
+- Writes executed before a script error can remain persisted, never auto-rolled back.
 
-Không dùng các hàm Lua ngẫu nhiên, thời gian hệ thống hoặc nội dung không xác định để tạo logic nghiệp vụ thiếu quy tắc. Nếu cần timestamp, cân nhắc truyền timestamp có tính xác thực qua ARGV hoặc dùng lệnh TIME trong thiết kế kiểm soát bởi phiên bản; dù chọn cách nào vẫn phải xử lý retry và đồng bộ event-time.
+Do not call random Lua functions, system time, or non-deterministic inputs for unstructured business logic. When timestamps are needed, consider passing an authoritative timestamp via `ARGV` or using `TIME` under version-verified rules; either way, handle retries and event-time ordering.
 
-### 16.2. WAIT/WAITAOF có phải transaction?
+### 16.2. Are WAIT/WAITAOF Transactions?
 
-Redis có thể cung cấp các cơ chế chờ replication/persistence như `WAIT`/`WAITAOF` tùy phiên bản và kiến trúc. Chúng là **công cụ tăng bảo đảm đã được sao chép/ghi**, không tạo một giao dịch ACID xuyên Redis–database và không giải quyết duplicate request sau timeout.
+Redis provides replication/persistence waiting mechanisms such as `WAIT`/`WAITAOF` depending on version and architecture. They are **tools to increase confidence that data was replicated/written**, not ACID transactions across Redis and a database, and they do not solve duplicate requests after timeouts.
 
-Không dùng những lệnh chờ/blocking bên trong script khi server hạn chế loại command đó; nếu cần chờ replication/đĩa, thiết kế **ở luồng client** sau write với timeout/SLO rõ ràng và xem kỹ tài liệu phiên bản.
+Do not call blocking/wait commands inside scripts where restricted by the server; if waiting for replication/disk, design it **in the client flow** after the write with explicit timeouts/SLOs and check version docs.
 
-### 16.3. RPO/RTO và nguồn dữ liệu chính
+### 16.3. RPO/RTO and Authoritative Data Sources
 
-| Dữ liệu | Gợi ý kiến trúc |
+| Data | Architectural suggestion |
 |---|---|
-| Counter cache có thể tái tạo | Redis atomic script + AOF/RDB theo yêu cầu |
-| View count thống kê không tuyệt đối | Redis counter/script, reconciliation theo batch |
-| Quota dịch vụ cần chính xác theo hợp đồng | DB ledger/transaction hoặc giao thức phân tán được thiết kế, Redis tăng tốc |
-| Tiền/tồn kho phải đối soát | Database transaction/unique constraint là nguồn truth |
-| Lock/lease trong môi trường phân tán | Token, TTL, fencing/conditional updates khi cần |
+| Reconstructible counter cache | Redis atomic script + AOF/RDB as needed |
+| Approximate view-count statistics | Redis counter/script, batch reconciliation |
+| Contractual service quota | DB ledger/transaction or designed distributed protocol, Redis as accelerator |
+| Auditable money/inventory | Database transactions/unique constraints as source of truth |
+| Distributed locks/leases | Tokens, TTL, fencing/conditional updates when needed |
 
-**Không được coi “Lua là nguyên tử” là cam kết dữ liệu không mất qua mọi failover hoặc request không lặp lại.**
+**Never treat "Lua is atomic" as a guarantee against data loss across failovers or duplicate requests.**
 
-## 17. Security: script không phải nơi bỏ qua ACL và validation
+## 17. Security: Scripts Are No Place to Bypass ACLs and Validation
 
-Lua code được thực thi trên Redis server và có thể gọi nhiều Redis commands. Đây là code có quyền cao trong đường dữ liệu và phải được quản trị nghiêm túc:
+Lua code runs on the Redis server and can invoke many Redis commands. It is privileged code on the data path and must be governed strictly:
 
-1. Không nhận **script source** trực tiếp từ HTTP request/user.
-2. Không nhận **Redis key name** tùy tiện nếu app có namespace/tenant riêng.
-3. Validate `ARGV`, kiểu dữ liệu và kích thước input **trước khi ghi**.
-4. Không cho user truyền một giá trị `n` không có giới hạn để lặp triệu lần.
-5. Áp dụng ACL/TLS và cấp quyền `EVAL`/`FCALL`, `FUNCTION LOAD` theo nguyên tắc least privilege.
-6. Không log token lock, ID nhạy cảm, PII hoặc toàn bộ Redis command chứa secret.
-7. Không dùng Lua để thay cơ chế authorization của tầng API/domain.
-8. Kiểm soát thay đổi thư viện Functions qua code review, release, rollback.
-9. Cô lập key theo tenant nếu nhiều tổ chức cùng một Redis deployment.
-10. Thử nghiệm lỗi/type mismatch trong Redis lab, không gây lỗi chủ ý trên production.
+1. Never accept **script source** directly from HTTP requests/users.
+2. Never accept arbitrary **Redis key names** when the app isolates namespaces/tenants.
+3. Validate `ARGV`, data types, and input sizes **before writing**.
+4. Never let users pass an unbounded `n` to loop millions of times.
+5. Enforce ACLs/TLS and grant `EVAL`/`FCALL`, `FUNCTION LOAD` following least privilege.
+6. Do not log lock tokens, sensitive IDs, PII, or full Redis commands holding secrets.
+7. Do not use Lua to replace API/domain authorization checks.
+8. Gate changes to Function libraries with code review, release controls, and rollback.
+9. Isolate keys by tenant if multiple organizations share a Redis deployment.
+10. Test error/type-mismatch cases in a Redis lab; never intentionally trigger errors in production.
 
-### 17.1. Chống key injection và thao tác vượt quyền
+### 17.1. Preventing Key Injection and Unauthorized Access
 
-Ví dụ client truyền:
+Example if a client passes:
 
 ```text
 userId = "../../admin"
 ```
 
-Nếu ứng dụng nối chuỗi trực tiếp vào key và cho phép caller tùy ý điều khiển `KEYS`, không có một kiểm soát nào tự động bảo đảm script chỉ đụng vào tài nguyên được phép. Domain service phải xác định tenant/user được xác thực và namespace key cho phép, không tin cậy một ID trần do client gửi.
+If an app concatenates strings straight into keys and lets callers steer `KEYS` freely, nothing automatically guarantees the script touches only authorized resources. The domain service must derive tenant/user from an authenticated identity and construct allowed namespaces rather than trusting raw client-supplied IDs.
 
-### 17.2. Không dùng Lua như môi trường tính toán tổng quát
+### 17.2. Do Not Use Lua as a General Computing Environment
 
-Redis Lua chạy trong một môi trường kiểm soát/sandbox theo API Redis. Nó **không** phải thay thế cho application worker có khả năng chạy I/O mạng, filesystem, ML computation hoặc batch ETL trong background. Đưa logic xử lý nặng ra ngoài Redis và chỉ giữ **điều kiện–ghi nhỏ, bắt buộc nguyên tử** trong script.
+Redis Lua runs inside a restricted sandbox scoped to Redis APIs. It is **not** a substitute for application workers capable of network I/O, filesystem access, ML computation, or background batch ETL. Keep heavy processing outside Redis and retain only **small, strictly atomic condition–write steps** in scripts.
 
-## 18. Java/Lettuce: API tối thiểu và quản lý kết quả
+## 18. Java/Lettuce: Minimal API and Result Management
 
-Lettuce hỗ trợ các lệnh `EVAL`/`EVALSHA` và có thể gọi `FCALL` khi phiên bản client và Redis phù hợp. Ví dụ dùng API Java khái niệm, không phụ thuộc một overload cụ thể:
+Lettuce supports `EVAL`/`EVALSHA` and can invoke `FCALL` on matching client and Redis versions. Conceptual Java API example without tying to one specific overload:
 
 ```java
 interface AtomicQuotaPort {
-    // Trả số dư quota còn lại, hoặc -1 nếu không đủ.
+    // Returns remaining quota balance, or -1 if insufficient.
     long consume(String quotaKey, long amount);
 
-    // Xóa lock nếu token đang sở hữu, 1 nếu xóa được, 0 nếu không.
+    // Deletes lock if token matches owner; 1 if deleted, 0 otherwise.
     long releaseLock(String lockKey, String token);
 }
 ```
 
-Một service:
+A service:
 
 ```java
 public final class LessonQuotaService {
@@ -1041,7 +1041,7 @@ public final class LessonQuotaService {
             throw new IllegalArgumentException("invalid quota request");
         }
 
-        // userId phải được lấy từ identity đã xác thực và encode an toàn.
+        // userId must come from an authenticated identity and be safely encoded.
         String key = "quota:{" + userId + "}";
         long remaining = quota.consume(key, amount);
         if (remaining == -1) {
@@ -1052,11 +1052,11 @@ public final class LessonQuotaService {
 }
 ```
 
-**Lưu ý:** Java `String.isBlank()` cần Java 11+. Đây là domain service dùng adapter của dự án, **không phải implementation trực tiếp của Lettuce**.
+**Note:** Java's `String.isBlank()` requires Java 11+. This is a domain service calling a project adapter, **not a direct Lettuce API implementation**.
 
-### 18.1. Gọi EVAL trong Lettuce
+### 18.1. Calling EVAL in Lettuce
 
-Với `RedisCommands<String,String>`, một cách gọi thường thấy là:
+With `RedisCommands<String,String>`, a typical call looks like:
 
 ```java
 import io.lettuce.core.ScriptOutputType;
@@ -1088,60 +1088,60 @@ public final class LuaCounterAdapter {
 }
 ```
 
-Đây là ví dụ hợp lệ với một số phiên bản Lettuce có API eval tương ứng; kiểm tra chính xác dependency, generic codec và các overload trong dự án. Script đơn tăng counter ở đây có thể thay bằng `redis.incrby(key, amount)` cho đơn giản; ví dụ chỉ minh họa cách gửi KEYS và ARGV.
+This is valid on Lettuce versions providing the corresponding `eval` API; verify exact dependencies, codec generics, and overloads in your project. A single counter increment here could simply use `redis.incrby(key, amount)`; the snippet just shows how `KEYS` and `ARGV` are passed.
 
-### 18.2. Các kiểu kết quả Redis Lua trả về
+### 18.2. Return Types from Redis Lua
 
-Một script có thể trả:
+A script can return:
 
-| Lua/Redis return | Kiểu bên client cần xử lý |
+| Lua/Redis return | Client-side type to handle |
 |---|---|
-| Redis integer reply | `Long` hoặc kiểu numeric tương ứng |
-| Simple/bulk string reply | String hoặc byte[] |
-| Array reply | List hoặc aggregate theo codec |
-| Nil/null | null/Optional theo API |
+| Redis integer reply | `Long` or matching numeric type |
+| Simple/bulk string reply | `String` or `byte[]` |
+| Array reply | `List` or aggregate per codec |
+| Nil/null | `null`/`Optional` per API |
 | Error reply | Exception/error type |
 
-Đặc biệt:
+Specifically:
 
 ```lua
 return {1, 0, -1}
 ```
 
-có thể trả một mảng số. Không dùng `ScriptOutputType.INTEGER` rồi kỳ vọng client tự gộp nó thành một Long; cần chọn output type phù hợp và kiểm tra mapping. Redis Lua và RESP2/RESP3 có quy tắc chuyển đổi riêng cho boolean, nil và các aggregate; tránh hardcode parser không tương thích.
+returns a numeric array. Do not pass `ScriptOutputType.INTEGER` expecting the client to collapse it into one `Long`; choose a matching output type and verify mapping. Redis Lua and RESP2/RESP3 have distinct conversion rules for booleans, nil, and aggregates; avoid hardcoded incompatible parsers.
 
-### 18.3. Timeout không đồng nghĩa không thực thi
+### 18.3. Timeouts Do Not Mean Non-Execution
 
-Một Java timeout có thể xảy ra:
+A Java timeout can happen when:
 
-- Request chưa tới Redis.
-- Request đã tới nhưng script chưa chạy vì hàng đợi.
-- Script đang chạy.
-- Script hoàn tất, write đã thực hiện, nhưng response mất.
+- The request never reached Redis.
+- The request arrived, yet the script is still waiting in queue.
+- The script is currently running.
+- The script completed and wrote data, yet the reply was lost.
 
-**Ứng dụng không thể suy chính xác tình huống chỉ từ một timeout.** Vì vậy:
+**The application cannot tell which happened from a timeout alone.** Therefore:
 
 ```text
 NOSCRIPT:
-  biết script SHA thiếu -> có thể load source rồi thử lại an toàn cho request đó
+  confirms script SHA is missing -> safe to load source and retry that request
 
 Timeout/connection reset:
-  trạng thái không biết -> phải dùng request ID/idempotency
+  state unknown -> must rely on request ID/idempotency
 
 BUSY:
-  Redis đang có script dài -> backoff, cảnh báo, không retry storm
+  Redis is running a long script -> backoff, alert, avoid retry storms
 
 WRONGTYPE / invalid input:
-  lỗi contract/schema -> sửa dữ liệu hoặc code, không retry vô hạn
+  contract/schema error -> fix data or code, do not retry forever
 ```
 
-Đặt timeout theo SLO và giới hạn số retry. Một client liên tục retry EVAL khi server đang BUSY có thể làm queue thêm tệ. Tách retry có kiểm soát với circuit breaker và metrics, không dùng retry mặc định cho mọi lỗi.
+Set timeouts per SLO and cap retries. A client endlessly retrying `EVAL` while the server is `BUSY` worsens the queue. Separate controlled retries with circuit breakers and metrics rather than blanket retries on all errors.
 
-## 19. Chẩn đoán: script ngắn hay dài phải được đo
+## 19. Diagnostics: Whether a Script Is Short or Long Must Be Measured
 
-Không có con số thời gian chạy “an toàn cho mọi Redis”. Một script 2 ms có thể không đáng kể nếu tải thấp, nhưng nếu có hàng nghìn lượt gọi/giây lên cùng server nó vẫn gây áp lực CPU. Một script 100 ms có thể làm p99 latency hỏng ngay cả khi chỉ xảy ra thỉnh thoảng.
+There is no universal runtime threshold "safe for every Redis." A 2 ms script may look negligible at low load yet strain CPU at thousands of calls per second on one server. A 100 ms script can ruin p99 latency even if triggered occasionally.
 
-### 19.1. Quan sát trên Redis
+### 19.1. Observing on Redis
 
 ```bash
 redis-cli INFO commandstats
@@ -1154,19 +1154,19 @@ redis-cli FUNCTION STATS
 redis-cli CONFIG GET lua-time-limit
 ```
 
-| Quan sát | Giúp trả lời | Giới hạn |
+| Observation | What it answers | Limitation |
 |---|---|---|
-| `INFO commandstats` | EVAL/EVALSHA/FCALL có bị gọi nhiều không, thời gian command trung bình | Tùy bản Redis, không trực tiếp giải thích toàn bộ tail |
-| `INFO cpu` | Server đang tiêu tốn CPU bao nhiêu | Không chỉ rõ script/command nào |
-| `SLOWLOG` | Những command mất nhiều thời gian xử lý tại server | Không gồm tất cả thời gian network/queue |
-| `LATENCY DOCTOR` | Có sự kiện latency mà Redis theo dõi không | Cần cấu hình theo dõi phù hợp |
-| `FUNCTION STATS` | Trạng thái engine/function đang chạy theo phiên bản | Không thay metrics business |
-| `CONFIG GET lua-time-limit` | Ngưỡng script dài | Không phải SLO của ứng dụng |
-| Java tracing | p95/p99 và lỗi của từng lời gọi script | Phụ thuộc đo lường tại client |
+| `INFO commandstats` | Are `EVAL`/`EVALSHA`/`FCALL` called often, and what is average command time? | Version-dependent; does not fully explain tail latency |
+| `INFO cpu` | How much CPU is the server consuming? | Does not pinpoint which script/command |
+| `SLOWLOG` | Which commands took long server-side execution? | Excludes network/queue time |
+| `LATENCY DOCTOR` | Did Redis record latency spikes? | Requires monitoring enabled appropriately |
+| `FUNCTION STATS` | Engine/running function status per version | Does not replace business metrics |
+| `CONFIG GET lua-time-limit` | Long-script threshold | Not an application SLO |
+| Java tracing | p95/p99 and errors per script call | Depends on client-side instrumentation |
 
-**Không bật cấu hình tracing quá nặng trên production chỉ để debug Lua.** Lệnh `MONITOR` có thể xuất dữ liệu nhạy cảm và thêm chi phí cao; chỉ cân nhắc trong môi trường cô lập, có kiểm soát quyền và thời gian.
+**Do not turn on heavy tracing in production just to debug Lua.** `MONITOR` can expose sensitive data and imposes heavy overhead; consider it only in isolated, access-controlled, time-boxed debugging.
 
-### 19.2. Các metric nên đưa lên dashboard
+### 19.2. Metrics to Put on Dashboards
 
 ```text
 redis_lua_invocation_total{script="quota_take",outcome="success"}
@@ -1180,70 +1180,70 @@ redis_lua_request_duplicate_total
 redis_lua_input_batch_size                        // histogram
 ```
 
-*Các tên metric là đề xuất ví dụ, không phải metric Redis tự xuất sẵn.* Tracing không nên gắn label `userId` hoặc `requestId` trên mỗi metric vì gây high cardinality và rò rỉ dữ liệu.
+*Metric names are suggested examples, not built-in Redis exports.* Never attach `userId` or `requestId` labels to metrics due to high cardinality and data leakage.
 
-Đo đồng thời:
+Measure concurrently:
 
-1. Latency Redis command `EVAL`/`FCALL`.
-2. Queue wait/time-to-first-byte và round-trip tại Java.
-3. p95/p99 của **các command không liên quan** chạy cùng server.
-4. CPU, connected clients, network traffic, backlog và replication lag.
-5. Mức contention trên key/business entity.
+1. Redis `EVAL`/`FCALL` command latency.
+2. Queue wait/time-to-first-byte and round-trip in Java.
+3. p95/p99 of **unrelated commands** sharing the same server.
+4. CPU, connected clients, network traffic, backlog, and replication lag.
+5. Contention levels on keys/business entities.
 
-Một script tốt không chỉ nhanh khi chạy độc lập; nó không được làm **các lệnh bình thường** bị chậm quá SLO.
+A good script is not merely fast in isolation; it must not push **ordinary commands** past SLOs.
 
-### 19.3. Thí nghiệm hiệu năng an toàn
+### 19.3. Safe Performance Experiment
 
-Trên Redis **lab riêng**:
+On a **private lab Redis**:
 
-1. Tạo một script `EVAL` chỉ làm `INCR`, đo latency cơ sở.
-2. Tạo một script có vòng lặp nhỏ giới hạn `n ≤ 1000`, không truy vấn keyspace lớn.
-3. Tăng n theo các nấc 10, 100, 1000, nhưng **không** chạy vòng lặp vô hạn.
-4. Đồng thời chạy một workload `GET`/`PING` nền để quan sát ảnh hưởng queue.
-5. Ghi p95/p99 client latency, SLOWLOG, CPU.
-6. Dừng khi vượt SLO đã đặt, không cố tình ép tới ngưỡng BUSY trên Redis dùng chung.
+1. Create an `EVAL` script doing only `INCR` and measure baseline latency.
+2. Create a script with a small bounded loop `n ≤ 1000`, touching no large keyspace.
+3. Step `n` through 10, 100, 1000—never run an infinite loop.
+4. Run a background `GET`/`PING` workload simultaneously to observe queueing effects.
+5. Record client p95/p99 latency, `SLOWLOG`, and CPU.
+6. Stop once your chosen SLO is breached; never force `BUSY` on a shared Redis.
 
-Ví dụ cú pháp với vòng lặp nhỏ để học (không đo bằng cách tự chạy hàng triệu lần):
+Syntax example with a small loop for learning (do not benchmark by running millions of iterations):
 
 ```bash
 redis-cli EVAL "local n=tonumber(ARGV[1]);if not n or n<0 or n>1000 or n%1~=0 then return redis.error_reply('invalid n') end;local x=0;for i=1,n do x=x+i end;return x" 0 10
 ```
 
-Với `n=10`, script trả `55`. Đây là vòng lặp CPU hữu hạn, không ghi Redis. Nó chỉ minh họa cách cài **giới hạn nội tại**, không phải benchmark chuẩn của server.
+With `n=10`, the script returns `55`. This is a finite CPU loop with no Redis writes. It only illustrates enforcing **an internal bound**, not a real server benchmark.
 
-### 19.4. Định nghĩa budget theo SLO thay vì lua-time-limit
+### 19.4. Define Budgets by SLO Rather Than lua-time-limit
 
-Một API có SLO p99 50 ms thường không nên cho phép một script mất vài giây chỉ vì `lua-time-limit` mặc định là 5.000 ms. Thay vào đó:
+An API with a 50 ms p99 SLO should never let a script run for seconds just because `lua-time-limit` defaults to 5,000 ms. Instead:
 
 ```text
-Request budget:       50 ms    (ví dụ)
+Request budget:       50 ms    (example)
 Java encode/network:  10 ms
 Redis queue:          10 ms
 Lua/FCALL CPU:         5 ms
 Response/decode:       5 ms
-Phần đệm:              20 ms
+Headroom:             20 ms
 ```
 
-Đây là **budget minh họa**, cần đo thật. Nếu một lệnh Lua vẫn tiêu tốn 200 ms vì cardinality lớn, hãy chuyển một phần xử lý ra worker hoặc thay bằng một lệnh Redis thích hợp.
+This is an **illustrative budget** requiring real measurement. If a Lua call still takes 200 ms due to high cardinality, offload part of the work to workers or switch to an appropriate Redis command.
 
-## 20. Tình huống thiết kế: giới hạn số lượt gọi API
+## 20. Design Scenario: API Rate Limiting
 
-Ứng dụng cần giới hạn tối đa 100 request mỗi phút trên một tài khoản. Có thể dùng fixed-window counter với TTL:
+An application must cap requests at 100 per minute per account. A fixed-window counter with TTL can be used:
 
 ```text
 Key: rate:{account42}:202611290800
-Window: một phút theo UTC hoặc timezone đã quy định
+Window: one minute in UTC or an agreed timezone
 Limit: 100
-Value: số lượt đã được chấp nhận
-TTL: cửa sổ + độ trễ cho phép, không vô hạn
+Value: count of accepted requests
+TTL: window + allowed skew, never infinite
 ```
 
-### 20.1. Script kiểm tra và tăng
+### 20.1. Check-and-Increment Script
 
 ```lua
--- KEYS[1] = key counter cho một time window
+-- KEYS[1] = counter key for one time window
 -- ARGV[1] = limit
--- ARGV[2] = TTL window tính theo mili-giây
+-- ARGV[2] = window TTL in milliseconds
 
 local limit = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
@@ -1266,7 +1266,7 @@ if not count or count < 0 or count > 1000000
 end
 
 if count >= limit then
-    return {0, count} -- từ chối, không tăng
+    return {0, count} -- reject without incrementing
 end
 
 local nextCount = redis.call('INCR', KEYS[1])
@@ -1276,35 +1276,35 @@ end
 return {1, nextCount}
 ```
 
-Phản hồi:
+Reply:
 
-| Phần tử 1 | Phần tử 2 | Ý nghĩa |
+| Element 1 | Element 2 | Meaning |
 |---:|---:|---|
-| 1 | 1..limit | Cho phép request, đã tăng counter |
-| 0 | limit hoặc lớn hơn | Từ chối, không tăng |
+| 1 | 1..limit | Request allowed, counter incremented |
+| 0 | limit or higher | Rejected, not incremented |
 
-Vì check và `INCR` nằm cùng script, hai request đồng thời ở ngưỡng 99 không thể **cùng đọc 99 rồi đều được cấp vượt 100**. Nhưng còn vấn đề **window time boundary** và TTL:
+Because checking and `INCR` happen inside the same script, two concurrent requests at 99 cannot **both read 99 and exceed 100**. Still, **window boundaries** and TTL nuances remain:
 
-- Script trên dùng TTL từ **lần tăng đầu tiên**, không tự căn đúng đầu/cuối phút. Nếu key gắn với phút calendar nhưng request đầu tới muộn, TTL có thể để key tồn tại qua ranh giới lịch; không gây vượt quota trong cùng key, nhưng cần tính rõ retention.
-- Nếu key đã có mà bị mất TTL do thao tác ngoài script, counter có thể tồn tại quá lâu; cần kiểm tra TTL và remediation phù hợp.
-- `PEXPIRE` sau `INCR` có khả năng lỗi runtime/OOM hoặc điều kiện bất thường; Redis không rollback count. Có thể dùng `SET ... NX PX` hoặc script validation mạnh hơn để giới hạn cửa sổ nhưng vẫn phải hiểu phần nào được ghi trước.
-- Fixed-window có thể cho burst gần ranh giới hai phút; nếu sản phẩm yêu cầu hạn mức chính xác theo sliding window, cần thuật toán khác (Sorted Set token bucket/sliding window) và phải benchmark chi phí.
+- This script starts TTL from **the first increment**, not aligned to calendar minute edges. If the key name encodes a calendar minute yet the first request arrives late, the TTL outlives the minute boundary; that does not break quota inside that key, though retention should be accounted for.
+- If an external command strips the key's TTL, the counter could linger too long; verify TTLs and remediate properly.
+- `PEXPIRE` after `INCR` could hit a runtime/OOM error or anomaly; Redis does not roll back the increment. You can use `SET ... NX PX` or stronger script validation to bound the window, while still understanding what wrote first.
+- Fixed windows allow bursts across minute boundaries; if strict sliding-window enforcement is required, use another algorithm (Sorted Set token bucket/sliding window) and benchmark its cost.
 
-### 20.2. Vấn đề time-of-check và retry
+### 20.2. Time-of-Check and Retries
 
-Rate limit chấp nhận một lượt truy vấn không có nghĩa request business tiếp theo chắc chắn thành công. Nếu nghiệp vụ tính phí theo thành công, cần xử lý hoàn/quyết toán khi downstream lỗi. Nếu client retry do timeout sau khi script đã tăng, counter có thể tăng thêm — cần idempotency key nếu quota phải tính theo **request nghiệp vụ duy nhất**.
+Rate limiting accepting a query does not mean the downstream business request will succeed. If billing depends on success, handle refunds/settlement on downstream failures. If a client retries after a timeout once the script already incremented, the counter increments again—use an idempotency key if quota must count **unique logical business requests**.
 
-### 20.3. Lua hay Redis module/command chuyên dụng?
+### 20.3. Lua vs. Specialized Redis Modules/Commands?
 
-Redis có nhiều cách rate limiting tùy độ chính xác cần thiết: fixed-window counter, Sorted Set sliding window, token bucket và các giải pháp dịch vụ/ingress gateway chuyên biệt. Lua có ích khi cần điều kiện–ghi trong một key, nhưng không nên viết một script hàng nghìn dòng để xử lý chính sách phức tạp nếu có gateway/service phù hợp.
+Redis supports several rate-limiting approaches depending on accuracy needs: fixed-window counters, Sorted Set sliding windows, token buckets, and dedicated ingress/gateway services. Lua helps when you need conditional writes on one key, but avoid writing a thousand-line script for complex policies when a gateway or service fits better.
 
-## 21. Bài thực hành
+## 21. Practice Exercises
 
-Tất cả bài tập dùng prefix `lab:lua:` và cần Redis **lab**; không chạy vòng lặp vô hạn, `SHUTDOWN NOSAVE` hay thao tác gây BUSY trên Redis dùng chung.
+All exercises use the `lab:lua:` prefix and require a **lab** Redis; never run infinite loops, `SHUTDOWN NOSAVE`, or `BUSY`-inducing ops on shared Redis.
 
-### Bài 1 — Phát hiện race của GET/SET
+### Exercise 1 — Spotting the GET/SET Race
 
-Giả sử quota bằng 1. Hai worker A/B đều chạy:
+Suppose quota equals 1. Both workers A and B run:
 
 ```text
 GET quota
@@ -1313,11 +1313,11 @@ if quota >= 1:
    confirmOrder()
 ```
 
-**Yêu cầu:** mô tả lịch xen kẽ làm cả A và B xác nhận đơn. Vì sao Redis từng lệnh nguyên tử vẫn chưa đủ?
+**Task:** describe an interleaving that causes both A and B to confirm orders. Why isn't single-command Redis atomicity enough?
 
-**Đáp án:** A/B cùng đọc 1 trước khi một worker ghi; cả hai xác nhận. Cần một lệnh có điều kiện hoặc script kiểm tra–ghi nguyên tử.
+**Answer:** A and B both read 1 before either writes; both confirm. You need a conditional command or an atomic check-and-write script.
 
-### Bài 2 — Viết lệnh đơn thay Lua
+### Exercise 2 — Single Commands Instead of Lua
 
 ```bash
 redis-cli SET lab:lua:counter:ex2 0
@@ -1326,9 +1326,9 @@ redis-cli INCRBY lab:lua:counter:ex2 5
 redis-cli GET lab:lua:counter:ex2
 ```
 
-**Đáp án:** cuối cùng 6. Không cần Lua vì `INCR/INCRBY` vốn nguyên tử.
+**Answer:** final value 6. No Lua is needed because `INCR`/`INCRBY` are inherently atomic.
 
-### Bài 3 — EVAL nhận key và argument
+### Exercise 3 — EVAL Receiving Keys and Arguments
 
 ```bash
 redis-cli SET lab:lua:ex3 8
@@ -1336,9 +1336,9 @@ redis-cli EVAL "local n=tonumber(redis.call('GET',KEYS[1]));local delta=tonumber
 redis-cli GET lab:lua:ex3
 ```
 
-**Đáp án:** EVAL trả 10, GET là `"10"`. `numkeys=1` nên key được đặt trong `KEYS[1]`; số 2 ở `ARGV[1]`. Thảo luận cách kiểm tra integer/range trước lệnh INCRBY.
+**Answer:** `EVAL` returns 10, `GET` is `"10"`. `numkeys=1` places the key in `KEYS[1]` and `2` in `ARGV[1]`. Discuss checking integer/range bounds before `INCRBY`.
 
-### Bài 4 — Kiểm chứng “lỗi không rollback”
+### Exercise 4 — Verifying "Errors Do Not Rollback"
 
 ```bash
 redis-cli DEL lab:lua:ex4
@@ -1346,9 +1346,9 @@ redis-cli EVAL "redis.call('SET',KEYS[1],'hello');return redis.call('LPUSH',KEYS
 redis-cli GET lab:lua:ex4
 ```
 
-**Đáp án:** lệnh EVAL báo WRONGTYPE vì LPUSH trên String, nhưng GET vẫn trả `hello` do SET trước đó đã thành công. Giải thích tại sao đây không mâu thuẫn với atomic execution.
+**Answer:** `EVAL` fails with `WRONGTYPE` because `LPUSH` ran on a String, yet `GET` returns `hello` since the earlier `SET` succeeded. Explain why this does not contradict atomic execution.
 
-### Bài 5 — Release lock theo token
+### Exercise 5 — Token-Matched Lock Release
 
 ```bash
 redis-cli SET lab:lua:ex5 token-B PX 30000
@@ -1357,37 +1357,37 @@ redis-cli GET lab:lua:ex5
 redis-cli EVAL "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end" 1 lab:lua:ex5 token-B
 ```
 
-**Đáp án:** token-A không xóa được, token-B được phép xóa nếu TTL còn. Nếu key đã hết TTL giữa các lệnh lab, kết quả phụ thuộc thời điểm; thảo luận tại sao token không thay fencing.
+**Answer:** `token-A` cannot delete it; `token-B` deletes it if the TTL has not expired. If the TTL expires mid-exercise, results depend on timing; discuss why tokens do not replace fencing.
 
-### Bài 6 — Đánh giá script có vòng lặp
+### Exercise 6 — Evaluating a Script with a Loop
 
 ```bash
 redis-cli EVAL "local n=tonumber(ARGV[1]);if not n or n<0 or n>1000 or n%1~=0 then return redis.error_reply('n out of bounds') end;local s=0;for i=1,n do s=s+i end;return s" 0 100
 ```
 
-**Đáp án:** tổng 1+2+...+100 = 5050. Lệnh an toàn hơn vòng lặp vô hạn vì n có cận. Hãy đề xuất cách đo p95/p99 GET/PING nền; không đẩy n lên hàng triệu trên server dùng chung.
+**Answer:** sum `1+2+...+100 = 5050`. It is safer than an unbounded loop because `n` is capped. Propose measuring background `GET`/`PING` p95/p99; do not push `n` to millions on shared servers.
 
-### Bài 7 — SCRIPT LOAD và NOSCRIPT
+### Exercise 7 — SCRIPT LOAD and NOSCRIPT
 
 ```bash
 redis-cli SCRIPT LOAD "return redis.call('INCR',KEYS[1])"
 ```
 
-**Yêu cầu:** lấy SHA trả về và dùng `EVALSHA <sha> 1 lab:lua:ex7`. Nếu client nhận `NOSCRIPT`, cách khôi phục hợp lệ là gì? Tại sao timeout không thể được xử lý giống NOSCRIPT?
+**Task:** take the returned SHA and run `EVALSHA <sha> 1 lab:lua:ex7`. If the client receives `NOSCRIPT`, what is the valid recovery? Why can't timeouts be handled the same way as `NOSCRIPT`?
 
-**Đáp án:** load hoặc EVAL source chuẩn rồi retry; NOSCRIPT xác nhận script theo SHA chưa chạy ở request đó, còn timeout không nói được script đã chạy hay chưa.
+**Answer:** load or `EVAL` the canonical source and retry; `NOSCRIPT` confirms that SHA never ran on that request, whereas a timeout cannot tell whether the script executed.
 
-### Bài 8 — Redis Functions (Redis 7.0+)
+### Exercise 8 — Redis Functions (Redis 7.0+)
 
-Viết một library `#!lua name=counter_lib`, đăng ký function `counter_add` nhận `keys[1]` và `args[1]`, kiểm tra increment từ 1 đến 100 rồi gọi `INCRBY`.
+Write a library `#!lua name=counter_lib` registering `counter_add` taking `keys[1]` and `args[1]`, checking that increment is 1..100, then calling `INCRBY`.
 
-**Yêu cầu:** nạp qua `FUNCTION LOAD` trên Redis lab hỗ trợ Functions, xác minh bằng `FUNCTION LIST`, gọi `FCALL counter_add 1 lab:lua:ex8 3`. Có thể dùng `FCALL_RO` cho function này không? Vì sao?
+**Task:** load via `FUNCTION LOAD` on a lab Redis supporting Functions, verify with `FUNCTION LIST`, and call `FCALL counter_add 1 lab:lua:ex8 3`. Can `FCALL_RO` be used for this function? Why?
 
-**Đáp án:** không, vì function có write. Nếu có read-only function với flag `no-writes`, mới cân nhắc `FCALL_RO`.
+**Answer:** no, because the function performs a write. Only read-only functions flagged `no-writes` are suitable for `FCALL_RO`.
 
-### Bài 9 — Redis Cluster và hash tag
+### Exercise 9 — Redis Cluster and Hash Tags
 
-Các key:
+Keys:
 
 ```text
 quota:{alice}
@@ -1396,125 +1396,125 @@ quota:{bob}
 request:{bob}:R2
 ```
 
-**Yêu cầu:** cặp key nào ở cùng slot? Có thể dùng một script trên cluster cập nhật quota Alice và Bob trong một lần FCALL không?
+**Task:** which key pairs share a slot? Can one Cluster script update both Alice's and Bob's quotas in a single `FCALL`?
 
-**Đáp án:** cặp Alice cùng slot, cặp Bob cùng slot; Alice/Bob không cùng hash tag nên không thể mặc nhiên giao dịch nguyên tử trên hai primary bằng một script.
+**Answer:** Alice's pair shares a slot and Bob's pair shares a slot; Alice and Bob do not share a hash tag, so they cannot automatically transact atomically across two primaries in one script.
 
-### Bài 10 — Retry sau timeout
+### Exercise 10 — Retrying After Timeout
 
-Redis đã trừ quota 3 → 2 và response bị mất. Client retry lại cùng yêu cầu R1.
+Redis deducted quota 3 → 2 and the response was lost. The client retries the same request R1.
 
-**Yêu cầu:** giải thích rủi ro, đề xuất request ID marker, TTL marker, payload fingerprint, cách kiểm tra trạng thái sau timeout và chiến lược khi nguồn truth là database.
+**Task:** explain the risk, and propose a request ID marker, marker TTL, payload fingerprint, post-timeout state checks, and strategy when a database is the source of truth.
 
-**Đáp án:** retry mù có thể trừ 2 → 1; dùng idempotency marker kiểm tra và cập nhật cùng script trên cùng slot nếu Redis giữ state. Với tiền/quota chính xác xuyên hệ thống, cần transaction/ledger ở nguồn dữ liệu chính.
+**Answer:** blind retries can deduct 2 → 1; use an idempotency marker checked and updated in the same script on the same slot when Redis holds state. For cross-system exact money/quota, rely on transactions/ledgers in the primary data store.
 
-### Bài 11 — Kiểm tra script bị lỗi trước/sau write
+### Exercise 11 — Testing Scripts Failing Before vs. After Writes
 
-Viết hai script:
+Write two scripts:
 
-1. Script A validate ARGV không hợp lệ **trước** gọi HINCRBY.
-2. Script B gọi HINCRBY thành công rồi mới validate ARGV và trả error.
+1. Script A validates invalid `ARGV` **before** calling `HINCRBY`.
+2. Script B calls `HINCRBY` successfully and only then validates `ARGV` and returns an error.
 
-**Yêu cầu:** chạy với key lab, đối chiếu state cuối, giải thích vì sao “error reply” không chứng minh không có side effect.
+**Task:** run both on lab keys, compare final state, and explain why an "error reply" does not prove zero side effects.
 
-**Đáp án:** A có thể không ghi khi validation fail; B đã tăng trước khi trả error. Di chuyển các kiểm tra và các lệnh có khả năng lỗi lên trước write.
+**Answer:** A writes nothing when validation fails; B incremented before returning the error. Move all checks and error-prone commands before writes.
 
-### Bài 12 — Thiết kế chi phí bounded work
+### Exercise 12 — Designing Bounded-Work Cost
 
-Một script đang dùng:
+A script currently uses:
 
 ```lua
--- PSEUDOCODE: KHÔNG chạy trực tiếp với dữ liệu production.
+-- PSEUDOCODE: DO NOT run directly on production data.
 local all = redis.call('SMEMBERS', KEYS[1])
 for _, id in ipairs(all) do
-    -- nhiều redis.call cho từng id
+    -- multiple redis.call calls per id
 end
 ```
 
-**Yêu cầu:** phân tích vì sao O(N) và có thể chặn server lâu; thiết kế worker Java theo batch 100–1000 phần tử, cursor/checkpoint, idempotency và một function ngắn cho từng batch. Nếu dùng `SSCAN` **trong một Lua loop cho đến hết**, còn block không?
+**Task:** analyze why this is O(N) and blocks the server; design a Java worker processing batches of 100–1,000 items with cursor/checkpoint, idempotency, and a short function per batch. If you loop `SSCAN` **inside Lua until finished**, does it still block?
 
-**Đáp án:** có; toàn bộ script vẫn chiếm thời gian thực thi liên tục. Chia workload sang nhiều requests bên ngoài Redis Lua để có điểm nhường cho các command khác và kiểm soát timeout.
+**Answer:** yes; the entire script still occupies execution continuously. Split the workload across multiple requests outside Redis Lua to yield to other commands and control timeouts.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao `INCR` đơn lẻ là nguyên tử nhưng `GET` + `SET` từ Java có race?
-2. Redis Lua đảm bảo isolation giữa các lệnh theo ý nghĩa nào?
-3. Lua script lỗi sau một lần SET có tự rollback SET không?
-4. `MULTI/EXEC` khác `WATCH` về kiểm tra điều kiện và retry thế nào?
-5. `EVAL` khác `EVALSHA` ở cách gửi source/code cache?
-6. Vì sao tham số key phải đưa vào `KEYS` thay vì giấu trong `ARGV`?
-7. Chỉ số Lua cho `KEYS`/`ARGV` bắt đầu ở 0 hay 1?
-8. `redis.call` và `redis.pcall` khác nhau về xử lý error thế nào?
-9. Có phải redis.pcall làm rollback khi một lệnh sau lỗi không?
-10. `SET KEEPTTL` có vai trò gì khi một script cập nhật String?
-11. Vì sao `SET NX PX` có thể thay Lua trong bài toán lock đơn giản?
-12. Tại sao token compare-delete không ngăn stale worker ghi DB sau khi lease hết hạn?
-13. Vì sao script loop 500 ms ảnh hưởng p99 của lệnh GET không liên quan?
-14. Khi `lua-time-limit` bị vượt, Redis có tự kill script và rollback không?
-15. Trường hợp nào `SCRIPT KILL`/`FUNCTION KILL` được cho phép?
-16. Vì sao `SHUTDOWN NOSAVE` không phải phương án khôi phục bình thường?
-17. Tại sao `SCAN` trong vòng lặp Lua không làm cả script trở nên non-blocking?
-18. Tại sao cần giới hạn số phần tử trong `KEYS`/`ARGV` và batch size?
-19. Vì sao `SCRIPT LOAD`/`EVALSHA` không xóa chi phí CPU thực thi Lua?
-20. Khi nào client nên fallback từ EVALSHA sang EVAL?
-21. Redis Functions có tự làm script không chặn server không?
-22. Khác nhau về lifecycle giữa EVAL cache và FUNCTION LOAD?
-23. Khi nào có thể dùng `FCALL_RO`?
-24. Hai key cùng hash tag nghĩa gì trong Redis Cluster?
-25. Vì sao một script không tự tạo transaction trên hai primary?
-26. Timeout Java có chứng minh Redis script chưa chạy không?
-27. Vì sao request ID và TTL marker là một phần của idempotency?
-28. Redis command atomic có chứng minh write bền qua failover không?
-29. Vì sao p95/p99 Redis command không đủ mô tả p99 HTTP của cả service?
-30. Khi nào nên thay Redis Lua bằng database transaction/outbox?
+1. Why is a standalone `INCR` atomic while Java `GET` + `SET` has a race?
+2. In what sense does Redis Lua ensure isolation between commands?
+3. If a Lua script errors after a `SET`, does Redis automatically roll back `SET`?
+4. How do `MULTI/EXEC` and `WATCH` differ regarding conditional checks and retries?
+5. How do `EVAL` and `EVALSHA` differ regarding source transmission and script caching?
+6. Why must key arguments go into `KEYS` instead of being hidden in `ARGV`?
+7. Does Lua indexing for `KEYS`/`ARGV` start at 0 or 1?
+8. How do `redis.call` and `redis.pcall` differ in error handling?
+9. Does `redis.pcall` roll back when a subsequent command errors?
+10. What role does `SET KEEPTTL` play when a script updates a String?
+11. Why can `SET NX PX` replace Lua for simple locking?
+12. Why doesn't token compare-and-delete stop a stale worker from writing to a DB after lease expiry?
+13. Why does a 500 ms script loop affect the p99 latency of unrelated `GET` commands?
+14. When `lua-time-limit` is exceeded, does Redis automatically kill and roll back the script?
+15. Under what condition are `SCRIPT KILL`/`FUNCTION KILL` permitted?
+16. Why is `SHUTDOWN NOSAVE` not a normal recovery procedure?
+17. Why does `SCAN` inside a Lua loop fail to make the script non-blocking?
+18. Why must element counts in `KEYS`/`ARGV` and batch sizes be bounded?
+19. Why don't `SCRIPT LOAD`/`EVALSHA` eliminate Lua execution CPU cost?
+20. When should a client fall back from `EVALSHA` to `EVAL`?
+21. Do Redis Functions automatically prevent scripts from blocking the server?
+22. How do the lifecycles of `EVAL` cache and `FUNCTION LOAD` differ?
+23. When can `FCALL_RO` be used?
+24. What does having two keys share a hash tag mean in Redis Cluster?
+25. Why can't a single script form a transaction across two primaries?
+26. Does a Java timeout prove the Redis script did not execute?
+27. Why are request IDs and marker TTLs part of idempotency?
+28. Does an atomic Redis command prove writes survive failover durably?
+29. Why aren't Redis command p95/p99 metrics enough to describe a service's overall HTTP p99?
+30. When should Redis Lua be replaced by a database transaction/outbox?
 
-## 23. Checklist triển khai và tổng kết
+## 23. Implementation Checklist and Summary
 
-| Hạng mục | Cần xác minh |
+| Item | What to verify |
 |---|---|
-| **Tính cần thiết** | Có lệnh đơn hoặc MULTI/EXEC/WATCH giải quyết tốt hơn không? |
-| **Atomicity** | Đúng ranh giới key/server; không có command khác xen vào |
-| **Rollback** | Không tự có; validate mọi điều kiện dự kiến trước write |
-| **Input** | KEYS/ARGV đúng thứ tự, integer/range, namespace và quyền |
-| **Chi phí** | Số key/lệnh/vòng lặp giới hạn, không quét toàn bộ keyspace |
-| **Busy/liveness** | Hiểu lua-time-limit, BUSY, SCRIPT KILL/FUNCTION KILL |
-| **Client** | Timeout, NOSCRIPT, response type, backoff và circuit breaker |
-| **Idempotency** | Request ID, TTL marker, payload fingerprint và retry window |
-| **Cluster** | Cùng slot nếu nhiều key; không lạm dụng global hash tag |
-| **Functions** | Library source/version, FUNCTION LOAD, FCALL/FCALL_RO, rollout |
+| **Necessity** | Could a single command or `MULTI/EXEC`/`WATCH` solve it better? |
+| **Atomicity** | Exact key/server boundary; no other commands interleaving |
+| **Rollback** | Not automatic; validate all predictable conditions before writes |
+| **Inputs** | Correct `KEYS`/`ARGV` order, integer/range bounds, namespaces, and permissions |
+| **Cost** | Bounded keys/commands/loops; never scan the entire keyspace |
+| **Busy/liveness** | Understand `lua-time-limit`, `BUSY`, `SCRIPT KILL`/`FUNCTION KILL` |
+| **Client** | Timeouts, `NOSCRIPT`, reply types, backoff, and circuit breakers |
+| **Idempotency** | Request ID, marker TTL, payload fingerprint, and retry window |
+| **Cluster** | Same slot for multi-key calls; avoid abusing global hash tags |
+| **Functions** | Versioned library source, `FUNCTION LOAD`, `FCALL`/`FCALL_RO`, rollout |
 | **Durability** | AOF/RDB, replication/failover, source of truth/rebuild |
-| **Security** | ACL/TLS, không raw Lua/KEYS từ user, không log secrets |
-| **Performance** | CPU, queue wait, p95/p99 lệnh thường và script, memory |
-| **Operations** | Runbook script dài, không dùng SHUTDOWN NOSAVE thường lệ |
-| **Validation** | Lab race/error/timeout, load test bounded, không gây BUSY thật |
+| **Security** | ACL/TLS, no user-supplied raw Lua/`KEYS`, no secret logging |
+| **Performance** | CPU, queue wait, normal-command and script p95/p99, memory |
+| **Operations** | Long-script runbook, never routine `SHUTDOWN NOSAVE` |
+| **Validation** | Lab race/error/timeout tests, bounded load tests without triggering real `BUSY` |
 
-### Bảng ghi nhớ nhanh
+### Quick Reference Table
 
-| Công cụ | Khi nào chọn | Điều cần tránh |
+| Tool | When to choose | What to avoid |
 |---|---|---|
-| `INCR/INCRBY/HINCRBY` | Counter nguyên tử đơn giản | Lua không cần thiết |
-| `SET NX PX` | Tạo lock/lease đơn | Lấy lock xong rồi quên TTL |
-| `MULTI/EXEC` | Nhiều command cố định chạy liên tiếp | Nghĩ rằng có rollback runtime |
-| `WATCH` | Kiểm tra optimistic từ client | Retry vô hạn khi contention lớn |
-| `EVAL` | Logic điều kiện–ghi ngắn ở server | Ghép dynamic source mỗi request |
-| `EVALSHA` | Tái dùng script cache | Giả định cache không bao giờ mất |
-| `redis.call` | Redis command và lỗi trực tiếp | Ghi trước rồi mới validate |
-| `redis.pcall` | Xử lý lỗi command có dự kiến | Hiểu nhầm là rollback |
-| `FCALL` | Logic tái dùng, quản trị bằng Redis Functions | Hàm quá dài gây block |
-| `FCALL_RO` | Function đã khai báo no-writes | Gọi function có write |
-| Lua bounded batch | Ít key/phần tử, atomicity cần thiết | Quét toàn keyspace bên trong |
-| Java worker + Streams | ETL/batch dài, retry/checkpoint | Dùng EVAL như background job |
-| Database transaction | Tiền, tồn kho, tính đúng xuyên hệ thống | Dựa chỉ vào atomic Redis script |
+| `INCR/INCRBY/HINCRBY` | Simple atomic counters | Unnecessary Lua |
+| `SET NX PX` | Simple locks/leases | Acquiring a lock without TTL |
+| `MULTI/EXEC` | Multiple fixed commands run sequentially | Thinking runtime rollback exists |
+| `WATCH` | Client-side optimistic checks | Infinite retries under high contention |
+| `EVAL` | Short server-side conditional writes | Building dynamic source per request |
+| `EVALSHA` | Reusing cached scripts | Assuming cache never vanishes |
+| `redis.call` | Redis commands with direct error propagation | Writing before validating |
+| `redis.pcall` | Handling expected command errors | Mistaking it for rollback |
+| `FCALL` | Reusable logic managed by Redis Functions | Long blocking functions |
+| `FCALL_RO` | Functions declared `no-writes` | Calling write functions |
+| Bounded Lua batch | Few keys/items needing atomicity | Scanning entire keyspace inside |
+| Java worker + Streams | Long ETL/batching, retries/checkpoints | Using `EVAL` as a background job |
+| Database transaction | Money, inventory, cross-system truth | Relying solely on atomic Redis scripts |
 
-**Kết luận:** sức mạnh của Lua và Redis Functions nằm ở việc đưa một bước **kiểm tra–cập nhật nhỏ và có giới hạn** về gần dữ liệu, để client khác không thể xen lệnh giữa các bước. Cái giá là script/function **giữ server bận trong suốt thời gian chạy**. Để dùng an toàn, phải kiểm tra hết điều kiện trước khi ghi, không ngộ nhận rollback, giới hạn CPU/response, đo p95/p99 và thiết kế idempotency/durability phù hợp. Với giao dịch quan trọng vượt phạm vi một Redis server hoặc xuyên database, cần ranh giới transaction có thẩm quyền thay vì dựa vào Lua như một phép màu.
+**Conclusion:** the power of Lua and Redis Functions lies in bringing a **small, bounded check–update step** close to the data so other clients cannot interleave commands in between. The price is that the script/function **keeps the server busy for its entire duration**. To use them safely, validate everything before writing, harbor no illusions about rollback, bound CPU/responses, measure p95/p99, and design proper idempotency and durability. For critical transactions spanning beyond one Redis server or across databases, use an authoritative transactional boundary rather than treating Lua as magic.
 
-### Tài liệu Redis chính thức
+### Official Redis Documentation
 
-- [Redis programmability — Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/) — EVAL, script cache và nguyên tắc thực thi.
-- [EVAL](https://redis.io/docs/latest/commands/eval/) và [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) — truyền KEYS/ARGV và gọi script.
-- [SCRIPT LOAD](https://redis.io/docs/latest/commands/script-load/) và [SCRIPT KILL](https://redis.io/docs/latest/commands/script-kill/) — cache/kill script.
-- [Redis Functions](https://redis.io/docs/latest/develop/programmability/functions-intro/) — library, register function, FCALL.
-- [FUNCTION LOAD](https://redis.io/docs/latest/commands/function-load/), [FCALL](https://redis.io/docs/latest/commands/fcall/), [FCALL_RO](https://redis.io/docs/latest/commands/fcall_ro/) và [FUNCTION KILL](https://redis.io/docs/latest/commands/function-kill/).
-- [MULTI](https://redis.io/docs/latest/commands/multi/), [EXEC](https://redis.io/docs/latest/commands/exec/), [WATCH](https://redis.io/docs/latest/commands/watch/) — transaction/optimistic concurrency.
-- [Redis distributed locks](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/) — token và lock safety.
-- [Redis latency troubleshooting](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/) — chẩn đoán latency, slow commands và runtime.
+- [Redis programmability — Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/) — `EVAL`, script cache, and execution rules.
+- [EVAL](https://redis.io/docs/latest/commands/eval/) and [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) — passing `KEYS`/`ARGV` and invoking scripts.
+- [SCRIPT LOAD](https://redis.io/docs/latest/commands/script-load/) and [SCRIPT KILL](https://redis.io/docs/latest/commands/script-kill/) — caching/killing scripts.
+- [Redis Functions](https://redis.io/docs/latest/develop/programmability/functions-intro/) — libraries, registering functions, `FCALL`.
+- [FUNCTION LOAD](https://redis.io/docs/latest/commands/function-load/), [FCALL](https://redis.io/docs/latest/commands/fcall/), [FCALL_RO](https://redis.io/docs/latest/commands/fcall_ro/), and [FUNCTION KILL](https://redis.io/docs/latest/commands/function-kill/).
+- [MULTI](https://redis.io/docs/latest/commands/multi/), [EXEC](https://redis.io/docs/latest/commands/exec/), [WATCH](https://redis.io/docs/latest/commands/watch/) — transactions/optimistic concurrency.
+- [Redis distributed locks](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/) — tokens and lock safety.
+- [Redis latency troubleshooting](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/) — diagnosing latency, slow commands, and runtime issues.

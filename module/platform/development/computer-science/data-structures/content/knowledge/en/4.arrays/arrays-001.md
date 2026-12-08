@@ -1,121 +1,121 @@
-# Mảng như ánh xạ từ chỉ số sang phần tử
+# Arrays as a Mapping from Indices to Elements
 
-> **Chương:** Mảng  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Arrays  
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Mảng (*array*) là một trong những cấu trúc dữ liệu cơ bản nhất: mỗi phần tử được **xác định bằng một chỉ số** (*index*). Khi viết `A[i]`, ta đang hỏi: “Trong mảng `A`, chỉ số `i` ánh xạ tới phần tử nào?”. Cách nhìn này giúp giải thích hành vi của mảng trước khi bàn đến cách cấp phát bộ nhớ hay cú pháp của từng ngôn ngữ.
+An array is one of the most fundamental data structures: each element is **identified by an index**. When we write `A[i]`, we are asking: "In array `A`, which element does index `i` map to?". This perspective helps explain array behavior before discussing memory allocation or language-specific syntax.
 
-Bài học thuộc nền tảng cấu trúc dữ liệu, nơi ta tìm hiểu mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời phân tích bất biến, thao tác và chi phí thời gian, bộ nhớ để chọn biểu diễn phù hợp với bài toán.
+This lesson belongs to the foundations of data structures, where we study arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; while analyzing invariants, operations, and time/space costs to choose a representation suited to the problem.
 
-## 1. Mô hình trừu tượng: mảng là một ánh xạ
+## 1. Abstract Model: An Array Is a Mapping
 
-Cho một tập chỉ số hợp lệ `I` và tập các giá trị phần tử `V`. Một mảng được mô hình hóa bằng ánh xạ:
+Given a valid index set `I` and a set of element values `V`, an array is modeled as a mapping:
 
 \[
 A : I \to V
 \]
 
-Nghĩa là **với mỗi chỉ số hợp lệ `i` thuộc `I`, mảng xác định đúng một giá trị `A[i]` thuộc `V`**. Với mảng một chiều dài `n` và đánh số từ 0, miền chỉ số thường là:
+This means **for every valid index `i` in `I`, the array determines exactly one value `A[i]` in `V`**. For a 0-indexed one-dimensional array of length `n`, the index domain is typically:
 
 \[
 I_n = \{0,1,2,\ldots,n-1\}.
 \]
 
-Ví dụ, `A = [12, 7, 12, 30]` có:
+For example, `A = [12, 7, 12, 30]` has:
 
-| Chỉ số `i` | `0` | `1` | `2` | `3` |
+| Index `i` | `0` | `1` | `2` | `3` |
 |---|---:|---:|---:|---:|
 | `A[i]` | `12` | `7` | `12` | `30` |
 
 ```text
           A: I → V
 
- Chỉ số          Giá trị
+ Index          Value
    0  ──────────▶  12
    1  ──────────▶   7
    2  ──────────▶  12
    3  ──────────▶  30
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- **Chỉ số phân biệt vị trí, không phải giá trị.** Hai chỉ số `0` và `2` cùng ánh xạ tới `12` là hoàn toàn hợp lệ; phần tử không bắt buộc khác nhau.
-- **Mỗi chỉ số hợp lệ xác định một phần tử** tại thời điểm xét. Chỉ số `4` không thuộc miền `I_4`, nên `A[4]` không có nghĩa theo hợp đồng của mảng này.
-- **Thứ tự được quy định bởi chỉ số.** Dãy `[12, 7, 12, 30]` khác `[7, 12, 12, 30]` dù chứa cùng một đa tập giá trị.
-- **Miền chỉ số có thể rỗng.** Mảng độ dài `0` có `I_0 = \varnothing`; không có vị trí nào được phép đọc.
-- **Không có ánh xạ ngược duy nhất nói chung.** Vì giá trị `12` xuất hiện hai lần, chỉ biết giá trị `12` chưa đủ để xác định một chỉ số duy nhất.
+- **Indices distinguish positions, not values.** Having two indices `0` and `2` both map to `12` is completely valid; elements do not have to be distinct.
+- **Every valid index determines an element** at the time under consideration. Index `4` does not belong to the domain `I_4`, so `A[4]` is meaningless under this array's contract.
+- **Order is defined by indices.** The sequence `[12, 7, 12, 30]` differs from `[7, 12, 12, 30]` even though both contain the same multiset of values.
+- **The index domain can be empty.** An array of length `0` has `I_0 = \varnothing`; no position is allowed to be read.
+- **There is no unique inverse mapping in general.** Since the value `12` appears twice, knowing only the value `12` is not enough to determine a unique index.
 
-Một mảng là ánh xạ *toàn phần trên miền chỉ số hợp lệ của nó*; nói `A[100]` không tồn tại khi `100\notin I` không có nghĩa rằng ánh xạ thiếu giá trị tại một chỉ số vốn được cho phép.
+An array is a *total mapping over its valid index domain*; saying `A[100]` does not exist when `100\notin I` does not mean the mapping lacks a value at an index that is actually permitted.
 
-### 1.1. Chỉ số, độ dài và phần tử là ba khái niệm khác nhau
+### 1.1. Index, Length, and Element Are Three Different Concepts
 
-Với `A = [12, 7, 12, 30]`:
+For `A = [12, 7, 12, 30]`:
 
-- **Độ dài** `n = 4`: có bốn vị trí logic.
-- **Chỉ số** `i = 2`: vị trí thứ ba nếu đếm từ 1.
-- **Giá trị** `A[2] = 12`: nội dung đang gắn với chỉ số đó.
+- **Length** `n = 4`: there are four logical positions.
+- **Index** `i = 2`: the third position if counting from 1.
+- **Value** `A[2] = 12`: the content currently associated with that index.
 
-Không nên đồng nhất “chỉ số thứ ba” với “giá trị bằng 3”, hay nhầm `n` là chỉ số lớn nhất. Khi đánh số từ 0, **chỉ số cuối là `n-1`**, miễn là `n>0`.
+Do not equate "the third index" with "value equal to 3", or mistake `n` for the largest index. With 0-based indexing, **the last index is `n-1`**, provided `n>0`.
 
-### 1.2. Đánh số từ 0 và các quy ước khác
+### 1.2. 0-Based Indexing and Other Conventions
 
-Một số hệ thống dùng chỉ số bắt đầu từ 1; có ngôn ngữ hoặc thư viện cho phép chọn cận dưới tùy ý. Khi ấy mô hình vẫn là ánh xạ, chỉ khác miền `I`. Chẳng hạn:
+Some systems use 1-based indexing; some languages or libraries allow choosing an arbitrary lower bound. In those cases the model is still a mapping, only with a different domain `I`. For example:
 
 ```text
-Đánh số từ 0:  I = {0, 1, 2}       A[0], A[1], A[2]
-Đánh số từ 1:  I = {1, 2, 3}       A[1], A[2], A[3]
+0-based indexing:  I = {0, 1, 2}       A[0], A[1], A[2]
+1-based indexing:  I = {1, 2, 3}       A[1], A[2], A[3]
 ```
 
-Trong bài này, các công thức và ví dụ chủ yếu dùng **chỉ số bắt đầu từ 0**. Luôn kiểm tra quy ước của API đang dùng thay vì giả định mọi ngôn ngữ đều như nhau.
+In this lesson, formulas and examples primarily use **0-based indexing**. Always check the convention of the API in use rather than assuming all languages behave identically.
 
-## 2. Vì sao mảng truy cập theo chỉ số hiệu quả?
+## 2. Why Is Indexed Array Access Efficient?
 
-Đối với **mảng phần tử có kích thước cố định và lưu liên tiếp**, chỉ số `i` được đổi thành địa chỉ bằng một phép tính:
+For a **contiguous array of fixed-size elements**, index `i` is converted to an address with a single arithmetic calculation:
 
 \[
 \operatorname{address}(A[i]) = \operatorname{base} + i\times w
 \]
 
-trong đó `base` là địa chỉ phần tử đầu, `w` là số byte của một slot phần tử, và `0\le i<n`.
+where `base` is the address of the first element, `w` is the number of bytes of one element slot, and `0\le i<n`.
 
-Ví dụ giả định `base = 1000`, mỗi phần tử chiếm `4` byte:
-
-```text
-  Chỉ số:         0        1        2        3
-  Phần tử:      [12]      [7]      [12]     [30]
-  Địa chỉ:       1000     1004     1008     1012
-
-  A[2] = giá trị ở địa chỉ 1000 + 2 × 4 = 1008
-```
-
-Vì không phải duyệt từ `A[0]` đến `A[i]`, phép **đọc hoặc ghi một slot đã biết chỉ số** có thời gian `O(1)` trong mô hình RAM thông thường. Đây là tính chất **truy cập trực tiếp** (*random access*).
-
-Tuy nhiên cần phân biệt **biểu diễn logic** và **vật lý**:
-
-- Một mảng `int` thô trong C có thể chứa các số nguyên ngay trong các ô liên tiếp.
-- Trong CPython, `list` thường chứa **các tham chiếu liên tiếp** tới đối tượng; bản thân đối tượng có thể nằm rải rác ở những nơi khác. Lấy một slot tham chiếu theo chỉ số vẫn là thao tác `O(1)` theo mô hình này.
-- Mô hình trừu tượng `A:I\to V` không tự yêu cầu các giá trị nằm liên tiếp. Tính liên tiếp là **lựa chọn biểu diễn** giúp hiện thực hóa truy cập theo chỉ số với chi phí thấp.
-
-Thời gian `O(1)` nói đến việc chọn và đọc/ghi **slot**. Nếu một phép gán còn sao chép một đối tượng lớn theo giá trị, chi phí sao chép phụ thuộc kích thước đối tượng và phải tính riêng. Tương tự, giới hạn cache và bộ nhớ thực tế không được mô tả đầy đủ chỉ bằng Big-O.
-
-## 3. Hợp đồng của hai thao tác cơ bản: đọc và ghi
-
-Giả sử `A` có độ dài `n`. Hai thao tác cơ bản nhất là:
+For example, assuming `base = 1000` and each element occupies `4` bytes:
 
 ```text
-get(A, i)      → trả về A[i]
-set(A, i, x)   → thay giá trị tại chỉ số i bằng x
+  Index:          0        1        2        3
+  Element:      [12]      [7]      [12]     [30]
+  Address:       1000     1004     1008     1012
+
+  A[2] = value at address 1000 + 2 × 4 = 1008
 ```
 
-**Tiền điều kiện chung** khi chỉ số bắt đầu từ 0:
+Because there is no need to traverse from `A[0]` to `A[i]`, **reading or writing a slot at a known index** takes `O(1)` time in the standard RAM model. This is the **random access** property.
+
+However, we must distinguish **logical representation** from **physical representation**:
+
+- A raw `int` array in C can store integers directly in contiguous cells.
+- In CPython, a `list` typically stores **contiguous references** to objects; the objects themselves may live scattered elsewhere. Fetching a reference slot by index is still an `O(1)` operation under this model.
+- The abstract model `A:I\to V` does not itself require values to be contiguous. Contiguity is a **representation choice** that implements indexed access at low cost.
+
+The `O(1)` time refers to selecting and reading/writing the **slot**. If an assignment also copies a large object by value, the copy cost depends on the object size and must be accounted for separately. Similarly, real-world cache and memory limits are not fully captured by Big-O alone.
+
+## 3. Contract of the Two Basic Operations: Read and Write
+
+Suppose `A` has length `n`. The two most basic operations are:
+
+```text
+get(A, i)      → returns A[i]
+set(A, i, x)   → replaces the value at index i with x
+```
+
+**Common precondition** with 0-based indexing:
 
 \[
 0\le i<n
 \]
 
-Hậu điều kiện của `get`: trả giá trị đang gắn với chỉ số `i`, không thay đổi nội dung logic của mảng. Hậu điều kiện của `set`: phần tử tại `i` trở thành `x`, còn những vị trí khác giữ nguyên.
+Postcondition of `get`: returns the value currently associated with index `i`, without changing the logical contents of the array. Postcondition of `set`: the element at `i` becomes `x`, while all other positions remain unchanged.
 
-Viết `A_{old}` cho ánh xạ trước thao tác và `A_{new}` cho ánh xạ sau `set(A,i,x)`, ta có:
+Writing `A_{old}` for the mapping before the operation and `A_{new}` for the mapping after `set(A,i,x)`, we have:
 
 \[
 A_{new}[j] =
@@ -123,41 +123,41 @@ A_{new}[j] =
 x, & j=i,\\
 A_{old}[j], & j\neq i.
 \end{cases}
-\qquad \text{với mọi }j\in I_n.
+\qquad \text{for all }j\in I_n.
 \]
 
-Điều kiện “mọi chỉ số khác `i` giữ nguyên” là **cam kết bảo toàn phần không bị tác động** (*frame condition*). Chỉ phát biểu “sau khi ghi, `A[i]=x`” là chưa đủ nếu cài đặt có thể vô tình làm hỏng các phần tử khác.
+The condition "every index other than `i` remains unchanged" is the **frame condition**. Simply stating "after writing, `A[i]=x`" is not enough if an implementation could accidentally corrupt other elements.
 
-### 3.1. Ví dụ cập nhật một ánh xạ
+### 3.1. Example of Updating a Mapping
 
 ```text
-Trước: A = [12, 7, 12, 30]
+Before: A = [12, 7, 12, 30]
 
 set(A, 1, 99)
 
-Sau:   A = [12, 99, 12, 30]
-                ↑
-          chỉ A[1] đổi
+After:  A = [12, 99, 12, 30]
+                 ↑
+           only A[1] changes
 ```
 
-Độ dài vẫn bằng `4`, tập chỉ số vẫn là `\{0,1,2,3\}`. **Thay giá trị tại một vị trí** khác với **chèn phần tử mới**: phép thay thế không làm dịch các chỉ số phía sau.
+The length remains `4`, and the index set remains `\{0,1,2,3\}`. **Replacing a value at a position** is different from **inserting a new element**: replacement does not shift subsequent indices.
 
-### 3.2. Ranh giới và chỉ số không hợp lệ
+### 3.2. Boundaries and Invalid Indices
 
-Một API an toàn thường kiểm tra cận hoặc cung cấp cơ chế báo lỗi khi `i\notin I`. Ví dụ, với `n=4`:
+A safe API usually checks bounds or provides an error-reporting mechanism when `i\notin I`. For example, with `n=4`:
 
-| Chỉ số | Hợp lệ? | Giải thích |
+| Index | Valid? | Explanation |
 |---:|---|---|
-| `0` | Có | Phần tử đầu tiên. |
-| `3` | Có | Phần tử cuối cùng. |
-| `4` | Không | Bằng `n`, vượt chỉ số cuối `n-1`. |
-| `-1` | Không theo hợp đồng 0-based ở đây | Một số ngôn ngữ/thư viện có quy tắc chỉ số âm riêng. |
+| `0` | Yes | First element. |
+| `3` | Yes | Last element. |
+| `4` | No | Equals `n`, exceeds the last index `n-1`. |
+| `-1` | No under the 0-based contract here | Some languages/libraries have their own negative-index rules. |
 
-Trong Python, `a[-1]` thường có nghĩa là **phần tử cuối**, và `a[-2]` là phần tử kế cuối. Đây là một quy tắc dịch chỉ số do API cung cấp, không làm thay đổi mô hình chỉ số chuẩn `0..n-1` khi ta tự đặc tả mảng. Trong C/C++, một truy cập ngoài phạm vi bằng cú pháp chỉ số không được tự động bảo vệ giống Python; tính an toàn phụ thuộc ngôn ngữ, loại container và cách truy cập cụ thể.
+In Python, `a[-1]` typically means the **last element**, and `a[-2]` is the second-to-last element. This is an index-translation rule provided by the API and does not alter the standard `0..n-1` index model when we specify an array ourselves. In C/C++, an out-of-bounds access via subscript syntax is not automatically guarded as in Python; safety depends on the language, container type, and specific access method.
 
-### 3.3. Mã Python minh họa hợp đồng mảng có độ dài cố định
+### 3.3. Python Code Illustrating a Fixed-Length Array Contract
 
-Để thấy rõ miền chỉ số, ví dụ dưới đây cố ý dùng một lớp mảng số nguyên đơn giản. Lớp giữ cố định độ dài và từ chối chỉ số âm, kể cả khi `list` nội bộ của Python hỗ trợ chỉ số âm.
+To make the index domain clear, the example below intentionally uses a simple integer array class. The class keeps a fixed length and rejects negative indices, even though Python's internal `list` supports negative indices.
 
 ```python
 class IntArray:
@@ -196,62 +196,62 @@ assert [a.get(i) for i in range(len(a))] == [12, 99, 12, 30]
 try:
     a.get(4)
 except IndexError:
-    pass  # đúng hợp đồng: chỉ số 4 nằm ngoài miền [0, 4)
+    pass  # conforms to contract: index 4 is outside [0, 4)
 else:
-    raise AssertionError("phải từ chối chỉ số không hợp lệ")
+    raise AssertionError("must reject invalid index")
 ```
 
-Ví dụ dùng Python để minh họa rõ hợp đồng, không nhằm tái hiện nguyên vẹn quản lý bộ nhớ của mảng thô. Dấu `_` trong `_data` chỉ là quy ước báo trường nội bộ, không phải cơ chế chặn hoàn toàn việc sửa từ bên ngoài. Với mảng thực tế, API có thể dùng cách đặt tên, kiểu dữ liệu và chính sách lỗi khác.
+This example uses Python to clearly illustrate the contract, not to faithfully replicate raw array memory management. The `_` in `_data` is only a convention indicating an internal field, not a mechanism that completely blocks external modification. For real arrays, an API may use different naming, data types, and error policies.
 
-## 4. Bất biến của biểu diễn mảng
+## 4. Representation Invariants of an Array
 
-Một kiểu dữ liệu chỉ đáng tin cậy khi các thao tác luôn duy trì trạng thái hợp lệ. Với mảng có độ dài cố định `n`, các bất biến thường gặp là:
+A data type is only reliable when its operations always maintain a valid state. For a fixed-length array of length `n`, common invariants are:
 
 ```text
 n ≥ 0
-vùng lưu trữ đủ chỗ cho n slot hợp lệ
-mỗi i trong [0, n) ánh xạ tới đúng một slot
-không cho phép get/set ngoài miền [0, n)
+storage has enough room for n valid slots
+each i in [0, n) maps to exactly one slot
+get/set outside [0, n) is disallowed
 ```
 
-Nếu mảng chứa giá trị chưa được khởi tạo trong một ngôn ngữ cho phép điều đó, cần bổ sung hợp đồng cho phép đọc **chỉ những phần tử đã được khởi tạo hợp lệ**. Việc một slot vật lý tồn tại không tự động có nghĩa có thể đọc nó một cách hợp lệ.
+If an array holds uninitialized values in a language that permits that, the contract must additionally allow reading **only properly initialized elements**. The physical existence of a slot does not automatically mean it can be validly read.
 
-Với **mảng động**, phân biệt thêm:
+For a **dynamic array**, further distinguish:
 
 ```text
 0 ≤ size ≤ capacity
-Chỉ số logic hợp lệ: 0 ≤ i < size
-Vùng đệm vật lý:    capacity slot đã cấp
+Valid logical indices: 0 ≤ i < size
+Physical buffer:       capacity allocated slots
 ```
 
-Ví dụ `size=3, capacity=8`: chỉ các chỉ số `0,1,2` thuộc ánh xạ mảng đang sử dụng. Các slot `3..7` là dung lượng dự trữ, **không phải** năm phần tử logic bổ sung.
+For example, with `size=3, capacity=8`: only indices `0,1,2` belong to the active array mapping. Slots `3..7` are reserved capacity, **not** five additional logical elements.
 
 ```text
-Vùng đệm: [ A | B | C | _ | _ | _ | _ | _ ]
-             3 phần tử       5 slot dự trữ
-            size = 3         capacity = 8
+Buffer: [ A | B | C | _ | _ | _ | _ | _ ]
+         3 elements     5 reserved slots
+         size = 3       capacity = 8
 ```
 
-Nếu chỉ thay `A[1]`, `size` và `capacity` không đổi. Nếu `append(D)` thành công, ánh xạ được mở rộng từ `I_3` sang `I_4` và `A[3]=D`. Khi đầy, mảng động có thể cấp một bộ đệm mới lớn hơn rồi sao chép/chuyển các slot trước khi hoàn thành thao tác.
+If only `A[1]` is replaced, `size` and `capacity` do not change. If `append(D)` succeeds, the mapping is extended from `I_3` to `I_4` and `A[3]=D`. When full, a dynamic array may allocate a new larger buffer and copy/move the slots before completing the operation.
 
-## 5. Vì sao chèn và xóa làm thay đổi ánh xạ chỉ số?
+## 5. Why Do Insertion and Deletion Change the Index Mapping?
 
-**Thay thế** là phép gán tại một chỉ số có sẵn; **chèn** và **xóa** làm thay đổi tập chỉ số, đồng thời có thể làm đổi vị trí logic của nhiều phần tử.
+**Replacement** is assignment at an existing index; **insertion** and **deletion** change the index set and can also alter the logical positions of many elements.
 
-Giả sử `A=[10,20,30,40]`. Chèn `15` tại chỉ số `1` cho:
+Suppose `A=[10,20,30,40]`. Inserting `15` at index `1` yields:
 
 ```text
-Chỉ số trước:  0    1    2    3
-Giá trị:      10   20   30   40
+Indices before: 0    1    2    3
+Values:        10   20   30   40
 
-Chèn 15 vào chỉ số 1
+Insert 15 at index 1
 
-Chỉ số sau:    0    1    2    3    4
-Giá trị:      10   15   20   30   40
-                   ↑    └──── các phần tử cũ đổi chỉ số
+Indices after:  0    1    2    3    4
+Values:        10   15   20   30   40
+                    ↑    └──── old elements shift indices
 ```
 
-Với `0\le k\le n`, chèn `x` vào chỉ số `k` của mảng dài `n` tạo mảng dài `n+1`:
+For `0\le k\le n`, inserting `x` at index `k` of an array of length `n` produces an array of length `n+1`:
 
 \[
 A' [j] =
@@ -262,9 +262,9 @@ A[j-1], & k<j\le n.
 \end{cases}
 \]
 
-Vì các giá trị từ `k` trở đi phải được dời để bảo toàn thứ tự khi biểu diễn bằng vùng liên tiếp, chèn đầu hoặc giữa thường mất `O(n)` thời gian trong trường hợp xấu nhất, kể cả khi còn dung lượng trống.
+Because values from `k` onward must be shifted to preserve order when represented in a contiguous region, inserting at the beginning or middle typically takes `O(n)` time in the worst case, even when free capacity remains.
 
-Khi **xóa tại chỉ số `k`** (`0\le k<n`), các giá trị sau `k` phải dịch sang trái; chiều dài mới là `n-1`:
+When **deleting at index `k`** (`0\le k<n`), values after `k` must shift left; the new length is `n-1`:
 
 \[
 A'[j] =
@@ -274,49 +274,49 @@ A[j+1], & k\le j<n-1.
 \end{cases}
 \]
 
-Xóa ở cuối không phải dịch các phần tử khác, thường là `O(1)` nếu không có bước thu nhỏ bộ đệm hay hủy phần tử tốn nhiều thời gian. **Chỉ số là định danh vị trí tại một thời điểm**, không mặc nhiên là định danh bền vững của một đối tượng khi mảng cho phép chèn/xóa.
+Deleting at the end does not require shifting other elements and is usually `O(1)` if there is no buffer shrinking or expensive element destruction. **An index is a position identifier at a point in time**, not inherently a persistent identifier of an object when the array permits insertions/deletions.
 
-### 5.1. Thêm cuối và chi phí khấu hao
+### 5.1. Appending at the End and Amortized Cost
 
-Thêm phần tử vào cuối mảng động có hai trường hợp:
+Appending an element to the end of a dynamic array has two cases:
 
-1. **Còn dung lượng:** ghi vào slot `size`, tăng `size`; thời gian `O(1)`.
-2. **Hết dung lượng:** cấp bộ đệm mới và sao chép/chuyển `n` phần tử hiện có trước khi thêm; lần đó có thể tốn `O(n)`.
+1. **Capacity remaining:** write to slot `size` and increment `size`; `O(1)` time.
+2. **Out of capacity:** allocate a new buffer and copy/move the `n` existing elements before appending; that step can take `O(n)`.
 
-Nếu dung lượng tăng theo cấp số nhân (ví dụ gần gấp đôi), tổng chi phí của `n` lần thêm từ mảng rỗng là `O(n)` theo mô hình chuẩn. Do đó mỗi lần `append` có chi phí **khấu hao** `O(1)`, dù một lần riêng lẻ có thể là `O(n)`. Kết luận khấu hao phụ thuộc chính sách tăng dung lượng, không tự đúng cho mọi cách mở rộng.
+If capacity grows exponentially (for instance, roughly doubling), the total cost of `n` appends starting from an empty array is `O(n)` under the standard model. Therefore each `append` has **amortized** `O(1)` cost, even though an individual call can take `O(n)`. This amortized conclusion depends on the growth policy and does not automatically hold for every expansion strategy.
 
-## 6. Bảng chi phí các thao tác trên mảng
+## 6. Cost Table of Array Operations
 
-Bảng dưới giả định mảng lưu theo thứ tự trong vùng liên tiếp; `n` là số phần tử logic, và thao tác trên một slot có chi phí hằng số.
+The table below assumes the array is stored in order in a contiguous region; `n` is the number of logical elements, and operating on a single slot has constant cost.
 
-| Thao tác | Thời gian | Bộ nhớ phụ tại thao tác | Giải thích |
+| Operation | Time | Auxiliary Space per Operation | Explanation |
 |---|---|---|---|
-| Đọc `A[i]` với `i` hợp lệ | `O(1)` | `O(1)` | Định vị từ chỉ số. |
-| Ghi `A[i]=x` với `i` hợp lệ | `O(1)` | `O(1)` | Thay một slot. |
-| Độ dài `len(A)` khi có trường `size` | `O(1)` | `O(1)` | Trả số phần tử đã lưu. |
-| Duyệt tất cả `n` phần tử | `O(n)` | `O(1)` nếu không tạo bản sao | Phải đọc lần lượt `n` slot. |
-| Tìm giá trị trong mảng chưa sắp xếp | `O(n)` trường hợp xấu nhất | `O(1)` | Có thể phải xem hết `n` phần tử. |
-| Tìm kiếm nhị phân trong mảng đã sắp xếp | `O(\log n)` | `O(1)` với triển khai lặp | Mỗi lần loại khoảng một nửa miền chỉ số. |
-| Chèn tại một chỉ số trong mảng động | `O(n)` trường hợp xấu nhất | `O(1)` nếu còn chỗ; có thể `O(n)` khi cấp lại | Dịch phần tử hoặc mở rộng bộ đệm. |
-| Xóa tại một chỉ số, giữ thứ tự | `O(n)` trường hợp xấu nhất | `O(1)` nếu không cấp lại | Dịch các phần tử phía sau. |
-| Thêm cuối mảng động | `O(1)` khấu hao; `O(n)` tại lần mở rộng | `O(1)` nếu còn chỗ; `O(n)` khi mở rộng | Phụ thuộc capacity. |
-| Xóa cuối mà không thu nhỏ bộ đệm | `O(1)` | `O(1)` | Chỉ giảm số phần tử logic. |
+| Read `A[i]` with valid `i` | `O(1)` | `O(1)` | Located directly from index. |
+| Write `A[i]=x` with valid `i` | `O(1)` | `O(1)` | Replaces one slot. |
+| Length `len(A)` when `size` field exists | `O(1)` | `O(1)` | Returns stored element count. |
+| Traverse all `n` elements | `O(n)` | `O(1)` if no copy is made | Must read `n` slots sequentially. |
+| Search value in unsorted array | `O(n)` worst case | `O(1)` | May have to inspect all `n` elements. |
+| Binary search in sorted array | `O(\log n)` | `O(1)` with iterative implementation | Each step discards roughly half the index range. |
+| Insert at an index in dynamic array | `O(n)` worst case | `O(1)` if room exists; possibly `O(n)` on reallocation | Shifts elements or expands buffer. |
+| Delete at an index, preserving order | `O(n)` worst case | `O(1)` if no reallocation | Shifts subsequent elements. |
+| Append at end of dynamic array | `O(1)` amortized; `O(n)` on resize | `O(1)` if room exists; `O(n)` on resize | Depends on capacity. |
+| Delete at end without shrinking buffer | `O(1)` | `O(1)` | Only decrements logical element count. |
 
-Mảng chứa `n` giá trị dùng `O(n)` bộ nhớ tổng thể trong biểu diễn thông thường, nhưng **mảng động** có thể dự trữ capacity lớn hơn size nên tiêu thụ thêm các slot chưa dùng. Việc thao tác đọc một slot `O(1)` không biến một phép xử lý tất cả phần tử thành `O(1)`: độ phức tạp phụ thuộc lượng công việc thực sự thực hiện.
+An array holding `n` values uses `O(n)` overall space in standard representations, though a **dynamic array** may reserve a capacity larger than its size and thus consume extra unused slots. Having `O(1)` slot-read cost does not make an operation over all elements `O(1)`: complexity depends on the actual amount of work performed.
 
-### 6.1. Một lưu ý về mảng đã sắp xếp
+### 6.1. A Note on Sorted Arrays
 
-Nếu `A` đã sắp xếp, **tìm giá trị** có thể dùng tìm kiếm nhị phân `O(\log n)` nhờ truy cập trực tiếp đến chỉ số giữa. Nhưng **chèn** giá trị mới đúng vị trí vẫn cần dịch phần tử `O(n)` trong trường hợp xấu nhất. Vì vậy, “tìm nhanh” và “cập nhật nhanh” là hai yêu cầu khác nhau.
+If `A` is sorted, **searching for a value** can use `O(\log n)` binary search thanks to direct access to the middle index. However, **inserting** a new value in its proper position still requires shifting elements in `O(n)` worst-case time. Thus, "fast search" and "fast update" are two separate requirements.
 
-## 7. Mảng nhiều chiều cũng là ánh xạ
+## 7. Multidimensional Arrays Are Also Mappings
 
-Mảng hai chiều kích thước `R\times C` được mô tả như ánh xạ từ **cặp chỉ số**:
+A two-dimensional array of dimensions `R\times C` is described as a mapping from **index pairs**:
 
 \[
 A : I_R\times I_C \to V.
 \]
 
-Ví dụ ma trận `2 × 3`:
+Example `2 × 3` matrix:
 
 ```text
           c=0   c=1   c=2
@@ -324,155 +324,155 @@ Ví dụ ma trận `2 × 3`:
     r=1   [ 9 |  2 |  7 ]
 ```
 
-`A[1][2]=7` theo cách viết truy cập hai chiều, và cặp `(1,2)` khác chỉ số `2` của một mảng một chiều.
+`A[1][2]=7` in 2D access notation, and the pair `(1,2)` differs from index `2` of a 1D array.
 
-Khi dữ liệu được lưu **theo hàng** (*row-major*) trong một vùng phẳng liên tiếp, cặp `(r,c)` ánh xạ tới chỉ số tuyến tính:
+When data is stored **row-major** in a contiguous flat region, the pair `(r,c)` maps to a linear index:
 
 \[
 \operatorname{offset}(r,c) = r\times C+c.
 \]
 
-Ví dụ `R=2, C=3`: `(1,2)` có offset `1×3+2=5`, tức phần tử thứ sáu trong vùng phẳng `[5,8,1,9,2,7]`. Nếu mỗi phần tử chiếm `w` byte, địa chỉ là `base + (r×C+c)×w`.
+For example, `R=2, C=3`: `(1,2)` has offset `1×3+2=5`, i.e., the sixth element in the flat region `[5,8,1,9,2,7]`. If each element occupies `w` bytes, the address is `base + (r×C+c)×w`.
 
-Một số hệ thống dùng **column-major** hoặc cho phép `stride` tùy chỉnh; công thức bố trí phải theo lựa chọn thực tế. Trong Python, `[[5,8,1], [9,2,7]]` là danh sách chứa tham chiếu tới các danh sách con; cách biểu diễn này không tự bảo đảm toàn bộ các số nằm trong một khối `2×3` liên tiếp. Nó còn có thể cho phép các hàng có độ dài khác nhau, khi đó miền cột hợp lệ phụ thuộc hàng.
+Some systems use **column-major** order or allow custom `stride`; the layout formula must match the actual choice. In Python, `[[5,8,1], [9,2,7]]` is a list containing references to sublists; this representation does not itself guarantee that all numbers reside in a single contiguous `2×3` block. It can also allow rows of different lengths, in which case the valid column domain depends on the row.
 
-### 7.1. Mảng chiều cao và ràng buộc chỉ số
+### 7.1. Higher-Dimensional Arrays and Index Bounds
 
-Với mảng ba chiều kích thước `D_1×D_2×D_3`, một miền chỉ số hình hộp có dạng:
+For a three-dimensional array of dimensions `D_1×D_2×D_3`, a box-shaped index domain has the form:
 
 \[
 I_{D_1}\times I_{D_2}\times I_{D_3}.
 \]
 
-Để kiểm tra truy cập `A[i][j][k]`, phải kiểm tra **từng tọa độ**: `0≤i<D_1`, `0≤j<D_2`, `0≤k<D_3`. Cách nhìn “ánh xạ từ bộ chỉ số tới giá trị” mở rộng tự nhiên từ một chiều sang nhiều chiều mà không phụ thuộc vào cú pháp `[][]` hay `[i,j]` của ngôn ngữ.
+To validate access `A[i][j][k]`, **each coordinate** must be checked: `0≤i<D_1`, `0≤j<D_2`, `0≤k<D_3`. The "mapping from an index tuple to a value" view generalizes naturally from one dimension to many without depending on a language's `[][]` or `[i,j]` syntax.
 
-## 8. Phân biệt mảng với bảng băm và danh sách liên kết
+## 8. Distinguishing Arrays from Hash Tables and Linked Lists
 
-Mảng là ánh xạ chỉ số sang phần tử, nhưng **không phải mọi ánh xạ đều nên cài bằng mảng**.
+An array is a mapping from indices to elements, but **not every mapping should be implemented with an array**.
 
-| Cấu trúc | Cách xác định phần tử | Tính chất đáng chú ý |
+| Structure | How Elements Are Identified | Notable Properties |
 |---|---|---|
-| **Mảng** | Chỉ số nguyên trong miền có cấu trúc, ví dụ `0..n-1` | Truy cập slot theo chỉ số `O(1)` khi biểu diễn liên tiếp. |
-| **Bảng băm** | Khóa thuộc tập khóa tổng quát, qua hàm băm và cơ chế xử lý va chạm | Tra cứu kỳ vọng thường `O(1)` với giả định thích hợp; không bảo đảm trật tự tuyến tính theo chỉ số. |
-| **Danh sách liên kết** | Đi theo các liên kết từ nút đầu để tìm vị trí | Truy cập phần tử theo vị trí thường `O(n)`; đổi liên kết tại nút đã biết có thể `O(1)`. |
+| **Array** | Integer index in a structured domain, e.g., `0..n-1` | `O(1)` indexed slot access when stored contiguously. |
+| **Hash table** | Key from a general key set, via hash function and collision handling | Expected `O(1)` lookup under suitable assumptions; does not guarantee linear index order. |
+| **Linked list** | Following links from the head node to reach a position | Positional access is typically `O(n)`; relinking at a known node can be `O(1)`. |
 
-Ví dụ, nếu cần lưu điểm của học sinh theo mã số từ `0` đến `999` và phần lớn mã đều được sử dụng, mảng có thể phù hợp: mã số được dùng trực tiếp như chỉ số. Nếu mã số là số nguyên rất lớn, phân tán như `10`, `1000000`, `987654321` nhưng chỉ có vài học sinh, tạo mảng dài gần một tỷ slot chỉ để lưu ba giá trị sẽ lãng phí bộ nhớ. Bảng băm hoặc cấu trúc ánh xạ thưa thường hợp lý hơn.
+For example, if you need to store student scores by ID from `0` to `999` and most IDs are used, an array can fit well: the ID is used directly as an index. If IDs are very large, sparse integers such as `10`, `1000000`, `987654321` for only a few students, allocating an array of nearly a billion slots just to store three values wastes memory. A hash table or sparse mapping structure is usually more reasonable.
 
-Một lưu ý: “mảng thưa” (*sparse array*) có thể được biểu diễn bằng một bảng băm hoặc cặp danh sách chỉ số và giá trị. Khi đó tính chất `O(1)` của **truy cập mảng liên tiếp** không tự chuyển nguyên vẹn sang mọi biểu diễn thưa.
+Note: a "sparse array" can be represented using a hash table or a list of index-value pairs. In that case, the `O(1)` property of **contiguous array access** does not automatically carry over unchanged to every sparse representation.
 
-### 8.1. Vai trò của ánh xạ chỉ số trong các cấu trúc khác
+### 8.1. Role of Index Mapping in Other Structures
 
-- **Stack bằng mảng:** vị trí đỉnh thường là `A[size-1]`; `push` thêm vào cuối, `pop` bỏ phần tử cuối. Khi mảng có chính sách tăng dung lượng phù hợp, `push` khấu hao `O(1)`.
-- **Queue bằng mảng vòng:** vị trí logic thứ `i` được ánh xạ tới slot vật lý `(head+i) mod capacity`; nhờ đó thêm/lấy đầu không cần dịch toàn bộ phần tử.
-- **Binary heap bằng mảng:** với chỉ số bắt đầu từ 0, nút `i` có hai con tại `2i+1`, `2i+2` nếu các chỉ số đó còn nhỏ hơn `size`; cha của `i>0` là `(i-1)//2`. Biểu diễn mảng tận dụng dạng gần hoàn chỉnh của heap.
-- **Đồ thị bằng ma trận kề:** ô `M[u][v]` biểu diễn quan hệ giữa hai đỉnh `u,v`; đây là ánh xạ từ **cặp chỉ số đỉnh** sang giá trị như `true/false` hoặc trọng số. Ma trận `V×V` thường cần `O(V^2)` bộ nhớ ngay cả khi có ít cạnh.
-- **Danh sách kề của đồ thị:** các láng giềng của một đỉnh có thể được lưu bằng mảng động; “list” trong tên không bắt buộc là linked list. Cách chọn lưu trữ tác động đến chi phí duyệt và cập nhật cạnh.
+- **Stack using an array:** the top position is typically `A[size-1]`; `push` appends at the end, `pop` removes the last element. With an appropriate growth policy, `push` is amortized `O(1)`.
+- **Queue using a circular array:** logical position `i` maps to physical slot `(head+i) mod capacity`; thus enqueue/dequeue at the front does not require shifting all elements.
+- **Binary heap using an array:** with 0-based indexing, node `i` has children at `2i+1` and `2i+2` if those indices are still less than `size`; the parent of `i>0` is `(i-1)//2`. The array representation exploits the nearly complete shape of the heap.
+- **Graph using an adjacency matrix:** cell `M[u][v]` represents the relationship between two vertices `u,v`; this is a mapping from a **vertex index pair** to a value such as `true/false` or a weight. A `V×V` matrix typically requires `O(V^2)` space even when there are few edges.
+- **Graph adjacency list:** the neighbors of a vertex can be stored in a dynamic array; "list" in the name does not mandate a linked list. The storage choice affects traversal and edge-update costs.
 
-Vì vậy, hiểu mảng ở mức ánh xạ chỉ số không chỉ giúp thao tác đúng với mảng mà còn giúp giải thích nhiều cấu trúc dữ liệu phức tạp hơn.
+Therefore, understanding arrays at the index-mapping level not only helps use arrays correctly, but also helps explain many more complex data structures.
 
-## 9. Ví dụ bài toán: thống kê điểm theo ngày
+## 9. Worked Example: Daily Statistics
 
-Một ứng dụng ghi doanh số của `7` ngày trong tuần, theo thứ tự từ ngày 0 đến ngày 6:
+An application records sales for the `7` days of the week, ordered from day 0 to day 6:
 
 ```python
 sales = [120, 80, 150, 100, 90, 180, 130]
 
-# Miền chỉ số hợp lệ là 0..6
+# Valid index domain is 0..6
 assert len(sales) == 7
 assert sales[0] == 120
 assert sales[6] == 130
 
-sales[3] = 110             # sửa doanh số ngày thứ tư
-weekly_total = sum(sales)  # phải duyệt 7 phần tử
+sales[3] = 110             # update Wednesday's sales
+weekly_total = sum(sales)  # must traverse 7 elements
 ```
 
-Ta có thể nhìn dữ liệu như ánh xạ:
+We can view the data as a mapping:
 
 ```text
 0 → 120    1 → 80     2 → 150    3 → 110
 4 → 90     5 → 180    6 → 130
 ```
 
-Vì chỉ số ngày là nguyên, liên tục và có giới hạn rõ, biểu diễn mảng là tự nhiên. Việc lấy doanh số ngày `i` với `i` hợp lệ có thể thực hiện `O(1)`; tính tổng cả tuần cần `O(n)` với `n` ngày.
+Because day indices are integers, contiguous, and clearly bounded, an array representation is natural. Retrieving sales for a valid day `i` can be done in `O(1)`; computing the weekly total requires `O(n)` for `n` days.
 
-Nếu yêu cầu thay đổi thành “lưu doanh số theo mã cửa hàng là chuỗi bất kỳ”, thì **bảng băm** có thể phù hợp hơn một mảng phải tự quy đổi mã chuỗi sang chỉ số. Nếu thêm khả năng **chèn một ngày vào giữa** và giữ thứ tự, cần tính đến chi phí dịch vị trí `O(n)` của mảng động.
+If the requirement changes to "store sales by arbitrary string store codes", then a **hash table** may fit better than an array that must convert string codes into indices itself. If we add the ability to **insert a day in the middle** while preserving order, we must account for the `O(n)` shifting cost of a dynamic array.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Mảng có `n` phần tử thì chỉ số cuối bằng `n`.” | Khi đếm từ 0, chỉ số cuối là `n-1`; `A[n]` vượt giới hạn. |
-| “Hai chỉ số khác nhau phải chứa hai giá trị khác nhau.” | Ánh xạ không đòi giá trị là duy nhất; `A[0]` có thể bằng `A[2]`. |
-| “Một slot đã cấp phát chắc chắn là phần tử logic hợp lệ.” | Mảng động có thể có `capacity>size`; chỉ `0≤i<size` thuộc miền chỉ số logic. |
-| “Ghi `A[i]=x` giống chèn `x` vào vị trí `i`.” | Ghi thay thế giữ nguyên độ dài; chèn làm tăng độ dài và có thể đổi chỉ số các phần tử sau. |
-| “`A[i]` luôn là một phép đọc có độ phức tạp `O(i)`.” | Mảng liên tiếp định vị slot trực tiếp `O(1)`; duyệt `O(i)` phù hợp hơn với danh sách liên kết. |
-| “Một lần `append` vào mảng động luôn `O(1)`.” | Một lần cấp lại bộ đệm có thể `O(n)`; `O(1)` là kết quả **khấu hao** với chính sách mở rộng thích hợp. |
-| “Các giá trị của Python `list` đều nằm liền nhau trong bộ nhớ.” | CPython `list` lưu các **tham chiếu** liên tiếp; đối tượng được trỏ tới có thể ở vị trí khác. |
-| “Mảng nhiều chiều nhất định lưu dưới dạng một khối phẳng liên tiếp.” | Cách bố trí phụ thuộc ngôn ngữ và biểu diễn; danh sách lồng nhau có thể gồm nhiều vùng riêng. |
-| “Chỉ số lúc nào cũng xác định cùng một phần tử qua mọi lần chèn/xóa.” | Chèn/xóa có thể dịch các vị trí; chỉ số xác định vị trí **trong trạng thái hiện tại**. |
+| "An array with `n` elements has last index `n`." | With 0-based indexing, the last index is `n-1`; `A[n]` is out of bounds. |
+| "Two different indices must hold two different values." | A mapping does not require values to be unique; `A[0]` can equal `A[2]`. |
+| "An allocated slot is definitely a valid logical element." | A dynamic array can have `capacity>size`; only `0≤i<size` belongs to the logical index domain. |
+| "Writing `A[i]=x` is the same as inserting `x` at index `i`." | Writing replaces in place and keeps length unchanged; inserting increases length and can shift subsequent indices. |
+| "`A[i]` is always an `O(i)` read operation." | A contiguous array locates the slot directly in `O(1)`; `O(i)` traversal applies to linked lists. |
+| "A single `append` to a dynamic array is always `O(1)`." | A buffer reallocation can take `O(n)`; `O(1)` is an **amortized** result under an appropriate growth policy. |
+| "The values of a Python `list` all sit contiguously in memory." | CPython `list` stores contiguous **references**; the pointed-to objects may live elsewhere. |
+| "A multidimensional array is necessarily stored as one flat contiguous block." | Layout depends on language and representation; nested lists may consist of multiple separate regions. |
+| "An index always identifies the same element across all insertions/deletions." | Insertions/deletions can shift positions; an index identifies a position **in the current state**. |
 
-### 10.1. Lỗi lập trình điển hình: lệch một đơn vị
+### 10.1. Classic Programming Bug: Off-by-One
 
 ```python
 values = [4, 8, 12]
 
-# Sai: range(len(values) + 1) tạo thêm i = 3, gây IndexError.
+# Wrong: range(len(values) + 1) produces an extra i = 3, causing IndexError.
 # for i in range(len(values) + 1):
 #     print(values[i])
 
-# Đúng: range(3) tạo các chỉ số 0, 1, 2.
+# Right: range(3) produces indices 0, 1, 2.
 for i in range(len(values)):
     print(values[i])
 ```
 
-Lỗi *off-by-one* xuất hiện khi nhầm khoảng **nửa mở** `[0,n)` với khoảng đóng `[0,n]`. Quy ước `[0,n)` rất hữu ích vì số lượng chỉ số đúng bằng `n`, và mảng rỗng có miền `[0,0)`.
+An *off-by-one* error occurs when confusing the **half-open** interval `[0,n)` with the closed interval `[0,n]`. The `[0,n)` convention is very helpful because the number of indices equals `n`, and an empty array has domain `[0,0)`.
 
-### 10.2. Giá trị và tham chiếu có thể khác nhau
+### 10.2. Values and References Can Differ
 
-Nếu mỗi slot lưu một **tham chiếu tới đối tượng có thể thay đổi**, hai chỉ số có thể trỏ tới **cùng một đối tượng**:
+If each slot stores a **reference to a mutable object**, two indices can point to **the same object**:
 
 ```python
-rows = [[] for _ in range(3)]  # ba danh sách con độc lập
+rows = [[] for _ in range(3)]  # three independent sublists
 rows[0].append("A")
 assert rows == [["A"], [], []]
 
-shared = [[]] * 3              # lặp lại ba tham chiếu tới cùng một list
+shared = [[]] * 3              # repeats three references to the same list
 shared[0].append("A")
 assert shared == [["A"], ["A"], ["A"]]
 ```
 
-Trong trường hợp `shared`, mỗi chỉ số vẫn ánh xạ tới đúng **một tham chiếu**; điều bất ngờ nằm ở việc các tham chiếu đó cùng trỏ tới một đối tượng có thể thay đổi. Phân biệt này đặc biệt hữu ích khi lưu cây, đồ thị hoặc các đối tượng lồng nhau trong mảng.
+In the `shared` case, each index still maps to exactly **one reference**; the surprise lies in those references pointing to the same mutable object. This distinction is especially useful when storing trees, graphs, or nested objects in arrays.
 
-## 11. Tự luyện tập
+## 11. Self-Practice
 
-**Bài 1 — Miền chỉ số.** Cho `A=[5,10,15,20,25]`. Xác định `I`, `A[0]`, `A[4]` và giải thích vì sao `A[5]` không hợp lệ theo quy ước bắt đầu từ 0.
+**Exercise 1 — Index Domain.** Given `A=[5,10,15,20,25]`. Determine `I`, `A[0]`, `A[4]` and explain why `A[5]` is invalid under 0-based indexing.
 
-*Gợi ý:* `I={0,1,2,3,4}`; hai giá trị lần lượt là `5` và `25`; `5\notin I`.
+*Hint:* `I={0,1,2,3,4}`; the two values are `5` and `25`, respectively; `5\notin I`.
 
-**Bài 2 — Cập nhật ánh xạ.** Từ `A=[2,4,6,8]`, thực hiện `set(A,2,99)`. Viết ánh xạ mới và nêu điều kiện bảo toàn các phần tử không bị sửa.
+**Exercise 2 — Updating a Mapping.** Starting from `A=[2,4,6,8]`, perform `set(A,2,99)`. Write the new mapping and state the preservation condition for unmodified elements.
 
-*Gợi ý:* `A'=[2,4,99,8]`; `A'[j]=A[j]` với mọi `j≠2`.
+*Hint:* `A'=[2,4,99,8]`; `A'[j]=A[j]` for all `j≠2`.
 
-**Bài 3 — Địa chỉ.** Một vùng mảng liên tiếp có địa chỉ bắt đầu `2048`, mỗi slot dài `8` byte. Tính địa chỉ `A[5]` và điều kiện về chiều dài để chỉ số này hợp lệ.
+**Exercise 3 — Addressing.** A contiguous array region has starting address `2048`, and each slot is `8` bytes long. Compute the address of `A[5]` and the length condition for this index to be valid.
 
-*Gợi ý:* `2048 + 5×8 = 2088`; cần `n≥6`.
+*Hint:* `2048 + 5×8 = 2088`; requires `n≥6`.
 
-**Bài 4 — Thay thế hay chèn?** Cho `A=[10,20,30]`. So sánh kết quả của `A[1]=15` và chèn `15` tại chỉ số `1` vào một mảng động.
+**Exercise 4 — Replace or Insert?** Given `A=[10,20,30]`. Compare the result of `A[1]=15` with inserting `15` at index `1` into a dynamic array.
 
-*Gợi ý:* Thay thế cho `[10,15,30]` (dài 3); chèn cho `[10,15,20,30]` (dài 4), `20` và `30` dịch vị trí.
+*Hint:* Replacing gives `[10,15,30]` (length 3); inserting gives `[10,15,20,30]` (length 4), shifting `20` and `30`.
 
-**Bài 5 — Mảng nhiều chiều.** Một ma trận phẳng lưu theo hàng có `4` hàng, `6` cột. Tính offset của `A[2][4]`, và cho biết cặp chỉ số `(4,2)` có hợp lệ không.
+**Exercise 5 — Multidimensional Array.** A flat row-major matrix has `4` rows and `6` columns. Compute the offset of `A[2][4]`, and state whether index pair `(4,2)` is valid.
 
-*Gợi ý:* `offset=2×6+4=16`; `(4,2)` không hợp lệ vì chỉ số hàng phải nhỏ hơn `4`.
+*Hint:* `offset=2×6+4=16`; `(4,2)` is invalid because the row index must be less than `4`.
 
-**Bài 6 — Phân tích chi phí.** Một hệ thống lưu hàng triệu số nguyên theo thứ tự, thường xuyên truy cập theo chỉ số, chỉ thêm ở cuối. Vì sao mảng động thường phù hợp hơn danh sách liên kết đơn?
+**Exercise 6 — Cost Analysis.** A system stores millions of integers in order, frequently accesses them by index, and only appends at the end. Why is a dynamic array usually more suitable than a singly linked list?
 
-*Gợi ý:* Truy cập chỉ số mảng là `O(1)` thay vì duyệt `O(n)` trong trường hợp xấu nhất; thêm cuối `O(1)` khấu hao với chính sách mở rộng phù hợp; duyệt mảng cũng thường tận dụng locality tốt.
+*Hint:* Array index access is `O(1)` instead of `O(n)` worst-case traversal; appending at the end is `O(1)` amortized with an appropriate growth policy; array traversal also typically benefits from good locality.
 
-**Bài 7 — Lựa chọn cấu trúc.** Cần ánh xạ một số ít khóa nguyên rất lớn, không liên tiếp, sang hồ sơ khách hàng. Có nên cấp một mảng độ dài bằng khóa lớn nhất cộng một?
+**Exercise 7 — Structure Choice.** You need to map a small number of very large, non-contiguous integer keys to customer records. Should you allocate an array of length equal to the largest key plus one?
 
-*Gợi ý:* Không nên mặc định làm vậy: miền chỉ số quá rộng và thưa gây lãng phí bộ nhớ. Có thể dùng bảng băm hoặc cấu trúc ánh xạ thưa.
+*Hint:* Generally no: an overly wide and sparse index domain wastes memory. A hash table or sparse mapping structure can be used instead.
 
 ---
 
-**Điểm cần nắm:** Mảng được hiểu trước hết là **ánh xạ từ miền chỉ số hợp lệ sang các phần tử**. Biểu diễn liên tiếp cho phép định vị slot theo chỉ số trong `O(1)`; thao tác thay thế giữ nguyên miền chỉ số, còn chèn/xóa thay đổi ánh xạ vị trí và thường đòi dịch phần tử. Hiểu rõ miền chỉ số, độ dài, dung lượng, bất biến và chi phí thực thi là cơ sở để sử dụng mảng đúng và quyết định khi nào nên chọn các cấu trúc dữ liệu khác.
+**Key Takeaway:** An array is understood first and foremost as a **mapping from a valid index domain to elements**. Contiguous representation enables `O(1)` indexed slot lookup; replacement preserves the index domain, while insertion/deletion changes the positional mapping and usually requires shifting elements. A solid grasp of index domains, length, capacity, invariants, and execution costs is the foundation for using arrays properly and deciding when to choose other data structures.

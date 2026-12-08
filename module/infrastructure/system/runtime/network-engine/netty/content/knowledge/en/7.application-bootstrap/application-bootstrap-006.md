@@ -1,26 +1,26 @@
-# option và childOption theo phạm vi Channel
+# `option` and `childOption` by Channel Scope
 
-## 1. Vấn đề: cùng là ChannelOption, nhưng cấu hình cho Channel nào?
+## 1. The Problem: Both Are ChannelOptions, but Which Channel Do They Configure?
 
-Khi khởi tạo TCP server bằng Netty, hai lời gọi nhìn rất giống nhau:
+When bootstrapping a TCP server in Netty, two calls look almost identical:
 
 ```java
 serverBootstrap.option(ChannelOption.SO_BACKLOG, 256);
 serverBootstrap.childOption(ChannelOption.TCP_NODELAY, true);
 ```
 
-Tại sao có hai phương thức? Vì một TCP server có **hai loại Channel với vai trò khác nhau**:
+Why are there two methods? Because a TCP server has **two Channel types with distinct roles**:
 
-- **Parent Channel** là listening channel, thường là `NioServerSocketChannel`. Nó bind địa chỉ/cổng và accept kết nối mới.
-- **Child Channel** là kết nối TCP đã được accept, thường là `NioSocketChannel`. Nó đọc/ghi dữ liệu ứng dụng và sở hữu `ChannelPipeline` xử lý từng client.
+- The **Parent Channel** is the listening channel, usually `NioServerSocketChannel`. It binds an address/port and accepts incoming connections.
+- A **Child Channel** is an accepted TCP connection, usually `NioSocketChannel`. It reads/writes application data and owns a `ChannelPipeline` serving that individual client.
 
-`ServerBootstrap.option(...)` cấu hình **parent listening Channel**. `ServerBootstrap.childOption(...)` cấu hình **những child Channel sẽ được accept**. Trong khi đó, `Bootstrap.option(...)` (không có tiền tố `child`) cấu hình **Channel mà Bootstrap tạo ra**, chẳng hạn một TCP client hoặc một UDP endpoint.
+`ServerBootstrap.option(...)` configures the **parent listening Channel**. `ServerBootstrap.childOption(...)` configures the **child Channels that will be accepted**. Meanwhile, `Bootstrap.option(...)` (without the `child` prefix) configures the **Channel created by Bootstrap**, such as a TCP client or UDP endpoint.
 
-Đây là chủ đề của chương **Khởi tạo ứng dụng** thuộc module **RUNTIME_NETWORK_ENGINE_NETTY**: xây dựng client/server mạng bất đồng bộ, hiểu `EventLoop`, `Channel`, pipeline, codec, TCP/UDP, quản lý `ByteBuf`, reference counting, backpressure, TLS và tránh chặn event loop. Chọn đúng phạm vi option là bước đầu giúp mỗi kết nối có hành vi mong muốn và giúp phép đo hiệu năng có ý nghĩa.
+This topic belongs to the **Application Bootstrap** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module: building asynchronous network clients/servers, understanding `EventLoop`, `Channel`, pipelines, codecs, TCP/UDP, managing `ByteBuf`, reference counting, backpressure, TLS, and avoiding blocking the event loop. Picking the right option scope is the first step to ensuring each connection behaves as intended and making performance measurements meaningful.
 
-Sau bài học, bạn cần phân biệt được parent/child, biết loại option áp dụng cho từng loại channel, hiểu thời điểm cấu hình có hiệu lực, đọc lại cấu hình trên channel thật và kiểm thử trường hợp sai phạm vi.
+After this lesson, you should be able to distinguish parent from child, know which options apply to each channel type, understand when configuration takes effect, read configuration back from live channels, and test for scope mismatches.
 
-## 2. Cây Channel của TCP server
+## 2. Channel Tree of a TCP Server
 
 ```mermaid
 flowchart TB
@@ -40,39 +40,39 @@ flowchart TB
     D --> PD["Child SocketChannel B\nread / write / Pipeline B"]
 ```
 
-**Luồng thực thi khái niệm:**
+**Conceptual execution flow:**
 
-1. Ứng dụng cấu hình `ServerBootstrap`: parent group, child group, loại server channel, các option và handler.
-2. Netty tạo **parent listening Channel** và áp dụng `option(...)` tương ứng khi khởi tạo/bind.
-3. Khi có client đến, parent accept TCP socket và tạo **child Channel**.
-4. Netty áp dụng cấu hình `childOption(...)` cho child channel, gắn `childHandler(...)` và đăng ký child với worker `EventLoopGroup`.
-5. Child tiếp nhận byte TCP; decoder, encoder và handler của ứng dụng hoạt động trong pipeline của child channel.
+1. The application configures `ServerBootstrap`: parent group, child group, server channel class, options, and handlers.
+2. Netty creates the **parent listening Channel** and applies `option(...)` during initialization/bind.
+3. When a client arrives, the parent accepts the TCP socket and creates a **child Channel**.
+4. Netty applies `childOption(...)` to the child channel, attaches `childHandler(...)`, and registers the child with the worker `EventLoopGroup`.
+5. The child receives TCP bytes; decoders, encoders, and application handlers execute inside the child channel's pipeline.
 
-Không có một parent riêng cho mỗi client. **Một listening channel thường quản lý việc accept cho rất nhiều child channel**, và một worker `EventLoop` có thể quản lý nhiều child channel. Mỗi child channel có cấu hình socket, trạng thái đọc/ghi và hàng đợi outbound của riêng nó.
+There is not a separate parent per client. **A single listening channel normally manages accepts for many child channels**, and a single worker `EventLoop` can manage many child channels. Each child channel maintains its own socket settings, read/write state, and outbound queue.
 
-### 2.1. Bốn cặp API cần đặt đúng chỗ
+### 2.1. Four API Pairs to Place Correctly
 
-| API | Phạm vi | Ý nghĩa |
+| API | Scope | Meaning |
 | --- | --- | --- |
-| `ServerBootstrap.option(option, value)` | **Parent** listening `ServerSocketChannel` | Thiết lập tùy chọn khi server channel được tạo/bind. |
-| `ServerBootstrap.childOption(option, value)` | **Child** TCP `SocketChannel` | Giá trị cấu hình ban đầu cho các kết nối được accept. |
-| `ServerBootstrap.handler(handler)` | Pipeline của **parent** | Xử lý sự kiện liên quan đến server listening channel khi cần. |
-| `ServerBootstrap.childHandler(handler)` | Pipeline của **mỗi child** | Gắn framing, codec, TLS và logic nghiệp vụ cho từng kết nối TCP. |
+| `ServerBootstrap.option(option, value)` | **Parent** listening `ServerSocketChannel` | Sets options when the server channel is created/bound. |
+| `ServerBootstrap.childOption(option, value)` | **Child** TCP `SocketChannel` | Initial configuration values for accepted connections. |
+| `ServerBootstrap.handler(handler)` | **Parent** pipeline | Handles events related to the listening server channel when needed. |
+| `ServerBootstrap.childHandler(handler)` | **Each child** pipeline | Installs framing, codecs, TLS, and business logic for each TCP connection. |
 
-Cặp `handler/childHandler` là **cấu hình pipeline**, còn `option/childOption` là **cấu hình ChannelConfig/socket**. Chúng cùng phân biệt parent và child nhưng thực hiện các công việc khác nhau.
+The `handler/childHandler` pair is **pipeline configuration**, whereas `option/childOption` is **ChannelConfig/socket configuration**. Both distinguish parent and child, yet perform different jobs.
 
-## 3. Option thường gặp theo đúng phạm vi
+## 3. Common Options by Scope
 
-### 3.1. Tùy chọn cho parent listening Channel
+### 3.1. Options for the Parent Listening Channel
 
-| Option | Thường đặt ở đâu? | Ý nghĩa và giới hạn |
+| Option | Usually Placed At | Meaning and Limits |
 | --- | --- | --- |
-| `ChannelOption.SO_BACKLOG` | `ServerBootstrap.option(...)` | Gợi ý độ dài hàng đợi kết nối chờ accept ở tầng socket. Hệ điều hành có thể giới hạn giá trị hiệu lực; **không phải** giới hạn tổng số client đang kết nối. |
-| `ChannelOption.SO_REUSEADDR` | `ServerBootstrap.option(...)` | Thiết lập socket option về tái sử dụng địa chỉ theo semantics của OS; thường hữu ích khi khởi động lại server, không mặc nhiên cho phép nhiều process cùng bind một địa chỉ/cổng. |
-| `ChannelOption.AUTO_READ` | Có thể áp dụng cho parent, khi thực sự muốn điều khiển việc accept/read trên listening channel | Tắt auto-read tại parent có thể ngăn việc tiếp tục nhận kết nối cho đến khi kích hoạt đọc lại; cần chính sách accept rõ ràng. |
-| Các option riêng cho parent transport | Tùy `ServerSocketChannelConfig` và OS | Chỉ dùng khi API/native transport hỗ trợ, có kiểm tra kết quả. |
+| `ChannelOption.SO_BACKLOG` | `ServerBootstrap.option(...)` | Hints length of socket pending-accept queue. The OS may cap the effective value; **not** a limit on total connected clients. |
+| `ChannelOption.SO_REUSEADDR` | `ServerBootstrap.option(...)` | Configures address reuse socket semantics per OS; commonly helpful on server restarts, does not automatically let multiple processes bind the same IP/port. |
+| `ChannelOption.AUTO_READ` | Applicable to parent when intentionally controlling accept/read on the listening channel | Disabling auto-read on parent can halt accepting new connections until reads are triggered again; requires an explicit accept policy. |
+| Parent transport-specific options | Depends on `ServerSocketChannelConfig` and OS | Use only when supported by the API/native transport, and verify the applied result. |
 
-Ví dụ:
+Example:
 
 ```java
 ServerBootstrap server = new ServerBootstrap()
@@ -82,22 +82,22 @@ ServerBootstrap server = new ServerBootstrap()
     .option(ChannelOption.SO_REUSEADDR, true);
 ```
 
-**Không hiểu `SO_BACKLOG = 256` là server chỉ cho 256 kết nối đồng thời.** Backlog liên quan đến hàng đợi trong giai đoạn tạo kết nối/accept, trong khi tổng số channel đang mở phụ thuộc file descriptors, RAM, giới hạn nghiệp vụ và hệ điều hành. Hành vi queue đầy còn phụ thuộc kernel và các cơ chế TCP.
+**Do not interpret `SO_BACKLOG = 256` as allowing only 256 concurrent connections.** Backlog pertains to the queue during connection establishment/accept, whereas total open channels depend on file descriptors, RAM, business limits, and OS settings. Full-queue behavior also depends on the kernel and TCP mechanisms.
 
-### 3.2. Tùy chọn cho child SocketChannel đã kết nối
+### 3.2. Options for Connected Child SocketChannels
 
-| Option | Thường đặt ở đâu? | Ý nghĩa và giới hạn |
+| Option | Usually Placed At | Meaning and Limits |
 | --- | --- | --- |
-| `ChannelOption.TCP_NODELAY` | `ServerBootstrap.childOption(...)` | Điều khiển Nagle trên TCP socket. Có thể giảm chờ cho message nhỏ nhưng tăng số gói/overhead; phải đo theo workload. |
-| `ChannelOption.SO_KEEPALIVE` | `childOption(...)` | Bật TCP keepalive ở tầng OS; không thay thế heartbeat, request timeout hoặc phát hiện lỗi nghiệp vụ. |
-| `ChannelOption.SO_SNDBUF` | `childOption(...)` | Đề xuất kích thước kernel socket send buffer; OS có thể điều chỉnh/giới hạn. |
-| `ChannelOption.SO_RCVBUF` | `childOption(...)` | Đề xuất kích thước kernel socket receive buffer; không đồng nghĩa kích thước một `ByteBuf` trong handler. |
-| `ChannelOption.AUTO_READ` | `childOption(...)` | Quy định channel tự động yêu cầu đọc dữ liệu; có thể điều khiển lúc runtime qua `channel.config().setAutoRead(...)`. |
-| `ChannelOption.WRITE_BUFFER_WATER_MARK` | `childOption(...)` | Ngưỡng cao/thấp cho mức pending outbound; phục vụ backpressure, **không phải** giới hạn bộ nhớ cứng. |
-| `ChannelOption.ALLOCATOR` | `childOption(...)` khi cần tùy biến | Chọn `ByteBufAllocator` cho child; nên dùng cùng chính sách allocator khi benchmark. |
-| `ChannelOption.RCVBUF_ALLOCATOR` | `childOption(...)` khi cần | Điều chỉnh chính sách chọn kích thước vùng nhận I/O, khác với `SO_RCVBUF` của kernel. |
+| `ChannelOption.TCP_NODELAY` | `ServerBootstrap.childOption(...)` | Controls Nagle's algorithm on TCP sockets. Can reduce delay for small messages at the cost of packet count/overhead; measure against workload. |
+| `ChannelOption.SO_KEEPALIVE` | `childOption(...)` | Enables OS-level TCP keepalive; does not replace heartbeats, request timeouts, or business failure detection. |
+| `ChannelOption.SO_SNDBUF` | `childOption(...)` | Hints kernel socket send buffer size; OS may adjust/cap. |
+| `ChannelOption.SO_RCVBUF` | `childOption(...)` | Hints kernel socket receive buffer size; not equivalent to the size of a single `ByteBuf` in a handler. |
+| `ChannelOption.AUTO_READ` | `childOption(...)` | Controls whether the channel automatically triggers reads; adjustable at runtime via `channel.config().setAutoRead(...)`. |
+| `ChannelOption.WRITE_BUFFER_WATER_MARK` | `childOption(...)` | High/low thresholds for pending outbound volume; for backpressure signaling, **not** a hard memory cap. |
+| `ChannelOption.ALLOCATOR` | `childOption(...)` when customizing | Chooses the `ByteBufAllocator` for children; keep allocator policy consistent when benchmarking. |
+| `ChannelOption.RCVBUF_ALLOCATOR` | `childOption(...)` when needed | Tunes I/O receive buffer sizing strategy, distinct from kernel `SO_RCVBUF`. |
 
-Ví dụ:
+Example:
 
 ```java
 server.childOption(ChannelOption.TCP_NODELAY, true)
@@ -109,53 +109,53 @@ server.childOption(ChannelOption.TCP_NODELAY, true)
       );
 ```
 
-Ở đây mức low watermark là **64 KiB**, high watermark là **256 KiB**. Khi outbound pending bytes vượt ngưỡng cao, Netty có thể báo child channel không còn writable; khi giảm xuống dưới ngưỡng thấp, channel có thể chuyển lại writable. Đây là **tín hiệu để ứng dụng điều tiết**, không tự ngăn mọi lời gọi `writeAndFlush()` hoặc khống chế queue do ứng dụng tạo ra.
+Here, the low watermark is **64 KiB** and the high watermark is **256 KiB**. When outbound pending bytes exceed the high threshold, Netty marks the child channel non-writable; when they drop below the low threshold, the channel becomes writable again. This is a **signal for the application to throttle**, not an automatic block on `writeAndFlush()` calls or application-created queues.
 
-### 3.3. Không phải option nào cũng có ý nghĩa trên mọi Channel
+### 3.3. Not Every Option Is Meaningful on Every Channel
 
-Một `ServerSocketChannel` chỉ nhận kết nối; nó không phải TCP socket đang gửi từng thông điệp ứng dụng. Bởi vậy `TCP_NODELAY` của **child SocketChannel** không có ý nghĩa tương ứng ở parent listening channel. Tương tự, `SO_BACKLOG` chỉ liên quan quá trình listen/bind, không phù hợp để cấu hình child channel đã kết nối.
+A `ServerSocketChannel` only accepts connections; it is not a TCP socket sending individual application messages. Consequently, `TCP_NODELAY` from a **child SocketChannel** makes no corresponding sense on the parent listening channel. Likewise, `SO_BACKLOG` relates solely to listening/binding and does not belong on an already-connected child channel.
 
-Một số option có tên chung nhưng có thể hỗ trợ khác nhau giữa transport NIO, Epoll và KQueue, giữa stream socket và datagram socket, hoặc giữa phiên bản Netty/OS. Với option không được `ChannelConfig` hiện tại hỗ trợ, việc set có thể không được áp dụng và Netty có thể ghi log cảnh báo tùy đường khởi tạo. **Không dựa vào việc code biên dịch để kết luận option đã có hiệu lực.** Hãy đọc lại config và kiểm tra hành vi thực tế.
+Some options share common names yet vary in support across NIO, Epoll, and KQueue transports, between stream and datagram sockets, or across Netty/OS versions. For options unsupported by the current `ChannelConfig`, setting them may have no effect and Netty may log a warning depending on initialization path. **Do not rely on code compiling to conclude an option took effect.** Read back the config and test actual runtime behavior.
 
-## 4. Ví dụ sai phạm vi và cách sửa
+## 4. Scope Mistakes and How to Fix Them
 
-### Sai 1: Tưởng `option(TCP_NODELAY)` áp dụng cho client đã accept
+### Mistake 1: Assuming `option(TCP_NODELAY)` Applies to Accepted Clients
 
 ```java
-// SAI phạm vi: cấu hình TCP_NODELAY lên parent listening Channel.
+// WRONG scope: setting TCP_NODELAY on the parent listening Channel.
 server.option(ChannelOption.TCP_NODELAY, true);
 ```
 
-Đoạn trên không đảm bảo `TCP_NODELAY` cho accepted connections; parent có thể không hỗ trợ option. Cấu hình đúng:
+This does not guarantee `TCP_NODELAY` on accepted connections; the parent may not even support the option. Correct configuration:
 
 ```java
 server.childOption(ChannelOption.TCP_NODELAY, true);
 ```
 
-### Sai 2: Đặt backlog vào childOption
+### Mistake 2: Putting Backlog in `childOption`
 
 ```java
-// SAI: accepted SocketChannel không phải listening Channel.
+// WRONG: an accepted SocketChannel is not a listening Channel.
 server.childOption(ChannelOption.SO_BACKLOG, 512);
 ```
 
-Sửa thành:
+Fix:
 
 ```java
 server.option(ChannelOption.SO_BACKLOG, 512);
 ```
 
-### Sai 3: Đặt watermark ở parent rồi mong chặn outbound trên các client
+### Mistake 3: Setting Watermark on Parent Expecting to Throttle Clients' Outbound
 
 ```java
-// SAI mục đích: parent không trực tiếp gửi phản hồi ứng dụng qua TCP child.
+// WRONG target: parent does not directly send application replies over child TCP.
 server.option(
     ChannelOption.WRITE_BUFFER_WATER_MARK,
     new WriteBufferWaterMark(64 * 1024, 256 * 1024)
 );
 ```
 
-Sửa:
+Fix:
 
 ```java
 server.childOption(
@@ -164,27 +164,27 @@ server.childOption(
 );
 ```
 
-Một parent channel có thể có `ChannelConfig` hỗ trợ một số option chung, nhưng việc đặt tại parent **không truyền giá trị sang child một cách tự động**. Phải chọn đúng đối tượng mang traffic cần điều tiết.
+A parent channel's `ChannelConfig` may support certain general options, but setting them on the parent **does not automatically propagate values down to children**. Always target the object carrying the traffic you intend to regulate.
 
-### Sai 4: Nghĩ `childOption` là cấu hình cho worker EventLoopGroup
+### Mistake 4: Thinking `childOption` Configures the Worker EventLoopGroup
 
 ```java
 server.group(bossGroup, workerGroup)
       .childOption(ChannelOption.TCP_NODELAY, true);
 ```
 
-`childOption` **không cấu hình trực tiếp** số thread, selector hay event loop; nó cấu hình từng child `Channel` được worker group quản lý. Số thread của worker group được lựa chọn tại bước tạo `EventLoopGroup`:
+`childOption` **does not directly configure** threads, selectors, or event loops; it configures each child `Channel` managed by the worker group. Worker thread count is chosen when creating the `EventLoopGroup`:
 
 ```java
 NioEventLoopGroup bossGroup = new NioEventLoopGroup(1);
 NioEventLoopGroup workerGroup = new NioEventLoopGroup(4);
 ```
 
-Một worker loop có thể xử lý nhiều child channels; `TCP_NODELAY` không tạo thêm thread hoặc tăng khả năng xử lý CPU của pipeline.
+One worker loop can handle many child channels; `TCP_NODELAY` does not spawn extra threads or increase pipeline CPU capacity.
 
-## 5. Ví dụ TCP server hoàn chỉnh với option và childOption
+## 5. Complete TCP Server Example with `option` and `childOption`
 
-Đoạn chương trình sau dùng API Netty 4.1.x quen thuộc. Nó có một parent listening channel, chấp nhận nhiều TCP clients, dùng framing theo dòng để tránh nhầm một lần đọc TCP với một message, và in lại cấu hình của child channel sau khi kết nối.
+The program below uses familiar Netty 4.1.x APIs. It has one parent listening channel, accepts multiple TCP clients, uses line-based framing to avoid confusing a TCP read with a message, and prints back each child channel's options upon connection.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -213,11 +213,11 @@ public final class ChannelOptionEchoServer {
                 .group(boss, workers)
                 .channel(NioServerSocketChannel.class)
 
-                // Chỉ parent Channel: bind/listen/accept.
+                // Parent Channel only: bind/listen/accept.
                 .option(ChannelOption.SO_BACKLOG, 256)
                 .option(ChannelOption.SO_REUSEADDR, true)
 
-                // Chỉ child Channels: TCP connections được accept.
+                // Child Channels only: accepted TCP connections.
                 .childOption(ChannelOption.TCP_NODELAY, true)
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
                 .childOption(ChannelOption.AUTO_READ, true)
@@ -254,7 +254,7 @@ public final class ChannelOptionEchoServer {
                                 @Override
                                 protected void channelRead0(
                                         ChannelHandlerContext ctx, String line) {
-                                    // I/O EventLoop: xử lý nhanh, không block.
+                                    // I/O EventLoop: keep fast, non-blocking.
                                     ctx.writeAndFlush("ECHO: " + line + "\n")
                                        .addListener(
                                            ChannelFutureListener.CLOSE_ON_FAILURE);
@@ -271,7 +271,7 @@ public final class ChannelOptionEchoServer {
                     }
                 });
 
-            // Chỉ dùng sync() trong main thread, không trong handler.
+            // Use sync() only on the main thread, never inside handlers.
             Channel listening = server.bind("127.0.0.1", 8080)
                                       .sync().channel();
 
@@ -291,24 +291,24 @@ public final class ChannelOptionEchoServer {
 }
 ```
 
-**Cách kiểm tra bằng tay:** chạy server, mở TCP client bằng `nc 127.0.0.1 8080` (khi môi trường có netcat) và gửi một dòng văn bản. Server trả về `ECHO: <dòng vừa gửi>`. Mỗi client tạo một child channel có các option riêng được cấu hình khi accept. Lệnh demo bind loopback; muốn phục vụ mạng bên ngoài phải chủ động chọn địa chỉ bind phù hợp cùng chính sách bảo mật.
+**Manual verification:** start the server, open a TCP client with `nc 127.0.0.1 8080` (where netcat is available), and send a line of text. The server replies `ECHO: <line sent>`. Each client creates a child channel with its own options applied at accept. This demo binds to loopback; serving external networks requires choosing an appropriate bind address alongside security policies.
 
-**Những điểm cần đọc ra từ ví dụ:**
+**Key takeaways from the example:**
 
-1. `SO_BACKLOG` được đặt bằng `option(...)` vì parent mới thực hiện bind/listen.
-2. `TCP_NODELAY`, `SO_KEEPALIVE` và watermark được đặt bằng `childOption(...)` vì chúng liên quan trực tiếp socket/ghi dữ liệu của từng client.
-3. `childHandler(...)` tạo pipeline cho từng child, trong đó `LineBasedFrameDecoder` chờ đủ dấu kết thúc dòng trước khi giải mã. Giới hạn frame 8.192 byte bảo vệ khỏi message quá dài.
-4. `channelActive()` đọc option từ **chính accepted Channel đang hoạt động**, tránh suy đoán từ các lời gọi trên bootstrap.
-5. `StringEncoder` nằm trước handler nghiệp vụ trên pipeline; khi business handler gọi `ctx.writeAndFlush(String)`, outbound sẽ đi ngược qua encoder để trở thành `ByteBuf`.
-6. `writeAndFlush()` trả về future để quan sát lỗi ghi. Thành công ở tầng Netty **không đồng nghĩa** ứng dụng client đã xử lý xong phản hồi.
-7. `sync()` trong `main` dùng chờ khởi động và đóng server; không gọi blocking wait trong `EventLoop`.
-8. Demo chưa có TLS, xác thực, quota connection, rate limiting, timeout idle hay xử lý toàn diện khi quá tải; phải bổ sung theo mục tiêu của hệ thống.
+1. `SO_BACKLOG` is set via `option(...)` because only the parent binds and listens.
+2. `TCP_NODELAY`, `SO_KEEPALIVE`, and watermarks are set via `childOption(...)` because they apply directly to each client's socket and outbound writes.
+3. `childHandler(...)` builds a pipeline per child, where `LineBasedFrameDecoder` waits for a line delimiter before decoding. An 8,192-byte frame limit protects against overly long messages.
+4. `channelActive()` reads options from **the active accepted Channel itself**, avoiding guesswork based on bootstrap calls.
+5. `StringEncoder` sits ahead of the business handler in the pipeline; when the business handler calls `ctx.writeAndFlush(String)`, outbound traverses backward through the encoder to become a `ByteBuf`.
+6. `writeAndFlush()` returns a future to observe write errors. Success at the Netty layer **does not mean** the client application finished processing the reply.
+7. `sync()` in `main` waits for server startup and shutdown; never make blocking waits on an `EventLoop`.
+8. This demo omits TLS, authentication, connection quotas, rate limiting, idle timeouts, and comprehensive overload handling; add those per system goals.
 
-Giá trị đọc bằng `getOption(...)` xác nhận trạng thái/config của Channel; ví dụ `SO_BACKLOG` được báo từ cấu hình parent **không tự chứng minh** kích thước hàng đợi accept thực tế của kernel đang bằng con số đó. Kiểm chứng năng lực accept cần đo ở môi trường triển khai.
+Reading a value via `getOption(...)` confirms the Channel's state/config; for example, `SO_BACKLOG` reported from parent config **does not itself prove** the kernel's actual accept queue size equals that number. Verifying accept capacity requires testing in the deployment environment.
 
-## 6. So sánh với Bootstrap dành cho TCP client
+## 6. Comparison with `Bootstrap` for TCP Clients
 
-`Bootstrap` là API thường dùng cho **một TCP client connection**. Nó không phân biệt parent/child vì không lắng nghe/accept kết nối:
+`Bootstrap` is the standard API for **one TCP client connection**. It has no parent/child distinction because it neither listens nor accepts connections:
 
 ```mermaid
 flowchart LR
@@ -316,11 +316,11 @@ flowchart LR
     B --> H["handler(...)"]
     O --> C["Client NioSocketChannel"]
     H --> C
-    C --> N["connect tới server"]
-    N --> P["Pipeline đọc/ghi TCP"]
+    C --> N["connect to server"]
+    N --> P["TCP read/write pipeline"]
 ```
 
-Ví dụ phần cấu hình client:
+Client configuration snippet:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -334,7 +334,7 @@ import io.netty.handler.codec.string.StringDecoder;
 import io.netty.handler.codec.string.StringEncoder;
 import java.nio.charset.StandardCharsets;
 
-// clientGroup cần được shutdownGracefully() khi ứng dụng dừng.
+// clientGroup must be shut down with shutdownGracefully() when the app stops.
 NioEventLoopGroup clientGroup = new NioEventLoopGroup(1);
 
 Bootstrap client = new Bootstrap()
@@ -351,21 +351,21 @@ Bootstrap client = new Bootstrap()
                 new StringDecoder(StandardCharsets.UTF_8));
             ch.pipeline().addLast(
                 new StringEncoder(StandardCharsets.UTF_8));
-            // Thêm handler nhận phản hồi của ứng dụng.
+            // Add application response handler.
         }
     });
 
-// client.connect("127.0.0.1", 8080) trả về ChannelFuture.
-// Dùng addListener(...) cho xử lý bất đồng bộ, không sync() trong EventLoop.
+// client.connect("127.0.0.1", 8080) returns a ChannelFuture.
+// Use addListener(...) for async handling, never sync() on an EventLoop.
 ```
 
-`CONNECT_TIMEOUT_MILLIS` có ý nghĩa trong quá trình một **outbound client channel** chủ động kết nối. Đặt nó ở `ServerBootstrap.childOption(...)` cho một accepted TCP channel không giải quyết việc client kết nối chậm, vì child đó vốn đã được accept. Client connect timeout cũng **khác** request timeout, TCP read timeout hay TLS handshake timeout.
+`CONNECT_TIMEOUT_MILLIS` is meaningful when an **outbound client channel** actively initiates a connection. Setting it in `ServerBootstrap.childOption(...)` on an accepted TCP channel does not handle slow connecting clients, since that child is already accepted. Client connect timeout is also **different** from request timeout, TCP read timeout, or TLS handshake timeout.
 
-Nếu cần tạo nhiều client connections bằng cùng một `Bootstrap`, các channel được tạo sau mỗi lời gọi connect sẽ nhận các option tương ứng. Mỗi channel vẫn có config và trạng thái riêng.
+When creating multiple client connections from one `Bootstrap`, every channel created per `connect` receives those options. Each channel still maintains its own config and state.
 
-## 7. UDP có childOption không?
+## 7. Does UDP Have `childOption`?
 
-**UDP endpoint thường dùng `Bootstrap`**, ví dụ `NioDatagramChannel` với `bind(...)`. Nó **không có bước TCP accept** tạo một `SocketChannel` mới cho mỗi peer gửi packet. Một datagram channel có thể nhận nhiều `DatagramPacket` từ các địa chỉ khác nhau.
+**UDP endpoints typically use `Bootstrap`**, such as `NioDatagramChannel` with `bind(...)`. There is **no TCP accept step** spawning a new `SocketChannel` for every peer sending packets. One datagram channel can receive many `DatagramPacket`s from distinct addresses.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -386,144 +386,144 @@ Bootstrap udp = new Bootstrap()
         @Override
         protected void channelRead0(
                 ChannelHandlerContext ctx, DatagramPacket packet) {
-            // Đọc packet.content() tại đây; nếu dùng async, copy/retain.
-            // DatagramPacket input được auto-release theo handler mặc định.
+            // Read packet.content() here; if passing async, copy/retain.
+            // Inbound DatagramPacket is auto-released by the default handler.
         }
     });
 
-// udp.bind(9000) trả về ChannelFuture.
-// Shutdown udpGroup sau khi đóng endpoint.
+// udp.bind(9000) returns a ChannelFuture.
+// Shut down udpGroup after closing the endpoint.
 ```
 
-`SO_RCVBUF` thuộc kernel socket receive buffer và có thể bị hệ điều hành điều chỉnh; nó không giới hạn trực tiếp tổng kích thước dữ liệu mà handler có thể giữ trong ứng dụng.
+`SO_RCVBUF` applies to the kernel socket receive buffer and may be adjusted by the OS; it does not directly cap the total data a handler retains in application memory.
 
-Một số tùy chọn dành cho UDP như `SO_BROADCAST` chỉ có ý nghĩa nếu ứng dụng cần broadcast và môi trường mạng/OS cho phép. `SO_BACKLOG` của listening TCP socket không áp dụng cho UDP, và không có `childOption` trong `Bootstrap` theo mô hình này.
+UDP-specific options such as `SO_BROADCAST` only make sense if the app needs broadcast and the network/OS permits it. `SO_BACKLOG` from listening TCP sockets does not apply to UDP, and there is no `childOption` on `Bootstrap` in this model.
 
-| Loại chương trình | Bootstrap | Channel được tạo | Cách cấu hình option |
+| Program Type | Bootstrap | Channel(s) Created | How Options Are Configured |
 | --- | --- | --- | --- |
-| TCP server | `ServerBootstrap` | Parent listening + nhiều child TCP | `option(...)` cho parent; `childOption(...)` cho child. |
-| TCP client | `Bootstrap` | Client `SocketChannel` | `option(...)` của client channel. |
-| UDP receiver/sender | `Bootstrap` | Một hoặc nhiều `DatagramChannel` theo cách tạo | `option(...)` cho từng datagram channel được tạo. |
-| HTTP/WebSocket TCP server | `ServerBootstrap` | Cùng mô hình parent/child TCP | Socket options theo parent/child; HTTP/WebSocket protocol ở child pipeline. |
+| TCP server | `ServerBootstrap` | Listening parent + multiple child TCPs | `option(...)` for parent; `childOption(...)` for children. |
+| TCP client | `Bootstrap` | Client `SocketChannel` | `option(...)` for the client channel. |
+| UDP receiver/sender | `Bootstrap` | One or more `DatagramChannel`s per creation | `option(...)` for each created datagram channel. |
+| HTTP/WebSocket TCP server | `ServerBootstrap` | Same parent/child TCP model | Socket options via parent/child; HTTP/WebSocket protocol in child pipeline. |
 
-## 8. Thời điểm option có hiệu lực và cấu hình động
+## 8. When Options Take Effect and Dynamic Configuration
 
-### 8.1. Cấu hình trên Bootstrap là cấu hình khởi tạo
+### 8.1. Bootstrap Settings Are Initialization Settings
 
-Thông thường, bạn cấu hình `ServerBootstrap` **trước** khi gọi `bind()`. Các option parent được áp dụng khi tạo/bind parent channel. Khi một kết nối mới được accept, Netty áp dụng child options cho child channel tương ứng.
+Normally, you configure `ServerBootstrap` **before** calling `bind()`. Parent options are applied when creating/binding the parent channel. Whenever a new connection is accepted, Netty applies child options to that child channel.
 
-Điều này có các hệ quả:
+This has clear consequences:
 
-- Nếu đổi `server.childOption(ChannelOption.TCP_NODELAY, false)` **sau khi server đã bind**, đừng kỳ vọng tất cả kết nối đang mở sẽ lập tức chuyển `TCP_NODELAY=false`. Child Channel đang tồn tại có config riêng.
-- Cập nhật cấu hình của một `Bootstrap` sau khi đã có kết nối **không phải cách đổi hàng loạt cấu hình những Channel đang hoạt động**.
-- Những option liên quan đến **bind/listen**, như backlog, thường cần thiết lập trước khi bind. Đổi trên parent sau bind không có nghĩa kernel tự mở rộng hàng đợi accept.
-- Khi muốn điều chỉnh một thuộc tính hỗ trợ thay đổi runtime, thao tác trên `channel.config()` của **đúng Channel** và kiểm tra giá trị hiệu lực.
+- Changing `server.childOption(ChannelOption.TCP_NODELAY, false)` **after the server has bound** will not instantly flip all open connections to `TCP_NODELAY=false`. Existing child Channels keep their own configs.
+- Mutating a `Bootstrap` after connections already exist **is not a mechanism for bulk-updating active Channels**.
+- Options tied to **bind/listen**, like backlog, generally must be set prior to bind. Changing them on the parent post-bind does not cause the kernel to expand the accept queue automatically.
+- To adjust a runtime-mutable property, act on `channel.config()` of **that exact Channel** and verify the effective value.
 
-Ví dụ điều chỉnh một child channel đang hoạt động:
+Example adjusting a live child channel:
 
 ```java
-// Chạy từ logic điều phối trên EventLoop của child Channel.
+// Run from orchestration logic on the child Channel's EventLoop.
 Channel channel = ctx.channel();
-channel.config().setAutoRead(false);  // Tạm ngừng chủ động đọc.
-channel.config().setAutoRead(true);   // Phải có điều kiện kích hoạt lại.
+channel.config().setAutoRead(false);  // Pause automatic reads.
+channel.config().setAutoRead(true);   // Must have a condition to re-enable.
 ```
 
-Đây chỉ là minh họa API. Trong ứng dụng thật, không gọi hai dòng liên tiếp vì chúng triệt tiêu mục đích điều tiết; hãy đặt logic rõ ràng và bảo đảm channel được bật đọc lại. Khi nhiều thành phần cùng quản lý `AUTO_READ`, cần tránh việc một thành phần bật đọc trong khi thành phần khác vẫn yêu cầu tạm dừng.
+This is purely an API illustration. In real apps, never put those two lines back-to-back since they cancel each other out; enforce clear gating logic so the channel reliably resumes reading. When multiple components control `AUTO_READ`, ensure one component does not re-enable reads while another still requires pausing.
 
-### 8.2. Đọc lại option trên Channel thật
+### 8.2. Reading Back Options on a Live Channel
 
-Bạn có thể lấy option qua:
+You can inspect options via:
 
 ```java
 // Parent:
 Integer backlog = listeningChannel.config()
     .getOption(ChannelOption.SO_BACKLOG);
 
-// Child (ví dụ trong channelActive):
+// Child (e.g., inside channelActive):
 Boolean noDelay = ctx.channel().config()
     .getOption(ChannelOption.TCP_NODELAY);
 WriteBufferWaterMark waterMark = ctx.channel().config()
     .getOption(ChannelOption.WRITE_BUFFER_WATER_MARK);
 ```
 
-Một số option có thể trả về `null` nếu không được hỗ trợ; một số option chịu ảnh hưởng và giới hạn của OS. Khi đo chính sách socket ở production, nên kết hợp kiểm tra `ChannelConfig` với công cụ quan sát socket/kernel phù hợp, thay vì dựa duy nhất vào log bootstrap.
+Some options may return `null` if unsupported; others are clamped or adjusted by the OS. When auditing socket policies in production, combine `ChannelConfig` inspection with OS socket/kernel observability tools rather than relying solely on bootstrap logs.
 
-### 8.3. Không giả định option giống nhau giữa NIO và native transports
+### 8.3. Do Not Assume Options Behave Identically Between NIO and Native Transports
 
-Cấu hình trên `NioServerSocketChannel` khác với cấu hình trên `EpollServerSocketChannel` hoặc `KQueueServerSocketChannel` ở những tính năng đặc thù hệ điều hành. Các `ChannelOption` phổ biến có thể dùng tương tự, nhưng **các option native riêng phải được kiểm tra theo transport và phiên bản được triển khai**.
+Settings on `NioServerSocketChannel` differ from `EpollServerSocketChannel` or `KQueueServerSocketChannel` on OS-specific features. Common `ChannelOption`s work similarly, but **native-only options must be verified against the deployed transport and version**.
 
-Nếu benchmark NIO và Epoll, giữ nhất quán các option hỗ trợ chung như `TCP_NODELAY`, socket buffer, watermark, số worker thread, payload, codec và TLS provider. Khi một transport hỗ trợ tùy chọn native mà bên kia không có, hãy ghi rõ đó là **bài thử khác biến số**, không gán mọi lợi ích cho việc chỉ đổi transport.
+When benchmarking NIO vs. Epoll, keep shared options identical—such as `TCP_NODELAY`, socket buffers, watermarks, worker thread count, payload, codecs, and TLS provider. If one transport enables a native option unavailable on the other, explicitly document that as an **altered variable** rather than attributing every difference solely to the transport swap.
 
-## 9. option và childOption liên quan thế nào đến backpressure?
+## 9. How Do `option` and `childOption` Relate to Backpressure?
 
-Cấu hình đúng `WRITE_BUFFER_WATER_MARK` trên **child channel** là bước khởi đầu để xử lý client đọc chậm. Nhưng ngưỡng watermark không tự điều tiết lượng dữ liệu ứng dụng tạo ra:
+Setting `WRITE_BUFFER_WATER_MARK` properly on the **child channel** is the starting point for handling slow-reading clients. Yet watermark thresholds alone do not throttle application data generation:
 
 ```mermaid
 flowchart LR
-    M["Handler sinh response"] --> W["Child Channel outbound queue"]
-    W --> S["TCP socket / client đọc"]
-    W -. "pending bytes vượt high watermark" .-> N["isWritable() = false"]
-    N --> P["Giảm tốc / tạm tạo response / bounded queue"]
+    M["Handler generates response"] --> W["Child Channel outbound queue"]
+    W --> S["TCP socket / client reads"]
+    W -. "pending bytes exceed high watermark" .-> N["isWritable() = false"]
+    N --> P["Slow down / pause responses / bounded queue"]
     P --> M
 ```
 
-Ví dụ cách nhận sự kiện writable ở handler:
+Example observing writability events in a handler:
 
 ```java
 @Override
 public void channelWritabilityChanged(ChannelHandlerContext ctx) {
     if (!ctx.channel().isWritable()) {
-        // Ứng dụng cần giảm/tạm dừng producer cho child channel này.
-        // Đồng thời áp dụng giới hạn queue và request in-flight.
+        // Application must slow/pause the producer for this child channel.
+        // Also enforce queue and in-flight request limits.
     } else {
-        // Khôi phục có kiểm soát khi outbound đã hạ tải.
+        // Resume cleanly once outbound pressure drops.
     }
     ctx.fireChannelWritabilityChanged();
 }
 ```
 
-**Không hiểu `isWritable()==true` là có thể write vô hạn.** Một message lớn có thể khiến pending bytes vượt watermark ngay sau đó; ứng dụng vẫn cần hạn mức bộ nhớ, số request chờ, timeout và chiến lược xử lý overload.
+**Do not assume `isWritable()==true` allows infinite writes.** A single large message can push pending bytes past the watermark immediately; the application still needs memory caps, pending-request bounds, timeouts, and overload strategies.
 
-`SO_SNDBUF` chỉ điều chỉnh buffer ở tầng kernel cho socket, còn `WRITE_BUFFER_WATER_MARK` theo dõi pending outbound trong Netty. Hai cơ chế nằm ở **những lớp khác nhau**. Tăng `SO_SNDBUF` không tự sửa hàng đợi ứng dụng không giới hạn.
+`SO_SNDBUF` only tunes the kernel socket buffer, while `WRITE_BUFFER_WATER_MARK` tracks pending outbound data inside Netty. The two mechanisms live at **different layers**. Increasing `SO_SNDBUF` will not fix an unbounded application queue.
 
-Trong hệ thống có nhiều client, một client đọc chậm có thể giữ nhiều `ByteBuf` outbound lâu hơn. Việc chuyển ownership của buffer cho `writeAndFlush()` phải đúng: không release sớm trong khi write còn dùng; nếu tự retain dữ liệu để broadcast cho nhiều child, cần tính chính xác mỗi reference được release ở đâu.
+In multi-client systems, one slow-reading client can hold outbound `ByteBuf`s alive longer. Transferring buffer ownership to `writeAndFlush()` must be handled accurately: never release early while a write is pending; if retaining data to broadcast across multiple children, track exactly where each reference is released.
 
-## 10. Những gì không thể cấu hình chỉ bằng ChannelOption
+## 10. What Cannot Be Configured via ChannelOption Alone
 
-`ChannelOption` chủ yếu điều khiển hành vi của channel/transport. Các yêu cầu sau cần cơ chế khác:
+`ChannelOption` mainly controls channel/transport behavior. The following requirements demand other mechanisms:
 
-| Yêu cầu | Cơ chế phù hợp | Vì sao không chỉ là option? |
+| Requirement | Suitable Mechanism | Why Not Just an Option? |
 | --- | --- | --- |
-| **TLS/HTTPS/WSS** | `SslContext` và `SslHandler` trong child pipeline | Cần handshake, certificate, mã hóa và xác minh peer. |
-| **TCP message framing** | `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder` | TCP là luồng byte không có message boundary. |
-| **JSON/protobuf codec** | Encoder/decoder trong `ChannelPipeline` | Biến đổi message theo protocol ứng dụng. |
-| **Idle timeout/heartbeat** | `IdleStateHandler` và quy tắc ứng dụng | TCP keepalive không đủ để biết request nghiệp vụ còn khỏe. |
-| **HTTP request size** | HTTP codec/aggregator có giới hạn và streaming logic | `SO_RCVBUF` không giới hạn một request HTTP ở tầng ứng dụng. |
-| **Backpressure đầy đủ** | Watermark + bounded queue + admission control | Outbound watermark không chặn mọi nguồn tạo task/buffer. |
-| **Số kết nối tối đa** | Admission control, tracking channel/limits, OS resources | `SO_BACKLOG` không giới hạn số active connections. |
-| **Không chặn EventLoop** | Handler ngắn, API async, bounded business executor | Đổi socket option không biến JDBC blocking thành async. |
+| **TLS/HTTPS/WSS** | `SslContext` and `SslHandler` in child pipeline | Needs handshake, certificates, encryption, and peer verification. |
+| **TCP message framing** | `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder` | TCP is an unframed byte stream without message boundaries. |
+| **JSON/protobuf codecs** | Encoders/decoders in `ChannelPipeline` | Transforms messages per application protocol. |
+| **Idle timeout/heartbeat** | `IdleStateHandler` and application rules | TCP keepalive cannot tell if business requests are healthy. |
+| **HTTP request size** | Bounded HTTP codecs/aggregators and streaming | `SO_RCVBUF` does not bound an application-level HTTP request. |
+| **Full backpressure** | Watermarks + bounded queues + admission control | Outbound watermarks do not stop upstream task/buffer producers. |
+| **Max connection cap** | Admission control, channel tracking/limits, OS limits | `SO_BACKLOG` does not cap active connections. |
+| **Non-blocking EventLoop** | Short handlers, async APIs, bounded business executors | Changing socket options does not turn blocking JDBC into async. |
 
-Ví dụ muốn thêm TLS cho mỗi accepted connection:
+Example adding TLS to each accepted connection:
 
 ```java
 @Override
 protected void initChannel(SocketChannel ch) {
-    // sslContext được tạo/cấu hình hợp lệ ở vòng đời ứng dụng.
-    // Trong production: certificate, private key, trust policy phù hợp.
+    // sslContext is created/configured cleanly in the application lifecycle.
+    // Production: valid certificate, private key, and trust policy.
     ch.pipeline().addLast(sslContext.newHandler(ch.alloc()));
     ch.pipeline().addLast(new LineBasedFrameDecoder(8192));
     ch.pipeline().addLast(new StringDecoder(StandardCharsets.UTF_8));
-    // Các handler nghiệp vụ khác.
+    // Other business handlers.
 }
 ```
 
-Ở đây `sslContext` là biến được tạo trước theo vai trò server. TLS mã hóa/giải mã nằm ở pipeline; `childOption(SO_KEEPALIVE, true)` không thể thay thế TLS hoặc xác thực client.
+Here `sslContext` is prebuilt for the server role. TLS encryption/decryption resides in the pipeline; `childOption(SO_KEEPALIVE, true)` cannot substitute for TLS or client authentication.
 
-## 11. Kiểm thử đúng phạm vi bằng kết nối thật
+## 11. Testing Scope Accurately with Real Connections
 
-`EmbeddedChannel` phù hợp để kiểm tra pipeline handler, framing, encode/decode và quản lý `ByteBuf` mà không mở socket. Tuy nhiên, **nó không tạo ServerSocketChannel thực và không thực hiện TCP accept**, nên **không đủ** để xác minh sự khác nhau giữa `ServerBootstrap.option` và `ServerBootstrap.childOption`.
+`EmbeddedChannel` is great for testing pipeline handlers, framing, encoding/decoding, and `ByteBuf` management without opening sockets. However, **it does not create a real `ServerSocketChannel` or perform TCP accept**, so it is **insufficient** to verify the difference between `ServerBootstrap.option` and `ServerBootstrap.childOption`.
 
-Để kiểm tra phạm vi option, một integration test dùng loopback socket sẽ trực tiếp xem parent và accepted child. Ví dụ JUnit 5 + Netty 4.1.x:
+To test option scoping, a loopback socket integration test directly inspects parent and accepted child. JUnit 5 + Netty 4.1.x example:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -580,7 +580,7 @@ class ChildOptionScopeTest {
                     }
                 });
 
-            // Port 0: hệ điều hành chọn một cổng còn trống.
+            // Port 0: OS picks an available port.
             listening = bootstrap.bind("127.0.0.1", 0)
                                  .sync().channel();
             assertEquals(Integer.valueOf(64), listening.config()
@@ -604,73 +604,73 @@ class ChildOptionScopeTest {
 }
 ```
 
-**Điều test xác minh:** parent có cấu hình backlog được khai báo; child accept có `TCP_NODELAY=true`. Nó **không** chứng minh backlog thực tế của kernel bằng 64 hoặc hiệu năng accept là 64 connections/s. Test mạng loopback cần được chạy trên một OS và phiên bản Netty hỗ trợ các option tương ứng; nếu cấu hình socket bị OS thay đổi, phải diễn giải theo khả năng của nền tảng.
+**What the test verifies:** parent has the declared backlog setting; accepted child has `TCP_NODELAY=true`. It does **not** prove the kernel's effective backlog is 64 or accept throughput is 64 connections/s. Loopback network tests must run on an OS and Netty version supporting those options; if socket options are adjusted by the OS, interpret results according to platform capabilities.
 
-**Bổ sung `EmbeddedChannel` cho codec:** có thể tạo riêng pipeline gồm `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder` và handler, rồi kiểm tra dữ liệu inbound bị chia làm hai lần `writeInbound()` vẫn thành một thông điệp. Với reference-counted `ByteBuf`, mọi buffer được test lấy ra phải release đúng ownership. Đây là **test logic**, còn kiểm tra phạm vi option thuộc integration test thực.
+**Complementing with `EmbeddedChannel` for codecs:** you can independently build a pipeline with `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, and handlers, verifying that inbound data split across two `writeInbound()` calls still forms one message. With reference-counted `ByteBuf`s, release every buffer pulled by the test per ownership rules. That tests **protocol logic**, while option-scope checks belong in real integration tests.
 
-## 12. Đo hiệu năng trước khi điều chỉnh socket option
+## 12. Measure Performance Before Tuning Socket Options
 
-Thay đổi option có thể tạo trade-off. Ví dụ bật `TCP_NODELAY` thường hữu ích với message nhỏ nhạy latency, nhưng có thể tăng số packet. Tăng `SO_RCVBUF`/`SO_SNDBUF` có thể phù hợp mạng RTT cao hoặc workload nhất định, nhưng gây áp lực tài nguyên khi hàng chục nghìn kết nối mở. Tăng watermark chỉ trì hoãn tín hiệu backpressure nếu producer vẫn quá nhanh.
+Changing options introduces trade-offs. Enabling `TCP_NODELAY` often helps latency-sensitive small messages, yet can raise packet counts. Increasing `SO_RCVBUF`/`SO_SNDBUF` can benefit high-RTT networks or specific workloads, yet strains memory when tens of thousands of connections are open. Raising watermarks merely delays backpressure signals if producers stay too fast.
 
-Một phép đo tốt giữ nguyên các điều kiện ngoài option cần thử:
+A sound benchmark holds every variable constant except the option under test:
 
-- **Workload:** số connections (idle/active), request/message arrival rate, payload size, request-response ratio.
-- **Runtime:** JVM/Netty version, transport NIO/Epoll/KQueue, số worker EventLoop, allocator, TLS provider, CPU/memory quota.
-- **Kết quả:** success throughput, latency p50/p95/p99, tỷ lệ timeout/lỗi, connect latency và connection churn.
-- **Tài nguyên:** CPU theo core, heap/direct memory, outbound pending bytes, queue depth, OS socket counts, TCP retransmission.
-- **Quy trình:** warm-up, mỗi lần chỉ đổi một option, đo nhiều lượt và công bố phạm vi sai số.
+- **Workload:** connection count (idle/active), request/message arrival rate, payload size, request-response ratio.
+- **Runtime:** JVM/Netty version, NIO/Epoll/KQueue transport, worker EventLoop count, allocator, TLS provider, CPU/memory quotas.
+- **Outcomes:** success throughput, p50/p95/p99 latency, timeout/error rate, connect latency, and connection churn.
+- **Resources:** per-core CPU, heap/direct memory, outbound pending bytes, queue depth, OS socket counts, TCP retransmissions.
+- **Methodology:** warm-up, change one option at a time, run multiple trials, and report variance.
 
-Bảng ví dụ **giả định**, không phải benchmark Netty đã thực hiện:
+**Hypothetical** example table, not a measured Netty benchmark:
 
-| Cấu hình | p50 | p99 | Success RPS | Pending outbound | Diễn giải |
+| Configuration | p50 | p99 | Success RPS | Pending Outbound | Interpretation |
 | --- | ---: | ---: | ---: | --- | --- |
-| `TCP_NODELAY=false` | 11 ms | 95 ms | 18.000 | Thấp | Baseline cần kiểm chứng. |
-| `TCP_NODELAY=true` | 9 ms | 66 ms | 18.000 | Thấp | Có thể giảm latency cho message nhỏ. |
-| Watermark high quá lớn, không điều tiết producer | 9 ms | 850 ms | 16.400 | Tăng liên tục | Buffer tích tụ; vấn đề là backpressure, không chỉ option. |
+| `TCP_NODELAY=false` | 11 ms | 95 ms | 18,000 | Low | Baseline requiring verification. |
+| `TCP_NODELAY=true` | 9 ms | 66 ms | 18,000 | Low | May cut latency for small messages. |
+| High watermark too large, unthrottled producer | 9 ms | 850 ms | 16,400 | Growing steadily | Buffer bloat; problem is backpressure, not just an option. |
 
-Để so công bằng, giữ cùng load generator và thời lượng đo. Nếu client thực tế gửi ít hơn khi server chậm (closed-loop), có thể che mất tail latency do **coordinated omission**; đo cả offered load và achieved success load. Không kết luận cấu hình nhanh hơn nếu p99 đẹp nhưng lỗi/timeout tăng hoặc workload đã thay đổi.
+For fair comparison, keep the same load generator and run duration. If a closed-loop client slows down when the server slows, tail latency can be hidden by **coordinated omission**; record both offered load and achieved success load. Never conclude a config is faster if p99 looks nicer while error/timeout rates climbed or the workload changed.
 
-## 13. Bảng chẩn đoán nhanh
+## 13. Quick Diagnostic Table
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng sửa |
+| Symptom | Check First | Remedy |
 | --- | --- | --- |
-| `TCP_NODELAY` không đúng như kỳ vọng trên client được accept | Đã đặt `option` thay vì `childOption`? Đọc `child.config().getOption(...)`. | Chuyển sang `childOption(ChannelOption.TCP_NODELAY, ...)`. |
-| Backlog đã cấu hình nhưng server không chịu được lượng kết nối lớn | Nhầm `SO_BACKLOG` với số active connections? Kernel/FD/CPU có giới hạn? | Đo accept queue, connection count, file descriptor và load. |
-| Client TCP chủ động connect timeout không như mong đợi | Đặt `CONNECT_TIMEOUT_MILLIS` ở đâu? | Đặt trên `Bootstrap.option(...)` của client; bổ sung request/TLS timeouts riêng. |
-| UDP endpoint không nhận cấu hình | Có dùng `Bootstrap.option` trên `DatagramChannel`? Option có tương thích transport không? | Kiểm tra `ChannelConfig` của datagram socket, log và OS. |
-| Server bind được nhưng child không xử lý dữ liệu | Codec/handler gắn vào `handler` thay vì `childHandler`? | Gắn pipeline nghiệp vụ vào `childHandler(...)`. |
-| `AUTO_READ=false` khiến client “đứng im” | Channel nào bị dừng đọc, có điều kiện bật lại? | Xây chính sách resume đúng lifetime và lý do pause. |
-| Pending writes/heap tăng mãi dù đặt watermark | Có producer không kiểm tra `isWritable()` hoặc queue không giới hạn? | Điều tiết producer, giới hạn in-flight và queue. |
-| Lỗi khi dùng native transport | Option không được hỗ trợ hoặc thư viện native không tương thích? | Kiểm tra API theo transport, availability và OS cụ thể. |
-| p99 cao dù socket option đã “tối ưu” | EventLoop bị blocking, codec/TLS nặng, DB chậm, client đọc chậm? | Profile end-to-end và sửa nút cổ chai thực tế. |
+| `TCP_NODELAY` not behaving as expected on accepted clients | Did you set `option` instead of `childOption`? Inspect `child.config().getOption(...)`. | Move to `childOption(ChannelOption.TCP_NODELAY, ...)`. |
+| Backlog configured yet server cannot handle heavy connection bursts | Confused `SO_BACKLOG` with active connections? Kernel/FD/CPU limits? | Measure accept queue, connection count, file descriptors, and load. |
+| Active TCP client connect timeout behaves unexpectedly | Where was `CONNECT_TIMEOUT_MILLIS` placed? | Place on client `Bootstrap.option(...)`; add separate request/TLS timeouts. |
+| UDP endpoint ignores settings | Used `Bootstrap.option` on `DatagramChannel`? Transport supports option? | Inspect datagram socket's `ChannelConfig`, logs, and OS. |
+| Server binds cleanly but children process no data | Codecs/handlers attached to `handler` instead of `childHandler`? | Attach business pipeline inside `childHandler(...)`. |
+| `AUTO_READ=false` leaves client "stuck" | Which Channel paused reads, and what re-enables it? | Implement resume policy tied to lifetime and pause reason. |
+| Pending writes/heap keep growing despite watermark | Producer ignores `isWritable()` or uses an unbounded queue? | Throttle producer, cap in-flight items and queues. |
+| Errors using native transport | Option unsupported or incompatible native library? | Check transport API, availability, and target OS. |
+| High p99 despite "optimized" socket options | Blocking on EventLoop, heavy codecs/TLS, slow DB, slow-reading clients? | Profile end-to-end and fix the actual bottleneck. |
 
-## 14. Bài thực hành và câu hỏi tự kiểm tra
+## 14. Practice Exercises and Self-Check Questions
 
-### Bài thực hành A — quan sát phạm vi Channel
+### Practice A — Observe Channel Scopes
 
-Dùng TCP server ở mục 5; chạy hai client đồng thời. Ghi lại ID parent listening channel, ID của hai child, `SO_BACKLOG` parent, `TCP_NODELAY` và `SO_KEEPALIVE` trên mỗi child. Thử cố tình chuyển `TCP_NODELAY` từ `childOption` sang `option` trong môi trường test: đọc log về option không được hỗ trợ (nếu có) và đọc lại config trên child để biết kết quả. Sau đó sửa lại.
+Use the TCP server from Section 5; run two concurrent clients. Record the parent listening channel ID, the two child IDs, parent `SO_BACKLOG`, and `TCP_NODELAY` plus `SO_KEEPALIVE` on each child. In a test environment, temporarily move `TCP_NODELAY` from `childOption` to `option`: read any unsupported-option logs and inspect child config afterward to see the effect. Then fix it back.
 
-### Bài thực hành B — thay đổi runtime có kiểm soát
+### Practice B — Controlled Runtime Changes
 
-Tạo một handler theo dõi `channelWritabilityChanged()` và `isWritable()`. Mô phỏng client đọc chậm, theo dõi queue/outbound. Khi nước lên ngưỡng, tạm giảm producer hoặc điều khiển `AUTO_READ` có điều kiện bật lại. Chỉ thay đổi **child channel** cần điều tiết; đo xem các child khác có bị ảnh hưởng hay không.
+Build a handler monitoring `channelWritabilityChanged()` and `isWritable()`. Simulate a slow-reading client and watch the queue/outbound state. When high water is hit, pause/throttle the producer or toggle `AUTO_READ` with a re-enable condition. Modify only the **child channel** needing throttling; verify other children are unaffected.
 
-### Bài thực hành C — phân biệt option với protocol
+### Practice C — Distinguish Options from Protocols
 
-Tạo hai pipeline cho TCP child: một plain TCP có length-prefixed framing; một có `SslHandler` đứng trước framing để chạy TLS. Giữ cùng `childOption(TCP_NODELAY, true)`. Giải thích vì sao socket option chỉ giải quyết tầng transport, còn TLS, message boundary và business protocol do handler/codec đảm nhận.
+Create two TCP child pipelines: one plain TCP with length-prefixed framing; one with `SslHandler` before framing for TLS. Keep `childOption(TCP_NODELAY, true)` identical. Explain why socket options address only the transport layer while TLS, message boundaries, and business protocols are handled by pipeline handlers/codecs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `ServerBootstrap.option(...)` và `childOption(...)` tác động lên những channel nào?
-2. Vì sao đặt `TCP_NODELAY` trên parent listening channel không cấu hình cho các accepted TCP connections?
-3. Tại sao `SO_BACKLOG=256` không có nghĩa server chỉ nhận tối đa 256 kết nối?
-4. Khi viết TCP client bằng `Bootstrap`, có cần dùng `childOption` không? Tại sao?
-5. Với UDP `NioDatagramChannel`, điểm khác biệt nào khiến mô hình parent/child của TCP không áp dụng?
-6. Sau khi gọi `bind()`, đổi childOption trên bootstrap có tự cập nhật mọi child channel đang tồn tại không?
-7. Nếu cần đổi hành vi đọc của một connection đang hoạt động, nên chỉnh ở bootstrap hay `channel.config()`?
-8. `WRITE_BUFFER_WATER_MARK` khác `SO_SNDBUF` như thế nào?
-9. Vì sao `childOption(SO_KEEPALIVE,true)` không thay thế `IdleStateHandler` và request timeout?
-10. Vì sao `EmbeddedChannel` một mình không chứng minh được `childOption` đã áp dụng cho accepted socket?
-11. Khi so NIO với Epoll, việc đổi cả số worker và socket options cùng lúc làm kết luận bị sai lệch thế nào?
-12. Vì sao TLS, codec, authentication và quản lý `ByteBuf` vẫn cần pipeline dù các socket options đều đúng?
+1. Which channels do `ServerBootstrap.option(...)` and `childOption(...)` affect?
+2. Why doesn't setting `TCP_NODELAY` on the parent listening channel configure accepted TCP connections?
+3. Why doesn't `SO_BACKLOG=256` mean the server only accepts up to 256 connections?
+4. When writing a TCP client with `Bootstrap`, do you use `childOption`? Why?
+5. With a UDP `NioDatagramChannel`, what difference makes TCP's parent/child model inapplicable?
+6. After `bind()` succeeds, does updating `childOption` on the bootstrap automatically update existing child channels?
+7. If you need to change read behavior on an active connection, should you adjust the bootstrap or `channel.config()`?
+8. How does `WRITE_BUFFER_WATER_MARK` differ from `SO_SNDBUF`?
+9. Why doesn't `childOption(SO_KEEPALIVE, true)` replace `IdleStateHandler` and request timeouts?
+10. Why can't `EmbeddedChannel` alone prove that `childOption` was applied to accepted sockets?
+11. When comparing NIO vs. Epoll, how does changing both worker counts and socket options simultaneously skew conclusions?
+12. Why are TLS, codecs, authentication, and `ByteBuf` management still needed in the pipeline even when all socket options are correct?
 
-**Ghi nhớ:** `option` và `childOption` khác nhau vì **phạm vi Channel**, không phải vì một phương thức “mạnh hơn”. Với TCP server, hãy xem **parent** là socket *listen/accept* và **child** là socket *đọc/ghi dữ liệu cho mỗi client*. Với TCP client hoặc UDP endpoint dùng `Bootstrap`, `option` áp dụng cho channel mà bootstrap tạo. Sau khi cấu hình, **đọc lại trên channel thật và đo hành vi** để tránh những giả định gây lỗi hoặc làm sai kết luận hiệu năng.
+**Remember:** `option` and `childOption` differ by **Channel scope**, not because one method is "stronger." For a TCP server, treat **parent** as the *listen/accept* socket and **child** as the *per-client read/write* socket. For TCP clients or UDP endpoints using `Bootstrap`, `option` applies to the channel created by bootstrap. After configuring, **read back from live channels and measure behavior** to avoid assumptions that cause bugs or skew performance conclusions.

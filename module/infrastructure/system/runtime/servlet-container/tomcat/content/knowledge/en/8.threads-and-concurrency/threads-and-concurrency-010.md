@@ -1,14 +1,14 @@
-# Luồng ứng dụng tự tạo và trách nhiệm quản lý vòng đời
+# Application-Created Threads and Lifecycle Management Responsibilities
 
-Tomcat sử dụng thread để xử lý request, quản lý connector và thực hiện công việc nền của container. Ứng dụng web cũng có thể cần chạy tác vụ bất đồng bộ, gửi thông báo, xử lý lịch hoặc tạo báo cáo. Khi ứng dụng tự tạo thread hay thread pool, ứng dụng phải chịu trách nhiệm quản lý toàn bộ vòng đời của chúng.
+Tomcat uses threads to process requests, manage connectors, and perform background container work. Web applications may also need to run asynchronous tasks, send notifications, run scheduled jobs, or generate reports. Whenever an application creates its own threads or thread pools, the application bears full responsibility for managing their entire lifecycle.
 
-Nếu thread tiếp tục chạy sau khi ứng dụng bị undeploy hoặc reload, nó có thể giữ class loader của ứng dụng trong bộ nhớ, tiếp tục truy cập tài nguyên đã đóng hoặc làm Tomcat không dừng sạch. Vì vậy, quản lý thread là một phần của vòng đời ứng dụng web, không chỉ là lựa chọn kỹ thuật để chạy song song.
+If a thread continues running after an application is undeployed or reloaded, it can keep the application's class loader pinned in memory, continue accessing closed resources, or prevent Tomcat from shutting down cleanly. Therefore, thread management is part of the web application lifecycle, not merely a technical choice for parallel execution.
 
-## 1. Thread trong một ứng dụng chạy trên Tomcat
+## 1. Threads in an Application Running on Tomcat
 
-### 1.1. Tomcat đã có thread pool xử lý request
+### 1.1. Tomcat Already Has a Request-Processing Thread Pool
 
-Với HTTP Connector, Tomcat tiếp nhận kết nối và phân phối công việc xử lý request tới worker thread. Thread pool của container được cấu hình qua Connector hoặc Executor. Ví dụ:
+With an HTTP Connector, Tomcat accepts connections and dispatches request-processing work to worker threads. The container's thread pool is configured via the Connector or an Executor. Example:
 
 ~~~xml
 <Connector
@@ -19,89 +19,89 @@ Với HTTP Connector, Tomcat tiếp nhận kết nối và phân phối công vi
     acceptCount="100" />
 ~~~
 
-Trong cấu hình đơn giản này, Tomcat dùng thread pool của Connector để xử lý request. Mỗi request đồng bộ thường chiếm một worker thread trong thời gian servlet và các filter xử lý request đó.
+In this simple configuration, Tomcat uses the Connector's thread pool to handle requests. Each synchronous request typically occupies a worker thread while the servlet and filters process that request.
 
-Với NIO, một socket keep-alive đang idle không nhất thiết chiếm worker thread trong toàn bộ thời gian chờ. Thread pool chủ yếu phục vụ công việc xử lý request, trong khi connector quản lý socket và sự kiện I/O.
+With NIO, an idle keep-alive socket does not necessarily occupy a worker thread for the entire wait period. The thread pool mainly serves request processing work, while the connector manages sockets and I/O events.
 
-Ứng dụng không sở hữu các worker thread này. Không tự ý dừng, đổi tên, thay đổi priority, thay context class loader hoặc lưu tham chiếu lâu dài tới thread xử lý request của Tomcat.
+The application does not own these worker threads. Do not arbitrarily stop them, rename them, change their priority, alter their context class loader, or store long-lived references to Tomcat's request-processing threads.
 
-### 1.2. Khi nào ứng dụng cần thread riêng?
+### 1.2. When Does an Application Need Its Own Threads?
 
-Một ứng dụng có thể cần xử lý công việc ngoài request hiện tại, chẳng hạn:
+An application may need to handle work outside the current request, such as:
 
-- Tạo báo cáo lớn sau khi người dùng gửi yêu cầu.
-- Gửi email hoặc thông báo sau khi lưu dữ liệu.
-- Xử lý một batch nhỏ theo lịch.
-- Nhận và xử lý sự kiện nội bộ.
-- Thực hiện tác vụ I/O độc lập với vòng đời response.
-- Chạy tác vụ nền có chu kỳ như đồng bộ dữ liệu hoặc dọn dữ liệu hết hạn.
+- Generating a large report after a user submits a request.
+- Sending emails or notifications after saving data.
+- Processing a small scheduled batch.
+- Consuming and handling internal events.
+- Performing I/O tasks independent of the response lifecycle.
+- Running periodic background tasks such as data synchronization or cleaning up expired records.
 
-Ví dụ, endpoint nhận yêu cầu tạo báo cáo. Nếu xử lý đồng bộ, client phải giữ request mở trong toàn bộ thời gian tạo báo cáo. Ứng dụng có thể chuyển công việc sang executor và trả trạng thái đã tiếp nhận. Tuy nhiên, nếu công việc cần đảm bảo không mất khi JVM dừng, hàng đợi bền vững hoặc job scheduler bên ngoài thường phù hợp hơn một thread trong bộ nhớ.
+For example, an endpoint receives a report generation request. If processed synchronously, the client must keep the request open for the entire report generation duration. The application can offload work to an executor and return an accepted status. However, if work must not be lost when the JVM stops, a persistent queue or external job scheduler is usually more suitable than an in-memory thread.
 
-### 1.3. Thread ứng dụng và thread container
+### 1.3. Application Threads vs. Container Threads
 
-| Loại thread | Ai tạo và quản lý | Vòng đời |
+| Thread Type | Who Creates and Manages It | Lifecycle |
 |---|---|---|
-| Worker thread của Connector | Tomcat | Theo vòng đời Connector/Executor |
-| Thread của Catalina hoặc thành phần Tomcat | Tomcat | Theo vòng đời container |
-| Thread do ứng dụng tạo bằng new Thread | Ứng dụng | Ứng dụng phải dừng và giải phóng |
-| Worker của ExecutorService do ứng dụng tạo | Ứng dụng | Ứng dụng phải shutdown khi Context dừng |
-| Thread do thư viện bên thứ ba tạo | Phụ thuộc thư viện và cách tích hợp | Cần xác định rõ API start/close của thư viện |
-| Thread được cấp bởi một managed runtime bên ngoài | Runtime quản lý | Theo hợp đồng của runtime đó |
+| Connector worker thread | Tomcat | Follows Connector/Executor lifecycle |
+| Catalina or Tomcat component thread | Tomcat | Follows container lifecycle |
+| Thread created by app with `new Thread` | Application | Application must stop and release it |
+| Worker of app-created `ExecutorService` | Application | Application must shut down when Context stops |
+| Thread created by third-party library | Depends on library and integration | Must explicitly identify library start/close APIs |
+| Thread provided by an external managed runtime | Managed by runtime | Follows that runtime's contract |
 
-Ranh giới sở hữu rất quan trọng. Ứng dụng chỉ nên quản lý thread hoặc executor do chính ứng dụng tạo, hoặc tài nguyên mà hợp đồng của thư viện giao cho ứng dụng quản lý.
+Ownership boundaries matter. An application should only manage threads or executors it created itself, or resources whose library contract delegates management to the application.
 
-## 2. Vì sao thread tự tạo phải gắn với vòng đời web application?
+## 2. Why Must Self-Created Threads Be Bound to the Web Application Lifecycle?
 
-### 2.1. WAR có thể bị reload hoặc undeploy
+### 2.1. WARs Can Be Reloaded or Undeployed
 
-Tomcat có thể dừng một Context để undeploy, deploy lại WAR hoặc reload ứng dụng. Trong quá trình đó, class loader của ứng dụng có thể được giải phóng sau khi các thành phần liên quan đã dừng và không còn tham chiếu.
+Tomcat can stop a Context to undeploy, redeploy a WAR, or reload an application. During that process, the application's class loader can be garbage-collected once related components have stopped and no references remain.
 
-Nếu ứng dụng tạo một thread chạy vô hạn mà không dừng nó, thread vẫn tồn tại sau khi Context dừng. Thread có thể tiếp tục giữ:
+If an application creates an indefinitely running thread without stopping it, the thread survives after the Context stops. That thread may continue holding:
 
-- Class loader của web application.
-- Các class và object được nạp từ WEB-INF/classes hoặc WEB-INF/lib.
-- ServletContext, service, cache hoặc datasource đã bị đóng.
-- ThreadLocal chứa dữ liệu gắn với request hoặc người dùng.
-- Các tài nguyên hệ thống như socket, file, scheduler hoặc connection.
+- The web application's class loader.
+- Classes and objects loaded from `WEB-INF/classes` or `WEB-INF/lib`.
+- A closed `ServletContext`, service, cache, or datasource.
+- `ThreadLocal` values containing request- or user-bound data.
+- System resources such as sockets, files, schedulers, or connections.
 
-Khi đó, redeploy nhiều lần có thể làm tăng số thread và bộ nhớ theo thời gian. Đây là một dạng resource leak và có thể dẫn tới memory leak của web application class loader.
+Repeated redeploys can then cause thread counts and memory usage to grow over time. This is a form of resource leak and can lead to a web application class loader memory leak.
 
-### 2.2. Thread còn sống không đồng nghĩa ứng dụng còn hoạt động hợp lệ
+### 2.2. A Live Thread Does Not Mean the Application Is Still Validly Operating
 
-Sau khi ứng dụng bị dừng, một thread cũ có thể vẫn chạy nhưng các tài nguyên nó sử dụng đã được giải phóng. Hậu quả thường gặp:
+After an application stops, an old thread may keep running even though the resources it uses have been released. Common consequences:
 
-- Ghi log hoặc cập nhật database sau khi ứng dụng đã shutdown.
-- Gọi một service singleton đã bị đóng.
-- Dùng class từ class loader cũ.
-- Giữ socket hoặc file descriptor.
-- Gửi task mới vào executor đã shutdown.
-- Tạo thêm thread con khiến việc cleanup không bao giờ hoàn tất.
+- Writing logs or updating the database after the application has shut down.
+- Calling a singleton service that has already been closed.
+- Using classes from an old class loader.
+- Holding sockets or file descriptors open.
+- Submitting new tasks to an already shut down executor.
+- Spawning additional child threads so cleanup never finishes.
 
-Tomcat có thể phát hiện và ghi log một số thread do web application tạo mà vẫn còn hoạt động khi Context dừng. Một số cơ chế bảo vệ có thể cố gắng giảm tác động của thread leak, nhưng không thay thế trách nhiệm cleanup của ứng dụng.
+Tomcat can detect and log certain web-application-created threads that are still alive when the Context stops. Protective mechanisms may try to mitigate thread leak impact, but they do not replace the application's cleanup responsibility.
 
-Không dựa vào việc Tomcat tự dừng thread. Java không cung cấp cách an toàn để buộc dừng tùy ý một thread đang thực hiện nghiệp vụ.
+Do not rely on Tomcat stopping threads for you. Java provides no safe way to arbitrarily force-stop a thread executing business logic.
 
-### 2.3. Không dùng Thread.stop()
+### 2.3. Do Not Use `Thread.stop()`
 
-Thread.stop() đã bị deprecated vì nó có thể dừng thread tại thời điểm bất kỳ, kể cả khi thread đang giữ lock hoặc đang cập nhật cấu trúc dữ liệu. Điều này có thể để lại trạng thái không nhất quán và gây lỗi khó tái hiện.
+`Thread.stop()` was deprecated because it can halt a thread at an arbitrary point, including while holding locks or updating data structures. This can leave inconsistent state and produce hard-to-reproduce bugs.
 
-Cách dừng chuẩn là yêu cầu thread kết thúc một cách hợp tác:
+The standard way to stop is cooperative termination:
 
-1. Gọi shutdown() hoặc gửi tín hiệu dừng.
-2. Thread kiểm tra trạng thái hoặc phản ứng với interrupt.
-3. Thread kết thúc vòng lặp và giải phóng tài nguyên trong finally.
-4. Chủ sở hữu chờ trong một khoảng thời gian hữu hạn.
-5. Nếu quá hạn, gửi shutdownNow() hoặc interrupt() như một yêu cầu hủy mạnh hơn.
-6. Ghi nhận nếu thread vẫn không kết thúc.
+1. Call `shutdown()` or send a stop signal.
+2. The thread checks a flag or reacts to interruption.
+3. The thread exits its loop and releases resources in `finally`.
+4. The owner waits for a finite timeout.
+5. If timed out, issue `shutdownNow()` or `interrupt()` as a stronger cancellation request.
+6. Log if the thread still fails to terminate.
 
-Interrupt là tín hiệu yêu cầu dừng, không phải lệnh cưỡng chế. Code của tác vụ phải chủ động hỗ trợ interrupt.
+Interruption is a cooperative stop signal, not a forceful kill command. Task code must actively support interruption.
 
-## 3. Những rủi ro khi tạo thread trực tiếp
+## 3. Risks of Creating Threads Directly
 
-### 3.1. Tạo một thread cho mỗi request
+### 3.1. Creating a Thread per Request
 
-Ví dụ sau có vấn đề trong ứng dụng có tải:
+The following example is problematic in an application under load:
 
 ~~~java
 protected void doPost(
@@ -117,13 +117,13 @@ protected void doPost(
 }
 ~~~
 
-Mỗi request tạo một thread mới. Nếu có nhiều request đồng thời, số thread có thể tăng không giới hạn. Mỗi thread cần stack, bộ nhớ và tài nguyên lập lịch của hệ điều hành. Một lượng lớn thread có thể gây context switching, tăng memory footprint và làm hệ thống mất khả năng đáp ứng.
+Each request spawns a new thread. Under high concurrent requests, thread count can grow without bound. Every thread requires a stack, memory, and OS scheduling resources. A massive thread count causes context switching, inflates memory footprint, and makes the system unresponsive.
 
-Đoạn code cũng không lưu tham chiếu tới thread để quản lý shutdown. Khi ứng dụng bị reload, thread có thể tiếp tục chạy và giữ class loader cũ.
+The snippet also keeps no reference to the thread to manage shutdown. When the application reloads, the thread can keep running and retain the old class loader.
 
-### 3.2. Thread chạy vô hạn mà không có điều kiện dừng
+### 3.2. Infinite-Loop Threads Without a Stop Condition
 
-Một vòng lặp nền kiểu sau sẽ không tự kết thúc khi Context dừng:
+A background loop like this will not terminate on its own when the Context stops:
 
 ~~~java
 new Thread(() -> {
@@ -134,29 +134,29 @@ new Thread(() -> {
 }).start();
 ~~~
 
-Nếu không có cờ dừng, interrupt handling và cleanup, thread có thể chạy suốt vòng đời JVM. Cần có một chủ sở hữu quản lý thread và một tín hiệu shutdown rõ ràng.
+Without a stop flag, interrupt handling, and cleanup, the thread can run for the entire JVM lifetime. There must be an owner managing the thread and an explicit shutdown signal.
 
-### 3.3. Thread daemon không giải quyết lifecycle
+### 3.3. Daemon Threads Do Not Solve Lifecycle Management
 
-Gọi setDaemon(true) không phải cách thay thế cho shutdown. Daemon thread có thể không ngăn JVM thoát, nhưng vẫn có thể tồn tại trong suốt thời gian web application bị reload và tiếp tục giữ class loader hoặc tài nguyên.
+Calling `setDaemon(true)` is no substitute for shutdown. A daemon thread does not block JVM exit, yet it can survive across web application reloads and continue retaining the class loader or resources.
 
-Daemon chỉ ảnh hưởng tới quy tắc JVM kết thúc khi không còn non-daemon thread. Nó không tự giải phóng datasource, socket, file, ThreadLocal hoặc tham chiếu tới ứng dụng.
+Daemon status only affects JVM exit rules when no non-daemon threads remain. It does not automatically close datasources, sockets, files, `ThreadLocal`s, or references into the application.
 
-### 3.4. Không dùng static executor sống qua nhiều lần reload
+### 3.4. Avoid Static Executors Outliving Multiple Reloads
 
-Một executor static trong class của web application vẫn gắn với class loader đã nạp class đó. Nếu một thread hoặc một thành phần ở cấp server giữ tham chiếu tới executor, class loader cũ có thể không được thu hồi.
+A static executor inside a web application class still belongs to the class loader that loaded that class. If a thread or a server-level component holds a reference to that executor, the old class loader may never be reclaimed.
 
-Khi Context reload, class mới có thể tạo một executor khác trong khi executor cũ vẫn còn hoạt động. Sau nhiều lần reload, số pool và thread có thể tăng lên.
+When the Context reloads, the newly loaded class creates another executor while the old executor stays active. After multiple reloads, pool and thread counts keep climbing.
 
-Tốt hơn là tạo executor trong vòng đời ứng dụng và đóng nó khi ServletContext bị hủy. Tránh lưu executor của ứng dụng vào static registry toàn cục ở cấp server nếu không có cơ chế đăng ký, deregister và cleanup rõ ràng.
+It is better to create executors within the application lifecycle and shut them down when `ServletContext` is destroyed. Avoid storing application executors in global server-level static registries without explicit registration, deregistration, and cleanup mechanisms.
 
-## 4. Quản lý thread pool bằng ExecutorService
+## 4. Managing Thread Pools with `ExecutorService`
 
-### 4.1. Vì sao nên dùng ExecutorService?
+### 4.1. Why Use `ExecutorService`?
 
-ExecutorService tách việc gửi task khỏi việc tạo và quản lý thread. Ứng dụng có thể giới hạn số worker, giới hạn hàng đợi, theo dõi trạng thái và shutdown tập trung.
+`ExecutorService` separates task submission from thread creation and management. Applications can cap worker counts, bound queues, track status, and centralize shutdown.
 
-Ví dụ:
+Example:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -166,13 +166,13 @@ executor.submit(() -> {
 });
 ~~~
 
-Đoạn code ngắn này phù hợp để minh họa API, nhưng Executors.newFixedThreadPool() sử dụng hàng đợi không giới hạn. Nếu task được gửi nhanh hơn tốc độ xử lý, hàng đợi có thể tăng liên tục và tiêu thụ bộ nhớ.
+This short snippet is convenient for illustrating the API, yet `Executors.newFixedThreadPool()` uses an unbounded queue. If tasks are submitted faster than they are processed, the queue can grow endlessly and consume memory.
 
-Với ứng dụng production, thường nên cấu hình ThreadPoolExecutor với hàng đợi có giới hạn và chính sách từ chối rõ ràng.
+For production applications, configure `ThreadPoolExecutor` with a bounded queue and an explicit rejection policy.
 
-### 4.2. Cấu hình pool có giới hạn
+### 4.2. Configuring a Bounded Pool
 
-Ví dụ:
+Example:
 
 ~~~java
 ThreadPoolExecutor executor = new ThreadPoolExecutor(
@@ -186,23 +186,23 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Tham số | Giá trị | Ý nghĩa |
-|---|---:|---|
-| corePoolSize | 4 | Số worker cơ bản |
-| maximumPoolSize | 8 | Số worker tối đa |
-| keepAliveTime | 60 giây | Thời gian worker vượt core có thể idle trước khi được thu hồi |
-| workQueue | 100 task | Hàng đợi có giới hạn |
-| RejectedExecutionHandler | AbortPolicy | Ném RejectedExecutionException khi không thể nhận task |
+| Parameter | Value | Meaning |
+|---|---|---|
+| `corePoolSize` | 4 | Core number of workers |
+| `maximumPoolSize` | 8 | Maximum number of workers |
+| `keepAliveTime` | 60 seconds | Time workers above core can stay idle before reclamation |
+| `workQueue` | 100 tasks | Bounded queue |
+| `RejectedExecutionHandler` | `AbortPolicy` | Throws `RejectedExecutionException` when task cannot be accepted |
 
-Hàng đợi hữu hạn tạo ra một giới hạn rõ ràng cho lượng công việc chờ. Khi pool và hàng đợi đều đầy, ứng dụng phải quyết định từ chối, chạy task ở caller hoặc áp dụng một chính sách khác.
+A bounded queue sets a clear limit on waiting work. When both pool and queue are full, the application must decide whether to reject, run on the caller, or apply another policy.
 
-CallerRunsPolicy có thể tạo backpressure bằng cách buộc thread gửi task thực hiện công việc. Tuy nhiên, nếu thread gửi là request worker của Tomcat, request đó sẽ bị giữ lâu hơn. Hãy chọn chính sách dựa trên yêu cầu latency và khả năng chịu tải; không dùng một rejection policy mà không hiểu thread nào sẽ thực thi task.
+`CallerRunsPolicy` can provide backpressure by forcing the submitting thread to run the task. However, if the submitting thread is a Tomcat request worker, that request will be held longer. Choose policies based on latency requirements and load tolerance; never use a rejection policy without knowing which thread will execute the task.
 
-### 4.3. Đặt tên thread và xử lý lỗi
+### 4.3. Naming Threads and Handling Errors
 
-Thread factory tùy chỉnh giúp nhận diện thread trong thread dump và log:
+A custom thread factory helps identify threads in thread dumps and logs:
 
 ~~~java
 AtomicInteger sequence = new AtomicInteger(1);
@@ -221,28 +221,28 @@ ThreadFactory threadFactory = task -> {
 };
 ~~~
 
-Tên thread nên chứa chức năng hoặc tên ứng dụng, tránh tên chung như Thread-1. Khi có nhiều instance Tomcat, có thể thêm mã định danh instance để phân biệt.
+Thread names should include the feature or application name, avoiding generic names like `Thread-1`. When running multiple Tomcat instances, consider adding an instance identifier to distinguish them.
 
-UncaughtExceptionHandler chỉ nhận exception thoát khỏi run() của thread. Với task gửi qua submit(), exception thường được lưu trong Future; ứng dụng phải đọc Future.get() hoặc tự xử lý lỗi bên trong task. Đừng giả định handler sẽ ghi nhận mọi lỗi task.
+`UncaughtExceptionHandler` only catches exceptions escaping a thread's `run()`. For tasks submitted via `submit()`, exceptions are typically captured inside the `Future`; the application must read `Future.get()` or handle errors inside the task itself. Do not assume the handler logs every task failure.
 
-### 4.4. Chọn số worker theo loại công việc
+### 4.4. Choosing Worker Count by Work Type
 
-Không nên đặt số thread bằng số CPU một cách máy móc:
+Do not mechanically set thread count equal to CPU count:
 
-- Tác vụ CPU-bound thường bị giới hạn bởi số lõi xử lý và chi phí context switching.
-- Tác vụ I/O-bound có thể cần nhiều worker hơn vì một phần thời gian chờ I/O.
-- Tác vụ gọi dịch vụ bên ngoài cần timeout, giới hạn concurrency và cơ chế retry.
-- Tác vụ có thể chạy lâu cần hàng đợi và backpressure phù hợp.
+- CPU-bound tasks are normally limited by core count and context switching overhead.
+- I/O-bound tasks may need more workers because part of the time is spent waiting on I/O.
+- Tasks calling external services need timeouts, concurrency limits, and retry mechanisms.
+- Potentially long-running tasks need appropriate queues and backpressure.
 
-Một pool quá lớn có thể gây tranh chấp CPU, tăng memory footprint và tạo tải dồn lên database hoặc API downstream. Một pool quá nhỏ có thể làm hàng đợi tăng và tăng latency. Hãy đo thời gian xử lý, queue depth, active thread và rejection count để điều chỉnh.
+An oversized pool causes CPU contention, raises memory footprint, and creates load spikes on databases or downstream APIs. An undersized pool grows queues and increases latency. Measure processing duration, queue depth, active threads, and rejection counts to tune.
 
-## 5. Gắn vòng đời executor với ServletContext
+## 5. Binding Executor Lifecycle to `ServletContext`
 
-### 5.1. Dùng ServletContextListener
+### 5.1. Using `ServletContextListener`
 
-ServletContextListener nhận callback khi một web application khởi tạo và khi nó bị hủy. Đây là nơi phù hợp để tạo và đóng tài nguyên dùng chung trong phạm vi ứng dụng, bao gồm executor do ứng dụng sở hữu.
+`ServletContextListener` receives callbacks when a web application initializes and when it is destroyed. This is the right place to create and close application-scoped shared resources, including application-owned executors.
 
-Ví dụ dưới đây tạo một pool có hàng đợi giới hạn khi ứng dụng khởi động và đóng pool khi ứng dụng dừng:
+The example below creates a pool with a bounded queue on application startup and shuts it down on application stop:
 
 ~~~java
 package com.example.web;
@@ -334,24 +334,24 @@ public class AppExecutorLifecycleListener
 }
 ~~~
 
-Ví dụ dùng namespace jakarta.servlet, phù hợp với Tomcat 10 trở lên. Tomcat 9 sử dụng Servlet API javax.servlet, do đó import và dependency phải theo namespace cũ.
+This example uses the `jakarta.servlet` namespace, suitable for Tomcat 10 and later. Tomcat 9 uses the `javax.servlet` Servlet API, so imports and dependencies must follow the older namespace.
 
-Listener tạo đúng một executor cho mỗi lần khởi tạo Context. Khi ứng dụng bị reload, contextDestroyed() được gọi để yêu cầu pool dừng trước khi class loader cũ được giải phóng.
+The listener creates exactly one executor per Context initialization. When the application reloads, `contextDestroyed()` is invoked to stop the pool before the old class loader is released.
 
-### 5.2. Tại sao cần shutdown và awaitTermination?
+### 5.2. Why Are `shutdown` and `awaitTermination` Needed?
 
-- shutdown() ngừng nhận task mới nhưng cho phép task đã gửi tiếp tục hoàn tất.
-- awaitTermination() chờ pool kết thúc trong một khoảng thời gian hữu hạn.
-- shutdownNow() yêu cầu dừng các task đang chạy bằng interrupt và trả về các task còn nằm trong hàng đợi.
-- Thread.currentThread().interrupt() khôi phục trạng thái interrupt khi chính thread cleanup bị interrupt.
+- `shutdown()` stops accepting new tasks while allowing already-submitted tasks to finish.
+- `awaitTermination()` waits for the pool to terminate within a finite duration.
+- `shutdownNow()` requests running tasks to stop via interruption and returns tasks still waiting in the queue.
+- `Thread.currentThread().interrupt()` restores the interrupt status if the cleanup thread itself was interrupted.
 
-Không nên chờ vô hạn trong contextDestroyed(), vì việc shutdown một ứng dụng không được phép treo Tomcat vô thời hạn. Khoảng chờ cần phù hợp với SLA shutdown và thời gian tối đa của tác vụ.
+Do not wait indefinitely inside `contextDestroyed()`, because shutting down one application must not hang Tomcat forever. The wait interval should match shutdown SLAs and maximum task duration.
 
-shutdownNow() không bảo đảm mọi task dừng ngay. Task phải kiểm tra interrupt hoặc sử dụng API có khả năng phản ứng với interrupt. Nếu task mắc kẹt trong I/O không có timeout, nó có thể không kết thúc trong khoảng chờ. Các task đang nằm trong hàng đợi và chưa bắt đầu được trả về từ shutdownNow() sẽ không tự chạy lại; nếu cần tiếp tục hoặc retry sau shutdown, trạng thái job phải được lưu ở nơi bền vững.
+`shutdownNow()` does not guarantee every task stops immediately. Tasks must check interruption or use interrupt-aware APIs. If a task is stuck in I/O without timeouts, it may fail to finish within the grace window. Queued tasks that had not started and are returned by `shutdownNow()` will not automatically resume; if continuation or retry after shutdown is needed, job state must be persisted in durable storage.
 
-### 5.3. Đọc executor từ servlet
+### 5.3. Retrieving the Executor from a Servlet
 
-Servlet có thể lấy executor từ ServletContext và gửi task:
+A Servlet can fetch the executor from `ServletContext` and submit tasks:
 
 ~~~java
 ExecutorService executor = (ExecutorService) getServletContext()
@@ -381,23 +381,23 @@ try {
 }
 ~~~
 
-Đây là ví dụ minh họa; reportService, reportId, logger và các import liên quan thuộc ứng dụng cụ thể. Trước khi gửi task, cần xác thực dữ liệu và sao chép các giá trị cần thiết từ request.
+This is an illustrative example; `reportService`, `reportId`, logger, and imports belong to the specific application. Before submitting a task, validate inputs and copy needed values out of the request.
 
-Không truyền HttpServletRequest, HttpServletResponse, request-scoped object hoặc dữ liệu mutable không an toàn sang task nền. Vòng đời request có thể kết thúc ngay sau khi servlet trả response. Task nên nhận DTO hoặc ID bất biến rồi tự tải dữ liệu cần thiết bằng service phù hợp.
+Do not pass `HttpServletRequest`, `HttpServletResponse`, request-scoped objects, or unsafe mutable data to background tasks. The request lifecycle may end right after the servlet returns its response. Tasks should accept immutable DTOs or IDs and load required data independently via appropriate services.
 
-### 5.4. HTTP 202 không có nghĩa tác vụ đã hoàn thành
+### 5.4. HTTP 202 Does Not Mean the Task Has Completed
 
-Khi servlet trả 202 Accepted, nó chỉ thông báo rằng yêu cầu đã được tiếp nhận để xử lý. Ứng dụng cần có cách để client tra cứu trạng thái, ví dụ job ID và endpoint trạng thái.
+When a servlet returns `202 Accepted`, it only signals that the request was accepted for processing. The application needs a way for clients to check status, such as a job ID and status endpoint.
 
-Nếu task đang chạy hoặc đang chờ bị mất khi JVM dừng, ứng dụng redeploy hoặc executor shutdown, executor trong bộ nhớ không thể bảo đảm khôi phục. Với công việc quan trọng về nghiệp vụ, nên ghi job vào database hoặc message broker trước khi trả 202, rồi dùng worker có cơ chế retry và idempotency.
+If running or queued tasks are lost on JVM stop, application redeploy, or executor shutdown, an in-memory executor cannot guarantee recovery. For business-critical work, persist the job to a database or message broker before returning 202, then run workers with retry and idempotency mechanisms.
 
-## 6. Hủy task và xử lý interrupt đúng cách
+## 6. Task Cancellation and Proper Interrupt Handling
 
-### 6.1. Interrupt là tín hiệu hợp tác
+### 6.1. Interruption Is a Cooperative Signal
 
-Một task có thể chờ bằng Thread.sleep(), BlockingQueue.take() hoặc Future.get(). Những phương thức này thường ném InterruptedException khi thread bị interrupt.
+A task may wait in `Thread.sleep()`, `BlockingQueue.take()`, or `Future.get()`. These methods typically throw `InterruptedException` when the thread is interrupted.
 
-Cách xử lý phổ biến:
+Common handling pattern:
 
 ~~~java
 try {
@@ -411,13 +411,13 @@ try {
 }
 ~~~
 
-Nếu bắt InterruptedException mà không khôi phục trạng thái interrupt hoặc không kết thúc công việc, task có thể bỏ qua yêu cầu shutdown.
+Catching `InterruptedException` without restoring interrupt status or exiting work can cause tasks to ignore shutdown requests.
 
-Khi API cho phép ném lại InterruptedException, hãy truyền exception lên caller. Nếu không thể ném lại, hãy khôi phục trạng thái interrupt bằng Thread.currentThread().interrupt() và kết thúc hoặc chuyển sang đường xử lý phù hợp.
+When the API allows rethrowing `InterruptedException`, propagate it to the caller. If it cannot be rethrown, restore interrupt status via `Thread.currentThread().interrupt()` and exit or transition to an appropriate termination path.
 
-### 6.2. Không nuốt interrupt
+### 6.2. Do Not Swallow Interrupts
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~java
 try {
@@ -427,9 +427,9 @@ try {
 }
 ~~~
 
-Sau khi catch, trạng thái interrupt đã bị xóa bởi thao tác ném exception. Nếu code tiếp tục vòng lặp, thread có thể không nhận ra yêu cầu dừng.
+Once caught, the interrupt flag has been cleared by throwing the exception. If code keeps looping, the thread may fail to notice the stop request.
 
-Cách tốt hơn:
+Better approach:
 
 ~~~java
 try {
@@ -440,29 +440,29 @@ try {
 }
 ~~~
 
-### 6.3. Dùng timeout cho I/O
+### 6.3. Use Timeouts for I/O
 
-Interrupt không phải lúc nào cũng hủy được một lời gọi I/O đang chặn. Khi gọi HTTP client, JDBC, socket hoặc dịch vụ ngoài, cần cấu hình connect timeout, read timeout và timeout tổng phù hợp.
+Interruption cannot always abort a blocking I/O call. When calling HTTP clients, JDBC, sockets, or external services, configure appropriate connect timeouts, read timeouts, and overall timeouts.
 
-Không để task nền chờ một dịch vụ bên ngoài vô thời hạn. Một task không thoát sẽ giữ worker thread và có thể làm quá trình shutdown kéo dài.
+Never allow background tasks to wait indefinitely on an external service. A non-exiting task holds a worker thread and can prolong shutdown.
 
-### 6.4. Hủy Future khi cần
+### 6.4. Canceling a `Future` When Needed
 
-Nếu ứng dụng lưu Future của task, có thể gọi:
+If the application keeps a task's `Future`, it can call:
 
 ~~~java
 future.cancel(true);
 ~~~
 
-Tham số true yêu cầu interrupt thread đang chạy task nếu có. Task vẫn phải hỗ trợ interrupt để kết thúc. cancel(true) không hoàn tác các side effect đã xảy ra và không đảm bảo transaction nghiệp vụ được rollback.
+The `true` argument requests interrupting the thread running the task if any. The task must still support interruption to exit. `cancel(true)` does not undo side effects that already occurred and does not guarantee business transactions roll back.
 
-Với tác vụ có trạng thái, cần thiết kế idempotency và cơ chế xác định task đã hoàn thành tới bước nào.
+For stateful tasks, design idempotency and a mechanism to determine how far a task progressed.
 
-## 7. ScheduledExecutorService và tác vụ định kỳ
+## 7. `ScheduledExecutorService` and Periodic Tasks
 
-### 7.1. Lên lịch bằng executor
+### 7.1. Scheduling with an Executor
 
-Ứng dụng có thể dùng ScheduledExecutorService cho công việc định kỳ trong phạm vi một instance:
+Applications can use `ScheduledExecutorService` for instance-scoped periodic jobs:
 
 ~~~java
 ScheduledExecutorService scheduler =
@@ -475,24 +475,24 @@ ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
         TimeUnit.SECONDS);
 ~~~
 
-Ví dụ chạy refreshCache sau 10 giây, rồi chờ 60 giây sau khi mỗi lần chạy hoàn tất trước khi chạy tiếp.
+This example runs `refreshCache` after 10 seconds, then waits 60 seconds after each run finishes before running again.
 
-ScheduledExecutorService là tài nguyên do ứng dụng tạo nên cũng phải được shutdown khi Context dừng. Nếu task định kỳ ném exception thoát ra ngoài, các lần thực thi tiếp theo của tác vụ định kỳ có thể bị ngừng. Hãy xử lý lỗi bên trong task và ghi log phù hợp.
+`ScheduledExecutorService` is an application-created resource and must also be shut down when the Context stops. If a periodic task throws an unhandled exception, subsequent scheduled executions of that periodic task will silently cease. Handle errors inside the task and log appropriately.
 
-### 7.2. fixedRate và fixedDelay
+### 7.2. `fixedRate` vs. `fixedDelay`
 
-| API | Cách tính lịch | Phù hợp |
+| API | Scheduling Calculation | Best Suited For |
 |---|---|---|
-| scheduleAtFixedRate | Các lần chạy theo mốc thời gian định kỳ | Công việc cần nhịp lịch tương đối ổn định |
-| scheduleWithFixedDelay | Chờ một khoảng sau khi lần chạy trước kết thúc | Công việc không nên chồng lấn và cần thời gian nghỉ giữa các lần chạy |
+| `scheduleAtFixedRate` | Executions aligned to periodic timestamps | Work needing a relatively steady cadence |
+| `scheduleWithFixedDelay` | Waits an interval after the previous run ends | Work that must not overlap and needs rest between runs |
 
-Nếu một lần chạy lâu hơn chu kỳ fixed-rate, các lần chạy tiếp theo không nhất thiết chạy song song trên cùng periodic task; chúng có thể bắt đầu muộn hơn lịch dự kiến. Với fixed-delay, khoảng chờ được tính sau khi lần chạy trước hoàn tất.
+If one run takes longer than the fixed-rate period, subsequent executions of the same periodic task do not run concurrently; they may start later than originally scheduled. With fixed-delay, the delay begins after the prior execution finishes.
 
-Không dùng scheduler trong bộ nhớ làm hệ thống lập lịch phân tán. Nếu chạy nhiều Tomcat instance, mỗi instance có thể tạo một scheduler và thực hiện cùng một job. Muốn bảo đảm chỉ một nơi thực hiện, cần distributed lock, leader election, job store hoặc scheduler tập trung có cơ chế cluster.
+Do not use in-memory schedulers as a distributed scheduling system. When running multiple Tomcat instances, each instance can spin up a scheduler and run the same job. To guarantee single execution, use distributed locks, leader election, a job store, or a centralized cluster-aware scheduler.
 
-### 7.3. Dừng scheduler
+### 7.3. Stopping the Scheduler
 
-Khi Context dừng, hủy tác vụ đã lên lịch và shutdown scheduler:
+When the Context stops, cancel scheduled tasks and shut down the scheduler:
 
 ~~~java
 future.cancel(true);
@@ -503,23 +503,23 @@ if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
 }
 ~~~
 
-Ví dụ cần được đặt trong cleanup có xử lý InterruptedException, khôi phục interrupt và bảo đảm shutdown được gọi cả khi một bước cleanup thất bại.
+Place this inside cleanup code that handles `InterruptedException`, restores interruption, and ensures `shutdown` is called even if a prior cleanup step fails.
 
-Với nhiều scheduled task, hãy lưu các ScheduledFuture hoặc dùng chính sách shutdown của ScheduledThreadPoolExecutor phù hợp. Đừng bỏ mất tham chiếu tới scheduler nếu không còn cách dừng nó.
+With multiple scheduled tasks, retain their `ScheduledFuture`s or configure `ScheduledThreadPoolExecutor` shutdown policies appropriately. Never discard references to a scheduler with no way left to stop it.
 
-## 8. Servlet asynchronous processing và thread của container
+## 8. Servlet Asynchronous Processing and Container Threads
 
-### 8.1. Khi nào dùng async Servlet?
+### 8.1. When to Use Async Servlets?
 
-Servlet asynchronous processing cho phép request không giữ worker thread xử lý trong toàn bộ thời gian chờ. Ứng dụng gọi request.startAsync(), sau đó hoàn tất response bằng AsyncContext.complete() hoặc dispatch sang một servlet khác.
+Servlet asynchronous processing allows a request to avoid holding a request-processing worker thread for the entire wait time. The application calls `request.startAsync()`, then completes the response with `AsyncContext.complete()` or dispatches to another servlet.
 
-Điều kiện:
+Requirements:
 
-- Servlet và các filter liên quan phải hỗ trợ async.
-- Ứng dụng phải quản lý timeout, lỗi và hoàn tất AsyncContext.
-- Không được ghi response sau khi async context đã hoàn tất hoặc hết hiệu lực.
+- The Servlet and relevant filters must support async.
+- The application must manage timeouts, errors, and `AsyncContext` completion.
+- Do not write to the response after the async context has completed or expired.
 
-Ví dụ khai báo:
+Declaration example:
 
 ~~~java
 @WebServlet(value = "/status", asyncSupported = true)
@@ -528,9 +528,9 @@ public class StatusServlet extends HttpServlet {
 }
 ~~~
 
-### 8.2. AsyncContext.start()
+### 8.2. `AsyncContext.start()`
 
-Servlet API cung cấp AsyncContext.start(Runnable) để yêu cầu container thực thi task async. Container quản lý thread thực thi theo cơ chế của Servlet runtime:
+The Servlet API provides `AsyncContext.start(Runnable)` to ask the container to run an async task. The container manages the execution thread per the Servlet runtime's mechanism:
 
 ~~~java
 protected void doGet(
@@ -556,31 +556,31 @@ protected void doGet(
 }
 ~~~
 
-Đây là ví dụ tối giản để minh họa API. Ứng dụng thực tế nên đăng ký AsyncListener để xử lý timeout, error và complete; đồng thời tránh gọi complete() nhiều lần khi callback timeout/error có thể xảy ra đồng thời.
+This is a minimal example illustrating the API. Production applications should register an `AsyncListener` to handle timeouts, errors, and completion, while avoiding calling `complete()` multiple times when timeout/error callbacks can fire concurrently.
 
-### 8.3. Async không đồng nghĩa với công việc bền vững
+### 8.3. Async Does Not Mean Durable Work
 
-Async Servlet giúp giải phóng request worker trong khi chờ một kết quả, nhưng task vẫn thuộc tiến trình Tomcat. Khi JVM dừng, task đang chạy không tự được lưu lại để tiếp tục.
+Async Servlets free request workers while waiting for a result, yet the task still lives inside the Tomcat process. When the JVM stops, running tasks are not automatically saved to resume later.
 
-Nếu công việc cần sống qua redeploy, restart hoặc lỗi máy chủ, hãy đưa công việc vào một hệ thống bền vững như message broker hoặc job store. Dùng async Servlet cho request/response có thời gian xử lý kéo dài nhưng vẫn nằm trong vòng đời của tiến trình.
+If work must survive redeploys, restarts, or host failures, place the work in a durable system such as a message broker or job store. Use async Servlets for long-lived request/response exchanges that stay within the process lifecycle.
 
-## 9. Context ClassLoader và ThreadLocal
+## 9. Context ClassLoader and `ThreadLocal`
 
 ### 9.1. Context ClassLoader
 
-Mỗi Java thread có một context class loader (TCCL). Nhiều thư viện dùng TCCL để tìm class, resource hoặc service provider.
+Every Java thread has a context class loader (TCCL). Many libraries use the TCCL to locate classes, resources, or service providers.
 
-Thread được tạo từ request thread có thể kế thừa TCCL của thread cha, thường là web application class loader. Nếu thread đó tiếp tục sống sau khi ứng dụng bị reload, nó có thể giữ class loader cũ trong bộ nhớ.
+A thread spawned from a request thread can inherit the parent thread's TCCL, which is usually the web application class loader. If that thread survives after the application reloads, it can retain the old class loader in memory.
 
-Biện pháp quan trọng nhất là dừng và giải phóng thread đúng lúc. Không nên chỉ đổi TCCL để che giấu thread leak.
+The primary defense is stopping and releasing threads on time. Do not simply change the TCCL to mask a thread leak.
 
-Nếu tạo thread sống lâu ở một phạm vi khác, hãy xác định rõ TCCL mà thư viện cần và đặt lại theo hợp đồng sử dụng. Việc đặt TCCL thành system class loader một cách máy móc có thể làm hỏng việc tìm resource hoặc service provider của thư viện.
+If creating long-lived threads in a different scope, clearly determine which TCCL libraries expect and reset it per usage contract. Mechanically setting the TCCL to the system class loader can break resource or service provider lookup in libraries.
 
-### 9.2. ThreadLocal trên worker thread tái sử dụng
+### 9.2. `ThreadLocal` on Reused Worker Threads
 
-ThreadLocal lưu dữ liệu gắn với thread, không tự gắn với vòng đời request. Vì Tomcat tái sử dụng worker thread cho nhiều request, giá trị ThreadLocal có thể bị request sau nhìn thấy nếu ứng dụng không xóa.
+`ThreadLocal` stores data bound to a thread, not automatically bound to a request lifecycle. Because Tomcat reuses worker threads across requests, `ThreadLocal` values can be seen by subsequent requests if the application fails to clear them.
 
-Ví dụ:
+Example:
 
 ~~~java
 private static final ThreadLocal<String> CURRENT_USER =
@@ -600,150 +600,149 @@ public void doFilter(
 }
 ~~~
 
-Luôn xóa ThreadLocal trong finally, kể cả khi filter hoặc servlet ném exception. Với thread do ứng dụng tự tạo, cũng phải dọn dữ liệu ThreadLocal khi task kết thúc nếu thread được tái sử dụng cho task khác.
+Always remove `ThreadLocal` in `finally`, even if a filter or servlet throws an exception. For application-created threads, also clear `ThreadLocal` data when tasks finish if threads are reused across tasks.
 
-ThreadLocal giữ object từ web application có thể tạo đường tham chiếu khiến class loader cũ không được thu hồi.
+A `ThreadLocal` holding objects from the web application can form a reference chain preventing the old class loader from being garbage-collected.
 
-### 9.3. Không giữ request-scoped object trong task nền
+### 9.3. Do Not Hold Request-Scoped Objects in Background Tasks
 
-Không nên lưu HttpServletRequest, HttpSession, request attribute hoặc object được tạo trong request vào một queue để xử lý sau khi request hoàn tất.
+Do not store `HttpServletRequest`, `HttpSession`, request attributes, or request-created objects into a queue to process after the request completes.
 
-Thay vào đó, hãy trích xuất dữ liệu cần thiết thành DTO bất biến hoặc ID. Task nền nên tải lại dữ liệu từ service hoặc repository theo transaction và security context riêng của nó.
+Instead, extract required data into immutable DTOs or IDs. Background tasks should reload data from services or repositories under their own transaction and security contexts.
 
-## 10. Thread do thư viện bên thứ ba tạo
+## 10. Threads Created by Third-Party Libraries
 
-Một số thư viện tự tạo thread khi khởi tạo client, scheduler, connection pool hoặc listener. Ứng dụng cần đọc tài liệu của thư viện để biết:
+Some libraries spawn threads internally when initializing clients, schedulers, connection pools, or listeners. Applications must read library documentation to find out:
 
-- Phương thức nào bắt đầu thread hoặc worker.
-- Phương thức nào đóng client, pool hoặc scheduler.
-- close() có chờ thread kết thúc không.
-- Có timeout shutdown không.
-- Tài nguyên có thể được chia sẻ giữa nhiều ứng dụng hay không.
-- Thư viện có đăng ký MBean, shutdown hook hoặc callback toàn cục không.
+- Which methods start threads or workers.
+- Which methods close the client, pool, or scheduler.
+- Whether `close()` waits for threads to terminate.
+- Whether shutdown timeouts exist.
+- Whether resources can be shared across multiple applications.
+- Whether the library registers MBeans, shutdown hooks, or global callbacks.
 
-Ví dụ, nếu ứng dụng tạo một message consumer hoặc HTTP client có connection pool, phải đóng nó trong quá trình contextDestroyed() hoặc lifecycle manager của framework.
+For example, if an application creates a message consumer or an HTTP client with a connection pool, it must close it in `contextDestroyed()` or the framework's lifecycle manager.
 
-Không nên gọi System.exit() hoặc đăng ký JVM shutdown hook riêng cho mỗi web application. Shutdown hook chỉ chạy khi JVM kết thúc, không chạy khi một WAR được undeploy hoặc reload. Hook có thể giữ tham chiếu tới class loader của ứng dụng và gây leak.
+Do not call `System.exit()` or register per-web-application JVM shutdown hooks. Shutdown hooks run only when the JVM exits, not when a WAR is undeployed or reloaded. Hooks can keep references to the application's class loader and cause leaks.
 
-Nếu dùng Spring, CDI implementation hoặc framework khác, hãy dùng lifecycle mechanism của framework để đóng bean và resource mà framework sở hữu. Tránh tạo thêm một listener độc lập quản lý cùng tài nguyên theo cách trùng lặp.
+When using Spring, CDI implementations, or other frameworks, use the framework's lifecycle mechanism to close beans and resources owned by the framework. Avoid adding a duplicate independent listener managing the same resources.
 
-## 11. Jakarta Concurrency và giới hạn của Tomcat
+## 11. Jakarta Concurrency and Tomcat's Scope
 
-Jakarta Concurrency định nghĩa các dịch vụ như ManagedExecutorService, ManagedScheduledExecutorService và context propagation cho môi trường Jakarta EE tương thích.
+Jakarta Concurrency defines services such as `ManagedExecutorService`, `ManagedScheduledExecutorService`, and context propagation for compliant Jakarta EE environments.
 
-Tomcat tập trung vào Servlet container và không cung cấp đầy đủ Jakarta EE Platform. Vì vậy, không thể mặc định rằng một resource như java:comp/DefaultManagedExecutorService luôn có sẵn trong Tomcat thuần.
+Tomcat focuses on being a Servlet container and does not ship the full Jakarta EE Platform. Therefore, you cannot assume a resource like `java:comp/DefaultManagedExecutorService` is always available in plain Tomcat.
 
-Nếu ứng dụng cần managed concurrency, hãy xác định runtime hoặc implementation thực sự cung cấp dịch vụ đó và cấu hình tích hợp tương ứng. Nếu chạy trên Tomcat thuần, ứng dụng có thể quản lý ExecutorService riêng theo vòng đời ServletContext hoặc dùng framework cung cấp cơ chế phù hợp.
+If an application needs managed concurrency, verify which runtime or implementation actually provides that service and configure integration accordingly. On standalone Tomcat, applications can manage their own `ExecutorService` bound to the `ServletContext` lifecycle or use framework-provided facilities.
 
-Không tự khai báo một JNDI name rồi giả định container sẽ tự tạo managed executor. JNDI chỉ là cơ chế tra cứu; resource implementation và lifecycle phải được cung cấp thật.
+Do not simply declare a JNDI name expecting the container to automatically create a managed executor. JNDI is only a lookup mechanism; the actual resource implementation and lifecycle must be provided.
 
-## 12. Theo dõi thread và phát hiện thread leak
+## 12. Monitoring Threads and Detecting Thread Leaks
 
-### 12.1. Quan sát bằng thread dump
+### 12.1. Inspecting via Thread Dumps
 
-Khi Tomcat chậm hoặc không dừng, thread dump giúp xác định:
+When Tomcat slows down or refuses to stop, thread dumps help determine:
 
-- Thread nào đang chạy và thread nào đang chờ.
-- Thread thuộc Connector, executor hay ứng dụng.
-- Thread có bị block trên I/O, lock hoặc queue không.
-- Thread có tên riêng của ứng dụng không.
-- Có nhiều thread cùng tên được tạo qua nhiều lần redeploy không.
+- Which threads are running and which are waiting.
+- Whether threads belong to Connectors, executors, or the application.
+- Whether threads are blocked on I/O, locks, or queues.
+- Whether threads carry application-specific names.
+- Whether duplicate threads with the same name accumulate across redeploys.
 
-Có thể lấy thread dump bằng công cụ JDK:
+Capture thread dumps using JDK tools:
 
 ~~~bash
 jcmd <PID> Thread.print
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 jstack <PID>
 ~~~
 
-Thay PID bằng process ID của Tomcat. Thread dump có thể chứa tên class, đường dẫn và dữ liệu nhạy cảm trong stack hoặc biến cục bộ tùy công cụ; cần xử lý như dữ liệu vận hành nội bộ.
+Replace `<PID>` with Tomcat's process ID. Thread dumps may contain class names, paths, and sensitive data in stacks or local variables depending on tools; handle them as internal operational data.
 
-### 12.2. Theo dõi executor
+### 12.2. Monitoring Executors
 
-Nên thu thập các chỉ số:
+Collect these metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Pool size | Tổng số worker hiện có |
-| Active count | Số worker đang chạy task |
-| Queue size | Số task đang chờ |
-| Completed task count | Số task đã hoàn thành |
-| Rejected task count | Số task bị từ chối |
-| Task duration | Thời gian thực thi |
-| Shutdown state | Executor đã nhận yêu cầu shutdown hay chưa |
+| Pool size | Total current workers |
+| Active count | Workers currently executing tasks |
+| Queue size | Waiting tasks |
+| Completed task count | Tasks finished |
+| Rejected task count | Tasks rejected |
+| Task duration | Execution time |
+| Shutdown state | Whether executor has received shutdown request |
 
-Nếu queue size tăng liên tục, tốc độ gửi task đang vượt tốc độ xử lý. Tăng số thread không phải lúc nào cũng giải quyết được vấn đề; downstream có thể bị quá tải thêm.
+If queue size grows steadily, task submission rate exceeds processing rate. Adding threads does not always fix this; downstream systems may get overloaded further.
 
-### 12.3. Kiểm tra sau redeploy
+### 12.3. Verification After Redeploy
 
-Trong môi trường thử nghiệm, có thể:
+In a test environment, you can:
 
-1. Ghi nhận số thread và tên thread trước deploy.
-2. Deploy ứng dụng và tạo một số tác vụ nền.
-3. Undeploy hoặc reload ứng dụng.
-4. Kiểm tra log cleanup và trạng thái executor.
-5. Lấy thread dump sau khi Context đã dừng.
-6. Xác nhận không còn thread ứng dụng cũ, scheduler cũ hoặc task tiếp tục truy cập tài nguyên đã đóng.
-7. Deploy lại nhiều lần và theo dõi thread count cùng heap.
+1. Record thread count and thread names before deployment.
+2. Deploy the application and trigger some background tasks.
+3. Undeploy or reload the application.
+4. Inspect cleanup logs and executor status.
+5. Take a thread dump after the Context stops.
+6. Confirm no old application threads, old schedulers, or tasks accessing closed resources remain.
+7. Redeploy multiple times and watch thread count and heap usage.
 
-Không chỉ dựa vào tổng thread count của JVM vì Tomcat và các thư viện khác cũng tạo thread. Hãy dùng tên thread, stack trace và class loader để xác định chủ sở hữu.
+Do not rely solely on total JVM thread count because Tomcat and other libraries also spawn threads. Use thread names, stack traces, and class loaders to identify owners.
 
-## 13. Những lỗi thường gặp và cách xử lý
+## 13. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Tomcat log cảnh báo thread chưa dừng khi reload | Thread ứng dụng chạy vô hạn hoặc executor chưa shutdown | Đóng executor trong contextDestroyed() và xử lý interrupt |
-| Thread count tăng sau mỗi redeploy | Tạo pool mới nhưng không dừng pool cũ | Gắn pool vào ServletContext và cleanup tập trung |
-| Tomcat không shutdown trong thời gian dự kiến | Task chặn I/O hoặc bỏ qua interrupt | Đặt timeout I/O, kiểm tra interrupt và giới hạn thời gian cleanup |
-| Heap tăng sau reload | Thread hoặc static registry giữ webapp class loader | Kiểm tra TCCL, ThreadLocal, static reference và shutdown hook |
-| Queue tăng liên tục | Producer gửi task nhanh hơn worker xử lý | Giới hạn queue, backpressure, từ chối task hoặc chuyển sang broker |
-| Request bị chậm khi gửi task | CallerRunsPolicy chạy task trên request thread | Đánh giá rejection policy và capacity |
-| Task lỗi nhưng không thấy UncaughtExceptionHandler | Task được gửi bằng submit() và exception nằm trong Future | Đọc Future hoặc xử lý exception trong task |
-| Job chạy lặp trên nhiều instance | Mỗi Tomcat có scheduler riêng | Dùng distributed lock hoặc scheduler/job store tập trung |
-| ThreadLocal rò rỉ dữ liệu giữa request | Không gọi remove() trên worker thread tái sử dụng | Xóa trong finally |
-| Task dùng object request sau khi response hoàn tất | Truyền request-scoped object vào background task | Trích xuất DTO/ID và tải dữ liệu độc lập |
+| Tomcat logs warning about unstopped threads on reload | Infinite app thread or un-shut down executor | Close executor in `contextDestroyed()` and handle interrupts |
+| Thread count increases after every redeploy | New pool created without stopping old pool | Bind pool to `ServletContext` and centralize cleanup |
+| Tomcat fails to stop within expected time | Task blocked in I/O or ignoring interrupts | Set I/O timeouts, check interrupts, bound cleanup wait |
+| Heap grows after reloads | Surviving threads or static registries retaining webapp class loader | Inspect TCCL, `ThreadLocal`, static references, and shutdown hooks |
+| Queue grows continuously | Producer submits tasks faster than workers process them | Bound queues, apply backpressure, reject tasks, or offload to broker |
+| Requests slow down when submitting tasks | `CallerRunsPolicy` runs tasks on request threads | Re-evaluate rejection policy and capacity |
+| Task fails with no `UncaughtExceptionHandler` log | Task submitted via `submit()` and exception resides in `Future` | Read `Future` or handle exceptions inside the task |
+| Job runs multiple times across instances | Each Tomcat runs its own scheduler | Use distributed locks or centralized scheduler/job store |
+| `ThreadLocal` leaks data across requests | Forgot `remove()` on reused worker threads | Remove in `finally` |
+| Task uses request objects after response finishes | Passed request-scoped objects into background task | Extract immutable DTOs/IDs and load data independently |
 
-## 14. Checklist quản lý thread trong production
+## 14. Production Thread Management Checklist
 
-Trước khi triển khai tác vụ nền, hãy kiểm tra:
+Before deploying background tasks, verify:
 
-1. Thread có thực sự cần thiết hay có thể dùng Servlet async hoặc cơ chế framework?
-2. Ai sở hữu thread, executor, scheduler và các tài nguyên mà task sử dụng?
-3. Executor có giới hạn worker và hàng đợi không?
-4. Chính sách từ chối task có được xử lý thành phản hồi phù hợp không?
-5. Task có timeout cho database, HTTP client và I/O không?
-6. Task có phản ứng với interrupt và giải phóng resource trong finally không?
-7. Executor có được shutdown khi ServletContext bị hủy không?
-8. Thời gian chờ shutdown có giới hạn không?
-9. Có lưu hoặc truyền request/response/session object sang task nền không?
-10. ThreadLocal có được xóa sau mỗi task/request không?
-11. TCCL và static reference có giữ class loader cũ sau redeploy không?
-12. Thư viện bên thứ ba có API close/shutdown rõ ràng không?
-13. Scheduler có chạy trùng khi Tomcat có nhiều instance không?
-14. Công việc quan trọng có cần queue/job store bền vững thay vì bộ nhớ tiến trình không?
-15. Đã kiểm tra thread dump và số thread sau nhiều lần redeploy chưa?
+1. Is a dedicated thread really necessary, or can Servlet async or framework mechanisms be used?
+2. Who owns the threads, executors, schedulers, and resources used by tasks?
+3. Are executor workers and queues bounded?
+4. Is task rejection handled as an appropriate response?
+5. Do tasks have timeouts for databases, HTTP clients, and I/O?
+6. Do tasks respond to interruption and release resources in `finally`?
+7. Are executors shut down when `ServletContext` is destroyed?
+8. Is shutdown wait time bounded?
+9. Are request/response/session objects ever saved or passed into background tasks?
+10. Are `ThreadLocal`s removed after every task/request?
+11. Do TCCL or static references retain old class loaders after redeploy?
+12. Do third-party libraries have explicit close/shutdown APIs?
+13. Could schedulers run redundantly across multiple Tomcat instances?
+14. Does critical work require a durable queue/job store rather than process memory?
+15. Have thread dumps and thread counts been checked across multiple redeploys?
 
-## 15. Kết luận
+## 15. Conclusion
 
-Thread do ứng dụng tự tạo thuộc trách nhiệm của ứng dụng. Tomcat quản lý worker thread của Connector và các thread nội bộ của container; ứng dụng không được coi những thread đó là tài nguyên của mình. Với thread pool hoặc scheduler do ứng dụng tạo, cần có chủ sở hữu rõ ràng, giới hạn năng lực, cơ chế xử lý lỗi và quy trình shutdown gắn với vòng đời web application.
+Application-created threads are the application's responsibility. Tomcat manages Connector worker threads and internal container threads; applications must not treat those threads as their own resources. For application-created thread pools or schedulers, maintain clear ownership, capacity limits, error handling, and a shutdown sequence bound to the web application lifecycle.
 
-ServletContextListener là một điểm phù hợp để khởi tạo và đóng executor thuộc ứng dụng. ExecutorService với hàng đợi hữu hạn giúp kiểm soát lượng công việc, còn interrupt, timeout và cleanup giúp task kết thúc an toàn. Khi cần xử lý bất đồng bộ trong request, hãy cân nhắc Servlet async; khi cần bảo đảm công việc sống qua restart hoặc chạy đúng một lần trên nhiều instance, hãy dùng hàng đợi hoặc scheduler có lưu trữ bền vững.
+`ServletContextListener` is a suitable place to initialize and close application-owned executors. `ExecutorService` with a bounded queue keeps workload under control, while interruption, timeouts, and cleanup allow tasks to terminate safely. When asynchronous processing is needed within a request, consider Servlet async; when work must survive restarts or run exactly once across multiple instances, use a persistent queue or scheduler.
 
-Quản lý thread đúng cách giúp Tomcat shutdown và redeploy sạch, hạn chế memory leak, tránh quá tải do tạo thread không giới hạn và giữ cho tài nguyên của mỗi web application được giải phóng đúng thời điểm.
+Proper thread management allows Tomcat to shut down and redeploy cleanly, prevents memory leaks, avoids overload from unbounded thread creation, and ensures every web application's resources are released on time.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11 – Executor Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/executor.html): cấu hình thread pool dùng chung cho Connector.
-- [Apache Tomcat 11 – HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): các thuộc tính maxThreads, minSpareThreads, maxConnections và acceptCount.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): vòng đời web application, ServletContextListener và asynchronous processing.
-- [Jakarta Servlet API – ServletContextListener](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servletcontextlistener): callback khởi tạo và hủy ServletContext.
-- [Jakarta Servlet API – AsyncContext](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/asynccontext): thực thi và quản lý request bất đồng bộ.
-- [Jakarta Concurrency](https://jakarta.ee/specifications/concurrency/): đặc tả managed executor và concurrency trong môi trường Jakarta EE.
-- [Java SE – ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): gửi task, shutdown, awaitTermination và quản lý executor.
-- [Java SE – Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): vòng đời thread, interrupt, daemon và context class loader.
-
+- [Apache Tomcat 11 – Executor Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/executor.html): shared thread pool configuration for Connectors.
+- [Apache Tomcat 11 – HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): `maxThreads`, `minSpareThreads`, `maxConnections`, and `acceptCount` attributes.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): web application lifecycle, `ServletContextListener`, and asynchronous processing.
+- [Jakarta Servlet API – ServletContextListener](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servletcontextlistener): callbacks for initializing and destroying `ServletContext`.
+- [Jakarta Servlet API – AsyncContext](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/asynccontext): executing and managing asynchronous requests.
+- [Jakarta Concurrency](https://jakarta.ee/specifications/concurrency/): specification for managed executors and concurrency in Jakarta EE environments.
+- [Java SE – ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): task submission, `shutdown`, `awaitTermination`, and executor management.
+- [Java SE – Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): thread lifecycle, interruption, daemon status, and context class loader.

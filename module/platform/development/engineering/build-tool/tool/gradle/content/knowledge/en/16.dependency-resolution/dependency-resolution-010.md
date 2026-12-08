@@ -1,33 +1,33 @@
-# Chẩn đoán dependency không tìm thấy, sai phiên bản hoặc thiếu artifact trong Gradle
+# Diagnosing Missing Dependencies, Wrong Versions, or Missing Artifacts in Gradle
 
-## 1. Mục tiêu: tìm đúng nguyên nhân trước khi sửa build.gradle
+## 1. Goal: Find the Real Root Cause Before Editing build.gradle
 
-Khi chạy `./gradlew build`, `compileJava`, `test` hoặc một task dùng dependency, Gradle có thể báo:
+When running `./gradlew build`, `compileJava`, `test`, or a task using dependencies, Gradle may report:
 
 - `Could not find group:module:version`.
 - `Could not resolve all files for configuration ':app:runtimeClasspath'`.
-- `Could not find ...jar`, `...zip`, hoặc `Could not download ...`.
+- `Could not find ...jar`, `...zip`, or `Could not download ...`.
 - `No matching variant of ... was found`.
-- Version trong dependency tree không giống version mà bạn khai báo.
-- Đã thêm repository nhưng build vẫn không tìm thấy module.
-- Local build thành công, CI báo `No cached version ... available for offline mode` hoặc không thể xác thực private repository.
+- The version in the dependency tree differs from the version you declared.
+- A repository was added yet the build still fails to find the module.
+- Local build succeeds, while CI reports `No cached version ... available for offline mode` or fails to authenticate to a private repository.
 
-Không nên sửa bằng cách thêm repository ngẫu nhiên, chọn phiên bản mới nhất, xóa cache toàn máy, bật HTTP không bảo mật, hay thêm `resolutionStrategy.force` trước khi đọc log. Cùng một triệu chứng “không tải được dependency” có nhiều nguyên nhân và nhiều điểm sửa khác nhau.
+Do not attempt fixes by adding random repositories, bumping to the latest version, wiping machine-wide caches, enabling insecure HTTP, or adding `resolutionStrategy.force` before reading the logs. The same symptom—“cannot download dependency”—has many causes and many different places to fix.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **graph resolution** (chọn component/version/variant) với **artifact resolution** (tìm và tải JAR/AAR/ZIP).
-2. Xác định đúng `project` và `configuration` đang gặp lỗi.
-3. Dùng `dependencies`, `dependencyInsight`, `--info` và `--stacktrace` đúng mục đích.
-4. Phân loại lỗi module không có metadata, sai tọa độ/version, repository không phù hợp, thiếu artifact, xung đột/rule/constraint, variant mismatch, lỗi mạng/xác thực/cache.
-5. Thiết kế thử nghiệm tái hiện an toàn: một build Java chạy được, rồi lần lượt mô phỏng **missing module**, **version khác kỳ vọng** và **missing artifact**.
-6. Kiểm chứng việc sửa bằng báo cáo trước/sau và test; không biến một lỗi phân giải thành rủi ro chuỗi cung ứng.
+1. Distinguish **graph resolution** (selecting component/version/variant) from **artifact resolution** (locating and downloading JAR/AAR/ZIP).
+2. Identify the exact `project` and `configuration` encountering the failure.
+3. Use `dependencies`, `dependencyInsight`, `--info`, and `--stacktrace` effectively.
+4. Categorize errors: missing module metadata, wrong coordinates/version, mismatched repository, missing artifact, conflicts/rules/constraints, variant mismatch, and network/auth/cache failures.
+5. Design a safe reproduction test: a working Java build, then simulate **missing module**, **unexpected version**, and **missing artifact** one by one.
+6. Verify fixes with before/after reports and tests without turning a resolution issue into a supply-chain risk.
 
-> Phạm vi: **Gradle Groovy DSL** (`build.gradle`/`settings.gradle`) và dependency của project Java. Kotlin DSL có cú pháp khác. Các ví dụ chạy bằng Gradle Wrapper và Java 17+ trên Gradle tương thích; cần mạng ở lần đầu lấy thư viện từ Maven Central.
+> Scope: **Gradle Groovy DSL** (`build.gradle`/`settings.gradle`) and Java project dependencies. Kotlin DSL uses different syntax. Examples run using Gradle Wrapper and Java 17+ on a compatible Gradle version; network is required on the first fetch from Maven Central.
 
-## 2. Hình dung hai bước phân giải
+## 2. Visualizing the Two Resolution Steps
 
-Giả sử project khai báo:
+Suppose a project declares:
 
 ```groovy
 dependencies {
@@ -35,7 +35,7 @@ dependencies {
 }
 ```
 
-Đây là một **requested module dependency** với tọa độ Maven:
+This is a **requested module dependency** with Maven coordinates:
 
 ```text
 group                 : commons-codec
@@ -43,57 +43,57 @@ module/artifact name  : commons-codec
 version               : 1.16.0
 ```
 
-Gradle không đơn giản lấy chuỗi này và tải một JAR theo tên đoán sẵn. Nó thực hiện các giai đoạn:
+Gradle does not simply take this string and download a JAR by a guessed filename. It executes these phases:
 
 ```text
 Requested dependency + configuration attributes
                      |
                      v
         1. GRAPH RESOLUTION
-        - Chọn repository phù hợp
-        - Tìm metadata (.module, .pom, ivy.xml...)
-        - Khám phá transitive dependencies
-        - Áp dụng version constraints, BOM, conflicts, rules
-        - Chọn component/version và matching variant
+        - Select eligible repositories
+        - Fetch metadata (.module, .pom, ivy.xml...)
+        - Discover transitive dependencies
+        - Apply version constraints, BOMs, conflicts, rules
+        - Select component/version and matching variant
                      |
                      v
         2. ARTIFACT RESOLUTION
-        - Xác định artifact mà variant công bố
-        - Tìm/tải file từ repository nguồn
-        - Kiểm tra download/verification/cache
+        - Identify artifacts published by the variant
+        - Locate/download files from the source repository
+        - Check downloads/verification/cache
                      |
                      v
-       Classpath gồm các file thật (JAR, ...)
+       Classpath of actual files (JAR, ...)
 ```
 
-Đồ thị giải quyết được không bảo đảm file artifact tải thành công. Ví dụ, metadata của một module có thể tồn tại trong repository nhưng JAR mà metadata công bố bị thiếu, bị lỗi quyền truy cập hoặc sai checksum.
+A successfully solved graph does not guarantee artifact files download cleanly. For instance, a module's metadata may exist in a repository while the JAR referenced by that metadata is missing, access-denied, or fails checksum verification.
 
-### 2.1. Ba câu hỏi định vị nhanh
+### 2.1. Three Quick Triage Questions
 
-| Câu hỏi | Nếu câu trả lời là không | Nơi tập trung |
+| Question | If the Answer Is No | Where to Focus |
 | --- | --- | --- |
-| **Gradle có thấy module và version được yêu cầu?** | `Could not find group:name:version` hoặc `No versions available`. | Tọa độ, repository, metadata, filter, release/snapshot. |
-| **Gradle có chọn đúng component và variant?** | `requested 1.0 -> selected 2.0`, `No matching variant`, conflict/strict constraint. | `dependencyInsight`, constraints/BOM, rules, attributes. |
-| **Gradle có lấy được file tương ứng?** | Artifact URL 404, `Could not download`, checksum mismatch, `@zip` không tồn tại. | Artifact publication, classifier/extension, authentication, network, cache. |
+| **Can Gradle see the requested module and version?** | `Could not find group:name:version` or `No versions available`. | Coordinates, repositories, metadata, filters, release/snapshot. |
+| **Did Gradle pick the right component and variant?** | `requested 1.0 -> selected 2.0`, `No matching variant`, conflict/strict constraint. | `dependencyInsight`, constraints/BOMs, rules, attributes. |
+| **Can Gradle retrieve the corresponding file?** | Artifact URL 404, `Could not download`, checksum mismatch, nonexistent `@zip`. | Artifact publication, classifier/extension, authentication, network, cache. |
 
-Cần phân biệt `NoClassDefFoundError` khi **chạy Java** với lỗi **Gradle không resolve được module**. Trường hợp đầu có thể do runtime dependency bị thiếu khỏi classpath dù Gradle đã resolve thành công một số thư viện; hãy điều tra `runtimeClasspath` và cách code được chạy.
+Distinguish `NoClassDefFoundError` while **running Java** from **Gradle failing to resolve a module**. The former can occur when a runtime dependency is missing from the classpath even though Gradle resolved some libraries cleanly; investigate `runtimeClasspath` and how the code is executed.
 
-## 3. Chọn đúng project và configuration
+## 3. Picking the Exact Project and Configuration
 
-Một build có nhiều classpaths. Với plugin `java`:
+A build has multiple classpaths. With the `java` plugin:
 
-| Triệu chứng | Configuration nên đọc |
+| Symptom | Configuration to Inspect |
 | --- | --- |
-| `compileJava` không có module/API | `compileClasspath` |
-| Ứng dụng chạy lỗi classpath hoặc `run` thất bại | `runtimeClasspath` |
-| `compileTestJava` không tìm thấy JUnit/Mockito | `testCompileClasspath` |
-| Test chạy lỗi engine/driver | `testRuntimeClasspath` |
-| Annotation processor không tải được | `annotationProcessor` (tuỳ plugin/version) |
-| Plugin hoặc buildscript classpath gặp lỗi | `buildEnvironment` và `pluginManagement`, không chỉ app runtime. |
+| `compileJava` lacks a module/API | `compileClasspath` |
+| Application fails at runtime with classpath error or `run` fails | `runtimeClasspath` |
+| `compileTestJava` cannot find JUnit/Mockito | `testCompileClasspath` |
+| Test execution lacks engine/driver | `testRuntimeClasspath` |
+| Annotation processor fails to load | `annotationProcessor` (varies by plugin/version) |
+| Plugin or buildscript classpath fails | `buildEnvironment` and `pluginManagement`, not just app runtime. |
 
-`implementation`, `runtimeOnly`, `testImplementation` thường là **declarable buckets** — nơi bạn khai báo. `compileClasspath` và `runtimeClasspath` là configuration **resolvable** — nơi bạn quan sát kết quả.
+`implementation`, `runtimeOnly`, and `testImplementation` are normally **declarable buckets**—where you declare dependencies. `compileClasspath` and `runtimeClasspath` are **resolvable** configurations—where you observe results.
 
-Ví dụ multi-project có `:app` và `:shared`:
+Multi-project example with `:app` and `:shared`:
 
 ```bash
 ./gradlew -q :app:dependencies --configuration runtimeClasspath
@@ -101,52 +101,52 @@ Ví dụ multi-project có `:app` và `:shared`:
   --dependency commons-codec:commons-codec
 ```
 
-Hai lệnh chỉ dùng được khi `:app` thực sự tồn tại. Với single-project, bỏ `:app:`. Khi không rõ configuration nào resolvable, xem:
+These two commands work only if `:app` actually exists. For a single-project build, omit `:app:`. When unsure which configurations are resolvable, check:
 
 ```bash
 ./gradlew -q resolvableConfigurations
 ```
 
-Không nhìn đồ thị ở root rồi kết luận lỗi của subproject đã được giải quyết; repository/constraint/configuration có thể khác nhau theo project và plugin.
+Do not look at the root graph and conclude a subproject's issue is resolved; repositories/constraints/configurations can differ per project and plugin.
 
-## 4. Lệnh chẩn đoán cốt lõi
+## 4. Core Diagnostic Commands
 
-### 4.1. Đọc lỗi gốc, không chỉ dòng cuối cùng
+### 4.1. Read the Root Error, Not Just the Final Line
 
-Chạy lại chính task đã thất bại, yêu cầu Gradle hiển thị ngữ cảnh:
+Re-run the exact failing task, asking Gradle for context:
 
 ```bash
 ./gradlew compileJava --info --stacktrace --console=plain
 ```
 
-- `--info` cho thêm log về quá trình cấu hình/phân giải và các bước Gradle thực hiện.
-- `--stacktrace` cho chuỗi exception và nguyên nhân lồng nhau.
-- `--console=plain` giúp log dễ lưu và tìm kiếm.
-- `--debug` chi tiết hơn nhưng có thể tạo log rất lớn; tránh chia sẻ nguyên log nếu có URL nội bộ, thông tin xác thực hay metadata nhạy cảm.
+- `--info` emits additional logs on configuration/resolution and steps Gradle took.
+- `--stacktrace` prints the exception chain and nested causes.
+- `--console=plain` makes logs easy to save and search.
+- `--debug` is even more verbose, potentially generating huge logs; avoid sharing raw logs containing internal URLs, auth details, or sensitive metadata.
 
-**Cách đọc:** bắt đầu ở exception chính như `Could not resolve all files for configuration ...`, rồi đi xuống các phần `Caused by`, `Could not find ...`, `Searched in the following locations` hoặc thông báo HTTP/TLS. Đường dẫn URL mà Gradle thử phản ánh **repository layout thực sự**, rất hữu ích để phát hiện sai địa chỉ hoặc version.
+**How to read:** start from the top exception such as `Could not resolve all files for configuration ...`, then walk down through `Caused by`, `Could not find ...`, `Searched in the following locations`, or HTTP/TLS errors. The exact URLs Gradle attempted reflect the **actual repository layout**, which is invaluable for spotting wrong addresses or versions.
 
-### 4.2. Xem cây dependencies
+### 4.2. Viewing the Dependency Tree
 
 ```bash
 ./gradlew -q dependencies --configuration runtimeClasspath
 ./gradlew -q dependencies --configuration compileClasspath
 ```
 
-Đọc các ký hiệu:
+Reading the symbols:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `+---` / `\---` | Các nhánh component trong dependency tree. |
-| `1.0 -> 2.0` | Yêu cầu 1.0 nhưng selected component là 2.0 trong configuration này. |
-| `(*)` | Subtree đã xuất hiện ở nơi khác nên chỉ nhắc lại node; không có nghĩa dependency bị loại. |
-| `(c)` | Dependency **constraint**, không phải một artifact tự được tải bởi chính dòng đó. |
-| `(n)` | Dependency hoặc configuration **không thể được resolved** trong ngữ cảnh report; không coi là version đã chọn. |
-| `FAILED` | Có nhánh không giải quyết thành công; đọc exception và các locations đã thử. |
+| `+---` / `\---` | Component branches in the dependency tree. |
+| `1.0 -> 2.0` | Requested 1.0, yet selected component is 2.0 in this configuration. |
+| `(*)` | Subtree already appeared elsewhere so the node is abbreviated; does not mean the dependency was dropped. |
+| `(c)` | Dependency **constraint**, not an artifact downloaded directly by that line. |
+| `(n)` | Dependency or configuration **cannot be resolved** in that report context; do not treat as a selected version. |
+| `FAILED` | Branch did not resolve successfully; read exceptions and searched locations. |
 
-Khi resolution thất bại nặng, report cũng có thể lỗi hoặc không cung cấp toàn bộ tree; khi đó **log lỗi gốc có giá trị ưu tiên**, không cố lấy `dependencyInsight` làm “bằng chứng phải có”.
+When resolution fails severely, report tasks can also fail or omit full trees; in that case **the original error log takes priority**, rather than insisting on getting `dependencyInsight` as “mandatory proof.”
 
-### 4.3. Hỏi vì sao một version được chọn
+### 4.3. Asking Why a Version Was Selected
 
 ```bash
 ./gradlew -q dependencyInsight \
@@ -154,36 +154,36 @@ Khi resolution thất bại nặng, report cũng có thể lỗi hoặc không c
   --dependency commons-codec:commons-codec
 ```
 
-Báo cáo cho thấy **selected version**, các đường yêu cầu (*dependency paths*) và **Selection reasons** như:
+The report shows the **selected version**, request paths (*dependency paths*), and **Selection reasons** such as:
 
-- `By conflict resolution`: nhiều version được yêu cầu và Gradle xử lý xung đột.
-- `By constraint`: constraint/BOM tham gia lựa chọn.
-- `Forced`: force hoặc enforced platform áp đặt version.
-- `Selected by rule`: resolution rule can thiệp.
-- `By ancestor`: yêu cầu rich version `strictly` từ nhánh cha.
-- `Was requested`: yêu cầu thông thường, có thể kèm `because`.
+- `By conflict resolution`: multiple versions were requested and Gradle resolved the conflict.
+- `By constraint`: constraint/BOM participated in selection.
+- `Forced`: force or enforced platform imposed a version.
+- `Selected by rule`: resolution rule intervened.
+- `By ancestor`: rich version `strictly` requirement from an ancestor branch.
+- `Was requested`: ordinary request, optionally accompanied by `because`.
 
-Cờ `--single-path` chỉ giữ một đường dẫn để đọc gọn; **không dùng để kết luận chỉ có một nguồn**. Cờ `--all-variants` giúp xem thêm thông tin về variants khi metadata hỗ trợ. Nếu module hoàn toàn không tồn tại và graph không thể resolve, dependencyInsight có thể báo failure; tra message chứa repository URLs trước.
+The `--single-path` flag retains only one path for brevity; **do not use it to conclude only one requester exists**. `--all-variants` displays extra variant info when metadata supports it. If a module does not exist at all and the graph fails to resolve, `dependencyInsight` may report a failure; inspect messages containing repository URLs first.
 
-### 4.4. Ghi baseline
+### 4.4. Recording a Baseline
 
-Trước khi sửa, lưu những thông tin sau trong ghi chú của bạn:
+Before making edits, save these details in your notes:
 
 ```text
 Project path:
-Task bị lỗi:
+Failing task:
 Configuration:
 Requested group:name:version:
-Selected group:name:version (nếu có):
-Dòng lỗi gốc / cause:
-Repository URL đã được thử:
-Metadata tìm thấy? Artifact được tải?
-Mạng/credentials/SSL/offline?
-Constraints/BOM/lockfiles/rules liên quan:
-Gradle Wrapper version và JDK:
+Selected group:name:version (if any):
+Root error line / cause:
+Attempted repository URLs:
+Metadata found? Artifact downloaded?
+Network/credentials/SSL/offline?
+Related constraints/BOM/lockfiles/rules:
+Gradle Wrapper version and JDK:
 ```
 
-Lưu log bằng redirect nếu cần:
+Save logs via redirection if helpful:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath \
@@ -194,11 +194,11 @@ Lưu log bằng redirect nếu cần:
   > insight-before.txt
 ```
 
-Các file log có thể chứa tên repository nội bộ; không công khai nguyên bản. Ở Windows PowerShell, chạy mỗi lệnh trên một dòng với `.\gradlew.bat`; toán tử `>` hoạt động nhưng encoding phụ thuộc phiên bản PowerShell.
+Log files may contain internal repository names; never publish them raw. On Windows PowerShell, run each command on one line with `.\gradlew.bat`; `>` works, though encoding depends on the PowerShell version.
 
-## 5. Nhóm lỗi A — Không tìm thấy module hoặc version
+## 5. Error Category A — Module or Version Not Found
 
-Ví dụ thông báo (minh họa, đường dẫn và wording phụ thuộc Gradle):
+Example message (illustrative; exact paths and wording depend on Gradle version):
 
 ```text
 Could not find invalid.example:missing-module-demo:0.0.0.
@@ -208,26 +208,26 @@ Required by:
     project :
 ```
 
-Hãy lần lượt xác minh các lớp:
+Verify each layer in turn:
 
-### 5.1. Tọa độ phải chính xác
+### 5.1. Coordinates Must Be Exact
 
-Định dạng Maven:
+Maven format:
 
 ```text
 group : artifact/module : version
 ```
 
-Phân biệt:
+Distinguish:
 
-- `group`: namespace xuất bản; không mặc định trùng Java package.
-- `artifact/module`: tên module trong repository, không nhất thiết trùng tên JAR do người dùng tự suy đoán.
-- `version`: chuỗi release đã **thực sự được publish**, không phải số version ghi trong README mới nhất của một framework.
-- `classifier`/extension`: chỉ định artifact khác mặc định, có thể không tồn tại.
+- `group`: publication namespace; does not automatically match Java package names.
+- `artifact/module`: module name in the repository, not necessarily matching a user-guessed JAR filename.
+- `version`: an **actually published** release string, not a version copied from a framework's latest README.
+- `classifier`/`extension`: requests a non-default artifact that might not exist.
 
-Sai group, gạch nối, chữ hoa/thường, `SNAPSHOT`, classifier hay version chưa phát hành đều có thể gây `Could not find`. Tọa độ Maven thường được kiểm tra tại Maven Central hoặc repository chính thức của nhà xuất bản, không dựa vào suy đoán từ tên package import.
+A wrong group, hyphen, casing, `SNAPSHOT`, classifier, or unpublished version can all trigger `Could not find`. Check Maven coordinates on Maven Central or the publisher's official repository rather than guessing from Java import packages.
 
-### 5.2. Đúng repository và đúng scope chưa?
+### 5.2. Right Repository and Right Scope?
 
 ```groovy
 repositories {
@@ -239,14 +239,14 @@ dependencies {
 }
 ```
 
-Đây là đoạn cấu hình **project dependencies** của Groovy DSL. Đừng nhầm với:
+This is a Groovy DSL **project dependencies** configuration. Do not confuse it with:
 
-- `pluginManagement { repositories { ... } }` trong `settings.gradle`: phục vụ **plugin resolution** của `plugins { }`.
-- `buildscript { repositories { ... } }`: phục vụ các dependency của **buildscript classpath**.
-- `dependencyResolutionManagement { repositories { ... } }` trong `settings.gradle`: cấu hình tập trung cho **project dependencies**.
-- `publishing { repositories { ... } }`: đích **upload/publish**, không tự trở thành nguồn tải dependency khi compile.
+- `pluginManagement { repositories { ... } }` in `settings.gradle`: serves **plugin resolution** for `plugins { }`.
+- `buildscript { repositories { ... } }`: serves **buildscript classpath** dependencies.
+- `dependencyResolutionManagement { repositories { ... } }` in `settings.gradle`: centralized configuration for **project dependencies**.
+- `publishing { repositories { ... } }`: **upload/publish** destination, not a download source when compiling.
 
-Dự án tập trung repository trong `settings.gradle` có thể dùng:
+Projects centralizing repositories in `settings.gradle` can use:
 
 ```groovy
 dependencyResolutionManagement {
@@ -257,13 +257,13 @@ dependencyResolutionManagement {
 }
 ```
 
-Đoạn này là **một mô hình thay thế** cho cấu hình `repositories` ở `build.gradle`, không dán cả hai nếu `FAIL_ON_PROJECT_REPOS` đã được bật. Khi repository mode là `FAIL_ON_PROJECT_REPOS`, mọi khai báo project repository (kể cả do plugin thêm) có thể khiến build fail; sửa tại nguồn settings thay vì thêm tiếp repository vào project.
+This is an **alternative model** to `repositories` inside `build.gradle`; do not keep both if `FAIL_ON_PROJECT_REPOS` is enabled. With `FAIL_ON_PROJECT_REPOS`, any project-level repository declaration (even added by a plugin) can fail the build; fix it centrally in settings instead of adding more repositories to projects.
 
-**Không giả định thêm `mavenCentral()` luôn chữa được vấn đề**: một library private cần kho nội bộ, snapshot có thể cần snapshot repository, plugin ID cần plugin repositories, còn content filter có thể chặn một group dù URL repository hoàn toàn chính xác.
+**Do not assume adding `mavenCentral()` fixes everything**: private libraries require internal repositories, snapshots may require snapshot repositories, plugin IDs need plugin repositories, and content filters can block a group even when the repository URL is completely valid.
 
-### 5.3. Repository filters và thứ tự
+### 5.3. Repository Filters and Ordering
 
-Gradle hỗ trợ `content { includeGroup ...; excludeGroup ... }` và `exclusiveContent`. Ví dụ một private group bị giới hạn vào nội bộ:
+Gradle supports `content { includeGroup ...; excludeGroup ... }` and `exclusiveContent`. Example of a private group scoped internally:
 
 ```groovy
 dependencyResolutionManagement {
@@ -279,13 +279,13 @@ dependencyResolutionManagement {
 }
 ```
 
-**Đây là sơ đồ cấu hình**, URL `repo.example.invalid` cố ý không có thật, không phải lệnh runnable. Một filter `includeGroup 'com.mycompany'` trên repository đó sẽ không cho Gradle tìm `commons-codec` ở kho này. Với `exclusiveContent`, nhóm được chỉ định còn có thể bị **cấm** resolve ở các repository khác. Kiểm tra rules và group chính xác trước khi thêm repository.
+**This is a configuration diagram**; `repo.example.invalid` is intentionally non-existent, not a runnable command. A filter `includeGroup 'com.mycompany'` on that repository stops Gradle from looking up `commons-codec` there. With `exclusiveContent`, specified groups can even be **forbidden** from resolving in other repositories. Inspect rules and exact groups before adding repositories.
 
-**Thứ tự repository quan trọng**: Gradle tìm metadata qua các repositories theo thứ tự; khi đã tìm thấy metadata trong một repository, artifact được lấy từ **repository gắn với metadata đó**, không tự trộn JAR từ repository sau. Với private cache/mirror hoặc `mavenLocal()` chứa POM thiếu JAR, project có thể gặp “missing artifact” dù Maven Central có file; đừng mặc định đảo thứ tự ngẫu nhiên sẽ an toàn, mà phải sửa publication hoặc phân luồng repository có chủ đích.
+**Repository order matters**: Gradle searches metadata across repositories in order; once metadata is found in a repository, artifacts are fetched from the **repository associated with that metadata**, not mixed with JARs from later repositories. With a private cache/mirror or `mavenLocal()` containing a POM without a JAR, a project can hit “missing artifact” even though Maven Central has the file; never assume shuffling repository order randomly is safe—fix the publication or route repositories deliberately.
 
-### 5.4. Release, snapshot, dynamic version
+### 5.4. Releases, Snapshots, Dynamic Versions
 
-Một version `1.2.3-SNAPSHOT` có thể chỉ tồn tại trong kho snapshot. Repository có thể khai báo:
+A `1.2.3-SNAPSHOT` version may exist only in a snapshot repository. A repository can declare:
 
 ```groovy
 repositories {
@@ -298,13 +298,13 @@ repositories {
 }
 ```
 
-URL trên là **minh họa**, thay bằng kho snapshot HTTPS hợp lệ của tổ chức. `snapshotsOnly()` loại release khỏi kho đó, còn `releasesOnly()` làm ngược lại. Đừng xóa suffix `-SNAPSHOT` để “sửa” nếu chưa có release tương ứng.
+The URL above is **illustrative**; replace it with your organization's valid HTTPS snapshot repo. `snapshotsOnly()` excludes releases from that repo, while `releasesOnly()` does the reverse. Never delete the `-SNAPSHOT` suffix to “fix” it if no corresponding release exists.
 
-Các version động như `1.+` hoặc `latest.release` phụ thuộc repository metadata và chính sách cache; nhiều dự án ưu tiên version cố định, kiểm thử và dependency locking để tạo build có thể tái lập.
+Dynamic versions such as `1.+` or `latest.release` depend on repository metadata and cache policies; most projects prefer fixed versions, testing, and dependency locking for reproducible builds.
 
-## 6. Nhóm lỗi B — Chọn sai version hoặc version bị áp đặt
+## 6. Error Category B — Wrong Version Selected or Forced Version
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -313,9 +313,9 @@ dependencies {
 }
 ```
 
-Hai yêu cầu cùng `group:name` nhưng khác version. Nếu không có constraint/force/rule khác, Gradle thường chọn `1.16.0` trong cùng configuration.
+Two requests for the same `group:name` with differing versions. Absent constraints/forces/rules, Gradle typically selects `1.16.0` within the same configuration.
 
-Báo cáo minh họa:
+Illustrative report:
 
 ```text
 runtimeClasspath
@@ -323,53 +323,53 @@ runtimeClasspath
 \--- commons-codec:commons-codec:1.16.0
 ```
 
-Mũi tên `1.15 -> 1.16.0` **không** có nghĩa hai JAR được dùng song song; nó diễn tả **requested → selected**. Khi nghi ngờ version sai, chạy:
+The arrow `1.15 -> 1.16.0` **does not** mean both JARs are loaded side by side; it expresses **requested → selected**. When suspecting a wrong version, run:
 
 ```bash
 ./gradlew -q dependencyInsight --configuration runtimeClasspath \
   --dependency commons-codec:commons-codec
 ```
 
-Đọc chính xác **Selection reasons** và mọi đường đến module. Các nguồn có thể quyết định selected version:
+Read **Selection reasons** and every path to the module accurately. Mechanisms that can determine the selected version:
 
-| Cơ chế | Cần tìm ở đâu? | Điểm thận trọng |
+| Mechanism | Where to Look | Caution |
 | --- | --- | --- |
-| Conflict resolution | Các yêu cầu trực tiếp và bắc cầu trong dependency tree. | Chọn version cao hơn không bảo đảm tương thích API/ABI. |
-| Dependency constraint | `constraints { }`, platform/BOM. | Constraint không tự thêm module; nó ảnh hưởng lựa chọn khi module có mặt. |
-| Version catalog | `gradle/libs.versions.toml`. | Catalog định nghĩa requested version, **không bảo đảm selected version**. |
-| `strictly`/`reject` | Rich version constraints. | Có thể làm resolution fail khi không còn version chung hợp lệ. |
-| `resolutionStrategy.force` | Build logic/convention plugin. | Che nguyên nhân, nguy cơ chọn bản không tương thích. |
-| Dependency substitution | Settings/build logic/composite build. | Module có thể bị thay bằng project khác. |
-| Dependency locking | Lockfiles theo configuration. | Có thể giữ version được khóa hoặc báo lỗi khi yêu cầu không tương thích. |
+| Conflict resolution | Direct and transitive requests in the dependency tree. | Selecting a higher version does not guarantee API/ABI compatibility. |
+| Dependency constraint | `constraints { }`, platform/BOM. | Constraints do not add modules by themselves; they affect selection when present. |
+| Version catalog | `gradle/libs.versions.toml`. | Catalog defines requested versions, **not guaranteed selected versions**. |
+| `strictly`/`reject` | Rich version constraints. | Can fail resolution when no common valid version remains. |
+| `resolutionStrategy.force` | Build logic / convention plugin. | Masks root cause; risk of picking an incompatible version. |
+| Dependency substitution | Settings / build logic / composite build. | Module may have been replaced by another project. |
+| Dependency locking | Per-configuration lockfiles. | Can hold locked versions or fail on incompatible requests. |
 
-**Chọn hướng sửa nhỏ nhất** sau khi biết nguyên nhân: xóa khai báo trùng không cần thiết, nâng dependency cha, điều chỉnh constraint/BOM có lý do, hoặc cập nhật lockfiles **theo quy trình được kiểm soát**. Đừng thêm `force` chỉ để log đẹp.
+**Pick the minimal fix** after finding the cause: remove redundant duplicate declarations, upgrade parent dependencies, adjust constraints/BOMs with rationale, or update lockfiles **through a controlled workflow**. Never add `force` just to make logs look clean.
 
-### 6.1. Nếu phiên bản không tồn tại thì khác conflict
+### 6.1. A Nonexistent Version Differs from a Conflict
 
-Một yêu cầu cố định `commons-codec:commons-codec:9999.0` có thể đơn giản là **version chưa được publish**. Không gọi đó là xung đột nếu báo cáo không chọn được component. Kiểm tra repository và version trước, sau đó mới xét constraints.
+A fixed request `commons-codec:commons-codec:9999.0` might simply be an **unpublished version**. Do not call it a conflict when the report fails to select any component. Verify repository and version first, then examine constraints.
 
-Nếu một version đã tồn tại nhưng Gradle không chọn vì attributes/capabilities hoặc strict constraint, hãy đọc error thực tế. Không mặc định “không tìm thấy” đồng nghĩa version đó chưa từng phát hành.
+If a version exists yet Gradle refuses to select it due to attributes/capabilities or strict constraints, read the real error. Never assume “not found” always means the version was never released.
 
-## 7. Nhóm lỗi C — Metadata tìm thấy nhưng thiếu artifact
+## 7. Error Category C — Metadata Found but Artifact Missing
 
-### 7.1. Component và file khác nhau
+### 7.1. Component vs. File Are Different
 
-Một Maven module có thể chứa `.pom` và một hoặc nhiều `.jar`, hoặc có packaging `pom` cho BOM và **không có JAR mặc định**. Một Gradle Module Metadata `.module` có thể công bố variants với artifact riêng. Khi thiếu file, Gradle có thể đã chọn **đúng component** nhưng không lấy được artifact của variant đã chọn.
+A Maven module can contain a `.pom` and one or more `.jar`s, or have `pom` packaging for a BOM with **no default JAR**. Gradle Module Metadata `.module` can expose variants with dedicated artifacts. When a file is missing, Gradle may have selected the **right component** yet failed to retrieve the selected variant's artifact.
 
-Các trường hợp:
+Common cases:
 
-1. Repository chứa POM hoặc `.module` mô tả `module:version`, nhưng JAR được tham chiếu chưa upload.
-2. Người dùng yêu cầu classifier như `sources` hoặc `tests` nhưng nhà phát hành không công bố artifact đó.
-3. Người dùng yêu cầu extension `@zip` trong khi repository chỉ có `.jar`.
-4. Repository đầu tiên chứa metadata nhưng thiếu artifact; Gradle không tự ghép metadata từ kho A với JAR từ kho B.
-5. Metadata công bố artifact cho **variant khác** với nhu cầu của consumer.
-6. HTTP 401/403, proxy/SSL, timeout hoặc verification failure khiến file **có tồn tại** nhưng không tải/không chấp nhận được.
+1. Repository contains a POM or `.module` describing `module:version`, yet the referenced JAR was never uploaded.
+2. Consumer requests a classifier like `sources` or `tests` that the publisher never published.
+3. Consumer requests `@zip` extension while the repository only hosts `.jar`.
+4. First repository has metadata but lacks the artifact; Gradle does not mix metadata from repo A with a JAR from repo B.
+5. Metadata publishes artifacts for a **different variant** than what the consumer needs.
+6. HTTP 401/403, proxy/SSL, timeouts, or verification failures prevent downloading/accepting a file that **does exist**.
 
-**Đừng đổi version khi log chỉ rõ thiếu classifier hoặc extension**. Xem metadata/POM và URL Gradle đang truy cập trước.
+**Do not change versions when the log clearly states a missing classifier or extension.** Inspect metadata/POM and the exact URL Gradle accessed first.
 
-### 7.2. Artifact-only notation dùng có chủ đích
+### 7.2. Intentional Artifact-Only Notation
 
-Ví dụ **chỉ để phân tích**, không phải khuyến nghị khai báo phổ thông:
+Example **for analysis only**, not a recommended general practice:
 
 ```groovy
 dependencies {
@@ -377,17 +377,17 @@ dependencies {
 }
 ```
 
-Cú pháp `@zip` yêu cầu file ZIP tương ứng, **bỏ qua metadata-based dependency resolution** cho dependency này. Maven Central bình thường công bố Commons Codec 1.16.0 dưới dạng JAR, không phải ZIP cùng tọa độ, vì vậy lệnh compile dùng dependency này được kỳ vọng thất bại ở artifact lookup.
+The `@zip` syntax requests the corresponding ZIP file, **bypassing metadata-based dependency resolution** for this dependency. Maven Central normally publishes Commons Codec 1.16.0 as a JAR, not a ZIP at those coordinates, so compilation using this dependency is expected to fail at artifact lookup.
 
-**Quan trọng:** `@jar`, `@zip` và dạng `@extension` làm mất transitive dependency graph, variant-aware resolution và capabilities mà metadata thường cung cấp. **Không** thêm `@jar` làm cách “sửa” mọi module thiếu metadata; đây chỉ là cơ chế cần thiết khi làm việc với kho/định dạng đặc biệt được kiểm soát.
+**Important:** `@jar`, `@zip`, and `@extension` forms lose the transitive dependency graph, variant-aware resolution, and capabilities normally provided by metadata. **Do not** tack on `@jar` as a “fix” for modules lacking metadata; it is only for controlled work with special repositories/formats.
 
-Nếu cần artifact với classifier, có cú pháp `group:name:version:classifier@extension` cho tình huống phù hợp. Chỉ định classifier mà không kiểm tra publication sẽ tạo thêm lỗi không có file.
+When an artifact with a classifier is needed, `group:name:version:classifier@extension` exists for valid cases. Specifying a classifier without checking the publication causes more missing-file errors.
 
-### 7.3. Metadata sources: không bật artifact() bừa bãi
+### 7.3. Metadata Sources: Do Not Enable artifact() Indiscriminately
 
-Gradle có `metadataSources` cho Maven/Ivy repositories; các lựa chọn gồm `gradleMetadata()`, `mavenPom()`, `ivyDescriptor()` và `artifact()` ở repository hỗ trợ.
+Gradle provides `metadataSources` on Maven/Ivy repositories; options include `gradleMetadata()`, `mavenPom()`, `ivyDescriptor()`, and `artifact()` on supported repositories.
 
-Ví dụ dưới đây **chỉ minh họa kho nội bộ không có metadata**:
+The example below **only illustrates an internal repository lacking metadata**:
 
 ```groovy
 repositories {
@@ -401,11 +401,11 @@ repositories {
 }
 ```
 
-Tùy chọn `artifact()` cho phép nhận diện module chỉ dựa vào file tồn tại, ngay cả khi thiếu POM/Module Metadata; nó có thể bỏ qua thông tin transitive dependencies, variants và kiểm chứng metadata. **Không bật rộng trên repository public/untrusted** chỉ để hết lỗi 404: nên sửa quá trình xuất bản POM/metadata đúng, hoặc dùng repo nội bộ tin cậy kèm chính sách rõ ràng. URL `example.invalid` cố tình không truy cập được.
+The `artifact()` option lets Gradle recognize a module solely by the file existing, even without POM/Module Metadata; this can omit transitive dependencies, variants, and metadata verification. **Do not enable it broadly on public/untrusted repositories** just to bypass 404 errors: fix POM/metadata publishing properly, or scope it to trusted internal repos with clear policies. The `example.invalid` URL is intentionally unreachable.
 
-### 7.4. Phân biệt BOM với missing JAR
+### 7.4. Distinguish a BOM from a Missing JAR
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -413,28 +413,28 @@ dependencies {
 }
 ```
 
-BOM thường được publish dưới dạng POM chứa constraints, không phải thư viện class có JAR. Việc không thấy JAR `junit-bom` là **bình thường**, không phải lỗi, vì `platform(...)` yêu cầu platform metadata. Trái lại, nếu khai báo một BOM như thư viện implementation thông thường rồi chờ nó cung cấp Java classes, cấu hình đó đang sai mục đích. Dùng loại dependency phù hợp với publication.
+A BOM is normally published as a POM containing constraints, not a library of classes with a JAR. Not seeing a `junit-bom` JAR is **normal**, not an error, because `platform(...)` requests platform metadata. Conversely, declaring a BOM like an ordinary implementation library and expecting Java classes is misconfigured. Match dependency notation to publication type.
 
-## 8. Nhóm lỗi D — Variant không khớp
+## 8. Error Category D — Variant Mismatch
 
-Khi Gradle báo:
+When Gradle reports:
 
 ```text
 No matching variant of project :library was found.
 The consumer was configured to find ...
 ```
 
-có thể module/version vẫn tồn tại; vấn đề là **attributes của consumer** không khớp các variants producer cung cấp.
+the module/version may still exist; the issue is that the **consumer's attributes** do not match the variants offered by the producer.
 
-Ví dụ các thuộc tính thường gặp:
+Common attributes:
 
-- `org.gradle.usage`: `java-api` hay `java-runtime`.
-- `org.gradle.jvm.version`: mức Java tương thích yêu cầu.
-- `org.gradle.libraryelements`: `jar`, `classes` hoặc loại khác.
+- `org.gradle.usage`: `java-api` vs. `java-runtime`.
+- `org.gradle.jvm.version`: required Java compatibility level.
+- `org.gradle.libraryelements`: `jar`, `classes`, or other element types.
 - `org.gradle.category`: library, platform, documentation...
-- Capabilities, native target, Android flavor hoặc các attributes do plugin thêm.
+- Capabilities, native targets, Android flavors, or plugin-added attributes.
 
-Lệnh đọc thêm thông tin:
+Commands for more details:
 
 ```bash
 ./gradlew -q resolvableConfigurations
@@ -442,33 +442,33 @@ Lệnh đọc thêm thông tin:
   --dependency commons-codec:commons-codec --all-variants
 ```
 
-Trong multi-project có `:library`, có thể dùng:
+In a multi-project build with `:library`, you can run:
 
 ```bash
 ./gradlew -q :library:outgoingVariants
 ```
 
-Nếu module không resolve được, `dependencyInsight` có thể không cung cấp full variant report; **đọc error về requested/provided attributes** trước. Sửa đúng là cấu hình Java toolchain/usage/capability/variant publication phù hợp, không phải luôn nâng hoặc hạ module version. Đừng đổi `java-runtime` sang `java-api` chỉ để che một ràng buộc thực sự về compatibility.
+If a module fails to resolve, `dependencyInsight` may not output a full variant report; **read the error detailing requested vs. provided attributes** first. The proper fix is configuring Java toolchain/usage/capabilities/variant publication accurately—not randomly bumping or downgrading versions. Never switch `java-runtime` to `java-api` just to mask a real compatibility constraint.
 
-## 9. Nhóm lỗi E — Mạng, credentials, SSL, proxy và repository không sẵn sàng
+## 9. Error Category E — Network, Credentials, SSL, Proxy, and Unavailable Repositories
 
-Một URL HTTP trong log không đủ để kết luận module “không tồn tại”:
+A single HTTP URL in logs is not enough to declare a module “nonexistent”:
 
-| Thông tin từ log | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Log Clue | Cause to Check | Resolution |
 | --- | --- | --- |
-| `404 Not Found` | Sai URL/group/version/artifact, hoặc private server cố ý trả 404 khi thiếu xác thực. | Xem URL layout, xác minh publication và access rules. |
-| `401 Unauthorized` | Chưa cấp credentials hoặc cơ chế xác thực không khớp. | Kiểm tra credentials/secret store, không ghi mật khẩu vào log. |
-| `403 Forbidden` | Tài khoản thiếu quyền đọc repository/artifact. | Xin cấp quyền hoặc dùng identity phù hợp. |
-| `407 Proxy Authentication Required` | Proxy yêu cầu authentication. | Cấu hình proxy theo chính sách tổ chức. |
-| `Connection timed out`/`UnknownHostException` | DNS, VPN, firewall, proxy hoặc repository đang lỗi. | Kiểm tra mạng từ **môi trường đang build** (CI/runner/container). |
-| `SSLHandshakeException`/certificate path | TLS trust chain, CA công ty, proxy TLS interception. | Cấu hình trust store/CA tin cậy, không tắt TLS verification. |
-| `checksum mismatch`/verification failure | Artifact bị thay đổi, metadata xác minh sai hoặc supply-chain risk. | Dừng và đối chiếu checksum/PGP từ publisher chính thức; không vô hiệu hóa verification để né lỗi. |
-| `429 Too Many Requests` | Repository rate limit. | Giảm tải, dùng mirror/cache được cấp phép, xử lý retry theo chính sách. |
-| `5xx` | Server hoặc mirror không sẵn sàng. | Kiểm tra service và repository status, retry có kiểm soát. |
+| `404 Not Found` | Wrong URL/group/version/artifact, or private server intentionally returns 404 when unauthenticated. | Inspect URL layout, verify publication and access rules. |
+| `401 Unauthorized` | Missing credentials or mismatched auth scheme. | Check credentials/secret store; never log passwords. |
+| `403 Forbidden` | Account lacks read permissions for repository/artifact. | Request permissions or use the right identity. |
+| `407 Proxy Authentication Required` | Proxy requires authentication. | Configure proxy per organization policy. |
+| `Connection timed out`/`UnknownHostException` | DNS, VPN, firewall, proxy, or repository outage. | Test network from the **build environment** (CI/runner/container). |
+| `SSLHandshakeException`/certificate path | TLS trust chain, corporate CA, TLS-intercepting proxy. | Configure trust store/trusted CAs; never disable TLS verification. |
+| `checksum mismatch`/verification failure | Altered artifact, wrong verification metadata, or supply-chain risk. | Stop and compare checksums/PGP from the official publisher; do not bypass verification to silence errors. |
+| `429 Too Many Requests` | Repository rate limit. | Reduce load, use approved mirror/cache, handle retries per policy. |
+| `5xx` | Server or mirror unavailable. | Check service and repository status; retry with control. |
 
-### 9.1. Credentials cho kho nội bộ
+### 9.1. Credentials for Internal Repositories
 
-Mẫu minh họa cấu hình repository riêng:
+Illustrative private repository configuration:
 
 ```groovy
 repositories {
@@ -480,50 +480,50 @@ repositories {
 }
 ```
 
-Khi dùng `PasswordCredentials` với repository tên `internal`, Gradle có thể lấy `internalUsername` và `internalPassword` từ các nguồn Gradle property hỗ trợ. Dùng private user-home `gradle.properties` hoặc CI secret provider; không commit mật khẩu trong repository. Một số server phản hồi 404 trước khi có authentication challenge, vì thế chẩn đoán 404 ở private repo phải xem cả chính sách xác thực.
+When using `PasswordCredentials` on a repository named `internal`, Gradle can read `internalUsername` and `internalPassword` from supported Gradle property sources. Use private user-home `gradle.properties` or CI secret providers; never commit passwords to the repository. Some servers respond 404 before issuing an authentication challenge, so diagnosing 404 on private repos must include checking authentication setup.
 
-**Đừng dùng URL HTTP chỉ để “dễ tải”**. Gradle mặc định từ chối HTTP không an toàn; bật `allowInsecureProtocol = true` là hạ cấp bảo mật và không phải giải pháp chuẩn. Hãy yêu cầu HTTPS hoặc một proxy TLS đáng tin cậy.
+**Do not use plain HTTP URLs just to “download easily.”** Gradle rejects insecure HTTP by default; setting `allowInsecureProtocol = true` downgrades security and is not a standard fix. Require HTTPS or a trusted TLS proxy.
 
-### 9.2. CI khác máy local
+### 9.2. CI Differs from Local Machine
 
-Nếu local thành công nhưng CI fail:
+If local builds succeed while CI fails:
 
-1. Đảm bảo cùng Gradle Wrapper/JDK.
-2. So sánh `settings.gradle`, repository mode, init scripts, mirror rules và credentials của runner.
-3. Kiểm tra VPN, proxy, firewall, DNS, CA trust store trong môi trường CI.
-4. Xem CI có đang chạy `--offline` hoặc dùng cache khác.
-5. Kiểm tra artifact ở repository được phép, không chỉ trên máy local.
-6. Không copy toàn bộ `~/.gradle/caches` từ một máy sang máy khác như “cách sửa” mặc định; cache và metadata gắn với repository/Gradle behavior.
+1. Ensure matching Gradle Wrapper/JDK.
+2. Compare `settings.gradle`, repository modes, init scripts, mirror rules, and runner credentials.
+3. Check VPN, proxy, firewall, DNS, and CA trust stores in the CI environment.
+4. Check whether CI runs `--offline` or uses a different cache.
+5. Verify the artifact exists in authorized repositories, not only on your local machine.
+6. Do not copy all of `~/.gradle/caches` from one machine to another as a default “fix”; caches and metadata are tied to repositories and Gradle behavior.
 
-Gradle có metadata cache theo repository (URL, type, layout), có cả negative cache khi module/artifact không tồn tại. Khi đã chọn metadata từ một repository, artifact có quan hệ với nguồn đó (**repository stickiness**). Đây là lý do việc thêm một kho mới không luôn giải quyết lỗi thiếu JAR từ kho cũ.
+Gradle caches metadata per repository (URL, type, layout), including negative caching when modules/artifacts do not exist. Once metadata is chosen from one repository, artifacts remain bound to that source (**repository stickiness**). That is why adding a new repository does not always resolve a missing-JAR error from an earlier repository.
 
-## 10. Hiểu đúng --offline, --refresh-dependencies và cache
+## 10. Properly Understanding --offline, --refresh-dependencies, and Caching
 
-| Cờ | Tác dụng | Không làm được gì? |
+| Flag | Effect | What It Cannot Do |
 | --- | --- | --- |
-| `--offline` | Không truy cập mạng; chỉ dùng metadata/artifacts sẵn có trong cache. | Không tải dependency chưa từng có trong cache; không chứng minh artifact không được publish. |
-| `--refresh-dependencies` | Buộc Gradle kiểm tra trạng thái dependency metadata/artifacts với repositories theo cơ chế cache. | Không đổi tọa độ sai, không tự chọn version khác nếu constraint/lock áp đặt, không bảo đảm redownload mọi JAR byte-for-byte. |
-| `--info` | Cho nhiều thông tin về resolution/thao tác. | Không tự sửa lỗi. |
-| `--stacktrace` | Hiển thị exception chain. | Không phải bằng chứng rằng version ở repository tồn tại. |
-| `--debug` | Log rất chi tiết, có thể chứa thông tin nhạy cảm. | Không nên chia sẻ công khai log thô. |
+| `--offline` | No network access; uses only cached metadata/artifacts. | Cannot download uncached dependencies; does not prove an artifact is unpublished. |
+| `--refresh-dependencies` | Forces Gradle to recheck dependency metadata/artifacts with repositories per cache rules. | Cannot fix wrong coordinates, override constraints/locks, or guarantee byte-for-byte JAR re-downloads. |
+| `--info` | Emits detailed resolution/execution info. | Does not fix errors by itself. |
+| `--stacktrace` | Prints full exception chain. | Not proof that a version exists in a repository. |
+| `--debug` | Extremely verbose logs; may expose sensitive data. | Should not be shared raw publicly. |
 
-Thử lại có kiểm soát nếu nghi cache/metadata cũ:
+Controlled retry if stale cache/metadata is suspected:
 
 ```bash
 ./gradlew compileJava --refresh-dependencies --info --console=plain
 ```
 
-Nếu sau refresh vẫn báo `Could not find ...` với cùng URL, hãy kiểm tra publication và tọa độ. Nếu trong `--offline` báo “No cached version”, chạy online (nếu được phép) để tải; không xóa toàn bộ cache như bước đầu tiên.
+If after refreshing it still fails with `Could not find ...` at the same URL, check publication and coordinates. If `--offline` reports “No cached version”, run online (if permitted) to fetch; do not wipe the entire cache as your first step.
 
-**Không nhầm cache dependency với build cache**: cache dependency lưu metadata/artifacts tải từ repository; build cache lưu output của các task đủ điều kiện. Xóa `build/` hoặc chạy `clean` không sửa dependency coordinates. Xóa toàn bộ Gradle cache có thể làm tăng traffic, mất dữ liệu cần dùng ở chế độ offline và che nguyên nhân ban đầu.
+**Do not confuse dependency cache with build cache**: the dependency cache stores metadata/artifacts downloaded from repositories; the build cache stores outputs of cacheable tasks. Deleting `build/` or running `clean` does not fix dependency coordinates. Wiping the entire Gradle cache increases traffic, breaks offline readiness, and hides the original root cause.
 
-## 11. Lab thực hành: một project Java và ba dạng lỗi
+## 11. Hands-On Lab: One Java Project and Three Failure Modes
 
-Để học mà không làm hỏng dự án thật, tạo **thư mục thực hành riêng** với Gradle Wrapper/JDK đã hoạt động. Các ví dụ lỗi dưới đây là **những lần sửa độc lập trên một bản lab**, không áp dụng đồng thời.
+To practice without breaking a real project, create a **dedicated lab directory** with a working Gradle Wrapper and JDK. The failure scenarios below are **independent edits to one lab setup**, not applied simultaneously.
 
-### 11.1. Project baseline: phụ thuộc hợp lệ
+### 11.1. Baseline Project: Valid Dependency
 
-Cấu trúc:
+Structure:
 
 ```text
 dependency-diagnosis-lab/
@@ -561,7 +561,7 @@ application {
 }
 ```
 
-Plugin `application` bao gồm chức năng Java, tạo `compileJava` và task `run`. Thư viện Commons Codec 1.16.0 là một bản phát hành cố định dùng làm lab, không phải khẳng định phiên bản mới nhất.
+The `application` plugin includes Java capabilities, creating `compileJava` and `run`. Commons Codec 1.16.0 is a fixed release used for the lab, not a claim about the newest release.
 
 **File `src/main/java/example/HexDemo.java`:**
 
@@ -581,7 +581,7 @@ public final class HexDemo {
 }
 ```
 
-Java 17+ có thể biên dịch class này khi classpath chứa Commons Codec. Chạy trên Linux/macOS:
+Java 17+ compiles this class once the classpath includes Commons Codec. Run on Linux/macOS:
 
 ```bash
 ./gradlew -q run --console=plain
@@ -593,15 +593,15 @@ Windows PowerShell:
 .\gradlew.bat -q run --console=plain
 ```
 
-**Stdout của ứng dụng** (khi không có thông điệp lỗi từ Gradle):
+**Application stdout** (when Gradle produces no error messages):
 
 ```text
 6162
 ```
 
-Hai byte `0x61` và `0x62` là ASCII `a` và `b`; `Hex.encodeHexString` trả `6162`. Task `run` tải dependency (nếu chưa có cache), biên dịch source và chạy chương trình. Cờ `-q` chỉ làm log Gradle gọn, không tắt stdout của ứng dụng.
+Bytes `0x61` and `0x62` are ASCII `a` and `b`; `Hex.encodeHexString` returns `6162`. The `run` task downloads the dependency (if uncached), compiles sources, and runs the program. `-q` merely quiets Gradle logs without silencing application stdout.
 
-Kiểm tra baseline:
+Verify baseline:
 
 ```bash
 ./gradlew -q dependencies --configuration runtimeClasspath
@@ -610,11 +610,11 @@ Kiểm tra baseline:
   --dependency commons-codec:commons-codec
 ```
 
-Trong report, bạn phải tìm thấy module `commons-codec:commons-codec:1.16.0`. Nếu baseline đã không chạy được, **không tiếp tục mô phỏng lỗi**: trước hết xử lý Java/Wrapper, mạng, repository và Maven Central theo thông báo thật.
+In the reports, you should locate `commons-codec:commons-codec:1.16.0`. If the baseline itself fails, **do not proceed to simulating failures**: resolve Java/Wrapper, network, repository, or Maven Central access per the actual error first.
 
-### 11.2. Tình huống A — Module không tìm thấy
+### 11.2. Scenario A — Module Not Found
 
-**Thay đúng dòng `implementation` trong lab** bằng tọa độ cố ý không tồn tại:
+**Replace the `implementation` line in the lab** with intentionally nonexistent coordinates:
 
 ```groovy
 dependencies {
@@ -622,13 +622,13 @@ dependencies {
 }
 ```
 
-Đây là **đầu vào lỗi có chủ đích**. Chạy:
+This is an **intentional failure input**. Run:
 
 ```bash
 ./gradlew compileJava --console=plain
 ```
 
-Kỳ vọng `compileJava` **FAIL**, vì compiler cần resolution của `compileClasspath` nhưng module giả không có trong Maven Central. Dạng message thường chứa:
+Expect `compileJava` to **FAIL**, because compilation needs `compileClasspath` resolution yet the fake module is absent from Maven Central. The message typically contains:
 
 ```text
 Could not resolve all files for configuration ':compileClasspath'.
@@ -637,13 +637,13 @@ Required by:
     root project :
 ```
 
-Đây là **trích đoạn minh họa**, không phải toàn bộ stderr. Tùy phiên bản Gradle, đường repository sẽ xuất hiện trong phần `Searched in the following locations` hoặc thông tin mở rộng.
+This is an **illustrative excerpt**, not full stderr. Depending on Gradle version, repository URLs appear under `Searched in the following locations` or extended diagnostics.
 
-**Bài phân tích:** xác minh group/artifact/version trước; xem Maven Central có đúng tọa độ hay không. Không đổi `repository` sang một URL tùy tiện để làm module giả trở nên “tồn tại”. Sau thử nghiệm, **khôi phục** `commons-codec:commons-codec:1.16.0`.
+**Analysis exercise:** verify group/artifact/version first; check whether Maven Central actually hosts those coordinates. Never point `repository` to an arbitrary URL to make a fake module “exist.” After the experiment, **restore** `commons-codec:commons-codec:1.16.0`.
 
-### 11.3. Tình huống B — Version được chọn khác kỳ vọng
+### 11.3. Scenario B — Unexpected Version Selected
 
-**Chỉ trong bản lab đã khôi phục**, thay block dependencies bằng:
+**Only in the restored lab**, replace the `dependencies` block with:
 
 ```groovy
 dependencies {
@@ -652,7 +652,7 @@ dependencies {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q dependencies --configuration runtimeClasspath
@@ -661,7 +661,7 @@ Chạy:
   --dependency commons-codec:commons-codec
 ```
 
-Với hai yêu cầu cố định trên và không có constraint khác, Gradle thường chọn `1.16.0`; cây minh họa:
+With these two fixed requests and no other constraints, Gradle normally selects `1.16.0`; illustrative tree:
 
 ```text
 runtimeClasspath
@@ -669,28 +669,28 @@ runtimeClasspath
 \--- commons-codec:commons-codec:1.16.0
 ```
 
-`dependencyInsight` sẽ cho biết conflict selection và các đường yêu cầu. **Không đánh đồng version đang khai báo với version trên classpath**. Nếu cả hai khai báo thực tế do nhầm lẫn, loại bỏ dòng cũ là một biện pháp sửa có thể review. Sau khi sửa, xem lại resolved graph thay vì chỉ kiểm tra file `build.gradle` đã thay đổi.
+`dependencyInsight` shows conflict selection and request paths. **Do not equate a declared version with the version on the classpath.** If both declarations existed by mistake, removing the stale line is a reviewable fix. Afterward, inspect the resolved graph again rather than merely checking that `build.gradle` was edited.
 
-### 11.4. Tình huống C — Yêu cầu artifact không được xuất bản
+### 11.4. Scenario C — Requesting an Unpublished Artifact
 
-**Khôi phục một dependency duy nhất trước**, rồi đổi nó thành:
+**Restore a single dependency first**, then change it to:
 
 ```groovy
 dependencies {
-    // Chỉ là ví dụ cố tình lỗi: Commons Codec publish JAR, không phải ZIP này.
+    // Intentionally broken example only: Commons Codec publishes JARs, not this ZIP.
     implementation 'commons-codec:commons-codec:1.16.0@zip'
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew compileJava --console=plain
 ```
 
-Kỳ vọng **FAIL do không tìm thấy ZIP artifact**, không nhất thiết vì module/version Maven “không tồn tại”. Tìm phần log chứa URL file `commons-codec-1.16.0.zip` hoặc message artifact lookup tương đương.
+Expect **FAIL due to missing ZIP artifact**, not necessarily because the Maven module/version “does not exist.” Look in the log for the URL ending in `commons-codec-1.16.0.zip` or an equivalent artifact-lookup failure.
 
-**Điểm học:** hậu tố `@zip` thay đổi thứ bạn yêu cầu tải và bỏ qua resolution metadata của module đó. **Sửa bằng cách trở lại dependency tọa độ chuẩn**:
+**Key takeaway:** the `@zip` suffix changes what artifact is requested and bypasses module metadata resolution. **Fix by returning to standard coordinates**:
 
 ```groovy
 dependencies {
@@ -698,40 +698,40 @@ dependencies {
 }
 ```
 
-Không cần bật `metadataSources { artifact() }` hay `--refresh-dependencies` chỉ vì mình đã chủ động yêu cầu sai extension.
+There is no need to enable `metadataSources { artifact() }` or `--refresh-dependencies` just because you deliberately requested the wrong extension.
 
-### 11.5. Kiểm tra kết quả sau khi khôi phục
+### 11.5. Verifying Results After Restoration
 
 ```bash
 ./gradlew -q run --console=plain
 ./gradlew -q dependencies --configuration runtimeClasspath
 ```
 
-Ứng dụng lại in chính xác `6162`; cây dependency chỉ có một requested version Commons Codec trong build mẫu. Khi làm việc với dự án thật, ngoài compile/run cần chạy `test`, integration tests và kiểm tra phiên bản đã resolve trong configuration tương ứng.
+The app prints `6162` again; the dependency tree shows only one requested version of Commons Codec in the sample build. In real projects, beyond compile/run, run `test`, integration tests, and verify resolved versions in the corresponding configurations.
 
-## 12. Chẩn đoán thực tế theo cây quyết định
+## 12. Practical Diagnosis via Decision Tree
 
 ```text
-Build không resolve được dependency?
+Build fails to resolve dependency?
 |
-+-- Lỗi ở plugins { } / buildscript?
++-- Error in plugins { } / buildscript?
 |      -> pluginManagement / buildscript.repositories / plugin versions.
 |
-+-- Lỗi ở project compilation/test/runtime?
++-- Error in project compilation/test/runtime?
        |
-       +-- Chọn đúng project + resolvable configuration.
+       +-- Pick exact project + resolvable configuration.
        |
        +-- Could not find group:name:version?
-       |      -> Tọa độ + version publish?
+       |      -> Coordinates + published version?
        |      -> Repository URL/scope/order/filter?
        |      -> release/snapshot/private auth/offline?
        |
-       +-- Resolved nhưng version không đúng kỳ vọng?
+       +-- Resolved yet unexpected version?
        |      -> dependencies / dependencyInsight.
        |      -> conflict, constraint/BOM, force, strict, rule, lockfile?
        |
        +-- Missing JAR/ZIP/classifier/artifact?
-       |      -> Metadata có chưa? Artifact publication chính xác?
+       |      -> Metadata present? Artifact publication exact?
        |      -> @extension/classifier/variant, sticky repository?
        |
        +-- No matching variant?
@@ -741,43 +741,43 @@ Build không resolve được dependency?
               -> HTTP status, proxy, TLS CA, checksum/PGP.
 ```
 
-### 12.1. Tại sao không nên “sửa đồng thời tất cả”?
+### 12.1. Why Shouldn't You “Change Everything at Once”?
 
-Nếu cùng lúc bạn thêm ba repositories, nâng bốn module, bật artifact metadata fallback, đổi Java version và force version, build có thể pass nhưng bạn **không biết thay đổi nào đã chữa nguyên nhân**, và có thể để lại rủi ro supply-chain. Quy trình có thể kiểm toán:
+If you simultaneously add three repositories, bump four modules, enable artifact metadata fallback, switch Java versions, and force a version, the build might turn green yet you **won't know which change fixed the root cause**, and you may introduce supply-chain risks. An auditable process:
 
-1. Lưu log lỗi gốc và requested coordinates.
-2. Xác định đúng configuration, task và repository attempted.
-3. Đặt một giả thuyết cụ thể: ví dụ “repo A chứa POM nhưng không có JAR” hoặc “constraint đang ép version”.
-4. Áp dụng **một thay đổi nhỏ** tại nguồn.
-5. Chạy lại đúng lệnh tái hiện.
-6. So sánh `dependencies`/`dependencyInsight` trước và sau.
-7. Chạy compile/test/integration phù hợp.
-8. Review thay đổi về bảo mật, reproducibility và lockfiles rồi mới đưa vào CI.
+1. Save the original error log and requested coordinates.
+2. Identify the exact configuration, task, and attempted repository.
+3. Form one specific hypothesis: e.g., “repo A has the POM but lacks the JAR” or “a constraint is forcing the version.”
+4. Apply **one small change** at the source.
+5. Re-run the exact reproduction command.
+6. Compare `dependencies`/`dependencyInsight` before and after.
+7. Run appropriate compile/test/integration checks.
+8. Review changes for security, reproducibility, and lockfiles before merging to CI.
 
-## 13. Một số mẫu sửa đúng và mẫu sửa sai
+## 13. Good Fix Patterns vs. Anti-Patterns
 
-| Tình huống | Nên làm | Tránh |
+| Scenario | Do | Avoid |
 | --- | --- | --- |
-| Gõ sai `group:name:version` | Tra tọa độ chính thức, sửa đúng khai báo. | Tự chế một version gần giống và cho rằng sẽ resolve. |
-| Chưa khai báo nơi tải dependency | Thêm đúng `repositories` hoặc `dependencyResolutionManagement.repositories` theo chính sách build. | Thêm Maven Central vào `publishing.repositories` hoặc `pluginManagement` và nghĩ đã sửa app dependencies. |
-| Dependency private | Dùng HTTPS, cấu hình credentials qua secret store, content filters đúng. | Hardcode token và bật HTTP không bảo mật. |
-| POM có nhưng JAR thiếu | Sửa publication/mirror của repository đã cung cấp metadata, hoặc policy repository có chủ đích. | Ghép thủ công JAR từ URL khác rồi giữ metadata sai không giải thích. |
-| Version khác requested | Đọc selection reasons và mọi path; cập nhật constraint/BOM/khai báo tại nguồn. | `force` mù quáng. |
-| `No matching variant` | Đọc attributes consumer/producer, Java toolchain/capabilities. | Đổi version ngẫu nhiên. |
-| Chỉ lỗi ở test | Xem `testRuntimeClasspath`/`testCompileClasspath`. | Chỉnh production `implementation` không cần thiết. |
-| Offline missing cache | Chạy online khi cho phép; prefetch dependency cho CI có chính sách. | Xóa cache trong khi vẫn chạy `--offline`. |
-| Artifact checksum mismatch | Xác minh checksum/PGP và nguồn publication, chặn artifact đáng ngờ. | Tắt dependency verification chỉ để qua build. |
-| Dynamic version thay đổi theo thời gian | Pin version, dùng dependency locking nếu phù hợp, kiểm tra update. | Dùng `--refresh-dependencies` làm “fix” dài hạn. |
+| Typo in `group:name:version` | Look up official coordinates and fix the declaration. | Inventing a similar-looking version expecting it to resolve. |
+| Forgot to declare where dependencies come from | Add `repositories` or `dependencyResolutionManagement.repositories` per build policy. | Adding Maven Central to `publishing.repositories` or `pluginManagement` thinking it fixes app dependencies. |
+| Private dependency | Use HTTPS, configure credentials via secret store, and apply accurate content filters. | Hardcoding tokens and enabling insecure HTTP. |
+| POM exists yet JAR is missing | Fix the publication/mirror of the metadata-providing repo, or configure deliberate repo routing. | Stitching a JAR manually from another URL while leaving broken metadata unexplained. |
+| Version differs from requested | Read selection reasons and all paths; update constraints/BOMs/declarations at the source. | Blind `force`. |
+| `No matching variant` | Read consumer/producer attributes, Java toolchain/capabilities. | Randomly changing versions. |
+| Fails only in tests | Inspect `testRuntimeClasspath`/`testCompileClasspath`. | Editing production `implementation` unnecessarily. |
+| Offline missing cache | Run online when permitted; prefetch CI dependencies per policy. | Deleting caches while still running `--offline`. |
+| Artifact checksum mismatch | Verify checksum/PGP and publication source; block suspicious artifacts. | Disabling dependency verification just to pass the build. |
+| Dynamic version drifts over time | Pin versions, use dependency locking where suitable, audit updates. | Treating `--refresh-dependencies` as a long-term “fix.” |
 
-### 13.1. Lưu ý về lockfiles và dependency verification
+### 13.1. Notes on Lockfiles and Dependency Verification
 
-`--write-locks` và `--update-locks` có thể **thay đổi lock state** nếu build đã bật dependency locking. Không dùng chúng chỉ để xem lỗi; nên có pull request và review khi cần thay version đã khóa.
+`--write-locks` and `--update-locks` can **alter lock state** when dependency locking is enabled. Do not run them casually just to inspect an error; require pull requests and reviews when changing locked versions.
 
-Dependency verification (SHA-256/PGP) có thể từ chối artifact **dù đã tải được**. Đây là lỗi integrity, khác với “module không tìm thấy”. Khi gặp mismatch, cần xác minh publisher, repository, version và metadata đã phê duyệt; **không** tắt `--dependency-verification` hoặc sửa checksum để chấp nhận artifact chưa được tin cậy.
+Dependency verification (SHA-256/PGP) can reject an artifact **even after it downloads**. That is an integrity failure, different from “module not found.” On mismatch, verify the publisher, repository, version, and approved metadata; **never** disable `--dependency-verification` or edit checksums to accept unverified artifacts.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Bài 1 — Đọc thông điệp:** Với log:
+**Exercise 1 — Reading Messages:** Given the log:
 
 ```text
 Could not find org.demo:engine:9.9.
@@ -785,61 +785,61 @@ Searched in the following locations: ...
 Required by: project :app
 ```
 
-Nêu ít nhất bốn nguyên nhân có thể (tọa độ, version, repository scope, filter, snapshot, auth). Lệnh nào giúp xác định configuration gây lỗi? Có được kết luận `9.9` chưa từng được publish chỉ dựa trên dòng đầu không?
+List at least four possible causes (coordinates, version, repository scope, filters, snapshots, auth). Which command helps identify the failing configuration? Can you conclude `9.9` was never published from the first line alone?
 
-**Bài 2 — Xung đột:** Trong lab mục 11.3, vì sao `1.15 -> 1.16.0` không có nghĩa hai JAR cùng classpath? Chạy `dependencyInsight` và ghi selection reason cùng mọi path. Nếu xóa yêu cầu 1.15, selected version có thay đổi không?
+**Exercise 2 — Conflict:** In the Section 11.3 lab, why does `1.15 -> 1.16.0` not mean two JARs share the classpath? Run `dependencyInsight` and note the selection reason and all paths. If you remove the 1.15 request, does the selected version change?
 
-**Bài 3 — Thiếu artifact:** Đổi `@zip` trong lab thành dependency chuẩn. Vì sao yêu cầu `@zip` khác với một artifact JAR mặc định? Việc thêm `metadataSources { artifact() }` ở public repository có phải giải pháp tốt không?
+**Exercise 3 — Missing Artifact:** Change `@zip` in the lab back to the standard dependency. Why does requesting `@zip` differ from a default JAR artifact? Is adding `metadataSources { artifact() }` to a public repository a good solution?
 
-**Bài 4 — Repository scoping:** Phân biệt nguồn tải cho `plugins { }`, `buildscript { }`, `implementation` và đích `publishing.repositories`. Nếu Gradle báo lỗi ở plugin ID, nơi nên kiểm tra đầu tiên là gì?
+**Exercise 4 — Repository Scoping:** Distinguish download sources for `plugins { }`, `buildscript { }`, `implementation`, and the `publishing.repositories` destination. If Gradle fails on a plugin ID, where should you look first?
 
-**Bài 5 — CI offline:** Local chạy online thành công, CI chạy `--offline` nhưng chưa có artifact. Tại sao CI lỗi? Nêu quy trình prefetch và lưu cache đúng chính sách mà không tắt các cơ chế xác minh.
+**Exercise 5 — Offline CI:** Local online builds pass, while CI running `--offline` lacks an artifact. Why did CI fail? Outline a compliant prefetch and cache-storage workflow without disabling verification mechanisms.
 
-**Bài 6 — POM nhưng thiếu JAR:** Repo A có metadata cho `x:y:1.0` nhưng artifact chưa upload; repo B có artifact. Gradle có tự lấy POM từ A và JAR từ B không? Trình bày cách sửa publication/routing hợp lý.
+**Exercise 6 — POM Present, JAR Missing:** Repo A has metadata for `x:y:1.0` yet the artifact was not uploaded; repo B has the artifact. Does Gradle automatically take the POM from A and the JAR from B? Explain a sound way to fix publication/routing.
 
-**Bài 7 — Runtime-only:** Mã compile được nhưng chạy báo `NoClassDefFoundError`. Vì sao cần xem `runtimeClasspath` và vị trí launcher/test runner trước khi đổi compiler options?
+**Exercise 7 — Runtime-Only:** Code compiles cleanly yet throws `NoClassDefFoundError` at runtime. Why inspect `runtimeClasspath` and launcher/test runner locations before changing compiler options?
 
-**Bài 8 — Tóm tắt trước/sau:** Lập báo cáo review với các trường:
+**Exercise 8 — Before/After Summary:** Write a review report with these fields:
 
-| Trường | Trước | Sau |
+| Field | Before | After |
 | --- | --- | --- |
-| Project và task | ... | ... |
+| Project and task | ... | ... |
 | Resolvable configuration | ... | ... |
 | Requested coordinate | ... | ... |
 | Selected version/variant | ... | ... |
-| Repository và URL đã thử | ... | ... |
+| Repository and attempted URL | ... | ... |
 | Graph resolution pass/fail | ... | ... |
 | Artifact resolution pass/fail | ... | ... |
-| Lý do thay đổi | ... | ... |
+| Reason for change | ... | ... |
 | Compile/test/runtime checks | ... | ... |
 
-### Câu hỏi nhanh
+### Quick Questions
 
-1. **Không tìm thấy JAR có luôn đồng nghĩa không tìm thấy module?** Không. Metadata có thể tồn tại nhưng artifact thiếu.
-2. **`--refresh-dependencies` có sửa tọa độ sai không?** Không.
-3. **`--offline` có tự lấy artifact còn thiếu từ mạng không?** Không.
-4. **`dependencyInsight` dùng để làm gì?** Xem selected version, selection reasons và dependency paths trong một configuration.
-5. **`(c)` trong dependency tree là JAR độc lập?** Không, đó là constraint.
-6. **Repo đã cung cấp POM nhưng thiếu JAR: Gradle tự lấy JAR ở repo kế tiếp?** Thông thường không; source của metadata/artifact được giữ nhất quán.
-7. **`@zip` có giữ nguyên metadata, transitive và variant-aware resolution?** Không, artifact-only notation bỏ qua chúng.
-8. **`No matching variant` có luôn sửa bằng nâng version?** Không, cần phân tích attributes/compatibility.
-9. **401, 403 hoặc timeout có chứng minh version không tồn tại?** Không.
-10. **Checksum sai có nên tắt verification?** Không, phải điều tra nguồn/integrity trước.
+1. **Does failing to find a JAR always mean the module was not found?** No. Metadata may exist while the artifact is missing.
+2. **Does `--refresh-dependencies` fix wrong coordinates?** No.
+3. **Does `--offline` fetch missing artifacts from the network?** No.
+4. **What is `dependencyInsight` for?** Viewing selected versions, selection reasons, and dependency paths in one configuration.
+5. **Is `(c)` in a dependency tree an independent JAR?** No, it is a constraint.
+6. **Repo provided a POM yet lacks the JAR: does Gradle take the JAR from the next repo?** Usually no; metadata/artifact provenance is kept consistent.
+7. **Does `@zip` preserve metadata, transitive dependencies, and variant-aware resolution?** No, artifact-only notation bypasses them.
+8. **Is `No matching variant` always fixed by upgrading versions?** No, you must analyze attributes/compatibility.
+9. **Do 401, 403, or timeouts prove a version does not exist?** No.
+10. **Should you disable verification on a checksum mismatch?** No, investigate provenance/integrity first.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- **Gradle — Dependency Resolution Basics** (graph resolution và artifact resolution): https://docs.gradle.org/current/userguide/dependency_resolution_basics.html
-- **Gradle — Viewing and Debugging Dependencies** (`dependencies`, `dependencyInsight`, reason): https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html
-- **Gradle — Graph Resolution** (thứ tự repositories, metadata, artifact source): https://docs.gradle.org/current/userguide/graph_resolution.html
-- **Gradle — Artifact Resolution / Specific Artifacts** (artifact-only notation, classifier): https://docs.gradle.org/current/userguide/resolving_specific_artifacts.html
+- **Gradle — Dependency Resolution Basics** (graph resolution and artifact resolution): https://docs.gradle.org/current/userguide/dependency_resolution_basics.html
+- **Gradle — Viewing and Debugging Dependencies** (`dependencies`, `dependencyInsight`, reasons): https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html
+- **Gradle — Graph Resolution** (repository ordering, metadata, artifact sources): https://docs.gradle.org/current/userguide/graph_resolution.html
+- **Gradle — Artifact Resolution / Specific Artifacts** (artifact-only notation, classifiers): https://docs.gradle.org/current/userguide/resolving_specific_artifacts.html
 - **Gradle — Supported Metadata Formats** (`.module`, POM, Ivy, metadataSources): https://docs.gradle.org/current/userguide/supported_metadata_formats.html
 - **Gradle — Repository Content Filtering** (include/exclude/exclusive, snapshot/release): https://docs.gradle.org/current/userguide/filtering_repository_content.html
-- **Gradle — Centralizing Repository Declarations** (settings và repository modes): https://docs.gradle.org/current/userguide/centralizing_repositories.html
+- **Gradle — Centralizing Repository Declarations** (settings and repository modes): https://docs.gradle.org/current/userguide/centralizing_repositories.html
 - **Gradle — Dependency Caching** (metadata cache, negative caching, repository stickiness): https://docs.gradle.org/current/userguide/dependency_caching.html
-- **Gradle — Variant-aware Resolution** (consumer/producers attributes): https://docs.gradle.org/current/userguide/variant_aware_resolution.html
+- **Gradle — Variant-aware Resolution** (consumer/producer attributes): https://docs.gradle.org/current/userguide/variant_aware_resolution.html
 - **Gradle — Repository Protocols and Authentication**: https://docs.gradle.org/current/userguide/supported_repository_protocols.html
-- **Gradle — Securing Repositories / Dependencies**: https://docs.gradle.org/current/userguide/securing_repositories.html và https://docs.gradle.org/current/userguide/dependency_verification.html
-- **Gradle — Declaring Versions and Ranges / Locking**: https://docs.gradle.org/current/userguide/dependency_versions.html và https://docs.gradle.org/current/userguide/dependency_locking.html
+- **Gradle — Securing Repositories / Dependencies**: https://docs.gradle.org/current/userguide/securing_repositories.html and https://docs.gradle.org/current/userguide/dependency_verification.html
+- **Gradle — Declaring Versions and Ranges / Locking**: https://docs.gradle.org/current/userguide/dependency_versions.html and https://docs.gradle.org/current/userguide/dependency_locking.html
 - **Gradle — Command-Line Interface** (offline, refresh, info, stacktrace): https://docs.gradle.org/current/userguide/command_line_interface.html
 
-**Ghi nhớ:** hãy truy đúng `project → resolvable configuration → requested coordinates → selected component/variant → repository/metadata → artifact file__. Một phiên bản được chọn khác yêu cầu là vấn đề **graph resolution**; metadata tồn tại nhưng JAR/ZIP không tải được là vấn đề **artifact resolution**. Đọc lỗi gốc, kiểm tra repository và nguồn gốc, chỉ sửa nguyên nhân được chứng minh, rồi so sánh report và chạy lại tests.
+**Remember:** always trace `project → resolvable configuration → requested coordinates → selected component/variant → repository/metadata → artifact file`. A selected version differing from the requested one is a **graph resolution** question; metadata existing while a JAR/ZIP fails to download is an **artifact resolution** issue. Read the root error, check repositories and provenance, fix only the proven cause, then compare reports and re-run tests.

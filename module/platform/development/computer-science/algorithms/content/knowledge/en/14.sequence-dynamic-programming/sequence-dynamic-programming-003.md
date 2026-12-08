@@ -1,129 +1,129 @@
-# Dãy con chung dài nhất và cách truy vết
+# Longest Common Subsequence and Reconstruction
 
-## 1. Phát biểu bài toán
+## 1. Problem Statement
 
-**Dãy con chung dài nhất (Longest Common Subsequence, LCS)** của hai dãy A và B là một dãy xuất hiện trong cả A lẫn B theo **cùng thứ tự tương đối**, nhưng các phần tử được chọn **không cần liên tiếp**. Mục tiêu cơ bản là tìm **độ dài lớn nhất** của một dãy con chung; một biến thể quan trọng yêu cầu **truy vết** để in ra dãy con cụ thể và những vị trí phần tử đã được chọn.
+The **Longest Common Subsequence (LCS)** of two sequences A and B is a sequence that appears in both A and B in the **same relative order**, though the selected elements **do not need to be contiguous**. The basic goal is to find the **maximum length** of a common subsequence; an important variant asks to **reconstruct** and output the specific subsequence along with the chosen element positions.
 
-Với một chuỗi A, C là **subsequence** nếu có các chỉ số tăng nghiêm ngặt \(0\le i_0<i_1<\cdots<i_{L-1}<|A|\) sao cho C[t]=A[i_t] với mọi t. Để là dãy con chung, C cũng phải có một dãy chỉ số tăng phù hợp trong B. Chỉ số tương ứng ở hai chuỗi **không nhất thiết bằng nhau**.
+For a sequence A, C is a **subsequence** if there exist strictly increasing indices \(0\le i_0<i_1<\cdots<i_{L-1}<|A|\) such that `C[t]=A[i_t]` for all t. To be a common subsequence, C must also have a valid increasing index sequence in B. The corresponding indices in the two sequences **do not have to be equal**.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = ABCBDAB
 B = BDCABA
 
-LCS thứ nhất: BCBA
-  Vị trí trong A: [1, 2, 3, 5]
-  Vị trí trong B: [0, 2, 4, 5]
+First LCS: BCBA
+  Positions in A: [1, 2, 3, 5]
+  Positions in B: [0, 2, 4, 5]
 
-LCS thứ hai: BDAB
-  Vị trí trong A: [3, 4, 5, 6]
-  Vị trí trong B: [0, 1, 3, 4]
+Second LCS: BDAB
+  Positions in A: [3, 4, 5, 6]
+  Positions in B: [0, 1, 3, 4]
 
-Độ dài tối ưu: 4.
+Optimal length: 4.
 ~~~
 
-Hai dãy con BCBA và BDAB đều dài 4, cùng hợp lệ. Do đó **độ dài tối ưu xác định**, nhưng **nội dung LCS có thể không duy nhất**. Bài toán chỉ yêu cầu một LCS bất kỳ khác với bài toán yêu cầu mọi LCS hoặc LCS nhỏ nhất theo thứ tự từ điển.
+Both subsequences BCBA and BDAB have length 4 and are valid. Hence **the optimal length is unique**, but **the LCS content may not be unique**. A problem asking for any one LCS differs from one asking for all LCSs or the lexicographically smallest LCS.
 
-### Phân biệt subsequence với substring
+### Distinguishing subsequence from substring
 
-**Substring (chuỗi con liên tiếp)** yêu cầu các phần tử đứng cạnh nhau; subsequence cho phép bỏ các phần tử ở giữa. Với A="ABCDE", B="ACE":
-- LCS là "ACE" dài 3, vì chọn A[0], A[2], A[4].
-- "ACE" không phải substring của A do A còn B và D nằm xen giữa.
-- Longest common substring là **bài toán khác** với một truy hồi khác (khi ký tự khác nhau, độ dài kết thúc tại vị trí đang xét thường được đặt 0).
+A **substring (contiguous segment)** requires elements to stand adjacent to each other; a subsequence allows skipping elements in between. For A="ABCDE", B="ACE":
+- The LCS is "ACE" of length 3, choosing A[0], A[2], A[4].
+- "ACE" is not a substring of A because B and D sit between them in A.
+- Longest common substring is a **different problem** with a different recurrence (when characters differ, the length ending at the current position is reset to 0).
 
-Quy hoạch động của LCS có thể xử lý **chuỗi, mảng số, dãy từ hoặc token**, miễn là phép xác định hai phần tử bằng nhau được định nghĩa nhất quán.
+The LCS dynamic programming formulation works on **strings, number arrays, word lists, or tokens**, as long as element equality is defined consistently.
 
-## 2. Tại sao dùng quy hoạch động?
+## 2. Why Use Dynamic Programming?
 
-Thử tất cả subsequence của A có thể phải xét tới \(2^{|A|}\) tập vị trí, rồi kiểm tra xem có tồn tại trong B không. Với đầu vào dài, brute force không phù hợp.
+Trying all subsequences of A can inspect up to \(2^{|A|}\) index sets, then check whether each exists in B. For long inputs, brute force is unsuitable.
 
-LCS có hai đặc điểm mà **quy hoạch động (dynamic programming, DP)** khai thác:
-- **Cấu trúc con tối ưu:** độ dài LCS của hai tiền tố có thể tính từ độ dài LCS tối ưu của những tiền tố ngắn hơn. Ta chứng minh công thức bao quát các lựa chọn của lời giải tối ưu.
-- **Các bài toán con chồng lặp:** nếu hai ký tự cuối khác nhau, một lời giải đệ quy thử bỏ ký tự cuối của A hoặc B. Những nhánh này có thể tiếp tục chạm đến cùng một cặp tiền tố. Lưu kết quả theo cặp chỉ số tránh giải lại.
+LCS has two properties exploited by **dynamic programming (DP)**:
+- **Optimal substructure:** the LCS length of two prefixes can be computed from the optimal LCS lengths of shorter prefixes. We prove the recurrence covers the choices of an optimal solution.
+- **Overlapping subproblems:** if the two last characters differ, a recursive solution tries dropping the last character of A or of B. Those branches can repeatedly reach the exact same pair of prefixes. Storing results by index pair avoids recomputing them.
 
-Kết quả DP không chỉ là cách tính nhanh hơn: **bảng độ dài cũng chứa thông tin cần thiết để lần ngược và tái tạo một LCS**.
+The DP result is not only a faster way to compute the length: **the length table also holds the information needed to trace back and reconstruct an LCS**.
 
-Giả sử A có m phần tử và B có n phần tử. Có \((m+1)(n+1)\) trạng thái tiền tố. Với mỗi trạng thái, công thức chỉ cần O(1) phép so sánh/tra cứu giá trị đã biết, nên ta có thể tính bảng trong O(mn) thời gian.
+Suppose A has m elements and B has n elements. There are \((m+1)(n+1)\) prefix states. For each state, the formula needs only O(1) comparisons/lookups of already-known values, so we can compute the table in O(mn) time.
 
-## 3. Định nghĩa trạng thái: hai tiền tố
+## 3. State Definition: Two Prefixes
 
-Đặt:
+Let:
 
 \[
-dp[i][j]=\text{độ dài LCS của }A[0..i)\text{ và }B[0..j).
+dp[i][j]=\text{length of the LCS of }A[0..i)\text{ and }B[0..j).
 \]
 
-Ký hiệu [0..i) là khoảng nửa mở chứa các phần tử chỉ số 0 đến i−1. Điều đó nghĩa là:
-- i là **độ dài tiền tố A**, không phải chỉ số phần tử cuối.
-- j là **độ dài tiền tố B**.
-- Nếu i,j>0, hai phần tử cuối đang xét là A[i−1] và B[j−1].
-- Các chỉ số hợp lệ của bảng: \(0\le i\le m\), \(0\le j\le n\).
+The notation `[0..i)` denotes the half-open interval containing elements at indices 0 through i−1. This means:
+- i is the **prefix length of A**, not the index of the last element.
+- j is the **prefix length of B**.
+- If i,j>0, the two last elements under consideration are A[i−1] and B[j−1].
+- Valid table indices: \(0\le i\le m\), \(0\le j\le n\).
 
-### Trạng thái cơ sở
+### Base cases
 
-Nếu một tiền tố rỗng, không thể có subsequence chung khác rỗng:
+If either prefix is empty, there can be no non-empty common subsequence:
 
 \[
 dp[0][j]=0,\qquad dp[i][0]=0.
 \]
 
-Vì vậy cần bảng có kích thước **(m+1)×(n+1)**, không phải chỉ m×n.
+Therefore the table must have dimensions **(m+1)×(n+1)**, not just m×n.
 
-### Khi hai phần tử cuối bằng nhau
+### When the two last elements are equal
 
-Nếu \(A[i-1]=B[j-1]\):
+If \(A[i-1]=B[j-1]\):
 
 \[
 \boxed{dp[i][j]=dp[i-1][j-1]+1.}
 \]
 
-Có thể lấy một LCS của hai tiền tố ngắn hơn rồi **nối phần tử chung cuối**. Để thấy công thức tối ưu, cần biết luôn tồn tại một LCS tối ưu có thể dùng hai phần tử cuối bằng nhau làm cặp khớp cuối; phần trước của cặp đó không thể dài hơn dp[i−1][j−1].
+We can take an LCS of the two shorter prefixes and **append the common last element**. To see that the formula is optimal, note that there always exists an optimal LCS that uses the matching last elements as its final matched pair; the part before that pair cannot exceed dp[i−1][j−1].
 
-**Cẩn thận:** không nói rằng **mọi** LCS của hai tiền tố đều bắt buộc dùng cặp ký tự cuối. Khi có nhiều nghiệm, một LCS tối ưu có thể dùng những vị trí khác; công thức chỉ cần sự tồn tại của **một** nghiệm tối ưu có cặp khớp này.
+**Be careful:** do not claim that **every** LCS of the two prefixes must use the last pair of characters. When multiple solutions exist, one optimal LCS might use other positions; the formula only needs the existence of **one** optimal solution containing this matched pair.
 
-### Khi hai phần tử cuối khác nhau
+### When the two last elements differ
 
-Nếu \(A[i-1]\ne B[j-1]\), một subsequence chung không thể dùng **cả hai** ký tự cuối như cùng một phần tử khớp. Một nghiệm tối ưu phải bỏ ký tự cuối của ít nhất một phía:
+If \(A[i-1]\ne B[j-1]\), a common subsequence cannot use **both** last characters as the same matched element. An optimal solution must discard the last character of at least one side:
 
 \[
 \boxed{dp[i][j]=\max(dp[i-1][j],dp[i][j-1]).}
 \]
 
-Một nhánh tương ứng bỏ A[i−1], nhánh còn lại bỏ B[j−1]. Lấy max bởi ta chưa biết lựa chọn nào giữ được subsequence dài hơn.
+One branch corresponds to dropping A[i−1], and the other to dropping B[j−1]. Taking the max covers whichever choice preserves a longer subsequence.
 
-**Công thức tổng quát:**
+**Complete recurrence:**
 
 \[
 dp[i][j]=
 \begin{cases}
-0,&i=0\text{ hoặc }j=0,\\
+0,&i=0\text{ or }j=0,\\
 dp[i-1][j-1]+1,&A[i-1]=B[j-1],\\
 \max(dp[i-1][j],dp[i][j-1]),&A[i-1]\ne B[j-1].
 \end{cases}
 \]
 
-### Chứng minh bằng quy nạp
+### Proof by induction
 
-Quy nạp theo tổng độ dài tiền tố i+j. Khi i=0 hoặc j=0, đáp án cơ sở 0 là đúng.
+Induct on the sum of prefix lengths i+j. When i=0 or j=0, the base answer 0 is correct.
 
-Giả sử các trạng thái có tổng độ dài nhỏ hơn i+j đã đúng:
-- Nếu phần tử cuối bằng nhau, một nghiệm tối ưu có thể chọn cặp khớp cuối; phần trước là một subsequence chung của hai tiền tố đã bỏ cặp ấy. Nhờ giả thuyết quy nạp, giá trị tốt nhất của phần trước là dp[i−1][j−1]. Nối ký tự chung tạo giá trị dp[i−1][j−1]+1.
-- Nếu chúng khác nhau, ít nhất một ký tự cuối phải bị loại. Tất cả nghiệm hợp lệ nằm trong **một trong hai** lớp xét ở dp[i−1][j] hoặc dp[i][j−1]. Dùng tối ưu của hai trạng thái con và lấy max là đủ.
+Assume states with smaller total length than i+j are correct:
+- If the last elements are equal, an optimal solution can choose the final matching pair; the prefix before it is a common subsequence of the two prefixes with that pair removed. By the inductive hypothesis, the best value for that prefix is dp[i−1][j−1]. Appending the common character yields dp[i−1][j−1]+1.
+- If they differ, at least one last character must be excluded. All valid solutions fall into **one of the two** classes considered in dp[i−1][j] or dp[i][j−1]. Using the optima of those two subproblems and taking max suffices.
 
-Do đó công thức trả đúng độ dài LCS cho mọi i,j.
+Hence the formula returns the exact LCS length for all i,j.
 
-## 4. Điền bảng từ trên xuống dưới, trái sang phải
+## 4. Filling the Table Top-Down, Left-to-Right
 
-Một cách tính **bottom-up tabulation**:
-1. Tạo bảng dp có m+1 hàng, n+1 cột, ban đầu toàn 0.
-2. Với i=1..m, duyệt j=1..n.
-3. Tính dp[i][j] từ dp[i−1][j−1], dp[i−1][j] hoặc dp[i][j−1].
-4. Sau khi điền hết, **dp[m][n]** là độ dài LCS của toàn bộ A và B.
+A **bottom-up tabulation** procedure:
+1. Create table `dp` with m+1 rows and n+1 columns, initially all 0.
+2. For i=1..m, iterate j=1..n.
+3. Compute dp[i][j] from dp[i−1][j−1], dp[i−1][j], or dp[i][j−1].
+4. After filling everything, **dp[m][n]** is the LCS length of the entire A and B.
 
-Bất biến vòng lặp: trước khi tính dp[i][j], các ô **phía trên, phía trái và chéo trên trái** đã có giá trị chính xác. Với cách duyệt này, mọi tham chiếu trong công thức đều sẵn sàng.
+Loop invariant: before computing dp[i][j], the cells **above, to the left, and top-left diagonally** already hold their exact values. With this traversal order, every reference in the formula is ready.
 
-Ví dụ A="ABCBDAB", B="BDCABA" có bảng sau:
+Example A="ABCBDAB", B="BDCABA" produces this table:
 
 | A \\ B | ∅ | B | D | C | A | B | A |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -136,27 +136,27 @@ Ví dụ A="ABCBDAB", B="BDCABA" có bảng sau:
 | A | 0 | 1 | 2 | 2 | 3 | 3 | 4 |
 | B | 0 | 1 | 2 | 2 | 3 | 4 | 4 |
 
-Cách đọc một số ô:
-- dp[1][4]=1 vì hai phần tử cuối tương ứng A và A giống nhau, nên bằng dp[0][3]+1.
-- dp[3][3]=2 do C=C, lấy dp[2][2]+1=2.
-- dp[6][6]=4 vì A=A, lấy dp[5][5]+1=4.
-- dp[7][6]=4 vì B khác A, lấy max(dp[6][6],dp[7][5])=max(4,4).
+How to read some cells:
+- dp[1][4]=1 because the corresponding last elements A and A match, so it equals dp[0][3]+1.
+- dp[3][3]=2 since C=C, taking dp[2][2]+1=2.
+- dp[6][6]=4 because A=A, taking dp[5][5]+1=4.
+- dp[7][6]=4 because B differs from A, taking max(dp[6][6],dp[7][5])=max(4,4).
 
-**Không nhầm bảng với dữ liệu gốc:** hàng/cột có nhãn A, B, C,... tương ứng phần tử ở **vị trí i−1, j−1**, còn số trong ô là độ dài LCS của **toàn bộ hai tiền tố** tới vị trí ấy.
+**Do not confuse the table with the raw data:** row/column labels A, B, C,... correspond to elements at **positions i−1, j−1**, while the number inside each cell is the LCS length of the **entire two prefixes** up to that position.
 
-## 5. Truy vết: từ độ dài về chính dãy LCS
+## 5. Reconstruction: From Length Back to the LCS Sequence
 
-Nếu chỉ cần độ dài, dp[m][n] là đủ. Nếu yêu cầu **nội dung** của LCS, phải đi ngược qua bảng:
+If only length is needed, dp[m][n] suffices. If the **content** of the LCS is requested, walk backwards through the table:
 
-**Bắt đầu tại (i,j)=(m,n).** Khi i>0 và j>0:
-1. **A[i−1] == B[j−1]:** nhận phần tử chung A[i−1] vào danh sách tạm; ghi cặp vị trí (i−1,j−1); đi **chéo lên trái** tới (i−1,j−1).
-2. **Phần tử khác nhau và dp[i−1][j] > dp[i][j−1]:** đi **UP** (lên trên), giảm i.
-3. **Phần tử khác nhau và dp[i−1][j] < dp[i][j−1]:** đi **LEFT** (sang trái), giảm j.
-4. **Phần tử khác và hai ô bằng nhau:** cả UP và LEFT đều có thể dẫn đến một LCS tối ưu. Cần chọn một quy tắc tie-break xác định, ví dụ **ưu tiên UP**.
+**Start at (i,j)=(m,n).** While i>0 and j>0:
+1. **A[i−1] == B[j−1]:** accept the common element A[i−1] into a temporary list; record position pair (i−1,j−1); move **diagonally up-left** to (i−1,j−1).
+2. **Different elements and dp[i−1][j] > dp[i][j−1]:** move **UP**, decrementing i.
+3. **Different elements and dp[i−1][j] < dp[i][j−1]:** move **LEFT**, decrementing j.
+4. **Different elements and both cells equal:** both UP and LEFT can lead to an optimal LCS. Pick a deterministic tie-breaking rule, for example **prefer UP**.
 
-Kết thúc khi i=0 hoặc j=0. Các phần tử được lấy trong chiều từ cuối về đầu, nên **đảo ngược** danh sách đã ghi nhận để thành LCS theo thứ tự đọc.
+Stop when i=0 or j=0. Elements were collected in reverse order from end to start, so **reverse** the recorded lists to get the LCS in reading order.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 i = m
@@ -171,76 +171,76 @@ while i > 0 and j > 0:
         i--
         j--
     else if dp[i - 1][j] >= dp[i][j - 1]:
-        i--              // UP nếu hòa
+        i--              // UP on tie
     else:
-        j--              // LEFT nếu phía trái lớn hơn
+        j--              // LEFT if left is larger
 
 reverse(reverseChars)
 reverse(reversePairs)
 return reverseChars, reversePairs
 ~~~
 
-**Đây không phải một thuật toán tham lam độc lập:** các quyết định UP/LEFT dựa vào **bảng giá trị tối ưu đã tính**. Nếu thiếu bảng hoặc thông tin tương đương, chọn bỏ phần tử nào bằng trực giác có thể làm mất LCS dài nhất.
+**This is not an independent greedy algorithm:** the UP/LEFT decisions rely on the **precomputed optimal value table**. Without the table or equivalent information, intuitively choosing which element to drop can lose the longest LCS.
 
-### Truy vết cụ thể với A="ABCBDAB" và B="BDCABA"
+### Concrete trace for A="ABCBDAB" and B="BDCABA"
 
-Áp dụng ưu tiên UP khi hai giá trị bằng nhau:
+Applying UP preference on ties:
 
-| Ô bắt đầu (i,j) | Hai phần tử cuối | Hành động |
+| Starting cell (i,j) | Two last elements | Action |
 |---|---|---|
-| (7,6) | B và A khác | dp[6][6]=4, dp[7][5]=4 → hòa, đi UP tới (6,6) |
-| (6,6) | A và A giống | Nhận A tại (5,5), đi chéo tới (5,5) |
-| (5,5) | D và B khác | dp[4][5]=3 > dp[5][4]=2, đi UP |
-| (4,5) | B và B giống | Nhận B tại (3,4), đi chéo |
-| (3,4) | C và A khác | dp[3][3]=2 > dp[2][4]=1, đi LEFT |
-| (3,3) | C và C giống | Nhận C tại (2,2), đi chéo |
-| (2,2) | B và D khác | dp[2][1]=1 > dp[1][2]=0, đi LEFT |
-| (2,1) | B và B giống | Nhận B tại (1,0), đi chéo tới cột 0 |
+| (7,6) | B and A differ | dp[6][6]=4, dp[7][5]=4 → tie, go UP to (6,6) |
+| (6,6) | A and A match | Take A at (5,5), go diagonally to (5,5) |
+| (5,5) | D and B differ | dp[4][5]=3 > dp[5][4]=2, go UP |
+| (4,5) | B and B match | Take B at (3,4), go diagonally |
+| (3,4) | C and A differ | dp[3][3]=2 > dp[2][4]=1, go LEFT |
+| (3,3) | C and C match | Take C at (2,2), go diagonally |
+| (2,2) | B and D differ | dp[2][1]=1 > dp[1][2]=0, go LEFT |
+| (2,1) | B and B match | Take B at (1,0), go diagonally to column 0 |
 
-Đường đi ghi ký tự theo thứ tự ngược: **A, B, C, B**. Đảo lại thành **BCBA**; các vị trí tương ứng:
+The path collects characters in reverse order: **A, B, C, B**. Reversing yields **BCBA**; the corresponding positions are:
 
 ~~~text
 LCS: BCBA
-Vị trí trong A: [1, 2, 3, 5]
-Vị trí trong B: [0, 2, 4, 5]
-Cặp chỉ số: [(1,0), (2,2), (3,4), (5,5)]
+Positions in A: [1, 2, 3, 5]
+Positions in B: [0, 2, 4, 5]
+Index pairs: [(1,0), (2,2), (3,4), (5,5)]
 ~~~
 
-Nếu dùng quy tắc **ưu tiên LEFT khi hòa**, một đường đi khác trả **BDAB**, với các vị trí (3,0), (4,1), (5,3), (6,4). Cả hai có độ dài tối ưu 4.
+If using the **prefer LEFT on tie** rule, a different path returns **BDAB**, with positions (3,0), (4,1), (5,3), (6,4). Both have optimal length 4.
 
-### Bất biến truy vết
+### Reconstruction invariant
 
-Khi ở trạng thái (i,j), phần kết quả đã ghi ở chiều ngược thuộc **hậu tố của một LCS tối ưu** cho hai chuỗi ban đầu; phần còn phải tìm có độ dài dp[i][j] và nằm trong hai tiền tố A[0..i), B[0..j).
+When at state (i,j), the already-recorded result in reverse forms a **suffix of an optimal LCS** for the original two strings; the remaining part to find has length dp[i][j] and lies within the two prefixes A[0..i), B[0..j).
 
-- Nếu hai phần tử cuối bằng nhau, truy hồi cho phép nhận cặp khớp cuối và chuyển sang dp[i−1][j−1], giảm độ dài còn phải tìm đúng một.
-- Nếu khác nhau, đi về ô **có cùng độ dài tối ưu** nên không làm mất độ dài có thể đạt.
-- Nếu hòa, cả hai ô con đều có giá trị tối ưu, nên chọn một trong hai vẫn đúng.
+- If the last two elements match, the recurrence allows taking the final matched pair and moving to dp[i−1][j−1], reducing the remaining length to find by exactly one.
+- If they differ, moving to a cell **with the same optimal length** preserves the achievable length.
+- On a tie, both subcells have the optimal value, so picking either remains valid.
 
-Mỗi bước làm i+j giảm ít nhất một, vì thế vòng lặp kết thúc. Khi tới hàng/cột 0, dp=0 nên không còn gì phải chọn. Số lần nhận cặp khớp chính xác là dp[m][n]; các chỉ số giảm nghiêm ngặt trong chiều truy vết, nên sau khi đảo chúng **tăng nghiêm ngặt** trong cả hai dãy. Kết quả là một subsequence chung có độ dài tối ưu.
+Each step decreases i+j by at least one, so the loop terminates. Upon reaching row or column 0, dp=0 so nothing remains to select. The number of matched pairs accepted is exactly dp[m][n]; indices strictly decrease during tracing, so after reversing they **strictly increase** in both sequences. The result is a common subsequence of optimal length.
 
-## 6. Nhiều LCS: tie-break không phải sắp thứ tự từ điển
+## 6. Multiple LCSs: Tie-Breaking Is Not Lexicographic Ordering
 
-Bảng dp chỉ lưu **độ dài tối ưu**, không quyết định duy nhất chuỗi khôi phục. Khi hai phần tử cuối khác nhau và dp[i−1][j]==dp[i][j−1], cả hai hướng đều bảo toàn độ dài tối ưu.
+The `dp` table only stores **optimal lengths** and does not uniquely determine the recovered string. When the last two elements differ and dp[i−1][j]==dp[i][j−1], both directions preserve optimal length.
 
-- **Ưu tiên UP** trên mọi tie cho một kết quả xác định trên cùng dữ liệu, thường khác kết quả của LEFT.
-- **Ưu tiên LEFT** cũng tạo một LCS hợp lệ.
-- **LCS nhỏ nhất theo thứ tự từ điển** là yêu cầu bổ sung; quy tắc chọn UP/LEFT tùy ý **không bảo đảm** cho chuỗi nhỏ nhất. Cần thuật toán lựa chọn giữa các nghiệm tối ưu theo tiêu chí từ điển.
-- **Liệt kê mọi LCS:** nhiều đường đi DP có thể tạo cùng một chuỗi khi dữ liệu có ký tự trùng. Cần khử trùng; số chuỗi LCS khác nhau có thể rất lớn, nên không thể khẳng định sẽ liệt kê hết trong O(mn).
+- **Preferring UP** on every tie yields a deterministic output for the same input, often different from LEFT.
+- **Preferring LEFT** also produces a valid LCS.
+- **Lexicographically smallest LCS** is an additional requirement; an arbitrary UP/LEFT tie rule **does not guarantee** the lexicographically smallest string. An algorithm that selects among optimal solutions by lexicographic order is needed.
+- **Enumerating all LCSs:** multiple DP paths can generate the same string when the input has repeated characters. Deduplication is necessary; the number of distinct LCS strings can be huge, so enumerating all of them cannot be claimed to run in O(mn).
 
-Khi đề bài chỉ yêu cầu **một** dãy con chung dài nhất, việc chương trình A in BCBA và chương trình B in BDAB không phải là lỗi. Đúng đắn phải đánh giá qua **độ dài tối ưu, tính subsequence và tính hợp lệ của các vị trí**.
+When a problem asks only for **one** longest common subsequence, program A printing BCBA and program B printing BDAB is not a bug. Correctness must be evaluated by **optimal length, subsequence validity, and position validity**.
 
-**Lưu mảng hướng hay không?** Có thể ghi hướng DIAG/UP/LEFT tại mỗi ô khi điền dp, rồi truy vết theo mảng hướng; cách này trực quan nhưng thêm O(mn) bộ nhớ nếu lưu một hướng cho tất cả ô. Nếu đã lưu bảng độ dài và còn hai dãy nguồn, có thể suy ra hướng trực tiếp như giả mã, không cần mảng hướng riêng.
+**Should we store a direction array?** You can record DIAG/UP/LEFT at each cell while filling `dp`, then trace via the direction array; this is intuitive but adds O(mn) memory if storing one direction for every cell. If you already keep the length table and both source sequences, you can infer the direction directly as in the pseudocode without a separate direction array.
 
-## 7. Java 17+ hoàn chỉnh: trả dãy và vị trí khớp
+## 7. Complete Java 17+: Returning the Sequence and Match Positions
 
-Chương trình dưới đây:
-1. Chuyển String thành **mảng Unicode code point** để một emoji ngoài BMP là một phần tử thay vì hai UTF-16 char.
-2. Tính bảng dp theo truy hồi LCS.
-3. Truy vết với **hai quy tắc tie** để thấy nhiều nghiệm tối ưu.
-4. Trả về **độ dài, dãy con và cặp chỉ số code point 0-based**.
-5. Kiểm thử trường hợp không có phần tử chung, chuỗi rỗng, chuỗi giống hệt và Unicode.
+The program below:
+1. Converts a `String` into an **array of Unicode code points** so an emoji outside the BMP counts as one element instead of two UTF-16 `char`s.
+2. Computes the `dp` table using the LCS recurrence.
+3. Reconstructs using **two tie rules** to show multiple optimal solutions.
+4. Returns the **length, subsequence, and 0-based code-point index pairs**.
+5. Tests no-common-element cases, empty strings, identical strings, and Unicode.
 
-Lưu thành **LcsTracebackDemo.java**:
+Save as **LcsTracebackDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -277,7 +277,7 @@ public final class LcsTracebackDemo {
         int m = a.length;
         int n = b.length;
 
-        // dp[i][j] là LCS length của a[0..i) và b[0..j).
+        // dp[i][j] is the LCS length of a[0..i) and b[0..j).
         int[][] dp = new int[m + 1][n + 1];
         for (int i = 1; i <= m; i++) {
             for (int j = 1; j <= n; j++) {
@@ -310,7 +310,7 @@ public final class LcsTracebackDemo {
             }
         }
 
-        // Đường truy vết đi từ cuối về đầu nên cần đảo thứ tự.
+        // Traceback walks from end to start, so reverse the order.
         Collections.reverse(reversedCodePoints);
         Collections.reverse(reversedPositions);
 
@@ -352,14 +352,14 @@ public final class LcsTracebackDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên trong môi trường nguồn/terminal UTF-8:
+Compile and run with JDK 17 or later in a UTF-8 source/terminal environment:
 
 ~~~bash
 javac -encoding UTF-8 LcsTracebackDemo.java
 java LcsTracebackDemo
 ~~~
 
-Stdout (khi terminal hỗ trợ Unicode):
+Stdout (when the terminal supports Unicode):
 
 ~~~text
 Length: 4
@@ -371,161 +371,161 @@ Empty length: 0
 Identical: ABC
 ~~~
 
-**Giải thích chi tiết:**
-- **dp** là mảng (m+1)×(n+1) có giá trị 0 mặc định. Hai vòng lặp khởi đầu ở i=j=1, nên không truy cập chỉ số âm.
-- Khi phần tử khớp, ta ghi code point và cặp Position rồi đi chéo. Các cặp đang được ghi từ cuối về đầu, do đó cần Collections.reverse trước khi in.
-- Hàm Position.toString() tạo dạng "(i,j)" để Java in danh sách đúng định dạng kiểm chứng.
-- Khi hai ô hướng UP và LEFT hòa nhau, tham số TieChoice quyết định hướng; nó **không thay đổi** độ dài dp[m][n].
-- String.codePoints() cho phép một emoji 😀 được xem như một phần tử dãy. StringBuilder.appendCodePoint() ghép lại Unicode đúng theo các code point đã truy vết.
-- Chỉ số trong Position là **chỉ số code point**, không phải offset UTF-16 của Java String. Có thể dùng String.offsetByCodePoints(0,index) để đổi sang offset UTF-16 khi cần thao tác substring.
-- Java String là immutable nên hàm không sửa đầu vào. Hàm kiểm tra null và cho phép chuỗi rỗng hợp lệ.
-- Ví dụ giả định mỗi code point là một phần tử, **không** tự gom các ký tự kết hợp thành grapheme. Quy tắc so Unicode cần được xác định theo mục tiêu ứng dụng.
+**Detailed explanation:**
+- **dp** is an `(m+1)×(n+1)` array initialized to 0 by default. Both loops start at i=j=1, so no negative indices are accessed.
+- On a match, we record the code point and `Position` pair, then move diagonally. Pairs are collected from back to front, hence `Collections.reverse` before printing.
+- `Position.toString()` formats as "(i,j)" so Java prints the list cleanly for inspection.
+- When UP and LEFT tie, the `TieChoice` parameter picks the direction; it **does not change** the length `dp[m][n]`.
+- `String.codePoints()` lets an emoji 😀 be treated as a single sequence element. `StringBuilder.appendCodePoint()` reassembles Unicode properly from traced code points.
+- Indices in `Position` are **code point indices**, not Java `String` UTF-16 offsets. You can use `String.offsetByCodePoints(0,index)` to convert to UTF-16 offsets when calling `substring`.
+- Java `String` is immutable, so the function never mutates inputs. It checks for null and allows empty strings validly.
+- The example assumes each code point is one element and does **not** group combining characters into graphemes. Unicode comparison rules should be defined per application requirements.
 
-## 8. Độ phức tạp
+## 8. Complexity
 
-Gọi m và n là số phần tử của hai dãy (trong chương trình Java là số Unicode code point), L là độ dài LCS.
+Let m and n be the number of elements in the two sequences (in the Java program, the number of Unicode code points), and L be the LCS length.
 
-| Bước | Thời gian | Bộ nhớ phụ trợ |
+| Step | Time | Auxiliary memory |
 |---|---|---|
-| Chuyển chuỗi sang mảng code point | O(m+n) | O(m+n) |
-| Tạo và tính bảng dp | **O(mn)** | **O(mn)** |
-| Truy vết từ (m,n) tới hàng/cột 0 | O(m+n) | O(L) cho cặp chỉ số và phần tử nhận |
-| Đảo danh sách, dựng chuỗi kết quả | O(L) | O(L) |
-| Tổng chương trình minh họa | **O(mn+m+n)** | **O(mn+m+n)** |
+| Convert strings to code point arrays | O(m+n) | O(m+n) |
+| Allocate and compute `dp` table | **O(mn)** | **O(mn)** |
+| Traceback from (m,n) to row/column 0 | O(m+n) | O(L) for index pairs and collected elements |
+| Reverse lists, build result string | O(L) | O(L) |
+| Total demo program | **O(mn+m+n)** | **O(mn+m+n)** |
 
-Với m,n≥1, người ta thường nói gọn thời gian **O(mn)** và bộ nhớ **O(mn)** cho bảng đầy đủ. L luôn không quá min(m,n). Khi một chuỗi rỗng, chi phí vẫn có thể gồm việc đọc/chuyển đổi chuỗi còn lại, vì vậy biểu thức cộng m+n diễn đạt chính xác hơn ở các trường hợp biên.
+For m,n≥1, one usually summarizes time as **O(mn)** and memory as **O(mn)** for the full table. L never exceeds min(m,n). When one string is empty, cost may still include reading/converting the other string, so adding m+n expresses edge cases more accurately.
 
-### Chỉ tính độ dài với hai hàng
+### Length-only with two rows
 
-Nếu chỉ cần LCS **length**, hàng dp[i] chỉ phụ thuộc hàng dp[i−1] và ô bên trái trong hàng hiện tại. Có thể lưu **hai hàng** thay vì cả bảng và đặt chuỗi ngắn hơn ở chiều cột để giảm bộ nhớ còn O(min(m,n)). Một hàng cũng có thể đủ nếu lưu riêng giá trị chéo cũ.
+If only the LCS **length** is needed, row dp[i] depends only on row dp[i−1] and the cell to its left in the current row. You can keep **two rows** instead of the whole table and put the shorter string along the column dimension to reduce memory to O(min(m,n)). One row can also suffice if you save the old diagonal value separately.
 
-**Không được giả định rằng hai hàng vẫn cho phép dùng nguyên vòng truy vết của bản đầy đủ:** các hàng cũ đã bị ghi đè, nên các giá trị cần cho đường đi từ dp[m][n] về dp[0][0] không còn sẵn.
+**Do not assume two rows still allow using the full-table traceback loop unchanged:** old rows have been overwritten, so the values needed for the path from dp[m][n] back to dp[0][0] are no longer available.
 
-### Khi cần truy vết nhưng bộ nhớ hạn chế: Hirschberg
+### When reconstruction is needed under tight memory: Hirschberg
 
-Thuật toán **Hirschberg** dùng tính LCS theo hai hàng kết hợp chia để trị: chia một chuỗi thành hai phần, tính các giá trị độ dài xuôi/ngược để chọn điểm tách thích hợp trên chuỗi kia, rồi truy vết đệ quy ở hai phía. Với cách triển khai cẩn thận, có thể khôi phục **một** LCS trong thời gian O(mn) nhưng chỉ dùng **O(min(m,n)) bộ nhớ làm việc** cho DP, chưa tính lưu đầu vào và đầu ra.
+**Hirschberg's algorithm** combines two-row LCS computation with divide-and-conquer: split one string in half, compute forward/backward length rows to choose a suitable split point on the other string, then recursively reconstruct both sides. Implemented carefully, it recovers **one** LCS in O(mn) time using only **O(min(m,n)) working memory** for DP, excluding storing the input and output.
 
-Đây là thuật toán nâng cao, không phải chỉ thay int[][] bằng hai mảng rồi giữ nguyên vòng while. Với dữ liệu vừa bộ nhớ, bảng đầy đủ rõ ràng và ít lỗi hơn.
+This is an advanced algorithm, not just replacing `int[][]` with two arrays while keeping the same `while` loop. When data fits in memory, the full table is clearer and less error-prone.
 
-### Chi phí thực tế
+### Practical cost
 
-Bảng của hai chuỗi độ dài 10.000 × 10.000 có hơn 100 triệu ô int, riêng dữ liệu số nguyên đã chiếm khoảng **400 MB** (chưa tính overhead các mảng và các vùng nhớ khác). Nếu m×n lớn hơn bộ nhớ có sẵn, cân nhắc Hirschberg hoặc thuật toán khác phù hợp với cấu trúc dữ liệu.
+A table for two strings of length 10,000 × 10,000 has over 100 million `int` cells; the raw integers alone take about **400 MB** (before array overhead and other memory regions). If m×n exceeds available RAM, consider Hirschberg or another algorithm suited to the data structure.
 
-Nếu đề yêu cầu tìm **tất cả** LCS, việc xuất kết quả có thể rất lớn dù bảng độ dài tính xong trong O(mn). Không gán độ phức tạp O(mn) cho tác vụ liệt kê tất cả nghiệm.
+If the problem asks to find **all** LCSs, producing the output can be huge even though the length table finishes in O(mn). Do not assign O(mn) complexity to enumerating all solutions.
 
-## 9. Các trường hợp cần chú ý
+## 9. Cases Requiring Special Attention
 
-### 9.1. Nhiều ký tự trùng và nhiều nghiệm
+### 9.1. Many duplicate characters and multiple solutions
 
-Với A="ABCBDAB", B="BDCABA", đã thấy hai LCS khác nhau đều dài 4. Khi kiểm thử, phải chấp nhận nhiều nghiệm nếu đề không bắt buộc thứ tự từ điển hoặc một quy tắc tie cụ thể.
+With A="ABCBDAB", B="BDCABA", we saw two distinct LCSs both of length 4. In tests, accept multiple solutions when the problem does not mandate lexicographic order or a specific tie-breaking rule.
 
-Khi một ký tự xuất hiện nhiều lần, các **đường đi truy vết khác nhau** đôi khi lại tạo cùng một chuỗi LCS. Nếu nhiệm vụ là liệt kê mọi LCS phân biệt, cần khử trùng kết quả; chỉ duyệt toàn bộ nhánh DP không bảo đảm mỗi chuỗi xuất hiện đúng một lần.
+When a character appears multiple times, **different traceback paths** can sometimes generate the same LCS string. If the task is to list all distinct LCSs, deduplication is required; merely traversing every DP branch does not ensure each string appears once.
 
-### 9.2. Chỉ số Java và Unicode
+### 9.2. Java indexing and Unicode
 
-Trong Java, String.charAt(index) trả một đơn vị **UTF-16 char**, không nhất thiết một ký tự Unicode hoàn chỉnh. 😀 thường chiếm hai char. Đo LCS theo char hoặc theo code point có thể cho hai bài toán với **định nghĩa độ dài khác nhau**.
+In Java, `String.charAt(index)` returns a **UTF-16 char** unit, not necessarily a complete Unicode character. 😀 typically takes two `char`s. Measuring LCS by `char` vs. by code point can yield two problems with **different definitions of length**.
 
-Thậm chí code point không hoàn toàn tương đương **grapheme cluster** (ký tự người đọc nhìn thấy): các dấu kết hợp hoặc emoji ghép có thể gồm nhiều code point. Nếu sản phẩm yêu cầu LCS theo grapheme, phải tách chuỗi thành dãy grapheme trước và định nghĩa phép bằng nhau tương ứng.
+Even a code point is not always equivalent to a **grapheme cluster** (a user-perceived character): combining marks or ZWJ-joined emojis can consist of multiple code points. If a product requires LCS by grapheme, segment strings into grapheme sequences first and define equality accordingly.
 
-Unicode normalization cũng có thể cần thiết khi hai chuỗi nhìn giống nhau nhưng một bên dùng ký tự dựng sẵn, bên kia dùng ký tự cơ sở và dấu kết hợp. Cách chuẩn hóa là một phần **hợp đồng dữ liệu**, không phải một chi tiết tự động của truy hồi DP.
+Unicode normalization may also be needed when two visually identical strings differ because one uses a precomposed character and the other uses a base character plus combining mark. Normalization policy is part of the **data contract**, not an automatic detail of the DP recurrence.
 
-### 9.3. LCS cho dãy đối tượng
+### 9.3. LCS for object sequences
 
-Nếu A và B là List<Event> hoặc List<Token>, thay so code point bằng phép so phần tử phù hợp (ví dụ so ID, loại token hoặc Objects.equals). **Phép bằng nhau dùng khi tính bảng phải đúng là phép bằng nhau dùng khi truy vết**, nếu không đường đi khôi phục có thể không còn là subsequence chung theo cùng định nghĩa.
+If A and B are `List<Event>` or `List<Token>`, replace code point comparison with an appropriate element comparison (e.g., ID, token kind, or `Objects.equals`). **The equality check used when building the table must match the equality check used during traceback**, otherwise the recovered path might no longer be a common subsequence under the same definition.
 
-Khi cặp phần tử được coi bằng nhau theo khóa nhưng có thông tin payload khác, cần quyết định kết quả LCS giữ phần tử của nguồn nào hoặc chỉ giữ khóa; chương trình mẫu in ký tự đã khớp, không có payload bổ sung.
+When matched elements are equal by key but carry different payload data, decide whether the LCS result keeps the element from one source or only the key; the sample program prints matched characters with no extra payload.
 
-### 9.4. Bài toán diff và so sánh phiên bản
+### 9.4. Diff problems and version comparison
 
-Các cặp chỉ số từ LCS có thể dùng làm một **xương sống các phần tử được giữ chung** giữa hai phiên bản tài liệu hoặc chuỗi token. Các đoạn không thuộc subsequence chung gợi ý phần tử bị thêm/bỏ.
+Index pairs from LCS can serve as a **backbone of shared elements** between two versions of a document or token stream. Segments outside the common subsequence suggest added/removed elements.
 
-Tuy nhiên, sản phẩm diff có thể tối ưu riêng cho ít chỉnh sửa, cách nhóm thay đổi, bố cục hiển thị và dữ liệu rất lớn. Một LCS bất kỳ không nhất thiết tạo diff dễ đọc nhất; tie-breaking có thể ảnh hưởng nhiều tới cách hiển thị kết quả.
+However, real diff tools often optimize specifically for minimal edits, change grouping, display layout, and very large inputs. An arbitrary LCS does not necessarily yield the most readable diff; tie-breaking can significantly affect how the output looks.
 
-## 10. Lỗi triển khai phổ biến
+## 10. Common Implementation Mistakes
 
-1. **Nhầm LCS với longest common substring:** một bài yêu cầu giữ thứ tự, bài kia yêu cầu liên tiếp.
-2. **Dùng dp[i][j] cho phần tử A[i],B[j]:** i,j là **độ dài tiền tố**, nên phần tử cuối là A[i−1],B[j−1].
-3. **Thiếu hàng/cột 0:** dẫn đến lỗi truy cập chỉ số âm hoặc sai cơ sở.
-4. **Ký tự khác mà đặt dp[i][j]=0:** đó không phải truy hồi LCS; phải lấy max của UP/LEFT.
-5. **Ký tự giống mà lấy max(UP,LEFT) rồi bỏ qua chéo:** có thể vẫn đúng một số ca nhưng công thức/truy vết không còn được chứng minh theo cách chuẩn; dùng công thức chéo +1 đã nêu.
-6. **Truy vết không kiểm tra ký tự bằng nhau:** có thể ghi nhận các phần tử không khớp và tạo chuỗi sai.
-7. **Đi chéo khi ký tự khác vì ô chéo lớn:** không bảo đảm phần tử tương ứng tồn tại trong cả hai dãy.
-8. **Quên đảo kết quả:** nhận ký tự theo chiều từ cuối về đầu, dễ in chuỗi đảo.
-9. **Không giữ cặp chỉ số hoặc tính sai chỉ số:** kết quả chuỗi có thể đúng nhưng vị trí báo cáo không tăng và không khớp.
-10. **Coi tie là lỗi hoặc khẳng định kết quả duy nhất:** nhiều LCS khác nhau đều hợp lệ nếu cùng độ dài tối ưu.
-11. **Nhầm quy tắc UP/LEFT với lexicographic minimum:** không có bảo đảm chung.
-12. **Nén bảng còn hai hàng rồi vẫn truy vết như trước:** dữ liệu của các hàng cũ đã bị ghi đè.
-13. **Quên trường hợp rỗng:** dp[0][n] và dp[m][0] luôn bằng 0, truy vết phải dừng ngay.
-14. **So sánh char mà đề yêu cầu ký tự Unicode hoàn chỉnh:** có thể chia tách một emoji thành hai surrogate.
-15. **Tính cả chương trình O(m+n):** đó chỉ là thời gian của đường truy vết, còn điền bảng cần O(mn).
-16. **Cho rằng liệt kê tất cả LCS có cùng chi phí với tìm một LCS:** số lượng nghiệm có thể rất lớn.
-17. **Không đảm bảo phép so bằng nhau nhất quán:** nếu tính DP bằng so không phân biệt hoa/thường nhưng truy vết lại phân biệt, nghiệm có thể sai.
-18. **Không định nghĩa đầu ra khi có nhiều nghiệm:** cần biết đề cho phép một LCS bất kỳ hay yêu cầu tie-break cụ thể.
+1. **Confusing LCS with longest common substring:** one preserves order only, the other requires contiguity.
+2. **Indexing A[i], B[j] with dp[i][j]:** i,j are **prefix lengths**, so the last elements are A[i−1], B[j−1].
+3. **Omitting row/column 0:** leads to negative index errors or wrong base cases.
+4. **Setting dp[i][j]=0 when characters differ:** that is not the LCS recurrence; take max of UP/LEFT.
+5. **Taking max(UP,LEFT) when characters match and skipping diagonal:** may work in some cases, yet the recurrence/traceback is no longer justified in the standard way; use diagonal +1 as stated.
+6. **Tracing without checking character equality:** can record mismatched elements and produce an invalid string.
+7. **Moving diagonally when characters differ because the diagonal cell is large:** does not guarantee the corresponding element exists in both sequences.
+8. **Forgetting to reverse the result:** characters are collected from end to start, easily printing a reversed string.
+9. **Not keeping index pairs or miscomputing indices:** the string might look right, yet reported positions fail to increase or match.
+10. **Treating ties as bugs or claiming uniqueness:** multiple distinct LCSs are all valid if they achieve optimal length.
+11. **Confusing UP/LEFT tie-breaking with lexicographic minimum:** no general guarantee holds.
+12. **Compressing the table to two rows while still tracing back as before:** old row data has been overwritten.
+13. **Forgetting empty inputs:** dp[0][n] and dp[m][0] are always 0; traceback must stop immediately.
+14. **Comparing `char` when the spec expects full Unicode characters:** can split an emoji into two surrogates.
+15. **Stating the whole program runs in O(m+n):** that is only the traceback path time; filling the table takes O(mn).
+16. **Assuming enumerating all LCSs has the same cost as finding one LCS:** the number of solutions can be huge.
+17. **Failing to keep equality checks consistent:** computing DP case-insensitively while tracing case-sensitively can yield wrong solutions.
+18. **Not defining output expectations with multiple solutions:** specify whether any LCS is allowed or a specific tie-break is required.
 
-## 11. Kiểm thử và xác minh đường truy vết
+## 11. Testing and Verifying the Traceback Path
 
-| Trường hợp | A | B | Kỳ vọng |
+| Case | A | B | Expected |
 |---|---|---|---|
-| Một chuỗi rỗng | "" | "ABC" | L=0, dãy rỗng |
-| Cả hai rỗng | "" | "" | L=0 |
-| Hai chuỗi giống nhau | "ABC" | "ABC" | L=3, "ABC" |
-| Không có phần tử chung | "ABC" | "XYZ" | L=0 |
-| Subsequence không liên tiếp | "ABCDE" | "ACE" | L=3, "ACE" |
-| Có nhiều LCS | "ABCBDAB" | "BDCABA" | L=4, "BCBA"/"BDAB" hợp lệ |
-| Nhiều ký tự trùng | "AAAA" | "AA" | L=2, "AA" |
-| Code point ngoài BMP | "A😀B" | "😀XB" | L=2 theo code point, "😀B" |
-| Thứ tự đảo | "ABC" | "CBA" | L=1, có nhiều lựa chọn |
-| Tie khác nhau | "ABA" | "BAA" | L=2, có thể là "AA" hoặc "BA" |
+| One empty string | "" | "ABC" | L=0, empty sequence |
+| Both empty | "" | "" | L=0 |
+| Identical strings | "ABC" | "ABC" | L=3, "ABC" |
+| No common elements | "ABC" | "XYZ" | L=0 |
+| Non-contiguous subsequence | "ABCDE" | "ACE" | L=3, "ACE" |
+| Multiple LCSs | "ABCBDAB" | "BDCABA" | L=4, "BCBA"/"BDAB" valid |
+| Repeated characters | "AAAA" | "AA" | L=2, "AA" |
+| Non-BMP code points | "A😀B" | "😀XB" | L=2 by code point, "😀B" |
+| Reversed order | "ABC" | "CBA" | L=1, multiple choices |
+| Different ties | "ABA" | "BAA" | L=2, could be "AA" or "BA" |
 
-Không nên chỉ so kết quả với một chuỗi chuẩn khi đề không yêu cầu tie-break: một cách truy vết khác có thể trả LCS hợp lệ nhưng khác nội dung.
+Do not compare output only against a single hardcoded string if the problem does not mandate tie-breaking: another traceback rule may return a different yet valid LCS.
 
-**Các điều kiện kiểm chứng một Result của chương trình:**
-1. Số phần tử của subsequence bằng L, với đơn vị đếm đã chọn (code point hoặc token).
-2. Số cặp vị trí bằng L.
-3. Mỗi cặp (i,j) nằm trong biên hai dãy nguồn; các i tăng nghiêm ngặt và các j tăng nghiêm ngặt.
-4. Phần tử tại A[i] bằng phần tử tại B[j] và bằng phần tử của subsequence ở vị trí tương ứng.
-5. L bằng dp[m][n] đã tính hoặc bằng kết quả của một thuật toán tính độ dài độc lập.
+**Verification checks for a program `Result`:**
+1. Number of elements in `subsequence` equals L, under the chosen unit (code point or token).
+2. Number of position pairs equals L.
+3. Each pair `(i,j)` is within bounds of both source sequences; the `i` values strictly increase and the `j` values strictly increase.
+4. Element at `A[i]` equals element at `B[j]` and equals the corresponding element of `subsequence`.
+5. L equals the computed `dp[m][n]` or the result of an independent length-only algorithm.
 
-Với dãy rất nhỏ, có thể **đối chiếu brute force**: duyệt mọi subsequence của một dãy, kiểm tra nó có là subsequence của dãy kia và lấy độ dài lớn nhất; so với DP. Brute force này chỉ dùng kiểm thử vì có thể tốn thời gian hàm mũ.
+For very small sequences, you can **cross-check with brute force**: iterate every subsequence of one sequence, check if it is a subsequence of the other, and take the maximum length; compare with DP. This brute force is only for testing because it can take exponential time.
 
-Nếu kiểm thử các nhánh tie, chạy cả UP và LEFT, kiểm tra cả hai đều có cùng độ dài tối ưu và cặp chỉ số hợp lệ; việc hai chuỗi khôi phục khác nhau **không tự nó là lỗi**.
+When testing tie branches, run both UP and LEFT, verifying both yield the same optimal length and valid index pairs; getting two different recovered strings **is not itself a bug**.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** A="ABCDE", B="ACE". Vì sao "ACE" là LCS nhưng không phải substring của A?
+**Question 1.** A="ABCDE", B="ACE". Why is "ACE" an LCS yet not a substring of A?
 
-**Đáp án:** Các vị trí A[0], A[2], A[4] tăng theo thứ tự nhưng không liền kề. Subsequence không cần liên tiếp, substring thì cần.
+**Answer:** Positions A[0], A[2], A[4] increase in order but are not contiguous. A subsequence does not require contiguity, whereas a substring does.
 
-**Câu 2.** Trạng thái dp[i][j] có ý nghĩa gì?
+**Question 2.** What does the state dp[i][j] mean?
 
-**Đáp án:** Độ dài LCS giữa hai tiền tố **A[0..i)** và **B[0..j)**. Hai phần tử cuối đang so là A[i−1], B[j−1].
+**Answer:** The LCS length between the two prefixes **A[0..i)** and **B[0..j)**. The last two elements being compared are A[i−1], B[j−1].
 
-**Câu 3.** Nếu A[i−1] khác B[j−1], công thức đúng là gì?
+**Question 3.** If A[i−1] differs from B[j−1], what is the correct formula?
 
-**Đáp án:** dp[i][j]=max(dp[i−1][j],dp[i][j−1]). Ta phải bỏ ít nhất một trong hai phần tử cuối và xét cả hai khả năng tối ưu.
+**Answer:** dp[i][j]=max(dp[i−1][j],dp[i][j−1]). At least one of the two last elements must be dropped, so we check both optimal possibilities.
 
-**Câu 4.** Tại sao truy vết phải đảo danh sách ký tự đã chọn?
+**Question 4.** Why must traceback reverse the list of selected characters?
 
-**Đáp án:** Vòng while đi từ (m,n) về (0,0) nên ghi các phần tử khớp từ **cuối LCS về đầu LCS**. Đảo lại mới có thứ tự đọc ban đầu.
+**Answer:** The `while` loop walks from (m,n) back to (0,0), recording matched elements from the **end of the LCS to the start of the LCS**. Reversing restores the original reading order.
 
-**Câu 5.** Với A="ABCBDAB" và B="BDCABA", nếu ưu tiên UP khi hòa, chương trình in gì?
+**Question 5.** With A="ABCBDAB" and B="BDCABA", if UP is preferred on ties, what does the program print?
 
-**Đáp án:** BCBA, độ dài 4; các cặp chỉ số [(1,0),(2,2),(3,4),(5,5)]. Ưu tiên LEFT có thể in BDAB, cũng dài 4.
+**Answer:** BCBA, length 4; index pairs [(1,0),(2,2),(3,4),(5,5)]. Preferring LEFT can print BDAB, also length 4.
 
-**Câu 6.** Có thể vừa lưu hai hàng dp vừa dùng nguyên truy vết kiểu bảng đầy đủ không?
+**Question 6.** Can you keep only two `dp` rows and still use the exact full-table traceback unchanged?
 
-**Đáp án:** Không. Các hàng cũ không còn lưu lại. Muốn dựng một LCS trong bộ nhớ thấp cần chiến lược như Hirschberg hoặc thông tin truy vết bổ sung.
+**Answer:** No. Previous rows are no longer stored. Reconstructing an LCS in low memory requires a strategy like Hirschberg or extra traceback info.
 
-**Câu 7.** Tại sao việc in một chuỗi có độ dài bằng dp[m][n] chưa đủ để xác minh truy vết?
+**Question 7.** Why is printing a string of length dp[m][n] insufficient to verify traceback?
 
-**Đáp án:** Chuỗi ấy còn phải là **subsequence của cả A và B**, với những cặp chỉ số tăng nghiêm ngặt. Chỉ dài đúng nhưng có phần tử sai vẫn không phải LCS.
+**Answer:** The string must also be a **subsequence of both A and B**, with strictly increasing index pairs. Having the right length with invalid elements is still not an LCS.
 
-**Câu 8.** String.codePoints() có hoàn toàn tương đương ký tự người dùng nhìn thấy không?
+**Question 8.** Is `String.codePoints()` strictly identical to user-perceived characters?
 
-**Đáp án:** Không. Một grapheme cluster có thể chứa nhiều code point như ký tự cơ sở và dấu kết hợp. Cần xác định đơn vị phần tử và quy tắc chuẩn hóa theo yêu cầu.
+**Answer:** No. A grapheme cluster can contain multiple code points such as a base character plus combining marks. Define the element unit and normalization rules per requirements.
 
-**Câu 9.** Nếu đề yêu cầu LCS nhỏ nhất theo từ điển, đổi quy tắc hòa từ UP thành LEFT có đủ không?
+**Question 9.** If the problem asks for the lexicographically smallest LCS, is changing the tie rule from UP to LEFT sufficient?
 
-**Đáp án:** Không có bảo đảm. Phải thiết kế phép lựa chọn theo thứ tự từ điển giữa các nghiệm tối ưu, không chỉ chọn một hướng cố định khi bảng DP hòa.
+**Answer:** There is no guarantee. You must design a lexicographic selection mechanism among optimal solutions, not simply pick a fixed direction whenever the DP table ties.
 
-**Ghi nhớ:** LCS là bài toán **dãy con giữ thứ tự nhưng không yêu cầu liên tiếp**. Bảng DP lưu **độ dài tối ưu của hai tiền tố**; khi ký tự cuối bằng nhau dùng **chéo +1**, khi khác dùng **max(trên, trái)**. Muốn truy vết một LCS, đi ngược từ dp[m][n], nhận cặp khớp khi bằng nhau, đi về ô giữ tối ưu khi khác, rồi **đảo thứ tự các cặp đã nhận**. Nhiều chuỗi LCS khác nhau có thể cùng tối ưu.
+**Key Takeaway:** LCS is a **subsequence problem that preserves order without requiring contiguity**. The DP table stores **optimal lengths of two prefixes**; when last characters match use **diagonal +1**, when they differ use **max(up, left)**. To reconstruct an LCS, trace backwards from dp[m][n], accept matched pairs on equality, move to the optimal-preserving neighbor on mismatch, and **reverse the collected pairs**. Multiple distinct LCS strings can be equally optimal.

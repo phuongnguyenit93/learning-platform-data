@@ -1,59 +1,59 @@
-# Multi Search, hủy yêu cầu và xử lý kết quả một phần
+# Multi Search, request cancellation, and handling partial results
 
-Một màn hình tìm kiếm có thể cần nhiều kết quả độc lập: danh sách sản phẩm, bộ lọc danh mục, số liệu tổng hợp, tồn kho hoặc gợi ý. Gửi từng truy vấn bằng một HTTP request làm tăng số lần trao đổi giữa ứng dụng và Elasticsearch. **Multi Search API (`_msearch`)** gom nhiều truy vấn vào một request theo định dạng NDJSON, nhưng vẫn trả kết quả riêng cho từng truy vấn con.
+A search screen may require multiple independent results: a product list, category filters, summary metrics, inventory counts, or suggestions. Sending each query as a separate HTTP request increases round trips between the application and Elasticsearch. The **Multi Search API (`_msearch`)** bundles multiple queries into a single request in NDJSON format while returning separate results for each sub-query.
 
-Khi truy vấn chạy lâu hoặc người dùng đổi màn hình, ứng dụng có thể cần hủy request đang chờ. Khi một shard lỗi hoặc hết thời gian, Elasticsearch cũng có thể trả về kết quả chưa đầy đủ. Bài học tập trung vào ba việc: gom truy vấn, dừng công việc không còn cần thiết và nhận diện rõ kết quả đầy đủ, một phần hay thất bại.
+When a query runs slowly or a user navigates to another screen, the application may need to cancel the pending request. When a shard fails or times out, Elasticsearch can also return incomplete results. This lesson focuses on three tasks: batching queries, stopping unneeded work, and clearly distinguishing complete, partial, and failed results.
 
-Bài học thuộc chương **Kết quả và phân trang** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối Query DSL, mapping, index/shard, relevance scoring, tối ưu truy vấn và tích hợp Java/Spring Boot.
+This lesson belongs to the **Search Results and Pagination** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects Query DSL, mappings, indices/shards, relevance scoring, query optimization, and Java/Spring Boot integration.
 
-Sau bài học, bạn có thể:
-1. Thiết kế request `_msearch` với các cặp header/body NDJSON và đọc kết quả theo đúng thứ tự.
-2. Phân biệt Multi Search với một truy vấn tìm trên nhiều index và với Async Search.
-3. Kiểm soát số truy vấn đồng thời và số shard request trong một batch.
-4. Nhận biết lỗi toàn request, lỗi một truy vấn con và kết quả một phần do shard/timeout.
-5. Dùng `allow_partial_search_results`, `timeout`, `timed_out` và `_shards` đúng mục đích.
-6. Hủy truy vấn bằng cách đóng HTTP connection hoặc Task Management API.
-7. Theo dõi request bằng `X-Opaque-Id`, xử lý cancellation và retry có kiểm soát.
-8. Tích hợp NDJSON, kết quả từng phần và hủy request vào ứng dụng Java/Spring.
+After this lesson, you can:
+1. Design `_msearch` requests with NDJSON header/body pairs and read results in exact order.
+2. Distinguish Multi Search from a single multi-index search and from Async Search.
+3. Control concurrent searches and shard requests within a batch.
+4. Recognize request-level errors, per-item errors, and partial results caused by shards or timeouts.
+5. Use `allow_partial_search_results`, `timeout`, `timed_out`, and `_shards` properly.
+6. Cancel queries by closing the HTTP connection or via the Task Management API.
+7. Trace requests with `X-Opaque-Id`, handle cancellation, and implement controlled retries.
+8. Integrate NDJSON, partial results, and request cancellation into Java/Spring applications.
 
-> **Phạm vi:** Các ví dụ REST API dùng cú pháp Elasticsearch 8.19/9.x. Một số giới hạn và hành vi phụ thuộc phiên bản, cấu hình cluster, HTTP client và quyền bảo mật. Đối chiếu tài liệu đúng phiên bản đang vận hành.
+> **Scope:** REST API examples use Elasticsearch 8.19/9.x syntax. Certain limits and behaviors depend on version, cluster configuration, HTTP client, and security permissions. Cross-check documentation for your running version.
 
-## 1. Multi Search giải quyết vấn đề gì?
+## 1. What problem does Multi Search solve?
 
-Giả sử trang danh mục cần hiển thị đồng thời danh sách sản phẩm, top danh mục, sản phẩm còn hàng và gợi ý. Nếu gửi 4 request search riêng, ứng dụng phải quản lý 4 lần gọi HTTP. Với `_msearch`, ứng dụng gửi các truy vấn đó trong một request:
+Suppose a catalog page needs to display a product list, top categories, in-stock products, and suggestions simultaneously. Sending 4 separate search requests forces the application to manage 4 HTTP calls. With `_msearch`, the application sends those queries in one request:
 
 ```text
-Ứng dụng
+Application
    |
-   | POST /_msearch (một HTTP request)
+   | POST /_msearch (one HTTP request)
    v
 Elasticsearch coordinating node
    |
-   +---- Search #1: danh sách sản phẩm
-   +---- Search #2: aggregation danh mục
-   +---- Search #3: sản phẩm còn hàng
-   +---- Search #4: gợi ý
+   +---- Search #1: product list
+   +---- Search #2: category aggregation
+   +---- Search #3: in-stock products
+   +---- Search #4: suggestions
            |
            v
        responses[0..3]
-       (giữ thứ tự request)
+       (preserves request order)
 ```
 
-Mỗi phần tử trong `responses` tương ứng với một search request con. Chúng có thể tìm index khác nhau, dùng query khác nhau và có trạng thái thành công/lỗi riêng.
+Each element in `responses` corresponds to one sub-search request. They can target different indices, run different queries, and have independent success/error statuses.
 
-**Multi Search giảm overhead HTTP và cho phép Elasticsearch điều phối nhiều search trong một lần gọi.** Nó không biến các truy vấn thành một query duy nhất, không chia sẻ relevance score giữa các truy vấn và không bảo đảm mọi truy vấn con đều thành công cùng lúc.
+**Multi Search reduces HTTP overhead and lets Elasticsearch coordinate multiple searches in one call.** It does not merge queries into a single query, share relevance scores across queries, or guarantee that all sub-queries succeed together.
 
-### 1.1. Phân biệt ba cách tìm kiếm
+### 1.1. Distinguishing three search approaches
 
-| Cách gọi | Mục tiêu | Cấu trúc kết quả |
+| Call style | Goal | Result structure |
 |---|---|---|
-| Một `_search` trên nhiều index | Cùng một query chạy trên nhiều index | Một tập hits chung |
-| `_msearch` | Nhiều query độc lập trong một HTTP request | Một response cho mỗi query con |
-| `_async_search` | Theo dõi một search dài, lấy kết quả từng phần và truy vấn lại sau đó | Một async search context có ID |
+| Single `_search` across multiple indices | Run one query across multiple indices | One shared hit set |
+| `_msearch` | Multiple independent queries in one HTTP request | One response per sub-query |
+| `_async_search` | Track a long search, read partial results, and poll later | One async search context with an ID |
 
-Nếu cần tìm cùng cụm từ trên `products-*` và `products-archive-*` rồi xếp hạng chung, một `_search` trên nhiều index thường phù hợp. Nếu cần danh sách sản phẩm, aggregation tồn kho và thống kê đơn hàng độc lập, `_msearch` phù hợp hơn. Nếu một truy vấn analytics mất nhiều thời gian và cần lấy partial result rồi poll để nhận kết quả mới, xem Async Search.
+If you need to search the same phrase across `products-*` and `products-archive-*` and rank them together, a single multi-index `_search` is usually right. If you need an independent product list, stock aggregation, and order stats, `_msearch` fits better. If an analytics query takes a long time and needs early partial results with polling for updates, look at Async Search.
 
-## 2. Cấu trúc NDJSON của `_msearch`
+## 2. NDJSON structure of `_msearch`
 
 Endpoint:
 
@@ -61,60 +61,60 @@ Endpoint:
 POST /_msearch
 ```
 
-Hoặc chỉ định index mặc định:
+Or specify a default index:
 
 ```http
 POST /catalog_lab/_msearch
 ```
 
-Request body dùng **Newline Delimited JSON (NDJSON)**. Mỗi search được mô tả bằng hai dòng:
+The request body uses **Newline Delimited JSON (NDJSON)**. Each search is described by two lines:
 
-1. **Header:** metadata giới hạn hoặc thay đổi search request tiếp theo. Header có thể là `{}`.
-2. **Body:** nội dung search request, ví dụ `query`, `size`, `sort`, `aggs`.
+1. **Header:** metadata scoping or modifying the next search request. The header can be `{}`.
+2. **Body:** the search request content, such as `query`, `size`, `sort`, `aggs`.
 
-Cấu trúc:
+Structure:
 
 ```text
-header dòng 1
-body dòng 1
-header dòng 2
-body dòng 2
-header dòng 3
-body dòng 3
+header line 1
+body line 1
+header line 2
+body line 2
+header line 3
+body line 3
 ```
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- Header và body của mỗi search là hai JSON object riêng biệt.
-- Mỗi object nằm trên **một dòng NDJSON**. Không pretty-print JSON thành nhiều dòng trong body.
-- Dòng cuối cùng phải kết thúc bằng newline. Có thể dùng LF hoặc CRLF.
-- `Content-Type` phải là `application/x-ndjson`.
-- Header `{}` có nghĩa dùng metadata mặc định từ URL/request.
-- Số cặp header/body quyết định số phần tử trong `responses`.
+- The header and body of each search are two separate JSON objects.
+- Each object sits on **one NDJSON line**. Do not pretty-print JSON across multiple lines inside the body.
+- The final line must end with a newline. LF or CRLF can be used.
+- `Content-Type` must be `application/x-ndjson`.
+- A `{}` header uses default metadata from the URL/request.
+- The number of header/body pairs determines the number of elements in `responses`.
 
-### 2.1. Header và body có vai trò khác nhau
+### 2.1. Header and body serve different roles
 
-Header thường chứa:
+The header typically contains:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `index` | Index, data stream hoặc alias cho search kế tiếp |
-| `routing` | Routing value để giới hạn shard |
-| `preference` | Điều khiển preference khi chọn shard |
-| `search_type` | Ví dụ `query_then_fetch` hoặc `dfs_query_then_fetch` |
-| `request_cache` | Bật/tắt request cache cho search |
-| `ignore_unavailable` | Bỏ qua index đóng/không khả dụng khi được phép |
-| `allow_no_indices` | Cho phép index pattern không resolve ra index |
-| `allow_partial_search_results` | Cho phép hoặc từ chối kết quả một phần cho search đó |
-| `max_concurrent_shard_requests` | Giới hạn shard requests đồng thời trên mỗi node cho search |
+| `index` | Index, data stream, or alias for the next search |
+| `routing` | Routing value to restrict shards |
+| `preference` | Controls shard selection preference |
+| `search_type` | E.g., `query_then_fetch` or `dfs_query_then_fetch` |
+| `request_cache` | Enables/disables request cache for the search |
+| `ignore_unavailable` | Ignores closed/unavailable indices when allowed |
+| `allow_no_indices` | Allows index patterns resolving to zero indices |
+| `allow_partial_search_results` | Allows or rejects partial results for that search |
+| `max_concurrent_shard_requests` | Caps concurrent shard requests per node for that search |
 
-Body dùng các thuộc tính Search API như `query`, `post_filter`, `aggs`, `sort`, `from`, `size`, `search_after`, `track_total_hits`, `timeout`, `terminate_after`, `_source`, `fields`, `highlight`, `pit` và `knn`.
+The body uses Search API properties such as `query`, `post_filter`, `aggs`, `sort`, `from`, `size`, `search_after`, `track_total_hits`, `timeout`, `terminate_after`, `_source`, `fields`, `highlight`, `pit`, and `knn`.
 
-Đặt metadata ở header giúp mỗi search có thể dùng index/routing khác nhau mà không phải tách thành nhiều HTTP request.
+Placing metadata in the header lets each search use a different index or routing without splitting into separate HTTP requests.
 
-## 3. Lab: tạo dữ liệu và chạy nhiều truy vấn
+## 3. Lab: creating data and running multiple queries
 
-Thực hành trên index lab riêng trong Kibana Dev Tools. Tạo index:
+Practice on dedicated lab indices in Kibana Dev Tools. Create index:
 
 ```http
 PUT /catalog_lab
@@ -132,7 +132,7 @@ PUT /catalog_lab
 }
 ```
 
-Thêm dữ liệu mẫu:
+Add sample data:
 
 ```http
 POST /catalog_lab/_bulk?refresh=true
@@ -146,7 +146,7 @@ POST /catalog_lab/_bulk?refresh=true
 {"product_id":"p4","title":"Chân máy ảnh","category":"accessory","price":95,"in_stock":true,"rating":4.1}
 ```
 
-Tạo thêm index đơn hàng:
+Create an orders index as well:
 
 ```http
 PUT /orders_lab
@@ -168,7 +168,7 @@ POST /orders_lab/_bulk?refresh=true
 {"order_id":"o2","status":"paid","total":420,"created_at":"2026-11-28T11:00:00Z"}
 ```
 
-### 3.1. Chạy ba search trong một request
+### 3.1. Running three searches in one request
 
 ```http
 POST /_msearch
@@ -180,17 +180,17 @@ POST /_msearch
 {"query":{"term":{"status":"pending"}},"sort":[{"created_at":"desc"}]}
 ```
 
-Ba cặp header/body lần lượt tìm sản phẩm, đếm sản phẩm theo category và tìm đơn hàng pending. Response có ba phần tử trong `responses` theo đúng thứ tự đã gửi.
+The three header/body pairs respectively search products, count products by category, and find pending orders. The response contains three elements in `responses` in the exact order sent.
 
-### 3.2. Gửi bằng curl
+### 3.2. Sending with curl
 
-Dùng `--data-binary` để giữ nguyên newline của NDJSON:
+Use `--data-binary` to preserve NDJSON newlines:
 
 ```bash
 curl -X POST "http://localhost:9200/_msearch" -H "Content-Type: application/x-ndjson" --data-binary @requests.ndjson
 ```
 
-File `requests.ndjson` cần có mỗi header/body trên một dòng và newline cuối cùng:
+The `requests.ndjson` file must have each header/body on a single line and a trailing newline:
 
 ```text
 {"index":"catalog_lab"}
@@ -199,20 +199,20 @@ File `requests.ndjson` cần có mỗi header/body trên một dòng và newline
 {"query":{"term":{"status":"pending"}}}
 ```
 
-### 3.3. Lỗi định dạng thường gặp
+### 3.3. Common formatting errors
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Error | Cause | Fix |
 |---|---|---|
-| `Content-Type` không hợp lệ | Gửi `application/json` hoặc `text/plain` | Dùng `application/x-ndjson` |
-| Parser báo lỗi JSON | Body bị pretty-print thành nhiều dòng | Mỗi header/body là một JSON object trên một dòng |
-| Số response không đúng | Thiếu header hoặc body trong một cặp | Kiểm tra từng cặp và newline |
-| Request cuối không được parse như mong muốn | Thiếu newline cuối cùng | Thêm newline sau body cuối |
-| Search dùng sai index | Header trống hoặc index mặc định khác dự kiến | Ghi rõ `index` trong header hoặc path |
-| Một search báo index missing | Index trong header không tồn tại/đã đóng | Kiểm tra index expression hoặc đặt `ignore_unavailable` có chủ đích |
+| Invalid `Content-Type` | Sending `application/json` or `text/plain` | Use `application/x-ndjson` |
+| Parser reports JSON error | Body was pretty-printed across lines | Each header/body must be one single-line JSON object |
+| Wrong response count | Missing header or body in a pair | Verify every pair and newline |
+| Final request fails to parse as intended | Missing trailing newline | Append a newline after the last body |
+| Search targets wrong index | Empty header or unexpected default index | Explicitly specify `index` in header or path |
+| One search reports missing index | Index in header missing or closed | Check index expression or intentionally set `ignore_unavailable` |
 
-## 4. Đọc response và giữ đúng thứ tự
+## 4. Reading responses and preserving order
 
-Response tổng quát:
+Overall response:
 
 ```json
 {
@@ -249,36 +249,37 @@ Response tổng quát:
 }
 ```
 
-Đây là response rút gọn minh họa cấu trúc; giá trị `took`, score, số hit và aggregation phụ thuộc dữ liệu.
+This is an abbreviated response illustrating structure; `took`, scores, hit counts, and aggregations depend on data.
 
-Các điểm quan trọng:
+Key points:
 
-- `took` ở cấp ngoài là thời gian xử lý toàn bộ Multi Search request tại Elasticsearch.
-- Mỗi phần tử response có `took` riêng và cấu trúc Search API tương ứng.
-- `responses` giữ nguyên thứ tự request, không sắp xếp theo thời gian hoàn thành.
-- Ứng dụng nên giữ metadata ánh xạ từ vị trí request sang tên use case/index.
-- Một phần tử `responses` có thể là search result bình thường hoặc error response.
-- Search trả `hits.total.value = 0` vẫn là một search thành công, chỉ là không có document khớp.
+- Outer `took` is the processing time of the entire Multi Search request inside Elasticsearch.
+- Each response element has its own `took` and corresponding Search API structure.
+- `responses` preserves request order; it is not sorted by completion time.
+- The application should maintain metadata mapping request position to use case/index name.
+- A `responses` element can be either a normal search result or an error response.
+- A search returning `hits.total.value = 0` is still a successful search—just with no matching documents.
 
-### 4.1. Đặt tên truy vấn ở tầng ứng dụng
+### 4.1. Naming queries at the application layer
 
-| Vị trí | Tên use case | Index | Kết quả mong đợi |
+| Position | Use case name | Index | Expected result |
 |---:|---|---|---|
-| 0 | `product_hits` | `catalog_lab` | Danh sách sản phẩm |
-| 1 | `category_facets` | `catalog_lab` | Aggregation category |
-| 2 | `pending_orders` | `orders_lab` | Đơn hàng chờ xử lý |
+| 0 | `product_hits` | `catalog_lab` | Product list |
+| 1 | `category_facets` | `catalog_lab` | Category aggregation |
+| 2 | `pending_orders` | `orders_lab` | Pending orders |
 
-Tên use case không phải metadata tự động của `_msearch`. Ứng dụng cần lưu danh sách request descriptors theo đúng thứ tự đã serialize để ánh xạ từng response về component hoặc service tương ứng.
-## 5. Kiểm soát concurrency và tải cluster
+Use case names are not automatic `_msearch` metadata. The application should keep a list of request descriptors in the exact serialized order so each response maps back to its corresponding widget or service.
 
-Multi Search giảm số lần gọi HTTP nhưng một batch có thể tạo nhiều search operations và shard requests. Nếu gửi batch quá lớn hoặc để tất cả search chạy đồng thời, cluster vẫn có thể bị quá tải.
+## 5. Controlling concurrency and cluster load
 
-| Tham số | Phạm vi | Ý nghĩa |
+Multi Search reduces HTTP calls, yet a single batch can spawn many search operations and shard requests. Sending overly large batches or running all searches concurrently can still overload the cluster.
+
+| Parameter | Scope | Meaning |
 |---|---|---|
-| `max_concurrent_searches` | Toàn bộ `_msearch` request | Giới hạn số search con được thực thi đồng thời |
-| `max_concurrent_shard_requests` | Mỗi search con, trên mỗi node | Giới hạn số shard requests đồng thời mà search đó gửi đến một node |
+| `max_concurrent_searches` | Whole `_msearch` request | Caps sub-searches executed concurrently |
+| `max_concurrent_shard_requests` | Per sub-search, per node | Caps concurrent shard requests that search sends to a node |
 
-Ví dụ:
+Example:
 
 ```http
 POST /_msearch?max_concurrent_searches=4&max_concurrent_shard_requests=2
@@ -290,44 +291,44 @@ POST /_msearch?max_concurrent_searches=4&max_concurrent_shard_requests=2
 {"query":{"term":{"status":"pending"}}}
 ```
 
-Giá trị mặc định `max_concurrent_searches` được tính theo số data nodes và search thread pool size; `max_concurrent_shard_requests` mặc định là 5. Không tăng tùy tiện các giới hạn này vì số shard requests đồng thời có thể nhân lên nhanh chóng.
+The default for `max_concurrent_searches` is calculated from data node count and search thread pool size; `max_concurrent_shard_requests` defaults to 5. Do not raise these limits arbitrarily because concurrent shard requests can multiply rapidly.
 
-### 5.1. Chiến lược batching
+### 5.1. Batching strategy
 
-- Gom những truy vấn thường được hiển thị cùng một màn hình hoặc cùng một nghiệp vụ.
-- Chia batch lớn thành các batch nhỏ có giới hạn.
-- Giữ `max_concurrent_searches` phù hợp với tải và tài nguyên cluster.
-- Dùng `routing` nếu dữ liệu có routing key và truy vấn có thể giới hạn đúng shard.
-- Tránh lặp lại cùng một query tốn kém chỉ vì client chưa tổ chức request.
-- Đo latency tổng và latency từng phần tử; một search chậm có thể làm request tổng thể phải đợi.
-- Theo dõi search thread pool queue/rejections, CPU, heap và số shard tham gia.
+- Group queries typically displayed on the same screen or in the same workflow.
+- Split oversized batches into smaller bounded batches.
+- Keep `max_concurrent_searches` aligned with cluster load and resources.
+- Use `routing` when data has a routing key and queries can target specific shards.
+- Avoid repeating the same expensive query simply due to poorly organized client requests.
+- Measure total latency and per-item latency; one slow search can stall the entire response.
+- Monitor search thread pool queue/rejections, CPU, heap, and participating shard counts.
 
-## 6. Ba tầng lỗi cần phân biệt
+## 6. Three error levels to distinguish
 
 ```text
-Tầng 1 — Lỗi toàn request
-  NDJSON sai, request/auth không hợp lệ, lỗi transport
-  -> không có tập responses đáng tin cậy
+Level 1 — Whole-request error
+  Invalid NDJSON, invalid request/auth, transport error
+  -> no reliable responses array
 
-Tầng 2 — Lỗi một search item
-  Một index/query con thất bại
-  -> phần tử tương ứng trong responses có error/status
-  -> các phần tử khác vẫn có thể thành công
+Level 2 — Single search item error
+  One sub-index/query fails
+  -> corresponding element in responses has error/status
+  -> other elements can still succeed
 
-Tầng 3 — Search item trả partial result
-  Shard timeout/failure hoặc cluster con không đầy đủ
-  -> có hits nhưng timed_out / _shards.failed / _clusters báo trạng thái
+Level 3 — Search item returns partial result
+  Shard timeout/failure or incomplete sub-cluster
+  -> hits present, but timed_out / _shards.failed / _clusters report status
 ```
 
-### 6.1. Lỗi toàn request
+### 6.1. Whole-request error
 
-Các trường hợp thường gặp: body không phải NDJSON hợp lệ, thiếu newline/cặp header-body bị lệch, thiếu quyền truy cập, lỗi kết nối/TLS/proxy hoặc request quá lớn bị gateway từ chối.
+Common cases: invalid NDJSON body, missing newline or misaligned header-body pair, missing permissions, connection/TLS/proxy failures, or oversized payloads rejected by a gateway.
 
-Đây là lỗi ở tầng HTTP/request. Ứng dụng cần xử lý exception/status của HTTP client; không giả định có thể đọc đủ mọi phần tử `responses`.
+These are HTTP/request-level errors. The application must handle HTTP client exceptions/statuses; do not assume `responses` is readable.
 
-### 6.2. Lỗi riêng một search item
+### 6.2. Single search item error
 
-Ví dụ một query dùng index không tồn tại, trong khi query còn lại vẫn thành công. `_msearch` có thể trả HTTP 200 nhưng một phần tử response có `error` và `status`:
+For example, one query targets a nonexistent index while the other queries succeed. `_msearch` may return HTTP 200 while one response element contains `error` and `status`:
 
 ```json
 {
@@ -356,32 +357,32 @@ Ví dụ một query dùng index không tồn tại, trong khi query còn lại 
 }
 ```
 
-Đây là response minh họa. Ứng dụng phải kiểm tra từng item:
+This is an illustrative response. The application must inspect every item:
 
-- Nếu có `error`, đánh dấu search item đó thất bại.
-- Nếu không có `error`, tiếp tục kiểm tra `timed_out`, `_shards` và `_clusters`.
-- Không bỏ toàn bộ response chỉ vì một item thất bại, trừ khi nghiệp vụ yêu cầu tất cả search phải thành công mới hiển thị trang.
+- If `error` is present, mark that search item failed.
+- If `error` is absent, continue checking `timed_out`, `_shards`, and `_clusters`.
+- Do not discard the entire response just because one item failed, unless business rules require every search to succeed before rendering the page.
 
-### 6.3. Không có kết quả không phải lỗi
+### 6.3. Zero results is not an error
 
-Response hợp lệ có thể có `hits.total.value = 0` và `hits.hits = []`. Đây là trạng thái **thành công với 0 hit**. Không retry một truy vấn chỉ vì `hits` rỗng; retry chỉ hợp lý khi có lỗi tạm thời hoặc dữ liệu có thể thay đổi theo chính sách nghiệp vụ.
+A valid response can have `hits.total.value = 0` and `hits.hits = []`. This is a **successful search with 0 hits**. Never retry a query merely because `hits` is empty; retries are only appropriate for transient errors or per business rules where data may change.
 
-## 7. Kết quả một phần từ shard
+## 7. Partial results from shards
 
-Một search có thể nhận kết quả từ một số shard nhưng không nhận được kết quả từ tất cả shard tham gia. Response Search API có các trường:
+A search may receive results from some shards while failing to receive results from every participating shard. Search API responses contain:
 
-| Trường | Cách đọc |
+| Field | How to read |
 |---|---|
-| `timed_out` | `true` nghĩa search không hoàn tất trước timeout; hits có thể một phần hoặc rỗng |
-| `_shards.total` | Tổng số shard tham gia |
-| `_shards.successful` | Số shard trả kết quả thành công |
-| `_shards.skipped` | Số shard được bỏ qua có chủ đích bởi tối ưu/pre-filter |
-| `_shards.failed` | Số shard thất bại |
-| `_shards.failures` | Chi tiết lỗi, index, shard, node và nguyên nhân khi có |
-| `hits.total.value` | Số hit hoặc cận dưới tùy relation và cấu hình tracking |
-| `hits.total.relation` | `eq` là số chính xác; `gte` là cận dưới |
+| `timed_out` | `true` means search did not finish before timeout; hits may be partial or empty |
+| `_shards.total` | Total participating shards |
+| `_shards.successful` | Shards returning results successfully |
+| `_shards.skipped` | Shards intentionally skipped via optimization/pre-filter |
+| `_shards.failed` | Failed shards |
+| `_shards.failures` | Details of error, index, shard, node, and reason when present |
+| `hits.total.value` | Hit count or lower bound depending on relation and tracking config |
+| `hits.total.relation` | `eq` is exact; `gte` is a lower bound |
 
-Ví dụ một search item có kết quả một phần:
+Example of a search item with partial results:
 
 ```json
 {
@@ -410,13 +411,13 @@ Ví dụ một search item có kết quả một phần:
 }
 ```
 
-Ứng dụng cần hiển thị hoặc ghi nhận rõ rằng dữ liệu chưa đầy đủ; không trình bày số hit như một tổng số chính xác.
+The application must display or log clearly that data is incomplete; never present the hit count as an exact total.
 
-**Lưu ý:** `hits.total.relation = gte` không tự chứng minh shard đã lỗi. Nó cũng có thể xuất hiện khi `track_total_hits` giới hạn số hit được đếm. Hãy đọc đồng thời `timed_out`, `_shards.failed`, `_shards.failures` và cấu hình `track_total_hits`.
+**Note:** `hits.total.relation = gte` alone does not prove a shard failed. It can also appear when `track_total_hits` caps how many hits are counted. Always read `timed_out`, `_shards.failed`, `_shards.failures`, and `track_total_hits` configuration together.
 
 ## 8. `allow_partial_search_results`
 
-Search API mặc định cho phép trả kết quả một phần khi shard timeout hoặc thất bại. Header của từng search trong `_msearch` có thể điều khiển hành vi này:
+The Search API allows returning partial results by default when shards time out or fail. Each search header inside `_msearch` can control this behavior:
 
 ```http
 POST /_msearch
@@ -426,19 +427,19 @@ POST /_msearch
 {"query":{"match":{"title":"ống kính"}}}
 ```
 
-- `true`: nếu một số shard timeout/fail, search có thể trả các kết quả nhận được cùng trạng thái partial.
-- `false`: search đó trả lỗi khi shard request timeout/fail, không trả partial hits cho search đó.
-- Giá trị mặc định là `true`, trừ khi cluster setting thay đổi hành vi mặc định.
+- `true`: if some shards time out/fail, the search can return received results along with partial status.
+- `false`: that search returns an error when a shard request times out/fails, instead of returning partial hits.
+- Default is `true`, unless cluster settings change default behavior.
 
-`allow_partial_search_results` giúp lựa chọn giữa độ sẵn sàng và tính đầy đủ. Với trang khám phá nội dung, partial result có thể hữu ích nếu UI gắn nhãn rõ. Với báo cáo đối soát, kiểm toán hoặc tính toán cần dữ liệu đầy đủ, ứng dụng thường nên từ chối kết quả partial và báo lỗi/retry theo chính sách.
+`allow_partial_search_results` lets you choose between availability and completeness. For content discovery pages, partial results can be helpful if the UI labels them clearly. For reconciliation, auditing, or calculations needing complete data, applications should generally reject partial results and report errors or retry per policy.
 
-Không nhầm `allow_partial_search_results` với việc một query trả về ít hit. Nó điều khiển hành vi khi search không nhận được phản hồi đầy đủ từ shard.
+Do not confuse `allow_partial_search_results` with a query returning few hits. It controls behavior when a search fails to receive full responses from shards.
 
-## 9. Timeout, terminate_after và Async Search
+## 9. Timeout, terminate_after, and Async Search
 
 ### 9.1. Search timeout
 
-Có thể đặt timeout trong body của từng search:
+You can set `timeout` inside each search body:
 
 ```http
 POST /_msearch
@@ -448,34 +449,34 @@ POST /_msearch
 {"query":{"term":{"status":"pending"}},"timeout":"2s"}
 ```
 
-Timeout của Search API là ngưỡng xử lý theo shard, bắt đầu khi query phase trên shard bắt đầu. Nó **không phải deadline tổng cho toàn bộ vòng đời request từ client**, cũng không bảo đảm mọi giai đoạn mạng/serialize đều dừng đúng tại con số đã đặt.
+Search API timeout is a per-shard processing threshold starting when the query phase begins on the shard. It is **not an overall deadline for the entire client request lifecycle**, nor does it guarantee network/serialization stages stop at that exact number.
 
-Khi timeout xảy ra, đọc `timed_out` và trạng thái shard trong response. Nếu ứng dụng cần deadline tổng, đặt timeout ở HTTP client/gateway và bảo đảm khi hết hạn client thật sự hủy request/đóng connection.
+When a timeout occurs, inspect `timed_out` and shard statuses in the response. If the application needs an overall deadline, set timeouts on the HTTP client/gateway and ensure the client genuinely aborts the request / closes the connection on expiration.
 
-### 9.2. `terminate_after` không phải timeout
+### 9.2. `terminate_after` is not a timeout
 
-`terminate_after` giới hạn số document được collect trên mỗi shard. Khi chạm giới hạn, Elasticsearch dừng collect sớm và có thể đánh dấu `terminated_early: true`.
+`terminate_after` caps the number of documents collected per shard. When hit, Elasticsearch stops collecting early and may mark `terminated_early: true`.
 
-Đây là chủ đích lấy kết quả sớm theo giới hạn số document, khác với timeout, partial search policy và hủy request. Không dùng `terminate_after` như một cơ chế timeout tổng hoặc để bảo đảm số hit chính xác.
+This intentionally fetches early results by document limit, distinct from timeouts, partial search policies, and request cancellation. Do not use `terminate_after` as a global timeout mechanism or to guarantee exact hit counts.
 
-### 9.3. Khi nào dùng Async Search?
+### 9.3. When to use Async Search?
 
-`_msearch` đồng bộ vẫn đợi request tổng hợp trả về. Nếu một search dài cần trả partial result sớm và cho phép client truy vấn lại cùng search context để lấy kết quả mới, hãy cân nhắc Async Search.
+Synchronous `_msearch` still waits for the combined response to return. If a long-running search needs to return partial results early and allow the client to poll the same search context for updated results, consider Async Search.
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Nhiều query độc lập cho một trang | `_msearch` |
-| Một query cần tìm trên nhiều index và xếp hạng chung | `_search` trên nhiều index |
-| Một query dài cần trả partial result và poll sau đó | `_async_search` |
-| Dừng một search đang chạy | Hủy HTTP request hoặc Task Management API |
+| Multiple independent queries for one page | `_msearch` |
+| One query searching across multiple indices with unified ranking | Multi-index `_search` |
+| One long query needing early partial results and later polling | `_async_search` |
+| Stopping an in-flight search | Abort HTTP request or Task Management API |
 
-## 10. Hủy request bằng HTTP client
+## 10. Cancelling requests via HTTP client
 
-Elasticsearch tự động hủy search request khi HTTP connection của client đóng. Vì vậy, khi người dùng đổi trang, đổi bộ lọc, đóng màn hình, bấm Cancel hoặc deadline phía ứng dụng hết hạn, HTTP client cần **thực sự abort request hoặc đóng connection**.
+Elasticsearch automatically cancels search requests when the client's HTTP connection closes. Therefore, when a user switches pages, changes filters, closes a screen, clicks Cancel, or an application deadline expires, the HTTP client must **genuinely abort the request or close the connection**.
 
-Chỉ ngừng chờ kết quả trong code mà vẫn giữ HTTP request đang chạy không bảo đảm Elasticsearch dừng công việc.
+Simply stopping awaiting the result in code while leaving the HTTP request open does not guarantee Elasticsearch stops working.
 
-### 10.1. Ví dụ với Fetch và AbortController
+### 10.1. Example with Fetch and AbortController
 
 ```javascript
 const controller = new AbortController();
@@ -494,47 +495,47 @@ request
   .then(data => renderSearchResults(data.responses))
   .catch(error => {
     if (error.name === "AbortError") {
-      // Người dùng đã hủy request.
+      // User cancelled the request.
       return;
     }
     reportSearchFailure(error);
   });
 
-// Khi người dùng bấm Cancel hoặc rời màn hình:
+// When user clicks Cancel or leaves screen:
 controller.abort();
 ```
 
-`AbortController.abort()` yêu cầu browser hủy fetch. Việc transport đóng kết nối tới Elasticsearch phụ thuộc proxy/gateway và cấu hình mạng; hãy kiểm chứng hành vi thực tế bằng task tracking trong môi trường staging.
+`AbortController.abort()` instructs the browser to cancel the fetch. Whether transport closes the connection all the way to Elasticsearch depends on proxies/gateways and network setup; verify real behavior via task tracking in staging.
 
-### 10.2. Quy tắc khi UI gửi liên tiếp nhiều search
+### 10.2. Rules when the UI sends rapid sequential searches
 
-Một trang autocomplete hoặc filter panel có thể gửi request mới mỗi khi input thay đổi. Nên giữ handle request đang chạy, hủy request cũ khi có input mới, gửi request mới với request ID mới và chỉ render response thuộc request hiện tại.
+An autocomplete box or filter panel may fire a new request on every input change. Hold a handle to the in-flight request, cancel the old request on new input, send the new request with a fresh request ID, and render only responses belonging to the current request.
 
-Cancellation không phải lúc nào cũng tức thời. Một response cũ vẫn có thể về gần thời điểm request mới bắt đầu; UI phải ngăn response cũ ghi đè kết quả mới.
+Cancellation is not always instant. An older response can still arrive right as a new request starts; the UI must prevent stale responses from overwriting newer results.
 
-## 11. Hủy search bằng Task Management API
+## 11. Cancelling searches with the Task Management API
 
-Có thể xem các task đang chạy:
+You can inspect running tasks:
 
 ```http
 GET /_tasks?actions=*search&detailed=true
 ```
 
-Task search thường có action tương tự `indices:data/read/search`. Các trường đáng chú ý:
+Search tasks usually have actions like `indices:data/read/search`. Notable fields:
 
-- `node` và `id`: định danh task.
-- `action`: loại tác vụ đang chạy.
-- `description`: thông tin nhận diện search.
-- `running_time_in_nanos`: thời gian đã chạy.
-- `cancellable`: task có thể được hủy hay không.
-- `cancelled`: lệnh hủy đã được xử lý hay chưa.
-- `headers`: có thể chứa `X-Opaque-Id` do client gửi.
+- `node` and `id`: task identifier.
+- `action`: running operation type.
+- `description`: search identifying information.
+- `running_time_in_nanos`: elapsed running time.
+- `cancellable`: whether the task can be cancelled.
+- `cancelled`: whether a cancellation command has been processed.
+- `headers`: may contain `X-Opaque-Id` sent by the client.
 
-Chỉ hủy task đúng với request cần dừng và có `cancellable: true`.
+Cancel only tasks matching the request to stop and having `cancellable: true`.
 
-### 11.1. Gắn `X-Opaque-Id` để theo dõi
+### 11.1. Attaching `X-Opaque-Id` for tracking
 
-Khi gửi request, thêm một ID tương quan:
+When sending a request, attach a correlation ID:
 
 ```http
 POST /_msearch
@@ -547,108 +548,108 @@ Content-Type: application/x-ndjson
 {"query":{"term":{"status":"pending"}}}
 ```
 
-`X-Opaque-Id` được Elasticsearch đưa vào header/task metadata để hỗ trợ nhận diện request. Dùng ID ngẫu nhiên hoặc correlation ID của hệ thống; không nhúng access token, dữ liệu cá nhân hay nội dung truy vấn nhạy cảm vào giá trị này.
+`X-Opaque-Id` is placed by Elasticsearch into headers/task metadata to help identify requests. Use random IDs or system correlation IDs; never embed access tokens, personal data, or sensitive query text in this value.
 
-Kiểm tra task:
+Check tasks:
 
 ```http
 GET /_tasks?actions=*search&detailed=true&group_by=none
 ```
 
-Tìm task có `headers.X-Opaque-Id` trùng với request ID và xác nhận `cancellable` là `true`. Một `_msearch` có thể tạo nhiều search tasks; không giả định luôn chỉ có một task ID duy nhất cho toàn batch.
+Locate tasks whose `headers.X-Opaque-Id` matches the request ID and confirm `cancellable` is `true`. One `_msearch` can spawn multiple search tasks; do not assume there is always a single task ID for the entire batch.
 
-### 11.2. Gửi lệnh cancel
+### 11.2. Sending the cancel command
 
-Task ID có dạng `<node_id>:<task_number>`. Ví dụ:
+Task IDs have the format `<node_id>:<task_number>`. Example:
 
 ```http
 POST /_tasks/oTUltX4IQMOUUVeiohTt8A:464/_cancel
 ```
 
-API có thể trả task đã nhận lệnh hủy. Task không nhất thiết dừng ngay tại thời điểm nhận lệnh: Elasticsearch phải chờ đến điểm an toàn để dừng và có thể còn công việc liên quan cần hoàn tất.
+The API may report that the task received the cancellation command. Tasks do not necessarily stop the instant the command arrives: Elasticsearch must wait for a safe stopping point and may still have related work to wrap up.
 
-Sau khi gửi lệnh, có thể kiểm tra lại task list để xem `cancelled` và xác nhận task đã biến mất khi hoàn tất. Quyền thường cần `monitor` để xem task list và `manage` ở cluster scope để cancel task.
+After sending the command, re-check the task list to observe `cancelled` and confirm the task disappears once finished. Permissions usually require `monitor` to list tasks and cluster-scope `manage` to cancel tasks.
 
-Task Management API có cảnh báo về trạng thái beta/khả năng thay đổi trong tài liệu API; hãy đối chiếu đúng phiên bản và quyền trên cluster. Tránh gọi `POST /_tasks/_cancel` không có bộ lọc trong môi trường dùng chung vì nó có thể nhắm đến nhiều task hơn dự định.
+The Task Management API carries beta/subject-to-change notices in API docs; check your exact version and cluster privileges. Avoid calling `POST /_tasks/_cancel` unfiltered in shared environments as it can target more tasks than intended.
 
-## 12. Kết hợp cancellation, timeout và retry
+## 12. Combining cancellation, timeout, and retry
 
-Ba cơ chế có mục đích khác nhau:
+These three mechanisms have distinct purposes:
 
-| Cơ chế | Ai khởi tạo? | Ý nghĩa |
+| Mechanism | Who initiates? | Meaning |
 |---|---|---|
-| Client abort | Browser/ứng dụng | Người dùng hoặc deadline không còn cần kết quả |
-| Task cancel | Ứng dụng/quản trị viên qua Task API | Yêu cầu Elasticsearch dừng một task cụ thể |
-| Search timeout | Search body hoặc cluster setting | Giới hạn thời gian xử lý search trên shard |
+| Client abort | Browser / application | User or deadline no longer needs results |
+| Task cancel | Application / admin via Task API | Asks Elasticsearch to stop a specific task |
+| Search timeout | Search body or cluster setting | Caps shard-side search processing time |
 
-Retry là quyết định khác với cancellation. Không retry một request chỉ vì người dùng đã hủy; cũng không retry liên tục một query quá đắt mà không thay đổi điều kiện.
+Retrying is a separate decision from cancellation. Never retry a request after the user cancelled it; nor continuously retry an overly expensive query unchanged.
 
-### 12.1. Retry có kiểm soát
+### 12.1. Controlled retries
 
-Có thể retry khi lỗi có khả năng tạm thời, index/shard đã phục hồi, query vẫn còn ý nghĩa với người dùng và deadline chưa hết. Ứng dụng nên retry đúng search item thất bại, không gửi lại toàn bộ batch nếu các item khác đã thành công.
+Retry when an error is likely transient, indices/shards have recovered, the query still matters to the user, and the deadline has not elapsed. Applications should retry only the failed search item rather than resending the whole batch when other items already succeeded.
 
-Áp dụng exponential backoff có jitter, số lần thử tối đa và deadline tổng. Search là thao tác đọc nhưng retry vẫn có thể nhân tải cluster; retry storm cũng là một dạng quá tải.
+Apply exponential backoff with jitter, max retry attempts, and an overall deadline. Search is a read operation, yet retries still multiply cluster load; retry storms are another form of overload.
 
-### 12.2. Không che giấu kết quả partial bằng retry vô hạn
+### 12.2. Do not mask partial results with infinite retries
 
-Một search item có `timed_out: true` hoặc `_shards.failed > 0` nên được ghi nhận là partial/failed tùy chính sách. Nếu retry một lần và thành công, có thể thay thế bằng kết quả mới. Nếu vẫn lỗi, trả trạng thái rõ ràng cho caller.
+A search item with `timed_out: true` or `_shards.failed > 0` should be recorded as partial/failed per policy. If one retry succeeds, you can replace it with the fresh result. If it still fails, return an explicit status to the caller.
 
-Không trộn hits từ lần chạy partial với hits của lần chạy retry như thể chúng là cùng một snapshot. Mỗi lần search có thể quan sát dữ liệu ở thời điểm khác nhau; nếu cần tính nhất quán khi phân trang hoặc tổng hợp, xem xét Point in Time và thiết kế snapshot phù hợp.
+Do not mix hits from a partial run with hits from a retried run as if they came from the same snapshot. Each search can observe data at different points in time; if pagination or aggregation consistency is required, consider Point in Time and suitable snapshot design.
 
-## 13. Mô hình trạng thái kết quả cho ứng dụng
+## 13. Application result status model
 
-Nên chuẩn hóa trạng thái cho từng search item thay vì truyền nguyên response Elasticsearch xuyên suốt mọi tầng.
+Normalize statuses per search item instead of passing raw Elasticsearch responses across all layers.
 
-| Trạng thái ứng dụng | Điều kiện nhận diện | Cách xử lý |
+| Application status | Detection criteria | Handling |
 |---|---|---|
-| `COMPLETE` | Không có error, không timeout, không shard/cluster failure | Hiển thị như kết quả đầy đủ |
-| `EMPTY` | Search hoàn tất, `hits.total.value = 0` | Hiển thị trạng thái không có kết quả |
-| `PARTIAL` | Có hits nhưng `timed_out`, shard failure hoặc cluster partial | Hiển thị kèm nhãn dữ liệu chưa đầy đủ |
-| `FAILED` | Response item có `error/status`, hoặc request toàn phần thất bại | Hiển thị lỗi và cho phép retry phù hợp |
-| `CANCELLED` | Client đã abort hoặc task đã nhận lệnh hủy | Dừng loading; không báo là search thành công |
-| `TIMED_OUT` | Deadline/timeout đã hết | Có thể giữ partial hits nếu chính sách cho phép, nhưng phải thể hiện timeout |
+| `COMPLETE` | No error, no timeout, no shard/cluster failure | Display as complete results |
+| `EMPTY` | Search completed, `hits.total.value = 0` | Display empty-results state |
+| `PARTIAL` | Has hits, yet `timed_out`, shard failure, or cluster partial | Display with incomplete-data label |
+| `FAILED` | Response item has `error/status`, or whole request failed | Display error and allow appropriate retry |
+| `CANCELLED` | Client aborted or task received cancellation | Stop loading; do not report search success |
+| `TIMED_OUT` | Deadline/timeout elapsed | May keep partial hits if policy allows, but must surface timeout |
 
-`EMPTY` là một trạng thái thành công đặc biệt, không phải lỗi. `PARTIAL` khác `FAILED`: partial có thể chứa dữ liệu hữu ích nhưng chưa đầy đủ. Nếu nghiệp vụ không chấp nhận partial, ứng dụng có thể chuyển partial thành trạng thái không sử dụng dữ liệu và yêu cầu retry.
+`EMPTY` is a special success state, not an error. `PARTIAL` differs from `FAILED`: partial may contain useful yet incomplete data. If business rules disallow partial results, the application can treat partial as unusable and trigger a retry or error state.
 
-### 13.1. Quy trình đánh giá mỗi response item
+### 13.1. Evaluation flow for each response item
 
 ```text
-Nhận responses[i]
+Receive responses[i]
       |
       v
-Có error/status?
-   | Có -> FAILED
+Has error/status?
+   | Yes -> FAILED
    |
-   Không
+   No
       |
       v
 timed_out = true
-hoặc _shards.failed > 0
-hoặc _clusters.partial/failed > 0?
-   | Có -> PARTIAL / TIMED_OUT
+or _shards.failed > 0
+or _clusters.partial/failed > 0?
+   | Yes -> PARTIAL / TIMED_OUT
    |
-   Không
+   No
       |
       v
 hits.total.value = 0?
-   | Có -> EMPTY
+   | Yes -> EMPTY
    |
-   Không -> COMPLETE
+   No -> COMPLETE
 ```
 
-Đây là logic minh họa. Nếu dùng Cross-Cluster Search, cần xem thêm `_clusters`. Nếu `track_total_hits` bị giới hạn, `relation: gte` chỉ cho biết tổng hit là cận dưới, không tự động biến search thành partial.
+This logic is illustrative. When using Cross-Cluster Search, also check `_clusters`. If `track_total_hits` is capped, `relation: gte` only indicates the hit count is a lower bound, without automatically turning the search into partial.
 
-### 13.2. Hiển thị kết quả một phần
+### 13.2. Displaying partial results
 
-Một giao diện tốt nên giữ kết quả từ các search item hoàn tất, gắn nhãn khi một phần dữ liệu chưa sẵn sàng, hiển thị trạng thái riêng cho widget thất bại và cho phép retry widget cần thiết. Không hiển thị aggregation partial như số liệu đầy đủ trong báo cáo tài chính/đối soát.
+A good UI preserves results from completed search items, flags when part of the data is unavailable, shows dedicated status for failed widgets, and lets users retry individual widgets as needed. Never display partial aggregations as complete figures in financial/reconciliation reports.
 
-Ghi log correlation ID, index, query use case, `took`, `timed_out`, shard failures và trạng thái cuối. Không biến `hits.total.value` thành số đếm tuyệt đối khi `relation` là `gte`.
+Log correlation ID, index, query use case, `took`, `timed_out`, shard failures, and final status. Never treat `hits.total.value` as an absolute count when `relation` is `gte`.
 
-## 14. Ví dụ tích hợp Spring Boot với WebClient
+## 14. Spring Boot integration example with WebClient
 
-Dưới đây là cách gửi NDJSON bằng Spring WebFlux `WebClient`. Cách này giữ nguyên body NDJSON và có subscription handle để hủy request.
+Below is how to send NDJSON using Spring WebFlux `WebClient`. This preserves the NDJSON body and provides a subscription handle for cancelling requests.
 
-### 14.1. Tạo NDJSON body
+### 14.1. Building the NDJSON body
 
 ```java
 String ndjson = String.join("\n",
@@ -659,9 +660,9 @@ String ndjson = String.join("\n",
 ) + "\n";
 ```
 
-Dòng cuối có newline. Không serialize toàn bộ chuỗi này thành JSON string có dấu quote bao ngoài; body HTTP phải là NDJSON thô.
+The final line has a newline. Do not serialize this entire string as a quoted JSON string; the HTTP body must be raw NDJSON.
 
-### 14.2. Gửi request và nhận response
+### 14.2. Sending the request and handling the response
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -688,7 +689,7 @@ Disposable inFlight = responseMono.subscribe(
         for (int i = 0; i < responses.size(); i++) {
             JsonNode item = responses.get(i);
             if (item.has("error")) {
-                // Đánh dấu search item thứ i thất bại.
+                // Mark search item i as failed.
                 continue;
             }
 
@@ -697,28 +698,28 @@ Disposable inFlight = responseMono.subscribe(
                 .path("failed").asInt(0);
 
             if (timedOut || failedShards > 0) {
-                // Xử lý PARTIAL theo chính sách ứng dụng.
+                // Handle PARTIAL per application policy.
             } else {
-                // Xử lý kết quả hoàn tất.
+                // Handle complete results.
             }
         }
     },
     error -> {
-        // Lỗi HTTP, transport hoặc parse response.
+        // HTTP, transport, or response parsing error.
     }
 );
 
-// Khi người dùng bấm Cancel hoặc component bị dispose:
+// When user clicks Cancel or component is disposed:
 inFlight.dispose();
 ```
 
-Ví dụ dùng `JsonNode` để tập trung vào cách phân loại response. Trong production, nên chuyển từng item sang DTO/use case tương ứng, ghi lại correlation ID và xử lý lỗi riêng cho từng widget.
+The example uses `JsonNode` to focus on classifying responses. In production, map each item to its corresponding DTO/use case, record correlation IDs, and handle errors per widget.
 
-`Disposable.dispose()` hủy subscription Reactive. Để Elasticsearch tự hủy search, HTTP connector phải truyền cancellation xuống transport và đóng/abort request. Kiểm tra với HTTP connector thực tế (ví dụ Reactor Netty), reverse proxy và task list của cluster; việc hủy publisher ở tầng ứng dụng không thay thế kiểm chứng hành vi mạng.
+`Disposable.dispose()` cancels the Reactive subscription. For Elasticsearch to auto-cancel the search, the HTTP connector must propagate cancellation down to transport and close/abort the request. Verify with your actual HTTP connector (e.g., Reactor Netty), reverse proxies, and cluster task lists; cancelling an application-level publisher is no substitute for verifying network behavior.
 
-### 14.3. Tách response thành kết quả nghiệp vụ
+### 14.3. Splitting responses into business results
 
-Một DTO có thể chứa:
+A DTO can contain:
 
 ```java
 public record SearchPartResult<T>(
@@ -740,120 +741,120 @@ public enum SearchPartStatus {
 }
 ```
 
-Danh sách descriptor của request nên giữ thứ tự giống các cặp NDJSON. Khi đọc `responses[i]`, dùng descriptor thứ `i` để biết kết quả đó thuộc widget/service nào. Không dựa vào thứ tự xử lý nội bộ hoặc `took` để ghép kết quả.
+The list of request descriptors must maintain the exact order of NDJSON pairs. When reading `responses[i]`, use descriptor `i` to know which widget/service the result belongs to. Do not rely on internal execution order or `took` to match results.
 
-## 15. Bảo vệ và quan sát vận hành
+## 15. Protection and operational observability
 
-Một endpoint `_msearch` có thể cho phép client gửi nhiều truy vấn vào cluster. Backend cần kiểm soát:
+An `_msearch` endpoint can allow clients to submit many queries to the cluster. The backend must enforce:
 
-- Danh sách index/alias được phép; không cho client tự do tìm mọi index.
-- Field và query shape được phép; giới hạn query complexity, wildcard và aggregation.
-- Số search item tối đa trong một batch.
-- `size`, page size, `track_total_hits`, `timeout` và concurrency.
-- Tenant filter/routing bắt buộc; không để client bỏ qua phạm vi dữ liệu.
-- Quyền `read` với index và quyền Task API chỉ cấp cho service cần thiết.
-- `X-Opaque-Id` để trace request, tránh đưa thông tin nhạy cảm vào header.
+- Allowed indices/aliases; never let clients search arbitrary indices.
+- Allowed fields and query shapes; cap query complexity, wildcards, and aggregations.
+- Maximum search items per batch.
+- `size`, page size, `track_total_hits`, `timeout`, and concurrency.
+- Mandatory tenant filters/routing; never let clients bypass data scopes.
+- Index `read` permissions and Task API privileges granted only to services that need them.
+- `X-Opaque-Id` for request tracing, without placing sensitive info in headers.
 
-### 15.1. Metrics cần theo dõi
+### 15.1. Metrics to monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số `_msearch` request | Lưu lượng batch |
-| Số search items/request | Kích thước batch trung bình và phân vị cao |
-| `took` tổng và từng item | Phát hiện một search con làm chậm batch |
-| Tỷ lệ `responses[i].error` | Lỗi độc lập theo use case |
-| Tỷ lệ `timed_out` và `_shards.failed` | Kết quả partial |
-| Số request bị client abort | Nhu cầu hủy và truy vấn thừa |
-| Search thread pool queue/rejections | Áp lực thực thi search |
-| Retry count và retry success | Chất lượng phục hồi, nguy cơ retry storm |
-| Response size | Chi phí serialize/network và memory phía ứng dụng |
+| `_msearch` request count | Batch traffic volume |
+| Search items/request | Average and high-percentile batch size |
+| Total and per-item `took` | Spot a single sub-search slowing the batch |
+| `responses[i].error` rate | Independent failures by use case |
+| `timed_out` and `_shards.failed` rate | Partial results |
+| Client-aborted request count | Cancellation demand and wasted queries |
+| Search thread pool queue/rejections | Search execution pressure |
+| Retry count and retry success | Recovery quality, retry storm risk |
+| Response size | Serialization/network cost and app memory |
 
-Một `_msearch` có `took` tổng cao có thể chứa một truy vấn rất chậm và nhiều truy vấn rất nhanh; chỉ nhìn thời gian tổng không đủ để tìm nguyên nhân. Đo latency từng item theo use case/index.
+An `_msearch` with high total `took` might consist of one very slow query and many fast ones; looking solely at total time is insufficient to locate the cause. Measure per-item latency by use case/index.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common errors and fixes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 |---|---|---|
-| `_msearch` trả 400 | NDJSON sai, body không theo cặp header/body, thiếu newline | Kiểm tra từng dòng và newline cuối |
-| HTTP 200 nhưng có một phần tử lỗi | Search item riêng thất bại | Kiểm tra `responses[i].error` và `status` |
-| Số response không bằng số search dự kiến | Header/body lệch hoặc serialize sai | Đếm cặp NDJSON trước khi gửi |
-| Response bị gán nhầm widget | Ứng dụng không giữ request order | Giữ descriptor list theo thứ tự NDJSON |
-| Có hits nhưng dữ liệu không đầy đủ | `timed_out` hoặc shard failure | Kiểm tra `timed_out`, `_shards.failed`, `failures` |
-| `hits.total.relation` là `gte` | Hit count bị giới hạn hoặc chỉ là cận dưới | Kiểm tra `track_total_hits`; không kết luận shard lỗi chỉ từ relation |
-| Một search item chậm làm trang chậm | `_msearch` đồng bộ chờ batch response | Giảm query cost, tách widget độc lập hoặc cân nhắc Async Search |
-| Cancel ở UI nhưng task vẫn chạy | HTTP connection chưa bị abort/đóng hoặc server chưa tới điểm dừng an toàn | Kiểm tra connector, `X-Opaque-Id`, task list và trạng thái cancelled |
-| Task cancel chưa biến mất ngay | Elasticsearch cần hoàn tất công việc liên quan trước khi dừng | Kiểm tra lại task; không gửi cancel lặp vô hạn |
-| Cluster quá tải khi tăng batch | Quá nhiều search đồng thời/shard requests | Giảm batch, `max_concurrent_searches`, `max_concurrent_shard_requests` |
-| Retry làm tải cluster tăng mạnh | Retry không có backoff hoặc retry cả batch | Retry item lỗi có giới hạn, exponential backoff và jitter |
-| Không thấy task để cancel | Search quá nhanh, task không còn chạy, filter sai hoặc quyền thiếu | Kiểm tra `GET /_tasks?actions=*search&detailed=true`, quyền `monitor` |
-| Dữ liệu partial được hiển thị như hoàn chỉnh | Ứng dụng bỏ qua metadata shard/timeout | Chuẩn hóa status `COMPLETE/PARTIAL/FAILED` trước khi render |
-| Index missing bị bỏ qua âm thầm | Dùng `ignore_unavailable`/`allow_no_indices` không phù hợp | Kiểm tra header và index expression; chỉ bỏ qua khi có chủ đích |
+| `_msearch` returns 400 | Invalid NDJSON, body not in header/body pairs, missing newline | Check every line and trailing newline |
+| HTTP 200 yet one element errors | Individual search item failed | Check `responses[i].error` and `status` |
+| Response count does not match expected search count | Header/body mismatch or bad serialization | Count NDJSON pairs before sending |
+| Response assigned to wrong widget | App failed to preserve request order | Keep descriptor list matching NDJSON order |
+| Hits returned yet data is incomplete | `timed_out` or shard failure | Check `timed_out`, `_shards.failed`, `failures` |
+| `hits.total.relation` is `gte` | Hit count capped or lower bound only | Check `track_total_hits`; do not infer shard failure from relation alone |
+| One slow search item slows the page | Synchronous `_msearch` waits for full batch response | Cut query cost, split independent widgets, or consider Async Search |
+| UI cancelled yet task keeps running | HTTP connection not aborted/closed or server not yet at safe stop point | Check connector, `X-Opaque-Id`, task list, and `cancelled` status |
+| Cancelled task does not vanish immediately | Elasticsearch must finish related work before stopping | Re-check tasks; avoid endlessly spamming cancel |
+| Cluster overloaded when batch grows | Too many concurrent searches / shard requests | Reduce batch, `max_concurrent_searches`, `max_concurrent_shard_requests` |
+| Retries spike cluster load | Retrying without backoff or retrying whole batch | Retry only failed items with limits, exponential backoff, and jitter |
+| Task not found to cancel | Search finished quickly, task gone, bad filter, or missing privilege | Check `GET /_tasks?actions=*search&detailed=true`, `monitor` privilege |
+| Partial data shown as complete | App ignored shard/timeout metadata | Normalize `COMPLETE/PARTIAL/FAILED` status before rendering |
+| Missing index silently ignored | Inappropriate `ignore_unavailable`/`allow_no_indices` | Check headers and index expressions; ignore only intentionally |
 
-### 16.1. Checklist debug
+### 16.1. Debug checklist
 
-1. Xác nhận số cặp header/body và newline cuối của NDJSON.
-2. Kiểm tra `Content-Type: application/x-ndjson`.
-3. Kiểm tra HTTP status toàn request.
-4. Đếm số phần tử `responses` và ghép theo đúng request order.
-5. Với từng item, kiểm tra `error`, `status`, `timed_out`, `_shards` và `_clusters`.
-6. Nếu partial, kiểm tra shard failure reason, node health và timeout.
-7. Nếu cần hủy, kiểm tra client có abort connection và task có `cancellable: true`.
-8. Dùng `X-Opaque-Id` để liên hệ request với task/log.
-9. Đo latency từng item, concurrency, queue/rejections và response size.
-10. Chỉ retry item lỗi khi request còn ý nghĩa và cluster có khả năng phục hồi.
+1. Verify the count of NDJSON header/body pairs and trailing newline.
+2. Check `Content-Type: application/x-ndjson`.
+3. Check whole-request HTTP status.
+4. Count `responses` elements and match by exact request order.
+5. For each item, inspect `error`, `status`, `timed_out`, `_shards`, and `_clusters`.
+6. If partial, check shard failure reasons, node health, and timeouts.
+7. If cancellation is needed, verify the client aborts the connection and the task has `cancellable: true`.
+8. Use `X-Opaque-Id` to correlate requests with tasks/logs.
+9. Measure per-item latency, concurrency, queue/rejections, and response size.
+10. Retry failed items only when the request still matters and the cluster can recover.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** `_msearch` dùng định dạng body nào?  
-*Đáp án:* NDJSON, gồm các cặp header/body; mỗi JSON object trên một dòng và dòng cuối kết thúc bằng newline.
+**Q1.** What body format does `_msearch` use?  
+*Answer:* NDJSON, consisting of header/body pairs; each JSON object on a single line and the final line ending with a newline.
 
-**Câu 2.** `Content-Type` cần đặt là gì?  
-*Đáp án:* `application/x-ndjson`.
+**Q2.** What must `Content-Type` be set to?  
+*Answer:* `application/x-ndjson`.
 
-**Câu 3.** Response của `_msearch` có giữ thứ tự request không?  
-*Đáp án:* Có. Phần tử `responses[i]` tương ứng search thứ `i` đã gửi.
+**Q3.** Does `_msearch` response preserve request order?  
+*Answer:* Yes. Element `responses[i]` corresponds to the `i`-th search sent.
 
-**Câu 4.** Một response item có `error` có nghĩa toàn bộ `_msearch` thất bại không?  
-*Đáp án:* Không nhất thiết. Các search item khác vẫn có thể thành công.
+**Q4.** Does an `error` in one response item mean the entire `_msearch` failed?  
+*Answer:* Not necessarily. Other search items can still succeed.
 
-**Câu 5.** HTTP 200 có bảo đảm tất cả search item hoàn tất không?  
-*Đáp án:* Không. Cần kiểm tra từng item, `timed_out`, `_shards` và `_clusters`.
+**Q5.** Does HTTP 200 guarantee all search items completed fully?  
+*Answer:* No. Check every item, `timed_out`, `_shards`, and `_clusters`.
 
-**Câu 6.** `hits.total.value = 0` có phải lỗi không?  
-*Đáp án:* Không. Đó là search thành công nhưng không có document phù hợp.
+**Q6.** Is `hits.total.value = 0` an error?  
+*Answer:* No. It is a successful search with no matching documents.
 
-**Câu 7.** `timed_out: true` nói lên điều gì?  
-*Đáp án:* Search không hoàn tất trước timeout; hits có thể partial hoặc rỗng.
+**Q7.** What does `timed_out: true` indicate?  
+*Answer:* The search did not complete before timeout; hits may be partial or empty.
 
-**Câu 8.** `_shards.failed` khác `_shards.skipped` như thế nào?  
-*Đáp án:* `failed` là shard thất bại; `skipped` là shard được bỏ qua bởi cơ chế tối ưu/pre-filter.
+**Q8.** How does `_shards.failed` differ from `_shards.skipped`?  
+*Answer:* `failed` counts failed shards; `skipped` counts shards skipped by optimization/pre-filter mechanisms.
 
-**Câu 9.** `hits.total.relation = gte` có luôn đồng nghĩa shard failure không?  
-*Đáp án:* Không. Nó có thể do `track_total_hits` giới hạn số đếm.
+**Q9.** Does `hits.total.relation = gte` always mean a shard failure?  
+*Answer:* No. It can result from `track_total_hits` capping the count.
 
-**Câu 10.** `allow_partial_search_results: false` có tác dụng gì?  
-*Đáp án:* Search trả lỗi thay vì trả partial result khi shard request timeout hoặc thất bại.
+**Q10.** What does `allow_partial_search_results: false` do?  
+*Answer:* Causes the search to return an error instead of partial results when shard requests time out or fail.
 
-**Câu 11.** `max_concurrent_searches` điều khiển điều gì?  
-*Đáp án:* Số search con được `_msearch` thực thi đồng thời.
+**Q11.** What does `max_concurrent_searches` control?  
+*Answer:* The number of sub-searches `_msearch` executes concurrently.
 
-**Câu 12.** Làm thế nào để Elasticsearch tự hủy search khi client abort?  
-*Đáp án:* Client phải đóng/abort HTTP connection thực sự; Elasticsearch tự động cancel search khi connection đóng.
+**Q12.** How do you make Elasticsearch automatically cancel a search on client abort?  
+*Answer:* The client must genuinely close/abort the HTTP connection; Elasticsearch auto-cancels searches when the connection closes.
 
-**Câu 13.** `X-Opaque-Id` hữu ích ở điểm nào?  
-*Đáp án:* Liên kết request với task/log để theo dõi và tìm task cần hủy.
+**Q13.** Why is `X-Opaque-Id` useful?  
+*Answer:* Correlates requests with tasks/logs for tracing and locating tasks to cancel.
 
-**Câu 14.** Task cancel có dừng ngay lập tức không?  
-*Đáp án:* Không bảo đảm. Elasticsearch dừng khi có thể an toàn và có thể cần hoàn tất công việc liên quan.
+**Q14.** Does task cancellation stop immediately?  
+*Answer:* Not guaranteed. Elasticsearch stops when safe and may need to finish related work.
 
-**Câu 15.** Khi nào nên dùng Async Search thay cho `_msearch`?  
-*Đáp án:* Khi một search dài cần trả partial result sớm và cho phép poll cùng search context để lấy kết quả cập nhật.
+**Q15.** When should Async Search be used instead of `_msearch`?  
+*Answer:* When a single long search needs to return early partial results and allow polling the same search context for updated results.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official references
 
 1. [Run multiple searches — Multi Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-msearch).
-2. [The Search API — timeout, partial results và search cancellation](https://www.elastic.co/docs/solutions/search/the-search-api).
-3. [Run a search — partial search results, timeout và response fields](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search).
+2. [The Search API — timeout, partial results, and search cancellation](https://www.elastic.co/docs/solutions/search/the-search-api).
+3. [Run a search — partial search results, timeout, and response fields](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search).
 4. [Get all tasks — Task Management API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-list).
 5. [Cancel a task — Task Management API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-cancel).
 6. [Run an async search — Async Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-async-search-submit).
@@ -862,15 +863,15 @@ Một `_msearch` có `took` tổng cao có thể chứa một truy vấn rất c
 9. [Spring WebClient](https://docs.spring.io/spring-framework/reference/web/webflux-webclient.html).
 10. [Elasticsearch security privileges](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-the-document-field-level).
 
-Khi triển khai, đối chiếu API version của cluster, Java client và Spring release train. Đặc biệt kiểm tra hành vi abort của HTTP connector, Task API privileges và cấu hình partial results trên cluster.
+When implementing, check the API versions of your cluster, Java client, and Spring release train. Specifically verify HTTP connector abort behavior, Task API privileges, and cluster partial results configuration.
 
-## 19. Dọn dữ liệu lab
+## 19. Lab data cleanup
 
-Chỉ chạy lệnh xóa sau khi hoàn thành thực hành trên index lab riêng và không còn cần dữ liệu:
+Run delete commands only after completing practice on your dedicated lab indices and when the data is no longer needed:
 
 ```http
 DELETE /catalog_lab
 DELETE /orders_lab
 ```
 
-Các lệnh này xóa index và toàn bộ document bên trong. Không chạy trên production hoặc index dùng chung.
+These commands delete the indices and all documents inside them. Never run them on production or shared indices.

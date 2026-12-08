@@ -1,75 +1,75 @@
-# Giữ nguyên hành vi dependency, kiểm thử và đóng gói khi di chuyển Gradle
+# Preserving Dependency, Testing, and Packaging Behavior During Gradle Migration
 
-## 1. Mục tiêu: chuyển công cụ hoặc phiên bản nhưng không đổi hợp đồng sản phẩm
+## 1. Goal: Change the Tool or Version Without Changing the Product Contract
 
-Bài thuộc nhóm **Nâng cấp và di chuyển** của chủ đề **Build Tool Gradle**. Một lần migration có thể là:
+This lesson belongs to the **Upgrades and Migration** group under **Build Tool Gradle**. A migration can involve:
 
-- Nâng **Gradle Wrapper** từ phiên bản cũ lên một phiên bản mới, đặc biệt từ Gradle 8.x sang 9.x.
-- Đổi **Groovy DSL sang Kotlin DSL** trong cùng Gradle build.
-- Di chuyển **Maven/Ant sang Gradle**, từ multi-module Maven sang multi-project Gradle.
-- Nâng plugins như Java, Kotlin, Spring Boot, Shadow, JaCoCo, publishing hoặc testing integrations.
-- Tách monolith thành nhiều subprojects, đổi repository hoặc CI runner/JDK mà vẫn muốn giữ sản phẩm tương đương.
+- Upgrading the **Gradle Wrapper** from an older version to a newer one, especially Gradle 8.x to 9.x.
+- Converting **Groovy DSL to Kotlin DSL** within the same Gradle build.
+- Migrating **Maven/Ant to Gradle**, from multi-module Maven to multi-project Gradle.
+- Upgrading plugins such as Java, Kotlin, Spring Boot, Shadow, JaCoCo, publishing, or testing integrations.
+- Splitting a monolith into subprojects, changing repositories, or changing CI runners/JDKs while keeping the product equivalent.
 
-Một migration **thành công** không chỉ có nghĩa lệnh `./gradlew build` trả exit code 0. Nó phải bảo toàn những **hợp đồng quan sát được** mà team đã chấp nhận:
+A **successful** migration does not merely mean `./gradlew build` exits with code 0. It must preserve the **observable contracts** accepted by the team:
 
-1. **Dependency contract:** đúng các modules/versions/variants, classpath compile/runtime/test, API exposure, exclusions, BOM alignment, repository trust và artifact integrity.
-2. **Test contract:** cùng tests hoặc phạm vi tests dự định chạy, cùng engine, assertions, test inputs/JVM flags, kết quả và ngưỡng coverage, không âm thầm bỏ test.
-3. **Packaging contract:** đúng artifact coordinates, tên và loại JAR/ZIP/TAR/WAR, classes/resources, manifest, launcher, runtime libraries, metadata, permissions và các đầu ra publish.
-4. **Runtime contract:** cùng hành vi ứng dụng, exit code/stdout/stderr hoặc giao thức/API công khai, Java target, startup flags và cách chạy trên môi trường thật.
-5. **Reproducibility/security contract:** lockfiles, verification metadata, signatures, secrets và nguồn binary được kiểm soát; khi cần byte-identical phải có quy trình xác minh riêng.
+1. **Dependency contract:** right modules/versions/variants, compile/runtime/test classpaths, API exposure, exclusions, BOM alignment, repository trust, and artifact integrity.
+2. **Test contract:** the same tests or intended test scope, same engine, assertions, test inputs/JVM flags, outcomes, and coverage thresholds without silently dropping tests.
+3. **Packaging contract:** right artifact coordinates, JAR/ZIP/TAR/WAR names and types, classes/resources, manifest, launchers, runtime libraries, metadata, permissions, and publish outputs.
+4. **Runtime contract:** identical application behavior, exit codes/stdout/stderr or public APIs/protocols, Java target, startup flags, and real-environment execution.
+5. **Reproducibility/security contract:** lockfiles, verification metadata, signatures, secrets, and controlled binary sources; where byte-identical outputs are required, a dedicated verification process exists.
 
-Bài dùng một **Gradle Kotlin DSL + Java 17 multi-project sample** chạy được, với test và kiểm tra archive bằng một chương trình Java 17 thứ hai. Sau đó hướng dẫn thu thập baseline, so sánh hai phiên bản, phát hiện drift và khóa quality gates trong CI.
+This lesson uses a runnable **Gradle Kotlin DSL + Java 17 multi-project sample**, tested and archive-checked by a second Java 17 program. It then walks through capturing a baseline, comparing two versions, detecting drift, and locking down quality gates in CI.
 
-**Nguyên tắc:** Migration phải tách **thay đổi công cụ** khỏi **thay đổi nghiệp vụ/dependency**. Nếu đồng thời nâng 25 thư viện, đổi Java runtime và đổi định dạng gói, khi kết quả khác sẽ rất khó xác định nguyên nhân.
+**Principle:** migration must separate **tooling changes** from **business/dependency changes**. If you simultaneously upgrade 25 libraries, swap the Java runtime, and alter packaging formats, pinpointing root causes when outputs diverge becomes very difficult.
 
-## 2. Phân biệt “giống hành vi” và “giống byte”
+## 2. Distinguishing “Behavioral Parity” from “Byte Parity”
 
-| Mức tương đương | Câu hỏi | Ví dụ kiểm chứng |
+| Equivalence Level | Question | Verification Example |
 | --- | --- | --- |
-| Behavioral parity | Người dùng/ứng dụng khác có quan sát cùng kết quả? | Java output, API contract, integration test |
-| Dependency parity | Resolved modules/versions/variants có phù hợp baseline? | `dependencies`, `dependencyInsight`, lockfiles |
-| Test execution parity | Thực sự chạy đúng tests và engine? | XML reports, test count, failures/skips |
-| Packaging semantic parity | Nội dung JAR/ZIP/metadata đúng contract? | `jar tf`, manifest, distribution lib/bin |
-| Binary reproducibility | Hai build có cùng bytes/hash? | SHA-256, controlled environment, reproducible archive settings |
-| Publication parity | Consumer nhận đúng group/artifact/version/POM/Gradle metadata? | Local publish và consumer smoke test |
+| Behavioral parity | Do users/other apps observe the same results? | Java output, API contract, integration tests |
+| Dependency parity | Do resolved modules/versions/variants match the baseline? | `dependencies`, `dependencyInsight`, lockfiles |
+| Test execution parity | Did the exact expected tests and engine execute? | XML reports, test counts, failures/skips |
+| Packaging semantic parity | Do JAR/ZIP/metadata contents satisfy the contract? | `jar tf`, manifest, distribution `lib`/`bin` |
+| Binary reproducibility | Do two builds produce identical bytes/hashes? | SHA-256, controlled environment, reproducible archive settings |
+| Publication parity | Do consumers receive the right group/artifact/version/POM/Gradle metadata? | Local publish and consumer smoke tests |
 
-Hai JAR có thể có **hash khác** vì timestamp entry, file ordering, manifest metadata, build-info, launcher scripts hoặc Java compiler patch version, mặc dù Java runtime output tương đương. Ngược lại, hai JAR có gần như cùng nội dung nhưng **thiếu một transitive runtime dependency** ở distribution có thể gây `NoClassDefFoundError` khi deploy.
+Two JARs can have **different hashes** due to entry timestamps, file ordering, manifest metadata, build-info, launcher scripts, or Java compiler patch versions while producing identical Java runtime behavior. Conversely, two nearly identical JARs **missing one transitive runtime dependency** in the distribution can throw `NoClassDefFoundError` on deployment.
 
-Vì vậy hãy xác định **mức parity bắt buộc theo từng artifact**:
+Therefore, define the **required parity level per artifact**:
 
-- **Thư viện public:** semantic API + dependencies metadata + binary compatibility/ABI + JAR contents.
+- **Public library:** semantic API + dependency metadata + binary/ABI compatibility + JAR contents.
 - **CLI app:** startup/exit/stdout/stderr + runtime classpath + launcher/distribution layout.
 - **Web service:** endpoints/configuration/integration tests + container/package contents.
-- **Release artifacts có yêu cầu reproducibility:** thêm SHA-256 byte-for-byte khi input/toolchain đủ được cố định.
-- **Internal build task:** input/output/task graph contract và CI automation.
+- **Release artifacts requiring reproducibility:** add byte-for-byte SHA-256 checks once inputs/toolchains are sufficiently pinned.
+- **Internal build task:** input/output/task graph contract and CI automation.
 
-Không coi SHA-256 bằng nhau là tiêu chí duy nhất, cũng không bỏ qua hash differences khi policy yêu cầu reproducible releases.
+Never treat matching SHA-256 hashes as the sole criterion, nor ignore hash differences when policy mandates reproducible releases.
 
-## 3. Chốt baseline trước khi sửa bất kỳ build script nào
+## 3. Locking Down the Baseline Before Editing Any Build Script
 
-### 3.1. Ghi rõ “before” và “after”
+### 3.1. Explicitly Recording “Before” and “After”
 
-Mỗi migration cần một bảng baseline tối thiểu:
+Every migration needs a minimum baseline table:
 
-| Thuộc tính | Before | After | Đánh giá |
+| Attribute | Before | After | Assessment |
 | --- | --- | --- | --- |
-| Gradle/Maven version | Ghi theo CLI | Ghi theo CLI | Có chủ đích |
+| Gradle/Maven version | Recorded from CLI | Recorded from CLI | Intentional |
 | JDK running build | Vendor + version | Vendor + version | Compatible |
-| Java target/toolchain | Java 17 | Java 17 | Không drift |
-| Modules | :api, :app | :api, :app | Đúng graph |
-| Runtime dependencies | Coordinates/selected versions | Coordinates/selected versions | Không đổi ngoài approved |
-| Test cases | Đếm và tên tests | Đếm và tên tests | Không mất test |
-| Test engine/JVM args | JUnit Jupiter + config | Tương đương | Không giảm coverage |
-| JAR contents | Inventory + manifest | Inventory + manifest | Đúng contract |
-| Distribution | bins/libs/config | bins/libs/config | Chạy được |
-| Artifact identity | group/name/version | group/name/version | Consumer không bị gãy |
-| Publish metadata | POM/Gradle metadata | POM/Gradle metadata | Scope/variant đúng |
+| Java target/toolchain | Java 17 | Java 17 | No drift |
+| Modules | `:api`, `:app` | `:api`, `:app` | Correct graph |
+| Runtime dependencies | Coordinates/selected versions | Coordinates/selected versions | Unchanged unless approved |
+| Test cases | Counts and test names | Counts and test names | No lost tests |
+| Test engine/JVM args | JUnit Jupiter + config | Equivalent | No reduced coverage |
+| JAR contents | Inventory + manifest | Inventory + manifest | Matches contract |
+| Distribution | `bin`s/`lib`s/config | `bin`s/`lib`s/config | Runnable |
+| Artifact identity | group/name/version | group/name/version | Consumers unbroken |
+| Publish metadata | POM/Gradle metadata | POM/Gradle metadata | Scopes/variants correct |
 
-Không đủ khi báo “Before: BUILD SUCCESSFUL, After: BUILD SUCCESSFUL”. Cần lưu bằng chứng về graph, actual executed tests, archive inventory và binary behavior.
+Reporting “Before: BUILD SUCCESSFUL, After: BUILD SUCCESSFUL” is insufficient. Preserve evidence of the graph, actually executed tests, archive inventory, and binary behavior.
 
-### 3.2. Giữ bằng chứng tách khỏi build outputs
+### 3.2. Storing Evidence Outside Build Outputs
 
-Ví dụ dùng thư mục ở **ngoài project** hoặc CI artifacts để tránh `clean` xóa baseline:
+For example, store baseline artifacts in an **external directory** or CI artifacts so `clean` never wipes them:
 
 ~~~text
 migration-evidence/
@@ -88,24 +88,24 @@ migration-evidence/
     └── ...
 ~~~
 
-Bảng cấu trúc này là **kế hoạch lưu chứng cứ**; các files không tự được tạo chỉ vì Gradle chạy `build`. Trong thực tế hãy lưu ở CI job artifacts có access policy, tránh commit generated outputs/secrets vào repo.
+This structure is an **evidence storage plan**; Gradle does not generate these files just by running `build`. In practice, save them as CI job artifacts with proper access controls instead of committing generated outputs or secrets to the repo.
 
-### 3.3. Baseline cần kiểm soát điều kiện chạy
+### 3.3. Controlling Execution Conditions for Baselines
 
-Pin hoặc ghi nhận:
+Pin or record:
 
-- Gradle Wrapper distribution, plugins và build scripts commit SHA.
-- JDK major/vendor/patch version chạy Gradle và JDK toolchains.
-- OS/architecture, locale, timezone và file encoding.
-- Gradle repositories/mirror URLs, credentials scopes và network policy.
-- Test environment variables/system properties, fixtures và external services.
-- Build Cache/Configuration Cache/daemon state; nếu đo hiệu năng phải tách warm/cold.
-- Dependency lock state, verification metadata và plugin versions.
-- Build-time values như commit/version/build timestamp và signing inputs.
+- Gradle Wrapper distribution, plugins, and build script commit SHA.
+- JDK major/vendor/patch versions running Gradle and JDK toolchains.
+- OS/architecture, locale, timezone, and file encoding.
+- Gradle repositories/mirror URLs, credential scopes, and network policies.
+- Test environment variables/system properties, fixtures, and external services.
+- Build Cache / Configuration Cache / daemon state; separate warm and cold runs when measuring performance.
+- Dependency lock state, verification metadata, and plugin versions.
+- Build-time values like commit/version/build timestamps and signing inputs.
 
-Một byte-for-byte comparison từ Windows JDK 17.0.x sang Linux JDK 21, khác plugins và khác timestamps có thể thất bại dù migration về chức năng đúng. Đừng đổi benchmark conditions mà không ghi lý do.
+A byte-for-byte comparison across Windows JDK 17.0.x and Linux JDK 21 with different plugins and timestamps will fail even when the migration is functionally sound. Never alter benchmark conditions without documenting why.
 
-## 4. Quy trình migration có checkpoints và rollback
+## 4. Migration Workflow with Checkpoints and Rollback
 
 ~~~text
 Freeze baseline (old build)
@@ -143,34 +143,34 @@ Reproducibility/security review
 CI matrix, staged release, monitor, promote
 ~~~
 
-**Rollback cần có đường cụ thể:** giữ Wrapper/build files baseline trong Git, lưu artifact baseline đã kiểm tra, không ghi đè release binary trong repository và không xóa lockfiles cũ khi chưa có quyết định. Dùng một branch/PR riêng cho migration; nếu fail, revert commit build config theo quy trình, không dùng `--refresh-dependencies` như “rollback”.
+**Rollback needs a concrete path:** keep baseline Wrapper/build files in Git, retain verified baseline artifacts, never overwrite released binaries in repositories, and do not delete old lockfiles prematurely. Use a dedicated branch/PR for migration; if it fails, revert the build config commit via standard workflow rather than running `--refresh-dependencies` as a “rollback.”
 
-## 5. Dependency parity: phải so cái gì?
+## 5. Dependency Parity: What to Compare?
 
-Những câu hỏi quan trọng:
+Key questions:
 
-1. **Declared dependencies:** các `implementation`/`api`/`runtimeOnly`/`compileOnly`/`testImplementation` có đúng ý đồ?
-2. **Resolved dependencies:** cuối cùng Gradle chọn **version nào** sau conflict resolution, BOM, constraints, capabilities, attributes và substitutions?
-3. **Variant parity:** consumer lấy API variant hay runtime variant? Library Java có `apiElements` và `runtimeElements` khác nhau.
-4. **Transitive scope:** thư viện được xuất ra consumer API hay chỉ dùng nội bộ?
-5. **Module identity:** group/name/version, classifier, extension, repository identity.
-6. **Artifact bytes:** cùng version tọa độ nhưng private mirror khác có thể là binary khác.
-7. **Exclusions:** old build có exclude logging/XML/test engine library không? New build có giữ đúng không?
-8. **Plugins/tooling dependencies:** Gradle plugin classpath nằm ngoài app runtime classpath; đừng trộn.
-9. **Lock/verification policy:** dependency versions/sha256/signatures có được kiểm soát và review?
-10. **Dynamic/changing versions:** nếu baseline dùng `1.+` hoặc SNAPSHOT, resolution có thể đổi không do migration.
+1. **Declared dependencies:** do `implementation`/`api`/`runtimeOnly`/`compileOnly`/`testImplementation` match original intent?
+2. **Resolved dependencies:** which **versions** did Gradle ultimately select after conflict resolution, BOMs, constraints, capabilities, attributes, and substitutions?
+3. **Variant parity:** does a consumer receive the API variant or runtime variant? Java libraries expose distinct `apiElements` and `runtimeElements`.
+4. **Transitive scope:** is a library exported in the consumer API or kept internal?
+5. **Module identity:** group/name/version, classifier, extension, repository origin.
+6. **Artifact bytes:** the same version coordinate on a different private mirror could serve different binaries.
+7. **Exclusions:** did the old build exclude logging/XML/test-engine libraries? Does the new build preserve them?
+8. **Plugin/tooling dependencies:** Gradle's plugin classpath sits outside the app runtime classpath; keep them separate.
+9. **Lock/verification policy:** are dependency versions, SHA-256s, and signatures controlled and reviewed?
+10. **Dynamic/changing versions:** if the baseline uses `1.+` or `SNAPSHOT`, resolution can drift independently of migration.
 
-### 5.1. Declared khác resolved
+### 5.1. Declared Differs from Resolved
 
-Một dòng:
+A line like:
 
 ~~~kotlin
 implementation("com.example:library:1.0")
 ~~~
 
-là **mảnh minh họa**, không khẳng định artifact tồn tại. Gradle có thể chọn phiên bản mới hơn vì một transitive dependency, constraint, platform hoặc conflict rule. Vì thế so chuỗi trong `build.gradle.kts` **không đủ**.
+is an **illustrative fragment**, not a claim that the artifact exists. Gradle can select a newer version due to a transitive dependency, constraint, platform, or conflict rule. Comparing strings inside `build.gradle.kts` alone is **insufficient**.
 
-Dùng:
+Use:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration compileClasspath --console=plain
@@ -178,7 +178,7 @@ Dùng:
 ./gradlew :app:dependencies --configuration testRuntimeClasspath --console=plain
 ~~~
 
-và truy vấn nguyên nhân lựa chọn:
+and inspect selection reasons:
 
 ~~~bash
 ./gradlew :app:dependencyInsight \
@@ -187,38 +187,38 @@ và truy vấn nguyên nhân lựa chọn:
   --console=plain
 ~~~
 
-Trong lab, JUnit chỉ nằm trong `test` configurations; muốn xem JUnit phải dùng `testRuntimeClasspath` thay vì `runtimeClasspath`. Một dependency report `runtimeClasspath` thiếu JUnit là hành vi **đúng**, không phải bug.
+In the lab, JUnit sits only in `test` configurations; to inspect JUnit, query `testRuntimeClasspath` instead of `runtimeClasspath`. A `runtimeClasspath` report omitting JUnit is **expected behavior**, not a bug.
 
-### 5.2. Đừng so raw dependency report byte-for-byte
+### 5.2. Do Not Compare Raw Dependency Reports Byte-for-Byte
 
-Gradle version khác có thể đổi formatting, arrows, task headers, selection reason wording và thứ tự hiển thị. Cần chuẩn hóa thành tập `group:name:resolvedVersion + variant/capability` nếu cần tự động hóa. Có thể lưu raw reports để điều tra, nhưng diff raw logs là **tín hiệu**, không phải kết luận parity cuối cùng.
+Different Gradle versions can alter formatting, arrows, task headers, selection-reason wording, and display order. Normalize into sets of `group:name:resolvedVersion + variant/capability` for automation. Keep raw reports for investigation, treating raw log diffs as a **signal**, not the final parity verdict.
 
-### 5.3. Direct/transitive và dependency tree
+### 5.3. Direct/Transitive Dependencies and Dependency Trees
 
-Một dependency có thể không xuất hiện trực tiếp trong build script nhưng vẫn có trong runtimeClasspath vì transitive dependency. Nếu Maven baseline có `dependency:tree` mà Gradle candidate dùng variant-aware resolution, mỗi cạnh và scope có thể cần đối chiếu bằng semantics, không chỉ tên artifact.
+A dependency absent from the build script can still appear on `runtimeClasspath` transitively. When comparing a Maven baseline's `dependency:tree` against a Gradle candidate using variant-aware resolution, compare edges and scopes semantically, not just artifact names.
 
-## 6. Maven scopes sang Gradle configurations
+## 6. Maven Scopes to Gradle Configurations
 
-Khi di chuyển từ Maven:
+When migrating from Maven:
 
-| Maven | Gradle thường dùng | Lưu ý |
+| Maven | Common Gradle Equivalent | Notes |
 | --- | --- | --- |
-| `compile` cho API cần công khai | `api` (Java Library) | Public consumer compileClasspath cần type |
-| `compile` cho phụ thuộc nội bộ | `implementation` | Không rò API không cần thiết |
-| `provided` | `compileOnly` hoặc plugin-specific provided | Runtime container phải thật sự cung cấp dependency |
-| `runtime` | `runtimeOnly` | Chỉ khi chạy |
-| `test` | `testImplementation`/`testRuntimeOnly` | Cần JUnit engine/launcher phù hợp |
-| `annotationProcessorPaths` | `annotationProcessor` | Không tự đưa processor lên runtime |
-| `dependencyManagement` BOM | `platform(...)` hoặc `java-platform` | BOM constraints khác forced versions |
-| Maven modules | Gradle `include(":...")` | Đường module, group, artifact names cần đối chiếu |
+| `compile` for public API | `api` (Java Library) | Public consumer `compileClasspath` needs the type |
+| `compile` for internal use | `implementation` | Prevents leaking unneeded APIs |
+| `provided` | `compileOnly` or plugin-specific provided | Runtime container must genuinely supply the dependency |
+| `runtime` | `runtimeOnly` | Runtime only |
+| `test` | `testImplementation`/`testRuntimeOnly` | Match JUnit engine/launcher setup |
+| `annotationProcessorPaths` | `annotationProcessor` | Does not put processor onto runtime |
+| `dependencyManagement` BOM | `platform(...)` or `java-platform` | BOM constraints differ from forced versions |
+| Maven modules | Gradle `include(":...")` | Reconcile module paths, groups, and artifact names |
 
-**Không có mapping 1:1 tuyệt đối** cho mọi Maven plugin scope/optional dependency. Maven `optional`, dependencyManagement, classifier, profiles và shade configurations cần đánh giá theo use case.
+**No absolute 1:1 mapping** exists for every Maven plugin scope or optional dependency. Evaluate Maven `optional`, `dependencyManagement`, classifiers, profiles, and shade configurations case by case.
 
-### 6.1. Khi nào chọn api?
+### 6.1. When to Choose `api`?
 
-Nếu public class hoặc method của library dùng type `com.vendor.Type` trong method signature, consumer thường cần phụ thuộc ấy trên compile classpath; khai báo `api` tương ứng trong `java-library`. Nếu type chỉ được dùng bên trong method body, `implementation` thường đúng. Sai ở đây có thể khiến internal module vẫn compile vì classpath rộng nhưng downstream consumer bị lỗi.
+If a library's public class or method uses `com.vendor.Type` in its method signature, consumers generally need that dependency on their compile classpath; declare `api` via `java-library`. If the type appears only inside method bodies, `implementation` is usually right. Getting this wrong can leave the internal module compiling (via its wider classpath) while breaking downstream consumers.
 
-### 6.2. Mô hình version constraints và BOM
+### 6.2. Version Constraints and BOMs
 
 ~~~kotlin
 dependencies {
@@ -227,15 +227,15 @@ dependencies {
 }
 ~~~
 
-Đây là **đoạn minh họa với tọa độ giả**, không chạy độc lập. `platform` nhập constraints nhưng **không tự thêm tất cả BOM modules**. `enforcedPlatform` có semantics ép version mạnh hơn, có thể lan tới downstream consumers; không đổi `platform` sang `enforcedPlatform` chỉ để “hết conflict” khi migration.
+This **illustrative snippet uses fictional coordinates** and does not run standalone. `platform` imports constraints without **automatically adding every BOM module**. `enforcedPlatform` imposes stricter forced versions that can leak to downstream consumers; never swap `platform` for `enforcedPlatform` just to “silence conflicts” during migration.
 
-Nếu đổi Maven BOM sang Gradle catalog, cần nhớ **version catalog chủ yếu khai báo requested versions**, không tự áp constraints cho transitive graph giống một platform. Migration vẫn phải kiểm tra resolved classpaths.
+When moving a Maven BOM into a Gradle catalog, remember **version catalogs primarily declare requested versions** rather than applying constraints across transitive graphs like a platform. Migrations must still inspect resolved classpaths.
 
-## 7. Dependency locking và verification: giữ resolution ổn định
+## 7. Dependency Locking and Verification: Keeping Resolution Stable
 
-Gradle dependency locking pin selected versions của direct và transitive dependencies cho những configurations đã bật locking. Nó giúp bảo toàn version graph qua migration và ngăn dynamic versions bất ngờ nâng cấp.
+Gradle dependency locking pins selected versions of direct and transitive dependencies for enabled configurations. It preserves the version graph across migrations and prevents dynamic versions from silently upgrading.
 
-Một **mảnh Gradle Kotlin DSL áp dụng khi dự án cần locking**:
+A **Gradle Kotlin DSL snippet used when a project enables locking**:
 
 ~~~kotlin
 dependencyLocking {
@@ -243,7 +243,7 @@ dependencyLocking {
 }
 ~~~
 
-Để tạo/update lock state, chạy những tasks thực sự resolve configurations cần khóa, kèm `--write-locks`:
+To generate/update lock state, run tasks that actually resolve the target configurations with `--write-locks`:
 
 ~~~bash
 ./gradlew :app:dependencies \
@@ -252,48 +252,48 @@ dependencyLocking {
   --console=plain
 ~~~
 
-Nếu muốn khóa test runtime, chạy thêm `testRuntimeClasspath`. **Không** giả định một lệnh chỉ resolve runtimeClasspath sẽ khóa cả test, compile, annotationProcessor hoặc plugin classpaths. Lockfiles được lưu vào source control sau khi kiểm tra diff.
+To lock test runtime as well, resolve `testRuntimeClasspath` too. **Do not** assume resolving only `runtimeClasspath` locks test, compile, `annotationProcessor`, or plugin classpaths. Commit lockfiles to source control after reviewing diffs.
 
-### 7.1. Cẩn thận với changing/SNAPSHOT modules
+### 7.1. Caution with Changing/`SNAPSHOT` Modules
 
-Lockfile cố định version coordinates nhưng không đóng băng bytes của một SNAPSHOT có thể bị publish lại. Gradle docs không khuyến nghị dùng locking như giải pháp cho changing modules. Với release, cần artifact repository bất biến, checksums/signatures hoặc verification metadata.
+A lockfile pins version coordinates but does not freeze the bytes of a re-published `SNAPSHOT`. Gradle docs discourage relying on locking for changing modules. Releases require immutable artifact repositories, checksums/signatures, or verification metadata.
 
-### 7.2. Dependency verification
+### 7.2. Dependency Verification
 
-`gradle/verification-metadata.xml` có thể dùng SHA-256/signatures để xác minh downloaded modules/metadata và plugins. Trong migration, khi dependency version hoặc repository origin đổi, verification có thể phát hiện binary khác. Đừng giải quyết bằng việc bật verification mode `off` hoặc copy một checksum chưa kiểm chứng.
+`gradle/verification-metadata.xml` uses SHA-256/signatures to verify downloaded modules, metadata, and plugins. During migration, when dependency versions or repository origins shift, verification catches differing binaries. Never work around it by setting verification mode to `off` or copying an unverified checksum.
 
-Khi chủ động bổ sung artifact, Gradle có lệnh:
+When intentionally adding artifacts, Gradle offers:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256 help
 ~~~
 
-**Chỉ dùng như thao tác bootstrap/update có review.** Không tự động commit mọi hash được sinh mà không đối chiếu nguồn tin cậy. Một số dependency chỉ được resolve khi thực thi task đặc biệt có thể chưa xuất hiện trong lần bootstrap.
+**Use only as a reviewed bootstrap/update step.** Never blindly commit generated hashes without cross-checking trusted sources. Dependencies resolved only during specialized task execution may also be absent from an initial bootstrap.
 
-### 7.3. Version catalogs không phải lockfiles
+### 7.3. Version Catalogs Are Not Lockfiles
 
-`libs.versions.toml` gom declared coordinates và version aliases; nó **không** chứng minh resolved transitive versions bất biến. Khi migrate build scripts sang catalog, baseline phải tiếp tục kiểm tra `dependencyInsight` và locking/verification theo policy.
+`libs.versions.toml` centralizes declared coordinates and version aliases; it does **not** guarantee immutable transitive resolution. When migrating build scripts to catalogs, keep verifying `dependencyInsight` and locking/verification per policy.
 
-## 8. Test parity: test phải thật sự chạy
+## 8. Test Parity: Tests Must Actually Run
 
-Một migration có thể gây hậu quả nguy hiểm: build xanh nhưng **mất một phần test coverage** vì Gradle Test task không chạy bất kỳ test nào.
+A dangerous migration failure mode: a green build that **loses part of its test coverage** because the Gradle `Test` task runs zero tests.
 
-Kiểm tra:
+Inspect:
 
-1. Tên/danh sách test classes và methods được discovery.
-2. Test engine: JUnit Platform/JUnit Jupiter, JUnit4/Vintage, TestNG, Spock.
-3. Gradle `Test` task classpath/testClassesDirs/source sets.
-4. Include/exclude filters, tags, suites, categories và test selection.
-5. Số tests passed/failed/skipped, không chỉ `BUILD SUCCESSFUL`.
-6. JVM toolchain, `systemProperty`, `jvmArgs`, environment và locale/timezone.
-7. Forking, parallel tests, maxParallelForks/forkEvery và ordering dependencies.
-8. Test resources/fixtures và working directory.
+1. Discovered test class and method names/lists.
+2. Test engine: JUnit Platform / JUnit Jupiter, JUnit 4 / Vintage, TestNG, Spock.
+3. Gradle `Test` task `classpath` / `testClassesDirs` / source sets.
+4. Include/exclude filters, tags, suites, categories, and test selection.
+5. Passed/failed/skipped test counts—not just `BUILD SUCCESSFUL`.
+6. JVM toolchain, `systemProperty`, `jvmArgs`, environment, and locale/timezone.
+7. Forking, parallel execution, `maxParallelForks`/`forkEvery`, and ordering dependencies.
+8. Test resources/fixtures and working directory.
 9. Test task dependencies: unit, integration, contract, smoke.
-10. XML/HTML reports, coverage thresholds và CI publication.
+10. XML/HTML reports, coverage thresholds, and CI publication.
 
-### 8.1. JUnit Platform và engine
+### 8.1. JUnit Platform and Engines
 
-Với JUnit Jupiter thông thường:
+For standard JUnit Jupiter:
 
 ~~~kotlin
 dependencies {
@@ -307,21 +307,21 @@ tasks.test {
 }
 ~~~
 
-Đây là một fragment Gradle Kotlin DSL có thể đặt trong project có Java plugin + repository, chứ không phải file build đầy đủ. **`useJUnitPlatform()` chọn test runner**, không tự thêm tất cả JUnit libraries. Với JUnit4 legacy tests chạy bằng Jupiter Platform, có thể cần Vintage engine hoặc migration assertions; đừng ngầm bỏ test cũ.
+This is a Gradle Kotlin DSL fragment for a project with the Java plugin and repository, not a complete build file. **`useJUnitPlatform()` selects the test runner** without automatically adding JUnit libraries. For legacy JUnit 4 tests running on JUnit Platform, you may need the Vintage engine or assertion migration; never silently drop old tests.
 
-### 8.2. Gradle 9: thay đổi đáng chú ý với Test tasks
+### 8.2. Gradle 9: Notable Changes to `Test` Tasks
 
-Theo guide nâng từ Gradle 8 sang 9:
+Per the Gradle 8-to-9 upgrade guide:
 
-- Các **custom `Test` tasks** trước đó dựa vào conventions mặc định của `test` source set có thể **không còn tự được gán `testClassesDirs` và `classpath`**; task riêng có thể không chạy test, đôi khi không fail ngay.
-- Với task `test` chuẩn và có test sources, Gradle 9 chặt chẽ hơn khi **không tìm thấy test** trong trường hợp không áp filters; điều này giúp phát hiện cấu hình engine sai.
-- Default framework versions qua JVM Test Suite plugin cũng có thể đổi khi upgrade; phải pin framework version nếu parity yêu cầu.
+- **Custom `Test` tasks** that previously relied on default conventions from the `test` source set may **no longer automatically receive `testClassesDirs` and `classpath`**; custom tasks might execute zero tests without immediately failing.
+- For the standard `test` task when test sources exist, Gradle 9 enforces stricter checks when **no tests are found** without filters, helping catch misconfigured engines.
+- Default framework versions in the JVM Test Suite plugin can also change on upgrades; pin framework versions if parity demands it.
 
-Đừng nhìn một Gradle task tên `integrationTest` rồi kết luận nó thật sự discover tests.
+Never look at a task named `integrationTest` and assume it actually discovers tests.
 
-### 8.3. Sửa custom Test task không có classes/classpath
+### 8.3. Fixing a Custom `Test` Task Missing Classes/Classpath
 
-**Ví dụ sai/thiếu:**
+**Broken/incomplete example:**
 
 ~~~kotlin
 tasks.register<Test>("integrationTest") {
@@ -329,91 +329,91 @@ tasks.register<Test>("integrationTest") {
 }
 ~~~
 
-Nó có Test task nhưng **chưa khai báo test classes và runtime classpath**. Một bản build cũ có thể dựa vào conventions mặc định; ở Gradle 9 nên định nghĩa rõ hoặc dùng JVM Test Suite plugin.
+This declares a `Test` task **without `testClassesDirs` or runtime `classpath`**. Older builds may have leaned on defaults; in Gradle 9, configure them explicitly or use the JVM Test Suite plugin.
 
-**Mảnh sửa minh họa cho task cố ý chạy lại bộ test mặc định:**
+**Illustrative fix for a task intentionally re-running the default test suite:**
 
 ~~~kotlin
 tasks.register<Test>("verifySameTests") {
-    description = "Chạy lại test source set với cấu hình tường minh."
+    description = "Re-run the test source set with explicit configuration."
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform()
 }
 ~~~
 
-Đoạn trên yêu cầu Java plugin và sourceSets accessors, được đặt ở project script thích hợp. Nếu mục tiêu **integration test riêng**, không sử dụng lại `sourceSets.test` như ví dụ: hãy tạo `integrationTest` source set/JVM test suite riêng và wire dependencies/fixtures/outputs đúng.
+This snippet requires the Java plugin and `sourceSets` accessors in an appropriate project script. If the goal is **dedicated integration tests**, do not reuse `sourceSets.test` as above: create a separate `integrationTest` source set / JVM test suite and wire dependencies, fixtures, and outputs properly.
 
-Lựa chọn hiện đại cho test suites là JVM Test Suite plugin, với `JvmTestSuite` và một target/task riêng. Không chuyển từ Maven Failsafe sang Gradle `test` duy nhất rồi bỏ mất integration tests.
+The modern option for suites is the JVM Test Suite plugin (`JvmTestSuite`) with dedicated targets and tasks. Never convert Maven Failsafe into a single Gradle `test` task and drop integration tests.
 
-### 8.4. Đừng tắt no-tests check để làm xanh build
+### 8.4. Do Not Disable the No-Tests Check Just to Make Builds Green
 
-Có thể tìm thấy hướng dẫn đặt `failOnNoDiscoveredTests = false`; việc này có tình huống hợp lý như optional test source, nhưng **không nên dùng làm workaround mặc định** trong migration. Hãy kiểm tra vì sao test không được discover hoặc engine thiếu trước. Tắt check có thể che hồi quy.
+You may see advice to set `failOnNoDiscoveredTests = false`; while valid in specific scenarios like optional test sources, **never use it as a default workaround** during migration. First diagnose why tests weren't discovered or which engine is missing; disabling the check masks regressions.
 
-## 9. Test parity với Maven Surefire/Failsafe
+## 9. Test Parity with Maven Surefire/Failsafe
 
-Khi từ Maven sang Gradle, cần map:
+When moving from Maven to Gradle, map:
 
-| Maven behavior | Gradle equivalent cần cấu hình |
+| Maven Behavior | Gradle Equivalent to Configure |
 | --- | --- |
-| Surefire unit tests | `test`/`useJUnitPlatform()` |
-| Failsafe integration tests | `integrationTest` suite/source set và `check` wiring |
-| JUnit includes/excludes | Gradle Test filters/tags |
-| Maven `argLine` | Gradle `jvmArgs` và toolchain |
+| Surefire unit tests | `test` / `useJUnitPlatform()` |
+| Failsafe integration tests | `integrationTest` suite/source set and `check` wiring |
+| JUnit includes/excludes | Gradle `Test` filters/tags |
+| Maven `argLine` | Gradle `jvmArgs` and toolchain |
 | `systemPropertyVariables` | `systemProperty` |
-| Parallel forks/test strategy | `maxParallelForks`/JUnit settings |
-| Test reports XML | Gradle Test XML/HTML reports |
+| Parallel forks/test strategy | `maxParallelForks` / JUnit settings |
+| Test XML reports | Gradle `Test` XML/HTML reports |
 | JaCoCo coverage | Gradle JaCoCo plugin/report/verification |
-| Test fixtures/resources | Gradle test source sets/fixtures dependencies |
+| Test fixtures/resources | Gradle test source sets / fixtures dependencies |
 
-Nếu Maven lifecycle trước kia chạy cả Surefire + Failsafe trên `verify`, Gradle `./gradlew test` có thể chỉ chạy unit tests. Để parity, đặt kiểm thử tích hợp vào `check` hoặc một CI task graph được công nhận, rồi ghi lại số lượng tests chạy.
+If Maven's lifecycle previously ran both Surefire and Failsafe on `verify`, Gradle `./gradlew test` may run only unit tests. For parity, bind integration tests into `check` or an acknowledged CI task graph, and record executed test counts.
 
-### 9.1. Test reports cần so theo ngữ nghĩa
+### 9.1. Compare Test Reports Semantically
 
-JUnit XML thường có timestamp, execution time, hostname và runtime paths. So nguyên file XML byte-for-byte là quá chặt. Parse `tests`, `failures`, `errors`, `skipped`, test case names và CI-tracked coverage. Một số Gradle/test framework versions đổi XML format; normalizing hợp lệ nhưng không được xóa thông tin test missing.
+JUnit XML typically contains timestamps, execution durations, hostnames, and runtime paths. Comparing raw XML byte-for-byte is too strict. Parse `tests`, `failures`, `errors`, `skipped`, test case names, and CI-tracked coverage. Some Gradle/framework versions tweak XML formatting; normalizing is valid as long as missing tests are never masked.
 
-### 9.2. `UP-TO-DATE`/`FROM-CACHE` không chứng minh test đã chạy lại
+### 9.2. `UP-TO-DATE`/`FROM-CACHE` Does Not Prove Tests Re-Ran
 
 ~~~bash
 ./gradlew :app:test --rerun-tasks --console=plain
 ~~~
 
-`--rerun-tasks` buộc task execution thay vì up-to-date/build-cache avoidance cho invocation đó; có thể dùng một lần trong regression testing để bảo đảm tests thực sự được gọi. Nhưng nó không tự tạo tests nếu discovery/classpath sai. `--dry-run` chỉ hiển thị task graph, không thực thi test actions.
+`--rerun-tasks` forces task execution instead of up-to-date/build-cache skipping for that run; use it once during regression testing to verify tests actually run. Still, it cannot create tests if discovery or classpath configuration is wrong. `--dry-run` prints only the task graph without executing test actions.
 
-## 10. Packaging parity: inventory trước khi hash
+## 10. Packaging Parity: Inventory Before Hashing
 
-Một bản phát hành có thể gồm:
+A release may consist of:
 
 - Java Library JAR: classes + resources + `META-INF/MANIFEST.MF`.
-- Application distribution: app JAR + dependency JARs + Unix/Windows launch scripts trong `bin/`.
-- Executable/fat JAR (khi có plugin riêng): dependencies được gộp hoặc Spring Boot layout.
-- WAR/EAR: web app content, `WEB-INF`, application libraries/metadata.
+- Application distribution: app JAR + dependency JARs + Unix/Windows launch scripts in `bin/`.
+- Executable/fat JAR (via dedicated plugin): shaded/bundled dependencies or Spring Boot layout.
+- WAR/EAR: web content, `WEB-INF`, app libraries/metadata.
 - ZIP/TAR: config files, docs, executable permissions.
 - Published module: POM, Gradle Module Metadata, source/javadoc JARs, signatures/checksums.
 
-**Không giả định `application` plugin tạo ra một fat JAR.** Gradle Application plugin tạo launch scripts/distribution gồm app JAR **và runtime dependencies**. App JAR đơn lẻ không có mọi dependencies trên classpath; gọi `java -jar app.jar` có thể không chạy ngay cả khi `Main-Class` được khai báo.
+**Do not assume the `application` plugin produces a fat JAR.** Gradle's Application plugin builds launch scripts and a distribution containing the app JAR **plus runtime dependencies**. The standalone app JAR lacks external dependencies on its classpath; `java -jar app.jar` will fail even if `Main-Class` is declared.
 
-### 10.1. Những chi tiết cần so
+### 10.1. Details to Compare
 
-| Chi tiết | Tại sao quan trọng? |
+| Detail | Why It Matters |
 | --- | --- |
-| Artifact filename/version/classifier | Scripts và consumer có thể phụ thuộc |
-| Manifest: Main-Class/Implementation-Version/etc. | Launch, diagnostics, scanners |
-| List classes/resources | Thiếu file gây lỗi runtime |
+| Artifact filename/version/classifier | Scripts and consumers may depend on exact names |
+| Manifest: `Main-Class`/`Implementation-Version`/etc. | Launching, diagnostics, scanners |
+| Class/resource list | Missing files cause runtime failures |
 | Duplicates/exclusions | `META-INF/services`, licensing, loader behavior |
 | File order/timestamps/permissions | Reproducibility, executable scripts |
-| Dependency JARs trong dist `lib/` | Runtime `ClassNotFoundException` nếu thiếu |
-| Start scripts `bin/` | OS compatibility, JAVA_OPTS, main class |
-| Resource filtering/env config | Không rò secret, đúng mặc định |
+| Dependency JARs in dist `lib/` | Runtime `ClassNotFoundException` if missing |
+| Start scripts `bin/` | OS compatibility, `JAVA_OPTS`, main class |
+| Resource filtering/env config | No leaked secrets, accurate defaults |
 | Compression/ZIP64/TAR handling | Consumer/extractor compatibility |
-| Signing/SBOM/provenance | Release trust và reproducibility |
+| Signing/SBOM/provenance | Release trust and reproducibility |
 | POM scopes/Gradle metadata | Downstream dependency resolution |
 
-### 10.2. Byte-level drift vs semantic drift
+### 10.2. Byte-Level Drift vs Semantic Drift
 
-Các Gradle versions khác nhau có thể tạo JAR bytes khác dù entry tree giống nhau, do archive defaults, timestamp rules hoặc manifests. Gradle 9.0+ đặt defaults **reproducible file order = true**, **preserveFileTimestamps = false** cho archives. Nếu chuyển từ Gradle cũ, settings/outputs có thể thay đổi: ghi nhận đây là **thay đổi mặc định đã biết** và quyết định có cần parity byte-for-byte hay chỉ semantic parity.
+Different Gradle versions can produce different JAR bytes for identical entry trees due to archive defaults, timestamps, or manifests. Gradle 9.0+ sets **reproducible file order = true** and **preserveFileTimestamps = false** by default for archives. Migrating from older Gradle can alter outputs: document this as a **known default change** and decide whether you need byte-for-byte parity or semantic parity.
 
-Để diễn đạt ý đồ rõ ràng qua nhiều Gradle versions, có thể cấu hình:
+To express intent explicitly across Gradle versions, configure:
 
 ~~~kotlin
 tasks.withType<AbstractArchiveTask>().configureEach {
@@ -422,11 +422,11 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-Đây là fragment yêu cầu import `AbstractArchiveTask` trong Kotlin DSL. **Nó không tự bảo đảm toàn bộ artifacts có SHA giống nhau** nếu compiler/JDK/plugin/script templates/build-info/signing khác. Phải kiểm soát mọi nguồn nondeterminism.
+This fragment requires importing `AbstractArchiveTask` in Kotlin DSL. **It does not alone guarantee identical artifact SHAs** if compiler/JDK/plugin/script templates/build-info/signing differ. Control all sources of nondeterminism.
 
-## 11. Lab runnable: dự án Java 17 api + app với test và distribution
+## 11. Runnable Lab: Java 17 `api` + `app` with Tests and Distribution
 
-Dự án gồm:
+Project layout:
 
 ~~~text
 migration-parity-lab/
@@ -447,9 +447,9 @@ migration-parity-lab/
     └── gradle-wrapper.properties
 ~~~
 
-Điều kiện: **JDK 17**, một Gradle Wrapper được tạo từ nguồn đáng tin, Maven Central hoặc mirror được phê duyệt để tải JUnit. Nếu dùng Gradle 9.x, Gradle Daemon cũng phải chạy JVM 17+; nếu dùng Gradle cũ, xem compatibility matrix của version đó.
+Prerequisites: **JDK 17**, a Gradle Wrapper generated from a trusted installation, and Maven Central or an approved mirror to download JUnit. With Gradle 9.x, the Gradle Daemon must also run on JVM 17+; on older Gradle versions, check that version's compatibility matrix.
 
-### 11.1. settings.gradle.kts
+### 11.1. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "migration-parity-lab"
@@ -457,9 +457,9 @@ rootProject.name = "migration-parity-lab"
 include(":api", ":app")
 ~~~
 
-Không cần root `build.gradle.kts` cho lab. Hai subprojects tự khai báo plugins/toolchains/version.
+No root `build.gradle.kts` is needed for the lab. The two subprojects declare their own plugins, toolchains, and versions.
 
-### 11.2. api/build.gradle.kts
+### 11.2. `api/build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -490,9 +490,9 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-`java-library` cung cấp `api` và `implementation`, tạo JAR `api-1.0.0.jar` trong `api/build/libs/`.
+`java-library` provides `api` and `implementation`, producing `api-1.0.0.jar` in `api/build/libs/`.
 
-### 11.3. app/build.gradle.kts
+### 11.3. `app/build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -555,11 +555,11 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Đây là build script hoàn chỉnh cho lab. Java plugin được `application` áp tự động. `distZip`/`distTar`/`installDist` được Application/Distribution plugins tạo sẵn. JAR manifest `Implementation-Title` và `Implementation-Version` là một **packaging contract** cụ thể có thể kiểm tra bằng JDK.
+This is the complete build script for the lab. The Java plugin is applied automatically by `application`. `distZip`/`distTar`/`installDist` are created by the Application/Distribution plugins. JAR manifest attributes `Implementation-Title` and `Implementation-Version` provide a concrete **packaging contract** verifiable via the JDK.
 
-**Lưu ý:** Chỉ thiết lập manifest `Implementation-Title/Version`, không khai báo runnable fat JAR hoặc `Main-Class`. Để chạy ứng dụng có dependency `:api`, dùng Gradle `:app:run` hoặc launch scripts trong distribution.
+**Note:** Only `Implementation-Title` and `Implementation-Version` are set—not a runnable fat JAR or `Main-Class`. To run the application with its `:api` dependency, use Gradle `:app:run` or the distribution launch scripts.
 
-### 11.4. api/src/main/java/demo/api/Greeter.java
+### 11.4. `api/src/main/java/demo/api/Greeter.java`
 
 ~~~java
 package demo.api;
@@ -577,9 +577,9 @@ public final class Greeter {
 }
 ~~~
 
-Public method `message` là một API contract. Sau migration, output với input `Gradle` và lỗi khi tên trống cần giữ như baseline.
+Public method `message` is an API contract. After migration, its output for `Gradle` and exception on blank input must match the baseline.
 
-### 11.5. app/src/main/java/demo/app/Main.java
+### 11.5. `app/src/main/java/demo/app/Main.java`
 
 ~~~java
 package demo.app;
@@ -596,7 +596,7 @@ public final class Main {
 }
 ~~~
 
-### 11.6. app/src/test/java/demo/app/GreetingTest.java
+### 11.6. `app/src/test/java/demo/app/GreetingTest.java`
 
 ~~~java
 package demo.app;
@@ -627,9 +627,9 @@ class GreetingTest {
 }
 ~~~
 
-Có **hai JUnit Jupiter tests**. Khi chạy thành công, Gradle XML report của test class thường nằm tại `app/build/test-results/test/TEST-demo.app.GreetingTest.xml`. Những tests này được cấu hình trong `app`, không phải `api`.
+There are **two JUnit Jupiter tests**. When passing, the Gradle XML report for this test class normally resides at `app/build/test-results/test/TEST-demo.app.GreetingTest.xml`. These tests belong to `app`, not `api`.
 
-### 11.7. Chạy CLI
+### 11.7. Running the CLI
 
 Linux/macOS:
 
@@ -649,15 +649,15 @@ Windows PowerShell:
 .\gradlew.bat :app:run --console=plain
 ~~~
 
-**Stdout chính xác do Java Main in ra:**
+**Exact stdout printed by Java Main:**
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-Gradle console còn in task headers/build status, không coi dòng trên là toàn bộ transcript.
+Gradle console also prints task headers and build status; do not treat that line as the full transcript.
 
-Kết quả packaging dự kiến của project lab:
+Expected packaging outputs of the lab project:
 
 ~~~text
 api/build/libs/api-1.0.0.jar
@@ -669,9 +669,9 @@ app/build/install/app/lib/app-1.0.0.jar
 app/build/install/app/lib/api-1.0.0.jar
 ~~~
 
-Trong Windows dùng batch launcher `app.bat`; trong Linux/macOS dùng shell launcher `app`. Distribution path/root archive naming là convention của Application plugin với project `app` version 1.0.0.
+On Windows use batch launcher `app.bat`; on Linux/macOS use shell launcher `app`. Distribution paths and root archive naming follow Application plugin conventions for project `app` version `1.0.0`.
 
-### 11.8. Chạy distribution thay vì JAR lẻ
+### 11.8. Running the Distribution Instead of a Standalone JAR
 
 Linux/macOS:
 
@@ -685,17 +685,17 @@ PowerShell:
 .\app\build\install\app\bin\app.bat
 ~~~
 
-Expected application stdout vẫn là:
+Expected application stdout remains:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-**Không dùng** `java -jar app/build/libs/app-1.0.0.jar` cho lab, vì JAR này không được định nghĩa là fat/executable JAR với dependency classpath. Nếu một migration từ Maven Shade hoặc Spring Boot executable JAR yêu cầu `java -jar`, phải áp đúng packaging plugin/strategy, không cho là Application plugin tự thực hiện.
+**Do not run** `java -jar app/build/libs/app-1.0.0.jar` in this lab, because that JAR is not an executable/fat JAR containing its dependency classpath. If migrating from Maven Shade or Spring Boot executable JARs where `java -jar` is required, apply the right packaging plugin/strategy rather than expecting the Application plugin to do it automatically.
 
-## 12. Tool Java 17: kiểm tra semantic JAR, tests và ZIP
+## 12. Java 17 Tool: Semantically Checking JAR, Tests, and ZIP
 
-Để biến việc kiểm tra thành một contract có thể chạy độc lập, tạo file `tools/MigrationAudit.java` dưới root project.
+To turn verification into a standalone runnable contract, create `tools/MigrationAudit.java` under the project root.
 
 ~~~java
 import java.nio.file.Path;
@@ -787,9 +787,9 @@ public final class MigrationAudit {
 }
 ~~~
 
-Mã chỉ sử dụng **JDK 17 standard APIs**: JarFile, ZipFile và XML parser. Cấu hình parser cấm DOCTYPE để tránh external entity loading nếu report bị thay thế bằng dữ liệu không tin cậy. Nếu artifact/report khác contract, chương trình ném exception và process exit nonzero.
+This code uses only **standard JDK 17 APIs**: `JarFile`, `ZipFile`, and the XML parser. Parser configuration disables `DOCTYPE` to prevent external entity loading if untrusted data replaces the report. If any artifact or report violates the contract, the program throws an exception and exits nonzero.
 
-### 12.1. Chạy audit tool
+### 12.1. Running the Audit Tool
 
 Linux/macOS:
 
@@ -813,7 +813,7 @@ javac -encoding UTF-8 --release 17 -d audit-out tools\MigrationAudit.java
 java -cp audit-out MigrationAudit app\build\libs\app-1.0.0.jar app\build\test-results\test\TEST-demo.app.GreetingTest.xml app\build\distributions\app-1.0.0.zip
 ~~~
 
-**Stdout chính xác khi cả ba contracts đúng:**
+**Exact stdout when all three contracts pass:**
 
 ~~~text
 JAR_OK
@@ -821,20 +821,20 @@ TESTS_OK
 DIST_OK
 ~~~
 
-Đây là output của `MigrationAudit`, không phải toàn bộ output Gradle. Điều kiện trước khi chạy: đã thực thi `:app:test`, `:app:jar`, `:app:distZip` thành công; ZIP entry names đúng với Application plugin default và version 1.0.0 trong lab.
+This is `MigrationAudit` output, not full Gradle output. Prerequisite before running: `:app:test`, `:app:jar`, and `:app:distZip` completed successfully; ZIP entry names match Application plugin defaults and version `1.0.0` in the lab.
 
-### 12.2. Audit có giới hạn gì?
+### 12.2. Limitations of This Audit
 
-Audit kiểm tra:
-- JAR có expected manifest + Main.class.
-- XML report có hai test cases và không fail/error/skip.
-- ZIP có hai launcher scripts và hai runtime JARs thiết yếu.
+The audit verifies:
+- The JAR contains expected manifest attributes plus `Main.class`.
+- The XML report records two test cases with zero failures/errors/skips.
+- The ZIP contains both launcher scripts and both required runtime JARs.
 
-Audit **chưa đủ** cho production: nó không kiểm tra tất cả bytecode public APIs, không thực thi launcher, không đối chiếu toàn bộ transitive dependencies, không kiểm tra CVE/signatures/permissions và không bảo đảm reproducibility. Đây là một **contract test mẫu**, không thay CI đầy đủ. Sau migration thật, mở rộng rules thành manifest/inventory/ABI/API tests cho artifact của tổ chức.
+It is **not enough** for production: it does not inspect all bytecode public APIs, execute launchers, compare all transitive dependencies, check CVEs/signatures/permissions, or guarantee reproducibility. It is a **sample contract test**, not a full CI replacement. For real migrations, expand rules into manifest/inventory/ABI/API tests tailored to your organization's artifacts.
 
-## 13. Cách thu thập evidence trước và sau migration
+## 13. Collecting Before-and-After Migration Evidence
 
-Dùng **cùng một bộ lệnh** ở mỗi revision/branch, lưu outputs vào thư mục ngoài project. Ví dụ trên Linux/macOS:
+Run the **same command set** on each revision/branch, saving outputs outside the project. Linux/macOS example:
 
 ~~~bash
 mkdir -p ../migration-evidence/before
@@ -867,37 +867,37 @@ sha256sum app/build/libs/app-1.0.0.jar \
   > ../migration-evidence/before/sha256.txt
 ~~~
 
-**Đây là workflow ví dụ cho Linux/macOS có `sha256sum` và `cp`**. Trên macOS có thể dùng `shasum -a 256` thay `sha256sum`; trên PowerShell dùng `Get-FileHash -Algorithm SHA256`, `Copy-Item` và redirection tương ứng. `jar tf` là JDK CLI, không cần unzip. Để lưu manifest thực tế, dùng JDK `jar xf` trong một thư mục tạm hoặc Java `JarFile`, tránh giải nén vào project root.
+**This example workflow targets Linux/macOS with `sha256sum` and `cp`.** On macOS use `shasum -a 256` instead of `sha256sum`; in PowerShell use `Get-FileHash -Algorithm SHA256`, `Copy-Item`, and appropriate redirection. `jar tf` is a JDK CLI needing no unzip. To save the real manifest, extract via JDK `jar xf` into a temporary directory or read via Java `JarFile`—avoid extracting into the project root.
 
-Sau đổi build tool/Wrapper/DSL, chạy lại nhưng ghi vào `../migration-evidence/after`. Đừng để cả trước và sau ở `build/` rồi chạy `clean` làm mất baseline.
+After changing build tool, Wrapper, or DSL, re-run and write to `../migration-evidence/after`. Never store both before and after inside `build/` where `clean` destroys the baseline.
 
-### 13.1. So sánh theo thứ tự
+### 13.1. Comparison Order
 
-1. Gradle compatibility/JDK/toolchains.
-2. `projects` module graph (đừng so task status logs).
-3. Resolved dependencies cho **compile/runtime/test** và plugin classpaths.
-4. JUnit XML `tests/failures/errors/skipped`, test names và coverage.
+1. Gradle compatibility / JDK / toolchains.
+2. `projects` module graph (do not diff task status logs).
+3. Resolved dependencies for **compile/runtime/test** and plugin classpaths.
+4. JUnit XML `tests/failures/errors/skipped`, test names, and coverage.
 5. `jar tf` entry inventory, JAR manifest, ZIP distribution entries.
-6. Run launcher, stdout/exit code/working directory/environment.
-7. ABI/API compatibility hoặc consumer integration test.
-8. SHA-256 chỉ khi byte reproducibility nằm trong contract.
-9. Publishing metadata, release artifact names và signatures.
+6. Launcher execution, stdout/exit code/working directory/environment.
+7. ABI/API compatibility or consumer integration tests.
+8. SHA-256 only when byte reproducibility is part of the contract.
+9. Publishing metadata, release artifact names, and signatures.
 
-### 13.2. Hash khác không có nghĩa “bỏ qua”
+### 13.2. Differing Hashes Do Not Mean “Ignore”
 
-Khi hash JAR khác:
-- So archive entries/ordering/timestamps/compression.
-- So `MANIFEST.MF`.
-- So class bytecode/target Java version/API signatures.
-- Kiểm tra injected build timestamp/git SHA, annotation processor/codegen.
-- So `Implementation-Version`, dependency versions, services/resources.
-- Nếu vẫn cần bit-for-bit, điều tra compiler patch, OS và Gradle archive defaults.
+When JAR hashes differ:
+- Compare archive entries, ordering, timestamps, and compression.
+- Compare `MANIFEST.MF`.
+- Compare class bytecode, target Java version, and API signatures.
+- Check for injected build timestamps, Git SHAs, annotation processors, or codegen.
+- Compare `Implementation-Version`, dependency versions, and services/resources.
+- If bit-for-bit identity is required, investigate compiler patches, OS, and Gradle archive defaults.
 
-Không đổi expected hash “để CI xanh” trước khi giải thích nguyên nhân.
+Never update expected hashes “to turn CI green” before explaining why the bytes changed.
 
-## 14. Giữ source/test resource behavior
+## 14. Preserving Source/Test Resource Behavior
 
-Các thư mục mặc định:
+Default directories:
 
 ~~~text
 src/main/java
@@ -906,49 +906,49 @@ src/test/java
 src/test/resources
 ~~~
 
-Nếu Maven baseline có custom test resources, filtering hoặc generated sources không nằm trong mặc định, Gradle migration phải mô hình hóa tương ứng.
+If a Maven baseline relies on custom test resources, filtering, or generated sources outside defaults, Gradle migration must model them explicitly.
 
-Các rủi ro:
+Risks:
 
-- `src/main/resources/config.yml` bị bỏ ra khỏi JAR.
-- Resource filtering làm thay token line endings/encoding hoặc rò secrets.
-- Generated sources không có producer task dependency, clean build fail.
-- JUnit fixture file paths phụ thuộc Maven working directory.
-- Unicode filenames/UTF-8 trong archive khác do platform default.
-- `META-INF/services` bị mất hoặc trùng khi tạo fat JAR.
-- Licenses/NOTICE/third-party attributions bị bỏ trong distribution.
-- Classifier/thư mục output/custom source set khác.
+- `src/main/resources/config.yml` omitted from the JAR.
+- Resource filtering alters tokens, line endings, encodings, or leaks secrets.
+- Generated sources lack a producer task dependency, failing on clean builds.
+- JUnit fixture file paths depend on Maven's working directory.
+- Unicode filenames / UTF-8 inside archives differ due to platform defaults.
+- `META-INF/services` lost or duplicated when assembling a fat JAR.
+- Licenses/`NOTICE`/third-party attributions dropped from distributions.
+- Different classifiers, output directories, or custom source sets.
 
-Với Gradle Java plugin, source set `main`/`test` mặc định đã được nhận. Khi source layout khác, khai báo `sourceSets` và kiểm chứng JAR contents, đừng tạo một IDE-only source folder rồi trông đợi Gradle CI hiểu.
+Gradle's Java plugin detects `main`/`test` automatically. For non-standard layouts, configure `sourceSets` and inspect JAR contents rather than creating IDE-only source folders and expecting Gradle CI to know about them.
 
-## 15. Packaging: JAR, application distribution và fat JAR khác nhau
+## 15. Packaging: JAR, Application Distribution, and Fat JAR Are Different
 
-| Nhu cầu | Gradle plugin/task | Kỳ vọng |
+| Need | Gradle Plugin/Task | Expectation |
 | --- | --- | --- |
-| Thư viện Java | `java-library`, `jar` | JAR chứa classes/resources, dependencies khai báo ở metadata |
+| Java library | `java-library`, `jar` | JAR with classes/resources; dependencies declared in metadata |
 | CLI application | `application`, `run`/`installDist`/`distZip` | JAR + runtime libs + launch scripts |
-| Fat/uber JAR | Shadow plugin hoặc framework packaging plugin | Dependencies được gom theo strategy |
+| Fat/uber JAR | Shadow plugin or framework packaging plugin | Dependencies merged per strategy |
 | Spring Boot executable JAR | Spring Boot plugin `bootJar` | Spring Boot launcher/layout |
-| Web application WAR | `war` | WEB-INF/classes/libs, web resources |
+| Web application WAR | `war` | `WEB-INF`/classes/libs, web resources |
 | Maven publication | `maven-publish` | POM + artifacts, Gradle Module Metadata |
-| Custom distribution | `distribution`/`distributions` | ZIP/TAR hoặc installed image |
+| Custom distribution | `distribution`/`distributions` | ZIP/TAR or installed image |
 
-**Không thay các kiểu này cho nhau** chỉ vì tất cả đầu ra đều mang đuôi `.jar`/`.zip`. Maven Shade có resource transformer/relocation/service merge semantics; Gradle `application` chỉ tạo classpath-based distribution. Migration cần contract riêng cho main class, relocation, service files và conflict duplicates.
+**Never swap these interchangeably** just because outputs share `.jar`/`.zip` extensions. Maven Shade includes resource transformers, relocation, and service-file merging; Gradle `application` builds a classpath-based distribution. Migration needs explicit contracts for main class, relocation, service files, and duplicate conflict handling.
 
-### 15.1. Manifest contract
+### 15.1. Manifest Contract
 
-Manifest thường có:
-- `Main-Class` (nếu JAR được dùng trực tiếp bởi Java launcher).
-- `Implementation-Title`/`Implementation-Version`.
-- `Class-Path` (nếu JAR launcher dựa vào external libs).
-- `Multi-Release` khi có multi-release JAR.
-- Custom OSGi/JPMS/framework attributes tùy plugin.
+Manifests commonly carry:
+- `Main-Class` (if the JAR is launched directly by Java).
+- `Implementation-Title` / `Implementation-Version`.
+- `Class-Path` (if a JAR launcher relies on external libs).
+- `Multi-Release` for multi-release JARs.
+- Custom OSGi/JPMS/framework attributes per plugin.
 
-Các attributes cần parity nếu consumers/scripts đọc chúng. Nhưng không thêm `Main-Class` vào sample app JAR rồi tuyên bố `java -jar` sẽ chạy khi runtime dependency `api` vẫn nằm ngoài JAR.
+Ensure parity on attributes consumed by downstream tools or scripts. Never add `Main-Class` to a sample app JAR and claim `java -jar` will run while its `api` runtime dependency sits outside the JAR.
 
-### 15.2. Application plugin distribution contract
+### 15.2. Application Plugin Distribution Contract
 
-Với lab:
+For the lab:
 
 ~~~text
 app-1.0.0/
@@ -960,32 +960,32 @@ app-1.0.0/
     └── api-1.0.0.jar
 ~~~
 
-Đây là layout dự kiến **tối thiểu**. Nếu application có external runtime libraries, `lib` sẽ có thêm JARs. Nếu CI/CD chỉ upload `app-1.0.0.jar` mà trước đó release là một distribution ZIP, triển khai có thể fail vì thiếu `api`.
+This is the **minimum expected layout**. If the application uses external runtime libraries, `lib` contains additional JARs. If CI/CD uploads only `app-1.0.0.jar` whereas previous releases shipped the distribution ZIP, deployment will fail missing `api`.
 
-### 15.3. File permissions và line endings
+### 15.3. File Permissions and Line Endings
 
-Distribution Unix launch script cần executable permission khi cài đặt/extract trên target. Windows script có CRLF/encoding semantics riêng. Khi so ZIP/TAR qua OS và Gradle versions, kiểm tra:
-- Script executable bit/permissions.
-- Newline/charset, shebang, executable path.
-- Runtime libs và relative classpath.
-- License files được ship.
-- SHA hash nếu bắt buộc, nhưng ưu tiên chạy thử launcher thật trên môi trường mục tiêu.
+Unix launch scripts in distributions require executable permissions when extracted on target hosts. Windows scripts have CRLF/encoding semantics. When comparing ZIP/TAR across OS and Gradle versions, verify:
+- Script executable bits/permissions.
+- Newlines/charset, shebang, executable paths.
+- Runtime libs and relative classpath.
+- Shipped license files.
+- SHA hashes if mandated—though prefer actually testing the launcher on the target environment.
 
-## 16. Publishing parity và downstream consumers
+## 16. Publishing Parity and Downstream Consumers
 
-Nếu build cũ publish Maven artifact, sau migration cần bảo đảm:
+If the old build published Maven artifacts, migration must ensure:
 
-- `groupId`, `artifactId`, `version` và classifiers đúng.
-- POM dependencies/scopes/optional/exclusions không bị drift.
-- Gradle Module Metadata mô tả variants/capabilities phù hợp.
-- Sources/Javadoc artifacts được publish nếu consumer kỳ vọng.
-- Signing/checksums/metadata có chính sách đáng tin.
-- Release repository URL/permissions tương đương.
-- Không publish thử lên production repository khi mới so parity.
+- Accurate `groupId`, `artifactId`, `version`, and classifiers.
+- No drift in POM dependencies, scopes, optional flags, or exclusions.
+- Gradle Module Metadata describes accurate variants and capabilities.
+- Sources/Javadoc artifacts are published if consumers expect them.
+- Signing/checksums/metadata follow trusted policies.
+- Equivalent release repository URLs and permissions.
+- Never test-publish to a production repository while checking parity.
 
-### 16.1. Ví dụ Java library maven-publish
+### 16.1. Java Library `maven-publish` Example
 
-**Mảnh build.gradle.kts riêng cho thư viện có `java-library` và `maven-publish` plugins:**
+**Separate `build.gradle.kts` fragment for a library with `java-library` and `maven-publish` plugins:**
 
 ~~~kotlin
 publishing {
@@ -1000,30 +1000,30 @@ publishing {
 }
 ~~~
 
-Cần plugin `maven-publish`, Kotlin DSL type imports/accessors phù hợp. Đây là fragment để giải thích, **không thuộc hai build scripts lab** ở phần 11 nếu chưa apply plugin. `from(components["java"])` publish Java software component, gồm variant/dependency metadata phù hợp; không chỉ `artifact(tasks.jar)` rồi quên dependency mapping.
+Requires the `maven-publish` plugin and appropriate Kotlin DSL imports/accessors. This is an explanatory fragment, **not part of the two lab build scripts** in Section 11 unless you apply the plugin. `from(components["java"])` publishes the Java software component including variant and dependency metadata; never publish just `artifact(tasks.jar)` and lose dependency mappings.
 
-### 16.2. Maven POM và Gradle metadata có khác nhau
+### 16.2. Maven POM and Gradle Metadata Differ
 
-Gradle Module Metadata biểu diễn richer variants, capabilities và rich constraints; Maven POM chỉ biểu đạt một phần semantics. Khi migrate từ Maven sang Gradle publishing, test consumer bằng **cả Gradle và Maven** nếu tổ chức có cả hai. Một consumer Maven không đọc các Gradle-only constraints/variants như consumer Gradle.
+Gradle Module Metadata captures richer variants, capabilities, and constraints; Maven POM represents only a subset of those semantics. When migrating publishing from Maven to Gradle, test **both Gradle and Maven consumers** if your organization uses both. A Maven consumer will not interpret Gradle-only constraints or variants the way a Gradle consumer does.
 
-Khi dynamic versions/lockfiles cần publish resolved dependency versions, dùng `versionMapping` đúng theo documentation thay vì giả định POM sẽ tự phản ánh tất cả conflict resolution decisions.
+When dynamic versions or lockfiles require publishing resolved dependency versions, configure `versionMapping` per documentation rather than assuming the POM automatically reflects conflict resolution decisions.
 
-### 16.3. Consumer smoke test
+### 16.3. Consumer Smoke Test
 
-Tạo một project consumer độc lập bằng Maven hoặc Gradle, resolve artifact từ **staging/local test repository** và chạy một Java compile/integration test. Điều này phát hiện một thư viện self-compile nhưng publish thiếu transitive API dependency.
+Create an independent consumer project in Maven or Gradle, resolve the artifact from a **staging/local test repository**, and run a Java compilation and integration test. This catches libraries that compile themselves yet publish missing transitive API dependencies.
 
-## 17. Migration từ Groovy DSL sang Kotlin DSL
+## 17. Migrating from Groovy DSL to Kotlin DSL
 
-Đổi `build.gradle` sang `build.gradle.kts` có thể thay:
-- Evaluation timing và type-safe accessors.
+Converting `build.gradle` to `build.gradle.kts` can alter:
+- Evaluation timing and type-safe accessors.
 - Lazy vs eager configuration APIs.
-- String interpolation/assignment/provider syntax.
-- Plugin application order, extension names.
-- Dependency declarations, configurations, task types.
-- Custom task closures, inputs/outputs.
-- Task realization và implicit dependencies.
+- String interpolation, assignment, and provider syntax.
+- Plugin application ordering and extension names.
+- Dependency declarations, configurations, and task types.
+- Custom task closures and inputs/outputs.
+- Task realization and implicit dependencies.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -1036,7 +1036,7 @@ dependencies {
 }
 ~~~
 
-và Kotlin DSL:
+and Kotlin DSL:
 
 ~~~kotlin
 plugins {
@@ -1049,15 +1049,15 @@ dependencies {
 }
 ~~~
 
-Đây là **mảnh minh họa với artifact giả**, không phải runnable project; điều quan trọng là **same dependency scope**, không phải cùng chữ ký DSL. Nếu thay `api` thành `implementation` trong migration vì auto-completion, consumer classpath có thể đổi.
+This **illustrative snippet uses fictional artifacts**, not a runnable project; what matters is preserving the **same dependency scope**, not matching DSL punctuation. Accidentally turning `api` into `implementation` due to IDE auto-completion during migration alters consumer classpaths.
 
-### 17.1. Kiểm tra semantics hơn syntax
+### 17.1. Verify Semantics Over Syntax
 
-Đừng chỉ xem Gradle files không báo lỗi. Chạy `dependencies`/`dependencyInsight`, các tests và packaging gates trước/sau. Nếu logic cũ dùng `afterEvaluate`/`allprojects`/`project.afterEvaluate`, refactor sang lazy providers có thể đúng hơn nhưng cần chứng minh task outputs/variants không đổi.
+Do not stop once Gradle scripts parse without errors. Compare `dependencies`/`dependencyInsight`, tests, and packaging gates before and after. If legacy logic relied on `afterEvaluate`/`allprojects`/`project.afterEvaluate`, refactoring to lazy providers is cleaner, yet you must prove task outputs and variants did not change.
 
-## 18. Migration từ Maven sang Gradle: lifecycle mapping
+## 18. Migrating from Maven to Gradle: Lifecycle Mapping
 
-Một pipeline Maven có thể:
+A Maven pipeline might run:
 
 ~~~bash
 mvn -B clean verify
@@ -1065,7 +1065,7 @@ mvn -B dependency:tree
 mvn -B package
 ~~~
 
-Lệnh tương ứng **mang ý nghĩa gần** trong Gradle:
+Closest **rough equivalents** in Gradle:
 
 ~~~bash
 ./gradlew clean check assemble
@@ -1073,41 +1073,41 @@ Lệnh tương ứng **mang ý nghĩa gần** trong Gradle:
 ./gradlew :app:distZip
 ~~~
 
-**Không phải mapping tuyệt đối**: Maven `verify` có thể chạy Surefire, Failsafe, plugins report, shading và custom executions; Gradle `check assemble` chỉ chạy những tasks thực sự được wiring vào graph. Giữ behavior nghĩa là **liệt kê từng Maven plugin execution** và thay bằng Gradle tasks/plugins tương đương.
+**Not a strict 1:1 mapping:** Maven `verify` can execute Surefire, Failsafe, plugin reports, shading, and custom executions; Gradle `check assemble` executes only tasks wired into the graph. Preserving behavior means **listing every Maven plugin execution** and replacing each with equivalent Gradle tasks/plugins.
 
-### 18.1. Maven BOM, profiles và property filtering
+### 18.1. Maven BOMs, Profiles, and Property Filtering
 
-- Maven BOM imports phải mapping sang Gradle `platform`/constraints có kiểm chứng.
-- Maven profiles theo JDK/OS/property cần được phân tích; Gradle có property-based configuration nhưng không tự hoạt động giống Maven profile.
-- Maven resource filtering có token syntax/encoding khác Gradle `processResources`; test dữ liệu output chứ không chỉ xem file tồn tại.
-- Maven `maven-surefire-plugin` includes/excludes/forking khác Gradle `Test` defaults.
-- Maven Shade relocation/service transformers khác Gradle Application distribution.
+- Map Maven BOM imports to Gradle `platform`/constraints with verification.
+- Analyze Maven profiles keyed on JDK/OS/properties; Gradle supports property-based configuration, not automatic Maven profile activation.
+- Maven resource filtering token syntax/encodings differ from Gradle `processResources`; assert output file contents, not mere existence.
+- Maven `maven-surefire-plugin` includes/excludes/forking differ from Gradle `Test` defaults.
+- Maven Shade relocation/service transformers differ from Gradle Application distributions.
 
-Đừng di chuyển cả `pom.xml` rồi xóa ngay nếu consumers/tools vẫn đọc nó; xác định migration scope và release timeline.
+Never delete `pom.xml` immediately if downstream consumers or tools still read it; define migration scope and retirement timelines explicitly.
 
-## 19. Nâng Gradle 8.x lên 9.x: ba vùng dễ gây hồi quy
+## 19. Upgrading Gradle 8.x to 9.x: Three Regression Hotspots
 
-**(A) Runtime/JDK và plugin compatibility.**
+**(A) Runtime/JDK and plugin compatibility.**
 
-Gradle 9 yêu cầu Gradle Daemon JVM 17+, dù Java toolchains vẫn cho phép target Java versions khác. Một plugin dùng Gradle internal APIs hoặc API đã bị loại có thể fail. Đọc upgrade guide, pin plugin versions phù hợp trước khi đổi Wrapper.
+Gradle 9 requires Gradle Daemon JVM 17+, though Java toolchains still allow targeting other Java versions. Plugins calling Gradle internal APIs or removed APIs may fail. Read the upgrade guide and pin compatible plugin versions before updating the Wrapper.
 
-**(B) Test discovery/conventions.**
+**(B) Test discovery and conventions.**
 
-Như đã nêu ở phần 8, custom `Test` task không gán classpath/test classes tường minh có thể âm thầm không chạy. Built-in `test` kiểm tra chặt hơn khi không discover tests. **Đây là lý do phải so test count** chứ không chỉ exit code.
+As noted in Section 8, custom `Test` tasks missing explicit classpath/`testClassesDirs` may silently execute zero tests. Built-in `test` checks more strictly when no tests are discovered. **That is why you must compare test counts**, not just exit codes.
 
-**(C) Archive/publishing defaults.**
+**(C) Archive and publishing defaults.**
 
-Gradle 9 có reproducible archive defaults và thay đổi một số task/artifact wiring. Những `assemble`/`archives` conventions của plugins cũ có thể không giống mới; Jar/War/Ear/signing metadata cũng cần rà soát. Cần so task graph, archive entries, publish artifacts và consumer test.
+Gradle 9 sets reproducible archive defaults and adjusts some task/artifact wiring. Legacy `assemble`/`archives` conventions from older plugins may behave differently; audit JAR/WAR/EAR and signing metadata. Compare task graphs, archive entries, published artifacts, and consumer tests.
 
-### 19.1. Bước upgrade Wrapper
+### 19.1. Wrapper Upgrade Steps
 
-Theo docs, nên xem deprecation warnings trước:
+Per docs, inspect deprecation warnings first:
 
 ~~~bash
 ./gradlew help --warning-mode=all --console=plain
 ~~~
 
-Sau đó đọc release/upgrade notes theo từng major. Với một **phiên bản đích đã được đội ngũ phê duyệt**, dùng:
+Then read release/upgrade notes across every major hop. For a **team-approved target version**, run:
 
 ~~~bash
 ./gradlew wrapper --gradle-version 9.9.0
@@ -1115,65 +1115,65 @@ Sau đó đọc release/upgrade notes theo từng major. Với một **phiên b�
 ./gradlew --version
 ~~~
 
-`9.9.0` ở đây là một **phiên bản cụ thể được dùng làm ví dụ từ tài liệu hiện hành**, không phải lời khuyên tự động nâng mọi repository lên version đó. Wrapper version phải tương thích plugins/JDK/tools trong dự án. Theo docs, chạy wrapper task **hai lần** có thể cần để cập nhật cả properties lẫn Wrapper JAR/scripts; commit và review changes. Không sửa `distributionUrl` sang server lạ hoặc bỏ kiểm tra `distributionSha256Sum`.
+`9.9.0` here is a **concrete example version from current docs**, not an automatic directive to upgrade every repo to that release. The Wrapper version must be compatible with project plugins, JDKs, and tooling. Per docs, running the `wrapper` task **twice** can be necessary to update both properties and Wrapper JAR/scripts; review and commit changes. Never point `distributionUrl` at unvetted servers or drop `distributionSha256Sum` checks.
 
-### 19.2. Thay đổi Gradle version không phải cùng lúc đổi Java target
+### 19.2. Upgrading Gradle Does Not Mean Changing the Java Target at the Same Time
 
-Khi nâng Gradle Daemon từ JDK 11 sang JDK 17 để hỗ trợ Gradle 9, giữ source/test Java toolchain target như contract đã thống nhất. Nếu đang target Java 11, vẫn có thể dùng toolchain Java 11 cho compilation trong một số setup mà Gradle runtime cần 17; không dùng `sourceCompatibility` tình cờ từ JVM mới.
+When upgrading the Gradle Daemon from JDK 11 to JDK 17 for Gradle 9, keep the agreed source/test Java toolchain target unchanged. If still targeting Java 11, you can compile with a Java 11 toolchain in supported setups while Gradle's runtime uses 17; never let `sourceCompatibility` drift accidentally to the new Daemon JVM.
 
-## 20. Test/report contract: lỗi CI mà `BUILD SUCCESSFUL` không bắt được
+## 20. Test/Report Contract: CI Failures `BUILD SUCCESSFUL` Misses
 
-Một số thay đổi có thể khiến:
-- Integration tests không còn được wiring vào `check`.
-- JUnit4 tests bị mất khi chuyển sang JUnit Platform mà thiếu Vintage.
-- TestNG/JUnit Jupiter versions tự thay khi dùng unpinned JVM Test Suite defaults.
-- Gradle custom Test task chạy `NO-SOURCE` hoặc zero tests.
-- Skipped tests tăng từ 0 lên 40 mà pipeline vẫn xanh.
-- Coverage gate bị vô hiệu, XML reports đổi đường dẫn.
-- Test rerun vô tình dùng cache cũ, không thực thi test action trong migration run.
-- Tests pass trên một JVM nhưng fail với Java toolchain được CI dùng.
+Changes can silently cause:
+- Integration tests no longer wired into `check`.
+- JUnit 4 tests dropped after moving to JUnit Platform without Vintage.
+- TestNG / JUnit Jupiter versions shifting via unpinned JVM Test Suite defaults.
+- Custom Gradle `Test` tasks reporting `NO-SOURCE` or zero tests.
+- Skipped tests jumping from 0 to 40 while the pipeline stays green.
+- Coverage gates disabled or XML reports moving paths.
+- Test re-runs hitting stale caches instead of executing actions during the migration check.
+- Tests passing on one JVM while failing on CI's Java toolchain.
 
-**Gate mẫu:** Không chấp nhận PR migration khi test count thấp hơn baseline mà không có approval chi tiết; cũng không chỉ dựa vào số lượng: so danh sách test case names, skip reasons và coverage metrics.
+**Sample gate:** Reject any migration PR whose test count is lower than baseline without detailed approval; do not rely solely on counts—compare test case names, skip reasons, and coverage metrics.
 
-### 20.1. Gradle XML report
+### 20.1. Gradle XML Report
 
-Với Java plugin và task `test`:
+With the Java plugin and `test` task:
 
 ~~~text
 app/build/test-results/test/TEST-demo.app.GreetingTest.xml
 app/build/reports/tests/test/index.html
 ~~~
 
-được dùng để điều tra. Trong lab, `MigrationAudit` bắt buộc đúng 2 tests, không failures/errors/skips. Với dự án thật, baseline có thể là hàng nghìn cases, cần CI tool normalize XML; đừng hard-code “2” cho mọi project.
+are used for inspection. In the lab, `MigrationAudit` requires exactly 2 tests and 0 failures/errors/skips. Real projects with thousands of cases need CI tooling normalizing XML; never hard-code `2` for every project.
 
-### 20.2. `--continue` và aggregate failures
+### 20.2. `--continue` and Aggregating Failures
 
-`--continue` cho Gradle cố chạy các tasks không phụ thuộc những task đã fail; nó không tự biến failures thành successes. Trong migration, có thể dùng để thu nhiều failure cases nhưng quality gate cuối vẫn phải yêu cầu tất cả tasks cần thiết PASS.
+`--continue` tells Gradle to run tasks independent of failed ones; it does not turn failures into passes. During migration, it helps gather multiple failures in one run, yet the final quality gate must still require all necessary tasks to PASS.
 
-## 21. ABI/API compatibility của Java library
+## 21. Java Library ABI/API Compatibility
 
-Nếu `api` module xuất public types/methods, test runtime output không phát hiện hết breaking API. Cần xét:
+When an `api` module exports public types/methods, runtime output tests alone do not catch all breaking API changes. Audit:
 
 - Class/package/module names.
 - Public/protected methods, parameter/return types, checked exceptions.
 - Binary-incompatible signature changes.
-- Java bytecode target/release và JPMS module-info.
-- Dependencies xuất hiện trong public API.
-- Reflection, annotations, service loader providers.
-- Serialization format/network contract nếu consumer dựa vào.
+- Java bytecode target/release and JPMS `module-info`.
+- Dependencies exposed in public APIs.
+- Reflection, annotations, `ServiceLoader` providers.
+- Serialization formats or network contracts consumers depend on.
 
-Công cụ `javap -public` có thể hỗ trợ quan sát public API:
+`javap -public` helps inspect public APIs:
 
 ~~~bash
 javap -classpath api/build/libs/api-1.0.0.jar \
   -public demo.api.Greeter
 ~~~
 
-Output formatting có thể thay theo JDK; phân tích semantics, không so raw bytes. Với hệ sinh thái cần strict binary compatibility, cân nhắc `japicmp`/`Revapi` hoặc API baseline plugin, nhưng kiểm tra plugin/version phù hợp; không khẳng định Gradle tự có ABI gate cho mọi thư viện.
+Output formatting can vary by JDK; compare semantics, not raw text bytes. Where strict binary compatibility matters, consider `japicmp`/`Revapi` or an API baseline plugin with pinned versions and policy; do not assume Gradle provides built-in ABI gates for every library.
 
-### 21.1. Smoke test consumer
+### 21.1. Consumer Smoke Test
 
-Một consumer Java 17 độc lập compile:
+A standalone Java 17 consumer compiles:
 
 ~~~java
 import demo.api.Greeter;
@@ -1185,7 +1185,7 @@ public final class Consumer {
 }
 ~~~
 
-Nếu file `Consumer.java` nằm ở thư mục test riêng, biên dịch:
+If `Consumer.java` sits in a separate test directory, compile:
 
 ~~~bash
 javac --release 17 -cp api/build/libs/api-1.0.0.jar Consumer.java
@@ -1198,30 +1198,30 @@ Linux/macOS output:
 Xin chào, Consumer!
 ~~~
 
-Trên Windows classpath separator là semicolon `;` thay cho colon `:`:
+On Windows the classpath separator is a semicolon `;` instead of a colon `:`:
 
 ~~~powershell
 javac --release 17 -cp api\build\libs\api-1.0.0.jar Consumer.java
 java -cp ".;api\build\libs\api-1.0.0.jar" Consumer
 ~~~
 
-**Đây là một consumer smoke test bổ sung có thể chạy** nếu file `Consumer.java` được tạo như snippet và api JAR đã build; nó không thay binary ABI analysis trên toàn public API.
+**This is an optional runnable consumer smoke test** once `Consumer.java` is created and the `api` JAR is built; it does not replace binary ABI analysis across the entire public API.
 
-## 22. Classpath ordering, resources và duplicate classes
+## 22. Classpath Ordering, Resources, and Duplicate Classes
 
-Maven, Gradle và IDE classpaths có thể khác thứ tự module/JAR. Phần lớn app không nên dựa vào thứ tự, nhưng thực tế có thể có:
+Maven, Gradle, and IDE classpaths can order modules/JARs differently. Most apps should not depend on ordering, yet real builds can expose:
 - Duplicate `META-INF/services` files.
-- Hai JARs cùng class name.
-- Logging implementations cạnh tranh.
-- XML parsers/service providers.
-- Config resource cùng tên nhiều JAR.
-- Signed JARs không được phép unpack/re-sign tùy tiện.
+- Two JARs containing the same class name.
+- Competing logging implementations.
+- XML parsers / service providers.
+- Config resources sharing identical names across JARs.
+- Signed JARs that cannot be casually unpacked and re-signed.
 
-Khi đổi từ Maven Shade sang Gradle Shadow hoặc Application distribution, kiểm tra ServiceLoader plugins, thư viện logging và resource transformers cụ thể. Không chỉ nhìn JAR inventory và bỏ qua nội dung `META-INF/services`.
+When migrating from Maven Shade to Gradle Shadow or an Application distribution, audit `ServiceLoader` plugins, logging bindings, and resource transformers. Never check only JAR filenames while ignoring `META-INF/services` contents.
 
-### 22.1. Dependency exclusion
+### 22.1. Dependency Exclusion
 
-Ví dụ fragment:
+Example fragment:
 
 ~~~kotlin
 implementation("org.example:lib:1.0") {
@@ -1229,191 +1229,191 @@ implementation("org.example:lib:1.0") {
 }
 ~~~
 
-Đây là artifact tọa độ giả để minh họa exclusion. Loại một module có thể cần áp ở đúng dependency edge; một exclude rule không nhất thiết ngăn module được kéo vào qua cạnh khác. Kiểm tra runtimeClasspath thực tế sau migration.
+Fictional artifact coordinates illustrating exclusions. Removing a module may need to happen on the exact dependency edge; excluding on one edge does not stop another dependency path from pulling it in. Verify the real `runtimeClasspath` after migration.
 
-## 23. Kích hoạt parallelism/cache sau khi parity đã ổn
+## 23. Enabling Parallelism/Caching After Parity Stabilizes
 
-`--parallel`, Build Cache và Configuration Cache rất hữu ích, nhưng migration cần tránh nhầm lỗi do biến động build engine/outputs với lỗi do dependencies hoặc packaging.
+`--parallel`, Build Cache, and Configuration Cache are valuable, yet during migration avoid confusing build engine/cache variability with dependency or packaging bugs.
 
-Lộ trình:
+Sequence:
 
-1. So parity ở một baseline invocation đáng tin.
-2. Bật Gradle Build Cache/Configuration Cache khi build logic tương thích.
-3. Chạy regression tests trong môi trường tương tự CI.
-4. Quan sát `UP-TO-DATE`, `FROM-CACHE` và Configuration Cache reuse **riêng biệt**.
-5. Với nghi ngờ stale artifact, chạy `--rerun-tasks` cho một lần QA có kiểm soát.
-6. Tránh xóa cache hoặc thêm `clean` vô điều kiện làm mất khả năng so performance.
+1. Verify parity on a reliable baseline invocation.
+2. Enable Gradle Build Cache / Configuration Cache once build logic is compatible.
+3. Run regression tests in a CI-like environment.
+4. Observe `UP-TO-DATE`, `FROM-CACHE`, and Configuration Cache reuse **independently**.
+5. If suspecting stale artifacts, run `--rerun-tasks` for a controlled QA pass.
+6. Avoid wiping caches or adding unconditional `clean` that hides performance comparisons.
 
-Một task được đánh dấu `UP-TO-DATE` **không chứng minh** thay đổi JVM/plugin đã được kiểm tra qua task action ở invocation đó; cần một regression run thực sự execute tests/packaging khi thích hợp.
+A task marked `UP-TO-DATE` **does not prove** JVM/plugin changes were tested by that task action in that invocation; run a genuine execution pass for regression verification when needed.
 
-## 24. CI matrix cho migration
+## 24. CI Matrix for Migration
 
-Một CI gate nên chạy matrix theo phạm vi dự án:
+A CI gate should cover a matrix matching project scope:
 
-| Nhóm kiểm tra | Environment | Gate |
+| Check Group | Environment | Gate |
 | --- | --- | --- |
-| Dependency graph | Linux JDK17, pinned Wrapper | Lockfile/selected variants đúng |
-| Unit tests | Linux JDK17 | Test cases/count/results/coverage đúng |
-| Integration tests | Service deps/staging fixtures | External contract vẫn đạt |
-| Package JAR/ZIP | Linux JDK17 | Audit Jar/manifest/distribution |
-| Windows launcher | Windows JDK17 | Batch script chạy đúng |
-| Other supported JDK | Java 21 Daemon + Java17 toolchain nếu supported | Không đổi bytecode target |
-| Consumer Maven/Gradle | Clean resolver/staging publication | API/artifact metadata đúng |
-| Reproducibility | Hai clean controlled builds | SHA match nếu policy yêu cầu |
-| Supply chain | Verified dependencies/Wrapper | Không tắt verification |
-| Release smoke | Non-production environment | Package khởi động, health checks |
+| Dependency graph | Linux JDK 17, pinned Wrapper | Lockfiles/selected variants match |
+| Unit tests | Linux JDK 17 | Test cases/counts/results/coverage match |
+| Integration tests | Service deps/staging fixtures | External contracts still pass |
+| Package JAR/ZIP | Linux JDK 17 | Audit JAR/manifest/distribution |
+| Windows launcher | Windows JDK 17 | Batch script executes properly |
+| Other supported JDK | Java 21 Daemon + Java 17 toolchain if supported | No bytecode target drift |
+| Consumer Maven/Gradle | Clean resolver/staging publication | API/artifact metadata valid |
+| Reproducibility | Two clean controlled builds | SHAs match if policy requires |
+| Supply chain | Verified dependencies/Wrapper | Verification never disabled |
+| Release smoke | Non-production environment | Package boots and passes health checks |
 
-**Không cần chạy mọi matrix cell cho một lab nhỏ**, nhưng production migration phải chọn đại diện theo supported platforms và deployment contract.
+**You do not need every matrix cell for a small lab**, yet production migrations should cover representative supported platforms and deployment contracts.
 
-### 24.1. Bảo vệ metadata và secrets
+### 24.1. Protecting Metadata and Secrets
 
-- Không cache nguyên `~/.gradle` chứa credentials như public artifact.
-- Không cho PR từ fork có privileged publishing tokens.
-- Không publish candidate artifact đè release version bất biến.
-- Không tự chấp nhận verification SHA changes.
-- Ký artifact đúng policy và đối chiếu key/algorithm trong release output.
-- Giữ nguồn provenance của baseline và candidate artifacts.
-- Chỉ lưu logs có thông tin cần thiết, redact private tokens.
+- Never cache an entire `~/.gradle` containing credentials as a public artifact.
+- Never grant privileged publishing tokens to fork PRs.
+- Never overwrite immutable release versions with candidate artifacts.
+- Never auto-accept verification SHA changes.
+- Sign artifacts per policy and verify key/algorithm in release outputs.
+- Preserve provenance for both baseline and candidate artifacts.
+- Retain only necessary logs, redacting private tokens.
 
-## 25. Rollback và phased adoption
+## 25. Rollback and Phased Adoption
 
-Quy trình an toàn khi migrate một monorepo:
+Safe monorepo migration process:
 
-1. **Đóng băng baseline**: giữ dependency lock/verification, report tests và package.
-2. **Lên migration branch**: sửa build files, không đổi source nghiệp vụ nếu không cần.
-3. **Chọn một nhóm module**: Java library trước, application/distribution sau.
-4. **Bật parity gates**: dependency, test, packaging.
-5. **Giải thích mọi diff**: approved drift vs regression.
-6. **Đồng bộ CI/IDE**: update Wrapper/plugin/JDK cho dev runners.
-7. **Staging publish**: thử consumer smoke tests.
-8. **Canary release**: chạy artifact candidate trong nonprod.
-9. **Promote hoặc rollback**: giữ release coordinates/versions bất biến, rollback theo artifact/commit đã duyệt.
-10. **Sau migration**: ghi deprecation remediation và performance optimizations vào việc riêng.
+1. **Freeze baseline:** preserve dependency locks/verification, test reports, and packages.
+2. **Create migration branch:** edit build files without unrelated business-logic changes.
+3. **Pick one module group:** Java libraries first, applications/distributions after.
+4. **Enable parity gates:** dependencies, tests, packaging.
+5. **Account for every diff:** approved drift vs regression.
+6. **Align CI/IDE:** update Wrapper/plugins/JDK for dev runners.
+7. **Staging publish:** run consumer smoke tests.
+8. **Canary release:** run the candidate artifact in nonprod.
+9. **Promote or roll back:** keep release coordinates/versions immutable; roll back via approved artifact/commit.
+10. **Post-migration:** track deprecation cleanup and performance tuning as separate work.
 
-Nếu dependency graph drift, **dừng ở dependency gate** trước khi chữa bằng exclusions cưỡng bức; nếu tests thiếu, khôi phục test discovery/suite wiring trước khi chỉnh packaging.
+If the dependency graph drifts, **stop at the dependency gate** instead of slapping on forced exclusions; if tests are missing, restore test discovery/suite wiring before tweaking packaging.
 
-## 26. Bảng troubleshooting
+## 26. Troubleshooting Table
 
-| Dấu hiệu | Nguyên nhân có thể | Điều tra/sửa |
+| Symptom | Possible Cause | Investigate/Fix |
 | --- | --- | --- |
-| Build success nhưng ít tests hơn | Custom Test task không có classpath, excludes, engine | Đếm XML testcases, gán classpath/testClassesDirs |
-| `test NO-SOURCE` ngoài ý muốn | Sai source sets/path hoặc chưa tạo tests | Kiểm tra test sources, sourceSets, `useJUnitPlatform` |
-| JUnit4 tests mất sau upgrade | Thiếu Vintage engine hoặc test mapping | Chọn engine/runner tương thích hoặc migrate tests |
-| Maven verify chạy integration tests, Gradle check không | Chưa wire integrationTest suite vào check | Tạo suite/task và task dependencies |
-| Same declared deps nhưng khác runtime JARs | BOM/constraint/conflict/variant | `dependencies`, `dependencyInsight`, locks |
-| Runtime `NoClassDefFoundError` | Dist thiếu runtime library | Kiểm tra `runtimeClasspath` và `distZip lib/` |
-| Consumer compile fail | `api` bị chuyển sang `implementation` | Java Library API variant/POM |
-| JAR tên khác baseline | Project name/version/archiveBaseName | So artifact filename contract |
-| `java -jar` fail | App JAR không phải fat/executable | Dùng Distribution launcher hoặc đúng plugin |
-| Manifest thiếu Main-Class/Implementation-Version | Packaging config thay | Kiểm tra `MANIFEST.MF` |
-| Hash JAR khác, runtime đúng | Timestamps/order/toolchain/compiler/manifest | Archive metadata + content diff |
-| ZIP thiếu Unix executable flag | Packaging permissions/tool/version | Kiểm tra extraction trên Linux |
-| Maven consumer nhận sai scope | POM mapping khác Gradle variants | `maven-publish` components/`versionMapping` |
-| Gradle 9 daemon fail | JDK dưới 17 | Chọn compatible Gradle JVM |
-| Plugin apply fail | Plugin version dùng removed API | Upgrade plugin/release notes |
-| Locked version conflict | Declared requirement đổi, lock cũ | Review lock update, không tắt locking |
-| Verification mismatch | Binary/hash khác | Đối chiếu provenance, không auto-approve |
-| Build Cache hit nhưng migration tests chưa chạy | `UP-TO-DATE`/`FROM-CACHE` | `--rerun-tasks` và reports |
-| Staging package đúng, production fail | Env/config/permissions/launcher khác | Deployment smoke test đúng platform |
-| DSL conversion pass nhưng missing task | Task registration/wiring changed | `tasks --all`, `--dry-run` + actual execution |
-| Distribution mới chứa thêm license/config | Intentional artifact change | Approval & consumer impact assessment |
+| Build passes with fewer tests | Custom `Test` task lacks classpath, excludes, or engine | Count XML testcases; set `classpath`/`testClassesDirs` |
+| Unexpected `test NO-SOURCE` | Wrong source sets/paths or no tests present | Check test sources, `sourceSets`, `useJUnitPlatform` |
+| JUnit 4 tests lost after upgrade | Missing Vintage engine or test mapping | Select compatible engine/runner or migrate tests |
+| Maven `verify` ran integration tests, Gradle `check` didn't | `integrationTest` suite not wired to `check` | Create suite/task and wire task dependencies |
+| Identical declared deps, different runtime JARs | BOM/constraint/conflict/variant differences | `dependencies`, `dependencyInsight`, locks |
+| Runtime `NoClassDefFoundError` | Distribution missing runtime library | Inspect `runtimeClasspath` and `distZip` `lib/` |
+| Consumer compile fails | `api` changed to `implementation` | Check Java Library API variant / POM |
+| JAR filename differs from baseline | Project name/version/`archiveBaseName` | Match artifact filename contract |
+| `java -jar` fails | App JAR is not a fat/executable JAR | Use Distribution launcher or right plugin |
+| Manifest missing `Main-Class`/`Implementation-Version` | Packaging config changed | Inspect `MANIFEST.MF` |
+| JAR hash differs, runtime identical | Timestamps/order/toolchain/compiler/manifest | Archive metadata + content diff |
+| ZIP lacks Unix executable bit | Packaging permissions/tool/version | Test extraction on Linux |
+| Maven consumer gets wrong scope | POM mapping differs from Gradle variants | `maven-publish` components/`versionMapping` |
+| Gradle 9 daemon fails | JDK below 17 | Use a compatible Gradle JVM |
+| Plugin apply fails | Plugin version uses removed API | Upgrade plugin / read release notes |
+| Locked version conflict | Declared requirement changed, lock is stale | Review lock update; do not disable locking |
+| Verification mismatch | Binary/hash changed | Check provenance; never auto-approve |
+| Build Cache hits, migration tests didn't run | `UP-TO-DATE`/`FROM-CACHE` | Use `--rerun-tasks` and inspect reports |
+| Staging package works, prod fails | Env/config/permissions/launcher differs | Run deployment smoke test on target platform |
+| DSL conversion passes, task missing | Task registration/wiring altered | `tasks --all`, `--dry-run` + real execution |
+| New distribution adds extra license/config | Intentional artifact change | Approval & consumer impact assessment |
 
-## 27. Bài tập tự thực hành
+## 27. Hands-On Practice Exercises
 
-**Bài 1 — Snapshot dependency graph:** Chạy `:app:dependencies` cho compile/runtime/testRuntime. Xác nhận `:api` có mặt ở runtime, JUnit chỉ thuộc test. Giải thích vì sao chỉ nhìn `implementation(...)` text không đủ.
+**Exercise 1 — Snapshot dependency graph:** Run `:app:dependencies` for compile/runtime/`testRuntime`. Confirm `:api` appears at runtime and JUnit appears only in test configurations. Explain why inspecting `implementation(...)` text alone is insufficient.
 
-**Bài 2 — Kiểm tra tests không bị mất:** Chạy `:app:test --rerun-tasks`, kiểm tra hai JUnit test cases/0 failures. Sử dụng `MigrationAudit` để xác minh XML và phát hiện nếu có người disable một test.
+**Exercise 2 — Verify no tests are dropped:** Run `:app:test --rerun-tasks`, verify two JUnit test cases and 0 failures. Use `MigrationAudit` to validate the XML and catch if someone disables a test.
 
-**Bài 3 — Kiểm tra manifest:** Thay `Implementation-Version` trong app build script thành `2.0.0` nhưng giữ audit kỳ vọng `1.0.0`. Build package và chạy audit, quan sát lỗi `Wrong version`. Đây là một **thử nghiệm lỗi trong sandbox**, không áp vào release thật.
+**Exercise 3 — Verify manifest:** Change `Implementation-Version` in the app build script to `2.0.0` while keeping the audit expecting `1.0.0`. Build the package and run the audit to observe `Wrong version`. This is a **sandbox failure experiment**, never for real releases.
 
-**Bài 4 — Kiểm tra missing runtime lib:** Tạo bản sao dist ZIP đã bỏ `lib/api-1.0.0.jar` bằng công cụ phù hợp, chạy audit trên ZIP đó. Kỳ vọng fail với `Missing API dependency JAR`.
+**Exercise 4 — Verify missing runtime lib:** Create a copy of the dist ZIP with `lib/api-1.0.0.jar` removed using an archive tool and run the audit on it. Expect failure with `Missing API dependency JAR`.
 
-**Bài 5 — So CLI vs distribution:** Chạy `:app:run` và `installDist/bin/app`, cùng in `Xin chào, Gradle!`. Nếu khác, so JVM args/classpath/working directory.
+**Exercise 5 — Compare CLI vs distribution:** Run `:app:run` and `installDist/bin/app`; both should print `Xin chào, Gradle!`. If they differ, compare JVM args, classpaths, and working directories.
 
-**Bài 6 — Thử Gradle upgrade:** Trên branch test, upgrade Wrapper khi plugin/JDK compatibility cho phép, chạy cùng baseline suite và audit tool. So resolved dependencies, tests, JAR inventory, distribution entries. Ghi approved differences.
+**Exercise 6 — Test a Gradle upgrade:** On a test branch, upgrade the Wrapper where plugin/JDK compatibility permits, run the same baseline suite and audit tool. Compare resolved dependencies, tests, JAR inventories, and distribution entries. Document approved differences.
 
-**Bài 7 — Maven migration mapping:** Với một Maven `pom.xml` giả định gồm compile/provided/runtime/test scopes và Failsafe integration tests, lập bảng Gradle configurations/Test suites tương ứng. Tránh map Maven `verify` thành `gradle test` duy nhất nếu Failsafe từng chạy.
+**Exercise 7 — Maven migration mapping:** Given a hypothetical Maven `pom.xml` with `compile`/`provided`/`runtime`/`test` scopes and Failsafe integration tests, map out the corresponding Gradle configurations and Test suites. Never map Maven `verify` solely to `gradle test` if Failsafe previously ran.
 
-**Bài 8 — Byte reproducibility:** Build cùng commit trong hai clean environments kiểm soát JDK/locale/Gradle/inputs, so SHA. Nếu khác, phân tích archive metadata và embedded build-info; không chỉ tăng cache key.
+**Exercise 8 — Byte reproducibility:** Build the same commit in two clean environments controlling JDK, locale, Gradle, and inputs, and compare SHAs. If they differ, analyze archive metadata and embedded build-info rather than merely tweaking cache keys.
 
-## 28. Câu hỏi ôn tập và đáp án
+## 28. Review Questions and Answers
 
-**1.** Migration `BUILD SUCCESSFUL` đã chứng minh giữ nguyên behavior? — **Chưa.** Phải kiểm tra dependencies, actual tests, packaging và runtime.
+**1.** Does `BUILD SUCCESSFUL` on a migration prove behavior was preserved? — **No.** Inspect dependencies, executed tests, packaging, and runtime.
 
-**2.** Declared dependency text có bằng resolved dependency graph? — Không, còn conflict/BOM/constraints/variants.
+**2.** Does declared dependency text equal the resolved dependency graph? — No; conflicts, BOMs, constraints, and variants apply.
 
-**3.** `api` và `implementation` có thể thay thế tùy ý? — Không, ảnh hưởng consumer compile classpath.
+**3.** Are `api` and `implementation` freely interchangeable? — No; they govern the consumer compile classpath.
 
-**4.** Version catalog có khóa transitive dependency graph? — Không, nó chủ yếu lưu requested versions/aliases; dùng locking/verification khi cần.
+**4.** Does a version catalog lock transitive dependency graphs? — No, it mostly stores requested versions/aliases; use locking/verification when needed.
 
-**5.** `platform` có tự kéo mọi BOM dependency vào runtime? — Không, nó đưa constraints để align dependencies được yêu cầu.
+**5.** Does `platform` pull every BOM dependency onto runtime? — No, it supplies constraints to align requested dependencies.
 
-**6.** Vì sao custom Test task ở Gradle 9 đáng kiểm tra? — Nếu từng dựa vào default test classes/classpath conventions, nó có thể ngừng chạy tests.
+**6.** Why do custom `Test` tasks deserve scrutiny in Gradle 9? — If they relied on default `test` classes/classpath conventions, they may stop running tests.
 
-**7.** `useJUnitPlatform()` có tự thêm engine/library? — Không, cần test dependencies phù hợp.
+**7.** Does `useJUnitPlatform()` add engine libraries automatically? — No; declare the required test dependencies.
 
-**8.** `--dry-run` có chạy JUnit tests? — Không, chỉ mô phỏng graph.
+**8.** Does `--dry-run` execute JUnit tests? — No; it simulates only the task graph.
 
-**9.** Maven Failsafe tự tương đương Gradle test? — Không, cần integration suite/task wiring.
+**9.** Is Maven Failsafe automatically equivalent to Gradle `test`? — No; configure an integration suite and task wiring.
 
-**10.** JUnit XML nên so raw bytes? — Không, normalize semantic test names/counts/failures/skips/time fields.
+**10.** Should JUnit XML reports be compared as raw bytes? — No; normalize semantic test names, counts, failures, skips, and timing fields.
 
-**11.** Application plugin có tạo fat JAR mặc định? — Không, tạo application distribution + launch scripts và runtime libs.
+**11.** Does the Application plugin create a fat JAR by default? — No; it creates an application distribution with launch scripts and runtime libs.
 
-**12.** `java -jar app.jar` thất bại có nghĩa `installDist` sai? — Không nhất thiết; app JAR đơn lẻ không chứa external dependencies.
+**12.** Does `java -jar app.jar` failing mean `installDist` is broken? — Not necessarily; a plain app JAR omits external dependencies.
 
-**13.** Vì sao distribution lib phải có api JAR? — Main phụ thuộc `demo.api.Greeter` ở runtime.
+**13.** Why must the distribution `lib` contain the `api` JAR? — `Main` depends on `demo.api.Greeter` at runtime.
 
-**14.** `MigrationAudit` trong lab kiểm tra gì? — Manifest/JAR entry, 2 JUnit tests/0 errors, ZIP launcher và JARs.
+**14.** What does `MigrationAudit` check in the lab? — Manifest/JAR entry, 2 JUnit tests/0 errors, ZIP launchers, and JARs.
 
-**15.** Gradle 9 default archive timestamps/order ra sao? — Preserve timestamps false, reproducible order true cho archive tasks mặc định được mô tả trong docs.
+**15.** What are Gradle 9's archive timestamp/order defaults? — Preserve timestamps false, reproducible file order true for archive tasks per docs.
 
-**16.** Hash JAR khác có luôn là functional regression? — Không, nhưng cần điều tra nguồn khác biệt; byte parity có thể là contract bắt buộc.
+**16.** Is a differing JAR hash always a functional regression? — No, yet investigate the cause; byte parity may be a contractual requirement.
 
-**17.** Gradle 9 Daemon JVM yêu cầu gì? — JVM 17+.
+**17.** What does Gradle 9's Daemon JVM require? — JVM 17+.
 
-**18.** Dependency locking có đóng băng SNAPSHOT bytes? — Không, locking chủ yếu chốt resolved versions; changing modules vẫn nguy hiểm.
+**18.** Does dependency locking freeze `SNAPSHOT` bytes? — No; locking pins resolved versions, and changing modules remain unsafe.
 
-**19.** POM có biểu diễn đầy đủ Gradle Module Metadata capabilities/variants? — Không, metadata semantics phong phú hơn.
+**19.** Does a POM capture all Gradle Module Metadata capabilities/variants? — No; module metadata carries richer semantics.
 
-**20.** Nên publish thử trực tiếp lên production coordinates? — Không, dùng staging/local repository và consumer smoke test.
+**20.** Should you test-publish directly to production coordinates? — No; use a staging/local repository and consumer smoke tests.
 
-**21.** Khi binary compare fail nhưng semantic compare pass thì làm gì? — Phân loại accepted vs required differences, kiểm tra compiler/archives/toolchain trước khi approve.
+**21.** What if binary comparison fails while semantic comparison passes? — Classify accepted vs required differences and inspect compiler/archives/toolchain before approving.
 
-**22.** Muốn giữ module graph từ Maven multi-module, phải làm gì? — Định nghĩa Gradle Settings includes/included builds đúng và kiểm tra projects task.
+**22.** How do you preserve a Maven multi-module graph? — Configure Gradle Settings `include`s/included builds accurately and verify with `projects`.
 
-**23.** Thay Groovy sang Kotlin DSL có bảo đảm semantics giữ nguyên? — Không, cần kiểm tra providers/task wiring/dependencies/tests/artifacts.
+**23.** Does converting Groovy to Kotlin DSL guarantee identical semantics? — No; verify providers, task wiring, dependencies, tests, and artifacts.
 
-**24.** Test tasks có `UP-TO-DATE` là test đã chạy trong migration job? — Không, task có thể được bỏ qua. Dùng QA invocation/`--rerun-tasks` khi muốn thực thi thật.
+**24.** Does `test` showing `UP-TO-DATE` prove tests ran during the migration job? — No; the task was skipped. Use a QA run / `--rerun-tasks` to force execution.
 
-**25.** Khi library self-build pass có đủ chứng minh consumer tương thích? — Không, cần ABI/API và downstream consumer tests.
+**25.** Does a library's own build passing prove consumer compatibility? — No; run ABI/API checks and downstream consumer tests.
 
-## 29. Checklist chất lượng trước khi merge migration
+## 29. Pre-Merge Migration Quality Checklist
 
-- [ ] Baseline commit/Wrapper/JDK/plugin versions được ghi lại.
-- [ ] Scope migration tách khỏi những thay đổi nghiệp vụ không cần thiết.
-- [ ] Cùng modules, source sets và task graph dự kiến.
-- [ ] Compile/runtime/test resolved dependency sets/versions được đối chiếu.
-- [ ] BOM/platform/constraints/exclusions/variant behavior được xác minh.
-- [ ] Dependency locking và verification metadata giữ nguyên hoặc có approval diff.
-- [ ] JUnit/TestNG/Spock engines và suite selection đúng.
-- [ ] Test case names/counts và failures/skips so với baseline.
-- [ ] Integration/performance/contract tests được wiring vào CI.
-- [ ] Custom Test tasks có testClassesDirs/classpath tường minh nếu cần.
-- [ ] Toolchain, JVM args, system properties, resources và working directory đúng.
-- [ ] JAR classes/resources/manifest và bytecode target đúng.
-- [ ] Application distribution chứa runtime libs và launcher scripts.
-- [ ] Fat JAR/WAR/EAR/shading contracts được kiểm tra riêng nếu có.
-- [ ] Artifact coordinates/version/POM/Gradle metadata và classifiers đúng.
-- [ ] Consumer smoke test từ staging publication pass.
-- [ ] Archive reproducibility settings/permission/timestamps được hiểu.
-- [ ] Hash differences được giải thích và phê duyệt theo policy.
-- [ ] Dependency/Wrapper/signing integrity không bị hạ chuẩn.
-- [ ] CI chạy được trong clean environment không dựa vào developer local cache.
-- [ ] Có rollback commit/artifact và owner của approved differences.
-- [ ] Release deploy smoke tests/monitoring có kế hoạch cụ thể.
+- [ ] Baseline commit, Wrapper, JDK, and plugin versions recorded.
+- [ ] Migration scope separated from unrelated business changes.
+- [ ] Intended modules, source sets, and task graph preserved.
+- [ ] Compile/runtime/test resolved dependency sets and versions reconciled.
+- [ ] BOM/platform/constraints/exclusions/variant behaviors verified.
+- [ ] Dependency locking and verification metadata preserved or diffs approved.
+- [ ] JUnit/TestNG/Spock engines and suite selections accurate.
+- [ ] Test case names/counts and failures/skips compared against baseline.
+- [ ] Integration/performance/contract tests wired into CI.
+- [ ] Custom `Test` tasks declare explicit `testClassesDirs`/`classpath` if needed.
+- [ ] Toolchain, JVM args, system properties, resources, and working directory accurate.
+- [ ] JAR classes/resources/manifest and bytecode target verified.
+- [ ] Application distribution contains runtime libs and launcher scripts.
+- [ ] Fat JAR/WAR/EAR/shading contracts checked separately where applicable.
+- [ ] Artifact coordinates/version/POM/Gradle metadata and classifiers accurate.
+- [ ] Consumer smoke tests from staging publication pass.
+- [ ] Archive reproducibility settings, permissions, and timestamps understood.
+- [ ] Hash differences explained and approved per policy.
+- [ ] Dependency/Wrapper/signing integrity standards maintained.
+- [ ] CI passes in a clean environment without relying on developer local caches.
+- [ ] Rollback commit/artifact and owner of approved differences documented.
+- [ ] Release deploy smoke tests and monitoring planned explicitly.
 
-## 30. Tài liệu chính thức
+## 30. Official Documentation
 
 1. Gradle — Upgrading within Gradle 9.x.y: https://docs.gradle.org/current/userguide/upgrading_version_9.html
 2. Gradle — Upgrading to Gradle 9.0.0: https://docs.gradle.org/current/userguide/upgrading_major_version_9.html
@@ -1439,6 +1439,6 @@ Nếu dependency graph drift, **dừng ở dependency gate** trước khi chữa
 22. Gradle — Build Cache: https://docs.gradle.org/current/userguide/build_cache.html
 23. Gradle — Configuration Cache: https://docs.gradle.org/current/userguide/configuration_cache.html
 
-**Lưu ý phiên bản:** URLs `/current/` mô tả Gradle hiện hành và có thể khác project Wrapper. Ví dụ `9.9.0` là version cụ thể trong tài liệu hiện tại, không phải yêu cầu nâng tất cả dự án lên bản đó. Trước migration cần đọc release notes/compatibility matrix của **đúng source và target versions**, plugin ecosystem và JDK policy.
+**Version note:** `/current/` URLs reflect current Gradle and may differ from your project Wrapper. For instance, `9.9.0` is a specific version in current documentation, not a mandate to upgrade every project to that release. Before migrating, read release notes and compatibility matrices for your **exact source and target versions**, plugin ecosystem, and JDK policy.
 
-**Kết luận:** Giữ nguyên hành vi dependency, kiểm thử và đóng gói khi migration là một công việc **kiểm chứng hợp đồng**, không chỉ dịch DSL hay chạy build thành công. Hãy giữ baseline, đối chiếu resolved classpaths, bảo đảm tests thật sự được discover/chạy, kiểm tra JAR/ZIP/POM/runtime bằng contract tests, kiểm soát mọi drift, sau đó mới chuyển CI/release.
+**Conclusion:** Preserving dependency, testing, and packaging behavior during migration is **contract verification**, not merely translating DSL or getting a build to exit zero. Retain a baseline, compare resolved classpaths, confirm tests are genuinely discovered and run, validate JAR/ZIP/POM/runtime via contract tests, account for every drift, and only then cut over CI and releases.

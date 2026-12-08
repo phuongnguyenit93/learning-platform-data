@@ -1,68 +1,68 @@
-# Chất lượng nội tại và hành vi quan sát được
+# Intrinsic Quality and Observable Behavior
 
-Một chương trình có thể chạy đúng hôm nay nhưng rất khó sửa vào ngày mai. Ngược lại, mã nguồn có cấu trúc gọn gàng vẫn có thể trả kết quả sai hoặc làm mất dữ liệu. Để đánh giá chất lượng phần mềm một cách đầy đủ, cần phân biệt **chất lượng nội tại** của cách xây dựng hệ thống với **hành vi quan sát được** khi hệ thống hoạt động.
+A program can run correctly today yet be very difficult to modify tomorrow. Conversely, neatly structured source code can still return wrong results or corrupt data. To evaluate software quality thoroughly, we need to distinguish the **intrinsic quality** (*internal quality*) of how a system is built from the **observable behavior** when the system runs.
 
-Trong nền tảng chất lượng mã nguồn (*Code Quality Fundamentals*), sự phân biệt này giúp trả lời hai câu hỏi khác nhau:
+In *Code Quality Fundamentals*, this distinction helps answer two different questions:
 
-1. **Hệ thống làm gì, và người sử dụng hoặc hệ thống khác quan sát được điều gì?**
-2. **Hệ thống được tổ chức như thế nào, và việc hiểu, kiểm thử, sửa đổi nó có dễ và an toàn không?**
+1. **What does the system do, and what do users or other systems observe?**
+2. **How is the system organized, and is understanding, testing, and modifying it easy and safe?**
 
-Hai góc nhìn liên quan chặt chẽ, nhưng không thể thay thế cho nhau.
+The two perspectives are closely related, yet cannot substitute for one another.
 
-## 1. Hai khái niệm cốt lõi
+## 1. Two Core Concepts
 
-### 1.1. Chất lượng nội tại là gì?
+### 1.1. What Is Intrinsic (Internal) Quality?
 
-**Chất lượng nội tại** (*internal quality*) là chất lượng của cấu trúc và cách triển khai phần mềm, chủ yếu thể hiện khi lập trình viên đọc, kiểm tra, bảo trì hoặc mở rộng hệ thống. Những đặc điểm thường được xem xét gồm:
+**Intrinsic quality** (*internal quality*) is the quality of software structure and implementation, primarily manifested when developers read, test, maintain, or extend the system. Commonly examined aspects include:
 
-| Khía cạnh | Câu hỏi kiểm tra | Dấu hiệu thường gặp |
+| Aspect | Check Question | Common Signs |
 | --- | --- | --- |
-| Tính dễ đọc | Người mới có hiểu mục đích của đoạn mã không? | Tên rõ nghĩa, luồng xử lý dễ theo dõi, ít thông tin thừa |
-| Tính mô-đun | Mỗi thành phần có trách nhiệm tương đối rõ không? | Phân tách hợp lý giữa tính toán, lưu trữ, giao tiếp bên ngoài |
-| Tính gắn kết (*cohesion*) | Các phần trong một mô-đun có cùng phục vụ một mục đích không? | Lớp ít trách nhiệm không liên quan |
-| Mức độ phụ thuộc (*coupling*) | Sửa một thành phần có kéo theo nhiều thay đổi ngoài dự kiến không? | Phụ thuộc được kiểm soát, giao diện rõ |
-| Khả năng kiểm thử | Có thể cô lập các quy tắc quan trọng để xác minh không? | Ít phụ thuộc ngầm vào thời gian, mạng hoặc trạng thái toàn cục |
-| Khả năng thay đổi | Có thể sửa yêu cầu mà vẫn kiểm soát được ảnh hưởng không? | Quy tắc tập trung, ít lặp logic, ít nhánh rối |
+| Readability | Can a newcomer understand the purpose of the code? | Meaningful names, easy-to-follow flow, little noise |
+| Modularity | Does each component have a reasonably clear responsibility? | Sensible separation between computation, storage, and external communication |
+| Cohesion | Do parts within a module serve a single purpose together? | Classes with few unrelated responsibilities |
+| Coupling | Does editing one component trigger unexpected changes elsewhere? | Controlled dependencies, clear interfaces |
+| Testability | Can key rules be isolated for verification? | Few hidden dependencies on time, network, or global state |
+| Changeability | Can requirements be modified while controlling impact? | Centralized rules, low logic duplication, few tangled branches |
 
-Đây không phải các con số có thể tổng hợp thành một điểm số chính xác cho mọi dự án. Chẳng hạn, một hàm ngắn chưa chắc dễ hiểu hơn hàm dài; tách thêm lớp có thể làm giảm phụ thuộc hoặc lại tạo ra sự phân mảnh không cần thiết. Phải xem cấu trúc đó có phục vụ nhu cầu thực tế của hệ thống hay không.
+These are not numbers that can be summed into an exact score for every project. For example, a short function is not necessarily easier to understand than a long one; extracting more classes may reduce coupling or create needless fragmentation. You must examine whether the structure serves the system's actual needs.
 
-### 1.2. Hành vi quan sát được là gì?
+### 1.2. What Is Observable Behavior?
 
-**Hành vi quan sát được** (*observable behavior*) là những gì một tác nhân có thể nhận biết khi tương tác với phần mềm qua một **ranh giới xác định**. Tác nhân có thể là người dùng, một chương trình gọi API, một hệ thống tích hợp, bộ kiểm thử hoặc bộ phận vận hành.
+**Observable behavior** is what an actor can perceive when interacting with software across a **defined boundary**. The actor may be a user, an API caller, an integrated system, a test suite, or operations.
 
-Tùy ranh giới đang xét, hành vi có thể bao gồm:
+Depending on the boundary under consideration, behavior may include:
 
-- Giá trị trả về, nội dung màn hình, mã trạng thái HTTP và dữ liệu trong phản hồi.
-- Lỗi hoặc ngoại lệ có thể nhận biết, kể cả loại lỗi và thông điệp nếu chúng thuộc hợp đồng giao tiếp.
-- Tác động bên ngoài: ghi cơ sở dữ liệu, gửi thông báo, tạo tệp, phát sự kiện, gọi dịch vụ khác.
-- Thứ tự và số lần xảy ra tác động, khi điều đó ảnh hưởng tới người quan sát.
-- Các đặc tính đo được như độ trễ, mức sử dụng tài nguyên, khả năng sẵn sàng và tính an toàn, nếu chúng liên quan tới yêu cầu hoặc cam kết của hệ thống.
+- Return values, screen content, HTTP status codes, and response payloads.
+- Perceivable errors or exceptions, including error types and messages if they belong to the communication contract.
+- External effects: database writes, notifications sent, files created, events emitted, calls to other services.
+- Order and count of side effects, when that matters to the observer.
+- Measurable properties such as latency, resource usage, availability, and security, when tied to system requirements or commitments.
 
-Khái niệm **hợp đồng hành vi** (*behavioral contract*) mô tả các điều kiện đầu vào, đầu ra, lỗi và tác động mà một thành phần cam kết. Không phải mọi chi tiết quan sát được đều mặc nhiên là cam kết. Ví dụ, định dạng log nội bộ có thể thay đổi tự do ở một ứng dụng, nhưng lại là giao diện quan trọng nếu một hệ thống giám sát đang phân tích log theo định dạng đó.
+A **behavioral contract** describes the input conditions, outputs, errors, and side effects a component commits to. Not every observable detail is automatically a commitment. For example, internal log format can change freely in an application, yet becomes a critical interface if a monitoring system parses logs based on that format.
 
-### 1.3. Sự khác biệt quan trọng
+### 1.3. Key Differences
 
-| Tiêu chí | Chất lượng nội tại | Hành vi quan sát được |
+| Criterion | Intrinsic Quality | Observable Behavior |
 | --- | --- | --- |
-| Trọng tâm | Cách tổ chức và triển khai | Kết quả và tác động khi thực thi |
-| Người thường đánh giá | Người phát triển, người bảo trì, người review | Người dùng, hệ thống tích hợp, kiểm thử, vận hành |
-| Ví dụ vấn đề | Logic lặp, đặt tên mơ hồ, phụ thuộc vòng, hàm khó kiểm thử | Tính tiền sai, API trả sai mã lỗi, ghi trùng đơn hàng |
-| Cách thu thập bằng chứng | Đọc mã, review thiết kế, phân tích tĩnh, thử thay đổi | Kiểm thử hành vi, kiểm thử tích hợp, đo hiệu năng, giám sát |
-| Kết quả mong đợi | Dễ hiểu và dễ phát triển an toàn | Thực hiện đúng yêu cầu trong điều kiện xác định |
+| Focus | How it is organized and implemented | Results and side effects during execution |
+| Typical evaluators | Developers, maintainers, reviewers | Users, integrated systems, QA, operations |
+| Example issues | Duplicated logic, vague naming, cyclic dependencies, hard-to-test functions | Wrong billing, API returning wrong error codes, duplicate order writes |
+| How evidence is gathered | Code reading, design review, static analysis, trial edits | Behavioral tests, integration tests, performance measurement, monitoring |
+| Expected outcome | Understandable and safe to evolve | Performs right against requirements under defined conditions |
 
-**Điểm mấu chốt:** Hai phiên bản có thể tạo ra cùng kết quả quan sát được nhưng có chất lượng nội tại khác nhau. Đồng thời, hai phiên bản đều được viết sạch sẽ vẫn có thể khác nhau về tính đúng đắn.
+**Key point:** Two versions can produce identical observable results yet differ in intrinsic quality. At the same time, two cleanly written versions can still differ in correctness.
 
-## 2. Ví dụ Java: cùng hành vi, khác cách triển khai
+## 2. Java Example: Same Behavior, Different Implementation
 
-Giả sử một cửa hàng có quy tắc tính phí vận chuyển:
+Suppose a store has the following shipping fee rule:
 
-- Tổng giá trị đơn hàng âm là đầu vào không hợp lệ.
-- Đơn hàng từ **500.000 VND** trở lên được miễn phí vận chuyển.
-- Các đơn hàng hợp lệ còn lại có phí vận chuyển **30.000 VND**.
+- Negative order subtotal is invalid input.
+- Orders of **500,000 VND** or more qualify for free shipping.
+- Other valid orders incur a **30,000 VND** shipping fee.
 
-Phiên bản đầu tiên chạy đúng quy tắc, nhưng có tên biến thiếu ý nghĩa, các giá trị số nằm trực tiếp trong biểu thức và một nhánh lồng nhau không cần thiết.
+The first version implements the rule accurately, yet has meaningless variable names, literal numbers directly in expressions, and an unnecessary nested branch.
 
-**Phiên bản A**
+**Version A**
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -79,7 +79,7 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-**Phiên bản B**
+**Version B**
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -98,30 +98,30 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-Ở phiên bản B:
+In Version B:
 
-1. *subtotalVnd* cho biết đầu vào biểu diễn số tiền và đơn vị tiền tệ.
-2. Các hằng số diễn đạt ý nghĩa nghiệp vụ của ngưỡng miễn phí và phí tiêu chuẩn.
-3. Kiểm tra đầu vào không hợp lệ được xử lý ngay, khiến đường xử lý chính ít lồng nhau hơn.
-4. Phần lựa chọn phí chỉ còn một biểu thức, dễ đối chiếu với quy tắc.
+1. *subtotalVnd* shows that the input represents a monetary amount and currency unit.
+2. Constants express the business meaning of the free-shipping threshold and standard fee.
+3. Invalid input validation is handled up front, making the main path less nested.
+4. Fee selection becomes a single expression, easy to cross-check against the rule.
 
-Đây là một **cải thiện chất lượng nội tại** ở phạm vi ví dụ: mã dễ đọc và dễ tìm chỗ sửa quy tắc hơn. Không nên suy ra rằng mọi lần sử dụng toán tử ba ngôi hoặc mọi lần tách hằng số đều làm mã tốt hơn; giá trị nằm ở sự rõ nghĩa trong ngữ cảnh.
+This is an **intrinsic quality improvement** within the scope of the example: the code is easier to read and easier to locate where rules are edited. Do not infer that every use of a ternary operator or every extracted constant makes code better; the value lies in clarity within context.
 
-Hai phiên bản có cùng hành vi theo hợp đồng đã nêu:
+Both versions share the same behavior under the stated contract:
 
-| Đầu vào (*subtotalVnd*) | Kết quả phiên bản A | Kết quả phiên bản B |
+| Input (*subtotalVnd*) | Version A Output | Version B Output |
 | ---: | ---: | ---: |
-| -1 | Ném *IllegalArgumentException* | Ném *IllegalArgumentException* |
-| 0 | 30.000 VND | 30.000 VND |
-| 499.999 | 30.000 VND | 30.000 VND |
-| 500.000 | 0 VND | 0 VND |
-| 500.001 | 0 VND | 0 VND |
+| -1 | Throws *IllegalArgumentException* | Throws *IllegalArgumentException* |
+| 0 | 30,000 VND | 30,000 VND |
+| 499,999 | 30,000 VND | 30,000 VND |
+| 500,000 | 0 VND | 0 VND |
+| 500,001 | 0 VND | 0 VND |
 
-Thông điệp ngoại lệ cũng được giữ nguyên trong hai phiên bản. Việc bảo toàn thông điệp có cần thiết hay không phụ thuộc vào hợp đồng thực tế; ở đây nó giúp đối chiếu đầy đủ.
+The exception message is also preserved across both versions. Whether preserving the exact message is necessary depends on the real contract; here it ensures a full comparison.
 
-### Một thay đổi nhỏ có thể làm sai hành vi
+### A Tiny Change Can Break Behavior
 
-Giả sử trong phiên bản B, lập trình viên vô tình thay điều kiện:
+Suppose in Version B a developer accidentally changes the condition:
 
 ~~~java
 return subtotalVnd > FREE_SHIPPING_FROM_VND
@@ -129,38 +129,38 @@ return subtotalVnd > FREE_SHIPPING_FROM_VND
         : STANDARD_SHIPPING_FEE_VND;
 ~~~
 
-Mã vẫn ngắn, vẫn dễ đọc, nhưng đơn hàng **đúng 500.000 VND** sẽ bị thu phí. Chỉ đổi một ký hiệu từ *lớn hơn hoặc bằng* thành *lớn hơn* đã tạo ra hồi quy hành vi (*behavioral regression*).
+The code remains short and readable, yet an order of **exactly 500,000 VND** gets charged a fee. Changing a single symbol from *greater than or equal to* to *greater than* introduced a *behavioral regression*.
 
-Vì vậy, **mã sạch không chứng minh mã đúng**. Mục tiêu khi cải tiến cấu trúc là tăng chất lượng nội tại **đồng thời bảo toàn hợp đồng hành vi** trong phạm vi thay đổi.
+Therefore, **clean code does not prove code is right**. The goal when improving structure is to raise intrinsic quality **while preserving the behavioral contract** within the change scope.
 
-## 3. Xác định chính xác những gì phải được bảo toàn
+## 3. Pinpointing Exactly What Must Be Preserved
 
-Phát biểu “không thay đổi hành vi” chỉ có ý nghĩa khi biết **ai quan sát**, **quan sát qua giao diện nào**, và **những điều gì đã được cam kết**.
+Saying "does not change behavior" only makes sense when you know **who observes**, **through which interface**, and **what has been committed to**.
 
-Ví dụ, khi tái cấu trúc một dịch vụ tạo đơn hàng, chỉ so sánh mã HTTP trả về là chưa đủ. Cần xác định thêm:
+For example, when refactoring an order-creation service, comparing only returned HTTP codes is not enough. You must also identify:
 
-| Khía cạnh | Câu hỏi cụ thể |
+| Aspect | Specific Questions |
 | --- | --- |
-| Giá trị phản hồi | Tổng tiền, mã đơn hàng và trạng thái có giữ nguyên quy tắc không? |
-| Kiểm tra dữ liệu | Đầu vào thiếu, sai định dạng hoặc trùng lặp có còn được xử lý đúng không? |
-| Tác động bền vững | Đơn hàng có được lưu đúng một lần, với dữ liệu chính xác không? |
-| Tác động tới hệ thống khác | Sự kiện đặt hàng hoặc email có được gửi đúng điều kiện không? |
-| Xử lý lỗi | Khi lưu thất bại, hệ thống có tránh để lại dữ liệu dở dang không? |
-| Điều kiện phi chức năng | Độ trễ, quyền truy cập và tính nhất quán có còn đáp ứng yêu cầu không? |
+| Response values | Do total amount, order ID, and status follow the same rules? |
+| Data validation | Are missing, malformed, or duplicate inputs still handled properly? |
+| Persistent effects | Is the order saved once with accurate data? |
+| Impact on other systems | Are order events or emails sent under the right conditions? |
+| Error handling | When saving fails, does the system avoid leaving partial data behind? |
+| Non-functional conditions | Do latency, access control, and consistency still meet requirements? |
 
-Một số chi tiết không nên bị “đóng băng” tùy tiện: tên biến, cách chia hàm hoặc thứ tự tính toán trung gian thuần túy thường là chi tiết triển khai. Ngược lại, thứ tự phát sự kiện có thể là hành vi quan sát được nếu bên nhận dựa vào thứ tự đó.
+Some details should not be frozen arbitrarily: variable names, how functions are split, or the order of purely intermediate computations are usually implementation details. By contrast, event emission order can be observable behavior if consumers rely on that ordering.
 
-Có thể diễn đạt quan hệ tương đương theo cách thực dụng:
+Equivalence can be stated pragmatically:
 
-> Với cùng những đầu vào và điều kiện môi trường nằm trong phạm vi cam kết, hai phiên bản được xem là tương đương về hành vi khi các quan sát quan trọng tại ranh giới đã chọn đều thỏa cùng hợp đồng.
+> Given identical inputs and environmental conditions within the committed scope, two versions are considered behaviorally equivalent when key observations at the chosen boundary satisfy the same contract.
 
-Điều này không yêu cầu hai phiên bản có cùng số dòng, cùng thuật toán hoặc cùng biểu diễn dữ liệu nội bộ. Nhưng nó cũng không có nghĩa rằng mọi khác biệt trong thời gian chạy hay tác động phụ đều được phép bỏ qua.
+This does not require both versions to have the same line count, algorithm, or internal data representation. Nor does it mean any runtime or side-effect difference can be ignored.
 
-## 4. Kiểm thử hành vi và đánh giá chất lượng nội tại bổ sung cho nhau
+## 4. Behavioral Testing and Intrinsic Quality Review Complement Each Other
 
-### 4.1. Kiểm thử xác minh các ví dụ quan sát được
+### 4.1. Tests Verify Observable Examples
 
-Với bài toán phí vận chuyển, có thể dùng JUnit 5 để kiểm tra các trường hợp điển hình và giá trị biên:
+For the shipping fee problem, JUnit 5 can test typical cases and boundary values:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -199,82 +199,82 @@ class ShippingFeeCalculatorTest {
 }
 ~~~
 
-Các bài kiểm thử này cung cấp bằng chứng có thể chạy lại rằng một số hành vi quan trọng được giữ nguyên. Giá trị biên 500.000 VND đặc biệt hữu ích vì nó phát hiện lỗi đổi toán tử so sánh. Tuy nhiên, **kiểm thử không thể tự nó chứng minh hai chương trình tương đương cho mọi đầu vào và mọi môi trường**; mức độ tin cậy phụ thuộc vào chất lượng bộ ca kiểm thử và hiểu biết về hợp đồng.
+These tests provide repeatable evidence that key behaviors remain intact. The 500,000 VND boundary value is especially useful because it catches swapping the comparison operator. Still, **testing alone cannot prove two programs equivalent for every input and environment**; confidence depends on test case quality and contract understanding.
 
-Với hệ thống có cơ sở dữ liệu hoặc tích hợp, kiểm thử cấp đơn vị chưa đủ để kiểm tra tất cả tác động. Nên kết hợp các mức kiểm thử phù hợp: kiểm thử thành phần, hợp đồng API, tích hợp và luồng nghiệp vụ đầu cuối.
+For systems with databases or integrations, unit tests are not enough to check all side effects. Combine appropriate test levels: component tests, API contract tests, integration tests, and end-to-end business flows.
 
-### 4.2. Đánh giá nội tại cần bằng chứng khác
+### 4.2. Evaluating Intrinsic Quality Requires Different Evidence
 
-Các bài kiểm thử đều xanh không trả lời trực tiếp những câu hỏi như:
+All-green tests do not directly answer questions like:
 
-- Quy tắc phí vận chuyển có bị lặp ở nhiều nơi không?
-- Một thay đổi nhỏ có buộc sửa hàng loạt lớp không?
-- Tên phương thức có làm người đọc hiểu sai nghiệp vụ không?
-- Có thể kiểm thử quy tắc mà không phải khởi động toàn bộ hạ tầng không?
+- Is the shipping fee rule duplicated in multiple places?
+- Does one small change force edits across dozens of classes?
+- Do method names mislead readers about the business domain?
+- Can the rule be tested without booting the entire infrastructure?
 
-Để đánh giá các vấn đề đó, cần đọc mã, review thiết kế và xem cách thay đổi lan truyền. Công cụ phân tích tĩnh có thể hỗ trợ phát hiện mã lặp, độ phức tạp hoặc các phụ thuộc đáng ngờ, nhưng số lượng cảnh báo chỉ là **tín hiệu cần xem xét**, không phải kết luận tuyệt đối về chất lượng thiết kế.
+To assess those issues, you need code reading, design reviews, and observing how changes propagate. Static analysis tools can help spot duplicated code, complexity, or suspicious dependencies, yet warning counts are **signals to inspect**, not absolute verdicts on design quality.
 
-Một bộ kiểm thử tốt có thể cùng tồn tại với thiết kế khó bảo trì; một cấu trúc tốt cũng có thể tồn tại cùng các lỗi nghiệp vụ chưa được kiểm thử.
+A strong test suite can coexist with a hard-to-maintain design; a clean structure can also coexist with untested business bugs.
 
-## 5. Tái cấu trúc, sửa lỗi và thay đổi tính năng
+## 5. Refactoring, Bug Fixing, and Feature Changes
 
-Ba loại công việc này có mục tiêu khác nhau:
+These three types of work have distinct goals:
 
-| Hoạt động | Điều cần thay đổi | Điều cần kiểm soát |
+| Activity | What Should Change | What Must Be Controlled |
 | --- | --- | --- |
-| **Tái cấu trúc** (*refactoring*) | Cấu trúc bên trong: tên, hàm, mô-đun, phụ thuộc | Giữ nguyên hành vi thuộc hợp đồng hiện hành |
-| **Sửa lỗi** (*bug fix*) | Hành vi hiện tại đang vi phạm yêu cầu | Chỉ thay đổi kết quả sai và tránh hồi quy ở phần đúng |
-| **Phát triển tính năng** (*feature development*) | Bổ sung hoặc điều chỉnh hành vi theo yêu cầu mới | Giữ tương thích ở các phần không được chủ đích thay đổi |
+| **Refactoring** | Internal structure: names, functions, modules, dependencies | Preserve behavior covered by the current contract |
+| **Bug fix** | Current behavior that violates requirements | Change only wrong outcomes and avoid regressions on right ones |
+| **Feature development** | Add or adjust behavior per new requirements | Maintain compatibility in areas not intentionally altered |
 
-Ví dụ:
+Examples:
 
-- Đổi tên *amount* thành *subtotalVnd* và đưa ngưỡng miễn phí vào hằng số là tái cấu trúc.
-- Sửa điều kiện sai *lớn hơn* thành *lớn hơn hoặc bằng* theo quy tắc đã có là sửa lỗi.
-- Đổi ngưỡng miễn phí từ 500.000 lên 600.000 VND theo chính sách mới là thay đổi tính năng.
+- Renaming *amount* to *subtotalVnd* and moving the free-shipping threshold into a constant is refactoring.
+- Fixing a faulty *greater than* condition to *greater than or equal to* per existing rules is a bug fix.
+- Changing the free-shipping threshold from 500,000 to 600,000 VND for a new policy is a feature change.
 
-Trong thực tế, một nhánh công việc có thể chứa cả ba loại thay đổi. Khi đó, nên làm rõ mục tiêu và tạo bằng chứng kiểm thử phù hợp cho từng phần, tránh gọi mọi thay đổi là “refactor” để bỏ qua việc kiểm tra hành vi.
+In practice, one branch of work may contain all three changes. When it does, clarify goals and provide test evidence suited to each part, avoiding calling every edit a "refactor" to skip behavioral checks.
 
-## 6. Các tình huống dễ hiểu nhầm
+## 6. Common Misunderstandings
 
-**“Chạy đúng là đủ tốt.”** Một chương trình có thể trả kết quả đúng nhưng chứa logic trùng lặp, phụ thuộc chằng chịt và các quy tắc khó phát hiện. Những vấn đề này làm chi phí và rủi ro của thay đổi tương lai tăng lên, dù người dùng chưa thấy lỗi.
+**"Running correctly is good enough."** A program can return right outputs while containing duplicated logic, tangled dependencies, and hidden rules. These issues raise the cost and risk of future changes even before users see a bug.
 
-**“Mã đẹp thì chắc chắn đúng.”** Cách đặt tên và phân tách hợp lý giúp lập luận, nhưng không đảm bảo quy tắc nghiệp vụ, quyền truy cập hay phép tính đã đúng. Lỗi tại ngưỡng 500.000 VND ở ví dụ trên minh họa điều này.
+**"Clean code is definitely right."** Sensible naming and separation aid reasoning, yet do not guarantee business rules, access checks, or math are accurate. The 500,000 VND threshold bug above illustrates this.
 
-**“Hành vi chỉ là giá trị trả về.”** Một API có thể trả đúng phản hồi nhưng ghi dữ liệu hai lần hoặc gửi hai email. Những tác động này cũng là hành vi quan sát được tại ranh giới tích hợp.
+**"Behavior is just the return value."** An API can return the right response while writing data twice or sending two emails. Those side effects are also observable behavior at integration boundaries.
 
-**“Tất cả chi tiết triển khai đều không quan sát được.”** Nếu thay đổi thứ tự xử lý khiến giao dịch chậm vượt cam kết, hoặc việc thay đổi log làm hỏng hệ thống cảnh báo đang phụ thuộc vào log đó, ảnh hưởng đã vượt ra ngoài cấu trúc nội bộ thuần túy.
+**"All implementation details are unobservable."** If reordering steps slows a transaction past its SLA, or altering log lines breaks an alerting system relying on them, the effect extends beyond purely internal structure.
 
-**“Càng nhiều lớp và mẫu thiết kế thì chất lượng nội tại càng cao.”** Trừu tượng hóa không đúng chỗ làm mã khó tìm kiếm và khó thay đổi. Chọn mức phân tách dựa trên trách nhiệm, biến động dự kiến và nhu cầu kiểm thử.
+**"More classes and design patterns mean higher intrinsic quality."** Misplaced abstraction makes code harder to search and modify. Choose separation based on responsibilities, expected volatility, and testing needs.
 
-## 7. Quy trình thực hành khi cải thiện mã
+## 7. Practical Workflow When Improving Code
 
-Khi muốn nâng chất lượng nội tại của một thành phần đang hoạt động:
+When improving the intrinsic quality of a working component:
 
-1. **Viết rõ hợp đồng hiện tại:** đầu vào hợp lệ, kết quả, lỗi, tác động phụ và các ràng buộc đáng kể.
-2. **Xác định điểm rủi ro:** giá trị biên, dữ liệu rỗng, lỗi tích hợp, trường hợp đồng thời hoặc các tác động không thể dễ dàng hoàn tác.
-3. **Tạo bằng chứng hành vi:** bổ sung hoặc rà soát các kiểm thử phản ánh yêu cầu. Ghi nhận số đo phi chức năng nếu công việc có nguy cơ tác động đến chúng.
-4. **Cải thiện một phần cấu trúc có mục đích:** đổi tên, giảm lặp, chia trách nhiệm hoặc đơn giản hóa luồng điều khiển để giải quyết vấn đề nội tại cụ thể.
-5. **Kiểm chứng lại:** chạy kiểm thử liên quan, review những khác biệt bên ngoài và xem xét kết quả phân tích tĩnh. Khi cần, đo lại hiệu năng và kiểm tra tích hợp.
-6. **Đánh giá kết quả bằng khả năng thay đổi thực tế:** mã mới có khiến quy tắc dễ tìm, dễ giải thích, dễ sửa và dễ kiểm thử hơn không?
+1. **State the current contract clearly:** valid inputs, outputs, errors, side effects, and significant constraints.
+2. **Identify risk points:** boundary values, empty data, integration errors, concurrency cases, or irreversible effects.
+3. **Create behavioral evidence:** add or review tests reflecting requirements. Record non-functional metrics if the work risks affecting them.
+4. **Make a purposeful structural improvement:** rename, reduce duplication, separate responsibilities, or simplify control flow to address a specific internal issue.
+5. **Re-verify:** run relevant tests, review external differences, and inspect static analysis results. When needed, re-measure performance and run integration checks.
+6. **Judge outcomes by real changeability:** does the new code make rules easier to find, explain, edit, and test?
 
-Không nên lấy số dòng bị giảm, tỉ lệ bao phủ kiểm thử hay số cảnh báo tĩnh làm mục tiêu duy nhất. Chúng có ích khi hỗ trợ một nhận định dựa trên hợp đồng và ngữ cảnh cụ thể.
+Do not treat line-count reduction, test coverage percentage, or static warning counts as the sole goal. They help when supporting a judgment grounded in contracts and specific context.
 
-## 8. Tình huống luyện tập
+## 8. Practice Scenario
 
-Một hệ thống đăng ký tài khoản luôn trả HTTP 201 sau khi tạo người dùng. Nhóm phát triển thay một phương thức dài bằng nhiều phương thức nhỏ có tên rõ ràng. Kiểm thử API vẫn xác nhận mã 201 và cấu trúc JSON như cũ. Sau khi triển khai, mỗi lần đăng ký lại gửi hai email chào mừng.
+An account registration system always returns HTTP 201 after creating a user. The team replaces one long method with several small, clearly named methods. API tests still confirm status 201 and the same JSON structure. After deployment, every registration sends two welcome emails.
 
-**Hãy thử trả lời:**
+**Try answering:**
 
-1. Chất lượng nội tại có thể đã được cải thiện ở điểm nào?
-2. Hành vi quan sát được nào đã thay đổi?
-3. Vì sao chỉ kiểm tra HTTP 201 và nội dung JSON không phát hiện được lỗi?
-4. Cần bổ sung bằng chứng gì trước lần chỉnh sửa tiếp theo?
+1. Where might intrinsic quality have improved?
+2. What observable behavior changed?
+3. Why did checking only HTTP 201 and JSON content miss the bug?
+4. What evidence should be added before the next edit?
 
-**Gợi ý đối chiếu:** Việc tách phương thức có thể cải thiện tính dễ đọc và phân tách trách nhiệm, nhưng phải review thiết kế thực tế mới kết luận được. Gửi hai email thay vì một là thay đổi hành vi tại ranh giới với dịch vụ gửi thư. Bộ kiểm thử chỉ quan sát phản hồi API nên bỏ sót tác động phụ. Nên có kiểm thử tích hợp hoặc kiểm thử với cổng gửi email giả để xác nhận số lần gửi, điều kiện gửi và cách xử lý lỗi.
+**Comparison hints:** Splitting methods may improve readability and separation of responsibilities, though actual design review is needed to confirm. Sending two emails instead of one is a behavioral change at the mail-service boundary. Tests observing only the API response missed side effects. Add integration tests or tests with a fake email gateway to verify send count, send conditions, and error handling.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **Chất lượng nội tại** trả lời câu hỏi hệ thống có dễ hiểu, dễ kiểm thử và dễ thay đổi một cách an toàn không.
-- **Hành vi quan sát được** trả lời câu hỏi hệ thống thực sự trả gì và gây ra những tác động nào trong phạm vi hợp đồng.
-- **Tái cấu trúc tốt** cải thiện tổ chức bên trong trong khi bảo toàn các cam kết hành vi; **kiểm thử tốt** giúp phát hiện sai lệch, nhưng không thay thế việc review chất lượng nội tại.
-- **Chất lượng phần mềm cần cả hai góc nhìn:** đáp ứng yêu cầu hiện tại và giữ khả năng đáp ứng yêu cầu tương lai.
+- **Intrinsic quality** answers whether the system is easy to understand, test, and modify safely.
+- **Observable behavior** answers what the system actually returns and what side effects it produces within the contract.
+- **Good refactoring** improves internal organization while preserving behavioral commitments; **good testing** catches drift, yet does not replace reviewing intrinsic quality.
+- **Software quality requires both perspectives:** meeting current requirements and retaining the ability to meet future ones.

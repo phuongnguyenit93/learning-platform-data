@@ -1,82 +1,82 @@
-# Shutdown hook, tín hiệu hệ điều hành và cơ chế dừng bằng script
+# Shutdown Hooks, OS Signals, and Script-Based Shutdown Mechanisms
 
-Một Tomcat instance không nên được dừng bằng cách kết thúc tiến trình Java ngay khi người vận hành muốn ngừng dịch vụ. Trước khi JVM thoát, Tomcat cần dừng nhận công việc mới, dừng các thành phần container, thông báo cho ứng dụng web đóng tài nguyên và giải phóng các kết nối, thread cùng tài nguyên runtime. Nếu tiến trình bị kết thúc cưỡng bức, những bước dọn dẹp này có thể không chạy.
+A Tomcat instance should not be stopped simply by terminating the Java process immediately when an operator wants to take the service down. Before the JVM exits, Tomcat must stop accepting new work, stop container components, notify web applications to close resources, and release connections, threads, and runtime resources. If the process is terminated forcefully, these cleanup steps may not run.
 
-Tomcat hỗ trợ nhiều cách dừng: gửi lệnh qua shutdown port bằng `shutdown.sh`/`shutdown.bat`, yêu cầu JVM dừng bằng tín hiệu hệ điều hành như `SIGTERM`, hoặc dùng service manager của Windows/Linux/container. Java shutdown hook và lifecycle callback của ứng dụng tham gia vào quá trình này ở những phạm vi khác nhau. Hiểu rõ từng cơ chế giúp thiết kế thời gian chờ, xử lý request đang chạy và tránh mất dữ liệu khi deploy hoặc bảo trì.
+Tomcat supports several stop mechanisms: sending a command over the shutdown port via `shutdown.sh`/`shutdown.bat`, asking the JVM to stop via an OS signal like `SIGTERM`, or using a service manager on Windows/Linux/containers. Java shutdown hooks and application lifecycle callbacks participate in this process at distinct scopes. Understanding each mechanism helps you budget wait times, handle in-flight requests, and avoid data loss during deployments or maintenance.
 
-## 1. Một lần shutdown gồm những giai đoạn nào?
+## 1. What Phases Make Up a Shutdown?
 
-### 1.1. Mục tiêu của graceful shutdown
+### 1.1. Goal of Graceful Shutdown
 
-Graceful shutdown là quá trình dừng dịch vụ có kiểm soát. Một quy trình tốt thường cần:
+Graceful shutdown is the controlled termination of a service. A solid procedure typically requires:
 
-1. Ngừng đưa request mới tới instance sắp dừng.
-2. Cho request đang xử lý có thời gian hoàn thành trong giới hạn đã định.
-3. Yêu cầu Tomcat dừng Server và các Service/Connector/Container.
-4. Cho ứng dụng thực hiện cleanup: dừng scheduler, executor, consumer, flush dữ liệu và đóng resource.
-5. Xác nhận tiến trình Java đã thoát và service manager ghi nhận trạng thái stopped.
+1. Stopping new requests from reaching the instance about to stop.
+2. Giving in-flight requests time to finish within a defined limit.
+3. Instructing Tomcat to stop Server and its Services/Connectors/Containers.
+4. Allowing applications to perform cleanup: stopping schedulers, executors, consumers, flushing data, and closing resources.
+5. Verifying the Java process exited and the service manager recorded the stopped state.
 
-Graceful shutdown không có nghĩa Tomcat chờ vô hạn cho mọi request. Hệ thống phải đặt giới hạn thời gian; khi quá hạn, service manager hoặc người vận hành có thể phải kết thúc tiến trình. Vì vậy, thời gian chờ cần phù hợp với thời lượng request dài nhất được hỗ trợ và thời gian cleanup thực tế.
+Graceful shutdown does not mean Tomcat waits indefinitely for every request. Systems must enforce time limits; once expired, the service manager or operator may have to terminate the process. Therefore, wait limits should match the longest supported request duration and actual cleanup time.
 
-### 1.2. Luồng dừng ở mức kiến trúc
+### 1.2. Architectural Shutdown Flow
 
-Sơ đồ sau mô tả luồng tổng quát của một Tomcat standalone:
+The diagram below depicts the general flow for standalone Tomcat:
 
 ```mermaid
 sequenceDiagram
     participant LB as Load balancer
     participant OP as Script / Service manager
     participant S as Tomcat Server
-    participant C as Connector và Container
+    participant C as Connector and Container
     participant A as Web application
     participant J as JVM
 
-    LB->>LB: Drain instance, ngừng gửi request mới
-    OP->>S: Gửi shutdown command hoặc SIGTERM
-    alt Shutdown port nhận đúng command
-        S-->>OP: Server.await() kết thúc chờ
-        S->>C: Catalina yêu cầu dừng Server
-    else JVM nhận tín hiệu dừng
-        J->>J: Bắt đầu JVM shutdown sequence
-        J->>S: Catalina shutdown hook dừng Server nếu cần
+    LB->>LB: Drain instance, stop sending new requests
+    OP->>S: Send shutdown command or SIGTERM
+    alt Shutdown port receives valid command
+        S-->>OP: Server.await() finishes waiting
+        S->>C: Catalina initiates Server stop
+    else JVM receives termination signal
+        J->>J: Begin JVM shutdown sequence
+        J->>S: Catalina shutdown hook stops Server if needed
     end
-    S->>C: Dừng Service, Connector và Container
-    C->>A: Dừng Context và thành phần ứng dụng
-    A-->>C: Callback cleanup và đóng tài nguyên
-    C-->>S: Hoàn tất các bước stop/destroy
-    S-->>J: Hoàn tất vòng đời Catalina
-    J->>J: JVM kết thúc
+    S->>C: Stop Service, Connector, and Container
+    C->>A: Stop Context and application components
+    A-->>C: Cleanup callbacks and close resources
+    C-->>S: Complete stop/destroy steps
+    S-->>J: Complete Catalina lifecycle
+    J->>J: JVM exits
 ```
 
-Đây là sơ đồ giản lược để hiểu các ranh giới. Thứ tự lifecycle nội bộ chi tiết phụ thuộc phiên bản Tomcat và cấu hình thành phần. Điểm quan trọng là shutdown port, JVM shutdown hook và callback của ứng dụng thực hiện công việc ở các lớp khác nhau.
+This is a simplified diagram to clarify boundaries. Exact internal lifecycle ordering depends on Tomcat version and component configuration. The key point is that the shutdown port, JVM shutdown hook, and application callbacks perform work at separate layers.
 
-### 1.3. Shutdown toàn Tomcat khác với stop một ứng dụng
+### 1.3. Shutting Down All of Tomcat vs. Stopping One Application
 
-Tomcat Manager có thao tác Stop để dừng một Context, tức một web application. Khi đó JVM và các ứng dụng khác vẫn chạy. Ngược lại, `shutdown.sh` hoặc lệnh dừng service yêu cầu dừng toàn bộ Tomcat instance, gồm tất cả Host/Context và Connector thuộc Server đó.
+Tomcat Manager has a Stop action to stop a single Context—one web application. In that case, the JVM and other applications continue running. By contrast, `shutdown.sh` or a service stop command instructs the entire Tomcat instance to stop, including all Hosts/Contexts and Connectors belonging to that Server.
 
-Do đó:
+Accordingly:
 
-- Dùng lifecycle callback của ứng dụng để xử lý stop/redeploy một Context.
-- Dùng shutdown hook của JVM hoặc cơ chế dừng Server để xử lý kết thúc toàn bộ tiến trình Tomcat.
-- Không dùng thao tác Stop trên Tomcat Manager để thay thế việc dừng JVM khi cần bảo trì cả instance.
+- Use application lifecycle callbacks to handle stopping/redeploying a single Context.
+- Use JVM shutdown hooks or Server stop mechanisms to handle terminating the entire Tomcat process.
+- Never use Tomcat Manager's Stop action as a substitute for stopping the JVM when maintaining the whole instance.
 
-## 2. Shutdown hook của Java là gì?
+## 2. What Is a Java Shutdown Hook?
 
-### 2.1. JVM shutdown sequence
+### 2.1. JVM Shutdown Sequence
 
-Java cung cấp API `Runtime.addShutdownHook(Thread)` để đăng ký một thread chạy khi JVM bắt đầu quá trình shutdown. Có thể lấy Runtime hiện tại bằng `Runtime.getRuntime()`.
+Java provides the `Runtime.addShutdownHook(Thread)` API to register a thread that runs when the JVM begins its shutdown process. You obtain the current Runtime via `Runtime.getRuntime()`.
 
-JVM có thể bắt đầu shutdown sequence trong các trường hợp chính:
+The JVM can begin its shutdown sequence primarily when:
 
-- Các non-daemon thread kết thúc hết và JVM không còn công việc để chạy.
-- Ứng dụng gọi `System.exit()` hoặc `Runtime.exit()`.
-- JVM nhận một số sự kiện bên ngoài, chẳng hạn tín hiệu interrupt hoặc tín hiệu hệ điều hành mà JVM xử lý như yêu cầu shutdown.
+- All non-daemon threads exit and the JVM has no remaining work.
+- The application calls `System.exit()` or `Runtime.exit()`.
+- The JVM receives certain external events, such as interrupt signals or OS signals handled by the JVM as a shutdown request.
 
-Khi shutdown sequence bắt đầu, JVM khởi chạy các hook đã đăng ký. Các hook chạy đồng thời; thứ tự khởi chạy không được bảo đảm. Sau khi các hook hoàn tất, JVM mới kết thúc.
+When the shutdown sequence begins, the JVM launches all registered hooks. Hooks run concurrently; startup order among hooks is not guaranteed. Only after all hooks finish does the JVM terminate.
 
-### 2.2. Ví dụ đăng ký shutdown hook
+### 2.2. Example Registering a Shutdown Hook
 
-Ví dụ sau phù hợp với một chương trình Java độc lập có executor riêng:
+The following example suits a standalone Java program with its own executor:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -103,116 +103,116 @@ public class StandaloneWorker {
             }, "worker-shutdown")
         );
 
-        // Khởi động công việc của chương trình độc lập tại đây.
+        // Start standalone program work here.
     }
 }
 ```
 
-Hook yêu cầu executor ngừng nhận task mới, chờ tối đa 10 giây cho task đang chạy rồi yêu cầu dừng mạnh hơn. Thời gian này chỉ là ví dụ; cần chọn theo công việc thực tế. `shutdownNow()` gửi interrupt tới các task đang chạy, nhưng không thể bảo đảm task sẽ dừng nếu code bỏ qua interrupt hoặc đang mắc trong một lời gọi không thể ngắt.
+The hook asks the executor to stop accepting new tasks, waits up to 10 seconds for running tasks, and then requests a harder stop. This duration is illustrative only; choose it based on actual work. `shutdownNow()` sends interrupts to running tasks, but cannot guarantee tasks stop if code ignores interrupts or is stuck inside an uninterruptible call.
 
-### 2.3. Những giới hạn quan trọng của shutdown hook
+### 2.3. Important Limitations of Shutdown Hooks
 
-Shutdown hook chạy ở thời điểm JVM đang kết thúc, nên phải được viết cẩn thận:
+Shutdown hooks run while the JVM is terminating, so they must be written carefully:
 
-- Không dựa vào thứ tự giữa nhiều hook. Các hook có thể chạy đồng thời.
-- Tránh deadlock và tránh chờ vô hạn một thread hoặc lock khác.
-- Không phụ thuộc mù quáng vào service có thể đã bắt đầu shutdown, ví dụ executor hoặc logging subsystem của thư viện khác.
-- Không mở giao diện hoặc yêu cầu người dùng tương tác.
-- Giữ công việc cleanup ngắn, có timeout và có log trạng thái.
-- Bắt và xử lý exception phù hợp; exception trong một hook không bảo đảm JVM dừng các hook còn lại.
+- Do not rely on ordering among multiple hooks. Hooks can run concurrently.
+- Avoid deadlocks and avoid waiting indefinitely on another thread or lock.
+- Do not blindly depend on services that may already be shutting down, such as executors or logging subsystems of other libraries.
+- Do not open UIs or prompt for user interaction.
+- Keep cleanup work short, bounded by timeouts, and logged with status.
+- Catch and handle exceptions appropriately; an exception in one hook does not guarantee the JVM stops remaining hooks.
 
-JVM không thể bảo đảm hook chạy nếu tiến trình bị kết thúc cưỡng bức, JVM crash hoặc native process bị terminate trực tiếp. `Runtime.halt()` cũng kết thúc JVM mà không chạy hook. Vì vậy, hook là cơ chế cleanup cho shutdown có kiểm soát, không phải cơ chế bảo đảm dữ liệu luôn được lưu trong mọi tình huống.
+The JVM cannot guarantee hooks run if the process is forcefully terminated, the JVM crashes, or the native process is killed directly. `Runtime.halt()` also exits the JVM without running hooks. Therefore, hooks are a cleanup mechanism for controlled shutdowns, not a guarantee that data will always be saved in every failure mode.
 
-## 3. Shutdown hook của Catalina trong Tomcat
+## 3. Catalina's Shutdown Hook in Tomcat
 
-### 3.1. Tomcat có hook riêng
+### 3.1. Tomcat Has Its Own Hook
 
-Tomcat có lớp `org.apache.catalina.startup.Catalina` để khởi động và dừng Catalina. API của lớp này có `CatalinaShutdownHook`, một shutdown hook thực hiện clean shutdown nếu cần. Điều này giúp Tomcat dọn dẹp Server khi JVM bắt đầu shutdown từ một sự kiện bên ngoài.
+Tomcat uses `org.apache.catalina.startup.Catalina` to start and stop Catalina. This class provides `CatalinaShutdownHook`, a shutdown hook that performs a clean shutdown when needed. This enables Tomcat to clean up Server when the JVM begins shutting down from an external event.
 
-Trong luồng startup thông thường, Tomcat đọc `server.xml`, tạo và khởi động Server. Main thread chờ trong `await()` để nhận tín hiệu shutdown. Khi nhận đúng lệnh qua shutdown port, Server dừng và được destroy; sau đó JVM kết thúc.
+In a normal startup flow, Tomcat reads `server.xml`, creates, and starts Server. The main thread waits in `await()` for a shutdown signal. Upon receiving a matching command on the shutdown port, Server stops and is destroyed; the JVM then exits.
 
-Hai đường đi thường gặp:
+Two common paths:
 
-1. **Shutdown command:** `Server.await()` nhận command hợp lệ, trả khỏi trạng thái chờ; Catalina thực hiện stop/destroy Server rồi JVM thoát.
-2. **JVM shutdown:** JVM bắt đầu shutdown sequence do tín hiệu hoặc lệnh exit; Catalina shutdown hook gọi quá trình dừng Catalina nếu Server vẫn cần được dừng.
+1. **Shutdown command:** `Server.await()` receives a valid command and returns from waiting; Catalina executes Server stop/destroy and the JVM exits.
+2. **JVM shutdown:** The JVM begins its shutdown sequence due to a signal or exit call; Catalina's shutdown hook invokes Catalina's stop process if Server still needs to be stopped.
 
-Không nên nhầm Catalina shutdown hook với một hook mà mỗi WAR tự đăng ký. Catalina quản lý vòng đời toàn Tomcat instance; ứng dụng web có lifecycle callback riêng.
+Do not confuse Catalina's shutdown hook with a hook registered by each individual WAR. Catalina manages the lifecycle of the entire Tomcat instance; web applications have their own lifecycle callbacks.
 
-### 3.2. Các thành phần được dừng
+### 3.2. Components Stopped
 
-Khi Server dừng, Tomcat điều phối việc dừng các Service và các thành phần con. Ở mức vận hành, cần quan tâm:
+When Server stops, Tomcat coordinates stopping Services and child components. Operationally, pay attention to:
 
-- **Connector:** ngừng phục vụ kết nối mới và giải phóng endpoint/protocol handler.
-- **Engine/Host/Context:** dừng các container và ứng dụng thuộc instance.
-- **Servlet/filter/listener:** chạy lifecycle callback theo Servlet specification và cấu hình ứng dụng.
-- **Session manager:** dừng quản lý session và thực hiện các hành vi lưu/cleanup được cấu hình.
-- **JNDI/DataSource:** giải phóng resource do container quản lý theo lifecycle của Context/Server.
-- **Executor và utility thread:** dừng các thread do Tomcat quản lý; ứng dụng vẫn phải dọn thread do chính nó tạo.
+- **Connector:** stops serving new connections and releases endpoint/protocol handlers.
+- **Engine/Host/Context:** stops containers and applications belonging to the instance.
+- **Servlets/filters/listeners:** execute lifecycle callbacks per the Servlet specification and application configuration.
+- **Session manager:** stops session management and performs configured persistence/cleanup actions.
+- **JNDI/DataSource:** releases container-managed resources per Context/Server lifecycle.
+- **Executors and utility threads:** stops Tomcat-managed threads; applications must still clean up threads they created themselves.
 
-Đừng giả định Tomcat có thể đóng mọi thread do ứng dụng hoặc thư viện bên thứ ba tạo. Nếu ứng dụng tự tạo scheduler, thread pool, consumer hoặc socket, ứng dụng phải tự quản lý vòng đời của chúng.
+Never assume Tomcat can close every thread spawned by an application or third-party library. If an application spawns schedulers, thread pools, consumers, or sockets, the application must manage their lifecycles itself.
 
-## 4. Tín hiệu hệ điều hành và cách JVM phản ứng
+## 4. OS Signals and How the JVM Reacts
 
-### 4.1. Các tín hiệu thường gặp trên Linux/Unix
+### 4.1. Common Signals on Linux/Unix
 
-| Signal | Ý nghĩa vận hành | Tác động thường thấy với JVM HotSpot |
+| Signal | Operational Meaning | Typical Effect on HotSpot JVM |
 |---|---|---|
-| `SIGTERM` | Yêu cầu tiến trình kết thúc có kiểm soát | Bắt đầu JVM shutdown sequence và chạy shutdown hook nếu JVM đang xử lý signal bình thường |
-| `SIGINT` | Interrupt, thường đến từ `Ctrl+C` trong terminal | Có thể bắt đầu JVM shutdown sequence và chạy hook |
-| `SIGHUP` | Hangup; thường gắn với terminal/session hoặc quản lý tiến trình | JDK có thể dùng signal này để kích hoạt shutdown hook; không nên mặc định dùng nó như lệnh reload Tomcat |
-| `SIGQUIT` (`kill -3`) | Yêu cầu dump thông tin thread | HotSpot thường ghi thread dump ra standard error; không phải lệnh shutdown thông thường |
-| `SIGKILL` (`kill -9`) | Kết thúc tiến trình ngay lập tức | JVM không thể xử lý signal; shutdown hook không chạy |
-| `SIGSTOP` | Tạm dừng tiến trình | Tiến trình bị dừng lập lịch; không chạy cleanup và không thoát |
+| `SIGTERM` | Requests controlled process termination | Starts JVM shutdown sequence and runs shutdown hooks if JVM handles signals normally |
+| `SIGINT` | Interrupt, commonly from `Ctrl+C` in a terminal | Can start JVM shutdown sequence and run hooks |
+| `SIGHUP` | Hangup; typically tied to terminal/session or process control | JDK may use this signal to trigger shutdown hooks; do not assume it reloads Tomcat |
+| `SIGQUIT` (`kill -3`) | Requests thread dump output | HotSpot typically writes thread dumps to standard error; not a normal shutdown command |
+| `SIGKILL` (`kill -9`) | Terminates process immediately | JVM cannot handle the signal; shutdown hooks do not run |
+| `SIGSTOP` | Pauses process | Process stops being scheduled; runs no cleanup and does not exit |
 
-Các signal JVM xử lý có thể phụ thuộc hệ điều hành, phiên bản JDK và tùy chọn runtime. Đặc biệt, tùy chọn `-Xrs` giảm việc JVM sử dụng signal của hệ điều hành; khi bật, shutdown hook có thể không chạy khi nhận `SIGTERM`, `SIGINT`, `SIGHUP` hoặc `SIGQUIT` theo mapping thông thường của JDK. Chỉ dùng `-Xrs` khi đã hiểu tác động tới vận hành và có cơ chế dừng khác được kiểm thử.
+Signals handled by the JVM can depend on OS, JDK version, and runtime flags. In particular, the `-Xrs` option reduces OS signal usage by the JVM; when enabled, shutdown hooks may not run on `SIGTERM`, `SIGINT`, `SIGHUP`, or `SIGQUIT` under standard JDK mappings. Use `-Xrs` only after understanding its operational impact and testing an alternative stop mechanism.
 
-### 4.2. `SIGTERM` và `SIGKILL` khác nhau thế nào?
+### 4.2. How Do `SIGTERM` and `SIGKILL` Differ?
 
-`SIGTERM` là yêu cầu kết thúc. JVM có cơ hội bắt đầu shutdown sequence, chạy Catalina hook và cleanup của ứng dụng. `SIGKILL` là lệnh kết thúc cưỡng bức ở cấp kernel; tiến trình không thể bắt hoặc bỏ qua nó.
+`SIGTERM` is a termination request. The JVM gets the chance to start its shutdown sequence, run Catalina hooks, and run application cleanup. `SIGKILL` is a kernel-level forced kill; processes cannot catch or ignore it.
 
-Ví dụ:
+Example:
 
 ```bash
-# Gửi yêu cầu dừng tới đúng PID Tomcat
+# Send termination request to the exact Tomcat PID
 kill -TERM "$TOMCAT_PID"
 
-# Chỉ dùng khi tiến trình bị treo và đã hết thời gian xử lý
+# Use only when process is hung and deadline has expired
 kill -KILL "$TOMCAT_PID"
 ```
 
-Không dùng `kill -9` ngay từ đầu. Nó có thể làm mất log buffer chưa flush, task đang xử lý, trạng thái session chưa lưu hoặc giao dịch ứng dụng chưa hoàn tất. Nếu tiến trình bị `SIGKILL`, database vẫn có thể rollback transaction chưa commit, nhưng file, message hoặc hệ thống ngoài đã thay đổi có thể cần quy trình phục hồi riêng.
+Never use `kill -9` right away. It can lose unflushed log buffers, in-flight tasks, unsaved session state, or incomplete application transactions. If a process receives `SIGKILL`, the database may still roll back uncommitted transactions, while already-modified files, messages, or external systems may need dedicated recovery procedures.
 
-### 4.3. Thread dump không phải shutdown
+### 4.3. Thread Dump Is Not Shutdown
 
-Trên HotSpot, `SIGQUIT` thường được dùng để ghi thread dump. Ví dụ:
+On HotSpot, `SIGQUIT` is commonly used to emit thread dumps. Example:
 
 ```bash
 kill -QUIT "$TOMCAT_PID"
 ```
 
-Lệnh này yêu cầu JVM xuất thông tin thread để chẩn đoán; nó không phải cách dừng Tomcat. Khi shutdown bị treo, thread dump có thể giúp phát hiện thread đang chờ JDBC, deadlock, executor không kết thúc hoặc task giữ lock.
+This command asks the JVM to print thread diagnostics; it is not a way to stop Tomcat. When shutdown hangs, thread dumps help uncover threads waiting on JDBC, deadlocks, unstopped executors, or tasks holding locks.
 
-Trên các JDK hỗ trợ attach, có thể dùng:
+On JDKs supporting attach, you can use:
 
 ```bash
 jcmd "$TOMCAT_PID" Thread.print
 ```
 
-Trên Windows, `Ctrl+Break` trong console Java thường có tác dụng yêu cầu thread dump. Có thể dùng `jcmd <pid> Thread.print` nếu công cụ JDK và quyền attach cho phép.
+On Windows, `Ctrl+Break` in a Java console typically triggers a thread dump. You can also run `jcmd <pid> Thread.print` if JDK tools and attach permissions allow.
 
-### 4.4. Tín hiệu trên Windows
+### 4.4. Signals on Windows
 
-Windows không dùng POSIX signal theo cùng cách Linux. Với Tomcat chạy trong console, sự kiện `Ctrl+C` có thể yêu cầu JVM shutdown. Khi Tomcat chạy dưới dạng Windows service, Service Control Manager gửi yêu cầu stop tới service wrapper; wrapper chịu trách nhiệm điều phối việc dừng JVM/Tomcat.
+Windows does not use POSIX signals the same way Linux does. When Tomcat runs in a console, `Ctrl+C` events can request JVM shutdown. When Tomcat runs as a Windows service, Service Control Manager sends a stop request to the service wrapper; the wrapper coordinates stopping JVM/Tomcat.
 
-`taskkill /F` sử dụng cơ chế terminate process cưỡng bức. Không nên dùng lệnh này như thao tác stop thông thường vì JVM có thể không chạy shutdown hook. Ưu tiên dừng qua Services, `sc stop` hoặc công cụ service tương ứng.
+`taskkill /F` uses forceful process termination. Do not use it for routine stopping because the JVM may skip shutdown hooks. Prefer stopping via Services, `sc stop`, or the appropriate service tool.
 
-## 5. Shutdown port trong `server.xml`
+## 5. Shutdown Port in `server.xml`
 
-### 5.1. Cách shutdown port hoạt động
+### 5.1. How the Shutdown Port Works
 
-Trong cấu hình Server, Tomcat có thể mở một TCP socket để chờ shutdown command. Khi nhận dòng lệnh trùng với giá trị `shutdown` được cấu hình, Server kết thúc việc chờ trong `await()` và khởi động quá trình dừng.
+In Server configuration, Tomcat can open a TCP socket waiting for a shutdown command. Upon receiving a line matching the configured `shutdown` value, Server exits `await()` and initiates stopping.
 
-Ví dụ cấu hình thường thấy:
+Common configuration example:
 
 ```xml
 <Server
@@ -220,36 +220,36 @@ Ví dụ cấu hình thường thấy:
     address="127.0.0.1"
     shutdown="CHANGE_THIS_TO_A_LONG_RANDOM_COMMAND">
 
-    <!-- Service và các thành phần Tomcat nằm bên trong -->
+    <!-- Service and Tomcat components inside -->
 
 </Server>
 ```
 
-Các thuộc tính:
+Attributes:
 
-- `port`: cổng TCP nhận shutdown command; cấu hình mặc định thường thấy trong distribution là `8005`.
-- `address`: địa chỉ bind cho socket shutdown. Nếu bỏ qua, tài liệu Tomcat quy định mặc định là `localhost`.
-- `shutdown`: chuỗi command phải nhận đúng để yêu cầu dừng Server.
-- `portOffset`: có thể cộng offset vào port khi chạy nhiều instance theo cấu hình phù hợp.
+- `port`: TCP port receiving the shutdown command; `8005` is the common default in distributions.
+- `address`: bind address for the shutdown socket. If omitted, Tomcat documentation specifies `localhost` as default.
+- `shutdown`: exact command string required to request stopping Server.
+- `portOffset`: optional offset added to ports when running multiple instances under compatible configurations.
 
-Đây không phải HTTP endpoint và không phải cổng quản trị web. Script stop của Tomcat mở kết nối tới socket này và gửi shutdown command.
+This is not an HTTP endpoint or a web admin port. Tomcat's stop script opens a connection to this socket and sends the shutdown command.
 
-### 5.2. Bảo vệ shutdown port
+### 5.2. Securing the Shutdown Port
 
-Người có thể gửi đúng shutdown command có thể yêu cầu dừng toàn bộ Tomcat instance. Vì vậy:
+Anyone able to send the matching shutdown command can instruct the entire Tomcat instance to stop. Therefore:
 
-- Bind socket vào loopback nếu script/service chạy trên cùng máy.
-- Không expose shutdown port ra Internet hoặc mạng người dùng.
-- Dùng shutdown command đủ mạnh, khó đoán; không giữ chuỗi mặc định trong môi trường production.
-- Giới hạn quyền đọc `server.xml` và backup cấu hình vì file này chứa command.
-- Dùng firewall và network policy để chặn truy cập không cần thiết.
-- Không log shutdown command.
+- Bind the socket to loopback if scripts/services run on the same host.
+- Never expose the shutdown port to the Internet or user networks.
+- Use a strong, hard-to-guess shutdown command; never keep default strings in production.
+- Restrict read permissions on `server.xml` and configuration backups since the file contains the command.
+- Use firewalls and network policies to block unnecessary access.
+- Never log the shutdown command.
 
-Tomcat Security Considerations khuyến nghị đặt password mạnh nếu shutdown port chưa bị vô hiệu hóa. Shutdown command không thay thế xác thực quản trị của ứng dụng; đây là cơ chế điều khiển cấp tiến trình.
+Tomcat Security Considerations recommends setting a strong password if the shutdown port is not disabled. The shutdown command does not replace application admin authentication; it is a process-level control mechanism.
 
-### 5.3. Vô hiệu hóa shutdown port
+### 5.3. Disabling the Shutdown Port
 
-Có thể đặt:
+You can configure:
 
 ```xml
 <Server port="-1" shutdown="SHUTDOWN">
@@ -257,94 +257,94 @@ Có thể đặt:
 </Server>
 ```
 
-`port="-1"` vô hiệu hóa shutdown port. Tài liệu Tomcat nêu cách này phù hợp khi Tomcat được khởi chạy bằng Apache Commons Daemon, ví dụ Windows service hoặc `jsvc` trên Unix. Tuy nhiên, khi dùng các shell script tiêu chuẩn `shutdown.sh`/`shutdown.bat` hoặc `catalina.sh`/`catalina.bat`, script không thể sử dụng đường shutdown command thông thường để dừng Tomcat gracefully.
+`port="-1"` disables the shutdown port. Tomcat documentation notes this is appropriate when Tomcat is launched via Apache Commons Daemon, such as Windows services or `jsvc` on Unix. However, when using standard shell scripts `shutdown.sh`/`shutdown.bat` or `catalina.sh`/`catalina.bat`, scripts cannot use the standard shutdown command path to stop Tomcat gracefully.
 
-Nếu chọn tắt shutdown port, cần xác định rõ service manager sẽ dừng JVM bằng cách nào. Ví dụ, systemd có thể gửi `SIGTERM` tới tiến trình Java chính để JVM chạy Catalina shutdown hook, nếu runtime không vô hiệu hóa xử lý signal. Phải kiểm thử đường dừng đó trong đúng phiên bản JDK và Tomcat.
+If choosing to disable the shutdown port, define explicitly how the service manager will stop the JVM. For instance, systemd can send `SIGTERM` to the main Java process so the JVM runs Catalina's shutdown hook, provided the runtime has not disabled signal handling. Always test that stop path on your exact JDK and Tomcat versions.
 
-## 6. Dừng Tomcat bằng script
+## 6. Stopping Tomcat Using Scripts
 
-### 6.1. Khởi động và dừng bằng script trên Linux
+### 6.1. Starting and Stopping via Scripts on Linux
 
-Các script thường nằm trong `$CATALINA_HOME/bin`:
+Scripts typically reside in `$CATALINA_HOME/bin`:
 
 ```bash
-# Chạy Tomcat ở background theo cơ chế startup script
+# Run Tomcat in the background via startup script
 "$CATALINA_HOME/bin/startup.sh"
 
-# Yêu cầu Tomcat dừng qua shutdown port
+# Instruct Tomcat to stop via shutdown port
 "$CATALINA_HOME/bin/shutdown.sh"
 
-# Cách gọi tương đương qua catalina.sh
+# Equivalent call via catalina.sh
 "$CATALINA_HOME/bin/catalina.sh" stop
 ```
 
-`startup.sh` và `shutdown.sh` là script tiện ích gọi `catalina.sh`. Lệnh stop chuẩn khởi chạy một tiến trình Bootstrap riêng để gửi shutdown command tới Server đang chạy. Nó không chỉ đơn giản gửi `kill` tới mọi tiến trình Java trên máy.
+`startup.sh` and `shutdown.sh` are convenience scripts calling `catalina.sh`. Standard stop launches a separate Bootstrap process to send the shutdown command to the running Server. It does not simply send `kill` to all Java processes on the machine.
 
-### 6.2. Đặt `CATALINA_PID` để theo dõi tiến trình
+### 6.2. Setting `CATALINA_PID` to Track the Process
 
-Trên Unix, có thể đặt `CATALINA_PID` để script ghi PID của tiến trình Tomcat và dùng PID đó để theo dõi quá trình dừng. Ví dụ trong `setenv.sh`:
+On Unix, `CATALINA_PID` can be set so scripts record the Tomcat process PID and use it to track shutdown. Example in `setenv.sh`:
 
 ```bash
 CATALINA_PID="$CATALINA_BASE/temp/tomcat.pid"
 export CATALINA_PID
 ```
 
-Đảm bảo tài khoản chạy Tomcat có quyền tạo, ghi và xóa file PID. Thư mục chứa PID phải tồn tại và không được đặt ở nơi người dùng không tin cậy có thể sửa nội dung.
+Ensure the Tomcat account has permission to create, write, and delete the PID file. The parent directory must exist and must not reside where untrusted users can modify its contents.
 
-Có thể chỉ định thời gian chờ:
+A wait timeout can be specified:
 
 ```bash
-# Chờ tối đa 30 giây cho tiến trình kết thúc
+# Wait up to 30 seconds for process exit
 "$CATALINA_HOME/bin/catalina.sh" stop 30
 ```
 
-Theo hướng dẫn của script, tùy chọn chờ theo thời gian và `-force` yêu cầu `CATALINA_PID` được thiết lập. Giá trị chờ mặc định thường là 5 giây nếu không chỉ định số giây.
+Per script instructions, timeout waiting and `-force` require `CATALINA_PID` to be set. The default wait is typically 5 seconds if no number of seconds is supplied.
 
-### 6.3. Hiểu rõ `-force`
+### 6.3. Understanding `-force`
 
-Có thể gọi:
+You can run:
 
 ```bash
 "$CATALINA_HOME/bin/catalina.sh" stop 30 -force
 ```
 
-Script sẽ yêu cầu Tomcat dừng và chờ theo thời gian đã đặt. Nếu tiến trình vẫn còn, tùy chọn `-force` có thể dùng `SIGKILL` (`kill -9`) để kết thúc PID được ghi trong `CATALINA_PID`. Đây là dừng cưỡng bức; shutdown hook và cleanup của ứng dụng không được bảo đảm chạy.
+The script asks Tomcat to stop and waits for the configured duration. If the process remains alive, `-force` can send `SIGKILL` (`kill -9`) to the PID recorded in `CATALINA_PID`. This is a forceful stop; shutdown hooks and application cleanup are not guaranteed to execute.
 
-Chỉ dùng `-force` sau khi:
+Use `-force` only after:
 
-1. Xác nhận PID file trỏ tới đúng tiến trình Tomcat.
-2. Kiểm tra log để tìm nguyên nhân dừng bị treo.
-3. Nếu có thể, thu thập thread dump và thông tin cần thiết cho điều tra.
-4. Đã hết thời gian graceful shutdown theo chính sách vận hành.
+1. Confirming the PID file points to the exact Tomcat process.
+2. Checking logs to see why stopping stalled.
+3. Collecting thread dumps and diagnostic data if possible.
+4. Waiting out the policy-defined graceful shutdown window.
 
-Không đặt `CATALINA_PID` trỏ tới file dùng chung hoặc PID file của instance khác. Nếu PID file cũ còn tồn tại, xác minh process và command line trước khi xóa; không xóa mù quáng vì PID có thể đã được hệ điều hành cấp cho tiến trình khác.
+Never point `CATALINA_PID` to a shared file or another instance's PID file. If a stale PID file remains, verify the process and command line before deleting it; never delete blindly, as the OS may have reassigned that PID to another process.
 
-### 6.4. Dừng bằng script trên Windows
+### 6.4. Stopping via Scripts on Windows
 
-Trong Command Prompt:
+In Command Prompt:
 
 ```bat
 %CATALINA_HOME%\bin\startup.bat
 %CATALINA_HOME%\bin\shutdown.bat
 ```
 
-`shutdown.bat` gửi shutdown command tới Server qua shutdown port theo cấu hình `server.xml`. Nếu Tomcat được cài dưới dạng Windows service, nên dùng Service Control Manager hoặc công cụ quản trị service đã cài đặt:
+`shutdown.bat` sends the shutdown command to Server via the shutdown port configured in `server.xml`. If Tomcat is installed as a Windows service, use Service Control Manager or the installed service admin tool:
 
 ```bat
 sc stop Tomcat11
 ```
 
-`Tomcat11` chỉ là tên service minh họa; dùng đúng tên đã đăng ký trên máy. Chờ service chuyển sang trạng thái `STOPPED` và kiểm tra log trước khi xác nhận bảo trì hoàn tất.
+`Tomcat11` is only an illustrative service name; use the exact registered service name on the machine. Wait for the service to reach `STOPPED` and check logs before confirming maintenance complete.
 
-Không dùng `taskkill /F /IM java.exe` vì lệnh đó có thể kết thúc nhiều ứng dụng Java khác trên cùng máy và không chạy cleanup bình thường. Nếu cần kết thúc cưỡng bức, xác định đúng PID và tuân thủ quy trình incident/operations.
+Do not use `taskkill /F /IM java.exe` because it can terminate other Java applications on the same host and skips normal cleanup. If forceful termination is required, verify the exact PID and follow incident/operations procedures.
 
-## 7. Dừng Tomcat bằng service manager và container runtime
+## 7. Stopping Tomcat via Service Managers and Container Runtimes
 
-### 7.1. systemd trên Linux
+### 7.1. systemd on Linux
 
-Với systemd, một cách triển khai dễ theo dõi là chạy Tomcat ở foreground bằng `catalina.sh run`, để systemd quản lý trực tiếp tiến trình Java chính.
+With systemd, an easily monitored setup runs Tomcat in the foreground via `catalina.sh run` so systemd tracks the main Java process directly.
 
-Ví dụ unit tối giản:
+Minimal unit example:
 
 ```ini
 [Unit]
@@ -366,9 +366,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-Đây là ví dụ cần điều chỉnh theo thư mục, quyền, JDK và chính sách triển khai thực tế. Khi `systemctl stop tomcat` được gọi, systemd gửi `SIGTERM` theo cấu hình `KillSignal`. JVM có thể chạy shutdown hook của Catalina để dừng Tomcat. Nếu tiến trình không kết thúc trong `TimeoutStopSec`, systemd có thể gửi `SIGKILL` theo chính sách kill của unit.
+Adapt this example to actual directories, permissions, JDK, and deployment policy. When `systemctl stop tomcat` runs, systemd sends `SIGTERM` per `KillSignal`. The JVM can run Catalina's shutdown hook to stop Tomcat. If the process does not exit within `TimeoutStopSec`, systemd can send `SIGKILL` per the unit's kill policy.
 
-Các lệnh vận hành thường dùng:
+Common operational commands:
 
 ```bash
 sudo systemctl stop tomcat
@@ -376,40 +376,40 @@ sudo systemctl status tomcat
 sudo journalctl -u tomcat --since "10 minutes ago"
 ```
 
-Không cấu hình timeout quá ngắn so với request đang chạy và cleanup của ứng dụng. Cũng không đặt timeout vô hạn vì sẽ khiến hệ thống triển khai/bảo trì bị treo khi ứng dụng không thể dừng.
+Do not set timeouts shorter than active requests and application cleanup. Likewise, do not set infinite timeouts, which hang deployment/maintenance tooling when an application fails to stop.
 
 ### 7.2. Docker
 
-Trong container, nên chạy Tomcat ở foreground để tiến trình Java nhận tín hiệu từ runtime. Ví dụ Dockerfile:
+In containers, run Tomcat in the foreground so the Java process receives runtime signals. Dockerfile example:
 
 ```dockerfile
 ENTRYPOINT ["/opt/tomcat/bin/catalina.sh", "run"]
 ```
 
-Dạng exec-form giúp tránh một shell trung gian giữ vai trò PID 1 mà không chuyển tiếp tín hiệu đúng cách. Nếu dùng wrapper script riêng, kết thúc wrapper bằng `exec` để thay thế shell bằng tiến trình Tomcat.
+Exec-form avoids an intermediate shell acting as PID 1 without properly forwarding signals. If using a custom wrapper script, finish the wrapper with `exec` to replace the shell with the Tomcat process.
 
-Khi gọi `docker stop`, Docker gửi tín hiệu dừng (mặc định là `SIGTERM`, trừ khi được cấu hình khác) và chờ trong khoảng grace period; nếu tiến trình chưa thoát, runtime gửi `SIGKILL`. Có thể cấu hình thời gian chờ phù hợp với ứng dụng. Không dựa vào việc container bị xóa để thực hiện cleanup.
+When `docker stop` runs, Docker sends a stop signal (default `SIGTERM`, unless configured otherwise) and waits during the grace period; if the process has not exited, the runtime sends `SIGKILL`. Configure a grace period appropriate for the application. Never rely on container deletion to perform cleanup.
 
 ### 7.3. Kubernetes
 
-Khi Pod bị terminate, Kubernetes thực hiện quy trình kết thúc container có thời hạn:
+When a Pod terminates, Kubernetes executes a bounded container termination workflow:
 
-1. Nếu có `preStop` hook, kubelet thực hiện hook đó.
-2. Container runtime gửi tín hiệu dừng tới tiến trình chính trong container, thường là `SIGTERM`.
-3. Ứng dụng có thời gian kết thúc trong `terminationGracePeriodSeconds`.
-4. Khi hết thời gian, tiến trình chưa thoát có thể bị `SIGKILL`.
+1. If a `preStop` hook exists, kubelet runs it.
+2. The container runtime sends the stop signal to the main process in the container, typically `SIGTERM`.
+3. The application has up to `terminationGracePeriodSeconds` to exit.
+4. Once expired, any surviving process may receive `SIGKILL`.
 
-Thời gian chạy `preStop` cũng nằm trong thời gian grace period của Pod. Vì vậy, cần tính tổng thời gian drain, preStop và Tomcat cleanup khi đặt `terminationGracePeriodSeconds`. Nếu có nhiều replica, readiness probe và cơ chế load balancer/service routing phải ngừng đưa traffic tới Pod sắp dừng.
+`preStop` execution time counts toward the Pod's grace period. Account for drain, preStop, and Tomcat cleanup time combined when setting `terminationGracePeriodSeconds`. With multiple replicas, readiness probes and load balancer/service routing must stop sending traffic to the terminating Pod.
 
-Không dùng `preStop` để ngủ một khoảng thời gian tùy ý thay cho readiness/drain có chủ đích. Cần bảo đảm traffic thực sự được chuyển đi và request đang chạy có đủ thời gian hoàn thành.
+Do not use `preStop` merely to sleep an arbitrary interval in place of intentional readiness/draining. Ensure traffic actually shifts away and active requests have adequate time to complete.
 
-## 8. Cleanup của ứng dụng web khi Context dừng
+## 8. Web Application Cleanup When Context Stops
 
-### 8.1. Dùng Servlet lifecycle callback
+### 8.1. Using Servlet Lifecycle Callbacks
 
-Một WAR chạy trong Tomcat không sở hữu JVM. Vì vậy, shutdown hook cấp JVM không phải lifecycle callback phù hợp cho mỗi ứng dụng web. Khi Context bị stop hoặc redeploy, JVM vẫn tiếp tục chạy và shutdown hook của JVM không được gọi.
+A WAR running inside Tomcat does not own the JVM. Consequently, JVM-level shutdown hooks are not appropriate lifecycle callbacks for individual web applications. When a Context stops or redeploys, the JVM stays running and JVM shutdown hooks are not invoked.
 
-Để cleanup tài nguyên của ứng dụng, dùng `ServletContextListener.contextDestroyed()` hoặc cơ chế lifecycle tương ứng của framework. Ví dụ với Jakarta Servlet API:
+To clean up application resources, use `ServletContextListener.contextDestroyed()` or the framework's equivalent lifecycle hook. Jakarta Servlet API example:
 
 ```java
 import jakarta.servlet.ServletContextEvent;
@@ -447,86 +447,86 @@ public class ApplicationLifecycle implements ServletContextListener {
 }
 ```
 
-Ví dụ cho thấy vị trí đặt cleanup; executor phải được khởi tạo và lưu đúng cách trong ứng dụng thật. Nếu framework đã quản lý lifecycle của executor, hãy dùng cơ chế shutdown của framework để tránh dừng cùng một resource hai lần.
+This example shows where cleanup belongs; in real applications, ensure the executor is initialized and stored properly. If a framework already manages the executor's lifecycle, use the framework's shutdown mechanism so the same resource is not stopped twice.
 
-### 8.2. Những tài nguyên ứng dụng phải tự dọn
+### 8.2. Resources an Application Must Clean Up Itself
 
-Trong `contextDestroyed()` hoặc lifecycle callback của framework, xem xét:
+In `contextDestroyed()` or framework lifecycle callbacks, review:
 
-- `ExecutorService`, `ScheduledExecutorService` và thread do ứng dụng tạo.
-- Scheduler, timer, background worker và message consumer.
-- JDBC pool hoặc client pool do ứng dụng tự tạo thay vì container quản lý.
-- Watcher, file handle, socket, HTTP client và subscription tới hệ thống ngoài.
-- Listener đăng ký vào JVM-wide hoặc thư viện dùng chung.
-- ThreadLocal, static cache và reference giữ classloader của ứng dụng.
-- Buffer hoặc dữ liệu cần flush có giới hạn thời gian.
+- `ExecutorService`, `ScheduledExecutorService`, and application-created threads.
+- Schedulers, timers, background workers, and message consumers.
+- JDBC pools or client pools created by the application rather than container-managed.
+- Watchers, file handles, sockets, HTTP clients, and external system subscriptions.
+- Listeners registered into JVM-wide or shared libraries.
+- ThreadLocals, static caches, and references retaining the application's classloader.
+- Buffers or data needing bounded-time flushing.
 
-Mỗi tác vụ cleanup cần có timeout và xử lý interrupt. Không chờ một scheduler vô hạn nếu task bị treo ở database hoặc dịch vụ ngoài. Log kết quả cleanup nhưng không ghi token, password hay dữ liệu nhạy cảm.
+Each cleanup step needs a timeout and interrupt handling. Do not wait indefinitely on a scheduler if a task hangs on a database or external service. Log cleanup outcomes without logging tokens, passwords, or sensitive data.
 
-### 8.3. Vì sao đăng ký shutdown hook trong WAR dễ gây rò rỉ?
+### 8.3. Why Registering Shutdown Hooks Inside a WAR Causes Leaks
 
-Khi một class của WAR đăng ký thread làm JVM shutdown hook, thread đó có thể giữ reference tới classloader của ứng dụng. Nếu Context bị redeploy nhưng hook không được gỡ bỏ, classloader cũ có thể tiếp tục tồn tại trong JVM. Khi redeploy nhiều lần, điều này có thể gây classloader leak và tăng bộ nhớ.
+When a class from a WAR registers a thread as a JVM shutdown hook, that thread can retain a reference to the application's classloader. If Context redeploys without removing the hook, the old classloader can stay alive inside the JVM. Across repeated redeploys, this can cause classloader leaks and growing memory usage.
 
-Ngoài ra, hook chỉ chạy khi JVM kết thúc, nên nó không giúp cleanup khi chỉ stop/reload Context. Nếu hook còn được đăng ký và cố gắng truy cập Spring context, logging hoặc executor đã bị dừng, quá trình shutdown có thể gặp lỗi hoặc deadlock.
+Furthermore, hooks run only when the JVM exits, so they provide no cleanup when merely stopping/reloading a Context. If a lingering hook attempts to access a Spring context, logging, or executor that has already stopped, shutdown can error or deadlock.
 
-Đối với ứng dụng web:
+For web applications:
 
-- Ưu tiên `ServletContextListener`, lifecycle bean hoặc callback của framework.
-- Chỉ đăng ký JVM shutdown hook khi thực sự quản lý một tiến trình Java độc lập.
-- Nếu thư viện buộc phải đăng ký hook, phải có cơ chế gỡ đăng ký trong lifecycle stop và kiểm tra tình huống JVM đã bắt đầu shutdown.
-- Không tạo thread không daemon vô hạn và không dựa vào JVM shutdown để đóng tài nguyên quan trọng.
+- Prefer `ServletContextListener`, lifecycle beans, or framework callbacks.
+- Register JVM shutdown hooks only when genuinely managing a standalone Java process.
+- If a library insists on registering a hook, unregister it during lifecycle stop and guard against the JVM already being in shutdown.
+- Never spawn unbounded non-daemon threads or rely on JVM shutdown to close critical resources.
 
-## 9. Drain traffic và xử lý request đang chạy
+## 9. Traffic Draining and Handling In-Flight Requests
 
-### 9.1. Shutdown port không thay thế load balancer drain
+### 9.1. Shutdown Port Does Not Replace Load Balancer Draining
 
-Shutdown command yêu cầu Tomcat dừng Server. Nó không tự cập nhật trạng thái backend trong load balancer, service registry hoặc DNS. Nếu instance vẫn được nhận traffic trong lúc shutdown, client có thể gặp lỗi kết nối hoặc request bị ngắt.
+The shutdown command instructs Tomcat to stop Server. It does not automatically update backend state in load balancers, service registries, or DNS. If an instance continues receiving traffic during shutdown, clients may hit connection errors or truncated requests.
 
-Với hệ thống có nhiều instance, nên:
+In multi-instance deployments:
 
-1. Đánh dấu instance không nhận traffic mới hoặc đưa vào chế độ drain ở load balancer.
-2. Chờ health/readiness và connection state phản ánh instance không còn nhận request mới.
-3. Theo dõi request đang xử lý, async request, WebSocket và tác vụ nền.
-4. Gửi shutdown command hoặc tín hiệu dừng.
-5. Xác nhận tiến trình đã thoát và các replica còn lại đáp ứng tải.
+1. Mark the instance ineligible for new traffic or enable drain mode at the load balancer.
+2. Wait until health/readiness and connection state show the instance receives no new requests.
+3. Monitor in-flight requests, async requests, WebSockets, and background tasks.
+4. Send the shutdown command or stop signal.
+5. Verify process exit and confirm remaining replicas handle the load.
 
-Với hệ thống chỉ có một instance, cần thông báo cửa sổ bảo trì và chuẩn bị phương án xử lý request của người dùng.
+For single-instance deployments, announce a maintenance window and prepare handling for user requests.
 
-### 9.2. Request dài và asynchronous processing
+### 9.2. Long Requests and Asynchronous Processing
 
-Một request có thể chạy lâu hơn thời gian dừng mặc định, ví dụ export báo cáo, upload/download lớn, xử lý batch hoặc request sử dụng Servlet asynchronous API. Cần phân biệt:
+A request may run longer than default stop windows—for example, report exports, large uploads/downloads, batch jobs, or requests using Servlet async APIs. Distinguish among:
 
-- Request đồng bộ đang chạy trong request thread.
-- Async context còn hoạt động sau khi servlet thread ban đầu trả về.
-- WebSocket connection còn mở.
-- Background task không gắn trực tiếp với request.
+- Synchronous requests running inside a request thread.
+- Active async contexts continuing after the initial servlet thread returns.
+- Open WebSocket connections.
+- Background tasks not directly tied to a request.
 
-Đặt timeout shutdown theo thời gian tối đa đã cam kết cho các công việc này. Với task không thể hoàn thành trong thời gian drain, cần có cơ chế checkpoint, retry hoặc đưa công việc vào queue để instance khác tiếp tục.
+Size shutdown timeouts to the maximum committed duration for such work. For tasks unable to finish during drain, implement checkpoints, retries, or queue handoff so another instance can resume.
 
-### 9.3. Session và dữ liệu chưa lưu
+### 9.3. Sessions and Unsaved State
 
-Kết thúc Tomcat có thể làm mất session chỉ lưu trong bộ nhớ của instance. Nếu ứng dụng yêu cầu session tồn tại qua restart hoặc chuyển instance, cần cấu hình persistence/replication hoặc lưu trạng thái vào kho dùng chung phù hợp.
+Stopping Tomcat can lose sessions stored only in instance memory. If applications require sessions to survive restarts or move across instances, configure persistence/replication or externalize state to an appropriate shared store.
 
-Không nên coi việc Tomcat dừng graceful là bảo đảm mọi dữ liệu nghiệp vụ đã được commit. Ứng dụng phải quản lý transaction, idempotency, retry và flush dữ liệu theo quy tắc nghiệp vụ.
+Do not treat graceful Tomcat shutdown as a guarantee that all business data was committed. Applications must manage transactions, idempotency, retries, and data flushing per business rules.
 
-## 10. Chẩn đoán khi Tomcat không dừng
+## 10. Diagnosing When Tomcat Fails to Stop
 
-### 10.1. Kiểm tra shutdown command
+### 10.1. Checking the Shutdown Command
 
-Nếu `shutdown.sh` không dừng được Tomcat, kiểm tra:
+If `shutdown.sh` fails to stop Tomcat, check:
 
-- `Server.port` có phải `-1` không?
-- Script có đang dùng đúng `CATALINA_HOME` và `CATALINA_BASE` của instance không?
-- `address` có cho phép kết nối từ máy đang chạy script không?
-- Port shutdown có bị chiếm hoặc bị firewall chặn không?
-- `shutdown` command trong `server.xml` có khớp cấu hình Tomcat đang chạy không?
-- PID file có trỏ đúng tiến trình và tài khoản chạy script có quyền không?
+- Is `Server.port` set to `-1`?
+- Is the script using the right `CATALINA_HOME` and `CATALINA_BASE` for the instance?
+- Does `address` permit connections from the host running the script?
+- Is the shutdown port occupied or blocked by a firewall?
+- Does the `shutdown` command in `server.xml` match the running Tomcat config?
+- Does the PID file point to the right process and does the script user have permissions?
 
-Không mở shutdown port ra mạng rộng chỉ để sửa lỗi kết nối script. Hãy kiểm tra cấu hình bind và chạy lệnh stop trên đúng host/instance.
+Do not open the shutdown port to broad networks just to fix script connection failures. Check bind configuration and execute stop on the proper host/instance.
 
-### 10.2. Kiểm tra tiến trình và log
+### 10.2. Checking Processes and Logs
 
-Trên Linux:
+On Linux:
 
 ```bash
 systemctl status tomcat
@@ -534,86 +534,86 @@ ps -ef | grep '[o]rg.apache.catalina.startup.Bootstrap'
 tail -n 200 "$CATALINA_BASE/logs/catalina.out"
 ```
 
-Nếu dùng PID file:
+If using a PID file:
 
 ```bash
 cat "$CATALINA_PID"
 ps -p "$(cat "$CATALINA_PID")" -o pid=,stat=,args=
 ```
 
-Xác nhận command line thuộc đúng Tomcat instance. Tránh dùng `pkill java` hoặc `killall java` vì có thể kết thúc ứng dụng Java khác trên cùng máy.
+Confirm the command line belongs to the intended Tomcat instance. Avoid `pkill java` or `killall java`, which can terminate other Java applications on the same machine.
 
-### 10.3. Thu thập thread dump khi shutdown bị treo
+### 10.3. Collecting Thread Dumps When Shutdown Hangs
 
-Nếu Tomcat vẫn còn sống sau yêu cầu stop:
+If Tomcat stays alive after a stop request:
 
 ```bash
 kill -QUIT "$TOMCAT_PID"
 ```
 
-Hoặc:
+Or:
 
 ```bash
 jcmd "$TOMCAT_PID" Thread.print
 ```
 
-Đọc thread dump để tìm:
+Read thread dumps to look for:
 
-- Thread đang chờ lock hoặc deadlock.
-- Executor không kết thúc vì task không phản hồi interrupt.
-- Thread đang chờ kết nối database hoặc HTTP client.
-- Background scheduler còn hoạt động.
-- Thread của ứng dụng giữ classloader sau redeploy.
-- Hook hoặc callback cleanup chờ một service đã bị dừng.
+- Threads waiting on locks or deadlocks.
+- Executors not terminating because tasks ignore interrupts.
+- Threads waiting on database connections or HTTP clients.
+- Active background schedulers.
+- Application threads retaining classloaders after redeploy.
+- Cleanup hooks or callbacks waiting on an already-stopped service.
 
-Thread dump cần được thu thập trước khi dùng force kill nếu tình huống cho phép. Nó giúp phân biệt shutdown chậm do công việc hợp lệ với shutdown bị treo do lỗi.
+Collect thread dumps before using force kill whenever circumstances allow. They distinguish slow shutdown due to valid work from hung shutdown caused by a bug.
 
-### 10.4. Các nguyên nhân thường gặp
+### 10.4. Common Causes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| `shutdown.sh` báo không kết nối được | Sai port/address, shutdown port bị disable hoặc sai instance | Đối chiếu `server.xml`, `CATALINA_BASE` và port đang listen |
-| Script gửi lệnh nhưng tiến trình vẫn chạy | Cleanup kéo dài hoặc thread không dừng | Kiểm tra Catalina log, thread dump và timeout |
-| Service manager gửi TERM rồi hết timeout | JVM hook không hoàn tất hoặc bị vô hiệu hóa | Kiểm tra `-Xrs`, hook, lifecycle listener và service timeout |
-| Tomcat dừng Context nhưng JVM không thoát | Non-daemon thread hoặc tài nguyên ngoài Tomcat còn sống | Kiểm tra thread do ứng dụng/thư viện tạo và executor |
-| Redeploy nhiều lần làm tăng heap | Shutdown hook hoặc thread giữ classloader cũ | Kiểm tra thread, ThreadLocal, static reference và listener |
-| Stop làm request đang chạy lỗi | Không drain traffic hoặc grace period quá ngắn | Kiểm tra load balancer, request duration và termination timeout |
-| Dùng `-force` xong dữ liệu chưa flush | JVM bị SIGKILL trước cleanup | Xem log trước force kill, phục hồi transaction và đối soát dữ liệu |
+| `shutdown.sh` reports connection failure | Wrong port/address, disabled shutdown port, or wrong instance | Check `server.xml`, `CATALINA_BASE`, and listening ports |
+| Script sends command yet process keeps running | Prolonged cleanup or unstopped threads | Check Catalina logs, thread dumps, and timeouts |
+| Service manager sends TERM then hits timeout | JVM hooks incomplete or disabled | Check `-Xrs`, hooks, lifecycle listeners, and service timeout |
+| Tomcat stops Context yet JVM stays alive | Non-daemon threads or non-Tomcat resources alive | Check app/library-created threads and executors |
+| Repeated redeploys increase heap | Shutdown hook or thread retaining old classloader | Check threads, ThreadLocals, static references, and listeners |
+| Stop breaks in-flight requests | Traffic not drained or grace period too short | Check load balancer, request durations, and termination timeout |
+| Data remains unflushed after `-force` | JVM received SIGKILL before cleanup | Inspect pre-kill logs, recover transactions, and reconcile data |
 
-## 11. Quy trình thực hành dừng Tomcat an toàn
+## 11. Practical Procedure for Stopping Tomcat Safely
 
-Giả sử một cụm có hai Tomcat instance phía sau load balancer. Cần dừng instance A để cập nhật cấu hình.
+Suppose a cluster has two Tomcat instances behind a load balancer. You need to stop instance A for a configuration update.
 
-**Bước 1 — Xác minh instance.** Ghi nhận PID, phiên bản Tomcat, `CATALINA_BASE`, Connector và trạng thái health check. Xác định cơ chế quản lý là script, systemd, Windows service hay container runtime.
+**Step 1 — Verify the instance.** Record PID, Tomcat version, `CATALINA_BASE`, Connectors, and health check state. Confirm whether management uses scripts, systemd, Windows service, or a container runtime.
 
-**Bước 2 — Drain traffic.** Đưa instance A ra khỏi pool hoặc bật chế độ drain. Xác nhận instance B vẫn đủ khả năng phục vụ tải và A không nhận request mới.
+**Step 2 — Drain traffic.** Pull instance A out of the pool or enable drain mode. Confirm instance B can carry the load and A receives no new requests.
 
-**Bước 3 — Chờ công việc đang chạy.** Theo dõi request đang xử lý, async request, WebSocket, queue consumer và batch job. Chờ trong giới hạn đã đặt; các task dài cần checkpoint/retry theo thiết kế ứng dụng.
+**Step 3 — Wait for running work.** Monitor active requests, async requests, WebSockets, queue consumers, and batch jobs. Wait within defined limits; long tasks should checkpoint/retry per application design.
 
-**Bước 4 — Yêu cầu dừng graceful.** Với script-managed Tomcat, dùng `shutdown.sh` hoặc `catalina.sh stop 30`. Với systemd, dùng `systemctl stop tomcat-a`. Với container, dùng runtime orchestration để gửi tín hiệu dừng.
+**Step 4 — Request graceful stop.** For script-managed Tomcat, use `shutdown.sh` or `catalina.sh stop 30`. For systemd, use `systemctl stop tomcat-a`. For containers, use runtime orchestration to send the stop signal.
 
-**Bước 5 — Quan sát cleanup.** Theo dõi Catalina log, log ứng dụng và service manager. Xác nhận listener cleanup đã chạy, DataSource/executor được đóng và tiến trình Java thoát.
+**Step 5 — Observe cleanup.** Watch Catalina logs, application logs, and service manager state. Confirm cleanup listeners ran, DataSources/executors closed, and the Java process exited.
 
-**Bước 6 — Xử lý timeout.** Nếu quá thời gian, thu thập thread dump, xác định nguyên nhân và chỉ dùng force kill theo quy trình vận hành khi đã quyết định chấp nhận tác động.
+**Step 6 — Handle timeouts.** If overdue, collect thread dumps, identify the cause, and use force kill only per operations procedure once the impact is accepted.
 
-**Bước 7 — Khởi động và xác minh.** Khởi động instance A, kiểm tra startup log, Context, JNDI, health check và metric. Chỉ đưa A trở lại load balancer sau khi sẵn sàng.
+**Step 7 — Start and verify.** Start instance A, inspect startup logs, Contexts, JNDI, health checks, and metrics. Return A to the load balancer only once ready.
 
-**Bước 8 — Lặp lại với instance tiếp theo.** Không dừng đồng thời mọi replica nếu hệ thống cần duy trì khả năng phục vụ.
+**Step 8 — Repeat for the next instance.** Never stop all replicas simultaneously if the service must maintain availability.
 
-## 12. Những điểm cần nhớ
+## 12. Key Takeaways
 
-- Graceful shutdown là dừng có kiểm soát, có thời gian chờ hữu hạn và có xác nhận tiến trình đã thoát.
-- Java shutdown hook chạy khi JVM bắt đầu shutdown sequence; các hook chạy đồng thời, không có thứ tự bảo đảm và phải hoàn tất nhanh.
-- Tomcat có Catalina shutdown hook để dừng Server nếu JVM shutdown từ bên ngoài; `Server.await()` nhận shutdown command qua shutdown port.
-- `shutdown.sh`/`shutdown.bat` dùng shutdown port; `port="-1"` vô hiệu hóa socket và không tương thích với đường stop graceful thông thường của shell scripts.
-- `SIGTERM` thường cho JVM cơ hội chạy shutdown hook; `SIGKILL`/`taskkill /F` kết thúc cưỡng bức và bỏ qua cleanup.
-- `SIGQUIT` (`kill -3`) thường tạo thread dump trên HotSpot; nó không phải lệnh shutdown.
-- Ứng dụng web nên dùng `ServletContextListener.contextDestroyed()` hoặc lifecycle callback của framework để cleanup khi Context stop/redeploy.
-- Không đăng ký JVM shutdown hook tùy tiện trong WAR vì hook có thể giữ classloader cũ và không chạy khi chỉ redeploy Context.
-- Shutdown port phải bind nội bộ, dùng command mạnh và không được expose ra mạng không tin cậy.
-- Drain traffic tại load balancer, đặt grace period phù hợp, theo dõi log/thread dump và chỉ force kill khi cần thiết.
+- Graceful shutdown means controlled termination with a bounded wait and confirmed process exit.
+- Java shutdown hooks run when the JVM begins its shutdown sequence; hooks run concurrently, with no guaranteed order, and must finish quickly.
+- Tomcat has a Catalina shutdown hook to stop Server on external JVM shutdown; `Server.await()` receives shutdown commands via the shutdown port.
+- `shutdown.sh`/`shutdown.bat` rely on the shutdown port; `port="-1"` disables that socket and is incompatible with standard shell script graceful stops.
+- `SIGTERM` usually gives the JVM a chance to run shutdown hooks; `SIGKILL`/`taskkill /F` terminates forcefully and skips cleanup.
+- `SIGQUIT` (`kill -3`) typically prints thread dumps on HotSpot; it is not a shutdown command.
+- Web applications should use `ServletContextListener.contextDestroyed()` or framework lifecycle callbacks for cleanup on Context stop/redeploy.
+- Never register ad-hoc JVM shutdown hooks inside a WAR, as hooks can retain old classloaders and do not run on Context-only redeploys.
+- Bind the shutdown port locally, use a strong command, and never expose it to untrusted networks.
+- Drain traffic at the load balancer, size grace periods appropriately, check logs/thread dumps, and force kill only as a last resort.
 
-## Tài liệu tham chiếu chính thức
+## Official References
 
 - [Apache Tomcat 11 Architecture — Startup and Shutdown](https://tomcat.apache.org/tomcat-11.0-doc/architecture/startup.html)
 - [Apache Tomcat 11 Configuration Reference — Server Component](https://tomcat.apache.org/tomcat-11.0-doc/config/server.html)

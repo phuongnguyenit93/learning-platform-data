@@ -1,70 +1,70 @@
-# Ranh giới giữa View, ViewModel và bộ chuyển đổi dữ liệu
+# Boundaries Between View, ViewModel, and Data Mapper
 
-Trong MVC, View chịu trách nhiệm trình bày thông tin cho người dùng. Nhưng dữ liệu mà nghiệp vụ lưu trữ thường không có cấu trúc phù hợp để hiển thị trực tiếp: một đối tượng miền có thể chứa nhiều thuộc tính nội bộ, quan hệ đến các đối tượng khác và quy tắc không liên quan đến màn hình hiện tại. Nếu View phụ thuộc trực tiếp vào cấu trúc đó, giao diện sẽ khó thay đổi và có thể vô tình để lộ dữ liệu.
+In MVC, the View is responsible for presenting information to users. Yet the data business logic persists is rarely structured for direct display: a domain object may hold internal fields, relationships to other objects, and rules unrelated to the current screen. If the View couples directly to that structure, the UI becomes difficult to evolve and risks exposing unintended data.
 
-Một cách tổ chức rõ ràng là đặt một mô hình trình bày ở giữa phần nghiệp vụ và View. Mô hình này thường được gọi là **ViewModel** hoặc **presentation model**. **Bộ chuyển đổi dữ liệu (mapper)** chịu trách nhiệm biến dữ liệu từ phía nghiệp vụ thành cấu trúc mà View cần; ở chiều gửi dữ liệu, mapper có thể chuyển dữ liệu biểu mẫu thành lệnh ứng dụng. ViewModel và mapper tạo ra một hợp đồng tường minh giữa phần trình bày với phần còn lại của ứng dụng.
+A clean way to organize this is placing a presentation model between business logic and the View. This model is commonly called a **ViewModel** or **presentation model**. A **data mapper** converts business-side data into the structure the View needs; on the write side, a mapper can convert form data into application commands. ViewModel and mapper together establish an explicit contract between presentation and the rest of the application.
 
-Cần phân biệt cách dùng từ trong từng framework. Trong Spring MVC, đối tượng **org.springframework.ui.Model** là nơi Controller đặt các thuộc tính để View sử dụng trong một request. Nó là một vùng chứa dữ liệu cho template, không phải một lớp ViewModel cụ thể và cũng không phải toàn bộ Model theo nghĩa kiến trúc MVC. Bài này dùng từ ViewModel theo nghĩa mô hình dữ liệu dành riêng cho một màn hình hoặc một phản hồi.
+Distinguish terminology across frameworks. In Spring MVC, **org.springframework.ui.Model** is where the Controller places attributes for the View during a request. It is a data container for the template—not a specific ViewModel class and not the entire Model in the MVC architectural sense. This article uses ViewModel to mean a data model dedicated to a specific screen or response.
 
-## 1. Ranh giới trách nhiệm của View, ViewModel và mapper
+## 1. Responsibility Boundaries of View, ViewModel, and Mapper
 
-Ba khái niệm có quan hệ gần nhau nhưng giải quyết các vấn đề khác nhau:
+These three concepts are closely related yet solve distinct problems:
 
-| Thành phần | Trách nhiệm | Nên biết | Không nên sở hữu |
+| Component | Responsibility | Should know | Should not own |
 |---|---|---|---|
-| **View** | Hiển thị dữ liệu và thu nhận tương tác | Cấu trúc ViewModel, trạng thái hiển thị, thông báo dành cho người dùng | Truy vấn cơ sở dữ liệu, quy tắc nghiệp vụ, quyết định phân quyền |
-| **ViewModel** | Mô tả dữ liệu và trạng thái cần cho một View | Các trường mà màn hình cần, kiểu dữ liệu trình bày | Kết nối cơ sở dữ liệu, điều phối request, hành vi lưu nghiệp vụ |
-| **Mapper** | Chuyển đổi giữa các cấu trúc dữ liệu ở hai ranh giới | Cấu trúc nguồn và đích, quy tắc chuyển đổi mang tính biểu diễn | Quyết định nghiệp vụ cốt lõi, truy cập dữ liệu, bỏ qua kiểm tra quyền |
+| **View** | Render data and capture interactions | ViewModel structure, display states, user-facing notices | Database queries, business rules, authorization decisions |
+| **ViewModel** | Describe data and states needed by a View | Fields required by the screen, presentation data types | Database connections, request orchestration, business persistence behavior |
+| **Mapper** | Transform between data structures at two boundaries | Source and target structures, presentation-oriented conversion rules | Core business decisions, data access, bypassing permission checks |
 
-Ví dụ, màn hình chi tiết công việc có thể cần tiêu đề, nhãn trạng thái, ngày đến hạn đã định dạng và thông tin có hiển thị nút chỉnh sửa hay không. Đối tượng miền Task có thể chứa mã trạng thái, thời điểm tạo, thông tin chủ sở hữu và nhiều dữ liệu nội bộ khác. ViewModel chỉ giữ những trường mà màn hình chi tiết cần.
+For example, a task detail screen might need title, status label, formatted due date, and whether to display an edit button. The `Task` domain object may contain status codes, creation timestamps, owner metadata, and other internal fields. The ViewModel holds only the fields the detail screen needs.
 
-View sử dụng ViewModel để dựng giao diện. Mapper chuyển dữ liệu từ đối tượng nghiệp vụ sang ViewModel. Controller hoặc dịch vụ trình bày phối hợp các thành phần để lấy dữ liệu và tạo phản hồi. Cách phân chia này giúp mỗi bên có một hợp đồng dễ hiểu.
+The View uses the ViewModel to construct UI. The mapper transforms data from business objects into the ViewModel. The Controller or presentation service coordinates components to fetch data and produce responses. This separation gives each party an understandable contract.
 
-### ViewModel không đồng nghĩa với mọi loại Model
+### ViewModel Is Not Every Kind of Model
 
-Tên gọi Model xuất hiện ở nhiều cấp độ:
+The term “Model” appears at multiple layers:
 
-- **Domain Model** mô tả khái niệm, trạng thái và quy tắc nghiệp vụ.
-- **Persistence Model / Entity** phản ánh cách dữ liệu được ánh xạ và lưu trữ, chẳng hạn một JPA entity.
-- **Request Model / Form Object** mô tả dữ liệu nhận từ biểu mẫu hoặc request.
-- **ViewModel / Presentation Model** mô tả dữ liệu mà một View cần để trình bày.
-- **org.springframework.ui.Model** trong Spring MVC là vùng chứa thuộc tính được đưa vào View trong request hiện tại.
+- **Domain Model** describes business concepts, state, and rules.
+- **Persistence Model / Entity** reflects how data is mapped and stored, such as a JPA entity.
+- **Request Model / Form Object** describes data received from forms or requests.
+- **ViewModel / Presentation Model** describes data a View needs for presentation.
+- **org.springframework.ui.Model** in Spring MVC is the attribute container passed to the View for the current request.
 
-Các loại đối tượng này có thể có một số trường giống nhau, nhưng mục đích và vòng đời khác nhau. Không nên dùng chung một lớp chỉ vì nó có các thuộc tính trùng tên.
+These objects may share similarly named fields, yet their purposes and lifecycles differ. Do not reuse a single class just because attributes share names.
 
-ViewModel trong bài này cũng không nhất thiết là ViewModel của kiến trúc MVVM. Trong MVVM, ViewModel thường còn giữ trạng thái tương tác và hành vi phục vụ binding với View. Trong ứng dụng Spring MVC truyền thống, một ViewModel có thể chỉ là một DTO bất biến được tạo cho một lần render.
+The ViewModel discussed here is also not necessarily the ViewModel of the MVVM pattern. In MVVM, a ViewModel typically holds interactive state and behaviors for data binding with the View. In traditional Spring MVC applications, a ViewModel may simply be an immutable DTO built for a single render.
 
-## 2. Vì sao không nên đưa trực tiếp đối tượng nghiệp vụ vào View?
+## 2. Why Not Pass Business Objects Directly to the View?
 
-Truyền thẳng entity hoặc đối tượng miền vào template có vẻ tiện vì không cần viết lớp trung gian. Tuy nhiên, cách làm đó tạo ra một số rủi ro.
+Passing entities or domain objects straight into templates looks convenient because you skip writing intermediate classes. However, doing so creates several risks.
 
-### 2.1. View phụ thuộc vào cấu trúc nội bộ
+### 2.1. View Couples to Internal Structure
 
-Giả sử entity Task đổi tên thuộc tính, thay quan hệ hoặc chuyển cách lưu trạng thái. Nếu template truy cập trực tiếp vào các thuộc tính đó, thay đổi lưu trữ có thể kéo theo thay đổi giao diện dù nhu cầu trình bày không đổi.
+Suppose the `Task` entity renames a field, changes a relationship, or alters how status is stored. If templates access those properties directly, storage changes force UI edits even though presentation needs stayed the same.
 
-ViewModel tạo một hợp đồng ổn định hơn. Phần nghiệp vụ có thể thay đổi cách tổ chức nội bộ, mapper chịu trách nhiệm cập nhật việc chuyển đổi, còn View tiếp tục sử dụng những trường đã được cam kết.
+A ViewModel establishes a more stable contract. Business internals can reorganize, the mapper updates the conversion, and the View keeps consuming the promised fields.
 
-### 2.2. Có thể để lộ dữ liệu ngoài ý muốn
+### 2.2. Risk of Unintended Data Exposure
 
-Một entity có thể chứa email riêng tư, ghi chú nội bộ, mã định danh, thông tin kiểm toán hoặc các quan hệ không dành cho người dùng hiện tại. Khi trả nguyên entity ra View hoặc serialize trực tiếp thành JSON, một trường mới được thêm vào có thể vô tình trở thành dữ liệu công khai.
+An entity may carry private emails, internal notes, identifiers, audit metadata, or relationships not meant for the current user. When returning raw entities to a View or serializing them straight to JSON, a newly added field can inadvertently become public data.
 
-ViewModel dùng nguyên tắc cho phép rõ ràng: chỉ khai báo trường thực sự cần thiết cho phản hồi. Việc thêm thuộc tính vào entity không tự động làm thuộc tính đó xuất hiện trong giao diện hoặc API.
+A ViewModel enforces an explicit allowlist: declare only fields genuinely needed by the response. Adding a property to an entity does not automatically expose it in the UI or API.
 
-### 2.3. Có thể kích hoạt truy cập dữ liệu ngoài dự kiến
+### 2.3. Triggering Unexpected Data Access
 
-Với ORM có quan hệ tải lười, template đọc một thuộc tính liên kết có thể kích hoạt truy vấn bổ sung. Một danh sách nhiều phần tử có thể gây ra vấn đề N+1 query hoặc lỗi khi session đã đóng. ViewModel được dựng ở ranh giới ứng dụng giúp lấy đúng dữ liệu cần thiết trước khi render và tránh để template vô tình điều khiển truy cập cơ sở dữ liệu.
+With ORMs using lazy relationships, a template reading an associated attribute can trigger extra queries. Iterating over a list can cause N+1 queries or errors if the persistence session has closed. Building a ViewModel at the application boundary fetches the exact needed data prior to rendering and stops templates from accidentally driving database access.
 
-### 2.4. Khó biểu diễn đúng ngôn ngữ của giao diện
+### 2.4. Difficulty Expressing UI Language
 
-Đối tượng miền thường lưu mã trạng thái như OPEN, IN_PROGRESS hoặc DONE. View có thể cần nhãn tiếng Việt, ngày tháng theo múi giờ của người dùng, hoặc một cờ cho biết nút hành động có nên xuất hiện. Những giá trị trình bày này không nhất thiết là thuộc tính của đối tượng miền.
+Domain objects commonly store status codes like `OPEN`, `IN_PROGRESS`, or `DONE`. The View may need localized labels, dates in the user's time zone, or a flag indicating whether an action button should appear. Those presentation values do not necessarily belong on domain objects.
 
-ViewModel có thể cung cấp statusLabel, dueDateText và canEdit. Nhờ vậy, View tập trung vào cách hiển thị thay vì tự diễn giải mã nghiệp vụ.
+The ViewModel can expose `statusLabel`, `dueDateText`, and `canEdit`. Thus, the View concentrates on display rather than interpreting business codes itself.
 
-## 3. ViewModel nên được thiết kế như thế nào?
+## 3. How Should a ViewModel Be Designed?
 
-Một ViewModel tốt phản ánh nhu cầu của một View hoặc một nhóm View có hợp đồng giống nhau. Nó không cần sao chép toàn bộ cấu trúc của entity.
+A good ViewModel reflects the needs of one View or a group of Views sharing identical contracts. It does not need to mirror every property of an entity.
 
-Ví dụ, màn hình chi tiết công việc có thể dùng:
+For example, a task detail screen might use:
 
 ~~~java
 public record TaskDetailsViewModel(
@@ -75,14 +75,14 @@ public record TaskDetailsViewModel(
 ) {}
 ~~~
 
-Các trường có ý nghĩa trực tiếp đối với màn hình:
+Each field carries direct meaning for the screen:
 
-- **title** là tiêu đề đã được chuẩn bị để hiển thị.
-- **statusLabel** là nhãn trạng thái thân thiện với người dùng.
-- **dueDateText** là ngày đến hạn đã được định dạng.
-- **canEdit** cho biết giao diện có nên hiển thị điều khiển chỉnh sửa hay không.
+- **title** is the prepared title for display.
+- **statusLabel** is the user-friendly status label.
+- **dueDateText** is the formatted due date.
+- **canEdit** indicates whether the UI should render edit controls.
 
-Một ViewModel khác có thể phục vụ bảng danh sách công việc:
+Another ViewModel can serve a task list table:
 
 ~~~java
 public record TaskRowViewModel(
@@ -93,38 +93,38 @@ public record TaskRowViewModel(
 ) {}
 ~~~
 
-Hai ViewModel này có thể cùng lấy dữ liệu từ Task nhưng phục vụ hai mục đích khác nhau. Màn hình chi tiết cần thông tin về khả năng chỉnh sửa; bảng danh sách có thể chỉ cần mã định danh để tạo liên kết và một số cột ngắn gọn.
+Both ViewModels may source data from `Task`, yet serve different goals. The detail screen needs editability info; the list table may only need an identifier for linking plus a few concise columns.
 
-Không nên tạo một ViewModel khổng lồ dùng cho mọi màn hình nếu mỗi màn hình cần tập trường và ý nghĩa khác nhau. Cũng không cần tạo lớp mới cho từng View nếu hợp đồng dữ liệu thực sự giống nhau và việc dùng chung không làm các màn hình phụ thuộc vào những trường không liên quan.
+Do not build one giant ViewModel shared across all screens when each screen needs distinct fields and meanings. Nor should you create separate classes per View if contracts are genuinely identical and sharing introduces no unwanted field dependencies.
 
-### 3.1. ViewModel thường là dữ liệu bất biến
+### 3.1. ViewModels Are Typically Immutable Data
 
-ViewModel được tạo để mô tả kết quả của một lần chuẩn bị giao diện. Dùng record hoặc các trường chỉ đọc giúp hợp đồng rõ ràng và tránh View vô tình thay đổi trạng thái nghiệp vụ.
+A ViewModel is created to describe the output of a UI preparation step. Using records or read-only fields clarifies the contract and prevents the View from accidentally mutating business state.
 
-View có thể có trạng thái tương tác riêng như giá trị ô đang được chọn, tab đang mở hoặc thông báo đang hiển thị. Những trạng thái tạm thời đó không nhất thiết phải ghi ngược vào ViewModel phản hồi từ máy chủ. Cần phân biệt trạng thái hiển thị trong trình duyệt với trạng thái nghiệp vụ được lưu trong ứng dụng.
+A View may hold its own interactive state such as active input selection, open tabs, or transient notices. Those temporary UI states do not necessarily belong in server-returned ViewModels. Distinguish browser display state from business state persisted by the application.
 
-### 3.2. Không đưa hành vi nghiệp vụ vào ViewModel
+### 3.2. Keep Business Behavior Out of the ViewModel
 
-ViewModel có thể chứa dữ liệu trình bày như nhãn, cờ hiển thị hoặc chuỗi đã định dạng. Nó không nên tự thực hiện thao tác lưu, quyết định giá bán, thay đổi trạng thái đơn hàng hay truy vấn repository.
+A ViewModel can hold presentation data like labels, display flags, or formatted strings. It should not execute persistence saves, decide selling prices, mutate order statuses, or query repositories.
 
-Nếu ViewModel chứa phương thức như approveOrder() hoặc calculateFinalPrice(), cần xem lại liệu hành vi đó có thuộc dịch vụ nghiệp vụ hoặc Model hay không. ViewModel nên giúp View trình bày và điều khiển tương tác ở mức giao diện; Controller hoặc dịch vụ ứng dụng tiếp nhận hành động và thực hiện quy tắc tương ứng.
+If a ViewModel contains methods such as `approveOrder()` or `calculateFinalPrice()`, examine whether that behavior belongs in a business service or Model. The ViewModel should help the View present data and wire UI interactions; the Controller or application service handles submitted actions and enforces rules.
 
-## 4. Mapper chuyển đổi dữ liệu ở đâu?
+## 4. Where Does the Mapper Convert Data?
 
-Mapper là thành phần chuyển một cấu trúc dữ liệu sang một cấu trúc khác. Trong MVC, mapper thường nằm ở ranh giới giữa mô hình nghiệp vụ và mô hình trình bày, hoặc giữa dữ liệu đầu vào và lệnh ứng dụng.
+A mapper converts one data structure into another. In MVC, mappers typically sit at the boundary between business models and presentation models, or between input data and application commands.
 
-Có thể hình dung hai hướng:
+You can picture two directions:
 
 ~~~mermaid
 flowchart TD
-    subgraph READ["Luồng đọc: chuẩn bị View"]
+    subgraph READ["Read flow: preparing the View"]
         A["Controller"] --> B["Application Service"]
         B --> C["Domain Model"]
         C --> D["View Mapper"]
         D --> E["ViewModel"]
         E --> F["View"]
     end
-    subgraph WRITE["Luồng ghi: tiếp nhận biểu mẫu"]
+    subgraph WRITE["Write flow: receiving a form"]
         G["View / Form"] --> H["Form Object"]
         H --> I["Validation"]
         I --> J["Input Mapper"]
@@ -134,11 +134,11 @@ flowchart TD
     end
 ~~~
 
-Ở luồng đọc, mapper chuyển dữ liệu nghiệp vụ thành dữ liệu dành cho giao diện. Ở luồng ghi, dữ liệu biểu mẫu được binding vào một đối tượng đầu vào, được kiểm tra rồi chuyển thành command hoặc tham số ứng dụng. Hai hướng có mục đích khác nhau và thường nên dùng các kiểu dữ liệu riêng.
+On the read path, the mapper transforms business data into UI-ready data. On the write path, form data binds into an input object, gets validated, and maps into a command or application parameter. The two directions serve different purposes and usually merit distinct data types.
 
-### 4.1. Mapper cho luồng đọc
+### 4.1. Mapper for the Read Flow
 
-Ví dụ mapper chuyển Task thành TaskDetailsViewModel:
+Example mapper transforming `Task` into `TaskDetailsViewModel`:
 
 ~~~java
 public class TaskViewMapper {
@@ -148,13 +148,13 @@ public class TaskViewMapper {
         boolean canEdit
     ) {
         String statusLabel = switch (task.getStatus()) {
-            case OPEN -> "Chưa bắt đầu";
-            case IN_PROGRESS -> "Đang thực hiện";
-            case DONE -> "Hoàn thành";
+            case OPEN -> "Not started";
+            case IN_PROGRESS -> "In progress";
+            case DONE -> "Completed";
         };
 
         String dueDateText = task.getDueDate() == null
-            ? "Chưa có thời hạn"
+            ? "No due date"
             : task.getDueDate().format(
                 DateTimeFormatter.ofPattern("dd/MM/yyyy")
             );
@@ -169,15 +169,15 @@ public class TaskViewMapper {
 }
 ~~~
 
-Mapper nhận dữ liệu đã được lấy từ ứng dụng và chuyển các giá trị thành dạng View cần. Trong ví dụ, mã trạng thái được chuyển thành nhãn tiếng Việt và ngày được định dạng. Nếu cách trình bày ngày tháng thay đổi, có thể cập nhật mapper hoặc một thành phần định dạng dùng chung mà không cần sửa entity.
+The mapper receives data already fetched by the application and converts values into the shape the View needs. Here, status codes become readable labels and dates are formatted. If date formatting changes later, you update the mapper or a shared formatter without touching the entity.
 
-Định dạng ngày giờ thực tế cần cân nhắc múi giờ và locale của người dùng. Nếu ngày đến hạn là LocalDate thì không có phần múi giờ; nếu nguồn là Instant hoặc OffsetDateTime, cần chuyển sang múi giờ hiển thị trước khi định dạng. Quyết định múi giờ là một phần của hợp đồng trình bày, không nên để template tự đoán.
+Production date/time formatting must account for the user's time zone and locale. If due date is a `LocalDate`, it carries no time zone; if the source is an `Instant` or `OffsetDateTime`, convert to the display time zone before formatting. Time zone selection is part of the presentation contract and should not be guessed inside templates.
 
-Cờ canEdit trong ví dụ được truyền vào mapper sau khi lớp ứng dụng hoặc thành phần phân quyền đã đánh giá ngữ cảnh. Mapper có thể đưa kết quả đó vào ViewModel, nhưng không phải nơi tự quyết định quyền truy cập. Khi người dùng gửi yêu cầu chỉnh sửa, máy chủ vẫn phải kiểm tra quyền trên request đó; ẩn nút trên giao diện không phải biện pháp bảo vệ.
+The `canEdit` flag in this snippet is passed into the mapper after the application layer or authorization component evaluates context. The mapper puts that outcome into the ViewModel, but never decides access rights itself. When a user submits an edit request, the server must still enforce permissions on that request; hiding a UI button is not a security barrier.
 
-### 4.2. Mapper cho dữ liệu biểu mẫu
+### 4.2. Mapper for Form Data
 
-Khi người dùng gửi biểu mẫu, dữ liệu nhận được là dữ liệu không đáng tin cậy. Nên binding vào một đối tượng đầu vào dành riêng cho biểu mẫu:
+When users submit a form, incoming data is untrusted. Bind it into a form-specific input object:
 
 ~~~java
 public record UpdateTaskForm(
@@ -187,7 +187,7 @@ public record UpdateTaskForm(
 ) {}
 ~~~
 
-Sau khi validation thành công, mapper chuyển form thành command:
+After validation succeeds, the mapper converts the form into a command:
 
 ~~~java
 public record UpdateTaskCommand(String title) {}
@@ -200,7 +200,7 @@ public class TaskFormMapper {
 }
 ~~~
 
-Controller điều phối request và chuyển tiếp command:
+The Controller coordinates the request and forwards the command:
 
 ~~~java
 @PostMapping("/{id}")
@@ -218,67 +218,67 @@ String update(
 }
 ~~~
 
-Ví dụ tập trung vào luồng dữ liệu; ứng dụng thực tế cần nạp lại các dữ liệu phụ của trang chỉnh sửa khi validation thất bại, đồng thời xử lý lỗi nghiệp vụ và lỗi không tìm thấy theo quy ước của ứng dụng.
+This snippet focuses on data flow; real applications must reload supporting data for the edit page when validation fails, as well as handle business errors and not-found cases per application conventions.
 
-Không nên binding trực tiếp request vào entity rồi lưu ngay. Cách đó có thể khiến người dùng gửi thêm các trường mà biểu mẫu không dự định cho phép thay đổi, chẳng hạn ownerId, role hoặc trạng thái phê duyệt. Form Object giới hạn tập trường đầu vào; command thể hiện rõ thao tác mà ứng dụng cho phép thực hiện.
+Do not bind request data straight onto an entity and persist it immediately. Doing so lets attackers submit extra fields the form never intended to allow changing, such as `ownerId`, `role`, or approval state. A Form Object restricts accepted input fields; a command states explicitly which operation the application permits.
 
-## 5. Phân biệt binding, validation và mapping
+## 5. Distinguishing Binding, Validation, and Mapping
 
-Ba bước này thường xảy ra gần nhau nhưng không thay thế nhau:
+These three steps happen close together but do not replace one another:
 
-| Bước | Câu hỏi cần trả lời | Ví dụ |
+| Step | Question to answer | Example |
 |---|---|---|
-| **Binding** | Dữ liệu request có được đọc vào đúng trường và kiểu dữ liệu không? | Chuỗi từ ô title được gán vào UpdateTaskForm.title |
-| **Validation** | Dữ liệu có đáp ứng điều kiện đầu vào không? | title không rỗng và tối đa 120 ký tự |
-| **Mapping** | Dữ liệu hợp lệ được biểu diễn thành cấu trúc mà bước tiếp theo cần như thế nào? | UpdateTaskForm thành UpdateTaskCommand |
+| **Binding** | Was request data read into the right fields and types? | String from `title` input assigned to `UpdateTaskForm.title` |
+| **Validation** | Does the data satisfy input constraints? | `title` is non-blank and at most 120 characters |
+| **Mapping** | How is valid data represented for the next step's structure? | `UpdateTaskForm` mapped to `UpdateTaskCommand` |
 
-Validation đầu vào không thay thế quy tắc nghiệp vụ. Form có thể hợp lệ về định dạng nhưng thao tác vẫn không hợp lệ trong trạng thái hiện tại. Ví dụ, tiêu đề mới có độ dài đúng nhưng công việc đã khóa thì không được sửa. Quy tắc đó phải được kiểm tra trong nghiệp vụ, ngay cả khi request đã vượt qua validation.
+Input validation does not replace business rules. A form can be validly formatted while the action remains invalid in the current state. For example, a new title meets length rules, yet locked tasks cannot be edited. That rule must be checked in business logic even after validation passes.
 
-Mapper cũng không nên âm thầm sửa dữ liệu theo cách làm thay đổi ý nghĩa nghiệp vụ. Chuẩn hóa khoảng trắng có thể là quy ước đầu vào rõ ràng; tự thay đổi giá trị tiền tệ, trạng thái hoặc quyền hạn trong mapper có thể che giấu quyết định nghiệp vụ và làm khó kiểm toán.
+Nor should a mapper silently alter data in ways that change business meaning. Trimming whitespace can be an explicit input convention; silently modifying monetary amounts, statuses, or permissions inside a mapper hides business decisions and hurts auditability.
 
-## 6. Xử lý lỗi và thông báo cho View
+## 6. Error Handling and Messaging for the View
 
-ViewModel có thể mang dữ liệu cần thiết để hiển thị trạng thái lỗi, nhưng cần giữ rõ nguồn gốc của lỗi.
+A ViewModel can carry data needed to display error states while keeping error origins clear.
 
-- Lỗi binding xảy ra khi dữ liệu request không thể chuyển thành kiểu đích, chẳng hạn một chuỗi không phải số được gửi vào trường số.
-- Lỗi validation xảy ra khi dữ liệu đã binding nhưng vi phạm điều kiện đầu vào.
-- Lỗi nghiệp vụ xảy ra khi thao tác không hợp lệ với trạng thái hiện tại, chẳng hạn không thể sửa công việc đã khóa.
-- Lỗi hạ tầng xảy ra khi hệ thống gặp sự cố truy cập dữ liệu hoặc dịch vụ phụ thuộc.
+- Binding errors occur when request values cannot convert to target types, e.g., non-numeric text submitted to a numeric field.
+- Validation errors occur when bound data violates input rules.
+- Business errors occur when an operation is invalid in the current state, e.g., editing a locked task.
+- Infrastructure errors occur when data access or dependent services fail.
 
-Controller chuyển các lỗi phù hợp thành phản hồi cho người dùng. Với lỗi biểu mẫu, View có thể hiển thị lại giá trị đã nhập và thông báo theo trường. Với lỗi nghiệp vụ, ứng dụng có thể trả thông báo có ý nghĩa hoặc mã trạng thái phù hợp. Chi tiết exception, câu SQL, stack trace hay thông tin nhạy cảm không nên được đưa vào ViewModel công khai.
+The Controller maps appropriate errors into user responses. For form errors, the View can re-display entered values alongside field messages. For business errors, the app can return meaningful notices or suitable status codes. Raw exception details, SQL statements, stack traces, or sensitive data must never enter public ViewModels.
 
-Khi mapper tạo ViewModel cho trang lỗi, nó nên nhận thông tin lỗi đã được phân loại và chọn lọc. Không nên đưa nguyên đối tượng exception vào template để View tự đọc message hoặc phân tích loại lỗi kỹ thuật.
+When a mapper builds a ViewModel for an error page, it should receive already-classified and filtered error information. Never pass raw exception objects into templates to let Views inspect messages or technical exception classes.
 
-## 7. Bảo mật tại ranh giới ViewModel
+## 7. Security at the ViewModel Boundary
 
-ViewModel và Form Object hỗ trợ bảo mật khi được thiết kế như các hợp đồng cho phép rõ ràng. Chúng không tự tạo ra bảo mật nếu Controller vẫn chấp nhận dữ liệu tùy ý hoặc dịch vụ không kiểm tra quyền.
+ViewModels and Form Objects support security when designed as explicit allowlist contracts. They do not create security on their own if the Controller still accepts arbitrary parameters or services skip authorization checks.
 
-Một số nguyên tắc cần áp dụng:
+Key principles to apply:
 
-1. **Chỉ xuất dữ liệu cần thiết.** ViewModel không chứa mật khẩu, token, dữ liệu cá nhân hoặc trường nội bộ chỉ vì entity có sẵn.
-2. **Chỉ nhận trường được phép.** Form Object xác định rõ những trường mà người dùng có thể gửi. Không binding hàng loạt vào entity có nhiều thuộc tính nhạy cảm.
-3. **Kiểm tra quyền ở phía máy chủ.** Cờ canEdit chỉ giúp View quyết định có hiển thị nút hay không. Endpoint và dịch vụ vẫn phải kiểm tra quyền khi nhận thao tác.
-4. **Escape dữ liệu khi hiển thị.** View phải mã hóa đầu ra theo ngữ cảnh HTML, thuộc tính, URL hoặc JavaScript. ViewModel không thay thế cơ chế escape của template engine.
-5. **Không tiết lộ lỗi nội bộ.** Chỉ đưa thông báo phù hợp với người dùng vào dữ liệu trình bày; ghi log kỹ thuật ở nơi được kiểm soát.
-6. **Cân nhắc dữ liệu đa tenant.** Mapper chỉ nên nhận dữ liệu đã được truy xuất trong phạm vi người dùng hoặc tenant được phép. Việc bỏ một trường khỏi ViewModel không sửa được lỗi truy vấn lấy nhầm dữ liệu.
+1. **Expose only necessary data.** ViewModels never include passwords, tokens, personal info, or internal fields merely because entities hold them.
+2. **Accept only permitted fields.** Form Objects specify exactly which fields users may submit. Never mass-bind onto entities carrying sensitive attributes.
+3. **Enforce permissions on the server.** Flags like `canEdit` only tell the View whether to show a button. Endpoints and services must still authorize every incoming action.
+4. **Escape displayed data.** The View must encode output for HTML, attributes, URLs, or JavaScript. ViewModels do not replace template engine escaping.
+5. **Never leak internal errors.** Put only user-safe notices into presentation data; record technical logs in controlled storage.
+6. **Account for multi-tenant data.** Mappers should only receive data queried within the permitted user or tenant scope. Omitting a field from a ViewModel does not fix a query that fetched the wrong tenant's record.
 
-## 8. Mapper nên đơn giản và có thể kiểm thử
+## 8. Mappers Should Be Simple and Testable
 
-Mapper thường là thành phần có logic chuyển đổi thuần túy. Khi có thể, hãy giữ nó không phụ thuộc HTTP request, session, template engine hoặc repository. Một mapper nhận đầu vào và trả đầu ra rõ ràng sẽ dễ kiểm thử và dễ thay thế.
+A mapper is typically pure transformation logic. Whenever possible, keep it decoupled from HTTP requests, sessions, template engines, or repositories. A mapper taking inputs and returning clear outputs is easy to test and easy to replace.
 
-Có thể dùng hàm hoặc lớp thủ công cho chuyển đổi nhỏ. Với nhiều kiểu dữ liệu và ánh xạ lặp lại, thư viện như MapStruct có thể sinh mã chuyển đổi từ khai báo. Dù dùng cách nào, người phát triển vẫn phải xác định rõ trường nào được ánh xạ, trường nào bị bỏ qua và chuyển đổi nào có ý nghĩa.
+Manual functions or classes work well for small mappings. With many types and repetitive mappings, libraries like MapStruct can generate mapping code declaratively. Either way, developers must remain explicit about which fields map, which are ignored, and which conversions carry meaning.
 
-Không nên biến mapper thành một dịch vụ tổng hợp. Nếu mapper phải gọi repository để tải quan hệ, kiểm tra quyền, tính giá hoặc thay đổi trạng thái, trách nhiệm đang bị trộn lẫn. Hãy lấy dữ liệu và thực hiện quy tắc qua dịch vụ ứng dụng trước, rồi chuyển kết quả cần thiết thành ViewModel.
+Do not turn a mapper into a catch-all service. If a mapper must call repositories to load relationships, check permissions, compute prices, or mutate state, responsibilities are mixed. Fetch data and apply rules via application services first, then map required outcomes into a ViewModel.
 
-### 8.1. Kiểm thử mapper
+### 8.1. Testing Mappers
 
-Vì mapper thường là mã chuyển đổi thuần túy, có thể kiểm tra bằng unit test:
+Because mappers are usually pure conversions, they are straightforward to unit test:
 
 ~~~java
 @Test
 void mapsTaskStatusAndDueDateForDetailsView() {
     Task task = new Task(
-        "Chuẩn bị báo cáo",
+        "Prepare report",
         TaskStatus.IN_PROGRESS,
         LocalDate.of(2026, 12, 5)
     );
@@ -286,55 +286,55 @@ void mapsTaskStatusAndDueDateForDetailsView() {
     TaskDetailsViewModel result =
         new TaskViewMapper().toDetails(task, true);
 
-    assertEquals("Chuẩn bị báo cáo", result.title());
-    assertEquals("Đang thực hiện", result.statusLabel());
+    assertEquals("Prepare report", result.title());
+    assertEquals("In progress", result.statusLabel());
     assertEquals("05/12/2026", result.dueDateText());
     assertTrue(result.canEdit());
 }
 ~~~
 
-Các trường hợp nên kiểm tra gồm:
+Cases worth testing include:
 
-- Giá trị null hoặc không có dữ liệu tùy chọn.
-- Mọi trạng thái nghiệp vụ có thể xuất hiện.
-- Ngày giờ tại ranh giới ngày hoặc khi đổi múi giờ.
-- Trường nhạy cảm không xuất hiện trong ViewModel.
-- Dữ liệu biểu mẫu được chuẩn hóa theo đúng quy ước.
-- Những trường đầu vào không được phép không thể đi vào command.
+- Null values or absent optional data.
+- Every possible business status.
+- Dates and times across day boundaries or time zone shifts.
+- Verification that sensitive fields do not appear in ViewModels.
+- Input normalization conventions on form data.
+- Verification that disallowed input fields cannot enter commands.
 
-Ngoài unit test cho mapper, vẫn cần kiểm thử tích hợp Controller và View để xác minh tên thuộc tính, binding, validation, thông báo lỗi và phản hồi HTTP. Mapper đúng không bảo đảm template đang sử dụng đúng tên trường.
+Alongside mapper unit tests, still write Controller and View integration tests to verify attribute names, binding, validation, error messages, and HTTP responses. A passing mapper does not guarantee the template uses matching field names.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Truyền entity trực tiếp vào View | Giao diện phụ thuộc cấu trúc lưu trữ và có thể lộ trường nội bộ | Tạo ViewModel theo nhu cầu màn hình |
-| Dùng một DTO cho cả request và response | Trộn dữ liệu người dùng được phép gửi với dữ liệu máy chủ được phép xuất | Tách Form Object, Command và ViewModel khi mục đích khác nhau |
-| Đặt quy tắc nghiệp vụ trong mapper | Quy tắc khó tái sử dụng và có thể bị bỏ qua ở luồng khác | Đưa quy tắc vào Model hoặc dịch vụ ứng dụng |
-| Mapper tự truy vấn cơ sở dữ liệu | Khó dự đoán hiệu năng, khó kiểm thử và dễ tạo N+1 query | Nạp dữ liệu trong dịch vụ/repository rồi truyền vào mapper |
-| Dùng ViewModel như nơi kiểm tra quyền | Ẩn nút bị nhầm thành bảo vệ endpoint | Kiểm tra quyền ở phía máy chủ trên từng thao tác |
-| Tạo ViewModel dùng chung quá lớn | Mỗi View phụ thuộc vào trường không liên quan | Thiết kế theo nhu cầu của màn hình hoặc use case |
-| Đưa exception thô vào View | Rò rỉ chi tiết kỹ thuật và thông tin nhạy cảm | Chuyển thành thông báo đã phân loại, an toàn cho người dùng |
+| Passing entities directly to View | UI couples to storage layout and risks leaking internal fields | Create ViewModels tailored to screen needs |
+| Reusing one DTO for both request and response | Mixes user-submittable fields with server-output fields | Separate Form Object, Command, and ViewModel when purposes differ |
+| Putting business rules in mappers | Rules are hard to reuse and can be bypassed in other flows | Put rules in Model or application services |
+| Mapper querying the database itself | Unpredictable performance, hard to test, and prone to N+1 queries | Load data in services/repositories and pass it into mapper |
+| Using ViewModel as authorization enforcement | Hiding buttons is mistaken for endpoint protection | Enforce server-side authorization on every action |
+| Building oversized shared ViewModels | Every View couples to unrelated fields | Design around actual screen or use case needs |
+| Passing raw exceptions to View | Leaks technical details and sensitive info | Map to classified, user-safe notices |
 
-## 10. Quy trình thiết kế ranh giới cho một màn hình
+## 10. Workflow for Designing Screen Boundaries
 
-Khi xây dựng một màn hình mới, có thể tiến hành theo thứ tự sau:
+When building a new screen, you can follow these steps:
 
-1. Xác định thông tin và trạng thái mà View thực sự cần hiển thị.
-2. Thiết kế ViewModel chỉ chứa những trường phục vụ hợp đồng đó.
-3. Xác định nguồn dữ liệu và dịch vụ ứng dụng chịu trách nhiệm cung cấp chúng.
-4. Viết mapper chuyển kết quả nghiệp vụ thành ViewModel; xử lý rõ giá trị tùy chọn, nhãn và định dạng.
-5. Với biểu mẫu, thiết kế Form Object riêng và xác định các trường được phép nhận.
-6. Binding và validation dữ liệu đầu vào trước khi tạo command hoặc gọi thao tác nghiệp vụ.
-7. Giữ kiểm tra quyền và quy tắc trạng thái ở phía máy chủ.
-8. Kiểm thử mapper, Controller, View và luồng request-response quan trọng.
+1. Identify the exact information and states the View needs to display.
+2. Design a ViewModel containing only fields serving that contract.
+3. Identify data sources and application services responsible for supplying them.
+4. Write a mapper converting business outcomes into the ViewModel; handle optional values, labels, and formatting explicitly.
+5. For forms, design a separate Form Object and declare permitted input fields.
+6. Bind and validate input before constructing commands or invoking business actions.
+7. Keep authorization and state-transition rules on the server.
+8. Test the mapper, Controller, View, and key request-response flows.
 
-Không phải mọi màn hình đều cần một lớp mapper riêng. Nếu chuyển đổi chỉ là một phép gán đơn giản, đặt nó ở nơi rõ ràng và dễ đọc có thể đủ. Khi logic chuyển đổi lặp lại, có nhiều định dạng hoặc cần kiểm thử độc lập, tách mapper sẽ có ích. Quyết định nên dựa trên độ phức tạp và giá trị của ranh giới.
+Not every screen needs a dedicated mapper class. If a conversion is just straightforward field copying, placing it somewhere clear and readable may suffice. When conversion logic repeats, involves multiple formatting steps, or merits isolated testing, extracting a mapper pays off. Base the choice on complexity and the value of the boundary.
 
-## 11. Những điểm cần ghi nhớ
+## 11. Key Takeaways
 
-View chịu trách nhiệm trình bày; ViewModel mô tả dữ liệu dành cho giao diện; mapper chuyển dữ liệu giữa các hợp đồng. Ba thành phần này giúp giao diện ít phụ thuộc vào cấu trúc nội bộ của nghiệp vụ và lưu trữ, đồng thời làm rõ dữ liệu nào được phép xuất ra hoặc nhận vào.
+The View handles presentation; the ViewModel describes UI-oriented data; the mapper translates data across contracts. Together, these three elements decouple the UI from business and persistence internals while clarifying which data may exit or enter.
 
-ViewModel không phải bản sao của entity, mapper không phải nơi chứa nghiệp vụ, và cờ hiển thị trên giao diện không thay thế kiểm tra quyền ở máy chủ. Với luồng đọc, hãy chuẩn bị dữ liệu cần thiết rồi chuyển thành ViewModel trước khi render. Với luồng ghi, hãy binding vào Form Object, validation, chuyển thành command và để dịch vụ nghiệp vụ thực hiện thao tác.
+A ViewModel is not an entity clone, a mapper is not a home for business logic, and UI visibility flags never replace server-side authorization. On the read path, prepare required data and map it into a ViewModel before rendering. On the write path, bind into a Form Object, validate, convert into a command, and let business services execute the operation.
 
-Một ranh giới tốt giúp View dễ đọc, dữ liệu được kiểm soát và thay đổi nội bộ ít lan sang giao diện. Hãy thiết kế hợp đồng theo nhu cầu thực tế của từng màn hình, giữ chuyển đổi minh bạch và kiểm thử những điểm giao tiếp giữa các thành phần.
+Clean boundaries keep Views readable, data controlled, and internal changes isolated from the UI. Design contracts around real screen needs, keep conversions transparent, and test the seams between components.

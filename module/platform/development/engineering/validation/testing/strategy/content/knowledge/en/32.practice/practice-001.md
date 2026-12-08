@@ -1,723 +1,723 @@
-# Phân tích bối cảnh và xác định mục tiêu chất lượng cho một sản phẩm
+# Analyzing Context and Defining Quality Objectives for a Product
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, kế hoạch test chỉ có giá trị khi nó bảo vệ đúng những điều quan trọng đối với sản phẩm và người sử dụng. Trước khi chọn test level, công cụ, môi trường hoặc số lượng test case, nhóm cần hiểu sản phẩm được tạo ra cho ai, giải quyết vấn đề nào, vận hành trong điều kiện nào, chịu những giới hạn gì và điều gì sẽ được xem là chất lượng đạt yêu cầu.
+In the `VALIDATION_TESTING_STRATEGY` testing strategy, a test plan only has value when it protects the right things that matter to the product and its users. Before choosing test levels, tools, environments, or the number of test cases, the team needs to understand who the product is built for, what problem it solves, under what conditions it operates, what constraints it faces, and what will be considered satisfactory quality.
 
-Bài thực hành này hướng dẫn cách **phân tích bối cảnh và xác định mục tiêu chất lượng cho một sản phẩm**. Người học sẽ thu thập thông tin từ các bên liên quan, mô tả người dùng và hành trình chính, xác định rủi ro, xem xét môi trường và ràng buộc, chọn các thuộc tính chất lượng quan trọng, chuyển kỳ vọng thành mục tiêu đo lường được và liên kết từng mục tiêu với bằng chứng kiểm thử. Đầu ra là một hồ sơ bối cảnh sản phẩm và một bộ mục tiêu chất lượng có thể dùng làm cơ sở cho chiến lược kiểm thử.
+This practice guides how to **analyze context and define quality objectives for a product**. Learners will gather information from stakeholders, describe users and critical journeys, identify risks, examine environments and constraints, select important quality attributes, translate expectations into measurable objectives, and link each objective with test evidence. The output is a product context profile and a set of quality objectives that can serve as the foundation for a testing strategy.
 
-Đây là bài thực hành theo hướng ra quyết định. Không bắt đầu bằng việc viết thật nhiều test case. Hãy bắt đầu từ câu hỏi: **sản phẩm cần làm tốt điều gì, trong hoàn cảnh nào, cho ai và bằng chứng nào đủ để chứng minh điều đó?**
+This is a decision-oriented practice. Do not start by writing a large number of test cases. Start from the question: **what does the product need to do well, under what circumstances, for whom, and what evidence is sufficient to prove it?**
 
-## 1. Mục tiêu học tập và đầu ra cần hoàn thành
+## 1. Learning Objectives and Deliverables to Complete
 
-Sau bài thực hành, người học có thể:
+After this practice, learners can:
 
-- Mô tả bối cảnh sản phẩm, mục tiêu kinh doanh và nhóm người dùng.
-- Xác định các hành trình nghiệp vụ quan trọng và những hệ thống liên quan.
-- Thu thập, phân loại yêu cầu và kỳ vọng chất lượng từ stakeholder.
-- Nhận diện rủi ro theo người dùng, dữ liệu, giao dịch, vận hành và phụ thuộc.
-- Phân tích giới hạn về công nghệ, môi trường, pháp lý, thời gian và ngân sách.
-- Chọn thuộc tính chất lượng phù hợp với bối cảnh thay vì áp dụng một danh sách chung cho mọi sản phẩm.
-- Viết mục tiêu chất lượng cụ thể, có thước đo, điều kiện, phạm vi và tiêu chí chấp nhận.
-- Xác định bằng chứng, phương pháp kiểm thử và người chịu trách nhiệm cho từng mục tiêu.
-- Trình bày các giả định, khoảng trống thông tin và quyết định cần xác nhận.
+- Describe product context, business goals, and user groups.
+- Identify critical business journeys and related systems.
+- Gather and classify quality requirements and expectations from stakeholders.
+- Identify risks by user, data, transaction, operation, and dependency.
+- Analyze limitations in technology, environment, legal/compliance, time, and budget.
+- Select quality attributes suited to the context instead of applying a generic list to every product.
+- Write specific quality objectives with metrics, conditions, scope, and acceptance criteria.
+- Identify evidence, testing methods, and owners for each objective.
+- Present assumptions, information gaps, and decisions that need confirmation.
 
-Kết thúc bài, cần có tối thiểu các đầu ra sau:
+By the end of the lesson, at least the following deliverables must be produced:
 
-| Đầu ra | Nội dung |
+| Deliverable | Content |
 |---|---|
-| Product context brief | Sản phẩm, mục tiêu, người dùng, phạm vi, hệ thống liên quan và điều kiện vận hành |
-| Stakeholder and user map | Nhóm liên quan, nhu cầu, mức ảnh hưởng và trách nhiệm |
-| Critical journey map | Các hành trình chính, điểm chạm và hậu quả khi thất bại |
-| Constraint and assumption log | Ràng buộc, giả định, phụ thuộc và thông tin chưa rõ |
-| Risk register sơ bộ | Tình huống rủi ro, tác động, khả năng và kiểm soát hiện có |
-| Quality objective set | Mục tiêu chất lượng có thước đo và tiêu chí chấp nhận |
-| Evidence and test mapping | Bằng chứng, phương pháp kiểm thử, môi trường và owner |
-| Review decision | Các điểm đã thống nhất, điểm cần xác nhận và rủi ro tồn dư |
+| Product context brief | Product, goals, users, scope, related systems, and operating conditions |
+| Stakeholder and user map | Stakeholder groups, needs, influence levels, and responsibilities |
+| Critical journey map | Key journeys, touchpoints, and consequences of failure |
+| Constraint and assumption log | Constraints, assumptions, dependencies, and unclear information |
+| Preliminary risk register | Risk scenarios, impact, likelihood, and existing controls |
+| Quality objective set | Quality objectives with metrics and acceptance criteria |
+| Evidence and test mapping | Evidence, testing methods, environments, and owners |
+| Review decision | Agreed points, points needing confirmation, and residual risks |
 
-## 2. Bối cảnh của bài thực hành
+## 2. Practice Context
 
-Có thể thực hiện bài này với sản phẩm thật mà nhóm đang phát triển hoặc dùng case study xuyên suốt dưới đây. Nếu dùng sản phẩm thật, thay dữ liệu minh họa bằng thông tin đã được phép chia sẻ; không đưa secret, dữ liệu cá nhân hoặc thông tin nội bộ nhạy cảm vào tài liệu học tập.
+This practice can be carried out with a real product your team is developing or by using the ongoing case study below. If using a real product, replace illustrative data with information approved for sharing; do not include secrets, personal data, or sensitive internal information in learning materials.
 
-### Case study: nền tảng đặt hàng trực tuyến
+### Case study: online ordering platform
 
-Một doanh nghiệp bán lẻ muốn phát triển nền tảng đặt hàng trực tuyến gồm website và ứng dụng di động. Người dùng có thể tìm sản phẩm, quản lý giỏ hàng, đặt hàng, thanh toán, theo dõi giao hàng và yêu cầu hỗ trợ. Nhân viên vận hành quản lý danh mục, tồn kho, đơn hàng và hoàn tiền qua giao diện nội bộ.
+A retail business wants to develop an online ordering platform consisting of a website and a mobile application. Users can search for products, manage their cart, place orders, make payments, track deliveries, and request support. Operations staff manage the catalog, inventory, orders, and refunds through an internal interface.
 
-Các thành phần chính:
+Main components:
 
-- Web frontend và mobile application.
-- Identity service cho đăng nhập và phân quyền.
-- Catalog/search service cho sản phẩm và tìm kiếm.
-- Cart/order service cho giỏ hàng và đơn hàng.
-- Payment adapter kết nối một nhà cung cấp thanh toán.
-- Inventory service đồng bộ tồn kho.
-- Notification service gửi email hoặc thông báo ứng dụng.
-- Database, cache và message broker.
-- Dashboard vận hành và hệ thống báo cáo.
+- Web frontend and mobile application.
+- Identity service for login and authorization.
+- Catalog/search service for products and search.
+- Cart/order service for carts and orders.
+- Payment adapter connecting to a payment provider.
+- Inventory service for synchronizing stock.
+- Notification service for sending emails or app notifications.
+- Database, cache, and message broker.
+- Operations dashboard and reporting system.
 
-### Bối cảnh kinh doanh
+### Business context
 
-- Sản phẩm phục vụ khách hàng ở nhiều khu vực và có lưu lượng tăng mạnh trong các chiến dịch khuyến mãi.
-- Doanh nghiệp muốn tăng tỷ lệ hoàn tất đơn hàng và giảm số yêu cầu hỗ trợ liên quan đến thanh toán.
-- Khách hàng kỳ vọng có thể xem trạng thái đơn hàng chính xác và nhận thông báo kịp thời.
-- Nhân viên cần xử lý đơn, hủy đơn và hoàn tiền mà không làm sai lệch dữ liệu.
-- Một số chức năng phụ thuộc vào hệ thống đối tác có giới hạn tốc độ và thời gian sẵn sàng riêng.
+- The product serves customers across multiple regions and experiences sharp traffic spikes during promotional campaigns.
+- The business wants to increase order completion rates and reduce payment-related support requests.
+- Customers expect to view accurate order statuses and receive timely notifications.
+- Staff need to process, cancel, and refund orders without causing data discrepancies.
+- Some functions depend on partner systems that have their own rate limits and availability schedules.
 
-### Giả định ban đầu để thực hành
+### Initial assumptions for practice
 
-Các số liệu sau chỉ phục vụ bài tập, không phải cam kết kỹ thuật cho mọi sản phẩm:
+The following figures are for exercise purposes only and are not technical commitments for every product:
 
-- Mục tiêu ban đầu là hỗ trợ 20.000 người dùng hoạt động trong ngày.
-- Lưu lượng cao điểm dự kiến gấp 4 lần mức trung bình trong một số chiến dịch.
-- Hệ thống cần phục vụ giao dịch thanh toán và quản lý dữ liệu đơn hàng.
-- Nhóm phát triển có thể triển khai nhiều lần trong tháng.
-- Staging dùng dữ liệu tổng hợp và một số sandbox của đối tác.
-- Sản phẩm có website responsive và ứng dụng trên hai nền tảng di động chính.
+- The initial target is to support 20,000 daily active users.
+- Peak traffic is expected to reach 4 times the average level during certain campaigns.
+- The system needs to handle payment transactions and manage order data.
+- The development team can deploy multiple times per month.
+- Staging uses synthetic data and some partner sandboxes.
+- The product has a responsive website and applications on two major mobile platforms.
 
-Khi thực hiện với sản phẩm thật, phải thay các giả định này bằng dữ liệu hoặc đánh dấu rõ chúng chưa được xác nhận. Không được biến số liệu giả định thành mục tiêu cam kết nếu chưa có người có thẩm quyền phê duyệt.
+When applying this to a real product, replace these assumptions with actual data or clearly mark them as unconfirmed. Never turn assumed figures into committed targets without approval from an authorized person.
 
-## 3. Chuẩn bị buổi phân tích bối cảnh
+## 3. Preparing the Context Analysis Session
 
-Một buổi phân tích hiệu quả cần có người hiểu nghiệp vụ, kỹ thuật, vận hành và người dùng. Nếu chỉ có QA tự suy đoán, nhiều yêu cầu quan trọng sẽ bị bỏ sót.
+An effective analysis session needs people who understand the business, technology, operations, and users. If QA guesses on its own, many important requirements will be missed.
 
-### Thành phần tham gia
+### Participants
 
-Tùy quy mô, có thể mời:
+Depending on scale, you may invite:
 
-- Product Owner hoặc business owner: mục tiêu, phạm vi, ưu tiên và tiêu chí thành công.
-- Đại diện người dùng hoặc customer support: nhu cầu, khó khăn và kỳ vọng thực tế.
-- Business analyst: quy trình, quy tắc nghiệp vụ và ngoại lệ.
-- Engineering lead/architect: kiến trúc, tích hợp, giới hạn kỹ thuật và khả năng thay đổi.
-- QA/Test lead: rủi ro kiểm thử, bằng chứng, coverage và testability.
-- Operations/SRE: vận hành, monitoring, availability, backup và phục hồi.
-- Security/Privacy: dữ liệu, danh tính, quyền truy cập và yêu cầu bảo vệ.
-- Data/Analytics: nguồn dữ liệu, chất lượng dữ liệu và định nghĩa metric.
-- Procurement/Legal/Compliance khi sản phẩm có nghĩa vụ hợp đồng hoặc quy định liên quan.
+- Product Owner or business owner: goals, scope, priorities, and success criteria.
+- User representative or customer support: real needs, pain points, and expectations.
+- Business analyst: processes, business rules, and exceptions.
+- Engineering lead/architect: architecture, integrations, technical limits, and changeability.
+- QA/Test lead: testing risks, evidence, coverage, and testability.
+- Operations/SRE: operations, monitoring, availability, backup, and recovery.
+- Security/Privacy: data, identity, access rights, and protection requirements.
+- Data/Analytics: data sources, data quality, and metric definitions.
+- Procurement/Legal/Compliance when the product has relevant contractual or regulatory obligations.
 
-Không cần tất cả tham gia mọi buổi. Chọn người phù hợp với quyết định cần đưa ra và ghi lại người đã tham gia để biết góc nhìn nào còn thiếu.
+Not everyone needs to attend every session. Choose people suited to the decisions to be made and record who participated so you know which perspectives are missing.
 
-### Tài liệu nên chuẩn bị
+### Documents to prepare
 
-- Product brief, roadmap hoặc mục tiêu kinh doanh đã được phê duyệt.
-- User story, use case, process flow và acceptance criteria hiện có.
-- Kiến trúc hệ thống, sơ đồ tích hợp và data flow nếu có.
-- Số liệu traffic, incident, support ticket và hành vi người dùng.
-- SLO/SLA, hợp đồng với đối tác và yêu cầu tuân thủ.
-- Release plan, môi trường, công cụ và giới hạn nguồn lực.
-- Defect backlog, test report và bài học từ các phiên bản trước.
+- Approved product brief, roadmap, or business goals.
+- Existing user stories, use cases, process flows, and acceptance criteria.
+- System architecture, integration diagrams, and data flows if available.
+- Traffic metrics, incidents, support tickets, and user behavior data.
+- SLOs/SLAs, partner contracts, and compliance requirements.
+- Release plan, environments, tools, and resource constraints.
+- Defect backlog, test reports, and lessons learned from previous releases.
 
-Nếu một tài liệu chưa tồn tại, ghi nhận đó là khoảng trống. Không cần dừng toàn bộ bài thực hành; hãy tiếp tục với giả định được đánh dấu và tạo câu hỏi cần xác minh.
+If a document does not exist yet, record it as a gap. Do not stall the entire practice; proceed with marked assumptions and create questions that need verification.
 
-### Nguyên tắc làm việc
+### Working principles
 
-1. Phân biệt dữ kiện, ý kiến, giả định và quyết định.
-2. Hỏi “vì sao” để hiểu nhu cầu thay vì ghi nguyên văn giải pháp được đề xuất.
-3. Ghi rõ phạm vi và điều kiện áp dụng của mỗi phát biểu.
-4. Tránh dùng các từ “nhanh”, “an toàn”, “dễ dùng”, “ổn định” nếu chưa định nghĩa cách đo.
-5. Không cam kết mục tiêu vượt quá khả năng kiểm soát hoặc chưa có bằng chứng.
-6. Ghi người cần xác nhận và thời hạn cho các câu hỏi còn mở.
+1. Distinguish facts, opinions, assumptions, and decisions.
+2. Ask "why" to understand the underlying need rather than writing down a proposed solution verbatim.
+3. Clearly record the scope and applicable conditions of each statement.
+4. Avoid words like "fast", "secure", "easy to use", or "stable" unless how they are measured is defined.
+5. Do not commit to targets beyond your control or without evidence.
+6. Record who needs to confirm and the due date for open questions.
 
-## 4. Bước 1 — Mô tả sản phẩm và mục tiêu kinh doanh
+## 4. Step 1 — Describe the Product and Business Goals
 
-Trước khi bàn về test, cần xác định sản phẩm tồn tại để giải quyết vấn đề nào và thành công được đo bằng gì.
+Before discussing tests, clarify what problem the product exists to solve and how success is measured.
 
-### Câu hỏi khám phá
+### Discovery questions
 
-- Sản phẩm dành cho nhóm người dùng nào?
-- Vấn đề hiện tại của người dùng hoặc doanh nghiệp là gì?
-- Sản phẩm tạo ra giá trị nào và khác gì với cách làm hiện tại?
-- Những năng lực nào là bắt buộc ở phiên bản đầu?
-- Thành công được đo bằng chỉ số nghiệp vụ nào?
-- Có mốc phát hành, mùa cao điểm hoặc cam kết hợp đồng nào không?
-- Điều gì sẽ khiến doanh nghiệp dừng hoặc thay đổi hướng sản phẩm?
+- Which user groups is the product for?
+- What is the current problem of the users or the business?
+- What value does the product create, and how does it differ from the current approach?
+- Which capabilities are mandatory in the first version?
+- Which business metrics measure success?
+- Are there fixed launch milestones, peak seasons, or contractual commitments?
+- What would cause the business to stop or change the product direction?
 
-### Viết product statement
+### Writing a product statement
 
-Có thể dùng cấu trúc:
+You can use the structure:
 
-> [Tên sản phẩm] giúp [nhóm người dùng] thực hiện [nhu cầu/nhiệm vụ] bằng cách [năng lực chính], nhằm đạt [kết quả kinh doanh hoặc người dùng].
+> [Product name] helps [user group] accomplish [need/task] by [core capability], in order to achieve [business or user outcome].
 
-Ví dụ:
+Example:
 
-> Nền tảng đặt hàng trực tuyến giúp khách hàng tìm, mua và theo dõi sản phẩm trên web hoặc di động, nhằm tăng tỷ lệ hoàn tất đơn hàng và giảm công sức xử lý thủ công của nhân viên vận hành.
+> The online ordering platform helps customers search for, purchase, and track products on web or mobile, in order to increase order completion rates and reduce manual processing effort for operations staff.
 
-### Phân biệt outcome với output
+### Distinguishing outcome from output
 
-- **Output:** những gì nhóm xây dựng, như trang checkout, API thanh toán hoặc dashboard.
-- **Outcome:** kết quả đạt được, như tỷ lệ thanh toán thành công tăng, đơn hàng được xử lý chính xác hoặc thời gian hỗ trợ giảm.
+- **Output:** what the team builds, such as a checkout page, payment API, or dashboard.
+- **Outcome:** the result achieved, such as increased successful payment rates, accurately processed orders, or reduced support handling time.
 
-Mục tiêu chất lượng cần hỗ trợ outcome. Có trang checkout không chứng minh checkout dễ sử dụng; có API thanh toán không chứng minh giao dịch được xử lý chính xác trong điều kiện timeout.
+Quality objectives must support outcomes. Having a checkout page does not prove checkout is easy to use; having a payment API does not prove transactions are processed accurately under timeout conditions.
 
-### Bài tập ngắn
+### Short exercise
 
-Viết một product statement không quá ba câu. Sau đó liệt kê ba outcome quan trọng và cách đo sơ bộ. Nếu outcome chưa có baseline, ghi ai sẽ cung cấp hoặc thu thập dữ liệu.
+Write a product statement of no more than three sentences. Then list three key outcomes and a preliminary way to measure them. If an outcome lacks a baseline yet, record who will provide or collect the data.
 
-## 5. Bước 2 — Xác định stakeholder và nhóm người dùng
+## 5. Step 2 — Identify Stakeholders and User Groups
 
-Chất lượng được nhìn khác nhau từ các vai trò khác nhau. Khách hàng quan tâm khả năng hoàn tất giao dịch; nhân viên vận hành quan tâm dữ liệu chính xác và thao tác hiệu quả; security quan tâm quyền truy cập và bảo vệ dữ liệu; SRE quan tâm khả năng giám sát và phục hồi.
+Quality is viewed differently from different roles. Customers care about completing transactions; operations staff care about accurate data and efficient workflows; security cares about access control and data protection; SRE cares about observability and recovery.
 
-### Lập stakeholder map
+### Building a stakeholder map
 
-| Stakeholder | Nhu cầu/kỳ vọng | Mức ảnh hưởng | Câu hỏi cần xác nhận |
+| Stakeholder | Needs/expectations | Influence level | Questions to confirm |
 |---|---|---|---|
-| Khách hàng | Tìm và mua hàng dễ dàng, trạng thái chính xác | Cao | Luồng nào quan trọng nhất? Hành vi nào khiến họ bỏ giỏ? |
-| Nhân viên vận hành | Quản lý đơn và tồn kho chính xác | Cao | Quy trình ngoại lệ và hoàn tiền diễn ra thế nào? |
-| Product/business | Tăng chuyển đổi và doanh thu | Cao | Metric thành công và ngưỡng chấp nhận là gì? |
-| Engineering | Hệ thống có thể thay đổi và tích hợp | Cao | Giới hạn kiến trúc, API và dependency là gì? |
-| Operations/SRE | Dịch vụ có thể theo dõi và phục hồi | Cao | SLO, on-call, RTO/RPO và runbook hiện có? |
-| Security/Privacy | Bảo vệ danh tính và dữ liệu | Cao | Dữ liệu nào nhạy cảm? Nghĩa vụ nào bắt buộc? |
-| Đối tác thanh toán/vận chuyển | Tích hợp theo hợp đồng và quota | Trung bình đến cao | SLA, timeout, retry và sandbox khác production ra sao? |
+| Customers | Easy search and purchase, accurate status | High | Which flows are most critical? What behaviors cause cart abandonment? |
+| Operations staff | Accurate order and inventory management | High | How do exception and refund processes work? |
+| Product/business | Increase conversion and revenue | High | What are the success metrics and acceptance thresholds? |
+| Engineering | Maintainable and integratable system | High | What are the architecture, API, and dependency limits? |
+| Operations/SRE | Observable and recoverable service | High | What are the existing SLOs, on-call setup, RTO/RPO, and runbooks? |
+| Security/Privacy | Identity and data protection | High | Which data is sensitive? Which obligations are mandatory? |
+| Payment/shipping partners | Integration per contract and quota | Medium to high | How do SLAs, timeouts, retries, and sandbox differ from production? |
 
-Mức ảnh hưởng không chỉ là chức danh. Một nhóm người dùng ít nhưng có quyền quyết định hoặc chịu hậu quả lớn có thể có ảnh hưởng cao.
+Influence level is not just job title. A small user group that holds decision-making authority or bears severe consequences can have high influence.
 
-### Phân biệt user segment
+### Distinguishing user segments
 
-Không nên gộp tất cả người dùng thành “khách hàng”. Có thể phân nhóm theo:
+Do not lump all users into "customers." You can segment by:
 
-- Người dùng mới và người dùng thường xuyên.
-- Khách mua một lần và khách có tài khoản.
-- Người dùng trợ năng hoặc dùng thiết bị cấu hình thấp.
-- Nhân viên vận hành, quản trị viên và nhân viên hỗ trợ.
-- Người dùng ở khu vực, ngôn ngữ hoặc múi giờ khác nhau.
-- Hệ thống tích hợp tự động thay mặt người dùng.
+- New users and returning users.
+- Guest buyers and account holders.
+- Accessibility users or users on low-spec devices.
+- Operations staff, administrators, and support agents.
+- Users across different regions, languages, or time zones.
+- Automated integrations acting on behalf of users.
 
-### Chuyển nhu cầu thành câu hỏi chất lượng
+### Turning needs into quality questions
 
-Ví dụ:
+Examples:
 
-- Khách hàng: “Tôi cần biết thanh toán đã thành công chưa.” → trạng thái giao dịch phải nhất quán, có thể quan sát và không tạo xác nhận sai.
-- Nhân viên: “Tôi cần tìm đơn nhanh.” → tìm kiếm cần đáp ứng thời gian và độ chính xác đã thống nhất.
-- SRE: “Tôi cần biết dịch vụ nào đang lỗi.” → cần health signal, log, trace và cảnh báo có owner.
-- Security: “Chỉ người có quyền mới được xem thông tin đơn.” → cần xác thực, phân quyền và kiểm tra truy cập trái phép.
+- Customer: "I need to know if my payment succeeded." → transaction state must be consistent, observable, and never produce false confirmations.
+- Staff: "I need to find orders quickly." → search must meet agreed response time and accuracy criteria.
+- SRE: "I need to know which service is failing." → requires health signals, logs, traces, and alerts with owners.
+- Security: "Only authorized people may view order details." → requires authentication, authorization, and unauthorized access checks.
 
-## 6. Bước 3 — Vẽ hành trình và xác định luồng quan trọng
+## 6. Step 3 — Map Journeys and Identify Critical Flows
 
-Hành trình người dùng giúp thấy các bước liên tiếp, phụ thuộc và điểm mà lỗi có thể làm mất giá trị của toàn luồng.
+User journeys reveal sequential steps, dependencies, and points where a failure can destroy the value of the entire flow.
 
-### Xác định critical journey
+### Identifying critical journeys
 
-Với nền tảng đặt hàng, các hành trình có thể gồm:
+For the ordering platform, journeys may include:
 
-1. Khám phá: mở ứng dụng, tìm kiếm, lọc và xem chi tiết sản phẩm.
-2. Chọn mua: thêm vào giỏ, thay đổi số lượng và áp dụng ưu đãi.
-3. Checkout: nhập địa chỉ, chọn vận chuyển và xác nhận đơn.
-4. Thanh toán: chuyển đến provider, nhận kết quả và xử lý webhook.
-5. Theo dõi: xem trạng thái đơn và nhận thông báo.
-6. Hậu mãi: hủy, đổi trả hoặc yêu cầu hoàn tiền.
-7. Vận hành: nhân viên tra cứu, xử lý ngoại lệ và đối soát.
+1. Discovery: open the app, search, filter, and view product details.
+2. Selection: add to cart, change quantities, and apply promotions.
+3. Checkout: enter address, choose shipping, and confirm order.
+4. Payment: redirect to provider, receive result, and handle webhook.
+5. Tracking: view order status and receive notifications.
+6. After-sales: cancel, return/exchange, or request a refund.
+7. Operations: staff look up orders, handle exceptions, and reconcile.
 
-### Sơ đồ luồng chính
+### Main flow diagram
 
 ~~~text
-Khách hàng
+Customer
     |
     v
-Tìm sản phẩm --> Giỏ hàng --> Checkout
+Search product --> Cart --> Checkout
                                |
                                v
-                         Tạo đơn chờ thanh toán
+                     Create pending-payment order
                                |
                                v
-                         Payment Provider
+                        Payment Provider
                                |
-                         Kết quả / Webhook
-                               |
-                               v
-                         Cập nhật đơn hàng
+                        Result / Webhook
                                |
                                v
-                       Thông báo và theo dõi
+                         Update order
                                |
                                v
-                         Giao hàng / Hậu mãi
+                    Notify and track order
+                               |
+                               v
+                    Delivery / After-sales
 ~~~
 
-### Xác định điểm thất bại quan trọng
+### Identifying critical failure points
 
-Với mỗi bước, hỏi:
+For each step, ask:
 
-- Nếu bước này thất bại, người dùng có thể tiếp tục không?
-- Có thể thử lại an toàn không?
-- Có nguy cơ tạo giao dịch hoặc dữ liệu trùng không?
-- Trạng thái có thể bị lệch giữa hai hệ thống không?
-- Người dùng có biết điều gì đã xảy ra không?
-- Nhân viên có thể phát hiện và xử lý ngoại lệ không?
-- Có cách khôi phục mà không mất dữ liệu không?
+- If this step fails, can the user continue?
+- Can it be retried safely?
+- Is there a risk of creating duplicate transactions or data?
+- Can state become out of sync between two systems?
+- Does the user know what happened?
+- Can staff detect and resolve the exception?
+- Is there a way to recover without losing data?
 
-Một lỗi ở bước xem ảnh sản phẩm có thể làm giảm trải nghiệm; lỗi ở bước xác nhận thanh toán có thể gây giao dịch trùng hoặc khách hàng đã trả tiền nhưng không nhận đơn. Hậu quả khác nhau nên mục tiêu chất lượng và ưu tiên test cũng khác nhau.
+A bug in viewing a product image may degrade the experience; a bug in payment confirmation can cause duplicate charges or a customer paying without receiving an order. Because consequences differ, quality objectives and test priorities also differ.
 
-### Đánh dấu luồng trọng yếu
+### Marking critical flows
 
-Đánh dấu critical journey dựa trên giá trị kinh doanh, tần suất, tác động nếu thất bại, nghĩa vụ và khả năng phục hồi. Không chỉ chọn luồng được demo thường xuyên; cần hỏi cả những luồng ít dùng nhưng có hậu quả cao như hoàn tiền, xóa tài khoản hoặc phục hồi dữ liệu.
+Mark critical journeys based on business value, frequency, impact of failure, obligations, and recoverability. Do not pick only the flows that are frequently demoed; ask about low-frequency flows with high consequences such as refunds, account deletion, or data recovery.
 
-## 7. Bước 4 — Phân tích hệ thống, dữ liệu và phụ thuộc
+## 7. Step 4 — Analyze Systems, Data, and Dependencies
 
-Sản phẩm không hoạt động độc lập. Một mục tiêu chất lượng cần xét các thành phần và phụ thuộc có thể ảnh hưởng đến kết quả.
+A product does not operate in isolation. A quality objective must consider components and dependencies that can affect the outcome.
 
-### Lập sơ đồ context
+### Creating a context diagram
 
-Xác định:
+Identify:
 
-- Client: web, mobile, thiết bị hoặc hệ thống gọi API.
-- Backend service và ranh giới trách nhiệm.
-- Database, cache, queue, search engine và storage.
-- Identity provider, payment gateway, shipping provider và dịch vụ ngoài.
-- CI/CD, monitoring, logging và công cụ vận hành.
-- Data flow giữa các thành phần và nơi lưu dữ liệu nhạy cảm.
+- Clients: web, mobile, devices, or API-calling systems.
+- Backend services and responsibility boundaries.
+- Databases, caches, queues, search engines, and storage.
+- Identity provider, payment gateway, shipping provider, and external services.
+- CI/CD, monitoring, logging, and operational tools.
+- Data flows between components and where sensitive data is stored.
 
-### Câu hỏi về tích hợp
+### Integration questions
 
-- API nào đồng bộ, API nào bất đồng bộ?
-- Timeout, retry, idempotency và rate limit được xử lý thế nào?
-- Nhà cung cấp có sandbox không? Sandbox khác production ở điểm nào?
-- Hệ thống xử lý khi phụ thuộc chậm, lỗi hoặc không phản hồi ra sao?
-- Có contract/schema version và quy trình thay đổi không?
-- Ai chịu trách nhiệm khi lỗi xảy ra ở ranh giới hai hệ thống?
+- Which APIs are synchronous, and which are asynchronous?
+- How are timeouts, retries, idempotency, and rate limits handled?
+- Does the provider offer a sandbox? How does the sandbox differ from production?
+- How does the system behave when a dependency is slow, failing, or unresponsive?
+- Are there contract/schema versions and a change process?
+- Who is responsible when an error occurs at the boundary between two systems?
 
-### Câu hỏi về dữ liệu
+### Data questions
 
-- Dữ liệu nào là dữ liệu cá nhân, tài chính hoặc nhạy cảm?
-- Nguồn dữ liệu chuẩn (source of truth) của mỗi thuộc tính là gì?
-- Có yêu cầu về tính nhất quán, lưu giữ, xóa hoặc đối soát không?
-- Migration và rollback được thực hiện thế nào?
-- Test dùng dữ liệu tổng hợp, ẩn danh hay dữ liệu thật đã được phê duyệt?
-- Có nguy cơ dữ liệu test bị chia sẻ giữa các test run không?
+- Which data is personal, financial, or sensitive?
+- What is the source of truth for each attribute?
+- Are there requirements for consistency, retention, deletion, or reconciliation?
+- How are migrations and rollbacks performed?
+- Do tests use synthetic, anonymized, or approved real data?
+- Is there a risk of test data being shared across test runs?
 
-### Ví dụ dependency map
+### Example dependency map
 
-| Thành phần | Phụ thuộc | Rủi ro chất lượng |
+| Component | Dependencies | Quality risks |
 |---|---|---|
-| Checkout | Catalog, inventory, shipping | Giá/tồn kho/chi phí vận chuyển không nhất quán |
-| Order service | Database, payment adapter, broker | Mất hoặc trùng trạng thái đơn, event xử lý sai thứ tự |
-| Payment adapter | Provider API/webhook | Timeout, retry, callback trễ hoặc trùng |
-| Notification | Email/push provider | Thông báo chậm hoặc gửi trùng |
-| Admin portal | Identity, order API | Nhân viên sai quyền hoặc thao tác nhầm |
-| Reporting | Database replica/data pipeline | Báo cáo chậm hoặc số liệu không khớp |
+| Checkout | Catalog, inventory, shipping | Inconsistent price/stock/shipping cost |
+| Order service | Database, payment adapter, broker | Lost or duplicate order state, out-of-order events |
+| Payment adapter | Provider API/webhook | Timeouts, retries, delayed or duplicate callbacks |
+| Notification | Email/push provider | Delayed or duplicate notifications |
+| Admin portal | Identity, order API | Wrong staff permissions or mistaken actions |
+| Reporting | Database replica/data pipeline | Delayed reports or mismatched figures |
 
-## 8. Bước 5 — Xác định ràng buộc và giả định
+## 8. Step 5 — Identify Constraints and Assumptions
 
-Ràng buộc xác định điều gì bị giới hạn; giả định là điều nhóm tạm coi đúng để tiếp tục phân tích. Cả hai đều ảnh hưởng đến mục tiêu chất lượng.
+Constraints define what is limited; assumptions are what the team temporarily treats as true to continue analysis. Both affect quality objectives.
 
-### Nhóm ràng buộc
+### Constraint categories
 
-| Nhóm | Ví dụ câu hỏi |
+| Category | Example questions |
 |---|---|
-| Thời gian | Có ngày ra mắt cố định? Có mùa cao điểm? |
-| Ngân sách | Có giới hạn cloud, license, thiết bị hoặc dịch vụ ngoài? |
-| Công nghệ | Runtime, database, browser hoặc nền tảng nào phải hỗ trợ? |
-| Tổ chức | Có bao nhiêu team, múi giờ, người trực và chuyên gia? |
-| Hạ tầng | Có staging gần production? Có thể tạo môi trường tạm không? |
-| Dữ liệu | Có thể dùng dữ liệu thật? Có yêu cầu residency hoặc retention? |
-| Pháp lý/hợp đồng | Có nghĩa vụ bảo vệ dữ liệu, accessibility hoặc SLA? |
-| Vận hành | RTO/RPO, lịch bảo trì, on-call và rollback có sẵn không? |
+| Time | Is there a fixed launch date? Are there peak seasons? |
+| Budget | Are there limits on cloud, licenses, devices, or external services? |
+| Technology | Which runtimes, databases, browsers, or platforms must be supported? |
+| Organization | How many teams, time zones, on-call staff, and specialists exist? |
+| Infrastructure | Is there a production-like staging environment? Can ephemeral environments be created? |
+| Data | Can real data be used? Are there residency or retention requirements? |
+| Legal/contractual | Are there data protection, accessibility, or SLA obligations? |
+| Operations | Are RTO/RPO, maintenance windows, on-call, and rollback already in place? |
 
-### Ghi nhận giả định
+### Recording assumptions
 
-Ví dụ:
+Examples:
 
-- “Sandbox provider có hành vi tương đương production đối với webhook retry.” Đây là giả định cần xác minh, không phải dữ kiện.
-- “Lưu lượng cao điểm gấp bốn lần trung bình.” Cần kiểm tra bằng analytics hoặc forecast.
-- “Có thể rollback database migration.” Cần chứng minh bằng thiết kế và diễn tập.
-- “Ứng dụng chỉ hỗ trợ hai phiên bản browser mới nhất.” Cần được Product/Support xác nhận và công bố.
+- "The provider sandbox behaves like production regarding webhook retries." This is an assumption to verify, not a fact.
+- "Peak traffic is four times the average." Must be checked against analytics or forecasts.
+- "Database migrations can be rolled back." Must be proven through design and rehearsal.
+- "The app only supports the two latest browser versions." Must be confirmed and published by Product/Support.
 
-### Quản lý câu hỏi còn mở
+### Managing open questions
 
-Mỗi câu hỏi nên có:
+Each question should include:
 
-- Nội dung cần xác minh.
-- Tác động nếu câu trả lời khác giả định.
-- Người hoặc nhóm cung cấp thông tin.
-- Ngày cần câu trả lời.
-- Cách xử lý nếu không thể xác minh kịp.
+- What needs to be verified.
+- Impact if the answer differs from the assumption.
+- Person or group providing the information.
+- Date when the answer is needed.
+- How to proceed if it cannot be verified in time.
 
-Không nên giấu khoảng trống bằng cách chọn một giá trị mặc định. Nếu chưa biết peak traffic, mục tiêu tải cần ghi “chờ xác nhận forecast” và có hành động thu thập dữ liệu.
+Do not hide gaps by picking an arbitrary default value. If peak traffic is unknown, the load objective should state "pending forecast confirmation" and include an action to collect the data.
 
-## 9. Bước 6 — Nhận diện rủi ro theo bối cảnh
+## 9. Step 6 — Identify Context-Specific Risks
 
-Rủi ro giúp xác định thuộc tính chất lượng nào cần ưu tiên và mức bằng chứng cần có.
+Risks help determine which quality attributes need priority and what level of evidence is required.
 
-### Cấu trúc risk statement
+### Risk statement structure
 
-Có thể dùng mẫu:
+You can use the template:
 
-> Do [điều kiện/nguyên nhân], có khả năng [sự kiện không mong muốn], dẫn đến [hậu quả đối với người dùng, dữ liệu, dịch vụ hoặc mục tiêu].
+> Due to [condition/cause], there is a likelihood of [undesired event], leading to [consequence for users, data, service, or objectives].
 
-Ví dụ:
+Examples:
 
-- Do payment provider có thể gửi webhook lặp sau timeout, có khả năng một giao dịch được xử lý nhiều lần, dẫn đến trạng thái thanh toán hoặc đơn hàng không nhất quán.
-- Do inventory được cập nhật bất đồng bộ, có khả năng nhiều khách hàng mua cùng sản phẩm khi tồn kho thấp, dẫn đến overselling và hủy đơn.
-- Do admin portal hỗ trợ nhiều vai trò, có khả năng quyền cấu hình không được kiểm tra đầy đủ, dẫn đến nhân viên truy cập hoặc sửa dữ liệu ngoài phạm vi.
-- Do staging dùng dữ liệu nhỏ và traffic thấp, có khả năng test không phát hiện nghẽn khi chiến dịch khuyến mãi, dẫn đến timeout và giảm tỷ lệ checkout.
+- Due to the payment provider potentially sending duplicate webhooks after a timeout, a transaction may be processed multiple times, leading to inconsistent payment or order status.
+- Due to inventory being updated asynchronously, multiple customers may buy the same product when stock is low, leading to overselling and order cancellations.
+- Due to the admin portal supporting multiple roles, permission checks may not be enforced completely, leading to staff accessing or modifying out-of-scope data.
+- Due to staging using small datasets and low traffic, testing may fail to detect bottlenecks during promotional campaigns, leading to timeouts and reduced checkout rates.
 
-### Đánh giá likelihood và impact
+### Assessing likelihood and impact
 
-Likelihood có thể dựa trên tần suất, điều kiện kích hoạt, mức phơi nhiễm và lịch sử. Impact có thể xét số người dùng, giao dịch, dữ liệu, thời gian gián đoạn, chi phí, nghĩa vụ và uy tín.
+Likelihood can be based on frequency, trigger conditions, exposure, and history. Impact can consider the number of users, transactions, data, downtime, cost, obligations, and reputation.
 
-| Rủi ro | Likelihood sơ bộ | Impact sơ bộ | Lý do cần quan tâm |
+| Risk | Preliminary likelihood | Preliminary impact | Why it matters |
 |---|---|---|---|
-| Thanh toán trùng | Trung bình | Rất cao | Ảnh hưởng tiền và trạng thái đơn |
-| Tìm kiếm chậm khi tải cao | Cao trong chiến dịch | Cao | Làm người dùng bỏ luồng mua |
-| Nhân viên xem đơn ngoài quyền | Thấp đến trung bình | Rất cao | Liên quan dữ liệu và quyền riêng tư |
-| Email thông báo chậm | Trung bình | Trung bình | Ảnh hưởng trải nghiệm, có thể xem trạng thái trên app |
-| Báo cáo cập nhật chậm | Trung bình | Thấp đến trung bình | Ảnh hưởng quyết định vận hành nhưng không trực tiếp chặn giao dịch |
+| Duplicate payment | Medium | Very high | Affects money and order state |
+| Slow search under high load | High during campaigns | High | Causes users to abandon the purchase flow |
+| Staff viewing orders outside their permissions | Low to medium | Very high | Involves data and privacy |
+| Delayed email notification | Medium | Medium | Affects experience; status can still be viewed in the app |
+| Delayed report updates | Medium | Low to medium | Affects operational decisions but does not directly block transactions |
 
-Đây là đánh giá ban đầu để thực hành. Với sản phẩm thật, cần bằng chứng và tiêu chí phân loại được tổ chức thống nhất. Không tự kết luận rủi ro thấp chỉ vì chưa có incident.
+This is an initial assessment for practice. For a real product, evidence and classification criteria agreed upon by the organization are required. Never conclude a risk is low just because no incident has happened yet.
 
-### Ưu tiên rủi ro
+### Prioritizing risks
 
-Đưa rủi ro có hậu quả lớn, liên quan tiền/dữ liệu/an toàn/tuân thủ hoặc luồng trọng yếu vào nhóm cần có mục tiêu chất lượng rõ và bằng chứng trước release. Rủi ro thấp hơn vẫn có thể cần kiểm thử định kỳ hoặc monitoring.
+Place risks with severe consequences, involving money/data/safety/compliance or critical flows, into the group requiring clear quality objectives and pre-release evidence. Lower risks may still require periodic testing or monitoring.
 
-## 10. Bước 7 — Chọn thuộc tính chất lượng phù hợp
+## 10. Step 7 — Select Appropriate Quality Attributes
 
-Có nhiều mô hình phân loại chất lượng phần mềm. Một mô hình như ISO/IEC 25010 có thể dùng làm nguồn tham khảo về các đặc tính chất lượng, nhưng nhóm không nên chọn mọi đặc tính ở mức ưu tiên cao cho mọi sản phẩm. Hãy chọn theo bối cảnh, rủi ro và kỳ vọng người dùng.
+There are many software quality classification models. A model such as ISO/IEC 25010 can serve as a reference for quality characteristics, but a team should not mark every characteristic as high priority for every product. Choose based on context, risks, and user expectations.
 
-### Functional suitability — tính phù hợp chức năng
+### Functional suitability
 
-Sản phẩm có cung cấp chức năng cần thiết, kết quả chính xác và đầy đủ không?
+Does the product provide the required functions with accurate and complete results?
 
-Ví dụ: đơn hàng được tạo đúng; tổng tiền, thuế, giảm giá và phí vận chuyển được tính chính xác; hoàn tiền cập nhật đúng trạng thái.
+Example: orders are created properly; totals, taxes, discounts, and shipping fees are calculated accurately; refunds update status correctly.
 
-### Performance efficiency — hiệu quả hiệu năng
+### Performance efficiency
 
-Thời gian phản hồi, thông lượng và mức sử dụng tài nguyên có phù hợp với tải dự kiến không?
+Are response time, throughput, and resource usage suitable for expected load?
 
-Ví dụ: tìm kiếm và checkout đáp ứng latency mục tiêu ở mức tải cao điểm; queue không tăng không kiểm soát.
+Example: search and checkout meet target latency at peak load; queues do not grow uncontrollably.
 
-### Compatibility — khả năng tương thích
+### Compatibility
 
-Sản phẩm có hoạt động đúng khi tương tác với browser, thiết bị, runtime, API hoặc hệ thống khác được hỗ trợ không?
+Does the product operate correctly when interacting with supported browsers, devices, runtimes, APIs, or other systems?
 
-Ví dụ: web hoạt động trên browser được công bố; order service tương thích với schema và phiên bản provider đã thỏa thuận.
+Example: the web app works on published browsers; the order service is compatible with agreed schemas and provider versions.
 
-### Usability và accessibility — khả năng sử dụng và tiếp cận
+### Usability and accessibility
 
-Người dùng có thể hoàn thành nhiệm vụ dễ hiểu, ít lỗi và phù hợp với nhu cầu tiếp cận không?
+Can users complete tasks clearly, with few errors, and in alignment with accessibility needs?
 
-Ví dụ: khách hàng có thể nhận biết lỗi thanh toán và biết cách tiếp tục; form hỗ trợ bàn phím và công nghệ trợ năng theo tiêu chí đã chọn.
+Example: customers can recognize payment errors and know how to proceed; forms support keyboards and assistive technologies according to chosen criteria.
 
-### Reliability — độ tin cậy
+### Reliability
 
-Sản phẩm có hoạt động ổn định, chịu lỗi, phục hồi và duy trì tính toàn vẹn trong điều kiện dự kiến không?
+Does the product operate stably, tolerate faults, recover, and maintain integrity under expected conditions?
 
-Ví dụ: retry không tạo giao dịch trùng; service phục hồi sau mất kết nối; backup có thể restore trong giới hạn đã thống nhất.
+Example: retries do not create duplicate transactions; services recover after connection drops; backups can be restored within agreed limits.
 
-### Security — bảo mật
+### Security
 
-Sản phẩm có bảo vệ tính bí mật, toàn vẹn, xác thực, phân quyền và khả năng kiểm toán phù hợp không?
+Does the product appropriately protect confidentiality, integrity, authentication, authorization, and auditability?
 
-Ví dụ: người dùng không thể xem đơn của người khác; token hết hạn bị từ chối; secret không xuất hiện trong log.
+Example: users cannot view other users' orders; expired tokens are rejected; secrets never appear in logs.
 
-### Maintainability — khả năng bảo trì
+### Maintainability
 
-Nhóm có thể hiểu, kiểm tra, thay đổi và mở rộng sản phẩm với rủi ro hợp lý không?
+Can the team understand, test, modify, and extend the product with reasonable risk?
 
-Ví dụ: module có ranh giới rõ; test tự động đáng tin; thay đổi schema có migration và kiểm tra tương thích.
+Example: modules have clear boundaries; automated tests are reliable; schema changes have migrations and compatibility checks.
 
-### Portability — khả năng chuyển đổi môi trường
+### Portability
 
-Sản phẩm có thể triển khai hoặc vận hành trên các môi trường được hỗ trợ với công sức và rủi ro chấp nhận được không?
+Can the product be deployed or operated across supported environments with acceptable effort and risk?
 
-Ví dụ: image có thể chạy trên môi trường container mục tiêu; cấu hình được tách khỏi artifact; có thể dựng môi trường kiểm thử từ manifest.
+Example: images can run on the target container environment; configuration is separated from artifacts; test environments can be provisioned from manifests.
 
-### Operational readiness — mức sẵn sàng vận hành
+### Operational readiness
 
-Đây là góc nhìn thực hành bổ sung thường rất quan trọng: nhóm có thể giám sát, hỗ trợ, triển khai, rollback và khôi phục sản phẩm không?
+This is an additional practical perspective that is often critical: can the team monitor, support, deploy, roll back, and recover the product?
 
-Ví dụ: dashboard và alert được kiểm tra; runbook có owner; release có artifact traceability; on-call biết cách xử lý tình huống.
+Example: dashboards and alerts are tested; runbooks have owners; releases have artifact traceability; on-call staff know how to handle incidents.
 
-## 11. Bước 8 — Chuyển kỳ vọng thành mục tiêu chất lượng đo được
+## 11. Step 8 — Turn Expectations into Measurable Quality Objectives
 
-Các từ “nhanh”, “ổn định”, “an toàn” và “dễ dùng” chưa đủ để làm tiêu chí kiểm thử. Cần chuyển chúng thành mục tiêu có thước đo, điều kiện, phạm vi và ngưỡng chấp nhận.
+Words like "fast", "stable", "secure", and "easy to use" are not enough to serve as test criteria. They must be turned into objectives with metrics, conditions, scope, and acceptance thresholds.
 
-### Cấu trúc mục tiêu
+### Objective structure
 
-Một quality objective có thể gồm:
+A quality objective can include:
 
-1. **Thuộc tính:** khía cạnh chất lượng cần đạt.
-2. **Đối tượng/phạm vi:** service, luồng, nhóm người dùng hoặc môi trường.
-3. **Thước đo:** metric hoặc tiêu chí quan sát.
-4. **Điều kiện:** tải, dữ liệu, cấu hình, thời lượng và trạng thái hệ thống.
-5. **Mức mục tiêu:** giá trị mong muốn hoặc ngưỡng chấp nhận.
-6. **Nguồn bằng chứng:** test, metric, review hoặc diễn tập.
-7. **Owner:** người xác nhận và chịu trách nhiệm.
+1. **Attribute:** the quality aspect to achieve.
+2. **Target/scope:** service, flow, user group, or environment.
+3. **Metric:** observable measurement or criterion.
+4. **Conditions:** load, data, configuration, duration, and system state.
+5. **Target level:** desired value or acceptance threshold.
+6. **Evidence source:** test, metric, review, or rehearsal.
+7. **Owner:** person who confirms and is accountable.
 
-### Mẫu câu
+### Sentence template
 
-> Trong [điều kiện/phạm vi], [đối tượng] phải đạt [metric/behavior] ở mức [ngưỡng], được xác minh bằng [phương pháp/bằng chứng] trước [mốc], do [owner] xác nhận.
+> Under [conditions/scope], [target] must achieve [metric/behavior] at [threshold], verified by [method/evidence] before [milestone], confirmed by [owner].
 
-### Ví dụ chuyển đổi
+### Conversion examples
 
-| Kỳ vọng mơ hồ | Mục tiêu có thể kiểm chứng |
+| Vague expectation | Verifiable objective |
 |---|---|
-| Website phải nhanh | Ở tải 500 phiên checkout đồng thời trong 15 phút, p95 response time của checkout API không vượt ngưỡng đã thống nhất và error rate dưới mục tiêu |
-| Thanh toán phải chính xác | Với cùng idempotency key và cùng giao dịch, retry hoặc webhook lặp không tạo giao dịch thu tiền trùng; trạng thái đơn và thanh toán cuối cùng phải đối soát được |
-| Dữ liệu phải an toàn | Người dùng không có quyền không thể đọc hoặc sửa đơn của tenant khác trong bộ test phân quyền; các truy cập bị từ chối được ghi nhận theo policy |
-| Hệ thống phải ổn định | Khi một dependency timeout, service áp dụng retry/backoff có giới hạn, không tạo vòng retry vô hạn và phục hồi theo tiêu chí đã xác định |
-| Dễ sử dụng | Người tham gia đại diện hoàn thành nhiệm vụ checkout theo tiêu chí hoàn thành và tỷ lệ lỗi thao tác đã thống nhất trong usability test |
-| Dễ vận hành | Nhóm trực có thể xác định phiên bản đang chạy, phát hiện lỗi payment/order mismatch và thực hiện runbook trong buổi diễn tập |
+| Website must be fast | At a load of 500 concurrent checkout sessions over 15 minutes, the checkout API p95 response time does not exceed the agreed threshold and the error rate stays below target |
+| Payments must be accurate | With the same idempotency key and same transaction, retries or duplicate webhooks do not create duplicate charges; final order and payment states reconcile cleanly |
+| Data must be secure | Unauthorized users cannot read or modify another tenant's orders in the authorization test suite; denied access attempts are logged per policy |
+| System must be stable | When a dependency times out, the service applies bounded retry/backoff, avoids infinite retry loops, and recovers per defined criteria |
+| Easy to use | Representative participants complete the checkout task meeting agreed completion and interaction-error criteria in usability testing |
+| Easy to operate | The on-call team can identify the running version, detect payment/order mismatches, and execute the runbook in a rehearsal drill |
 
-Các ngưỡng số cần được xác nhận bằng dữ liệu, SLO, yêu cầu nghiệp vụ và khả năng hạ tầng. Không lấy một giá trị phổ biến trên internet làm tiêu chí cho mọi hệ thống.
+Numeric thresholds must be confirmed with data, SLOs, business requirements, and infrastructure capacity. Do not copy a common value from the internet as a criterion for every system.
 
-## 12. Chọn mục tiêu chất lượng theo ưu tiên
+## 12. Selecting Quality Objectives by Priority
 
-Một sản phẩm có thể có nhiều thuộc tính chất lượng, nhưng không thể đầu tư như nhau cho tất cả trong mọi release.
+A product may have many quality attributes, but you cannot invest equally in all of them in every release.
 
-### Xếp hạng theo bối cảnh
+### Ranking by context
 
-Có thể dùng ba nhóm:
+You can use three tiers:
 
-- **Critical:** nếu không đạt, sản phẩm không thể phát hành hoặc vi phạm yêu cầu bắt buộc.
-- **High:** ảnh hưởng đáng kể đến người dùng, nghiệp vụ hoặc vận hành; cần bằng chứng mạnh trước release.
-- **Normal/Monitor:** cần theo dõi hoặc cải thiện theo roadmap, có thể có workaround và rủi ro chấp nhận được.
+- **Critical:** if unmet, the product cannot be released or violates a mandatory requirement.
+- **High:** significantly affects users, business, or operations; requires strong pre-release evidence.
+- **Normal/Monitor:** needs tracking or improvement along the roadmap; may have a workaround and acceptable risk.
 
-Mức ưu tiên phải có tiêu chí và người xác nhận. Không để một nhãn “Normal” che giấu rủi ro bảo mật, dữ liệu hoặc hợp đồng.
+Priority levels must have criteria and a confirming owner. Do not let a "Normal" label hide security, data, or contractual risks.
 
-### Ma trận thuộc tính – bối cảnh
+### Attribute–context matrix
 
-| Thuộc tính | Tác nhân/bối cảnh | Mức ưu tiên minh họa | Lý do |
+| Attribute | Actor/context | Illustrative priority | Rationale |
 |---|---|---|---|
-| Functional suitability | Tính tiền, đặt đơn, thanh toán, hoàn tiền | Critical | Sai kết quả có thể gây tổn thất trực tiếp |
-| Reliability | Webhook, retry, đồng bộ trạng thái, phục hồi | Critical/High | Trạng thái lệch và giao dịch trùng khó xử lý |
-| Security | Đăng nhập, phân quyền, dữ liệu đơn | Critical | Rủi ro dữ liệu và quyền truy cập |
-| Performance | Tìm kiếm, checkout trong chiến dịch | High | Ảnh hưởng chuyển đổi và khả năng phục vụ |
-| Compatibility | Browser, mobile OS và API đối tác | High | Người dùng và hệ thống tích hợp đa dạng |
-| Usability/accessibility | Tìm kiếm, form checkout, thông báo lỗi | High | Ảnh hưởng hoàn tất nhiệm vụ và tiếp cận |
-| Maintainability | Thay đổi giá, khuyến mãi và tích hợp | High/Normal | Tác động đến tốc độ và rủi ro thay đổi |
-| Operational readiness | Monitoring, rollback, runbook, traceability | High | Cần phát hiện và xử lý sự cố sau release |
+| Functional suitability | Pricing, order placement, payment, refund | Critical | Incorrect results can cause direct losses |
+| Reliability | Webhooks, retries, state sync, recovery | Critical/High | Mismatched states and duplicate transactions are hard to remediate |
+| Security | Login, authorization, order data | Critical | Data and access control risks |
+| Performance | Search, checkout during campaigns | High | Affects conversion and serviceability |
+| Compatibility | Browsers, mobile OS, and partner APIs | High | Diverse users and integrated systems |
+| Usability/accessibility | Search, checkout form, error messages | High | Affects task completion and accessibility |
+| Maintainability | Price, promotion, and integration changes | High/Normal | Impacts speed and risk of change |
+| Operational readiness | Monitoring, rollback, runbook, traceability | High | Needed to detect and handle post-release incidents |
 
-### Cân bằng giữa các thuộc tính
+### Balancing across attributes
 
-Các mục tiêu có thể xung đột. Ví dụ:
+Objectives can conflict. For example:
 
-- Mã hóa và kiểm tra bảo mật có thể tăng latency.
-- Cache cải thiện hiệu năng nhưng tạo thách thức về tính nhất quán.
-- Retry tăng khả năng thành công nhưng có thể tạo tải hoặc giao dịch trùng nếu không idempotent.
-- Logging chi tiết hỗ trợ điều tra nhưng có thể tăng chi phí và rủi ro dữ liệu.
-- Kiểm tra nhiều browser tăng độ bao phủ nhưng tăng thời gian và chi phí.
+- Encryption and security checks can increase latency.
+- Caching improves performance but introduces consistency challenges.
+- Retries improve success rates but can create extra load or duplicate transactions if not idempotent.
+- Detailed logging aids investigation but can increase cost and data risk.
+- Testing many browsers increases coverage but increases time and cost.
 
-Ghi nhận trade-off và người có quyền quyết định. Không tối ưu một metric bằng cách âm thầm làm suy giảm thuộc tính quan trọng khác.
+Record trade-offs and the authorized decision-maker. Never optimize one metric by silently degrading another important attribute.
 
-## 13. Bước 9 — Liên kết mục tiêu chất lượng với phương pháp kiểm thử
+## 13. Step 9 — Link Quality Objectives to Testing Methods
 
-Mục tiêu chỉ có giá trị khi có cách thu thập bằng chứng phù hợp. Một metric có thể cần nhiều phương pháp: test tự động, kiểm tra thủ công, phân tích, diễn tập hoặc dữ liệu vận hành.
+An objective only has value when there is an appropriate way to collect evidence. A single metric may require multiple methods: automated tests, manual checks, analysis, rehearsals, or operational data.
 
-### Ma trận mục tiêu – bằng chứng
+### Objective–evidence matrix
 
-| Mục tiêu chất lượng | Bằng chứng/phương pháp | Mức kiểm thử phù hợp |
+| Quality objective | Evidence/method | Appropriate test level |
 |---|---|---|
-| Tính đúng của tính tiền | Unit test giá trị biên, API test, đối chiếu kết quả | Unit, component, API |
-| Không xử lý thanh toán trùng | Test idempotency, duplicate webhook, timeout/retry | Component, integration, contract |
-| Phân quyền đúng | Positive/negative authorization test, security assessment | API, integration, security |
-| Đáp ứng tải checkout | Load/stress test, latency/error/resource metrics | Performance/system |
-| Tương thích browser/mobile | Browser/device matrix và exploratory test | Compatibility/UI |
-| Phục hồi sau sự cố | Fault injection, failover, backup/restore rehearsal | Resilience/operational |
-| Có thể vận hành | Alert test, runbook exercise, release traceability check | Operational acceptance |
-| Dễ sử dụng | Usability session, task completion, lỗi thao tác và phản hồi | User acceptance/exploratory |
+| Pricing calculation accuracy | Boundary value unit tests, API tests, result reconciliation | Unit, component, API |
+| No duplicate payment processing | Idempotency tests, duplicate webhooks, timeout/retry | Component, integration, contract |
+| Correct authorization | Positive/negative authorization tests, security assessment | API, integration, security |
+| Checkout load handling | Load/stress tests, latency/error/resource metrics | Performance/system |
+| Browser/mobile compatibility | Browser/device matrix and exploratory tests | Compatibility/UI |
+| Incident recovery | Fault injection, failover, backup/restore rehearsal | Resilience/operational |
+| Operability | Alert tests, runbook exercise, release traceability check | Operational acceptance |
+| Usability | Usability sessions, task completion, interaction errors, and feedback | User acceptance/exploratory |
 
-### Chọn test level phù hợp
+### Choosing the right test level
 
-Đặt kiểm tra ở mức thấp nhất có thể mà vẫn chứng minh đúng mục tiêu. Quy tắc tính giá nên được kiểm tra chi tiết bằng unit test; việc tích hợp với payment provider cần contract/integration test; hành trình checkout cần một số end-to-end test đại diện. Không cần kiểm tra mọi tổ hợp qua UI nếu có thể chứng minh quy tắc ở tầng thấp và xác nhận phối hợp ở tầng tích hợp.
+Place checks at the lowest level possible that still proves the objective. Pricing rules should be thoroughly checked with unit tests; integration with the payment provider needs contract/integration tests; the checkout journey needs a few representative end-to-end tests. There is no need to test every combination through the UI if rules can be proven at lower layers and coordination confirmed at the integration layer.
 
-### Xác định điều kiện kiểm thử
+### Defining test conditions
 
-Với mỗi mục tiêu, ghi:
+For each objective, record:
 
-- Build/artifact và phiên bản liên quan.
-- Môi trường, cấu hình và service dependency.
-- Dữ liệu đầu vào và trạng thái ban đầu.
-- Tải, concurrency, thời gian và điều kiện lỗi.
-- Tool/test suite và phiên bản.
-- Cách thu thập kết quả và tiêu chí pass/fail.
-- Giới hạn hoặc điều chưa được xác minh.
+- Related build/artifact and version.
+- Environment, configuration, and service dependencies.
+- Input data and initial state.
+- Load, concurrency, duration, and failure conditions.
+- Tool/test suite and version.
+- How results are collected and pass/fail criteria.
+- Limitations or unverified aspects.
 
-## 14. Bước 10 — Xác định baseline, SLI/SLO và tiêu chí chấp nhận
+## 14. Step 10 — Define Baselines, SLIs/SLOs, and Acceptance Criteria
 
-Không phải mọi mục tiêu chất lượng đều cần một SLO vận hành, nhưng với các dịch vụ quan trọng, việc xác định baseline và chỉ số dịch vụ giúp thống nhất kỳ vọng.
+Not every quality objective requires an operational SLO, but for critical services, defining baselines and service indicators helps align expectations.
 
 ### Baseline
 
-Baseline là giá trị hiện tại hoặc dữ liệu tham chiếu để so sánh. Có thể lấy từ:
+A baseline is the current value or reference data used for comparison. It can come from:
 
-- Phiên bản hiện tại đang chạy.
-- Prototype hoặc benchmark.
-- Dữ liệu production đã được phép sử dụng.
-- Môi trường thử nghiệm đại diện.
-- Đánh giá người dùng hoặc quy trình thủ công.
+- The currently running version.
+- A prototype or benchmark.
+- Production data approved for use.
+- A representative test environment.
+- User evaluations or manual processes.
 
-Nếu chưa có baseline, ghi cách thu thập, thời gian và owner. Không đặt mục tiêu cải thiện 50% khi chưa biết giá trị hiện tại.
+If no baseline exists yet, record how it will be collected, the timeline, and the owner. Never set a "50% improvement" goal without knowing the current value.
 
-### SLI và SLO
+### SLIs and SLOs
 
-- **SLI (Service Level Indicator):** chỉ số đo trải nghiệm hoặc hành vi dịch vụ, ví dụ tỷ lệ request thành công, latency hoặc tính chính xác của xử lý.
-- **SLO (Service Level Objective):** mục tiêu nội bộ cho SLI trong một cửa sổ thời gian.
-- **SLA (Service Level Agreement):** cam kết dịch vụ có tính hợp đồng với khách hàng hoặc bên liên quan.
+- **SLI (Service Level Indicator):** a metric measuring service experience or behavior, such as request success rate, latency, or processing accuracy.
+- **SLO (Service Level Objective):** an internal target for an SLI over a time window.
+- **SLA (Service Level Agreement):** a contractual service commitment with customers or stakeholders.
 
-Không nên nhầm SLO nội bộ với SLA hợp đồng. Một mục tiêu kiểm thử có thể kiểm tra xem hệ thống đáp ứng SLO dự kiến trong điều kiện tải xác định hay không, nhưng test ngắn hạn không tự chứng minh SLO dài hạn trong production.
+Do not confuse internal SLOs with contractual SLAs. A testing objective can verify whether the system meets its expected SLO under defined load conditions, but short-term tests do not by themselves prove long-term SLO compliance in production.
 
-### Viết tiêu chí chấp nhận
+### Writing acceptance criteria
 
-Ví dụ cho checkout API:
+Example for the checkout API:
 
-- Phạm vi: endpoint tạo đơn và xác nhận checkout.
-- Điều kiện: tải 500 phiên đồng thời, dữ liệu đại diện, môi trường performance được mô tả.
-- Metric: p95 latency, error rate, throughput và resource saturation.
-- Tiêu chí: đạt ngưỡng đã được Product/Engineering/SRE thống nhất.
-- Bằng chứng: report load test, dashboard và log theo build.
-- Giới hạn: chưa kiểm tra đỉnh tải theo vùng thứ hai.
+- Scope: order creation and checkout confirmation endpoints.
+- Conditions: 500 concurrent sessions, representative data, described performance environment.
+- Metrics: p95 latency, error rate, throughput, and resource saturation.
+- Criteria: meets thresholds agreed upon by Product/Engineering/SRE.
+- Evidence: load test report, dashboard, and logs tied to the build.
+- Limitations: peak load across a second region has not yet been tested.
 
-Ví dụ cho authorization:
+Example for authorization:
 
-- Phạm vi: khách hàng chỉ đọc được đơn thuộc tài khoản/tenant của mình.
-- Điều kiện: nhiều user, nhiều tenant, token hợp lệ và token hết hạn.
-- Tiêu chí: mọi truy cập chéo tenant bị từ chối và không tiết lộ dữ liệu qua response hoặc log.
-- Bằng chứng: API negative test, security review và audit log.
+- Scope: customers can only read orders belonging to their own account/tenant.
+- Conditions: multiple users, multiple tenants, valid tokens, and expired tokens.
+- Criteria: all cross-tenant access attempts are rejected and no data leaks in responses or logs.
+- Evidence: negative API tests, security review, and audit logs.
 
-## 15. Bước 11 — Xác nhận mục tiêu với stakeholder
+## 15. Step 11 — Confirm Objectives with Stakeholders
 
-QA không nên tự quyết định mục tiêu kinh doanh hoặc ngưỡng rủi ro. Mục tiêu cần được review bởi người có kiến thức và thẩm quyền phù hợp.
+QA should not unilaterally decide business objectives or risk thresholds. Objectives must be reviewed by people with appropriate knowledge and authority.
 
-### Câu hỏi review
+### Review questions
 
-- Mục tiêu có hỗ trợ outcome sản phẩm không?
-- Metric có đo đúng trải nghiệm hoặc rủi ro cần bảo vệ không?
-- Điều kiện đo có đại diện cho môi trường sử dụng không?
-- Ngưỡng có dựa trên baseline, forecast, SLO hoặc hợp đồng không?
-- Có thể thu thập bằng chứng trong thời gian và ngân sách hiện tại không?
-- Ai xác nhận kết quả và ai chịu trách nhiệm nếu không đạt?
-- Có thuộc tính quan trọng nào bị bỏ sót?
-- Có trade-off hoặc rủi ro tồn dư cần ghi nhận không?
+- Does the objective support a product outcome?
+- Does the metric measure the right experience or risk to protect?
+- Are the measurement conditions representative of real usage environments?
+- Are thresholds grounded in baselines, forecasts, SLOs, or contracts?
+- Can evidence be collected within the current time and budget?
+- Who confirms the results and who is accountable if targets are missed?
+- Are any important attributes missing?
+- Are there trade-offs or residual risks that need recording?
 
-### Ghi nhận quyết định
+### Recording decisions
 
-Với mỗi mục tiêu, ghi trạng thái:
+For each objective, record its status:
 
-- Proposed: mới đề xuất.
-- Reviewed: đã được các nhóm liên quan xem xét.
-- Approved: được người có thẩm quyền xác nhận.
-- Deferred: cần dữ liệu hoặc quyết định thêm.
-- Rejected: không phù hợp, kèm lý do.
+- Proposed: newly suggested.
+- Reviewed: examined by relevant groups.
+- Approved: confirmed by an authorized person.
+- Deferred: needs more data or further decision.
+- Rejected: unsuitable, with rationale.
 
-Không coi mục tiêu được đề xuất là tiêu chí release bắt buộc cho đến khi được xác nhận. Nếu không đạt đồng thuận, ghi rõ điểm bất đồng và người cần quyết định.
+Do not treat a proposed objective as a mandatory release criterion until it is approved. If consensus is not reached, clearly record the disagreement and the person who must decide.
 
-## 16. Bài tập thực hành theo từng bước
+## 16. Step-by-Step Hands-On Exercises
 
-Phần này có thể thực hiện trong một workshop 2–4 giờ hoặc chia thành nhiều phiên. Thời lượng tùy độ phức tạp sản phẩm và mức sẵn có của dữ liệu.
+This section can be run in a 2–4 hour workshop or split into multiple sessions. Duration depends on product complexity and data availability.
 
-### Bài tập A — Product context brief
+### Exercise A — Product context brief
 
-**Nhiệm vụ:** viết mô tả sản phẩm trong một trang.
+**Task:** write a one-page product description.
 
-1. Nêu vấn đề sản phẩm giải quyết.
-2. Nêu nhóm người dùng và stakeholder chính.
-3. Liệt kê 3–5 outcome kinh doanh/người dùng.
-4. Xác định phạm vi phiên bản hoặc release đang phân tích.
-5. Ghi hệ thống và dịch vụ phụ thuộc.
-6. Ghi điều kiện vận hành quan trọng.
+1. State the problem the product solves.
+2. Identify user groups and key stakeholders.
+3. List 3–5 business/user outcomes.
+4. Define the scope of the version or release being analyzed.
+5. Record dependent systems and services.
+6. Record key operating conditions.
 
-**Tiêu chí hoàn thành:** người không tham gia workshop có thể hiểu sản phẩm dành cho ai, làm gì, phạm vi nào và thành công được đo ra sao.
+**Completion criteria:** someone who did not attend the workshop can understand who the product is for, what it does, its scope, and how success is measured.
 
-### Bài tập B — Critical journey và risk discovery
+### Exercise B — Critical journey and risk discovery
 
-**Nhiệm vụ:** chọn tối thiểu ba hành trình quan trọng, vẽ các bước và xác định điểm thất bại.
+**Task:** select at least three critical journeys, map their steps, and identify failure points.
 
-Với mỗi hành trình, ghi:
+For each journey, record:
 
-- Trigger và actor.
-- Các bước chính.
-- Hệ thống/phụ thuộc tham gia.
-- Kết quả mong đợi.
-- Điểm có thể thất bại.
-- Hậu quả với người dùng/doanh nghiệp.
-- Cách phát hiện và phục hồi.
+- Trigger and actor.
+- Main steps.
+- Participating systems/dependencies.
+- Expected result.
+- Potential failure points.
+- Consequences for users/business.
+- Detection and recovery mechanisms.
 
-**Tiêu chí hoàn thành:** có ít nhất một rủi ro được mô tả rõ cho mỗi hành trình trọng yếu và có bằng chứng hoặc câu hỏi cần xác minh.
+**Completion criteria:** at least one clearly described risk for each critical journey, with associated evidence or questions to verify.
 
-### Bài tập C — Constraint và assumption log
+### Exercise C — Constraint and assumption log
 
-**Nhiệm vụ:** ghi ít nhất năm ràng buộc hoặc giả định.
+**Task:** record at least five constraints or assumptions.
 
-Phân loại theo thời gian, ngân sách, công nghệ, dữ liệu, bảo mật, hạ tầng, nhà cung cấp và vận hành. Ghi tác động nếu giả định sai, người xác nhận và thời hạn.
+Categorize by time, budget, technology, data, security, infrastructure, vendor, and operations. Record the impact if an assumption is wrong, the confirming owner, and the due date.
 
-**Tiêu chí hoàn thành:** không có giả định quan trọng nào bị trình bày như dữ kiện đã xác nhận.
+**Completion criteria:** no critical assumption is presented as a confirmed fact.
 
-### Bài tập D — Chọn thuộc tính chất lượng
+### Exercise D — Selecting quality attributes
 
-**Nhiệm vụ:** chọn 5–7 thuộc tính quan trọng nhất cho release đang phân tích. Có thể dùng functional suitability, performance, compatibility, usability/accessibility, reliability, security, maintainability, portability và operational readiness.
+**Task:** select the 5–7 most important attributes for the release under analysis. You may use functional suitability, performance, compatibility, usability/accessibility, reliability, security, maintainability, portability, and operational readiness.
 
-Với mỗi thuộc tính, nêu:
+For each attribute, state:
 
-- Vì sao quan trọng trong bối cảnh này?
-- Rủi ro nào được giảm?
-- Ai quan tâm và ai xác nhận?
-- Nếu không đạt thì hậu quả là gì?
+- Why is it important in this context?
+- Which risks does it reduce?
+- Who cares and who confirms?
+- What is the consequence if it is not met?
 
-**Tiêu chí hoàn thành:** mỗi thuộc tính có lý do gắn với người dùng, outcome, rủi ro hoặc nghĩa vụ; không chọn chỉ vì có trong danh sách mẫu.
+**Completion criteria:** each attribute has a rationale tied to users, outcomes, risks, or obligations; none are chosen merely because they appear on a template list.
 
-### Bài tập E — Viết mục tiêu đo được
+### Exercise E — Writing measurable objectives
 
-**Nhiệm vụ:** viết ít nhất một mục tiêu chất lượng cho mỗi thuộc tính ưu tiên.
+**Task:** write at least one quality objective for each prioritized attribute.
 
-Mỗi mục tiêu cần có đối tượng, metric/behavior, điều kiện, ngưỡng, bằng chứng, owner và mốc xác nhận. Nếu chưa có ngưỡng, ghi baseline cần thu thập và người phê duyệt.
+Each objective needs a target, metric/behavior, conditions, threshold, evidence, owner, and confirmation milestone. If no threshold exists yet, record the baseline to be collected and the approver.
 
-**Tiêu chí hoàn thành:** một người khác có thể thiết kế cách kiểm tra và xác định pass/fail mà không phải tự đoán ý nghĩa từ ngữ.
+**Completion criteria:** another person can design verification checks and determine pass/fail without guessing the meaning of terms.
 
-### Bài tập F — Lập evidence/test map
+### Exercise F — Building an evidence/test map
 
-**Nhiệm vụ:** ánh xạ từng mục tiêu với unit, component, API, integration, contract, end-to-end, performance, security, usability hoặc operational exercise phù hợp.
+**Task:** map each objective to appropriate unit, component, API, integration, contract, end-to-end, performance, security, usability, or operational exercises.
 
-Ghi môi trường, dữ liệu, công cụ, phiên bản và giới hạn. Không dùng một loại test cho tất cả mục tiêu.
+Record environments, data, tools, versions, and limitations. Do not use a single test type for all objectives.
 
-**Tiêu chí hoàn thành:** mọi mục tiêu quan trọng có ít nhất một phương pháp bằng chứng; các mục tiêu chưa có cách kiểm tra được đánh dấu là gap cần xử lý.
+**Completion criteria:** every important objective has at least one evidence method; objectives without a verification method are marked as gaps to address.
 
-## 17. Bài làm mẫu cho case study thương mại điện tử
+## 17. Sample Solution for the E-Commerce Case Study
 
-Phần dưới đây là ví dụ minh họa cách kết nối bối cảnh, rủi ro và mục tiêu chất lượng. Các ngưỡng số chỉ là giá trị giả định để minh họa cấu trúc; khi áp dụng thật phải xác nhận với Product, Engineering, SRE và các bên liên quan.
+The following is an illustrative example showing how to connect context, risks, and quality objectives. Numeric thresholds are assumed values to illustrate structure; in real applications, they must be confirmed with Product, Engineering, SRE, and stakeholders.
 
-### Product context brief mẫu
+### Sample product context brief
 
-| Trường | Nội dung mẫu |
+| Field | Sample content |
 |---|---|
-| Sản phẩm | Nền tảng đặt hàng trực tuyến web và mobile |
-| Người dùng chính | Khách mua hàng, nhân viên vận hành, quản trị viên |
-| Outcome | Tăng tỷ lệ hoàn tất đơn, giảm giao dịch sai và giảm hỗ trợ thủ công |
-| Critical journey | Tìm sản phẩm, checkout, thanh toán, theo dõi đơn, hoàn tiền |
-| Phụ thuộc | Payment provider, inventory, shipping, identity, notification |
-| Điều kiện | Cao điểm khuyến mãi, nhiều browser/mobile, webhook bất đồng bộ |
-| Ràng buộc | Ngân sách cloud, sandbox quota, thời hạn release, dữ liệu test |
-| Khoảng trống | Chưa xác minh forecast đỉnh tải và hành vi webhook dài hạn |
+| Product | Web and mobile online ordering platform |
+| Primary users | Shoppers, operations staff, administrators |
+| Outcomes | Increase order completion rate, reduce erroneous transactions, and reduce manual support |
+| Critical journeys | Product search, checkout, payment, order tracking, refund |
+| Dependencies | Payment provider, inventory, shipping, identity, notification |
+| Conditions | Promotional peaks, multiple browsers/mobile platforms, asynchronous webhooks |
+| Constraints | Cloud budget, sandbox quota, release deadline, test data |
+| Gaps | Peak load forecast and long-term webhook behavior unverified |
 
-### Risk register sơ bộ
+### Preliminary risk register
 
-| ID | Risk statement rút gọn | Tác động | Hướng kiểm soát |
+| ID | Short risk statement | Impact | Control direction |
 |---|---|---|---|
-| R-01 | Webhook lặp có thể xử lý thanh toán nhiều lần | Giao dịch sai, đối soát và hỗ trợ | Idempotency, duplicate test, reconciliation |
-| R-02 | Inventory cập nhật trễ có thể bán vượt tồn | Hủy đơn, trải nghiệm kém | Concurrency test, reservation rule, monitoring |
-| R-03 | Checkout chậm khi traffic tăng | Bỏ giỏ, giảm chuyển đổi | Load test, capacity planning, queue/latency alert |
-| R-04 | Phân quyền admin sai có thể lộ dữ liệu | Vi phạm quyền riêng tư | Authorization test, security review, audit |
-| R-05 | Provider gián đoạn có thể làm giao dịch không rõ trạng thái | Đơn treo và xử lý thủ công | Timeout policy, status reconciliation, runbook |
+| R-01 | Duplicate webhooks may process payment multiple times | Wrong transactions, reconciliation, and support burden | Idempotency, duplicate tests, reconciliation |
+| R-02 | Delayed inventory updates may cause overselling | Order cancellations, poor experience | Concurrency tests, reservation rules, monitoring |
+| R-03 | Slow checkout during traffic spikes | Cart abandonment, lower conversion | Load tests, capacity planning, queue/latency alerts |
+| R-04 | Incorrect admin permissions may expose data | Privacy violations | Authorization tests, security review, audit |
+| R-05 | Provider outage may leave transactions in an unknown state | Hanging orders and manual handling | Timeout policy, status reconciliation, runbook |
 
-### Bộ mục tiêu chất lượng mẫu
+### Sample quality objective set
 
-| ID | Thuộc tính | Mục tiêu minh họa | Bằng chứng |
+| ID | Attribute | Illustrative objective | Evidence |
 |---|---|---|---|
-| Q-01 | Functional suitability | Tổng tiền checkout phải khớp quy tắc giá, thuế, giảm giá và vận chuyển trên bộ dữ liệu biên đã xác định | Unit, API, integration test |
-| Q-02 | Reliability | Retry cùng idempotency key và webhook lặp không tạo giao dịch thu tiền trùng | Component, contract, integration test |
-| Q-03 | Performance | Checkout API đạt p95 dưới ngưỡng đã phê duyệt ở tải đại diện và thời lượng xác định | Load test, metric report |
-| Q-04 | Security | Khách hàng không thể đọc/sửa đơn thuộc tài khoản khác; truy cập trái phép không tiết lộ dữ liệu | Authorization test, security assessment |
-| Q-05 | Compatibility | Critical journey hoạt động trên browser và mobile OS thuộc ma trận hỗ trợ đã xác nhận | Browser/device matrix |
-| Q-06 | Usability/accessibility | Người dùng đại diện hoàn thành checkout theo tiêu chí task success và accessibility đã thống nhất | Usability session, accessibility check |
-| Q-07 | Operational readiness | Nhóm trực phát hiện payment/order mismatch và thực hiện runbook trong diễn tập | Alert test, runbook exercise |
+| Q-01 | Functional suitability | Checkout totals must match pricing, tax, discount, and shipping rules on a defined boundary dataset | Unit, API, integration tests |
+| Q-02 | Reliability | Retries with the same idempotency key and duplicate webhooks do not create duplicate charges | Component, contract, integration tests |
+| Q-03 | Performance | Checkout API achieves p95 below the approved threshold at representative load and defined duration | Load tests, metric reports |
+| Q-04 | Security | Customers cannot read/modify orders belonging to another account; unauthorized access leaks no data | Authorization tests, security assessment |
+| Q-05 | Compatibility | Critical journeys work on browsers and mobile OSes in the confirmed support matrix | Browser/device matrix |
+| Q-06 | Usability/accessibility | Representative users complete checkout meeting agreed task success and accessibility criteria | Usability sessions, accessibility checks |
+| Q-07 | Operational readiness | On-call staff detect payment/order mismatches and execute the runbook in a drill | Alert tests, runbook exercise |
 
-### Nhận xét về bộ mục tiêu
+### Notes on the objective set
 
-- Q-01 và Q-02 bảo vệ tính đúng của giao dịch, nên cần bằng chứng ở tầng thấp và tích hợp.
-- Q-03 cần điều kiện tải rõ; không thể kết luận chỉ từ một lần test ngắn hoặc một máy chạy.
-- Q-04 có thể là điều kiện bắt buộc; không nên thay thế bằng một vài test UI.
-- Q-05 phụ thuộc vào ma trận browser/OS được Product xác nhận.
-- Q-06 cần người dùng đại diện và tiêu chí đo, không chỉ đánh giá chủ quan của nhóm phát triển.
-- Q-07 xác nhận năng lực vận hành, không chỉ xác nhận code đã có logging.
+- Q-01 and Q-02 protect transaction correctness, so they require evidence at lower and integration levels.
+- Q-03 requires clear load conditions; you cannot conclude from a single short run or a single machine.
+- Q-04 may be a mandatory condition; it should not be replaced by a few UI tests.
+- Q-05 depends on the browser/OS matrix confirmed by Product.
+- Q-06 requires representative users and measurable criteria, not just subjective team assessment.
+- Q-07 verifies operational capability, not merely that the code has logging.
 
-## 18. Mẫu worksheet để dùng cho sản phẩm thật
+## 18. Worksheet Template for Real Products
 
-Có thể sao chép mẫu dưới đây vào tài liệu workshop hoặc hệ thống quản lý yêu cầu.
+You can copy the template below into a workshop document or requirements management system.
 
 ```text
 PRODUCT CONTEXT
@@ -768,118 +768,118 @@ Release gate or review date:
 Known limitation / residual risk:
 ```
 
-## 19. Review chất lượng của chính bộ mục tiêu
+## 19. Reviewing the Quality of the Objective Set Itself
 
-Trước khi dùng bộ mục tiêu làm cơ sở cho chiến lược test, hãy kiểm tra tính rõ ràng và tính khả thi.
+Before using the objective set as the basis for a test strategy, check its clarity and feasibility.
 
-### SMART như một phép rà soát
+### SMART as a review check
 
-Có thể dùng SMART để xem mục tiêu có:
+You can use SMART to check if an objective is:
 
-- **Specific:** nói rõ đối tượng và hành vi cần đạt.
-- **Measurable:** có metric hoặc bằng chứng quan sát được.
-- **Achievable:** có thể đạt trong điều kiện và nguồn lực đã xác định.
-- **Relevant:** liên quan outcome, stakeholder hoặc rủi ro.
-- **Time-bound:** có mốc hoàn thành hoặc thời điểm review.
+- **Specific:** clearly states the target and behavior to achieve.
+- **Measurable:** has an observable metric or evidence.
+- **Achievable:** attainable under defined conditions and resources.
+- **Relevant:** tied to outcomes, stakeholders, or risks.
+- **Time-bound:** has a completion milestone or review date.
 
-SMART là công cụ rà soát, không thay thế phân tích kỹ thuật. Một mục tiêu đo được nhưng không quan trọng vẫn không nên chiếm ưu tiên cao.
+SMART is a review tool, not a replacement for technical analysis. A measurable objective that is unimportant should still not receive high priority.
 
-### Câu hỏi kiểm tra
+### Review questions
 
-- Có mục tiêu nào chỉ lặp lại một yêu cầu chức năng mà chưa xác định chất lượng cần bảo vệ?
-- Có thuộc tính nào quan trọng với dữ liệu, giao dịch hoặc vận hành bị bỏ sót?
-- Có mục tiêu nào dùng ngưỡng không có nguồn hoặc không có người phê duyệt?
-- Điều kiện test có đại diện cho cách sản phẩm được dùng không?
-- Có thể thu thập bằng chứng trước mốc quyết định không?
-- Mục tiêu có thể kiểm tra lặp lại và cho kết quả nhất quán không?
-- Có mục tiêu nào xung đột với mục tiêu khác không?
-- Có khoảng trống nào cần chấp nhận, giảm thiểu hoặc dừng phát hành?
+- Does any objective merely repeat a functional requirement without identifying the quality to protect?
+- Were any attributes important to data, transactions, or operations missed?
+- Does any objective use thresholds without a source or approver?
+- Are test conditions representative of how the product is used?
+- Can evidence be collected before the decision milestone?
+- Can the objective be tested repeatedly with consistent results?
+- Does any objective conflict with another?
+- Are there gaps that must be accepted, mitigated, or block release?
 
-### Phát hiện mục tiêu không tốt
+### Spotting poor objectives
 
-| Mục tiêu chưa tốt | Vấn đề | Cách cải thiện |
+| Poor objective | Problem | How to improve |
 |---|---|---|
-| Hệ thống phải nhanh | Không có endpoint, tải hoặc ngưỡng | Chọn luồng, workload, latency percentile và điều kiện |
-| Bảo mật tốt | Không xác định tài sản hoặc threat | Xác định dữ liệu, actor, quyền và kịch bản truy cập |
-| Không được có lỗi | Không thực tế và không có phạm vi | Xác định defect class, mức nghiêm trọng và release criteria |
-| Test tất cả browser | Không có ma trận hỗ trợ hoặc ưu tiên | Xác nhận browser/device được hỗ trợ và critical journey |
-| Có monitoring | Không chứng minh ai nhận và xử lý cảnh báo | Xác định metric, threshold, routing, owner và runbook |
-| Dễ bảo trì | Không có tín hiệu hoặc tiêu chí review | Chọn chỉ số phù hợp như change failure, test reliability, module coupling hoặc thời gian sửa lỗi |
+| System must be fast | No endpoint, load, or threshold | Specify flow, workload, latency percentile, and conditions |
+| Good security | Does not identify assets or threats | Specify data, actors, permissions, and access scenarios |
+| Must have zero bugs | Unrealistic and unscoped | Specify defect classes, severity levels, and release criteria |
+| Test all browsers | No support matrix or prioritization | Confirm supported browsers/devices and critical journeys |
+| Has monitoring | Does not prove who receives and acts on alerts | Specify metrics, thresholds, routing, owners, and runbooks |
+| Easy to maintain | No signals or review criteria | Choose appropriate indicators such as change failure, test reliability, module coupling, or fix time |
 
-## 20. Những sai lầm thường gặp khi phân tích bối cảnh
+## 20. Common Mistakes When Analyzing Context
 
-**Bắt đầu từ công cụ hoặc test case.** Nhóm chọn Selenium, JMeter hoặc một framework trước khi hiểu vấn đề cần giải quyết. Hãy xác định outcome, rủi ro và bằng chứng trước rồi mới chọn công cụ.
+**Starting with tools or test cases.** Teams pick Selenium, JMeter, or a framework before understanding the problem to solve. Identify outcomes, risks, and evidence first, then select tools.
 
-**Chỉ hỏi Product Owner.** Product cung cấp mục tiêu nghiệp vụ nhưng có thể không biết giới hạn vận hành, dữ liệu hoặc bảo mật. Mời các vai trò chuyên môn phù hợp.
+**Asking only the Product Owner.** Product provides business goals but may not know operational, data, or security limits. Invite the appropriate specialist roles.
 
-**Coi giả định là dữ kiện.** Forecast traffic hoặc hành vi sandbox chưa xác minh có thể làm mục tiêu sai. Ghi nguồn và người xác nhận.
+**Treating assumptions as facts.** Unverified traffic forecasts or sandbox behaviors can invalidate objectives. Record sources and confirming owners.
 
-**Chọn tất cả thuộc tính chất lượng ở mức cao.** Điều này làm mục tiêu mất khả năng ưu tiên và không phản ánh bối cảnh. Chọn theo tác động, rủi ro và nghĩa vụ.
+**Marking all quality attributes as high.** This strips objectives of prioritization and fails to reflect context. Select based on impact, risk, and obligations.
 
-**Dùng ngưỡng phổ biến mà không có căn cứ.** Một p95 latency phù hợp với ứng dụng này có thể không phù hợp với ứng dụng khác. Dùng baseline, forecast, SLO và stakeholder agreement.
+**Using common thresholds without justification.** A p95 latency suitable for one app may not fit another. Use baselines, forecasts, SLOs, and stakeholder agreements.
 
-**Đánh giá chỉ từ góc nhìn người dùng cuối.** Nhân viên vận hành, hệ thống tích hợp và đội hỗ trợ cũng có nhu cầu chất lượng. Xem toàn bộ lifecycle.
+**Evaluating only from the end user's perspective.** Operations staff, integrated systems, and support teams also have quality needs. Look at the full lifecycle.
 
-**Bỏ qua phụ thuộc bên ngoài.** Sandbox có thể khác production và nhà cung cấp có thể giới hạn request. Ghi rõ ranh giới và phần không kiểm soát được.
+**Ignoring external dependencies.** Sandboxes may differ from production and providers may enforce request limits. Clearly state boundaries and uncontrollable parts.
 
-**Nhầm có test với có bằng chứng.** Một test không có assertion đúng hoặc chạy sai artifact không chứng minh mục tiêu. Liên kết kết quả với điều kiện và phiên bản.
+**Confusing having tests with having evidence.** A test without proper assertions or run against the wrong artifact does not prove the objective. Link results to conditions and versions.
 
-**Không xác định owner.** Mục tiêu không có người xác nhận sẽ khó được chốt hoặc duy trì. Gán owner cho metric, test và quyết định.
+**Not assigning owners.** An objective without a confirming owner is hard to finalize or maintain. Assign owners for metrics, tests, and decisions.
 
-**Không cập nhật khi bối cảnh đổi.** Quy mô, người dùng, tích hợp và nghĩa vụ có thể thay đổi. Review mục tiêu sau incident, thay đổi kiến trúc hoặc mở rộng thị trường.
+**Failing to update when context changes.** Scale, users, integrations, and obligations can shift. Review objectives after incidents, architecture changes, or market expansion.
 
-## 21. Checklist hoàn thành bài thực hành
+## 21. Practice Completion Checklist
 
-### Bối cảnh sản phẩm
+### Product context
 
-- [ ] Product statement và outcome được mô tả rõ.
-- [ ] Phạm vi release và năng lực chính được xác định.
-- [ ] Stakeholder và user segment được lập bản đồ.
-- [ ] Critical journey và điểm thất bại được mô tả.
-- [ ] Hệ thống, dữ liệu và phụ thuộc được nhận diện.
+- [ ] Product statement and outcomes are clearly described.
+- [ ] Release scope and core capabilities are defined.
+- [ ] Stakeholders and user segments are mapped.
+- [ ] Critical journeys and failure points are described.
+- [ ] Systems, data, and dependencies are identified.
 
-### Ràng buộc và rủi ro
+### Constraints and risks
 
-- [ ] Ràng buộc thời gian, ngân sách, công nghệ, dữ liệu và vận hành được ghi.
-- [ ] Giả định và câu hỏi còn mở được đánh dấu.
-- [ ] Risk statement có điều kiện, sự kiện và hậu quả.
-- [ ] Likelihood/impact có căn cứ và owner.
-- [ ] Nghĩa vụ bắt buộc được tách khỏi lựa chọn tùy ý.
+- [ ] Time, budget, technology, data, and operational constraints are recorded.
+- [ ] Assumptions and open questions are flagged.
+- [ ] Risk statements contain condition, event, and consequence.
+- [ ] Likelihood/impact have justification and owners.
+- [ ] Mandatory obligations are separated from discretionary choices.
 
-### Mục tiêu chất lượng
+### Quality objectives
 
-- [ ] Thuộc tính chất lượng được chọn theo bối cảnh.
-- [ ] Mỗi mục tiêu có phạm vi, metric/behavior và điều kiện.
-- [ ] Ngưỡng có baseline hoặc nguồn xác nhận.
-- [ ] Mục tiêu có bằng chứng, owner và thời hạn.
-- [ ] Trade-off và giới hạn được ghi nhận.
+- [ ] Quality attributes are selected based on context.
+- [ ] Each objective has scope, metric/behavior, and conditions.
+- [ ] Thresholds have baselines or confirming sources.
+- [ ] Objectives have evidence, owners, and deadlines.
+- [ ] Trade-offs and limitations are recorded.
 
-### Bằng chứng và review
+### Evidence and review
 
-- [ ] Mỗi mục tiêu quan trọng được ánh xạ với phương pháp test phù hợp.
-- [ ] Test level và môi trường được chọn có lý do.
-- [ ] Build/version, dữ liệu và cấu hình có thể truy vết.
-- [ ] Stakeholder có thẩm quyền đã review mục tiêu.
-- [ ] Gap và residual risk có kế hoạch xử lý hoặc quyết định rõ.
+- [ ] Each important objective is mapped to appropriate test methods.
+- [ ] Test levels and environments are chosen with rationale.
+- [ ] Builds/versions, data, and configurations are traceable.
+- [ ] Authorized stakeholders have reviewed the objectives.
+- [ ] Gaps and residual risks have clear handling plans or decisions.
 
-## 22. Tự kiểm tra mức độ hiểu
+## 22. Self-Check Scenarios
 
-**Tình huống 1:** Product Owner yêu cầu “checkout phải thật nhanh” nhưng không có số liệu. Nhóm cần hỏi về người dùng, tải, hành trình, baseline và kỳ vọng nghiệp vụ; sau đó xác định endpoint, percentile, workload, môi trường và ngưỡng được phê duyệt.
+**Scenario 1:** The Product Owner requests "checkout must be really fast" without numbers. The team needs to ask about users, load, journeys, baselines, and business expectations; then define endpoints, percentiles, workloads, environments, and approved thresholds.
 
-**Tình huống 2:** Một ứng dụng có ít người dùng nhưng lưu hồ sơ nhạy cảm. Không nên ưu tiên hiệu năng cao hơn bảo mật chỉ vì traffic thấp. Mức tác động của truy cập trái phép có thể rất lớn; cần mục tiêu security và bằng chứng phù hợp.
+**Scenario 2:** An application has few users but stores sensitive records. Performance should not be prioritized over security just because traffic is low. The impact of unauthorized access can be huge; appropriate security objectives and evidence are required.
 
-**Tình huống 3:** Sandbox payment pass mọi test nhưng provider không cam kết hành vi giống production. Báo cáo cần ghi giới hạn, bổ sung contract/production-like verification được phép và theo dõi phụ thuộc; không kết luận tích hợp hoàn toàn an toàn.
+**Scenario 3:** Payment sandbox passes all tests, but the provider does not guarantee production-equivalent behavior. The report must note limitations, add permitted contract/production-like verification, and monitor the dependency; do not conclude the integration is completely safe.
 
-**Tình huống 4:** Nhóm có mục tiêu “không có defect critical” nhưng chưa định nghĩa critical. Cần thống nhất severity criteria, phạm vi release, nguồn phát hiện và điều kiện gate với các bên liên quan.
+**Scenario 4:** The team has an objective of "no critical defects" without defining critical. Severity criteria, release scope, detection sources, and gate conditions must be agreed upon with stakeholders.
 
-**Tình huống 5:** Test hiệu năng đạt ngưỡng nhưng môi trường chỉ dùng một instance, trong khi production chạy nhiều vùng. Cần xác định mục tiêu đang kiểm tra thành phần nào, bổ sung kiểm tra topology/failover hoặc ghi rõ giới hạn bằng chứng.
+**Scenario 5:** Performance tests meet thresholds, but the environment only uses one instance while production runs across multiple regions. Clarify which component the objective tests, add topology/failover checks, or clearly state evidence limitations.
 
-**Tình huống 6:** Một mục tiêu chất lượng không có owner và không có nguồn dữ liệu. Mục tiêu chưa sẵn sàng để làm acceptance criterion. Cần xác định ai cung cấp baseline, ai phê duyệt ngưỡng và ai xác minh kết quả.
+**Scenario 6:** A quality objective has no owner and no data source. It is not ready to serve as an acceptance criterion. Identify who provides the baseline, who approves thresholds, and who verifies results.
 
-**Tình huống 7:** Sau khi mở rộng sang thị trường mới, sản phẩm cần thêm locale, timezone và phương thức thanh toán. Bối cảnh đã thay đổi; cần cập nhật stakeholder, journey, risk register và quality objectives thay vì giữ nguyên bộ mục tiêu của release trước.
+**Scenario 7:** After expanding to a new market, the product needs additional locales, time zones, and payment methods. The context has changed; update stakeholders, journeys, the risk register, and quality objectives rather than keeping the previous release's objective set.
 
-Khi hoàn tất bài thực hành, hãy tự hỏi: **mục tiêu chất lượng có xuất phát từ bối cảnh thật, được diễn đạt đủ cụ thể để đo, có bằng chứng phù hợp và được người có trách nhiệm xác nhận không?** Nếu chưa, ghi rõ khoảng trống và hành động tiếp theo thay vì coi mục tiêu đã hoàn tất.
+When finishing this practice, ask yourself: **do the quality objectives stem from real context, are they expressed specifically enough to measure, do they have suitable evidence, and are they confirmed by accountable people?** If not, record the gaps and next actions instead of treating the objectives as complete.
 
-## Kết luận
+## Conclusion
 
-Phân tích bối cảnh và xác định mục tiêu chất lượng là nền tảng của một chiến lược kiểm thử phù hợp. Nhóm cần hiểu sản phẩm, người dùng, outcome, hành trình, hệ thống phụ thuộc, ràng buộc và rủi ro trước khi chọn thuộc tính chất lượng. Sau đó, chuyển kỳ vọng thành mục tiêu có phạm vi, metric, điều kiện, ngưỡng, bằng chứng, owner và thời hạn; xác nhận với stakeholder và liên kết với phương pháp kiểm thử. Khi các giả định và giới hạn được ghi rõ, chiến lược kiểm thử sẽ tập trung vào điều quan trọng đối với sản phẩm và cung cấp bằng chứng có thể dùng trong quyết định phát hành, vận hành và cải tiến.
+Analyzing context and defining quality objectives is the foundation of an appropriate testing strategy. Teams must understand the product, users, outcomes, journeys, dependent systems, constraints, and risks before choosing quality attributes. Then, translate expectations into objectives with scope, metrics, conditions, thresholds, evidence, owners, and timelines; confirm with stakeholders and link to testing methods. When assumptions and limitations are clearly documented, the testing strategy focuses on what matters to the product and provides evidence usable for release, operational, and improvement decisions.

@@ -1,14 +1,14 @@
-# Chỉ xác thực ở gateway rồi bỏ qua service
+# Authenticating Only at the Gateway and Skipping the Service
 
-API Gateway thường là điểm vào chung của hệ thống. Gateway có thể xác minh access token, kiểm tra issuer/audience/expiry, áp dụng rate limit, lọc request và định tuyến tới backend. Những kiểm soát này rất hữu ích, nhưng sẽ trở thành anti-pattern nếu service phía sau mặc định rằng request đã an toàn chỉ vì nó đi qua gateway.
+An API Gateway is often the common entry point of a system. The gateway can verify access tokens, check issuer/audience/expiry, apply rate limits, filter requests, and route traffic to the backend. These controls are very useful, but they become an anti-pattern if the downstream service assumes a request is already safe simply because it passed through the gateway.
 
-Service là nơi xử lý dữ liệu và nghiệp vụ. Nó phải biết ai đang gọi, caller đang hành động thay ai, tenant nào được chọn, permission nào cần có và object cụ thể có nằm trong phạm vi truy cập hay không. Nếu service bỏ qua các kiểm tra này, một đường gọi trực tiếp, gateway cấu hình sai, service nội bộ bị xâm nhập hoặc một entry point khác có thể vượt qua lớp bảo vệ ở biên.
+The service is where data and business logic are processed. It must know who is calling, on whose behalf the caller is acting, which tenant is selected, what permissions are required, and whether the specific object is within the access scope. If the service skips these checks, a direct call path, a misconfigured gateway, a compromised internal service, or another entry point can bypass the perimeter protection.
 
-Nguyên tắc đúng là **gateway xác thực và lọc request ở biên; service xác minh trust boundary của chính nó và thực thi authorization tại nơi có ngữ cảnh nghiệp vụ**. Tùy kiến trúc, service có thể xác minh access token gốc, một internal token có audience riêng hoặc identity assertion được bảo vệ bằng mTLS/chữ ký. Nhưng service không được tin header định danh thuần văn bản hoặc mặc định mọi request nội bộ đều đáng tin.
+The right principle is **the gateway authenticates and filters requests at the perimeter; the service verifies its own trust boundary and enforces authorization where business context lives**. Depending on the architecture, the service can verify the original access token, an internal token with a dedicated audience, or an identity assertion protected by mTLS/signature. However, the service must never trust plain-text identity headers or assume every internal request is trustworthy.
 
-## 1. Anti-pattern này trông như thế nào?
+## 1. What does this anti-pattern look like?
 
-Một kiến trúc thường bắt đầu với public API Gateway:
+An architecture often starts with a public API Gateway:
 
 ```mermaid
 flowchart LR
@@ -17,9 +17,9 @@ flowchart LR
     S --> D[(Order database)]
 ```
 
-Gateway xác minh token và chuyển request tới Order Service. Service không có security filter, không xác minh caller hoặc chỉ đọc một header như `X-User-Id` rồi truy vấn dữ liệu.
+The gateway verifies the token and forwards the request to the Order Service. The service has no security filter, does not verify the caller, or merely reads a header such as `X-User-Id` and queries the data.
 
-Ví dụ cấu hình nguy hiểm:
+Example of a dangerous configuration:
 
 ```text
 Gateway:
@@ -33,47 +33,47 @@ Order Service:
   return order
 ```
 
-Thiết kế này có thể hoạt động trong môi trường bình thường, nhưng trust boundary không được bảo vệ ở backend. Nếu attacker gọi trực tiếp Order Service hoặc giả mạo header qua một đường vào khác, service có thể xử lý request như một user hợp lệ.
+This design may work in normal operation, but the trust boundary is not protected at the backend. If an attacker calls the Order Service directly or spoofs the header through another entry path, the service may process the request as a legitimate user.
 
-## 2. Vì sao gateway-only authentication không đủ?
+## 2. Why is gateway-only authentication not enough?
 
-Gateway chỉ là một trong các điểm có thể đưa request tới service. Hệ thống thực tế có thể có nhiều đường gọi:
+The gateway is only one of the places that can send requests to a service. A real-world system may have multiple call paths:
 
-- Public gateway cho web/mobile client.
-- Partner gateway cho tích hợp bên ngoài.
-- Internal gateway cho service-to-service.
-- Ingress hoặc load balancer riêng của một service.
-- Kubernetes service, NodePort, port-forward hoặc private load balancer.
-- BFF hoặc backend khác gọi trực tiếp qua HTTP client.
-- Queue consumer, scheduled job và worker không đi qua HTTP gateway.
-- Webhook handler hoặc management endpoint có listener riêng.
+- Public gateway for web/mobile clients.
+- Partner gateway for external integrations.
+- Internal gateway for service-to-service traffic.
+- A dedicated ingress or load balancer for a service.
+- Kubernetes service, NodePort, port-forward, or private load balancer.
+- A BFF or another backend calling directly via an HTTP client.
+- Queue consumers, scheduled jobs, and workers that do not go through the HTTP gateway.
+- Webhook handlers or management endpoints with their own listeners.
 
-Nếu service chỉ an toàn khi mọi request bắt buộc đi qua một gateway cụ thể, thì gateway trở thành ranh giới bảo mật duy nhất. Chỉ một cấu hình route sai, một hostname phụ bị public hoặc một workload bị xâm nhập cũng có thể làm mất kiểm soát.
+If a service is only safe when every request is forced through a specific gateway, then the gateway becomes the sole security boundary. Just a single misconfigured route, an exposed secondary hostname, or a compromised workload can cause a loss of control.
 
-Ngoài ra, gateway thường không có đủ ngữ cảnh để quyết định mọi quyền nghiệp vụ. Nó có thể xác minh token và scope `orders:read`, nhưng không nhất thiết biết order cụ thể thuộc tenant nào, caller có phải owner hay được chia sẻ, trạng thái order có cho phép đọc hay không. Các quyết định này phải được thực thi ở service/domain layer.
+In addition, the gateway often lacks sufficient context to decide every business permission. It may verify the token and the `orders:read` scope, but it does not necessarily know which tenant a specific order belongs to, whether the caller is the owner or has been granted access, or whether the order's state allows reading. These decisions must be enforced at the service/domain layer.
 
-## 3. Phân biệt authentication ở gateway và service
+## 3. Distinguishing authentication at the gateway and the service
 
-Hai lớp có trách nhiệm khác nhau:
+The two layers have different responsibilities:
 
-| Lớp | Câu hỏi chính | Trách nhiệm |
+| Layer | Primary question | Responsibility |
 |---|---|---|
-| Gateway authentication | Client bên ngoài có credential hợp lệ để vào hệ thống không? | Xác minh token/API key, issuer, audience, expiry, route và client policy |
-| Service caller authentication | Thành phần nào đang kết nối tới service này? | Xác minh gateway/workload identity, mTLS hoặc credential nội bộ được tin cậy |
-| End-user identity propagation | Request đang được thực hiện thay cho user nào? | Xác minh token/assertion được phát hành và ràng buộc đúng audience/context |
-| Function authorization | Actor có được gọi action này không? | Kiểm tra permission/scope/role theo nghiệp vụ |
-| Object authorization | Actor có quyền trên object cụ thể không? | Kiểm tra owner, relationship, ACL và tenant scope |
-| Business authorization | Trạng thái hiện tại có cho phép hành động không? | Kiểm tra workflow, approval, limit và invariant |
+| Gateway authentication | Does the external client have valid credentials to enter the system? | Verify token/API key, issuer, audience, expiry, route, and client policy |
+| Service caller authentication | Which component is connecting to this service? | Verify gateway/workload identity, mTLS, or trusted internal credential |
+| End-user identity propagation | On behalf of which user is the request being executed? | Verify the token/assertion issued and bound to the right audience/context |
+| Function authorization | Is the actor allowed to invoke this action? | Check business permission/scope/role |
+| Object authorization | Does the actor have permission on the specific object? | Check owner, relationship, ACL, and tenant scope |
+| Business authorization | Does the current state allow the action? | Check workflow, approval, limit, and invariants |
 
-Service không nhất thiết phải xác minh lại đúng bearer token gốc trong mọi kiến trúc. Nhưng nó phải xác minh credential hoặc identity assertion được phép dùng trên trust boundary của nó. Một mô hình phổ biến là gateway xác minh token ngoài, sau đó đổi sang internal token có `aud` là service đích và thời hạn ngắn. Service xác minh internal token đó rồi thực thi policy nghiệp vụ.
+The service does not necessarily have to re-verify the exact original bearer token in every architecture. However, it must verify the credential or identity assertion permitted on its trust boundary. A common pattern is for the gateway to verify the external token, then exchange it for a short-lived internal token whose `aud` is the target service. The service verifies that internal token and then enforces business policies.
 
-Điều không thể chấp nhận là service nhận một header `X-Authenticated: true` hoặc `X-User-Id: alice` mà không có cơ chế xác minh nguồn gốc và tính toàn vẹn.
+What is unacceptable is for a service to accept an `X-Authenticated: true` or `X-User-Id: alice` header without any mechanism to verify origin and integrity.
 
-## 4. Kịch bản bypass gateway
+## 4. Gateway bypass scenario
 
-Giả sử hệ thống có public gateway tại `api.example.test` và Order Service chạy ở `orders.internal.test`. Gateway đã xác minh JWT, nhưng backend cũng được expose qua một ingress cũ.
+Suppose a system has a public gateway at `api.example.test` and the Order Service runs at `orders.internal.test`. The gateway verifies JWTs, but the backend is also exposed through a legacy ingress.
 
-Request bình thường:
+Normal request:
 
 ```http
 GET /api/orders/ORD-1001 HTTP/1.1
@@ -81,7 +81,7 @@ Host: api.example.test
 Authorization: Bearer <valid-access-token>
 ```
 
-Gateway xác minh token rồi chuyển tiếp:
+The gateway verifies the token and forwards:
 
 ```http
 GET /internal/orders/ORD-1001 HTTP/1.1
@@ -90,7 +90,7 @@ X-User-Id: alice
 X-Tenant-Id: tenant-A
 ```
 
-Nếu backend tin hai header trên, attacker có thể thử gọi ingress phụ:
+If the backend trusts these two headers, an attacker can try calling the secondary ingress:
 
 ```http
 GET /internal/orders/ORD-9001 HTTP/1.1
@@ -99,13 +99,13 @@ X-User-Id: admin
 X-Tenant-Id: tenant-B
 ```
 
-Nếu không có service authentication và object authorization, backend có thể trả dữ liệu theo identity do attacker tự khai. Đây là trust-boundary failure; đồng thời có thể dẫn tới Broken Object Level Authorization (BOLA) và cross-tenant data exposure.
+Without service authentication and object authorization, the backend may return data according to the self-asserted identity supplied by the attacker. This is a trust-boundary failure; it can also lead to Broken Object Level Authorization (BOLA) and cross-tenant data exposure.
 
-Không cần ingress public để lỗi xuất hiện. Một service nội bộ bị xâm nhập, một SSRF trong service khác hoặc một workload có network access rộng cũng có thể gọi backend và giả mạo header nếu backend không xác minh caller.
+A public ingress is not even required for this vulnerability to occur. A compromised internal service, an SSRF in another service, or a workload with broad network access can also call the backend and spoof headers if the backend does not verify the caller.
 
-## 5. Không tin header định danh do client tự gửi
+## 5. Do not trust identity headers sent by the client
 
-Các header như sau không phải credential nếu chỉ là văn bản:
+Headers such as the following are not credentials if they are only plain text:
 
 ```http
 X-User-Id: alice
@@ -115,54 +115,54 @@ X-Authenticated: true
 X-Forwarded-User: alice
 ```
 
-Client có thể tự tạo những header này. Nếu gateway chỉ thêm giá trị mới nhưng không xóa header cùng tên do client gửi, hoặc backend có thể được gọi qua đường khác, attacker có thể lợi dụng giá trị giả.
+Clients can craft these headers themselves. If the gateway only appends new values without stripping client-supplied headers of the same name, or if the backend can be reached via another path, an attacker can exploit the spoofed values.
 
-Gateway cần:
+The gateway must:
 
-- Xóa các identity/security header do client cung cấp trước khi tạo context mới.
-- Chỉ thêm identity context sau khi xác minh credential.
-- Không chuyển tiếp nguyên header không được phép từ internet client.
-- Dùng danh sách header allowlist và chuẩn hóa một lần tại edge.
-- Giữ kết nối gateway-to-service trong network path được kiểm soát.
+- Strip client-supplied identity/security headers before creating a new context.
+- Add identity context only after verifying credentials.
+- Not forward unapproved raw headers from internet clients.
+- Use a header allowlist and normalize once at the edge.
+- Keep gateway-to-service connections within a controlled network path.
 
-Service cần:
+The service must:
 
-- Chỉ nhận identity context từ nguồn đã xác minh.
-- Xác minh mTLS/workload identity hoặc chữ ký của assertion/token.
-- Kiểm tra audience, expiry, issuer và ràng buộc request nếu giao thức có hỗ trợ.
-- Không dùng `X-Tenant-Id` từ request bên ngoài làm tenant context authoritative.
-- Từ chối request thiếu identity assertion hợp lệ thay vì mặc định anonymous hoặc internal trusted.
+- Accept identity context only from a verified source.
+- Verify mTLS/workload identity or the signature of the assertion/token.
+- Validate audience, expiry, issuer, and request binding if supported by the protocol.
+- Not use `X-Tenant-Id` from external requests as the authoritative tenant context.
+- Reject requests lacking a valid identity assertion instead of defaulting to anonymous or internal trusted.
 
-Header stripping là điều kiện cần nhưng chưa đủ. Nếu backend có thể được gọi trực tiếp, một caller vẫn có thể gửi header giả. Phải có service authentication và authorization ở backend.
+Header stripping is a necessary condition, but not sufficient on its own. If the backend can be called directly, a caller can still send forged headers. Service authentication and authorization must exist at the backend.
 
-## 6. Mô hình trust propagation an toàn
+## 6. Secure trust propagation models
 
-Có một số cách truyền identity từ gateway tới service. Chọn theo trust model và bảo đảm service xác minh được:
+There are several ways to propagate identity from the gateway to a service. Choose according to the trust model and ensure the service can verify it:
 
-| Mô hình | Cách hoạt động | Điều kiện an toàn |
+| Model | How it works | Security conditions |
 |---|---|---|
-| Service xác minh original access token | Gateway chuyển bearer token gốc tới resource service | Service kiểm tra chữ ký, issuer, audience, expiry, token type và permission; token phải dành cho service đó |
-| Token exchange/internal JWT | Gateway đổi token ngoài thành token nội bộ có audience service đích | Issuer nội bộ được tin cậy; token ngắn hạn, scope hẹp, audience cụ thể và có actor/delegation rõ |
-| mTLS + signed identity assertion | Gateway xác thực client rồi gửi assertion có chữ ký qua kênh mTLS | Service xác minh workload certificate và assertion signature/audience/expiry; assertion không phải header thuần |
-| Workload identity trực tiếp | Service caller lấy identity từ platform/mesh và gọi resource service | Resource service xác minh workload identity và policy cho service/action |
+| Service verifies original access token | The gateway forwards the original bearer token to the resource service | The service checks signature, issuer, audience, expiry, token type, and permissions; the token must be intended for that service |
+| Token exchange/internal JWT | The gateway exchanges the external token for an internal token with the target service as audience | The internal issuer is trusted; the token is short-lived, narrowly scoped, has a specific audience, and clear actor/delegation |
+| mTLS + signed identity assertion | The gateway authenticates the client and sends a signed assertion over an mTLS channel | The service verifies the workload certificate and assertion signature/audience/expiry; the assertion is not a plain header |
+| Direct workload identity | The caller service obtains identity from the platform/mesh and calls the resource service | The resource service verifies workload identity and policy for the service/action |
 
-Không dùng một internal token có audience `*` hoặc scope rộng cho mọi service. Token dành cho Order Service không nên được tái sử dụng như credential cho Billing Service nếu không có audience/scope phù hợp.
+Do not use a single internal token with audience `*` or broad scopes across all services. A token intended for the Order Service should not be reusable as a credential for the Billing Service without an appropriate audience/scope.
 
-Nếu request thay mặt user cuối, identity context cần phân biệt:
+If a request acts on behalf of an end user, the identity context must distinguish:
 
-- `sub` hoặc actor: người dùng thực hiện hành động.
-- `client_id`/workload identity: service hoặc ứng dụng đang gọi.
-- `aud`: service nhận được phép xử lý token.
-- `scope`/permission: action được phép ở mức chức năng.
-- tenant/delegation context: phạm vi user được phép hoạt động, được xác minh theo policy.
+- `sub` or actor: the user performing the action.
+- `client_id`/workload identity: the calling service or application.
+- `aud`: the receiving service permitted to process the token.
+- `scope`/permission: functionally permitted actions.
+- tenant/delegation context: the scope within which the user is allowed to operate, verified against policy.
 
-Service cần kiểm tra cả service caller lẫn user/delegation context. Không nâng quyền user chỉ vì request đi qua một service account có quyền rộng.
+The service must validate both the calling service and the user/delegation context. Do not elevate a user's privileges just because the request passes through a broadly privileged service account.
 
-## 7. Service phải thực thi function và object authorization
+## 7. The service must enforce function and object authorization
 
-Authentication cho biết danh tính; authorization quyết định danh tính đó được làm gì. Sau khi xác minh caller, service vẫn phải kiểm tra permission cho action và object.
+Authentication establishes identity; authorization decides what that identity is allowed to do. Even after verifying the caller, the service must check permissions for the action and object.
 
-Ví dụ endpoint:
+Example endpoints:
 
 ```http
 GET /api/orders/{orderId}
@@ -170,19 +170,19 @@ POST /api/orders/{orderId}/cancel
 POST /api/orders/{orderId}/refund
 ```
 
-Các action cần quyền khác nhau:
+The actions require different permissions:
 
-| Action | Function permission | Điều kiện object/business |
+| Action | Function permission | Object/business conditions |
 |---|---|---|
-| Đọc order | `orders:read` | Order thuộc tenant và user là owner/member được cấp quyền |
-| Hủy order | `orders:cancel` | Order chưa giao, caller có quan hệ phù hợp và chưa bị khóa |
-| Hoàn tiền | `payments:refund` | Payment còn đủ điều kiện, amount/approval đúng và idempotency được bảo đảm |
+| Read order | `orders:read` | The order belongs to the tenant and the user is the owner/authorized member |
+| Cancel order | `orders:cancel` | The order has not shipped, the caller has the appropriate relationship, and it is not locked |
+| Refund | `payments:refund` | The payment is still eligible, amount/approval are valid, and idempotency is ensured |
 
-Không suy ra quyền refund từ quyền đọc order. Không suy ra quyền trên object chỉ vì user có scope ở route. Với list/search/export, tenant và object filter phải được áp dụng trong truy vấn, không chỉ lọc response sau khi đã đọc dữ liệu ngoài phạm vi.
+Do not infer refund permission from order read permission. Do not infer object permission just because the user has the route-level scope. For list/search/export operations, tenant and object filters must be applied inside the query, not just by filtering the response after reading out-of-scope data.
 
-## 8. Ví dụ Spring Security: service là resource server
+## 8. Spring Security example: service as resource server
 
-Một service độc lập có thể xác minh JWT của chính nó bằng Spring Security OAuth2 Resource Server. Ví dụ cấu hình:
+An independent service can verify its own JWTs using Spring Security OAuth2 Resource Server. Configuration example:
 
 ```java
 @Configuration
@@ -207,13 +207,13 @@ class OrderSecurityConfiguration {
 }
 ```
 
-Ví dụ giả định service nhận access token có issuer/JWK cấu hình sẵn và audience được kiểm tra theo service. Trong production, cấu hình `JwtDecoder`/validator để kiểm tra issuer, audience, thời gian và token profile đúng với identity provider. Không chỉ bật JWT decoder mặc định rồi giả định mọi token cùng issuer đều dành cho service.
+This example assumes the service receives an access token with a preconfigured issuer/JWK and that the audience is checked per service. In production, configure the `JwtDecoder`/validator to verify issuer, audience, timestamps, and token profile against the identity provider. Do not just enable the default JWT decoder and assume every token from the same issuer is meant for the service.
 
-Route-level rule chỉ kiểm tra quyền chức năng. Controller/service vẫn cần object authorization. Nếu service dùng internal token thay vì original token, cấu hình resource server phải xác minh issuer nội bộ và audience dành riêng cho Order Service.
+Route-level rules only check functional permissions. The controller/service still needs object authorization. If the service uses an internal token instead of the original token, the resource server configuration must verify the internal issuer and the audience specific to the Order Service.
 
-## 9. Ví dụ kiểm tra object authorization trong service
+## 9. Example of checking object authorization in a service
 
-Controller lấy identity từ principal đã được xác minh, không lấy subject/tenant từ request body:
+The controller obtains identity from the verified principal rather than reading subject/tenant from the request body:
 
 ```java
 @RestController
@@ -236,7 +236,7 @@ class OrderController {
 }
 ```
 
-Service giới hạn truy vấn theo tenant và actor:
+The service scopes the query by tenant and actor:
 
 ```java
 @Service
@@ -257,7 +257,7 @@ class OrderService {
 }
 ```
 
-Repository có thể áp dụng điều kiện ngay trong query:
+The repository can enforce the condition directly in the query:
 
 ```sql
 SELECT o.*
@@ -279,11 +279,11 @@ WHERE o.public_id = :order_id
   );
 ```
 
-Đây là ví dụ minh họa; điều chỉnh theo schema và mô hình quyền thực tế. `@PreAuthorize` yêu cầu method security đã được bật bằng `@EnableMethodSecurity`. Nếu `tenant_id` trong JWT chỉ là tenant active tại thời điểm phát hành, service cần xác minh membership/current tenant theo policy khi rủi ro yêu cầu. Không nhận tenant từ header do client tự gửi.
+This is an illustrative example; adjust it according to your actual schema and permission model. `@PreAuthorize` requires method security to be enabled with `@EnableMethodSecurity`. If `tenant_id` in the JWT only represents the active tenant at issuance time, the service must verify current membership/tenant per policy when risk requires it. Never accept tenant from a client-supplied header.
 
-## 10. Nếu gateway phát hành internal token
+## 10. When the gateway issues an internal token
 
-Một số kiến trúc không chuyển original access token tới mọi service. Gateway hoặc token broker có thể exchange token thành internal JWT:
+Some architectures do not forward the original access token to every service. The gateway or token broker may exchange the token for an internal JWT:
 
 ```json
 {
@@ -299,38 +299,38 @@ Một số kiến trúc không chuyển original access token tới mọi servic
 }
 ```
 
-Token minh họa cần được ký bởi issuer nội bộ. Order Service phải xác minh:
+The illustrative token must be signed by the internal issuer. The Order Service must verify:
 
-- Chữ ký bằng key của issuer nội bộ đã tin cậy.
-- `iss` đúng issuer được cấu hình.
-- `aud` có `orders-service` và không chấp nhận audience service khác.
-- `exp`, `nbf`, `iat` hợp lệ theo policy.
-- `client_id` hoặc workload caller được phép gọi operation này.
-- `sub`/delegation context có ý nghĩa đúng với luồng on-behalf-of.
-- Scope/permission đủ hẹp cho action.
-- Tenant context phù hợp membership và object policy.
+- The signature using the trusted internal issuer's key.
+- `iss` matches the configured issuer.
+- `aud` includes `orders-service` and rejects audiences for other services.
+- `exp`, `nbf`, and `iat` are valid according to policy.
+- `client_id` or the calling workload is allowed to invoke this operation.
+- `sub`/delegation context makes sense for the on-behalf-of flow.
+- Scope/permission is sufficiently narrow for the action.
+- Tenant context matches membership and object policy.
 
-Internal token cần TTL ngắn, key rotation, revocation/deny strategy phù hợp và không được log. Không phát một token nội bộ có quyền `admin:*` chỉ để giảm công sức mapping.
+Internal tokens need short TTLs, key rotation, an appropriate revocation/deny strategy, and must never be logged. Do not issue an internal token with `admin:*` privileges merely to save mapping effort.
 
-## 11. Service-to-service không có user context vẫn cần identity
+## 11. Service-to-service calls without user context still need identity
 
-Không phải mọi request đều thay mặt người dùng. Ví dụ Billing Service gọi Pricing Service để lấy giá hoặc Scheduler gọi Report Service tạo báo cáo định kỳ. Khi đó service caller có workload identity riêng.
+Not every request acts on behalf of a user. For example, the Billing Service calls the Pricing Service to fetch prices, or a Scheduler calls the Report Service to generate periodic reports. In those cases, the calling service has its own workload identity.
 
-Thiết kế nên xác định:
+The design should establish:
 
-- Service nào đang gọi? Ví dụ `billing-service`.
-- Service được phép gọi operation nào? Ví dụ `pricing:quote`.
-- Có tenant context không? Nếu có, tenant được lấy từ nguồn tin cậy nào?
-- Service có được hành động thay user không? Nếu có, delegation được cấp và kiểm tra ra sao?
-- Object nào được phép truy cập? Có giới hạn theo tenant/account không?
+- Which service is calling? For example, `billing-service`.
+- Which operations is the service permitted to call? For example, `pricing:quote`.
+- Is there a tenant context? If so, from which trusted source is the tenant obtained?
+- Is the service allowed to act on behalf of a user? If so, how is delegation granted and verified?
+- Which objects are permitted to be accessed? Are they scoped by tenant/account?
 
-Workload identity có thể được xác minh bằng mTLS, SPIFFE/SPIRE, cloud workload identity hoặc short-lived service token. Network location/IP đơn thuần không phải danh tính. Một service bị xâm nhập không được tự động có quyền của mọi service khác trong private network.
+Workload identity can be verified via mTLS, SPIFFE/SPIRE, cloud workload identity, or short-lived service tokens. Network location/IP alone is not an identity. A compromised service must not automatically gain permissions over every other service on the private network.
 
-## 12. Async worker và message queue cũng phải xác minh
+## 12. Async workers and message queues must also verify
 
-Queue consumer thường không nhận request qua API Gateway. Nếu hệ thống chỉ kiểm tra authentication ở gateway, worker có thể thực thi message mà không có trust validation.
+Queue consumers generally do not receive requests through the API Gateway. If the system only enforces authentication at the gateway, a worker could execute messages without trust validation.
 
-Một message nên mang metadata có nguồn gốc tin cậy:
+A message should carry metadata with a trusted origin:
 
 ```json
 {
@@ -343,81 +343,81 @@ Một message nên mang metadata có nguồn gốc tin cậy:
 }
 ```
 
-Các field này không tự trở thành credential chỉ vì nằm trong queue. Consumer cần xác minh producer identity qua broker ACL/workload identity, validate schema/version, kiểm tra tenant/object và quyết định quyền thực thi theo mô hình đã định nghĩa. Với delegated action, có thể lưu một authorization snapshot có chữ ký và expiry, hoặc re-check entitlement hiện tại trước side effect. Không tin `actor` hoặc `tenantId` nếu producer có thể ghi message tùy ý.
+These fields do not automatically become credentials simply by residing in a queue. The consumer must verify producer identity through broker ACL/workload identity, validate schema/version, check tenant/object, and decide execution permission under the defined model. For delegated actions, you can store a signed authorization snapshot with an expiry, or re-check current entitlements before side effects. Do not trust `actor` or `tenantId` if producers can write arbitrary messages.
 
-Đảm bảo queue topic/partition có ACL, encryption và retention phù hợp. Idempotency key và event ID cần được kiểm tra để tránh xử lý lặp.
+Ensure queue topics/partitions have appropriate ACLs, encryption, and retention. Idempotency keys and event IDs must be checked to prevent duplicate processing.
 
-## 13. Gateway vẫn cần làm authentication và coarse-grained controls
+## 13. The gateway still needs to handle authentication and coarse-grained controls
 
-Service-side security không có nghĩa bỏ gateway authentication. Gateway vẫn là lớp phù hợp để:
+Service-side security does not mean removing gateway authentication. The gateway remains the right layer to:
 
-- Xác minh credential bên ngoài sớm.
-- Chặn client không hợp lệ trước khi tiêu tốn tài nguyên backend.
-- Kiểm tra route, method, scope coarse-grained và client registration.
-- Rate limit theo client/tenant/route.
-- Giới hạn body size, timeout và concurrency.
-- Chặn host/path không được public và áp dụng WAF policy.
-- Strip header nhạy cảm do client gửi và tạo request ID/identity context theo contract.
-- Ghi edge audit và telemetry.
+- Verify external credentials early.
+- Block invalid clients before consuming backend resources.
+- Check routes, methods, coarse-grained scopes, and client registrations.
+- Apply rate limits per client/tenant/route.
+- Enforce body size limits, timeouts, and concurrency limits.
+- Block unexposed hosts/paths and apply WAF policies.
+- Strip client-sent sensitive headers and generate request IDs/identity context according to contract.
+- Record edge audit logs and telemetry.
 
-Service tiếp tục xác minh caller và quyết định quyền trên action/object. Đây là defense in depth: gateway có thể từ chối request sớm; nếu gateway cho qua thì service vẫn không bỏ qua policy của mình.
+The service continues by verifying the caller and deciding permissions on the action/object. This is defense in depth: the gateway can reject requests early; if the gateway lets a request through, the service still enforces its own policies.
 
-## 14. Network segmentation là lớp bổ sung, không phải authorization
+## 14. Network segmentation is a supplemental layer, not authorization
 
-Đặt backend trong private subnet, giới hạn security group hoặc dùng service mesh giúp giảm khả năng truy cập trực tiếp. Nhưng “internal network” không đồng nghĩa “trusted user”. SSRF, compromised workload, cấu hình peering sai hoặc credential bị lộ có thể tạo đường gọi nội bộ.
+Placing the backend in a private subnet, restricting security groups, or using a service mesh helps reduce direct accessibility. However, "internal network" does not mean "trusted user." SSRF, compromised workloads, misconfigured peering, or leaked credentials can create internal call paths.
 
-Áp dụng:
+Apply:
 
-- Chỉ expose gateway/listener cần thiết ra internet.
-- Backend nhận traffic từ workload/gateway identity được phép.
-- Dùng mTLS hoặc authenticated service mesh giữa các workload.
-- Giới hạn ingress/egress theo service và port.
-- Tách management port khỏi application port.
-- Tắt route/debug listener không cần thiết.
-- Kiểm tra DNS, load balancer, NodePort, private link và hostname legacy.
-- Duy trì authentication/authorization trong service dù network policy đã giới hạn.
+- Expose only necessary gateways/listeners to the internet.
+- Ensure backends accept traffic only from authorized workload/gateway identities.
+- Use mTLS or an authenticated service mesh between workloads.
+- Restrict ingress/egress by service and port.
+- Separate management ports from application ports.
+- Disable unnecessary routes/debug listeners.
+- Audit DNS, load balancers, NodePorts, private links, and legacy hostnames.
+- Maintain authentication/authorization inside the service even when network policies are restrictive.
 
-Không dùng IP allowlist như lớp duy nhất để nhận diện service caller. IP có thể thay đổi, bị chia sẻ hoặc đi qua proxy/NAT.
+Do not use an IP allowlist as the sole layer to identify a calling service. IPs can change, be shared, or pass through proxies/NAT.
 
-## 15. Không để cache và header forwarding phá vỡ identity
+## 15. Do not let caching and header forwarding break identity
 
-Một số lỗi xuất hiện ở lớp trung gian:
+Some bugs emerge at intermediate layers:
 
-- Gateway cache response chỉ theo URL, khiến dữ liệu của user/tenant này được trả cho user khác.
-- Proxy ghi đè hoặc nối nhiều `X-User-Id` header, khiến backend chọn giá trị khác nhau.
-- Service đọc `X-Forwarded-For` hoặc `X-Forwarded-User` từ nguồn không tin cậy.
-- Gateway xác minh token nhưng không giới hạn audience, nên token dành cho API khác được chuyển tiếp.
-- Token exchange giữ scope rộng hơn original user consent.
-- Cache authorization decision không bao gồm tenant/object/policy version hoặc không invalidate khi revoke.
+- The gateway caches responses solely by URL, causing one user/tenant's data to be returned to another user.
+- A proxy overwrites or appends multiple `X-User-Id` headers, causing the backend to pick a different value.
+- The service reads `X-Forwarded-For` or `X-Forwarded-User` from an untrusted source.
+- The gateway validates a token without restricting audience, allowing a token meant for a different API to be forwarded.
+- Token exchange retains broader scopes than the original user consent.
+- Cached authorization decisions omit tenant/object/policy versions or fail to invalidate upon revocation.
 
-Hãy dùng header allowlist, một quy tắc canonical duy nhất và signed/authenticated identity context. Cache response cần phân vùng theo principal/tenant/security context hoặc chỉ cache dữ liệu public. Với thao tác nhạy cảm, kiểm tra entitlement hiện tại trước side effect thay vì dựa vào cache dài hạn.
+Use a header allowlist, a single canonicalization rule, and a signed/authenticated identity context. Response caches must be partitioned by principal/tenant/security context or cache only public data. For sensitive operations, check current entitlements before side effects rather than relying on long-lived caches.
 
-## 16. Kiểm thử để chứng minh service không phụ thuộc gateway
+## 16. Testing to prove the service does not depend on the gateway
 
-Phải test cả đường đi qua gateway và đường gọi trực tiếp service trong môi trường test. Tối thiểu có các trường hợp:
+Both the path through the gateway and direct calls to the service must be tested in test environments. At a minimum, include these cases:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Request qua gateway với token hợp lệ | Gateway xác minh; service xác minh token/assertion theo trust contract |
-| Request trực tiếp backend không credential | Service từ chối |
-| Request trực tiếp với `X-User-Id: admin` giả mạo | Service từ chối hoặc bỏ qua header giả; không cấp quyền |
-| Gateway chuyển tiếp header client tự gửi | Gateway strip và tạo context mới; backend không tin giá trị gốc |
-| Token đúng issuer nhưng sai audience | Service từ chối |
-| Internal token hết hạn hoặc sai chữ ký | Service từ chối |
-| Service caller không nằm trong allowlist workload | Service từ chối |
-| Token có scope `orders:read` gọi cancel | Service từ chối function authorization |
-| Token có scope đúng nhưng order thuộc user khác | Service từ chối object authorization |
-| Token có scope đúng nhưng order thuộc tenant khác | Service từ chối và không trả dữ liệu |
-| Service account gọi operation ngoài scope | Service từ chối |
-| Queue message có producer không hợp lệ | Consumer không thực thi event |
-| Quyền bị revoke trước worker execution | Worker re-check hoặc áp dụng snapshot/expiry theo policy; không dùng quyền cũ vô hạn |
-| Cache response dùng chung giữa hai tenant | Không trả response của tenant này cho tenant kia |
-| Gateway policy bị tắt trong test | Service vẫn bảo vệ authentication context và object |
-| Backend hostname/port phụ được gọi | Cùng security policy được áp dụng hoặc network layer chặn |
+| Request through gateway with valid token | Gateway verifies; service verifies token/assertion per trust contract |
+| Direct backend request without credentials | Service rejects |
+| Direct request with spoofed `X-User-Id: admin` | Service rejects or ignores spoofed header; grants no privileges |
+| Gateway forwards client-supplied header | Gateway strips it and builds new context; backend does not trust original value |
+| Token with valid issuer but wrong audience | Service rejects |
+| Expired or invalidly signed internal token | Service rejects |
+| Calling service not on workload allowlist | Service rejects |
+| Token with `orders:read` scope calls cancel | Service denies function authorization |
+| Token with valid scope but order belongs to another user | Service denies object authorization |
+| Token with valid scope but order belongs to another tenant | Service denies and returns no data |
+| Service account calls out-of-scope operation | Service denies |
+| Queue message from invalid producer | Consumer does not execute event |
+| Permission revoked prior to worker execution | Worker re-checks or enforces snapshot/expiry per policy; does not use stale permissions indefinitely |
+| Cached response shared between two tenants | Does not return one tenant's response to another |
+| Gateway policy disabled in tests | Service still protects authentication context and objects |
+| Secondary backend hostname/port called | Same security policy is enforced or network layer blocks |
 
-### Ví dụ Spring integration test
+### Spring integration test example
 
-Test dưới đây minh họa việc service không chấp nhận request không có principal hợp lệ:
+The test below illustrates that the service does not accept requests without a valid principal:
 
 ```java
 @SpringBootTest
@@ -443,104 +443,104 @@ class OrderServiceAuthenticationIT {
 }
 ```
 
-Ví dụ giả định service dùng bearer token resource server và không có filter tùy chỉnh biến các header trên thành principal. Thêm test có token hợp lệ nhưng sai audience, sai scope, object khác owner và tenant khác. Test `MockMvc` chứng minh filter/controller behavior trong process; nó không tự chứng minh backend không public trên network. Cần kiểm tra ingress/load balancer/security group hoặc chạy network integration test trong môi trường staging.
+This example assumes the service uses a bearer token resource server and has no custom filter turning the above headers into a principal. Add tests with a valid token that has the wrong audience, wrong scope, an object owned by another user, and another tenant. `MockMvc` tests prove in-process filter/controller behavior; they do not by themselves prove the backend is not publicly exposed on the network. Inspect ingresses/load balancers/security groups or run network integration tests in staging.
 
-## 17. Kiểm thử gateway và service độc lập
+## 17. Testing the gateway and service independently
 
-Không chỉ chạy một end-to-end test qua gateway. Chia test thành hai nhóm:
+Do not run only a single end-to-end test through the gateway. Split tests into two groups:
 
-**Gateway tests** xác minh:
+**Gateway tests** verify:
 
-- Token thiếu/sai bị chặn.
-- Issuer, audience, expiry và client policy được kiểm tra.
-- Header định danh do client gửi bị strip.
-- Gateway chỉ forward header/token theo contract.
-- Route/method/scope/rate/body limit hoạt động.
+- Missing/invalid tokens are blocked.
+- Issuer, audience, expiry, and client policies are checked.
+- Client-sent identity headers are stripped.
+- The gateway forwards only headers/tokens conforming to the contract.
+- Route/method/scope/rate/body limits work.
 
-**Service tests** xác minh:
+**Service tests** verify:
 
-- Service xác minh token/internal assertion/workload identity.
-- Service không tin header văn bản không ký.
-- Audience và caller identity được giới hạn đúng service.
-- Function/object/tenant authorization được thực thi.
-- Direct backend access không bỏ qua policy.
-- Async worker xác minh producer/delegation context.
-- Cache và downstream call giữ nguyên tenant/security context.
+- The service verifies tokens/internal assertions/workload identities.
+- The service does not trust unsigned plain-text headers.
+- Audience and caller identity are restricted to the target service.
+- Function/object/tenant authorization is enforced.
+- Direct backend access cannot bypass policies.
+- Async workers verify producer/delegation context.
+- Caches and downstream calls preserve tenant/security context.
 
-End-to-end test chứng minh các lớp phối hợp. Test độc lập chứng minh một lớp không dựa hoàn toàn vào lớp khác để thực thi trách nhiệm của mình.
+End-to-end tests prove the layers work together. Independent tests prove that one layer does not rely completely on another layer to enforce its own responsibilities.
 
-## 18. Logging, monitoring và phát hiện gateway bypass
+## 18. Logging, monitoring, and detecting gateway bypass
 
-Gateway và service nên ghi nhận sự kiện riêng để có thể đối chiếu:
+The gateway and service should emit separate events so they can be correlated:
 
-| Lớp | Metadata hữu ích |
+| Layer | Useful metadata |
 |---|---|
 | Gateway | Request ID, route template, client ID, auth result, token issuer/audience class, rate decision |
-| Service | Workload caller, actor reference, audience, policy version, action, tenant reference, object decision |
+| Service | Calling workload, actor reference, audience, policy version, action, tenant reference, object decision |
 | Worker | Producer identity, message ID, actor/delegation reference, tenant scope, authorization result |
-| Network/mesh | Source workload, destination service/port, mTLS identity và deny event |
+| Network/mesh | Source workload, destination service/port, mTLS identity, and deny events |
 
-Không log bearer token, refresh token, cookie, private key hoặc raw identity assertion. Tránh đưa raw user/object/tenant ID vào metric label có cardinality lớn; dùng reference phù hợp và audit store có kiểm soát.
+Do not log bearer tokens, refresh tokens, cookies, private keys, or raw identity assertions. Avoid putting raw user/object/tenant IDs into high-cardinality metric labels; use appropriate references and access-controlled audit stores.
 
-Phát hiện các dấu hiệu:
+Detect indicators such as:
 
-- Backend nhận request không có gateway/workload identity hợp lệ.
-- Header identity xuất hiện nhiều giá trị hoặc nguồn không mong đợi.
-- Service nhận audience không dành cho mình.
-- Một workload gọi operation ngoài allowlist.
-- Direct ingress/hostname có traffic nhưng không có edge request tương ứng.
-- Authorization denial hoặc cross-tenant attempt tăng đột biến.
-- Gateway và service ghi nhận policy decision/version không đồng nhất.
+- Backend receiving requests without a valid gateway/workload identity.
+- Identity headers appearing with multiple values or from unexpected sources.
+- Service receiving audiences not intended for it.
+- A workload invoking operations outside its allowlist.
+- Direct ingress/hostname receiving traffic without corresponding edge requests.
+- Sudden spikes in authorization denials or cross-tenant attempts.
+- Gateway and service recording inconsistent policy decisions/versions.
 
-Correlation ID giúp nối request ở gateway và backend nhưng không phải credential. Client có thể tự gửi request ID; gateway nên tạo hoặc chuẩn hóa ID theo policy và service chỉ dùng nó để tương quan telemetry.
+Correlation IDs help link requests across the gateway and backend, but they are not credentials. Clients can send their own request IDs; the gateway should generate or normalize IDs per policy, and the service should use them strictly for telemetry correlation.
 
-## 19. Lộ trình sửa anti-pattern
+## 19. Migration path to fix the anti-pattern
 
-Nếu hệ thống hiện tại chỉ xác thực ở gateway, không nên bật một policy service-side chưa chuẩn bị rồi rollout đồng loạt. Có thể chuyển theo các bước:
+If a system currently authenticates only at the gateway, do not enable an unprepared service-side policy and roll it out all at once. Migrate step by step:
 
-1. **Inventory entry point:** tìm public/internal gateway, ingress phụ, service listener, queue consumer, worker và hostname legacy.
-2. **Xác định trust contract:** quyết định service nhận original token, internal token, signed assertion hay workload identity.
-3. **Thiết kế audience/scope:** mỗi service chỉ nhận token/assertion dành cho nó và quyền tối thiểu cần thiết.
-4. **Strip header giả:** cấu hình gateway xóa identity/security header do client gửi; backend không tin header chưa xác minh.
-5. **Thêm service authentication:** triển khai resource server, mTLS/workload identity hoặc verifier phù hợp ở service.
-6. **Thêm authorization:** function permission, object/tenant query filter và business-state checks gần nơi xử lý dữ liệu.
-7. **Kiểm tra async/cache:** cập nhật worker, queue ACL, cache key và downstream propagation.
-8. **Shadow/observe:** so sánh quyết định mới với hành vi cũ bằng test/synthetic traffic; không tự động mở quyền theo kết quả cũ.
-9. **Canary:** bật theo service/tenant/cohort nhỏ, theo dõi 401/403, cross-tenant decision, latency và audit.
-10. **Enforce và retire bypass:** chặn direct path không cần thiết, thu hồi header trust cũ và xóa fallback authentication không an toàn.
+1. **Inventory entry points:** locate public/internal gateways, secondary ingresses, service listeners, queue consumers, workers, and legacy hostnames.
+2. **Define the trust contract:** decide whether services receive original tokens, internal tokens, signed assertions, or workload identities.
+3. **Design audience/scope:** each service accepts only tokens/assertions intended for it with the minimum necessary permissions.
+4. **Strip forged headers:** configure the gateway to remove client-supplied identity/security headers; ensure the backend does not trust unverified headers.
+5. **Add service authentication:** deploy a resource server, mTLS/workload identity, or appropriate verifier on the service.
+6. **Add authorization:** implement function permissions, object/tenant query filters, and business-state checks close to where data is processed.
+7. **Audit async/cache:** update workers, queue ACLs, cache keys, and downstream propagation.
+8. **Shadow/observe:** compare new decisions against old behavior using test/synthetic traffic; do not automatically grant permissions based on legacy results.
+9. **Canary:** enable for small service/tenant cohorts while monitoring 401/403 rates, cross-tenant decisions, latency, and audit logs.
+10. **Enforce and retire bypasses:** block unnecessary direct paths, revoke legacy header trust, and remove insecure authentication fallbacks.
 
-Trong giai đoạn chuyển tiếp, nếu cần chấp nhận cả token cũ và internal assertion mới, quy tắc precedence phải rõ và có deadline. Không cho phép request không xác định identity rơi vào nhánh “internal trusted”. Khi trust source không hợp lệ, thao tác nhạy cảm phải fail closed.
+During transition, if both legacy tokens and new internal assertions must be accepted, precedence rules must be explicit and have a firm deadline. Never let requests with undetermined identity fall into an "internal trusted" branch. When the trust source is invalid, sensitive operations must fail closed.
 
-## 20. Các lỗi triển khai thường gặp
+## 20. Common implementation mistakes
 
-- **Chỉ chặn public gateway:** backend vẫn public qua ingress/port khác.
-- **Tin `X-User-Id` hoặc `X-Roles`:** header có thể bị client giả mạo nếu không được strip và bảo vệ.
-- **Dùng một internal token cho mọi service:** audience/scope rộng làm tăng blast radius.
-- **Chỉ kiểm tra JWT ở gateway:** service không xác minh trust context của request đến.
-- **Có authentication nhưng thiếu object authorization:** user hợp lệ có thể đổi ID để đọc object khác.
-- **Tin private network:** workload nội bộ bị xâm nhập hoặc SSRF vẫn có thể gọi service.
-- **Không bảo vệ worker:** queue message được thực thi chỉ vì đã được enqueue.
-- **Cache theo URL:** response riêng tư bị chia sẻ giữa user/tenant.
-- **Fallback khi identity provider lỗi:** service cho phép request vì không xác minh được caller.
-- **Chỉ test qua gateway:** direct backend path và header spoofing không được phát hiện.
+- **Locking down only the public gateway:** the backend remains publicly reachable via another ingress/port.
+- **Trusting `X-User-Id` or `X-Roles`:** headers can be spoofed by clients if not stripped and protected.
+- **Using one internal token across all services:** broad audience/scope increases the blast radius.
+- **Checking JWTs only at the gateway:** the service fails to verify the trust context of incoming requests.
+- **Having authentication without object authorization:** valid users can swap IDs to read other objects.
+- **Trusting the private network:** compromised internal workloads or SSRF can still call the service.
+- **Leaving workers unprotected:** queue messages are executed simply because they were enqueued.
+- **Caching by URL alone:** private responses are shared across users/tenants.
+- **Falling back when the identity provider errors:** the service permits requests because it could not verify the caller.
+- **Testing only through the gateway:** direct backend paths and header spoofing go undetected.
 
-## 21. Checklist thiết kế
+## 21. Design checklist
 
-- [ ] Gateway xác minh credential bên ngoài và áp dụng coarse-grained route/scope/rate policy.
-- [ ] Service có trust contract rõ: original token, internal token, signed assertion hoặc workload identity.
-- [ ] Service xác minh issuer, audience, expiry, signature và caller identity theo contract.
-- [ ] Gateway strip identity/security header do client gửi trước khi tạo context tin cậy.
-- [ ] Backend không dùng header thuần văn bản làm bằng chứng authentication.
-- [ ] Internal token có audience riêng, TTL ngắn và scope tối thiểu.
-- [ ] Service kiểm tra function permission, object permission, tenant scope và business state.
-- [ ] Service-to-service identity được xác minh bằng workload credential/mTLS; không dựa riêng vào IP.
-- [ ] Queue/worker xác minh producer, actor/delegation, tenant và object trước side effect.
-- [ ] Network segmentation và ingress restriction được dùng như lớp bổ sung.
-- [ ] Cache và downstream call không làm mất principal/tenant context hoặc chia sẻ response sai phạm vi.
-- [ ] Có test gateway riêng, service riêng, direct backend, spoofed header, sai audience và cross-tenant.
-- [ ] Monitoring phát hiện request không có trust identity hoặc direct path bất thường.
-- [ ] Migration có canary, stop condition và kế hoạch loại bỏ fallback cũ.
+- [ ] The gateway verifies external credentials and applies coarse-grained route/scope/rate policies.
+- [ ] The service has a clear trust contract: original token, internal token, signed assertion, or workload identity.
+- [ ] The service verifies issuer, audience, expiry, signature, and caller identity according to contract.
+- [ ] The gateway strips client-supplied identity/security headers before building a trusted context.
+- [ ] The backend does not use plain-text headers as proof of authentication.
+- [ ] Internal tokens have dedicated audiences, short TTLs, and least-privilege scopes.
+- [ ] The service checks function permissions, object permissions, tenant scope, and business state.
+- [ ] Service-to-service identity is verified via workload credentials/mTLS rather than relying solely on IP.
+- [ ] Queues/workers verify producer, actor/delegation, tenant, and object prior to side effects.
+- [ ] Network segmentation and ingress restrictions are used as supplemental layers.
+- [ ] Caches and downstream calls do not drop principal/tenant context or share out-of-scope responses.
+- [ ] Independent gateway tests, service tests, direct backend tests, spoofed header tests, wrong audience tests, and cross-tenant tests exist.
+- [ ] Monitoring detects requests lacking trust identity or anomalous direct paths.
+- [ ] Migration includes canary rollout, stop conditions, and a plan to retire legacy fallbacks.
 
-## Kết luận
+## Conclusion
 
-Chỉ xác thực ở gateway rồi bỏ qua service tạo ra một điểm tin cậy duy nhất và khiến backend dễ bị bypass qua ingress phụ, service nội bộ, worker hoặc cấu hình sai. Gateway nên xác minh client và áp dụng policy chung; service phải xác minh caller/identity context trên trust boundary của nó, rồi thực thi function, object, tenant và business authorization. Có thể dùng original access token, internal token có audience riêng, signed assertion hoặc workload identity, miễn là backend xác minh được nguồn gốc, phạm vi và thời hạn. Kết hợp header stripping, network segmentation, service-side policy, async validation, test direct access và monitoring sẽ giảm khả năng một đường gọi khác biến thành lối đi vòng qua bảo mật.
+Authenticating only at the gateway and skipping the service creates a single point of trust and leaves the backend vulnerable to bypass via secondary ingresses, internal services, workers, or misconfigurations. The gateway should authenticate clients and enforce coarse-grained policies; the service must verify caller/identity context at its own trust boundary and enforce function, object, tenant, and business authorization. You may use original access tokens, dedicated-audience internal tokens, signed assertions, or workload identities, provided the backend verifies origin, scope, and validity. Combining header stripping, network segmentation, service-side policies, async validation, direct access testing, and monitoring reduces the risk that an alternate call path turns into a bypass around security.

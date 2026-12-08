@@ -1,203 +1,203 @@
-# Phản hồi khi dữ liệu nhập không hợp lệ
+# Responding When Input Data Is Invalid
 
-Trong ứng dụng MVC, người dùng thường gửi dữ liệu qua biểu mẫu để tạo, cập nhật hoặc tìm kiếm thông tin. Dữ liệu có thể thiếu, sai định dạng, vượt giới hạn hoặc không còn phù hợp với trạng thái hiện tại của hệ thống. Cách ứng dụng phản hồi những tình huống này ảnh hưởng trực tiếp đến khả năng hoàn thành công việc, độ tin cậy của dữ liệu và mức độ an toàn của hệ thống.
+In an MVC application, users frequently submit data through forms to create, update, or search for information. Data may be missing, malformed, out of bounds, or no longer valid given the system's current state. How the application responds to these situations directly impacts task completion, data reliability, and system security.
 
-Một phản hồi tốt cho biết điều gì cần sửa, đặt thông tin ngay cạnh vị trí liên quan, giữ lại những dữ liệu hợp lệ mà người dùng đã nhập và giúp họ tiếp tục thao tác. Trong MVC, Controller tiếp nhận và điều phối việc kiểm tra, Model bảo vệ quy tắc nghiệp vụ, còn View trình bày lỗi theo cách người dùng có thể hiểu và xử lý.
+A helpful response explains what needs to be fixed, places the message directly next to the relevant location, preserves valid data the user already entered, and helps them continue. In MVC, the Controller receives and orchestrates validation, the Model protects business rules, and the View presents errors in a way users can understand and act on.
 
-Bài học này trình bày cách thiết kế vòng đời biểu mẫu, phân chia trách nhiệm validation, ánh xạ lỗi vào giao diện, xây dựng hợp đồng lỗi cho API, bảo vệ dữ liệu và kiểm thử luồng phản hồi.
+This lesson explains how to design the form lifecycle, divide validation responsibilities, map errors into the UI, build API error contracts, protect data, and test the feedback flow.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi cú pháp, lỗi ràng buộc trường, lỗi giữa nhiều trường và lỗi quy tắc nghiệp vụ.
-- Giải thích vai trò của kiểm tra phía trình duyệt, Controller, ca sử dụng và Domain Model.
-- Thiết kế luồng gửi biểu mẫu và trả lại trang khi dữ liệu không hợp lệ.
-- Hiển thị lỗi theo trường và lỗi chung, đồng thời giữ lại dữ liệu đã nhập phù hợp.
-- Xây dựng thông báo lỗi rõ ràng, có thể truy cập bằng bàn phím và công nghệ hỗ trợ.
-- Thiết kế phản hồi lỗi nhất quán cho HTML form và API.
-- Kiểm thử cả quy tắc nghiệp vụ lẫn cách Controller và View xử lý lỗi.
+- Distinguish syntax errors, single-field constraint errors, cross-field errors, and business rule errors.
+- Explain the roles of browser-side checks, Controller, use case, and Domain Model.
+- Design the form submission and re-render flow when input data is invalid.
+- Display field-level errors and global errors while preserving valid entered data appropriately.
+- Write clear error messages accessible via keyboard and assistive technologies.
+- Design consistent error responses for HTML forms and APIs.
+- Test both business rules and how Controllers and Views handle errors.
 
-## 2. Vì sao phản hồi dữ liệu không hợp lệ quan trọng?
+## 2. Why Invalid Input Feedback Matters
 
-Một biểu mẫu là điểm giao tiếp giữa ý định của người dùng và quy tắc của ứng dụng. Người dùng có thể hiểu trường dữ liệu theo cách khác với hệ thống, bỏ sót thông tin hoặc nhập một giá trị từng hợp lệ nhưng nay không còn phù hợp.
+A form is the communication interface between user intent and application rules. Users may interpret a field differently from the system, omit required information, or enter a value that used to be valid but is no longer eligible.
 
-Ví dụ, biểu mẫu đặt chỗ có các trường tên, email, số người và ngày đến. Các tình huống có thể xảy ra gồm:
+For example, a reservation form includes name, email, number of guests, and arrival date. Possible cases include:
 
-- Tên bị bỏ trống.
-- Email không đúng định dạng.
-- Số người bằng 0 hoặc vượt giới hạn.
-- Ngày đến nằm trong quá khứ.
-- Số chỗ còn lại đã thay đổi sau khi người dùng mở biểu mẫu.
-- Email đã được dùng cho một đăng ký khác.
+- Name is left blank.
+- Email is improperly formatted.
+- Number of guests is 0 or exceeds the limit.
+- Arrival date is in the past.
+- Remaining availability changed after the user opened the form.
+- Email was already used for another registration.
 
-Các lỗi này không cùng một loại và không nên được xử lý bằng một thông báo chung như “Dữ liệu không hợp lệ”. Người dùng cần biết trường nào cần sửa, giá trị nào được chấp nhận và liệu họ có cần thực hiện lại một bước khác hay không.
+These errors are not of the same kind and should not be handled with a generic message like "Invalid data". Users need to know which field to fix, what values are accepted, and whether they need to repeat another step.
 
-Một luồng phản hồi tốt cần đạt các mục tiêu sau:
+A well-designed feedback flow should achieve these goals:
 
-1. **Phát hiện đúng vấn đề.** Kiểm tra phải phản ánh quy tắc thực tế và tránh báo lỗi sai.
-2. **Chỉ rõ vị trí.** Lỗi của một trường nên xuất hiện cạnh trường đó; lỗi tổng thể cần được đưa vào phần tóm tắt.
-3. **Hướng dẫn hành động.** Thông báo mô tả cách sửa, giới hạn hoặc bước tiếp theo.
-4. **Giữ công sức đã bỏ ra.** Các trường hợp lệ vẫn được giữ lại khi biểu mẫu được hiển thị lại.
-5. **Bảo vệ dữ liệu.** Dữ liệu không đáng tin cậy phải được kiểm tra ở máy chủ; lỗi không làm lộ thông tin nội bộ.
-6. **Hỗ trợ mọi cách tương tác.** Người dùng bàn phím, trình đọc màn hình, thiết bị di động và API client đều nhận được phản hồi có cấu trúc.
+1. **Detect the exact issue.** Checks must reflect real rules and avoid false error reports.
+2. **Pinpoint the location.** A field error should appear next to that field; overall errors belong in a summary.
+3. **Guide action.** Messages describe how to fix it, allowed bounds, or next steps.
+4. **Preserve user effort.** Valid fields remain intact when the form is re-displayed.
+5. **Protect data.** Untrusted data must be validated on the server; errors must not leak internal details.
+6. **Support every interaction mode.** Keyboard users, screen readers, mobile devices, and API clients all receive structured feedback.
 
-## 3. Các loại lỗi đầu vào
+## 3. Types of Input Errors
 
-Phân loại lỗi giúp chọn đúng nơi kiểm tra và cách phản hồi.
+Classifying errors helps choose the right validation layer and response approach.
 
-| Loại lỗi | Ví dụ | Nơi thường phát hiện |
+| Error Type | Example | Typical Detection Point |
 |---|---|---|
-| Thiếu dữ liệu | Bỏ trống tên bắt buộc | Trình duyệt và validation phía máy chủ |
-| Sai kiểu hoặc định dạng | Email không hợp lệ, ngày không chuyển đổi được | Trình duyệt, bộ chuyển đổi dữ liệu và DTO |
-| Vi phạm giới hạn trường | Số lượng âm, ghi chú quá dài | DTO và Domain Model |
-| Không nhất quán giữa nhiều trường | Ngày kết thúc trước ngày bắt đầu | Validator cấp đối tượng hoặc ca sử dụng |
-| Vi phạm quy tắc nghiệp vụ | Không đủ chỗ, tài khoản không được phép đặt | Ca sử dụng và Domain Model |
-| Xung đột trạng thái | Dữ liệu đã bị người khác thay đổi | Ca sử dụng, persistence layer |
-| Lỗi kỹ thuật | Cơ sở dữ liệu mất kết nối | Hạ tầng và lớp xử lý lỗi |
+| Missing data | Leaving required name blank | Browser and server-side validation |
+| Wrong type or format | Invalid email, unparseable date | Browser, data binder, and DTO |
+| Field constraint violation | Negative quantity, note too long | DTO and Domain Model |
+| Cross-field inconsistency | End date before start date | Object-level validator or use case |
+| Business rule violation | Insufficient capacity, account not allowed to book | Use case and Domain Model |
+| State conflict | Data modified by someone else | Use case, persistence layer |
+| Technical failure | Database connection lost | Infrastructure and error-handling layer |
 
-### 3.1. Lỗi cú pháp và định dạng
+### 3.1. Syntax and Format Errors
 
-Lỗi cú pháp xảy ra khi dữ liệu không thể được diễn giải theo kiểu mong đợi. Ví dụ, chuỗi “năm người” không thể chuyển thành số nguyên; chuỗi ngày không đúng định dạng cũng có thể không chuyển thành LocalDate.
+Syntax errors occur when data cannot be interpreted as the expected type. For example, the string "five people" cannot parse into an integer; a malformed date string may fail to parse into `LocalDate`.
 
-Đây là lỗi ở ranh giới tiếp nhận dữ liệu. Controller hoặc bộ chuyển đổi cần nhận biết chúng và trả lại biểu mẫu với thông báo phù hợp. Không nên để lỗi chuyển đổi trở thành lỗi máy chủ không được xử lý.
+These are errors at the data ingestion boundary. The Controller or binder must recognize them and return the form with an appropriate message. Never allow conversion failures to become unhandled server errors.
 
-### 3.2. Lỗi ràng buộc của một trường
+### 3.2. Single-Field Constraint Errors
 
-Một giá trị có thể đúng kiểu nhưng vẫn không hợp lệ. Số người là số nguyên nhưng bằng 0; chuỗi email có thể không rỗng nhưng sai định dạng; tên có thể vượt quá độ dài cho phép.
+A value may have the right type yet still be invalid. Guest count is an integer but equals 0; an email string is non-empty but malformed; a name exceeds the allowed length.
 
-Các ràng buộc như bắt buộc, độ dài, khoảng giá trị và định dạng thường được khai báo trên request DTO hoặc form model bằng Bean Validation. Domain Model vẫn cần bảo vệ những bất biến nghiệp vụ mà mọi điểm gọi phải tuân thủ.
+Constraints such as required, length, range, and format are typically declared on the request DTO or form model using Bean Validation. The Domain Model must still guard business invariants that every caller must uphold.
 
-### 3.3. Lỗi giữa nhiều trường
+### 3.3. Cross-Field Errors
 
-Một số quy tắc chỉ có thể đánh giá khi xem nhiều trường cùng lúc. Ví dụ, ngày trả phòng phải sau ngày nhận phòng; mật khẩu xác nhận phải trùng mật khẩu; số lượng đặt không được vượt quá giới hạn của một nhóm sản phẩm.
+Some rules can only be evaluated by inspecting multiple fields together. For example, check-out date must be after check-in date; password confirmation must match password; booking quantity must not exceed a product group limit.
 
-Có thể dùng class-level constraint hoặc một validator riêng cho form object. Khi hiển thị, lỗi nên được gắn với trường người dùng có thể sửa hoặc được trình bày như một lỗi chung của biểu mẫu.
+You can use a class-level constraint or a dedicated validator for the form object. When displayed, the error should attach to the field the user can edit or be presented as a global form error.
 
-### 3.4. Lỗi quy tắc nghiệp vụ
+### 3.4. Business Rule Errors
 
-Dữ liệu có thể hợp lệ về cấu trúc nhưng không được phép theo trạng thái hiện tại. Một ngày đặt chỗ có thể nằm trong tương lai nhưng không còn chỗ; một mã giảm giá có thể đúng định dạng nhưng đã hết hạn.
+Data may be structurally valid yet disallowed under current state. A booking date may be in the future but have no remaining capacity; a promo code may be properly formatted but expired.
 
-Các quy tắc này cần được kiểm tra trong ca sử dụng hoặc Domain Model, nơi có đủ dữ liệu và ngữ cảnh nghiệp vụ. Không nên chỉ kiểm tra chúng bằng JavaScript hoặc dựa vào dữ liệu đã tải trên trình duyệt, vì trạng thái có thể thay đổi trước khi máy chủ xử lý yêu cầu.
+These rules must be checked inside the use case or Domain Model, where complete data and business context are available. Do not validate them solely with JavaScript or rely on stale data loaded in the browser, as state may change before the server processes the request.
 
-### 3.5. Lỗi nghiệp vụ và lỗi kỹ thuật
+### 3.5. Business Errors vs. Technical Failures
 
-Lỗi nghiệp vụ là kết quả có thể dự đoán của một thao tác không được phép, chẳng hạn hết chỗ hoặc trạng thái không phù hợp. Lỗi kỹ thuật là sự cố khi hệ thống không thể hoàn thành công việc, chẳng hạn cơ sở dữ liệu ngừng hoạt động.
+A business error is a predictable outcome of a disallowed operation, such as no capacity or invalid state. A technical failure occurs when the system cannot finish processing, such as the database going down.
 
-Không nên hiển thị lỗi kỹ thuật như thể người dùng nhập sai. Nếu cơ sở dữ liệu mất kết nối, yêu cầu có thể cần thông báo “Chưa thể lưu thông tin lúc này. Vui lòng thử lại sau”, thay vì yêu cầu người dùng sửa một trường không có vấn đề.
+Never display a technical failure as if the user entered bad data. If the database disconnects, the request may need a message like "Unable to save information right now. Please try again later", instead of asking the user to fix a field that has no issue.
 
-## 4. Đặt validation ở đúng ranh giới trong MVC
+## 4. Placing Validation at the Right Boundaries in MVC
 
-Validation không phải một bước duy nhất. Một hệ thống có thể kiểm tra dữ liệu ở nhiều tầng, mỗi tầng có mục tiêu riêng.
+Validation is not a single step. A system can validate data across multiple layers, each serving a distinct purpose.
 
-### 4.1. Kiểm tra phía trình duyệt
+### 4.1. Browser-Side Validation
 
-HTML cung cấp các thuộc tính như required, type, min, max, minlength và maxlength. JavaScript có thể bổ sung kiểm tra tức thời, ví dụ xác nhận hai trường khớp nhau hoặc hiển thị giới hạn còn lại.
+HTML provides attributes such as `required`, `type`, `min`, `max`, `minlength`, and `maxlength`. JavaScript can add instant checks, such as confirming two fields match or displaying remaining character counts.
 
-Lợi ích của kiểm tra phía trình duyệt:
+Benefits of browser-side validation:
 
-- Người dùng nhận phản hồi nhanh trước khi gửi request.
-- Giảm những lần gửi biểu mẫu rõ ràng không hợp lệ.
-- Có thể hướng dẫn định dạng ngay khi nhập.
-- Tạo trải nghiệm thuận tiện trên thiết bị di động.
+- Users receive immediate feedback before sending a request.
+- Reduces obviously invalid form submissions.
+- Can guide expected formatting while typing.
+- Creates a convenient experience on mobile devices.
 
-Tuy nhiên, trình duyệt và JavaScript nằm trong môi trường người dùng kiểm soát. Người dùng có thể tắt JavaScript, sửa HTML, gọi API trực tiếp hoặc gửi request bằng công cụ khác. Vì vậy, kiểm tra phía trình duyệt chỉ hỗ trợ trải nghiệm; máy chủ vẫn phải xác thực dữ liệu.
+However, the browser and JavaScript execute in a user-controlled environment. Users can disable JavaScript, alter HTML, call APIs directly, or send requests with other tools. Therefore, browser-side validation only assists UX; the server must still validate all data.
 
-### 4.2. Kiểm tra cấu trúc ở Controller và form model
+### 4.2. Structural Validation in Controller and Form Model
 
-Controller tiếp nhận request, chuyển dữ liệu thành form model hoặc request DTO và kích hoạt Bean Validation. Những quy tắc như bắt buộc, độ dài, kiểu và định dạng là ví dụ phù hợp.
+The Controller receives the request, binds data into a form model or request DTO, and triggers Bean Validation. Rules such as required, length, type, and format are appropriate here.
 
-Nếu dữ liệu không thể chuyển đổi, chẳng hạn chuỗi ngày sai định dạng, Spring MVC ghi nhận lỗi binding. Nếu dữ liệu chuyển đổi được nhưng vi phạm annotation validation, lỗi được ghi nhận trong BindingResult.
+If data cannot be converted, such as a malformed date string, Spring MVC records a binding error. If data converts properly but violates validation annotations, errors are recorded in `BindingResult`.
 
-Controller chịu trách nhiệm chọn phản hồi giao tiếp: hiển thị lại View, trả lỗi API hoặc chuyển hướng sau khi thao tác thành công.
+The Controller is responsible for choosing the communication response: re-rendering the View, returning an API error, or redirecting upon success.
 
-### 4.3. Kiểm tra quy tắc nghiệp vụ
+### 4.3. Business Rule Validation
 
-Ca sử dụng và Domain Model kiểm tra các điều kiện phụ thuộc vào nghiệp vụ, dữ liệu đã lưu, quyền của người gọi hoặc trạng thái hiện tại.
+The use case and Domain Model check conditions dependent on business logic, persisted data, caller permissions, or current state.
 
-Ví dụ:
+Examples:
 
-- Người dùng chỉ được hủy đơn khi đơn còn ở trạng thái cho phép.
-- Số lượng đặt không vượt quá tồn kho có thể phân bổ.
-- Mã khuyến mãi còn hiệu lực với sản phẩm và khách hàng này.
-- Người dùng có quyền sửa tài nguyên đang yêu cầu.
+- A user may cancel an order only while the order is in an eligible state.
+- Reserved quantity does not exceed allocatable inventory.
+- A promo code is valid for this product and customer.
+- The user has permission to edit the requested resource.
 
-Những điều kiện này không thể được bảo đảm bằng một thuộc tính HTML. Chúng cần được kiểm tra lại ở máy chủ trong cùng luồng thực hiện thao tác.
+These conditions cannot be guaranteed by an HTML attribute. They must be re-verified on the server within the same execution flow.
 
-### 4.4. Ràng buộc ở cơ sở dữ liệu
+### 4.4. Database Constraints
 
-Cơ sở dữ liệu cần bảo vệ các ràng buộc toàn vẹn như khóa duy nhất, khóa ngoại và giới hạn dữ liệu. Đây là lớp bảo vệ cuối cùng trước các thao tác đồng thời hoặc lỗi trong tầng ứng dụng.
+The database must enforce integrity constraints such as unique keys, foreign keys, and data bounds. This is the final defense against concurrent operations or bugs in the application layer.
 
-Ví dụ, hai request có thể cùng kiểm tra một email chưa tồn tại rồi cùng cố tạo tài khoản. Chỉ kiểm tra trước khi lưu không đủ để ngăn race condition. Ràng buộc unique ở cơ sở dữ liệu vẫn cần thiết; tầng ứng dụng chuyển lỗi vi phạm unique thành phản hồi phù hợp.
+For example, two requests might simultaneously check that an email does not exist yet and both attempt to create an account. Pre-save checks alone are insufficient to prevent race conditions. A unique constraint in the database remains necessary; the application layer translates unique constraint violations into an appropriate response.
 
-### 4.5. Bảng phân công trách nhiệm
+### 4.5. Responsibility Assignment Table
 
-| Tầng | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to Answer | Example |
 |---|---|---|
-| Trình duyệt | Người dùng có thể sửa ngay lỗi rõ ràng không? | Trường bắt buộc, số tối thiểu |
-| Controller / DTO | Request có đúng cấu trúc và hợp đồng không? | Email đúng định dạng, ngày chuyển đổi được |
-| Ca sử dụng | Hành động có được phép trong ngữ cảnh hiện tại không? | Còn chỗ, người dùng có quyền |
-| Domain Model | Thao tác có giữ các bất biến của đối tượng không? | Không xác nhận đơn rỗng |
-| Cơ sở dữ liệu | Dữ liệu lưu có giữ toàn vẹn khi có cạnh tranh không? | Unique constraint, foreign key |
+| Browser | Can the user fix obvious errors immediately? | Required field, minimum number |
+| Controller / DTO | Does the request match structure and contract? | Valid email format, parseable date |
+| Use case | Is the action allowed in the current context? | Capacity available, user authorized |
+| Domain Model | Does the operation preserve object invariants? | Cannot confirm an empty order |
+| Database | Does persisted data maintain integrity under contention? | Unique constraint, foreign key |
 
-Không cần lặp lại cùng một biểu thức validation ở mọi tầng. Hãy đặt quy tắc ở nơi có đủ ngữ cảnh để quyết định và bảo đảm quy tắc quan trọng được thực thi ở phía máy chủ.
+There is no need to duplicate the exact same validation expression at every layer. Place each rule where sufficient context exists to decide, and ensure critical rules are enforced on the server side.
 
-## 5. Luồng phản hồi của biểu mẫu
+## 5. Form Feedback Flow
 
-Một luồng MVC phổ biến gồm tiếp nhận, binding, validation, xử lý nghiệp vụ và trình bày kết quả.
+A common MVC flow includes receiving, binding, validating, business processing, and presenting results.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant Validator as Binding / Validation
-    participant UseCase as Ca sử dụng
+    participant UseCase as Use Case
     participant Model as Domain Model
     participant View as View
 
-    User->>Browser: Nhập dữ liệu và gửi biểu mẫu
-    Browser->>Browser: Kiểm tra HTML / JavaScript
-    alt Dữ liệu không qua kiểm tra trình duyệt
-        Browser-->>User: Hiển thị gợi ý tại trường
-    else Request được gửi
+    User->>Browser: Enter data and submit form
+    Browser->>Browser: HTML / JavaScript checks
+    alt Fails browser validation
+        Browser-->>User: Show field hint
+    else Request submitted
         Browser->>Controller: POST form data
-        Controller->>Validator: Binding và validation
-        alt Lỗi binding hoặc validation
-            Validator-->>Controller: BindingResult có lỗi
-            Controller->>View: Trả form và lỗi
-            View-->>Browser: HTML có thông báo
-            Browser-->>User: Hiển thị lỗi và dữ liệu đã nhập
-        else Cấu trúc hợp lệ
-            Validator-->>Controller: Dữ liệu hợp lệ
-            Controller->>UseCase: Gọi ca sử dụng
-            UseCase->>Model: Thực hiện quy tắc nghiệp vụ
-            alt Vi phạm quy tắc nghiệp vụ
-                Model-->>UseCase: Kết quả lỗi nghiệp vụ
-                UseCase-->>Controller: Lỗi có thể xử lý
-                Controller->>View: Gắn lỗi và trả form
-                View-->>Browser: HTML có thông báo
-            else Thành công
-                Model-->>UseCase: Trạng thái hợp lệ
-                UseCase-->>Controller: Kết quả thành công
-                Controller-->>Browser: Redirect đến trang kết quả
+        Controller->>Validator: Binding and validation
+        alt Binding or validation errors
+            Validator-->>Controller: BindingResult with errors
+            Controller->>View: Return form and errors
+            View-->>Browser: HTML with messages
+            Browser-->>User: Display errors and preserved inputs
+        else Structure valid
+            Validator-->>Controller: Valid data
+            Controller->>UseCase: Invoke use case
+            UseCase->>Model: Enforce business rules
+            alt Business rule violation
+                Model-->>UseCase: Business error result
+                UseCase-->>Controller: Handleable error
+                Controller->>View: Attach errors and return form
+                View-->>Browser: HTML with messages
+            else Success
+                Model-->>UseCase: Valid state
+                UseCase-->>Controller: Success outcome
+                Controller-->>Browser: Redirect to result page
             end
         end
     end
 ~~~
 
-Có hai kiểu phản hồi chính:
+There are two main response modes:
 
-- Khi dữ liệu không hợp lệ, trả lại biểu mẫu để người dùng sửa.
-- Khi thao tác thành công, thường dùng Post/Redirect/Get (PRG) để chuyển sang trang kết quả.
+- When data is invalid, return the form so the user can correct it.
+- When the operation succeeds, typically use Post/Redirect/Get (PRG) to transition to the result page.
 
-Với biểu mẫu HTML server-rendered, phản hồi lỗi validation thường render lại View với HTTP 200 vì máy chủ đã xử lý request và trả về trang biểu mẫu. Đây là một lựa chọn giao diện phổ biến; mã trạng thái cho API hoặc giao thức khác cần theo hợp đồng riêng.
+For server-rendered HTML forms, validation error responses usually re-render the View with HTTP 200 because the server successfully processed the request and returned the form page. This is a common UI convention; status codes for APIs or other protocols should follow their specific contracts.
 
-## 6. Thiết kế form model và ràng buộc đầu vào
+## 6. Designing Form Models and Input Constraints
 
-Form model mô tả dữ liệu mà một biểu mẫu nhận. Nó có thể giống một phần với Domain Model, nhưng nên chỉ chứa các trường mà người dùng được phép gửi.
+A form model describes the data accepted by a form. It may partially resemble the Domain Model, yet should contain only fields the user is permitted to submit.
 
-Ví dụ, biểu mẫu đặt chỗ nhận tên, email, số người, ngày đến và ghi chú. Mã minh họa sau sử dụng Jakarta Bean Validation và Spring MVC:
+For example, a reservation form accepts name, email, guest count, arrival date, and note. The illustrative code below uses Jakarta Bean Validation and Spring MVC:
 
 ~~~java
 import jakarta.validation.constraints.Email;
@@ -232,29 +232,29 @@ public class BookingForm {
     @Size(max = 500, message = "{booking.note.tooLong}")
     private String note;
 
-    // Getter và setter cho các trường.
+    // Getters and setters for fields.
 }
 ~~~
 
-Một vài quyết định trong thiết kế này đáng chú ý:
+Several design choices here are noteworthy:
 
-- Integer được dùng thay vì int cho số người để phân biệt trường chưa được nhập (null) với giá trị 0.
-- @NotNull kiểm tra trường có giá trị; @Min và @Max kiểm tra khoảng giá trị.
-- @NotBlank phù hợp với chuỗi bắt buộc vì chuỗi chỉ có khoảng trắng cũng bị xem là trống.
-- Giới hạn độ dài giúp kiểm soát dữ liệu và giảm nguy cơ lưu hoặc xử lý nội dung quá lớn.
-- Thông báo dùng message key để có thể dịch theo ngôn ngữ.
+- `Integer` is used instead of `int` for guest count to distinguish an unsubmitted field (`null`) from the value `0`.
+- `@NotNull` ensures the field has a value; `@Min` and `@Max` check the value range.
+- `@NotBlank` suits required strings because whitespace-only strings are also treated as blank.
+- Length limits help bound data and reduce the risk of storing or processing oversized payloads.
+- Messages use message keys so they can be localized by language.
 
-Đây là kiểm tra cấu trúc của biểu mẫu. Việc ngày đến còn chỗ hay người đặt có được phép sử dụng dịch vụ cần được kiểm tra trong ca sử dụng.
+These represent structural form checks. Whether the arrival date has availability or the requester is permitted to use the service must be checked in the use case.
 
-Không nên dùng Domain Entity làm trực tiếp đối tượng nhận toàn bộ request. Một request DTO riêng giúp kiểm soát các trường được bind và giảm nguy cơ mass assignment, trong đó người dùng gửi thêm trường nhạy cảm như role, status, ownerId hoặc price để thử ghi đè trạng thái nội bộ.
+Never use a Domain Entity directly as the binding target for the entire request. A dedicated request DTO controls bindable fields and mitigates mass assignment, where a user injects sensitive fields such as `role`, `status`, `ownerId`, or `price` to attempt overwriting internal state.
 
-## 7. Xử lý lỗi trong Spring MVC
+## 7. Error Handling in Spring MVC
 
-Spring MVC hỗ trợ Bean Validation và BindingResult để Controller nhận lỗi binding hoặc validation cùng với đối tượng form.
+Spring MVC supports Bean Validation and `BindingResult` so the Controller receives binding or validation errors alongside the form object.
 
-### 7.1. Controller nhận dữ liệu và trả lại biểu mẫu
+### 7.1. Controller Receives Data and Returns the Form
 
-Ví dụ:
+Example:
 
 ~~~java
 @Controller
@@ -306,7 +306,7 @@ public class BookingController {
         } catch (BookingRuleViolationException ex) {
             bindingResult.reject(
                 "booking.rule.invalid",
-                "Không thể hoàn tất yêu cầu đặt chỗ."
+                "Unable to complete booking request."
             );
             populateFormOptions(model);
             return "bookings/new";
@@ -314,60 +314,60 @@ public class BookingController {
     }
 
     private void populateFormOptions(Model model) {
-        // Nạp lại danh sách lựa chọn cần thiết cho biểu mẫu.
+        // Reload selection lists required for the form.
     }
 }
 ~~~
 
-Có một số quy tắc quan trọng:
+Several rules are critical:
 
-1. @Valid kích hoạt kiểm tra trên form model.
-2. BindingResult phải đứng ngay sau tham số được kiểm tra để Spring gắn lỗi vào đúng đối tượng.
-3. Khi có lỗi, Controller trả lại cùng View và giữ đối tượng form trong model.
-4. Nếu View cần danh sách lựa chọn, dữ liệu phụ trợ phải được nạp lại trước khi render.
-5. Lỗi nghiệp vụ có thể được ánh xạ vào một trường hoặc lỗi chung bằng rejectValue và reject.
-6. Khi thành công, Controller chuyển hướng để tránh trình duyệt gửi lại POST khi người dùng tải lại trang kết quả.
+1. `@Valid` triggers validation on the form model.
+2. `BindingResult` must appear immediately after the validated parameter so Spring attaches errors to the right object.
+3. On error, the Controller returns the same View while keeping the form object in the model.
+4. If the View requires selection lists, auxiliary data must be repopulated before rendering.
+5. Business errors can be mapped to a specific field or global error using `rejectValue` and `reject`.
+6. Upon success, the Controller redirects to avoid the browser re-submitting POST when the user reloads the result page.
 
-Trong ví dụ, BookingCommand, BookingConfirmation, các getter/setter và phần triển khai service được lược bỏ để tập trung vào luồng phản hồi. Trong hệ thống thực tế, chỉ chuyển những trường hợp lỗi đã được phân loại và có thể trình bày an toàn thành thông báo cho người dùng. Lỗi không dự kiến cần đi qua cơ chế xử lý lỗi tập trung và được ghi log ở phía máy chủ.
+In this example, `BookingCommand`, `BookingConfirmation`, getters/setters, and service implementation are omitted to focus on the feedback flow. In production systems, map only categorized errors that can be safely presented as user messages. Unexpected errors must go through centralized error handling and be logged on the server.
 
-### 7.2. Phân biệt lỗi theo trường và lỗi chung
+### 7.2. Distinguishing Field Errors and Global Errors
 
-BindingResult có thể chứa:
+`BindingResult` can contain:
 
-- FieldError: lỗi gắn với một trường cụ thể, chẳng hạn email sai định dạng.
-- ObjectError: lỗi áp dụng cho toàn bộ đối tượng, chẳng hạn ngày kết thúc phải sau ngày bắt đầu.
+- `FieldError`: an error tied to a specific field, such as a malformed email.
+- `ObjectError`: an error applying to the whole object, such as end date must follow start date.
 
-Dùng rejectValue("email", ...) khi người dùng có thể sửa một trường cụ thể. Dùng reject(...) khi lỗi liên quan đến nhiều trường hoặc toàn bộ thao tác. Tránh gắn lỗi vào một trường tùy tiện chỉ để thông báo xuất hiện trên trang.
+Use `rejectValue("email", ...)` when the user can fix a specific field. Use `reject(...)` when the error involves multiple fields or the entire operation. Avoid attaching an error to an arbitrary field just to make a message appear on the page.
 
-### 7.3. Lỗi chuyển đổi dữ liệu
+### 7.3. Data Conversion Errors
 
-Một trường ngày có thể gửi chuỗi không thể chuyển thành LocalDate. Khi đó, Spring ghi nhận lỗi binding. Đây không nhất thiết là lỗi do @NotNull; quá trình chuyển đổi đã thất bại trước khi validation hoàn tất.
+A date field may receive a string that cannot parse into `LocalDate`. In that case, Spring records a binding error. This is not necessarily a `@NotNull` failure; conversion failed before validation completed.
 
-Thông báo nên hướng dẫn định dạng mà người dùng cần nhập, chẳng hạn “Nhập ngày theo định dạng ngày/tháng/năm”. Không hiển thị tên lớp Java, stack trace hoặc thông tin chuyển đổi nội bộ.
+The message should guide the format the user must enter, such as "Enter date in DD/MM/YYYY format". Never display Java class names, stack traces, or internal conversion details.
 
-### 7.4. Không nuốt lỗi
+### 7.4. Never Swallow Errors
 
-Không nên bắt mọi exception rồi chuyển thành “Dữ liệu không hợp lệ”. Điều này làm người dùng hiểu sai nguyên nhân và khiến nhóm phát triển khó phát hiện lỗi hệ thống.
+Never catch every exception and convert it into "Invalid data". Doing so misleads users about the cause and makes it harder for developers to detect system failures.
 
-Hãy phân loại rõ:
+Classify clearly:
 
-- Lỗi validation có thể sửa trực tiếp trên biểu mẫu.
-- Lỗi nghiệp vụ có thể giải thích và yêu cầu người dùng chọn hành động khác.
-- Lỗi xung đột cần tải lại dữ liệu hoặc xác nhận trạng thái mới.
-- Lỗi kỹ thuật cần thông báo chung, mã tham chiếu hỗ trợ nếu phù hợp và log nội bộ.
+- Validation errors that can be fixed directly on the form.
+- Business errors that can be explained while asking the user to choose another action.
+- Conflict errors requiring reloading data or confirming new state.
+- Technical failures requiring a generic message, a support reference ID if appropriate, and internal logging.
 
-## 8. Hiển thị lỗi trong View
+## 8. Displaying Errors in the View
 
-View cần giúp người dùng hiểu lỗi mà không phải đoán. Một trang biểu mẫu có thể dùng hai vị trí hiển thị:
+The View must help users understand errors without guessing. A form page can use two display locations:
 
-- Phần tóm tắt lỗi ở đầu biểu mẫu để người dùng biết có vấn đề và điều hướng đến trường cần sửa.
-- Thông báo cạnh từng trường để giải thích cụ thể.
+- An error summary at the top of the form so users know there is an issue and can jump to fields needing fixes.
+- Messages next to each field explaining the specific issue.
 
-Không nên chỉ dùng một thông báo tổng quát ở đầu trang nếu người dùng phải tự tìm trường nào sai.
+Do not rely solely on a single general message at the top of the page if users must hunt for which field is wrong.
 
-### 8.1. Tóm tắt lỗi và liên kết đến trường
+### 8.1. Error Summary and Field Links
 
-Ví dụ Thymeleaf:
+Thymeleaf example:
 
 ~~~html
 <form th:action="@{/bookings}"
@@ -379,54 +379,54 @@ Ví dụ Thymeleaf:
          class="error-summary"
          role="alert"
          tabindex="-1">
-        <h2>Vui lòng kiểm tra lại thông tin</h2>
+        <h2>Please review the entered information</h2>
         <ul>
             <li th:if="${#fields.hasErrors('fullName')}">
                 <a href="#fullName"
                    th:text="${#fields.errors('fullName')[0]}">
-                    Kiểm tra họ tên
+                    Check full name
                 </a>
             </li>
             <li th:if="${#fields.hasErrors('email')}">
                 <a href="#email"
                    th:text="${#fields.errors('email')[0]}">
-                    Kiểm tra email
+                    Check email
                 </a>
             </li>
             <li th:if="${#fields.hasErrors('guests')}">
                 <a href="#guests"
                    th:text="${#fields.errors('guests')[0]}">
-                    Kiểm tra số người
+                    Check guest count
                 </a>
             </li>
             <li th:if="${#fields.hasErrors('arrivalDate')}">
                 <a href="#arrivalDate"
                    th:text="${#fields.errors('arrivalDate')[0]}">
-                    Kiểm tra ngày đến
+                    Check arrival date
                 </a>
             </li>
             <li th:each="err : ${#fields.globalErrors()}"
                 th:text="${err}">
-                Lỗi chung của biểu mẫu
+                Global form error
             </li>
         </ul>
     </div>
 
-    <!-- Các trường biểu mẫu -->
+    <!-- Form fields -->
 </form>
 ~~~
 
-Phần tóm tắt dùng liên kết đến id của trường. Người dùng có thể chọn thông báo để chuyển đến vị trí cần sửa. Trong một biểu mẫu có nhiều trường, có thể tạo danh sách lỗi động bằng helper hoặc presenter thay vì viết từng trường thủ công.
+The summary uses links targeting field `id`s. Users can select a message to jump to the field needing correction. In a form with many fields, the error list can be generated dynamically using a helper or presenter rather than writing every field manually.
 
-Nếu trang render lỗi sau một lần POST, cân nhắc đưa tiêu điểm đến phần tóm tắt bằng một cách phù hợp với cấu trúc trang. Không tự động giật tiêu điểm trong mọi lần tải trang; hãy bảo đảm hành vi có thể dự đoán và không làm gián đoạn người dùng.
+When the page renders errors after a POST, consider moving focus to the error summary in a manner consistent with page structure. Do not hijack focus arbitrarily on every page load; ensure predictable behavior that does not disrupt users.
 
-### 8.2. Hiển thị lỗi cạnh trường
+### 8.2. Displaying Errors Next to Fields
 
-Ví dụ cho trường email:
+Example for the email field:
 
 ~~~html
 <div class="form-field">
-    <label for="email">Địa chỉ email</label>
+    <label for="email">Email address</label>
 
     <input id="email"
            type="email"
@@ -441,29 +441,29 @@ Ví dụ cho trường email:
        class="field-error"
        th:if="${#fields.hasErrors('email')}"
        th:errors="*{email}">
-        Vui lòng nhập email hợp lệ.
+        Please enter a valid email.
     </p>
 </div>
 ~~~
 
-Một thông báo lỗi cần:
+An error message should:
 
-- Nằm gần trường liên quan.
-- Có id ổn định để trường tham chiếu bằng aria-describedby.
-- Được liên kết về mặt ngữ nghĩa với trường.
-- Có nội dung dễ hiểu, nêu cách sửa.
-- Không chỉ dựa vào màu sắc hoặc biểu tượng.
+- Sit close to the associated field.
+- Have a stable `id` so the field can reference it via `aria-describedby`.
+- Be semantically linked to the field.
+- Have clear content stating how to fix it.
+- Not rely solely on color or icons.
 
-aria-invalid="true" cho biết trường hiện không hợp lệ. aria-describedby liên kết trường với thông báo. Khi không có lỗi, có thể bỏ các thuộc tính này thay vì gắn thông tin lỗi rỗng.
+`aria-invalid="true"` indicates the field is currently invalid. `aria-describedby` associates the field with its message. When there is no error, omit these attributes instead of attaching empty error references.
 
-### 8.3. Giữ lại dữ liệu người dùng đã nhập
+### 8.3. Preserving User-Entered Data
 
-Khi biểu mẫu không hợp lệ, người dùng không nên phải nhập lại toàn bộ dữ liệu. Spring MVC giữ form object và các giá trị binding trong model; Thymeleaf th:field dùng giá trị tương ứng để render lại trường.
+When a form is invalid, users should not have to re-enter all information. Spring MVC keeps the form object and bound values in the model; Thymeleaf's `th:field` uses those values to re-render fields.
 
-Ví dụ:
+Example:
 
 ~~~html
-<label for="fullName">Họ và tên</label>
+<label for="fullName">Full name</label>
 <input id="fullName"
        type="text"
        th:field="*{fullName}"
@@ -474,152 +474,152 @@ Ví dụ:
 <p th:if="${#fields.hasErrors('fullName')}"
    id="fullName-error"
    th:errors="*{fullName}">
-    Vui lòng nhập họ tên.
+    Please enter your full name.
 </p>
 ~~~
 
-Không nên tạo một đối tượng form mới sau khi validation thất bại, vì thao tác đó làm mất dữ liệu đã nhập và trạng thái lỗi. Hãy trả lại chính form object đã bind.
+Never construct a fresh form object after validation failure, because doing so wipes out entered values and error states. Return the already-bound form object.
 
-Có những dữ liệu không nên điền lại vào HTML sau lỗi, chẳng hạn mật khẩu, mã xác thực một lần, thông tin thanh toán nhạy cảm hoặc dữ liệu bí mật. Với những trường này, xóa giá trị nhạy cảm và yêu cầu người dùng nhập lại nếu cần. Tương tự, không phản chiếu nội dung tải lên hoặc dữ liệu lớn vào trang lỗi một cách tùy tiện.
+Certain sensitive inputs must not be pre-filled back into HTML after an error, such as passwords, one-time verification codes, sensitive payment data, or secrets. For these fields, clear the sensitive value and ask the user to re-enter if needed. Similarly, do not arbitrarily echo uploaded contents or large payloads onto error pages.
 
-### 8.4. Giữ dữ liệu phụ trợ của biểu mẫu
+### 8.4. Preserving Auxiliary Form Data
 
-Biểu mẫu có thể chứa danh sách quốc gia, danh mục, lựa chọn thời gian hoặc dữ liệu tham chiếu khác. Khi trả lại View, Controller cần nạp lại các dữ liệu này. Nếu không, trang lỗi có thể thiếu option hoặc không render được.
+A form may contain lists of countries, categories, time slots, or other reference data. When re-rendering the View, the Controller must repopulate this data. Otherwise, the error page may lack options or fail to render.
 
-Hãy gom việc nạp dữ liệu dùng chung vào một phương thức hoặc model attribute phù hợp để tránh mỗi nhánh lỗi quên một phần dữ liệu.
+Centralize shared reference data loading in a helper method or appropriate model attribute so error branches do not forget any subset of data.
 
-## 9. Viết thông báo lỗi hữu ích
+## 9. Writing Helpful Error Messages
 
-Thông báo lỗi là một phần của hợp đồng tương tác. Một thông báo tốt giúp người dùng biết vấn đề và cách giải quyết.
+Error messages are part of the interaction contract. A good message helps users understand the issue and how to resolve it.
 
-### 9.1. Cấu trúc thông báo
+### 9.1. Message Structure
 
-Một thông báo nên trả lời được hai câu hỏi:
+A message should answer two questions:
 
-- Điều gì chưa đúng?
-- Người dùng cần làm gì tiếp theo?
+- What is wrong?
+- What should the user do next?
 
-Ví dụ:
+Examples:
 
-| Thông báo mơ hồ | Thông báo hữu ích hơn |
+| Vague Message | More Helpful Message |
 |---|---|
-| Giá trị không hợp lệ | Nhập số người từ 1 đến 8 |
-| Lỗi email | Nhập địa chỉ email theo dạng ten@example.com |
-| Ngày sai | Chọn ngày đến từ hôm nay trở đi |
-| Không thể xử lý | Ngày trả phòng phải sau ngày nhận phòng |
-| Thất bại | Khung giờ này vừa hết chỗ. Hãy chọn khung giờ khác |
+| Invalid value | Enter between 1 and 8 guests |
+| Email error | Enter an email address like name@example.com |
+| Wrong date | Choose an arrival date from today onward |
+| Cannot process | Check-out date must be after check-in date |
+| Failed | This time slot just filled up. Please choose another slot |
 
-Tránh đổ lỗi cho người dùng, dùng thuật ngữ kỹ thuật hoặc đưa ra thông báo không nói được cách khắc phục.
+Avoid blaming the user, using technical jargon, or showing messages that give no clue how to recover.
 
-### 9.2. Dùng message code và đa ngôn ngữ
+### 9.2. Using Message Codes and Localization
 
-Không nên viết cứng mọi thông báo trong Controller hoặc template. Dùng message key để có thể dịch và điều chỉnh nội dung tập trung.
+Do not hardcode every message inside Controllers or templates. Use message keys so text can be translated and managed centrally.
 
-Ví dụ trong messages.properties:
+Example in `messages.properties`:
 
 ~~~properties
-booking.name.required=Vui lòng nhập họ và tên.
-booking.name.tooLong=Họ và tên không được vượt quá 80 ký tự.
-booking.email.required=Vui lòng nhập địa chỉ email.
-booking.email.invalid=Địa chỉ email chưa đúng định dạng.
-booking.email.tooLong=Địa chỉ email quá dài.
-booking.guests.required=Vui lòng chọn số người.
-booking.guests.min=Số người tối thiểu là 1.
-booking.guests.max=Số người tối đa là 8.
-booking.date.required=Vui lòng chọn ngày đến.
-booking.note.tooLong=Ghi chú không được vượt quá 500 ký tự.
-booking.email.alreadyUsed=Địa chỉ email này đã được sử dụng.
-booking.rule.invalid=Không thể hoàn tất yêu cầu đặt chỗ.
+booking.name.required=Please enter your full name.
+booking.name.tooLong=Full name must not exceed 80 characters.
+booking.email.required=Please enter an email address.
+booking.email.invalid=Email address format is invalid.
+booking.email.tooLong=Email address is too long.
+booking.guests.required=Please select number of guests.
+booking.guests.min=Minimum number of guests is 1.
+booking.guests.max=Maximum number of guests is 8.
+booking.date.required=Please select an arrival date.
+booking.note.tooLong=Note must not exceed 500 characters.
+booking.email.alreadyUsed=This email address is already in use.
+booking.rule.invalid=Unable to complete booking request.
 ~~~
 
-Có thể cung cấp các file tương ứng cho từng ngôn ngữ. Ứng dụng chọn locale theo cấu hình, tùy chọn người dùng hoặc header Accept-Language, tùy chính sách sản phẩm.
+Corresponding files can be provided per language. The application selects the locale based on configuration, user preference, or the `Accept-Language` header, depending on product policy.
 
-Khi dùng rejectValue hoặc reject, hãy truyền message code ổn định. View và MessageSource sẽ chịu trách nhiệm lấy thông báo theo locale. Điều này giúp cùng một lỗi nghiệp vụ có thể được trình bày bằng nhiều ngôn ngữ.
+When calling `rejectValue` or `reject`, pass a stable message code. The View and `MessageSource` will resolve the message for the active locale. This enables the same business error to be presented across multiple languages.
 
-### 9.3. Tránh tiết lộ thông tin
+### 9.3. Avoiding Information Disclosure
 
-Thông báo cần đủ hữu ích nhưng không được làm lộ thông tin nội bộ. Ví dụ, thay vì hiển thị câu lệnh SQL hoặc tên bảng, hãy dùng thông báo nghiệp vụ. Trong một số luồng xác thực, thông báo “Email không tồn tại” có thể giúp kẻ tấn công dò tài khoản; hãy chọn nội dung trung tính theo yêu cầu bảo mật.
+Messages must be helpful without exposing internal details. For example, instead of displaying an SQL statement or table name, use a business message. In some authentication flows, a message like "Email does not exist" can allow attackers to enumerate accounts; choose neutral phrasing aligned with security requirements.
 
-Không đưa stack trace, đường dẫn máy chủ, tên lớp, thông tin kết nối hoặc dữ liệu cá nhân của người khác vào trang lỗi. Ghi chi tiết kỹ thuật trong log có kiểm soát và tránh ghi mật khẩu, token hoặc dữ liệu nhạy cảm.
+Never include stack traces, server file paths, class names, connection details, or another user's personal data on error pages. Log technical details in access-controlled logs and avoid logging passwords, tokens, or sensitive data.
 
-## 10. Phản hồi lỗi cho API
+## 10. Error Responses for APIs
 
-API JSON cũng cần hợp đồng lỗi rõ ràng. Client không thể dựa vào vị trí hiển thị trong HTML; nó cần mã trạng thái và cấu trúc dữ liệu có thể đọc bằng chương trình.
+JSON APIs also require a clear error contract. Clients cannot rely on HTML visual placement; they need HTTP status codes and machine-readable data structures.
 
-Một phản hồi validation có thể có dạng:
+A validation response might look like:
 
 ~~~json
 {
   "type": "https://example.com/problems/validation",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 422,
   "errors": [
     {
       "field": "email",
       "code": "booking.email.invalid",
-      "message": "Địa chỉ email chưa đúng định dạng."
+      "message": "Email address format is invalid."
     },
     {
       "field": "guests",
       "code": "booking.guests.max",
-      "message": "Số người tối đa là 8."
+      "message": "Maximum number of guests is 8."
     }
   ]
 }
 ~~~
 
-Đây là ví dụ hợp đồng; tên trường và mã trạng thái cần được thống nhất trong API của hệ thống.
+This is an example contract; field names and status codes must be standardized across the system's API.
 
-Một số quy ước thường gặp:
+Common conventions:
 
-- 400 Bad Request: request sai cú pháp hoặc không thể binding theo hợp đồng.
-- 401 Unauthorized: chưa xác thực.
-- 403 Forbidden: đã xác thực nhưng không có quyền.
-- 404 Not Found: tài nguyên không tồn tại hoặc không được công bố.
-- 409 Conflict: trạng thái hiện tại xung đột với thao tác, ví dụ phiên bản dữ liệu đã thay đổi.
-- 422 Unprocessable Content: request có cấu trúc hợp lệ nhưng nội dung không vượt qua validation ngữ nghĩa, nếu API chọn quy ước này.
-- 500 Internal Server Error: lỗi ngoài dự kiến ở phía máy chủ.
+- `400 Bad Request`: malformed request syntax or unable to bind per contract.
+- `401 Unauthorized`: unauthenticated.
+- `403 Forbidden`: authenticated but lacks permission.
+- `404 Not Found`: resource does not exist or is concealed.
+- `409 Conflict`: current state conflicts with the operation, e.g., stale data version.
+- `422 Unprocessable Content`: request syntax is valid, but content fails semantic validation, if the API adopts this convention.
+- `500 Internal Server Error`: unexpected server-side error.
 
-Không có một cách phân loại duy nhất bắt buộc cho mọi API. Điều quan trọng là tài liệu hóa và sử dụng nhất quán để client có thể xử lý đúng.
+There is no single mandatory classification across all APIs. What matters is documenting and applying it consistently so clients can handle responses reliably.
 
-### 10.1. Tách mã lỗi và thông báo
+### 10.1. Separating Error Codes and Messages
 
-Client nên có thể dựa vào code hoặc field để quyết định vị trí hiển thị, thay vì phân tích chuỗi thông báo. Message có thể được dịch hoặc thay đổi; mã lỗi ổn định giúp client không phụ thuộc vào câu chữ.
+Clients should rely on `code` or `field` to decide where to display errors instead of parsing message strings. Messages may be translated or reworded; stable error codes decouple clients from prose phrasing.
 
-Ví dụ, client có thể ánh xạ booking.email.invalid vào trường email và hiển thị thông báo theo ngôn ngữ hiện tại. Với lỗi chung, client đặt thông báo trong khu vực trạng thái của biểu mẫu.
+For example, a client can map `booking.email.invalid` to the email field and show a localized message. For global errors, the client places the message in the form's status banner.
 
-### 10.2. Không trả chi tiết nội bộ
+### 10.2. Never Return Internal Details
 
-API không nên trả stack trace, câu truy vấn, đường dẫn file, tên máy chủ hoặc thông tin nhạy cảm. Nếu cần mã tham chiếu để hỗ trợ, hãy tạo mã theo dõi không tiết lộ dữ liệu nội bộ và ghi tương ứng trong log máy chủ.
+APIs must not return stack traces, queries, file paths, hostnames, or sensitive information. If a support reference ID is needed, generate a trace ID that discloses no internal data and log it correspondingly on the server.
 
-### 10.3. Cập nhật giao diện bất đồng bộ
+### 10.3. Asynchronous UI Updates
 
-Với form gửi bằng fetch hoặc XMLHttpRequest, client cần xử lý cả phản hồi thành công và không thành công. Khi nhận lỗi validation, giao diện cần:
+For forms submitted via `fetch` or `XMLHttpRequest`, the client must handle both success and failure responses. Upon receiving validation errors, the UI should:
 
-1. Xóa lỗi cũ đã không còn phù hợp.
-2. Đọc danh sách lỗi theo trường và lỗi chung.
-3. Gắn thông báo vào đúng trường.
-4. Đánh dấu trường không hợp lệ và liên kết với thông báo.
-5. Cập nhật phần tóm tắt lỗi.
-6. Đưa tiêu điểm đến khu vực lỗi hoặc trường đầu tiên cần sửa theo hành vi đã thiết kế.
+1. Clear stale errors that no longer apply.
+2. Read the list of field errors and global errors.
+3. Attach messages to the corresponding fields.
+4. Mark fields invalid and link them to their messages.
+5. Update the error summary.
+6. Move focus to the error summary or first invalid field per designed behavior.
 
-Không nên chỉ hiện một toast rồi để người dùng tự tìm trường sai. Nếu request thất bại do mất mạng hoặc máy chủ tạm thời không khả dụng, đó là trạng thái kỹ thuật khác với validation và cần thông báo tương ứng.
+Do not show only a toast notification and force the user to search for the wrong field. If a request fails due to network loss or temporary server unavailability, that is a technical state distinct from validation and needs an appropriate message.
 
-## 11. Khả năng truy cập và trải nghiệm người dùng
+## 11. Accessibility and User Experience
 
-Phản hồi lỗi cần dùng được bằng chuột, bàn phím, trình đọc màn hình và thiết bị có kích thước khác nhau.
+Error feedback must work with mice, keyboards, screen readers, and varied screen sizes.
 
-### 11.1. Nhãn và mô tả rõ ràng
+### 11.1. Clear Labels and Descriptions
 
-Mỗi trường cần có label được liên kết bằng for và id. Placeholder không thay thế label vì placeholder biến mất khi người dùng nhập và thường có độ tương phản thấp.
+Every field needs a `<label>` linked via `for` and `id`. Placeholders do not replace labels because placeholders vanish once users start typing and often have low contrast.
 
-Nếu trường có hướng dẫn, liên kết hướng dẫn bằng aria-describedby. Khi có lỗi, bổ sung id của thông báo lỗi vào quan hệ mô tả để công nghệ hỗ trợ có thể đọc cả hướng dẫn và lỗi.
+If a field has hint text, link the hint via `aria-describedby`. When an error occurs, include the error message's `id` in the description relationship so assistive technologies read both hint and error.
 
-### 11.2. Không chỉ dùng màu sắc
+### 11.2. Do Not Rely on Color Alone
 
-Nếu trường sai được tô viền đỏ, cần thêm nội dung hoặc biểu tượng có ý nghĩa. Người dùng không phân biệt được màu hoặc dùng chế độ tương phản cao vẫn phải nhận biết được trường lỗi.
+If an invalid field gets a red border, also include descriptive text or an icon. Users who cannot distinguish colors or use high-contrast modes must still recognize the invalid field.
 
-CSS minh họa:
+Illustrative CSS:
 
 ~~~css
 .field-error {
@@ -641,105 +641,105 @@ textarea[aria-invalid="true"] {
 }
 ~~~
 
-Trong giao diện thực tế, cần kiểm tra độ tương phản của chữ, viền và trạng thái focus theo tiêu chuẩn tiếp cận được dự án áp dụng.
+In real interfaces, check text, border, and focus contrast ratios against the project's accessibility standards.
 
-### 11.3. Điều hướng bàn phím và focus
+### 11.3. Keyboard Navigation and Focus
 
-Sau khi gửi biểu mẫu không hợp lệ, người dùng cần tìm được lỗi đầu tiên một cách dễ dàng. Có thể đặt focus vào tiêu đề tóm tắt lỗi hoặc trường đầu tiên có lỗi. Liên kết trong phần tóm tắt cần đưa focus đến đúng trường.
+After submitting an invalid form, users need to locate the first error easily. Focus can be moved to the error summary heading or the first invalid field. Links inside the summary should move focus directly to the target field.
 
-Không làm thay đổi thứ tự tab một cách khó đoán. Tránh dùng tabindex dương; dùng thứ tự DOM hợp lý và chỉ dùng tabindex="-1" cho vùng cần nhận focus bằng script hoặc điều hướng chủ động.
+Do not alter tab order unpredictably. Avoid positive `tabindex` values; rely on logical DOM order and use `tabindex="-1"` only for containers receiving programmatic focus or active navigation.
 
-### 11.4. Thông báo động
+### 11.4. Dynamic Announcements
 
-Với giao diện cập nhật lỗi mà không tải lại trang, có thể dùng vùng aria-live="polite" để thông báo kết quả cho trình đọc màn hình. Dùng role="alert" cho thông báo cần được đọc ngay, nhưng không nên gắn quá nhiều alert vì có thể làm gián đoạn người dùng.
+For UIs updating errors without a full page reload, an `aria-live="polite"` region can announce outcomes to screen readers. Use `role="alert"` for messages needing immediate announcement, but avoid attaching too many alerts that interrupt users.
 
-Nếu trang được render lại hoàn toàn sau POST, cấu trúc tiêu đề, phần tóm tắt lỗi và focus có thể đã đủ để người dùng nhận biết thay đổi. Cần kiểm thử bằng trình đọc màn hình thay vì chỉ dựa vào thuộc tính ARIA.
+If the page fully re-renders after POST, heading structure, error summary, and focus management may already suffice for users to perceive changes. Test with actual screen readers rather than relying solely on ARIA attributes.
 
-### 11.5. Trợ giúp nhập liệu
+### 11.5. Input Assistance
 
-Dùng đúng loại input và thuộc tính hỗ trợ:
+Use appropriate input types and supportive attributes:
 
-- type="email" cho địa chỉ email.
-- type="date" cho ngày nếu phù hợp với thiết bị và định dạng.
-- inputmode="numeric" cho dữ liệu số trên bàn phím di động.
-- autocomplete cho tên, email, địa chỉ và thông tin phù hợp.
-- min, max, maxlength để công bố giới hạn có thể kiểm tra ngay.
+- `type="email"` for email addresses.
+- `type="date"` for dates where device and formatting fit.
+- `inputmode="numeric"` for numeric inputs on mobile keyboards.
+- `autocomplete` for name, email, address, and relevant fields.
+- `min`, `max`, `maxlength` to declare immediately checkable limits.
 
-Các thuộc tính này cải thiện trải nghiệm nhưng không thay thế kiểm tra phía máy chủ.
+These attributes improve UX but never replace server-side validation.
 
-## 12. Bảo mật khi xử lý dữ liệu không hợp lệ
+## 12. Security When Handling Invalid Data
 
-Request từ trình duyệt luôn phải được xem là dữ liệu không đáng tin cậy. Luồng lỗi cũng có thể tạo ra lỗ hổng nếu ứng dụng phản chiếu dữ liệu hoặc thông báo không an toàn.
+Requests from the browser must always be treated as untrusted data. Error flows can also introduce vulnerabilities if an application echoes unsanitized user data or messages.
 
-### 12.1. Chỉ bind các trường được phép
+### 12.1. Bind Only Permitted Fields
 
-Dùng form model hoặc DTO chuyên biệt với danh sách trường rõ ràng. Không bind trực tiếp request vào entity có các trường nhạy cảm như vai trò, trạng thái duyệt, giá, chủ sở hữu hoặc quyền hạn.
+Use a dedicated form model or DTO with an explicit list of fields. Never bind requests directly onto entities containing sensitive fields such as roles, approval states, prices, owners, or permissions.
 
-Khi dùng Spring DataBinder, có thể giới hạn các trường được bind như một lớp bảo vệ bổ sung. Tuy vậy, DTO chuyên biệt vẫn là cách rõ ràng để xác định hợp đồng đầu vào.
+When using Spring `DataBinder`, allowed binding fields can be restricted as an extra safeguard. Nonetheless, dedicated DTOs remain the clearest way to define the input contract.
 
-### 12.2. Escape nội dung khi render
+### 12.2. Escape Content When Rendering
 
-Thông báo lỗi có thể chứa giá trị người dùng gửi lên. Không chèn dữ liệu này vào HTML bằng cơ chế render không escape. Với Thymeleaf, ưu tiên th:text cho nội dung văn bản và th:field cho binding biểu mẫu; tránh dùng th:utext với dữ liệu không đáng tin cậy.
+Error messages may include values submitted by the user. Never insert such data into HTML using unescaped rendering. With Thymeleaf, prefer `th:text` for text content and `th:field` for form binding; avoid `th:utext` on untrusted data.
 
-Ví dụ, không nên nối chuỗi đầu vào trực tiếp vào HTML:
+For example, never concatenate raw input directly into HTML:
 
 ~~~java
-String html = "<p>Giá trị " + userInput + " không hợp lệ</p>";
+String html = "<p>Value " + userInput + " is invalid</p>";
 ~~~
 
-Hãy để template engine escape nội dung theo ngữ cảnh phù hợp. Việc escape đầu ra giúp giảm nguy cơ Cross-Site Scripting (XSS).
+Let the template engine perform context-aware output escaping. Output escaping mitigates Cross-Site Scripting (XSS) risks.
 
-### 12.3. Chống CSRF và kiểm soát quyền
+### 12.3. CSRF Protection and Access Control
 
-Các biểu mẫu thay đổi dữ liệu cần được bảo vệ bằng CSRF token khi ứng dụng sử dụng cơ chế session/cookie phù hợp. Kiểm tra quyền phải được thực hiện ở máy chủ cho từng tài nguyên và hành động; không dựa vào việc ẩn nút hoặc trường trên giao diện.
+Data-mutating forms must be protected by CSRF tokens when the app uses session/cookie authentication. Authorization checks must execute on the server for each resource and action; never rely on hiding buttons or fields in the UI.
 
-Một request có thể vượt qua validation nhưng vẫn không được phép thực hiện. Khi đó, phản hồi cần thể hiện lỗi quyền phù hợp, không giả dạng lỗi nhập liệu.
+A request may pass validation yet remain unauthorized. When that happens, respond with an appropriate authorization error rather than disguising it as a data entry error.
 
-### 12.4. Không ghi dữ liệu nhạy cảm vào log
+### 12.4. Never Write Sensitive Data to Logs
 
-Không ghi mật khẩu, token, mã OTP, thông tin thẻ hoặc nội dung nhạy cảm vào log validation. Nếu cần log lỗi để chẩn đoán, chỉ ghi mã lỗi, định danh tương quan và thông tin tối thiểu đã được làm sạch.
+Never write passwords, tokens, OTP codes, card details, or sensitive contents to validation logs. When logging errors for diagnostics, log only error codes, correlation IDs, and minimal sanitized details.
 
-## 13. Các tình huống khó và cách xử lý
+## 13. Tricky Edge Cases and How to Handle Them
 
-### 13.1. Trạng thái thay đổi sau khi người dùng mở form
+### 13.1. State Changes After Opening the Form
 
-Người dùng mở biểu mẫu khi còn chỗ, nhưng một người khác đặt chỗ trước khi request đầu tiên được xử lý. Kiểm tra lúc render form không còn đủ giá trị.
+A user opens a form while spots are available, but someone else books before the first request is processed. Checks performed during form rendering are no longer valid.
 
-Ca sử dụng phải kiểm tra lại số chỗ tại thời điểm thực hiện thao tác và lưu thay đổi trong một giao dịch phù hợp. Nếu không còn chỗ, trả lại form với thông báo cụ thể và giữ các trường không nhạy cảm. Nếu trạng thái đã xung đột, có thể yêu cầu người dùng tải lại lựa chọn.
+The use case must re-check availability at execution time and persist within an appropriate transaction. If spots are gone, return the form with a specific message while keeping non-sensitive fields. If state conflicted, prompt the user to reload options.
 
-### 13.2. Nhiều lỗi trên cùng một trường
+### 13.2. Multiple Errors on One Field
 
-Một trường có thể vi phạm nhiều ràng buộc, ví dụ vừa trống vừa không đạt định dạng. Hiển thị mọi thông báo có thể làm người dùng quá tải. Hãy xác định thứ tự ưu tiên hoặc chỉ hiển thị lỗi hữu ích nhất tại thời điểm đó.
+A single field may violate multiple constraints—for example, both blank and failing format checks. Showing every message at once can overwhelm users. Prioritize rules or display only the most helpful message at that moment.
 
-Ví dụ, nếu email trống thì thông báo “Vui lòng nhập email” thường hữu ích hơn “Email sai định dạng”. Tránh hiển thị hai thông báo mâu thuẫn cho cùng một giá trị.
+For example, if email is blank, "Please enter an email" is more helpful than "Invalid email format". Avoid showing contradictory messages for the same value.
 
-### 13.3. Lỗi giữa nhiều trường
+### 13.3. Cross-Field Errors
 
-Nếu ngày kết thúc phải sau ngày bắt đầu, lỗi cần chỉ ra quan hệ giữa hai trường. Có thể hiển thị lỗi chung ở đầu biểu mẫu và liên kết đến trường cần điều chỉnh. Nếu một trường là nguyên nhân rõ ràng, gắn lỗi vào trường đó để người dùng không phải đoán.
+If an end date must follow a start date, the message should clarify the relationship between the two fields. Display a global error at the top of the form linked to the fields to adjust. If one field is clearly the cause, attach the error to it so users do not have to guess.
 
-### 13.4. Biểu mẫu nhiều bước
+### 13.4. Multi-Step Forms
 
-Trong biểu mẫu nhiều bước, cần quyết định lỗi của bước hiện tại có làm mất dữ liệu của bước trước hay không. Lưu trạng thái tạm thời ở phía máy chủ hoặc trong một phiên làm việc có kiểm soát. Không tin dữ liệu nhiều bước chỉ vì nó đã được gửi ở bước trước; kiểm tra lại quyền và các quy tắc quan trọng khi hoàn tất.
+In multi-step forms, decide whether an error on the current step discards data from previous steps. Store temporary state on the server or in a controlled session. Never trust multi-step data merely because it was submitted in an earlier step; re-verify permissions and critical rules upon final completion.
 
-### 13.5. Gửi biểu mẫu lặp lại
+### 13.5. Repeated Form Submissions
 
-Người dùng có thể nhấn nút gửi nhiều lần hoặc trình duyệt gửi lại request. Với thao tác tạo giao dịch, cân nhắc idempotency key hoặc cơ chế chống tạo bản ghi trùng. PRG giúp tránh một số lần gửi lại do tải lại trang kết quả, nhưng không tự giải quyết mọi tình huống request lặp hoặc retry từ mạng.
+Users may click submit multiple times or browsers may retry requests. For transaction-creating actions, consider idempotency keys or duplicate-prevention mechanisms. PRG helps avoid some re-submissions from refreshing result pages, though it does not solve every duplicate request or network retry scenario.
 
-### 13.6. Lỗi mạng và timeout
+### 13.6. Network Errors and Timeouts
 
-Khi request không nhận được phản hồi, client không biết chắc máy chủ đã xử lý thành công hay chưa. Không nên yêu cầu người dùng nhập lại toàn bộ dữ liệu mà không giải thích trạng thái. Với thao tác có thể tạo dữ liệu trùng, dùng mã idempotency hoặc cung cấp cách tra cứu trạng thái yêu cầu.
+When a request receives no response, the client cannot know for sure whether the server processed it. Never force users to re-type all data without explaining the status. For operations capable of creating duplicate records, use idempotency keys or provide a way to look up request status.
 
-### 13.7. Lỗi upload tệp
+### 13.7. File Upload Errors
 
-Upload có thể thất bại vì kích thước, loại tệp, nội dung hoặc lỗi lưu trữ. Phản hồi nên nêu giới hạn có thể hiểu được và chỉ rõ tệp nào cần chọn lại. Kiểm tra MIME type và phần mở rộng ở client chỉ là hỗ trợ; máy chủ cần kiểm tra nội dung, giới hạn kích thước, tên lưu trữ và quyền truy cập. Không đưa đường dẫn lưu trữ nội bộ vào thông báo.
+Uploads can fail due to size, file type, content, or storage failure. Responses should state understandable limits and specify which file needs re-selection. Client-side MIME type and extension checks are only advisory; the server must validate content, size limits, storage filenames, and permissions. Never expose internal storage paths in messages.
 
-## 14. Kiểm thử luồng phản hồi
+## 14. Testing the Feedback Flow
 
-Kiểm thử cần xác nhận cả quy tắc validation và hành vi người dùng quan sát được.
+Testing must verify both validation rules and observable user behavior.
 
-### 14.1. Unit test cho form validation và Domain Model
+### 14.1. Unit Tests for Form Validation and Domain Model
 
-Có thể kiểm tra form model bằng Jakarta Validator:
+Form models can be tested with Jakarta Validator:
 
 ~~~java
 ValidatorFactory factory = Validation.buildDefaultValidatorFactory();
@@ -756,16 +756,16 @@ Set<ConstraintViolation<BookingForm>> violations =
 assertFalse(violations.isEmpty());
 ~~~
 
-Ví dụ minh họa cần các import và fixture phù hợp với dự án. Ngoài form model, unit test Domain Model nên kiểm tra các bất biến quan trọng và các trường hợp biên như số lượng âm, trạng thái không cho phép hoặc dữ liệu thiếu.
+Illustrative examples require appropriate imports and project fixtures. Beyond form models, Domain Model unit tests should check critical invariants and edge cases such as negative quantities, disallowed states, or missing data.
 
-### 14.2. Kiểm thử Controller với MockMvc
+### 14.2. Controller Testing with MockMvc
 
-Một kiểm thử MVC có thể gửi dữ liệu không hợp lệ và xác nhận Controller trả lại đúng View cùng lỗi:
+An MVC test can send invalid data and assert that the Controller returns the expected View and errors:
 
 ~~~java
 mockMvc.perform(post("/bookings")
         .param("fullName", "An")
-        .param("email", "sai-dinh-dang")
+        .param("email", "invalid-format")
         .param("guests", "0")
         .param("arrivalDate", "2030-04-20"))
     .andExpect(status().isOk())
@@ -775,114 +775,113 @@ mockMvc.perform(post("/bookings")
     ));
 ~~~
 
-Trong test thực tế, cần thiết lập security context hoặc CSRF token nếu ứng dụng bật Spring Security. Các phụ thuộc service nên được mock để xác nhận ca sử dụng không bị gọi khi lỗi binding hoặc validation đã đủ để từ chối request.
+In real tests, configure the security context or CSRF token if Spring Security is enabled. Mock service dependencies to verify the use case is not called when binding or validation errors reject the request.
 
-### 14.3. Kiểm thử nghiệp vụ
+### 14.3. Business Logic Testing
 
-Kiểm tra các trường hợp như:
+Test scenarios such as:
 
-- Hết chỗ sau khi người dùng mở biểu mẫu.
-- Email đã tồn tại.
-- Người dùng không có quyền thực hiện thao tác.
-- Trạng thái tài nguyên đã thay đổi.
-- Ràng buộc unique bị vi phạm trong lúc ghi dữ liệu.
+- Capacity sells out after the user opens the form.
+- Email already exists.
+- User lacks permission to perform the action.
+- Resource state has changed.
+- Unique constraint violated during persistence.
 
-Những test này xác nhận lỗi được chuyển từ ca sử dụng hoặc tầng lưu trữ thành kết quả có thể xử lý.
+These tests confirm errors translate cleanly from the use case or storage layer into handleable outcomes.
 
-### 14.4. Kiểm thử View và khả năng truy cập
+### 14.4. View and Accessibility Testing
 
-Kiểm tra rằng:
+Verify that:
 
-- Trường có label đúng.
-- Lỗi xuất hiện cạnh trường liên quan.
-- Phần tóm tắt có liên kết đến trường.
-- Trường lỗi có aria-invalid và tham chiếu thông báo.
-- Dữ liệu không nhạy cảm được giữ lại sau lỗi.
-- Dữ liệu bí mật không được render lại.
-- Lỗi không chỉ được biểu thị bằng màu.
-- Có thể điều hướng và sửa biểu mẫu bằng bàn phím.
+- Fields have proper labels.
+- Errors appear beside relevant fields.
+- The error summary links to fields.
+- Invalid fields have `aria-invalid` and reference their error messages.
+- Non-sensitive entered data is preserved after errors.
+- Secret data is not re-rendered.
+- Errors are not communicated by color alone.
+- The form can be navigated and corrected via keyboard.
 
-Có thể bổ sung kiểm thử tự động về HTML và accessibility, nhưng vẫn cần kiểm tra thủ công với bàn phím và trình đọc màn hình ở các luồng quan trọng.
+Automated HTML and accessibility checks can supplement testing, yet manual checks with keyboard and screen readers remain necessary for critical flows.
 
-### 14.5. Ma trận tình huống
+### 14.5. Scenario Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Trường bắt buộc bị bỏ trống | Lỗi tại trường, giữ các giá trị khác |
-| Sai định dạng email | Thông báo định dạng rõ ràng |
-| Chuỗi ngày không chuyển đổi được | Lỗi binding, form được hiển thị lại |
-| Vi phạm quy tắc giữa hai trường | Lỗi chung hoặc gắn với trường phù hợp |
-| Hết chỗ ở thời điểm gửi | Thông báo nghiệp vụ, không tạo đặt chỗ |
-| Request không có quyền | Phản hồi quyền truy cập phù hợp |
-| Cơ sở dữ liệu gặp sự cố | Thông báo lỗi hệ thống an toàn |
-| Gửi lại request thành công | Không tạo bản ghi trùng ngoài ý muốn |
+| Required field left blank | Field error shown, other values preserved |
+| Invalid email format | Clear formatting message |
+| Unparseable date string | Binding error, form re-rendered |
+| Cross-field rule violated | Global error or attached to appropriate field |
+| Sold out at submission time | Business message shown, no booking created |
+| Unauthorized request | Appropriate access error response |
+| Database failure | Safe system error message |
+| Resubmitting a succeeded request | No unintended duplicate record created |
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### Chỉ kiểm tra ở trình duyệt
+### Validating Only in the Browser
 
-JavaScript có thể bị tắt hoặc bị bỏ qua. Nếu máy chủ tin rằng dữ liệu đã hợp lệ vì giao diện có required, ứng dụng có thể lưu dữ liệu sai hoặc bị khai thác. Hãy thực hiện validation ở phía máy chủ và bảo vệ bất biến trong Model.
+JavaScript can be disabled or bypassed. If the server assumes data is valid just because the UI sets `required`, the app can store corrupted data or be exploited. Validate on the server side and enforce invariants in the Model.
 
-### Đưa toàn bộ validation vào Controller
+### Putting All Validation in the Controller
 
-Controller dễ trở thành nơi chứa mọi quy tắc, làm logic khó tái sử dụng và khó kiểm thử. Giữ kiểm tra hợp đồng request ở ranh giới; chuyển quy tắc nghiệp vụ vào ca sử dụng hoặc Domain Model.
+Controllers easily become bloated with every rule, making logic hard to reuse and test. Keep request contract checks at the boundary; move business rules into use cases or the Domain Model.
 
-### Hiển thị lỗi chung cho mọi trường hợp
+### Showing a Generic Error for Everything
 
-Thông báo “Có lỗi xảy ra” không giúp người dùng biết cần sửa gì. Phân biệt lỗi trường, lỗi chung, lỗi nghiệp vụ và lỗi hệ thống để trình bày phù hợp.
+A message like "An error occurred" gives users no guidance on what to fix. Distinguish field errors, global errors, business errors, and system failures for tailored presentation.
 
-### Xóa toàn bộ dữ liệu sau một lỗi
+### Clearing All Data After an Error
 
-Việc tạo form object mới hoặc redirect không giữ trạng thái có thể khiến người dùng phải nhập lại mọi thứ. Trả lại form object đã bind và giữ những dữ liệu an toàn để tái sử dụng.
+Constructing a new form object or redirecting without preserving state forces users to re-enter everything. Return the bound form object and retain safe inputs for reuse.
 
-### Chỉ tô đỏ trường bị lỗi
+### Only Highlighting Invalid Fields in Red
 
-Màu sắc không đủ để truyền tải thông tin. Dùng văn bản, liên kết ngữ nghĩa và trạng thái có thể nhận biết bằng công nghệ hỗ trợ.
+Color alone is insufficient to convey information. Use text, semantic associations, and states perceivable by assistive technologies.
 
-### Hiển thị thông báo kỹ thuật
+### Displaying Technical Messages
 
-Tên exception, stack trace, câu lệnh SQL hoặc chi tiết server không phải hướng dẫn cho người dùng. Ánh xạ lỗi sang thông báo nghiệp vụ an toàn; giữ chi tiết kỹ thuật trong log có kiểm soát.
+Exception names, stack traces, SQL statements, or server details are not user guidance. Map errors to safe business messages; keep technical details in controlled logs.
 
-### Bắt mọi exception rồi coi là validation
+### Catching All Exceptions as Validation Errors
 
-Điều này che giấu lỗi hệ thống và khiến người dùng sửa dữ liệu không liên quan. Phân loại lỗi có thể dự đoán, xung đột và sự cố kỹ thuật.
+Doing so hides system failures and misleads users into editing unrelated inputs. Separate predictable errors, conflicts, and technical failures.
 
-### Bind trực tiếp entity
+### Binding Entities Directly
 
-Client có thể gửi thêm trường ngoài dự kiến để thay đổi quyền, trạng thái hoặc dữ liệu nội bộ. Dùng form model hoặc DTO chỉ chứa các trường được phép.
+Clients can submit extra unexpected fields to alter permissions, status, or internal state. Use form models or DTOs containing only permitted fields.
 
-### Lặp validation nhưng không có nguồn quy tắc rõ ràng
+### Duplicating Validation Without a Clear Source of Truth
 
-Cùng một giới hạn có thể bị khai báo khác nhau ở JavaScript, DTO và Domain Model. Hãy xác định quy tắc chuẩn ở tầng phù hợp, sau đó đồng bộ thông tin hiển thị ở client. Các ràng buộc bảo mật và nghiệp vụ vẫn phải được thực thi ở máy chủ.
+The same limit can drift across JavaScript, DTOs, and the Domain Model. Define authoritative rules in the appropriate layer, then keep client-side display hints aligned. Security and business constraints must still be enforced on the server.
 
-## 16. Quy trình thiết kế phản hồi lỗi
+## 16. Process for Designing Error Feedback
 
-Khi xây dựng một biểu mẫu hoặc endpoint mới, có thể thực hiện theo trình tự sau:
+When building a new form or endpoint, follow this sequence:
 
-1. **Xác định hợp đồng đầu vào.** Liệt kê trường được phép gửi, kiểu dữ liệu, giới hạn và trường nhạy cảm.
-2. **Phân loại quy tắc.** Xác định kiểm tra nào thuộc cấu trúc, trường, nhiều trường, nghiệp vụ hoặc lưu trữ.
-3. **Chọn vị trí thực thi.** Dùng HTML/JavaScript để hỗ trợ; dùng DTO, ca sử dụng và Domain Model để bảo vệ phía máy chủ.
-4. **Định nghĩa mã lỗi.** Tạo message code ổn định và quy ước lỗi chung.
-5. **Thiết kế phản hồi HTML.** Có tóm tắt lỗi, lỗi cạnh trường, dữ liệu được giữ lại và điều hướng rõ ràng.
-6. **Thiết kế phản hồi API.** Chuẩn hóa mã trạng thái, mã lỗi, tên trường và cấu trúc dữ liệu.
-7. **Xử lý dữ liệu nhạy cảm.** Xóa hoặc không render lại giá trị bí mật; escape nội dung khi hiển thị.
-8. **Kiểm tra khả năng truy cập.** Bảo đảm label, focus, thông báo và điều hướng bàn phím hoạt động.
-9. **Kiểm thử các tình huống biên.** Bao gồm binding, validation, lỗi nghiệp vụ, xung đột và sự cố kỹ thuật.
-10. **Rà soát tính nhất quán.** Đảm bảo cùng một lỗi được diễn giải ổn định trên các điểm vào và ngôn ngữ hỗ trợ.
+1. **Define the input contract.** List permitted fields, data types, limits, and sensitive fields.
+2. **Classify rules.** Determine which checks belong to structure, single-field, cross-field, business logic, or storage.
+3. **Choose enforcement points.** Use HTML/JavaScript for UX assistance; use DTOs, use cases, and the Domain Model for server-side protection.
+4. **Define error codes.** Create stable message codes and global error conventions.
+5. **Design HTML responses.** Include error summary, field-adjacent errors, preserved inputs, and clear navigation.
+6. **Design API responses.** Standardize status codes, error codes, field names, and payload structure.
+7. **Handle sensitive data.** Clear or omit secret values on re-render; escape content when rendering.
+8. **Check accessibility.** Ensure labels, focus, announcements, and keyboard navigation work.
+9. **Test edge cases.** Cover binding, validation, business errors, conflicts, and technical failures.
+10. **Review consistency.** Ensure identical errors are interpreted consistently across entry points and supported languages.
 
-Trước khi hoàn tất, hãy tự hỏi:
+Before finishing, ask yourself:
 
-- Máy chủ có kiểm tra lại mọi dữ liệu không đáng tin cậy không?
-- Người dùng có biết trường nào cần sửa và cách sửa không?
-- Dữ liệu đã nhập có được giữ lại một cách an toàn không?
-- Lỗi nghiệp vụ có bị nhầm với lỗi kỹ thuật không?
-- Thông báo có làm lộ thông tin nhạy cảm hoặc nội bộ không?
-- Người dùng bàn phím và trình đọc màn hình có tìm thấy lỗi không?
-- API client có thể xử lý lỗi bằng mã ổn định mà không phân tích câu chữ không?
+- Does the server re-validate all untrusted data?
+- Do users know which field to fix and how to fix it?
+- Is entered data preserved safely?
+- Are business errors ever confused with technical failures?
+- Do messages leak any sensitive or internal information?
+- Can keyboard and screen reader users locate the errors?
+- Can API clients handle errors via stable codes without parsing prose?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Phản hồi khi dữ liệu nhập không hợp lệ là một phần cốt lõi của luồng tương tác trong MVC. Trình duyệt giúp phát hiện lỗi sớm; Controller và form model kiểm tra hợp đồng đầu vào; ca sử dụng và Domain Model bảo vệ quy tắc nghiệp vụ; cơ sở dữ liệu giữ toàn vẹn dữ liệu khi có thao tác đồng thời. View trình bày lỗi theo trường và lỗi chung, giữ lại dữ liệu phù hợp và hướng dẫn người dùng tiếp tục.
+Responding to invalid input is a core part of MVC interaction flows. The browser catches obvious errors early; the Controller and form model validate the input contract; the use case and Domain Model enforce business rules; and the database preserves data integrity under concurrent operations. The View presents field-level and global errors, retains valid inputs appropriately, and guides users forward.
 
-Khi các trách nhiệm này được đặt đúng chỗ, ứng dụng vừa bảo vệ được dữ liệu vừa tạo trải nghiệm dễ hiểu. Một luồng lỗi được thiết kế tốt giúp người dùng sửa đúng vấn đề, giúp API client xử lý kết quả nhất quán và giúp nhóm phát triển kiểm thử hành vi ở từng ranh giới.
-
+When these responsibilities sit in the right places, the application both protects data and delivers a clear user experience. A well-designed error flow helps users fix the exact problem, enables API clients to handle outcomes consistently, and allows developers to test behavior at every boundary.

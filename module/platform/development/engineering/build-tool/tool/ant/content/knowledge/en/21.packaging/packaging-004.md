@@ -1,18 +1,18 @@
-# Kiểm soát trùng lặp, cập nhật và nội dung đầu vào của JAR
+# Controlling Duplicates, Updates, and Input Contents of a JAR
 
-Apache Ant dùng task **jar** để đóng gói class đã biên dịch, tài nguyên và metadata thành một tệp JAR. Một JAR có thể lấy dữ liệu từ nhiều thư mục hoặc từ các archive khác nhau. Vì vậy, người viết build file cần kiểm soát ba việc: những resource nào được đưa vào, điều gì xảy ra khi nhiều nguồn có cùng đường dẫn bên trong JAR, và cách xử lý khi tệp JAR đích đã tồn tại.
+Apache Ant uses the **jar** task to package compiled classes, resources, and metadata into a JAR file. A JAR can pull data from multiple directories or different archives. Therefore, build file authors need to control three things: which resources are included, what happens when multiple sources share the same path inside the JAR, and how to handle cases where the target JAR file already exists.
 
-Ba thuộc tính quan trọng của task Jar là:
+Three important attributes of the Jar task are:
 
-- **duplicate** quyết định cách xử lý khi nhiều nguồn cùng tạo một entry có cùng tên trong archive.
-- **update** quyết định cách Ant cập nhật archive đã tồn tại.
-- **includes/excludes**, FileSet, ZipFileSet và các resource collection quyết định nội dung đầu vào và đường dẫn của từng entry.
+- **duplicate** determines how to handle cases where multiple sources produce an entry with the same name in the archive.
+- **update** determines how Ant updates an existing archive.
+- **includes/excludes**, FileSet, ZipFileSet, and resource collections determine input contents and the path of each entry.
 
-Nếu không cấu hình rõ, JAR có thể chứa entry trùng lặp, còn sót class hoặc resource cũ, hoặc đưa cả tệp không cần thiết vào artifact. Bài này giải thích cách kiểm soát các trường hợp đó trong một quy trình build có thể lặp lại.
+Without explicit configuration, a JAR can end up containing duplicate entries, leftover stale classes or resources, or unwanted files inside the artifact. This guide explains how to control those cases in a repeatable build workflow.
 
-## 1. JAR là archive gồm các entry có đường dẫn
+## 1. A JAR Is an Archive of Path-Based Entries
 
-JAR dựa trên định dạng ZIP. Bên trong JAR, mỗi tệp được lưu thành một entry với đường dẫn tương đối, ví dụ:
+JAR is based on the ZIP format. Inside a JAR, each file is stored as an entry with a relative path, for example:
 
 ~~~text
 inventory.jar
@@ -27,32 +27,32 @@ inventory.jar
     └── application.properties
 ~~~
 
-Đường dẫn entry quan trọng vì Java tìm class theo tên đầy đủ của nó. Ví dụ lớp **com.example.App** cần xuất hiện trong JAR tại đường dẫn:
+Entry paths matter because Java locates classes by their fully qualified names. For instance, the class **com.example.App** must appear in the JAR at:
 
 ~~~text
 com/example/App.class
 ~~~
 
-Tương tự, resource có thể được đọc theo đường dẫn tương đối như **config/application.properties**.
+Similarly, resources can be read by relative paths such as **config/application.properties**.
 
-Task **jar** tạo archive từ các tệp và thư mục đã chọn:
+The **jar** task creates an archive from selected files and directories:
 
 ~~~xml
 <jar destfile="build/inventory.jar"
      basedir="build/classes"/>
 ~~~
 
-**destfile** là JAR đầu ra. **basedir** là thư mục gốc của dữ liệu đầu vào; đường dẫn tương đối bên dưới thư mục này được giữ làm đường dẫn entry trong JAR.
+**destfile** is the output JAR. **basedir** is the root directory of input data; relative paths beneath this directory are preserved as entry paths in the JAR.
 
-Nếu build/classes có **com/example/App.class**, entry trong JAR sẽ là **com/example/App.class**, không phải **build/classes/com/example/App.class**.
+If `build/classes` contains **com/example/App.class**, the entry in the JAR is **com/example/App.class**, not **build/classes/com/example/App.class**.
 
-Nếu không khai báo manifest, Ant tự cung cấp một manifest đơn giản. Có thể khai báo manifest riêng để đặt Main-Class, phiên bản ứng dụng và các metadata khác.
+If no manifest is declared, Ant provides a simple default manifest. You can declare a custom manifest to set `Main-Class`, application version, and other metadata.
 
-## 2. Kiểm soát nội dung đầu vào bằng include và exclude
+## 2. Controlling Input Contents with `include` and `exclude`
 
-Khi dùng thuộc tính **basedir**, Jar tạo một FileSet ngầm định. Có thể giới hạn dữ liệu bằng **includes**, **excludes**, **includesfile**, **excludesfile** hoặc các phần tử lồng **include** và **exclude**.
+When using the **basedir** attribute, Jar creates an implicit FileSet. You can restrict contents using **includes**, **excludes**, **includesfile**, **excludesfile**, or nested **include** and **exclude** elements.
 
-Ví dụ chỉ đóng gói class của ứng dụng và bỏ qua test class:
+For example, packaging only application classes while excluding test classes:
 
 ~~~xml
 <jar destfile="build/inventory.jar"
@@ -61,7 +61,7 @@ Ví dụ chỉ đóng gói class của ứng dụng và bỏ qua test class:
      excludes="**/*Test.class"/>
 ~~~
 
-Một cách dễ đọc hơn khi có nhiều quy tắc:
+A more readable style when multiple rules apply:
 
 ~~~xml
 <jar destfile="build/inventory.jar"
@@ -72,13 +72,13 @@ Một cách dễ đọc hơn khi có nhiều quy tắc:
 </jar>
 ~~~
 
-Các mẫu được so khớp với đường dẫn tương đối từ thư mục gốc. Những đường dẫn khớp include mới được chọn; các đường dẫn khớp exclude bị loại khỏi tập đầu vào.
+Patterns are matched against relative paths from the root directory. Paths matching `include` are selected; paths matching `exclude` are removed from the input set.
 
-Nếu bỏ qua include, mặc định mọi tệp phù hợp trong phạm vi FileSet đều có thể được chọn. Vì vậy, với thư mục build chứa cả class thử nghiệm, log hoặc tệp tạm, nên khai báo phạm vi đóng gói rõ ràng.
+If `include` is omitted, by default all matching files within the FileSet scope may be selected. Thus, for build directories that also hold test classes, logs, or temporary files, declare packaging scope explicitly.
 
-### Chọn nhiều loại đầu vào
+### Selecting Multiple Input Types
 
-Một ứng dụng thường cần cả class và resource. Có thể thêm nhiều FileSet vào cùng một JAR:
+An application typically needs both classes and resources. Multiple FileSets can be added to the same JAR:
 
 ~~~xml
 <jar destfile="build/inventory.jar">
@@ -94,26 +94,26 @@ Một ứng dụng thường cần cả class và resource. Có thể thêm nhi�
 </jar>
 ~~~
 
-Ant giữ đường dẫn tương đối của mỗi FileSet. Ví dụ **build/classes/com/example/App.class** và **src/main/resources/config/app.properties** sẽ trở thành:
+Ant preserves the relative paths of each FileSet. For example, **build/classes/com/example/App.class** and **src/main/resources/config/app.properties** become:
 
 ~~~text
 com/example/App.class
 config/app.properties
 ~~~
 
-Các FileSet có thể hợp nhất nhiều cây thư mục thành một cây entry duy nhất. Vì vậy, hai FileSet khác nhau có thể tạo ra cùng một đường dẫn bên trong JAR. Trường hợp này dẫn tới vấn đề duplicate được giải thích ở phần sau.
+FileSets merge multiple directory trees into a single entry tree. Consequently, two different FileSets can produce the exact same path inside the JAR. This leads to the duplicate issue explained below.
 
-### Default excludes
+### Default Excludes
 
-Task Jar hỗ trợ **defaultexcludes**, mặc định là **yes**. Các mẫu loại trừ mặc định giúp bỏ qua một số metadata hoặc tệp quản lý phiên bản phổ biến như thư mục CVS, .git và các tệp tạm thuộc nhóm default excludes của Ant.
+The Jar task supports **defaultexcludes**, which defaults to **yes**. Default exclusion patterns skip common metadata or version-control files such as CVS directories, `.git`, and temporary files belonging to Ant's default exclude list.
 
-Không nên dựa hoàn toàn vào default excludes để kiểm soát nội dung phát hành. Nếu dự án có tệp cấu hình cục bộ, credential, log hoặc dữ liệu test, hãy thêm exclude cụ thể theo cấu trúc repository.
+Do not rely solely on default excludes to control release contents. If your project contains local config files, credentials, logs, or test data, add explicit excludes matching your repository structure.
 
-## 3. Đổi đường dẫn entry bằng zipfileset
+## 3. Changing Entry Paths with `zipfileset`
 
-FileSet giữ đường dẫn tương đối theo thư mục gốc. Khi cần đặt resource vào một vị trí khác trong JAR, dùng **zipfileset**.
+A FileSet keeps relative paths based on its root directory. When you need to place resources at a different location inside the JAR, use **zipfileset**.
 
-Ví dụ đưa tệp cấu hình vào thư mục **config**:
+Example placing configuration files into a **config** directory:
 
 ~~~xml
 <jar destfile="build/inventory.jar">
@@ -124,9 +124,9 @@ Ví dụ đưa tệp cấu hình vào thư mục **config**:
 </jar>
 ~~~
 
-Nếu thư mục nguồn có **database.properties**, entry trong JAR sẽ là **config/database.properties**.
+If the source directory contains **database.properties**, the entry inside the JAR will be **config/database.properties**.
 
-ZipFileSet còn có thể đọc nội dung từ một archive khác thông qua thuộc tính **src**:
+ZipFileSet can also read contents from another archive via the **src** attribute:
 
 ~~~xml
 <jar destfile="build/inventory-all.jar">
@@ -138,13 +138,13 @@ ZipFileSet còn có thể đọc nội dung từ một archive khác thông qua 
 </jar>
 ~~~
 
-Các tệp properties trong archive nguồn được thêm dưới tiền tố **shared/**. Đây là cách chọn một phần nội dung của archive khác thay vì giải nén thủ công trước khi đóng gói.
+Properties files in the source archive are added under the **shared/** prefix. This lets you select a subset of another archive without extracting it manually before packaging.
 
-Thuộc tính **fullpath** của ZipFileSet có thể đặt một resource đơn vào đúng đường dẫn chỉ định trong archive. Thuộc tính **prefix** phù hợp khi muốn thêm một thư mục gốc cho nhiều resource. Không dùng fullpath cho một tập gồm nhiều tệp vì nhiều resource không thể cùng chiếm một đường dẫn duy nhất.
+The **fullpath** attribute of ZipFileSet places a single resource at an exact target path inside the archive. The **prefix** attribute is appropriate when adding a root folder for multiple resources. Do not use `fullpath` for a collection of multiple files because multiple resources cannot occupy the same single path.
 
-## 4. Gộp nội dung từ nhiều JAR
+## 4. Merging Contents from Multiple JARs
 
-Task Jar hỗ trợ đưa nội dung từ các archive khác vào JAR mới. Có thể dùng ZipFileSet với **src** cho từng archive:
+The Jar task supports pulling contents from other archives into a new JAR. You can use ZipFileSet with **src** per archive:
 
 ~~~xml
 <jar destfile="build/application-all.jar">
@@ -155,7 +155,7 @@ Task Jar hỗ trợ đưa nội dung từ các archive khác vào JAR mới. Có
 </jar>
 ~~~
 
-Hoặc dùng **zipgroupfileset** để chọn nhiều archive theo FileSet:
+Or use **zipgroupfileset** to select multiple archives via a FileSet:
 
 ~~~xml
 <jar destfile="build/application-all.jar">
@@ -167,23 +167,23 @@ Hoặc dùng **zipgroupfileset** để chọn nhiều archive theo FileSet:
 </jar>
 ~~~
 
-Cách gộp này thường được dùng để tạo một JAR chứa class của ứng dụng cùng class của một số thư viện. Tuy nhiên, hai thư viện có thể cùng chứa một entry như **META-INF/services/...**, **com/example/Version.class** hoặc một resource có tên giống nhau.
+This merging approach is often used to create a JAR containing application classes alongside classes from several libraries. However, two libraries may both contain an entry like **META-INF/services/...**, **com/example/Version.class**, or an identically named resource.
 
-Gộp archive không tự giải quyết xung đột nội dung. Cần quyết định chính sách duplicate, xử lý manifest và service descriptor phù hợp với loại thư viện được đưa vào.
+Merging archives does not automatically resolve content conflicts. You must define a duplicate policy, manifest handling, and service descriptor merging suited to the included libraries.
 
-## 5. Hiểu ba chính sách duplicate
+## 5. Understanding the Three `duplicate` Policies
 
-Định dạng ZIP cho phép một archive có nhiều entry cùng tên đầy đủ. Điều này có thể gây vấn đề khi một JAR chứa hai class hoặc resource có cùng đường dẫn.
+The ZIP format allows an archive to contain multiple entries with the exact same full name. This can cause issues when a JAR holds two classes or resources at the same path.
 
-Thuộc tính **duplicate** của Jar quyết định cách xử lý khi một entry trùng tên được thêm vào:
+The **duplicate** attribute of Jar controls how duplicate entry names are handled:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| **add** | Thêm cả entry trùng lặp; đây là mặc định |
-| **preserve** | Giữ entry đầu tiên tìm thấy và bỏ qua các bản trùng sau |
-| **fail** | Dừng build khi phát hiện entry trùng lặp |
+| **add** | Adds duplicate entries as well; this is the default |
+| **preserve** | Keeps the first entry found and ignores subsequent duplicates |
+| **fail** | Stops the build when a duplicate entry is detected |
 
-### add: giữ tất cả entry
+### `add`: Keep All Entries
 
 ~~~xml
 <jar destfile="build/application.jar"
@@ -193,11 +193,11 @@ Thuộc tính **duplicate** của Jar quyết định cách xử lý khi một e
 </jar>
 ~~~
 
-Với **add**, Ant giữ các entry trùng tên trong archive. Đây là hành vi mặc định, nhưng thường không phù hợp với class hoặc resource cần có một bản duy nhất.
+With **add**, Ant retains duplicate entries in the archive. This is the default behavior, though usually unsuitable for classes or resources that must have a single unique copy.
 
-Ví dụ, cả hai nguồn đều chứa **config/application.properties**. JAR có thể có hai entry cùng đường dẫn. Các công cụ đọc archive hoặc classloader có thể xử lý tình huống này khác nhau; không nên dựa vào việc entry nào sẽ được chọn.
+For example, if both sources contain **config/application.properties**, the JAR may hold two entries with the same path. Archive readers or classloaders may handle this differently; do not rely on whichever entry happens to be picked.
 
-### preserve: giữ bản đầu tiên
+### `preserve`: Keep the First Copy
 
 ~~~xml
 <jar destfile="build/application.jar"
@@ -207,13 +207,13 @@ Ví dụ, cả hai nguồn đều chứa **config/application.properties**. JAR 
 </jar>
 ~~~
 
-Với **preserve**, entry đầu tiên được thêm vào sẽ được giữ lại. Entry trùng xuất hiện sau bị bỏ qua.
+With **preserve**, the first entry added is retained. Later duplicate entries are skipped.
 
-Thứ tự khai báo resource collection vì vậy trở nên quan trọng. Nếu FileSet class được khai báo trước resource, bản trong class tree có thể thắng bản trong resource tree. Tuy nhiên, đây là quyết định dựa trên thứ tự đầu vào; thay đổi thứ tự FileSet có thể làm nội dung cuối cùng thay đổi.
+The declaration order of resource collections therefore becomes significant. If the class FileSet is declared before resources, the entry in the class tree may win over the resource tree. However, this is a decision driven by input order; changing FileSet order can alter the final contents.
 
-Dùng preserve chỉ khi thứ tự ưu tiên đã được thiết kế rõ và có lý do để chọn bản đầu tiên.
+Use `preserve` only when priority order has been deliberately designed and there is a clear reason to pick the first entry.
 
-### fail: coi duplicate là lỗi đóng gói
+### `fail`: Treat Duplicates as Packaging Errors
 
 ~~~xml
 <jar destfile="build/application.jar"
@@ -223,13 +223,13 @@ Dùng preserve chỉ khi thứ tự ưu tiên đã được thiết kế rõ và
 </jar>
 ~~~
 
-Với **fail**, Ant báo lỗi và dừng build khi phát hiện entry trùng. Đây là lựa chọn hữu ích cho artifact phát hành vì xung đột được phát hiện ngay trong bước đóng gói.
+With **fail**, Ant throws an error and halts the build when a duplicate entry is encountered. This is a valuable choice for release artifacts because conflicts are caught immediately during packaging.
 
-Thay vì âm thầm giữ một bản hoặc đưa nhiều bản vào JAR, build buộc người phát triển xử lý nguồn xung đột: đổi tên resource, loại một bản bằng exclude, hoặc hợp nhất nội dung theo định dạng phù hợp.
+Instead of silently keeping one copy or stuffing multiple copies into the JAR, the build forces developers to resolve the conflicting source: rename the resource, exclude one copy, or merge contents in an appropriate format.
 
-### Ví dụ xung đột thực tế
+### Practical Conflict Example
 
-Giả sử:
+Suppose:
 
 ~~~text
 build/classes/
@@ -241,13 +241,13 @@ src/main/resources/
     └── Version.class
 ~~~
 
-Hai FileSet cùng tạo entry **com/example/Version.class**. Đây thường là lỗi tổ chức đầu vào: resource tree không nên cung cấp một class file cùng đường dẫn với class đã biên dịch. Đặt **duplicate="fail"** giúp phát hiện lỗi thay vì tạo archive khó dự đoán.
+Both FileSets generate the **com/example/Version.class** entry. This is usually an input organization error: the resource tree should not provide a class file at the same path as a compiled class. Setting **duplicate="fail"** catches the mistake rather than producing an unpredictable archive.
 
-Với service descriptor tại **META-INF/services/**, nhiều thư viện đôi khi cần đóng góp các provider khác nhau cho cùng một service. Trong trường hợp đó, chỉ đặt preserve hoặc add có thể không đủ: cần hợp nhất nội dung service descriptor theo đúng định dạng, hoặc dùng phần tử **service** của task Jar để khai báo provider rõ ràng.
+For service descriptors under **META-INF/services/**, multiple libraries sometimes need to contribute different providers for the same service. In that situation, setting `preserve` or `add` is insufficient: you must merge service descriptor contents properly, or use the Jar task's **service** element to declare providers explicitly.
 
-## 6. Cập nhật JAR đã tồn tại bằng update
+## 6. Updating an Existing JAR with `update`
 
-Thuộc tính **update** quyết định cách task xử lý khi tệp JAR đích đã tồn tại:
+The **update** attribute determines how the task behaves when the destination JAR already exists:
 
 ~~~xml
 <jar destfile="build/inventory.jar"
@@ -255,24 +255,24 @@ Thuộc tính **update** quyết định cách task xử lý khi tệp JAR đíc
      update="true"/>
 ~~~
 
-Khi **update="true"**, Ant cập nhật archive hiện có bằng các resource đã chỉ định: entry mới được thêm, entry cũ được thay bằng phiên bản mới khi đầu vào cần cập nhật.
+When **update="true"**, Ant updates the existing archive with the specified resources: new entries are added, and existing entries are replaced with newer versions when inputs require updating.
 
-Khi **update="false"** (mặc định), Ant tạo lại archive thay vì cập nhật từng entry theo chế độ update. Nếu archive tồn tại, task chỉ cần ghi lại khi phát hiện resource đầu vào mới hơn entry tương ứng; nếu không có gì cần cập nhật, archive có thể được xem là up-to-date.
+When **update="false"** (default), Ant recreates the archive rather than incrementally updating entries in update mode. If the archive exists, the task only rewrites it when an input resource is newer than the corresponding entry; if nothing needs updating, the archive can be considered up-to-date.
 
-### So sánh update true và false
+### Comparing `update` `true` and `false`
 
-| Cấu hình | Cách xử lý archive đã tồn tại |
+| Setting | Handling of Existing Archive |
 |---|---|
-| **update="false"** | Chế độ mặc định; khi đầu vào cần cập nhật, Ant tạo lại archive từ tập resource được chọn |
-| **update="true"** | Cập nhật archive hiện tại; thêm entry mới và thay entry bằng phiên bản mới khi phù hợp |
+| **update="false"** | Default mode; when inputs require updating, Ant recreates the archive from the selected resource set |
+| **update="true"** | Updates the existing archive; adds new entries and replaces entries with newer versions when appropriate |
 
-Update là kiểm tra theo timestamp của resource và entry trong archive, không phải so sánh toàn bộ nội dung byte. ZIP lưu thời gian sửa đổi với độ chính xác 2 giây; nếu tệp nguồn chỉ mới hơn entry chưa đến 2 giây, Ant có thể không xem nó là mới hơn.
+Updating relies on timestamp checks between source resources and archive entries, not full byte-by-byte content comparisons. ZIP stores modification times with 2-second granularity; if a source file is less than 2 seconds newer than an entry, Ant may not consider it newer.
 
-Do đó, không nên dùng update như một cơ chế phát hiện mọi thay đổi nội dung. Nếu công cụ khác thay đổi byte nhưng giữ nguyên timestamp, hoặc timestamp không đủ độ phân giải, Ant có thể không nhận ra thay đổi.
+Therefore, do not rely on `update` as a mechanism for detecting all content changes. If another tool alters bytes while preserving timestamps, or if timestamps lack resolution, Ant may fail to recognize the change.
 
-### Update không tự xóa entry không còn trong đầu vào
+### `update` Does Not Automatically Remove Entries Missing from Inputs
 
-Giả sử lần đầu JAR có:
+Suppose the JAR initially contained:
 
 ~~~text
 com/example/App.class
@@ -280,11 +280,11 @@ com/example/OldFeature.class
 config/app.properties
 ~~~
 
-Sau đó, tệp **OldFeature.class** bị xóa khỏi thư mục build/classes. Nếu dùng **update="true"**, Ant thêm hoặc thay các resource đầu vào đã chọn; nó không dùng danh sách đầu vào mới để tự dọn mọi entry cũ không còn nguồn tương ứng.
+Later, **OldFeature.class** is deleted from `build/classes`. With **update="true"**, Ant adds or replaces selected input resources; it does not use the new input list to automatically prune stale entries whose sources no longer exist.
 
-Kết quả có thể vẫn chứa **com/example/OldFeature.class**. Đây là điểm quan trọng khi một class hoặc resource đã bị xóa hoặc đổi tên.
+The result may still contain **com/example/OldFeature.class**. This is an important caveat when a class or resource is deleted or renamed.
 
-Nếu cần JAR phản ánh chính xác tập đầu vào hiện tại, hãy xóa JAR cũ trước khi tạo lại hoặc dọn thư mục dist trong target clean:
+If you need the JAR to reflect the exact current input set, delete the old JAR before rebuilding or clean the `dist` directory in a `clean` target:
 
 ~~~xml
 <target name="package">
@@ -299,21 +299,21 @@ Nếu cần JAR phản ánh chính xác tập đầu vào hiện tại, hãy xó
 </target>
 ~~~
 
-Việc xóa archive trước buộc Ant tạo một JAR mới từ các resource đang tồn tại. Đây là cách dễ hiểu để loại bỏ entry đã bị xóa khỏi cây nguồn.
+Deleting the archive beforehand forces Ant to create a fresh JAR from currently existing resources. This is a straightforward way to eliminate entries deleted from the source tree.
 
-Ngay cả với update mặc định, nếu chỉ một tệp nguồn bị xóa mà các resource còn lại không mới hơn entry trong JAR, task có thể không có lý do timestamp để tạo lại archive. Vì vậy, nếu tính đầy đủ của danh sách entry quan trọng, hãy dọn JAR cũ trước khi đóng gói.
+Even with default `update`, if only one source file was deleted while remaining resources are not newer than entries in the JAR, the task may have no timestamp trigger to recreate the archive. Hence, when completeness of the entry list matters, clean the old JAR before packaging.
 
-## 7. Chọn hành vi khi không có đầu vào
+## 7. Controlling Behavior When No Inputs Match
 
-Task Jar có thuộc tính **whenmanifestonly** để xử lý trường hợp không có resource nào khớp ngoài manifest hoặc service:
+The Jar task offers the **whenmanifestonly** attribute to handle cases where no resources match other than the manifest or services:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| **create** | Tạo JAR chỉ có manifest/services; đây là mặc định |
-| **skip** | Không tạo JAR và ghi cảnh báo |
-| **fail** | Không tạo JAR và làm build thất bại |
+| **create** | Creates a JAR containing only the manifest/services; this is the default |
+| **skip** | Does not create the JAR and logs a warning |
+| **fail** | Does not create the JAR and fails the build |
 
-Ví dụ, nếu JAR phải luôn chứa class ứng dụng:
+For example, if the JAR must always contain application classes:
 
 ~~~xml
 <jar destfile="dist/inventory.jar"
@@ -325,19 +325,19 @@ Ví dụ, nếu JAR phải luôn chứa class ứng dụng:
 </jar>
 ~~~
 
-Nếu không có class nào phù hợp, build thất bại thay vì tạo một JAR chỉ có manifest.
+If no classes match, the build fails instead of producing a manifest-only JAR.
 
-Cần phân biệt **whenmanifestonly** của Jar với **whenempty** của Zip. Jar có manifest mặc định nên tình huống “chỉ còn manifest” có ý nghĩa riêng. Dùng đúng thuộc tính theo task đang gọi.
+Distinguish Jar's **whenmanifestonly** from Zip's **whenempty**. A JAR has a default manifest, so the "manifest only" situation has its own dedicated handling. Use the right attribute for the task being invoked.
 
-## 8. Kiểm soát manifest và metadata
+## 8. Controlling Manifest and Metadata
 
-Manifest nằm tại **META-INF/MANIFEST.MF**. Nếu không chỉ định manifest, Ant tự tạo một manifest đơn giản. Với ứng dụng chạy trực tiếp bằng:
+The manifest lives at **META-INF/MANIFEST.MF**. If no manifest is specified, Ant creates a simple one automatically. For applications launched directly with:
 
 ~~~bash
 java -jar dist/inventory.jar
 ~~~
 
-manifest cần có thuộc tính **Main-Class**:
+the manifest needs the **Main-Class** attribute:
 
 ~~~xml
 <jar destfile="dist/inventory.jar"
@@ -354,7 +354,7 @@ manifest cần có thuộc tính **Main-Class**:
 </jar>
 ~~~
 
-Có thể dùng manifest ngoài:
+You can use an external manifest:
 
 ~~~xml
 <jar destfile="dist/inventory.jar"
@@ -363,17 +363,17 @@ Có thể dùng manifest ngoài:
 </jar>
 ~~~
 
-Nếu vừa có manifest ngoài vừa có manifest lồng trong build file, Ant sẽ hợp nhất các khai báo theo quy tắc của task Jar. Cần tránh khai báo cùng thuộc tính theo các giá trị mâu thuẫn.
+If both an external manifest and a nested manifest are provided in the build file, Ant merges the declarations according to the Jar task's rules. Avoid declaring the same attribute with conflicting values.
 
-### Manifest nằm trong archive nguồn
+### Manifests Inside Source Archives
 
-Khi gộp một JAR khác bằng ZipFileSet hoặc ZipGroupFileSet, archive nguồn có thể chứa **META-INF/MANIFEST.MF**. Thuộc tính **filesetmanifest** điều khiển việc xử lý manifest được tìm thấy trong các archive đó:
+When merging another JAR via ZipFileSet or ZipGroupFileSet, the source archive may contain **META-INF/MANIFEST.MF**. The **filesetmanifest** attribute controls how manifests found in those archives are handled:
 
-- **skip**: bỏ qua manifest của archive nguồn; đây là mặc định.
-- **merge**: hợp nhất các manifest nguồn và manifest được khai báo cho JAR đích.
-- **mergewithoutmain**: hợp nhất các phần manifest ngoài Main section.
+- **skip**: ignores manifests in source archives; this is the default.
+- **merge**: merges source manifests with the manifest declared for the target JAR.
+- **mergewithoutmain**: merges manifest sections other than the Main section.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <jar destfile="dist/application-all.jar"
@@ -388,11 +388,11 @@ Ví dụ:
 </jar>
 ~~~
 
-Việc merge manifest cần được thiết kế có chủ đích. Nhiều thư viện có thể khai báo Class-Path hoặc thuộc tính khác nhau; merge không tự bảo đảm mọi giá trị đều có ý nghĩa trong JAR cuối cùng. Với ứng dụng đơn giản, để mặc định skip manifest từ archive nguồn thường dễ kiểm soát hơn.
+Manifest merging must be designed intentionally. Various libraries may declare `Class-Path` or differing attributes; merging does not guarantee every value makes sense in the final JAR. For simple applications, leaving the default `skip` for source archive manifests is easier to control.
 
-### Đưa tài nguyên vào META-INF
+### Adding Resources to `META-INF`
 
-Dùng phần tử **metainf** khi muốn thêm tệp vào thư mục META-INF:
+Use the **metainf** element when adding files into the `META-INF` directory:
 
 ~~~xml
 <jar destfile="dist/inventory.jar">
@@ -405,25 +405,25 @@ Dùng phần tử **metainf** khi muốn thêm tệp vào thư mục META-INF:
 </jar>
 ~~~
 
-Các tệp trong FileSet lồng metainf được đặt dưới **META-INF/**. Nếu FileSet chứa một tệp MANIFEST.MF, task sẽ bỏ qua tệp đó và cảnh báo; hãy dùng thuộc tính hoặc phần tử manifest để cấu hình manifest chính.
+Files in the nested `metainf` FileSet are placed under **META-INF/**. If the FileSet contains a `MANIFEST.MF` file, the task ignores it and logs a warning; use the `manifest` attribute or nested element to configure the main manifest.
 
-## 9. Service provider và resource cần hợp nhất
+## 9. Service Providers and Resources Requiring Merging
 
-Java Service Provider Interface (SPI) sử dụng các tệp dưới **META-INF/services/**. Mỗi tệp có tên là tên interface/service và nội dung liệt kê class provider.
+Java Service Provider Interface (SPI) uses files under **META-INF/services/**. Each file is named after the interface/service and lists provider classes.
 
-Ví dụ một service:
+Example service:
 
 ~~~text
 META-INF/services/com.example.PaymentProvider
 ~~~
 
-Nội dung:
+Content:
 
 ~~~text
 com.example.card.CardPaymentProvider
 ~~~
 
-Task Jar có phần tử **service** để khai báo provider:
+The Jar task provides the **service** element to declare providers:
 
 ~~~xml
 <jar destfile="dist/payment-app.jar">
@@ -434,7 +434,7 @@ Task Jar có phần tử **service** để khai báo provider:
 </jar>
 ~~~
 
-Có thể khai báo nhiều provider:
+Multiple providers can be declared:
 
 ~~~xml
 <service type="com.example.PaymentProvider">
@@ -443,11 +443,11 @@ Có thể khai báo nhiều provider:
 </service>
 ~~~
 
-Cách này giúp task tạo service descriptor theo định dạng mà Java sử dụng. Nếu nhiều dependency JAR có cùng một service descriptor, không nên chỉ dựa vào duplicate="add" hoặc preserve để mong Ant tự nối danh sách provider. Hãy hợp nhất nội dung service descriptor theo quy tắc của SPI hoặc khai báo các provider bằng phần tử service.
+This lets the task generate the service descriptor in the format Java expects. If multiple dependency JARs contain the same service descriptor, do not rely on `duplicate="add"` or `preserve` expecting Ant to concatenate provider lists automatically. Merge service descriptor contents per SPI rules or declare providers with the `service` element.
 
-## 10. Ví dụ build.xml hoàn chỉnh
+## 10. Complete `build.xml` Example
 
-Ví dụ sau tạo JAR ứng dụng từ class và resource, kiểm soát duplicate, loại test/local config, cung cấp manifest và yêu cầu build thất bại nếu không có class đầu vào.
+The following example builds an application JAR from classes and resources, enforces duplicate checks, excludes test/local config, supplies a manifest, and fails the build if no input classes exist.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -468,9 +468,9 @@ Ví dụ sau tạo JAR ứng dụng từ class và resource, kiểm soát duplic
     </target>
 
     <target name="package" depends="prepare"
-            description="Tạo JAR với đầu vào và duplicate được kiểm soát">
+            description="Create JAR with controlled inputs and duplicates">
 
-        <!-- Xóa archive cũ để không giữ entry đã bị xóa khỏi đầu vào -->
+        <!-- Delete old archive so entries removed from inputs are not retained -->
         <delete file="${jar.file}"/>
 
         <jar destfile="${jar.file}"
@@ -503,72 +503,72 @@ Ví dụ sau tạo JAR ứng dụng từ class và resource, kiểm soát duplic
 </project>
 ~~~
 
-Khi chạy **ant package**:
+When running **ant package**:
 
-1. Target prepare tạo thư mục dist.
-2. Task delete xóa JAR cũ để loại các entry không còn trong đầu vào.
-3. FileSet thứ nhất chọn class ứng dụng và bỏ test class.
-4. FileSet thứ hai chọn resource, bỏ cấu hình local và tệp secret.
-5. Jar hợp nhất hai cây thư mục theo đường dẫn tương đối.
-6. Nếu hai nguồn cùng tạo một entry, **duplicate="fail"** làm build dừng.
-7. Nếu không có class hoặc resource ngoài manifest, **whenmanifestonly="fail"** ngăn tạo artifact rỗng.
-8. Manifest khai báo lớp main và phiên bản ứng dụng.
+1. The `prepare` target creates the `dist` directory.
+2. The `delete` task removes the old JAR to purge entries no longer in inputs.
+3. The first FileSet selects application classes and excludes test classes.
+4. The second FileSet selects resources while excluding local configurations and secret files.
+5. Jar merges the two directory trees by relative paths.
+6. If two sources produce the same entry, **duplicate="fail"** halts the build.
+7. If there are no classes or resources aside from the manifest, **whenmanifestonly="fail"** prevents creating an empty artifact.
+8. The manifest declares the main class and application version.
 
-Ví dụ này dùng chế độ tạo lại archive ở mỗi lần đóng gói. Nếu cần incremental update cho một tác vụ riêng, có thể bỏ delete và đặt update="true", nhưng phải có quy tắc xử lý entry đã bị xóa khỏi nguồn.
+This example recreates the archive on every packaging run. If incremental updates are needed for a specific task, you can remove `delete` and set `update="true"`, provided you have a strategy for entries deleted from sources.
 
-## 11. Kiểm tra nội dung JAR sau khi đóng gói
+## 11. Inspecting JAR Contents After Packaging
 
-Sau khi tạo JAR, nên kiểm tra danh sách entry để xác nhận đường dẫn và nội dung thực tế:
+After creating the JAR, inspect the entry list to verify actual paths and contents:
 
 ~~~bash
 jar tf dist/inventory.jar
 ~~~
 
-Có thể lọc class chính:
+You can filter for main classes:
 
 ~~~bash
 jar tf dist/inventory.jar | grep 'com/example/'
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 jar tf dist/inventory.jar | Select-String 'com/example/'
 ~~~
 
-Kiểm tra manifest:
+Check the manifest:
 
 ~~~bash
 jar xf dist/inventory.jar META-INF/MANIFEST.MF
 ~~~
 
-Sau đó đọc nội dung **META-INF/MANIFEST.MF**. Với quy trình CI, có thể lưu danh sách entry làm artifact kiểm tra hoặc chạy một bước xác nhận các class/resource bắt buộc tồn tại.
+Then inspect **META-INF/MANIFEST.MF**. In CI workflows, you can store the entry list as a verification artifact or run a check asserting that mandatory classes/resources exist.
 
-Một số điểm nên xác nhận:
+Things to verify:
 
-- Class main có mặt đúng đường dẫn.
-- Không có test class hoặc dữ liệu cục bộ không mong muốn.
-- Resource có đường dẫn đúng như code ứng dụng đang truy cập.
-- Không có duplicate entry ngoài chủ ý.
-- Manifest có Main-Class và phiên bản đúng.
-- Các service descriptor đã được hợp nhất hoặc tạo đúng cách.
-- JAR không còn entry cũ sau khi source bị xóa/đổi tên.
+- The main class is present at the expected path.
+- No test classes or unintended local data are included.
+- Resources reside at the exact paths accessed by application code.
+- No unintended duplicate entries exist.
+- Manifest contains the right `Main-Class` and version.
+- Service descriptors are merged or generated properly.
+- The JAR no longer contains stale entries after source deletion or renaming.
 
-Task Jar không tự xác nhận logic ứng dụng có đọc đúng resource hay không. Danh sách entry chỉ cho biết archive chứa gì; cần kiểm thử ứng dụng hoặc kiểm tra runtime để xác nhận nội dung được sử dụng đúng.
+The Jar task does not validate whether application logic reads resources correctly. The entry list only shows what the archive contains; run application tests or runtime checks to confirm the contents are used properly.
 
-## 12. Những lưu ý về cập nhật và tính tái lập
+## 12. Notes on Updates and Reproducibility
 
-### Độ phân giải timestamp của ZIP
+### ZIP Timestamp Resolution
 
-ZIP lưu thời gian sửa đổi với độ chính xác 2 giây. Khi task Jar so sánh resource nguồn với entry đã có, một tệp chỉ mới hơn chưa đến 2 giây có thể không được xem là mới hơn. Điều này ảnh hưởng tới quyết định update và kiểm tra archive có cần xây dựng lại hay không.
+ZIP stores modification timestamps with 2-second precision. When the Jar task compares source resources against existing entries, a file newer by less than 2 seconds may not be considered newer. This affects `update` decisions and whether the archive is deemed needing a rebuild.
 
-Trong build CI, nếu cần kết quả chắc chắn sau khi thay đổi đầu vào, có thể xóa JAR cũ trước khi tạo lại. Đây cũng là lý do không nên dùng timestamp như bằng chứng duy nhất rằng nội dung byte đã giống nhau.
+In CI builds, if you need guaranteed results after input changes, delete the old JAR before recreating it. This is also why timestamps should not be used as sole proof that byte contents are identical.
 
-### Thời gian entry và archive có thể ảnh hưởng reproducibility
+### Entry Timestamps and Archive Reproducibility
 
-Entry trong JAR chứa metadata thời gian sửa đổi. Hai lần build từ cùng nội dung nhưng thời gian nguồn khác nhau có thể tạo archive có byte khác nhau.
+Entries inside a JAR carry modification timestamp metadata. Two builds from identical contents at different source times can yield archives with different bytes.
 
-Task Jar hỗ trợ thuộc tính **modificationtime** từ Ant 1.10.2 để đặt cùng một thời điểm sửa đổi cho các entry được ghi vào archive:
+The Jar task supports the **modificationtime** attribute since Ant 1.10.2 to apply a uniform modification timestamp to entries written into the archive:
 
 ~~~xml
 <jar destfile="dist/inventory.jar"
@@ -578,45 +578,44 @@ Task Jar hỗ trợ thuộc tính **modificationtime** từ Ant 1.10.2 để đ�
 </jar>
 ~~~
 
-Cấu hình này có thể hỗ trợ tạo archive ổn định hơn về timestamp. Để có build tái lập thực sự, còn phải kiểm soát thứ tự resource, nội dung manifest, encoding, phiên bản compiler và các metadata khác.
+This setting helps produce archives with more stable timestamps. For truly reproducible builds, you must also control resource ordering, manifest contents, encoding, compiler version, and other metadata.
 
-### JAR đã ký
+### Signed JARs
 
-Nếu một JAR đã được ký số rồi bị cập nhật hoặc thay đổi entry, chữ ký có thể không còn hợp lệ. Quy trình phù hợp là tạo JAR hoàn chỉnh trước, sau đó ký artifact cuối cùng bằng task **signjar**. Không cập nhật nội dung sau khi ký.
+If a JAR has been digitally signed and then updated or modified in entries, the signature may become invalid. The right workflow is to create the complete JAR first, then sign the final artifact using the **signjar** task. Do not update contents after signing.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| JAR chứa hai class/resource cùng đường dẫn | Nhiều FileSet hoặc archive đầu vào có cùng entry | Dùng **duplicate="fail"** và xử lý nguồn xung đột |
-| JAR chứa class cũ sau khi xóa source | Dùng **update="true"** hoặc archive không được tạo lại | Xóa JAR cũ trước khi đóng gói lại |
-| Resource không được ứng dụng tìm thấy | FileSet đặt sai thư mục gốc hoặc đường dẫn entry không đúng | Kiểm tra basedir, prefix và đường dẫn tương đối |
-| Tệp local/test lọt vào JAR | Phạm vi include quá rộng hoặc thiếu exclude | Khai báo include/exclude cụ thể |
-| Manifest thiếu Main-Class | Không khai báo manifest entry cho ứng dụng executable | Thêm Main-Class vào phần tử manifest |
-| Manifest của dependency ghi đè hoặc xung đột | Merge manifest từ archive nguồn không có quy tắc | Giữ mặc định skip hoặc dùng mergewithoutmain khi phù hợp |
-| Service provider bị thiếu | Các descriptor cùng đường dẫn bị duplicate policy bỏ qua hoặc giữ một bản | Hợp nhất nội dung SPI hoặc khai báo provider bằng service |
-| Archive không được cập nhật dù tệp vừa sửa | Timestamp nguồn mới hơn chưa đủ 2 giây hoặc bị giữ nguyên | Tạo lại archive hoặc kiểm tra timestamp |
-| JAR rỗng vẫn được tạo | whenmanifestonly mặc định là create | Đặt **whenmanifestonly="fail"** nếu cần nội dung bắt buộc |
-| JAR đã ký không còn hợp lệ | Archive bị sửa sau khi ký | Chỉ ký sau bước đóng gói cuối cùng |
+| JAR contains two classes/resources at the same path | Multiple FileSets or input archives share an entry | Use **duplicate="fail"** and resolve conflicting sources |
+| JAR retains old class after source deletion | Using **update="true"** or archive not recreated | Delete old JAR before repackaging |
+| Resource not found by application | FileSet root directory or entry path is incorrect | Check `basedir`, `prefix`, and relative paths |
+| Local/test files leak into JAR | Include scope too broad or missing excludes | Declare explicit includes/excludes |
+| Manifest missing `Main-Class` | Manifest entry not declared for executable app | Add `Main-Class` inside the `manifest` element |
+| Dependency manifest overrides or conflicts | Merging manifests from source archives without rules | Keep default `skip` or use `mergewithoutmain` when suitable |
+| Service provider missing | Descriptors at the same path skipped or kept once by duplicate policy | Merge SPI contents or declare providers via `service` |
+| Archive not updated despite recent file edit | Source timestamp newer by under 2 seconds or preserved | Recreate archive or check timestamps |
+| Empty JAR still created | `whenmanifestonly` defaults to `create` | Set **whenmanifestonly="fail"** when contents are mandatory |
+| Signed JAR becomes invalid | Archive modified after signing | Sign only after the final packaging step |
 
-## 14. Nguyên tắc thiết kế bước đóng gói
+## 14. Packaging Step Design Principles
 
-- Chọn đầu vào rõ ràng bằng FileSet và include/exclude; giữ class, resource và metadata ở các nguồn dễ nhận biết.
-- Hiểu đường dẫn tương đối của từng FileSet vì đó là đường dẫn entry bên trong JAR.
-- Dùng ZipFileSet với prefix hoặc fullpath khi cần đặt resource vào vị trí khác.
-- Dùng **duplicate="fail"** cho artifact phát hành để phát hiện xung đột entry sớm.
-- Chỉ dùng **preserve** khi thứ tự ưu tiên nguồn đã được xác định; tránh để nội dung cuối phụ thuộc thứ tự tình cờ.
-- Dùng **update="true"** khi chủ đích cập nhật archive hiện có; nhớ rằng entry không còn trong đầu vào không tự bị xóa.
-- Xóa archive cũ và tạo lại khi cần JAR phản ánh chính xác tập đầu vào hiện tại.
-- Đặt **whenmanifestonly="fail"** nếu JAR chỉ có manifest không được chấp nhận.
-- Quản lý manifest và service descriptor riêng, không coi chúng như resource thông thường có thể bỏ qua xung đột.
-- Kiểm tra danh sách entry sau khi đóng gói và ký JAR sau khi nội dung đã hoàn tất.
+- Select inputs explicitly using FileSets and includes/excludes; keep classes, resources, and metadata in identifiable sources.
+- Understand relative paths of each FileSet because they become entry paths inside the JAR.
+- Use ZipFileSet with `prefix` or `fullpath` when placing resources in different locations.
+- Use **duplicate="fail"** for release artifacts to catch entry conflicts early.
+- Use **preserve** only when source precedence is explicitly defined; avoid letting final contents depend on accidental order.
+- Use **update="true"** when intentionally updating an existing archive; remember that entries removed from inputs are not deleted automatically.
+- Delete the old archive and recreate it when the JAR must mirror the exact current input set.
+- Set **whenmanifestonly="fail"** if a manifest-only JAR is unacceptable.
+- Manage manifests and service descriptors separately rather than treating them like ordinary resources whose conflicts can be ignored.
+- Inspect the entry list after packaging and sign the JAR only after contents are finalized.
 
-Task Jar không chỉ nén một thư mục thành tệp. Nó hợp nhất nhiều nguồn resource thành một không gian đường dẫn chung, quản lý manifest và quyết định cách xử lý archive đã tồn tại. Khi kiểm soát đúng nội dung đầu vào, chính sách duplicate và chế độ update, build Ant tạo được JAR có cấu trúc rõ ràng, tránh entry xung đột và không vô tình giữ lại dữ liệu cũ.
+The Jar task does more than compress a folder into a file. It merges multiple resource sources into a shared path space, manages the manifest, and decides how to treat existing archives. When input contents, duplicate policies, and update modes are controlled properly, an Ant build yields a cleanly structured JAR free of conflicting entries and stale data.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Jar Task](https://ant.apache.org/manual/Tasks/jar.html)
 - [Apache Ant — Zip Task](https://ant.apache.org/manual/Tasks/zip.html)
 - [Apache Ant — SignJar Task](https://ant.apache.org/manual/Tasks/signjar.html)
-

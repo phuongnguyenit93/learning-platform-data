@@ -1,44 +1,44 @@
-# Giữ handler nhỏ và tránh Pipeline phụ thuộc vòng
+# Keeping Handlers Small and Avoiding Cyclic Pipeline Dependencies
 
-Trong Netty, một `ChannelPipeline` có thể chứa hàng chục `ChannelHandler`: tách frame, giải mã, xác thực, xử lý lệnh, tạo phản hồi, ghi log và bắt lỗi. Cách tổ chức này mạnh vì mỗi handler giải quyết một bước của luồng dữ liệu. Tuy nhiên, nếu một handler vừa đọc `ByteBuf`, vừa gọi database, tự tìm handler khác bằng `pipeline.get(...)`, tự thêm/xóa handler tùy tiện và gọi ngược lại handler trước đó, pipeline có thể trở thành mạng lưới phụ thuộc vòng khó kiểm thử và dễ phát sinh lỗi vòng đời.
+In Netty, a `ChannelPipeline` can contain dozens of `ChannelHandler`s: framing, decoding, authentication, command processing, response formatting, logging, and error handling. This structure is powerful because each handler solves one step of the data flow. However, if one handler reads `ByteBuf`s, queries databases, looks up other handlers via `pipeline.get(...)`, adds/removes handlers arbitrarily, and calls back into upstream handlers, the pipeline turns into a web of cyclic dependencies that is hard to test and prone to lifecycle bugs.
 
-**Nguyên tắc:** Mỗi handler nên có **một trách nhiệm rõ ràng**, nhận đầu vào qua **hợp đồng kiểu dữ liệu/sự kiện**, tạo đầu ra cho handler tiếp theo hoặc ghi phản hồi bất đồng bộ. Sự phụ thuộc cần đi **một chiều** từ xử lý I/O → giao thức → nghiệp vụ, không biến hai handler thành các đối tượng gọi qua lại.
+**Core principle:** Each handler should have **one clear responsibility**, accept inputs via a **typed data/event contract**, and produce outputs for the next handler or write asynchronous replies. Dependencies must flow **one way** from I/O handling → protocol → business logic, never turning two handlers into mutually invoking objects.
 
-Bài thuộc chương **Thiết kế Handler** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Ngoài thiết kế cấu trúc, ta sẽ liên hệ đến `EventLoop`, `Channel`, pipeline inbound/outbound, codec, `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel` để thấy thiết kế handler nhỏ tác động trực tiếp đến khả năng vận hành như thế nào.
+This lesson belongs to the **Handler Design** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`. Beyond structural design, we connect this to `EventLoop`, `Channel`, inbound/outbound pipelines, codecs, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing to show how small handlers directly improve operational reliability.
 
-## 1. Handler nhỏ là gì?
+## 1. What Is a Small Handler?
 
-Một handler nhỏ **không được đo bằng số dòng tuyệt đối**. Nó nhỏ khi có phạm vi trách nhiệm tập trung, đầu vào/đầu ra có hợp đồng rõ và có thể được kiểm thử độc lập hoặc trong pipeline tối giản.
+A small handler **is not measured by raw line count**. It is small when it has a focused scope of responsibility, clear input/output contracts, and can be tested independently or inside a minimal pipeline.
 
-Ví dụ một TCP server nhận lệnh theo dòng:
+Example line-command TCP server:
 
-| Handler | Một trách nhiệm chính | Đầu vào → đầu ra |
+| Handler | Single primary responsibility | Input → output |
 | --- | --- | --- |
-| `LineBasedFrameDecoder` | Xác định ranh giới của frame TCP và giới hạn kích thước | Byte stream → một `ByteBuf` mỗi dòng |
-| `StringDecoder` | Chuyển frame UTF-8 thành chuỗi | `ByteBuf` → `String` |
-| `CommandDecoder` do ứng dụng viết | Parse cú pháp lệnh | `String` → `Command` |
-| `AuthorizationHandler` nếu cần | Kiểm tra quyền thực hiện lệnh | `Command` → `AuthorizedCommand` hoặc lỗi |
-| `BusinessHandler` | Áp dụng quy tắc lệnh và tạo kết quả | `Command` → `Reply` |
-| `ReplyEncoder` | Định dạng response theo protocol | `Reply` → `String` |
-| `StringEncoder` | Mã hóa response thành byte | `String` → `ByteBuf` |
-| `ErrorHandler` | Phân loại lỗi chưa xử lý và quyết định phản hồi/đóng | Throwable → hành động |
+| `LineBasedFrameDecoder` | Delimit TCP frame boundaries and enforce max size | Byte stream → one `ByteBuf` per line |
+| `StringDecoder` | Convert UTF-8 frame into string | `ByteBuf` → `String` |
+| Application `CommandDecoder` | Parse command syntax | `String` → `Command` |
+| `AuthorizationHandler` if needed | Verify permission to run command | `Command` → `AuthorizedCommand` or error |
+| `BusinessHandler` | Apply command rules and produce result | `Command` → `Reply` |
+| `ReplyEncoder` | Format response per protocol | `Reply` → `String` |
+| `StringEncoder` | Encode response into bytes | `String` → `ByteBuf` |
+| `ErrorHandler` | Classify unhandled errors and decide reply/close | `Throwable` → action |
 
-Đừng để `BusinessHandler` tự parse TCP stream, tự kiểm soát reference count của một frame decoder và tự tạo TLS handshake. Mỗi trách nhiệm phụ làm tăng số lý do phải sửa handler khi giao thức hoặc yêu cầu vận hành thay đổi.
+Never let `BusinessHandler` parse raw TCP streams, manage a frame decoder's reference counts, and drive TLS handshakes. Every extra responsibility multiplies the reasons a handler must change when protocols or operational requirements evolve.
 
-### Cách nhận diện handler đang quá tải
+### Signs a Handler Is Overloaded
 
-- Class phải biết cả định dạng byte, thông tin phiên, truy cập cơ sở dữ liệu, TLS và chính sách đóng connection.
-- `channelRead()` chứa nhiều nhánh theo giai đoạn lifecycle, tự duy trì buffer dở dang dù pipeline đã có decoder.
-- Unit test bắt buộc dựng toàn bộ server và kết nối TCP chỉ để xác nhận cách parse một lệnh.
-- Một thay đổi nhỏ như thêm trường trong response buộc chỉnh đồng thời parser, authentication và chiến lược retry trong cùng class.
-- Handler tìm và gọi public method của handler khác bằng `ctx.pipeline().get(...)` hoặc giữ reference trực tiếp đến nhau.
-- Handler sử dụng `Thread.sleep()`, `Future.sync()` hoặc JDBC đồng bộ trên `EventLoop`.
+- A class knows wire byte formats, session state, database access, TLS, and connection close policies all at once.
+- `channelRead()` branches across multiple lifecycle phases and maintains partial buffers despite codecs already existing in the pipeline.
+- Unit tests must boot a full server and real TCP connections just to verify command parsing.
+- A tiny change like adding a response field forces simultaneous edits to parsing, auth, and retry logic in the same class.
+- A handler looks up and calls public methods on another handler via `ctx.pipeline().get(...)` or holds direct references to peer handlers.
+- A handler runs `Thread.sleep()`, `Future.sync()`, or synchronous JDBC on the `EventLoop`.
 
-**Không cần tách mọi dòng thành một handler riêng.** Một số logic kiểm tra nhỏ, có liên quan mật thiết và cùng vòng đời vẫn nên nằm chung một handler. Mục tiêu là giảm coupling, không tối đa hóa số lượng class.
+**Do not split every single line into its own handler.** Small, tightly coupled validation checks sharing the same lifecycle belong together. The goal is reducing coupling, not maximizing class count.
 
-## 2. Pipeline là luồng sự kiện, không phải đồ thị lời gọi đối tượng tùy ý
+## 2. Pipelines Are Event Flows, Not Arbitrary Object Call Graphs
 
-Về mặt cấu trúc, `ChannelPipeline` là chuỗi handler có thứ tự. Event truyền qua những handler phù hợp:
+Structurally, `ChannelPipeline` is an ordered chain of handlers. Events traverse matching handlers:
 
 ~~~text
 TCP bytes
@@ -46,72 +46,72 @@ TCP bytes
     ▼
 [FrameDecoder] → [StringDecoder] → [CommandDecoder] → [BusinessHandler]
                                                             │
-                                                      tạo Reply
+                                                      creates Reply
                                                             │
                                                             ▼
 TCP bytes    ← [StringEncoder] ← [ReplyEncoder] ← writeAndFlush(Reply)
 
-Một nhánh lỗi:
-điểm phát sinh lỗi ──exceptionCaught/fireExceptionCaught──► [ErrorHandler]
+Error branch:
+error origin ──exceptionCaught/fireExceptionCaught──► [ErrorHandler]
 ~~~
 
-- **Inbound** như `channelRead` di chuyển từ **head → tail** qua các inbound handler.
-- **Outbound** từ `ctx.writeAndFlush(...)` di chuyển **ngược về head** từ vị trí context đã gọi, qua các outbound handler ở phía trước.
-- **Exception event** thông thường di chuyển về phía **tail** từ điểm sự kiện được phát. Vì vậy error handler dùng làm fallback nên đặt sau các bước có thể phát lỗi mà nó cần quan sát.
-- Handler có quyền **consume**, **forward**, **transform** hoặc **fail** message, nhưng mỗi hành vi phải có hợp đồng ownership và hướng truyền rõ ràng.
+- **Inbound** events such as `channelRead` travel **head → tail** through inbound handlers.
+- **Outbound** events from `ctx.writeAndFlush(...)` travel **backward toward head** from the calling context through preceding outbound handlers.
+- **Exception events** normally travel toward **tail** from the point emitted. Fallback error handlers should therefore sit after the stages whose errors they must observe.
+- Handlers may **consume**, **forward**, **transform**, or **fail** messages, each with explicit ownership and propagation contracts.
 
-Một điều quan trọng: **pipeline có thứ tự tuyến tính không có nghĩa logic bên trong không thể phụ thuộc vòng**. Vòng có thể xuất hiện khi handler A gọi trực tiếp B, B gọi lại A; khi A nhận sự kiện rồi phát lại từ đầu pipeline; hoặc khi business service giữ reference đến handler làm phát sinh callback ngược không kiểm soát.
+Crucially, **a linear pipeline structure does not prevent cyclic logic inside handlers**. Cycles appear when handler A calls B directly and B calls back into A; when A re-emits events from the head of the pipeline; or when a business service retains a handler reference and triggers uncontrolled reverse callbacks.
 
-### Hai cách gọi sự kiện dễ gây nhầm
+### Two Event-Firing Calls Easily Confused
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    // Đúng khi handler này chỉ quan sát và nhường quyền xử lý cho
-    // handler inbound tiếp theo sau context hiện tại.
+    // Correct when this handler only observes and hands processing to
+    // the next inbound handler after the current context.
     ctx.fireChannelRead(msg);
 
-    // KHÔNG gọi thêm ctx.pipeline().fireChannelRead(msg) ở đây:
-    // nó khởi phát một luồng inbound mới từ đầu pipeline, dễ
-    // tạo xử lý lặp hoặc đệ quy nếu làm không có chủ đích.
+    // DO NOT also call ctx.pipeline().fireChannelRead(msg) here:
+    // it starts a new inbound pass from the head of the pipeline,
+    // risking duplicate processing or recursion if unintended.
 }
 ~~~
 
-`ctx.fireChannelRead(msg)` bắt đầu từ **handler kế tiếp** sau context. `ctx.pipeline().fireChannelRead(msg)` bắt đầu từ đầu pipeline. Nếu gọi lại từ một handler đã được sự kiện đi qua, các handler phía trước có thể nhận lại chính message đó và phát tiếp lần nữa. Với `ByteBuf`, luồng chuyển ownership không rõ còn làm tăng nguy cơ double-release hoặc leak.
+`ctx.fireChannelRead(msg)` starts at **the next handler** after the context. `ctx.pipeline().fireChannelRead(msg)` starts from the head of the pipeline. Re-firing from a handler mid-pipeline feeds upstream handlers the exact same message again. With `ByteBuf`s, unclear ownership flows also invite double-releases or leaks.
 
-**Nguyên tắc:** forward một message tối đa theo con đường đã định nghĩa. Nếu cần gửi một event mới sau khi business hoàn tất, hãy tạo **event hoặc message mới** có kiểu rõ ràng, không “đẩy lại” chính buffer đầu vào để tái sử dụng một handler cũ.
+**Rule:** forward a message at most along its defined path. If business completion needs to trigger a new step, emit a **new event or typed message** rather than pushing an old input buffer back to reuse an earlier handler.
 
-## 3. Thế nào là Pipeline phụ thuộc vòng?
+## 3. What Is a Cyclic Pipeline Dependency?
 
-Xét một hệ thống có ba handler: `AuthenticationHandler`, `CommandHandler` và `ResponseHandler`. Một thiết kế có vấn đề:
+Consider three handlers: `AuthenticationHandler`, `CommandHandler`, and `ResponseHandler`. A problematic design:
 
 ~~~text
 AuthenticationHandler
-       │ gọi commandHandler.handle(...)
+       │ calls commandHandler.handle(...)
        ▼
 CommandHandler
-       │ gọi authHandler.refreshSession(...)
+       │ calls authHandler.refreshSession(...)
        ▼
 AuthenticationHandler
-       │ gọi responseHandler.send(...)
+       │ calls responseHandler.send(...)
        ▼
 ResponseHandler
-       │ gọi commandHandler.onSent(...)
+       │ calls commandHandler.onSent(...)
        └───────────────────────────────► CommandHandler
 
-Phụ thuộc đối tượng: Auth → Command → Auth; Command → Response → Command.
+Object dependencies: Auth → Command → Auth; Command → Response → Command.
 ~~~
 
-Vòng phụ thuộc kiểu này tạo ra các hậu quả:
+Cycles like this cause severe issues:
 
-1. **Khó biết điểm vào hợp lệ:** message đến từ `channelRead()` hay từ lời gọi trực tiếp? Những invariant của pipeline có được giữ không?
-2. **Dễ re-entrant:** cùng trạng thái phiên bị sửa lần thứ hai trước khi callback thứ nhất kết thúc.
-3. **Khó thay thế handler:** khi cần đổi codec, sửa authentication hoặc gỡ handler khỏi pipeline, phải phối hợp nhiều reference chéo.
-4. **Khó viết test:** test parser phải khởi tạo business handler và response handler dù không liên quan đến cú pháp.
-5. **Dễ sai thread ownership:** handler ở EventLoop khác hoặc callback async từ thread ngoài sửa trực tiếp trạng thái của handler hiện tại.
-6. **Dễ kẹt/error loop:** một lỗi ghi được đưa về handler xử lý lệnh, nơi nó cố ghi lỗi lần nữa, gây phản hồi vô hạn hoặc đóng kênh không đúng.
+1. **Unclear entry points:** did a message arrive from `channelRead()` or a direct call? Do pipeline invariants hold?
+2. **Re-entrancy bugs:** the same session state is mutated a second time before the first callback returns.
+3. **Hard handler replacement:** swapping a codec, updating auth, or removing a handler requires untangling cross-references.
+4. **Painful testing:** testing a parser requires instantiating business and response handlers unrelated to syntax.
+5. **Broken thread ownership:** handlers on different EventLoops or external async callbacks directly mutate the current handler's state.
+6. **Stalls and error loops:** a write error gets routed back to the command handler, which tries writing an error again, causing infinite sends or improper closes.
 
-Để khắc phục, chọn luồng phụ thuộc **một chiều**:
+To fix this, enforce a **one-way** dependency flow:
 
 ~~~text
 ChannelPipeline
@@ -122,7 +122,7 @@ FrameDecoder ──► CommandDecoder ──► Authorization ──► Business
                                                            ▼
                                                    ApplicationService
                                                            │
-                                                    trả kết quả DTO
+                                                    returns result DTO
                                                            │
                                                            ▼
                                                      ReplyEncoder
@@ -130,17 +130,17 @@ FrameDecoder ──► CommandDecoder ──► Authorization ──► Business
                                                            ▼
                                                     Netty outbound
 
-ErrorHandler: nhận event lỗi từ các bước, chọn response/close.
-Metrics: chỉ quan sát, không trực tiếp điều khiển nghiệp vụ.
+ErrorHandler: receives error events from stages, picks reply/close.
+Metrics: observes only, never drives business control flow.
 ~~~
 
-Các lớp thuần nghiệp vụ không nên phụ thuộc vào `ChannelHandlerContext` hoặc gọi `pipeline.get(...)`. Chúng nhận yêu cầu được chuẩn hóa và trả kết quả nghiệp vụ; lớp giao tiếp mạng chịu trách nhiệm chuyển kết quả đó ra channel. Nhờ đó cùng nghiệp vụ có thể được kiểm thử mà không cần socket.
+Pure business classes should never depend on `ChannelHandlerContext` or call `pipeline.get(...)`. They accept normalized requests and return domain results; the network adapter layer translates results back onto the channel. That allows testing business logic without sockets.
 
-### Phụ thuộc vào service khác với phụ thuộc vào handler khác
+### Depending on a Service vs. Depending on Another Handler
 
 ~~~java
-// Tốt: handler chỉ biết một interface nghiệp vụ.
-// Service không giữ reference đến ChannelHandlerContext/handler.
+// Good: handler knows only a business interface.
+// Service holds no reference to ChannelHandlerContext or handlers.
 final class CommandHandler extends SimpleChannelInboundHandler<Command> {
     private final CommandService service;
 
@@ -151,37 +151,37 @@ final class CommandHandler extends SimpleChannelInboundHandler<Command> {
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, Command command) {
-        // Ví dụ khái niệm: giả định hàm xử lý rất nhanh,
-        // không chặn EventLoop.
+        // Conceptual example: assumes fast processing
+        // that never blocks the EventLoop.
         Reply reply = service.handle(command);
         ctx.writeAndFlush(reply);
     }
 }
 ~~~
 
-Đây là **đoạn minh họa thiết kế**, chưa có khai báo `Command`, `Reply` và `CommandService`. Với service truy vấn DB hoặc HTTP blocking, không gọi `service.handle` đồng bộ trong EventLoop; dùng API async hoặc executor giới hạn, sau đó viết response qua callback phù hợp. Ý chính là **dependency injection vào business service**, không cho service tìm/cấu hình lại pipeline.
+This is a **design illustration snippet**, omitting definitions for `Command`, `Reply`, and `CommandService`. For services hitting a DB or blocking HTTP, never call `service.handle` synchronously on the EventLoop; use async APIs or a bounded executor and write replies in a proper completion callback. The key idea is **dependency injection into business services**, never letting services inspect or reconfigure the pipeline.
 
-## 4. Quy tắc thiết kế hợp đồng giữa các handler
+## 4. Rules for Inter-Handler Contracts
 
-Mỗi handler nên trả lời được các câu hỏi sau:
+Every handler should answer these questions clearly:
 
-| Câu hỏi | Hợp đồng rõ ràng |
+| Question | Explicit contract |
 | --- | --- |
-| Nhận kiểu dữ liệu nào? | `ByteBuf`, `String`, `Command` hay user event cụ thể |
-| Tạo kiểu dữ liệu gì? | Frame, command đã parse, response DTO hoặc outbound byte |
-| Khi nào forward? | Khi xử lý xong phần trách nhiệm và chuyển ownership tới bước sau |
-| Khi nào consume? | Khi bản tin đã hoàn toàn thuộc trách nhiệm handler và không cần chuyển tiếp |
-| Nếu đầu vào sai? | Ném lỗi có kiểu hoặc phát response/close theo chính sách, không gửi dữ liệu lỗi lại từ đầu |
-| Ai giải phóng buffer? | Có quy ước `retain/release`, auto-release hoặc chuyển ownership rõ ràng |
-| Handler có state riêng không? | State theo connection thuộc instance/`Channel.attr`; state chia sẻ cần thread-safe |
-| Có được chặn thread không? | Không chặn `EventLoop`; offload khi cần |
-| Ai quyết định response cuối cùng? | Business handler hoặc error responder theo hợp đồng, tránh hai nơi cùng gửi |
+| Which input type does it accept? | `ByteBuf`, `String`, `Command`, or specific user event |
+| Which output type does it emit? | Frame, parsed command, response DTO, or outbound bytes |
+| When does it forward? | Once its own step completes, passing ownership onward |
+| When does it consume? | When the message is fully handled here and needs no downstream step |
+| What if input is invalid? | Throw typed error or reply/close per policy; never re-feed bad data from head |
+| Who releases buffers? | Explicit `retain/release`, auto-release, or ownership handoff rule |
+| Does the handler hold state? | Per-connection state in instance/`Channel.attr`; shared state thread-safe |
+| May it block threads? | Never block `EventLoop`; offload when needed |
+| Who decides the final reply? | Business handler or error responder per contract; avoid two layers replying |
 
-Để tránh kiểu “message gì cũng đi qua `Object` rồi cast liên tục”, có thể định nghĩa các kiểu nhỏ và bất biến:
+To avoid passing raw `Object` everywhere with constant casting, define small immutable types:
 
 ~~~java
-// Java 17+; các record là đối tượng ứng dụng thuần.
-// Không chứa ByteBuf hoặc ChannelHandlerContext.
+// Java 17+; records are plain application objects.
+// Never store ByteBuf or ChannelHandlerContext inside them.
 enum Verb { PING, ECHO, QUIT }
 
 record Command(Verb verb, String argument) {}
@@ -189,40 +189,40 @@ record Command(Verb verb, String argument) {}
 record Reply(String text) {}
 ~~~
 
-Một decoder tạo `Command`, business handler nhận `Command`, encoder chỉ nhận `Reply`. Nhờ kiểu dữ liệu được xác định tại ranh giới, không cần handler nghiệp vụ đoán “đây là chuỗi thô hay đã qua parse?”.
+A decoder emits `Command`, the business handler accepts `Command`, and the encoder accepts only `Reply`. Explicit boundary types eliminate guessing whether a string is raw or already parsed.
 
-Nếu cần kiểm tra authentication, hãy dùng kiểu `AuthenticatedCommand` có thông tin danh tính đã được xác minh hoặc một hợp đồng trạng thái rõ ràng. Tránh việc `CommandHandler` trực tiếp gọi `authHandler.isLoggedIn()` khi `AuthenticationHandler` lại giữ reference đến `CommandHandler`.
+If authentication is required, use a type like `AuthenticatedCommand` carrying verified identity or an explicit state contract. Avoid having `CommandHandler` call `authHandler.isLoggedIn()` while `AuthenticationHandler` also holds a reference to `CommandHandler`.
 
-## 5. Ví dụ Netty 4.x: nhiều handler nhỏ, không phụ thuộc vòng
+## 5. Netty 4.x Example: Multiple Small Handlers Without Cycles
 
-Ta xây một server TCP minh họa giao thức:
+Let us build an illustrative TCP server with this protocol:
 
-- Mỗi request là **một dòng UTF-8**, kết thúc bằng `\n` và dài tối đa 1.024 byte.
+- Each request is **one UTF-8 line**, terminated by `\n`, max length 1,024 bytes.
 - `PING` → `PONG\n`.
 - `ECHO hello` → `hello\n`.
-- `QUIT` → `BYE\n`, sau đó đóng connection.
-- Lệnh không hợp lệ → `ERR:BAD_COMMAND\n` nhưng có thể tiếp tục cùng connection.
-- Frame quá dài → `ERR:TOO_LONG\n` rồi đóng, tránh tiếp tục dựa vào framing bất thường.
+- `QUIT` → `BYE\n`, then close the connection.
+- Invalid command → `ERR:BAD_COMMAND\n` while keeping the connection open.
+- Oversized frame → `ERR:TOO_LONG\n` then close, avoiding trusting corrupt framing.
 
-Các handler được phân chia:
+Handler breakdown:
 
 ~~~text
 Inbound:
 bytes → LineBasedFrameDecoder → StringDecoder → CommandDecoder
                                                 → BusinessHandler
 
-Outbound từ BusinessHandler hoặc ErrorHandler:
+Outbound from BusinessHandler or ErrorHandler:
 Reply → ReplyEncoder → StringEncoder → bytes
 
-Nhánh lỗi:
-decoder/business → ErrorHandler (phản hồi/đóng)
+Error branch:
+decoder/business → ErrorHandler (reply/close)
 ~~~
 
-Trong `addLast`, **`StringEncoder` phải đứng trước `ReplyEncoder`**: outbound từ handler nghiệp vụ đi ngược về head, qua `ReplyEncoder` trước để đổi `Reply` thành `String`, rồi qua `StringEncoder` để đổi `String` thành `ByteBuf`.
+In `addLast` order, **`StringEncoder` must come before `ReplyEncoder`**: outbound from the business handler travels backward toward head, hitting `ReplyEncoder` first to convert `Reply` to `String`, then `StringEncoder` to convert `String` to `ByteBuf`.
 
-### 5.1. Server và các kiểu dữ liệu
+### 5.1. Server and Data Types
 
-Ví dụ dùng **Java 17+** (với `record` và switch expression) cùng Netty 4.x. Đặt mã sau trong một file Java `SmallHandlerServer.java` khi thực hành; các handler là static nested class để demo gọn, nhưng vẫn có trách nhiệm tách biệt.
+This example uses **Java 17+** (`record` and switch expressions) with Netty 4.x. Put the code into `SmallHandlerServer.java` to experiment; handlers are static nested classes for conciseness while maintaining strict responsibility separation.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -272,7 +272,7 @@ public final class SmallHandlerServer {
                     }
                 })
                 .bind("127.0.0.1", 9000)
-                .sync()  // Main thread, không gọi trong EventLoop handler.
+                .sync()  // Main thread only, never inside EventLoop handlers.
                 .channel();
 
             server.closeFuture().sync();
@@ -289,27 +289,27 @@ public final class SmallHandlerServer {
         p.addLast("textIn",
                 new StringDecoder(StandardCharsets.UTF_8));
 
-        // Outbound đi ngược nên ReplyEncoder -> StringEncoder.
+        // Outbound runs in reverse: ReplyEncoder -> StringEncoder.
         p.addLast("textOut",
                 new StringEncoder(StandardCharsets.UTF_8));
         p.addLast("replyOut", new ReplyEncoder());
 
-        // Inbound parse rồi mới xử lý nghiệp vụ.
+        // Inbound parses first, then runs business logic.
         p.addLast("parse", new CommandDecoder());
         p.addLast("business", new BusinessHandler());
 
-        // Fallback cho exception từ decoder và business handler.
+        // Fallback for exceptions from decoder and business handler.
         p.addLast("errors", new ErrorHandler());
     }
 
     static final class BadCommandException extends DecoderException {
         BadCommandException() {
-            // Không nhúng payload của user vào exception message.
+            // Do not embed untrusted user payload in exception messages.
             super("invalid command");
         }
     }
 
-    // Chỉ parse cú pháp; không gọi database, không gửi response.
+    // Syntax parsing only; no database calls, no writing responses.
     static final class CommandDecoder
             extends MessageToMessageDecoder<String> {
 
@@ -329,7 +329,7 @@ public final class SmallHandlerServer {
         }
     }
 
-    // Chỉ thực thi lệnh nhỏ, tạo Reply; không biết codec hay socket.
+    // Executes lightweight commands and builds Reply; ignorant of codecs/sockets.
     static final class BusinessHandler
             extends SimpleChannelInboundHandler<Command> {
 
@@ -354,7 +354,7 @@ public final class SmallHandlerServer {
         }
     }
 
-    // Chỉ định dạng reply theo protocol dòng.
+    // Formats reply according to line protocol.
     static final class ReplyEncoder
             extends MessageToMessageEncoder<Reply> {
 
@@ -365,7 +365,7 @@ public final class SmallHandlerServer {
         }
     }
 
-    // Chỉ xử lý lỗi chưa được tiêu thụ; không gọi ngược handler khác.
+    // Handles unconsumed exceptions; never calls back into other handlers.
     static final class ErrorHandler
             extends ChannelInboundHandlerAdapter {
 
@@ -385,7 +385,7 @@ public final class SmallHandlerServer {
                 return;
             }
 
-            // Lỗi không xác định: đóng, không lộ thông tin nội bộ.
+            // Unknown error: close without exposing internal details.
             ctx.close();
         }
 
@@ -404,28 +404,28 @@ public final class SmallHandlerServer {
 }
 ~~~
 
-### 5.2. Ranh giới trách nhiệm trong ví dụ
+### 5.2. Responsibility Boundaries in the Example
 
-1. **`LineBasedFrameDecoder`:** chỉ biết giới hạn frame và ký tự xuống dòng. TCP có thể giao nửa dòng hoặc nhiều dòng trong cùng một lượt đọc; decoder xử lý việc đó.
-2. **`StringDecoder`:** chỉ biến `ByteBuf` thành chuỗi UTF-8. Với giao thức yêu cầu từ chối nghiêm ngặt byte UTF-8 không hợp lệ, cần thêm validation; decoder chuỗi mặc định không thay thế hợp đồng dữ liệu.
-3. **`CommandDecoder`:** chỉ phân tích lệnh. Không dùng `ctx.pipeline().get("business")` rồi gọi phương thức của business handler.
-4. **`BusinessHandler`:** nhận `Command` đã parse, quyết định `Reply` hoặc đóng sau `QUIT`. Không biết byte-level framing.
-5. **`ReplyEncoder`:** chỉ định dạng response; nó không chứa nhánh nghiệp vụ `PING` hay `ECHO`.
-6. **`ErrorHandler`:** nhận lỗi từ upstream và quyết định response/close. Nó không ném message ngược về `CommandDecoder` để parse lại.
-7. **`StringEncoder`:** chuyển `String` outbound thành byte cho socket; encoder được bố trí theo chiều outbound đúng.
-8. **`ServerBootstrap`:** tạo listening channel, child channel và `EventLoop`; không gắn business state vào server bootstrap.
+1. **`LineBasedFrameDecoder`:** knows only max line size and newline delimiters. TCP can deliver half a line or multiple lines in one read; the decoder handles that.
+2. **`StringDecoder`:** only converts `ByteBuf` to UTF-8 strings. For protocols requiring strict rejection of invalid UTF-8 bytes, add explicit validation; the default string decoder does not replace a data contract.
+3. **`CommandDecoder`:** only parses commands. Never calls `ctx.pipeline().get("business")` to invoke business handler methods directly.
+4. **`BusinessHandler`:** receives parsed `Command`s and decides `Reply` or closes after `QUIT`. Knows nothing about byte-level framing.
+5. **`ReplyEncoder`:** only formats responses; contains no `PING` or `ECHO` business branches.
+6. **`ErrorHandler`:** receives upstream exceptions and decides reply/close. Never throws messages back into `CommandDecoder` for re-parsing.
+7. **`StringEncoder`:** turns outbound `String` into socket bytes; placed properly along the outbound path.
+8. **`ServerBootstrap`:** creates the listening channel, child channels, and `EventLoop`s; stores no business state in the server bootstrap.
 
-Tất cả các handler trong ví dụ đều nhận message theo **hướng pipeline định trước**; không handler nào cầm reference đến một handler khác. `Reply` chỉ là dữ liệu trung gian, không phải một “lệnh gọi ngược” vào tầng parser.
+Every handler in this example receives messages along **the predetermined pipeline direction**; no handler holds a reference to any other handler. `Reply` is merely intermediate data, not a "reverse call" into parsing.
 
-**Điểm cần giới hạn khi triển khai:** logic ví dụ rất nhanh và không thực hiện I/O chặn. Không nên sửa `BusinessHandler` thành một nơi gọi JDBC đồng bộ rồi cho rằng pipeline vẫn đủ nhanh. Khi nghiệp vụ thực sự chậm, cần thay bằng service bất đồng bộ/executor giới hạn và cơ chế kiểm soát request đang xử lý.
+**Implementation constraint:** the example logic is tiny and performs no blocking I/O. Never turn `BusinessHandler` into a synchronous JDBC caller assuming the pipeline remains fast. When business operations are slow, use async services or a bounded executor with in-flight request controls.
 
-## 6. Vì sao typed messages dễ bảo trì hơn chia sẻ String/ByteBuf tùy ý?
+## 6. Why Typed Messages Beat Sharing Arbitrary Strings or ByteBufs
 
-Nếu mọi handler đều nhận `Object`, mỗi bước phải tự đoán kiểu của message. Một handler có thể ngầm kỳ vọng `String` đã có tiền tố lệnh, handler khác lại kỳ vọng nó là response hoặc thông điệp đã xác thực. Khi thêm một handler mới, những kỳ vọng ngầm này tạo ra coupling khó nhận ra.
+If every handler accepts `Object`, each stage must guess message types. One handler may implicitly expect a `String` with a command prefix, while another expects a formatted response or authenticated payload. Adding a new handler later exposes hidden coupling across these implicit assumptions.
 
-Kiểu DTO bất biến giúp nói rõ ranh giới:
+Immutable DTO types make boundaries explicit:
 
-~~~text
+```text
 Network byte stream
        |
        v
@@ -439,23 +439,23 @@ Network byte stream
        |
        v
   Encoded bytes
-~~~
+```
 
-**Không đặt `ChannelHandlerContext` trong DTO** để business layer gọi lại pipeline. Nếu nghiệp vụ cần request ID, tenant ID hay thông tin xác thực, hãy đưa vào dữ liệu đã kiểm tra theo hợp đồng và trả kết quả qua một adapter của tầng giao tiếp.
+**Never embed `ChannelHandlerContext` inside a DTO** so the business layer can write directly to the pipeline. If business logic needs a request ID, tenant ID, or verified identity, pass validated data by contract and let a transport-layer adapter write the result.
 
-Một `Reply` của ví dụ chỉ có `text` để dễ học. Trong giao thức lớn hơn, response có thể gồm `requestId`, `statusCode` và `payload`; encoder phải chịu trách nhiệm duy nhất về định dạng wire protocol, còn business service quyết định giá trị nghiệp vụ. Không nhất thiết mọi endpoint dùng chung một encoder nếu wire protocol khác nhau.
+`Reply` in this example has only `text` for clarity. In larger protocols, responses may carry `requestId`, `statusCode`, and `payload`; encoders own wire serialization, while business services own domain values. Different endpoints need not share one encoder if their wire protocols differ.
 
-## 7. Chia sẻ trạng thái giữa handler mà không tạo vòng phụ thuộc
+## 7. Sharing State Between Handlers Without Creating Cycles
 
-Trong thực tế, nhiều handler cần biết một số trạng thái của cùng connection: đã xác thực hay chưa, phiên thuộc tenant nào, số request đang chạy. Có ba cách phổ biến:
+In practice, multiple handlers need connection-level facts: authentication status, tenant, or active request count. Three common approaches exist:
 
-| Cách trao đổi | Khi phù hợp | Rủi ro cần tránh |
+| Sharing mechanism | When appropriate | Risks to avoid |
 | --- | --- | --- |
-| **Message có kiểu rõ ràng** (ví dụ `AuthenticatedCommand`) | Từng request cần metadata/permission được xác định trong pipeline | Không để handler sau nhận raw request bỏ qua authorization |
-| **`AttributeKey` trên `Channel`** | Trạng thái theo connection như session ID hoặc phase handshake | Key khó tìm, lifecycle không rõ hoặc thay đổi từ thread ngoài EventLoop |
-| **Service/registry có API độc lập** | State dùng chung nhiều connection như quyền của user, quota, room membership | Không để service gọi trực tiếp vào handler theo vòng, tránh shared mutable state không đồng bộ |
+| **Explicitly typed messages** (e.g., `AuthenticatedCommand`) | Each request needs pipeline-verified metadata/permissions | Never let downstream handlers accept raw unauthenticated requests bypassing auth |
+| **`AttributeKey` on `Channel`** | Per-connection state like session ID or handshake phase | Hard-to-find keys, unclear lifecycles, or mutations off the EventLoop |
+| **Independent service/registry API** | Multi-connection state like user permissions, quotas, room membership | Never let services call directly into handlers cyclically; synchronize shared mutable state |
 
-Ví dụ lưu state theo Channel bằng `AttributeKey`:
+Example per-Channel state using `AttributeKey`:
 
 ~~~java
 import io.netty.util.AttributeKey;
@@ -475,21 +475,21 @@ final class SessionAttributes {
 }
 ~~~
 
-`AttributeKey` tạo hợp đồng trạng thái nhẹ, nhưng **không tự làm mọi truy cập thread-safe ở mức nghiệp vụ**. Một `Channel` có thể được truy cập từ các executor khác; các thao tác gồm nhiều bước vẫn cần phối hợp. Tránh lạm dụng hàng chục attribute tùy tiện thay vì mô hình session rõ ràng.
+`AttributeKey` provides lightweight state attachment, yet **does not automatically make business-level accesses thread-safe**. A `Channel` can be touched from other executors; multi-step state transitions still need coordination. Avoid littering dozens of ad-hoc attributes instead of designing an explicit session model.
 
-Nếu `AuthenticationHandler` đặt attribute đã xác thực, `BusinessHandler` phải dựa trên một hợp đồng kiểm soát phù hợp (hoặc nhận `AuthenticatedCommand`). Không tạo vòng `BusinessHandler → AuthenticationHandler → BusinessHandler` chỉ để hỏi trạng thái hay gia hạn phiên.
+If `AuthenticationHandler` sets an authenticated attribute, `BusinessHandler` should enforce an explicit access contract (or accept `AuthenticatedCommand`). Never create a cycle `BusinessHandler → AuthenticationHandler → BusinessHandler` just to query status or renew sessions.
 
-### `@Sharable` và vòng đời handler
+### `@Sharable` and Handler Lifecycles
 
-- Với **state riêng từng connection**, tạo handler mới trong `ChannelInitializer.initChannel(...)` cho mỗi child channel.
-- Chỉ đánh dấu `@ChannelHandler.Sharable` khi handler thực sự có thể được dùng đồng thời ở nhiều pipeline và toàn bộ state chia sẻ được thiết kế thread-safe.
-- `ByteToMessageDecoder` và những decoder tích lũy byte dở dang thông thường cần instance riêng mỗi channel; không dùng chung một instance stateful tùy tiện.
-- Một handler stateless có thể tái sử dụng qua nhiều channel nếu đáp ứng điều kiện sharable, nhưng **không phải** mọi class chỉ có vài dòng là tự động thread-safe.
-- Tránh lưu `ChannelHandlerContext` của connection A vào field singleton để các connection khác dùng lại; điều đó biến context per-channel thành phụ thuộc toàn cục nguy hiểm.
+- For **per-connection state**, instantiate a new handler per child channel inside `ChannelInitializer.initChannel(...)`.
+- Annotate `@ChannelHandler.Sharable` only when a handler can genuinely serve multiple pipelines concurrently and all shared state is thread-safe.
+- `ByteToMessageDecoder` and decoders accumulating partial bytes normally require per-channel instances; never share stateful instances carelessly.
+- Stateless handlers can be reused across channels if they satisfy sharable rules, though **not every** short class is automatically thread-safe.
+- Never cache connection A's `ChannelHandlerContext` in a singleton field for other connections; that turns a per-channel context into a dangerous global dependency.
 
-## 8. Error handling: nhánh lỗi cũng cần một hướng truyền nhất quán
+## 8. Error Handling: Error Paths Also Need One-Way Propagation
 
-Thiết kế handler nhỏ phải bao gồm đường đi lỗi. Một error handler đặt cuối pipeline chỉ nhận những lỗi được forward tới nó theo cơ chế `exceptionCaught`, không giống một khối `try/catch` bao toàn bộ hệ thống.
+Small-handler design must include the failure path. A trailing error handler only receives exceptions forwarded to it via `exceptionCaught`; it is not a global `try/catch` wrapping the entire process.
 
 ~~~text
 FrameDecoder ─┐
@@ -500,66 +500,66 @@ Business      ┘                         |
                                         └── unexpected I/O → close()
 ~~~
 
-Trong ví dụ `SmallHandlerServer`, `BadCommandException` được phân loại thành lỗi đầu vào có thể trả phản hồi. `TooLongFrameException` từ decoder được phân loại riêng và đóng sau khi ghi lỗi. Các lỗi không nhận diện được chỉ đóng; không trả nguyên `cause.toString()` cho client.
+In `SmallHandlerServer`, `BadCommandException` is classified as a replyable input error. `TooLongFrameException` from the decoder is classified separately and closes after sending an error. Unrecognized errors simply close without exposing `cause.toString()` to the client.
 
-Nếu thêm một handler `ErrorMetricsHandler` chỉ quan sát exception, handler đó nên tăng counter rồi gọi `ctx.fireExceptionCaught(cause)` để fallback kế tiếp thực sự nhận được lỗi. Nếu một handler đã xử lý và **không forward**, không nên có handler khác trả phản hồi thứ hai cho cùng lỗi.
+If you add an observing `ErrorMetricsHandler`, it should increment counters and call `ctx.fireExceptionCaught(cause)` so the downstream fallback actually receives the error. Once a handler handles an error without forwarding, no other handler should send a second reply for the same failure.
 
-Lỗi **outbound write** cần được theo dõi qua `ChannelFuture`/listener, vì không phải mọi write failure đều tự biến thành inbound `exceptionCaught`. Ví dụ `ChannelFutureListener.CLOSE_ON_FAILURE` trong mã chủ động đóng channel khi thao tác ghi thất bại. Thành công của write future chỉ nói về thao tác của Netty, **không chứng minh peer đã xử lý response nghiệp vụ**.
+**Outbound write** failures must be observed via `ChannelFuture`/listeners, because not all write failures become inbound `exceptionCaught` events. For instance, `ChannelFutureListener.CLOSE_ON_FAILURE` in the sample code closes the channel whenever a write fails. Write future success indicates Netty-level completion, **not that the peer executed the business operation**.
 
-Một chu trình lỗi cần tránh:
+An error cycle to avoid:
 
 ~~~text
-BusinessHandler ném lỗi
-   → ErrorHandler cố ghi ERR
-   → write thất bại
-   → callback lại ném event vào BusinessHandler
-   → ErrorHandler lại cố ghi ERR ...
+BusinessHandler throws error
+   → ErrorHandler tries writing ERR
+   → write fails
+   → callback throws event back into BusinessHandler
+   → ErrorHandler tries writing ERR again ...
 ~~~
 
-Hãy quy định trường hợp phản hồi lỗi **chỉ thử ghi một lần**; nếu write thất bại thì đóng channel hoặc dọn trạng thái, không gọi lại parser/business và không tạo vòng gửi lỗi.
+Enforce **at most one error-reply attempt**; if writing the error fails, close the channel or clean up state instead of re-invoking parsers/business logic or looping error writes.
 
-## 9. ByteBuf ownership là một phần hợp đồng handler
+## 9. ByteBuf Ownership Is Part of the Handler Contract
 
-Tách handler thành các trách nhiệm nhỏ giúp kiểm soát `ByteBuf` rõ hơn, nhưng **không tự động ngăn memory leak**. Mỗi bước cần biết ai nhận và ai chuyển quyền sở hữu dữ liệu:
+Splitting handlers into small responsibilities makes `ByteBuf` tracking clearer, yet **does not prevent memory leaks automatically**. Each step must define who acquires and who transfers data ownership:
 
-| Handler / hành vi | Quy tắc ownership |
+| Handler / action | Ownership rule |
 | --- | --- |
-| `SimpleChannelInboundHandler<ByteBuf>` | Mặc định auto-release message sau `channelRead0`; nếu dùng dữ liệu async phải retain/copy trước khi callback kết thúc |
-| `ChannelInboundHandlerAdapter.channelRead` nhận `ByteBuf` và tiêu thụ | Phải release khi xong, kể cả nhánh exception |
-| Handler gọi `ctx.fireChannelRead(msg)` | Chuyển ownership message sang bước sau, không release cùng message ngay tại đây |
-| `ByteToMessageDecoder` / `MessageToMessageDecoder` | Tuân thủ hợp đồng giải phóng/forward của decoder, tránh release lại đầu vào đã giao cho Netty |
-| Handler gọi `ctx.writeAndFlush(ByteBuf)` | Ownership outbound chuyển sang Netty; không release thêm ngay sau lời gọi |
-| Test lấy `ByteBuf` bằng `EmbeddedChannel.readOutbound()` | Test phải release buffer sau assert |
+| `SimpleChannelInboundHandler<ByteBuf>` | Auto-releases message after `channelRead0` by default; retain/copy before returning if used asynchronously |
+| `ChannelInboundHandlerAdapter.channelRead` consuming `ByteBuf` | Must release when done, including on exception paths |
+| Handler calling `ctx.fireChannelRead(msg)` | Transfers ownership to next step; never release the same message here |
+| `ByteToMessageDecoder` / `MessageToMessageDecoder` | Follow decoder release/forward contracts; never double-release inputs owned by Netty |
+| Handler calling `ctx.writeAndFlush(ByteBuf)` | Outbound ownership transfers to Netty; never release right after the call |
+| Tests calling `EmbeddedChannel.readOutbound()` | Test must release the buffer after assertions |
 
-Ví dụ adapter chỉ quan sát một `ByteBuf` rồi forward:
+Example adapter observing a `ByteBuf` and forwarding:
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    // Không đọc/xử lý/giữ buffer bất đồng bộ ở đây.
-    // Ownership chuyển tiếp cho handler inbound sau.
+    // Do not read/mutate/retain buffer asynchronously here.
+    // Ownership transfers to the next inbound handler.
     ctx.fireChannelRead(msg);
 }
 ~~~
 
-Nếu muốn đọc nội dung rồi **giữ** buffer để xử lý ở executor khác, cần bảo đảm `retain()`/`release()` cân bằng hoặc copy thành dữ liệu độc lập. Đừng dùng “giữ reference trong field của handler” làm hình thức tái sử dụng buffer vì vòng đời callback/Channel có thể kết thúc trước khi tác vụ hoàn tất.
+If you must read content and **keep** the buffer for another executor, balance `retain()`/`release()` or copy to independent data. Never store a reference in a handler field as an ad-hoc buffer cache, because callbacks and Channels can close before tasks finish.
 
-Trong ví dụ `SmallHandlerServer`, `StringDecoder` xử lý việc chuyển và giải phóng buffer đầu vào; `CommandDecoder` nhận `String`, `BusinessHandler` nhận `Command`, `ReplyEncoder` tạo `String` và `StringEncoder` tạo `ByteBuf` outbound. Nhờ đó phần nghiệp vụ không cần giữ reference đến raw network buffer.
+In `SmallHandlerServer`, `StringDecoder` handles converting and releasing inbound buffers; `CommandDecoder` gets `String`, `BusinessHandler` gets `Command`, `ReplyEncoder` creates `String`, and `StringEncoder` builds outbound `ByteBuf`s. Consequently, business logic never touches raw network buffer references.
 
-## 10. Không chặn EventLoop và không biến async callback thành phụ thuộc vòng
+## 10. Never Block the EventLoop or Turn Async Callbacks into Cycles
 
-Một `EventLoop` có thể phục vụ nhiều `Channel`. Nếu business handler chạy database query đồng bộ hoặc làm phép tính CPU rất dài, các Channel chia sẻ EventLoop phải đợi. Tách trách nhiệm không chỉ là tách class; cần **tách nơi thực thi công việc nặng**.
+A single `EventLoop` can serve many `Channel`s. If a business handler runs synchronous DB queries or heavy CPU work, every Channel sharing that EventLoop stalls. Separating responsibilities is not just splitting classes; you must **separate where heavy work executes**.
 
 ~~~text
                        EventLoop thread
-                     decode / validate nhanh
+                     fast decode / validate
                               │
                               ▼
                        Business adapter
                               │
-                  submit việc có giới hạn
+                  submit bounded work
                               ▼
-                    business executor
+                     business executor
                       /           \
                   DB I/O        CPU task
                       \           /
@@ -573,12 +573,12 @@ Một `EventLoop` có thể phục vụ nhiều `Channel`. Nếu business handle
                 if active → writeAndFlush(Reply)
 ~~~
 
-Mẫu khái niệm:
+Conceptual pattern:
 
 ~~~java
-// Giả định future do API nghiệp vụ bất đồng bộ trả về.
-// Khi completion chạy ở thread khác, đưa bước cập nhật
-// state theo connection về đúng EventLoop.
+// Assumes future returned by an asynchronous business API.
+// When completion runs on another thread, dispatch connection-state
+// updates back to the owning EventLoop.
 businessService.executeAsync(command)
         .whenComplete((reply, error) -> {
             ctx.channel().eventLoop().execute(() -> {
@@ -587,7 +587,7 @@ businessService.executeAsync(command)
                 }
 
                 if (error != null) {
-                    ctx.close(); // Hoặc phân loại lỗi tại adapter.
+                    ctx.close(); // Or classify error in the adapter.
                     return;
                 }
 
@@ -596,21 +596,21 @@ businessService.executeAsync(command)
         });
 ~~~
 
-`businessService` ở đây là abstraction ứng dụng, không phải Netty API. **`EventLoop.execute(...)` không offload công việc nặng**: code trong lambda vẫn chạy trên EventLoop khi tới lượt. Phải thực sự đưa tác vụ blocking sang executor có giới hạn, kiểm soát tối đa in-flight và lỗi từ chối hàng đợi.
+`businessService` here is an application abstraction, not a Netty API. **`EventLoop.execute(...)` does not offload heavy work**: the lambda still executes on the EventLoop when its turn comes. Blocking work must truly run on a bounded executor, with capped in-flight counts and queue-rejection handling.
 
-Nếu kết quả bất đồng bộ của request B đến trước A, Netty không tự đảm bảo response vẫn giữ thứ tự nghiệp vụ. Khi cần, bổ sung request ID/correlation và giao thức có thể đối chiếu, hoặc bộ điều phối ordering có giới hạn. Đừng cho handler A giữ reference đến handler B để B gọi ngược “trả xong” nhằm ép thứ tự.
+If async request B finishes before A, Netty does not automatically restore business response order. When ordering is required, add request IDs/correlation to the protocol or use a bounded ordering coordinator. Never make handler A hold a reference to handler B so B can call back "done" to force ordering.
 
-### Backpressure liên quan gì đến handler nhỏ?
+### How Does Backpressure Relate to Small Handlers?
 
-Một handler chuyên biệt theo dõi `channelWritabilityChanged()` có thể thông báo policy/producer khi `channel.isWritable()` đổi trạng thái. Tuy nhiên `WriteBufferWaterMark` chỉ cung cấp tín hiệu của outbound buffer, không tự dừng Kafka consumer, service async hay queue tầng ứng dụng. Nếu phối hợp backpressure bằng callback, hãy dùng **interface producer/policy một chiều**, không để producer giữ `ctx` rồi tự add/remove handler bất kỳ.
+A dedicated handler monitoring `channelWritabilityChanged()` can notify policies/producers when `channel.isWritable()` changes. However, `WriteBufferWaterMark` only signals outbound buffer fill; it does not pause Kafka consumers, async services, or application queues automatically. When coordinating backpressure via callbacks, use a **one-way producer/policy interface**, never letting producers capture `ctx` to arbitrarily add/remove handlers.
 
-Một handler hoặc service chỉ chuyên về admission control có thể giữ giới hạn số request đang xử lý per-channel và trả `ERR:BUSY`/tạm dừng đọc khi vượt ngưỡng. Cần thiết kế đường khôi phục `AUTO_READ` hoặc `read()` nếu có tạm dừng, không tạo trạng thái bế tắc vì các bước đợi nhau.
+A dedicated admission-control handler or service can enforce per-channel in-flight caps and return `ERR:BUSY` or pause reads when exceeded. Design reliable recovery of `AUTO_READ` or `read()` after pausing so stages do not deadlock waiting on one another.
 
-## 11. Kiểm thử EmbeddedChannel chứng minh điều gì?
+## 11. What Do EmbeddedChannel Tests Prove?
 
-`EmbeddedChannel` cho phép ghép pipeline chính xác như server thật rồi kiểm tra **từng ranh giới**: frame phân mảnh, parse command, response encoder, lỗi giao thức, và đóng sau lệnh `QUIT`. Test không phải mở cổng TCP và không phải tạo `NioEventLoopGroup`.
+`EmbeddedChannel` lets you assemble the exact server pipeline and test **each boundary**: fragmented frames, command parsing, response encoding, protocol errors, and closing after `QUIT`. Tests run without opening TCP ports or creating `NioEventLoopGroup`s.
 
-Ví dụ JUnit 5 dùng lại method `SmallHandlerServer.installPipeline`:
+JUnit 5 example reusing `SmallHandlerServer.installPipeline`:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -625,14 +625,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class SmallHandlerServerTest {
 
     @Test
-    void inputBiChiaNhoVaLenhSaiDuocXuLyKhongDongChannel() {
+    void fragmentedInputAndInvalidCommandHandledWithoutClosingChannel() {
         EmbeddedChannel ch = new EmbeddedChannel();
         SmallHandlerServer.installPipeline(ch.pipeline());
 
         try {
             ch.writeInbound(Unpooled.copiedBuffer(
                     "PI", StandardCharsets.UTF_8));
-            assertNull(ch.readOutbound()); // Chưa đủ delimiter.
+            assertNull(ch.readOutbound()); // Incomplete delimiter.
 
             ch.writeInbound(Unpooled.copiedBuffer(
                     "NG\nECHO hello\nBAD\n", StandardCharsets.UTF_8));
@@ -648,7 +648,7 @@ class SmallHandlerServerTest {
     }
 
     @Test
-    void quitGuiByeRoiDong() {
+    void quitSendsByeAndCloses() {
         EmbeddedChannel ch = new EmbeddedChannel();
         SmallHandlerServer.installPipeline(ch.pipeline());
 
@@ -664,7 +664,7 @@ class SmallHandlerServerTest {
     }
 
     @Test
-    void frameQuaDaiDuocTuChoi() {
+    void oversizedFrameIsRejected() {
         EmbeddedChannel ch = new EmbeddedChannel();
         SmallHandlerServer.installPipeline(ch.pipeline());
 
@@ -686,70 +686,70 @@ class SmallHandlerServerTest {
         try {
             return out.toString(StandardCharsets.UTF_8);
         } finally {
-            out.release(); // Test nhận ownership từ readOutbound().
+            out.release(); // Test receives ownership from readOutbound().
         }
     }
 }
 ~~~
 
-Những test này không chứng minh TCP socket options, TLS handshake hoặc hiệu năng dưới tải. Muốn xác minh thread-affinity và tác động của handler chặn, cần integration test với connection thật và giám sát `EventLoop`. Muốn đánh giá backpressure, thử peer nhận chậm, giới hạn queue và đo pending outbound bytes.
+These tests do not prove TCP socket options, TLS handshakes, or performance under load. To verify thread affinity and the impact of blocking handlers, run integration tests over real connections while monitoring the `EventLoop`. To evaluate backpressure, test with slow-reading peers, bounded queues, and pending outbound byte measurements.
 
-### Bộ test nên có theo từng trách nhiệm
+### Recommended Test Coverage by Responsibility
 
-| Hợp đồng | Test ngắn gọn |
+| Contract | Concise test |
 | --- | --- |
-| Framing | Cùng thông điệp đến trong nhiều mảnh; nhiều thông điệp trong một lần đọc; frame quá dài |
-| Parsing | `PING`, `ECHO`, `QUIT` và lệnh không hợp lệ |
-| Business | Đầu vào `Command` → `Reply`, không cần Netty nếu nghiệp vụ thuần |
-| Outbound | `Reply` qua `ReplyEncoder` rồi `StringEncoder` thành byte đúng |
-| Lỗi | Không xử lý lỗi cùng một lần hai nơi; ghi lỗi thất bại thì close |
-| Lifecycle | `QUIT`, `channelInactive`, cleanup state và late async completion |
-| Memory | `ByteBuf` được release khi test nhận ownership, không leak/double-release |
-| Cấu trúc | Handler được khai báo một lần theo thứ tự; không `pipeline.get(...)` tạo dependency chéo |
-| Concurrency | State theo connection không bị truy cập rối từ thread ngoài EventLoop |
-| Security | TLS trước decoder, authentication trước business, quota input |
+| Framing | Single message arriving in fragments; multiple messages in one read; oversized frame |
+| Parsing | `PING`, `ECHO`, `QUIT`, and invalid commands |
+| Business | `Command` input → `Reply`, without Netty if business logic is pure |
+| Outbound | `Reply` through `ReplyEncoder` then `StringEncoder` yields expected bytes |
+| Errors | Never handle the same error twice; failed error writes close channel |
+| Lifecycle | `QUIT`, `channelInactive`, state cleanup, and late async completions |
+| Memory | `ByteBuf` released when test takes ownership; zero leaks or double-releases |
+| Structure | Handlers registered once in order; no `pipeline.get(...)` cross-dependencies |
+| Concurrency | Per-connection state never mutated unsafely from non-EventLoop threads |
+| Security | TLS before decoders, auth before business, input quotas |
 
-## 12. Những anti-pattern dễ tạo vòng phụ thuộc
+## 12. Anti-Patterns That Create Cyclic Dependencies
 
-| Anti-pattern | Hậu quả | Thiết kế thay thế |
+| Anti-pattern | Consequence | Alternative design |
 | --- | --- | --- |
-| `handlerA` giữ field `handlerB`, `handlerB` giữ field `handlerA` | Vòng gọi trực tiếp, khó mock và thay thế | DTO/service interface độc lập, truyền event một chiều |
-| Handler parse gọi `ctx.pipeline().get("business")` rồi gọi method riêng | Bỏ qua pipeline flow, phụ thuộc tên handler | `out.add(command)` hoặc `ctx.fireChannelRead(command)` đúng ownership |
-| Handler ở giữa gọi `pipeline.fireChannelRead(msg)` lại từ đầu | Xử lý trùng/đệ quy, sai reference count | `ctx.fireChannelRead(msg)` để đi tiếp |
-| Mọi handler vừa parse, vừa encode, vừa database, vừa catch exception | Class nhiều lý do thay đổi, test phức tạp | Tách framing, codec, business adapter, error handler |
-| `ErrorHandler` gửi lỗi và phát lại lỗi cho `BusinessHandler` | Vòng lỗi, có thể ghi vô hạn | Phân loại một lần; lỗi ghi thì close |
-| Thêm/xóa handler trong mọi `channelRead` để “đổi pha” | Logic lệ thuộc trạng thái pipeline, khó debug | State machine rõ ràng; chỉ đổi pipeline có kiểm soát ở ranh giới giao thức |
-| Dùng một handler stateful singleton cho mọi child channel | Rò trạng thái phiên/cạnh tranh dữ liệu | Instance mới mỗi child, hoặc `@Sharable` thật sự thread-safe |
-| Handler đặt JDBC blocking vào `EventLoop.execute(...)` | Vẫn chặn EventLoop, các channel khác chậm | Offload thực sự sang executor có giới hạn |
-| Handler giữ `ByteBuf` rồi chờ callback khác mà không retain | Use-after-release hoặc leak | Copy/retain rồi release đúng thời điểm |
-| Service biết `ChannelHandlerContext` và tự sửa pipeline | Đảo ngược dependency, khó kiểm thử nghiệp vụ | Service trả kết quả DTO, adapter gửi outbound |
-| Dùng hàng đợi vô hạn giữa handler và service | Bộ nhớ tăng khi tải cao | Bounded queue, giới hạn in-flight và chính sách reject/backpressure |
+| `handlerA` holds `handlerB` field, `handlerB` holds `handlerA` | Direct cyclic calls, hard to mock and swap | Independent DTO/service interfaces, one-way event flow |
+| Parser handler calls `ctx.pipeline().get("business")` and invokes custom method | Bypasses pipeline flow, couples to handler names | `out.add(command)` or `ctx.fireChannelRead(command)` with clear ownership |
+| Mid-pipeline handler calls `pipeline.fireChannelRead(msg)` from head | Duplicate/recursive processing, broken refcounts | `ctx.fireChannelRead(msg)` to advance forward |
+| Monolithic handler parsing, encoding, hitting DB, and catching exceptions | Many reasons to change, complex tests | Split framing, codec, business adapter, error handler |
+| `ErrorHandler` sends error and re-fires exception to `BusinessHandler` | Error loop, potentially infinite writes | Classify once; close on write failure |
+| Adding/removing handlers on every `channelRead` to "switch phases" | Fragile pipeline-state-dependent logic, hard to debug | Explicit state machine; mutate pipeline controllably at protocol boundaries |
+| Stateful singleton handler shared across child channels | Session state leaks and data races | Fresh instance per child, or genuinely thread-safe `@Sharable` |
+| Handler puts blocking JDBC inside `EventLoop.execute(...)` | Still blocks EventLoop, stalling other channels | Truly offload to a bounded executor |
+| Handler keeps `ByteBuf` across callbacks without retaining | Use-after-release or leak | Copy/retain and release at the proper point |
+| Service knows `ChannelHandlerContext` and edits pipeline | Inverted dependency, hard-to-test business logic | Service returns DTOs; adapter sends outbound |
+| Unbounded queue between handler and service | Memory climbs under load | Bounded queues, in-flight caps, rejection/backpressure |
 
-### Thay đổi pipeline động có phải lúc nào cũng xấu?
+### Is Dynamic Pipeline Mutation Always Bad?
 
-Không. Có giao thức cần thêm/gỡ handler đúng thời điểm: sau handshake, sau khi phát hiện protocol hoặc khi nâng cấp TLS. Netty hỗ trợ `pipeline.addBefore/addAfter/remove/replace`. Vấn đề là **ai điều phối, khi nào được phép và trạng thái message dở dang ra sao**.
+No. Some protocols legitimately add or remove handlers at well-defined transitions: post-handshake, protocol detection, or TLS upgrade. Netty supports `pipeline.addBefore/addAfter/remove/replace`. What matters is **who coordinates it, when it is permitted, and what happens to partial messages**.
 
-Một chiến lược tốt là:
+A sound strategy:
 
-1. Định nghĩa các **phase** rõ ràng của protocol, ví dụ `HANDSHAKE → AUTHENTICATED → ACTIVE → CLOSING`.
-2. Một thành phần sở hữu việc chuyển phase, không để hai handler đồng thời “sửa” pipeline của nhau.
-3. Đưa thay đổi trạng thái theo connection về EventLoop tương ứng hoặc cơ chế concurrency đã được thiết kế.
-4. Đảm bảo decoder không còn `ByteBuf` dở dang khi thay framing hoặc biết cách chuyển phần dữ liệu còn lại an toàn.
-5. Viết test thứ tự event trước/sau chuyển phase, các lỗi đến muộn và connection đóng giữa transition.
+1. Define explicit protocol **phases**, such as `HANDSHAKE → AUTHENTICATED → ACTIVE → CLOSING`.
+2. Let one coordinator own phase transitions; never let two handlers mutate each other's pipeline concurrently.
+3. Dispatch connection-state changes onto the owning EventLoop or designed concurrency coordinator.
+4. Ensure decoders hold no partial `ByteBuf` across framing swaps, or safely hand off remaining bytes.
+5. Write tests for event order before/after phase transitions, late errors, and disconnects mid-transition.
 
-Pipeline động có kỷ luật khác với việc handler A tự phát hiện B rồi gọi B đổi lại cấu hình của A, tạo một vòng phụ thuộc không được tài liệu hóa.
+Disciplined dynamic pipelines differ completely from handler A looking up B and telling B to reconfigure A, forming an undocumented dependency cycle.
 
-## 13. Tình huống thiết kế: server nhiều giao thức
+## 13. Design Scenario: Multi-Protocol Server
 
-Một gateway IoT dùng Netty nhận dữ liệu thiết bị qua TCP. Thiết bị gửi frame nhị phân, có authentication, một số lệnh cần ghi xuống storage và server có thể gửi notification ngược lại qua cùng connection.
+An IoT gateway built on Netty receives device data over TCP. Devices send binary frames, authenticate, execute commands that persist to storage, and can receive server push notifications over the same connection.
 
-Một thiết kế handler nhỏ có thể có:
+A clean small-handler layout:
 
 ~~~text
 TCP byte stream
    │
    ▼
-SslHandler (nếu bật TLS)
+SslHandler (if TLS enabled)
    │
    ▼
 LengthFieldBasedFrameDecoder
@@ -765,27 +765,27 @@ RequestRouter / BusinessAdapter (AuthorizedRequest → async service)
    │
    └──────── completion Result ───────► ResponseEncoder → TLS → socket
 
-Lỗi từ các bước ───► ErrorMetrics (forward) ───► ErrorResponder
+Errors from stages ───► ErrorMetrics (forward) ───► ErrorResponder
 ~~~
 
-- Codec chỉ biết wire format và giới hạn byte, không truy cập database.
-- Authentication quyết định một request đã được xác thực; không cần gọi ngược vào router.
-- Business service không được biết một `SslHandler` hay `ChannelPipeline` cụ thể nào.
-- Tác vụ lưu storage chạy bất đồng bộ hoặc trên executor có giới hạn; response được gửi khi có kết quả theo đúng hợp đồng nghiệp vụ.
-- Backpressure và timeout đặt tại ranh giới phù hợp; không tạo queue vô hạn chỉ vì mỗi handler đã “nhỏ”.
-- Error responder chỉ trả mã lỗi công khai; TLS/transport failure có đường đóng riêng.
-- `EmbeddedChannel` kiểm thử pipeline/codec; integration test kiểm thử TLS/TCP và tải thực tế.
+- Codecs know only wire formats and byte bounds, never touching databases.
+- Authentication determines whether a request is authenticated; it never calls back into the router.
+- Business services never see `SslHandler` or any `ChannelPipeline`.
+- Storage persistence runs asynchronously or on a bounded executor; replies are written upon completion per business contract.
+- Backpressure and timeouts sit at the appropriate boundaries; small handlers alone do not excuse unbounded queues.
+- Error responder emits only public error codes; TLS/transport failures follow dedicated close paths.
+- `EmbeddedChannel` tests pipeline/codecs; integration tests verify TLS/TCP and realistic load.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Hai handler nhỏ gọi trực tiếp phương thức của nhau có đảm bảo không phụ thuộc vòng không?** Không. Kích thước class không quyết định coupling; phải xét chiều phụ thuộc và đường chuyển event.
-2. **Vì sao không gọi `pipeline.fireChannelRead(msg)` từ handler đang xử lý message đó?** Nó khởi phát lại từ đầu, có thể gây xử lý trùng/đệ quy. Nếu chỉ muốn chuyển tiếp, dùng `ctx.fireChannelRead(msg)` và quản lý ownership.
-3. **Tại sao `ReplyEncoder` đứng sau `StringEncoder` trong thứ tự `addLast` của ví dụ?** Vì outbound từ `BusinessHandler` đi ngược: phải chuyển `Reply` thành `String` rồi mới mã hóa UTF-8 thành byte.
-4. **Business service có nên giữ `ChannelHandlerContext` để tự ghi response về sau?** Thường không. Để service trả kết quả, adapter ở tầng Netty quản lý Channel/lifecycle/response.
-5. **Nếu handler chứa state từng client, có nên gắn `@Sharable` không?** Không, trừ khi state và concurrency được thiết kế rõ để chia sẻ an toàn; mặc định dùng instance mới cho từng child.
-6. **Đưa JDBC blocking vào `EventLoop.execute(...)` có giúp tránh chặn không?** Không. Task vẫn chạy trên EventLoop.
-7. **Khi `BusinessHandler` nhận `Command` thay vì `ByteBuf`, có phải không còn vấn đề reference counting ở toàn hệ thống?** Không. Decoder/encoder và các handler xử lý raw bytes vẫn cần ownership đúng; chỉ là lớp business được cách ly khỏi chi tiết đó.
-8. **`ChannelFuture` ghi thành công có nghĩa client đã thực thi nghiệp vụ?** Không. Cần response/ACK ứng dụng nếu hợp đồng yêu cầu xác nhận.
-9. **Một pipeline có 15 handler có nhất thiết là thiết kế tệ?** Không. Cần đánh giá trách nhiệm, dependency, khả năng test và overhead thực tế, không chỉ đếm số class.
+1. **If two small handlers call each other's methods directly, do they avoid cyclic dependencies?** No. Class size does not determine coupling; check dependency direction and event flow.
+2. **Why avoid `pipeline.fireChannelRead(msg)` from a handler currently processing that message?** It restarts from head, risking duplicate or recursive processing. To forward onward, use `ctx.fireChannelRead(msg)` and preserve ownership.
+3. **Why does `ReplyEncoder` sit after `StringEncoder` in `addLast` order in the example?** Because outbound from `BusinessHandler` runs in reverse: it must convert `Reply` to `String` before UTF-8 encoding into bytes.
+4. **Should a business service hold `ChannelHandlerContext` to write responses later?** Normally no. Let the service return results while a Netty-layer adapter manages Channels, lifecycles, and replies.
+5. **If a handler holds per-client state, should it be annotated `@Sharable`?** No, unless state and concurrency are explicitly engineered for safe sharing; default to fresh instances per child.
+6. **Does putting blocking JDBC inside `EventLoop.execute(...)` avoid blocking?** No. The task still executes on the EventLoop.
+7. **When `BusinessHandler` accepts `Command` instead of `ByteBuf`, are reference-counting concerns gone everywhere?** No. Decoders, encoders, and raw-byte handlers still require strict ownership; only the business layer is insulated from those details.
+8. **Does a successful write `ChannelFuture` mean the client executed the business logic?** No. Use application-level responses/ACKs when business confirmation is required.
+9. **Is a 15-handler pipeline automatically bad design?** No. Evaluate responsibilities, dependencies, testability, and measured overhead rather than counting classes.
 
-**Ghi nhớ:** Hãy thiết kế `ChannelPipeline` như **chuỗi chuyển đổi và xử lý sự kiện một chiều** với handler có hợp đồng đầu vào/đầu ra, ownership và chính sách lỗi rõ ràng. Tránh handler tìm và gọi trực tiếp lẫn nhau, tránh phát lại inbound từ đầu pipeline, không biến business service thành nơi thao tác socket. Kết hợp handler nhỏ với non-blocking `EventLoop`, quản lý `ByteBuf`, backpressure và kiểm thử `EmbeddedChannel` để hệ thống Netty dễ mở rộng mà không mắc vòng phụ thuộc khó kiểm soát.
+**Remember:** design `ChannelPipeline` as a **one-way chain of event transformations and handling**, where each handler has explicit input/output contracts, ownership rules, and error policies. Avoid handlers looking up and directly calling one another, avoid re-firing inbound events from head, and never turn business services into socket manipulators. Combining small handlers with non-blocking `EventLoop`s, disciplined `ByteBuf` management, backpressure, and `EmbeddedChannel` tests keeps Netty systems extensible without tangled dependency cycles.

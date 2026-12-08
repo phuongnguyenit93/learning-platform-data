@@ -1,18 +1,18 @@
-# Biểu diễn chuỗi, số và dữ liệu nhị phân bằng String trong Redis
+# Representing Strings, Numbers, and Binary Data with Redis Strings
 
-## 1. String là gì và vì sao cần hiểu cách biểu diễn?
+## 1. What Is a String and Why Does Its Representation Matter?
 
-Trong Redis, **String** là một kiểu giá trị cơ bản có thể lưu **một dãy byte** dưới một key. Tên “String” dễ khiến người mới học nghĩ rằng giá trị chỉ được chứa văn bản. Thực tế, cùng một kiểu Redis String có thể biểu diễn:
+In Redis, a **String** is a fundamental value type that can store **a sequence of bytes** under a key. The name "String" often leads beginners to assume the value can only hold text. In fact, the same Redis String type can represent:
 
-- Văn bản: tên hiển thị, mã trạng thái, nội dung cache dạng text hoặc JSON đã tuần tự hóa.
-- Số nguyên: số lượt xem, số lần thử đăng nhập, lượng tồn kho tạm thời hoặc một bộ đếm.
-- Số thập phân: giá trị dạng chuỗi số để các lệnh số thực của Redis xử lý trong những tình huống phù hợp.
-- Dữ liệu nhị phân: byte có giá trị bất kỳ, bao gồm byte `0x00`, dữ liệu đã nén, mã hóa hoặc một blob nhỏ.
-- Bit flags/bitmap: nhiều cờ bật/tắt được mã hóa vào các bit của cùng một giá trị String.
+- Text: display names, status codes, text-based cached content, or serialized JSON.
+- Integers: view counts, login attempt counts, temporary inventory counts, or a counter.
+- Decimal numbers: numeric string values processed by Redis floating-point commands in appropriate scenarios.
+- Binary data: arbitrary byte values, including `0x00` bytes, compressed data, encrypted data, or a small blob.
+- Bit flags/bitmaps: multiple on/off flags encoded into the bits of a single String value.
 
-Điều này hữu ích cho module **Redis — hệ thống dữ liệu khóa–giá trị**: trước khi thiết kế cache, counter, TTL hay giao tiếp với Java client, cần biết **Redis lưu dữ liệu gì**, **lệnh nào diễn giải dữ liệu theo kiểu số**, và **khi nào client phải tự mã hóa hoặc giải mã**.
+This is essential for the **Redis — Key–Value Data Engine** module: before designing caches, counters, TTLs, or communicating with a Java client, you need to know **what data Redis stores**, **which commands interpret data as numbers**, and **when the client must handle encoding or decoding itself**.
 
-Ví dụ ba key sau đều có `TYPE` là `string`:
+For example, the following three keys all have `TYPE` equal to `string`:
 
 ```redis
 SET demo:string:message "Xin chào Redis"
@@ -24,11 +24,11 @@ TYPE demo:string:views
 TYPE demo:string:json
 ```
 
-Redis **không có kiểu key riêng tên là “Integer” hay “JSON”** trong Redis String của lõi Redis. Nội dung có thể trông giống số hoặc JSON, nhưng ý nghĩa và cách giải mã phụ thuộc vào ứng dụng và lệnh truy cập.
+Redis **does not have a separate key type named "Integer" or "JSON"** within core Redis Strings. The content may look like a number or JSON, but its meaning and decoding depend on the application and the commands used to access it.
 
-## 2. Mô hình dữ liệu: key, value và byte
+## 2. Data Model: Keys, Values, and Bytes
 
-Mỗi key trong Redis có một kiểu dữ liệu. Khi key có kiểu String, giá trị của nó là một **chuỗi byte an toàn với dữ liệu nhị phân** (*binary-safe*). Redis không yêu cầu nội dung là UTF-8 hợp lệ, cũng không tự thêm dấu kết thúc chuỗi kiểu C.
+Every key in Redis has a data type. When a key has type String, its value is a **binary-safe byte sequence**. Redis does not require the content to be valid UTF-8, nor does it automatically append a C-style null terminator.
 
 ```text
 Redis key                           Redis value (type = string)
@@ -37,33 +37,33 @@ demo:string:greeting              ->  [58 69 6E 20 63 68 C3 A0 6F]
 demo:string:counter               ->  [34 32]
 demo:string:blob                  ->  [00 FF 41 7F]
 
-                                  Giá trị là byte; diễn giải do
-                                  lệnh Redis và client quyết định.
+                                  Values are bytes; interpretation is
+                                  decided by Redis commands and clients.
 ```
 
-Trong hình trên, các cặp ký tự là **byte ở hệ thập lục phân**:
+In the diagram above, the character pairs represent **hexadecimal bytes**:
 
-- `58 69 6E 20 63 68 C3 A0 6F` tương ứng văn bản UTF-8 `Xin chào`.
-- `34 32` là hai byte của ký tự `4` và `2`, nên có thể được diễn giải thành số nguyên 42.
-- `00 FF 41 7F` là bốn byte bất kỳ; không nhất thiết tạo thành văn bản UTF-8 hợp lệ.
+- `58 69 6E 20 63 68 C3 A0 6F` corresponds to the UTF-8 text `Xin chào`.
+- `34 32` are the two bytes for the characters `4` and `2`, which can therefore be interpreted as the integer 42.
+- `00 FF 41 7F` are four arbitrary bytes; they do not necessarily form valid UTF-8 text.
 
-**Binary-safe** có nghĩa Redis có thể lưu và trả về byte `0x00` hoặc byte không phải ký tự in được mà không cắt dữ liệu theo dấu kết thúc chuỗi. Nó **không có nghĩa** mọi chương trình hoặc terminal khi hiển thị giá trị đều giải mã được dữ liệu đó. Redis client phải chọn đúng kiểu dữ liệu đầu vào/đầu ra.
+**Binary-safe** means Redis can store and return a `0x00` byte or non-printable bytes without truncating the data at a string terminator. It **does not mean** every program or terminal displaying the value can decode that data. The Redis client must choose the appropriate input/output data type.
 
-### 2.1. Dữ liệu và cách diễn giải là hai tầng khác nhau
+### 2.1. Data and Interpretation Are Two Different Layers
 
-Một key String có thể chứa `"42"`. Khi gọi `GET`, Redis trả về dữ liệu của chuỗi; khi gọi `INCR`, Redis thử **phân tích cùng nội dung** như một số nguyên có dấu. Nếu dữ liệu chứa `"abc"`, lệnh `GET` vẫn hợp lệ nhưng `INCR` báo lỗi.
+A String key might hold `"42"`. When calling `GET`, Redis returns the string's bytes; when calling `INCR`, Redis attempts to **parse the same content** as a signed integer. If the data contains `"abc"`, `GET` still succeeds, whereas `INCR` returns an error.
 
-Tương tự, Redis không kiểm tra cú pháp JSON khi `SET` một chuỗi JSON, và `GET` không chuyển JSON thành object Java. Việc tuần tự hóa/giải tuần tự hóa là trách nhiệm của client hoặc một cơ chế dữ liệu khác được chọn rõ ràng.
+Similarly, Redis does not validate JSON syntax when `SET`ting a JSON string, and `GET` does not deserialize JSON into a Java object. Serialization and deserialization are the responsibility of the client or another explicitly chosen data mechanism.
 
-### 2.2. Giới hạn và chi phí bộ nhớ
+### 2.2. Limits and Memory Overhead
 
-Theo giới hạn mặc định thông dụng của Redis, một giá trị String có kích thước tối đa khoảng **512 MiB**; giới hạn thực tế phụ thuộc phiên bản và cấu hình máy chủ. Đây là **giới hạn kỹ thuật**, không phải kích thước payload được khuyến khích. Với cache có hàng triệu key, mỗi tên key, giá trị và cấu trúc quản lý đều tiêu thụ bộ nhớ; một String lớn còn tăng chi phí truyền mạng, đọc/ghi và sao chép dữ liệu.
+Under common Redis default limits, a single String value has a maximum size of about **512 MiB**; the actual limit depends on the server version and configuration. This is a **technical ceiling**, not a recommended payload size. For a cache with millions of keys, every key name, value, and management structure consumes memory; a large String also increases network transfer, read/write, and data replication costs.
 
-Redis có những **encoding nội bộ** tối ưu cho một số giá trị String như `int`, `embstr` hoặc `raw`, có thể quan sát bằng `OBJECT ENCODING` trong môi trường học tập. Những encoding này có thể thay đổi theo phiên bản và cách Redis xử lý giá trị. Hợp đồng của ứng dụng vẫn là **Redis type = string**; không nên phụ thuộc vào encoding nội bộ để quyết định tên key hay logic nghiệp vụ.
+Redis uses optimized **internal encodings** for certain String values such as `int`, `embstr`, or `raw`, which can be observed using `OBJECT ENCODING` in a learning environment. These encodings can vary across versions and depending on how Redis processes the value. The application contract remains **Redis type = string**; you should not rely on internal encodings to determine key naming or business logic.
 
-## 3. Biểu diễn văn bản: UTF-8, ký tự và byte
+## 3. Representing Text: UTF-8, Characters, and Bytes
 
-### 3.1. Lưu và đọc một chuỗi
+### 3.1. Storing and Reading a String
 
 ```redis
 SET demo:string:text "Xin chào"
@@ -72,42 +72,42 @@ TYPE demo:string:text
 STRLEN demo:string:text
 ```
 
-Nếu terminal và client gửi văn bản theo **UTF-8**, `GET` hiển thị `Xin chào`, `TYPE` trả về `string` và `STRLEN` trả về **9**, dù chuỗi hiển thị có **8 ký tự Unicode**. Lý do: chữ `à` chiếm 2 byte trong UTF-8, còn các ký tự ASCII ở ví dụ chiếm 1 byte.
+If the terminal and client send text in **UTF-8**, `GET` displays `Xin chào`, `TYPE` returns `string`, and `STRLEN` returns **9**, even though the displayed string has **8 Unicode characters**. The reason: the character `à` takes 2 bytes in UTF-8, while the ASCII characters in the example take 1 byte each.
 
-| Khái niệm | Ví dụ `Xin chào` | Điều đo |
+| Concept | Example `Xin chào` | What Is Measured |
 | --- | --- | --- |
-| Chuỗi ký tự người dùng nhìn thấy | `Xin chào` | Văn bản hiển thị |
-| Số Unicode code point | 8 | Các điểm mã Unicode trong chuỗi ví dụ |
-| Số byte UTF-8 | 9 | Kích thước byte mà Redis lưu |
-| `STRLEN key` | 9 | **Số byte** trong giá trị Redis String |
+| Visible character sequence | `Xin chào` | Displayed text |
+| Unicode code point count | 8 | Unicode code points in the example string |
+| UTF-8 byte count | 9 | Byte size stored by Redis |
+| `STRLEN key` | 9 | **Number of bytes** in the Redis String value |
 
-Với emoji, ký tự ghép hoặc dấu Unicode kết hợp, số ký tự người dùng cảm nhận cũng có thể khác số code point. Redis String không định nghĩa các thao tác cắt theo “ký tự” hay “grapheme”; những lệnh thao tác đoạn dữ liệu vận hành theo **vị trí byte**.
+With emojis, composed characters, or Unicode combining marks, the perceived character count can also differ from the number of code points. Redis Strings do not define slicing operations by "character" or "grapheme"; range commands operate by **byte position**.
 
-### 3.2. GETRANGE lấy byte, không lấy ký tự Unicode
+### 3.2. GETRANGE Extracts Bytes, Not Unicode Characters
 
 ```redis
 GETRANGE demo:string:text 0 2
 ```
 
-Lệnh trên lấy ba byte đầu, tương ứng `Xin`. Trong Redis, `GETRANGE key start end` dùng chỉ số byte bắt đầu từ 0, và **bao gồm cả vị trí `end`**. Lệnh hỗ trợ chỉ số âm tính từ cuối giá trị.
+The command above retrieves the first three bytes, corresponding to `Xin`. In Redis, `GETRANGE key start end` uses 0-based byte indices and **includes the `end` position**. The command supports negative indices counted from the end of the value.
 
-Với văn bản UTF-8 có ký tự đa byte, việc cắt giữa ký tự có thể trả về chuỗi byte không giải mã UTF-8 được. Không dùng `GETRANGE` để “lấy 10 chữ đầu” của văn bản tiếng Việt. Hãy lấy toàn bộ giá trị rồi xử lý Unicode ở ứng dụng, hoặc lưu nội dung theo cấu trúc phù hợp với nhu cầu truy vấn.
+For UTF-8 text containing multi-byte characters, slicing in the middle of a character can return a byte sequence that cannot be decoded as valid UTF-8. Do not use `GETRANGE` to "get the first 10 characters" of Vietnamese text. Instead, fetch the entire value and process Unicode in the application, or store the content in a structure suited to the query pattern.
 
-### 3.3. Chuẩn hóa dữ liệu văn bản
+### 3.3. Standardizing Text Data
 
-Để hai client Java, JavaScript hoặc Python cùng đọc được một key String:
+For two clients—Java, JavaScript, or Python—to read the same String key consistently:
 
-1. Thống nhất **UTF-8** cho giá trị văn bản.
-2. Thống nhất cấu trúc nội dung: văn bản thuần, JSON, CSV hoặc định dạng khác.
-3. Quy định cách xử lý giá trị rỗng, ký tự xuống dòng và Unicode normalization nếu chuỗi được so sánh hoặc làm định danh.
-4. Không giả định một giá trị chứa byte bất kỳ là văn bản hợp lệ.
-5. Với JSON, xác định version schema và chiến lược cập nhật vì Redis không tự hiểu từng field của JSON lưu trong String.
+1. Agree on **UTF-8** for text values.
+2. Agree on the content format: plain text, JSON, CSV, or another format.
+3. Define rules for handling empty values, newline characters, and Unicode normalization if strings are compared or used as identifiers.
+4. Never assume a value containing arbitrary bytes is valid text.
+5. For JSON, define schema versioning and an update strategy because Redis does not inherently understand individual fields of JSON stored inside a String.
 
-## 4. Biểu diễn số nguyên bằng Redis String
+## 4. Representing Integers with Redis Strings
 
-Redis String có thể lưu chuỗi biểu diễn số nguyên ở hệ thập phân. Các lệnh `INCR`, `DECR`, `INCRBY` và `DECRBY` biến String thành **bộ đếm nguyên tử** rất tiện dụng.
+Redis Strings can store decimal string representations of integers. The commands `INCR`, `DECR`, `INCRBY`, and `DECRBY` turn a String into a convenient **atomic counter**.
 
-### 4.1. Lưu số và tăng/giảm
+### 4.1. Storing Numbers and Incrementing/Decrementing
 
 ```redis
 SET demo:string:counter 41
@@ -120,9 +120,9 @@ DECRBY demo:string:counter 10
 GET demo:string:counter
 ```
 
-Diễn biến giá trị:
+Value progression:
 
-| Thao tác | Giá trị sau thao tác |
+| Operation | Value After Operation |
 | --- | ---: |
 | `SET ... 41` | 41 |
 | `INCR` | 42 |
@@ -130,17 +130,17 @@ Diễn biến giá trị:
 | `DECR` | 49 |
 | `DECRBY ... 10` | 39 |
 
-Toàn bộ thời gian này, `TYPE demo:string:counter` vẫn là `string`. Kết quả của các lệnh tăng/giảm là giá trị số mới; khi gọi `GET`, giá trị tiếp tục được truyền như nội dung của Redis String.
+Throughout this sequence, `TYPE demo:string:counter` remains `string`. The return value of increment/decrement commands is the new integer value; when calling `GET`, the value continues to be transferred as the contents of a Redis String.
 
-### 4.2. Giới hạn miền giá trị và lỗi chuyển kiểu
+### 4.2. Value Range Limits and Type Conversion Errors
 
-Các phép tăng/giảm số nguyên yêu cầu giá trị hiện có là một **số nguyên có dấu 64 bit hợp lệ**, trong khoảng:
+Integer increment/decrement operations require the existing value to be a **valid 64-bit signed integer**, within the range:
 
 \[
 -2^{63} \leq n \leq 2^{63}-1
 \]
 
-Nếu key chưa tồn tại, `INCR key` coi giá trị ban đầu là 0 rồi tạo key mới có giá trị 1. Nếu key chứa văn bản không phải số nguyên, giá trị có phần thập phân hoặc kết quả vượt giới hạn 64 bit, Redis báo lỗi và không hoàn tất phép tăng/giảm đó.
+If the key does not exist, `INCR key` treats the initial value as 0 and creates a new key with value 1. If the key contains non-integer text, a fractional value, or if the result exceeds the 64-bit limit, Redis returns an error and does not complete the increment/decrement.
 
 ```redis
 SET demo:string:not-number "hello"
@@ -150,11 +150,11 @@ SET demo:string:decimal "1.5"
 INCR demo:string:decimal
 ```
 
-Hai lệnh `INCR` này đều phải được xem là **ca lỗi có chủ đích**, không phải dữ liệu đầu vào hợp lệ. Không dùng `INCR` cho ID có chữ/số trộn lẫn, số có dấu phân tách hàng nghìn hoặc số thực.
+Both `INCR` commands here must be treated as **intentional error cases**, not valid inputs. Do not use `INCR` for alphanumeric IDs, numbers with thousand separators, or floating-point numbers.
 
-### 4.3. Tính nguyên tử của lệnh INCR
+### 4.3. Atomicity of the INCR Command
 
-Giả sử hai request cùng đọc key `views` có giá trị 10 và muốn tăng lên 11. Nếu client triển khai như sau:
+Suppose two requests concurrently read the key `views` with value 10 and want to increment it to 11. If clients implement this as:
 
 ```text
 Client A: GET views -> 10
@@ -163,7 +163,7 @@ Client A: SET views 11
 Client B: SET views 11
 ```
 
-Kết quả cuối là 11, làm mất một lượt tăng. Nếu cả hai gọi `INCR views`, Redis thực thi từng lệnh một cách nguyên tử, nên sau hai lần tăng thành công giá trị là 12.
+The final result is 11, losing one increment. If both call `INCR views`, Redis executes each command atomically, so after two successful increments the value is 12.
 
 ```redis
 SET demo:string:views 10
@@ -172,15 +172,15 @@ INCR demo:string:views
 GET demo:string:views
 ```
 
-Kết quả cuối trong ví dụ này là `12`.
+The final result in this example is `12`.
 
-**Giới hạn của tính nguyên tử:** mỗi lệnh `INCR` là nguyên tử trên một Redis instance thực thi nó, nhưng một quy trình nhiều lệnh như “INCR rồi EXPIRE” chưa tự động nguyên tử. Nếu phải cập nhật đồng thời nhiều key, kiểm tra điều kiện hoặc gắn TTL không có khoảng trống, cần thiết kế transaction, Lua script hoặc cơ chế phù hợp. `INCR` cũng không tự mang ý nghĩa idempotent: gửi lại cùng một yêu cầu sau lỗi mạng có thể tăng thêm lần nữa.
+**Limits of atomicity:** each `INCR` command is atomic on the single Redis instance executing it, but a multi-command workflow such as "INCR then EXPIRE" is not automatically atomic. If you need to update multiple keys simultaneously, check conditions, or attach a TTL without a race gap, you must design a transaction, Lua script, or other appropriate mechanism. `INCR` is also not inherently idempotent: retrying the same request after a network error can increment the counter a second time.
 
-## 5. Biểu diễn số thực và tiền tệ
+## 5. Representing Floating-Point Numbers and Currency
 
 ### 5.1. INCRBYFLOAT
 
-Redis hỗ trợ tăng một giá trị số thực được biểu diễn trong String bằng `INCRBYFLOAT`:
+Redis supports incrementing a floating-point value represented in a String using `INCRBYFLOAT`:
 
 ```redis
 SET demo:string:measurement "1.5"
@@ -188,13 +188,13 @@ INCRBYFLOAT demo:string:measurement 0.25
 GET demo:string:measurement
 ```
 
-Trong ví dụ, kết quả có thể đọc là `1.75`. Khác với `INCR`, lệnh `INCRBYFLOAT` phân tích đầu vào như số thực; nó không tạo ra một “Redis Float type” riêng.
+In this example, the result can be read as `1.75`. Unlike `INCR`, `INCRBYFLOAT` parses the input as a floating-point number; it does not create a separate "Redis Float type."
 
-Phép tính số thực **không phù hợp cho những bài toán đòi hỏi số thập phân chính xác tuyệt đối**, đặc biệt là kế toán và tiền tệ, do vấn đề biểu diễn/làm tròn số thực và cách ứng dụng diễn giải kết quả. Đừng dùng Redis String với số thực để thay thế hệ thống sổ cái hay giao dịch tài chính.
+Floating-point arithmetic **is not suitable for problems requiring exact decimal precision**, especially accounting and currency, due to floating-point representation/rounding issues and how applications interpret results. Do not use Redis Strings with floating-point numbers as a substitute for a financial ledger or transaction system.
 
-### 5.2. Lưu tiền bằng số nguyên theo đơn vị nhỏ nhất
+### 5.2. Storing Money as Integers in the Smallest Currency Unit
 
-Với các phép tính đơn giản cần tránh phần lẻ số thực, có thể biểu diễn số tiền dưới dạng **số nguyên theo đơn vị nhỏ nhất mà nghiệp vụ quy định**, chẳng hạn số đồng Việt Nam hoặc số cent:
+For simple calculations where floating-point fractions must be avoided, monetary amounts can be represented as **integers in the smallest unit defined by business rules**, such as Vietnamese dong or cents:
 
 ```redis
 SET demo:string:cart:total-vnd 250000
@@ -202,34 +202,34 @@ INCRBY demo:string:cart:total-vnd 15000
 GET demo:string:cart:total-vnd
 ```
 
-Kết quả là `265000`, tức 265.000 VND nếu hợp đồng dữ liệu quy định đơn vị là đồng. Với số tiền nhiều loại tiền tệ, cần đưa currency và quy tắc làm tròn vào hợp đồng rõ ràng. Không áp dụng cách này để thay thế kiểm soát tính nhất quán khi có hoàn tiền, đồng thời cập nhật nhiều khoản hoặc yêu cầu audit.
+The result is `265000`, meaning 265,000 VND if the data contract specifies the unit as dong. For multi-currency amounts, the currency and rounding rules must be explicitly included in the contract. Do not use this approach to replace consistency controls when handling refunds, simultaneous multi-account updates, or audit requirements.
 
-## 6. Biểu diễn dữ liệu nhị phân (binary)
+## 6. Representing Binary Data
 
-### 6.1. Giá trị String không bắt buộc là text
+### 6.1. String Values Do Not Have to Be Text
 
-Một Redis String có thể chứa các byte như:
+A Redis String can hold bytes such as:
 
 ```text
 00 FF 41 7F C0
 ```
 
-Đây là 5 byte, bao gồm `00` (*NUL*) và `FF` không phải byte UTF-8 đơn lẻ hợp lệ. Redis vẫn lưu, đọc và đếm độ dài đúng như dữ liệu đầu vào. Tuy nhiên, nếu client ép các byte này sang UTF-8 `String` của Java, có thể xảy ra ký tự thay thế hoặc mất khả năng khôi phục byte gốc.
+These are 5 bytes, including `00` (*NUL*) and `FF`, which is not a valid standalone UTF-8 byte. Redis still stores, reads, and counts the length exactly as the input bytes were provided. However, if a client forces these bytes into a Java UTF-8 `String`, replacement characters may be inserted or the original bytes may become unrecoverable.
 
-**Nguyên tắc:** dữ liệu là văn bản thì dùng codec văn bản với UTF-8; dữ liệu nhị phân thì dùng API **`byte[]` → `byte[]`** hoặc codec nhị phân tương ứng trong Redis client. Khi cần hiển thị dữ liệu nhị phân trong log, có thể mã hóa để hiển thị bằng Base64 hoặc hex; đây chỉ là cách biểu diễn phục vụ truyền/hiển thị, không phải yêu cầu của Redis.
+**Rule:** for text data, use a text codec with UTF-8; for binary data, use a **`byte[]` → `byte[]`** API or the corresponding binary codec in the Redis client. When binary data needs to be displayed in logs, it can be encoded as Base64 or hex for display; this is purely a representation for transmission/logging, not a Redis requirement.
 
-### 6.2. STRLEN, GETRANGE, SETRANGE và APPEND
+### 6.2. STRLEN, GETRANGE, SETRANGE, and APPEND
 
-Redis cung cấp một số thao tác trên byte của String:
+Redis provides several byte-level operations on Strings:
 
-| Lệnh | Ý nghĩa | Lưu ý |
+| Command | Meaning | Notes |
 | --- | --- | --- |
-| `STRLEN key` | Độ dài **byte** của giá trị String | Không đếm Unicode character |
-| `GETRANGE key start end` | Đọc đoạn byte, gồm cả hai đầu | Có thể cắt giữa mã UTF-8 |
-| `SETRANGE key offset value` | Ghi đè byte từ vị trí `offset` | Có thể phá cấu trúc văn bản/mã hóa |
-| `APPEND key value` | Nối thêm byte vào cuối | Trả về độ dài byte mới |
+| `STRLEN key` | Length of the String value in **bytes** | Does not count Unicode characters |
+| `GETRANGE key start end` | Reads a byte slice, inclusive at both ends | May split a multi-byte UTF-8 character |
+| `SETRANGE key offset value` | Overwrites bytes starting at `offset` | May corrupt text/encoding structure |
+| `APPEND key value` | Appends bytes to the end | Returns the new byte length |
 
-Ví dụ với giá trị chỉ dùng ASCII:
+Example with an ASCII-only value:
 
 ```redis
 SET demo:string:bytes "ABCD"
@@ -241,18 +241,18 @@ APPEND demo:string:bytes "!"
 GET demo:string:bytes
 ```
 
-Diễn biến:
+Progression:
 
-1. `STRLEN` trả về 4.
-2. `GETRANGE ... 1 2` trả về `BC`.
-3. `SETRANGE ... 2 "xy"` đổi giá trị thành `ABxy`.
-4. `APPEND ... "!"` đổi giá trị thành `ABxy!` và trả về độ dài mới 5.
+1. `STRLEN` returns 4.
+2. `GETRANGE ... 1 2` returns `BC`.
+3. `SETRANGE ... 2 "xy"` changes the value to `ABxy`.
+4. `APPEND ... "!"` changes the value to `ABxy!` and returns the new length 5.
 
-Nếu `SETRANGE` ghi bắt đầu tại offset vượt xa độ dài hiện có, Redis có thể phải lấp các byte ở giữa bằng byte 0. Một offset rất lớn có thể tạo giá trị lớn ngoài ý muốn, tiêu tốn bộ nhớ. Không coi `SETRANGE` là API ghép chuỗi theo vị trí ký tự.
+If `SETRANGE` writes starting at an offset well beyond the current length, Redis pads the intervening bytes with zero bytes (`0x00`). A very large offset can unexpectedly create a huge value, consuming memory. Do not treat `SETRANGE` as a character-indexed string splicing API.
 
-### 6.3. Bitmap trên nền Redis String
+### 6.3. Bitmaps on Top of Redis Strings
 
-Các lệnh thao tác bit như `SETBIT`, `GETBIT` và `BITCOUNT` làm việc trên các bit trong giá trị String. Điều này giúp lưu cờ nhỏ gọn, chẳng hạn đánh dấu hoạt động theo chỉ số đã biết.
+Bit manipulation commands such as `SETBIT`, `GETBIT`, and `BITCOUNT` operate on the individual bits of a String value. This enables compact flag storage, such as tracking activity by a known index.
 
 ```redis
 SETBIT demo:string:flags 0 1
@@ -263,64 +263,64 @@ BITCOUNT demo:string:flags
 STRLEN demo:string:flags
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Offset bit bắt đầu từ 0; bit 0 là bit có trọng số cao nhất của byte đầu tiên.
-- Hai bit được bật nên `BITCOUNT` trả về 2.
-- Vì cả hai bit nằm trong byte đầu tiên, `STRLEN` trả về 1.
-- Giá trị String lúc này chứa byte `0x81`, **không phải** văn bản `"10000001"` gồm 8 byte.
+- Bit offsets start at 0; bit 0 is the most significant bit of the first byte.
+- Two bits are set, so `BITCOUNT` returns 2.
+- Since both bits lie within the first byte, `STRLEN` returns 1.
+- The String value now holds the byte `0x81`, **not** the 8-byte text `"10000001"`.
 
-Bitmap tiết kiệm dung lượng khi các chỉ số có phạm vi rõ ràng. Nhưng nếu đặt một bit ở offset cực lớn, Redis có thể cần cấp phát nhiều byte nằm giữa, khiến bộ nhớ tăng đột ngột. Bitmap cũng không tự quản lý mapping từ user ID rời rạc sang offset; ứng dụng cần thiết kế phần đó.
+Bitmaps save space when indices fall within a well-defined range. However, setting a bit at a huge offset forces Redis to allocate all intervening bytes, causing a sudden memory spike. Bitmaps also do not automatically manage mappings from sparse user IDs to offsets; the application must design that mapping.
 
-## 7. Nhóm lệnh thao tác String quan trọng
+## 7. Key String Manipulation Commands
 
-| Lệnh | Nhiệm vụ | Giá trị trả về / đặc điểm |
+| Command | Purpose | Return Value / Characteristics |
 | --- | --- | --- |
-| `SET key value` | Tạo hoặc thay thế toàn bộ giá trị | Thông thường trả về `OK`; thay nội dung bất kể dữ liệu cũ |
-| `GET key` | Đọc giá trị String | Giá trị nếu tồn tại; nil nếu thiếu key |
-| `MSET key value [key value ...]` | Ghi nhiều cặp key/giá trị | Từng giá trị là String; có quy tắc về multi-key trong Cluster |
-| `MGET key [key ...]` | Đọc nhiều giá trị | Trả về danh sách theo thứ tự key yêu cầu |
-| `STRLEN key` | Đếm byte | Trả về độ dài theo byte |
-| `APPEND key value` | Nối thêm nội dung | Trả về độ dài mới theo byte |
-| `GETRANGE key start end` | Đọc một dải byte | Vị trí `end` được bao gồm |
-| `SETRANGE key offset value` | Ghi đè byte trong giá trị | Có thể mở rộng nội dung bằng byte 0 |
-| `INCR` / `DECR` | Tăng/giảm 1 | Chỉ dành cho biểu diễn số nguyên hợp lệ |
-| `INCRBY` / `DECRBY` | Tăng/giảm theo lượng nguyên | Phép tăng giảm nguyên tử cho một key |
-| `INCRBYFLOAT` | Tăng số thực | Thận trọng với yêu cầu chính xác thập phân |
-| `SETBIT` / `GETBIT` / `BITCOUNT` | Thao tác bit | Các offset biểu thị vị trí bit trong String |
-| `TYPE key` | Kiểm tra kiểu Redis của key | Trả về `string`, `hash`, `none`, v.v. |
+| `SET key value` | Creates or replaces the entire value | Typically returns `OK`; replaces content regardless of old data |
+| `GET key` | Reads a String value | Value if present; nil if key is missing |
+| `MSET key value [key value ...]` | Writes multiple key/value pairs | Each value is a String; subject to multi-key rules in Cluster |
+| `MGET key [key ...]` | Reads multiple values | Returns a list in the order of requested keys |
+| `STRLEN key` | Counts bytes | Returns length in bytes |
+| `APPEND key value` | Appends content | Returns new length in bytes |
+| `GETRANGE key start end` | Reads a byte range | `end` position is inclusive |
+| `SETRANGE key offset value` | Overwrites bytes within a value | Can extend content with zero bytes |
+| `INCR` / `DECR` | Increments/decrements by 1 | Only for valid integer representations |
+| `INCRBY` / `DECRBY` | Increments/decrements by an integer amount | Atomic increment/decrement for a single key |
+| `INCRBYFLOAT` | Increments a floating-point number | Use caution when exact decimal precision is required |
+| `SETBIT` / `GETBIT` / `BITCOUNT` | Bit operations | Offsets denote bit positions within the String |
+| `TYPE key` | Checks the Redis type of a key | Returns `string`, `hash`, `none`, etc. |
 
-Các lệnh `GET`, `APPEND` và lệnh thao tác byte kỳ vọng kiểu String; nếu key đang chứa Hash, List hoặc kiểu khác, Redis có thể báo `WRONGTYPE`. Lệnh `SET` có khả năng thay thế toàn bộ giá trị và cả kiểu cũ của key, nên cần đặc biệt chú ý khi nhiều phần ứng dụng dùng chung tên.
+Commands like `GET`, `APPEND`, and byte-level commands expect the String type; if the key currently holds a Hash, List, or another type, Redis returns a `WRONGTYPE` error. `SET` can replace both the entire value and the key's previous type, so special care is needed when multiple parts of an application share key names.
 
-**Lưu ý Redis Cluster:** một số lệnh đa key như `MGET`/`MSET` phải tuân thủ yêu cầu về hash slot của phiên bản/cluster. Không giả định mọi key có chung prefix sẽ cùng slot; nếu thật sự cần thao tác đa key, phải cân nhắc hash tag và phân bố tải. Với đường xử lý thông thường, thiết kế khóa theo thực thể và truy cập đúng key thường rõ ràng hơn.
+**Redis Cluster note:** multi-key commands such as `MGET`/`MSET` must satisfy the cluster/version hash slot requirements. Do not assume all keys sharing a prefix land in the same slot; if multi-key operations are genuinely required, consider hash tags and load distribution. For standard request paths, designing keys per entity and accessing the specific key directly is usually clearer.
 
-## 8. Ghi String và quản lý TTL
+## 8. Writing Strings and Managing TTL
 
-String thường được dùng cho cache hoặc giá trị tạm thời; vì thế cách ghi giá trị liên quan trực tiếp đến thời hạn dữ liệu.
+Strings are frequently used for caches or temporary values; therefore, how values are written directly affects data expiration.
 
 ```redis
 SET demo:string:cache:p104 "cached-product" EX 300
 TTL demo:string:cache:p104
 ```
 
-`EX 300` đặt thời hạn 300 giây **trong cùng một lệnh SET**, tránh tình huống ứng dụng ghi xong rồi lỗi trước khi gọi `EXPIRE`. Nếu cần mili giây, dùng `PX milliseconds`.
+`EX 300` sets a 300-second expiration **within the same `SET` command**, avoiding the scenario where the application writes the key and fails before calling `EXPIRE`. If milliseconds are needed, use `PX milliseconds`.
 
-Các biến thể hữu ích:
+Useful variants:
 
 ```redis
 SET demo:string:token:once "issued" NX EX 60
 SET demo:string:cache:p104 "updated-product" KEEPTTL
 ```
 
-| Tùy chọn `SET` | Ý nghĩa |
+| `SET` Option | Meaning |
 | --- | --- |
-| `EX seconds` | Tạo thời hạn tương đối theo giây |
-| `PX milliseconds` | Tạo thời hạn tương đối theo mili giây |
-| `NX` | Chỉ ghi nếu key chưa tồn tại |
-| `XX` | Chỉ ghi nếu key đã tồn tại |
-| `KEEPTTL` | Giữ thời hạn đang có của key khi thay giá trị |
+| `EX seconds` | Sets a relative expiration in seconds |
+| `PX milliseconds` | Sets a relative expiration in milliseconds |
+| `NX` | Only writes if the key does not exist |
+| `XX` | Only writes if the key already exists |
+| `KEEPTTL` | Preserves the key's existing expiration when replacing the value |
 
-Một lệnh `SET key value` thông thường **xóa TTL hiện có** của key nếu không dùng tùy chọn đặt hoặc giữ TTL phù hợp. Trái lại, `INCR`, `APPEND` hay `SETRANGE` làm thay đổi nội dung key mà thông thường **giữ TTL đã có**. Ví dụ:
+A plain `SET key value` command **removes the existing TTL** of a key unless an option to set or preserve TTL is used. Conversely, `INCR`, `APPEND`, and `SETRANGE` modify the key's contents while normally **preserving the existing TTL**. For example:
 
 ```redis
 SET demo:string:counter:ttl 0 EX 60
@@ -330,44 +330,44 @@ SET demo:string:counter:ttl 10
 TTL demo:string:counter:ttl
 ```
 
-`TTL` sau `INCR` vẫn là số giây còn lại; sau lệnh `SET` cuối, nếu key tồn tại và không được gắn lại expiration, `TTL` trả về `-1`. Giá trị `-2` nghĩa là key không tồn tại. Đây là các trạng thái khác nhau.
+`TTL` after `INCR` still shows the remaining seconds; after the final `SET`, because the key exists without an expiration attached, `TTL` returns `-1`. A value of `-2` means the key does not exist. These represent distinct states.
 
-Khi muốn đếm sự kiện trong cửa sổ 60 giây, một quy trình `INCR` rồi `EXPIRE` gửi thành hai lệnh có thể để lại key không TTL nếu client lỗi giữa chừng. Cần chọn giao dịch/script hoặc quy trình tạo key và đặt TTL có tính nguyên tử theo yêu cầu nghiệp vụ. Đừng mặc định rằng mọi lần tăng bộ đếm phải gia hạn TTL vì như vậy có thể biến cửa sổ cố định thành cửa sổ trượt.
+When counting events within a 60-second window, sending `INCR` and `EXPIRE` as two separate commands can leave a key with no TTL if the client fails in between. Choose a transaction/script or an atomic key-creation-and-TTL workflow aligned with business requirements. Do not assume every counter increment should renew the TTL, as doing so turns a fixed window into a sliding window.
 
-## 9. Thiết kế biểu diễn nào cho từng bài toán?
+## 9. Which Representation Fits Each Problem?
 
-String là lựa chọn phù hợp khi có một giá trị có thể đọc/ghi nguyên khối hoặc một counter/bitmap đơn giản. Nhưng việc lưu mọi thông tin thành một JSON String có thể gây chi phí cập nhật và tranh chấp không cần thiết.
+A String is a good fit when a value can be read/written as a whole or for a simple counter/bitmap. However, storing all information as a single JSON String can introduce unnecessary update overhead and contention.
 
-| Bài toán | Cách biểu diễn String khả thi | Khi nào cân nhắc kiểu/cấu trúc khác? |
+| Problem | Viable String Representation | When to Consider Another Type/Structure? |
 | --- | --- | --- |
-| Cache mô tả sản phẩm | String chứa JSON đã được tuần tự hóa | Khi cần cập nhật từng trường thường xuyên, cân nhắc Hash hoặc khả năng JSON chuyên dụng |
-| Số lượt xem | String chứa số nguyên, cập nhật bằng `INCR` | Khi cần tổng hợp phân tán/kiểm toán, bổ sung luồng sự kiện hoặc nguồn dữ liệu bền |
-| Trạng thái bật/tắt một tính năng | String `"on"` / `"off"` hoặc `"1"` / `"0"` | Nhiều cờ theo ID có thể phù hợp bitmap |
-| Mã phản hồi nhỏ dạng nhị phân | String chứa byte[] | Blob lớn nên cân nhắc object storage và chỉ cache metadata/định danh |
-| Hồ sơ có nhiều trường cập nhật độc lập | JSON String nếu luôn cập nhật nguyên khối | Hash cho field riêng, hoặc giải pháp phù hợp với truy vấn |
-| Danh sách sự kiện thay đổi liên tục | Có thể encode toàn bộ rồi `SET` nhưng kém hiệu quả | Stream/List thường phù hợp hơn |
-| Tập ID cần thao tác membership | Có thể serialize vào String nhưng phải đọc/ghi cả tập | Set phù hợp hơn cho `SISMEMBER`/`SADD` |
+| Product description cache | String holding serialized JSON | When individual fields need frequent updates, consider Hash or dedicated JSON capabilities |
+| View count | String holding an integer, updated via `INCR` | When distributed aggregation/auditing is needed, supplement with an event stream or durable store |
+| Feature toggle state | String `"on"` / `"off"` or `"1"` / `"0"` | Many flags indexed by ID may suit a bitmap |
+| Small binary response payload | String holding `byte[]` | For large blobs, consider object storage and cache only metadata/identifiers |
+| Profile with multiple independently updated fields | JSON String if always updated as a whole | Hash for individual fields, or a query-appropriate solution |
+| Continuously changing event list | Could encode the whole list and `SET`, but inefficient | Stream/List is usually more appropriate |
+| Set of IDs needing membership checks | Could serialize into a String, but requires full read/write | Set is more suitable for `SISMEMBER`/`SADD` |
 
-### 9.1. JSON trong String không tự biến thành cấu trúc truy vấn
+### 9.1. JSON Inside a String Does Not Become a Queryable Structure
 
-Ví dụ:
+Example:
 
 ```redis
 SET demo:string:product:p104 "{\"id\":\"p104\",\"price\":250000,\"stock\":7}"
 GET demo:string:product:p104
 ```
 
-Redis lõi coi đây là **một giá trị byte**. Muốn đổi `stock`, ứng dụng thường phải đọc JSON, phân tích cú pháp, sửa trường và ghi lại toàn bộ giá trị. Nếu hai client cùng đọc rồi ghi đè, cập nhật của một client có thể mất. Có thể dùng kiểm soát đồng thời như `WATCH`/`MULTI`/`EXEC` hoặc chọn Hash khi các field độc lập thực sự là trọng tâm. Không trộn lẫn mô hình “JSON String” với lệnh chuyên biệt của module RedisJSON nếu chưa xác định có dùng module đó.
+Core Redis treats this as **a single byte value**. To change `stock`, the application typically has to read the JSON, parse it, modify the field, and write back the entire value. If two clients read and overwrite concurrently, one client's update can be lost. You can use concurrency controls such as `WATCH`/`MULTI`/`EXEC` or choose a Hash when independent fields are the primary access pattern. Do not confuse the "JSON String" pattern with specialized commands from the RedisJSON module unless that module is explicitly in use.
 
-### 9.2. Chọn kích thước phù hợp
+### 9.2. Choosing an Appropriate Size
 
-Giá trị String quá lớn làm tăng lượng dữ liệu truyền trong một `GET` hoặc `SET`, có thể ảnh hưởng độ trễ, bộ nhớ tạm của client, replication và hoạt động persistence. Vì Redis chủ yếu phục vụ truy cập tốc độ cao trong bộ nhớ, một blob hàng trăm megabyte hiếm khi là cấu trúc cache tốt. Tách dữ liệu, chỉ lưu ID/URL đến object storage, hoặc chọn giải pháp lưu trữ thích hợp nếu ứng dụng phải xử lý file lớn.
+Oversized String values increase the amount of data transferred in a single `GET` or `SET`, which can impact latency, client buffers, replication, and persistence operations. Because Redis primarily serves high-speed in-memory access, a blob of hundreds of megabytes is rarely a good cache design. Split the data, store only an ID/URL pointing to object storage, or choose an appropriate storage system when handling large files.
 
-## 10. Java: xử lý String văn bản, số và byte[] với Jedis
+## 10. Java: Handling Text Strings, Numbers, and `byte[]` with Jedis
 
-Trong Java, `String` là văn bản Unicode, còn `byte[]` là một mảng byte. Khi lưu binary vào Redis String, cần sử dụng đúng overload của thư viện Redis để không phải chuyển binary qua văn bản.
+In Java, `String` represents Unicode text, whereas `byte[]` is a byte array. When storing binary data in a Redis String, use the proper overload in the Redis library so binary bytes are not converted through text encoding.
 
-Ví dụ dưới đây dùng **Jedis** với Redis chạy cục bộ trong môi trường thực hành. Dự án cần có dependency Jedis phù hợp; khi kết nối tới hệ thống thật phải cấu hình địa chỉ, xác thực, TLS và pooling theo môi trường.
+The example below uses **Jedis** with a local Redis instance in a practice environment. The project must include an appropriate Jedis dependency; when connecting to a real system, configure host address, authentication, TLS, and pooling according to the environment.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -377,7 +377,7 @@ import redis.clients.jedis.Jedis;
 public class RedisStringExamples {
     public static void main(String[] args) {
         try (Jedis jedis = new Jedis("localhost", 6379)) {
-            // 1. Van ban UTF-8
+            // 1. UTF-8 text
             String textKey = "demo:string:java:text";
             String greeting = "Xin chào Redis";
             jedis.set(textKey, greeting);
@@ -388,13 +388,13 @@ public class RedisStringExamples {
             System.out.println("Java UTF-8 bytes = " + utf8.length);
             System.out.println("Redis byte length = " + jedis.strlen(textKey));
 
-            // 2. So nguyen: Redis String duoc dien giai nhu counter
+            // 2. Integer: Redis String interpreted as a counter
             String counterKey = "demo:string:java:counter";
             jedis.set(counterKey, "41");
             long next = jedis.incr(counterKey);
             System.out.println("Next = " + next); // 42
 
-            // 3. Byte bat ky: giu nguyen byte 0x00 va 0xFF
+            // 3. Arbitrary bytes: preserve 0x00 and 0xFF bytes intact
             byte[] binaryKey =
                     "demo:string:java:binary".getBytes(StandardCharsets.UTF_8);
             byte[] payload = new byte[] {0x00, (byte) 0xFF, 0x41, 0x7F};
@@ -410,56 +410,56 @@ public class RedisStringExamples {
 }
 ```
 
-Ở ví dụ trên, `jedis.set(String, String)` và `jedis.get(String)` phù hợp với văn bản; `jedis.set(byte[], byte[])` và `jedis.get(byte[])` phù hợp khi cần bảo toàn byte gốc. Các API cụ thể có thể khác nhau theo phiên bản Jedis và cấu hình codec; hãy đối chiếu phiên bản thư viện thực tế khi tích hợp.
+In this example, `jedis.set(String, String)` and `jedis.get(String)` are suitable for text; `jedis.set(byte[], byte[])` and `jedis.get(byte[])` are suitable when original bytes must be preserved. Specific APIs may vary by Jedis version and codec configuration; consult the actual library version documentation when integrating.
 
-### 10.1. Khác biệt giữa String.length() và byte length
+### 10.1. Difference Between `String.length()` and Byte Length
 
 ```java
 String message = "Xin chào";
-System.out.println(message.length()); // 8 UTF-16 code units trong vi du nay
+System.out.println(message.length()); // 8 UTF-16 code units in this example
 System.out.println(
     message.getBytes(StandardCharsets.UTF_8).length
 ); // 9 bytes
 ```
 
-Java `String.length()` đo số **UTF-16 code unit**, không phải số byte UTF-8. Với một emoji nằm ngoài BMP, số UTF-16 code unit thường là 2 dù đó là một Unicode code point. Không lấy `String.length()` làm kích thước payload Redis nếu cần so sánh với `STRLEN`.
+Java `String.length()` measures the number of **UTF-16 code units**, not the number of UTF-8 bytes. For an emoji outside the BMP, the UTF-16 code unit count is typically 2 even though it is a single Unicode code point. Do not use `String.length()` as the Redis payload size when comparing against `STRLEN`.
 
-### 10.2. Vì sao không ép nhị phân sang UTF-8?
+### 10.2. Why Not Force Binary Data Through UTF-8?
 
 ```java
 byte[] raw = new byte[] {(byte) 0xFF, 0x00, 0x41};
 
-// Tranh cach chuyen doi nay khi muc tieu la giu nguyen binary:
+// Avoid this conversion when the goal is preserving binary data:
 String decoded = new String(raw, StandardCharsets.UTF_8);
 
-// Neu phai luu raw, gui truc tiep raw bang API nhan byte[].
+// To store raw bytes, pass raw directly using the byte[] API.
 ```
 
-Byte `0xFF` đứng riêng không hợp lệ trong UTF-8. Java có thể thay byte không hợp lệ bằng ký tự thay thế khi giải mã; mã hóa trở lại sẽ không khôi phục byte `0xFF` nguyên vẹn. Với binary, phải dùng byte[] end-to-end hoặc một cách mã hóa thuận nghịch như Base64 nếu hệ thống trung gian chỉ chấp nhận text.
+A standalone `0xFF` byte is invalid in UTF-8. Java may replace invalid bytes with a replacement character during decoding; encoding back will not restore the `0xFF` byte intact. For binary data, use `byte[]` end-to-end or a reversible encoding such as Base64 if an intermediate system only accepts text.
 
-## 11. Sai lầm thường gặp trong ứng dụng
+## 11. Common Application Pitfalls
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 | --- | --- | --- |
-| Coi `STRLEN` là số ký tự | Sai độ dài văn bản có dấu/emoji | Dùng thư viện Unicode của ngôn ngữ để đếm ký tự; `STRLEN` chỉ để đo byte |
-| `GETRANGE` theo vị trí ký tự Unicode | Cắt giữa byte của một ký tự, dữ liệu khó giải mã | Cắt chuỗi trên client theo đúng quy tắc Unicode |
-| Gửi binary thông qua Java String UTF-8 | Có thể mất byte gốc | Dùng API byte[] hoặc codec nhị phân |
-| Dùng `INCR` trên `"1.5"` hoặc `"abc"` | Redis báo lỗi chuyển kiểu | Chọn lệnh/kiểu dữ liệu phù hợp |
-| Dùng `GET` rồi `SET` để tăng counter | Mất cập nhật khi có nhiều client | Dùng `INCR` / `INCRBY` |
-| Dùng `INCRBYFLOAT` để xử lý tiền cần chính xác | Có nguy cơ sai khác do biểu diễn số thực | Lưu đơn vị nguyên nhỏ nhất và thiết kế kiểm soát giao dịch |
-| `SET` giá trị mới mà bỏ quên TTL | Key tồn tại lâu hơn dự kiến | `SET ... EX/PX` hoặc `KEEPTTL` theo chính sách |
-| Lưu cả cấu trúc lớn dưới dạng JSON String và cập nhật liên tục | Phải ghi lại toàn bộ, dễ mất cập nhật | Xem xét Hash, transaction hoặc mô hình dữ liệu khác |
-| Đặt một bit ở offset khổng lồ | Redis phải cấp phát một chuỗi byte lớn | Kiểm tra giới hạn chỉ số và mapping ID → offset |
-| Tưởng String là văn bản UTF-8 bắt buộc | Truy vấn/hiển thị sai dữ liệu nhị phân | Phân biệt nội dung byte với codec của client |
-| Đặt key thiếu namespace hoặc chứa thông tin nhạy cảm | Va chạm, khó vận hành và có thể lộ dữ liệu | Định nghĩa prefix theo dịch vụ và không đưa bí mật vào tên key |
+| Treating `STRLEN` as character count | Wrong length for accented text or emojis | Use the language's Unicode library to count characters; `STRLEN` only measures bytes |
+| Using `GETRANGE` with Unicode character positions | Splits a multi-byte character, making data un-decodable | Slice strings on the client using proper Unicode rules |
+| Sending binary data through a UTF-8 Java String | May corrupt/lose original bytes | Use `byte[]` APIs or a binary codec |
+| Using `INCR` on `"1.5"` or `"abc"` | Redis returns a conversion error | Choose the appropriate command/data type |
+| Using `GET` then `SET` to increment a counter | Lost updates under concurrent clients | Use `INCR` / `INCRBY` |
+| Using `INCRBYFLOAT` for exact monetary calculations | Risk of discrepancy from floating-point representation | Store the smallest integer unit and design transaction controls |
+| Calling `SET` for a new value without preserving TTL | Key lives longer than intended | Use `SET ... EX/PX` or `KEEPTTL` per policy |
+| Storing a large structure as a JSON String with frequent updates | Requires full rewrites, prone to lost updates | Consider Hash, transactions, or another data model |
+| Setting a bit at an enormous offset | Redis allocates a massive byte array | Validate index bounds and ID → offset mapping |
+| Assuming String requires valid UTF-8 text | Misreading or misdisplaying binary data | Distinguish raw byte content from client codecs |
+| Defining keys without namespaces or embedding sensitive info | Collisions, operational difficulty, and potential data exposure | Define service prefixes and never put secrets in key names |
 
-**Lưu ý bảo mật:** binary-safe không đồng nghĩa với mã hóa. Nếu lưu token, session hoặc payload nhạy cảm trong Redis String, cần quản lý xác thực/ủy quyền, kết nối an toàn, cách ly dữ liệu và vòng đời phù hợp. Mã hóa dữ liệu nhạy cảm khi lưu trữ phải được quyết định theo mô hình đe dọa; chỉ đổi sang Base64 không bảo vệ bí mật.
+**Security note:** binary-safe does not mean encrypted. If storing tokens, sessions, or sensitive payloads in Redis Strings, manage authentication/authorization, secure connections, data isolation, and appropriate lifecycles. Encrypting sensitive data at rest must be decided based on the threat model; merely encoding as Base64 does not protect secrets.
 
-## 12. Bài thực hành trên Redis CLI
+## 12. Hands-On Practice with Redis CLI
 
-Chạy trên Redis phục vụ học tập, dùng prefix `demo:string:lab:` để phân biệt với dữ liệu khác. Các kết quả dự kiến giả định không có client khác ghi đè vào các key này.
+Run against a learning Redis instance using the `demo:string:lab:` prefix to separate from other data. Expected results assume no other clients overwrite these keys.
 
-### Bài 1: so sánh byte và văn bản
+### Exercise 1: Comparing Bytes and Text
 
 ```redis
 SET demo:string:lab:text "Xin chào"
@@ -468,9 +468,9 @@ STRLEN demo:string:lab:text
 GETRANGE demo:string:lab:text 0 2
 ```
 
-**Kết quả mong đợi:** `GET` hiển thị `Xin chào` nếu môi trường dùng UTF-8; `STRLEN` trả 9; `GETRANGE` trả `Xin`. Nếu kết quả hiển thị khác, kiểm tra mã hóa ký tự của terminal và client.
+**Expected result:** `GET` displays `Xin chào` if the environment uses UTF-8; `STRLEN` returns 9; `GETRANGE` returns `Xin`. If the output differs, check the character encoding of the terminal and client.
 
-### Bài 2: số nguyên và tính nguyên tử
+### Exercise 2: Integers and Atomicity
 
 ```redis
 SET demo:string:lab:counter 10
@@ -481,9 +481,9 @@ GET demo:string:lab:counter
 TYPE demo:string:lab:counter
 ```
 
-**Kết quả mong đợi:** giá trị cuối là `13`, kiểu vẫn là `string`. Hãy giải thích vì sao không cần gọi `GET` và `SET` giữa các lệnh tăng/giảm.
+**Expected result:** the final value is `13`, and the type remains `string`. Explain why calling `GET` and `SET` between increment/decrement commands is unnecessary.
 
-### Bài 3: phân biệt String số và String văn bản
+### Exercise 3: Distinguishing Numeric Strings and Text Strings
 
 ```redis
 SET demo:string:lab:word "hello"
@@ -491,9 +491,9 @@ GET demo:string:lab:word
 INCR demo:string:lab:word
 ```
 
-**Kết quả mong đợi:** `GET` hợp lệ; `INCR` trả lỗi vì `"hello"` không thể được hiểu là số nguyên 64 bit. Giá trị ban đầu không bị phép tăng thất bại thay thế.
+**Expected result:** `GET` succeeds; `INCR` returns an error because `"hello"` cannot be parsed as a 64-bit integer. The original value is not overwritten by the failed increment.
 
-### Bài 4: nối và sửa byte
+### Exercise 4: Appending and Patching Bytes
 
 ```redis
 SET demo:string:lab:ascii "ABCD"
@@ -504,9 +504,9 @@ GET demo:string:lab:ascii
 STRLEN demo:string:lab:ascii
 ```
 
-**Kết quả mong đợi:** `BC`, sau đó `ABxy!`, độ dài 5 byte. Hãy thử với văn bản có dấu ở một key khác và giải thích rủi ro khi chọn offset theo ký tự thay vì byte.
+**Expected result:** `BC`, then `ABxy!`, with a length of 5 bytes. Try again with accented text on another key and explain the risk of choosing offsets by characters instead of bytes.
 
-### Bài 5: thao tác bit
+### Exercise 5: Bit Operations
 
 ```redis
 SETBIT demo:string:lab:bitmap 0 1
@@ -516,9 +516,9 @@ STRLEN demo:string:lab:bitmap
 GETBIT demo:string:lab:bitmap 3
 ```
 
-**Kết quả mong đợi:** số bit bật là 2, độ dài giá trị là 1 byte, bit số 3 có giá trị 0.
+**Expected result:** the number of set bits is 2, the value length is 1 byte, and bit 3 has value 0.
 
-### Bài 6: ảnh hưởng của SET và INCR đến TTL
+### Exercise 6: Impact of SET and INCR on TTL
 
 ```redis
 SET demo:string:lab:ttl 0 EX 120
@@ -528,50 +528,50 @@ SET demo:string:lab:ttl 10
 TTL demo:string:lab:ttl
 ```
 
-**Kết quả mong đợi:** lần đầu `TTL` là số giây dương xấp xỉ 120; lần sau trả `-1` vì `SET` thông thường đã bỏ expiration.
+**Expected result:** the first `TTL` is a positive number of seconds around 120; the second returns `-1` because a plain `SET` removes the expiration.
 
-## 13. Bài tập thiết kế theo tình huống
+## 13. Scenario-Based Design Exercise
 
-Một dịch vụ thương mại điện tử cần:
+An e-commerce service needs to:
 
-1. Cache tên sản phẩm tiếng Việt trong 5 phút.
-2. Đếm lượt xem của từng sản phẩm.
-3. Lưu tổng giá trị đơn hàng theo đồng Việt Nam.
-4. Lưu một mã phản hồi dạng nhị phân 4 byte có thể bao gồm `0x00`.
-5. Theo dõi hai cờ trạng thái cho một đối tượng theo chỉ số bit 0 và 7.
+1. Cache a Vietnamese product name for 5 minutes.
+2. Count views per product.
+3. Store an order's total value in Vietnamese dong.
+4. Store a 4-byte binary response code that may contain `0x00`.
+5. Track two status flags for an object at bit indices 0 and 7.
 
-**Đề xuất thiết kế:**
+**Proposed design:**
 
-| Nhu cầu | Mẫu key | Cách biểu diễn / thao tác |
+| Requirement | Key Pattern | Representation / Operation |
 | --- | --- | --- |
-| Cache tên | `prod:shop:catalog:product:p104:name` | String văn bản UTF-8, `SET ... EX 300` |
-| Lượt xem | `prod:shop:metrics:product:p104:views` | String số nguyên, `INCR` |
-| Tổng tiền | `prod:shop:order:o77:total-vnd` | String số nguyên theo đơn vị VND; cập nhật với quy tắc nghiệp vụ |
-| Dữ liệu nhị phân | `prod:shop:integration:response:r55:payload` | String byte[], đọc/ghi bằng binary codec |
-| Cờ trạng thái | `prod:shop:flags:object:o77` | String bitmap, `SETBIT` và `GETBIT` |
+| Product name cache | `prod:shop:catalog:product:p104:name` | UTF-8 text String, `SET ... EX 300` |
+| View count | `prod:shop:metrics:product:p104:views` | Integer String, `INCR` |
+| Order total | `prod:shop:order:o77:total-vnd` | Integer String in VND; updated under business rules |
+| Binary data | `prod:shop:integration:response:r55:payload` | `byte[]` String, read/written with a binary codec |
+| Status flags | `prod:shop:flags:object:o77` | Bitmap String, `SETBIT` and `GETBIT` |
 
-Với cache, TTL đã rõ; với bộ đếm, tổng tiền và payload, nhóm phát triển phải quy định có cần TTL không và đâu là nguồn dữ liệu bền. Trước khi dùng bitmap, phải xác định mapping giữa bit index và ý nghĩa cờ. Không tự cho rằng Redis String đảm bảo persistence tuyệt đối: khả năng mất dữ liệu còn phụ thuộc cấu hình persistence, replication, failover và chính sách eviction của hệ thống.
+For the cache, the TTL is clear; for the counter, order total, and payload, the development team must define whether a TTL is needed and what the durable source of truth is. Before using a bitmap, the mapping between bit indices and flag meanings must be specified. Never assume Redis Strings guarantee absolute durability: potential data loss depends on persistence configuration, replication, failover, and eviction policies.
 
-### Đánh giá giải pháp
+### Solution Review
 
-Tự trả lời các câu hỏi:
+Answer these questions yourself:
 
-- Vì sao tên sản phẩm `"Áo thun"` có thể có `STRLEN` lớn hơn số ký tự đang hiển thị?
-- Vì sao một bộ đếm lưu trong String vẫn có thể tăng nguyên tử?
-- Vì sao giá trị nhị phân có byte `0x00` phải được truyền bằng API byte[] thay vì ép sang UTF-8?
-- Nếu tổng tiền tăng từ 250.000 lên 265.000 VND, nên dùng số nguyên hay `INCRBYFLOAT`, và phải tránh những vấn đề nghiệp vụ nào?
-- Nếu cập nhật tên cache bằng `SET` mà quên `EX`, điều gì xảy ra với TTL?
-- Một JSON String có thể cập nhật riêng field `stock` bằng `INCR` không? Vì sao?
+- Why can the product name `"Áo thun"` have a `STRLEN` greater than the number of displayed characters?
+- Why can a counter stored in a String still be incremented atomically?
+- Why must a binary value containing a `0x00` byte be passed via a `byte[]` API instead of being coerced into UTF-8?
+- If an order total increases from 250,000 to 265,000 VND, should you use integers or `INCRBYFLOAT`, and what business issues must be avoided?
+- If updating a cached name with `SET` and forgetting `EX`, what happens to the TTL?
+- Can a single `stock` field inside a JSON String be updated directly with `INCR`? Why or why not?
 
-## 14. Checklist trước khi đưa Redis String vào hệ thống
+## 14. Pre-Production Checklist for Redis Strings
 
-1. **Diễn giải dữ liệu:** giá trị được hiểu là văn bản UTF-8, số nguyên, số thực, JSON đã mã hóa hay dãy byte thô?
-2. **Đơn vị và giới hạn:** với counter, số nằm trong miền nguyên 64 bit? Với tiền, đơn vị là đồng, cent hay đơn vị nội bộ nào?
-3. **Codec client:** code Java dùng API String hay byte[]? Có phép giải mã nào làm mất byte?
-4. **Kích thước:** payload và số lượng key có phù hợp bộ nhớ, độ trễ và băng thông Redis không?
-5. **Đồng thời:** thao tác có thể làm nguyên tử bằng một lệnh, hay cần transaction/script?
-6. **Vòng đời:** key có TTL không, việc ghi lại bằng `SET` có làm mất TTL ngoài ý muốn không?
-7. **Mô hình truy cập:** toàn bộ giá trị luôn được đọc/ghi cùng lúc, hay cần Hash/Set/Stream cho thao tác riêng phần?
-8. **Bảo mật và vận hành:** key được đặt tên có namespace rõ ràng, nội dung nhạy cảm được bảo vệ và có chiến lược khôi phục thích hợp không?
+1. **Data interpretation:** is the value treated as UTF-8 text, integer, floating-point number, encoded JSON, or raw bytes?
+2. **Units and bounds:** for counters, does the number stay within the 64-bit integer range? For money, is the unit dong, cents, or another internal unit?
+3. **Client codec:** does Java code use the String or `byte[]` API? Could any decoding step lose bytes?
+4. **Size:** are the payload size and key count appropriate for Redis memory, latency, and bandwidth?
+5. **Concurrency:** can the operation be made atomic with a single command, or does it require a transaction/script?
+6. **Lifecycle:** does the key have a TTL, and could overwriting it with `SET` unintentionally drop the TTL?
+7. **Access pattern:** is the entire value always read/written together, or are Hash/Set/Stream needed for partial operations?
+8. **Security and operations:** are keys properly namespaced, sensitive contents protected, and recovery strategies in place?
 
-Redis String là **kiểu lưu byte linh hoạt**, cho phép cùng một giao diện lưu text, số và binary. Chọn đúng biểu diễn ở phía client, sử dụng lệnh tăng giảm nguyên tử cho số, tránh cắt byte trong văn bản Unicode và quản lý TTL nhất quán sẽ giúp hệ thống Java khai thác Redis hiệu quả mà vẫn giữ dữ liệu dễ hiểu và an toàn khi vận hành.
+Redis String is a **flexible byte-storage type**, allowing the same interface to store text, numbers, and binary data. Choosing the right client-side representation, using atomic increment/decrement commands for numbers, avoiding byte slicing inside Unicode text, and managing TTL consistently will help Java systems leverage Redis effectively while keeping data clear and operationally safe.

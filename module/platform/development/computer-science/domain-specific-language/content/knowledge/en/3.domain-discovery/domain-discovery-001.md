@@ -1,285 +1,285 @@
-# Phỏng vấn chuyên gia miền
+# Interviewing Domain Experts
 
-Khi xây dựng một ngôn ngữ chuyên biệt theo miền (Domain-Specific Language — DSL), nhóm phát triển cần hiểu sâu công việc mà ngôn ngữ sẽ mô tả. Tài liệu hiện có có thể cho biết quy trình chính thức, còn mã nguồn và cơ sở dữ liệu cho thấy cách hệ thống đang vận hành. Tuy nhiên, nhiều quyết định thực tế, ngoại lệ và cách hiểu thuật ngữ chỉ nằm trong kinh nghiệm của những người trực tiếp làm công việc đó.
+When building a Domain-Specific Language (DSL), the development team needs to deeply understand the work the language will describe. Existing documentation can show the official process, while source code and databases show how the system currently operates. However, many practical decisions, exceptions, and ways of understanding terminology exist only in the experience of the people who directly perform that work.
 
-**Phỏng vấn chuyên gia miền** là một phương pháp khám phá có chủ đích để thu thập tri thức này. Người phỏng vấn tìm hiểu cách công việc diễn ra, những khái niệm được sử dụng, các quyết định phải đưa ra, điều kiện và giới hạn chi phối quyết định, cũng như những trường hợp bất thường. Kết quả là đầu vào để xác định phạm vi miền, xây dựng mô hình khái niệm và quyết định DSL cần biểu đạt điều gì.
+**Interviewing domain experts** is a deliberate discovery method for gathering this knowledge. The interviewer learns how the work takes place, what concepts are used, what decisions must be made, the conditions and limits governing those decisions, as well as unusual cases. The result serves as input for defining the domain scope, building the conceptual model, and deciding what the DSL needs to express.
 
-## 1. Mục tiêu của cuộc phỏng vấn
+## 1. Objectives of the Interview
 
-Trong dự án DSL, cuộc phỏng vấn không chỉ nhằm thu thập danh sách yêu cầu tính năng. Mục tiêu là hiểu được cấu trúc của miền và ngôn ngữ mà người trong miền dùng để suy nghĩ, trao đổi và thực hiện công việc.
+In a DSL project, an interview is not merely for collecting a list of feature requests. The goal is to understand the structure of the domain and the language that people in the domain use to think, communicate, and carry out their work.
 
-Người phỏng vấn cần làm rõ các nhóm thông tin sau:
+The interviewer needs to clarify the following groups of information:
 
-- **Mục tiêu và phạm vi công việc:** người dùng muốn đạt kết quả gì, công việc bắt đầu và kết thúc ở đâu, phần nào thuộc phạm vi của hệ thống.
-- **Khái niệm và thuật ngữ:** những đối tượng, vai trò, trạng thái, sự kiện và đại lượng quan trọng; mỗi thuật ngữ có nghĩa chính xác ra sao.
-- **Quy trình:** các bước thường thực hiện, thứ tự, điều kiện chuyển bước, người chịu trách nhiệm và thông tin được tạo ra ở từng bước.
-- **Quy tắc và quyết định:** điều kiện nào dẫn đến hành động nào, quy tắc nào được ưu tiên, ai có quyền quyết định và vì sao.
-- **Ngoại lệ và trường hợp biên:** điều gì xảy ra khi dữ liệu thiếu, thông tin mâu thuẫn, thời hạn bị trễ hoặc hai quy tắc cùng áp dụng.
-- **Ràng buộc:** giới hạn pháp lý, chính sách, an toàn, hiệu năng, quyền truy cập, định dạng dữ liệu hoặc yêu cầu kiểm toán.
-- **Mức độ biến động:** phần nào ổn định, phần nào thay đổi thường xuyên, ai được phép thay đổi và quy trình phê duyệt là gì.
+- **Work goals and scope:** what outcomes users want to achieve, where the work starts and ends, and which parts belong within the scope of the system.
+- **Concepts and terminology:** the important objects, roles, states, events, and quantities; what each term means precisely.
+- **Workflows:** the steps typically performed, their order, transition conditions, the person responsible, and the information produced at each step.
+- **Rules and decisions:** which conditions lead to which actions, which rules take precedence, who has decision-making authority, and why.
+- **Exceptions and edge cases:** what happens when data is missing, information conflicts, deadlines are missed, or two rules apply simultaneously.
+- **Constraints:** legal, policy, safety, performance, access permission, data format limits, or audit requirements.
+- **Volatility:** which parts are stable, which parts change frequently, who is allowed to make changes, and what the approval process is.
 
-Những thông tin này giúp nhóm phân biệt điều gì là khái niệm cốt lõi của miền, điều gì là chính sách có thể thay đổi, và điều gì chỉ là chi tiết của một hệ thống đang sử dụng.
+This information helps the team distinguish what constitutes a core domain concept, what is a changeable policy, and what is merely an implementation detail of a system currently in use.
 
-## 2. Chọn đúng người cần phỏng vấn
+## 2. Choosing the Right People to Interview
 
-Không phải người có chức danh cao nhất luôn là người hiểu rõ mọi tình huống. Một chuyên gia có thể nắm chính sách tổng thể nhưng ít thực hiện thao tác hằng ngày; người trực tiếp xử lý hồ sơ có thể biết rất rõ các ngoại lệ nhưng không có quyền giải thích lý do của chính sách.
+The person with the highest title is not always the one who understands every situation. An expert may grasp overall policy while rarely performing day-to-day operations; someone directly processing records may know exceptions very well without having the authority to explain the rationale behind a policy.
 
-Nên lập danh sách các góc nhìn cần có trước khi mời người tham gia:
+Before inviting participants, make a list of the perspectives needed:
 
-| Nhóm người tham gia | Tri thức thường cung cấp |
+| Participant Group | Knowledge Typically Provided |
 |---|---|
-| Người thực hiện công việc hằng ngày | Trình tự thực tế, thao tác, dữ liệu đầu vào, lỗi thường gặp và cách xử lý ngoại lệ |
-| Chuyên gia nghiệp vụ hoặc người ra quyết định | Mục tiêu, chính sách, tiêu chí quyết định, trường hợp được miễn trừ |
-| Người quản lý quy trình | Vai trò, trách nhiệm, điểm bàn giao, phê duyệt và chỉ số vận hành |
-| Chuyên gia tuân thủ, pháp lý hoặc an toàn | Nghĩa vụ bắt buộc, giới hạn, lưu vết và hậu quả khi vi phạm |
-| Nhân viên hỗ trợ hoặc vận hành hệ thống | Sự cố, dữ liệu không chuẩn, tình huống hiếm và cách khôi phục |
-| Người tiếp nhận kết quả ở công đoạn sau | Định dạng đầu ra, tiêu chí chấp nhận và vấn đề phát sinh khi bàn giao |
+| Day-to-day practitioners | Actual sequence, operations, input data, common errors, and how exceptions are handled |
+| Business experts or decision-makers | Goals, policies, decision criteria, and exemption cases |
+| Process managers | Roles, responsibilities, handoff points, approvals, and operational metrics |
+| Compliance, legal, or safety experts | Mandatory obligations, limits, audit trails, and consequences of violations |
+| Support or system operations staff | Incidents, non-standard data, rare situations, and recovery procedures |
+| Downstream consumers of outcomes | Output format, acceptance criteria, and issues arising during handoff |
 
-Việc chọn người phụ thuộc vào phạm vi DSL. Với DSL mô tả quy tắc phê duyệt, cần hiểu cả người đề xuất, người phê duyệt và bộ phận kiểm soát. Với DSL truy vấn dữ liệu, có thể cần người tạo báo cáo, người sở hữu dữ liệu và người vận hành kho dữ liệu.
+Selecting participants depends on the DSL scope. For a DSL describing approval rules, you need to understand the requester, the approver, and the control department. For a data-query DSL, you may need report authors, data owners, and data warehouse operators.
 
-Khi có nhiều nhóm người dùng, nên phỏng vấn đại diện của từng nhóm. Không nên gộp các quan điểm khác nhau thành một câu trả lời trung bình. Sự khác biệt giữa các nhóm có thể là quy tắc phân quyền, khác biệt theo địa bàn hoặc chính là mâu thuẫn cần được giải quyết.
+When there are multiple user groups, interview representatives from each group. Do not merge different viewpoints into an averaged answer. Differences between groups may represent authorization rules, regional variations, or the very conflicts that need to be resolved.
 
-## 3. Chuẩn bị trước buổi phỏng vấn
+## 3. Preparing Before the Interview
 
-### 3.1. Xác định câu hỏi nghiên cứu
+### 3.1. Defining Research Questions
 
-Trước buổi gặp, nhóm nên viết ngắn gọn điều mình cần hiểu. Ví dụ:
+Before the meeting, the team should briefly write down what they need to understand. For example:
 
-- Làm thế nào một yêu cầu được tạo, xem xét và phê duyệt?
-- Những điều kiện nào khiến yêu cầu bị từ chối hoặc cần bổ sung?
-- Các vai trò có quyền thực hiện hành động nào?
-- Một quy tắc được áp dụng theo ngày tạo yêu cầu, ngày xử lý hay ngày hiệu lực?
-- Khi hai quy tắc cùng phù hợp, quy tắc nào có ưu tiên?
+- How is a request created, reviewed, and approved?
+- What conditions cause a request to be rejected or require additional information?
+- Which roles have permission to perform which actions?
+- Is a rule applied based on the request creation date, processing date, or effective date?
+- When two rules both match, which rule has priority?
 
-Câu hỏi nghiên cứu giúp cuộc trao đổi có trọng tâm. Chúng không phải kịch bản cứng buộc chuyên gia trả lời theo một thứ tự duy nhất.
+Research questions keep the discussion focused. They are not a rigid script forcing experts to answer in a single fixed order.
 
-### 3.2. Tìm hiểu tài liệu nền
+### 3.2. Reviewing Background Materials
 
-Nếu được phép, hãy đọc trước biểu mẫu, hướng dẫn thao tác, quy trình, báo cáo, bảng thuật ngữ, sơ đồ, mẫu dữ liệu hoặc ví dụ đã được ẩn thông tin nhạy cảm. Tài liệu nền giúp người phỏng vấn hiểu các từ khóa và đặt câu hỏi cụ thể hơn.
+If permitted, read forms, operating manuals, procedures, reports, glossaries, diagrams, sample data, or anonymized examples beforehand. Background materials help interviewers understand keywords and ask more specific questions.
 
-Tuy nhiên, tài liệu chính thức có thể khác thực tế. Hãy coi nó là giả thuyết ban đầu để kiểm chứng, không phải sự thật cuối cùng. Nếu tài liệu nói một bước luôn phải được phê duyệt nhưng chuyên gia kể rằng có trường hợp tự động thông qua, cần tìm hiểu điều kiện và thẩm quyền của trường hợp đó.
+However, official documentation may differ from actual practice. Treat it as an initial hypothesis to verify, not the final truth. If documentation says a step must always be approved, yet an expert mentions cases that pass automatically, investigate the conditions and authority for those cases.
 
-### 3.3. Chuẩn bị cách ghi nhận
+### 3.3. Preparing Note-Taking Methods
 
-Có thể dùng biểu mẫu ghi chú với các trường: chủ đề, câu hỏi, câu trả lời, ví dụ cụ thể, thuật ngữ mới, quy tắc suy ra, ngoại lệ, nguồn xác nhận và điểm cần làm rõ. Nếu muốn ghi âm hoặc ghi hình, cần thông báo trước và xin sự đồng ý theo quy định của tổ chức.
+You can use a note-taking template with fields: topic, question, answer, concrete example, new term, inferred rule, exception, verification source, and open points to clarify. If you want to record audio or video, notify participants in advance and ask for consent according to organizational policy.
 
-Không nên chỉ ghi lại kết luận của người phỏng vấn. Hãy lưu cả ví dụ và bối cảnh dẫn đến kết luận, bởi một câu như “đơn này được duyệt” chưa cho biết ai duyệt, theo tiêu chí nào và trạng thái trước đó là gì.
+Do not record only the interviewer's conclusions. Save both the examples and the context leading to the conclusion, because a statement like "this request is approved" does not tell you who approved it, under what criteria, or what the prior state was.
 
-## 4. Cấu trúc một buổi phỏng vấn hiệu quả
+## 4. Structuring an Effective Interview
 
-Một buổi phỏng vấn bán cấu trúc thường linh hoạt hơn bảng câu hỏi đóng. Người phỏng vấn chuẩn bị các chủ đề chính nhưng có thể hỏi sâu khi xuất hiện thuật ngữ, quyết định hoặc ngoại lệ quan trọng.
+A semi-structured interview is usually more flexible than a closed questionnaire. The interviewer prepares main topics but can probe deeper when important terms, decisions, or exceptions emerge.
 
-### Bước 1: Giới thiệu mục đích và phạm vi
+### Step 1: Introduce Purpose and Scope
 
-Giải thích ngắn gọn dự án đang tìm hiểu miền nào, thông tin sẽ được dùng để làm gì, ai sẽ xem kết quả và thời lượng dự kiến. Nói rõ rằng mục tiêu là hiểu công việc, không phải đánh giá năng lực cá nhân hay kiểm tra câu trả lời đúng sai.
+Briefly explain which domain the project is exploring, how the information will be used, who will review the results, and the expected duration. Make clear that the goal is to understand the work, not to evaluate individual performance or test for right or wrong answers.
 
-### Bước 2: Để chuyên gia mô tả công việc theo cách của họ
+### Step 2: Let Experts Describe the Work in Their Own Way
 
-Bắt đầu bằng câu hỏi mở, chẳng hạn: “Anh/chị có thể kể lại từ đầu đến cuối một trường hợp điển hình gần đây không?”. Để chuyên gia tự chọn điểm bắt đầu và dùng từ ngữ quen thuộc. Ghi lại các thuật ngữ chưa rõ để hỏi sau.
+Start with an open-ended question, such as: "Could you walk me through a recent typical case from start to finish?" Let the expert choose the starting point and use familiar wording. Note unfamiliar terms to ask about later.
 
-### Bước 3: Đi sâu vào một trường hợp thực tế
+### Step 3: Dive Deep into a Real Case
 
-Chọn một tình huống cụ thể và lần theo từng bước: ai làm, dùng thông tin nào, quyết định điều gì, kết quả được lưu ở đâu, bước tiếp theo là gì. Hỏi cả điều kiện khiến quy trình rẽ sang nhánh khác.
+Pick a concrete situation and trace it step by step: who acts, what information is used, what is decided, where the result is stored, and what the next step is. Also ask about conditions that cause the workflow to branch elsewhere.
 
-### Bước 4: Khám phá ngoại lệ và quy tắc
+### Step 4: Explore Exceptions and Rules
 
-Khi đã hiểu luồng thông thường, hỏi về trường hợp bị từ chối, thiếu dữ liệu, trễ hạn, cần sửa, được miễn trừ hoặc phải chuyển cấp. Tìm hiểu thứ tự ưu tiên nếu nhiều điều kiện cùng đúng.
+Once the normal flow is understood, ask about cases that are rejected, missing data, overdue, needing revision, exempted, or requiring escalation. Find out the priority order if multiple conditions hold true at the same time.
 
-### Bước 5: Kiểm tra cách hiểu
+### Step 5: Verify Understanding
 
-Nhắc lại bằng lời của mình: “Tôi hiểu rằng yêu cầu chỉ chuyển sang trạng thái được duyệt sau khi cả hai điều kiện A và B đều đúng. Có trường hợp nào khác không?”. Đề nghị chuyên gia sửa lại nếu diễn giải chưa chính xác.
+Restate in your own words: "I understand that the request only transitions to the approved state after both condition A and condition B are true. Are there any other cases?" Ask the expert to correct you if the interpretation is inaccurate.
 
-### Bước 6: Kết thúc bằng các điểm còn mở
+### Step 6: Close with Open Points
 
-Tóm tắt thuật ngữ, quy tắc và câu hỏi chưa có câu trả lời. Xác định ai có thể xác nhận thêm, tài liệu nào có thể cung cấp và khi nào nhóm nên gửi lại bản ghi để chuyên gia kiểm tra.
+Summarize terms, rules, and unanswered questions. Identify who can provide further confirmation, what documents can be shared, and when the team should send back the notes for the expert to review.
 
-## 5. Đặt câu hỏi để khám phá tri thức miền
+## 5. Asking Questions to Uncover Domain Knowledge
 
-Câu hỏi tốt thường yêu cầu kể lại một việc đã xảy ra hoặc giải thích lý do đằng sau một quyết định. Những câu hỏi quá rộng như “Hệ thống cần có chức năng gì?” dễ dẫn đến danh sách mong muốn mà thiếu ngữ cảnh.
+Good questions typically ask for an account of something that happened or an explanation of the reason behind a decision. Overly broad questions like "What features should the system have?" easily lead to wish lists lacking context.
 
-| Mục đích | Câu hỏi gợi mở |
+| Purpose | Prompting Question |
 |---|---|
-| Hiểu quy trình | “Anh/chị hãy mô tả lần gần nhất công việc này được thực hiện.” |
-| Xác định điểm bắt đầu và kết thúc | “Sự kiện nào khiến quy trình bắt đầu? Khi nào có thể coi là hoàn tất?” |
-| Tìm dữ liệu cần thiết | “Trước khi đưa ra quyết định, anh/chị cần xem những thông tin nào?” |
-| Làm rõ thuật ngữ | “Ở đây từ ‘hợp lệ’ có nghĩa chính xác là gì? Có ví dụ nào không hợp lệ không?” |
-| Khám phá điều kiện | “Điều gì phải đúng thì bước tiếp theo mới được thực hiện?” |
-| Tìm ngoại lệ | “Lần gần nhất quy trình không diễn ra như thường lệ là khi nào? Anh/chị đã xử lý ra sao?” |
-| Hiểu ưu tiên | “Nếu cả hai điều kiện này cùng đúng thì điều gì xảy ra?” |
-| Xác định thẩm quyền | “Ai được phép thay đổi quyết định này? Có cần người khác xác nhận không?” |
-| Hiểu hậu quả | “Nếu bỏ qua bước này thì rủi ro hoặc hậu quả là gì?” |
-| Kiểm chứng tính ổn định | “Quy tắc này có thay đổi theo thời gian, loại khách hàng hay khu vực không?” |
+| Understand the workflow | "Could you describe the last time this task was performed?" |
+| Identify start and end points | "What event triggers the workflow? When can it be considered complete?" |
+| Find required data | "Before making a decision, what information do you need to look at?" |
+| Clarify terminology | "What does 'valid' mean precisely here? Are there any invalid examples?" |
+| Discover conditions | "What must be true for the next step to be carried out?" |
+| Find exceptions | "When was the last time the process did not go as usual? How did you handle it?" |
+| Understand precedence | "If both of these conditions are true at the same time, what happens?" |
+| Identify authority | "Who is allowed to change this decision? Does someone else need to confirm it?" |
+| Understand consequences | "If this step is skipped, what are the risks or consequences?" |
+| Verify stability | "Does this rule change over time, by customer type, or by region?" |
 
-### 5.1. Dùng câu hỏi tiếp nối
+### 5.1. Using Follow-up Questions
 
-Khi chuyên gia đưa ra một nhận định, người phỏng vấn có thể hỏi tiếp:
+When an expert makes a statement, the interviewer can follow up with:
 
-- “Anh/chị có thể cho một ví dụ cụ thể không?”
-- “Điều gì khiến trường hợp này khác trường hợp thông thường?”
-- “Ai là người quyết định điều đó?”
-- “Thông tin nào được dùng để kết luận?”
-- “Nếu giá trị này bị thiếu hoặc không xác định thì sao?”
-- “Quy tắc này có áp dụng cho mọi loại yêu cầu không?”
-- “Anh/chị có nhớ lần nào quy tắc này không áp dụng không?”
+- "Could you give a concrete example?"
+- "What makes this case different from the normal case?"
+- "Who decides that?"
+- "What information is used to reach that conclusion?"
+- "What if this value is missing or undefined?"
+- "Does this rule apply to every type of request?"
+- "Do you recall any occasion when this rule did not apply?"
 
-Các câu hỏi tiếp nối giúp biến câu trả lời chung thành quy tắc có điều kiện và có thể kiểm chứng.
+Follow-up questions help turn general answers into conditional, testable rules.
 
-### 5.2. Tránh câu hỏi dẫn dắt
+### 5.2. Avoiding Leading Questions
 
-Câu hỏi dẫn dắt chứa sẵn giả định hoặc gợi ý câu trả lời. Ví dụ, “Vậy quản lý luôn phải duyệt bước cuối, đúng không?” có thể khiến người tham gia đồng ý dù thực tế có ngoại lệ.
+Leading questions embed an assumption or suggest an answer. For example, "So the manager always has to approve the final step, right?" may lead participants to agree even when exceptions exist in practice.
 
-Có thể thay bằng: “Ai có quyền duyệt bước cuối? Quyền đó thay đổi trong những tình huống nào?”. Câu hỏi trung lập giúp phát hiện quy tắc chưa được người phỏng vấn biết trước.
+Instead, ask: "Who has the authority to approve the final step? In what situations does that authority change?" Neutral questions help uncover rules the interviewer did not previously know.
 
-Tránh hỏi nhiều vấn đề trong cùng một câu, dùng thuật ngữ kỹ thuật khi chuyên gia chưa dùng chúng, hoặc ép chuyên gia chọn giữa hai phương án chưa chắc đã bao quát thực tế. Khi câu trả lời mơ hồ, yêu cầu ví dụ thay vì tự diễn giải.
+Avoid asking multiple issues in a single question, using technical jargon before experts use it, or forcing experts to choose between two options that may not cover reality. When an answer is vague, ask for examples instead of interpreting on your own.
 
-## 6. Khai thác quy trình, quy tắc và ngoại lệ
+## 6. Eliciting Processes, Rules, and Exceptions
 
-Đối với DSL, ba loại thông tin này đặc biệt quan trọng vì chúng có thể trở thành cấu trúc, điều kiện và hành động trong ngôn ngữ.
+For a DSL, these three kinds of information are especially important because they can become constructs, conditions, and actions in the language.
 
-### 6.1. Lần theo một quy trình từ đầu đến cuối
+### 6.1. Tracing a Process End to End
 
-Vẽ hoặc ghi lại các bước theo trình tự và hỏi ở mỗi bước:
+Draw or record the steps in sequence and ask at each step:
 
-- Tác nhân nào thực hiện?
-- Bước nhận đầu vào gì và tạo ra đầu ra gì?
-- Điều kiện nào cho phép bước này diễn ra?
-- Bước có thể bị bỏ qua, lặp lại hoặc thực hiện lại không?
-- Có bước nào xảy ra song song không?
-- Trạng thái của đối tượng thay đổi như thế nào?
-- Khi thất bại, quy trình dừng, quay lại hay chuyển cho người khác?
+- Which actor performs it?
+- What inputs does the step receive and what outputs does it produce?
+- What conditions allow this step to occur?
+- Can the step be skipped, repeated, or retried?
+- Do any steps happen in parallel?
+- How does the object's state change?
+- On failure, does the process stop, roll back, or hand off to someone else?
 
-Không nên chỉ ghi một danh sách bước tuyến tính nếu thực tế có nhánh, vòng lặp, xử lý song song hoặc cơ chế quay lui.
+Do not record only a linear list of steps if reality involves branches, loops, parallel processing, or rollback mechanisms.
 
-### 6.2. Biến lời giải thích thành quy tắc rõ ràng
+### 6.2. Turning Explanations into Explicit Rules
 
-Một quy tắc có thể được ghi theo cấu trúc:
+A rule can be recorded in the structure:
 
 ```text
-Khi <điều kiện>
-thì <hành động hoặc kết quả>
-trong phạm vi <đối tượng và ngữ cảnh>
-trừ khi <ngoại lệ hoặc quy tắc ưu tiên cao hơn>.
+When <condition>
+then <action or outcome>
+within scope <object and context>
+unless <exception or higher-priority rule>.
 ```
 
-Ví dụ minh họa trong miền mua sắm nội bộ:
+Illustrative example in the internal procurement domain:
 
 ```text
-Khi giá trị đơn mua vượt hạn mức của nhóm
-thì yêu cầu phải được chuyển đến cấp quản lý có thẩm quyền.
+When purchase order value exceeds the team's limit
+then the request must be routed to the authorized manager.
 ```
 
-Đây mới là bản ghi quy tắc ở mức nghiệp vụ, chưa phải cú pháp DSL hoàn chỉnh. Khi phỏng vấn, cần hỏi tiếp: giá trị được tính trước hay sau thuế, hạn mức có hiệu lực theo ngày nào, đơn vị tiền tệ là gì, cấp quản lý được xác định theo nhóm nào, và điều gì xảy ra khi không có người phê duyệt thay thế.
+This is only a business-level rule record, not complete DSL syntax. During the interview, keep asking: is the value calculated before or after tax, which date determines the active limit, what is the currency unit, which team determines the management level, and what happens when no delegate approver is available.
 
-### 6.3. Tìm trường hợp biên có giá trị
+### 6.3. Finding Valuable Edge Cases
 
-Chuyên gia thường kể luồng bình thường trước. Người phỏng vấn nên chủ động hỏi về:
+Experts usually describe the normal flow first. The interviewer should proactively ask about:
 
-- Giá trị bằng đúng ngưỡng, thấp hơn hoặc cao hơn ngưỡng.
-- Dữ liệu bị thiếu, sai định dạng, trùng lặp hoặc đến muộn.
-- Hai quy tắc cùng áp dụng hoặc không có quy tắc nào áp dụng.
-- Một hành động được yêu cầu lặp lại.
-- Đối tượng thay đổi trạng thái trong khi một bước đang xử lý.
-- Quyền của người thực hiện thay đổi giữa quy trình.
-- Một quyết định cần được sửa hoặc thu hồi sau khi đã hoàn tất.
+- Values equal to, below, or above a threshold.
+- Data that is missing, malformed, duplicated, or arrives late.
+- Two rules applying simultaneously or no rule applying at all.
+- An action being requested repeatedly.
+- An object changing state while a step is in progress.
+- The performer's permissions changing mid-process.
+- A decision needing to be amended or revoked after completion.
 
-Các trường hợp biên thường quyết định DSL cần toán tử so sánh nào, cách biểu diễn giá trị chưa xác định, cách xử lý xung đột và cơ chế báo lỗi ra sao.
+Edge cases often determine which comparison operators the DSL needs, how undefined values are represented, how conflicts are resolved, and how errors are reported.
 
-## 7. Thu thập ngôn ngữ và khái niệm của miền
+## 7. Gathering Domain Language and Concepts
 
-Ngôn ngữ chuyên gia sử dụng là nguồn quan trọng để thiết kế từ vựng DSL. Tuy nhiên, không nên đưa nguyên xi mọi từ xuất hiện trong cuộc trò chuyện vào ngôn ngữ. Cần xác định nghĩa, phạm vi và quan hệ của từng thuật ngữ.
+The language experts use is a vital source for designing the DSL vocabulary. However, do not import every word that appears in conversation verbatim into the language. Each term's meaning, scope, and relationships must be determined.
 
-Có thể lập bảng thuật ngữ như sau:
+You can build a glossary table like this:
 
-| Thuật ngữ | Định nghĩa theo chuyên gia | Ví dụ | Thuật ngữ dễ nhầm |
+| Term | Expert Definition | Example | Easily Confused Term |
 |---|---|---|---|
-| Yêu cầu mua | Đề nghị mua hàng đang chờ xử lý theo quy trình nội bộ | Một đề nghị mua thiết bị | Đơn đặt hàng đã gửi nhà cung cấp |
-| Hạn mức | Giá trị tối đa một vai trò được phép phê duyệt trong phạm vi quy định | Hạn mức của trưởng nhóm | Ngân sách còn lại của bộ phận |
-| Phê duyệt | Quyết định cho phép yêu cầu chuyển sang bước tiếp theo | Quản lý chấp thuận yêu cầu | Xác nhận đã nhận hồ sơ |
+| Purchase request | A procurement proposal awaiting processing under internal procedures | A request to buy equipment | Purchase order already sent to a vendor |
+| Approval limit | The maximum value a role is permitted to approve within a defined scope | Team lead's approval limit | Remaining department budget |
+| Approval | A decision allowing a request to proceed to the next step | Manager approves the request | Acknowledgment of record receipt |
 
-Bảng trên chỉ là ví dụ minh họa. Trong miền thực tế, định nghĩa cần được xác nhận với người có thẩm quyền và đối chiếu giữa các nhóm.
+The table above is only an illustrative example. In a real domain, definitions must be confirmed by authorized personnel and cross-checked across teams.
 
-Với mỗi khái niệm, nên làm rõ:
+For each concept, clarify:
 
-- Nó là một đối tượng, vai trò, thuộc tính, trạng thái, sự kiện, hành động hay đại lượng?
-- Nó có định danh riêng hay chỉ là giá trị?
-- Nó có những thuộc tính nào và thuộc tính nào bắt buộc?
-- Nó liên hệ với khái niệm nào khác? Quan hệ một-một, một-nhiều hay nhiều-nhiều?
-- Các từ đồng nghĩa có thực sự cùng nghĩa không?
-- Một thuật ngữ có nghĩa khác nhau giữa các phòng ban hoặc theo ngữ cảnh không?
+- Is it an object, role, attribute, state, event, action, or quantity?
+- Does it have its own identity or is it just a value?
+- What attributes does it have and which ones are mandatory?
+- What other concepts does it relate to? Is the relationship one-to-one, one-to-many, or many-to-many?
+- Do synonyms genuinely share the same meaning?
+- Does a term mean different things across departments or contexts?
 
-Khi một từ có nhiều nghĩa, đừng vội chọn một nghĩa duy nhất. Ghi rõ ngữ cảnh và hỏi xem DSL có cần các tên khác nhau để tránh nhầm lẫn hay không.
+When a word has multiple meanings, do not rush to pick just one. Record the context clearly and ask whether the DSL needs distinct names to prevent confusion.
 
-## 8. Từ ghi chú phỏng vấn đến mô hình miền và DSL
+## 8. From Interview Notes to Domain Model and DSL
 
-Cuộc phỏng vấn chỉ tạo ra dữ liệu thô. Nhóm phát triển cần chuyển dữ liệu đó thành các mô hình có thể thảo luận và xác nhận.
+Interviews produce only raw data. The development team must transform that data into models that can be discussed and validated.
 
-### 8.1. Tổ chức bằng chứng
+### 8.1. Organizing Evidence
 
-Mỗi nhận định quan trọng nên gắn với nguồn: người cung cấp, vai trò, ngày phỏng vấn, ví dụ minh họa, tài liệu liên quan và mức độ chắc chắn. Phân biệt rõ:
+Each important statement should be linked to its source: provider, role, interview date, illustrative example, related documents, and confidence level. Clearly distinguish:
 
-- **Sự kiện được quan sát:** điều thực tế đã xảy ra trong trường hợp cụ thể.
-- **Quy tắc được chuyên gia phát biểu:** cách họ mô tả điều kiện hoặc chính sách.
-- **Diễn giải của nhóm phát triển:** giả thuyết về ý nghĩa hoặc cách biểu diễn kỹ thuật.
-- **Điểm chưa thống nhất:** các nguồn đưa ra câu trả lời khác nhau hoặc chưa có người xác nhận.
+- **Observed facts:** what actually happened in a concrete case.
+- **Expert-stated rules:** how they describe a condition or policy.
+- **Development team interpretations:** hypotheses about meaning or technical representation.
+- **Unresolved disagreements:** places where sources give differing answers or lack confirmation.
 
-Việc phân biệt này tránh biến suy đoán của nhóm thành yêu cầu đã được chuyên gia xác nhận.
+Making this distinction avoids turning team assumptions into expert-confirmed requirements.
 
-### 8.2. Tạo mô hình khái niệm
+### 8.2. Creating a Conceptual Model
 
-Từ các cuộc phỏng vấn, nhóm có thể xác định:
+From the interviews, the team can identify:
 
-- Các khái niệm miền và thuộc tính.
-- Quan hệ giữa các khái niệm.
-- Vai trò và quyền hạn.
-- Trạng thái và sự kiện làm thay đổi trạng thái.
-- Điều kiện, hành động, giới hạn và ngoại lệ.
+- Domain concepts and attributes.
+- Relationships between concepts.
+- Roles and permissions.
+- States and events that trigger state transitions.
+- Conditions, actions, limits, and exceptions.
 
-Có thể biểu diễn bằng bảng thuật ngữ, sơ đồ quan hệ, sơ đồ trạng thái, sơ đồ quy trình hoặc bảng quyết định. Chọn cách biểu diễn phù hợp với loại tri thức cần làm rõ.
+These can be represented with a glossary, relationship diagrams, state diagrams, process diagrams, or decision tables. Choose the representation that fits the kind of knowledge to clarify.
 
-### 8.3. Xác định ứng viên cho DSL
+### 8.3. Identifying DSL Candidates
 
-Không phải mọi chi tiết thu thập được đều cần trở thành cú pháp. Hãy xem xét:
+Not every collected detail needs to become syntax. Consider:
 
-- Khái niệm nào được dùng lặp lại và có ý nghĩa ổn định?
-- Quy tắc nào người dùng cần đọc, viết hoặc thay đổi?
-- Điều kiện và hành động nào có thể biểu đạt bằng một cấu trúc nhất quán?
-- Dữ liệu nào là đầu vào của biểu thức và kết quả nào cần được tạo ra?
-- Phần nào nên là cấu hình tĩnh, phần nào cần được biểu diễn bằng biểu thức?
-- Những thao tác nào phải bị cấm hoặc giới hạn?
+- Which concepts are used repeatedly and have stable meanings?
+- Which rules do users need to read, write, or modify?
+- Which conditions and actions can be expressed with a consistent construct?
+- What data serves as input to expressions and what outputs need to be produced?
+- Which parts should be static configuration and which parts need to be expressed as expressions?
+- Which operations must be prohibited or restricted?
 
-Ví dụ, nếu chuyên gia thường mô tả quyết định theo dạng điều kiện và hành động, DSL có thể cần cấu trúc `WHEN ... THEN ...`. Nếu công việc chủ yếu là mô tả quan hệ giữa tài nguyên, một mô hình khai báo có thể phù hợp hơn. Đây là giả thuyết thiết kế cần thử nghiệm với người dùng, không phải kết luận tự động từ một cuộc phỏng vấn.
+For example, if experts frequently describe decisions in condition-and-action form, the DSL might need a `WHEN ... THEN ...` construct. If the work mainly involves describing relationships between resources, a declarative model may fit better. This is a design hypothesis to test with users, not an automatic conclusion from a single interview.
 
-## 9. Ví dụ một đoạn phỏng vấn và cách phân tích
+## 9. Example Interview Excerpt and Analysis
 
-Giả sử nhóm đang tìm hiểu quy trình phê duyệt yêu cầu mua sắm. Một đoạn trao đổi giả định:
+Suppose the team is studying a purchase request approval workflow. A hypothetical excerpt:
 
-**Người phỏng vấn:** Anh/chị có thể kể về một yêu cầu mua gần đây đã được phê duyệt không?
+**Interviewer:** Could you tell me about a recent purchase request that was approved?
 
-**Chuyên gia:** Nhân viên tạo yêu cầu và nhập các mặt hàng. Trưởng nhóm kiểm tra trước. Nếu tổng giá trị vượt hạn mức của trưởng nhóm thì chuyển lên giám đốc bộ phận. Nếu thiếu báo giá thì trả lại để bổ sung.
+**Expert:** An employee creates a request and enters the line items. The team lead reviews it first. If the total value exceeds the team lead's limit, it is escalated to the department director. If a quotation is missing, it is returned for completion.
 
-**Người phỏng vấn:** Tổng giá trị được tính như thế nào? Có tính thuế và phí vận chuyển không?
+**Interviewer:** How is the total value calculated? Does it include tax and shipping fees?
 
-**Chuyên gia:** Theo quy trình hiện tại, tổng giá trị dùng để so hạn mức đã bao gồm thuế và phí vận chuyển.
+**Expert:** Under the current procedure, the total value used to compare against the limit already includes tax and shipping fees.
 
-**Người phỏng vấn:** Nếu giá trị đúng bằng hạn mức thì sao?
+**Interviewer:** What if the value is exactly equal to the limit?
 
-**Chuyên gia:** Trưởng nhóm vẫn có thể duyệt. Chỉ khi vượt hạn mức mới chuyển cấp.
+**Expert:** The team lead can still approve it. It is only escalated when it exceeds the limit.
 
-**Người phỏng vấn:** Nếu trưởng nhóm vắng mặt thì ai xử lý?
+**Interviewer:** If the team lead is absent, who handles it?
 
-**Chuyên gia:** Người được ủy quyền có thể duyệt trong thời gian ủy quyền còn hiệu lực.
+**Expert:** A designated delegate can approve while the delegation period is active.
 
-Từ đoạn trao đổi này, nhóm có thể ghi nhận các thông tin sau:
+From this exchange, the team can record the following information:
 
-| Loại thông tin | Nội dung thu được | Câu hỏi cần xác nhận thêm |
+| Information Type | Captured Content | Follow-up Questions to Confirm |
 |---|---|---|
-| Vai trò | Nhân viên, trưởng nhóm, giám đốc bộ phận, người được ủy quyền | Ai cấp và thu hồi quyền ủy quyền? |
-| Quy trình | Tạo yêu cầu → trưởng nhóm xem xét → có thể chuyển cấp | Trạng thái nào được lưu ở từng bước? |
-| Quy tắc | Chỉ chuyển cấp khi tổng giá trị vượt hạn mức | Hạn mức được xác định theo thời điểm nào? |
-| Dữ liệu | Tổng giá trị gồm thuế và phí vận chuyển | Cách xử lý ngoại tệ và làm tròn? |
-| Ngoại lệ | Thiếu báo giá thì trả lại; người được ủy quyền có thể duyệt | Có loại yêu cầu nào được miễn báo giá? |
+| Roles | Employee, team lead, department director, delegate | Who grants and revokes delegation authority? |
+| Process | Create request → team lead review → possible escalation | Which states are persisted at each step? |
+| Rule | Escalate only when total value exceeds the limit | At what point in time is the limit determined? |
+| Data | Total value includes tax and shipping fees | How are foreign currencies and rounding handled? |
+| Exceptions | Missing quotation is returned; delegate may approve | Are any request types exempt from quotations? |
 
-Một biểu diễn quy tắc ở mức khái niệm có thể là:
+A conceptual-level rule representation might look like:
 
 ```text
 WHEN request.total_with_tax_and_shipping > approver.limit
@@ -289,64 +289,64 @@ WHEN request.quotation_is_missing
 THEN return_for_completion
 ```
 
-Đoạn mã giả này không phải DSL hoàn chỉnh. Nó cho thấy cách các phát hiện từ phỏng vấn có thể gợi ý cấu trúc điều kiện và hành động. Trước khi đưa vào DSL, nhóm phải xác nhận thêm ý nghĩa của “tổng giá trị”, quy tắc chọn người phê duyệt, cách xử lý ủy quyền và những trường hợp ngoại lệ khác.
+This pseudocode is not a complete DSL. It shows how interview findings can suggest condition-and-action structures. Before incorporating them into the DSL, the team must further verify the meaning of "total value", approver selection rules, delegation handling, and other exception cases.
 
-## 10. Kiểm chứng kết quả với chuyên gia
+## 10. Validating Results with Experts
 
-Không nên coi một cuộc phỏng vấn là xác nhận cuối cùng cho mô hình miền. Sau khi tổng hợp, hãy gửi lại bản tóm tắt ngắn hoặc tổ chức buổi walkthrough để chuyên gia kiểm tra.
+Never treat a single interview as the final confirmation of the domain model. After synthesizing the findings, send back a brief summary or hold a walkthrough session for experts to review.
 
-Có thể trình bày một quy trình, bảng quyết định hoặc ví dụ DSL và hỏi:
+You can present a workflow, decision table, or DSL example and ask:
 
-- Mô hình này có phản ánh đúng cách công việc diễn ra không?
-- Có bước, vai trò hoặc điều kiện nào bị thiếu không?
-- Các thuật ngữ có được dùng đúng nghĩa không?
-- Trường hợp nào làm quy tắc này cho kết quả sai?
-- Hai nhóm có thể hiểu biểu thức này theo hai cách khác nhau không?
-- Ai có thẩm quyền quyết định khi các chuyên gia bất đồng?
+- Does this model accurately reflect how the work takes place?
+- Are any steps, roles, or conditions missing?
+- Are the terms used with their exact intended meanings?
+- What cases would cause this rule to produce the wrong result?
+- Could two teams interpret this expression in two different ways?
+- Who has the authority to decide when experts disagree?
 
-Đặc biệt, hãy dùng các ví dụ thực tế và trường hợp biên để kiểm chứng. Một mô hình có thể khớp với tình huống thông thường nhưng vẫn sai khi dữ liệu thiếu hoặc có ủy quyền.
+In particular, use real examples and edge cases for validation. A model may match typical cases yet still fail when data is missing or delegation is involved.
 
-Khi chuyên gia sửa mô hình, ghi lại nội dung thay đổi và lý do. Nếu hai chuyên gia không thống nhất, hãy ghi nhận cả hai quan điểm, phạm vi áp dụng và người có quyền quyết định chính sách. Không nên tự giải quyết bất đồng bằng cách chọn câu trả lời dễ triển khai hơn.
+When experts revise the model, record what changed and why. If two experts disagree, record both viewpoints, their applicable scope, and who has authority over the policy. Do not resolve disagreements on your own by picking the answer that is easiest to implement.
 
-## 11. Những sai lầm thường gặp khi phỏng vấn
+## 11. Common Interviewing Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Chỉ phỏng vấn quản lý | Thiếu chi tiết thao tác và ngoại lệ thực tế | Bổ sung người trực tiếp thực hiện và người tiếp nhận đầu ra |
-| Hỏi ngay về tính năng phần mềm | Thu được danh sách giải pháp thay vì hiểu vấn đề | Hỏi về công việc, quyết định và khó khăn trước |
-| Chỉ hỏi quy trình lý tưởng | Bỏ qua cách hệ thống được dùng trong thực tế | Yêu cầu kể lại một trường hợp gần đây, kể cả trường hợp thất bại |
-| Chấp nhận thuật ngữ mơ hồ | Các nhóm hiểu khác nhau về cùng một từ | Yêu cầu định nghĩa, ví dụ và trường hợp không thuộc khái niệm |
-| Bỏ qua ngoại lệ | DSL không biểu đạt được tình huống quan trọng | Hỏi về ngưỡng, dữ liệu thiếu, xung đột và quyền thay thế |
-| Dẫn dắt câu trả lời | Chuyên gia có thể đồng ý với giả định sai | Dùng câu hỏi trung lập và câu hỏi mở |
-| Ghi nhận suy luận như sự thật | Mô hình miền chứa giả định chưa kiểm chứng | Gắn nguồn và trạng thái xác nhận cho từng nhận định |
-| Coi một người là đại diện cho tất cả | Bỏ qua khác biệt giữa vai trò hoặc đơn vị | Đối chiếu nhiều góc nhìn và làm rõ phạm vi áp dụng |
-| Không gửi lại kết quả để xác nhận | Sai lệch chỉ được phát hiện khi DSL đã triển khai | Tổ chức walkthrough bằng ví dụ và tình huống biên |
+| Interviewing only managers | Missing operational details and real-world exceptions | Include frontline practitioners and downstream consumers |
+| Asking immediately about software features | Getting a list of solutions instead of understanding the problem | Ask about work, decisions, and pain points first |
+| Asking only about the ideal process | Missing how the system is actually used in practice | Ask for a walkthrough of a recent case, including failures |
+| Accepting vague terminology | Different teams interpret the same word differently | Ask for definitions, examples, and counterexamples |
+| Ignoring exceptions | The DSL cannot express critical situations | Ask about thresholds, missing data, conflicts, and substitution authority |
+| Leading the answers | Experts may agree with incorrect assumptions | Use neutral and open-ended questions |
+| Recording inferences as facts | The domain model contains unverified assumptions | Attach source and confirmation status to every statement |
+| Treating one person as representative of everyone | Missing differences across roles or units | Cross-check multiple viewpoints and clarify scope of application |
+| Not sending results back for confirmation | Discrepancies are discovered only after the DSL is implemented | Hold walkthroughs using real examples and edge cases |
 
-## 12. Đạo đức, bảo mật và chất lượng thông tin
+## 12. Ethics, Privacy, and Information Quality
 
-Chuyên gia có thể chia sẻ dữ liệu khách hàng, thông tin kinh doanh hoặc trường hợp nhạy cảm. Chỉ thu thập dữ liệu cần thiết cho mục tiêu nghiên cứu; ưu tiên ví dụ đã ẩn danh; lưu trữ ghi chú theo chính sách của tổ chức; giới hạn người được truy cập và không đưa dữ liệu thật vào ví dụ DSL hoặc tài liệu đào tạo nếu chưa được phép.
+Experts may share customer data, business information, or sensitive cases. Collect only data necessary for the research goals; prefer anonymized examples; store notes according to organizational policy; restrict access; and do not put real data into DSL examples or training materials without authorization.
 
-Giải thích cách sử dụng ghi chú và bản ghi, xin phép trước khi ghi âm, và cho người tham gia cơ hội sửa những nội dung được trích dẫn hoặc diễn giải sai. Không ghi tên cá nhân vào tài liệu chia sẻ rộng nếu danh tính không cần thiết để hiểu quy tắc.
+Explain how notes and recordings will be used, ask permission before recording, and give participants the opportunity to correct misquoted or misinterpreted statements. Do not include personal names in broadly shared documents when identity is unnecessary for understanding the rules.
 
-Chất lượng thông tin cũng cần được xem xét. Một chuyên gia có thể nhớ sai một trường hợp hiếm, mô tả quy trình theo quy định thay vì theo thực tế, hoặc dùng từ khác với nhóm khác. Hãy đối chiếu lời kể với tài liệu, dữ liệu đã được phép sử dụng, quan sát quy trình và phỏng vấn bổ sung. Mọi kết luận quan trọng nên có bằng chứng và phạm vi áp dụng rõ ràng.
+Information quality also requires scrutiny. An expert may misremember a rare case, describe the process as prescribed rather than as practiced, or use terms differently from another team. Cross-check accounts against documentation, authorized data, process observation, and follow-up interviews. Every important conclusion should have clear evidence and a defined scope of application.
 
-## 13. Kết quả cần có sau hoạt động phỏng vấn
+## 13. Deliverables After Interviewing Activities
 
-Kết quả không chỉ là tệp ghi âm hoặc biên bản dài. Một bộ đầu ra hữu ích cho khám phá miền và thiết kế DSL thường gồm:
+The output is not just audio recordings or lengthy transcripts. A useful deliverable set for domain discovery and DSL design typically includes:
 
-1. **Bản đồ người liên quan:** vai trò, trách nhiệm, góc nhìn và người có thẩm quyền xác nhận.
-2. **Bảng thuật ngữ:** tên khái niệm, định nghĩa, ví dụ, từ đồng nghĩa và điểm dễ nhầm.
-3. **Mô tả quy trình:** các bước, nhánh, sự kiện, trạng thái, điểm bàn giao và tác nhân.
-4. **Danh sách quy tắc:** điều kiện, hành động, phạm vi, ưu tiên, ngoại lệ và nguồn xác nhận.
-5. **Danh sách ràng buộc:** quyền hạn, giới hạn, yêu cầu pháp lý, dữ liệu và vận hành.
-6. **Tập tình huống:** ví dụ thông thường, ngoại lệ và trường hợp biên để kiểm chứng mô hình.
-7. **Các câu hỏi còn mở:** vấn đề chưa rõ, mâu thuẫn giữa nguồn và người cần đưa ra quyết định.
-8. **Ứng viên cho DSL:** khái niệm, biểu thức, dữ liệu đầu vào và hành động có khả năng cần được ngôn ngữ hỗ trợ.
+1. **Stakeholder map:** roles, responsibilities, perspectives, and verification authorities.
+2. **Glossary:** concept names, definitions, examples, synonyms, and easily confused terms.
+3. **Process descriptions:** steps, branches, events, states, handoff points, and actors.
+4. **Rule catalog:** conditions, actions, scope, precedence, exceptions, and confirmation sources.
+5. **Constraint list:** permissions, limits, regulatory, data, and operational requirements.
+6. **Scenario set:** typical examples, exceptions, and edge cases to validate the model.
+7. **Open questions:** unclear points, conflicts between sources, and who needs to make a decision.
+8. **DSL candidates:** concepts, expressions, input data, and actions likely to require language support.
 
-Những đầu ra này giúp nhóm chuyển từ hiểu biết rời rạc sang mô hình miền có thể thảo luận. Chúng cũng tạo cơ sở để thiết kế từ vựng, cú pháp, ngữ nghĩa và bộ kiểm tra của DSL.
+These deliverables help the team move from fragmented understanding to a discussable domain model. They also establish the foundation for designing the DSL's vocabulary, syntax, semantics, and test suite.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Phỏng vấn chuyên gia miền giúp nhóm phát triển khám phá cách công việc thực sự diễn ra, hiểu chính xác thuật ngữ, tìm ra quy tắc và ngoại lệ, đồng thời nhận diện những khác biệt giữa các vai trò. Để có kết quả đáng tin cậy, người phỏng vấn cần chuẩn bị câu hỏi, chọn đúng góc nhìn, khai thác ví dụ thực tế, ghi nhận bằng chứng và xác nhận lại cách diễn giải.
+Interviewing domain experts helps the development team uncover how work actually happens, understand terminology accurately, find rules and exceptions, and recognize differences across roles. For reliable results, interviewers must prepare questions, select the right perspectives, elicit real examples, record evidence, and re-confirm interpretations.
 
-Trong quá trình xây dựng DSL, phỏng vấn là một phần của vòng lặp khám phá và kiểm chứng. Những gì chuyên gia nói cần được chuyển thành mô hình rõ ràng, thử với tình huống thực tế rồi xác nhận lại. DSL chỉ nên biểu đạt những khái niệm và quy tắc đã được hiểu đủ rõ, có phạm vi áp dụng xác định và có ngữ nghĩa nhất quán.
+In building a DSL, interviewing is part of an iterative cycle of discovery and validation. What experts say must be turned into explicit models, tested against real situations, and verified again. A DSL should express only concepts and rules that are sufficiently well understood, have a well-defined scope of application, and carry consistent semantics.

@@ -1,104 +1,104 @@
-# Quyền sở hữu và trách nhiệm xử lý hồ sơ chargeback (Chargeback case ownership)
+# Chargeback case ownership and handling responsibility (Chargeback case ownership)
 
-## 1. Case ownership là một ranh giới bảo mật nghiệp vụ
+## 1. Case ownership is a business security boundary
 
-Chargeback case là hồ sơ xử lý tranh chấp liên quan đến một giao dịch thanh toán. Trong tài liệu Stripe, dispute được mô tả là tình huống chủ thẻ đặt vấn đề về một khoản thanh toán với bên phát hành thẻ. Hồ sơ này khác với một yêu cầu hoàn tiền nội bộ do ứng dụng tự tiếp nhận. [Stripe — Disputes](https://docs.stripe.com/disputes)
+A chargeback case is a dispute-handling record associated with a payment transaction. In Stripe's documentation, a dispute is described as a situation in which a cardholder questions a payment with their card issuer. This record differs from an internal refund request received directly by the application. [Stripe — Disputes](https://docs.stripe.com/disputes)
 
-Trong chương **Chargeback Rules**, **case ownership** xác định hồ sơ thuộc phạm vi tổ chức nào, đội nào chịu trách nhiệm và người nào được thực hiện từng hành động. Đây là vấn đề bảo mật nghiệp vụ vì phân công sai có thể dẫn đến:
+In the **Chargeback Rules** chapter, **case ownership** defines which organization scope a case belongs to, which team is responsible, and which person is permitted to perform each action. This is a business security concern because misassignment can lead to:
 
-- Người tenant A đọc bằng chứng của tenant B.
-- Nhân viên tự nhận một hồ sơ không thuộc phạm vi của mình.
-- Người đã bị bàn giao hồ sơ vẫn gửi bằng chứng bằng request cũ.
-- Hai nhân viên cùng đưa ra quyết định trái ngược.
-- Tích hợp gửi phản hồi bằng sai tài khoản merchant.
-- Hồ sơ không có người chịu trách nhiệm cho đến khi quá hạn.
-- Thay đổi người xử lý bị lợi dụng để che giấu lịch sử hoặc né phê duyệt.
+- A user from tenant A reading evidence belonging to tenant B.
+- An operator self-claiming a case outside their scope.
+- A person from whom a case was handed off still submitting evidence with a stale request.
+- Two operators simultaneously issuing conflicting decisions.
+- The integration submitting a response using the wrong merchant account.
+- A case having no responsible owner until the deadline expires.
+- Assignee changes being abused to obscure history or bypass approval.
 
-Một bảng có cột `assignedTo` chưa đủ bảo vệ các quy tắc này. Cần kết hợp nguồn xác lập phạm vi, quyền theo đối tượng, state machine, phiên bản, transaction, idempotency và audit.
+A table with an `assignedTo` column is not sufficient to enforce these rules. It must be combined with authoritative scope binding, object-level authorization, a state machine, versioning, transactions, idempotency, and audit logging.
 
-Bài học mô hình hóa ownership trong ứng dụng. Trạng thái, thời hạn và các hành động được provider hỗ trợ phải được ánh xạ theo tích hợp thực tế; không dùng các tên trạng thái minh họa dưới đây như hợp đồng chung của mọi mạng thẻ.
+This lesson models ownership inside the application. Supported statuses, deadlines, and actions on the provider side must be mapped to the actual integration; do not treat the illustrative status names below as a universal contract across all card networks.
 
-## 2. Phân biệt bốn lớp thường bị gọi chung là “owner”
+## 2. Distinguish the four layers often lumped together as "owner"
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question answered | Example |
 | --- | --- | --- |
-| Phạm vi tổ chức/merchant | Hồ sơ nằm trong miền dữ liệu và vận hành nào? | Tenant A, merchant account M1 |
-| Đơn vị chịu trách nhiệm | Đội nào có trách nhiệm điều phối và bảo đảm hồ sơ được xử lý? | Đội Dispute Operations |
-| Người được phân công | Ai đang trực tiếp xử lý công việc? | Nhân viên U17 |
-| Quyền thực hiện hành động | Ai được đọc, bàn giao, duyệt hoặc gửi phản hồi? | U17 được chuẩn bị; U20 được duyệt và gửi |
+| Organization/merchant scope | Which data and operational domain does the case live in? | Tenant A, merchant account M1 |
+| Responsible unit | Which team is responsible for coordinating and ensuring the case is handled? | Dispute Operations team |
+| Assigned individual | Who is directly working on the task? | Staff member U17 |
+| Action permissions | Who may read, hand off, approve, or submit a response? | U17 may prepare; U20 may approve and submit |
 
-Ngoài ra, bên có quyền ra quyết định tranh chấp trong quy trình thanh toán là một vai trò bên ngoài ứng dụng. Đổi người xử lý nội bộ không chuyển quyền quyết định đó cho nhân viên, cũng không tự đổi trách nhiệm tài chính giữa các bên.
+In addition, the party with authority to decide a dispute in the payment flow is a role external to the application. Changing the internal handler does not transfer that decision authority to an employee, nor does it automatically alter financial liability between parties.
 
-### 2.1. Phạm vi hồ sơ không phải trường người dùng tùy chọn
+### 2.1. Case scope is not an optional user-supplied field
 
-`tenantId`, `providerAccountRef` và giao dịch nguồn phải được xác lập từ dữ liệu tích hợp đã xác minh cùng liên kết thanh toán trên máy chủ.
+`tenantId`, `providerAccountRef`, and the source transaction must be established from verified integration data and server-side payment bindings.
 
-Một nhân viên được chuyển từ đội X sang đội Y không có nghĩa các case thuộc tenant X tự chuyển sang tenant Y. Tương tự, đổi `assignedUserId` không làm thay đổi merchant account ở provider.
+Transferring an employee from team X to team Y does not mean cases belonging to tenant X automatically move to tenant Y. Likewise, changing `assignedUserId` does not change the merchant account at the provider.
 
-### 2.2. Assignment thể hiện trách nhiệm, không tự tạo mọi quyền
+### 2.2. Assignment expresses responsibility, not blanket authority
 
-Một người được phân công vẫn phải:
+An assigned user must still:
 
-- Có tài khoản hoạt động.
-- Thuộc phạm vi tenant và đội phù hợp.
-- Có capability cần thiết cho hành động.
-- Đáp ứng điều kiện phân tách nhiệm vụ hoặc phê duyệt nếu áp dụng.
-- Thao tác trên phiên bản ownership hiện tại.
+- Have an active account.
+- Belong to the appropriate tenant and team scope.
+- Hold the capability required for the action.
+- Satisfy separation-of-duties or approval conditions if applicable.
+- Act against the current ownership version.
 
-Không được viết quy tắc duy nhất:
+Never write a single rule such as:
 
 ```text
-case.assignedUserId == actor.id => cho phép mọi hành động
+case.assignedUserId == actor.id => allow all actions
 ```
 
-Một người có thể được chuẩn bị bằng chứng nhưng không được tự chấp nhận kết quả bất lợi hoặc gửi phản hồi cuối cùng.
+A person may be permitted to prepare evidence without being permitted to accept an adverse outcome or submit the final response.
 
-### 2.3. Khách hàng của giao dịch không mặc nhiên được xem case nội bộ
+### 2.3. The transaction's customer does not implicitly get to view the internal case
 
-Chủ đơn có thể được xem lịch sử mua hàng hoặc tiến trình hỗ trợ theo sản phẩm. Điều đó không tự tạo quyền xem bằng chứng, ghi chú điều tra, dữ liệu merchant hoặc các quyết định nội bộ trong chargeback case.
+An order owner may view purchase history or product support progress. That does not automatically grant permission to view evidence, investigation notes, merchant data, or internal decisions in a chargeback case.
 
-Quyền sở hữu đơn hàng của khách và quyền quản lý hồ sơ tranh chấp của merchant là hai quan hệ khác nhau.
+Customer ownership of an order and merchant management of a dispute case are two separate relationships.
 
-## 3. Xác định invariant trước khi thiết kế API
+## 3. Define invariants before designing APIs
 
-Các invariant cốt lõi:
+Core invariants:
 
-1. Mỗi case được liên kết với một danh tính bên ngoài và phạm vi giao dịch đã được xác minh; request không được tự đặt phạm vi đó.
-2. Mọi thao tác đọc hoặc ghi phải được kiểm tra trên đúng case, tenant, merchant scope và capability.
-3. Một case có đơn vị chịu trách nhiệm rõ ràng; trạng thái chưa có cá nhân xử lý phải có hàng đợi và cơ chế nhận trách nhiệm.
-4. Bàn giao không được làm mất deadline, bằng chứng, lệnh đang xử lý hoặc lịch sử quyết định.
-5. Người đã mất quyền theo assignment không được dùng request cũ để tiếp tục thao tác thuộc quyền đã mất.
-6. Một hành động có tác động bên ngoài chỉ được chấp nhận theo một quyết định quyền hợp lệ và một nội dung đã chốt.
-7. Retry không tạo nhiều lần bàn giao hoặc nhiều lệnh phản hồi không mong muốn.
-8. Đổi người xử lý không được biến thành sửa tenant hoặc chuyển merchant account trái phép.
-9. Mỗi thay đổi ownership đã commit phải có audit tương ứng.
+1. Each case is bound to a verified external identity and transaction scope; requests cannot set that scope themselves.
+2. Every read or write operation must be checked against the exact case, tenant, merchant scope, and capability.
+3. A case has a clear responsible unit; an unassigned-individual state must have a queue and a claiming mechanism.
+4. Handoff must not lose deadlines, evidence, in-flight commands, or decision history.
+5. A person who lost rights due to reassignment must not use a stale request to continue actions covered by the lost rights.
+6. An externally impactful action is accepted only under a valid authorization decision and finalized content.
+7. Retries do not create duplicate handoffs or unintended duplicate response commands.
+8. Changing the handler must not become an unauthorized tenant edit or merchant account switch.
+9. Every committed ownership change must have a corresponding audit record.
 
-“Invariant một đơn vị chịu trách nhiệm” không cấm nhiều cộng tác viên. Nó yêu cầu hệ thống phân biệt người chịu trách nhiệm chính với người được xem, người hỗ trợ và người duyệt.
+The "single responsible unit invariant" does not forbid multiple collaborators. It requires the system to distinguish the primary responsible party from viewers, assistants, and approvers.
 
-Một mô hình cho phép nhiều người chỉnh sửa cũng cần quy tắc xử lý cạnh tranh; không thể bỏ qua vì tất cả đều thuộc cùng đội.
+A model that allows multiple editors also needs concurrency rules; they cannot be omitted just because everyone belongs to the same team.
 
-## 4. Xác lập case scope từ dữ liệu có thẩm quyền
+## 4. Establish case scope from authoritative data
 
-### 4.1. Chuỗi ánh xạ khi tiếp nhận sự kiện
+### 4.1. Mapping chain during event ingestion
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Sự kiện dispute từ provider] --> B[Xác minh nguồn và tài khoản tích hợp]
-    B --> C[Nhận diện external case trong đúng account và môi trường]
-    C --> D[Liên kết giao dịch thanh toán gốc trên máy chủ]
-    D --> E[Kiểm tra tenant và merchant binding của giao dịch]
-    E -->|Nhất quán| F[Tạo hoặc cập nhật case đúng phạm vi]
-    E -->|Thiếu hoặc mâu thuẫn| G[Giữ ở hàng đợi đối soát được giới hạn quyền]
-    F --> H[Định tuyến đến đội chịu trách nhiệm]
+    A[Dispute event from provider] --> B[Verify source and integration account]
+    B --> C[Identify external case in the right account and environment]
+    C --> D[Link original payment transaction on server]
+    D --> E[Check transaction tenant and merchant binding]
+    E -->|Consistent| F[Create or update case in proper scope]
+    E -->|Missing or conflicting| G[Hold in access-restricted reconciliation queue]
+    F --> H[Route to responsible team]
 ```
 
-Tài liệu Adyen tổ chức việc xem dispute trong ngữ cảnh merchant account và yêu cầu các role thích hợp cho quản lý dispute. Điều đó minh họa rằng định danh case và quyền hành động cần được hiểu trong phạm vi tài khoản vận hành, không chỉ theo một case ID trần. Các capability trong bài là thiết kế của ứng dụng, không phải tên role bắt buộc của Adyen. [Adyen — Manage disputes](https://docs.adyen.com/risk-management/manage-disputes)
+Adyen's documentation organizes dispute viewing within the merchant account context and requires appropriate roles for dispute management. That illustrates how case identifiers and action permissions must be interpreted within the operational account scope, not from a bare case ID alone. The capabilities in this lesson are application design concepts, not mandatory Adyen role names. [Adyen — Manage disputes](https://docs.adyen.com/risk-management/manage-disputes)
 
-### 4.2. Khóa nhận diện bên ngoài phải có phạm vi
+### 4.2. External identifiers must be scoped
 
-Một khóa nghiệp vụ có thể là:
+A business key can be:
 
 ```text
 provider
@@ -107,53 +107,53 @@ provider
 + externalCaseId
 ```
 
-Mục tiêu là không coi hai mã case giống nhau ở hai tài khoản hoặc môi trường khác nhau là cùng một case.
+The goal is to avoid treating two identical case IDs in different accounts or environments as the same case.
 
-Sự kiện trùng được nhận diện theo event ID trong phạm vi nguồn; case được nhận diện theo khóa của case. Hai loại khóa này giải quyết hai vấn đề khác nhau.
+Duplicate events are detected by event ID within the source scope; cases are identified by the case key. These two keys solve two different problems.
 
-Không nhận case scope chỉ từ:
+Do not derive case scope solely from:
 
-- `tenantId` nằm trong metadata do người dùng từng tự truyền.
-- Email khách hàng.
-- Số tiền và thời gian “gần giống”.
-- orderId gửi từ một request quản trị chưa kiểm tra quan hệ.
-- Nhân viên nào bấm nút “claim” đầu tiên.
+- A `tenantId` inside metadata previously passed by a user.
+- Customer email.
+- "Close enough" amount and timestamp.
+- An `orderId` sent in an administrative request whose relationship has not been verified.
+- Whichever employee clicks the "claim" button first.
 
-Các dữ liệu đó có thể hỗ trợ đối soát nhưng không tự đủ thẩm quyền xác lập ownership.
+Such data may assist reconciliation, but it is not authoritative enough on its own to establish ownership.
 
-### 4.3. Tài khoản dùng chung cần liên kết giao dịch gốc
+### 4.3. Shared accounts require linking to the original transaction
 
-Nếu một platform dùng chung tài khoản tích hợp cho nhiều tenant, provider account chỉ xác lập miền tích hợp, chưa đủ xác định tenant chịu trách nhiệm của từng case.
+If a platform shares an integration account across multiple tenants, the provider account only establishes the integration domain; it is not enough to identify the responsible tenant for each case.
 
-Cần dùng liên kết giao dịch đã được máy chủ ghi nhận khi tạo hoặc ghi nhận khoản thanh toán:
+Use the transaction link recorded by the server when creating or recording the payment:
 
 ```text
 provider transaction
     -> payment record
-    -> merchant/tenant binding có xuất xứ
-    -> order hoặc phạm vi nghĩa vụ liên quan
+    -> merchant/tenant binding with provenance
+    -> related order or obligation scope
 ```
 
-Không lấy tenant đầu tiên tìm thấy trong một danh sách đơn. Nếu một thanh toán liên quan nhiều đơn hoặc nhiều bên bán, cần mô hình trách nhiệm riêng, có thể gồm case chính ở platform và các nhiệm vụ con với phạm vi bằng chứng giới hạn.
+Do not pick the first tenant found in an order list. If a payment spans multiple orders or sellers, a dedicated responsibility model is required, potentially consisting of a primary platform case and sub-tasks with restricted evidence scope.
 
-Mô hình cơ sở của bài học giả sử mỗi case đã xác định được một tenant chịu trách nhiệm chính. Trường hợp nhiều bên không được giải quyết bằng cách sao chép toàn bộ case cho mọi tenant.
+The baseline model in this lesson assumes each case has a single identified primary responsible tenant. Multi-party cases should not be solved by copying the entire case to every tenant.
 
-### 4.4. Không tự sửa tenant khi dữ liệu mâu thuẫn
+### 4.4. Do not silently rewrite tenant on conflicting data
 
-Nếu case đã được liên kết với tenant A nhưng sự kiện sau gợi ra tenant B:
+If a case is already linked to tenant A, but a subsequent event suggests tenant B:
 
-- Giữ lại bằng chứng và mapping version liên quan.
-- Chặn các hành động nhạy cảm theo chính sách đối soát.
-- Xác minh lại giao dịch nguồn và tài khoản tích hợp.
-- Thực hiện quy trình hiệu chỉnh có quyền, lý do và audit.
+- Preserve the relevant evidence and mapping version.
+- Block sensitive actions according to reconciliation policy.
+- Re-verify the source transaction and integration account.
+- Execute a correction workflow with proper authorization, reason, and audit.
 
-Không tự cập nhật `tenant_id = B` để sự kiện “chạy qua”. Đó có thể là lỗi mapping, event sai phạm vi hoặc một đường tấn công làm dịch chuyển dữ liệu.
+Do not automatically update `tenant_id = B` just to let the event "go through." That could be a mapping bug, an out-of-scope event, or an attack vector to shift data across boundaries.
 
-Khi thay đổi cấu hình liên kết merchant account, cần giữ được xuất xứ của các giao dịch cũ. Một dispute đến muộn không nên bị định tuyến sang tenant mới chỉ vì cấu hình hiện tại của account đã đổi.
+When merchant account linkage configuration changes, preserve the provenance of historical transactions. A late-arriving dispute should not be routed to a new tenant merely because the account's current configuration changed.
 
-## 5. Mô hình dữ liệu tách scope, assignment và workflow
+## 5. Data model separating scope, assignment, and workflow
 
-Một bản ghi case có thể gồm:
+A case record can include:
 
 ```text
 identity:
@@ -187,42 +187,42 @@ timing:
     createdAt, updatedAt
 ```
 
-### 5.1. Ý nghĩa từng nhóm
+### 5.1. Meaning of each group
 
-- **Scope** là ranh giới dữ liệu và quan hệ giao dịch. API phân công thông thường không được sửa nhóm này.
-- **Responsibility** là đội và cá nhân chịu trách nhiệm công việc.
-- **Workflow** biểu diễn tiến độ xử lý, không suy ra hoàn toàn từ việc đã có người được gán.
-- **Evidence** nhận diện đúng bộ bằng chứng; không chỉ trỏ đến một thư mục luôn thay đổi.
-- **Timing** giữ mốc từ nguồn và chính sách áp dụng; bàn giao không làm deadline bắt đầu lại.
+- **Scope** is the data boundary and transaction relationship. Ordinary assignment APIs must not modify this group.
+- **Responsibility** is the team and individual accountable for the work.
+- **Workflow** represents handling progress and cannot be inferred solely from whether someone is assigned.
+- **Evidence** identifies the exact evidence bundle; it does not merely point to a mutable folder.
+- **Timing** retains milestones from the source and applicable policy; handoff does not restart the deadline.
 
-`ownershipVersion` tăng khi thay đổi phân công, đội chịu trách nhiệm hoặc ủy quyền theo mô hình đã chọn. `caseVersion` có thể tăng rộng hơn khi trạng thái nghiệp vụ thay đổi.
+`ownershipVersion` increments when assignment, responsible team, or delegation changes under the chosen model. `caseVersion` may increment more broadly when business state changes.
 
-Hai phiên bản không thay thế nhau. Case có thể nhận kết quả từ provider nhưng không đổi người xử lý; ngược lại, đổi người xử lý không đồng nghĩa provider đã chuyển sang giai đoạn mới.
+The two versions do not replace each other. A case may receive an outcome from the provider without changing the handler; conversely, changing the handler does not mean the provider moved to a new stage.
 
-### 5.2. Chưa có cá nhân không được trở thành không ai chịu trách nhiệm
+### 5.2. Unassigned to an individual must not mean unowned
 
-Một case đã xác lập scope có thể ở hàng đợi của đội:
+A case with an established scope can sit in a team queue:
 
 ```text
 responsibleTeamId = team-dispute-a
 assignedUserId = null
 ```
 
-Đây là trạng thái hợp lệ nếu đội có cơ chế nhận việc, theo dõi deadline và escalation.
+This is a valid state if the team has mechanisms for claiming work, tracking deadlines, and escalation.
 
-Không nên để:
+Avoid allowing:
 
 ```text
 responsibleTeamId = null
 assignedUserId = null
-và không có hàng đợi nào theo dõi
+and no queue monitoring it
 ```
 
-Các sự kiện chưa xác lập được scope nên ở vùng intake/đối soát có quyền riêng, không giả làm case bình thường rồi gán tenant ngẫu nhiên để thỏa ràng buộc dữ liệu.
+Events whose scope cannot yet be established belong in a separately permissioned intake/reconciliation area, rather than masquerading as normal cases assigned to a random tenant to satisfy data constraints.
 
-### 5.3. Tách assignment khỏi trạng thái phản hồi
+### 5.3. Separate assignment from response submission state
 
-Ví dụ:
+For example:
 
 ```text
 localState = OPEN
@@ -230,173 +230,173 @@ assignedUserId = U17
 submissionState = PENDING
 ```
 
-Nghĩa là U17 đang chịu trách nhiệm, đã có lệnh phản hồi được chấp nhận và đang chờ kết quả. Đổi người xử lý không được tự tạo phản hồi mới hoặc làm lệnh đang chờ biến mất.
+This means U17 is responsible, a response command has been accepted, and the outcome is pending. Changing the handler must not automatically create a new response or make the pending command vanish.
 
-Sau khi phản hồi được xác nhận, vẫn có thể cần người theo dõi kết quả. “Đã gửi bằng chứng” không đồng nghĩa hồ sơ đã được giải quyết cuối cùng.
+Even after a response is confirmed, someone may still need to monitor the outcome. "Evidence submitted" does not mean the case has reached final resolution.
 
-## 6. Quyền theo đối tượng cho từng hành động
+## 6. Object-level permissions for each action
 
-Một mô hình capability minh họa:
+An illustrative capability model:
 
-| Capability | Hành động | Điều kiện bổ sung điển hình |
+| Capability | Action | Typical additional conditions |
 | --- | --- | --- |
-| `CASE_READ` | Xem metadata hồ sơ | Đúng tenant, merchant scope và phạm vi đội |
-| `CASE_EVIDENCE_READ` | Xem/tải bằng chứng | Đúng case, loại dữ liệu và mục đích được cấp |
-| `CASE_ASSIGN` | Gán người trong đội/phạm vi được quản lý | Người nhận hợp lệ, version hiện tại |
-| `CASE_TRANSFER_TEAM` | Chuyển đội chịu trách nhiệm | Đội nhận được phép xử lý merchant scope đó |
-| `CASE_EVIDENCE_EDIT` | Chuẩn bị bộ bằng chứng | Đúng assignment/ủy quyền và phiên bản bằng chứng |
-| `CASE_SUBMIT_RESPONSE` | Chấp nhận lệnh gửi phản hồi | Đủ quyền, đúng giai đoạn, deadline và bộ bằng chứng đã chốt |
-| `CASE_ACCEPT_DISPUTE` | Chấp nhận tranh chấp nếu tích hợp hỗ trợ | Quyền riêng và phê duyệt theo chính sách |
-| `CASE_SCOPE_CORRECT` | Hiệu chỉnh binding bị sai | Quy trình đặc quyền có bằng chứng và kiểm soát riêng |
+| `CASE_READ` | View case metadata | Matching tenant, merchant scope, and team scope |
+| `CASE_EVIDENCE_READ` | View/download evidence | Matching case, data classification, and granted purpose |
+| `CASE_ASSIGN` | Assign a person within the managed team/scope | Eligible recipient, current version |
+| `CASE_TRANSFER_TEAM` | Transfer responsible team | Receiving team permitted to handle that merchant scope |
+| `CASE_EVIDENCE_EDIT` | Prepare evidence bundle | Valid assignment/delegation and evidence version |
+| `CASE_SUBMIT_RESPONSE` | Accept response submission command | Sufficient authority, valid stage, deadline, and finalized bundle |
+| `CASE_ACCEPT_DISPUTE` | Accept dispute if supported by integration | Dedicated authority and policy approval |
+| `CASE_SCOPE_CORRECT` | Correct a misbound scope | Privileged workflow with evidence and dedicated controls |
 
-Các capability này thuộc thiết kế nội bộ. Chúng phải được ánh xạ sang khả năng thật của provider, không tạo ra những hành động mà tích hợp không hỗ trợ.
+These capabilities are internal design constructs. They must map to real provider capabilities rather than inventing actions the integration does not support.
 
-### 6.1. Phép kiểm tra quyền phải kết hợp nhiều chiều
+### 6.1. Authorization checks must combine multiple dimensions
 
-Ví dụ đối với gửi phản hồi:
+For example, for submitting a response:
 
 ```text
 canSubmit =
-    actor đang hoạt động và được xác thực
-    AND actor có CASE_SUBMIT_RESPONSE
-    AND actor thuộc tenant và merchant scope của case
-    AND actor là người được phân công hoặc được ủy quyền hợp lệ
-    AND assignment hiện tại khớp phiên bản của lệnh
-    AND workflow cho phép gửi ở giai đoạn này
-    AND bộ bằng chứng và phê duyệt còn hợp lệ
+    actor is active and authenticated
+    AND actor has CASE_SUBMIT_RESPONSE
+    AND actor belongs to the case's tenant and merchant scope
+    AND actor is the assigned user or holds valid delegation
+    AND current assignment matches the command's expected version
+    AND workflow permits submission in this stage
+    AND evidence bundle and approval remain valid
 ```
 
-Nếu supervisor được phép thao tác thay, quyền đó phải được diễn đạt rõ và lưu lý do. Không để mọi người có nhãn “admin” tự vượt toàn bộ tenant và kiểm soát phê duyệt.
+If a supervisor is allowed to act on someone's behalf, that authority must be explicitly modeled and the reason recorded. Do not let anyone labeled "admin" bypass all tenant and approval controls.
 
-### 6.2. Kiểm tra quyền ở mọi đường truy cập
+### 6.2. Enforce authorization across all access paths
 
-Bao gồm:
+Including:
 
-- Xem chi tiết, danh sách và tìm kiếm case.
-- Tải bằng chứng hoặc file đính kèm.
-- Export báo cáo.
-- Gán, nhận, bàn giao và bỏ phân công.
-- Chỉnh sửa ghi chú hoặc bộ bằng chứng.
-- Chấp nhận lệnh gửi phản hồi.
-- Job tự động, batch và công cụ quản trị.
+- Viewing details, listing, and searching cases.
+- Downloading evidence or attachments.
+- Exporting reports.
+- Assigning, claiming, handing off, and unassigning.
+- Editing notes or evidence bundles.
+- Accepting response submission commands.
+- Automated jobs, batches, and administrative tools.
 
-Một API chi tiết có scope đúng nhưng endpoint tải file chỉ kiểm tra fileId vẫn có thể làm lộ dữ liệu chéo tenant.
+A detail API with proper scoping combined with a file-download endpoint that only checks `fileId` can still leak cross-tenant data.
 
-Quyền trên file phải gắn lại với case và người gọi. Không coi đường dẫn object storage hoặc UUID là một ranh giới bảo mật.
+File permissions must be bound back to the case and the caller. Do not treat an object storage path or UUID as a security boundary.
 
-### 6.3. Assignment không thay thế trạng thái thành viên
+### 6.3. Assignment does not replace membership status
 
-Một người từng thuộc đội nhưng đã bị khóa tài khoản không được tiếp tục thao tác chỉ vì `assignedUserId` vẫn trỏ đến họ.
+Someone who used to belong to a team but whose account has been disabled must not continue operating merely because `assignedUserId` still points to them.
 
-Tùy mô hình quyền, cần kiểm tra trạng thái thành viên hoặc phiên bản quyền thích hợp. Token cũ hoặc cache role cũ có thể không đáp ứng yêu cầu thu hồi tức thời.
+Depending on the authorization model, membership status or an appropriate permission version must be checked. Stale tokens or cached roles may not satisfy immediate revocation requirements.
 
-Nếu thay đổi quyền cần có hiệu lực ngay tại thời điểm chấp nhận lệnh, cơ chế xác minh quyền phải tham gia ranh giới quyết định tương ứng. Khóa hàng case không tự khóa được nguồn phân quyền ở một dịch vụ khác.
+If permission changes must take effect immediately when accepting a command, the authorization verification mechanism must participate in that decision boundary. Locking the case row does not automatically lock an authorization source in another service.
 
-## 7. Quy trình nhận việc và bàn giao
+## 7. Claim and handoff workflows
 
-### 7.1. Nhận việc từ hàng đợi
+### 7.1. Claiming from a queue
 
-Một lệnh `claimCase` nên kiểm tra:
+A `claimCase` command should verify:
 
-1. Case đã có scope hợp lệ và nằm trong hàng đợi mà người gọi được phép nhận.
-2. Case còn ở trạng thái cho phép nhận việc.
-3. Chưa có người khác nhận, hoặc policy cho phép nhận lại theo điều kiện rõ ràng.
-4. Người nhận đang hoạt động và đủ capability.
-5. Phiên bản ownership vẫn khớp.
-6. Ghi assignment và audit trong cùng transaction.
+1. The case has a valid scope and sits in a queue the caller is permitted to claim from.
+2. The case is in a state that permits claiming.
+3. No one else has claimed it, or policy explicitly permits re-claiming under defined conditions.
+4. The recipient is active and holds sufficient capabilities.
+5. The ownership version still matches.
+6. Assignment and audit are written in the same transaction.
 
-Nếu hai người cùng nhận một case chưa phân công, chỉ một quyết định được commit theo giao thức đã chọn. Người còn lại nhận xung đột hoặc trạng thái mới; không được ghi đè người thắng.
+If two people claim an unassigned case simultaneously, only one decision commits under the chosen protocol. The other receives a conflict or the updated state; the winner must not be overwritten.
 
-### 7.2. Bàn giao có chủ đích
+### 7.2. Intentional handoff
 
-Lệnh bàn giao nên thể hiện:
+A handoff command should express:
 
 ```text
 caseId
 targetTeamId / targetUserId
 expectedOwnershipVersion
 reasonCode
-commandId hoặc idempotency key
+commandId or idempotency key
 ```
 
-Máy chủ tự xác lập người thực hiện và phạm vi hồ sơ. Payload không được có quyền sửa `tenantId`, `providerAccountRef`, `externalCaseId` hoặc deadline.
+The server establishes the acting user and case scope itself. The payload must not be allowed to modify `tenantId`, `providerAccountRef`, `externalCaseId`, or the deadline.
 
-Tại thời điểm bàn giao, kiểm tra đội/người nhận có thể tiếp nhận đúng scope và hành động cần làm. Gán thành công cho người không thể đọc hoặc xử lý case sẽ tạo một hồ sơ bị bỏ rơi dù cột assignee không rỗng.
+At handoff time, verify that the receiving team/person can access the right scope and perform the needed actions. Successfully assigning to someone who cannot read or handle the case creates an abandoned case despite a non-null assignee column.
 
-### 7.3. Handoff cần giữ ngữ cảnh công việc
+### 7.3. Handoff must preserve work context
 
-Thông tin bàn giao có thể gồm:
+Handoff information can include:
 
-- Giai đoạn hiện tại và deadline còn lại.
-- Bộ bằng chứng nào đang được chuẩn bị hoặc đã duyệt.
-- Lệnh nào đã được chấp nhận, đang chờ hoặc chưa rõ kết quả.
-- Những quyết định nào cần phê duyệt bổ sung.
-- Các cảnh báo đối soát hoặc dữ liệu còn thiếu.
+- Current stage and remaining deadline.
+- Which evidence bundle is being prepared or has been approved.
+- Which commands have been accepted, are pending, or have unknown outcomes.
+- Which decisions require additional approval.
+- Reconciliation alerts or missing data.
 
-Chỉ lưu dữ liệu cần thiết, không sao chép bí mật thanh toán vào ghi chú tự do.
+Store only necessary data; do not copy payment secrets into free-text notes.
 
-Đổi người xử lý không nên tự xóa phê duyệt còn hợp lệ, cũng không tự giữ phê duyệt nếu người nhận sửa nội dung thuộc phạm vi đã duyệt. Cần quy tắc riêng cho hiệu lực của bằng chứng và phê duyệt.
+Changing the handler should not automatically erase valid approvals, nor automatically retain an approval if the recipient edits content covered by that approval. Dedicated rules are needed for evidence and approval validity.
 
-### 7.4. Deadline không được đặt lại
+### 7.4. Deadlines must not reset
 
-Một kẻ lạm dụng hoặc thao tác sai có thể liên tục bàn giao để làm mới bộ đếm thời gian ở giao diện.
+An abuser or mistaken operator might repeatedly hand off a case to refresh a UI countdown timer.
 
-Thay vì tính deadline từ `assignedAt`, dùng `responseDueAt` gắn với nguồn và phiên bản đã xác lập. Deadline có thể thay đổi nếu có thông tin có thẩm quyền từ tích hợp; khi đó cần ghi rõ nguồn thay đổi.
+Instead of calculating deadlines from `assignedAt`, use `responseDueAt` tied to the established source and version. A deadline may change if authoritative information arrives from the integration; when it does, record the source of change clearly.
 
-Timer và escalation phải tìm người/đội chịu trách nhiệm hiện tại khi thực hiện. Bàn giao không được làm mất tác vụ theo dõi.
+Timers and escalations must look up the current responsible user/team at execution time. Handoff must not drop monitoring tasks.
 
-Không áp đặt một số ngày chung cho mọi case. Giai đoạn và thời hạn phải theo dữ liệu, khả năng và quy tắc của tích hợp tương ứng.
+Do not impose a single fixed number of days on all cases. Stages and deadlines must follow the data, capabilities, and rules of the respective integration.
 
-## 8. Cạnh tranh giữa bàn giao và gửi phản hồi
+## 8. Races between handoff and response submission
 
-### 8.1. Request cũ của người đã mất assignment
+### 8.1. Stale request from someone who lost assignment
 
-Giả sử U17 đang xử lý case ở `ownershipVersion = 8`:
+Suppose U17 is working on a case at `ownershipVersion = 8`:
 
 ```text
-U17 mở màn hình và chuẩn bị gửi.
-Supervisor bàn giao cho U20, version tăng thành 9.
-U17 gửi request cũ mang version 8.
+U17 opens the screen and prepares to submit.
+Supervisor hands off to U20; version increments to 9.
+U17 sends a stale request carrying version 8.
 ```
 
-Hệ thống phải kiểm tra assignment hiện tại và version tại ranh giới chấp nhận lệnh. Request của U17 không được tiếp tục chỉ vì giao diện đã tải trước khi bàn giao.
+The system must verify current assignment and version at the command-acceptance boundary. U17's request must not proceed merely because the UI loaded before the handoff.
 
-Nếu U17 vẫn có quyền đọc theo đội, quyền đọc đó có thể còn hợp lệ. Nhưng các quyền phụ thuộc assignment đã mất, chẳng hạn gửi phản hồi, phải bị chặn.
+If U17 still has team-level read permission, that read access may remain valid. However, permissions dependent on the lost assignment, such as submitting a response, must be blocked.
 
-### 8.2. Lệnh đã được chấp nhận trước khi bàn giao
+### 8.2. Command already accepted before handoff
 
-Đây là tình huống khác:
+This is a different scenario:
 
 ```text
-Transaction chấp nhận lệnh của U17 commit.
-Outbox đã có lệnh gửi bằng chứng.
-Sau đó có yêu cầu bàn giao.
+Transaction accepting U17's command commits.
+Outbox now contains the evidence submission command.
+Then a handoff request arrives.
 ```
 
-Đổi assignment không tự thu hồi lệnh đã commit. Phải xác định chính sách rõ ràng.
+Changing assignment does not automatically revoke a committed command. A clear policy must be defined.
 
-Trong mô hình minh họa của bài học:
+In this lesson's illustrative model:
 
-- Bàn giao thông thường bị chặn khi `submissionState` là `PENDING` hoặc `OUTCOME_UNKNOWN`.
-- Lệnh đã chấp nhận giữ nguyên commandId, bộ bằng chứng, tài khoản tích hợp và người khởi tạo.
-- Handoff đặc biệt nếu cần phải tiếp nhận trách nhiệm với **cùng tác vụ đang tồn tại**, không tạo lệnh gửi mới.
-- Muốn dừng tác vụ phải có giao thức dừng/đối soát phù hợp; không chỉ đổi một cột.
+- Normal handoff is blocked while `submissionState` is `PENDING` or `OUTCOME_UNKNOWN`.
+- An accepted command retains its `commandId`, evidence bundle, integration account, and initiator.
+- An exceptional handoff, if needed, must take over responsibility for **the same existing task**, without creating a new submission command.
+- Stopping a task requires a proper stop/reconciliation protocol; not just updating a column.
 
-Đây là một lựa chọn thiết kế để làm rõ bất biến, không phải quy tắc bắt buộc của mọi doanh nghiệp. Một mô hình cho phép bàn giao trong lúc gửi vẫn phải bảo vệ vòng đời lệnh, trách nhiệm và khả năng truy vết tương đương.
+This is one design choice to illustrate the invariant, not a mandatory rule for every enterprise. A model that permits handoff during submission must still equivalently protect command lifecycle, accountability, and traceability.
 
-### 8.3. Không giữ khóa cơ sở dữ liệu suốt thời gian con người xử lý
+### 8.3. Do not hold database locks across human work time
 
-Transaction dùng để bảo vệ quyết định ngắn: gán case, chấp nhận lệnh, ghi audit và outbox. Không giữ khóa hàng trong nhiều phút khi người dùng đọc hồ sơ hoặc trong lúc chờ mạng.
+Transactions protect short decisions: assigning a case, accepting a command, writing audit and outbox records. Do not hold row locks for minutes while a user reads a case or while waiting on the network.
 
-Một edit lease có thể hỗ trợ trải nghiệm cộng tác, nhưng lease không thay thế quyền. Nếu dùng lease, thao tác ghi phải kiểm tra token/phiên bản còn hiệu lực; token cũ không được tiếp tục sau khi lease được cấp lại.
+An edit lease can improve collaborative UX, but a lease does not replace authorization. If using leases, writes must verify a valid token/version; an old token must not continue after a lease is reissued.
 
-Lease hết hạn không làm tenant thay đổi và không tự chứng minh một lệnh bên ngoài chưa được gửi.
+An expired lease does not change the tenant and does not by itself prove an external command was never sent.
 
-## 9. Minh họa bàn giao nguyên tử bằng SQL và Java
+## 9. Illustrating atomic handoff with SQL and Java
 
-### 9.1. Cập nhật có điều kiện
+### 9.1. Conditional update
 
-Một lệnh bàn giao có thể dùng phép cập nhật:
+A handoff command can use an update statement:
 
 ```sql
 UPDATE chargeback_cases
@@ -413,15 +413,15 @@ WHERE id = :case_id
   AND submission_state NOT IN ('PENDING', 'OUTCOME_UNKNOWN');
 ```
 
-Ứng dụng chỉ tiếp tục khi đúng một hàng được cập nhật. Không có hàng nào thay đổi phải được xử lý như xung đột, không tìm thấy hoặc không đúng điều kiện theo chính sách tránh lộ tài nguyên.
+The application proceeds only when exactly one row is updated. Zero rows changed must be handled as a conflict, not-found, or invalid condition according to non-disclosure policy.
 
-SQL trên không tự kiểm tra capability của actor hoặc phạm vi người nhận. Các điều kiện đó phải được xác minh trên dữ liệu được bảo vệ trong cùng giao thức quyết định.
+The SQL above does not by itself check the actor's capabilities or the recipient's scope. Those conditions must be verified on protected data within the same decision protocol.
 
-Đặc biệt, người nhận phải thuộc đúng tenant, đội và merchant scope. Một ID người dùng tồn tại trong cơ sở dữ liệu không đủ để trở thành assignee hợp lệ.
+In particular, the recipient must belong to the right tenant, team, and merchant scope. A user ID existing in the database is not enough to make someone a valid assignee.
 
-### 9.2. Khung nghiệp vụ Java
+### 9.2. Java business skeleton
 
-Ví dụ giả định case, dữ liệu assignment liên quan, audit và outbox cùng ở cơ sở dữ liệu cục bộ. Các repository là thành phần minh họa.
+The example assumes the case, related assignment data, audit, and outbox reside in the same local database. The repositories are illustrative components.
 
 ```java
 @Transactional
@@ -488,41 +488,41 @@ public AssignmentResult transferCase(
 }
 ```
 
-Hợp đồng triển khai cần có:
+The implementation contract should ensure:
 
-1. `VerifiedActor` lấy từ ngữ cảnh xác thực và quyền đã kiểm chứng.
-2. `lockForTransfer` tải đúng tenant, bảo vệ case và dữ liệu assignment theo thứ tự khóa thống nhất.
-3. Quyền và trạng thái thành viên được kiểm tra theo mô hình thu hồi quyền đã xác định. Nếu cần nhất quán tức thời với thay đổi membership, nguồn membership phải tham gia giao thức tương ứng.
-4. `transferIfVersionMatches` kiểm tra trạng thái, phiên bản và affected rows như SQL minh họa.
-5. Audit và outbox cùng transaction; lỗi ghi bất kỳ phần bắt buộc nào làm rollback việc bàn giao.
-6. Cấu hình ngoại lệ thực sự bảo đảm rollback.
-7. Lớp idempotency nhận diện cùng một lệnh và lưu kết quả nhất quán; ví dụ chưa thể hiện lớp đó.
-8. Outbox chỉ chứa thông tin định tuyến cần thiết, không sao chép toàn bộ bằng chứng vào thông báo phân công.
-9. Không gọi provider hoặc chờ người nhận xác nhận trực tiếp trong transaction này.
+1. `VerifiedActor` comes from verified authentication and authorization context.
+2. `lockForTransfer` loads within the right tenant and protects the case and assignment data using a consistent lock order.
+3. Permissions and membership status are checked under the defined revocation model. If immediate consistency with membership changes is required, the membership source must participate in an appropriate protocol.
+4. `transferIfVersionMatches` checks state, version, and affected rows as in the illustrative SQL.
+5. Audit and outbox share the same transaction; failure to write any required part rolls back the handoff.
+6. Exception configuration genuinely guarantees rollback.
+7. An idempotency layer recognizes identical commands and stores consistent results; the example omits that layer for brevity.
+8. Outbox contains only necessary routing information and does not copy full evidence into assignment notifications.
+9. Do not call the provider or wait directly for recipient acknowledgment inside this transaction.
 
-Nếu dữ liệu quyền hoặc assignment nằm ở dịch vụ khác, khóa hàng case không tự tạo transaction phân tán. Cần thiết kế version, token quyền hoặc điểm quyết định có thẩm quyền phù hợp với yêu cầu.
+If authorization or assignment data lives in another service, locking the case row does not create a distributed transaction. You must design versions, permission tokens, or authoritative decision points matching requirements.
 
-### 9.3. Khóa bản ghi không thay thế kiểm tra đúng quyền
+### 9.3. Row locking does not replace proper authorization
 
-Một transaction có thể tuần tự hóa việc bàn giao nhưng vẫn gán sai người nếu policy sai. Ngược lại, policy đúng nhưng cập nhật không kiểm tra phiên bản vẫn có thể bị request cũ ghi đè.
+A transaction can serialize handoffs yet still assign the wrong person if the policy is flawed. Conversely, a correct policy paired with a version-less update can still be overwritten by a stale request.
 
-Hai lớp cần đi cùng nhau:
+Both layers must work together:
 
 ```text
 authorization:
-    người này có được chuyển case này cho người kia không?
+    is this person allowed to transfer this case to that person?
 
 concurrency control:
-    quyết định có còn áp dụng cho phiên bản hiện tại không?
+    does this decision still apply to the current version?
 ```
 
-Không tự retry bằng cách thay phiên bản mới rồi áp dụng lại cùng ý định bàn giao. Người nhận hoặc trạng thái gửi phản hồi có thể đã thay đổi; cần đánh giá lại lệnh theo hợp đồng.
+Do not automatically retry by substituting the new version and reapplying the same handoff intent. The recipient or response submission state may have changed; the command must be re-evaluated against the contract.
 
-## 10. Chấp nhận lệnh phản hồi dưới đúng ownership
+## 10. Accepting response commands under proper ownership
 
-### 10.1. Nội dung phải được chốt tại thời điểm chấp nhận
+### 10.1. Content must be finalized at acceptance time
 
-Lệnh gửi phản hồi nên tham chiếu:
+A response submission command should reference:
 
 ```text
 caseId
@@ -530,181 +530,181 @@ responseStageRef
 expectedOwnershipVersion
 expectedCaseVersion
 evidenceBundleRef + evidenceBundleVersion
-approvalRef nếu bắt buộc
+approvalRef if required
 commandId
 ```
 
-`responseStageRef` được máy chủ ánh xạ từ workflow và dữ liệu provider. Người gọi không được tự tạo một “vòng phản hồi mới” để vượt giới hạn gửi.
+`responseStageRef` is mapped by the server from the workflow and provider data. The caller must not invent a "new response round" to bypass submission limits.
 
-Trước commit:
+Before committing:
 
-- Kiểm tra capability và assignment/ủy quyền hiện tại.
-- Xác minh scope case và tài khoản tích hợp.
-- Kiểm tra giai đoạn, deadline và điều kiện nghiệp vụ.
-- Kiểm tra bằng chứng, phê duyệt và phiên bản.
-- Ghi lệnh bất biến, audit và outbox.
-- Đặt trạng thái gửi tương ứng để các lệnh cạnh tranh thấy việc đã chấp nhận.
+- Check capability and current assignment/delegation.
+- Verify case scope and integration account.
+- Verify stage, deadline, and business conditions.
+- Verify evidence, approval, and versions.
+- Persist the immutable command, audit, and outbox.
+- Set the corresponding submission state so competing commands observe that it was accepted.
 
-Chỉ có quyền đọc case không đủ để tạo lệnh này.
+Having only read access to the case is insufficient to create this command.
 
-### 10.2. Worker thực thi quyết định đã được chấp nhận
+### 10.2. Workers execute already-accepted decisions
 
-Worker không lấy tài khoản provider, external case ID hoặc file bằng chứng tùy ý từ một payload người dùng mới gửi.
+A worker must not pull an arbitrary provider account, external case ID, or evidence file from a newly submitted user payload.
 
-Nó thực thi tác vụ đã được máy chủ chấp nhận với:
+It executes the server-accepted task with:
 
 ```text
-đúng case
-đúng provider account
-đúng response stage
-đúng phiên bản evidence
-đúng commandId
-đúng người khởi tạo đã được ghi nhận
+the exact case
+the exact provider account
+the exact response stage
+the exact evidence version
+the exact commandId
+the exact recorded initiator
 ```
 
-Worker dùng danh tính dịch vụ; audit vẫn giữ người khởi tạo lệnh. Không thay người khởi tạo thành assignee mới chỉ vì thời điểm worker chạy muộn hơn.
+The worker uses a service identity; the audit preserves the command initiator. Do not overwrite the initiator with a new assignee simply because the worker ran later.
 
-Nếu policy yêu cầu thu hồi lệnh khi quyền nhân viên thay đổi, cần quy trình pause/cancel của tác vụ trước khi thực hiện và xử lý trường hợp đã gửi. Thu hồi tài khoản không tự chứng minh cuộc gọi bên ngoài chưa xảy ra.
+If policy requires revoking a command when employee permissions change, a task pause/cancel workflow is needed before execution, along with handling for the already-sent case. Revoking an account does not prove an external call never happened.
 
-### 10.3. Retry không tạo phản hồi mới
+### 10.3. Retries do not create a new response
 
-Có ba lớp chống lặp:
+There are three anti-duplication layers:
 
-| Lớp | Ví dụ | Cơ chế |
+| Layer | Example | Mechanism |
 | --- | --- | --- |
-| API | Client gửi lại lệnh bàn giao hoặc submit | Idempotency key, fingerprint và kết quả đã lưu |
-| Nghiệp vụ | Người dùng đổi key để gửi lại cùng phản hồi | Giới hạn theo case/giai đoạn và state machine |
-| Tích hợp | Worker gửi lại sau timeout | commandId ổn định, khả năng chống trùng/truy vấn của provider |
+| API | Client resends a handoff or submit command | Idempotency key, fingerprint, and stored result |
+| Business | User changes key to resend the same response | Case/stage limits and state machine |
+| Integration | Worker retries after timeout | Stable `commandId`, provider deduplication/query capabilities |
 
-Nếu dùng cùng key nhưng đổi case, người nhận hoặc bộ bằng chứng, phải từ chối nội dung không khớp.
+If the same key is reused while changing the case, recipient, or evidence bundle, reject the mismatched payload.
 
-Retry lệnh đã commit phải tìm kết quả cũ theo quyền được cấp. Đổi key không được tạo một tác vụ phản hồi thứ hai khi vòng phản hồi hiện tại không cho phép.
+Retrying a committed command must retrieve the prior result subject to current permissions. Changing the key must not create a second response task when the current response round does not permit one.
 
-Sau timeout, giữ `OUTCOME_UNKNOWN` và đối soát cùng tác vụ theo giao thức tích hợp. Không tạo commandId mới chỉ vì chưa nhận response.
+After a timeout, remain in `OUTCOME_UNKNOWN` and reconcile the same task according to the integration protocol. Do not generate a new `commandId` merely because no response arrived.
 
-Outbox bảo vệ việc lưu ý định gửi cùng transaction; nó không tự bảo đảm provider chỉ thực hiện đúng một lần.
+An outbox protects saving the submission intent in the same transaction; it does not by itself guarantee the provider executes exactly once.
 
-## 11. Quyền trên bằng chứng là một phần của ownership
+## 11. Evidence permissions are part of ownership
 
-### 11.1. Kiểm tra quan hệ file–case
+### 11.1. Verify the file–case relationship
 
-Khi đính kèm hoặc gửi bằng chứng, cần xác minh:
+When attaching or submitting evidence, verify:
 
 ```text
-evidence thuộc tenant được phép
-AND evidence được cấp cho đúng case hoặc phạm vi tài liệu dùng chung hợp lệ
-AND actor có quyền sử dụng loại evidence đó
-AND evidence version đúng với phiên bản được duyệt
+evidence belongs to an allowed tenant
+AND evidence is granted to the exact case or a valid shared-document scope
+AND actor is authorized to use that evidence type
+AND evidence version matches the approved version
 ```
 
-Chỉ kiểm tra cùng tenant vẫn chưa đủ. Một file của case khác trong cùng tổ chức có thể chứa thông tin khách hàng không liên quan và không được phép đưa vào hồ sơ hiện tại.
+Checking only the same tenant is insufficient. A file from another case in the same organization may contain unrelated customer information and must not be added to the current record.
 
-Nếu dùng tài liệu chung như điều khoản bán hàng, phải có loại scope dùng chung được xác định rõ, không coi mọi file tenant đều dùng được.
+If shared documents such as terms of sale are used, an explicit shared scope type must be defined rather than treating every tenant file as usable.
 
-### 11.2. Bàn giao không sao chép quyền ra ngoài scope
+### 11.2. Handoff does not copy permissions out of scope
 
-Người nhận case chỉ được quyền theo policy của họ. Nếu không đủ quyền xem một loại evidence bắt buộc, quy trình cần giải quyết việc cấp quyền hợp lệ hoặc chọn người nhận khác.
+A case recipient receives permissions only according to their policy. If they lack permission to view a required evidence type, the workflow must either grant valid access or select another recipient.
 
-Không gửi toàn bộ evidence trong email/thông báo phân công chỉ vì người nhận là assignee. Thông báo nên dẫn về ứng dụng kiểm tra quyền tại thời điểm truy cập.
+Do not send full evidence in assignment emails/notifications merely because the recipient is the assignee. Notifications should link back to the application, which checks permissions at access time.
 
-### 11.3. Link tải có thời hạn vẫn có giới hạn thu hồi
+### 11.3. Expiring download links still have revocation limits
 
-Một URL ký sẵn có thể còn dùng được đến khi hết hạn theo cơ chế lưu trữ, dù assignment đã thay đổi. Thời hạn ngắn làm giảm cửa sổ truy cập nhưng không tự bảo đảm thu hồi tức thời.
+A pre-signed URL may remain usable until it expires under the storage mechanism, even after assignment changes. Short lifetimes reduce the exposure window but do not guarantee instant revocation.
 
-Nếu yêu cầu kiểm tra quyền ở mỗi lượt tải hoặc thu hồi ngay, cần gateway tải có xác thực hoặc cơ chế thu hồi phù hợp. Phải kiểm tra quyền trên case và evidence trước khi cấp quyền truy cập dữ liệu.
+If per-download authorization or immediate revocation is required, an authenticated download gateway or suitable revocation mechanism is needed. Permissions on the case and evidence must be verified before granting access to data.
 
-Bản thân việc người dùng không còn là assignee có làm mất quyền đọc hay không phụ thuộc policy. Điều phải bảo đảm là quyền không được tồn tại chỉ do một quyết định cũ trái với chính sách hiện tại.
+Whether no longer being the assignee revokes read access depends on policy. What must be guaranteed is that access does not persist solely due to an old decision contradicting current policy.
 
-## 12. Chuyển đội khác với hiệu chỉnh tenant hoặc merchant binding
+## 12. Team transfer differs from correcting tenant or merchant binding
 
-### 12.1. Chuyển đội trong cùng phạm vi
+### 12.1. Team transfer within the same scope
 
-Có thể cho phép nếu:
+Permitted if:
 
-- Đội nhận thuộc phạm vi tenant/merchant hợp lệ.
-- Có capability chuyển đội.
-- Người nhận hoặc hàng đợi nhận đủ điều kiện tiếp tục công việc.
-- Không làm mất tác vụ đang chạy hoặc deadline.
-- Có audit người chuyển, lý do và phiên bản mới.
+- The receiving team belongs to a valid tenant/merchant scope.
+- Team transfer capability is held.
+- The receiving user or queue meets conditions to continue the work.
+- In-flight tasks and deadlines are not lost.
+- Audit records the transferrer, reason, and new version.
 
-### 12.2. Sai binding cần quy trình riêng
+### 12.2. Misbinding requires a dedicated workflow
 
-Nếu phát hiện case được ánh xạ nhầm tenant:
+If a case is discovered to be mapped to the wrong tenant:
 
-1. Hạn chế hành động và truy cập có nguy cơ theo chính sách đối soát.
-2. Kiểm chứng giao dịch nguồn và mapping có xuất xứ.
-3. Xác định dữ liệu nào đã bị truy cập hoặc chia sẻ sai.
-4. Áp dụng quy trình hiệu chỉnh đặc quyền, có phê duyệt nếu policy yêu cầu.
-5. Ghi binding trước/sau, nguồn bằng chứng và tác vụ bị ảnh hưởng.
-6. Kiểm tra lại quyền trên evidence, cache, export và các lệnh chờ.
+1. Restrict risky actions and access according to reconciliation policy.
+2. Verify the source transaction and provenance-backed mapping.
+3. Determine what data was improperly accessed or shared.
+4. Apply a privileged correction workflow, with approval if required by policy.
+5. Record before/after bindings, evidence sources, and affected tasks.
+6. Re-verify permissions on evidence, caches, exports, and pending commands.
 
-Không để API chuyển assignee làm bước này qua một trường `targetTenantId`.
+Do not let an assignment API perform this step via a `targetTenantId` field.
 
-Một thay đổi binding cục bộ cũng không chuyển tài khoản thu/ghi nợ hoặc trách nhiệm ở provider. Nếu cần thay đổi quan hệ kinh doanh thực tế, phải theo hợp đồng và khả năng của hệ thống nguồn tương ứng.
+A local binding change also does not move funds, debits, or liability at the provider. If actual business relationships must change, follow the contracts and capabilities of the corresponding source systems.
 
-### 12.3. Không đặt lại các nghĩa vụ tài chính khi đổi owner
+### 12.3. Do not reset financial obligations when changing owners
 
-Chargeback có thể liên quan đến khoản đã hoàn, điều chỉnh hoặc hold trên giao dịch. Các dữ liệu đó phải bám giao dịch nguồn, không bám vào người đang xử lý.
+A chargeback may involve prior refunds, adjustments, or holds on the transaction. That data must stay anchored to the source transaction, not the current handler.
 
-Bàn giao case không được:
+Handing off a case must not:
 
-- Xóa dấu vết refund đã có.
-- Tạo một nguồn tiền mới giả định chưa bị ảnh hưởng.
-- Tự giải phóng hold chỉ vì đổi đội.
-- Tự tạo refund hoặc chấp nhận tranh chấp thay cho người có quyền riêng.
+- Erase existing refund trails.
+- Create a fresh funding source assuming it is unaffected.
+- Automatically release holds merely due to a team change.
+- Automatically create a refund or accept a dispute on behalf of someone with separate authority.
 
-Nếu cần phối hợp với refund, dùng quy tắc và dữ liệu của nguồn tiền có thẩm quyền. Assignment chỉ thay trách nhiệm xử lý, không tự tạo quyền chuyển tài sản.
+If coordination with refunds is needed, use authoritative funding source rules and data. Assignment changes handling responsibility only; it does not grant authority to move funds.
 
-## 13. Audit cho thay đổi ownership và hành động nhạy cảm
+## 13. Audit for ownership changes and sensitive actions
 
-Mỗi lần phân công, bàn giao, ủy quyền hoặc hiệu chỉnh cần trả lời được:
+Every assignment, handoff, delegation, or correction must answer:
 
 ```text
-ai thực hiện
-trên case nào, tenant và merchant scope nào
-đội/người cũ là ai
-đội/người mới là ai
-lý do và quyền được áp dụng
-ownershipVersion trước/sau
-caseVersion liên quan
+who performed it
+on which case, tenant, and merchant scope
+who the old team/user was
+who the new team/user is
+reason and authority applied
+ownershipVersion before/after
+related caseVersion
 commandId, correlationId
-thời điểm máy chủ ghi nhận
+server-recorded timestamp
 ```
 
-Với lệnh gửi phản hồi, bổ sung giai đoạn, phiên bản bằng chứng, phê duyệt, tài khoản tích hợp và người khởi tạo đã được xác minh.
+For response submission commands, add stage, evidence version, approval, integration account, and verified initiator.
 
-### 13.1. Audit thành công cùng transaction
+### 13.1. Successful audit in the same transaction
 
-Nếu việc ghi audit bắt buộc thất bại, không commit bàn giao như thể đã hoàn tất. Audit và thay đổi assignment cần cùng ranh giới transaction cục bộ trong mô hình minh họa.
+If required audit logging fails, do not commit the handoff as though it succeeded. Audit and assignment changes must share the same local transaction boundary in the illustrative model.
 
-Outbox để xuất thông tin sang hệ thống khác cũng cần được ghi cùng transaction. Không gọi dịch vụ audit sau commit rồi mặc nhiên cho rằng không thể mất lịch sử.
+Outbox entries propagating info to other systems must also be written in the same transaction. Do not call an audit service post-commit and assume history cannot be lost.
 
-Những lần bị từ chối vì sai quyền hoặc phiên bản cũ cần cơ chế ghi nhận không bị mất theo rollback của thao tác bị từ chối.
+Rejections due to missing permissions or stale versions need a recording mechanism that is not lost when the rejected operation rolls back.
 
-### 13.2. Giữ lịch sử thay vì ghi đè trách nhiệm
+### 13.2. Preserve history instead of overwriting accountability
 
-Chỉ nhìn `assignedUserId` hiện tại không trả lời được ai đã gửi bằng chứng hôm qua. Cần lịch sử ownership và người khởi tạo trên từng lệnh.
+Looking only at the current `assignedUserId` cannot answer who submitted evidence yesterday. Ownership history and per-command initiator records are required.
 
-Ví dụ:
+For example:
 
 ```text
-ownership 12: U17 được phân công
-command C8: U17 chấp nhận gửi evidence V4
-provider receipt P9: xác nhận tiếp nhận C8
-ownership 13: bàn giao sang U20 để theo dõi kết quả
+ownership 12: U17 assigned
+command C8: U17 accepted submission of evidence V4
+provider receipt P9: confirmed receipt of C8
+ownership 13: handed off to U20 to monitor outcome
 ```
 
-Không sửa actor của C8 thành U20. Người chịu trách nhiệm hiện tại và người đã thực hiện hành động lịch sử là hai sự thật khác nhau.
+Do not rewrite C8's actor to U20. Who is currently responsible and who performed a historical action are two distinct facts.
 
-### 13.3. Quyền xem audit cũng phải có scope
+### 13.3. Viewing audit logs must also be scoped
 
-Audit có thể lộ danh tính khách, quan hệ merchant, ghi chú nội bộ hoặc bằng chứng. API xem lịch sử phải kiểm tra quyền và không xuất toàn bộ dữ liệu chỉ vì người gọi biết caseId.
+Audit records can reveal customer identities, merchant relationships, internal notes, or evidence. History-viewing APIs must check authorization and not export all data merely because the caller knows `caseId`.
 
-Dùng reason code, tham chiếu bằng chứng và dữ liệu tối thiểu. Tránh ghi token, khóa tích hợp hoặc toàn bộ payload nhạy cảm vào log phân công.
+Use reason codes, evidence references, and minimal data. Avoid writing tokens, integration keys, or full sensitive payloads into assignment logs.
 
-## 14. Ví dụ cuộc đua giữa bàn giao và gửi phản hồi
+## 14. Race example between handoff and response submission
 
-Ban đầu:
+Initially:
 
 ```text
 case C42:
@@ -715,190 +715,190 @@ case C42:
     submissionState = IDLE
 ```
 
-U17 chuẩn bị lệnh gửi bằng chứng. Đồng thời supervisor chuyển case cho U20.
+U17 prepares a response submission command. Concurrently, a supervisor transfers the case to U20.
 
-### Trường hợp A: Bàn giao commit trước
+### Case A: Handoff commits first
 
 ```text
 Supervisor:
-    kiểm tra quyền và người nhận
-    cập nhật assignedUser = U20
+    checks permissions and recipient
+    updates assignedUser = U20
     ownershipVersion = 13
-    ghi audit, outbox phân công
-    commit
+    writes audit, assignment outbox
+    commits
 
 U17:
-    request mang expectedOwnershipVersion = 12
-    thấy ownership hiện tại = 13
-    bị từ chối
+    request carries expectedOwnershipVersion = 12
+    observes current ownership = 13
+    rejected
 ```
 
-Không có outbox gửi bằng chứng từ transaction bị từ chối. U17 phải tải lại và không được tự thay version thành 13 để gửi thay U20 nếu không có quyền ủy quyền/supervisor phù hợp.
+No evidence-submission outbox entry exists from the rejected transaction. U17 must reload and must not arbitrarily substitute version 13 to submit on U20's behalf without appropriate delegation/supervisor authority.
 
-### Trường hợp B: Chấp nhận gửi phản hồi commit trước
+### Case B: Response acceptance commits first
 
 ```text
 U17:
-    kiểm tra quyền và ownership version 12
-    chốt evidence bundle V4
-    tạo command C8
+    checks permissions and ownership version 12
+    finalizes evidence bundle V4
+    creates command C8
     submissionState = PENDING
-    ghi audit, outbox
-    commit
+    writes audit, outbox
+    commits
 
 Supervisor:
-    thấy có lệnh đang chờ
-    bàn giao thông thường bị chặn theo mô hình bài học
+    observes pending command
+    normal handoff blocked under lesson model
 ```
 
-Nếu worker timeout, C8 trở thành chưa rõ kết quả và không được coi là chưa gửi. Handoff đặc biệt phải liên kết C8, giữ bằng chứng V4 và theo dõi cùng tác vụ.
+If the worker times out, C8 becomes outcome-unknown and must not be treated as unsent. An exceptional handoff must link C8, preserve evidence V4, and track the same task.
 
-Sau khi kết quả gửi được xác nhận và trạng thái cho phép, supervisor có thể bàn giao để U20 tiếp tục theo dõi case. Quy trình đó không làm provider quên phản hồi trước.
+After the submission outcome is confirmed and state allows, the supervisor can hand off so U20 continues monitoring the case. That workflow does not make the provider forget the prior response.
 
-### Trường hợp C: Một transaction rollback
+### Case C: One transaction rolls back
 
-Nếu bên giữ khóa trước rollback, bên còn lại có thể tiếp tục theo cơ chế cơ sở dữ liệu. “Đã bắt đầu request trước” không chứng minh đã thắng; điều quan trọng là quyết định nào thực sự commit.
+If the party holding the lock first rolls back, the other party may proceed according to database mechanics. "Started the request first" does not prove who won; what matters is which decision actually committed.
 
-Test phải quan sát assignment, submission command, audit và outbox sau khi cả hai kết thúc, không chỉ nhìn thứ tự response HTTP.
+Tests must inspect assignment, submission command, audit, and outbox after both complete, not just HTTP response ordering.
 
-## 15. Vận hành hàng đợi mà không làm mất trách nhiệm
+## 15. Queue operations without losing accountability
 
-### 15.1. Phát hiện case bị bỏ rơi
+### 15.1. Detecting abandoned cases
 
-Theo dõi:
+Monitor for:
 
-- Case có scope nhưng không có đội chịu trách nhiệm.
-- Case chưa phân công cá nhân quá thời gian xử lý nội bộ.
-- Assignee đã bị vô hiệu hóa hoặc mất phạm vi cần thiết.
-- Đội nhận không có người đủ capability.
-- Case gần deadline nhưng evidence/phê duyệt chưa hoàn tất.
-- Lệnh ở `PENDING` hoặc `OUTCOME_UNKNOWN` lâu bất thường.
-- Scope chưa xác lập hoặc có mapping mâu thuẫn.
+- Cases with scope but no responsible team.
+- Cases unassigned to an individual past internal SLA thresholds.
+- Assignees who have been disabled or lost required scope.
+- Receiving teams lacking anyone with required capabilities.
+- Cases near deadline with incomplete evidence/approvals.
+- Commands stuck in `PENDING` or `OUTCOME_UNKNOWN` unusually long.
+- Unestablished scope or conflicting mappings.
 
-Không tự cấp thêm quyền cho người đang được gán để làm hết cảnh báo. Cần bàn giao, ủy quyền hoặc escalation theo chính sách.
+Do not automatically grant extra permissions to the currently assigned user just to clear alerts. Hand off, delegate, or escalate according to policy.
 
-### 15.2. Tự động phân công vẫn phải tuân thủ invariant
+### 15.2. Automated assignment must still obey invariants
 
-Một bộ điều phối có thể dựa vào phạm vi, kỹ năng, tải công việc và deadline, nhưng vẫn phải:
+A dispatcher may use scope, skills, workload, and deadlines, yet must still:
 
-- Chọn trong danh sách người/đội có quyền hợp lệ.
-- Dùng thao tác cập nhật có điều kiện.
-- Tôn trọng tác vụ đang xử lý.
-- Ghi actor dịch vụ và policy định tuyến.
-- Không chuyển case sang tenant khác vì hàng đợi hiện tại quá tải.
+- Pick only from eligible, authorized users/teams.
+- Use conditional updates.
+- Respect in-flight tasks.
+- Record the service actor and routing policy.
+- Never route a case to another tenant because the current queue is overloaded.
 
-Nếu không có người phù hợp, giữ case trong hàng đợi chịu trách nhiệm và escalation. Gán đại cho một người có quyền toàn cục không phải giải pháp mặc định.
+If no eligible person is available, keep the case in the responsible queue and escalate. Dumping it on someone with global permissions is not an acceptable default.
 
-### 15.3. Notification không phải cơ chế bàn giao
+### 15.3. Notifications are not a handoff mechanism
 
-Thông báo gửi thành công không chứng minh assignment đã được cập nhật. Ngược lại, thông báo lỗi không nên âm thầm rollback một bàn giao đã commit sau đó.
+A successfully sent notification does not prove assignment was updated. Conversely, a notification failure should not silently roll back an already-committed handoff afterward.
 
-Assignment bền vững là nguồn trách nhiệm; outbox và notification có thể retry. Màn hình hàng đợi phải đọc trạng thái có thẩm quyền hoặc thể hiện độ trễ phù hợp.
+Durable assignment is the source of responsibility; outbox and notifications can retry. Queue views must read authoritative state or clearly indicate lag.
 
-Khi phát thông báo, không đưa toàn bộ bằng chứng hay khóa tích hợp vào nội dung. Người nhận xem chi tiết qua ứng dụng có kiểm tra quyền.
+When sending notifications, do not include full evidence or integration keys in the body. Recipients view details through the application with authorization checks.
 
-## 16. Ma trận kiểm thử tình huống lạm dụng
+## 16. Abuse-case test matrix
 
-| Tình huống | Cách thử | Kết quả bắt buộc |
+| Scenario | How to test | Required outcome |
 | --- | --- | --- |
-| Truy cập chéo tenant | User T1 đọc/sửa case T2 | Bị từ chối, không lộ dữ liệu vượt quyền |
-| Đúng tenant, sai merchant scope | Nhân viên chỉ quản lý M1 thao tác case M2 | Không được phép chỉ vì cùng tenant |
-| Giả scope | Truyền `tenantId` hoặc provider account khác trong body | Không thay đổi binding có thẩm quyền |
-| Giả actor | Truyền `assignedBy` hoặc role cao hơn | Audit/quyền dùng danh tính đã xác minh |
-| Nhận case ngoài hàng đợi | Gọi claim trực tiếp bằng caseId | Kiểm tra scope và capability; không tự nhận được |
-| Hai người cùng claim | Hai transaction nhận case chưa gán | Chỉ một assignment hợp lệ được commit |
-| Người nhận không phù hợp | Gán cho người khác tenant, không hoạt động hoặc sai scope | Bị từ chối, không tạo assignment giả hợp lệ |
-| Mất quyền thành viên | Assignee bị vô hiệu hóa rồi thao tác | Không được tiếp tục chỉ nhờ cột assignee |
-| Request ownership cũ | Bàn giao rồi replay thao tác của người cũ | Hành động phụ thuộc assignment bị chặn |
-| Ghi đè draft cũ | Evidence thay đổi trước khi request edit cũ đến | Kiểm tra phiên bản bằng chứng, không ghi đè tùy tiện |
-| Bàn giao cạnh tranh submit | Hai lệnh chạy trên cùng case | Kết quả phù hợp giao thức, không có lệnh trái quyền được chấp nhận |
-| Bàn giao khi chưa rõ kết quả | Submit timeout rồi gọi transfer thường | Bị chặn theo policy minh họa, không làm mất command cũ |
-| Retry bàn giao | Gửi lại cùng key và nội dung | Trả kết quả cũ, không tăng version thêm lần không có ý nghĩa |
-| Key đổi nội dung | Cùng key nhưng đổi case hoặc người nhận | Từ chối fingerprint không khớp |
-| Đổi key để gửi lại | Lệnh mới xin phản hồi cùng giai đoạn đang xử lý | State machine/ràng buộc nghiệp vụ ngăn tác vụ trùng |
-| Webhook trùng | Nhận lại cùng sự kiện provider | Không tạo case hoặc đổi assignment lần hai |
-| Trùng external ID khác account | Hai account có cùng mã ngoài | Nhận diện theo khóa có scope, không gộp sai |
-| Lẫn live/test | Sự kiện thử nghiệm có mã giống production | Không cập nhật case production |
-| Shared account nhiều tenant | Provider account chung, giao dịch thuộc T2 | Dùng mapping giao dịch gốc, không chọn tenant tùy ý |
-| Mapping mâu thuẫn | Sự kiện không khớp tenant binding đã có | Đưa vào đối soát, không tự dịch chuyển dữ liệu |
-| Mapping đổi sau giao dịch | Dispute cũ đến sau khi cấu hình account đổi | Giữ xuất xứ và xử lý binding đúng cho giao dịch cũ |
-| Evidence sai case | Đính kèm file khác case trong cùng tenant | Kiểm tra phạm vi sử dụng, không chỉ tenant |
-| Tải file trái quyền | Gọi thẳng endpoint/download URL | Kiểm tra case và evidence theo mô hình quyền đã thiết kế |
-| Lease cũ | Lease hết hạn, người cũ dùng token ghi | Token/phiên bản cũ không tiếp tục ghi được |
-| Reset deadline qua bàn giao | Chuyển người nhiều lần | Deadline có thẩm quyền không bị đặt lại |
-| Audit/outbox lỗi | Gây lỗi trước commit transfer | Assignment và lịch sử thành công cùng rollback |
-| Lỗi sau commit | Mất response sau transfer | Retry tìm lại kết quả đã commit |
-| Hiệu chỉnh scope trái phép | Dùng API assignment để đổi tenant | Bị chặn; chỉ quy trình đặc quyền mới có thể xử lý |
-| Kết luận outcome tự khai | User gán “won/lost” qua API nội bộ | Không thay kết quả nguồn bằng chuỗi do client tùy ý truyền |
+| Cross-tenant access | User T1 reads/edits case T2 | Denied, no unauthorized data disclosure |
+| Right tenant, wrong merchant scope | Operator managing M1 acts on case M2 | Disallowed even within same tenant |
+| Spoofed scope | Pass another `tenantId` or provider account in body | Authoritative binding unchanged |
+| Spoofed actor | Pass `assignedBy` or higher role | Audit/auth uses verified identity |
+| Claim out-of-queue case | Call claim directly with `caseId` | Scope and capability checked; cannot self-claim |
+| Two users claim simultaneously | Two transactions claim unassigned case | Only one valid assignment commits |
+| Ineligible recipient | Assign to cross-tenant, disabled, or out-of-scope user | Rejected, no invalid assignment created |
+| Lost membership | Disable assignee then attempt action | Cannot continue solely via assignee column |
+| Stale ownership request | Hand off then replay former assignee's action | Assignment-dependent actions blocked |
+| Overwrite old draft | Evidence changes before stale edit request arrives | Evidence version checked; no arbitrary overwrite |
+| Handoff vs. submit race | Two commands run on same case | Outcome matches protocol; no unauthorized command accepted |
+| Handoff while outcome unknown | Submit times out then call normal transfer | Blocked per illustrative policy; old command preserved |
+| Handoff retry | Resend same key and payload | Returns old result without meaningless version bump |
+| Key payload mismatch | Same key with different case or recipient | Rejected on fingerprint mismatch |
+| Key swap to resubmit | New command requests response in same active stage | State machine/business constraint blocks duplicate task |
+| Duplicate webhook | Redeliver same provider event | No duplicate case or second assignment change |
+| External ID collision across accounts | Two accounts share same external ID | Identified by scoped key; never merged |
+| Live/test mix-up | Test event shares ID with production | Production case untouched |
+| Multi-tenant shared account | Shared provider account, transaction belongs to T2 | Original transaction mapping used; no arbitrary tenant |
+| Conflicting mapping | Event mismatches existing tenant binding | Sent to reconciliation; no automatic data migration |
+| Mapping changed post-transaction | Old dispute arrives after account config changes | Provenance preserved; old transaction bound properly |
+| Wrong-case evidence | Attach file from another case in same tenant | Usage scope checked, not just tenant |
+| Unauthorized file download | Call download endpoint/URL directly | Case and evidence checked per authorization model |
+| Stale lease | Lease expires; old holder writes with old token | Stale token/version cannot continue writing |
+| Deadline reset via handoff | Reassign repeatedly | Authoritative deadline is not reset |
+| Audit/outbox failure | Inject error before transfer commit | Assignment and success history roll back together |
+| Post-commit failure | Drop response after transfer | Retry retrieves committed result |
+| Unauthorized scope edit | Use assignment API to change tenant | Blocked; only privileged workflow may handle |
+| Self-asserted outcome | User sets "won/lost" via internal API | Source outcome unchanged by arbitrary client string |
 
-### 16.1. Kiểm thử ranh giới quyền
+### 16.1. Testing authorization boundaries
 
-Với mỗi hành động, thử ma trận:
+For every action, test the matrix:
 
 ```text
-đúng tenant / sai tenant
-đúng merchant scope / sai merchant scope
-đúng capability / thiếu capability
-assignee hiện tại / assignee cũ / cộng tác viên / supervisor
-ownershipVersion hiện tại / phiên bản cũ
-đúng stage / stage không cho phép hành động
+correct tenant / wrong tenant
+correct merchant scope / wrong merchant scope
+has capability / lacks capability
+current assignee / former assignee / collaborator / supervisor
+current ownershipVersion / stale version
+valid stage / stage disallowing action
 ```
 
-Kỳ vọng quyền phải dựa trên policy cụ thể. Ví dụ, cộng tác viên có thể được đọc nhưng không gửi; supervisor có thể được chuyển người nhưng vẫn cần phê duyệt để chấp nhận tranh chấp.
+Authorization expectations must reflect specific policy. For example, a collaborator may read but not submit; a supervisor may reassign but still needs approval to accept a dispute.
 
-Không chỉ test một role “admin” và một role “user”. Cách đó dễ bỏ sót quyền theo đối tượng.
+Do not test only one "admin" role and one "user" role. That easily misses object-level authorization gaps.
 
-### 16.2. Kiểm thử transaction và cạnh tranh
+### 16.2. Testing transactions and concurrency
 
-Dùng hai transaction độc lập với cơ chế điều phối để kiểm tra:
+Use two independent transactions with synchronization to test:
 
 ```text
 claim vs claim
 transfer vs transfer
 transfer vs submit
-transfer vs thay đổi tư cách người nhận
-submit vs sửa evidence/phê duyệt
+transfer vs recipient eligibility change
+submit vs evidence/approval edit
 ```
 
-Đọc lại dữ liệu sau commit để xác nhận:
+Re-read data post-commit to confirm:
 
-- Ownership và workflow không mâu thuẫn.
-- Tác vụ gửi đã được chấp nhận dưới đúng phiên bản quyền.
-- Bằng chứng tham chiếu đúng phiên bản được duyệt.
-- Audit phản ánh đúng người thực hiện và người nhận.
-- Outbox không tồn tại từ transaction đã rollback.
+- Ownership and workflow do not conflict.
+- Submission task was accepted under the right permission version.
+- Evidence references the exact approved version.
+- Audit accurately reflects actor and recipient.
+- No outbox entry exists from rolled-back transactions.
 
-Với thay đổi membership, test theo đúng yêu cầu nhất quán và cơ chế thu hồi quyền của kiến trúc. Không mặc định khóa case đã đồng bộ được nguồn quyền từ xa.
+For membership changes, test against the architecture's exact consistency guarantees and revocation mechanism. Do not assume locking the case synchronizes a remote authorization source.
 
-Kiểm thử khóa và affected rows cần hệ quản trị mục tiêu hoặc môi trường có hành vi tương ứng. Mock repository không chứng minh được các thuộc tính này.
+Locking and affected-row tests require the target DBMS or an environment with matching behavior. Mock repositories cannot prove these properties.
 
-### 16.3. Kiểm thử điều tra và bàn giao thực tế
+### 16.3. Testing investigation and realistic handoff
 
-Chọn một case có nhiều lần phân công và yêu cầu dựng lại:
+Pick a case with multiple reassignments and require reconstructing:
 
 ```text
-phạm vi giao dịch gốc
-đội chịu trách nhiệm ở từng thời điểm
-ai đã chuẩn bị và duyệt bằng chứng
-ai chấp nhận lệnh gửi
-worker đã gửi tác vụ nào
-kết quả từ provider
-người đang theo dõi và deadline còn lại
+original transaction scope
+responsible team at each point in time
+who prepared and approved evidence
+who accepted the submission command
+which task the worker sent
+provider outcome
+current monitor and remaining deadline
 ```
 
-Nếu chỉ nhìn assignee hiện tại mà không phân biệt được người thực hiện lịch sử, audit chưa đủ. Nếu người nhận không thấy nhiệm vụ hoặc không biết có lệnh chưa rõ kết quả, handoff chưa hoàn chỉnh về mặt nghiệp vụ.
+If looking at the current assignee fails to distinguish historical actors, the audit is insufficient. If the recipient cannot see the task or does not know an outcome-unknown command exists, the handoff is operationally incomplete.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-assessment questions
 
-1. Case scope được xác lập từ giao dịch và tài khoản tích hợp nào?
-2. Phạm vi tenant/merchant có bị trộn với assignee không?
-3. Quyền đọc, gán, chỉnh evidence và gửi phản hồi có được tách riêng không?
-4. Người nhận có thể thực sự xử lý case trong scope được gán không?
-5. Request cũ sau bàn giao bị chặn tại điểm nào?
-6. Nếu lệnh gửi đã commit, bàn giao xử lý tác vụ đó ra sao?
-7. Deadline và các nghĩa vụ đang tồn tại có được giữ nguyên qua handoff không?
-8. Tài liệu tải xuống có được kiểm tra quyền trên đúng case không?
-9. Retry và webhook trùng có làm tạo case, assignment hoặc phản hồi mới ngoài ý muốn không?
-10. Audit có phân biệt được người chịu trách nhiệm hiện tại với người đã thực hiện từng hành động không?
+1. From which transaction and integration account is case scope established?
+2. Is tenant/merchant scope ever conflated with assignee?
+3. Are permissions to read, assign, edit evidence, and submit responses separated?
+4. Can the assigned recipient actually handle the case within the assigned scope?
+5. Where are stale requests blocked after a handoff?
+6. If a submission command already committed, how does handoff handle that task?
+7. Are deadlines and existing obligations preserved across handoffs?
+8. Are downloaded documents checked for authorization against the exact case?
+9. Do retries and duplicate webhooks cause unintended new cases, assignments, or responses?
+10. Does the audit distinguish the current responsible party from whoever performed each historical action?
 
-Case ownership an toàn cần một binding có xuất xứ, trách nhiệm rõ ràng và quyền theo từng hành động. Khi bàn giao được bảo vệ bằng phiên bản và transaction, còn lệnh bên ngoài gắn với nội dung cùng định danh ổn định, ứng dụng có thể ngăn việc chiếm hồ sơ, gửi phản hồi sai quyền và làm mất trách nhiệm xử lý.
+Safe case ownership requires provenance-backed bindings, clear accountability, and per-action authorization. When handoffs are protected by versions and transactions, and external commands are bound to finalized content and stable identifiers, the application can prevent case hijacking, unauthorized responses, and dropped handling responsibility.

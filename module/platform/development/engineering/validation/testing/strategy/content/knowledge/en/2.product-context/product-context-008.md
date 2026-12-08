@@ -1,415 +1,414 @@
-# Phân tích dịch vụ bên ngoài và thành phần do nhóm khác sở hữu
+# Analyzing External Services and Components Owned by Other Teams
 
-Một sản phẩm hiếm khi hoạt động độc lập. Một hành trình người dùng có thể đi qua nhiều dịch vụ của nhà cung cấp bên ngoài, API dùng chung, nền tảng nội bộ và thành phần do các nhóm khác phát triển, vận hành. Vì vậy, chiến lược kiểm thử xác thực cần hiểu rõ các phụ thuộc này: chúng làm gì, ai chịu trách nhiệm, dữ liệu nào đi qua, điều gì xảy ra khi chúng chậm hoặc lỗi và nhóm có thể thu thập bằng chứng ra sao.
+A product rarely operates in isolation. A single user journey may cross multiple external vendor services, shared APIs, internal platforms, and components built and operated by other teams. Therefore, a validation testing strategy must clearly understand these dependencies: what they do, who owns them, what data passes through, what happens when they slow down or fail, and how the team can collect evidence.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, phân tích phụ thuộc giúp nhóm xác định ranh giới kiểm thử, rủi ro đầu cuối và những giả thuyết cần phối hợp với chủ sở hữu dịch vụ. Một tính năng có thể hoạt động tốt trong môi trường cô lập nhưng vẫn thất bại với người dùng khi nhà cung cấp từ chối yêu cầu, dịch vụ dùng chung thay đổi hợp đồng hoặc một nhóm khác triển khai phiên bản mới. Do đó, kết quả kiểm thử cần phản ánh cả hành vi của sản phẩm tại ranh giới tích hợp và cách sản phẩm ứng xử khi phụ thuộc không đáp ứng kỳ vọng.
+Within the scope of **VALIDATION_TESTING_STRATEGY**, dependency analysis helps the team define test boundaries, end-to-end risks, and hypotheses requiring coordination with service owners. A feature may work well in an isolated environment yet fail users when a vendor rejects requests, a shared service changes its contract, or another team deploys a new version. Consequently, test results must reflect both product behavior at integration boundaries and how the product behaves when dependencies fail expectations.
 
-## 1. Nhận diện các loại phụ thuộc
+## 1. Identify Dependency Types
 
-### Dịch vụ bên ngoài
+### External Services
 
-Dịch vụ bên ngoài là dịch vụ do một tổ chức hoặc nhà cung cấp khác vận hành, được sản phẩm sử dụng qua API, webhook, SDK, giao thức hoặc quy trình trao đổi dữ liệu. Ví dụ:
+An external service is operated by another organization or vendor and consumed by the product via APIs, webhooks, SDKs, protocols, or data-exchange workflows. Examples:
 
-- Cổng thanh toán và dịch vụ xử lý giao dịch.
-- Nhà cung cấp định danh, đăng nhập một lần hoặc xác thực đa yếu tố.
-- Dịch vụ gửi email, SMS, thông báo đẩy.
-- Dịch vụ bản đồ, định vị, tìm kiếm hoặc phân tích dữ liệu.
-- Nền tảng lưu trữ, xử lý tệp, chữ ký điện tử hoặc kiểm tra gian lận.
+- Payment gateways and transaction processors.
+- Identity providers, single sign-on, or multi-factor authentication.
+- Email, SMS, and push notification services.
+- Mapping, geolocation, search, or data analytics services.
+- Storage, file processing, e-signature, or fraud detection platforms.
 
-Nhóm phát triển sản phẩm thường không kiểm soát lịch phát hành, hạ tầng, mã nguồn hay quy trình vận hành của nhà cung cấp. Nhóm vẫn chịu trách nhiệm tích hợp đúng hợp đồng, bảo vệ dữ liệu, xử lý lỗi và thông báo trạng thái phù hợp cho người dùng.
+The product team usually has no control over a vendor's release schedule, infrastructure, source code, or operational procedures. Still, the team remains accountable for integrating cleanly with contracts, protecting data, handling errors, and surfacing accurate status to users.
 
-### Thành phần nội bộ do nhóm khác sở hữu
+### Internal Components Owned by Other Teams
 
-Một thành phần nội bộ có thể nằm trong cùng tổ chức hoặc cùng hệ thống triển khai nhưng được một nhóm khác phát triển và vận hành. Ví dụ:
+An internal component may live within the same organization or deployment footprint while being developed and run by another team. Examples:
 
-- Dịch vụ định danh và phân quyền do nhóm nền tảng sở hữu.
-- Dịch vụ tính giá hoặc lập hóa đơn do nhóm tài chính sở hữu.
-- Hệ thống tìm kiếm do nhóm dữ liệu hoặc trải nghiệm sở hữu.
-- Nền tảng sự kiện, thông báo, lưu trữ hoặc cấu hình dùng chung.
-- Thư viện hoặc SDK nội bộ có lịch phát hành và quy trình hỗ trợ riêng.
+- Identity and authorization services owned by a platform team.
+- Pricing or invoicing services owned by a finance team.
+- Search systems owned by a data or experience team.
+- Shared event, notification, storage, or configuration platforms.
+- Internal libraries or SDKs with separate release schedules and support workflows.
 
-Khoảng cách tổ chức không nhất thiết giống khoảng cách kỹ thuật. Một dịch vụ nội bộ có thể có độ tin cậy và quy trình hỗ trợ rõ ràng hơn dịch vụ bên ngoài, nhưng thay đổi hợp đồng hoặc lịch triển khai vẫn có thể ảnh hưởng đến nhóm tích hợp. Cần đánh giá theo thực tế vận hành thay vì mặc định rằng thành phần nội bộ luôn an toàn.
+Organizational distance does not necessarily mirror technical distance. An internal service may offer clearer reliability and support processes than external vendors, yet contract changes or deployment schedules can still affect consuming teams. Evaluate based on actual operational reality rather than assuming internal components are always safe.
 
-### Phân biệt phụ thuộc trực tiếp và gián tiếp
+### Distinguish Direct and Indirect Dependencies
 
-Phụ thuộc trực tiếp là thành phần mà sản phẩm gọi hoặc sử dụng trực tiếp. Phụ thuộc gián tiếp nằm phía sau một thành phần khác. Chẳng hạn, ứng dụng gọi dịch vụ thanh toán nội bộ; dịch vụ thanh toán nội bộ lại gọi nhà cung cấp thanh toán và hệ thống chống gian lận.
+Direct dependencies are components the product calls or consumes directly. Indirect dependencies sit behind another component. For example, an application calls an internal payment service; that internal service in turn calls an external payment provider and a fraud detection system.
 
-Cả hai loại đều có thể ảnh hưởng đến kết quả cuối cùng. Nếu chỉ ghi nhận API mà ứng dụng gọi trực tiếp, nhóm có thể bỏ sót nơi phát sinh độ trễ, lỗi dữ liệu hoặc giới hạn dịch vụ. Khi phân tích một hành trình quan trọng, cần lần theo chuỗi phụ thuộc đủ sâu để xác định những thành phần có khả năng làm thay đổi kết quả người dùng.
+Both types can affect the final outcome. Recording only APIs called directly by the application can overlook sources of latency, data errors, or service limits. When analyzing a critical journey, trace the dependency chain deep enough to identify components capable of altering user outcomes.
 
-## 2. Lập danh mục và xác định ranh giới sở hữu
+## 2. Catalog Dependencies and Define Ownership Boundaries
 
-### Tạo hồ sơ cho từng phụ thuộc
+### Profile Each Dependency
 
-Một danh mục phụ thuộc nên đủ cụ thể để người thực hiện kiểm thử biết phải liên hệ ai, kiểm tra điều gì và dựa vào hợp đồng nào. Với mỗi dịch vụ hoặc thành phần, hãy ghi lại:
+A dependency catalog should be specific enough that test practitioners know whom to contact, what to check, and which contract to rely on. For each service or component, record:
 
-| Trường thông tin | Nội dung cần ghi |
+| Information Field | What to Record |
 |---|---|
-| Tên và mục đích | Dịch vụ làm gì và hỗ trợ bước nào trong hành trình |
-| Loại phụ thuộc | Nhà cung cấp bên ngoài, dịch vụ nội bộ, thư viện, nền tảng hoặc hệ thống dữ liệu |
-| Chủ sở hữu | Nhóm chịu trách nhiệm kỹ thuật và đầu mối vận hành |
-| Người tiêu thụ | Ứng dụng, dịch vụ hoặc nhóm đang sử dụng thành phần |
-| Ranh giới giao tiếp | API, sự kiện, webhook, SDK, tệp hoặc quy trình thủ công |
-| Dữ liệu trao đổi | Dữ liệu gửi đi, dữ liệu nhận về, phân loại nhạy cảm và thời gian lưu |
-| Hợp đồng và phiên bản | Tài liệu API, schema, phiên bản đang dùng và chính sách tương thích |
-| Môi trường kiểm thử | Sandbox, staging, simulator, endpoint kiểm thử hoặc điều kiện truy cập |
-| Mức độ quan trọng | Hành trình bị ảnh hưởng và hậu quả nếu phụ thuộc không hoạt động |
-| Giới hạn vận hành | Timeout, quota, rate limit, cửa sổ bảo trì và cam kết dịch vụ nếu có |
-| Phương án khi lỗi | Retry, hàng đợi, fallback, thao tác bù hoặc xử lý thủ công |
-| Theo dõi và hỗ trợ | Log, metric, trace, dashboard, kênh báo sự cố và lịch trực |
+| Name and purpose | What the service does and which journey step it supports |
+| Dependency type | External vendor, internal service, library, platform, or data system |
+| Owner | Accountable engineering team and operational contact point |
+| Consumers | Applications, services, or teams consuming the component |
+| Interface boundary | API, events, webhooks, SDK, files, or manual workflow |
+| Data exchanged | Outbound data, inbound data, sensitivity classification, and retention |
+| Contract and version | API docs, schemas, active version, and compatibility policy |
+| Test environment | Sandbox, staging, simulator, test endpoints, or access conditions |
+| Criticality | Affected journeys and consequences if the dependency fails |
+| Operational limits | Timeouts, quotas, rate limits, maintenance windows, and SLAs if any |
+| Failure handling | Retries, queues, fallbacks, compensating actions, or manual handling |
+| Monitoring and support | Logs, metrics, traces, dashboards, incident channels, and on-call schedules |
 
-Không phải mọi trường đều có sẵn. Nếu thiếu thông tin về chủ sở hữu, giới hạn, môi trường hoặc phương án phục hồi, hãy ghi đó là khoảng trống cần làm rõ. Không tự giả định rằng nhà cung cấp có sandbox, SLA hoặc khả năng phát lại yêu cầu.
+Not every field is always readily available. If information on owners, limits, environments, or recovery options is missing, log it as a gap needing clarification. Do not assume a vendor provides a sandbox, SLA, or request replay capability.
 
-### Xác định trách nhiệm tại ranh giới
+### Define Responsibilities at Boundaries
 
-Mỗi phụ thuộc thường có ít nhất hai phía: bên cung cấp và bên tiêu thụ. Bên cung cấp chịu trách nhiệm về khả năng và hợp đồng mà họ công bố; bên tiêu thụ chịu trách nhiệm sử dụng hợp đồng đúng cách và xử lý kết quả. Trong thực tế, còn có thể có nhóm nền tảng, nhóm bảo mật, vận hành hoặc quản lý nhà cung cấp tham gia.
+Each dependency usually involves at least two sides: provider and consumer. The provider owns the capability and published contract; the consumer owns using the contract properly and handling outcomes. In practice, platform, security, operations, or vendor management teams may also be involved.
 
-Có thể dùng bảng trách nhiệm đơn giản:
+A simple responsibility table can be used:
 
-| Công việc | Nhóm tiêu thụ | Chủ sở hữu dịch vụ | Vận hành hoặc bảo mật |
+| Activity | Consuming Team | Service Owner | Operations or Security |
 |---|---|---|---|
-| Định nghĩa nhu cầu tích hợp | Chịu trách nhiệm | Tham vấn | Tham vấn khi liên quan |
-| Công bố và giải thích hợp đồng | Tham vấn | Chịu trách nhiệm | Có thể rà soát |
-| Kiểm tra cách tiêu thụ API | Chịu trách nhiệm | Hỗ trợ làm rõ | — |
-| Kiểm thử tương thích | Phối hợp | Phối hợp | Tham gia khi cần |
-| Theo dõi lỗi trong sản phẩm | Chịu trách nhiệm phần tích hợp | Cung cấp tín hiệu dịch vụ | Phối hợp xử lý |
-| Thay đổi phiên bản hoặc ngừng dịch vụ | Đánh giá tác động và cập nhật | Thông báo và quản lý thay đổi | Điều phối nếu có rủi ro vận hành |
+| Define integration needs | Responsible | Consulted | Consulted where relevant |
+| Publish and clarify contract | Consulted | Responsible | May review |
+| Validate API consumption | Responsible | Supports clarification | — |
+| Compatibility testing | Collaborates | Collaborates | Participates when needed |
+| Monitor errors in product | Owns integration side | Provides service signals | Coordinates resolution |
+| Version changes or deprecation | Assesses impact and updates | Announces and manages changes | Coordinates if operational risk exists |
 
-Bảng này là điểm khởi đầu để thống nhất trách nhiệm; mỗi tổ chức có thể phân công khác nhau. Điều cần tránh là một lỗi nằm giữa hai nhóm nhưng không ai nhận trách nhiệm điều tra. Với mỗi phụ thuộc quan trọng, phải xác định người đầu mối, quy trình báo lỗi và cách phối hợp khi hợp đồng hoặc hành vi thay đổi.
+This table is a starting point to align ownership; organizations may divide duties differently. What must be avoided is a defect falling between two teams with neither taking responsibility for investigating. For every critical dependency, identify contacts, bug reporting workflows, and coordination steps when contracts or behaviors change.
 
-### Vẽ sơ đồ phụ thuộc theo hành trình
+### Draw a Journey Dependency Diagram
 
-Sơ đồ nên thể hiện cả hướng dữ liệu và ranh giới sở hữu. Ví dụ, hành trình tạo tài khoản và kích hoạt nhóm có thể đi qua các thành phần sau:
+Diagrams should depict both data flow direction and ownership boundaries. For example, an account creation and team activation journey might traverse the following components:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> APP["Ứng dụng sản phẩm"]
-    APP --> ID["Dịch vụ định danh<br/>Nhóm Nền tảng"]
-    APP --> BILL["Dịch vụ đăng ký<br/>Nhóm Thanh toán"]
-    BILL --> PSP["Cổng thanh toán<br/>Nhà cung cấp"]
-    APP --> MSG["Dịch vụ thông báo<br/>Nhóm Nền tảng"]
-    MSG --> EMAIL["Nhà cung cấp email"]
-    BILL --> EVT["Nền tảng sự kiện<br/>Nhóm Dữ liệu"]
+    U["User"] --> APP["Product Application"]
+    APP --> ID["Identity Service<br/>Platform Team"]
+    APP --> BILL["Subscription Service<br/>Billing Team"]
+    BILL --> PSP["Payment Gateway<br/>External Vendor"]
+    APP --> MSG["Notification Service<br/>Platform Team"]
+    MSG --> EMAIL["Email Provider"]
+    BILL --> EVT["Event Platform<br/>Data Team"]
     EVT --> APP
 ```
 
-Sơ đồ này cần được xác minh với kiến trúc và chủ sở hữu thực tế. Hãy đánh dấu thành phần nằm trên đường đi bắt buộc, thành phần chạy bất đồng bộ và thành phần chỉ phục vụ phân tích. Một dịch vụ phân tích có thể không chặn giao dịch chính nhưng vẫn quan trọng với báo cáo hoặc kiểm soát kinh doanh.
+This diagram must be verified against actual architecture and owners. Mark components on the critical synchronous path, asynchronous components, and analytics-only components. An analytics service may not block the main transaction yet remain critical for reporting or business controls.
 
-## 3. Hiểu hợp đồng tích hợp và hành vi kỳ vọng
+## 3. Understand Integration Contracts and Expected Behavior
 
-### Hợp đồng không chỉ là cấu trúc API
+### A Contract Is More Than API Structure
 
-Hợp đồng tích hợp mô tả những điều hai phía thống nhất khi trao đổi. Ngoài endpoint, phương thức và kiểu dữ liệu, cần làm rõ:
+An integration contract defines what two sides agree to during exchange. Beyond endpoints, HTTP methods, and data types, clarify:
 
-- **Ngữ nghĩa dữ liệu:** trường có ý nghĩa gì, đơn vị đo, múi giờ, quy tắc làm tròn, giá trị mặc định và cách biểu diễn trạng thái.
-- **Xác thực và phân quyền:** cách cấp, làm mới, thu hồi thông tin xác thực; phạm vi quyền và cách xử lý khi quyền không đủ.
-- **Quy tắc lỗi:** mã lỗi, nội dung lỗi, điều kiện có thể thử lại và điều kiện cần người dùng can thiệp.
-- **Thời gian phản hồi:** timeout ở từng phía, giới hạn thời gian xử lý và cách xử lý yêu cầu đến muộn.
-- **Tính lặp an toàn:** yêu cầu gửi lại có tạo giao dịch hoặc bản ghi trùng hay không; khóa idempotency được dùng thế nào.
-- **Thứ tự và tính nhất quán:** sự kiện có thể đến sai thứ tự không, dữ liệu cập nhật có xuất hiện ngay hay cần thời gian đồng bộ.
-- **Giới hạn sử dụng:** rate limit, quota, kích thước payload, số kết nối và chính sách phân trang.
-- **Phiên bản và tương thích:** cách thông báo thay đổi, thời gian hỗ trợ phiên bản cũ và quy tắc loại bỏ trường.
-- **Webhook và sự kiện:** cơ chế xác minh chữ ký, retry, thời hạn gửi lại, xử lý trùng và xác nhận đã nhận.
-- **Bảo mật và quyền riêng tư:** dữ liệu nào được truyền, mã hóa, che giấu trong log và lưu trong bao lâu.
+- **Data semantics:** what fields mean, measurement units, timezones, rounding rules, default values, and state representations.
+- **Authentication and authorization:** how credentials are issued, refreshed, and revoked; permission scopes and insufficient-permission handling.
+- **Error rules:** error codes, error payloads, retryable conditions, and conditions requiring user action.
+- **Response timing:** per-side timeouts, processing deadlines, and handling of late requests.
+- **Idempotency:** whether resent requests create duplicate transactions or records; how idempotency keys are used.
+- **Ordering and consistency:** whether events can arrive out of order, and whether updates appear immediately or require sync time.
+- **Usage limits:** rate limits, quotas, payload sizes, connection limits, and pagination policies.
+- **Versioning and compatibility:** how changes are announced, old-version support windows, and field deprecation rules.
+- **Webhooks and events:** signature verification, retries, replay windows, duplicate handling, and acknowledgment rules.
+- **Security and privacy:** which data is transmitted, encryption, log masking, and retention durations.
 
-Một hợp đồng chỉ mô tả phản hồi thành công sẽ không đủ cho chiến lược xác thực. Nhóm cần biết hành vi ở các trạng thái lỗi, trạng thái trung gian và trường hợp không chắc chắn.
+A contract describing only success responses is inadequate for a validation strategy. The team must know behavior in error states, intermediate states, and uncertain situations.
 
-### Phân biệt lỗi đồng bộ và bất đồng bộ
+### Distinguish Synchronous and Asynchronous Failures
 
-Với giao tiếp đồng bộ, ứng dụng chờ phản hồi trong cùng yêu cầu. Những vấn đề như timeout, phản hồi chậm và lỗi tức thời thường tác động trực tiếp đến trải nghiệm hiện tại.
+With synchronous communication, the application waits for a response within the same request. Issues like timeouts, slow responses, and immediate errors directly affect the live user experience.
 
-Với giao tiếp bất đồng bộ, bên gửi có thể nhận xác nhận đã tiếp nhận trước khi công việc hoàn tất. Kết quả cuối cùng có thể đến qua webhook, sự kiện hoặc hàng đợi. Khi đó, nhóm cần xác thực toàn bộ vòng đời: gửi yêu cầu, nhận xác nhận, xử lý, phát kết quả, cập nhật trạng thái và thông báo cho người dùng.
+With asynchronous communication, the sender may receive an acknowledgment of receipt before work finishes. The final outcome arrives via webhook, event, or queue. Here, the team must validate the entire lifecycle: submitting the request, receiving acknowledgment, processing, emitting outcome, updating state, and notifying users.
 
-Ví dụ, một yêu cầu thanh toán có thể được chấp nhận nhưng giao dịch chưa hoàn tất. Nếu giao diện hiển thị “thanh toán thành công” ngay khi nhận xác nhận tiếp nhận, sản phẩm có thể báo sai trạng thái. Cần phân biệt rõ các trạng thái như đang xử lý, thành công, thất bại, hết hạn và cần đối soát.
+For instance, a payment request may be accepted while the transaction has not settled. If the UI displays “payment successful” immediately upon receipt acknowledgment, the product may misreport state. Clearly distinguish states such as processing, succeeded, failed, expired, and needs reconciliation.
 
-### Kiểm tra các quy tắc về retry và tính lặp an toàn
+### Verify Rules for Retries and Idempotency
 
-Retry giúp vượt qua lỗi tạm thời, nhưng gửi lại một yêu cầu không an toàn có thể tạo tác động lặp. Với thao tác tạo đơn hàng, thanh toán, gửi lời mời hoặc cấp quyền, cần biết yêu cầu có thể được gửi lại trong điều kiện nào và làm sao nhận ra yêu cầu đã xử lý.
+Retries overcome transient errors, yet resending an unsafe request can cause duplicate side effects. For order creation, payment, invitation sending, or permission granting, know under what conditions requests can be retried and how already-processed requests are recognized.
 
-Một thiết kế đáng tin cậy thường xác định:
+A reliable design typically defines:
 
-- Lỗi nào được thử lại, lỗi nào phải dừng.
-- Số lần thử và khoảng chờ giữa các lần thử.
-- Có dùng exponential backoff và jitter để tránh nhiều hệ thống cùng gửi lại đồng thời hay không.
-- Khóa idempotency được tạo, lưu và hết hạn như thế nào.
-- Cách xử lý khi phía gọi timeout nhưng phía cung cấp đã hoàn tất tác vụ.
-- Cách đối soát khi không xác định được kết quả cuối cùng.
+- Which errors are retried and which must stop.
+- Retry count and wait intervals between attempts.
+- Whether exponential backoff and jitter are used to avoid synchronized retry storms.
+- How idempotency keys are generated, stored, and expired.
+- Handling when the caller times out while the provider completed the task.
+- Reconciliation procedures when the final outcome is indeterminate.
 
-Nhóm kiểm thử cần tạo tình huống phản hồi bị mất sau khi dịch vụ đã xử lý yêu cầu. Đây là cách phát hiện lỗi mà chỉ kiểm tra mã phản hồi thành công thường bỏ sót.
+Testers should create scenarios where responses are lost after the service has processed the request. This catches defects often missed by checking only successful response codes.
 
-## 4. Đánh giá mức độ quan trọng và rủi ro của phụ thuộc
+## 4. Assess Dependency Criticality and Risk
 
-### Đánh giá tác động theo hành trình
+### Evaluate Impact by Journey
 
-Không phải phụ thuộc nào cũng có mức quan trọng như nhau. Hãy đánh giá một dịch vụ theo các câu hỏi:
+Not every dependency carries equal weight. Evaluate a service using these questions:
 
-1. Nếu dịch vụ ngừng hoạt động, người dùng có thể hoàn thành công việc chính không?
-2. Phạm vi ảnh hưởng là một nhóm nhỏ, một khách hàng, một khu vực hay toàn bộ người dùng?
-3. Lỗi có gây mất dữ liệu, giao dịch sai, lộ thông tin hoặc vi phạm nghĩa vụ không?
-4. Có thể trì hoãn công việc, lưu tạm, chuyển sang quy trình khác hoặc phục hồi sau đó không?
-5. Bao lâu thì ảnh hưởng trở nên nghiêm trọng?
-6. Nhóm có quan sát được trạng thái và phát hiện lỗi trước khi người dùng báo không?
+1. If the service goes down, can users still complete primary jobs?
+2. Is the blast radius a small group, one customer, one region, or all users?
+3. Could failure cause data loss, wrong transactions, exposure, or obligation breaches?
+4. Can work be deferred, queued locally, routed to another workflow, or recovered later?
+5. How quickly does impact turn severe?
+6. Can the team observe state and detect errors before users report them?
 
-Có thể phân loại theo mức độ:
+Criticality can be categorized by tier:
 
-| Mức | Đặc điểm | Ví dụ về cách xử lý trong chiến lược |
+| Tier | Characteristics | Example Strategy Treatment |
 |---|---|---|
-| Tới hạn | Hỏng sẽ chặn hành trình cốt lõi hoặc gây hậu quả nghiêm trọng | Kiểm thử hợp đồng, lỗi, bảo mật, tải và phục hồi; có tiêu chí phát hành rõ |
-| Cao | Hỏng làm suy giảm đáng kể trải nghiệm hoặc hoạt động kinh doanh | Kiểm thử tích hợp và các tình huống suy giảm; xác minh cảnh báo và phương án thay thế |
-| Trung bình | Hỏng ảnh hưởng một phần chức năng, có thể trì hoãn hoặc xử lý lại | Kiểm thử retry, hàng đợi, trạng thái chờ và đồng bộ lại |
-| Thấp | Hỏng ít ảnh hưởng đến hành trình chính và có thể bỏ qua tạm thời | Kiểm tra cơ chế cô lập lỗi và xác minh không làm hỏng chức năng chính |
+| Critical | Failure blocks core journeys or causes severe consequences | Contract, failure, security, load, and recovery tests; explicit release criteria |
+| High | Failure significantly degrades experience or business operations | Integration and degradation tests; verify alerts and workarounds |
+| Medium | Failure impacts partial functionality; can be deferred or reprocessed | Test retries, queues, pending states, and resynchronization |
+| Low | Minimal impact on main journeys and can be safely bypassed temporarily | Verify fault isolation and ensure core functionality remains intact |
 
-Tên mức chỉ giúp thống nhất thảo luận. Nhóm cần ghi rõ căn cứ xếp loại và hậu quả thực tế, không chỉ ghi một nhãn.
+Tier names merely align discussion. Document the rationale and concrete consequences rather than just applying a label.
 
-### Xem xét xác suất và khả năng phát hiện
+### Examine Likelihood and Detectability
 
-Ngoài tác động, hãy xem xét khả năng xảy ra lỗi và khả năng phát hiện trước khi người dùng chịu ảnh hưởng. Một dịch vụ có thể ít khi ngừng hoàn toàn nhưng thường xuyên phản hồi chậm, giới hạn quota hoặc thay đổi dữ liệu. Một lỗi dễ phát hiện qua cảnh báo có thể ít nguy hiểm hơn lỗi âm thầm ghi sai trạng thái.
+Beyond impact, examine failure likelihood and detectability before users suffer. A service may rarely go down completely yet frequently respond slowly, hit quotas, or alter data. An error caught promptly by alerts can be less dangerous than one silently writing wrong state.
 
-Các yếu tố nên cân nhắc gồm:
+Factors to weigh include:
 
-- Lịch sử sự cố và xu hướng chất lượng dịch vụ.
-- Tần suất phát hành và mức độ thay đổi hợp đồng.
-- Mức độ phức tạp của tích hợp và số lượng phụ thuộc bắc cầu.
-- Khả năng quan sát, cảnh báo và truy vết giao dịch.
-- Mức độ trưởng thành của môi trường sandbox hoặc staging.
-- Thời gian phản hồi của chủ sở hữu và khả năng hỗ trợ ngoài giờ.
-- Khả năng phục hồi, đối soát và khôi phục dữ liệu.
+- Incident history and service quality trends.
+- Release frequency and contract churn rate.
+- Integration complexity and count of transitive dependencies.
+- Observability, alerting, and transaction tracing capability.
+- Maturity of sandbox or staging environments.
+- Owner responsiveness and out-of-hours support availability.
+- Recoverability, reconciliation, and data restoration capability.
 
-Nếu dùng thang điểm rủi ro, hãy định nghĩa thang đo và ngưỡng trước khi chấm. Điểm số hỗ trợ sắp xếp ưu tiên, không thay thế phân tích hậu quả. Các rủi ro bảo mật, quyền riêng tư, tài chính hoặc tuân thủ cần được đánh giá theo yêu cầu chuyên môn tương ứng.
+If using risk scoring, define scales and thresholds before scoring. Scores help prioritize, not replace consequence analysis. Security, privacy, financial, or compliance risks must be evaluated against domain-specific standards.
 
-### Ưu tiên theo đường đi quan trọng
+### Prioritize Along the Critical Path
 
-Một phụ thuộc cần được ưu tiên khi nó nằm trên đường đi bắt buộc của hành trình có giá trị cao, có hậu quả lỗi lớn hoặc khó thay thế. Phụ thuộc gián tiếp cũng có thể trở thành điểm nghẽn. Ví dụ, hệ thống gửi email có thể không chặn việc tạo tài khoản, nhưng nếu email chứa liên kết xác minh thì người dùng vẫn không thể hoàn thành kích hoạt.
+A dependency merits priority when it sits on the mandatory path of a high-value journey, carries severe failure consequences, or is hard to substitute. Indirect dependencies can also become bottlenecks. For example, an email service might not block account creation, yet if verification links arrive by email, users still cannot finish activation.
 
-Hãy nối danh mục phụ thuộc với bản đồ hành trình để biết:
+Link the dependency catalog to journey maps to know:
 
-- Bước nào gọi dịch vụ nào.
-- Thành phần nào là bắt buộc và thành phần nào có thể chạy nền.
-- Một lỗi ảnh hưởng đến người dùng nào và trong khoảng thời gian nào.
-- Có phương án dự phòng hoặc quy trình bù hay không.
-- Bằng chứng kiểm thử nào đang thiếu và ai cần cung cấp.
+- Which step invokes which service.
+- Which components are mandatory and which can run in the background.
+- Which users a failure affects and over what duration.
+- Whether fallbacks or compensating workflows exist.
+- Which test evidence is missing and who must provide it.
 
-## 5. Thiết kế kiểm thử tại ranh giới phụ thuộc
+## 5. Design Tests at Dependency Boundaries
 
-Chiến lược tốt kết hợp nhiều cấp kiểm thử. Mỗi cấp trả lời một câu hỏi khác nhau và có giới hạn riêng.
+A strong strategy blends multiple test levels. Each level answers a different question and carries its own limits.
 
-### Kiểm thử đơn vị với mock hoặc stub
+### Unit Tests with Mocks or Stubs
 
-Mock và stub giúp kiểm tra logic của thành phần tiêu thụ mà không cần gọi dịch vụ thật. Chúng hữu ích để kiểm tra cách ứng dụng xử lý phản hồi thành công, lỗi, timeout, dữ liệu không hợp lệ và trạng thái hiếm gặp.
+Mocks and stubs verify consumer logic without calling real services. They help test how the application handles success responses, errors, timeouts, malformed data, and rare states.
 
-Tuy nhiên, mock chỉ phản ánh hành vi mà nhóm đã lập trình vào nó. Nếu mock không cập nhật theo hợp đồng thật, kiểm thử có thể tiếp tục thành công trong khi tích hợp đã hỏng. Vì vậy:
+However, mocks reflect only behaviors programmed into them. If mocks drift from the real contract, tests keep passing while the live integration breaks. Therefore:
 
-- Dùng mock cho logic nội bộ và các nhánh lỗi khó tái tạo.
-- Lấy dữ liệu mẫu từ hợp đồng hoặc phản hồi đã được xác minh.
-- Không xem kiểm thử mock là bằng chứng duy nhất về tương thích.
-- Rà soát mock khi hợp đồng, schema hoặc phiên bản dịch vụ thay đổi.
+- Use mocks for internal logic and hard-to-reproduce failure branches.
+- Source sample payloads from verified contracts or real responses.
+- Never treat mock tests as sole proof of compatibility.
+- Review mocks whenever service contracts, schemas, or versions change.
 
-### Kiểm thử hợp đồng giữa bên tiêu thụ và bên cung cấp
+### Consumer-Provider Contract Testing
 
-Kiểm thử hợp đồng xác nhận hai phía hiểu cùng một giao diện và ngữ nghĩa. Ở phía tiêu thụ, kiểm thử có thể ghi lại các tương tác mà ứng dụng kỳ vọng. Ở phía cung cấp, kiểm thử xác minh dịch vụ đáp ứng những kỳ vọng đó.
+Contract testing confirms both sides share the same interface and semantics. On the consumer side, tests record interactions the application expects. On the provider side, tests verify the service satisfies those expectations.
 
-Các điểm cần kiểm tra gồm tên và kiểu trường, trường bắt buộc, giá trị enum, định dạng ngày giờ, mã lỗi, xác thực, quy tắc phân trang và tương thích ngược. Với sự kiện hoặc webhook, cần kiểm tra schema, chữ ký, phiên bản và xử lý sự kiện lặp.
+Items to verify include field names and types, required fields, enum values, date-time formats, error codes, authentication, pagination rules, and backward compatibility. For events or webhooks, verify schemas, signatures, versioning, and duplicate handling.
 
-Kiểm thử hợp đồng đặc biệt hữu ích khi nhiều nhóm phát hành độc lập. Nó giúp phát hiện thay đổi phá vỡ tương thích trước khi thay đổi đến môi trường tích hợp hoặc người dùng. Dù vậy, kiểm thử hợp đồng không chứng minh toàn bộ hành trình hoạt động, vì nó thường không bao phủ cấu hình thực tế, hạ tầng, độ trễ hoặc hành vi của nhà cung cấp đang chạy.
+Contract testing is especially valuable when multiple teams release independently. It catches breaking changes before hitting integration environments or users. Even so, contract tests do not prove full journeys work, as they typically omit real configuration, infrastructure, latency, or live vendor behavior.
 
-### Kiểm thử tích hợp với môi trường đại diện
+### Integration Testing in Representative Environments
 
-Kiểm thử tích hợp xác minh các thành phần giao tiếp với nhau trong cấu hình gần thực tế. Khi có sandbox hoặc staging, hãy kiểm tra xác thực, cấu hình endpoint, chứng thư, webhook, mạng, quyền truy cập và luồng dữ liệu.
+Integration testing verifies components communicate in near-realistic setups. When a sandbox or staging environment exists, verify authentication, endpoint configuration, certificates, webhooks, networking, permissions, and data flows.
 
-Môi trường đại diện cần được mô tả rõ: phiên bản dịch vụ, dữ liệu mẫu, giới hạn quota, cấu hình và khác biệt so với production. Nếu môi trường kiểm thử không có đầy đủ tính năng hoặc có hành vi khác môi trường thật, hãy ghi rõ phần nào chưa được xác minh.
+Representative environments must be clearly described: service versions, sample data, quota limits, configuration, and differences from production. If a test environment lacks full features or behaves differently from live systems, document what remains unverified.
 
-Không nên gọi mọi lần kiểm thử qua sandbox là kiểm thử đầu cuối đầy đủ. Sandbox có thể mô phỏng kết quả thành công nhưng không mô phỏng chính xác tải, sự cố vùng, quy trình đối soát hoặc giới hạn tài khoản thật.
+Do not label every test run through a sandbox as complete end-to-end testing. Sandboxes may simulate happy paths without accurately simulating load, regional outages, reconciliation workflows, or real account limits.
 
-### Kiểm thử đầu cuối và thử nghiệm thực tế
+### End-to-End Testing and Live Trials
 
-Kiểm thử đầu cuối xác nhận người dùng có thể hoàn thành hành trình qua các ranh giới cần thiết. Chọn một số kịch bản đại diện có giá trị cao, ví dụ đăng ký, xác minh danh tính, thanh toán và nhận xác nhận. Kiểm tra cả trạng thái cuối cùng trong giao diện lẫn trạng thái được lưu ở các hệ thống liên quan.
+End-to-end testing confirms users can finish journeys across required boundaries. Select a few high-value representative scenarios, such as sign-up, identity verification, payment, and confirmation receipt. Verify final state both in the UI and across connected systems.
 
-Khi dùng dịch vụ bên ngoài, cần giới hạn tần suất và dữ liệu thử nghiệm theo quy định của nhà cung cấp. Không tạo giao dịch thật, gửi tin nhắn thật hoặc gây ảnh hưởng đến khách hàng nếu chưa có môi trường và quy trình được cho phép.
+When using external services, restrict request frequency and test data per vendor rules. Never generate real transactions, send real messages, or affect real customers without approved environments and procedures.
 
-### Kiểm thử khả năng chịu lỗi và phục hồi
+### Fault Tolerance and Recovery Testing
 
-Không chỉ kiểm tra dịch vụ có hoạt động; hãy kiểm tra sản phẩm phản ứng thế nào khi dịch vụ không hoạt động như kỳ vọng. Các kỹ thuật có thể gồm mô phỏng timeout, ngắt kết nối, trả lỗi có chọn lọc, tăng độ trễ, gửi phản hồi sai định dạng hoặc phát sự kiện trùng. Việc tiêm lỗi vào môi trường dùng chung hoặc production cần quy trình kiểm soát và phạm vi được phê duyệt.
+Do not check only whether a service works; check how the product reacts when a service misbehaves. Techniques include simulating timeouts, dropped connections, selective errors, elevated latency, malformed responses, or duplicate events. Fault injection in shared or production environments requires controlled procedures and approved scope.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Ứng dụng có giới hạn thời gian chờ để tránh giữ tài nguyên vô hạn không?
-- Retry có bị giới hạn và có tránh tạo tác động trùng không?
-- Circuit breaker hoặc cơ chế cô lập có ngăn lỗi lan rộng không?
-- Yêu cầu có được lưu vào hàng đợi khi dịch vụ tạm ngừng không?
-- Người dùng nhìn thấy trạng thái trung thực và biết bước tiếp theo không?
-- Hệ thống có thể đồng bộ lại sau khi dịch vụ phục hồi không?
-- Có thể đối soát những giao dịch không xác định kết quả không?
-- Nhóm có cảnh báo khi hàng đợi tăng, sự kiện bị kẹt hoặc tỷ lệ lỗi vượt ngưỡng không?
+- Does the application enforce wait timeouts to avoid holding resources indefinitely?
+- Are retries bounded and safeguarded against duplicate side effects?
+- Do circuit breakers or isolation patterns stop cascading failures?
+- Are requests queued when a service goes temporarily offline?
+- Do users see honest statuses and clear next steps?
+- Can the system resynchronize once the dependency recovers?
+- Can transactions with indeterminate outcomes be reconciled?
+- Does the team get alerts when queues back up, events stall, or error rates cross thresholds?
 
-### Kiểm thử hiệu năng và giới hạn sử dụng
+### Performance and Usage Limit Testing
 
-Phụ thuộc có thể đáp ứng tốt ở tải thấp nhưng suy giảm khi số yêu cầu tăng. Hãy xác minh giới hạn kết nối, rate limit, quota, kích thước dữ liệu, độ trễ p95 hoặc p99 nếu có yêu cầu đo lường, và cách ứng dụng điều tiết lưu lượng.
+Dependencies may perform well under light load yet degrade as request volume grows. Verify connection limits, rate limits, quotas, payload sizes, p95 or p99 latency if measured, and how the application throttles traffic.
 
-Không tạo tải vượt giới hạn của nhà cung cấp hoặc dịch vụ dùng chung khi chưa có thỏa thuận. Có thể dùng môi trường mô phỏng để kiểm tra logic điều tiết và một bài kiểm thử tải có kiểm soát để xác nhận cấu hình với chủ sở hữu dịch vụ.
+Do not generate load exceeding vendor or shared-service limits without prior agreement. Use simulators to test throttling logic and run controlled load tests to confirm configuration with service owners.
 
-### Kiểm thử bảo mật và quyền riêng tư
+### Security and Privacy Testing
 
-Tại ranh giới tích hợp, cần kiểm tra quyền truy cập tối thiểu, xác thực, quản lý bí mật, xác minh webhook, mã hóa khi truyền, kiểm soát dữ liệu trả về và việc che giấu thông tin nhạy cảm trong log. Cũng cần xác minh dữ liệu được gửi cho nhà cung cấp có đúng mục đích và phạm vi đã thống nhất hay không.
+At integration boundaries, check least-privilege access, authentication, secret management, webhook verification, encryption in transit, response data filtering, and masking sensitive details in logs. Also confirm data sent to vendors matches agreed purposes and scope.
 
-Các trường hợp thường cần kiểm tra gồm token hết hạn hoặc bị thu hồi, quyền không đủ, chữ ký webhook không hợp lệ, replay request, truy cập chéo tenant, dữ liệu cá nhân xuất hiện trong log và cấu hình bí mật bị thiếu. Phạm vi và tiêu chí phải phù hợp với chính sách bảo mật, quyền riêng tư và nghĩa vụ áp dụng cho sản phẩm.
+Common cases to test include expired or revoked tokens, insufficient permissions, invalid webhook signatures, replay requests, cross-tenant access, personal data appearing in logs, and missing secret configurations. Scope and criteria must align with product security, privacy policies, and applicable obligations.
 
-## 6. Quản lý môi trường và dữ liệu kiểm thử
+## 6. Manage Test Environments and Data
 
-### Chọn đúng loại môi trường
+### Choose the Right Environment Type
 
-Mỗi loại môi trường cung cấp mức bằng chứng khác nhau:
+Each environment provides different levels of evidence:
 
-| Môi trường hoặc cách mô phỏng | Phù hợp để kiểm tra | Giới hạn cần ghi nhận |
+| Environment or Simulation | Suitable for Testing | Limitations to Note |
 |---|---|---|
-| Mock hoặc stub | Logic tiêu thụ, nhánh lỗi và tình huống hiếm | Không chứng minh dịch vụ thật tương thích |
-| Contract test | Schema, giao thức và kỳ vọng giữa hai phía | Không chứng minh hạ tầng hoặc toàn bộ hành trình |
-| Sandbox của nhà cung cấp | Tích hợp, xác thực và luồng nghiệp vụ đại diện | Có thể khác production về dữ liệu, quota và độ tin cậy |
-| Staging tích hợp | Cấu hình gần thực tế và hành trình nhiều dịch vụ | Có thể thiếu tải, dữ liệu hoặc cấu hình production |
-| Production có kiểm soát | Quan sát hành vi thực tế và xác minh vận hành | Chỉ dùng cơ chế an toàn, phạm vi và dữ liệu được cho phép |
+| Mocks or stubs | Consumer logic, failure branches, rare cases | Does not prove live service compatibility |
+| Contract tests | Schemas, protocols, bilateral expectations | Does not prove infrastructure or full journeys |
+| Vendor sandbox | Integrations, auth, representative workflows | May differ from production in data, quotas, and reliability |
+| Integration staging | Near-real configs and multi-service journeys | May lack production load, data, or full configuration |
+| Controlled production | Observing real behavior and verifying operations | Use only approved safe mechanisms, scope, and data |
 
-Nếu không có sandbox, nhóm có thể dùng contract test, simulator hoặc stub có kiểm soát để kiểm tra phần mình sở hữu. Cần ghi rõ những hành vi của nhà cung cấp chưa được kiểm chứng và thống nhất cách xác minh trước khi phát hành.
+If no sandbox exists, use contract tests, simulators, or controlled stubs for owned code. Clearly note unverified vendor behaviors and agree on how to validate before release.
 
-### Quản lý dữ liệu thử nghiệm
+### Manage Test Data
 
-Dữ liệu cần đại diện cho các trường hợp hợp lệ, không hợp lệ, biên và trạng thái chuyển tiếp. Với dữ liệu cá nhân, tài chính hoặc dữ liệu khách hàng, ưu tiên dữ liệu tổng hợp hoặc đã được khử định danh theo quy trình được phê duyệt.
+Data should represent valid, invalid, boundary, and transitional cases. For personal, financial, or customer data, prefer synthetic or de-identified datasets created via approved processes.
 
-Cần quản lý vòng đời dữ liệu thử nghiệm: ai tạo, ai được truy cập, dữ liệu được lưu ở đâu, khi nào hết hạn và cách xóa. Không đưa thông tin xác thực, khóa bí mật hoặc dữ liệu khách hàng thật vào mã nguồn, log, ảnh chụp hay tài liệu kiểm thử.
+Manage test data lifecycles: who creates it, who accesses it, where it lives, when it expires, and how it is deleted. Keep credentials, secret keys, and real customer data out of source code, logs, screenshots, and test docs.
 
-Với dịch vụ có trạng thái, ví dụ giao dịch thanh toán hoặc lời mời, hãy xác định cách tạo trạng thái ban đầu, cách dọn dẹp và cách khôi phục khi kịch bản dừng giữa chừng. Dữ liệu dùng chung không được để lại trạng thái khiến lần kiểm thử sau cho kết quả sai.
+For stateful services like payments or invitations, define initial state setup, cleanup, and recovery if scripts abort midway. Shared data must never leave leftover state that corrupts subsequent test runs.
 
-### Kiểm soát sai khác giữa môi trường
+### Control Configuration Drift Across Environments
 
-Sai khác cấu hình là nguyên nhân phổ biến khiến kiểm thử staging thành công nhưng production thất bại. Hãy đối chiếu các yếu tố như endpoint, phiên bản API, quyền, chứng thư, secret, webhook URL, quota, timeout, retry và feature flag.
+Configuration drift is a common reason staging passes while production fails. Cross-check endpoints, API versions, permissions, certificates, secrets, webhook URLs, quotas, timeouts, retries, and feature flags.
 
-Nên lưu dấu phiên bản hợp đồng và cấu hình có liên quan cùng kết quả kiểm thử. Khi nhà cung cấp hoặc nhóm sở hữu dịch vụ thay đổi phiên bản, nhóm tiêu thụ cần biết thay đổi nào có thể ảnh hưởng đến hành trình và cần chạy lại loại kiểm thử nào.
+Record relevant contract and config versions alongside test results. When a vendor or owning team bumps a version, consuming teams must know which changes impact journeys and which tests to rerun.
 
-## 7. Xử lý trạng thái lỗi và duy trì trải nghiệm người dùng
+## 7. Handle Failure States and Maintain User Experience
 
-### Thiết kế hành vi khi phụ thuộc suy giảm
+### Design Behavior for Dependency Degradation
 
-Sản phẩm cần có hành vi rõ ràng cho từng loại lỗi. Không phải lỗi nào cũng nên thử lại hoặc hiển thị cùng một thông báo.
+Products need clear behaviors for each failure type. Not every error should be retried or display the same message.
 
-| Tình huống | Hành vi cần cân nhắc | Bằng chứng cần xác thực |
+| Situation | Behavior to Consider | Evidence to Validate |
 |---|---|---|
-| Dịch vụ tạm thời không khả dụng | Thử lại có giới hạn, lưu yêu cầu hoặc cho phép thử lại sau | Không mất dữ liệu; người dùng biết trạng thái |
-| Phản hồi chậm hoặc timeout | Dừng chờ đúng hạn và kiểm tra kết quả trước khi gửi lại thao tác nhạy cảm | Không tạo giao dịch trùng; trạng thái không mơ hồ |
-| Bị giới hạn tần suất | Điều tiết yêu cầu và tôn trọng thời gian chờ do dịch vụ cung cấp | Không tạo vòng retry liên tục |
-| Token hoặc quyền hết hạn | Làm mới thông tin xác thực hoặc yêu cầu người dùng đăng nhập lại | Không lộ dữ liệu; luồng khôi phục dễ hiểu |
-| Dữ liệu không hợp lệ | Từ chối hoặc đưa vào luồng xử lý lỗi có thể điều tra | Lỗi được ghi nhận; dữ liệu sai không lan truyền |
-| Sự kiện đến trùng hoặc sai thứ tự | Xử lý idempotent, kiểm tra phiên bản hoặc trạng thái | Không cập nhật lùi hoặc xử lý hai lần |
-| Dịch vụ bất đồng bộ bị chậm | Hiển thị trạng thái đang xử lý và cập nhật khi có kết quả | Trạng thái nhất quán; có cảnh báo khi quá hạn |
+| Service temporarily unavailable | Bounded retries, queue request, or allow retry later | No data loss; user knows status |
+| Slow response or timeout | Stop waiting on time and check outcome before resending sensitive actions | No duplicate transactions; unambiguous state |
+| Rate limited | Throttle requests and honor retry-after windows provided by service | No continuous retry loops |
+| Expired token or permission | Refresh credentials or prompt user to re-authenticate | No data exposure; understandable recovery flow |
+| Invalid data | Reject or route to investigable error workflow | Error logged; bad data does not propagate |
+| Duplicate or out-of-order events | Idempotent handling, version or state checks | No backward state updates or double processing |
+| Asynchronous service delayed | Display processing status and update when outcome arrives | Consistent state; alerts triggered when overdue |
 
-Thông báo cho người dùng nên nói rõ điều gì đã xảy ra, tác động đến công việc và bước tiếp theo. Tránh hiển thị mã lỗi kỹ thuật hoặc tuyên bố một giao dịch thành công khi hệ thống mới chỉ tiếp nhận yêu cầu.
+User messages should state clearly what happened, how work is affected, and next steps. Avoid exposing raw technical error codes or claiming a transaction succeeded when the system has only accepted the request.
 
-### Xác thực cơ chế dự phòng và thao tác bù
+### Validate Fallbacks and Compensating Actions
 
-Fallback là cách duy trì một phần giá trị khi phụ thuộc chính không sẵn sàng, ví dụ cho phép lưu bản nháp khi dịch vụ đồng bộ tạm ngừng. Không phải chức năng nào cũng có thể có fallback; với giao dịch tài chính hoặc kiểm tra quyền, dùng dữ liệu cũ có thể nguy hiểm hơn việc tạm dừng.
+Fallbacks preserve partial value when primary dependencies are unavailable—for instance, saving drafts locally when a sync service pauses. Not every feature can have a fallback; for financial transactions or permission checks, using stale data can be riskier than pausing.
 
-Saga hoặc quy trình bù có thể cần thiết khi một hành trình gồm nhiều thao tác ở các hệ thống khác nhau và không thể hoàn tác bằng một giao dịch nguyên tử. Ví dụ, nếu tạo đăng ký thành công nhưng bước thanh toán thất bại, hệ thống cần xác định giữ đăng ký ở trạng thái chờ, hủy đăng ký hay cho phép thanh toán lại. Quy tắc này phải được thống nhất với chủ sở hữu nghiệp vụ và dịch vụ liên quan.
+Sagas or compensating workflows may be needed when a journey spans multiple systems and cannot roll back as one atomic transaction. For example, if subscription creation succeeds but payment fails, the system must decide whether to hold the subscription pending, cancel it, or allow payment retry. This rule must be agreed upon with business owners and connected services.
 
-Kiểm thử phục hồi nên bao gồm cả trường hợp lỗi xảy ra giữa chừng, hệ thống khởi động lại, thông điệp được gửi lại và kết quả cuối cùng đến muộn. Mục tiêu là bảo đảm trạng thái cuối nhất quán và có thể giải thích.
+Recovery testing should cover mid-flight failures, system restarts, redelivered messages, and late final outcomes. The goal is to ensure a consistent, explainable final state.
 
-## 8. Ví dụ: xác thực hành trình đăng ký và thanh toán
+## 8. Example: Validating a Sign-Up and Payment Journey
 
-Giả sử một sản phẩm SaaS cho phép người dùng tạo tài khoản, chọn gói dịch vụ và thanh toán để kích hoạt thuê bao. Hành trình sử dụng dịch vụ định danh nội bộ, dịch vụ đăng ký do một nhóm khác sở hữu và cổng thanh toán bên ngoài.
+Suppose a SaaS product lets users create accounts, select a plan, and pay to activate a subscription. The journey uses an internal identity service, a subscription service owned by another team, and an external payment gateway.
 
-| Bước | Thành phần liên quan | Rủi ro cần xem xét | Kiểm thử hoặc bằng chứng |
+| Step | Related Components | Risks to Examine | Tests or Evidence |
 |---|---|---|---|
-| Tạo tài khoản | Dịch vụ định danh nội bộ | Token không hợp lệ, quyền sai, tài khoản trùng | Contract test, kiểm thử quyền và luồng đăng nhập |
-| Chọn gói | Dịch vụ cấu hình giá | Giá hoặc phiên bản gói không nhất quán | Kiểm tra schema, tiền tệ, thời hạn và phiên bản |
-| Tạo yêu cầu thanh toán | Dịch vụ đăng ký và cổng thanh toán | Timeout, gửi trùng, giới hạn tần suất | Kiểm thử idempotency, retry và lỗi mạng |
-| Nhận kết quả | Webhook từ nhà cung cấp | Chữ ký sai, sự kiện trùng hoặc đến muộn | Xác minh chữ ký, xử lý sự kiện lặp và sai thứ tự |
-| Kích hoạt thuê bao | Dịch vụ đăng ký nội bộ | Giao dịch thành công nhưng thuê bao chưa cập nhật | Kiểm thử tích hợp, đồng bộ lại và đối soát |
-| Thông báo cho người dùng | Dịch vụ thông báo và nhà cung cấp email | Email không gửi được hoặc gửi sai trạng thái | Kiểm thử hàng đợi, retry và nội dung thông báo |
+| Create account | Internal identity service | Invalid tokens, wrong permissions, duplicate accounts | Contract tests, permission tests, login flow |
+| Select plan | Pricing config service | Inconsistent plan prices or versions | Check schema, currency, duration, and versioning |
+| Create payment request | Subscription service and payment gateway | Timeouts, duplicate submits, rate limits | Idempotency, retry, and network-error tests |
+| Receive outcome | Webhook from vendor | Invalid signatures, duplicate or delayed events | Signature verification, duplicate and out-of-order handling |
+| Activate subscription | Internal subscription service | Transaction succeeds while subscription fails to update | Integration tests, resync, and reconciliation |
+| Notify user | Notification service and email provider | Undelivered email or wrong status | Queue, retry, and message content checks |
 
-Một bộ tình huống đại diện có thể gồm:
+A representative scenario set may include:
 
-1. Thanh toán thành công và webhook đến đúng hạn.
-2. Nhà cung cấp đã xử lý giao dịch nhưng phản hồi đồng bộ bị timeout.
-3. Webhook được gửi lại nhiều lần.
-4. Webhook đến trước khi ứng dụng nhận được phản hồi tạo giao dịch.
-5. Chữ ký webhook không hợp lệ.
-6. Thanh toán bị từ chối hoặc yêu cầu xác thực bổ sung.
-7. Dịch vụ đăng ký nội bộ tạm ngừng sau khi thanh toán thành công.
-8. Email xác nhận không gửi được nhưng thuê bao đã được kích hoạt.
-9. Token hết hạn trong khi người dùng đang thực hiện hành trình.
+1. Payment succeeds and webhook arrives on time.
+2. Vendor processes transaction but synchronous response times out.
+3. Webhook is redelivered multiple times.
+4. Webhook arrives before the application receives the transaction-creation response.
+5. Webhook signature is invalid.
+6. Payment is declined or requires additional authentication.
+7. Internal subscription service briefly goes down after payment succeeds.
+8. Confirmation email fails to send while subscription is active.
+9. Token expires mid-journey.
 
-Kết quả cần đối chiếu giữa giao diện, trạng thái thuê bao, trạng thái giao dịch và sự kiện đã ghi nhận. Ví dụ, nếu giao dịch thành công nhưng cập nhật thuê bao bị gián đoạn, sản phẩm cần có quy trình đồng bộ lại hoặc đối soát. Việc chỉ kiểm tra màn hình thanh toán báo thành công sẽ không phát hiện được trạng thái lệch giữa các hệ thống.
+Cross-check results across the UI, subscription state, transaction state, and recorded events. For example, if the transaction succeeds while subscription updates stall, the product needs resynchronization or reconciliation. Checking only a UI screen showing payment success misses state divergence across systems.
 
-## 9. Phối hợp thay đổi với chủ sở hữu dịch vụ
+## 9. Coordinate Changes with Service Owners
 
-### Thiết lập quy trình thông báo thay đổi
+### Establish a Change Notification Process
 
-Hợp đồng và hành vi của phụ thuộc có thể thay đổi theo thời gian. Nhóm cần biết cách nhận thông báo về phiên bản mới, trường bị loại bỏ, thay đổi xác thực, cửa sổ bảo trì và giới hạn sử dụng.
+Dependency contracts and behaviors evolve over time. The team needs to know how it will learn about new versions, deprecated fields, auth changes, maintenance windows, and usage limits.
 
-Với thành phần nội bộ, nên thống nhất:
+For internal components, agree on:
 
-- Nơi công bố tài liệu và lịch phát hành.
-- Cách thông báo thay đổi phá vỡ tương thích.
-- Khoảng thời gian hỗ trợ phiên bản cũ.
-- Bộ kiểm thử hợp đồng dùng chung và người chịu trách nhiệm duy trì.
-- Quy trình báo lỗi, phân loại mức độ và phối hợp khắc phục.
+- Where documentation and release schedules are published.
+- How breaking changes are announced.
+- Deprecation support windows for older versions.
+- Shared contract test suites and maintenance owners.
+- Bug reporting workflows, severity triage, and fix coordination.
 
-Với nhà cung cấp bên ngoài, cần theo dõi thông báo phiên bản, trạng thái dịch vụ, chính sách ngừng hỗ trợ và thay đổi điều khoản kỹ thuật. Đầu mối quản lý nhà cung cấp có thể cần tham gia khi thay đổi ảnh hưởng đến cam kết hoặc chi phí.
+For external vendors, monitor release notes, service status pages, deprecation policies, and technical term updates. Vendor management contacts may need involvement when changes affect SLAs or costs.
 
-### Phản ứng khi có thay đổi
+### Respond to Changes
 
-Khi một phụ thuộc phát hành phiên bản mới, nhóm tiêu thụ nên đánh giá tác động trước khi nâng cấp. Xác định API, schema, quyền, dữ liệu, luồng lỗi và hành trình nào bị ảnh hưởng. Sau đó chọn kiểm thử tương ứng: contract test cho thay đổi giao diện, integration test cho cấu hình và trao đổi dữ liệu, end-to-end test cho hành trình quan trọng, kiểm thử hiệu năng hoặc bảo mật khi thay đổi có liên quan.
+When a dependency releases a new version, the consuming team should assess impact before upgrading. Identify affected APIs, schemas, permissions, data, error flows, and journeys. Choose corresponding tests: contract tests for interface changes, integration tests for configs and data exchange, end-to-end tests for critical journeys, and performance or security tests when relevant.
 
-Không nên chỉ dựa vào ghi chú phát hành. Những thay đổi nhỏ về kiểu dữ liệu, giá trị mặc định, thứ tự sự kiện hoặc cách xử lý timeout có thể tạo tác động lớn ở phía tiêu thụ. Cần có bằng chứng từ kiểm thử hoặc xác nhận có thể truy vết.
+Do not rely solely on release notes. Small shifts in data types, default values, event ordering, or timeout handling can cause major downstream effects. Require traceable test evidence or explicit verification.
 
-## 10. Quan sát và chẩn đoán trong vận hành
+## 10. Observability and Diagnostics in Operations
 
-Kiểm thử trước phát hành chỉ là một phần của bằng chứng. Sau khi triển khai, nhóm cần biết phụ thuộc có tiếp tục đáp ứng kỳ vọng hay không.
+Pre-release testing is only part of the evidence. Post-deployment, the team needs to verify dependencies continue meeting expectations.
 
-Các tín hiệu nên cân nhắc:
+Signals to consider:
 
-- Tỷ lệ yêu cầu thành công và thất bại theo dịch vụ, phiên bản và loại thao tác.
-- Độ trễ theo phân vị, đặc biệt ở các luồng quan trọng.
-- Số lần retry, timeout, circuit breaker mở và yêu cầu bị giới hạn.
-- Độ dài hàng đợi, tuổi của thông điệp cũ nhất và số thông điệp vào vùng lỗi.
-- Tỷ lệ webhook hợp lệ, trùng, đến muộn hoặc không xử lý được.
-- Chênh lệch giữa trạng thái giao dịch ở hệ thống tiêu thụ và hệ thống cung cấp.
-- Số lần người dùng cần thử lại hoặc liên hệ hỗ trợ do phụ thuộc.
+- Request success and failure rates by service, version, and operation type.
+- Latency percentiles, especially on critical flows.
+- Counts of retries, timeouts, open circuit breakers, and throttled requests.
+- Queue depth, age of oldest message, and dead-letter queue counts.
+- Rates of valid, duplicate, delayed, or unprocessable webhooks.
+- State mismatches between consuming and providing systems.
+- How often users retry or contact support due to dependency issues.
 
-Dùng correlation ID hoặc trace ID để nối các yêu cầu qua nhiều dịch vụ, đồng thời tránh ghi thông tin xác thực hoặc dữ liệu nhạy cảm. Cảnh báo nên gắn với tác động đến hành trình và ngưỡng hành động rõ ràng; quá nhiều cảnh báo không có ngữ cảnh sẽ khiến sự cố quan trọng bị bỏ qua.
+Use correlation IDs or trace IDs to follow requests across services while keeping credentials and sensitive data out of logs. Alerts should tie to journey impact and clear action thresholds; excessive contextless alerts cause critical incidents to be missed.
 
-Sau một sự cố, hãy xem lại giả thuyết và kịch bản kiểm thử: lỗi có nằm trong danh mục phụ thuộc chưa, môi trường có mô phỏng được không, tín hiệu nào đã thiếu và hành vi phục hồi có đúng không. Bài học từ vận hành cần quay lại chiến lược xác thực để giảm khả năng lặp lại.
+After an incident, review hypotheses and test scenarios: was the failure in the dependency catalog, could environments simulate it, which signals were missing, and did recovery behave properly? Operational lessons should feed back into the validation strategy to reduce recurrence.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Chỉ lập danh sách API trực tiếp:** phụ thuộc bắc cầu và dịch vụ chạy nền có thể vẫn làm hành trình thất bại.
-- **Cho rằng thành phần nội bộ không có rủi ro:** nhóm khác có lịch phát hành, ưu tiên và quy trình vận hành riêng.
-- **Chỉ kiểm thử đường đi thành công:** timeout, phản hồi trễ, sự kiện trùng và lỗi xác thực thường gây lỗi thực tế.
-- **Tin tuyệt đối vào mock:** mock có thể lệch hợp đồng thật nếu không được duy trì.
-- **Coi sandbox giống production:** dữ liệu, quota, độ trễ và cơ chế vận hành có thể khác.
-- **Retry mọi lỗi:** thao tác không idempotent có thể tạo giao dịch hoặc dữ liệu trùng.
-- **Không xác định chủ sở hữu:** lỗi tích hợp bị chuyển qua lại giữa các nhóm và kéo dài thời gian xử lý.
-- **Bỏ qua dữ liệu và quyền riêng tư:** dữ liệu kiểm thử hoặc log có thể làm lộ thông tin nhạy cảm.
-- **Không kiểm tra trạng thái cuối:** phản hồi API thành công chưa chứng minh toàn bộ hành trình đã hoàn tất.
-- **Không cập nhật kiểm thử khi hợp đồng đổi:** bộ kiểm thử cũ có thể tiếp tục xanh dù không còn đại diện cho tích hợp hiện tại.
+- **Listing only direct APIs:** transitive dependencies and background services can still break journeys.
+- **Assuming internal components carry no risk:** other teams have separate release schedules, priorities, and operating practices.
+- **Testing only happy paths:** timeouts, delayed responses, duplicate events, and auth errors frequently cause live failures.
+- **Trusting mocks blindly:** mocks drift from live contracts if left unmaintained.
+- **Treating sandboxes like production:** data, quotas, latency, and operational mechanisms often differ.
+- **Retrying every error:** non-idempotent operations can create duplicate transactions or records.
+- **Failing to assign owners:** integration defects bounce between teams, dragging out resolution times.
+- **Overlooking data and privacy:** test data or logs can expose sensitive information.
+- **Skipping final-state checks:** a successful API response does not prove the full journey completed.
+- **Not updating tests when contracts change:** outdated suites stay green without representing current integrations.
 
-## 12. Đầu ra cần có trước khi chốt chiến lược kiểm thử
+## 12. Required Outputs Before Finalizing the Test Strategy
 
-Bản phân tích phụ thuộc đủ dùng nên tạo ra các đầu ra sau:
+A solid dependency analysis should produce:
 
-1. **Danh mục phụ thuộc:** tên, mục đích, loại, chủ sở hữu, người tiêu thụ và mức độ quan trọng.
-2. **Sơ đồ phụ thuộc theo hành trình:** luồng gọi, luồng sự kiện, ranh giới sở hữu và các thành phần bắt buộc.
-3. **Hồ sơ hợp đồng:** API hoặc schema, phiên bản, quy tắc lỗi, timeout, retry, idempotency, giới hạn và bảo mật.
-4. **Đánh giá rủi ro:** tác động đến người dùng và kinh doanh, khả năng xảy ra, khả năng phát hiện và phương án phục hồi.
-5. **Ma trận kiểm thử:** cấp kiểm thử, tình huống, môi trường, dữ liệu, người chịu trách nhiệm và bằng chứng mong đợi.
-6. **Khoảng trống và thỏa thuận:** thông tin còn thiếu, đầu mối cần phối hợp, quyền truy cập và lịch xác minh.
-7. **Kế hoạch quan sát:** metric, log, trace, cảnh báo, đối soát và cách xử lý sự cố.
+1. **Dependency catalog:** names, purposes, types, owners, consumers, and criticality.
+2. **Journey dependency diagrams:** call flows, event flows, ownership boundaries, and mandatory components.
+3. **Contract profiles:** APIs or schemas, versions, error rules, timeouts, retries, idempotency, limits, and security.
+4. **Risk assessments:** user and business impact, likelihood, detectability, and recovery options.
+5. **Test matrix:** test levels, scenarios, environments, data, accountable owners, and expected evidence.
+6. **Gaps and agreements:** missing details, contacts to coordinate with, access rights, and verification dates.
+7. **Observability plan:** metrics, logs, traces, alerts, reconciliation, and incident response procedures.
 
-Trước khi đưa một phụ thuộc quan trọng vào phạm vi phát hành, hãy tự rà soát:
+Before admitting a critical dependency into release scope, verify:
 
-- Đã xác định chủ sở hữu và đầu mối hỗ trợ chưa?
-- Hợp đồng và phiên bản đang dùng có rõ ràng không?
-- Đã hiểu dữ liệu trao đổi và yêu cầu bảo mật chưa?
-- Đã xác định lỗi, timeout, retry, giới hạn và trạng thái bất đồng bộ chưa?
-- Có kiểm thử hợp đồng hoặc bằng chứng tương thích phù hợp không?
-- Môi trường kiểm thử có đại diện đủ cho hành vi cần xác thực không?
-- Đã kiểm tra đường đi lỗi, phục hồi và trạng thái cuối chưa?
-- Có cách theo dõi phụ thuộc sau phát hành và truy vết sự cố không?
+- Have owners and support contacts been identified?
+- Are active contracts and versions clear?
+- Are exchanged data and security requirements understood?
+- Have errors, timeouts, retries, limits, and async states been specified?
+- Do appropriate contract tests or compatibility evidence exist?
+- Do test environments sufficiently represent behavior requiring validation?
+- Have failure paths, recovery, and final states been verified?
+- Can the dependency be monitored post-release and incidents traced?
 
-Khi các đầu ra này được xác định, nhóm có thể đưa phụ thuộc vào kế hoạch kiểm thử theo mức rủi ro và hành trình bị ảnh hưởng. Phân tích cần được cập nhật khi chủ sở hữu, hợp đồng, phiên bản, dữ liệu, nhà cung cấp hoặc cách sản phẩm sử dụng dịch vụ thay đổi. Nhờ đó, chiến lược xác thực phản ánh được hệ thống thực tế mà người dùng đang trải nghiệm và trách nhiệm phối hợp giữa các nhóm.
-
+Once these outputs are established, the team can fold dependencies into test plans proportional to risk and affected journeys. Analyses must be updated whenever owners, contracts, versions, data, vendors, or product usage change—ensuring the validation strategy mirrors the live system users experience and cross-team coordination duties.

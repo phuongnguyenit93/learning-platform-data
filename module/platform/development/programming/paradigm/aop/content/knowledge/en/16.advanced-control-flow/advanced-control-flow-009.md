@@ -1,62 +1,62 @@
-# Thiết kế ví dụ để kiểm chứng chính xác phạm vi điều khiển trong AOP
+# Designing Examples to Accurately Verify Control Scope in AOP
 
-Một ví dụ về **luồng điều khiển nâng cao** trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**) không chỉ cần in ra vài dòng log rồi kết luận rằng pointcut chạy đúng. Cần thiết kế một **thí nghiệm có giả thuyết, tập join point có thể quan sát, kết quả kỳ vọng độc lập, phản ví dụ và tiêu chí kiểm chứng cụ thể**. Đặc biệt khi dùng các khái niệm **`cflow(P)`** và **`cflowbelow(P)`**, một test chỉ có một entrypoint và một lời gọi con rất dễ bỏ sót lỗi ở root, recursion, ngoại lệ, boundary của proxy và bất đồng bộ.
+An **advanced control-flow** example in Aspect-Oriented Programming (**AOP**) must not merely print a few log lines and conclude the pointcut works. You must design an **experiment with a hypothesis, a set of observable join points, independent expected results, counterexamples, and concrete verification criteria**. Especially when using concepts like **`cflow(P)`** and **`cflowbelow(P)`**, a test with only one entrypoint and one child call easily misses bugs at the root, in recursion, exceptions, proxy boundaries, and async execution.
 
-**Mục tiêu:** tự xây được một ví dụ đủ nhỏ để giải thích và đủ chặt để kiểm tra **điểm khởi đầu P, các điểm nằm dưới P, những điểm nằm ngoài phạm vi, những P lồng nhau và các đường không phát sinh join point**; từ đó phân biệt lỗi ngữ nghĩa control flow với lỗi khả năng intercept của công cụ.
+**Goal:** construct a minimal example small enough to explain yet rigorous enough to check **the starting point P, points below P, points outside scope, nested P's, and paths producing no join points**; thereby distinguishing control-flow semantic bugs from tool interception capability bugs.
 
-Bài trình bày AOP **nói chung**, không quy định một bộ weaver, framework hay cú pháp DSL cụ thể. Hai chương trình Java 17 dùng instrumentation tường minh và JDK dynamic proxy để kiểm nghiệm những **tính chất được nêu**, chứ **không giả vờ** rằng Java thuần tự cung cấp mọi pointcut control-flow. Mỗi ví dụ có lệnh chạy, stdout xác định và giải thích rõ điều gì được chứng minh, điều gì chưa.
+This article presents **general** AOP without mandating a specific weaver, framework, or DSL syntax. Two Java 17 programs use explicit instrumentation and JDK dynamic proxies to verify the **stated properties**, without **pretending** plain Java natively provides all control-flow pointcuts. Each example includes run commands, deterministic stdout, and clear explanation of what is proven and what is not.
 
-## 1. Xác định chính xác “phạm vi điều khiển” cần kiểm chứng
+## 1. Define Precisely the "Control Scope" to Verify
 
-Các khái niệm gốc:
-- **Join point:** một điểm chương trình có thể được AOP can thiệp, như method call hoặc method execution khi mô hình hỗ trợ.
-- **Pointcut:** điều kiện chọn các join point; có thể dùng thông tin cấu trúc, runtime args/target, hoặc dynamic control flow.
-- **Advice:** hành vi before, after, around hoặc dạng khác thực thi ở những join point phù hợp.
-- **Weaving:** quá trình đưa advice vào mã, bytecode, lúc nạp lớp hoặc qua proxy/interceptor.
-- **Control flow động:** quan hệ các lần thực thi/lời gọi đã thực sự diễn ra trong một hoạt động; nó phụ thuộc vào stack và đường điều khiển runtime.
-- **P:** pointcut dùng để chọn **các occurrence có thể mở phạm vi**.
-- **Root occurrence:** một lần xảy ra join point thực sự khớp P.
-- **Descendant/below:** một join point occurrence xảy ra khi một root P ở phía ngoài **vẫn đang active**.
+Foundational concepts:
+- **Join point:** a program point where AOP can intervene, such as a method call or method execution when supported by the model.
+- **Pointcut:** a condition selecting join points; can use structural info, runtime args/targets, or dynamic control flow.
+- **Advice:** before, after, around, or other behavior executed at matching join points.
+- **Weaving:** the process of integrating advice into code, bytecode, at class load time, or via proxy/interceptor.
+- **Dynamic control flow:** the relationship of executions/calls that actually occurred during an operation; depends on the stack and runtime control path.
+- **P:** pointcut used to select **occurrences capable of opening the scope**.
+- **Root occurrence:** an actual join point occurrence matching P.
+- **Descendant/below:** a join point occurrence happening while an outer root P **is still active**.
 
-Khi P là điều kiện khớp nhiều lần, không thể đơn giản gọi “method này là root nên chắc không phải below”. Tính chất root/below là quan hệ **giữa những occurrence trên đường thực thi**, không phải nhãn cố định trên tên method.
+When P is a condition matching multiple times, you cannot simply label "this method is a root so it surely isn't below." Root/below properties are relationships **between occurrences on the execution path**, not static labels on method names.
 
-Hai lựa chọn khái niệm phổ biến:
+Two common conceptual selectors:
 
-- **`cflow(P)`**: tại join point j đúng nếu có một P occurrence đang bao gồm chính j hoặc bao một đường thực thi chứa j.
-- **`cflowbelow(P)`**: tại j đúng nếu có một P occurrence **ở bên ngoài j**, tức j nằm **bên dưới** lần P ấy, chứ không phải chính occurrence P khởi đầu phạm vi ấy.
+- **`cflow(P)`**: true at join point j if there is a P occurrence encompassing j itself or enclosing an execution path containing j.
+- **`cflowbelow(P)`**: true at j if there is a P occurrence **outside j**, meaning j lies **below** that P occurrence, rather than being the P occurrence itself starting that scope.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~text
-entry()  <- P: root ngoài
+entry()  <- P: outer root
    |
-   +--> validate()   <- bên dưới P
-   +--> persist()    <- bên dưới P
+   +--> validate()   <- below P
+   +--> persist()    <- below P
 
-unrelated()            <- nằm ngoài phạm vi P
+unrelated()            <- outside P's scope
 ~~~
 
 | Occurrence | `cflow(P)` | `cflowbelow(P)` |
 | --- | --- | --- |
-| `entry()` root ngoài cùng | Có | Không |
-| `validate()` dưới entry | Có | Có |
-| `persist()` dưới entry | Có | Có |
-| `unrelated()` sau khi entry kết thúc | Không | Không |
+| Outermost root `entry()` | Yes | No |
+| `validate()` below entry | Yes | Yes |
+| `persist()` below entry | Yes | Yes |
+| `unrelated()` after entry finishes | No | No |
 
-**Bẫy quan trọng:** khi `entry()` gọi chính `entry()` lần nữa, root **bên trong** có thể thuộc **`cflowbelow(P)`** vì nó nằm dưới root **bên ngoài**. Một ví dụ không kiểm tra tình huống này chưa đủ chặt.
+**Important trap:** when `entry()` calls `entry()` itself again, the **inner** root can belong to **`cflowbelow(P)`** because it lies below the **outer** root. An example that fails to test this case is not rigorous enough.
 
-## 2. Phát biểu hợp đồng trước khi viết code
+## 2. State the Contract Before Writing Code
 
-Một test tốt cần định nghĩa đủ sáu thành phần:
+A good test must define six components clearly:
 
-1. **Loại join point:** P chọn method **call**, method **execution**, hay một ranh giới proxy được mô phỏng? Không dùng lẫn các khái niệm.
-2. **Vị trí gốc:** đâu là P occurrence bắt đầu phạm vi? P có thể được gọi lồng hoặc đệ quy không?
-3. **Universe các điểm quan sát:** root, child, sibling, ngoài root, lỗi, async; **không** tính những phương thức chưa thực sự chạy.
-4. **Semantics đối chiếu:** root có được tính trong `cflow`? Thế nào là “below”? Khi có nhiều P, chọn root nào?
-5. **Tín hiệu quan sát:** một dòng event có loại occurrence, active ancestor depth, kết quả match và correlation phù hợp; không chỉ `println("advice fired")`.
-6. **Điều kiện pass/fail:** giá trị và thứ tự dự kiến độc lập với code đang tính kết quả; mọi điểm không chọn cũng được kiểm tra.
+1. **Join point kind:** does P select method **call**, method **execution**, or a simulated proxy boundary? Do not conflate them.
+2. **Root location:** which P occurrence opens the scope? Can P be called nested or recursively?
+3. **Universe of observed points:** root, child, sibling, outside root, error, async; **exclude** methods that never actually ran.
+4. **Reference semantics:** is root included in `cflow`? What does "below" mean? When multiple P's exist, which root is picked?
+5. **Observation signal:** an event line containing occurrence kind, active ancestor depth, match result, and correlation; not just `println("advice fired")`.
+6. **Pass/fail criteria:** expected values and order independent of the code under test; non-selected points must also be verified.
 
-Một hợp đồng thí nghiệm ví dụ:
+An example experiment contract:
 
 ~~~text
 P := execution occurrence of operation root()
@@ -72,63 +72,63 @@ cflowbelow(P):
 When no P is active and j is not P, both false.
 ~~~
 
-Đây là **giả mã ngữ nghĩa**, không phải cú pháp của mọi AOP language. Với mô hình **method-execution** trong ví dụ tự instrument, ta sẽ ghi nhận P tại thời điểm bắt đầu body rồi đẩy root lên stack cho các child events.
+This is **semantic pseudocode**, not syntax for every AOP language. In the **method-execution** model of the self-instrumented example, we record P upon entering the body and then push the root onto the stack for child events.
 
-**Đừng chuyển ngay từ ý tưởng sang code:** nếu không thống nhất call hay execution, một test nhìn đúng về output vẫn có thể kiểm chứng sai điều kiện thực tế cần dùng.
+**Do not jump straight from idea to code:** without agreeing on call vs. execution, a test with plausible-looking output can still verify the wrong actual condition.
 
-## 3. Thiết kế bộ tình huống: dương, âm và biên
+## 3. Designing the Case Suite: Positive, Negative, and Boundary
 
-Một bộ test nên có cả những trường hợp **advice phải xuất hiện** và **advice không được xuất hiện**.
+A test suite should include both cases where **advice must appear** and where **advice must not appear**.
 
-| ID | Đường chạy | Kỳ vọng cần kiểm chứng |
+| ID | Execution path | Expectation to verify |
 | --- | --- | --- |
-| T0 | `outside()` khi chưa có P | Cả `cflow` và `cflowbelow` false |
-| T1 | Bắt đầu P ngoài cùng | `cflow` true; `cflowbelow` false tại root |
-| T2 | Child trực tiếp trong P | Cả hai true |
-| T3 | Grandchild nhiều tầng bên dưới P | Cả hai true, dù không gọi trực tiếp từ P |
-| T4 | Một P khác được gọi bên trong P ngoài | Cả hai true **ngay tại P trong** |
-| T5 | Child bên trong P trong | Cả hai true; có hơn một P đang active |
-| T6 | Quay ra P ngoài sau khi P trong kết thúc | Cả hai vẫn true ở child của P ngoài |
-| T7 | Sibling/đường ngoài sau P return | Cả hai false |
-| T8 | Root P ném exception | Cleanup, event sau root không bị đánh dấu P |
-| T9 | Root P short-circuit trước child | Không có child occurrence để chọn |
-| T10 | Nhánh `if` không được thực thi | Không phát event cho một điểm chỉ tồn tại trên sơ đồ tĩnh |
-| T11 | Async worker được scheduling bên trong P | Không tự ở trong call stack P của caller |
-| T12 | Một method được gọi cả trong và ngoài P | Cùng signature, kết quả membership khác |
-| T13 | Proxy intercept outer, inner được gọi trên target | Có thể thiếu advice ở inner nếu bypass proxy |
-| T14 | Hai thread cùng chạy hai flow độc lập | State P không rò từ flow này sang flow kia |
-| T15 | Advice/handler ném lỗi | Phân biệt matcher với loại advice và exception path |
-| T16 | Root P đệ quy nhiều tầng | Inner P vẫn có thể là below outer P |
-| T17 | Helper/logging bên trong P | Không vô tình instrument thêm điểm gây recursion |
+| T0 | `outside()` with no active P | Both `cflow` and `cflowbelow` false |
+| T1 | Enter outermost P | `cflow` true; `cflowbelow` false at root |
+| T2 | Direct child inside P | Both true |
+| T3 | Multi-level grandchild below P | Both true, even without direct call from P |
+| T4 | Another P called inside outer P | Both true **at the inner P itself** |
+| T5 | Child inside inner P | Both true; more than one P active |
+| T6 | Return to outer P after inner P finishes | Both still true at outer P's child |
+| T7 | Sibling/external path after P returns | Both false |
+| T8 | Root P throws exception | Cleanup; events after root are not marked P |
+| T9 | Root P short-circuits before child | No child occurrence to select |
+| T10 | Unexecuted `if` branch | No event emitted for a point existing only on static diagram |
+| T11 | Async worker scheduled inside P | Not automatically in caller's P call stack |
+| T12 | Same method called both inside and outside P | Same signature, different membership result |
+| T13 | Proxy intercepts outer, inner called on target | Advice may be missing on inner if proxy bypassed |
+| T14 | Two threads running two independent flows | State P does not leak across flows |
+| T15 | Advice/handler throws error | Distinguish matcher from advice kind and error path |
+| T16 | Multi-level recursive root P | Inner P can still be below outer P |
+| T17 | Helper/logging inside P | No accidental instrumentation causing recursion |
 
-**Đừng cố gắng có 17 test chỉ bằng 17 dòng log không điều kiện.** Các ca được chọn phải liên kết với một giả thuyết rõ và kết quả độc lập. Nếu một join point không tồn tại do nhánh không chạy, **sự vắng mặt của event chính là kỳ vọng**.
+**Do not aim for 17 tests using 17 unconditional log lines.** Chosen cases must tie to an explicit hypothesis and independent expected result. If a join point does not exist because a branch did not run, **absence of the event is the expectation**.
 
-## 4. “Oracle” độc lập là gì?
+## 4. What Is an Independent "Oracle"?
 
-**Oracle** là bộ dữ liệu/kết quả dùng để xác định việc triển khai có đúng hay không. Nếu test xác nhận bằng cách **tính expected bằng chính hàm production đang được kiểm tra**, test có thể cùng sai với code mà vẫn pass.
+An **oracle** is the reference dataset/outcomes used to determine whether an implementation is correct. If a test verifies by **computing expected using the exact production function under test**, the test can fail identically alongside the code and still pass.
 
-Ví dụ dễ mắc lỗi:
+Error-prone example:
 
 ~~~java
-// Mảnh minh họa phản ví dụ, không phải chương trình độc lập.
+// Illustrative counterexample snippet, not a standalone program.
 boolean actual = matcher.isInControlFlow(event);
 boolean expected = matcher.isInControlFlow(event);
-assert actual == expected; // Không kiểm chứng điều gì.
+assert actual == expected; // Proves nothing.
 ~~~
 
-Tốt hơn:
-- Vẽ **timeline** của các P occurrences và điểm child.
-- Tự lập **bảng expected** trước khi viết matcher.
-- Dùng **literal expectations** trong test hoặc một oracle dựa trên stack mô tả riêng, không lấy expected từ matcher.
-- Kiểm tra mỗi event theo **location + expected result**, không chỉ số event tổng.
-- Thêm **negative controls** (outside, no-execution, direct call, cross-thread).
-- Kiểm chứng cả **thứ tự** và **số lần** advice khi ngữ nghĩa yêu cầu.
+Better:
+- Draw a **timeline** of P occurrences and child points.
+- Construct an **expected table** before writing the matcher.
+- Use **literal expectations** in tests or a separate descriptive stack oracle, rather than computing expected from the matcher.
+- Verify every event by **location + expected result**, not merely total event count.
+- Include **negative controls** (outside, no-execution, direct call, cross-thread).
+- Verify both **order** and **invocation count** of advice when required by semantics.
 
-Ở ví dụ đầy đủ bên dưới, mỗi event được đưa các expected booleans **ghi tường minh tại call site** và test ném `AssertionError` nếu lệch. Điều này đáng tin hơn việc nhìn một log được tính từ chính matcher rồi tự kết luận đúng.
+In the full example below, each event receives expected booleans **written explicitly as literals at the call site**, and the test throws `AssertionError` on mismatch. This is more trustworthy than eyeing a log computed by the matcher itself and assuming it looks right.
 
-## 5. Xác định điểm khởi đầu P và con nào là “below”
+## 5. Identifying Entry Point P and Which Children Are "Below"
 
-Một sơ đồ dễ đối chiếu:
+An easy-to-cross-check diagram:
 
 ~~~text
 Time -------------------------------------------------------->
@@ -144,33 +144,33 @@ T7       P outer exits
 T8       outside()                            outside -> false,false
 ~~~
 
-Hai vấn đề quan trọng:
+Two critical points:
 
-**Một:** `cflowbelow(P)` là **quan hệ với một occurrence P ở phía trên**. Chính P trong (T3) cũng là hậu duệ P ngoài (T1); do đó below=true tại inner root khi P ngoài đang active.
+**First:** `cflowbelow(P)` is a **relationship with an upper P occurrence**. Inner P (T3) itself is also a descendant of outer P (T1); hence `below=true` at inner root while outer P is active.
 
-**Hai:** một join point có thể có **nhiều P ancestors**. Nếu muốn chỉ chọn “child trực tiếp của P ngoài” hoặc “chỉ một root ngoài cùng”, `cflowbelow(P)` **chưa đủ**, vì nó cũng nhận grandchild và nested P. Khi đó cần thêm điều kiện độ sâu, kind, entrypoint identity hoặc hợp đồng khác.
+**Second:** a join point can have **multiple P ancestors**. If you want only "direct child of outer P" or "only outermost root," `cflowbelow(P)` is **insufficient**, because it also matches grandchildren and nested P's. You then need additional depth, kind, entrypoint identity, or other contract conditions.
 
-### 5.1 Sử dụng số root active thay vì một boolean ngây thơ
+### 5.1 Using Active Root Count Instead of a Naive Boolean
 
-Một state thủ công có thể dùng:
-- Boolean `inRoot`: đủ cho việc hỏi "có ít nhất một P active" nếu cleanup đúng, nhưng không phân biệt root lồng.
-- Counter `activeRootDepth`: mô tả số P occurrences đang active.
-- Stack root IDs: lưu thứ tự và root cụ thể, hữu ích khi cần binding theo root gần nhất/ngoài cùng.
+Manual state can use:
+- Boolean `inRoot`: suffices for asking "is at least one P active" if cleaned up properly, yet fails to distinguish nested roots.
+- Counter `activeRootDepth`: represents the number of active P occurrences.
+- Stack of root IDs: preserves order and specific roots, useful when binding by nearest/outermost root is needed.
 
-Cẩn thận: không dùng `static boolean inRoot` dùng chung cho nhiều thread; nó có thể khiến một task độc lập bị đánh dấu nhầm ở trong P khi thread khác đang chạy root.
+Careful: do not share a `static boolean inRoot` across multiple threads; an independent task can be falsely marked inside P while another thread runs the root.
 
-## 6. Java 17 hoàn chỉnh: bộ kiểm thử có expected literals
+## 6. Complete Java 17: Test Suite with Expected Literals
 
-Chương trình dưới đây **mô phỏng** method-execution join point P bằng một `root(...)` có instrumentation tường minh. Một `ThreadLocal<Deque<String>>` chỉ chứa những P occurrences đang hoạt động trên **thread hiện tại**. Khi quan sát event:
-- Nếu event **chính là P mới**: `cflow=true` ngay cả khi chưa có ancestor P; `below=true` chỉ nếu đã có root P phía ngoài.
-- Nếu event **không phải P**: cả `cflow` và `below` true khi có ít nhất một root P active.
-- Nếu không phải P và không có root active: cả hai false.
+The program below **simulates** method-execution join point P using an explicitly instrumented `root(...)`. A `ThreadLocal<Deque<String>>` stores only P occurrences active on the **current thread**. When observing an event:
+- If the event **is a new P itself**: `cflow=true` even without an ancestor P; `below=true` only if an outer P root already exists.
+- If the event **is not P**: both `cflow` and `below` are true when at least one P root is active.
+- If not P and no root is active: both are false.
 
-Điểm có chủ đích: **event P được kiểm tra trước khi push chính nó vào stack**. Nếu push trước rồi tính `below = depth>0`, root ngoài sẽ bị tính sai là below! Sau khi kiểm tra root, code mới push để các child nhìn thấy root đang active.
+Intentional detail: **event P is inspected before pushing itself onto the stack**. If pushed first and then `below = depth>0` were computed, the outer root would be falsely judged below! Only after inspecting the root does the code push it so children see the active root.
 
-Mỗi event so sánh với **depth/cflow/below kỳ vọng ghi thành literal**, giúp phát hiện các sai lệch ở root, inner root và cleanup. Worker async **chỉ trả chuỗi** về main để stdout không phụ thuộc scheduler.
+Each event compares against **expected depth/cflow/below written as literals**, catching discrepancies at roots, inner roots, and cleanup. The async worker **only returns a string** to main so stdout does not depend on scheduler timing.
 
-Lưu vào **`ControlFlowScopeVerification.java`**:
+Save as **`ControlFlowScopeVerification.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -225,7 +225,7 @@ public class ControlFlowScopeVerification {
             int expectedAncestors,
             boolean expectedBelow,
             Runnable body) {
-        // Tại P occurrence: chưa push chính P vào stack.
+        // At P occurrence: P itself has not been pushed onto stack yet.
         System.out.println(
                 inspect("P:" + name, true,
                         expectedAncestors, true, expectedBelow));
@@ -279,7 +279,7 @@ public class ControlFlowScopeVerification {
 
         event("outside-after", 0, false, false);
 
-        // Short-circuit: root mở phạm vi nhưng không chạy child.
+        // Short-circuit: root opens scope without running any child.
         root("short", 0, false, () -> {});
         event("after-short", 0, false, false);
 
@@ -297,14 +297,14 @@ public class ControlFlowScopeVerification {
 }
 ~~~
 
-Biên dịch/chạy với **JDK 17+**:
+Compile/run with **JDK 17+**:
 
 ~~~bash
 javac ControlFlowScopeVerification.java
 java ControlFlowScopeVerification
 ~~~
 
-Stdout xác định:
+Deterministic stdout:
 
 ~~~text
 outside-before depth=0 cflow=false below=false
@@ -323,58 +323,58 @@ CAUGHT boom
 after-error depth=0 cflow=false below=false
 ~~~
 
-### 6.1 Ca root ngoài cùng: tránh off-by-one
+### 6.1 Outermost Root Case: Avoiding Off-by-One
 
-Ngay tại event `P:outer`, depth **trước khi push P** là 0. `cflow` true vì **chính event khớp P**, còn `below` false vì chưa có P ancestor nào.
+Right at event `P:outer`, depth **before pushing P** is 0. `cflow` is true because **the event itself matches P**, whereas `below` is false because there are no P ancestors yet.
 
-Nếu vô tình push root vào ACTIVE trước khi tính, code có thể suy `below=true` cho P ngoài. Một test chỉ kiểm child sẽ không phát hiện bug này; vì vậy test root là **bắt buộc**.
+If the root were accidentally pushed into ACTIVE before evaluation, the code could conclude `below=true` for outer P. A test checking only children would miss this bug; hence testing the root is **mandatory**.
 
-### 6.2 Ca root lồng: không loại mọi P occurrence
+### 6.2 Nested Root Case: Do Not Exclude All P Occurrences
 
-Tại `P:inner`, stack đã có `outer`, nên `depth=1`. Inner là P occurrence **mới**, nhưng cũng nằm dưới outer P. Kỳ vọng `cflow=true`, `below=true`.
+At `P:inner`, the stack already holds `outer`, so `depth=1`. Inner is a **new** P occurrence, yet also lies below outer P. Expected: `cflow=true`, `below=true`.
 
-Đây là **case phân biệt ngữ nghĩa**: một matcher sai kiểu `below = depth > 0 && !matchesP` sẽ trượt ca inner root, dù qua test outer root/leaf bình thường.
+This is a **semantic-distinguishing case**: a buggy matcher like `below = depth > 0 && !matchesP` will fail the inner root case, even while passing normal outer root/leaf tests.
 
-### 6.3 Ca child bên trong và sau root lồng
+### 6.3 Child Inside and After Nested Root
 
-`child:inside-inner` thấy hai root active: outer và inner. `child:after-inner` chỉ còn outer sau khi inner kết thúc. Cả hai vẫn được chọn bởi `cflow` và `below`.
+`child:inside-inner` sees two active roots: outer and inner. `child:after-inner` sees only outer remaining after inner finishes. Both are still selected by `cflow` and `below`.
 
-Bộ test này phát hiện lỗi **không pop stack khi inner root rời**: khi đó `child:after-inner` sẽ có depth 2 thay vì 1. Nếu chỉ ghi booleans, cả hai vẫn true và bug depth bị che.
+This test catches the bug of **forgetting to pop the stack when inner root exits**: `child:after-inner` would have depth 2 instead of 1. Logging only booleans would leave both true and mask the depth bug.
 
-### 6.4 Ca outside và cleanup
+### 6.4 Outside and Cleanup Cases
 
-Khi `outer` kết thúc, `ACTIVE.remove()` xóa trạng thái của thread. Event `outside-after` có depth=0. Tương tự, khi `root("error")` ném lỗi, `finally` vẫn pop/remove; event `after-error` phải ở ngoài phạm vi.
+When `outer` ends, `ACTIVE.remove()` clears thread state. Event `outside-after` has `depth=0`. Likewise, when `root("error")` throws, `finally` still pops/removes; event `after-error` must be outside scope.
 
-**Lỗi điển hình**: chỉ xóa marker khi thành công, dẫn tới một request sau trên thread pool bị đánh dấu nhầm bên trong control flow của request trước.
+**Typical bug**: clearing the marker only on success, leading a later request on a thread pool to be wrongly tagged inside the previous request's control flow.
 
-### 6.5 Ca short-circuit
+### 6.5 Short-Circuit Case
 
-`root("short", ...)` có **root event**, nhưng body rỗng, không có child occurrence. Không thể yêu cầu một advice ở `cflowbelow(P)` ghi sự kiện cho một method không bao giờ chạy. Kỳ vọng là **không có dòng `child:short`**, chứ không phải một dòng child có `below=false`.
+`root("short", ...)` has the **root event**, yet an empty body with no child occurrences. You cannot demand that a `cflowbelow(P)` advice emit an event for a method that never ran. Expectation is **no `child:short` line**, rather than a child line showing `below=false`.
 
-### 6.6 Ca async: một thread khác không tự kế thừa dynamic stack
+### 6.6 Async Case: Another Thread Does Not Automatically Inherit Dynamic Stack
 
-`workerProbe(pool)` được gọi **khi root outer còn active trên caller thread**, nhưng callable thực thi trên một worker khác. Worker không có stack ACTIVE của caller nên depth=0, cả hai booleans false.
+`workerProbe(pool)` is called **while outer root is still active on the caller thread**, yet the callable executes on another worker. The worker lacks the caller's ACTIVE stack, so `depth=0` and both booleans are false.
 
-Đây là mô hình **per-thread dynamic stack**. Nó không cấm ứng dụng **chủ động truyền trace/correlation context** qua async boundary. Tuy nhiên, **logical context propagation** không đồng nhất với câu hỏi một method execution có thuộc cùng **dynamic call-stack control flow** hay không.
+This is a **per-thread dynamic stack** model. It does not forbid the application from **actively passing trace/correlation context** across async boundaries. However, **logical context propagation** is not identical to whether a method execution belongs to the same **dynamic call-stack control flow**.
 
-### 6.7 Mã này chứng minh đến đâu?
+### 6.7 How Far Does This Code Prove Things?
 
-Nó minh họa **oracle và các quy tắc kiểm chứng** cho phạm vi P trong một instrumentation tự xây. Nó **không chứng minh** rằng:
-- Java tự có một pointcut `cflow/cflowbelow` ngầm.
-- Bất cứ advice nào ở bất cứ công cụ nào cũng quan sát được toàn bộ method execution.
-- Mọi async task đều nằm ngoài mọi định nghĩa logic operation (những framework tracing có thể định nghĩa khái niệm flow mở rộng).
-- Một `ThreadLocal` chứa root stack có thể dùng thay security context.
-- Demo tự bao phủ tất cả loại join point, annotations, generics hoặc các đường gọi bypass.
+It demonstrates the **oracle and verification rules** for scope P in self-written instrumentation. It **does not prove** that:
+- Java natively has an implicit `cflow/cflowbelow` pointcut.
+- Any advice in any tool observes every method execution.
+- Every async task lies outside every logical operation definition (tracing frameworks may define extended flow concepts).
+- A `ThreadLocal` containing a root stack can replace a security context.
+- The demo automatically covers all join point kinds, annotations, generics, or bypass call paths.
 
-Một test **cơ chế AOP thực tế** phải lấy sơ đồ này làm **bảng expected**, sau đó cấu hình **pointcut thật**, tạo những lời gọi thật và quan sát advice tương ứng. Không dùng implementation mô phỏng làm bằng chứng nền tảng có khả năng weaving mà nó không hỗ trợ.
+Testing a **real AOP mechanism** must take this diagram as the **expected table**, then configure **real pointcuts**, issue real calls, and observe corresponding advice. Do not use a simulated implementation as proof that a platform has weaving capabilities it does not support.
 
-## 7. Ví dụ Java 17 thứ hai: kiểm chứng giới hạn proxy không phải cflow
+## 7. Second Java 17 Example: Verifying Proxy Limits, Not `cflow`
 
-Một tình huống dễ chẩn đoán sai: child đang **nằm dưới root về mặt call stack**, nhưng advice đặt trên proxy **không nhận được lời gọi child**. Nếu chỉ nhìn “advice không chạy” rồi kết luận child ở ngoài `cflow`, ta đã nhầm **phạm vi động** với **khả năng intercept**.
+An easily misdiagnosed situation: a child is **below the root on the call stack**, yet advice placed on a proxy **does not receive the child call**. Looking only at "advice did not run" and concluding child is outside `cflow` confuses **dynamic scope** with **interception capability**.
 
-Chương trình JDK dynamic proxy sau minh họa đúng ranh giới. `Real.outer()` gọi `this.inner()` trên chính target; `InvocationHandler` chỉ thấy lời gọi **đi qua proxy**.
+The following JDK dynamic proxy program demonstrates this exact boundary. `Real.outer()` calls `this.inner()` on the target itself; `InvocationHandler` sees only calls **going through the proxy**.
 
-Tạo file `ProxyBoundaryVerification.java`:
+Create the file `ProxyBoundaryVerification.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -429,14 +429,14 @@ public class ProxyBoundaryVerification {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac ProxyBoundaryVerification.java
 java ProxyBoundaryVerification
 ~~~
 
-Stdout xác định:
+Deterministic stdout:
 
 ~~~text
 CASE through-proxy-outer
@@ -450,23 +450,23 @@ CASE direct-inner
 TARGET inner
 ~~~
 
-### 7.1 Bằng chứng về coverage
+### 7.1 Evidence of Coverage
 
-- Qua `proxy.outer()`: handler in `HANDLER outer`, target chạy outer rồi **tự gọi** inner. Không có `HANDLER inner` cho lời gọi này, vì `this.inner()` nằm trên target `Real`.
-- Qua `proxy.inner()`: handler thấy inner.
-- Qua `original.inner()`: bypass proxy hoàn toàn.
+- Via `proxy.outer()`: handler prints `HANDLER outer`, target runs outer and then **calls** inner on itself. There is no `HANDLER inner` for this call, because `this.inner()` stays on the `Real` target.
+- Via `proxy.inner()`: handler sees inner.
+- Via `original.inner()`: bypasses the proxy completely.
 
-Do đó: **“target inner được thực thi”** và **“advice trong invocation handler chạy cho inner”** là hai mệnh đề khác nhau.
+Hence: **"target inner was executed"** and **"advice in the invocation handler ran for inner"** are two different propositions.
 
-### 7.2 Không tuyệt đối hóa với mọi loại weaving
+### 7.2 Do Not Absolutize Across All Weaving Kinds
 
-Một mô hình **bytecode weaving ở method execution** có thể quan sát cả inner method execution dù được gọi từ `this`; một cơ chế subclass proxy có thể có dispatch khác mô hình delegation nêu trên. Ví dụ chỉ khẳng định khả năng của **JDK interface proxy cụ thể được code tạo ra**.
+A **method-execution bytecode weaving** model can observe inner method execution even when called via `this`; a subclass proxy mechanism may have dispatch behavior different from the delegation model shown above. The example establishes only the capability of the **specific JDK interface proxy created in code**.
 
-Khi thiết kế test `cflowbelow(P)` của một bộ AOP, phải xác nhận công cụ có **khả năng quan sát child join point** trước khi dùng việc thiếu log để suy về control flow.
+When designing a `cflowbelow(P)` test for an AOP tool, verify that the tool has the **capability to observe child join points** before using missing logs to infer control flow.
 
-## 8. Ranh giới call và execution phải được kiểm chứng riêng
+## 8. Call and Execution Boundaries Must Be Verified Separately
 
-Trong những mô hình AOP phân biệt **method call** và **method execution**, một thao tác nguồn có thể có hai loại join point:
+In AOP models distinguishing **method call** and **method execution**, a source operation can have two join point kinds:
 
 ~~~text
 Caller.doSomething()
@@ -479,32 +479,32 @@ Target.handle(...)
  business body
 ~~~
 
-Nếu P là `call(Target.handle)`, root là **điểm phát sinh lời gọi**. Nếu P là `execution(Target.handle)`, root là **điểm thực thi phần thân**. Trong một call đơn giản hai phạm vi có thể gần như trùng nhau, nhưng:
-- CALL có thể xảy ra rồi target execution chưa bắt đầu hoặc không thành công do dispatch.
-- EXECUTION có thể bắt đầu từ một đường call không được pointcut/cơ chế hiện tại nhìn thấy.
-- Caller-side `this` của call có thể khác target của execution.
-- Proxy handler có thể thêm một boundary mà không thay thế mọi execution join point.
+If P is `call(Target.handle)`, the root is **the point issuing the call**. If P is `execution(Target.handle)`, the root is **the point executing the body**. In a simple call, the two scopes may nearly coincide, yet:
+- CALL can happen without target execution starting or succeeding due to dispatch.
+- EXECUTION can start from a call path invisible to the current pointcut/mechanism.
+- Caller-side `this` of a call can differ from target of an execution.
+- A proxy handler can add a boundary without replacing all execution join points.
 
-Một test đủ chặt cần ghi:
-1. Tên loại join point.
-2. Nguồn khai báo/target, đúng overload/descriptor.
-3. Thời điểm root event được quan sát.
-4. Các child events có thực sự nằm trong phần thân được instrument hay không.
-5. Kỳ vọng khi lời gọi lỗi trước khi target body bắt đầu.
-6. Kỳ vọng khi gọi cùng method qua một đường khác.
+A sufficiently rigorous test should record:
+1. Join point kind name.
+2. Declaring/target source, exact overload/descriptor.
+3. Exact moment the root event is observed.
+4. Whether child events actually lie inside the instrumented body.
+5. Expectation when a call fails before target body begins.
+6. Expectation when calling the same method via another path.
 
-**Không gọi một phương thức cùng tên là cùng occurrence.** Nếu `handle()` được gọi hai lần, hai execution occurrences khác nhau; P có thể active trong lần này và không active ở lần kia.
+**Do not treat methods sharing a name as the same occurrence.** If `handle()` is called twice, those are two distinct execution occurrences; P may be active in one and inactive in the other.
 
-## 9. Lồng nhau và đệ quy: test không được chỉ có một P
+## 9. Nesting and Recursion: Tests Must Not Have Only One P
 
-Để kiểm tra đầy đủ `cflowbelow(P)`, tạo cả:
-- Một P **ngoài cùng**.
-- Một P **bên trong**, được gọi khi P ngoài vẫn active.
-- Một child **bên trong P trong**.
-- Một child **sau khi P trong kết thúc nhưng trước khi P ngoài kết thúc**.
-- Một invocation **ngoài mọi P**.
+To test `cflowbelow(P)` thoroughly, create all of:
+- An **outermost** P.
+- An **inner** P, called while outer P remains active.
+- A child **inside inner P**.
+- A child **after inner P finishes yet before outer P finishes**.
+- An invocation **outside all P**.
 
-Ví dụ với P chọn execution của `calculate(int)`:
+Example with P selecting execution of `calculate(int)`:
 
 ~~~text
 P calculate(2)                 <- outer P: below false
@@ -513,21 +513,21 @@ P calculate(2)                 <- outer P: below false
    |      |
    |      +--> leaf()          <- below true
    |
-   +--> finish()               <- below true; inner đã thoát
+   +--> finish()               <- below true; inner has exited
 ~~~
 
-Một matcher sai có thể:
-- Tính `below=false` trên mọi occurrence cũng match P.
-- Quên giảm depth khi P trong thoát.
-- Chỉ lưu boolean và ghi đè trong recursion.
-- Chỉ kiểm một root ID mà bỏ qua root lồng.
-- Tính depth sau khi push root nhưng lại dùng depth ấy để kết luận root ngoài thuộc below.
+A faulty matcher might:
+- Compute `below=false` at every occurrence also matching P.
+- Forget to decrement depth when inner P exits.
+- Store only a boolean and overwrite it during recursion.
+- Check only one root ID while ignoring nested roots.
+- Compute depth after pushing root and use that depth to conclude outer root is below.
 
-Các lỗi này thường **không lộ trong test chỉ có outer P + one leaf**.
+These bugs usually **stay hidden in tests having only outer P + one leaf**.
 
-### 9.1 Root ID và binding
+### 9.1 Root ID and Binding
 
-Nếu P có binding giá trị `requestId` hoặc tham số, nested P có thể tạo nhiều context:
+If P binds `requestId` or a parameter value, nested P's can create multiple contexts:
 
 ~~~text
 P(request=A)
@@ -537,21 +537,21 @@ P(request=A)
           +--> child
 ~~~
 
-Child nằm dưới cả P(A) và P(B). Nếu advice cần giá trị root, phải xác định dùng **root gần nhất**, **root ngoài cùng** hay một ngữ nghĩa khác do ngôn ngữ AOP quy định. Không mặc định một biến `currentRequest` toàn cục có thể trả lời đúng mọi trường hợp.
+Child lies below both P(A) and P(B). If advice needs the root's value, decide whether it uses the **nearest root**, **outermost root**, or other semantics specified by the AOP language. Do not assume a single global `currentRequest` variable answers every case properly.
 
-Một test binding nên dùng **hai giá trị phân biệt** và assert value được truyền tại child, không chỉ assert `true` cho membership. Khi có security context, không dùng giá trị binding từ pointcut như chứng cứ quyền nếu nguồn chưa được xác thực.
+A binding test should use **two distinct values** and assert the value delivered at child, rather than only asserting `true` for membership. When security context is involved, do not use bound pointcut values as authorization proof if the source is unauthenticated.
 
-### 9.2 Kiểm tra cả thời điểm thoát và quay lại
+### 9.2 Verify Both Exit and Return-to-Outer Moments
 
-Test chỉ ghi lại **khi root vào** không chứng minh root được dọn đúng. Sau khi P trong kết thúc phải còn root ngoài; sau khi P ngoài kết thúc phải về không. Nhánh exception phải cho kết quả tương tự nhánh return bình thường.
+Tests recording only **when root enters** fail to prove proper cleanup. After inner P ends, outer root must remain; after outer P ends, count must return to zero. Exception paths must yield the same cleanup result as normal return paths.
 
-Với instrumentation tự viết, đặt pop/remove trong `finally`, không chỉ trong nhánh thành công.
+With self-written instrumentation, place pop/remove in `finally`, not only in the success branch.
 
-## 10. Thiết kế thử nghiệm cho exception, short-circuit và retry
+## 10. Designing Tests for Exceptions, Short-Circuit, and Retry
 
-### 10.1 Exception
+### 10.1 Exceptions
 
-Tạo một child ném exception:
+Create a child throwing an exception:
 
 ~~~text
 P enters
@@ -560,15 +560,15 @@ P finally exits
 outside executes
 ~~~
 
-Yêu cầu:
-- Child là điểm có occurrence thực, nên trước lúc ném nó có thể nằm dưới P.
-- Sau khi P thoát qua exception, outside không nằm trong P.
-- Một **after-returning** advice không xuất hiện khi join point ném lỗi **không chứng minh cflow sai**; cần phân biệt loại advice và nhánh execution.
-- Một **after-throwing** hoặc finally-like advice có điều kiện riêng, không được dùng thay matcher membership.
+Requirements:
+- Child is a real occurrence, so prior to throwing it can lie below P.
+- After P exits via exception, outside is not inside P.
+- An **after-returning** advice failing to fire when a join point throws **does not prove cflow failed**; distinguish advice kind and execution branch.
+- An **after-throwing** or finally-like advice has its own conditions and must not substitute for a membership matcher.
 
-### 10.2 Short-circuit
+### 10.2 Short-Circuit
 
-Nếu around advice ở P **không gọi continuation**, các child dự kiến trong target body có thể **không xảy ra**:
+If around advice at P **does not invoke the continuation**, expected children inside the target body may **never occur**:
 
 ~~~text
 P/around before
@@ -578,26 +578,26 @@ return without proceed
 (no business child event)
 ~~~
 
-Test đúng phải kiểm tra **sự vắng mặt của child event**. Không sinh một event giả với membership=false rồi ghi “child outside P”: nó chưa từng là join point runtime.
+A proper test must assert **the absence of the child event**. Do not emit a fake event with `membership=false` saying "child outside P": it was never a runtime join point.
 
 ### 10.3 Retry
 
-Nếu around advice gọi continuation nhiều lần theo hợp đồng của công cụ, một request logic có thể có **nhiều occurrences của target/child**. Metric số join point không tự là số request. Thiết kế test cần phân biệt:
+If around advice calls the continuation multiple times per the tool's contract, one logical request can produce **multiple target/child occurrences**. Join point count is not automatically request count. Test design must distinguish:
 - Request count.
 - Attempt count.
 - Execution/join-point occurrence count.
 - Success/failure count.
-- Retry limit và side effects.
+- Retry limit and side effects.
 
-Không retry thao tác có side effect bừa bãi chỉ để thu thêm log; cần idempotency/dedup và failure policy phù hợp.
+Do not blindly retry side-effecting operations just to collect more logs; apply proper idempotency/deduplication and failure policies.
 
-### 10.4 Advice chính nó tạo join point
+### 10.4 Advice Itself Creating Join Points
 
-Một logging advice có thể gọi formatter, exporter hoặc sink nằm trong tập pointcut. Khi đó advice tự sinh thêm join point ở dưới P, có thể tạo recursion. Tách infrastructure khỏi phạm vi lựa chọn phù hợp hoặc dùng guard có chính sách rõ cho concern **được phép** giảm ghi nhận, không bỏ qua authorization/audit bắt buộc.
+Logging advice can call a formatter, exporter, or sink inside the pointcut's set. Advice then generates extra join points beneath P, potentially causing recursion. Separate infrastructure from selection scope or use guards with explicit policies for concerns **permitted** to drop logging, without skipping mandatory authorization/auditing.
 
-## 11. Đồng thời và bất đồng bộ: hai loại “flow” khác nhau
+## 11. Concurrency and Async: Two Different Kinds of "Flow"
 
-Trong ví dụ đồng bộ, dynamic cflow thường được hiểu theo một đường thực thi đang active. Khi `P()` gửi task sang executor:
+In synchronous examples, dynamic cflow is usually understood along one active execution path. When `P()` submits a task to an executor:
 
 ~~~text
 Thread T1                       Thread T2
@@ -606,34 +606,34 @@ P execution starts
 P execution ends                    task may continue
 ~~~
 
-Nếu task thực thi trên T2, **stack của T2 không tự chứa P occurrence từ T1**. Một `ThreadLocal` trên caller không tự được truyền sang executor worker.
+If the task executes on T2, **T2's stack does not automatically hold T1's P occurrence**. A `ThreadLocal` on the caller does not automatically transfer to executor workers.
 
-Phân biệt:
-- **Dynamic call flow:** đường lời gọi/thực thi còn active; là cơ sở của `cflow/cflowbelow` theo nghĩa stack thông thường.
-- **Logical operation:** request/tracing workflow có thể kéo dài sau khi method return.
-- **Causal relationship:** task được scheduling do P, nhưng chưa chắc nằm trong dynamic stack P.
-- **Explicit context propagation:** snapshot correlation/trace/tenant metadata được truyền có chủ đích qua task/network.
+Distinguish:
+- **Dynamic call flow:** active call/execution path; the basis of `cflow/cflowbelow` in the usual stack sense.
+- **Logical operation:** request/tracing workflow that may outlive method return.
+- **Causal relationship:** task scheduled due to P, without necessarily still lying on P's dynamic stack.
+- **Explicit context propagation:** correlation/trace/tenant metadata snapshots intentionally carried across tasks/networks.
 
-Một trace ID được truyền sang worker **không tự chứng minh `cflow(P)` true** trong ngôn ngữ pointcut. Một công cụ AOP có thể có mở rộng riêng cho async flow, nhưng phải đọc định nghĩa chính thức của cơ chế đó trước khi dùng.
+A trace ID passed to a worker **does not automatically prove `cflow(P)` is true** in a pointcut language. An AOP tool may have dedicated extensions for async flow, yet you must read that mechanism's official specification before using it.
 
-### 11.1 Negative test quan trọng
+### 11.1 Important Negative Test
 
-Tạo một executor worker không có P đang active và gửi một callable trong lúc caller đang ở P. Test worker depth=0 trong mô hình stack địa phương. Nếu dùng một biến `static boolean inP` chung, worker có thể đọc true sai; ca này sẽ vạch ra lỗi cross-thread contamination.
+Create an executor worker with no active P and submit a callable while the caller is inside P. Assert worker `depth=0` in the local stack model. If a shared `static boolean inP` is used, the worker can falsely read true; this test exposes cross-thread contamination.
 
-### 11.2 Nếu muốn test logical context propagation
+### 11.2 If You Need to Test Logical Context Propagation
 
-Đó là **một bài test khác**:
-1. Caller capture snapshot an toàn ở submission.
-2. Task wrapper install snapshot trên worker.
-3. Task thực hiện và đọc correlation context.
-4. Worker restore/remove trong `finally`.
-5. Task kế tiếp không thấy context cũ.
+That is **a separate test**:
+1. Caller captures a safe snapshot at submission.
+2. Task wrapper installs the snapshot on the worker.
+3. Task runs and reads correlation context.
+4. Worker restores/removes in `finally`.
+5. Subsequent task sees no old context.
 
-Không trộn kết luận của bài test logical propagation vào kỳ vọng `cflowbelow(P)` **nếu công cụ không công bố cùng semantics**.
+Do not mix conclusions from a logical-propagation test into `cflowbelow(P)` expectations **if the tool does not publish identical semantics**.
 
-## 12. Điểm quan sát phải được phân loại
+## 12. Observed Points Must Be Classified
 
-Một test trace nên có schema tối thiểu:
+A test trace should use a minimal schema:
 
 ~~~text
 operation=checkout
@@ -645,41 +645,41 @@ expectedCflow=true
 expectedBelow=true
 ~~~
 
-Các trường có giá trị:
-- **eventId:** phân biệt occurrence, nhất là đệ quy/cùng method tên.
+Valuable fields:
+- **eventId:** distinguishes occurrences, especially in recursion/same method names.
 - **joinPointKind:** call/execution/proxy boundary.
-- **matchesRootP:** occurrence hiện tại có thỏa P hay không.
-- **activePAncestors:** P occurrences phía ngoài còn active.
-- **expectedCflow/expectedBelow:** oracle đã viết độc lập.
-- **actual advice hits:** khi chạy trong công cụ thực, advice nào được vào.
-- **execution thread/flow ID:** chỉ dùng để phân biệt đường, không coi thread ID là identity người dùng.
+- **matchesRootP:** whether the current occurrence satisfies P.
+- **activePAncestors:** outer P occurrences still active.
+- **expectedCflow/expectedBelow:** independently authored oracle.
+- **actual advice hits:** when running in a real tool, which advice was entered.
+- **execution thread/flow ID:** used solely to tell paths apart, never treating thread ID as user identity.
 
-Tránh:
-- Log toàn bộ `args` hoặc payload.
-- In `target.toString()` khi chưa kiểm duyệt dữ liệu.
-- Lưu access token/credential.
-- Chuyển exception message thô vào audit khi có bí mật.
-- Dùng một global mutable `currentUser` để gắn các event.
+Avoid:
+- Logging full `args` or payloads.
+- Printing `target.toString()` without vetting data.
+- Storing access tokens/credentials.
+- Passing raw exception messages into audits when secrets might appear.
+- Using a global mutable `currentUser` to tag events.
 
-Một test định danh root không cần PII. Dùng ID giả ngắn và event label cố định; kết quả phải kiểm chứng được từ text đơn giản.
+A root-identification test does not need PII. Use short dummy IDs and fixed event labels; results must be verifiable from plain text.
 
-## 13. Cách chạy kiểm chứng với một bộ AOP thực tế
+## 13. How to Run Verification Against a Real AOP Tool
 
-Sau khi có một **mô hình oracle Java thuần**, để kiểm chứng một hệ thống AOP thật:
-1. **Khai báo P chính xác**, gồm loại call/execution, method signature và ranh giới scope.
-2. Viết advice **quan sát có kiểm soát**, không sửa args/result hay policy trong lần kiểm thử đầu.
-3. Tạo một fixture **cố định đường gọi**, tương ứng với bảng T0–T17.
-4. Ghi event mỗi join point theo tên phân biệt, không đếm mù.
-5. Chạy và so sánh **đủ giá trị lẫn các event không xuất hiện**.
-6. Kiểm tra nesting/recursion và exception cleanup.
-7. Kiểm tra các điểm mà cơ chế không thể instrument (direct/proxy/self-call, private/static khi thích hợp).
-8. Khi sai, xác định **matcher, weaving coverage, advice type, runtime condition hay telemetry** gây ra sai lệch.
-9. Pin phiên bản weaver/runtime khi muốn regression ổn định.
-10. Với security policy quan trọng, kiểm tra **tất cả đường vào** chứ không dựa duy nhất vào control-flow pointcut.
+Once you have a **plain Java oracle model**, to verify a real AOP system:
+1. **Declare P precisely**, including call/execution kind, method signature, and scope boundary.
+2. Write **controlled observational** advice without modifying args/results or policies on the first test run.
+3. Build a fixture with **fixed call paths**, matching table T0–T17.
+4. Record events per join point with distinct names, rather than blind counts.
+5. Run and compare **both values and absent events**.
+6. Verify nesting/recursion and exception cleanup.
+7. Test points the mechanism cannot instrument (direct/proxy/self-call, private/static where applicable).
+8. On mismatch, identify whether **matcher, weaving coverage, advice kind, runtime condition, or telemetry** caused the discrepancy.
+9. Pin weaver/runtime versions when stable regression testing is needed.
+10. For critical security policies, test **all entry paths** rather than relying solely on control-flow pointcuts.
 
-**Không giả vờ thiếu log luôn là pointcut false.** Một lời gọi có thể không qua proxy; một before advice bên ngoài có thể ném lỗi; around advice có thể short-circuit; logger có thể bị filter hoặc async exporter chưa flush.
+**Do not pretend missing logs always mean pointcut false.** A call may bypass a proxy; an outer before advice may throw; around advice may short-circuit; a logger may be filtered or an async exporter not yet flushed.
 
-### 13.1 Trình tự chẩn đoán có chứng cứ
+### 13.1 Evidence-Based Diagnostic Flow
 
 ~~~text
 Observed event missing
@@ -704,102 +704,102 @@ Observed event missing
      |                                   +--> logging/telemetry visible?
 ~~~
 
-Đây là **sơ đồ chẩn đoán**, không phải một API hay thuật toán mặc định. Mục tiêu là không sửa pointcut trước khi biết nguyên nhân mất event.
+This is a **diagnostic flowchart**, not a default API or algorithm. The goal is avoiding editing pointcuts before knowing why an event is missing.
 
-## 14. Một số ngộ nhận mà bộ test cần bác bỏ
+## 14. Misconceptions the Test Suite Must Refute
 
-1. **“`cflow(P)` và `cflowbelow(P)` khác nhau ở mọi child.”** Sai: với child dưới P, cả hai thường true; khác biệt rõ ở root ngoài.
-2. **“`cflowbelow(P)` loại mọi điểm cũng khớp P.”** Sai với P lồng dưới P khác.
-3. **“Chỉ cần một root và một child là kiểm chứng đủ.”** Sai: chưa phủ nested/recursive P, exception và outside.
-4. **“Expected lấy từ cùng matcher đang được test vẫn ổn.”** Test có thể đồng thời sai cả expected và actual.
-5. **“Không có log advice nghĩa không nằm trong flow.”** Có thể là proxy bypass, wrong advice type hoặc log filter.
-6. **“Một method nằm trong cùng class với P thì thuộc cflow(P).”** Dynamic flow không là lexical scope.
-7. **“Call graph tĩnh có cạnh P→child nghĩa child luôn chạy.”** Chỉ khi đường gọi thực sự xảy ra.
-8. **“Một `static boolean` là đủ mô phỏng P active trên toàn JVM.”** Có race và cross-thread contamination.
-9. **“Root bên trong recursion phải bị bỏ khỏi below vì nó khớp P.”** Không: nó là hậu duệ của P ngoài.
-10. **“Sau exception, root marker vẫn active cho request kế.”** Phải cleanup trong finally.
-11. **“Task được submit bên trong P tự giữ `cflow(P)`.”** Không mặc định qua worker khác.
-12. **“Truyền trace context biến worker thành con của P trong dynamic stack.”** Hai loại quan hệ khác nhau.
-13. **“Proxy thấy outer thì chắc cũng thấy self-invocation inner.”** Không trong mọi mô hình delegation.
-14. **“After-returning không chạy là lỗi control flow.”** Có thể là exception path.
-15. **“Around advice không proceed nhưng child vẫn phải match.”** Child không có occurrence nếu body không chạy.
-16. **“Cộng thời gian tất cả child luôn bằng root latency.”** Có thể double-count do nesting.
-17. **“Join point cùng tên là cùng occurrence.”** Đệ quy và lặp tạo occurrence khác nhau.
-18. **“Mọi công cụ AOP hỗ trợ call và execution như nhau.”** Phải kiểm tra capability thực tế.
-19. **“Test chạy một lần ra đúng stdout chứng minh không có race.”** Concurrency cần test riêng.
-20. **“Quan sát root đủ để khẳng định audit/security đầy đủ.”** Đường vào không qua root có thể bypass.
+1. **"`cflow(P)` and `cflowbelow(P)` differ at every child."** False: for children below P, both are usually true; the clear difference is at the outer root.
+2. **"`cflowbelow(P)` excludes every point also matching P."** False when P is nested below another P.
+3. **"One root and one child suffice for verification."** False: misses nested/recursive P, exceptions, and outside cases.
+4. **"Deriving expected from the exact matcher under test is fine."** The test can get both expected and actual wrong together.
+5. **"No advice log means outside the flow."** Could be proxy bypass, wrong advice type, or log filter.
+6. **"A method in the same class as P is in `cflow(P)`."** Dynamic flow is not lexical scope.
+7. **"Static call graph edge P→child means child always runs."** Only when the call path actually executes.
+8. **"One `static boolean` suffices to simulate active P JVM-wide."** Causes races and cross-thread contamination.
+9. **"An inner root in recursion must be excluded from below because it matches P."** No: it is a descendant of outer P.
+10. **"After an exception, the root marker stays active for the next request."** Must clean up in `finally`.
+11. **"Tasks submitted inside P automatically retain `cflow(P)`."** Not by default across other workers.
+12. **"Propagating trace context makes a worker a child of P on the dynamic stack."** Two different kinds of relationships.
+13. **"Proxy sees outer so it surely sees self-invocation inner."** Not in every delegation model.
+14. **"After-returning not running is a control-flow bug."** It may be an exception path.
+15. **"Around advice did not proceed yet child must still match."** Child has no occurrence if body did not run.
+16. **"Adding all child durations always equals root latency."** Double-counting occurs from nesting.
+17. **"Join points with the same name are the same occurrence."** Recursion and loops create distinct occurrences.
+18. **"Every AOP tool supports call and execution identically."** Actual capabilities must be checked.
+19. **"A test producing right stdout once proves there are no races."** Concurrency requires dedicated testing.
+20. **"Observing the root suffices to prove complete audit/security."** Entry paths bypassing the root can exist.
 
-## 15. Checklist xây bài thực hành chất lượng
+## 15. Checklist for Building Quality Lab Exercises
 
-- [ ] Viết một câu ngắn mô tả **P chọn join point loại gì**.
-- [ ] Viết rõ **`cflow` bao root; `cflowbelow` cần P ancestor**.
-- [ ] Lập bảng expected cho root/child/outside trước khi code.
-- [ ] Thêm **một P lồng/đệ quy** với expected below=true.
-- [ ] Kiểm tra child sau khi inner P rời nhưng outer P còn active.
-- [ ] Kiểm tra method giống nhau nhưng chạy ngoài P.
-- [ ] Thêm nhánh không thực thi để khẳng định **không có event giả**.
-- [ ] Thêm short-circuit để phân biệt missing join point và false pointcut.
-- [ ] Thêm exception và kiểm tra cleanup bằng event sau root.
-- [ ] Thêm task async và phân biệt dynamic stack với logical trace.
-- [ ] Nếu dùng proxy, kiểm tra direct-call/self-invocation boundary.
-- [ ] Ghi tên occurrence khác nhau cho các lần gọi cùng method.
-- [ ] Ghi expected độc lập, không gọi lại matcher để tạo expected.
-- [ ] So sánh đủ **event values, sequence, hit count và absence**.
-- [ ] Tách **matcher problem** khỏi **instrumentation coverage**.
-- [ ] Không coi missing after-returning trên exception là false cflow.
-- [ ] Dùng dữ liệu giả; không log raw args, secrets hoặc principal.
-- [ ] Đảm bảo Java example có source/class filename, lệnh javac/java và stdout khớp.
-- [ ] Định nghĩa những semantics phụ thuộc model/weaver là **giới hạn**, không bịa bảo đảm chung.
-- [ ] Đưa những ca đã phát hiện lỗi vào regression suite.
+- [ ] Write a short sentence specifying **which join point kind P selects**.
+- [ ] State clearly **`cflow` includes root; `cflowbelow` requires a P ancestor**.
+- [ ] Build an expected table for root/child/outside before coding.
+- [ ] Add **a nested/recursive P** with expected `below=true`.
+- [ ] Check a child after inner P exits while outer P stays active.
+- [ ] Check the same method running outside P.
+- [ ] Add an unexecuted branch to confirm **no spurious events**.
+- [ ] Add short-circuiting to distinguish missing join points from false pointcuts.
+- [ ] Add exceptions and verify cleanup via post-root events.
+- [ ] Add an async task and separate dynamic stack from logical trace.
+- [ ] If using proxies, test direct-call/self-invocation boundaries.
+- [ ] Assign distinct occurrence names for multiple calls to the same method.
+- [ ] Write expected values independently without calling the matcher to generate expected.
+- [ ] Compare **event values, sequence, hit counts, and absences** thoroughly.
+- [ ] Separate **matcher problems** from **instrumentation coverage**.
+- [ ] Do not treat missing after-returning on an exception as false cflow.
+- [ ] Use dummy data; do not log raw args, secrets, or principals.
+- [ ] Ensure Java examples have matching source/class filenames, `javac`/`java` commands, and stdout.
+- [ ] Document model/weaver-dependent semantics as **limitations**, without inventing universal guarantees.
+- [ ] Add bug-exposing cases into the regression suite.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Một P ngoài cùng vừa xảy ra. Expected `cflow(P)` và `cflowbelow(P)` tại occurrence ấy là gì?
+**Question 1.** An outermost P has just occurred. What are expected `cflow(P)` and `cflowbelow(P)` at that occurrence?
 
-**Đáp:** cflow=true, below=false nếu không có P khác đang bao quanh.
+**Answer:** `cflow=true`, `below=false` if no other P is enclosing it.
 
-**Câu 2.** Một method con chạy trong P. Cả hai có thể true không?
+**Question 2.** A child method runs inside P. Can both be true?
 
-**Đáp:** có. Child nằm dưới root P active.
+**Answer:** yes. Child lies below active root P.
 
-**Câu 3.** P gọi đệ quy chính P. Tại P trong, below có thể true không?
+**Question 3.** P recursively calls P itself. At inner P, can below be true?
 
-**Đáp:** có. P trong nằm dưới P ngoài, dù tự khớp P.
+**Answer:** yes. Inner P lies below outer P, even though it matches P itself.
 
-**Câu 4.** Child được gọi từ đường ngoài P nhưng cùng chữ ký với một child trong P. Có tự ở trong cflow không?
+**Question 4.** Child is called from a path outside P yet shares the same signature as a child inside P. Is it automatically in cflow?
 
-**Đáp:** không. Membership phụ thuộc đường thực thi và P active, không chỉ method signature.
+**Answer:** no. Membership depends on execution path and active P, not method signature alone.
 
-**Câu 5.** Root trả về qua exception; test nào chứng minh cleanup?
+**Question 5.** Root exits via an exception; which test proves cleanup?
 
-**Đáp:** gọi một event ngoài sau khi catch và assert depth=0, cflow=false, below=false.
+**Answer:** invoke an outside event after catching and assert `depth=0`, `cflow=false`, `below=false`.
 
-**Câu 6.** Advice thiếu log cho inner trong proxy delegation. Có thể dùng kết quả đó để khẳng định inner ở ngoài P không?
+**Question 6.** Advice is missing a log for inner in proxy delegation. Can that result prove inner is outside P?
 
-**Đáp:** không. Inner có thể nằm dưới P về call stack nhưng bypass proxy qua self-invocation; phải kiểm tra coverage.
+**Answer:** no. Inner may lie below P on the call stack yet bypass the proxy via self-invocation; verify coverage.
 
-**Câu 7.** Bằng cách nào kiểm tra P short-circuit đúng?
+**Question 7.** How do you test that P short-circuits properly?
 
-**Đáp:** root event có mặt, nhưng **không có child occurrence**. Không tạo child event giả.
+**Answer:** root event is present, yet **no child occurrence** exists. Do not fabricate a dummy child event.
 
-**Câu 8.** Tại sao expected cần viết trước khi chạy matcher?
+**Question 8.** Why must expected values be written before running the matcher?
 
-**Đáp:** để tránh test tính lại cùng một logic sai và tự xác nhận; oracle phải độc lập.
+**Answer:** to avoid the test recomputing the same buggy logic and self-confirming; the oracle must be independent.
 
-**Câu 9.** Nếu executor task chạy trên thread khác khi caller vẫn ở P, task tự thuộc cflow(P) không?
+**Question 9.** If an executor task runs on another thread while the caller is still in P, does the task automatically belong to `cflow(P)`?
 
-**Đáp:** không mặc định theo ngữ nghĩa dynamic stack; truyền trace context là cơ chế riêng.
+**Answer:** not by default under dynamic stack semantics; passing trace context is a separate mechanism.
 
-**Câu 10.** Trong ví dụ Java, tại sao `P:inner` có `depth=1` nhưng `child:inside-inner` có `depth=2`?
+**Question 10.** In the Java example, why does `P:inner` have `depth=1` yet `child:inside-inner` has `depth=2`?
 
-**Đáp:** depth trong event đo **số P ancestors active trước occurrence hiện tại**. P trong đang có P ngoài là một ancestor; child bên trong có cả hai P active.
+**Answer:** depth in events measures **the number of active P ancestors prior to the current occurrence**. Inner P has outer P as one ancestor; the child inside has both P's active.
 
-## 17. Tóm kết phương pháp
+## 17. Methodology Summary
 
-Một ví dụ kiểm chứng **phạm vi điều khiển** tốt phải trả lời được ba nhóm câu hỏi:
+A good example verifying **control scope** must answer three groups of questions:
 
-1. **Ngữ nghĩa:** root P nào đang active, occurrence hiện tại chính là P hay nằm dưới một P ancestor, và `cflow(P)` khác `cflowbelow(P)` ở đâu?
-2. **Khả năng quan sát:** join point có thực sự xảy ra, được weaver/proxy hỗ trợ và advice phù hợp có được vào hay không?
-3. **Chứng cứ:** bảng expected độc lập có đủ positive/negative/boundary cases, test có kiểm tra exception cleanup, recursion, short-circuit và async không?
+1. **Semantics:** which root P is active, is the current occurrence P itself or below a P ancestor, and how do `cflow(P)` and `cflowbelow(P)` differ?
+2. **Observability:** did the join point actually occur, is it supported by the weaver/proxy, and was the appropriate advice entered?
+3. **Evidence:** does the independent expected table cover positive/negative/boundary cases, and do tests check exception cleanup, recursion, short-circuits, and async?
 
-**Quy tắc dễ nhớ:** thiết kế **bảng kỳ vọng trước**, dựng một fixture nhỏ có **root–child–nested P–outside**, rồi thêm những tình huống có thể **bác bỏ lời giải sai**. Một ví dụ chỉ cho thấy advice chạy trong happy path chưa đủ chứng minh control-flow scope đúng.
+**Easy-to-remember rule:** design the **expected table first**, build a small fixture with **root–child–nested P–outside**, then add scenarios capable of **refuting faulty solutions**. An example showing only that advice fires on the happy path is never enough to prove control-flow scope is right.

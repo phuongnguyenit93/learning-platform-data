@@ -1,12 +1,12 @@
-# Xung đột phiên bản và vai trò của chính sách lựa chọn
+# Version Conflicts and the Role of Selection Policies
 
-Một ứng dụng Java thường phụ thuộc vào nhiều thư viện. Mỗi thư viện lại có thể phụ thuộc vào những thư viện khác, và các nhánh phụ thuộc có thể yêu cầu những phiên bản khác nhau của cùng một module. Đây là xung đột phiên bản (version conflict). Công cụ build phải quyết định phiên bản nào được đưa vào classpath, hoặc dừng build nếu không thể tìm được lựa chọn phù hợp.
+A Java application typically depends on many libraries. Each library may in turn depend on other libraries, and different dependency branches may request different versions of the same module. This is a **version conflict**. The build tool must decide which version goes onto the classpath, or stop the build if no suitable selection can be found.
 
-Chính sách lựa chọn phiên bản (version selection policy) định nghĩa cách dự án xử lý những tình huống đó. Chính sách tốt giúp build có thể dự đoán, tránh việc một dependency mới vô tình thay đổi runtime, giữ tương thích giữa các module và hỗ trợ điều tra lỗi. Chính sách yếu có thể khiến build thành công nhưng ứng dụng gặp `NoSuchMethodError`, `ClassNotFoundException`, lỗi liên kết hoặc hành vi khác nhau giữa máy phát triển và CI.
+A **version selection policy** defines how a project handles these situations. A sound policy makes builds predictable, prevents a newly added dependency from inadvertently altering runtime behavior, maintains compatibility across modules, and aids troubleshooting. A weak policy can allow a build to succeed while the application fails with `NoSuchMethodError`, `ClassNotFoundException`, linkage errors, or differing behavior between developer machines and CI.
 
-## 1. Xung đột phiên bản xuất hiện như thế nào?
+## 1. How do version conflicts arise?
 
-Giả sử ứng dụng phụ thuộc trực tiếp vào `library-a` và `library-b`. Cả hai cùng phụ thuộc vào `common-core`, nhưng yêu cầu phiên bản khác nhau:
+Suppose an application directly depends on `library-a` and `library-b`. Both depend on `common-core`, but request different versions:
 
 ```text
 application
@@ -16,42 +16,42 @@ application
     └── common-core:2.1
 ```
 
-Khi build tạo runtime classpath, chỉ một phiên bản của cùng module `common-core` thường được chọn trong một configuration. Công cụ build cần một quy tắc để giải quyết yêu cầu `1.4` và `2.1`.
+When the build constructs the runtime classpath, typically only one version of the same `common-core` module is selected within a configuration. The build tool needs a rule to reconcile the `1.4` and `2.1` requests.
 
-Xung đột có thể đến từ nhiều nguồn:
+Conflicts can arise from several sources:
 
-- Hai dependency trực tiếp khai báo các phiên bản khác nhau của cùng module.
-- Hai dependency bắc cầu (transitive dependencies) kéo về các phiên bản khác nhau.
-- Một plugin thêm thư viện vào classpath build hoặc test.
-- Một platform/BOM áp dụng constraint khác với phiên bản được yêu cầu trực tiếp.
-- Một thư viện đổi dependency trong phiên bản mới, khiến đồ thị phụ thuộc của ứng dụng thay đổi.
-- Một dependency dùng dynamic version như `1.+`, `latest.release` hoặc một version range.
+- Two direct dependencies declare different versions of the same module.
+- Two transitive dependencies pull in different versions.
+- A plugin adds a library to the build or test classpath.
+- A platform/BOM applies a constraint differing from a directly requested version.
+- A library changes its dependencies in a newer release, altering the application's dependency graph.
+- A dependency uses a dynamic version such as `1.+`, `latest.release`, or a version range.
 
-Không phải mọi khác biệt phiên bản đều tạo xung đột. Hai module có tên khác nhau có thể cùng tồn tại ở các phiên bản riêng. Xung đột xảy ra khi công cụ cần chọn giữa nhiều yêu cầu cho cùng một module hoặc khi nhiều module cung cấp cùng một capability mà graph không thể chọn đồng thời.
+Not every version difference creates a conflict. Two differently named modules can coexist at their own versions. A conflict occurs when the tool must choose among multiple requests for the same module or when multiple modules provide the same capability that the graph cannot select simultaneously.
 
-## 2. Vì sao cần chính sách lựa chọn?
+## 2. Why is a selection policy needed?
 
-Nếu không xác định chính sách, kết quả có thể phụ thuộc vào quy tắc mặc định của công cụ build, metadata của repository hoặc các rule nằm rải rác trong build script. Điều đó tạo ra một số rủi ro.
+Without a defined policy, outcomes can depend on the build tool's default rules, repository metadata, or rules scattered throughout build scripts. That creates several risks.
 
-**Tương thích API:** phiên bản mới có thể xóa hoặc thay đổi method mà dependency khác đang gọi. Compile có thể thành công nếu phần mã liên quan không được kiểm tra, nhưng runtime lại phát sinh lỗi liên kết.
+**API compatibility:** a newer version may remove or alter a method called by another dependency. Compilation may succeed if the affected code path is not compiled directly, yet linkage errors arise at runtime.
 
-**Tương thích hành vi:** một phiên bản thư viện có thể giữ API nhưng thay đổi mặc định, cách serialize dữ liệu, thuật toán hoặc cách xử lý lỗi.
+**Behavioral compatibility:** a library version may preserve its API while changing defaults, data serialization, algorithms, or error handling.
 
-**Bảo mật:** phiên bản cũ có thể chứa lỗ hổng đã biết; phiên bản mới có thể sửa lỗ hổng nhưng cũng có thể mang thay đổi không tương thích.
+**Security:** an older version may contain known vulnerabilities; a newer version may fix vulnerabilities while also introducing incompatible changes.
 
-**Khả năng tái lập:** dynamic version hoặc repository metadata thay đổi có thể khiến cùng một build file phân giải ra phiên bản khác nhau ở hai thời điểm.
+**Reproducibility:** dynamic versions or changing repository metadata can cause the same build file to resolve to different versions at two points in time.
 
-**Tính nhất quán:** các module trong cùng sản phẩm có thể dùng những phiên bản khác nhau của một họ thư viện, dẫn đến lỗi khó dự đoán khi chúng trao đổi object hoặc dữ liệu.
+**Consistency:** modules within the same product may use different versions of a library family, leading to unpredictable errors when exchanging objects or data.
 
-Vì vậy, lựa chọn phiên bản không chỉ là chọn số lớn nhất. Cần cân bằng tương thích, bảo mật, hỗ trợ dài hạn, khả năng cập nhật và độ ổn định của build.
+Therefore, version selection is not simply picking the largest number. It requires balancing compatibility, security, long-term support, upgradability, and build stability.
 
-## 3. Cách Gradle giải quyết xung đột phiên bản mặc định
+## 3. How Gradle resolves version conflicts by default
 
-Gradle giải quyết dependency riêng cho từng configuration, ví dụ `compileClasspath`, `runtimeClasspath`, `testCompileClasspath` và `testRuntimeClasspath`. Các configuration có thể có dependency graph và kết quả lựa chọn khác nhau.
+Gradle resolves dependencies separately per configuration, such as `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, and `testRuntimeClasspath`. Different configurations can have different dependency graphs and selection outcomes.
 
-Trong trường hợp xung đột phiên bản thông thường của cùng module, Gradle mặc định chọn phiên bản cao nhất trong các phiên bản được yêu cầu, có xét đến các version constraint và rule áp dụng. Đây là chính sách conflict resolution mặc định.
+In a typical version conflict for the same module, Gradle defaults to selecting the highest version among the requested versions, taking applicable version constraints and rules into account. This is the default conflict resolution policy.
 
-Ví dụ:
+For example:
 
 ```groovy
 dependencies {
@@ -60,9 +60,9 @@ dependencies {
 }
 ```
 
-Với các yêu cầu thông thường như trên, Gradle sẽ chọn `org.example:common-core:2.1` cho configuration tương ứng. Nó không đưa đồng thời cả `1.4` và `2.1` của cùng module vào classpath đó.
+With standard requests like the above, Gradle selects `org.example:common-core:2.1` for the corresponding configuration. It does not place both `1.4` and `2.1` of the same module onto that classpath simultaneously.
 
-Tình huống bắc cầu cũng tương tự:
+The transitive case works similarly:
 
 ```text
 app
@@ -72,42 +72,42 @@ app
     └── common-core:2.1
 ```
 
-Nếu không có constraint hoặc rule mạnh hơn, Gradle thường chọn phiên bản cao hơn là `2.1`.
+Without stronger constraints or rules, Gradle typically selects the higher version, `2.1`.
 
-### 3.1. Chọn phiên bản cao nhất không đồng nghĩa với an toàn nhất
+### 3.1. Selecting the highest version does not mean the safest
 
-Quy tắc chọn phiên bản cao nhất là một cơ chế giải quyết graph, không phải đánh giá tương thích API hoặc hành vi. Gradle không tự biết `library-a` có thực sự tương thích với `common-core:2.1` hay không.
+The highest-version selection rule is a graph resolution mechanism, not an assessment of API or behavioral compatibility. Gradle does not inherently know whether `library-a` is actually compatible with `common-core:2.1`.
 
-Ví dụ, `library-a:2.0` có thể chỉ được kiểm thử với `common-core:1.x`. Nếu `2.1` loại bỏ một method mà `library-a` đang gọi, ứng dụng có thể gặp lỗi runtime. Khi đó build đã giải quyết xung đột theo quy tắc mặc định, nhưng chính sách tương thích của sản phẩm vẫn chưa được bảo đảm.
+For example, `library-a:2.0` may only have been tested with `common-core:1.x`. If `2.1` removes a method that `library-a` calls, the application can fail at runtime. In that case, the build resolved the conflict according to default rules, yet the product's compatibility policy remains unsatisfied.
 
-Vì thế, sau khi chọn phiên bản cần xem xét:
+Consequently, after a version is selected, review:
 
-- Release notes và compatibility notes của thư viện.
-- Dải phiên bản được nhà cung cấp hỗ trợ.
-- Test của ứng dụng và các module phụ thuộc.
-- Khả năng tương thích giữa compile classpath và runtime classpath.
-- Các bản vá bảo mật và thời gian hỗ trợ của phiên bản.
+- The library's release notes and compatibility notes.
+- The version range supported by the vendor.
+- Tests for the application and dependent modules.
+- Compatibility between the compile classpath and runtime classpath.
+- Security patches and version support lifetimes.
 
-## 4. Phân biệt version request, constraint và resolution rule
+## 4. Distinguishing version requests, constraints, and resolution rules
 
-Trong Gradle, các khái niệm sau có vai trò khác nhau:
+In Gradle, the following concepts serve distinct roles:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| Version request | Phiên bản hoặc dải phiên bản mà một dependency khai báo yêu cầu. |
-| Dependency constraint | Đưa ra giới hạn hoặc ưu tiên cho phiên bản của module; bản thân constraint không tự thêm dependency vào graph. |
-| Platform/BOM | Cung cấp một tập dependency constraint để các module dùng phiên bản nhất quán. |
-| Resolution strategy/rule | Điều chỉnh cách Gradle lựa chọn component trong quá trình giải quyết graph. |
-| Dependency lock | Ghi lại phiên bản đã được phân giải để những lần build sau dùng cùng kết quả theo lock state. |
-| Dependency verification | Kiểm tra artifact tải về theo checksum hoặc chữ ký đã cấu hình; không phải cơ chế chọn phiên bản. |
+| Version request | The version or version range requested by a dependency declaration. |
+| Dependency constraint | Places limits or preferences on a module's version; a constraint alone does not add the dependency to the graph. |
+| Platform/BOM | Provides a set of dependency constraints so modules use consistent versions. |
+| Resolution strategy/rule | Customizes how Gradle selects components during graph resolution. |
+| Dependency lock | Records resolved versions so subsequent builds use the same result according to lock state. |
+| Dependency verification | Checks downloaded artifacts against configured checksums or signatures; not a version selection mechanism. |
 
-Một dependency khai báo thư viện cần dùng; constraint định hướng phiên bản của thư viện đó; platform gom nhiều constraint; resolution rule can thiệp vào quá trình lựa chọn; lock giữ lại kết quả đã được phê duyệt. Verification bổ sung kiểm tra tính toàn vẹn và nguồn gốc artifact.
+A dependency declares a needed library; a constraint guides that library's version; a platform groups multiple constraints; a resolution rule intervenes in the selection process; a lock preserves an approved result. Verification adds integrity and provenance checks for artifacts.
 
-## 5. Dùng dependency constraint để định hướng phiên bản
+## 5. Using dependency constraints to guide versions
 
-Constraint cho phép mô tả phiên bản được chấp nhận hoặc mong muốn mà không nhất thiết phải thêm module đó làm dependency trực tiếp.
+Constraints allow describing acceptable or desired versions without necessarily adding the module as a direct dependency.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 dependencies {
@@ -115,24 +115,24 @@ dependencies {
 
     constraints {
         implementation('org.example:common-core:2.1') {
-            because 'Các module trong ứng dụng đã được kiểm thử với common-core 2.1'
+            because 'Modules in the application have been tested against common-core 2.1'
         }
     }
 }
 ```
 
-Constraint `common-core:2.1` tham gia lựa chọn khi module đó xuất hiện trong graph. Nếu không có dependency nào kéo `common-core` vào graph, constraint này không tự thêm nó vào classpath.
+The `common-core:2.1` constraint participates in selection when that module appears in the graph. If no dependency pulls `common-core` into the graph, this constraint does not add it to the classpath by itself.
 
 ### 5.1. Rich version constraints
 
-Gradle hỗ trợ rich version declaration với các mức yêu cầu khác nhau:
+Gradle supports rich version declarations with varying levels of requirement:
 
-- `require`: yêu cầu phiên bản hoặc dải phiên bản; các yêu cầu khác có thể khiến kết quả được nâng lên trong phạm vi phù hợp.
-- `prefer`: nêu phiên bản mong muốn khi không có yêu cầu mạnh hơn.
-- `strictly`: giới hạn kết quả trong phiên bản hoặc dải phiên bản nghiêm ngặt; nếu các constraint không thể thỏa mãn đồng thời, resolution có thể thất bại.
-- `reject`: loại trừ phiên bản hoặc dải phiên bản khỏi tập được chấp nhận.
+- `require`: requires a version or version range; other requests can cause the result to be upgraded within an appropriate scope.
+- `prefer`: states a desired version when no stronger requirement exists.
+- `strictly`: strictly limits the result to a version or version range; if constraints cannot be satisfied simultaneously, resolution may fail.
+- `reject`: excludes a version or version range from the acceptable set.
 
-Ví dụ:
+For example:
 
 ```groovy
 dependencies {
@@ -146,9 +146,9 @@ dependencies {
 }
 ```
 
-Trong ví dụ, dải nghiêm ngặt chấp nhận phiên bản từ `2.1` đến trước `2.3`, ưu tiên `2.2` và loại `2.1.1`. Cú pháp version range dùng dấu ngoặc vuông/tròn để thể hiện biên bao gồm hoặc không bao gồm.
+In this example, the strict range accepts versions from `2.1` up to (but excluding) `2.3`, prefers `2.2`, and rejects `2.1.1`. Version range syntax uses square brackets or parentheses/reversed brackets to express inclusive or exclusive bounds.
 
-Có thể khai báo constraint riêng:
+Constraints can be declared separately:
 
 ```groovy
 dependencies {
@@ -157,25 +157,25 @@ dependencies {
             version {
                 strictly '2.2'
             }
-            because 'Phiên bản này đã được xác nhận tương thích trong sản phẩm'
+            because 'This version has been verified compatible in the product'
         }
     }
 }
 ```
 
-`strictly` hữu ích khi sản phẩm chỉ cho phép một phiên bản hoặc một dải cụ thể. Tuy nhiên, constraint nghiêm ngặt có thể làm build thất bại khi dependency khác yêu cầu phiên bản ngoài dải. Đó là tín hiệu xung đột cần xử lý, không nên tự động nới lỏng nếu chưa hiểu lý do.
+`strictly` is helpful when the product permits only a specific version or range. However, a strict constraint can fail the build when another dependency requests a version outside the range. That is a conflict signal to address rather than something to relax automatically before understanding why.
 
-### 5.2. `prefer` không phải pin phiên bản
+### 5.2. `prefer` is not version pinning
 
-`prefer` thể hiện lựa chọn mong muốn, không bảo đảm phiên bản đó luôn được dùng. Một yêu cầu hoặc constraint mạnh hơn có thể khiến Gradle chọn phiên bản khác. Nếu mục tiêu là khóa chặt, cần xem xét `strictly` hoặc dependency locking thay vì hiểu `prefer` như một lệnh pin.
+`prefer` expresses a desired choice, not a guarantee that the version will always be used. A stronger requirement or constraint can cause Gradle to choose another version. If the goal is a hard lock, consider `strictly` or dependency locking rather than treating `prefer` as a pin command.
 
-## 6. Quản lý phiên bản bằng platform và BOM
+## 6. Managing versions with platforms and BOMs
 
-Khi nhiều module cùng dùng một nhóm thư viện có quan hệ phiên bản, khai báo từng constraint riêng lẻ sẽ khó duy trì. Platform giúp tập trung chính sách phiên bản.
+When multiple modules use a group of libraries with coupled versions, declaring individual constraints separately becomes hard to maintain. Platforms help centralize version policy.
 
-Trong Gradle, một platform thường cung cấp dependency constraints. Java ecosystem cũng sử dụng BOM (Bill of Materials) để công bố các phiên bản thư viện được khuyến nghị hoặc tương thích cùng nhau.
+In Gradle, a platform typically provides dependency constraints. The Java ecosystem also uses BOMs (Bills of Materials) to publish recommended or mutually compatible library versions.
 
-Ví dụ import BOM:
+Example importing a BOM:
 
 ```groovy
 dependencies {
@@ -187,15 +187,15 @@ dependencies {
 }
 ```
 
-Khi BOM định nghĩa constraint cho các module đó, Gradle có thể sử dụng các phiên bản do BOM quản lý mà không cần ghi version lặp lại ở từng dependency. BOM không nhất thiết chứa tất cả module; nếu một module không được BOM quản lý thì cần khai báo version hoặc constraint khác.
+When the BOM defines constraints for those modules, Gradle can use the BOM-managed versions without repeating the version on each dependency. A BOM does not necessarily cover every module; if a module is not managed by the BOM, you must declare a version or another constraint.
 
-### 6.1. `platform` và `enforcedPlatform`
+### 6.1. `platform` and `enforcedPlatform`
 
-`platform(...)` đưa các constraint của platform vào graph theo quy tắc thông thường. Các constraint đó tham gia giải quyết phiên bản cùng với yêu cầu khác.
+`platform(...)` brings the platform's constraints into the graph under standard rules. Those constraints participate in version resolution alongside other requests.
 
-`enforcedPlatform(...)` áp dụng các phiên bản của platform theo cách cưỡng chế mạnh hơn và có thể ảnh hưởng đến các consumer của thư viện nếu được xuất qua dependency metadata. Điều này có thể hữu ích cho ứng dụng cần một bộ phiên bản cố định, nhưng cần thận trọng khi dùng trong thư viện được chia sẻ vì nó có thể áp đặt lựa chọn lên project tiêu thụ.
+`enforcedPlatform(...)` applies the platform's versions more forcefully and can affect consumers of a library if exported via dependency metadata. This can be useful for an application needing a fixed set of versions, but use caution in shared libraries because it can impose choices on consuming projects.
 
-Ví dụ:
+For example:
 
 ```groovy
 dependencies {
@@ -203,11 +203,11 @@ dependencies {
 }
 ```
 
-Không nên dùng `enforcedPlatform` chỉ vì muốn “đảm bảo build ổn định” mà chưa xem xét ảnh hưởng đến các dependency khác. Với library, platform thông thường hoặc dependency constraints được thiết kế phù hợp thường linh hoạt hơn.
+Do not use `enforcedPlatform` merely to "ensure build stability" without evaluating its impact on other dependencies. For libraries, a regular platform or well-designed dependency constraints are usually more flexible.
 
-### 6.2. Tự tạo platform nội bộ
+### 6.2. Creating an internal platform
 
-Nhóm có thể tạo Gradle project dùng plugin `java-platform` để quản lý các phiên bản được thống nhất trong tổ chức:
+A team can create a Gradle project using the `java-platform` plugin to manage aligned versions across an organization:
 
 ```groovy
 plugins {
@@ -223,7 +223,7 @@ dependencies {
 }
 ```
 
-Các project ứng dụng có thể import platform này:
+Application projects can import this platform:
 
 ```groovy
 dependencies {
@@ -233,15 +233,15 @@ dependencies {
 }
 ```
 
-Platform nội bộ giúp thay đổi chính sách phiên bản tại một nơi và làm rõ bộ thư viện đã được xác nhận cùng nhau. Khi nâng version, nhóm có thể chạy test của các module sử dụng platform trước khi phát hành bản platform mới.
+An internal platform lets you change version policy in one place and clarifies the set of libraries verified together. When upgrading versions, the team can run tests for modules using the platform before releasing a new platform version.
 
-## 7. Dùng `force` và resolution rules một cách có kiểm soát
+## 7. Using `force` and resolution rules in a controlled way
 
-Gradle cung cấp resolution strategy để can thiệp vào lựa chọn dependency. Những cơ chế này có sức mạnh lớn nhưng có thể che giấu nguyên nhân xung đột hoặc làm sai lệch metadata mà thư viện công bố.
+Gradle provides resolution strategies to intervene in dependency selection. These mechanisms carry significant power, yet can obscure the cause of conflicts or override metadata published by libraries.
 
 ### 7.1. `force`
 
-Có thể buộc một configuration dùng một phiên bản cụ thể:
+You can force a configuration to use a specific version:
 
 ```groovy
 configurations.configureEach {
@@ -249,13 +249,13 @@ configurations.configureEach {
 }
 ```
 
-`force` có thể hữu ích như biện pháp tạm thời khi cần áp dụng bản vá hoặc xử lý một dependency chưa được cập nhật metadata. Nhưng nó có thể ghi đè lựa chọn mà dependency khác mong đợi. Build thành công không bảo đảm phiên bản bị ép tương thích với mọi consumer.
+`force` can be useful as a temporary measure when applying a patch or dealing with a dependency whose metadata has not been updated. However, it can override selections expected by other dependencies. A passing build does not guarantee the forced version is compatible with every consumer.
 
-Nếu dùng force, cần ghi lý do, phạm vi configuration, người chịu trách nhiệm và điều kiện gỡ bỏ. Nên ưu tiên constraint hoặc platform để chính sách hiển thị rõ hơn trong dependency metadata.
+If using `force`, document the reason, configuration scope, owner, and removal criteria. Prefer constraints or platforms so the policy remains clearly visible in dependency metadata.
 
 ### 7.2. `eachDependency`
 
-`eachDependency` cho phép thay đổi requested version trong quá trình resolution:
+`eachDependency` lets you alter the requested version during resolution:
 
 ```groovy
 configurations.configureEach {
@@ -263,39 +263,39 @@ configurations.configureEach {
         if (details.requested.group == 'org.example' &&
             details.requested.name == 'common-core') {
             details.useVersion '2.2.0'
-            details.because 'Đồng bộ common-core theo chính sách nền tảng'
+            details.because 'Align common-core per platform policy'
         }
     }
 }
 ```
 
-Rule có thể áp dụng rộng hơn dự kiến nếu điều kiện không đủ chặt. Hãy kiểm tra group, module và configuration cụ thể, đồng thời dùng `because` để giải thích quyết định.
+A rule may apply more broadly than intended if its condition is not tight enough. Check the exact group, module, and configuration, and use `because` to explain the decision.
 
-### 7.3. Component selection rule
+### 7.3. Component selection rules
 
-Component selection rule cho phép loại một phiên bản khỏi quá trình lựa chọn, chẳng hạn loại các bản phát hành có trạng thái không được chấp nhận hoặc bản có vấn đề đã biết.
+Component selection rules allow rejecting a version during selection, such as rejecting releases with unacceptable statuses or known-bad releases.
 
 ```groovy
 configurations.configureEach {
     resolutionStrategy.componentSelection {
         all { selection ->
             if (selection.candidate.version == '2.1.1') {
-                selection.reject('Phiên bản này có lỗi đã được xác nhận')
+                selection.reject('This version has a confirmed bug')
             }
         }
     }
 }
 ```
 
-Đây là ví dụ rule đơn giản. Trong thực tế, có thể cần xem component metadata, status scheme hoặc thông tin từ repository. Rule càng rộng càng có nguy cơ làm mất khả năng chọn phiên bản hợp lệ; nên giới hạn module và ghi lại lý do.
+This is a simple rule example. In practice, you may need to inspect component metadata, status schemes, or repository information. The broader a rule is, the higher the risk of preventing valid versions from being selected; limit it by module and document the reason.
 
-### 7.4. Module replacement và dependency substitution
+### 7.4. Module replacement and dependency substitution
 
-Đôi khi xung đột không nằm ở hai phiên bản của cùng module, mà do một module mới thay thế module cũ hoặc do nhóm muốn thay dependency ngoài bằng project nội bộ.
+Sometimes a conflict is not between two versions of the same module, but occurs because a new module replaces an old module or because a team wants to substitute an external dependency with an internal project.
 
-Gradle có các API module replacement và dependency substitution. Chúng cho phép diễn tả module cũ đã được thay thế, hoặc chuyển một dependency request sang component khác. Đây là quyết định về danh tính component trong graph, không đơn thuần là chọn số phiên bản cao hơn.
+Gradle provides module replacement and dependency substitution APIs. They let you express that an old module has been replaced by another, or redirect a dependency request to a different component. This is a decision about component identity in the graph, not merely picking a higher version number.
 
-Ví dụ substitution trong build logic có thể chuyển module sang project:
+For example, substitution in build logic can redirect a module to a project:
 
 ```groovy
 configurations.configureEach {
@@ -306,25 +306,25 @@ configurations.configureEach {
 }
 ```
 
-Khi dùng substitution, cần bảo đảm project thay thế cung cấp API và variant phù hợp với consumer. Nếu không, build có thể thất bại ở compile hoặc runtime dù graph đã chọn đúng component theo rule.
+When using substitution, ensure the substitute project provides the right API and variants for consumers. Otherwise, the build may fail at compile or runtime even though the graph selected the component according to the rule.
 
-## 8. Xung đột capability và version alignment
+## 8. Capability conflicts and version alignment
 
-Không phải mọi xung đột đều là version conflict của cùng một module. Hai module khác tọa độ có thể cùng khai báo cung cấp một capability. Ví dụ, hai implementation của cùng một logging backend có thể cùng cung cấp capability “logging backend”. Nếu cả hai cùng xuất hiện, Gradle có thể báo capability conflict.
+Not every conflict is a version conflict on the same module. Two modules with different coordinates can both declare that they provide the same capability. For example, two implementations of the same logging backend may both provide a "logging backend" capability. If both appear together, Gradle may report a capability conflict.
 
-Capability giúp mô tả chức năng mà component cung cấp. Khi các component xung đột về capability, cần lựa chọn implementation phù hợp hoặc cấu hình metadata để thể hiện quan hệ thay thế.
+Capabilities describe the functionality a component provides. When components conflict on capability, choose the appropriate implementation or configure metadata to express replacement relationships.
 
-Một vấn đề khác là version alignment. Nhiều module thuộc cùng một thư viện hoặc release train có thể cần dùng cùng phiên bản. Ví dụ `client-core`, `client-json` và `client-http` được phát hành cùng một version. Nếu graph chọn lệch phiên bản giữa các module này, có thể xuất hiện lỗi tương thích.
+Another concern is version alignment. Multiple modules belonging to the same library or release train may need to share the same version. For example, `client-core`, `client-json`, and `client-http` are released under a single version. If the graph selects mismatched versions among these modules, compatibility errors can occur.
 
-Platform/BOM là cách phổ biến để align các module cùng release train. Gradle cũng hỗ trợ dependency constraints và alignment qua metadata/rule để đảm bảo các module liên quan được chọn theo cùng một nhóm phiên bản.
+A platform/BOM is a common way to align modules in the same release train. Gradle also supports dependency constraints and alignment through metadata/rules to ensure related modules are selected within the same version group.
 
-Không nên chỉ ép tất cả module có cùng số version vì chúng có thể thuộc các release train khác nhau. Alignment phải dựa trên quan hệ tương thích do nhà cung cấp hoặc tổ chức xác định.
+Do not force all modules to have the same version number simply because they share digits, as they may belong to different release trains. Alignment must be based on compatibility relationships defined by the vendor or organization.
 
-## 9. Dependency locking để giữ kết quả phân giải ổn định
+## 9. Dependency locking to keep resolution results stable
 
-Constraint định nghĩa phiên bản được chấp nhận hoặc ưu tiên. Dependency locking ghi lại các phiên bản thực tế đã được phân giải cho những configuration được bật locking. Đây là hai công cụ bổ trợ nhau.
+Constraints define acceptable or preferred versions. Dependency locking records the actual resolved versions for configurations where locking is enabled. These two tools complement each other.
 
-Bật dependency locking:
+Enable dependency locking:
 
 ```groovy
 dependencyLocking {
@@ -332,27 +332,27 @@ dependencyLocking {
 }
 ```
 
-Sau đó chạy một task resolution phù hợp với các configuration cần khóa và yêu cầu ghi lock state:
+Then run a resolution task covering the configurations to be locked and ask Gradle to write lock state:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Gradle tạo hoặc cập nhật lockfile theo các configuration đã được resolve. Lock state cần được commit cùng mã nguồn để những lần build sau sử dụng cùng các phiên bản đã được ghi nhận.
+Gradle creates or updates lockfiles for the resolved configurations. Lock state should be committed alongside source code so subsequent builds use the recorded versions.
 
-Khi chủ động nâng cấp dependency, nhóm có thể chạy lại với `--update-locks` cho module cần cập nhật:
+When intentionally upgrading a dependency, the team can re-run with `--update-locks` for the target module:
 
 ```bash
 ./gradlew dependencies --update-locks org.example:common-core
 ```
 
-Sau khi cập nhật, cần xem diff lockfile, chạy test và review thay đổi trước khi commit. Không nên cập nhật toàn bộ lockfile một cách tự động trong mọi build thường ngày vì như vậy mất ý nghĩa kiểm soát thay đổi dependency.
+After updating, inspect the lockfile diff, run tests, and review changes before committing. Do not automatically regenerate the entire lockfile on every routine build, as doing so defeats the purpose of controlling dependency changes.
 
-Dependency locking đặc biệt hữu ích khi dùng dynamic version hoặc version range, nhưng nó không thay thế việc chọn version policy tốt. Nó giữ kết quả đã resolve; nhóm vẫn cần quyết định khi nào và vì sao được phép nâng version.
+Dependency locking is especially helpful when using dynamic versions or version ranges, though it does not replace a sound version policy. It preserves resolved results; the team still needs to decide when and why versions are allowed to upgrade.
 
-## 10. Dynamic versions và cache của metadata
+## 10. Dynamic versions and metadata caching
 
-Gradle hỗ trợ khai báo dynamic version, ví dụ:
+Gradle supports dynamic version declarations, for example:
 
 ```groovy
 dependencies {
@@ -360,9 +360,9 @@ dependencies {
 }
 ```
 
-Gradle sẽ tìm phiên bản phù hợp theo metadata repository. Khi có release mới, cùng build file có thể resolve ra phiên bản khác sau khi cache hết hạn hoặc bị refresh. Điều này hữu ích trong một số quy trình thử nghiệm, nhưng có thể làm build khó tái lập.
+Gradle locates a matching version according to repository metadata. When a new release is published, the same build file may resolve to a different version after the cache expires or is refreshed. This is useful in some experimental workflows, but can make builds less reproducible.
 
-Có thể điều chỉnh thời gian cache của dynamic version:
+You can adjust dynamic version cache durations:
 
 ```groovy
 configurations.configureEach {
@@ -370,7 +370,7 @@ configurations.configureEach {
 }
 ```
 
-Với changing module, ví dụ snapshot hoặc module có cùng version nhưng nội dung được cập nhật, Gradle cũng có cơ chế cache riêng:
+For changing modules—such as snapshots or modules whose contents change under the same version—Gradle also has a separate cache setting:
 
 ```groovy
 configurations.configureEach {
@@ -378,25 +378,25 @@ configurations.configureEach {
 }
 ```
 
-Giảm thời gian cache làm Gradle kiểm tra metadata thường xuyên hơn và có thể tăng truy cập repository. Tăng thời gian cache giúp build nhanh và ổn định trong một khoảng thời gian, nhưng có thể làm chậm việc nhận bản cập nhật. Chính sách nên dựa trên mục tiêu của nhóm và loại repository.
+Shortening cache durations causes Gradle to check metadata more frequently and can increase repository traffic. Longer cache durations keep builds fast and stable over a window of time, though they can delay picking up updates. Policies should reflect team goals and repository types.
 
-Khi cần kiểm tra metadata mới, có thể dùng:
+When you need to check for fresh metadata, you can run:
 
 ```bash
 ./gradlew build --refresh-dependencies
 ```
 
-Lệnh này yêu cầu Gradle refresh dependency cache. Nó không tự nâng dependency nếu version declaration hoặc constraints không cho phép, và cũng không thay thế dependency locking.
+This command tells Gradle to refresh the dependency cache. It does not upgrade dependencies if declarations or constraints disallow it, nor does it replace dependency locking.
 
-## 11. Maven và Ant xử lý xung đột như thế nào?
+## 11. How Maven and Ant handle conflicts
 
-Chính sách lựa chọn phiên bản khác nhau giữa các build tool. Khi chuyển dự án hoặc đọc build cũ, không nên giả định Gradle và Maven chọn cùng một phiên bản chỉ vì cùng có các dependency declaration.
+Version selection policies differ across build tools. When migrating projects or reading legacy builds, do not assume Gradle and Maven pick the same version solely because they share the same dependency declarations.
 
 ### 11.1. Maven dependency mediation
 
-Maven sử dụng dependency mediation để chọn một phiên bản khi nhiều nhánh phụ thuộc yêu cầu cùng artifact. Quy tắc phổ biến là **nearest definition**: phiên bản được tìm thấy ở độ sâu gần dependency gốc hơn sẽ được ưu tiên. Nếu hai phiên bản ở cùng độ sâu, thứ tự khai báo trong POM có thể quyết định lựa chọn.
+Maven uses dependency mediation to pick a single version when multiple dependency branches request the same artifact. The standard rule is **nearest definition**: the version found at the shallower depth from the root project takes precedence. If two versions are at the same depth, declaration order in the POM can decide the selection.
 
-Ví dụ:
+For example:
 
 ```text
 application
@@ -407,9 +407,9 @@ application
         └── common-core:2.1   (depth 3)
 ```
 
-Trong ví dụ, Maven có thể chọn `common-core:1.4` vì nó nằm gần project gốc hơn, dù `2.1` có số version cao hơn. Đây là điểm khác với conflict resolution mặc định của Gradle, vốn thường chọn version cao nhất trong các yêu cầu thông thường.
+In this example, Maven may select `common-core:1.4` because it is closer to the root project, even though `2.1` has a higher version number. This differs from Gradle's default conflict resolution, which generally chooses the highest version among normal requests.
 
-Maven có thể quản lý phiên bản tập trung qua `dependencyManagement`:
+Maven can manage versions centrally through `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -423,13 +423,13 @@ Maven có thể quản lý phiên bản tập trung qua `dependencyManagement`:
 </dependencyManagement>
 ```
 
-`dependencyManagement` định nghĩa phiên bản mặc định cho dependency khi module được khai báo; nó không tự thêm dependency vào project. Maven cũng hỗ trợ import BOM với `type` là `pom` và `scope` là `import` để chia sẻ tập version management.
+`dependencyManagement` defines a default version for a dependency when the module is declared; it does not add the dependency to the project by itself. Maven also supports importing BOMs with `type` set to `pom` and `scope` set to `import` to share a version management set.
 
-### 11.2. Enforcer và kiểm soát convergence trong Maven
+### 11.2. Enforcer and convergence checks in Maven
 
-Maven Enforcer Plugin có rule như `dependencyConvergence` để phát hiện trường hợp các nhánh phụ thuộc yêu cầu phiên bản khác nhau. Rule này giúp nhóm phát hiện graph không nhất quán thay vì chỉ chấp nhận kết quả mediation.
+The Maven Enforcer Plugin provides rules like `dependencyConvergence` to detect cases where dependency branches request different versions. This rule helps teams catch inconsistent graphs rather than silently accepting mediation results.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```xml
 <build>
@@ -456,13 +456,13 @@ Ví dụ cấu hình minh họa:
 </build>
 ```
 
-Rule này có thể khiến build thất bại khi phát hiện nhiều phiên bản trong graph. Khi đó nhóm cần quản lý version bằng dependencyManagement, BOM, exclusion hoặc nâng dependency phù hợp.
+This rule can fail the build when multiple versions are detected in the graph. The team must then manage versions via `dependencyManagement`, BOMs, exclusions, or appropriate dependency upgrades.
 
-### 11.3. Ant và classpath thủ công
+### 11.3. Ant and manual classpaths
 
-Ant không có dependency resolution model chuẩn như Maven hoặc Gradle. Dự án thường tải JAR, đặt vào thư mục `lib` rồi xây dựng classpath qua `path`, `fileset` hoặc thuộc tính.
+Ant lacks a standard dependency resolution model like Maven or Gradle. Projects typically download JARs, place them in a `lib` directory, and construct classpaths via `path`, `fileset`, or properties.
 
-Ví dụ:
+For example:
 
 ```xml
 <path id="application.classpath">
@@ -472,23 +472,23 @@ Ví dụ:
 </path>
 ```
 
-Nếu thư mục `lib` chứa nhiều JAR cùng cung cấp class có cùng tên, kết quả có thể phụ thuộc thứ tự classpath và cách classloader tìm lớp. Người quản lý build phải tự quyết định JAR nào được giữ, loại bỏ phiên bản cũ và kiểm tra dependency graph bằng công cụ bổ trợ nếu cần.
+If the `lib` directory contains multiple JARs providing classes with the same name, the outcome can depend on classpath order and how the classloader looks up classes. Build maintainers must manually decide which JARs to keep, remove old versions, and inspect the dependency graph with supplementary tools if necessary.
 
-## 12. Công cụ quan sát và điều tra phiên bản được chọn
+## 12. Tools for observing and investigating selected versions
 
-Không nên đoán phiên bản thực tế từ dòng `dependencies` trong build script. Hãy xem kết quả resolution của configuration cụ thể.
+Do not guess actual versions from `dependencies` lines in a build script. Inspect the resolution result of the specific configuration.
 
-### 12.1. Xem dependency tree
+### 12.1. Viewing the dependency tree
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Lệnh này in cây dependency của `runtimeClasspath`. Có thể thay bằng `compileClasspath`, `testRuntimeClasspath` hoặc configuration cần điều tra.
+This command prints the dependency tree of `runtimeClasspath`. You can substitute `compileClasspath`, `testRuntimeClasspath`, or the configuration you need to investigate.
 
-### 12.2. Tìm lý do một module được chọn
+### 12.2. Finding why a module was selected
 
 ```bash
 ./gradlew dependencyInsight \
@@ -496,17 +496,17 @@ Lệnh này in cây dependency của `runtimeClasspath`. Có thể thay bằng `
   --configuration runtimeClasspath
 ```
 
-`dependencyInsight` cho biết module được yêu cầu từ những nhánh nào, phiên bản nào bị thay thế và lý do lựa chọn. Đây thường là lệnh hữu ích nhất khi một version bất ngờ xuất hiện.
+`dependencyInsight` shows which branches request the module, which versions were replaced, and the selection reasons. This is typically the most helpful command when an unexpected version appears.
 
-Trên Windows PowerShell có thể viết trên một dòng:
+On Windows PowerShell, you can write it on one line:
 
 ```powershell
 .\gradlew.bat dependencyInsight --dependency common-core --configuration runtimeClasspath
 ```
 
-### 12.3. Phát hiện xung đột thay vì tự chọn phiên bản cao nhất
+### 12.3. Failing on conflicts instead of automatically selecting the highest version
 
-Trong một số project, nhóm muốn build dừng lại khi cùng một module được yêu cầu ở nhiều version. Có thể bật:
+In some projects, teams want the build to stop when the same module is requested at multiple versions. You can enable:
 
 ```groovy
 configurations.configureEach {
@@ -514,66 +514,66 @@ configurations.configureEach {
 }
 ```
 
-Khi đó Gradle sẽ báo lỗi conflict để nhóm xử lý qua constraint, platform hoặc dependency update. Cách này phù hợp với dự án muốn kiểm soát chặt, nhưng có thể làm build hiện tại thất bại ngay khi xuất hiện graph vốn trước đây được giải quyết tự động. Nên áp dụng có chủ đích và chuẩn bị cách xử lý các xung đột đã tồn tại.
+Gradle will then report a conflict error for the team to handle through constraints, platforms, or dependency updates. This fits projects seeking tight control, though it can immediately fail existing builds that previously resolved graphs automatically. Adopt it deliberately and prepare to resolve pre-existing conflicts.
 
-### 12.4. Các lệnh Maven tương ứng
+### 12.4. Corresponding Maven commands
 
 ```bash
 mvn dependency:tree
 mvn dependency:tree -Dincludes=org.example:common-core
 ```
 
-Lệnh `dependency:tree` giúp xem đường đi của dependency và phiên bản trong graph Maven. Có thể kết hợp Enforcer Plugin để kiểm tra convergence hoặc version policy.
+The `dependency:tree` command lets you view dependency paths and versions in the Maven graph. It can be paired with the Enforcer Plugin to verify convergence or version policies.
 
-## 13. Xây dựng chính sách lựa chọn phiên bản cho dự án
+## 13. Building a version selection policy for a project
 
-Một chính sách thực tế nên được định nghĩa ở cấp dự án hoặc tổ chức, không phụ thuộc vào việc từng lập trình viên tự thêm `force` khi build gặp lỗi.
+A practical policy should be defined at the project or organization level rather than relying on individual developers adding `force` whenever a build breaks.
 
-### 13.1. Chọn nguồn quản lý version
+### 13.1. Choosing version management sources
 
-Có thể dùng một hoặc kết hợp các cơ chế sau:
+You can use one or a combination of the following mechanisms:
 
-- **Version catalog:** tập trung tên alias và version declaration để build script dễ đọc. Catalog không tự thay thế dependency constraint hoặc locking.
-- **Platform/BOM:** quản lý các version liên quan và alignment giữa các module.
-- **Dependency constraints:** đặt giới hạn, phiên bản ưu tiên hoặc phiên bản nghiêm ngặt cho module.
-- **Dependency locking:** ghi lại kết quả resolve đã được phê duyệt.
-- **Resolution rules:** xử lý ngoại lệ có chủ đích như module thay thế hoặc loại version có vấn đề.
+- **Version catalog:** centralizes aliases and version declarations to keep build scripts readable. A catalog does not replace dependency constraints or locking by itself.
+- **Platform/BOM:** manages related versions and alignment across modules.
+- **Dependency constraints:** sets limits, preferred versions, or strict versions for modules.
+- **Dependency locking:** records approved resolution results.
+- **Resolution rules:** handles intentional exceptions such as module replacements or rejecting problematic versions.
 
-Không nên nhầm version catalog với lockfile. Catalog mô tả version mà người viết build khai báo; lockfile ghi lại version thực tế đã được resolve cho configuration có bật locking.
+Do not confuse a version catalog with a lockfile. A catalog describes versions declared by build authors; a lockfile records the actual versions resolved for configurations with locking enabled.
 
-### 13.2. Quy tắc nâng cấp
+### 13.2. Upgrade rules
 
-Nhóm nên thống nhất:
+The team should agree on:
 
-1. Ai được đề xuất và phê duyệt nâng dependency?
-2. Nâng version đơn lẻ hay nâng cả platform/BOM?
-3. Release notes, compatibility matrix và advisory bảo mật nào phải được xem xét?
-4. Những test nào phải chạy trước khi cập nhật lockfile?
-5. Có cần thử nghiệm trên runtime Java thấp nhất mà sản phẩm hỗ trợ không?
-6. Khi phát hiện regression, rollback về version nào và bằng cách nào?
+1. Who can propose and approve dependency upgrades?
+2. Should single versions or an entire platform/BOM be upgraded?
+3. Which release notes, compatibility matrices, and security advisories must be reviewed?
+4. Which tests must run before updating lockfiles?
+5. Is testing needed on the lowest Java runtime supported by the product?
+6. If a regression is found, which version should be rolled back to and how?
 
-Nâng dependency nên là thay đổi có review, có diff lockfile và có kết quả kiểm thử. Tránh để CI tự resolve dynamic version mới rồi tạo ra kết quả khác nhau mà không có thay đổi được review trong repository.
+Upgrading dependencies should be a reviewed change accompanied by a lockfile diff and test results. Avoid letting CI resolve new dynamic versions on its own and produce different results without reviewed changes in the repository.
 
-### 13.3. Xử lý lỗ hổng bảo mật
+### 13.3. Handling security vulnerabilities
 
-Khi scanner báo một dependency có lỗ hổng, cần xác định module và version thực sự có mặt trong runtime graph, không chỉ xem version được khai báo trực tiếp. Dependency bắc cầu có thể đưa phiên bản dễ tổn thương vào ứng dụng.
+When a scanner reports a vulnerable dependency, identify the module and version actually present in the runtime graph, not just directly declared versions. Transitive dependencies can bring vulnerable versions into the application.
 
-Quy trình xử lý nên gồm:
+A remediation workflow should include:
 
-- Xác định configuration và artifact có chứa module bị ảnh hưởng.
-- Dùng `dependencyInsight` hoặc `dependency:tree` để tìm nhánh kéo module vào graph.
-- Xác định phiên bản đã vá và dải tương thích của các consumer.
-- Cập nhật dependency trực tiếp, platform/BOM hoặc constraint tại nơi phù hợp.
-- Chạy test, kiểm tra runtime và cập nhật lock state nếu sử dụng dependency locking.
-- Ghi lại lý do và theo dõi ngoại lệ nếu chưa thể nâng ngay.
+- Identifying affected configurations and artifacts containing the module.
+- Using `dependencyInsight` or `dependency:tree` to find the branches pulling the module into the graph.
+- Identifying a patched version and the compatibility range of consumers.
+- Updating the direct dependency, platform/BOM, or constraint in the appropriate place.
+- Running tests, verifying runtime behavior, and updating lock state if dependency locking is in use.
+- Recording the rationale and tracking exceptions if immediate upgrading is not possible.
 
-Không nên ép phiên bản mới nhất chỉ dựa trên số version. Phiên bản đã vá cần tương thích với các thư viện phụ thuộc và runtime mà sản phẩm hỗ trợ.
+Do not force the newest version solely based on version number. The patched version must be compatible with dependent libraries and the runtime supported by the product.
 
-## 14. Ví dụ: chuẩn hóa một dependency bắc cầu
+## 14. Example: standardizing a transitive dependency
 
-Giả sử `library-a` và `library-b` kéo về hai phiên bản `common-core` khác nhau. Nhóm đã kiểm thử phiên bản `2.2.0` với toàn bộ ứng dụng và muốn dùng cùng phiên bản đó.
+Suppose `library-a` and `library-b` pull in two different versions of `common-core`. The team has tested version `2.2.0` across the entire application and wants to use that same version.
 
-Một cấu hình có thể dùng platform nội bộ:
+A configuration can use an internal platform:
 
 ```groovy
 dependencies {
@@ -584,7 +584,7 @@ dependencies {
 }
 ```
 
-Trong project `dependency-platform`:
+In the `dependency-platform` project:
 
 ```groovy
 plugins {
@@ -594,13 +594,13 @@ plugins {
 dependencies {
     constraints {
         api('org.example:common-core:2.2.0') {
-            because 'Đã xác nhận tương thích với library-a và library-b'
+            because 'Confirmed compatible with library-a and library-b'
         }
     }
 }
 ```
 
-Sau đó nhóm có thể xem resolution:
+Next, the team can inspect resolution:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -608,19 +608,19 @@ Sau đó nhóm có thể xem resolution:
   --configuration runtimeClasspath
 ```
 
-Nếu kết quả chọn `2.2.0`, cần tiếp tục kiểm thử ứng dụng và xem metadata của các dependency consumer. Platform giúp thống nhất lựa chọn nhưng không chứng minh tương thích. Nếu một thư viện chỉ hỗ trợ `1.x`, constraint mới có thể làm lộ incompatibility và cần nâng thư viện đó hoặc chọn một version khác đáp ứng tất cả yêu cầu.
+If `2.2.0` is selected, continue testing the application and inspect metadata of consuming dependencies. A platform unifies selection, yet does not prove compatibility. If a library supports only `1.x`, the new constraint can expose an incompatibility, requiring upgrading that library or choosing another version that satisfies all requirements.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-- Xung đột phiên bản xuất hiện khi nhiều nhánh yêu cầu các version khác nhau của cùng module hoặc khi các component xung đột về capability.
-- Gradle mặc định thường chọn version cao nhất trong xung đột module thông thường; điều đó không chứng minh version mới nhất tương thích với mọi consumer.
-- Dependency constraint tham gia lựa chọn nhưng không tự thêm dependency vào graph.
-- `prefer`, `require`, `strictly` và `reject` thể hiện mức ràng buộc khác nhau; cần chọn đúng ý nghĩa thay vì dùng chúng thay thế lẫn nhau.
-- Platform/BOM giúp quản lý và align nhóm dependency có quan hệ phiên bản.
-- `force` và resolution rules là công cụ can thiệp mạnh; cần giới hạn phạm vi, ghi lý do và kiểm thử.
-- Dependency locking giữ kết quả resolve đã phê duyệt; dependency verification kiểm tra tính toàn vẹn artifact và giải quyết một vấn đề khác.
-- Maven thường dùng nearest definition trong dependency mediation; Ant thường cần quản lý classpath thủ công.
-- `dependencies`, `dependencyInsight` và `mvn dependency:tree` giúp xem graph thực tế thay vì phỏng đoán từ build file.
-- Chính sách lựa chọn cần cân bằng tương thích, bảo mật, khả năng tái lập và quy trình nâng cấp có review.
+- Version conflicts occur when multiple branches request different versions of the same module or when components conflict on capabilities.
+- Gradle defaults to selecting the highest version in ordinary module conflicts; that does not prove the newest version is compatible with every consumer.
+- Dependency constraints participate in selection without adding dependencies to the graph on their own.
+- `prefer`, `require`, `strictly`, and `reject` express different levels of constraint; choose the exact intended semantics rather than using them interchangeably.
+- Platforms/BOMs help manage and align groups of dependencies with coupled versions.
+- `force` and resolution rules are powerful intervention tools; limit their scope, document the reason, and test thoroughly.
+- Dependency locking preserves approved resolution results; dependency verification checks artifact integrity and solves a different problem.
+- Maven typically uses nearest definition in dependency mediation; Ant typically requires manual classpath management.
+- `dependencies`, `dependencyInsight`, and `mvn dependency:tree` reveal the actual graph instead of guessing from build files.
+- Selection policies must balance compatibility, security, reproducibility, and a reviewed upgrade workflow.
 
-Chính sách lựa chọn phiên bản biến việc giải quyết xung đột từ một quyết định ngầm của công cụ thành quy tắc có thể đọc, kiểm soát và kiểm chứng. Khi dự án kết hợp constraint, platform/BOM, locking và công cụ phân tích dependency đúng mục đích, nhóm có thể nâng thư viện an toàn hơn, phát hiện sớm xung đột và duy trì classpath nhất quán giữa máy phát triển, CI và môi trường chạy thực tế.
+A version selection policy turns conflict resolution from an implicit tool decision into readable, controllable, and verifiable rules. When a project combines constraints, platforms/BOMs, locking, and dependency analysis tools for their intended purposes, the team can upgrade libraries more safely, detect conflicts early, and maintain consistent classpaths across developer workstations, CI, and production runtime environments.

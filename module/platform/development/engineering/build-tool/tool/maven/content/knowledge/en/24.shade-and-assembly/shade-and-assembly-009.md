@@ -1,8 +1,8 @@
-# Phân biệt artifact chính với artifact đính kèm có classifier trong Maven Shade và Assembly
+# Distinguishing the Main Artifact from Attached Classified Artifacts in Maven Shade and Assembly
 
-## 1. Mục tiêu và câu hỏi quan trọng
+## 1. Objectives and Key Questions
 
-Một Maven project có thể tạo nhiều file JAR ở cùng phiên bản:
+A single Maven project can produce multiple JAR files for the same version:
 
 ~~~text
 target/artifact-classifier-demo-1.0-SNAPSHOT.jar
@@ -10,27 +10,27 @@ target/artifact-classifier-demo-1.0-SNAPSHOT-all.jar
 target/artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Nhưng khi project khác thêm dependency `com.example:artifact-classifier-demo:1.0-SNAPSHOT`, Maven sẽ chọn file nào? Khi chạy `mvn install`, file nào được cài dưới tọa độ **không classifier**, file nào chỉ được **đính kèm**? Một file nằm trong `target` có tự trở thành artifact trong repository không?
+Yet when another project adds dependency `com.example:artifact-classifier-demo:1.0-SNAPSHOT`, which file will Maven select? When running `mvn install`, which file is installed under coordinates **without a classifier**, and which ones are merely **attached**? Does a file sitting in `target` automatically become an artifact in the repository?
 
-Đây là trọng tâm bài Knowledge thuộc nhóm **Shade và Assembly**: **main artifact** và **attached artifact with classifier** biểu diễn những biến thể khác nhau của cùng một Maven project, và việc phân biệt chúng ảnh hưởng trực tiếp đến repository, dependency resolution và runtime deployment.
+This is the focus of this **Shade and Assembly** Knowledge lesson: **main artifacts** and **attached artifacts with classifiers** represent different variants of the same Maven project, and distinguishing them directly impacts repositories, dependency resolution, and runtime deployment.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu Maven coordinates `groupId`, `artifactId`, `version`, `type/extension` và `classifier`.
-2. Phân biệt main artifact, attached artifact và file output không được attach.
-3. Giải thích `shadedArtifactAttached`, `shadedClassifierName` và `createDependencyReducedPom` trong Shade Plugin.
-4. Giải thích `appendAssemblyId` và assembly descriptor ID trong Assembly Plugin.
-5. Build bằng Java 17 một project tạo đồng thời thin JAR, attached shaded JAR và attached assembly JAR.
-6. Kiểm tra nội dung từng JAR, chạy hai executable variants và xác minh files được cài trong local Maven repository.
-7. Viết dependency POM chọn đúng main hoặc classifier variant.
-8. Nhận diện rủi ro về POM metadata, transitive dependencies, outputFile, finalName, duplicate classes và lifecycle execution.
-9. Chọn chiến lược phát hành phù hợp cho thư viện, ứng dụng tự chạy hoặc gói phân phối.
+1. Understand Maven coordinates `groupId`, `artifactId`, `version`, `type/extension`, and `classifier`.
+2. Distinguish main artifacts, attached artifacts, and unattached output files.
+3. Explain `shadedArtifactAttached`, `shadedClassifierName`, and `createDependencyReducedPom` in Shade Plugin.
+4. Explain `appendAssemblyId` and assembly descriptor IDs in Assembly Plugin.
+5. Build a Java 17 project producing a thin JAR, an attached shaded JAR, and an attached assembly JAR simultaneously.
+6. Inspect each JAR's contents, run both executable variants, and verify files installed in the local Maven repository.
+7. Write POM dependencies selecting either the main or a classified variant properly.
+8. Identify risks around POM metadata, transitive dependencies, `outputFile`, `finalName`, duplicate classes, and lifecycle executions.
+9. Select an appropriate release strategy for libraries, standalone apps, or distribution bundles.
 
-Ví dụ dùng Maven 3.x, JDK 17, Maven Shade Plugin 3.6.2 và Maven Assembly Plugin 3.8.0. Đây là những phiên bản được ghi tường minh nhằm tái hiện bài học, không phải tuyên bố phiên bản mới nhất.
+Examples use Maven 3.x, JDK 17, Maven Shade Plugin 3.6.2, and Maven Assembly Plugin 3.8.0. These explicit versions are pinned for lesson reproducibility, not claims of being the latest releases.
 
-## 2. Artifact chính (main artifact) là gì?
+## 2. What Is the Main Artifact?
 
-Một project có POM:
+A project has POM:
 
 ~~~xml
 <groupId>com.example</groupId>
@@ -39,15 +39,15 @@ Một project có POM:
 <packaging>jar</packaging>
 ~~~
 
-Với `packaging=jar`, lifecycle mặc định tạo JAR chính, thường là:
+With `packaging=jar`, the default lifecycle creates the main JAR, typically:
 
 ~~~text
 target/artifact-classifier-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Main artifact biểu diễn artifact mặc định cho project, không cần classifier. Khi Maven install/deploy thành công, JAR chính được công bố dưới các coordinates của project.
+The main artifact represents the project's default artifact with no classifier. When Maven `install`/`deploy` succeeds, the main JAR is published under the project's base coordinates.
 
-Một consumer dùng:
+A consumer using:
 
 ~~~xml
 <dependency>
@@ -57,23 +57,23 @@ Một consumer dùng:
 </dependency>
 ~~~
 
-sẽ chọn **main JAR không có classifier** (với type mặc định `jar`). Maven **không tự động chọn JAR lớn nhất**, JAR có chữ `all`, hay JAR có hậu tố `jar-with-dependencies`.
+will select the **main JAR without a classifier** (with default type `jar`). Maven **does not automatically pick the largest JAR**, the JAR labeled `all`, or the JAR suffixed `jar-with-dependencies`.
 
-### Main artifact không đồng nghĩa thin JAR
+### Main Artifact Does Not Mean Thin JAR
 
-Trong một library project, main JAR thường là **thin JAR**: chứa classes/resources của chính project, còn external dependencies được Maven quản lý qua POM.
+In a library project, the main JAR is typically a **thin JAR**: containing only the project's own classes/resources while Maven manages external dependencies via the POM.
 
-Nhưng với một project application, Shade Plugin có thể được cấu hình để **thay** main artifact bằng một uber-JAR chứa dependencies. Vì vậy “main” là vai trò trong project/repository, không phải mô tả kích thước hoặc thành phần file.
+In an application project, however, Shade Plugin can be configured to **replace** the main artifact with an uber-JAR embedding dependencies. Thus "main" is a role in the project/repository, not a description of file size or composition.
 
-## 3. Artifact đính kèm và classifier
+## 3. Attached Artifacts and Classifiers
 
-Một Maven project có thể có **một main artifact** và thêm những **attached artifacts**, ví dụ shaded JAR, assembly archive, sources JAR, Javadoc JAR hoặc tests JAR.
+A Maven project can have **one main artifact** plus additional **attached artifacts**, such as a shaded JAR, assembly archive, sources JAR, Javadoc JAR, or tests JAR.
 
 ~~~text
 com.example : artifact-classifier-demo : 1.0-SNAPSHOT
                   │
                   ├── Main:
-                  │     classifier rỗng, extension jar
+                  │     empty classifier, extension jar
                   │     artifact-classifier-demo-1.0-SNAPSHOT.jar
                   │
                   ├── Attached Shade:
@@ -85,26 +85,26 @@ com.example : artifact-classifier-demo : 1.0-SNAPSHOT
                         artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Classifier phân biệt những **biến thể của cùng groupId, artifactId và version**. Nó không tạo project mới hoặc tăng version. Tên file thường theo mẫu:
+Classifiers distinguish **variants of the same `groupId`, `artifactId`, and `version`**. They do not create a new project or bump the version. Filenames generally follow the pattern:
 
 ~~~text
 artifactId-version[-classifier].extension
 ~~~
 
-Dấu `[-classifier]` ở đây chỉ phần tùy chọn, không phải chuỗi cần ghi nguyên.
+The brackets `[-classifier]` denote an optional segment, not literal characters to include.
 
-### Type, extension và classifier khác nhau
+### Type, Extension, and Classifier Differ
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| `groupId` | `com.example` | Namespace của artifact. |
-| `artifactId` | `artifact-classifier-demo` | Tên artifact/project. |
-| `version` | `1.0-SNAPSHOT` | Phiên bản. |
-| `type` | `jar` | Loại dependency, thường ánh xạ sang extension/artifact handler. |
-| `extension` | `jar`, `zip` | Phần mở rộng của file repository. |
-| `classifier` | `all`, `tests`, `sources` | Tên phân biệt biến thể. |
+| `groupId` | `com.example` | Artifact namespace. |
+| `artifactId` | `artifact-classifier-demo` | Artifact/project name. |
+| `version` | `1.0-SNAPSHOT` | Version. |
+| `type` | `jar` | Dependency type, normally mapped to an extension/artifact handler. |
+| `extension` | `jar`, `zip` | File extension in the repository. |
+| `classifier` | `all`, `tests`, `sources` | Name distinguishing a variant. |
 
-Ví dụ:
+Examples:
 
 ~~~text
 app-2.0.jar               # main JAR
@@ -113,100 +113,100 @@ app-2.0-sources.jar       # classifier=sources, extension=jar
 app-2.0-bin.zip           # classifier=bin, extension=zip
 ~~~
 
-Không nên hiểu “classifier=all” nghĩa là một Maven scope. Scope như `compile`, `runtime` hay `test` điều khiển dependency classpath; classifier chọn **file cụ thể**.
+Do not think `classifier=all` is a Maven scope. Scopes like `compile`, `runtime`, or `test` govern dependency classpaths; classifiers pick a **specific file**.
 
-Một type có thể có classifier ngầm định: `test-jar` thường ánh xạ sang JAR classifier `tests`. Tuy nhiên muốn bản `-all.jar` phải chọn classifier `all`, **không đổi type thành `test-jar`**.
+A `type` can imply a default classifier: `test-jar` normally maps to the JAR with classifier `tests`. However, to select `-all.jar`, specify `classifier` `all`—**do not change `type` to `test-jar`**.
 
-### Tên file chưa đủ chứng minh attachment
+### A Filename Alone Does Not Prove Attachment
 
-Ba trường hợp:
+Three cases:
 
-| Vai trò | Có thể có file trong `target`? | `mvn install` tự cài? |
+| Role | Can a file exist in `target`? | Does `mvn install` install it automatically? |
 | --- | --- | --- |
-| Main artifact | Có | Có, nếu lifecycle/install thành công. |
-| Attached artifact | Có | Có, nếu plugin đã attach vào Maven project và install thành công. |
-| File xuất ra tùy ý chưa attach | Có | **Không tự cài chỉ vì file tồn tại**. |
+| Main artifact | Yes | Yes, if lifecycle/`install` succeeds. |
+| Attached artifact | Yes | Yes, if the plugin attached it to the Maven project and `install` succeeds. |
+| Arbitrary unattached output file | Yes | **Not installed merely because the file exists**. |
 
-Do đó thấy `target/manual-fat.jar` không đủ chứng minh Maven đã công bố nó dưới classifier `fat`. Phải kiểm tra cơ chế attach và repository sau khi install.
+Hence seeing `target/manual-fat.jar` does not prove Maven will publish it under classifier `fat`. Verify the attachment mechanism and check the repository after `install`.
 
-## 4. Shade Plugin: thay main hoặc attach shaded JAR
+## 4. Shade Plugin: Replacing Main or Attaching the Shaded JAR
 
-Maven Shade Plugin tạo uber-JAR bằng việc gộp project và dependencies, có khả năng package relocation, resource transformers và lọc nội dung.
+Maven Shade Plugin builds an uber-JAR by merging the project and dependencies, supporting package relocation, resource transformers, and content filtering.
 
-### 4.1. Shade thay artifact chính
+### 4.1. Shade Replaces the Main Artifact
 
-Theo cấu hình thông thường, `shadedArtifactAttached=false` nghĩa là shaded JAR **thay main artifact**:
+Under standard settings, `shadedArtifactAttached=false` means the shaded JAR **replaces the main artifact**:
 
 ~~~xml
 <shadedArtifactAttached>false</shadedArtifactAttached>
 ~~~
 
-Sơ đồ:
+Flow:
 
 ~~~text
-maven-jar-plugin tạo thin JAR
+maven-jar-plugin builds thin JAR
           │
           ▼
-maven-shade-plugin:shade tạo uber-JAR
+maven-shade-plugin:shade builds uber-JAR
           │
           ▼
-Main artifact của project được gán sang shaded JAR
+Project's main artifact is reassigned to the shaded JAR
           │
           ▼
-mvn install/deploy công bố shaded JAR dưới tọa độ KHÔNG classifier
+mvn install/deploy publishes shaded JAR under coordinates WITHOUT classifier
 ~~~
 
-Trong `target` đôi khi còn file thin gốc được đổi tên `original-...jar`. File còn nằm trên đĩa **không có nghĩa đã được attach**.
+Inside `target`, the original thin file may remain renamed as `original-...jar`. A file sitting on disk **does not mean it was attached**.
 
-### 4.2. Shade đính kèm một bản riêng
+### 4.2. Shade Attaches a Separate Copy
 
-Khi muốn giữ thin main và thêm bản fat:
+When keeping the thin main and adding a fat variant:
 
 ~~~xml
 <shadedArtifactAttached>true</shadedArtifactAttached>
 <shadedClassifierName>all</shadedClassifierName>
 ~~~
 
-Khi đó Maven giữ:
+Then Maven retains:
 
 ~~~text
 main     → artifact-classifier-demo-1.0-SNAPSHOT.jar
 attached → artifact-classifier-demo-1.0-SNAPSHOT-all.jar
 ~~~
 
-`all` là classifier do nhóm chọn, không phải bắt buộc. Giá trị mặc định của `shadedClassifierName` trong Shade thường là `shaded`. Tùy chọn `shadedClassifierName` chỉ quyết định tên classifier **khi attachment được bật**.
+`all` is a team-chosen classifier, not mandatory. Shade's default `shadedClassifierName` is typically `shaded`. `shadedClassifierName` only determines the classifier name **when attachment is enabled**.
 
-Nếu producer cần thư viện thin làm dependency mặc định và bản fat để chạy độc lập, **attach** thường là một lựa chọn rõ ràng.
+If a producer needs a thin library as the default dependency and a fat variant for standalone execution, **attaching** is usually a clear choice.
 
-### 4.3. `createDependencyReducedPom`: bẫy với main thin
+### 4.3. `createDependencyReducedPom`: A Trap with a Thin Main
 
-Shade có thể tạo `dependency-reduced-pom.xml` và loại những dependencies đã gộp vào shaded JAR khỏi phần `<dependencies>` được công bố.
+Shade can generate `dependency-reduced-pom.xml` and strip dependencies bundled into the shaded JAR from published `<dependencies>`.
 
-Trong mô hình **replace main**, reduced POM có thể phản ánh việc main artifact đã chứa dependency.
+In **replace-main** mode, the reduced POM accurately reflects that the main artifact already embeds dependencies.
 
-Trong mô hình **thin main + attached fat**, nếu POM metadata của main thin bị giảm dependencies, các consumer bình thường có thể không lấy được những thư viện thin JAR vẫn cần. Vì thế demo cấu hình:
+In **thin-main + attached-fat** mode, if the shared POM metadata of the thin main drops dependencies, ordinary consumers may fail to receive libraries the thin JAR still requires. Therefore, the demo configures:
 
 ~~~xml
 <createDependencyReducedPom>false</createDependencyReducedPom>
 ~~~
 
-Mục tiêu là **giữ dependency metadata phù hợp với main thin JAR**. Không có quy tắc mọi project luôn phải tắt reduced POM; quyết định cần dựa trên artifact nào là main và contract với consumer.
+The goal is **keeping dependency metadata accurate for the thin main JAR**. There is no rule that every project must turn off the reduced POM; decide based on which artifact is main and your consumer contract.
 
-### 4.4. `outputFile` không phải attachment
+### 4.4. `outputFile` Is Not an Attachment
 
-Shade Plugin có tham số:
+Shade Plugin has parameter:
 
 ~~~xml
 <outputFile>${project.build.directory}/manual-output.jar</outputFile>
 ~~~
 
-Theo tài liệu `shade:shade`, nếu `outputFile` được chỉ định, archive được tạo **không thay main artifact và cũng không được attach**. Những tham số liên quan như `shadedArtifactAttached`, `shadedClassifierName` và reduced POM bị bỏ qua trong chế độ này.
+Per `shade:shade` docs, if `outputFile` is specified, the created archive **neither replaces the main artifact nor gets attached**. Related settings such as `shadedArtifactAttached`, `shadedClassifierName`, and reduced POM are ignored in this mode.
 
-Vì vậy nếu dùng `outputFile` rồi thấy JAR trong `target`, đừng mặc định `mvn install` sẽ cài file đó với classifier. Đây chỉ là **mảnh cấu hình thay thế**, không được chèn vào POM runnable nếu muốn có attached shaded JAR.
+Thus, if you use `outputFile` and see a JAR in `target`, do not assume `mvn install` will install that file with a classifier. This is only an **alternative configuration snippet**; do not add it to the runnable POM if you want an attached shaded JAR.
 
-## 5. Assembly Plugin: assembly ID trở thành classifier
+## 5. Assembly Plugin: Assembly ID Becomes the Classifier
 
-Maven Assembly Plugin tạo distribution hoặc archive từ một **assembly descriptor**. Ví dụ built-in descriptor:
+Maven Assembly Plugin creates distributions or archives from an **assembly descriptor**. Example built-in descriptor:
 
 ~~~xml
 <descriptorRefs>
@@ -214,61 +214,61 @@ Maven Assembly Plugin tạo distribution hoặc archive từ một **assembly de
 </descriptorRefs>
 ~~~
 
-ID của assembly đó là `jar-with-dependencies`.
+That assembly's ID is `jar-with-dependencies`.
 
-Khi:
+With:
 
 ~~~xml
 <appendAssemblyId>true</appendAssemblyId>
 ~~~
 
-Assembly Plugin gắn assembly ID vào filename và dùng nó làm **classifier cho attached artifact**. Với demo:
+Assembly Plugin appends the assembly ID to the filename and uses it as the **classifier of the attached artifact**. In our demo:
 
 ~~~text
 artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Điểm mấu chốt:
+Key takeaways:
 
-- Project vẫn có `packaging=jar`.
-- `jar-with-dependencies` là classifier của assembly output, không phải packaging mới.
-- Main JAR không classifier vẫn tồn tại riêng.
-- Nếu dùng một descriptor `bin` xuất ZIP, file thường có dạng `artifactId-version-bin.zip` khi được attach.
+- The project still uses `packaging=jar`.
+- `jar-with-dependencies` is the classifier of the assembly output, not a new packaging type.
+- The classifierless main JAR still exists separately.
+- Using a `bin` descriptor producing a ZIP typically yields `artifactId-version-bin.zip` when attached.
 
-### Nếu đặt `appendAssemblyId=false`?
+### What If `appendAssemblyId=false`?
 
-Khi:
+With:
 
 ~~~xml
 <appendAssemblyId>false</appendAssemblyId>
 ~~~
 
-Assembly Plugin bỏ assembly ID khỏi tên file và tạo artifact **không classifier** theo cơ chế này. Tài liệu plugin nêu rõ: nếu assembly output có **cùng format** với packaging hiện tại, nó có thể **thay file main artifact**.
+Assembly Plugin omits the assembly ID from the filename and creates an artifact **without a classifier** under this mechanism. Plugin docs explicitly state: if the assembly output has the **same format** as current packaging, it can **replace the main artifact file**.
 
-Đó không chỉ là thay đổi tên file. Nếu cần đồng thời thin main và fat assembly JAR, hãy giữ `appendAssemblyId=true`. Đừng đặt hai plugin cùng cố gắng thay main artifact khi chưa thiết kế rõ thứ tự và publication contract.
+That is more than a filename tweak. If you need both the thin main and a fat assembly JAR, keep `appendAssemblyId=true`. Never configure two plugins both trying to replace the main artifact without clearly designing ordering and publication contracts.
 
-### So sánh hai plugin
+### Comparing Both Plugins
 
 | | Shade Plugin | Assembly Plugin |
 | --- | --- | --- |
 | Goal | `shade:shade` | `assembly:single` |
-| Công dụng điển hình | Uber-JAR, relocation, resource transformers. | JAR/ZIP/TAR distributions từ descriptor. |
-| Attach classifier | `shadedArtifactAttached=true` và `shadedClassifierName`. | `appendAssemblyId=true`, classifier theo assembly ID. |
-| Thay main | Thường khi `shadedArtifactAttached=false`. | Có thể khi `appendAssemblyId=false` và archive cùng format. |
-| Gộp dependencies | Có, với xử lý shade/relocation. | Có, tùy descriptor như `jar-with-dependencies`. |
-| Metadata khác biệt | Hỗ trợ `createDependencyReducedPom`. | Không tương đương Shade dependency reducer. |
+| Typical use | Uber-JAR, relocation, resource transformers. | JAR/ZIP/TAR distributions from descriptors. |
+| Attach classifier | `shadedArtifactAttached=true` and `shadedClassifierName`. | `appendAssemblyId=true`, classifier from assembly ID. |
+| Replace main | Typically when `shadedArtifactAttached=false`. | Possible when `appendAssemblyId=false` and archive shares format. |
+| Bundle dependencies | Yes, with shading/relocation handling. | Yes, depending on descriptor such as `jar-with-dependencies`. |
+| Metadata difference | Supports `createDependencyReducedPom`. | No equivalent to Shade dependency reducer. |
 
-Không coi `jar-with-dependencies` của Assembly là bản thay thế hoàn toàn cho Shade. Đặc biệt với `META-INF/services`, Spring resources, chữ ký JAR, relocation hoặc file trùng đường dẫn, cần test archive theo plugin thực tế.
+Do not treat Assembly's `jar-with-dependencies` as a full replacement for Shade. Especially with `META-INF/services`, Spring resources, JAR signatures, relocation, or colliding file paths, test the archive produced by the actual plugin.
 
-## 6. Dự án Java 17 hoàn chỉnh tạo ba JAR
+## 6. Complete Java 17 Project Producing Three JARs
 
-Ta xây project `artifact-classifier-demo` dùng thư viện ngoài `commons-lang3`. Khi build:
+We build project `artifact-classifier-demo` using external library `commons-lang3`. Upon build:
 
-- Main JAR chứa mã project, **không đóng gói class của commons-lang3**.
-- Attached Shade JAR classifier `all` gộp mã project và commons-lang3.
-- Attached Assembly JAR classifier `jar-with-dependencies` cũng đóng gói dependencies theo assembly descriptor.
+- Main JAR holds project code, **without bundling `commons-lang3` classes**.
+- Attached Shade JAR with classifier `all` bundles project code and `commons-lang3`.
+- Attached Assembly JAR with classifier `jar-with-dependencies` also bundles dependencies per the assembly descriptor.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ~~~text
 artifact-classifier-demo/
@@ -280,9 +280,9 @@ artifact-classifier-demo/
                 └── Main.java
 ~~~
 
-Không cần Spring hay server. Bài dùng Maven 3.x và JDK 17, có thể tải plugins và commons-lang3 từ Maven repositories đã cấu hình.
+No Spring or server is needed. The lesson uses Maven 3.x and JDK 17 with access to download plugins and `commons-lang3` from configured Maven repositories.
 
-### 6.2. `pom.xml` đầy đủ
+### 6.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -385,20 +385,20 @@ Không cần Spring hay server. Bài dùng Maven 3.x và JDK 17, có thể tải
 </project>
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- Compiler Plugin `3.13.0` và `maven.compiler.release=17` phục vụ Java 17.
-- JAR Plugin `3.4.2` tạo thin main JAR, có manifest `Main-Class: demo.Main`.
-- Shade Plugin `3.6.2` chạy ở phase `package`, có `shadedArtifactAttached=true` và classifier `all`.
-- `createDependencyReducedPom=false` giữ POM metadata mô tả dependency `commons-lang3` cho thin main JAR.
-- `ManifestResourceTransformer` thêm `Main-Class` vào shaded JAR.
-- Assembly Plugin `3.8.0` dùng descriptor `jar-with-dependencies`, `appendAssemblyId=true` và manifest cho assembly JAR.
-- Cả Shade và Assembly có `execution` bind vào `package` để tự chạy khi gọi Maven lifecycle, không đòi người học chạy goal riêng lẻ khi đầu vào chưa sẵn sàng.
-- Mỗi plugin tạo biến thể tên khác nhau nên không cùng cố thay main artifact.
+- Compiler Plugin `3.13.0` and `maven.compiler.release=17` target Java 17.
+- JAR Plugin `3.4.2` builds the thin main JAR with manifest `Main-Class: demo.Main`.
+- Shade Plugin `3.6.2` runs in `package`, with `shadedArtifactAttached=true` and classifier `all`.
+- `createDependencyReducedPom=false` keeps POM metadata declaring `commons-lang3` for the thin main JAR.
+- `ManifestResourceTransformer` adds `Main-Class` to the shaded JAR.
+- Assembly Plugin `3.8.0` uses descriptor `jar-with-dependencies`, `appendAssemblyId=true`, and manifest for the assembly JAR.
+- Both Shade and Assembly bind `execution` to `package` so they run automatically during the Maven lifecycle, rather than requiring learners to run standalone goals when inputs aren't built yet.
+- Each plugin creates a differently named variant so they do not compete to replace the main artifact.
 
-### 6.3. Java source runnable
+### 6.3. Runnable Java Source
 
-Tạo `src/main/java/demo/Main.java`:
+Create `src/main/java/demo/Main.java`:
 
 ~~~java
 package demo;
@@ -416,9 +416,9 @@ public final class Main {
 }
 ~~~
 
-`StringUtils.capitalize("maven")` trả chuỗi `Maven`. Chương trình sử dụng class của dependency bên ngoài JDK; vì vậy thin JAR không có commons-lang3 ở runtime classpath sẽ không tự chạy thành công, còn hai fat JAR được chuẩn bị để có thể chạy độc lập.
+`StringUtils.capitalize("maven")` returns `Maven`. The program uses a class from an external dependency outside the JDK; thus the thin JAR without `commons-lang3` on its runtime classpath will not run by itself, whereas both fat JARs are prepared to run standalone.
 
-**Stdout chính xác khi chạy thành công:**
+**Exact stdout on success:**
 
 ~~~text
 Hello Maven from commons-lang3
@@ -426,7 +426,7 @@ Hello Maven from commons-lang3
 
 ### 6.4. Build
 
-Đứng trong thư mục chứa `pom.xml`:
+From inside the directory containing `pom.xml`:
 
 ~~~bash
 mvn --version
@@ -434,7 +434,7 @@ java -version
 mvn clean package
 ~~~
 
-Nếu Maven/JDK và repository hoạt động, project tạo các file trọng tâm:
+If Maven/JDK and repository access work, the project produces key files:
 
 ~~~text
 target/
@@ -445,38 +445,38 @@ target/
 └── artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Đây là cây **rút gọn**, Maven có thể tạo thêm metadata, thư mục và file tạm.
+This tree is **abbreviated**; Maven may create extra metadata, directories, and temp files.
 
-## 7. Kiểm tra từng artifact bằng JDK
+## 7. Inspecting Each Artifact with JDK Tools
 
-### 7.1. Main thin JAR
+### 7.1. Main Thin JAR
 
 ~~~bash
 jar tf target/artifact-classifier-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Cần có:
+Must contain:
 
 ~~~text
 META-INF/MANIFEST.MF
 demo/Main.class
 ~~~
 
-Nhưng không nên có:
+Yet should not contain:
 
 ~~~text
 org/apache/commons/lang3/StringUtils.class
 ~~~
 
-vì JAR Plugin thông thường đóng gói output của project chứ không gộp toàn bộ dependency JAR.
+because the standard JAR Plugin packages the project's output without merging full dependency JARs.
 
-Do POM có `Main-Class`, bạn có thể thử:
+Since the POM sets `Main-Class`, you can test:
 
 ~~~bash
 java -jar target/artifact-classifier-demo-1.0-SNAPSHOT.jar
 ~~~
 
-và dự kiến **không chạy tới stdout thành công** vì chưa có `commons-lang3` trên runtime classpath. JVM thường báo `NoClassDefFoundError` liên quan `org/apache/commons/lang3/StringUtils`. Đây là phép thử minh họa; không cần cố tình gây lỗi khi triển khai thật.
+and expect it **not to reach successful stdout** because `commons-lang3` is missing from the runtime classpath. The JVM typically reports `NoClassDefFoundError` mentioning `org/apache/commons/lang3/StringUtils`. This is an illustrative test; never trigger errors intentionally in real deployments.
 
 ### 7.2. Attached Shade JAR
 
@@ -484,20 +484,20 @@ và dự kiến **không chạy tới stdout thành công** vì chưa có `commo
 jar tf target/artifact-classifier-demo-1.0-SNAPSHOT-all.jar
 ~~~
 
-Cần thấy cả:
+Must show both:
 
 ~~~text
 demo/Main.class
 org/apache/commons/lang3/StringUtils.class
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar target/artifact-classifier-demo-1.0-SNAPSHOT-all.jar
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello Maven from commons-lang3
@@ -509,50 +509,50 @@ Hello Maven from commons-lang3
 jar tf target/artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Cần thấy:
+Must show:
 
 ~~~text
 demo/Main.class
 org/apache/commons/lang3/StringUtils.class
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar target/artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello Maven from commons-lang3
 ~~~
 
-Hai bản fat cho cùng kết quả trong ví dụ, nhưng không nhất thiết có binary bytes, manifest, resource merge behavior hay internal structure giống nhau. Shade và Assembly không thể được coi là các plugin hoàn toàn tương đương chỉ vì cả hai tạo uber-JAR.
+Both fat JARs yield the same output in this example, yet do not necessarily share identical binary bytes, manifests, resource merge behavior, or internal structure. Shade and Assembly should not be treated as equivalent plugins merely because both can build uber-JARs.
 
-### Bảng kiểm chứng nhanh
+### Quick Verification Table
 
-| File | Chứa `demo.Main` | Chứa `StringUtils.class` | Chạy `java -jar` độc lập | Vai trò |
+| File | Contains `demo.Main` | Contains `StringUtils.class` | Runs Standalone `java -jar` | Role |
 | --- | :---: | :---: | :---: | --- |
-| `...-1.0-SNAPSHOT.jar` | Có | Không | Không, thiếu external dependency | Main thin |
-| `...-1.0-SNAPSHOT-all.jar` | Có | Có | Có | Attached Shade, classifier `all` |
-| `...-1.0-SNAPSHOT-jar-with-dependencies.jar` | Có | Có | Có | Attached Assembly, classifier `jar-with-dependencies` |
+| `...-1.0-SNAPSHOT.jar` | Yes | No | No, missing external dependency | Main thin |
+| `...-1.0-SNAPSHOT-all.jar` | Yes | Yes | Yes | Attached Shade, classifier `all` |
+| `...-1.0-SNAPSHOT-jar-with-dependencies.jar` | Yes | Yes | Yes | Attached Assembly, classifier `jar-with-dependencies` |
 
-Kết luận trong bảng dành cho **demo đã cấu hình manifests và dependency**. Với project khác, một fat JAR không có Main-Class sẽ không tự chạy bằng `java -jar` dù đã chứa tất cả classes.
+Conclusions in the table apply to the **demo with configured manifests and dependency**. In other projects, a fat JAR lacking `Main-Class` will not run via `java -jar` even when it contains all classes.
 
-## 8. `mvn package` khác `mvn install`
+## 8. `mvn package` vs. `mvn install`
 
-`mvn clean package` chỉ build artifacts trong `target`. Nó **không tự cài** artifacts vào local Maven repository.
+`mvn clean package` only builds artifacts in `target`. It **does not install** artifacts into the local Maven repository.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn clean install
 ~~~
 
-Maven hoàn thành lifecycle gồm `package` và `install`, cài main artifact, attached artifacts đã đăng ký và POM vào repository.
+Maven completes the lifecycle including `package` and `install`, placing the main artifact, registered attached artifacts, and POM into the repository.
 
-Với demo, local repository mặc định thường có dạng:
+With the demo, the default local repository typically looks like:
 
 ~~~text
 ~/.m2/repository/com/example/artifact-classifier-demo/1.0-SNAPSHOT/
@@ -562,9 +562,9 @@ Với demo, local repository mặc định thường có dạng:
 └── artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Có thể có thêm metadata và tracking files; ở Windows local repository thường nằm dưới thư mục người dùng `.m2\\repository`. Nếu cấu hình `settings.xml` hoặc `-Dmaven.repo.local` khác, kiểm tra đúng local repository thực tế.
+Extra metadata and tracking files may also appear; on Windows, the local repository usually resides under the user directory's `.m2\\repository`. If `settings.xml` or `-Dmaven.repo.local` sets another path, inspect the actual local repository used.
 
-**Vì sao cả ba JAR ở cùng directory?** Chúng chia sẻ:
+**Why are all three JARs in the same directory?** They share:
 
 ~~~text
 groupId   = com.example
@@ -573,19 +573,19 @@ version   = 1.0-SNAPSHOT
 extension = jar
 ~~~
 
-và phân biệt bằng classifier. Không có ba project hay ba POM độc lập.
+and are distinguished by classifier. There are not three projects or three separate POMs.
 
-### Remote repository và snapshots
+### Remote Repositories and Snapshots
 
-`mvn deploy` có thể phát hành main và attached artifacts lên repository đã cấu hình khi có quyền và lifecycle thành công. Không cần thử deploy lên môi trường thật trong bài học.
+`mvn deploy` can publish main and attached artifacts to a configured repository when authorized and the lifecycle succeeds. Do not attempt to deploy to real environments during this lesson.
 
-Với SNAPSHOT remote repository, Maven có thể dùng timestamped filenames và metadata. Đừng đọc một tên snapshot timestamped rồi kết luận project đã thay `<version>1.0-SNAPSHOT</version>`. Phải phân biệt base version của POM với cách repository lưu từng snapshot build.
+In remote `SNAPSHOT` repositories, Maven may use timestamped filenames and metadata. Do not read a timestamped snapshot name and conclude the project changed `<version>1.0-SNAPSHOT</version>`. Distinguish the POM's base version from how the repository stores individual snapshot builds.
 
-## 9. Consumer chọn JAR nào bằng `<dependency>`?
+## 9. Which JAR Does a Consumer Pick via `<dependency>`?
 
-Giả sử producer đã được install hoặc deploy và consumer có quyền truy cập repository.
+Assume the producer was installed or deployed and the consumer has repository access.
 
-### 9.1. Không khai báo classifier: chọn main
+### 9.1. No Classifier Declared: Picks Main
 
 ~~~xml
 <dependency>
@@ -595,9 +595,9 @@ Giả sử producer đã được install hoặc deploy và consumer có quyền
 </dependency>
 ~~~
 
-Maven sẽ tìm JAR mặc định **không classifier**. Với POM demo, đó là thin JAR.
+Maven looks up the default JAR **without a classifier**. With our demo POM, that is the thin JAR.
 
-### 9.2. Chọn Shade attached variant
+### 9.2. Selecting the Attached Shade Variant
 
 ~~~xml
 <dependency>
@@ -609,15 +609,15 @@ Maven sẽ tìm JAR mặc định **không classifier**. Với POM demo, đó l�
 </dependency>
 ~~~
 
-Maven chọn:
+Maven picks:
 
 ~~~text
 artifact-classifier-demo-1.0-SNAPSHOT-all.jar
 ~~~
 
-`type=jar` là extension/type của artifact; `classifier=all` chỉ bản fat được attach.
+`type=jar` is the artifact extension/type; `classifier=all` points to the attached fat copy.
 
-### 9.3. Chọn Assembly attached variant
+### 9.3. Selecting the Attached Assembly Variant
 
 ~~~xml
 <dependency>
@@ -629,30 +629,30 @@ artifact-classifier-demo-1.0-SNAPSHOT-all.jar
 </dependency>
 ~~~
 
-Maven chọn:
+Maven picks:
 
 ~~~text
 artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Ba snippet dependency trên là **ba lựa chọn thay thế**, không nên khai báo cả ba trong cùng một consumer để rồi kéo nhiều bản cùng classes vào classpath.
+The three dependency snippets above are **three mutually exclusive alternatives**; do not declare all three in one consumer and pull duplicate copies of the same classes onto the classpath.
 
-### Classifier không tạo POM dependency metadata riêng
+### Classifiers Do Not Create Separate POM Dependency Metadata
 
-Đây là bẫy quan trọng khi dùng shaded/assembly JAR như Maven dependency:
+This is a major pitfall when consuming a shaded/assembly JAR as a Maven dependency:
 
-- Main thin JAR cần `commons-lang3` để hoạt động.
-- POM producer khai báo dependency `commons-lang3` nhằm hỗ trợ consumer thin JAR.
-- Shaded/assembly JAR có thể đã gộp `StringUtils.class` bên trong.
-- Nhưng khi consumer chọn classifier `all`, Maven vẫn có thể đọc **cùng POM metadata của GAV** và kéo `commons-lang3` transitively.
+- The thin main JAR needs `commons-lang3` to work.
+- The producer POM declares `commons-lang3` to support thin JAR consumers.
+- The shaded/assembly JAR already bundles `StringUtils.class` inside it.
+- Yet when a consumer picks classifier `all`, Maven may still read **the same GAV's POM metadata** and pull `commons-lang3` transitively.
 
-Kết quả có thể có **duplicate classes**, trùng resources hoặc sự khác biệt classloader. Vì vậy fat JAR thường hợp lý cho **CLI/deployment distribution**, không phải dependency thư viện mặc định trong một ứng dụng khác.
+Resulting risks include **duplicate classes**, colliding resources, or classloader discrepancies. Thus, fat JARs usually fit **CLI/deployment distributions**, not default library dependencies inside another application.
 
-Nếu muốn phân phối hai sản phẩm có dependency contract khác hẳn, cân nhắc tách Maven modules/artifactIds thay vì cố sử dụng cùng một POM với nhiều classifier.
+If you need to distribute two products with markedly different dependency contracts, consider splitting into two Maven modules/`artifactId`s rather than stretching one POM across multiple classifiers.
 
-## 10. `finalName` không phải classifier
+## 10. `finalName` Is Not a Classifier
 
-Maven có:
+Maven supports:
 
 ~~~xml
 <build>
@@ -660,33 +660,33 @@ Maven có:
 </build>
 ~~~
 
-Nó có thể đổi local build filename thành:
+It can change the local build filename to:
 
 ~~~text
 target/demo-release.jar
 ~~~
 
-Nhưng **không tạo classifier `release`** và không tự đổi GAV của project. Filename ở repository thường được đặt theo coordinates và extension, không phụ thuộc hoàn toàn vào tên file trong `target`.
+Yet it **does not create a `release` classifier** and does not alter the project's GAV. Repository filenames are governed by coordinates and extension, not simply by the filename inside `target`.
 
-Phân biệt:
+Distinguish:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `project.artifactId` | Tên artifact của Maven project. |
-| `project.version` | Phiên bản. |
-| `project.packaging` | Loại packaging/lifecycle, ví dụ JAR. |
-| `build.finalName` | Tên file theo convention tại build directory. |
-| `shadedClassifierName` | Classifier của Shade **khi** attached. |
-| `appendAssemblyId` | Có đưa assembly ID thành classifier khi Assembly output được attach. |
-| `outputFile` (Shade) | File output riêng; theo tài liệu không tự replace/attach. |
+| `project.artifactId` | Maven project artifact name. |
+| `project.version` | Version. |
+| `project.packaging` | Packaging/lifecycle type, e.g., JAR. |
+| `build.finalName` | Convention filename in the build directory. |
+| `shadedClassifierName` | Shade's classifier **when** attached. |
+| `appendAssemblyId` | Whether to use assembly ID as classifier when Assembly output is attached. |
+| `outputFile` (Shade) | Separate output file; per docs, does not replace/attach automatically. |
 
-Nếu một script CI chỉ dựa vào tên `*-all.jar` mà không xác minh publication/attach, script có thể lấy đúng file vật lý nhưng vẫn không cho consumer Maven truy cập qua coordinates mong muốn.
+If a CI script merely grabs `*-all.jar` by name without verifying publication/attachment, the script may fetch the right physical file while still leaving Maven consumers unable to resolve it by coordinates.
 
-## 11. Những cấu hình thay thế không được ghép bừa
+## 11. Alternative Configurations That Must Not Be Mixed Arbitrarily
 
-### 11.1. Shade replace-main thay cho attach
+### 11.1. Shade Replace-Main Instead of Attach
 
-Đây là **mảnh cấu hình thay thế** cho Shade Plugin trong project ứng dụng:
+This is an **alternative configuration fragment** for Shade Plugin in an application project:
 
 ~~~xml
 <configuration>
@@ -699,9 +699,9 @@ Nếu một script CI chỉ dựa vào tên `*-all.jar` mà không xác minh pub
 </configuration>
 ~~~
 
-Không chèn nó đồng thời vào execution đã bật `shadedArtifactAttached=true` ở POM runnable. Nếu build theo chiến lược replace-main, artifact không classifier được công bố là shaded JAR. Bản thin gốc có thể còn trên đĩa nhưng không tự thành attached artifact.
+Do not paste this simultaneously into the execution with `shadedArtifactAttached=true` in the runnable POM. Under replace-main strategy, the classifierless published artifact becomes the shaded JAR. The original thin copy may still exist on disk without automatically becoming an attached artifact.
 
-### 11.2. Assembly không classifier
+### 11.2. Assembly Without Classifier
 
 ~~~xml
 <configuration>
@@ -712,9 +712,9 @@ Không chèn nó đồng thời vào execution đã bật `shadedArtifactAttache
 </configuration>
 ~~~
 
-Đây cũng chỉ là **mảnh thay thế**. Với assembly JAR có format trùng main JAR, việc tắt append có thể thay main. Nếu cùng lúc Shade cũng đang replace-main, kết quả dễ gây xung đột về artifact chính.
+This is also only an **alternative fragment**. For an assembly JAR matching the main JAR's format, disabling `appendAssemblyId` can replace the main artifact. If Shade is also configured for replace-main at the same time, the two collide over the main artifact.
 
-### 11.3. Shade `outputFile` không attach
+### 11.3. Shade `outputFile` Does Not Attach
 
 ~~~xml
 <configuration>
@@ -722,11 +722,11 @@ Không chèn nó đồng thời vào execution đã bật `shadedArtifactAttache
 </configuration>
 ~~~
 
-Mảnh này tạo file vật lý mà không tự attach/thay main. Đừng kết hợp `outputFile` với mong đợi `shadedClassifierName` sẽ điều khiển file trong Maven repository.
+This snippet writes a physical file without attaching it or replacing main. Do not combine `outputFile` with expectations that `shadedClassifierName` will control repository filenames.
 
-### 11.4. Assembly không tự chạy nếu thiếu execution
+### 11.4. Assembly Does Not Run Automatically Without Execution
 
-Một mảnh execution:
+An execution block:
 
 ~~~xml
 <executions>
@@ -740,51 +740,51 @@ Một mảnh execution:
 </executions>
 ~~~
 
-phải nằm trong đúng `maven-assembly-plugin`. Trong project Java JAR, `package` phù hợp vì classes và JAR đầu vào đã được tạo bởi các goals trước. Gọi trực tiếp `mvn assembly:single` trong project chưa build đúng input có thể gặp file thiếu hoặc archive thiếu classes.
+must live inside `maven-assembly-plugin`. In a Java JAR project, `package` fits because compiled classes and input JARs have already been produced by earlier goals. Running `mvn assembly:single` directly without prior build outputs can hit missing files or archives lacking classes.
 
-## 12. Nên chọn main thin, main shaded hay attached JAR?
+## 12. Should You Choose Thin Main, Shaded Main, or Attached JAR?
 
-### Thư viện Java dùng bởi nhiều project Maven
+### Java Library Used by Many Maven Projects
 
-Ưu tiên **main thin JAR** cùng POM dependency metadata chuẩn. Nếu thực sự cần shaded variant, **attach** với classifier, nhưng nói rõ nó chủ yếu phục vụ distribution hoặc một trường hợp classpath đặc biệt. Maven resolver và consumer nên tiếp tục quản lý dependencies khi dùng main.
+Prefer a **thin main JAR** with standard POM dependency metadata. If a shaded variant is genuinely needed, **attach** it with a classifier, documenting that it is intended primarily for distribution or special classpath cases. Let Maven Resolver and consumers manage dependencies when using main.
 
-### Ứng dụng CLI/service chỉ cần một executable
+### CLI/Service App Needing Only One Executable
 
-Có thể dùng Shade thay main để dependency không classifier chính là executable fat JAR, hoặc vẫn giữ thin main và phát hành executable attached `-all.jar`. Hãy chọn dựa vào cách deploy và liệu project còn có Maven consumers trực tiếp hay không.
+You can have Shade replace main so the classifierless primary dependency is an executable fat JAR, or keep a thin main and publish an attached executable `-all.jar`. Decide based on how deployment works and whether direct Maven consumers exist.
 
-### Gói phân phối ZIP/TAR có cấu trúc riêng
+### Custom-Structured ZIP/TAR Distribution Bundle
 
-Assembly Plugin thích hợp để tạo archive chứa JAR, script, config, documentation và những file triển khai. Nếu ZIP có assembly ID `bin`, nó có thể được attach bằng classifier `bin`, extension `zip`. Khái niệm classifier vẫn tương tự dù output không phải JAR.
+Assembly Plugin is ideal for creating archives holding JARs, scripts, configs, documentation, and deployment files. If a ZIP has assembly ID `bin`, it attaches with classifier `bin` and extension `zip`. The classifier concept remains identical even when the output is not a JAR.
 
-### Hai sản phẩm có release/dependency policies khác nhau
+### Two Products with Distinct Release/Dependency Policies
 
-Nếu thin library và runnable server là hai sản phẩm riêng, hãy cân nhắc **hai Maven modules/artifactIds**. Classifier giúp có những biến thể của cùng một artifact, nhưng không thay thế thiết kế module khi dependency graphs và lifecycle khác hẳn nhau.
+If a thin library and a runnable server are truly two separate products, consider **two Maven modules/`artifactId`s**. Classifiers offer variants of a single artifact, not a substitute for module boundaries when dependency graphs and lifecycles diverge sharply.
 
-## 13. Các lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `target` có `-all.jar` nhưng local repository không có. | Chưa chạy `install`, Shade dùng `outputFile` hoặc không attach. | Kiểm tra execution, `outputFile`, `shadedArtifactAttached` và install log. |
-| Main JAR chứa dependencies ngoài dự tính. | Shade replace-main mặc định. | Bật attached mode nếu muốn thin main. |
-| Không thấy `-all.jar` mà có `-shaded.jar`. | Dùng classifier mặc định thay vì `all`. | Cấu hình `shadedClassifierName>all` đúng trong Shade. |
-| Assembly không tạo `-jar-with-dependencies.jar`. | Goal `single` chưa bind, chưa đến `package` hoặc thiếu descriptor. | Xem effective POM và lifecycle log. |
-| Main JAR bị ghi đè bởi assembly. | `appendAssemblyId=false` với cùng archive format. | Giữ true khi muốn cả main và attached. |
-| Consumer không lấy được classifier. | File chưa attach/deploy, typo classifier hoặc repo không đúng. | Kiểm tra local/remote repository, dependency POM. |
-| Consumer lấy thin dù đã có shaded. | Consumer không khai báo classifier. | Thêm `<classifier>all</classifier>` đúng variant. |
-| Consumer dùng fat vẫn kéo dependency gốc. | Các classifiers chia sẻ POM metadata. | Xem dependency graph; đừng mặc định fat JAR là library dependency sạch. |
-| `java -jar` thin lỗi `NoClassDefFoundError`. | JAR không chứa runtime dependency. | Dùng classpath có dependency hoặc fat variant. |
-| Fat JAR không có `Main-Class`. | Chưa cấu hình manifest transformer/archive. | Kiểm tra `META-INF/MANIFEST.MF` và plugin config. |
-| Shaded JAR có ServiceLoader lỗi. | Resource/service descriptor trùng chưa được merge. | Dùng Shade transformers thích hợp, viết integration test. |
-| `build.finalName` đổi nhưng tọa độ repository không đổi. | finalName không phải classifier/GAV. | Xác minh coordinates và file repository. |
-| File `original-...jar` bị publish nhầm. | Script CI chọn file bằng wildcard rộng. | Chỉ định đúng artifact/classifier, kiểm tra install/deploy logs. |
-| Hai plugin cùng cố thay main JAR. | Shade false và Assembly append false. | Chỉ một publisher chịu trách nhiệm main; attach các variant còn lại. |
-| Thấy file cũ trong `target`. | Không chạy clean sau khi đổi configuration. | `mvn clean package`, xem timestamp/content. |
-| Multi-module không thấy artifact. | Kiểm tra sai module hoặc plugin execution inherited khác. | Kiểm tra đúng POM/module, effective POM, output và install. |
-| Artifact tồn tại nhưng thiếu class resource. | Shade filtering/minimization/relocation hoặc Assembly descriptor. | So `jar tf`, plugin logs và runtime tests. |
+| `target` has `-all.jar` yet local repo lacks it. | `install` not run, Shade uses `outputFile`, or not attached. | Check execution, `outputFile`, `shadedArtifactAttached`, and install log. |
+| Main JAR contains unexpected dependencies. | Default Shade replace-main mode. | Enable attached mode if a thin main is desired. |
+| No `-all.jar`, only `-shaded.jar`. | Using default classifier instead of `all`. | Configure `shadedClassifierName>all` properly in Shade. |
+| Assembly fails to create `-jar-with-dependencies.jar`. | `single` goal unbound, hasn't reached `package`, or missing descriptor. | Inspect effective POM and lifecycle logs. |
+| Main JAR overwritten by assembly. | `appendAssemblyId=false` with same archive format. | Keep `true` when both main and attached are wanted. |
+| Consumer cannot resolve classifier. | File not attached/deployed, classifier typo, or wrong repo. | Inspect local/remote repo and dependency POM. |
+| Consumer gets thin despite shaded existing. | Consumer omitted classifier. | Add `<classifier>all</classifier>` for the right variant. |
+| Consumer using fat still pulls original deps. | Classifiers share POM metadata. | Inspect dependency graph; do not assume a fat JAR is a clean library dependency. |
+| `java -jar` thin fails `NoClassDefFoundError`. | JAR does not contain runtime dependencies. | Supply classpath with dependencies or run fat variant. |
+| Fat JAR lacks `Main-Class`. | Missing manifest transformer/archive config. | Inspect `META-INF/MANIFEST.MF` and plugin config. |
+| Shaded JAR fails `ServiceLoader`. | Colliding resource/service descriptors not merged. | Use appropriate Shade transformers and write integration tests. |
+| `build.finalName` changed yet repo coordinates stayed identical. | `finalName` is not a classifier/GAV. | Verify coordinates and repository files. |
+| `original-...jar` published by mistake. | CI script picked files with broad wildcard. | Target exact artifact/classifier, inspect install/deploy logs. |
+| Two plugins both try replacing main JAR. | Shade `false` and Assembly `appendAssemblyId` `false`. | Assign main to one publisher only; attach remaining variants. |
+| Stale files seen in `target`. | Didn't run `clean` after changing config. | `mvn clean package`, check timestamps/contents. |
+| Multi-module missing artifact. | Inspecting wrong module or different inherited plugin execution. | Check right POM/module, effective POM, output, and install. |
+| Artifact exists yet lacks classes/resources. | Shade filtering/minimization/relocation or Assembly descriptor. | Compare `jar tf`, plugin logs, and runtime tests. |
 
-## 14. Kiểm tra trong CI và multi-module
+## 14. Verification in CI and Multi-Module Builds
 
-Một reactor có thể gồm:
+A reactor might contain:
 
 ~~~text
 parent/
@@ -793,22 +793,22 @@ parent/
 └── cli/pom.xml        # Shade/Assembly
 ~~~
 
-Không phải module nào cũng có main JAR; parent packaging `pom` thường có POM artifact chính. Mỗi module có coordinates và build directory riêng, nên đừng kiểm tra mỗi `parent/target` rồi kết luận modules không tạo artifact.
+Not every module has a main JAR; the `pom`-packaged parent normally has a POM main artifact. Each module owns its own coordinates and build directory, so never inspect only `parent/target` and assume child modules failed to produce artifacts.
 
-Một số quy tắc CI:
+CI rules:
 
-1. Chốt module, version, mục đích: main library, attached `all` hay distribution archive.
-2. Không dùng wildcard `target/*.jar` để lựa chọn production artifact nếu có nhiều variants.
-3. Kiểm tra exact filename và file contents bằng `jar tf`.
-4. Nếu cần Java executable, chạy `java -jar` trên đúng variant đã chọn.
-5. Nếu publication qua Maven, chạy test `install` cục bộ hoặc deploy vào staging repository phù hợp rồi kiểm tra coordinates.
-6. Đọc POM đã publish; một classifier không tự có POM dependency graph riêng.
-7. Tránh đưa files nội bộ/secret hoặc dependencies có license không phù hợp vào shaded/assembly archive.
-8. Ghi build ID, commit và checksum trong quy trình phát hành.
-9. Không tái sử dụng release version cho nội dung artifact khác một cách tùy tiện.
-10. Nếu snapshot repository dùng timestamp, phân biệt filename repository với base version trong POM.
+1. Lock down module, version, and target artifact role: main library, attached `all`, or distribution archive.
+2. Never use wildcard `target/*.jar` to select production artifacts when multiple variants exist.
+3. Verify exact filename and contents with `jar tf`.
+4. If a Java executable is needed, test `java -jar` on the exact chosen variant.
+5. When publishing via Maven, run a local `install` test or deploy to an appropriate staging repo and verify coordinates.
+6. Read the published POM; a classifier does not get its own independent POM dependency graph.
+7. Avoid bundling internal/secret files or dependencies with incompatible licenses in shaded/assembly archives.
+8. Record build ID, commit, and checksums in the release process.
+9. Never arbitrarily reuse a release version for different artifact contents.
+10. If a snapshot repository uses timestamps, distinguish the repository filename from the POM's base version.
 
-### Lệnh kiểm chứng demo
+### Demo Verification Commands
 
 ~~~bash
 mvn --batch-mode clean package
@@ -819,19 +819,19 @@ java -jar target/artifact-classifier-demo-1.0-SNAPSHOT-all.jar
 java -jar target/artifact-classifier-demo-1.0-SNAPSHOT-jar-with-dependencies.jar
 ~~~
 
-Hai lệnh Java cuối **mỗi lệnh** phải in:
+**Each** of the last two Java commands must print:
 
 ~~~text
 Hello Maven from commons-lang3
 ~~~
 
-Cả batch còn có Maven logs và listing `jar tf`, nên đoạn stdout trên chỉ là stdout của ứng dụng khi gọi `java -jar`, không phải toàn bộ stdout của batch.
+The batch also emits Maven logs and `jar tf` listings, so that stdout snippet is solely the application's stdout from `java -jar`, not the entire batch output.
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-### Bài A — phân loại tọa độ
+### Exercise A — Classifying Coordinates
 
-Cho các file được publish bởi project `org.example:demo-tool:2.1`:
+Given files published by `org.example:demo-tool:2.1`:
 
 ~~~text
 demo-tool-2.1.jar
@@ -840,76 +840,76 @@ demo-tool-2.1-sources.jar
 demo-tool-2.1-bin.zip
 ~~~
 
-Hỏi:
+Questions:
 
-1. JAR chính là file nào nếu packaging `jar` và các biến thể đã attach?
-2. `all`, `sources` và `bin` là classifiers của các file nào?
-3. `bin.zip` có extension gì?
-4. Dependency không khai báo classifier sẽ lấy JAR nào?
-5. File `-all.jar` tồn tại ở `target` nhưng chưa attach thì `mvn install` có tự cài không?
+1. Which file is the main JAR if packaging is `jar` and variants are attached?
+2. Which files have classifiers `all`, `sources`, and `bin`?
+3. What is the extension of `bin.zip`?
+4. Which JAR will a dependency without a classifier retrieve?
+5. If `-all.jar` exists in `target` without being attached, will `mvn install` install it automatically?
 
-**Đáp án:** main là `demo-tool-2.1.jar`; ba variants có classifiers đúng theo hậu tố; ZIP có extension `zip`; dependency không classifier chọn main; file không attach không tự được cài chỉ vì có trong `target`.
+**Answer:** main is `demo-tool-2.1.jar`; the three variants carry classifiers matching their suffixes; the ZIP has extension `zip`; a classifierless dependency picks main; an unattached file is not automatically installed merely by existing in `target`.
 
-### Bài B — thực hành Java 17
+### Exercise B — Java 17 Practice
 
-1. Tạo đầy đủ `pom.xml` và `Main.java` ở mục 6.
-2. Chạy `mvn clean package`, xác nhận có ba JAR với tên đã dự đoán.
-3. Dùng `jar tf`, kiểm tra main JAR không có `StringUtils.class`, hai fat JAR có.
-4. Chạy hai fat JAR bằng `java -jar` và đối chiếu stdout.
-5. Chạy `mvn clean install`, kiểm tra local Maven repository chứa main, `all`, `jar-with-dependencies` và POM.
-6. Viết một dependency không classifier và một dependency classifier `all`.
-7. Giải thích tại sao không nên dùng `type=test-jar` để chọn `-all.jar`.
-8. Giải thích việc đặt `createDependencyReducedPom=false` khi giữ thin main.
-9. Dự đoán điều gì xảy ra nếu đổi Shade thành `shadedArtifactAttached=false`.
-10. Dự đoán điều gì xảy ra nếu đổi Assembly thành `appendAssemblyId=false`, cùng định dạng JAR.
+1. Create full `pom.xml` and `Main.java` from section 6.
+2. Run `mvn clean package`, verifying three JARs with expected names appear.
+3. Run `jar tf`, verifying main JAR lacks `StringUtils.class`, while both fat JARs contain it.
+4. Run both fat JARs with `java -jar` and check stdout.
+5. Run `mvn clean install`, confirming local Maven repository holds main, `all`, `jar-with-dependencies`, and POM.
+6. Write one dependency without a classifier and one with classifier `all`.
+7. Explain why `type=test-jar` should not be used to pick `-all.jar`.
+8. Explain setting `createDependencyReducedPom=false` when keeping a thin main.
+9. Predict what happens if Shade changes to `shadedArtifactAttached=false`.
+10. Predict what happens if Assembly changes to `appendAssemblyId=false` with the same JAR format.
 
-### Bài C — tình huống phát hành
+### Exercise C — Release Scenario
 
-Một team phát hành `org.example:core-lib:1.0.0` là thin JAR. Sau khi thêm Shade, consumer bắt đầu bị thiếu dependency hoặc có duplicate classes. Hãy xác minh:
+A team publishes `org.example:core-lib:1.0.0` as a thin JAR. After adding Shade, consumers start hitting missing dependencies or duplicate classes. Verify:
 
-- Plugin có thay main hay attach bản shaded?
-- Reduced POM có thay dependency metadata cần cho main?
-- Consumer có khai báo đúng classifier không?
-- Artifact ở repository dưới tọa độ không classifier có bytes của thin hay fat?
-- CI có upload sai file `original-...jar` hoặc `outputFile` không attach không?
-- Có cần tách module/artifactId cho application distribution thay vì classifier?
+- Did the plugin replace main or attach the shaded copy?
+- Did a reduced POM remove dependency metadata needed by main?
+- Did consumers declare the right classifier?
+- Does the classifierless repository artifact hold thin or fat bytes?
+- Did CI accidentally upload `original-...jar` or an unattached `outputFile`?
+- Should a separate module/`artifactId` be split out for the application distribution instead of using a classifier?
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-Release Checklist
 
-- [ ] Biết groupId, artifactId, version, packaging và module đang build.
-- [ ] Biết chính xác main artifact là thin hay fat sau mọi plugin executions.
-- [ ] Ghi rõ classifier/type/extension của từng attached artifact.
-- [ ] Shade: kiểm tra `shadedArtifactAttached`, `shadedClassifierName` và `outputFile`.
-- [ ] Shade: quyết định `createDependencyReducedPom` theo main artifact contract.
-- [ ] Assembly: kiểm tra descriptor ID và `appendAssemblyId`.
-- [ ] Không có hai plugin cùng định thay main JAR cùng format.
-- [ ] Các archive goals được bind vào lifecycle phase thích hợp.
-- [ ] Đã kiểm tra từng JAR bằng `jar tf` và manifest `Main-Class`.
-- [ ] Attached executable JAR đã được chạy thử bằng `java -jar`.
-- [ ] Đã chạy `mvn install` và xác minh local repository có đúng variants.
-- [ ] Consumer dependency chọn classifier tường minh khi cần.
-- [ ] Đã cân nhắc duplicate classes/transitive dependencies khi tiêu thụ fat JAR.
-- [ ] CI không dùng wildcard mơ hồ hoặc phát hành nhầm `original-` JAR.
-- [ ] Đã kiểm tra security/licenses và nội dung bất ngờ trong shaded/assembly artifacts.
+- [ ] Know `groupId`, `artifactId`, `version`, `packaging`, and module being built.
+- [ ] Know definitively whether the main artifact is thin or fat after all plugin executions.
+- [ ] Document classifier/type/extension for every attached artifact.
+- [ ] Shade: checked `shadedArtifactAttached`, `shadedClassifierName`, and `outputFile`.
+- [ ] Shade: decided `createDependencyReducedPom` per main artifact contract.
+- [ ] Assembly: checked descriptor ID and `appendAssemblyId`.
+- [ ] No two plugins both configured to replace the main JAR in the same format.
+- [ ] Archive goals bound to appropriate lifecycle phases.
+- [ ] Inspected every JAR with `jar tf` and verified manifest `Main-Class`.
+- [ ] Executed attached executable JARs via `java -jar`.
+- [ ] Ran `mvn install` and verified local repository holds all expected variants.
+- [ ] Consumer dependencies explicitly select classifiers where needed.
+- [ ] Evaluated duplicate classes/transitive dependencies when consuming fat JARs.
+- [ ] CI avoids ambiguous wildcards and never publishes `original-` JARs by mistake.
+- [ ] Audited security/licenses and checked for unexpected contents in shaded/assembly artifacts.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Artifact chính** là file được Maven project công bố theo tọa độ mặc định **không classifier**. **Attached artifact** là một biến thể có classifier hoặc loại archive khác được plugin đăng ký để Maven có thể install/deploy cùng GAV.
+The **main artifact** is the file published by a Maven project under default coordinates **without a classifier**. An **attached artifact** is a variant with a classifier or different archive type registered by a plugin so Maven can `install`/`deploy` it under the same GAV.
 
-Với Shade:
+With Shade:
 
-- `shadedArtifactAttached=false`: shaded JAR có thể **thay main artifact**.
-- `shadedArtifactAttached=true`: shaded JAR **được attach**, classifier từ `shadedClassifierName`.
-- `outputFile`: chỉ file output riêng; **không tự attach hoặc thay main** theo hành vi của Shade.
+- `shadedArtifactAttached=false`: shaded JAR can **replace the main artifact**.
+- `shadedArtifactAttached=true`: shaded JAR **is attached**, taking its classifier from `shadedClassifierName`.
+- `outputFile`: writes a standalone output file; **does not attach or replace main** per Shade behavior.
 
-Với Assembly:
+With Assembly:
 
-- `appendAssemblyId=true`: assembly ID (như `jar-with-dependencies`) trở thành classifier của attached archive.
-- `appendAssemblyId=false`: bỏ classifier, có thể thay main khi archive format trùng packaging.
+- `appendAssemblyId=true`: assembly ID (such as `jar-with-dependencies`) becomes the attached archive's classifier.
+- `appendAssemblyId=false`: omits classifier, potentially replacing main when archive format matches packaging.
 
-Khi consumer khai báo dependency không classifier, Maven chọn main. Khi có `<classifier>all</classifier>` hoặc `<classifier>jar-with-dependencies</classifier>`, Maven tìm variant tương ứng. Việc kiểm tra đúng phải xét **POM, plugin executions, nội dung JAR, local repository và consumer dependencies**, không chỉ tên file ở `target`.
+When consumers declare a dependency without a classifier, Maven chooses main. With `<classifier>all</classifier>` or `<classifier>jar-with-dependencies</classifier>`, Maven fetches the corresponding variant. Proper verification must examine **POMs, plugin executions, JAR contents, the local repository, and consumer dependencies**, not just filenames inside `target`.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven — POM Reference: https://maven.apache.org/pom.html
 - Apache Maven — Dependency Artifact Types: https://maven.apache.org/repositories/dependencies

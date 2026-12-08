@@ -1,512 +1,512 @@
-# Đặt ngưỡng có lý do và xem xét theo bối cảnh
+# Setting Reasoned Thresholds and Reviewing Them in Context
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **cổng chất lượng (quality gate)** và phân biệt quy tắc kiểm tra, chỉ số đo, ngưỡng và quyết định cho phép hoặc chặn thay đổi.
-2. Đặt ngưỡng dựa trên **rủi ro, yêu cầu sản phẩm, SLO, baseline, năng lực hệ thống và bằng chứng vận hành**, thay vì sao chép một con số chung.
-3. Phân biệt **hard gate**, **soft gate**, cảnh báo và điều kiện cần theo dõi; chọn mức chặn phù hợp với mức nghiêm trọng và khả năng hành động.
-4. Điều chỉnh cách áp dụng ngưỡng theo **loại thay đổi, mức quan trọng của luồng, dữ liệu, phạm vi triển khai, mã legacy và khả năng rollback**.
-5. Tránh chạy theo coverage, số cảnh báo, điểm complexity hoặc p95 mà bỏ qua hành vi thật.
-6. Thiết kế ngoại lệ có chủ sở hữu, lý do, biện pháp bù trừ, thời hạn và điều kiện xem xét lại; biết khi nào cần nâng, hạ hoặc loại bỏ một ngưỡng.
+1. Explain **quality gates** and distinguish verification rules, metrics, thresholds, and decisions to allow or block a change.
+2. Set thresholds grounded in **risk, product requirements, SLOs, baselines, system capacity, and operational evidence**, rather than copying a generic number.
+3. Distinguish **hard gates**, **soft gates**, warnings, and monitored signals; choose blocking levels suited to severity and actionability.
+4. Adapt threshold enforcement by **change type, flow criticality, data, deployment scope, legacy code, and rollback capability**.
+5. Avoid chasing coverage, warning counts, complexity scores, or p95 while overlooking actual behavior.
+6. Design exceptions with an owner, rationale, compensating measures, expiration, and review triggers; know when to raise, lower, or remove a threshold.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Cổng chất lượng biến một phần kỳ vọng đó thành điều kiện có thể kiểm tra trong quy trình phát triển và phát hành.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the attributes that determine whether source code is **reliable, understandable, and changeable**. Quality gates turn part of those expectations into verifiable conditions in the development and release process.
 
-Một cổng chất lượng không tự làm phần mềm tốt. Nó chỉ đưa ra quyết định dựa trên những tín hiệu và quy tắc đã được thiết kế. Nếu ngưỡng không có căn cứ, nhóm có thể chặn những thay đổi an toàn, bỏ lọt rủi ro thật hoặc tìm cách làm đẹp chỉ số để vượt CI.
+A quality gate does not make software good by itself. It only renders decisions based on the signals and rules designed into it. If thresholds lack grounding, teams can end up blocking safe changes, letting real risks slip through, or gaming metrics to get past CI.
 
-**Nguyên tắc xuyên suốt:** Một ngưỡng tốt phải trả lời được **vì sao con số hoặc điều kiện ấy phù hợp, áp dụng cho phạm vi nào, bằng chứng nào được dùng, điều gì xảy ra khi vượt ngưỡng và khi nào cần xem xét lại**.
+**Guiding Principle:** A good threshold must answer **why that number or condition is appropriate, what scope it applies to, what evidence is used, what happens when it is exceeded, and when it should be reviewed**.
 
-## 1. Cổng chất lượng là gì?
+## 1. What Is a Quality Gate?
 
-**Quality gate** là tập hợp điều kiện được dùng để quyết định một thay đổi, bản build hoặc đợt phát hành có đủ điều kiện đi tiếp hay không.
+A **quality gate** is a set of conditions used to decide whether a change, build, or release qualifies to advance.
 
-Một cổng có thể kiểm tra:
-- Build có biên dịch thành công không?
-- Test bắt buộc có vượt qua không?
-- Có lỗi bảo mật nghiêm trọng đã xác nhận không?
-- API có vi phạm contract đã công bố không?
-- Một luồng quan trọng có vượt SLO về độ trễ hoặc tỷ lệ lỗi không?
-- Thay đổi có làm tăng nợ kỹ thuật vượt ngân sách đã thống nhất không?
-- Những điều kiện bắt buộc về review, migration hoặc rollback đã được đáp ứng chưa?
+A gate may check:
+- Does the build compile successfully?
+- Do required tests pass?
+- Are there confirmed critical security bugs?
+- Does the API violate its published contract?
+- Does a critical flow exceed its latency or error-rate SLO?
+- Does the change increase technical debt beyond the agreed budget?
+- Are mandatory conditions for reviews, migrations, or rollbacks met?
 
-Ví dụ, một pull request có thể phải:
-1. Biên dịch thành công.
-2. Vượt qua unit test và test hợp đồng liên quan.
-3. Không thêm lỗ hổng mức nghiêm trọng cao đã xác nhận và có thể khai thác trong phạm vi triển khai.
-4. Không làm giảm coverage của phần mã mới dưới mức nhóm đã chọn cho loại module đó.
-5. Có review cần thiết và kế hoạch migration nếu thay đổi schema.
+For example, a pull request might have to:
+1. Compile cleanly.
+2. Pass relevant unit and contract tests.
+3. Introduce no confirmed, high-severity vulnerabilities exploitable within deployment scope.
+4. Not drop new-code coverage below the level the team selected for that module type.
+5. Have required reviews and a migration plan if schemas change.
 
-Đây là **một chính sách của dự án**, không phải danh sách phổ quát cho mọi repository. Một thư viện mã nguồn mở, một công cụ nội bộ và một dịch vụ xử lý thanh toán có thể cần những cổng khác nhau.
+This is a **project policy**, not a universal checklist for every repository. An open-source library, an internal tool, and a payment service may require different gates.
 
-### Phân biệt bốn khái niệm
+### Distinguishing Four Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Quy tắc (rule)** | Điều cần kiểm tra | Không cho phép API công khai thay đổi ngoài kế hoạch versioning |
-| **Chỉ số (metric)** | Giá trị quan sát được | p95 latency, tỷ lệ lỗi, coverage, số cảnh báo |
-| **Ngưỡng (threshold)** | Mức hoặc điều kiện dùng để diễn giải chỉ số | p95 không vượt SLO của endpoint trong workload xác định |
-| **Cổng (gate)** | Quyết định khi áp dụng quy tắc và ngưỡng | Pass, fail, warn hoặc cần thêm bằng chứng |
+| **Rule** | What needs to be checked | Do not allow public API changes outside the versioning plan |
+| **Metric** | Observed measurement | p95 latency, error rate, coverage, warning count |
+| **Threshold** | Level or condition used to interpret the metric | p95 does not exceed endpoint SLO under defined workload |
+| **Gate** | Decision made when applying rules and thresholds | Pass, fail, warn, or require additional evidence |
 
-Một chỉ số không tự nói lên chất lượng. Ví dụ, **coverage 85%** chỉ mô tả phần mã được công cụ ghi nhận đã chạy theo cách đo cụ thể; nó không chứng minh test đã kiểm tra đúng kết quả. Cần biết **đo cái gì, trên phạm vi nào, bằng công cụ nào và dùng ngưỡng đó để bảo vệ rủi ro nào**.
+A metric does not speak to quality on its own. For instance, **85% coverage** only describes the portion of code recorded as executed under a specific measurement method; it does not prove tests asserted the right outputs. Know **what is measured, over what scope, with what tool, and what risk the threshold protects against**.
 
-## 2. Vì sao không có một ngưỡng đúng cho mọi hệ thống?
+## 2. Why Does No Single Threshold Fit Every System?
 
-Một con số có thể hợp lý ở nơi này nhưng vô lý ở nơi khác.
+A number reasonable in one place can be absurd in another.
 
-Ví dụ:
-- p95 500 ms có thể chấp nhận cho một báo cáo nội bộ chạy nền, nhưng không phù hợp với thao tác xác nhận thanh toán cần phản hồi nhanh.
-- Coverage 70% có thể là bước cải thiện đáng kể cho một module legacy chưa có test, nhưng thấp hơn kỳ vọng của một thư viện mới có API công khai và nhiều người phụ thuộc.
-- Một cảnh báo dependency mức trung bình có thể chờ kế hoạch nâng cấp nếu không có đường khai thác phù hợp; một lỗ hổng nghiêm trọng đang bị khai thác trong thành phần public-facing cần phản ứng khẩn cấp.
-- Một job batch chạy 15 phút mỗi đêm có thể đáp ứng yêu cầu; cùng thời gian đó trong luồng đồng bộ của người dùng có thể gây timeout.
+For example:
+- A 500 ms p95 may be acceptable for an internal background report, yet unsuitable for a checkout confirmation requiring snappy responses.
+- 70% coverage may be a huge step forward for an untested legacy module, yet fall short for a new library with a public API and many dependents.
+- A medium-severity dependency warning may wait for an upgrade plan if no reachable exploit path exists; a critical vulnerability under active exploitation in a public-facing component requires urgent response.
+- A batch job taking 15 minutes nightly may meet requirements; the same duration in a synchronous user request will cause timeouts.
 
-Ngưỡng phải được đặt trong **bối cảnh sử dụng**.
+Thresholds must be set in **usage context**.
 
-### Những yếu tố làm thay đổi ngưỡng
+### Factors That Change Thresholds
 
-| Yếu tố | Câu hỏi cần đặt ra | Ảnh hưởng có thể có |
+| Factor | Question to Ask | Possible Impact |
 | --- | --- | --- |
-| **Mức quan trọng nghiệp vụ** | Lỗi có làm mất tiền, mất dữ liệu hoặc chặn hoạt động cốt lõi không? | Luồng quan trọng cần guardrail chặt hơn |
-| **Mức phơi bày** | API nội bộ hay public-facing? Có nhận dữ liệu không tin cậy không? | Bảo mật, tải và tương thích cần mức kiểm soát khác |
-| **Dữ liệu** | Dữ liệu nhạy cảm, lịch sử hay có thể tái tạo? | Yêu cầu về quyền, migration, audit và phục hồi |
-| **Tần suất thay đổi** | Module có được sửa thường xuyên không? | Rủi ro hồi quy và lợi ích của test có thể cao hơn |
-| **Quy mô và phân bố tải** | Tải đều hay có hot key, tenant lớn, burst? | Cần metric theo nhóm và phân vị |
-| **Mức trưởng thành** | Hệ thống mới hay legacy nhiều ràng buộc? | Cách áp dụng baseline và lộ trình nâng ngưỡng khác nhau |
-| **Phạm vi thay đổi** | Chỉ đổi văn bản hay đổi transaction, schema, quyền? | Cổng cần kiểm tra theo loại thay đổi |
-| **Khả năng phục hồi** | Có rollback, backup, replay hoặc feature flag không? | Mức rủi ro có thể được giảm bằng biện pháp phục hồi |
-| **Nghĩa vụ bên ngoài** | Có SLO, hợp đồng, luật hoặc yêu cầu kiểm toán không? | Có thể có ngưỡng bắt buộc không được miễn tùy ý |
+| **Business criticality** | Could bugs lose money, lose data, or halt core operations? | Critical flows need tighter guardrails |
+| **Exposure** | Internal API or public-facing? Accepts untrusted input? | Security, load, and compatibility need different controls |
+| **Data** | Sensitive, historical, or reproducible data? | Demands on permissions, migrations, auditing, and recovery |
+| **Change frequency** | Is the module edited often? | Higher regression risk and higher return on testing |
+| **Scale and load distribution** | Uniform load or hot keys, large tenants, bursts? | Needs segmented metrics and percentiles |
+| **Maturity** | New system or heavily constrained legacy? | Different baseline and threshold-ramp strategies |
+| **Change scope** | Text edit only or changing transactions, schemas, permissions? | Gates must verify according to change type |
+| **Recoverability** | Are rollback, backup, replay, or feature flags available? | Risk may be reduced by recovery controls |
+| **External obligations** | SLOs, contracts, regulations, or audit requirements? | May impose mandatory non-waivable thresholds |
 
-Không nên dùng **độ quan trọng của module** làm lý do duy nhất để tăng mọi con số. Cần xác định rủi ro cụ thể: một module thanh toán có thể cần kiểm tra chính xác tiền và idempotency rất chặt, nhưng không nhất thiết phải có một ngưỡng line coverage cao hơn mọi module khác nếu chỉ số ấy không đo được rủi ro tương ứng.
+Do not use **module criticality** as the sole excuse to inflate every number. Pinpoint specific risks: a payment module may need very strict money-precision and idempotency checks, yet does not necessarily need a higher line-coverage threshold than every other module if that metric fails to measure those risks.
 
-## 3. Ngưỡng phải xuất phát từ mục tiêu và bằng chứng
+## 3. Thresholds Must Come from Goals and Evidence
 
-Trước khi chọn một con số, hãy trả lời bốn câu hỏi:
+Before picking a number, answer four questions:
 
-1. **Muốn bảo vệ điều gì?** Hành vi, bảo mật, khả năng tương thích, hiệu năng, độ tin cậy hay khả năng bảo trì?
-2. **Bằng chứng nào phản ánh điều đó?** Test, metric vận hành, phân tích phụ thuộc, review contract hay kiểm tra thủ công có kiểm soát?
-3. **Ngưỡng nào phân biệt mức chấp nhận với mức cần hành động?** Dựa trên yêu cầu, baseline, năng lực và hậu quả.
-4. **Khi vượt ngưỡng, ai làm gì?** Chặn merge, cảnh báo, điều tra, giảm rollout hay mở incident?
+1. **What do we want to protect?** Behavior, security, compatibility, performance, reliability, or maintainability?
+2. **What evidence reflects it?** Tests, operational metrics, dependency analysis, contract reviews, or controlled manual checks?
+3. **Which threshold separates acceptable from needing action?** Grounded in requirements, baselines, capacity, and consequences.
+4. **When breached, who does what?** Block merge, warn, investigate, halt rollout, or open an incident?
 
-Ví dụ mục tiêu chưa đủ:
+Example of an insufficient goal:
 
-> “Coverage phải trên 80% vì dự án khác cũng dùng 80%.”
+> "Coverage must be above 80% because other projects also use 80%."
 
-Mục tiêu rõ hơn:
+A clearer goal:
 
-> “Đối với module tính tiền mới, mọi nhánh quy tắc tính giá và làm tròn phải có test cho trường hợp biên đã xác nhận. Coverage của mã mới được dùng như một tín hiệu phụ để phát hiện vùng chưa được chạy; ngưỡng cảnh báo được chọn sau khi xem baseline và khả năng của công cụ. PR vẫn phải có test kiểm tra kết quả, không chỉ đạt tỷ lệ dòng.”
+> "For the new billing module, every branch of pricing and rounding rules must have tests for confirmed boundary cases. New-code coverage is used as a secondary signal to catch unexecuted areas; the warning threshold is chosen after inspecting the baseline and tool behavior. PRs must still include tests asserting outcomes, not merely hitting a line ratio."
 
-Ví dụ thứ hai không dựa vào một con số coverage làm đại diện cho tính đúng đắn. Nó xác định **rủi ro cần bảo vệ** và vai trò giới hạn của metric.
+The second example does not treat a coverage number as a proxy for correctness. It states the **risk to protect** and the metric's bounded role.
 
-### Các nguồn bằng chứng có thể dùng
+### Evidence Sources to Draw From
 
-- **Yêu cầu sản phẩm:** thời gian phản hồi, tính sẵn sàng, khả năng tương thích, mức dữ liệu được xử lý.
-- **SLO/SLA:** mục tiêu đã thống nhất cho availability, latency, error rate hoặc độ mới dữ liệu.
-- **Baseline:** số đo trước thay đổi, tình trạng hiện tại của module hoặc nhánh chính.
-- **Lịch sử sự cố:** loại lỗi đã từng xảy ra, nguyên nhân và tác động.
-- **Workload đại diện:** kích thước, tần suất, phân bố key/tenant, burst và phụ thuộc.
-- **Nghĩa vụ bảo mật/tuân thủ:** yêu cầu bắt buộc về truy cập, audit, lưu trữ hoặc dependency.
-- **Khả năng phục hồi:** thời gian rollback, khả năng khôi phục dữ liệu, replay và giới hạn blast radius.
-- **Chi phí thay đổi:** số nơi phải sửa, thời gian kiểm chứng, tỷ lệ hồi quy và mức phụ thuộc.
+- **Product requirements:** response times, availability, compatibility, processed data volumes.
+- **SLOs/SLAs:** agreed targets for availability, latency, error rate, or data freshness.
+- **Baselines:** pre-change measurements, current module or main-branch state.
+- **Incident history:** past defect classes, root causes, and impacts.
+- **Representative workloads:** sizes, frequencies, key/tenant distributions, bursts, and dependencies.
+- **Security/compliance obligations:** mandatory access, audit, retention, or dependency requirements.
+- **Recoverability:** rollback speed, data restoration, replay, and blast-radius limits.
+- **Cost of change:** number of places needing edits, verification time, regression rate, and coupling.
 
-Nếu chưa có đủ bằng chứng, có thể đặt **ngưỡng tạm thời** với người chịu trách nhiệm và ngày xem lại. Không nên trình bày một con số ước đoán như một chuẩn đã được xác nhận.
+If sufficient evidence is lacking, set a **provisional threshold** with an owner and review date. Never present a guess as a validated standard.
 
-## 4. Hard gate, soft gate và cảnh báo
+## 4. Hard Gates, Soft Gates, and Warnings
 
-Không phải mọi quy tắc đều nên chặn merge theo cùng cách.
+Not every rule should block merges the same way.
 
-### 4.1. Hard gate
+### 4.1. Hard Gates
 
-**Hard gate** là điều kiện bắt buộc; nếu không đạt thì thay đổi không được đi tiếp theo quy trình bình thường.
+A **hard gate** is a mandatory condition; if unmet, the change cannot proceed through the normal flow.
 
-Có thể phù hợp với:
-- Build không biên dịch.
-- Test bắt buộc thất bại.
-- Contract công khai bị phá mà không có versioning hoặc phê duyệt cần thiết.
-- Một kiểm tra bảo mật phát hiện rủi ro nghiêm trọng đã xác nhận và chưa có biện pháp kiểm soát.
-- Migration không có kế hoạch bảo vệ dữ liệu ở một luồng quan trọng.
-- Thiếu review hoặc phê duyệt bắt buộc theo chính sách tổ chức.
+Suitable for:
+- Build fails to compile.
+- Mandatory tests fail.
+- Public contract broken without required versioning or approval.
+- Security check detects a confirmed critical risk lacking controls.
+- Migration lacks a data-protection plan on a critical flow.
+- Missing mandatory review or approval per organizational policy.
 
-Hard gate nên **ổn định, có thể tái hiện và có hướng xử lý rõ**. Nếu CI thường xuyên chặn do test flake hoặc scanner nhiễu, nhóm sẽ mất niềm tin và tìm cách bypass.
+Hard gates should be **stable, reproducible, and have clear remediation paths**. If CI frequently blocks due to test flakes or noisy scanners, teams lose trust and seek bypasses.
 
-### 4.2. Soft gate
+### 4.2. Soft Gates
 
-**Soft gate** đưa ra cảnh báo hoặc yêu cầu xem xét, nhưng không tự động chặn trong mọi trường hợp.
+A **soft gate** raises a warning or prompts review, without automatically blocking in every case.
 
-Có thể phù hợp với:
-- Một metric maintainability đang xấu dần nhưng chưa có rủi ro trực tiếp.
-- Coverage của module legacy chưa đạt mục tiêu dài hạn.
-- Cảnh báo dependency cần đánh giá khả năng khai thác và lộ trình nâng cấp.
-- Một benchmark có độ biến thiên lớn, cần thêm mẫu trước khi kết luận.
-- Số cảnh báo lint tăng nhẹ trong một khu vực chưa được ưu tiên.
+Suitable for:
+- Maintainability metric trending worse without immediate risk.
+- Legacy module coverage not yet meeting long-term targets.
+- Dependency warning needing exploitability assessment and upgrade scheduling.
+- High-variance benchmark needing more samples before concluding.
+- Slight rise in lint warnings in a low-priority area.
 
-Soft gate không có nghĩa bỏ qua. Cần có owner, cách xem xét và trigger nâng thành hard gate nếu rủi ro tăng.
+Soft gates do not mean ignore. They need owners, a review mechanism, and triggers to escalate to a hard gate if risk grows.
 
-### 4.3. Cảnh báo và thông tin
+### 4.3. Warnings and Informational Signals
 
-Một số tín hiệu chỉ nên được ghi nhận:
-- Xu hướng số test tăng hoặc giảm.
-- Thời gian build thay đổi.
-- Tỷ lệ cache hit.
-- Số lượng module phụ thuộc vào một package.
-- Một metric mới chưa đủ dữ liệu để chọn ngưỡng.
+Some signals should simply be logged:
+- Trend in test count growth or shrinkage.
+- Build duration shifts.
+- Cache hit rates.
+- Count of modules depending on a package.
+- A new metric lacking enough data to pick a threshold.
 
-Không nên chặn quy trình dựa trên một chỉ số chưa được hiểu rõ. Trước hết cần xác minh tính ổn định và mối liên hệ của nó với mục tiêu.
+Never block workflows based on a poorly understood metric. First verify its stability and tie to real goals.
 
-### So sánh
+### Comparison
 
-| Loại | Hành vi khi không đạt | Điều kiện sử dụng phù hợp |
+| Type | Behavior on Failure | Appropriate Conditions for Use |
 | --- | --- | --- |
-| **Hard gate** | Chặn hoặc yêu cầu phê duyệt ngoại lệ chính thức | Rủi ro cao, điều kiện rõ, kiểm tra đáng tin |
-| **Soft gate** | Cảnh báo, yêu cầu đánh giá hoặc tạo công việc | Rủi ro cần quản lý nhưng chưa đủ cơ sở chặn mọi thay đổi |
-| **Warning/informational** | Ghi nhận và quan sát xu hướng | Metric mới, rủi ro thấp hoặc cần thêm dữ liệu |
+| **Hard gate** | Blocks or requires formal exception approval | High risk, clear criteria, trustworthy check |
+| **Soft gate** | Warns, requires evaluation, or creates an action item | Risk needing management without sufficient basis to block every change |
+| **Warning/informational** | Records and tracks trends | New metrics, low risk, or needing more data |
 
-Một pipeline tốt có thể có cả ba. **Không nên biến mọi cảnh báo thành hard gate**, vì khi tất cả đều khẩn cấp thì không còn tín hiệu nào nổi bật.
+A good pipeline can contain all three. **Do not turn every alert into a hard gate**, because when everything is urgent, no signal stands out.
 
-## 5. Ngưỡng tuyệt đối, ngưỡng tương đối và xu hướng
+## 5. Absolute, Relative, and Trend Thresholds
 
-Có nhiều cách định nghĩa ngưỡng. Mỗi cách phù hợp với loại vấn đề khác nhau.
+There are multiple ways to define thresholds, each suited to different problems.
 
-### 5.1. Ngưỡng tuyệt đối
+### 5.1. Absolute Thresholds
 
-Một giá trị cố định được kiểm tra trực tiếp.
+A fixed value checked directly.
 
-Ví dụ:
-- Payload API không vượt giới hạn đã công bố.
-- Một endpoint phải đáp ứng p95 trong SLO.
-- Số lượng trên một dòng đơn không vượt giới hạn nghiệp vụ.
-- Không cho phép một kiểu lỗi bắt buộc đã được xác định.
+Examples:
+- API payload does not exceed the published limit.
+- Endpoint meets p95 within SLO.
+- Quantity on a single line item does not exceed business limits.
+- Zero occurrences of a specifically banned error class.
 
-Ưu điểm: dễ hiểu và dễ thực thi. Nhược điểm: nếu bối cảnh thay đổi, con số cũ có thể không còn phù hợp.
+Pros: easy to understand and enforce. Cons: if context shifts, old numbers may no longer fit.
 
-### 5.2. Ngưỡng tương đối với baseline
+### 5.2. Baseline-Relative Thresholds
 
-Thay đổi được so sánh với một trạng thái chuẩn:
-- Không làm tăng số cảnh báo mới so với nhánh chính.
-- Không làm p95 xấu đi quá mức cho phép trong cùng workload.
-- Không giảm coverage của phần mã thay đổi dưới mức nhóm đã thống nhất.
-- Không thêm dependency vượt ngân sách module.
+Changes are compared against a reference state:
+- No increase in new warnings compared to the main branch.
+- Does not degrade p95 beyond allowed margin under the same workload.
+- Does not drop coverage on changed code below the team-agreed level.
+- Does not add dependencies exceeding the module budget.
 
-Ưu điểm: hữu ích cho codebase legacy và giúp tránh làm tình trạng xấu hơn. Nhược điểm: **baseline có thể đã tệ**; chỉ giữ nguyên baseline không đồng nghĩa chất lượng đạt yêu cầu.
+Pros: great for legacy codebases and prevents making things worse. Cons: **the baseline might already be bad**; matching a poor baseline does not mean quality is acceptable.
 
-### 5.3. Ngưỡng theo xu hướng
+### 5.3. Trend Thresholds
 
-Một metric được xem qua nhiều cửa sổ thời gian:
-- Số lỗi tăng liên tục trong nhiều phiên bản.
-- p99 tăng trong các đợt tải tương đương.
-- Thời gian build tăng qua nhiều tuần.
-- Số cảnh báo mới tăng dần ở một module.
+A metric observed across multiple time windows:
+- Error counts rising steadily over several releases.
+- p99 increasing across equivalent load tests.
+- Build time creeping up over weeks.
+- New warnings climbing gradually in a module.
 
-Xu hướng giúp giảm phản ứng quá mức với một lần đo nhiễu. Nhưng phải xác định **cửa sổ, lượng mẫu, cách loại trừ sự kiện bất thường và người xem xét**.
+Trends reduce overreaction to single noisy runs. However, define the **window, sample count, outlier handling, and reviewer**.
 
-### 5.4. Ngưỡng kết hợp
+### 5.4. Compound Thresholds
 
-Một gate có thể cần nhiều điều kiện cùng lúc:
-- p95 vượt SLO **và** lượng mẫu đủ lớn.
-- Có cảnh báo bảo mật nghiêm trọng **và** thành phần nằm trên đường thực thi có thể khai thác.
-- Coverage giảm **và** phần giảm nằm trong mã mới có rủi ro cao.
-- Migration thay đổi schema **và** có dữ liệu hiện hữu cần chuyển đổi.
+A gate may require multiple conditions simultaneously:
+- p95 exceeds SLO **and** sample count is sufficiently large.
+- Critical security alert exists **and** component sits on an exploitable execution path.
+- Coverage drops **and** the drop occurs in high-risk new code.
+- Migration changes schema **and** existing data requires transformation.
 
-Kết hợp điều kiện giúp giảm false positive, nhưng không nên làm rule khó hiểu đến mức không ai biết vì sao gate thất bại.
+Combining conditions reduces false positives, though rules must not become so convoluted that nobody understands why a gate failed.
 
-## 6. Baseline và ratchet cho codebase legacy
+## 6. Baselines and Ratchets for Legacy Codebases
 
-Một hệ thống lâu năm có thể đã có:
-- Hàng nghìn cảnh báo static analysis.
-- Coverage thấp ở module cũ.
-- Dependency lỗi thời.
-- Một số test chậm hoặc thiếu ổn định.
-- Các lớp có complexity cao.
+A long-standing system may already have:
+- Thousands of static analysis warnings.
+- Low coverage in older modules.
+- Outdated dependencies.
+- Some slow or unstable tests.
+- Classes with high complexity.
 
-Nếu bật hard gate yêu cầu toàn repository đạt chuẩn mới ngay lập tức, nhóm có thể phải dừng mọi phát triển hoặc tạo hàng loạt ngoại lệ. Nhưng nếu giữ nguyên tất cả mã cũ vô thời hạn, chất lượng cũng không cải thiện.
+Turning on hard gates requiring the whole repository to meet modern standards overnight can halt all development or spawn endless exceptions. Yet leaving all legacy code untouched indefinitely prevents quality from improving.
 
-Một cách tiếp cận là **baseline + ratchet**.
+One approach is **baseline + ratchet**.
 
-### Baseline là gì?
+### What Is a Baseline?
 
-Baseline ghi lại tình trạng hiện tại theo một phương pháp đo và phạm vi rõ ràng:
-- Commit hoặc phiên bản nào được dùng làm mốc.
-- Công cụ và ruleset phiên bản nào.
-- Những cảnh báo nào đã tồn tại.
-- Phần mã nào được tính coverage.
-- Cách loại trừ generated code, test fixture hoặc thư mục không thuộc phạm vi.
+A baseline records the current state using a clear measurement method and scope:
+- Which commit or version serves as the milestone.
+- Which tool and ruleset versions.
+- Which warnings already exist.
+- Which code counts toward coverage.
+- How generated code, test fixtures, or out-of-scope directories are excluded.
 
-Baseline giúp phân biệt **nợ cũ** với **hồi quy mới**. Nó không tuyên bố nợ cũ là an toàn.
+A baseline separates **legacy debt** from **new regressions**. It does not declare legacy debt safe.
 
-### Ratchet là gì?
+### What Is a Ratchet?
 
-Ratchet là cách nâng chuẩn dần mà không cho tình trạng mới xấu hơn:
-- Không thêm cảnh báo mới thuộc nhóm đã chặn.
-- Phần mã mới phải đạt yêu cầu test đã chọn.
-- Khi sửa một module cũ, không làm giảm chất lượng của vùng đó.
-- Mỗi giai đoạn giảm một phần cảnh báo cũ.
-- Sau khi nợ cũ được xử lý, nâng ngưỡng hoặc mở rộng phạm vi gate.
+A ratchet raises standards incrementally while preventing new regressions:
+- Add zero new warnings in blocked categories.
+- New code must meet selected test requirements.
+- When modifying a legacy module, do not degrade quality in that area.
+- Reduce a slice of legacy warnings each phase.
+- Once legacy debt shrinks, raise thresholds or widen hard gates.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Giai đoạn | Quy tắc |
+| Phase | Rule |
 | --- | --- |
-| **Bắt đầu** | Ghi baseline cảnh báo hiện hữu; chặn một số loại lỗi mới có rủi ro cao |
-| **Mã mới** | Áp dụng test và static checks đầy đủ cho mã mới |
-| **Khi sửa mã cũ** | Không thêm lỗi mới trong vùng thay đổi; xử lý cảnh báo liên quan trực tiếp |
-| **Theo kế hoạch** | Giảm dần nhóm cảnh báo cũ theo mức rủi ro |
-| **Sau khi ổn định** | Nâng ngưỡng và mở rộng hard gate khi công cụ đáng tin |
+| **Start** | Record baseline of existing warnings; block selected high-risk new bug classes |
+| **New code** | Apply full tests and static checks to new code |
+| **Touching legacy code** | Introduce no new bugs in modified area; fix directly related warnings |
+| **Planned** | Gradually reduce old warning categories by risk level |
+| **After stabilization** | Raise thresholds and expand hard gates once tooling is trustworthy |
 
-### Rủi ro của baseline
+### Risks of Baselines
 
-- Baseline được tạo khi công cụ sai cấu hình.
-- Cảnh báo nghiêm trọng bị đưa vào danh sách “đã tồn tại” mà không đánh giá.
-- Mã cũ được miễn trừ dù đang được thay đổi nhiều.
-- Baseline không được cập nhật khi phạm vi hoặc công cụ đổi.
-- Nhóm coi “không tệ hơn” là mục tiêu cuối cùng.
+- Baseline created while tools were misconfigured.
+- Critical warnings dumped into the "existing" list without review.
+- Legacy code exempted despite heavy ongoing edits.
+- Baseline not updated when scope or tools change.
+- Team treats "no worse than before" as the final destination.
 
-**Baseline là mốc để cải thiện, không phải giấy phép bỏ qua rủi ro.** Lỗ hổng nghiêm trọng, vi phạm quyền hoặc lỗi dữ liệu vẫn phải xử lý theo mức ảnh hưởng thực tế, dù chúng đã tồn tại trước đó.
+**A baseline is a starting point for improvement, not a license to ignore risk.** Severe vulnerabilities, permission flaws, or data corruption bugs still require remediation per real impact, even if pre-existing.
 
-## 7. Đặt ngưỡng cho test và coverage
+## 7. Setting Thresholds for Tests and Coverage
 
-Coverage có thể là:
-- **Line coverage:** tỷ lệ dòng được thực thi.
-- **Branch coverage:** tỷ lệ nhánh điều khiển được thực thi.
-- **Condition coverage:** mức các điều kiện logic nhận cả giá trị đúng/sai theo cách đo của công cụ.
-- **Mutation score:** tỷ lệ mutation được test phát hiện trong tập mutation được tạo.
+Coverage can be:
+- **Line coverage:** percentage of lines executed.
+- **Branch coverage:** percentage of control branches executed.
+- **Condition coverage:** extent to which boolean conditions evaluate both true and false per tool measurement.
+- **Mutation score:** percentage of generated mutations caught by tests.
 
-Các chỉ số này cung cấp góc nhìn khác nhau; không chỉ số nào chứng minh test đã xác nhận đúng nghiệp vụ.
+These metrics offer different angles; none proves tests validate business requirements correctly.
 
-### Vì sao một tỷ lệ chung dễ gây hiểu lầm?
+### Why Can a Single Percentage Mislead?
 
-Giả sử:
-- Module A có coverage 95%, nhưng test chỉ gọi getter và không assert kết quả quan trọng.
-- Module B có coverage 75%, nhưng những nhánh tính tiền, phân quyền và trường hợp biên đều được kiểm tra tốt.
-- Module C có coverage 40% vì chứa adapter phụ thuộc hệ thống ngoài chưa được test tích hợp.
+Suppose:
+- Module A has 95% coverage, yet tests only call getters without asserting key outputs.
+- Module B has 75% coverage, yet pricing, permissions, and boundary cases are thoroughly tested.
+- Module C has 40% coverage because it contains adapters for external systems not yet integration-tested.
 
-Chỉ nhìn tỷ lệ có thể đánh giá sai thứ tự rủi ro.
+Looking solely at percentages misjudges risk priority.
 
-### Cách đặt gate coverage có lý do
+### How to Set Reasoned Coverage Gates
 
-1. Xác định **phạm vi đo**: toàn bộ module, mã mới, mã thay đổi hay package cụ thể.
-2. Xác định loại coverage nào phù hợp với rủi ro.
-3. Đặt yêu cầu test cho các nhánh nghiệp vụ quan trọng, không chỉ một tỷ lệ tổng.
-4. Dùng coverage như tín hiệu phát hiện vùng chưa chạy, không làm bằng chứng duy nhất.
-5. Theo dõi test chất lượng: assertion có ý nghĩa, test có thể phát hiện lỗi và có kiểm tra trường hợp biên.
-6. Định kỳ xem lại cách công cụ tính, exclusions và code generated.
+1. Define **measurement scope**: whole module, new code, changed code, or specific packages.
+2. Choose which coverage type matches the risk.
+3. Require tests for critical business branches, not just an aggregate ratio.
+4. Use coverage as a signal to find unexecuted code, never as sole proof.
+5. Monitor test quality: meaningful assertions, defect-catching capability, and boundary testing.
+6. Periodically review tool calculations, exclusions, and generated code.
 
-Ví dụ, nhóm có thể đặt **mức coverage tối thiểu cho phần mã mới** sau khi đo baseline và thử nghiệm trong CI. Con số 80% thường được dùng làm ví dụ trong thảo luận, nhưng **không phải ngưỡng mặc định được khuyến nghị ở đây**. Mức phù hợp phụ thuộc loại mã, độ rủi ro, công cụ và khả năng viết test có ý nghĩa.
+For instance, a team may set a **minimum coverage level on new code** after measuring baselines and piloting in CI. 80% is often cited in discussions, yet **is not recommended here as a default threshold**. The right level depends on code type, risk, tooling, and feasibility of writing meaningful tests.
 
-### Đừng tối ưu để đạt coverage bằng mọi giá
+### Do Not Optimize Coverage at All Costs
 
-Những cách làm sai:
-- Gọi một phương thức chỉ để tăng line coverage.
-- Viết test không có assertion.
-- Loại trừ mọi class khó test khỏi báo cáo.
-- Test private implementation thay vì hợp đồng.
-- Mock tất cả phụ thuộc khiến test không còn xác nhận tích hợp quan trọng.
-- Giảm phạm vi đo để tỷ lệ đẹp hơn mà không ghi rõ.
+Wrong practices:
+- Calling a method solely to bump line coverage.
+- Writing assertion-free tests.
+- Excluding every hard-to-test class from reports.
+- Testing private implementation details rather than contracts.
+- Mocking every dependency so tests no longer verify key integration.
+- Shrinking measurement scope to inflate percentages without disclosure.
 
-Một gate tốt nên khuyến khích **test có khả năng phát hiện lỗi**, không khuyến khích “đi qua dòng code”.
+A good gate should incentivize **tests capable of catching bugs**, not "stepping through lines of code."
 
-## 8. Đặt ngưỡng cho static analysis và code smells
+## 8. Setting Thresholds for Static Analysis and Code Smells
 
-Static analyzer có thể phát hiện:
-- Null dereference có khả năng xảy ra.
-- Tài nguyên không được đóng.
-- API nguy hiểm.
-- Code không thể chạy hoặc nhánh không thể tới.
-- Duplicate code theo cấu trúc mà công cụ nhận diện.
-- Complexity cao hoặc cấu trúc khó bảo trì.
-- Vi phạm quy ước.
+Static analyzers can detect:
+- Potential null dereferences.
+- Unclosed resources.
+- Dangerous APIs.
+- Unreachable code or dead branches.
+- Structural code duplication recognized by the tool.
+- High complexity or hard-to-maintain structures.
+- Convention violations.
 
-Không phải mọi cảnh báo có cùng mức nghiêm trọng.
+Not every warning carries the same severity.
 
-### Phân loại theo rủi ro
+### Classify by Risk
 
-| Nhóm | Ví dụ | Cách xử lý có thể phù hợp |
+| Group | Examples | Potentially Suitable Handling |
 | --- | --- | --- |
-| **Lỗi correctness** | Luồng có thể dùng null, đóng tài nguyên sai | Hard gate khi được xác nhận và có khả năng gây lỗi |
-| **Bảo mật** | Injection, kiểm tra quyền thiếu, secret lộ | Ưu tiên theo mức nghiêm trọng và khả năng khai thác |
-| **Độ tin cậy** | Nuốt exception, retry vô hạn, thiếu timeout | Gate theo luồng và hậu quả |
-| **Maintainability** | Complexity cao, tên khó hiểu, duplication | Có thể soft gate hoặc ratchet |
-| **Style** | Khoảng trắng, import, format | Formatter/linter tự động; thường dễ chặn vì ít mơ hồ |
+| **Correctness bugs** | Possible null usage, improper resource closing | Hard gate when confirmed and likely to cause failures |
+| **Security** | Injection, missing permission checks, exposed secrets | Prioritize by severity and exploitability |
+| **Reliability** | Swallowed exceptions, infinite retries, missing timeouts | Gate by flow and consequence |
+| **Maintainability** | High complexity, unclear naming, duplication | Soft gate or ratchet |
+| **Style** | Whitespace, imports, formatting | Automated formatter/linter; usually easy to block due to low ambiguity |
 
-Một ngưỡng như “không có cảnh báo mới mức blocker” có thể phù hợp nếu nhóm đã xác định blocker là lỗi có tác động lớn và công cụ có tỷ lệ false positive thấp. Nhưng nếu một rule thường báo sai, hard gate sẽ làm pipeline mất độ tin cậy.
+A threshold like "zero new blocker warnings" works if the team defines blockers as high-impact defects and the tool has low false positives. If a rule false-alarms often, a hard gate undermines pipeline credibility.
 
-### Đừng dùng tổng số cảnh báo đơn lẻ
+### Never Rely Solely on Total Warning Count
 
-Số cảnh báo có thể tăng vì:
-- Thêm nhiều dòng code.
-- Nâng phiên bản analyzer và phát hiện thêm pattern.
-- Mở rộng phạm vi scan.
-- Thay đổi ruleset.
-- Một cảnh báo được nhân bản trên nhiều module.
+Warning counts can rise due to:
+- Adding more lines of code.
+- Upgrading the analyzer and detecting more patterns.
+- Expanding scan scope.
+- Changing rulesets.
+- One warning duplicated across multiple modules.
 
-Nên xem **cảnh báo mới, mức nghiêm trọng, vị trí, khả năng khai thác, trạng thái baseline và tác động thực tế**. Đếm tổng số mà không phân loại có thể khiến nhóm bỏ qua lỗi nghiêm trọng giữa hàng trăm cảnh báo nhỏ.
+Look at **new warnings, severity, location, exploitability, baseline status, and real impact**. Raw totals without classification can hide severe bugs among hundreds of minor warnings.
 
-## 9. Đặt ngưỡng bảo mật theo mức rủi ro và khả năng khai thác
+## 9. Setting Security Thresholds by Risk and Exploitability
 
-Một báo cáo dependency có thể chứa nhiều CVE với mức severity khác nhau. Severity là tín hiệu quan trọng nhưng chưa đủ để quyết định tự động.
+A dependency report may list many CVEs of varying severity. Severity is an important signal, yet insufficient for automated decisions alone.
 
-Cần xem:
-- Thành phần có nằm trong **runtime path** hay chỉ là test/build tool?
-- Chức năng bị ảnh hưởng có được sử dụng không?
-- Dịch vụ có public-facing hay chỉ chạy trong mạng giới hạn?
-- Có dữ liệu nhạy cảm hoặc quyền cao trong đường thực thi?
-- Có exploit đã được công bố/khai thác không?
-- Phiên bản bị ảnh hưởng có thực sự được triển khai không?
-- Có bản vá hoặc biện pháp giảm thiểu được hỗ trợ không?
-- Nâng cấp có phá tương thích hoặc tạo rủi ro lớn hơn không?
+Examine:
+- Is the component on the **runtime path** or only in test/build tooling?
+- Is the affected functionality actually used?
+- Is the service public-facing or restricted to an internal network?
+- Are sensitive data or high privileges present on that execution path?
+- Is a public exploit known or actively exploited?
+- Is the affected version actually deployed?
+- Is a supported patch or mitigation available?
+- Does upgrading break compatibility or introduce greater risk?
 
-### Ví dụ chính sách minh họa
+### Illustrative Policy Examples
 
-- Lỗ hổng nghiêm trọng, có thể khai thác trong đường chạy public-facing: **hard gate** và quy trình xử lý khẩn cấp.
-- Lỗ hổng mức trung bình ở dependency chỉ dùng trong test, chưa có đường khai thác phù hợp: **cảnh báo có owner và deadline đánh giá**.
-- Dependency hết hỗ trợ nhưng không có lỗ hổng đã biết: **kế hoạch nâng cấp theo thời hạn**, cân nhắc khả năng tương thích.
-- Secret được phát hiện trong mã hoặc artifact: xử lý như sự cố bảo mật, thu hồi/rotate theo quy trình; không chỉ xóa dòng rồi cho qua.
+- Critical, exploitable vulnerability on a public-facing path: **hard gate** and emergency remediation workflow.
+- Medium vulnerability in a test-only dependency with no reachable exploit path: **warning with owner and assessment deadline**.
+- End-of-life dependency with no known vulnerabilities: **time-bound upgrade plan**, factoring in compatibility.
+- Secret detected in code or artifacts: treat as a security incident, revoke/rotate per procedure; never merely delete the line and pass.
 
-Đây là ví dụ về phân loại, không thay thế chính sách bảo mật của tổ chức. Không nên bỏ qua một lỗ hổng chỉ vì scanner đánh giá thấp nếu phân tích thực tế cho thấy đường khai thác nghiêm trọng.
+These are classification examples, not replacements for organizational security policies. Never ignore a vulnerability just because a scanner rates it low if real analysis reveals a severe exploit path.
 
-### Ngưỡng bảo mật không nên chỉ dựa trên CVSS
+### Security Thresholds Should Not Rely Solely on CVSS
 
-CVSS giúp mô tả mức độ nghiêm trọng theo một mô hình, nhưng **khả năng khai thác trong hệ thống cụ thể** còn phụ thuộc cấu hình, exposure, dữ liệu và quyền. Cần kết hợp severity với reachability, exploitability và tác động nghiệp vụ.
+CVSS describes severity under a general model, while **exploitability in a specific system** also depends on configuration, exposure, data, and privileges. Combine severity with reachability, exploitability, and business impact.
 
-Ngoại lệ bảo mật phải có người có thẩm quyền chấp nhận rủi ro, biện pháp bù trừ và thời hạn. Một ticket “accepted” không thể làm lỗ hổng biến mất.
+Security exceptions must have an authorized risk acceptor, compensating controls, and an expiration date. An "accepted" ticket never makes a vulnerability vanish.
 
-## 10. Đặt ngưỡng cho hiệu năng và SLO
+## 10. Setting Thresholds for Performance and SLOs
 
-Với hiệu năng, một ngưỡng chỉ có nghĩa khi **đo cùng một loại công việc trong điều kiện xác định**.
+For performance, a threshold is meaningful only when **measuring the same type of work under defined conditions**.
 
-Ví dụ mục tiêu:
-- p95 của API tra cứu đơn không vượt mức SLO.
-- p99 không xấu đi đáng kể sau thay đổi.
-- Tỷ lệ lỗi và timeout không tăng.
-- Throughput hoàn tất đạt tải mục tiêu.
-- Queue và connection wait không tăng liên tục.
-- CPU/heap/GC nằm trong ngân sách vận hành.
+Example targets:
+- Lookup API p95 stays within SLO.
+- p99 does not degrade significantly after changes.
+- Error rates and timeouts do not rise.
+- Completed throughput meets target load.
+- Queue and connection waits do not grow continuously.
+- CPU/heap/GC stay within operational budgets.
 
-### Vì sao p95 cần bối cảnh?
+### Why Does p95 Need Context?
 
-Một con số p95 thiếu các thông tin:
-- Endpoint và loại request.
-- Thời gian cửa sổ đo, số mẫu.
-- Tải đến và mức đồng thời.
-- Phân bố key/tenant/payload.
-- Warm-up, cache state và cấu hình JVM.
-- Tình trạng database và dịch vụ phụ thuộc.
-- Tỷ lệ lỗi, retry và timeout.
+A p95 number lacking context omits:
+- Endpoint and request type.
+- Measurement window duration and sample count.
+- Arrival rate and concurrency level.
+- Key/tenant/payload distribution.
+- Warm-up, cache state, and JVM settings.
+- Database and downstream service health.
+- Error, retry, and timeout rates.
 
-Nếu bài test chỉ dùng 100 request giống nhau trên cache đã warm, nó có thể không phản ánh giờ cao điểm có hot key và nhiều cache miss.
+If a test sends 100 identical requests against a warm cache, it will not reflect peak hours with hot keys and frequent cache misses.
 
-### Ví dụ gate hiệu năng
+### Performance Gate Example
 
-Giả sử endpoint xác nhận đơn có SLO p95 là 300 ms trong workload đã được định nghĩa. Gate cho một thay đổi ảnh hưởng luồng đó có thể yêu cầu:
-- Bộ tải tạo đủ request theo mô hình đã thống nhất.
-- Lượng mẫu tối thiểu đủ để phân vị có ý nghĩa.
-- p95 không vượt 300 ms.
-- p99 không vượt guardrail riêng.
-- Error rate và timeout không vượt ngân sách.
-- Không có queue tăng liên tục khi tải ổn định.
+Suppose an order-confirmation endpoint has a 300 ms p95 SLO under a defined workload. A gate for changes touching that flow could require:
+- Load generator produces enough requests following the agreed model.
+- Minimum sample count sufficient for meaningful percentiles.
+- p95 does not exceed 300 ms.
+- p99 does not breach its own guardrail.
+- Error rate and timeouts stay within budget.
+- No unbounded queue growth under steady load.
 
-**300 ms là số minh họa**, không phải chuẩn chung. SLO phải xuất phát từ trải nghiệm người dùng, phụ thuộc và khả năng vận hành.
+**300 ms is an illustrative figure**, not a universal standard. SLOs must stem from user experience, dependencies, and operational capacity.
 
-### Không kết luận từ một lần đo nhiễu
+### Do Not Conclude from Noisy Single Measurements
 
-Nếu p95 thay đổi vài mili giây nhưng độ biến thiên giữa các lần chạy lớn hơn mức chênh, chưa đủ bằng chứng để chặn hoặc cho qua. Có thể cần:
-- Chạy lặp trong môi trường ổn định.
-- Tăng lượng mẫu.
-- So sánh cùng baseline.
-- Tách nhóm request.
-- Xác định khoảng tin cậy hoặc mức biến thiên thực tế phù hợp với công cụ.
+If p95 shifts by a few milliseconds while run-to-run variance exceeds the delta, evidence is insufficient to block or pass. You may need to:
+- Run repeated trials in a stable environment.
+- Increase sample size.
+- Compare against the same baseline.
+- Segment request groups.
+- Determine confidence intervals or practical variance bounds suited to tooling.
 
-Không nên biến một benchmark không ổn định thành hard gate chỉ để pipeline có vẻ nghiêm ngặt.
+Never turn an unstable benchmark into a hard gate merely to make the pipeline look strict.
 
-## 11. Đặt ngưỡng cho độ tin cậy và khả năng phục hồi
+## 11. Setting Thresholds for Reliability and Resilience
 
-Một hệ thống có thể vượt test chức năng nhưng vẫn thiếu khả năng xử lý lỗi phụ thuộc.
+A system can pass functional tests yet lack resilience when dependencies fail.
 
-Các gate có thể liên quan tới:
-- Timeout cho mọi lời gọi ngoài quan trọng.
-- Retry có giới hạn và phù hợp idempotency.
-- Không retry vô hạn khi dịch vụ đang quá tải.
-- Có giới hạn queue/concurrency.
-- Có hành vi từ chối hoặc fallback được định nghĩa.
-- Có backup, restore hoặc replay được kiểm chứng với dữ liệu cần bảo vệ.
-- Migration có chiến lược rollback hoặc forward-fix.
-- Cảnh báo vận hành có owner và runbook.
+Gates may cover:
+- Timeouts on all critical external calls.
+- Bounded retries aligned with idempotency.
+- No unbounded retries when downstream services are overloaded.
+- Bounded queues and concurrency limits.
+- Defined rejection or fallback behavior.
+- Verified backup, restore, or replay for protected data.
+- Migrations with rollback or forward-fix strategies.
+- Operational alerts with owners and runbooks.
 
-### SLO và error budget
+### SLOs and Error Budgets
 
-**SLO (Service Level Objective)** là mục tiêu chất lượng dịch vụ trong một cửa sổ đo, ví dụ tỷ lệ request thành công hoặc độ trễ. **Error budget** biểu diễn phần lỗi/không đáp ứng được phép xảy ra theo SLO trong khoảng thời gian đó.
+An **SLO (Service Level Objective)** is a service quality target over a measurement window, such as request success rate or latency. An **error budget** represents the allowable portion of errors or SLO misses during that window.
 
-Nếu một dịch vụ có SLO availability 99,9%, error budget phản ánh phần thời gian hoặc request không đạt mục tiêu theo định nghĩa cụ thể. Khi budget bị tiêu thụ nhanh, nhóm có thể:
-- Tạm giảm tốc độ phát hành thay đổi rủi ro.
-- Ưu tiên reliability work.
-- Điều tra nguyên nhân sự cố.
-- Tăng cường kiểm thử và rollout có kiểm soát.
+If a service has a 99.9% availability SLO, the error budget reflects the fraction of time or requests allowed to miss the target as specifically defined. When the budget burns fast, the team can:
+- Temporarily slow down releasing risky changes.
+- Prioritize reliability engineering work.
+- Investigate incident root causes.
+- Strengthen testing and controlled rollouts.
 
-Không nên lấy một SLO availability duy nhất làm gate cho mọi thay đổi. Một thay đổi chỉ sửa nội dung tài liệu không có cùng rủi ro với thay đổi connection pool hoặc retry policy. Gate cần **liên hệ với blast radius của thay đổi**.
+Do not apply a single availability SLO as a uniform gate for every change. Editing documentation does not carry the same risk as modifying connection pools or retry policies. Gates should **correspond to the change's blast radius**.
 
-## 12. Đặt ngưỡng cho maintainability mà không biến nó thành cuộc thi điểm số
+## 12. Setting Maintainability Thresholds Without Turning It into a Score Contest
 
-Maintainability khó đo bằng một con số duy nhất. Một số tín hiệu có thể hỗ trợ:
-- Số cảnh báo mới thuộc nhóm có rủi ro.
-- Độ phức tạp của phần mã thay đổi.
-- Số module phụ thuộc trực tiếp vào chi tiết nội bộ.
-- Mức độ lặp tri thức phải sửa cùng nhau.
-- Khả năng test một quy tắc mà không dựng toàn bộ hạ tầng.
-- Thời gian build/test và độ ổn định của CI.
-- Số lần sửa hồi quy trong cùng khu vực.
+Maintainability is hard to measure with a single number. Helpful signals include:
+- New warnings in risk-bearing categories.
+- Complexity of modified code.
+- Count of modules depending directly on internal details.
+- Knowledge duplication that must change together.
+- Ability to test a rule without booting full infrastructure.
+- Build/test duration and CI stability.
+- Count of regression fixes in the same area.
 
-### Dùng ngưỡng như hàng rào, không phải định nghĩa chất lượng
+### Use Thresholds as Guardrails, Not Definitions of Quality
 
-Ví dụ, nhóm có thể chọn:
-- Không thêm dependency vòng mới.
-- Không tăng số cảnh báo blocker.
-- Không đưa logic nghiệp vụ mới vào package hạ tầng.
-- Không thêm public API không có hợp đồng hoặc tài liệu phù hợp.
-- Không để một thay đổi nhỏ làm sửa nhiều module ngoài phạm vi mà không giải thích.
+For example, teams may choose:
+- Zero new cyclic dependencies.
+- Zero increase in blocker warnings.
+- No new business logic inside infrastructure packages.
+- No new public APIs lacking contracts or appropriate docs.
+- No small change modifying many unrelated modules without explanation.
 
-Các điều kiện này thường diễn đạt **nguyên tắc kiến trúc** rõ hơn một con số complexity chung.
+These rules often express **architectural principles** more clearly than a generic complexity number.
 
-### Khi complexity vượt ngưỡng
+### When Complexity Exceeds a Threshold
 
-Nếu một phương thức có complexity cao, đừng tự động tách nó thành nhiều hàm. Hãy hỏi:
-- Các nhánh có đại diện cho các quy tắc nghiệp vụ độc lập không?
-- Có thể lập bảng quyết định để xác nhận tính đầy đủ không?
-- Có trạng thái ngầm hoặc boolean flag làm thay đổi nhiều nhánh không?
-- Tách hàm có giảm số giả định cần giữ trong đầu không?
-- Có thể test nhánh quan trọng độc lập không?
+If a method has high complexity, do not mechanically split it into many tiny functions. Ask:
+- Do the branches represent independent business rules?
+- Can a decision table verify completeness?
+- Is hidden state or a boolean flag altering multiple branches?
+- Does splitting functions reduce the assumptions needed in working memory?
+- Can critical branches be tested independently?
 
-Ngưỡng complexity nên là **tín hiệu yêu cầu review**, trừ khi nhóm đã xác định một phạm vi rất cụ thể mà mức vượt thực sự có liên hệ với rủi ro.
+Complexity thresholds should serve as **review triggers**, unless the team has identified a very specific scope where exceeding them truly correlates with risk.
 
-## 13. Áp dụng ngưỡng theo phạm vi thay đổi
+## 13. Applying Thresholds by Change Scope
 
-Một thay đổi nhỏ và một thay đổi có blast radius lớn không cần cùng tập gate.
+A minor edit and a wide blast-radius change do not need the same gate set.
 
-| Loại thay đổi | Gate thường cần xem xét |
+| Change Type | Gates Typically Worth Considering |
 | --- | --- |
-| **Sửa văn bản hoặc comment** | Format, lint cơ bản; không cần load test nếu không ảnh hưởng runtime |
-| **Thay đổi logic thuần** | Unit test, static analysis, trường hợp biên |
-| **Thay đổi API public** | Contract/serialization test, compatibility/versioning, security |
-| **Thay đổi schema/database** | Migration, backup/rollback, integration test, đối soát dữ liệu |
-| **Thay đổi authentication/authorization** | Test quyền theo chủ thể/tài nguyên, security review, audit |
-| **Thay đổi transaction hoặc đồng thời** | Integration/concurrency test, idempotency, lock và rollback |
-| **Thay đổi hot path hiệu năng** | Benchmark/load test đúng workload, p95/p99, tài nguyên |
-| **Nâng dependency nền tảng** | Compatibility test, security scan, smoke/integration test |
-| **Thay đổi pipeline/deployment** | Kiểm tra artifact, cấu hình, rollout, rollback và quyền triển khai |
+| **Text or comment edits** | Basic formatting, lint; no load tests if runtime is unaffected |
+| **Pure logic changes** | Unit tests, static analysis, boundary cases |
+| **Public API changes** | Contract/serialization tests, compatibility/versioning, security |
+| **Schema/database changes** | Migration, backup/rollback, integration tests, data reconciliation |
+| **Authentication/authorization changes** | Role/resource permission tests, security review, auditing |
+| **Transaction or concurrency changes** | Integration/concurrency tests, idempotency, locking, and rollback |
+| **Performance hot-path changes** | Workload-matched benchmarks/load tests, p95/p99, resource usage |
+| **Platform dependency upgrades** | Compatibility tests, security scans, smoke/integration tests |
+| **Pipeline/deployment changes** | Artifact, config, rollout, rollback, and deployment permission checks |
 
-Không nên chỉ dựa vào danh sách file để xác định rủi ro. Một thay đổi một dòng trong hàm kiểm tra quyền có thể rất quan trọng; một thay đổi hàng trăm dòng generated code có thể không thay đổi logic thủ công. Cần phân loại theo **hành vi và ranh giới bị tác động**.
+Do not rely solely on file paths to assess risk. A one-line edit in an authorization check can be critical; hundreds of lines of regenerated code might leave hand-written logic untouched. Classify by **affected behavior and boundaries**.
 
-### Gate theo module và luồng nghiệp vụ
+### Gates by Module and Business Domain
 
-Có thể áp dụng một số gate chung toàn repository và thêm gate theo miền:
-- Module tính tiền: test làm tròn, currency, trường hợp biên.
-- Module bảo mật: kiểm tra quyền, secret, dependency và audit.
-- Module báo cáo: giới hạn dữ liệu, tính đầy đủ, thời gian xử lý.
-- Module tích hợp: contract, timeout, retry và schema.
-- Thư viện dùng chung: tương thích API và kiểm thử consumer.
+Apply repository-wide baseline gates alongside domain-specific gates:
+- Billing module: rounding, currency, and boundary tests.
+- Security module: permission, secret, dependency, and audit checks.
+- Reporting module: data bounds, completeness, execution duration.
+- Integration module: contracts, timeouts, retries, and schemas.
+- Shared libraries: API compatibility and consumer testing.
 
-Không nên sao chép một cấu hình khổng lồ cho mọi module nếu rủi ro khác nhau. Nhưng cũng không nên tạo quá nhiều ngoại lệ khiến không ai hiểu pipeline đang bảo vệ điều gì.
+Avoid copying a massive configuration across every module when risks differ. Equally, avoid creating so many special exceptions that nobody understands what the pipeline actually protects.
 
-## 14. Gate trong các giai đoạn của pipeline
+## 14. Gates Across Pipeline Stages
 
-Cổng chất lượng có thể được phân bố theo vòng đời:
+Quality gates can be distributed across the lifecycle:
 
 ~~~mermaid
 flowchart TD
@@ -519,57 +519,57 @@ flowchart TD
     G --> B
 ~~~
 
-### Local development
+### Local Development
 
-Mục tiêu là phản hồi nhanh:
+Goal is fast feedback:
 - Formatter.
 - Compile.
-- Unit test nhỏ.
-- Lint nhanh.
-- Kiểm tra secret cơ bản.
+- Small unit tests.
+- Fast lint.
+- Basic secret checks.
 
-Không nên yêu cầu mọi kiểm tra tải kéo dài hàng giờ trên máy lập trình viên.
+Do not require hours-long load tests on developer machines.
 
-### Pull request
+### Pull Request
 
-Mục tiêu là phát hiện sớm lỗi do thay đổi:
-- Build và test bắt buộc.
-- Static analysis theo phạm vi.
-- Test contract cho API bị ảnh hưởng.
-- Kiểm tra migration hoặc dependency.
-- Review bắt buộc với khu vực rủi ro cao.
+Goal is catching change-induced defects early:
+- Mandatory builds and tests.
+- Scoped static analysis.
+- Contract tests for affected APIs.
+- Migration or dependency checks.
+- Mandatory review for high-risk areas.
 
-### Main branch và staging
+### Main Branch and Staging
 
-Có thể chạy:
-- Integration test với database hoặc dịch vụ phụ thuộc phù hợp.
-- Test migration từ schema hiện tại.
-- Security scan đầy đủ hơn.
-- Smoke test và test luồng nghiệp vụ chính.
-- Performance test theo lịch hoặc khi thay đổi hot path.
+Can run:
+- Integration tests against matching databases or dependent services.
+- Migration tests from current schemas.
+- Deeper security scans.
+- Smoke tests and core business journey tests.
+- Performance tests on schedule or when hot paths change.
 
-### Production rollout
+### Production Rollout
 
-Không chỉ dựa vào CI:
-- Canary hoặc rollout từng phần.
-- Theo dõi error rate, latency, saturation.
-- Health checks và khả năng rollback.
-- Feature flag cho thay đổi có thể tách.
-- Dừng rollout khi guardrail vi phạm.
+Do not rely only on CI:
+- Canary or incremental rollout.
+- Monitor error rate, latency, saturation.
+- Health checks and rollback readiness.
+- Feature flags for decouplable changes.
+- Halt rollout when guardrails are violated.
 
-### Sau triển khai
+### Post-Deployment
 
-Metric production có thể cho thấy ngưỡng trước đó không còn phù hợp. Cần:
-- So sánh với SLO và baseline.
-- Xem phân bố theo endpoint/tenant.
-- Đánh giá false positive/negative của gate.
-- Cập nhật quy tắc khi có bằng chứng mới.
+Production metrics may show prior thresholds no longer hold. Do:
+- Compare against SLOs and baselines.
+- Inspect distributions by endpoint/tenant.
+- Evaluate gate false positives/negatives.
+- Update rules when new evidence emerges.
 
-**Quality gate là một vòng phản hồi**, không phải bộ luật viết một lần rồi giữ mãi.
+**A quality gate is a feedback loop**, not a static rulebook written once and frozen forever.
 
-## 15. Ví dụ cấu hình một quality gate có ngữ cảnh
+## 15. Example Contextual Quality Gate Configuration
 
-Đoạn dưới đây là **pseudo-configuration để minh họa ý tưởng**, không phải schema hợp lệ cho một CI provider cụ thể:
+The snippet below is **pseudo-configuration to illustrate the idea**, not valid schema for any specific CI provider:
 
 ~~~yaml
 qualityGates:
@@ -627,29 +627,29 @@ qualityGates:
         - criticalHealthCheckFailure
 ~~~
 
-Các giá trị **project-defined** phải được xác định bằng dữ liệu và chính sách thật. Tên trường **scope**, **failureAction** và cấu trúc YAML trên chỉ nhằm giúp diễn đạt quyết định; không được sao chép nguyên văn rồi kỳ vọng một công cụ tự hiểu.
+**project-defined** values must be determined using real data and policy. Field names like **scope**, **failureAction**, and the YAML layout only help express decisions; never copy them verbatim expecting a tool to parse them.
 
-### Vì sao coverage để ở mức signal trong ví dụ?
+### Why Is Coverage Set as a Signal in This Example?
 
-Bởi vì coverage là chỉ số gián tiếp. Nhóm có thể nâng nó thành hard gate khi:
-- Phạm vi đo ổn định.
-- Loại trừ đã được quản lý.
-- Mã mới có tiêu chí rõ.
-- Test có assertion và chất lượng phù hợp.
-- Gate không tạo động lực viết test hình thức.
+Because coverage is an indirect metric. A team might promote it to a hard gate when:
+- Measurement scope is stable.
+- Exclusions are governed.
+- New code has clear criteria.
+- Tests have strong assertions and quality.
+- The gate does not incentivize superficial tests.
 
-Một gate có thể **block theo việc thiếu test cho nhánh nghiệp vụ bắt buộc** trong khi coverage tổng vẫn là warning. Điều này thường gắn với rủi ro trực tiếp hơn.
+A gate can **block on missing tests for mandatory business branches** while keeping aggregate coverage as a warning. This ties more directly to real risk.
 
-## 16. Ví dụ Java 17: quyết định gate hiệu năng với dữ liệu đo đủ mẫu
+## 16. Java 17 Example: Performance Gate Decision with Sufficient Sample Data
 
-Một gate không nên chỉ so p95 với một con số. Nó cần biết **đo đúng endpoint/workload**, có đủ mẫu và guardrail liên quan.
+A gate should not merely compare p95 against a number. It needs to know it is **measuring the right endpoint/workload**, with sufficient samples and relevant guardrails.
 
-Ví dụ dưới đây mô hình hóa một phần nhỏ của quyết định:
+The example below models a small slice of that decision:
 
-- p95 phải không vượt **300 ms** trong workload được chỉ định.
-- Cần ít nhất **1.000 mẫu** trước khi đưa ra kết luận.
-- Nếu thiếu mẫu, kết quả là **INSUFFICIENT_DATA**, không tự coi là PASS.
-- Ví dụ không thay thế đánh giá p99, error rate và saturation ở pipeline đầy đủ.
+- p95 must not exceed **300 ms** under the specified workload.
+- At least **1,000 samples** are needed before concluding.
+- If samples are lacking, the result is **INSUFFICIENT_DATA**, never auto-treated as PASS.
+- The example does not replace evaluating p99, error rate, and saturation in a full pipeline.
 
 ~~~java
 import java.time.Duration;
@@ -698,15 +698,15 @@ record LatencyGatePolicy(
 }
 ~~~
 
-**Điểm cần chú ý:**
-- **Duration** làm rõ đơn vị thời gian, tránh một số nguyên không biết là millisecond hay microsecond.
-- Policy chứa cả **ngưỡng** và **mức dữ liệu tối thiểu**.
-- Thiếu mẫu là trạng thái riêng để pipeline yêu cầu chạy lại hoặc bổ sung bằng chứng.
-- So sánh p95 với ngưỡng không dùng số thực gần đúng.
+**Key points:**
+- **Duration** makes time units explicit, avoiding an ambiguous integer that could be milliseconds or microseconds.
+- The policy holds both the **threshold** and **minimum data level**.
+- Insufficient samples produce a distinct state so the pipeline requests re-running or gathering more evidence.
+- Comparing p95 against the threshold avoids floating-point approximations.
 
-Trong hệ thống thật, sampleCount phải đếm mẫu **đúng endpoint, đúng cửa sổ, đúng workload và đúng giai đoạn đo**. Một nghìn request rất nhẹ không đại diện cho một nghìn request có payload lớn hoặc hot key.
+In a real system, `sampleCount` must count samples from the **exact endpoint, window, workload, and measurement phase**. A thousand trivial requests do not represent a thousand requests with heavy payloads or hot keys.
 
-### Unit test cho chính sách gate
+### Unit Tests for the Gate Policy
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -754,375 +754,375 @@ class LatencyGatePolicyTest {
 }
 ~~~
 
-Các test bảo vệ logic so sánh và điều kiện mẫu của ví dụ. Chúng **không chứng minh hệ thống load test thu thập p95 chính xác**, không xác nhận workload đại diện và không kiểm tra p99/error rate. Những phần đó cần integration với công cụ đo và pipeline thực.
+These tests guard comparison logic and sample-count conditions in the example. They **do not prove the load-test harness collects p95 accurately**, verify representative workloads, or check p99/error rates. Those require integration with measurement tools and real pipelines.
 
-**Đừng nhầm test cho code quyết định gate với bằng chứng gate đang đo hệ thống đúng.** Cả hai đều cần thiết nếu tự xây một cơ chế gate.
+**Do not confuse unit-testing gate decision code with evidence that the gate measures the real system accurately.** Both are needed if building custom gate mechanisms.
 
-## 17. Ngoại lệ: có thể có, nhưng phải kiểm soát
+## 17. Exceptions: Permissible, Yet Controlled
 
-Một cổng cứng đôi khi gặp trường hợp đặc biệt:
-- Scanner báo false positive đã được xác minh.
-- Dependency chưa có bản vá tương thích.
-- Một module legacy cần thời gian để đạt ngưỡng mới.
-- Một test tích hợp phụ thuộc môi trường ngoài đang gián đoạn.
-- Một thay đổi khẩn cấp cần đi theo quy trình break-glass.
+A hard gate occasionally encounters special cases:
+- Scanner reports a verified false positive.
+- A dependency lacks a compatible patch yet.
+- A legacy module needs time to reach a new threshold.
+- An integration test relying on an external environment suffers an outage.
+- An urgent change must follow a break-glass workflow.
 
-Không nên cấm mọi ngoại lệ; cũng không nên có nút **bypass** không lưu dấu vết.
+Do not forbid all exceptions; equally, never provide an untracked **bypass** button.
 
-### Một ngoại lệ có trách nhiệm cần gì?
+### What Does a Responsible Exception Require?
 
-1. **Phạm vi chính xác:** rule nào, artifact nào, môi trường nào.
-2. **Lý do:** vì sao không thể đáp ứng ngay.
-3. **Bằng chứng:** false positive, phân tích rủi ro hoặc sự cố môi trường.
-4. **Người có thẩm quyền chấp nhận:** không để tác giả tự miễn trừ rủi ro vượt quyền.
-5. **Biện pháp bù trừ:** test bổ sung, giới hạn rollout, monitoring, feature flag, kiểm tra thủ công.
-6. **Thời hạn hết hiệu lực:** ngoại lệ tự hết hạn hoặc phải được xem xét lại.
-7. **Trigger thu hồi:** điều kiện khiến không được tiếp tục bypass.
-8. **Ticket/ADR liên quan:** để truy nguyên và lên kế hoạch xử lý.
+1. **Exact scope:** which rule, which artifact, which environment.
+2. **Rationale:** why it cannot be met immediately.
+3. **Evidence:** false-positive trace, risk analysis, or environment incident.
+4. **Authorized acceptor:** never let authors self-exempt beyond their authority.
+5. **Compensating measures:** extra tests, limited rollout, monitoring, feature flags, manual checks.
+6. **Expiration date:** exception auto-expires or requires re-review.
+7. **Revocation trigger:** conditions terminating the bypass early.
+8. **Related ticket/ADR:** for traceability and remediation planning.
 
-### Ngoại lệ không nên biến thành baseline vĩnh viễn
+### Exceptions Must Not Become a Permanent Baseline
 
-Nếu cùng một rule bị bypass ở mọi release, đó có thể là dấu hiệu:
-- Rule không phù hợp hoặc cấu hình sai.
-- Công cụ có quá nhiều false positive.
-- Ngưỡng không dựa trên rủi ro.
-- Nhóm thiếu năng lực xử lý cảnh báo.
-- Một nợ kỹ thuật đang bị che giấu.
+If the same rule gets bypassed on every release, it signals:
+- Misfit rule or bad configuration.
+- Tool has too many false positives.
+- Threshold not grounded in risk.
+- Team lacks capacity to handle alerts.
+- Hidden technical debt accumulating.
 
-Cần xem lại chính sách gate, không chỉ gia hạn ngoại lệ liên tục.
+Revisit the gate policy rather than perpetually renewing exceptions.
 
-### Break-glass cho thay đổi khẩn cấp
+### Break-Glass for Urgent Changes
 
-Quy trình khẩn cấp có thể cho phép một số bước được thực hiện sau, nhưng cần:
-- Người phê duyệt theo thẩm quyền.
-- Ghi nhận lý do và phạm vi.
-- Giới hạn blast radius.
-- Theo dõi sau triển khai.
-- Hạn chót hoàn tất kiểm tra bị bỏ qua.
-- Review hậu sự kiện.
+An emergency process may defer certain checks, provided it includes:
+- Authorized approver.
+- Recorded rationale and scope.
+- Limited blast radius.
+- Post-deployment monitoring.
+- Deadline to complete skipped checks.
+- Post-incident review.
 
-**Khẩn cấp không có nghĩa bỏ mọi kiểm soát**; nó thay đổi thứ tự và cơ chế phê duyệt để phản ứng nhanh mà vẫn truy nguyên được.
+**Urgency does not mean dropping all controls**; it reorders steps and approval mechanisms for fast response while keeping traceability.
 
-## 18. False positive, false negative và độ tin cậy của gate
+## 18. False Positives, False Negatives, and Gate Trustworthiness
 
-Một quality gate có giá trị khi kết quả của nó đủ đáng tin.
+A quality gate is valuable only when its outcomes are trustworthy enough.
 
-### False positive
+### False Positive
 
-Gate báo FAIL nhưng thay đổi thực tế không vi phạm điều kiện cần bảo vệ.
+The gate reports FAIL when the change does not actually violate the condition being protected.
 
-Ví dụ:
-- Scanner nhận diện một dependency không nằm trong runtime path như một rủi ro khai thác trực tiếp.
-- Test thất bại do môi trường tạm thời, không do thay đổi.
-- Metric hiệu năng có quá ít mẫu.
-- Analyzer không hiểu framework hoặc code generated.
+Examples:
+- Scanner flags a non-runtime dependency as a direct exploitable risk.
+- Test fails due to a transient environment issue, not the change.
+- Performance metric has too few samples.
+- Analyzer misunderstands a framework or generated code.
 
-Hậu quả: pipeline bị chặn không cần thiết, người phát triển mất thời gian và có thể hình thành thói quen bypass.
+Consequence: pipelines block needlessly, developers waste time, and bypass habits form.
 
-### False negative
+### False Negative
 
-Gate PASS nhưng rủi ro thực tế vẫn tồn tại.
+The gate reports PASS while real risk remains.
 
-Ví dụ:
-- Coverage cao nhưng test không assert kết quả quan trọng.
-- Security scan không mô hình hóa đường khai thác qua cấu hình runtime.
-- Unit test dùng mock nên bỏ sót lỗi transaction/database.
-- Performance test dùng dữ liệu đều, bỏ qua hot tenant.
-- Contract test chỉ kiểm tra schema nhưng bỏ sót ngữ nghĩa của trường.
+Examples:
+- High coverage yet tests fail to assert critical outputs.
+- Security scan does not model exploit paths through runtime config.
+- Mocked unit tests miss transaction/database bugs.
+- Performance tests use uniform data, missing hot tenants.
+- Contract tests check schema only while missing field semantics.
 
-Hậu quả: nhóm có cảm giác an toàn giả.
+Consequence: teams gain a false sense of security.
 
-### Cách cải thiện độ tin cậy
+### How to Improve Reliability
 
-- Định kỳ đo false positive và false negative qua review kết quả.
-- Cập nhật công cụ, ruleset và model dependency.
-- Kiểm tra test flakiness và độ ổn định môi trường.
-- Đảm bảo dữ liệu thử đại diện cho tải và phân bố thật.
-- Dùng nhiều lớp kiểm tra cho rủi ro có hậu quả cao.
-- Không gộp tất cả loại lỗi vào một trạng thái PASS/FAIL không giải thích.
-- Lưu lý do gate thất bại và đường xử lý cụ thể.
+- Periodically measure false positives and false negatives via outcome reviews.
+- Update tools, rulesets, and dependency models.
+- Monitor test flakiness and environment stability.
+- Ensure test data represents real load and distributions.
+- Use defense-in-depth checks for high-consequence risks.
+- Never collapse all failure modes into an unexplained PASS/FAIL status.
+- Record failure reasons and concrete remediation paths.
 
-Một gate báo **INSUFFICIENT_DATA** khác với **FAIL**. Một test thất bại do assertion khác với test không thể khởi tạo vì database test environment ngừng hoạt động. Phân loại chính xác giúp nhóm hành động đúng.
+A gate reporting **INSUFFICIENT_DATA** differs from **FAIL**. An assertion failure differs from a test unable to start because the test DB environment is down. Accurate classification enables the right response.
 
-## 19. Tránh gaming the metric
+## 19. Avoiding Gaming the Metric
 
-Khi một chỉ số trở thành mục tiêu bắt buộc, nhóm có thể vô tình hoặc cố ý tối ưu nó thay vì chất lượng thật.
+When a metric becomes a mandatory target, teams may inadvertently or deliberately optimize the number rather than real quality.
 
-| Ngưỡng bị theo đuổi | Hành vi có thể xuất hiện | Guardrail cần thêm |
+| Chased Threshold | Behavior That May Emerge | Guardrail to Add |
 | --- | --- | --- |
-| Coverage tối thiểu | Test không assertion, loại trừ file khó test | Review chất lượng test, nhánh nghiệp vụ và mutation khi phù hợp |
-| Không có cảnh báo mới | Suppress hàng loạt, tắt rule | Theo dõi suppression, owner và expiry |
-| p95 dưới ngưỡng | Chỉ đo request nhẹ hoặc loại timeout khỏi mẫu | Workload đại diện, error rate, p99 và sample completeness |
-| Build dưới 5 phút | Bỏ test hoặc giảm kiểm tra | Phân tầng pipeline, kiểm tra bắt buộc vẫn chạy trước release |
-| Complexity thấp | Chuyển nhánh sang nhiều lớp hoặc cấu hình khó hiểu | Review độ phức tạp toàn luồng và khả năng truy vết |
-| Không có dependency CVE | Nâng version bất chấp tương thích hoặc bỏ dependency scan | Đánh giá exploitability, regression và version support |
-| Không tăng số dòng lặp | Gộp hai chính sách khác nhau vào abstraction chung | Review cùng lý do thay đổi và ranh giới sở hữu |
+| Minimum coverage | Assertion-free tests, excluding hard-to-test files | Review test quality, business branches, and mutation when suitable |
+| Zero new warnings | Bulk suppressions, disabling rules | Track suppressions, owners, and expirations |
+| p95 below limit | Measuring only light requests or dropping timeouts from samples | Representative workloads, error rate, p99, and sample completeness |
+| Build under 5 minutes | Dropping tests or trimming checks | Tier pipelines, keep required checks pre-release |
+| Low complexity | Pushing branches into extra layers or obscure config | Review end-to-end flow complexity and traceability |
+| Zero dependency CVEs | Blindly upgrading versions regardless of compatibility or dropping scans | Assess exploitability, regressions, and version support |
+| No added code duplication | Merging two unrelated policies into a shared abstraction | Review shared reasons to change and ownership boundaries |
 
-Một chỉ số chỉ nên làm gate khi nhóm có thể giải thích **hành vi nào nó khuyến khích** và **cách nó có thể bị tối ưu sai**. Hãy thêm guardrail cho những cách làm có thể khiến metric đẹp nhưng hệ thống tệ hơn.
+A metric should gate only when the team can explain **what behavior it incentivizes** and **how it might be gamed**. Add guardrails against tactics that make metrics look pretty while making the system worse.
 
-## 20. Đánh giá ngưỡng theo thời gian
+## 20. Reviewing Thresholds Over Time
 
-Ngưỡng được chọn hôm nay có thể không còn phù hợp sau:
-- Lưu lượng tăng gấp nhiều lần.
-- Sản phẩm mở thêm khu vực hoặc loại khách.
-- Thay database hoặc nền tảng.
-- Thay đổi SLO.
-- Công cụ phân tích được nâng cấp.
-- Một loại sự cố mới xuất hiện.
-- Module legacy được refactor và baseline cũ không còn ý nghĩa.
-- Một API trở thành public hoặc xử lý dữ liệu nhạy cảm hơn.
+Thresholds chosen today may stop fitting after:
+- Traffic multiplies severalfold.
+- Product expands to new regions or customer tiers.
+- Database or platform changes.
+- SLOs change.
+- Analysis tools upgrade.
+- A new class of incident occurs.
+- Legacy modules get refactored and old baselines lose meaning.
+- An internal API becomes public or handles more sensitive data.
 
-### Lịch xem xét và sự kiện kích hoạt
+### Review Cadence and Triggers
 
-Có thể xem lại:
-- Theo chu kỳ, ví dụ mỗi quý.
-- Sau sự cố liên quan đến loại rủi ro gate đang bảo vệ.
-- Khi SLO hoặc hợp đồng khách hàng đổi.
-- Khi thay major version của scanner/test framework.
-- Khi tỷ lệ bypass hoặc false positive vượt mức nhóm chấp nhận.
-- Trước một đợt tăng tải hoặc rollout lớn.
+Review:
+- Periodically, such as quarterly.
+- After incidents tied to the risk class a gate protects.
+- When SLOs or customer contracts change.
+- Across major upgrades of scanners or test frameworks.
+- When bypass or false-positive rates exceed team tolerance.
+- Ahead of major traffic surges or rollouts.
 
-Không cần chờ lịch định kỳ nếu đã có bằng chứng ngưỡng sai. Ngược lại, không nên thay đổi threshold mỗi lần một build đơn lẻ có số đo bất thường.
+Do not wait for scheduled reviews when evidence already proves a threshold is wrong. Conversely, do not tweak thresholds just because a single build produced an outlier measurement.
 
-### Ai sở hữu ngưỡng?
+### Who Owns a Threshold?
 
-Một chính sách gate cần:
-- **Owner kỹ thuật:** duy trì rule và cấu hình.
-- **Owner rủi ro/nghiệp vụ:** xác nhận hậu quả và mức chấp nhận.
-- **Người vận hành:** xác nhận metric, cảnh báo và hành động khả thi.
-- **Nhóm phát triển:** cung cấp bằng chứng và phản hồi false positive/negative.
+A gate policy needs:
+- **Technical owner:** maintains rules and configuration.
+- **Risk/business owner:** confirms consequences and risk tolerance.
+- **Operators:** confirm metrics, alerts, and actionable responses.
+- **Development team:** supplies evidence and feedback on false positives/negatives.
 
-Với các điều kiện bảo mật hoặc tuân thủ, thẩm quyền chấp nhận ngoại lệ phải theo quy định tổ chức. Không nên mặc định người sửa code có thể tự phê duyệt mọi rủi ro.
+For security or compliance rules, exception approval authority must follow organizational policy. Never assume the code author can self-approve every risk.
 
-## 21. Case study: đặt gate cho dịch vụ đặt hàng
+## 21. Case Study: Setting Gates for an Ordering Service
 
-Một dịch vụ đặt hàng có ba luồng:
-- **Tra cứu sản phẩm:** nhiều request, chủ yếu đọc.
-- **Xác nhận đơn:** ít hơn nhưng ảnh hưởng tiền và tồn kho.
-- **Xuất báo cáo:** dữ liệu lớn, có thể chạy nền.
+An ordering service has three flows:
+- **Product lookup:** high request volume, read-heavy.
+- **Order confirmation:** lower volume, affects money and inventory.
+- **Report export:** heavy data, can run asynchronously.
 
-Nhóm ban đầu đề xuất một quality gate chung:
-- Coverage ít nhất 85%.
-- p95 mọi endpoint dưới 200 ms.
-- Không có cảnh báo static analysis.
-- Không có dependency warning.
+The team initially proposed one uniform quality gate:
+- Coverage at least 85%.
+- p95 across all endpoints under 200 ms.
+- Zero static analysis warnings.
+- Zero dependency warnings.
 
-### Vì sao gate ban đầu chưa hợp lý?
+### Why Was the Initial Gate Ill-Suited?
 
-**Coverage 85% cho mọi module:** Không xét mã mới hay legacy, cũng không nói test có bảo vệ tính tiền, quyền và trường hợp biên hay không.
+**85% coverage for all modules:** Ignores new vs. legacy code, and ignores whether tests protect billing, permissions, and boundary cases.
 
-**p95 dưới 200 ms cho mọi endpoint:** Báo cáo lớn có thể có hợp đồng bất đồng bộ; một ngưỡng chung không phản ánh trải nghiệm hoặc cách sử dụng.
+**p95 under 200 ms for all endpoints:** Large exports may have asynchronous contracts; a blanket threshold fails to reflect user experience or usage patterns.
 
-**Không có cảnh báo static analysis:** Một số warning có thể là style hoặc false positive, trong khi một lỗi correctness cụ thể cần ưu tiên hơn nhiều.
+**Zero static analysis warnings:** Some warnings may be stylistic or false positives, whereas a concrete correctness bug deserves much higher priority.
 
-**Không có dependency warning:** Có thể chặn vì một dependency test-only ít rủi ro hoặc bỏ sót một dependency runtime có đường khai thác thực tế.
+**Zero dependency warnings:** Might block on a low-risk test-only dependency or miss a runtime dependency with a live exploit path.
 
-### Thiết kế lại theo bối cảnh
+### Contextual Redesign
 
-| Phạm vi | Gate có thể phù hợp | Lý do |
+| Scope | Suitable Gate | Rationale |
 | --- | --- | --- |
-| Mọi PR | Build và test bắt buộc; format ổn định; không thêm lỗi correctness nghiêm trọng | Điều kiện cơ bản, dễ tái hiện |
-| Tra cứu sản phẩm | Contract test; p95/p99 theo SLO đọc; workload có hot SKU | Bảo vệ trải nghiệm và phân bố tải |
-| Xác nhận đơn | Test tính tiền/làm tròn, tồn kho đồng thời, idempotency và quyền; migration/transaction test | Hậu quả lỗi cao |
-| Xuất báo cáo | Giới hạn dữ liệu, tính đầy đủ, thời gian job, retry và khả năng tiếp tục | Luồng có workload lớn và cách phản hồi khác |
-| Dependency | Scan theo runtime reachability, severity, exploitability và owner | Ưu tiên rủi ro thật |
-| Legacy | Baseline, chặn lỗi mới và ratchet theo vùng được sửa | Cải thiện dần mà không miễn trừ nợ vĩnh viễn |
+| Every PR | Mandatory build and tests; consistent formatting; no new critical correctness bugs | Baseline hygiene, easily reproducible |
+| Product lookup | Contract tests; p95/p99 per read SLO; workload with hot SKUs | Protects experience and load distribution |
+| Order confirmation | Billing/rounding tests, concurrent inventory, idempotency, permissions; migration/transaction tests | High failure consequence |
+| Report export | Data bounds, completeness, job duration, retries, resumability | Heavy-workload flow with different response semantics |
+| Dependencies | Scan by runtime reachability, severity, exploitability, and owner | Prioritizes real risk |
+| Legacy | Baseline, block new bugs, ratchet on touched areas | Improves incrementally without permanent debt immunity |
 
-### Quyết định ngưỡng cụ thể
+### Concrete Threshold Decisions
 
-Nhóm thu thập:
-- SLO của từng endpoint.
-- Phân bố kích thước request và dữ liệu.
-- Lịch sử lỗi thanh toán và tồn kho.
-- Baseline test/coverage theo module.
-- Danh sách dependency runtime và test-only.
+The team collects:
+- Per-endpoint SLOs.
+- Request and data size distributions.
+- Historical payment and inventory defect logs.
+- Module-level test/coverage baselines.
+- Inventories of runtime vs. test-only dependencies.
 
-Sau đó nhóm mới chọn con số và hành động tương ứng. **Không có cơ sở để tự điền 85%, 200 ms hoặc zero warning** chỉ vì các con số ấy dễ nhớ.
+Only then does the team pick numbers and actions. **There was no basis for picking 85%, 200 ms, or zero warnings** merely because those numbers are easy to remember.
 
-### Bằng chứng khi review gate mới
+### Evidence When Reviewing the New Gate
 
-- Mỗi rule có owner và lý do.
-- Các con số được liên hệ với SLO hoặc baseline.
-- Luồng xác nhận đơn có hard gate cho test tính đúng đắn và quyền.
-- Performance gate chỉ chạy khi thay đổi ảnh hưởng hot path hoặc theo lịch đã thống nhất.
-- Ngoại lệ có expiry và người phê duyệt.
-- Gate báo rõ FAIL, WARN hoặc INSUFFICIENT_DATA.
-- Có lịch xem lại false positive/negative và threshold.
+- Every rule has an owner and rationale.
+- Numbers trace to SLOs or baselines.
+- Order confirmation has hard gates for correctness and authorization tests.
+- Performance gates run only on hot-path changes or agreed schedules.
+- Exceptions carry expirations and approvers.
+- Gates clearly report FAIL, WARN, or INSUFFICIENT_DATA.
+- A review schedule exists for false positives/negatives and thresholds.
 
-Kết quả là pipeline có thể ít quy tắc hơn nhưng **mỗi quy tắc bảo vệ một rủi ro có ý nghĩa**.
+The resulting pipeline may have fewer rules, yet **each rule protects a meaningful risk**.
 
-## 22. Mẫu ghi quyết định cho một ngưỡng
+## 22. Decision Record Template for a Threshold
 
-Một quality gate nên có tài liệu ngắn đủ để người khác hiểu và đánh giá lại.
+A quality gate should have concise documentation sufficient for others to understand and re-evaluate it.
 
 ~~~text
 GATE ID:
-Tên:
-Phạm vi áp dụng:
-Rủi ro/mục tiêu cần bảo vệ:
-Rule và metric:
-Nguồn dữ liệu/công cụ:
+Name:
+Applicable scope:
+Risk/goal protected:
+Rule and metric:
+Data source/tool:
 Baseline:
-Ngưỡng và cách tính:
-Cửa sổ đo / số mẫu:
-Loại gate: HARD / SOFT / INFO
-Hành động khi vượt ngưỡng:
-Owner kỹ thuật:
-Owner rủi ro/nghiệp vụ:
-Ngoại lệ được phép:
-Biện pháp bù trừ:
-Ngày xem xét lại:
-Trigger điều chỉnh:
-Bằng chứng false positive/negative:
+Threshold and calculation:
+Measurement window / sample count:
+Gate type: HARD / SOFT / INFO
+Action on breach:
+Technical owner:
+Risk/business owner:
+Permitted exceptions:
+Compensating controls:
+Next review date:
+Adjustment triggers:
+False-positive/negative evidence:
 ~~~
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~text
 GATE ID: ORDER-CONFIRM-LATENCY
-Phạm vi: API xác nhận đơn ở staging và canary
-Mục tiêu: Bảo vệ SLO p95 của luồng xác nhận
-Metric: p95 theo endpoint và workload đại diện
-Nguồn: Load test report và telemetry cùng phiên bản
-Ngưỡng: Theo SLO đã phê duyệt cho endpoint
-Guardrail: p99, error rate, DB wait, connection saturation
-Gate: HARD khi đủ mẫu và vi phạm SLO; WARN nếu thiếu mẫu
-Hành động: Dừng rollout, điều tra phân bố request và phụ thuộc
-Owner: Nhóm Orders; SRE phối hợp metric
-Xem lại: Khi SLO, workload hoặc dependency thay đổi
+Scope: Order confirmation API in staging and canary
+Goal: Protect confirmation flow p95 SLO
+Metric: Per-endpoint p95 under representative workload
+Source: Load test report and same-version telemetry
+Threshold: Per approved endpoint SLO
+Guardrails: p99, error rate, DB wait, connection saturation
+Gate: HARD when samples suffice and SLO breached; WARN if samples insufficient
+Action: Halt rollout, inspect request distribution and dependencies
+Owner: Orders team; SRE partnering on metrics
+Review: When SLO, workload, or dependencies change
 ~~~
 
-Không điền ngưỡng bằng con số không có nguồn. Nếu chính sách chưa được phê duyệt, ghi **cần xác định** và giao việc thu thập bằng chứng.
+Never fill thresholds with unsourced numbers. If policy is not yet approved, mark **to be determined** and assign evidence collection.
 
-## 23. Quy trình xây dựng hoặc điều chỉnh quality gate
+## 23. Process for Building or Adjusting a Quality Gate
 
-1. **Xác định rủi ro:** mô tả hậu quả cần ngăn, phạm vi và người bị ảnh hưởng.
-2. **Chọn tín hiệu:** tìm metric hoặc rule có liên hệ trực tiếp với rủi ro.
-3. **Thu baseline:** đo bằng công cụ và cấu hình được ghi nhận.
-4. **Chọn loại gate:** hard, soft hay informational theo hậu quả và độ tin cậy.
-5. **Đặt ngưỡng tạm thời:** dùng SLO, hợp đồng, giới hạn năng lực hoặc baseline có lý do.
-6. **Chạy thử ở chế độ quan sát:** nếu phù hợp, đánh giá false positive/negative trước khi chặn.
-7. **Xác định hành động:** ai xử lý, trong thời gian nào, có rollback hoặc exception không.
-8. **Tích hợp pipeline:** giữ feedback nhanh ở PR và các kiểm tra nặng ở giai đoạn phù hợp.
-9. **Theo dõi kết quả:** số lần fail, bypass, cảnh báo đúng/sai và tác động tới thời gian giao hàng.
-10. **Xem lại và điều chỉnh:** nâng, hạ, chuyển hard/soft hoặc bỏ gate khi bằng chứng thay đổi.
+1. **Identify risk:** describe prevented consequences, scope, and affected parties.
+2. **Select signals:** find metrics or rules directly tied to the risk.
+3. **Collect baseline:** measure with recorded tools and configuration.
+4. **Choose gate type:** hard, soft, or informational based on consequence and trustworthiness.
+5. **Set provisional threshold:** use SLOs, contracts, capacity limits, or justified baselines.
+6. **Pilot in observation mode:** where appropriate, assess false positives/negatives before blocking.
+7. **Define actions:** who responds, within what SLA, and whether rollback or exceptions apply.
+8. **Integrate into pipeline:** keep fast PR feedback and place heavy checks at suitable stages.
+9. **Monitor outcomes:** fail counts, bypasses, true/false alerts, and delivery latency impact.
+10. **Review and tune:** raise, lower, toggle hard/soft, or retire the gate as evidence changes.
 
-Không phải gate nào cũng cần chạy thử ở chế độ warning. Với điều kiện bắt buộc về bảo mật hoặc tính đúng đắn, có thể cần hard gate ngay khi rule đã được xác minh. Nhưng với metric mới và chưa ổn định, giai đoạn quan sát giúp tránh chặn sai.
+Not every gate needs a warning-only pilot. Mandatory security or correctness rules may need hard gates immediately once verified. For new, unproven metrics, observation mode prevents false blocking.
 
-## 24. Bài tập tự luyện
+## 24. Self-Practice Exercises
 
-### Bài tập 1 — Chọn ngưỡng cho hai loại dịch vụ
+### Exercise 1 — Choosing Thresholds for Two Service Types
 
-Một hệ thống có:
-- API tra cứu danh mục sản phẩm.
-- API chuyển tiền giữa hai tài khoản.
+A system has:
+- A product catalog lookup API.
+- An account-to-account money transfer API.
 
-Hãy đề xuất những gate khác nhau cho hai API về test, quyền, tính đồng thời, latency, audit và rollback. Giải thích vì sao không nên dùng cùng một ngưỡng p95 hoặc cùng một yêu cầu coverage cho mọi trường hợp.
+Propose distinct gates for the two APIs covering tests, permissions, concurrency, latency, auditing, and rollback. Explain why the same p95 threshold or coverage requirement should not apply everywhere.
 
-*Gợi ý:* Bắt đầu từ hậu quả nếu sai và hợp đồng người dùng. Chọn SLO theo trải nghiệm thật; bảo vệ số dư và quyền bằng test/invariant riêng.
+*Hint:* Start from failure consequences and user contracts. Pick SLOs from real user experience; protect balances and permissions with dedicated tests/invariants.
 
-### Bài tập 2 — Đánh giá gate coverage
+### Exercise 2 — Evaluating a Coverage Gate
 
-Một nhóm yêu cầu toàn repository có coverage tối thiểu 90%. Sau khi áp dụng, lập trình viên loại trừ nhiều package khó test và thêm test chỉ gọi getter để đạt tỷ lệ.
+A team mandates 90% minimum repository-wide coverage. Afterward, developers exclude several hard-to-test packages and add getter-only tests to hit the ratio.
 
-Hãy chỉ ra:
-- Gate đang đo điều gì?
-- Nó khuyến khích hành vi sai nào?
-- Nên dùng baseline/ratchet ra sao?
-- Những test nào cần được yêu cầu trực tiếp thay vì dựa vào tỷ lệ?
+Identify:
+- What is the gate actually measuring?
+- Which bad behaviors does it incentivize?
+- How should baselines/ratchets be applied instead?
+- Which tests should be required directly rather than relying on percentages?
 
-*Gợi ý:* Xem mã mới, nhánh nghiệp vụ quan trọng, assertion, contract và test tích hợp.
+*Hint:* Inspect new code, critical business branches, assertions, contracts, and integration tests.
 
-### Bài tập 3 — Hard hay soft?
+### Exercise 3 — Hard or Soft?
 
-Phân loại các điều kiện sau thành hard, soft hoặc informational trong một dự án cụ thể, và giải thích:
-- Build thất bại.
-- Một warning style mới.
-- Lỗ hổng nghiêm trọng có thể khai thác trên API public.
-- Coverage giảm 1% ở package legacy ít thay đổi.
-- p99 chưa đủ mẫu.
-- Migration không có kế hoạch bảo vệ dữ liệu.
-- Thời gian build tăng 10% qua một lần chạy.
+Classify these conditions as hard, soft, or informational in a concrete project and explain why:
+- Build fails.
+- A new style warning.
+- Critical exploitable vulnerability on a public API.
+- Coverage drops 1% in a rarely changed legacy package.
+- Insufficient p99 samples.
+- Migration lacks a data-protection plan.
+- Build duration rises 10% on a single run.
 
-*Gợi ý:* Không có đáp án duy nhất nếu chưa biết bối cảnh. Cần nêu mức rủi ro, độ tin cậy của tín hiệu và hành động khi fail.
+*Hint:* No single answer fits without context. State risk level, signal reliability, and failure action.
 
-### Bài tập 4 — Thiết kế ngưỡng hiệu năng
+### Exercise 4 — Designing a Performance Threshold
 
-Một endpoint có SLO p95 250 ms. Load test hiện đo 200 request trong 20 giây, chỉ dùng một tenant và cache luôn nóng. Nhóm muốn đặt hard gate p95 dưới 250 ms.
+An endpoint has a 250 ms p95 SLO. The current load test sends 200 requests over 20 seconds using one tenant and a warm cache. The team wants a hard gate at p95 under 250 ms.
 
-Hãy nêu những bằng chứng còn thiếu trước khi biến thành hard gate. Thiết kế lại workload và guardrail để tránh kết luận sai.
+List the missing evidence before making this a hard gate. Redesign the workload and guardrails to avoid wrong conclusions.
 
-*Gợi ý:* Xem sample count, phân bố tenant/key, cache miss, burst, p99, error rate và phụ thuộc.
+*Hint:* Consider sample count, tenant/key distribution, cache misses, bursts, p99, error rate, and dependencies.
 
-### Bài tập 5 — Ngoại lệ bảo mật có thời hạn
+### Exercise 5 — Time-Bound Security Exception
 
-Scanner báo một dependency mức cao. Nhóm xác minh dependency chỉ nằm trong test tooling và chưa có đường khai thác trong runtime, nhưng chưa thể nâng version vì plugin tương thích chưa sẵn sàng.
+A scanner flags a high-severity dependency. The team verifies it sits only in test tooling with no runtime exploit path, yet cannot upgrade because a compatible plugin is unavailable.
 
-Hãy viết một exception record gồm phạm vi, bằng chứng, owner, biện pháp bù trừ, expiry và trigger thu hồi. Nêu ai cần phê duyệt theo chính sách tổ chức.
+Write an exception record including scope, evidence, owner, compensating controls, expiry, and revocation trigger. Identify who must approve per organizational policy.
 
-*Gợi ý:* Không chỉ ghi “false positive”; lưu bằng chứng reachability và điều kiện đánh giá lại.
+*Hint:* Do not write just "false positive"; preserve reachability evidence and re-evaluation conditions.
 
-### Bài tập 6 — Baseline cho legacy
+### Exercise 6 — Baseline for Legacy
 
-Repository có 1.200 cảnh báo static analysis. Hãy đề xuất cách:
-- Chụp baseline có version và phạm vi.
-- Chọn nhóm lỗi mới phải chặn ngay.
-- Ngăn tăng nợ ở mã mới.
-- Xử lý cảnh báo cũ theo mức rủi ro.
-- Tránh việc baseline trở thành danh sách miễn trừ vĩnh viễn.
+A repository has 1,200 static analysis warnings. Propose how to:
+- Capture a versioned, scoped baseline.
+- Choose new bug categories to block immediately.
+- Prevent debt growth in new code.
+- Pay down old warnings by risk level.
+- Prevent the baseline from becoming a permanent exemption list.
 
-### Bài tập 7 — Ngưỡng bị gaming
+### Exercise 7 — Gamed Threshold
 
-Sau khi áp dụng gate “không tăng số cảnh báo”, nhóm bắt đầu suppress warning ở những nơi khó sửa. Số cảnh báo vẫn bằng baseline nhưng chất lượng giảm.
+After enabling a "zero increase in warnings" gate, a team begins suppressing warnings in hard-to-fix areas. Warning counts stay equal to baseline while quality degrades.
 
-Hãy đề xuất metric hoặc review nào có thể phát hiện xu hướng này, cách kiểm soát suppression và khi nào cần thay đổi chính sách gate.
+Propose metrics or reviews to detect this trend, ways to govern suppressions, and when to revise gate policy.
 
-### Bài tập 8 — Viết quality gate decision record
+### Exercise 8 — Write a Quality Gate Decision Record
 
-Chọn một rủi ro thực tế trong dự án học tập, chẳng hạn migration database, API compatibility hoặc N+1 query. Viết một quyết định gồm **mục tiêu, metric, baseline, ngưỡng, loại gate, hành động khi fail, owner, ngoại lệ và ngày xem lại**. Nếu chưa có dữ liệu, ghi rõ cần đo gì trước khi chốt con số.
+Pick a real risk in a learning project, such as database migration, API compatibility, or N+1 queries. Write a decision record covering **goal, metric, baseline, threshold, gate type, failure action, owner, exceptions, and review date**. If data is missing, state what must be measured before locking numbers.
 
-## 25. Tự kiểm tra kiến thức
+## 25. Knowledge Self-Check
 
-**Câu 1.** Một ngưỡng được dùng phổ biến trong nhiều dự án có mặc nhiên phù hợp với dự án hiện tại?
+**Q1.** Is a threshold widely used across other projects automatically right for the current project?
 
-*Trả lời:* Không. Cần xét rủi ro, loại workload, SLO, baseline, mức trưởng thành và khả năng kiểm tra của hệ thống.
+*Answer:* No. Consider risk, workload type, SLOs, baselines, maturity, and verification capability.
 
-**Câu 2.** Coverage 90% có chứng minh logic nghiệp vụ đúng?
+**Q2.** Does 90% coverage prove business logic is correct?
 
-*Trả lời:* Không. Coverage cho biết phần mã được thực thi theo cách đo; test còn cần assertion và trường hợp biên có ý nghĩa.
+*Answer:* No. Coverage shows which code ran under the measurement tool; tests still require meaningful assertions and boundary cases.
 
-**Câu 3.** Vì sao một cảnh báo static analysis không phải lúc nào cũng nên chặn merge?
+**Q3.** Why shouldn't every static analysis warning block a merge?
 
-*Trả lời:* Vì mức nghiêm trọng và độ tin cậy khác nhau; false positive, cảnh báo style và lỗi correctness có hậu quả khác nhau. Cần phân loại và quy định hành động.
+*Answer:* Because severity and confidence vary; false positives, style warnings, and correctness bugs carry different consequences. Classify them and define actions.
 
-**Câu 4.** Baseline có nghĩa là chấp nhận mọi cảnh báo cũ?
+**Q4.** Does a baseline mean accepting all legacy warnings?
 
-*Trả lời:* Không. Baseline giúp phân biệt nợ cũ với lỗi mới; rủi ro nghiêm trọng vẫn cần được xử lý theo tác động thực tế.
+*Answer:* No. Baselines separate legacy debt from new bugs; severe risks still require remediation based on real impact.
 
-**Câu 5.** Khi nào p95 không đủ để làm hard gate?
+**Q5.** When is p95 insufficient as a hard gate?
 
-*Trả lời:* Khi workload hoặc lượng mẫu không đại diện, cách đo không ổn định, hoặc thiếu guardrail như p99, error rate và saturation.
+*Answer:* When workloads or sample counts are unrepresentative, measurements are unstable, or guardrails like p99, error rate, and saturation are missing.
 
-**Câu 6.** Một exception record cần những gì?
+**Q6.** What does an exception record require?
 
-*Trả lời:* Phạm vi, lý do, bằng chứng, owner/phê duyệt, biện pháp bù trừ, thời hạn, trigger thu hồi và công việc xử lý.
+*Answer:* Scope, rationale, evidence, owner/approver, compensating measures, expiration, revocation trigger, and remediation work.
 
-**Câu 7.** Vì sao không nên dùng một gate chung cho mọi loại thay đổi?
+**Q7.** Why avoid using one generic gate for every change type?
 
-*Trả lời:* Vì blast radius và rủi ro khác nhau. Thay đổi văn bản, logic tính tiền, quyền truy cập và migration database cần bằng chứng khác nhau.
+*Answer:* Because blast radius and risks differ. Documentation edits, billing logic, access control, and database migrations need different evidence.
 
-**Câu 8.** Gate PASS có nghĩa hệ thống chắc chắn không còn lỗi?
+**Q8.** Does a passing gate mean the system definitely has zero bugs?
 
-*Trả lời:* Không. Nó chỉ xác nhận những điều kiện đã được kiểm tra trong phạm vi và môi trường cụ thể. Cần biết rõ phần chưa được bao phủ.
+*Answer:* No. It only confirms checked conditions passed within the specific scope and environment. Be aware of uncovered areas.
 
-**Câu 9.** Khi nào nên xem lại ngưỡng?
+**Q9.** When should thresholds be reviewed?
 
-*Trả lời:* Khi SLO, workload, dữ liệu, công cụ, kiến trúc, sự cố hoặc nghĩa vụ sản phẩm thay đổi; ngoài ra nên có lịch review định kỳ.
+*Answer:* When SLOs, workloads, data, tooling, architecture, incidents, or product obligations change, alongside periodic reviews.
 
-**Câu 10.** Mục đích cuối cùng của quality gate là gì?
+**Q10.** What is the ultimate purpose of quality gates?
 
-*Trả lời:* Giúp quyết định thay đổi/phát hành dựa trên bằng chứng và rủi ro, bảo vệ chất lượng mà không tạo rào cản tùy tiện hoặc khuyến khích tối ưu sai chỉ số.
+*Answer:* To enable change and release decisions grounded in evidence and risk, protecting quality without creating arbitrary barriers or incentivizing metric gaming.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đặt ngưỡng có lý do và xem xét theo bối cảnh** nghĩa là bắt đầu từ rủi ro cần bảo vệ, chọn tín hiệu có liên hệ với rủi ro, thu baseline và đặt điều kiện có thể hành động. Hard gate phù hợp với yêu cầu bắt buộc, rõ và đáng tin; soft gate hoặc cảnh báo phù hợp khi cần đánh giá thêm hoặc theo dõi xu hướng. Ngưỡng cần thay đổi theo mức quan trọng của luồng, loại thay đổi, dữ liệu, tải, SLO, mã legacy và khả năng phục hồi. Ngoại lệ phải có owner, bằng chứng, biện pháp bù trừ và thời hạn; baseline phải là điểm xuất phát để cải thiện, không phải miễn trừ vĩnh viễn. Một cổng chất lượng tốt **không chạy theo con số đẹp**: nó giúp nhóm phát hiện rủi ro thật, ra quyết định nhất quán và duy trì phần mềm **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+**Setting reasoned thresholds and reviewing them in context** means starting from the risk to protect, choosing signals tied to that risk, collecting baselines, and defining actionable conditions. Hard gates suit mandatory, clear, trustworthy requirements; soft gates or warnings suit cases needing review or trend tracking. Thresholds should vary with flow criticality, change type, data, load, SLOs, legacy code, and recoverability. Exceptions require owners, evidence, compensating controls, and expirations; baselines must serve as improvement starting points, not permanent immunities. A good quality gate **does not chase pretty numbers**: it helps teams catch real risks, make consistent decisions, and sustain **reliable, understandable, and changeable** software.

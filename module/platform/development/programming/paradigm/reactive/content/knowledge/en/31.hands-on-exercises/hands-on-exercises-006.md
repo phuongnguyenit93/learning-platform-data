@@ -1,75 +1,75 @@
-# Khôi phục lời gọi dịch vụ bằng retry có giới hạn và nguồn dự phòng
+# Recovering Service Calls with Bounded Retries and a Fallback Source
 
-## Bối cảnh
+## Context
 
-Một ứng dụng Reactive gọi dịch vụ danh mục sản phẩm để lấy thông tin theo mã sản phẩm. Dịch vụ chính đôi khi phản hồi chậm, mất kết nối hoặc trả lỗi tạm thời khi đang triển khai. Hệ thống có một nguồn dự phòng (replica) chứa dữ liệu đủ mới để tiếp tục phục vụ một số yêu cầu đọc.
+A Reactive application calls a product catalog service to retrieve details by product ID. The primary service occasionally responds slowly, drops connections, or returns transient errors during deployments. The system has a fallback source (replica) containing sufficiently fresh data to continue serving certain read requests.
 
-Hãy xây dựng luồng gọi dịch vụ có khả năng tự phục hồi: thử lại một số lỗi tạm thời với thời gian chờ tăng dần, sau đó chuyển sang nguồn dự phòng nếu các lần thử lại vẫn thất bại. Luồng phải có giới hạn thời gian và số lần gọi rõ ràng để sự cố ở dịch vụ chính không tạo ra một chuỗi yêu cầu vô hạn.
+Build a resilient service-call flow: retry specific transient errors with increasing wait intervals, then switch to the fallback source if retries still fail. The flow must have explicit limits on time and call count so an outage in the primary service does not trigger an unbounded cascade of requests.
 
-Bài thực hành này áp dụng tư duy Reactive Programming trong hệ sinh thái Java: mỗi lần retry là một lần đăng ký lại vào publisher nguồn; các toán tử `timeout`, `retryWhen` và `onErrorResume` phối hợp để điều khiển vòng đời của một lời gọi bất đồng bộ.
+This exercise applies Reactive Programming principles in the Java ecosystem: each retry is a resubscription to the source publisher; the `timeout`, `retryWhen`, and `onErrorResume` operators coordinate to govern the lifecycle of an asynchronous call.
 
-## Mục tiêu
+## Objectives
 
-Sau bài thực hành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Phân biệt lỗi tạm thời có thể retry với lỗi nghiệp vụ hoặc lỗi cấu hình cần trả về ngay.
-- Giới hạn số lần retry và khoảng chờ giữa các lần gọi bằng exponential backoff.
-- Thêm jitter để nhiều client không đồng loạt retry vào cùng một thời điểm.
-- Đặt timeout cho từng lần gọi và deadline cho toàn bộ luồng.
-- Chuyển sang nguồn dự phòng sau khi chính sách retry của dịch vụ chính kết thúc.
-- Giữ lại thông tin lỗi của cả dịch vụ chính và nguồn dự phòng khi cả hai đều thất bại.
-- Kiểm thử số lần gọi, thứ tự phục hồi và hành vi khi gặp lỗi không thể retry.
+- Distinguish transient retryable errors from business or configuration errors that must be returned immediately.
+- Bound the number of retries and wait intervals between attempts using exponential backoff.
+- Add jitter so multiple clients do not retry simultaneously at the exact same instant.
+- Set per-attempt timeouts and an overall deadline for the entire flow.
+- Switch to a fallback source after the primary service's retry policy is exhausted.
+- Preserve error information from both the primary service and the fallback source when both fail.
+- Test call counts, recovery ordering, and behavior when non-retryable errors occur.
 
-## Yêu cầu của bài toán
+## Problem Requirements
 
-Giả sử ứng dụng có hai `WebClient`: `primaryClient` gọi dịch vụ chính và `replicaClient` gọi nguồn dự phòng. Hãy triển khai phương thức `findById(String id)` theo các quy tắc sau:
+Assume the application has two `WebClient` instances: `primaryClient` calls the primary service and `replicaClient` calls the fallback source. Implement `findById(String id)` according to these rules:
 
-1. Mỗi lần gọi dịch vụ chính có timeout 2 giây.
-2. Khi gặp lỗi tạm thời, thực hiện tối đa 2 lần retry. Như vậy, dịch vụ chính được gọi tối đa 3 lần tính cả lần đầu.
-3. Khoảng chờ retry tăng theo exponential backoff, bắt đầu từ 100 ms, có jitter và có giới hạn trên 500 ms.
-4. Chỉ retry timeout, lỗi kết nối, HTTP 408, HTTP 429 và lỗi HTTP 5xx. Lỗi xác thực, lỗi phân quyền, lỗi dữ liệu hoặc các lỗi 4xx khác được truyền về ngay.
-5. Nếu dịch vụ chính vẫn gặp lỗi tạm thời sau chính sách retry, gọi nguồn dự phòng đúng một lần. Nguồn dự phòng có timeout 2 giây và không có vòng retry riêng.
-6. Nếu nguồn dự phòng cũng thất bại, trả về một exception chứa lỗi nguồn dự phòng làm nguyên nhân chính và giữ lỗi cuối cùng của dịch vụ chính dưới dạng suppressed exception.
-7. Toàn bộ thao tác có deadline 9 giây. Giá trị này là giới hạn của ví dụ; hệ thống thực tế phải chọn deadline theo SLA và ngân sách thời gian của caller.
+1. Each call to the primary service has a 2-second timeout.
+2. On a transient failure, perform at most 2 retries. Thus, the primary service is called at most 3 times including the initial attempt.
+3. Retry wait intervals increase with exponential backoff starting at 100 ms, with jitter and an upper cap of 500 ms.
+4. Retry only timeouts, connection errors, HTTP 408, HTTP 429, and HTTP 5xx errors. Authentication, authorization, data, or other 4xx errors are propagated immediately.
+5. If the primary service still fails with a transient error after the retry policy finishes, call the fallback source exactly once. The fallback source has a 2-second timeout and no retry loop of its own.
+6. If the fallback source also fails, return an exception wrapping the fallback error as the primary cause and attaching the final primary error as a suppressed exception.
+7. The entire operation has a 9-second deadline. This value is an illustrative example limit; real systems must choose deadlines based on SLAs and the caller's time budget.
 
-Với một subscription, số lần gọi tối đa theo thiết kế là 3 lần đến dịch vụ chính và 1 lần đến nguồn dự phòng. Nếu publisher trả `Mono.empty()`, đó là tín hiệu hoàn tất không có dữ liệu, không phải lỗi; các toán tử retry và fallback theo lỗi sẽ không được kích hoạt.
+For a single subscription, the designed maximum call count is 3 calls to the primary service and 1 call to the fallback source. If the publisher emits `Mono.empty()`, that is a completion signal without data, not an error; error-based retry and fallback operators will not trigger.
 
-## Luồng xử lý mong đợi
+## Expected Processing Flow
 
 ```mermaid
 sequenceDiagram
     participant Caller as Caller
     participant Flow as Reactive flow
-    participant Primary as Dịch vụ chính
-    participant Replica as Nguồn dự phòng
+    participant Primary as Primary service
+    participant Replica as Fallback source
     Caller->>Flow: findById(id)
-    Flow->>Primary: Gọi lần đầu (timeout 2 giây)
-    loop Tối đa 2 lần retry nếu lỗi tạm thời
-        Primary-->>Flow: Timeout / lỗi kết nối / 408 / 429 / 5xx
-        Flow->>Flow: Chờ backoff có jitter
-        Flow->>Primary: Đăng ký lại và gọi lại
+    Flow->>Primary: Initial call (2s timeout)
+    loop Up to 2 retries on transient error
+        Primary-->>Flow: Timeout / connection error / 408 / 429 / 5xx
+        Flow->>Flow: Wait backoff with jitter
+        Flow->>Primary: Resubscribe and call again
     end
-    alt Dịch vụ chính trả kết quả
+    alt Primary returns result
         Primary-->>Flow: Product
         Flow-->>Caller: Product
-    else Hết retry với lỗi tạm thời
-        Flow->>Replica: Gọi nguồn dự phòng một lần
-        alt Nguồn dự phòng thành công
+    else Retries exhausted on transient error
+        Flow->>Replica: Call fallback source once
+        alt Fallback succeeds
             Replica-->>Flow: Product
-            Flow-->>Caller: Product từ nguồn dự phòng
-        else Nguồn dự phòng thất bại
-            Replica-->>Flow: Lỗi
+            Flow-->>Caller: Product from fallback
+        else Fallback fails
+            Replica-->>Flow: Error
             Flow-->>Caller: ProductUnavailableException
         end
-    else Lỗi không thể retry
-        Primary-->>Flow: Lỗi nghiệp vụ / 4xx không được retry
-        Flow-->>Caller: Truyền nguyên lỗi
+    else Non-retryable error
+        Primary-->>Flow: Business error / non-retryable 4xx
+        Flow-->>Caller: Propagate original error
     end
 ```
 
-## Triển khai với Reactor
+## Implementation with Reactor
 
-Đoạn mã dưới đây minh họa một triển khai dùng Spring WebFlux `WebClient` và Reactor `Mono`. Giả sử `Product` là kiểu dữ liệu miền đã có trong ứng dụng và hai client đã được cấu hình endpoint tương ứng.
+The snippet below illustrates an implementation using Spring WebFlux `WebClient` and Reactor `Mono`. Assume `Product` is an existing domain type in the application and both clients are configured with their respective endpoints.
 
 ```java
 import java.time.Duration;
@@ -100,15 +100,15 @@ public final class ProductService {
                         .uri("/products/{id}", id)
                         .retrieve()
                         .bodyToMono(Product.class))
-                // Timeout này áp dụng cho từng lần gọi đến dịch vụ chính.
+                // This timeout applies to each call to the primary service.
                 .timeout(PRIMARY_ATTEMPT_TIMEOUT)
                 .retryWhen(Retry.backoff(2, Duration.ofMillis(100))
                         .maxBackoff(Duration.ofMillis(500))
                         .jitter(0.5)
                         .filter(this::isTransientFailure)
-                        // Trả lại lỗi gốc cuối cùng để bước fallback phân loại được lỗi.
+                        // Re-emit the final original error so the fallback step can classify it.
                         .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
-                // Chỉ chuyển nguồn khi dịch vụ chính kết thúc với lỗi tạm thời.
+                // Switch sources only when the primary service ends with a transient error.
                 .onErrorResume(this::isTransientFailure, primaryError ->
                         Mono.defer(() -> replicaClient.get()
                                         .uri("/products/{id}", id)
@@ -125,7 +125,7 @@ public final class ProductService {
                                     }
                                     return combined;
                                 }))
-                // Deadline này giới hạn cả retry, thời gian chờ và lần gọi nguồn dự phòng.
+                // This deadline bounds retries, wait intervals, and the fallback call.
                 .timeout(TOTAL_TIMEOUT);
     }
 
@@ -147,7 +147,7 @@ public final class ProductService {
 }
 ```
 
-Exception dùng khi cả hai nguồn đều không thể phục vụ:
+Exception used when neither source can serve the request:
 
 ```java
 public final class ProductUnavailableException extends RuntimeException {
@@ -157,71 +157,71 @@ public final class ProductUnavailableException extends RuntimeException {
 }
 ```
 
-Trong ví dụ, `replicaError` là cause của `ProductUnavailableException`; `primaryError` được đính kèm bằng `addSuppressed`. Nhờ đó, log và hệ thống quan sát có thể giữ lại cả hai nguyên nhân khi cần điều tra sự cố.
+In this example, `replicaError` is the cause of `ProductUnavailableException`; `primaryError` is attached via `addSuppressed`. Consequently, logs and observability systems retain both causes when investigating incidents.
 
-## Vì sao thứ tự toán tử quan trọng?
+## Why Does Operator Order Matter?
 
-### `timeout` trước `retryWhen`
+### `timeout` Before `retryWhen`
 
-`timeout(PRIMARY_ATTEMPT_TIMEOUT)` nằm trước `retryWhen`, nên mỗi subscription đến dịch vụ chính có giới hạn 2 giây. Nếu đặt timeout này sau `retryWhen`, timeout sẽ giới hạn toàn bộ publisher retry; khi hết thời gian, lỗi timeout được phát ra ở phía downstream và không quay ngược vào chính sách retry ở upstream.
+`timeout(PRIMARY_ATTEMPT_TIMEOUT)` sits before `retryWhen`, so each subscription to the primary service has a 2-second cap. If placed after `retryWhen`, the timeout would cap the entire retry publisher; once time expires, the timeout error is emitted downstream and does not feed back into the upstream retry policy.
 
-Deadline tổng thể được đặt sau fallback. Nó bao gồm thời gian gọi dịch vụ chính, các khoảng chờ backoff và lần gọi nguồn dự phòng. Hai loại timeout giải quyết hai phạm vi khác nhau và không thay thế cho nhau.
+The overall deadline is placed after the fallback. It covers calling the primary service, backoff wait times, and calling the fallback source. The two timeouts address different scopes and do not substitute for one another.
 
-### `retryWhen` trước `onErrorResume`
+### `retryWhen` Before `onErrorResume`
 
-`retryWhen` xử lý lỗi từ dịch vụ chính trước. Chỉ khi chính sách retry kết thúc mà lỗi vẫn còn, `onErrorResume` mới quyết định có chuyển sang nguồn dự phòng hay không. Nếu lỗi không nằm trong nhóm được phép retry, publisher kết thúc ngay và predicate của `onErrorResume` cũng từ chối fallback.
+`retryWhen` handles errors from the primary service first. Only when the retry policy finishes with an error remaining does `onErrorResume` decide whether to switch to the fallback source. If the error is outside the retryable group, the publisher terminates immediately and `onErrorResume`'s predicate also declines the fallback.
 
-### `Mono.defer` tạo lời gọi mới khi đăng ký lại
+### `Mono.defer` Creates a New Call on Resubscription
 
-Retry hoạt động bằng cách subscribe lại vào publisher nguồn. `Mono.defer` trì hoãn việc tạo request đến lúc có subscription, giúp mỗi lần retry tạo một request mới. Không đặt một kết quả đã được tính sẵn hoặc một publisher nóng không thể phát lại vào vị trí nguồn retry rồi kỳ vọng nó tự thực hiện lại thao tác I/O.
+Retries work by resubscribing to the source publisher. `Mono.defer` postpones creating the request until subscription time, ensuring every retry creates a fresh request. Do not pass an eagerly computed result or a non-replayable hot publisher as the retry source and expect it to re-execute I/O automatically.
 
-### Backoff và jitter giảm áp lực lên dịch vụ
+### Backoff and Jitter Reduce Service Pressure
 
-Exponential backoff tăng khoảng chờ sau mỗi lần thất bại. Jitter thêm độ lệch ngẫu nhiên để các client không cùng retry theo một nhịp cố định sau một sự cố diện rộng. `maxBackoff` giới hạn khoảng chờ tăng lên theo thời gian. Retry vẫn phải có số lần tối đa; backoff không tự làm cho một vòng retry vô hạn trở nên an toàn.
+Exponential backoff increases the wait interval after each failure. Jitter adds random variance so clients do not all retry on the same synchronized schedule after a widespread outage. `maxBackoff` caps how long the interval grows over time. Retries must still have a maximum count; backoff does not by itself make an infinite retry loop safe.
 
-## Các bước thực hành
+## Exercise Steps
 
-1. Tạo `ProductService` với hai `WebClient` trỏ đến dịch vụ chính và replica. Dùng một endpoint đọc sản phẩm theo mã để tập trung vào hành vi phục hồi.
-2. Viết hàm phân loại lỗi tạm thời. Bắt đầu với timeout, lỗi request, HTTP 408, HTTP 429 và HTTP 5xx. Xác nhận HTTP 400, 401, 403 và 404 không bị retry theo chính sách của bài.
-3. Thêm `Retry.backoff` với tối đa 2 lần retry, backoff khởi đầu 100 ms, jitter 0.5 và giới hạn 500 ms.
-4. Đặt timeout 2 giây trước `retryWhen`. Theo dõi số lần request để xác nhận một lỗi tạm thời có thể tạo tối đa 3 lần gọi đến dịch vụ chính.
-5. Thêm `onErrorResume` sau retry để gọi replica đúng một lần khi lỗi cuối cùng vẫn thuộc nhóm tạm thời.
-6. Khi replica lỗi, tạo `ProductUnavailableException`, giữ lỗi replica làm cause và lỗi chính làm suppressed exception.
-7. Đặt deadline tổng thể ở cuối luồng. Kiểm tra rằng deadline có thể kết thúc cả quá trình nếu tổng thời gian vượt ngân sách.
-8. Viết kiểm thử cho các trường hợp trong bảng bên dưới. Dùng `StepVerifier` để xác minh tín hiệu phát ra và `AtomicInteger` hoặc mock verify để đếm số lần gọi.
+1. Create `ProductService` with two `WebClient` instances pointing to the primary service and replica. Use a read-product-by-ID endpoint to focus on recovery behavior.
+2. Write the transient-failure classifier. Start with timeouts, request errors, HTTP 408, HTTP 429, and HTTP 5xx. Verify that HTTP 400, 401, 403, and 404 are not retried under the exercise policy.
+3. Add `Retry.backoff` with up to 2 retries, initial backoff 100 ms, jitter 0.5, and max backoff 500 ms.
+4. Place a 2-second timeout before `retryWhen`. Track request counts to verify that a transient error triggers at most 3 calls to the primary service.
+5. Add `onErrorResume` after retries to call the replica exactly once when the final error remains transient.
+6. When the replica fails, construct `ProductUnavailableException` keeping the replica error as cause and the primary error as a suppressed exception.
+7. Add the overall deadline at the end of the flow. Verify that the deadline terminates the whole process if total duration exceeds budget.
+8. Write tests for all cases in the matrix below. Use `StepVerifier` to verify emitted signals and `AtomicInteger` or mock verification to count calls.
 
-## Ma trận kiểm thử
+## Test Matrix
 
-| Tình huống | Hành vi mong đợi | Điều cần xác minh |
+| Scenario | Expected behavior | What to verify |
 |---|---|---|
-| Dịch vụ chính thành công ngay | Trả sản phẩm từ dịch vụ chính | Primary gọi 1 lần, replica không được gọi |
-| Hai lần đầu timeout, lần thứ ba thành công | Trả sản phẩm từ dịch vụ chính | Primary gọi 3 lần, replica không được gọi |
-| Primary trả HTTP 503 trong mọi lần gọi | Sau khi hết retry, đọc từ replica | Primary gọi tối đa 3 lần, replica gọi 1 lần |
-| Primary trả HTTP 429 | Áp dụng retry rồi fallback nếu vẫn thất bại | Không vượt quá giới hạn retry |
-| Primary trả HTTP 400 hoặc 401 | Truyền lỗi về caller | Primary gọi 1 lần, replica không được gọi |
-| Primary timeout, replica thành công | Trả sản phẩm từ replica | Replica chỉ gọi 1 lần |
-| Primary và replica đều thất bại | Trả `ProductUnavailableException` | Cause là lỗi replica; suppressed có lỗi primary |
-| Tổng thời gian vượt deadline | Kết thúc bằng timeout tổng thể | Không tiếp tục chờ các lần gọi sau deadline |
-| Primary trả `Mono.empty()` | Hoàn tất rỗng theo hợp đồng hiện tại | Không retry và không gọi replica |
+| Primary succeeds immediately | Returns product from primary | Primary called once, replica not called |
+| First two attempts time out, third succeeds | Returns product from primary | Primary called 3 times, replica not called |
+| Primary returns HTTP 503 on all calls | After retries exhaust, reads from replica | Primary called at most 3 times, replica called once |
+| Primary returns HTTP 429 | Retries then falls back if still failing | Retry limit not exceeded |
+| Primary returns HTTP 400 or 401 | Propagates error to caller | Primary called once, replica not called |
+| Primary times out, replica succeeds | Returns product from replica | Replica called only once |
+| Both primary and replica fail | Returns `ProductUnavailableException` | Cause is replica error; suppressed contains primary error |
+| Total time exceeds deadline | Terminates with overall timeout | Does not continue waiting for calls past deadline |
+| Primary returns `Mono.empty()` | Completes empty per current contract | No retry and no replica call |
 
-Với kiểm thử backoff, ưu tiên `StepVerifier.withVirtualTime` để điều khiển thời gian và tránh làm bộ kiểm thử phải chờ thật. Tạo publisher và chính sách retry bên trong supplier của `withVirtualTime` để scheduler ảo được áp dụng ngay từ đầu. Với kiểm thử tích hợp `WebClient`, có thể dùng HTTP server giả lập để chủ động trả chuỗi trạng thái như 503, 503, 200 hoặc giữ request quá thời gian timeout.
+For backoff tests, prefer `StepVerifier.withVirtualTime` to control time and avoid making the test suite wait in real time. Create the publisher and retry policy inside the `withVirtualTime` supplier so the virtual scheduler applies from the start. For `WebClient` integration tests, use a mock HTTP server to serve status sequences like 503, 503, 200 or hold requests past the timeout threshold.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Số lần retry không vượt quá 2; số lần gọi primary tối đa là 3 cho một subscription.
-- [ ] Chỉ các lỗi đã được phân loại là tạm thời mới kích hoạt retry.
-- [ ] Khoảng chờ tăng dần, có jitter và bị giới hạn bởi `maxBackoff`.
-- [ ] Timeout từng lần gọi và deadline tổng thể được đặt đúng vị trí.
-- [ ] Fallback chỉ chạy sau khi retry của primary kết thúc và chỉ chạy một lần.
-- [ ] Lỗi không được retry được truyền về mà không gọi replica.
-- [ ] Khi cả hai nguồn thất bại, exception giữ được cả hai nguyên nhân.
-- [ ] Các kiểm thử xác minh cả kết quả lẫn số lần gọi đến từng nguồn.
+- [ ] Retry count does not exceed 2; primary calls per subscription are at most 3.
+- [ ] Only errors classified as transient trigger retries.
+- [ ] Wait intervals grow progressively, include jitter, and are capped by `maxBackoff`.
+- [ ] Per-attempt timeout and overall deadline are placed in the right positions.
+- [ ] Fallback runs only after primary retries finish and runs only once.
+- [ ] Non-retryable errors propagate without calling the replica.
+- [ ] When both sources fail, the exception preserves both causes.
+- [ ] Tests verify both outcomes and call counts to each source.
 
-## Câu hỏi mở rộng
+## Extension Questions
 
-1. Nếu endpoint thực hiện thao tác ghi dữ liệu thay vì đọc, điều kiện nào phải được đáp ứng trước khi cho phép retry? Hãy xem xét idempotency key và khả năng server đã xử lý request dù client chỉ nhận timeout.
-2. Nếu nhiều tầng trong hệ thống đều tự retry, tổng số request đến dịch vụ downstream có thể tăng như thế nào? Hãy đề xuất một nơi sở hữu chính sách retry và một ngân sách retry dùng chung.
-3. Nếu replica có dữ liệu cũ hơn primary, API cần thể hiện độ mới của dữ liệu hoặc giới hạn chấp nhận dữ liệu cũ ra sao?
-4. Khi dịch vụ chính đang lỗi diện rộng, circuit breaker hoặc bulkhead có thể phối hợp với retry và fallback như thế nào để bảo vệ tài nguyên?
+1. If the endpoint performs a write operation instead of a read, what conditions must be met before enabling retries? Consider idempotency keys and the possibility that the server processed the request even though the client received a timeout.
+2. If multiple layers in a system each perform their own retries, how can total requests to a downstream service amplify? Propose a single owner for retry policy and a shared retry budget.
+3. If the replica has staler data than the primary, how should the API express data freshness or limits on accepting stale data?
+4. During a widespread outage of the primary service, how can a circuit breaker or bulkhead work alongside retries and fallbacks to protect resources?
 
-Trong môi trường thực tế, hãy ghi nhận số lần retry, độ trễ từng attempt, tỷ lệ fallback và tỷ lệ thất bại của replica bằng metric. Tránh ghi token, thông tin xác thực hoặc dữ liệu nhạy cảm vào log. Chỉ retry thao tác có ngữ nghĩa an toàn; với thao tác ghi, cần thiết kế tính idempotent trước khi bật retry.
+In production, record retry counts, per-attempt latency, fallback rates, and replica failure rates with metrics. Avoid logging tokens, credentials, or sensitive data. Only retry operations with safe semantics; for write operations, design idempotency before enabling retries.

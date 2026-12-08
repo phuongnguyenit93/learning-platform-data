@@ -1,23 +1,23 @@
-# Thiết kế index cho nhật ký với ingest pipeline và data stream
+# Designing a Log Index with Ingest Pipelines and Data Streams
 
-Nhật ký ứng dụng thường được phát liên tục, có cấu trúc tương đối ổn định nhưng chứa nhiều giá trị thay đổi theo thời gian như timestamp, request path, HTTP status, client IP và thời gian xử lý. Nếu index trực tiếp từng dòng log mà không chuẩn hóa, dữ liệu có thể bị sai kiểu, thiếu timestamp, phát sinh mapping không kiểm soát hoặc khó truy vấn xuyên nhiều ngày.
+Application logs are emitted continuously with a relatively stable structure, yet contain many time-varying values such as timestamp, request path, HTTP status, client IP, and processing duration. Indexing each log line directly without normalization can lead to wrong data types, missing timestamps, uncontrolled mapping growth, or difficulty querying across multiple days.
 
-Trong bài thực hành này, chúng ta xây dựng một luồng ingest log truy cập web bằng Elasticsearch Data Stream. Ingest pipeline sẽ phân tích dòng log, chuyển timestamp, tạo các field phục vụ tìm kiếm; composable index template định nghĩa mapping và gắn pipeline mặc định; ILM tự động rollover và xóa dữ liệu hết hạn. Cuối bài, chúng ta kiểm tra ingest, truy vấn, rollover, lỗi parse và các nguyên tắc vận hành.
+In this hands-on lab, we build a web access log ingestion pipeline using an Elasticsearch Data Stream. An ingest pipeline parses log lines, converts timestamps, and creates fields for searching; a composable index template defines mappings and attaches the default pipeline; and ILM automatically rolls over and deletes expired data. At the end, we verify ingestion, queries, rollover, parse failures, and operational principles.
 
-## 1. Mục tiêu và kiến trúc bài lab
+## 1. Lab Objectives and Architecture
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you can:
 
-- Chọn tên data stream theo quy ước `logs-<dataset>-<namespace>`.
-- Tạo ingest pipeline để parse access log và chuẩn hóa dữ liệu.
-- Tạo composable index template cho data stream với mapping có kiểu rõ ràng.
-- Gắn default ingest pipeline và lifecycle policy vào template.
-- Tạo data stream, gửi log đơn lẻ và theo Bulk API.
-- Truy vấn log theo thời gian, HTTP status, service và địa chỉ IP.
-- Kiểm tra lỗi parse, rollover và retention.
-- Hiểu giới hạn append-only của data stream và cách xử lý event sửa/xóa.
+- Name a data stream following the `logs-<dataset>-<namespace>` convention.
+- Create an ingest pipeline to parse access logs and normalize data.
+- Create a composable index template for a data stream with explicit field types.
+- Attach a default ingest pipeline and lifecycle policy to the template.
+- Create a data stream and send single logs as well as batches via the Bulk API.
+- Query logs by time, HTTP status, service, and IP address.
+- Verify parse failures, rollover, and retention.
+- Understand the append-only constraint of data streams and how to handle update/delete events.
 
-Kiến trúc luồng dữ liệu:
+Data flow architecture:
 
 ```mermaid
 flowchart LR
@@ -29,15 +29,15 @@ flowchart LR
     D --> G[Search and aggregation]
 ```
 
-Data stream `logs-app.access-prod` có `type=logs`, `dataset=app.access` và `namespace=prod`. Có thể tạo stream tương tự cho `dev`, `staging` hoặc dataset khác mà vẫn dùng chung quy ước mapping khi phù hợp.
+The data stream `logs-app.access-prod` has `type=logs`, `dataset=app.access`, and `namespace=prod`. Similar streams can be created for `dev`, `staging`, or other datasets while sharing mapping conventions where appropriate.
 
-Bài lab dùng API của Elasticsearch và một ví dụ access log dạng Apache/Nginx. Các endpoint và cú pháp có thể khác đôi chút theo phiên bản; hãy dùng cùng một phiên bản Elasticsearch trong suốt lab và đối chiếu tài liệu đúng phiên bản khi triển khai production.
+This lab uses Elasticsearch APIs and an Apache/Nginx-style access log example. Endpoints and syntax may vary slightly across versions; use a consistent Elasticsearch version throughout the lab and consult the documentation for your exact version when deploying to production.
 
-## 2. Chuẩn bị môi trường và dữ liệu đầu vào
+## 2. Environment Preparation and Input Data
 
-Bạn cần một cluster Elasticsearch đang hoạt động, có quyền tạo ingest pipeline, index template, ILM policy và data stream. Trong môi trường production, các quyền này nên được cấp riêng cho tài khoản triển khai; tài khoản ingest runtime chỉ cần quyền ghi vào data stream.
+You need a running Elasticsearch cluster with permissions to create ingest pipelines, index templates, ILM policies, and data streams. In production, these privileges should be scoped to a deployment account; the runtime ingest account only needs write permissions to the data stream.
 
-Kiểm tra phiên bản và cluster health:
+Check cluster version and health:
 
 ```http
 GET /
@@ -45,36 +45,36 @@ GET /_cluster/health?pretty
 GET /_cat/nodes?v
 ```
 
-Nên dùng cluster có ít nhất một data node để chạy lab cơ bản. Nếu muốn thử replica allocation và node failure, cần nhiều data node phù hợp. Không cần tạo index thủ công vì data stream sẽ tạo backing index đầu tiên khi được khởi tạo.
+Use a cluster with at least one data node to run the basic lab. To test replica allocation and node failure, you will need multiple data nodes. Do not create an index manually because the data stream creates its first backing index upon initialization.
 
-### Quy ước dữ liệu
+### Data Conventions
 
-Ví dụ log đầu vào:
+Example input log:
 
 ```text
 203.0.113.10 - - [29/Nov/2026:10:30:00 +0700] "GET /products/1007 HTTP/1.1" 200 1520 12
 ```
 
-Các thành phần theo thứ tự:
+Components in order:
 
-| Thành phần | Giá trị ví dụ | Field sau ingest |
+| Component | Example Value | Field After Ingest |
 |---|---|---|
-| Địa chỉ client | `203.0.113.10` | `source.ip` |
-| Thời gian request | `29/Nov/2026:10:30:00 +0700` | `@timestamp` |
+| Client address | `203.0.113.10` | `source.ip` |
+| Request time | `29/Nov/2026:10:30:00 +0700` | `@timestamp` |
 | HTTP method | `GET` | `http.request.method` |
 | Request path | `/products/1007` | `url.original` |
 | HTTP version | `1.1` | `http.version` |
 | Status code | `200` | `http.response.status_code` |
 | Response bytes | `1520` | `http.response.body.bytes` |
-| Thời gian xử lý (ms) | `12` | `event.duration_ms` |
+| Processing time (ms) | `12` | `event.duration_ms` |
 
-Chúng ta giữ nguyên dòng đầu vào trong field `message` để có thể điều tra khi parse thất bại. Pipeline sẽ tạo thêm field có kiểu phù hợp cho truy vấn và aggregation.
+We preserve the raw input line in the `message` field so parse failures can be investigated. The pipeline creates additional typed fields for querying and aggregations.
 
-## 3. Tạo ILM policy cho rollover và retention
+## 3. Creating an ILM Policy for Rollover and Retention
 
-Log thường tăng liên tục, vì vậy không nên lưu toàn bộ dữ liệu trong một index duy nhất. Data stream quản lý các backing index và có thể rollover khi đạt ngưỡng dung lượng hoặc tuổi. Index Lifecycle Management (ILM) giúp tự động rollover và xóa backing index hết hạn.
+Logs grow continuously, so all data should not reside in a single index. A data stream manages backing indices and can roll over when reaching size or age thresholds. Index Lifecycle Management (ILM) automates rollover and deletion of expired backing indices.
 
-Tạo policy với ví dụ: rollover khi primary shard đạt 30 GB hoặc index đạt 1 ngày; xóa sau 30 ngày kể từ thời điểm index vào phase delete.
+Create a policy with an example: roll over when a primary shard reaches 30 GB or the index reaches 1 day old; delete after 30 days from when the index enters the delete phase.
 
 ```http
 PUT /_ilm/policy/logs-app-retention
@@ -102,19 +102,19 @@ Content-Type: application/json
 }
 ```
 
-Đây là chính sách minh họa. Ngưỡng thực tế phải dựa trên tốc độ ingest, kích thước document, số primary shard, dung lượng lưu trữ, yêu cầu truy vấn và retention nghiệp vụ. `max_primary_shard_size` là ngưỡng của từng primary shard, không phải tổng dung lượng toàn data stream. Phase delete sẽ xóa backing index theo vòng đời của nó; hãy xác nhận cách tính tuổi và yêu cầu lưu trữ trước khi áp dụng.
+This is an illustrative policy. Real thresholds must be based on ingest rate, document size, primary shard count, storage capacity, query requirements, and business retention rules. `max_primary_shard_size` is the threshold per primary shard, not the total size of the entire data stream. The delete phase deletes a backing index according to its lifecycle; confirm age calculation and storage requirements before applying.
 
-Kiểm tra policy:
+Inspect the policy:
 
 ```http
 GET /_ilm/policy/logs-app-retention
 ```
 
-Nếu môi trường chưa bật ILM hoặc phiên bản không hỗ trợ cấu hình đang dùng, điều chỉnh policy theo khả năng phiên bản. Không gắn policy chưa tồn tại vào template trong một môi trường triển khai có kiểm soát.
+If ILM is not enabled in the environment or the version does not support the configuration used, adjust the policy to match version capabilities. Do not attach a non-existent policy to a template in a controlled deployment environment.
 
-## 4. Tạo ingest pipeline để parse access log
+## 4. Creating an Ingest Pipeline to Parse Access Logs
 
-Ingest pipeline chạy các processor trên document trước khi document được lập chỉ mục. Pipeline dưới đây gắn metadata chuẩn, dùng Grok phân tích chuỗi log, chuyển timestamp sang `@timestamp`, và gắn tag khi parse lỗi.
+An ingest pipeline runs processors on documents before they are indexed. The pipeline below sets standard metadata, uses Grok to parse log strings, converts timestamps to `@timestamp`, and attaches tags on parse errors.
 
 ```http
 PUT /_ingest/pipeline/logs-app-access-v1
@@ -219,19 +219,19 @@ Content-Type: application/json
 }
 ```
 
-Pipeline có các điểm đáng chú ý:
+Notable aspects of the pipeline:
 
-- `event.dataset`, `event.kind`, `event.category` và `service.name` tạo metadata nhất quán cho log.
-- Grok chuyển chuỗi `message` thành các field có cấu trúc. Các hậu tố `:long` yêu cầu chuyển status, bytes và duration thành số nguyên.
-- Date processor đọc timezone có trong chuỗi log và ghi thời gian chuẩn vào `@timestamp`.
-- `on_failure` giữ lại document và gắn tag lỗi để có thể tìm kiếm, điều tra. Trong production, có thể chọn chính sách nghiêm ngặt hơn như đưa document lỗi vào DLQ ở tầng consumer.
-- Field `event.duration_ms` là field tùy chỉnh theo đơn vị millisecond. Không gán trực tiếp nó vào ECS `event.duration`, vốn biểu diễn nanosecond.
+- `event.dataset`, `event.kind`, `event.category`, and `service.name` create consistent log metadata.
+- Grok turns the `message` string into structured fields. The `:long` suffixes cast status, bytes, and duration to integers.
+- The Date processor reads the timezone embedded in the log string and writes the normalized time to `@timestamp`.
+- `on_failure` keeps the document and attaches an error tag so it can be searched and investigated. In production, you can choose stricter policies such as routing failed documents to a DLQ at the consumer layer.
+- `event.duration_ms` is a custom field in milliseconds. Do not map it directly onto ECS `event.duration`, which represents nanoseconds.
 
-Nếu log thực tế có format khác, hãy tạo Grok pattern phù hợp và kiểm thử trên mẫu đại diện. Không dùng một pattern giả định cho mọi ứng dụng. Có thể thêm nhiều pattern theo thứ tự, hoặc dùng `dissect` khi log có cấu trúc phân tách ổn định và cần hiệu năng parse tốt hơn.
+If real logs have a different format, build a matching Grok pattern and test it against representative samples. Do not assume one pattern fits every application. You can add multiple patterns in order, or use `dissect` when logs have a stable delimiter structure and better parsing performance is needed.
 
-### Kiểm thử pipeline trước khi tạo data stream
+### Testing the Pipeline Before Creating the Data Stream
 
-Dùng `_simulate` để xem document sau xử lý:
+Use `_simulate` to inspect processed documents:
 
 ```http
 POST /_ingest/pipeline/logs-app-access-v1/_simulate
@@ -255,13 +255,13 @@ Content-Type: application/json
 }
 ```
 
-Document đầu tiên cần tạo được `source.ip`, `http.request.method`, `url.original`, `http.response.status_code`, `http.response.body.bytes`, `event.duration_ms` và timestamp đã parse. Document thứ hai cần giữ `message` và có tag `_grokparsefailure`. Nếu output không như mong đợi, sửa pipeline trước khi đưa dữ liệu vào stream.
+The first document should produce `source.ip`, `http.request.method`, `url.original`, `http.response.status_code`, `http.response.body.bytes`, `event.duration_ms`, and the parsed timestamp. The second document should preserve `message` and receive the `_grokparsefailure` tag. If the output is not as expected, fix the pipeline before sending data to the stream.
 
-## 5. Tạo composable index template cho data stream
+## 5. Creating a Composable Index Template for the Data Stream
 
-Data stream cần một index template có `data_stream` object và mapping cho field `@timestamp`. Template cũng là nơi gắn default pipeline, ILM policy và các settings dùng chung cho backing index.
+A data stream requires an index template with a `data_stream` object and a mapping for `@timestamp`. The template also attaches the default pipeline, ILM policy, and shared settings for backing indices.
 
-Tạo template:
+Create the template:
 
 ```http
 PUT /_index_template/logs-app-access-template
@@ -362,28 +362,28 @@ Content-Type: application/json
 }
 ```
 
-`dynamic: false` ngăn field ngoài hợp đồng tự động tạo mapping mới. Các field chưa khai báo vẫn có thể còn trong `_source`, nhưng không được lập chỉ mục để truy vấn. `labels` dùng `flattened` cho metadata linh hoạt, tránh tạo hàng nghìn mapping con khi tên label thay đổi.
+`dynamic: false` prevents out-of-contract fields from automatically creating new mappings. Undeclared fields may still remain in `_source`, but they are not indexed for querying. `labels` uses `flattened` for flexible metadata, avoiding creating thousands of child mappings when label keys change.
 
-`number_of_shards` và `number_of_replicas` ở đây là ví dụ cho lab. Chọn số primary shard dựa trên lượng dữ liệu và kích thước shard dự kiến; replica phụ thuộc yêu cầu availability và số data node. Không nên tạo quá nhiều shard nhỏ.
+`number_of_shards` and `number_of_replicas` here are examples for the lab. Choose the number of primary shards based on data volume and expected shard size; replicas depend on availability requirements and data node count. Avoid creating too many small shards.
 
-Priority `500` giúp template ứng dụng cụ thể được ưu tiên so với nhiều template tổng quát có priority thấp hơn. Trước khi triển khai, kiểm tra các index template hiện có để tránh pattern overlap ngoài dự kiến:
+Priority `500` lets this specific application template take precedence over broader templates with lower priority. Before deploying, inspect existing index templates to prevent unexpected pattern overlap:
 
 ```http
 GET /_index_template/logs-app-access-template
 POST /_index_template/_simulate_index/logs-app.access-prod
 ```
 
-Simulation cần cho thấy template mong muốn được chọn, mapping có `@timestamp` và setting pipeline/ILM đúng. Nếu template khác có priority cao hơn hoặc component template xung đột, điều chỉnh pattern/priority trước khi tạo data stream.
+The simulation should show that the desired template is selected, the mapping contains `@timestamp`, and pipeline/ILM settings are correct. If another template has higher priority or component templates conflict, adjust patterns/priorities before creating the data stream.
 
-## 6. Tạo data stream và kiểm tra backing index
+## 6. Creating the Data Stream and Inspecting Backing Indices
 
-Sau khi policy, pipeline và template đã tồn tại, tạo data stream:
+Once the policy, pipeline, and template exist, create the data stream:
 
 ```http
 PUT /_data_stream/logs-app.access-prod
 ```
 
-Kiểm tra:
+Inspect:
 
 ```http
 GET /_data_stream/logs-app.access-prod
@@ -391,13 +391,13 @@ GET /_cat/indices/.ds-logs-app.access-prod-*?v
 GET /_ilm/explain/.ds-logs-app.access-prod-*
 ```
 
-Elasticsearch tạo backing index đầu tiên với tên nội bộ có dạng `.ds-<data-stream-name>-<date>-000001`. Không ghi trực tiếp vào backing index trong ứng dụng; hãy ghi qua tên data stream. Rollover sẽ tạo backing index tiếp theo và data stream tự trỏ thao tác ghi đến write index hiện tại.
+Elasticsearch creates the first backing index with an internal name formatted like `.ds-<data-stream-name>-<date>-000001`. Do not write directly to a backing index from applications; write through the data stream name. Rollover creates subsequent backing indices and the data stream automatically directs writes to the current write index.
 
-Data stream yêu cầu document có `@timestamp` hợp lệ. Trong bài lab, pipeline sẽ chuyển timestamp từ log sang field này; request mẫu vẫn gửi một timestamp dự phòng để bảo đảm document có giá trị nếu parse không thành công. Với dữ liệu production, cần quyết định rõ cách xử lý event thiếu hoặc timestamp không hợp lệ: cách ly vào DLQ, dùng timestamp nhận ingest kèm tag lỗi, hoặc từ chối message. Không âm thầm thay timestamp sai bằng thời gian hiện tại nếu điều đó làm sai ý nghĩa dữ liệu.
+Data streams require documents to have a valid `@timestamp`. In this lab, the pipeline parses the log timestamp into this field; the sample request still sends a fallback timestamp to ensure the document has a value if parsing fails. For production data, explicitly decide how to handle events with missing or invalid timestamps: quarantine to a DLQ, use ingest receive time with an error tag, or reject the message. Do not silently replace an invalid timestamp with current time if that distorts the meaning of the data.
 
-## 7. Gửi log vào data stream
+## 7. Sending Logs to the Data Stream
 
-Gửi một document:
+Send a single document:
 
 ```http
 POST /logs-app.access-prod/_doc
@@ -420,9 +420,9 @@ Content-Type: application/json
 }
 ```
 
-Data stream được thiết kế cho dữ liệu append-only. `POST /<data-stream>/_doc` tạo event mới; không dùng data stream như một index trạng thái cần cập nhật document thường xuyên. Nếu log có correction, hãy phát một event hiệu chỉnh mới với ID và thời gian nghiệp vụ rõ ràng. Nếu bắt buộc sửa hoặc xóa document cũ, cần thao tác trên backing index theo quy trình quản trị được kiểm soát và tài liệu phiên bản tương ứng.
+Data streams are designed for append-only data. `POST /<data-stream>/_doc` creates a new event; do not use a data stream as a stateful index requiring frequent document updates. If a log has a correction, emit a new corrective event with a clear ID and business timestamp. If updating or deleting an old document is strictly required, operate on the backing index following a controlled administrative process and your version's documentation.
 
-### Gửi nhiều log bằng Bulk API
+### Sending Multiple Logs with the Bulk API
 
 ```http
 POST /logs-app.access-prod/_bulk
@@ -434,9 +434,9 @@ Content-Type: application/x-ndjson
 {"@timestamp":"2026-11-29T03:32:00Z","event":{"id":"evt-000003"},"service":{"name":"storefront"},"message":"192.0.2.40 - - [29/Nov/2026:10:32:00 +0700] \"POST /checkout HTTP/1.1\" 503 128 250"}
 ```
 
-Bulk body phải kết thúc bằng newline. Với data stream, thao tác Bulk phải dùng action `create`. Đọc `errors` và response của từng item; một request HTTP thành công vẫn có thể chứa item lỗi do mapping, pipeline hoặc shard availability.
+The Bulk body must end with a newline. For data streams, Bulk operations must use the `create` action. Check `errors` and each item's response; a successful HTTP request can still contain failed items due to mapping, pipeline, or shard availability issues.
 
-### Kiểm tra kết quả ingest
+### Verifying Ingestion Results
 
 ```http
 GET /logs-app.access-prod/_search
@@ -453,13 +453,13 @@ Content-Type: application/json
 }
 ```
 
-Kiểm tra `_source` có các field parse đúng và mapping không có field ngoài ý muốn. Nếu vừa ghi xong nhưng search chưa thấy document, xét refresh interval trước khi kết luận ingest thất bại.
+Check that `_source` contains properly parsed fields and mappings contain no unexpected fields. If a search right after writing does not return the document yet, consider the refresh interval before concluding ingestion failed.
 
-## 8. Truy vấn log và aggregation
+## 8. Querying Logs and Aggregations
 
-Khi dữ liệu đã được chuẩn hóa, có thể lọc theo thời gian, dataset, status code, service và tenant.
+Once data is normalized, you can filter by time, dataset, status code, service, and tenant.
 
-### Tìm lỗi HTTP 5xx trong 15 phút gần nhất
+### Finding HTTP 5xx Errors in the Last 15 Minutes
 
 ```http
 GET /logs-app.access-prod/_search
@@ -483,9 +483,9 @@ Content-Type: application/json
 }
 ```
 
-Các điều kiện trong `filter` không cần tính relevance score, phù hợp với dashboard và truy vấn giám sát.
+Conditions inside `filter` do not compute relevance scores, making them suitable for dashboards and monitoring queries.
 
-### Đếm request theo HTTP status
+### Counting Requests by HTTP Status
 
 ```http
 GET /logs-app.access-prod/_search
@@ -528,7 +528,7 @@ Content-Type: application/json
 }
 ```
 
-### Kiểm tra parse failure
+### Checking Parse Failures
 
 ```http
 GET /logs-app.access-prod/_search
@@ -546,31 +546,31 @@ Content-Type: application/json
 }
 ```
 
-Theo dõi tỷ lệ parse failure theo pipeline version và service. Nếu tỷ lệ tăng sau một lần deploy, có thể format log ở ứng dụng đã thay đổi hoặc pattern chưa bao phủ một trường hợp mới.
+Monitor the parse failure rate by pipeline version and service. If the rate spikes after a deployment, the application's log format may have changed or the pattern may not cover a new case.
 
-## 9. Kiểm thử lỗi ingest và xử lý log không hợp lệ
+## 9. Testing Ingest Errors and Handling Invalid Logs
 
-Gửi các trường hợp đầu vào khác nhau:
+Send various input cases:
 
-| Dữ liệu | Kết quả mong đợi |
+| Data | Expected Outcome |
 |---|---|
-| Access log đúng format | Grok thành công, tạo field và timestamp |
-| HTTP status không phải số | Grok thất bại hoặc field conversion lỗi; tag lỗi xuất hiện |
-| Timestamp sai format | Date processor gắn `_dateparsefailure` |
-| Thiếu `message` | Grok bỏ qua theo `ignore_missing`; document được đánh giá theo validation policy |
-| IP không hợp lệ | Grok không match hoặc mapping từ chối field `source.ip` |
-| Document thiếu `@timestamp` và pipeline không tạo được | Data stream từ chối document |
-| Field mới không có trong mapping | `_source` có thể giữ field nhưng field không được lập chỉ mục do `dynamic: false` |
+| Properly formatted access log | Grok succeeds, creates fields and timestamp |
+| Non-numeric HTTP status | Grok fails or field conversion errors; error tag appears |
+| Malformed timestamp | Date processor attaches `_dateparsefailure` |
+| Missing `message` | Grok skips per `ignore_missing`; document evaluated by validation policy |
+| Invalid IP | Grok does not match or mapping rejects `source.ip` |
+| Document missing `@timestamp` and pipeline cannot produce one | Data stream rejects the document |
+| New field not in mapping | `_source` may retain the field, but it is not indexed due to `dynamic: false` |
 
-Với pipeline production, cần quyết định rõ có lưu log parse failure trong cùng data stream hay tách riêng sang data stream lỗi. Lưu chung giúp điều tra nhưng cần tag, dashboard và retention phù hợp. Tách riêng giúp cách ly payload bất thường, nhưng consumer phải bảo đảm việc ghi sang nơi lỗi không làm mất message nguồn.
+For production pipelines, explicitly decide whether to store parse-failure logs in the same data stream or route them to a separate error data stream. Storing together aids investigation but requires appropriate tags, dashboards, and retention. Separating isolates malformed payloads, though the consumer must guarantee writing to the error destination does not drop source messages.
 
-Một phương án là dùng `on_failure` của ingest pipeline để gắn metadata lỗi rồi ghi vào stream chính. Nếu muốn pipeline thất bại để ứng dụng đưa message vào DLQ, hãy bỏ qua hoặc điều chỉnh các `on_failure` đang nuốt lỗi; cần thử nghiệm để xác minh hành vi HTTP response và Bulk item response. Không giả định processor thất bại sẽ tự động tạo một document trong DLQ.
+One option is using ingest pipeline `on_failure` to attach error metadata and write to the main stream. If you want the pipeline to fail so the application routes the message to a DLQ, omit or adjust `on_failure` blocks that swallow errors; test to verify HTTP response and Bulk item response behavior. Do not assume a processor failure automatically creates a document in a DLQ.
 
-## 10. Rollover và kiểm tra lifecycle
+## 10. Rollover and Lifecycle Verification
 
-ILM theo dõi backing index và tự rollover khi đạt điều kiện policy. Data stream tiếp tục nhận ghi qua tên logic mà ứng dụng đang sử dụng.
+ILM monitors backing indices and rolls over automatically when policy conditions are met. The data stream continues accepting writes via the logical name used by applications.
 
-Kiểm tra data stream và backing index:
+Inspect the data stream and backing indices:
 
 ```http
 GET /_data_stream/logs-app.access-prod
@@ -578,88 +578,88 @@ GET /_cat/indices/.ds-logs-app.access-prod-*?v&s=index
 GET /_ilm/explain/.ds-logs-app.access-prod-*
 ```
 
-Trong lab, có thể thử rollover thủ công:
+In the lab, you can test manual rollover:
 
 ```http
 POST /logs-app.access-prod/_rollover?dry_run
 ```
 
-Dry run cho biết điều kiện rollover có đạt hay không. Có thể gọi rollover thực tế trong môi trường lab để xác minh backing index mới được tạo:
+The dry run indicates whether rollover conditions are satisfied. You can invoke an actual rollover in the lab environment to verify a new backing index is created:
 
 ```http
 POST /logs-app.access-prod/_rollover
 ```
 
-Không cần rollover thủ công trong production nếu ILM đã quản lý đúng. Sau rollover, gửi thêm document qua data stream và xác minh document mới đi vào write backing index. Truy vấn qua data stream vẫn tìm được document ở các backing index còn trong retention.
+Manual rollover is unnecessary in production if ILM is managing it properly. After rollover, send additional documents through the data stream and confirm new documents go into the write backing index. Querying through the data stream still finds documents in older backing indices within retention.
 
-Nếu ILM không chạy như mong đợi, kiểm tra policy có gắn vào template không, backing index có đang ở phase nào, cluster có health hoặc permission issue không và rollover conditions đã đạt chưa. Không tự xóa backing index cũ để ép retention; dùng policy và quy trình lưu trữ đã được phê duyệt.
+If ILM does not run as expected, check whether the policy is attached to the template, what phase the backing index is in, whether the cluster has health or permission issues, and whether rollover conditions have been met. Do not manually delete old backing indices to force retention; use policies and approved storage procedures.
 
-## 11. Data stream, document ID và tính append-only
+## 11. Data Streams, Document IDs, and Append-Only Semantics
 
-Data stream phù hợp với event bất biến như log, metric hoặc security event. Mỗi event được thêm vào stream; các backing index được rollover theo lifecycle. Ứng dụng nên coi một log đã ghi là một sự kiện lịch sử.
+Data streams fit immutable events such as logs, metrics, or security events. Every event is appended to the stream; backing indices are rolled over according to lifecycle rules. Applications should treat an already-written log as a historical event.
 
-Field `event.id` hữu ích để truy vết một sự kiện, nhưng không tự bảo đảm deduplication toàn data stream. `_id` chỉ duy nhất trong phạm vi shard/index; sau rollover, cùng `_id` có thể xuất hiện trong backing index khác. Nếu cần chống gửi trùng, hãy dùng idempotency ở publisher/consumer hoặc kho deduplication có thời hạn lưu phù hợp. Không dựa vào `_id` của data stream như một khóa duy nhất vĩnh viễn qua mọi backing index.
+The `event.id` field is useful for tracing a single event, but does not automatically guarantee data-stream-wide deduplication. `_id` is only unique within a shard/index; after rollover, the same `_id` can appear in another backing index. If duplicate prevention is needed, implement idempotency at the publisher/consumer or a deduplication store with an appropriate retention window. Do not rely on data stream `_id` as a permanent unique key across all backing indices.
 
-Khi cần sửa dữ liệu, ưu tiên phát event hiệu chỉnh mới có liên kết tới event gốc, ví dụ `event.id`, `event.action` và `related.event`. Cách này giữ lịch sử thay đổi và phù hợp mô hình append-only. Nếu có yêu cầu xóa vì chính sách dữ liệu, phải xác định backing index chứa document và quy trình xóa có kiểm soát, đồng thời xét snapshot và retention.
+When data needs correction, prefer emitting a new corrective event linked to the original event, such as via `event.id`, `event.action`, and `related.event`. This preserves change history and fits the append-only model. If deletion is required by data policy, identify the backing index holding the document and follow a controlled deletion procedure while considering snapshots and retention.
 
-## 12. Mở rộng template và nhiều dataset
+## 12. Scaling Templates and Multiple Datasets
 
-Khi ứng dụng có nhiều loại log, hãy dùng dataset riêng để tránh trộn schema không liên quan:
+When an application has multiple log types, use separate datasets to avoid mixing unrelated schemas:
 
-| Data stream | Dataset | Nội dung |
+| Data Stream | Dataset | Contents |
 |---|---|---|
-| `logs-app.access-prod` | `app.access` | HTTP access log |
-| `logs-app.error-prod` | `app.error` | Application error log |
-| `logs-payment.transaction-prod` | `payment.transaction` | Log giao dịch thanh toán |
+| `logs-app.access-prod` | `app.access` | HTTP access logs |
+| `logs-app.error-prod` | `app.error` | Application error logs |
+| `logs-payment.transaction-prod` | `payment.transaction` | Payment transaction logs |
 
-Có thể dùng component template để tái sử dụng mapping chung như `@timestamp`, `service.name`, `host.name`, `event.id` và `labels`. Mỗi dataset bổ sung field chuyên biệt. Hãy tránh một template quá rộng với mapping động cho mọi field vì log có thể chứa key tùy ý, dẫn đến mapping explosion.
+You can use component templates to reuse common mappings such as `@timestamp`, `service.name`, `host.name`, `event.id`, and `labels`. Each dataset adds specialized fields. Avoid an overly broad template with dynamic mapping for every field because logs can contain arbitrary keys, leading to mapping explosion.
 
-Nếu có môi trường `dev`, `staging`, `prod`, namespace giúp tách dữ liệu và quyền truy cập. Cần thống nhất quy ước tên để dashboard, data view, ILM, quyền security và pipeline tự động có thể áp dụng theo pattern.
+If you have `dev`, `staging`, and `prod` environments, namespaces separate data and access permissions. Standardize naming conventions so dashboards, data views, ILM, security permissions, and pipelines can be applied automatically by pattern.
 
-## 13. Bảo mật và vận hành ingest
+## 13. Security and Ingest Operations
 
-Một pipeline log có thể chứa IP, URL, user identifier, header hoặc thông tin nhạy cảm. Hãy lọc hoặc che dữ liệu không cần thiết trước khi index; không ghi access token, cookie, password hoặc authorization header vào `message` hay `labels`.
+A log pipeline can carry IPs, URLs, user identifiers, headers, or sensitive information. Filter or mask unnecessary data before indexing; do not write access tokens, cookies, passwords, or authorization headers into `message` or `labels`.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Dùng TLS giữa shipper, application và Elasticsearch.
-- Tách quyền quản trị pipeline/template khỏi quyền ghi data stream.
-- Giới hạn quyền ghi theo pattern `logs-app.access-*` hoặc data stream tương ứng.
-- Giới hạn kích thước message và kiểm tra encoding trước ingest.
-- Theo dõi ingest processor failures, indexing rejections, bulk latency và queue lag.
-- Đặt retention theo yêu cầu pháp lý/nghiệp vụ và kiểm tra snapshot có phù hợp retention hay không.
-- Quản lý thay đổi pipeline và template bằng version control, review và rollout có kiểm soát.
+- Use TLS between shippers, applications, and Elasticsearch.
+- Separate pipeline/template administration permissions from data stream write permissions.
+- Restrict write permissions by `logs-app.access-*` pattern or the corresponding data stream.
+- Limit message sizes and validate encoding before ingestion.
+- Monitor ingest processor failures, indexing rejections, bulk latency, and queue lag.
+- Set retention per legal/business requirements and verify snapshots align with retention.
+- Manage pipeline and template changes via version control, review, and controlled rollout.
 
-Nếu pipeline thay đổi logic parse, có thể tạo phiên bản mới như `logs-app-access-v2`, kiểm thử `_simulate`, cập nhật template và xác minh backing index mới dùng pipeline đúng. Thay đổi `index.default_pipeline` trong template chỉ ảnh hưởng index được tạo sau đó; backing index hiện hữu có thể cần cập nhật setting theo quy trình được hỗ trợ. Hãy kiểm tra rõ hành vi với data stream đang chạy.
+If parsing logic changes in a pipeline, you can create a new version such as `logs-app-access-v2`, test with `_simulate`, update the template, and verify new backing indices use the right pipeline. Changing `index.default_pipeline` in a template affects only newly created indices; existing backing indices may require setting updates via supported procedures. Verify exact behavior against a running data stream.
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-Sau khi lab cơ bản hoạt động, thử các yêu cầu sau:
+After the basic lab works, try the following exercises:
 
-1. Thêm parser cho log có status `-` hoặc response bytes không tồn tại.
-2. Bổ sung `user_agent.original` và phân tích user agent bằng processor phù hợp.
-3. Tạo data stream riêng cho application error và dùng pipeline parse JSON.
-4. Dùng component template để chia mapping chung và mapping riêng theo dataset.
-5. Tạo namespace `staging` và giới hạn quyền để service staging không ghi vào `prod`.
-6. Thử log có timestamp sai và thiết kế chính sách DLQ hoặc quarantine.
-7. Đo ingest throughput khi tăng bulk size, concurrency và số primary shard.
-8. Thay pipeline version và xác minh index mới dùng pipeline mới trong khi dữ liệu cũ vẫn truy vấn được.
-9. Tạo dashboard đếm request theo status, latency percentile và top URL.
-10. Kiểm thử rollover và retention trên dữ liệu tổng hợp, xác minh backing index cũ được xử lý đúng phase.
+1. Add parser support for logs where status is `-` or response bytes are absent.
+2. Add `user_agent.original` and parse the user agent with an appropriate processor.
+3. Create a separate data stream for application errors and use a JSON parsing pipeline.
+4. Use component templates to split shared mappings from dataset-specific mappings.
+5. Create a `staging` namespace and restrict permissions so staging services cannot write to `prod`.
+6. Test logs with invalid timestamps and design a DLQ or quarantine policy.
+7. Measure ingest throughput while increasing bulk size, concurrency, and primary shard count.
+8. Change the pipeline version and verify new indices use the new pipeline while old data remains queryable.
+9. Build a dashboard counting requests by status, latency percentiles, and top URLs.
+10. Test rollover and retention on synthetic data, verifying old backing indices transition through phases properly.
 
-## 15. Checklist hoàn thành lab
+## 15. Lab Completion Checklist
 
-- [ ] Cluster health và quyền API đáp ứng bài lab.
-- [ ] ILM policy được tạo và đọc lại đúng.
-- [ ] Ingest pipeline được tạo và `_simulate` thành công với log hợp lệ.
-- [ ] Log sai format được gắn tag lỗi và giữ lại nội dung gốc.
-- [ ] Index template có `data_stream`, mapping `@timestamp`, default pipeline và ILM policy.
-- [ ] Template simulation chọn đúng template cho `logs-app.access-prod`.
-- [ ] Data stream được tạo và có backing index.
-- [ ] Ingest đơn lẻ và Bulk API thành công; đã đọc kết quả từng item.
-- [ ] Truy vấn theo thời gian, status và aggregation trả kết quả đúng.
-- [ ] Rollover tạo backing index mới và data stream tiếp tục nhận ghi.
-- [ ] Đã hiểu append-only, giới hạn `_id` và cách chống duplicate ở tầng ứng dụng.
-- [ ] Quyền truy cập, dữ liệu nhạy cảm và retention đã được xem xét.
+- [ ] Cluster health and API permissions satisfy the lab.
+- [ ] ILM policy is created and reads back accurately.
+- [ ] Ingest pipeline is created and `_simulate` succeeds on valid logs.
+- [ ] Malformed logs receive error tags and retain raw content.
+- [ ] Index template includes `data_stream`, `@timestamp` mapping, default pipeline, and ILM policy.
+- [ ] Template simulation selects the right template for `logs-app.access-prod`.
+- [ ] Data stream is created and has a backing index.
+- [ ] Single-document ingest and Bulk API succeed; per-item results were inspected.
+- [ ] Queries by time, status, and aggregations return expected results.
+- [ ] Rollover creates a new backing index and the data stream continues accepting writes.
+- [ ] Understand append-only semantics, `_id` scope limits, and application-level deduplication.
+- [ ] Access permissions, sensitive data, and retention have been reviewed.
 
-Kết quả của bài thực hành là một data stream log có schema rõ ràng, pipeline xử lý đầu vào nhất quán và lifecycle tự động. Khi giữ `@timestamp` đúng, kiểm soát mapping, theo dõi parse failure và để ứng dụng ghi qua tên data stream, hệ thống có thể tiếp nhận log liên tục, truy vấn xuyên các backing index và quản lý vòng đời dữ liệu có thể dự đoán.
+The outcome of this lab is a log data stream with an explicit schema, consistent input processing pipeline, and automated lifecycle. By preserving accurate `@timestamp`, controlling mappings, monitoring parse failures, and having applications write through the data stream name, the system can ingest logs continuously, query across backing indices, and manage data lifecycle predictably.

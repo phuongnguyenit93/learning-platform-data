@@ -1,45 +1,45 @@
-# Starter web và quan hệ phụ thuộc container
+# Web Starter and Container Dependency Relationships
 
-Trong ứng dụng Java dùng **Spring Boot**, thêm một dependency `spring-boot-starter-web` thường đủ để bắt đầu viết REST controller, chạy `main()` và phục vụ HTTP trên một **servlet container nhúng**, mặc định thường là **Apache Tomcat** trong các cấu hình Spring Boot Servlet MVC truyền thống. Chính sự tiện lợi này cũng dễ tạo hiểu nhầm: starter web không phải “một web server”, `spring-webmvc` không phải Tomcat, và Spring Boot không trực tiếp thay thế những trách nhiệm của Servlet container như HTTP connector, servlet lifecycle, request/response transport, session hoặc TLS termination.
+In a Java application using **Spring Boot**, adding a `spring-boot-starter-web` dependency is often enough to start writing REST controllers, running `main()`, and serving HTTP on an **embedded servlet container**, which is typically **Apache Tomcat** by default in traditional Spring Boot Servlet MVC configurations. This very convenience also easily breeds misunderstandings: the web starter is not "a web server," `spring-webmvc` is not Tomcat, and Spring Boot does not directly replace the responsibilities of the Servlet container such as the HTTP connector, servlet lifecycle, request/response transport, sessions, or TLS termination.
 
-Để vận hành tốt, người học cần nhìn rõ **chuỗi dependency → auto-configuration → container runtime → HTTP request lifecycle**. Khi hiểu chuỗi này, bạn sẽ giải thích được vì sao ứng dụng tự mở cổng dù không có `server.xml`, vì sao loại trừ `spring-boot-starter-tomcat` có thể khiến app không có Servlet web server, cách thay Tomcat bằng Jetty/Undertow, vì sao executable JAR và external WAR có scope dependency khác nhau, và vì sao nâng sai phiên bản `tomcat-embed-core` có thể tạo lỗi `NoSuchMethodError` hoặc bất tương thích Jakarta Servlet API.
+To operate well, learners need to see clearly the **chain: dependency → auto-configuration → container runtime → HTTP request lifecycle**. When you understand this chain, you will be able to explain why an application opens a port on its own even without `server.xml`, why excluding `spring-boot-starter-tomcat` can leave an app without a Servlet web server, how to swap Tomcat for Jetty/Undertow, why an executable JAR and an external WAR have different dependency scopes, and why bumping `tomcat-embed-core` to the wrong version can produce `NoSuchMethodError` or Jakarta Servlet API incompatibilities.
 
-Bài học thuộc chương **Spring Boot** của mô-đun Apache Tomcat, tập trung vào **starter web và quan hệ phụ thuộc container**. Các ví dụ lấy **Spring Boot 3.x + Java 17 + Jakarta Servlet** làm mốc minh họa tương đối ổn định. API, dependency graph, property name, version được quản lý và danh sách servlet containers hỗ trợ **có thể thay đổi giữa các nhánh Spring Boot**. Vì vậy, luôn kiểm tra dependency tree, BOM và tài liệu **đúng phiên bản đang dùng** thay vì sao chép một tập JAR cố định.
+This lesson belongs to the **Spring Boot** chapter of the Apache Tomcat module, focusing on **the web starter and container dependency relationships**. The examples use **Spring Boot 3.x + Java 17 + Jakarta Servlet** as a relatively stable illustrative baseline. APIs, dependency graphs, property names, managed versions, and the list of supported servlet containers **can change across Spring Boot branches**. Therefore, always inspect the dependency tree, BOM, and documentation for **the exact version in use** instead of copying a fixed set of JARs.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích starter, dependency trực tiếp, dependency bắc cầu và dependency management/BOM.
-2. Mô tả chuỗi `spring-boot-starter-web` → Spring MVC → embedded servlet container.
-3. Phân biệt `spring-web`, `spring-webmvc`, `spring-boot-starter-tomcat` và `tomcat-embed-*`.
-4. Hiểu cơ chế auto-configuration lựa chọn `ServletWebServerFactory` và khởi động Tomcat.
-5. Viết cấu hình Maven/Gradle tối thiểu, đọc `dependency:tree` hoặc `dependencies`.
-6. Exclude Tomcat đúng cách khi chuyển sang servlet container khác được Spring Boot version hỗ trợ.
-7. Phân biệt executable JAR, executable WAR và WAR triển khai trên external Tomcat.
-8. Nhận diện vấn đề `compile`, `runtime`, `provided`, `compileOnly` và đóng gói dependency.
-9. Hiểu ranh giới Tomcat/Servlet API so với DispatcherServlet và Spring MVC.
-10. Kiểm chứng version alignment, Jakarta/Javax compatibility, cấu hình runtime và lỗi deployment.
+1. Explain starters, direct dependencies, transitive dependencies, and dependency management/BOM.
+2. Describe the chain `spring-boot-starter-web` → Spring MVC → embedded servlet container.
+3. Distinguish `spring-web`, `spring-webmvc`, `spring-boot-starter-tomcat`, and `tomcat-embed-*`.
+4. Understand the auto-configuration mechanism that selects `ServletWebServerFactory` and starts Tomcat.
+5. Write minimal Maven/Gradle configurations and read `dependency:tree` or `dependencies`.
+6. Exclude Tomcat properly when switching to another servlet container supported by the Spring Boot version.
+7. Distinguish executable JAR, executable WAR, and WAR deployed on external Tomcat.
+8. Identify issues with `compile`, `runtime`, `provided`, `compileOnly`, and dependency packaging.
+9. Understand the boundary between Tomcat/Servlet API versus `DispatcherServlet` and Spring MVC.
+10. Verify version alignment, Jakarta/Javax compatibility, runtime configuration, and deployment failures.
 
-## 2. Một starter thực chất là gì?
+## 2. What Is a Starter Really?
 
-**Spring Boot Starter** là dependency được thiết kế để gom một tập thư viện thường đi cùng nhau cho một mục đích cụ thể. Nó tạo trải nghiệm “thêm một dependency, có một nhóm chức năng”, nhưng bản thân starter thường **không chứa toàn bộ code của framework hoặc server**.
+A **Spring Boot Starter** is a dependency designed to bundle a set of libraries that commonly go together for a specific purpose. It creates the "add one dependency, get a feature group" experience, yet the starter itself typically **does not contain all the code of the framework or server**.
 
-Một starter có thể kéo theo:
+A starter may pull in:
 
-- Các Spring Framework modules liên quan.
-- Thư viện tiện ích/serialization.
+- Related Spring Framework modules.
+- Utility/serialization libraries.
 - Spring Boot auto-configuration infrastructure.
-- Một hoặc nhiều runtime components được chọn làm mặc định.
-- Logging support và các API liên quan theo version.
+- One or more runtime components chosen as defaults.
+- Logging support and version-specific related APIs.
 
-`spring-boot-starter-web` là starter cho ứng dụng **Spring MVC trên Servlet stack**, không phải starter để tạo một HTTP client đơn thuần hoặc Spring WebFlux reactive server. Tomcat trong mô hình này là **một dependency của runtime servlet container**, không phải tác dụng bắt buộc của mọi thư viện mang tiền tố `spring-web`.
+`spring-boot-starter-web` is the starter for **Spring MVC applications on the Servlet stack**, not a starter for creating a plain HTTP client or a Spring WebFlux reactive server. Tomcat in this model is **a dependency of the servlet container runtime**, not a mandatory side effect of every library carrying the `spring-web` prefix.
 
-## 3. Sơ đồ quan hệ dependency ở mức khái niệm
+## 3. Conceptual Dependency Relationship Diagram
 
 ```mermaid
 flowchart TB
-    APP[Ứng dụng Spring Boot Servlet MVC]
+    APP[Spring Boot Servlet MVC Application]
     APP --> ST[Spring Boot web starter]
     ST --> CORE[Spring Boot core/auto-configuration]
     ST --> WEB[Spring Web]
@@ -48,37 +48,37 @@ flowchart TB
     ST --> TOM[Tomcat embedded starter]
     TOM --> TC[tomcat-embed-core]
     TOM --> TE[Embedded EL support]
-    TOM --> WS[Embedded WebSocket support nếu có]
+    TOM --> WS[Embedded WebSocket support if present]
     MVC --> DS[DispatcherServlet]
     TC --> SV[Servlet container + HTTP Connector]
     SV --> DS
 ```
 
-**Đây là sơ đồ logic, không phải bản sao chính xác POM của một release**. Tên artifact, cấu trúc nhóm starter và sự hiện diện của các module như `tomcat-embed-websocket`, `tomcat-embed-el` hoặc JSON starter có thể thay đổi. Hãy dùng `mvn dependency:tree` hoặc `./gradlew dependencies` để biết **đồ thị thực sự được resolve** ở project.
+**This is a logical diagram, not an exact copy of a specific release's POM.** Artifact names, starter grouping structure, and the presence of modules such as `tomcat-embed-websocket`, `tomcat-embed-el`, or the JSON starter may change. Use `mvn dependency:tree` or `./gradlew dependencies` to see the **actual resolved graph** in your project.
 
-Điểm bền vững qua nhiều phiên bản: Spring Boot đưa ra **starter để định nghĩa một tập phụ thuộc**, auto-configuration dựa trên classpath/configuration, còn Tomcat cung cấp **Servlet container implementation** khi được chọn.
+The durable principle across versions: Spring Boot provides **starters to define a dependency set**, auto-configuration relies on classpath/configuration, and Tomcat provides the **Servlet container implementation** when selected.
 
-## 4. Phân biệt những artifact thường thấy
+## 4. Distinguishing Commonly Seen Artifacts
 
-| Artifact/thành phần | Vai trò | Có phải HTTP server? |
+| Artifact/Component | Role | Is It an HTTP Server? |
 |---|---|---|
-| `spring-boot-starter-web` | Starter tập hợp dependency cho Servlet/MVC web app | Không tự thân |
-| `spring-web` | Các abstractions và tiện ích Web của Spring | Không |
-| `spring-webmvc` | Spring MVC, `DispatcherServlet`, handler mapping, MVC adapter | Không |
-| `spring-boot-autoconfigure` | Hạ tầng auto-configuration, điều kiện tạo bean | Không |
-| `spring-boot-starter-tomcat` | Starter mặc định kéo embedded Tomcat modules ở nhiều nhánh Boot | Không tự thân; kéo implementation |
-| `tomcat-embed-core` | Apache Tomcat servlet container core, Connector/Context/Servlet runtime | Có các thành phần để chạy HTTP server |
-| `tomcat-embed-websocket` | Tích hợp WebSocket của Tomcat, khi runtime sử dụng | Không độc lập |
-| `tomcat-embed-el` | Implementation EL hỗ trợ runtime khi cần | Không |
-| `jakarta.servlet-api` | Hợp đồng Servlet API ở Jakarta namespace | Không; chỉ API |
-| `spring-boot-starter-jetty` | Starter chọn Jetty embedded ở những version hỗ trợ | Kéo container implementation khác |
-| `spring-boot-starter-undertow` | Starter chọn Undertow ở những version hỗ trợ | Kéo container implementation khác |
+| `spring-boot-starter-web` | Dependency-aggregating starter for Servlet/MVC web apps | Not by itself |
+| `spring-web` | Spring's Web abstractions and utilities | No |
+| `spring-webmvc` | Spring MVC, `DispatcherServlet`, handler mapping, MVC adapters | No |
+| `spring-boot-autoconfigure` | Auto-configuration infrastructure, bean creation conditions | No |
+| `spring-boot-starter-tomcat` | Default starter pulling embedded Tomcat modules in many Boot branches | Not by itself; pulls the implementation |
+| `tomcat-embed-core` | Apache Tomcat servlet container core, Connector/Context/Servlet runtime | Contains components to run an HTTP server |
+| `tomcat-embed-websocket` | Tomcat's WebSocket integration, when used at runtime | Not standalone |
+| `tomcat-embed-el` | EL implementation supporting runtime when needed | No |
+| `jakarta.servlet-api` | Servlet API contract in the Jakarta namespace | No; API only |
+| `spring-boot-starter-jetty` | Starter selecting embedded Jetty in supported versions | Pulls a different container implementation |
+| `spring-boot-starter-undertow` | Starter selecting Undertow in supported versions | Pulls a different container implementation |
 
-**Servlet API không thực thi Servlet.** Một project chỉ có `jakarta.servlet-api` đủ để biên dịch các Servlet interfaces nhưng chưa có HTTP connector, lifecycle manager hoặc engine để thực sự nhận request. Tương tự, `spring-webmvc` cung cấp `DispatcherServlet` nhưng cần một Servlet environment phù hợp để phục vụ HTTP qua network.
+**The Servlet API does not execute Servlets.** A project with only `jakarta.servlet-api` can compile Servlet interfaces, yet lacks an HTTP connector, lifecycle manager, or engine to actually receive requests. Likewise, `spring-webmvc` provides `DispatcherServlet` but needs a compatible Servlet environment to serve HTTP over the network.
 
-## 5. Direct dependency và transitive dependency
+## 5. Direct Dependencies and Transitive Dependencies
 
-Khi thêm:
+When adding:
 
 ```xml
 <dependency>
@@ -87,23 +87,23 @@ Khi thêm:
 </dependency>
 ```
 
-thông thường bạn **không** cần khai báo riêng `spring-webmvc` và `tomcat-embed-core` nếu dependency graph mặc định vẫn còn. Maven/Gradle sẽ resolve các **transitive dependencies** mà starter khai báo.
+you normally do **not** need to declare `spring-webmvc` and `tomcat-embed-core` separately if the default dependency graph remains intact. Maven/Gradle will resolve the **transitive dependencies** declared by the starter.
 
-Hệ quả:
+Consequences:
 
-- Tomcat có thể xuất hiện trong ứng dụng dù bạn không thêm trực tiếp `tomcat-embed-core`.
-- Gỡ một dependency “ở dưới cùng” có thể ảnh hưởng một tính năng tưởng không liên quan.
-- Exclusion ở một nhánh không chắc loại dependency nếu nó vẫn đến từ **nhánh khác**.
-- Runtime classpath có thể khác compile classpath theo `scope`/configuration.
-- Dependency graph thay đổi khi nâng Spring Boot version hoặc thêm starter khác.
+- Tomcat can appear in the application even if you did not directly add `tomcat-embed-core`.
+- Removing a "bottom-level" dependency can break a seemingly unrelated feature.
+- An exclusion on one branch does not guarantee removing a dependency if it still arrives from **another branch**.
+- The runtime classpath can differ from the compile classpath depending on `scope`/configuration.
+- The dependency graph changes when upgrading the Spring Boot version or adding another starter.
 
-Luôn kiểm tra **effective runtime classpath** và packaging artifact; không chỉ nhìn vài dòng trong `pom.xml` hoặc `build.gradle`.
+Always inspect the **effective runtime classpath** and packaging artifact; do not look only at a few lines in `pom.xml` or `build.gradle`.
 
-## 6. Spring Boot BOM và version alignment
+## 6. Spring Boot BOM and Version Alignment
 
-Spring Boot cung cấp tập **dependency management** với các version đã được chọn để phối hợp nhau trong một release. Maven có thể nhận quản lý version qua `spring-boot-starter-parent` hoặc import BOM `spring-boot-dependencies`; Gradle có cơ chế platform/plugin phù hợp.
+Spring Boot supplies a **dependency management** set with versions selected to work together in a release. Maven can receive version management via `spring-boot-starter-parent` or by importing the `spring-boot-dependencies` BOM; Gradle has corresponding platform/plugin mechanisms.
 
-Ví dụ Maven dùng parent:
+Maven example using parent:
 
 ```xml
 <parent>
@@ -114,20 +114,20 @@ Ví dụ Maven dùng parent:
 </parent>
 ```
 
-**`3.3.0` chỉ là version minh họa để đọc cấu trúc POM, không phải đề xuất bản vá an toàn cho deployment mới.** Dùng phiên bản đang được tổ chức phê duyệt, kiểm tra các bản vá/bản hỗ trợ thích hợp.
+**`3.3.0` is only an illustrative version for reading POM structure, not a safe patch recommendation for new deployments.** Use a version approved by your organization and check appropriate patches/supported releases.
 
-Lợi ích của BOM:
+Benefits of the BOM:
 
-1. Không phải khai báo version riêng cho từng Spring/Jackson/Tomcat dependency đã được quản lý.
-2. Giảm khả năng Spring MVC và các module Spring Framework bị trộn major/minor không tương thích.
-3. Giúp Tomcat embed modules cùng đi theo dependency baseline của release.
-4. Dễ tái tạo build và kiểm tra security advisories theo baseline.
+1. No need to declare separate versions for each managed Spring/Jackson/Tomcat dependency.
+2. Reduces the chance of mixing incompatible Spring MVC and Spring Framework major/minor versions.
+3. Keeps Tomcat embed modules aligned with the release's dependency baseline.
+4. Makes builds reproducible and security advisories easier to check against a baseline.
 
-BOM **không bảo đảm tương thích** nếu bạn ép một phiên bản Tomcat/Spring/Jackson khác vào dependency graph. Khi override vì CVE, cần kiểm tra khả năng tương thích, bản vá chính thức của Spring Boot, dependency convergence và integration tests.
+The BOM **does not guarantee compatibility** if you force a different Tomcat/Spring/Jackson version into the dependency graph. When overriding due to a CVE, verify compatibility, official Spring Boot patches, dependency convergence, and integration tests.
 
-## 7. Ví dụ Maven: REST API với Tomcat embedded mặc định
+## 7. Maven Example: REST API with Default Embedded Tomcat
 
-Một `pom.xml` rút gọn cho Spring Boot 3.x/JDK 17:
+A condensed `pom.xml` for Spring Boot 3.x/JDK 17:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -173,11 +173,11 @@ Một `pom.xml` rút gọn cho Spring Boot 3.x/JDK 17:
 </project>
 ```
 
-Các bản ví dụ khác có thể dùng `dependencyManagement` thay parent, JDK version khác, hoặc Spring Boot plugin management ở parent. Maven POM này không tự có JDBC driver, database pool application, security login, JPA hoặc Actuator, trừ khi những phụ thuộc khác được thêm.
+Other examples may use `dependencyManagement` instead of a parent, a different JDK version, or Spring Boot plugin management in the parent. This Maven POM does not automatically include a JDBC driver, application database pool, security login, JPA, or Actuator unless those other dependencies are added.
 
-## 8. Ví dụ Gradle: web starter và runtime classpath
+## 8. Gradle Example: Web Starter and Runtime Classpath
 
-Một ví dụ Groovy DSL cho một phiên bản Boot 3.x:
+A Groovy DSL example for a Boot 3.x version:
 
 ```groovy
 plugins {
@@ -205,11 +205,11 @@ dependencies {
 }
 ```
 
-Đây là **cấu hình minh họa của một toolchain lịch sử**, không khẳng định plugin versions đó luôn phù hợp với Gradle mới nhất. Gradle và Spring Boot plugin có thể quản lý BOM qua các cơ chế khác nhau, chẳng hạn `platform(...)`; không nên trộn nhiều dependency management policies ngoài ý muốn.
+This is an **illustrative configuration of a historical toolchain**, not a claim that those plugin versions fit the latest Gradle. Gradle and the Spring Boot plugin can manage the BOM through different mechanisms, such as `platform(...)`; do not unintentionally mix multiple dependency management policies.
 
-Điều cần hiểu là configuration `implementation` và `runtimeClasspath` tác động việc đóng gói và chạy embedded server; một dependency chỉ có trong test không thể cung cấp Tomcat khi chạy ứng dụng release.
+What is important to understand is that the `implementation` and `runtimeClasspath` configurations affect packaging and running the embedded server; a dependency present only in test cannot supply Tomcat when running the release application.
 
-## 9. Controller đầu tiên không khởi tạo Tomcat
+## 9. The First Controller Does Not Initialize Tomcat
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -233,25 +233,25 @@ class HelloController {
 }
 ```
 
-`HelloController` **không** gọi `new Tomcat()`, không tạo Connector và không biết socket port. Khi những dependency và điều kiện auto-configuration phù hợp, Spring Boot dựng web server và đăng ký Spring MVC `DispatcherServlet`.
+`HelloController` **does not** call `new Tomcat()`, does not create a Connector, and has no knowledge of the socket port. When dependencies and auto-configuration conditions align, Spring Boot builds the web server and registers Spring MVC's `DispatcherServlet`.
 
-Nếu project chuyển sang external WAR, code controller có thể gần như giữ nguyên; thay đổi chính nằm ở packaging, bootstrap/init và trách nhiệm cung cấp container.
+If the project switches to an external WAR, the controller code can stay almost identical; the main changes lie in packaging, bootstrap/initialization, and container ownership.
 
-## 10. Boot quyết định loại ứng dụng web thế nào?
+## 10. How Does Boot Decide the Web Application Type?
 
-Spring Boot phân biệt những kiểu ứng dụng:
+Spring Boot distinguishes among these application types:
 
-- **Servlet web application**: sử dụng Servlet API, Spring MVC và `ServletWebServerFactory`.
-- **Reactive web application**: dùng Spring WebFlux và `ReactiveWebServerFactory` khi runtime/classpath được lựa chọn.
-- **Non-web application**: không tạo HTTP server nếu cấu hình/điều kiện tương ứng.
+- **Servlet web application**: uses the Servlet API, Spring MVC, and `ServletWebServerFactory`.
+- **Reactive web application**: uses Spring WebFlux and `ReactiveWebServerFactory` when chosen by runtime/classpath.
+- **Non-web application**: does not create an HTTP server under corresponding configuration/conditions.
 
-Spring Boot có thể suy luận web application type dựa trên classpath và có cách cấu hình override như `spring.main.web-application-type`. Sự suy luận không chỉ dựa vào tên của một class controller.
+Spring Boot can infer the web application type from the classpath and provides override mechanisms such as `spring.main.web-application-type`. Inference is not based solely on the name of a controller class.
 
-Trong những nhánh Boot phổ biến, nếu cả `spring-boot-starter-web` và `spring-boot-starter-webflux` cùng được đưa vào, Boot thường **ưu tiên Servlet/MVC application type** trừ khi cấu hình khác. Nhưng nếu chọn reactive type hoặc chỉnh dependencies, runtime server được tạo có thể khác; hãy kiểm tra actual factory/HTTP server trên process.
+In common Boot branches, if both `spring-boot-starter-web` and `spring-boot-starter-webflux` are included, Boot typically **prefers the Servlet/MVC application type** unless configured otherwise. However, if a reactive type is selected or dependencies are adjusted, the created runtime server can differ; inspect the actual factory/HTTP server on the process.
 
-## 11. Spring MVC phụ thuộc Servlet container qua hợp đồng nào?
+## 11. Through Which Contract Does Spring MVC Depend on the Servlet Container?
 
-Spring MVC triển khai request dispatch bằng `DispatcherServlet`, một Servlet nằm bên trong **Servlet container**.
+Spring MVC implements request dispatch using `DispatcherServlet`, a Servlet residing inside the **Servlet container**.
 
 ```mermaid
 sequenceDiagram
@@ -270,37 +270,37 @@ sequenceDiagram
     T-->>C: HTTP response
 ```
 
-Trách nhiệm điển hình:
+Typical responsibilities:
 
 | Tomcat/Servlet container | Spring MVC |
 |---|---|
-| Bind port, parse HTTP, manage connections | Map URL đến controller method |
-| Worker threads và request dispatch tới Servlet | HandlerMapping, HandlerAdapter |
-| ServletContext, Servlet/Filter lifecycle | @Controller/@RestController integration |
-| Servlet async capability và protocol behavior | Async controller abstractions |
-| HTTP session management cơ bản | Session/auth integrations tùy framework |
-| TLS Connector và low-level timeouts | Message conversion/validation/error handling |
-| Container access logs và MBeans | App logs/metrics/tracing |
+| Bind port, parse HTTP, manage connections | Map URLs to controller methods |
+| Worker threads and request dispatch to Servlet | `HandlerMapping`, `HandlerAdapter` |
+| `ServletContext`, Servlet/Filter lifecycle | `@Controller`/`@RestController` integration |
+| Servlet async capability and protocol behavior | Async controller abstractions |
+| Basic HTTP session management | Framework-dependent session/auth integrations |
+| TLS Connector and low-level timeouts | Message conversion/validation/error handling |
+| Container access logs and MBeans | App logs/metrics/tracing |
 
-**Spring không thay Tomcat parse raw HTTP bytes; Tomcat cũng không tự hiểu `@GetMapping` khi không có Spring MVC.**
+**Spring does not replace Tomcat to parse raw HTTP bytes; nor does Tomcat understand `@GetMapping` on its own without Spring MVC.**
 
-## 12. Những gì auto-configuration thực hiện
+## 12. What Auto-Configuration Performs
 
-Trong ứng dụng Servlet Spring Boot, các auto-configurations liên quan có thể bao gồm:
+In a Spring Boot Servlet application, relevant auto-configurations can include:
 
-- Cấu hình web application context cho Servlet stack.
-- Tạo một `ServletWebServerFactory` phù hợp theo classpath.
-- Áp dụng cấu hình `server.*` vào embedded server.
-- Đăng ký `DispatcherServlet` và mapping tương ứng.
-- Thiết lập Spring MVC message converters, handler mappings, exception resolvers, static resources tùy điều kiện.
-- Đăng ký Servlet/Filter/Listener beans được framework nhận diện.
-- Tích hợp lifecycle start/stop, application events và diagnostics.
+- Configuring the web application context for the Servlet stack.
+- Creating an appropriate `ServletWebServerFactory` based on the classpath.
+- Applying `server.*` configuration to the embedded server.
+- Registering `DispatcherServlet` and its corresponding mapping.
+- Setting up Spring MVC message converters, handler mappings, exception resolvers, and static resources conditionally.
+- Registering framework-recognized Servlet/Filter/Listener beans.
+- Integrating start/stop lifecycle, application events, and diagnostics.
 
-Auto-configuration dựa vào các điều kiện như **có class trên classpath**, **có/không có bean cụ thể**, application type, configuration properties và version. Nếu bạn tự định nghĩa một `ServletWebServerFactory` bean, Boot có thể **back off** khỏi factory mặc định theo conditional rules. Vì vậy các lỗi “mất Tomcat dù có starter-web” có thể do user-defined factory hoặc exclusion khác.
+Auto-configuration relies on conditions such as **class presence on the classpath**, **presence/absence of specific beans**, application type, configuration properties, and version. If you define a custom `ServletWebServerFactory` bean, Boot may **back off** from the default factory under conditional rules. Thus, errors like "Tomcat missing despite starter-web" may stem from a user-defined factory or another exclusion.
 
-## 13. Từ `SpringApplication.run()` tới cổng HTTP đang mở
+## 13. From `SpringApplication.run()` to an Open HTTP Port
 
-Ở mức khái niệm:
+At a conceptual level:
 
 ```mermaid
 flowchart TD
@@ -314,108 +314,108 @@ flowchart TD
     H --> I[Application ready / serve HTTP]
 ```
 
-Thứ tự chi tiết events, bean initialization và thời điểm socket bắt đầu nhận connection phụ thuộc Spring Boot version. Đừng dùng sơ đồ logic để suy ra một startup hook cụ thể luôn được gọi trước mọi bean khác.
+Exact event ordering, bean initialization, and when the socket begins accepting connections depend on the Spring Boot version. Do not use a logical diagram to deduce that a specific startup hook always runs before every other bean.
 
-Để test startup, dùng `ApplicationReadyEvent` hoặc các lifecycle hooks đúng semantics, kèm readiness/health phù hợp. Một HTTP port có thể bind thành công trước khi mọi dependency nghiệp vụ thực sự đã warm-up.
+To test startup, use `ApplicationReadyEvent` or lifecycle hooks with appropriate semantics, alongside proper readiness/health checks. An HTTP port may bind successfully before all business dependencies have actually warmed up.
 
-## 14. `TomcatServletWebServerFactory` là gì?
+## 14. What Is `TomcatServletWebServerFactory`?
 
-Spring Boot sử dụng một factory để dựng Tomcat embedded, thường là `TomcatServletWebServerFactory` khi Servlet Tomcat được chọn. Nó chịu trách nhiệm xây dựng những thành phần server/container cần thiết và áp config/customizers.
+Spring Boot uses a factory to build embedded Tomcat, typically `TomcatServletWebServerFactory` when Servlet Tomcat is selected. It is responsible for constructing the required server/container components and applying configuration/customizers.
 
-Các lớp/contract thường liên quan trong Boot 3.x:
+Commonly involved classes/contracts in Boot 3.x:
 
-- `ServletWebServerFactory`: hợp đồng tạo web server cho Servlet stack.
-- `TomcatServletWebServerFactory`: implementation với Tomcat.
-- `TomcatWebServer`: wrapper lifecycle của embedded Tomcat theo Boot.
-- `WebServerFactoryCustomizer`: tùy biến factory.
-- `TomcatConnectorCustomizer`: tùy biến Connector.
-- `TomcatContextCustomizer`: tùy biến Context.
+- `ServletWebServerFactory`: contract for creating a web server for the Servlet stack.
+- `TomcatServletWebServerFactory`: Tomcat implementation.
+- `TomcatWebServer`: Boot's lifecycle wrapper for embedded Tomcat.
+- `WebServerFactoryCustomizer`: customizes the factory.
+- `TomcatConnectorCustomizer`: customizes the Connector.
+- `TomcatContextCustomizer`: customizes the Context.
 
-**Không nhầm factory với một Servlet hoặc một Connector.** Factory tạo/configure container; Connector lắng nghe socket; Context quản lý webapp; `DispatcherServlet` xử lý mapping của Spring MVC.
+**Do not confuse the factory with a Servlet or a Connector.** The factory creates/configures the container; the Connector listens on sockets; the Context manages the webapp; `DispatcherServlet` handles Spring MVC routing.
 
-## 15. Vì sao không cần `server.xml` khi dùng executable JAR?
+## 15. Why Is `server.xml` Not Needed When Using an Executable JAR?
 
-Khi Spring Boot dựng Tomcat embedded, các thành phần như Server, Service, Connector, Engine, Host, Context được cấu hình **bằng Java/API và properties**. Một số cài đặt mặc định được Boot/Tomcat áp trong factory, không được đọc từ `$CATALINA_BASE/conf/server.xml` theo mô hình external Tomcat.
+When Spring Boot constructs embedded Tomcat, components like Server, Service, Connector, Engine, Host, and Context are configured **via Java/API and properties**. Certain defaults are applied by Boot/Tomcat in the factory rather than read from `$CATALINA_BASE/conf/server.xml` as in the external Tomcat model.
 
-Hệ quả:
+Consequences:
 
-- Sửa `server.xml` của một Tomcat cài sẵn bên ngoài thường **không thay đổi** Spring Boot JAR đang tự chạy embedded Tomcat.
-- Đổi `CATALINA_HOME` hoặc thêm WAR vào external `webapps` không đồng nghĩa đổi runtime của executable JAR.
-- Các property `server.port`, `server.tomcat.*` và customizers phải được áp trước khởi động theo cơ chế Boot.
-- JVM flags như `-Xmx` phải được đưa vào **Java process thực sự**, không phải một script Tomcat external không hề được gọi.
+- Editing `server.xml` of an external pre-installed Tomcat usually **does not change** a Spring Boot JAR running its own embedded Tomcat.
+- Changing `CATALINA_HOME` or dropping a WAR into external `webapps` does not mean changing the executable JAR's runtime.
+- `server.port`, `server.tomcat.*` properties, and customizers must be applied before startup via Boot's mechanism.
+- JVM flags such as `-Xmx` must be passed to the **actual Java process**, not to an external Tomcat script that is never invoked.
 
-Đối với external WAR, quyền cấu hình Connector trở lại **container sở hữu Tomcat**, không phải tự động thuộc `server.tomcat.*` bên trong WAR.
+For an external WAR, Connector configuration authority returns to the **Tomcat-owning container**, not automatically to `server.tomcat.*` inside the WAR.
 
-## 16. Chạy JAR nhúng và kiểm chứng HTTP server
+## 16. Running the Embedded JAR and Verifying the HTTP Server
 
-Một workflow minh họa:
+An illustrative workflow:
 
 ```bash
-# Lệnh chỉ là ví dụ khi đã có Maven build và project phù hợp.
+# Command is only an example once Maven build and an appropriate project exist.
 mvn package
 
 java -jar target/orders-service-1.0.0.jar
 ```
 
-Trong logs của ứng dụng Spring Boot Servlet/MVC dùng embedded Tomcat thường có thông tin Tomcat started trên port cụ thể và context path tương ứng. Không nên dùng **chỉ** một log line làm bằng chứng readiness của toàn nghiệp vụ.
+Logs of a Spring Boot Servlet/MVC application using embedded Tomcat typically show information that Tomcat started on a specific port and corresponding context path. You should not treat **just** a single log line as proof of readiness for the entire business application.
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:8080/hello
 ```
 
-Để tránh hard-code port khi CI chạy song song, có thể dùng random port trong integration tests. Nếu lệnh build/launch thất bại, kiểm tra Maven/Gradle version, Java runtime, artifact packaging và dependency graph thay vì copy thêm Tomcat JAR vào thư mục tùy tiện.
+To avoid hardcoded ports when CI runs in parallel, a random port can be used in integration tests. If build/launch commands fail, check the Maven/Gradle version, Java runtime, artifact packaging, and dependency graph rather than copying extra Tomcat JARs into arbitrary directories.
 
-## 17. Cấu trúc executable JAR không phải WAR truyền thống
+## 17. Executable JAR Structure Is Not a Traditional WAR
 
-Spring Boot executable JAR thường có layout theo launcher của Boot, ví dụ:
+A Spring Boot executable JAR usually follows Boot's launcher layout, for example:
 
 ```text
 orders-service.jar
 ├── META-INF/MANIFEST.MF
-├── BOOT-INF/classes/       # classes/resources của ứng dụng
+├── BOOT-INF/classes/       # application classes/resources
 ├── BOOT-INF/lib/           # nested dependency JARs
-└── org/springframework/boot/loader/...   # loader (layout tùy version)
+└── org/springframework/boot/loader/...   # loader (layout depends on version)
 ```
 
-Ý chính:
+Key takeaways:
 
-- Spring Boot launcher và classloader tương ứng làm việc với nested dependencies.
-- Tomcat embedded JARs được đóng gói cùng app khi runtime classpath yêu cầu.
-- Không nhất thiết có thư mục `WEB-INF/lib` giống WAR external.
-- Container chạy trong cùng process với Spring application.
-- Classloader/resource lookup có thể khác cách external Tomcat phân tách Common/Webapp classloaders.
+- The Spring Boot launcher and corresponding classloader work with nested dependencies.
+- Embedded Tomcat JARs are packaged alongside the app when required by the runtime classpath.
+- There is not necessarily a `WEB-INF/lib` directory as in an external WAR.
+- The container runs in the same process as the Spring application.
+- Classloader/resource lookup can differ from how external Tomcat separates Common/Webapp classloaders.
 
-**Đừng tự suy cấu trúc boot loader cố định cho mọi release**; đường package loader và MANIFEST entries có thể thay đổi giữa các nhánh Boot. Có thể inspect JAR được build để xác nhận các artifacts thực có.
+**Do not assume a fixed boot loader structure across all releases**; loader package paths and MANIFEST entries can change between Boot branches. You can inspect the built JAR to confirm the actual artifacts present.
 
-## 18. Đọc dependency tree thực tế bằng Maven
+## 18. Reading the Actual Dependency Tree with Maven
 
-Khi cần biết Tomcat có được kéo theo:
+When you need to see whether Tomcat is pulled in:
 
 ```bash
 mvn dependency:tree
 
-# Lọc nhóm Tomcat và các artifact liên quan
+# Filter the Tomcat group and related artifacts
 mvn dependency:tree -Dincludes=org.apache.tomcat.embed
 ```
 
-Nếu Maven plugin/version hỗ trợ các flags cụ thể thì kết quả sẽ cho đường phụ thuộc đến `tomcat-embed-core`/những module khác. Với một số Maven versions, có thể phải sửa include pattern hoặc dùng toàn bộ tree để nhìn ra starter nào kéo theo.
+If the Maven plugin/version supports the specific flags, the output shows the dependency path to `tomcat-embed-core`/other modules. With some Maven versions, you may need to adjust the include pattern or inspect the full tree to see which starter pulls it in.
 
-Các câu hỏi cần trả lời từ tree:
+Questions to answer from the tree:
 
-1. `spring-boot-starter-tomcat` xuất hiện qua dependency nào?
-2. Những `tomcat-embed-*` có phiên bản nào?
-3. Có version bị **omitted for conflict** không?
-4. `jakarta.servlet-api` hoặc legacy `javax.servlet-api` có xuất hiện từ library khác không?
-5. Có cả Jetty, Undertow hoặc runtime HTTP server khác trên classpath không?
-6. Có dependency chỉ ở `test`/`provided` thay vì runtime không?
+1. Through which dependency does `spring-boot-starter-tomcat` appear?
+2. Which versions do the `tomcat-embed-*` modules have?
+3. Are any versions **omitted for conflict**?
+4. Does `jakarta.servlet-api` or legacy `javax.servlet-api` appear from another library?
+5. Are Jetty, Undertow, or another runtime HTTP server also on the classpath?
+6. Is any dependency only in `test`/`provided` instead of runtime?
 
-**Không xem cây dependency đã resolve là chứng minh HTTP server đã khởi động**; cần kiểm tra runtime logs và port/health.
+**Do not treat a resolved dependency tree as proof that the HTTP server has started**; you must verify runtime logs and port/health.
 
-## 19. Đọc dependency graph bằng Gradle
+## 19. Reading the Dependency Graph with Gradle
 
-Các lệnh thường dùng:
+Commonly used commands:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -425,40 +425,40 @@ Các lệnh thường dùng:
   --configuration runtimeClasspath
 ```
 
-`dependencyInsight` giúp xem vì sao một version được chọn, nhánh nào kéo dependency và những constraint liên quan. Nếu project sử dụng Windows, dùng wrapper `gradlew.bat` theo shell phù hợp.
+`dependencyInsight` helps see why a version was chosen, which branch pulled the dependency, and related constraints. If the project runs on Windows, use the `gradlew.bat` wrapper in the appropriate shell.
 
-Nếu chạy Gradle trong CI container, cần phân biệt `runtimeClasspath`, `compileClasspath` và `testRuntimeClasspath`. Một dependency xuất hiện trong test không có nghĩa nó sẽ nằm trong executable artifact.
+If running Gradle inside a CI container, distinguish `runtimeClasspath`, `compileClasspath`, and `testRuntimeClasspath`. A dependency appearing in test does not mean it will be included in the executable artifact.
 
-## 20. Maven scopes và quan hệ với container
+## 20. Maven Scopes and Container Relationships
 
-| Scope | Ý nghĩa chung | Ảnh hưởng tới embedded/external |
+| Scope | General Meaning | Effect on Embedded/External |
 |---|---|---|
-| `compile` | Có ở compile/runtime theo quy tắc Maven | Thường phù hợp embedded Tomcat khi cần runtime |
-| `runtime` | Không dùng biên dịch trực tiếp, cần khi chạy | Hữu ích cho driver/runtime implementations |
-| `provided` | Cần biên dịch nhưng môi trường chạy dự kiến cung cấp | Phù hợp cho container API/implementation do external Tomcat sở hữu |
-| `test` | Chỉ cho test | Không cung cấp servlet container ở deployment artifact thông thường |
+| `compile` | Present on compile/runtime per Maven rules | Usually appropriate for embedded Tomcat when needed at runtime |
+| `runtime` | Not used directly for compilation, needed when running | Useful for drivers/runtime implementations |
+| `provided` | Needed for compilation, expected to be provided by runtime environment | Appropriate for container API/implementation owned by external Tomcat |
+| `test` | Only for tests | Does not provide a servlet container in the standard deployment artifact |
 
-Một `spring-boot-starter-tomcat` có scope `provided` trong project **WAR** có thể đúng khi chạy trên external Tomcat. Nhưng nếu dùng packaging JAR nhúng thông thường và loại hẳn Tomcat khỏi runtime, ứng dụng Servlet MVC sẽ thiếu web server nếu không có implementation khác.
+A `spring-boot-starter-tomcat` with scope `provided` in a **WAR** project can be correct when running on external Tomcat. However, if using standard embedded JAR packaging and completely removing Tomcat from runtime, a Servlet MVC application will lack a web server unless another implementation is present.
 
-Cần phân biệt **Maven scope ở build** với cấu trúc executable WAR do Spring Boot plugin tạo, vì plugin có cách đóng gói thư viện provided cho khả năng chạy executable WAR trong một số cấu hình.
+Distinguish **build-time Maven scope** from the executable WAR layout generated by the Spring Boot plugin, because the plugin packages provided libraries in a way that enables running an executable WAR in some configurations.
 
-## 21. Gradle dependency configurations liên quan
+## 21. Relevant Gradle Dependency Configurations
 
-Trong Gradle:
+In Gradle:
 
-- `implementation`: các thư viện ứng dụng cần khi biên dịch/chạy.
-- `runtimeOnly`: chỉ cần trong runtime.
-- `compileOnly`: chỉ dùng khi biên dịch, không được tự đóng gói cho runtime.
-- `testImplementation` và `testRuntimeOnly`: dành cho tests.
-- `providedRuntime`: configuration liên quan WAR plugin và một số workflow external container tùy Gradle/plugin version.
+- `implementation`: libraries the application needs at compile/runtime.
+- `runtimeOnly`: needed only at runtime.
+- `compileOnly`: used only during compilation, not automatically packaged for runtime.
+- `testImplementation` and `testRuntimeOnly`: dedicated to tests.
+- `providedRuntime`: configuration tied to the WAR plugin and certain external container workflows depending on Gradle/plugin version.
 
-Không thay `implementation 'spring-boot-starter-web'` bằng `compileOnly` chỉ để giảm JAR size nếu bạn vẫn cần Spring MVC lúc runtime. Cũng không khai báo Tomcat API ở compile mà bỏ runtime mà không có external Tomcat hoặc container khác cung cấp.
+Do not replace `implementation 'spring-boot-starter-web'` with `compileOnly` merely to shrink JAR size if you still need Spring MVC at runtime. Nor declare Tomcat APIs at compile time and omit runtime without an external Tomcat or another container providing them.
 
-Đối với executable JAR, hãy kiểm tra generated `bootJar`; đối với WAR, kiểm tra `bootWar` và việc quản lý provided dependencies.
+For an executable JAR, inspect the generated `bootJar`; for a WAR, inspect `bootWar` and the handling of provided dependencies.
 
-## 22. Chuyển embedded Tomcat sang Jetty: Maven
+## 22. Switching Embedded Tomcat to Jetty: Maven
 
-Một pattern thường gặp trong những Spring Boot versions có hỗ trợ Jetty Servlet stack:
+A common pattern in Spring Boot versions that support the Jetty Servlet stack:
 
 ```xml
 <dependencies>
@@ -480,20 +480,20 @@ Một pattern thường gặp trong những Spring Boot versions có hỗ trợ 
 </dependencies>
 ```
 
-Tư duy:
+Thinking process:
 
-1. Giữ Spring MVC/web abstractions.
-2. Exclude Tomcat starter khỏi đường phụ thuộc mặc định của web starter.
-3. Thêm starter cho servlet container đã chọn.
-4. Đảm bảo container mới tương thích Servlet/Jakarta version của Spring Boot.
-5. Chạy dependency tree và xác minh không còn hai servlet server factories ngoài ý muốn.
-6. Thử startup, sessions, TLS, HTTP/2, WebSocket và shutdown.
+1. Keep Spring MVC/web abstractions.
+2. Exclude the Tomcat starter from the web starter's default dependency path.
+3. Add the starter for the chosen servlet container.
+4. Ensure the new container matches Spring Boot's Servlet/Jakarta version.
+5. Run the dependency tree and verify no two servlet server factories remain unintentionally.
+6. Test startup, sessions, TLS, HTTP/2, WebSocket, and shutdown.
 
-**Không cho rằng Jetty là lựa chọn được hỗ trợ trong mọi Boot release**. Cần kiểm tra support matrix và các module bổ sung của version đang dùng.
+**Do not assume Jetty is a supported option in every Boot release.** Check the support matrix and additional modules for the version in use.
 
-## 23. Chuyển sang Undertow: Gradle minh họa
+## 23. Switching to Undertow: Illustrative Gradle
 
-Nếu **nhánh Spring Boot đang dùng có hỗ trợ Undertow**, một mẫu Gradle Groovy DSL thường là:
+If **the Spring Boot branch in use supports Undertow**, a typical Gradle Groovy DSL pattern is:
 
 ```groovy
 dependencies {
@@ -505,56 +505,56 @@ dependencies {
 }
 ```
 
-Đây là pattern **phụ thuộc vào availability của starter Undertow trong Boot version cụ thể**. Không khẳng định nó tồn tại hoặc được hỗ trợ ở mọi nhánh Spring Boot mới. Nếu artifact không resolve hoặc support matrix không còn Undertow, không tự ép các JAR thủ công để vượt qua compatibility constraints.
+This pattern **depends on the availability of the Undertow starter in the specific Boot version**. Do not assert that it exists or is supported across all new Spring Boot branches. If the artifact fails to resolve or the support matrix no longer includes Undertow, do not force JARs manually to bypass compatibility constraints.
 
-Dù thay container thành công, Spring MVC vẫn là framework xử lý Controller nếu ứng dụng ở Servlet stack. Các property riêng `server.tomcat.*` sẽ **không còn là nơi cấu hình runtime Undertow**; dùng `server.undertow.*`/customizer phù hợp khi được hỗ trợ.
+Even after successfully switching containers, Spring MVC remains the framework processing Controllers if the app is on the Servlet stack. Tomcat-specific properties `server.tomcat.*` will **no longer configure the Undertow runtime**; use `server.undertow.*`/appropriate customizers when supported.
 
-## 24. Exclude Tomcat không có nghĩa loại mọi Servlet API
+## 24. Excluding Tomcat Does Not Mean Removing All Servlet APIs
 
-Khi chuyển sang Jetty/Undertow, ứng dụng vẫn cần:
+When switching to Jetty/Undertow, the application still needs:
 
-- Servlet API tương thích với framework.
-- Servlet container implementation đang được chọn.
-- `DispatcherServlet` và Spring MVC.
-- HTTP/network/SSL/WebSocket support phù hợp.
-- Embedded web server factory tương ứng.
-- Logging/metrics, filter registration và web application context lifecycle.
+- A Servlet API compatible with the framework.
+- The selected servlet container implementation.
+- `DispatcherServlet` and Spring MVC.
+- Appropriate HTTP/network/SSL/WebSocket support.
+- The corresponding embedded web server factory.
+- Logging/metrics, filter registration, and web application context lifecycle.
 
-Một số JAR `jakarta.servlet-api` có thể được đưa vào qua container mới hoặc các dependency khác. **Không loại sạch mọi thứ có chữ Servlet** vì ứng dụng MVC vẫn phải chạy trên Servlet specification.
+A `jakarta.servlet-api` JAR may be brought in via the new container or other dependencies. **Do not strip everything with "Servlet" in its name** because an MVC application still must run on the Servlet specification.
 
-Ngược lại, nếu bạn muốn ứng dụng **không dùng Servlet stack**, đó là quyết định kiến trúc khác: dùng reactive framework/runtime hoặc không-web application, chứ không đơn thuần xóa Tomcat starter.
+Conversely, if you want an application that **does not use the Servlet stack**, that is a different architectural decision: use a reactive framework/runtime or a non-web application rather than merely deleting the Tomcat starter.
 
-## 25. Vì sao không nên giữ nhiều embedded server implementations?
+## 25. Why Should You Not Keep Multiple Embedded Server Implementations?
 
-Nếu runtime classpath có cả Tomcat và Jetty (hoặc Undertow), auto-configuration có thể gặp:
+If the runtime classpath has both Tomcat and Jetty (or Undertow), auto-configuration may encounter:
 
-- Có nhiều factory/configuration candidates và một số điều kiện chọn factory khác mong đợi.
-- Một phần lớp/container implementation bị load dù không được dùng.
-- Mismatch Servlet API/Jakarta versions.
-- Log thể hiện một server khác nhưng team tưởng đang chạy Tomcat.
-- Property namespace như `server.tomcat.*` bị hiểu là có hiệu lực dù server khác đang được chọn.
-- Khó xử lý CVEs do không biết thư viện server nào thực sự được đóng gói.
-- Overhead, native/JAR size và compatibility risk không cần thiết.
+- Multiple factory/configuration candidates, with conditions picking a different factory than expected.
+- Partial container implementation classes being loaded even though unused.
+- Servlet API/Jakarta version mismatches.
+- Logs showing a different server while the team thinks Tomcat is running.
+- Property namespaces like `server.tomcat.*` assumed active even though another server was selected.
+- Difficulty handling CVEs due to uncertainty over which server library is actually packaged.
+- Unnecessary overhead, native/JAR size, and compatibility risk.
 
-**Không mặc định ứng dụng sẽ luôn fail ngay** nếu có hai servlet containers: hành vi phụ thuộc auto-configuration precedence và version. Cần đọc dependency tree, quan sát `ServletWebServerFactory` bean thực tế và xác minh server đã start.
+**Do not assume the application will always fail immediately** when two servlet containers are present: behavior depends on auto-configuration precedence and version. Read the dependency tree, observe the actual `ServletWebServerFactory` bean, and verify which server started.
 
-## 26. WAR cho external Tomcat: mục đích
+## 26. WAR for External Tomcat: Purpose
 
-Một nhóm vận hành có thể yêu cầu deploy WAR lên Tomcat độc lập vì:
+An operations team may require deploying a WAR to standalone Tomcat for:
 
-- Quản lý Connector/TLS, logging/JMX và server lifecycle tập trung.
-- Nhiều WAR cùng chạy trên một Tomcat JVM.
-- Yêu cầu vận hành/packaging của hạ tầng hiện hữu.
-- Phân quyền đội application và đội platform.
-- Sử dụng JNDI resources do container tạo.
+- Centralized management of Connectors/TLS, logging/JMX, and server lifecycle.
+- Running multiple WARs in a single Tomcat JVM.
+- Operational/packaging requirements of existing infrastructure.
+- Separation of duties between application teams and platform teams.
+- Using container-created JNDI resources.
 
-Khi đó, application cần chuẩn bị để một **Servlet container bên ngoài** tạo Context và khởi tạo Spring. WAR không nên mang một bản Tomcat embedded runtime bắt buộc vào `WEB-INF/lib` khiến conflict với container có sẵn.
+In that case, the application must be prepared for an **external Servlet container** to create the Context and initialize Spring. The WAR must not carry a forced embedded Tomcat runtime in `WEB-INF/lib` that conflicts with the existing container.
 
-Thay đổi packaging không loại bỏ Spring MVC hay Controller; nó thay đổi **ai tạo ServletContext và phục vụ HTTP**.
+Changing packaging does not eliminate Spring MVC or Controllers; it changes **who creates the ServletContext and serves HTTP**.
 
-## 27. Maven WAR packaging và provided Tomcat
+## 27. Maven WAR Packaging and Provided Tomcat
 
-Một cấu hình minh họa với Spring Boot 3.x:
+An illustrative configuration with Spring Boot 3.x:
 
 ```xml
 <packaging>war</packaging>
@@ -572,15 +572,15 @@ Một cấu hình minh họa với Spring Boot 3.x:
 </dependencies>
 ```
 
-Cấu trúc này thường được dùng để yêu cầu build cho external servlet container. Spring Boot packaging plugin có thể tạo executable WAR mà thư viện provided được đặt vào thư mục riêng (ví dụ `WEB-INF/lib-provided`) để cho phép chạy `java -jar app.war` mà không làm external container load nhầm chúng như runtime app libraries.
+This structure is commonly used when building for an external servlet container. The Spring Boot packaging plugin can produce an executable WAR where provided libraries are placed in a separate directory (such as `WEB-INF/lib-provided`) to allow running `java -jar app.war` without causing the external container to mistakenly load them as app runtime libraries.
 
-**Đừng suy từ scope alone rằng có hoặc không có JAR trong toàn bộ file WAR.** Hãy inspect generated artifact: `WEB-INF/lib`, `WEB-INF/lib-provided`, manifest/launcher và thử cả hai cách chạy dự kiến.
+**Do not infer from scope alone whether a JAR is present anywhere inside the WAR file.** Inspect the generated artifact: `WEB-INF/lib`, `WEB-INF/lib-provided`, manifest/launcher, and test both intended run modes.
 
-Với WAR truyền thống không sử dụng Boot executable packaging, cách bố trí thư viện phụ thuộc build plugin/profile.
+With traditional WARs that do not use Boot executable packaging, library placement depends on the build plugin/profile.
 
-## 28. `SpringBootServletInitializer` cho external WAR
+## 28. `SpringBootServletInitializer` for External WAR
 
-Khi deploy Spring Boot app lên external Tomcat, ứng dụng thường kế thừa `SpringBootServletInitializer` để làm cầu nối giữa Servlet container bootstrap và Spring application context:
+When deploying a Spring Boot app to external Tomcat, the application typically extends `SpringBootServletInitializer` to bridge Servlet container bootstrap and the Spring application context:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -603,63 +603,63 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ```
 
-`main()` dành cho chạy executable; `configure()` giúp external Servlet container bootstrap ứng dụng theo cơ chế tương ứng. External Tomcat chịu trách nhiệm các container-level settings như Connector port, TLS, thread pool, `server.xml` và deployment path policy.
+`main()` is for executable runs; `configure()` lets the external Servlet container bootstrap the application via the corresponding mechanism. External Tomcat is responsible for container-level settings such as Connector port, TLS, thread pool, `server.xml`, and deployment path policy.
 
-**WAR muốn deploy được cần container tương thích đúng Java/Jakarta Servlet level**; không thể chỉ vì Java code biên dịch thành công mà deploy WAR Spring Boot 3/Jakarta lên Tomcat 9/`javax.servlet`.
+**A deployable WAR requires a container compatible with the exact Java/Jakarta Servlet level**; merely compiling Java code successfully does not mean a Spring Boot 3/Jakarta WAR can deploy onto Tomcat 9/`javax.servlet`.
 
-## 29. Executable WAR và external WAR không đồng nhất
+## 29. Executable WAR and External WAR Are Not Identical
 
-Một file WAR có thể được dùng trong hai bối cảnh:
+A WAR file can be used in two contexts:
 
-1. **External deployment:** external Tomcat đọc `WEB-INF/classes`, `WEB-INF/lib` và tạo web application Context.
-2. **Executable WAR:** Spring Boot launcher trong artifact tạo embedded server nếu runtime dependencies cần thiết đã được đóng gói theo convention.
+1. **External deployment:** external Tomcat reads `WEB-INF/classes` and `WEB-INF/lib` and creates a web application Context.
+2. **Executable WAR:** the Spring Boot launcher inside the artifact creates an embedded server if the required runtime dependencies were packaged according to convention.
 
-Với Spring Boot repackaging, một số provided libraries có thể nằm `WEB-INF/lib-provided` để executable WAR vẫn chạy được; external container không load chúng như thư viện chuẩn của web application.
+With Spring Boot repackaging, some provided libraries may reside in `WEB-INF/lib-provided` so the executable WAR can still run; the external container does not load them as standard web application libraries.
 
-Điểm quan trọng là **kiểm tra cả build artifact lẫn deployment thực tế**. Nếu app chỉ được dùng external, không cần giả định mọi tiện ích executable WAR đang bật; nếu muốn cả hai chế độ, phải test cả hai CI paths, không chỉ `mvn package`.
+The key point is to **verify both the build artifact and actual deployment**. If the app is only used externally, there is no need to assume all executable WAR conveniences are active; if both modes are desired, both CI paths must be tested, not just `mvn package`.
 
-## 30. So sánh cấu hình khi chuyển JAR sang WAR
+## 30. Configuration Comparison When Switching from JAR to WAR
 
-| Cấu hình/chức năng | Embedded JAR | External Tomcat WAR |
+| Configuration/Function | Embedded JAR | External Tomcat WAR |
 |---|---|---|
-| HTTP port | `server.port` hoặc customizer | Connector của external Tomcat |
+| HTTP port | `server.port` or customizer | External Tomcat's Connector |
 | Bind address | Embedded connector configuration | `server.xml`/service management |
-| TLS connector | Boot `server.ssl.*` hoặc Tomcat customizer | External TLS Connector/proxy |
-| Thread pool | `server.tomcat.threads.*` theo Boot version | External Connector/Executor |
-| Context path | Boot app `server.servlet.context-path`/routing | External WAR deployment/Context config quyết định theo policy |
-| JNDI DataSource | Cần embedded naming setup nếu chọn JNDI | Container resource từ Context/Global naming |
-| Servlet mappings | Boot/framework registration | Boot/framework registration trong external ServletContext |
+| TLS connector | Boot `server.ssl.*` or Tomcat customizer | External TLS Connector/proxy |
+| Thread pool | `server.tomcat.threads.*` per Boot version | External Connector/Executor |
+| Context path | Boot app `server.servlet.context-path`/routing | External WAR deployment/Context config decides per policy |
+| JNDI DataSource | Needs embedded naming setup if JNDI is chosen | Container resource from Context/Global naming |
+| Servlet mappings | Boot/framework registration | Boot/framework registration inside external ServletContext |
 | Webapp classloader | Boot launcher/classloader | External Webapp ClassLoader |
-| Restart lifecycle | Restart ứng dụng/JVM | Tomcat/Context redeploy hoặc server restart |
-| Management/JMX | Cần cấu hình cho app process | Theo chính sách server/container và app |
+| Restart lifecycle | Restart application/JVM | Tomcat/Context redeploy or server restart |
+| Management/JMX | Configured for the app process | Follows server/container and app policy |
 
-Một cấu hình `server.tomcat.threads.max` trong WAR không nên được coi là cách sửa Executor của external Tomcat. Kiểm tra ownership và effective runtime value sau deploy.
+A `server.tomcat.threads.max` setting inside a WAR should not be treated as a way to modify the external Tomcat Executor. Verify ownership and effective runtime values after deployment.
 
-## 31. Jakarta Servlet và sự tương thích major version
+## 31. Jakarta Servlet and Major Version Compatibility
 
-Một mốc quan trọng:
+An important milestone:
 
-- Spring Boot **2.x** sử dụng hệ sinh thái Spring Framework 5.x/Java EE `javax.servlet`, thường kết hợp Tomcat **9**.
-- Spring Boot **3.x** sử dụng Spring Framework 6.x/Jakarta EE `jakarta.servlet`, với embedded Tomcat **10.1** trong nhiều release.
-- Nhánh Spring Boot/Tomcat mới hơn có thể nâng Jakarta Servlet spec/Java baseline; phải kiểm tra compatibility matrix trước khi chọn external Tomcat.
+- Spring Boot **2.x** uses the Spring Framework 5.x/Java EE `javax.servlet` ecosystem, typically paired with Tomcat **9**.
+- Spring Boot **3.x** uses Spring Framework 6.x/Jakarta EE `jakarta.servlet`, with embedded Tomcat **10.1** in many releases.
+- Newer Spring Boot/Tomcat branches may bump the Jakarta Servlet spec/Java baseline; check the compatibility matrix before choosing an external Tomcat.
 
-Hai class names là **hai API khác nhau**, dù chức năng có vẻ giống:
+The two class names are **two different APIs**, even though functionality looks similar:
 
 ```java
-// Jakarta Servlet API ở Tomcat 10.x / Spring Boot 3.x:
+// Jakarta Servlet API in Tomcat 10.x / Spring Boot 3.x:
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServlet;
 
-// Legacy Java EE Servlet API ở Tomcat 9 / Boot 2.x:
+// Legacy Java EE Servlet API in Tomcat 9 / Boot 2.x:
  // import javax.servlet.Filter;
  // import javax.servlet.http.HttpServlet;
 ```
 
-Không cố giải quyết `ClassNotFoundException: javax.servlet...` hoặc `jakarta.servlet...` bằng cách thêm cả hai Servlet API JAR vào classpath và hy vọng compatibility. **Nâng cấp cần migrate source/dependencies, framework integrations và external container**.
+Do not try to solve `ClassNotFoundException: javax.servlet...` or `jakarta.servlet...` by adding both Servlet API JARs to the classpath and hoping for compatibility. **Upgrading requires migrating source/dependencies, framework integrations, and the external container**.
 
-## 32. `javax.sql.DataSource` vẫn thuộc Java SE
+## 32. `javax.sql.DataSource` Still Belongs to Java SE
 
-Mặc dù Spring Boot 3.x/Servlet dùng `jakarta.servlet.*`, các API thuộc Java SE như:
+Although Spring Boot 3.x/Servlet uses `jakarta.servlet.*`, APIs belonging to Java SE such as:
 
 ```java
 import javax.sql.DataSource;
@@ -667,16 +667,16 @@ import javax.naming.InitialContext;
 import java.sql.Connection;
 ```
 
-**vẫn giữ namespace `javax`**. Chúng không chuyển thành `jakarta.sql.DataSource` hoặc `jakarta.naming.InitialContext`.
+**retain the `javax` namespace**. They did not change to `jakarta.sql.DataSource` or `jakarta.naming.InitialContext`.
 
-Điều này hữu ích khi điều tra migration: sự xuất hiện của `javax.sql` không phải bằng chứng project vẫn dùng legacy Servlet stack. Hãy phân biệt package thuộc Java SE với package thuộc Java EE/Jakarta EE.
+This is useful when investigating migrations: the appearance of `javax.sql` is not proof that the project still uses the legacy Servlet stack. Distinguish packages belonging to Java SE from packages belonging to Java EE/Jakarta EE.
 
-## 33. Dependency compatibility quan trọng hơn “JAR mới nhất”
+## 33. Dependency Compatibility Matters More Than "Newest JAR"
 
-Một trường hợp phổ biến: nhóm phát hiện CVE liên quan Tomcat rồi thêm:
+A common case: a team finds a Tomcat-related CVE and adds:
 
 ```xml
-<!-- CẢNH BÁO: minh họa anti-pattern, không copy version tùy ý -->
+<!-- WARNING: illustrates an anti-pattern, do not copy arbitrary versions -->
 <dependency>
     <groupId>org.apache.tomcat.embed</groupId>
     <artifactId>tomcat-embed-core</artifactId>
@@ -684,81 +684,81 @@ Một trường hợp phổ biến: nhóm phát hiện CVE liên quan Tomcat r�
 </dependency>
 ```
 
-Điều này có thể kéo một module Tomcat khác version với `tomcat-embed-websocket` hoặc Spring Boot baseline, gây lỗi `NoSuchMethodError`, `LinkageError`, lỗi Servlet registration hoặc tình trạng khó lường.
+This can pull one Tomcat module at a different version from `tomcat-embed-websocket` or the Spring Boot baseline, causing `NoSuchMethodError`, `LinkageError`, Servlet registration failures, or unpredictable behavior.
 
-Quy trình đúng:
+Proper procedure:
 
-1. Xác định phiên bản Spring Boot đang chạy và những Tomcat artifacts được resolve.
-2. Kiểm tra bản vá do nhà cung cấp/framework khuyến nghị.
-3. Ưu tiên nâng **Spring Boot patch release** tương thích khi có.
-4. Nếu phải override một nhóm Tomcat modules, làm theo hướng dẫn tương thích chính thức và thống nhất version.
-5. Chạy dependency convergence/security scan.
-6. Test startup, Servlet lifecycle, HTTP/2, WebSocket, TLS, session và graceful stop.
-7. Canary/rollback production theo số liệu.
+1. Identify the running Spring Boot version and which Tomcat artifacts are resolved.
+2. Check patches recommended by the vendor/framework.
+3. Prefer upgrading to a compatible **Spring Boot patch release** when available.
+4. If you must override a group of Tomcat modules, follow official compatibility guidance and align versions.
+5. Run dependency convergence/security scans.
+6. Test startup, Servlet lifecycle, HTTP/2, WebSocket, TLS, sessions, and graceful stop.
+7. Canary/roll back production based on metrics.
 
-**Không dùng dependency tree chỉ ở compile** để tuyên bố CVE đã được xử lý: kiểm tra **artifact runtime thực**.
+**Do not use a compile-only dependency tree** to declare a CVE resolved: check the **actual runtime artifact**.
 
-## 34. Tại sao thêm starter không tự bật mọi tính năng?
+## 34. Why Adding the Starter Does Not Automatically Enable Every Feature
 
-| Tính năng | `spring-boot-starter-web` có tự cung cấp đầy đủ? | Cần gì thêm? |
+| Feature | Does `spring-boot-starter-web` Provide Everything? | What Else Is Needed? |
 |---|---|---|
-| REST controllers/JSON | Thường đủ với MVC và JSON support trong cấu hình mặc định | Controller, validation, error handling |
-| JDBC/DataSource | Không phải phần cốt lõi bắt buộc | `spring-boot-starter-jdbc`/DataSource + driver/config |
-| JPA/Hibernate | Không | `spring-boot-starter-data-jpa` và DB |
-| Security/authentication | Không | Spring Security/config phù hợp |
-| Actuator metrics/health | Không tự có đầy đủ | `spring-boot-starter-actuator` và metrics backend |
-| Thymeleaf views | Không | Thymeleaf starter/template files |
-| JSP rendering | Không mặc nhiên plug-and-play | JSP engine, packaging/layout và version compatibility |
-| Distributed tracing | Không | Tracing instrumentation/exporter |
-| Session replication/Redis store | Không | Session adapter/starter, cluster external state |
-| Messaging | Không | Kafka/Rabbit/etc. starter và config |
-| WebSocket app API | Có thể có Tomcat WebSocket runtime dependency, nhưng app behavior cần setup | Spring WebSocket module/starter/config theo use case |
+| REST controllers/JSON | Usually sufficient with MVC and JSON support in default config | Controllers, validation, error handling |
+| JDBC/DataSource | Not a mandatory core part | `spring-boot-starter-jdbc`/DataSource + driver/config |
+| JPA/Hibernate | No | `spring-boot-starter-data-jpa` and DB |
+| Security/authentication | No | Spring Security/appropriate config |
+| Actuator metrics/health | Not fully included automatically | `spring-boot-starter-actuator` and metrics backend |
+| Thymeleaf views | No | Thymeleaf starter/template files |
+| JSP rendering | Not plug-and-play by default | JSP engine, packaging/layout, and version compatibility |
+| Distributed tracing | No | Tracing instrumentation/exporter |
+| Session replication/Redis store | No | Session adapter/starter, external cluster state |
+| Messaging | No | Kafka/Rabbit/etc. starter and config |
+| WebSocket app API | May include Tomcat WebSocket runtime dependency, yet app behavior needs setup | Spring WebSocket module/starter/config per use case |
 
-Starter giúp bootstrap; **không phải một bộ production platform tự cấu hình toàn bộ**.
+The starter helps with bootstrap; **it is not a fully self-configuring production platform**.
 
-## 35. WebSocket dependency và upgrade handling
+## 35. WebSocket Dependency and Upgrade Handling
 
-Trong nhiều servlet-based Boot distributions, `spring-boot-starter-tomcat` có thể kéo các Tomcat WebSocket modules. Điều này cho phép server hỗ trợ WebSocket **khi ứng dụng bật/đăng ký endpoints phù hợp**, nhưng không tự tạo business WebSocket endpoints hoặc messaging broker.
+In many servlet-based Boot distributions, `spring-boot-starter-tomcat` may pull in Tomcat WebSocket modules. This allows the server to support WebSocket **when the application enables/registers appropriate endpoints**, yet it does not automatically create business WebSocket endpoints or a messaging broker.
 
-Nếu ứng dụng dùng Spring WebSocket/STOMP, thường cần module/starter/config Spring WebSocket liên quan. Cần kiểm tra:
+If the application uses Spring WebSocket/STOMP, the corresponding Spring WebSocket module/starter/config is usually required. Check:
 
 - WebSocket endpoint registration.
-- Authentication/authorization và origin policy.
+- Authentication/authorization and origin policy.
 - LB proxy Upgrade headers/timeouts.
-- Client reconnect khi Tomcat node rolling restart.
-- Backpressure, outbound queues và connection limits.
+- Client reconnection during Tomcat node rolling restarts.
+- Backpressure, outbound queues, and connection limits.
 - Java/Jakarta/WebSocket API compatibility.
 
-Gỡ `tomcat-embed-websocket` để tối giản artifact mà không kiểm tra có endpoint dùng nó hay không có thể khiến feature fail khi chạy dù HTTP REST vẫn hoạt động.
+Removing `tomcat-embed-websocket` to slim down the artifact without checking whether any endpoint uses it can cause runtime feature failures even though HTTP REST continues working.
 
-## 36. JSP, template engines và embedded JAR
+## 36. JSP, Template Engines, and Embedded JAR
 
-Spring MVC có thể render HTML qua view resolvers, nhưng **cách render** phụ thuộc engine.
+Spring MVC can render HTML via view resolvers, yet **how it renders** depends on the engine.
 
-- Thymeleaf/Freemarker/Mustache có starters và cách đóng gói template riêng.
-- JSP cần JSP engine và servlet container JSP integration phù hợp, thường liên quan `tomcat-embed-jasper` và đóng gói WAR/WEB-INF conventions.
-- Embedded executable JAR có các giới hạn về JSP resource lookup/packaging tùy Spring Boot/Tomcat version; **không giả định JSP hoạt động như external WAR**.
-- REST APIs thuần JSON không cần thêm JSP engine.
+- Thymeleaf/Freemarker/Mustache have dedicated starters and template packaging conventions.
+- JSP requires a JSP engine and appropriate servlet container JSP integration, usually involving `tomcat-embed-jasper` and WAR/WEB-INF packaging conventions.
+- Embedded executable JARs have limitations regarding JSP resource lookup/packaging depending on the Spring Boot/Tomcat version; **do not assume JSP works the same as in an external WAR**.
+- Pure JSON REST APIs do not need a JSP engine added.
 
-Nếu project chỉ dùng controllers trả JSON, đừng thêm JSP/Jasper JAR chỉ vì Tomcat hỗ trợ JSP. Nếu thật sự cần JSP, kiểm tra **đúng support matrix cho JSP trong packaging bạn chọn** rồi integration-test view rendering từ packaged artifact.
+If a project only uses JSON-returning controllers, do not add JSP/Jasper JARs just because Tomcat supports JSP. If JSP is genuinely needed, check **the exact support matrix for JSP in your chosen packaging** and integration-test view rendering from the packaged artifact.
 
-## 37. Static resources và `DispatcherServlet` không đồng nghĩa Servlet container static server
+## 37. Static Resources and `DispatcherServlet` Do Not Equal a Servlet Container Static Server
 
-Spring Boot MVC thường tự cấu hình serving static assets ở những locations được hỗ trợ trong classpath. Spring MVC resource handlers có thể phục vụ `/static/**` theo conventions, nhưng bên dưới vẫn là một HTTP connection và Servlet dispatch qua Tomcat.
+Spring Boot MVC typically auto-configures serving static assets from supported classpath locations. Spring MVC resource handlers can serve `/static/**` by convention, yet underneath there is still an HTTP connection and Servlet dispatch through Tomcat.
 
-Nếu một app chỉ là static content lớn cần CDN cache và zero Java business logic, sử dụng Tomcat embedded không nhất thiết là lựa chọn hiệu quả nhất. Tuy nhiên trong app MVC, dùng asset pipeline/CDN là tùy thiết kế.
+If an app is solely large static content needing CDN caching and zero Java business logic, using embedded Tomcat is not necessarily the most efficient choice. Within an MVC app, however, using an asset pipeline/CDN is a design option.
 
-Các yếu tố cần chú ý:
+Factors to watch:
 
-- Cache-Control/ETag và immutable assets.
-- Proxy compression/caching và resource versioning.
-- Tránh trả toàn bộ static content từ Servlet khi CDN có thể phục vụ.
-- Header size, request body size, path normalization và URL encoding policies.
-- Security constraints và static asset exposure.
+- `Cache-Control`/ETag and immutable assets.
+- Proxy compression/caching and resource versioning.
+- Avoiding serving all static content from a Servlet when a CDN can serve it.
+- Header size, request body size, path normalization, and URL encoding policies.
+- Security constraints and static asset exposure.
 
-## 38. Spring Security và Servlet Filter chain
+## 38. Spring Security and the Servlet Filter Chain
 
-Thêm Spring Security starter vào Servlet MVC app thường tạo/tích hợp **Security Filter Chain** trong Servlet filter infrastructure. Tomcat có trách nhiệm gọi các Servlet Filters theo thứ tự registration, còn Spring Security quyết định authentication/authorization theo policy ứng dụng.
+Adding the Spring Security starter to a Servlet MVC app usually creates/integrates a **Security Filter Chain** within the Servlet filter infrastructure. Tomcat is responsible for invoking Servlet Filters in registration order, while Spring Security decides authentication/authorization per application policy.
 
 ```mermaid
 flowchart LR
@@ -769,29 +769,29 @@ flowchart LR
   D --> H[Controller]
 ```
 
-Starter web không tự bảo đảm mọi endpoint được xác thực hoặc CSRF/CORS được cấu hình theo yêu cầu. Đồng thời, Spring Security không thay thế connector-level TLS, mTLS hoặc firewall.
+The web starter does not automatically ensure every endpoint is authenticated or that CSRF/CORS are configured as required. Likewise, Spring Security does not replace connector-level TLS, mTLS, or firewalls.
 
-Khi migrate Servlet namespace hoặc deploy external Tomcat, các filters/libraries cần tương thích `jakarta.servlet` hoặc `javax.servlet` đúng version.
+When migrating Servlet namespaces or deploying to external Tomcat, filters/libraries must match the `jakarta.servlet` or `javax.servlet` version.
 
-## 39. JDBC starter và container-owned DataSource khác nhau
+## 39. JDBC Starter and Container-Owned DataSource Are Different
 
-Trong embedded Spring Boot:
+In embedded Spring Boot:
 
-- `spring-boot-starter-web` chủ yếu cung cấp web stack.
-- `spring-boot-starter-jdbc` hoặc JPA starter có thể kéo các thư viện JDBC/pool liên quan.
-- Framework tạo một `DataSource` khi có đủ điều kiện (driver/URL/config/bean conditions).
-- Nhiều services inject cùng DataSource bean; mỗi transaction mượn một Connection.
-- Pool có lifecycle gắn với ApplicationContext nếu do framework sở hữu.
+- `spring-boot-starter-web` primarily provides the web stack.
+- `spring-boot-starter-jdbc` or the JPA starter can pull in related JDBC/pool libraries.
+- The framework creates a `DataSource` when conditions are satisfied (driver/URL/config/bean conditions).
+- Multiple services inject the same `DataSource` bean; each transaction borrows a Connection.
+- The pool's lifecycle is tied to the `ApplicationContext` if owned by the framework.
 
-Trong external Tomcat WAR:
+In an external Tomcat WAR:
 
-- Container có thể tạo JNDI `Resource`/`DataSource` và app lookup/inject nó.
-- Driver/JNDI factory có classloader ownership cấp container.
-- Một WAR không nên tự đóng global pool do server quản lý.
+- The container can create a JNDI `Resource`/`DataSource`, and the app looks it up/injects it.
+- The driver/JNDI factory has container-level classloader ownership.
+- A WAR should not close a global pool managed by the server.
 
-**Starter web và starter JDBC có quan hệ khác nhau**. Đừng đổ lỗi “Tomcat tự mở quá nhiều database connections” nếu thực tế application khởi tạo một pool per replica do DataSource configuration.
+**The web starter and JDBC starter have different responsibilities.** Do not blame "Tomcat opening too many database connections" if the application is actually initializing one pool per replica from its DataSource configuration.
 
-## 40. Example DataSource config trong Boot không thuộc starter web
+## 40. Example DataSource Config in Boot Does Not Belong to the Web Starter
 
 ```yaml
 spring:
@@ -804,35 +804,35 @@ spring:
       connection-timeout: 3000
 ```
 
-Mẫu này chỉ hoạt động khi có dependency/driver/config tương ứng. `connection-timeout` ở Hikari là **acquisition wait**, không phải HTTP `server.connection-timeout` hoặc SQL query timeout.
+This example only works when the corresponding dependency/driver/config are present. Hikari's `connection-timeout` is an **acquisition wait**, not HTTP `server.connection-timeout` or an SQL query timeout.
 
-Khi scale out 4 Tomcat embedded processes, mỗi process có pool max 12, nhóm này có thể cần tới **48 database connections**. Đây là tổng capacity planning, không phải `maxThreads`/`maxConnections` của Tomcat.
+When scaling out to 4 embedded Tomcat processes, each with a pool max of 12, this group may need up to **48 database connections**. This is aggregate capacity planning, not Tomcat's `maxThreads`/`maxConnections`.
 
-Không commit password thật vào YAML; sử dụng secret manager phù hợp và xác minh secret rotation/reconnect semantics.
+Do not commit real passwords in YAML; use an appropriate secret manager and verify secret rotation/reconnect semantics.
 
-## 41. Actuator và JMX không được bật “đầy đủ” chỉ bởi web starter
+## 41. Actuator and JMX Are Not "Fully" Enabled by the Web Starter Alone
 
-Tomcat có thể công bố MBeans như:
+Tomcat can expose MBeans such as:
 
 - `Catalina:type=ThreadPool,*`.
 - `Catalina:type=GlobalRequestProcessor,*`.
 - `Catalina:type=Manager,*`.
-- `java.lang:type=Memory` và `GarbageCollector,name=*`.
+- `java.lang:type=Memory` and `GarbageCollector,name=*`.
 
-Nhưng để có các endpoint **Spring Boot Actuator** như health, metrics hoặc Prometheus scrape endpoint, cần dependency và cấu hình Actuator/Micrometer/exporter thích hợp. `spring-boot-starter-web` **không đồng nghĩa** đã có `/actuator/prometheus` hay distributed tracing.
+However, to get **Spring Boot Actuator** endpoints like health, metrics, or a Prometheus scrape endpoint, the appropriate Actuator/Micrometer/exporter dependencies and configurations are needed. `spring-boot-starter-web` **does not imply** you already have `/actuator/prometheus` or distributed tracing.
 
-Khi bật management endpoints:
+When enabling management endpoints:
 
-1. Giới hạn endpoint được expose theo môi trường.
-2. Bảo vệ authentication/ACL/network policy.
-3. Không để config/environment/heap dump operations public.
-4. Scrape theo từng JVM/pod, không qua LB chọn node ngẫu nhiên.
-5. Phân biệt Tomcat metrics, JVM metrics, HTTP server request metrics và business metrics.
-6. Theo dõi labels/cardinality để tránh per-user/session metric explosion.
+1. Restrict exposed endpoints per environment.
+2. Protect them with authentication/ACLs/network policy.
+3. Do not make config/environment/heap dump operations public.
+4. Scrape per JVM/pod, not through a load balancer picking random nodes.
+5. Distinguish Tomcat metrics, JVM metrics, HTTP server request metrics, and business metrics.
+6. Monitor labels/cardinality to prevent per-user/session metric explosions.
 
-## 42. Spring Boot `server.*` và Tomcat-specific properties
+## 42. Spring Boot `server.*` and Tomcat-Specific Properties
 
-Ví dụ Boot 3.x:
+Boot 3.x example:
 
 ```yaml
 server:
@@ -848,19 +848,19 @@ server:
     connection-timeout: 10s
 ```
 
-**Cần xác minh property names với version**: property `connection-timeout` có thể đặt dưới `server.connection-timeout` hay namespace/protocol configuration khác theo từng Boot version; hãy kiểm tra metadata/supported configuration properties và effective Connector. Các properties được liệt kê là minh họa cấu trúc, không phải bảo đảm tất cả đều bind đúng cho mọi release.
+**Verify property names against your version**: `connection-timeout` may sit under `server.connection-timeout` or a different namespace/protocol configuration depending on Boot version; check metadata/supported configuration properties and the effective Connector. Listed properties illustrate structure, not a guarantee that all bind identically in every release.
 
-Ý nghĩa về mặt Tomcat:
+Meaning in Tomcat terms:
 
-- `maxThreads`: worker concurrency ở pool phù hợp.
-- `maxConnections`: số connection Connector quản lý, không phải số HTTP request đồng thời.
-- `acceptCount`: listen backlog request tới OS, không phải queue tasks.
+- `maxThreads`: worker concurrency in the corresponding pool.
+- `maxConnections`: number of connections managed by the Connector, not the number of concurrent HTTP requests.
+- `acceptCount`: OS listen backlog request setting, not a task queue.
 - `context-path`: web application URL prefix.
-- Timeout phải phối hợp client/proxy/JDBC/downstream; không có một timeout quyết định end-to-end latency.
+- Timeouts must be coordinated across client/proxy/JDBC/downstream; no single timeout governs end-to-end latency.
 
-## 43. Customizer khi property không đủ
+## 43. Customizer When Properties Are Not Enough
 
-Nếu thật sự cần tùy biến container sâu, dùng đúng extension point thay vì tạo một Tomcat instance thứ hai.
+If deep container customization is truly needed, use the proper extension point instead of creating a second Tomcat instance.
 
 ```java
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
@@ -880,108 +880,108 @@ public class TomcatConfiguration {
 }
 ```
 
-Chú ý:
+Note:
 
-- Factory và customizer API phù hợp Spring Boot version.
-- Protocol handler phải chấp nhận thuộc tính đã đặt.
-- Đừng ghi đè trái ngược với `server.*` ở nhiều customizers.
-- Tomcat Connector và Spring app-level Executor là **hai resource khác nhau**.
-- Nếu thay container sang Jetty, Tomcat-specific customizer thường không còn phù hợp.
+- Factory and customizer APIs match the Spring Boot version.
+- The protocol handler must accept the property being set.
+- Do not override `server.*` contradictorily across multiple customizers.
+- The Tomcat Connector and a Spring app-level Executor are **two different resources**.
+- If switching containers to Jetty, a Tomcat-specific customizer will usually no longer apply.
 
-Sau startup, xác minh giá trị thật qua JMX, startup logs hoặc integration test; không coi method `setProperty` được gọi là bằng chứng giá trị hiệu lực.
+After startup, verify the actual value via JMX, startup logs, or integration tests; do not treat calling `setProperty` as proof that the value took effect.
 
-## 44. Servlet API `provided` và lỗi runtime thường gặp
+## 44. `provided` Servlet API and Common Runtime Errors
 
-Khi code dùng:
+When code uses:
 
 ```java
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
 ```
 
-cần có Servlet API phù hợp ở compile time và **implementation** ở runtime. External Tomcat sẽ cung cấp implementation của Servlet API; embedded Tomcat JAR phải mang dependency tương ứng.
+a compatible Servlet API is needed at compile time and an **implementation** at runtime. External Tomcat will supply the Servlet API implementation; an embedded Tomcat JAR must carry the corresponding dependency.
 
-Một số lỗi:
+Some errors:
 
-| Lỗi | Khả năng |
+| Error | Possibility |
 |---|---|
-| `ClassNotFoundException: jakarta.servlet.Servlet` | Thiếu/mismatch Jakarta Servlet runtime |
-| `NoClassDefFoundError: javax/servlet/...` | Thư viện cũ đòi Java EE Servlet API |
-| `NoSuchMethodError` trong Tomcat classes | Version/module conflict hoặc API incompatibility |
-| `ClassCastException` giữa Servlet classes | Classloader/API duplication |
-| WAR deploy fail nhưng JAR chạy được | External container version/scope/initializer sai |
-| JAR chạy như CLI nhưng không mở port | App type non-web, thiếu server factory hoặc server auto-config bị loại |
-| Hai embedded servlet containers cùng có mặt | Phụ thuộc chưa exclude sạch hoặc server factory bị chọn bất ngờ |
+| `ClassNotFoundException: jakarta.servlet.Servlet` | Missing/mismatched Jakarta Servlet runtime |
+| `NoClassDefFoundError: javax/servlet/...` | Legacy library requiring the Java EE Servlet API |
+| `NoSuchMethodError` in Tomcat classes | Version/module conflict or API incompatibility |
+| `ClassCastException` between Servlet classes | Classloader/API duplication |
+| WAR deployment fails while JAR runs | Wrong external container version/scope/initializer |
+| JAR runs like a CLI without opening a port | Non-web app type, missing server factory, or server auto-config excluded |
+| Two embedded servlet containers present | Incomplete dependency exclusion or unexpected server factory selected |
 
-**Không giải quyết tất cả bằng cách thêm trực tiếp `jakarta.servlet-api` vào WAR**. Cần điều tra ai sở hữu Servlet implementation và đúng spec/version.
+**Do not solve everything by directly adding `jakarta.servlet-api` to the WAR.** Investigate who owns the Servlet implementation and match the exact spec/version.
 
-## 45. Spring MVC vs Spring WebFlux khi cả hai starter tồn tại
+## 45. Spring MVC vs. Spring WebFlux When Both Starters Exist
 
-Một use case phổ biến: ứng dụng Spring MVC dùng `WebClient` để gọi downstream. Đội phát triển thêm `spring-boot-starter-webflux` để có WebClient, rồi ngạc nhiên khi startup/runtime web server thay đổi hoặc dependencies tăng.
+A common use case: a Spring MVC application uses `WebClient` to call downstream services. The development team adds `spring-boot-starter-webflux` to get `WebClient`, then is surprised when the startup/runtime web server changes or dependencies grow.
 
-Nên phân biệt:
+Distinguish:
 
-- **WebClient API** có thể dùng trong ứng dụng MVC nhưng không đồng nghĩa app phải trở thành reactive server.
-- Thêm starter-webflux có thể mang thêm runtime components và thay đổi classpath, nhưng MVC/Servlet vẫn thường được ưu tiên khi cả hai stack có mặt trong nhiều Boot releases.
-- Nếu muốn WebFlux/reactive server thực sự, cần kiểm tra `spring.main.web-application-type`, controllers/framework APIs, server factory và thread model.
-- Không trộn blocking JDBC với event-loop reactive code mà không có isolation/bounded scheduler policy.
-- Truy vết actual runtime connector: Tomcat Servlet NIO không tương đương Netty Reactor event loop.
+- **The WebClient API** can be used in an MVC app without turning the app into a reactive server.
+- Adding `starter-webflux` can bring additional runtime components and alter the classpath, though MVC/Servlet is still usually preferred when both stacks are present across many Boot releases.
+- If you actually want a WebFlux/reactive server, verify `spring.main.web-application-type`, controllers/framework APIs, server factory, and thread model.
+- Do not mix blocking JDBC with event-loop reactive code without isolation/bounded scheduler policies.
+- Trace the actual runtime connector: Tomcat Servlet NIO is not equivalent to the Netty Reactor event loop.
 
-Muốn một HTTP client reactive mà không kéo full server starter, cân nhắc dependency tối thiểu theo version/framework hướng dẫn thay vì blind-adding starters.
+To use a reactive HTTP client without pulling in a full server starter, consider the minimal dependency per version/framework guidance rather than blindly adding starters.
 
-## 46. Bảng trách nhiệm Tomcat vs Spring Boot theo vòng đời
+## 46. Tomcat vs. Spring Boot Responsibility Table by Lifecycle
 
-| Giai đoạn | Spring Boot | Tomcat |
+| Phase | Spring Boot | Tomcat |
 |---|---|---|
-| Build | Manage starters/BOM/plugin packaging | Thư viện embed được đưa vào artifact |
-| Launch | `SpringApplication.run`, Environment, bean definitions | Tomcat được dựng từ factory |
-| Connector init | Chuyển `server.*` và customizers thành config | Bind address/port, protocol handler, worker pools |
-| Webapp init | Register `DispatcherServlet`, filters, listeners | Tạo Context, quản lý Servlet lifecycle |
-| Request | MVC handler/controller/service, validation/serialization | Parse HTTP, socket lifecycle, invoke filter/Servlet |
+| Build | Manages starters/BOM/packaging plugins | Embedded libraries included in artifact |
+| Launch | `SpringApplication.run`, Environment, bean definitions | Tomcat built from factory |
+| Connector init | Translates `server.*` and customizers into config | Binds address/port, protocol handler, worker pools |
+| Webapp init | Registers `DispatcherServlet`, filters, listeners | Creates Context, manages Servlet lifecycle |
+| Request | MVC handler/controller/service, validation/serialization | Parses HTTP, socket lifecycle, invokes filter/Servlet |
 | Async/WS | Application framework abstractions | Servlet async/WebSocket runtime support |
-| Shutdown | ApplicationContext bean cleanup, graceful settings | Stop Connector/Context/server lifecycle |
+| Shutdown | `ApplicationContext` bean cleanup, graceful settings | Stops Connector/Context/server lifecycle |
 | Monitoring | Micrometer/Actuator app+server metrics | Catalina MBeans, access logs, JVM runtime |
 
-Hai lớp này hợp tác nhưng không thay nhau. Một thay đổi JVM `-Xmx` phải được đưa vào process, không phải controller; một thay đổi Spring MVC routing không cần sửa Tomcat Connector.
+These two layers cooperate without replacing each other. A JVM `-Xmx` change must go to the process, not the controller; a Spring MVC routing change does not require modifying the Tomcat Connector.
 
-## 47. `spring-boot-starter-web` và tính “production-ready”
+## 47. `spring-boot-starter-web` and "Production-Readiness"
 
-Web starter thường đủ để xây dựng HTTP application đơn giản, **không tự cung cấp đầy đủ** những yếu tố:
+The web starter is usually enough to build a simple HTTP application, **yet does not automatically provide** these elements:
 
-- Rate limiting và admission control theo endpoint/tenant.
-- Authentication, authorization, CSRF/CORS policy.
-- TLS/mTLS/certificate rotation ở ingress hoặc Connector.
+- Rate limiting and admission control per endpoint/tenant.
+- Authentication, authorization, CSRF/CORS policies.
+- TLS/mTLS/certificate rotation at ingress or Connector.
 - Structured logging, tracing, correlation IDs.
-- Actuator/Prometheus và alert SLO.
-- JDBC pool size/database capacity planning.
-- Graceful node drain và WebSocket reconnect policy.
+- Actuator/Prometheus and SLO alerts.
+- JDBC pool sizing/database capacity planning.
+- Graceful node drain and WebSocket reconnect policy.
 - Secure headers/proxy trust chain.
-- Dependency vulnerability scanning/SBOM và patch management.
+- Dependency vulnerability scanning/SBOM and patch management.
 - Resource quotas/health checks/rolling deployments.
 
-Một executable JAR chạy được trên laptop chưa đủ chứng minh production readiness. Cần hiểu cả **Tomcat servlet container behavior** lẫn Spring application logic.
+An executable JAR running on a laptop is not enough to prove production readiness. You must understand both **Tomcat servlet container behavior** and Spring application logic.
 
-## 48. Thread pools, connections và memory khi dùng embedded Tomcat
+## 48. Thread Pools, Connections, and Memory When Using Embedded Tomcat
 
-Spring Boot tạo embedded Tomcat theo configuration, nhưng các giới hạn vật lý vẫn như Tomcat độc lập:
+Spring Boot creates embedded Tomcat from configuration, yet physical limits remain identical to standalone Tomcat:
 
-- JVM CPU/GC/heap/native memory và cgroup limits.
+- JVM CPU/GC/heap/native memory and cgroup limits.
 - Tomcat worker threads/Executor queue.
 - HTTP keep-alive/WebSocket/HTTP2 connections.
-- File descriptors và socket/TLS buffers.
+- File descriptors and socket/TLS buffers.
 - Servlet async lifecycle.
-- JDBC pool và downstream connections nếu ứng dụng dùng database.
+- JDBC pool and downstream connections if the app uses a database.
 - Sessions, caches, request payload retention.
 
-Một cấu hình `maxThreads=500` trên JVM 2 vCPU với JDBC pool max 10 có thể làm tăng lượng request chờ DB và native thread stack usage mà không tăng throughput. Hãy đo workload, xác định knee point và giữ headroom khi rolling deploy.
+A `maxThreads=500` setting on a 2 vCPU JVM with a JDBC pool max of 10 can increase requests waiting on the DB and native thread stack usage without increasing throughput. Measure the workload, identify the knee point, and keep headroom during rolling deploys.
 
-## 49. Kiểm thử với `@WebMvcTest` và `@SpringBootTest`
+## 49. Testing with `@WebMvcTest` and `@SpringBootTest`
 
-`@WebMvcTest` thường tập trung vào **MVC slice**: controller, web mapping, controller advice và một số web-related beans theo framework test configuration. Nó thường dùng MockMvc và **không khởi động full real HTTP server trên socket** trong cấu hình slice mặc định.
+`@WebMvcTest` usually focuses on the **MVC slice**: controllers, web mappings, controller advice, and certain web-related beans per test framework configuration. It typically uses `MockMvc` and **does not start a full real HTTP server on a socket** in its default slice configuration.
 
-`@SpringBootTest(webEnvironment = RANDOM_PORT)` có thể khởi chạy full application context và embedded HTTP server trên port ngẫu nhiên, hữu ích để kiểm tra request đi qua Tomcat thực.
+`@SpringBootTest(webEnvironment = RANDOM_PORT)` can start the full application context and an embedded HTTP server on a random port, which is useful for testing requests passing through real Tomcat.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1011,228 +1011,227 @@ class HttpStartupTest {
 }
 ```
 
-Ví dụ này giả định Spring Boot version có `RestClient` và test dependencies phù hợp; một số version cũ dùng `TestRestTemplate` hoặc `WebTestClient`. `@LocalServerPort` có namespace/package khác qua major versions. Khi có `server.servlet.context-path=/orders`, cần sửa URL thành `/orders/hello`.
+This example assumes a Spring Boot version with `RestClient` and compatible test dependencies; some older versions use `TestRestTemplate` or `WebTestClient`. `@LocalServerPort` has different namespaces/packages across major versions. When `server.servlet.context-path=/orders` is set, update the URL to `/orders/hello`.
 
-## 50. Vì sao test MockMvc chưa đủ kiểm tra container?
+## 50. Why MockMvc Tests Alone Are Not Enough to Verify the Container
 
-MockMvc có ích để test:
+`MockMvc` is useful for testing:
 
-- Routing và validation của controller.
-- HTTP request/response mapping của Spring MVC.
-- Controller advice và serialization.
-- Spring Security MVC filter integration theo test config.
+- Controller routing and validation.
+- Spring MVC HTTP request/response mapping.
+- Controller advice and serialization.
+- Spring Security MVC filter integration per test config.
 - Expected status/body/headers.
 
-Nhưng MockMvc thường **không kiểm chứng đầy đủ**:
+However, `MockMvc` typically **does not fully verify**:
 
-- HTTP Connector bind, port conflicts và TLS handshake.
+- HTTP Connector binding, port conflicts, and TLS handshakes.
 - Keep-alive behavior, chunked encoding, header limits.
 - Tomcat request parsing/URL normalization.
 - HTTP/2/WebSocket low-level transport.
-- File upload/temp storage theo runtime thực.
+- File upload/temp storage under real runtime.
 - Servlet container startup/shutdown/Executor behavior.
-- WAR compatibility với external Tomcat.
+- WAR compatibility with external Tomcat.
 
-Dùng cả **slice tests và actual-container integration tests**, rồi thêm staging load/failure tests khi vận hành production.
+Use both **slice tests and actual-container integration tests**, then add staging load/failure tests when operating production.
 
-## 51. Integration test có container thật: test gì?
+## 51. Real-Container Integration Tests: What to Test?
 
-Một bộ kiểm thử xác nhận dependency/container contract nên có:
+A test suite verifying the dependency/container contract should cover:
 
-1. Ứng dụng start thành công từ **packaged JAR** trên JDK mục tiêu.
-2. Tomcat thực mở cổng dự kiến hoặc random test port.
-3. `/hello` hoặc endpoint tương đương trả response đúng.
-4. Servlet Filters và MVC controller advice thực thi theo thứ tự mong muốn.
-5. Request/response encoding, cookie, compression và header limits phù hợp.
-6. Multipart upload kích thước giới hạn được xử lý và file tạm cleanup.
-7. HTTPS/forwarded headers đúng khi chạy qua proxy (nếu ứng dụng cần).
-8. WebSocket upgrade và reconnect nếu dùng.
-9. Graceful shutdown với request đang chạy không làm resource leak.
-10. Application JMX/Actuator metrics phản ánh đúng runtime.
-11. Nếu target là WAR external, deploy thật lên external Tomcat đúng version và kiểm tra request.
-12. Dependency graph/SBOM của artifact build đúng với baseline đã phê duyệt.
+1. The application starts successfully from the **packaged JAR** on the target JDK.
+2. Real Tomcat opens the expected port or random test port.
+3. `/hello` or an equivalent endpoint returns the expected response.
+4. Servlet Filters and MVC controller advice execute in the intended order.
+5. Request/response encoding, cookies, compression, and header limits behave properly.
+6. Size-limited multipart uploads are handled and temp files are cleaned up.
+7. HTTPS/forwarded headers work properly behind a proxy (if needed by the app).
+8. WebSocket upgrade and reconnect work if used.
+9. Graceful shutdown with an in-flight request causes no resource leaks.
+10. Application JMX/Actuator metrics reflect runtime accurately.
+11. If targeting an external WAR, actually deploy to external Tomcat at the exact version and test requests.
+12. The build artifact's dependency graph/SBOM matches the approved baseline.
 
-Đừng chỉ chạy unit tests để kết luận việc exclude/replace Tomcat không ảnh hưởng HTTP.
+Do not run only unit tests to conclude that excluding/replacing Tomcat has no HTTP impact.
 
-## 52. Các lỗi Spring Boot startup hay liên quan server dependency
+## 52. Common Spring Boot Startup Errors Related to Server Dependencies
 
-| Dấu hiệu | Giả thuyết | Hướng điều tra |
+| Symptom | Hypothesis | Investigation Direction |
 |---|---|---|
-| `Missing ServletWebServerFactory bean` | Exclude Tomcat nhưng không có Jetty/Undertow factory; auto-config bị loại | Runtime dependency graph, application type, custom beans |
-| `Port 8080 was already in use` | Có process/Connector khác bind cùng cổng | OS listener, `server.port`, env overrides |
-| Không có Tomcat startup log | App non-web/reactive/khác container hoặc logging changed | `spring.main.web-application-type`, dependencies, server factory |
-| `NoClassDefFoundError: jakarta/servlet/...` | Legacy API hoặc thiếu Servlet runtime | Boot/Tomcat/library compatibility |
-| Lỗi Servlet initializer khi external WAR | Wrong container version, missing initializer, WAR packaging | WAR classpath, Servlet API version |
-| `NoSuchMethodError` của Tomcat embed | Version override không đồng bộ | BOM, resolved embed modules, runtime jars |
-| MVC controller 404 khi app vẫn start | Wrong context path, handler scan/mapping, external WAR name | Context mapping và DispatcherServlet |
-| `server.tomcat.*` không hiệu lực | Server thực là Jetty/Undertow hoặc external Tomcat | Factory/Connector metadata và JMX |
-| WebSocket handshake fail sau gỡ JAR | Module/endpoint/proxy upgrade config thiếu | Dependency tree, proxy, upgrade logs |
-| JSP render fail trên executable JAR | JSP engine/packaging không tương thích | JSP support matrix, WAR layout |
-| OutOfMemoryError khi tăng workers | Native thread stack/heap/queue pressure | JVM, Connector, cgroup memory |
-| Build chạy nhưng production thiếu driver | Runtime scope/package khác compile/test | Artifact contents, runtimeClasspath |
-| Hai server khác nhau khởi động | Code tự `new Tomcat()` trong Spring Boot hoặc double factory | Bean graph, startup logs/listeners |
-| CVE scanner báo server JAR không cần thiết | Exclusion chưa đầy đủ hoặc unused starter | Dependency insight/SBOM, packaging |
+| `Missing ServletWebServerFactory bean` | Tomcat excluded without Jetty/Undertow factory; auto-config excluded | Runtime dependency graph, application type, custom beans |
+| `Port 8080 was already in use` | Another process/Connector is bound to the same port | OS listeners, `server.port`, env overrides |
+| No Tomcat startup log | Non-web/reactive/other container app, or logging changed | `spring.main.web-application-type`, dependencies, server factory |
+| `NoClassDefFoundError: jakarta/servlet/...` | Legacy API or missing Servlet runtime | Boot/Tomcat/library compatibility |
+| Servlet initializer error on external WAR | Wrong container version, missing initializer, WAR packaging | WAR classpath, Servlet API version |
+| `NoSuchMethodError` in embedded Tomcat | Unsynchronized version override | BOM, resolved embed modules, runtime JARs |
+| MVC controller 404 while app starts | Wrong context path, handler scan/mapping, external WAR name | Context mapping and `DispatcherServlet` |
+| `server.tomcat.*` has no effect | Actual server is Jetty/Undertow or external Tomcat | Factory/Connector metadata and JMX |
+| WebSocket handshake fails after removing JAR | Missing module/endpoint/proxy upgrade config | Dependency tree, proxy, upgrade logs |
+| JSP rendering fails on executable JAR | Incompatible JSP engine/packaging | JSP support matrix, WAR layout |
+| `OutOfMemoryError` when raising workers | Native thread stack/heap/queue pressure | JVM, Connector, cgroup memory |
+| Build passes but production lacks driver | Runtime scope/packaging differs from compile/test | Artifact contents, `runtimeClasspath` |
+| Two different servers start | Code manually calls `new Tomcat()` in Spring Boot or double factory | Bean graph, startup logs/listeners |
+| CVE scanner flags unnecessary server JAR | Incomplete exclusion or unused starter | Dependency insight/SBOM, packaging |
 
-Điều tra theo thứ tự **dependency graph → application type → auto-config/factory → actual runtime server → Controller/Filter behavior**, thay vì chỉnh ngẫu nhiên `server.port` hoặc thêm library để “có đủ JAR”.
+Investigate in the order **dependency graph → application type → auto-config/factory → actual runtime server → Controller/Filter behavior**, instead of randomly tweaking `server.port` or adding libraries just to "have enough JARs."
 
-## 53. Bài lab 1: vẽ dependency graph của starter web
+## 53. Lab 1: Drawing the Web Starter's Dependency Graph
 
-**Môi trường:** một project mẫu riêng, không sửa dự án production đang dùng.
+**Environment:** a separate sample project; do not modify an active production project.
 
-1. Tạo project Spring Boot Servlet MVC với `spring-boot-starter-web`.
-2. Ghi version Spring Boot và JDK được sử dụng.
-3. Chạy `mvn dependency:tree` hoặc `./gradlew dependencies --configuration runtimeClasspath`.
-4. Tìm `spring-webmvc`, `spring-boot-starter-tomcat` và `tomcat-embed-core`.
-5. Ghi lại đường phụ thuộc từ starter-web tới các JAR thực tế.
-6. Kiểm tra phiên bản Tomcat do BOM/platform quản lý.
-7. Đóng gói JAR và inspect `BOOT-INF/lib` để xác nhận Tomcat embedded.
-8. Chạy `java -jar`, gọi `/hello` và xác nhận startup logs.
-9. Exclude Tomcat **trong branch lab** và thử start để quan sát lỗi nếu không có server thay thế.
-10. Khôi phục dependency, chạy lại và viết giải thích vì sao Spring MVC không thể tự mở socket.
+1. Create a Spring Boot Servlet MVC project with `spring-boot-starter-web`.
+2. Record the Spring Boot and JDK versions used.
+3. Run `mvn dependency:tree` or `./gradlew dependencies --configuration runtimeClasspath`.
+4. Locate `spring-webmvc`, `spring-boot-starter-tomcat`, and `tomcat-embed-core`.
+5. Record the dependency path from `starter-web` to the actual JARs.
+6. Check the Tomcat version managed by the BOM/platform.
+7. Package the JAR and inspect `BOOT-INF/lib` to confirm embedded Tomcat.
+8. Run `java -jar`, call `/hello`, and verify startup logs.
+9. Exclude Tomcat **in a lab branch** and try starting to observe the error without a replacement server.
+10. Restore the dependency, rerun, and write an explanation of why Spring MVC cannot open a socket by itself.
 
-Kết quả cần có là **dependency graph đã resolve và runtime evidence**, không phải chỉ chép hình trong tài liệu.
+The expected outcome is **the resolved dependency graph and runtime evidence**, not just copying diagrams from the documentation.
 
-## 54. Bài lab 2: đổi container nhưng giữ Spring MVC
+## 54. Lab 2: Swapping Containers While Keeping Spring MVC
 
-1. Bắt đầu bằng app lab đã có controller `GET /hello` và test pass trên Tomcat.
-2. Thêm exclusion cho `spring-boot-starter-tomcat` theo Maven/Gradle.
-3. Thêm `spring-boot-starter-jetty` nếu Boot version hỗ trợ.
-4. Xem dependency tree/runtimeClasspath và bảo đảm không còn embedded Tomcat ngoài ý muốn.
-5. Chạy app, xác minh server là Jetty và controller vẫn trả `hello`.
-6. Kiểm thử Servlet Filter, session cookie, multipart và startup/shutdown.
-7. So property `server.tomcat.*` với property container thay thế; hiểu cái nào không còn tác dụng.
-8. Trả Tomcat về làm default, ghi diff dependencies và hiệu ứng packaging.
-9. Nếu lab/version hỗ trợ Undertow, có thể thử tương tự qua starter tương ứng.
-10. Không kết luận performance Jetty/Tomcat từ một request `/hello`; benchmark dưới traffic mix thật nếu cần.
+1. Start from a lab app that has a `GET /hello` controller and passing tests on Tomcat.
+2. Add an exclusion for `spring-boot-starter-tomcat` in Maven/Gradle.
+3. Add `spring-boot-starter-jetty` if supported by the Boot version.
+4. Inspect dependency tree/`runtimeClasspath` and ensure no unintended embedded Tomcat remains.
+5. Run the app, verify the server is Jetty, and confirm the controller still returns `hello`.
+6. Test Servlet Filters, session cookies, multipart, and startup/shutdown.
+7. Compare `server.tomcat.*` properties with the replacement container's properties; understand which no longer take effect.
+8. Restore Tomcat as default, noting the dependency diff and packaging impact.
+9. If the lab/version supports Undertow, test similarly via the corresponding starter.
+10. Do not draw conclusions about Jetty/Tomcat performance from a single `/hello` request; benchmark under realistic traffic mixes if needed.
 
-Mục tiêu: **MVC framework contract có thể giữ nguyên dù Servlet container implementation đổi**, trong phạm vi tương thích đã được Spring Boot hỗ trợ.
+Objective: **the MVC framework contract can stay intact even when the Servlet container implementation changes**, within the compatibility supported by Spring Boot.
 
-## 55. Bài lab 3: executable JAR so với external WAR
+## 55. Lab 3: Executable JAR vs. External WAR
 
-1. Tạo một Spring Boot Servlet app đơn giản với endpoint test.
-2. Chạy executable JAR, xác nhận Tomcat embedded mở cổng theo `server.port`.
-3. Đổi packaging sang WAR, thêm `SpringBootServletInitializer` và Tomcat dependency scope `provided`.
-4. Build WAR rồi inspect `WEB-INF/lib`/`WEB-INF/lib-provided` nếu dùng executable repackaging.
-5. Deploy lên một external Tomcat **tương thích Jakarta/Java version**.
-6. Xác minh app mở URL theo Context path của external deployment.
-7. Đổi Connector port trên external Tomcat và xác minh `server.port` trong WAR không phải nguồn điều khiển Connector đó.
-8. Kiểm tra HttpSession, startup/shutdown lifecycle, logs và JNDI Resource nếu có.
-9. Thử WAR executable bằng `java -jar` **chỉ khi artifact đã được cấu hình hỗ trợ**.
-10. Ghi rõ hai con đường bootstrapping và ai sở hữu HTTP server/resource lifecycle.
+1. Create a simple Spring Boot Servlet app with a test endpoint.
+2. Run the executable JAR, confirming embedded Tomcat opens the port per `server.port`.
+3. Switch packaging to WAR, add `SpringBootServletInitializer`, and set Tomcat dependency scope to `provided`.
+4. Build the WAR and inspect `WEB-INF/lib`/`WEB-INF/lib-provided` if using executable repackaging.
+5. Deploy onto a **Jakarta/Java-version-compatible** external Tomcat.
+6. Verify the app serves URLs under the external deployment's Context path.
+7. Change the Connector port on external Tomcat and confirm `server.port` inside the WAR does not control that Connector.
+8. Verify `HttpSession`, startup/shutdown lifecycle, logs, and JNDI Resource if present.
+9. Run the executable WAR with `java -jar` **only if the artifact is configured to support it**.
+10. Document the two bootstrap paths and who owns HTTP server/resource lifecycles.
 
-Không đưa thư viện Tomcat embed trùng lặp vào `WEB-INF/lib` của external WAR khi container đã cung cấp implementation.
+Do not place duplicate Tomcat embed libraries in `WEB-INF/lib` of an external WAR when the container already supplies the implementation.
 
-## 56. Bài lab 4: phát hiện version mismatch
+## 56. Lab 4: Detecting Version Mismatches
 
-1. Trên project test, ghi snapshot dependency tree và SBOM hiện tại.
-2. Xác định tất cả `org.apache.tomcat.embed` modules và versions.
-3. Giải thích dependency management/BOM đã chọn chúng thế nào.
-4. Mô phỏng một override version **chỉ trên nhánh lab**, không publish artifact.
-5. Chạy dependencyInsight/dependency tree, xem conflict/convergence.
-6. Nếu app khởi động, vẫn chạy HTTP, WebSocket, multipart, graceful stop integration tests.
-7. Khôi phục BOM-managed versions, xác nhận runtime modules thống nhất.
-8. Đọc release notes/support matrix trước khi quyết định override thực tế.
-9. Ghi lại tại sao `NoSuchMethodError` không chỉ là “thiếu dependency”.
-10. Không dùng artifact deliberately-mismatched để deploy tới môi trường shared/production.
+1. On a test project, record a snapshot of the current dependency tree and SBOM.
+2. Identify all `org.apache.tomcat.embed` modules and versions.
+3. Explain how dependency management/BOM selected them.
+4. Simulate a version override **only on a lab branch**, without publishing the artifact.
+5. Run `dependencyInsight`/dependency tree to check conflicts/convergence.
+6. If the app starts, still run HTTP, WebSocket, multipart, and graceful stop integration tests.
+7. Restore BOM-managed versions and verify unified runtime modules.
+8. Read release notes/support matrix before deciding on an actual override.
+9. Document why `NoSuchMethodError` is not just a "missing dependency."
+10. Never deploy deliberately mismatched artifacts to shared/production environments.
 
-Mục tiêu không phải tạo lỗi production; mục tiêu là **biết xác minh quan hệ version giữa Boot, Spring Framework và Tomcat**.
+The goal is not to cause production errors; the goal is **knowing how to verify version relationships among Boot, Spring Framework, and Tomcat**.
 
-## 57. Bài lab 5: cấu hình và quan sát embedded Tomcat
+## 57. Lab 5: Configuring and Observing Embedded Tomcat
 
-1. Dùng Spring Boot + Tomcat starter-web ở staging.
-2. Đặt `server.port` và `server.tomcat.threads.max` cho workload nhỏ.
-3. Đo startup logs, JMX ThreadPool và `GlobalRequestProcessor` ObjectNames.
-4. Gửi request hợp lệ, tính request rate từ counter theo thời gian.
-5. Tạo `WebServerFactoryCustomizer` thay một thuộc tính Connector được hỗ trợ.
-6. Kiểm tra giá trị hiệu lực, không chỉ file YAML hoặc code setter.
-7. Thử graceful shutdown khi có một request đang chạy hợp lệ.
-8. So với metrics JDBC pool nếu thêm JDBC starter và DB test.
-9. Thử scale ra hai instances trên hai ports, xem mỗi JVM có một Tomcat/pool riêng.
-10. Dọn resource, shutdown JVM và xác minh socket/thread không tồn tại sau khi stop.
+1. Use Spring Boot + Tomcat `starter-web` in staging.
+2. Set `server.port` and `server.tomcat.threads.max` for a small workload.
+3. Observe startup logs, JMX ThreadPool, and `GlobalRequestProcessor` ObjectNames.
+4. Send valid requests and calculate request rate from counters over time.
+5. Create a `WebServerFactoryCustomizer` changing a supported Connector attribute.
+6. Verify the effective value, not just the YAML file or Java setter.
+7. Test graceful shutdown while a valid request is in flight.
+8. Compare against JDBC pool metrics if adding the JDBC starter and a test DB.
+9. Scale out to two instances on two ports and observe each JVM having its own Tomcat/pool.
+10. Clean up resources, shut down the JVMs, and verify sockets/threads no longer exist after stop.
 
-Không test flood HTTP hoặc gây OOM để “xác minh” limit; dùng tải có ngưỡng dừng và quyền thử nghiệm rõ ràng.
+Do not run HTTP floods or trigger OOMs to "verify" limits; use bounded loads with stop thresholds and explicit authorization.
 
-## 58. Quy trình vận hành khi thêm hoặc đổi web server dependency
+## 58. Operational Procedure When Adding or Changing Web Server Dependencies
 
-1. **Inventory:** Boot/JDK/Spring Framework versions, packaging JAR/WAR, Servlet/Jakarta API baseline.
-2. **Dependency graph:** chạy Maven/Gradle graph cho runtime, ghi starter/server implementation và modules versions.
-3. **Owner:** ai sở hữu Connector, JNDI, JVM flags, Executor/ThreadPool, TLS, health/readiness.
-4. **Change intent:** đổi server container hay chỉ thay đổi một Servlet/MVC feature?
-5. **BOM/compatibility:** kiểm tra support matrix và các advisories/version patches.
-6. **Scope:** đảm bảo compile/runtime/provided đúng với executable JAR/external WAR.
-7. **Packaging verification:** inspect actual JAR/WAR và SBOM, không chỉ source dependency list.
+1. **Inventory:** Boot/JDK/Spring Framework versions, JAR/WAR packaging, Servlet/Jakarta API baseline.
+2. **Dependency graph:** run Maven/Gradle runtime graph, recording starter/server implementation and module versions.
+3. **Owner:** who owns Connector, JNDI, JVM flags, Executor/ThreadPool, TLS, and health/readiness.
+4. **Change intent:** changing the server container or only modifying a Servlet/MVC feature?
+5. **BOM/compatibility:** check support matrix and advisories/version patches.
+6. **Scope:** ensure compile/runtime/provided align with executable JAR/external WAR.
+7. **Packaging verification:** inspect actual JAR/WAR and SBOM, not just the source dependency list.
 8. **Integration tests:** HTTP routing, filters, sessions, WebSocket, multipart, TLS/proxy, graceful stop.
 9. **Load test:** p95/p99, throughput, errors, CPU/GC, worker saturation, JDBC/DB capacity.
-10. **Canary:** deploy một node, xác nhận server identity, config effect, request success và security policy.
-11. **Gradual rollout:** giữ headroom cho JAR/WAR versions và shared DB connection counts.
-12. **Rollback:** sẵn sàng quay về known-good container/dependencies nếu có regression.
-13. **Document:** cập nhật kiến trúc, health/metrics, config ownership, incident runbook và service inventory.
+10. **Canary:** deploy one node; confirm server identity, config effect, request success, and security policy.
+11. **Gradual rollout:** maintain headroom for JAR/WAR versions and shared DB connection counts.
+12. **Rollback:** be ready to revert to a known-good container/dependencies if regression occurs.
+13. **Document:** update architecture, health/metrics, config ownership, incident runbooks, and service inventory.
 
-Khi sửa một dependency server, rủi ro nằm cả ở **HTTP semantics, packaging và vận hành**, không chỉ khả năng code compile.
+When changing a server dependency, risk lies in **HTTP semantics, packaging, and operations**, not only whether code compiles.
 
-## 59. Checklist production
+## 59. Production Checklist
 
-- [ ] Đã xác định `spring-boot-starter-web` cho Servlet MVC chứ không nhầm WebFlux/non-web.
-- [ ] Có dependency tree/runtimeClasspath thực và hiểu nhánh kéo Tomcat.
-- [ ] Biết Spring Boot BOM/platform nào quản lý Tomcat và Servlet dependencies.
-- [ ] Không override embed modules theo version tùy ý hoặc trộn Tomcat/Servlet API không tương thích.
-- [ ] Biết `spring-webmvc`/`DispatcherServlet` khác Tomcat `Connector`/`Context`.
-- [ ] Chỉ có servlet container implementation được chủ đích chọn trên runtime classpath.
-- [ ] Khi đổi Jetty/Undertow, đã xác nhận starter được Boot version hỗ trợ.
-- [ ] Không để `server.tomcat.*` được coi là có hiệu lực khi runtime là server khác/external container.
-- [ ] Cấu hình `server.port`, context path, filters, listeners và MVC routing được kiểm chứng.
-- [ ] Packaging executable JAR có Tomcat embed JARs trong runtime artifact như dự kiến.
-- [ ] External WAR có `SpringBootServletInitializer` và Tomcat scope phù hợp.
-- [ ] Servlet namespace `jakarta.servlet`/`javax.servlet` đúng Boot/JDK/external Tomcat version.
-- [ ] Hiểu `javax.sql.DataSource` vẫn thuộc Java SE.
-- [ ] JSP engine/WebSocket/validation/security modules được thêm theo nhu cầu thật.
-- [ ] JDBC/Actuator/Security/JPA không bị coi là chức năng tự có của starter-web.
-- [ ] TLS, forwarded headers, secure cookies và proxy trust được cấu hình.
-- [ ] Servlet Filters/MVC Security được kiểm tra bằng integration tests.
-- [ ] Có graceful shutdown, readiness và resource cleanup dưới tải.
-- [ ] Cấu hình CPU/heap/direct memory/ThreadPool/connection limits theo capacity đo được.
-- [ ] Không dùng MockMvc thay thế toàn bộ tests chạy qua HTTP Connector thực.
-- [ ] Xác minh những runtime artifacts nằm trong JAR/WAR bằng inspection/SBOM.
-- [ ] Quản lý CVEs và dependency updates theo Boot-compatible release.
-- [ ] Mỗi deployment có monitoring JVM/Tomcat/application và per-node labels rõ.
-- [ ] Có canary, rollback, database/session compatibility trong rolling update.
-- [ ] Tài liệu vận hành ghi rõ ai sở hữu Tomcat lifecycle: Boot process hay external container.
+- [ ] Confirmed `spring-boot-starter-web` is for Servlet MVC rather than confused with WebFlux/non-web.
+- [ ] Obtained actual dependency tree/`runtimeClasspath` and understand the branch pulling Tomcat.
+- [ ] Know which Spring Boot BOM/platform manages Tomcat and Servlet dependencies.
+- [ ] Not overriding embed modules to arbitrary versions or mixing incompatible Tomcat/Servlet APIs.
+- [ ] Understand `spring-webmvc`/`DispatcherServlet` differs from Tomcat `Connector`/`Context`.
+- [ ] Only the intentionally chosen servlet container implementation exists on the runtime classpath.
+- [ ] When switching to Jetty/Undertow, confirmed the starter is supported by the Boot version.
+- [ ] Not treating `server.tomcat.*` as effective when runtime is another server/external container.
+- [ ] `server.port`, context path, filters, listeners, and MVC routing are verified.
+- [ ] Executable JAR packaging contains Tomcat embed JARs in the runtime artifact as expected.
+- [ ] External WAR has `SpringBootServletInitializer` and appropriate Tomcat scope.
+- [ ] Servlet namespace `jakarta.servlet`/`javax.servlet` matches Boot/JDK/external Tomcat version.
+- [ ] Understand `javax.sql.DataSource` still belongs to Java SE.
+- [ ] JSP engine/WebSocket/validation/security modules are added only as actually needed.
+- [ ] JDBC/Actuator/Security/JPA are not assumed to come built-in with `starter-web`.
+- [ ] TLS, forwarded headers, secure cookies, and proxy trust are configured.
+- [ ] Servlet Filters/MVC Security are verified with integration tests.
+- [ ] Graceful shutdown, readiness, and resource cleanup exist under load.
+- [ ] CPU/heap/direct memory/ThreadPool/connection limits are configured from measured capacity.
+- [ ] Not using `MockMvc` to replace all tests running over a real HTTP Connector.
+- [ ] Verified runtime artifacts inside JAR/WAR via inspection/SBOM.
+- [ ] CVEs and dependency updates are managed via Boot-compatible releases.
+- [ ] Each deployment has JVM/Tomcat/application monitoring and clear per-node labels.
+- [ ] Canary, rollback, and database/session compatibility exist for rolling updates.
+- [ ] Operational docs explicitly state who owns Tomcat lifecycle: Boot process or external container.
 
-## 60. Câu hỏi tự kiểm tra
+## 60. Self-Check Questions
 
-1. Spring Boot Starter khác một thư viện implementation bình thường ở điểm nào?
-2. `spring-boot-starter-web` kéo Tomcat embedded qua quan hệ dependency như thế nào?
-3. Vì sao `spring-webmvc` không thể một mình nhận HTTP request qua TCP?
-4. `jakarta.servlet-api` có thay thế implementation Tomcat không?
-5. BOM giúp giảm lỗi version nào, và vì sao override Tomcat ngoài BOM có rủi ro?
-6. Maven `provided` khác `compile` thế nào trong external WAR?
-7. Gradle `implementation` và `compileOnly` có ảnh hưởng gì đến runtime JAR?
-8. Nếu exclude Tomcat mà không thêm servlet server khác, app MVC có thể lỗi gì?
-9. Khi thêm Jetty, cần thay đổi lớp Controller/DispatcherServlet hay chỉ server dependency/config?
-10. Vì sao cần kiểm tra support matrix trước khi dùng Undertow starter?
-11. Nếu cả Tomcat và Jetty cùng xuất hiện, cách xác định factory thực sự đang chạy?
-12. `TomcatServletWebServerFactory` khác Tomcat Connector và `DispatcherServlet` thế nào?
-13. Vì sao executable Boot JAR thường không đọc external `server.xml`?
-14. `SpringBootServletInitializer` có nhiệm vụ gì khi deploy WAR?
-15. Vì sao WAR Boot 3/Jakarta không thể đơn giản deploy lên Tomcat 9/`javax.servlet`?
-16. `javax.sql.DataSource` có cần đổi thành `jakarta.sql.DataSource` khi nâng Boot 3 không?
-17. Khi dùng `@WebMvcTest`, request có đi qua network Connector thật không?
-18. Những gì `@SpringBootTest(RANDOM_PORT)` kiểm chứng thêm?
-19. Vì sao JSP có thể cần cách đóng gói và dependency khác với REST JSON?
-20. WebSocket functionality có tự xuất hiện chỉ vì có module Tomcat WebSocket không?
-21. `server.tomcat.threads.max` kiểm soát điều gì? Nó có ảnh hưởng external Tomcat không?
-22. Starter-web có tự tạo JDBC DataSource, Spring Security và Actuator không?
-23. Vì sao một thư viện `tomcat-embed-core` mới hơn có thể gây `NoSuchMethodError` với module khác?
-24. Làm sao kiểm tra Tomcat version thật trong packaged JAR/WAR?
-25. Nếu request 404 dù Tomcat start, bạn sẽ kiểm tra context path, DispatcherServlet và controller mapping thế nào?
-26. Khi chuyển container, những tests HTTP/TLS/session/WS nào cần chạy lại?
-27. Vì sao server dependency là vấn đề cả packaging, security và vận hành chứ không chỉ compile?
+1. How does a Spring Boot Starter differ from a regular implementation library?
+2. Through what dependency relationship does `spring-boot-starter-web` pull embedded Tomcat?
+3. Why can `spring-webmvc` not receive HTTP requests over TCP by itself?
+4. Does `jakarta.servlet-api` replace the Tomcat implementation?
+5. How does the BOM reduce version errors, and why is overriding Tomcat outside the BOM risky?
+6. How does Maven `provided` differ from `compile` in an external WAR?
+7. How do Gradle `implementation` and `compileOnly` affect the runtime JAR?
+8. If you exclude Tomcat without adding another servlet server, what error might an MVC app hit?
+9. When switching to Jetty, do you need to change Controller/`DispatcherServlet` classes or only server dependency/config?
+10. Why should you check the support matrix before using the Undertow starter?
+11. If both Tomcat and Jetty appear, how do you identify which factory is actually running?
+12. How does `TomcatServletWebServerFactory` differ from a Tomcat Connector and `DispatcherServlet`?
+13. Why does an executable Boot JAR usually not read an external `server.xml`?
+14. What is the job of `SpringBootServletInitializer` when deploying a WAR?
+15. Why cannot a Boot 3/Jakarta WAR simply be deployed onto Tomcat 9/`javax.servlet`?
+16. Does `javax.sql.DataSource` need to change to `jakarta.sql.DataSource` when upgrading to Boot 3?
+17. When using `@WebMvcTest`, do requests pass through a real network Connector?
+18. What extra things does `@SpringBootTest(RANDOM_PORT)` verify?
+19. Why may JSP require different packaging and dependencies than REST JSON?
+20. Does WebSocket functionality appear automatically just because the Tomcat WebSocket module is present?
+21. What does `server.tomcat.threads.max` control? Does it affect external Tomcat?
+22. Does `starter-web` automatically create a JDBC DataSource, Spring Security, and Actuator?
+23. Why can a newer `tomcat-embed-core` library cause `NoSuchMethodError` with other modules?
+24. How do you check the real Tomcat version inside a packaged JAR/WAR?
+25. If requests return 404 even though Tomcat started, how would you inspect context path, `DispatcherServlet`, and controller mapping?
+26. When switching containers, which HTTP/TLS/session/WS tests must be rerun?
+27. Why are server dependencies a matter of packaging, security, and operations rather than just compilation?
 
-## 61. Kết luận
+## 61. Conclusion
 
-`spring-boot-starter-web` là một **tập dependency có mục đích** để xây dựng ứng dụng **Spring MVC trên Servlet stack**. Trong nhiều cấu hình Spring Boot Servlet truyền thống, nó kéo `spring-boot-starter-tomcat` và các `tomcat-embed-*` modules, nhờ đó Spring Boot có thể tự tạo Servlet container qua `ServletWebServerFactory` và nhận HTTP requests mà không cần external `server.xml`. Nhưng **Tomcat là implementation runtime**, còn `spring-webmvc`/`DispatcherServlet` là framework xử lý MVC; hai bên hợp tác qua Servlet API và vòng đời Container.
+`spring-boot-starter-web` is a **purpose-built dependency bundle** for building **Spring MVC applications on the Servlet stack**. In many traditional Spring Boot Servlet setups, it pulls in `spring-boot-starter-tomcat` and `tomcat-embed-*` modules, enabling Spring Boot to create the Servlet container via `ServletWebServerFactory` and receive HTTP requests without an external `server.xml`. However, **Tomcat is the runtime implementation**, whereas `spring-webmvc`/`DispatcherServlet` is the MVC processing framework; the two cooperate through the Servlet API and Container lifecycle.
 
-Muốn chủ động về quan hệ phụ thuộc, phải **đọc dependency tree/runtime classpath, dùng BOM để giữ version alignment, phân biệt compile/runtime/provided, kiểm tra packaged artifact và compatibility Servlet/Jakarta**. Khi cần đổi server, exclude Tomcat và thêm container được Boot version hỗ trợ; khi deploy WAR lên external Tomcat, chuyển quyền sở hữu Connector/lifecycle cho server bên ngoài và kiểm tra `SpringBootServletInitializer`/scope. Starter web không tự cung cấp database, security, Actuator hay production observability: những phần đó cần dependency, cấu hình và testing riêng.
+To stay in control of dependency relationships, you must **read the dependency tree/runtime classpath, use the BOM to maintain version alignment, distinguish compile/runtime/provided, inspect the packaged artifact, and verify Servlet/Jakarta compatibility**. When switching servers, exclude Tomcat and add a container supported by your Boot version; when deploying a WAR to external Tomcat, hand Connector/lifecycle ownership to the external server and verify `SpringBootServletInitializer`/scope. The web starter does not automatically provide databases, security, Actuator, or production observability: those require separate dependencies, configuration, and testing.
 
-Hiểu đúng **starter → transitive dependencies → auto-configuration → container runtime → Servlet/MVC request flow** giúp tránh lệch phiên bản, duplicate server, WAR/JAR packaging lỗi và các sự cố chỉ xuất hiện sau khi triển khai. Một ứng dụng Spring Boot/Tomcat đáng tin phải có dependency graph minh bạch, HTTP integration tests, security patches, runtime metrics và phương án canary/rollback phù hợp.
-
+Understanding **starter → transitive dependencies → auto-configuration → container runtime → Servlet/MVC request flow** helps prevent version skew, duplicate servers, broken WAR/JAR packaging, and failures that surface only after deployment. A trustworthy Spring Boot/Tomcat application requires a transparent dependency graph, real HTTP integration tests, security patches, runtime metrics, and appropriate canary/rollback plans.

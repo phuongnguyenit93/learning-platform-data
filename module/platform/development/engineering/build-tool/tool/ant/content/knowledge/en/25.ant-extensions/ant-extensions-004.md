@@ -1,66 +1,66 @@
-# Viết task Java kế thừa org.apache.tools.ant.Task
+# Writing a Java Task Extending `org.apache.tools.ant.Task`
 
-Apache Ant cung cấp nhiều task dựng sẵn như `javac`, `copy`, `jar`, `zip` và `junit`. Khi buildfile cần thực hiện một thao tác riêng mà các task có sẵn không đáp ứng trực tiếp, ta có thể mở rộng Ant bằng cách viết một lớp Java và đăng ký lớp đó thành task mới.
+Apache Ant provides many built-in tasks such as `javac`, `copy`, `jar`, `zip`, and `junit`. When a buildfile needs to perform a custom operation that built-in tasks do not directly satisfy, you can extend Ant by writing a Java class and registering it as a new task.
 
-Cách cơ bản nhất là tạo một lớp **kế thừa `org.apache.tools.ant.Task`**, ghi đè phương thức `execute()` để thực hiện công việc, khai báo các thuộc tính đầu vào bằng setter, rồi dùng task `taskdef` để đăng ký tên XML cho lớp. Sau khi đăng ký, buildfile có thể gọi task tùy chỉnh như một task Ant thông thường.
+The most basic approach is to create a class that **extends `org.apache.tools.ant.Task`**, override the `execute()` method to perform the work, declare input attributes via setters, and use the `taskdef` task to register an XML name for the class. Once registered, the buildfile can invoke the custom task just like a standard Ant task.
 
-## 1. Custom task của Ant là gì?
+## 1. What Is an Ant Custom Task?
 
-Một custom task là một lớp Java được Ant khởi tạo và gọi trong quá trình thực thi buildfile. Lớp này có thể đọc thuộc tính từ XML, sử dụng thông tin của project, ghi log, kiểm tra file, gọi API Java hoặc phối hợp với các thư viện khác.
+A custom task is a Java class instantiated and invoked by Ant during buildfile execution. This class can read attributes from XML, access project information, write logs, inspect files, call Java APIs, or coordinate with other libraries.
 
-Ví dụ, dự án muốn có task:
+For example, suppose a project wants a task:
 
 ```xml
 <hello message="Building the application"/>
 ```
 
-Khi Ant gặp phần tử `<hello>`, Ant cần biết phần tử đó tương ứng với lớp Java nào. Ta đăng ký ánh xạ bằng:
+When Ant encounters the `<hello>` element, it needs to know which Java class corresponds to that element. You register the mapping with:
 
 ```xml
 <taskdef name="hello" classname="com.acme.ant.HelloTask"/>
 ```
 
-Lớp `com.acme.ant.HelloTask` kế thừa `Task`. Ant tạo instance của lớp, gán các thuộc tính được viết trong XML, sau đó gọi `execute()` để thực hiện công việc.
+The `com.acme.ant.HelloTask` class extends `Task`. Ant instantiates the class, assigns the attributes written in XML, and then calls `execute()` to perform the work.
 
-Luồng hoạt động tổng quát:
+Overall workflow:
 
 ```mermaid
 flowchart TD
-    A["Ant đọc build.xml"] --> B["Gặp taskdef"]
-    B --> C["Đăng ký tên hello với HelloTask"]
-    C --> D["Gặp phần tử <hello>"]
-    D --> E["Ant tạo HelloTask"]
-    E --> F["Gọi setter để gán thuộc tính"]
-    F --> G["Gọi execute()"]
-    G --> H["Task chạy và ghi log/kết quả"]
+    A["Ant reads build.xml"] --> B["Encounters taskdef"]
+    B --> C["Registers name hello with HelloTask"]
+    C --> D["Encounters <hello> element"]
+    D --> E["Ant instantiates HelloTask"]
+    E --> F["Calls setters to assign attributes"]
+    F --> G["Calls execute()"]
+    G --> H["Task runs and logs/outputs result"]
 ```
 
-Custom task phù hợp khi thao tác cần được tái sử dụng trong nhiều target hoặc nhiều dự án, cần tích hợp một API Java riêng, hoặc cần đóng gói logic phức tạp thành một phần tử XML dễ đọc.
+Custom tasks are suitable when an operation needs to be reused across multiple targets or multiple projects, needs to integrate a dedicated Java API, or needs to encapsulate complex logic into a readable XML element.
 
-## 2. Vai trò của lớp org.apache.tools.ant.Task
+## 2. Role of the `org.apache.tools.ant.Task` Class
 
-`org.apache.tools.ant.Task` là lớp cơ sở dành cho các task Ant. Khi kế thừa lớp này, custom task nhận được những khả năng hữu ích từ môi trường Ant, chẳng hạn:
+`org.apache.tools.ant.Task` is the base class for Ant tasks. By extending this class, a custom task gains useful capabilities from the Ant environment, such as:
 
-- Truy cập `Project` đang thực hiện build thông qua `getProject()`.
-- Ghi log bằng `log(...)` với mức thông tin phù hợp.
-- Lấy vị trí trong buildfile thông qua `getLocation()` để thông báo lỗi có ngữ cảnh.
-- Nhận các thông tin do Ant thiết lập trong vòng đời task.
-- Ném `BuildException` để báo cho Ant biết task không thể hoàn thành.
+- Accessing the `Project` executing the build via `getProject()`.
+- Logging messages via `log(...)` at an appropriate level.
+- Retrieving the buildfile location via `getLocation()` for contextual error messages.
+- Receiving information configured by Ant during the task lifecycle.
+- Throwing `BuildException` to inform Ant that the task could not complete.
 
-Một task tối thiểu cần triển khai phương thức:
+A minimal task must implement the method:
 
 ```java
 @Override
 public void execute() throws BuildException {
-    // Công việc của custom task được thực hiện ở đây.
+    // Custom task work is performed here.
 }
 ```
 
-`execute()` là điểm vào chính của logic task. Ant gọi phương thức này khi đến lượt thực hiện phần tử task trong target. Nếu thao tác thành công, phương thức kết thúc bình thường. Nếu có lỗi khiến build không thể tiếp tục đúng yêu cầu, task nên ném `BuildException`.
+`execute()` is the main entry point for task logic. Ant calls this method when it is time to run the task element inside a target. If the operation succeeds, the method returns normally. If an error occurs that prevents the build from continuing properly, the task should throw `BuildException`.
 
-### 2.1. Import các lớp cần thiết
+### 2.1. Importing Required Classes
 
-Một custom task đơn giản thường sử dụng:
+A simple custom task typically uses:
 
 ```java
 import org.apache.tools.ant.BuildException;
@@ -68,21 +68,21 @@ import org.apache.tools.ant.Project;
 import org.apache.tools.ant.Task;
 ```
 
-- `Task`: lớp cơ sở mà custom task kế thừa.
-- `BuildException`: ngoại lệ dành cho lỗi trong quá trình thực hiện build.
-- `Project`: cung cấp các hằng mức log như `Project.MSG_INFO`, `Project.MSG_WARN` và `Project.MSG_ERR`.
+- `Task`: the base class extended by the custom task.
+- `BuildException`: the exception for errors during build execution.
+- `Project`: provides log level constants such as `Project.MSG_INFO`, `Project.MSG_WARN`, and `Project.MSG_ERR`.
 
-Không cần tự tạo logger riêng chỉ để ghi thông báo build đơn giản. Dùng `log()` của Ant giúp thông báo tuân theo mức log và cấu hình của tiến trình Ant.
+There is no need to create your own logger just to print simple build messages. Using Ant's `log()` ensures messages obey the Ant process's log level and configuration.
 
-## 3. Ví dụ đầu tiên: tạo HelloTask
+## 3. First Example: Creating `HelloTask`
 
-Tạo file Java:
+Create the Java file:
 
 ```text
 src/custom-task/java/com/acme/ant/HelloTask.java
 ```
 
-Nội dung:
+Contents:
 
 ```java
 package com.acme.ant;
@@ -113,22 +113,22 @@ public class HelloTask extends Task {
 }
 ```
 
-Lớp này có bốn phần quan trọng:
+This class has four important parts:
 
-1. `extends Task`: khai báo đây là task Ant tùy chỉnh.
-2. Trường `message`: lưu dữ liệu nhận từ thuộc tính XML.
-3. `setMessage(String message)`: setter để Ant gán giá trị `message`.
-4. `execute()`: kiểm tra đầu vào rồi ghi thông báo bằng API của Ant.
+1. `extends Task`: declares that this is a custom Ant task.
+2. Field `message`: stores the data received from the XML attribute.
+3. `setMessage(String message)`: setter used by Ant to assign the `message` value.
+4. `execute()`: validates inputs and logs the message using Ant's API.
 
-### 3.1. Vì sao setter có tên setMessage?
+### 3.1. Why Is the Setter Named `setMessage`?
 
-Ant dùng cơ chế introspection để ánh xạ thuộc tính XML với phương thức setter của Java. Thuộc tính:
+Ant uses introspection to map XML attributes to Java setter methods. The attribute:
 
 ```xml
 <hello message="Building the application"/>
 ```
 
-được ánh xạ đến phương thức:
+maps to the method:
 
 ```java
 public void setMessage(String message) {
@@ -136,17 +136,17 @@ public void setMessage(String message) {
 }
 ```
 
-Tên thuộc tính `message` tương ứng với property `message` trong JavaBean và setter `setMessage`. Nếu buildfile viết `text="..."` nhưng lớp chỉ có `setMessage(...)`, Ant không biết cách gán thuộc tính đó và sẽ báo lỗi cấu hình task.
+The attribute name `message` corresponds to the JavaBean property `message` and setter `setMessage`. If a buildfile writes `text="..."` while the class only has `setMessage(...)`, Ant does not know how to assign that attribute and reports a task configuration error.
 
-### 3.2. Vì sao execute() ném BuildException?
+### 3.2. Why Does `execute()` Throw `BuildException`?
 
-Nếu `message` không được cung cấp, task không thể thực hiện đúng yêu cầu. Ném `BuildException` giúp Ant đánh dấu task thất bại và dừng luồng build theo cơ chế xử lý lỗi thông thường.
+If `message` is not provided, the task cannot perform its required work. Throwing `BuildException` tells Ant to mark the task as failed and stop the build flow via the standard error-handling mechanism.
 
-Dùng constructor có `getLocation()` giúp lỗi gắn với vị trí task trong buildfile. Khi đọc log, người phát triển dễ xác định phần tử XML gây lỗi hơn.
+Using the constructor with `getLocation()` associates the error with the task's position in the buildfile. When reading logs, developers can more easily locate the offending XML element.
 
-### 3.3. Ghi log bằng log()
+### 3.3. Logging with `log()`
 
-Task có thể ghi thông tin ở các mức khác nhau:
+Tasks can log information at different levels:
 
 ```java
 log("Starting custom task", Project.MSG_INFO);
@@ -154,21 +154,21 @@ log("Optional input was not provided", Project.MSG_WARN);
 log("Detailed diagnostic information", Project.MSG_VERBOSE);
 ```
 
-Một số mức log thường dùng:
+Commonly used log levels:
 
-| Mức | Ý nghĩa |
+| Level | Meaning |
 |---|---|
-| `Project.MSG_ERR` | Thông báo lỗi |
-| `Project.MSG_WARN` | Cảnh báo |
-| `Project.MSG_INFO` | Thông tin thông thường |
-| `Project.MSG_VERBOSE` | Thông tin chi tiết hơn |
-| `Project.MSG_DEBUG` | Thông tin gỡ lỗi sâu |
+| `Project.MSG_ERR` | Error message |
+| `Project.MSG_WARN` | Warning |
+| `Project.MSG_INFO` | Normal informational message |
+| `Project.MSG_VERBOSE` | More detailed information |
+| `Project.MSG_DEBUG` | Deep debugging information |
 
-Nếu lỗi khiến task thất bại, hãy ném `BuildException` thay vì chỉ ghi một dòng log có chữ `ERROR`. Một dòng log không tự làm cho Ant nhận biết task đã thất bại.
+If an error causes the task to fail, throw `BuildException` instead of just logging a line containing the word `ERROR`. A log line alone does not notify Ant that the task failed.
 
-## 4. Cấu trúc thư mục cho custom task
+## 4. Directory Structure for Custom Tasks
 
-Có thể tách source và class đã biên dịch của custom task khỏi source ứng dụng:
+You can separate custom task sources and compiled classes from application sources:
 
 ```text
 hello-ant/
@@ -183,21 +183,21 @@ hello-ant/
 └── src/main/java/
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `src/custom-task/java`: mã nguồn của task mở rộng Ant.
-- `build/custom-task-classes`: class đã biên dịch của custom task.
-- `src/main/java`: mã nguồn ứng dụng thông thường.
+- `src/custom-task/java`: source code for the Ant extension task.
+- `build/custom-task-classes`: compiled classes of the custom task.
+- `src/main/java`: regular application source code.
 
-Việc tách riêng giúp tránh đưa class của task build vào JAR ứng dụng. Custom task là công cụ phục vụ quá trình build; nó thường không phải dependency runtime của sản phẩm.
+Separating them avoids packaging build-task classes into the application JAR. A custom task is a build-time tool; it is usually not a runtime dependency of the product.
 
-## 5. Biên dịch custom task với Ant API
+## 5. Compiling a Custom Task Against the Ant API
 
-Lớp `HelloTask` tham chiếu đến `Task`, `BuildException` và `Project`, vì vậy compiler cần nhìn thấy Ant API trên compile classpath.
+The `HelloTask` class references `Task`, `BuildException`, and `Project`, so the compiler needs to see the Ant API on the compile classpath.
 
-Ant phân phối API chính trong file `ant.jar`, thường nằm dưới `${ant.home}/lib/ant.jar`.
+Ant distributes its core API in `ant.jar`, typically located under `${ant.home}/lib/ant.jar`.
 
-Trong buildfile, khai báo các property và Path:
+In the buildfile, declare the properties and `Path`:
 
 ```xml
 <property name="custom.task.src.dir" location="src/custom-task/java"/>
@@ -208,7 +208,7 @@ Trong buildfile, khai báo các property và Path:
 </path>
 ```
 
-Sau đó tạo target biên dịch:
+Then create the compilation target:
 
 ```xml
 <target name="compile-custom-task">
@@ -223,13 +223,13 @@ Sau đó tạo target biên dịch:
 </target>
 ```
 
-`includeantruntime="false"` giúp buildfile khai báo rõ thư viện mà compiler cần thay vì dựa vào việc Ant tự thêm runtime classpath. Ở đây, Ant API được thêm tường minh qua `ant.api.classpath`.
+`includeantruntime="false"` makes the buildfile explicitly declare the libraries needed by the compiler instead of relying on Ant automatically adding its runtime classpath. Here, the Ant API is explicitly added via `ant.api.classpath`.
 
-Nếu dùng một thư viện bên ngoài trong custom task, hãy thêm JAR đó vào compile classpath và cả classpath lúc Ant nạp task. Nếu chỉ thêm ở bước compile mà không cung cấp khi chạy, Ant có thể biên dịch được task nhưng thất bại khi khởi tạo hoặc thực hiện task.
+If an external library is used in the custom task, add that JAR to both the compile classpath and the classpath when Ant loads the task. Adding it only at compile time without supplying it at runtime allows the task to compile, but it will fail when Ant instantiates or executes the task.
 
-### 5.1. Kiểm tra vị trí Ant API
+### 5.1. Checking the Ant API Location
 
-Ant thường cung cấp property `ant.home` khi được khởi động bằng launcher chuẩn. Có thể in ra để kiểm tra:
+Ant normally provides the `ant.home` property when started via the standard launcher. You can print it to check:
 
 ```xml
 <target name="show-ant-home">
@@ -237,13 +237,13 @@ Ant thường cung cấp property `ant.home` khi được khởi động bằng 
 </target>
 ```
 
-Nếu môi trường chạy Ant không cung cấp `ant.home` như dự kiến, kiểm tra cách cài đặt và khởi động Ant. Có thể cấu hình đường dẫn Ant API riêng theo môi trường, nhưng không nên ghi cứng đường dẫn thư mục người dùng trên một máy.
+If the Ant runtime environment does not provide `ant.home` as expected, check how Ant is installed and launched. You can configure the Ant API path separately per environment, but avoid hardcoding personal user directory paths on one machine.
 
-## 6. Đăng ký task bằng taskdef
+## 6. Registering the Task with `taskdef`
 
-Sau khi class đã được biên dịch, cần đăng ký tên task XML với lớp Java. Ant dùng task `taskdef` cho việc này.
+Once the class has been compiled, you must register the XML task name with the Java class. Ant uses the `taskdef` task for this.
 
-Ví dụ:
+Example:
 
 ```xml
 <taskdef name="hello"
@@ -251,23 +251,23 @@ Ví dụ:
          classpath="build/custom-task-classes"/>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `name="hello"`: tên phần tử XML mà buildfile sẽ sử dụng.
-- `classname="com.acme.ant.HelloTask"`: tên đầy đủ của lớp Java.
-- `classpath`: vị trí chứa class đã biên dịch và các thư viện cần để nạp task.
+- `name="hello"`: the XML element name the buildfile will use.
+- `classname="com.acme.ant.HelloTask"`: the fully qualified name of the Java class.
+- `classpath`: the location containing compiled classes and the libraries needed to load the task.
 
-Sau khi đăng ký, có thể gọi:
+Once registered, you can call:
 
 ```xml
 <hello message="Building the application"/>
 ```
 
-Tên task là tên do buildfile chọn; nó không bắt buộc giống tên lớp Java. Ví dụ có thể đăng ký `name="say"` cho `com.acme.ant.HelloTask`, rồi dùng `<say .../>`.
+The task name is chosen by the buildfile; it does not have to match the Java class name. For instance, you can register `name="say"` for `com.acme.ant.HelloTask`, then invoke `<say .../>`.
 
-### 6.1. Dùng classpathref
+### 6.1. Using `classpathref`
 
-Khi task cần nhiều thư viện hoặc được dùng ở nhiều nơi, nên khai báo Path có `id`:
+When a task requires multiple libraries or is used in multiple places, declare a `Path` with an `id`:
 
 ```xml
 <path id="custom.task.classpath">
@@ -280,17 +280,17 @@ Khi task cần nhiều thư viện hoặc được dùng ở nhiều nơi, nên 
          classpathref="custom.task.classpath"/>
 ```
 
-`classpathref` tham chiếu Path đã khai báo. Cách này dễ bảo trì hơn khi task có nhiều dependency.
+`classpathref` references the declared `Path`. This approach is easier to maintain when the task has many dependencies.
 
-Ant API thường đã có trong class loader cha của task vì chính Ant đang chạy. Tuy nhiên, nếu custom task cần thư viện ngoài, các JAR đó phải có trong classpath mà `taskdef` sử dụng hoặc được cung cấp theo cơ chế loader phù hợp.
+The Ant API is typically already present in the task's parent classloader because Ant itself is running. However, if the custom task needs external libraries, those JARs must be on the classpath used by `taskdef` or supplied via an appropriate loader mechanism.
 
-## 7. Đăng ký task ở cấp project hay bên trong target?
+## 7. Registering at the Project Level or Inside a Target?
 
-Có hai cách thường gặp.
+There are two common approaches.
 
-### 7.1. Đăng ký ở cấp project
+### 7.1. Project-Level Registration
 
-Nếu custom task đã được biên dịch từ trước, có thể đặt `taskdef` ở ngoài target:
+If the custom task is already compiled beforehand, `taskdef` can be placed outside targets:
 
 ```xml
 <project name="custom-task-demo" default="run">
@@ -306,13 +306,13 @@ Nếu custom task đã được biên dịch từ trước, có thể đặt `ta
 </project>
 ```
 
-Ant đăng ký task khi xử lý cấu hình project. Class của task phải có sẵn trước khi buildfile được nạp. Nếu thư mục class chưa tồn tại, `taskdef` không thể nạp lớp.
+Ant registers the task while processing the project configuration. The task class must be available before the buildfile is loaded. If the class directory does not yet exist, `taskdef` cannot load the class.
 
-Cách này phù hợp khi custom task được build và cài đặt như một công cụ riêng, hoặc class của task đã được tạo ở bước trước.
+This approach fits when the custom task is built and installed as a separate tool, or when the task's classes were produced in an earlier step.
 
-### 7.2. Biên dịch rồi đăng ký trong cùng lượt build
+### 7.2. Compiling and Registering in the Same Build
 
-Nếu buildfile tự biên dịch mã custom task, không thể đặt một `taskdef` ở đầu project để nạp class chưa được tạo. Có thể đặt `taskdef` bên trong target, sau bước compile và trước lần gọi task:
+If the buildfile compiles the custom task code itself, you cannot place a `taskdef` at the top of the project to load classes that have not yet been created. Instead, place `taskdef` inside a target, after the compilation step and before the task invocation:
 
 ```xml
 <target name="run-custom-task" depends="compile-custom-task">
@@ -324,17 +324,17 @@ Nếu buildfile tự biên dịch mã custom task, không thể đặt một `ta
 </target>
 ```
 
-Trong target này:
+In this target:
 
-1. Dependency `compile-custom-task` chạy trước.
-2. `taskdef` nạp class từ thư mục output.
-3. Phần tử `<hello>` được thực hiện sau khi tên task đã đăng ký.
+1. The `compile-custom-task` dependency runs first.
+2. `taskdef` loads the class from the output directory.
+3. The `<hello>` element executes after the task name has been registered.
 
-Đây là cách thuận tiện để build và thử custom task trong cùng một project.
+This is a convenient way to build and test a custom task within the same project.
 
-## 8. Buildfile hoàn chỉnh cho HelloTask
+## 8. Complete Buildfile for `HelloTask`
 
-Ví dụ dưới đây kết hợp property, compile class, `taskdef` và target thực thi:
+The following example combines properties, class compilation, `taskdef`, and an execution target:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -373,27 +373,27 @@ Ví dụ dưới đây kết hợp property, compile class, `taskdef` và target
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant run-custom-task
 ```
 
-Ant biên dịch `HelloTask.java`, đăng ký task `hello`, rồi gọi `execute()`. Log sẽ có thông báo `Custom task is running`.
+Ant compiles `HelloTask.java`, registers the `hello` task, and then calls `execute()`. The log will show `Custom task is running`.
 
-Có thể chạy lại từ đầu:
+You can run from scratch:
 
 ```bash
 ant clean run-custom-task
 ```
 
-Target `clean` xóa output cũ; target compile tạo lại class trước khi task được đăng ký.
+The `clean` target removes old output; the compile target regenerates the classes before the task is registered.
 
-## 9. Nhận thuộc tính XML bằng setter
+## 9. Receiving XML Attributes via Setters
 
-Custom task có thể khai báo nhiều thuộc tính. Mỗi thuộc tính được ánh xạ đến một setter tương ứng.
+A custom task can declare multiple attributes. Each attribute maps to a corresponding setter.
 
-Ví dụ task nhận `message`, `prefix` và `uppercase`:
+Example of a task accepting `message`, `prefix`, and `uppercase`:
 
 ```java
 package com.acme.ant;
@@ -436,7 +436,7 @@ public class GreetingTask extends Task {
 }
 ```
 
-Sử dụng trong buildfile:
+Usage in a buildfile:
 
 ```xml
 <taskdef name="greeting"
@@ -450,29 +450,29 @@ Sử dụng trong buildfile:
 </target>
 ```
 
-Ant chuyển giá trị văn bản `true` thành kiểu boolean cho setter `setUppercase(boolean)`. Các kiểu dữ liệu cơ bản và một số kiểu Ant hỗ trợ có thể được chuyển đổi khi gọi setter; với kiểu phức tạp hoặc dữ liệu cần xác thực riêng, hãy định nghĩa API task rõ ràng và kiểm tra trong `execute()`.
+Ant converts the text value `true` into a boolean for `setUppercase(boolean)`. Primitive types and several Ant-supported types can be converted when calling setters; for complex types or data needing custom validation, define a clear task API and validate inside `execute()`.
 
-### 9.1. Giá trị mặc định và thuộc tính bắt buộc
+### 9.1. Default Values and Required Attributes
 
-Một thuộc tính có thể có giá trị mặc định trong Java:
+An attribute can have a default value in Java:
 
 ```java
 private String prefix = "INFO";
 ```
 
-Nếu buildfile không cung cấp `prefix`, task dùng giá trị `INFO`. Với thuộc tính bắt buộc, nên kiểm tra trong `execute()` và ném `BuildException` có thông báo dễ hiểu.
+If the buildfile omits `prefix`, the task uses `INFO`. For required attributes, check them inside `execute()` and throw a `BuildException` with a clear message.
 
-Không nên phụ thuộc vào việc setter luôn được gọi. Nếu thuộc tính bị bỏ qua trong XML, setter tương ứng không được gọi và trường sẽ giữ giá trị khởi tạo.
+Do not rely on setters always being called. If an attribute is omitted in XML, the corresponding setter is not invoked and the field retains its initialized value.
 
-### 9.2. Xác thực đầu vào trong setter hay execute?
+### 9.2. Validating Inputs in the Setter or in `execute`?
 
-Có thể kiểm tra định dạng đơn giản ngay trong setter, nhưng kiểm tra phụ thuộc nhiều thuộc tính hoặc phụ thuộc file system thường phù hợp hơn trong `execute()`.
+Simple format checks can be done directly in a setter, but checks that depend on multiple attributes or on the filesystem are usually better suited for `execute()`.
 
-Ví dụ, `message` chỉ cần là chuỗi không rỗng thì có thể xác thực khi execute. Nếu task có `source` và `destination`, cần kiểm tra cả hai cùng lúc trước khi thực hiện thao tác.
+For example, if `message` only needs to be a non-empty string, it can be validated during `execute`. If a task has `source` and `destination`, both must be checked together before performing the operation.
 
-## 10. Sử dụng Project và log trong custom task
+## 10. Using `Project` and `log` in a Custom Task
 
-Task được thực thi trong ngữ cảnh một Ant project. Có thể truy cập project hiện tại:
+Tasks execute within the context of an Ant project. You can access the current project:
 
 ```java
 Project project = getProject();
@@ -480,13 +480,13 @@ String projectName = project.getName();
 log("Project: " + projectName, Project.MSG_INFO);
 ```
 
-Project cung cấp thông tin và API liên quan đến build, ví dụ property đã được định nghĩa:
+`Project` provides build-related information and APIs, such as defined properties:
 
 ```java
 String environment = getProject().getProperty("environment");
 ```
 
-Nếu property có thể thiếu, hãy kiểm tra `null` trước khi sử dụng:
+If a property might be missing, check for `null` before using it:
 
 ```java
 String environment = getProject().getProperty("environment");
@@ -495,39 +495,39 @@ if (environment == null) {
 }
 ```
 
-Không nên dùng custom task để thay đổi tùy tiện property toàn cục nếu buildfile không có chủ đích đó. Hãy thiết kế rõ task chỉ đọc cấu hình hay có nhiệm vụ cập nhật project state.
+Do not arbitrarily mutate global properties from a custom task unless the buildfile intends for that to happen. Design clearly whether a task only reads configuration or is meant to update project state.
 
-### 10.1. Chọn mức log phù hợp
+### 10.1. Choosing the Appropriate Log Level
 
-Thông tin thông thường:
+Normal information:
 
 ```java
 log("Starting validation", Project.MSG_INFO);
 ```
 
-Cảnh báo không làm task thất bại:
+Warning that does not fail the task:
 
 ```java
 log("Optional report was not configured", Project.MSG_WARN);
 ```
 
-Thông tin chỉ cần khi chạy verbose:
+Information only needed when running verbose:
 
 ```java
 log("Resolved input directory: " + inputDir, Project.MSG_VERBOSE);
 ```
 
-Lỗi không thể tiếp tục:
+Error that prevents continuing:
 
 ```java
 throw new BuildException("Input directory does not exist.", getLocation());
 ```
 
-Hãy tránh in log quá nhiều trong vòng lặp xử lý hàng nghìn file. Có thể ghi tổng kết và chỉ ghi chi tiết khi người dùng bật mức verbose/debug.
+Avoid excessive logging inside a loop processing thousands of files. You can log a summary and only log details when the user enables verbose/debug level.
 
-## 11. Ví dụ task kiểm tra một file đầu vào
+## 11. Example Task Checking an Input File
 
-Custom task không chỉ in thông báo. Nó có thể thực hiện thao tác Java thực tế. Ví dụ sau nhận đường dẫn file và kiểm tra file tồn tại, là file thường và có thể đọc được.
+Custom tasks do more than print messages. They can perform real Java operations. The following example accepts a file path and checks that the file exists, is a regular file, and is readable.
 
 ```java
 package com.acme.ant;
@@ -569,7 +569,7 @@ public class CheckInputTask extends Task {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```xml
 <taskdef name="checkinput"
@@ -581,15 +581,15 @@ Sử dụng:
 </target>
 ```
 
-Khi setter nhận tham số kiểu `File`, Ant chuyển đường dẫn theo ngữ cảnh project. Task kiểm tra trạng thái file trong `execute()` và báo lỗi có vị trí buildfile nếu đầu vào không hợp lệ.
+When a setter accepts a `File` parameter, Ant resolves the path relative to the project context. The task checks the file state in `execute()` and reports errors with the buildfile location if the input is invalid.
 
-Đây là ví dụ kiểm tra file đơn giản. Nếu task cần xử lý nhiều file theo include/exclude, có thể xem xét dùng nested FileSet hoặc tận dụng các task Ant có sẵn thay vì tự viết lại cơ chế quét file.
+This is a simple file-checking example. If a task needs to process multiple files using includes/excludes, consider using a nested `FileSet` or leveraging existing Ant tasks instead of reimplementing file scanning logic.
 
-## 12. Xử lý lỗi và ngoại lệ
+## 12. Error and Exception Handling
 
-Task nên phân biệt lỗi đầu vào, lỗi nghiệp vụ của thao tác và lỗi kỹ thuật từ thư viện bên ngoài.
+Tasks should distinguish between input errors, operational business errors, and technical errors from external libraries.
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -599,25 +599,25 @@ try {
 }
 ```
 
-Constructor `BuildException` có thể giữ nguyên nguyên nhân gốc (`cause`) để log cung cấp stack trace khi cần. Không nên bắt mọi `Exception` rồi chỉ ghi một thông báo chung và tiếp tục như thể task thành công.
+The `BuildException` constructor can preserve the original cause (`cause`) so logs can provide a stack trace when needed. Do not catch all `Exception`s only to log a generic message and continue as if the task succeeded.
 
-Các nguyên tắc hữu ích:
+Useful guidelines:
 
-- Kiểm tra thuộc tính bắt buộc trước khi thực hiện thao tác.
-- Đưa tên file, đường dẫn hoặc thông tin đầu vào liên quan vào thông báo lỗi.
-- Dùng `getLocation()` để gắn lỗi với vị trí task trong buildfile.
-- Giữ nguyên exception gốc khi chuyển lỗi từ API bên ngoài sang `BuildException`.
-- Không nuốt lỗi bằng cách chỉ gọi `log()` rồi return.
-- Không để stack trace chứa thông tin nhạy cảm như token hoặc mật khẩu.
+- Validate required attributes before performing operations.
+- Include filenames, paths, or relevant input details in error messages.
+- Use `getLocation()` to associate errors with the task's location in the buildfile.
+- Preserve the original exception when wrapping external API errors into `BuildException`.
+- Do not swallow errors by merely calling `log()` and returning.
+- Never allow stack traces or messages to expose sensitive information such as tokens or passwords.
 
-## 13. Thêm thư viện ngoài cho custom task
+## 13. Adding External Libraries to a Custom Task
 
-Custom task có thể cần một thư viện Java ngoài Ant. Ví dụ task gọi một thư viện JSON. Khi đó, JAR cần có ở cả hai giai đoạn:
+A custom task may need a Java library outside Ant, such as a JSON library. In that case, the JAR must be present at both stages:
 
-1. **Compile time:** compiler cần class của thư viện để biên dịch source custom task.
-2. **Task loading/runtime:** Ant cần thư viện khi nạp hoặc thực thi custom task.
+1. **Compile time:** the compiler needs the library's classes to compile the custom task source.
+2. **Task loading/runtime:** Ant needs the library when loading or executing the custom task.
 
-Khai báo Path:
+Declaring `Path`s:
 
 ```xml
 <path id="custom.task.compile.classpath">
@@ -631,7 +631,7 @@ Khai báo Path:
 </path>
 ```
 
-Dùng compile classpath:
+Using the compile classpath:
 
 ```xml
 <javac srcdir="${custom.task.src.dir}"
@@ -641,7 +641,7 @@ Dùng compile classpath:
 </javac>
 ```
 
-Đăng ký task với runtime classpath:
+Registering the task with the runtime classpath:
 
 ```xml
 <taskdef name="jsoncheck"
@@ -649,13 +649,13 @@ Dùng compile classpath:
          classpathref="custom.task.runtime.classpath"/>
 ```
 
-Nếu thiếu JAR ở compile time, `javac` có thể báo `package ... does not exist` hoặc `cannot find symbol`. Nếu thiếu JAR lúc runtime, `taskdef` hoặc khi chạy task có thể gặp `ClassNotFoundException` hay `NoClassDefFoundError`.
+If the JAR is missing at compile time, `javac` may report `package ... does not exist` or `cannot find symbol`. If the JAR is missing at runtime, `taskdef` or task execution may fail with `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Không nên đưa mọi JAR của ứng dụng vào classpath của custom task theo thói quen. Chỉ khai báo dependency thực sự cần cho task để giảm xung đột phiên bản và giữ môi trường Ant ổn định.
+Do not habitually put every application JAR onto the custom task's classpath. Declare only the dependencies actually needed by the task to reduce version conflicts and keep the Ant environment stable.
 
-## 14. Đăng ký nhiều custom task
+## 14. Registering Multiple Custom Tasks
 
-Một project có thể định nghĩa nhiều lớp task. Có thể dùng nhiều phần tử `taskdef`:
+A project can define multiple task classes. You can use multiple `taskdef` elements:
 
 ```xml
 <taskdef name="hello"
@@ -667,7 +667,7 @@ Một project có thể định nghĩa nhiều lớp task. Có thể dùng nhi�
          classpathref="custom.task.runtime.classpath"/>
 ```
 
-Sau đó dùng trong target:
+Then use them in a target:
 
 ```xml
 <target name="verify-and-report">
@@ -676,11 +676,11 @@ Sau đó dùng trong target:
 </target>
 ```
 
-Nếu có nhiều task liên quan và muốn phân phối như một thư viện Ant, có thể tổ chức chúng thành một JAR riêng. Cách đóng gói và đăng ký nâng cao thường dùng `antlib.xml`; phần này được trình bày ở mục tiếp theo.
+If there are many related tasks and you want to distribute them as an Ant library, you can organize them into a separate JAR. Advanced packaging and registration commonly uses `antlib.xml`, which is covered in another topic.
 
-## 15. Đóng gói custom task thành JAR và dùng antlib
+## 15. Packaging Custom Tasks into a JAR and Using antlib
 
-Khi task được dùng trong nhiều project, không nên copy class file vào từng repository. Có thể đóng gói custom task thành JAR:
+When tasks are used across multiple projects, do not copy `.class` files into each repository. Package the custom tasks into a JAR:
 
 ```text
 custom-ant-tasks.jar
@@ -689,7 +689,7 @@ custom-ant-tasks.jar
 └── com/acme/ant/antlib.xml
 ```
 
-Một file `antlib.xml` có thể đăng ký các task:
+An `antlib.xml` file can register the tasks:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -699,7 +699,7 @@ Một file `antlib.xml` có thể đăng ký các task:
 </antlib>
 ```
 
-Trong buildfile, nạp thư viện và namespace:
+In the buildfile, load the library and namespace:
 
 ```xml
 <project name="antlib-demo" default="run">
@@ -709,36 +709,36 @@ Trong buildfile, nạp thư viện và namespace:
              classpath="lib/custom-ant-tasks.jar"/>
 
     <target name="run">
-        <acme:hello xmlns:acme="antlib:com.acme.ant"
+        <acme:hello xmlns:acme="antlib:com.example.ant"
                     message="Hello from antlib"/>
     </target>
 
 </project>
 ```
 
-Với antlib, các task được tổ chức dưới một namespace URI để tránh xung đột tên với task khác. Cấu trúc package, vị trí resource `antlib.xml` và classpath phải nhất quán trong JAR.
+With antlib, tasks are organized under a namespace URI to avoid name collisions with other tasks. The package structure, `antlib.xml` resource location, and classpath must be consistent in the JAR.
 
-Nếu chỉ có một task dùng trong một buildfile, `taskdef` trực tiếp thường đơn giản hơn. Antlib phù hợp khi muốn phân phối một nhóm task như một thư viện có thể tái sử dụng.
+If there is only a single task used in a single buildfile, direct `taskdef` is usually simpler. Antlib is suited for distributing a group of tasks as a reusable library.
 
-## 16. Phân biệt Task với các lớp mở rộng khác của Ant
+## 16. Distinguishing `Task` from Other Ant Extension Classes
 
-Ant có nhiều kiểu mở rộng. Chọn đúng lớp cơ sở giúp task đơn giản và phù hợp hơn:
+Ant offers several extension mechanisms. Choosing the right base class keeps the task simpler and more idiomatic:
 
-| Lớp/cơ chế | Khi nào phù hợp |
+| Class / Mechanism | When Appropriate |
 |---|---|
-| `Task` | Một thao tác độc lập, có thuộc tính và logic trong `execute()` |
-| `MatchingTask` | Task cần hỗ trợ cơ chế include/exclude và quét file tương tự các task file của Ant |
-| `TaskContainer` hoặc nested-element API | Task cần nhận các phần tử con được cấu hình trong XML |
-| `MacroDef` / `MacroInstance` | Muốn tái sử dụng tổ hợp task Ant bằng XML mà không cần viết Java |
-| `ScriptDef` | Muốn định nghĩa task bằng script theo engine được cấu hình thay vì viết lớp Java riêng |
+| `Task` | A standalone operation with attributes and logic inside `execute()` |
+| `MatchingTask` | A task needing include/exclude support and file scanning similar to Ant's file tasks |
+| `TaskContainer` or nested-element API | A task needing to accept child elements configured in XML |
+| `MacroDef` / `MacroInstance` | Reusing a composition of Ant tasks in XML without writing Java |
+| `ScriptDef` | Defining a task using a script via a configured engine instead of writing a separate Java class |
 
-Với bài toán một thao tác Java tùy chỉnh, kế thừa `Task` là lựa chọn cơ bản. Nếu chỉ cần ghép các task sẵn có thành một quy trình, macro hoặc target có thể đủ; không nhất thiết phải viết thêm Java.
+For a custom Java operation, extending `Task` is the foundational choice. If you only need to chain existing tasks into a workflow, a macro or target may suffice without writing additional Java code.
 
-## 17. Nested elements trong custom task
+## 17. Nested Elements in Custom Tasks
 
-Ngoài thuộc tính dạng chuỗi, một task có thể nhận phần tử con. Đây là tính năng nâng cao hữu ích khi cấu hình cần cấu trúc rõ ràng.
+In addition to string-like attributes, a task can accept child elements. This is an advanced feature useful when configuration requires clear structure.
 
-Ví dụ buildfile muốn viết:
+Suppose a buildfile wants to write:
 
 ```xml
 <messagebundle>
@@ -747,9 +747,9 @@ Ví dụ buildfile muốn viết:
 </messagebundle>
 ```
 
-Task có thể cung cấp phương thức tạo hoặc thêm đối tượng con, chẳng hạn `createMessage()` hoặc `addConfiguredMessage(...)`. Ant sử dụng introspection để nhận biết các phương thức này theo quy ước nested element.
+The task can provide methods to create or add child objects, such as `createMessage()` or `addConfiguredMessage(...)`. Ant uses introspection to recognize these methods according to nested element conventions.
 
-Ví dụ giản lược:
+Simplified example:
 
 ```java
 public class MessageBundleTask extends Task {
@@ -769,7 +769,7 @@ public class MessageBundleTask extends Task {
 }
 ```
 
-Lớp phần tử con:
+Child element class:
 
 ```java
 public class MessageElement {
@@ -786,136 +786,136 @@ public class MessageElement {
 }
 ```
 
-Để Ant nhận ra kiểu phần tử con và phương thức tương ứng, cấu trúc class, visibility và tên phương thức phải tuân theo quy tắc nested element của Ant. Với task đầu tiên, nên bắt đầu bằng các setter đơn giản; chỉ thêm nested elements khi cấu hình thật sự cần danh sách hoặc cấu trúc con.
+For Ant to recognize the child element type and corresponding method, the class structure, visibility, and method names must follow Ant's nested element rules. For your first task, start with simple setters; only add nested elements when configuration genuinely requires lists or child structures.
 
-## 18. Gỡ lỗi custom task
+## 18. Debugging Custom Tasks
 
-Khi task không được nạp hoặc không chạy như mong đợi, hãy phân loại lỗi theo giai đoạn.
+When a task fails to load or run as expected, classify the error by stage.
 
-### 18.1. Lỗi biên dịch Java
+### 18.1. Java Compilation Errors
 
-Thông báo thường gặp:
+Common error message:
 
 ```text
 package org.apache.tools.ant does not exist
 cannot find symbol: class Task
 ```
 
-Nguyên nhân thường là compile classpath thiếu `ant.jar` hoặc đường dẫn Ant API sai. Kiểm tra:
+The cause is usually that the compile classpath lacks `ant.jar` or the Ant API path is wrong. Check:
 
-- `${ant.home}` có đúng không?
-- File `${ant.home}/lib/ant.jar` có tồn tại không?
-- Path đó có được truyền vào `<javac>` không?
-- Compiler có đang chạy trong JDK tương thích không?
+- Is `${ant.home}` correct?
+- Does `${ant.home}/lib/ant.jar` exist?
+- Is that path passed to `<javac>`?
+- Is the compiler running under a compatible JDK?
 
-### 18.2. taskdef không tìm thấy class
+### 18.2. `taskdef` Cannot Find the Class
 
-Ví dụ lỗi:
+Example error:
 
 ```text
 ClassNotFoundException: com.acme.ant.HelloTask
 ```
 
-Kiểm tra:
+Check:
 
-1. Package trong source có đúng `com.acme.ant` không?
-2. Tên class có đúng `HelloTask` không?
-3. File output có nằm tại `build/custom-task-classes/com/acme/ant/HelloTask.class` không?
-4. Classpath của `taskdef` có trỏ đến thư mục gốc chứa package `com` không?
-5. `taskdef` có chạy sau target compile không?
+1. Is the package in the source `com.acme.ant`?
+2. Is the class name `HelloTask`?
+3. Is the output file located at `build/custom-task-classes/com/acme/ant/HelloTask.class`?
+4. Does the `taskdef` classpath point to the root directory containing the `com` package?
+5. Does `taskdef` run after the compile target?
 
-Không trỏ classpath trực tiếp đến file `.class`; hãy trỏ đến thư mục gốc của cây package hoặc JAR chứa class.
+Do not point the classpath directly at the `.class` file; point it to the root directory of the package tree or the JAR containing the class.
 
-### 18.3. Thiếu dependency lúc thực thi
+### 18.3. Missing Runtime Dependency
 
-Nếu task class được tìm thấy nhưng thiếu thư viện mà nó sử dụng, lỗi có thể xuất hiện khi Ant nạp hoặc thực hiện task. Hãy kiểm tra classpath của `taskdef`, không chỉ compile classpath.
+If the task class is found but a library it uses is missing, an error may appear when Ant loads or runs the task. Check the `taskdef` classpath, not just the compile classpath.
 
-### 18.4. Ant không nhận diện thuộc tính XML
+### 18.4. Ant Does Not Recognize an XML Attribute
 
-Ví dụ buildfile:
+For example, the buildfile has:
 
 ```xml
 <hello text="Hello"/>
 ```
 
-nhưng Java chỉ có `setMessage(...)`. Ant không thể ánh xạ `text` sang setter. Hãy đổi XML thành:
+but the Java class only has `setMessage(...)`. Ant cannot map `text` to a setter. Either change the XML to:
 
 ```xml
 <hello message="Hello"/>
 ```
 
-hoặc cung cấp setter tương ứng `setText(...)` nếu đó mới là API mong muốn.
+or provide a corresponding `setText(...)` setter if that is the desired API.
 
-### 18.5. Task chạy nhưng không làm build thất bại
+### 18.5. Task Runs but Does Not Fail the Build
 
-Nếu task chỉ ghi log:
+If the task only logs:
 
 ```java
 log("Input is invalid", Project.MSG_ERR);
 ```
 
-Ant vẫn có thể tiếp tục vì task chưa ném exception. Nếu điều kiện đó là lỗi thực sự, hãy dùng:
+Ant can still continue because the task has not thrown an exception. If that condition is a real error, use:
 
 ```java
 throw new BuildException("Input is invalid.", getLocation());
 ```
 
-## 19. Các lỗi thiết kế nên tránh
+## 19. Design Mistakes to Avoid
 
-- **Đặt logic chính trong constructor:** Ant chưa hoàn tất cấu hình task khi constructor chạy. Hãy để constructor nhẹ và thực hiện công việc trong `execute()`.
-- **Không xác thực thuộc tính bắt buộc:** task có thể chạy với dữ liệu `null` rồi phát sinh lỗi khó hiểu ở sâu bên trong.
-- **Chỉ log lỗi mà không ném exception:** build có thể bị đánh dấu thành công dù thao tác thất bại.
-- **Dùng đường dẫn tuyệt đối trên máy cá nhân:** task không chạy được ở CI hoặc máy khác.
-- **Đưa Ant API vào JAR ứng dụng:** Ant cung cấp API trong môi trường build; không nên đóng gói `ant.jar` vào sản phẩm chỉ vì custom task kế thừa `Task`.
-- **Quên dependency lúc taskdef:** compile thành công không bảo đảm Ant nạp được task nếu thiếu thư viện runtime.
-- **Ghi trạng thái vào biến static dùng chung:** dễ tạo tác dụng phụ khó đoán giữa các lần gọi hoặc project.
-- **Lạm dụng custom task:** nếu một tổ hợp task có sẵn hoặc macro giải quyết được, Java task mới có thể làm build khó bảo trì hơn.
-- **Che exception gốc:** làm mất thông tin cần thiết để chẩn đoán lỗi.
+- **Putting main logic in the constructor:** Ant has not finished configuring the task when the constructor runs. Keep the constructor lightweight and do the work in `execute()`.
+- **Failing to validate required attributes:** the task may run with `null` data and produce confusing errors deep inside execution.
+- **Only logging errors without throwing an exception:** the build may be marked successful even though the operation failed.
+- **Using personal machine absolute paths:** the task will not work on CI or other machines.
+- **Bundling the Ant API into the application JAR:** Ant supplies the API in the build environment; do not package `ant.jar` into your product just because a custom task extends `Task`.
+- **Forgetting dependencies at `taskdef`:** successful compilation does not guarantee Ant can load the task if runtime libraries are missing.
+- **Storing state in shared static variables:** easily causes unpredictable side effects across calls or projects.
+- **Overusing custom tasks:** if a combination of built-in tasks or macros solves the problem, a new Java task may make the build harder to maintain.
+- **Swallowing the original exception:** loses information needed to diagnose errors.
 
-## 20. Quy trình tạo custom task từ đầu
+## 20. Workflow to Create a Custom Task from Scratch
 
-Có thể làm theo trình tự:
+Follow this sequence:
 
-1. Xác định thao tác mà task cần thực hiện và các đầu vào cần nhận.
-2. Tạo lớp Java `public` kế thừa `org.apache.tools.ant.Task`.
-3. Khai báo các trường và setter cho thuộc tính XML.
-4. Ghi đè `execute()` để xác thực đầu vào và thực hiện công việc.
-5. Dùng `log()` để ghi thông tin; ném `BuildException` khi task thất bại.
-6. Biên dịch source với Ant API và các dependency cần thiết.
-7. Dùng `taskdef` để ánh xạ tên XML tới lớp Java.
-8. Gọi task trong một target và kiểm tra log/kết quả.
-9. Khi cần tái sử dụng ở nhiều project, đóng gói class và dependency thành JAR; cân nhắc antlib.
+1. Identify the operation the task needs to perform and the inputs it must accept.
+2. Create a `public` Java class extending `org.apache.tools.ant.Task`.
+3. Declare fields and setters for XML attributes.
+4. Override `execute()` to validate inputs and perform the work.
+5. Use `log()` to record information; throw `BuildException` when the task fails.
+6. Compile the source with the Ant API and required dependencies.
+7. Use `taskdef` to map the XML name to the Java class.
+8. Invoke the task inside a target and verify logs/results.
+9. When reuse across multiple projects is needed, package classes and dependencies into a JAR and consider antlib.
 
-## 21. Lệnh hữu ích khi phát triển task
+## 21. Useful Commands When Developing Tasks
 
 ```bash
-# Xem phiên bản Ant
+# Check Ant version
 ant -version
 
-# Xem thông tin chẩn đoán môi trường Ant
+# Inspect Ant environment diagnostics
 ant -diagnostics
 
-# Xem target có mô tả trong buildfile
+# List targets with descriptions in the buildfile
 ant -p
 
-# Chạy target với log chi tiết
+# Run target with verbose logging
 ant -verbose run-custom-task
 
-# Chạy với thông tin debug sâu hơn
+# Run with deeper debug information
 ant -debug run-custom-task
 ```
 
-`ant -diagnostics` hữu ích khi cần xác định Ant home, Java runtime và thư viện liên quan. `-verbose` hoặc `-debug` giúp quan sát quá trình thực thi và nạp task. Khi chia sẻ log, hãy loại bỏ thông tin môi trường nhạy cảm nếu có.
+`ant -diagnostics` is useful when checking `ant.home`, the Java runtime, and related libraries. `-verbose` or `-debug` lets you observe task loading and execution. When sharing logs, redact any sensitive environment details if present.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Để viết một task Java tùy chỉnh cho Apache Ant, hãy tạo lớp kế thừa `org.apache.tools.ant.Task`, khai báo setter cho các thuộc tính XML và đặt logic thực thi trong `execute()`. Task dùng `log()` để ghi thông tin theo mức log của Ant và ném `BuildException` khi không thể hoàn thành công việc.
+To write a custom Java task for Apache Ant, create a class extending `org.apache.tools.ant.Task`, declare setters for XML attributes, and place execution logic inside `execute()`. The task uses `log()` to record messages at Ant's log levels and throws `BuildException` when unable to complete its work.
 
-Sau khi biên dịch lớp với Ant API, dùng `taskdef` để đăng ký tên XML và class Java. Nếu task được biên dịch trong chính buildfile, hãy đặt `taskdef` bên trong target sau bước compile; nếu class đã có sẵn, có thể đăng ký ở cấp project. Khi task cần thư viện ngoài, phải cung cấp dependency cả lúc biên dịch lẫn lúc Ant nạp và chạy task.
+After compiling the class against the Ant API, use `taskdef` to register the XML name and Java class. If the task is compiled within the same buildfile, place `taskdef` inside a target after the compile step; if the class already exists, it can be registered at the project level. When the task requires external libraries, provide those dependencies both at compile time and when Ant loads and executes the task.
 
-Custom task giúp đóng gói logic Java riêng thành một phần tử buildfile có thể tái sử dụng. Hãy giữ API nhỏ, kiểm tra đầu vào rõ ràng, báo lỗi đúng cách và chỉ viết task mới khi các task hoặc cơ chế cấu hình có sẵn của Ant không đáp ứng được yêu cầu.
+Custom tasks encapsulate custom Java logic into reusable buildfile elements. Keep the API small, validate inputs clearly, report errors properly, and write a new task only when Ant's built-in tasks or configuration mechanisms cannot meet the requirement.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Writing Your Own Task](https://ant.apache.org/manual/develop.html)
 - [Apache Ant — Task Definition](https://ant.apache.org/manual/Tasks/taskdef.html)

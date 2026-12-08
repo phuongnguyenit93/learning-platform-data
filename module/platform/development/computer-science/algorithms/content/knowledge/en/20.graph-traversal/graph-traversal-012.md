@@ -1,215 +1,215 @@
-# Thời điểm vào, ra và phân loại cạnh DFS
+# Entry/Exit Times and DFS Edge Classification
 
-## 1. Mục tiêu: đọc được cấu trúc ẩn trong một lần duyệt sâu
+## 1. Goal: Reading Hidden Structure in a Single Deep Traversal
 
-**DFS (Depth-First Search, duyệt theo chiều sâu)** đi từ một đỉnh, ưu tiên thăm tiếp các đỉnh kề chưa được thăm, chỉ quay lui khi không còn lựa chọn. Ngoài việc đánh dấu đỉnh đã đi qua, DFS còn tạo ra hai thông tin quan trọng:
+**DFS (Depth-First Search)** starts at a vertex, prioritizes visiting unvisited adjacent vertices, and backtracks only when no unvisited choices remain. Beyond marking visited vertices, DFS also produces two important timestamps:
 
-- **Thời điểm vào (discovery time, `tin[u]`):** thời điểm đỉnh `u` được phát hiện lần đầu, ngay khi bắt đầu xử lý nó.
-- **Thời điểm ra (finish/exit time, `tout[u]`):** thời điểm xử lý xong toàn bộ các cạnh kề xuất phát từ `u` và rời đỉnh ấy.
+- **Discovery time (`tin[u]`):** the time vertex `u` is first discovered, right when entering it.
+- **Finish/exit time (`tout[u]`):** the time all adjacent edges outgoing from `u` finish processing and DFS leaves `u`.
 
-Nhờ cặp thời điểm này, ta có thể biết một đỉnh là **tổ tiên/hậu duệ trong rừng DFS** hay thuộc một nhánh khác. Khi duyệt **đồ thị có hướng**, ta còn phân loại từng cạnh thành **cạnh cây (tree)**, **cạnh ngược (back)**, **cạnh xuôi không thuộc cây (forward)** và **cạnh ngang (cross)**.
+With this pair of timestamps, we can tell whether one vertex is an **ancestor/descendant in the DFS forest** or lies in a separate branch. When traversing a **directed graph**, we can further classify every edge as a **tree edge**, **back edge**, **forward edge**, or **cross edge**.
 
-Những thông tin này hữu ích trong:
+This information is useful in:
 
-- Phát hiện **chu trình có hướng**.
-- Sắp xếp topo của **DAG** (Directed Acyclic Graph).
-- Hiểu quan hệ tổ tiên trong cây/rừng DFS.
-- Xây dựng các thuật toán liên quan đến **thành phần liên thông mạnh**, **cầu**, **đỉnh khớp**, **low-link** và nhiều cấu trúc đồ thị khác — mỗi thuật toán có các điều kiện bổ sung riêng.
-- Kiểm tra lời giải DFS qua bất biến về khoảng thời gian và phân loại cạnh.
+- Detecting **directed cycles**.
+- Topological sorting of a **DAG** (Directed Acyclic Graph).
+- Understanding ancestor relationships in a DFS tree/forest.
+- Building algorithms for **strongly connected components**, **bridges**, **articulation points**, **low-link**, and many other graph structures—each with its own extra conditions.
+- Verifying DFS solutions via interval and edge-classification invariants.
 
-**Lưu ý cốt lõi:** phân loại bốn loại cạnh là cách diễn đạt chuẩn cho **đồ thị có hướng**. Với đồ thị vô hướng, nếu mỗi cạnh vật lý được xử lý đúng một lần thì DFS chỉ có **tree** và **back**; không được máy móc gán thêm forward/cross cho các bản sao chiều ngược của cùng một cạnh vô hướng.
+**Core note:** the four-edge classification is the standard formulation for **directed graphs**. In undirected graphs, if each physical edge is classified once, DFS yields only **tree** and **back** edges; do not mechanically label reverse copies of the same undirected edge as forward or cross edges.
 
-## 2. Quy ước đồ thị, đồng hồ DFS và màu của đỉnh
+## 2. Graph Conventions, DFS Clock, and Vertex Colors
 
-Ta làm việc trước tiên với đồ thị có hướng `G=(V,E)`, với `V={0,1,\ldots,n-1}`. Danh sách kề `adj[u]` chứa các đích `v` của mọi cạnh có hướng `u\to v` theo **thứ tự được liệt kê**.
+We work first with a directed graph `G=(V,E)`, with `V={0,1,\ldots,n-1}`. Adjacency list `adj[u]` stores targets `v` of every directed edge `u\to v` in **listed order**.
 
-Đồ thị có thể:
+The graph may:
 
-- **Không liên thông yếu hoặc không liên thông mạnh**; phải duyệt từ nhiều gốc để bao phủ mọi đỉnh.
-- Có **cạnh song song** giữa cùng hai đỉnh.
-- Có **khuyên (self-loop)** như `u\to u`.
-- Có đỉnh **cô lập** hoặc đồ thị rỗng `n=0`.
+- Be **not weakly or not strongly connected**; must start from multiple roots to cover all vertices.
+- Have **parallel edges** between the same two vertices.
+- Have **self-loops** such as `u\to u`.
+- Have **isolated** vertices or be empty (`n=0`).
 
-Thứ tự liệt kê cạnh kề và thứ tự chọn gốc ảnh hưởng tới **rừng DFS, thời điểm và loại cạnh**. Các đại lượng này không nhất thiết duy nhất với cùng một đồ thị. Chúng phải nhất quán với **một cuộc duyệt cụ thể**.
+Adjacency list order and root selection order affect the **DFS forest, timestamps, and edge types**. These quantities are not necessarily unique for a given graph; they must be consistent with **one specific traversal**.
 
-### Ba màu để diễn tả trạng thái đệ quy
+### Three Colors Describing Recursion State
 
-| Màu | Ý nghĩa | Trạng thái của `tin/tout` |
+| Color | Meaning | Status of `tin/tout` |
 |---|---|---|
-| **WHITE — trắng (0)** | Chưa được phát hiện | Chưa có thời điểm vào, ra |
-| **GRAY — xám (1)** | Đã vào, nhưng chưa ra; đang nằm trên **ngăn xếp DFS hoạt động** | `tin` đã gán, `tout` chưa gán |
-| **BLACK — đen (2)** | Đã xử lý xong toàn bộ cạnh kề, đã rời DFS | Cả `tin` và `tout` đã gán |
+| **WHITE (0)** | Undiscovered | Neither entry nor exit time assigned |
+| **GRAY (1)** | Entered, not yet exited; currently on the **active DFS stack** | `tin` assigned, `tout` not yet assigned |
+| **BLACK (2)** | Finished processing all adjacent edges, exited DFS | Both `tin` and `tout` assigned |
 
-Màu **GRAY** khác với “đã thăm” thông thường: nó phân biệt **tổ tiên đang hoạt động** với **đỉnh đã xử lý xong**, là thông tin quan trọng để phát hiện cạnh ngược.
+**GRAY** differs from generic "visited": it distinguishes an **active ancestor** from a **finished vertex**, which is vital for detecting back edges.
 
-### Đồng hồ vào–ra
+### Entry–Exit Clock
 
-Dùng một biến `timer` **toàn cục cho cả rừng DFS**, ban đầu `0`. Mỗi đỉnh làm đúng hai thao tác:
+Use one **global `timer` across the entire DFS forest**, initialized to `0`. Each vertex performs exactly two clock operations:
 
-1. Khi vừa vào `u`: `tin[u]=++timer` và đổi màu thành GRAY.
-2. Khi đã duyệt xong mọi cạnh kề của `u`: `tout[u]=++timer` và đổi màu thành BLACK.
+1. Upon entering `u`: `tin[u]=++timer` and set color to GRAY.
+2. After scanning all adjacent edges of `u`: `tout[u]=++timer` and set color to BLACK.
 
-Như vậy, nếu đồ thị có `n` đỉnh, các thời điểm là **`1,2,\ldots,2n`**, mỗi thời điểm được dùng đúng một lần. Với mỗi đỉnh:
+Thus for a graph with `n` vertices, the timestamps are **`1,2,\ldots,2n`**, each used once. For every vertex:
 
 \[
 tin[u]<tout[u].
 \]
 
-Không nên đặt lại `timer=0` mỗi khi gặp thành phần mới: làm vậy sẽ mất tính nhất quán của các khoảng thời gian trên toàn rừng DFS.
+Do not reset `timer=0` at each new component: doing so breaks interval consistency across the entire DFS forest.
 
-**Không được nhầm thời điểm vào/ra với thời gian thực**: đây là các số thứ tự của sự kiện trong một lần chạy DFS, không phải mili-giây và không phải khoảng cách ngắn nhất trong đồ thị.
+**Do not confuse entry/exit times with wall-clock time**: these are event sequence numbers during one DFS run, not milliseconds and not graph shortest distances.
 
-## 3. Cách tính thời điểm vào và ra
+## 3. Computing Entry and Exit Times
 
-Pseudocode đầy đủ cho đồ thị có hướng:
+Full pseudocode for a directed graph:
 
 ```text
 timer = 0
-color[u] = WHITE với mọi u
-parent[u] = -1 với mọi u
+color[u] = WHITE for all u
+parent[u] = -1 for all u
 
 dfs(u):
     color[u] = GRAY
     tin[u] = ++timer
 
-    for v in adj[u] theo thứ tự đã cho:
+    for v in adj[u] in given order:
         if color[v] == WHITE:
             parent[v] = u
             dfs(v)
-        // Các loại cạnh khác sẽ phân loại ở phần 5.
+        // Other edge types are classified in Section 5.
 
     color[u] = BLACK
     tout[u] = ++timer
 
 for u = 0 .. n-1:
     if color[u] == WHITE:
-        dfs(u)               // u là gốc của một cây DFS mới
+        dfs(u)               // u is the root of a new DFS tree
 ```
 
-Từ một gốc, DFS đi sâu qua những đỉnh WHITE trước khi quay lui. Khi gọi `dfs(v)` từ `dfs(u)`, toàn bộ công việc trong `dfs(v)` hoàn thành **trước** khi `dfs(u)` tiếp tục với cạnh kề kế tiếp.
+From a root, DFS descends through WHITE vertices before backtracking. When `dfs(u)` calls `dfs(v)`, all work inside `dfs(v)` completes **before** `dfs(u)` moves on to its next neighbor.
 
-Trong đồ thị không liên thông, vòng ngoài tạo một **rừng DFS** gồm nhiều cây. Mỗi cây có một gốc `parent[root]=-1`; các đỉnh con có `parent[v]` là đỉnh mà từ đó chúng được phát hiện bằng cạnh cây.
+In disconnected graphs, the outer loop builds a **DFS forest** of multiple trees. Each tree has a root with `parent[root]=-1`; child vertices have `parent[v]` equal to the vertex that discovered them via a tree edge.
 
-### Ví dụ nhỏ
+### Small Example
 
-Cho đồ thị có hướng:
+Given the directed graph:
 
 ```text
 0 -> 1
 1 -> 2
-2 -> (không có cạnh)
+2 -> (no edges)
 ```
 
-DFS bắt đầu ở `0`:
+DFS starting at `0`:
 
 ```text
-Sự kiện                  timer
-Vào 0                      1
-Vào 1                      2
-Vào 2                      3
-Ra 2                       4
-Ra 1                       5
-Ra 0                       6
+Event                  timer
+Enter 0                  1
+Enter 1                  2
+Enter 2                  3
+Exit 2                   4
+Exit 1                   5
+Exit 0                   6
 
 tin  = [1, 2, 3]
 tout = [6, 5, 4]
 ```
 
-Khoảng thời gian của `2` nằm hoàn toàn trong khoảng của `1`, và khoảng của `1` nằm trong khoảng của `0`. Đây không phải sự trùng hợp: nó là tính chất nền tảng của DFS.
+`2`'s interval lies completely inside `1`'s interval, and `1`'s lies completely inside `0`'s. This is no coincidence: it is a fundamental property of DFS.
 
-## 4. Định lý khoảng lồng nhau: nhận diện tổ tiên/hậu duệ
+## 4. Interval Nesting Theorem: Identifying Ancestors and Descendants
 
-Đặt khoảng của một đỉnh `u`:
+Define vertex `u`'s interval:
 
 \[
 I(u)=[tin[u],tout[u]].
 \]
 
-Với một cuộc duyệt DFS và đồng hồ như trên, **hai khoảng của hai đỉnh phân biệt hoặc lồng hoàn toàn, hoặc rời nhau**.
+For a DFS traversal with the clock above, **the intervals of any two distinct vertices are either completely nested or completely disjoint**.
 
-Nếu `u` là tổ tiên thật sự của `v` trong **rừng DFS**, thì:
+If `u` is a proper ancestor of `v` in the **DFS forest**, then:
 
 \[
 tin[u]<tin[v]<tout[v]<tout[u].
 \]
 
-Nếu hai đỉnh nằm trong các nhánh không có quan hệ tổ tiên/hậu duệ thì các khoảng **không giao nhau**:
+If two vertices lie in branches with no ancestor/descendant relation, their intervals are **disjoint**:
 
 \[
-tout[u]<tin[v]\quad\text{hoặc}\quad tout[v]<tin[u].
+tout[u]<tin[v]\quad\text{or}\quad tout[v]<tin[u].
 \]
 
-Vì vậy, một kiểm tra tổ tiên **bao gồm chính đỉnh đó** là:
+Hence an ancestor check **including the vertex itself** is:
 
 \[
-u\text{ là tổ tiên của }v
+u\text{ is an ancestor of }v
 \iff tin[u]\le tin[v]\ \land\ tout[v]\le tout[u].
 \]
 
-Nếu chỉ muốn **tổ tiên thật sự** (`u\ne v`), dùng bất đẳng thức nghiêm ngặt ở hai đầu tương ứng.
+For **proper ancestor** (`u\ne v`), use strict inequalities on both ends accordingly.
 
-### Vì sao khoảng không thể cắt nhau một phần?
+### Why Can't Intervals Partially Overlap?
 
-Khi DFS bắt đầu xử lý `u`, nó chưa gán `tout[u]` cho tới khi **mọi lời gọi đệ quy con** trở về. Một đỉnh `v` được phát hiện bên trong lời gọi `dfs(u)` sẽ vào **sau** `u` và ra **trước** `u`. Nếu `v` không thuộc cây con của `u`, nó được xử lý hoàn chỉnh **trước khi** `u` bắt đầu hoặc **sau khi** `u` kết thúc; không thể chen một phần khoảng này vào giữa khoảng kia.
+Once DFS begins `u`, it never assigns `tout[u]` until **every child recursive call** returns. Any vertex `v` discovered inside `dfs(u)` enters **after** `u` and exits **before** `u`. If `v` is not in `u`'s subtree, it finishes completely **before** `u` starts or starts **after** `u` finishes; one interval can never straddle one endpoint of another.
 
-Đây gọi là **parenthesis theorem** (định lý dấu ngoặc): sự kiện mở khi vào và đóng khi ra của DFS tạo một chuỗi ngoặc lồng nhau hợp lệ.
+This is called the **parenthesis theorem**: DFS entry (open) and exit (close) events form a well-nested sequence of parentheses.
 
-### Hai lưu ý dễ sai
+### Two Common Misconceptions
 
-1. **Tổ tiên DFS không đồng nghĩa với khả năng đi tới theo một đường có hướng.** Có thể có đường đi `u\rightsquigarrow v` nhưng `v` được DFS phát hiện từ một gốc khác trước đó; `u` sẽ không là tổ tiên DFS của `v`. Khoảng `tin/tout` mô tả **cây duyệt cụ thể**, không phải toàn bộ quan hệ reachability.
-2. **Hai đỉnh ở hai cây DFS khác nhau** có khoảng rời nhau. Dùng chung đồng hồ `timer` bảo đảm kiểm tra tổ tiên không lẫn các cây.
+1. **DFS ancestor does not equal directed reachability.** A directed path `u\rightsquigarrow v` can exist even if `v` was discovered earlier from a different root; `u` will not be a DFS ancestor of `v`. `tin/tout` intervals describe **one specific search tree**, not the full reachability relation.
+2. **Two vertices in different DFS trees** have disjoint intervals. Sharing a single `timer` ensures ancestor checks never mix separate trees.
 
-## 5. Bốn loại cạnh trong đồ thị có hướng
+## 5. Four Edge Types in Directed Graphs
 
-Xét một cạnh có hướng `u\to v` **ngay lúc DFS đang quét cạnh ấy**. Tại thời điểm này `u` đang GRAY.
+Inspect a directed edge `u\to v` **at the exact moment DFS scans it**. At that moment, `u` is GRAY.
 
-| Loại cạnh | Trạng thái `v` khi xét cạnh `u\to v` | Ý nghĩa trong rừng DFS |
+| Edge Type | State of `v` when scanning `u\to v` | Meaning in the DFS Forest |
 |---|---|---|
-| **TREE** | `v` WHITE | Cạnh trực tiếp phát hiện `v`, nên `parent[v]=u` |
-| **BACK** | `v` GRAY | Đi từ `u` về **tổ tiên đang hoạt động** `v`; gồm cả self-loop |
-| **FORWARD** | `v` BLACK và `tin[u]<tin[v]` | Đi tới **hậu duệ thật sự** của `u`, nhưng không phải cạnh cây đã phát hiện nó |
-| **CROSS** | `v` BLACK và `tin[u]>tin[v]` | Nối tới đỉnh đã hoàn tất không phải hậu duệ/tổ tiên DFS đang hoạt động |
+| **TREE** | `v` WHITE | Edge that directly discovers `v`, setting `parent[v]=u` |
+| **BACK** | `v` GRAY | Goes from `u` back to an **active ancestor** `v`; includes self-loops |
+| **FORWARD** | `v` BLACK and `tin[u]<tin[v]` | Goes to a **proper descendant** of `u`, not the tree edge that discovered it |
+| **CROSS** | `v` BLACK and `tin[u]>tin[v]` | Connects to a finished vertex that is neither a descendant nor an active DFS ancestor |
 
-### 5.1. TREE — cạnh cây
+### 5.1. TREE — Tree Edge
 
-Cạnh `u\to v` là **TREE** nếu lúc xét nó, `v` còn WHITE. DFS ghi `parent[v]=u` rồi gọi `dfs(v)`. Đây là cạnh xuất hiện trong rừng DFS.
+Edge `u\to v` is **TREE** if `v` is WHITE when inspected. DFS sets `parent[v]=u` and calls `dfs(v)`. These edges make up the DFS forest.
 
-Trong một rừng có `c` gốc, luôn có **`n-c` cạnh cây**, bởi mỗi đỉnh không phải gốc được phát hiện đúng một lần qua một cạnh cây.
+In a forest with `c` roots, there are always **`n-c` tree edges**, since every non-root vertex is discovered once via one tree edge.
 
-Ví dụ `0\to1\to2`: cả `0\to1` và `1\to2` là TREE nếu bắt đầu ở `0` và danh sách kề theo thứ tự đó.
+Example `0\to1\to2`: both `0\to1` and `1\to2` are TREE when starting at `0` with adjacency lists in that order.
 
-### 5.2. BACK — cạnh ngược về tổ tiên đang hoạt động
+### 5.2. BACK — Back Edge to an Active Ancestor
 
-Cạnh `u\to v` là **BACK** nếu `v` đang GRAY khi xét cạnh. GRAY có nghĩa `v` vẫn nằm trên ngăn xếp các lời gọi DFS dẫn tới `u`, nên `v` là tổ tiên của `u` hoặc `v=u` (self-loop).
+Edge `u\to v` is **BACK** if `v` is GRAY when inspected. GRAY means `v` is still on the DFS call stack leading to `u`, so `v` is an ancestor of `u` or `v=u` (a self-loop).
 
-Ví dụ đang duyệt `0\to1\to2`, gặp cạnh `2\to0`: `0` vẫn GRAY, nên `2\to0` là BACK.
+Example: while traversing `0\to1\to2`, hitting edge `2\to0` sees `0` still GRAY, so `2\to0` is BACK.
 
-Cạnh BACK lập tức chứng minh có **chu trình có hướng**: đi theo các cạnh TREE từ `v` xuống `u`, rồi đi cạnh `u\to v` để quay lại `v`. Với self-loop, chu trình có độ dài một.
+A BACK edge immediately proves a **directed cycle**: follow TREE edges from `v` down to `u`, then take `u\to v` back to `v`. For a self-loop, the cycle has length one.
 
-### 5.3. FORWARD — cạnh xuôi không thuộc cây
+### 5.3. FORWARD — Non-Tree Forward Edge
 
-Cạnh `u\to v` là **FORWARD** nếu `v` đã BLACK và là hậu duệ thật sự của `u` trong rừng DFS. Ví dụ:
+Edge `u\to v` is **FORWARD** if `v` is BLACK and is a proper descendant of `u` in the DFS forest. Example:
 
 ```text
 0 -> 1 -> 2
  \------> 2
 ```
 
-Nếu DFS xét `0\to1` trước, qua `1` phát hiện `2` rồi quay về `0`, thì cạnh `0\to2` được xét sau cùng, lúc `2` đã BLACK và là hậu duệ của `0`. Nó được phân loại **FORWARD**, không phải TREE.
+If DFS takes `0\to1` first, discovers `2` through `1`, and backtracks to `0`, then `0\to2` is scanned last when `2` is already BLACK and a descendant of `0`. It is classified **FORWARD**, not TREE.
 
-Khi đang thực hiện `dfs(u)` mà `v` đã BLACK, nếu `tin[v]>tin[u]` thì `v` phải nằm trong một nhánh con đã duyệt xong của `u` (vì `u` chưa kết thúc), nên là FORWARD. Sau khi duyệt xong, điều kiện tương đương là:
+While `dfs(u)` is active and `v` is BLACK, `tin[v]>tin[u]` implies `v` lies in an already-finished child subtree of `u` (since `u` has not exited yet), so it is FORWARD. After traversal ends, the equivalent condition is:
 
 \[
 tin[u]<tin[v]<tout[v]<tout[u].
 \]
 
-**Cạnh song song:** nếu có hai cạnh riêng `u\to v` và cạnh đầu tiên phát hiện `v`, cạnh thứ hai có thể là **FORWARD** khi quay lại quét; không được mặc nhiên gắn mọi cạnh `u\to v` là TREE chỉ vì `parent[v]=u`. Phân loại là theo **từng lần xuất hiện cạnh**, dựa trên thời điểm thực sự quét.
+**Parallel edges:** if two distinct edges `u\to v` exist and the first discovers `v`, the second may be classified **FORWARD** when scanned later; never assume every `u\to v` is TREE just because `parent[v]=u`. Classification applies **per edge occurrence** at the exact time it is scanned.
 
-### 5.4. CROSS — cạnh ngang
+### 5.4. CROSS — Cross Edge
 
-Cạnh `u\to v` là **CROSS** nếu `v` đã BLACK và **không phải hậu duệ của `u`**. Đó có thể là đỉnh trong một nhánh đã xong, một cây DFS trước đó, hoặc một nhánh khác do thứ tự duyệt tạo ra.
+Edge `u\to v` is **CROSS** if `v` is BLACK and **not a descendant of `u`**. It may point into a finished sibling branch, an earlier DFS tree, or another branch created by traversal order.
 
-Ví dụ:
+Example:
 
 ```text
 0 -> 1 -> 3
@@ -217,19 +217,19 @@ Ví dụ:
 + -> 2 -> 3
 ```
 
-Nếu DFS từ `0` duyệt `1` và `3` trước, lúc đến `2` thì `3` đã BLACK, không thuộc cây con DFS của `2`. Cạnh `2\to3` là CROSS.
+If DFS from `0` traverses `1` and `3` first, then upon reaching `2`, `3` is already BLACK and outside `2`'s DFS subtree. Edge `2\to3` is CROSS.
 
-Với điều kiện `u` còn GRAY khi quét `u\to v` và `v` BLACK, nếu `tin[v]<tin[u]` thì `v` đã được phát hiện trước `u` và không còn hoạt động: đó là CROSS. Trong rừng DFS cuối cùng, khoảng của `v` nằm **trước** khoảng của `u`.
+Because `u` is still GRAY when scanning `u\to v` and `v` is BLACK, `tin[v]<tin[u]` means `v` was discovered before `u` and is no longer active: that is CROSS. In the final DFS forest, `v`'s interval lies completely **before** `u`'s interval.
 
-### Không được phân loại chỉ bằng việc “đã thăm”
+### Do Not Classify Using Only "Visited"
 
-Nếu chỉ dùng boolean `visited[v]`, ta chỉ phân biệt WHITE với “không WHITE”, không biết `v` **GRAY** hay **BLACK**. Khi đó không thể xác định chính xác BACK đối lập với FORWARD/CROSS, và phép phát hiện chu trình cho **đồ thị có hướng** sẽ sai.
+Using only boolean `visited[v]` distinguishes WHITE from "not WHITE," without knowing whether `v` is **GRAY** or **BLACK**. You cannot reliably separate BACK from FORWARD/CROSS, and directed cycle detection breaks.
 
-Cần ít nhất trạng thái **ba màu** hoặc tương đương `visited + inStack` để phát hiện cạnh BACK.
+You need at least **three-color** state or equivalent `visited + inStack` to identify BACK edges.
 
-## 6. Ví dụ đầy đủ: một lần DFS chứa cả bốn loại cạnh
+## 6. Complete Example: One DFS Containing All Four Edge Types
 
-Xét đồ thị có hướng gồm tám đỉnh. Danh sách kề dưới đây cũng chính là **thứ tự quét cạnh**:
+Consider an eight-vertex directed graph. The adjacency lists below define the **exact edge-scanning order**:
 
 ```text
 0: [1, 2, 4]
@@ -241,25 +241,25 @@ Xét đồ thị có hướng gồm tám đỉnh. Danh sách kề dưới đây 
 6: [4]
 7: [6]
 
-Vòng ngoài duyệt các gốc theo thứ tự 0,1,...,7.
+Outer loop checks roots in order 0,1,...,7.
 ```
 
-### Diễn biến
+### Walkthrough
 
-DFS bắt đầu tại `0`:
+DFS starts at `0`:
 
-1. `0\to1`: TREE; từ `1` đi `1\to2`: TREE.
-2. Ở `2`, cạnh `2\to0` gặp `0` đang GRAY nên là BACK. Sau đó `2\to3` là TREE.
-3. Ở `3`, `3\to1` gặp `1` GRAY nên là BACK. Kết thúc `3` rồi `2`.
-4. Quay lại `1`, `1\to3` gặp `3` BLACK và thuộc cây con của `1` nên là FORWARD. Kết thúc `1`.
-5. Quay lại `0`, `0\to2` là FORWARD (vì `2` đã hoàn tất và là hậu duệ của `0`).
-6. `0\to4` là TREE. Ở `4`, `4\to2` là CROSS: `2` đã hoàn tất ở nhánh khác. `4\to5` rồi `5\to6` đều TREE.
-7. Ở `6`, `6\to4` gặp `4` GRAY nên là BACK. Kết thúc `6,5,4,0`.
-8. Đỉnh `7` vẫn WHITE, trở thành **gốc DFS thứ hai**. Cạnh `7\to6` là CROSS vì `6` đã BLACK trong cây trước đó.
+1. `0\to1`: TREE; from `1` take `1\to2`: TREE.
+2. At `2`, edge `2\to0` sees `0` GRAY, so BACK. Next `2\to3` is TREE.
+3. At `3`, `3\to1` sees `1` GRAY, so BACK. Finish `3`, then `2`.
+4. Back at `1`, `1\to3` sees `3` BLACK inside `1`'s subtree, so FORWARD. Finish `1`.
+5. Back at `0`, `0\to2` is FORWARD (`2` finished as a descendant of `0`).
+6. `0\to4` is TREE. At `4`, `4\to2` is CROSS: `2` finished in another branch. `4\to5` and `5\to6` are TREE.
+7. At `6`, `6\to4` sees `4` GRAY, so BACK. Finish `6,5,4,0`.
+8. Vertex `7` is still WHITE, becoming the **second DFS root**. Edge `7\to6` is CROSS because `6` is already BLACK in the first tree.
 
-### Thời điểm và cây cha
+### Timestamps and Parent Tree
 
-| Đỉnh `u` | `tin[u]` | `tout[u]` | `parent[u]` |
+| Vertex `u` | `tin[u]` | `tout[u]` | `parent[u]` |
 |---:|---:|---:|---:|
 | 0 | 1 | 14 | -1 |
 | 1 | 2 | 7 | 0 |
@@ -270,9 +270,9 @@ DFS bắt đầu tại `0`:
 | 6 | 10 | 11 | 5 |
 | 7 | 15 | 16 | -1 |
 
-Hai gốc `0` và `7` có `parent=-1`. Số cạnh TREE bằng `8-2=6`.
+Two roots `0` and `7` have `parent=-1`. Number of TREE edges is `8-2=6`.
 
-Sự kiện quét cạnh, theo đúng thứ tự:
+Edge scan events, in exact order:
 
 ```text
 0->1 TREE
@@ -290,79 +290,79 @@ Sự kiện quét cạnh, theo đúng thứ tự:
 7->6 CROSS
 ```
 
-Có tổng `13` cạnh, phân thành:
+Out of `13` total edges, they classify into:
 
 - **6 TREE**.
 - **3 BACK**.
 - **2 FORWARD**.
 - **2 CROSS**.
 
-Kiểm tra khoảng:
+Checking intervals:
 
-- `I(0)=[1,14]` bao trùm `I(1)=[2,7]` và `I(4)=[8,13]`.
-- `I(1)` bao trùm `I(2)=[3,6]`, `I(2)` bao trùm `I(3)=[4,5]`.
-- `I(4)` bao trùm `I(5)=[9,12]` và `I(6)=[10,11]`.
-- `I(7)=[15,16]` rời toàn bộ cây gốc `0`.
+- `I(0)=[1,14]` encloses `I(1)=[2,7]` and `I(4)=[8,13]`.
+- `I(1)` encloses `I(2)=[3,6]`, and `I(2)` encloses `I(3)=[4,5]`.
+- `I(4)` encloses `I(5)=[9,12]` and `I(6)=[10,11]`.
+- `I(7)=[15,16]` is disjoint from the entire tree rooted at `0`.
 
-Chính vì `2` và `4` nằm ở hai nhánh DFS rời nhau, cạnh `4\to2` là CROSS. Nó **không** phải BACK, vì lúc quét cạnh ấy `2` đã **BLACK**, không còn trên ngăn xếp DFS đang hoạt động.
+Precisely because `2` and `4` lie in disjoint DFS branches, `4\to2` is CROSS. It is **not** BACK, since `2` was already **BLACK** when that edge was scanned—no longer on the active DFS stack.
 
-## 7. Phân loại cạnh và phát hiện chu trình có hướng
+## 7. Edge Classification and Directed Cycle Detection
 
-Đối với **đồ thị có hướng**, một định lý căn bản là:
+For **directed graphs**, a foundational theorem states:
 
 \[
-\boxed{G\text{ có chu trình có hướng}
-\iff\text{DFS gặp ít nhất một cạnh BACK}.}
+\boxed{G\text{ has a directed cycle}
+\iff\text{DFS encounters at least one BACK edge}.}
 \]
 
-### Chiều 1: gặp BACK thì chắc chắn có chu trình
+### Direction 1: Encountering BACK Implies a Cycle
 
-Nếu đang ở `u` và gặp cạnh `u\to v` tới `v` GRAY, thì `v` là tổ tiên của `u` trong cây DFS (hoặc `v=u`). Đường đi TREE từ `v` xuống `u`, ghép với cạnh `u\to v`, tạo chu trình có hướng.
+If at `u` we see `u\to v` with `v` GRAY, then `v` is an ancestor of `u` in the DFS tree (or `v=u`). The TREE path from `v` down to `u`, joined with `u\to v`, forms a directed cycle.
 
-Vậy có BACK `\Rightarrow` có chu trình.
+Thus BACK `\Rightarrow` cycle.
 
-### Chiều 2: có chu trình thì sẽ gặp BACK
+### Direction 2: Having a Cycle Implies Encountering BACK
 
-Giả sử có chu trình `v_0\to v_1\to\cdots\to v_t\to v_0`. Chọn đỉnh `v` trên chu trình có **thời điểm được phát hiện sớm nhất** trong cuộc duyệt DFS. Từ `v` có đường đi theo các cạnh của chu trình đến mọi đỉnh còn lại trên chu trình.
+Suppose cycle `v_0\to v_1\to\cdots\to v_t\to v_0` exists. Pick vertex `v` on the cycle with the **earliest discovery time** during DFS. From `v`, directed cycle edges reach every other vertex on the cycle.
 
-Trong khi lời gọi `dfs(v)` còn hoạt động, DFS sẽ khám phá các đỉnh trên những đường đi đó nếu chúng chưa được phát hiện trước. Do `v` là đỉnh được phát hiện sớm nhất trên chu trình, các đỉnh còn lại không thể đã BLACK trước khi `v` bắt đầu. Cuối cùng, cạnh quay về `v` từ đỉnh đứng ngay trước nó trên chu trình sẽ gặp `v` còn GRAY, nên được phân loại BACK.
+While `dfs(v)` remains active, DFS will explore those reachable vertices if not already discovered earlier. Because `v` is the first vertex on the cycle to be discovered, no other vertex on the cycle can have turned BLACK before `v` started. Eventually, the cycle edge entering `v` from its predecessor on the cycle sees `v` still GRAY and is classified BACK.
 
-Vậy có chu trình `\Rightarrow` có BACK.
+Thus cycle `\Rightarrow` BACK.
 
-### Hai hậu quả
+### Two Consequences
 
-1. Với đồ thị có hướng, chỉ cần gặp cạnh **tới GRAY** là có thể báo có chu trình ngay. Không cần chờ `tin/tout` hoàn chỉnh để kết luận.
-2. Nếu **không có BACK**, đồ thị là DAG và có thể sắp xếp topo bằng **đảo thứ tự kết thúc DFS**.
+1. On directed graphs, encountering an edge **to GRAY** immediately proves a cycle. You do not need to wait for full `tin/tout` completion.
+2. With **no BACK edges**, the graph is a DAG and can be topologically sorted by **reversing DFS finish order**.
 
-**Không dùng dấu hiệu “cạnh đến đỉnh đã thăm” để phát hiện chu trình có hướng.** Cạnh FORWARD hoặc CROSS có thể tồn tại trong DAG và không phải chu trình.
+**Never use "edge to a visited vertex" to detect directed cycles.** FORWARD and CROSS edges occur in DAGs and are not cycles.
 
-## 8. Thời điểm ra và sắp xếp topo của DAG
+## 8. Exit Times and Topological Sorting of a DAG
 
-Một **thứ tự topo** là thứ tự các đỉnh sao cho với mọi cạnh `u\to v`:
+A **topological order** is a vertex ordering such that for every edge `u\to v`:
 
 \[
 position[u]<position[v].
 \]
 
-Nó chỉ tồn tại nếu đồ thị có hướng **không có chu trình**.
+It exists only if the directed graph is **acyclic**.
 
-Trong một DAG, mọi cạnh `u\to v` đều thỏa:
+In any DAG, every edge `u\to v` satisfies:
 
 \[
 tout[u]>tout[v].
 \]
 
-Vì:
+Because:
 
-- Nếu `v` là hậu duệ DFS của `u` (TREE hoặc FORWARD), `v` kết thúc trước `u`.
-- Nếu là CROSS, `v` đã kết thúc trước khi `u` tiếp tục/được phát hiện, nên vẫn `tout[v]<tout[u]`.
-- Không thể có BACK trong DAG.
+- If `v` is a DFS descendant of `u` (TREE or FORWARD), `v` finishes before `u`.
+- If CROSS, `v` finished before `u` continued/was discovered, so `tout[v]<tout[u]` still holds.
+- No BACK edges can exist in a DAG.
 
-Vì thế, sắp các đỉnh theo **`tout` giảm dần** cho một thứ tự topo hợp lệ.
+Therefore, sorting vertices by **descending `tout`** yields a valid topological order.
 
-Trong DFS, ta có thể ghi `finishOrder.add(u)` ngay khi ra `u`. Danh sách này có `tout` **tăng dần**, nên chỉ cần đảo ngược sau khi duyệt xong.
+During DFS, append `finishOrder.add(u)` right upon exiting `u`. This list has **ascending `tout`**, so reversing it after traversal gives a topological order.
 
-### Một DAG có cả FORWARD và CROSS
+### A DAG with Both FORWARD and CROSS Edges
 
 ```text
 0: [1, 2, 3]
@@ -372,13 +372,13 @@ Trong DFS, ta có thể ghi `finishOrder.add(u)` ngay khi ra `u`. Danh sách nà
 4: [2]
 ```
 
-Thứ tự quét từ đỉnh `0` rồi đến các đỉnh WHITE còn lại cho:
+Scanning from `0` and then remaining WHITE vertices gives:
 
 ```text
 tin  = [1, 2, 6, 3, 9]
 tout = [8, 5, 7, 4, 10]
 
-Các cạnh theo thứ tự quét:
+Edges in scan order:
 0->1 TREE
 1->3 TREE
 0->2 TREE
@@ -386,49 +386,49 @@ Các cạnh theo thứ tự quét:
 0->3 FORWARD
 4->2 CROSS
 
-Danh sách ra (finish order): [3, 1, 2, 0, 4]
-Thứ tự topo đảo lại:      [4, 0, 2, 1, 3]
+Finish order: [3, 1, 2, 0, 4]
+Reversed topological order: [4, 0, 2, 1, 3]
 ```
 
-Kiểm tra mọi cạnh đều hướng **từ trái sang phải** trong thứ tự topo `[4,0,2,1,3]`:
+Checking every edge points **left to right** in `[4,0,2,1,3]`:
 
-- `4\to2`: `4` đứng trước `2`.
-- `0\to1,0\to2,0\to3`: `0` đứng trước cả ba đích.
-- `1\to3` và `2\to3`: `3` ở sau `1` và `2`.
+- `4\to2`: `4` precedes `2`.
+- `0\to1,0\to2,0\to3`: `0` precedes all three targets.
+- `1\to3` and `2\to3`: `3` follows both `1` and `2`.
 
-Như vậy, **FORWARD và CROSS không ngăn cản sắp xếp topo**. Chỉ chu trình — tương đương có BACK trong DFS có hướng — mới làm topo bất khả thi.
+Thus **FORWARD and CROSS edges do not prevent topological sorting**. Only cycles—equivalent to BACK edges in directed DFS—make topological ordering impossible.
 
-**Lưu ý:** không được xuất “topo” nếu DFS phát hiện BACK. Đảo finish order của một đồ thị có chu trình vẫn cho một danh sách đỉnh, nhưng danh sách đó **không thể** thỏa mọi cạnh.
+**Note:** never output a "topological order" if DFS encounters a BACK edge. Reversing finish order on a cyclic graph still produces a vertex list, yet that list **cannot** satisfy every edge.
 
-## 9. Đồ thị vô hướng: xử lý hai bản ghi của một cạnh
+## 9. Undirected Graphs: Handling Two Entries per Edge
 
-Với đồ thị **vô hướng**, mỗi cạnh vật lý `{u,v}` thường xuất hiện thành **hai mục** trong danh sách kề:
+In **undirected** graphs, each physical edge `{u,v}` usually appears as **two entries** in adjacency lists:
 
 ```text
 u: ... v ...
 v: ... u ...
 ```
 
-Nếu xử lý hai mục này như hai cạnh có hướng độc lập, sau khi thăm `v` từ `u`, bản ghi `v\to u` sẽ gặp `u` GRAY và bị đánh BACK. Nhưng **đó chỉ là chiều ngược của chính cạnh cây vừa đi qua**, không phải chu trình độc lập.
+Treating those two entries as independent directed edges means after visiting `v` from `u`, the entry `v\to u` sees `u` GRAY and gets labeled BACK. Yet **that is merely the reverse direction of the tree edge just traversed**, not an independent cycle.
 
-Do vậy, trong đồ thị vô hướng đơn, DFS thường **bỏ qua cạnh cha** khi duyệt từ con trở về cha. Khi ấy các cạnh vật lý được phân thành:
+Hence in simple undirected graphs, DFS normally **skips the parent edge** when stepping back from child to parent. Physical edges then classify solely as:
 
-- **TREE:** phát hiện đỉnh chưa thăm.
-- **BACK:** nối một đỉnh tới tổ tiên đã được thăm qua **một cạnh vật lý khác**.
+- **TREE:** discovers an unvisited vertex.
+- **BACK:** connects a vertex to an already-visited ancestor across **a different physical edge**.
 
-Không có các cạnh FORWARD/CROSS riêng biệt nếu phân loại **mỗi cạnh vô hướng đúng một lần** theo một cuộc duyệt DFS tiêu chuẩn.
+There are no separate FORWARD/CROSS edges when classifying **each undirected edge once** in a standard DFS traversal.
 
-### 9.1. Mã giả cho đồ thị vô hướng có thể có cạnh song song
+### 9.1. Pseudocode for Undirected Graphs Potentially Having Parallel Edges
 
-Nếu đồ thị có thể có **nhiều cạnh song song** giữa cùng cặp đỉnh, chỉ kiểm tra `if(v==parent[u]) continue` là **không đủ**. Hai cạnh vật lý khác nhau cùng nối `u` với cha là hai cạnh khác nhau: bỏ tất cả sẽ che mất một chu trình độ dài hai trong **đa đồ thị**.
+If a graph can contain **parallel edges** between the same pair of vertices, checking `if(v==parent[u]) continue` is **not enough**. Two distinct physical edges joining `u` to its parent are different edges: skipping all of them hides 2-edge cycles in **multigraphs**.
 
-Cách chắc chắn là gắn **ID duy nhất cho từng cạnh vô hướng**; hai mục kề của cùng một cạnh mang cùng ID. Sau đó đánh dấu cạnh đã xử lý:
+The reliable fix is assigning a **unique ID per undirected edge**; both adjacency entries of an edge carry the same ID. Then mark processed edges:
 
 ```text
 for each undirected edge e = {u,v}:
     adj[u].add((v, e.id))
     adj[v].add((u, e.id))
-    // Với khuyên, vẫn phải thống nhất cùng một edge ID.
+    // For a self-loop, still keep one consistent edge ID.
 
 dfs(u):
     color[u] = GRAY
@@ -437,7 +437,7 @@ dfs(u):
     for (v, edgeId) in adj[u]:
         if seenEdge[edgeId]:
             continue
-        seenEdge[edgeId] = true   // chỉ phân loại mỗi cạnh vật lý một lần
+        seenEdge[edgeId] = true   // classify each physical edge once
 
         if color[v] == WHITE:
             classify edgeId as TREE
@@ -446,48 +446,48 @@ dfs(u):
         else if color[v] == GRAY:
             classify edgeId as BACK
         else:
-            // Với đồ thị vô hướng được duyệt DFS chuẩn,
-            // cạnh vật lý chưa xử lý tới BLACK không xảy ra.
+            // In standard undirected DFS,
+            // an unprocessed physical edge to BLACK does not occur.
 
     color[u] = BLACK
     tout[u] = ++timer
 ```
 
-Đối với **đồ thị vô hướng đơn** (không khuyên, không cạnh song song), có thể bỏ riêng cạnh nối với cha; còn với đa đồ thị, ID cạnh giúp phân biệt chính xác từng bản sao.
+For **simple undirected graphs** (no self-loops, no parallel edges), you can simply skip the edge to the parent; for multigraphs, edge IDs cleanly distinguish each copy.
 
-### 9.2. Ví dụ
+### 9.2. Example
 
-Cho các cạnh vật lý:
+Given physical edges:
 
 ```text
 0--1, 1--2, 2--0, 2--3
 ```
 
-DFS từ `0`, nếu đi theo `0-1-2-3` trước, ba cạnh `0-1`, `1-2`, `2-3` là TREE. Cạnh `2-0` còn lại là BACK vì nó nối `2` tới tổ tiên `0` mà không phải cạnh cha đã dùng. Do đó có chu trình vô hướng `0-1-2-0`.
+Starting DFS at `0` along `0-1-2-3`, the three edges `0-1`, `1-2`, `2-3` are TREE. The remaining edge `2-0` is BACK because it joins `2` to ancestor `0` across an edge distinct from the parent edge. Hence undirected cycle `0-1-2-0` exists.
 
-Ngược lại, nếu đồ thị chỉ có đúng một cạnh `0--1`, bản ghi chiều ngược `1\to0` **không phải** một chu trình mới.
+Conversely, if the graph has only edge `0--1`, the reverse entry `1\to0` is **not** a new cycle.
 
-### 9.3. Phân biệt quy tắc phát hiện chu trình
+### 9.3. Distinguishing Cycle-Detection Rules
 
-- **Có hướng:** cạnh `u\to v` tới GRAY tạo chu trình có hướng. Không bỏ cạnh về “cha” vì cạnh có hướng `u\to parent[u]` nếu thực sự tồn tại là một cạnh hợp lệ và có thể tạo chu trình.
-- **Vô hướng:** cạnh vật lý đã dùng để đi từ cha xuống con phải được bỏ khi xét chiều ngược, tốt nhất qua **edge ID** nếu có cạnh song song/khuyên.
+- **Directed:** an edge `u\to v` to GRAY forms a directed cycle. Do not skip edges to "parent" because an actual directed edge `u\to parent[u]`, if present, is a real edge that forms a cycle.
+- **Undirected:** the physical edge used to step from parent to child must be skipped in reverse, ideally via **edge ID** when parallel edges/self-loops exist.
 
-Không được dùng chung một điều kiện “bỏ cạnh về cha” cho cả hai loại đồ thị.
+Never share a single "skip edge to parent" condition across both graph types.
 
-## 10. Java 17+ hoàn chỉnh: thời điểm, loại cạnh, chu trình và topo
+## 10. Complete Java 17+: Timestamps, Edge Types, Cycles, and Topological Order
 
-Chương trình dưới đây chạy trên **đồ thị có hướng**, nhận `int[][] graph` là danh sách kề theo thứ tự đã cho. Nó:
+The program below operates on **directed graphs**, taking `int[][] graph` as adjacency lists in listed order. It:
 
-1. Kiểm tra tất cả đỉnh kề nằm trong `[0,n-1]`, không nhận hàng kề `null`.
-2. Chạy DFS từ tất cả gốc WHITE theo thứ tự tăng.
-3. Ghi `tin[]`, `tout[]` và `parent[]`, dùng chung một đồng hồ.
-4. Ghi sự kiện cho **từng cạnh có hướng** ngay lúc xét, gồm cả cạnh song song và self-loop nếu có.
-5. Phát hiện chu trình khi gặp BACK.
-6. Chỉ trả thứ tự topo khi đồ thị **không có chu trình**, bằng cách đảo `finishOrder`.
+1. Validates all neighbor indices are in `[0,n-1]` and rejects `null` adjacency rows.
+2. Runs DFS from all WHITE roots in ascending order.
+3. Records `tin[]`, `tout[]`, and `parent[]` using a shared clock.
+4. Logs an event for **each directed edge** right when scanned, including parallel edges and self-loops if present.
+5. Detects cycles upon seeing BACK edges.
+6. Returns topological order only when the graph is **acyclic**, by reversing `finishOrder`.
 
-**Chính sách thời điểm:** vào là `++timer`, ra cũng `++timer`. Giá trị đầu tiên là `1`. Vì vậy kết quả mẫu phía dưới không phụ thuộc đồng hồ hệ thống.
+**Clock policy:** entry is `++timer`, exit is `++timer`. The first timestamp is `1`. Thus the sample output below does not depend on system time.
 
-Lưu thành **`DfsEdgeClassificationDemo.java`**:
+Save as **`DfsEdgeClassificationDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -563,7 +563,7 @@ public final class DfsEdgeClassificationDemo {
         Objects.requireNonNull(graph, "graph");
         int n = graph.length;
 
-        // Kiểm tra toàn bộ đầu vào trước khi bắt đầu DFS.
+        // Validate entire input before starting DFS.
         for (int u = 0; u < n; u++) {
             if (graph[u] == null) {
                 throw new IllegalArgumentException(
@@ -601,8 +601,8 @@ public final class DfsEdgeClassificationDemo {
                 r.edgeEvents.add(u + "->" + v + " BACK");
                 r.hasCycle = true;
             } else {
-                // v BLACK; u vẫn GRAY.
-                // tin[v] > tin[u] => v đã hoàn tất ở cây con u.
+                // v is BLACK; u is still GRAY.
+                // tin[v] > tin[u] => v finished in u's subtree.
                 String type = r.tin[u] < r.tin[v]
                     ? "FORWARD"
                     : "CROSS";
@@ -684,14 +684,14 @@ public final class DfsEdgeClassificationDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac -encoding UTF-8 DfsEdgeClassificationDemo.java
 java DfsEdgeClassificationDemo
 ```
 
-**Đầu ra chuẩn:**
+**Expected Output:**
 
 ```text
 Directed tin: [1, 2, 3, 4, 8, 9, 10, 15]
@@ -729,266 +729,266 @@ Self-loop cycle: true
 Invalid neighbor rejected: true
 ```
 
-### Giải thích mã quan trọng
+### Important Code Explanation
 
-- `analyze` xử lý mọi đỉnh trong vòng ngoài. Nếu một đỉnh đã BLACK do cây DFS trước đó, nó không trở thành gốc nữa. Đỉnh `7` trong ví dụ `directed` là một gốc mới vì không có đường từ gốc `0` phát hiện nó.
-- Với cạnh tới WHITE, mã ghi sự kiện TREE, gán `parent` và gọi DFS con. Sự kiện được ghi **trước** khi đi sâu để thứ tự in thể hiện đúng thời điểm quét cạnh.
-- Với cạnh tới GRAY, mã ghi BACK và bật `hasCycle`. Self-loop `0\to0` gặp chính đỉnh `0` GRAY nên được xử lý đúng.
-- Với cạnh tới BLACK, mã so `tin` để phân biệt FORWARD/CROSS. Điều này đúng vì **`u` vẫn GRAY khi quét cạnh**, nên một `v` BLACK được phát hiện **sau `u`** buộc phải thuộc cây con DFS của `u`.
-- `finishOrder.add(u)` xuất hiện **sau** khi hoàn thành mọi cạnh kề của `u`. `topologicalOrder` đảo danh sách này nhưng **ném ngoại lệ khi có chu trình**, không đưa một thứ tự không hợp lệ ra ngoài.
-- Các mảng trả qua `discovery()`, `finish()` và `parents()` được sao chép bằng `clone()` để người gọi không vô tình làm thay đổi dữ liệu phân tích bên trong.
+- `analyze` handles every vertex in the outer loop. If a vertex is already BLACK from an earlier DFS tree, it will not become a root again. Vertex `7` in the `directed` example becomes a new root because no path from root `0` discovered it.
+- On an edge to WHITE, the code records TREE, sets `parent`, and calls child DFS. The event is recorded **before** descending so print order matches actual edge-scan order.
+- On an edge to GRAY, the code records BACK and sets `hasCycle`. Self-loop `0\to0` encounters vertex `0` itself as GRAY and is handled properly.
+- On an edge to BLACK, the code compares `tin` to distinguish FORWARD/CROSS. This is valid because **`u` is still GRAY when scanning the edge**, so any BLACK `v` discovered **after `u`** must lie in `u`'s DFS subtree.
+- `finishOrder.add(u)` happens **after** completing all outgoing edges of `u`. `topologicalOrder` reverses this list while **throwing an exception on cycles**, never emitting an invalid ordering.
+- Arrays returned by `discovery()`, `finish()`, and `parents()` are cloned via `clone()` so callers cannot accidentally mutate internal analysis data.
 
-### Khác biệt giữa `tin`, `tout` và `parent`
+### Difference Between `tin`, `tout`, and `parent`
 
-`parent[v]` chỉ phản ánh **cạnh TREE trực tiếp đưa DFS tới `v`**. Một cạnh FORWARD từ tổ tiên tới hậu duệ không làm thay đổi `parent[v]`. Một cạnh CROSS nối hai nhánh cũng không làm đổi cha.
+`parent[v]` reflects only the **TREE edge that directly discovered `v`**. A FORWARD edge from an ancestor to a descendant never alters `parent[v]`. A CROSS edge between branches does not alter parents either.
 
-`tout[u]` chỉ được gán khi `u` chuyển BLACK. Khi `v` còn GRAY, chưa được dùng `tout[v]` để phân loại BACK; hãy dựa vào **màu**. Có thể dùng `tin/tout` để xác minh quan hệ tổ tiên **sau khi DFS kết thúc**.
+`tout[u]` is assigned only when `u` turns BLACK. While `v` is still GRAY, do not use `tout[v]` to classify BACK edges; rely on **color**. After DFS ends, `tin/tout` can verify ancestor relationships.
 
-## 11. Chứng minh tính đúng của dấu thời điểm và loại cạnh
+## 11. Proof of Correctness for Timestamps and Edge Types
 
-### 11.1. Bất biến về màu
+### 11.1. Color Invariant
 
-Khi `dfs(u)` đang hoạt động:
+While `dfs(u)` is active:
 
-- `u` đã được phát hiện nên không WHITE.
-- `u` chưa kết thúc, nên GRAY.
-- Mọi lời gọi đệ quy đang chờ trở về nằm trên **cùng một đường tổ tiên** của `u`.
-- Một đỉnh BLACK đã hoàn tất toàn bộ việc duyệt các cạnh của chính nó và không bị gọi DFS lại.
+- `u` has been discovered so it is not WHITE.
+- `u` has not exited yet, so it is GRAY.
+- All pending recursive calls lie along a **single ancestor path** to `u`.
+- A BLACK vertex has completed scanning all of its edges and will never have DFS called on it again.
 
-Nhờ chỉ chuyển `WHITE→GRAY→BLACK` đúng một lần cho mỗi đỉnh, thuật toán không phát hiện lại đỉnh và kết thúc sau hữu hạn thao tác.
+Because each vertex transitions `WHITE→GRAY→BLACK` once, the algorithm never rediscovers vertices and terminates in finite steps.
 
-### 11.2. Chứng minh phân loại các cạnh phủ hết và không trùng
+### 11.2. Exhaustive and Disjoint Edge Classification Proof
 
-Mỗi cạnh `u\to v` được quét đúng một lần trong vòng kề của `u`. Lúc ấy `v` có đúng một trong ba màu:
+Each edge `u\to v` is scanned once in `u`'s neighbor loop. At that moment `v` has exactly one of three colors:
 
-- WHITE: phát hiện `v` bằng cạnh này ⇒ **TREE**.
-- GRAY: `v` thuộc ngăn xếp DFS và là tổ tiên của `u` ⇒ **BACK**.
-- BLACK: `v` đã hoàn tất. Nếu `tin[v]>tin[u]`, `v` được phát hiện khi `u` đã hoạt động; do `u` chưa kết thúc nên `v` nằm trong cây con của `u` ⇒ **FORWARD**. Nếu `tin[v]<tin[u]`, `v` hoàn tất từ trước/ở nhánh khác ⇒ **CROSS**.
+- WHITE: `v` is newly discovered via this edge ⇒ **TREE**.
+- GRAY: `v` is on the DFS stack and an ancestor of `u` ⇒ **BACK**.
+- BLACK: `v` is already finished. If `tin[v]>tin[u]`, `v` was discovered after `u` became active; since `u` has not finished yet, `v` lies in `u`'s subtree ⇒ **FORWARD**. If `tin[v]<tin[u]`, `v` finished earlier or in a prior branch ⇒ **CROSS**.
 
-Do thời điểm phát hiện của hai đỉnh phân biệt không thể bằng nhau, hai trường hợp cuối loại trừ nhau. Vì vậy mỗi cạnh được gán **đúng một** trong bốn loại.
+Because discovery times of two distinct vertices cannot be equal, the last two cases are mutually exclusive. Thus each edge receives **exactly one** of the four classifications.
 
-**Chú ý cạnh song song:** hai lần xuất hiện của `u\to v` có thể mang hai loại khác nhau, vì màu của `v` thay đổi sau khi quét cạnh đầu tiên. Đó không phải lỗi phân loại; mỗi cạnh vật lý có thời điểm quét riêng.
+**Note on parallel edges:** two occurrences of `u\to v` can get different classifications, since `v`'s color changes after scanning the first edge. That is not a bug; each physical edge has its own scan instant.
 
-### 11.3. Chứng minh khoảng tổ tiên
+### 11.3. Ancestor Interval Proof
 
-DFS không ra `u` trước khi mọi DFS con của nó hoàn thành. Bởi vậy với mọi hậu duệ `v`, thời điểm vào `u` đi trước `v`, và thời điểm ra `u` đi sau `v`. Với hai đỉnh không có quan hệ tổ tiên, các khoảng không thể cắt nhau một phần do ngăn xếp DFS có tính lồng nhau.
+DFS never exits `u` before all its child DFS calls finish. Hence for any descendant `v`, `u`'s entry time precedes `v`'s, and `u`'s exit time follows `v`'s. For any two vertices without an ancestor relation, intervals cannot partially overlap because of the nested DFS call stack.
 
-Từ đó suy ra quy tắc kiểm tra tổ tiên bằng bất đẳng thức `tin/tout`. Đây cũng là cơ sở để hậu kiểm loại FORWARD và CROSS.
+This yields the `tin/tout` inequality test for ancestors, which also enables post-DFS verification of FORWARD and CROSS edges.
 
-### 11.4. Độ đúng của topo khi không có chu trình
+### 11.4. Correctness of Topological Order When Acyclic
 
-Trong DAG không có cạnh BACK. Với mỗi cạnh TREE hoặc FORWARD, `v` là hậu duệ nên `tout[v]<tout[u]`. Với cạnh CROSS tới BLACK, `v` đã hoàn tất trước khi `u` hoàn tất, nên cũng `tout[v]<tout[u]`. Khi sắp `tout` giảm dần, mọi cạnh đi từ đỉnh đứng trước sang đỉnh đứng sau. Đó chính là điều kiện topo.
+In a DAG, no BACK edges exist. For any TREE or FORWARD edge, `v` is a descendant so `tout[v]<tout[u]`. For any CROSS edge to BLACK, `v` finished before `u` finished, so `tout[v]<tout[u]` holds as well. Sorting by descending `tout` ensures every edge points from an earlier vertex to a later vertex—the topological condition.
 
-## 12. Độ phức tạp và giới hạn của đệ quy Java
+## 12. Complexity and Java Recursion Limits
 
-Ký hiệu `V` là số đỉnh và `E` là **số cạnh có hướng**, tính cả các lần xuất hiện trùng trong danh sách kề:
+Let `V` be the number of vertices and `E` the **number of directed edges**, including duplicates in adjacency lists:
 
-- Mỗi đỉnh được chuyển WHITE→GRAY→BLACK **một lần**.
-- Mỗi danh sách kề được duyệt **một lần**, nên mỗi cạnh được xét **một lần**.
-- Tổng thời gian DFS và phân loại cạnh: **`O(V+E)`**.
-- Mảng màu, `tin`, `tout`, `parent`, danh sách finish và ngăn xếp DFS cần **`O(V)`** chỗ.
-- Ví dụ còn lưu một chuỗi mô tả cho **mỗi cạnh**, nên **`O(E)` bản ghi sự kiện**. Tổng bộ nhớ phụ của **chính chương trình minh họa** là **`O(V+E)`**, chưa kể danh sách kề đầu vào.
-- Nếu chỉ cần phát hiện chu trình hoặc thời điểm, có thể bỏ `edgeEvents` và giữ **`O(V)` bộ nhớ phụ** (không tính biểu diễn đồ thị).
+- Each vertex transitions `WHITE→GRAY→BLACK` **once**.
+- Each adjacency list is scanned **once**, so every edge is checked **once**.
+- Total DFS and edge-classification time: **`O(V+E)`**.
+- Color, `tin`, `tout`, `parent`, finish list, and DFS stack take **`O(V)`** space.
+- The demo also stores a string description per **edge**, taking **`O(E)` event records**. Total auxiliary space of the **demo itself** is **`O(V+E)`**, excluding input adjacency lists.
+- If only cycle detection or timestamps are needed, drop `edgeEvents` and keep **`O(V)` auxiliary space** (excluding graph storage).
 
-### Đệ quy sâu
+### Deep Recursion
 
-Trong đường đi dài `0→1→2→...→(n-1)`, độ sâu đệ quy có thể là `O(V)`. Java có thể ném `StackOverflowError` nếu `V` lớn và giới hạn ngăn xếp JVM không đủ.
+On a long path `0→1→2→...→(n-1)`, recursion depth reaches `O(V)`. Java can throw `StackOverflowError` if `V` is large and JVM stack limits are exceeded.
 
-Có thể chuyển sang **DFS lặp với ngăn xếp các khung (stack frames)**. Nhưng phải lưu **vị trí cạnh kề tiếp theo** cho mỗi khung, không chỉ đẩy các đỉnh:
+You can convert to **iterative DFS with a frame stack**, storing the **next neighbor index** per frame rather than pushing vertices alone:
 
 ```text
 Frame(u, nextNeighborIndex)
 
-Khi đẩy khung mới u:
-    chuyển u thành GRAY
-    gán tin[u] = ++timer
+When pushing new frame u:
+    set u to GRAY
+    assign tin[u] = ++timer
 
-Trong vòng lặp:
-    lấy khung trên cùng (u, nextNeighborIndex)
-    nếu còn cạnh kề:
-        xét đúng cạnh tiếp theo; tăng nextNeighborIndex
-        nếu v WHITE:
-            gán parent[v]=u và đẩy khung v
-        nếu v GRAY/BLACK:
-            phân loại cạnh như DFS đệ quy
-    nếu hết cạnh kề:
-        gán tout[u] = ++timer
-        chuyển u thành BLACK
-        thêm u vào finishOrder
-        pop khung
+In the loop:
+    peek top frame (u, nextNeighborIndex)
+    if neighbors remain:
+        inspect the next edge; increment nextNeighborIndex
+        if v is WHITE:
+            set parent[v]=u and push frame v
+        if v is GRAY/BLACK:
+            classify edge just like recursive DFS
+    if no neighbors remain:
+        assign tout[u] = ++timer
+        set u to BLACK
+        append u to finishOrder
+        pop frame
 ```
 
-Nếu đặt `tout[u]` ngay khi **đưa `u` vào stack** thay vì khi **pop sau khi xử lý xong cạnh kề**, các khoảng sẽ sai, không giữ định lý lồng nhau. Việc dùng stack lặp không tự động bảo đảm thời điểm ra đúng: phải mô phỏng **cả sự kiện vào lẫn ra**.
+Assigning `tout[u]` when **pushing `u` onto the stack** instead of when **popping after all neighbors finish** corrupts intervals and breaks the nesting theorem. Simply using an iterative stack does not automatically yield correct exit times: you must simulate **both entry and exit events**.
 
-## 13. Ứng dụng mở rộng và những điều không nên suy diễn
+## 13. Extended Applications and Inferences to Avoid
 
-### 13.1. Topo và phát hiện chu trình
+### 13.1. Topological Sort and Cycle Detection
 
-Đối với đồ thị có hướng, chỉ cần ba màu là có thể phát hiện chu trình và lấy thứ tự topo bằng đảo danh sách kết thúc. Khi có BACK, dừng hoặc báo không có topo.
+For directed graphs, three colors alone suffice to detect cycles and obtain topological order by reversing finish order. Upon finding a BACK edge, stop or report no topological order exists.
 
-Nếu đồ thị có rất nhiều thành phần, vẫn phải duyệt mọi gốc WHITE. Một DFS bắt đầu từ `0` có thể không chạm tới đỉnh `7`; trả kết quả chỉ cho thành phần của `0` là thiếu.
+If the graph has multiple components, still scan every WHITE root. A DFS starting from `0` may never touch vertex `7`; returning results only for `0`'s component is incomplete.
 
-### 13.2. Kosaraju: thứ tự ra của DFS
+### 13.2. Kosaraju: DFS Exit Order
 
-Trong thuật toán **Kosaraju** tìm các thành phần liên thông mạnh, một lượt DFS ghi **thứ tự kết thúc**; một lượt DFS khác trên **đồ thị đảo chiều** hoặc theo phiên bản tương đương sử dụng thứ tự thích hợp để gom SCC.
+In **Kosaraju's** strongly connected components algorithm, one DFS pass records **finish order**; a second DFS pass on the **transposed graph** (or equivalent formulation) uses the appropriate order to collect SCCs.
 
-Cần hiểu chính xác **đồ thị nào được duyệt trước**, **đồ thị nào bị đảo cạnh**, và **thứ tự gốc** khi học thuật toán đó. Biết `tout` là nền tảng, nhưng chỉ có `tin/tout` của một DFS thông thường chưa tự nó xác định tất cả SCC.
+Understand precisely **which graph is traversed first**, **which graph has edges reversed**, and **the root order** when studying that algorithm. Knowing `tout` is foundational, yet `tin/tout` from a single standard DFS does not by itself identify all SCCs.
 
-### 13.3. Cầu, đỉnh khớp và `low[]` của đồ thị vô hướng
+### 13.3. Bridges, Articulation Points, and `low[]` in Undirected Graphs
 
-Trong đồ thị **vô hướng**, thời điểm vào `tin[u]` kết hợp với `low[u]` giúp tìm:
+In **undirected** graphs, entry times `tin[u]` combined with `low[u]` find:
 
-- **Cầu (bridge):** một cạnh TREE `(u,v)`, với `u` là cha của `v`, là cầu nếu `low[v]>tin[u]`.
-- **Đỉnh khớp (articulation point):** có điều kiện riêng cho gốc DFS và cho đỉnh không phải gốc, dựa vào các giá trị `low` của con.
+- **Bridges:** a TREE edge `(u,v)`, with `u` as `v`'s parent, is a bridge iff `low[v]>tin[u]`.
+- **Articulation points:** separate conditions apply to the DFS root and non-root vertices based on children's `low` values.
 
-Khái niệm `low[u]` ở đây tóm tắt thời điểm vào nhỏ nhất mà cây con có thể tiếp cận qua đường đi TREE xuống dưới và nhiều nhất một cạnh BACK phù hợp. Nó **không** phải `tout[u]` và không phải giá trị nhỏ nhất của tất cả `tin` của mọi đỉnh reachable trong toàn đồ thị.
+Here `low[u]` summarizes the minimum discovery time reachable from `u`'s subtree via downward TREE paths and at most one suitable BACK edge. It is **not** `tout[u]` and not the minimum `tin` across all globally reachable vertices.
 
-Nếu có cạnh song song, phải bỏ **đúng cạnh TREE đã dùng để vào đỉnh con**, theo **ID cạnh**, chứ không bỏ mọi cạnh tới đỉnh cha; nếu không, thuật toán tìm cầu có thể báo sai.
+If parallel edges exist, skip **only the exact TREE edge used to enter the child**, by **edge ID**, rather than skipping all edges to the parent vertex; otherwise bridge detection reports false positives.
 
-### 13.4. Cạnh FORWARD/CROSS trong đồ thị có hướng không có nghĩa giống cạnh vô hướng
+### 13.4. FORWARD/CROSS Edges in Directed Graphs Differ from Undirected Edges
 
-Một cạnh CROSS trong đồ thị có hướng **không nhất thiết chỉ nối hai thành phần liên thông khác nhau**; nó có thể nối hai nhánh thuộc cùng một cây DFS. Một cạnh FORWARD vẫn là cạnh thật của đồ thị, dù không nằm trong cây DFS.
+A CROSS edge in a directed graph **does not necessarily connect two different connected components**; it can join two branches inside the same DFS tree. A FORWARD edge is still a real edge of the graph even though it lies outside the DFS tree.
 
-Phân loại cạnh mô tả **quan hệ với rừng DFS đã tạo**. Nó không đơn độc kết luận cạnh đó có thuộc chu trình nào, có phải cầu, hay có thể bỏ khỏi đồ thị mà không đổi reachability. Muốn kết luận cần chứng minh bổ sung cho đúng bài toán.
+Edge classification describes **relations with respect to the constructed DFS forest**. By itself, it does not determine whether an edge belongs to a cycle, is a bridge, or can be removed without changing reachability. Drawing such conclusions requires proofs tailored to the specific problem.
 
-### 13.5. Không nhầm DFS với Euler tour có một mốc vào
+### 13.5. Do Not Confuse DFS with Single-Timestamp Euler Tours
 
-Một số thuật toán cây dùng kỹ thuật **Euler tour** với biến `timer` tăng **chỉ khi vào đỉnh**, đặt `tin[u]` khi vào và `tout[u]` sau khi duyệt xong nhưng không nhất thiết tăng đồng hồ lúc ra. Khi ấy khoảng `[tin[u],tout[u]]` thường biểu diễn một đoạn liên tiếp của thứ tự vào và cần dùng điều kiện theo quy ước riêng.
+Some tree algorithms use an **Euler tour** where `timer` increments **only on entry**, setting `tin[u]` on entry and `tout[u]` after scanning children without incrementing the clock on exit. Then `[tin[u],tout[u]]` represents a contiguous range in entry order and uses different inequality rules.
 
-Trong bài này, `timer` tăng **hai lần trên mỗi đỉnh**, cả lúc vào và ra. Không được lấy mã/định lý dùng quy ước một đồng hồ chỉ tăng khi vào rồi áp thẳng vào một định dạng thời gian khác mà không kiểm tra dấu so sánh.
+In this lesson, `timer` increments **twice per vertex**, at both entry and exit. Never copy code or theorems assuming an entry-only clock straight onto this two-clock format without checking comparison operators.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ dùng `visited[]` boolean | Không phân biệt GRAY với BLACK; dễ nhận nhầm chu trình | Dùng ba màu hoặc `inRecursionStack[]` |
-| Gán `tout[u]` ngay khi vào `u` | Không phản ánh lúc con đã xong, hỏng định lý khoảng lồng nhau | Chỉ gán `tout` **sau** toàn bộ cạnh kề |
-| Reset `timer` mỗi cây DFS | Các khoảng của nhiều cây bị trùng | Dùng một đồng hồ cho cả rừng |
-| Chỉ DFS từ đỉnh `0` | Bỏ sót thành phần không tới được từ `0` | Vòng ngoài qua mọi đỉnh WHITE |
-| Nhầm BLACK thành GRAY | Gọi CROSS/FORWARD là BACK; báo chu trình giả | GRAY là trên stack hiện tại; BLACK đã hoàn tất |
-| Mọi cạnh tới “đã thăm” đều báo chu trình có hướng | DAG cũng có FORWARD/CROSS | Chỉ báo chu trình khi cạnh tới GRAY |
-| Dùng `tin[v]>tin[u]` để quyết định BACK | Sai vì BACK đi tới tổ tiên có `tin` nhỏ hơn | Dùng **màu GRAY** tại lúc quét |
-| Thấy `tin[u]<tin[v]` là gán FORWARD ngay | Có thể là TREE | Kiểm tra WHITE trước, chỉ FORWARD khi `v` BLACK |
-| Thấy `parent[v]=u` là mọi cạnh `u\to v` đều TREE | Cạnh song song còn lại có thể FORWARD | Phân loại **từng cạnh tại lúc quét** |
-| Quên self-loop `u\to u` | Bỏ chu trình độ dài 1 | GRAY ở chính `u` ⇒ BACK |
-| Dùng quy tắc “bỏ cạnh về cha” của vô hướng cho đồ thị có hướng | Bỏ mất một cạnh ngược thật và chu trình | Đồ thị có hướng **không** bỏ cạnh về cha |
-| Trong đa đồ thị vô hướng bỏ mọi cạnh tới đỉnh cha | Mất cạnh song song và có thể báo sai cầu/chu trình | Dùng **ID cạnh vật lý** |
-| Dùng hai mục kề của một cạnh vô hướng như hai cạnh hướng độc lập | Đếm bản sao chiều ngược thành cạnh BACK giả | Phân loại **mỗi cạnh vật lý một lần** |
-| Đảo finish order để xuất topo dù có BACK | Tạo thứ tự không phải topo | Chỉ xuất topo nếu **không có chu trình** |
-| Gọi CROSS là “cạnh giữa hai thành phần” | Có thể là giữa hai nhánh trong cùng một cây | Dựa trên khoảng DFS thay vì tên gọi trực giác |
-| Cho rằng `tin/tout` xác định reachability | Tổ tiên DFS không tương đương đường đi có hướng | Phân biệt DFS tree và toàn đồ thị |
-| Không kiểm tra ID đỉnh trong danh sách kề | Truy cập mảng ngoài phạm vi | Validate `0<=v<n` |
-| Chuyển DFS sang stack lặp nhưng không lưu trạng thái cạnh kế tiếp | Gán `tout` sai, mất thứ tự sự kiện | Dùng stack frame `(u,nextNeighborIndex)` |
-| Dùng `int timer` cho đồ thị có `V` vượt giới hạn kiểu số | Có thể tràn, đảo thứ tự thời gian | Giới hạn `V` khả thi hoặc dùng `long` cho mốc thời gian |
-| In mảng `tin/tout` rồi coi là kết quả độc lập thứ tự kề | Các thời điểm thay đổi khi thứ tự kề thay đổi | Chốt thứ tự kề/gốc trong ví dụ và kiểm thử |
+| Using only boolean `visited[]` | Cannot separate GRAY from BLACK; false cycles | Use three colors or `inRecursionStack[]` |
+| Setting `tout[u]` upon entering `u` | Fails to reflect child completion, breaks nesting theorem | Assign `tout` **after** all adjacent edges |
+| Resetting `timer` per DFS tree | Intervals from multiple trees overlap | Share one clock across the entire forest |
+| Running DFS only from vertex `0` | Misses components unreachable from `0` | Outer loop over all WHITE vertices |
+| Confusing BLACK with GRAY | Calls CROSS/FORWARD a BACK edge; false cycles | GRAY is on current stack; BLACK is finished |
+| Reporting a directed cycle on any "visited" target | DAGs also contain FORWARD/CROSS edges | Report cycles only on edges to GRAY |
+| Using `tin[v]>tin[u]` to test BACK | Wrong because BACK points to an ancestor with smaller `tin` | Check **GRAY color** at scan time |
+| Assigning FORWARD immediately when `tin[u]<tin[v]` | Could be TREE | Check WHITE first; FORWARD only when `v` is BLACK |
+| Treating every `u\to v` with `parent[v]=u` as TREE | Parallel edges may be FORWARD | Classify **each edge at scan time** |
+| Forgetting self-loop `u\to u` | Misses length-1 cycle | `u` itself is GRAY ⇒ BACK |
+| Using undirected "skip parent edge" on directed graphs | Drops real reverse edges and misses cycles | Directed graphs **never** skip parent edges |
+| In undirected multigraphs, skipping all edges to parent vertex | Drops parallel edges and misreports bridges/cycles | Use **physical edge IDs** |
+| Treating both adjacency entries of an undirected edge as independent directed edges | Counts reverse entry as fake BACK edge | Classify **each physical edge once** |
+| Reversing finish order for topo even when BACK exists | Produces invalid non-topological order | Emit topo only when **acyclic** |
+| Calling CROSS an "edge between two components" | Can connect two branches in the same tree | Rely on DFS intervals rather than intuitive names |
+| Thinking `tin/tout` determines reachability | DFS ancestry is not equivalent to directed paths | Distinguish the DFS tree from the whole graph |
+| Not validating vertex IDs in adjacency lists | Out-of-bounds array access | Validate `0<=v<n` |
+| Converting DFS to iterative stack without storing next-edge index | Wrong `tout`, scrambled event order | Use `(u,nextNeighborIndex)` frames |
+| Using `int timer` for huge `V` overflowing 32-bit int | Overflow reverses timestamp comparisons | Bound feasible `V` or use `long` timestamps |
+| Assuming `tin/tout` are independent of neighbor order | Timestamps shift when neighbor order changes | Fix neighbor/root order in examples and tests |
 
-## 15. Cách kiểm thử đúng thời điểm và phân loại cạnh
+## 15. How to Test Timestamps and Edge Classification Properly
 
-### 15.1. Kiểm tra cấu trúc thời điểm
+### 15.1. Structural Timestamp Checks
 
-Sau khi DFS hoàn tất với `n` đỉnh:
+After DFS finishes on `n` vertices:
 
-1. Mỗi đỉnh có đúng một `tin[u]` và một `tout[u]`.
-2. Nếu dùng đồng hồ tăng khi vào/ra từ `0`, tất cả các số **`1..2n` xuất hiện đúng một lần**.
-3. `tin[u]<tout[u]` cho mọi `u`.
-4. Nếu `parent[v]=u`, phải có `tin[u]<tin[v]<tout[v]<tout[u]`.
-5. Với mọi cặp đỉnh phân biệt, các khoảng **lồng hoàn toàn hoặc rời nhau**; không cắt nhau một phần.
-6. Số cạnh TREE bằng `n` trừ số gốc DFS.
+1. Every vertex has one `tin[u]` and one `tout[u]`.
+2. Using a clock incremented from `0` on entry and exit, **`1..2n` each appear exactly once**.
+3. `tin[u]<tout[u]` for every `u`.
+4. Whenever `parent[v]=u`, `tin[u]<tin[v]<tout[v]<tout[u]` holds.
+5. For every pair of distinct vertices, intervals are **completely nested or disjoint**; never partially overlapping.
+6. The number of TREE edges equals `n` minus the number of DFS roots.
 
-### 15.2. Kiểm tra cạnh và chu trình
+### 15.2. Edge and Cycle Checks
 
-- Tổng số sự kiện cạnh đúng bằng tổng độ dài các danh sách kề, **kể cả cạnh song song**.
-- TREE luôn đi tới một đỉnh được phát hiện mới.
-- BACK nối một đỉnh tới tổ tiên GRAY tại thời điểm xét; khi DFS hoàn tất, khoảng của tổ tiên bao trùm khoảng của đỉnh nguồn (self-loop được cho phép).
-- FORWARD nối tổ tiên thật sự tới hậu duệ, nhưng cạnh này không trực tiếp tạo lần phát hiện đỉnh đích.
-- CROSS có các khoảng rời nhau.
-- So kết quả **có chu trình** với một thuật toán độc lập: **Kahn topological sort** dựa trên indegree. Nếu Kahn không lấy được đủ `n` đỉnh, đồ thị có chu trình; kết quả phải khớp với việc DFS có BACK.
-- Nếu không có chu trình, kiểm tra mọi cạnh `u\to v` có `pos[u]<pos[v]` trong thứ tự topo trả về.
+- Total edge events equal total length of all adjacency lists, **including parallel edges**.
+- TREE always goes to a newly discovered vertex.
+- BACK connects a vertex to a GRAY ancestor at scan time; when DFS finishes, the ancestor's interval encloses the source's interval (self-loops allowed).
+- FORWARD connects a proper ancestor to a descendant without being the edge that discovered the target.
+- CROSS has disjoint intervals.
+- Cross-check **`hasCycle`** against an independent algorithm: **Kahn's indegree topological sort**. If Kahn cannot peel all `n` vertices, the graph has a cycle; this must match DFS finding at least one BACK edge.
+- If acyclic, verify every edge `u\to v` satisfies `pos[u]<pos[v]` in the returned topological order.
 
-### 15.3. Các ca biên nên thử
+### 15.3. Edge Cases to Test
 
 ```text
-Đồ thị rỗng: n=0
-Một đỉnh không có cạnh: n=1, adj[0]=[]
-Một self-loop: n=1, adj[0]=[0]
-Hai đỉnh có cạnh qua lại: 0->1, 1->0
-Hai cạnh song song: 0->1, 0->1
-Đồ thị dây dài: 0->1->2->...->(n-1)
-DAG hình thoi: 0->1, 0->2, 1->3, 2->3
-Nhiều thành phần: các đỉnh/nhóm không nối từ gốc 0
-Đồ thị dày: nhiều cạnh để kiểm tra đủ TREE/BACK/FORWARD/CROSS
-Đồ thị vô hướng có hai cạnh song song: phải dùng edge ID
+Empty graph: n=0
+Single vertex, no edges: n=1, adj[0]=[]
+Single self-loop: n=1, adj[0]=[0]
+Two-vertex bidirectional cycle: 0->1, 1->0
+Two parallel edges: 0->1, 0->1
+Long chain: 0->1->2->...->(n-1)
+Diamond DAG: 0->1, 0->2, 1->3, 2->3
+Multiple components: vertices/groups unreachable from root 0
+Dense graph: enough edges to exercise all four types TREE/BACK/FORWARD/CROSS
+Undirected graph with two parallel edges: must use edge IDs
 ```
 
-Khi kiểm thử ngẫu nhiên, giữ **seed** và **thứ tự danh sách kề** cố định để có thể tái lập chính xác thời điểm và loại cạnh. Khi thấy sai khác, in cả `tin`, `tout`, `parent`, màu tại lúc xét cạnh và danh sách sự kiện cạnh.
+During randomized testing, keep **seed** and **adjacency list order** fixed so timestamps and edge types are exactly reproducible. When debugging mismatches, print `tin`, `tout`, `parent`, target color at scan time, and the full edge-event trace.
 
-**Lưu ý:** không bắt buộc hai cách cài DFS dùng thứ tự kề khác nhau trả **cùng thời điểm hoặc loại cạnh**. Hãy so các bất biến và kết quả không phụ thuộc thứ tự như **có chu trình hay không**, hoặc cùng một thứ tự vào/cạnh nếu đang đối chiếu chi tiết.
+**Note:** two DFS implementations using different neighbor orders are not required to produce **identical timestamps or edge classifications**. Compare order-independent invariants such as **cycle existence**, or match both input/neighbor orders when comparing details.
 
-## 16. Bài tập tự luyện
+## 16. Practice Exercises
 
-**Bài 1 — Thời gian của dây DFS.** Với `0\to1\to2`, bắt đầu từ `0`, đồng hồ tăng khi vào và ra, hãy tính `tin/tout`.
+**Exercise 1 — Chain Timestamps.** Given `0\to1\to2`, starting at `0` with clock incremented on entry and exit, compute `tin/tout`.
 
-*Đáp án:* `tin=[1,2,3]`, `tout=[6,5,4]`.
+*Answer:* `tin=[1,2,3]`, `tout=[6,5,4]`.
 
-**Bài 2 — Tổ tiên.** Nếu `I(1)=[2,7]` và `I(3)=[4,5]`, đỉnh `1` có là tổ tiên DFS của `3` không?
+**Exercise 2 — Ancestor Check.** If `I(1)=[2,7]` and `I(3)=[4,5]`, is vertex `1` a DFS ancestor of `3`?
 
-*Đáp án:* có, vì `2<4<5<7`.
+*Answer:* yes, because `2<4<5<7`.
 
-**Bài 3 — Cạnh cây và xuôi.** Đồ thị có `0\to1`, `1\to2`, `0\to2` và xét cạnh `0\to1` trước. Loại của ba cạnh?
+**Exercise 3 — Tree and Forward Edges.** A graph has `0\to1`, `1\to2`, `0\to2` and scans `0\to1` first. Classify the three edges.
 
-*Đáp án:* `0\to1` TREE, `1\to2` TREE, `0\to2` FORWARD.
+*Answer:* `0\to1` TREE, `1\to2` TREE, `0\to2` FORWARD.
 
-**Bài 4 — Cạnh ngang.** Trong DAG `0\to1\to3` và `0\to2\to3`, sau khi nhánh `1\to3` hoàn tất, loại cạnh `2\to3` là gì?
+**Exercise 4 — Cross Edge.** In DAG `0\to1\to3` and `0\to2\to3`, after branch `1\to3` finishes, what type is `2\to3`?
 
-*Đáp án:* CROSS, vì `3` BLACK và không nằm trong cây con DFS của `2`.
+*Answer:* CROSS, because `3` is BLACK and not in `2`'s DFS subtree.
 
-**Bài 5 — Chu trình.** Khi đang ở `6`, cạnh `6\to4` gặp `4` GRAY. Ta biết chắc điều gì?
+**Exercise 5 — Cycle.** While at `6`, edge `6\to4` sees `4` GRAY. What do we know for sure?
 
-*Đáp án:* đây là BACK và có chu trình có hướng: đường TREE từ `4` xuống `6` cộng cạnh `6\to4`.
+*Answer:* it is BACK and a directed cycle exists: the TREE path from `4` down to `6` plus edge `6\to4`.
 
-**Bài 6 — Một đỉnh tự trỏ.** Đồ thị `adj[0]=[0]` có chu trình không? Loại cạnh?
+**Exercise 6 — Self-Looping Vertex.** Does `adj[0]=[0]` have a cycle? What edge type is it?
 
-*Đáp án:* có chu trình độ dài `1`; `0\to0` là BACK.
+*Answer:* yes, a length-`1` cycle; `0\to0` is BACK.
 
-**Bài 7 — Rừng DFS.** Với bảng thời điểm ở phần 6, đỉnh `7` có thuộc cây con DFS của `0` không?
+**Exercise 7 — DFS Forest.** In Section 6's timestamp table, does vertex `7` belong to `0`'s DFS subtree?
 
-*Đáp án:* không. `I(0)=[1,14]` và `I(7)=[15,16]` rời nhau; `7` là gốc khác.
+*Answer:* no. `I(0)=[1,14]` and `I(7)=[15,16]` are disjoint; `7` is another root.
 
-**Bài 8 — Đảo thứ tự ra.** Với DAG ở phần 8, `finishOrder=[3,1,2,0,4]`. Thứ tự topo là gì?
+**Exercise 8 — Reversing Exit Order.** In Section 8's DAG, `finishOrder=[3,1,2,0,4]`. What is the topological order?
 
-*Đáp án:* `[4,0,2,1,3]`, vì đảo thứ tự kết thúc và đồ thị không có BACK.
+*Answer:* `[4,0,2,1,3]`, obtained by reversing finish order since the graph has no BACK edges.
 
-**Bài 9 — Song song trong đồ thị có hướng.** Có hai cạnh `0\to1`, quét liên tiếp theo DFS từ `0`. Cạnh thứ nhất TREE; cạnh thứ hai nhất thiết TREE không?
+**Exercise 9 — Parallel Edges in Directed Graphs.** Two edges `0\to1` are scanned consecutively in DFS from `0`. The first is TREE; must the second also be TREE?
 
-*Đáp án:* không. Sau cạnh đầu và lời gọi `dfs(1)` trở về, `1` đã BLACK và là hậu duệ `0`, nên cạnh còn lại là FORWARD.
+*Answer:* no. After the first edge and `dfs(1)` returns, `1` is already BLACK and a descendant of `0`, so the second edge is FORWARD.
 
-**Bài 10 — Vô hướng và cạnh về cha.** Đồ thị vô hướng chỉ có `0--1`. Khi DFS từ `0` sang `1`, vì sao bản ghi kề từ `1` về `0` không chứng minh chu trình?
+**Exercise 10 — Undirected Graph and Parent Edge.** An undirected graph has only `0--1`. When DFS goes from `0` to `1`, why doesn't the adjacency entry from `1` back to `0` prove a cycle?
 
-*Đáp án:* đó là **cùng cạnh vật lý** đã dùng để phát hiện `1`. Phải bỏ qua nó khi phân loại chu trình vô hướng; với cạnh song song phải phân biệt theo ID.
+*Answer:* it is the **same physical edge** used to discover `1`. You must skip it when checking undirected cycles; with parallel edges, distinguish by edge ID.
 
-**Bài 11 — Kiểm tra chu trình độc lập.** Viết một hàm Kahn lấy indegree, liên tục bỏ đỉnh indegree `0` và giảm indegree các đỉnh kề. Khi nào đồ thị có chu trình?
+**Exercise 11 — Independent Cycle Check.** Write Kahn's algorithm computing indegrees, repeatedly removing indegree-`0` vertices and decrementing neighbors' indegrees. When does a cycle exist?
 
-*Đáp án:* nếu số đỉnh lấy ra **nhỏ hơn `n`**, còn một phần đồ thị có chu trình, tương ứng DFS phải có ít nhất một BACK.
+*Answer:* if fewer than **`n`** vertices are removed, part of the graph contains a cycle, matching DFS having at least one BACK edge.
 
-**Bài 12 — Vào–ra khi không dùng đệ quy.** Thiết kế một stack frame giữ đỉnh và chỉ số cạnh kề tiếp theo. Khi nào gán `tout[u]`?
+**Exercise 12 — Entry–Exit Without Recursion.** Design a stack frame holding a vertex and next neighbor index. When is `tout[u]` assigned?
 
-*Đáp án:* chỉ khi frame của `u` không còn cạnh kề cần xét, ngay trước khi pop khỏi stack.
+*Answer:* only when `u`'s frame has no remaining neighbors to inspect, right before popping from the stack.
 
-**Bài 13 — Phân biệt reachability và tổ tiên.** Nếu có cạnh CROSS `u\to v`, `u` có đường đi tới `v` không? Có bắt buộc `u` là tổ tiên DFS của `v` không?
+**Exercise 13 — Reachability vs. Ancestry.** If a CROSS edge `u\to v` exists, does `u` have a path to `v`? Must `u` be a DFS ancestor of `v`?
 
-*Đáp án:* có đường đi trực tiếp `u\to v`, nhưng `u` **không** là tổ tiên DFS của `v` vì khoảng hai đỉnh rời nhau. Điều này cho thấy reachability không đồng nhất với tổ tiên của rừng DFS.
+*Answer:* there is a direct path `u\to v`, yet `u` is **not** a DFS ancestor of `v` because their intervals are disjoint. This shows reachability is not equivalent to DFS-forest ancestry.
 
-## Ghi nhớ
+## Key Takeaways
 
-**DFS với ba màu** và đồng hồ tăng ở **lúc vào lẫn lúc ra** cho cặp `tin[u],tout[u]`. Một đỉnh `u` là tổ tiên DFS của `v` (kể cả chính nó) khi `tin[u]\le tin[v]` và `tout[v]\le tout[u]`. Các khoảng thời gian của hai đỉnh phân biệt **lồng nhau hoàn toàn hoặc rời nhau**.
+**Three-color DFS** with a clock incremented at **both entry and exit** produces `tin[u],tout[u]`. Vertex `u` is a DFS ancestor of `v` (including itself) iff `tin[u]\le tin[v]` and `tout[v]\le tout[u]`. Intervals of any two distinct vertices are **completely nested or disjoint**.
 
-Khi quét **cạnh có hướng `u\to v`**:
+When scanning **directed edge `u\to v`**:
 
-- `v` **WHITE** ⇒ **TREE** (phát hiện đỉnh).
-- `v` **GRAY** ⇒ **BACK** (về tổ tiên, có chu trình).
-- `v` **BLACK** và `tin[u]<tin[v]` ⇒ **FORWARD**.
-- `v` **BLACK** và `tin[u]>tin[v]` ⇒ **CROSS**.
+- `v` **WHITE** ⇒ **TREE** (discovers vertex).
+- `v` **GRAY** ⇒ **BACK** (to ancestor, cycle exists).
+- `v` **BLACK** and `tin[u]<tin[v]` ⇒ **FORWARD**.
+- `v` **BLACK** and `tin[u]>tin[v]` ⇒ **CROSS**.
 
-Có **BACK khi và chỉ khi đồ thị có chu trình có hướng**. Nếu không có BACK, đảo danh sách thời điểm ra cho một **thứ tự topo**. Đối với **đồ thị vô hướng**, hai bản ghi kề của cùng cạnh phải được xử lý như **một cạnh vật lý**; với đa đồ thị hãy dùng **ID cạnh** để không bỏ nhầm cạnh song song.
+A **BACK edge exists if and only if the directed graph has a directed cycle**. Without BACK edges, reversing finish order yields a **topological order**. In **undirected graphs**, both adjacency entries of an edge must be treated as **one physical edge**; in multigraphs, use **edge IDs** so parallel edges are never skipped by mistake.
 
-Toàn bộ DFS chạy trong **`O(V+E)`** thời gian. Quan trọng hơn việc nhớ tên bốn loại cạnh là hiểu **màu tại đúng lúc quét**, **cách thời điểm lồng nhau**, và **sự khác nhau giữa cạnh có hướng và vô hướng**.
+Full DFS runs in **`O(V+E)`** time. More important than memorizing the four edge names is understanding **target color at scan time**, **how intervals nest**, and **the difference between directed and undirected edges**.

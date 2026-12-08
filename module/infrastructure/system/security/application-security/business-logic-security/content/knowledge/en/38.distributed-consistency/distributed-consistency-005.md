@@ -1,43 +1,43 @@
-# Compensation action: hành động bù trong quy trình nghiệp vụ phân tán
+# Compensation action: compensating actions in distributed business workflows
 
-## 1. Khi nhiều transaction cục bộ không thể rollback cùng nhau
+## 1. When multiple local transactions cannot roll back together
 
-Một quy trình đặt hàng có thể đi qua nhiều dịch vụ: đơn hàng, kho, thanh toán và giao vận. Mỗi dịch vụ commit dữ liệu của mình trong một transaction riêng. Nếu bước cuối thất bại, transaction đã commit ở những dịch vụ trước không tự rollback theo.
+An ordering workflow may span multiple services: order, inventory, payment, and shipping. Each service commits its data in a separate transaction. If the final step fails, transactions already committed in earlier services do not automatically roll back with it.
 
-Ví dụ, hệ thống đã giữ hai sản phẩm và thu 600.000 đồng, nhưng giao vận xác nhận từ chối tạo chuyến giao. Muốn hủy đơn đúng quy tắc, hệ thống cần xử lý khoản tiền đã thu và phần tồn kho đã giữ.
+For example, the system has held two products and captured 600,000 VND, yet shipping confirms it rejects creating a shipment. To cancel the order properly under business rules, the system must handle the captured funds and the held inventory.
 
-**Compensation action là một thao tác nghiệp vụ mới nhằm xử lý hoặc bù lại tác động của một thao tác trước đó đã xảy ra.** Hoàn tiền cho khoản đã thu và nhả một reservation còn hiệu lực là hai ví dụ. Hành động bù có transaction, điều kiện, quyền thực hiện và khả năng thất bại riêng.
+**A compensation action is a new business operation intended to settle or offset the effect of an earlier operation that already occurred.** Refunding captured funds and releasing an active reservation are two examples. A compensating action has its own transaction, preconditions, execution permissions, and failure modes.
 
-Trong Business Logic Security, đường bù cũng là bề mặt bị lạm dụng. Kẻ tấn công có thể yêu cầu hoàn tiền hai lần, nhả tồn kho đã dùng, đổi người nhận tiền hoặc lợi dụng timeout để kích hoạt bù cho một thao tác vẫn đang tiếp tục.
+In Business Logic Security, the compensation path is also an attack surface. Attackers may request a refund twice, release already-consumed inventory, change the payout recipient, or exploit timeouts to trigger compensation for an operation that is still proceeding.
 
-Vì vậy, chủ đề Distributed Consistency cần được tiếp cận bằng business invariants, state machine, quyền theo đối tượng, transaction cục bộ và idempotency. Mục tiêu là đưa quy trình về trạng thái hợp lệ hoặc một trạng thái ngoại lệ được quản lý rõ ràng, không chỉ gọi các hàm có tên “undo”.
+Therefore, Distributed Consistency must be approached through business invariants, state machines, object-level authorization, local transactions, and idempotency. The goal is to bring the workflow to a valid state or an explicitly managed exception state, not merely invoke functions named "undo."
 
-## 2. Phân biệt compensation với rollback và retry
+## 2. Distinguishing compensation from rollback and retry
 
-| Khái niệm | Ý nghĩa | Giới hạn |
+| Concept | Meaning | Limitations |
 |---|---|---|
-| Rollback transaction | Hủy những thay đổi chưa commit trong phạm vi transaction được quản lý | Không thu hồi một khoản tiền mà hệ thống ngoài đã xử lý |
-| Retry thao tác tiến | Thử lại cùng ý định để hoàn thành bước còn thiếu hoặc lấy kết quả | Không được tạo tác động mới cho mỗi lần thử |
-| Compensation action | Tạo một tác động nghiệp vụ mới để xử lý tác động đã có | Có thể thất bại, cần điều kiện hiện tại và không luôn khôi phục nguyên trạng |
-| Đối soát | Xác định sự thật khi trạng thái các bên chưa khớp hoặc kết quả chưa rõ | Không tự thực hiện thay mọi hành động sửa sai |
+| Transaction rollback | Cancels uncommitted changes within a managed transaction scope | Does not recover money already processed by an external system |
+| Forward operation retry | Retries the same intent to finish a missing step or fetch the outcome | Must not create a new side effect per attempt |
+| Compensation action | Creates a new business effect to handle an existing effect | Can fail, depends on current preconditions, and does not always restore original state |
+| Reconciliation | Determines ground truth when party states mismatch or outcomes are unknown | Does not automatically execute all corrective actions |
 
-Nếu transaction cộng ví chưa commit và đã rollback, không có khoản cộng ví đó để phải tạo một khoản trừ bù. Nếu khoản thu ở cổng thanh toán đã thành công, rollback cơ sở dữ liệu nội bộ không làm khách hàng nhận lại tiền; cần một luồng hoàn tiền hợp lệ.
+If a wallet-credit transaction did not commit and rolled back, there is no wallet credit requiring a compensating debit. If a capture at the payment gateway succeeded, rolling back an internal database does not return funds to the customer; a valid refund flow is needed.
 
-Compensation không nhất thiết là phép đảo toán học. Một khoản thu và một khoản hoàn có thể có thời điểm, phí và điều kiện xử lý khác nhau. Email đã gửi không thể “chưa từng được gửi”; hàng đã giao không trở về kho chỉ bằng cách tăng bộ đếm. Tác động không thể đảo trực tiếp có thể cần quy trình trả hàng, điều chỉnh hoặc xử lý ngoại lệ.
+Compensation is not necessarily a mathematical inverse. A capture and a refund may differ in timing, fees, and processing conditions. An already-sent email cannot be "unsent"; shipped goods do not return to the warehouse merely by incrementing a counter. Effects that cannot be directly reversed may require return workflows, adjustments, or exception handling.
 
-Không xóa lịch sử tác động gốc để giả vờ nó chưa xảy ra. Dữ liệu bù nên tham chiếu được tác động gốc, nguyên nhân và chủ thể hoặc chính sách đã cho phép bù.
+Do not erase original effect history to pretend it never happened. Compensation records should reference the original effect, reason, and the principal or policy that authorized compensation.
 
-## 3. Ví dụ xuyên suốt: hủy đơn sau khi giao vận từ chối
+## 3. Running example: cancelling an order after shipping rejects
 
-Quy trình giả định:
+Hypothetical workflow:
 
-1. Order Service tạo đơn `ord_77`, chốt tổng tiền 600.000 đồng.
-2. Inventory Service tạo reservation `res_77` cho hai sản phẩm.
-3. Payment Service thu tiền, ghi nhận khoản thanh toán `pay_77`.
-4. Shipping Service từ chối bước giao vận với kết quả xác định theo hợp đồng.
-5. Bộ điều phối bắt đầu kế hoạch hủy và bù `cp_77`.
+1. Order Service creates order `ord_77`, finalizing total amount 600,000 VND.
+2. Inventory Service creates reservation `res_77` for two products.
+3. Payment Service captures funds, recording payment `pay_77`.
+4. Shipping Service rejects the shipping step with a definitive contractual outcome.
+5. The coordinator initiates cancellation and compensation plan `cp_77`.
 
-Trong kịch bản chính, đã có bằng chứng bước giao vận bị từ chối và không có chuyến giao cần giữ lại. Nếu chỉ timeout, cần phân giải trạng thái giao vận trước hoặc xử lý theo một chính sách rủi ro được phê duyệt; không được tự đồng nhất timeout với từ chối.
+In the main scenario, there is evidence that the shipping step was rejected and no shipment needs to be kept. If it only timed out, shipping status must be resolved first or handled under an approved risk policy; never equate a timeout with a rejection.
 
 ```mermaid
 sequenceDiagram
@@ -45,73 +45,73 @@ sequenceDiagram
     participant I as Inventory
     participant P as Payment
     participant S as Shipping
-    O->>I: Giữ hàng, reservation res_77
+    O->>I: Hold stock, reservation res_77
     I-->>O: HELD
-    O->>P: Thu tiền cho ord_77
-    P-->>O: pay_77 đã thu thành công
-    O->>S: Tạo giao vận
-    S-->>O: Từ chối xác định
-    O->>O: Chốt kế hoạch hủy cp_77
-    O->>I: Bù: nhả res_77 nếu còn HELD
-    I-->>O: Kết quả nhả giữ chỗ
-    O->>P: Bù: hoàn khoản thuộc pay_77
-    P-->>O: Kết quả hoặc trạng thái đang hoàn
-    O->>O: Hoàn tất hủy khi đủ nghĩa vụ đã được xác nhận
+    O->>P: Capture funds for ord_77
+    P-->>O: pay_77 captured successfully
+    O->>S: Create shipment
+    S-->>O: Definitive rejection
+    O->>O: Finalize cancellation plan cp_77
+    O->>I: Compensate: release res_77 if still HELD
+    I-->>O: Hold-release outcome
+    O->>P: Compensate: refund amount belonging to pay_77
+    P-->>O: Outcome or refund-pending status
+    O->>O: Complete cancellation once required obligations are confirmed
 ```
 
-Thứ tự nhả giữ chỗ rồi hoàn tiền trong sơ đồ chỉ minh họa một kế hoạch. Thiết kế thực tế phải xét phụ thuộc và chính sách: có thể cần xác nhận hủy giao vận trước, hoặc ưu tiên hoàn tiền theo cam kết khách hàng. Không có quy tắc phổ quát rằng luôn gọi bù ngược thứ tự là an toàn.
+The order of releasing holds before refunding in the diagram merely illustrates one plan. Real designs must consider dependencies and policy: confirming shipment cancellation first may be required, or prioritizing customer refunds per SLA. There is no universal rule that compensating in reverse order is always safe.
 
-Nếu hai hành động độc lập theo invariant đã thiết kế, có thể xử lý song song. Nếu một hành động phụ thuộc kết quả của hành động khác, kế hoạch phải giữ quan hệ đó, kể cả qua retry.
+If two actions are independent under the designed invariants, they may run in parallel. If one action depends on the outcome of another, the plan must preserve that dependency, including across retries.
 
-## 4. Viết quy tắc trước khi viết hàm bù
+## 4. Write invariants before writing compensation functions
 
-Với ví dụ trên, các invariant quan trọng gồm:
+For the example above, key invariants include:
 
 ```text
-Tiền hoàn thành công + hạn mức đang giữ cho các lệnh hoàn chưa rõ kết quả
-    <= số tiền thực sự được phép hoàn của khoản thanh toán.
+Successfully refunded amount + budget reserved for unresolved refund commands
+    <= amount actually permitted to be refunded on that payment.
 
-Chỉ nhả số lượng thuộc reservation của đúng đơn, tenant và sản phẩm.
+Only release quantities belonging to the reservation of the exact order, tenant, and product.
 
-Một reservation không được vừa tiêu thụ để giao hàng
-vừa được nhả như hàng còn giữ chỗ.
+A reservation must never be both consumed for shipment
+and released as still-held stock.
 
-Một hành động bù logic không được tạo tác động nhiều lần do retry.
+One logical compensation action must not produce multiple effects due to retries.
 
-Đơn chỉ được đánh dấu đã hủy và hoàn tất nghĩa vụ
-khi các điều kiện cuối tương ứng thực sự được xác nhận.
+An order may only be marked cancelled with obligations fulfilled
+when the corresponding end conditions are actually confirmed.
 ```
 
-Giới hạn tiền phải xét đúng loại nghiệp vụ. Nếu hệ thống có nhiều loại hoàn một phần, điều chỉnh hoặc tranh chấp, cần mô hình tổng và hạn mức tương ứng, không gộp mọi biến động thành một phép cộng tùy ý.
+Monetary limits must respect exact business categories. If the system supports multiple partial refund types, adjustments, or disputes, a corresponding total and budget model is needed—never lump every movement into an arbitrary sum.
 
-Điều kiện quyền cũng phải rõ: ai được yêu cầu hủy, bộ điều phối nào được phát lệnh bù, service nào có quyền thực hiện và đối tượng nào được phép thay đổi. Một message đến từ service tin cậy chưa đủ chứng minh mọi số tiền hay ID trong message đều hợp lệ.
+Authorization conditions must also be clear: who may request cancellation, which coordinator may issue compensation commands, which service has authority to execute them, and which objects may be modified. A message arriving from a trusted service is insufficient to prove every amount or ID inside it is valid.
 
-Những giá trị như số tiền đã thu, tiền tệ, người thụ hưởng và số lượng reservation phải được lấy hoặc đối chiếu với dữ liệu tin cậy của tác động gốc. Không tính lại giá đơn theo bảng giá hiện tại rồi dùng giá đó để hoàn khoản cũ.
+Values such as captured amount, currency, beneficiary, and reservation quantity must be taken from or verified against trusted data of the original effect. Do not recalculate order price from the current price table and use that price to refund an older payment.
 
-## 5. Mỗi hành động bù cần một hợp đồng nghiệp vụ
+## 5. Every compensation action needs a business contract
 
-Một hợp đồng bù nên xác định:
+A compensation contract should specify:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 |---|---|
-| Tác động gốc | Đang bù khoản thu, reservation hoặc quyết định cụ thể nào? |
-| Điều kiện cho phép | Trạng thái nào, quyền nào và nguyên nhân nào cho phép bù? |
-| Phạm vi | Thuộc tenant, đơn, khách hàng, tài khoản tích hợp và môi trường nào? |
-| Tác động mới | Chính xác dữ liệu hoặc hệ thống ngoài nào sẽ thay đổi? |
-| Định danh chống trùng | Retry nào được xem là cùng một hành động? |
-| Kết quả cuối | Bằng chứng nào xác nhận đã bù xong hoặc không cần bù? |
-| Trạng thái chưa rõ | Khi nào phải tra cứu, chờ hoặc đối soát? |
-| Ngoại lệ | Nếu không thể bù theo kế hoạch thì ai xử lý, theo quy trình nào? |
+| Original effect | Which specific capture, reservation, or decision is being compensated? |
+| Preconditions | Which states, permissions, and reasons permit compensation? |
+| Scope | Which tenant, order, customer, integration account, and environment does it belong to? |
+| New effect | Exactly which data or external system will change? |
+| Deduplication identity | Which retries count as the same action? |
+| Final outcome | What evidence confirms compensation finished or is unnecessary? |
+| Unknown state | When must the system query, wait, or reconcile? |
+| Exceptions | If compensation cannot follow the plan, who handles it and by what process? |
 
-Ví dụ, `releaseReservation(res_77)` không có nghĩa luôn tăng tồn kho hai đơn vị. Nó có nghĩa kiểm tra reservation cụ thể và chỉ tạo tác động nhả nếu phần giữ chỗ đó còn được phép nhả.
+For example, `releaseReservation(res_77)` does not mean always incrementing stock by two units. It means inspecting the specific reservation and creating a release effect only if that hold is still eligible for release.
 
-Tương tự, `refundPayment(pay_77)` không có nghĩa chuyển 600.000 đồng đến một tài khoản do caller chọn. Nó phải xác định khoản nào còn được hoàn, theo kế hoạch được phép và về người thụ hưởng được quy tắc của khoản thanh toán chấp nhận. Mọi ngoại lệ đổi nơi nhận cần quy trình kiểm soát riêng.
+Similarly, `refundPayment(pay_77)` does not mean transferring 600,000 VND to an account chosen by the caller. It must determine how much remains refundable under the authorized plan and send to the beneficiary permitted by the payment's rules. Any exception changing the payout destination requires a separate controlled process.
 
-Nếu khoản thanh toán mới được giữ tiền chứ chưa thu, tác động phù hợp có thể là hủy giữ tiền thay vì hoàn một khoản đã thu. Hợp đồng bù phải phân biệt các trạng thái này theo cơ chế thanh toán thực tế.
+If the payment was only authorized (held) rather than captured, the appropriate effect may be voiding the authorization instead of refunding a capture. The compensation contract must distinguish these states according to actual payment mechanics.
 
-## 6. Định danh: một hành động logic, nhiều lần thử
+## 6. Identities: one logical action, multiple attempts
 
-Một kế hoạch có thể có:
+A plan may contain:
 
 ```text
 saga_id = saga_77
@@ -120,12 +120,12 @@ compensation_plan_id = cp_77
 inventory_action_id = ca_release_77
 payment_action_id = ca_refund_77
 
-attempt_id = thay đổi theo từng lần thử
+attempt_id = changes on each attempt
 ```
 
-`payment_action_id` giữ nguyên khi timeout hoặc worker chạy lại. `attempt_id` chỉ phục vụ truy vết lần thử, không được dùng làm định danh duy nhất của tác động hoàn tiền.
+`payment_action_id` stays unchanged across timeouts or worker restarts. `attempt_id` only traces individual attempts and must never serve as the unique identifier of the refund effect.
 
-Bản ghi hành động có thể gồm:
+An action record may include:
 
 ```text
 CompensationAction
@@ -143,19 +143,19 @@ CompensationAction
   updated_at
 ```
 
-Fingerprint bao gồm những trường quyết định ý định, chẳng hạn tác động gốc, loại bù, số tiền, tiền tệ và phần phân bổ được phép. Cùng action ID nhưng khác fingerprint phải là xung đột; không ghi đè action cũ rồi chạy nội dung mới.
+The fingerprint covers the fields defining intent, such as original effect, compensation type, amount, currency, and authorized allocation share. Same action ID with a different fingerprint must be a conflict; never overwrite the old action and execute new contents.
 
-Ràng buộc duy nhất theo action ID trong đúng tenant ngăn retry cùng hành động bị lặp. Vẫn cần ràng buộc hoặc hạn mức theo tác động gốc: kẻ tấn công có thể đổi action ID để gửi lại yêu cầu bù.
+A unique constraint on action ID within the right tenant prevents retries of the same action from repeating. Constraints or budgets per original effect are still needed: an attacker may rotate the action ID to re-submit compensation requests.
 
-Nếu mỗi reservation chỉ có một tác động nhả, có thể ràng buộc theo reservation cùng loại tác động. Nếu một payment cho phép nhiều lần hoàn một phần hợp lệ, không được dùng uniqueness “mỗi payment một refund” một cách máy móc. Khi đó cần định danh từng phân bổ hoàn tiền đã được phép và bảo vệ tổng số tiền.
+If each reservation has at most one release effect, you can enforce uniqueness on the reservation plus action type. If a payment legitimately allows multiple partial refunds, do not mechanically apply "one refund per payment" uniqueness. Instead, identify each authorized refund allocation and protect the total amount.
 
-Event ID của message cũng không thay thế action ID. Hai message khác nhau có thể cùng yêu cầu thực hiện `ca_refund_77`; inbox chống trùng message và ràng buộc chống trùng tác động xử lý hai trách nhiệm khác nhau.
+Message event IDs also do not replace action IDs. Two different messages can both request executing `ca_refund_77`; message inbox deduplication and effect deduplication handle two separate responsibilities.
 
-## 7. Bảo vệ nhả tồn kho bằng chuyển trạng thái nguyên tử
+## 7. Protecting inventory release with atomic state transitions
 
-Trong mô hình đơn giản này, giữ chỗ làm giảm lượng `available`; nhả giữ chỗ làm tăng lại `available`, không tạo thêm hàng vật lý.
+In this simple model, reserving decreases `available`; releasing a hold increases `available` back without creating extra physical stock.
 
-Một luồng bù an toàn có thể là:
+A safe compensation flow can look like:
 
 ```text
 BEGIN TRANSACTION
@@ -182,15 +182,15 @@ else:
 COMMIT
 ```
 
-Đây là mã giả, không phải API chuẩn hoặc SQL có thể chạy trực tiếp. Bước chuyển trạng thái, số lượng khả dụng, bản ghi tác động và kết quả hành động phải được ghi cùng transaction nếu chúng cùng cơ sở dữ liệu.
+This is pseudocode, not a standard API or runnable SQL. The state transition, available quantity, effect record, and action outcome must be written in the same transaction when they share a database.
 
-Nếu reservation đã nhả trước đó và dữ liệu xác nhận đúng tác động, retry có thể nhận kết quả không cần tạo tác động mới. Nếu reservation đã được tiêu thụ cho giao hàng, không được tăng `available` như thể hàng vẫn ở kho. Phải chuyển sang quy trình hủy giao, trả hàng hoặc xử lý ngoại lệ theo thực trạng.
+If the reservation was already released earlier and records confirm the exact effect, retries can receive the result without creating a new effect. If the reservation was already consumed for shipment, never increment `available` as if goods were still in the warehouse. Transition to shipment cancellation, returns, or exception handling reflecting reality.
 
-Đường reservation tự hết hạn và đường hủy đơn cũng cần dùng cùng invariant. Nếu cả hai cùng nhả, chỉ một bên được chuyển phần giữ chỗ còn hiệu lực sang trạng thái đã giải phóng và cập nhật lượng khả dụng tương ứng. Trạng thái, số lượng và bằng chứng tác động phải nhất quán; không chỉ nhìn tên trạng thái rồi bỏ qua sai lệch dữ liệu.
+Reservation auto-expiration paths and order cancellation paths must share the same invariant. If both attempt to release, only one may transition the active hold to released and update available quantity accordingly. State, quantity, and effect evidence must remain consistent; never check status names alone and ignore data discrepancies.
 
-## 8. Hoàn tiền bù phải bảo vệ cùng lúc quyền, hạn mức và sổ cái
+## 8. Compensating refunds must jointly protect permissions, budgets, and ledger
 
-Với ví nội bộ và sổ cái cùng cơ sở dữ liệu, hành động hoàn tiền có thể được chốt trong một transaction cục bộ:
+For internal wallets and ledgers in the same database, the refund action can be finalized within a local transaction:
 
 ```text
 actor = authenticateCallingServiceOrUser(command)
@@ -223,53 +223,53 @@ result = inDatabaseTransaction:
 
     return refund.receipt
 
-# Chỉ trả thành công sau khi transaction đã commit.
+# Only return success after the transaction has committed.
 return result
 ```
 
-Mọi điều kiện cập nhật phải được kiểm tra; không có dòng phù hợp hoặc lỗi ràng buộc phải ngăn nhánh thành công commit. Nếu ghi sổ cái hoặc cộng ví thất bại, thay đổi hạn mức và kết quả thành công chưa commit cũng phải rollback.
+Every update condition must be checked; zero matching rows or constraint violations must prevent the success branch from committing. If writing the ledger or crediting the wallet fails, uncommitted budget changes and success outcomes must roll back as well.
 
-`loadTrustedCompensationAuthorization` không có nghĩa tin nguyên body của message. Service cần dữ liệu cho phép bù đã được xác lập theo chính sách, gắn với đúng kế hoạch, đối tượng và phiên bản cần thiết. Nếu quyền cho phép nằm ở service khác, phải thiết kế cơ chế ủy quyền và phối hợp rõ ràng; transaction cục bộ không tự làm mọi thay đổi quyền từ xa có hiệu lực tức thì.
+`loadTrustedCompensationAuthorization` does not mean trusting the message body verbatim. The service needs compensation authorization established by policy, bound to the exact plan, object, and required version. If authorization lives in another service, an explicit delegation and coordination mechanism must be designed; a local transaction does not automatically make remote permission changes take effect immediately.
 
-Đường bù không được bỏ qua bước phê duyệt chỉ vì được gọi bởi một worker. Có thể áp dụng một chính sách bù tự động đã được phê duyệt thay cho phê duyệt từng lần, nhưng điều kiện, phạm vi và bằng chứng sử dụng chính sách vẫn phải được kiểm tra và lưu.
+The compensation path must not skip approval steps merely because a worker invokes it. An approved automatic compensation policy may substitute for per-case approval, yet policy preconditions, scope, and usage evidence must still be verified and recorded.
 
-## 9. Bù qua nhà cung cấp bên ngoài và kết quả chưa xác định
+## 9. Compensating through external providers and unknown outcomes
 
-Nếu refund được thực hiện ở cổng thanh toán, transaction nội bộ không bao trùm lời gọi HTTP đó. Cần mô hình nhiều bước:
+If a refund executes at a payment gateway, the internal transaction does not span that HTTP call. A multi-step model is required:
 
-1. Trong transaction nội bộ, tạo hành động hoàn tiền, giữ hạn mức cho khoản đang xử lý và ghi outbox.
-2. Worker gửi refund với định danh ổn định và key phía nhà cung cấp khi được hỗ trợ.
-3. Khi có kết quả xác định, cập nhật khoản refund, hạn mức và hành động bù theo điều kiện.
-4. Nếu timeout hoặc mất response, giữ trạng thái chưa rõ, tra cứu bằng định danh đã kiểm chứng hoặc đối soát.
-5. Chỉ giải phóng hạn mức đang giữ khi đủ bằng chứng và đúng quy tắc kết thúc.
+1. In an internal transaction, create the refund action, reserve budget for the in-flight amount, and write outbox.
+2. Worker sends the refund using a stable identity and provider-side idempotency key when supported.
+3. Once a definitive outcome arrives, conditionally update the refund record, budget, and compensation action.
+4. On timeout or lost response, retain an unknown state, query using verified identifiers, or reconcile.
+5. Release held budget only when sufficient evidence exists and termination rules are met.
 
-Không tạo action ID hoặc key mới chỉ vì lần gọi trước timeout. Không hoàn thêm một lần để “chắc chắn khách hàng được nhận”. Nhà cung cấp có thể đã xử lý lần đầu.
+Do not generate a new action ID or key just because the previous call timed out. Do not issue another refund "to make sure the customer receives it." The provider may have processed the first attempt.
 
-Một trạng thái `REFUND_REQUESTED` hoặc một response tiếp nhận không chứng minh khách hàng đã nhận tiền. Trạng thái đơn hàng và thông tin cho người dùng phải phản ánh đúng điều đã biết, chẳng hạn “đã hủy, đang xử lý hoàn tiền”, nếu chính sách của sản phẩm cho phép tách hai mốc đó.
+A `REFUND_REQUESTED` status or an acceptance response does not prove the customer received funds. Order status and user-facing messages must accurately reflect what is known, such as "cancelled, refund processing," if product policy allows separating those two milestones.
 
-Nếu nhà cung cấp không hỗ trợ đủ cơ chế chống trùng hoặc tra cứu, vẫn có khoảng lỗi không thể xóa bằng một bảng action nội bộ. Cần giữ ngoại lệ để đối soát, không tuyên bố đã bù đúng một lần trên toàn luồng khi chưa có cơ sở.
+If the provider lacks sufficient deduplication or lookup support, an error gap remains that cannot be eliminated by an internal action table alone. Keep exceptions for reconciliation rather than claiming end-to-end exactly-once compensation without basis.
 
-## 10. Không bù chỉ vì một bước tiến bị timeout
+## 10. Do not compensate merely because a forward step timed out
 
-Giả sử yêu cầu tạo giao vận timeout. Có ít nhất ba khả năng:
+Suppose a shipment creation request times out. There are at least three possibilities:
 
-| Trạng thái thực tế của bước tiến | Hệ quả đối với kế hoạch bù |
+| Actual state of the forward step | Consequence for the compensation plan |
 |---|---|
-| Chưa tạo giao vận, đã có kết quả từ chối xác định | Có thể xét hủy và bù theo chính sách |
-| Đã tạo giao vận nhưng response bị mất | Phải tính đến tác động giao vận; không nhả hàng như chưa có chuyến giao |
-| Chưa xác định, yêu cầu còn có thể hoàn tất | Cần phân giải hoặc phối hợp hủy; không coi timeout là bằng chứng không có tác động |
+| Shipment not created; definitive rejection exists | Cancellation and compensation may proceed per policy |
+| Shipment created but response was lost | Must account for shipment effect; do not release stock as if no shipment existed |
+| Undetermined; request may still complete | Must resolve or coordinate cancellation; do not treat timeout as proof of no effect |
 
-Một lần truy vấn “chưa thấy” cũng chưa luôn chứng minh không có tác động đang bay hoặc đang chờ commit. Cần hiểu nguồn dữ liệu, tính nhất quán và giao thức của bên thực hiện.
+A single query returning "not found" also does not always prove no effect is in flight or awaiting commit. Understand the executor's data source, consistency model, and protocol.
 
-Kế hoạch hủy phải xử lý khả năng bước tiến hoàn tất muộn. Ví dụ, bộ điều phối đã chuyển sang `CANCELLING`, nhưng một worker cũ vẫn giữ lệnh tạo giao vận. Chỉ sửa trạng thái ở database của bộ điều phối không tự ngăn service giao vận nhận lệnh đó.
+The cancellation plan must handle the possibility of a forward step completing late. For example, the coordinator already moved to `CANCELLING`, yet a stale worker still holds the create-shipment command. Merely updating status in the coordinator's database does not stop the shipping service from accepting that command.
 
-Các bên cần kiểm tra trạng thái được phép, phiên bản kế hoạch, quyền sở hữu hoặc fencing phù hợp tại điểm tạo tác động. Một token phiên bản chỉ có tác dụng nếu bên nhận kiểm chứng nguồn, lưu và so sánh nó theo giao thức. Không tin một số phiên bản lớn tùy ý do caller gửi.
+Parties must verify permitted state, plan version, ownership, or appropriate fencing at the effect-creation point. A version token works only if the receiver verifies its origin, stores it, and compares it per protocol. Do not trust an arbitrarily large version number sent by a caller.
 
-Nếu vẫn có tác động đến muộn, phải ghi nhận và đưa vào quy trình giải quyết, không bỏ qua event thành công chỉ vì saga đã được đánh dấu đang hủy. Bỏ qua sự thật bên ngoài có thể để hàng tiếp tục giao trong khi khách hàng đã nhận hoàn tiền.
+If a late effect still arrives, record it and route it to a resolution workflow—never discard a success event simply because the saga was marked cancelling. Ignoring external truth can let goods keep shipping while the customer already received a refund.
 
-## 11. State machine cho hành động và toàn quy trình
+## 11. State machines for individual actions and the whole workflow
 
-Một state machine hành động bù minh họa:
+An illustrative compensation-action state machine:
 
 ```text
 PENDING -> RUNNING -> SUCCEEDED
@@ -281,9 +281,9 @@ RETRY_WAIT -> RUNNING
 UNKNOWN -> SUCCEEDED / RETRY_WAIT / MANUAL_REVIEW
 ```
 
-Những đường chuyển này chỉ được dùng khi có bằng chứng tương ứng. `UNKNOWN -> RETRY_WAIT` không được xảy ra chỉ vì đã chờ đủ lâu; cần xác định việc retry có an toàn và giữ nguyên định danh tác động.
+These transitions may occur only with corresponding evidence. `UNKNOWN -> RETRY_WAIT` must not happen merely because enough time elapsed; verify retrying is safe and preserve the exact effect identity.
 
-Với một kế hoạch hủy có nhiều hành động:
+For a cancellation plan with multiple actions:
 
 ```text
 ACTIVE -> CANCELLING -> COMPENSATING -> COMPENSATED
@@ -291,88 +291,88 @@ ACTIVE -> CANCELLING -> COMPENSATING -> COMPENSATED
                                      -> MANUAL_REVIEW
 ```
 
-Tên trạng thái là minh họa. Điều quan trọng là không gộp “đã yêu cầu bù”, “đã tiếp nhận bù”, “đã bù thành công” và “không xác định được kết quả” thành một giá trị `CANCELLED` duy nhất nếu chúng có nghĩa khác nhau đối với nghĩa vụ của hệ thống.
+State names are illustrative. What matters is not collapsing "compensation requested," "compensation accepted," "compensation succeeded," and "outcome undetermined" into a single `CANCELLED` value when they carry different meanings for the system's obligations.
 
-Một kế hoạch có thể nhả tồn kho thành công nhưng hoàn tiền vẫn chưa xong. Phần đã bù không cần tự động làm lại; phần còn thiếu cần tiếp tục phục hồi. Việc hoàn tất saga phải dựa trên các điều kiện cuối được định nghĩa theo nghiệp vụ, không chỉ số lượng message đã gửi.
+A plan may release inventory successfully while the refund remains unfinished. The already-compensated part does not need automatic re-execution; the remaining part must continue recovering. Saga completion must rest on business-defined end conditions, not merely the count of sent messages.
 
-Nếu bù tự động thất bại quá nhiều lần hoặc gặp điều kiện không thể tự giải quyết, chuyển sang xử lý ngoại lệ với dữ liệu đầy đủ. Không đánh dấu thành công chỉ để hết cảnh báo hoặc dọn hàng đợi.
+If automatic compensation fails too many times or hits unresolvable conditions, escalate to exception handling with full data. Do not mark success just to clear alerts or drain queues.
 
-## 12. Retry, transaction cục bộ, inbox và outbox
+## 12. Retries, local transactions, inbox, and outbox
 
-Trong mỗi participant, tác động cục bộ và bản ghi hoàn tất hành động nên cùng transaction khi cùng cơ sở dữ liệu. Nếu commit thành công nhưng response hoặc ACK bị mất, lần giao lại lấy kết quả đã có thay vì áp dụng lại.
+Within each participant, the local effect and the action-completion record should share a transaction when in the same database. If commit succeeds yet response or ACK is lost, redelivery retrieves the existing result instead of re-applying.
 
-Inbox giúp nhận diện message đã tiếp nhận. Outbox giúp ghi bền công việc hoặc sự kiện cần gửi cùng dữ liệu nghiệp vụ. Cả hai vẫn có thể dẫn đến giao lại thông điệp; chúng cần phối hợp với action ID, uniqueness nghiệp vụ và chuyển trạng thái có điều kiện.
+Inbox helps recognize already-accepted messages. Outbox durably records outbound tasks or events alongside business data. Both can still result in message redelivery; they must work alongside action IDs, business uniqueness, and conditional state transitions.
 
-Nếu worker chết trước commit, các thay đổi chưa commit phải rollback. Nếu chết sau commit nhưng trước ACK, retry không được tạo thêm tác động. Nếu mất kết nối lúc commit, giữ cùng định danh để phân giải thay vì đoán thất bại.
+If a worker crashes before commit, uncommitted changes must roll back. If it crashes after commit but before ACK, retries must not create extra side effects. If connection drops during commit, keep the same identity to resolve rather than guessing failure.
 
-Retry cần có giới hạn, khoảng chờ phù hợp và phân loại lỗi. Lỗi tạm thời có thể thử lại; quyền không hợp lệ, tiền tệ không khớp hoặc reservation đã tiêu thụ thường cần xử lý theo nguyên nhân, không gửi lại liên tục cùng một lệnh sai.
+Retries need limits, appropriate backoff, and failure classification. Transient errors can be retried; invalid permissions, currency mismatches, or already-consumed reservations usually require root-cause handling rather than repeatedly sending the same invalid command.
 
-Lease hết hạn không chứng minh worker cũ đã dừng. Cần cơ chế sở hữu và kiểm soát cạnh tranh phù hợp tại nơi ghi; với tác động ngoài, còn cần định danh ổn định và phục hồi kết quả bên ngoài. Không chỉ dựa vào một cờ trong cache để quyết định ai được hoàn tiền.
+An expired lease does not prove the old worker stopped. Ownership enforcement and concurrency control are needed at write locations; for external effects, stable identities and external outcome recovery are also required. Do not rely solely on a cache flag to decide who may issue refunds.
 
-## 13. Những cách lạm dụng đường compensation
+## 13. Ways compensation paths are abused
 
-| Tình huống lạm dụng | Lớp bảo vệ cần có |
+| Abuse scenario | Protection layers needed |
 |---|---|
-| Gửi lại cùng lệnh bù nhiều lần | Action ID ổn định, đăng ký nguyên tử và replay kết quả |
-| Đổi action ID để hoàn lại cùng khoản | Hạn mức cùng ràng buộc theo tác động hoặc phân bổ được phép |
-| Sửa số tiền bù hoặc tiền tệ | Đối chiếu dữ liệu gốc và kế hoạch đã được cho phép |
-| Thay payment hoặc reservation của tenant khác | Quyền theo đối tượng và ánh xạ tenant tin cậy |
-| Đổi người nhận khoản hoàn | Người thụ hưởng từ liên kết gốc hoặc quy trình ngoại lệ có kiểm soát |
-| Gây timeout rồi yêu cầu bù trong khi bước tiến vẫn chạy | Phân giải kết quả, phối hợp hủy và kiểm soát tác động đến muộn |
-| Phát lại lệnh nhả sau khi hàng đã được giao | State machine và quy trình trả hàng thay vì tăng tồn kho tùy tiện |
-| Gửi cùng action ID với nội dung khác | Fingerprint và từ chối xung đột, không ghi đè |
-| Dùng service có quyền kỹ thuật để bỏ phê duyệt nghiệp vụ | Chính sách bù rõ ràng, kiểm tra phạm vi và audit |
-| Phát lại event cũ để khởi tạo kế hoạch bù mới | Kiểm tra nguồn, chống trùng và điều kiện chuyển trạng thái hiện tại |
+| Re-sending the same compensation command repeatedly | Stable action ID, atomic registration, and outcome replay |
+| Rotating action ID to refund the same payment again | Budgets and constraints bound to the original effect or authorized allocation |
+| Modifying compensation amount or currency | Cross-check original data and authorized plan |
+| Swapping payment or reservation of another tenant | Object-level authorization and trusted tenant mapping |
+| Changing refund beneficiary | Beneficiary from original linkage or controlled exception workflow |
+| Inducing timeout then requesting compensation while forward step runs | Outcome resolution, cancellation coordination, and late-effect control |
+| Replaying release command after goods already shipped | State machine and return workflow instead of arbitrarily incrementing stock |
+| Sending same action ID with different payload | Fingerprint verification and conflict rejection, never overwrite |
+| Using a service with technical privileges to bypass business approvals | Explicit compensation policies, scope checks, and audit |
+| Replaying old events to start a new compensation plan | Origin checks, deduplication, and current state-transition guards |
 
-Thông điệp được xác thực vẫn có thể cũ hoặc không còn phù hợp trạng thái. Quyền của service, tính toàn vẹn message và quyền thực hiện tác động cụ thể phải được kiểm tra như các điều kiện riêng.
+An authenticated message can still be stale or invalid for the current state. Service authorization, message integrity, and permission to execute the specific effect must be verified as distinct conditions.
 
-## 14. Đối soát và audit: biết điều gì còn chưa hoàn tất
+## 14. Reconciliation and audit: knowing what remains unfinished
 
-Một bản ghi bù cần liên kết được kế hoạch, tác động gốc, hành động bù, các lần thử và kết quả từ hệ thống bên ngoài. Nhờ đó có thể trả lời khoản nào đã thu, khoản nào đã hoàn, reservation nào đã nhả và nghĩa vụ nào còn mở.
+A compensation record must link the plan, original effect, compensation action, attempts, and external system outcomes. That enables answering which captures occurred, which refunds completed, which reservations were released, and which obligations remain open.
 
-Đối soát nên dựa trên dữ liệu có thẩm quyền: sổ cái, bản ghi payment/refund, reservation, trạng thái giao vận và nguồn bên ngoài theo giao thức đáng tin. Không chỉ nhìn một cờ của coordinator khi participant có thể đã commit nhưng chưa gửi được thông báo.
+Reconciliation should rely on authoritative data: ledger, payment/refund records, reservations, shipping status, and external sources via trusted protocols. Do not inspect only a coordinator flag when a participant may have committed without delivering its notification.
 
-Khi phát hiện sai lệch, tạo hoặc tiếp tục một hành động sửa được cho phép với định danh rõ ràng. Không sửa số dư trực tiếp, xóa lịch sử hoặc tạo một lệnh bù mới không liên kết để làm báo cáo trông cân bằng.
+When discrepancies are found, create or resume an authorized corrective action with a clear identity. Never directly edit balances, erase history, or create an unlinked compensation command just to make reports look balanced.
 
-Các chỉ số hữu ích gồm số hành động bù tồn đọng, tuổi của trạng thái chưa rõ, số tiền đang giữ chờ phân giải, số xung đột fingerprint và số tác động đến muộn sau khi bắt đầu hủy. Log không nên chứa secret hay toàn bộ dữ liệu nhạy cảm; không dùng action ID có số lượng giá trị lớn trực tiếp làm nhãn metric.
+Useful metrics include backlog of compensation actions, age of unknown states, funds held awaiting resolution, fingerprint conflicts, and late effects arriving after cancellation began. Logs should exclude secrets or full sensitive payloads; do not use high-cardinality action IDs directly as metric labels.
 
-Thời gian giữ dữ liệu chống trùng phải phù hợp với retry, message đến muộn, thao tác phục hồi và vòng đời nghĩa vụ. Xóa bản ghi action không làm tác động gốc hoặc tác động bù biến mất; invariant và tham chiếu nghiệp vụ bền vững phải tiếp tục ngăn bù trùng.
+Deduplication retention must accommodate retries, late messages, recovery actions, and obligation lifecycles. Deleting an action record does not make original or compensating effects disappear; invariants and durable business references must continue preventing over-compensation.
 
-## 15. Ma trận kiểm thử tình huống bù
+## 15. Compensation scenario test matrix
 
-Kiểm thử cần kiểm tra trạng thái cùng tác động thật, không chỉ response của coordinator.
+Tests must inspect real state and actual side effects, not just the coordinator's response.
 
-| Tình huống | Kết quả cần khẳng định |
+| Scenario | Outcome to assert |
 |---|---|
-| Giao vận từ chối xác định sau giữ hàng và thu tiền | Kế hoạch bù đúng reservation và khoản thanh toán |
-| Gửi tuần tự hoặc đồng thời nhiều lần cùng action ID | Chỉ một tác động cho hành động logic |
-| Message ID khác nhưng cùng action ID | Không hoàn tiền hoặc nhả giữ chỗ thêm |
-| Action ID khác cho cùng phân bổ hoàn tiền | Ràng buộc nghiệp vụ vẫn chặn hoàn dư |
-| Cùng action ID nhưng đổi số tiền hoặc đối tượng | Từ chối xung đột, giữ nguyên kết quả gốc |
-| Actor gửi ID thuộc tenant khác | Không đọc hoặc thay đổi tác động của tenant đó trái quyền |
-| Client sửa người nhận hoặc giá hiện tại | Khoản bù vẫn bị ràng buộc bởi dữ liệu gốc và kế hoạch được phép |
-| Nhả reservation cạnh tranh với tự hết hạn | Lượng khả dụng chỉ tăng đúng một lần tương ứng phần giữ chỗ |
-| Nhả reservation cạnh tranh với tiêu thụ để giao hàng | Có thứ tự hợp lệ; không vừa giao vừa nhả cùng lượng hàng |
-| Worker chết trước commit cục bộ | Không có thay đổi dở dang đã được coi là bù thành công |
-| Worker chết sau commit nhưng trước ACK | Retry lấy kết quả, không lặp tác động |
-| Nhà cung cấp đã refund nhưng response bị mất | Giữ cùng định danh, tra cứu hoặc đối soát; không refund mới tùy tiện |
-| Nhả hàng xong nhưng hoàn tiền chưa rõ | Trạng thái kế hoạch phản ánh nghĩa vụ còn mở |
-| Bước tiến hoàn tất muộn sau lệnh hủy | Ghi nhận và xử lý tác động đến muộn, không bỏ qua sự thật nghiệp vụ |
-| Worker cũ tiếp tục sau khi lease hết hạn | Không vượt giao thức sở hữu hoặc tạo tác động trùng |
-| Quyền bù bị thu hồi hoặc kế hoạch bị thay đổi | Thực thi mới tuân thủ chính sách và phiên bản tương ứng |
-| Bản ghi chống trùng hết hạn rồi lệnh cũ xuất hiện | Invariant và dữ liệu gốc vẫn ngăn bù dư |
-| Bù không thể tự hoàn tất | Ngoại lệ có đường xử lý, không bị đánh dấu thành công giả |
+| Shipping definitively rejects after hold and capture | Compensation plan targets the exact reservation and payment |
+| Sequential or concurrent calls with same action ID | At most one effect per logical action |
+| Different message IDs with same action ID | No extra refund or hold release |
+| Different action IDs for same refund allocation | Business constraints still block over-refunding |
+| Same action ID with altered amount or target | Conflict rejected; original outcome preserved |
+| Actor submits ID belonging to another tenant | Cannot read or mutate that tenant's effects unauthorized |
+| Client modifies recipient or current price | Compensation stays bound to original data and authorized plan |
+| Reservation release racing auto-expiration | Available quantity increases exactly once for that hold |
+| Reservation release racing consumption for shipment | Valid ordering; never both ship and release the same stock |
+| Worker crashes before local commit | No partial change treated as successful compensation |
+| Worker crashes after commit before ACK | Retry retrieves outcome; no duplicate effect |
+| Provider already refunded but response was lost | Preserve same identity, query or reconcile; no arbitrary new refund |
+| Stock released yet refund status unknown | Plan status reflects the still-open obligation |
+| Forward step completes late after cancel command | Record and handle late effect; never ignore business reality |
+| Stale worker continues after lease expires | Cannot bypass ownership protocol or create duplicate effects |
+| Compensation permission revoked or plan changed | New execution respects corresponding policy and version |
+| Deduplication record expires then old command arrives | Invariants and original data still prevent over-compensation |
+| Compensation cannot finish automatically | Exception has handling path; never marked false success |
 
-Với ví dụ đơn hàng, cần đối chiếu lượng reservation còn giữ, số lượng đã tiêu thụ, tổng tiền thu và hoàn, hạn mức đang giữ cùng trạng thái giao vận. Một saga ở trạng thái hoàn tất chỉ đáng tin khi những dữ liệu đó thỏa điều kiện cuối của chính sách đã chọn.
+For the order example, verify remaining held reservation quantities, consumed quantities, total captured and refunded amounts, held budgets, and shipping status. A saga marked completed is trustworthy only when those records satisfy the end conditions of the chosen policy.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao compensation không phải rollback của transaction đã commit?
-2. Khi bước tiến timeout, bằng chứng nào còn thiếu trước khi quyết định bù?
-3. Vì sao mỗi lần thử bù phải giữ action ID nhưng có thể có attempt ID mới?
-4. Cơ chế nào tiếp tục bảo vệ nếu caller đổi action ID?
-5. Vì sao một reservation đã tiêu thụ không được bù bằng cách tăng tồn kho trực tiếp?
-6. Khi hoàn tiền bên ngoài chưa rõ kết quả, vì sao phải giữ hạn mức tương ứng?
-7. Khi một phần kế hoạch đã bù xong, phần còn lại thất bại, hệ thống cần thể hiện nghĩa vụ thế nào?
+1. Why is compensation not a rollback of committed transactions?
+2. When a forward step times out, what evidence is missing before deciding to compensate?
+3. Why must each compensation attempt preserve the action ID while allowing a new attempt ID?
+4. What mechanisms continue protecting if a caller rotates the action ID?
+5. Why must a consumed reservation not be compensated by directly incrementing inventory?
+6. When an external refund's outcome is unknown, why must the corresponding budget remain held?
+7. When part of a plan has compensated while another part fails, how must the system represent the obligation?
 
-Thiết kế compensation an toàn cần biết chính xác đang bù tác động nào, ai cho phép, điều kiện hiện tại có còn phù hợp và bằng chứng nào xác nhận hoàn tất. Hành động bù được thực hiện như một nghiệp vụ đầy đủ mới có thể khôi phục tính nhất quán mà không mở thêm đường hoàn tiền trùng, cấp lại tài nguyên hoặc bỏ qua phê duyệt.
+Safe compensation design requires knowing exactly which effect is being compensated, who authorized it, whether current preconditions still hold, and what evidence confirms completion. Treating compensation as a full-fledged business operation restores consistency without opening paths to duplicate refunds, double-credited resources, or bypassed approvals.

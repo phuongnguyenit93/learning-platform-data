@@ -1,22 +1,22 @@
-# Xử lý lỗi, thời gian chờ và ngữ cảnh bảo mật của yêu cầu
+# Error Handling, Timeouts, and Request Security Context
 
-Một yêu cầu WebFlux thường đi qua nhiều bước bất đồng bộ: xác thực người dùng, kiểm tra quyền, gọi dịch vụ hoặc database, biến đổi kết quả rồi ghi response. Bất kỳ bước nào cũng có thể thất bại hoặc chờ quá lâu. Trong lúc đó, metadata như principal, tenant ID và request ID cần tiếp tục gắn với đúng yêu cầu dù pipeline chuyển qua nhiều thread. Thiết kế tốt phải xử lý lỗi tại ranh giới HTTP, đặt deadline phù hợp và giữ ngữ cảnh bảo mật theo subscription.
+A WebFlux request typically passes through multiple asynchronous steps: authenticating the user, checking permissions, calling services or databases, transforming results, and writing the response. Any step can fail or wait too long. Meanwhile, metadata such as principal, tenant ID, and request ID must remain attached to the right request even as the pipeline hops across multiple threads. Good design handles errors at the HTTP boundary, enforces appropriate deadlines, and preserves the security context per subscription.
 
-Bài học thuộc chương **Ứng dụng Web** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là phối hợp xử lý lỗi, timeout và security context trong ứng dụng Spring WebFlux.
+This lesson belongs to the **Web Applications** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is coordinating error handling, timeouts, and security context in a Spring WebFlux application.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi nghiệp vụ, lỗi hạ tầng, timeout và cancellation trong request reactive.
-- Chuyển lỗi nội bộ thành HTTP response có cấu trúc bằng `@RestControllerAdvice`.
-- Đặt timeout ở đúng ranh giới và hiểu khác biệt giữa deadline của `Mono`, idle timeout của `Flux` và timeout của HTTP client.
-- Lấy principal từ Reactor Context thông qua Spring Security reactive.
-- Giữ metadata bảo mật qua `publishOn` mà không dựa vào `ThreadLocal`.
-- Tránh retry hoặc fallback làm suy yếu chính sách xác thực và quyền truy cập.
-- Kiểm thử status code, timeout, security context và cancellation bằng `WebTestClient` cùng `StepVerifier`.
+- Distinguish business errors, infrastructure errors, timeouts, and cancellation in reactive requests.
+- Translate internal errors into structured HTTP responses using `@RestControllerAdvice`.
+- Place timeouts at the right boundaries and understand the difference between a `Mono` deadline, a `Flux` idle timeout, and an HTTP client timeout.
+- Retrieve the principal from Reactor Context via reactive Spring Security.
+- Preserve security metadata across `publishOn` without relying on `ThreadLocal`.
+- Avoid retries or fallbacks that weaken authentication and authorization policies.
+- Test status codes, timeouts, security context, and cancellation using `WebTestClient` and `StepVerifier`.
 
-## 1. Vòng đời của một request WebFlux
+## 1. Lifecycle of a WebFlux Request
 
-Trong Spring WebFlux, request được xử lý bằng chuỗi filter và handler reactive. Handler thường trả về `Mono` cho một response đơn hoặc `Flux` cho response dạng stream. Các bước bên trong pipeline không nhất thiết chạy trên cùng một thread.
+In Spring WebFlux, requests are processed by a chain of reactive filters and handlers. Handlers typically return `Mono` for a single response or `Flux` for a streaming response. Steps inside the pipeline do not necessarily execute on the same thread.
 
 ```text
 HTTP request
@@ -38,45 +38,45 @@ Service Publisher (Mono / Flux)
 HTTP response
 ```
 
-Ba nhóm thông tin cần được quản lý xuyên suốt:
+Three categories of information must be managed end to end:
 
-- **Kết quả và lỗi:** dữ liệu, empty completion hoặc exception từ các bước xử lý.
-- **Thời gian:** thời gian kết nối, thời gian chờ dịch vụ, deadline của request và thời gian không có tín hiệu trên stream.
-- **Ngữ cảnh bảo mật:** authentication, principal, quyền và metadata gắn với request.
+- **Results and errors:** data, empty completions, or exceptions from processing steps.
+- **Timing:** connection time, service wait time, request deadline, and silence duration on streams.
+- **Security context:** authentication, principal, authorities, and metadata attached to the request.
 
-Các nhóm này liên quan với nhau nhưng có vai trò khác nhau. Timeout có thể khiến subscription bị hủy; cancellation phải được truyền đến nguồn để giải phóng tài nguyên. Security context phải tiếp tục đúng với subscription đang xử lý, kể cả khi thread thay đổi. Lỗi cần được ánh xạ thành HTTP response mà không làm lộ chi tiết nội bộ.
+These categories interact yet play distinct roles. A timeout can cause a subscription to be cancelled; cancellation must propagate to the source to release resources. The security context must remain accurate for the active subscription even when threads change. Errors must map to HTTP responses without leaking internal details.
 
-## 2. Phân loại lỗi trước khi ánh xạ thành HTTP status
+## 2. Classify Errors Before Mapping to HTTP Statuses
 
-Không nên chuyển mọi exception thành cùng một status hoặc trả nguyên văn thông điệp exception cho client. Hãy phân loại lỗi theo ý nghĩa của request:
+Do not convert every exception into the same status or return raw exception messages to clients. Classify errors according to request semantics:
 
-| Loại lỗi | Ví dụ | HTTP response thường dùng |
+| Error Type | Example | Common HTTP Response |
 |---|---|---|
-| Dữ liệu không hợp lệ | Thiếu trường bắt buộc, sai định dạng | `400 Bad Request` hoặc `422 Unprocessable Content` theo hợp đồng API. |
-| Không tìm thấy tài nguyên | ID không tồn tại hoặc không được hiển thị theo chính sách | `404 Not Found`. |
-| Xung đột trạng thái | Cập nhật phiên bản cũ, trùng khóa nghiệp vụ | `409 Conflict`. |
-| Chưa xác thực | Thiếu hoặc sai thông tin đăng nhập | `401 Unauthorized`. |
-| Không đủ quyền | Đã xác thực nhưng không được phép thao tác | `403 Forbidden`. |
-| Dịch vụ upstream timeout | WebClient chờ dịch vụ khác quá deadline | `504 Gateway Timeout` khi API đang đóng vai trò gateway cho upstream. |
-| Dịch vụ tạm thời không khả dụng | Pool cạn, dependency đang bảo trì | `503 Service Unavailable` nếu server không thể phục vụ tạm thời. |
-| Lỗi không dự kiến | Bug hoặc trạng thái hệ thống không xác định | `500 Internal Server Error`. |
+| Invalid input | Missing required field, bad format | `400 Bad Request` or `422 Unprocessable Content` per API contract. |
+| Resource not found | ID does not exist or hidden by policy | `404 Not Found`. |
+| State conflict | Updating stale version, duplicate business key | `409 Conflict`. |
+| Unauthenticated | Missing or invalid credentials | `401 Unauthorized`. |
+| Insufficient permissions | Authenticated but not permitted to act | `403 Forbidden`. |
+| Upstream service timeout | WebClient waiting on another service past deadline | `504 Gateway Timeout` when the API acts as a gateway to upstream. |
+| Service temporarily unavailable | Exhausted pool, dependency under maintenance | `503 Service Unavailable` when the server temporarily cannot serve. |
+| Unexpected error | Bug or unknown system state | `500 Internal Server Error`. |
 
-Status cụ thể là một phần của hợp đồng API. Ví dụ, một timeout do server xử lý quá tải có thể được quy định là `503`, trong khi timeout chờ một upstream thường phù hợp với `504`. Hãy thống nhất cách phân loại giữa controller, gateway và client.
+Exact status codes are part of the API contract. For example, a timeout due to server overload might be specified as `503`, whereas waiting on an upstream service typically fits `504`. Align classification across controllers, gateways, and clients.
 
-### Empty không đồng nghĩa với lỗi
+### Empty Does Not Equal Error
 
-Một `Mono` hoàn tất mà không phát giá trị là empty completion. Nếu truy vấn không tìm thấy tài nguyên, ứng dụng có thể chuyển empty thành exception nghiệp vụ để ánh xạ `404`, hoặc trả `ResponseEntity.notFound()` ngay trong controller.
+A `Mono` that completes without emitting a value is an empty completion. When a lookup finds no resource, the application can convert empty into a domain exception mapped to `404`, or return `ResponseEntity.notFound()` directly in the controller.
 
 ```java
 Mono<Order> order = orderRepository.findById(orderId)
     .switchIfEmpty(Mono.error(new OrderNotFoundException(orderId)));
 ```
 
-`switchIfEmpty` xử lý completion không có giá trị. `onErrorResume` xử lý `onError`. Không dùng `onErrorResume` để bắt trường hợp empty.
+`switchIfEmpty` handles completion with no value. `onErrorResume` handles `onError`. Do not use `onErrorResume` to catch empty cases.
 
-## 3. Chuyển lỗi nội bộ thành HTTP response
+## 3. Translating Internal Errors into HTTP Responses
 
-Service nên phát các exception có ý nghĩa với nghiệp vụ hoặc hạ tầng, thay vì tự tạo HTTP response ở mọi tầng. Controller advice có thể chuyển exception thành response thống nhất.
+Services should emit exceptions meaningful to the business domain or infrastructure rather than constructing HTTP responses at every layer. Controller advice can translate exceptions into consistent responses.
 
 ```java
 @RestControllerAdvice
@@ -88,7 +88,7 @@ class ApiExceptionHandler {
         return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(Map.of(
                 "code", "ORDER_NOT_FOUND",
-                "message", "Không tìm thấy đơn hàng"
+                "message", "Order not found"
             )));
     }
 
@@ -98,15 +98,15 @@ class ApiExceptionHandler {
         return Mono.just(ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
             .body(Map.of(
                 "code", "UPSTREAM_TIMEOUT",
-                "message", "Dịch vụ xử lý yêu cầu phản hồi quá thời hạn"
+                "message", "Request processing service responded past deadline"
             )));
     }
 }
 ```
 
-Ví dụ dùng `Map` để giữ phần minh họa ngắn. API thực tế nên dùng DTO lỗi ổn định hoặc `ProblemDetail` nếu phiên bản Spring hỗ trợ và hợp đồng ứng dụng sử dụng định dạng đó. Không đưa stack trace, câu SQL, địa chỉ nội bộ, token hoặc thông tin xác thực vào response.
+The example uses `Map` to keep the illustration brief. Real APIs should use a stable error DTO or `ProblemDetail` if supported by the Spring version and used by the application contract. Never include stack traces, SQL queries, internal addresses, tokens, or credentials in responses.
 
-Controller chỉ cần xây dựng pipeline và để lỗi đi đến ranh giới xử lý HTTP:
+Controllers simply assemble the pipeline and let errors reach the HTTP handling boundary:
 
 ```java
 @RestController
@@ -124,11 +124,11 @@ class OrderController {
 }
 ```
 
-Lỗi không được xử lý trong controller sẽ đi tiếp đến cơ chế exception handling của WebFlux. `@RestControllerAdvice` phù hợp với lỗi ở tầng controller; `WebExceptionHandler` là một extension point thấp hơn trong WebFlux khi cần xử lý lỗi ở phạm vi web filter/handler rộng hơn.
+Errors not handled inside the controller proceed to WebFlux's exception-handling mechanism. `@RestControllerAdvice` fits controller-layer errors; `WebExceptionHandler` is a lower-level WebFlux extension point when errors across web filters and handlers must be handled more broadly.
 
-### Dùng `onErrorMap` và `onErrorResume` đúng tầng
+### Use `onErrorMap` and `onErrorResume` at the Right Layer
 
-`onErrorMap` đổi một exception kỹ thuật thành exception có ý nghĩa với ứng dụng:
+`onErrorMap` converts a technical exception into an application-meaningful exception:
 
 ```java
 Mono<OrderDto> order = orderClient.fetch(orderId)
@@ -136,7 +136,7 @@ Mono<OrderDto> order = orderClient.fetch(orderId)
         error -> new OrderDependencyException(orderId, error));
 ```
 
-`onErrorResume` thay nhánh lỗi bằng Publisher khác, ví dụ cache cho lỗi tạm thời đã xác định:
+`onErrorResume` switches the error branch to another Publisher, such as a cache for an identified transient failure:
 
 ```java
 Mono<OrderDto> order = orderClient.fetch(orderId)
@@ -144,7 +144,7 @@ Mono<OrderDto> order = orderClient.fetch(orderId)
         error -> orderCache.find(orderId));
 ```
 
-Chỉ dùng fallback khi dữ liệu cache đáp ứng được yêu cầu nhất quán của API. Không biến lỗi xác thực, lỗi phân quyền hoặc lỗi lập trình thành một giá trị mặc định. Khi fallback thành công, lỗi nguồn chính không còn đến downstream, vì vậy cần ghi metric hoặc log trước khi phục hồi.
+Use fallbacks only when cached data satisfies the API's consistency requirements. Never turn authentication errors, authorization errors, or programming bugs into a default value. When a fallback succeeds, the primary source error no longer reaches downstream, so record metrics or logs before recovering.
 
 ```java
 Mono<OrderDto> order = orderClient.fetch(orderId)
@@ -153,24 +153,24 @@ Mono<OrderDto> order = orderClient.fetch(orderId)
         error -> orderCache.find(orderId));
 ```
 
-Không bắt `Throwable` rồi trả `200 OK` cho mọi trường hợp. Điều đó che giấu lỗi hệ thống và làm client hiểu sai rằng request đã thành công.
+Do not catch `Throwable` and return `200 OK` for all cases. Doing so hides system failures and misleads clients into thinking the request succeeded.
 
-## 4. Timeout có nhiều tầng
+## 4. Timeouts Have Multiple Layers
 
-Một request web có thể chờ ở nhiều nơi: mở kết nối, gửi request, đợi response headers, đọc body hoặc đợi một Publisher nội bộ. Một timeout duy nhất ở controller không thay thế được mọi timeout của hạ tầng.
+A web request can wait at several points: opening a connection, sending a request, waiting for response headers, reading the body, or waiting on an internal Publisher. A single timeout at the controller does not replace every infrastructure timeout.
 
-| Timeout | Phạm vi | Ví dụ mục tiêu |
+| Timeout | Scope | Example Purpose |
 |---|---|---|
-| Connect timeout | Thiết lập kết nối tới upstream | Không chờ kết nối TCP quá lâu. |
-| Response/read timeout | Chờ phản hồi hoặc dữ liệu từ upstream | Ngăn request phụ thuộc bị treo. |
-| Publisher timeout | Chờ tín hiệu reactive trong một pipeline | Giới hạn thời gian chờ một kết quả hoặc khoảng im lặng. |
-| Request deadline | Tổng thời gian API được phép tiêu thụ | Đảm bảo request không vượt ngân sách thời gian của hệ thống. |
+| Connect timeout | Establishing connection to upstream | Avoid waiting too long for TCP connect. |
+| Response/read timeout | Waiting for response or data from upstream | Prevent dependent requests from hanging. |
+| Publisher timeout | Waiting for reactive signals in a pipeline | Limit wait time for a result or silence period. |
+| Request deadline | Total time the API is allowed to consume | Ensure requests stay within the system's time budget. |
 
-Hãy phân bổ ngân sách từ deadline tổng. Ví dụ, nếu API có deadline 2 giây, không nên để từng dependency có timeout 2 giây nối tiếp nhau; tổng thời gian có thể vượt deadline. Có thể dành một phần cho xác thực, một phần cho dependency và phần còn lại cho serialize response.
+Allocate budgets from the overall deadline. For example, if an API has a 2-second deadline, do not give each sequential dependency a 2-second timeout; total time could exceed the deadline. Reserve portions for authentication, dependencies, and response serialization.
 
-### `timeout` với `Mono`
+### `timeout` with `Mono`
 
-Với `Mono`, `timeout(Duration)` phát lỗi nếu Publisher không phát tín hiệu trong thời hạn quy định. Có thể chuyển lỗi timeout thành exception của ứng dụng:
+For `Mono`, `timeout(Duration)` emits an error if the Publisher does not emit a signal within the specified limit. Timeout errors can be mapped to application exceptions:
 
 ```java
 Mono<OrderDto> findOrder(String orderId) {
@@ -181,9 +181,9 @@ Mono<OrderDto> findOrder(String orderId) {
 }
 ```
 
-Ở đây, timeout bao quanh Publisher `orderClient.fetch`. Nếu nguồn không phát kết quả trong hai giây, Reactor phát `TimeoutException`; `onErrorMap` đổi nó thành exception mà controller advice nhận diện.
+Here, timeout wraps the `orderClient.fetch` Publisher. If the source emits no result within two seconds, Reactor emits `TimeoutException`; `onErrorMap` translates it into an exception recognized by controller advice.
 
-Một overload khác cho phép cung cấp Publisher thay thế khi timeout:
+Another overload accepts a fallback Publisher upon timeout:
 
 ```java
 Mono<OrderDto> findOrder(String orderId) {
@@ -195,24 +195,24 @@ Mono<OrderDto> findOrder(String orderId) {
 }
 ```
 
-Publisher fallback được subscribe khi timeout xảy ra. Nó có thể là một nguồn dự phòng, nhưng cần cân nhắc ngân sách thời gian còn lại. Nếu fallback cũng chậm, hãy đặt deadline cho toàn bộ chuỗi thay vì để mỗi nhánh tiêu thụ thời gian không giới hạn.
+The fallback Publisher is subscribed when the timeout occurs. It can be a backup source, but consider the remaining time budget. If the fallback can also be slow, place an overall deadline around the entire chain instead of letting each branch consume unbounded time.
 
-### `timeout` với `Flux`: timeout giữa các tín hiệu
+### `timeout` with `Flux`: Inter-Signal Timeout
 
-Với `Flux`, `timeout(Duration)` thường giới hạn khoảng thời gian chờ tín hiệu kế tiếp. Mỗi `onNext` có thể làm bộ đếm thời gian cho tín hiệu tiếp theo bắt đầu lại. Vì vậy, nó phù hợp với idle timeout của một stream, nhưng không mặc nhiên là giới hạn tổng thời lượng của cả stream.
+For `Flux`, `timeout(Duration)` normally bounds the wait time for the next signal. Each `onNext` can restart the timer for the subsequent signal. Thus, it fits an idle timeout for a stream, rather than inherently capping the total duration of the entire stream.
 
 ```java
 Flux<PriceUpdate> prices = priceFeed.stream()
     .timeout(Duration.ofSeconds(15));
 ```
 
-Nếu price feed không phát cập nhật trong 15 giây, pipeline báo timeout. Nếu feed cứ phát đều mỗi 10 giây, stream có thể tiếp tục lâu hơn 15 giây tổng cộng.
+If the price feed emits no update for 15 seconds, the pipeline signals a timeout. If the feed emits steadily every 10 seconds, the stream can continue for more than 15 seconds in total.
 
-Nếu nghiệp vụ cần giới hạn tổng thời gian stream, hãy thiết kế deadline tổng ở tầng request hoặc subscription. `take(Duration)` có semantics khác: nó hoàn tất luồng sau thời hạn thay vì phát lỗi timeout. Hãy chọn theo hợp đồng API; một stream kết thúc bình thường không giống một stream bị timeout.
+If business rules require bounding total stream duration, enforce an overall deadline at the request or subscription layer. `take(Duration)` has different semantics: it completes the stream after the duration instead of emitting a timeout error. Choose according to the API contract; a normally completed stream is not the same as a timed-out stream.
 
-### Timeout của WebClient
+### WebClient Timeouts
 
-`timeout` trên một `Mono` bao quanh `WebClient` là giới hạn ở tầng Publisher. Cấu hình HTTP client còn có các timeout kết nối và phản hồi riêng. Ví dụ với Reactor Netty:
+`timeout` on a `Mono` wrapping `WebClient` is a Publisher-level bound. HTTP client configuration also has separate connection and response timeouts. Example with Reactor Netty:
 
 ```java
 HttpClient httpClient = HttpClient.create()
@@ -224,35 +224,35 @@ WebClient webClient = WebClient.builder()
     .build();
 ```
 
-Đây là ví dụ cấu hình minh họa; cần chọn giá trị phù hợp với deadline của API và phiên bản Reactor Netty đang dùng. Connect timeout giới hạn thời gian thiết lập kết nối; `responseTimeout` kiểm soát thời gian chờ phản hồi/dữ liệu theo semantics của client. Nếu cần giới hạn tổng thời gian một thao tác, có thể thêm `timeout` ở Publisher ngoài cùng.
+This is an illustrative configuration example; choose values aligned with the API deadline and your Reactor Netty version. Connect timeout bounds connection establishment; `responseTimeout` controls waiting for response/data per client semantics. To bound total operation duration, add `timeout` on the outermost Publisher.
 
-Không nên đặt mọi timeout bằng cùng một con số mà không xét thứ tự. Timeout kết nối cần ngắn hơn deadline tổng; timeout dependency cũng phải để lại thời gian cho fallback, mapping lỗi và ghi response.
+Do not set every timeout to the exact same number without considering ordering. Connect timeout must be shorter than the overall deadline; dependency timeouts must also leave room for fallbacks, error mapping, and response writing.
 
-## 5. Retry và timeout phải có thứ tự rõ ràng
+## 5. Retries and Timeouts Must Have Clear Ordering
 
-Vị trí của `retryWhen` so với `timeout` thay đổi ngân sách thời gian:
+Where `retryWhen` sits relative to `timeout` changes the time budget:
 
 ```java
-// Mỗi lần thử có timeout riêng.
+// Each attempt has its own timeout.
 Mono<Response> perAttemptTimeout = client.call()
     .timeout(Duration.ofSeconds(1))
     .retryWhen(Retry.max(2)
         .filter(TransientNetworkException.class::isInstance));
 
-// Một deadline bao trọn chuỗi retry.
+// A single deadline wraps the entire retry sequence.
 Mono<Response> overallDeadline = client.call()
     .retryWhen(Retry.max(2)
         .filter(TransientNetworkException.class::isInstance))
     .timeout(Duration.ofSeconds(3));
 ```
 
-Trong ví dụ thứ nhất, mỗi lần subscribe lại sẽ có timeout một giây. Tổng thời gian có thể dài hơn một giây do nhiều lần thử và delay. Trong ví dụ thứ hai, timeout ở ngoài bao trọn chuỗi retry; khi hết ba giây, toàn bộ chuỗi bị hủy.
+In the first example, each resubscription gets a one-second timeout. Total duration can exceed one second due to multiple attempts and backoff delays. In the second example, the outer timeout covers the whole retry sequence; once three seconds pass, the entire chain is cancelled.
 
-Retry chỉ nên áp dụng với lỗi tạm thời và thao tác an toàn khi lặp. Không retry `401`, `403`, lỗi validate hoặc lỗi nghiệp vụ không thể tự hết. Với lệnh ghi, cần idempotency key hoặc cơ chế xác nhận trạng thái để tránh thực hiện trùng khi request đã tới upstream nhưng response bị mất.
+Retries should apply only to transient errors and operations safe to repeat. Never retry `401`, `403`, validation errors, or business errors that will not resolve on their own. For write commands, require idempotency keys or status verification to prevent duplicate execution when the request reached upstream but the response was lost.
 
-## 6. Cancellation khi client ngắt kết nối
+## 6. Cancellation When the Client Disconnects
 
-Trong WebFlux, khi client đóng kết nối hoặc không còn nhận response, subscription của response body có thể bị hủy. Cancellation nên truyền xuống các Publisher upstream để dừng công việc còn có thể dừng được.
+In WebFlux, when the client closes the connection or stops receiving the response, the response body subscription can be cancelled. Cancellation should propagate to upstream Publishers to stop any stoppable work.
 
 ```text
 Client disconnect / request timeout
@@ -270,11 +270,11 @@ Client disconnect / request timeout
        resource cleanup
 ```
 
-Cancellation không phải `onError`. Vì vậy, `onErrorResume` không tự chạy để tạo response dự phòng khi client đã ngắt kết nối. Không nên tiếp tục gọi dịch vụ chỉ để tạo một response mà không còn client nhận.
+Cancellation is not `onError`. Therefore, `onErrorResume` does not run to produce a fallback response when the client has disconnected. Avoid continuing service calls just to build a response that no client is left to receive.
 
-Nếu pipeline đang giữ tài nguyên, hãy gắn cleanup với lifecycle bằng `using` hoặc `usingWhen`. Với tài nguyên async như connection reactive, `usingWhen` cho phép khai báo cleanup riêng khi complete, error và cancel.
+If the pipeline holds resources, bind cleanup to the lifecycle with `using` or `usingWhen`. For async resources such as reactive connections, `usingWhen` lets you specify separate cleanup for complete, error, and cancel.
 
-`doFinally` có thể quan sát `SignalType.CANCEL` để ghi metric:
+`doFinally` can observe `SignalType.CANCEL` to record metrics:
 
 ```java
 return orderService.streamOrders(customerId)
@@ -285,13 +285,13 @@ return orderService.streamOrders(customerId)
     });
 ```
 
-Đây là hook quan sát đồng bộ. Không dùng `doFinally` làm nơi duy nhất để thực hiện cleanup bất đồng bộ cần được chờ.
+This is a synchronous observation hook. Do not use `doFinally` as the sole place for asynchronous cleanup that must be awaited.
 
-## 7. Security context trong ứng dụng WebFlux
+## 7. Security Context in WebFlux Applications
 
-Spring Security reactive lưu `SecurityContext` trong Reactor Context của subscription. Điều này cho phép principal tiếp tục có mặt khi pipeline chuyển qua scheduler khác, thay vì phụ thuộc vào `ThreadLocal` của một thread.
+Reactive Spring Security stores `SecurityContext` in the subscription's Reactor Context. This allows the principal to remain available when the pipeline switches to another scheduler, rather than relying on a single thread's `ThreadLocal`.
 
-Trong cấu hình WebFlux, `SecurityWebFilterChain` xác thực request và đặt security context vào reactive context. Service có thể đọc context bằng `ReactiveSecurityContextHolder`:
+In a WebFlux setup, `SecurityWebFilterChain` authenticates the request and populates the security context into the reactive context. Services can read the context via `ReactiveSecurityContextHolder`:
 
 ```java
 Mono<OrderDto> findForCurrentUser(String orderId) {
@@ -306,14 +306,14 @@ Mono<OrderDto> findForCurrentUser(String orderId) {
 }
 ```
 
-`getContext()` trả về `Mono<SecurityContext>`. Nếu request không có security context, Publisher có thể hoàn tất empty. Trong ứng dụng thực tế, route security nên yêu cầu xác thực trước khi handler được gọi; không nên coi việc không có context là một user mặc định.
+`getContext()` returns `Mono<SecurityContext>`. If the request lacks a security context, the Publisher may complete empty. In real applications, route security should require authentication before the handler is invoked; do not treat the absence of context as a default user.
 
-### Authentication khác authorization
+### Authentication Differs from Authorization
 
-- **Authentication** trả lời người gọi là ai.
-- **Authorization** trả lời người gọi có được phép thực hiện hành động này trên tài nguyên cụ thể không.
+- **Authentication** answers who the caller is.
+- **Authorization** answers whether the caller is permitted to perform this action on the specific resource.
 
-Có security context không có nghĩa người dùng được phép đọc mọi đơn hàng. Cần kiểm tra quyền ở route, method hoặc tầng truy cập dữ liệu. Ví dụ, method security reactive có thể bảo vệ service:
+Having a security context does not mean the user may read every order. Enforce permissions at the route, method, or data-access layer. For example, reactive method security can protect a service:
 
 ```java
 @PreAuthorize("hasAuthority('order:read')")
@@ -326,26 +326,26 @@ public Mono<OrderDto> findOrder(String orderId) {
 }
 ```
 
-Ứng dụng cần bật reactive method security trong cấu hình tương ứng, ví dụ `@EnableReactiveMethodSecurity`. Biểu thức quyền phải phù hợp với mô hình authority của ứng dụng. Kiểm tra quyền theo chủ sở hữu tài nguyên vẫn cần được thực hiện; một authority chung không nhất thiết cấp quyền đọc mọi bản ghi.
+The application must enable reactive method security in its configuration, such as `@EnableReactiveMethodSecurity`. Permission expressions must match the application's authority model. Resource-ownership checks still need enforcement; a broad authority does not automatically grant access to every record.
 
-### Không dùng ThreadLocal để giữ principal
+### Do Not Use ThreadLocal to Hold the Principal
 
-Đoạn code sau không an toàn trong reactive pipeline:
+The following code is unsafe in a reactive pipeline:
 
 ```java
-// Không nên: ThreadLocal không gắn với subscription.
+// Avoid: ThreadLocal is not tied to the subscription.
 String username = SecurityContextHolder.getContext()
     .getAuthentication()
     .getName();
 ```
 
-`SecurityContextHolder` theo mặc định thường dùng ThreadLocal trong mô hình servlet. Nếu gọi trực tiếp trong WebFlux, thread hiện tại có thể không chứa context của request hoặc có thể chứa dữ liệu của tác vụ khác. Dùng `ReactiveSecurityContextHolder` cho reactive code.
+`SecurityContextHolder` defaults to ThreadLocal in the servlet model. Called directly in WebFlux, the current thread may lack the request's context or hold data from another task. Use `ReactiveSecurityContextHolder` in reactive code.
 
-Không tự ghi principal lấy từ header tùy ý vào Reactor Context. Security context phải được thiết lập bởi cơ chế xác thực đáng tin cậy của Spring Security. Context chỉ vận chuyển danh tính đã được xác minh; nó không thay thế bước xác thực hoặc kiểm tra quyền.
+Do not manually write a principal taken from an arbitrary header into Reactor Context. The security context must be established by Spring Security's trusted authentication mechanism. Context merely transports verified identity; it does not replace authentication or authorization checks.
 
-## 8. Security context qua `publishOn` và `flatMap`
+## 8. Security Context Across `publishOn` and `flatMap`
 
-Reactor Context thuộc subscription nên không bị gắn với một thread cụ thể. Khi Spring Security đã thiết lập context, các operator reactive có thể đọc nó sau khi chuyển scheduler:
+Reactor Context belongs to the subscription and is not bound to a specific thread. Once Spring Security establishes the context, reactive operators can read it after switching schedulers:
 
 ```java
 Mono<String> auditMessage = ReactiveSecurityContextHolder.getContext()
@@ -355,7 +355,7 @@ Mono<String> auditMessage = ReactiveSecurityContextHolder.getContext()
     .map(username -> "request by " + username);
 ```
 
-`publishOn` chuyển nơi xử lý tín hiệu downstream. Nó không làm mất Reactor Context của subscription. Tương tự, Publisher con được tạo trong `flatMap` có thể đọc context của subscription hiện tại:
+`publishOn` shifts where downstream signals run. It does not erase the subscription's Reactor Context. Similarly, inner Publishers created inside `flatMap` can read the current subscription's context:
 
 ```java
 Mono<OrderDto> loadOrder(String orderId) {
@@ -372,15 +372,15 @@ Mono<OrderDto> request = loadOrder(orderId)
     .contextWrite(context -> context.put("requestId", requestId));
 ```
 
-Trong ứng dụng Spring Security, không cần tự đưa principal vào Context bằng `contextWrite` nếu security filter chain đã thiết lập nó. Có thể dùng Context bổ sung cho request ID hoặc tenant metadata. Tránh ghi đè các key nội bộ mà framework sử dụng.
+In a Spring Security application, you do not need to write the principal into Context manually via `contextWrite` if the security filter chain already sets it. Context can additionally carry request IDs or tenant metadata. Avoid overwriting internal keys used by the framework.
 
-### Context không phải payload
+### Context Is Not Payload
 
-Security context phù hợp để cung cấp principal và authentication metadata cho các bước cần đến chúng. Dữ liệu nghiệp vụ như `Order`, `Customer` hoặc kết quả tính toán vẫn nên được truyền qua `onNext`. Không lưu payload lớn hoặc trạng thái mutable dùng chung trong Reactor Context.
+Security context fits providing principal and authentication metadata to steps that need them. Business data such as `Order`, `Customer`, or computed results should still flow through `onNext`. Do not store large payloads or shared mutable state in Reactor Context.
 
-## 9. Giữ lỗi bảo mật tách biệt khỏi fallback dữ liệu
+## 9. Keep Security Errors Separate from Data Fallbacks
 
-Một lỗi xác thực hoặc phân quyền không nên được xử lý như lỗi mạng tạm thời. Ví dụ, nếu service trả về `AccessDeniedException`, không được chuyển sang cache rồi trả dữ liệu như thể request thành công.
+An authentication or authorization error must not be treated like a temporary network error. For instance, if a service throws `AccessDeniedException`, do not fall back to a cache and return data as if the request succeeded.
 
 ```java
 Mono<OrderDto> loadOrder(String orderId) {
@@ -390,19 +390,19 @@ Mono<OrderDto> loadOrder(String orderId) {
 }
 ```
 
-Chỉ lỗi dependency đã xác định mới kích hoạt cache. Các lỗi security tiếp tục truyền xuống cơ chế xử lý bảo mật của ứng dụng. Spring Security có các handler riêng cho authentication entry point và access denied; hãy cấu hình chúng trong `SecurityWebFilterChain` để trả status phù hợp.
+Only identified dependency errors trigger the cache. Security errors continue propagating to the application's security-handling mechanism. Spring Security has dedicated handlers for authentication entry points and access denied; configure them in `SecurityWebFilterChain` to return appropriate statuses.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Không retry authentication failure hoặc authorization failure.
-- Không dùng fallback để vượt qua kiểm tra quyền.
-- Không trả dữ liệu cache nếu chưa áp dụng cùng chính sách tenant/ownership như nguồn chính.
-- Không ghi token, cookie, mật khẩu hoặc toàn bộ principal nhạy cảm vào log.
-- Không tiết lộ sự tồn tại của tài nguyên nếu chính sách bảo mật yêu cầu che giấu; một số API có thể trả `404` thay cho `403` theo hợp đồng đã định.
+- Never retry authentication or authorization failures.
+- Never use fallbacks to bypass permission checks.
+- Never return cached data unless the same tenant/ownership policy as the primary source is enforced.
+- Never log tokens, cookies, passwords, or sensitive principal details.
+- Never disclose a resource's existence if security policy requires hiding it; some APIs return `404` instead of `403` per contract.
 
-## 10. Kiểm thử timeout và ánh xạ lỗi
+## 10. Testing Timeouts and Error Mapping
 
-`StepVerifier` giúp kiểm thử timeout ở tầng Publisher mà không cần chờ thời gian thực:
+`StepVerifier` lets you test timeouts at the Publisher layer without waiting in real time:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -416,9 +416,9 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Pipeline được tạo bên trong supplier của `withVirtualTime` để Reactor áp dụng scheduler ảo. Kiểm thử xác nhận timeout được chuyển thành exception ứng dụng.
+The pipeline is constructed inside `withVirtualTime`'s supplier so Reactor applies the virtual scheduler. The test verifies that the timeout is converted into the application exception.
 
-Với `Flux`, hãy kiểm thử semantics idle timeout:
+For `Flux`, test idle timeout semantics:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -434,11 +434,11 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Sau phần tử đầu tiên, tín hiệu tiếp theo không đến trong hai giây nên stream timeout. Kiểm thử này không phải tổng deadline của cả Flux; nó kiểm tra khoảng im lặng giữa các tín hiệu.
+After the first element, the next signal fails to arrive within two seconds, so the stream times out. This test does not measure the total deadline of the entire Flux; it tests the silent gap between signals.
 
-## 11. Kiểm thử HTTP response bằng WebTestClient
+## 11. Testing HTTP Responses with WebTestClient
 
-`WebTestClient` kiểm thử handler WebFlux qua giao thức HTTP mà không cần mở server thật trong mọi trường hợp.
+`WebTestClient` tests WebFlux handlers over the HTTP protocol without starting a real server in every case.
 
 ```java
 webTestClient.get()
@@ -449,9 +449,9 @@ webTestClient.get()
     .jsonPath("$.code").isEqualTo("ORDER_NOT_FOUND");
 ```
 
-Kiểm thử xác nhận exception nghiệp vụ được ánh xạ thành `404` và response có mã lỗi ổn định.
+The test verifies that the business exception maps to `404` and the response carries a stable error code.
 
-Với timeout, giả lập service trả về `Mono.never()` hoặc một Publisher chậm hơn deadline:
+For timeouts, mock the service to return `Mono.never()` or a Publisher slower than the deadline:
 
 ```java
 webTestClient.get()
@@ -462,7 +462,7 @@ webTestClient.get()
     .jsonPath("$.code").isEqualTo("UPSTREAM_TIMEOUT");
 ```
 
-Để kiểm thử security, Spring Security Test cung cấp các request post-processor dành cho WebFlux. Ví dụ với một route yêu cầu authority:
+To test security, Spring Security Test provides request post-processors for WebFlux. Example for a route requiring an authority:
 
 ```java
 webTestClient.mutateWith(mockUser().authorities(
@@ -474,11 +474,11 @@ webTestClient.mutateWith(mockUser().authorities(
     .expectStatus().isOk();
 ```
 
-Hãy bổ sung các trường hợp không có authentication và có authentication nhưng thiếu authority. Kết quả mong đợi thường là `401` cho request chưa xác thực và `403` cho request đã xác thực nhưng không đủ quyền, trừ khi API có chính sách che giấu tài nguyên bằng `404`.
+Add cases with no authentication and with authentication lacking the required authority. Expected results are typically `401` for unauthenticated requests and `403` for authenticated requests with insufficient permissions, unless the API hides resources with `404` by policy.
 
-### Kiểm thử service đọc security context
+### Testing a Service That Reads Security Context
 
-Khi kiểm thử một service độc lập, có thể cung cấp authentication qua Reactor Context:
+When testing a service in isolation, authentication can be supplied via Reactor Context:
 
 ```java
 Authentication authentication =
@@ -494,35 +494,35 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Trong kiểm thử tích hợp, ưu tiên request post-processor của Spring Security để xác minh toàn bộ filter chain. Kiểm thử service trực tiếp với `withAuthentication` phù hợp khi chỉ cần xác nhận service đọc principal đúng từ Reactor Context.
+In integration tests, prefer Spring Security's request post-processors to verify the full filter chain. Direct service tests with `withAuthentication` fit when you only need to confirm the service reads the principal properly from Reactor Context.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Wrong Practice | Consequence | Remedy |
 |---|---|---|
-| Chuyển mọi exception thành `500` | Client không phân biệt được lỗi đầu vào, not found và dependency timeout. | Phân loại exception và ánh xạ status theo hợp đồng API. |
-| Dùng `onErrorResume` để xử lý empty | Empty không phát `onError`, nên fallback không chạy. | Dùng `switchIfEmpty` hoặc `defaultIfEmpty`. |
-| Đặt `timeout` ở controller và cho rằng mọi I/O đã có deadline | Kết nối hoặc response body của upstream có thể có timeout riêng. | Cấu hình timeout cho HTTP client và deadline Publisher theo từng tầng. |
-| Xem `Flux.timeout` là tổng thời lượng stream | Một stream phát đều có thể chạy lâu hơn duration. | Hiểu đây là timeout chờ tín hiệu kế tiếp; thiết kế deadline tổng riêng. |
-| Retry `401` hoặc `403` | Lặp request không thể thành công và có thể tạo tải không cần thiết. | Chỉ retry lỗi tạm thời, không retry lỗi bảo mật. |
-| Dùng `ThreadLocal` để lấy principal trong WebFlux | Context có thể mất khi đổi thread hoặc bị đọc nhầm. | Dùng `ReactiveSecurityContextHolder`. |
-| Cho rằng có security context nghĩa là được phép truy cập tài nguyên | Authentication không thay thế authorization theo tài nguyên. | Kiểm tra authority, tenant và quyền sở hữu ở đúng tầng. |
-| Đưa token hoặc principal nhạy cảm vào log | Rò rỉ thông tin xác thực hoặc dữ liệu cá nhân. | Chỉ log ID tương quan và metadata tối thiểu đã được phép. |
-| Bỏ qua cancellation khi client ngắt kết nối | Công việc và tài nguyên có thể tiếp tục bị giữ. | Truyền cancellation, dùng `usingWhen` và đo cancellation. |
-| Fallback cache không áp dụng quyền như nguồn chính | Có thể trả dữ liệu chéo tenant hoặc vượt quyền. | Bảo vệ cả nguồn cache bằng cùng chính sách security. |
+| Converting all exceptions to `500` | Clients cannot distinguish bad input, not found, and dependency timeouts. | Classify exceptions and map statuses per API contract. |
+| Using `onErrorResume` to handle empty | Empty does not emit `onError`, so the fallback never runs. | Use `switchIfEmpty` or `defaultIfEmpty`. |
+| Placing `timeout` in the controller and assuming all I/O has a deadline | Upstream connect or response body reads may have separate timeouts. | Configure HTTP client timeouts and Publisher deadlines per layer. |
+| Treating `Flux.timeout` as total stream duration | A stream emitting steadily can run longer than the duration. | Understand it as waiting for the next signal; enforce an overall deadline separately. |
+| Retrying `401` or `403` | Repeats requests that cannot succeed and adds unnecessary load. | Retry only transient errors, never security errors. |
+| Using `ThreadLocal` to read principal in WebFlux | Context can be lost on thread switches or read the wrong data. | Use `ReactiveSecurityContextHolder`. |
+| Assuming having a security context grants resource access | Authentication does not replace resource-level authorization. | Check authority, tenant, and ownership at the right layers. |
+| Writing tokens or sensitive principals into logs | Leaks credentials or personal data. | Log only correlation IDs and minimal approved metadata. |
+| Ignoring cancellation on client disconnect | Work and resources may remain held. | Propagate cancellation, use `usingWhen`, and measure cancellations. |
+| Cache fallback skips permission checks of the primary source | Can return cross-tenant or unauthorized data. | Protect cached sources with the same security policy. |
 
-## 13. Checklist trước khi đưa request WebFlux vào production
+## 13. Pre-Production Checklist for WebFlux Requests
 
-- Lỗi nghiệp vụ, lỗi hạ tầng và lỗi bảo mật đã có kiểu riêng chưa?
-- `404`, `409`, `401`, `403`, `503`, `504` và `500` có ánh xạ nhất quán với hợp đồng API không?
-- Response lỗi có cấu trúc ổn định và không lộ stack trace hoặc bí mật không?
-- Timeout kết nối, response và deadline Publisher đã được phân tầng chưa?
-- Với `Flux`, đã phân biệt idle timeout với tổng deadline chưa?
-- Retry chỉ áp dụng cho lỗi tạm thời và thao tác an toàn khi lặp chưa?
-- Client disconnect có truyền cancellation đến nguồn và cleanup tài nguyên không?
-- Security context được lấy bằng API reactive và tiếp tục đúng qua scheduler boundary không?
-- Authentication và authorization được kiểm tra riêng, bao gồm tenant/ownership không?
-- Cache fallback có tuân thủ cùng chính sách quyền như nguồn chính không?
-- Kiểm thử đã bao gồm status code, timeout, thiếu quyền, principal và cancellation chưa?
+- Do business errors, infrastructure errors, and security errors have distinct types?
+- Do `404`, `409`, `401`, `403`, `503`, `504`, and `500` map consistently with the API contract?
+- Do error responses have a stable structure without exposing stack traces or secrets?
+- Are connect, response, and Publisher deadline timeouts layered properly?
+- For `Flux`, is idle timeout distinguished from total deadline?
+- Do retries apply only to transient errors and operations safe to repeat?
+- Does client disconnect propagate cancellation to the source and clean up resources?
+- Is security context retrieved via reactive APIs and preserved across scheduler boundaries?
+- Are authentication and authorization checked separately, including tenant/ownership?
+- Do cache fallbacks enforce the same authorization policies as the primary source?
+- Do tests cover status codes, timeouts, missing permissions, principals, and cancellation?
 
-Một request WebFlux an toàn cần giữ đúng ba hợp đồng: lỗi được chuyển thành response có ý nghĩa, thời gian chờ bị giới hạn theo ngân sách của từng tầng, và security context đi cùng subscription thay vì phụ thuộc thread. Khi kết hợp exception mapping, timeout, cancellation và `ReactiveSecurityContextHolder` đúng vị trí, pipeline `Mono`/`Flux` có thể xử lý request bất đồng bộ mà vẫn giữ được khả năng quan sát, bảo vệ dữ liệu và giải phóng tài nguyên.
+A safe WebFlux request upholds three contracts: errors translate into meaningful responses, wait times are bounded by per-layer budgets, and the security context travels with the subscription rather than depending on threads. When exception mapping, timeouts, cancellation, and `ReactiveSecurityContextHolder` are combined in their proper places, `Mono`/`Flux` pipelines can handle requests asynchronously while preserving observability, data protection, and resource release.

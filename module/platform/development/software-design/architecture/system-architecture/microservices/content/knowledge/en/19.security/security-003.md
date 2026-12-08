@@ -1,59 +1,59 @@
-# Token truy cập, phiên đăng nhập và vòng đời thông tin xác thực
+# Access Tokens, Login Sessions, and Credential Lifecycles
 
-> **Bối cảnh:** Software Design / Software Architecture / System Architecture / Microservices  
-> **Nhóm:** Bảo mật (Security)  
-> **Mục tiêu:** Hiểu rõ cách một hệ thống xác thực người dùng hoặc dịch vụ, cấp và kiểm tra token, quản lý phiên đăng nhập, gia hạn, thu hồi, phục hồi thông tin xác thực và hạn chế thiệt hại khi thông tin bị lộ.
+> **Context:** Software Design / Software Architecture / System Architecture / Microservices  
+> **Category:** Security  
+> **Objective:** Clearly understand how a system authenticates users or services, issues and validates tokens, manages login sessions, renews, revokes, recovers credentials, and limits damage when credentials are exposed.
 
-## 1. Tại sao cần phân biệt token, session và credential?
+## 1. Why Distinguish Tokens, Sessions, and Credentials?
 
-Một người dùng bấm **Đăng nhập** và nhận quyền sử dụng hệ thống. Phía sau nút bấm có thể tồn tại ít nhất ba đối tượng có vòng đời khác nhau:
+A user clicks **Log in** and receives permission to use the system. Behind that button sit at least three objects with distinct lifecycles:
 
-1. **Credential (thông tin dùng để chứng minh danh tính):** mật khẩu, passkey, khóa riêng của ứng dụng, mã OTP hoặc một yếu tố xác thực phù hợp. Credential được dùng để **xác thực** chủ thể, không nhất thiết được gửi trong mọi request.
-2. **Login session (phiên đăng nhập):** trạng thái hệ thống ghi nhận rằng một người dùng đã xác thực và có thể tiếp tục tương tác theo chính sách. Session có thể nằm ở server và được tra cứu bằng session ID trong cookie, hoặc được biểu diễn một phần bằng token.
-3. **Access token (token truy cập):** chứng chỉ có giới hạn để client gọi một tài nguyên/API đã định. Token thể hiện một số ngữ cảnh ủy quyền như chủ thể, nơi phát hành, đối tượng nhận, quyền và thời gian hiệu lực. Token không đồng nghĩa với credential gốc hay toàn bộ phiên đăng nhập.
+1. **Credential (information used to prove identity):** password, passkey, application private key, OTP code, or another appropriate authentication factor. Credentials are used to **authenticate** an entity and are not necessarily sent on every request.
+2. **Login session:** system state recording that a user has authenticated and may continue interacting under policy. A session may live on the server and be looked up via a session ID in a cookie, or be partially represented by tokens.
+3. **Access token:** a bounded credential allowing a client to call a defined resource/API. A token conveys authorization context such as subject, issuer, audience, permissions, and validity window. A token is neither the original credential nor the entire login session.
 
-Ví dụ: sau khi xác thực bằng passkey, trình duyệt giữ cookie phiên của ứng dụng; backend gọi API đơn hàng bằng một access token ngắn hạn. Người dùng có thể tiếp tục đăng nhập dù access token cũ đã hết hạn, vì thành phần giữ session có thể cấp hoặc lấy token mới theo chính sách.
+For example: after authenticating via passkey, the browser holds an application session cookie; the backend calls the orders API using a short-lived access token. The user can stay logged in even after an old access token expires, because the session-holding component can issue or obtain a new token per policy.
 
-Một số thuật ngữ dễ nhầm:
+Several easily confused terms:
 
-| Thành phần | Mục đích chính | Ai thường lưu? | Điểm cần lưu ý |
+| Component | Primary Purpose | Typically Stored By | Key Points to Watch |
 |---|---|---|---|
-| Password / passkey / khóa dịch vụ | Chứng minh danh tính hoặc quyền sở hữu bí mật/khóa | Trình quản lý credential, thiết bị, vault, hệ thống xác thực | Phải có cơ chế đổi, khóa, phục hồi |
-| Session ID | Tham chiếu đến trạng thái đăng nhập ở server | Cookie phía browser; record ở session store | ID phải khó đoán, chống fixation |
-| Access token | Cho phép gọi resource server trong phạm vi cụ thể | Client hoặc BFF giữ để gửi cho API | Thường ngắn hạn, giới hạn audience/scope |
-| Refresh token | Xin access token mới theo chính sách | Client/BFF được phép sử dụng | Giá trị cao, cần lưu an toàn và chống replay |
-| ID token (OpenID Connect) | Truyền thông tin kết quả xác thực đến OIDC client | OIDC client | Không dùng thay access token để gọi API |
-| API key | Định danh/xác thực một ứng dụng hoặc tích hợp theo hợp đồng | Server hoặc secret manager | Không mặc nhiên đại diện người dùng hay có chuẩn claim giống OAuth token |
-| CSRF token | Chống giả mạo yêu cầu từ trình duyệt trong ngữ cảnh phù hợp | Client/server theo cơ chế chống CSRF | Không phải access token hay bằng chứng danh tính |
+| Password / passkey / service key | Prove identity or possession of a secret/key | Credential manager, device, vault, auth system | Must support change, locking, recovery |
+| Session ID | Reference to server-side login state | Browser cookie; record in session store | ID must be unguessable, prevent fixation |
+| Access token | Authorize calling a resource server within a specific scope | Client or BFF held for API calls | Usually short-lived, scoped by audience/scope |
+| Refresh token | Obtain new access tokens per policy | Authorized client/BFF | High value; requires secure storage and replay protection |
+| ID token (OpenID Connect) | Convey authentication outcome to OIDC client | OIDC client | Do not use instead of an access token to call APIs |
+| API key | Identify/authenticate an application or integration per contract | Server or secret manager | Does not inherently represent a user or carry OAuth-like standard claims |
+| CSRF token | Prevent cross-site request forgery from browsers where applicable | Client/server per CSRF mechanism | Not an access token or proof of identity |
 
-**Authentication** trả lời “Ai đang được xác thực?”. **Authorization** trả lời “Chủ thể này có được phép thực hiện hành động này trên tài nguyên cụ thể không?”. **Session management** trả lời “Hệ thống duy trì và kết thúc trạng thái đã xác thực như thế nào?”.
+**Authentication** answers "Who is being authenticated?". **Authorization** answers "Is this entity allowed to perform this action on this specific resource?". **Session management** answers "How does the system maintain and terminate authenticated state?".
 
-Access token hợp lệ về chữ ký nhưng không có quyền xem đơn hàng của khách khác vẫn phải bị từ chối ở bước authorization.
+An access token with a valid signature that lacks permission to view another customer's order must still be rejected at the authorization step.
 
-## 2. Ba kiến trúc truy cập thường gặp
+## 2. Three Common Access Architectures
 
-### 2.1. Browser dùng session ở backend (server-side session)
+### 2.1. Browser Using a Backend Session (Server-Side Session)
 
 ~~~text
 Browser                  Web App / BFF                Session Store
-   | POST /login + bằng chứng xác thực |                    |
-   |---------------------------------->| Xác thực           |
-   |                                   | Tạo session mới    |
+   | POST /login + auth proof          |                    |
+   |---------------------------------->| Authenticate       |
+   |                                   | Create new session |
    |                                   |------------------->|
    |<--- Set-Cookie: session=<opaque> --|                    |
    |                                   |                    |
    | GET /orders + Cookie              |                    |
-   |---------------------------------->| Tra session        |
+   |---------------------------------->| Look up session    |
    |                                   |------------------->|
-   |                                   | Kiểm tra quyền     |
-   |<----------------------------------| Trả đơn hàng       |
+   |                                   | Check permissions  |
+   |<----------------------------------| Return orders      |
 ~~~
 
-Browser chỉ giữ một session ID khó đoán trong cookie. Server có thể quản lý trạng thái phiên, mức xác thực, thiết bị, thời gian hoạt động và hiệu lực trực tiếp. Nếu server giữ access/refresh token để gọi API khác thì đây thường được gọi là mô hình **Backend for Frontend (BFF)** hoặc tương đương.
+The browser holds only an unguessable session ID in a cookie. The server can directly manage session state, authentication level, device, activity window, and validity. When the server retains access/refresh tokens to call other APIs, this is commonly called the **Backend for Frontend (BFF)** pattern or equivalent.
 
-Ưu điểm: giảm phơi bày token nhạy cảm cho JavaScript ở browser; dễ thu hồi session tập trung; phù hợp web truyền thống và ứng dụng dùng BFF. Đánh đổi: cần session store có khả dụng tốt, chính sách cookie/CSRF, và chiến lược scale phù hợp.
+Benefits: reduces exposure of sensitive tokens to browser JavaScript; centralizes session revocation; fits traditional web apps and BFF-based applications. Trade-offs: requires a highly available session store, cookie/CSRF policies, and an appropriate scaling strategy.
 
-### 2.2. Client OAuth/OIDC dùng access token
+### 2.2. OAuth/OIDC Client Using Access Tokens
 
 ~~~text
 Browser/Mobile Client          Authorization Server          Resource API
@@ -62,85 +62,85 @@ Browser/Mobile Client          Authorization Server          Resource API
        | code + PKCE verifier ------->|                             |
        |<---- access token -----------|                             |
        | Authorization: Bearer token ------------------------------->|
-       |                                             Kiểm tra token |
-       |                                             + quyền truy cập
-       |<------------------------------------------------ kết quả --|
+       |                                             Verify token   |
+       |                                             + access rights|
+       |<------------------------------------------------ result ---|
 ~~~
 
-Trong **OAuth 2.0**, access token được cấp để truy cập tài nguyên thay mặt chủ thể hoặc theo quyền của client. Đăng nhập/định danh người dùng thường dùng **OpenID Connect (OIDC)** trên nền OAuth, kèm cơ chế xác minh ID token và luồng đăng nhập.
+In **OAuth 2.0**, an access token is issued to access resources on behalf of a subject or under client permissions. User login/identification typically uses **OpenID Connect (OIDC)** atop OAuth, along with ID token verification and login flows.
 
-Đối với ứng dụng công khai (public client) như mobile hoặc SPA, **Authorization Code Flow với PKCE** là lựa chọn nền tảng. Không dựa vào client secret nhúng trong mã browser/mobile để bảo mật, vì secret đó có thể bị trích xuất. Chọn nơi giữ refresh token theo loại client, khả năng lưu bí mật và chính sách của nhà cung cấp danh tính.
+For public clients such as mobile apps or SPAs, **Authorization Code Flow with PKCE** is the foundational choice. Never rely on a client secret embedded in browser/mobile code for security, as that secret can be extracted. Choose where to store refresh tokens based on client type, secret-storage capability, and identity provider policy.
 
-### 2.3. Service-to-service / machine identity
+### 2.3. Service-to-Service / Machine Identity
 
-Service A gọi Service B không nhất thiết cần session người dùng. Nó có thể sử dụng mTLS, OAuth client credentials hoặc cơ chế workload identity tương đương. Access token dành cho service phải có **audience, scope và quyền phù hợp**, không gắn nhầm quyền cá nhân.
+Service A calling Service B does not necessarily need a user session. It can use mTLS, OAuth client credentials, or an equivalent workload identity mechanism. Service access tokens must have **appropriate audience, scopes, and permissions**, never mistakenly bound to personal privileges.
 
-Nếu Service A làm việc thay mặt người dùng, cần thiết kế rõ luồng **delegation / token exchange / on-behalf-of** khi có hỗ trợ. Tránh chuyển tiếp nguyên một bearer token của người dùng qua mọi service nếu token đó có audience hoặc quyền quá rộng.
+If Service A acts on behalf of a user, explicitly design a **delegation / token exchange / on-behalf-of** flow where supported. Avoid forwarding a user's raw bearer token across every service when that token carries an overly broad audience or scope.
 
-## 3. Chu kỳ xác thực nhìn từ trạng thái
+## 3. Authentication Lifecycle from a State Perspective
 
-Một vòng đời tiêu biểu:
+A typical lifecycle:
 
 ~~~text
-Chưa xác thực
+Unauthenticated
     |
-    | Xác minh credential + chính sách MFA / risk
+    | Verify credentials + MFA / risk policy
     v
-Đã xác thực
+Authenticated
     |
-    | Tạo session / cấp token giới hạn
+    | Create session / issue bounded token
     v
-Đang hoạt động
+Active
     |   |                 |
-    |   | Access token    | Hoạt động nhạy cảm
-    |   | hết hạn         | → step-up / re-authentication
+    |   | Access token    | Sensitive action
+    |   | expired         | → step-up / re-authentication
     |   v                 |
-    | Gia hạn có kiểm soát |
+    | Controlled renewal  |
     |_____________________|
     |
-    +--> Hết idle/absolute timeout --> Kết thúc phiên
-    +--> Người dùng logout ---------> Thu hồi trạng thái liên quan
-    +--> Phát hiện rủi ro ----------> Khóa/thu hồi/đòi xác thực lại
-    +--> Đổi mật khẩu hoặc MFA -----> Đánh giá thu hồi phiên
+    +--> Idle/absolute timeout reached --> Terminate session
+    +--> User logs out -----------------> Revoke related state
+    +--> Risk detected -----------------> Lock/revoke/require re-auth
+    +--> Password or MFA changed -------> Evaluate session revocation
 ~~~
 
-Vòng đời không chỉ có “đăng nhập thành công” và “logout”. Cần đặc tả sự kiện làm đổi trạng thái, bên nào chịu trách nhiệm, và sự kiện đó có hiệu lực ở đâu. **Hết hạn**, **thu hồi**, **vô hiệu hóa tài khoản** và **xóa cookie** là bốn việc khác nhau.
+The lifecycle is more than "login succeeded" and "logout". Specify the events that change state, which component is responsible, and where each change takes effect. **Expiration**, **revocation**, **account disabling**, and **cookie deletion** are four distinct actions.
 
-### 3.1. Credential được tạo và sử dụng
+### 3.1. Credential Creation and Usage
 
-Đối với mật khẩu, server không lưu mật khẩu nguyên văn hay mã hóa hai chiều để kiểm tra lại. Lưu **password hash chống đoán brute force** như Argon2id theo tham số được đánh giá định kỳ hoặc thuật toán đáp ứng chính sách hiện hành; dùng salt riêng, có thể thêm pepper được quản lý trong secret store. Khi xác thực, kiểm tra bằng hàm hash tương ứng, giới hạn tốc độ thử và giám sát bất thường.
+For passwords, the server must never store plaintext passwords or use reversible encryption for verification. Store a **brute-force-resistant password hash** such as Argon2id with periodically reviewed parameters or an algorithm compliant with current policy; use a per-password salt and optionally a secret-store-managed pepper. On verification, validate using the matching hash function, rate-limit attempts, and monitor anomalies.
 
-Đối với passkey/WebAuthn, server xác minh challenge, origin/RP ID, chữ ký và các điều kiện liên quan; bí mật khóa riêng được giữ theo mô hình authenticator, không gửi khóa riêng cho server. Với MFA, cần phân biệt đăng ký thiết bị, xác minh yếu tố thứ hai, hủy thiết bị, mã khôi phục và chính sách chống phishing phù hợp.
+For passkeys/WebAuthn, the server verifies the challenge, origin/RP ID, signature, and related conditions; the private key stays inside the authenticator model and is never sent to the server. For MFA, distinguish device enrollment, second-factor verification, device removal, recovery codes, and phishing-resistant policies.
 
-### 3.2. Session được thiết lập
+### 3.2. Session Establishment
 
-Sau khi xác thực thành công, server cấp **session ID mới** có entropy đủ lớn, bảo đảm ID trước xác thực không tiếp tục dùng trong trạng thái đặc quyền. Việc thay session ID giúp giảm **session fixation**. Lưu session record với thông tin cần thiết theo nguyên tắc tối thiểu: user ID, thời điểm cấp, thời điểm cuối hoạt động, thời hạn tuyệt đối, trạng thái thu hồi, mức xác thực, metadata thiết bị ở mức phù hợp.
+After successful authentication, the server issues a **new session ID** with high entropy, ensuring any pre-authentication ID cannot continue in a privileged state. Rotating the session ID mitigates **session fixation**. Store the minimal required session record: user ID, issued time, last activity time, absolute expiry, revocation status, authentication level, and appropriate device metadata.
 
-### 3.3. Token được cấp
+### 3.3. Token Issuance
 
-Issuer quyết định claim, đối tượng nhận, quyền, tuổi thọ và phương thức ký/tra cứu. Resource server phải kiểm tra token theo **hợp đồng tin cậy cụ thể**, rồi thực hiện authorization theo tài nguyên và hành động.
+The issuer determines claims, audience, permissions, lifetime, and signing/lookup mechanism. Resource servers must validate tokens against a **specific trust contract**, then enforce authorization by resource and action.
 
-### 3.4. Gia hạn
+### 3.4. Renewal
 
-Khi access token hết hạn, client có thể xin token mới bằng refresh token hợp lệ hoặc BFF có thể cấp token cho API dựa trên session và cơ chế OAuth tương ứng. Gia hạn phải có kiểm soát về tuổi đời, rủi ro, số lần và trạng thái thu hồi. Không nên vô hạn kéo dài phiên chỉ vì client còn gửi request.
+When an access token expires, the client may request a new one using a valid refresh token, or a BFF may obtain an API token based on the session and corresponding OAuth flow. Renewal must enforce limits on total lifetime, risk, usage count, and revocation state. Sessions should not be extended indefinitely merely because a client keeps sending requests.
 
-### 3.5. Kết thúc và thu hồi
+### 3.5. Termination and Revocation
 
-Logout có thể xóa cookie phía client, xóa session record ở server, thu hồi refresh token liên quan và/hoặc vô hiệu hóa grant/token tại authorization server. Một access token tự chứa đã phát hành có thể vẫn được một số resource server chấp nhận đến khi hết hạn, nếu không có tra cứu trạng thái thu hồi. Cần xác định rõ **mức độ thu hồi tức thời cần đạt**.
+Logout may clear client cookies, delete server session records, revoke related refresh tokens, and/or invalidate grants/tokens at the authorization server. An already-issued self-contained access token may continue to be accepted by some resource servers until expiry if there is no revocation lookup. Explicitly specify the **required immediacy of revocation**.
 
-## 4. Access token: định dạng, giới hạn và xác minh
+## 4. Access Tokens: Formats, Bounds, and Verification
 
-### 4.1. Opaque token hay JWT?
+### 4.1. Opaque Token or JWT?
 
-**Opaque token** là chuỗi không có ý nghĩa nghiệp vụ đối với bên nhận. API cần tra cứu một hệ thống tin cậy hoặc **token introspection** để biết token có còn active và mang những quyền gì. Ưu điểm: kiểm soát trạng thái tập trung dễ hơn; nhược điểm: tăng phụ thuộc vào nơi tra cứu, cache và thời gian phản hồi.
+An **opaque token** is a string carrying no business meaning for the recipient. The API must query a trusted system or **token introspection** endpoint to learn whether the token is active and what permissions it holds. Advantage: easier centralized state control; trade-off: added dependency on lookup availability, caching, and latency.
 
-**JWT** (JSON Web Token) thường gồm header, payload và chữ ký theo một định dạng gọn. JWT cho phép resource server xác minh các claim được ký mà không nhất thiết gọi issuer mỗi request. Ưu điểm: giảm số lần tra cứu; nhược điểm: khó thu hồi tức thì nếu tất cả API chỉ dựa vào chữ ký và thời hạn. JWT **được ký không có nghĩa payload được mã hóa**: người cầm token thường đọc được claim.
+A **JWT** (JSON Web Token) normally consists of a header, payload, and signature in a compact format. JWTs allow resource servers to verify signed claims without calling the issuer on every request. Advantage: fewer lookups; trade-off: difficult to revoke immediately if all APIs rely solely on signature and expiry. A **signed JWT does not mean the payload is encrypted**: holders of the token can typically read its claims.
 
-Không đánh giá token “an toàn hơn” chỉ vì nó là JWT. Chọn định dạng theo mô hình tin cậy, yêu cầu thu hồi, nhu cầu tra cứu, số hệ thống nhận và cách quản lý khóa.
+Do not judge a token as "more secure" merely because it is a JWT. Choose the format based on trust model, revocation requirements, lookup needs, number of consumers, and key management.
 
-### 4.2. Các claim quan trọng của JWT access token
+### 4.2. Key Claims in a JWT Access Token
 
-Ví dụ payload minh họa, không phải hợp đồng chung cho mọi issuer:
+Illustrative payload example, not a universal contract across all issuers:
 
 ~~~json
 {
@@ -155,128 +155,128 @@ Ví dụ payload minh họa, không phải hợp đồng chung cho mọi issuer:
 }
 ~~~
 
-| Claim | Vai trò kiểm tra |
+| Claim | Verification Role |
 |---|---|
-| iss (issuer) | Token do đúng nhà phát hành được tin cậy cấp |
-| aud (audience) | Token được cấp **cho đúng API này** |
-| exp (expiration) | Token chưa quá hạn |
-| nbf (not before) | Chưa sử dụng trước thời điểm cho phép |
-| iat (issued at) | Thời điểm cấp, có thể hỗ trợ chính sách tuổi token |
-| sub (subject) | Chủ thể mà token đại diện |
-| scope/permissions | Phạm vi quyền được cấp cho lần truy cập này |
-| jti | Định danh token dùng cho theo dõi hoặc chính sách thu hồi khi có state |
+| `iss` (issuer) | Token was issued by the expected trusted issuer |
+| `aud` (audience) | Token was issued **specifically for this API** |
+| `exp` (expiration) | Token has not expired |
+| `nbf` (not before) | Not used before the permitted start time |
+| `iat` (issued at) | Issuance time, usable for token age policies |
+| `sub` (subject) | Subject represented by the token |
+| `scope`/`permissions` | Scope of permissions granted for this access |
+| `jti` | Token identifier used for tracking or stateful revocation policies |
 
-Claim cụ thể tùy hợp đồng issuer và profile token đang dùng. Một JWT hoàn toàn hợp lệ về chữ ký nhưng có **aud=payments-api** không được API Orders dùng như access token của mình. Một ID token có **aud** dành cho OIDC client cũng không được dùng làm access token của Orders.
+Specific claims depend on the issuer contract and token profile in use. A JWT with a completely valid signature yet `aud=payments-api` must not be accepted by the Orders API as its own access token. An ID token whose `aud` targets an OIDC client must likewise never be accepted as an access token for Orders.
 
-### 4.3. Chuỗi kiểm tra access token
+### 4.3. Access Token Verification Chain
 
 ~~~text
-Request tới Orders API
+Request to Orders API
     |
-    +-- Có token đúng vị trí và đúng định dạng?
-    +-- Chữ ký / MAC hợp lệ theo thuật toán được cho phép?
-    +-- Khóa xác minh có thuộc issuer được cấu hình tin cậy?
-    +-- iss, aud, exp, nbf và các claim bắt buộc hợp lệ?
-    +-- Token có active, bị thu hồi hoặc bị chặn theo chính sách không?
-    +-- Scope / role cho phép gọi endpoint này không?
-    +-- Người dùng/tenant có được thao tác với đơn hàng cụ thể không?
+    +-- Token present in expected location and format?
+    +-- Signature / MAC valid under an allowed algorithm?
+    +-- Verification key belongs to a configured trusted issuer?
+    +-- iss, aud, exp, nbf, and required claims valid?
+    +-- Token active, not revoked or blocked by policy?
+    +-- Scope / role permits calling this endpoint?
+    +-- User/tenant permitted to act on this specific order?
     |
-    +-- Nếu qua tất cả → thực thi nghiệp vụ
+    +-- If all pass → execute business logic
 ~~~
 
-Cần **pin/allowlist thuật toán** phù hợp với issuer và thư viện; không chấp nhận thuật toán do token tự chọn khi chưa kiểm soát. Không tải khóa từ URL tùy ý trong header JWT. Nếu tra khóa theo key ID (kid), chỉ chọn trong tập khóa của issuer đã được cấu hình tin cậy. Cache khóa công khai theo chính sách với khả năng cập nhật khi issuer xoay khóa; không bỏ qua xác minh chữ ký chỉ vì endpoint lấy khóa tạm lỗi.
+Pin/allowlist algorithms appropriate to the issuer and library; never accept algorithms dictated arbitrarily by an unverified token. Never fetch keys from an arbitrary URL inside a JWT header. When selecting keys by key ID (`kid`), pick only from keys belonging to the configured trusted issuer. Cache public keys per policy with refresh capability when the issuer rotates keys; never skip signature verification just because the key endpoint is temporarily unreachable.
 
-Phân biệt quyền cấp **ở cấp API** với **quyền trên đối tượng cụ thể**. Scope “orders:read” chưa đủ để kết luận user-123 được xem order thuộc user-456. Quyết định cuối phải dựa trên dữ liệu ownership, tenant, chính sách và trạng thái nghiệp vụ.
+Distinguish **API-level permissions** from **object-specific permissions**. Scope `"orders:read"` is insufficient to conclude `user-123` can view an order belonging to `user-456`. Final decisions must rely on ownership, tenant, policy, and business state.
 
-### 4.4. Token là bearer credential
+### 4.4. Tokens Are Bearer Credentials
 
-Bearer token hoạt động theo nguyên tắc: bên nào sở hữu token thường có thể dùng token trong giới hạn của nó. Vì vậy:
+Bearer tokens follow the principle that whoever holds the token can typically use it within its bounds. Therefore:
 
-- Truyền token qua kết nối HTTPS/TLS được xác thực.
-- Với API HTTP, thường gửi access token trong header Authorization theo Bearer scheme; tránh nhét vào URL query vì URL dễ nằm trong log, lịch sử trình duyệt, referer và công cụ quan sát.
-- Không ghi access/refresh token nguyên văn vào application log, exception, tracing attribute, analytics hoặc ticket hỗ trợ.
-- Chỉ cấp audience/scope tối thiểu và tuổi token phù hợp.
-- Đối với rủi ro cao, xem xét token gắn với người giữ khóa như DPoP hoặc mTLS theo khả năng của client và server. Chúng giảm nguy cơ token bị phát lại khi chỉ có chuỗi token bị lộ, nhưng vẫn có giới hạn và cần kiểm tra đúng cơ chế proof/binding.
+- Transmit tokens over authenticated HTTPS/TLS connections.
+- For HTTP APIs, typically pass access tokens in the `Authorization` header with the `Bearer` scheme; avoid placing them in URL query strings, as URLs easily appear in logs, browser history, `Referer` headers, and observability tools.
+- Never write raw access/refresh tokens into application logs, exceptions, tracing attributes, analytics, or support tickets.
+- Grant only minimal audience/scopes and appropriate lifetimes.
+- For high-risk cases, consider sender-constrained tokens such as DPoP or mTLS-bound tokens as supported by client and server. They reduce replay risk when only the token string leaks, though they still have limitations and require proper proof/binding verification.
 
-## 5. Session trình duyệt: cookie, timeout và ranh giới bảo vệ
+## 5. Browser Sessions: Cookies, Timeouts, and Protective Boundaries
 
-### 5.1. Cookie phiên an toàn
+### 5.1. Secure Session Cookies
 
-Ví dụ header minh họa:
+Illustrative header example:
 
 ~~~http
 Set-Cookie: __Host-session=<random-opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Ý nghĩa của các thuộc tính:
+Meaning of attributes:
 
-- **Secure:** cookie chỉ được gửi qua kết nối bảo mật theo quy tắc trình duyệt; ứng dụng vẫn phải dùng HTTPS và chính sách TLS/HSTS thích hợp.
-- **HttpOnly:** JavaScript trong trang không thể đọc trực tiếp cookie này. Nó không chặn hoàn toàn XSS thực hiện hành động dưới quyền của người dùng.
-- **SameSite:** giảm một số trường hợp gửi cookie trong yêu cầu cross-site. Giá trị Lax/Strict/None phải phù hợp nhu cầu đăng nhập/redirect; **SameSite không thay thế đánh giá CSRF**.
-- **Path=/:** đường dẫn cookie hợp lệ.
-- **Tiền tố __Host-:** trình duyệt có hỗ trợ áp dụng các ràng buộc như Secure, Path=/ và không có Domain; giúp giảm một số rủi ro nhầm phạm vi cookie.
+- **Secure:** cookie is sent only over secure connections per browser rules; the application must still enforce HTTPS and appropriate TLS/HSTS policies.
+- **HttpOnly:** JavaScript on the page cannot read this cookie directly. It does not completely stop XSS from performing actions under the user's authority.
+- **SameSite:** limits certain cross-site cookie transmissions. Choosing `Lax`/`Strict`/`None` must fit login/redirect requirements; **SameSite does not replace CSRF evaluation**.
+- **Path=/:** valid cookie path.
+- **`__Host-` prefix:** supporting browsers enforce constraints such as `Secure`, `Path=/`, and no `Domain`; helps reduce cookie-scoping mistakes.
 
-Không đặt Domain rộng hơn cần thiết và không đưa session ID vào query string. Nếu hệ thống cần cookie cross-site (ví dụ một số tích hợp), cấu hình và phòng chống CSRF phải được thiết kế cẩn trọng; không sao chép máy móc mẫu cookie ở trên cho mọi ngữ cảnh.
+Do not set `Domain` wider than necessary and never place session IDs in query strings. If cross-site cookies are required (e.g., certain integrations), cookie settings and CSRF defenses must be carefully engineered; do not copy the sample cookie above blindly into every context.
 
-### 5.2. CSRF khác XSS
+### 5.2. CSRF vs. XSS
 
-**CSRF:** browser tự động gửi cookie khi bị một trang khác kích hoạt request, khiến ứng dụng nhận một thao tác mà người dùng không cố ý thực hiện. Kiểm soát bằng token CSRF, SameSite, xác minh Origin/Referer phù hợp và chính sách endpoint; không xem CORS là một hệ thống authorization.
+**CSRF:** the browser automatically sends cookies when another site triggers a request, causing the application to receive an unintended state-changing action. Mitigate with CSRF tokens, `SameSite`, appropriate `Origin`/`Referer` verification, and endpoint policies; never treat CORS as an authorization system.
 
-**XSS:** mã độc chạy trong ngữ cảnh trang có thể gọi API như chính ứng dụng, đọc dữ liệu phản hồi mà nó được phép truy cập và thao tác dưới quyền người dùng. HttpOnly làm giảm khả năng trực tiếp đánh cắp cookie, nhưng vẫn cần chống XSS từ đầu: output encoding, tránh DOM sink nguy hiểm, CSP phù hợp và kiểm soát dependency.
+**XSS:** malicious script running inside the page origin can invoke APIs as the app itself, read authorized responses, and act under the user's privileges. `HttpOnly` reduces direct cookie theft, yet XSS must still be prevented at the source: output encoding, avoiding dangerous DOM sinks, enforcing CSP, and controlling dependencies.
 
-### 5.3. Idle timeout và absolute timeout
+### 5.3. Idle Timeout and Absolute Timeout
 
-Hai loại timeout phục vụ hai mục đích:
+Two timeouts serve two different purposes:
 
-| Loại | Ý nghĩa | Cơ chế thường gặp |
+| Type | Meaning | Common Mechanism |
 |---|---|---|
-| Idle timeout | Kết thúc phiên sau một khoảng không có hoạt động đủ điều kiện | Theo dõi lastActivity theo policy, cập nhật có giới hạn |
-| Absolute timeout | Kết thúc phiên sau thời gian tối đa kể từ khi lập, bất kể còn hoạt động | createdAt + maxLifetime |
-| Re-authentication / step-up | Đòi xác thực mới hoặc yếu tố mạnh hơn khi thao tác nhạy cảm | So thời điểm và mức xác thực với yêu cầu thao tác |
+| Idle timeout | Ends session after a period with no qualifying activity | Track `lastActivity` per policy with bounded updates |
+| Absolute timeout | Ends session after a maximum duration since creation, regardless of activity | `createdAt + maxLifetime` |
+| Re-authentication / step-up | Demands fresh auth or stronger factor for sensitive actions | Compare auth time and auth level against action requirements |
 
-Ví dụ: session có idle timeout 20 phút và absolute timeout 12 giờ là một **cấu hình minh họa**, không phải mặc định phù hợp mọi ứng dụng. Ứng dụng tài chính, quản trị, công cụ nội bộ và dịch vụ tiêu dùng có mức rủi ro khác nhau. Đồng hồ server phải là cơ sở quyết định; không tin cậy hoàn toàn thời gian do browser gửi.
+For example, a session with a 20-minute idle timeout and 12-hour absolute timeout is an **illustrative configuration**, not a universal default for every application. Financial apps, admin portals, internal tools, and consumer services have different risk profiles. Server clocks must be authoritative; never trust timestamps sent by browsers.
 
-Không nên gia hạn idle timestamp trên mọi request tự động như health/polling định kỳ nếu điều đó khiến người dùng không bao giờ thực sự hết phiên. Quy định “hoạt động” cần có chủ đích.
+Do not extend the idle timestamp on every background poll or health check if doing so prevents users from ever timing out. Qualifying "activity" must be intentional.
 
-### 5.4. Session fixation và đăng nhập nhiều thiết bị
+### 5.4. Session Fixation and Multi-Device Logins
 
-Sau đăng nhập hoặc nâng quyền, nên tạo session ID mới và gắn trạng thái xác thực mới vào ID đó. Khi logout một thiết bị, có thể chỉ vô hiệu hóa session cụ thể; khi “logout khỏi mọi thiết bị”, hệ thống cần biết và thu hồi tất cả session/refresh token liên quan theo hợp đồng.
+After login or privilege elevation, generate a new session ID and attach the new authenticated state to it. When logging out of one device, you may invalidate only that session; when "logging out of all devices", the system must locate and revoke all associated sessions/refresh tokens per contract.
 
-Session cần một định danh ổn định phía server để theo dõi hoạt động. Có thể lưu thiết bị/lần đăng nhập phục vụ người dùng tự quản lý, nhưng phải hạn chế fingerprinting xâm lấn và lộ thông tin không cần thiết.
+Sessions need a stable server-side identifier to track activity. Storing device/login records for user self-management can be useful, but avoid invasive fingerprinting and unnecessary data exposure.
 
-## 6. Refresh token: gia hạn và chống phát lại
+## 6. Refresh Tokens: Renewal and Replay Protection
 
-Refresh token có thể cho phép client lấy access token mới nhiều lần mà không đòi người dùng nhập lại credential. Vì có vòng đời dài và giá trị cao, refresh token cần mức bảo vệ cao hơn access token thông thường.
+Refresh tokens allow clients to obtain new access tokens repeatedly without re-entering credentials. Because of their longer lifetime and high value, refresh tokens require stronger protection than typical access tokens.
 
-### 6.1. Chính sách cấp và lưu
+### 6.1. Issuance and Storage Policies
 
-- Chỉ cấp cho client và luồng thực sự cần khả năng gia hạn.
-- Sử dụng secure storage phù hợp loại client, chẳng hạn BFF/server vault hoặc cơ chế lưu an toàn của hệ điều hành cho mobile; tránh đưa refresh token vào JavaScript-accessible storage khi có thể giữ phía server.
-- Ràng buộc refresh token vào client/grant và các điều kiện bảo mật phù hợp.
-- Dùng thời hạn sống tối đa, idle expiry và sự kiện thu hồi tùy rủi ro.
-- Không log giá trị token; với token tra cứu state, thường lưu **hash/định danh tra cứu an toàn** để giảm ảnh hưởng nếu DB bị đọc.
+- Issue only to clients and flows that genuinely need renewal capability.
+- Use secure storage suited to the client type, such as a BFF/server vault or OS secure storage on mobile; avoid storing refresh tokens in JavaScript-accessible storage when a server-side option is feasible.
+- Bind refresh tokens to the client/grant and appropriate security conditions.
+- Enforce maximum lifetime, idle expiry, and revocation events based on risk.
+- Never log token values; for stateful lookup tokens, store a **hash or secure lookup identifier** to reduce impact if the DB is read.
 
-### 6.2. Refresh token rotation
+### 6.2. Refresh Token Rotation
 
-Mô hình rotation thường cấp refresh token **mới** khi dùng refresh token **cũ** hợp lệ và làm mất hiệu lực token cũ. Điều này giúp phát hiện tình huống token cũ bị dùng lại.
+The rotation pattern issues a **new** refresh token whenever a valid **old** refresh token is used, invalidating the old one. This helps detect unauthorized reuse of a prior token.
 
 ~~~text
 Client             Authorization Server               Token Store
   | RT-1 + grant ---------->|                               |
-  |                         | Kiểm tra RT-1 còn active       |
+  |                         | Check RT-1 is still active    |
   |                         |------------------------------>|
-  |                         | Đánh dấu RT-1 consumed         |
-  |                         | Tạo RT-2 trong cùng transaction
+  |                         | Mark RT-1 consumed            |
+  |                         | Create RT-2 in same transaction
   |<----- AT-2 + RT-2 ------|                               |
   |
-  | RT-1 bị dùng lại ------>|                               |
-  |                         | Phát hiện reuse; áp dụng policy
-  |<--- Từ chối / thu hồi --| của token family / grant       |
+  | RT-1 reused ----------->|                               |
+  |                         | Detect reuse; apply policy    |
+  |<--- Reject / revoke ----| for token family / grant      |
 ~~~
 
-**Yêu cầu quan trọng:** thao tác “kiểm tra và đánh dấu đã dùng” cần tính nguyên tử. Nếu hai request refresh cùng lúc cùng đọc RT-1 là active rồi đều nhận token mới, rotation mất ý nghĩa.
+**Critical requirement:** the "check and mark consumed" step must be atomic. If two concurrent refresh requests both read `RT-1` as active and both receive new tokens, rotation loses its protection.
 
-Ví dụ pseudocode cho store có transaction hoặc compare-and-swap:
+Pseudocode for a store supporting transactions or compare-and-swap:
 
 ~~~text
 begin transaction
@@ -295,296 +295,296 @@ commit
 return new access token + new refresh token
 ~~~
 
-Đây là mô hình logic, không phải code đầy đủ cho nhà cung cấp danh tính. Trong thực tế phải xử lý an toàn các trường hợp network timeout sau khi server commit nhưng client không nhận RT-2, request refresh đua nhau giữa các tab, và chính sách reuse detection. Một lựa chọn là client/BFF có cơ chế **single-flight refresh** để cùng một phiên không tự phát nhiều yêu cầu refresh đồng thời. Đừng vô tình coi mọi race hợp lệ của client là dấu hiệu xâm nhập rồi khóa toàn bộ người dùng mà không thiết kế chính sách.
+This is a logical model, not complete identity-provider code. In production, safely handle network timeouts after server commit where the client never receives `RT-2`, concurrent refresh races across browser tabs, and reuse-detection policies. One option is having the client/BFF implement **single-flight refresh** so a single session does not fire concurrent refreshes. Avoid treating every benign client race as an intrusion and locking out legitimate users without policy design.
 
-### 6.3. Token family và reuse detection
+### 6.3. Token Families and Reuse Detection
 
-Các refresh token kế tiếp thuộc một phiên cấp quyền có thể được liên kết trong **token family**. Nếu RT cũ bị dùng sau khi đã tiêu thụ, issuer có thể từ chối và thu hồi token family để giảm rủi ro kẻ tấn công đang giữ token. Hành vi cụ thể cần theo hợp đồng issuer và mục tiêu trải nghiệm: không phải mọi lần dùng lại đều chứng minh được ai là kẻ tấn công, nhưng đều là tín hiệu phải xử lý.
+Successive refresh tokens belonging to one authorization session can be linked in a **token family**. If an already-consumed RT is presented again, the issuer can reject it and revoke the token family to limit exposure if an attacker holds a copy. Exact behavior must follow the issuer contract and UX goals: reuse does not always prove which party is the attacker, yet it is always a signal requiring action.
 
-Một số kiến trúc dùng sender-constrained refresh token thay thế hoặc bổ sung rotation. Không có công thức duy nhất cho mọi client.
+Some architectures use sender-constrained refresh tokens as an alternative or complement to rotation. No single recipe fits every client.
 
-## 7. Vòng đời của credential và secret
+## 7. Credential and Secret Lifecycles
 
-Để bảo vệ phiên đăng nhập, phải quản lý cả **credential gốc** và thông tin dùng để cấp/kiểm tra token.
+Protecting login sessions requires managing both **primary credentials** and the secrets/keys used to issue and verify tokens.
 
-### 7.1. Tạo và đăng ký
+### 7.1. Creation and Enrollment
 
-Đối với tài khoản người dùng, cần xác thực sở hữu kênh liên hệ theo yêu cầu sản phẩm, bảo vệ luồng đăng ký trước abuse, khởi tạo mật khẩu/passkey/MFA bằng giao thức phù hợp. Đối với máy/dịch vụ, cấp workload identity hoặc secret cho đúng service, đúng môi trường và đúng phạm vi quyền.
+For user accounts, verify ownership of contact channels per product requirements, protect registration flows against abuse, and initialize passwords/passkeys/MFA via proper protocols. For machines/services, provision workload identities or secrets scoped to the exact service, environment, and permission set.
 
-Không nhúng shared secret dài hạn trong mã nguồn, container image, ứng dụng mobile hoặc bundle JavaScript. Đưa secret vào secret manager/KMS hoặc hệ thống cấp danh tính workload thích hợp.
+Never embed long-lived shared secrets in source code, container images, mobile apps, or JavaScript bundles. Place secrets in a secret manager/KMS or appropriate workload identity system.
 
-### 7.2. Lưu giữ và sử dụng
+### 7.2. Storage and Usage
 
-- **Password:** lưu bằng password hashing phù hợp, không lưu plaintext.
-- **API key và refresh token tra cứu state:** giảm rủi ro lộ DB bằng cách lưu định danh/hash phù hợp; giá trị gốc chỉ trả khi tạo hoặc theo hợp đồng kiểm soát.
-- **Private signing key:** lưu ở KMS/HSM hoặc nơi quản lý khóa có kiểm soát truy cập, audit và rotation.
-- **MFA recovery codes:** cấp chuỗi ngẫu nhiên độc lập, chỉ hiện một lần khi phù hợp, lưu dạng verifier không tiết lộ giá trị gốc.
-- **Passkey:** quản lý public key credential và metadata cần để xác minh, hỗ trợ quy trình thu hồi credential đã đăng ký.
+- **Passwords:** store using proper password hashing, never plaintext.
+- **API keys and stateful refresh tokens:** reduce DB breach impact by storing secure identifiers/hashes; return raw values only on creation or under controlled contracts.
+- **Private signing keys:** store in KMS/HSM or key management systems with access control, auditing, and rotation.
+- **MFA recovery codes:** issue independent random strings, show once when appropriate, and store non-reversible verifiers.
+- **Passkeys:** manage public-key credentials and verification metadata, and support revoking registered credentials.
 
-### 7.3. Đổi, xoay và khôi phục
+### 7.3. Change, Rotation, and Recovery
 
-**Rotation** là cấp giá trị mới, chuyển hệ thống sang sử dụng giá trị mới và vô hiệu hóa giá trị cũ đúng lúc. Cần hỗ trợ giai đoạn chồng lấn khi có bên đang dùng key cũ, nhưng thời gian này phải được giới hạn.
+**Rotation** issues a new value, transitions systems to the new value, and disables the old value in due course. Support an overlap window when consumers still hold old keys, while keeping that window bounded.
 
-**Password reset / account recovery** cần luồng xác minh độc lập, token một lần đủ ngẫu nhiên và thời hạn ngắn, tránh để lộ token reset trong log hay URL chuyển tiếp không kiểm soát. Sau reset, cân nhắc thu hồi session/refresh token và yêu cầu MFA/step-up theo mức rủi ro. Không để câu hỏi bảo mật dễ đoán trở thành đường vòng vượt qua MFA.
+**Password reset / account recovery** needs independent verification, sufficiently random single-use short-lived tokens, and protection against leaking reset tokens in logs or open redirects. After a reset, evaluate revoking existing sessions/refresh tokens and requiring MFA/step-up based on risk. Never allow guessable security questions to bypass MFA.
 
-**Change email / enrollment MFA** cũng là thao tác nhạy cảm: cần xác thực lại hoặc step-up, thông báo cho chủ tài khoản theo chính sách và tránh để phiên bị chiếm âm thầm thay đổi kênh phục hồi.
+**Email change / MFA enrollment** are also sensitive actions: require re-authentication or step-up, notify the account owner per policy, and prevent a hijacked session from silently altering recovery channels.
 
-### 7.4. Thu hồi khi nghi ngờ bị lộ
+### 7.4. Revocation Upon Suspected Exposure
 
-Kịch bản lộ secret nên có quy trình: xác định phạm vi, chặn quyền dùng credential, phát hành khóa/secret mới, cập nhật nơi dùng, thu hồi token/grant liên quan, kiểm tra log và phát hiện truy cập trái phép, truyền thông theo quy định. **Chỉ đổi mật khẩu chưa chắc vô hiệu hóa access token hoặc session đang tồn tại**, nếu kiến trúc không liên kết sự kiện đổi mật khẩu với hệ thống session/token.
+A secret exposure response plan should include: scoping impact, blocking credential usage, issuing new keys/secrets, updating consumers, revoking related tokens/grants, inspecting logs for unauthorized access, and notifying stakeholders per policy. **Changing a password alone may not invalidate active access tokens or sessions** unless the architecture ties password changes to session/token state.
 
-### 7.5. Xóa và kết thúc vòng đời
+### 7.5. Deletion and End-of-Life
 
-Khi người dùng đóng tài khoản hoặc service ngừng vận hành, cần vô hiệu hóa credential, session, refresh token, API key và quyền liên quan. Việc xóa dữ liệu cá nhân và log tuân theo chính sách lưu giữ; không giữ token bí mật vô thời hạn chỉ để “debug”.
+When a user closes an account or a service is decommissioned, disable associated credentials, sessions, refresh tokens, API keys, and permissions. Delete personal data and logs per retention policies; do not keep secret tokens indefinitely merely for "debugging".
 
-## 8. Logout và thu hồi token trong hệ thống phân tán
+## 8. Logout and Token Revocation in Distributed Systems
 
-Từ góc nhìn người dùng, “Đăng xuất” thường có nghĩa: **thiết bị này không còn tiếp tục truy cập với trạng thái đăng nhập vừa có**. Để đạt kỳ vọng đó, các thành phần cần thống nhất phạm vi thu hồi.
+From a user's perspective, "Log out" usually means: **this device can no longer continue accessing with its prior logged-in state**. Meeting this expectation requires components to agree on revocation scope.
 
-| Thành phần | Sau logout, nên xử lý gì? | Giới hạn cần biết |
+| Component | What Should Happen on Logout? | Limitations to Know |
 |---|---|---|
-| Browser | Xóa cookie phiên đúng Path/Domain và các token phía client được quản lý | Chỉ xóa phía client không chặn bản sao token đã lộ |
-| BFF / Session Store | Hủy session record hoặc đánh dấu revoked | Có thể cần lan truyền đến nhiều replica/cache |
-| Authorization Server | Thu hồi refresh token/grant phù hợp và cập nhật trạng thái | Phụ thuộc cơ chế của issuer |
-| Resource API | Từ chối request mới khi trạng thái thu hồi có hiệu lực | JWT tự chứa có thể còn hợp lệ trước exp |
-| Audit/monitoring | Ghi sự kiện logout/forced revocation không lộ secret | Không dựa vào audit như cơ chế chặn truy cập |
+| Browser | Clear session cookie with matching Path/Domain and client-managed tokens | Client-side deletion alone does not block an already-copied token |
+| BFF / Session Store | Destroy session record or mark revoked | May need propagation across replicas/caches |
+| Authorization Server | Revoke relevant refresh tokens/grants and update state | Depends on issuer capabilities |
+| Resource API | Reject new requests once revocation takes effect | Self-contained JWTs may remain valid until `exp` |
+| Audit/monitoring | Record logout/forced revocation events without exposing secrets | Do not rely on auditing as an access-blocking control |
 
-**Thu hồi access token tức thời** có thể cần token introspection, denylist theo jti, version/session epoch, hoặc cơ chế xác minh state khi API nhận request. Các cơ chế này tăng truy cập mạng/cache hoặc state và đặt ra bài toán nhất quán khi trạng thái thu hồi lan truyền chậm. Access token ngắn hạn giúp thu nhỏ cửa sổ rủi ro, nhưng không giải quyết yêu cầu thu hồi ngay lập tức nếu nghiệp vụ đòi hỏi điều đó.
+**Immediate access token revocation** may require token introspection, `jti` denylists, version/session epochs, or stateful verification when APIs receive requests. These mechanisms add network/cache or state lookups and raise consistency challenges if revocation state propagates slowly. Short-lived access tokens shrink the exposure window, but do not satisfy immediate revocation if business rules demand it.
 
-Đặc tả rõ thời gian tối đa thu hồi có hiệu lực ở từng dịch vụ. Ví dụ “logout all devices phải chặn truy cập mới trong 30 giây” là yêu cầu kiểm chứng được; “logout phải an toàn” quá chung để triển khai.
+Specify the maximum allowed revocation propagation delay per service. For example, "logout all devices must block new access within 30 seconds" is verifiable; "logout must be secure" is too vague to implement.
 
-### 8.1. Vấn đề cache và đồng hồ
+### 8.1. Cache and Clock Issues
 
-Resource server cache introspection result có thể tiếp tục coi token active sau khi issuer đã thu hồi. Nếu cache TTL là 60 giây, đó có thể là một phần độ trễ thu hồi, trừ khi có cơ chế invalidation khác. Tương tự, JWT validator cho phép clock skew nhỏ để xử lý sai lệch đồng hồ, nhưng skew quá lớn vô tình nới cửa sổ chấp nhận token hết hạn.
+Resource servers caching introspection results may continue treating a token as active after the issuer revoked it. With a 60-second cache TTL, that forms part of the revocation delay unless explicit invalidation is built. Similarly, JWT validators permit small clock skew for clock drift, yet overly large skew unintentionally widens the acceptance window for expired tokens.
 
-### 8.2. Mất kết nối với nơi xác thực
+### 8.2. Connectivity Loss to the Identity Authority
 
-Nếu resource server không lấy được khóa công khai hoặc introspection response:
+If a resource server cannot fetch public keys or an introspection response:
 
-- Với dữ liệu khóa đã cache và vẫn hợp lệ theo chính sách, có thể tiếp tục xác minh JWT theo trust policy.
-- Với token opaque cần tra cứu mà không thể xác định trạng thái, không tự ý cho qua như đã active.
-- Với đường thao tác nhạy cảm, chọn hành vi fail closed thích hợp. Với dữ liệu ít rủi ro, chế độ suy giảm nếu có phải được thiết kế từ trước, chứ không mặc định bỏ qua xác thực.
+- With cached keys that remain valid under trust policy, JWT verification can continue per policy.
+- For opaque tokens requiring lookup whose status cannot be determined, never assume active by default.
+- For sensitive paths, choose appropriate fail-closed behavior. For lower-risk data, any degraded mode must be intentionally pre-designed rather than silently skipping authentication.
 
-## 9. Ranh giới bảo mật trong microservices
+## 9. Security Boundaries in Microservices
 
 ~~~text
                   +---------------------------+
 Browser / Mobile -> API Gateway / BFF         |
-                  |  Bảo vệ kết nối, routing   |
+                  |  Connection protection, routing
                   +---------------------------+
                           |
             +-------------+--------------+
             |                            |
             v                            v
        Orders API                    Profile API
-       - kiểm token                 - kiểm token
-       - kiểm audience              - kiểm audience
-       - kiểm scope                 - kiểm scope
-       - kiểm owner/tenant          - kiểm owner/tenant
+       - verify token               - verify token
+       - verify audience            - verify audience
+       - verify scope               - verify scope
+       - verify owner/tenant        - verify owner/tenant
             |                            |
             v                            v
       Order Database                Profile Database
 ~~~
 
-Gateway có thể chặn request thiếu token và giảm lượng traffic xấu, nhưng **downstream vẫn phải thực thi ranh giới tin cậy**. Nếu Orders API có thể bị gọi nội bộ từ service khác, chỉ tin header “X-User-Id” do client tự đặt là nguy hiểm. Nếu sử dụng identity headers, gateway cần xóa header do client gửi, thiết lập lại theo ngữ cảnh đã xác thực và bảo vệ kênh nội bộ; downstream phải xác định caller được tin cậy.
+The gateway can reject unauthenticated requests and reduce bad traffic, yet **downstream services must still enforce trust boundaries**. If Orders API can be called internally by other services, trusting a client-supplied `X-User-Id` header alone is dangerous. If identity headers are used, the gateway must strip client headers, re-assert values from verified context, and protect internal channels; downstream services must verify a trusted caller.
 
-### 9.1. Audience và nguyên tắc quyền tối thiểu
+### 9.1. Audience and Least Privilege
 
-Một access token dành cho Billing API không nên dùng tại Orders API. Với đường gọi service-to-service, yêu cầu quyền và audience tương ứng service nhận. Không dùng một “super token” có tất cả scope cho mọi microservice chỉ để đơn giản hóa tích hợp.
+An access token intended for Billing API should not be accepted at Orders API. On service-to-service paths, request permissions and audience specific to the receiving service. Never issue one "super token" carrying all scopes for every microservice merely to simplify integration.
 
-Token exchange hoặc quyền delegation giúp phát hành token thứ cấp cho đúng dịch vụ nhận khi có hỗ trợ. Quyền thực thi phải bị giới hạn bởi quyền của người dùng, quyền của service và chính sách nghiệp vụ.
+Token exchange or delegation grants allow issuing secondary tokens scoped to the exact target service when supported. Effective execution rights must be bounded by user permissions, service permissions, and business policy.
 
-### 9.2. Tenant isolation và đối tượng tài nguyên
+### 9.2. Tenant Isolation and Resource Objects
 
-Phải kiểm tra tenant/owner khi truy cập record, object storage, event và cache. Nếu user thuộc Tenant A có scope “orders:read” nhưng API truy vấn order theo ID không kèm tenant boundary, lỗi **broken object-level authorization** có thể xảy ra dù token hợp lệ.
+Enforce tenant/owner checks when accessing records, object storage, events, and caches. If a user in Tenant A holds scope `orders:read` yet an API fetches orders by ID without a tenant boundary, **broken object-level authorization** occurs despite a valid token.
 
-Một pattern ứng dụng: repository query gồm cả order ID và tenant ID đã được xác minh; không dùng tenant ID do request body tự khai nếu chưa được ràng buộc vào danh tính/ủy quyền.
+An application pattern: repository queries include both order ID and verified tenant ID; never trust a `tenantId` self-declared in the request body unless bound to verified identity/authorization.
 
-### 9.3. Tránh phụ thuộc đồng bộ không cần thiết
+### 9.3. Avoiding Unnecessary Synchronous Dependencies
 
-Khi mọi request phải gọi authorization server từ nhiều tầng, identity service có thể trở thành điểm nghẽn. Cache khóa công khai có thời hạn, token validation cục bộ, introspection cache theo mức rủi ro và session store HA giúp cân bằng khả dụng với yêu cầu thu hồi. Không tối ưu khả dụng bằng việc bỏ kiểm tra issuer, audience, chữ ký hoặc trạng thái quyền nhạy cảm.
+When every request queries the authorization server across multiple hops, the identity service can become a bottleneck. Bounded public-key caching, local token validation, risk-tuned introspection caching, and HA session stores balance availability with revocation requirements. Never optimize availability by disabling issuer, audience, signature, or sensitive permission checks.
 
-### 9.4. Session store là một failure domain
+### 9.4. The Session Store as a Failure Domain
 
-Hệ thống stateful session nên thiết kế session store có bảo vệ truy cập, replication/HA, backup, TTL và chính sách khi store lỗi. Nếu một cluster Redis chứa session cho toàn bộ website bị mất, blast radius có thể là tất cả người dùng đang đăng nhập. Tách cache thông thường khỏi session security state hoặc chia vùng theo workload khi yêu cầu độ tin cậy cho phép.
+Stateful session systems should protect session stores with access control, replication/HA, backups, TTLs, and failure handling. If a single Redis cluster holds sessions for an entire site and goes down, the blast radius may encompass all logged-in users. Separate general caching from security session state or partition by workload when reliability targets require it.
 
-## 10. Lựa chọn nơi lưu token theo loại client
+## 10. Choosing Where to Store Tokens by Client Type
 
-| Client | Hướng triển khai thường phù hợp | Rủi ro trọng tâm |
+| Client | Commonly Suitable Approach | Key Risks |
 |---|---|---|
-| Web với BFF | Browser giữ cookie session HttpOnly; BFF giữ token server-side | CSRF, XSS thực hiện hành động, session store |
-| SPA gọi API trực tiếp | Authorization Code + PKCE; thiết kế token storage và vòng đời theo threat model | XSS và đánh cắp token trong môi trường JS |
-| Native mobile | Authorization Code + PKCE, system browser khi phù hợp, OS secure storage | Thiết bị mất, app độc hại, backup/debug leak |
-| Backend tích hợp | Workload identity, OAuth client credentials, mTLS hoặc secret được quản lý | Rò rỉ private key/client secret, phân quyền quá rộng |
-| CLI / thiết bị hạn chế input | Luồng được issuer hỗ trợ như device authorization hoặc cơ chế phù hợp | Phishing, verification URI giả, token lưu trên thiết bị dùng chung |
+| Web with BFF | Browser holds `HttpOnly` session cookie; BFF holds tokens server-side | CSRF, XSS executing actions, session store availability |
+| SPA calling API directly | Authorization Code + PKCE; design token storage and lifecycle per threat model | XSS and token theft in JS environment |
+| Native mobile | Authorization Code + PKCE, system browser when appropriate, OS secure storage | Lost device, malicious apps, backup/debug leaks |
+| Backend integration | Workload identity, OAuth client credentials, mTLS, or managed secrets | Private key/client secret leakage, over-broad permissions |
+| CLI / input-constrained device | Issuer-supported flow such as device authorization or equivalent | Phishing, spoofed verification URIs, tokens saved on shared machines |
 
-Đừng xem localStorage hay sessionStorage là “kho bí mật” vì mã JavaScript chạy trong origin có thể đọc chúng. Cookie HttpOnly giảm khả năng JS đọc cookie, nhưng browser sẽ tự gắn cookie cho request thuộc phạm vi, nên cần bảo vệ CSRF và XSS. Không có lựa chọn lưu token phổ quát; hãy bắt đầu bằng threat model và khả năng kiểm soát client.
+Do not treat `localStorage` or `sessionStorage` as a "secret vault", because any JavaScript running in the origin can read them. `HttpOnly` cookies reduce direct JS reads, yet browsers attach cookies automatically on matching requests, requiring CSRF and XSS defenses. There is no universal token storage choice; start from your threat model and client control boundaries.
 
-## 11. HTTP status và lỗi trong API
+## 11. HTTP Status Codes and Error Handling in APIs
 
-Một số cách biểu diễn phổ biến:
+Common conventions:
 
-- **401 Unauthorized:** request chưa có thông tin xác thực hợp lệ hoặc token hết hạn/không xác minh được. Có thể trả cơ chế challenge thích hợp khi API dùng Bearer.
-- **403 Forbidden:** caller đã được xác thực nhưng không có quyền với thao tác/tài nguyên.
-- **429 Too Many Requests:** vượt giới hạn tốc độ hoặc chính sách chống abuse; phản hồi có thể kèm gợi ý thời gian retry.
-- **5xx:** lỗi hạ tầng/thực thi. Không nên biến mọi lỗi xác thực thành 500 hoặc âm thầm trả quyền truy cập.
+- **401 Unauthorized:** request lacks valid credentials or token is expired/unverifiable. May include an appropriate challenge header for Bearer APIs.
+- **403 Forbidden:** caller is authenticated but lacks permission for the operation/resource.
+- **429 Too Many Requests:** rate limit or anti-abuse policy exceeded; response may include retry guidance.
+- **5xx:** infrastructure/execution errors. Do not turn every auth error into 500 or fail open silently.
 
-Tránh lộ chi tiết nội bộ như secret, stack trace, token value, tồn tại hay không của tài khoản trong những luồng có thể bị user enumeration. Thông báo người dùng cần hữu ích nhưng không tiết lộ tín hiệu cho kẻ tấn công.
+Avoid leaking internal details such as secrets, stack traces, token values, or account existence on flows exposed to user enumeration. User-facing error messages should be helpful without giving signals to attackers.
 
-### Ví dụ một API kiểm tra quyền đơn hàng
+### Example Order Authorization Check in an API
 
 ~~~text
 GET /orders/ord-456
 Authorization: Bearer <access-token>
 
-1. Kiểm tra TLS và token hợp lệ cho orders-api.
-2. Xác định subject và tenant từ ngữ cảnh đã xác thực.
-3. Kiểm tra quyền orders:read.
-4. Đọc order theo order ID + tenant boundary từ dữ liệu đáng tin.
-5. Kiểm tra owner / business policy và trạng thái tài nguyên.
-6. Trả kết quả đã lọc trường dữ liệu theo quyền, hoặc lỗi phù hợp.
+1. Verify TLS and token validity for orders-api.
+2. Extract subject and tenant from verified context.
+3. Verify orders:read permission.
+4. Load order by order ID + tenant boundary from trusted data.
+5. Verify owner / business policy and resource state.
+6. Return field-filtered response per permissions, or appropriate error.
 ~~~
 
-Không dùng “token đã được xác minh tại gateway” làm lý do bỏ qua bước 3–5 trong API nghiệp vụ.
+Do not use "token was verified at the gateway" as an excuse to skip steps 3–5 in the business API.
 
-## 12. Tấn công thường gặp và cơ chế phòng vệ
+## 12. Common Attacks and Defenses
 
-| Rủi ro | Sai lầm dẫn tới rủi ro | Cơ chế hạn chế |
+| Risk | Mistake Leading to Risk | Mitigations |
 |---|---|---|
-| Token bị lộ qua log/URL | Ghi Authorization header hoặc access token vào query | Redaction, HTTPS, bỏ token khỏi log/tracing |
-| Session hijacking | Session ID bị lấy cắp, không có timeout/thu hồi | Cookie an toàn, giới hạn phiên, phát hiện rủi ro, re-auth |
-| Session fixation | Dùng lại session ID trước và sau đăng nhập | Regenerate session sau authentication |
-| CSRF | Browser dùng cookie tự động, endpoint đổi trạng thái thiếu bảo vệ | CSRF token, SameSite, Origin check phù hợp |
-| XSS | Render HTML/JS không an toàn | Encoding, tránh dangerous sinks, CSP, kiểm soát dependency |
-| Token replay | Bearer token bị sao chép và sử dụng nơi khác | Token ngắn hạn, rotation/revoke, sender-constraining khi phù hợp |
-| Refresh token reuse | RT cũ vẫn dùng được hoặc refresh song song không nguyên tử | Rotation atomically, reuse detection, single-flight |
-| JWT algorithm/key confusion | Tin thuật toán hoặc nguồn khóa do token tự chỉ định | Allowlist thuật toán, issuer-bound JWKS, kiểm chữ ký |
-| Token mix-up / wrong audience | API nhận token dành cho client/API khác | Kiểm issuer, audience, loại token và hợp đồng claim |
-| Broken object authorization | Chỉ kiểm scope mà bỏ qua owner/tenant | Policy tại resource, truy vấn có tenant boundary |
-| Credential stuffing | Thử password bị lộ hàng loạt | Rate limit/risk controls, MFA/passkey, giám sát bất thường |
-| Recovery abuse | Reset/MFA recovery dễ bị chiếm | Token một lần, proof phù hợp, thông báo, step-up |
-| Secret/key leakage | Lưu key trong repo, image, frontend | Secret manager/KMS, quyền tối thiểu, rotation, audit |
-| Cấu hình token lifetime quá dài | Token còn giá trị lâu sau khi lộ | TTL theo rủi ro, thu hồi, giám sát, giới hạn scope |
+| Token leaked in logs/URLs | Logging `Authorization` header or placing access tokens in query strings | Redaction, HTTPS, strip tokens from logs/traces |
+| Session hijacking | Stolen session ID, no timeout/revocation | Secure cookies, session limits, risk detection, re-auth |
+| Session fixation | Reusing pre-login session ID after login | Regenerate session ID upon authentication |
+| CSRF | Browser auto-sends cookies, state-changing endpoints lack protection | CSRF tokens, `SameSite`, appropriate `Origin` checks |
+| XSS | Unsafe HTML/JS rendering | Output encoding, avoid dangerous sinks, CSP, dependency control |
+| Token replay | Bearer token copied and used elsewhere | Short-lived tokens, rotation/revocation, sender-constraining where suitable |
+| Refresh token reuse | Old RT still works or concurrent refreshes are non-atomic | Atomic rotation, reuse detection, single-flight refresh |
+| JWT algorithm/key confusion | Trusting algorithm or key source declared by the token | Algorithm allowlist, issuer-bound JWKS, signature verification |
+| Token mix-up / wrong audience | API accepts token issued for another client/API | Verify issuer, audience, token type, and claim contract |
+| Broken object authorization | Checking only scope while ignoring owner/tenant | Resource-level policy, tenant-bounded queries |
+| Credential stuffing | Bulk testing of leaked passwords | Rate limits/risk controls, MFA/passkeys, anomaly monitoring |
+| Recovery abuse | Weak reset/MFA recovery flows | Single-use tokens, appropriate proofing, notifications, step-up |
+| Secret/key leakage | Keys stored in repos, images, frontend | Secret manager/KMS, least privilege, rotation, audit |
+| Overly long token lifetime | Token stays valid long after leak | Risk-based TTL, revocation, monitoring, narrow scopes |
 
-Không một cơ chế nào tự mình thay thế những lớp còn lại. Ví dụ PKCE bảo vệ một số rủi ro của authorization code flow, nhưng không làm cho access token bị lộ trong runtime client trở nên vô hại.
+No single mechanism replaces the other layers. For example, PKCE protects parts of the authorization code flow, yet does not render a leaked access token harmless in client runtime.
 
-## 13. Thiết kế chính sách thời hạn và thu hồi
+## 13. Designing Lifetime and Revocation Policies
 
-Thay vì sao chép một con số cố định, đặt ra các yêu cầu:
+Instead of copying fixed numbers, pose concrete requirements:
 
-1. **Dữ liệu và thao tác nhạy cảm đến đâu?** Đọc dữ liệu công khai, xem hồ sơ, chuyển tiền và thay đổi MFA có thể cần mức xác thực khác nhau.
-2. **Client có giữ bí mật được không?** Browser JS, mobile, BFF và backend có bề mặt tấn công khác nhau.
-3. **Token bị lộ gây hại trong bao lâu?** TTL access token và yêu cầu thu hồi phải dựa trên giới hạn rủi ro.
-4. **Phiên có thể tồn tại lâu đến mức nào?** Quy định idle và absolute session timeout, chính sách “remember me”, rủi ro của thiết bị dùng chung.
-5. **Thu hồi phải có hiệu lực trong bao lâu?** Tức thì, vài giây hay đến khi access token hết hạn? Mỗi lựa chọn ảnh hưởng tới cache, API latency và availability.
-6. **Có cần xác thực lại ở bước nhạy cảm không?** Yêu cầu re-auth cho đổi mật khẩu, thêm phương thức MFA, thanh toán lớn hoặc xuất dữ liệu theo chính sách.
-7. **Người dùng có quản lý thiết bị được không?** Cần cho xem phiên đang hoạt động, logout một phiên hoặc tất cả phiên nếu sản phẩm yêu cầu.
-8. **Hệ thống có ứng xử đúng khi issuer/session store lỗi không?** Phải có lựa chọn fail closed, cache an toàn và khả năng phục hồi đã được đánh giá.
+1. **How sensitive are the data and actions?** Reading public data, viewing profiles, transferring money, and changing MFA may require different assurance levels.
+2. **Can the client keep secrets?** Browser JS, mobile, BFF, and backends present different attack surfaces.
+3. **For how long can a leaked token cause harm?** Access token TTL and revocation rules must match risk limits.
+4. **How long can a session live?** Specify idle and absolute timeouts, "remember me" policies, and shared-device risks.
+5. **How quickly must revocation take effect?** Immediately, within seconds, or upon access token expiry? Each option affects caching, API latency, and availability.
+6. **Is re-authentication required for sensitive steps?** Require re-auth for password changes, adding MFA factors, large payments, or bulk exports per policy.
+7. **Can users manage their devices?** Allow viewing active sessions and logging out one or all sessions if required by the product.
+8. **Does the system behave safely if the issuer/session store fails?** Choose fail-closed behavior, safe caching, and tested recovery strategies.
 
-### Ví dụ chính sách minh họa
+### Illustrative Policy Example
 
-Giả sử một ứng dụng bán hàng có browser với BFF:
+Consider a retail web app using a browser with a BFF:
 
-- Session web dùng cookie HttpOnly + Secure; record ở server, có idle và absolute timeout.
-- Access token gọi Orders API có thời hạn ngắn; audience là Orders API, scope chỉ đủ cho thao tác cần làm.
-- BFF giữ refresh token tại server nếu issuer cấp, sử dụng rotation và bảo vệ single-flight khi làm mới.
-- Khi người dùng logout, BFF hủy session và thu hồi các credential/token liên quan theo hợp đồng.
-- Khi đổi email, mật khẩu hoặc MFA, yêu cầu step-up và đánh giá thu hồi session khác.
-- Nếu Recommendations API lỗi, có thể dùng fallback chức năng phụ; nếu identity state không xác minh được, không tự bỏ qua authorization cho Orders/Payment.
+- Web sessions use `HttpOnly` + `Secure` cookies; server-side records enforce idle and absolute timeouts.
+- Access tokens calling Orders API have short lifetimes, audience set to Orders API, and scopes limited to needed operations.
+- BFF stores refresh tokens server-side if issued, applying rotation and single-flight refresh protection.
+- On logout, BFF destroys the session and revokes related credentials/tokens per contract.
+- Changing email, password, or MFA requires step-up auth and evaluates revoking other sessions.
+- If Recommendations API fails, secondary feature fallback may be acceptable; if identity state cannot be verified, never bypass authorization for Orders/Payment.
 
-Đây là **một phương án kiến trúc**, không phải quy định chung. Thời hạn cụ thể và cách thu hồi phải được xác nhận bằng threat model, SLO, yêu cầu pháp lý và khả năng của Identity Provider.
+This is **one architectural example**, not a universal rule. Actual lifetimes and revocation methods must be validated against threat models, SLOs, regulatory requirements, and Identity Provider capabilities.
 
-## 14. Quan sát và vận hành
+## 14. Observability and Operations
 
-### 14.1. Chỉ số nên có
+### 14.1. Recommended Signals
 
-| Tín hiệu | Ý nghĩa vận hành |
+| Signal | Operational Meaning |
 |---|---|
-| Tỷ lệ login thành công/thất bại theo loại nguyên nhân | Phát hiện lỗi xác thực hoặc tăng tấn công thử mật khẩu |
-| Tần suất MFA challenge, step-up, recovery | Quan sát khả năng sử dụng và rủi ro |
-| 401/403 theo endpoint và tenant | Phát hiện lỗi token, quyền và thay đổi cấu hình |
-| Refresh success/failure, token reuse detection | Phát hiện lỗi rotation, race hoặc nghi ngờ token bị lộ |
-| Session active/revoked/expired | Kiểm chứng logout và chính sách vòng đời |
-| Issuer/JWKS/introspection latency và error rate | Phát hiện dependency xác thực bị chậm hoặc lỗi |
-| Token validation reject theo iss/aud/exp/signature | Phát hiện lỗi tích hợp hoặc token không đúng đối tượng |
-| Key rotation progress | Bảo đảm khóa mới được dùng và khóa cũ đã hết cửa sổ cần thiết |
-| Độ trễ revoke propagation | Kiểm chứng thời gian thu hồi hiệu lực ở API |
-| Số yêu cầu bị rate limit và bất thường theo client | Phát hiện abuse, credential stuffing |
+| Login success/failure rate by reason | Detect auth bugs or password-guessing spikes |
+| MFA challenge, step-up, recovery frequency | Monitor usability and risk |
+| 401/403 by endpoint and tenant | Detect token errors, permission issues, or config changes |
+| Refresh success/failure, token reuse detection | Detect rotation bugs, races, or suspected token theft |
+| Active/revoked/expired sessions | Verify logout and lifecycle policy enforcement |
+| Issuer/JWKS/introspection latency and error rate | Detect slow or failing auth dependencies |
+| Token validation rejections by `iss`/`aud`/`exp`/signature | Detect integration errors or mis-targeted tokens |
+| Key rotation progress | Ensure new keys are adopted and old keys age out safely |
+| Revocation propagation delay | Verify effective enforcement time across APIs |
+| Rate-limited requests and anomalies per client | Detect abuse and credential stuffing |
 
-Không đưa raw token, password, OTP, refresh token hay secret vào nhãn metric/log. Nếu cần tương quan, dùng request ID, session record ID nội bộ hoặc ID đã biến đổi/giới hạn truy cập thay vì bí mật mang quyền truy cập.
+Never place raw tokens, passwords, OTPs, refresh tokens, or secrets into metric labels or logs. For correlation, use request IDs, internal session record IDs, or transformed/access-restricted IDs rather than bearer credentials.
 
-### 14.2. Câu hỏi khi điều tra incident
+### 14.2. Incident Investigation Questions
 
-- Lỗi phát sinh ở nhà cung cấp danh tính, BFF, session store, gateway hay API nghiệp vụ?
-- Có bao nhiêu phiên/tài khoản/tenant bị ảnh hưởng, trong khoảng thời gian nào?
-- Token có sai issuer/audience, hết hạn, chưa đến hiệu lực, chữ ký sai hay state đã bị revoke?
-- Key rotation có khiến các API cache JWKS quá lâu không?
-- Có đợt refresh đồng thời lớn, retry storm hay traffic bất thường làm bão hòa issuer?
-- Logout/forced revoke đã có hiệu lực ở mọi service chưa?
-- Có dữ liệu nhạy cảm hoặc token nào vô tình xuất hiện trong log, trace hay URL không?
+- Did the failure originate in the identity provider, BFF, session store, gateway, or business API?
+- How many sessions/accounts/tenants were affected, and during which window?
+- Did tokens fail due to wrong issuer/audience, expiration, not-before, invalid signature, or revoked state?
+- Did key rotation leave APIs caching stale JWKS too long?
+- Was there a mass concurrent refresh spike, retry storm, or anomalous traffic saturating the issuer?
+- Did logout/forced revocation take effect across all services?
+- Did any sensitive data or tokens accidentally appear in logs, traces, or URLs?
 
-Một hệ thống có tỷ lệ login thành công cao vẫn có thể tồn tại broken object authorization; metric authentication và authorization phải được theo dõi riêng.
+A system with a high login success rate can still harbor broken object authorization; track authentication and authorization metrics separately.
 
-## 15. Kiểm thử vòng đời token và session
+## 15. Testing Token and Session Lifecycles
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Access token đúng issuer nhưng sai audience | API từ chối |
-| JWT hết hạn hoặc chữ ký sai | API từ chối, không âm thầm bỏ qua |
-| ID token được gửi thay access token | Resource API từ chối theo hợp đồng |
-| Token hợp lệ nhưng truy cập đơn hàng của tenant khác | API từ chối ở tầng authorization |
-| Session ID trước đăng nhập bị dùng lại sau đăng nhập | Không được thừa hưởng phiên đã xác thực |
-| Browser cookie thiếu một lớp bảo vệ đã quy định | Cấu hình bị phát hiện qua test/kiểm tra triển khai |
-| Idle timeout hoặc absolute timeout đã vượt | Phiên hết hiệu lực theo policy |
-| Người dùng logout một thiết bị | Phiên đó bị chặn; phiên khác theo đúng hợp đồng |
-| Người dùng logout tất cả thiết bị | Các phiên/refresh token liên quan bị thu hồi |
-| Refresh token cũ bị dùng lại | Từ chối; áp dụng reuse policy và ghi tín hiệu điều tra |
-| Hai tab refresh đồng thời | Client xử lý race đúng, không tạo nhiều token hợp lệ từ cùng RT cũ |
-| Đổi mật khẩu/khôi phục tài khoản | Quy tắc step-up và thu hồi phiên được thực thi |
-| Authorization Server tạm lỗi | Hành vi bảo mật và availability đúng theo thiết kế |
-| Ký JWT bằng khóa cũ sau key rotation | Chấp nhận/từ chối theo cửa sổ rotation có kiểm soát |
-| Header định danh do client tự gửi | Không được dùng làm user identity tin cậy |
-| Access token xuất hiện trong log/tracing | Kiểm tra redaction phải phát hiện và chặn |
+| Access token with valid issuer but wrong audience | API rejects |
+| Expired JWT or invalid signature | API rejects, never silently ignores |
+| ID token sent in place of access token | Resource API rejects per contract |
+| Valid token accessing another tenant's order | API rejects at authorization layer |
+| Pre-login session ID reused after login | Does not inherit authenticated session |
+| Browser cookie missing a required security flag | Caught by tests/deployment checks |
+| Idle or absolute timeout exceeded | Session expires per policy |
+| User logs out of one device | That session is blocked; others behave per contract |
+| User logs out of all devices | All related sessions/refresh tokens are revoked |
+| Old refresh token reused | Rejected; reuse policy triggers and emits investigation signal |
+| Two tabs refresh concurrently | Client handles race cleanly without minting multiple valid chains from the same consumed RT |
+| Password change / account recovery | Step-up and session revocation rules execute |
+| Authorization Server temporarily unavailable | Security and availability behavior matches design |
+| JWT signed with old key after key rotation | Accepted/rejected according to controlled rotation window |
+| Client-supplied identity header | Not trusted as user identity |
+| Access token appearing in logs/tracing | Redaction check detects and blocks |
 
-Kiểm thử nên có cả trường hợp **race condition**, phân tán nhiều instance, đồng hồ lệch nhẹ, mất mạng và phục hồi. Chỉ kiểm tra login/logout trên một process trong môi trường local là chưa phản ánh đủ vòng đời.
+Testing should include **race conditions**, multi-instance distribution, slight clock skew, network outages, and recovery. Testing login/logout on a single local process does not cover the full lifecycle.
 
-### Tình huống tự phân tích
+### Self-Analysis Scenario
 
-Ứng dụng SPA giữ refresh token trong localStorage, access token sống 30 phút. Ba API microservices đều nhận bất kỳ JWT nào có chữ ký hợp lệ của issuer, không kiểm tra audience; logout chỉ xóa localStorage. Người dùng có thể xem dữ liệu theo order ID mà API không kiểm tra tenant.
+An SPA stores refresh tokens in `localStorage`, with 30-minute access tokens. Three microservices APIs accept any JWT validly signed by the issuer without checking audience; logout only clears `localStorage`. Users can view data by order ID without the API checking tenant.
 
-Hãy xác định:
+Identify:
 
-1. Những rủi ro xuất hiện từ nơi lưu refresh token và khả năng XSS?
-2. Vì sao chữ ký đúng vẫn không đủ để API chấp nhận token?
-3. Điều gì còn có thể xảy ra sau logout nếu token đã bị sao chép?
-4. Vì sao token mang scope “orders:read” không đủ để bảo vệ order của tenant khác?
-5. Nếu thiết kế lại với BFF, server-side session, issuer-bound validation, audience và chính sách thu hồi, thành phần nào chịu trách nhiệm cho mỗi quyết định?
+1. What risks arise from storing refresh tokens there and from potential XSS?
+2. Why is a valid signature insufficient for an API to accept a token?
+3. What can still happen after logout if a token was copied?
+4. Why is a token carrying scope `"orders:read"` insufficient to protect another tenant's orders?
+5. If redesigned with a BFF, server-side sessions, issuer-bound validation, audiences, and a revocation policy, which component owns each decision?
 
-**Gợi ý:** rủi ro ở đây gồm token theft, token confusion/wrong audience, thu hồi chưa thực sự có hiệu lực và broken object-level authorization. Cần giải quyết tại đúng trust boundary: client storage, session management, issuer/resource server validation, và business authorization.
+**Hint:** risks include token theft, token confusion/wrong audience, ineffective revocation, and broken object-level authorization. Address each at the proper trust boundary: client storage, session management, issuer/resource server validation, and business authorization.
 
-## 16. Mẫu checklist thiết kế hệ thống
+## 16. System Design Checklist
 
-Trước khi đưa cơ chế đăng nhập/token vào production, đội phát triển cần xác định rõ:
+Before shipping login/token mechanisms to production, the engineering team should clearly define:
 
-- **Chủ thể:** người dùng, máy, ứng dụng hay delegated actor?
-- **Nguồn danh tính:** issuer nào được tin cậy, dùng giao thức xác thực nào, có MFA/step-up không?
-- **Loại token:** session ID, JWT/opaque access token, refresh token, ID token có vai trò nào và ai được nhận?
-- **Điều kiện xác minh:** chữ ký/khóa, issuer, audience, thời hạn, trạng thái thu hồi, quyền và đối tượng tài nguyên.
-- **Ranh giới lưu trữ:** cookie, server store, OS secure storage, vault/KMS; token có lọt vào browser JS, URL hoặc log không?
-- **Thời hạn:** idle/absolute session timeout, access token TTL, refresh lifetime, key rotation overlap và re-authentication interval.
-- **Gia hạn:** refresh rotation, tính nguyên tử, phát hiện reuse và xử lý concurrent refresh.
-- **Thu hồi:** logout từng thiết bị/tất cả thiết bị, reset credential, khóa tài khoản, compromise response, SLA lan truyền.
-- **Phân quyền:** kiểm tra quyền trên tenant/record, không chỉ role/scope tổng quát.
-- **Khả dụng:** session store, JWKS, introspection, issuer outages; cách fail closed và phục hồi.
-- **Quan sát:** metric, audit, anomaly detection, redaction; không lưu bí mật.
-- **Kiểm thử:** happy path, hết hạn, sai audience, token replay, concurrency, logout, phục hồi và khoá xoay vòng.
+- **Subjects:** human users, machines, applications, or delegated actors?
+- **Identity sources:** which issuers are trusted, which auth protocols are used, and whether MFA/step-up applies?
+- **Token types:** what roles do session IDs, JWT/opaque access tokens, refresh tokens, and ID tokens play, and who may hold each?
+- **Verification rules:** signature/key, issuer, audience, lifetime, revocation state, permissions, and resource object checks.
+- **Storage boundaries:** cookies, server stores, OS secure storage, vaults/KMS; can tokens leak into browser JS, URLs, or logs?
+- **Lifetimes:** idle/absolute session timeouts, access token TTL, refresh lifetime, key rotation overlap, and re-authentication intervals.
+- **Renewal:** refresh rotation, atomicity, reuse detection, and concurrent refresh handling.
+- **Revocation:** per-device/all-device logout, credential resets, account locks, compromise response, propagation SLAs.
+- **Authorization:** tenant/record-level permission checks, not merely coarse roles/scopes.
+- **Availability:** session store, JWKS, introspection, issuer outages; fail-closed behavior and recovery.
+- **Observability:** metrics, audits, anomaly detection, redaction; never store secrets.
+- **Testing:** happy paths, expiry, wrong audience, token replay, concurrency, logout, recovery, and key rotation.
 
-## 17. Ghi nhớ cốt lõi
+## 17. Key Takeaways
 
-1. **Credential, login session và access token là ba khái niệm khác nhau.** Xác thực danh tính, duy trì phiên và cho phép truy cập tài nguyên cần chính sách và vòng đời riêng.
-2. **Token hợp lệ không tự động chứng minh quyền trên một tài nguyên cụ thể.** API phải kiểm tra issuer, audience, thời gian, chữ ký, scope và authorization theo bản ghi/tenant.
-3. **Access token và refresh token có giá trị rủi ro khác nhau.** Refresh token cần lưu đặc biệt an toàn, gia hạn có kiểm soát và xử lý replay/rotation.
-4. **Logout phải có hợp đồng thu hồi rõ ràng.** Xóa token ở client chưa chắc vô hiệu hóa bản sao token mà người khác đã lấy được.
-5. **Bảo vệ phiên đòi hỏi nhiều lớp:** cookie an toàn, CSRF/XSS controls, session rotation, timeout, re-authentication, secret management và quan sát.
-6. **Trong microservices, xác thực ở gateway không thay thế authorization ở service.** Audience, tenant boundary và quyền đối tượng là những ranh giới bắt buộc phải thiết kế.
-7. **Thiết kế vòng đời ngay từ đầu:** cấp, lưu, sử dụng, gia hạn, xoay, thu hồi, hết hạn, khôi phục và xử lý lộ credential đều ảnh hưởng trực tiếp đến mức an toàn và khả dụng của hệ thống.
+1. **Credentials, login sessions, and access tokens are three distinct concepts.** Authenticating identity, maintaining sessions, and authorizing resource access each require their own policies and lifecycles.
+2. **A valid token does not automatically prove permission on a specific resource.** APIs must check issuer, audience, timestamps, signature, scopes, and record/tenant-level authorization.
+3. **Access tokens and refresh tokens carry different risk profiles.** Refresh tokens need especially strong storage, controlled renewal, and replay/rotation protection.
+4. **Logout must have an explicit revocation contract.** Clearing tokens on the client does not invalidate copies already obtained by another party.
+5. **Session protection requires defense in depth:** secure cookies, CSRF/XSS controls, session rotation, timeouts, re-authentication, secret management, and observability.
+6. **In microservices, gateway authentication does not replace service authorization.** Audience checks, tenant boundaries, and object-level permissions are mandatory enforcement boundaries.
+7. **Design the lifecycle from the start:** issuance, storage, usage, renewal, rotation, revocation, expiration, recovery, and exposure handling all directly determine system security and availability.

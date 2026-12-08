@@ -1,77 +1,77 @@
-# Lưu kết quả trung gian và đánh đổi thời gian–bộ nhớ
+# Caching Intermediate Results and Time–Space Trade-Offs
 
-## 1. Ý tưởng: tính trước hoặc ghi nhớ để không làm lại
+## 1. The Idea: Precomputing or Memoizing to Avoid Redundant Work
 
-Trong nhiều bài toán thuật toán, một phép tính có thể được thực hiện **nhiều lần trên cùng dữ liệu**. Khi đó, thay vì tính lại từ đầu cho mỗi truy vấn, ta có thể lưu một kết quả trung gian và dùng lại. Cách làm này chuyển một phần chi phí từ **thời gian xử lý về sau** sang **thời gian tiền xử lý và dung lượng bộ nhớ**.
+In many algorithmic problems, the same computation may be performed **many times on the same data**. Instead of recomputing from scratch for every query, we can store an intermediate result and reuse it. This shifts part of the cost from **subsequent processing time** to **preprocessing time and memory capacity**.
 
-Ví dụ: cho mảng a có n số nguyên, cần trả lời q truy vấn tổng của đoạn [l,r).
+For example: given an integer array `a` of size `n`, answer `q` range-sum queries over `[l,r)`.
 
-- Không tiền xử lý: mỗi truy vấn cộng từng phần tử, mất O(r-l), trường hợp xấu nhất O(n).
-- Có mảng **tổng tiền tố (prefix sums)**: dựng O(n) một lần, tốn O(n) bộ nhớ, sau đó mỗi tổng đoạn chỉ cần hai lần đọc và một phép trừ, O(1).
-- Nếu mảng liên tục thay đổi, tổng tiền tố đã lưu có thể **lỗi thời**; phải xây lại, cập nhật phần bị ảnh hưởng, hoặc chọn cấu trúc dữ liệu động khác.
+- Without preprocessing: each query sums elements one by one, taking `O(r-l)`, worst-case `O(n)`.
+- With a **prefix sums** array: built once in `O(n)` time and `O(n)` memory, after which each range sum takes two reads and one subtraction, `O(1)`.
+- If the array mutates continuously, stored prefix sums can go **stale**; we must rebuild, update affected entries, or pick a different dynamic data structure.
 
-Vì vậy, câu hỏi không chỉ là “cách nào nhanh hơn?” mà là: **nhanh hơn ở loại thao tác nào, đổi lại bao nhiêu bộ nhớ và chi phí duy trì, và dữ liệu có giữ nguyên đủ lâu để tái sử dụng không?**
+Therefore, the question is not just "which approach is faster?" but: **faster for which operations, at what cost in memory and maintenance, and does the data stay unchanged long enough to be reused?**
 
-Trong chủ đề **biến đổi và tiền xử lý**, kết quả trung gian có thể là tổng tiền tố, bảng tra cứu, bảng quy hoạch động, chỉ mục tìm kiếm, mảng thống kê, trạng thái đã chuẩn hóa, hoặc bất kỳ dạng biểu diễn nào giúp các thao tác tiếp theo rẻ hơn.
+In the topic of **transformations and preprocessing**, intermediate results can be prefix sums, lookup tables, dynamic programming tables, search indices, statistical arrays, normalized states, or any representation that makes subsequent operations cheaper.
 
-## 2. Các cách lưu kết quả trung gian thường gặp
+## 2. Common Ways to Store Intermediate Results
 
-| Kỹ thuật | Lưu gì? | Khi nào hữu ích? | Điều cần lưu ý |
+| Technique | What is stored? | When is it useful? | Points to watch out for |
 | --- | --- | --- | --- |
-| **Precomputation** – tính trước | Tập kết quả có thể cần trong tương lai | Nhiều truy vấn trên cùng dữ liệu | Có thể tính nhiều trạng thái không bao giờ được hỏi |
-| **Memoization** – ghi nhớ theo nhu cầu | Kết quả của các bài toán con đã thực sự gặp | Đệ quy có trạng thái con bị lặp | Phải có cache key đầy đủ, kiểm soát trạng thái thay đổi |
-| **Tabulation** – lập bảng | Các trạng thái theo thứ tự phụ thuộc | Quy hoạch động, cần nhiều giá trị liên quan | Có thể cần cả bảng dù chỉ hỏi một giá trị |
-| **Prefix/suffix aggregates** | Tổng, đếm, min/max hoặc thông tin gộp của tiền tố/hậu tố | Truy vấn đoạn, tách trường hợp tại ranh giới | Phép gộp nào hỗ trợ truy vấn O(1) phải được chứng minh |
-| **Lookup table / index** | Vị trí, tần suất, ánh xạ giá trị sang danh sách vị trí | Tìm kiếm hoặc tra cứu lặp lại | Tốn bộ nhớ và chi phí cập nhật khi dữ liệu đổi |
-| **Materialized result** | Kết quả của bước biến đổi tốn kém | Nhiều giai đoạn dùng lại đầu ra giống nhau | Dễ trả dữ liệu cũ nếu quên invalidation |
-| **Cache có giới hạn** | Một phần kết quả được chọn | Dữ liệu lớn, không thể giữ tất cả | Có cache miss, eviction, overhead quản lý |
+| **Precomputation** | Set of results likely needed in the future | Many queries on the same dataset | May compute many states that are never queried |
+| **Memoization** | Results of subproblems actually encountered | Recursion with overlapping subproblems | Needs a complete cache key and control over mutating state |
+| **Tabulation** | States filled in dependency order | Dynamic programming needing many related values | May require the full table even if only one value is asked |
+| **Prefix/suffix aggregates** | Sums, counts, min/max, or aggregates of prefixes/suffixes | Range queries, boundary splits | Must prove which merges support `O(1)` queries |
+| **Lookup table / index** | Positions, frequencies, mappings from values to position lists | Repeated searches or lookups | Uses memory and update cost when data mutates |
+| **Materialized result** | Output of an expensive transformation step | Multiple stages reusing the same output | Risks serving stale data if invalidation is forgotten |
+| **Bounded cache** | A selected subset of results | Large datasets where keeping everything is impossible | Involves cache misses, eviction, and management overhead |
 
-**Memoization** thường bắt đầu từ một hàm giải bài toán con, chỉ tính khi được gọi. **Tabulation** chủ động duyệt các trạng thái theo thứ tự để các giá trị phụ thuộc đã có sẵn. Cả hai đều có thể là quy hoạch động khi có trạng thái lặp lại; chúng không phải tên gọi thay thế cho mọi dạng tiền xử lý.
+**Memoization** typically starts from a subproblem solver function, computing only when called. **Tabulation** proactively iterates over states in order so dependencies are already ready. Both can implement dynamic programming when subproblems overlap; they are not alternate names for every form of preprocessing.
 
-**Lưu kết quả trung gian khác lưu dữ liệu đầu vào**: bản sao của đầu vào không nhất thiết giúp truy vấn nhanh hơn. Một biểu diễn có giá trị khi nó giữ đúng **thông tin đủ để trả lời thao tác đích**, chẳng hạn bảng prefix cho tổng đoạn hoặc mảng chỉ mục cho truy vấn theo khóa.
+**Storing intermediate results differs from storing input data**: a copy of the input does not necessarily speed up queries. A representation adds value when it retains the **exact information sufficient to answer the target operation**, such as a prefix table for range sums or an index map for key lookups.
 
-## 3. Mô hình đánh đổi: chi phí xây, hỏi, cập nhật và bộ nhớ
+## 3. Trade-Off Model: Build, Query, Update, and Memory Costs
 
-Đặt:
+Let:
 
-- n: kích thước dữ liệu gốc.
-- q: số truy vấn cần xử lý.
-- u: số lần dữ liệu thay đổi.
-- B(n): thời gian dựng cấu trúc tiền xử lý.
-- Q(n): thời gian một truy vấn sau tiền xử lý.
-- U(n): thời gian xử lý một cập nhật.
-- S(n): bộ nhớ phụ duy trì cấu trúc.
-- R_i: thời gian giải trực tiếp truy vấn thứ i nếu không lưu kết quả.
+- `n`: size of the original data.
+- `q`: number of queries to handle.
+- `u`: number of times the data mutates.
+- `B(n)`: time to build the preprocessed structure.
+- `Q(n)`: time for one query after preprocessing.
+- `U(n)`: time to process one update.
+- `S(n)`: auxiliary memory to maintain the structure.
+- `R_i`: time to answer the `i`-th query directly without stored results.
 
-So sánh tổng chi phí:
+Total cost comparison:
 
 ~~~text
-Khong luu ket qua:
-    T_direct = sum_{i=1..q} R_i + chi_phi_cap_nhat_du_lieu_goc
+Without storing results:
+    T_direct = sum_{i=1..q} R_i + original_data_update_cost
 
-Co tien xu ly:
+With preprocessing:
     T_preprocessed = B(n) + q * Q(n) + u * U(n)
     Extra_memory   = S(n)
 ~~~
 
-Đây là **mô hình**, không phải phép biến đổi tự động áp dụng được cho mọi bài. Nếu truy vấn có độ dài khác nhau, không thể thay tất cả R_i bằng O(n) một cách máy móc. Nếu cập nhật làm n thay đổi, các hàm chi phí và kích thước có thể thay đổi theo thời gian.
+This is a **model**, not an automatic formula applicable to every problem. If queries vary in length, you cannot mechanically replace every `R_i` with `O(n)`. If updates change `n`, the cost and space functions can change over time.
 
-### Khi nào tiền xử lý hòa vốn?
+### When does preprocessing break even?
 
-Với tổng đoạn trên mảng bất biến:
+For range sums on an immutable array:
 
-- Quét trực tiếp: tổng chi phí là tổng độ dài các đoạn được hỏi, tức O(Σ(r_i-l_i)).
-- Prefix sums: dựng O(n), sau đó O(q), bộ nhớ O(n).
+- Direct scan: total cost is the sum of queried range lengths, `O(Σ(r_i-l_i))`.
+- Prefix sums: `O(n)` build, then `O(q)`, `O(n)` memory.
 
-Nếu q rất lớn và các đoạn thường dài, prefix sums thường có lợi rõ rệt. Nếu chỉ có một truy vấn đoạn ngắn, tạo thêm n+1 phần tử prefix có thể tốn hơn quét trực tiếp. Nếu q=0, không nên xây bảng chỉ để rồi không dùng, trừ khi có mục tiêu khác.
+If `q` is very large and ranges are typically long, prefix sums pay off noticeably. If there is only a single short-range query, allocating `n+1` prefix elements can cost more than scanning directly. If `q=0`, do not build the table only to discard it unused, unless serving another goal.
 
-Giả sử minh họa n=100.000 và q=100.000 truy vấn, mỗi đoạn dài xấp xỉ n/2: quét cần xấp xỉ 5×10⁹ phép cộng; prefix chỉ cần quét n phần tử một lần, rồi mỗi truy vấn vài thao tác. Các con số này là **đếm thao tác minh họa**, không phải benchmark thời gian thực tế; chi phí cấp phát, cache CPU và thực thi máy ảo còn ảnh hưởng đến tốc độ.
+To illustrate, suppose `n=100,000` and `q=100,000` queries, each spanning roughly `n/2`: scanning takes roughly `5×10⁹` additions; prefix sums scan `n` elements once, followed by a few operations per query. These figures are **illustrative operation counts**, not real runtime benchmarks; allocation overhead, CPU caching, and VM execution also affect speed.
 
-**Không có nguyên tắc “dùng thêm bộ nhớ luôn nhanh hơn”.** Bộ nhớ tăng có thể gây GC, mất locality CPU hoặc vượt giới hạn RAM. Cần xét cả chi phí đọc/ghi bảng đã lưu, chứ không chỉ Big-O.
+**There is no rule saying "more memory is always faster."** Increased memory can trigger GC pressure, hurt CPU locality, or exceed RAM limits. Account for the cost of reading/writing the stored table itself, not just Big-O.
 
-## 4. Prefix sums: ví dụ chuẩn về biến đổi không mất thông tin cần thiết
+## 4. Prefix Sums: Classic Example of Lossless Transformation for the Target Query
 
-Với a[0..n-1], dựng mảng long prefix có n+1 phần tử:
+Given `a[0..n-1]`, build a `long` `prefix` array with `n+1` elements:
 
 ~~~text
 prefix[0] = 0
@@ -80,9 +80,9 @@ prefix[i+1] = prefix[i] + a[i]           (0 <= i < n)
 sum(l, r) = prefix[r] - prefix[l]        (0 <= l <= r <= n)
 ~~~
 
-Ở đây [l,r) là đoạn **nửa mở**: gồm các chỉ số l đến r-1. Đoạn rỗng [l,l) có tổng bằng 0. Nếu đề bài dùng đoạn **đóng** [l,r], công thức là prefix[r+1]-prefix[l], với 0≤l≤r<n.
+Here `[l,r)` is **half-open**: covering indices `l` through `r-1`. An empty range `[l,l)` sums to 0. If the problem specifies **closed** ranges `[l,r]`, the formula is `prefix[r+1]-prefix[l]`, with `0≤l≤r<n`.
 
-Ví dụ:
+Example:
 
 ~~~text
 a      = [ 3, -1,  4,  2, -2 ]
@@ -93,33 +93,33 @@ sum(0,5) = prefix[5] - prefix[0] = 6 - 0 = 6
 sum(3,3) = prefix[3] - prefix[3] = 0
 ~~~
 
-### Vì sao công thức đúng?
+### Why is the formula correct?
 
-prefix[r] là tổng a[0]+...+a[r-1]. prefix[l] là tổng a[0]+...+a[l-1]. Trừ hai tổng thì mọi phần tử trước l triệt tiêu, còn lại đúng các phần tử trong [l,r). Đây là phép rút gọn đại số, không phụ thuộc các số dương, âm hay trùng nhau.
+`prefix[r]` is `a[0]+...+a[r-1]`. `prefix[l]` is `a[0]+...+a[l-1]`. Subtracting the two cancels every element before `l`, leaving precisely the elements in `[l,r)`. This is algebraic cancellation and works regardless of positive, negative, or duplicate numbers.
 
-**Độ phức tạp:** dựng O(n), mỗi truy vấn O(1), thêm O(n) bộ nhớ cho mảng prefix. Cần dùng long khi cộng các int để tránh tràn int. Việc cast sang long **sau khi đã cộng bằng int** không khắc phục được tràn.
+**Complexity:** `O(n)` build, `O(1)` per query, `O(n)` extra memory for `prefix`. Use `long` when summing `int`s to avoid `int` overflow. Casting to `long` **after summing in `int`** does not fix overflow.
 
-### Prefix là ảnh chụp của dữ liệu tại thời điểm dựng
+### Prefix sums are a snapshot of data at build time
 
-Nếu đã tạo prefix rồi sửa a[1] từ -1 thành 100, prefix cũ **không tự cập nhật**. Tổng đoạn cũ [0,5) vẫn trả 6 mặc dù tổng mới là 107. Phải nêu rõ hợp đồng API:
+If you build `prefix` and later change `a[1]` from `-1` to `100`, the old `prefix` **does not update automatically**. The query `[0,5)` still returns `6` even though the new sum is `107`. State the API contract clearly:
 
-- **Snapshot bất biến:** dữ liệu hoặc bảng kết quả chỉ phản ánh thời điểm tạo; tạo snapshot mới nếu đầu vào thay đổi.
-- **View động:** khi giá trị thay đổi, cập nhật cấu trúc theo quy tắc đúng trước khi cho truy vấn mới.
-- **Đọc dữ liệu có phiên bản:** gắn version cho bảng kết quả, từ chối hoặc xây lại khi version đầu vào khác.
+- **Immutable snapshot:** the table/results strictly reflect the build-time state; build a new snapshot if inputs change.
+- **Dynamic view:** when values change, update the structure according to valid rules before allowing new queries.
+- **Versioned reads:** attach a version to cached tables, rejecting or rebuilding when the input version differs.
 
-Một lỗi đặc biệt nguy hiểm là **trả giá trị có vẻ hợp lệ nhưng đã lỗi thời**. Bài kiểm thử cần cố ý thay đổi đầu vào sau tiền xử lý để kiểm tra hợp đồng này.
+An especially dangerous bug is **returning a plausible-looking yet stale value**. Tests should deliberately mutate inputs after preprocessing to verify this contract.
 
-## 5. Các phép tổng hợp tiền xử lý khác và giới hạn của chúng
+## 5. Other Preprocessed Aggregates and Their Limits
 
-### Prefix count và bảng tần suất
+### Prefix count and frequency tables
 
-Với điều kiện Boolean như a[i] > 0, ta có thể biến mỗi phần tử thành 0/1 rồi lấy prefix sums để trả lời số phần tử dương trong [l,r) bằng hai lần đọc. Nếu cần đếm từng giá trị x trên nhiều đoạn, có thể dựng bảng prefix theo từng giá trị **khi miền giá trị nhỏ**; chi phí lưu trữ có thể lên tới O(nR) với R giá trị, nên không phù hợp nếu khóa quá nhiều hoặc thưa.
+For a Boolean predicate like `a[i] > 0`, convert each element to `0/1` and take prefix sums to answer how many elements are positive in `[l,r)` with two reads. To count occurrences of each value `x` across many ranges, you can build per-value prefix tables **when the value domain is small**; storage reaches `O(nR)` for `R` values, which is unsuitable when keys are numerous or sparse.
 
-Một HashMap đếm tần suất toàn dãy giúp trả lời “x xuất hiện bao nhiêu lần trong cả dãy?” nhanh, nhưng **không trả lời trực tiếp tần suất trong đoạn [l,r)**. Muốn truy vấn đoạn, có thể lưu danh sách **vị trí đã sắp** cho mỗi khóa và dùng binary search để đếm số vị trí thuộc đoạn; khi ấy truy vấn một khóa có thể O(log f_x) thay vì cần bảng n×R, với f_x là tần suất của khóa đó.
+A global frequency `HashMap` quickly answers "how many times does `x` appear in the whole array?", but **cannot directly answer frequency in `[l,r)`**. For range frequency queries, you can store a **sorted list of positions** per key and use binary search to count positions inside the range; a query for key `x` then takes `O(log f_x)` instead of an `n×R` table, where `f_x` is that key's frequency.
 
-### Prefix sums 2D
+### 2D prefix sums
 
-Với ma trận H×W, có thể dựng P kích thước (H+1)×(W+1) sao cho P[r][c] là tổng hình chữ nhật từ góc trên trái đến ngay trước hàng r và cột c:
+For an `H×W` matrix, build `P` of size `(H+1)×(W+1)` such that `P[r][c]` is the sum of the rectangle from top-left down to just before row `r` and column `c`:
 
 ~~~text
 P[r+1][c+1] = value[r][c]
@@ -129,29 +129,29 @@ sumRowsCols(r1,r2,c1,c2)
     = P[r2][c2] - P[r1][c2] - P[r2][c1] + P[r1][c1]
 ~~~
 
-Miền truy vấn gồm các hàng [r1,r2), cột [c1,c2). Dựng O(HW), mỗi truy vấn hình chữ nhật O(1), bộ nhớ O(HW). Cần quản lý đúng biên và kiểu số; một lỗi dấu trong công thức bao hàm–loại trừ (inclusion–exclusion) làm sai nhiều truy vấn.
+The query covers rows `[r1,r2)` and columns `[c1,c2)`. `O(HW)` build, `O(1)` per rectangle query, `O(HW)` space. Manage boundaries and numeric types carefully; a single sign error in inclusion–exclusion corrupts many queries.
 
-### Tiền xử lý cho min/max trên mảng tĩnh
+### Preprocessing min/max on static arrays
 
-Phép lấy min không có phép nghịch đảo kiểu “min(prefix[r]) - min(prefix[l])”. Vì vậy **không thể** áp dụng nguyên công thức trừ hai prefix để lấy min của một đoạn bất kỳ.
+Taking `min` has no inverse operation like `"min(prefix[r]) - min(prefix[l])"`. Thus, you **cannot** apply prefix subtraction to get the minimum of an arbitrary range.
 
-Một **sparse table** trên mảng tĩnh có thể dùng O(n log n) thời gian/bộ nhớ để tiền xử lý, rồi truy vấn min/max đoạn trong O(1), tận dụng tính **idempotent** của min/max (gộp cùng một phần tử nhiều lần không đổi kết quả). Nhưng cách ghép hai đoạn **chồng lặp** dùng cho min/max không thể mang nguyên xi sang tổng vì tổng sẽ bị đếm trùng. Với tổng đoạn tĩnh, prefix sums thường đơn giản hơn.
+A **sparse table** on a static array uses `O(n log n)` time and space for preprocessing, then answers range min/max queries in `O(1)` by exploiting the **idempotence** of min/max (combining the same element multiple times does not change the result). However, combining two **overlapping** segments for min/max cannot be copied over to sums, because overlapping elements would be double-counted. For static range sums, prefix sums are simpler.
 
-### Phép chuẩn hóa và ánh xạ khóa
+### Normalization and key mapping
 
-Tiền xử lý còn có thể biến các giá trị hoặc khóa thành dạng thuận tiện hơn:
+Preprocessing can also transform values or keys into more convenient forms:
 
-- **Nén tọa độ:** ánh xạ các giá trị phân biệt sang chỉ số thứ hạng 0..u-1, giúp dùng mảng/Fenwick thay vì cấp phát theo miền số rộng.
-- **Bảng vị trí:** ánh xạ khóa x tới các chỉ số xuất hiện, phục vụ truy vấn lặp lại theo khóa.
-- **Tiền xử lý đồ thị:** lập adjacency list hoặc một chỉ mục phù hợp cho phép duyệt hàng xóm nhanh hơn so với mỗi lần quét lại tất cả cạnh.
+- **Coordinate compression:** map distinct values to ranks `0..u-1`, enabling arrays/Fenwick trees instead of allocating across wide numeric domains.
+- **Position tables:** map key `x` to its occurrence indices for repeated key-based queries.
+- **Graph preprocessing:** build adjacency lists or suitable indices to traverse neighbors faster than scanning all edges repeatedly.
 
-Mỗi biến đổi chỉ có lợi khi **bảo toàn những thông tin và quan hệ thứ tự cần dùng về sau**. Nếu quá trình nén/lập chỉ mục bỏ mất thông tin cần thiết, truy vấn có thể không còn giải được.
+Every transformation pays off only when it **preserves the information and order relations needed downstream**. If compression/indexing discards required details, queries may become unsolvable.
 
-## 6. Memoization: lưu kết quả của bài toán con khi thực sự được hỏi
+## 6. Memoization: Storing Subproblem Results Only When Requested
 
-Xét Fibonacci với quy ước F(0)=0, F(1)=1, F(n)=F(n-1)+F(n-2) với n≥2.
+Consider Fibonacci with `F(0)=0, F(1)=1, F(n)=F(n-1)+F(n-2)` for `n≥2`.
 
-**Đệ quy ngây thơ** gọi đi gọi lại cùng trạng thái:
+**Naive recursion** repeatedly evaluates identical states:
 
 ~~~text
 fib(5)
@@ -165,29 +165,29 @@ fib(5)
     fib(1)
 ~~~
 
-Trong cây lời gọi, fib(3) và fib(2) xuất hiện nhiều lần. Với phép tính cộng hằng số, phiên bản ngây thơ có thời gian theo cấp số mũ theo n (chặn trên O(2^n)), dù chỉ có n+1 trạng thái khác nhau.
+In the call tree, `fib(3)` and `fib(2)` appear multiple times. With constant-time addition, the naive version takes exponential time in `n` (upper-bounded by `O(2^n)`), despite having only `n+1` distinct states.
 
-**Memoization** lưu fib(k) sau lần tính đầu:
+**Memoization** stores `fib(k)` after its first computation:
 
 ~~~text
 fib(n):
-    neu n <= 1: return n
-    neu fib(n) da co trong cache: return cache[n]
+    if n <= 1: return n
+    if fib(n) is in cache: return cache[n]
     cache[n] = fib(n-1) + fib(n-2)
     return cache[n]
 ~~~
 
-Giờ mỗi trạng thái k chỉ được tính từ các phụ thuộc một lần: O(n) thời gian, O(n) bộ nhớ cache; nếu dùng đệ quy, stack cũng có độ sâu O(n) trong trường hợp này.
+Now each state `k` is computed from its dependencies once: `O(n)` time, `O(n)` cache space; with recursion, the call stack also reaches depth `O(n)` in this case.
 
-### Cache key và giá trị rỗng
+### Cache keys and empty/zero values
 
-Cache key phải mô tả **đầy đủ trạng thái mà kết quả phụ thuộc vào**. Với Fibonacci đơn giản, n là đủ. Với một hàm tính đường đi phụ thuộc vào đồ thị, đỉnh đích, tập cạnh bị chặn và phiên bản đồ thị, chỉ lưu “đỉnh bắt đầu” làm khóa là không đủ nếu các yếu tố kia thay đổi.
+A cache key must capture **the complete state the result depends on**. For simple Fibonacci, `n` suffices. For a path function depending on graph, destination vertex, blocked edge set, and graph version, storing only "start vertex" as the key is invalid when those other parameters vary.
 
-Đừng coi giá trị kết quả 0 là “chưa tính” nếu **0 là kết quả hợp lệ**. Dùng một mảng boolean computed[] riêng, kiểu Optional, sentinel chắc chắn không nằm trong miền giá trị, hoặc containsKey của Map. Trong mã Java bên dưới, mọi F(n) đều không âm nên -1L được dùng làm sentinel **trong miền n được giới hạn**, và cache[0]=0 được nhận diện là đã tính.
+Never treat result value `0` as "not yet computed" if **`0` is a valid result**. Use a separate `boolean computed[]` array, `Optional`, a sentinel guaranteed outside the result domain, or `Map.containsKey`. In the Java code below, every `F(n)` is non-negative, so `-1L` serves as the sentinel **within the bounded `n` range**, and `cache[0]=0` is properly recognized as computed.
 
-### Tabulation và tối ưu bộ nhớ
+### Tabulation and space optimization
 
-Với Fibonacci, tabulation có thể đi từ i=2 lên n:
+For Fibonacci, tabulation iterates from `i=2` up to `n`:
 
 ~~~text
 dp[0] = 0; dp[1] = 1
@@ -195,99 +195,99 @@ for i=2..n:
     dp[i] = dp[i-1] + dp[i-2]
 ~~~
 
-Bảng dp đầy đủ cần O(n) bộ nhớ nếu phải truy cập nhiều F(k). Nhưng **nếu chỉ cần F(n)**, ta chỉ cần giữ hai số gần nhất, dùng O(1) bộ nhớ và O(n) thời gian. Như vậy “đổi thời gian lấy bộ nhớ” không phải lúc nào cũng phải tăng bộ nhớ: khi không cần toàn bộ trạng thái, có thể **nén trạng thái** mà vẫn giữ thời gian tốt.
+A full `dp` table takes `O(n)` memory if many `F(k)` values must be queried. Yet **if only `F(n)` is needed**, retaining just the last two numbers uses `O(1)` memory and `O(n)` time. Thus "trading space for time" does not always mean increasing memory: when full history is unnecessary, **state compression** maintains fast runtime with minimal space.
 
-**Giới hạn kiểu số:** Fibonacci tăng rất nhanh. Trong long có dấu của Java, F(92) = 7.540.113.804.746.346.429 còn nằm trong miền; F(93) vượt Long.MAX_VALUE. Ví dụ sau giới hạn n≤92. Với n lớn hơn cần BigInteger hoặc công thức/thuật toán khác phù hợp, và phải tính cả chi phí của phép toán số lớn.
+**Numeric bounds:** Fibonacci grows very rapidly. In Java signed `long`, `F(92) = 7,540,113,804,746,346,429` fits; `F(93)` overflows `Long.MAX_VALUE`. The following example bounds `n≤92`. Larger `n` requires `BigInteger` or another suitable formula/algorithm, including big-integer arithmetic cost.
 
-## 7. Chọn cache hay tính trước: độ phủ truy vấn quyết định
+## 7. Caching vs. Precomputing: Query Coverage Decides
 
-Có ba kiểu tải công việc khác nhau:
+There are three distinct workload patterns:
 
-1. **Ít truy vấn, khó đoán trước:** memoization theo nhu cầu tránh lấp đầy các ô trạng thái không bao giờ dùng.
-2. **Rất nhiều truy vấn phủ gần toàn bộ miền:** tabulation hoặc precomputation đầy đủ có thể tiết kiệm overhead của tra cứu động, giảm độ sâu đệ quy và giúp truy vấn sau này đơn giản.
-3. **Truy vấn lặp tập trung vào vài khóa nóng:** cache kích thước giới hạn có thể giữ kết quả nóng, chấp nhận tính lại khi cache miss.
+1. **Few, unpredictable queries:** on-demand memoization avoids filling state entries that are never used.
+2. **Many queries covering nearly the whole domain:** full tabulation or precomputation avoids dynamic lookup overhead, reduces recursion depth, and simplifies later queries.
+3. **Repeated queries concentrated on a few hot keys:** a bounded cache retains hot results while accepting recomputation on cache misses.
 
-Ví dụ xử lý một hệ thống câu hỏi “số nguyên x có phải số nguyên tố không?”:
+For example, consider a service answering "is integer `x` prime?":
 
-- Với một vài x rất lớn, kiểm tra riêng từng x có thể kinh tế hơn dựng bảng từ 1 đến giới hạn cực lớn.
-- Với rất nhiều truy vấn x trong miền [0,M] và M vừa phải, **sàng Eratosthenes** tiền xử lý O(M log log M), lưu O(M), rồi trả lời tra bảng O(1) có thể hợp lý.
-- Nếu dữ liệu hoặc định nghĩa truy vấn thay đổi theo phiên bản, bảng tiền xử lý cần đi kèm chính sách cập nhật.
+- For a few very large `x` values, testing each `x` individually can be cheaper than building a table up to a huge limit.
+- For many queries `x` within `[0,M]` with moderate `M`, **Sieve of Eratosthenes** preprocessing in `O(M log log M)` time and `O(M)` space followed by `O(1)` table lookups makes sense.
+- If data or query definitions change across versions, the precomputed table needs an update policy.
 
-Một phép tính có thể cần **truy xuất nguồn** hoặc tính ngẫu nhiên; lưu cache mà không lưu ngữ cảnh/phiên bản có thể khiến kết quả không tái lập. Đối với tác vụ có tác dụng phụ (gửi thông báo, ghi cơ sở dữ liệu), không thể tự động memoize như một hàm thuần mà không thay đổi ngữ nghĩa.
+A computation may involve **external lookups** or randomness; caching without context/version can break reproducibility. Functions with side effects (sending notifications, writing to databases) cannot be automatically memoized like pure functions without altering semantics.
 
-## 8. Đánh đổi khi dữ liệu được cập nhật
+## 8. Trade-Offs When Data Updates
 
-Prefix sums rất mạnh với **dãy tĩnh**, nhưng khá đắt với **dãy động**:
+Prefix sums shine on **static arrays**, yet become expensive on **dynamic arrays**:
 
-- Nếu thay một giá trị a[i] thêm delta, mọi prefix[j] với j>i phải tăng delta.
-- Nếu cứ sửa toàn bộ prefix sau mỗi lần cập nhật, thời gian một cập nhật có thể O(n).
-- Nếu xây lại từ đầu sau từng thay đổi, cũng mất O(n) mỗi lần.
+- Adding `delta` to `a[i]` requires adding `delta` to every `prefix[j]` with `j>i`.
+- Fixing the entire prefix array on every update takes `O(n)` per update.
+- Rebuilding from scratch after every change also takes `O(n)` each time.
 
-Khi có nhiều cập nhật và truy vấn tổng đoạn xen kẽ, hãy cân nhắc:
+When updates and range-sum queries interleave frequently, consider:
 
-| Cấu trúc | Dựng | Hỏi tổng đoạn | Cập nhật một phần tử | Bộ nhớ phụ |
+| Structure | Build | Range sum query | Point update | Auxiliary space |
 | --- | --- | --- | --- | --- |
-| Quét trực tiếp | O(1) thêm | O(độ dài đoạn) | O(1) | O(1) |
-| Prefix sums tĩnh | O(n) | O(1) | O(n) nếu duy trì ngay | O(n) |
-| Fenwick tree (BIT) | O(n) nếu xây tuyến tính, hoặc O(n log n) nếu chèn từng điểm | O(log n) | O(log n) | O(n) |
-| Segment tree tổng | O(n) | O(log n) | O(log n) | O(n) |
+| Direct scan | `O(1)` extra | `O(range length)` | `O(1)` | `O(1)` |
+| Static prefix sums | `O(n)` | `O(1)` | `O(n)` if maintained eagerly | `O(n)` |
+| Fenwick tree (BIT) | `O(n)` linear build, or `O(n log n)` point inserts | `O(log n)` | `O(log n)` | `O(n)` |
+| Sum segment tree | `O(n)` | `O(log n)` | `O(log n)` | `O(n)` |
 
-Fenwick tree và segment tree không **đơn giản hơn** prefix sums; chúng dùng thêm logic cập nhật để đổi O(1) truy vấn tĩnh thành O(log n) truy vấn và O(log n) cập nhật. Đây là một đánh đổi khác, tối ưu cho **loại thao tác đang xuất hiện**.
+Fenwick trees and segment trees are not **simpler** than prefix sums; they add update logic to trade `O(1)` static queries for `O(log n)` queries and `O(log n)` updates. That is a different trade-off, optimized for the **mix of operations actually occurring**.
 
-### Cập nhật lô và xử lý ngoài tuyến
+### Batch updates and offline processing
 
-Nếu có nhiều truy vấn giữa các đợt cập nhật, có thể dùng **rebuild theo lô**: sau mỗi đợt thay đổi, xây lại bảng một lần rồi phục vụ nhiều truy vấn trên snapshot mới. Chi phí tốt hay không phụ thuộc số lần rebuild, số truy vấn giữa các đợt, chi phí đồng bộ và độ trễ cho phép.
+If many queries occur between bursts of updates, **batch rebuilding** works: after each batch of changes, rebuild the table once to serve many queries against the new snapshot. Whether this pays off depends on rebuild frequency, queries per batch, synchronization cost, and latency budgets.
 
-Nếu biết **toàn bộ truy vấn trước khi chạy** (offline), đôi khi có thể sắp xếp, nhóm hoặc biến đổi thứ tự xử lý để dùng ít bộ nhớ hoặc thời gian hơn. Nếu truy vấn đến trực tuyến (online) và phải trả ngay, không thể tùy ý gom chúng rồi trả sau.
+If **all queries are known before execution** (offline), we can often sort, group, or reorder processing to use less memory or time. If queries arrive online and demand immediate answers, you cannot arbitrarily buffer them for later.
 
-**Không nên tự “vá” một bảng tiền xử lý** nếu không chứng minh được những ô nào bị ảnh hưởng bởi thay đổi; dữ liệu sai âm thầm có thể khó phát hiện hơn việc chấp nhận một thuật toán chậm hơn.
+**Never "patch" a preprocessed table ad-hoc** without proving exactly which cells are affected by a change; silent data corruption is much harder to catch than accepting a slower algorithm.
 
-## 9. Cache correctness: không được để kết quả trung gian thành nguồn sai
+## 9. Cache Correctness: Never Let Intermediate Results Become a Source of Bugs
 
-Lưu kết quả giúp tiết kiệm thời gian, nhưng làm xuất hiện những rủi ro mà thuật toán tính lại trực tiếp không có.
+Storing results saves time, yet introduces risks that direct recomputation avoids.
 
-### Chìa khóa cache phải đầy đủ
+### Cache keys must be complete
 
-Nếu hàm f phụ thuộc vào (x,y,version), cache key chỉ chứa x sẽ trả sai khi y hoặc version khác. Nếu hàm phụ thuộc cấu hình, đơn vị đo, locale hay quy tắc làm tròn, các yếu tố đó cũng có thể ảnh hưởng đến kết quả.
+If function `f` depends on `(x,y,version)`, a cache key containing only `x` returns wrong results when `y` or `version` differs. If `f` depends on configuration, units, locale, or rounding modes, those factors affect the output too.
 
-Ví dụ normalizeName(text, locale, strength) không thể dùng mỗi text làm cache key nếu locale hoặc độ nhạy dấu/hoa khác nhau. Tương tự, cache shortestPath(start,end,graph) phải gắn với **phiên bản đồ thị** nếu cạnh/trọng số có thể đổi.
+For instance, `normalizeName(text, locale, strength)` cannot use `text` alone as the cache key when `locale` or case/accent sensitivity varies. Likewise, caching `shortestPath(start,end,graph)` must include the **graph version** if edges or weights can change.
 
-### Invalidation và vòng đời dữ liệu
+### Invalidation and data lifecycle
 
-Phải trả lời: khi đầu vào đổi, ai đánh dấu cache cũ vô hiệu? Các cơ chế thường gặp:
+Answer clearly: when inputs change, who marks old cache entries invalid? Common mechanisms:
 
-- **Immutable snapshot:** bảng trả kết quả theo đúng phiên bản dữ liệu tại thời điểm tạo; muốn dữ liệu mới thì tạo snapshot mới.
-- **Versioned cache:** khóa chứa version hoặc mỗi lần dữ liệu đổi, xóa những entry liên quan.
-- **Update-through:** thao tác cập nhật tự duy trì chỉ mục/bảng phụ, như Fenwick tree.
-- **TTL/LRU:** giới hạn thời gian sống hoặc số entry để giảm rủi ro dữ liệu cũ/chiếm RAM. TTL **không tự bảo đảm** tính nhất quán tuyệt đối.
+- **Immutable snapshot:** the table serves the exact data version from creation time; new data requires creating a new snapshot.
+- **Versioned cache:** keys include a version, or changing data explicitly purges affected entries.
+- **Update-through:** update operations directly maintain auxiliary indices/tables, as in a Fenwick tree.
+- **TTL/LRU:** cap lifetime or entry count to limit staleness and RAM usage. TTL **does not guarantee** strict consistency.
 
-Một bảng kết quả có thể đúng ở thời điểm xây nhưng sai ở thời điểm đọc; đó là lỗi **đồng bộ trạng thái**, không phải lỗi công thức.
+A result table can be valid when built yet wrong when read; that is a **state synchronization bug**, not a formula bug.
 
-### Dữ liệu thay đổi và đối tượng có thể chỉnh sửa
+### Mutable data and modifiable objects
 
-Nếu cache giữ tham chiếu tới mảng/List có thể bị sửa ở bên ngoài, lần đọc sau có thể trả nội dung khác mà cache không được thông báo. Có thể chọn sao chép phòng vệ (defensive copy), đối tượng bất biến, copy-on-write hoặc ràng buộc API “caller không được sửa”; mỗi cách có chi phí và hợp đồng khác nhau.
+If a cache retains a reference to an array or `List` that external callers can mutate, later reads can return altered content without notifying the cache. Options include defensive copying, immutable objects, copy-on-write, or an API contract ("caller must not mutate"); each carries distinct costs and guarantees.
 
-**Tính đồng thời:** HashMap và các mảng thông thường không tự an toàn khi nhiều luồng cùng cập nhật. ConcurrentHashMap có thể giúp an toàn cho các thao tác map cụ thể, nhưng không tự biến một thuật toán gồm nhiều bước thành giao dịch nguyên tử. Cache stampede (nhiều luồng đồng thời tính cùng entry chưa có) cũng cần cân nhắc khi phép tính đắt.
+**Concurrency:** `HashMap` and plain arrays are not safe under concurrent mutations from multiple threads. `ConcurrentHashMap` provides thread safety for individual map operations, yet does not automatically make multi-step algorithms atomic. Cache stampedes (multiple threads simultaneously computing the same missing entry) also warrant attention when computations are expensive.
 
-### Thứ tự truy cập và không gian bộ nhớ
+### Access order and memory footprint
 
-Một cache có kích thước không giới hạn dễ tăng dần theo số khóa duy nhất, làm tăng GC và nguy cơ hết bộ nhớ. Nếu số entry lớn, cần chọn:
+An unbounded cache grows steadily with unique keys, increasing GC pressure and risking out-of-memory errors. When entry counts grow large, decide:
 
-- Có lưu toàn bộ trạng thái hay chỉ trạng thái đang nóng?
-- Dùng mảng trực tiếp cho miền khóa dày và nhỏ, hay HashMap cho khóa thưa?
-- Kích thước một entry gồm cả key, value, object header và cấu trúc bảng băm là bao nhiêu?
-- Cần eviction LRU/LFU hay TTL không? Mỗi chính sách có chi phí vận hành, không giải quyết mọi kiểu tải.
+- Store all states, or only hot states?
+- Use a direct array for dense, small key domains, or `HashMap` for sparse keys?
+- What is the per-entry footprint including key, value, object headers, and hash table nodes?
+- Is LRU/LFU eviction or TTL needed? Each policy adds operational overhead and does not fit every workload.
 
-Không nên chỉ so sánh O(n) với O(n) khi hai cấu trúc có hệ số nhớ thực tế khác nhau rất lớn.
+Do not compare `O(n)` against `O(n)` without checking whether actual memory multipliers differ dramatically.
 
-## 10. Ví dụ Java 17: Prefix snapshot và Fibonacci memoization
+## 10. Java 17 Example: Prefix Snapshot and Fibonacci Memoization
 
-Chương trình sau minh họa hai cách lưu kết quả trung gian khác nhau:
+The following program illustrates two distinct ways of storing intermediate results:
 
-1. **PrefixSnapshot** tính trước tổng của mọi tiền tố trong một mảng long[], trả tổng đoạn nửa mở O(1). Nó không giữ tham chiếu đến dữ liệu đầu vào nên kết quả là **ảnh chụp** tại lúc tạo.
-2. **FibonacciMemo** chỉ tính các trạng thái thực sự được hỏi qua lời gọi đệ quy, lưu chúng vào cache[] để các lần hỏi sau không phải tính lại.
+1. **`PrefixSnapshot`** precomputes all prefix sums in a `long[]` array, answering half-open range sums in `O(1)`. It retains no reference to the input array, so it acts as a **snapshot** at construction time.
+2. **`FibonacciMemo`** computes only states actually requested through recursion, storing them in `cache[]` so later requests avoid recomputation.
 
-Lưu vào tệp **IntermediateResultsDemo.java**:
+Save as **`IntermediateResultsDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -305,7 +305,7 @@ public class IntermediateResultsDemo {
             }
         }
 
-        // Tong cua [from, to), voi 0 <= from <= to <= n.
+        // Sum of [from, to), where 0 <= from <= to <= n.
         long sum(int from, int to) {
             int n = prefix.length - 1;
             if (from < 0 || to < from || to > n) {
@@ -321,7 +321,7 @@ public class IntermediateResultsDemo {
         private int computedStates = 0;
 
         FibonacciMemo() {
-            Arrays.fill(cache, -1L); // F(n) khong am; -1 la sentinel.
+            Arrays.fill(cache, -1L); // F(n) is non-negative; -1 is sentinel.
             cache[0] = 0L;
             cache[1] = 1L;
         }
@@ -356,7 +356,7 @@ public class IntermediateResultsDemo {
         System.out.println("sum [1,4) = " + snapshot.sum(1, 4));
         System.out.println("sum [3,3) = " + snapshot.sum(3, 3));
 
-        values[1] = 100; // Thay du lieu goc, snapshot khong doi.
+        values[1] = 100; // Mutate original data; snapshot is unchanged.
         System.out.println("old snapshot = " + snapshot.sum(0, 5));
         PrefixSnapshot updated = new PrefixSnapshot(values);
         System.out.println("new snapshot = " + updated.sum(0, 5));
@@ -378,14 +378,14 @@ public class IntermediateResultsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac IntermediateResultsDemo.java
 java IntermediateResultsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 sum [0,5) = 6
@@ -399,98 +399,98 @@ fib(12) = 144; computed = 11
 invalid range: require 0 <= from <= to <= n
 ~~~
 
-### Vì sao các con số trên đúng?
+### Why Are These Numbers Correct?
 
-- PrefixSnapshot dựng prefix=[0,3,2,6,8,6]. Do đó sum(0,5)=6; sum(1,4)=prefix[4]-prefix[1]=8-3=5; sum(3,3)=0.
-- Sau khi đổi values[1] từ -1 thành 100, tổng thật tăng 101 thành 107. Snapshot cũ vẫn dựa trên dữ liệu tại thời điểm xây, nên trả 6. Snapshot mới được tạo lại trả 107.
-- Với memo, F(0)=0 và F(1)=1 đã có sẵn; để tính F(10), đúng chín trạng thái mới F(2)..F(10) được tính lần đầu. Hỏi F(8) là cache hit, bộ đếm giữ 9. Hỏi F(12) chỉ cần tính F(11),F(12), bộ đếm thành 11.
-- sum(4,2) sai vì cận trên nhỏ hơn cận dưới, nên bị từ chối có chủ đích. Không có truy cập ngoài mảng.
+- `PrefixSnapshot` builds `prefix=[0,3,2,6,8,6]`. Hence `sum(0,5)=6`; `sum(1,4)=prefix[4]-prefix[1]=8-3=5`; `sum(3,3)=0`.
+- After changing `values[1]` from `-1` to `100`, the true total increases by `101` to `107`. The old snapshot reflects the build-time data and returns `6`. A newly constructed snapshot returns `107`.
+- With `memo`, `F(0)=0` and `F(1)=1` are prefilled; computing `F(10)` evaluates nine new states `F(2)..F(10)` for the first time. Querying `F(8)` hits the cache, keeping the counter at `9`. Querying `F(12)` only computes `F(11)` and `F(12)`, raising the counter to `11`.
+- `sum(4,2)` is invalid because the upper bound is less than the lower bound, so it is intentionally rejected. No out-of-bounds array access occurs.
 
-### Độ phức tạp và vòng đời
+### Complexity and Lifecycle
 
-| Thành phần | Xây/tính lần đầu | Truy vấn sau đó | Bộ nhớ phụ |
+| Component | First build/compute | Subsequent queries | Auxiliary memory |
 | --- | --- | --- | --- |
-| PrefixSnapshot trên n phần tử | O(n) | O(1) mỗi tổng đoạn | O(n) |
-| FibonacciMemo cho một n≤92 | O(n) khi tính lần đầu, theo số trạng thái cần thiết | O(1) nếu giá trị đã cache | O(n) trạng thái và O(n) stack theo n nói chung |
+| `PrefixSnapshot` on `n` elements | `O(n)` | `O(1)` per range sum | `O(n)` |
+| `FibonacciMemo` for `n≤92` | `O(n)` on first pass over needed states | `O(1)` if cached | `O(n)` states and `O(n)` stack in general `n` |
 
-Trong mã FibonacciMemo, mảng cache được cố định 93 phần tử vì miền n được giới hạn; về mặt phân tích thuật toán tổng quát, nếu n là một tham số lớn có biểu diễn số đủ rộng, ta cần O(n) trạng thái và có thể gặp stack sâu O(n). Mã ví dụ **không** tự mở rộng giới hạn long bằng việc thêm phần tử cache.
+In `FibonacciMemo`, `cache` has fixed length 93 because `n` is bounded; in general algorithmic analysis, if `n` is an arbitrary large parameter with a sufficiently wide numeric representation, `O(n)` states and `O(n)` recursion stack depth can occur. The example code **does not** automatically extend `long` limits by enlarging the cache array.
 
-Mặc dù PrefixSnapshot không giữ tham chiếu đến values, nó vẫn chứa **kết quả tính từ values cũ**. Đây là thiết kế snapshot rõ ràng, chứ không phải cache tự biết dữ liệu đã thay đổi.
+Even though `PrefixSnapshot` holds no reference to `values`, it still holds **results computed from the old `values`**. That is an explicit snapshot design, not a cache that auto-detects source mutations.
 
-## 11. Các lỗi phổ biến trong đánh đổi thời gian–bộ nhớ
+## 11. Common Pitfalls in Time–Space Trade-Offs
 
-1. **Lưu kết quả nhưng không tính chi phí dựng:** tuyên bố một truy vấn O(1) mà bỏ qua O(n) tiền xử lý và O(n) bộ nhớ.
-2. **Không xét số truy vấn và độ dài truy vấn:** dựng prefix cho một câu hỏi rất nhỏ có thể không lợi.
-3. **Nhầm kiểu đoạn:** [l,r] và [l,r) dùng công thức prefix khác nhau; dễ off-by-one.
-4. **Tràn số trước khi lưu:** biến sum kiểu int có thể tràn; cần cộng bằng long ngay từ đầu.
-5. **Áp dụng phép trừ prefix cho min/max:** min không có phép nghịch đảo như tổng.
-6. **Xem cache như dữ liệu luôn mới:** bỏ quên invalidation/rebuild khi nguồn thay đổi.
-7. **Cache key thiếu tham số hoặc version:** trả kết quả của bài toán khác có cùng một phần khóa.
-8. **Dùng 0 làm sentinel khi 0 là kết quả hợp lệ:** khiến trạng thái cache bị hiểu sai.
-9. **Memoize hàm không thuần mà không xét tác dụng phụ:** có thể làm bỏ mất các thao tác cần thực hiện.
-10. **Cache không giới hạn:** tiêu tốn RAM và chi phí GC, có thể chậm hơn tính lại.
-11. **Giữ toàn bộ bảng DP khi chỉ cần hai trạng thái cuối:** bỏ lỡ cơ hội tối ưu bộ nhớ.
-12. **Đọc/ghi cache đồng thời mà không kiểm soát:** race condition, dữ liệu không nhất quán hoặc tính trùng.
-13. **Dùng prefix sums tĩnh cho dữ liệu động:** cập nhật một phần tử nhưng không duy trì những prefix chịu ảnh hưởng.
-14. **Coi mọi tiền xử lý là O(n):** bảng 2D tốn O(HW), sparse table có thể O(n log n), bảng theo cả vị trí và giá trị có thể O(nR).
+1. **Storing results while ignoring build cost:** claiming `O(1)` queries while omitting `O(n)` preprocessing and `O(n)` space.
+2. **Ignoring query count and query length:** building prefix sums for a single tiny query may not pay off.
+3. **Mixing up range conventions:** `[l,r]` and `[l,r)` use different prefix formulas; easy off-by-one bugs.
+4. **Overflowing before storing:** an `int` accumulator can overflow; use `long` from the start.
+5. **Applying prefix subtraction to min/max:** `min` has no inverse operation like addition.
+6. **Treating a cache as always up to date:** forgetting invalidation/rebuilds when the source changes.
+7. **Incomplete cache keys missing parameters or version:** returning results from a different problem sharing partial keys.
+8. **Using `0` as a sentinel when `0` is a valid answer:** misinterpreting cached state.
+9. **Memoizing impure functions without accounting for side effects:** skipping required actions.
+10. **Unbounded caches:** exhausting RAM and increasing GC overhead, potentially slower than recomputation.
+11. **Retaining the entire DP table when only the last two states are needed:** missing memory optimization opportunities.
+12. **Concurrent cache reads/writes without synchronization:** race conditions, inconsistent data, or duplicate computation.
+13. **Using static prefix sums for dynamic data:** updating one element without maintaining affected prefix entries.
+14. **Assuming all preprocessing is `O(n)`:** 2D tables take `O(HW)`, sparse tables take `O(n log n)`, and value-position tables can take `O(nR)`.
 
-**Tư duy đúng:** luôn công bố chi phí theo bốn chiều **dựng – truy vấn – cập nhật – lưu trữ**, kèm hợp đồng về phiên bản dữ liệu. Big-O đơn lẻ của câu hỏi truy vấn chưa phản ánh toàn bộ bài toán.
+**Sound mindset:** always state costs across all four dimensions — **build, query, update, and storage** — along with a data-version contract. A query's standalone Big-O does not capture the whole problem.
 
-## 12. Kiểm thử theo tính chất và các tình huống biên
+## 12. Property-Based Testing and Edge Cases
 
-### Với prefix sums
+### For prefix sums
 
-- Với mọi 0≤l≤r≤n, sum(l,r) phải bằng tổng quét trực tiếp của các phần tử a[l..r-1] tại thời điểm tạo snapshot.
-- sum(l,l)=0; sum(0,n)=tổng toàn dãy.
-- Với 0≤l≤m≤r≤n, sum(l,r)=sum(l,m)+sum(m,r).
-- Dãy rỗng có prefix=[0], nên sum(0,0)=0; không được thử đọc a[0].
-- Dãy có số âm, số 0 và giá trị trùng phải vẫn đúng.
-- Khi dữ liệu gốc bị sửa, snapshot cũ phải vẫn trả **đúng dữ liệu cũ**, không phải tự đổi theo mảng mới.
-- Với đoạn bất hợp lệ (l<0, r>n, l>r), hàm phải từ chối theo hợp đồng, không đọc ngoài phạm vi.
+- For all `0≤l≤r≤n`, `sum(l,r)` must equal the direct loop sum of `a[l..r-1]` at snapshot creation time.
+- `sum(l,l)=0`; `sum(0,n)=` total array sum.
+- For `0≤l≤m≤r≤n`, `sum(l,r)=sum(l,m)+sum(m,r)`.
+- An empty array has `prefix=[0]`, so `sum(0,0)=0`; never read `a[0]`.
+- Arrays with negative numbers, zeros, and duplicates must remain accurate.
+- When original data is mutated, old snapshots must keep returning **the exact old data**, rather than changing with the array.
+- Invalid ranges (`l<0`, `r>n`, `l>r`) must be rejected per contract without out-of-bounds reads.
 
-### Với memoization
+### For memoization
 
-- Fibonacci n=0 trả 0, n=1 trả 1, n=10 trả 55, n=12 trả 144.
-- Cùng một n được hỏi nhiều lần không tăng số trạng thái mới tính.
-- Hỏi n lớn rồi hỏi n nhỏ đã được tính không cần chạy lại cây đệ quy.
-- Cận n âm hoặc >92 phải bị từ chối trước khi truy cập cache.
-- Phải tránh nhầm giá trị 0 hoặc 1 là “chưa có”.
+- Fibonacci `n=0` returns `0`, `n=1` returns `1`, `n=10` returns `55`, `n=12` returns `144`.
+- Repeatedly querying the same `n` does not increment newly computed states.
+- Querying a larger `n` followed by a smaller already-computed `n` does not re-run recursion.
+- Out-of-bounds `n` (`<0` or `>92`) must be rejected before accessing the cache.
+- Avoid confusing `0` or `1` with "uncomputed."
 
-### Bảng kiểm thử mẫu
+### Sample Test Matrix
 
-| Kịch bản | Kết quả quan trọng |
+| Scenario | Key expected outcome |
 | --- | --- |
-| a=[] | PrefixSnapshot.sum(0,0)=0 |
-| a=[5] | sum(0,1)=5, sum(1,1)=0 |
-| a=[3,-1,4,2,-2] | sum(1,4)=5, sum(0,5)=6 |
-| a=[Integer.MAX_VALUE,Integer.MAX_VALUE] | Tổng là 4294967294 (long), không bị tràn int |
-| a=[-9,-4,-7] | Prefix và hiệu hai prefix vẫn cho tổng âm đúng |
-| Lệnh cập nhật a[1] sau khi tạo snapshot | Snapshot cũ không đổi; tạo lại để nhận dữ liệu mới |
-| fib(10) rồi fib(8) | Bộ đếm trạng thái mới không tăng |
-| fib(92) | 7540113804746346429, còn trong long |
-| fib(93) | Từ chối; không trả kết quả tràn dấu |
-| sum(l,r) với l>r | Ném IllegalArgumentException |
+| `a=[]` | `PrefixSnapshot.sum(0,0)=0` |
+| `a=[5]` | `sum(0,1)=5`, `sum(1,1)=0` |
+| `a=[3,-1,4,2,-2]` | `sum(1,4)=5`, `sum(0,5)=6` |
+| `a=[Integer.MAX_VALUE,Integer.MAX_VALUE]` | Sum is `4294967294` (`long`), no `int` overflow |
+| `a=[-9,-4,-7]` | Prefix and prefix differences yield correct negative sums |
+| Mutate `a[1]` after snapshot creation | Old snapshot unchanged; rebuild to reflect new data |
+| `fib(10)` then `fib(8)` | Computed-state counter does not increase |
+| `fib(92)` | `7540113804746346429`, fits in `long` |
+| `fib(93)` | Rejected; does not return signed-overflow garbage |
+| `sum(l,r)` with `l>r` | Throws `IllegalArgumentException` |
 
-Nếu tạo bộ kiểm thử ngẫu nhiên, hãy so nhiều truy vấn đoạn với lời giải O(n) đơn giản trên mảng nhỏ. Đối với bảng/đồ thị lớn, cần kiểm thử cả **điểm trong vòng đời**: trước khi cập nhật, ngay sau cập nhật, sau rebuild và khi đọc đồng thời (nếu thiết kế hỗ trợ).
+When writing randomized tests, compare many range queries against a simple `O(n)` reference on small arrays. For larger tables/graphs, test **lifecycle checkpoints**: before updates, immediately after updates, after rebuilds, and under concurrent reads (if supported by design).
 
-## 13. Câu hỏi thực hành và checklist lựa chọn
+## 13. Practice Questions and Selection Checklist
 
-1. Cho a=[2,-3,5,1,4] và các truy vấn tổng đoạn [0,5), [1,4), [2,2). Tự dựng prefix và tính từng đáp án; ghi rõ quy tắc đoạn nửa mở.
-2. Một dãy 100.000 phần tử nhận 10 truy vấn đoạn ngắn và chỉ tồn tại trong một thao tác. So chi phí với 100.000 truy vấn đoạn dài trên cùng dãy; khi nào dựng prefix mới có lợi?
-3. Khi thay đổi a[i] thêm delta, những phần tử prefix nào cần cập nhật? So với Fenwick tree khi có 10.000 cập nhật xen giữa 10.000 truy vấn.
-4. Viết memoization cho hàm đếm số cách leo cầu thang với bước 1 hoặc 2, chú ý các base case và overflow. Nếu trạng thái gồm (i,remaining), dùng khóa nào?
-5. So sánh memory của bảng DP đầy đủ và biến trạng thái cuốn chiếu khi chỉ cần nghiệm cuối. Nêu một tình huống buộc phải giữ bảng để truy vết đường đi.
-6. Với bài toán đếm số lần xuất hiện của x trên nhiều đoạn, so bảng prefix theo mọi giá trị, HashMap chứa danh sách vị trí, và quét trực tiếp. Vì sao bảng prefix n×R không phù hợp khi R rất lớn?
-7. Một ứng dụng cache kết quả truy vấn sau khi dữ liệu đã đổi. Đề xuất version key, invalidation hoặc snapshot; kiểm thử kết quả sai âm thầm được phát hiện thế nào?
-8. Cho mảng 2D 3×4, tự dựng prefix 2D và áp dụng bốn góc để lấy tổng hình chữ nhật; chứng minh tránh đếm trùng bằng bao hàm–loại trừ.
+1. Given `a=[2,-3,5,1,4]` and range-sum queries `[0,5)`, `[1,4)`, `[2,2)`. Construct the prefix array by hand and compute each answer; state the half-open range rule clearly.
+2. A 100,000-element array receives 10 short-range queries during a single operation. Compare the cost with 100,000 long-range queries on the same array; when does building prefix sums pay off?
+3. When adding `delta` to `a[i]`, which prefix elements must be updated? Compare against a Fenwick tree when 10,000 updates interleave with 10,000 queries.
+4. Write memoization for counting ways to climb stairs taking steps of 1 or 2, paying attention to base cases and overflow. If a state consists of `(i,remaining)`, what key should be used?
+5. Compare memory usage between a full DP table and rolling state variables when only the final result is required. Give a scenario where retaining the table is mandatory for path reconstruction.
+6. For counting occurrences of `x` across many ranges, compare per-value prefix tables, a `HashMap` storing position lists, and direct scanning. Why is an `n×R` prefix table unsuitable when `R` is very large?
+7. An application caches query results after underlying data has changed. Propose a version key, invalidation, or snapshot approach; how are silent stale results caught in tests?
+8. Given a `3×4` 2D array, build 2D prefix sums by hand and apply the four corners to get a rectangle sum; prove inclusion–exclusion avoids double counting.
 
-**Checklist khi quyết định dùng bộ nhớ để tiết kiệm thời gian:**
+**Checklist when deciding to trade space for time:**
 
-- Truy vấn nào lặp lại? Có bao nhiêu truy vấn, và độ dài/chi phí tính trực tiếp của chúng?
-- Có thể xây kết quả trung gian nào trả lời đúng các truy vấn ấy? Công thức hoặc bất biến là gì?
-- Tổng chi phí B(n)+qQ(n)+uU(n) so với cách trực tiếp thế nào? S(n) có nằm trong giới hạn RAM không?
-- Dữ liệu có thay đổi sau tiền xử lý? Chính sách invalidation, rebuild hoặc versioning là gì?
-- Có cần giữ mọi trạng thái, hay chỉ vài trạng thái gần nhất hoặc vài khóa được truy cập nhiều?
-- Các trường hợp rỗng, chỉ số biên, tràn số, đồng thời và sai khác kiểu dữ liệu đã được kiểm thử chưa?
+- Which queries repeat? How many queries are there, and what is their direct computation length/cost?
+- What intermediate result can accurately answer those queries? What is its formula or invariant?
+- How does `B(n)+qQ(n)+uU(n)` compare to the direct approach? Does `S(n)` fit within RAM limits?
+- Does data mutate after preprocessing? What is the invalidation, rebuild, or versioning policy?
+- Must all states be kept, or only a few recent states or hot keys?
+- Have empty cases, boundary indices, overflow, concurrency, and data type mismatches been tested?
 
-**Kết luận:** lưu kết quả trung gian là kỹ thuật **đổi công tính lặp thành dữ liệu tái sử dụng**. Prefix sums, memoization, tabulation và các chỉ mục đều có thể giảm thời gian truy vấn, nhưng hiệu quả và tính đúng phụ thuộc vào **số lần tái sử dụng, cấu trúc trạng thái, bộ nhớ cho phép và cách đồng bộ khi dữ liệu thay đổi**. Không phải cứ thêm cache là tối ưu; tối ưu là chọn đúng thông tin cần lưu để đáp ứng đúng tải công việc.
+**Conclusion:** caching intermediate results is the technique of **trading repeated computation for reusable data**. Prefix sums, memoization, tabulation, and indices can all reduce query time, yet efficiency and correctness depend on **reuse count, state structure, memory budget, and synchronization when data changes**. Adding a cache is not automatically optimal; optimization means storing the exact information needed to serve the actual workload.

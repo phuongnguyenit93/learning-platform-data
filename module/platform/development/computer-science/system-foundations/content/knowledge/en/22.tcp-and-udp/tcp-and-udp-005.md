@@ -1,66 +1,66 @@
-# Số thứ tự, ACK, phát hiện mất gói và truyền lại
+# Sequence Numbers, ACKs, Loss Detection, and Retransmission
 
-TCP cung cấp một luồng byte tin cậy giữa hai đầu kết nối. Ứng dụng có thể gửi dữ liệu thành nhiều lần ghi, nhưng TCP đánh số byte, chia dữ liệu thành các segment và phối hợp với đầu nhận để phát hiện phần dữ liệu chưa tới. Nếu segment bị mất hoặc hỏng, TCP có thể truyền lại phần byte còn thiếu; nếu segment tới sai thứ tự, TCP có thể giữ dữ liệu đó trong bộ đệm cho tới khi khoảng trống được lấp đầy.
+TCP provides a reliable byte stream between two connection endpoints. Applications may send data in multiple write calls, while TCP numbers bytes, splits data into segments, and coordinates with the receiver to detect data that has not yet arrived. If a segment is lost or corrupted, TCP can retransmit the missing bytes; if a segment arrives out of order, TCP can hold that data in a buffer until the gap is filled.
 
-Cơ chế này dựa trên **sequence number**, **acknowledgment number (ACK)**, bộ đệm nhận, bộ định thời truyền lại và các thuật toán phát hiện mất gói. Hiểu đúng các trường này giúp đọc packet capture, giải thích duplicate ACK, phân biệt timeout với fast retransmit và nhận diện vì sao một kết nối TCP có thể chậm dù đường truyền vẫn hoạt động.
+This mechanism relies on **sequence numbers**, **acknowledgment numbers (ACKs)**, the receive buffer, retransmission timers, and loss detection algorithms. Understanding these fields accurately helps read packet captures, explain duplicate ACKs, distinguish timeouts from fast retransmit, and recognize why a TCP connection can be slow even when the link is still up.
 
-Bài này thuộc chương **TCP và UDP** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ theo dõi số thứ tự theo byte, ACK tích lũy, SACK, retransmission timeout (RTO), RTT estimation, cửa sổ nhận và cửa sổ tắc nghẽn; sau đó phân tích một trace mất segment và quan sát kết nối bằng tcpdump hoặc Wireshark.
+This lesson belongs to the **TCP and UDP** chapter in the computer science system foundations track. Learners will trace byte-level sequence numbers, cumulative ACKs, SACK, retransmission timeout (RTO), RTT estimation, receive windows, and congestion windows; then analyze a segment-loss trace and observe connections using tcpdump or Wireshark.
 
-## 1. TCP cung cấp luồng byte có thứ tự
+## 1. TCP Provides an Ordered Byte Stream
 
-TCP không bảo toàn ranh giới giữa các lần gọi send hoặc write của ứng dụng. Nếu ứng dụng gửi hai lần, một lần 4 byte và một lần 6 byte, đầu nhận có thể đọc 10 byte trong một lần hoặc nhận thành nhiều lần đọc nhỏ hơn. TCP chỉ đảm bảo thứ tự byte trong luồng, không đảm bảo mỗi lần gửi tương ứng một segment hay một lần đọc.
+TCP does not preserve boundaries between application send or write calls. If an application sends twice—once 4 bytes and once 6 bytes—the receiver may read 10 bytes in a single read or in smaller reads. TCP guarantees only byte order within the stream, not that each send corresponds to one segment or one read.
 
-Ví dụ ứng dụng gửi chuỗi:
+For example, the application sends the string:
 
 ~~~text
 HELLO_WORLD
 ~~~
 
-TCP có thể chia luồng thành các segment chứa những khoảng byte khác nhau. Mỗi segment mang sequence number để đầu nhận biết byte đầu tiên trong payload của segment đó. ACK cho biết byte tiếp theo mà đầu nhận đang mong đợi.
+TCP can divide the stream into segments containing different byte ranges. Each segment carries a sequence number so the receiver knows the first byte in that segment's payload. ACK indicates the next byte the receiver is expecting.
 
 ~~~mermaid
 flowchart LR
-    APP["Byte stream từ ứng dụng"] --> TCP["TCP chia thành các segment"]
-    TCP --> NET["Mạng IP"]
-    NET --> RX["TCP nhận, sắp xếp và kiểm tra"]
-    RX --> STREAM["Byte stream đúng thứ tự"]
-    STREAM --> APP2["Ứng dụng nhận dữ liệu"]
+    APP["Byte stream from application"] --> TCP["TCP splits into segments"]
+    TCP --> NET["IP network"]
+    NET --> RX["TCP receives, orders, and checks"]
+    RX --> STREAM["Ordered byte stream"]
+    STREAM --> APP2["Application receives data"]
 ~~~
 
-IP có thể làm mất, lặp hoặc đảo thứ tự datagram. TCP dùng sequence number và ACK để khôi phục luồng byte đúng thứ tự cho ứng dụng, miễn là kết nối còn có thể tiếp tục và việc truyền lại thành công.
+IP may drop, duplicate, or reorder datagrams. TCP uses sequence numbers and ACKs to reconstruct an ordered byte stream for the application, provided the connection can continue and retransmission succeeds.
 
-## 2. Sequence number đánh số byte, không đánh số segment
+## 2. Sequence Numbers Number Bytes, Not Segments
 
-Trường Sequence Number trong TCP header có độ dài 32 bit. Nó biểu diễn số thứ tự của **byte đầu tiên trong payload** của segment. Vì vậy:
+The Sequence Number field in the TCP header is 32 bits long. It represents the sequence number of **the first byte in the segment's payload**. Therefore:
 
-- Nếu segment có payload dài 500 byte và sequence number là 1000, segment mang các byte có số thứ tự từ 1000 tới 1499.
-- Byte kế tiếp có số thứ tự 1500.
-- Segment tiếp theo nếu mang dữ liệu liên tục có thể bắt đầu ở sequence number 1500.
+- If a segment has a 500-byte payload and sequence number 1000, the segment carries bytes numbered 1000 through 1499.
+- The next byte has sequence number 1500.
+- The following segment, if carrying contiguous data, can start at sequence number 1500.
 
 ~~~mermaid
 flowchart LR
-    A["Segment 1<br/>SEQ = 1000<br/>500 byte"] --> B["Segment 2<br/>SEQ = 1500<br/>500 byte"]
-    B --> C["Segment 3<br/>SEQ = 2000<br/>500 byte"]
+    A["Segment 1<br/>SEQ = 1000<br/>500 bytes"] --> B["Segment 2<br/>SEQ = 1500<br/>500 bytes"]
+    B --> C["Segment 3<br/>SEQ = 2000<br/>500 bytes"]
 ~~~
 
-Sequence number là số 32 bit nên không gian số thứ tự quay vòng theo modulo \(2^{32}\). TCP có các quy tắc so sánh số thứ tự theo modulo và giới hạn cửa sổ để phân biệt dữ liệu mới với dữ liệu cũ. Không nên so sánh sequence number như số nguyên không dấu thông thường trong mọi trường hợp gần điểm wrap-around.
+Sequence numbers are 32-bit values, so the sequence space wraps modulo \(2^{32}\). TCP has modular sequence comparison rules and window limits to distinguish new data from old data. Do not compare sequence numbers as ordinary unsigned integers in every case near wrap-around.
 
-### SYN và FIN cũng chiếm một vị trí sequence number
+### SYN and FIN Also Occupy One Sequence Number Position
 
-SYN và FIN không mang byte dữ liệu ứng dụng, nhưng mỗi cờ chiếm một đơn vị trong không gian sequence number:
+SYN and FIN carry no application data bytes, yet each flag consumes one unit in the sequence number space:
 
-- SYN tiêu thụ một số thứ tự khi mở kết nối.
-- FIN tiêu thụ một số thứ tự khi đóng một nửa kết nối.
-- Segment có payload dài N byte tiêu thụ N số thứ tự.
-- ACK thuần không có SYN, FIN hoặc payload không làm tăng sequence number.
+- SYN consumes one sequence number when opening a connection.
+- FIN consumes one sequence number when closing one half of a connection.
+- A segment with an N-byte payload consumes N sequence numbers.
+- A pure ACK without SYN, FIN, or payload does not advance the sequence number.
 
-Vì vậy, sau khi gửi SYN với sequence number \(x\), byte dữ liệu đầu tiên thường bắt đầu ở \(x+1\). Tương tự, FIN được xác nhận bằng ACK có giá trị sequence number của FIN cộng một.
+Thus, after sending SYN with sequence number \(x\), the first data byte typically starts at \(x+1\). Similarly, FIN is acknowledged with an ACK equal to the FIN's sequence number plus one.
 
-## 3. Initial Sequence Number và bắt tay ba bước
+## 3. Initial Sequence Number and the Three-Way Handshake
 
-Mỗi đầu TCP chọn một **Initial Sequence Number (ISN)** cho chiều gửi của mình. ISN không nhất thiết bắt đầu từ 0; việc chọn ISN khó đoán giúp giảm rủi ro một segment cũ từ kết nối trước bị nhầm là dữ liệu của kết nối mới.
+Each TCP endpoint chooses an **Initial Sequence Number (ISN)** for its sending direction. The ISN does not have to start at 0; choosing a hard-to-predict ISN reduces the risk of an old segment from a previous connection being mistaken for data in a new connection.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~mermaid
 sequenceDiagram
@@ -69,28 +69,28 @@ sequenceDiagram
     C->>S: SYN, SEQ=1000
     S-->>C: SYN+ACK, SEQ=7000, ACK=1001
     C->>S: ACK, SEQ=1001, ACK=7001
-    Note over C,S: Hai chiều đã đồng bộ số thứ tự ban đầu
+    Note over C,S: Both directions have synchronized initial sequence numbers
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. Client gửi SYN với ISN bằng 1000. SYN tiêu thụ một số thứ tự.
-2. Server xác nhận SYN của client bằng ACK=1001, đồng thời gửi SYN của mình với ISN=7000.
-3. Client xác nhận SYN của server bằng ACK=7001.
-4. Byte dữ liệu đầu tiên client gửi có thể bắt đầu tại SEQ=1001; byte dữ liệu đầu tiên server gửi có thể bắt đầu tại SEQ=7001.
+1. The client sends SYN with ISN 1000. SYN consumes one sequence number.
+2. The server acknowledges the client's SYN with ACK=1001, while sending its own SYN with ISN=7000.
+3. The client acknowledges the server's SYN with ACK=7001.
+4. The client's first data byte can start at SEQ=1001; the server's first data byte can start at SEQ=7001.
 
-Sequence number và ACK number thuộc hai chiều độc lập. Trong một segment đi từ client tới server, SEQ mô tả byte trong chiều client gửi; ACK mô tả byte tiếp theo mà client mong đợi từ server.
+Sequence numbers and ACK numbers belong to two independent directions. In a segment from client to server, SEQ describes bytes in the client's sending direction; ACK describes the next byte the client expects from the server.
 
-## 4. ACK number là byte tiếp theo đang được mong đợi
+## 4. ACK Number Is the Next Expected Byte
 
-TCP dùng **cumulative acknowledgment (ACK tích lũy)**. ACK number \(N\) có nghĩa đầu nhận đã nhận liên tục mọi byte trước \(N\) trong chiều dữ liệu tương ứng và đang mong đợi byte có sequence number \(N\).
+TCP uses **cumulative acknowledgment**. An ACK number \(N\) means the receiver has contiguously received all bytes before \(N\) in the corresponding data direction and is expecting byte with sequence number \(N\) next.
 
-Ví dụ:
+Example:
 
-- Nhận đầy đủ byte 1000 tới 1499.
-- ACK gửi về có giá trị 1500.
-- Nhận tiếp byte 1500 tới 1999.
-- ACK tiếp theo có giá trị 2000.
+- Fully receive bytes 1000 through 1499.
+- Returned ACK has value 1500.
+- Next receive bytes 1500 through 1999.
+- Next ACK has value 2000.
 
 ~~~mermaid
 sequenceDiagram
@@ -102,53 +102,53 @@ sequenceDiagram
     B-->>A: ACK=2000
 ~~~
 
-ACK=2000 không chỉ xác nhận segment cuối cùng; nó xác nhận toàn bộ byte liên tục trước 2000 trong chiều đó. ACK tích lũy giúp sender biết một prefix liên tục của luồng đã được nhận.
+ACK=2000 does not acknowledge only the last segment; it acknowledges all contiguous bytes before 2000 in that direction. Cumulative ACKs let the sender know that a contiguous prefix of the stream has been received.
 
-ACK không nhất thiết được gửi ngay sau từng segment. TCP có thể trì hoãn ACK trong một khoảng ngắn, gộp xác nhận cho nhiều segment hoặc mang ACK trong segment dữ liệu đi chiều ngược lại (*piggybacking*). Các quy tắc ACK cụ thể còn phụ thuộc triển khai và tình trạng mạng.
+An ACK does not necessarily get sent immediately after every segment. TCP may delay ACKs briefly, combine acknowledgments for multiple segments, or carry ACKs inside data segments traveling in the reverse direction (*piggybacking*). Specific ACK rules depend on implementation and network conditions.
 
-## 5. Nhận dữ liệu sai thứ tự
+## 5. Receiving Out-of-Order Data
 
-Giả sử receiver đang mong đợi byte 1500. Nó nhận được segment bắt đầu tại 2000 trước khi segment chứa byte 1500 tới:
+Suppose the receiver is expecting byte 1500. It receives a segment starting at 2000 before the segment containing byte 1500 arrives:
 
-- Receiver biết đang thiếu khoảng byte 1500–1999.
-- Dữ liệu từ 2000 trở đi có thể được giữ trong bộ đệm out-of-order.
-- ACK tích lũy vẫn là 1500 vì prefix liên tục chưa được nối tiếp.
-- Khi khoảng trống 1500–1999 tới, receiver có thể ghép dữ liệu đã đệm và tăng ACK vượt qua toàn bộ vùng liên tục đã nhận.
+- The receiver knows bytes 1500–1999 are missing.
+- Data from 2000 onward can be held in the out-of-order buffer.
+- The cumulative ACK remains 1500 because the contiguous prefix has not yet extended.
+- When the gap 1500–1999 arrives, the receiver can merge the buffered data and advance the ACK past the entire contiguous region received.
 
 ~~~mermaid
 flowchart TD
-    WANT["Receiver đang chờ byte 1500"] --> ARRIVE["Nhận segment SEQ=2000"]
-    ARRIVE --> GAP["Phát hiện gap 1500-1999"]
-    GAP --> BUFFER["Giữ dữ liệu 2000 trở đi trong buffer"]
-    BUFFER --> DUP["Gửi ACK tích lũy = 1500"]
-    DUP --> FILL["Segment 1500-1999 tới"]
-    FILL --> MERGE["Ghép gap với dữ liệu đã đệm"]
-    MERGE --> ADVANCE["ACK tiến tới byte tiếp theo chưa nhận"]
+    WANT["Receiver expecting byte 1500"] --> ARRIVE["Receive segment SEQ=2000"]
+    ARRIVE --> GAP["Detect gap 1500-1999"]
+    GAP --> BUFFER["Hold data from 2000 onward in buffer"]
+    BUFFER --> DUP["Send cumulative ACK = 1500"]
+    DUP --> FILL["Segment 1500-1999 arrives"]
+    FILL --> MERGE["Merge gap with buffered data"]
+    MERGE --> ADVANCE["ACK advances to next unreceived byte"]
 ~~~
 
-TCP không giao byte sai thứ tự cho ứng dụng như thể luồng đã hoàn chỉnh. Dữ liệu out-of-order được giữ lại cho tới khi có thể tạo thành luồng byte liên tục. Nếu bộ đệm hạn chế hoặc ứng dụng không đọc đủ nhanh, receiver có thể phải giảm cửa sổ nhận.
+TCP does not deliver out-of-order bytes to the application as if the stream were complete. Out-of-order data is retained until it forms a contiguous byte stream. If buffer space is limited or the application does not read fast enough, the receiver may have to reduce its receive window.
 
-## 6. Duplicate ACK là gì?
+## 6. What Is a Duplicate ACK?
 
-Một **duplicate ACK** là ACK lặp lại cùng giá trị ACK number, thường cho thấy receiver vẫn đang chờ cùng một byte đầu tiên. Một nguyên nhân thường gặp là receiver nhận được các segment phía sau một khoảng trống.
+A **duplicate ACK** is an ACK repeating the same ACK number, typically indicating that the receiver is still waiting for the same first missing byte. A common cause is that the receiver received segments beyond a gap.
 
-Ví dụ receiver mong đợi byte 1500:
+Example with receiver expecting byte 1500:
 
-| Sự kiện | Dữ liệu nhận | ACK tích lũy |
+| Event | Data Received | Cumulative ACK |
 |---|---|---:|
-| 1 | Byte 1000–1499 | 1500 |
-| 2 | Segment 1500–1999 bị mất | Không có dữ liệu mới tới |
-| 3 | Byte 2000–2499 đến trước | 1500 |
-| 4 | Byte 2500–2999 đến trước | 1500 |
-| 5 | Byte 3000–3499 đến trước | 1500 |
+| 1 | Bytes 1000–1499 | 1500 |
+| 2 | Segment 1500–1999 lost | No new data arrived |
+| 3 | Bytes 2000–2499 arrive early | 1500 |
+| 4 | Bytes 2500–2999 arrive early | 1500 |
+| 5 | Bytes 3000–3499 arrive early | 1500 |
 
-Các ACK có giá trị 1500 lặp lại báo cho sender biết receiver đã thấy dữ liệu sau khoảng trống nhưng vẫn chưa thể xác nhận vượt qua byte 1499.
+Repeated ACKs with value 1500 inform the sender that the receiver has seen data after the gap but still cannot acknowledge beyond byte 1499.
 
-Duplicate ACK không chứng minh chắc chắn segment đã mất. Segment có thể chỉ bị trễ hoặc đảo thứ tự trên mạng. TCP cần cân bằng giữa phát hiện mất nhanh và tránh truyền lại không cần thiết.
+A duplicate ACK does not prove with certainty that a segment was lost. The segment may merely be delayed or reordered in the network. TCP must balance detecting loss quickly against avoiding unnecessary retransmissions.
 
-## 7. Fast retransmit — truyền lại nhanh
+## 7. Fast Retransmit
 
-Trong thuật toán TCP truyền thống, khi sender nhận **ba duplicate ACK** cho cùng một ACK number, nó thường suy luận segment chứa byte còn thiếu có khả năng đã bị mất và thực hiện **fast retransmit** mà không đợi RTO hết hạn.
+In traditional TCP algorithms, when a sender receives **three duplicate ACKs** for the same ACK number, it typically infers that the segment containing the missing bytes was likely lost and performs **fast retransmit** without waiting for RTO to expire.
 
 ~~~mermaid
 sequenceDiagram
@@ -156,7 +156,7 @@ sequenceDiagram
     participant R as Receiver
     S->>R: SEQ=1000, LEN=500
     R-->>S: ACK=1500
-    S-xR: SEQ=1500, LEN=500 (bị mất)
+    S-xR: SEQ=1500, LEN=500 (lost)
     S->>R: SEQ=2000, LEN=500
     R-->>S: Duplicate ACK=1500 #1
     S->>R: SEQ=2500, LEN=500
@@ -167,85 +167,85 @@ sequenceDiagram
     R-->>S: ACK=3500
 ~~~
 
-Trong ví dụ, receiver đã đệm các byte 2000–3499. Khi segment 1500–1999 được truyền lại và nhận thành công, prefix liên tục trở thành 1000–3499, nên ACK có thể tiến tới 3500.
+In the example, the receiver buffered bytes 2000–3499. Once segment 1500–1999 is retransmitted and successfully received, the contiguous prefix becomes 1000–3499, so the ACK can advance to 3500.
 
-Fast retransmit giảm thời gian chờ so với việc chỉ phát hiện mất bằng timeout. Tuy nhiên, quy tắc ba duplicate ACK là mô tả kinh điển của Reno/NewReno; các TCP stack hiện đại có thể kết hợp SACK, RACK, đo thời gian và thuật toán khác để nhận diện mất gói chính xác hơn.
+Fast retransmit reduces waiting time compared to relying solely on timeouts. However, the three-duplicate-ACK rule is the classic Reno/NewReno description; modern TCP stacks can combine SACK, RACK, timing measurements, and other algorithms to identify packet loss more accurately.
 
 ## 8. Selective Acknowledgment (SACK)
 
-ACK tích lũy chỉ cho biết prefix liên tục đã nhận. Nó không mô tả đầy đủ các vùng dữ liệu phía sau đã tới. **SACK** là TCP option cho phép receiver báo các block byte đã nhận ngoài vùng liên tục.
+Cumulative ACK only indicates the contiguous prefix received. It does not fully describe later data regions that have arrived. **SACK** is a TCP option allowing the receiver to report blocks of bytes received outside the contiguous region.
 
-Ví dụ receiver đang thiếu byte 1500–1999 nhưng đã nhận byte 2000–3499:
+Example where the receiver is missing bytes 1500–1999 but has received bytes 2000–3499:
 
 ~~~text
 Cumulative ACK = 1500
 SACK block = [2000, 3500)
 ~~~
 
-Biên trái 2000 là byte đầu tiên trong block đã nhận; biên phải 3500 là byte ngay sau block đó. Sender có thể dùng thông tin SACK để biết chính xác vùng nào đã đến và vùng nào cần truyền lại, tránh gửi lại những block đã được receiver lưu.
+The left edge 2000 is the first byte in the received block; the right edge 3500 is the byte immediately following that block. The sender can use SACK information to see exactly which regions arrived and which need retransmission, avoiding resending blocks the receiver already holds.
 
-SACK thường được thương lượng bằng TCP option SACK-Permitted trong bắt tay. Khi được cho phép, receiver có thể gửi SACK option trong các ACK sau đó. SACK không thay thế ACK tích lũy; nó bổ sung thông tin về dữ liệu đã nhận ngoài prefix liên tục.
+SACK is typically negotiated using the SACK-Permitted TCP option during the handshake. When enabled, the receiver can send SACK options in subsequent ACKs. SACK does not replace cumulative ACK; it supplements it with information about data received beyond the contiguous prefix.
 
-SACK cải thiện hiệu quả khi nhiều segment bị mất trong cùng một cửa sổ dữ liệu. Sender vẫn cần quản lý dữ liệu chưa được xác nhận, retransmission và trạng thái congestion control.
+SACK improves efficiency when multiple segments are lost within the same data window. The sender still needs to manage unacknowledged data, retransmissions, and congestion control state.
 
-## 9. Retransmission timeout (RTO)
+## 9. Retransmission Timeout (RTO)
 
-Nếu sender không nhận được ACK tiến triển trong khoảng thời gian chờ, bộ định thời truyền lại có thể hết hạn. Sender thực hiện **retransmission timeout (RTO)** và truyền lại dữ liệu chưa được xác nhận theo thuật toán TCP.
+If the sender receives no advancing ACK within the waiting interval, the retransmission timer may expire. The sender triggers a **retransmission timeout (RTO)** and retransmits unacknowledged data according to TCP rules.
 
-RTO là cơ chế phát hiện mất dựa trên thời gian. Nó quan trọng khi:
+RTO is a time-based loss detection mechanism. It is essential when:
 
-- Segment cuối cùng của một burst bị mất nên không có segment phía sau để tạo duplicate ACK.
-- Mất nhiều segment khiến duplicate ACK không đủ để kích hoạt fast retransmit.
-- ACK phản hồi bị mất hoặc đường truyền tạm thời ngừng tiến triển.
+- The last segment of a burst is lost so there are no subsequent segments to trigger duplicate ACKs.
+- Multiple segments are lost such that duplicate ACKs are insufficient to trigger fast retransmit.
+- Returning ACKs are lost or the path temporarily stops making progress.
 
-Khi timeout xảy ra, sender thường retransmit dữ liệu chưa được xác nhận và áp dụng backoff để không tiếp tục bơm tải vào đường truyền đang có vấn đề.
+When a timeout occurs, the sender normally retransmits unacknowledged data and applies backoff so it does not keep injecting load into a troubled path.
 
 ~~~mermaid
 flowchart TD
-    SEND["Gửi segment chưa được ACK"] --> TIMER["Khởi động / theo dõi RTO"]
-    TIMER --> ACK{"ACK tiến triển trước timeout?"}
-    ACK -->|"Có"| UPDATE["Cập nhật trạng thái, tiếp tục gửi"]
-    ACK -->|"Không"| EXPIRE["RTO hết hạn"]
-    EXPIRE --> RETX["Truyền lại dữ liệu chưa xác nhận"]
-    RETX --> BACKOFF["Tăng thời gian chờ theo exponential backoff"]
+    SEND["Send unACKed segment"] --> TIMER["Start / track RTO"]
+    TIMER --> ACK{"Advancing ACK before timeout?"}
+    ACK -->|"Yes"| UPDATE["Update state, continue sending"]
+    ACK -->|"No"| EXPIRE["RTO expires"]
+    EXPIRE --> RETX["Retransmit unacknowledged data"]
+    RETX --> BACKOFF["Increase wait time via exponential backoff"]
     BACKOFF --> TIMER
 ~~~
 
-Không nên nhầm RTO với thời gian round-trip cố định. RTO được tính từ ước lượng RTT và độ biến động của RTT, có giới hạn và quy tắc điều chỉnh để tránh retransmit quá sớm hoặc chờ quá lâu.
+Do not confuse RTO with a fixed round-trip time. RTO is computed from RTT estimates and RTT variance, with bounds and adjustment rules to avoid retransmitting too early or waiting too long.
 
-## 10. Ước lượng RTT và tính RTO
+## 10. RTT Estimation and Computing RTO
 
-**RTT (Round-Trip Time)** là thời gian từ khi sender truyền một segment tới khi nhận được ACK tương ứng. RTT thay đổi theo độ trễ mạng, hàng đợi router, đường đi, tải hệ thống và nhiều yếu tố khác.
+**RTT (Round-Trip Time)** is the time from when a sender transmits a segment until it receives the corresponding ACK. RTT varies with network propagation, router queues, routing paths, system load, and many other factors.
 
-TCP duy trì các ước lượng:
+TCP maintains these estimates:
 
-- **SRTT:** RTT trung bình được làm mượt.
-- **RTTVAR:** độ biến động ước lượng của RTT.
-- **RTO:** thời gian chờ trước khi coi dữ liệu chưa được xác nhận là có khả năng mất.
+- **SRTT:** smoothed average RTT.
+- **RTTVAR:** estimated RTT variation.
+- **RTO:** waiting duration before considering unacknowledged data likely lost.
 
-Một dạng công thức được mô tả trong RFC 6298:
+One form of the formula described in RFC 6298 is:
 
 \[
 RTO=SRTT+\max(G,4\times RTTVAR)
 \]
 
-Trong đó \(G\) là độ phân giải đồng hồ của bộ định thời. Khi có mẫu RTT mới, SRTT và RTTVAR được cập nhật theo trọng số để không phản ứng quá mạnh với một mẫu đơn lẻ. Các giá trị khởi tạo, giới hạn tối thiểu và quy tắc backoff được xác định trong chuẩn và có thể có khác biệt triển khai.
+Where \(G\) is the timer clock granularity. When a new RTT sample arrives, SRTT and RTTVAR are updated using weights so they do not overreact to a single sample. Initial values, minimum bounds, and backoff rules are defined in the standard and may have implementation differences.
 
-### Vì sao dùng trung bình làm mượt?
+### Why Use a Smoothed Average?
 
-Nếu RTT đo được lần lượt là 40 ms, 42 ms, 45 ms rồi đột ngột 110 ms, dùng đúng mẫu cuối làm timeout sẽ khiến RTO thay đổi quá mạnh. SRTT và RTTVAR kết hợp lịch sử gần đây để phản ánh xu hướng và độ dao động.
+If measured RTTs are 40 ms, 42 ms, 45 ms, and suddenly 110 ms, using only the latest sample as the timeout would make RTO swing too sharply. SRTT and RTTVAR combine recent history to reflect both the trend and the variance.
 
-### Karn's algorithm
+### Karn's Algorithm
 
-Khi một segment được truyền lại, sender có thể không biết ACK nhận được xác nhận bản gốc hay bản truyền lại. Vì vậy, thuật toán Karn tránh lấy mẫu RTT từ segment đã retransmit trong trường hợp không thể xác định ACK tương ứng. Nếu dùng timestamp option theo cách phù hợp, TCP có thể có thêm thông tin để phân biệt mẫu RTT.
+When a segment is retransmitted, the sender may not know whether the received ACK acknowledges the original transmission or the retransmission. Therefore, Karn's algorithm avoids taking RTT samples from retransmitted segments when the corresponding transmission cannot be disambiguated. If the timestamp option is used appropriately, TCP can gain extra information to distinguish RTT samples.
 
-## 11. Exponential backoff
+## 11. Exponential Backoff
 
-Nếu một lần retransmission timeout lại không nhận được ACK tiến triển, sender không nên retransmit liên tục theo cùng khoảng chờ ngắn. TCP áp dụng **exponential backoff**, thường tăng gấp đôi RTO sau mỗi timeout liên tiếp cho cùng dữ liệu, cho tới giới hạn được triển khai.
+If a retransmission timeout still fails to receive an advancing ACK, the sender should not keep retransmitting at the same short interval. TCP applies **exponential backoff**, typically doubling RTO after each consecutive timeout for the same data, up to an implementation limit.
 
-Ví dụ minh họa nếu RTO ban đầu là 1 giây:
+Illustrative example if the initial RTO is 1 second:
 
-| Lần chờ | RTO minh họa |
+| Wait Attempt | Illustrative RTO |
 |---:|---:|
 | 1 | 1 s |
 | 2 | 2 s |
@@ -253,111 +253,111 @@ Ví dụ minh họa nếu RTO ban đầu là 1 giây:
 | 4 | 8 s |
 | 5 | 16 s |
 
-Đây là ví dụ số học để hiểu backoff, không phải khẳng định mọi kết nối luôn dùng RTO ban đầu 1 giây hoặc không có giới hạn khác. Mục đích là giảm tốc độ retransmit khi đường truyền chưa phục hồi, tránh làm tình trạng nghẽn tệ hơn.
+This is an arithmetic example to understand backoff, not a claim that every connection always starts with a 1-second RTO or has no other bounds. The purpose is to slow down retransmissions when the path has not recovered, avoiding making congestion worse.
 
-## 12. RACK và phát hiện mất dựa trên thời gian
+## 12. RACK and Time-Based Loss Detection
 
-Ba duplicate ACK là tín hiệu hữu ích nhưng có thể bị trì hoãn bởi packet reordering hoặc không xuất hiện khi mất gói ở cuối burst. Một số TCP stack hiện đại dùng **RACK (Recent ACKnowledgment)** để suy luận mất gói từ thời điểm gửi và thời điểm nhận ACK của các dữ liệu được gửi sau.
+Three duplicate ACKs are a useful signal, but they can be delayed by packet reordering or absent when packet loss occurs at the end of a burst. Some modern TCP stacks use **RACK (Recent ACKnowledgment)** to infer packet loss from the send times and ACK arrival times of subsequently sent data.
 
-Ý tưởng khái quát:
+General idea:
 
-1. Sender ghi nhận thời điểm gửi các segment.
-2. Khi nhận ACK cho dữ liệu gửi sau, sender biết dữ liệu đó đã vượt qua mạng và tới receiver.
-3. Nếu segment cũ hơn vẫn chưa được ACK sau một ngưỡng thời gian phù hợp, nó có thể được coi là mất.
-4. Sender retransmit vùng dữ liệu được xác định là mất.
+1. The sender records the transmission timestamp of segments.
+2. When receiving an ACK for later-sent data, the sender knows that data traversed the network and reached the receiver.
+3. If an older segment remains unacknowledged past an appropriate time threshold, it can be considered lost.
+4. The sender retransmits the byte range identified as lost.
 
-RACK có thể phát hiện mất mà không phụ thuộc cứng vào đúng ba duplicate ACK. Một số triển khai kết hợp RACK với Tail Loss Probe (TLP) để thăm dò khi phần cuối của một burst có thể bị mất và chưa có ACK mới.
+RACK can detect loss without strictly depending on three duplicate ACKs. Some implementations combine RACK with Tail Loss Probe (TLP) to probe when the tail of a burst may have been lost and no newer ACKs exist.
 
-Các thuật toán phát hiện mất hiện đại thay đổi theo hệ điều hành và cấu hình. Khi đọc packet trace, không nên kết luận mọi retransmission đều phải được kích hoạt bởi ba duplicate ACK.
+Modern loss detection algorithms vary by operating system and configuration. When reading a packet trace, do not assume every retransmission had to be triggered by three duplicate ACKs.
 
-## 13. Receive window và flow control
+## 13. Receive Window and Flow Control
 
-TCP receiver quảng bá **receive window (rwnd)** để cho sender biết lượng dữ liệu chưa được xác nhận mà receiver còn có thể tiếp nhận. Cơ chế này bảo vệ bộ đệm nhận và ngăn sender gửi nhiều dữ liệu hơn khả năng receiver xử lý.
+A TCP receiver advertises a **receive window (rwnd)** to inform the sender how much unacknowledged data the receiver can still accept. This mechanism protects the receive buffer and prevents the sender from transmitting more data than the receiver can process.
 
-Nếu ứng dụng ở receiver đọc socket chậm, receive buffer có thể đầy. Receiver giảm cửa sổ quảng bá, thậm chí có thể quảng bá cửa sổ bằng 0. Sender phải tạm dừng gửi dữ liệu mới hoặc sử dụng cơ chế persist/probe theo quy tắc TCP để kiểm tra khi cửa sổ mở lại.
+If the receiving application reads the socket slowly, the receive buffer can fill. The receiver reduces its advertised window and may even advertise a window of 0. The sender must pause sending new data or use a persist/probe mechanism according to TCP rules to check when the window reopens.
 
-Window field trong TCP header có 16 bit. TCP Window Scale option cho phép biểu diễn cửa sổ hiệu dụng lớn hơn 65.535 byte bằng hệ số dịch được thương lượng trong bắt tay.
+The Window field in the TCP header is 16 bits. The TCP Window Scale option allows representing effective windows larger than 65,535 bytes using a shift count negotiated during the handshake.
 
-## 14. Congestion window và giới hạn lượng dữ liệu đang bay
+## 14. Congestion Window and Limiting In-Flight Data
 
-Sender còn duy trì **congestion window (cwnd)** để điều chỉnh lượng dữ liệu chưa được xác nhận đang nằm trên mạng. cwnd thuộc cơ chế congestion control, giúp tránh làm quá tải mạng.
+The sender also maintains a **congestion window (cwnd)** to regulate the amount of unacknowledged data currently in the network. cwnd belongs to congestion control, helping avoid overloading the network.
 
-Lượng dữ liệu đang truyền nhưng chưa được ACK thường được gọi là **bytes in flight**. Trong mô hình đơn giản, sender bị giới hạn bởi giá trị nhỏ hơn giữa receive window và congestion window:
+The amount of data currently transmitted but not yet ACKed is commonly called **bytes in flight**. In a simplified model, the sender is constrained by the smaller of the receive window and congestion window:
 
 \[
 \text{Bytes in flight}\leq\min(rwnd,cwnd)
 \]
 
-Giới hạn thực tế còn phụ thuộc dữ liệu chưa xác nhận, giới hạn gửi của ứng dụng, pacing, thuật toán congestion control và các quy tắc khác.
+Actual limits also depend on unacknowledged data, application send limits, pacing, the congestion control algorithm, and other rules.
 
-Phân biệt:
+Distinction:
 
-| Cơ chế | Bảo vệ ai / điều gì? | Tín hiệu chính |
+| Mechanism | Protects Whom / What? | Main Signals |
 |---|---|---|
-| Flow control | Receiver và bộ đệm nhận | rwnd |
-| Congestion control | Mạng và đường truyền | cwnd, loss, RTT/ECN tùy thuật toán |
-| Retransmission | Tính tin cậy của luồng byte | ACK, duplicate ACK, SACK, RTO hoặc tín hiệu phát hiện mất khác |
+| Flow control | Receiver and receive buffer | rwnd |
+| Congestion control | Network and path | cwnd, loss, RTT/ECN depending on algorithm |
+| Retransmission | Reliability of the byte stream | ACK, duplicate ACK, SACK, RTO, or other loss signals |
 
-Một receiver có thể còn nhiều buffer nhưng mạng đang nghẽn, khiến cwnd nhỏ. Ngược lại, mạng có thể còn năng lực nhưng receiver quảng bá rwnd nhỏ vì ứng dụng đọc chậm.
+A receiver may still have plenty of buffer space while the network is congested, causing cwnd to be small. Conversely, the network may have spare capacity while the receiver advertises a small rwnd because the application reads slowly.
 
-## 15. Fast recovery và congestion control
+## 15. Fast Recovery and Congestion Control
 
-Mất gói thường là dấu hiệu có thể có tắc nghẽn, đặc biệt trong mạng IP truyền thống. Khi phát hiện mất, TCP không chỉ retransmit dữ liệu mà còn điều chỉnh tốc độ gửi theo thuật toán congestion control.
+Packet loss is often a sign of possible congestion, especially in traditional IP networks. Upon detecting loss, TCP does not merely retransmit data; it also adjusts its sending rate via a congestion control algorithm.
 
-Trong mô hình Reno cổ điển:
+In the classic Reno model:
 
-- Slow start tăng cwnd nhanh khi khởi đầu hoặc sau một số sự kiện.
-- Congestion avoidance tăng cwnd chậm hơn khi mạng đang hoạt động ổn định.
-- Fast retransmit phản ứng với duplicate ACK.
-- Fast recovery điều chỉnh cwnd để giảm tải nhưng tránh quay về khởi đầu hoàn toàn trong một số trường hợp.
+- Slow start increases cwnd rapidly at startup or after certain events.
+- Congestion avoidance increases cwnd more slowly while the network operates steadily.
+- Fast retransmit reacts to duplicate ACKs.
+- Fast recovery adjusts cwnd to reduce load while avoiding dropping all the way back to initial startup in some cases.
 
-Các thuật toán hiện đại như CUBIC hoặc BBR có cách điều khiển khác nhau. Vì vậy, không nên suy luận một giá trị cwnd cụ thể chỉ từ số duplicate ACK; cần biết thuật toán và trạng thái kết nối.
+Modern algorithms such as CUBIC or BBR control rate differently. Therefore, you should not infer a specific cwnd value solely from duplicate ACK counts; you must know the algorithm and connection state.
 
-ECN (Explicit Congestion Notification) là một tín hiệu tắc nghẽn khác. Khi được hỗ trợ và thương lượng, mạng có thể đánh dấu gói thay vì chỉ báo tắc nghẽn qua mất gói; TCP receiver phản hồi bằng ECN-Echo và sender điều chỉnh theo quy tắc.
+ECN (Explicit Congestion Notification) is another congestion signal. When supported and negotiated, the network can mark packets instead of signaling congestion solely via packet drops; the TCP receiver echoes with ECN-Echo and the sender adjusts according to rules.
 
-## 16. Phân biệt ACK, retransmission và dữ liệu ứng dụng
+## 16. Distinguishing ACKs, Retransmissions, and Application Data
 
-ACK là xác nhận ở tầng TCP rằng byte đã được TCP receiver nhận liên tục tới một vị trí nhất định. Nó **không đồng nghĩa**:
+An ACK is a TCP-layer acknowledgment that bytes were contiguously received by the TCP receiver up to a certain position. It does **not** mean:
 
-- Ứng dụng server đã đọc dữ liệu từ socket.
-- Ứng dụng đã xử lý yêu cầu.
-- Cơ sở dữ liệu đã commit giao dịch.
-- Dữ liệu đã được ghi bền vững xuống đĩa.
-- Người dùng cuối đã nhìn thấy kết quả.
+- The server application has read the data from the socket.
+- The application has processed the request.
+- The database has committed the transaction.
+- Data has been durably written to disk.
+- The end user has seen the result.
 
-Nếu ứng dụng cần biết giao dịch đã được xử lý, cần response hoặc acknowledgment ở tầng ứng dụng. Ví dụ, HTTP response 200 hoặc một message xác nhận trong giao thức nghiệp vụ có ý nghĩa khác ACK của TCP.
+If the application needs confirmation that a transaction was processed, it needs an application-layer response or acknowledgment. For instance, an HTTP 200 response or a business-protocol confirmation message has a different meaning from a TCP ACK.
 
-Retransmission cũng không có nghĩa ứng dụng nhận byte hai lần. TCP dùng sequence number để loại dữ liệu trùng và chỉ đưa luồng byte đúng thứ tự lên ứng dụng. Một segment gốc có thể đã tới nhưng ACK bị mất; sender retransmit và receiver nhận ra vùng byte đó đã có.
+Retransmission also does not mean the application receives bytes twice. TCP uses sequence numbers to discard duplicate data and delivers only an ordered byte stream to the application. An original segment might have arrived while its ACK was lost; the sender retransmits and the receiver recognizes it already has that byte range.
 
-## 17. UDP khác TCP ở xác nhận và truyền lại
+## 17. How UDP Differs from TCP in Acknowledgments and Retransmission
 
-UDP cơ bản không có sequence number, ACK tích lũy, retransmission timer hay cơ chế truyền lại trong giao thức. UDP gửi datagram và không bảo đảm datagram tới nơi, tới đúng thứ tự hoặc chỉ xuất hiện một lần.
+Basic UDP has no sequence numbers, cumulative ACKs, retransmission timers, or protocol-level retransmission mechanisms. UDP sends datagrams and does not guarantee that datagrams arrive, arrive in order, or appear only once.
 
-| Đặc điểm | TCP | UDP cơ bản |
+| Characteristic | TCP | Basic UDP |
 |---|---|---|
-| Sequence number | Có, đánh số byte trong luồng | Không có trong header UDP |
-| ACK | Có, xác nhận byte đã nhận | Không có cơ chế ACK chuẩn trong UDP |
-| Retransmission | TCP stack tự xử lý theo cơ chế tin cậy | Ứng dụng hoặc giao thức phía trên tự thiết kế nếu cần |
-| Thứ tự dữ liệu | Cung cấp byte stream có thứ tự | Datagram có thể tới sai thứ tự |
-| Duplicate suppression | TCP loại byte trùng theo sequence space | Ứng dụng tự xử lý nếu cần |
-| Ranh giới thông điệp | Không bảo toàn ranh giới write/send | Giữ ranh giới datagram |
+| Sequence number | Yes, numbers bytes in the stream | None in the UDP header |
+| ACK | Yes, acknowledges received bytes | No standard ACK mechanism in UDP |
+| Retransmission | Handled by TCP stack for reliability | Application or upper protocol designs it if needed |
+| Data ordering | Provides an ordered byte stream | Datagrams may arrive out of order |
+| Duplicate suppression | TCP deduplicates bytes via sequence space | Application handles it if needed |
+| Message boundaries | Does not preserve write/send boundaries | Preserves datagram boundaries |
 
-Ứng dụng dùng UDP có thể tự xây dựng ACK, sequence number, timeout và retransmission nếu yêu cầu. QUIC là ví dụ về giao thức truyền tải chạy trên UDP nhưng tự cung cấp stream tin cậy, ACK và truyền lại ở tầng QUIC; không nên nhầm tính năng của QUIC với UDP cơ bản.
+Applications using UDP can build their own ACKs, sequence numbers, timeouts, and retransmissions if required. QUIC is an example of a transport protocol running on top of UDP that provides reliable streams, ACKs, and retransmission at the QUIC layer; do not confuse QUIC's features with basic UDP.
 
-## 18. Đọc một trace mất segment
+## 18. Reading a Segment Loss Trace
 
-Giả sử sau bắt tay, client đang gửi dữ liệu với sequence number đầu tiên là 1001. Mỗi segment trong ví dụ mang 500 byte:
+Suppose after the handshake, a client is sending data starting with sequence number 1001. Each segment in the example carries 500 bytes:
 
-| Thứ tự | Segment gửi | Kết quả tại mạng/receiver | ACK receiver |
+| Step | Segment Sent | Outcome at Network / Receiver | Receiver ACK |
 |---:|---|---|---:|
-| 1 | SEQ=1001, LEN=500 | Nhận byte 1001–1500 | 1501 |
-| 2 | SEQ=1501, LEN=500 | Bị mất | Chưa có dữ liệu mới |
-| 3 | SEQ=2001, LEN=500 | Tới ngoài thứ tự, được đệm | 1501 |
-| 4 | SEQ=2501, LEN=500 | Tới ngoài thứ tự, được đệm | 1501 |
-| 5 | SEQ=3001, LEN=500 | Tới ngoài thứ tự, được đệm | 1501 |
-| 6 | Retransmit SEQ=1501, LEN=500 | Lấp khoảng trống | 3501 |
+| 1 | SEQ=1001, LEN=500 | Received bytes 1001–1500 | 1501 |
+| 2 | SEQ=1501, LEN=500 | Lost | No new data |
+| 3 | SEQ=2001, LEN=500 | Arrived out of order, buffered | 1501 |
+| 4 | SEQ=2501, LEN=500 | Arrived out of order, buffered | 1501 |
+| 5 | SEQ=3001, LEN=500 | Arrived out of order, buffered | 1501 |
+| 6 | Retransmit SEQ=1501, LEN=500 | Fills the gap | 3501 |
 
-Ở bước 3–5, ACK=1501 lặp lại vì receiver vẫn thiếu byte bắt đầu tại 1501. Sender nhận ba duplicate ACK và có thể fast retransmit segment bị mất. Khi byte 1501–2000 tới, receiver đã có sẵn byte 2001–3500 nên ACK tích lũy tiến tới 3501.
+In steps 3–5, ACK=1501 repeats because the receiver is still missing the byte starting at 1501. The sender receives three duplicate ACKs and can fast retransmit the lost segment. When bytes 1501–2000 arrive, the receiver already holds bytes 2001–3500, so the cumulative ACK advances to 3501.
 
 ~~~mermaid
 sequenceDiagram
@@ -376,62 +376,62 @@ sequenceDiagram
     R-->>S: ACK 3501
 ~~~
 
-Nếu không có đủ segment phía sau để tạo duplicate ACK, sender có thể phải dựa vào RTO, TLP hoặc thuật toán phát hiện mất khác. Nếu ACK của dữ liệu gốc bị mất, retransmission có thể xảy ra dù receiver đã nhận byte.
+If there are not enough subsequent segments to generate duplicate ACKs, the sender may have to rely on RTO, TLP, or another loss detection algorithm. If the ACK for original data is lost, retransmission may occur even though the receiver already received the bytes.
 
-## 19. Quan sát sequence number và ACK bằng tcpdump
+## 19. Observing Sequence Numbers and ACKs with tcpdump
 
-Trên Linux, tcpdump có thể quan sát header TCP của một kết nối. Ví dụ tạo lưu lượng HTTPS:
+On Linux, tcpdump can inspect the TCP headers of a connection. For example, generate HTTPS traffic:
 
 ~~~bash
 curl -I https://example.com/
 ~~~
 
-Trong terminal khác, quan sát TCP port 443:
+In another terminal, observe TCP port 443:
 
 ~~~bash
 sudo tcpdump -nn -i any -S 'tcp port 443'
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- -nn: không phân giải địa chỉ và port thành tên.
-- -i any: nghe trên các interface mà hệ thống hỗ trợ.
-- -S: hiển thị sequence number tuyệt đối thay vì số tương đối đã được tcpdump quy đổi.
-- tcp port 443: lọc lưu lượng TCP có port nguồn hoặc đích là 443.
+- -nn: do not resolve addresses and ports to names.
+- -i any: listen on interfaces supported by the system.
+- -S: display absolute sequence numbers rather than relative numbers converted by tcpdump.
+- tcp port 443: filter TCP traffic whose source or destination port is 443.
 
-Nếu không có quyền sudo hoặc tcpdump chưa được cài, dùng Wireshark với capture interface phù hợp. HTTPS mã hóa payload nhưng sequence number, ACK number, TCP flags, window và một số option vẫn quan sát được trong packet header.
+If sudo privileges are unavailable or tcpdump is not installed, use Wireshark on an appropriate capture interface. HTTPS encrypts the payload, yet sequence numbers, ACK numbers, TCP flags, windows, and some options remain visible in packet headers.
 
-### Dùng Wireshark
+### Using Wireshark
 
-1. Bắt đầu capture trên interface đang có lưu lượng.
-2. Truy cập một website hoặc gọi API để tạo kết nối TCP.
-3. Dùng display filter tcp để lọc packet TCP.
-4. Chọn một packet, mở Transmission Control Protocol trong Packet Details.
-5. Quan sát Sequence Number, Acknowledgment Number, Flags, Window và TCP options.
-6. Dùng Follow TCP Stream để xem luồng dữ liệu đã được tái lắp ở mức ứng dụng khi nội dung không bị mã hóa hoặc khi Wireshark có khóa giải mã phù hợp.
-7. Tìm các packet được đánh dấu Retransmission, Fast Retransmission, Duplicate ACK hoặc Out-of-Order nếu Wireshark nhận diện được.
+1. Start capturing on an interface carrying traffic.
+2. Visit a website or call an API to generate a TCP connection.
+3. Use the display filter tcp to filter TCP packets.
+4. Select a packet and expand Transmission Control Protocol in Packet Details.
+5. Observe Sequence Number, Acknowledgment Number, Flags, Window, and TCP options.
+6. Use Follow TCP Stream to view the reassembled application-layer stream when content is unencrypted or when Wireshark has the appropriate decryption keys.
+7. Look for packets flagged as Retransmission, Fast Retransmission, Duplicate ACK, or Out-of-Order if Wireshark identifies them.
 
-Tên nhãn phân tích của Wireshark là heuristic dựa trên trace mà nó quan sát được. Một packet bị đánh dấu retransmission có thể là retransmission thật, nhưng packet reordering hoặc capture thiếu gói cũng có thể làm phân tích không chính xác.
+Wireshark's analysis labels are heuristics based on the trace it observed. A packet flagged as a retransmission may be a true retransmission, though packet reordering or missing capture packets can also cause inaccurate analysis.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-1. **Cho rằng sequence number đánh số segment:** TCP đánh số byte; segment chỉ mang một khoảng byte.
-2. **Cho rằng ACK=N xác nhận byte N:** ACK=N xác nhận prefix liên tục tới N-1 và đang mong đợi byte N.
-3. **Cho rằng mỗi segment phải có một ACK riêng:** TCP có thể delayed ACK hoặc gộp ACK.
-4. **Cho rằng duplicate ACK chứng minh chắc chắn mất gói:** dữ liệu có thể bị đảo thứ tự hoặc ACK bị lặp vì nguyên nhân khác.
-5. **Cho rằng ba duplicate ACK là cách duy nhất phát hiện mất:** RTO, SACK, RACK và các cơ chế khác cũng tham gia.
-6. **Cho rằng SACK thay thế cumulative ACK:** SACK bổ sung các block đã nhận; ACK tích lũy vẫn giữ vai trò xác nhận prefix liên tục.
-7. **Cho rằng retransmission luôn có nghĩa bản gốc chưa tới:** ACK có thể bị mất hoặc trễ.
-8. **Cho rằng TCP ACK nghĩa ứng dụng đã xử lý dữ liệu:** ACK xác nhận ở tầng TCP receiver.
-9. **Đồng nhất receive window với congestion window:** rwnd bảo vệ receiver; cwnd điều khiển tải trên mạng.
-10. **Cho rằng RTO là một hằng số cố định:** RTO được ước lượng từ RTT, độ biến động và quy tắc backoff.
-11. **Cho rằng UDP tự truyền lại datagram:** UDP cơ bản không có ACK và retransmission.
-12. **Cho rằng TCP retransmission làm ứng dụng nhận byte trùng:** TCP loại vùng byte trùng theo sequence number trước khi giao stream.
+1. **Thinking sequence numbers count segments:** TCP numbers bytes; a segment simply carries a range of bytes.
+2. **Thinking ACK=N acknowledges byte N:** ACK=N acknowledges the contiguous prefix through N-1 and expects byte N next.
+3. **Thinking every segment must have its own ACK:** TCP can delay ACKs or coalesce ACKs.
+4. **Thinking duplicate ACKs prove packet loss with certainty:** data may be reordered or ACKs repeated for other reasons.
+5. **Thinking three duplicate ACKs are the only way to detect loss:** RTO, SACK, RACK, and other mechanisms also participate.
+6. **Thinking SACK replaces cumulative ACK:** SACK supplements received blocks; cumulative ACK retains its role of confirming the contiguous prefix.
+7. **Thinking retransmission always means the original never arrived:** the ACK may have been lost or delayed.
+8. **Thinking a TCP ACK means the application processed the data:** ACK confirms receipt at the TCP receiver layer.
+9. **Conflating receive window with congestion window:** rwnd protects the receiver; cwnd regulates network load.
+10. **Thinking RTO is a fixed constant:** RTO is estimated from RTT, RTT variation, and backoff rules.
+11. **Thinking UDP automatically retransmits datagrams:** basic UDP has no ACKs or retransmission.
+12. **Thinking TCP retransmission causes the application to receive duplicate bytes:** TCP deduplicates byte ranges by sequence number before delivering the stream.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-TCP đánh số từng byte trong luồng bằng sequence number 32 bit. SYN và FIN mỗi cờ tiêu thụ một số thứ tự; payload dài N byte tiêu thụ N số thứ tự. ACK number là byte tiếp theo receiver đang mong đợi, vì vậy ACK tích lũy xác nhận toàn bộ prefix liên tục trước giá trị đó.
+TCP numbers every byte in the stream using a 32-bit sequence number. SYN and FIN each consume one sequence number; a payload of N bytes consumes N sequence numbers. The ACK number is the next byte the receiver expects, so cumulative ACKs confirm the entire contiguous prefix before that value.
 
-Khi nhận dữ liệu ngoài thứ tự, receiver có thể đệm và gửi duplicate ACK. Sender có thể dùng ba duplicate ACK để fast retransmit theo thuật toán cổ điển, dùng SACK để biết các block đã tới, hoặc dùng RTO và các cơ chế hiện đại như RACK/TLP để phát hiện mất. RTO dựa trên ước lượng RTT và backoff; receive window bảo vệ bộ đệm receiver, còn congestion window điều chỉnh lượng dữ liệu đưa vào mạng.
+When receiving out-of-order data, the receiver can buffer it and send duplicate ACKs. The sender can use three duplicate ACKs to fast retransmit under the classic algorithm, use SACK to learn which blocks arrived, or use RTO and modern mechanisms like RACK/TLP to detect loss. RTO relies on RTT estimation and backoff; the receive window protects the receiver's buffer, while the congestion window regulates how much data is injected into the network.
 
-ACK TCP chỉ xác nhận byte đã tới TCP receiver, không xác nhận ứng dụng đã xử lý hoặc lưu bền vững. UDP cơ bản không cung cấp sequence number, ACK hay retransmission. **Khi phân tích kết nối, hãy đọc SEQ, ACK, độ dài payload, cửa sổ và thời điểm packet cùng nhau để xác định dữ liệu nào đã tới, khoảng nào còn thiếu và cơ chế nào có thể kích hoạt truyền lại.**
+A TCP ACK only confirms that bytes reached the TCP receiver, not that the application processed or durably saved them. Basic UDP provides no sequence numbers, ACKs, or retransmission. **When analyzing a connection, read SEQ, ACK, payload length, window, and packet timing together to determine which data arrived, what gap remains, and which mechanism may trigger retransmission.**

@@ -1,52 +1,52 @@
-# Trình biên dịch và hệ kiểu như lớp kiểm tra đầu tiên
+# The Compiler and Type System as the First Line of Defense
 
-Một chương trình Java có thể chứa lỗi ngay trước khi chạy: gọi phương thức với tham số sai kiểu, trả về giá trị không tương thích, dùng tên biến chưa được khai báo hoặc cố gắng truy cập thành phần không được phép. Những lỗi này không nhất thiết phải đợi kiểm thử hay người dùng phát hiện. **Trình biên dịch và hệ kiểu của Java** có thể chặn nhiều trường hợp ngay từ bước xây dựng phần mềm.
+A Java program can contain errors even before it runs: calling a method with an argument of the wrong type, returning an incompatible value, referencing an undeclared variable name, or attempting to access an unauthorized member. These errors do not have to wait for tests or users to discover them. **Java's compiler and type system** can block many of these cases right at the software build step.
 
-Tuy nhiên, **biên dịch thành công không đồng nghĩa chương trình đúng**. Một phép tính tiền dùng sai ngưỡng vẫn có thể hợp lệ về kiểu; một tham chiếu `String` vẫn có thể là `null`; một truy vấn SQL được ghép chuỗi vẫn có thể biên dịch. Đánh giá chất lượng mã đòi hỏi hiểu chính xác **điều lớp kiểm tra đầu tiên bảo đảm, điều nó cảnh báo, và điều nó không thể chứng minh**.
+However, **compiling successfully does not mean the program is correct**. A price calculation using the wrong threshold can still be type-valid; a `String` reference can still be `null`; a SQL query built by string concatenation can still compile. Assessing code quality requires understanding precisely **what the first line of defense guarantees, what it warns about, and what it cannot prove**.
 
-Trong chương **Kiểm tra tự động** của `CODE_QUALITY_FUNDAMENTALS`, bài học này giới thiệu trình biên dịch và hệ kiểu như cơ chế hỗ trợ mục tiêu làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Chúng ta sẽ dùng Java 17 để xem các lỗi bị từ chối trước lúc chạy, thiết kế kiểu dữ liệu rõ nghĩa hơn và kết hợp kết quả biên dịch với validation, kiểm thử và phân tích tĩnh.
+In the **Automated Checks** chapter of `CODE_QUALITY_FUNDAMENTALS`, this lesson introduces the compiler and type system as mechanisms that support the goal of making source code **reliable, understandable, and easy to change**. We will use Java 17 to examine errors rejected before runtime, design more meaningful data types, and combine compilation results with validation, testing, and static analysis.
 
-Sau bài này, bạn có thể đọc và phân loại lỗi compiler; phân biệt kiểm tra kiểu lúc biên dịch với kiểm tra lúc chạy; hiểu lợi ích và giới hạn của generic, `record`, `enum`, `final` và checked exception; và biết cách biến một số sai sót nghiệp vụ thường gặp thành **lỗi biên dịch thay vì lỗi phát hiện muộn**.
+After this lesson, you will be able to read and classify compiler errors; distinguish compile-time type checking from runtime checks; understand the benefits and limitations of generics, `record`, `enum`, `final`, and checked exceptions; and know how to turn common business mistakes into **compile-time errors instead of late-discovered bugs**.
 
-## 1. Lớp kiểm tra đầu tiên nghĩa là gì?
+## 1. What does the first line of defense mean?
 
-Trong quy trình phát triển Java, biên dịch thường xảy ra trước khi chạy kiểm thử hoặc khởi động ứng dụng. Khi làm việc với mã nguồn, trình biên dịch thực hiện nhiều bước: phân tích cú pháp, giải quyết tên và phạm vi, kiểm tra tương thích kiểu, kiểm tra quy tắc truy cập, phân tích một số tính chất luồng điều khiển, rồi tạo mã bytecode khi chương trình hợp lệ.
+In a Java development workflow, compilation usually happens before running tests or starting the application. When processing source code, the compiler performs several steps: parsing syntax, resolving names and scopes, checking type compatibility, checking access rules, analyzing certain control-flow properties, and generating bytecode when the program is valid.
 
 ```mermaid
 flowchart LR
-    SRC["Mã nguồn Java"] --> COMP["javac / compiler"]
-    COMP -->|"Lỗi biên dịch"| FAIL["Dừng build, sửa mã"]
-    COMP -->|"Hợp lệ"| BYTE["Bytecode .class"]
-    BYTE --> TEST["Kiểm thử và phân tích bổ sung"]
-    TEST --> RUN["Ứng dụng trong môi trường chạy"]
-    RUN --> OBS["Giám sát và quan sát thực tế"]
+    SRC["Java source code"] --> COMP["javac / compiler"]
+    COMP -->|"Compilation error"| FAIL["Stop build, fix code"]
+    COMP -->|"Valid"| BYTE["Bytecode .class"]
+    BYTE --> TEST["Testing and additional analysis"]
+    TEST --> RUN["Application in runtime environment"]
+    RUN --> OBS["Monitoring and real-world observability"]
 ```
 
-**Lợi ích trực tiếp:** Nếu một lời gọi không khớp chữ ký phương thức, bản build có thể thất bại trước khi thay đổi được triển khai. Người sửa nhận được phản hồi tại thời điểm còn dễ xác định nguyên nhân, không phải điều tra một lỗi xuất hiện khi người dùng thực hiện một hành trình hiếm gặp.
+**Direct benefit:** If a call does not match a method signature, the build can fail before the change is deployed. The developer receives feedback at a time when the root cause is still easy to identify, rather than investigating an error that only surfaces when a user executes a rare journey.
 
-Nhưng có hai lưu ý:
+But there are two caveats:
 
-1. **Compiler kiểm tra theo các quy tắc ngôn ngữ và thông tin kiểu mà nó biết**, không hiểu đầy đủ quy tắc nghiệp vụ của cửa hàng hoặc mục tiêu độ trễ của hệ thống.
-2. Mã có thể **biên dịch thành công nhưng ném exception hoặc trả kết quả sai khi chạy**. Vì vậy, compiler là lớp đầu tiên trong nhiều lớp bảo vệ, không phải lớp cuối cùng.
+1. **The compiler checks against the language rules and type information it knows**, and does not fully understand a store's business rules or the system's latency targets.
+2. Code can **compile successfully yet throw an exception or return the wrong result at runtime**. Therefore, the compiler is the first of many defensive layers, not the last.
 
-### 1.1. Những lỗi thường bị phát hiện trước khi chạy
+### 1.1. Errors commonly caught before runtime
 
-| Tình huống | Ví dụ lỗi | Điều compiler thường làm |
+| Situation | Error example | What the compiler typically does |
 | --- | --- | --- |
-| **Sai cú pháp** | Thiếu dấu đóng ngoặc, câu lệnh không hợp lệ | Báo lỗi cú pháp, không tạo build hợp lệ |
-| **Tên hoặc phạm vi không hợp lệ** | Gọi biến chưa khai báo, dùng biến local ngoài phạm vi | Không tìm được ký hiệu hoặc xác định được rằng không được truy cập |
-| **Kiểu không tương thích** | Truyền `String` vào tham số yêu cầu `int` | Báo lỗi tương thích kiểu |
-| **Giá trị trả về không đúng kiểu** | Phương thức khai báo `long` nhưng trả `String` | Báo lỗi biên dịch |
-| **Sai quy tắc truy cập** | Gọi phương thức `private` từ lớp không được phép | Báo lỗi truy cập |
-| **Thiếu triển khai hợp đồng** | Lớp concrete triển khai interface nhưng bỏ phương thức bắt buộc | Báo lỗi chưa triển khai |
-| **Checked exception chưa xử lý** | Gọi API khai báo `IOException` mà không bắt hoặc khai báo chuyển tiếp | Báo lỗi nghĩa vụ xử lý hoặc khai báo |
-| **Một số bất biến ngôn ngữ** | Gán lại biến `final`, nhánh switch expression không bao phủ đủ trường hợp | Báo lỗi theo quy tắc tương ứng |
+| **Syntax error** | Missing closing parenthesis, invalid statement | Reports a syntax error, does not produce a valid build |
+| **Invalid name or scope** | Referencing an undeclared variable, using a local variable out of scope | Cannot find symbol or determines it is not accessible |
+| **Incompatible type** | Passing a `String` to a parameter requiring `int` | Reports a type compatibility error |
+| **Wrong return type** | Method declared as `long` returns a `String` | Reports a compilation error |
+| **Access rule violation** | Calling a `private` method from an unauthorized class | Reports an access error |
+| **Missing contract implementation** | Concrete class implements an interface but omits a required method | Reports unimplemented method error |
+| **Unhandled checked exception** | Calling an API declaring `IOException` without catching or declaring it | Reports obligation to handle or declare |
+| **Certain language invariants** | Reassigning a `final` variable, switch expression branch missing cases | Reports an error according to the corresponding rule |
 
-Đây là những **lỗi compile-time**, không phải bằng chứng rằng chương trình đã được kiểm thử hành vi. Một compiler có thể đưa ra thêm các **warning** đối với mã đáng nghi nhưng vẫn tạo bytecode; warning và error có ý nghĩa khác nhau.
+These are **compile-time errors**, not proof that the program's behavior has been tested. A compiler may also emit **warnings** for suspicious code while still generating bytecode; warnings and errors have different meanings.
 
-### 1.2. Ví dụ: sửa chữ ký sẽ làm lộ nơi gọi bị ảnh hưởng
+### 1.2. Example: changing a signature reveals affected call sites
 
-Giả sử phương thức ban đầu nhận `long`:
+Suppose a method initially accepts `long`:
 
 ```java
 static long calculateFee(long subtotalVnd) {
@@ -54,13 +54,13 @@ static long calculateFee(long subtotalVnd) {
 }
 ```
 
-Sau đó nhóm thay API sang một kiểu giá trị `SubtotalVnd` để thể hiện quy tắc rõ hơn. Những lời gọi còn truyền `long` trực tiếp sẽ **không biên dịch**, trừ khi chúng được cập nhật theo hợp đồng mới. Đây là lợi ích khi refactor: hệ kiểu giúp tìm những nơi sử dụng mà công cụ tìm kiếm văn bản có thể bỏ sót.
+Later, the team changes the API to a value type `SubtotalVnd` to express the rule more clearly. Call sites still passing a raw `long` directly will **fail to compile** unless they are updated to match the new contract. This is a benefit during refactoring: the type system helps locate usage sites that text search tools might miss.
 
-Tuy nhiên, nếu hai tham số vẫn có cùng kiểu `String`, compiler **không thể biết** chúng bị đảo vị trí theo ngữ nghĩa. Đó là lý do thiết kế kiểu của API quan trọng không kém việc chỉ bật trình biên dịch.
+However, if two parameters still share the same type `String`, the compiler **cannot tell** if they have been semantically swapped. That is why API type design matters just as much as simply turning on the compiler.
 
-## 2. Cú pháp, kiểu và ý nghĩa nghiệp vụ là ba tầng khác nhau
+## 2. Syntax, types, and business meaning are three different layers
 
-Xét một phương thức tính thành tiền:
+Consider a line-item total calculation method:
 
 ```java
 static long lineTotal(long unitPriceVnd, int quantity) {
@@ -68,31 +68,31 @@ static long lineTotal(long unitPriceVnd, int quantity) {
 }
 ```
 
-Lời gọi dưới đây **biên dịch hợp lệ**:
+The following call **compiles cleanly**:
 
 ```java
 long total = lineTotal(100_000L, -2);
 ```
 
-Compiler biết `100_000L` tương thích với `long` và `-2` tương thích với `int`. Nhưng nó không tự biết **số lượng đặt hàng phải dương**. Phép nhân cũng có thể bị tràn số ở các giá trị lớn. Đây là hai lỗi thuộc **quy tắc giá trị và thực thi**, không phải lỗi tương thích kiểu trong chữ ký đang có.
+The compiler knows `100_000L` is compatible with `long` and `-2` is compatible with `int`. But it does not automatically know that **order quantity must be positive**. The multiplication can also overflow at large values. These are two errors belonging to **value and execution rules**, not type compatibility errors in the current signature.
 
-So sánh:
+Comparison:
 
-| Câu hỏi | Hệ kiểu Java có trả lời trực tiếp? | Cơ chế phù hợp bổ sung |
+| Question | Does Java's type system answer directly? | Appropriate complementary mechanism |
 | --- | --- | --- |
-| `quantity` có phải giá trị kiểu `int`? | Có | — |
-| `quantity` có lớn hơn 0 không? | Không, với `int` thông thường | Kiểm tra constructor/validation, test |
-| Đơn giá và số lượng có bị truyền ngược vị trí không? | Có thể không, nếu các kiểu được tự động chuyển đổi tương thích | Kiểu dữ liệu riêng với hợp đồng rõ |
-| Phép nhân có tràn `long` không? | Không đối với các giá trị runtime | `Math.multiplyExact`, test biên |
-| Đơn giá có đúng giá bán hiện tại không? | Không | Nguồn dữ liệu có thẩm quyền, kiểm thử tích hợp |
-| Người dùng có quyền đặt hàng không? | Không | Authentication/authorization |
-| Thuật toán có đạt mục tiêu độ trễ không? | Không | Profiling, benchmark, giám sát |
+| Is `quantity` a value of type `int`? | Yes | — |
+| Is `quantity` greater than 0? | No, with plain `int` | Constructor validation, tests |
+| Are unit price and quantity passed in swapped order? | Possibly not, if types are automatically converted compatibly | Dedicated data types with clear contracts |
+| Does the multiplication overflow `long`? | Not for runtime values | `Math.multiplyExact`, boundary tests |
+| Is the unit price the current selling price? | No | Authoritative data source, integration tests |
+| Is the user authorized to place an order? | No | Authentication/authorization |
+| Does the algorithm meet latency targets? | No | Profiling, benchmarking, monitoring |
 
-**Giá trị của hệ kiểu phụ thuộc vào thông tin được đưa vào kiểu.** Nếu mô hình mọi thứ bằng `String` và `long`, nhiều sai sót về ý nghĩa vẫn lọt qua. Nếu đặt những khái niệm dễ nhầm thành các kiểu riêng, một số lỗi sẽ được phát hiện sớm hơn.
+**The value of the type system depends on the information encoded into the types.** If everything is modeled with `String` and `long`, many semantic mistakes will slip through. If concepts that are easily confused are separated into distinct types, certain errors will be caught much earlier.
 
-## 3. Đừng để “chuỗi nào cũng như chuỗi nào”
+## 3. Don't let "every string be just a string"
 
-Ví dụ một API quản lý đơn hàng có hai mã:
+Consider an order management API with two identifiers:
 
 ```java
 static void cancelOrder(String orderId, String customerId) {
@@ -100,14 +100,14 @@ static void cancelOrder(String orderId, String customerId) {
 }
 ```
 
-Hai lời gọi này đều hợp lệ về kiểu:
+Both of these calls are type-valid:
 
 ```java
-cancelOrder("ORD-10", "CUS-20"); // Đúng theo thứ tự nghiệp vụ.
-cancelOrder("CUS-20", "ORD-10"); // Sai ý nghĩa nhưng vẫn biên dịch.
+cancelOrder("ORD-10", "CUS-20"); // Correct business order.
+cancelOrder("CUS-20", "ORD-10"); // Semantically wrong, yet still compiles.
 ```
 
-Compiler chỉ thấy hai tham số đều là `String`. Để giúp nó phân biệt, dùng hai kiểu miền nghiệp vụ khác nhau:
+The compiler only sees that both parameters are `String`. To help it distinguish them, use two distinct business domain types:
 
 ```java
 import java.util.Objects;
@@ -135,12 +135,12 @@ final class OrderActions {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(customerId, "customerId");
 
-        // Kiểm tra quyền và chuyển trạng thái ở lớp nghiệp vụ tương ứng.
+        // Check permissions and transition state in the corresponding business layer.
     }
 }
 ```
 
-Giờ đây, lời gọi đúng có hình dạng:
+Now, a valid call looks like:
 
 ```java
 OrderActions.cancelOrder(
@@ -148,39 +148,39 @@ OrderActions.cancelOrder(
         new CustomerId("CUS-20"));
 ```
 
-Còn đoạn sau **cố ý không thể biên dịch** (chỉ là ví dụ về lỗi, không đưa vào nguồn chạy thực tế):
+Whereas the following snippet **intentionally fails to compile** (only an error illustration, not to be included in runnable source code):
 
 ```java
-// KHÔNG BIÊN DỊCH: constructor đầu tiên yêu cầu OrderId.
+// DOES NOT COMPILE: the first parameter requires OrderId.
 OrderActions.cancelOrder(
         new CustomerId("CUS-20"),
         new OrderId("ORD-10"));
 ```
 
-Đây là chiến lược thường được mô tả là **làm cho trạng thái hoặc cách dùng sai khó biểu diễn được**. Một API chặt về kiểu chuyển sai sót từ thời điểm chạy sang thời điểm viết mã.
+This is a strategy often described as **making invalid states or misuse hard to represent**. A strongly typed API shifts mistakes from runtime to code-writing time.
 
-Nhưng cũng phải hiểu giới hạn: người lập trình vẫn có thể tạo `new OrderId("CUS-20")`. Cả hai `record` mới chỉ kiểm tra chuỗi không rỗng; nếu định dạng mã có quy tắc riêng, phải kiểm tra đúng quy tắc đó. Và việc có một `OrderId` hợp lệ **không chứng minh** người dùng được quyền hủy đơn.
+Still, its limits must be understood: a developer can still construct `new OrderId("CUS-20")`. Both `record` types currently only check for non-blank strings; if identifier formats have specific rules, those exact rules must be validated. And having a valid `OrderId` **does not prove** the user is authorized to cancel the order.
 
-### Khi nào nên tạo kiểu riêng?
+### When should you create a dedicated type?
 
-Nên cân nhắc khi:
+Consider creating one when:
 
-- Hai giá trị cùng kiểu primitive/chuỗi nhưng **ý nghĩa khác nhau và dễ bị tráo đổi**.
-- Một dữ liệu có **bất biến quan trọng**: số lượng dương, phần trăm trong khoảng cho phép, mã định danh hợp lệ.
-- Hợp đồng API dài hạn cần phân biệt rõ những khái niệm nghiệp vụ.
-- Sai sót có tác động lớn, thường tái diễn hoặc khó phát hiện bằng review thủ công.
+- Two values share the same primitive/string type but have **different meanings and are easily swapped**.
+- A piece of data has **important invariants**: positive quantity, percentage within an allowed range, valid identifier.
+- A long-lived API contract needs to clearly distinguish business concepts.
+- Mistakes carry high impact, recur frequently, or are hard to spot in manual review.
 
-Không nhất thiết tạo một lớp mới cho mọi biến cục bộ. Một kiểu riêng cũng có chi phí: thêm file, constructor, serialization và mapping. Ưu tiên ranh giới mà lợi ích tránh lỗi lớn hơn chi phí trừu tượng.
+It is unnecessary to create a new class for every local variable. A dedicated type also carries costs: extra files, constructors, serialization, and mapping. Prioritize boundaries where the benefit of preventing errors outweighs the abstraction cost.
 
-## 4. Ví dụ Java 17 đầy đủ: dùng kiểu để bảo vệ phép tính tiền
+## 4. Complete Java 17 example: using types to protect pricing calculations
 
-Ta xây một mô hình dòng hàng với ba khái niệm tách biệt:
+Let us build an order-line model with three separate concepts:
 
-- `ProductId`: mã sản phẩm.
-- `Quantity`: số lượng nguyên dương.
-- `UnitPriceVnd`: đơn giá VND không âm.
+- `ProductId`: product identifier.
+- `Quantity`: positive integer quantity.
+- `UnitPriceVnd`: non-negative unit price in VND.
 
-Mỗi kiểu làm rõ ý nghĩa ở chữ ký; constructor kiểm tra các điều kiện mà hệ kiểu cơ bản chưa thể chứng minh.
+Each type clarifies meaning in signatures; constructors check the conditions that the basic type system cannot prove on its own.
 
 ```java
 import java.util.List;
@@ -242,46 +242,46 @@ final class OrderPricing {
 }
 ```
 
-Đoạn mã sử dụng `record`, có từ Java 16; nội dung minh họa phù hợp với Java 17. Các định nghĩa có thể đặt trong cùng package khi học và tách thành file thích hợp trong dự án thực tế.
+This snippet uses `record`, available since Java 16; the illustration is suitable for Java 17. These definitions can live in the same package while learning and be split into appropriate files in a real project.
 
-### 4.1. Phần nào được kiểm tra lúc biên dịch?
+### 4.1. What is checked at compile time?
 
-Compiler giúp bảo vệ **cấu trúc lời gọi và sự tương thích giữa các khái niệm**:
+The compiler helps protect **call structure and compatibility between concepts**:
 
-- `PricedOrderLine` phải nhận lần lượt `ProductId`, `Quantity`, `UnitPriceVnd`.
-- `OrderPricing.totalVnd` yêu cầu `List<PricedOrderLine>`, không phải danh sách chuỗi bất kỳ.
-- Phương thức `lineTotalVnd` trả `long` đúng chữ ký.
-- Nếu đổi tên accessor hoặc tham số constructor, các lời gọi không khớp sẽ được phát hiện khi biên dịch lại.
+- `PricedOrderLine` must receive `ProductId`, `Quantity`, and `UnitPriceVnd` in that order.
+- `OrderPricing.totalVnd` requires `List<PricedOrderLine>`, not an arbitrary list of strings.
+- The `lineTotalVnd` method returns `long` matching its signature.
+- If an accessor or constructor parameter changes, mismatched call sites will be caught on recompilation.
 
-Ví dụ **cố ý sai kiểu, không thể biên dịch**:
+Examples of **intentional type errors that cannot compile**:
 
 ```java
-// KHÔNG BIÊN DỊCH: Quantity không thể dùng làm ProductId.
+// DOES NOT COMPILE: Quantity cannot be used as ProductId.
 PricedOrderLine invalid = new PricedOrderLine(
         new Quantity(2),
         new ProductId("SKU-A"),
         new UnitPriceVnd(100_000L));
 
-// KHÔNG BIÊN DỊCH: List<String> không phải List<PricedOrderLine>.
+// DOES NOT COMPILE: List<String> is not List<PricedOrderLine>.
 long total = OrderPricing.totalVnd(List.of("SKU-A"));
 ```
 
-Những ví dụ này chỉ minh họa thông báo lỗi compiler; **không thêm vào cùng file thực thi**.
+These examples only illustrate compiler error messages; **do not include them in the same executable file**.
 
-### 4.2. Phần nào vẫn chỉ được kiểm tra lúc chạy?
+### 4.2. What is still only checked at runtime?
 
-Compiler **không chứng minh** đối tượng `Quantity` luôn được tạo với giá trị dương bằng cách suy luận mọi giá trị đầu vào. Chính constructor thực hiện kiểm tra **ở runtime**.
+The compiler **does not prove** that a `Quantity` object is always constructed with a positive value by inferring all possible inputs. It is the constructor itself that performs the check **at runtime**.
 
 ```java
 Quantity invalidQuantity = new Quantity(0);
-// Biên dịch được, nhưng ném IllegalArgumentException khi chạy.
+// Compiles, but throws IllegalArgumentException at runtime.
 ```
 
-Tương tự, `Math.multiplyExact` và `Math.addExact` phát hiện tràn số **khi tính với dữ liệu thực**, không phải một lời hứa của compiler rằng phép nhân luôn an toàn.
+Similarly, `Math.multiplyExact` and `Math.addExact` detect arithmetic overflow **when computing with actual data**, rather than being a compiler promise that multiplication is always safe.
 
-Một `UnitPriceVnd` hợp lệ chỉ nói đơn giá không âm. Nó **không bảo đảm** giá đó xuất phát từ danh mục có thẩm quyền, vẫn còn hiệu lực hoặc người gọi có quyền mua sản phẩm. Những kiểm tra này thuộc hợp đồng dữ liệu, nghiệp vụ và bảo mật tại tầng phù hợp.
+A valid `UnitPriceVnd` only states that the unit price is non-negative. It **does not guarantee** that the price came from an authoritative catalog, is still valid, or that the caller is authorized to purchase the product. Those checks belong to data, business, and security contracts at the appropriate layer.
 
-### 4.3. Kiểm thử JUnit 5 bảo vệ các bất biến runtime
+### 4.3. JUnit 5 tests protect runtime invariants
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -332,13 +332,13 @@ class OrderPricingTest {
 }
 ```
 
-Bài kiểm thử này xác nhận **kết quả số học, điều kiện giá trị và xử lý overflow**. Nó không kiểm tra cách JSON được chuyển thành `record`, kết nối dữ liệu giá, transaction hay luồng HTTP. Cần các kiểm thử tích hợp/hợp đồng tương ứng ở ranh giới hệ thống.
+This test suite verifies **arithmetic results, value constraints, and overflow handling**. It does not verify how JSON is deserialized into `record` types, price data connectivity, transactions, or HTTP flows. Corresponding integration/contract tests are needed at system boundaries.
 
-**Tóm lại:** Hệ kiểu chặn *sai loại giá trị* ở thời điểm biên dịch; constructor và phép toán có kiểm tra chặn *giá trị không hợp lệ* khi chạy; test kiểm tra *hành vi được yêu cầu* ở các tình huống cụ thể.
+**In summary:** The type system blocks *wrong kinds of values* at compile time; constructors and checked arithmetic operations block *invalid values* at runtime; tests verify *required behavior* in specific scenarios.
 
-## 5. Generic giúp compiler bảo vệ phần tử của tập hợp
+## 5. Generics help the compiler protect collection elements
 
-Không có generic, nhiều đối tượng khác kiểu có thể bị đưa vào một tập hợp và lỗi chỉ xuất hiện khi lấy ra.
+Without generics, objects of different types can be placed into a collection and errors only surface when retrieving them.
 
 ```java
 import java.util.ArrayList;
@@ -347,48 +347,48 @@ import java.util.List;
 List<String> productIds = new ArrayList<>();
 productIds.add("SKU-A");
 
-// KHÔNG BIÊN DỊCH: List<String>.add() không nhận Integer.
+// DOES NOT COMPILE: List<String>.add() does not accept Integer.
 // productIds.add(123);
 ```
 
-Khai báo `List<String>` cho biết danh sách này dự kiến chứa chuỗi. Compiler chặn lời gọi `add` với `Integer` khi chương trình sử dụng kiểu **được tham số hóa đầy đủ**.
+Declaring `List<String>` indicates that this list is expected to hold strings. The compiler blocks an `add` call with an `Integer` when the program uses **fully parameterized** types.
 
-Nếu dùng `List<PricedOrderLine>`, compiler còn có thể xác nhận rằng phép duyệt trả `PricedOrderLine` và gọi `lineTotalVnd()` là hợp lệ, giảm nhu cầu ép kiểu thủ công.
+When using `List<PricedOrderLine>`, the compiler can also confirm that iterating yields `PricedOrderLine` and calling `lineTotalVnd()` is valid, reducing the need for manual casting.
 
-### 5.1. Vì sao generic vẫn có giới hạn?
+### 5.1. Why do generics still have limitations?
 
-Java triển khai generic chủ yếu bằng **type erasure**. Thông tin tham số kiểu thông thường được sử dụng lúc biên dịch nhưng không tạo ra một lớp runtime riêng như `List<String>` và `List<Integer>`.
+Java implements generics primarily via **type erasure**. Type parameter information is normally used at compile time but does not create separate runtime classes such as `List<String>` versus `List<Integer>`.
 
-Vì vậy, cần thận trọng với **raw type**, **unchecked conversion** và **unchecked cast**.
+Therefore, caution is needed with **raw types**, **unchecked conversions**, and **unchecked casts**.
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
 List raw = new ArrayList();
-raw.add(123);                // Raw type: compiler có thể cảnh báo.
-List<String> skus = raw;     // Unchecked conversion: cảnh báo.
-String first = skus.get(0);  // Có thể ném ClassCastException khi chạy.
+raw.add(123);                // Raw type: the compiler may warn.
+List<String> skus = raw;     // Unchecked conversion: warning.
+String first = skus.get(0);  // May throw ClassCastException at runtime.
 ```
 
-Mã có thể **biên dịch khi chỉ phát warning**, nhưng phần tử thực là `Integer`. Việc gán kết quả `get(0)` sang `String` có thể gây `ClassCastException` ở runtime. Dùng `@SuppressWarnings("unchecked")` chỉ ẩn cảnh báo tại vị trí đó; **nó không biến dữ liệu thành đúng kiểu**.
+The code can **compile with only warnings**, yet the actual element is an `Integer`. Assigning the result of `get(0)` to `String` can cause a `ClassCastException` at runtime. Using `@SuppressWarnings("unchecked")` only hides the warning at that location; **it does not turn the data into the right type**.
 
-Không phải mọi cách dùng generic đều được kiểm tra ở runtime: chẳng hạn, `instanceof List<String>` không hợp lệ như một phép kiểm tra tham số kiểu đã bị xóa; có thể kiểm tra `instanceof List<?>` nhưng không suy ra kiểu cụ thể của mọi phần tử chỉ từ phép đó.
+Not every generic usage is checkable at runtime: for instance, `instanceof List<String>` is invalid as a check because the type argument has been erased; you can check `instanceof List<?>`, but you cannot infer the concrete type of every element from that check alone.
 
-### 5.2. Bất biến generic (invariance)
+### 5.2. Generic invariance
 
-Nhiều người mới học bất ngờ vì:
+Many beginners are surprised by:
 
 ```java
 List<String> names = List.of("A", "B");
 
-// KHÔNG BIÊN DỊCH: List<String> không phải List<Object>.
+// DOES NOT COMPILE: List<String> is not a List<Object>.
 // List<Object> objects = names;
 ```
 
-Nếu gán như vậy được, một biến `List<Object>` có thể thêm `Integer` vào danh sách dự kiến chỉ chứa `String`, phá hợp đồng kiểu. Vì thế `List<String>` không phải subtype của `List<Object>`.
+If such an assignment were allowed, a `List<Object>` variable could add an `Integer` into a list intended to contain only `String`, breaking the type contract. Thus `List<String>` is not a subtype of `List<Object>`.
 
-Khi chỉ cần đọc phần tử của nhiều kiểu, có thể dùng wildcard:
+When you only need to read elements of various types, a wildcard can be used:
 
 ```java
 static int sizeOf(List<?> values) {
@@ -396,29 +396,29 @@ static int sizeOf(List<?> values) {
 }
 ```
 
-Nhưng `List<?>` không cho phép thêm một đối tượng tùy ý (ngoại trừ `null` theo quy tắc generic), vì compiler không biết kiểu phần tử cụ thể. Khi thiết kế API generic phức tạp, cân nhắc wildcard theo vai trò **đọc (producer)** hay **ghi (consumer)**, đồng thời giữ chữ ký càng rõ càng tốt.
+However, `List<?>` does not allow adding an arbitrary object (except `null` under generic rules), because the compiler does not know the concrete element type. When designing complex generic APIs, consider wildcards based on **producer (read)** vs. **consumer (write)** roles while keeping signatures as clear as possible.
 
-**Giới hạn quan trọng:** Generic tăng an toàn kiểu ở mã nguồn thông thường, nhưng không xác nhận rằng JSON, reflection, dữ liệu database hoặc một thư viện legacy đã cung cấp phần tử đúng kiểu. Những ranh giới đó cần chuyển đổi/kiểm tra runtime và kiểm thử.
+**Important limitation:** Generics increase type safety in ordinary source code, but do not verify that JSON, reflection, database records, or a legacy library actually supplied elements of the right type. Those boundaries require runtime conversion/validation and testing.
 
-## 6. `null`, mảng và trạng thái mutable: hệ kiểu không bảo vệ hoàn toàn
+## 6. `null`, arrays, and mutable state: the type system does not protect everything
 
-### 6.1. `String` vẫn có thể là `null`
+### 6.1. `String` can still be `null`
 
-Trong Java thông thường:
+In standard Java:
 
 ```java
 String customerName = null;
-System.out.println(customerName.length()); // Ném NullPointerException.
+System.out.println(customerName.length()); // Throws NullPointerException.
 ```
 
-Đoạn mã **biên dịch hợp lệ**. Chữ ký `String customerName` không tự khẳng định giá trị khác `null`. Tùy ngữ cảnh, có thể dùng:
+This snippet **compiles cleanly**. The signature `String customerName` does not by itself guarantee a non-`null` value. Depending on context, you can use:
 
-- `Objects.requireNonNull` ở ranh giới tạo đối tượng hoặc nhận tham số quan trọng;
-- Validation của framework với hợp đồng rõ;
-- `Optional<T>` để biểu diễn một kết quả **có thể vắng mặt** khi thích hợp, thường cho giá trị trả về;
-- Công cụ phân tích nullness hoặc annotation được kiểm tra bởi công cụ phù hợp.
+- `Objects.requireNonNull` at object construction boundaries or for critical parameters;
+- Framework validation with clear contracts;
+- `Optional<T>` to represent a result that **may be absent** when appropriate, typically for return values;
+- Nullness analysis tools or annotations checked by an appropriate tool.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -433,36 +433,36 @@ record CustomerName(String value) {
 }
 ```
 
-Compiler biết `CustomerName` là một kiểu riêng; constructor bảo vệ giá trị runtime. Tuy nhiên một biến kiểu tham chiếu `CustomerName` vẫn có thể nhận `null` nếu không được kiểm tra ở điểm dùng.
+The compiler knows `CustomerName` is a distinct type; the constructor protects the value at runtime. However, a reference variable of type `CustomerName` can still hold `null` if not checked at the usage site.
 
-### 6.2. `final` không làm đối tượng bất biến sâu
+### 6.2. `final` does not make an object deeply immutable
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
 final List<String> names = new ArrayList<>();
-names.add("A");  // Hợp lệ: sửa danh sách, không gán lại biến.
+names.add("A");  // Valid: mutates the list, does not reassign the variable.
 ```
 
-`final` ngăn gán lại biến `names`, không ngăn sửa `ArrayList`. Tương tự, `record` dùng các trường final nhưng nếu một thành phần là mảng hoặc đối tượng mutable, nội dung vẫn có thể thay đổi qua tham chiếu đó. Để xây snapshot an toàn, cần xem xét `List.copyOf`, defensive copy và kiểu phần tử bất biến.
+`final` prevents reassigning the `names` variable, not mutating the `ArrayList`. Similarly, a `record` uses final fields, yet if a component is an array or a mutable object, its contents can still be modified through that reference. To build a safe snapshot, consider `List.copyOf`, defensive copies, and immutable element types.
 
-### 6.3. Mảng cho thấy kiểm tra runtime vẫn cần thiết
+### 6.3. Arrays show that runtime checks are still necessary
 
-Java array có tính **covariant**: một `String[]` có thể được gán cho biến `Object[]`. Nhưng cố ghi phần tử không phù hợp sẽ bị từ chối lúc chạy.
+Java arrays are **covariant**: a `String[]` can be assigned to an `Object[]` variable. Attempting to write an incompatible element, however, is rejected at runtime.
 
 ```java
 String[] words = {"A"};
 Object[] objects = words;
 
-objects[0] = 42; // Biên dịch được; ném ArrayStoreException khi chạy.
+objects[0] = 42; // Compiles; throws ArrayStoreException at runtime.
 ```
 
-Ví dụ này làm rõ ranh giới giữa **kiểu tĩnh** của biến `objects` và **kiểu thực** của mảng tại runtime. Nó cũng giải thích vì sao các quy tắc generic của Java được thiết kế khác mảng.
+This example clarifies the boundary between the **static type** of the `objects` variable and the **actual runtime type** of the array. It also explains why Java's generic rules are designed differently from arrays.
 
-## 7. `enum`, `switch` và hợp đồng về tập giá trị hợp lệ
+## 7. `enum`, `switch`, and contracts on sets of valid values
 
-Khi một trạng thái chỉ có một số giá trị xác định, `enum` thường rõ hơn `String`:
+When a state only has a fixed set of values, `enum` is usually clearer than `String`:
 
 ```java
 enum OrderStatus {
@@ -479,28 +479,28 @@ final class ShippingRules {
 }
 ```
 
-Ưu điểm của kiểu này:
+Advantages of this approach:
 
-- Người gọi thông thường không thể truyền một chuỗi bất kỳ như `"PAYED"` vào tham số yêu cầu `OrderStatus`.
-- Trình biên dịch biết tập hằng của `enum` và có thể kiểm tra **tính bao phủ của switch expression**.
-- Khi **biên dịch lại mã nguồn** sau khi thêm một hằng mới như `REFUNDED`, switch expression không còn bao phủ đủ các giá trị và cần được cập nhật.
+- Ordinary callers cannot pass an arbitrary string like `"PAYED"` to a parameter expecting `OrderStatus`.
+- The compiler knows the constant set of the `enum` and can check **exhaustiveness of switch expressions**.
+- When **recompiling source code** after adding a new constant such as `REFUNDED`, the switch expression is no longer exhaustive and must be updated.
 
-Ví dụ **cố ý không biên dịch** nếu `OrderStatus` có đủ ba hằng như trên:
+Example that **intentionally does not compile** if `OrderStatus` has all three constants above:
 
 ```java
-// KHÔNG BIÊN DỊCH: switch expression thiếu NEW và CANCELLED.
+// DOES NOT COMPILE: switch expression is missing NEW and CANCELLED.
 return switch (status) {
     case PAID -> true;
 };
 ```
 
-Điều này hỗ trợ refactor: khi mô hình trạng thái mở rộng, compiler giúp tìm các vị trí cần cân nhắc hành vi mới. Tuy vậy, không nên lạm dụng nhánh `default` chỉ để “cho biên dịch qua” nếu nó che khuất yêu cầu xử lý trạng thái mới một cách có chủ đích.
+This aids refactoring: as the state model expands, the compiler helps locate places where the new behavior needs consideration. However, avoid overusing a `default` branch merely to "make it compile" if doing so masks the need to handle a new state deliberately.
 
-**Giới hạn:** Một biến kiểu `OrderStatus` vẫn có thể là `null`; `switch` trên nó có thể gây `NullPointerException` trong Java 17. Và compiler không biết quy tắc nghiệp vụ “đã hủy thì không được giao hàng” có đúng hay đã thay đổi; người phát triển phải định nghĩa và kiểm thử quy tắc.
+**Limitation:** A variable of type `OrderStatus` can still be `null`; switching on it can cause a `NullPointerException` in Java 17. And the compiler does not know whether the business rule "cancelled orders cannot be shipped" is correct or has changed; developers must define and test the rule.
 
-## 8. Interface, `@Override` và kiểm tra hợp đồng cấu trúc
+## 8. Interfaces, `@Override`, and structural contract checking
 
-Hệ kiểu Java giúp một lớp triển khai đúng **hình dạng API** mà nó cam kết:
+Java's type system helps ensure a class implements the **API shape** it promises:
 
 ```java
 interface PriceCatalog {
@@ -510,26 +510,26 @@ interface PriceCatalog {
 final class InMemoryPriceCatalog implements PriceCatalog {
     @Override
     public long unitPriceVnd(String sku) {
-        return 100_000L; // Giá cố định để minh họa.
+        return 100_000L; // Fixed price for illustration.
     }
 }
 ```
 
-Nếu lớp ghi sai tên phương thức hoặc sai chữ ký trong khi dùng `@Override`, compiler có thể báo phương thức không override được hợp đồng. Nếu một lớp concrete không triển khai đầy đủ thành phần abstract bắt buộc, compiler cũng sẽ báo lỗi.
+If a class misspells a method name or gets the signature wrong while using `@Override`, the compiler can report that the method does not override any contract method. If a concrete class fails to implement all required abstract members, the compiler will also report an error.
 
-Nhưng **khớp chữ ký không tự chứng minh đúng ý nghĩa**: `InMemoryPriceCatalog` ở trên luôn trả 100.000 VND dù SKU là gì. Nó biên dịch và thỏa hợp đồng về kiểu, nhưng có thể sai nếu hợp đồng nghiệp vụ yêu cầu phải trả giá đúng cho từng SKU.
+Yet **matching a signature does not prove semantic correctness**: `InMemoryPriceCatalog` above always returns 100,000 VND regardless of the SKU. It compiles and satisfies the type contract, but can be wrong if the business contract requires returning the actual price for each SKU.
 
-Phân biệt:
+Distinguish:
 
-- **Hợp đồng kiểu:** Có phương thức tên `unitPriceVnd` nhận `String`, trả `long`?
-- **Hợp đồng hành vi:** Có chỉ trả giá của SKU hợp lệ, xử lý SKU không tồn tại và lấy giá từ nguồn đáng tin không?
-- **Hợp đồng vận hành:** Có thể timeout, dùng cache, hoặc có giới hạn số lần gọi không?
+- **Type contract:** Is there a method named `unitPriceVnd` taking `String` and returning `long`?
+- **Behavioral contract:** Does it only return prices for valid SKUs, handle missing SKUs, and fetch prices from a trusted source?
+- **Operational contract:** Can it time out, use caching, or enforce call limits?
 
-Compiler kiểm tra phần lớn hợp đồng **cấu trúc**. Hai phần sau cần thiết kế rõ, validation, kiểm thử, phân tích tĩnh và quan sát vận hành tùy rủi ro.
+The compiler checks most of the **structural** contract. The latter two require clear design, validation, testing, static analysis, and operational observability depending on risk.
 
-## 9. Checked exception: compiler bắt buộc khai báo đường lỗi nhất định
+## 9. Checked exceptions: the compiler enforces declaring certain failure paths
 
-Java phân biệt **checked exception** với những exception không bắt buộc khai báo. Nếu một phương thức gọi API có thể ném `IOException`, mã thường phải **bắt** hoặc **khai báo chuyển tiếp** exception đó:
+Java distinguishes **checked exceptions** from exceptions not required to be declared. If a method calls an API that may throw `IOException`, the code must typically **catch** or **declare** that exception:
 
 ```java
 import java.io.IOException;
@@ -543,41 +543,41 @@ final class ConfigLoader {
 }
 ```
 
-Nếu xóa `throws IOException` mà vẫn không bắt exception, compiler sẽ báo lỗi. Điều này nhắc người dùng API rằng **đọc tệp có thể thất bại** theo một cách đã được khai báo.
+If `throws IOException` is removed without catching the exception, the compiler reports an error. This reminds API consumers that **reading a file can fail** in a declared manner.
 
-Tuy nhiên:
+However:
 
-- Checked exception không bảo đảm người gọi **xử lý đúng**. Người gọi vẫn có thể bắt rồi bỏ qua, hoặc ném tiếp mà không thêm ngữ cảnh.
-- Nhiều lỗi runtime như `NullPointerException`, `IllegalArgumentException` hoặc `ArithmeticException` không bị bắt buộc khai báo.
-- Lỗi hệ thống có thể xuất hiện qua các exception không được chữ ký mô tả đầy đủ, nhất là khi có thư viện, callback hoặc mã bất đồng bộ.
-- Việc đóng tài nguyên và tính nhất quán sau khi lỗi cần cơ chế riêng như `try-with-resources`, transaction hoặc rollback.
+- Checked exceptions do not guarantee callers **handle them properly**. A caller can still catch and ignore them, or rethrow without adding context.
+- Many runtime errors such as `NullPointerException`, `IllegalArgumentException`, or `ArithmeticException` are not required to be declared.
+- System failures can occur via exceptions not fully described by the signature, especially with libraries, callbacks, or asynchronous code.
+- Closing resources and maintaining consistency after errors require dedicated mechanisms such as `try-with-resources`, transactions, or rollbacks.
 
-**Nghĩa vụ biên dịch giúp thấy một đường lỗi**, không thay thế thiết kế hành vi khi thất bại.
+**The compile-time obligation surfaces a failure path**, but does not replace designing failure behavior.
 
-## 10. Cảnh báo của compiler: tín hiệu rủi ro trước khi chạy
+## 10. Compiler warnings: pre-runtime risk signals
 
-Không phải mọi đoạn mã đáng nghi đều làm build thất bại. Compiler có thể phát **warning**, ví dụ raw type, unchecked conversion hoặc một số vấn đề khác được bật qua các tùy chọn cảnh báo.
+Not every suspicious piece of code causes a build failure. The compiler can emit **warnings**, such as raw types, unchecked conversions, or other issues enabled via warning options.
 
-Với `javac` của JDK 17, có thể chủ động bật cảnh báo ở bước biên dịch:
+With JDK 17's `javac`, warnings can be proactively enabled at compile time:
 
 ```text
 javac -Xlint:all ...
 ```
 
-Dấu `...` chỉ danh sách file nguồn và các tùy chọn build phù hợp, **không phải lệnh hoàn chỉnh để chạy nguyên văn**. Với dự án Maven/Gradle, cấu hình nên được tích hợp vào build chính, thay vì phụ thuộc một người chạy lệnh thủ công.
+The `...` represents the source file list and appropriate build options, **not a complete command to run verbatim**. In Maven/Gradle projects, configuration should be integrated into the main build rather than relying on one person running manual commands.
 
-Các tùy chọn thường dùng:
+Commonly used options:
 
-| Tùy chọn | Mục đích | Lưu ý |
+| Option | Purpose | Note |
 | --- | --- | --- |
-| `-Xlint:unchecked` | Cảnh báo một số thao tác generic không được kiểm tra đầy đủ | Thích hợp khi xử lý mã có raw/unchecked conversion |
-| `-Xlint:rawtypes` | Cảnh báo dùng raw type ở những nơi đáng nghi | Có thể phát nhiều warning ở mã legacy |
-| `-Xlint:all` | Bật nhiều nhóm cảnh báo của `javac` | Phụ thuộc phiên bản JDK và loại cảnh báo hỗ trợ |
-| `-Werror` | Biến warning được phát ra thành lỗi build | Nên có chính sách xử lý cảnh báo trước khi áp dụng rộng |
+| `-Xlint:unchecked` | Warns on certain generic operations not fully checked | Suitable when addressing code with raw/unchecked conversions |
+| `-Xlint:rawtypes` | Warns on raw type usage in suspicious places | May produce many warnings in legacy code |
+| `-Xlint:all` | Enables many `javac` warning groups | Depends on JDK version and supported warning types |
+| `-Werror` | Turns emitted warnings into build errors | Should have a warning-handling policy before wide adoption |
 
-**Chú ý:** `-Werror` không tăng khả năng hiểu nghiệp vụ của compiler; nó chỉ làm CI nghiêm hơn đối với warning mà công cụ đã phát hiện. Nếu dự án có nhiều warning cũ, bật `-Werror` ngay có thể làm toàn bộ build thất bại mà chưa tăng độ an toàn thực tế. Nên xử lý từng nhóm, đặt quy tắc nhất quán và hạn chế suppression không có lý do.
+**Note:** `-Werror` does not increase the compiler's business understanding; it only makes CI stricter on warnings the tool already detects. If a project has many legacy warnings, enabling `-Werror` immediately can break the entire build without actually improving safety. Address warnings group by group, establish consistent rules, and limit unjustified suppressions.
 
-### 10.1. `@SuppressWarnings` không sửa lỗi
+### 10.1. `@SuppressWarnings` does not fix bugs
 
 ```java
 @SuppressWarnings("unchecked")
@@ -586,149 +586,149 @@ static List<String> unsafeCast(List raw) {
 }
 ```
 
-Ví dụ giả định đã import `java.util.List`. Annotation chỉ yêu cầu compiler **không phát một số cảnh báo** ở phạm vi được áp dụng. Nếu `raw` chứa `Integer`, người dùng `List<String>` vẫn có thể gặp `ClassCastException`.
+This example assumes `java.util.List` is imported. The annotation only instructs the compiler **not to emit certain warnings** within the annotated scope. If `raw` contains an `Integer`, consumers of `List<String>` can still encounter `ClassCastException`.
 
-Chỉ dùng suppression khi có lý do kiểm chứng được, giới hạn phạm vi nhỏ nhất và ghi giải thích hợp lý nếu rủi ro không hiển nhiên. Khi có thể, sửa API hoặc bổ sung kiểm tra trước khi chuyển đổi.
+Only use suppression when there is a verifiable reason, limit it to the smallest possible scope, and document a sound explanation if the risk is not obvious. Whenever possible, fix the API or add runtime checks before conversion.
 
-### 10.2. Không phải mọi phân tích tĩnh đều là tính năng mặc định của `javac`
+### 10.2. Not all static analysis is a default `javac` feature
 
-Các công cụ như **Checkstyle**, **SpotBugs**, **PMD**, **Error Prone** hay bộ kiểm tra nullness có thể phát hiện những mẫu mã đáng nghi ngoài kiểm tra kiểu cơ bản. Một số tích hợp vào compiler hoặc annotation processing; số khác phân tích mã nguồn hoặc bytecode ở bước riêng.
+Tools such as **Checkstyle**, **SpotBugs**, **PMD**, **Error Prone**, or nullness checkers can detect suspicious code patterns beyond basic type checking. Some integrate into the compiler or annotation processing; others analyze source code or bytecode in a separate step.
 
-Không nên nói rằng `javac` mặc định phát hiện mọi vi phạm style, nguy cơ null, SQL injection, dữ liệu nhạy cảm trong log hoặc deadlock. Những trường hợp đó cần **công cụ và cấu hình phù hợp**, cùng review và kiểm thử để xác minh kết luận.
+Do not assume `javac` by default detects every style violation, null risk, SQL injection, sensitive data in logs, or deadlock. Those cases require **appropriate tools and configuration**, alongside review and testing to verify conclusions.
 
-## 11. Compiler không thể chứng minh điều gì?
+## 11. What can the compiler NOT prove?
 
-Hiểu giới hạn giúp tránh cảm giác an toàn giả khi build màu xanh.
+Understanding limitations prevents a false sense of security when the build is green.
 
-| Vấn đề | Vì sao có thể biên dịch thành công? | Cơ chế cần bổ sung |
+| Issue | Why can it still compile? | Mechanism needed |
 | --- | --- | --- |
-| **Sai quy tắc nghiệp vụ** | `>= 300_000` và `> 300_000` đều hợp lệ về kiểu | Unit test giá trị biên, review yêu cầu |
-| **`null` và tràn số** | Kiểu tham chiếu có thể nhận `null`; phép số học runtime có thể overflow | Validation, `requireNonNull`, `Math.*Exact`, test |
-| **Sai quyền truy cập** | Kiểu `String` không chứa bằng chứng người gọi được ủy quyền | Authentication, authorization, test bảo mật |
-| **SQL injection hoặc XSS** | Nối chuỗi hoặc đưa text vào HTML là thao tác hợp lệ về cú pháp | Prepared statements, output encoding theo ngữ cảnh |
-| **Lỗi tích hợp** | Compiler không kết nối database hoặc xác nhận JSON của đối tác | Integration/contract test |
-| **Race condition** | Hai luồng có thể truy cập cùng trạng thái mutable dù kiểu đều hợp lệ | Thiết kế đồng thời, kiểm thử cạnh tranh, phân tích |
-| **Rò rỉ tài nguyên** | Biên dịch không bảo đảm gọi `close()` ở mọi nhánh | `try-with-resources`, test và metrics |
-| **Hiệu năng không đạt mục tiêu** | Thuật toán O(n²) vẫn hợp lệ về kiểu | Đo đạc, benchmark, profiling |
-| **Cấu hình sai khi triển khai** | Địa chỉ service, quyền tài khoản và biến môi trường được cung cấp lúc chạy | Test tích hợp, smoke test, giám sát |
-| **Dữ liệu đầu vào sai schema** | JSON/CSV/HTTP body nằm ngoài hệ kiểu Java cho tới khi được parse | Schema validation, conversion và test tại ranh giới |
+| **Wrong business rule** | Both `>= 300_000` and `> 300_000` are type-valid | Boundary unit tests, requirements review |
+| **`null` and overflow** | Reference types can be `null`; runtime arithmetic can overflow | Validation, `requireNonNull`, `Math.*Exact`, tests |
+| **Wrong access control** | Type `String` carries no proof the caller is authorized | Authentication, authorization, security tests |
+| **SQL injection or XSS** | String concatenation or embedding text in HTML is syntactically valid | Prepared statements, context-appropriate output encoding |
+| **Integration errors** | Compiler does not connect to databases or verify partner JSON | Integration/contract tests |
+| **Race conditions** | Two threads can access the same mutable state even with valid types | Concurrent design, concurrency tests, analysis |
+| **Resource leaks** | Compilation does not guarantee calling `close()` on every branch | `try-with-resources`, tests, and metrics |
+| **Missed performance targets** | An O(n²) algorithm is still type-valid | Measurement, benchmarks, profiling |
+| **Deployment misconfiguration** | Service addresses, account permissions, and env vars are supplied at runtime | Integration tests, smoke tests, monitoring |
+| **Input data schema mismatch** | JSON/CSV/HTTP bodies sit outside Java's type system until parsed | Schema validation, conversion, and boundary tests |
 
-Một trường hợp đáng lưu ý: compiler biết `List<PricedOrderLine>` là loại dữ liệu Java mà một phương thức kỳ vọng; nhưng dữ liệu JSON đến từ client có thể chứa trường sai kiểu hoặc thiếu trường. **Deserialization, validation và phân quyền vẫn phải làm ở ranh giới nhận dữ liệu**. Việc có một DTO được khai báo kiểu mạnh không tự biến input từ bên ngoài thành đáng tin.
+One notable case: the compiler knows `List<PricedOrderLine>` is the Java data type a method expects; however, JSON arriving from a client might contain wrong field types or missing fields. **Deserialization, validation, and authorization must still happen at the data ingestion boundary**. Having a strongly typed DTO does not automatically make external input trustworthy.
 
-### Biên dịch thành công cũng không bảo đảm tương thích mọi môi trường
+### Successful compilation also does not guarantee cross-environment compatibility
 
-Cần xác định phiên bản JDK, phụ thuộc thư viện và lựa chọn build. Nếu compile với API của JDK mới rồi chạy trên runtime cũ không được hỗ trợ, có thể phát sinh vấn đề tương thích. Tương tự, các thành phần Java được biên dịch riêng có thể không tương thích về nhị phân khi phiên bản API thay đổi. Đó là lý do CI cần **kiểm thử trên môi trường mục tiêu**, không chỉ xác nhận biên dịch bằng máy của một người.
+The JDK version, library dependencies, and build options must be specified. Compiling against APIs from a newer JDK and running on an unsupported older runtime can cause compatibility issues. Similarly, separately compiled Java components can become binary-incompatible when API versions change. That is why CI needs to **test on the target environment**, not just confirm compilation on one developer's machine.
 
-## 12. Kết hợp hệ kiểu với kiểm thử, phân tích tĩnh và review
+## 12. Combining the type system with testing, static analysis, and review
 
-Một quy trình kiểm tra tự động hợp lý có nhiều lớp, mỗi lớp giải quyết một nhóm rủi ro.
+A sound automated checking pipeline has multiple layers, each addressing a different class of risk.
 
 ```mermaid
 flowchart TD
-    A["Thay đổi mã"] --> B["Compiler + type checking"]
-    B -->|"Lỗi"| R["Sửa mã"]
+    A["Code change"] --> B["Compiler + type checking"]
+    B -->|"Error"| R["Fix code"]
     B -->|"PASS"| C["Compiler warnings / static analysis"]
-    C -->|"Vi phạm chính sách"| R
+    C -->|"Policy violation"| R
     C -->|"PASS"| D["Unit tests"]
     D -->|"PASS"| E["Integration + contract tests"]
-    E -->|"PASS"| F["Kiểm thử hệ thống / vận hành phù hợp"]
-    F --> G["Review và quyết định phát hành"]
+    E -->|"PASS"| F["Appropriate system / operational tests"]
+    F --> G["Review and release decision"]
 ```
 
-Sơ đồ là **một cách tổ chức minh họa**, không yêu cầu mọi công ty phải chạy tuần tự như vậy. Một số bước có thể chạy song song để giảm thời gian CI; những nhóm kiểm thử cụ thể phụ thuộc vào kiến trúc và mức rủi ro của thay đổi.
+This diagram is **an illustrative organization**, not a requirement that every company run steps strictly sequentially. Some steps can run in parallel to reduce CI time; the specific test suites depend on the architecture and risk level of the change.
 
-### 12.1. Giá trị của từng lớp
+### 12.1. Value of each layer
 
-1. **Trình biên dịch:** Chặn nhanh lỗi cú pháp, kiểu và một số vi phạm hợp đồng cấu trúc.
-2. **Cảnh báo và phân tích tĩnh:** Tìm mẫu mã đáng nghi, quy tắc style và lỗi có thể xảy ra theo bộ phân tích đã cấu hình.
-3. **Unit test:** Kiểm tra hành vi, bất biến, nhánh lỗi và các trường hợp biên ở phạm vi nhỏ.
-4. **Integration/contract test:** Kiểm tra thành phần thật có làm việc cùng nhau và API có giữ cam kết với bên sử dụng hay không.
-5. **System test và quan sát vận hành:** Đánh giá luồng ghép hệ thống, cấu hình, tải, độ tin cậy và các tình huống thực tế.
-6. **Code review:** Xem xét mục tiêu, đánh đổi, quyền truy cập, ranh giới trách nhiệm và những giả định mà công cụ chưa kiểm chứng.
+1. **Compiler:** Rapidly blocks syntax, type, and certain structural contract violations.
+2. **Warnings and static analysis:** Finds suspicious patterns, style violations, and potential bugs per configured analyzers.
+3. **Unit tests:** Verify behavior, invariants, error branches, and edge cases in a small scope.
+4. **Integration/contract tests:** Verify real components work together and APIs honor commitments to consumers.
+5. **System tests and operational observability:** Evaluate end-to-end flows, configuration, load, reliability, and real-world scenarios.
+6. **Code review:** Examines intent, trade-offs, access permissions, responsibility boundaries, and assumptions unverified by tools.
 
-**Một lớp bảo vệ tốt không làm lớp khác trở nên vô ích.** Type checking giảm nhu cầu viết test chỉ để phát hiện phép truyền tham số sai kiểu, cho phép test tập trung hơn vào hành vi. Ngược lại, một test nghiệp vụ tốt không thay thế compiler, vì vẫn cần bảo đảm toàn bộ mã nguồn có thể được xây dựng hợp lệ.
+**One strong defensive layer does not render others useless.** Type checking reduces the need to write tests merely to catch wrong-type parameter passing, allowing tests to focus more on behavior. Conversely, strong business tests do not replace the compiler, because you still need assurance that the entire codebase builds validly.
 
-### 12.2. Khi refactor, dùng compiler như “bộ dò ảnh hưởng”
+### 12.2. When refactoring, use the compiler as an "impact detector"
 
-Giả sử nhóm chuyển:
+Suppose a team changes:
 
 ```java
 void cancelOrder(String orderId);
 ```
 
-thành:
+to:
 
 ```java
 void cancelOrder(OrderId orderId);
 ```
 
-Những lời gọi Java còn truyền `String` trực tiếp sẽ báo lỗi khi biên dịch lại. Điều đó giúp phát hiện nơi cần cập nhật. Nhưng **không phải mọi người tiêu thụ API đều được compiler thấy**: một client HTTP ở repository khác, một script gửi JSON hoặc cấu hình được đọc bằng reflection có thể tiếp tục sử dụng hợp đồng cũ. Khi thay public API, cần xem xét versioning, consumer contract test và migration.
+Java call sites still passing `String` directly will fail on recompilation. That helps surface places needing updates. However, **not every API consumer is visible to the compiler**: an HTTP client in another repository, a script sending JSON, or reflection-based configuration may continue using the old contract. When changing public APIs, consider versioning, consumer contract tests, and migration.
 
-**Cảnh báo quan trọng:** Chỉ cố “làm cho biên dịch lại” bằng cách bọc mọi chuỗi trong `new OrderId(...)` mà không kiểm tra nguồn dữ liệu có thể bỏ qua mục đích của thay đổi. Compiler giúp chỉ ra điểm chạm; người phát triển vẫn phải quyết định chuyển đổi thế nào mới đúng.
+**Important warning:** Merely trying to "make it compile again" by wrapping every string in `new OrderId(...)` without checking the data source can defeat the purpose of the change. The compiler points out touchpoints; developers must still decide how to convert properly.
 
-## 13. Checklist khi thiết kế và review API Java
+## 13. Checklist when designing and reviewing Java APIs
 
-Trước khi thêm một kiểu, đổi chữ ký hoặc xác nhận một thay đổi đã an toàn, hãy hỏi:
+Before adding a type, changing a signature, or confirming a change is safe, ask:
 
-1. **Chữ ký có thể hiện ý nghĩa không?** Có hai `String`/`long` dễ bị tráo đổi mà nên tách thành kiểu riêng?
-2. **Những trạng thái không hợp lệ nào có thể ngăn từ cấu trúc kiểu?** Dùng `enum`, kiểu giá trị hoặc API chuyên biệt có hợp lý?
-3. **Những bất biến nào phải kiểm tra runtime?** Dữ liệu dương, không `null`, đúng định dạng, giới hạn kích thước, giá trị được cấp quyền?
-4. **Generic có được dùng đúng không?** Có raw type, unchecked cast hoặc `@SuppressWarnings` không có giải thích?
-5. **`record`, `final` hoặc collection đang được hiểu đúng?** Có mutable state vẫn bị chia sẻ?
-6. **Lỗi đã được mô tả đúng chưa?** Checked exception nào là một phần của hợp đồng? Runtime exception nào cần test và ghi tài liệu?
-7. **Bộ compiler warning có phù hợp không?** CI có ghi nhận hoặc chặn những warning quan trọng theo chính sách?
-8. **Có kiểm thử hành vi không?** Logic, điều kiện biên, overflow, trạng thái sai và ranh giới với hệ thống ngoài đã có bằng chứng chưa?
-9. **Có rủi ro bảo mật hoặc đồng thời không?** Kiểu hợp lệ không chứng minh quyền truy cập và atomicity.
-10. **Thay đổi API có ảnh hưởng consumer ngoài Java build không?** Cần cập nhật schema, hợp đồng giao tiếp hoặc tài liệu không?
-11. **Môi trường chạy có phù hợp không?** Phiên bản JDK, thư viện, database và cấu hình có được kiểm chứng?
-12. **Có đang dùng một kiểu quá phức tạp cho vấn đề nhỏ không?** Loại trừ lỗi phải đi đôi với giữ mã dễ hiểu và dễ bảo trì.
+1. **Do signatures express meaning?** Are there two `String`/`long` values easily swapped that should be split into distinct types?
+2. **Which invalid states can be prevented by type structure?** Would an `enum`, value type, or specialized API make sense?
+3. **Which invariants must be checked at runtime?** Positive values, non-`null`, valid format, size limits, authorized values?
+4. **Are generics used properly?** Are there raw types, unchecked casts, or unexplained `@SuppressWarnings`?
+5. **Are `record`, `final`, and collections understood correctly?** Is mutable state still being shared?
+6. **Are errors modeled properly?** Which checked exceptions are part of the contract? Which runtime exceptions need tests and documentation?
+7. **Is the compiler warning set appropriate?** Does CI record or block critical warnings per policy?
+8. **Is behavior tested?** Is there evidence for logic, boundary conditions, overflow, invalid states, and external system boundaries?
+9. **Are there security or concurrency risks?** Valid types do not prove authorization or atomicity.
+10. **Does the API change affect consumers outside the Java build?** Do schemas, communication contracts, or documentation need updates?
+11. **Is the runtime environment compatible?** Are JDK version, libraries, database, and configuration verified?
+12. **Are we over-engineering a small problem with an overly complex type?** Eliminating bugs must go hand-in-hand with keeping code understandable and maintainable.
 
-Không cần áp dụng mọi kỹ thuật vào mọi dòng. **Thiết kế kiểu có giá trị nhất tại các ranh giới nhiều người sử dụng và các dữ liệu dễ gây nhầm lẫn hoặc tác động lớn**.
+You do not need to apply every technique on every line. **Type design is most valuable at high-traffic boundaries and for data prone to confusion or high impact**.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-**Câu 1.** Phương thức `sendReceipt(String customerId, String orderId)` vẫn biên dịch khi hai tham số bị đảo. Có thể cải thiện điều gì?
+**Question 1.** The method `sendReceipt(String customerId, String orderId)` still compiles when the two arguments are swapped. What can be improved?
 
-*Gợi ý:* Tạo `CustomerId` và `OrderId` là hai kiểu riêng, dùng đúng chữ ký và kiểm tra các bất biến khi tạo giá trị. Compiler sẽ chặn việc truyền hai kiểu đảo vị trí.
+*Hint:* Create `CustomerId` and `OrderId` as two separate types, use them in the signature, and check invariants upon creation. The compiler will block passing the two types in swapped order.
 
-**Câu 2.** `new Quantity(-3)` có bị compiler Java tự từ chối không nếu `Quantity` là `record` với component `int`?
+**Question 2.** Does the Java compiler automatically reject `new Quantity(-3)` if `Quantity` is a `record` with an `int` component?
 
-*Gợi ý:* Không. `-3` vẫn là `int` hợp lệ. Constructor có thể kiểm tra và ném exception lúc chạy; test cần bảo vệ điều kiện nghiệp vụ.
+*Hint:* No. `-3` is still a valid `int`. The constructor can validate and throw an exception at runtime; tests should protect the business condition.
 
-**Câu 3.** Mã `List raw = new ArrayList(); List<String> skus = raw;` có thể tạo rủi ro gì dù compiler vẫn biên dịch?
+**Question 3.** What risk can `List raw = new ArrayList(); List<String> skus = raw;` introduce even though the compiler still compiles it?
 
-*Gợi ý:* Unchecked conversion làm mất bảo đảm về kiểu phần tử; một giá trị `Integer` trong list có thể dẫn tới `ClassCastException` khi được đọc như `String`. Cần xử lý cảnh báo chứ không chỉ suppression.
+*Hint:* Unchecked conversion loses element type guarantees; an `Integer` value in the list can lead to a `ClassCastException` when read as a `String`. Address warnings rather than merely suppressing them.
 
-**Câu 4.** Dùng `switch expression` trên `enum` có lợi gì khi sau này thêm trạng thái mới?
+**Question 4.** What is the benefit of using a `switch expression` on an `enum` when a new state is added later?
 
-*Gợi ý:* Nếu switch không có nhánh bao phủ trạng thái mới, việc biên dịch lại mã nguồn có thể báo chưa đủ trường hợp, giúp buộc người phát triển quyết định hành vi cho trạng thái đó.
+*Hint:* If the switch lacks a branch covering the new state, recompiling the source code can report missing cases, helping force developers to decide the behavior for that state.
 
-**Câu 5.** Vì sao `String text = null; text.length();` có thể biên dịch?
+**Question 5.** Why can `String text = null; text.length();` compile?
 
-*Gợi ý:* Kiểu tham chiếu Java thông thường không đảm bảo non-null. Khi chạy, việc gọi phương thức trên `null` ném `NullPointerException`. Cần thiết kế hợp đồng nullness và validation.
+*Hint:* Standard Java reference types do not guarantee non-null. At runtime, invoking a method on `null` throws `NullPointerException`. Nullness contracts and validation must be designed.
 
-**Câu 6.** Một chương trình có `final List<String> items = new ArrayList<>();`. Có thể gọi `items.add("A")` không?
+**Question 6.** A program has `final List<String> items = new ArrayList<>();`. Can `items.add("A")` be called?
 
-*Gợi ý:* Có. `final` chỉ ngăn gán lại biến `items`, không làm đối tượng `ArrayList` bất biến.
+*Hint:* Yes. `final` only prevents reassigning the `items` variable, not mutating the `ArrayList` object.
 
-**Câu 7.** Compiler chặn lời gọi `Files.readString(path)` khi chưa bắt hoặc khai báo `IOException`. Điều đó đã đảm bảo tài nguyên được giải phóng và thông báo lỗi phù hợp cho người dùng chưa?
+**Question 7.** The compiler blocks calling `Files.readString(path)` if `IOException` is neither caught nor declared. Does that guarantee resources are released and user-friendly error messages are provided?
 
-*Gợi ý:* Chưa. Nghĩa vụ checked exception chỉ yêu cầu mã công nhận đường lỗi theo hệ kiểu. Cần quản lý vòng đời, xử lý và ánh xạ lỗi đúng ngữ cảnh.
+*Hint:* No. The checked exception obligation only requires code to acknowledge the failure path in the type system. Resource lifecycle management, handling, and context-appropriate error mapping are still required.
 
-**Câu 8.** API trả giá sản phẩm hợp lệ về kiểu `UnitPriceVnd` nhưng giá do client tự gửi. Compiler có giúp biết giá đó đáng tin không?
+**Question 8.** An API receives a product price valid as type `UnitPriceVnd`, but the price was supplied by the client itself. Does the compiler help verify whether that price is trustworthy?
 
-*Gợi ý:* Không. Kiểu dữ liệu bảo vệ hình dạng và điều kiện đã lập trình; nguồn giá có thẩm quyền và quyền truy cập phải được kiểm tra theo nghiệp vụ/bảo mật.
+*Hint:* No. The type protects shape and programmed conditions; authoritative price sources and access permissions must be verified according to business/security rules.
 
-**Câu 9.** Bật `-Werror` có làm compiler phát hiện được SQL injection và race condition trong mọi trường hợp không?
+**Question 9.** Does enabling `-Werror` make the compiler detect SQL injection and race conditions in all cases?
 
-*Gợi ý:* Không. `-Werror` chỉ biến warning hiện có thành lỗi. Các rủi ro ấy cần thiết kế API an toàn, công cụ phân tích phù hợp, kiểm thử và review.
+*Hint:* No. `-Werror` only turns existing warnings into errors. Those risks require safe API design, appropriate analysis tools, testing, and review.
 
-**Câu 10.** Vì sao vẫn cần contract test khi thay chữ ký nội bộ hoặc JSON của một API?
+**Question 10.** Why are contract tests still needed when changing an internal signature or an API's JSON?
 
-*Gợi ý:* Compiler chỉ thấy các thành phần được biên dịch cùng phạm vi. Consumer chạy riêng hoặc gọi qua HTTP không được bảo vệ trực tiếp bởi kiểu Java của provider.
+*Hint:* The compiler only sees components compiled within the same scope. Consumers running separately or calling over HTTP are not directly protected by the provider's Java types.
 
-## Ghi nhớ
+## Key takeaways
 
-**Trình biên dịch và hệ kiểu là lớp kiểm tra tự động đầu tiên vì chúng có thể loại bỏ sớm nhiều lỗi cú pháp, kiểu dữ liệu và hợp đồng cấu trúc trước khi chương trình chạy.** Thiết kế kiểu có ý nghĩa nghiệp vụ giúp chuyển một số cách dùng sai thành lỗi biên dịch; `record`, `enum`, generic và interface có thể làm API rõ ràng hơn nếu được dùng đúng mục đích.
+**The compiler and type system form the first layer of automated checks because they can eliminate many syntax, type, and structural contract errors early before the program runs.** Designing types with business meaning helps turn certain forms of misuse into compile-time errors; `record`, `enum`, generics, and interfaces can make APIs clearer when used purposefully.
 
-Nhưng **kiểu đúng không đồng nghĩa dữ liệu đúng, quyền đúng hoặc hành vi đúng**. `null`, overflow, sai công thức, rò rỉ tài nguyên, lỗi tích hợp và đồng thời vẫn cần kiểm tra runtime, kiểm thử, phân tích tĩnh và quan sát thực tế. Kết hợp các lớp bằng chứng theo rủi ro sẽ giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi an toàn hơn**.
+However, **right types do not mean right data, right permissions, or right behavior**. `null`, overflow, wrong formulas, resource leaks, integration errors, and concurrency still require runtime checks, testing, static analysis, and real-world observation. Combining evidence layers according to risk will make source code **more reliable, easier to understand, and safer to change**.

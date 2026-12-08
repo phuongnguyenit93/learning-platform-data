@@ -1,12 +1,12 @@
-# Ứng dụng khởi động lỗi trong khi tiến trình Tomcat vẫn còn
+# Application Fails to Start While Tomcat Process Remains Alive
 
-Một tiến trình Apache Tomcat có thể khởi động thành công nhưng một web application bên trong lại không deploy được. Khi đó JVM vẫn chạy, Service và HTTP Connector có thể tiếp tục lắng nghe, trong khi Context của ứng dụng ở trạng thái lỗi hoặc không sẵn sàng. Đây là tình huống dễ gây nhầm lẫn: kiểm tra thấy process còn sống hoặc cổng 8080 vẫn mở, nhưng người dùng lại nhận 404, 503, lỗi khởi tạo hoặc không truy cập được chức năng nghiệp vụ.
+An Apache Tomcat process can start successfully while a web application inside it fails to deploy. In that state, the JVM keeps running and the Service and HTTP Connector may continue listening, even though the application's Context is failed or unready. This is an easily misunderstood situation: checks show the process is alive or port 8080 is still open, yet users receive 404, 503, initialization errors, or cannot reach business functionality.
 
-Muốn xử lý đúng, cần phân biệt sức khỏe của tiến trình Tomcat với sức khỏe của từng web application. Tomcat là servlet container quản lý connector, vòng đời servlet, classloader, triển khai WAR, session và JNDI; vì vậy lỗi có thể xảy ra ở nhiều tầng khác nhau. Bài viết trình bày cách nhận diện tầng lỗi, đọc log để tìm nguyên nhân gốc, khắc phục và ngăn lỗi ứng dụng khởi động lọt qua health check production.
+To handle this properly, distinguish the health of the Tomcat process from the health of each web application. Tomcat is a servlet container managing connectors, servlet lifecycles, classloaders, WAR deployment, sessions, and JNDI; errors can therefore occur at multiple layers. This article explains how to identify the failing layer, read logs to find the root cause, remediate safely, and prevent application startup failures from slipping past production health checks.
 
-## 1. Hiểu đúng hiện tượng: process sống không có nghĩa ứng dụng sẵn sàng
+## 1. Understanding the Symptom: Alive Process Does Not Mean Ready Application
 
-Tomcat có nhiều tầng vòng đời. Ở mức đơn giản, một instance gồm:
+Tomcat has multiple lifecycle layers. At a simplified level, an instance consists of:
 
 ~~~text
 JVM process
@@ -21,344 +21,344 @@ JVM process
                     └── Servlet, Filter, Listener
 ~~~
 
-Các thành phần này không có cùng một phạm vi lỗi:
+These components do not share the same failure scope:
 
-| Tầng | Ví dụ lỗi | Phạm vi ảnh hưởng thường gặp |
+| Layer | Example Failure | Typical Blast Radius |
 |---|---|---|
-| JVM/process | JVM crash, thiếu native memory nghiêm trọng, tiến trình bị kill | Toàn bộ instance Tomcat |
-| Server/Service | Cấu hình Server sai hoặc thành phần cấp instance không thể khởi tạo | Có thể ngăn instance khởi động |
-| Connector | Cổng bị chiếm, TLS connector sai, protocol handler không start | Connector liên quan; các connector khác có thể vẫn hoạt động |
-| Engine/Host | Cấu hình container hoặc virtual host không hợp lệ | Một cây định tuyến hoặc nhiều ứng dụng thuộc phạm vi đó |
-| Context/web application | WAR lỗi, listener không khởi tạo, Spring context thất bại, JNDI thiếu | Thường là một ứng dụng |
-| Servlet/endpoint | Servlet khởi tạo trễ hoặc xử lý request ném exception | Một servlet hoặc một nhóm endpoint |
+| JVM/process | JVM crash, severe native memory shortage, process killed | Entire Tomcat instance |
+| Server/Service | Invalid Server config or instance-level component cannot initialize | Can prevent instance from starting |
+| Connector | Port in use, misconfigured TLS connector, protocol handler fails to start | Affected connector; other connectors may continue running |
+| Engine/Host | Invalid container or virtual host configuration | A routing tree or multiple applications in that scope |
+| Context/web application | Corrupt WAR, listener fails init, Spring context fails, missing JNDI | Usually a single application |
+| Servlet/endpoint | Lazy servlet init fails or request handling throws exception | A servlet or group of endpoints |
 
-Tomcat có thể ghi lỗi khi deploy một Context nhưng vẫn hoàn tất khởi động Server. Do đó, thông báo như Server startup in ... milliseconds không chứng minh tất cả ứng dụng đều sẵn sàng. Ngược lại, một Context lỗi cũng không nhất thiết làm mọi ứng dụng khác trong cùng Engine dừng theo.
+Tomcat can log an error deploying a Context yet still finish starting Server. Hence messages like Server startup in ... milliseconds do not prove all applications are ready. Conversely, one failed Context does not necessarily bring down other applications in the same Engine.
 
-Một số lỗi xảy ra khi ứng dụng khởi động, ví dụ ServletContextListener.contextInitialized, ServletContainerInitializer, filter hoặc servlet có load-on-startup. Một số servlet khác được khởi tạo lười ở request đầu tiên; vì vậy lỗi chỉ xuất hiện sau khi process đã chạy và người dùng gọi endpoint.
+Some errors occur during application startup, such as ServletContextListener.contextInitialized, ServletContainerInitializer, filters, or load-on-startup servlets. Other servlets initialize lazily on the first request, so errors only appear after the process is running and a user hits the endpoint.
 
-## 2. Phân biệt bốn trạng thái cần kiểm tra
+## 2. Four Distinct States to Verify
 
-Khi nhận thông báo “Tomcat vẫn chạy nhưng ứng dụng không lên”, hãy kiểm tra riêng bốn câu hỏi:
+When told "Tomcat is still running but the app is not up," verify four separate questions:
 
-1. **Process còn sống không?** JVM có còn tồn tại và không bị crash hoặc supervisor restart liên tục?
-2. **Connector có nhận kết nối không?** Cổng có LISTEN, TCP/TLS handshake có thành công?
-3. **Context có deploy và sẵn sàng không?** Tomcat có khởi tạo web application thành công và ánh xạ đúng context path?
-4. **Chức năng ứng dụng có hoạt động không?** Endpoint có đáp ứng, database và dịch vụ phụ thuộc có sẵn sàng?
+1. **Is the process alive?** Does the JVM still exist without crashing or continuously restarting under a supervisor?
+2. **Is the Connector accepting connections?** Is the port in LISTEN state, and do TCP/TLS handshakes succeed?
+3. **Is the Context deployed and ready?** Did Tomcat initialize the web application successfully and map the expected context path?
+4. **Does application functionality work?** Do endpoints respond, and are databases and downstream dependencies ready?
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What Can Be Concluded | What Cannot Yet Be Concluded |
 |---|---|---|
-| PID Java còn tồn tại | JVM process chưa kết thúc | Connector hoặc ứng dụng hoạt động |
-| Cổng 8080 ở trạng thái LISTEN | Có tiến trình đang lắng nghe cổng đó | WAR đã deploy thành công |
-| Tomcat trả HTTP response | Có đường xử lý HTTP tới một thành phần | Đúng ứng dụng hoặc dependency nghiệp vụ đã sẵn sàng |
-| Trang mặc định Tomcat trả 200 | Endpoint root đang phản hồi | Context /inventory hoạt động |
-| Một endpoint health trả 200 | Endpoint đó đang phản hồi theo logic health hiện tại | Tất cả endpoint và dependency đều khỏe nếu health check quá nông |
+| Java PID exists | JVM process has not exited | Connector or application is working |
+| Port 8080 is in LISTEN state | Some process is listening on that port | WAR deployed successfully |
+| Tomcat returns an HTTP response | An HTTP processing path reaches some component | Target application or business dependencies are ready |
+| Default Tomcat page returns 200 | Root endpoint is responding | Context /inventory is working |
+| One health endpoint returns 200 | That endpoint responds per current health logic | All endpoints and dependencies are healthy if health check is too shallow |
 
-Một Context lỗi có thể biểu hiện thành 404 vì ứng dụng không được ánh xạ hoặc không còn được phục vụ; một số cấu hình/proxy có thể trả 502 hoặc 503; lỗi trong servlet đang chạy có thể trả 500. Không dùng một status code duy nhất để suy ra nguyên nhân. Cần đối chiếu request URL, access log, log deploy và log ứng dụng.
+A failed Context can manifest as 404 because the application is unmapped or no longer served; some configurations/proxies return 502 or 503; errors in a running servlet can return 500. Never infer root cause from a single status code. Cross-check request URLs, access logs, deploy logs, and application logs.
 
-## 3. Trình tự khởi động và điểm có thể thất bại
+## 3. Startup Sequence and Potential Failure Points
 
-Khi Tomcat khởi động, các thành phần cấp process và container được tạo trước khi các web application hoàn tất deploy. Có thể hình dung luồng tổng quát:
+When Tomcat starts, process-level and container-level components are created before web applications finish deploying. The general flow can be pictured as:
 
 ~~~mermaid
 flowchart TD
-    A[JVM process bắt đầu] --> B[Đọc cấu hình Server]
-    B --> C[Khởi tạo Service và Engine]
-    C --> D[Khởi động Connector]
-    D --> E[Host phát hiện ứng dụng]
-    E --> F[Đọc Context descriptor và WAR]
-    F --> G[Tạo WebApplicationClassLoader]
-    G --> H[Đọc web.xml, annotation và initializer]
-    H --> I[Khởi tạo listener, filter và servlet cần eager init]
-    I --> J{Context start thành công?}
-    J -->|Có| K[Context sẵn sàng nhận request]
-    J -->|Không| L[Context deploy/start thất bại]
-    D --> M[Tomcat process có thể vẫn tiếp tục chạy]
+    A[JVM process starts] --> B[Read Server configuration]
+    B --> C[Initialize Service and Engine]
+    C --> D[Start Connector]
+    D --> E[Host discovers applications]
+    E --> F[Read Context descriptor and WAR]
+    F --> G[Create WebApplicationClassLoader]
+    G --> H[Read web.xml, annotations, and initializers]
+    H --> I[Initialize listeners, filters, and eager servlets]
+    I --> J{Context start succeeds?}
+    J -->|Yes| K[Context ready to serve requests]
+    J -->|No| L[Context deploy/start fails]
+    D --> M[Tomcat process may keep running]
     L --> M
-    K --> N[Ứng dụng xử lý request]
+    K --> N[Application handles requests]
 ~~~
 
-Sơ đồ chỉ mô tả các bước chính. Trình tự chi tiết và mức độ song song phụ thuộc phiên bản, Host configuration, cơ chế auto-deploy và loại ứng dụng.
+The diagram depicts only the major steps. Exact sequencing and parallelism depend on version, Host configuration, auto-deploy settings, and application type.
 
-Các điểm lỗi thường gặp:
+Common failure points:
 
-- Đọc WAR hoặc Context descriptor: XML không hợp lệ, file thiếu, quyền truy cập sai.
-- Tạo classloader và nạp thư viện: thiếu JAR, sai phiên bản, xung đột class hoặc namespace javax/jakarta.
-- Quét annotation và khởi tạo framework: initializer, listener hoặc Spring application context thất bại.
-- Tạo tài nguyên: JNDI Resource, DataSource, JDBC driver hoặc secret không truy cập được.
-- Khởi tạo servlet/filter: init() ném exception hoặc class không tương thích.
-- Xử lý request đầu tiên: servlet lazy-init hoặc dependency chỉ được gọi khi có traffic mới phát sinh lỗi.
+- Reading WAR or Context descriptor: invalid XML, missing files, wrong permissions.
+- Creating classloader and loading libraries: missing JARs, wrong versions, class conflicts, or javax/jakarta namespace mismatch.
+- Scanning annotations and initializing frameworks: initializer, listener, or Spring application context fails.
+- Creating resources: JNDI Resource, DataSource, JDBC driver, or secrets inaccessible.
+- Initializing servlets/filters: init() throws an exception or incompatible class.
+- Handling first request: lazy-init servlet or dependency only invoked on traffic triggers an error.
 
-## 4. Đọc log đúng chỗ và đúng thời điểm
+## 4. Reading Logs in the Right Place at the Right Time
 
-Log là bằng chứng chính để phân biệt lỗi deploy với lỗi request. Hãy dùng đúng CATALINA_BASE của instance đang chạy; trong mô hình nhiều instance, mỗi BASE có thể có thư mục logs riêng.
+Logs are the primary evidence for separating deploy failures from request failures. Use the exact CATALINA_BASE of the running instance; in multi-instance setups, each BASE may have its own logs directory.
 
-### 4.1. Những nguồn log cần đối chiếu
+### 4.1. Log Sources to Cross-Check
 
-| Nguồn | Nội dung thường tìm thấy |
+| Source | Contents Typically Found |
 |---|---|
-| Console/stdout/stderr | Thông báo khi chạy foreground, stack trace hoặc output không đi qua handler file |
-| logs/catalina.<date>.log | Sự kiện cấp Server, Service, Connector và container theo cấu hình logging |
-| logs/localhost.<date>.log | Nhiều thông báo deploy, start/stop Context và lỗi web application của Host localhost |
-| Log của ứng dụng | Spring, framework, business initialization, kết nối database và lỗi nghiệp vụ |
-| Access log | URL, status, thời gian xử lý và thông tin request theo AccessLogValve |
-| Log reverse proxy/load balancer | Request upstream, thời gian kết nối, timeout và status do proxy trả về |
+| Console/stdout/stderr | Messages when running in foreground, stack traces, or output bypassing file handlers |
+| logs/catalina.<date>.log | Server, Service, Connector, and container-level events per logging config |
+| logs/localhost.<date>.log | Many deploy, Context start/stop messages, and web app errors for Host localhost |
+| Application logs | Spring, frameworks, business initialization, database connectivity, and business errors |
+| Access log | URL, status, duration, and request details via AccessLogValve |
+| Reverse proxy/load balancer logs | Upstream requests, connect times, timeouts, and proxy-returned statuses |
 
-Tên file cụ thể phụ thuộc conf/logging.properties, JULI handler, Host và cấu hình access log. Trong chế độ catalina.sh run hoặc catalina.bat run, hãy quan sát console; catalina.out thường gắn với cách chuyển hướng stdout/stderr khi chạy nền trên Unix và không phải nơi duy nhất chứa log.
+Exact filenames depend on conf/logging.properties, JULI handlers, Host, and access log settings. Under catalina.sh run or catalina.bat run, watch the console; catalina.out is usually tied to background stdout/stderr redirection on Unix and is not the sole place logs live.
 
-### 4.2. Tìm lỗi đầu tiên, không chỉ nhìn dòng cuối
+### 4.2. Find the First Error, Not Just the Last Line
 
-Một stack trace dài có thể chứa nhiều exception lồng nhau. Hãy tìm thông báo đầu tiên liên quan đến Context đang deploy, sau đó lần theo các dòng Caused by để xác định nguyên nhân gốc.
+A long stack trace can wrap multiple nested exceptions. Find the first message related to the deploying Context, then trace Caused by lines down to the root cause.
 
-Các thông báo thường gặp:
+Common messages:
 
-- Error deploying web application archive [...]: HostConfig không thể deploy WAR được chỉ ra.
-- Error starting child: một Container con, thường là Context, không start thành công.
-- One or more listeners failed to start: một hoặc nhiều listener của web application khởi tạo thất bại.
-- Context [...] startup failed due to previous errors: Context không hoàn tất startup vì lỗi đã xảy ra trước đó.
-- ClassNotFoundException hoặc NoClassDefFoundError: thiếu class hoặc dependency không được nạp đúng.
-- UnsupportedClassVersionError: bytecode được biên dịch bằng phiên bản Java mới hơn khả năng runtime đang chạy.
-- NoSuchMethodError, NoSuchFieldError hoặc LinkageError: thường có xung đột phiên bản thư viện hoặc binary không tương thích.
-- NamingException hoặc lỗi lookup java:comp/env: JNDI resource không được khai báo hoặc không tìm thấy.
+- Error deploying web application archive [...]: HostConfig could not deploy the indicated WAR.
+- Error starting child: a child Container, typically a Context, failed to start.
+- One or more listeners failed to start: one or more web application listeners failed initialization.
+- Context [...] startup failed due to previous errors: Context could not complete startup because earlier errors occurred.
+- ClassNotFoundException or NoClassDefFoundError: missing class or dependency not loaded properly.
+- UnsupportedClassVersionError: bytecode compiled with a newer Java version than the running JVM supports.
+- NoSuchMethodError, NoSuchFieldError, or LinkageError: usually library version conflicts or binary incompatibility.
+- NamingException or java:comp/env lookup failure: JNDI resource undeclared or not found.
 
-Không phải mọi SEVERE đều có nghĩa toàn bộ Tomcat chết. Hãy đọc tên Context, Host, component và timestamp trên từng dòng. Một lỗi của /inventory có thể không liên quan đến /portal.
+Not every SEVERE message means all of Tomcat is dead. Read the Context name, Host, component, and timestamp on each line. An error in /inventory may be unrelated to /portal.
 
-### 4.3. Đối chiếu theo cùng một request hoặc một lần deploy
+### 4.3. Correlating Across a Single Request or Deployment
 
-Ghi lại thời điểm xảy ra lỗi, context path, hostname, request ID nếu có và PID Tomcat. Sau đó đối chiếu:
+Record the error timestamp, context path, hostname, request ID if present, and Tomcat PID. Then correlate:
 
-1. Log container ở thời điểm deploy.
-2. Log ứng dụng ở thời điểm listener/framework khởi tạo.
-3. Access log của request bị lỗi.
-4. Log proxy/load balancer nếu request đi qua tầng này.
+1. Container logs at deploy time.
+2. Application logs during listener/framework initialization.
+3. Access logs for the failing request.
+4. Proxy/load balancer logs if traffic traverses that layer.
 
-Nếu lỗi xuất hiện trước khi có access log, vấn đề có thể nằm trong deploy hoặc đường mạng. Nếu access log ghi request nhưng app log có exception, lỗi đã đi vào ứng dụng. Nếu proxy trả 502/504 mà Tomcat không ghi request tương ứng, kiểm tra proxy-to-Tomcat connectivity và timeout.
+If failure appears before any access log entry, the issue may lie in deployment or the network path. If the access log records the request and app logs show an exception, the error reached the application. If the proxy returns 502/504 without Tomcat logging the request, check proxy-to-Tomcat connectivity and timeouts.
 
-## 5. Xác minh process và Connector trước khi điều tra WAR
+## 5. Verify Process and Connector Before Investigating the WAR
 
-Không vội restart. Trước hết xác nhận đúng instance và cổng đang kiểm tra.
+Do not rush to restart. First confirm the exact instance and port under inspection.
 
 ### 5.1. Linux
 
 ~~~bash
-# Tìm tiến trình Tomcat và command line.
+# Find Tomcat process and command line.
 ps -ef | grep '[o]rg.apache.catalina.startup.Bootstrap'
 
-# Xem cổng đang lắng nghe.
+# Inspect listening ports.
 ss -ltnp | grep ':8080'
 
-# Gọi endpoint bằng đúng context path.
+# Call endpoint with exact context path.
 curl -sv -o /dev/null -w '%{http_code}\n' \
   http://127.0.0.1:8080/inventory/health
 ~~~
 
-Thay 8080 và /inventory/health bằng cổng, context path và endpoint thực tế. Nếu curl không kết nối được, kiểm tra Connector, địa chỉ bind, firewall và proxy trước. Nếu kết nối được nhưng endpoint lỗi, tiếp tục kiểm tra Context và ứng dụng.
+Replace 8080 and /inventory/health with the actual port, context path, and endpoint. If curl cannot connect, inspect the Connector, bind address, firewall, and proxy first. If it connects but the endpoint fails, proceed to inspect Context and application.
 
 ### 5.2. Windows PowerShell
 
 ~~~powershell
-# Tìm Java process và command line.
+# Find Java processes and command lines.
 Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
     Select-Object ProcessId, CommandLine
 
-# Kiểm tra cổng đang LISTEN.
+# Check port in LISTEN state.
 Get-NetTCPConnection -LocalPort 8080 -State Listen
 
-# Kiểm tra endpoint ứng dụng.
+# Check application endpoint.
 Invoke-WebRequest -Uri 'http://127.0.0.1:8080/inventory/health' -UseBasicParsing
 ~~~
 
-Một máy có thể chạy nhiều Java process hoặc nhiều Tomcat instance. Đừng kết luận process vừa tìm thấy chính là instance phục vụ cổng cần kiểm tra. Đối chiếu command line, CATALINA_BASE, PID sở hữu socket và log của đúng instance.
+A single machine can run multiple Java processes or Tomcat instances. Never assume the first process found is the instance serving the port in question. Match the command line, CATALINA_BASE, socket-owning PID, and logs of the exact instance.
 
-### 5.3. Dùng Tomcat Manager khi đã được bảo vệ
+### 5.3. Using Tomcat Manager When Secured
 
-Nếu Manager application được cài và cho phép truy cập từ địa chỉ quản trị tin cậy, trang liệt kê ứng dụng có thể hỗ trợ xem context path và trạng thái triển khai. Giao diện text của Manager cũng có endpoint list ứng dụng. Chỉ bật và sử dụng công cụ này trong mạng quản trị, với tài khoản có quyền tối thiểu; không mở Manager công khai trên Internet để tiện debug.
+If the Manager application is installed and reachable from trusted administrative networks, its application list page can help inspect context paths and deployment states. Manager's text interface also has an endpoint listing applications. Only enable and use this tool on administrative networks with least-privilege accounts; never expose Manager publicly on the Internet for debugging convenience.
 
-Manager là một nguồn quan sát bổ sung, không thay thế log. Nếu Manager không được cài hoặc không truy cập được, có thể dùng log, JMX đã bảo vệ, access log và kiểm tra HTTP trực tiếp.
+Manager is an auxiliary observation source, not a replacement for logs. If Manager is not installed or unreachable, use logs, secured JMX, access logs, and direct HTTP checks.
 
-## 6. Các nguyên nhân phổ biến khiến một ứng dụng không start
+## 6. Common Reasons an Application Fails to Start
 
-### 6.1. WAR hoặc Context descriptor không hợp lệ
+### 6.1. Invalid WAR or Context Descriptor
 
-Triệu chứng:
+Symptoms:
 
-- Tomcat ghi lỗi deploy archive hoặc không tạo Context mong muốn.
-- Ứng dụng không xuất hiện tại context path dự kiến.
-- Log có XML parse error, lỗi đọc file hoặc lỗi giải nén WAR.
+- Tomcat logs an error deploying the archive or fails to create the expected Context.
+- Application does not appear at the expected context path.
+- Logs show XML parse errors, file read errors, or WAR unpacking failures.
 
-Nguyên nhân có thể:
+Possible causes:
 
-- WAR được build lỗi, thiếu WEB-INF/web.xml bắt buộc theo ứng dụng hoặc thiếu thư viện.
-- META-INF/context.xml hoặc descriptor bên ngoài có XML không hợp lệ.
-- Tên file descriptor không khớp context path, sai thư mục Engine/Host hoặc CATALINA_BASE.
-- File WAR hoặc thư mục docBase không đọc được bởi user Tomcat.
-- Disk đầy, filesystem read-only hoặc quyền truy cập temp/work không phù hợp.
+- Malformed WAR build, missing application-required WEB-INF/web.xml, or missing libraries.
+- Invalid XML in META-INF/context.xml or external descriptor.
+- Descriptor filename does not match context path, wrong Engine/Host directory, or wrong CATALINA_BASE.
+- WAR file or docBase directory unreadable by the Tomcat user.
+- Full disk, read-only filesystem, or improper permissions on temp/work.
 
-Hướng xử lý: kiểm tra artifact và descriptor đúng phiên bản; kiểm tra quyền đọc/ghi; xác minh appBase, docBase, xmlBase, tên Host và context path. Nếu cần rebuild, so sánh checksum và phiên bản WAR với artifact đã được phê duyệt.
+Remediation: inspect the artifact and version-matched descriptor; verify read/write permissions; confirm appBase, docBase, xmlBase, Host name, and context path. If rebuilding, compare WAR checksums and versions against the approved artifact.
 
-### 6.2. Thiếu thư viện hoặc xung đột classloader
+### 6.2. Missing Libraries or Classloader Conflicts
 
-Triệu chứng thường là ClassNotFoundException, NoClassDefFoundError, NoSuchMethodError, ClassCastException hoặc LinkageError.
+Typical symptoms are ClassNotFoundException, NoClassDefFoundError, NoSuchMethodError, ClassCastException, or LinkageError.
 
-Nguyên nhân:
+Causes:
 
-- Dependency không được đóng gói trong WEB-INF/lib dù ứng dụng cần nó.
-- Thư viện đặt nhầm giữa CATALINA_BASE/lib và WEB-INF/lib.
-- Hai phiên bản của cùng thư viện được nạp từ các classloader khác nhau.
-- Ứng dụng dùng API javax.servlet nhưng chạy trên Tomcat yêu cầu jakarta.servlet, hoặc ngược lại.
-- Dependency được build bằng JDK/API mới hơn runtime.
+- Dependency missing from WEB-INF/lib despite being required by the application.
+- Library misplaced between CATALINA_BASE/lib and WEB-INF/lib.
+- Two versions of the same library loaded from different classloaders.
+- Application uses javax.servlet APIs while running on a Tomcat requiring jakarta.servlet, or vice versa.
+- Dependency compiled with a newer JDK/API than the runtime.
 
-Hướng xử lý:
+Remediation:
 
-1. Xác định class bị thiếu hoặc method/signature không tương thích từ stack trace.
-2. Kiểm tra dependency tree và nội dung WAR.
-3. Kiểm tra vị trí JAR dùng chung trong Tomcat lib và JAR riêng trong WEB-INF/lib.
-4. Đối chiếu phiên bản JDK, Tomcat, Servlet API và framework.
-5. Loại bỏ JAR trùng hoặc nâng cấp/downgrade dependency theo ma trận tương thích.
+1. Identify the missing class or incompatible method/signature from the stack trace.
+2. Inspect the dependency tree and WAR contents.
+3. Check shared JARs in Tomcat lib vs. app-specific JARs in WEB-INF/lib.
+4. Cross-check JDK, Tomcat, Servlet API, and framework versions.
+5. Remove duplicate JARs or upgrade/downgrade dependencies per the compatibility matrix.
 
-Không copy một JAR ngẫu nhiên vào CATALINA_BASE/lib để làm lỗi biến mất. Thay đổi thư viện dùng chung có thể ảnh hưởng mọi ứng dụng trong cùng instance.
+Do not copy a random JAR into CATALINA_BASE/lib to make an error disappear. Modifying shared libraries can impact every application in the same instance.
 
-### 6.3. Listener, initializer hoặc framework context khởi tạo thất bại
+### 6.3. Listener, Initializer, or Framework Context Initialization Failure
 
-Nhiều framework thực hiện công việc quan trọng trong ServletContextListener, ServletContainerInitializer hoặc listener do framework đăng ký. Spring có thể tạo ApplicationContext, quét component, đọc cấu hình và khởi tạo bean trong giai đoạn này.
+Many frameworks perform critical work inside ServletContextListener, ServletContainerInitializer, or framework-registered listeners. Spring may create its ApplicationContext, scan components, read configuration, and instantiate beans during this phase.
 
-Các lỗi thường gặp:
+Common failures:
 
-- Bean phụ thuộc một property chưa được cấu hình.
-- Không tìm thấy file cấu hình hoặc profile được chỉ định.
-- Hai bean cùng tên hoặc dependency injection không giải quyết được.
-- Migration database thất bại.
-- Framework không tương thích với Servlet API hoặc JDK.
-- Listener thực hiện kết nối dịch vụ ngoài nhưng endpoint không truy cập được.
+- Bean depends on an unconfigured property.
+- Configuration file or specified profile not found.
+- Duplicate bean names or unresolvable dependency injection.
+- Database migration failure.
+- Framework incompatible with Servlet API or JDK.
+- Listener connects to an external service whose endpoint is unreachable.
 
-Đọc exception gốc trong log framework, kiểm tra profile và property source mà Tomcat process thực sự nhận. Đừng giả định biến môi trường của terminal đăng nhập cũng tồn tại trong Windows Service, systemd hoặc container.
+Read the root exception in framework logs, and verify the active profile and property sources actually received by the Tomcat process. Never assume environment variables present in an interactive login shell also exist inside Windows Service, systemd, or containers.
 
-### 6.4. JNDI Resource, DataSource hoặc database không sẵn sàng
+### 6.4. JNDI Resource, DataSource, or Database Unavailable
 
-Ứng dụng có thể phụ thuộc vào DataSource được khai báo trong Context descriptor, server.xml hoặc cấu hình JNDI khác. Nếu tên resource không khớp, JDBC driver thiếu, secret sai hoặc database không thể kết nối, listener/framework có thể thất bại và kéo theo Context không start.
+Applications may rely on a DataSource declared in the Context descriptor, server.xml, or another JNDI configuration. If resource names mismatch, the JDBC driver is missing, secrets are wrong, or the database is unreachable, listeners/frameworks can fail and prevent Context startup.
 
-Kiểm tra:
+Checks:
 
-- Resource có được khai báo đúng phạm vi Context/Host/Global không?
-- resource-ref trong WEB-INF/web.xml và tên lookup của ứng dụng có nhất quán không?
-- JDBC driver có nằm trong classloader phù hợp không?
-- URL, username, secret và TLS certificate có đúng môi trường không?
-- Database có chấp nhận kết nối từ máy/container Tomcat không?
-- Pool có thể tạo kết nối trong timeout đã cấu hình không?
+- Is the Resource declared at the right Context/Host/Global scope?
+- Are resource-ref in WEB-INF/web.xml and the application's lookup name consistent?
+- Is the JDBC driver in the appropriate classloader?
+- Are the URL, username, secret, and TLS certificate right for the environment?
+- Does the database accept connections from the Tomcat host/container?
+- Can the pool establish connections within the configured timeout?
 
-Không tăng timeout hoặc connection pool ngay lập tức khi chưa xác định nguyên nhân. Nếu database đang từ chối kết nối, tăng số lần retry có thể làm quá tải dependency và kéo dài thời gian deploy.
+Do not immediately increase timeouts or connection pool sizes before identifying the root cause. If the database is actively refusing connections, increasing retries can overload the dependency and prolong deployment time.
 
-### 6.5. Servlet hoặc Filter khởi tạo thất bại
+### 6.5. Servlet or Filter Initialization Failure
 
-Servlet được cấu hình load-on-startup có thể được khởi tạo trong giai đoạn deploy. Nếu phương thức init() ném exception, ứng dụng hoặc servlet liên quan có thể không sẵn sàng. Filter cũng có thể thất bại khi khởi tạo nếu phụ thuộc thiếu.
+Servlets configured with load-on-startup may initialize during deployment. If init() throws an exception, the application or affected servlet may become unavailable. Filters can also fail initialization if dependencies are missing.
 
-Servlet không được cấu hình eager initialization có thể chỉ được tạo khi request đầu tiên đến. Vì vậy, Context có thể start thành công nhưng một endpoint cụ thể vẫn lỗi ngay lần truy cập đầu.
+Servlets without eager initialization may only be created when the first request arrives. Consequently, Context can start successfully while a specific endpoint still fails on its first access.
 
-Kiểm tra stack trace của init(), cấu hình servlet mapping, thứ tự filter, dependency được inject và các tài nguyên đọc trong quá trình khởi tạo.
+Inspect init() stack traces, servlet mapping config, filter ordering, injected dependencies, and resources read during initialization.
 
-### 6.6. Sai cấu hình môi trường hoặc quyền hệ điều hành
+### 6.6. Environment Misconfiguration or OS Permissions
 
-Ứng dụng có thể chạy ở máy phát triển nhưng lỗi trên server vì:
+An application may work on a developer machine yet fail on the server because:
 
-- Biến môi trường, JVM system property hoặc profile không được truyền cho process Tomcat.
-- Đường dẫn file cấu hình dùng đường dẫn tương đối và working directory khác dự kiến.
-- User chạy Tomcat không có quyền đọc file, ghi log, temp hoặc work.
-- Secret/certificate chỉ tồn tại trên máy phát triển.
-- Múi giờ, locale, encoding hoặc timezone khác gây lỗi dữ liệu.
-- Filesystem đầy, inode cạn hoặc thư mục tạm bị mount read-only.
+- Environment variables, JVM system properties, or profiles are not passed to the Tomcat process.
+- Configuration file paths use relative paths and the working directory differs from expectations.
+- The Tomcat service account lacks read permissions on config or write permissions on logs, temp, or work.
+- Secrets/certificates exist only on the developer workstation.
+- Timezone, locale, or encoding differences cause data errors.
+- Filesystem is full, inodes are exhausted, or temp directory is mounted read-only.
 
-So sánh cấu hình hiệu lực và quyền của đúng service account. Không giải quyết bằng cách chạy Tomcat dưới quyền root/Administrator hoặc cấp quyền ghi toàn bộ cây thư mục.
+Compare effective configuration and permissions for the actual service account. Do not solve this by running Tomcat as root/Administrator or granting write permissions across the entire directory tree.
 
-## 7. Khoanh vùng nhanh bằng triệu chứng
+## 7. Quick Isolation by Symptom
 
-| Triệu chứng | Tầng nên kiểm tra đầu tiên | Bằng chứng cần tìm |
+| Symptom | Layer to Check First | Evidence to Look For |
 |---|---|---|
-| PID Java biến mất | JVM/process/supervisor | Exit code, JVM fatal error log, OOM kill, service manager events |
-| PID còn nhưng không có cổng LISTEN | Server/Service/Connector | Lỗi bind, protocol handler, TLS hoặc cấu hình Server |
-| Cổng LISTEN nhưng mọi Context đều lỗi | Host/Engine hoặc dependency dùng chung | Log deploy của nhiều ứng dụng, classloader/common library, global resource |
-| Chỉ một Context không truy cập được | WAR/Context descriptor | Error deploying, Error starting child, Context startup failed |
-| Ứng dụng start nhưng một endpoint trả 500 | Servlet/Filter/business logic | Access log, application stack trace, lazy init |
-| 404 chỉ ở một context path | Mapping/deploy/Host | Tên WAR/XML, context path, Host header, deploy status |
-| 502/504 qua reverse proxy nhưng gọi localhost được | Proxy/upstream | Upstream host/port, timeout, health check và routing |
-| Nhiều ứng dụng cùng lỗi database | JNDI/global DataSource/database | Resource dùng chung, secret, network và DB health |
+| Java PID disappeared | JVM/process/supervisor | Exit code, JVM fatal error log, OOM kill, service manager events |
+| PID exists but no LISTEN port | Server/Service/Connector | Bind errors, protocol handler, TLS, or Server configuration |
+| Port LISTENing but all Contexts fail | Host/Engine or shared dependency | Deploy logs across multiple apps, classloader/common library, global resource |
+| Only one Context unreachable | WAR/Context descriptor | Error deploying, Error starting child, Context startup failed |
+| App starts but an endpoint returns 500 | Servlet/Filter/business logic | Access log, application stack trace, lazy init |
+| 404 only on one context path | Mapping/deploy/Host | WAR/XML name, context path, Host header, deploy status |
+| 502/504 via reverse proxy but localhost works | Proxy/upstream | Upstream host/port, timeouts, health check, and routing |
+| Multiple apps hit database errors | JNDI/global DataSource/database | Shared resource, secret, network, and DB health |
 
-Nếu một thay đổi gần đây tác động nhiều Context cùng lúc, hãy kiểm tra thành phần dùng chung trước: JDK, Tomcat library, global naming resource, cấu hình Host, network policy và database. Nếu chỉ một WAR lỗi sau release, bắt đầu từ artifact và dependency của WAR đó.
+If a recent change impacted multiple Contexts simultaneously, check shared components first: JDK, Tomcat libraries, global naming resources, Host config, network policy, and database. If only one WAR broke after a release, start with that WAR's artifact and dependencies.
 
-## 8. Quy trình xử lý sự cố từng bước
+## 8. Step-by-Step Troubleshooting Workflow
 
-Thực hiện theo thứ tự sau để tránh làm mất bằng chứng hoặc gây gián đoạn không cần thiết.
+Follow this order to avoid destroying evidence or causing unnecessary disruption.
 
-### Bước 1: Ghi nhận phạm vi và thời điểm
+### Step 1: Capture Scope and Timing
 
-Ghi lại:
+Record:
 
-- Tên instance, PID, CATALINA_BASE, phiên bản Tomcat và JDK.
-- Context path, Host header và endpoint bị lỗi.
-- Thời điểm bắt đầu deploy hoặc release gần nhất.
-- HTTP status, request ID và nơi phát sinh response (proxy hay Tomcat).
-- Những ứng dụng khác trên cùng instance có bị ảnh hưởng hay không.
+- Instance name, PID, CATALINA_BASE, Tomcat version, and JDK version.
+- Context path, Host header, and failing endpoint.
+- Timestamp of the most recent deploy or release.
+- HTTP status, request ID, and where the response originated (proxy or Tomcat).
+- Whether other applications on the same instance are affected.
 
-### Bước 2: Xác nhận process và Connector
+### Step 2: Verify Process and Connector
 
-Kiểm tra PID, socket LISTEN và thử request trực tiếp tới Connector. Nếu Connector không nhận kết nối, điều tra tầng Server/Service/Connector trước khi đọc sâu vào mã ứng dụng.
+Check PID, LISTEN sockets, and test a direct request to the Connector. If the Connector is not accepting connections, investigate Server/Service/Connector before diving deep into application code.
 
-### Bước 3: Xác nhận Context có deploy thành công
+### Step 3: Verify Whether Context Deployed Successfully
 
-Tìm log Deploying web application archive, Deployment of web application archive ... has finished hoặc thông báo lỗi deploy tương ứng. Tìm Context path trong log và kiểm tra trạng thái qua công cụ quản trị nếu có.
+Look for Deploying web application archive, Deployment of web application archive ... has finished, or corresponding deploy error messages. Search for the Context path in logs and check status via management tools if available.
 
-Một dòng deploy hoàn tất không thay thế việc kiểm tra endpoint. Một ứng dụng có thể deploy được nhưng gặp lỗi khi servlet lazy-init hoặc khi truy cập dependency ở request đầu.
+A completed deploy message does not replace endpoint verification. An application can deploy successfully yet fail on a lazy-init servlet or when accessing a dependency on the first request.
 
-### Bước 4: Tìm exception gốc
+### Step 4: Locate the Root Exception
 
-Đọc log Context và log ứng dụng từ thời điểm startup. Tập trung vào exception đầu tiên, các dòng Caused by, class, resource hoặc property được nhắc tới. Ghi nhận tên component thất bại để xác định lỗi thuộc listener, filter, servlet, JNDI hay framework.
+Read Context and application logs from startup. Focus on the first exception, Caused by lines, and mentioned classes, resources, or properties. Note the failing component name to determine whether the error belongs to a listener, filter, servlet, JNDI, or framework.
 
-### Bước 5: Kiểm tra dependency và cấu hình hiệu lực
+### Step 5: Verify Dependencies and Effective Configuration
 
-Đối chiếu đúng WAR đang chạy, descriptor bên ngoài, CATALINA_BASE, JNDI resource, biến môi trường và JDK. Kiểm tra file thực sự được Tomcat đọc; đừng chỉ nhìn bản cấu hình trong source repository.
+Inspect the actual running WAR, external descriptors, CATALINA_BASE, JNDI resources, environment variables, and JDK. Check the files Tomcat actually reads rather than looking only at configuration files in the source repository.
 
-### Bước 6: Chọn hành động khắc phục nhỏ nhất
+### Step 6: Choose the Smallest Remediation Action
 
-- Sai artifact: rollback về WAR trước đó đã biết hoạt động.
-- Sai descriptor/property: sửa đúng file và triển khai lại theo quy trình.
-- Thiếu dependency: bổ sung dependency đúng phiên bản và build artifact mới.
-- Database/service ngoài lỗi: khôi phục dependency hoặc áp dụng cơ chế retry/readiness phù hợp.
-- Connector/process lỗi: xử lý ở tầng instance và đánh giá ảnh hưởng đến tất cả ứng dụng.
+- Bad artifact: roll back to the previous known-good WAR.
+- Bad descriptor/property: fix the specific file and redeploy per procedure.
+- Missing dependency: add the properly versioned dependency and build a new artifact.
+- External database/service failure: restore dependency or apply appropriate retry/readiness behavior.
+- Connector/process failure: remediate at the instance layer and assess impact on all applications.
 
-### Bước 7: Kiểm chứng và theo dõi
+### Step 7: Verify and Monitor
 
-Sau khi sửa, xác nhận Context start thành công, endpoint health hoạt động, dependency đã kết nối, log không còn lỗi lặp lại và load balancer đưa instance trở lại phục vụ. Theo dõi đủ thời gian để phát hiện lỗi chỉ xảy ra ở request đầu hoặc dưới tải.
+After fixing, confirm Context starts successfully, the health endpoint works, dependencies connect, logs stop repeating errors, and the load balancer returns the instance to service. Monitor long enough to catch errors triggered only on initial requests or under load.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng không truy cập được] --> B{Tomcat process còn sống?}
-    B -->|Không| C[Điều tra JVM, OOM, crash và supervisor]
-    B -->|Có| D{Connector đang LISTEN?}
-    D -->|Không| E[Kiểm tra Server, Service, Connector, port và TLS]
-    D -->|Có| F{Context deploy thành công?}
-    F -->|Không| G[Đọc deploy log và Context startup exception]
-    F -->|Có| H{Endpoint health đáp ứng?}
-    H -->|Không| I[Kiểm tra servlet, framework và dependency]
-    H -->|Có| J[Kiểm tra proxy, routing và health check]
-    G --> K[Sửa cấu hình/dependency hoặc rollback]
+    A[Application unreachable] --> B{Tomcat process alive?}
+    B -->|No| C[Investigate JVM, OOM, crash, and supervisor]
+    B -->|Yes| D{Connector LISTENing?}
+    D -->|No| E[Check Server, Service, Connector, port, and TLS]
+    D -->|Yes| F{Context deployed successfully?}
+    F -->|No| G[Read deploy log and Context startup exception]
+    F -->|Yes| H{Health endpoint responding?}
+    H -->|No| I[Check servlets, framework, and dependencies]
+    H -->|Yes| J[Check proxy, routing, and health check]
+    G --> K[Fix config/dependency or roll back]
     I --> K
-    C --> L[Khôi phục process theo quy trình]
+    C --> L[Restore process per procedure]
     E --> L
-    J --> M[Sửa proxy/health policy]
-    K --> N[Deploy lại và xác minh]
+    J --> M[Fix proxy/health policy]
+    K --> N[Redeploy and verify]
     L --> N
     M --> N
 ~~~
 
-## 9. Ví dụ thực tế: Tomcat còn chạy nhưng Spring application không lên
+## 9. Practical Example: Tomcat Running but Spring Application Fails to Start
 
-Giả sử instance Tomcat đang chạy trên cổng 8080. WAR inventory.war được deploy tại /inventory. Sau một lần release:
+Suppose a Tomcat instance runs on port 8080. WAR inventory.war is deployed at /inventory. After a release:
 
-- PID Java vẫn tồn tại.
-- ss -ltnp cho thấy cổng 8080 đang LISTEN.
-- Truy cập / trả về trang mặc định.
-- Truy cập /inventory/health trả 404.
-- localhost.<date>.log có thông báo Context startup failed.
+- Java PID still exists.
+- ss -ltnp shows port 8080 is LISTENing.
+- Requesting / returns the default page.
+- Requesting /inventory/health returns 404.
+- localhost.<date>.log contains Context startup failed.
 
-Log ứng dụng có chuỗi lỗi rút gọn:
+Application logs contain the abbreviated error chain:
 
 ~~~text
 Error starting application context
@@ -368,112 +368,112 @@ Caused by: javax.naming.NameNotFoundException:
   Name [jdbc/InventoryDB] is not bound in this Context
 ~~~
 
-Ở đây process và Connector vẫn hoạt động. Lỗi nằm trong quá trình khởi tạo Spring context khi lookup JNDI DataSource. Hướng xử lý:
+Here the process and Connector are still working. The error occurs during Spring context initialization when looking up the JNDI DataSource. Remediation path:
 
-1. Kiểm tra descriptor có hiệu lực của /inventory: META-INF/context.xml hay file bên ngoài trong XML base.
-2. Kiểm tra Resource có tên jdbc/InventoryDB và được khai báo ở đúng Context.
-3. Đối chiếu tên lookup trong ứng dụng, resource-ref và tên Resource.
-4. Kiểm tra driver, pool factory và classloader.
-5. Sửa cấu hình hoặc rollback descriptor đã biết hoạt động.
-6. Reload/redeploy /inventory theo quy trình được tổ chức cho phép.
-7. Gọi /inventory/health, xác nhận ứng dụng kết nối database và kiểm tra log sau deploy.
+1. Check the effective descriptor of /inventory: META-INF/context.xml or an external file in the XML base.
+2. Check that a Resource named jdbc/InventoryDB exists and is declared in the right Context.
+3. Cross-check the lookup name in the application, resource-ref, and Resource name.
+4. Check the driver, pool factory, and classloader.
+5. Fix the configuration or roll back to the known-good descriptor.
+6. Reload/redeploy /inventory according to organizational procedures.
+7. Call /inventory/health, confirm database connectivity, and inspect post-deploy logs.
 
-Không cần restart toàn bộ Tomcat nếu chỉ một Context bị lỗi và cơ chế triển khai cho phép sửa/redeploy riêng ứng dụng. Nếu thay đổi liên quan đến thư viện dùng chung, cấu hình Server hoặc Connector, phải đánh giá phạm vi ảnh hưởng rộng hơn trước khi reload.
+There is no need to restart all of Tomcat if only one Context failed and the deployment mechanism permits fixing/redeploying that application individually. If changes involve shared libraries, Server configuration, or Connectors, assess the broader blast radius before reloading.
 
-## 10. Phục hồi ứng dụng mà không làm mất thêm dữ liệu
+## 10. Recovering Applications Without Causing Further Data Loss
 
-Khi Context không start, tránh thực hiện nhiều hành động cùng lúc như xóa thư mục work, thay JAR, sửa server.xml và restart toàn instance. Những thao tác này làm mất dấu nguyên nhân và có thể tạo thêm lỗi.
+When a Context fails to start, avoid performing multiple actions simultaneously—such as deleting the work directory, swapping JARs, editing server.xml, and restarting the entire instance. Such actions erase evidence of the root cause and can introduce new errors.
 
-Một quy trình phục hồi an toàn:
+A safe recovery workflow:
 
-1. Lưu lại log liên quan, thời điểm, phiên bản artifact và descriptor hiện tại.
-2. Xác định thay đổi gần nhất có quan hệ với lỗi.
-3. Nếu release mới gây lỗi và có artifact trước đó đã kiểm chứng, rollback WAR/config theo quy trình.
-4. Nếu chỉ cần sửa Context, ưu tiên thao tác trên đúng ứng dụng; không restart toàn bộ instance nếu không cần.
-5. Trước khi redeploy, đánh giá tác động tới session, request đang xử lý và tác vụ nền của ứng dụng.
-6. Kiểm tra lại endpoint, database, cache, message broker và các dependency liên quan.
-7. Ghi nhận nguyên nhân, cách sửa và bước phòng ngừa để lần sau có thể phát hiện sớm.
+1. Preserve relevant logs, timestamps, artifact versions, and current descriptors.
+2. Identify the most recent change correlated with the failure.
+3. If a new release caused the error and a previously verified artifact exists, roll back the WAR/config per procedure.
+4. If only the Context needs fixing, prefer acting on that specific application; do not restart the whole instance unnecessarily.
+5. Before redeploying, evaluate impacts on sessions, in-flight requests, and application background tasks.
+6. Re-verify endpoints, databases, caches, message brokers, and related dependencies.
+7. Document root cause, fix, and preventive measures so similar issues are caught earlier next time.
 
-Không xóa work, temp, log hoặc file ứng dụng trong khi process đang sử dụng chúng chỉ để “làm sạch”. Nếu cần làm sạch cache/JSP work directory, dừng hoặc undeploy đúng cách, xác định chính xác thư mục của instance/Context và tuân thủ quy trình vận hành.
+Do not delete work, temp, log, or application files while the process is actively using them merely to "clean up." If clearing cache/JSP work directories is necessary, stop or undeploy properly, identify the exact instance/Context directory, and follow operational procedures.
 
-## 11. Thiết kế health check để phát hiện Context lỗi
+## 11. Designing Health Checks to Detect Failed Contexts
 
-Một health check chỉ xác nhận TCP port mở hoặc process tồn tại là quá nông cho ứng dụng web. Với production, cần tách ít nhất hai loại kiểm tra:
+A health check that only confirms a TCP port is open or a process exists is too shallow for web applications. In production, separate at least two check types:
 
-| Kiểm tra | Mục tiêu | Ví dụ |
+| Check | Goal | Example |
 |---|---|---|
-| Liveness | Xác định process có còn hoạt động và có thể tiếp tục chạy không | JVM không bị treo; endpoint liveness nhẹ phản hồi |
-| Readiness | Xác định ứng dụng có thể nhận traffic nghiệp vụ không | Context đã khởi tạo, cấu hình bắt buộc hợp lệ, dependency quan trọng sẵn sàng |
+| Liveness | Determine whether the process is still alive and able to keep running | JVM is not hung; lightweight liveness endpoint responds |
+| Readiness | Determine whether the application can accept business traffic | Context initialized, mandatory config valid, critical dependencies ready |
 
-Readiness nên được gắn với đúng Context và endpoint ứng dụng. Nếu /inventory lỗi startup, load balancer cần loại endpoint inventory khỏi traffic; nếu kiến trúc chạy một Tomcat process chứa nhiều ứng dụng, cần cân nhắc cách phản ánh lỗi từng ứng dụng vào trạng thái của instance.
+Readiness should be tied to the specific Context and application endpoint. If /inventory fails startup, the load balancer needs to remove the inventory endpoint from traffic; in architectures running multiple applications in one Tomcat process, decide how individual application failures should reflect in node status.
 
-Không đưa mọi dependency tùy chọn vào readiness. Ví dụ, một dịch vụ báo cáo không bắt buộc có thể tạm thời lỗi mà không nên làm toàn bộ ứng dụng ngừng nhận traffic. Ngược lại, nếu database là điều kiện bắt buộc để xử lý request, readiness cần phản ánh khả năng kết nối đó hoặc có cơ chế degradation được thiết kế rõ ràng.
+Do not include every optional dependency in readiness. For instance, an optional reporting service may fail temporarily without needing to take the entire application out of traffic. Conversely, if a database is mandatory to process requests, readiness should reflect that connectivity or follow an explicitly designed degradation mode.
 
-Đặt timeout và retry có giới hạn. Health check gọi database liên tục với tần suất cao có thể làm tăng tải khi dependency đang gặp sự cố. Tránh cấu hình liveness quá nhạy khiến Kubernetes/systemd liên tục restart Tomcat chỉ vì một dịch vụ bên ngoài tạm thời chậm.
+Configure bounded timeouts and retries. Health checks querying the database frequently at high rates can amplify load while the dependency is degraded. Avoid overly sensitive liveness checks that cause Kubernetes/systemd to repeatedly restart Tomcat simply because an external service is temporarily slow.
 
-Với nhiều ứng dụng dùng chung một process, hãy quyết định chính sách khi một Context lỗi:
+When multiple applications share one process, define a clear policy when one Context fails:
 
-- Nếu ứng dụng đó là thành phần bắt buộc của node, readiness của node có thể chuyển sang fail.
-- Nếu các ứng dụng độc lập và có thể phục vụ riêng, dùng health check theo ứng dụng hoặc tách instance để load balancer định tuyến độc lập.
-- Nếu lỗi Context chỉ ảnh hưởng một tenant, không để một health endpoint tổng quát che giấu lỗi của tenant đó.
+- If that application is mandatory for the node, node readiness can transition to fail.
+- If applications are independent and can serve separately, use per-application health checks or isolate instances so the load balancer routes independently.
+- If a Context failure affects only one tenant, do not let a generic health endpoint mask that tenant's failure.
 
-## 12. Phòng ngừa lỗi khởi động lọt vào production
+## 12. Preventing Startup Errors from Reaching Production
 
-### 12.1. Kiểm tra artifact trước khi deploy
+### 12.1. Validate Artifacts Before Deployment
 
-- Build WAR từ pipeline có thể tái lập.
-- Kiểm tra dependency và namespace Servlet/Jakarta.
-- Chạy test khởi động trên đúng JDK và nhánh Tomcat mục tiêu.
-- Kiểm tra Context descriptor, web.xml, resource-ref và file cấu hình ngoài.
-- Gắn version hoặc checksum cho artifact để đối chiếu lúc vận hành.
+- Build WARs from reproducible pipelines.
+- Verify dependencies and Servlet/Jakarta namespaces.
+- Run startup tests on the target JDK and Tomcat branch.
+- Validate Context descriptors, web.xml, resource-refs, and external config files.
+- Attach versions or checksums to artifacts for operational verification.
 
-### 12.2. Kiểm thử startup cùng dependency
+### 12.2. Test Startup Together with Dependencies
 
-Một bài test chỉ khởi tạo JVM không đủ. Trong staging, cần deploy WAR vào môi trường Tomcat gần production và kiểm tra:
+A test that merely starts a JVM is insufficient. In staging, deploy the WAR into a production-like Tomcat environment and verify:
 
-- Listener và framework context khởi tạo.
-- Servlet eager-init và endpoint quan trọng.
-- JNDI DataSource và kết nối database.
-- Cache, message broker, file store hoặc dịch vụ ngoài bắt buộc.
-- Endpoint readiness trả trạng thái đúng khi dependency mất và khi được khôi phục.
+- Listener and framework context initialization.
+- Eager-init servlets and critical endpoints.
+- JNDI DataSource and database connectivity.
+- Mandatory caches, message brokers, file stores, or external services.
+- Readiness endpoint reports accurate status when dependencies drop and recover.
 
-### 12.3. Triển khai có kiểm soát
+### 12.3. Controlled Rollouts
 
-- Dùng rolling/canary deployment nếu kiến trúc hỗ trợ.
-- Chỉ đưa node vào load balancer sau khi readiness pass.
-- Theo dõi log deploy và tỷ lệ lỗi ngay sau release.
-- Có artifact và cấu hình trước đó để rollback.
-- Không dùng một lần restart toàn cụm để che lỗi Context.
+- Use rolling/canary deployments where supported by the architecture.
+- Admit nodes into the load balancer only after readiness passes.
+- Watch deploy logs and error rates immediately after release.
+- Keep previous artifacts and configurations ready for rollback.
+- Never use a cluster-wide restart to mask a Context error.
 
-### 12.4. Tách phạm vi lỗi khi cần
+### 12.4. Isolate Blast Radius When Necessary
 
-Nếu nhiều ứng dụng có chu kỳ release, yêu cầu tài nguyên hoặc mức độ tin cậy khác nhau, triển khai tất cả trong một Tomcat process tạo ra phạm vi ảnh hưởng chung. Một Context lỗi có thể không dừng Context khác, nhưng vẫn chia sẻ heap, CPU, thread pool, classloader dùng chung, global resource và vòng đời process. Tách ứng dụng thành các Tomcat instance hoặc container riêng giúp giới hạn tác động và kiểm soát readiness/rollback độc lập hơn.
+If multiple applications have differing release cadences, resource needs, or reliability requirements, deploying all of them inside one Tomcat process creates a shared blast radius. A failed Context may not stop another Context, yet they still share heap, CPU, thread pools, shared classloaders, global resources, and process lifecycle. Splitting applications into separate Tomcat instances or containers bounds impact and allows independent readiness/rollback control.
 
-## 13. Checklist xử lý sự cố
+## 13. Troubleshooting Checklist
 
-Khi một ứng dụng lỗi khởi động nhưng Tomcat còn chạy, hãy kiểm tra:
+When an application fails to start while Tomcat keeps running, verify:
 
-- [ ] Đã xác nhận đúng PID, phiên bản Tomcat, JDK và CATALINA_BASE.
-- [ ] Đã xác nhận Connector có LISTEN và thử kết nối trực tiếp.
-- [ ] Đã xác định chính xác Host và context path của ứng dụng lỗi.
-- [ ] Đã kiểm tra log deploy của Context và log ứng dụng cùng thời điểm.
-- [ ] Đã tìm exception đầu tiên và lần theo Caused by đến nguyên nhân gốc.
-- [ ] Đã kiểm tra WAR, descriptor, dependency, classloader và namespace javax/jakarta.
-- [ ] Đã kiểm tra JNDI, DataSource, secret, database và dependency bên ngoài.
-- [ ] Đã kiểm tra quyền file, disk, temp/work và biến môi trường của đúng service account.
-- [ ] Đã xác định ứng dụng khác trên cùng instance có bị ảnh hưởng không.
-- [ ] Đã chọn sửa đúng tầng hoặc rollback artifact/config thay vì restart tùy tiện.
-- [ ] Đã xác nhận Context start, endpoint health và dependency sau khắc phục.
-- [ ] Readiness/load balancer chỉ đưa ứng dụng trở lại nhận traffic sau khi kiểm chứng đạt.
+- [ ] Confirmed exact PID, Tomcat version, JDK, and CATALINA_BASE.
+- [ ] Confirmed Connector is LISTENing and tested direct connectivity.
+- [ ] Identified exact Host and context path of the failing application.
+- [ ] Checked Context deploy logs and application logs from the same time window.
+- [ ] Found the first exception and followed Caused by to the root cause.
+- [ ] Checked WAR, descriptors, dependencies, classloader, and javax/jakarta namespace.
+- [ ] Checked JNDI, DataSource, secrets, database, and external dependencies.
+- [ ] Checked file permissions, disk, temp/work, and environment variables for the service account.
+- [ ] Determined whether other applications on the same instance are impacted.
+- [ ] Chose to fix the right layer or roll back artifact/config instead of restarting arbitrarily.
+- [ ] Confirmed Context start, health endpoint, and dependencies after remediation.
+- [ ] Readiness/load balancer returns application to traffic only after verification passes.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Apache Tomcat 10.1 - Application Developer's Guide: Deployment](https://tomcat.apache.org/tomcat-10.1-doc/appdev/deployment.html): cách Tomcat triển khai web application.
-- [Apache Tomcat 10.1 - Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): appBase, autoDeploy, deployOnStartup và cấu hình Host.
-- [Apache Tomcat 10.1 - Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context descriptor và vòng đời web application.
-- [Apache Tomcat 10.1 - Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, logger và cấu hình log.
-- [Apache Tomcat 10.1 - Running Tomcat](https://tomcat.apache.org/tomcat-10.1-doc/RUNNING.txt): script, biến môi trường và cách chạy Tomcat.
+- [Apache Tomcat 10.1 - Application Developer's Guide: Deployment](https://tomcat.apache.org/tomcat-10.1-doc/appdev/deployment.html): how Tomcat deploys web applications.
+- [Apache Tomcat 10.1 - Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): appBase, autoDeploy, deployOnStartup, and Host configuration.
+- [Apache Tomcat 10.1 - Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context descriptors and web application lifecycle.
+- [Apache Tomcat 10.1 - Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, loggers, and log configuration.
+- [Apache Tomcat 10.1 - Running Tomcat](https://tomcat.apache.org/tomcat-10.1-doc/RUNNING.txt): scripts, environment variables, and running Tomcat.
 
-Các ví dụ và tên log trong bài phản ánh cách triển khai Tomcat phổ biến; tên file, mặc định và thông báo cụ thể phụ thuộc phiên bản cùng cấu hình. Khi xử lý production, luôn đối chiếu tài liệu của nhánh Tomcat đang chạy và log thực tế của instance.
+Examples and log names in this article reflect common Tomcat deployments; exact filenames, defaults, and messages depend on version and configuration. In production incidents, always consult documentation for the exact Tomcat branch running and the instance's actual logs.
 
-Điểm cốt lõi của tình huống này là phân biệt process với Context. JVM còn sống và Connector đang mở chỉ chứng minh container vẫn nhận kết nối ở tầng mạng. Muốn biết ứng dụng đã sẵn sàng, phải xác minh deploy, vòng đời listener/filter/servlet, dependency và endpoint nghiệp vụ. Đọc log theo đúng Context, tìm exception gốc và khắc phục tại tầng gây lỗi giúp phục hồi nhanh hơn, giảm restart không cần thiết và tránh đưa ứng dụng chưa sẵn sàng vào production traffic.
+The core takeaway of this scenario is distinguishing the process from the Context. An alive JVM and open Connector prove only that the container still accepts connections at the network layer. To know whether an application is ready, verify deployment, listener/filter/servlet lifecycles, dependencies, and business endpoints. Reading logs for the exact Context, finding the root exception, and fixing at the failing layer speeds recovery, avoids unnecessary restarts, and prevents unready applications from entering production traffic.

@@ -1,14 +1,14 @@
-# Sao chép bằng `copy` với `FileSet` và tập tài nguyên trong Apache Ant
+# Copying with `copy`, `FileSet`, and Resource Collections in Apache Ant
 
-Apache Ant cung cấp task `copy` để sao chép file và tài nguyên từ nguồn đến một file đích hoặc một thư mục đích. Khi cần sao chép nhiều file, buildfile thường mô tả tập nguồn bằng `FileSet` hoặc một ResourceCollection khác. Cách làm này giúp chọn file theo thư mục, mẫu tên, quy tắc include/exclude và kết hợp nhiều nguồn ngay trong buildfile.
+Apache Ant provides the `copy` task to copy files and resources from a source to a destination file or directory. When copying multiple files, buildfiles typically describe the source set using a `FileSet` or another ResourceCollection. This approach lets you select files by directory, filename pattern, include/exclude rules, and combine multiple sources directly in the buildfile.
 
-`copy` thực hiện thao tác sao chép; `FileSet` và các ResourceCollection mô tả những tài nguyên nào được đưa vào thao tác đó. Phân biệt hai trách nhiệm này giúp buildfile dễ đọc: phần chọn nguồn nằm trong collection, còn phần đích và tùy chọn sao chép nằm ở task.
+`copy` performs the copy operation; `FileSet` and ResourceCollections describe which resources are included in that operation. Separating these two responsibilities makes the buildfile easier to read: source selection lives in the collection, while destination and copy options live on the task.
 
-## 1. Hai cách sử dụng cơ bản của `copy`
+## 1. Two Basic Ways to Use `copy`
 
-### Sao chép một file cụ thể
+### Copying a Specific File
 
-Khi nguồn chỉ có một file và muốn đặt tên đích cụ thể, dùng `file` cùng `tofile`:
+When the source is a single file and you want to specify an exact destination filename, use `file` together with `tofile`:
 
 ```xml
 <target name="copy-readme">
@@ -19,11 +19,11 @@ Khi nguồn chỉ có một file và muốn đặt tên đích cụ thể, dùng
 </target>
 ```
 
-`file` xác định một file nguồn, còn `tofile` xác định đầy đủ đường dẫn và tên file đích. Cặp thuộc tính này phù hợp khi chỉ sao chép một file. Nếu nguồn là nhiều file, hãy dùng `todir` và một FileSet hoặc ResourceCollection.
+`file` specifies a single source file, while `tofile` specifies the full destination path and filename. This attribute pair is appropriate when copying just one file. If the source consists of multiple files, use `todir` with a FileSet or ResourceCollection.
 
-### Sao chép nhiều file vào thư mục
+### Copying Multiple Files into a Directory
 
-Khi có nhiều file, dùng `todir` làm thư mục đích và đặt các collection nguồn bên trong task:
+When there are multiple files, use `todir` as the destination directory and place source collections inside the task:
 
 ```xml
 <target name="copy-config">
@@ -38,9 +38,9 @@ Khi có nhiều file, dùng `todir` làm thư mục đích và đặt các colle
 </target>
 ```
 
-Ant quét thư mục `src/main/config`, chọn file `.properties` và `.xml`, loại các file nằm dưới đường dẫn `local`, sau đó sao chép vào `build/config`. Cấu trúc thư mục tương đối bên dưới thư mục gốc của FileSet được giữ lại theo mặc định.
+Ant scans `src/main/config`, selects `.properties` and `.xml` files, excludes files under any `local` path, and copies them to `build/config`. The relative directory structure beneath the FileSet's root directory is preserved by default.
 
-Ví dụ, nếu nguồn có:
+For example, if the source contains:
 
 ```text
 src/main/config/
@@ -51,7 +51,7 @@ src/main/config/
     └── developer.properties
 ```
 
-thì kết quả có dạng:
+then the result looks like:
 
 ```text
 build/config/
@@ -60,11 +60,11 @@ build/config/
     └── connection.xml
 ```
 
-File `developer.properties` không được sao chép vì khớp quy tắc exclude.
+The `developer.properties` file is not copied because it matches the exclude rule.
 
-## 2. Chọn file bằng `FileSet`
+## 2. Selecting Files with `FileSet`
 
-`FileSet` biểu diễn các file nằm dưới một thư mục gốc. Thuộc tính `dir` xác định thư mục bắt đầu; các phần tử `include` và `exclude` giới hạn tập file được chọn.
+`FileSet` represents files located under a root directory. The `dir` attribute specifies the starting directory; `include` and `exclude` elements restrict the set of selected files.
 
 ```xml
 <fileset dir="src/main/resources">
@@ -75,17 +75,17 @@ File `developer.properties` không được sao chép vì khớp quy tắc exclu
 </fileset>
 ```
 
-Các pattern được viết tương đối với `dir` của FileSet:
+Patterns are written relative to the FileSet's `dir`:
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `*.properties` | File properties ở ngay thư mục gốc của FileSet |
-| `**/*.properties` | File properties ở thư mục gốc hoặc các thư mục con |
-| `config/**` | Nội dung nằm dưới thư mục `config` |
-| `**/test-*.xml` | File XML có tên bắt đầu bằng `test-` ở các cấp thư mục |
-| `**/*.local` | File có phần mở rộng `.local` ở mọi cấp |
+| `*.properties` | Properties files directly in the FileSet root directory |
+| `**/*.properties` | Properties files in the root directory or any subdirectories |
+| `config/**` | Contents located under the `config` directory |
+| `**/test-*.xml` | XML files whose names start with `test-` at any directory level |
+| `**/*.local` | Files with the `.local` extension at any level |
 
-Có thể viết include/exclude trực tiếp trên `fileset` khi biểu thức ngắn:
+You can write include/exclude directly as attributes on `fileset` when the expressions are short:
 
 ```xml
 <fileset dir="src/main/resources"
@@ -93,17 +93,17 @@ Có thể viết include/exclude trực tiếp trên `fileset` khi biểu thức
          excludes="**/application-local.*,**/samples/**"/>
 ```
 
-Với nhiều quy tắc, dạng phần tử con thường dễ đọc và dễ thêm chú thích hơn. Nếu muốn hiểu chính xác cú pháp pattern, hãy nhớ rằng `*` khớp một phần tên trong một cấp đường dẫn, còn `**` cho phép đi qua nhiều cấp thư mục.
+With many rules, child elements are usually easier to read and comment. To understand the pattern syntax accurately, remember that `*` matches part of a name within a single path segment, whereas `**` can span multiple directory levels.
 
-### FileSet và thư mục nguồn
+### FileSet and Source Directories
 
-`FileSet` chọn file bên trong thư mục được chỉ định; bản thân thư mục gốc không được copy như một thư mục bao ngoài. Khi dùng `copy todir`, Ant tạo đường dẫn đích dựa trên đường dẫn tương đối của file trong FileSet. Điều này giúp nội dung thư mục nguồn được đặt trực tiếp dưới `todir`.
+`FileSet` selects files inside the specified directory; the root directory itself is not copied as an enclosing folder. When using `copy todir`, Ant constructs destination paths based on each file's relative path inside the FileSet. This places the contents of the source directory directly beneath `todir`.
 
-Nếu cần copy nhiều thư mục nguồn, hãy khai báo nhiều `fileset` trong cùng một task `copy` hoặc kết hợp chúng bằng ResourceCollection phù hợp.
+If you need to copy multiple source directories, declare multiple `fileset` elements within the same `copy` task or combine them using an appropriate ResourceCollection.
 
-## 3. Sao chép từ nhiều FileSet hoặc ResourceCollection
+## 3. Copying from Multiple FileSets or ResourceCollections
 
-Task `copy` có thể nhận nhiều ResourceCollection. Ví dụ, có thể gom tài nguyên cấu hình và tài nguyên được sinh tự động vào cùng thư mục staging:
+The `copy` task can accept multiple ResourceCollections. For example, you can gather configuration resources and auto-generated resources into the same staging directory:
 
 ```xml
 <target name="stage-resources">
@@ -117,11 +117,11 @@ Task `copy` có thể nhận nhiều ResourceCollection. Ví dụ, có thể gom
 </target>
 ```
 
-Ở đây, hai FileSet là hai nguồn độc lập. Task `copy` xử lý tài nguyên từ cả hai collection. Nếu nhiều nguồn có file cùng đường dẫn tương đối, chúng có thể cùng nhắm đến một đường dẫn đích. Cần thiết kế cấu trúc nguồn hoặc quy tắc đổi tên để tránh ghi đè ngoài ý muốn.
+Here, the two FileSets are two independent sources. The `copy` task processes resources from both collections. If multiple sources contain files with the same relative path, they may target the same destination path. Design your source structure or renaming rules to avoid unintended overwrites.
 
-### Dùng `union` để đặt tên tập nguồn dùng chung
+### Using `union` to Name a Shared Source Set
 
-Khi nhiều target cần cùng một tập file, khai báo collection với `id` rồi tham chiếu lại:
+When multiple targets need the same set of files, declare a collection with `id` and reference it later:
 
 ```xml
 <union id="application.resources">
@@ -144,13 +144,13 @@ Khi nhiều target cần cùng một tập file, khai báo collection với `id`
 </target>
 ```
 
-`id` đặt tên cho ResourceCollection; `refid` dùng lại collection ở vị trí mà task hỗ trợ. `union` kết hợp các tập nguồn thành một collection. Các phép toán ResourceCollection như `union`, `intersect` và `difference` được giải thích riêng ở bài học về kết hợp tập tài nguyên.
+`id` names the ResourceCollection; `refid` reuses the collection wherever a task supports it. `union` combines source sets into one collection. ResourceCollection operations such as `union`, `intersect`, and `difference` are covered in detail in the lesson on combining resource collections.
 
-## 4. Cấu trúc thư mục đích và `flatten`
+## 4. Destination Directory Structure and `flatten`
 
-Mặc định, khi copy FileSet vào một thư mục, Ant giữ đường dẫn tương đối từ thư mục gốc của FileSet. Đây thường là lựa chọn an toàn nhất vì nó giữ cấu trúc và tránh xung đột tên file.
+By default, when copying a FileSet into a directory, Ant preserves relative paths from the FileSet's root directory. This is usually the safest choice because it preserves structure and avoids filename collisions.
 
-Ví dụ:
+For example:
 
 ```xml
 <copy todir="build/config">
@@ -158,9 +158,9 @@ Ví dụ:
 </copy>
 ```
 
-Nguồn `src/config/database/connection.xml` sẽ được đặt tại `build/config/database/connection.xml`.
+The source `src/config/database/connection.xml` is placed at `build/config/database/connection.xml`.
 
-Nếu muốn bỏ cấu trúc thư mục và chỉ giữ tên file, có thể dùng `flatten="true"`:
+If you want to strip the directory structure and keep only filenames, you can use `flatten="true"`:
 
 ```xml
 <copy todir="build/lib" flatten="true">
@@ -170,11 +170,11 @@ Nếu muốn bỏ cấu trúc thư mục và chỉ giữ tên file, có thể d�
 </copy>
 ```
 
-Ví dụ này đưa các JAR từ mọi thư mục con của `dependencies` trực tiếp vào `build/lib`. Hãy cẩn thận: hai thư mục nguồn có thể chứa các file cùng tên như `common.jar`. Khi flatten, chúng cùng nhắm đến `build/lib/common.jar`; kết quả có thể phụ thuộc thứ tự xử lý và cấu hình ghi đè. Nếu cần giữ cả hai file, hãy giữ cấu trúc thư mục hoặc dùng mapper để tạo tên đích duy nhất.
+This example places JARs from all subdirectories of `dependencies` directly into `build/lib`. Be careful: two source directories may contain files with the same name, such as `common.jar`. When flattened, they both target `build/lib/common.jar`; the outcome may depend on processing order and overwrite settings. If you need to keep both files, preserve the directory structure or use a mapper to produce unique destination names.
 
-## 5. Đổi tên file khi sao chép bằng mapper
+## 5. Renaming Files While Copying with a Mapper
 
-Khi cần kiểm soát tên đích, có thể dùng nested `mapper`. Ví dụ, đổi phần mở rộng `.template` thành `.properties` khi copy:
+When you need to control destination filenames, you can use a nested `mapper`. For example, changing the `.template` extension to `.properties` during copy:
 
 ```xml
 <copy todir="build/config">
@@ -185,24 +185,24 @@ Khi cần kiểm soát tên đích, có thể dùng nested `mapper`. Ví dụ, �
 </copy>
 ```
 
-Mapper ánh xạ tên đường dẫn nguồn sang tên đường dẫn đích. Hãy kiểm tra pattern mapper có phù hợp với đường dẫn tương đối do collection cung cấp hay không. Nếu mapper tạo nhiều tên đích cho một nguồn hoặc nhiều nguồn cùng ánh xạ đến một đích, cần xác định rõ hành vi mong muốn.
+A mapper maps source path names to destination path names. Verify that the mapper pattern matches the relative paths provided by the collection. If a mapper produces multiple destination names for one source or maps multiple sources to one destination, clearly determine the desired behavior.
 
-`flatten="true"` là cách đơn giản để bỏ đường dẫn thư mục; mapper phù hợp hơn khi cần quy tắc đổi tên có chủ đích. Không nên dùng cả hai nếu chưa hiểu cách task áp dụng mapper và flatten trong cấu hình cụ thể.
+`flatten="true"` is a simple way to strip directory paths; a mapper is better suited when intentional renaming rules are needed. Avoid using both together unless you understand how the task applies mappers and flatten in that specific configuration.
 
-## 6. Điều khiển thời điểm và cách ghi file
+## 6. Controlling When and How Files Are Written
 
-Task `copy` có các thuộc tính giúp quyết định khi nào file được sao chép và metadata nào được giữ lại.
+The `copy` task has attributes that determine when files are copied and what metadata is preserved.
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 |---|---|
-| `overwrite` | Khi `true`, ghi đè file đích ngay cả khi file đích không cũ hơn nguồn; mặc định là `false` |
-| `preserveLastModified` | Giữ thời điểm sửa đổi cuối của file nguồn trên file đích |
-| `flatten` | Bỏ cấu trúc thư mục tương đối khi tạo đường dẫn đích |
-| `includeEmptyDirs` | Có đưa các thư mục rỗng từ FileSet vào đích hay không |
-| `failonerror` | Có làm build thất bại khi xảy ra lỗi copy hay không; mặc định là `true` |
-| `verbose` | In chi tiết file được xử lý trong log |
+| `overwrite` | When `true`, overwrites the destination file even if it is not older than the source; default is `false` |
+| `preserveLastModified` | Preserves the source file's last-modified timestamp on the destination file |
+| `flatten` | Strips relative directory structure when constructing destination paths |
+| `includeEmptyDirs` | Whether to include empty directories from the FileSet in the destination |
+| `failonerror` | Whether to fail the build when a copy error occurs; default is `true` |
+| `verbose` | Prints detailed information about processed files in the log |
 
-Ví dụ chỉ copy khi cần cập nhật và giữ timestamp của nguồn:
+Example copying only when updates are needed and preserving source timestamps:
 
 ```xml
 <copy todir="build/resources"
@@ -212,15 +212,15 @@ Ví dụ chỉ copy khi cần cập nhật và giữ timestamp của nguồn:
 </copy>
 ```
 
-Khi `overwrite` là `false`, Ant thông thường chỉ copy nếu file đích chưa tồn tại hoặc file nguồn mới hơn file đích (có xét độ phân giải timestamp của filesystem). Khi `overwrite` là `true`, Ant copy bất kể so sánh thời gian. `preserveLastModified` điều khiển timestamp trên file đích sau khi copy.
+When `overwrite` is `false`, Ant normally copies only if the destination file does not exist or the source file is newer than the destination file (accounting for filesystem timestamp granularity). When `overwrite` is `true`, Ant copies regardless of timestamp comparison. `preserveLastModified` controls the timestamp on the destination file after copying.
 
-Không nên bật `overwrite="true"` theo thói quen cho mọi task. Hãy chọn theo mục tiêu: cập nhật file đã thay đổi, tái tạo staging hoặc cố ý thay thế đầu ra.
+Do not enable `overwrite="true"` out of habit for every task. Choose it based on your goal: updating changed files, rebuilding a staging area, or intentionally replacing output.
 
-## 7. Filtering nội dung file
+## 7. Filtering File Contents
 
-Trong một số build, file cấu hình chứa token cần thay bằng giá trị của môi trường hoặc ứng dụng. `copy` hỗ trợ `filterset` để thay token trong nội dung file khi sao chép.
+In some builds, configuration files contain tokens that must be replaced with environment- or application-specific values. `copy` supports `filterset` to substitute tokens in file contents during copying.
 
-Ví dụ file nguồn `src/config/app.properties`:
+Example source file `src/config/app.properties`:
 
 ```properties
 app.name=@app.name@
@@ -242,18 +242,18 @@ Buildfile:
 </copy>
 ```
 
-Kết quả trong file đích là:
+The resulting destination file is:
 
 ```properties
 app.name=inventory-service
 app.environment=staging
 ```
 
-Filtering làm thay đổi nội dung file. Chỉ dùng với file văn bản có encoding và token đã biết. Không bật filtering cho JAR, ảnh, PDF hoặc dữ liệu nhị phân vì thay thế byte có thể làm hỏng file. Nếu cần chỉ định encoding khi filter, cấu hình encoding phù hợp với cách file nguồn được mã hóa và phiên bản Ant đang sử dụng.
+Filtering modifies file contents. Only use it on text files with known encoding and tokens. Do not enable filtering on JARs, images, PDFs, or binary data because byte substitution can corrupt the files. If you need to specify encoding when filtering, configure an encoding matching how the source files are encoded and your version of Ant.
 
-## 8. Sao chép ResourceCollection không chỉ là FileSet
+## 8. Copying ResourceCollections Beyond FileSet
 
-`FileSet` là nguồn thường gặp nhất, nhưng task `copy` có thể tiêu thụ những ResourceCollection tương thích khác. Ví dụ, `zipfileset` chọn tài nguyên nằm trong một file ZIP:
+`FileSet` is the most common source, but the `copy` task can consume other compatible ResourceCollections. For example, `zipfileset` selects resources stored inside a ZIP file:
 
 ```xml
 <copy todir="build/unpacked-config">
@@ -262,13 +262,13 @@ Filtering làm thay đổi nội dung file. Chỉ dùng với file văn bản c�
 </copy>
 ```
 
-Ví dụ này sao chép các tài nguyên XML được chọn trong ZIP vào thư mục đích. Các collection không phải file thông thường có thể có đặc điểm về tên, đường dẫn và timestamp khác với FileSet; hãy kiểm tra tài liệu task và kiểu resource cụ thể.
+This example copies the selected XML resources inside the ZIP into the destination directory. Collections other than regular file sets may have different characteristics regarding names, paths, and timestamps compared to FileSet; check the task documentation and specific resource type.
 
-Khi một task cần duyệt tài nguyên từ nhiều định dạng, ResourceCollection giúp giữ phần chọn dữ liệu tách khỏi thao tác copy. Tuy nhiên, task vẫn phải hỗ trợ collection đó và tài nguyên phải cung cấp nội dung có thể đọc được.
+When a task needs to iterate over resources from multiple formats, ResourceCollection keeps data selection separate from the copy operation. However, the task must still support that collection, and the resources must provide readable content.
 
-## 9. Ví dụ buildfile hoàn chỉnh
+## 9. Complete Buildfile Example
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the following structure:
 
 ```text
 project/
@@ -282,7 +282,7 @@ project/
     └── build-info.properties
 ```
 
-Buildfile sau copy tài nguyên cấu hình, loại cấu hình local, thêm file sinh tự động và thay token trong file thuộc diện filtering:
+The following buildfile copies configuration resources, excludes local configuration, adds auto-generated files, and substitutes tokens in filtered files:
 
 ```xml
 <project name="copy-demo" default="copy-resources" basedir=".">
@@ -322,41 +322,41 @@ Buildfile sau copy tài nguyên cấu hình, loại cấu hình local, thêm fil
 </project>
 ```
 
-Trong ví dụ, bước copy đầu tiên giữ cấu trúc thư mục tương đối, loại nội dung dưới `local/` và loại `app.properties` để file này không bị copy trước khi filtering. Bước thứ hai copy riêng `app.properties` với filterset để thay token. Cách tách này giúp mỗi file chỉ đi qua đúng một quy trình xử lý.
+In this example, the first copy step preserves relative directory structure, excludes contents under `local/`, and excludes `app.properties` so that it is not copied prior to filtering. The second step copies `app.properties` separately with a filterset to substitute tokens. This separation ensures each file goes through exactly one processing pipeline.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không có file nào được copy | Pattern include không khớp, `dir` sai hoặc nguồn không tồn tại | Kiểm tra đường dẫn gốc và pattern tương đối với `dir` |
-| File đích nằm sai thư mục | Nhầm `tofile` với `todir` hoặc hiểu sai cấu trúc tương đối | Dùng `tofile` cho một file có tên đích cụ thể; dùng `todir` cho collection |
-| File ở thư mục con bị dồn vào cùng chỗ | Đặt `flatten="true"` | Bỏ flatten hoặc cấu hình mapper giữ đường dẫn mong muốn |
-| Một file bị ghi đè bởi file khác cùng tên | Nhiều nguồn ánh xạ đến cùng đường dẫn đích | Giữ cấu trúc thư mục, đổi tên bằng mapper hoặc staging riêng |
-| File cấu hình không được thay token | Filterset không khớp token hoặc file không đi qua bước filtering | Kiểm tra dấu token, filterset và đường copy thực tế |
-| File nhị phân bị hỏng | Filtering áp dụng lên nội dung nhị phân | Chỉ filter file văn bản; copy binary mà không thay nội dung |
-| File đích không được cập nhật | File đích mới hơn nguồn và overwrite đang là false | Kiểm tra timestamp hoặc bật overwrite nếu muốn thay thế luôn |
-| Build tiếp tục dù copy lỗi | Đã cấu hình `failonerror="false"` hoặc task khác xử lý lỗi | Giữ failonerror mặc định hoặc đặt true khi lỗi copy phải làm build thất bại |
-| File đã bị xóa khỏi nguồn nhưng vẫn còn ở đích | `copy` không xóa file đích dư thừa | Dùng cơ chế đồng bộ/mirror phù hợp nếu cần xóa phần dư |
+| No files were copied | Include pattern does not match, wrong `dir`, or source does not exist | Check the base directory and patterns relative to `dir` |
+| Destination file is in the wrong directory | Confused `tofile` with `todir` or misunderstood relative structure | Use `tofile` for a single file with a specific destination name; use `todir` for collections |
+| Subdirectory files collapsed into one place | `flatten="true"` is set | Remove flatten or configure a mapper to preserve desired paths |
+| One file overwritten by another with the same name | Multiple sources map to the same destination path | Preserve directory structure, rename via mapper, or stage separately |
+| Configuration file tokens not substituted | Filterset does not match tokens or file bypassed the filtering step | Check token delimiters, filterset, and the actual copy path |
+| Binary file corrupted | Filtering applied to binary content | Only filter text files; copy binaries without content modification |
+| Destination file not updated | Destination file is newer than source and `overwrite` is `false` | Check timestamps or enable `overwrite` if you want unconditional replacement |
+| Build continues despite copy error | `failonerror="false"` configured or error handled elsewhere | Keep default `failonerror` or set `true` when copy failures must fail the build |
+| File deleted from source still remains at destination | `copy` does not delete extra destination files | Use an appropriate sync/mirror mechanism if surplus files must be removed |
 
-`copy` là thao tác bổ sung hoặc cập nhật file đích; nó không tự làm cho thư mục đích trở thành bản sao phản chiếu chính xác của nguồn. Nếu một file đã bị xóa khỏi nguồn, file cũ ở đích có thể vẫn còn. Hãy chọn task đồng bộ phù hợp khi yêu cầu là mirror cả việc thêm, cập nhật và xóa.
+`copy` is an additive or update operation on destination files; it does not make the destination directory an exact mirror of the source. If a file has been removed from the source, the old file at the destination may remain. Choose an appropriate synchronization task when the requirement is to mirror additions, updates, and deletions.
 
-## 11. Quy tắc tổ chức buildfile
+## 11. Buildfile Organization Guidelines
 
-- Dùng `file` + `tofile` cho một file nguồn với tên đích cụ thể; dùng `todir` với FileSet/ResourceCollection cho nhiều file.
-- Đặt `dir` của FileSet rõ ràng và viết include/exclude theo đường dẫn tương đối với thư mục đó.
-- Giữ cấu trúc thư mục mặc định trừ khi có yêu cầu rõ ràng phải flatten hoặc đổi tên.
-- Tách collection nguồn theo mục đích như `main.resources`, `generated.resources`, `release.resources` để dễ hiểu và tái sử dụng.
-- Kiểm tra trùng tên đích khi copy nhiều nguồn hoặc bật flatten.
-- Chỉ dùng filterset cho nội dung văn bản; giữ nguyên nội dung nhị phân.
-- Chọn `overwrite` và `preserveLastModified` theo chính sách cập nhật đầu ra.
-- Không coi `copy` là công cụ mirror; xử lý file dư ở đích bằng một bước đồng bộ riêng khi cần.
-- Giữ `failonerror` bật khi copy là điều kiện bắt buộc để build thành công.
+- Use `file` + `tofile` for a single source file with a specific destination name; use `todir` with FileSet/ResourceCollection for multiple files.
+- Set the FileSet `dir` explicitly and write include/exclude rules as paths relative to that directory.
+- Keep the default directory structure unless there is an explicit requirement to flatten or rename.
+- Separate source collections by purpose—such as `main.resources`, `generated.resources`, `release.resources`—for clarity and reuse.
+- Check for destination name collisions when copying multiple sources or enabling flatten.
+- Use `filterset` only for text content; leave binary content untouched.
+- Choose `overwrite` and `preserveLastModified` according to your output update policy.
+- Do not treat `copy` as a mirroring tool; handle stale destination files with a separate synchronization step when needed.
+- Keep `failonerror` enabled when copying is required for a successful build.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1.** Muốn copy tất cả file XML từ `src/data` vào `build/data` và giữ cấu trúc thư mục con, hãy viết task như thế nào?
+**Exercise 1.** How do you write a task to copy all XML files from `src/data` to `build/data` while preserving subdirectory structure?
 
-**Đáp án:**
+**Answer:**
 
 ```xml
 <copy todir="build/data">
@@ -364,23 +364,22 @@ Trong ví dụ, bước copy đầu tiên giữ cấu trúc thư mục tương �
 </copy>
 ```
 
-**Bài 2.** `flatten="true"` có tác dụng gì và rủi ro chính là gì?
+**Exercise 2.** What does `flatten="true"` do and what is its main risk?
 
-**Đáp án:** Nó bỏ các thư mục tương đối, đưa file về trực tiếp dưới thư mục đích. Các file cùng tên từ nhiều thư mục nguồn có thể ghi đè nhau.
+**Answer:** It strips relative directories, placing files directly under the destination directory. Files with the same name from different source directories may overwrite one another.
 
-**Bài 3.** Khi nào dùng `file`/`tofile`, khi nào dùng `todir`?
+**Exercise 3.** When do you use `file`/`tofile`, and when do you use `todir`?
 
-**Đáp án:** Dùng `file` và `tofile` để copy một file đến một đường dẫn/tên đích cụ thể. Dùng `todir` khi copy một hoặc nhiều ResourceCollection vào thư mục đích.
+**Answer:** Use `file` and `tofile` to copy a single file to a specific destination path/name. Use `todir` when copying one or more ResourceCollections into a destination directory.
 
-**Bài 4.** Vì sao không nên áp dụng filterset cho JAR hoặc ảnh?
+**Exercise 4.** Why should you not apply a filterset to JARs or images?
 
-**Đáp án:** Filter thay thế token trong nội dung byte của file. Dữ liệu nhị phân không phải văn bản token và có thể bị thay đổi làm hỏng định dạng.
+**Answer:** Filters replace tokens within the file's byte content. Binary data does not consist of token text and can be altered in ways that corrupt the format.
 
-**Bài 5.** Sau khi copy, một file cũ vẫn tồn tại ở thư mục đích dù đã bị xóa khỏi nguồn. Vì sao?
+**Exercise 5.** After copying, an old file still exists in the destination directory even though it was deleted from the source. Why?
 
-**Đáp án:** `copy` không xóa file đích không còn trong tập nguồn. Cần dùng một bước đồng bộ/mirror có chính sách xóa phần dư nếu đó là yêu cầu.
+**Answer:** `copy` does not delete destination files that are no longer in the source set. Use a sync/mirror step with a surplus-deletion policy if that is required.
 
-## Kết luận
+## Conclusion
 
-Task `copy` kết hợp với `FileSet` và ResourceCollection tạo nên cách sao chép tài nguyên linh hoạt trong Apache Ant. FileSet chọn nguồn bằng thư mục gốc và pattern; ResourceCollection có thể gom nhiều tập; `copy` quyết định nơi ghi, cấu trúc đường dẫn, overwrite, timestamp và filtering. Khi kiểm soát được đường dẫn tương đối, va chạm tên, loại nội dung và chính sách cập nhật, quy trình sao chép sẽ ổn định giữa máy phát triển và CI.
-
+The `copy` task combined with `FileSet` and ResourceCollection forms a flexible way to copy resources in Apache Ant. FileSet selects sources via a root directory and patterns; ResourceCollections can group multiple sets; `copy` determines where to write, path structure, overwrite behavior, timestamps, and filtering. When you control relative paths, name collisions, content types, and update policies, the copy workflow remains reliable across developer machines and CI.

@@ -1,117 +1,117 @@
-# Debit authorization — Ủy quyền ghi nợ
+# Debit authorization
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Debit authorization là quyết định cho phép một chủ thể thực hiện một lần ghi nợ trên một nguồn tiền cụ thể, với nội dung và điều kiện đã xác định. Trong bảo mật logic nghiệp vụ, câu hỏi cần trả lời là: **ai được phép làm giảm số dư nào, để thanh toán việc gì, bao nhiêu tiền, cho ai, vào thời điểm nào và tối đa bao nhiêu lần?**
+Debit authorization is the decision permitting a principal to perform a single debit against a specific funding source, with defined contents and conditions. In business logic security, the question to answer is: **who is allowed to reduce which balance, to pay for what, for how much, to whom, at what time, and at most how many times?**
 
-Bài học thuộc chương **Monetary Rules**, tập trung vào bảo vệ quy tắc ghi nợ trước việc đổi tài khoản nguồn, sửa giá, bỏ qua phê duyệt, dùng lại quyền đã cấp và gửi nhiều yêu cầu đồng thời. Phạm vi là logic phía máy chủ của ví hoặc tài khoản thanh toán nội bộ; đây không phải tài liệu về cơ chế ủy quyền của một mạng thẻ cụ thể.
+This lesson belongs to the **Monetary Rules** chapter, focusing on protecting debit rules against source-account swapping, price tampering, approval bypass, reuse of granted authorizations, and concurrent requests. The scope is server-side logic for internal wallets or payment accounts; this is not a specification of a particular card network's authorization protocol.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết business invariants cho một lệnh ghi nợ.
-- Phân biệt xác thực, quyền theo đối tượng, phê duyệt giao dịch và bảo đảm số dư.
-- Thiết kế trạng thái của giao dịch và quyền ghi nợ dùng một lần.
-- Kết hợp transaction, kiểm soát đồng thời và idempotency để giữ đúng bất biến tiền tệ.
-- Đặc tả các phép thử tấn công logic bằng kết quả quan sát được trong dữ liệu.
+- Write business invariants for a debit command.
+- Distinguish authentication, object authorization, transaction approval, and balance guarantees.
+- Design transaction states and single-use debit authorizations.
+- Combine transactions, concurrency control, and idempotency to preserve monetary invariants.
+- Specify logic abuse test cases using observable data outcomes.
 
-## 2. Đăng nhập thành công chưa đủ để trừ tiền
+## 2. Successful login is not enough to debit funds
 
-Giả sử Lan có ví `W-LAN`, số dư 1.000.000 VND. Một đơn hàng cần thanh toán 175.000 VND và phí 5.000 VND. Tổng số tiền bị trừ là 180.000 VND.
+Suppose Lan has wallet `W-LAN`, with a balance of 1,000,000 VND. An order requires paying 175,000 VND plus a 5,000 VND fee. The total amount to debit is 180,000 VND.
 
-Một người dùng đã đăng nhập có thể gọi được endpoint thanh toán nhưng vẫn không được phép dùng mọi ví, mọi đơn hàng hoặc mọi mức giá. Ngay cả Lan cũng không được phép dùng phê duyệt 180.000 VND để trả một đơn hàng khác trị giá 800.000 VND.
+An authenticated user can call the payment endpoint, yet still must not be allowed to use any wallet, any order, or any price. Even Lan must not be allowed to reuse a 180,000 VND approval to pay for a different order worth 800,000 VND.
 
-| Lớp kiểm soát | Câu hỏi cần trả lời | Ví dụ điều kiện |
+| Control layer | Question to answer | Example condition |
 | --- | --- | --- |
-| Authentication | Máy chủ đang làm việc với ai? | Phiên của Lan còn hiệu lực |
-| Object authorization | Chủ thể có quyền trên đối tượng này không? | Lan được phép ghi nợ `W-LAN` trong đúng tenant |
-| Transaction approval | Chủ thể đã đồng ý nội dung nào? | Đơn hàng, người nhận và tổng tiền đã được xác nhận |
-| Monetary rules | Lệnh có hợp lệ về tiền không? | Đúng tiền tệ, số tiền dương, không vượt số dư khả dụng và hạn mức |
-| Execution control | Lệnh có được thực hiện đúng một lần không? | Quyền chưa dùng; chưa có posting cho giao dịch này |
+| Authentication | Who is the server talking to? | Lan's session is valid |
+| Object authorization | Does the principal have rights on this object? | Lan is allowed to debit `W-LAN` within the right tenant |
+| Transaction approval | What contents did the principal agree to? | Order, recipient, and total amount were confirmed |
+| Monetary rules | Is the command monetarily valid? | Correct currency, positive amount, within available balance and limits |
+| Execution control | Is the command executed exactly once? | Authorization unused; no posting exists for this transaction yet |
 
-Một access token có scope `payments:write` chỉ giải quyết một phần quyền truy cập. Nó không chứng minh chủ thể sở hữu ví được chỉ định, không chứng minh giá do máy chủ tính và không ngăn hai yêu cầu cùng chi tiêu một số dư.
+An access token with scope `payments:write` only solves part of access control. It does not prove the principal owns the specified wallet, does not prove the price was calculated by the server, and does not stop two requests from spending the same balance.
 
-OWASP khuyến nghị thực thi ủy quyền giao dịch ở máy chủ và có bước kiểm tra cuối trước khi thực hiện giao dịch. Các khuyến nghị này giúp xác định nơi đặt hàng rào kiểm soát; thiết kế ví trong bài là ví dụ cụ thể để áp dụng chúng. Xem [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends enforcing transaction authorization on the server and performing a final check right before executing the transaction. These recommendations help place control barriers; the wallet design in this lesson is a concrete example of applying them. See [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 3. Phân biệt quyền ghi nợ, giữ tiền và hạch toán
+## 3. Distinguishing debit authorization, hold, and posting
 
-Trong bài này, **quyền ghi nợ** là bằng chứng nghiệp vụ cho phép thực hiện một lệnh đã định danh. **Hold** là việc giữ một phần tiền, làm giảm số dư khả dụng. **Posting** là việc ghi nhận biến động tiền đã được thực hiện vào sổ cái.
+In this lesson, a **debit authorization** is business evidence permitting execution of an identified command. A **hold** is reserving a portion of funds, reducing the available balance. A **posting** is recording an executed monetary movement into the ledger.
 
-Với ví trả trước không cho phép thấu chi, đặt:
+For a prepaid wallet without overdrafts, let:
 
 ```text
-B = số dư đã hạch toán của ví
-H = tổng tiền đang được giữ có hiệu lực
-A = số dư khả dụng = B - H
-D = tiền hàng + phí phải trừ
+B = posted balance of the wallet
+H = total funds currently under active holds
+A = available balance = B - H
+D = item amount + fee to be debited
 
 B >= 0
 0 <= H <= B
 D > 0
 ```
 
-Quyền ghi nợ có thể tồn tại mà chưa có hold. Vì thế, phê duyệt thành công lúc 10:00 không bảo đảm còn đủ tiền lúc 10:05.
+A debit authorization can exist without a hold yet. Therefore, an approval succeeding at 10:00 does not guarantee sufficient funds remain at 10:05.
 
-| Thao tác | Thay đổi B | Thay đổi H | Điều kiện chính |
+| Operation | Change to B | Change to H | Key condition |
 | --- | --- | --- | --- |
-| Ghi nợ trực tiếp D | `B := B - D` | Không đổi | `B - H >= D` |
-| Tạo hold D | Không đổi | `H := H + D` | `B - H >= D` |
-| Capture đầy đủ hold D | `B := B - D` | `H := H - D` | Hold đúng giao dịch, còn hiệu lực, chưa capture |
-| Release đầy đủ hold D | Không đổi | `H := H - D` | Hold còn hiệu lực, chưa capture hoặc release |
+| Direct debit D | `B := B - D` | Unchanged | `B - H >= D` |
+| Create hold D | Unchanged | `H := H + D` | `B - H >= D` |
+| Full capture of hold D | `B := B - D` | `H := H - D` | Hold matches transaction, active, uncaptured |
+| Full release of hold D | Unchanged | `H := H - D` | Hold active, not captured or released |
 
-Nếu đã giữ 180.000 VND cho giao dịch đang capture, không áp dụng lại điều kiện `A >= 180.000` như thể đây là khoản chi mới. Tiền đó đã được đưa vào H. Thay vào đó, kiểm tra chính hold tương ứng rồi giảm B và H trong cùng transaction.
+If 180,000 VND was already held for the transaction being captured, do not re-apply the condition `A >= 180,000` as though it were a new spend. Those funds are already included in H. Instead, verify the corresponding hold itself and then reduce B and H in the same transaction.
 
-Bài học triển khai luồng **ghi nợ trực tiếp**. Luồng hold/capture cần thêm định danh hold, phần tiền còn lại và các bất biến riêng nếu cho phép capture từng phần. Với tài khoản tín dụng hoặc đa tiền tệ, phải định nghĩa lại số dư khả dụng theo sản phẩm; không áp dụng máy móc công thức ví trả trước.
+This lesson implements the **direct debit** flow. A hold/capture flow requires an additional hold identifier, remaining amount, and dedicated invariants if partial captures are permitted. For credit or multi-currency accounts, available balance must be redefined per product; do not mechanically apply the prepaid wallet formula.
 
-## 4. Viết bất biến trước khi viết endpoint
+## 4. Writing invariants before writing endpoints
 
 ```text
 allowDebit(actor, intent, account, grant, now) =
-    actor được phép ghi nợ account trong tenant hiện tại
-    AND intent thuộc đúng phạm vi nghiệp vụ của actor
-    AND account đang cho phép ghi nợ
-    AND grant được cấp cho actor hoặc cơ chế đại diện hợp lệ
-    AND grant khớp đầy đủ nội dung intent hiện tại
-    AND grant có trạng thái AUTHORIZED và chưa hết hạn
-    AND intent đang ở trạng thái có thể thanh toán
-    AND currency của intent khớp currency của account
-    AND D hợp lệ và được máy chủ xác định
-    AND số dư khả dụng hiện tại đủ cho D
-    AND hạn mức hiện tại cho phép D
-    AND chưa có posting cho cùng nghiệp vụ thanh toán
+    actor is allowed to debit account in the current tenant
+    AND intent belongs to actor's valid business scope
+    AND account currently allows debits
+    AND grant was issued to actor or a valid delegation mechanism
+    AND grant matches the full contents of the current intent
+    AND grant has status AUTHORIZED and is not expired
+    AND intent is in a payable state
+    AND intent's currency matches account's currency
+    AND D is valid and determined by the server
+    AND current available balance is sufficient for D
+    AND current limits allow D
+    AND no posting exists yet for the same payment business operation
 ```
 
-Tất cả điều kiện cần được kiểm tra ở nơi thực hiện ghi nợ. Kiểm tra sớm ở API có ích cho trải nghiệm và giảm tải nhưng không thay thế kiểm tra trên trạng thái dùng để commit.
+All conditions must be checked where the debit is actually executed. Early checks at the API layer help UX and reduce load, but do not replace checking against the state used to commit.
 
-| Mã | Bất biến | Cách bảo vệ dự kiến |
+| ID | Invariant | Intended protection |
 | --- | --- | --- |
-| I1 | Không ghi nợ ví ngoài quyền của chủ thể | Kiểm tra tenant, quan hệ và quyền trên tài khoản thực tế |
-| I2 | D dương, đúng đơn vị và không tràn số | Kiểu tiền chuẩn hóa, giới hạn giá trị, cộng có kiểm tra |
-| I3 | Nội dung thực hiện khớp nội dung đã duyệt | Intent bất biến hoặc version; grant gắn với nội dung tương ứng |
-| I4 | Một grant dùng một lần | Chuyển trạng thái có điều kiện trong transaction |
-| I5 | Ví trả trước không âm số dư khả dụng | Khóa hoặc cập nhật số dư có điều kiện |
-| I6 | Một payment intent chỉ có một posting ghi nợ | Ràng buộc duy nhất theo nghiệp vụ |
-| I7 | Không có tiền đã trừ mà thiếu chứng từ | Commit số dư, sổ cái và trạng thái cùng nhau |
-| I8 | Không vượt hạn mức do yêu cầu đồng thời | Cập nhật bộ đếm hạn mức có điều kiện trong transaction |
-| I9 | Retry không tạo thêm biến động tiền | Idempotency bền vững kết hợp I4 và I6 |
+| I1 | Never debit a wallet outside the principal's authority | Verify tenant, relationship, and permissions on the actual account |
+| I2 | D is positive, properly scaled, and does not overflow | Standardized money type, value bounds, checked arithmetic |
+| I3 | Executed contents match approved contents | Immutable intent or version; grant bound to corresponding contents |
+| I4 | A grant is single-use | Conditional state transition inside the transaction |
+| I5 | Prepaid wallet available balance never goes negative | Locking or conditional balance update |
+| I6 | One payment intent has at most one debit posting | Business-level unique constraint |
+| I7 | No funds debited without accounting evidence | Commit balance, ledger, and state together |
+| I8 | Do not exceed limits due to concurrent requests | Conditional limit counter update inside the transaction |
+| I9 | Retries create no additional monetary movements | Durable idempotency combined with I4 and I6 |
 
-Không thay toàn bộ bảng bằng `if (balance >= amount)`. Có đủ tiền không làm cho một giao dịch trái quyền trở thành hợp lệ.
+Do not replace the entire table with `if (balance >= amount)`. Having sufficient money does not make an unauthorized transaction valid.
 
-## 5. Xác định dữ liệu nào đáng tin
+## 5. Identifying which data is trustworthy
 
-Máy khách gửi **ý định**. Máy chủ quyết định dữ liệu có thẩm quyền và tự xây dựng lệnh ghi nợ.
+The client sends an **intent**. The server decides authoritative data and constructs the debit command itself.
 
-| Dữ liệu | Nguồn có thẩm quyền | Lỗi cần tránh |
+| Data | Authoritative source | Pitfall to avoid |
 | --- | --- | --- |
-| Actor, danh tính workload | Ngữ cảnh xác thực đã được xác minh | Tin `userId` trong body |
-| Tenant hoạt động | Ngữ cảnh phiên cộng kiểm tra thành viên/quyền | Tin riêng header `X-Tenant-Id` |
-| Quyền ghi nợ ví | Quan hệ sở hữu hoặc ủy quyền phía máy chủ | Chỉ kiểm tra role `USER` |
-| Giá, giảm giá, thuế, phí | Đơn hàng hoặc báo giá do máy chủ quản lý | Dùng `totalAmount` từ trình duyệt làm giá cuối |
-| Người nhận | Bản ghi người nhận, người bán hoặc intent đã xác minh | Cho đổi tài khoản nhận sau phê duyệt |
-| Trạng thái phê duyệt | Grant và workflow ở máy chủ | Tin `approved: true`, `skipApproval: true` |
-| Số dư và tiền giữ | Dữ liệu giao dịch có thẩm quyền | Dùng cache hoặc read replica trễ để quyết định ghi nợ |
-| Thời gian và hạn mức | Đồng hồ, chính sách và bộ đếm của hệ thống | Dùng ngày hoặc timezone tùy chọn từ client |
+| Actor, workload identity | Verified authentication context | Trusting `userId` in request body |
+| Operating tenant | Session context plus membership/permission check | Trusting `X-Tenant-Id` header alone |
+| Wallet debit permission | Server-side ownership or delegation relationship | Checking only role `USER` |
+| Price, discount, tax, fee | Server-managed order or quote | Using browser-supplied `totalAmount` as final price |
+| Recipient | Verified recipient, merchant, or intent record | Allowing recipient changes after approval |
+| Approval status | Server-side grant and workflow | Trusting `approved: true`, `skipApproval: true` |
+| Balance and holds | Authoritative transactional data | Using cache or lagging read replica to authorize debits |
+| Time and limits | System clock, policy, and counters | Using arbitrary client-supplied date or timezone |
 
-Ví dụ request thực hiện thanh toán:
+Example payment execution request:
 
 ```http
 POST /payment-intents/pi-017/execute
@@ -124,13 +124,13 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ tải `pi-017`, lấy ví nguồn, người nhận, tiền hàng, phí và tiền tệ từ intent. Việc client biết `pi-017` hoặc `da-081` không cấp quyền sử dụng chúng. ID khó đoán giúp giảm khả năng dò tìm nhưng không thay thế kiểm tra quyền theo đối tượng.
+The server loads `pi-017` and takes the source wallet, recipient, principal amount, fee, and currency from the intent. The client knowing `pi-017` or `da-081` grants no permission to use them. Hard-to-guess IDs reduce enumeration risk, but do not replace object-level authorization checks.
 
-Với luồng chuyển tiền tự nhập số tiền, client có thể đề xuất số tiền khi tạo intent. Máy chủ phải kiểm tra và lưu số tiền đó, sau đó phê duyệt chính intent đã lưu. Luồng execute không được thay nội dung bằng tham số mới do client gửi.
+For flows where the user enters a transfer amount, the client can propose the amount when creating the intent. The server must validate and store that amount, then approve the stored intent itself. The execute flow must not replace its contents with new client-supplied parameters.
 
-## 6. Gắn phê duyệt với nội dung giao dịch
+## 6. Binding approval to transaction contents
 
-Một grant dùng một lần có thể lưu các trường sau. Đây là mô hình logic minh họa, không phải schema đầy đủ cho mọi sản phẩm.
+A single-use grant can store the following fields. This is an illustrative logical model, not a complete schema for every product.
 
 ```text
 debit_authorization
@@ -154,57 +154,57 @@ debit_authorization
   consumed_by_posting_id
 ```
 
-- `intent_version` nhận diện phiên bản nội dung đã được duyệt.
-- `purpose` phân biệt trả đơn hàng với chuyển tiền hoặc thao tác khác.
-- `policy_version` hỗ trợ truy vết; máy chủ vẫn phải áp dụng chính sách hiện hành hoặc quy tắc chuyển tiếp đã định nghĩa.
-- `account_auth_epoch` là ví dụ một số phiên bản dùng để vô hiệu hóa quyền cũ khi thay đổi ủy quyền hoặc khóa tài khoản. Thay đổi epoch và execute phải phối hợp trên cùng nguồn dữ liệu có thẩm quyền.
-- `consumed_by_posting_id` nối bằng chứng phê duyệt với kết quả thực hiện.
+- `intent_version` identifies the approved version of the contents.
+- `purpose` distinguishes order payments from transfers or other operations.
+- `policy_version` aids traceability; the server must still apply the current policy or defined transition rules.
+- `account_auth_epoch` is an example version number used to invalidate old grants when delegations change or an account is frozen. Epoch changes and execution must coordinate on the same authoritative data source.
+- `consumed_by_posting_id` links the approval evidence to the execution outcome.
 
-Ví dụ grant `da-081` cho phép Lan dùng `W-LAN` để trả `pi-017`, phiên bản 3, cho người bán `M-009`, tổng 180.000 VND, trước thời điểm hết hạn. Nó không cho phép đổi sang ví doanh nghiệp hoặc trả thêm một đơn hàng cùng người bán.
+For example, grant `da-081` authorizes Lan to use `W-LAN` to pay `pi-017`, version 3, to merchant `M-009`, totaling 180,000 VND, before expiration. It does not allow switching to a corporate wallet or paying another order for the same merchant.
 
-Nếu dùng fingerprint, hãy tính từ biểu diễn chuẩn của toàn bộ trường có ý nghĩa: tenant, chủ thể được phép, tài khoản nguồn, người nhận, số tiền, tiền tệ, mục đích, ID và phiên bản intent. Không hash JSON tùy ý vì thứ tự trường và cách biểu diễn số có thể khác nhau.
+If a fingerprint is used, compute it from a canonical representation of all meaningful fields: tenant, authorized principal, source account, recipient, amount, currency, purpose, intent ID, and intent version. Do not hash arbitrary JSON, because field ordering and number formatting can vary.
 
-Fingerprint chỉ giúp so khớp nội dung. Một hash không có bí mật không phải bằng chứng ủy quyền. Token được ký cũng không tự ngăn replay: máy chủ vẫn cần trạng thái dùng một lần và cơ chế thu hồi nếu nghiệp vụ yêu cầu.
+A fingerprint only helps match contents. A secretless hash is not proof of authorization. Nor does a signed token prevent replay on its own: the server still needs single-use state and a revocation mechanism if business rules require it.
 
-Nếu tiền hàng, phí, người nhận hoặc tỷ giá được duyệt thay đổi, tạo phiên bản intent mới và phê duyệt lại theo chính sách. Không âm thầm ghi nợ tổng tiền khác với nội dung đã được chấp thuận. Thiết kế cho phép “tối đa X” phải mô hình hóa trần tiền, phạm vi người nhận, thời hạn và cách tiêu thụ hạn mức; đó là hợp đồng khác với grant dùng đúng một lần ở bài này.
+If item amount, fee, recipient, or approved exchange rate changes, create a new intent version and re-approve per policy. Never silently debit a different total than what was approved. Designs allowing "up to X" must model an amount cap, recipient scope, validity window, and limit consumption; that is a different contract from the exact single-use grant in this lesson.
 
-### Phê duyệt tăng cường và phê duyệt nhiều người
+### Step-up approval and multi-party approval
 
-Khi chính sách yêu cầu xác minh bổ sung, kết quả xác minh phải gắn với challenge của intent tương ứng. Cờ chung như `session.otpVerified = true` có thể bị dùng để thực hiện giao dịch khác trong cùng phiên.
+When policy requires additional verification, the verification outcome must be bound to the corresponding intent's challenge. A generic flag like `session.otpVerified = true` could be reused to execute a different transaction in the same session.
 
-Với quy tắc người lập và người duyệt phải khác nhau, kiểm tra `maker_id != approver_id` theo danh tính có thẩm quyền. Đổi tài khoản hiển thị hoặc thêm role vào request không được thay đổi điều kiện này. Mọi người duyệt phải duyệt cùng phiên bản nội dung; không cộng phê duyệt của phiên bản cũ vào phiên bản mới.
+When maker and approver must be distinct, check `maker_id != approver_id` using authoritative identities. Changing display names or adding roles in the request must not alter this check. All approvers must approve the same content version; do not carry approvals from an older version onto a new version.
 
-## 7. State machine phải được thực thi ở máy chủ
+## 7. State machines must be enforced on the server
 
-Có hai vòng đời liên quan nhưng không đồng nhất: payment intent và grant.
+There are two related but distinct lifecycles: the payment intent and the grant.
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> AWAITING_APPROVAL: Máy chủ chốt nội dung
-    AWAITING_APPROVAL --> AUTHORIZED: Đủ điều kiện phê duyệt
-    AWAITING_APPROVAL --> CANCELLED: Hủy
-    AUTHORIZED --> POSTED: Ghi nợ và commit
-    AUTHORIZED --> CANCELLED: Hủy trước khi ghi nợ
-    AUTHORIZED --> EXPIRED: Quá hạn thực hiện
+    DRAFT --> AWAITING_APPROVAL: Server locks in contents
+    AWAITING_APPROVAL --> AUTHORIZED: Approval conditions met
+    AWAITING_APPROVAL --> CANCELLED: Cancel
+    AUTHORIZED --> POSTED: Debit and commit
+    AUTHORIZED --> CANCELLED: Cancel before debit
+    AUTHORIZED --> EXPIRED: Execution deadline passed
     POSTED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Trong sơ đồ, `AUTHORIZED` là trạng thái intent đã có grant hợp lệ, chưa phải đã giữ tiền. Khi chuyển intent sang `POSTED`, grant chuyển từ `AUTHORIZED` sang `CONSUMED` trong cùng transaction.
+In this diagram, `AUTHORIZED` means the intent has a valid grant, not that funds are held yet. When transitioning the intent to `POSTED`, the grant transitions from `AUTHORIZED` to `CONSUMED` in the same transaction.
 
-Các cạnh như `DRAFT -> POSTED`, `CANCELLED -> POSTED` hoặc `POSTED -> AUTHORIZED` không tồn tại. Endpoint execute, tác vụ nền và công cụ vận hành đều phải tuân thủ các cạnh này.
+Transitions such as `DRAFT -> POSTED`, `CANCELLED -> POSTED`, or `POSTED -> AUTHORIZED` do not exist. Execute endpoints, background jobs, and operational tools must all adhere to these edges.
 
-Grant có thể quá hạn dù tác vụ dọn dẹp chưa đổi `status` thành `EXPIRED`. Execute phải kiểm tra cả trạng thái và `expires_at` theo thời điểm kiểm tra cuối ở máy chủ. Nếu phải chờ khóa, không dùng lại thời điểm lấy trước khi chờ. Với PostgreSQL, `CURRENT_TIMESTAMP` là thời điểm bắt đầu transaction; cần chọn nguồn thời gian phù hợp với quy tắc hết hạn. Xem [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+A grant may expire even if the cleanup job has not yet updated `status` to `EXPIRED`. Execute must check both status and `expires_at` against the server's final check time. If it had to wait for a lock, do not reuse a timestamp captured before waiting. In PostgreSQL, `CURRENT_TIMESTAMP` reflects transaction start time; choose a time source matching your expiration rule. See [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Một thiết kế khả thi định nghĩa hạn quyền là thời điểm chuyển grant sang `CONSUMED` tại hàng rào thực hiện. Nếu sản phẩm yêu cầu hoàn tất trước một hạn khác, cần mô hình hóa thêm hạn đó; không mô tả mọi hạn thời gian bằng một cột mơ hồ.
+One viable design defines the grant deadline as the moment the grant transitions to `CONSUMED` at the execution barrier. If the product requires completion before another deadline, model that deadline separately; do not represent every time constraint with one ambiguous column.
 
-Hủy và execute có thể đến đồng thời. Cả hai phải dùng cùng cơ chế khóa hoặc cập nhật có điều kiện để chỉ một chuyển trạng thái thắng. Nếu execute đã commit, yêu cầu hủy không được biến posting thành chưa từng xảy ra; dùng nghiệp vụ hoàn tiền hoặc bút toán đảo có quyền riêng.
+Cancel and execute can arrive concurrently. Both must use the same locking or conditional update mechanism so that only one state transition wins. If execute has already committed, a cancel request must not make the posting vanish; use a refund or reversal workflow with its own authorization.
 
-## 8. Tiền phải có kiểu và miền giá trị rõ ràng
+## 8. Money must have explicit types and value bounds
 
-Trong ví dụ VND này, hệ thống lưu số nguyên và quy ước `1 minor unit = 1 đồng`. Với tiền tệ khác, scale phải đến từ cấu hình tiền tệ được hỗ trợ, không lấy tùy ý từ request và không mặc định mọi tiền tệ đều có hai chữ số thập phân.
+In this VND example, the system stores integers with the convention `1 minor unit = 1 dong`. For other currencies, the scale must come from supported currency configuration, never taken arbitrarily from the request and never assuming every currency has two decimal places.
 
 ```java
 import java.util.Objects;
@@ -227,37 +227,37 @@ record DebitAmount(String currency, long principalMinor, long feeMinor) {
 }
 ```
 
-Đoạn Java chỉ kiểm tra cấu trúc tiền cho ví dụ; nó không cấp quyền ghi nợ và không xác minh nguồn giá. Ứng dụng còn phải giới hạn số tiền tối đa theo sản phẩm trước khi chạm cơ sở dữ liệu. Dữ liệu không biểu diễn được bằng `long` phải bị từ chối có kiểm soát khi phân tích request.
+The Java snippet only validates money structure for the example; it neither grants debit authority nor verifies the price source. The application must also enforce product maximum amount bounds before touching the database. Inputs that cannot be represented as `long` must be rejected cleanly during request parsing.
 
-Tránh `double` cho tính tiền và tránh tự ép số thập phân về số nguyên bằng cách cắt phần lẻ. Nếu cần tính thuế, phí hoặc tỷ giá bằng số thập phân, định nghĩa thứ tự tính và cách làm tròn, chốt kết quả chính xác rồi mới tạo nội dung phê duyệt.
+Avoid `double` for monetary calculations and avoid casting decimals to integers by truncating fractions. If taxes, fees, or exchange rates must be computed in decimals, define the calculation order and rounding mode, finalize exact results, and only then produce the approval contents.
 
-Số tiền âm là một lỗ hổng logic điển hình:
+Negative amounts are a classic logic vulnerability:
 
 ```text
 balance := balance - (-100000)
 ```
 
-Lệnh “ghi nợ” này lại tăng số dư. Điều kiện dương phải xuất hiện trong validation, domain rule và hàng rào cập nhật dữ liệu. Hoàn tiền phải có lệnh, quyền và chứng từ riêng; không đi qua endpoint ghi nợ bằng cách đổi dấu.
+This "debit" command instead increases the balance. Positivity constraints must appear in input validation, domain rules, and data update barriers. Refunds must have their own command, permissions, and records; never route them through a debit endpoint by flipping the sign.
 
-## 9. Chống chi tiêu vượt số dư khi có yêu cầu đồng thời
+## 9. Preventing overspending under concurrent requests
 
-Một transaction không tự làm cho chuỗi “đọc, kiểm tra, ghi” an toàn trước mọi tranh chấp.
+A transaction does not automatically make a "read, check, write" sequence safe under contention.
 
-Ví dụ sai với B = 100.000, H = 0 và hai lệnh độc lập cùng yêu cầu 80.000:
+Faulty example with B = 100,000, H = 0, and two independent commands each requesting 80,000:
 
 ```text
-T1 đọc khả dụng = 100.000
-T2 đọc khả dụng = 100.000
-T1 thấy đủ tiền
-T2 thấy đủ tiền
-T1 và T2 cùng ghi nhận thanh toán thành công
+T1 reads available = 100,000
+T2 reads available = 100,000
+T1 sees sufficient funds
+T2 sees sufficient funds
+T1 and T2 both record successful payment
 ```
 
-Nếu cập nhật bằng phép trừ trực tiếp, số dư có thể âm. Nếu lưu lại số dư đã tính trong bộ nhớ, có thể mất cập nhật: số dư trông còn 20.000 nhưng sổ cái đã ghi hai khoản chi tổng 160.000. Cả hai đều vi phạm nghiệp vụ.
+If updated via direct subtraction, the balance can go negative. If storing an in-memory computed balance, a lost update can happen: the balance appears to have 20,000 left, while the ledger recorded two debits totaling 160,000. Both violate business rules.
 
-### 9.1. Cập nhật số dư có điều kiện
+### 9.1. Conditional balance updates
 
-Schema tối thiểu cho projection số dư ví trả trước:
+Minimal schema for a prepaid wallet balance projection:
 
 ```sql
 CREATE TABLE wallet_balance (
@@ -273,7 +273,7 @@ CREATE TABLE wallet_balance (
 );
 ```
 
-Sau khi tải và kiểm tra quyền, grant, intent, dùng câu lệnh tham số hóa sau làm hàng rào số dư:
+After loading and checking permissions, grant, and intent, use the following parameterized statement as a balance barrier:
 
 ```sql
 UPDATE wallet_balance
@@ -288,27 +288,27 @@ WHERE tenant_id = :tenant_id
 RETURNING posted_minor, held_minor;
 ```
 
-Phải có đúng một dòng trả về mới được đi tiếp. Không có dòng trả về nghĩa là ít nhất một tiền điều kiện không còn đúng; không được tạo posting thành công. Các bước ghi còn lại phải ở trong transaction đó và lỗi ở bất kỳ bước nào phải rollback toàn bộ.
+Exactly one row must be returned to proceed. Zero rows returned means at least one precondition no longer holds; no successful posting may be created. Remaining write steps must run in the same transaction, and an error in any step must roll back the entire transaction.
 
-Ở PostgreSQL với Read Committed, một `UPDATE` cạnh tranh trên cùng dòng có thể phải chờ; điều kiện `WHERE` được đánh giá lại trên phiên bản dòng đã được cập nhật. Đây là cơ sở cho hàng rào số dư đơn dòng, không phải bảo đảm tự động cho điều kiện trên nhiều bảng. Xem [PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+In PostgreSQL under Read Committed, a concurrent `UPDATE` on the same row may wait; the `WHERE` condition is re-evaluated against the updated version of the row. This is the basis for a single-row balance barrier, not an automatic guarantee across multi-table conditions. See [PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Câu SQL không thay thế kiểm tra quyền theo đối tượng hay phê duyệt. `tenant_id` và `approved_auth_epoch` phải đến từ ngữ cảnh và grant đã xác minh.
+The SQL statement does not replace object-level authorization or approval checks. `tenant_id` and `approved_auth_epoch` must come from verified context and the grant.
 
-### 9.2. Khi cần khóa nhiều đối tượng
+### 9.2. When multiple objects must be locked
 
-Nếu quyết định phụ thuộc intent, grant, ví và hạn mức, có thể dùng khóa hàng để đọc và thay đổi chúng theo một giao thức thống nhất. `SELECT ... FOR UPDATE` khóa các hàng được chọn trước những thao tác ghi hoặc khóa xung đột; nó không chặn mọi phép đọc thông thường. Xem [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+When a decision depends on intent, grant, wallet, and limits, row locks can be used to read and mutate them under a unified protocol. `SELECT ... FOR UPDATE` locks selected rows against conflicting writes or locks; it does not block ordinary plain reads. See [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Một thứ tự khóa minh họa là: bản ghi idempotency, intent, grant, quan hệ quyền nếu cần, các tài khoản theo ID tăng dần, rồi bộ đếm hạn mức theo khóa tăng dần. Mọi đường ghi liên quan phải tuân thủ thứ tự đã chọn, kể cả hủy, thu hồi và tác vụ vận hành. Đây là lựa chọn thiết kế của ví dụ, không phải thứ tự bắt buộc cho mọi hệ thống.
+An illustrative lock order is: idempotency record, intent, grant, authorization relations if needed, accounts in ascending ID order, then limit counters in ascending key order. All related write paths must obey the chosen order, including cancellation, revocation, and operational tasks. This is an example design choice, not a mandatory order for all systems.
 
-Khóa ví không tự khóa bảng quyền hoặc bộ đếm hạn mức ở nơi khác. Nếu quyền có thể bị thu hồi đồng thời, luồng thu hồi và execute phải cùng khóa dữ liệu liên quan hoặc phối hợp qua phiên bản quyền được kiểm tra tại cập nhật. Đọc quyền cũ rồi bỏ qua thay đổi trong lúc chờ khóa vẫn để lại cửa sổ tranh chấp.
+Locking the wallet does not automatically lock permission tables or limit counters elsewhere. If permissions can be revoked concurrently, revocation and execution flows must lock the relevant records together or coordinate via a permission version checked at update time. Reading an old permission and ignoring changes while waiting on a lock still leaves a race window.
 
-Nếu dùng optimistic locking, cột version và phép cập nhật có điều kiện phải bao trùm trạng thái cần bảo vệ. Nếu dùng Serializable, xử lý retry cả transaction khi gặp serialization failure. Với deadlock hoặc lỗi có thể retry, chạy lại từ đầu bằng cùng định danh nghiệp vụ; không retry riêng bước trừ tiền sau khi bỏ qua các kiểm tra khác.
+If using optimistic locking, the version column and conditional update must cover the protected state. If using Serializable isolation, handle retrying the entire transaction on serialization failure. For deadlocks or retryable errors, restart from the beginning with the same business identifier; never retry only the debit step while skipping other checks.
 
-## 10. Hạn mức cũng là tài nguyên dùng chung
+## 10. Limits are also shared resources
 
-Giả sử hạn mức ngày còn 100.000 VND. Hai yêu cầu, mỗi yêu cầu 80.000 VND, dùng hai ví khác nhau của cùng khách hàng. Khóa từng ví không bảo vệ được hạn mức chung.
+Suppose a daily limit has 100,000 VND remaining. Two requests of 80,000 VND each use two different wallets belonging to the same customer. Locking each wallet separately does not protect the shared limit.
 
-Một bộ đếm có thể được định danh bằng `(tenant_id, subject_id, currency, period_id, rule_id)` và lưu `used_minor`, `limit_minor`. `period_id` do máy chủ xác định theo lịch nghiệp vụ đã chọn.
+A counter can be keyed by `(tenant_id, subject_id, currency, period_id, rule_id)` and store `used_minor`, `limit_minor`. `period_id` is determined by the server based on the chosen business schedule.
 
 ```sql
 UPDATE debit_limit_usage
@@ -324,21 +324,21 @@ WHERE tenant_id = :tenant_id
 RETURNING used_minor;
 ```
 
-Schema tương ứng phải bảo đảm `0 <= used_minor <= limit_minor`, có duy nhất một dòng cho khóa bộ đếm và giới hạn số nguyên phù hợp. Dòng bộ đếm phải tồn tại hoặc được tạo bằng cơ chế an toàn trước tranh chấp. Không coi “chưa có dòng” là không giới hạn.
+The corresponding schema must enforce `0 <= used_minor <= limit_minor`, a unique row per counter key, and appropriate integer bounds. Counter rows must exist or be created with a race-safe mechanism. Never treat "missing row" as unlimited.
 
-Điều kiện cuối tránh phải cộng trước khi kiểm tra tràn. Cập nhật bộ đếm, số dư và posting trong cùng transaction. Nếu kiểm tra số dư thất bại, lượng hạn mức vừa tiêu thụ phải rollback.
+The final predicate avoids adding before checking overflow. Update the counter, balance, and posting in the same transaction. If the balance check fails, the limit consumption just applied must roll back.
 
-Xác định rõ phí có tính vào hạn mức không, hold có chiếm hạn mức không, hoàn tiền có trả lại hạn mức không, và hạn mức áp dụng cho cá nhân, ví hay tenant. Bài này dùng tổng tiền bị trừ và hạn mức theo chủ thể. Không cộng trực tiếp các tiền tệ khác nhau; nếu có hạn mức quy đổi, phải quản lý tỷ giá và cách làm tròn như một phần chính sách.
+Clearly define whether fees count toward limits, whether holds consume limits, whether refunds restore limits, and whether limits apply per person, wallet, or tenant. This lesson uses total debited amount and per-subject limits. Never sum different currencies directly; if converted limits exist, exchange rates and rounding must be governed as part of policy.
 
-## 11. Idempotency và chống phát lại
+## 11. Idempotency and replay prevention
 
-**Idempotency** cho phép gửi lại cùng một lệnh mà không tạo thêm hiệu ứng. **Chống phát lại quyền** ngăn cùng một grant bị tiêu thụ cho nhiều lần ghi nợ. Cả hai đều cần thiết.
+**Idempotency** allows resending the same command without creating additional effects. **Authorization replay prevention** prevents the same grant from being consumed for multiple debits. Both are necessary.
 
-- Chỉ idempotency: kẻ tấn công đổi key có thể cố thực hiện lại cùng nghiệp vụ.
-- Chỉ grant dùng một lần: retry sau timeout có thể báo đã dùng mà không giúp client biết kết quả lần trước.
-- Kết hợp cả hai với ràng buộc nghiệp vụ: retry nhận kết quả đã commit, còn key mới cũng không tạo thêm posting.
+- Idempotency alone: an attacker changing the key can attempt to re-execute the same business operation.
+- Single-use grant alone: a retry after a timeout may report "already used" without telling the client the previous outcome.
+- Combining both with business constraints: retries receive the committed result, while a new key still creates no extra posting.
 
-### 11.1. Hợp đồng của idempotency key
+### 11.1. Idempotency key contract
 
 ```text
 scope = (tenant_id, authenticated_actor_id, operation, idempotency_key)
@@ -350,23 +350,23 @@ response_body_or_result_reference
 created_at
 ```
 
-Có ràng buộc duy nhất trên toàn bộ scope. Actor và tenant phải lấy từ danh tính đã xác minh. Fingerprint bao gồm các tham số có ý nghĩa như intent, authorization ID và operation; không đưa access token hoặc giá trị ngẫu nhiên không ảnh hưởng nội dung vào fingerprint.
+Enforce a unique constraint on the full scope. Actor and tenant must come from verified identity. The fingerprint includes meaningful parameters such as intent, authorization ID, and operation; do not include access tokens or random values that do not affect command contents.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Cùng scope, key và nội dung; đã commit | Trả kết quả đã lưu, không ghi nợ lại |
-| Cùng scope và key nhưng khác nội dung | Báo xung đột, không thực hiện nội dung mới |
-| Hai yêu cầu cùng scope và key đang chạy | Chỉ một yêu cầu sở hữu việc thực hiện; yêu cầu kia chờ hoặc nhận trạng thái đang xử lý theo hợp đồng API |
-| Khác key nhưng cùng intent | Không tạo posting thứ hai; xử lý theo kết quả nghiệp vụ đã có |
-| Người khác biết key | Không được đọc kết quả hoặc sử dụng quyền của chủ thể ban đầu |
+| Same scope, key, and payload; committed | Return stored result, do not debit again |
+| Same scope and key, different payload | Report conflict, do not execute new payload |
+| Two requests with same scope and key in flight | Only one owns execution; the other waits or receives in-progress status per API contract |
+| Different key, same intent | Do not create a second posting; resolve using existing business outcome |
+| Someone else knows the key | Cannot read results or use the original principal's authority |
 
-Phải xác thực và kiểm tra quyền xem đối tượng trước khi trả kết quả đã lưu. Cache response tra cứu toàn cục chỉ bằng key có thể làm lộ dữ liệu giao dịch.
+You must authenticate and verify object read permissions before returning a stored result. A response cache keyed globally by key alone can leak transaction data.
 
-Với retry của giao dịch đã commit, không bắt grant phải còn `AUTHORIZED` hoặc chưa hết hạn để trả kết quả cũ: grant chuyển `CONSUMED` là trạng thái đúng. Tuy nhiên, vẫn kiểm tra quyền truy cập kết quả hiện tại và so khớp lệnh. Nhánh trả kết quả cũ không thực hiện ghi nợ mới.
+For retries of an already-committed transaction, do not require the grant to still be `AUTHORIZED` or unexpired in order to return the old result: transitioning to `CONSUMED` is the expected state. However, still check current read access to the result and match the command. The replay branch must never execute a new debit.
 
-### 11.2. Ràng buộc duy nhất theo nghiệp vụ
+### 11.2. Business-level unique constraints
 
-Ví dụ áp dụng khi mỗi payment intent chỉ có một lần ghi nợ trực tiếp:
+Example applied when each payment intent has only one direct debit:
 
 ```sql
 CREATE UNIQUE INDEX uq_posting_debit_intent
@@ -376,13 +376,13 @@ CREATE UNIQUE INDEX uq_posting_debit_grant
 ON payment_posting (tenant_id, debit_authorization_id);
 ```
 
-Các cột trong hai chỉ mục phải là `NOT NULL`. Bảng `payment_posting` ở đây chỉ chứa posting thanh toán trực tiếp thuộc mô hình một lần; không áp dụng nguyên xi cho bảng chung có capture từng phần hoặc nhiều loại bút toán. Nếu cho phép nhiều lần thu, cần định danh mỗi lần và bảo vệ tổng số tiền được phép.
+Columns in both indexes must be `NOT NULL`. Here `payment_posting` holds only direct payment postings under the single-execution model; do not copy it verbatim for a shared table containing partial captures or multiple entry types. If multiple captures are permitted, identify each capture separately and enforce the total authorized amount.
 
-Hết thời gian lưu idempotency không được làm mất hàng rào chống ghi nợ lại cùng intent. Ràng buộc nghiệp vụ và lịch sử tiêu thụ quyền phải được bảo toàn theo vòng đời nghiệp vụ, kể cả khi lưu trữ dữ liệu cũ.
+Idempotency retention expiry must never remove the guard against re-debiting the same intent. Business constraints and authorization consumption history must be preserved for the business lifecycle, even when archiving old data.
 
-## 12. Ghép các hàng rào vào một transaction
+## 12. Combining barriers into one transaction
 
-Pseudocode mô tả ghi nợ trực tiếp khi dữ liệu quyết định nằm trong cùng cơ sở dữ liệu giao dịch. Tên hàm là các trách nhiệm cần triển khai, không phải thư viện có sẵn.
+Pseudocode describing a direct debit when decision data resides in the same transactional database. Function names denote responsibilities to implement, not a ready-made library.
 
 ```text
 executeDebit(authenticatedActor, intentId, authorizationId, key):
@@ -438,119 +438,119 @@ executeDebit(authenticatedActor, intentId, authorizationId, key):
     return committed result
 ```
 
-`claimIdempotencyScopeOrLoadExisting` cần ràng buộc duy nhất và insert/đọc có xử lý cạnh tranh. Không dùng “SELECT không thấy rồi INSERT” mà thiếu hàng rào ở cơ sở dữ liệu. Trong mô hình đồng bộ này, claim, kết quả và ghi nợ cùng transaction: chết trước commit thì toàn bộ rollback. Nếu commit `PROCESSING` ở transaction riêng, cần thêm lease, phục hồi và giao thức riêng.
+`claimIdempotencyScopeOrLoadExisting` requires a unique constraint and race-safe insert/read handling. Never use "SELECT not found then INSERT" without a database-level guard. In this synchronous model, claim, result, and debit share the same transaction: crashing before commit rolls everything back. If committing `PROCESSING` in a separate transaction, a dedicated lease, recovery, and protocol are required.
 
-`appendBalancedLedgerTransaction` tạo các bút toán đối ứng cân bằng theo tiền tệ. Ví dụ tiền hàng đi tới tài khoản phải trả người bán, phí đi tới tài khoản doanh thu phí, đồng thời giảm nghĩa vụ số dư ví khách hàng theo mô hình kế toán đã chọn. Chỉ một dòng giảm balance không phải sổ cái đầy đủ.
+`appendBalancedLedgerTransaction` creates balanced offsetting entries per currency. For example, item principal goes to merchant payable, fees go to fee revenue, while reducing the customer wallet balance liability under the chosen accounting model. A single row reducing balance is not a complete ledger.
 
-Schema cần khóa ngoại hoặc kiểm tra tương đương để không gắn posting/grant với intent thuộc tenant khác. Quyền ghi trực tiếp vào bảng tiền phải được giới hạn; một đường cập nhật vận hành bỏ qua domain rules có thể phá các bất biến.
+The schema needs foreign keys or equivalent checks so a posting/grant cannot attach to an intent from another tenant. Direct write privileges on money tables must be restricted; an operational update path that bypasses domain rules can break invariants.
 
-Bất kỳ kiểm tra, cập nhật, ghi ledger, ghi outbox hoặc lưu kết quả nào thất bại đều phải rollback cả transaction. Chỉ trả thành công sau commit. Không commit số dư ở transaction thứ nhất rồi lưu grant hoặc ledger ở transaction thứ hai.
+Failure in any check, update, ledger write, outbox write, or result save must roll back the entire transaction. Return success only after commit. Never commit the balance in a first transaction and save the grant or ledger in a second transaction.
 
-Quyết định từ dịch vụ ngoài, như đánh giá rủi ro, cần bằng chứng gắn với phiên bản intent và thời hạn rõ ràng để kiểm tra khi thực hiện. Kết quả cache “đã cho phép” không tự thay thế chính sách mới hoặc phiên bản giao dịch mới.
+Decisions from external services, such as risk scoring, need evidence bound to the intent version and an explicit expiration to verify at execution time. A cached "allowed" result does not automatically carry over to a new policy or a new transaction version.
 
-## 13. Timeout và tác động ngoài cơ sở dữ liệu
+## 13. Timeouts and effects outside the database
 
-Máy chủ có thể commit thành công nhưng mất kết nối trước khi client nhận response. Client gửi lại cùng key phải nhận kết quả đã commit và cùng posting, thay vì bị trừ thêm tiền.
+The server can commit successfully and lose connection before the client receives the response. A client resending the same key must receive the committed result and the same posting, rather than being debited again.
 
-| Điểm lỗi | Dữ liệu cần có | Cách xử lý |
+| Failure point | Required data | Handling |
 | --- | --- | --- |
-| Trước commit | Không có hiệu ứng tiền được commit một phần | Rollback và retry cả lệnh |
-| Sau commit, trước response | Posting và kết quả idempotency | Retry trả kết quả cũ |
-| Sau commit, chưa gửi sự kiện | Outbox chưa xử lý | Worker tiếp tục phát sự kiện |
-| Phát sự kiện rồi chết trước khi đánh dấu | Sự kiện có thể được gửi lại | Consumer khử trùng theo event ID hoặc posting ID |
-| Timeout gọi cổng thanh toán ngoài hệ thống | Kết quả bên ngoài có thể chưa biết | Giữ trạng thái chờ đối soát, tra cứu bằng định danh ổn định |
+| Before commit | No monetary effect partially committed | Roll back and retry the whole command |
+| After commit, before response | Posting and idempotency result | Retry returns stored result |
+| After commit, before event published | Unprocessed outbox entry | Worker continues publishing event |
+| Event published, crashed before marking sent | Event may be redelivered | Consumer deduplicates by event ID or posting ID |
+| Timeout calling external payment gateway | External outcome may be unknown | Keep pending reconciliation state, query via stable identifier |
 
-Không giữ transaction mở trong lúc chờ người dùng xác nhận hoặc chờ mạng thanh toán phản hồi lâu. Outbox được ghi cùng posting phù hợp với tác vụ hậu xử lý.
+Never hold a database transaction open while waiting for user confirmation or slow payment network responses. An outbox written together with the posting suits post-commit tasks.
 
-Outbox không biến lệnh gọi mạng thành “đúng một lần” trên toàn hệ thống. Nếu bên ngoài đã nhận lệnh nhưng mất phản hồi, dùng idempotency của nhà cung cấp hoặc tra cứu/đối soát bằng cùng định danh. Không tạo giao dịch kinh tế mới chỉ vì request trước timeout.
+An outbox does not make network calls "exactly once" system-wide. If the external party already accepted the command but the response was lost, use provider idempotency or query/reconcile using the same identifier. Never create a new economic transaction simply because the previous request timed out.
 
-Luồng chờ bên ngoài có thể cần state machine khác gồm hold và trạng thái chờ xác nhận. Không thêm cuộc gọi cổng thanh toán vào giữa pseudocode rồi cho rằng rollback cục bộ sẽ hoàn tác được bên ngoài.
+Flows waiting on external parties may require a different state machine involving holds and pending-confirmation states. Never drop a payment gateway call into the middle of the pseudocode above and assume local rollback will undo external side effects.
 
-## 14. Các kiểu tấn công và hàng rào tương ứng
+## 14. Attack patterns and corresponding barriers
 
-| Thao tác của kẻ tấn công | Lỗi thiết kế | Hàng rào cần có |
+| Attacker action | Design flaw | Required barrier |
 | --- | --- | --- |
-| Đổi ví nguồn sang ví người khác | Chỉ kiểm tra đăng nhập hoặc role | Quyền theo đối tượng và tenant |
-| Sửa giá 175.000 thành 1 | Tin tổng tiền từ client | Giá và phí có thẩm quyền ở máy chủ |
-| Duyệt xong rồi đổi người nhận | Grant không ràng buộc nội dung | So khớp phiên bản intent và người nhận |
-| Gửi thẳng execute khi chưa duyệt | Tin thứ tự màn hình | State machine và kiểm tra grant khi thực hiện |
-| Gửi phí âm hoặc số tiền quá lớn | Validation thiếu miền giá trị | Tiền dương, phí không âm, kiểm tra tràn |
-| Dùng lại grant bằng key mới | Chỉ chống trùng theo key | Grant dùng một lần và unique theo intent |
-| Gửi song song các lệnh độc lập | Kiểm tra số dư ngoài vùng bảo vệ | Cập nhật có điều kiện hoặc khóa đúng phạm vi |
-| Chia khoản chi qua nhiều ví | Hạn mức chỉ khóa theo ví | Bộ đếm dùng chung theo chủ thể |
-| Thu hồi quyền khi execute chờ | Quyền chỉ được kiểm tra sớm | Phối hợp khóa hoặc version tại hàng rào cuối |
-| Hủy và execute đồng thời | Chuyển trạng thái không cạnh tranh an toàn | Chỉ một cạnh trạng thái có thể commit |
-| Lạm dụng API vận hành nội bộ | Tin mạng nội bộ là đủ | Danh tính workload, quyền nghiệp vụ, kiểm toán |
+| Switch source wallet to someone else's | Only checking login or role | Object-level and tenant authorization |
+| Change price 175,000 to 1 | Trusting total amount from client | Server-authoritative price and fees |
+| Approve then change recipient | Grant not bound to contents | Match intent version and recipient |
+| Call execute directly before approval | Trusting screen navigation order | State machine and grant verification at execution |
+| Send negative fee or huge amount | Validation missing value bounds | Positive amount, non-negative fee, overflow checks |
+| Reuse grant with a new key | Deduplicating only by key | Single-use grant and unique constraint per intent |
+| Send parallel independent commands | Checking balance outside protection boundary | Conditional update or properly scoped locks |
+| Split spending across multiple wallets | Limits locked only per wallet | Shared counter per principal |
+| Revoke permission while execute waits | Permission checked only early | Coordinate lock or version at final barrier |
+| Concurrent cancel and execute | Unsafe concurrent state transitions | Only one state edge can commit |
+| Abuse internal ops API | Trusting internal network is enough | Workload identity, business permissions, auditing |
 
-Ghi nợ định kỳ cũng cần quyền rõ ràng. Nếu không có người dùng tương tác mỗi lần, mô hình hóa mandate: tài khoản, người nhận, loại giao dịch, trần tiền, kỳ áp dụng, thời hạn và quyền thu hồi. Không giả lập phiên người dùng vĩnh viễn hoặc dùng role `SYSTEM` để bỏ qua quy tắc.
+Recurring debits also need explicit authorization. When no interactive user is present each time, model a mandate: account, recipient, transaction type, amount cap, period, expiration, and revocation rights. Never simulate a perpetual user session or use role `SYSTEM` to bypass rules.
 
-## 15. Đặc tả kiểm thử tình huống tấn công logic
+## 15. Specifying logic attack tests
 
-Dưới đây là các phép thử cần xây dựng khi triển khai, không phải báo cáo đã chạy. Ngoài HTTP response, kiểm tra số dư, ledger, grant, intent, hạn mức và kết quả idempotency.
+Below are test cases to build during implementation, not a report of executed runs. Beyond the HTTP response, inspect balance, ledger, grant, intent, limits, and idempotency records.
 
-| Ca thử | Thiết lập/thao tác | Kết quả bắt buộc |
+| Test case | Setup / action | Mandatory outcome |
 | --- | --- | --- |
-| Ghi nợ hợp lệ | B = 1.000.000, H = 0, D = 180.000 | B = 820.000; một posting; grant `CONSUMED`; intent `POSTED` |
-| Khác chủ ví | Dùng ví ngoài quan hệ được phép | Không biến động tiền, không tiêu thụ grant |
-| Khác tenant | ID hợp lệ nhưng tenant khác | Không lộ dữ liệu hoặc ghi nợ chéo tenant |
-| Sửa nội dung | Thay giá, phí, người nhận hoặc phiên bản sau duyệt | Từ chối grant cũ |
-| Bỏ qua phê duyệt | Intent còn `DRAFT` hoặc `AWAITING_APPROVAL` | Không có posting |
-| Giá trị biên | D = 0, âm, ngoài miền hoặc sai currency | Từ chối trước hiệu ứng tiền |
-| Tiền đang giữ | B = 200.000, H = 50.000, D = 180.000 | Từ chối vì A chỉ còn 150.000 |
-| Hết hạn khi chờ khóa | Grant quá hạn tại kiểm tra cuối | Không ghi nợ |
-| Retry cùng lệnh | Cùng key và nội dung sau commit | Cùng posting ID; không trừ thêm |
-| Tái dùng key sai nội dung | Cùng scope/key, intent hoặc grant khác | Xung đột; không giao dịch mới |
-| Key mới, intent cũ | Thanh toán intent đã `POSTED` | Không posting thứ hai |
-| Hai lệnh tranh số dư | B = 100.000, hai intent D = 80.000 | Một thành công; một từ chối; B = 20.000 |
-| Hai ví tranh hạn mức | Hạn mức chung còn 100.000; mỗi ví chi 80.000 | Tổng hạn mức được commit không quá 100.000 |
-| Thu hồi đồng thời | Điều khiển điểm khóa và commit thu hồi | Tuân thủ thứ tự hiệu lực đã định nghĩa |
-| Hủy đồng thời | Cancel cạnh tranh execute | Hủy thắng thì không ghi nợ; execute thắng thì không hủy ngược posting |
-| Lỗi ledger | Gây lỗi sau cập nhật balance, trước commit | Balance, hạn mức, grant trở lại trạng thái cũ |
-| Mất response | Ngắt sau commit rồi retry | Nhận kết quả đã commit; không trừ lại |
-| Sự kiện trùng | Cùng event ID được phát hai lần | Không tạo tác động tiền bổ sung |
+| Valid debit | B = 1,000,000, H = 0, D = 180,000 | B = 820,000; one posting; grant `CONSUMED`; intent `POSTED` |
+| Wrong wallet owner | Use wallet outside permitted relation | No monetary movement, grant not consumed |
+| Cross-tenant | Valid IDs from another tenant | No data leak or cross-tenant debit |
+| Tamper contents | Change price, fee, recipient, or version after approval | Reject old grant |
+| Skip approval | Intent still `DRAFT` or `AWAITING_APPROVAL` | No posting created |
+| Boundary values | D = 0, negative, out of bounds, or wrong currency | Reject before monetary effect |
+| Held funds | B = 200,000, H = 50,000, D = 180,000 | Reject because A is only 150,000 |
+| Expired while waiting on lock | Grant expired at final check | No debit |
+| Retry same command | Same key and contents after commit | Same posting ID; no extra debit |
+| Reuse key with wrong contents | Same scope/key, different intent or grant | Conflict; no new transaction |
+| New key, old intent | Pay an already `POSTED` intent | No second posting |
+| Two commands racing on balance | B = 100,000, two intents D = 80,000 | One succeeds; one rejected; B = 20,000 |
+| Two wallets racing on limit | Shared limit remaining 100,000; each wallet spends 80,000 | Total committed limit usage does not exceed 100,000 |
+| Concurrent revocation | Control lock points and commit revocation | Obeys defined validity ordering |
+| Concurrent cancel | Cancel racing execute | If cancel wins, no debit; if execute wins, posting is not silently cancelled |
+| Ledger failure | Inject error after balance update, before commit | Balance, limit, and grant revert to prior state |
+| Lost response | Disconnect after commit then retry | Receive committed result; no second debit |
+| Duplicate event | Same event ID published twice | No additional monetary effect |
 
-Phép thử tranh số dư phải dùng **hai intent, hai grant và hai key khác nhau**. Nếu dùng cùng key, chỉ chứng minh chống trùng, chưa chứng minh bảo vệ số dư giữa các giao dịch độc lập.
+Balance-racing tests must use **two different intents, two grants, and two keys**. Using the same key only proves deduplication, not balance protection across independent transactions.
 
-Dùng barrier hoặc điều phối transaction để tạo tranh chấp lặp lại được. Không chỉ thêm `sleep` rồi hy vọng lỗi xuất hiện. Kiểm thử tích hợp cần hệ quản trị cơ sở dữ liệu và mức cô lập thực tế; mock repository không chứng minh được hành vi khóa.
+Use barriers or transaction coordination to create reproducible contention. Do not merely add `sleep` and hope bugs appear. Integration tests require a real database engine and target isolation level; mock repositories cannot prove locking behavior.
 
 ```text
-Với mọi chuỗi lệnh đã commit trong mô hình ví trả trước:
+For every committed command sequence in the prepaid wallet model:
     posted_minor >= held_minor >= 0
-    mỗi payment_intent có tối đa một posting ghi nợ
-    mỗi grant dùng một lần gắn với tối đa một posting
-    mỗi giao dịch sổ cái cân bằng theo từng tiền tệ
-    lệnh bị từ chối không để lại hiệu ứng tiền một phần
+    each payment_intent has at most one debit posting
+    each single-use grant is linked to at most one posting
+    each ledger transaction balances per currency
+    rejected commands leave no partial monetary effects
 ```
 
-## 16. Nhật ký và khả năng giải thích quyết định
+## 16. Logging and decision explainability
 
 ```text
 request/correlation ID
-  -> authenticated actor hoặc workload
-  -> tenant và source account
+  -> authenticated actor or workload
+  -> tenant and source account
   -> payment intent + version
   -> authorization ID + policy version
   -> idempotency scope
-  -> posting ID và ledger transaction ID
+  -> posting ID and ledger transaction ID
   -> outbox event ID
 ```
 
-Ghi lý do từ chối có cấu trúc như `OBJECT_NOT_ALLOWED`, `GRANT_MISMATCH`, `GRANT_EXPIRED`, `AVAILABLE_FUNDS_INSUFFICIENT`, `LIMIT_EXCEEDED`, `IDEMPOTENCY_CONFLICT`. Thông báo ngoài API có thể cần khái quát để tránh tiết lộ tài khoản tồn tại. Nhật ký nội bộ có kiểm soát quyền truy cập giữ chi tiết để điều tra.
+Record structured rejection reasons such as `OBJECT_NOT_ALLOWED`, `GRANT_MISMATCH`, `GRANT_EXPIRED`, `AVAILABLE_FUNDS_INSUFFICIENT`, `LIMIT_EXCEEDED`, `IDEMPOTENCY_CONFLICT`. External API messages may need to stay generic to avoid disclosing whether an account exists. Internal logs with access controls keep details for investigation.
 
-Không log access token, mã xác minh dùng một lần hoặc bí mật. Chứng từ nghiệp vụ cần lưu cùng hiệu ứng tiền; log chẩn đoán không thay sổ cái. Với transaction rollback, log lý do từ chối cần cơ chế quan sát riêng nếu phải giữ sự kiện thất bại.
+Do not log access tokens, one-time verification codes, or secrets. Business records must be stored together with monetary effects; diagnostic logs do not replace the ledger. On transaction rollback, rejection logs require a separate observability mechanism if failed events must be retained.
 
-Theo dõi nhiều lần dùng lại grant, nhiều `GRANT_MISMATCH`, cùng chủ thể thử hàng loạt ví, xung đột idempotency tăng và chia nhỏ giao dịch sát hạn mức. Chỉ đếm lỗi HTTP sẽ bỏ qua giao dịch được chấp nhận nhưng vi phạm bất biến.
+Monitor repeated grant reuse attempts, spikes in `GRANT_MISMATCH`, a single principal probing many wallets, rising idempotency conflicts, and split transactions just below limits. Counting only HTTP errors misses accepted transactions that violate invariants.
 
-## 17. Tự đánh giá thiết kế
+## 17. Design self-review
 
-Đi theo một lệnh từ đầu tới commit và xác định được:
+Trace a command from start to commit and identify:
 
-1. Danh tính, tenant và quyền trên tài khoản lấy từ đâu; thu hồi quyền có hiệu lực thế nào.
-2. Nguồn xác định số tiền, phí, tiền tệ, người nhận và phiên bản nội dung được duyệt.
-3. Grant cho phép thao tác gì, hết hạn khi nào, được tiêu thụ ở đâu.
-4. Cơ chế bảo vệ số dư và từng hạn mức trước lệnh đồng thời.
-5. Ràng buộc ngăn intent hoặc grant sinh thêm posting dù client đổi key.
-6. Ranh giới commit của balance, ledger, trạng thái, idempotency và outbox.
-7. Kết quả khi timeout, hủy, thu hồi hoặc lỗi ở mỗi điểm quan trọng.
+1. Where identity, tenant, and account permissions come from; how revocation takes effect.
+2. The authoritative source of amount, fee, currency, recipient, and approved content version.
+3. What the grant permits, when it expires, and where it is consumed.
+4. How balance and every limit are protected against concurrent commands.
+5. What constraints prevent an intent or grant from producing another posting even if the client changes keys.
+6. The commit boundary of balance, ledger, state, idempotency, and outbox.
+7. What happens on timeout, cancellation, revocation, or error at each critical point.
 
-Quyết định ghi nợ cần có phạm vi, có bằng chứng và có hàng rào thực hiện cụ thể. Các bất biến phải được giữ trên mọi đường gọi, kể cả khi client cố tình gửi sai thứ tự hoặc gửi nhiều yêu cầu cùng lúc.
+A debit decision needs a scope, evidence, and concrete enforcement barriers. Invariants must hold across every call path, even when the client intentionally sends requests out of order or concurrently.

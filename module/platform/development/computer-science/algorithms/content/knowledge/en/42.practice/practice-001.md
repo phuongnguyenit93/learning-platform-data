@@ -1,90 +1,90 @@
-# Phân loại bài toán trước khi chọn kỹ thuật
+# Classifying Problems Before Choosing a Technique
 
-## 1. Vì sao phải phân loại trước?
+## 1. Why Classify First?
 
-Một đề thuật toán thường có nhiều cách giải, nhưng không phải cách nào cũng phù hợp với dữ liệu, thao tác và giới hạn của đề. Chọn kỹ thuật chỉ từ một từ khóa rất dễ sai: thấy “mảng” thì dùng two pointers, thấy “đường đi ngắn nhất” thì dùng BFS, thấy “tối ưu” thì dùng greedy. Cùng một hình dạng dữ liệu có thể đòi hỏi cấu trúc hoàn toàn khác nhau.
+An algorithmic problem often has multiple valid solutions, but not every approach fits the data, operations, and constraints of the problem. Choosing a technique based solely on a keyword is very error-prone: seeing "array" and jumping to two pointers, seeing "shortest path" and using BFS, or seeing "optimize" and choosing greedy. The same data shape can require completely different structures.
 
-Ví dụ:
+For example:
 
-- Mảng tĩnh, nhiều truy vấn tổng đoạn: prefix sums.
-- Mảng có point update xen kẽ range sum: Fenwick Tree hoặc Segment Tree.
-- Range minimum tĩnh: Sparse Table.
-- Range minimum có point assignment: Segment Tree.
-- Shortest path không trọng số: BFS.
-- Shortest path có trọng số không âm: Dijkstra.
-- Shortest path có cạnh âm: Bellman–Ford hoặc khai thác cấu trúc đặc biệt.
+- Static array with many range sum queries: prefix sums.
+- Array with point updates interleaved with range sums: Fenwick Tree or Segment Tree.
+- Static range minimum: Sparse Table.
+- Range minimum with point assignment: Segment Tree.
+- Unweighted shortest path: BFS.
+- Shortest path with non-negative weights: Dijkstra.
+- Shortest path with negative edges: Bellman–Ford or exploiting special structure.
 
-**Phân loại bài toán** là quá trình chuyển đề thành một mô hình rõ ràng, sau đó chọn kỹ thuật thỏa hợp đồng và constraints. Trước khi code, cần xác định hình dạng dữ liệu, workload, thao tác, mục tiêu, ràng buộc, online/offline và các tính chất toán học.
+**Problem classification** is the process of turning a problem statement into a clear model, then selecting a technique that satisfies the contract and constraints. Before coding, you must identify the data shape, workload, operations, goal, constraints, online/offline mode, and mathematical properties.
 
-Kỹ thuật tốt là kỹ thuật đúng, đủ nhanh, nằm trong giới hạn bộ nhớ, có thể chứng minh và dễ kiểm thử. Không nhất thiết phải chọn kỹ thuật phức tạp nhất.
+A good technique is one that is correct, fast enough, within memory limits, provable, and easy to test. You do not necessarily need to pick the most complex technique.
 
-## 2. Viết lại đề thành hợp đồng
+## 2. Rewriting the Problem as a Contract
 
-Trước tiên hãy diễn đạt đề bằng các câu hỏi cụ thể:
+First, express the problem through concrete questions:
 
 ~~~text
 INPUT
-- Dữ liệu có dạng gì?
-- Kích thước và miền giá trị?
-- Có bao nhiêu query/update?
-- Các thao tác đến theo thứ tự nào?
+- What shape does the data have?
+- Size and value domain?
+- How many queries/updates are there?
+- In what order do operations arrive?
 
 OUTPUT
-- Cần trả existence, count, min/max hay optimum?
-- Có cần in vị trí, đường đi hoặc phương án cụ thể?
-- Có cần trả lời sau từng query không?
+- Do we need to return existence, count, min/max, or optimum?
+- Do we need to print positions, a path, or a concrete solution?
+- Do we need to answer after each query?
 
 CONSTRAINTS
-- n, m, q tối đa?
-- Thời gian và bộ nhớ?
-- Giá trị âm, duplicate, cực trị có thể xuất hiện?
+- Maximum n, m, q?
+- Time and memory limits?
+- Can negative values, duplicates, or extreme values appear?
 ~~~
 
-### Tách câu chuyện khỏi cấu trúc
+### Separating the Story from the Structure
 
-- Thành phố và đường nối → graph.
-- Số lượt mua theo ngày → sequence hoặc frequency table.
-- Thời gian bắt đầu/kết thúc → intervals/events.
-- Tìm chuỗi con → string matching.
-- Chọn dự án trong ngân sách → optimization/knapsack.
-- Nối các phần tử thành nhóm → connectivity/DSU.
+- Cities and connecting roads → graph.
+- Daily purchase counts → sequence or frequency table.
+- Start/end times → intervals/events.
+- Finding substrings → string matching.
+- Selecting projects within a budget → optimization/knapsack.
+- Connecting elements into groups → connectivity/DSU.
 
-Khi trừu tượng hóa, vẫn phải giữ các thuộc tính làm thay đổi tính đúng: graph có hướng hay vô hướng, trọng số có âm không, interval đóng hay nửa mở, được chọn lặp không, update là SET hay ADD.
+When abstracting, you must still preserve attributes that affect correctness: whether the graph is directed or undirected, whether weights can be negative, whether intervals are closed or half-open, whether repeated selection is allowed, and whether updates are SET or ADD.
 
-Ví dụ đề cho n=5 trong sample không có nghĩa n luôn nhỏ. Hãy đọc constraints chính thức trước khi chốt độ phức tạp.
+For example, seeing n=5 in a sample does not mean n is always small. Always read the official constraints before finalizing complexity.
 
-## 3. Trục thứ nhất: hình dạng dữ liệu
+## 3. First Axis: Data Shape
 
-| Hình dạng | Dấu hiệu | Cấu trúc/kỹ thuật thường gặp |
+| Shape | Signals | Common structures/techniques |
 | --- | --- | --- |
-| Sequence/array | Dãy theo chỉ số, đoạn con | Prefix sum, two pointers, BIT, Segment Tree |
-| String | Ký tự, prefix/suffix, pattern | KMP, Z, trie, suffix structures |
-| Graph | Đỉnh, cạnh, đường đi | BFS, DFS, Dijkstra, DSU, topo sort |
-| Tree | Cha-con, subtree | DFS, LCA, tree DP |
-| Grid | Ô hàng/cột, lân cận | Flood fill, BFS/DFS, grid DP |
-| Intervals/events | Khoảng thời gian, endpoint | Sweep line, sorting |
-| Set/multiset | Thành viên, tần suất, rank | HashSet, TreeMap, BIT tần suất |
-| Matrix | Hai chiều | 2D prefix sum, DP |
-| State space | Trạng thái và chuyển trạng thái | BFS, shortest path, DP |
-| Geometry | Điểm, đoạn thẳng, giao nhau | Orientation, sweep line, convex hull |
+| Sequence/array | Indexed sequence, subarrays | Prefix sum, two pointers, BIT, Segment Tree |
+| String | Characters, prefix/suffix, pattern | KMP, Z, trie, suffix structures |
+| Graph | Vertices, edges, paths | BFS, DFS, Dijkstra, DSU, topo sort |
+| Tree | Parent-child, subtree | DFS, LCA, tree DP |
+| Grid | Row/column cells, neighbors | Flood fill, BFS/DFS, grid DP |
+| Intervals/events | Time intervals, endpoints | Sweep line, sorting |
+| Set/multiset | Membership, frequency, rank | HashSet, TreeMap, frequency BIT |
+| Matrix | Two-dimensional | 2D prefix sum, DP |
+| State space | States and transitions | BFS, shortest path, DP |
+| Geometry | Points, segments, intersections | Orientation, sweep line, convex hull |
 
-Hình dạng chỉ là bước đầu. Một bài graph có thể hỏi reachability, shortest path, số thành phần hoặc số đường đi; mỗi mục tiêu có kỹ thuật khác nhau. Một bài array không tự động phù hợp two pointers nếu thiếu tính đơn điệu cần thiết.
+Data shape is only the first step. A graph problem may ask for reachability, shortest path, number of components, or number of paths; each goal calls for a different technique. An array problem does not automatically fit two pointers if it lacks the required monotonicity.
 
-## 4. Trục thứ hai: workload và vòng đời dữ liệu
+## 4. Second Axis: Workload and Data Lifecycle
 
-| Workload | Ý nghĩa | Ứng viên |
+| Workload | Meaning | Candidates |
 | --- | --- | --- |
-| Static | Không có cập nhật | Prefix sum, Sparse Table |
-| Point update | Sửa một vị trí | Fenwick, Segment Tree |
-| Range update | Sửa cả đoạn | Difference array, lazy Segment Tree, biến thể BIT |
-| Insert-only | Chỉ thêm phần tử/cạnh | DSU trong một số bài |
-| Fully dynamic | Có thêm và xóa | Cấu trúc động chuyên biệt hoặc offline rollback |
-| Streaming | Dữ liệu đến liên tục | Online aggregation, bounded queue, window |
-| Batch/offline | Biết trước nhiều query | Sort query, sweep line, Mo, coordinate compression |
+| Static | No updates | Prefix sum, Sparse Table |
+| Point update | Modify one position | Fenwick, Segment Tree |
+| Range update | Modify an entire range | Difference array, lazy Segment Tree, BIT variants |
+| Insert-only | Only add elements/edges | DSU in certain problems |
+| Fully dynamic | Both insertions and deletions | Specialized dynamic structures or offline rollback |
+| Streaming | Data arrives continuously | Online aggregation, bounded queue, window |
+| Batch/offline | Many queries known in advance | Sort queries, sweep line, Mo, coordinate compression |
 
-### Static khác dynamic
+### Static vs. Dynamic
 
-Với mảng tĩnh:
+For a static array:
 
 ~~~text
 prefix[0] = 0
@@ -92,21 +92,21 @@ prefix[i+1] = prefix[i] + a[i]
 sum(L,R) = prefix[R+1] - prefix[L]
 ~~~
 
-Build O(n), mỗi range sum O(1). Nếu một phần tử thay đổi, nhiều prefix phía sau có thể đổi. Với point update + range sum, Fenwick thường hợp lý hơn; với range assign, min/max hoặc nhiều loại lazy operation, Segment Tree có thể tổng quát hơn.
+Build takes O(n), each range sum takes O(1). If a single element changes, many subsequent prefixes can change. For point updates + range sums, Fenwick is usually more suitable; for range assignments, min/max, or multiple lazy operations, Segment Tree can be more general.
 
-### Insert-only khác fully dynamic
+### Insert-Only vs. Fully Dynamic
 
-DSU hỗ trợ hợp nhất thành phần khi thêm cạnh. Nó không tự xử lý xóa một cạnh tùy ý. Bài có add/remove và connectivity query có thể cần offline dynamic connectivity với segment tree trên thời gian và rollback DSU, hoặc một cấu trúc chuyên biệt.
+DSU supports merging components when adding edges. It does not natively handle deleting an arbitrary edge. Problems with edge add/remove and connectivity queries may need offline dynamic connectivity with a segment tree over time and rollback DSU, or a specialized structure.
 
-## 5. Trục thứ ba: thao tác chính xác
+## 5. Third Axis: Exact Operations
 
-Liệt kê các operation trước khi chọn cấu trúc:
+List all operations before choosing a structure:
 
 ~~~text
-SET(i, x)               // thay a[i] bằng x
-ADD(i, delta)           // cộng delta vào a[i]
-ADD_RANGE(L, R, delta)  // cộng vào cả đoạn
-ASSIGN_RANGE(L, R, x)   // gán cả đoạn
+SET(i, x)               // replace a[i] with x
+ADD(i, delta)           // add delta to a[i]
+ADD_RANGE(L, R, delta)  // add across a range
+ASSIGN_RANGE(L, R, x)   // assign across a range
 PREFIX(end)
 SUM(L, R)
 MIN(L, R)
@@ -115,146 +115,146 @@ UNION(x, y)
 SHORTEST_PATH(s, t)
 ~~~
 
-`SET(i,x)` khác `ADD(i,x)`. Nếu BIT hỗ trợ point add nhưng đề yêu cầu point set, phải lưu giá trị hiện tại và cập nhật `delta = newValue - oldValue`.
+`SET(i,x)` differs from `ADD(i,x)`. If a BIT supports point add but the problem requires point set, you must store the current values and update with `delta = newValue - oldValue`.
 
-| Update | Query | Cấu trúc ứng viên |
+| Update | Query | Candidate structure |
 | --- | --- | --- |
-| Không có | Range sum | Prefix sums |
-| Point add/set | Prefix/range sum | Fenwick hoặc Segment Tree |
+| None | Range sum | Prefix sums |
+| Point add/set | Prefix/range sum | Fenwick or Segment Tree |
 | Range add | Point get | Difference array + BIT |
-| Range add | Range sum | Hai BIT hoặc lazy Segment Tree |
+| Range add | Range sum | Two BITs or lazy Segment Tree |
 | Point set | Range min/max | Segment Tree |
-| Không có | Range min/max | Sparse Table |
+| None | Range min/max | Sparse Table |
 | Add edge | Connectivity | DSU |
 | Static graph | Reachability | BFS/DFS |
 | Interval events | Max overlap | Sweep line |
-| Insert/delete key, hỏi rank | Order-statistics tree hoặc BIT sau nén |
+| Insert/delete key, ask rank | Order-statistics tree or BIT after compression |
 
-Cấu trúc phải hỗ trợ **tất cả** operations. BIT tổng cơ bản không hỗ trợ mọi range minimum hay range assignment chỉ vì đề có “query đoạn”.
+The structure must support **all** operations. A basic sum BIT does not support arbitrary range minimum or range assignment just because the problem mentions "range queries".
 
-## 6. Trục thứ tư: mục tiêu đầu ra
+## 6. Fourth Axis: Output Goal
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Existence:** có phương án không?
-- **Count:** có bao nhiêu phương án?
-- **Min/Max:** giá trị nhỏ nhất/lớn nhất?
-- **Optimization:** tìm giá trị tối ưu?
-- **Witness/construction:** phải in ra phương án đạt tối ưu?
-- **Reachability:** có đường đi?
-- **Shortest/longest path:** tối ưu theo trọng số hay số cạnh?
-- **Ordering/rank:** thứ hạng hoặc phần tử thứ k?
-- **Matching:** ghép cặp?
-- **Simulation:** trạng thái sau chuỗi sự kiện?
+- **Existence:** does a valid solution exist?
+- **Count:** how many solutions are there?
+- **Min/Max:** minimum/maximum value?
+- **Optimization:** find the optimal value?
+- **Witness/construction:** must we output a concrete optimal solution?
+- **Reachability:** is there a path?
+- **Shortest/longest path:** optimize by total weight or edge count?
+- **Ordering/rank:** rank or k-th element?
+- **Matching:** pairing elements?
+- **Simulation:** state after a sequence of events?
 
-Đếm số cách không giống tìm một cách bất kỳ. Tìm giá trị tối ưu cũng không giống in ra witness. Nếu cần đường đi hoặc tập phần tử, có thể phải lưu parent, decision hoặc thông tin tái dựng.
+Counting ways is not the same as finding any single way. Finding an optimal value is not the same as printing a witness. If a path or subset of elements is required, you may need to store parent pointers, decisions, or reconstruction info.
 
-## 7. Trục thứ năm: constraints và complexity
+## 7. Fifth Axis: Constraints and Complexity
 
-Ràng buộc quyết định giải pháp có khả thi không.
+Constraints determine whether a solution is viable.
 
-| Độ phức tạp | Tăng trưởng khi n≈200.000 |
+| Complexity | Growth when n≈200,000 |
 | --- | --- |
-| O(1) | Không phụ thuộc n |
-| O(log n) | Khoảng 18 bước |
-| O(n) | Khoảng 200 nghìn bước |
-| O(n log n) | Vài triệu đơn vị |
-| O(n²) | Khoảng 40 tỷ cặp |
-| O(2^n) | Chỉ phù hợp n nhỏ |
-| O(n!) | Chỉ phù hợp kích thước rất nhỏ hoặc pruning mạnh |
+| O(1) | Independent of n |
+| O(log n) | Around 18 steps |
+| O(n) | Around 200 thousand steps |
+| O(n log n) | A few million operations |
+| O(n²) | Around 40 billion pairs |
+| O(2^n) | Only suitable for small n |
+| O(n!) | Only suitable for very small sizes or heavy pruning |
 
-Đây là ước lượng quy mô, không phải dự báo thời gian chính xác. Hằng số, cache, I/O và ngôn ngữ triển khai đều quan trọng.
+These are scale estimates, not exact runtime predictions. Constant factors, cache behavior, I/O, and implementation language all matter.
 
-### Tính tổng số thao tác
+### Computing Total Operations
 
-Nếu có q query, mỗi query quét n phần tử thì tổng O(nq). Với n=q=200.000, cách này không khả thi. Nếu q rất nhỏ, scan trực tiếp có thể tốt hơn tiền xử lý O(n). Phải so tổng chi phí.
+If there are q queries and each query scans n elements, the total is O(nq). With n=q=200,000, this is infeasible. If q is very small, scanning directly can beat O(n) preprocessing. Always compare total cost.
 
-### Bộ nhớ và kiểu số
+### Memory and Numeric Types
 
-Một mảng `long[n]` cần khoảng 8n byte payload; hai mảng và metadata sẽ nhiều hơn. DP O(nm) có thể vượt RAM dù thời gian tính toán có vẻ chấp nhận được.
+A `long[n]` array needs roughly 8n bytes of payload; two arrays plus metadata use even more. An O(nm) DP can exceed RAM even when computation time looks acceptable.
 
-Hỏi thêm: giá trị có âm không, tổng có vượt `int` không, tích có thể overflow `long` không, sentinel có trùng giá trị hợp lệ không? Chọn kiểu và cận số học dựa trên constraints.
+Also ask: can values be negative, can sums exceed `int`, can products overflow `long`, and can sentinel values collide with valid values? Choose numeric types and bounds based on constraints.
 
-## 8. Trục thứ sáu: online, offline và streaming
+## 8. Sixth Axis: Online, Offline, and Streaming
 
-**Online:** query hiện tại phải được trả lời trước khi biết query tương lai. Ví dụ ADD và SUM xen kẽ; Fenwick hoặc Segment Tree thường phù hợp.
+**Online:** the current query must be answered before seeing future queries. For example, interleaved ADD and SUM; Fenwick or Segment Tree usually fits.
 
-**Offline:** biết trước toàn bộ query; có thể đổi thứ tự xử lý nếu lưu ID và xuất đáp án đúng thứ tự. Ví dụ sort query theo đầu phải, quét mảng và dùng BIT cho distinct range queries.
+**Offline:** all queries are known upfront; you can reorder processing as long as you keep query IDs and output answers in original order. For example, sorting queries by right endpoint, sweeping the array, and using a BIT for distinct range queries.
 
-**Streaming:** dữ liệu đến liên tục và có thể không lưu hết. Cần biết cửa sổ, retention, độ trễ, khả năng spill và có chấp nhận xấp xỉ không.
+**Streaming:** data arrives continuously and may not all fit in memory. You need to know the window, retention, latency, spill capability, and whether approximation is acceptable.
 
-Câu hỏi quyết định:
+Key decision question:
 
 ~~~text
 Can I reorder operations without changing the required answers?
 ~~~
 
-Nếu không, phải giữ thứ tự hoặc dùng cấu trúc online. Nếu có, sort offline, sweep line hoặc Mo có thể phù hợp. Mỗi query offline vẫn cần ID để khôi phục thứ tự đầu ra.
+If not, you must preserve order or use an online structure. If yes, offline sorting, sweep line, or Mo's algorithm may fit. Every offline query still needs an ID to restore output order.
 
-## 9. Trục thứ bảy: tính chất toán học
+## 9. Seventh Axis: Mathematical Properties
 
 ### Monotonicity
 
-Binary search on answer cần predicate đơn điệu: khi ngưỡng tăng, trạng thái đúng/sai chỉ chuyển theo một hướng. Phải chứng minh, không suy ra từ một vài ví dụ.
+Binary search on the answer requires a monotone predicate: as the threshold increases, the true/false status transitions in only one direction. You must prove this, not infer it from a few examples.
 
 ### Non-negativity
 
-Two pointers cho nhiều bài toán tổng cửa sổ dựa vào tính chất mở rộng cửa sổ không làm tổng giảm. Số âm có thể phá vỡ lập luận này. Dijkstra cần trọng số không âm; cạnh âm làm precondition không còn đúng.
+Two pointers for many subarray sum problems relies on the property that expanding a window does not decrease the sum. Negative numbers can break this argument. Dijkstra requires non-negative weights; negative edges invalidate its precondition.
 
-### Associativity và identity
+### Associativity and Identity
 
-Tổng có phép gộp kết hợp và identity 0. Segment Tree có thể lưu các phép gộp kết hợp. Nhưng range minimum không thể lấy bằng phép trừ hai prefix minimum vì phép min không có nghịch đảo tương ứng.
+Addition has an associative combine operation and identity 0. A Segment Tree can store associative combine operations. However, range minimum cannot be obtained by subtracting two prefix minimums because min has no inverse.
 
 ### Invertibility
 
-Prefix sum lấy range sum bằng hiệu hai prefix vì phép cộng có nghịch đảo. Không phải mọi phép gộp đều có thể dùng cách trừ prefix.
+Prefix sums compute range sums as the difference of two prefixes because addition has an inverse. Not every aggregate operation supports prefix subtraction.
 
-### Optimal substructure và greedy choice
+### Optimal Substructure and Greedy Choice
 
-DP cần trạng thái đủ mô tả bài toán con, transition và thứ tự tính. Greedy cần chứng minh lựa chọn cục bộ có thể xuất hiện trong một lời giải tối ưu, ví dụ exchange argument hoặc cut property. Một ví dụ chạy đúng không phải proof.
+DP requires states that sufficiently describe subproblems, transitions, and an evaluation order. Greedy requires proving that a local choice can appear in an optimal solution, e.g., via an exchange argument or cut property. Passing one example is not a proof.
 
-### Cấu trúc đặc biệt
+### Special Structure
 
-DAG có topological order; cây có một đường đơn giữa hai đỉnh; interval có quy tắc endpoint; chuỗi có prefix/suffix; miền giá trị nhỏ có thể dùng counting array. Tìm cấu trúc đặc biệt có thể giảm đáng kể complexity.
+A DAG has a topological order; a tree has a unique simple path between any two vertices; intervals have endpoint rules; strings have prefixes/suffixes; small value domains allow counting arrays. Finding special structure can significantly reduce complexity.
 
-## 10. Bản đồ kỹ thuật từ dấu hiệu đã xác nhận
+## 10. Technique Map from Confirmed Signals
 
-| Dấu hiệu | Kỹ thuật ứng viên | Điều kiện |
+| Signal | Candidate technique | Condition |
 | --- | --- | --- |
-| Mảng tĩnh, nhiều range sum | Prefix sum | O(n) build, O(1) query |
-| Point update + range sum | Fenwick | SET cần delta |
-| Range update/query đa dạng | Segment Tree | Lazy propagation khi update đoạn |
-| Range min tĩnh | Sparse Table | O(n log n) build, O(1) query |
-| Mảng sort, tìm ngưỡng | Binary search | Invariant, duplicate boundary |
-| Cửa sổ có tính đơn điệu | Two pointers | Chứng minh điều kiện |
-| Shortest path không trọng số | BFS | Mỗi cạnh cùng cost |
-| Shortest path trọng số không âm | Dijkstra | Không có cạnh âm |
-| Có cạnh âm | Bellman–Ford hoặc cấu trúc đặc biệt | Xét negative cycle |
-| Đồ thị DAG | Topological DP | Phụ thuộc theo topo |
-| Connectivity, chỉ thêm cạnh | DSU | Không xóa tùy ý |
-| Interval/events | Sweep line | Tie rule chính xác |
+| Static array, many range sums | Prefix sum | O(n) build, O(1) query |
+| Point update + range sum | Fenwick | SET requires delta |
+| Diverse range updates/queries | Segment Tree | Lazy propagation for range updates |
+| Static range min | Sparse Table | O(n log n) build, O(1) query |
+| Sorted array, find threshold | Binary search | Invariant, duplicate boundaries |
+| Monotone window | Two pointers | Prove condition |
+| Unweighted shortest path | BFS | Equal cost per edge |
+| Non-negative weighted shortest path | Dijkstra | No negative edges |
+| Negative edges present | Bellman–Ford or special structure | Check negative cycles |
+| DAG | Topological DP | Dependency follows topo order |
+| Connectivity, edge insertions only | DSU | No arbitrary deletions |
+| Intervals/events | Sweep line | Exact tie-breaking rule |
 | Pattern matching | KMP/Z | O(n+m) |
-| Rank trên miền đã nén | Fenwick/Segment Tree | Coordinate compression |
-| Subset nhỏ | Bitmask DP | O(2^n) hoặc O(n2^n) |
-| Optimization có trạng thái | DP | State/transition/base/order |
-| Greedy choice có proof | Greedy | Exchange/cut argument |
-| Nhiều query biết trước | Offline sort/Mo | Có thể đổi thứ tự |
-| Top-K | Heap | Chọn k phần tử ưu tiên |
+| Rank over compressed domain | Fenwick/Segment Tree | Coordinate compression |
+| Small subset | Bitmask DP | O(2^n) or O(n2^n) |
+| Stateful optimization | DP | State/transition/base/order |
+| Proven greedy choice | Greedy | Exchange/cut argument |
+| Many queries known upfront | Offline sort/Mo | Reordering allowed |
+| Top-K | Heap | Select k priority elements |
 | Grid components | Flood fill | O(rows·cols) |
 
-Đây là danh sách ứng viên, không phải bộ chọn tự động từ keyword.
+This is a candidate list, not an automatic keyword selector.
 
-## 11. Quy trình quyết định bảy bước
+## 11. Seven-Step Decision Process
 
-1. **Viết output contract:** existence, count, optimum, witness hay chuỗi câu trả lời?
-2. **Trừu tượng hóa dữ liệu:** sequence, graph, tree, interval, string, grid hay state space?
-3. **Liệt kê workload:** static, point/range update, insert-only, fully dynamic, streaming hay offline?
-4. **Ghi constraints:** n, m, q, miền giá trị, thời gian, memory, số test.
-5. **Tìm tính chất toán học:** sorted, monotone, nonnegative, associative, DAG, tree, bounded alphabet?
-6. **Tạo 2–3 ứng viên và loại bỏ:** precondition sai hoặc complexity quá lớn thì loại.
-7. **Chứng minh và kiểm thử:** invariant, proof idea, edge cases, oracle độc lập.
+1. **Write the output contract:** existence, count, optimum, witness, or sequence of query answers?
+2. **Abstract the data:** sequence, graph, tree, interval, string, grid, or state space?
+3. **List the workload:** static, point/range updates, insert-only, fully dynamic, offline, or stream?
+4. **Record constraints:** n, m, q, value domain, time, memory, test count.
+5. **Identify mathematical properties:** sorted, monotone, nonnegative, associative, DAG, tree, bounded alphabet?
+6. **Generate 2–3 candidates and eliminate:** discard any with violated preconditions or excessive complexity.
+7. **Prove and test:** invariants, proof idea, edge cases, independent oracle.
 
-Phiếu phân loại:
+Classification sheet:
 
 ~~~text
 Goal/output:
@@ -273,60 +273,60 @@ Proof idea:
 Edge cases / oracle:
 ~~~
 
-Nếu một thuộc tính bắt buộc chưa rõ, ví dụ trọng số cạnh có thể âm không, hãy đánh dấu “chưa rõ” và quay lại đặc tả. Đừng tự giả định điều kiện thuận lợi.
+If a required property is unclear—such as whether edge weights can be negative—mark it "unknown" and revisit the specification. Do not assume favorable conditions.
 
-## 12. Ví dụ phân loại từng bước
+## 12. Step-by-Step Classification Examples
 
-### A. Range sum trên mảng tĩnh
+### A. Range Sum on a Static Array
 
-Shape=sequence; workload=static; operation=range sum; output=exact sum. Prefix sum O(n) build, O(1) mỗi query, O(n) memory. Nếu chỉ có một query nhỏ, scan trực tiếp có thể đơn giản hơn.
+Shape=sequence; workload=static; operation=range sum; output=exact sum. Prefix sum gives O(n) build, O(1) per query, O(n) memory. If there is only a single small query, scanning directly can be simpler.
 
-### B. Point update xen kẽ range sum
+### B. Interleaved Point Updates and Range Sums
 
-Operation=ADD(i,delta) và SUM(L,R) online. Fenwick hoặc Segment Tree; nếu SET, lưu giá trị hiện tại và cập nhật bằng delta. Prefix sum tĩnh không phù hợp vì một update có thể làm đổi O(n) prefix.
+Operations=ADD(i,delta) and SUM(L,R) online. Fenwick or Segment Tree; if SET, store current values and update by delta. Static prefix sums do not fit because one update can invalidate O(n) prefixes.
 
-### C. Shortest path
+### C. Shortest Path
 
-Hỏi edge weight trước:
-- Cạnh không trọng số hoặc cùng cost: BFS.
-- Trọng số không âm: Dijkstra.
-- Có cạnh âm: Bellman–Ford hoặc khai thác DAG.
-- Negative cycle reachable: shortest path hữu hạn có thể không tồn tại.
+Ask about edge weights first:
+- Unweighted or equal-cost edges: BFS.
+- Non-negative weights: Dijkstra.
+- Negative edges present: Bellman–Ford or exploit DAG structure.
+- Reachable negative cycle: a finite shortest path may not exist.
 
-### D. Maximum overlapping meetings
+### D. Maximum Overlapping Meetings
 
-Mỗi cuộc họp là `[start,end)`; tạo event +1 tại start và −1 tại end, sort rồi scan. Với interval nửa mở, ở cùng thời điểm phải xử lý end trước start (hoặc tie ordering tương đương). Với interval đóng, quy tắc khác. Chưa rõ semantics thì chưa thể chốt tie rule.
+Each meeting is `[start,end)`; emit event +1 at start and −1 at end, sort and scan. For half-open intervals, equal timestamps must process end before start (or equivalent tie ordering). For closed intervals, the rule differs. Until semantics are clear, you cannot finalize the tie rule.
 
-### E. Substring search
+### E. Substring Search
 
-Tìm mọi vị trí pattern trong text: KMP hoặc Z O(n+m). Nếu cần giữ match chồng lấn, sau một match phải tiếp tục từ prefix state thích hợp.
+Find all occurrences of pattern in text: KMP or Z in O(n+m). If overlapping matches must be preserved, continue from the appropriate prefix state after each match.
 
-### F. Dynamic connectivity
+### F. Dynamic Connectivity
 
-Chỉ thêm cạnh và hỏi cùng thành phần: DSU. Nếu có xóa cạnh, DSU thường không đủ. Hỏi query có biết trước không để cân nhắc offline dynamic connectivity và rollback.
+Edge additions only and same-component queries: DSU. If edges can be deleted, DSU alone is usually insufficient. Check if queries are known in advance to consider offline dynamic connectivity with rollback.
 
-## 13. Keyword giống nhau nhưng kỹ thuật khác nhau
+## 13. Same Keyword, Different Techniques
 
-| Keyword | Trường hợp 1 | Trường hợp 2 | Điều đổi kỹ thuật |
+| Keyword | Case 1 | Case 2 | What changes the technique |
 | --- | --- | --- | --- |
-| Range query | Range sum tĩnh | Range min có update | Prefix vs Segment Tree |
-| Shortest path | Không trọng số | Trọng số âm | BFS vs Bellman–Ford |
-| Subarray | Tổng số không âm | Tổng có số âm | Two pointers có thể sai |
-| Connectivity | Chỉ thêm cạnh | Add/remove cạnh | DSU vs dynamic connectivity |
-| Interval | Max overlap | Chọn interval không giao nhau | Sweep line vs scheduling |
-| Count | Tần suất giá trị | Số cách đạt tổng | Frequency vs DP |
-| Optimization | Predicate đơn điệu | Objective không đơn điệu | Binary search có thể không áp dụng |
-| Tree | Subtree sum | Dynamic path minimum | DFS vs HLD/Segment Tree |
-| String | Một pattern | Nhiều pattern | KMP/Z vs Aho–Corasick |
-| Top K | Một lần | Duy trì sau update | Heap vs cấu trúc động |
+| Range query | Static range sum | Range min with updates | Prefix vs. Segment Tree |
+| Shortest path | Unweighted | Negative weights | BFS vs. Bellman–Ford |
+| Subarray | Non-negative sum | Sum with negative numbers | Two pointers can fail |
+| Connectivity | Add edges only | Add/remove edges | DSU vs. dynamic connectivity |
+| Interval | Max overlap | Select non-overlapping intervals | Sweep line vs. scheduling |
+| Count | Value frequency | Number of ways to reach sum | Frequency vs. DP |
+| Optimization | Monotone predicate | Non-monotone objective | Binary search may not apply |
+| Tree | Subtree sum | Dynamic path minimum | DFS vs. HLD/Segment Tree |
+| String | Single pattern | Multiple patterns | KMP/Z vs. Aho–Corasick |
+| Top K | Once | Maintain across updates | Heap vs. dynamic structure |
 
-Những chi tiết cần hỏi thêm thường là endpoint đóng/nửa mở, SET hay ADD, trọng số cạnh, có cho phép lặp, substring hay subsequence, có xóa cạnh không, cần giá trị hay cả witness.
+Clarifying details often include closed vs. half-open endpoints, SET vs. ADD, edge weights, whether duplicates/repeats are allowed, substring vs. subsequence, whether edge deletions occur, and whether only the value or also a witness is needed.
 
-## 14. Java 17: bộ phân loại rule-based minh họa
+## 14. Java 17: Illustrative Rule-Based Classifier
 
-Chương trình này **không đọc ngôn ngữ tự nhiên và không tự chứng minh thuật toán**. Người giải nhập các thuộc tính đã rút ra từ đề; bộ luật trả ứng viên và precondition/cảnh báo. Khi thiếu thông tin, nó yêu cầu làm rõ thay vì đoán.
+This program **does not read natural language and does not automatically prove algorithms**. The solver provides attributes extracted from the problem; the rule set returns candidates and preconditions/warnings. When information is missing, it asks for clarification instead of guessing.
 
-Lưu thành `ProblemClassificationDemo.java`:
+Save as `ProblemClassificationDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -582,14 +582,14 @@ public class ProblemClassificationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ProblemClassificationDemo.java
 java ProblemClassificationDemo
 ~~~
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ~~~text
 Problem classification examples:
@@ -611,129 +611,129 @@ invalid descriptor rejected = true
 all checks passed = true
 ~~~
 
-Chương trình chỉ minh họa luật cho các descriptor đã được người giải nhập. Nó không tự đọc đề, tự tính constraints hay chứng minh precondition. Kỹ thuật được gợi ý vẫn phải được xác nhận trên bài thật.
+The program only illustrates rules for descriptors already entered by the solver. It does not read problem statements, infer constraints, or prove preconditions on its own. Recommended techniques still must be verified on the actual problem.
 
-## 15. Kiểm thử sau khi chọn kỹ thuật
+## 15. Testing After Selecting a Technique
 
-Thiết kế test theo chính các điều kiện làm kỹ thuật được chọn:
+Design tests around the exact conditions that justified the chosen technique:
 
-- Prefix/range: n=0, đoạn một phần tử, đoạn toàn mảng, L=0, R=n−1.
-- Binary search: mảng rỗng, duplicate, key ngoài miền.
-- BFS: nguồn cô lập, đồ thị không liên thông, cạnh lặp nếu được phép.
-- Dijkstra: trọng số 0, cạnh song song, không có cạnh âm.
-- Sweep line: nhiều endpoint trùng, start=end, interval đóng/nửa mở.
-- String matching: pattern dài hơn text, match chồng lấn, pattern rỗng theo hợp đồng.
-- DP: base state, giá trị âm, modulo và overflow.
+- Prefix/range: n=0, single-element range, whole-array range, L=0, R=n−1.
+- Binary search: empty array, duplicates, out-of-domain keys.
+- BFS: isolated source, disconnected graph, repeated edges if allowed.
+- Dijkstra: zero weights, parallel edges, no negative edges.
+- Sweep line: many equal endpoints, start=end, closed/half-open intervals.
+- String matching: pattern longer than text, overlapping matches, empty pattern per contract.
+- DP: base states, negative values, modulo and overflow.
 
-### Oracle brute force
+### Brute-Force Oracle
 
-Với n nhỏ, dùng cách đơn giản và khác ý tưởng làm oracle:
+For small n, use a simple, algorithmically distinct approach as an oracle:
 
-| Thuật toán tối ưu | Oracle nhỏ |
+| Optimal algorithm | Small oracle |
 | --- | --- |
 | Binary search | Linear scan |
 | BFS | Floyd–Warshall |
-| Prefix sum | Cộng trực tiếp đoạn |
-| Greedy | Enumeration toàn bộ phương án |
-| DSU | Gán nhãn component bằng BFS/DFS |
+| Prefix sum | Direct range addition |
+| Greedy | Enumerate all candidate plans |
+| DSU | Label components with BFS/DFS |
 | DP | Brute-force recursion |
 
-Test cố định, randomized test với seed, và property-based test bổ sung cho nhau. Một trace giúp hiểu một lần chạy; test suite kiểm nhiều input; proof giải thích mọi input thỏa precondition.
+Fixed tests, seeded randomized tests, and property-based tests complement each other. A trace helps understand a single run; a test suite checks many inputs; a proof explains all inputs satisfying the preconditions.
 
-## 16. Lỗi thường gặp khi phân loại
+## 16. Common Mistakes During Classification
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why it fails | Fix |
 | --- | --- | --- |
-| Chọn theo keyword | Bỏ qua operation/constraints | Viết contract |
-| Thấy mảng là dùng two pointers | Thiếu monotonicity | Chứng minh invariant |
-| Thấy shortest path là BFS | Bỏ qua trọng số | Xác định edge weights |
-| Dijkstra với cạnh âm | Sai precondition | Bellman–Ford/đặc tính riêng |
-| Prefix sum khi có update | Dữ liệu tiền xử lý lỗi thời | Fenwick/Segment Tree |
-| Fenwick cho mọi range query | Không hỗ trợ mọi phép gộp | Xem algebra |
-| DSU cho add/remove tùy ý | Không xử lý xóa cạnh | Dynamic connectivity |
-| Greedy theo sample | Thiếu greedy-choice proof | Exchange/cut argument |
-| DP không có state rõ | Recurrence mơ hồ | State/transition/base/order |
-| Binary search thiếu proof đơn điệu | Predicate đổi nhiều lần | Chứng minh monotonicity |
-| Chỉ xét thời gian | Có thể vượt RAM | Ước lượng memory |
-| Bỏ qua witness | Không dựng được output | Lưu parent/choice |
-| Nhầm count với existence | Trả thiếu yêu cầu | Đọc output contract |
-| Không xét duplicate | Sai rank/match | Test bằng nhau |
-| Không rõ endpoint | Sai tie handling | Định nghĩa interval |
-| Offline sort quên query ID | Trả sai thứ tự | Lưu và khôi phục ID |
-| Chỉ dùng average record/value | Bỏ qua outlier | Kiểm worst-case |
-| Sentinel trùng giá trị hợp lệ | Trạng thái mơ hồ | Tách visited flag |
-| Chọn cấu trúc quá phức tạp | Khó chứng minh và debug | Baseline trước |
-| Oracle dùng lại cùng logic | Lỗi chung không bị phát hiện | Oracle độc lập |
+| Choosing by keyword | Ignores operations/constraints | Write the contract |
+| Seeing array → two pointers | Lacks monotonicity | Prove invariant |
+| Seeing shortest path → BFS | Ignores weights | Clarify edge weights |
+| Dijkstra with negative edges | Precondition violated | Bellman–Ford/special structure |
+| Prefix sum with updates | Precomputed data becomes stale | Fenwick/Segment Tree |
+| Fenwick for every range query | Does not support every aggregate | Check algebra |
+| DSU for arbitrary add/remove | Cannot delete edges | Dynamic connectivity |
+| Greedy based on sample | Missing greedy-choice proof | Exchange/cut argument |
+| DP without clear state | Ambiguous recurrence | State/transition/base/order |
+| Binary search without monotonicity proof | Predicate flips multiple times | Prove monotonicity |
+| Checking only time | Can exceed RAM | Estimate memory |
+| Ignoring witness | Cannot reconstruct output | Store parent/choice |
+| Confusing count with existence | Incomplete output | Read output contract |
+| Ignoring duplicates | Wrong rank/match | Test equal values |
+| Unclear endpoints | Wrong tie handling | Define interval semantics |
+| Offline sort forgets query ID | Returns wrong order | Store and restore IDs |
+| Using only average record/value | Misses outliers | Check worst-case |
+| Sentinel collides with valid value | Ambiguous state | Separate visited flag |
+| Picking overly complex structure | Hard to prove and debug | Baseline first |
+| Oracle reuses same logic | Shared bugs go undetected | Independent oracle |
 
-Với mỗi ứng viên, hỏi: precondition đúng không, hỗ trợ đủ operations không, complexity và memory đạt không, online/offline có tương thích không, duplicate/negative/overflow/boundary đã xử lý chưa, có proof và oracle không?
+For each candidate, ask: are preconditions satisfied, are all operations supported, do time and memory complexity fit, is online/offline mode compatible, are duplicates/negatives/overflow/boundaries handled, and do we have a proof and an oracle?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Viết một đề thành input/output/constraints.
-2. Phân loại các câu chuyện thành sequence, graph, interval, string hoặc state space.
-3. So sánh mảng static query với point updates.
-4. So range sum tĩnh với range minimum tĩnh.
-5. Chọn cấu trúc cho point SET + range sum và giải thích delta.
-6. Chọn cấu trúc cho range add + range sum.
-7. Vì sao range assignment + range min cần mô hình khác hai BIT?
-8. Liệt kê câu hỏi về trọng số trước khi chọn shortest path.
-9. Tạo graph có cạnh âm và phân tích Dijkstra.
-10. Phân loại maximum interval overlap và tie rule.
-11. So interval scheduling với maximum overlap.
-12. Phân biệt substring và subsequence.
-13. Khi nào dùng KMP và khi nào dùng Aho–Corasick?
-14. Nêu điều kiện two pointers cho subarray sum.
-15. Tạo phản ví dụ số âm phá monotonicity.
-16. Chứng minh predicate đơn điệu trong một bài binary search on answer.
-17. Ước lượng O(n²) khi n=200.000.
-18. Tính payload của ba mảng long kích thước n.
-19. So O(n+q) và O(nq).
-20. Chọn online hay offline cho chuỗi query.
-21. Khôi phục thứ tự query bằng ID như thế nào?
-22. Chọn DSU cho insert-only connectivity.
-23. Nêu cách xử lý add/remove offline.
-24. Xác định state/transition/base cho một DP.
-25. Viết greedy-choice proof cho interval scheduling.
-26. Phân biệt existence, counting, optimization.
-27. Khi nào cần lưu parent/witness?
-28. Chứng minh BFS cho shortest path không trọng số.
-29. Nêu precondition của Dijkstra.
-30. Nêu negative cycle trong Bellman–Ford.
-31. Chọn Sparse Table cho static RMQ.
-32. Vì sao Sparse Table khó hỗ trợ point update?
-33. Chọn Segment Tree cho point update + range min.
-34. Chọn sweep line cho sự kiện thời gian.
-35. Dùng Fenwick cho frequency sau coordinate compression.
-36. So top-K một lần và top-K động.
-37. Phân loại grid components và state-space shortest path.
-38. Tạo bảng quyết định shape/workload/goal.
-39. Viết 5 edge cases cho một kỹ thuật đã chọn.
-40. So lời giải tối ưu với brute oracle trên n nhỏ.
-41. Vì sao trace không thay proof?
-42. Thiết kế randomized test với seed cố định.
-43. Nêu overflow có thể làm đổi kiểu số.
-44. Tìm đề thiếu endpoint semantics và câu cần hỏi.
-45. Chọn cấu trúc cho streaming không lưu hết input.
-46. So static và fully dynamic data structures.
-47. Phân biệt data shape và operation semantics.
-48. Chọn kỹ thuật khi n lớn nhưng q rất nhỏ.
-49. Đưa ví dụ cùng keyword nhưng khác kỹ thuật.
-50. Viết phiếu phân loại và bảo vệ lựa chọn bằng complexity/proof.
+1. Rewrite a problem statement into input/output/constraints.
+2. Classify story problems into sequence, graph, interval, string, or state space.
+3. Compare static array queries against point updates.
+4. Compare static range sum against static range minimum.
+5. Choose a structure for point SET + range sum and explain the delta.
+6. Choose a structure for range add + range sum.
+7. Why does range assignment + range min require a different model from two BITs?
+8. List questions about weights before choosing a shortest-path algorithm.
+9. Construct a graph with negative edges and analyze Dijkstra on it.
+10. Classify maximum interval overlap and its tie-breaking rule.
+11. Compare interval scheduling with maximum overlap.
+12. Distinguish substring from subsequence.
+13. When do you use KMP vs. Aho–Corasick?
+14. State the two-pointer condition for subarray sum.
+15. Construct a counterexample with negative numbers breaking monotonicity.
+16. Prove predicate monotonicity in a binary-search-on-answer problem.
+17. Estimate O(n²) when n=200,000.
+18. Compute the payload of three `long` arrays of size n.
+19. Compare O(n+q) and O(nq).
+20. Choose online vs. offline for a query sequence.
+21. How do you restore query order using IDs?
+22. Choose DSU for insert-only connectivity.
+23. Describe how to handle add/remove offline.
+24. Define state/transition/base for a DP problem.
+25. Write a greedy-choice proof for interval scheduling.
+26. Distinguish existence, counting, and optimization.
+27. When do you need to store parent/witness info?
+28. Prove BFS for unweighted shortest paths.
+29. State Dijkstra's precondition.
+30. Explain negative cycles in Bellman–Ford.
+31. Choose Sparse Table for static RMQ.
+32. Why is Sparse Table hard to maintain under point updates?
+33. Choose Segment Tree for point update + range min.
+34. Choose sweep line for time-based events.
+35. Use Fenwick for frequencies after coordinate compression.
+36. Compare one-shot top-K and dynamic top-K.
+37. Classify grid components vs. state-space shortest paths.
+38. Build a decision table for shape/workload/goal.
+39. Write 5 edge cases for a chosen technique.
+40. Compare an optimal solution against a brute-force oracle for small n.
+41. Why does a trace not replace a proof?
+42. Design randomized tests with a fixed seed.
+43. Give an example where overflow forces a numeric type change.
+44. Spot a problem missing endpoint semantics and list questions to ask.
+45. Choose a structure for streaming without storing all input.
+46. Compare static and fully dynamic data structures.
+47. Distinguish data shape from operation semantics.
+48. Choose a technique when n is large but q is very small.
+49. Give examples sharing a keyword that require different techniques.
+50. Fill out a classification sheet and defend your choice using complexity/proof.
 
-## 18. Checklist trước khi code
+## 18. Pre-Coding Checklist
 
-- **Output:** existence, count, min/max, optimum, witness hay toàn bộ query answers?
-- **Shape:** sequence, graph, tree, grid, interval, string, set, matrix hay state space?
-- **Workload:** static, point/range update, insert-only, fully dynamic, offline hay stream?
-- **Operations:** SET khác ADD; range assign khác range add.
-- **Constraints:** n, m, q, tổng test, thời gian, memory, miền giá trị?
+- **Output:** existence, count, min/max, optimum, witness, or all query answers?
+- **Shape:** sequence, graph, tree, grid, interval, string, set, matrix, or state space?
+- **Workload:** static, point/range update, insert-only, fully dynamic, offline, or stream?
+- **Operations:** SET differs from ADD; range assign differs from range add.
+- **Constraints:** n, m, q, total tests, time, memory, value domain?
 - **Math:** sorted, monotone, nonnegative, associative, invertible, DAG, tree?
-- **Candidates:** đã có baseline và phương án tối ưu?
-- **Elimination:** precondition nào khiến ứng viên không dùng được?
-- **Complexity:** tổng thời gian và bộ nhớ có đạt?
-- **Correctness:** có invariant/proof?
-- **Testing:** có boundary, duplicate, negative, overflow và oracle?
-- **Implementation:** có cần parent, witness, query ID hoặc snapshot?
-- **Reproducibility:** có input nhỏ, seed và regression case?
+- **Candidates:** do you have a baseline and an optimal approach?
+- **Elimination:** which precondition rules out each candidate?
+- **Complexity:** do total time and memory fit?
+- **Correctness:** do you have an invariant/proof?
+- **Testing:** do you cover boundaries, duplicates, negatives, overflow, and an oracle?
+- **Implementation:** do you need parents, witnesses, query IDs, or snapshots?
+- **Reproducibility:** do you have small inputs, seeds, and regression cases?
 
-**Kết luận:** đừng chọn kỹ thuật từ một từ khóa. Hãy chuyển đề thành hợp đồng, phân loại hình dạng dữ liệu, workload, operations, mục tiêu, constraints và tính chất toán học; lập vài ứng viên, loại các cách vi phạm precondition hoặc quá tốn tài nguyên, rồi chứng minh và kiểm thử. Prefix sum, Fenwick, Segment Tree, BFS, Dijkstra, sweep line, KMP, DP và greedy đều là công cụ. Chất lượng lời giải bắt đầu từ việc hiểu đúng bài toán mà công cụ phải giải.
+**Conclusion:** Do not choose a technique from a single keyword. Turn the problem into a contract, classify its data shape, workload, operations, goal, constraints, and mathematical properties; list a few candidates, eliminate those violating preconditions or resource budgets, and then prove and test. Prefix sum, Fenwick, Segment Tree, BFS, Dijkstra, sweep line, KMP, DP, and greedy are all tools. Solution quality begins with accurately understanding the problem the tool must solve.

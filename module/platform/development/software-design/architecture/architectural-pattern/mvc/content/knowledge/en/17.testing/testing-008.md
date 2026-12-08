@@ -1,39 +1,39 @@
-# Kiểm thử luồng người dùng xuyên suốt
+# End-to-End User Flow Testing
 
-Một chức năng MVC chỉ thực sự hoàn thành khi người dùng có thể đi qua toàn bộ hành trình của nó: mở màn hình, nhập dữ liệu, gửi biểu mẫu, nhận phản hồi, xem kết quả và tiếp tục thao tác. Một unit test cho Service có thể chứng minh quy tắc nghiệp vụ hoạt động, nhưng chưa cho biết URL có được ánh xạ đúng, form có bind đúng trường, CSRF có được xử lý, redirect có dẫn đến trang mong muốn hay dữ liệu có thực sự được lưu.
+An MVC feature is only truly complete when users can complete its full journey: opening a screen, entering data, submitting a form, receiving feedback, viewing results, and continuing their workflow. A Service unit test can prove business rules work, yet cannot confirm URLs are mapped properly, forms bind every field, CSRF is handled, redirects land on the right page, or data is actually persisted.
 
-**Kiểm thử luồng người dùng xuyên suốt** (end-to-end user flow testing) xác nhận một hành trình có ý nghĩa từ điểm bắt đầu mà người dùng nhìn thấy đến kết quả cuối cùng mà họ quan sát được. Trong ứng dụng Model–View–Controller (MVC), hành trình đó thường đi qua View, Controller, Application Service, Model, Repository, cơ sở dữ liệu và quay trở lại response HTML hoặc JSON.
+**End-to-end user flow testing** verifies a meaningful journey from the user's starting point to the final observable outcome. In a Model–View–Controller (MVC) application, that journey typically traverses the View, Controller, Application Service, Model, Repository, database, and back to an HTML or JSON response.
 
-Bài học dùng một ứng dụng quản lý công việc làm ví dụ. Người dùng đăng nhập, tạo công việc, xem chi tiết, hoàn thành công việc và xác nhận trạng thái mới. Ta sẽ phân biệt các mức kiểm thử, xây dựng một bài kiểm thử MVC tích hợp bằng Spring MockMvc, rồi kiểm tra tương tác trình duyệt thật bằng Playwright.
+This lesson uses a task management application as an example: a user logs in, creates a task, views details, completes the task, and verifies the updated status. We will distinguish test levels, build an integrated MVC test using Spring MockMvc, and verify real browser interactions using Playwright.
 
-## 1. Một luồng người dùng xuyên suốt gồm những gì?
+## 1. What does an end-to-end user flow include?
 
-Hãy xem hành trình tạo và hoàn thành công việc:
+Consider the journey of creating and completing a task:
 
-1. Người dùng mở trang danh sách công việc.
-2. Chọn **Tạo công việc** để mở biểu mẫu.
-3. Nhập tiêu đề và mô tả rồi gửi form.
-4. Server kiểm tra dữ liệu, tạo công việc và chuyển hướng đến trang chi tiết.
-5. Người dùng xem nội dung đã lưu.
-6. Chọn **Hoàn thành**.
-7. Server kiểm tra quyền và trạng thái, cập nhật Model, lưu dữ liệu.
-8. Trang chi tiết hiển thị trạng thái hoàn thành.
+1. The user opens the task list page.
+2. Selects **Create task** to open the form.
+3. Enters a title and description, then submits the form.
+4. The server validates inputs, creates the task, and redirects to the detail page.
+5. The user views the persisted details.
+6. Selects **Complete**.
+7. The server checks permissions and state, updates the Model, and persists changes.
+8. The detail page displays the completed status.
 
-Luồng này chạm đến nhiều ranh giới:
+This flow crosses multiple boundaries:
 
-| Ranh giới | Điều cần xác nhận |
+| Boundary | What to verify |
 |---|---|
-| Browser → View | Điều khiển hiển thị, nhãn và trạng thái có thể thao tác |
-| View → Controller | URL, HTTP method và dữ liệu form đúng hợp đồng |
-| Controller → Service | Tham số, danh tính người dùng và hành động được truyền đúng |
-| Service → Model | Quy tắc nghiệp vụ và chuyển trạng thái được áp dụng |
-| Model/Repository → Database | Dữ liệu được lưu bền vững và nhất quán |
-| Controller → Response | Status, redirect, header, View hoặc JSON đúng |
-| Response → Browser | Người dùng nhìn thấy kết quả và có thể tiếp tục hành trình |
+| Browser → View | Visible controls, labels, and actionable state |
+| View → Controller | URLs, HTTP methods, and form payloads match contract |
+| Controller → Service | Parameters, user identity, and actions pass accurately |
+| Service → Model | Business rules and state transitions apply |
+| Model/Repository → Database | Data is persisted durably and consistently |
+| Controller → Response | Status, redirect, headers, View, or JSON match contract |
+| Response → Browser | User sees the outcome and can continue the journey |
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser / View
     participant C as MVC Controller
     participant S as Application Service
@@ -41,110 +41,110 @@ sequenceDiagram
     participant R as Repository
     participant DB as Database
 
-    U->>B: Mở form tạo công việc
+    U->>B: Open create task form
     B->>C: GET /tasks/new
     C-->>B: 200 HTML form
-    U->>B: Nhập dữ liệu và gửi
+    U->>B: Enter data and submit
     B->>C: POST /tasks + form data
     C->>S: create(command, actor)
-    S->>M: Tạo Task
+    S->>M: Create Task
     S->>R: save(task)
     R->>DB: INSERT task
-    DB-->>R: ID mới
-    R-->>S: Task đã lưu
-    S-->>C: Kết quả tạo
-    C-->>B: Redirect đến /tasks/{id}
+    DB-->>R: New ID
+    R-->>S: Saved Task
+    S-->>C: Creation result
+    C-->>B: Redirect to /tasks/{id}
     B->>C: GET /tasks/{id}
-    C-->>B: 200 HTML chi tiết
-    U->>B: Chọn Hoàn thành
+    C-->>B: 200 HTML detail
+    U->>B: Select Complete
     B->>C: POST /tasks/{id}/complete
     C->>S: complete(id, actor)
-    S->>M: Kiểm tra và đổi trạng thái
-    S->>R: Lưu thay đổi
+    S->>M: Check and transition state
+    S->>R: Persist update
     R->>DB: UPDATE task
     DB-->>R: Commit
-    S-->>C: Kết quả hoàn thành
-    C-->>B: Redirect hoặc response mới
+    S-->>C: Completion result
+    C-->>B: Redirect or updated response
     B->>C: GET /tasks/{id}
-    C-->>B: Trang chi tiết đã cập nhật
+    C-->>B: Updated detail page
 ```
 
-Một bài kiểm thử xuyên suốt không nhất thiết phải xác minh mọi dòng code ở từng tầng. Nó cần chứng minh hành trình quan trọng hoạt động qua các ranh giới thực tế và dữ liệu cuối cùng đúng.
+An end-to-end test does not need to assert every line of code at every layer. It must prove that critical journeys work across real boundaries and produce the right final state.
 
-## 2. Phân biệt unit test, integration test và end-to-end test
+## 2. Distinguishing unit tests, integration tests, and end-to-end tests
 
-Không nên dùng một loại test duy nhất để kiểm tra mọi thứ. Mỗi mức có chi phí và khả năng phát hiện lỗi khác nhau.
+Do not rely on a single test type for everything. Each level carries different costs and fault-detection strengths.
 
-| Mức kiểm thử | Phạm vi | Công cụ Java/Spring thường dùng | Lỗi có thể phát hiện |
+| Test level | Scope | Common Java/Spring tools | Bugs detected |
 |---|---|---|---|
-| Unit test | Một lớp hoặc một hành vi nhỏ | JUnit, Mockito, AssertJ | Quy tắc nghiệp vụ, nhánh điều kiện, chuyển trạng thái |
-| MVC slice test | Controller và hạ tầng Spring MVC cần thiết | `@WebMvcTest`, MockMvc | Route, binding, validation, status, View, JSON |
-| Integration test | Nhiều lớp cùng chạy với database hoặc dependency thật/giả lập | `@SpringBootTest`, Testcontainers, MockMvc | Mapping, transaction, repository, migration, bảo mật |
-| Browser E2E test | Ứng dụng chạy thật qua trình duyệt | Playwright, Selenium | JavaScript, điều hướng, form, focus, render và hành trình người dùng |
+| Unit test | A single class or small behavior | JUnit, Mockito, AssertJ | Business rules, conditional branches, state transitions |
+| MVC slice test | Controller and required Spring MVC infrastructure | `@WebMvcTest`, MockMvc | Routes, binding, validation, status, Views, JSON |
+| Integration test | Multiple layers running with real/simulated dependencies and DB | `@SpringBootTest`, Testcontainers, MockMvc | Mappings, transactions, repositories, migrations, security |
+| Browser E2E test | Running application operated through a browser | Playwright, Selenium | JavaScript, navigation, forms, focus, rendering, and user journeys |
 
-### Unit test vẫn cần thiết
+### Unit tests remain essential
 
-Unit test cho `Task.complete()` có thể kiểm tra công việc đang thực hiện chuyển sang hoàn thành và công việc đã hủy bị từ chối. Test chạy nhanh, dễ bao phủ nhiều trường hợp biên.
+A unit test for `Task.complete()` verifies that an in-progress task transitions to completed and a cancelled task is rejected. These run fast and cover edge cases effortlessly.
 
-### MVC slice test kiểm tra ranh giới web
+### MVC slice tests verify the web boundary
 
-`@WebMvcTest` chỉ nạp phần MVC cần thiết và thường mock Service. Nó phù hợp để xác nhận Controller nhận request, bind dữ liệu và tạo response đúng. Vì Service/repository thường được mock, test này không chứng minh dữ liệu đã được ghi vào database thật.
+`@WebMvcTest` loads only the needed MVC slice and usually mocks Services. It works well for confirming Controllers accept requests, bind data, and produce expected responses. Because Services and repositories are typically mocked, it does not prove data is saved to a real database.
 
-### Integration test kiểm tra nhiều lớp cùng phối hợp
+### Integration tests verify multi-layer collaboration
 
-`@SpringBootTest` kết hợp MockMvc có thể nạp ứng dụng Spring đầy đủ, gọi qua DispatcherServlet và chạy Service/Repository thật. Nếu dùng database kiểm thử tương thích với production, test có thể xác nhận dữ liệu được commit và đọc lại.
+`@SpringBootTest` combined with MockMvc boots the full Spring application, dispatches through `DispatcherServlet`, and runs real Services and Repositories. Paired with a production-compatible test database, it confirms data commits and reloads accurately.
 
-### Browser E2E test xác nhận trải nghiệm thực
+### Browser E2E tests confirm the real experience
 
-MockMvc không chạy trình duyệt, CSS hoặc JavaScript. Browser E2E test mở ứng dụng bằng trình duyệt thật, thao tác theo nhãn và vai trò truy cập, rồi quan sát trang sau mỗi hành động. Đây là mức gần với hành vi người dùng nhất nhưng cũng chậm và dễ bị ảnh hưởng bởi môi trường hơn.
+MockMvc does not execute a browser, CSS, or JavaScript. Browser E2E tests open the application in a real browser, interact via accessible labels and roles, and observe rendered pages after each step. This is closest to real user behavior, though slower and more sensitive to environmental factors.
 
-Một bộ kiểm thử cân bằng thường có nhiều unit test, một số MVC/integration test cho các ranh giới quan trọng và một tập E2E nhỏ cho các hành trình có giá trị cao.
+A balanced suite contains many unit tests, targeted MVC/integration tests for key boundaries, and a small set of E2E tests for high-value journeys.
 
-## 3. Chọn hành trình có giá trị để kiểm thử
+## 3. Choosing high-value journeys to test
 
-Không cần viết một E2E test cho mọi tổ hợp dữ liệu. Hãy bắt đầu từ các hành trình quan trọng với sản phẩm và rủi ro của chúng.
+You do not need an E2E test for every input permutation. Start from product-critical journeys and their risks.
 
-Ví dụ cho ứng dụng quản lý công việc:
+Example for a task management app:
 
-| Hành trình | Vì sao quan trọng | Kết quả cần xác nhận |
+| Journey | Why it matters | Outcomes to verify |
 |---|---|---|
-| Tạo công việc hợp lệ | Luồng tạo dữ liệu cốt lõi | Công việc được lưu và trang chi tiết hiển thị đúng |
-| Gửi form thiếu tiêu đề | Kiểm tra trải nghiệm validation | Có lỗi ở trường tiêu đề, dữ liệu không hợp lệ không được lưu |
-| Hoàn thành công việc | Kiểm tra chuyển trạng thái | Trạng thái cuối là `COMPLETED` |
-| Người không có quyền sửa công việc | Kiểm tra phân quyền | Request bị từ chối, dữ liệu không đổi |
-| Công việc không tồn tại | Kiểm tra lỗi tài nguyên | Trang hoặc API trả kết quả `404` theo hợp đồng |
-| Hai người cùng sửa | Kiểm tra xung đột | Không ghi đè dữ liệu mới bằng bản cũ |
+| Create a valid task | Core data creation flow | Task is saved and detail page displays properly |
+| Submit form without title | Verifies validation UX | Title field error appears; invalid data is not saved |
+| Complete a task | Verifies state transition | Final status is `COMPLETED` |
+| Unauthorized user attempts task edit | Verifies access control | Request rejected; data unchanged |
+| Task not found | Verifies missing-resource handling | Page or API returns `404` per contract |
+| Concurrent edits by two users | Verifies conflict handling | Newer data is not overwritten by stale submission |
 
-Ưu tiên các luồng tạo hoặc thay đổi dữ liệu, xác thực/phân quyền, thanh toán hoặc hành động khó đảo ngược, cùng những chức năng có nhiều lớp phối hợp. Những phép tính nhỏ và các biến thể đầu vào có thể được kiểm tra ở unit test thay vì lặp lại bằng trình duyệt.
+Prioritize flows that create or mutate data, authentication/authorization, payments or irreversible actions, and multi-layer workflows. Small calculations and input variations belong in unit tests rather than being repeated in a browser.
 
-## 4. Viết kịch bản theo góc nhìn người dùng
+## 4. Writing scenarios from the user's perspective
 
-Một kịch bản tốt mô tả điều kiện ban đầu, hành động và kết quả quan sát được. Có thể dùng cấu trúc **Given – When – Then**:
+A good scenario states initial conditions, actions, and observable outcomes. You can use **Given – When – Then**:
 
 ```text
-Given: Người dùng Alice đã đăng nhập và có quyền tạo công việc trong dự án.
-When: Alice mở form, nhập tiêu đề "Chuẩn bị báo cáo" và gửi.
-Then: Công việc được tạo, trình duyệt chuyển đến trang chi tiết và tiêu đề được hiển thị.
+Given: User Alice is logged in and permitted to create tasks in the project.
+When: Alice opens the form, enters the title "Prepare report", and submits.
+Then: The task is created, the browser navigates to the detail page, and the title is displayed.
 
-When: Alice chọn "Hoàn thành".
-Then: Trạng thái công việc được lưu là COMPLETED và trang hiển thị trạng thái hoàn thành.
+When: Alice selects "Complete".
+Then: The task status is saved as COMPLETED and the page displays the completed status.
 ```
 
-Kịch bản cần nói rõ kết quả có thể quan sát hoặc kiểm chứng. Chỉ kiểm tra rằng một nút đã được nhấn là chưa đủ; cần xác nhận trạng thái cuối hoặc response đúng.
+Scenarios must specify verifiable outcomes. Checking only that a button was clicked is insufficient; verify the resulting state or response.
 
-Một kịch bản không nên phụ thuộc vào chi tiết triển khai như tên method nội bộ, thứ tự gọi repository hoặc cấu trúc DOM không có ý nghĩa với người dùng. Những chi tiết đó thuộc unit test hoặc test tích hợp chuyên biệt.
+Scenarios should not couple to implementation details such as internal method names, repository call order, or non-semantic DOM structure. Those details belong in unit tests or specialized integration tests.
 
-## 5. Kiểm thử luồng MVC bằng Spring MockMvc và database thật
+## 5. Testing MVC flows with Spring MockMvc and a real database
 
-MockMvc thực hiện request qua hạ tầng Spring MVC trong cùng tiến trình kiểm thử. Khi kết hợp `@SpringBootTest`, Controller, Service, Repository và cấu hình MVC có thể hoạt động như ứng dụng thật, trong khi không cần mở cổng HTTP.
+MockMvc runs requests through Spring MVC infrastructure inside the test process. Combined with `@SpringBootTest`, real Controllers, Services, Repositories, and MVC configuration run as in production without opening an HTTP port.
 
-Ví dụ dưới đây giả định ứng dụng có:
+The example below assumes the application provides:
 
-- `POST /tasks` nhận form `title` và `description`, sau khi tạo thành công sẽ redirect đến `/tasks/{id}`.
-- `GET /tasks/{id}` kết xuất template `tasks/detail`.
-- `POST /tasks/{id}/complete` hoàn thành công việc rồi redirect.
-- Spring Security bật xác thực và CSRF cho request thay đổi dữ liệu.
-- `TaskRepository` có thể đọc lại dữ liệu đã lưu.
+- `POST /tasks` accepts form fields `title` and `description`, then redirects to `/tasks/{id}` upon creation.
+- `GET /tasks/{id}` renders the `tasks/detail` template.
+- `POST /tasks/{id}/complete` completes the task and redirects.
+- Spring Security enforces authentication and CSRF on state-changing requests.
+- `TaskRepository` can query back saved data.
 
 ```java
 @SpringBootTest
@@ -166,7 +166,7 @@ class TaskJourneyMvcIT {
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("title", title)
-                        .param("description", "Tài liệu cần được chuẩn bị"))
+                        .param("description", "Documentation to prepare"))
                 .andExpect(status().is3xxRedirection())
                 .andReturn();
 
@@ -195,15 +195,15 @@ class TaskJourneyMvcIT {
 }
 ```
 
-Đây là ví dụ khung; tên route, form field, template và enum cần khớp với ứng dụng. Test dùng `@WithMockUser` để tạo danh tính Spring Security và `.with(csrf())` cho các request POST. Nếu Controller nhận một principal tùy chỉnh như `AppUserPrincipal`, hãy dùng `@WithUserDetails`, custom `WithSecurityContext` hoặc request post-processor cung cấp đúng kiểu principal đó.
+This is a structural template; route names, form fields, templates, and enums must match your application. The test uses `@WithMockUser` to supply a Spring Security identity and `.with(csrf())` for POST requests. If the Controller expects a custom principal such as `AppUserPrincipal`, use `@WithUserDetails`, a custom `WithSecurityContext`, or a request post-processor supplying that principal type.
 
-`status().is3xxRedirection()` phù hợp khi hợp đồng chỉ yêu cầu redirect. Nếu ứng dụng quy định cụ thể `303 See Other`, hãy kiểm tra chính xác status đó. Redirect sau POST thường được dùng trong mẫu Post/Redirect/Get để refresh trang kết quả không gửi lại form.
+`status().is3xxRedirection()` fits when the contract requires any redirect. If the application specifies `303 See Other`, assert that exact status. Redirecting after POST follows Post/Redirect/Get so refreshing the result page does not re-submit the form.
 
-Test không gắn `@Transactional` ở cấp phương thức. Điều này giúp request đi qua transaction của Service và commit như một request bình thường; sau đó repository có thể đọc lại dữ liệu đã lưu. Để giữ test độc lập, hãy dùng database riêng cho test, dữ liệu định danh duy nhất và bước dọn dữ liệu rõ ràng. Không dùng chung database production.
+The test omits `@Transactional` at the method level. This lets requests traverse Service transactions and commit like normal requests, allowing the repository to reload persisted data afterward. To maintain test isolation, use a dedicated test database, unique identifiers, and explicit cleanup—never share a production database.
 
-## 6. Kiểm thử nhánh validation của biểu mẫu
+## 6. Testing form validation branches
 
-Luồng xuyên suốt cần kiểm tra cả trường hợp người dùng nhập sai. Với form HTML, validation thường trả lại template cùng lỗi trường thay vì tạo dữ liệu.
+End-to-end flows must also cover invalid user inputs. For HTML forms, validation typically returns the template with field errors instead of persisting records.
 
 ```java
 @Test
@@ -213,48 +213,48 @@ void invalidTitleReturnsFormWithFieldError() throws Exception {
                     .with(csrf())
                     .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                     .param("title", " ")
-                    .param("description", "Mô tả"))
+                    .param("description", "Description"))
             .andExpect(status().isOk())
             .andExpect(view().name("tasks/form"))
             .andExpect(model().attributeHasFieldErrors("form", "title"));
 }
 ```
 
-Test này kiểm tra ranh giới Controller–View: request được bind, validation được chạy và lỗi được đưa vào model. Để chứng minh không có dữ liệu sai được lưu, có thể kiểm tra repository theo dữ liệu định danh của test hoặc dùng một database test được làm sạch giữa các test. Tránh dựa vào tổng số bản ghi toàn hệ thống nếu các test có thể chạy song song.
+This test verifies the Controller–View boundary: the request binds, validation runs, and errors enter the model. To prove invalid data was not saved, query the repository using a test-specific identifier or use a clean test database per test. Avoid asserting total table row counts if tests may execute in parallel.
 
-Với API JSON, kiểm tra status và schema lỗi thay vì tên template:
+For JSON APIs, assert status codes and error schemas instead of template names:
 
 ```java
 mockMvc.perform(post("/api/tasks")
         .with(csrf())
         .contentType(MediaType.APPLICATION_JSON)
         .content("""
-            {"title":" ","description":"Mô tả"}
+            {"title":" ","description":"Description"}
             """))
     .andExpect(status().isBadRequest())
     .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
     .andExpect(jsonPath("$.errors[0].field").value("title"));
 ```
 
-## 7. Kiểm tra dữ liệu bền vững, không chỉ response
+## 7. Verifying durable data, not just responses
 
-Một endpoint có thể trả redirect hoặc `200 OK` nhưng không lưu dữ liệu đúng. Vì vậy, với hành trình thay đổi dữ liệu, nên kiểm tra ít nhất một kết quả ở tầng lưu trữ hoặc truy vấn lại qua endpoint đọc.
+An endpoint can return a redirect or `200 OK` without saving data accurately. For state-mutating journeys, verify at least one persistence outcome or re-query through a read endpoint.
 
-Có ba cách xác nhận thường dùng:
+Three common verification methods:
 
-1. **Đọc qua repository:** phù hợp với integration test cần xác nhận trạng thái database.
-2. **Gửi GET tiếp theo:** xác nhận dữ liệu mà ứng dụng trình bày cho người dùng sau khi thao tác.
-3. **Kiểm tra side effect có kiểm soát:** xác nhận sự kiện outbox, email giả lập hoặc thông điệp được phát đúng theo hợp đồng.
+1. **Query via repository:** suits integration tests verifying database state.
+2. **Send a follow-up GET:** confirms what the application presents to users after the action.
+3. **Verify controlled side effects:** confirm outbox events, simulated emails, or emitted messages match contract.
 
-Không nên chỉ xác nhận Service mock đã được gọi. Một MVC slice test có thể xác nhận Controller gọi đúng Service, nhưng để kiểm tra lưu trữ thật cần một integration test dùng repository và database.
+Do not rely solely on verifying a mock Service was called. An MVC slice test confirms the Controller called the Service, but verifying real storage requires an integration test hitting a real repository and database.
 
-Với dữ liệu cần bền vững qua nhiều request, hãy để các request đi qua transaction thông thường và đọc lại sau khi thao tác kết thúc. Một test được bao bởi transaction ngoài có thể khiến thao tác trong request tham gia cùng transaction kiểm thử, làm mờ ranh giới commit. Hãy chọn transaction test có chủ đích và hiểu cách framework quản lý transaction trong từng loại test.
+For data that must persist across multiple requests, let requests run through normal transactions and read back afterward. Wrapping the test in an outer transaction can cause requests to join the test transaction, blurring commit boundaries. Choose transaction management intentionally and understand how your framework scopes transactions per test type.
 
-## 8. Kiểm thử luồng qua trình duyệt thật
+## 8. Testing flows through a real browser
 
-MockMvc không thực thi JavaScript hoặc layout trong browser. Để xác nhận người dùng thực sự có thể thao tác, dùng công cụ browser automation như Playwright hoặc Selenium.
+MockMvc does not execute JavaScript or browser layout. To confirm users can complete actions end-to-end, use browser automation tools such as Playwright or Selenium.
 
-Ví dụ Playwright Java minh họa một hành trình tạo công việc:
+Playwright Java example illustrating a task creation journey:
 
 ```java
 class TaskJourneyE2ETest {
@@ -272,19 +272,19 @@ class TaskJourneyE2ETest {
             String title = "task-" + UUID.randomUUID();
 
             page.navigate(baseUrl + "/login");
-            page.getByLabel("Tên đăng nhập").fill("e2e-user");
-            page.getByLabel("Mật khẩu").fill(
+            page.getByLabel("Username").fill("e2e-user");
+            page.getByLabel("Password").fill(
                     System.getenv("E2E_USER_PASSWORD"));
             page.getByRole(AriaRole.BUTTON,
-                    new Page.GetByRoleOptions().setName("Đăng nhập")).click();
+                    new Page.GetByRoleOptions().setName("Sign in")).click();
 
             page.waitForURL("**/tasks");
             page.getByRole(AriaRole.LINK,
-                    new Page.GetByRoleOptions().setName("Tạo công việc")).click();
-            page.getByLabel("Tiêu đề").fill(title);
-            page.getByLabel("Mô tả").fill("Tạo qua trình duyệt thật");
+                    new Page.GetByRoleOptions().setName("Create task")).click();
+            page.getByLabel("Title").fill(title);
+            page.getByLabel("Description").fill("Created via real browser");
             page.getByRole(AriaRole.BUTTON,
-                    new Page.GetByRoleOptions().setName("Lưu")).click();
+                    new Page.GetByRoleOptions().setName("Save")).click();
 
             page.waitForURL("**/tasks/*");
             PlaywrightAssertions.assertThat(
@@ -298,35 +298,35 @@ class TaskJourneyE2ETest {
 }
 ```
 
-Ví dụ giả định ứng dụng đã được khởi động bằng test profile, đăng nhập thành công sẽ chuyển đến `/tasks`, tài khoản `e2e-user` được tạo trong database kiểm thử và biến môi trường `E2E_USER_PASSWORD` được cấp an toàn. Tên nhãn, route và tiêu đề phải khớp giao diện thật. Các import và dependency Playwright cần được bổ sung trong module test tương ứng.
+The example assumes the app is running under a test profile, successful login redirects to `/tasks`, the `e2e-user` account exists in the test database, and `E2E_USER_PASSWORD` is securely supplied via environment variables. Labels, routes, and headings must match the real UI. Playwright imports and dependencies must be added to the test module.
 
-Playwright cho phép tìm điều khiển theo role và label. Cách này thường bền hơn selector dựa trên cấu trúc DOM hoặc class CSS nội bộ, đồng thời khuyến khích giao diện có tên truy cập phù hợp. `waitForURL` và assertion trên trạng thái hiển thị chờ điều kiện thực tế; tránh dùng `Thread.sleep()` để đoán khi nào trang tải xong.
+Playwright locates controls by role and label, which is more resilient than selectors tied to DOM hierarchy or internal CSS classes and encourages accessible UI naming. `waitForURL` and visibility assertions wait on actual conditions; avoid `Thread.sleep()` to guess when pages finish loading.
 
-### Khi nào cần kiểm thử trình duyệt?
+### When are browser tests needed?
 
-Browser E2E đặc biệt hữu ích khi hành trình phụ thuộc vào:
+Browser E2E tests are especially valuable when journeys depend on:
 
-- JavaScript validation hoặc cập nhật giao diện bất đồng bộ.
-- Menu, modal, tab, drag-and-drop hoặc tương tác nhiều bước.
-- Điều hướng, cookie, session và redirect thực tế.
-- Focus, bàn phím, thông báo động và khả năng truy cập.
-- Cách HTML/CSS hiển thị trên trình duyệt mục tiêu.
+- JavaScript validation or asynchronous UI updates.
+- Menus, modals, tabs, drag-and-drop, or multi-step interactions.
+- Real browser navigation, cookies, sessions, and redirects.
+- Focus management, keyboard usage, live alerts, and accessibility.
+- HTML/CSS rendering on target browsers.
 
-Không cần đưa mọi trường hợp validation hoặc mọi giá trị biên vào browser test. Hãy giữ E2E tập trung vào một số hành trình quan trọng, còn chi tiết validation và logic có thể kiểm tra nhanh hơn ở MVC/integration/unit test.
+Do not push every validation check or boundary input into browser tests. Keep E2E focused on a small set of critical journeys while checking detailed validation and logic faster in MVC/integration/unit tests.
 
-## 9. Kiểm thử bảo mật trong hành trình người dùng
+## 9. Testing security within user journeys
 
-Một hành trình thành công với người dùng hợp lệ chưa chứng minh ứng dụng an toàn. Cần kiểm tra các nhánh liên quan đến danh tính và quyền.
+A happy path for an authorized user does not prove the application is secure. Test branches involving identity and permissions.
 
-Ví dụ:
+Examples:
 
-- Người chưa đăng nhập mở trang được bảo vệ phải được yêu cầu xác thực.
-- Người dùng thường không thể truy cập hành động chỉ dành cho quản trị viên.
-- Người dùng A không thể sửa công việc thuộc phạm vi riêng của người dùng B chỉ bằng cách đổi ID trên URL.
-- Request POST thiếu CSRF token bị từ chối khi ứng dụng dùng cookie session và CSRF protection.
-- Response không để lộ dữ liệu của tài nguyên mà người dùng không có quyền xem.
+- Unauthenticated users visiting protected pages must be prompted to authenticate.
+- Regular users cannot access admin-only actions.
+- User A cannot modify a private task belonging to User B simply by changing the URL ID.
+- POST requests missing a CSRF token are rejected when using cookie sessions with CSRF protection.
+- Responses never leak data from resources the user is unauthorized to view.
 
-MockMvc có thể kiểm tra security filter chain với Spring Security Test:
+MockMvc can test the security filter chain using Spring Security Test:
 
 ```java
 @Test
@@ -341,45 +341,45 @@ void userCannotCompleteAnotherUsersTask() throws Exception {
 }
 ```
 
-Test giả định `taskOwnedByAlice` đã được tạo bởi fixture và chính sách ứng dụng trả `403`. Một ứng dụng có thể trả `404` để không tiết lộ sự tồn tại của tài nguyên; test phải khớp chính sách đã công bố. Nếu endpoint chỉ cho phép một role cụ thể, hãy kiểm tra cả trường hợp role hợp lệ và không hợp lệ.
+This test assumes `taskOwnedByAlice` was created by a fixture and application policy returns `403`. Some applications return `404` to hide resource existence; tests must match the published policy. If an endpoint requires a specific role, test both valid and invalid roles.
 
-Không chỉ kiểm tra nút bị ẩn trong View. Quyền phải được xác minh ở server trên mỗi request và theo tài nguyên cụ thể.
+Never rely solely on hiding buttons in the View. Authorization must be enforced server-side on every request and per specific resource.
 
-## 10. Kiểm thử lỗi và khả năng phục hồi của luồng
+## 10. Testing errors and flow resilience
 
-Hành trình người dùng cần tiếp tục xử lý hợp lý khi có lỗi:
+User journeys must degrade gracefully when errors occur:
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Validation thất bại | Giữ dữ liệu đã nhập, chỉ rõ trường sai, không tạo bản ghi |
-| Session hết hạn khi gửi form | Chuyển đến đăng nhập hoặc trả `401` theo hợp đồng |
-| Tài nguyên bị xóa bởi người khác | Hiển thị không tìm thấy hoặc thông báo phù hợp |
-| Trạng thái thay đổi đồng thời | Báo xung đột, cho phép tải lại dữ liệu |
-| Dịch vụ phụ thuộc tạm thời lỗi | Hiển thị lỗi có thể hiểu, không báo thành công giả |
-| Người dùng nhấn gửi nhiều lần | UI phản hồi rõ; server không tạo hiệu lực trùng nếu hành động cần idempotency |
+| Validation failure | Retains inputs, highlights invalid fields, creates no records |
+| Session expired on submit | Redirects to login or returns `401` per contract |
+| Resource deleted by someone else | Displays not-found message or appropriate guidance |
+| Concurrent state update | Reports conflict, offers data reload |
+| Transient downstream failure | Displays understandable error without faking success |
+| Repeated clicks/submissions | Clear UI feedback; server avoids duplicate effects when idempotency applies |
 
-Test nên xác nhận cả phản hồi và dữ liệu sau lỗi. Ví dụ, khi hoàn thành một công việc đã hủy, response có thể là `409 Conflict`, nhưng quan trọng hơn là trạng thái lưu trữ vẫn là `CANCELLED` và không phát sinh side effect hoàn thành.
+Tests should verify both the response and post-error data. For instance, attempting to complete a cancelled task may return `409 Conflict`, yet more importantly the stored status stays `CANCELLED` with no completion side effects emitted.
 
-Với tác vụ bất đồng bộ, cần chờ trạng thái hoàn tất bằng polling có giới hạn hoặc đợi sự kiện test hook. Không dùng sleep dài cố định. Với email hoặc webhook, dùng SMTP sink, WireMock hoặc fake adapter để kiểm tra số lần gửi và nội dung mà không gọi dịch vụ production.
+For asynchronous tasks, wait for completion via bounded polling or test-hook events rather than long fixed sleeps. For emails or webhooks, use SMTP sinks, WireMock, or fake adapters to inspect delivery counts and payloads without hitting production services.
 
-## 11. Chuẩn bị dữ liệu kiểm thử đáng tin cậy
+## 11. Preparing reliable test data
 
-Một E2E test thường cần người dùng, dự án, quyền và tài nguyên ban đầu. Nếu dữ liệu phụ thuộc vào test chạy trước, thứ tự test hoặc database dùng chung, kết quả sẽ không ổn định.
+An E2E test often needs initial users, projects, permissions, and resources. If data depends on prior tests, execution order, or shared databases, results become flaky.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Tạo fixture qua factory hoặc API setup rõ ràng.
-- Với browser E2E, có thể chuẩn bị người dùng và dữ liệu nền bằng fixture hoặc API test riêng; chỉ hành động thuộc hành trình đang kiểm thử mới cần thực hiện qua giao diện.
-- Dùng ID và tên duy nhất, chẳng hạn UUID, để tránh va chạm giữa các lần chạy.
-- Seed dữ liệu cần thiết trước mỗi test hoặc dùng database riêng cho từng suite.
-- Làm sạch dữ liệu sau test bằng transaction, truncate có kiểm soát hoặc database dùng một lần.
-- Dùng migration thật để schema kiểm thử giống production.
-- Tránh phụ thuộc vào dữ liệu mẫu ngẫu nhiên hoặc môi trường cá nhân.
-- Không dùng tài khoản, token hoặc dữ liệu khách hàng production trong test.
+- Build fixtures via explicit factories or setup APIs.
+- For browser E2E, seed users and prerequisite data via fixtures or dedicated test APIs; perform only the target journey actions through the UI.
+- Use unique IDs and names, such as UUIDs, to avoid cross-run collisions.
+- Seed needed data before each test or isolate databases per suite.
+- Clean up after tests via transactions, controlled truncation, or disposable databases.
+- Run real migrations so test schemas match production.
+- Avoid depending on random sample data or personal local environments.
+- Never use real production accounts, tokens, or customer data in tests.
 
-Với Spring Boot, Testcontainers có thể khởi tạo PostgreSQL hoặc hệ quản trị tương ứng trong quá trình kiểm thử. Dùng đúng loại database với production giúp phát hiện khác biệt về SQL, kiểu dữ liệu, collation và transaction mà H2 có thể không tái hiện.
+With Spring Boot, Testcontainers can launch PostgreSQL or your target DBMS during test runs. Matching the production database engine uncovers SQL, type, collation, and transaction differences that H2 may hide.
 
-Ví dụ khái quát:
+General example:
 
 ```java
 @Testcontainers
@@ -400,69 +400,69 @@ class TaskJourneyDatabaseIT {
 }
 ```
 
-Đoạn mã chỉ minh họa cấu hình container; dependency Testcontainers, driver JDBC và chiến lược migration phải được khai báo trong dự án. Phiên bản image nên được pin theo chính sách cập nhật của nhóm. Không dùng `latest` cho test cần tái lập.
+This snippet illustrates container configuration; Testcontainers dependencies, JDBC drivers, and migration strategies must be configured in the project. Pin container image versions per team update policy—never use `latest` for reproducible tests.
 
-## 12. Cô lập test và tránh phụ thuộc thứ tự chạy
+## 12. Test isolation and avoiding order dependencies
 
-E2E test có thể chạy song song trong CI. Nếu hai test cùng sửa một tài khoản hoặc cùng dùng một tên công việc cố định, chúng có thể gây xung đột.
+E2E tests may run concurrently in CI. If two tests edit the same account or use the same hardcoded task title, they can collide.
 
-Hãy bảo đảm:
+Ensure:
 
-- Mỗi test sở hữu dữ liệu riêng hoặc có namespace riêng.
-- Test không phụ thuộc test trước đã đăng nhập hoặc tạo dữ liệu.
-- Browser context/session được tạo riêng cho mỗi test.
-- Database cleanup không xóa dữ liệu của test đang chạy song song.
-- Test không dùng cổng, file hoặc queue dùng chung nếu không có cơ chế cô lập.
-- Test thất bại vẫn thu thập được log, screenshot và trace để chẩn đoán.
+- Each test owns its own data or namespace.
+- Tests never depend on previous tests having logged in or created records.
+- A fresh browser context/session is created for every test.
+- Database cleanup does not wipe records used by parallel tests.
+- Tests do not share ports, files, or queues without isolation.
+- Failed tests capture logs, screenshots, and traces for diagnosis.
 
-Đừng dùng `@DirtiesContext` sau mọi test để giải quyết vấn đề dữ liệu. Nó làm khởi tạo lại Spring context tốn thời gian và che khuất việc quản lý fixture. Chỉ dùng khi test thực sự làm thay đổi trạng thái context không thể khôi phục theo cách khác.
+Avoid adding `@DirtiesContext` after every test to solve data leaks. Rebuilding the Spring context repeatedly is slow and masks fixture design flaws. Use it only when a test irreversibly mutates context state.
 
-## 13. Làm cho browser test ổn định
+## 13. Keeping browser tests stable
 
-Test E2E dễ thất bại ngẫu nhiên nếu dựa vào timing hoặc selector mong manh.
+E2E tests turn flaky when built on fragile timings or brittle selectors.
 
-**Chờ điều kiện, không chờ thời gian.** Dùng `waitForURL`, assertion về visibility, response hoặc trạng thái ứng dụng thay cho `sleep` cố định.
+**Wait on conditions, not time.** Use `waitForURL`, visibility assertions, network responses, or UI state transitions instead of fixed sleeps.
 
-**Dùng selector có ý nghĩa.** Ưu tiên role, label và accessible name. Nếu cần `data-testid`, dùng cho thành phần không có định danh truy cập phù hợp và giữ tên ổn định.
+**Use meaningful selectors.** Prefer roles, labels, and accessible names. When `data-testid` is needed for elements lacking semantic identifiers, keep names stable.
 
-**Tránh phụ thuộc thứ tự hiển thị không cần thiết.** Tìm bản ghi theo tiêu đề duy nhất thay vì luôn chọn dòng đầu tiên.
+**Avoid unnecessary display-order assumptions.** Locate records by unique titles instead of always picking the first row.
 
-**Kiểm soát dữ liệu và thời gian.** Dùng dữ liệu cố định, clock có thể điều khiển ở test tích hợp khi nghiệp vụ phụ thuộc thời gian, và tránh phụ thuộc múi giờ máy chạy CI.
+**Control data and time.** Use deterministic fixtures, controllable clocks in integration tests for time-sensitive logic, and avoid relying on the CI runner's time zone.
 
-**Ghi lại bằng chứng khi thất bại.** Thu thập screenshot, trace, console log và request thất bại. Bằng chứng giúp phân biệt lỗi ứng dụng, lỗi test và lỗi môi trường.
+**Capture failure artifacts.** Collect screenshots, traces, console logs, and failed requests to distinguish application bugs, test bugs, and environment failures.
 
-**Giữ test ngắn và có mục đích.** Một test dài 30 bước rất khó tìm điểm hỏng. Có thể chia hành trình thành các scenario độc lập, mỗi scenario bắt đầu từ fixture rõ ràng.
+**Keep tests short and focused.** A 30-step test is hard to debug when it breaks. Split journeys into independent scenarios starting from clean fixtures.
 
-## 14. Kiểm tra accessibility trong hành trình
+## 14. Checking accessibility within journeys
 
-Luồng người dùng không chỉ dành cho thao tác chuột. Một số kiểm tra có thể đưa vào E2E:
+User journeys are not mouse-only. Incorporate essential checks into E2E runs:
 
-- Có thể điều hướng form bằng bàn phím và submit bằng Enter.
-- Mỗi input có label được liên kết.
-- Nút có tên truy cập mô tả hành động.
-- Lỗi validation được liên kết với trường tương ứng.
-- Khi mở dialog, focus đi vào dialog và khi đóng được trả về điều khiển đã mở.
-- Thông báo thành công hoặc lỗi động được công nghệ hỗ trợ nhận biết.
-- Focus không bị mất khi View cập nhật một phần.
+- Forms can be navigated via keyboard and submitted with Enter.
+- Every input has an associated label.
+- Buttons have accessible names describing their actions.
+- Validation errors are linked to corresponding fields.
+- Opening a dialog moves focus inside it, and closing returns focus to the trigger.
+- Dynamic success or error alerts are announced to assistive technologies.
+- Focus is not lost during partial View updates.
 
-Browser test không thay thế đánh giá accessibility chuyên sâu, nhưng có thể kiểm tra các hành vi thiết yếu trong những hành trình quan trọng.
+Browser tests do not replace specialized accessibility audits, yet they safeguard essential behaviors on critical journeys.
 
-## 15. Kiểm thử hiệu năng của một hành trình
+## 15. Performance checks on a journey
 
-Một luồng có thể đúng về chức năng nhưng chậm đến mức người dùng không thể hoàn thành. Sau khi hành trình ổn định, có thể đo các điểm quan trọng:
+A flow can be functionally accurate yet too slow for users to finish. Once journeys are stable, measure key checkpoints:
 
-- Thời gian mở form và danh sách.
-- Thời gian phản hồi sau khi gửi form.
-- Thời gian tải trang chi tiết sau redirect.
-- Số truy vấn SQL trong request.
-- Thời gian p50/p95/p99 khi có tải đại diện.
-- Thời gian chờ các dependency bên ngoài.
+- Time to load forms and list pages.
+- Response time after form submission.
+- Detail page load time after redirect.
+- SQL query count per request.
+- p50/p95/p99 latency under representative load.
+- Wait time across external dependencies.
 
-Không nên dùng browser E2E đơn lẻ làm benchmark tải. Kiểm thử tải cần công cụ chuyên dụng, dữ liệu đại diện và môi trường kiểm soát. E2E có thể xác nhận ngân sách thời gian cho một số thao tác quan trọng và phát hiện hồi quy lớn.
+Do not use standalone browser E2E tests as load benchmarks. Load testing needs dedicated tools, representative datasets, and controlled environments. E2E can, however, enforce latency budgets on key actions and catch major regressions.
 
-## 16. Tổ chức bộ test trong dự án MVC
+## 16. Organizing the test suite in an MVC project
 
-Một cấu trúc tham khảo:
+Reference layout:
 
 ```text
 src/test/java/com/example/
@@ -483,46 +483,46 @@ e2e/
   task-journey.spec.ts
 ```
 
-Tên thư mục chỉ là gợi ý. Có thể dùng JUnit và Playwright Java trong cùng dự án hoặc tách browser suite ra thư mục riêng. Điều quan trọng là phân biệt rõ test nào mock Service, test nào dùng database thật và test nào mở trình duyệt.
+Directory names are suggestions; JUnit and Playwright Java can live in the same project or browser suites can sit in a separate directory. What matters is distinguishing clearly which tests mock Services, which hit real databases, and which drive browsers.
 
-Một pipeline CI thường có thể chạy theo thứ tự:
+A CI pipeline typically stages execution:
 
-1. Compile và unit test nhanh.
-2. MVC slice test cho route, binding, validation và security.
-3. Integration test với database/container.
-4. Browser E2E cho một số hành trình chính.
-5. Thu thập báo cáo, screenshot và trace nếu có lỗi.
+1. Compile and run fast unit tests.
+2. Run MVC slice tests for routing, binding, validation, and security.
+3. Run integration tests with databases/containers.
+4. Run browser E2E tests for selected core journeys.
+5. Collect reports, screenshots, and traces on failure.
 
-Không nhất thiết phải chạy browser suite cho mọi commit nếu chi phí cao; có thể chạy smoke E2E trên pull request và bộ đầy đủ theo lịch hoặc trước phát hành. Tuy nhiên, các luồng cốt lõi cần được bảo vệ thường xuyên.
+Full browser suites need not run on every single commit if costly; run smoke E2E checks on pull requests and full suites on schedule or pre-release, while keeping core flows protected regularly.
 
-## 17. Những lỗi thường gặp khi kiểm thử luồng người dùng
+## 17. Common mistakes in end-to-end flow testing
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ kiểm tra nút hoặc method đã được gọi | Không chứng minh người dùng nhận được kết quả đúng | Kiểm tra response, trang tiếp theo và dữ liệu cuối |
-| Dùng toàn mock trong test gọi là end-to-end | Không kiểm tra tích hợp thật giữa các lớp | Gọi qua MVC với Service/Repository thật cho luồng cần xác nhận |
-| Chỉ dùng MockMvc cho JavaScript flow | Không phát hiện lỗi trình duyệt, focus hoặc JS | Bổ sung browser E2E có chọn lọc |
-| Dùng database H2 dù production dùng PostgreSQL mà không kiểm tra khác biệt | Bỏ sót lỗi SQL, kiểu dữ liệu và transaction | Dùng Testcontainers với engine tương thích |
-| Bao test bằng transaction ngoài nhưng muốn kiểm tra commit | Kết quả có thể chưa phản ánh ranh giới commit thật | Để request dùng transaction riêng và dọn fixture rõ ràng |
-| Dữ liệu test cố định và dùng chung | Test chạy song song gây xung đột | Tạo fixture riêng và ID duy nhất |
-| Dùng `Thread.sleep()` | Test chậm và vẫn có thể race | Chờ URL, response hoặc điều kiện giao diện |
-| Selector dựa trên class CSS nội bộ | Thay đổi giao diện nhỏ làm test hỏng | Dùng role, label hoặc test ID có chủ đích |
-| Chỉ test happy path | Không phát hiện lỗi validation, quyền và xung đột | Thêm scenario lỗi có rủi ro cao |
-| Gọi dịch vụ ngoài thật trong CI | Test chập chờn, tốn chi phí và có thể gây side effect | Dùng WireMock, fake adapter hoặc sandbox riêng |
+| Checking only that a button or method was called | Does not prove users receive the right outcome | Assert response, next page, and final persisted state |
+| Using all mocks in a test labeled "end-to-end" | Real cross-layer integration remains untested | Run through MVC with real Services/Repositories for target flows |
+| Using only MockMvc for JavaScript-heavy flows | Misses browser, focus, and JS bugs | Add selective browser E2E tests |
+| Running H2 when production uses PostgreSQL without checking gaps | Misses SQL, data-type, and transaction bugs | Use Testcontainers with a compatible engine |
+| Wrapping commit tests in an outer test transaction | Results may hide real commit boundaries | Let requests open own transactions and clean fixtures explicitly |
+| Hardcoded shared test data | Parallel runs collide | Use isolated fixtures and unique IDs |
+| Using `Thread.sleep()` | Slow tests that still suffer race conditions | Wait for URLs, responses, or UI conditions |
+| Selectors tied to internal CSS classes | Minor styling tweaks break tests | Use roles, labels, or deliberate test IDs |
+| Testing only happy paths | Misses validation, permission, and conflict bugs | Add high-risk failure scenarios |
+| Calling live external services in CI | Flaky, costly tests with real side effects | Use WireMock, fake adapters, or dedicated sandboxes |
 
-## 18. Quy trình xây dựng một bài kiểm thử xuyên suốt
+## 18. Workflow for building an end-to-end test
 
-Khi thêm một chức năng MVC, có thể thực hiện theo các bước:
+When adding an MVC feature, follow these steps:
 
-1. Mô tả hành trình từ góc nhìn người dùng bằng Given–When–Then.
-2. Xác định điểm bắt đầu, hành động, response và trạng thái cuối cần xác nhận.
-3. Liệt kê các ranh giới MVC được đi qua và rủi ro ở từng ranh giới.
-4. Viết unit test cho quy tắc Model và Service.
-5. Viết MVC test cho route, binding, validation, status, redirect và error contract.
-6. Viết integration test dùng database phù hợp để xác nhận dữ liệu bền vững.
-7. Viết một browser E2E cho hành trình cốt lõi nếu giao diện hoặc JavaScript có ảnh hưởng đáng kể.
-8. Thêm scenario quan trọng cho phân quyền, lỗi và xung đột.
-9. Chuẩn bị fixture độc lập, dữ liệu duy nhất và cleanup an toàn.
-10. Chạy test trong CI, lưu bằng chứng khi thất bại và theo dõi thời gian chạy.
+1. Describe the journey from the user's perspective using Given–When–Then.
+2. Identify the starting point, actions, responses, and final state to verify.
+3. List MVC boundaries traversed and risks at each boundary.
+4. Write unit tests for Model and Service rules.
+5. Write MVC tests for routing, binding, validation, status, redirects, and error contracts.
+6. Write integration tests against an appropriate database to verify durable persistence.
+7. Add a browser E2E test for the core journey if UI or JavaScript significantly impacts behavior.
+8. Add critical scenarios for authorization, errors, and conflicts.
+9. Prepare independent fixtures, unique IDs, and safe cleanup.
+10. Run tests in CI, capture failure evidence, and monitor execution time.
 
-Kiểm thử luồng người dùng xuyên suốt xác nhận các phần của MVC phối hợp để hoàn thành một công việc có ý nghĩa. Unit test bảo vệ quy tắc; MockMvc xác nhận hợp đồng web; integration test kiểm tra transaction và lưu trữ; browser E2E chứng minh người dùng có thể thao tác qua giao diện thật. Khi mỗi test có phạm vi rõ, dữ liệu độc lập và kết quả được kiểm tra ở cả response lẫn trạng thái cuối, bộ kiểm thử sẽ phát hiện được lỗi tích hợp mà vẫn đủ nhanh và ổn định để chạy thường xuyên.
+End-to-end user flow testing confirms that MVC components collaborate to accomplish meaningful tasks. Unit tests guard rules; MockMvc verifies web contracts; integration tests validate transactions and persistence; and browser E2E proves users can complete actions through a real interface. With clear test scopes, isolated data, and assertions covering both responses and final state, your suite catches integration bugs while staying fast and reliable enough to run regularly.

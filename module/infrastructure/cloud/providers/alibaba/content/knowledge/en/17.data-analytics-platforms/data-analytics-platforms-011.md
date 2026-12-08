@@ -1,42 +1,42 @@
-# Theo dõi SLA pipeline và chi phí xử lý dữ liệu trên Alibaba Cloud
+# Monitoring Pipeline SLAs and Data Processing Costs on Alibaba Cloud
 
-> **Chương:** Nền tảng dữ liệu và phân tích  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Xây dựng và vận hành hệ thống Java/Spring Boot trên Alibaba Cloud, với dữ liệu nghiệp vụ ở RDS, object trên OSS, pipeline tích hợp bằng DTS/DataWorks, xử lý trên EMR/Spark hoặc MaxCompute, metadata qua DLF và dữ liệu tổng hợp cho API/BI. Trọng tâm là **định nghĩa, đo lường và vận hành cam kết chất lượng cung cấp dữ liệu (SLA/SLO/SLI)** đồng thời **kiểm soát chi phí xử lý end-to-end**.
+> **Chapter:** Data & Analytics Platforms  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Building and operating Java/Spring Boot systems on Alibaba Cloud with transactional data in RDS, objects on OSS, integration pipelines via DTS/DataWorks, processing on EMR/Spark or MaxCompute, metadata through DLF, and aggregated data for APIs/BI. The focus is on **defining, measuring, and operating data delivery commitments (SLA/SLO/SLI)** while **controlling end-to-end processing costs**.
 
-## 1. Vấn đề: pipeline báo thành công nhưng dashboard vẫn trễ
+## 1. The Problem: The Pipeline Reports Success Yet the Dashboard Is Still Late
 
-Một nền tảng thương mại điện tử có chuỗi xử lý:
+An e-commerce platform runs the following processing chain:
 
-1. Spring Boot `order-service` ghi giao dịch vào Alibaba Cloud RDS MySQL.
-2. Job DTS/CDC hoặc ETL đưa sự kiện lên OSS Raw.
-3. DataWorks điều phối Spark/EMR hoặc MaxCompute để làm sạch và tổng hợp.
-4. Bảng được đăng ký/cập nhật metadata trong Data Lake Formation (DLF).
-5. Báo cáo BI và API đọc doanh thu theo ngày từ tầng Serving/Gold.
+1. Spring Boot `order-service` writes transactions to Alibaba Cloud RDS MySQL.
+2. A DTS/CDC or ETL job lands events into OSS Raw.
+3. DataWorks orchestrates Spark/EMR or MaxCompute to clean and aggregate the data.
+4. Tables have metadata registered/updated in Data Lake Formation (DLF).
+5. BI reports and APIs read daily revenue from the Serving/Gold layer.
 
-Nhóm kinh doanh yêu cầu: **“Trước 08:00 mỗi ngày theo giờ Việt Nam, số liệu hôm qua phải đầy đủ, sai số trong giới hạn đã thống nhất và có thể xem được.”**
+The business team requires: **“Before 08:00 every day Vietnam time, yesterday’s numbers must be complete, within agreed accuracy tolerances, and viewable.”**
 
-Nhưng lúc 07:55, màn hình DataWorks hiển thị *Success*, trong khi dashboard vẫn đang đọc partition cũ vì bước publish catalog lỗi. Một ngày khác, báo cáo xuất hiện đúng hạn nhưng không chứa các giao dịch đến muộn. Tháng sau, SLA vẫn đạt nhưng chi phí compute tăng gấp đôi do job chạy lại liên tục.
+Yet at 07:55, the DataWorks screen shows *Success*, while the dashboard is still reading an old partition because the catalog publish step failed. Another day, the report appears on time but misses late-arriving transactions. The next month, the SLA is still met, but compute costs double because jobs keep rerunning.
 
-**Bài toán vận hành thực:** Không thể chỉ đếm job xanh. Cần kết hợp **freshness**, **completeness**, **correctness**, **availability**, **timeliness**, **recovery**, **cost** và **business impact** trên toàn đường đi của dữ liệu.
+**Real operational challenge:** Counting green jobs is not enough. You must combine **freshness**, **completeness**, **correctness**, **availability**, **timeliness**, **recovery**, **cost**, and **business impact** across the entire data path.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt SLA, SLO, SLI, OLA, error budget và chỉ số hiệu năng thông thường.
-2. Viết data contract theo dataset, mốc thời gian, timezone, watermark, business owner và người nhận.
-3. Đo độ trễ ingest/transform/publish, dữ liệu thiếu, duplicate, schema drift, availability và cost.
-4. Thiết kế tracing/lineage/correlation ID xuyên RDS → DTS → OSS → DataWorks/EMR → DLF → BI.
-5. Xây dựng dashboard và cảnh báo có ngưỡng thực tế, giảm false positives, theo dõi error budget.
-6. Xử lý pipeline chậm, dữ liệu đến muộn, lỗi publish, backfill và phục hồi an toàn.
-7. Giải thích các thành phần chi phí: dịch vụ ingest/compute, OSS storage/requests, scan, transfer, catalog/logging, backup và retry.
-8. Tối ưu chi phí mà không làm giảm tính đúng đắn dữ liệu hoặc vi phạm SLA.
-9. Hoàn thành lab đo SLI, phát hiện vi phạm, so sánh chi phí hai phương án và viết runbook.
+1. Distinguish SLA, SLO, SLI, OLA, error budgets, and ordinary performance metrics.
+2. Write a data contract specifying dataset, timestamps, timezone, watermark, business owner, and consumers.
+3. Measure ingest/transform/publish latency, missing data, duplicates, schema drift, availability, and cost.
+4. Design tracing/lineage/correlation IDs across RDS → DTS → OSS → DataWorks/EMR → DLF → BI.
+5. Build dashboards and alerts with realistic thresholds, reduce false positives, and track error budgets.
+6. Handle slow pipelines, late-arriving data, publication failures, backfills, and safe recovery.
+7. Explain cost components: ingest/compute services, OSS storage/requests, scans, transfer, catalog/logging, backups, and retries.
+8. Optimize costs without degrading data correctness or violating SLAs.
+9. Complete labs on measuring SLIs, detecting breaches, comparing costs across two options, and writing runbooks.
 
-**Lưu ý:** DataWorks, DTS, EMR, MaxCompute, DLF, Hologres, OSS, CloudMonitor, SLS và ARMS có nhiều phiên bản, billing models, Region và chức năng. **Tên menu, khả năng cảnh báo SLA, tích hợp metrics, mức giá và API phải đối chiếu tài liệu chính thức của sản phẩm đang dùng**. Các biểu mẫu và mã giả trong bài này là kiến trúc/hợp đồng thực hành, không tự khẳng định là cấu hình OpenAPI hợp lệ.
+**Note:** DataWorks, DTS, EMR, MaxCompute, DLF, Hologres, OSS, CloudMonitor, SLS, and ARMS vary across versions, billing models, Regions, and capabilities. **Menu names, SLA alerting capabilities, metric integrations, pricing, and APIs must be verified against official documentation for the exact product in use.** Forms and pseudocode in this lesson are architectural/practical templates, not self-asserted valid OpenAPI configurations.
 
-## 2. Kiến trúc tham chiếu và phạm vi đo
+## 2. Reference Architecture and Measurement Scope
 
 ```mermaid
 flowchart LR
@@ -55,15 +55,15 @@ flowchart LR
     Monitor -. "Business verification" .-> BI
 ```
 
-**Điểm đo quan trọng:** RDS transaction commit, CDC source position, object arrival on OSS, ETL job completion, data quality pass, table snapshot/partition publish, catalog visibility và thời điểm truy vấn downstream trả dữ liệu mới.
+**Critical measurement points:** RDS transaction commit, CDC source position, object arrival on OSS, ETL job completion, data quality pass, table snapshot/partition publish, catalog visibility, and the timestamp when downstream queries return fresh data.
 
-Không nhầm đường điều khiển với đường dữ liệu:
+Do not confuse the control path with the data path:
 
-- **Control plane thành công:** scheduler đã chạy, job báo `Succeeded`.
-- **Data plane sẵn sàng:** dữ liệu đúng đã được publish và engine đọc được.
-- **Business outcome:** dashboard/API dùng đúng phiên dữ liệu, tính toán đúng và đủ theo contract.
+- **Control plane succeeded:** the scheduler ran and the job reported `Succeeded`.
+- **Data plane ready:** accurate data has been published and is readable by the engine.
+- **Business outcome:** dashboards/APIs serve the right data version, computed accurately and completely per contract.
 
-### 2.1. Ví dụ contract của một dataset
+### 2.1. Example Dataset Contract
 
 ```text
 Dataset: commerce.daily_revenue
@@ -82,28 +82,28 @@ Recovery objective: agreed with owners per severity
 Cost budget: approved cost per day and per successful partition
 ```
 
-Đây là **mẫu data contract**, không phải YAML hay schema do Alibaba Cloud áp đặt. Số 99,9% và 72 giờ là giả định cần được **thỏa thuận với nghiệp vụ**, không phải giá trị mặc định.
+This is a **sample data contract**, not a YAML or schema imposed by Alibaba Cloud. Numbers like 99.9% and 72 hours are assumptions that must be **agreed with the business**, not default values.
 
-## 3. Phân biệt SLA, SLO, SLI, KPI và OLA
+## 3. Distinguishing SLA, SLO, SLI, KPI, and OLA
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **SLI** — Service Level Indicator | Số đo khách quan phản ánh mức phục vụ | Tỷ lệ ngày có dataset đúng trước 08:00 |
-| **SLO** — Service Level Objective | Mục tiêu nội bộ của SLI trong một cửa sổ | ≥ 99% các kỳ giao dữ liệu đủ điều kiện |
-| **SLA** — Service Level Agreement | Cam kết giữa bên cung cấp và bên sử dụng, có thể có hậu quả nếu vi phạm | Báo cáo tài chính sẵn sàng đúng hạn theo hợp đồng |
-| **OLA** — Operational Level Agreement | Thỏa thuận hỗ trợ giữa các nhóm nội bộ | ETL nhận dữ liệu đầu vào trước 06:30 |
-| **KPI** | Thước đo hoạt động/kinh doanh rộng hơn | Chi phí / triệu bản ghi hợp lệ, số pipelines |
-| **Error budget** | Phần không đạt SLO có thể chấp nhận theo cửa sổ | 1 lần không đạt trên 100 kỳ khi SLO 99% |
+| **SLI** — Service Level Indicator | Objective measurement reflecting service level | Ratio of days with valid dataset ready before 08:00 |
+| **SLO** — Service Level Objective | Internal target for an SLI over a window | ≥ 99% of eligible delivery periods |
+| **SLA** — Service Level Agreement | Commitment between provider and consumer, possibly carrying consequences on breach | Financial report ready on schedule per agreement |
+| **OLA** — Operational Level Agreement | Support agreement between internal teams | ETL receives input data before 06:30 |
+| **KPI** | Broader operational/business metric | Cost per million valid records, number of pipelines |
+| **Error budget** | Acceptable SLO shortfall within a window | 1 missed period out of 100 periods at a 99% SLO |
 
-SLA không nên được viết bằng một câu mơ hồ “DataWorks job thành công 99,9%” nếu người dùng cần **dataset có thể sử dụng**. Job success chỉ là một trong các signals.
+An SLA should not be phrased vaguely as “DataWorks jobs succeed 99.9% of the time” when users need a **usable dataset**. Job success is only one of several signals.
 
-### 3.1. Tính toán theo kỳ giao hàng
+### 3.1. Calculating by Delivery Period
 
-Một pipeline chạy 100 kỳ báo cáo trong cửa sổ:
+A pipeline runs across 100 reporting periods in a window:
 
-- SLO: đúng hạn và đúng dữ liệu ≥ 99%.
-- Số kỳ tối đa không đạt khi áp tỷ lệ toàn bộ cửa sổ: 1 kỳ.
-- Nếu 2 kỳ thất bại: tỷ lệ thực = 98/100 = 98%, **không đạt**.
+- SLO: on-time and valid data ≥ 99%.
+- Maximum allowed misses when applying the ratio across the full window: 1 period.
+- If 2 periods fail: actual ratio = 98/100 = 98%, **SLO missed**.
 
 ```text
 delivery_sli = successful_eligible_deliveries / eligible_deliveries
@@ -114,45 +114,45 @@ Example:
   delivery_sli = 98 / 100 = 98%
 ```
 
-Nếu cửa sổ chỉ có 30 kỳ/ngày, **một kỳ thất bại** khiến tỷ lệ 29/30 ≈ 96,67%, thấp hơn SLO 99%. Không áp khái niệm error budget vào lượng mẫu nhỏ mà bỏ qua tính rời rạc.
+If the window contains only 30 daily periods, **a single missed day** yields 29/30 ≈ 96.67%, already below a 99% SLO. Do not apply error-budget ratios to small sample sizes while ignoring discreteness.
 
-### 3.2. Tính availability theo time buckets
+### 3.2. Calculating Availability by Time Buckets
 
-Với một dịch vụ truy vấn dữ liệu liên tục, có thể đo availability bằng các **time buckets** đủ điều kiện, ví dụ 1 phút:
+For a continuous data query service, availability can be measured across eligible **time buckets**, such as 1 minute:
 
 ```text
 availability_sli = good_1_minute_buckets / eligible_1_minute_buckets
 
-SLO 99.5% trong 24 giờ:
+99.5% SLO over 24 hours:
   total = 24 × 60 = 1440 buckets
-  tolerated bad duration ≈ 1440 × 0.005 = 7.2 phút
+  tolerated bad duration ≈ 1440 × 0.005 = 7.2 minutes
 ```
 
-7,2 phút là cách diễn giải gần đúng theo tỷ lệ; nếu chỉ đếm bucket 1 phút với pass/fail, việc làm tròn cần được xác định trong SLO policy. **Không cộng SLA theo kỳ batch và SLA theo phút thành một con số** nếu mẫu số, tiêu chí và ý nghĩa khác nhau.
+7.2 minutes is an approximate proportional interpretation; when counting pass/fail 1-minute buckets, rounding behavior must be specified in the SLO policy. **Do not blend batch-period SLAs and per-minute SLAs into one number** when their denominators, criteria, and meanings differ.
 
-## 4. Chọn đúng đơn vị đo: run, partition, record và business result
+## 4. Choosing the Right Unit of Measurement: Run, Partition, Record, and Business Result
 
-Một pipeline có thể chạy nhiều lần cho một kỳ dữ liệu (retry, rerun, backfill). Chọn đơn vị đo sai sẽ tô hồng kết quả.
+A pipeline can execute multiple times for one reporting period (retries, reruns, backfills). Picking the wrong unit of measurement artificially inflates results.
 
-| Đơn vị | Dùng cho | Sai lầm thường gặp |
+| Unit | Used For | Common Mistake |
 | --- | --- | --- |
-| Scheduler run | Điều tra sự kiện vận hành | Retry nhiều lần làm denominator thay đổi |
-| Dataset delivery | SLA người tiêu dùng | Không ghi đúng dữ liệu, chỉ tính job succeeded |
-| Partition/time window | Freshness & completeness | Partition tồn tại nhưng chưa hoàn chỉnh |
-| Business record | Correctness, duplicate, missing | Đếm các event trùng như bản ghi hợp lệ |
-| Query response | Availability và serving latency | Một query “200 OK” nhưng dùng snapshot cũ |
-| Byte/GB scanned | Cost efficiency | Dữ liệu scan giảm nhưng tiền tổng tăng do retries |
-| Business value | Sai số doanh thu/tồn kho | Kiểm tra row count mà bỏ qua giá trị tiền |
+| Scheduler run | Investigating operational events | Multiple retries distort the denominator |
+| Dataset delivery | Consumer SLA | Failing to check written data; counting only `job succeeded` |
+| Partition/time window | Freshness & completeness | Partition exists even though incomplete |
+| Business record | Correctness, duplicates, missing rows | Counting duplicate events as valid records |
+| Query response | Availability and serving latency | A query returning “200 OK” on a stale snapshot |
+| Byte/GB scanned | Cost efficiency | Scan bytes drop yet total spend rises due to retries |
+| Business value | Revenue/inventory discrepancy | Checking row count while ignoring monetary amounts |
 
-**Khuyến nghị:** SLO báo cáo theo **kỳ giao dataset** (một business date có deadline), kết hợp SLI completeness/correctness. Job run metrics dùng để chẩn đoán và vận hành, không thay thế SLA nghiệp vụ.
+**Recommendation:** report SLOs per **dataset delivery period** (one business date with a deadline), paired with completeness/correctness SLIs. Job run metrics serve diagnostics and operations, never replacing business SLAs.
 
-### 4.1. Xác định eligible windows
+### 4.1. Defining Eligible Windows
 
-Không đưa những kỳ chưa đến hạn hoặc ngày không chạy vào mẫu số theo cảm tính. Ví dụ pipeline chạy mỗi ngày, nhưng ngày lễ vẫn phải giao báo cáo hay không? Nếu bên sử dụng đồng ý chỉ giao ngày làm việc, phải mô tả lịch, timezone, cơ chế holiday calendar và các ngoại lệ trong contract.
+Do not arbitrarily exclude due periods or skipped days from the denominator. For instance, if a pipeline runs daily, must it also deliver on public holidays? If consumers agree to business-day-only delivery, document the schedule, timezone, holiday calendar mechanism, and exceptions in the contract.
 
-## 5. SLA pipeline end-to-end: không thể chỉ đo một stage
+## 5. End-to-End Pipeline SLA: Never Measure Just One Stage
 
-Một chuỗi giả định:
+An illustrative chain:
 
 ```mermaid
 sequenceDiagram
@@ -172,9 +172,9 @@ sequenceDiagram
     Note over DB,BI: User-facing freshness is measured at T4
 ```
 
-Nếu ETL hoàn thành lúc 07:30 nhưng DLF metadata chưa cập nhật đến 09:00, pipeline **không đạt** giao hàng trước 08:00. Nếu catalog cập nhật trước file hoàn tất và người dùng đọc nửa dataset, cũng không đạt.
+If ETL finishes at 07:30 yet DLF metadata fails to update until 09:00, the pipeline **misses** its 08:00 delivery. If the catalog updates before files finish writing and users read half a dataset, it also fails.
 
-### 5.1. Dự trù độ trễ từng stage
+### 5.1. Budgeting Latency per Stage
 
 ```text
 source_change_to_raw_latency = T1 - T0
@@ -185,49 +185,49 @@ consumer_visibility_latency  = T4 - T3
 end_to_end_freshness_lag     = T4 - T0
 ```
 
-Tính toán trên một **event hoặc watermark đã xác định**, không cộng bừa latency p95 từng stage rồi cho là p95 end-to-end; percentile của tổng không bằng tổng các percentile riêng.
+Calculate against a defined **event or watermark**, and never sum stage p95 latencies as the end-to-end p95; the percentile of a sum does not equal the sum of individual percentiles.
 
-### 5.2. Định nghĩa “success” chặt chẽ
+### 5.2. Defining “Success” Strictly
 
-Một kỳ được coi là thành công khi đồng thời:
+A period succeeds only when all of the following hold:
 
-1. Source period đóng theo quy tắc watermark/lateness đã thỏa thuận.
-2. Pipeline tạo output version/partition đúng kỳ.
-3. Schema phù hợp contract và data quality checks pass.
-4. Count/sum reconciliation đạt ngưỡng.
-5. Output được publish nhất quán theo table format/manifest.
-6. Metadata DLF và query engine nhìn thấy phiên bản đúng.
-7. Approved consumer identity có thể đọc dữ liệu.
-8. Hoàn tất **trước deadline** được quy định.
+1. The source period closes per the agreed watermark/lateness rule.
+2. The pipeline produces the correct output version/partition for the period.
+3. Schema matches the contract and data quality checks pass.
+4. Count/sum reconciliation meets tolerances.
+5. Output is published consistently according to the table format/manifest.
+6. DLF metadata and query engines see the right version.
+7. An approved consumer identity can query the data.
+8. Completion happens **before the specified deadline**.
 
-Đây là **hợp đồng logic của đội dữ liệu**; tổ chức có thể có tập điều kiện khác, nhưng phải định nghĩa và đo được.
+This is a **logical contract for the data team**; organizations may adopt different criteria, provided they are defined and measurable.
 
-## 6. Freshness: “mới đến đâu” có nhiều cách đo
+## 6. Freshness: Multiple Ways to Measure “How Fresh”
 
-**Freshness** có thể là:
+**Freshness** can mean:
 
-- Độ trễ giữa source event time và lúc dữ liệu xuất hiện ở nơi phục vụ.
-- Khoảng cách giữa thời điểm hiện tại và watermark cuối đã được xử lý/publish.
-- Tuổi của version/partition mới nhất đã kiểm chứng.
-- Tính đúng hạn của một batch theo business deadline.
+- Latency between source event time and when the record appears at the serving layer.
+- Gap between current wall-clock time and the latest processed/published watermark.
+- Age of the newest validated version/partition.
+- On-time delivery of a batch against a business deadline.
 
-### 6.1. Event time, ingestion time và processing time
+### 6.1. Event Time, Ingestion Time, and Processing Time
 
-| Thời điểm | Câu hỏi | Ví dụ |
+| Timestamp | Question | Example |
 | --- | --- | --- |
-| Event time | Nghiệp vụ xảy ra lúc nào? | RDS commit/payment occurrence |
-| Ingestion time | Khi nào hệ thống nhận event vào pipeline? | DTS/stream collector nhận |
-| Processing time | Khi nào job transform event? | Spark batch xử lý |
-| Publish time | Khi nào người dùng có thể thấy? | Gold table snapshot ready |
-| Observation time | Khi nào hệ thống đo? | Monitor query kiểm tra dataset |
+| Event time | When did the business event happen? | RDS commit / payment occurrence |
+| Ingestion time | When did the pipeline receive the event? | DTS/stream collector receipt |
+| Processing time | When did the job transform the event? | Spark batch execution |
+| Publish time | When did it become visible to consumers? | Gold table snapshot ready |
+| Observation time | When did the monitor measure it? | Monitor query checking dataset |
 
-Nếu mobile/offline source gửi event trễ 2 giờ, pipeline có thể xử lý ngay khi nhận nhưng event time vẫn cũ. Cần chọn loại freshness theo yêu cầu người dùng.
+If mobile/offline sources send events 2 hours late, the pipeline may process them upon receipt while event time remains old. Choose the freshness metric aligned with user expectations.
 
-### 6.2. Watermark không đồng nghĩa max timestamp
+### 6.2. Watermark Is Not Max Timestamp
 
-**Watermark** thường là một ranh giới event time mà hệ thống tin rằng dữ liệu trước đó đã được xử lý theo policy late arrivals, tùy engine. Một event có timestamp rất mới không chứng minh tất cả event cũ hơn đã tới.
+A **watermark** is typically an event-time boundary up to which the system assumes prior data has been processed under its late-arrival policy, depending on the engine. One very recent event timestamp does not prove all older events have arrived.
 
-Ví dụ:
+Example:
 
 ```text
 Events observed: 10:01, 10:04, 10:09
@@ -235,11 +235,11 @@ Maximum event time: 10:09
 Watermark policy (lateness 5 min): roughly 10:04
 ```
 
-Đây là minh họa trực giác. Thuật toán watermark của Spark Streaming, Flink hoặc pipeline batch có semantics khác nhau. Không tự lấy `MAX(event_time)` thay “đã đủ sự kiện” nếu nguồn có out-of-order delivery.
+This is an intuitive illustration. Watermark algorithms in Spark Streaming, Flink, or batch pipelines have distinct semantics. Never use `MAX(event_time)` as a proxy for “all events have arrived” when sources deliver out of order.
 
-### 6.3. Timezone của ngày báo cáo
+### 6.3. Reporting Day Timezone
 
-Báo cáo “doanh thu ngày 29/11 theo giờ Việt Nam” cần mốc `Asia/Ho_Chi_Minh`, không đồng nhất với ngày UTC.
+A report for “November 29 revenue in Vietnam time” requires `Asia/Ho_Chi_Minh` boundaries, which differ from UTC dates.
 
 ```text
 Business day: 2026-11-29 Asia/Ho_Chi_Minh
@@ -247,25 +247,25 @@ UTC start:    2026-11-28T17:00:00Z
 UTC end:      2026-11-29T17:00:00Z (exclusive)
 ```
 
-Định nghĩa business day và deadline riêng; ví dụ ngày 29/11 được yêu cầu giao **08:00 ngày 30/11 theo giờ Việt Nam**, tương đương `2026-11-30T01:00:00Z`. Đây là ví dụ thời điểm, không ngầm thay policy cho mọi tenant/Region.
+Define the business day and delivery deadline explicitly; for example, November 29 data due at **08:00 on November 30 Vietnam time** equals `2026-11-30T01:00:00Z`. This is an example timestamp and does not override policies across all tenants/Regions.
 
-Dùng `ZoneId`/IANA time zone cho các thị trường có DST; không lấy offset hiện tại để tính lại mọi ngày lịch sử.
+Use `ZoneId`/IANA time zones in markets with DST; never apply today’s fixed offset retroactively across all historical dates.
 
-## 7. Completeness, accuracy và correctness
+## 7. Completeness, Accuracy, and Correctness
 
-Một job đúng hạn nhưng thiếu 2% đơn hàng có thể nghiêm trọng hơn job chậm vài phút. Cần đo riêng:
+A job finishing on time yet missing 2% of orders can be worse than one arriving a few minutes late. Measure separately:
 
-- **Completeness:** tỷ lệ bản ghi/đơn vị dữ liệu được cung cấp so với nguồn hợp lệ ở một cutoff nhất quán.
-- **Uniqueness:** số bản ghi trùng theo business key sau dedup.
-- **Validity:** tỷ lệ field/schema/range hợp lệ.
-- **Consistency:** các bảng/tầng có cùng quan hệ nghiệp vụ không.
-- **Accuracy:** giá trị đúng với nguồn tin cậy theo cách reconciliation đã thống nhất.
-- **Timeliness:** publish đúng kỳ/hạn không.
-- **Availability:** query và quyền đọc theo access contract có hoạt động không.
+- **Completeness:** ratio of delivered records/units relative to eligible source records at a consistent cutoff.
+- **Uniqueness:** duplicate records by business key after deduplication.
+- **Validity:** ratio of fields/schemas/ranges conforming to rules.
+- **Consistency:** whether tables/layers preserve business relationships.
+- **Accuracy:** alignment with the source of truth under agreed reconciliation rules.
+- **Timeliness:** whether publication met the period/deadline.
+- **Availability:** whether queries and read access per contract work.
 
-### 7.1. Mẫu số của completeness rất quan trọng
+### 7.1. The Completeness Denominator Matters Greatly
 
-Giả sử 1.000 đơn trong RDS ở cutoff đã thống nhất, trong đó 20 đơn hủy. Dataset `paid_orders` chỉ được phép chứa 800 đơn `PAID` tại cùng cutoff. So completeness với tổng 1.000 sẽ sai; cần định nghĩa đối tượng eligible trước.
+Suppose 1,000 orders exist in RDS at the agreed cutoff, including 20 cancelled orders. Dataset `paid_orders` must contain only the 800 `PAID` orders at that same cutoff. Measuring completeness against all 1,000 would be wrong; define eligible records first.
 
 ```text
 completeness =
@@ -279,14 +279,14 @@ Example:
   completeness = 796 / 800 = 99.5%
 ```
 
-Số bản ghi nguồn cũng thay đổi liên tục do update/delete/refund. **Phải cố định checkpoint, snapshot, CDC offset hoặc watermark có thể tái lập** để mẫu số không dịch chuyển trong lúc đo.
+Source record counts also change continuously from updates, deletes, and refunds. **Pin a reproducible checkpoint, snapshot, CDC offset, or watermark** so the denominator does not shift mid-measurement.
 
-### 7.2. Reconciliation tiền và số lượng
+### 7.2. Reconciling Money and Counts
 
-So sánh giữa RDS snapshot và Gold theo cùng semantics:
+Compare RDS snapshots against Gold under identical semantics:
 
 ```sql
--- SQL khung minh họa; dùng trên engine thích hợp.
+-- Illustrative skeleton SQL; run on the appropriate engine.
 SELECT
     business_date,
     currency,
@@ -298,26 +298,26 @@ WHERE business_date = '2026-11-29'
 GROUP BY business_date, currency;
 ```
 
-`net_amount` là trường theo hợp đồng nghiệp vụ; hoàn tiền, thuế, phí và tỷ giá có thể yêu cầu biểu thức khác. Không kết luận đã chính xác vì `COUNT(*)` bằng nhau nhưng tiền bị nhân đôi hoặc hoàn tiền bị bỏ qua.
+`net_amount` follows the business contract; refunds, taxes, fees, and exchange rates may require different expressions. Never declare accuracy just because `COUNT(*)` matches while amounts are doubled or refunds omitted.
 
-### 7.3. Cảnh báo thiếu bản ghi khi nguồn chưa chốt
+### 7.3. False Missing-Record Alerts Before Source Cutoff
 
-Nếu CDC đang trễ 20 phút, so với trạng thái RDS hiện tại sẽ thấy thiếu dù pipeline vẫn trong latency budget. Monitor nên ghi **cutoff nguồn được dùng** và so sánh **cùng một thời điểm logic**, sau đó đánh giá deadline chung.
+If CDC lags by 20 minutes, comparing against live RDS right now shows missing records even while the pipeline remains within its latency budget. Monitors should record **the source cutoff used**, compare **at the same logical point in time**, and evaluate the overall delivery deadline separately.
 
-## 8. Availability của dữ liệu và metadata
+## 8. Availability of Data and Metadata
 
-Có ít nhất bốn loại availability:
+There are at least four layers of availability:
 
-1. Scheduler/DataWorks/API quản lý job truy cập được.
-2. Compute engine chạy và query hoàn tất.
-3. DLF catalog trả đúng table/schema/partition.
-4. Dữ liệu thật có thể được người dùng được cấp quyền đọc.
+1. Scheduler/DataWorks/job management APIs are reachable.
+2. The compute engine runs and completes queries.
+3. The DLF catalog returns accurate table/schema/partition definitions.
+4. Actual data can be read by authorized users.
 
-Sự cố DLF metadata API có thể làm một số engine không load được table ngay cả khi OSS còn đủ objects. Ngược lại, metadata còn nhưng OSS permission hết hiệu lực hoặc objects bị xóa khiến query fail.
+A DLF metadata API outage can prevent engines from loading a table even when OSS still holds every object. Conversely, metadata may remain intact while expired OSS permissions or deleted objects cause queries to fail.
 
-### 8.1. Synthetic query từ đúng principal
+### 8.1. Synthetic Query from the Right Principal
 
-Không chỉ kiểm tra bảng có tồn tại qua tài khoản administrator. Dùng một **read-only principal đại diện người dùng** (được cấp quyền hợp lệ) thực thi query nhỏ trên một partition đã publish:
+Do not verify table existence solely with an administrator account. Use a **representative read-only consumer principal** (properly authorized) to run a lightweight query on a published partition:
 
 ```sql
 SELECT COUNT(*) AS available_rows
@@ -325,12 +325,12 @@ FROM commerce_analytics.daily_revenue
 WHERE business_date = '2026-11-29';
 ```
 
-Câu query phải được điều chỉnh theo dialect engine, schema và partition thực; đọc 0 row có thể là thành công kỹ thuật nhưng **không** phải dữ liệu hợp lệ nếu kỳ đó đáng lẽ có giao dịch. Nên kết hợp kiểm tra version, manifest, reconciliation và dữ liệu thử.
+Adapt the query to the actual engine dialect, schema, and partition; returning 0 rows may be technically successful yet **not** valid data if transactions were expected that day. Pair this with checks on version, manifest, reconciliation, and sample data.
 
-## 9. Định nghĩa SLI/SLO thành data contract có thể máy đọc
+## 9. Defining SLIs/SLOs as a Machine-Readable Data Contract
 
 ```yaml
-# HỢP ĐỒNG NỘI BỘ MINH HỌA, KHÔNG PHẢI YAML API DATAWORKS.
+# ILLUSTRATIVE INTERNAL CONTRACT, NOT DATAWORKS API YAML.
 dataset: commerce.daily_revenue
 environment: production
 owner:
@@ -366,21 +366,21 @@ cost:
   measurement: by_dataset_and_pipeline_run
 ```
 
-Số liệu, tần suất, format và đường runbook cần được chủ sở hữu thỏa thuận. Chỉ đánh dấu trạng thái `ready` sau khi đạt tất cả cổng chất lượng theo policy. Đừng trộn một **cấu hình ví dụ** với API sản phẩm có thể dùng trực tiếp.
+Metrics, frequencies, formats, and runbook links must be agreed by owners. Mark status `ready` only after passing every policy gate. Do not confuse an **example specification** with a directly usable product API.
 
-### 9.1. Version hợp đồng SLA
+### 9.1. Versioning the SLA Contract
 
-Khi thay deadline từ 08:00 sang 07:00 hoặc đổi business timezone, cần:
+When moving a deadline from 08:00 to 07:00 or changing the business timezone:
 
-- Phê duyệt giữa business/data platform.
-- Ghi version và effective date.
-- Không hồi tố thời hạn mới lên những kỳ đã đóng trừ khi được đồng ý.
-- Cập nhật job schedule, monitor logic và alert routing.
-- Kiểm tra các dependent reports/BI consumers.
+- Obtain sign-off between business and data platform teams.
+- Record version and effective date.
+- Do not retroactively apply the new deadline to closed periods unless agreed.
+- Update job schedules, monitor logic, and alert routing.
+- Verify dependent reports and BI consumers.
 
-## 10. Thiết kế metadata theo từng pipeline run
+## 10. Designing Metadata per Pipeline Run
 
-Mỗi run cần có một identifier bất biến, kết nối với input/output và owner.
+Every run needs an immutable identifier linked to inputs, outputs, and owners.
 
 ```text
 pipeline_id
@@ -409,13 +409,13 @@ bytes_read_written
 cost_allocation_tags
 ```
 
-### 10.1. Run và attempt là hai đối tượng khác nhau
+### 10.1. Run and Attempt Are Distinct Entities
 
-Một run `daily-revenue:2026-11-29` có thể có 3 attempts vì lỗi mạng/retry. SLA delivery chỉ có **một kết quả** cho ngày, còn cost phải tính cả **ba attempts**, kể cả những lần thất bại.
+One run `daily-revenue:2026-11-29` may have 3 attempts due to network failures/retries. SLA delivery has **one outcome** for the day, whereas cost must aggregate across **all three attempts**, including failures.
 
-Không dùng `attempt_id` làm denominator của delivery SLI, vì pipeline thất bại nhiều lần sẽ tạo thêm attempts và làm ý nghĩa SLA biến dạng.
+Never use `attempt_id` as the delivery SLI denominator, since frequent failures generate extra attempts and distort the SLA meaning.
 
-### 10.2. State machine minh họa
+### 10.2. Illustrative State Machine
 
 ```mermaid
 flowchart TD
@@ -432,49 +432,49 @@ flowchart TD
     Quarantine --> Incident
 ```
 
-Các trạng thái trên là **mô hình nội bộ**; không khẳng định DataWorks/EMR/DLF có cùng enum trạng thái. Cần đồng bộ theo event của hệ thống và có cơ chế xử lý khi monitor/observer bị lỗi.
+These states are an **internal model**; do not assert that DataWorks/EMR/DLF use identical status enums. Sync via system events and handle cases where the monitor/observer itself fails.
 
-## 11. Quy trình công bố dữ liệu có gating
+## 11. Gated Data Publication Workflow
 
-Một pipeline không nên ghi thẳng vào bảng Gold và báo thành công ngay khi tác vụ cuối cùng trả exit code 0.
+A pipeline should not write directly into the Gold table and immediately declare success when the final task exits with code 0.
 
-**Luồng nên có:**
+**Recommended flow:**
 
-1. Ingest vào Raw với ID/cutoff và nguồn kiểm chứng.
-2. Transform vào staging hoặc snapshot chưa công bố.
-3. Validate schema, row count, uniqueness, totals, tenant boundaries.
-4. Publish output **atomically theo table format nếu hỗ trợ**; với Parquet thường cần manifest/gating riêng.
-5. Cập nhật partition/table metadata DLF hoặc catalog integration theo phiên bản.
-6. Chờ/refresh query engine metadata khi cần.
-7. Test dataset bằng approved query principal.
-8. Ghi `READY` và `consumer_visible_at_utc`.
-9. Phát event báo cáo sẵn sàng và cập nhật SLI.
-10. Chỉ sau đó đánh giá deadline và gửi notification.
+1. Ingest into Raw with IDs, cutoffs, and verifiable provenance.
+2. Transform into staging or an unpublished snapshot.
+3. Validate schema, row counts, uniqueness, totals, and tenant boundaries.
+4. Publish output **atomically via the table format when supported**; for plain Parquet, use explicit manifests/gating.
+5. Update DLF partition/table metadata or version-appropriate catalog integration.
+6. Wait for or refresh query engine metadata as needed.
+7. Test the dataset using an approved query principal.
+8. Record `READY` and `consumer_visible_at_utc`.
+9. Emit readiness events and update SLIs.
+10. Evaluate the delivery deadline and send notifications only afterward.
 
-### 11.1. OSS object PUT thành công chưa có nghĩa có snapshot nhất quán
+### 11.1. Successful OSS Object PUTs Do Not Guarantee a Consistent Snapshot
 
-OSS là object storage; copy/delete/move nhiều object không phải một transaction trên toàn prefix. Nếu viết file vào thư mục final khi chưa xong, downstream có thể scan một phần dữ liệu. Với Iceberg/Hudi/Delta theo stack được hỗ trợ, sử dụng cơ chế commit/snapshot của table format; với plain Parquet, dùng manifest hoặc publish gating được thiết kế rõ.
+OSS is object storage; copying, deleting, or moving multiple objects across a prefix is not a single atomic transaction. Writing files straight into the final directory mid-job lets downstream readers scan partial data. With Iceberg/Hudi/Delta on supported stacks, rely on table-format commit/snapshot mechanics; with plain Parquet, implement explicit manifests or publish gating.
 
-### 11.2. Không tự đánh dấu Ready từ scheduler
+### 11.2. Never Mark Ready from the Scheduler Alone
 
-Một task ETL có thể ghi exit code 0 trong khi post-processing DLF catalog update lỗi. Hãy có **consumer-facing verifier** riêng, đặc biệt cho báo cáo tài chính.
+An ETL task can exit with code 0 even while post-processing DLF catalog updates fail. Maintain an independent **consumer-facing verifier**, especially for financial reports.
 
-## 12. DataWorks: scheduler, dependency, quality và operations
+## 12. DataWorks: Scheduler, Dependencies, Quality, and Operations
 
-Alibaba Cloud **DataWorks** có thể đóng vai trò điều phối và quản lý workflow dữ liệu tùy phiên bản, Region và edition. Khi dùng DataWorks, cần kiểm tra:
+Alibaba Cloud **DataWorks** can orchestrate and manage data workflows depending on version, Region, and edition. When using DataWorks, verify:
 
-- Workflow/task schedule và dependency giữa các node.
-- Lịch chạy so với business calendar/timezone.
-- Khả năng timeout/retry/backfill và chính sách retry khi nguồn chưa sẵn.
-- Data quality/monitoring/SLA/alerting features được edition hỗ trợ.
-- Logs của node, chủ sở hữu, notification và API.
-- Resource groups và chi phí thuộc từng nhóm.
-- Permission isolation dev/staging/production.
-- Hạn mức/concurrency khi chạy nhiều backfill.
+- Workflow/task schedules and inter-node dependencies.
+- Execution schedule relative to business calendar/timezone.
+- Timeouts, retries, backfills, and retry policies when sources are not ready.
+- Data quality, monitoring, SLA, and alerting features supported by your edition.
+- Node logs, owners, notifications, and APIs.
+- Resource groups and per-group billing.
+- Dev/staging/production permission isolation.
+- Concurrency/quotas when running multiple backfills.
 
-**Không suy rằng một DataWorks “SLA rule” trong mọi edition tự đo sự đầy đủ và tính đúng đắn của business dataset.** Nếu có chức năng SLA management, cấu hình sao cho bao trùm consumer visibility và data quality thông qua checks/monitoring phù hợp; bổ sung external monitor nếu chưa có.
+**Do not assume a DataWorks “SLA rule” in every edition automatically measures business dataset completeness and correctness.** When SLA management is available, configure checks/monitors covering consumer visibility and data quality, and add external monitors where gaps remain.
 
-### 12.1. Lịch phụ thuộc mẫu
+### 12.1. Sample Dependency Schedule
 
 ```text
 01:30 VN  CDC checkpoint reviewed
@@ -488,68 +488,68 @@ Alibaba Cloud **DataWorks** có thể đóng vai trò điều phối và quản 
 08:00 VN  Business delivery deadline
 ```
 
-Chỉ là kịch bản minh họa. Số giờ có thể không phù hợp volume thực. Lịch UTC của scheduler và lịch business `Asia/Ho_Chi_Minh` phải được chuyển đổi rõ; cron expression của một sản phẩm không mặc nhiên chạy theo giờ địa phương.
+This is an illustrative timeline; hours may not match actual data volumes. Convert explicitly between scheduler UTC schedules and `Asia/Ho_Chi_Minh` business calendars; product cron expressions do not automatically follow local time unless configured.
 
-## 13. DTS/CDC: theo dõi source lag, backlog và replay
+## 13. DTS/CDC: Monitoring Source Lag, Backlog, and Replay
 
-Với RDS → DTS/CDC:
+For RDS → DTS/CDC:
 
-- **Source capture lag:** chênh lệch giữa source commit/offset và vị trí CDC đã đọc.
-- **Delivery lag:** CDC record mất bao lâu để nằm trong Raw/stream sink.
-- **Backlog:** số bản ghi/bytes chờ xử lý.
-- **Error/retry:** network, schema changes, permission và maintenance.
-- **Checkpoint:** offset/position có thể khởi động lại mà không bỏ/gộp dữ liệu sai.
-- **Late events:** event time có thể cũ dù vừa được ingest.
-- **Duplicate events:** at-least-once khiến cần dedup/upsert dựa business keys.
+- **Source capture lag:** gap between source commit/offset and the CDC read position.
+- **Delivery lag:** time for a CDC record to land in Raw/stream sink.
+- **Backlog:** pending records/bytes awaiting processing.
+- **Error/retry:** network drops, schema changes, permissions, and maintenance windows.
+- **Checkpoint:** restartable offset/position without dropping or mis-merging records.
+- **Late events:** event timestamps can be old despite recent ingestion.
+- **Duplicate events:** at-least-once delivery requires deduplication/upsert on business keys.
 
-Một job DTS báo `Running` không chứng minh lag = 0 hoặc mọi sự kiện đã tới Gold. Metrics cụ thể và API/event availability phụ thuộc loại DTS task và Region.
+A DTS task showing `Running` does not prove lag = 0 or that all events have reached Gold. Exact metrics and API/event availability depend on DTS task type and Region.
 
-### 13.1. Source checkpoint quan trọng hơn max timestamp
+### 13.1. Source Checkpoints Matter More Than Max Timestamp
 
-Một bảng có event time lớn nhất gần `NOW()` vẫn có thể thiếu hàng nghìn bản ghi ở partition cũ. Để chứng minh completeness cần checkpoint nguồn, reconciliation theo range hoặc manifest/data-quality checks, không chỉ query `MAX(paid_at)`.
+A table whose max event time is near `NOW()` can still be missing thousands of rows in older partitions. Proving completeness requires source checkpoints, range reconciliation, or manifest/data-quality checks—never just `MAX(paid_at)`.
 
-### 13.2. Nếu binlog/CDC retention không đủ
+### 13.2. When Binlog/CDC Retention Is Insufficient
 
-Nếu pipeline bị dừng lâu hơn retention log nguồn, không nên tự “resume từ vị trí mới nhất” rồi coi không mất dữ liệu. Cần backfill/snapshot/reconciliation có kiểm soát. Backfill dùng tài nguyên RDS và có thể ảnh hưởng OLTP; chọn read replica/cửa sổ/giới hạn truy vấn theo khả năng để không phá SLO ứng dụng.
+If a pipeline halts longer than source log retention, never blindly “resume from the latest offset” and assume zero loss. Execute a controlled backfill, snapshot, and reconciliation. Backfills consume RDS resources and can impact OLTP traffic; use read replicas, off-peak windows, or throttled queries to protect application SLOs.
 
-## 14. EMR/Spark/MaxCompute: đo compute stage
+## 14. EMR/Spark/MaxCompute: Measuring the Compute Stage
 
-Đối với xử lý dữ liệu, các nhóm số đo thường gồm:
+Key metric groups for compute processing typically include:
 
-| Nhóm | Ví dụ | Vì sao |
+| Group | Examples | Why |
 | --- | --- | --- |
-| Duration | Total runtime, queue wait, stage duration | Xác định job chậm ở đâu |
-| Compute | vCPU-hours, memory-hours, billed compute units tùy model | Cost và capacity |
-| I/O | Bytes read/written, OSS GET/PUT/LIST | Scan và storage cost |
+| Duration | Total runtime, queue wait, stage duration | Pinpoint where jobs slow down |
+| Compute | vCPU-hours, memory-hours, billed compute units by model | Cost and capacity |
+| I/O | Bytes read/written, OSS GET/PUT/LIST | Scan and storage cost |
 | Shuffle | Shuffle bytes/spill, skew, task stragglers | Spark efficiency |
 | Files | File count/size, partition count, compaction ratio | Small-file problem |
-| Data | Records input/output/rejected, duplicate keys | Chất lượng |
-| Attempts | Failures, retries, reruns, speculation | Chi phí bị nhân |
+| Data | Records input/output/rejected, duplicate keys | Quality |
+| Attempts | Failures, retries, reruns, speculation | Multiplied costs |
 | Resource wait | Scheduler queue, available worker capacity | Deadline risk |
-| Version | Code/config/SQL hash, table snapshot | Reproduce |
+| Version | Code/config/SQL hash, table snapshot | Reproducibility |
 | Downstream | Publish/reconciliation/catalog visibility | Consumer SLA |
 
-**Bắt buộc xác định nguồn metric**: EMR Spark UI/event logs, DataWorks task logs, MaxCompute job details, CloudMonitor hoặc billing records. Không coi metric có cùng tên là cùng đơn vị giữa các engine.
+**Always identify the metric source**: EMR Spark UI/event logs, DataWorks task logs, MaxCompute job details, CloudMonitor, or billing records. Never assume metrics sharing a name share identical units across engines.
 
-### 14.1. Job chậm không chỉ vì thiếu CPU
+### 14.1. Slow Jobs Are Not Just About Missing CPU
 
-Nguyên nhân có thể là:
+Root causes can include:
 
-- Nguồn RDS bị khóa/thiếu indexes.
-- Data skew khiến một Spark task phải xử lý phần lớn dữ liệu.
-- Quá nhiều tiny files làm driver/listing chậm.
-- Shuffle spill/GC/serialization.
-- OSS/network traffic cross-region.
-- Quota/concurrency resource group.
-- DLF metadata API delay.
-- Data quality pass quá tốn thời gian.
-- Một upstream chưa publish, job chờ dependency.
+- Source RDS locking or missing indexes.
+- Data skew forcing one Spark task to process most of the data.
+- Excessive tiny files slowing driver/listing operations.
+- Shuffle spill, GC pauses, or serialization overhead.
+- Cross-region OSS/network traffic.
+- Resource group quota/concurrency limits.
+- DLF metadata API latency.
+- Overly expensive data quality passes.
+- Upstream dependencies not yet published.
 
-Đo **critical path**, không chỉ tổng số node/task trong DAG.
+Measure the **critical path**, not simply the total number of nodes/tasks in the DAG.
 
-## 15. Critical path và budget thời gian
+## 15. Critical Path and Time Budgeting
 
-Một pipeline có nhiều tác vụ song song; SLA chốt theo **đường dài nhất ảnh hưởng publish**, không phải tổng duration của tất cả tasks.
+A pipeline runs parallel tasks; the SLA is governed by the **longest chain affecting publication**, not the sum of all task durations.
 
 ```mermaid
 flowchart LR
@@ -561,9 +561,9 @@ flowchart LR
     Quality --> Publish["Publish/verify 20m"]
 ```
 
-Với DAG ví dụ, critical path là Ingest 40 + Clean 65 + Join 50 + DQ 25 + Publish 20 = **200 phút**. Path qua Enrich chỉ 165 phút nếu không có các ràng buộc khác. Dành buffer cho queue, retries, network và incidents; không lập lịch kết thúc đúng 08:00 mà không còn thời gian phục hồi.
+In this example DAG, the critical path is Ingest 40 + Clean 65 + Join 50 + DQ 25 + Publish 20 = **200 minutes**. The path through Enrich takes only 165 minutes absent other constraints. Reserve buffer time for queuing, retries, networking, and incidents; never schedule completion right at 08:00 with zero recovery margin.
 
-### 15.1. Công thức kế hoạch deadline
+### 15.1. Deadline Planning Formula
 
 ```text
 required_start_by =
@@ -573,47 +573,47 @@ required_start_by =
   - verification_and_publish_buffer
 ```
 
-Ví dụ deadline 08:00, critical path 200 phút, dự phòng 40 phút → bắt đầu muộn nhất khoảng 04:00 nếu mọi giả định đúng. Tốt hơn dùng percentile của duration từ dữ liệu lịch sử, không chỉ trung bình.
+For an 08:00 deadline, 200-minute critical path, and 40-minute buffer → start no later than roughly 04:00 if assumptions hold. Prefer historical duration percentiles over simple averages.
 
-### 15.2. Near-deadline detection
+### 15.2. Near-Deadline Detection
 
-Không đợi 08:01 mới báo:
+Do not wait until 08:01 to alert:
 
-- **Early warning:** predicted completion time vượt deadline trừ ngưỡng bảo vệ.
-- **Critical:** deadline đến và dataset chưa `READY`.
-- **Recovering:** quá hạn nhưng replay/backfill đang xử lý, cập nhật ETA có căn cứ.
-- **Resolved:** consumer query xác nhận version đúng; không chỉ job restart thành công.
+- **Early warning:** predicted completion crosses deadline minus guard buffer.
+- **Critical:** deadline arrives and dataset is not `READY`.
+- **Recovering:** past deadline while replay/backfill runs, issuing evidence-based ETA updates.
+- **Resolved:** consumer queries verify the right version, not merely a successful job restart.
 
-## 16. Thiết kế alert chính xác và giảm alert fatigue
+## 16. Designing Accurate Alerts and Reducing Alert Fatigue
 
 | Signal | Warning | Critical | Owner |
 | --- | --- | --- | --- |
-| CDC source lag | Tăng liên tục / gần ngưỡng | Có nguy cơ lỡ cutoff | Ingestion |
-| Raw not landed | Gần giờ ETL bắt đầu | Đã quá dependency deadline | Ingestion |
-| Spark critical path | ETA vượt buffer | Không thể kịp publish theo dự báo | Data platform |
-| DQ completeness | Giảm dưới threshold khi cutoff đã cố định | Không đủ dữ liệu publish | Dataset owner |
-| Gold publish | Snapshot/catalog chưa visible | Quá 08:00 và không `READY` | Data on-call |
-| Serving availability | Query failure tăng | Người dùng không đọc được | Engine/on-call |
-| Cost per successful run | Tăng bất thường | Vượt budget/billing guardrail | Platform/FinOps |
-| Retry/backfill | Attempts vượt baseline | Recursive retry storm, nguồn quá tải | Pipeline owner |
+| CDC source lag | Rising steadily / near threshold | Risk of missing cutoff | Ingestion |
+| Raw not landed | Approaching ETL start time | Past dependency deadline | Ingestion |
+| Spark critical path | ETA eats into buffer | Forecast misses publish deadline | Data platform |
+| DQ completeness | Drops below threshold at fixed cutoff | Insufficient data to publish | Dataset owner |
+| Gold publish | Snapshot/catalog not yet visible | Past 08:00 and not `READY` | Data on-call |
+| Serving availability | Query failure rate rising | Consumers cannot read | Engine/on-call |
+| Cost per successful run | Abnormal spike | Breaches budget/billing guardrail | Platform/FinOps |
+| Retry/backfill | Attempts exceed baseline | Recursive retry storm, overloaded source | Pipeline owner |
 
-### 16.1. Alert semantics cần có
+### 16.1. Required Alert Semantics
 
-Một alert hữu ích nên chứa: dataset/run/date, deadline zone, signal/actual/threshold, stage chậm, last healthy run, source cutoff, owner, severity, link logs/metrics, runbook và cách kiểm tra dữ liệu đã publish.
+An actionable alert should include: dataset/run/date, deadline timezone, signal/actual/threshold, slow stage, last healthy run, source cutoff, owner, severity, links to logs/metrics, runbook link, and how to verify published data.
 
-Tránh gửi thông báo có raw PII hoặc cloud secret. Chỉ dùng identifiers opaque và đường link theo đúng quyền.
+Avoid placing raw PII or cloud secrets in alert notifications. Use opaque identifiers and role-restricted links.
 
-### 16.2. Không coi missing metric là healthy
+### 16.2. Never Treat Missing Metrics as Healthy
 
-Nếu monitor không nhận job status vì credential hết hạn, trạng thái `unknown` phải được coi là lỗi quan sát, không tự động PASS. Ghi last observation timestamp và monitor heartbeat.
+If a monitor fails to collect job status due to an expired credential, treat the `unknown` state as an observability failure, never an automatic PASS. Track last observation timestamps and monitor heartbeats.
 
-### 16.3. Định nghĩa error budget và ưu tiên sự cố
+### 16.3. Error Budgets and Incident Prioritization
 
-Nếu SLO giao hàng là 99% trên 100 kỳ, đã lỡ 1 kỳ thì hết budget. Những thay đổi có nguy cơ cao (DDL, major version, thay mô hình partition) nên qua review chặt hơn. Khi đã cạn budget, cân nhắc ưu tiên reliability work thay vì thêm feature nhiều rủi ro, theo chính sách tổ chức.
+With a 99% delivery SLO over 100 periods, missing 1 period exhausts the budget. High-risk changes (DDLs, major upgrades, partitioning changes) should face stricter review. Once the budget is exhausted, prioritize reliability work over risky new features according to organizational policy.
 
-## 17. Cảnh báo dự báo: ETA dựa trên lịch sử
+## 17. Predictive Alerting: History-Based ETA
 
-Thay vì chỉ kiểm tra job có chạy chưa, ước tính:
+Instead of merely checking whether a job started, estimate:
 
 ```text
 predicted_finish =
@@ -624,17 +624,17 @@ predicted_finish =
 deadline_margin = delivery_deadline - predicted_finish
 ```
 
-Nếu `deadline_margin < 0`, pipeline có khả năng không đạt. Nhưng ước tính remaining duration phải xét bytes/records còn lại, queue time, file count, data skew và retry. **Không hứa ETA chính xác** nếu chỉ ngoại suy từ một run trước đó.
+When `deadline_margin < 0`, the pipeline is likely to miss its SLA. Estimating remaining duration must account for remaining bytes/records, queue wait, file counts, data skew, and retries. **Never promise an exact ETA** by extrapolating from a single prior run.
 
-### 17.1. Dùng percentiles hợp lý
+### 17.1. Using Percentiles Properly
 
-Dùng p90/p95/p99 stage duration hoặc phân phối lịch sử để có buffer. Tuy nhiên, tổng p95 từng stage không phải p95 toàn workflow; tốt hơn đo **actual end-to-end completion time** từng kỳ và phân tích critical path bằng traces/job events.
+Use p90/p95/p99 stage durations or historical distributions to size buffers. However, summing per-stage p95 values does not equal the workflow’s p95; measure **actual end-to-end completion times** per period and analyze critical paths using traces/job events.
 
-## 18. Theo dõi lineage và tác động khi SLA vi phạm
+## 18. Tracking Lineage and Blast Radius During SLA Breaches
 
-Lineage giúp trả lời: “Một task bị chậm sẽ làm dashboard nào sai?”
+Lineage answers: “Which dashboards break if this task runs late?”
 
-Ví dụ:
+Example:
 
 ```text
 RDS orders
@@ -646,84 +646,84 @@ RDS orders
   → Spring Boot reporting API
 ```
 
-Khi `silver.orders_curated` không đạt DQ, cần ngăn publication của `gold.daily_revenue`, hoặc cho phép dùng phiên bản trước **nếu contract cho phép stale** và hiển thị rõ as-of timestamp.
+When `silver.orders_curated` fails DQ, block `gold.daily_revenue` publication, or serve the prior snapshot **if the contract permits stale reads** while displaying an explicit as-of timestamp.
 
-**Không mặc định DLF tự thu lineage cho mọi DataWorks/EMR/BI asset.** Nếu tích hợp tự động không hỗ trợ, lưu lineage qua job manifests/data contract hoặc công cụ governance được phê duyệt. Lineage phải gắn business owners, không chỉ graph các SQL tables.
+**Do not assume DLF automatically collects lineage for every DataWorks/EMR/BI asset.** Where automatic collection is unsupported, record lineage in job manifests, data contracts, or approved governance tools. Lineage must map to business owners, not just SQL table graphs.
 
-## 19. Runbook khi pipeline lỡ deadline
+## 19. Runbook When a Pipeline Misses Its Deadline
 
-### 19.1. Phân loại trước khi chữa
+### 19.1. Triage Before Fixing
 
-1. Ghi pipeline/dataset, business date, timezone, deadline và `run_id`.
-2. Xác định consumer-visible snapshot gần nhất.
-3. Xem stage đầu tiên có trạng thái delay/error.
-4. Kiểm tra RDS/DTS source lag và cutoff.
-5. Kiểm tra OSS Raw partition/file có đầy đủ chưa.
-6. Kiểm tra DataWorks workflow dependency, retry, queue.
-7. Kiểm tra Spark/MaxCompute query/job logs và resource contention.
-8. Kiểm tra DQ results và dữ liệu quarantine.
-9. Kiểm tra publish snapshot, DLF partition metadata, OSS access và query engine.
-10. Ước lượng business impact: doanh thu/đơn hàng/tenant nào bị thiếu.
+1. Record pipeline/dataset, business date, timezone, deadline, and `run_id`.
+2. Identify the latest consumer-visible snapshot.
+3. Locate the earliest stage reporting delay or error.
+4. Check RDS/DTS source lag and cutoff.
+5. Verify whether OSS Raw partitions/files arrived completely.
+6. Inspect DataWorks workflow dependencies, retries, and queues.
+7. Check Spark/MaxCompute query/job logs and resource contention.
+8. Inspect DQ results and quarantined records.
+9. Verify published snapshots, DLF partition metadata, OSS permissions, and query engine state.
+10. Estimate business impact: affected revenue, orders, or tenants.
 
-### 19.2. Ổn định người tiêu dùng
+### 19.2. Stabilize Consumers
 
-- Hiển thị rõ **last successful data version** hoặc timestamp.
-- Nếu contract cho phép, phục vụ snapshot cũ kèm nhãn `stale`, không âm thầm trả như mới.
-- Tạm ngừng báo cáo nhạy cảm nếu completeness/correctness không đạt.
-- Gửi thông tin dựa trên ETA có căn cứ và phạm vi ảnh hưởng.
-- Không sửa trực tiếp Gold rows bằng SQL thủ công mà không lưu audit và reconciliation.
+- Display the **last successful data version** or timestamp clearly.
+- If allowed by contract, serve the prior snapshot labeled `stale`, never silently presenting it as current.
+- Pause sensitive reports if completeness/correctness gates fail.
+- Communicate using evidence-based ETAs and impact scope.
+- Never patch Gold rows directly with manual SQL without audit logs and reconciliation.
 
-### 19.3. Khôi phục pipeline
+### 19.3. Recover the Pipeline
 
-- Rerun từ checkpoint an toàn hoặc backfill theo khoảng thời gian được phê duyệt.
-- Bảo đảm idempotent output: cùng `run_id/business_date` không nhân đôi rows hoặc overwrite bản hợp lệ ngoài ý muốn.
-- Không quét lại toàn bộ RDS vào giờ cao điểm nếu có thể gây outage OLTP.
-- Validate lại schema, count, unique keys, totals và tenant isolation.
-- Publish phiên bản mới qua cơ chế atomic/manifest được hỗ trợ.
-- Verify từ approved consumer identity.
-- Ghi observed delivery lateness và cost của retry/backfill.
+- Rerun from a safe checkpoint or backfill an approved range.
+- Ensure idempotent outputs: the same `run_id`/`business_date` must not duplicate rows or clobber valid outputs.
+- Avoid full RDS scans during peak OLTP traffic.
+- Re-validate schemas, counts, unique keys, totals, and tenant isolation.
+- Publish the new version via the supported atomic/manifest mechanism.
+- Verify from an approved consumer identity.
+- Log observed delivery lateness and retry/backfill costs.
 
 ### 19.4. Postmortem
 
-Phân biệt **trigger** (ví dụ RDS failover) với **root cause** (không có reconnect/backoff/capacity/monitor). Đề xuất hành động sửa tại nguồn, test chaos/restore và alert tuning. Không chỉnh SLO hồi tố để xóa sự cố.
+Distinguish the **trigger** (e.g., RDS failover) from the **root cause** (missing reconnect/backoff/capacity/monitoring). Propose source fixes, chaos/restore tests, and alert tuning. Never retroactively relax SLOs to erase an incident.
 
-## 20. Backfill và late data: đúng dữ liệu nhưng rất dễ tăng chi phí
+## 20. Backfills and Late Data: Accurate Data That Easily Inflates Cost
 
-Backfill là xử lý lại dữ liệu lịch sử vì:
+Backfills reprocess historical data when:
 
-- CDC mất một khoảng sự kiện.
-- Schema/logic cũ có bug.
-- Late-arriving events làm báo cáo thiếu.
-- Business rule thay đổi hợp lệ.
-- Dữ liệu đã publish không đạt quality.
-- Partition metadata/file bị lỗi cần tái tạo.
+- CDC drops a window of events.
+- Legacy schemas/logic contained bugs.
+- Late-arriving events left reports incomplete.
+- Business rules changed legitimately.
+- Published data failed quality checks.
+- Corrupted partition metadata/files require regeneration.
 
-### 20.1. Backfill phải có ranh giới
+### 20.1. Backfills Must Have Guardrails
 
-Trước khi chạy:
+Before running:
 
-1. Chốt input period, source checkpoint và business correction policy.
-2. Xác định output table/snapshot và downstream consumers.
-3. Ước lượng bytes, partitions, compute hours và OSS requests.
-4. Đặt concurrency, budget, quota và priority để không chặn batch ngày mới.
-5. Chạy một partition mẫu, kiểm tra tính idempotent.
-6. Có trạng thái `reprocessing` và data version cho BI/API.
-7. Không ghi đè phiên bản gần nhất chỉ vì backfill hoàn thành muộn.
+1. Lock input period, source checkpoint, and business correction policy.
+2. Identify target tables/snapshots and downstream consumers.
+3. Estimate bytes, partitions, compute hours, and OSS requests.
+4. Set concurrency, budget, quota, and priority limits so today’s batch is not starved.
+5. Test one sample partition to verify idempotency.
+6. Track a `reprocessing` state and data version for BI/APIs.
+7. Never overwrite the latest reporting date simply because an older backfill finished recently.
 
-### 20.2. Chi phí của rerun
+### 20.2. The Cost of Reruns
 
-Một ngày có 1 run thành công sau 3 lần thất bại: delivery SLI có thể vẫn PASS nếu đúng hạn, nhưng cost của 4 attempts đều phát sinh. Do đó phải đo **cost per successful delivery**, retry count và data scanned per attempt.
+If a day succeeds on the 4th attempt after 3 failures, the delivery SLI may still PASS if on time, yet costs accumulate across all 4 attempts. Therefore measure **cost per successful delivery**, retry counts, and bytes scanned per attempt.
 
-### 20.3. SLA của sửa số liệu lịch sử
+### 20.3. SLA for Historical Restatements
 
-Nếu hợp đồng chấp nhận điều chỉnh số liệu trong 72 giờ, cần đánh dấu hai loại:
+If the contract allows corrections within 72 hours, track two separate commitments:
 
-- **Initial on-time SLA:** phiên bản đầu có đủ điều kiện vào deadline không?
-- **Correction SLA:** phát hiện late event lúc nào và cập nhật báo cáo cuối cùng trong bao lâu?
+- **Initial on-time SLA:** did the initial version meet requirements by the deadline?
+- **Correction SLA:** when a late event arrives, how quickly is the final report updated?
 
-Không đổi ngày báo cáo đã giao mà không có change/version log; với tài chính, cần chính sách restatement và notification.
+Never alter already-delivered reporting periods without a change/version log; financial reports require clear restatement and notification policies.
 
-## 21. Mô hình chi phí xử lý end-to-end
+## 21. End-to-End Processing Cost Model
 
 ```mermaid
 flowchart TD
@@ -741,56 +741,56 @@ flowchart TD
     DR["Backups / replicas / egress"] --> Total
 ```
 
-Tổng chi phí phụ thuộc sản phẩm, instance/edition/Region, billable unit, storage tier, resource group, network path và retention. **Không có một công thức hóa đơn cố định áp chung cho mọi Alibaba Cloud analytics stack.**
+Total cost depends on products, instances/editions/Regions, billable units, storage tiers, resource groups, network paths, and retention. **There is no single fixed billing formula applicable to every Alibaba Cloud analytics stack.**
 
-### 21.1. Các nhóm chi phí
+### 21.1. Cost Categories
 
-| Thành phần | Unit cần quan sát | Tác nhân tăng phí |
+| Component | Units to Track | Cost Drivers |
 | --- | --- | --- |
-| Data ingestion/DTS | Job duration, instance/spec, transfer theo model | CDC backlog, task chạy 24/7 |
-| DataWorks orchestration/resource groups | Resource-time, nhóm tài nguyên hoặc pricing unit được cung cấp | Workflow retries, nhiều node đồng thời |
-| EMR/Spark | Node/instance resource-time, CPU/memory, disk | Overprovision, idle cluster, skew |
-| MaxCompute | Compute/query/scan/storage theo charging mode | Full scans, excessive recomputation |
+| Data ingestion/DTS | Job duration, instance/spec, transfer per model | CDC backlog, 24/7 tasks |
+| DataWorks orchestration/resource groups | Resource-time, resource groups, or provisioned pricing units | Workflow retries, high node concurrency |
+| EMR/Spark | Node/instance resource-time, CPU/memory, disk | Overprovisioning, idle clusters, skew |
+| MaxCompute | Compute/query/scan/storage per charging mode | Full scans, excessive recomputation |
 | OSS | Stored bytes, GET/PUT/LIST, retrieval, egress | Small files, retention, cross-region |
-| DLF/catalog | API/metadata storage/queries nếu sản phẩm tính phí | Crawl/partition listing quá thường xuyên |
-| Hologres/serving | Compute/instance/scan/storage theo model | Dashboard refresh/query concurrency |
+| DLF/catalog | API/metadata storage/queries if billed | Overly frequent crawls/partition listing |
+| Hologres/serving | Compute/instance/scan/storage per model | Dashboard refresh/query concurrency |
 | Observability | Ingested logs, retention, metrics/traces | Verbose debug logs, unbounded labels |
-| Backup/DR | Copies, snapshots, cross-region transfer | Giữ bản sao quá hạn |
-| Security/KMS | Encryption operations và related services nếu billable | Tần suất đọc/ghi, key management |
+| Backup/DR | Copies, snapshots, cross-region transfer | Keeping expired copies |
+| Security/KMS | Encryption operations and related billable services | Read/write frequency, key management |
 
-Các cách tính phí và hạng mục trên là **danh mục phân tích**, không phải bảng giá hiện hành. Đọc billing và price calculator chính thức theo Region/edition tại thời điểm triển khai.
+These categories and billing mechanics form an **analytical checklist**, not current price lists. Consult official billing docs and price calculators for your Region/edition at rollout time.
 
-### 21.2. Cost attribution theo dataset/run
+### 21.2. Cost Attribution by Dataset/Run
 
-Mỗi chi phí nên truy về:
+Every cost should trace back to:
 
 - Environment/project/owner.
 - Pipeline/dataset.
-- Run ID và attempt ID.
+- Run ID and attempt ID.
 - Resource group/cluster/job/application tags.
-- Time interval và source billable usage.
-- Business partition hoặc data delivery version.
+- Time interval and underlying billable usage.
+- Business partition or data delivery version.
 
-Với shared EMR cluster hoặc resource group, không thể tự chia hóa đơn chính xác chỉ bằng số jobs. Cần quy tắc phân bổ (resource usage time, slot/CPU, bytes scanned) và ghi mức sai số. Đừng vừa phân bổ full cluster cost cho mỗi job vừa cộng cluster cost một lần nữa.
+For shared EMR clusters or resource groups, you cannot split the bill accurately by job count alone. Define an allocation rule (resource usage time, slot/CPU, bytes scanned) and document uncertainty. Never allocate full cluster cost to every job while counting the cluster cost again.
 
-## 22. Chỉ số hiệu quả chi phí: không chỉ tổng hóa đơn
+## 22. Cost-Efficiency Metrics: Beyond the Total Invoice
 
-| Chỉ số | Công thức khái niệm | Lưu ý |
+| Metric | Conceptual Formula | Caveat |
 | --- | --- | --- |
-| Cost per successful delivery | Total pipeline cost / số kỳ dataset giao thành công | Bao gồm retry/failed attempts |
-| Cost per million valid records | Total processing cost / valid records × 1.000.000 | Chỉ so workload tương đương |
-| Cost per GiB processed | Cost / GiB input scan/processed | Không thể so xuyên pricing model tùy tiện |
-| Retry amplification factor | Total attempt compute / successful baseline compute | Tách retry do lỗi và rerun hợp lệ |
-| Scan amplification | Bytes scanned / output bytes hữu ích | Cần hiểu joins/aggregation |
-| Storage amplification | All lake copies / logical retained dataset | Tính raw/silver/gold/backup |
-| SLA cost efficiency | Đổi chi phí lấy phần SLO cải thiện | Phải định nghĩa SLO và risk |
-| Pipeline utilization | Useful workload time / provisioned time | Idle capacity có thể cần cho deadline |
+| Cost per successful delivery | Total pipeline cost / successful dataset deliveries | Includes retries/failed attempts |
+| Cost per million valid records | Total processing cost / valid records × 1,000,000 | Compare only comparable workloads |
+| Cost per GiB processed | Cost / GiB input scanned/processed | Cannot compare arbitrarily across pricing models |
+| Retry amplification factor | Total attempt compute / successful baseline compute | Separate failure retries from valid reruns |
+| Scan amplification | Bytes scanned / useful output bytes | Account for joins/aggregations |
+| Storage amplification | All lake copies / logical retained dataset | Count raw/silver/gold/backups |
+| SLA cost efficiency | Cost traded for incremental SLO gain | Requires defined SLO and risk |
+| Pipeline utilization | Useful workload time / provisioned time | Idle capacity may still be needed for deadlines |
 
-**Không dùng số “bản ghi” như proxy cost duy nhất:** một bản ghi JSON 10 KB chứa nested structures có thể đắt hơn bản ghi Parquet 100 byte; filter/joins cũng thay đổi compute.
+**Never use “record count” as the sole cost proxy:** a 10 KB nested JSON record can cost far more to parse than a 100-byte Parquet row; filters and joins also alter compute.
 
-## 23. Ví dụ dự toán resource-time có kiểm chứng
+## 23. Verifiable Resource-Time Estimation Example
 
-Giả sử lab có một job Spark xử lý **500 GiB dữ liệu đầu vào mỗi ngày** với **8 vCPU và 32 GiB RAM**, chạy **1,5 giờ** cho mỗi kỳ. Tháng giả định 30 ngày:
+Assume a lab Spark job processes **500 GiB of input data per day** using **8 vCPU and 32 GiB RAM**, running **1.5 hours** per period over a 30-day month:
 
 ```text
 Data input per 30 days:
@@ -813,37 +813,37 @@ Total including retries:
   1,536 GiB-hours
 ```
 
-Đây là **mức tiêu thụ tài nguyên giả định**, không phải số tiền Alibaba Cloud tính cho EMR. Giá thực có thể theo node type, instance hours, capacity units, compute/resource groups, billing granularity hoặc unit khác; phí lưu trữ, network, overhead/driver, reservation/discount và OSS requests chưa tính.
+This is **hypothetical resource consumption**, not an Alibaba Cloud EMR invoice. Actual pricing may be based on node types, instance-hours, capacity units, compute/resource groups, billing granularity, or other units; storage, network, driver overhead, reservations/discounts, and OSS requests are excluded here.
 
-### 23.1. Không cộng nhầm vCPU-hours và GiB-hours như hai khoản bill độc lập
+### 23.1. Do Not Double-Count vCPU-Hours and GiB-Hours as Independent Bills
 
-Nếu cluster tính giá theo một instance có cấu hình CPU/memory cố định, chi phí instance có thể đã bao gồm cả hai tài nguyên. Phân rã resource usage chỉ nhằm điều tra capacity; **không nhân hai đơn giá CPU/RAM rồi cộng vào hóa đơn node** nếu pricing model không làm vậy.
+If a cluster bills per fixed CPU/memory instance type, the instance rate already covers both resources. Breaking down resource consumption is for capacity diagnostics; **never multiply separate CPU and RAM unit prices and add them to an instance bill** unless the pricing model actually bills that way.
 
-### 23.2. Chi phí trên một kỳ giao thành công
+### 23.2. Cost per Successful Delivery
 
-Giả sử tổng phí được phân bổ cho pipeline trong tháng là `C` và có 29 ngày đạt delivery, một ngày trễ:
+Suppose monthly pipeline cost is `C`, with 29 successful delivery days and 1 late day:
 
 ```text
 cost_per_successful_delivery = C / 29
 on_time_delivery_sli = 29 / 30 ≈ 96.67%
 ```
 
-Chi phí xử lý ngày trễ vẫn nằm trong `C`. Một tháng có 30 kỳ nhưng SLO 99% sẽ không đạt vì một lần trễ, dù chi phí thấp.
+Processing cost for the late day remains inside `C`. Over a 30-period month, a 99% SLO is missed by a single late delivery regardless of how low the cost was.
 
-## 24. Phương pháp tối ưu chi phí theo bottleneck
+## 24. Bottleneck-Driven Cost Optimization
 
-Không có một “mẹo tiết kiệm” luôn hiệu quả. Cần so sánh trước/sau trên cùng output correctness và SLO.
+No single “cost-saving trick” always works. Compare before/after with identical output correctness and SLO compliance.
 
-### 24.1. Storage format và partition pruning
+### 24.1. Storage Format and Partition Pruning
 
-- Dùng Parquet/ORC cho dữ liệu phù hợp columnar.
-- Partition theo filter phổ biến, tránh cardinality cực cao.
-- Đảm bảo SQL filter trực tiếp cột partition (khi engine hỗ trợ).
-- Kiểm tra query scan bytes và kế hoạch truy vấn, không chỉ nhìn độ dài SQL.
-- Tránh đọc full table khi cần một ngày.
+- Use Parquet/ORC for columnar workloads.
+- Partition by common filter columns while avoiding extreme cardinality.
+- Ensure SQL filters reference partition columns directly (when supported by the engine).
+- Inspect query scan bytes and execution plans rather than judging SQL length.
+- Avoid full-table scans when only one day is needed.
 
 ```sql
--- Một ví dụ Spark/SQL engine đọc bảng có partition dt:
+-- Example Spark/SQL query reading a dt-partitioned table:
 SELECT currency, SUM(net_amount) AS revenue
 FROM commerce_analytics.orders_curated
 WHERE dt = '2026-11-29'
@@ -851,59 +851,59 @@ WHERE dt = '2026-11-29'
 GROUP BY currency;
 ```
 
-Nếu `dt` là UTC ingestion date nhưng báo cáo dùng business date tại Việt Nam, chỉ lọc `dt='2026-11-29'` có thể **thiếu event**. Tối ưu scan không được làm sai semantics; chọn partition strategy, time range và lookback phù hợp.
+If `dt` is UTC ingestion date while reports use Vietnam business date, filtering only `dt='2026-11-29'` can **miss events**. Scan optimization must never break semantics; choose partitioning, time ranges, and lookback windows carefully.
 
-### 24.2. Small files và compaction
+### 24.2. Small Files and Compaction
 
-Hàng trăm nghìn file nhỏ gây overhead list/open/scheduler. Compaction có thể giảm requests và stage planning time nhưng tạo compute/IO, thêm output files tạm và có thể ảnh hưởng snapshot readers.
+Hundreds of thousands of tiny files create list/open/scheduler overhead. Compaction reduces request counts and planning time, yet consumes compute/IO, writes temporary output files, and can affect concurrent snapshot readers.
 
-Chỉ compaction khi:
+Run compaction only when:
 
-- Có chỉ số file count/sizes và query cost.
-- Table format hỗ trợ publish/cleanup đúng semantics.
-- Có headroom trong deadline.
-- Có retention và không xóa snapshot đang được đọc.
-- Tính cost of compaction so với tiết kiệm dài hạn.
+- File counts/sizes and query costs are measured.
+- The table format handles publish/cleanup semantics cleanly.
+- Headroom exists inside the deadline.
+- Retention avoids deleting snapshots still being read.
+- Compaction cost is weighed against long-term savings.
 
-### 24.3. Resource sizing và elasticity
+### 24.3. Resource Sizing and Elasticity
 
-- Chạy right-sizing qua CPU utilization, memory pressure, shuffle spill và queue time.
-- Với ETL batch, điều chỉnh concurrency và tắt scale idle/cluster sau job theo khả năng sản phẩm.
-- Dùng compute elasticity/serverless modes khi phù hợp workload và tính năng thật.
-- Đặt max concurrency cho backfill để batch ngày mới không bị starvation.
-- Không thu hẹp cluster đến mức job lỡ 08:00; so total cost bao gồm incident và rerun.
+- Right-size based on CPU utilization, memory pressure, shuffle spill, and queue wait times.
+- For batch ETL, tune concurrency and stop/scale down idle clusters post-job where supported.
+- Use elastic/serverless compute modes when suited to workload patterns and actual features.
+- Cap backfill concurrency so daily batches are never starved.
+- Never shrink a cluster so aggressively that the 08:00 deadline breaks; compare total cost including incidents and reruns.
 
-### 24.4. Incremental processing thay full recompute
+### 24.4. Incremental Processing vs. Full Recompute
 
-Thay vì mỗi ngày đọc toàn bộ 3 năm dữ liệu, có thể cập nhật partition chịu ảnh hưởng bởi CDC/late events. Nhưng incremental model phải xử lý:
+Instead of reading 3 years of history daily, update only partitions touched by CDC or late events. However, an incremental model must handle:
 
-- Update/delete và dedup.
-- Late events làm thay đổi partition cũ.
-- Business logic changes yêu cầu backfill.
-- Checkpoint và idempotent retries.
-- State/manifest consistency giữa output và catalog.
+- Updates, deletes, and deduplication.
+- Late events modifying historical partitions.
+- Business-logic changes requiring backfills.
+- Checkpoints and idempotent retries.
+- State/manifest consistency between storage outputs and catalog.
 
-Incremental processing giảm scan nếu implementation đúng; nếu không có reconciliation, nó dễ tạo **số liệu sai với chi phí thấp**.
+Incremental processing cuts scan costs when implemented right; without reconciliation, it easily produces **wrong numbers cheaply**.
 
-### 24.5. Giảm observability cost có trách nhiệm
+### 24.5. Cutting Observability Costs Responsibly
 
-- Log structured events theo run/stage, không dump toàn bộ rows/PII.
-- Sampling traces/logs khi hợp lý, **không** sample bỏ audit events bắt buộc.
-- Có retention/metric cardinality limits.
-- Dùng aggregate metrics, tránh label per-user/per-order gây nổ series.
-- Giữ high-value business SLA measurements và data quality evidence.
+- Log structured run/stage events rather than dumping full rows or PII.
+- Sample high-volume traces/logs sensibly, **never** sampling out mandatory audit events.
+- Enforce retention and metric cardinality limits.
+- Use aggregated metrics; avoid per-user/per-order labels that explode series counts.
+- Preserve high-value business SLA measurements and data quality evidence.
 
-## 25. Tối ưu lịch chạy và resource group
+## 25. Optimizing Schedules and Resource Groups
 
-Nhiều job đồng thời có thể tạo queue và đẩy chi phí vì:
+Running too many concurrent jobs causes queuing and raises costs via:
 
-- Cluster overprovision để phục vụ một peak ngắn.
-- Cạnh tranh CPU/IO/OSS throughput, khiến tất cả jobs chạy lâu.
-- Retry cascade khi downstream chậm.
-- RDS bị quét trong giờ OLTP cao điểm.
-- Metadata/catalog API chịu request spike.
+- Overprovisioning clusters for a narrow peak.
+- Contending for CPU/IO/OSS throughput, slowing all jobs down.
+- Retry cascades when downstream systems slow down.
+- Scanning RDS during peak OLTP hours.
+- Metadata/catalog API request spikes.
 
-### 25.1. Bài toán điều phối
+### 25.1. Orchestration Problem
 
 ```text
 Gold revenue deadline: 08:00 VN
@@ -914,24 +914,24 @@ Priority: Gold finance > experimental analytics
 Backfill concurrency: limited
 ```
 
-Thiết kế critical-path-aware scheduling, dependency checks, priority và worker allocation. Nếu dùng DataWorks resource groups hoặc MaxCompute quotas, kiểm tra chính xác loại quyền và metric mà edition hỗ trợ.
+Design critical-path-aware scheduling, dependency checks, priorities, and worker allocations. When using DataWorks resource groups or MaxCompute quotas, verify the exact controls and metrics supported by your edition.
 
-### 25.2. Chi phí cơ hội khi batch trễ
+### 25.2. Opportunity Cost of Late Batches
 
-Một pipeline giá 100 đơn vị tiền rẻ hơn nhưng trễ báo cáo tài chính có thể đắt hơn pipeline 120 đơn vị luôn đúng hạn. Do đó so **total cost of ownership** và business risk, không chỉ compute instance bill.
+A pipeline costing 100 units that delivers financial reports late can be far more expensive overall than a 120-unit pipeline that meets deadlines reliably. Evaluate **total cost of ownership** and business risk, not merely compute instance bills.
 
-## 26. Dự báo chi phí và chống bill shock
+## 26. Cost Forecasting and Preventing Bill Shock
 
-Đặt ba cấp guardrail:
+Put three tiers of guardrails in place:
 
-1. **Planning:** budget theo dataset/owner, dự toán scan bytes, run duration, retries và ngày backfill.
-2. **Runtime:** giới hạn resource/concurrency/quota, timeout, checkpoint, retry policy, cost-aware approval.
-3. **Post-run:** phân bổ billing, so với baseline, cảnh báo anomaly và review cost per successful dataset.
+1. **Planning:** per-dataset/owner budgets, projected scan bytes, durations, retries, and backfill days.
+2. **Runtime:** resource/concurrency/quota caps, timeouts, checkpoints, retry policies, and cost-aware approvals.
+3. **Post-run:** billing allocation, baseline comparisons, anomaly alerts, and cost-per-successful-dataset reviews.
 
-### 26.1. Ví dụ kiểm soát replay
+### 26.1. Replay Governance Example
 
 ```yaml
-# Kế hoạch nội bộ minh họa, không phải API DataWorks/EMR.
+# Illustrative internal plan, NOT a DataWorks/EMR API.
 backfill_request:
   dataset: commerce.daily_revenue
   period: ["2026-11-01", "2026-11-15"]
@@ -946,48 +946,48 @@ backfill_request:
   owner: data-platform
 ```
 
-Nếu backfill cost vượt ngưỡng, đừng tự xóa dữ liệu hoặc bỏ quality checks để tiết kiệm. Tạm dừng sau checkpoint và có approval/priority changes.
+If backfill spend exceeds thresholds, never delete data or disable quality checks to save money. Pause at a checkpoint and seek approval or priority adjustments.
 
-### 26.2. Cost alert chưa chắc là stop switch
+### 26.2. Budget Alerts Are Not Automatically Kill Switches
 
-Billing dữ liệu có độ trễ; một cảnh báo ngân sách không nhất thiết dừng job tự động. Muốn guardrail cứng cần tự thiết kế/cấu hình quota/concurrency/job controls **được nền tảng hỗ trợ**, test trong môi trường không production và có quy định bảo vệ dữ liệu khi cancel.
+Billing data arrives with delay; a budget alert does not necessarily halt running jobs automatically. For hard guardrails, configure **platform-supported** quota, concurrency, and job controls, test them in non-production, and define data-safety rules for cancellations.
 
-## 27. Tách chi phí dự kiến và thực tế
+## 27. Comparing Planned vs. Actual Costs
 
-Một bảng dashboard nên có:
+An effective dashboard table should include:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `period` | Ngày/tháng báo cáo, timezone rõ |
-| `owner` | Đơn vị chịu chi phí |
-| `dataset_id` | Dataset được phân bổ |
-| `run_id` | Kỳ xử lý |
-| `attempt_count` | Số lần chạy gồm retries |
-| `processing_input_gib` | Dữ liệu đọc |
-| `compute_resource_time` | Tài nguyên/giờ theo model |
-| `oss_request_count` | GET/PUT/LIST nếu lấy được |
-| `published_version` | Snapshot/partition được giao |
-| `delivery_sli_good` | Pass/fail theo contract |
-| `allocated_cost` | Chi phí phân bổ |
-| `cost_confidence` | Độ chính xác của phân bổ shared resources |
+| `period` | Reporting day/month with clear timezone |
+| `owner` | Cost-bearing unit |
+| `dataset_id` | Attributed dataset |
+| `run_id` | Processing period |
+| `attempt_count` | Run count including retries |
+| `processing_input_gib` | Input volume read |
+| `compute_resource_time` | Resource-hours per billing model |
+| `oss_request_count` | GET/PUT/LIST counts when obtainable |
+| `published_version` | Delivered snapshot/partition |
+| `delivery_sli_good` | Pass/fail against contract |
+| `allocated_cost` | Attributed cost |
+| `cost_confidence` | Confidence level of shared-resource allocation |
 
-**Không kết luận “bill tăng vì Spark” từ correlation đơn giản.** Đối chiếu billing line items, resource group usage, data scanned, retries, change events và traffic cross-region.
+**Never blame Spark for a higher bill from simple correlation.** Cross-check billing line items, resource group utilization, data scanned, retries, change events, and cross-region traffic.
 
-### 27.1. Khi nào anomaly là hợp lệ?
+### 27.1. When Is a Cost Anomaly Legitimate?
 
-- Bắt buộc backfill do bug correctness.
-- Tăng dữ liệu 3 lần vì chiến dịch bán hàng.
-- Thêm bảng phục vụ hợp đồng mới.
-- Thử restore/DR định kỳ.
-- Chuyển edition/Region và đơn giá thay đổi.
+- Mandatory backfill following a correctness bug.
+- 3× traffic surge during a sales campaign.
+- New tables added for a new business contract.
+- Scheduled DR/restore drills.
+- Edition/Region change altering unit prices.
 
-Cần phân biệt giá đơn vị, khối lượng workload và lỗi vận hành thay vì tự hạ quality threshold.
+Distinguish unit price changes, workload growth, and operational defects rather than lowering quality thresholds.
 
-## 28. Kết hợp Spring Boot để công bố trạng thái dữ liệu
+## 28. Publishing Data Status via Spring Boot
 
-Trong kiến trúc microservices, một Spring Boot reporting API không nên tự quét nhiều TB dữ liệu mỗi request. Nó có thể đọc **manifest trạng thái** của dataset, rồi trả thông tin snapshot hiện hành cho người dùng.
+In a microservices architecture, a Spring Boot reporting API should not scan terabytes of data on every request. It can read a **status manifest** for the dataset and return current snapshot state to callers.
 
-### 28.1. JSON contract trả về người dùng
+### 28.1. Consumer-Facing JSON Contract
 
 ```json
 {
@@ -1004,9 +1004,9 @@ Trong kiến trúc microservices, một Spring Boot reporting API không nên t�
 }
 ```
 
-Dữ liệu hoàn toàn giả định; không phải schema DLF/DataWorks API. Người dùng có thể hiển thị “Số liệu cập nhật đến ...” thay vì suy rằng request API 200 nghĩa dữ liệu mới nhất.
+All values are purely synthetic; this is not a DLF/DataWorks API schema. Clients can display “Data updated as of ...” instead of assuming HTTP 200 guarantees up-to-date data.
 
-### 28.2. Spring Boot DTO minh họa
+### 28.2. Illustrative Spring Boot DTO
 
 ```java
 import java.time.Instant;
@@ -1033,15 +1033,15 @@ public record DatasetDeliveryStatus(
 }
 ```
 
-Logic trên là **ví dụ nhỏ**, không thay đầy đủ SLA contract: chưa xét completeness, uniqueness, source reconciliation, eligibility hoặc late corrections. Đừng dùng DTO này làm bằng chứng duy nhất để thanh toán SLA với khách hàng.
+This logic is a **minimal example**, not a complete SLA contract: it omits completeness, uniqueness, source reconciliation, eligibility, and late corrections. Never treat this DTO as sole proof for commercial SLA settlements.
 
-### 28.3. Tránh rò rỉ thông tin nội bộ
+### 28.3. Preventing Internal Information Leaks
 
-API công khai không cần hiển thị OSS bucket private path, RAM principal, job logs, cost center hoặc raw customer data. Chỉ trả metadata đã được phép và kiểm tra tenant authorization. Endpoint dành cho operator có thể giàu chi tiết hơn nhưng phải kiểm soát quyền.
+Public APIs do not need to expose private OSS bucket paths, RAM principals, job logs, cost centers, or raw customer data. Return only authorized metadata and enforce tenant authorization. Operator endpoints may return richer diagnostics under stricter access controls.
 
-## 29. SQL mẫu: bảng audit các lần giao dữ liệu
+## 29. Sample SQL: Delivery Audit Table
 
-Có thể lưu trạng thái điều phối vào RDS hay một kho metadata bền vững với transaction phù hợp. Ví dụ **MySQL lab**, không phải DLF schema:
+Orchestration state can be persisted in RDS or a durable metadata store with proper transactions. **MySQL lab** example, not a DLF schema:
 
 ```sql
 CREATE TABLE pipeline_delivery_audit (
@@ -1064,12 +1064,12 @@ CREATE TABLE pipeline_delivery_audit (
 ) CHARACTER SET utf8mb4;
 ```
 
-**Giới hạn:** bảng cho một record theo dataset/date/contract version. Nếu cần lưu nhiều snapshots/corrections/attempts, dùng bảng event/attempt riêng và một bản summary hiện hành; không overwrite audit history. `DATETIME(6)` không tự mang time zone: quy ước *_utc phải được enforce qua code/session/driver tests.
+**Limitation:** this table stores one row per dataset/date/contract version. If you must retain history across multiple snapshots, corrections, or attempts, use separate event/attempt tables alongside a current summary table; never overwrite audit history. `DATETIME(6)` carries no intrinsic timezone: `*_utc` conventions must be enforced via code, session, and driver tests.
 
-### 29.1. Truy vấn tỷ lệ giao đúng hạn
+### 29.1. Querying On-Time Delivery Ratio
 
 ```sql
--- Ví dụ MySQL trên audit summary đã được finalize.
+-- MySQL example against a finalized audit summary.
 SELECT
     COUNT(*) AS eligible_deliveries,
     SUM(CASE
@@ -1084,15 +1084,15 @@ WHERE dataset_id = 'commerce.daily_revenue'
   AND business_date < '2026-12-01';
 ```
 
-Sau đó SLI = `on_time_deliveries / eligible_deliveries`. Phải đảm bảo bảng chỉ gồm các kỳ **eligible và finalized**, không bỏ những ngày fail hoàn toàn chưa insert record. Nếu không tạo record `PLANNED` từ lịch kỳ vọng, phép tính trên có nguy cơ bỏ qua các kỳ không chạy và báo SLO quá đẹp.
+Then `SLI = on_time_deliveries / eligible_deliveries`. Ensure the table contains all **eligible and finalized** periods without omitting completely failed days that never inserted a row. Without pre-creating `PLANNED` records from the expected calendar, the query risks skipping missed runs and reporting falsely high SLOs.
 
-### 29.2. Monitor cần calendar kỳ vọng
+### 29.2. Monitors Need an Expected Calendar
 
-Khởi tạo records theo business calendar và contract trước deadline; vì như vậy khi pipeline không chạy, delivery vẫn được tính là fail. Một job không tạo event không có nghĩa ngày đó được phép biến mất khỏi mẫu số.
+Initialize records ahead of the deadline from the business calendar and contract so that if a pipeline fails to start, delivery still counts as failed. A job emitting zero events must never disappear from the denominator.
 
-## 30. Metrics abstraction: chuẩn hóa trước khi gửi vào monitoring
+## 30. Metrics Abstraction: Standardize Before Sending to Monitoring
 
-Không nhất thiết mọi dịch vụ Alibaba Cloud có metric tên giống nhau. Chuẩn hóa ở tầng monitor nội bộ:
+Alibaba Cloud services do not necessarily share identical metric names. Standardize at the internal monitoring layer:
 
 ```text
 pipeline_delivery_on_time{dataset,env} 0|1
@@ -1107,46 +1107,46 @@ pipeline_input_bytes{pipeline,env}
 pipeline_failed_run_count{pipeline,env}
 ```
 
-Đây là **tên chỉ số do đội đề xuất**, không phải metrics mặc định của CloudMonitor/DataWorks. Khi hiện thực qua SLS queries, CloudMonitor custom metrics, ARMS/Prometheus hoặc hệ thống khác, cần kiểm tra supported ingestion, unit, dimensions, quotas và phí.
+These are **team-proposed metric names**, not default CloudMonitor/DataWorks metrics. When implementing via SLS queries, CloudMonitor custom metrics, ARMS/Prometheus, or another backend, verify supported ingestion, units, dimensions, quotas, and pricing.
 
-### 30.1. Cẩn thận cardinality
+### 30.1. Watch Cardinality
 
-Không gắn `run_id`, `order_id`, email hoặc tenant tùy ý làm label Prometheus metric có lifetime dài: có thể sinh hàng triệu time series và tốn phí. Lưu run/attempt IDs chi tiết trong logs/audit table; metrics thường chỉ dùng dimensions cardinality có kiểm soát.
+Never attach `run_id`, `order_id`, emails, or arbitrary tenants as labels on long-lived Prometheus metrics: it can generate millions of time series and drive up costs. Keep detailed run/attempt IDs in logs/audit tables; use bounded-cardinality dimensions in metrics.
 
-### 30.2. Chỉ số giá trị cuối không đủ
+### 30.2. Last-Value Gauges Alone Are Insufficient
 
-Nếu `pipeline_last_success_timestamp_seconds` vẫn là hôm qua, cảnh báo phải kiểm tra khoảng cách tới deadline, không đợi giá trị chuyển về 0. Tương tự, nếu không có metric mới vì job không chạy, monitor heartbeat phải phản ánh trạng thái unknown/failure.
+If `pipeline_last_success_timestamp_seconds` still points to yesterday, alerts must evaluate distance to the deadline rather than waiting for the gauge to become 0. Likewise, if no metric arrives because a job never ran, monitor heartbeats must surface an unknown/failure state.
 
-## 31. Dashboard đề xuất cho data on-call
+## 31. Recommended Dashboard for Data On-Call
 
-Một dashboard hiệu quả đặt **người nhận dữ liệu và SLA lên đầu**:
+An effective dashboard puts **data consumers and SLAs first**:
 
-| Khu vực | Widget/chỉ số | Mục đích |
+| Section | Widgets / Metrics | Purpose |
 | --- | --- | --- |
-| Delivery status | READY/NOT READY, as-of, deadline | Biết dataset nào đã giao |
-| SLA trend | On-time delivery ratio 7/30/90 kỳ | Xu hướng reliability |
-| Data quality | Completeness, duplicates, reconciliation | Chống “xanh nhưng sai” |
-| Critical path | Stage durations, queue, retries | Tìm bottleneck |
-| Freshness | Source cutoff, watermark, publish lag | Biết dữ liệu mới tới đâu |
-| Serving | Query success, p95, permission errors | Kiểm tra người đọc thật |
-| Incident | Open incidents, ETA, impacted datasets | Điều phối xử lý |
-| Cost | Cost/run, cost/success, scan bytes, retry amplification | Phát hiện chi phí bất thường |
-| Governance | Owner, contract version, schema drift, lineage | Giải thích số liệu |
+| Delivery status | `READY`/`NOT READY`, as-of time, deadline | Know which datasets arrived |
+| SLA trend | 7/30/90-period on-time delivery ratio | Reliability trend |
+| Data quality | Completeness, duplicates, reconciliation | Prevent “green yet wrong” |
+| Critical path | Stage durations, queue, retries | Locate bottlenecks |
+| Freshness | Source cutoff, watermark, publish lag | Know how current the data is |
+| Serving | Query success, p95, permission errors | Verify real consumer experience |
+| Incident | Open incidents, ETA, impacted datasets | Coordinate remediation |
+| Cost | Cost/run, cost/success, scan bytes, retry amplification | Spot cost anomalies |
+| Governance | Owner, contract version, schema drift, lineage | Explain figures |
 
-### 31.1. Hai drill-down cần thiết
+### 31.1. Two Essential Drill-Downs
 
-**Delivery→run:** chọn ngày trễ → xem stage, attempt, resource group, logs, DQ checks, publish metadata, consumer query.  
-**Cost→resource:** chọn ngày tốn phí → xem retries, scanned bytes, cluster uptime, OSS requests, cross-region transfer, backfill reason.
+**Delivery→run:** click a late day → inspect stages, attempts, resource group, logs, DQ checks, publish metadata, and consumer queries.  
+**Cost→resource:** click an expensive day → inspect retries, scanned bytes, cluster uptime, OSS requests, cross-region transfers, and backfill reasons.
 
-Không đánh giá pipeline bằng dashboard duy nhất có “Success Count”; cần drill-down tới dữ liệu thực.
+Never evaluate a pipeline using a dashboard showing only “Success Count”; drill down into actual data outcomes.
 
-## 32. Lab 1 — Định nghĩa SLO và tính on-time delivery
+## 32. Lab 1 — Defining an SLO and Computing On-Time Delivery
 
-**Môi trường:** học viên dùng dữ liệu synthetic, không cần can thiệp production. Có thể thực hiện bằng SQL ở MySQL lab hoặc bảng dữ liệu thử; mục tiêu kiểm chứng công thức và mẫu số.
+**Environment:** learners use synthetic data without touching production. Can be run in a MySQL lab or test spreadsheet/table; the objective is validating the formula and denominator.
 
-### 32.1. Đề bài
+### 32.1. Exercise
 
-Mười kỳ báo cáo liên tiếp (giả lập):
+Ten consecutive reporting periods (simulated):
 
 ```text
 Day   Deadline(VN)  Consumer-ready(VN)   DQ      Result
@@ -1162,24 +1162,24 @@ Day   Deadline(VN)  Consumer-ready(VN)   DQ      Result
 10    08:00         07:30                PASS    GOOD
 ```
 
-Có **7 ngày GOOD trên 10**, tức SLI = 70%; ngày 03 trễ, ngày 05 dữ liệu không đạt DQ, ngày 07 không giao. Nếu thay denominator bằng 9 ngày “có run”, kết quả 7/9 ≈ 77,78% vẫn sai vì ngày không có run phải tính là fail trong lịch bắt buộc.
+There are **7 GOOD days out of 10**, so SLI = 70%; Day 03 was late, Day 05 failed DQ, and Day 07 had no delivery. Replacing the denominator with the 9 days that “had a run” yields 7/9 ≈ 77.78%, which is still wrong because a scheduled day with no run must count as failed.
 
-### 32.2. Tiêu chí hoàn thành
+### 32.2. Completion Criteria
 
-- Phân biệt delivery pass với job technical success.
-- Tính đúng denominator theo business calendar.
-- Xác định SLO 99% không đạt trong mẫu.
-- Ghi lỗi DQ, late và no-delivery là ba nguyên nhân khác nhau.
-- Đề xuất alert trước 08:00 và action cho từng nguyên nhân.
-- Lưu contract version và timezone.
+- Distinguish dataset delivery pass from technical job success.
+- Compute the denominator accurately from the business calendar.
+- Identify that the 99% SLO failed in the sample.
+- Classify DQ failure, lateness, and no-delivery as three distinct failure modes.
+- Propose pre-08:00 alerts and actions for each cause.
+- Record contract version and timezone.
 
-## 33. Lab 2 — Xây pipeline synthetic trên OSS, Spark và DLF
+## 33. Lab 2 — Building a Synthetic Pipeline on OSS, Spark, and DLF
 
-**Điều kiện:** Alibaba Cloud account/Region lab được cấp phép, bucket OSS private, một Spark/EMR hoặc engine tương thích, DLF metadata integration nếu available. Không dùng dữ liệu khách hàng.
+**Prerequisites:** authorized Alibaba Cloud lab account/Region, private OSS bucket, a Spark/EMR or compatible engine, and DLF metadata integration if available. Never use customer data.
 
-### 33.1. Chuẩn bị data
+### 33.1. Preparing Data
 
-Một dataset giả:
+A synthetic dataset:
 
 ```json
 {"order_id":"o-001","business_date":"2026-11-29","net_amount":"120000.00","currency":"VND","status":"PAID"}
@@ -1187,9 +1187,9 @@ Một dataset giả:
 {"order_id":"o-003","business_date":"2026-11-29","net_amount":"0.00","currency":"VND","status":"CANCELLED"}
 ```
 
-Đây là **JSON Lines**, không phải một JSON array. Lưu ở Raw prefix của OSS lab qua đường dữ liệu được cấp quyền; không giả lập rằng đổi suffix thành `.parquet` tự chuyển định dạng.
+This is **JSON Lines**, not a single JSON array. Store it in the Raw prefix of your lab OSS bucket via an authorized path; never pretend renaming a suffix to `.parquet` converts its format.
 
-### 33.2. PySpark ví dụ
+### 33.2. PySpark Example
 
 ```python
 from pyspark.sql import SparkSession
@@ -1225,28 +1225,28 @@ revenue = paid.groupBy("business_date", "currency").agg(
 revenue.show(truncate=False)
 ```
 
-Kết quả với dữ liệu giả: **2 đơn PAID, tổng 200000.00 VND**. Code minh họa logic; muốn dùng OSS và DLF thật cần cấu hình connector, permissions, storage format và publish protocol tương thích. `show()` chỉ được dùng trong lab vì in dữ liệu ra stdout; production cần sink được bảo vệ.
+Result on synthetic data: **2 PAID orders, total 200000.00 VND**. The code illustrates logic; using real OSS and DLF requires compatible connectors, permissions, storage formats, and publish protocols. `show()` is for lab use only since it prints data to stdout; production requires protected sinks.
 
-### 33.3. Bổ sung SLA signals
+### 33.3. Adding SLA Signals
 
-1. Ghi `run_id` và `source_cutoff_utc`.
-2. Tạo output staging với row count và sum.
-3. Chạy test uniqueness và total reconciliation.
-4. Publish một snapshot/partition theo định dạng hỗ trợ.
-5. Đăng ký/cập nhật metadata DLF nếu cần.
-6. Query bằng approved reader và ghi `consumer_visible_at_utc`.
-7. So với deadline UTC đã được chuyển từ `Asia/Ho_Chi_Minh`.
-8. Đặt một bản ghi synthetic lỗi schema để kiểm tra quarantine/DQ rejection.
-9. Mô phỏng DLF metadata update bị trì hoãn và xác nhận delivery chưa PASS.
-10. Dọn OSS prefix, compute resources, metadata test theo phê duyệt.
+1. Record `run_id` and `source_cutoff_utc`.
+2. Write staging output with row count and sum.
+3. Run uniqueness and total reconciliation checks.
+4. Publish a snapshot/partition using the supported format.
+5. Register/update DLF metadata as needed.
+6. Query using an approved reader identity and record `consumer_visible_at_utc`.
+7. Compare against the UTC deadline converted from `Asia/Ho_Chi_Minh`.
+8. Inject a synthetic schema-error record to test quarantine/DQ rejection.
+9. Simulate a delayed DLF metadata update and verify delivery does not PASS.
+10. Clean up OSS prefixes, compute resources, and test metadata upon approval.
 
-### 33.4. Kết quả cần nộp
+### 33.4. Deliverables
 
-Một delivery manifest gồm: dataset/run/version, source cutoff, expected/actual counts, DQ results, output location/snapshot, publish time, consumer visibility, deadline, SLA good/bad và estimated cost.
+A delivery manifest containing: dataset/run/version, source cutoff, expected/actual counts, DQ results, output location/snapshot, publish time, consumer visibility, deadline, SLA good/bad verdict, and estimated cost.
 
-## 34. Lab 3 — Phát hiện critical path và lỡ deadline
+## 34. Lab 3 — Identifying the Critical Path and Deadline Misses
 
-**Kịch bản giả:** có DAG:
+**Synthetic scenario:** given DAG:
 
 ```text
 Raw capture: 40m
@@ -1257,38 +1257,38 @@ DQ:          25m
 Publish:     20m
 ```
 
-Học viên:
+Learners:
 
-1. Vẽ DAG và tìm critical path 200 phút.
-2. Giả định job bắt đầu 04:30, deadline 08:00 → còn 210 phút; chỉ có 10 phút buffer.
-3. Giả định Join chậm thêm 20 phút → dự kiến hoàn thành 08:10, trễ deadline.
-4. Thiết kế warning lúc ETA vượt 08:00, không chờ job fail.
-5. Đề xuất thay đổi: pre-start sớm hơn, giảm data skew, xử lý incremental hoặc thêm capacity nếu hiệu quả.
-6. Ghi lại chi phí gia tăng nếu tăng compute.
-7. Chứng minh cải thiện bằng run history và data quality, không chỉ bằng ETA giả định.
+1. Draw the DAG and find the 200-minute critical path.
+2. Suppose the job starts at 04:30 with an 08:00 deadline → 210 minutes available; only 10 minutes of buffer.
+3. Suppose Join slows by 20 minutes → projected finish is 08:10, missing the deadline.
+4. Design a warning firing as soon as ETA passes 08:00 without waiting for failure.
+5. Propose improvements: earlier pre-start, mitigating data skew, incremental processing, or adding capacity if cost-effective.
+6. Document the incremental cost of adding compute.
+7. Validate improvements using run history and data quality, not assumed ETAs alone.
 
-## 35. Lab 4 — Tính chi phí và lựa chọn phương án xử lý
+## 35. Lab 4 — Cost Calculation and Choosing an Execution Option
 
-Giả sử hai cấu hình Spark lab, tất cả số tiền **đơn vị giả định** để so sánh chứ không phải giá Alibaba Cloud:
+Suppose two (actually three) lab Spark configurations are given, with all amounts in **hypothetical units** for comparison rather than Alibaba Cloud prices:
 
-| Phương án | Tài nguyên | Thời gian/run | Chi phí giả định/run | Đạt deadline? |
+| Option | Resources | Runtime/Run | Assumed Cost/Run | Meets Deadline? |
 | --- | --- | --- | --- | --- |
-| A | 4 vCPU, 16 GiB | 3 giờ | 60 units | Có nếu bắt đầu đủ sớm |
-| B | 8 vCPU, 32 GiB | 1,5 giờ | 80 units | Có, buffer lớn hơn |
-| C | 16 vCPU, 64 GiB | 1,2 giờ | 140 units | Có, nhưng hiệu quả giảm |
+| A | 4 vCPU, 16 GiB | 3 hours | 60 units | Yes, if started early enough |
+| B | 8 vCPU, 32 GiB | 1.5 hours | 80 units | Yes, larger buffer |
+| C | 16 vCPU, 64 GiB | 1.2 hours | 140 units | Yes, but diminishing returns |
 
-Yêu cầu:
+Tasks:
 
-1. Đặt thêm queue/publish/DQ buffers và so với deadline thực.
-2. Tính monthly cost nếu 30 kỳ/tháng và có 2 full reruns.
-3. Tính cost per successful delivery với giả định tỷ lệ pass khác nhau.
-4. Xem khi A có khả năng lỡ SLA vì 3h và không còn buffer, có đáng trả 20 units để dùng B?
-5. Nếu B có 10% runs bị skew, ước lượng chi phí retries và tối ưu skew.
-6. Tách cost cố định của resource group khỏi job-level billing nếu shared cluster.
-7. Chọn phương án bằng **cost + SLO + recovery risk**.
-8. Ghi lại assumptions; không đưa những unit giả định vào bảng chi phí thật của Alibaba Cloud.
+1. Add queue/publish/DQ buffers and compare against the real deadline.
+2. Compute monthly cost assuming 30 periods/month plus 2 full reruns.
+3. Compute cost per successful delivery under different pass rates.
+4. Evaluate whether paying 20 extra units for B is justified when A’s 3-hour runtime risks missing the SLA with zero buffer.
+5. If 10% of B runs suffer skew, estimate retry cost and skew remediation.
+6. Separate fixed resource-group costs from job-level billing on shared clusters.
+7. Select an option balancing **cost + SLO + recovery risk**.
+8. Document assumptions; never insert hypothetical units into real Alibaba Cloud cost sheets.
 
-### 35.1. Tính thử khi có 32 full attempts
+### 35.1. Sample Calculation for 32 Full Attempts
 
 ```text
 A: 32 × 60 = 1,920 assumed units
@@ -1296,153 +1296,153 @@ B: 32 × 80 = 2,560 assumed units
 C: 32 × 140 = 4,480 assumed units
 ```
 
-Số trên **chưa tính** OSS request/storage, DTS, DLF, BI, SLS, KMS, transfer, reserved compute hoặc sự khác biệt billing granularity. Mục tiêu là cho thấy tối ưu chi phí dựa trên kết quả end-to-end, không tự suy rằng cấu hình chậm hơn luôn tốt hơn.
+These totals **exclude** OSS requests/storage, DTS, DLF, BI, SLS, KMS, transfer, reserved compute, and billing-granularity differences. The takeaway is optimizing cost for end-to-end outcomes rather than assuming slower configurations are always cheaper.
 
-## 36. Lab 5 — Incident response, backfill và cost guardrail
+## 36. Lab 5 — Incident Response, Backfill, and Cost Guardrails
 
-**Chỉ trên môi trường test:**
+**Test environment only:**
 
-1. Tạo ngày báo cáo synthetic với 1.000 events và 20 events đến muộn.
-2. Công bố Gold đúng hạn từ 980 events hợp lệ theo cutoff đã ghi.
-3. Mô phỏng bổ sung 20 events sau cutoff; xác định policy có tính đó là lỗi SLA ban đầu hay nằm trong late-correction window.
-4. Chạy backfill một partition với `run_id` mới nhưng business date cũ.
-5. Đảm bảo kết quả không nhân đôi 980 rows ban đầu.
-6. Ghi correction version và consumer-visible timestamp mới.
-7. Tạo một retry giả và xác nhận **cost vẫn cộng attempt lỗi**.
-8. Đặt max concurrent backfills để không tranh resource với daily 08:00 job.
-9. Kiểm tra monitor dùng version mới nhưng giữ lịch sử initial SLA.
-10. Viết mini-postmortem: root cause, affected datasets, RPO/RTO nếu liên quan, SLO, cost delta.
+1. Generate a synthetic reporting day with 1,000 events and 20 late-arriving events.
+2. Publish Gold on time from the 980 valid events within the recorded cutoff.
+3. Simulate adding the 20 late events after cutoff; determine whether policy counts this as an initial SLA failure or within the late-correction window.
+4. Run a partition backfill using a new `run_id` for the old business date.
+5. Confirm the output does not duplicate the original 980 rows.
+6. Record the correction version and new consumer-visible timestamp.
+7. Trigger a simulated retry and verify **cost still includes the failed attempt**.
+8. Set max concurrent backfills to avoid contending with the daily 08:00 job.
+9. Verify monitoring tracks the new version while retaining initial SLA history.
+10. Write a mini-postmortem: root cause, affected datasets, RPO/RTO if applicable, SLO impact, and cost delta.
 
-## 37. Ma trận nghiệm thu production
+## 37. Production Acceptance Matrix
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| SLA có chủ | Business owner và technical owner ký xác nhận |
-| SLI hợp lệ | Numerator/denominator, eligibility, timezone, window |
-| Deadline đúng | Thời điểm UTC đã chuyển từ business zone |
-| Data completeness | Đối chiếu nguồn theo cùng checkpoint/cutoff |
-| Data correctness | Totals, uniqueness, null checks, currency/refund |
-| Consumer availability | Query thử từ approved identity |
-| Publish integrity | Version/snapshot/manifest, không đọc dữ liệu dở |
-| Metadata freshness | DLF partition/table visible theo engine |
+| Assigned SLA ownership | Business owner and technical owner sign-off |
+| Valid SLI | Numerator/denominator, eligibility, timezone, window |
+| Accurate deadline | UTC timestamp converted from business zone |
+| Data completeness | Reconciled with source at identical checkpoint/cutoff |
+| Data correctness | Totals, uniqueness, null checks, currency/refund rules |
+| Consumer availability | Test query executed from approved identity |
+| Publish integrity | Version/snapshot/manifest; no partial reads |
+| Metadata freshness | DLF partition/table visible to engine |
 | Lineage | RDS → Raw → Silver → Gold → BI |
-| Alerting | Cảnh báo trước deadline và critical khi vượt hạn |
-| Recovery | Rerun/backfill idempotent, có rollback |
+| Alerting | Pre-deadline warning and deadline-missed critical alert |
+| Recovery | Idempotent rerun/backfill with rollback plan |
 | Audit | Run/attempt, config/code hash, approvals |
 | Cost attribution | Dataset owner, attempt usage, allocated cost |
 | Cost efficiency | Cost per success/record/scan, retry amplification |
 | Guardrail | Max concurrency, quotas, budget anomaly alerts |
 | Security | RAM/OSS/engine least privilege, PII redaction |
 | Disaster recovery | Checkpoint, OSS/table/metadata recovery tests |
-| Cleanup | Không còn test jobs/OSS objects/resource group tính phí |
+| Cleanup | No lingering chargeable test jobs/OSS objects/resource groups |
 
-## 38. Checklist triển khai vận hành
+## 38. Operational Deployment Checklist
 
-- [ ] Mỗi dataset quan trọng có định nghĩa business-ready rõ ràng, không chỉ job succeeded.
-- [ ] SLA/SLO/SLI được phân biệt, có owner, timezone và sample window.
-- [ ] Eligible calendar được khai báo, ngày không chạy không bị bỏ khỏi denominator.
-- [ ] Source cutoff/CDC offset và late data policy rõ.
-- [ ] Có đo source→raw→transform→publish→consumer visibility.
-- [ ] Không đo freshness chỉ bằng `MAX(event_time)`.
-- [ ] Completeness/reconciliation cùng cutoff và business semantics.
-- [ ] Duplicate keys và refund/foreign currency logic được kiểm tra.
-- [ ] Publish data và DLF/engine metadata phối hợp nhất quán.
-- [ ] Consumer query probe không dùng quyền admin thay cho user.
-- [ ] Schema evolution có contract/version, tests, lineage và rollback.
-- [ ] Metrics có dimensions/units/retention và cardinality phù hợp.
-- [ ] Alert warning trước deadline, critical khi not-ready, monitor heartbeat.
-- [ ] Cảnh báo không bị tắt chỉ vì thiếu metric.
-- [ ] Có runbook khi CDC lag, Spark skew, quality fail, partition stale, permission denied.
-- [ ] Backfill có concurrency cap, approvals, checkpoint/idempotency.
-- [ ] Không overwrite lịch sử publication/SLA khi sửa dữ liệu trễ.
-- [ ] Tính chi phí ingest, compute, OSS, DLF/catalog, BI, observability, network và DR.
-- [ ] Retry và failed attempts được phân bổ vào chi phí đúng.
-- [ ] Shared compute cost allocation không double-count.
-- [ ] Query scan, small files và partition design được đo trước khi tối ưu.
-- [ ] Có cost per successful delivery và resource utilization dashboards.
-- [ ] Không hạ chất lượng/sự đầy đủ dữ liệu để làm hóa đơn giảm.
-- [ ] Tách staging/prod và không dùng tài khoản root để monitor/deploy.
-- [ ] Có đánh giá security và data residency với OSS, RAM/KMS và logs.
-- [ ] Có audit cho thay đổi deadline, business metric, pipeline và DQ thresholds.
-- [ ] Định kỳ test recovery metadata/OSS/checkpoints và SLO after failover.
-- [ ] Có owner chịu trách nhiệm dữ liệu khi pipeline chậm, không chỉ ops server.
+- [ ] Every critical dataset has a clear business-ready definition, not merely job succeeded.
+- [ ] SLA/SLO/SLI are separated, with assigned owner, timezone, and sample window.
+- [ ] Eligible calendar is declared; unexecuted days are never dropped from the denominator.
+- [ ] Source cutoff/CDC offset and late-data policies are explicit.
+- [ ] Source→raw→transform→publish→consumer visibility latencies are measured.
+- [ ] Freshness is never measured by `MAX(event_time)` alone.
+- [ ] Completeness/reconciliation align on cutoff and business semantics.
+- [ ] Duplicate keys and refund/foreign currency logic are tested.
+- [ ] Data publication and DLF/engine metadata coordinate consistently.
+- [ ] Consumer query probes do not substitute admin credentials for user roles.
+- [ ] Schema evolution follows contract/versioning, tests, lineage, and rollback.
+- [ ] Metrics use appropriate dimensions, units, retention, and bounded cardinality.
+- [ ] Alerts include pre-deadline warning, not-ready critical, and monitor heartbeat.
+- [ ] Alerts are never silenced merely because metrics go missing.
+- [ ] Runbooks exist for CDC lag, Spark skew, quality failure, stale partitions, and permission denials.
+- [ ] Backfills enforce concurrency caps, approvals, checkpoints, and idempotency.
+- [ ] Late corrections never overwrite initial publication/SLA history.
+- [ ] Costs account for ingest, compute, OSS, DLF/catalog, BI, observability, network, and DR.
+- [ ] Retries and failed attempts are properly attributed to cost.
+- [ ] Shared compute cost allocation avoids double-counting.
+- [ ] Query scans, small files, and partition design are measured prior to tuning.
+- [ ] Cost-per-successful-delivery and resource-utilization dashboards are active.
+- [ ] Data quality and completeness are never degraded solely to lower bills.
+- [ ] Staging and prod are isolated, and root accounts are never used for monitoring/deployment.
+- [ ] Security and data residency are reviewed for OSS, RAM/KMS, and logs.
+- [ ] Changes to deadlines, business metrics, pipelines, and DQ thresholds are audited.
+- [ ] Metadata/OSS/checkpoint recovery and post-failover SLOs are tested periodically.
+- [ ] Data owners hold accountability when pipelines lag, not infrastructure ops alone.
 
-## 39. Câu hỏi ôn tập
+## 39. Review Questions
 
-1. SLA, SLO, SLI và OLA khác nhau ở điểm nào?
-2. Vì sao DataWorks job `Succeeded` không đồng nghĩa dataset `READY`?
-3. Tại sao đếm attempts làm mẫu số delivery SLI có thể sai?
-4. Một pipeline không chạy hôm nay có nên bị bỏ khỏi SLA denominator?
-5. Khác biệt giữa event time, ingestion time và publish time?
-6. Watermark khác `MAX(event_time)` như thế nào?
-7. Vì sao report ngày Việt Nam cần chuyển UTC bounds chính xác?
-8. Completeness phải so với nguồn ở cutoff nào?
-9. Trong doanh thu, row count đúng nhưng monetary sum sai có được PASS không?
-10. Consumer-visible time khác job finish time ở đâu?
-11. DLF metadata có thể làm pipeline lỡ deadline dù OSS files đã đủ không?
-12. Vì sao OSS object publish nhiều file không tự là transaction atomic?
-13. Một SLA theo kỳ batch khác availability SLA theo minute bucket thế nào?
-14. Error budget có ý nghĩa gì với cửa sổ 30 kỳ mà SLO 99%?
-15. Predicted completion ETA có thể cảnh báo sớm ra sao?
-16. Tại sao p95 của end-to-end latency không bằng tổng p95 từng stage?
-17. Data lineage giúp xác định blast radius của sự cố như thế nào?
-18. Một backfill có thể tạo duplicate dữ liệu hay không?
-19. Vì sao late corrections nên có SLA riêng?
-20. Cost per successful delivery được tính thế nào khi có failed runs?
-21. Giữa CPU-hours và instance-hours, có nguy cơ double billing trong spreadsheet dự toán không?
-22. Vì sao tăng cluster size không luôn giảm total cost?
-23. Small-file problem ảnh hưởng latency và OSS request cost thế nào?
-24. Incremental ETL khi nào tiết kiệm và khi nào gây sai số?
-25. Vì sao không dùng per-order label trong Prometheus?
-26. Một budget alert có tự dừng DataWorks job không?
-27. Security/OSS permissions có thể làm consumer query fail dù DLF table tồn tại không?
-28. Vì sao cùng một SLO 99% nhưng một lần trễ trên 30 kỳ đã đủ không đạt?
-29. Khi dataset lỗi completeness, có nên âm thầm phục vụ bản hôm qua không?
-30. Sau khi thay rule refund, cần những bước nào để backfill mà không phá số liệu đã publish?
+1. How do SLA, SLO, SLI, and OLA differ?
+2. Why does a DataWorks job showing `Succeeded` not imply the dataset is `READY`?
+3. Why is counting attempts as the delivery SLI denominator wrong?
+4. Should a day when a pipeline failed to run be excluded from the SLA denominator?
+5. What is the difference between event time, ingestion time, and publish time?
+6. How does a watermark differ from `MAX(event_time)`?
+7. Why must a Vietnam business-day report convert UTC boundaries accurately?
+8. At what cutoff must completeness be compared against the source?
+9. In revenue reporting, if row counts match yet monetary sums differ, can the check PASS?
+10. How does consumer-visible time differ from job finish time?
+11. Can DLF metadata cause a pipeline to miss its deadline even after all OSS files land?
+12. Why is publishing multiple OSS objects not automatically an atomic transaction?
+13. How does a batch-period SLA differ from a minute-bucket availability SLA?
+14. What does an error budget mean for a 30-period window at a 99% SLO?
+15. How does a predicted completion ETA provide early warning?
+16. Why does end-to-end latency p95 not equal the sum of per-stage p95s?
+17. How does data lineage help determine incident blast radius?
+18. Can a backfill create duplicate data?
+19. Why should late corrections carry a separate SLA?
+20. How is cost per successful delivery calculated when failed runs occur?
+21. Between CPU-hours and instance-hours, is there a risk of double billing in estimation spreadsheets?
+22. Why does scaling up cluster size not always reduce total cost?
+23. How does the small-file problem impact latency and OSS request costs?
+24. When does incremental ETL save money, and when does it introduce inaccuracy?
+25. Why avoid per-order labels in Prometheus?
+26. Does a budget alert automatically terminate a DataWorks job?
+27. Can security/OSS permissions cause consumer queries to fail even when a DLF table exists?
+28. Why is one late day out of 30 already enough to miss a 99% SLO?
+29. When a dataset fails completeness, should yesterday’s snapshot be served silently?
+30. After changing a refund rule, what steps are needed to backfill without breaking published metrics?
 
-## 40. Đồ án tổng hợp: điều hành SLA và FinOps cho nền tảng dữ liệu
+## 40. Capstone Project: Operating SLAs and FinOps for a Data Platform
 
-**Bối cảnh:** ứng dụng Java/Spring Boot chạy trên Alibaba Cloud ACK hoặc SAE, giao dịch tại RDS, hóa đơn trên OSS, DTS/CDC nạp vào Raw, DataWorks điều phối Spark/EMR/MaxCompute, DLF quản lý catalog và báo cáo tại Gold/BI.
+**Context:** A Java/Spring Boot application runs on Alibaba Cloud ACK or SAE, transactions live in RDS, invoices are stored on OSS, DTS/CDC lands data in Raw, DataWorks orchestrates Spark/EMR/MaxCompute, DLF manages the catalog, and reports sit in Gold/BI.
 
-Yêu cầu business: dashboard doanh thu hôm trước phải sẵn sàng trước **08:00 Asia/Ho_Chi_Minh**, cho phép late corrections trong 72 giờ, tổng chi phí xử lý theo ngân sách và không ảnh hưởng OLTP.
+Business requirement: yesterday’s revenue dashboard must be ready before **08:00 Asia/Ho_Chi_Minh**, late corrections are accepted within 72 hours, total processing spend stays within budget, and OLTP remains unimpacted.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xây data contract có owner, timezone, cutoff, deadline, completeness, correctness, access control.
-2. Vẽ DAG stages và critical path, tính earliest safe start.
-3. Chọn SLI/SLO cho data delivery, quality và query availability riêng.
-4. Thiết kế audit schema với `run_id`, `attempt_id`, partition, watermark và output version.
-5. Tạo synthetic events, Spark transform và published manifest.
-6. Viết SQL tính on-time delivery từ đầy đủ eligible calendar, không bỏ ngày fail.
-7. Tạo data quality checks với unique business keys, totals và late event handling.
-8. Kiểm tra DLF table/partition visibility từ approved consumer identity.
-9. Thiết kế dashboard 7/30/90 kỳ và near-deadline alert.
-10. Tạo runbook xử lý CDC lag, Spark skew và metadata publish fail.
-11. Thiết kế idempotent backfill có concurrency/budget limit.
-12. Ước lượng OSS GET/PUT/LIST, storage, compute, retries, logging và cross-region charges.
-13. So sánh ít nhất hai compute configurations theo cost/SLO/risks.
-14. Chứng minh từng thay đổi tối ưu không làm sai dữ liệu hoặc vi phạm SLA.
-15. Viết kế hoạch DR nếu mất metadata catalog, OSS partition hoặc CDC checkpoint.
+1. Build a data contract specifying owner, timezone, cutoff, deadline, completeness, correctness, and access control.
+2. Draw the DAG stages and critical path, computing the earliest safe start time.
+3. Define separate SLIs/SLOs for data delivery, quality, and query availability.
+4. Design an audit schema tracking `run_id`, `attempt_id`, partition, watermark, and output version.
+5. Create synthetic events, a Spark transformation, and a published manifest.
+6. Write SQL calculating on-time delivery across the full eligible calendar without skipping failed days.
+7. Add data quality checks for unique business keys, totals, and late-event handling.
+8. Verify DLF table/partition visibility from an approved consumer identity.
+9. Design a 7/30/90-period dashboard and near-deadline alerts.
+10. Write runbooks for CDC lag, Spark skew, and metadata publication failure.
+11. Design an idempotent backfill with concurrency and budget caps.
+12. Estimate OSS GET/PUT/LIST, storage, compute, retries, logging, and cross-region charges.
+13. Compare at least two compute configurations by cost, SLO, and risk.
+14. Prove each optimization leaves data correctness and SLAs intact.
+15. Write a DR plan for catalog metadata loss, OSS partition loss, or CDC checkpoint loss.
 
-**Đầu ra:** sơ đồ kiến trúc, data contract, event/audit model, bảng SLI/SLO, bảng metric/alert, nhật ký thử nghiệm, reconciliation query, kịch bản backfill và mô hình chi phí có assumptions.
+**Deliverables:** architecture diagram, data contract, event/audit model, SLI/SLO table, metric/alert table, test log, reconciliation queries, backfill plan, and cost model with explicit assumptions.
 
-**Tiêu chí đạt:** pipeline được coi đạt khi dữ liệu thật sự sẵn sàng cho consumer **đúng, đủ, đúng hạn, đúng quyền**; các khoản xử lý/rerun có thể truy chi phí về dataset và owner; khi thất bại có observability, ứng cứu và khôi phục có kiểm chứng.
+**Pass criteria:** the pipeline succeeds when consumers receive data **accurately, completely, on time, and with proper permissions**; processing and rerun charges trace clearly to datasets and owners; and failures have verified observability, response, and recovery.
 
-## 41. Tài liệu chính thức cần đối chiếu trước khi áp dụng
+## 41. Official Documentation to Cross-Check Before Implementation
 
-Tra tài liệu đúng **sản phẩm, phiên bản/edition, Region và pricing model**:
+Consult documentation matching the exact **product, version/edition, Region, and pricing model**:
 
-- **Alibaba Cloud DataWorks:** workflow orchestration, scheduling/dependencies, monitoring/alerts, data quality, SLA management nếu edition hỗ trợ, resource groups và billing.
-- **Alibaba Cloud Data Transmission Service (DTS):** replication/CDC synchronization latency, task states, checkpoint/retention, monitoring và resumption.
-- **Alibaba Cloud EMR / Spark:** job metrics, event logs, resource sizing, shuffle tuning, autoscaling và OSS integration.
-- **Alibaba Cloud MaxCompute:** job monitoring, resource plans, SQL scan/cost model, quotas và billing.
-- **Alibaba Cloud Data Lake Formation (DLF):** table/partition metadata, catalog permissions, supported engines, API/audit và billing nếu có.
-- **Alibaba Cloud Object Storage Service (OSS):** object requests, storage classes, lifecycle, network transfer, encryption, versioning và pricing.
-- **Alibaba Cloud CloudMonitor / Simple Log Service (SLS) / ARMS:** metrics, custom monitoring, log collection, dashboards, alerts và usage billing.
-- **Alibaba Cloud RAM / KMS / ActionTrail:** least-privilege authorization, encryption and audit.
-- **Alibaba Cloud RDS:** OLTP monitoring, backups, CDC source settings và connection/load safety.
-- **Apache Spark Structured Streaming / batch:** watermarks, event time, checkpoint, data quality và jobs.
-- **Apache Iceberg/Hudi/Delta documentation:** snapshot commit, table maintenance, schema evolution và backfill semantics nếu được engine hỗ trợ.
-- **Spring Boot, Micrometer và Java Time API:** API status publication, metrics, `Instant`, `ZoneId` và robust exception handling.
+- **Alibaba Cloud DataWorks:** workflow orchestration, scheduling/dependencies, monitoring/alerts, data quality, SLA management where supported by edition, resource groups, and billing.
+- **Alibaba Cloud Data Transmission Service (DTS):** replication/CDC synchronization latency, task states, checkpoints/retention, monitoring, and resumption.
+- **Alibaba Cloud EMR / Spark:** job metrics, event logs, resource sizing, shuffle tuning, autoscaling, and OSS integration.
+- **Alibaba Cloud MaxCompute:** job monitoring, resource plans, SQL scan/cost models, quotas, and billing.
+- **Alibaba Cloud Data Lake Formation (DLF):** table/partition metadata, catalog permissions, supported engines, API/audit, and billing if applicable.
+- **Alibaba Cloud Object Storage Service (OSS):** object requests, storage classes, lifecycle, network transfer, encryption, versioning, and pricing.
+- **Alibaba Cloud CloudMonitor / Simple Log Service (SLS) / ARMS:** metrics, custom monitoring, log collection, dashboards, alerts, and usage billing.
+- **Alibaba Cloud RAM / KMS / ActionTrail:** least-privilege authorization, encryption, and auditing.
+- **Alibaba Cloud RDS:** OLTP monitoring, backups, CDC source settings, and connection/load safety.
+- **Apache Spark Structured Streaming / Batch:** watermarks, event time, checkpoints, data quality, and jobs.
+- **Apache Iceberg/Hudi/Delta documentation:** snapshot commits, table maintenance, schema evolution, and backfill semantics when supported by the engine.
+- **Spring Boot, Micrometer, and Java Time API:** status API publication, metrics, `Instant`, `ZoneId`, and robust exception handling.
 
-**Nguyên tắc cuối cùng:** **Một pipeline có giá trị khi người tiêu dùng nhận được dữ liệu đúng, đủ và đúng hạn — không phải khi scheduler báo xanh. SLA được đo ở điểm người dùng có thể sử dụng dữ liệu; chi phí được đo cho cả các lần thử thất bại, lưu trữ, truy vấn và phục hồi.** Trên Alibaba Cloud, chỉ tối ưu compute/storage sau khi có business contract, quan sát end-to-end, quyền truy cập và quy trình backfill/rollback đã được kiểm chứng.
+**Final principle:** **A pipeline is valuable only when consumers receive accurate, complete, and timely data—not when the scheduler turns green. SLAs are measured where consumers actually use the data; costs are measured across failed attempts, storage, queries, and recovery.** On Alibaba Cloud, optimize compute/storage only after establishing business contracts, end-to-end observability, access controls, and verified backfill/rollback procedures.

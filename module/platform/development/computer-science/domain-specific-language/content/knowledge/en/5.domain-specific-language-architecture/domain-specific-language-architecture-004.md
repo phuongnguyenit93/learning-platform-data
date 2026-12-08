@@ -1,42 +1,42 @@
-# Backend và target
+# Backends and Targets
 
-## 1. Backend và target trong kiến trúc DSL
+## 1. Backends and Targets in DSL Architecture
 
-Một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL) cần một thành phần biến mô tả do người dùng viết thành hành vi hoặc đầu ra mà hệ thống có thể sử dụng. Thành phần đảm nhiệm công việc này thường được gọi là **backend**. Backend tiếp nhận biểu diễn đã được phân tích và kiểm tra, sau đó diễn giải, thực thi, chuyển đổi hoặc sinh ra một sản phẩm phù hợp với môi trường đích.
+A Domain-Specific Language (DSL) needs a component that turns user-written descriptions into behavior or output that a system can use. The component responsible for this task is commonly called the **backend**. The backend receives a parsed and validated representation, then interprets, executes, transforms, or generates an artifact suitable for the target environment.
 
-**Target** là môi trường hoặc định dạng mà DSL hướng tới. Tùy bài toán, target có thể là:
+A **target** is the environment or format toward which the DSL is directed. Depending on the problem, a target can be:
 
-- Một nền tảng chạy chương trình, chẳng hạn JVM, trình duyệt hoặc một runtime chuyên dụng.
-- Một ngôn ngữ lập trình, chẳng hạn Java, Kotlin, JavaScript hoặc SQL.
-- Một hệ thống thực thi, chẳng hạn workflow engine, rule engine hoặc nền tảng điều phối.
-- Một định dạng dữ liệu hoặc cấu hình, chẳng hạn JSON, YAML, XML hay một schema.
-- Một giao thức hoặc dịch vụ bên ngoài mà DSL cần tạo yêu cầu.
+- A program execution platform, such as the JVM, a browser, or a dedicated runtime.
+- A programming language, such as Java, Kotlin, JavaScript, or SQL.
+- An execution system, such as a workflow engine, rule engine, or orchestration platform.
+- A data or configuration format, such as JSON, YAML, XML, or a schema.
+- An external protocol or service for which the DSL needs to construct requests.
 
-Hai thuật ngữ có liên hệ chặt chẽ nhưng không đồng nghĩa. Backend là thành phần hoặc chiến lược xử lý; target là nơi hoặc hình thức mà kết quả hướng tới. Ví dụ, một backend sinh mã Java có thể nhắm đến JVM; một backend khác có thể diễn giải cùng mô hình miền trực tiếp trong ứng dụng. Trong một số kiến trúc, backend và target được ghép thành một cặp cố định; trong kiến trúc khác, một backend có thể hỗ trợ nhiều target.
+The two terms are closely related but not synonymous. The backend is the processing component or strategy; the target is the destination or form the output aims for. For example, a Java code-generation backend can target the JVM; another backend can interpret the same domain model directly inside an application. In some architectures, backend and target are paired together; in others, a single backend can support multiple targets.
 
-Khi thiết kế DSL, cần trả lời hai câu hỏi riêng:
+When designing a DSL, two separate questions must be answered:
 
-1. **DSL cần tạo ra hoặc thực hiện điều gì?** Đây là quyết định về hành vi và sản phẩm đầu ra.
-2. **Hành vi đó sẽ được xử lý ở đâu và bằng cách nào?** Đây là quyết định về backend và target.
+1. **What does the DSL need to produce or accomplish?** This is a decision about behavior and output artifacts.
+2. **Where and how will that behavior be processed?** This is a decision about the backend and target.
 
-Nếu chưa làm rõ hai câu hỏi này, nhóm có thể thiết kế cú pháp đẹp nhưng không biết mô tả sẽ được thực thi, chuyển đổi hay tích hợp vào hệ thống nào.
+Without clarifying these two questions, a team might design an attractive syntax without knowing how descriptions will be executed, translated, or integrated into a system.
 
-## 2. Vị trí của backend trong pipeline DSL
+## 2. Position of the Backend in the DSL Pipeline
 
-Một kiến trúc DSL thường có các giai đoạn từ văn bản nguồn đến kết quả. Tên gọi và cách chia module có thể khác nhau, nhưng luồng xử lý thường gồm:
+A DSL architecture typically has stages from source text to output. Naming and module boundaries may vary, but the processing flow usually consists of:
 
-1. **Nguồn DSL:** văn bản hoặc cấu hình do người dùng tạo.
-2. **Lexer và parser:** nhận diện token và cấu trúc cú pháp.
-3. **AST:** biểu diễn cấu trúc cú pháp dưới dạng cây.
-4. **Phân tích ngữ nghĩa:** kiểm tra tên, kiểu, phạm vi, quy tắc và tính hợp lệ theo miền.
-5. **IR:** biểu diễn trung gian đã chuẩn hóa để backend có thể xử lý.
-6. **Backend:** diễn giải IR, thực thi hoặc chuyển IR thành đầu ra khác.
-7. **Target/runtime:** nơi đầu ra được chạy, nạp, lưu trữ hoặc gửi đến.
+1. **DSL source:** text or configuration authored by users.
+2. **Lexer and parser:** recognize tokens and syntactic structure.
+3. **AST:** tree representation of syntactic structure.
+4. **Semantic analysis:** checks names, types, scopes, rules, and domain validity.
+5. **IR:** normalized intermediate representation ready for backend processing.
+6. **Backend:** interprets the IR, executes it, or converts it into another output.
+7. **Target/runtime:** where the output is executed, loaded, stored, or sent.
 
-Luồng khái quát:
+Conceptual flow:
 
 ~~~text
-Nguồn DSL
+DSL source
    |
    v
 Lexer / Parser
@@ -45,10 +45,10 @@ Lexer / Parser
 AST
    |
    v
-Phân tích ngữ nghĩa
+Semantic analysis
    |
    v
-IR đã kiểm tra
+Validated IR
    |
    +--------------------+
    |          |         |
@@ -59,147 +59,147 @@ Backend A  Backend B  Backend C
 Java/JVM    SQL       JSON config
    |          |         |
    v          v         v
-Ứng dụng   Database   Hệ thống đích
+Application Database  Target system
 ~~~
 
-Backend thường bắt đầu sau khi cấu trúc và ý nghĩa của DSL đã được xác định. Điều này cho phép nhiều backend dùng chung parser, mô hình miền và quy tắc kiểm tra. Nếu mỗi backend tự phân tích văn bản nguồn theo cách riêng, các target có thể hiểu cùng một DSL khác nhau.
+The backend usually begins after the structure and meaning of the DSL have been determined. This allows multiple backends to share the same parser, domain model, and validation rules. If each backend parsed source text on its own, different targets might interpret the same DSL differently.
 
-Không phải kiến trúc nào cũng cần một IR riêng. Với DSL nhỏ, AST đã kiểm tra có thể được backend sử dụng trực tiếp. Với DSL lớn hoặc nhiều target, IR tách biệt thường giúp giảm phụ thuộc vào chi tiết cú pháp và làm rõ ngữ nghĩa mà các backend phải bảo toàn.
+Not every architecture requires a separate IR. For a small DSL, the validated AST can be used directly by the backend. For a large DSL or multiple targets, a separate IR usually helps reduce coupling to syntax details and clarifies the semantics backends must preserve.
 
-## 3. Các kiểu backend thường gặp
+## 3. Common Backend Types
 
-Backend được chọn theo cách DSL cần được sử dụng. Một số kiểu phổ biến có thể kết hợp với nhau.
+A backend is chosen based on how the DSL needs to be used. Several common types can be combined.
 
-### 3.1 Interpreter — backend diễn giải
+### 3.1 Interpreter — Interpretive Backend
 
-Interpreter đọc AST hoặc IR và trực tiếp thực hiện các thao tác tương ứng. Nó không nhất thiết sinh mã nguồn hay file chương trình khác.
+An interpreter reads an AST or IR and directly executes the corresponding operations. It does not necessarily generate source code or another program file.
 
-Ví dụ, một DSL mô tả điều kiện định tuyến có thể được interpreter duyệt qua từng quy tắc, đánh giá điều kiện với dữ liệu của yêu cầu và trả về đích xử lý.
+For example, a DSL describing routing conditions can be traversed rule by rule by an interpreter, evaluating conditions against request data and returning a target handler.
 
-Ưu điểm:
+Advantages:
 
-- Có thể triển khai nhanh cho DSL có phạm vi nhỏ hoặc trung bình.
-- Dễ gắn với đối tượng và dịch vụ của ứng dụng hiện tại.
-- Có thể cung cấp thông báo lỗi gắn với từng biểu thức DSL.
-- Không cần quy trình biên dịch ra ngôn ngữ khác.
+- Can be implemented quickly for small or medium-scoped DSLs.
+- Easy to bind to objects and services of the current application.
+- Can provide error messages tied to individual DSL expressions.
+- Requires no compilation pipeline to another language.
 
-Hạn chế:
+Limitations:
 
-- Mỗi lần thực thi có thể phải duyệt và đánh giá lại biểu diễn.
-- Hiệu năng phụ thuộc vào interpreter và cách tối ưu.
-- Việc triển khai trực tiếp có thể khiến ngữ nghĩa DSL gắn chặt với runtime của ứng dụng.
+- Each execution may have to traverse and re-evaluate the representation.
+- Performance depends on the interpreter and how it is optimized.
+- Direct implementation may tightly couple DSL semantics to the application runtime.
 
-Interpreter phù hợp khi mô tả được nạp và chạy trong một ứng dụng do nhóm kiểm soát, đặc biệt khi cần thay đổi quy tắc mà không biên dịch lại toàn bộ ứng dụng.
+An interpreter is suitable when descriptions are loaded and run inside an application controlled by the team, especially when rules must change without recompiling the entire application.
 
-### 3.2 Code generator — backend sinh mã
+### 3.2 Code Generator — Code-Generating Backend
 
-Code generator chuyển AST hoặc IR thành mã nguồn của một ngôn ngữ khác. Mã được sinh có thể tiếp tục được biên dịch hoặc chạy bởi công cụ tương ứng.
+A code generator translates an AST or IR into source code of another language. The generated code can then be compiled or run by the corresponding tools.
 
-Ví dụ, DSL mô tả quy tắc kiểm tra hóa đơn có thể sinh lớp Java chứa các phép kiểm tra. Ứng dụng Java sau đó gọi lớp được sinh như một phần của quá trình xử lý hóa đơn.
+For example, a DSL describing invoice validation rules can generate a Java class containing checks. The Java application then invokes the generated class as part of invoice processing.
 
-Ưu điểm:
+Advantages:
 
-- Có thể tận dụng compiler, thư viện, công cụ gỡ lỗi và hệ sinh thái của target.
-- Một phần chi phí diễn giải được chuyển sang giai đoạn sinh và biên dịch.
-- Đầu ra có thể được lưu, kiểm tra hoặc triển khai độc lập.
+- Can leverage the compiler, libraries, debugging tools, and ecosystem of the target.
+- Part of the interpretation overhead is shifted to the generation and compilation phases.
+- Output can be stored, inspected, or deployed independently.
 
-Hạn chế:
+Limitations:
 
-- Phải quản lý mã nguồn được sinh, lỗi biên dịch và sự khác nhau giữa các phiên bản target.
-- Debug có thể khó nếu không ánh xạ được dòng mã đích về vị trí trong DSL.
-- Mã sinh cần tránh phụ thuộc không cần thiết vào cấu trúc nội bộ của generator.
+- Must manage generated source code, compilation errors, and differences between target versions.
+- Debugging can be difficult if target code lines cannot be mapped back to DSL locations.
+- Generated code should avoid unnecessary dependencies on internal generator structures.
 
-### 3.3 Transpiler — backend chuyển đổi giữa các ngôn ngữ
+### 3.3 Transpiler — Language-to-Language Backend
 
-Transpiler chuyển một ngôn ngữ nguồn hoặc biểu diễn trung gian sang một ngôn ngữ khác có mức trừu tượng tương đương. Trong thực tế, ranh giới giữa transpiler và code generator không phải lúc nào cũng tuyệt đối.
+A transpiler translates a source language or intermediate representation into another language at an equivalent abstraction level. In practice, the boundary between a transpiler and a code generator is not always rigid.
 
-Ví dụ, một DSL biểu diễn biểu thức có thể được chuyển thành JavaScript để chạy trong trình duyệt hoặc thành Java để chạy trên máy chủ.
+For example, an expression DSL can be translated into JavaScript to run in a browser or into Java to run on a server.
 
-Transpiler cần giữ nguyên ý nghĩa của chương trình. Nếu ngôn ngữ đích có cách xử lý số, null, thời gian hoặc lỗi khác ngôn ngữ DSL, backend phải mô phỏng hoặc từ chối những cấu trúc không thể chuyển đổi an toàn.
+A transpiler must preserve program meaning. If the target language handles numbers, null, time, or errors differently from the DSL, the backend must emulate the DSL behavior or reject constructs that cannot be safely converted.
 
-### 3.4 Compiler backend — backend biên dịch sang mã máy hoặc bytecode
+### 3.4 Compiler Backend — Backend Compiling to Machine Code or Bytecode
 
-Một compiler backend có thể chuyển IR thành bytecode, mã máy hoặc một dạng mã thấp hơn. Cách này thường xuất hiện khi DSL cần hiệu năng cao, cần tối ưu hóa hoặc muốn chạy trên một runtime có sẵn.
+A compiler backend can translate an IR into bytecode, machine code, or a lower-level representation. This approach typically appears when a DSL requires high performance, optimizations, or needs to run on an existing low-level runtime.
 
-Compiler backend thường phải xử lý thêm:
+A compiler backend typically must handle:
 
-- Biểu diễn kiểu và quy tắc chuyển kiểu.
-- Phân bổ thanh ghi hoặc bộ nhớ tùy target.
-- Quy ước gọi hàm và bố trí dữ liệu.
-- Tối ưu hóa biểu thức và luồng điều khiển.
-- Metadata, debug information và liên kết thư viện runtime.
+- Type representation and conversion rules.
+- Register or memory allocation depending on the target.
+- Calling conventions and data layout.
+- Expression and control-flow optimizations.
+- Metadata, debug information, and runtime library linking.
 
-Đây là lựa chọn có chi phí triển khai cao hơn. Không nên xây dựng compiler backend phức tạp nếu interpreter hoặc code generator đã đáp ứng yêu cầu của DSL.
+This option has a higher implementation cost. Do not build a complex compiler backend if an interpreter or code generator already meets the DSL's requirements.
 
-### 3.5 Backend sinh cấu hình hoặc dữ liệu
+### 3.5 Configuration or Data-Generating Backend
 
-Không phải DSL nào cũng cần sinh chương trình thực thi. Một số DSL chỉ mô tả cấu hình, schema, kế hoạch hoặc tài liệu có cấu trúc.
+Not every DSL needs to generate executable programs. Some DSLs only describe configurations, schemas, plans, or structured documents.
 
-Ví dụ:
+Examples:
 
-- DSL mô tả biểu mẫu có thể sinh JSON Schema.
-- DSL mô tả workflow có thể sinh cấu hình cho workflow engine.
-- DSL mô tả hạ tầng có thể sinh manifest cho nền tảng triển khai.
-- DSL mô tả báo cáo có thể sinh cấu hình truy vấn hoặc metadata cho công cụ báo cáo.
+- A form DSL can generate JSON Schema.
+- A workflow DSL can generate configuration for a workflow engine.
+- An infrastructure DSL can generate manifests for a deployment platform.
+- A reporting DSL can generate query configurations or metadata for a reporting tool.
 
-Backend dạng này cần đảm bảo đầu ra đúng schema, giữ được ý nghĩa các trường và có thể được target nạp mà không cần diễn giải thêm bằng mã tùy ý.
+This type of backend must ensure the output conforms to the schema, preserves field meanings, and can be loaded by the target without requiring further arbitrary code interpretation.
 
-### 3.6 Backend sinh truy vấn
+### 3.6 Query-Generating Backend
 
-Một DSL có thể biểu diễn điều kiện tìm kiếm, lọc hoặc tổng hợp dữ liệu. Backend chuyển mô tả đó thành SQL hoặc ngôn ngữ truy vấn khác.
+A DSL can express search, filtering, or aggregation conditions. The backend translates that description into SQL or another query language.
 
-Ví dụ, biểu thức nghiệp vụ “hóa đơn có tổng tiền từ một triệu đồng trở lên và trạng thái đang mở” có thể được chuyển thành điều kiện truy vấn cơ sở dữ liệu.
+For example, the business expression "invoices with total amount of one million VND or more and status open" can be translated into a database query condition.
 
-Backend truy vấn cần đặc biệt chú ý đến:
+A query backend must pay particular attention to:
 
-- Tham số hóa giá trị để tránh SQL injection.
-- Ánh xạ tên miền sang bảng, cột và quan hệ.
-- Ngữ nghĩa null và phép so sánh.
-- Phân trang, sắp xếp và giới hạn dữ liệu.
-- Khả năng biểu diễn của target database.
-- Quyền truy cập và phạm vi dữ liệu mà người dùng được phép xem.
+- Parameterizing values to prevent SQL injection.
+- Mapping domain names to tables, columns, and relationships.
+- Null semantics and comparison operations.
+- Pagination, sorting, and data limits.
+- Expressive capabilities of the target database.
+- Access permissions and data scope the user is permitted to view.
 
-Không nên nối chuỗi trực tiếp từ văn bản DSL thành SQL. Hãy tạo cây biểu thức có kiểu, kiểm tra nó rồi sinh truy vấn với tham số riêng.
+Never concatenate strings directly from DSL text into SQL. Build a typed expression tree, validate it, and then generate queries with bound parameters.
 
-## 4. Target có thể là gì?
+## 4. What Can a Target Be?
 
-Target không chỉ là một ngôn ngữ lập trình. Cần xác định target theo mục đích sử dụng thực tế.
+A target is not only a programming language. It should be identified based on practical usage.
 
-| Nhóm target | Ví dụ | Kết quả backend tạo ra |
+| Target group | Examples | Output produced by the backend |
 |---|---|---|
-| Runtime ứng dụng | JVM, JavaScript runtime | Bytecode, mã nguồn hoặc cấu trúc thực thi |
-| Ngôn ngữ lập trình | Java, Kotlin, JavaScript | Mã nguồn có thể biên dịch hoặc chạy |
-| Cơ sở dữ liệu | PostgreSQL, Oracle, MySQL | SQL phù hợp với dialect của hệ quản trị |
-| Rule engine | Engine đánh giá chính sách | Bộ quy tắc hoặc cấu hình tương ứng |
-| Workflow engine | Nền tảng điều phối quy trình | Mô hình workflow hoặc file cấu hình |
-| Định dạng dữ liệu | JSON, YAML, XML | Tài liệu có cấu trúc |
-| Schema/validation | JSON Schema hoặc schema riêng | Định nghĩa cấu trúc và ràng buộc |
-| Dịch vụ bên ngoài | API hoặc giao thức tích hợp | Request, payload hoặc lệnh gọi dịch vụ |
+| Application runtime | JVM, JavaScript runtime | Bytecode, source code, or execution structures |
+| Programming language | Java, Kotlin, JavaScript | Compilable or runnable source code |
+| Database | PostgreSQL, Oracle, MySQL | SQL matching the DBMS dialect |
+| Rule engine | Policy evaluation engine | Rule sets or corresponding configuration |
+| Workflow engine | Process orchestration platform | Workflow model or configuration file |
+| Data format | JSON, YAML, XML | Structured documents |
+| Schema/validation | JSON Schema or custom schema | Structural definitions and constraints |
+| External service | Integration API or protocol | Requests, payloads, or service calls |
 
-Một target cần được mô tả cụ thể hơn tên công nghệ. Ví dụ, “SQL” chưa đủ rõ vì PostgreSQL, Oracle và MySQL có cú pháp, kiểu dữ liệu, hàm và hành vi khác nhau. Tương tự, “Java” cần xác định phiên bản ngôn ngữ, phiên bản runtime và các thư viện mà mã sinh được phép sử dụng.
+A target must be specified more concretely than a technology name. For instance, "SQL" is not specific enough because PostgreSQL, Oracle, and MySQL differ in syntax, data types, functions, and behavior. Similarly, "Java" requires specifying the language version, runtime version, and libraries the generated code is permitted to use.
 
-Khi chọn target, cần biết:
+When choosing a target, know:
 
-- Phiên bản và môi trường triển khai.
-- Hệ kiểu và kiểu dữ liệu có sẵn.
-- Cách biểu diễn lỗi và ngoại lệ.
-- Cách truy cập dữ liệu hoặc tài nguyên.
-- Khả năng đồng bộ, bất đồng bộ hoặc phân tán.
-- Giới hạn bảo mật và quyền thực thi.
-- Quy trình build, deploy và vận hành.
+- Version and deployment environment.
+- Available type system and data types.
+- How errors and exceptions are represented.
+- How data or resources are accessed.
+- Synchronous, asynchronous, or distributed capabilities.
+- Security restrictions and execution permissions.
+- Build, deploy, and operational workflows.
 
-## 5. IR giúp tách ngôn ngữ khỏi backend như thế nào?
+## 5. How Does an IR Decouple the Language from the Backend?
 
-IR (Intermediate Representation — biểu diễn trung gian) là mô hình có cấu trúc dùng để diễn tả ý nghĩa đã được phân tích của chương trình DSL. IR thường ít phụ thuộc vào cách người dùng viết cú pháp và ít phụ thuộc vào một target cụ thể.
+An IR (Intermediate Representation) is a structured model used to express the analyzed meaning of a DSL program. An IR usually depends less on how the user wrote the syntax and less on a specific target.
 
-Ví dụ, người dùng viết:
+For example, a user writes:
 
 ~~~text
 hoa_don tong_tien >= 1000000
 va trang_thai == "MO"
 ~~~
 
-Parser có thể tạo AST phản ánh các toán tử và tên thuộc tính. Sau khi phân tích ngữ nghĩa, hệ thống có thể tạo IR khái quát:
+The parser can produce an AST reflecting the operators and property names. After semantic analysis, the system can build a conceptual IR:
 
 ~~~text
 AND
@@ -211,50 +211,50 @@ AND
     STRING: "MO"
 ~~~
 
-IR này không quy định phải sinh Java hay SQL. Backend Java có thể tạo biểu thức Java; backend SQL có thể tạo điều kiện truy vấn. Cả hai cần hiểu invoice.total, invoice.status và các phép so sánh theo cùng một hợp đồng ngữ nghĩa.
+This IR does not dictate generating Java or SQL. A Java backend can generate Java expressions; an SQL backend can generate query conditions. Both must understand `invoice.total`, `invoice.status`, and the comparison operations under the same semantic contract.
 
-### 5.1 AST và IR khác nhau ở đâu?
+### 5.1 Where Do AST and IR Differ?
 
-AST thường phản ánh cấu trúc cú pháp mà parser nhận được. IR có thể loại bỏ chi tiết cú pháp không còn cần thiết, chuẩn hóa biểu thức, bổ sung kiểu và thông tin phân tích.
+An AST typically reflects the syntactic structure received by the parser. An IR can strip away unnecessary syntactic details, normalize expressions, and add types and analysis metadata.
 
-| Đặc điểm | AST | IR |
+| Aspect | AST | IR |
 |---|---|---|
-| Mục đích | Biểu diễn cấu trúc nguồn | Biểu diễn ý nghĩa để xử lý tiếp |
-| Phụ thuộc cú pháp | Thường cao hơn | Thường thấp hơn |
-| Thông tin kiểu | Có thể chưa đầy đủ | Thường được bổ sung sau semantic analysis |
-| Tối ưu hóa | Có thể thực hiện | Thường là nơi thuận tiện để chuẩn hóa và tối ưu |
-| Nhiều backend | Có thể dùng trực tiếp với DSL nhỏ | Hữu ích khi cần nhiều target |
+| Purpose | Represent source structure | Represent meaning for downstream processing |
+| Syntax dependence | Usually higher | Usually lower |
+| Type information | May be incomplete | Usually enriched after semantic analysis |
+| Optimization | Can be performed | Usually a convenient place for normalization and optimization |
+| Multiple backends | Usable directly for small DSLs | Useful when multiple targets are needed |
 
-Không phải dự án nào cũng cần hai cấu trúc riêng. Nếu AST đã đủ ổn định và chứa đầy đủ thông tin ngữ nghĩa, có thể dùng nó như IR. Quan trọng là backend nhận một hợp đồng rõ ràng và không phải tự đoán ý nghĩa từ cú pháp.
+Not every project needs two separate structures. If the AST is already stable and contains complete semantic information, it can serve as the IR. What matters is that the backend receives a clear contract and does not have to guess meaning from syntax.
 
-### 5.2 IR cần giữ thông tin gì?
+### 5.2 What Information Should the IR Retain?
 
-Tùy DSL, IR có thể chứa:
+Depending on the DSL, the IR may contain:
 
-- Loại node và toán tử.
-- Kiểu dữ liệu của biểu thức.
-- Tên và định danh đã được phân giải.
-- Phạm vi biến và tham chiếu.
-- Thông tin vị trí nguồn để báo lỗi.
-- Quy tắc hoặc metadata nghiệp vụ.
-- Kiểu chuyển đổi đã được kiểm tra.
-- Phiên bản ngữ nghĩa của DSL.
+- Node types and operators.
+- Expression data types.
+- Resolved names and identifiers.
+- Variable scopes and references.
+- Source location information for error reporting.
+- Business rules or metadata.
+- Validated type conversions.
+- DSL semantic version.
 
-Không nên đưa mọi chi tiết của target vào IR chung. Nếu IR chứa quá nhiều chi tiết riêng của SQL hoặc JVM, các backend khác sẽ bị phụ thuộc vào một nền tảng. Khi một target thực sự cần thông tin riêng, có thể bổ sung metadata có phạm vi rõ ràng hoặc dùng một IR chuyên biệt sau giai đoạn IR chung.
+Do not put every target-specific detail into the shared IR. If the IR contains too many details specific to SQL or the JVM, other backends become coupled to one platform. When a target genuinely needs dedicated information, clearly scoped metadata can be attached or a target-specific IR can be used after the shared IR stage.
 
-## 6. Thiết kế hợp đồng giữa IR và backend
+## 6. Designing the Contract Between IR and Backend
 
-Backend cần nhận đầu vào và trả kết quả theo một giao diện ổn định. Hợp đồng này nên xác định:
+A backend must accept inputs and return results via a stable interface. This contract should specify:
 
-1. Những loại node nào backend hỗ trợ.
-2. Kiểu dữ liệu nào được hỗ trợ và cách chuyển đổi.
-3. Cách xử lý node không hỗ trợ.
-4. Cách tạo thông báo lỗi và cảnh báo.
-5. Những phụ thuộc runtime mà đầu ra cần.
-6. Cách ánh xạ vị trí trong DSL sang vị trí đầu ra.
-7. Các tùy chọn cấu hình riêng của target.
+1. Which node kinds the backend supports.
+2. Which data types are supported and how conversions work.
+3. How unsupported nodes are handled.
+4. How error messages and warnings are produced.
+5. Which runtime dependencies the output requires.
+6. How DSL positions map to output positions.
+7. Target-specific configuration options.
 
-Một giao diện khái niệm có thể như sau:
+A conceptual interface might look like:
 
 ~~~java
 interface DslBackend {
@@ -267,21 +267,21 @@ interface DslBackend {
 }
 ~~~
 
-Đây là ví dụ kiến trúc, không phải API bắt buộc của Java hay một thư viện cụ thể. ValidatedIr biểu thị chương trình đã được kiểm tra; BackendResult có thể chứa mã nguồn, cấu hình, metadata, cảnh báo và danh sách phụ thuộc cần thiết.
+This is an architectural example, not a mandatory Java or library API. `ValidatedIr` represents a validated program; `BackendResult` can contain source code, configuration, metadata, warnings, and the list of required dependencies.
 
-Nên phân biệt lỗi của các giai đoạn:
+Errors should be distinguished by stage:
 
-- **Lỗi cú pháp:** nguồn DSL không tuân theo grammar.
-- **Lỗi ngữ nghĩa:** tên, kiểu hoặc quy tắc miền không hợp lệ.
-- **Lỗi backend:** IR hợp lệ nhưng backend không hỗ trợ một cấu trúc hoặc tùy chọn.
-- **Lỗi target/build:** đầu ra được sinh nhưng compiler, database hoặc runtime từ chối.
-- **Lỗi thực thi:** chương trình hợp lệ nhưng dữ liệu hoặc môi trường khi chạy gây lỗi.
+- **Syntax error:** DSL source does not follow the grammar.
+- **Semantic error:** invalid name, type, or domain rule.
+- **Backend error:** valid IR, but the backend does not support a construct or option.
+- **Target/build error:** output was generated, but the compiler, database, or runtime rejects it.
+- **Runtime error:** valid program, but runtime data or environment causes an error.
 
-Thông báo lỗi cần chỉ ra giai đoạn và vị trí liên quan. Không nên báo tất cả thành “DSL không hợp lệ”, vì người dùng và người phát triển cần biết vấn đề nằm ở cú pháp, quy tắc miền hay khả năng của target.
+Error messages should identify the relevant stage and location. Avoid collapsing everything into "invalid DSL", because users and developers need to know whether the issue lies in syntax, domain rules, or target capabilities.
 
-## 7. Ví dụ: một DSL kiểm tra hóa đơn với nhiều target
+## 7. Example: An Invoice Validation DSL with Multiple Targets
 
-Giả sử một tổ chức muốn mô tả các điều kiện kiểm tra hóa đơn bằng DSL. Một chính sách minh họa:
+Suppose an organization wants to describe invoice validation conditions with a DSL. An illustrative policy:
 
 ~~~text
 invoice_policy "Hoa don hop le"
@@ -290,20 +290,20 @@ invoice_policy "Hoa don hop le"
   require customer.status == "ACTIVE"
 ~~~
 
-Đây là cú pháp giả định để minh họa kiến trúc. Trong dự án thật, nhóm phải xác định đơn vị tiền, thời điểm kiểm tra trạng thái khách hàng, ý nghĩa của tổng tiền và nguồn dữ liệu có thẩm quyền.
+This is hypothetical syntax to illustrate the architecture. In a real project, the team must define the currency unit, when customer status is checked, the meaning of total amount, and the authoritative data source.
 
-Sau khi parser và semantic analyzer xác nhận:
+After the parser and semantic analyzer verify that:
 
-- total là giá trị tiền tệ.
-- currency là mã tiền tệ.
-- customer.status là thuộc tính có thể truy cập trong ngữ cảnh hóa đơn.
-- Các toán tử được áp dụng trên kiểu dữ liệu tương thích.
+- `total` is a monetary value.
+- `currency` is a currency code.
+- `customer.status` is an accessible property in the invoice context.
+- Operators are applied to compatible data types.
 
-Hệ thống tạo IR gồm ba điều kiện. Từ IR này, có thể xây dựng các backend khác nhau.
+The system produces an IR containing three conditions. From this IR, different backends can be built.
 
-### 7.1 Target Java
+### 7.1 Java Target
 
-Backend Java có thể sinh một lớp kiểm tra:
+The Java backend can generate a validation class:
 
 ~~~java
 public final class HoaDonHopLe {
@@ -320,11 +320,11 @@ public final class HoaDonHopLe {
 }
 ~~~
 
-Mã minh họa sử dụng BigDecimal để tránh sai số nhị phân khi xử lý tiền. Một generator thực tế cần quyết định cách xử lý giá trị null, khách hàng thiếu, import, tên lớp, package, phiên bản Java và cách tạo thông báo lý do từng điều kiện không đạt.
+The illustrative code uses `BigDecimal` to avoid binary floating-point rounding errors when handling money. A real generator must decide how to handle null values, missing customers, imports, class names, packages, Java version, and how to produce failure reasons for each condition.
 
-### 7.2 Target JSON Schema
+### 7.2 JSON Schema Target
 
-Backend JSON Schema có thể sinh một schema mô tả một phần cấu trúc và điều kiện:
+The JSON Schema backend can generate a schema describing part of the structure and conditions:
 
 ~~~json
 {
@@ -351,11 +351,11 @@ Backend JSON Schema có thể sinh một schema mô tả một phần cấu trú
 }
 ~~~
 
-Schema có thể kiểm tra cấu trúc JSON và một số điều kiện. Tuy nhiên, việc xác định schema này có hoàn toàn tương đương với quy tắc nghiệp vụ hay không còn phụ thuộc vào cách biểu diễn tiền, số thập phân, giá trị thiếu và các ràng buộc liên trường. Backend phải công bố phần ngữ nghĩa được hỗ trợ và từ chối hoặc cảnh báo khi có cấu trúc không thể biểu diễn tương đương.
+The schema can validate JSON structure and some conditions. However, whether this schema is fully equivalent to the business rule depends on how money, decimals, missing values, and cross-field constraints are represented. The backend must publish the supported subset of semantics and reject or warn on constructs that cannot be equivalently represented.
 
-### 7.3 Target SQL
+### 7.3 SQL Target
 
-Backend SQL có thể sinh điều kiện lọc:
+The SQL backend can generate a filtering condition:
 
 ~~~sql
 SELECT invoice_id, total, currency, customer_id
@@ -365,158 +365,160 @@ WHERE total >= ?
   AND customer_status = ?;
 ~~~
 
-Các dấu hỏi là tham số được bind riêng, không phải phần văn bản nối từ DSL. Trong hệ thống thực tế, customer_status có thể nằm ở bảng customer và cần JOIN. Backend cần biết ánh xạ miền sang schema dữ liệu, quyền truy cập, kiểu cột và dialect SQL.
+The question marks are parameters bound separately, not text concatenated from the DSL. In a real system, `customer_status` might reside in a `customer` table and require a JOIN. The backend needs to know the mapping from domain model to data schema, access permissions, column types, and SQL dialect.
 
-### 7.4 Vì sao ba đầu ra không tự động tương đương?
+### 7.4 Why Are the Three Outputs Not Automatically Equivalent?
 
-Java có thể gọi một đối tượng customer trong bộ nhớ; JSON Schema kiểm tra một tài liệu; SQL đánh giá dữ liệu trong database. Ba môi trường có khác biệt về null, dữ liệu thiếu, kiểu số, quan hệ và thời điểm đọc dữ liệu.
+Java may access an in-memory customer object; JSON Schema validates a document; SQL evaluates data in a database. The three environments differ in null handling, missing data, numeric types, relationships, and the time when data is read.
 
-Ví dụ, nếu customer không tồn tại:
+For example, if `customer` does not exist:
 
-- Java có thể ném NullPointerException nếu mã sinh không kiểm tra.
-- JSON Schema có thể từ chối vì thiếu trường customer.
-- SQL JOIN có thể loại bỏ bản ghi hoặc trả kết quả theo cách phụ thuộc vào loại JOIN.
+- Java may throw a `NullPointerException` if generated code does not check.
+- JSON Schema may reject it for missing the `customer` field.
+- An SQL JOIN may filter out the row or return results depending on the JOIN type.
 
-Nếu DSL quy định “không có customer thì hóa đơn không hợp lệ”, mỗi backend phải tạo hành vi tương đương. Nếu không thể, backend cần báo rõ giới hạn thay vì âm thầm sinh đầu ra khác nghĩa.
+If the DSL specifies "without a customer, the invoice is invalid", each backend must produce equivalent behavior. If unable to do so, the backend must clearly report the limitation rather than silently generating output with a different meaning.
 
-## 8. Hỗ trợ nhiều target
+## 8. Supporting Multiple Targets
 
-Một DSL có thể cần chạy trên nhiều nền tảng vì ứng dụng máy chủ, trình duyệt, database hoặc công cụ vận hành có yêu cầu khác nhau.
+A DSL may need to run across multiple platforms because server applications, browsers, databases, or operational tools have different requirements.
 
-Kiến trúc đa target thường có:
+A multi-target architecture typically has:
 
-- Một frontend dùng chung để phân tích cú pháp.
-- Một bộ phân tích ngữ nghĩa dùng chung để xác định ý nghĩa.
-- Một IR chung mô tả phần ngữ nghĩa độc lập target.
-- Nhiều backend riêng cho từng loại target.
-- Bộ kiểm tra khả năng hỗ trợ để phát hiện cấu trúc không thể chuyển đổi.
+- A shared frontend for parsing syntax.
+- A shared semantic analyzer for determining meaning.
+- A shared IR describing target-independent semantics.
+- Multiple separate backends for each target type.
+- Capability checks to detect non-convertible constructs.
 
-Lợi ích:
+Benefits:
 
-- Người dùng chỉ học một ngôn ngữ.
-- Các target dùng chung định nghĩa miền.
-- Có thể bổ sung target mà không viết lại toàn bộ parser.
-- Có thể kiểm tra tính nhất quán giữa các cách thực thi.
+- Users learn only one language.
+- Targets share domain definitions.
+- Targets can be added without rewriting the entire parser.
+- Consistency can be tested across execution strategies.
 
-Chi phí và thách thức:
+Costs and challenges:
 
-- Mỗi backend phải duy trì tương đương ngữ nghĩa.
-- Target có khả năng khác nhau; không phải cấu trúc nào cũng chuyển đổi được.
-- Phải kiểm thử trên từng phiên bản runtime hoặc nền tảng.
-- Tài liệu cần nói rõ tính năng nào được hỗ trợ ở target nào.
+- Each backend must maintain semantic equivalence.
+- Targets have different capabilities; not every construct can be translated.
+- Must test against each runtime or platform version.
+- Documentation must state which features are supported on which target.
 
-### 8.1 Chọn chiến lược chung hay target-specific
+### 8.1 Choosing a Common vs. Target-Specific Strategy
 
-Có hai hướng thiết kế:
+There are two design directions:
 
-**Hướng thứ nhất: IR chung với backend chuyên biệt.** Đây là lựa chọn phù hợp khi các target có thể biểu diễn cùng một tập con ngữ nghĩa. Mỗi backend chuyển cùng IR sang định dạng riêng.
+**First approach: shared IR with specialized backends.** This is suitable when targets can express the same semantic subset. Each backend translates the same IR into its own format.
 
-**Hướng thứ hai: mô hình hoặc phần mở rộng riêng theo target.** Cách này cần thiết khi một target có năng lực đặc biệt hoặc yêu cầu metadata riêng. Tuy nhiên, phần mở rộng cần được đánh dấu rõ để không tạo cảm giác rằng mọi target đều hỗ trợ.
+**Second approach: target-specific models or extensions.** This is needed when a target has special capabilities or requires dedicated metadata. However, extensions must be clearly marked so they do not give the impression that every target supports them.
 
-Không nên làm IR chung quá rộng chỉ để chứa mọi tính năng riêng lẻ. Một tập con ngữ nghĩa rõ ràng, có kiểm tra khả năng hỗ trợ, thường dễ duy trì hơn một mô hình chung với nhiều cờ tùy chọn không nhất quán.
+Avoid making the shared IR overly broad just to accommodate every isolated feature. A clear semantic subset with capability checking is usually easier to maintain than a common model full of inconsistent optional flags.
 
-### 8.2 Ma trận hỗ trợ tính năng
+### 8.2 Feature Support Matrix
 
-Có thể công bố một ma trận cho người dùng và người phát triển:
+A matrix can be published for users and developers:
 
-| Tính năng DSL | Java backend | JSON Schema backend | SQL backend |
+| DSL Feature | Java backend | JSON Schema backend | SQL backend |
 |---|---|---|---|
-| So sánh số | Có | Có, theo kiểu schema | Có, tùy kiểu cột |
-| Kiểm tra tập giá trị | Có | Có | Có |
-| Truy cập thuộc tính lồng nhau | Có, nếu model hỗ trợ | Có, theo cấu trúc JSON | Cần ánh xạ JOIN hoặc JSON |
-| Gọi hàm tùy ý | Cần whitelist/runtime | Thường không hỗ trợ | Không hỗ trợ tùy ý |
-| Truy cập dịch vụ ngoài | Cần runtime | Không phải mục tiêu của schema | Thường không phù hợp |
-| Điều kiện phụ thuộc thời gian hiện tại | Cần quy định clock | Cần mở rộng hoặc giá trị đầu vào | Cần quy định hàm và timezone |
+| Numeric comparison | Yes | Yes, per schema type | Yes, depends on column type |
+| Value-set check | Yes | Yes | Yes |
+| Nested property access | Yes, if model supports | Yes, per JSON structure | Requires JOIN or JSON mapping |
+| Arbitrary function calls | Requires whitelist/runtime | Usually unsupported | Arbitrary calls unsupported |
+| External service access | Requires runtime | Not a goal of schema | Usually unsuitable |
+| Current-time conditions | Must define clock | Requires extension or input value | Must define function and timezone |
 
-Bảng chỉ là ví dụ minh họa. Khả năng thực tế phụ thuộc vào DSL, backend, phiên bản target và hợp đồng ngữ nghĩa. Không được xem ô “Có” là cam kết tương đương nếu chưa có kiểm thử.
+The table is illustrative only. Actual capabilities depend on the DSL, backend, target version, and semantic contract. A "Yes" cell must not be treated as a guarantee of equivalence without tests.
 
-## 9. Ngữ nghĩa phải được giữ nhất quán giữa các target
+## 9. Semantics Must Remain Consistent Across Targets
 
-Thách thức lớn nhất của kiến trúc đa backend là giữ nguyên ý nghĩa. Cùng một biểu thức DSL phải cho kết quả tương đương trong phạm vi mà các backend tuyên bố hỗ trợ.
+The biggest challenge of a multi-backend architecture is preserving meaning. The same DSL expression must produce equivalent results within the scope that backends claim to support.
 
-Những điểm dễ khác nhau gồm:
+Areas prone to divergence include:
 
-### 9.1 Kiểu số và phép toán
+### 9.1 Numeric Types and Operations
 
-Java có nhiều kiểu số; JavaScript dùng Number cho phần lớn phép tính thông thường; SQL phụ thuộc kiểu cột và hệ quản trị. Số nguyên, số thập phân, độ chính xác và làm tròn có thể khác nhau.
+Java has multiple numeric types; JavaScript uses Number for most ordinary calculations; SQL depends on column types and DBMS. Integers, decimals, precision, and rounding can differ.
 
-Với tiền tệ, cần định nghĩa rõ:
+For currency, clearly define:
 
-- Kiểu biểu diễn giá trị.
-- Độ chính xác và scale.
-- Quy tắc làm tròn.
-- Đơn vị tiền và quy đổi.
-- Phép so sánh giữa các đơn vị khác nhau.
+- Value representation type.
+- Precision and scale.
+- Rounding rules.
+- Currency units and conversion.
+- Comparisons across different units.
 
-Không nên để backend tự chọn kiểu số mặc định mà không có hợp đồng từ DSL.
+Do not let backends choose default numeric types without a contract from the DSL.
 
-### 9.2 Null, missing và giá trị không xác định
+### 9.2 Null, Missing, and Unknown Values
 
-Một thuộc tính không có trong dữ liệu, có giá trị null hoặc không đọc được có thể mang ý nghĩa khác nhau. SQL dùng logic ba giá trị trong nhiều phép so sánh; JSON phân biệt thuộc tính vắng mặt với thuộc tính có giá trị null; Java có thể dùng null hoặc Optional.
+A field with no value can carry different meanings: not provided, not applicable, nonexistent, or unknown. If a DSL collapses all cases into a single `null` value, comparisons and conditions can produce surprises.
 
-DSL cần xác định rõ:
+SQL uses three-valued logic in many comparisons; JSON distinguishes an absent property from a property with value `null`; Java can use `null` or `Optional`.
 
-- Thuộc tính thiếu có phải lỗi không?
-- Null có được so sánh không?
-- Điều kiện không xác định được xem là false, lỗi hay trạng thái riêng?
-- Các toán tử AND, OR và NOT xử lý trạng thái không xác định ra sao?
+The DSL must clearly define:
 
-Backend phải triển khai đúng quy tắc đó hoặc báo không hỗ trợ.
+- Is a missing property an error?
+- Can `null` be compared?
+- Is an unknown condition treated as false, an error, or a distinct state?
+- How do `AND`, `OR`, and `NOT` operators handle unknown states?
 
-### 9.3 Thời gian và múi giờ
+Backends must implement those exact rules or report unsupported.
 
-Các target có thể dùng timezone mặc định khác nhau, độ chính xác timestamp khác nhau hoặc cách xử lý thời điểm chuyển giờ khác nhau.
+### 9.3 Time and Timezones
 
-Nếu DSL có điều kiện thời gian, cần xác định:
+Targets may have different default timezones, timestamp precision, or daylight-saving transition behavior.
 
-- Instant hay local date-time.
-- Múi giờ dùng để đánh giá.
-- Bao gồm hay không bao gồm thời điểm đầu và cuối.
-- Độ chính xác và cách làm tròn.
-- Clock lấy từ đâu và có thể cố định trong kiểm thử không.
+If the DSL has temporal conditions, specify:
 
-### 9.4 Thứ tự đánh giá và tác dụng phụ
+- Instant vs. local date-time.
+- Timezone used for evaluation.
+- Inclusive vs. exclusive start and end bounds.
+- Precision and rounding rules.
+- Where the clock comes from and whether it can be fixed in tests.
 
-Một biểu thức có thể gọi hàm, truy cập dữ liệu hoặc gây tác dụng phụ. Nếu target thay đổi thứ tự đánh giá, kết quả hoặc tác động có thể khác.
+### 9.4 Evaluation Order and Side Effects
 
-DSL khai báo thường nên hạn chế tác dụng phụ trong biểu thức điều kiện. Nếu cho phép, cần quy định thứ tự đánh giá, số lần gọi và cách xử lý lỗi một cách tường minh.
+An expression may call functions, access data, or cause side effects. If a target changes evaluation order, results or effects can differ.
 
-### 9.5 Lỗi và kết quả
+A declarative DSL should generally restrict side effects in conditional expressions. If allowed, evaluation order, invocation counts, and error handling must be explicitly specified.
 
-Một target có thể trả exception, target khác trả mã lỗi hoặc kết quả rỗng. DSL nên định nghĩa mô hình lỗi ở mức nghiệp vụ và yêu cầu backend ánh xạ theo cách có thể truy nguyên.
+### 9.5 Errors and Results
 
-Ví dụ, “không đủ điều kiện” là một kết quả nghiệp vụ; “không kết nối được database” là lỗi hạ tầng. Không nên gộp hai loại này thành cùng một giá trị false.
+One target may throw an exception while another returns an error code or empty result. The DSL should define a business-level error model and require backends to map it in a traceable way.
 
-## 10. Chọn backend và target phù hợp
+For example, "not eligible" is a business outcome; "unable to connect to database" is an infrastructure error. Do not collapse both into the same `false` value.
 
-Không có backend tốt nhất cho mọi DSL. Cần lựa chọn theo cách người dùng sử dụng mô tả, yêu cầu vận hành và năng lực của nhóm phát triển.
+## 10. Choosing the Right Backend and Target
 
-| Tiêu chí | Câu hỏi cần trả lời |
+There is no single best backend for every DSL. Choices must reflect how users use descriptions, operational requirements, and the development team's capabilities.
+
+| Criterion | Questions to answer |
 |---|---|
-| Mục đích | DSL cần tính toán, điều khiển, cấu hình hay truy vấn? |
-| Người dùng | Ai viết và ai vận hành mô tả? |
-| Tần suất thay đổi | Quy tắc được cập nhật thường xuyên hay chỉ khi phát hành phần mềm? |
-| Hiệu năng | Có yêu cầu độ trễ, thông lượng hoặc thời gian khởi động cụ thể không? |
-| Môi trường | Chạy trong ứng dụng, browser, database hay nền tảng bên ngoài? |
-| Tích hợp | Target có thư viện, API hoặc runtime phù hợp không? |
-| Bảo mật | Mô tả có thể truy cập file, mạng, database hoặc gọi mã tùy ý không? |
-| Khả năng kiểm thử | Có thể so sánh kết quả và kiểm tra tính tương đương không? |
-| Khả năng bảo trì | Nhóm có thể nâng cấp target và duy trì generator không? |
-| Khả năng quan sát | Có thể truy từ kết quả về dòng DSL và quy tắc nguồn không? |
+| Purpose | Does the DSL compute, control, configure, or query? |
+| Users | Who writes and who operates the descriptions? |
+| Change frequency | Are rules updated frequently or only on software releases? |
+| Performance | Are there specific latency, throughput, or startup time requirements? |
+| Environment | Does it run in an application, browser, database, or external platform? |
+| Integration | Does the target have suitable libraries, APIs, or runtimes? |
+| Security | Can descriptions access files, network, databases, or call arbitrary code? |
+| Testability | Can results be compared and equivalence verified? |
+| Maintainability | Can the team upgrade targets and maintain generators? |
+| Observability | Can results be traced back to DSL lines and source rules? |
 
-Một số gợi ý:
+Some guidelines:
 
-- Chọn interpreter khi cần nạp và chạy quy tắc động trong một runtime do nhóm kiểm soát.
-- Chọn code generator khi muốn tận dụng ngôn ngữ và công cụ có sẵn, hoặc cần đóng gói đầu ra.
-- Chọn backend SQL khi bài toán thực sự là truy vấn dữ liệu và cần tận dụng database.
-- Chọn backend sinh cấu hình khi target đã có engine thực thi phù hợp.
-- Chỉ xây compiler backend chuyên sâu khi hiệu năng hoặc khả năng kiểm soát mã thấp hơn là yêu cầu đã được chứng minh.
+- Choose an interpreter when rules must be loaded and executed dynamically in a runtime controlled by the team.
+- Choose a code generator when you want to leverage existing languages and tools, or need packaged output.
+- Choose an SQL backend when the problem is genuinely data querying and needs to leverage the database.
+- Choose a configuration-generating backend when the target already has a suitable execution engine.
+- Build a deep compiler backend only when performance or lower-level code control is a proven requirement.
 
-Nên bắt đầu bằng một target có giá trị rõ ràng, xác nhận DSL giải quyết được công việc thật, rồi mới mở rộng. Hỗ trợ nhiều target từ đầu làm tăng đáng kể chi phí kiểm thử và duy trì.
+Start with one target that delivers clear value, verify the DSL solves real work, and then expand. Supporting multiple targets from the start significantly increases testing and maintenance costs.
 
-## 11. Tổ chức backend trong mã nguồn
+## 11. Organizing Backends in Source Code
 
-Một cách tổ chức phổ biến là tách phần dùng chung và phần target-specific:
+A common organization separates shared parts from target-specific parts:
 
 ~~~text
 dsl/
@@ -545,185 +547,185 @@ dsl/
     source-mapping/
 ~~~
 
-Đây là cách chia khái niệm; không bắt buộc mỗi thư mục phải là một module Gradle hoặc Maven riêng. Với dự án nhỏ, có thể giữ trong một module nhưng vẫn tách package và trách nhiệm.
+This is a conceptual breakdown; each directory does not have to be a separate Gradle or Maven module. For a small project, they can live in one module while keeping packages and responsibilities separated.
 
-Một số nguyên tắc:
+Several principles:
 
-- Frontend không phụ thuộc vào backend cụ thể.
-- IR không nhập lớp của target nếu không cần thiết.
-- Backend không tự phân tích lại văn bản nguồn.
-- Mỗi backend khai báo rõ phiên bản và khả năng hỗ trợ.
-- Phụ thuộc runtime được công bố cùng đầu ra.
-- Lỗi và cảnh báo dùng một mô hình chung, có vị trí nguồn khi có thể.
-- Không để một backend thay đổi ngữ nghĩa chung để phù hợp với giới hạn riêng của nó.
+- Frontend does not depend on specific backends.
+- IR does not import target classes unless necessary.
+- Backends do not re-parse source text on their own.
+- Each backend explicitly declares its version and supported capabilities.
+- Runtime dependencies are published alongside outputs.
+- Errors and warnings use a common model, with source locations when possible.
+- Never let one backend alter shared semantics to fit its own limitations.
 
-Nếu có cơ chế đăng ký backend, việc chọn backend nên dựa trên định danh target và cấu hình rõ ràng. Tránh tự chọn backend theo thứ tự nạp class hoặc tên file vì kết quả có thể không ổn định giữa môi trường.
+If a backend registration mechanism exists, backend selection should be based on explicit target identifiers and configuration. Avoid auto-selecting backends by class-loading order or file names because results can vary across environments.
 
-## 12. Kiểm thử backend và target
+## 12. Testing Backends and Targets
 
-Kiểm thử parser thành công không chứng minh backend đúng. Cần kiểm tra đầu ra và hành vi ở target.
+Parser tests passing do not prove the backend is correct. Output and behavior on the target must be verified.
 
-### 12.1 Kiểm thử sinh mã hoặc cấu hình
+### 12.1 Code or Configuration Generation Tests
 
-Với một đầu vào IR cố định, so sánh đầu ra với kết quả mong đợi (golden file hoặc snapshot). Kiểm tra:
+Given a fixed IR input, compare the output against expected results (golden files or snapshots). Check:
 
-- Cú pháp đầu ra hợp lệ.
-- Tên, kiểu và tham số được sinh đúng.
-- Không sinh dữ liệu hoặc mã ngoài ý muốn.
-- Thông tin vị trí nguồn được giữ nếu có hỗ trợ.
-- Kết quả ổn định khi cùng đầu vào và cùng tùy chọn.
+- Output syntax is valid.
+- Names, types, and parameters are generated accurately.
+- No unintended data or code is emitted.
+- Source location information is preserved if supported.
+- Output is deterministic given the same input and options.
 
-Snapshot hữu ích để phát hiện thay đổi không mong muốn, nhưng không đủ để chứng minh ngữ nghĩa. Mã nguồn có thể thay đổi hình thức mà vẫn tương đương, hoặc giống snapshot nhưng vẫn chạy sai.
+Snapshots are useful for catching unintended changes, but are insufficient to prove semantics. Code may change formatting while remaining equivalent, or match a snapshot while still running incorrectly.
 
-### 12.2 Kiểm thử trên target thật
+### 12.2 Testing on Real Targets
 
-Biên dịch mã Java bằng phiên bản JDK đã cam kết; nạp JSON Schema bằng validator được hỗ trợ; chạy SQL trên database tương ứng. Kiểm tra cả trường hợp hợp lệ và không hợp lệ.
+Compile Java code with the committed JDK version; load JSON Schema with a supported validator; run SQL against the corresponding database. Test both valid and invalid cases.
 
-### 12.3 Kiểm thử tương đương giữa các backend
+### 12.3 Equivalence Testing Across Backends
 
-Với cùng một tập dữ liệu và cùng một chương trình DSL, chạy các backend và so sánh kết quả trong tập tính năng chung.
+With the same dataset and the same DSL program, run the backends and compare results within the shared feature set.
 
-Ví dụ:
+Example:
 
-| Ca kiểm thử | Kết quả nghiệp vụ mong đợi |
+| Test case | Expected business outcome |
 |---|---|
-| Tổng tiền thấp hơn ngưỡng | Không hợp lệ |
-| Tổng tiền bằng ngưỡng | Hợp lệ nếu dùng lớn hơn hoặc bằng |
-| Tiền tệ không được hỗ trợ | Không hợp lệ |
-| Trạng thái khách hàng không hoạt động | Không hợp lệ |
-| Thiếu khách hàng | Theo chính sách đã định nghĩa |
+| Total below threshold | Invalid |
+| Total equal to threshold | Valid if using greater-than-or-equal |
+| Unsupported currency | Invalid |
+| Inactive customer status | Invalid |
+| Missing customer | Per defined policy |
 
-Nếu một target không thể biểu diễn một ca kiểm thử, phải đánh dấu rõ giới hạn hỗ trợ. Không bỏ qua ca đó rồi tuyên bố hai backend tương đương hoàn toàn.
+If a target cannot express a test case, clearly mark the support limitation. Do not skip that case and claim two backends are fully equivalent.
 
-### 12.4 Kiểm thử lỗi và khả năng chẩn đoán
+### 12.4 Error and Diagnostics Testing
 
-Kiểm tra trường hợp backend gặp node không hỗ trợ, kiểu không hợp lệ, cấu hình target sai hoặc công cụ build thất bại. Thông báo cần cho biết:
+Test cases where a backend encounters an unsupported node, invalid type, misconfigured target, or failing build tool. Messages should state:
 
-- Loại lỗi và giai đoạn phát sinh.
-- Vị trí DSL liên quan nếu có.
-- Target và phiên bản đang dùng.
-- Cách khắc phục hoặc tính năng thay thế nếu xác định được.
+- Error type and stage where it occurred.
+- Relevant DSL location if available.
+- Target and version in use.
+- Workaround or alternative feature if identifiable.
 
-### 12.5 Kiểm thử bảo mật
+### 12.5 Security Testing
 
-Đặc biệt với backend sinh SQL, mã nguồn hoặc workflow:
+Especially for backends generating SQL, source code, or workflows:
 
-- Không thực thi mã tùy ý chỉ vì văn bản DSL chứa tên hàm.
-- Dùng whitelist cho hàm, thuộc tính và thao tác được phép.
-- Bind tham số thay vì nối chuỗi truy vấn.
-- Giới hạn tài nguyên, thời gian và số lần gọi.
-- Kiểm soát quyền truy cập của runtime.
-- Không để lỗi backend làm lộ bí mật hoặc dữ liệu ngoài phạm vi.
+- Do not execute arbitrary code just because DSL text contains a function name.
+- Use whitelists for permitted functions, properties, and operations.
+- Bind parameters instead of concatenating query strings.
+- Limit resources, execution time, and invocation counts.
+- Control runtime access permissions.
+- Do not let backend errors expose secrets or out-of-scope data.
 
-## 13. Source mapping, debug và vận hành
+## 13. Source Mapping, Debugging, and Operations
 
-Khi backend sinh mã, lỗi ở target thường xuất hiện tại dòng mã được sinh chứ không phải dòng DSL mà người dùng đã viết. Source mapping giúp liên kết vị trí trong đầu ra với vị trí nguồn.
+When a backend generates code, target errors often occur on lines of generated code rather than lines of DSL the user wrote. Source mapping helps link positions in the output back to source locations.
 
-Ví dụ, nếu dòng thứ 12 của Java sinh ra từ điều kiện thứ 3 trong file DSL, thông báo lỗi có thể chỉ cả vị trí DSL lẫn vị trí mã Java. Điều này giúp người dùng sửa mô tả thay vì phải hiểu toàn bộ mã được sinh.
+For example, if line 12 of Java was generated from the 3rd condition in a DSL file, the error message can show both the DSL location and the Java code location. This helps users fix the description instead of having to understand all the generated code.
 
-Đầu ra backend cũng nên có metadata:
+Backend output should also include metadata:
 
-- Phiên bản DSL và phiên bản backend.
-- Target và phiên bản target.
-- Hash hoặc định danh nguồn đầu vào.
-- Thời điểm sinh.
-- Phụ thuộc runtime và thư viện cần thiết.
-- Cảnh báo về tính năng hoặc giới hạn.
+- DSL version and backend version.
+- Target and target version.
+- Input source hash or identifier.
+- Generation timestamp.
+- Required runtime dependencies and libraries.
+- Feature or limitation warnings.
 
-Với backend chạy trực tiếp, cần có log hoặc trace để biết quy tắc nào được đánh giá, dữ liệu đầu vào thuộc phiên bản nào và vì sao kết quả được trả về. Chỉ ghi log những thông tin được phép; tránh lưu dữ liệu nhạy cảm không cần thiết.
+For directly executed backends, logs or traces are needed to see which rules were evaluated, which version input data belonged to, and why a result was returned. Only log permitted information; avoid storing unnecessary sensitive data.
 
-## 14. Phiên bản DSL, backend và target
+## 14. DSL, Backend, and Target Versioning
 
-Ba thành phần có thể thay đổi độc lập:
+The three components can evolve independently:
 
-- **Phiên bản DSL:** thay đổi grammar hoặc ngữ nghĩa của ngôn ngữ.
-- **Phiên bản backend:** thay đổi cách chuyển IR hoặc sinh đầu ra.
-- **Phiên bản target:** thay đổi runtime, compiler, database hoặc định dạng đích.
+- **DSL version:** changes language grammar or semantics.
+- **Backend version:** changes how IR is translated or output is generated.
+- **Target version:** changes the runtime, compiler, database, or target format.
 
-Một backend mới có thể hỗ trợ một phiên bản DSL nhưng không hỗ trợ phiên bản cũ. Một phiên bản database mới có thể thay đổi khả năng hoặc cú pháp mà backend sử dụng.
+A new backend may support one DSL version but not an older one. A new database version may change capabilities or syntax used by the backend.
 
-Nên ghi rõ ma trận tương thích:
+Maintain a clear compatibility matrix:
 
-| DSL | Backend | Target | Trạng thái |
+| DSL | Backend | Target | Status |
 |---|---|---|---|
-| 1.x | Java backend 1.x | JDK phiên bản đã công bố | Hỗ trợ |
-| 1.x | SQL backend 1.x | PostgreSQL phiên bản đã công bố | Hỗ trợ |
-| 2.x | Java backend 1.x | JDK phiên bản đã công bố | Cần xác nhận |
+| 1.x | Java backend 1.x | Published JDK version | Supported |
+| 1.x | SQL backend 1.x | Published PostgreSQL version | Supported |
+| 2.x | Java backend 1.x | Published JDK version | Needs verification |
 
-Bảng trên chỉ minh họa cách ghi nhận tương thích. Dự án cần điền phiên bản thực tế, chính sách hỗ trợ và thời hạn ngừng hỗ trợ.
+The table above only illustrates how compatibility is documented. A project must fill in actual versions, support policies, and end-of-support dates.
 
-Khi ngữ nghĩa DSL thay đổi, cần cân nhắc migration, cảnh báo deprecation và khả năng chạy lại các ví dụ đã xác nhận. Không nên âm thầm thay đổi cách diễn giải một chính sách đã được triển khai.
+When DSL semantics change, consider migration, deprecation warnings, and the ability to re-run verified examples. Never silently alter how a deployed policy is interpreted.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-### Đồng nhất backend với target
+### Conflating Backend with Target
 
-Backend là thành phần xử lý; target là môi trường hoặc định dạng đích. Nếu dùng lẫn hai khái niệm, trách nhiệm sinh mã, thực thi và cấu hình dễ bị nhập nhằng.
+The backend is the processing component; the target is the destination environment or format. Mixing the two concepts blurs responsibilities across code generation, execution, and configuration.
 
-**Cách xử lý:** mô tả riêng backend, target và hợp đồng đầu ra.
+**Solution:** document the backend, target, and output contract separately.
 
-### Thiết kế DSL chỉ cho một công nghệ quá sớm
+### Designing the DSL for One Technology Too Early
 
-Nếu cú pháp chứa trực tiếp tên bảng, class hoặc API của target, ngôn ngữ có thể trở thành lớp vỏ cho công nghệ đó và khó chuyển môi trường.
+If syntax directly embeds target table names, classes, or APIs, the language can become a thin wrapper over that technology and become hard to port across environments.
 
-**Cách xử lý:** giữ khái niệm nghiệp vụ trong frontend và IR; đặt ánh xạ kỹ thuật trong backend khi có thể.
+**Solution:** keep business concepts in the frontend and IR; place technical mappings in the backend whenever possible.
 
-### Cho rằng cùng một cú pháp luôn có cùng hành vi
+### Assuming Identical Syntax Always Has Identical Behavior
 
-Các target có thể xử lý null, số, thời gian và lỗi khác nhau.
+Targets may handle null, numbers, time, and errors differently.
 
-**Cách xử lý:** định nghĩa ngữ nghĩa ở cấp DSL, viết kiểm thử tương đương và công bố giới hạn.
+**Solution:** define semantics at the DSL level, write equivalence tests, and publish limitations.
 
-### Cố hỗ trợ mọi target
+### Trying to Support Every Target
 
-Một số cấu trúc không thể biểu diễn trên target khác mà vẫn giữ nguyên ý nghĩa.
+Some constructs cannot be expressed on another target while preserving the same meaning.
 
-**Cách xử lý:** xác định tập tính năng chung, kiểm tra khả năng hỗ trợ trước khi sinh đầu ra và từ chối rõ ràng cấu trúc không tương thích.
+**Solution:** define a common feature set, check capabilities before generating output, and explicitly reject incompatible constructs.
 
-### Backend tự xử lý cú pháp và quy tắc miền
+### Letting Backends Handle Syntax and Domain Rules Independently
 
-Mỗi backend có thể đưa ra cách hiểu khác nhau, tạo lỗi khó phát hiện.
+Each backend may interpret things differently, creating hard-to-find bugs.
 
-**Cách xử lý:** dùng một frontend và semantic analyzer chung; backend nhận AST hoặc IR đã kiểm tra.
+**Solution:** use a shared frontend and semantic analyzer; backends receive a validated AST or IR.
 
-### Chỉ kiểm tra file đầu ra
+### Checking Only the Output File
 
-Một file Java hoặc JSON hợp lệ về cú pháp vẫn có thể thực hiện sai quy tắc.
+A syntactically valid Java or JSON file can still execute the wrong business rule.
 
-**Cách xử lý:** chạy đầu ra trên target thật và kiểm tra kết quả bằng các ví dụ nghiệp vụ đã xác nhận.
+**Solution:** run the output on the real target and verify results with confirmed business examples.
 
-## 16. Các quyết định thiết kế cần ghi lại
+## 16. Design Decisions to Document
 
-Trước khi triển khai backend, nên có một bản mô tả quyết định gồm:
+Before implementing a backend, write a decision record covering:
 
-| Quyết định | Nội dung cần làm rõ |
+| Decision | Details to clarify |
 |---|---|
-| Mục đích backend | Sinh mã, diễn giải, chuyển đổi, sinh truy vấn hay cấu hình |
-| Target | Tên công nghệ, phiên bản và môi trường triển khai |
-| Đầu vào | AST hay IR, trạng thái kiểm tra và metadata cần thiết |
-| Tập tính năng | Node, kiểu và toán tử được hỗ trợ |
-| Ngữ nghĩa | Null, số, thời gian, lỗi, thứ tự đánh giá |
-| Đầu ra | File, bytecode, cấu hình, truy vấn hoặc kết quả chạy |
-| Runtime | Thư viện và dịch vụ cần có khi chạy |
-| Giới hạn | Cấu trúc không hỗ trợ và cách báo lỗi |
-| Bảo mật | Quyền, sandbox, giới hạn tài nguyên và dữ liệu |
-| Kiểm thử | Golden test, target integration và equivalence test |
-| Phiên bản | Tương thích DSL, backend và target |
-| Vận hành | Logging, source mapping, triển khai và rollback |
+| Backend purpose | Codegen, interpretation, transpilation, query generation, or configuration |
+| Target | Technology name, version, and deployment environment |
+| Input | AST or IR, validation state, and required metadata |
+| Feature set | Supported nodes, types, and operators |
+| Semantics | Null, numbers, time, errors, evaluation order |
+| Output | Files, bytecode, configuration, queries, or execution results |
+| Runtime | Libraries and services required at runtime |
+| Limitations | Unsupported constructs and how errors are reported |
+| Security | Permissions, sandbox, resource limits, and data handling |
+| Testing | Golden tests, target integration, and equivalence tests |
+| Versioning | Compatibility across DSL, backend, and target |
+| Operations | Logging, source mapping, deployment, and rollback |
 
-Các quyết định này giúp nhóm đánh giá được chi phí duy trì trước khi cam kết hỗ trợ thêm target. Chúng cũng giúp người dùng biết một mô tả DSL có thể chạy ở đâu và những tính năng nào có hiệu lực trong môi trường đó.
+These decisions help the team assess maintenance costs before committing to additional targets. They also tell users where a DSL description can run and which features apply in that environment.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Phân biệt backend và target trong kiến trúc DSL.
-2. Backend nằm ở giai đoạn nào trong pipeline từ nguồn DSL đến chương trình thực thi?
-3. Nêu điểm khác nhau giữa interpreter, code generator và transpiler.
-4. Vì sao một DSL có nhiều target thường cần IR?
-5. Backend SQL cần xử lý những rủi ro và khác biệt nào?
-6. Vì sao cùng một biểu thức có thể cho kết quả khác nhau trên Java, JSON Schema và SQL?
-7. Cần làm gì khi một backend không hỗ trợ một node trong IR?
-8. Những loại kiểm thử nào cần có để xác nhận backend?
-9. Phiên bản DSL, backend và target ảnh hưởng lẫn nhau như thế nào?
-10. Khi nào nên bắt đầu với interpreter hoặc một target duy nhất thay vì xây dựng compiler đa target?
+1. Distinguish between backend and target in DSL architecture.
+2. At which stage does the backend sit in the pipeline from DSL source to executable program?
+3. State the differences among an interpreter, a code generator, and a transpiler.
+4. Why does a multi-target DSL usually need an IR?
+5. What risks and differences must an SQL backend handle?
+6. Why can the same expression produce different results on Java, JSON Schema, and SQL?
+7. What should be done when a backend does not support a node in the IR?
+8. What types of tests are needed to validate a backend?
+9. How do DSL, backend, and target versions affect each other?
+10. When should you start with an interpreter or a single target rather than building a multi-target compiler?
 
-Khi thiết kế một DSL cụ thể, hãy bắt đầu từ cách người dùng cần sử dụng mô tả, xác định môi trường thực thi và lựa chọn backend phù hợp. Sau đó, viết rõ hợp đồng ngữ nghĩa và kiểm chứng đầu ra trên target thật. Một backend tốt phải biến mô tả DSL thành kết quả có thể dự đoán, kiểm tra và vận hành được.
+When designing a specific DSL, start from how users need to use descriptions, identify the execution environment, and choose an appropriate backend. Then write a clear semantic contract and verify outputs on real targets. A good backend must turn DSL descriptions into predictable, testable, and operable results.

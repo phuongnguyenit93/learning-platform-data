@@ -1,51 +1,51 @@
-# Tạo yêu cầu phê duyệt an toàn (Approval request creation)
+# Secure approval request creation
 
-Tạo yêu cầu phê duyệt là thời điểm chuyển một ý định nghiệp vụ thành một hồ sơ để người khác xem xét. Nếu bước này tiếp nhận sai đối tượng, sai giá trị hoặc sai người duyệt, những bước phê duyệt phía sau có thể chạy đúng kỹ thuật nhưng vẫn chấp thuận một giao dịch không đúng ý nghĩa.
+Creating an approval request is the moment a business intent is turned into a record for others to review. If this step accepts the wrong object, the wrong value, or the wrong approver, subsequent approval steps may execute technically correctly yet still authorize a transaction with the wrong meaning.
 
-Ví dụ, người dùng gửi đơn mua hàng có giá trị 50 triệu nhưng tự khai số tiền cần duyệt là 5 triệu, chỉ định một tài khoản không có thẩm quyền làm người duyệt hoặc gửi đồng thời nhiều yêu cầu để chọn một nhánh thuận lợi. Bảo vệ riêng nút “Đồng ý” không ngăn được các sai lệch đã được đưa vào lúc khởi tạo.
+For example, a user submits a purchase order worth 50 million but self-declares the amount requiring approval as 5 million, designates an unauthorized account as the approver, or submits multiple concurrent requests to pick a favorable branch. Protecting only the "Approve" button does not prevent discrepancies introduced at initialization.
 
-Bài học thuộc chương **Approval Workflows** trong bảo mật logic nghiệp vụ. Trọng tâm là tạo một yêu cầu có đối tượng, nội dung, chủ thể, chính sách và vòng xét duyệt rõ ràng; đồng thời bảo đảm dữ liệu được lưu nhất quán khi có retry hoặc cạnh tranh.
+This lesson belongs to the **Approval Workflows** chapter in business logic security. The focus is on creating a request with a clear object, content, subject, policy, and review round; while ensuring data is persisted consistently under retries or contention.
 
-## 1. Phân biệt bản nháp với yêu cầu đã gửi duyệt
+## 1. Distinguishing a draft from a submitted request
 
-Một biểu mẫu đang soạn chưa nhất thiết là một yêu cầu phê duyệt có hiệu lực.
+A form currently being drafted is not necessarily a valid approval request.
 
-| Khái niệm | Ý nghĩa trong ví dụ |
+| Concept | Meaning in the example |
 |---|---|
-| Đơn mua hàng nháp | Đối tượng nghiệp vụ mà người dùng đang chuẩn bị |
-| Lệnh gửi duyệt | Ý định yêu cầu hệ thống chốt nội dung và mở một vòng xét duyệt |
-| Yêu cầu phê duyệt | Hồ sơ phía máy chủ gắn với một phiên bản nội dung và một kế hoạch xét duyệt |
-| Quyết định phê duyệt | Hành động của người có thẩm quyền lên yêu cầu đã được tạo |
-| Thực thi sau phê duyệt | Mua hàng, giải ngân hoặc một hành động khác theo kết quả được phép |
+| Draft purchase order | Business object that the user is preparing |
+| Submit command | Intent asking the system to freeze content and open a review round |
+| Approval request | Server-side record bound to a content version and a review plan |
+| Approval decision | Action by an authorized party on an already created request |
+| Post-approval execution | Purchasing, disbursement, or another action according to the allowed outcome |
 
-Trong bài này, “tạo yêu cầu” là thao tác **gửi một đơn nháp vào vòng xét duyệt**, không phải lưu nháp biểu mẫu. Sau khi thành công:
+In this lesson, "creating a request" is the operation of **submitting a draft order into the review round**, not saving a form draft. Upon success:
 
 ```text
-Đơn mua hàng:
+Purchase order:
     DRAFT → PENDING_APPROVAL
 
-Yêu cầu phê duyệt:
-    chưa tồn tại → OPEN
+Approval request:
+    does not exist yet → OPEN
 ```
 
-Hai thay đổi này phải được ghi nhận nhất quán. Không được để đơn ở trạng thái chờ nhưng không có yêu cầu tương ứng, hoặc có một yêu cầu đang mở trong khi đơn vẫn có thể sửa tùy ý như bản nháp.
+These two changes must be recorded consistently. An order must not remain in a pending state without a corresponding request, nor can there be an open request while the order can still be edited arbitrarily like a draft.
 
-Tạo thành công chỉ có nghĩa yêu cầu đã được tiếp nhận vào quy trình. Nó chưa có nghĩa giao dịch đã được duyệt hoặc được phép thực thi.
+Successful creation only means the request has been accepted into the workflow. It does not yet mean the transaction has been approved or permitted to execute.
 
-## 2. Những điều phải đúng sau khi tạo thành công
+## 2. What must hold true after successful creation
 
-Một yêu cầu hợp lệ cần bảo vệ các bất biến sau:
+A valid request must protect the following invariants:
 
-1. Đối tượng nguồn tồn tại trong phạm vi mà người gửi được phép truy cập và gửi duyệt.
-2. Nội dung cần duyệt được lấy từ dữ liệu phía máy chủ, đã kiểm tra hợp lệ và được gắn với phiên bản cụ thể.
-3. Danh tính người tạo yêu cầu và người được đại diện, nếu có, được xác định theo quyền đã kiểm chứng.
-4. Chính sách áp dụng, các bước cần duyệt và điều kiện chọn người duyệt do máy chủ xác định.
-5. Không có hai yêu cầu đang mở cho cùng phạm vi nghiệp vụ khi chính sách chỉ cho phép một.
-6. Yêu cầu, snapshot nội dung, kế hoạch xét duyệt và trạng thái đối tượng nguồn được lưu trong cùng ranh giới nhất quán phù hợp.
-7. Retry của cùng lệnh không tạo thêm yêu cầu hoặc thông báo nghiệp vụ độc lập.
-8. Không phát sinh hành động sau phê duyệt chỉ vì vừa tạo yêu cầu.
+1. The source object exists within the scope that the submitter is allowed to access and submit for approval.
+2. The content to be approved is derived from server-side data, validated, and bound to a specific version.
+3. The identity of the request creator and the represented principal, if any, is determined from verified authority.
+4. The applicable policy, required approval steps, and approver selection conditions are determined by the server.
+5. There are no two open requests for the same business scope when policy allows only one.
+6. The request, content snapshot, review plan, and source object state are saved within the same appropriate consistency boundary.
+7. A retry of the same command does not create an additional request or independent business notification.
+8. No post-approval action is triggered merely because a request was just created.
 
-Có thể mô tả điều kiện khởi tạo:
+The creation condition can be described as:
 
 ```text
 CanCreateApproval(actor, subject, command) =
@@ -60,11 +60,11 @@ CanCreateApproval(actor, subject, command) =
     AND approval_plan_is_valid_for_this_content
 ```
 
-Không điều kiện nào được thỏa chỉ bằng lời khai như `isOwner=true`, `approvalRequired=false` hoặc `role=MANAGER` trong request.
+None of these conditions may be satisfied solely by client-asserted claims such as `isOwner=true`, `approvalRequired=false`, or `role=MANAGER` in the request.
 
-## 3. Thu hẹp đầu vào của lệnh tạo yêu cầu
+## 3. Narrowing the input of the request creation command
 
-Một hợp đồng API có thể nhận:
+An API contract may accept:
 
 ```http
 POST /purchase-orders/PO-410/approval-requests
@@ -73,22 +73,22 @@ Content-Type: application/json
 
 {
   "expectedVersion": 17,
-  "reason": "Đề nghị mua thiết bị cho đợt triển khai tháng tới"
+  "reason": "Request to purchase equipment for next month's deployment"
 }
 ```
 
-Định danh đơn nằm trên đường dẫn; `expectedVersion` giúp phát hiện người gửi đang thao tác trên dữ liệu cũ. Lý do là dữ liệu người dùng nhập, cần kiểm tra độ dài, định dạng và được hiển thị an toàn khi đưa vào giao diện.
+The order identifier is in the path; `expectedVersion` helps detect when the submitter is operating on stale data. The reason is user-supplied data that must be validated for length and format and safely rendered when displayed in the UI.
 
-Máy chủ tự xác định:
+The server determines on its own:
 
-- Tenant từ ngữ cảnh xác thực và phạm vi được phép.
-- Người tạo yêu cầu từ danh tính đã xác thực.
-- Trạng thái ban đầu, thời điểm gửi và mã yêu cầu.
-- Số tiền, tiền tệ, mặt hàng, nhà cung cấp và người thụ hưởng từ đối tượng nghiệp vụ được kiểm soát.
-- Phiên bản nội dung, phiên bản chính sách và số vòng xét duyệt.
-- Các bước phê duyệt, hạn mức, quorum và cách phân công theo chính sách.
+- The tenant from the authenticated context and allowed scope.
+- The request creator from the authenticated identity.
+- The initial status, submission timestamp, and request ID.
+- The amount, currency, line items, supplier, and beneficiary from the controlled business object.
+- The content version, policy version, and review round number.
+- The approval steps, thresholds, quorum, and assignment method according to policy.
 
-### 3.1. Những trường không được tin trực tiếp
+### 3.1. Fields that must not be trusted directly
 
 ```json
 {
@@ -101,218 +101,218 @@ Máy chủ tự xác định:
 }
 ```
 
-Nếu một cơ chế ánh xạ tự động chép toàn bộ body vào entity, người gọi có thể điều khiển các trường vượt quá ý nghĩa của lệnh gửi duyệt. Nên dùng DTO riêng với danh sách trường được phép và từ chối hoặc bỏ qua trường ngoài hợp đồng theo quy ước API; bất kể cách phản hồi, chúng không được ảnh hưởng dữ liệu có thẩm quyền.
+If an automatic mapping mechanism copies the entire body into an entity, the caller can manipulate fields beyond the meaning of the submit command. Use a dedicated DTO with an allowlist of permitted fields and reject or ignore out-of-contract fields per API convention; regardless of how the response is formatted, they must not affect authoritative data.
 
-Một số hệ thống cho người dùng đề xuất người duyệt. Đề xuất đó vẫn phải được kiểm tra theo phạm vi, hạn mức, xung đột lợi ích và chính sách phân công. Nó không trở thành quyền chọn tùy ý một người có thể bấm duyệt.
+Some systems allow users to suggest an approver. That suggestion must still be checked against scope, approval limits, conflicts of interest, and assignment policy. It does not become an arbitrary right to pick someone who can click approve.
 
-### 3.2. Tạo hộ và tài khoản dịch vụ
+### 3.2. Acting on behalf of another and service accounts
 
-Nếu người A gửi hộ người B, cần tách:
-
-```text
-createdBy       = danh tính thực sự gọi hệ thống
-requestedFor    = chủ thể được đại diện
-delegationRef   = căn cứ cho phép đại diện, nếu áp dụng
-```
-
-Không thay `createdBy` bằng danh tính được khai trong body. Kiểm tra quyền đại diện theo đúng đối tượng, hành động và thời hạn; lưu đủ dấu vết để biết ai thực sự tạo yêu cầu.
-
-Quy tắc phân tách trách nhiệm có thể phải xét cả người tạo nội dung, người gửi hộ và chủ thể được đại diện. Dùng tài khoản dịch vụ không được trở thành cách che giấu việc một người tự tạo và tự duyệt giao dịch của mình.
-
-## 4. Kiểm tra đối tượng và quyền gửi duyệt
-
-Quyền đọc một đơn hàng không đồng nghĩa quyền gửi duyệt đơn đó. Tương tự, có vai trò nhân viên không có nghĩa được tạo yêu cầu cho mọi đơn trong tenant.
-
-Các kiểm tra thường gồm:
-
-| Nhóm kiểm tra | Ví dụ |
-|---|---|
-| Phạm vi tenant | Đơn thuộc đúng tổ chức của phiên làm việc hiện tại |
-| Quyền trên đối tượng | Người gọi là người tạo, thành viên nhóm được giao hoặc người có quyền đại diện hợp lệ |
-| Trạng thái nguồn | Đơn đang ở trạng thái được phép gửi duyệt |
-| Phạm vi hành động | Người gọi được gửi loại giao dịch này trong đơn vị hoặc dự án tương ứng |
-| Ràng buộc dữ liệu | Không sửa hoặc gửi duyệt đối tượng đã khóa, đã hủy hoặc đã được xử lý theo quy tắc khác |
-| Phiên bản | Dữ liệu người gọi xác nhận vẫn tương ứng với dữ liệu đang xử lý |
-
-Nên tải đối tượng bằng truy vấn có tenant và định danh đối tượng, sau đó đánh giá quyền hành động. Tránh tải theo ID toàn cục rồi trả chi tiết về số tiền hoặc trạng thái trước khi kiểm tra người gọi có được biết hay không.
-
-ID khó đoán có thể giảm việc dò tìm, nhưng không thay thế phân quyền đối tượng.
-
-### 4.1. Kiểm tra lại tại điểm xử lý lệnh
-
-Giao diện có thể hiển thị nút “Gửi duyệt” từ dữ liệu vừa tải. Khi người dùng bấm, trạng thái, quyền hoặc nội dung có thể đã thay đổi.
-
-Handler vẫn phải kiểm tra trên dữ liệu hiện tại. Không nhận cờ `canSubmit` mà trình duyệt đã lưu làm bằng chứng cho phép.
-
-Nếu phiên bản đã cũ, yêu cầu tải lại và xác nhận nội dung hiện tại. Không tự đổi version thành bản mới nhất rồi gửi thay người dùng nếu thay đổi có ý nghĩa với quyết định gửi duyệt.
-
-## 5. Chốt nội dung mà người duyệt sẽ xem
-
-Yêu cầu phê duyệt phải trả lời được: người duyệt được yêu cầu chấp thuận **nội dung nào**?
-
-Với đơn mua hàng, snapshot có thể gồm:
-
-- Các dòng hàng, số lượng, đơn giá và đơn vị tính.
-- Giảm giá, thuế, tổng tiền và tiền tệ theo cách tính phía máy chủ.
-- Nhà cung cấp, người thụ hưởng hoặc tham chiếu tài khoản nhận tiền có liên quan.
-- Dự án, đơn vị chịu chi phí và mục đích mua.
-- Những điều khoản khác ảnh hưởng thẩm quyền hoặc rủi ro của quyết định.
-
-Snapshot không nhất thiết sao chép mọi cột của đối tượng. Nó cần chứa hoặc tham chiếu bền vững tới đúng các dữ kiện mà quyết định phê duyệt có ý nghĩa dựa trên đó.
-
-### 5.1. Tính số tiền từ nguồn phía máy chủ
-
-Nếu ngưỡng duyệt phụ thuộc giá trị đơn, phải tính theo dữ liệu được kiểm soát, bao gồm các thành phần mà chính sách yêu cầu. Không lấy một trường tổng tiền do client tự gửi để chọn cấp duyệt thấp hơn.
-
-Tiền cần có kiểu dữ liệu, đơn vị và quy tắc làm tròn rõ ràng. Có thể dùng số nguyên theo đơn vị tiền nhỏ nhất hoặc kiểu thập phân với quy ước thích hợp; tránh phép tính nhị phân dấu phẩy động làm sai ngưỡng.
-
-Nếu có quy đổi tiền tệ, cần xác định nguồn tỷ giá, thời điểm chốt, cách làm tròn và giá trị được dùng để so hạn mức. Không so hai con số khác tiền tệ như thể chúng cùng đơn vị.
-
-### 5.2. Liên kết bằng phiên bản nội dung
-
-Phân biệt:
-
-| Giá trị | Mục đích |
-|---|---|
-| `rowVersion` | Phát hiện các lần ghi cạnh tranh trên đối tượng |
-| `contentRevision` | Xác định phiên bản nội dung nghiệp vụ được đem đi duyệt |
-| `approvalRound` | Phân biệt các vòng xét duyệt của cùng đối tượng |
-| `policyVersion` | Xác định bộ quy tắc được dùng để tạo kế hoạch duyệt |
-
-Một lần gửi lại sau khi bị từ chối có thể là vòng mới dù một số dữ liệu chưa đổi. Vì vậy, không nên dùng một trường version cho tất cả mục đích mà không xác định rõ ý nghĩa.
-
-Có thể lưu hash của snapshot để hỗ trợ kiểm tra thay đổi. Hash không tự chứng minh nguồn có thẩm quyền và không bảo vệ được nếu mọi đường sửa dữ liệu đều có thể thay cả snapshot lẫn hash.
-
-### 5.3. Sửa nội dung sau khi gửi
-
-Hai lựa chọn phổ biến:
-
-- Đóng băng những trường cần duyệt trong khi yêu cầu đang mở.
-- Cho phép sửa qua lệnh riêng, đồng thời vô hiệu hóa hoặc kết thúc vòng cũ và tạo vòng mới theo quy tắc.
-
-Không để một yêu cầu tiếp tục trỏ tới “dữ liệu mới nhất” có thể thay đổi âm thầm. Nếu người duyệt mở lại cùng yêu cầu và thấy một người thụ hưởng khác mà không có dấu vết phiên bản, ý nghĩa quyết định đã bị phá vỡ.
-
-## 6. Dựng kế hoạch phê duyệt phía máy chủ
-
-Sau khi có nội dung chuẩn, máy chủ chọn chính sách và dựng kế hoạch xét duyệt. Kế hoạch có thể quy định:
-
-| Thành phần | Ví dụ |
-|---|---|
-| Điều kiện áp dụng | Loại giao dịch, đơn vị, dự án, tiền tệ hoặc giá trị đơn |
-| Các bước | Trưởng bộ phận trước, tài chính sau |
-| Hạn mức | Người duyệt phải có thẩm quyền với mức tiền được chốt |
-| Quorum | Cần một hoặc nhiều chủ thể độc lập |
-| Phân tách trách nhiệm | Không để người có xung đột lợi ích tự duyệt |
-| Cách phân công | Cá nhân được chỉ định, nhóm đủ điều kiện hoặc hàng đợi có quy tắc nhận việc |
-| Thời hạn | Hạn xử lý và điều kiện hết hiệu lực theo chính sách |
-| Chuyển cấp | Điều kiện giao cho cấp khác khi quá hạn hoặc không có người phù hợp |
-
-Kế hoạch cần được kiểm tra về tính khả thi tại thời điểm tạo. Ví dụ, quy tắc đòi hai người độc lập nhưng nhóm chỉ có một người đủ điều kiện không thể được coi là đã có một kế hoạch hợp lệ.
-
-### 6.1. Người được giao không mặc nhiên có quyền duyệt mãi mãi
-
-Có thể lưu người được giao tại lúc tạo để định tuyến và kiểm toán. Đến lúc quyết định, quyền của họ vẫn phải được đánh giá theo chính sách hiệu lực của hệ thống.
-
-Nếu người được giao đã nghỉ việc, hết ủy quyền hoặc không còn hạn mức, việc ID của họ xuất hiện trong yêu cầu không tự tạo ra quyền. Cần định nghĩa cách phân công lại và lưu dấu vết tương ứng.
-
-Bài này tập trung vào khởi tạo: lưu đủ phiên bản chính sách và căn cứ phân công để những bước sau có thể kiểm tra đúng, thay vì chỉ lưu một `approverId` không rõ nguồn.
-
-### 6.2. Không có chính sách hoặc người duyệt phù hợp
-
-Không nên mặc định cho qua khi cấu hình bị thiếu:
+If person A submits on behalf of person B, separate:
 
 ```text
-Không tìm thấy chính sách
-    ≠ không cần phê duyệt
-
-Không tìm được người duyệt
-    ≠ người tạo được tự duyệt
-
-Danh sách bước rỗng do lỗi
-    ≠ tự động chấp thuận
+createdBy       = the identity actually calling the system
+requestedFor    = the represented subject
+delegationRef   = the authorization basis permitting representation, if applicable
 ```
 
-Trong luồng minh họa, thiếu chính sách hoặc kế hoạch không khả thi làm lệnh tạo thất bại mà không thay trạng thái đơn.
+Do not replace `createdBy` with an identity claimed in the body. Check delegation authority for the exact object, action, and validity period; retain enough audit trail to know who actually created the request.
 
-Nếu nghiệp vụ có trạng thái chờ phân công riêng, có thể tạo hồ sơ ở trạng thái đó theo hợp đồng rõ ràng; nó chưa phải một kế hoạch xét duyệt đã sẵn sàng. Không gắn nhãn `OPEN` theo nghĩa có thể xử lý ngay nếu các điều kiện cơ bản chưa đạt.
+Separation of duties rules may need to evaluate the content creator, the submitter acting on behalf, and the represented subject. Using a service account must not become a way to disguise one person creating and approving their own transaction.
 
-Một giao dịch thật sự không cần phê duyệt phải được xác định bởi chính sách phía máy chủ. Endpoint tạo yêu cầu có thể trả kết quả `APPROVAL_NOT_REQUIRED` hoặc từ chối lệnh không phù hợp theo hợp đồng, thay vì sinh một yêu cầu giả rồi đánh dấu đã duyệt.
+## 4. Checking the object and submission permission
 
-### 6.3. Ngăn việc tạo lặp để chọn người duyệt thuận lợi
+Read permission on an order does not imply permission to submit that order for approval. Similarly, having an employee role does not mean being allowed to create requests for every order in the tenant.
 
-Nếu mỗi lần tạo lại chọn ngẫu nhiên một người, người gửi có thể gửi nhiều lần cho đến khi gặp người quen hoặc người có kiểm soát yếu hơn.
+Checks typically include:
 
-Cần kết hợp một yêu cầu đang hoạt động trong phạm vi được định nghĩa, quy tắc phân công có thẩm quyền và chính sách gửi lại rõ ràng. Người dùng không được hủy rồi tạo lại tùy ý để làm mất lịch sử hoặc né cấp duyệt.
-
-Khi hạn mức áp dụng cho tổng giá trị theo dự án hoặc khoảng thời gian, kiểm tra riêng từng đơn không ngăn được việc chia nhỏ giao dịch. Loại bất biến tổng hợp đó cần cơ chế kiểm soát bổ sung trên đúng phạm vi dữ liệu.
-
-## 7. Phân biệt retry, yêu cầu trùng và vòng xét duyệt mới
-
-Ba tình huống này không giống nhau:
-
-| Tình huống | Cách xử lý mong muốn |
+| Check group | Example |
 |---|---|
-| Mất phản hồi rồi gửi lại đúng lệnh, cùng idempotency key | Trả lại kết quả đã lưu sau khi kiểm tra truy cập |
-| Lệnh khác dùng khóa khác nhưng đơn đã có yêu cầu đang mở | Không tạo yêu cầu đang mở thứ hai nếu chính sách cấm |
-| Vòng trước đã kết thúc, người dùng gửi lại hợp lệ | Tạo vòng mới theo quy tắc, giữ lịch sử vòng cũ |
+| Tenant scope | The order belongs to the organization of the current session |
+| Object-level permission | The caller is the creator, a member of the assigned team, or holds a valid delegation |
+| Source state | The order is in a state eligible for submission |
+| Action scope | The caller is allowed to submit this transaction type in the corresponding unit or project |
+| Data constraints | Do not modify or submit an object that is locked, cancelled, or already processed under another rule |
+| Version | The data the caller confirmed still matches the data being processed |
 
-Idempotency chỉ nhận diện cùng một lệnh trong scope và thời gian lưu đã định nghĩa. Nó không thay thế bất biến “mỗi đơn chỉ có một yêu cầu đang mở”.
+Load the object using a query scoped by both tenant and object identifier, then evaluate action permission. Avoid loading by a global ID and returning details about amount or status before checking whether the caller is allowed to know it exists.
 
-### 7.1. Scope và fingerprint của idempotency
+Hard-to-guess IDs can reduce enumeration, but do not replace object-level authorization.
 
-Một scope có thể gồm tenant, danh tính gọi và loại lệnh. Trong scope đó, fingerprint cần bao phủ:
+### 4.1. Re-checking at the command handler
 
-- Định danh đối tượng nguồn và loại hành động.
-- Phiên bản kỳ vọng.
-- Lý do và các trường khác ảnh hưởng ngữ nghĩa.
-- Chủ thể được đại diện nếu lệnh hỗ trợ gửi hộ.
+The UI may display the "Submit for approval" button based on recently loaded data. By the time the user clicks it, state, permissions, or content may have changed.
 
-Không chỉ băm body rồi bỏ qua `orderId` trên đường dẫn. Cùng khóa mà đổi đối tượng phải bị phát hiện là dùng khóa cho một lệnh khác.
+The handler must still validate against current data. Do not accept a `canSubmit` flag cached by the browser as proof of authorization.
 
-Kho idempotency cần có ràng buộc duy nhất và cách xử lý tranh chấp bền vững. Một map trong bộ nhớ của một instance không bảo vệ được khi hai instance nhận cùng lệnh.
+If the version is stale, require reloading and confirming the current content. Do not silently bump the version to the latest one and submit on the user's behalf if the change is material to the submission decision.
 
-Nếu lần đầu còn đang thực thi, lần sau cần chờ có giới hạn hoặc nhận trạng thái đang xử lý theo hợp đồng. Không để cả hai tự tạo yêu cầu rồi hy vọng dọn trùng sau.
+## 5. Freezing the content that approvers will review
 
-### 7.2. Phạm vi của một yêu cầu đang hoạt động
+An approval request must answer: **what exact content** is the approver being asked to authorize?
 
-Phạm vi có thể là:
+For a purchase order, the snapshot may include:
+
+- Line items, quantities, unit prices, and units of measure.
+- Discounts, taxes, total amount, and currency calculated server-side.
+- Supplier, beneficiary, or relevant receiving account references.
+- Project, cost center, and purchase purpose.
+- Other terms affecting authority or decision risk.
+
+A snapshot does not necessarily have to copy every column of the object. It needs to contain or durably reference the exact facts on which the approval decision meaningfully depends.
+
+### 5.1. Computing the amount from server-side sources
+
+If approval thresholds depend on order value, compute it from controlled data, including the components required by policy. Do not take a total amount field submitted by the client to select a lower approval tier.
+
+Monetary values require clear data types, units, and rounding rules. Integers in minor currency units or decimal types with appropriate conventions can be used; avoid binary floating-point arithmetic that skews thresholds.
+
+If currency conversion applies, specify the exchange rate source, lock-in timestamp, rounding method, and the value used to compare against limits. Do not compare two numbers in different currencies as if they shared the same unit.
+
+### 5.2. Binding via content version
+
+Distinguish between:
+
+| Value | Purpose |
+|---|---|
+| `rowVersion` | Detect concurrent writes on the object |
+| `contentRevision` | Identify the business content version submitted for review |
+| `approvalRound` | Distinguish review rounds of the same object |
+| `policyVersion` | Identify the rule set used to build the approval plan |
+
+A resubmission after rejection may be a new round even if some data has not changed. Therefore, do not overload a single version field for all purposes without clearly defining its meaning.
+
+A snapshot hash may be stored to aid change detection. A hash does not by itself prove an authoritative source and provides no protection if every write path can alter both the snapshot and the hash.
+
+### 5.3. Editing content after submission
+
+Two common options:
+
+- Freeze the fields requiring approval while the request is open.
+- Allow edits via a separate command while invalidating or closing the old round and creating a new round per rules.
+
+Do not let a request keep pointing to "latest data" that can change silently. If an approver reopens the same request and sees a different beneficiary with no version trace, the meaning of the decision has been broken.
+
+## 6. Building the approval plan on the server
+
+Once canonical content is established, the server selects the policy and constructs the review plan. The plan may specify:
+
+| Component | Example |
+|---|---|
+| Applicability conditions | Transaction type, unit, project, currency, or order value |
+| Steps | Department head first, finance second |
+| Authority limits | Approver must have authority for the locked amount |
+| Quorum | One or more independent principals required |
+| Separation of duties | Prevent conflicted parties from self-approving |
+| Assignment method | Designated individual, eligible group, or rule-based claim queue |
+| Deadlines | Processing SLA and expiration conditions per policy |
+| Escalation | Conditions to route to another tier upon timeout or lack of eligible reviewers |
+
+The plan must be checked for feasibility at creation time. For example, a rule requiring two independent people when the group has only one eligible member cannot be treated as a valid plan.
+
+### 6.1. Assignees do not retain approval rights indefinitely
+
+Assignees can be recorded at creation for routing and audit. At decision time, their authority must still be evaluated against active system policy.
+
+If an assignee has left the organization, their delegation expired, or they no longer hold the required limit, having their ID on the request does not itself grant authority. Define reassignment rules and retain corresponding audit trails.
+
+This lesson focuses on initialization: record sufficient policy version and assignment basis so later steps can verify properly, rather than merely storing an `approverId` of unclear origin.
+
+### 6.2. Missing policy or eligible approvers
+
+Do not default to bypassing controls when configuration is missing:
+
+```text
+No policy found
+    ≠ no approval required
+
+No approver found
+    ≠ creator can self-approve
+
+Empty step list due to error
+    ≠ auto-approve
+```
+
+In the illustrative flow, a missing policy or infeasible plan causes the creation command to fail without changing order state.
+
+If business rules have a separate pending-assignment state, a record can be created in that state under an explicit contract; it is not yet a ready review plan. Do not label it `OPEN` in the sense of being immediately actionable if basic prerequisites are unmet.
+
+A transaction that genuinely requires no approval must be determined by server-side policy. The request creation endpoint can return `APPROVAL_NOT_REQUIRED` or reject an inapplicable command per contract, rather than generating a dummy request and marking it approved.
+
+### 6.3. Preventing repeated creation to shop for a favorable approver
+
+If each creation randomly picks an approver, a submitter could submit repeatedly until getting an acquaintance or a more lenient reviewer.
+
+Combine a single active request within a defined scope, authoritative assignment rules, and clear resubmission policies. Users must not arbitrarily cancel and recreate requests to erase history or evade approval tiers.
+
+When limits apply to cumulative value per project or time window, per-order checks alone do not prevent transaction splitting. Such aggregate invariants require additional controls across the proper data scope.
+
+## 7. Distinguishing retries, duplicate requests, and new review rounds
+
+These three scenarios are not the same:
+
+| Scenario | Desired handling |
+|---|---|
+| Lost response and exact command retried with same idempotency key | Return stored result after access check |
+| Different command using a different key while order already has an open request | Do not create a second open request if policy forbids it |
+| Previous round ended and user legitimately resubmits | Create a new round per rules, preserving history of prior rounds |
+
+Idempotency only identifies the same command within a defined scope and retention window. It does not replace the invariant "only one open request per order".
+
+### 7.1. Idempotency scope and fingerprint
+
+A scope may consist of tenant, caller identity, and command type. Within that scope, the fingerprint must cover:
+
+- Source object identifier and action type.
+- Expected version.
+- Reason and other fields affecting semantics.
+- Represented subject if the command supports acting on behalf.
+
+Do not hash only the body and omit `orderId` from the path. Reusing the same key for a different object must be detected as reusing a key for a different command.
+
+The idempotency store requires a uniqueness constraint and durable contention handling. An in-memory map on one instance provides no protection when two instances receive the same command.
+
+If the first attempt is still executing, a subsequent one must wait within a bound or receive an in-progress status per contract. Do not let both create requests and hope to deduplicate later.
+
+### 7.2. Scope of a single active request
+
+The scope may be:
 
 ```text
 tenant + subjectType + subjectId + approvalAction
 ```
 
-Một đơn có thể có luồng duyệt mua hàng và luồng duyệt giải ngân riêng nếu mô hình nghiệp vụ cho phép. Khi đó chúng phải được phân biệt bằng hành động có nghĩa, không chỉ bằng hai mã ngẫu nhiên.
+An order may have separate purchase approval and disbursement approval flows if the business model permits. In that case, they must be distinguished by a meaningful action, not merely two random codes.
 
-Không thêm `contentRevision` vào phạm vi duy nhất một cách máy móc: làm vậy có thể vô tình cho phép hai yêu cầu đang mở cho hai revision của cùng hành động. Nếu chỉ một vòng được hoạt động, quy tắc phải bao phủ tất cả revision trong phạm vi đó.
+Do not mechanically add `contentRevision` to the uniqueness scope: doing so could accidentally allow two open requests for two revisions of the same action. If only one round may be active, the rule must cover all revisions within that scope.
 
-Trong ví dụ đơn mua hàng chỉ có một loại yêu cầu, có thể dùng tham chiếu `activeApprovalRequestId` trên đơn làm điểm điều phối. Mọi lệnh mở, đóng hoặc thay thế yêu cầu phải tuân thủ cùng giao thức cập nhật.
+In the purchase order example with only one request type, an `activeApprovalRequestId` reference on the order can serve as the coordination point. Every command that opens, closes, or replaces a request must follow the same update protocol.
 
-### 7.3. Không chỉ kiểm tra rồi chèn
+### 7.3. Never just check-then-insert
 
 ```java
-// Có thể tạo trùng khi hai transaction chạy đồng thời.
+// Can create duplicates when two transactions run concurrently.
 if (!approvalRepository.existsOpenRequest(orderId)) {
     approvalRepository.insert(newRequest);
 }
 ```
 
-Hai transaction có thể cùng thấy chưa tồn tại và cùng chèn.
+Two transactions can both observe non-existence and both insert.
 
-Cần cơ chế nhất quán như khóa cùng đối tượng gốc, cập nhật có điều kiện hoặc ràng buộc duy nhất phù hợp với mô hình dữ liệu. Chỉ đặt câu kiểm tra và câu chèn vào transaction chưa tự bảo đảm không có cuộc đua ở mọi mức cô lập.
+A consistency mechanism is required, such as locking the root object, conditional updates, or uniqueness constraints suited to the data model. Merely wrapping check and insert in a transaction does not guarantee freedom from races across all isolation levels.
 
-## 8. Ghi nhận nguyên tử và chỉ thông báo sau khi commit
+## 8. Atomic persistence and notifying only after commit
 
-Một lệnh tạo thành công thường ghi:
+A successful creation command typically records:
 
-1. Yêu cầu phê duyệt với định danh và trạng thái ban đầu.
-2. Snapshot hoặc tham chiếu phiên bản nội dung không bị sửa âm thầm.
-3. Kế hoạch, các bước và căn cứ phân công.
-4. Trạng thái đơn `PENDING_APPROVAL`, tham chiếu yêu cầu đang hoạt động và số vòng mới.
-5. Audit khởi tạo thành công.
-6. Outbox cho sự kiện yêu cầu được tạo.
-7. Kết quả idempotency của lệnh.
+1. The approval request with its identifier and initial state.
+2. A snapshot or content version reference immune to silent modification.
+3. The plan, steps, and assignment basis.
+4. Order state `PENDING_APPROVAL`, active request reference, and new round number.
+5. Creation success audit record.
+6. Outbox entry for the request-created event.
+7. Idempotency result for the command.
 
-Nếu cùng nằm trong một cơ sở dữ liệu, các phần này có thể được lưu trong cùng transaction cục bộ.
+If backed by the same database, these parts can be persisted in the same local transaction.
 
 ```mermaid
 sequenceDiagram
@@ -321,35 +321,35 @@ sequenceDiagram
     participant D as Database
     participant W as Outbox worker
 
-    C->>H: Gửi duyệt + version + idempotency key
-    H->>D: Bắt đầu transaction, khóa đơn
-    H->>H: Kiểm tra quyền và nhận diện replay
-    H->>H: Kiểm tra nội dung, dựng snapshot và kế hoạch
-    H->>D: Lưu yêu cầu, các bước và trạng thái đơn
-    H->>D: Ghi audit, outbox và kết quả lệnh
+    C->>H: Submit for approval + version + idempotency key
+    H->>D: Begin transaction, lock order
+    H->>H: Check permissions and detect replay
+    H->>H: Validate content, build snapshot and plan
+    H->>D: Save request, steps, and order state
+    H->>D: Write audit, outbox, and command result
     H->>D: Commit
-    H-->>C: Yêu cầu đã tạo, chưa phải đã duyệt
-    W->>D: Đọc outbox đã commit
-    W->>W: Gửi thông báo theo cơ chế retry
+    H-->>C: Request created, not yet approved
+    W->>D: Read committed outbox
+    W->>W: Send notification with retry mechanism
 ```
 
-Không gửi email có nội dung “hãy duyệt yêu cầu” trước khi biết yêu cầu đã được commit. Nếu transaction rollback, người nhận sẽ được dẫn tới một hồ sơ không tồn tại hoặc không có hiệu lực.
+Do not send an email saying "please approve request" before knowing the request has committed. If the transaction rolls back, recipients will be directed to a record that does not exist or is invalid.
 
-Outbox giúp lưu ý định thông báo cùng transaction. Worker vẫn có thể phát lại khi retry, nên khâu nhận hoặc gửi cần khử trùng lặp theo định danh sự kiện phù hợp.
+An outbox stores notification intent in the same transaction. The worker may still redeliver on retries, so sending or receiving steps must deduplicate using an appropriate event identifier.
 
-Lỗi gửi thông báo sau commit không được làm client tạo lại một yêu cầu mới. API cần phân biệt việc tạo yêu cầu đã thành công với công việc thông báo đang được retry.
+A post-commit notification failure must not cause the client to create a new request. The API must distinguish between successful request creation and notification delivery being retried.
 
-### 8.1. Quy tắc với dữ liệu ngoài transaction
+### 8.1. Rules for data outside the transaction
 
-Chính sách và thông tin tổ chức có thể nằm trong dịch vụ khác. Transaction lưu yêu cầu không tự khóa được nguồn bên ngoài.
+Policies and organizational data may live in another service. A transaction saving the request cannot itself lock an external source.
 
-Cần quyết định nguồn nào có thẩm quyền, phiên bản nào được chốt, dữ liệu đó còn hiệu lực đến mốc nào và cách xử lý khi không thể xác minh. Có thể dùng cấu hình có phiên bản hoặc cơ chế phối hợp phù hợp với yêu cầu nhất quán.
+Determine which source is authoritative, which version is pinned, until when that data remains valid, and how to handle inability to verify. Versioned configuration or coordination mechanisms suited to consistency requirements can be used.
 
-Không giả định rằng một kết quả phân quyền hoặc kế hoạch đã tải từ trước sẽ còn đúng vô thời hạn. Nếu dữ liệu thiết yếu chưa xác định được, cần chặn hoặc đưa vào trạng thái chờ được mô hình hóa rõ ràng.
+Do not assume a preloaded authorization result or plan remains valid indefinitely. If essential data cannot be determined, block or place into an explicitly modeled pending state.
 
-## 9. Ví dụ Java: handler tạo yêu cầu
+## 9. Java example: request creation handler
 
-Đây là mã giả theo cú pháp Java, dùng các cổng trừu tượng để thể hiện thứ tự xử lý. Nó chưa bao gồm cấu hình framework, repository hay triển khai idempotency đầy đủ.
+This is pseudocode in Java syntax using abstract ports to illustrate processing order. It omits framework configuration, repositories, or full idempotency implementation.
 
 ```java
 record CreateApprovalCommand(
@@ -367,7 +367,7 @@ ApprovalCreated createApproval(
                 .findForUpdate(actor.tenantId(), command.orderId())
                 .orElseThrow(ResourceNotFound::new);
 
-        // Kiểm tra quyền loại hành động, chưa áp guard trạng thái của lệnh mới.
+        // Check action-type permission before applying state guards for a new command.
         authorizer.requireSubmitAccess(actor, order);
 
         CommandClaim claim = commandLog.claimOrReplay(
@@ -385,7 +385,7 @@ ApprovalCreated createApproval(
         order.requireNoActiveApproval();
         businessValidator.requireSubmittable(order);
 
-        // Nội dung và giá được lấy từ đối tượng máy chủ đã kiểm tra.
+        // Content and price come from the validated server-side object.
         ApprovalSnapshot snapshot = snapshots.freeze(order);
 
         ApprovalPlan plan = policyEngine.planFor(snapshot, actor);
@@ -432,22 +432,22 @@ ApprovalCreated createApproval(
 }
 ```
 
-Hợp đồng cần có:
+Required contract guarantees:
 
-- `actor` xuất phát từ ngữ cảnh xác thực có thẩm quyền; không tạo từ danh tính do body tự khai.
-- `requireSubmitAccess` kiểm tra quyền hiện tại trên đối tượng trước cả việc trả kết quả replay. Kiểm tra trạng thái dành cho một lần tạo mới được đặt sau nhánh replay.
-- `businessValidator` kiểm tra các trường bắt buộc, số lượng, dữ liệu tiền và những điều kiện gửi duyệt của nghiệp vụ.
-- `snapshots.freeze` chốt đúng nội dung đã kiểm tra; các tham chiếu mà snapshot dùng cũng phải có ngữ nghĩa phiên bản phù hợp.
-- `policyEngine` dùng dữ liệu phía máy chủ; trường hợp không cần duyệt được xử lý theo hợp đồng riêng, không đi qua nhánh tạo một kế hoạch rỗng.
-- `insertWithSnapshotAndSteps`, cập nhật đơn, audit, outbox và command log cùng tham gia transaction minh họa.
-- `transactions.required` chỉ trả kết quả ra ngoài sau khi commit thành công; lỗi phải rollback thay đổi của transaction.
-- Mọi đường tạo hoặc đóng yêu cầu liên quan cùng phối hợp trên hàng đơn hoặc cơ chế tương đương; khóa của handler này không tự kiểm soát một đường ghi bỏ qua giao thức.
+- `actor` comes from the authoritative authentication context; never constructed from an identity claimed in the body.
+- `requireSubmitAccess` verifies current object permission even before returning a replayed result. State checks for a new creation sit after the replay branch.
+- `businessValidator` checks required fields, quantities, monetary data, and business submission preconditions.
+- `snapshots.freeze` locks down the validated content; references used by the snapshot must also carry proper version semantics.
+- `policyEngine` uses server-side data; cases where approval is not required are handled by a separate contract, not by passing through a path that creates an empty plan.
+- `insertWithSnapshotAndSteps`, order update, audit, outbox, and command log all participate in the illustrative transaction.
+- `transactions.required` returns results externally only after successful commit; errors must roll back transaction changes.
+- All related request creation or closure paths coordinate on the order row or equivalent mechanism; this handler's lock cannot police a write path that bypasses the protocol.
 
-Mã ví dụ chưa có chức năng gửi hộ. Nếu thêm, phải mở rộng lệnh, phân quyền, fingerprint và dữ liệu audit một cách nhất quán; không chỉ thêm trường `requestedBy` rồi chép vào yêu cầu.
+The sample code does not include acting on behalf of another. If added, commands, authorization, fingerprint, and audit data must all be extended consistently; do not simply add a `requestedBy` field and copy it into the request.
 
-## 10. Củng cố ranh giới dữ liệu khi mở vòng duyệt
+## 10. Hardening data boundaries when opening a review round
 
-Một câu lệnh liên kết yêu cầu với đơn có thể có dạng:
+A statement linking the request to the order may look like:
 
 ```sql
 UPDATE purchase_order
@@ -463,40 +463,40 @@ WHERE tenant_id = :tenant_id
   AND active_approval_request_id IS NULL;
 ```
 
-Các placeholder là tham số bind. Điều kiện cập nhật bảo vệ trạng thái nguồn, version và việc chưa có yêu cầu đang hoạt động.
+Placeholders are bind parameters. Update conditions protect source state, version, and the absence of an active request.
 
-Handler phải kiểm tra đúng một hàng được cập nhật:
+The handler must verify that exactly one row was updated:
 
-- Nếu không có hàng nào, không tiếp tục như thể đã gửi duyệt; rollback những bản ghi mới trong transaction và xử lý xung đột theo hợp đồng.
-- Nếu nhiều hơn một hàng, giả định định danh hoặc câu truy vấn đã sai; rollback và điều tra.
-- Nếu đúng một hàng, vẫn chỉ công bố thành công sau khi toàn bộ transaction commit.
+- If zero rows, do not proceed as if submitted; roll back newly inserted records in the transaction and handle conflict per contract.
+- If more than one row, assume identifiers or query logic are flawed; roll back and investigate.
+- If exactly one row, still publish success only after the entire transaction commits.
 
-Một số ràng buộc dữ liệu hữu ích tùy mô hình:
+Useful data constraints depending on the model:
 
-| Ràng buộc | Mục đích |
+| Constraint | Purpose |
 |---|---|
-| Khóa định danh yêu cầu | Không ghi đè một yêu cầu khác |
-| Duy nhất theo đối tượng, loại hành động và số vòng | Không tạo hai hồ sơ cho cùng vòng xét duyệt |
-| Tham chiếu tới đúng đối tượng và tenant | Không liên kết yêu cầu của tổ chức khác vào đơn |
-| Tính duy nhất cho slot đang hoạt động hoặc cập nhật slot nguyên tử | Bảo vệ số lượng yêu cầu cùng mở theo phạm vi nghiệp vụ |
-| Duy nhất cho scope idempotency và khóa | Ngăn hai lần thực thi cùng một lệnh |
-| Định danh sự kiện bền vững | Hỗ trợ khử trùng lặp khi thông báo được gửi lại |
+| Request identifier primary key | Prevent overwriting another request |
+| Unique per object, action type, and round number | Prevent creating two records for the same review round |
+| Foreign key referencing correct object and tenant | Prevent linking an organization's request to another tenant's order |
+| Uniqueness on active slot or atomic slot update | Protect open request count per business scope |
+| Unique per idempotency scope and key | Prevent executing the same command twice |
+| Durable event identifier | Support deduplication when notifications are resent |
 
-Ràng buộc “cùng vòng chỉ có một yêu cầu” không tự thay thế ràng buộc “chỉ một vòng đang hoạt động”. Hai yêu cầu mang hai số vòng khác nhau vẫn có thể cùng mở nếu giao thức chọn và cập nhật vòng không được bảo vệ.
+A constraint of "at most one request per round" does not replace "at most one active round". Two requests carrying different round numbers can still both be open if the round selection and update protocol is unprotected.
 
-Không cần mọi hệ thống dùng cùng một schema. Điều cần chứng minh là tất cả đường ghi, kể cả công cụ quản trị, consumer và tác vụ nhập dữ liệu, không tạo được một liên kết hoặc số lượng yêu cầu trái bất biến.
+Not every system needs the same schema. What must be proven is that all write paths, including admin tools, consumers, and import jobs, cannot create a link or request count that violates invariants.
 
-### 10.1. Tài liệu đính kèm và tham chiếu nội dung
+### 10.1. Attachments and content references
 
-Nếu hồ sơ dùng tài liệu đính kèm làm căn cứ, cần xác định phiên bản tài liệu và quyền gắn tài liệu đó vào yêu cầu. Một URL trỏ tới tệp có thể bị thay nội dung sau khi gửi không có cùng ý nghĩa với một phiên bản tài liệu được chốt.
+If a record uses attachments as supporting evidence, bind the document version and verify permission to attach that document to the request. A URL pointing to a file whose content can be swapped after submission does not carry the same meaning as a locked document version.
 
-Kiểm tra người gửi được phép dùng tài liệu, tài liệu thuộc phạm vi phù hợp và trạng thái tài liệu đáp ứng yêu cầu của quy trình. Nếu phải chờ một bước kiểm tra tài liệu, mô hình hóa rõ trạng thái chờ thay vì giả định việc tải lên đã đủ điều kiện.
+Verify the submitter is allowed to use the document, the document belongs to the proper scope, and document status meets workflow requirements. If an inspection step must complete first, explicitly model a waiting state instead of assuming upload alone suffices.
 
-Người duyệt chỉ nên nhận quyền truy cập đúng hồ sơ và tài liệu cần thiết. Việc được thêm vào danh sách người nhận thông báo không tự cấp quyền phê duyệt hay quyền đọc mọi tài liệu của người gửi.
+Approvers should receive access only to the specific record and necessary documents. Being added to a notification recipient list does not automatically grant approval authority or read access to all of the submitter's documents.
 
-## 11. Phản hồi, audit và giới hạn lạm dụng
+## 11. Responses, audit, and abuse limits
 
-Một phản hồi tạo thành công có thể là:
+A successful creation response may be:
 
 ```json
 {
@@ -509,111 +509,111 @@ Một phản hồi tạo thành công có thể là:
 }
 ```
 
-Hai trạng thái được tách để tránh client hiểu “đã tạo yêu cầu” thành “đơn đã được duyệt”. Không trả về token truy cập nội bộ hoặc toàn bộ thông tin cá nhân của người được giao chỉ để giao diện biết gửi duyệt thành công.
+The two statuses are separated so clients do not interpret "request created" as "order approved". Do not return internal access tokens or full personal details of assignees merely to tell the UI that submission succeeded.
 
-Các lỗi miền nên phân biệt được:
+Domain errors should be distinguishable:
 
-| Mã lỗi minh họa | Ý nghĩa |
+| Illustrative error code | Meaning |
 |---|---|
-| `SUBMISSION_NOT_ALLOWED` | Người gọi hoặc trạng thái không đáp ứng quyền gửi duyệt theo cách phân loại nội bộ |
-| `STALE_VERSION` | Dữ liệu đã thay đổi từ lúc người dùng xác nhận |
-| `ACTIVE_APPROVAL_EXISTS` | Đã có yêu cầu đang hoạt động trong phạm vi bị giới hạn |
-| `APPROVAL_POLICY_UNAVAILABLE` | Không thể xác định chính sách cần thiết |
-| `APPROVAL_PLAN_UNSATISFIABLE` | Chính sách không tạo được kế hoạch khả thi |
-| `IDEMPOTENCY_KEY_REUSED` | Cùng khóa nhưng nội dung lệnh khác |
+| `SUBMISSION_NOT_ALLOWED` | Caller or state does not meet submission permissions under internal classification |
+| `STALE_VERSION` | Data has changed since the user confirmed |
+| `ACTIVE_APPROVAL_EXISTS` | An active request already exists within the restricted scope |
+| `APPROVAL_POLICY_UNAVAILABLE` | Required policy could not be determined |
+| `APPROVAL_PLAN_UNSATISFIABLE` | Policy could not produce a feasible plan |
+| `IDEMPOTENCY_KEY_REUSED` | Same key used with different command content |
 
-Cách ánh xạ sang HTTP và mức chi tiết công khai phụ thuộc hợp đồng API. Ví dụ, có thể dùng phản hồi xung đột cho version cũ hoặc yêu cầu đang mở, còn đối tượng ngoài phạm vi có thể được che giấu theo chính sách. Không trả mã yêu cầu đang tồn tại cho người không có quyền xem nó.
+How these map to HTTP and how much detail is exposed depend on the API contract. For example, conflict responses can be used for stale versions or open requests, while out-of-scope objects can be hidden per policy. Do not return an existing request ID to someone not authorized to view it.
 
-### 11.1. Dấu vết cần giữ
+### 11.1. Audit trails to retain
 
-Audit khởi tạo thành công nên giúp trả lời:
+A successful creation audit record should help answer:
 
 ```text
-ai thực sự gửi và có gửi hộ ai không
-đối tượng nguồn nào, thuộc tenant nào
-requestId, approvalRound và contentRevision nào
-snapshot và policyVersion nào
-kế hoạch được dựng hoặc phân công theo căn cứ nào
-tạo lúc nào và liên quan correlationId nào
+who actually submitted and whether on behalf of someone else
+which source object and which tenant
+which requestId, approvalRound, and contentRevision
+which snapshot and policyVersion
+how the plan was built or assigned
+when it was created and which correlationId applies
 ```
 
-Lý do bị từ chối có thể được ghi vào luồng quan sát riêng. Đừng ghi “đã tạo thành công” trước commit hoặc để rollback xóa toàn bộ dấu vết về một chuỗi yêu cầu trái phép cần điều tra.
+Rejection reasons can be written to a separate observability stream. Never log "created successfully" before commit or allow rollback to wipe out all traces of an unauthorized request sequence needing investigation.
 
-Log cần có chính sách truy cập và dữ liệu phù hợp. Tránh sao chép toàn bộ nội dung hợp đồng, số tài khoản hoặc thông tin nhạy cảm vào log và thông báo khi không cần thiết.
+Logs require appropriate access and data policies. Avoid copying full contract bodies, account numbers, or sensitive details into logs and notifications unnecessarily.
 
-### 11.2. Giảm việc tạo yêu cầu để quấy rối hoặc tiêu tốn tài nguyên
+### 11.2. Mitigating request creation for harassment or resource exhaustion
 
-Một người có quyền gửi duyệt vẫn có thể lạm dụng bằng cách tạo quá nhiều hồ sơ, gửi lý do quá dài, liên tục hủy và gửi lại hoặc kích hoạt nhiều thông báo.
+An authorized submitter can still abuse the system by creating excessive records, sending oversized reasons, repeatedly canceling and resubmitting, or triggering floods of notifications.
 
-Có thể áp dụng giới hạn theo người gọi, tenant, đối tượng và loại hành động, cùng các quy tắc vòng duyệt đang hoạt động. Các giới hạn phải phù hợp lưu lượng hợp lệ và không thay thế kiểm tra quyền hay tính đúng đắn của transaction.
+Rate limits can be applied per caller, tenant, object, and action type alongside active-round rules. Limits must fit legitimate traffic and never replace authorization checks or transactional correctness.
 
-Nếu notification được retry, dùng định danh sự kiện để hạn chế gửi trùng ngoài ý muốn. Không giải quyết lỗi thông báo bằng cách tạo một yêu cầu phê duyệt mới.
+If notifications are retried, use event identifiers to limit unintended duplicate sends. Do not handle notification failures by creating a new approval request.
 
-## 12. Kiểm thử các tình huống tạo yêu cầu sai
+## 12. Testing erroneous request creation scenarios
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Gửi đơn của tenant khác | Không tạo yêu cầu; không lộ nội dung hoặc người duyệt |
-| Có quyền xem nhưng không có quyền gửi | Từ chối theo quyền hành động trên đối tượng |
-| Tự khai `requestedBy` là quản lý | Không thay đổi danh tính thực sự tạo yêu cầu |
-| Gửi số tiền thấp hơn dữ liệu máy chủ | Không làm giảm cấp duyệt hoặc thay snapshot có thẩm quyền |
-| Tự chỉ định người không đủ hạn mức | Không tạo kế hoạch dựa trên lựa chọn trái chính sách |
-| Tự khai `approvalRequired=false` hoặc `status=APPROVED` | Không bỏ bước duyệt và không tạo yêu cầu đã duyệt |
-| Đơn đã hủy hoặc đang chờ duyệt | Không mở một yêu cầu mới ngoài quy tắc |
-| Client dùng version cũ | Không chốt nhầm nội dung vừa thay đổi |
-| Thiếu chính sách hoặc không đủ người độc lập | Không tự duyệt hoặc hạ yêu cầu để cho qua |
-| Gửi hộ nhưng không có quyền đại diện | Từ chối, giữ dấu vết phù hợp |
-| Đổi tài liệu sau khi gửi | Không làm thay đổi âm thầm nội dung của yêu cầu đã tạo |
-| Retry cùng key và fingerprint sau khi mất phản hồi | Trả cùng requestId, không thêm vòng hay outbox độc lập |
-| Cùng key nhưng khác orderId hoặc lý do có nghĩa | Phát hiện tái sử dụng khóa cho lệnh khác |
-| Hai key khác nhau gửi cùng đơn đồng thời | Chỉ một yêu cầu đang mở theo bất biến |
-| Gửi lại sau khi vòng trước đóng hợp lệ | Vòng mới có định danh riêng và vẫn giữ lịch sử |
+| Submitting another tenant's order | No request created; no content or approvers leaked |
+| Read access without submit permission | Rejected based on object-level action permission |
+| Self-declaring `requestedBy` as a manager | Does not change actual request creator identity |
+| Sending lower amount than server data | Does not lower approval tier or alter authoritative snapshot |
+| Self-designating someone lacking limit | Does not build a plan from an out-of-policy selection |
+| Claiming `approvalRequired=false` or `status=APPROVED` | Does not skip approval steps or create an approved request |
+| Cancelled or already pending order | Does not open a new request outside rules |
+| Client uses stale version | Does not accidentally lock recently modified content |
+| Missing policy or insufficient independent reviewers | Does not self-approve or downgrade requirements to pass |
+| Submitting on behalf without delegation right | Rejected, keeping appropriate audit trail |
+| Modifying document after submission | Does not silently alter content of created request |
+| Retry with same key and fingerprint after lost response | Returns same requestId, no extra round or independent outbox entry |
+| Same key with different orderId or meaningful reason | Detects key reuse for a different command |
+| Two different keys submitting same order concurrently | At most one open request per invariant |
+| Resubmitting after prior round closed legitimately | New round gets its own identifier while preserving history |
 
-### 12.2. Kiểm thử cạnh tranh và lỗi ghi
+### 12.2. Concurrency and write-failure testing
 
-Các kiểm thử tích hợp nên bao phủ:
+Integration tests should cover:
 
-1. **Hai lệnh tạo đồng thời:** dùng điểm đồng bộ để chúng thực sự tranh chấp cùng đối tượng; chỉ một lệnh mở được yêu cầu.
-2. **Gửi duyệt cùng lúc sửa giá hoặc người thụ hưởng:** snapshot phải khớp nội dung được bảo vệ bằng version; không chấp nhận dữ liệu ghép từ hai thời điểm.
-3. **Gửi duyệt cùng lúc hủy đơn:** không tạo yêu cầu đang mở cho một đơn bị hủy trái quy tắc.
-4. **Lỗi khi lưu một bước duyệt:** rollback yêu cầu, snapshot và thay đổi trạng thái đơn.
-5. **Lỗi sau cập nhật đơn nhưng trước ghi outbox:** rollback toàn bộ transaction khởi tạo.
-6. **Commit thành công nhưng đứt kết nối:** retry đúng lệnh trả về kết quả cũ.
-7. **Worker gửi thông báo rồi lỗi trước khi đánh dấu đã gửi:** phát lại không tạo thêm yêu cầu hoặc vòng duyệt.
+1. **Two concurrent creation commands:** use synchronization barriers so they genuinely contend on the same object; only one opens a request.
+2. **Submitting concurrently with editing price or beneficiary:** snapshot must match version-protected content; never accept data stitched from two points in time.
+3. **Submitting concurrently with canceling order:** never create an open request for an order cancelled against policy.
+4. **Failure while saving an approval step:** roll back request, snapshot, and order state changes.
+5. **Failure after updating order before writing outbox:** roll back the entire initialization transaction.
+6. **Commit succeeds but connection drops:** retrying the exact command returns the prior result.
+7. **Worker sends notification then fails before marking sent:** redelivery does not create extra requests or rounds.
 
-Khóa và mức cô lập phải được kiểm chứng bằng cơ sở dữ liệu có đặc tính tương ứng môi trường triển khai. Mock repository trả về “chưa có yêu cầu” thường không phát hiện được race condition.
+Locks and isolation levels must be verified against a database matching deployment characteristics. Mock repositories returning "no request exists" typically miss race conditions.
 
-### 12.3. Kiểm tra cả những gì không được xảy ra
+### 12.3. Verifying what must NOT happen
 
-Với một lần tạo bị từ chối:
+For a rejected creation attempt:
 
 ```text
-không có yêu cầu OPEN mới
-không có snapshot hoặc bước duyệt mồ côi
-đơn không bị đổi sang PENDING_APPROVAL bởi lệnh thất bại
-activeApprovalRequestId và approvalRound không bị cập nhật dở dang
-không phát sự kiện tạo thành công
-không gửi thông báo thành công từ transaction bị rollback
-không có quyết định APPROVED hoặc hành động mua hàng, giải ngân
+no new OPEN request
+no orphan snapshot or approval steps
+order not changed to PENDING_APPROVAL by failed command
+activeApprovalRequestId and approvalRound not partially updated
+no creation-succeeded event emitted
+no success notification sent from rolled-back transaction
+no APPROVED decision or purchasing/disbursement action
 ```
 
-Các bản ghi hợp lệ đã tồn tại trước đó phải được giữ nguyên. Từ chối yêu cầu thứ hai không được xóa yêu cầu đang mở của lệnh thứ nhất.
+Pre-existing valid records must remain untouched. Rejecting a second request must not delete the open request from the first command.
 
-Với lần tạo thành công, kiểm tra cả snapshot, phiên bản chính sách, danh tính người gửi, kế hoạch và liên kết về đơn. Chỉ kiểm tra HTTP thành công hoặc có một requestId chưa đủ chứng minh yêu cầu được tạo đúng.
+For a successful creation, check snapshot, policy version, submitter identity, plan, and link back to the order. Checking only HTTP success or presence of a requestId is insufficient to prove correct request creation.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế chức năng gửi duyệt đơn mua hàng cho một doanh nghiệp có nhiều tenant, hỗ trợ gửi hộ và yêu cầu hai người độc lập khi giá trị vượt ngưỡng.
+Design a purchase order submission feature for a multi-tenant enterprise supporting submission on behalf of others and requiring two independent approvers when value exceeds a threshold.
 
-1. Xác định DTO của lệnh và những trường phải được máy chủ tự xác định.
-2. Viết quy tắc quyền gửi trên đối tượng và quyền đại diện.
-3. Liệt kê nội dung phải chốt, các revision cần lưu và trường hợp phải mở vòng duyệt mới.
-4. Mô tả cách chọn chính sách, kiểm tra hạn mức và bảo đảm hai người duyệt độc lập.
-5. Chọn phạm vi chỉ có một yêu cầu đang hoạt động; giải thích vì sao thêm revision vào khóa có thể chưa bảo vệ đúng quy tắc.
-6. Định nghĩa scope, fingerprint và cách trả kết quả replay của idempotency.
-7. Chỉ ra transaction bao phủ những bản ghi nào và thời điểm thông báo được phép gửi.
-8. Thiết kế một ca cạnh tranh tạo trùng và một ca gửi duyệt đồng thời với sửa người thụ hưởng.
+1. Define the command DTO and fields that the server must determine independently.
+2. Write object-level submission authorization and delegation rules.
+3. List content to freeze, revisions to store, and cases requiring a new review round.
+4. Describe how policy is selected, limits checked, and two independent approvers ensured.
+5. Choose the scope for a single active request; explain why adding revision to the key might fail to protect the rule properly.
+6. Define idempotency scope, fingerprint, and replay result handling.
+7. Indicate which records the transaction covers and when notifications may be sent.
+8. Design one duplicate-creation concurrency case and one concurrent submission-vs-beneficiary-edit case.
 
-Một yêu cầu được tạo an toàn phải cho biết ai gửi, gửi cho đối tượng nào, nội dung phiên bản nào và vì sao kế hoạch phê duyệt đó được chọn. Những dữ kiện này cần được chốt và lưu nhất quán ngay từ đầu để các quyết định về sau có một nền tảng đáng tin cậy.
+A securely created request must state who submitted it, for which object, which content version, and why that approval plan was chosen. These facts must be locked and persisted consistently from the start so later decisions rest on a trustworthy foundation.

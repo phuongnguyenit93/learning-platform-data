@@ -1,75 +1,75 @@
-# Quy tắc có thể mở rộng
+# Extensible Rules
 
-## 1. Quy tắc có thể mở rộng là gì?
+## 1. What are extensible rules?
 
-Trong một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), kiểm tra ngữ nghĩa xác định một chương trình có hợp lệ theo ý nghĩa của ngôn ngữ hay không. Ngoài các kiểm tra cố định như tên chưa được khai báo, kiểu không tương thích hoặc tham chiếu vòng, nhiều DSL cần cho phép bổ sung quy tắc theo miền nghiệp vụ, dự án hoặc plugin.
+In a Domain-Specific Language (DSL), semantic analysis determines whether a program is valid according to the language's meaning. Beyond fixed checks—such as undeclared names, incompatible types, or cyclic references—many DSLs need to allow adding custom rules per business domain, project, or plugin.
 
-**Quy tắc có thể mở rộng (extensible semantic rule)** là một đơn vị kiểm tra được đăng ký vào hệ thống phân tích ngữ nghĩa thông qua một giao diện hoặc cơ chế mở rộng đã định nghĩa. Mỗi quy tắc nhận thông tin về chương trình, kiểm tra một điều kiện và trả về kết quả hoặc diagnostic.
+An **extensible semantic rule** is a unit of checking registered into the semantic analysis system through a defined interface or extension mechanism. Each rule receives information about the program, evaluates a condition, and returns results or diagnostics.
 
-Ví dụ, một DSL dùng để mô tả chính sách giá có thể có các quy tắc mặc định:
+For example, a DSL used to describe pricing policies might have built-in default rules:
 
-- Mức giảm giá phải nằm trong khoảng cho phép.
-- Tiền tệ của hai toán hạng phải tương thích.
-- Mọi tên thuộc tính phải được khai báo.
+- Discount levels must lie within an allowed range.
+- Currencies of two operands must be compatible.
+- Every attribute name must be declared.
 
-Một tổ chức có thể cần thêm quy tắc riêng:
+An organization might need to add its own rules:
 
-- Mọi chương trình phải có mã chủ sở hữu.
-- Chính sách giảm giá trên 30% phải có người phê duyệt.
-- Rule liên quan dữ liệu cá nhân phải ghi lý do sử dụng dữ liệu.
+- Every program must have an owner identifier.
+- Discount policies above 30% must specify an approver.
+- Rules touching personal data must state a data-usage justification.
 
-Nếu phải sửa compiler mỗi khi thêm một chính sách mới, hệ thống sẽ khó mở rộng và khó duy trì. Một cơ chế rule extension cho phép nhóm phát triển thêm kiểm tra mà không phải thay đổi lõi parser hoặc type checker cho từng yêu cầu.
+If the compiler had to be modified every time a new policy was introduced, the system would be hard to scale and maintain. A rule extension mechanism enables engineering teams to add checks without changing the core parser or type checker for every request.
 
-Quy tắc mở rộng cần có hợp đồng rõ ràng: chạy ở giai đoạn nào, được đọc dữ liệu gì, có được thay đổi cây hay không, trả lỗi bằng cách nào, thứ tự chạy ra sao và phiên bản nào tương thích với runtime.
+Extensible rules require a clear contract: which phase they run in, what data they may read, whether they may mutate the tree, how they report errors, their execution order, and which versions are compatible with the runtime.
 
-## 2. Phân biệt quy tắc lõi và quy tắc mở rộng
+## 2. Distinguishing core rules and extensible rules
 
-Không phải mọi kiểm tra đều nên trở thành plugin.
+Not every check should become a plugin.
 
-| Loại quy tắc | Ví dụ | Nơi thường triển khai |
+| Rule kind | Example | Typical implementation layer |
 |---|---|---|
-| Quy tắc cú pháp | Thiếu dấu đóng ngoặc | Lexer/parser |
-| Quy tắc ngữ nghĩa lõi | Tên chưa được khai báo, kiểu không tương thích | Name resolver/type checker |
-| Quy tắc miền dùng chung | Ngày kết thúc phải sau ngày bắt đầu | Semantic validation framework |
-| Quy tắc riêng tổ chức | Mọi policy phải có owner | Extension hoặc plugin |
-| Quy tắc phong cách | Tên biến theo quy ước | Linter |
-| Quy tắc môi trường chạy | Dữ liệu thực tế không thỏa điều kiện | Runtime validation |
+| Syntax rules | Missing closing brace | Lexer/parser |
+| Core semantic rules | Undeclared name, incompatible types | Name resolver/type checker |
+| Shared domain rules | End date must follow start date | Semantic validation framework |
+| Organization-specific rules | Every policy must have an owner | Extension or plugin |
+| Style rules | Variable naming conventions | Linter |
+| Runtime environment rules | Actual data fails a runtime condition | Runtime validation |
 
-Quy tắc lõi thường bảo đảm tính đúng cơ bản của ngôn ngữ. Quy tắc mở rộng bổ sung chính sách hoặc ràng buộc có phạm vi cụ thể.
+Core rules usually guarantee the fundamental correctness of the language. Extensible rules add domain-specific policies or scoped constraints.
 
-Một quy tắc phong cách có thể chỉ tạo warning, trong khi lỗi kiểu có thể ngăn chương trình biên dịch. Hệ thống cần cho phép phân biệt severity và khả năng chặn quá trình xử lý.
+A style rule may emit only a warning, whereas a type error blocks compilation. The system must allow distinguishing severity and blocking behavior.
 
-## 3. Vì sao cần cơ chế mở rộng?
+## 3. Why is an extension mechanism needed?
 
-Một DSL thường được dùng trong nhiều tổ chức hoặc nhiều miền nghiệp vụ. Nhu cầu kiểm tra có thể thay đổi theo:
+A single DSL is often used across multiple organizations or business domains. Validation requirements can vary by:
 
-- Loại dự án.
-- Môi trường triển khai.
-- Quy định nội bộ.
-- Phiên bản schema.
-- Quyền của người dùng.
-- Loại dữ liệu hoặc tài nguyên được mô tả.
-- Chính sách tuân thủ và audit.
+- Project type.
+- Deployment environment.
+- Internal governance policies.
+- Schema version.
+- User permissions.
+- Kind of data or resources described.
+- Compliance and audit policies.
 
-Một framework mở rộng tốt mang lại:
+A sound extension framework delivers:
 
-**Tách biệt trách nhiệm:** lõi ngôn ngữ giữ các quy tắc chung; module mở rộng giữ chính sách chuyên biệt.
+**Separation of concerns:** the language core keeps general-purpose rules; extension modules hold specialized policies.
 
-**Tái sử dụng:** một rule có thể được dùng trong nhiều project hoặc nhiều file DSL.
+**Reusability:** a single rule can apply across many projects or DSL files.
 
-**Cấu hình:** tổ chức có thể bật, tắt hoặc thay severity của một rule theo profile.
+**Configurability:** organizations can enable, disable, or adjust rule severity per profile.
 
-**Khả năng kiểm thử:** từng rule có thể được kiểm thử độc lập với compiler.
+**Testability:** individual rules can be tested independently of the compiler.
 
-**Khả năng tích hợp:** công cụ bên ngoài có thể bổ sung kiểm tra qua SPI, plugin API hoặc cấu hình.
+**Extensibility/integration:** external tools can supply checks via SPI, plugin APIs, or configuration.
 
-**Tiến hóa:** rule có thể được cập nhật theo phiên bản mà không buộc thay đổi grammar.
+**Evolution:** rules can be versioned and updated without altering the grammar.
 
-Tuy vậy, mỗi extension cũng tạo thêm một hợp đồng cần quản lý. Một hệ thống cho phép plugin tùy ý có thể trở nên khó dự đoán nếu không kiểm soát quyền, thứ tự, phiên bản và tác dụng phụ.
+However, every extension introduces an additional contract to govern. A system allowing arbitrary plugins can become unpredictable unless permissions, ordering, versioning, and side effects are controlled.
 
-## 4. Kiến trúc tổng quát của semantic rule engine
+## 4. Overall architecture of a semantic rule engine
 
-Một pipeline kiểm tra ngữ nghĩa có thể tổ chức như sau:
+A semantic checking pipeline can be structured as follows:
 
 ~~~text
 DSL source
@@ -100,23 +100,23 @@ Diagnostic collector
 Result / IDE / CLI
 ~~~
 
-Các thành phần chính:
+Main components:
 
-- **Rule API:** hợp đồng mà mỗi quy tắc phải triển khai.
-- **Rule registry:** lưu các rule đã được đăng ký và metadata.
-- **Rule provider:** cách tìm và nạp rule từ lõi, module hoặc plugin.
-- **Rule context:** dữ liệu mà rule được phép sử dụng.
-- **Scheduler:** quyết định thứ tự, dependency và khả năng chạy song song.
-- **Diagnostic collector:** thu thập và chuẩn hóa kết quả.
-- **Configuration:** bật/tắt, severity, phạm vi và tham số của rule.
+- **Rule API:** the contract every rule must implement.
+- **Rule registry:** stores registered rules and their metadata.
+- **Rule provider:** discovers and loads rules from core, modules, or plugins.
+- **Rule context:** data and services a rule is allowed to access.
+- **Scheduler:** determines execution order, dependencies, and parallelism.
+- **Diagnostic collector:** gathers and normalizes findings.
+- **Configuration:** toggles, severities, scopes, and rule parameters.
 
-Không phải hệ thống nào cũng cần đủ các thành phần này. DSL nhỏ có thể dùng một danh sách rule cố định. Khi số rule, plugin và profile tăng lên, registry và scheduler riêng sẽ giúp quản lý rõ ràng hơn.
+Not every system needs all of these components. A small DSL can use a fixed list of rules. As the number of rules, plugins, and profiles grows, dedicated registries and schedulers make management clearer.
 
-## 5. Thiết kế hợp đồng cho một rule
+## 5. Designing a rule contract
 
-Một rule nên có định danh ổn định, mô tả, phạm vi áp dụng và phương thức kiểm tra.
+A rule should have a stable identifier, description, scope of applicability, and evaluation method.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 interface SemanticRule {
@@ -130,14 +130,14 @@ interface SemanticRule {
 }
 ~~~
 
-Trong đó:
+Where:
 
-- SemanticModel cung cấp AST hoặc mô hình ngữ nghĩa đã được chuẩn hóa.
-- RuleContext cung cấp cấu hình và dịch vụ được phép sử dụng.
-- DiagnosticSink nhận kết quả kiểm tra.
-- RuleDescriptor mô tả metadata và yêu cầu chạy.
+- `SemanticModel` supplies the AST or normalized semantic model.
+- `RuleContext` provides configuration and authorized services.
+- `DiagnosticSink` receives check results.
+- `RuleDescriptor` describes metadata and execution requirements.
 
-Một descriptor có thể được biểu diễn:
+A descriptor can be modeled as:
 
 ~~~java
 record RuleDescriptor(
@@ -150,11 +150,11 @@ record RuleDescriptor(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. API thực tế có thể trả về một danh sách RuleFinding thay vì nhận DiagnosticSink, hoặc dùng generic type theo loại node mà rule xử lý.
+This model is illustrative. Real APIs might return a list of `RuleFinding` objects instead of accepting a `DiagnosticSink`, or parameterize generically by the node type the rule handles.
 
-### 5.1 Định danh rule
+### 5.1 Rule identifiers
 
-Rule ID nên ổn định và duy nhất trong một namespace:
+Rule IDs should be stable and unique within a namespace:
 
 ~~~text
 core.type-mismatch
@@ -163,29 +163,29 @@ company.policy-owner-required
 finance.discount-limit
 ~~~
 
-Không nên dùng tên hiển thị làm ID vì tên có thể được dịch hoặc đổi cách diễn đạt. Namespace giúp tránh xung đột giữa rule lõi và plugin của tổ chức.
+Never use a display name as the ID, because display text can be translated or rephrased. Namespacing prevents collisions between core rules and organization plugins.
 
-### 5.2 Metadata của rule
+### 5.2 Rule metadata
 
-Metadata hữu ích có thể gồm:
+Useful metadata can include:
 
-- ID và tên.
-- Mô tả và tài liệu.
-- Phiên bản rule.
-- Nhà cung cấp hoặc namespace.
-- Severity mặc định.
-- Loại rule: correctness, security, style hoặc domain.
-- Giai đoạn chạy.
-- Node hoặc phạm vi mà rule quan tâm.
-- Dependency với rule khác.
-- Khả năng chạy song song.
-- Khả năng tạo quick fix.
+- ID and name.
+- Description and documentation.
+- Rule version.
+- Provider or namespace.
+- Default severity.
+- Rule category: correctness, security, style, or domain.
+- Execution phase.
+- Node kinds or scopes of interest.
+- Dependencies on other rules.
+- Whether parallel execution is safe.
+- Whether quick fixes are supported.
 
-Metadata giúp công cụ hiển thị rule, cấu hình và lập kế hoạch chạy mà không phải biết chi tiết implementation.
+Metadata lets tooling display, configure, and schedule rules without inspecting implementation details.
 
-## 6. Ví dụ một rule mở rộng
+## 6. Example of an extensible rule
 
-Giả sử DSL có khai báo policy:
+Suppose a DSL defines policy declarations:
 
 ~~~text
 policy "Seasonal discount"
@@ -194,7 +194,7 @@ policy "Seasonal discount"
   then discount 15 percent
 ~~~
 
-Một tổ chức yêu cầu mọi policy phải có owner. Có thể viết rule:
+An organization requires every policy to have an `owner`. A rule can be written as:
 
 ~~~java
 final class PolicyOwnerRequiredRule implements SemanticRule {
@@ -230,15 +230,15 @@ final class PolicyOwnerRequiredRule implements SemanticRule {
 }
 ~~~
 
-Rule duyệt các policy trong semantic model và tạo diagnostic cho policy chưa có owner. Nó không cần biết parser hoạt động thế nào nếu semantic model đã cung cấp cấu trúc cần thiết.
+The rule iterates over policies in the semantic model and emits a diagnostic for any policy lacking an owner. It does not need to know how the parser works once the semantic model exposes the needed structure.
 
-Nếu owner là tùy chọn trong một số project, rule có thể được bật theo profile hoặc đọc cấu hình đã được xác thực. Không nên nhúng điều kiện riêng của từng tổ chức vào lõi compiler.
+If `owner` is optional in some projects, the rule can be toggled per profile or read validated configuration. Never hardcode organization-specific conditions into the compiler core.
 
-## 7. Rule registry và đăng ký extension
+## 7. Rule registry and extension registration
 
-Registry chịu trách nhiệm lưu các rule được hệ thống biết đến.
+The registry is responsible for storing all rules known to the system.
 
-Một registry tối giản:
+A minimal registry:
 
 ~~~java
 final class RuleRegistry {
@@ -264,11 +264,11 @@ final class RuleRegistry {
 }
 ~~~
 
-Registry nên từ chối ID trùng thay vì âm thầm ghi đè. Nếu plugin muốn thay thế một rule mặc định, việc override cần là một tính năng tường minh với quyền và thứ tự ưu tiên được định nghĩa.
+The registry should reject duplicate IDs rather than silently overwriting them. If a plugin intends to replace a default rule, overriding must be an explicit feature with defined permissions and precedence.
 
-### 7.1 Đăng ký tường minh
+### 7.1 Explicit registration
 
-Ứng dụng có thể đăng ký rule trực tiếp:
+An application can register rules directly:
 
 ~~~java
 RuleRegistry registry = new RuleRegistry();
@@ -276,11 +276,11 @@ registry.register(new PolicyOwnerRequiredRule());
 registry.register(new DiscountLimitRule());
 ~~~
 
-Cách này đơn giản, dễ kiểm soát và phù hợp với ứng dụng có tập extension cố định.
+This approach is simple, predictable, and fits applications with a fixed extension set.
 
 ### 7.2 Service Provider Interface
 
-Java có thể dùng ServiceLoader để phát hiện provider:
+Java can use `ServiceLoader` to discover providers:
 
 ~~~java
 interface SemanticRuleProvider {
@@ -304,7 +304,7 @@ public final class CompanyRuleProvider
 }
 ~~~
 
-Ứng dụng nạp provider:
+Loading providers in the application:
 
 ~~~java
 ServiceLoader.load(SemanticRuleProvider.class)
@@ -314,11 +314,11 @@ ServiceLoader.load(SemanticRuleProvider.class)
     .forEach(registry::register);
 ~~~
 
-Để ServiceLoader tìm provider theo cách truyền thống, module hoặc JAR cần khai báo provider theo quy ước Java tương ứng. Cần quản lý classpath/module path và phiên bản API rõ ràng.
+For `ServiceLoader` to discover providers conventionally, the module or JAR must declare the provider according to Java conventions. Classpath/module path and API versioning must be managed cleanly.
 
-### 7.3 Cấu hình bật/tắt rule
+### 7.3 Enabling and disabling rules via configuration
 
-Không nên bắt buộc mọi rule đã được nạp đều chạy. Một profile có thể bật các rule cụ thể:
+Loaded rules should not all be forced to run unconditionally. A profile can enable specific rules:
 
 ~~~yaml
 rules:
@@ -330,25 +330,25 @@ rules:
     enabled: false
 ~~~
 
-Định dạng cấu hình chỉ là ví dụ. Hệ thống cần kiểm tra ID tồn tại, kiểu giá trị, quyền cấu hình và cách xử lý rule không được cài đặt.
+This configuration format is illustrative. The system must validate that rule IDs exist, check value types, enforce configuration permissions, and handle unconfigured or missing rules.
 
-## 8. Rule context và ranh giới dữ liệu
+## 8. Rule context and data boundaries
 
-Rule cần dữ liệu để đánh giá, nhưng không nên được cấp quyền truy cập không giới hạn.
+Rules need data to evaluate, yet should not be granted unrestricted access.
 
-Một context có thể chứa:
+A context may contain:
 
-- Semantic model hoặc phần model liên quan.
-- Symbol table đã được phân giải.
+- The semantic model or relevant model slice.
+- The resolved symbol table.
 - Type information.
 - Project profile.
-- Phiên bản schema.
+- Schema version.
 - Source map.
 - Diagnostic configuration.
 - Cancellation token.
-- Dịch vụ đọc metadata được cho phép.
+- Authorized metadata-reading services.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface RuleContext {
@@ -360,41 +360,41 @@ interface RuleContext {
 }
 ~~~
 
-### 8.1 Chỉ cung cấp dữ liệu cần thiết
+### 8.1 Provide only needed data
 
-Một rule kiểm tra owner không cần quyền truy cập database giao dịch hoặc file hệ thống tùy ý. Cung cấp quá nhiều dịch vụ làm tăng rủi ro và khiến rule khó kiểm thử.
+An owner-checking rule needs neither transactional database access nor arbitrary filesystem access. Overexposing services increases risk and makes rules harder to test.
 
-Thiết kế capability nhỏ giúp:
+Narrow capability design helps:
 
-- Giảm quyền của plugin.
-- Dễ mock trong test.
-- Làm rõ dependency.
-- Tạo cache hoặc snapshot ổn định.
-- Tránh rule vô tình thay đổi trạng thái ứng dụng.
+- Minimize plugin privileges.
+- Simplify mocking in tests.
+- Clarify dependencies.
+- Support stable caches or snapshots.
+- Prevent rules from accidentally mutating application state.
 
-### 8.2 Snapshot ngữ nghĩa
+### 8.2 Semantic snapshots
 
-Các rule trong cùng một lần phân tích nên thường đọc cùng một snapshot semantic model. Nếu một rule sửa model trong khi rule khác đang đọc, kết quả có thể phụ thuộc thứ tự chạy.
+Rules running within the same analysis pass should normally read the same immutable semantic model snapshot. If one rule mutates the model while another reads it, outcomes can depend on execution order.
 
-Một lựa chọn an toàn là coi model là immutable trong giai đoạn validation. Nếu cần biến đổi cây, hãy dùng một phase transformation riêng và tạo model mới trước khi chạy các rule tiếp theo.
+A safe choice is treating the model as immutable during validation. If tree transformations are needed, place them in a dedicated transformation phase producing a new model before subsequent rules run.
 
-## 9. Rule thuần và rule có tác dụng phụ
+## 9. Pure rules vs. side-effecting rules
 
-Một rule validation lý tưởng:
+An ideal validation rule:
 
-- Đọc semantic model.
-- Đọc cấu hình.
-- Tạo diagnostics.
-- Không sửa AST.
-- Không ghi file hoặc gọi dịch vụ bên ngoài.
+- Reads the semantic model.
+- Reads configuration.
+- Emits diagnostics.
+- Does not mutate the AST.
+- Does not write files or call external services.
 
-Đây là rule thuần theo nghĩa tác động lên chương trình phân tích được giới hạn. Cùng input và cùng cấu hình nên cho cùng kết quả.
+This is a pure rule in the sense that its effects on the analyzed program are bounded. Identical inputs and configuration should yield identical outputs.
 
-Một số hệ thống có thể cho phép rule gọi dịch vụ ngoài hoặc đọc dữ liệu runtime, nhưng điều đó làm giảm tính xác định và tăng độ phức tạp.
+Some systems permit rules to call external services or read runtime data, though doing so reduces determinism and raises complexity.
 
-### 9.1 Tách validation khỏi hành động
+### 9.1 Separate validation from action
 
-Thay vì để rule tự cập nhật dữ liệu:
+Instead of letting a rule update external data itself:
 
 ~~~text
 rule detects missing approval
@@ -409,30 +409,30 @@ application or user decides
 perform external action
 ~~~
 
-Rule engine nên mô tả vấn đề và đề xuất. Việc thực hiện hành động có tác động nên thuộc một lớp điều phối có quyền riêng.
+The rule engine should report issues and proposals. Executing side-effecting actions belongs to a separate orchestration layer with dedicated permissions.
 
-### 9.2 Không dùng thời gian hoặc random ẩn
+### 9.2 Avoid hidden time or randomness
 
-Nếu rule dựa vào ngày hiện tại, hãy đưa clock hoặc evaluation timestamp vào context. Nếu rule dùng dữ liệu ngoài, hãy cung cấp snapshot hoặc phiên bản dữ liệu. Điều này giúp kết quả có thể tái lập.
+If a rule relies on the current date, pass a clock or evaluation timestamp in the context. If a rule uses external data, supply a data snapshot or version. This ensures results are reproducible.
 
-## 10. Các giai đoạn chạy rule
+## 10. Rule execution phases
 
-Không phải rule nào cũng có thể chạy ngay sau khi parse. Một pipeline thường chia thành các phase:
+Not every rule can run immediately after parsing. A pipeline typically splits into phases:
 
-| Phase | Thông tin đã có | Ví dụ rule |
+| Phase | Available information | Example rule |
 |---|---|---|
-| AST validation | Cấu trúc cây và source range | Cấm block rỗng |
-| Name resolution | Symbol và scope | Cấm tên khai báo trùng |
-| Type checking | Kiểu biểu thức và chữ ký | Yêu cầu Money cùng currency |
-| Domain validation | Mô hình miền đã liên kết | Giới hạn discount |
-| Cross-reference validation | Quan hệ giữa nhiều khai báo | Mọi workflow transition phải có đích |
-| Policy/lint phase | Toàn bộ model và profile | Bắt buộc owner, naming convention |
+| AST validation | Tree structure and source ranges | Forbid empty blocks |
+| Name resolution | Symbols and scopes | Forbid duplicate declared names |
+| Type checking | Expression types and signatures | Require matching currency on `Money` |
+| Domain validation | Linked domain model | Enforce discount limits |
+| Cross-reference validation | Relationships across declarations | Every workflow transition must have a target |
+| Policy/lint phase | Whole model and profile | Require owner, naming conventions |
 
-Mỗi rule nên khai báo phase cần chạy. Nếu một rule cần type information nhưng được chạy trước type checking, nó có thể đưa ra kết quả sai hoặc không đầy đủ.
+Each rule should declare the phase it requires. If a rule needs type information yet runs before type checking, it will produce wrong or incomplete results.
 
-### 10.1 Phase dependency
+### 10.1 Phase dependencies
 
-Có thể định nghĩa dependency:
+Dependencies can be declared as:
 
 ~~~text
 parse
@@ -442,26 +442,26 @@ parse
   -> policy-rules
 ~~~
 
-Một rule trong domain-validation phụ thuộc vào kết quả type-check. Scheduler phải bảo đảm phase trước hoàn tất thành công hoặc cung cấp trạng thái lỗi đủ để rule xử lý.
+A rule in `domain-validation` depends on `type-check` results. The scheduler must ensure preceding phases complete—or expose error states cleanly for rules to handle.
 
-### 10.2 Rule có thể chạy khi model chưa hoàn chỉnh?
+### 10.2 Can a rule run on an incomplete model?
 
-Trong IDE, người dùng thường đang gõ dở. Model có thể chứa node lỗi hoặc symbol chưa phân giải. Rule cần khai báo khả năng xử lý incomplete model.
+In an IDE, users are often mid-edit. The model may contain error nodes or unresolved symbols. Rules must declare how they handle incomplete models.
 
-Có thể:
+Options include:
 
-- Bỏ qua node không đủ thông tin.
-- Tạo diagnostic tạm thời với độ tin cậy thấp.
-- Chỉ chạy khi phase liên quan đã hoàn tất.
-- Chạy trên phần model hợp lệ và bỏ qua vùng lỗi cú pháp.
+- Skipping nodes lacking sufficient info.
+- Emitting tentative low-confidence diagnostics.
+- Running only once prerequisite phases succeed.
+- Running on valid subtrees while skipping syntax-error regions.
 
-Không nên tạo nhiều lỗi thứ cấp gây nhiễu khi nguyên nhân gốc là parser chưa hiểu được cấu trúc.
+Avoid generating noisy secondary errors when the root cause is simply that the parser could not understand a broken construct.
 
-## 11. Thứ tự và dependency giữa các rule
+## 11. Ordering and dependencies between rules
 
-Nếu rule độc lập và chỉ tạo diagnostics, thứ tự thường không ảnh hưởng đến kết quả. Nhưng một số rule có thể cần output của rule khác hoặc cần chạy sau một phase cụ thể.
+If rules are independent and only emit diagnostics, execution order normally does not change outcomes. However, some rules require another rule's output or must run after a specific phase.
 
-Ví dụ:
+Example:
 
 ~~~text
 Rule A: resolve policy references
@@ -469,11 +469,11 @@ Rule B: validate policy ownership
 Rule C: check cross-policy conflicts
 ~~~
 
-Nếu B cần symbol đã resolve, nó phải chạy sau A hoặc sau phase name resolution. C có thể cần kết quả chuẩn hóa của A và B.
+If B needs resolved symbols, it must run after A or after the name resolution phase. C may require normalized results from both A and B.
 
-### 11.1 Khai báo dependency
+### 11.1 Declaring dependencies
 
-Metadata có thể chứa:
+Metadata can specify:
 
 ~~~text
 requires:
@@ -481,62 +481,62 @@ requires:
   - core.type-check
 ~~~
 
-Scheduler dùng dependency để lập thứ tự chạy. Nếu dependency không tồn tại hoặc tạo chu trình không được hỗ trợ, cần báo lỗi cấu hình.
+The scheduler uses dependencies to plan execution order. Missing dependencies or unsupported cycles should raise configuration errors.
 
-### 11.2 Không dùng thứ tự đăng ký làm hợp đồng ngầm
+### 11.2 Never treat registration order as an implicit contract
 
-Nếu rule A cần chạy trước B, hãy khai báo dependency thay vì dựa vào thứ tự plugin được nạp. Thứ tự nạp có thể thay đổi theo classpath, hệ điều hành hoặc cấu hình.
+If rule A must run before rule B, declare that dependency explicitly rather than relying on plugin load order. Load order can shift across classpaths, operating systems, or configurations.
 
 ### 11.3 Topological scheduling
 
-Các rule có dependency dạng DAG có thể được sắp xếp bằng topological sort. Các rule không phụ thuộc nhau có thể chạy cùng một nhóm hoặc song song nếu thỏa điều kiện an toàn.
+Rules with DAG dependencies can be ordered via topological sort. Independent rules can execute in the same batch or concurrently when thread-safety conditions hold.
 
-Nếu dependency graph có chu trình, scheduler cần từ chối, gom thành một phase đặc biệt hoặc dùng semantics lặp được định nghĩa. Không nên lặp rule vô hạn chỉ vì chúng phụ thuộc lẫn nhau.
+If the dependency graph contains a cycle, the scheduler must reject it, group it into a specialized phase, or apply defined iterative semantics. Never loop rules infinitely simply because they depend on each other.
 
-## 12. Chạy song song và tính xác định
+## 12. Parallel execution and determinism
 
-Nhiều rule độc lập có thể chạy song song để giảm thời gian phân tích. Nhưng chỉ nên làm khi:
+Independent rules can run in parallel to reduce analysis latency, provided:
 
-- Rule không sửa shared model.
-- Rule không ghi vào cùng mutable state.
-- Context thread-safe hoặc immutable.
-- Diagnostic collector hỗ trợ concurrent reporting.
-- Dependency đã được đáp ứng.
-- Thứ tự hiển thị kết quả được chuẩn hóa.
+- Rules do not mutate shared models.
+- Rules do not write to shared mutable state.
+- Context is thread-safe or immutable.
+- The diagnostic collector supports concurrent reporting.
+- Dependencies have already been satisfied.
+- Result display ordering is normalized.
 
-### 12.1 Diagnostic order
+### 12.1 Diagnostic ordering
 
-Nếu nhiều rule chạy song song, thứ tự chúng báo lỗi có thể thay đổi giữa các lần chạy. Để kết quả ổn định, collector có thể sắp xếp theo:
+When rules execute concurrently, reporting order can vary between runs. For deterministic output, the collector can sort diagnostics by:
 
-1. URI hoặc file.
+1. URI or file.
 2. Source start offset.
 3. Severity.
 4. Rule ID.
 5. Diagnostic code.
 
-Thứ tự sắp xếp là chính sách hiển thị, không nên làm mất thông tin về thứ tự thực thi nếu thông tin đó có ý nghĩa.
+Display sorting is a presentation policy and should not erase meaningful execution ordering where relevant.
 
 ### 12.2 Cancellation
 
-IDE có thể hủy một lần phân tích cũ khi người dùng tiếp tục gõ. Rule API nên cung cấp cancellation token hoặc cơ chế tương tự. Rule chạy lâu cần kiểm tra cancellation định kỳ và dừng nhanh.
+An IDE may cancel an in-flight analysis pass when the user keeps typing. The rule API should provide a cancellation token or equivalent mechanism. Long-running rules should check cancellation periodically and exit promptly.
 
-### 12.3 Timeout và giới hạn tài nguyên
+### 12.3 Timeouts and resource limits
 
-Plugin có thể chạy chậm hoặc lặp vô hạn. Runtime có thể đặt:
+Plugins may run slowly or enter infinite loops. The runtime can enforce:
 
-- Timeout theo rule.
-- Giới hạn số node được duyệt.
-- Giới hạn số diagnostic.
-- Giới hạn bộ nhớ hoặc kích thước dữ liệu.
-- Hủy toàn bộ lượt phân tích khi vượt ngưỡng.
+- Per-rule timeouts.
+- Maximum visited node counts.
+- Maximum diagnostic counts.
+- Memory or data-size caps.
+- Aborting the entire analysis pass if thresholds are exceeded.
 
-Giới hạn cần được thiết kế sao cho một rule lỗi không làm treo toàn bộ IDE hoặc compiler.
+Limits must be designed so a buggy rule cannot hang the entire IDE or compiler.
 
-## 13. Severity, cấu hình và profile
+## 13. Severity, configuration, and profiles
 
-Một rule có thể có severity mặc định nhưng được thay đổi theo project.
+A rule can have a default severity that projects override.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 rules:
@@ -548,57 +548,57 @@ rules:
     severity: error
 ~~~
 
-### 13.1 Severity khác với tính hợp lệ
+### 13.1 Severity differs from validity
 
-Một rule style có thể tạo warning nhưng không ngăn compile. Một rule correctness có thể tạo error. Tuy nhiên, severity hiển thị không nhất thiết quyết định trực tiếp việc build có thất bại hay không.
+A style rule may emit a warning without blocking compilation. A correctness rule may emit an error. However, display severity does not necessarily directly dictate build failure.
 
-Nên có một chính sách riêng như failOnSeverity hoặc rule category được xem là blocking.
+Maintain a separate policy such as `failOnSeverity` or blocking rule categories.
 
-### 13.2 Profile
+### 13.2 Profiles
 
-Có thể định nghĩa profile:
+Profiles can be defined:
 
-- development: bật nhiều warning và gợi ý.
-- production: bật các rule bắt buộc.
-- regulated: bật kiểm tra audit và governance.
-- legacy: giảm severity cho một số rule cũ trong thời gian chuyển đổi.
+- `development`: enables broad warnings and hints.
+- `production`: enforces mandatory rules.
+- `regulated`: enables audit and governance checks.
+- `legacy`: lowers severity on older rules during migration windows.
 
-Profile cần được phiên bản hóa hoặc lưu cùng kết quả phân tích để biết một chương trình đã được kiểm tra theo bộ quy tắc nào.
+Profiles should be versioned or recorded alongside analysis results so anyone can trace which rule set checked a program.
 
 ### 13.3 Suppression
 
-Đôi khi một rule đúng nhưng không phù hợp với một đoạn cụ thể. DSL có thể hỗ trợ suppression:
+Sometimes a rule is valid in general yet unsuitable for a specific snippet. A DSL can support suppression:
 
 ~~~text
 @suppress("company.naming")
 let legacyCode = ...
 ~~~
 
-Suppression nên:
+Suppression should:
 
-- Chỉ áp dụng cho rule ID cụ thể.
-- Có phạm vi rõ ràng.
-- Có thể yêu cầu lý do.
-- Có thể hết hạn hoặc bị giới hạn.
-- Được ghi nhận trong audit khi cần.
+- Target only specific rule IDs.
+- Have an explicit scope.
+- Optionally require a justification reason.
+- Optionally support expiration or bounds.
+- Be logged for audit when required.
 
-Không nên cho phép một comment chung tắt mọi rule bảo mật hoặc correctness mà không có quyền thích hợp.
+Never allow a blanket comment to silence all security or correctness rules without appropriate authorization.
 
-## 14. Diagnostic từ rule mở rộng
+## 14. Diagnostics from extensible rules
 
-Rule nên dùng cùng một mô hình diagnostic với compiler lõi để IDE, CLI và CI có thể xử lý thống nhất.
+Extensible rules should share the exact same diagnostic model as the core compiler so IDEs, CLIs, and CI pipelines process them uniformly.
 
-Một diagnostic thường gồm:
+A diagnostic typically contains:
 
-- Rule ID và diagnostic code.
+- Rule ID and diagnostic code.
 - Severity.
 - Message.
 - Primary source range.
 - Related information.
-- Tags hoặc metadata.
-- Data cho code action nếu được hỗ trợ.
+- Tags or metadata.
+- Data for code actions if supported.
 
-Ví dụ:
+Example:
 
 ~~~text
 company.policy-owner-required:
@@ -607,90 +607,90 @@ company.policy-owner-required:
   range: policy declaration
 ~~~
 
-### 14.1 Source range
+### 14.1 Source ranges
 
-Rule cần trỏ đến node hoặc token thực tế. Nếu diagnostic nói policy thiếu owner, có thể đánh dấu tên policy hoặc toàn bộ khai báo policy. Cần chọn range giúp người dùng hiểu vị trí cần sửa.
+Rules must point to real nodes or tokens. If a diagnostic reports a policy missing an owner, highlight the policy name or full declaration. Pick ranges that help users pinpoint where to edit.
 
 ### 14.2 Related information
 
-Với rule kiểm tra trùng lặp, related information có thể trỏ đến khai báo khác. Với rule cross-reference, nó có thể trỏ đến cả hai đầu quan hệ.
+For duplicate-checking rules, `relatedInformation` can point to the conflicting declaration. For cross-reference rules, it can point to both ends of the link.
 
 ### 14.3 Diagnostic data
 
-Có thể đính kèm metadata nội bộ như:
+Internal metadata may be attached, such as:
 
-- SymbolId.
+- `SymbolId`.
 - Rule configuration key.
 - Expected type.
 - Candidate names.
 - Node identity.
 
-Không nên nhúng object lớn hoặc dữ liệu nhạy cảm vào diagnostic gửi cho client. Metadata nên nhỏ, có thể serialize và được kiểm soát.
+Avoid embedding huge objects or sensitive data into diagnostics sent to clients. Keep metadata small, serializable, and controlled.
 
-## 15. Rule có thể tạo gợi ý sửa lỗi
+## 15. Rules that provide fix suggestions
 
-Một số rule có thể cung cấp code action nếu biết cách sửa an toàn.
+Some rules can offer code actions when a safe fix is known.
 
-Ví dụ, rule naming phát hiện biến viết sai quy ước:
+For example, a naming rule catches a non-conforming variable:
 
 ~~~text
 let CustomerName = "..."
 ~~~
 
-Nếu quy ước yêu cầu lowerCamelCase, có thể đề xuất:
+If conventions mandate `lowerCamelCase`, it can suggest:
 
 ~~~text
 let customerName = "..."
 ~~~
 
-Tuy nhiên, đổi tên cần cập nhật mọi tham chiếu đã được resolve. Không nên thay chuỗi văn bản toàn file vì có thể sửa nhầm comment hoặc literal.
+However, renaming must update all resolved references. Never run a file-wide string replacement that might corrupt comments or string literals.
 
-### 15.1 Tách phát hiện và tạo action
+### 15.1 Separate detection from action generation
 
-Rule có thể tạo diagnostic cùng metadata cần thiết. Một action provider riêng nhận diagnostic và context rồi tạo text edit.
+A rule can emit a diagnostic carrying necessary metadata. A separate action provider receives the diagnostic and context to construct text edits.
 
-Tách như vậy giúp:
+This separation helps:
 
-- Rule vẫn thuần và dễ kiểm thử.
-- Action chỉ được tính khi người dùng yêu cầu.
-- Có thể dùng nhiều client khác nhau.
-- Có thể kiểm tra edit theo phiên bản tài liệu.
+- Keep rules pure and easy to test.
+- Compute actions lazily only when requested by the user.
+- Reuse across diverse clients.
+- Validate edits against current document versions.
 
-### 15.2 Không phải rule nào cũng có quick fix
+### 15.2 Not every rule has a quick fix
 
-Rule kiểm tra chính sách phê duyệt có thể chỉ báo lỗi. Công cụ không thể tự quyết định người phê duyệt thay người dùng. Một gợi ý tạo trường owner rỗng cũng có thể không giải quyết vấn đề.
+An approval-policy rule might only report an error. Tooling cannot pick an approver on the user's behalf. Inserting an empty `owner` field might not solve the real issue either.
 
-Chỉ tạo quick fix khi công cụ có đủ thông tin và thay đổi không làm sai ý định nghiệp vụ.
+Offer quick fixes only when tooling has sufficient information and edits will not distort business intent.
 
-## 16. Versioning và tương thích API
+## 16. Versioning and API compatibility
 
-Rule plugin phụ thuộc vào API của semantic engine. Nếu compiler thay đổi AST, context hoặc diagnostic model, plugin cũ có thể không còn chạy đúng.
+Rule plugins depend on the semantic engine's API. If the compiler alters the AST, context, or diagnostic model, older plugins may break.
 
-### 16.1 Phiên bản API
+### 16.1 API versions
 
-Nên phân biệt:
+Distinguish between:
 
-- Phiên bản DSL language.
-- Phiên bản semantic model.
-- Phiên bản extension API.
-- Phiên bản của từng rule.
-- Phiên bản cấu hình rule.
+- DSL language version.
+- Semantic model version.
+- Extension API version.
+- Individual rule version.
+- Rule configuration schema version.
 
-Không nên gộp tất cả thành một số phiên bản duy nhất nếu chúng có vòng đời khác nhau.
+Do not collapse all of them into one version number if their lifecycles differ.
 
 ### 16.2 Semantic versioning
 
-Nếu dùng semantic versioning:
+When using semantic versioning:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm API tương thích ngược.
-- PATCH: sửa lỗi không đổi hợp đồng công khai.
+- `MAJOR`: incompatible breaking changes.
+- `MINOR`: backward-compatible API additions.
+- `PATCH`: bug fixes preserving public contracts.
 
-Compiler có thể từ chối plugin khai báo API version không tương thích thay vì cố chạy rồi phát sinh lỗi khó hiểu.
+The compiler should reject plugins declaring incompatible API versions up front rather than attempting to run them and crashing obscurely.
 
 ### 16.3 Capability negotiation
 
-Một plugin có thể khai báo khả năng cần thiết:
+A plugin can declare required capabilities:
 
 ~~~text
 requires:
@@ -699,53 +699,53 @@ requires:
   type-information
 ~~~
 
-Host kiểm tra capability trước khi kích hoạt. Nếu thiếu capability, có thể bỏ qua rule và báo cấu hình, hoặc từ chối khởi động tùy mức độ quan trọng.
+The host checks capabilities before activation. If a capability is missing, it can skip the rule with a configuration notice or refuse startup depending on criticality.
 
 ### 16.4 Deprecation
 
-Khi API sắp bị loại bỏ, nên:
+When deprecating an API:
 
-- Đánh dấu deprecated.
-- Cung cấp API thay thế.
-- Nêu phiên bản dự kiến loại bỏ.
-- Duy trì thời gian chuyển đổi.
-- Cảnh báo plugin đang dùng API cũ.
+- Mark it deprecated.
+- Provide a replacement API.
+- State the planned removal version.
+- Maintain a transition period.
+- Warn plugins still using the old API.
 
-## 17. Cô lập và bảo mật plugin
+## 17. Plugin isolation and security
 
-Rule plugin là mã chạy trong tiến trình hoặc môi trường do compiler quản lý. Nếu plugin không đáng tin cậy, nó có thể đọc file, truy cập mạng, tiêu thụ CPU hoặc làm thay đổi trạng thái ứng dụng.
+Rule plugins are code executing inside a process or environment managed by the compiler. Untrusted plugins could read files, access networks, exhaust CPU, or mutate application state.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ nạp plugin từ nguồn được tin cậy.
-- Xác thực danh tính hoặc chữ ký artifact nếu chính sách yêu cầu.
-- Giới hạn quyền truy cập file và mạng.
-- Cung cấp context theo nguyên tắc quyền tối thiểu.
-- Đặt timeout và giới hạn tài nguyên.
-- Cô lập plugin lỗi để không làm hỏng toàn bộ phiên phân tích.
-- Ghi log provider, phiên bản và lỗi khởi tạo.
+- Load plugins only from trusted sources.
+- Verify artifact identity or signatures if policy mandates.
+- Restrict file and network permissions.
+- Pass contexts following the principle of least privilege.
+- Enforce timeouts and resource limits.
+- Isolate failing plugins so they do not crash the entire analysis session.
+- Log provider identity, version, and initialization errors.
 
-### 17.1 Plugin trong cùng JVM
+### 17.1 Plugins in the same JVM
 
-ClassLoader riêng có thể giúp quản lý dependency và namespace, nhưng không phải sandbox bảo mật hoàn chỉnh. Mã Java trong cùng process thường có thể truy cập nhiều tài nguyên mà process được phép sử dụng.
+Separate `ClassLoader`s help isolate dependencies and namespaces, but do not provide a complete security sandbox. Java code within the same process can often access resources permitted to the process.
 
-Nếu plugin đến từ bên thứ ba và không thể tin cậy, cần cân nhắc process isolation, container hoặc một giao thức RPC có giới hạn.
+If third-party untrusted plugins are supported, consider process isolation, containers, or a constrained RPC protocol.
 
-### 17.2 Không để rule tự sửa semantic model
+### 17.2 Never let rules mutate the semantic model
 
-Một plugin có thể làm sai kết quả của plugin khác nếu được quyền thay đổi AST hoặc symbol table. Model bất biến và output dạng diagnostics giúp giảm rủi ro này.
+One plugin could corrupt another plugin's results if allowed to mutate the AST or symbol table. Immutable models and diagnostic-only outputs mitigate this risk.
 
-Nếu cần transformation, hãy dùng API riêng có phase, contract và validation rõ ràng.
+If transformations are needed, provide a dedicated API with explicit phases, contracts, and validation.
 
-### 17.3 Dữ liệu nhạy cảm
+### 17.3 Sensitive data
 
-Rule có thể đọc tên khách hàng, cấu hình hoặc metadata nội bộ. Chỉ cung cấp dữ liệu cần thiết, tránh log nội dung nhạy cảm và xác định rõ dữ liệu nào được gửi đến dịch vụ ngoài.
+Rules may inspect customer names, settings, or internal metadata. Expose only required data, avoid logging sensitive contents, and strictly control what gets sent to external services.
 
-## 18. Rule theo cấu hình và rule do người dùng định nghĩa
+## 18. Configuration-driven and user-defined rules
 
-Không phải extension nào cũng cần viết Java. Một số DSL cho phép người dùng khai báo thêm rule bằng chính DSL hoặc bằng cấu hình.
+Not every extension must be written in Java. Some DSLs let users declare extra rules in the DSL itself or in configuration files.
 
-Ví dụ:
+Example:
 
 ~~~text
 semantic_rule "discount-limit"
@@ -755,37 +755,37 @@ semantic_rule "discount-limit"
   severity error
 ~~~
 
-Rule này được biên dịch thành một biểu thức kiểm tra trong semantic model.
+This rule compiles into a check expression evaluated against the semantic model.
 
-### 18.1 Lợi ích
+### 18.1 Benefits
 
-- Người dùng nghiệp vụ có thể viết chính sách mà không cần plugin Java.
-- Rule có thể được lưu cùng project.
-- Cấu hình dễ review và version control.
-- Cùng một rule engine có thể đánh giá nhiều rule khai báo.
+- Business users can author policies without writing Java plugins.
+- Rules can live alongside the project.
+- Configuration is easy to review and version-control.
+- One rule engine can evaluate many declarative rules.
 
-### 18.2 Giới hạn
+### 18.2 Limitations
 
-Rule do người dùng viết cần một tập biểu thức được kiểm soát. Không nên cho phép gọi tùy ý mọi method hoặc thực thi mã không giới hạn.
+User-authored rules need a constrained expression set. Never allow arbitrary method calls or unrestricted code execution.
 
-### 18.3 Kiểu hóa rule expression
+### 18.3 Typing rule expressions
 
-Nếu điều kiện yêu cầu Boolean, compiler nên kiểm tra biểu thức có kiểu Boolean phù hợp. Nếu rule trả về nullable Boolean, semantics phải xác định unknown được xử lý thế nào.
+If a condition requires a `Boolean`, the compiler should type-check the expression accordingly. If a rule returns a nullable `Boolean`, semantics must define how `unknown` is handled.
 
-### 18.4 Rule meta-rule
+### 18.4 Meta-rules
 
-Một số hệ thống cần quy tắc kiểm tra chính các rule khác, ví dụ:
+Some systems require rules that validate other rules, for example:
 
-- Rule không được dùng API deprecated.
-- Rule phải có message.
-- Rule phải có owner.
-- Rule không được phụ thuộc vào một rule không tồn tại.
+- Rules must not use deprecated APIs.
+- Rules must define a message.
+- Rules must declare an owner.
+- Rules must not depend on non-existent rules.
 
-Đây là validation của định nghĩa rule, khác với việc áp dụng rule lên chương trình người dùng.
+This is validation of rule definitions themselves, distinct from applying rules to user programs.
 
-## 19. Rule composition và nhóm quy tắc
+## 19. Rule composition and rule groups
 
-Một chính sách có thể gồm nhiều rule:
+A policy can aggregate multiple rules:
 
 ~~~text
 Profile "regulated"
@@ -795,85 +795,85 @@ Profile "regulated"
   override finance.discount-limit severity = error
 ~~~
 
-Composition cần định nghĩa:
+Composition must define:
 
-- Rule group có thể bao gồm group khác không?
-- Include trùng có được loại bỏ không?
-- Hai cấu hình cùng đặt severity thì cái nào thắng?
-- Rule bị disable ở group con có thể được enable ở group cha không?
-- Xung đột cấu hình được báo lỗi hay dùng ưu tiên?
+- Can a rule group include other groups?
+- Are duplicate includes deduplicated?
+- If two settings both configure severity, which wins?
+- Can a rule disabled in a child group be re-enabled in a parent group?
+- Do configuration conflicts produce errors or follow precedence?
 
-### 19.1 Tránh cấu hình khó đoán
+### 19.1 Avoid unpredictable configuration
 
-Một thứ tự ưu tiên có thể là:
+A sample precedence order:
 
-1. Default của rule.
-2. Cấu hình profile.
-3. Cấu hình project.
-4. Override cục bộ được cho phép.
+1. Rule default.
+2. Profile configuration.
+3. Project configuration.
+4. Permitted local overrides.
 
-Đây chỉ là một ví dụ. Thứ tự thực tế cần được công bố và hiển thị để người dùng biết severity cuối cùng đến từ đâu.
+This is just one example. Actual precedence must be documented and inspectable so users see where an effective severity originated.
 
-### 19.2 Rule group và tag
+### 19.2 Rule groups and tags
 
-Tag giúp nhóm rule theo chủ đề như security, performance, style, governance hoặc correctness. Người dùng có thể bật một nhóm mà không phải liệt kê từng rule.
+Tags organize rules by topic such as `security`, `performance`, `style`, `governance`, or `correctness`. Users can enable an entire category without listing every rule ID.
 
-Tag không thay thế ID ổn định. Một rule có thể thuộc nhiều nhóm.
+Tags do not replace stable IDs. A single rule may carry multiple tags.
 
-## 20. Hiệu năng và incremental analysis
+## 20. Performance and incremental analysis
 
-Khi project lớn, chạy mọi rule trên toàn bộ AST sau mỗi lần gõ có thể chậm.
+In large projects, running every rule over the entire AST on every keystroke can be slow.
 
-### 20.1 Phạm vi áp dụng
+### 20.1 Scope of applicability
 
-Rule có thể khai báo phạm vi:
+Rules can declare their scope:
 
-- Node đơn lẻ.
-- Một declaration.
-- Một file.
-- Một module.
-- Toàn project.
+- Single node.
+- Single declaration.
+- Single file.
+- Single module.
+- Whole project.
 
-Ví dụ, rule cấm tên biến ngắn có thể chạy trên từng declaration. Rule kiểm tra hai policy xung đột cần xem toàn project.
+For instance, a rule banning short variable names can run per declaration. A rule checking conflicts between policies needs whole-project visibility.
 
-### 20.2 Dependency của rule với dữ liệu
+### 20.2 Data dependencies of rules
 
-Để incremental analysis, engine cần biết rule phụ thuộc vào phần dữ liệu nào. Nếu một policy đổi, chỉ rule liên quan đến policy hoặc nhóm policy bị ảnh hưởng cần chạy lại.
+For incremental analysis, the engine must know which data slices a rule depends on. When one policy changes, only rules touching that policy or impacted policy group need re-evaluation.
 
-Một rule đọc toàn bộ project configuration có thể bị vô hiệu hóa khi profile thay đổi. Một rule chỉ đọc một declaration có thể được tính lại khi node đó đổi.
+A rule reading the entire project configuration may invalidate when profiles change. A rule reading only one declaration can be recomputed solely when that node changes.
 
-### 20.3 Cache
+### 20.3 Caching
 
-Cache kết quả chỉ an toàn nếu key bao gồm mọi yếu tố ảnh hưởng:
+Result caching is safe only if the cache key includes every influencing factor:
 
-- Nội dung hoặc phiên bản semantic node.
-- Rule ID và version.
-- Cấu hình rule.
+- Semantic node content or version.
+- Rule ID and version.
+- Rule configuration.
 - Profile.
-- Phiên bản schema.
-- Dữ liệu phụ thuộc.
+- Schema version.
+- Dependent data.
 
-Thiếu một yếu tố có thể khiến engine dùng kết quả cũ sau khi semantics đã thay đổi.
+Omitting any factor can cause the engine to serve stale results after semantics changed.
 
-### 20.4 Cancellation và giới hạn
+### 20.4 Cancellation and limits
 
-Rule chạy trên IDE nên hỗ trợ cancellation. Rule chạy trên project lớn cần giới hạn số node, thời gian và diagnostic để tránh ảnh hưởng trải nghiệm.
+Rules running in an IDE should support cancellation. Rules running on large projects need node-count, time, and diagnostic caps to protect responsiveness.
 
-## 21. Kiểm thử rule mở rộng
+## 21. Testing extensible rules
 
-Mỗi rule nên có test độc lập với semantic engine và test tích hợp với registry/scheduler.
+Every rule should have unit tests independent of the semantic engine plus integration tests with the registry and scheduler.
 
-### 21.1 Unit test
+### 21.1 Unit tests
 
-Với PolicyOwnerRequiredRule:
+For `PolicyOwnerRequiredRule`:
 
-- Policy có owner: không có diagnostic.
-- Policy thiếu owner: tạo một diagnostic.
-- Nhiều policy: chỉ báo các policy thiếu owner.
-- Source range trỏ đúng khai báo.
-- Rule dùng severity và ID đúng.
+- Policy with owner: no diagnostic.
+- Policy missing owner: one diagnostic.
+- Multiple policies: only policies lacking owners are flagged.
+- Source range points to the exact declaration.
+- Rule emits the right severity and ID.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -891,120 +891,120 @@ void reportsPolicyWithoutOwner() {
 }
 ~~~
 
-Tên factory và kiểu collector là ví dụ minh họa. Test thật cần dùng fixture của semantic model trong project.
+Factory names and collector types are illustrative. Real tests should use the project's semantic model fixtures.
 
-### 21.2 Registry test
+### 21.2 Registry tests
 
-- Rule ID duy nhất được đăng ký.
-- ID trùng bị từ chối.
-- Provider trả về các rule mong đợi.
-- Plugin API version không tương thích bị từ chối.
-- Rule bị disable không được scheduler gọi.
+- Unique rule IDs register cleanly.
+- Duplicate IDs are rejected.
+- Providers return expected rules.
+- Incompatible plugin API versions are rejected.
+- Disabled rules are not invoked by the scheduler.
 
-### 21.3 Scheduler test
+### 21.3 Scheduler tests
 
-- Dependency được chạy đúng thứ tự.
-- Dependency thiếu tạo lỗi cấu hình.
-- Chu trình rule dependency được phát hiện.
-- Rule độc lập có thể chạy song song khi được phép.
-- Cancellation dừng rule đang chạy.
-- Diagnostic order ổn định.
+- Dependencies execute in proper order.
+- Missing dependencies raise configuration errors.
+- Rule dependency cycles are detected.
+- Independent rules can run concurrently when permitted.
+- Cancellation halts running rules.
+- Diagnostic order is deterministic.
 
-### 21.4 Integration test
+### 21.4 Integration tests
 
-Chạy toàn bộ pipeline trên DSL source:
+Run the full pipeline on DSL source:
 
 1. Parse.
-2. Resolve name và type.
-3. Nạp profile.
-4. Chạy rule mở rộng.
-5. Thu thập diagnostics.
-6. Kiểm tra code, severity và source range.
+2. Resolve names and types.
+3. Load profile.
+4. Execute extensible rules.
+5. Collect diagnostics.
+6. Verify codes, severities, and source ranges.
 
-Test tích hợp xác nhận extension nhận đúng semantic model mà compiler tạo ra.
+Integration tests verify that extensions receive the exact semantic model produced by the compiler.
 
-### 21.5 Compatibility test
+### 21.5 Compatibility tests
 
-Khi nâng phiên bản compiler hoặc extension API, chạy bộ test với plugin đã phát hành để phát hiện thay đổi hợp đồng. Có thể duy trì một bộ sample plugin nhỏ làm kiểm tra tương thích.
+When bumping the compiler or extension API version, run tests against previously released plugins to catch contract breaks. Maintain a small suite of sample plugins as a compatibility check.
 
-## 22. Những sai lầm thường gặp
+## 22. Common mistakes
 
-### Đưa mọi kiểm tra vào plugin
+### Putting every check into plugins
 
-Các quy tắc cốt lõi như phân giải tên hoặc type safety có thể bị bỏ qua nếu chỉ là extension tùy chọn.
+Core guarantees like name resolution or type safety might get skipped if treated as optional extensions.
 
-**Cách khắc phục:** giữ invariant ngôn ngữ trong lõi; dành extension cho chính sách có thể thay đổi.
+**Remedy:** keep language invariants in the core; reserve extensions for configurable policies.
 
-### Không có rule ID ổn định
+### Lacking stable rule IDs
 
-Dùng tên hiển thị làm ID khiến cấu hình và suppression bị hỏng khi đổi wording.
+Using display names as IDs breaks configurations and suppressions whenever wording changes.
 
-**Cách khắc phục:** cấp ID có namespace và quản lý vòng đời.
+**Remedy:** assign namespaced IDs and manage their lifecycle.
 
-### Cho plugin sửa AST tùy ý
+### Letting plugins mutate the AST freely
 
-Thứ tự chạy có thể làm thay đổi kết quả và khiến rule khác đọc model không nhất quán.
+Execution order can alter outcomes and cause other rules to inspect inconsistent models.
 
-**Cách khắc phục:** dùng model bất biến trong validation; transformation cần phase riêng.
+**Remedy:** use immutable models during validation; put transformations in a dedicated phase.
 
-### Dựa vào thứ tự nạp plugin
+### Relying on plugin load order
 
-Thứ tự classpath không phải hợp đồng dependency.
+Classpath ordering is not a dependency contract.
 
-**Cách khắc phục:** khai báo dependency và dùng scheduler.
+**Remedy:** declare explicit dependencies and use a scheduler.
 
-### Cấp quá nhiều quyền cho rule
+### Granting rules excessive permissions
 
-Plugin có thể truy cập file, mạng hoặc dữ liệu không cần thiết.
+Plugins may access unintended files, networks, or data.
 
-**Cách khắc phục:** áp dụng quyền tối thiểu, capability nhỏ và cô lập mã không tin cậy.
+**Remedy:** enforce least privilege, narrow capabilities, and isolate untrusted code.
 
-### Không kiểm soát thời gian chạy
+### Failing to bound execution time
 
-Một rule lặp hoặc duyệt project quá rộng có thể làm treo compiler.
+A looping rule or whole-project scan can hang the compiler.
 
-**Cách khắc phục:** cancellation, timeout và giới hạn tài nguyên.
+**Remedy:** enforce cancellation, timeouts, and resource limits.
 
-### Không phân biệt lỗi rule với lỗi chương trình DSL
+### Confusing rule failures with DSL program errors
 
-Plugin có thể crash hoặc cấu hình sai. Không nên báo lỗi plugin như thể người dùng viết DSL sai.
+A plugin might crash or be misconfigured. Never report plugin failures as if the DSL author wrote invalid code.
 
-**Cách khắc phục:** phân loại infrastructure/plugin failure riêng với semantic diagnostic.
+**Remedy:** separate infrastructure/plugin failures from semantic diagnostics.
 
-### Cấu hình override không rõ ràng
+### Unclear override configuration
 
-Nhiều profile có thể đặt severity khác nhau cho cùng rule.
+Multiple profiles may configure conflicting severities for the same rule.
 
-**Cách khắc phục:** định nghĩa thứ tự ưu tiên, hiển thị giá trị cuối và nguồn cấu hình.
+**Remedy:** define explicit precedence, surface the final value, and show configuration provenance.
 
-### Không kiểm thử tương thích
+### Skipping compatibility tests
 
-Thay đổi AST hoặc context có thể làm plugin cũ hỏng.
+AST or context changes can break older plugins.
 
-**Cách khắc phục:** version API, capability negotiation và compatibility tests.
+**Remedy:** version APIs, negotiate capabilities, and maintain compatibility tests.
 
-## 23. Quy trình thiết kế hệ thống rule có thể mở rộng
+## 23. Process for designing an extensible rule system
 
-Khi xây dựng semantic rule framework cho DSL, có thể đi theo các bước:
+When building a semantic rule framework for a DSL, follow these steps:
 
-1. **Phân loại kiểm tra:** xác định phần nào là invariant lõi, phần nào là chính sách mở rộng.
-2. **Chọn mô hình dữ liệu:** quyết định rule đọc AST, semantic model hay một IR chuyên biệt.
-3. **Thiết kế API:** quy định input, output, context, source range và cancellation.
-4. **Định danh rule:** tạo namespace, ID ổn định, metadata và version.
-5. **Thiết kế registration:** chọn đăng ký tường minh, ServiceLoader hay plugin manifest.
-6. **Thiết kế phase:** xác định rule chạy sau parse, name resolution, type checking hay domain analysis.
-7. **Khai báo dependency:** tạo thứ tự chạy rõ ràng và phát hiện dependency cycle.
-8. **Quản lý cấu hình:** bật/tắt, severity, profile, group và suppression.
-9. **Giới hạn quyền:** chỉ cấp dữ liệu và dịch vụ cần thiết; kiểm soát tài nguyên.
-10. **Chuẩn hóa diagnostics:** dùng cùng mô hình với compiler và IDE.
-11. **Hỗ trợ incremental:** xác định dependency dữ liệu và cache key.
-12. **Kiểm thử:** unit, registry, scheduler, integration và compatibility.
+1. **Classify checks:** separate core invariants from extensible policies.
+2. **Select the data model:** decide whether rules read the AST, semantic model, or a specialized IR.
+3. **Design the API:** specify inputs, outputs, context, source ranges, and cancellation.
+4. **Assign rule identifiers:** establish namespaces, stable IDs, metadata, and versions.
+5. **Design registration:** choose explicit registration, `ServiceLoader`, or plugin manifests.
+6. **Design phases:** specify whether rules run after parsing, name resolution, type checking, or domain analysis.
+7. **Declare dependencies:** establish deterministic ordering and detect dependency cycles.
+8. **Manage configuration:** support toggles, severities, profiles, groups, and suppressions.
+9. **Restrict permissions:** expose only necessary data and services; cap resources.
+10. **Standardize diagnostics:** share the same diagnostic model across compiler and IDE.
+11. **Support incremental analysis:** identify data dependencies and cache keys.
+12. **Test thoroughly:** unit, registry, scheduler, integration, and compatibility tests.
 
-Hãy bắt đầu bằng một API nhỏ. Chỉ thêm dependency graph, plugin isolation hoặc incremental scheduling khi quy mô và nhu cầu thực tế đòi hỏi.
+Start with a small API. Add dependency graphs, plugin isolation, or incremental scheduling only when actual scale and requirements demand them.
 
-## 24. Ví dụ tổng hợp: bộ quy tắc cho DSL chính sách giá
+## 24. Comprehensive example: rule set for a pricing policy DSL
 
-Một tổ chức có profile:
+An organization defines a profile:
 
 ~~~yaml
 profile: pricing-production
@@ -1029,25 +1029,25 @@ rules:
     severity: error
 ~~~
 
-Các rule:
+The rules:
 
-**core.undefined-symbol**
+**`core.undefined-symbol`**
 
-Rule lõi do compiler cung cấp. Nó chạy sau name resolution và không thể bị tắt nếu ngôn ngữ yêu cầu mọi identifier phải được phân giải.
+A core rule provided by the compiler. It runs after name resolution and cannot be disabled if the language requires every identifier to resolve.
 
-**finance.discount-limit**
+**`finance.discount-limit`**
 
-Rule miền kiểm tra discount không vượt maximumPercent. Nó chạy sau type checking để biết literal và đơn vị đã được chuẩn hóa.
+A domain rule verifying discounts do not exceed `maximumPercent`. It runs after type checking so literals and units are already normalized.
 
-**company.policy-owner-required**
+**`company.policy-owner-required`**
 
-Rule governance kiểm tra mỗi policy có owner. Nó chạy trên semantic model của policy.
+A governance rule checking that every policy declares an owner. It runs over the semantic model of policies.
 
-**company.audit-reason-required**
+**`company.audit-reason-required`**
 
-Rule kiểm tra hành động nhạy cảm có lý do audit. Nó có thể phụ thuộc vào kết quả phân loại action của phase trước.
+A rule checking that sensitive actions include an audit reason. It can depend on action classification results from an earlier phase.
 
-Scheduler tạo thứ tự:
+The scheduler produces this ordering:
 
 ~~~text
 parse
@@ -1060,24 +1060,24 @@ parse
   -> diagnostic aggregation
 ~~~
 
-Các rule độc lập ở cùng phase có thể chạy song song nếu context bất biến. Diagnostic được sắp xếp theo source range và rule ID để kết quả ổn định.
+Independent rules in the same phase can run concurrently if the context is immutable. Diagnostics are sorted by source range and rule ID for deterministic output.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-1. Quy tắc ngữ nghĩa lõi khác quy tắc mở rộng như thế nào?
-2. Một semantic rule cần hợp đồng và metadata nào?
-3. Vì sao rule ID cần ổn định và có namespace?
-4. Rule registry có trách nhiệm gì?
-5. ServiceLoader có thể được dùng để đăng ký extension Java như thế nào?
-6. Vì sao rule nên đọc semantic model bất biến?
-7. Rule phase và dependency ảnh hưởng thứ tự chạy ra sao?
-8. Khi nào có thể chạy nhiều rule song song?
-9. Severity, profile và suppression cần được cấu hình như thế nào?
-10. Vì sao plugin cần giới hạn quyền và tài nguyên?
-11. Phân biệt lỗi của plugin với diagnostic của chương trình DSL.
-12. Rule có thể tạo quick fix trong trường hợp nào?
-13. Versioning và capability negotiation giúp tương thích ra sao?
-14. Incremental analysis cần biết những dependency nào của rule?
-15. Cần những nhóm test nào để bảo đảm framework mở rộng hoạt động ổn định?
+1. How do core semantic rules differ from extensible rules?
+2. What contract and metadata does a semantic rule require?
+3. Why should rule IDs be stable and namespaced?
+4. What is the responsibility of a rule registry?
+5. How can `ServiceLoader` be used to register Java extensions?
+6. Why should rules read an immutable semantic model?
+7. How do rule phases and dependencies affect execution order?
+8. When is it safe to run multiple rules in parallel?
+9. How should severity, profiles, and suppressions be configured?
+10. Why do plugins require permission and resource limits?
+11. Distinguish a plugin failure from a DSL program diagnostic.
+12. Under what circumstances can a rule provide a quick fix?
+13. How do versioning and capability negotiation support compatibility?
+14. Which rule dependencies must incremental analysis track?
+15. What test groups are needed to ensure an extension framework works reliably?
 
-Quy tắc có thể mở rộng giúp DSL thích ứng với nhiều miền và chính sách mà không làm lõi ngôn ngữ phình to. Khi API, phase, dependency, quyền truy cập, diagnostic và versioning được định nghĩa rõ, các rule bổ sung có thể hoạt động nhất quán, dễ kiểm thử và dễ quản lý theo từng project.
+Extensible rules allow a DSL to adapt to diverse domains and policies without bloating the language core. When APIs, phases, dependencies, permissions, diagnostics, and versioning are cleanly defined, additional rules operate consistently, remain easy to test, and stay manageable across projects.

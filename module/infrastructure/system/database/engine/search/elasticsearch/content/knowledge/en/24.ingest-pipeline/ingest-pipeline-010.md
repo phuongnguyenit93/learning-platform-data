@@ -1,51 +1,51 @@
-# Vai trò Elastic Agent, Beats, Logstash và ứng dụng khi đưa dữ liệu vào
+# Roles of Elastic Agent, Beats, Logstash, and Applications in Data Ingestion
 
-Một cụm Elasticsearch chỉ tìm kiếm và phân tích được dữ liệu đã được đưa vào đúng cách. Trong hệ thống thực tế, dữ liệu thường đến từ nhiều nguồn: log trên máy chủ, metric của hạ tầng, sự kiện mạng, audit log và sự kiện nghiệp vụ do ứng dụng phát sinh. Mỗi nguồn có định dạng, tốc độ và yêu cầu xử lý khác nhau. Vì vậy, luồng ingest thường gồm nhiều thành phần phối hợp thay vì để mọi nguồn ghi trực tiếp vào Elasticsearch.
+An Elasticsearch cluster can only search and analyze data that has been ingested properly. In real-world systems, data arrives from many sources: server logs, infrastructure metrics, network events, audit logs, and business events emitted by applications. Each source differs in format, velocity, and processing needs. Therefore, an ingestion flow usually involves several collaborating components rather than having every source write straight into Elasticsearch.
 
-Elastic Agent, Beats, Logstash và ứng dụng đảm nhiệm những phần việc khác nhau trong luồng đó. Elastic Agent hoặc Beats thu thập dữ liệu tại nơi phát sinh; Logstash tiếp nhận và xử lý dữ liệu tập trung; ứng dụng phát sự kiện nghiệp vụ mà nó hiểu rõ; còn Elasticsearch tiếp nhận document, chạy ingest pipeline nếu được cấu hình rồi lập chỉ mục. Hiểu ranh giới này giúp chọn đúng thành phần, tránh xử lý trùng lặp và xác định được nơi cần kiểm tra khi dữ liệu bị thiếu.
+Elastic Agent, Beats, Logstash, and applications handle distinct responsibilities in that flow. Elastic Agent or Beats collect data at its origin; Logstash receives and processes data centrally; applications emit business events whose semantics they understand best; and Elasticsearch receives documents, executes configured ingest pipelines, and indexes them. Understanding these boundaries helps choose the right component, avoid duplicate processing, and pinpoint where to investigate when data goes missing.
 
-## 1. Nhìn luồng ingest như một chuỗi trách nhiệm
+## 1. Viewing the ingest flow as a chain of responsibility
 
-Một luồng phổ biến có thể được mô tả như sau:
+A common flow can be depicted as follows:
 
 ```mermaid
 flowchart LR
-    S[Máy chủ, container, dịch vụ và ứng dụng] --> A[Elastic Agent hoặc Beats]
-    S --> APP[Ứng dụng phát sự kiện nghiệp vụ]
-    A -->|Gửi trực tiếp| ES[Elasticsearch]
-    A -->|Gửi qua mạng| L[Logstash]
-    APP -->|Bulk API hoặc client| ES
-    APP -->|Gửi sự kiện| L
+    S[Servers, containers, services, and applications] --> A[Elastic Agent or Beats]
+    S --> APP[Application emitting business events]
+    A -->|Send directly| ES[Elasticsearch]
+    A -->|Send over network| L[Logstash]
+    APP -->|Bulk API or client| ES
+    APP -->|Send events| L
     L --> ES
     ES --> P[Ingest pipeline]
-    P --> I[Data stream hoặc index]
+    P --> I[Data stream or index]
 ```
 
-Sơ đồ trên thể hiện các lựa chọn thường gặp, không phải mọi hệ thống đều cần tất cả thành phần. Một Agent có thể gửi thẳng đến Elasticsearch khi việc thu thập và xử lý tại Elasticsearch đã đáp ứng yêu cầu. Một hệ thống khác có thể đặt Logstash ở giữa để chuẩn hóa nhiều nguồn, định tuyến sang nhiều đích hoặc hấp thụ lưu lượng trước khi ghi. Ứng dụng cũng có thể gửi sự kiện trực tiếp bằng Elasticsearch client hoặc thông qua một tầng trung gian.
+This diagram illustrates common choices; not every system requires every component. An Agent can send directly to Elasticsearch when collection and Elasticsearch-side processing meet requirements. Another system might place Logstash in the middle to normalize heterogeneous sources, route to multiple destinations, or buffer traffic before writes. Applications can also send events directly using an Elasticsearch client or through an intermediate tier.
 
-Nên phân biệt bốn công việc:
+Distinguish four responsibilities:
 
-| Công việc | Câu hỏi cần trả lời | Thành phần thường đảm nhiệm |
+| Responsibility | Question to answer | Typical component |
 |---|---|---|
-| Thu thập | Dữ liệu nằm ở file, journal, hệ điều hành hay endpoint nào? | Elastic Agent, Beats, ứng dụng |
-| Vận chuyển và đệm | Làm sao chuyển dữ liệu ổn định qua mạng, xử lý khi đích chậm? | Agent/Beats, Logstash, message broker hoặc hàng đợi của ứng dụng |
-| Biến đổi và định tuyến | Cần parse, chuẩn hóa, làm giàu hoặc phân luồng dữ liệu ra sao? | Logstash và Elasticsearch ingest pipeline; một phần có thể thực hiện ở Agent/Beats hoặc ứng dụng |
-| Lập chỉ mục | Lưu document vào data stream/index nào và áp dụng mapping nào? | Elasticsearch |
+| Collection | Where does the data live: files, journal, OS, or endpoints? | Elastic Agent, Beats, applications |
+| Transport and buffering | How to deliver data reliably over the network and handle slow destinations? | Agent/Beats, Logstash, message brokers, or application queues |
+| Transformation and routing | How should data be parsed, normalized, enriched, or routed? | Logstash and Elasticsearch ingest pipelines; some parts in Agent/Beats or applications |
+| Indexing | Which data stream/index stores the document and which mapping applies? | Elasticsearch |
 
-Không có quy tắc bắt buộc mọi dữ liệu phải đi qua Logstash. Chọn số tầng vừa đủ với yêu cầu về độ phức tạp, lưu lượng, khả năng vận hành và độ tin cậy.
+There is no mandatory rule that all data must pass through Logstash. Choose just enough layers to satisfy complexity, throughput, operational, and reliability requirements.
 
-## 2. Elastic Agent: một agent thống nhất để thu thập dữ liệu
+## 2. Elastic Agent: a unified agent for data collection
 
-Elastic Agent là tiến trình agent thống nhất của Elastic, có thể thu thập nhiều loại telemetry như log, metric và dữ liệu bảo mật thông qua các integration. Thay vì cài và quản lý nhiều tiến trình riêng cho từng loại dữ liệu, quản trị viên có thể dùng một Agent trên máy chủ rồi cấu hình những integration cần thiết.
+Elastic Agent is Elastic's unified agent process capable of collecting multiple telemetry types such as logs, metrics, and security data through integrations. Instead of installing and managing separate processes per data type, administrators can deploy one Agent per host and configure the needed integrations.
 
-Elastic Agent thường được quản lý tập trung bằng Fleet trong Kibana. Fleet phân phối policy, cấu hình integration và output đến các Agent đã enroll. Fleet Server là thành phần điều phối việc quản lý và giao tiếp điều khiển với Agent; nó không phải là Logstash và cũng không phải nơi mặc định xử lý toàn bộ event trước khi chúng đến Elasticsearch.
+Elastic Agent is commonly managed centrally via Fleet in Kibana. Fleet distributes policies, integration configurations, and outputs to enrolled Agents. Fleet Server coordinates management and control communication with Agents; it is not Logstash and is not a default hub processing every event before reaching Elasticsearch.
 
-Có hai cách triển khai chính:
+There are two main deployment modes:
 
-- **Fleet-managed:** Agent enroll vào Fleet và nhận policy từ Kibana/Fleet Server. Cách này thuận tiện khi có nhiều máy chủ, cần thay đổi cấu hình tập trung và theo dõi trạng thái Agent.
-- **Standalone:** cấu hình Agent trực tiếp trong file cấu hình trên máy. Cách này phù hợp với môi trường nhỏ, môi trường cần quản lý cấu hình bằng công cụ triển khai riêng hoặc nơi không dùng Fleet.
+- **Fleet-managed:** Agents enroll into Fleet and receive policies from Kibana/Fleet Server. This is convenient when managing many hosts, needing centralized config changes, and monitoring Agent status.
+- **Standalone:** Agents are configured directly via local configuration files on the host. This suits small environments, setups managed by custom deployment tools, or environments without Fleet.
 
-Output xác định Agent gửi dữ liệu đến đâu. Trong các mô hình phổ biến, output có thể trỏ đến Elasticsearch hoặc Logstash. Với Fleet-managed Agent, output được cấu hình trong phần quản lý Fleet; với standalone Agent, cấu hình được khai báo trong file cấu hình của Agent. Ví dụ cấu hình standalone tối giản để gửi đến Logstash:
+The output determines where the Agent sends data. In common topologies, outputs can point to Elasticsearch or Logstash. For Fleet-managed Agents, outputs are configured in Fleet management; for standalone Agents, outputs are declared in the Agent's config file. Example minimal standalone configuration sending to Logstash:
 
 ```yaml
 outputs:
@@ -54,26 +54,26 @@ outputs:
     hosts: ["logstash.internal:5044"]
 ```
 
-Đây là ví dụ minh họa phần output; cấu hình triển khai thực tế còn phụ thuộc integration, xác thực, TLS và phiên bản Elastic Agent đang dùng.
+This example illustrates the output section; real production configs also depend on integrations, authentication, TLS, and the Elastic Agent version in use.
 
-Elastic Agent phù hợp khi cần một cách triển khai thống nhất cho nhiều loại dữ liệu, policy tập trung và tích hợp được đóng gói sẵn. Cần kiểm tra từng integration để biết dữ liệu được parse ở Agent, được chuyển qua Logstash hay dựa vào ingest pipeline được cài trong Elasticsearch.
+Elastic Agent fits well when you need unified deployment across data types, centralized policies, and pre-packaged integrations. Inspect each integration to see whether data is parsed in the Agent, routed through Logstash, or relies on ingest pipelines installed in Elasticsearch.
 
-## 3. Beats: các shipper chuyên biệt, gọn nhẹ
+## 3. Beats: lightweight specialized shippers
 
-Beats là tập hợp các shipper nhẹ, mỗi Beat tập trung vào một nhóm dữ liệu. Các Beat thường được triển khai gần nguồn dữ liệu để đọc file, thu thập metric hoặc theo dõi sự kiện rồi gửi đến Elasticsearch hay Logstash.
+Beats is a family of lightweight shippers, each focused on a specific class of data. Beats are typically deployed close to data sources to tail files, collect metrics, or monitor events and ship them to Elasticsearch or Logstash.
 
-Một số Beats thường gặp:
+Common Beats include:
 
-| Beat | Dữ liệu chính | Ví dụ sử dụng |
+| Beat | Primary data | Example usage |
 |---|---|---|
-| Filebeat | Log từ file và các nguồn log được hỗ trợ | Đọc log Nginx, ứng dụng Java hoặc log container |
-| Metricbeat | Metric hệ điều hành và dịch vụ | CPU, memory, filesystem, metric của máy chủ hoặc database |
-| Packetbeat | Lưu lượng và giao dịch mạng được hỗ trợ | Quan sát giao tiếp giữa các dịch vụ |
-| Winlogbeat | Windows Event Log | Thu thập sự kiện hệ điều hành Windows |
-| Auditbeat | Dữ liệu audit và hoạt động hệ thống | Theo dõi thay đổi file hoặc hoạt động người dùng theo cấu hình |
-| Heartbeat | Kiểm tra tính sẵn sàng của endpoint | Theo dõi HTTP, TCP hoặc ICMP endpoint |
+| Filebeat | Logs from files and supported log sources | Reading Nginx logs, Java app logs, or container logs |
+| Metricbeat | OS and service metrics | CPU, memory, filesystem, server or database metrics |
+| Packetbeat | Supported network traffic and transactions | Observing communication between services |
+| Winlogbeat | Windows Event Logs | Collecting Windows operating system events |
+| Auditbeat | Audit data and system activity | Monitoring file changes or user activity per config |
+| Heartbeat | Endpoint availability checks | Monitoring HTTP, TCP, or ICMP endpoints |
 
-Ví dụ Filebeat đọc log từ một thư mục và gửi về Logstash:
+Example Filebeat reading logs from a directory and sending to Logstash:
 
 ```yaml
 filebeat.inputs:
@@ -86,19 +86,19 @@ output.logstash:
   hosts: ["logstash.internal:5044"]
 ```
 
-Khi gửi trực tiếp đến Elasticsearch, cấu hình output sẽ dùng `output.elasticsearch` thay cho `output.logstash`. Filebeat cũng có processor để xử lý một số trường ngay tại nguồn. Một số module của Beats cung cấp cấu hình thu thập và pipeline liên quan, giúp giảm công việc parse thủ công; cần triển khai đúng các thành phần setup tương ứng để pipeline tồn tại trong Elasticsearch.
+When sending directly to Elasticsearch, the output configuration uses `output.elasticsearch` instead of `output.logstash`. Filebeat also offers processors to transform certain fields right at the source. Some Beats modules provide collection configs and associated pipelines, reducing manual parsing work; deploy the corresponding setup assets so the pipelines exist in Elasticsearch.
 
-Elastic Agent và Beats có phần chức năng giao nhau. Với triển khai mới cần quản lý tập trung nhiều integration, nên đánh giá Elastic Agent trước. Beats vẫn hữu ích khi hệ thống hiện tại đã vận hành ổn định với cấu hình Beats, cần một shipper chuyên biệt hoặc đang phụ thuộc vào module và quy trình có sẵn. Tránh bật hai agent cùng thu thập một nguồn nếu chưa có chủ đích, vì điều đó có thể tạo event trùng lặp và làm tăng chi phí lưu trữ.
+Elastic Agent and Beats overlap in functionality. For new deployments requiring centralized management of multiple integrations, evaluate Elastic Agent first. Beats remains useful when existing systems run steadily on Beats configs, require a specialized shipper, or depend on existing modules and workflows. Avoid running two agents collecting from the same source unintentionally, as that creates duplicate events and increases storage costs.
 
-## 4. Logstash: tầng xử lý và định tuyến tập trung
+## 4. Logstash: centralized processing and routing tier
 
-Logstash là data processing pipeline phía máy chủ. Một pipeline Logstash có ba phần chính:
+Logstash is a server-side data processing pipeline. A Logstash pipeline has three main sections:
 
-- **Input:** nhận dữ liệu từ Beats, TCP, HTTP, Kafka, file hoặc plugin nguồn khác.
-- **Filter:** parse, đổi kiểu dữ liệu, chuẩn hóa timestamp, làm giàu và loại bỏ trường không cần thiết.
-- **Output:** gửi dữ liệu đến Elasticsearch, message broker, object storage hoặc đích được plugin hỗ trợ.
+- **Input:** receives data from Beats, TCP, HTTP, Kafka, files, or other input plugins.
+- **Filter:** parses, casts types, normalizes timestamps, enriches, and removes unnecessary fields.
+- **Output:** sends data to Elasticsearch, message brokers, object storage, or other plugin-supported destinations.
 
-Ví dụ dưới đây nhận event từ Beats, chuẩn hóa một trường thời gian và gửi đến Elasticsearch thông qua ingest pipeline tên `orders-normalize`:
+The example below receives events from Beats, normalizes a timestamp field, and sends to Elasticsearch through an ingest pipeline named `orders-normalize`:
 
 ```ruby
 input {
@@ -128,23 +128,23 @@ output {
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc input/filter/output. Trong môi trường thật, cần cấu hình xác thực, CA/TLS, quy tắc index hoặc data stream và xử lý lỗi phù hợp. Tên pipeline ở output phải tồn tại trong Elasticsearch; nếu không, thao tác ghi có thể thất bại.
+This example only illustrates input/filter/output structure. Real environments must configure authentication, CA/TLS, index or data stream policies, and proper error handling. The pipeline name in the output must exist in Elasticsearch; otherwise, write operations can fail.
 
-Logstash hữu ích khi cần một hoặc nhiều khả năng sau:
+Logstash is helpful when you need one or more of the following capabilities:
 
-- Kết hợp dữ liệu từ nhiều giao thức hoặc nhiều nguồn khác nhau.
-- Dùng filter phong phú để parse log không đồng nhất, làm giàu dữ liệu hoặc chuẩn hóa trước khi ghi.
-- Định tuyến event theo điều kiện đến nhiều index, data stream hoặc hệ thống đích.
-- Đặt một tầng trung gian để tách nhịp phát dữ liệu của producer khỏi nhịp tiếp nhận của Elasticsearch.
-- Quản lý pipeline tập trung và mở rộng năng lực xử lý độc lập với cụm Elasticsearch.
+- Combining data from multiple protocols or heterogeneous sources.
+- Using rich filters to parse varied logs, enrich data, or normalize prior to writing.
+- Routing events conditionally to multiple indices, data streams, or destination systems.
+- Placing a middle tier to decouple producer emission rates from Elasticsearch ingestion rates.
+- Managing pipelines centrally and scaling processing capacity independently of the Elasticsearch cluster.
 
-Logstash có chi phí vận hành riêng: cần cấp tài nguyên JVM, theo dõi plugin, quản lý cấu hình và giám sát hàng đợi. Persistent Queue có thể lưu event xuống đĩa để tăng khả năng chịu lỗi khi Logstash hoặc đích tạm thời gián đoạn. Dead Letter Queue (DLQ) có thể giữ một số event không xử lý được theo các điều kiện được hỗ trợ, nhưng không thay thế việc giám sát lỗi và thiết kế retry.
+Logstash carries its own operational overhead: JVM resource allocation, plugin management, configuration management, and queue monitoring. Persistent Queues can buffer events on disk to improve fault tolerance during brief Logstash or destination outages. Dead Letter Queues (DLQs) can retain certain unprocessable events under supported conditions, though they do not replace error monitoring and retry design.
 
-## 5. Ứng dụng: phát sự kiện nghiệp vụ bằng ngữ nghĩa mà ứng dụng hiểu
+## 5. Applications: emitting business events with domain semantics
 
-Ứng dụng thường là nguồn dữ liệu tốt nhất cho những sự kiện chỉ nó mới hiểu rõ, chẳng hạn `order.created`, `payment.failed`, `shipment.dispatched` hoặc `user.signed_in`. Ứng dụng biết sự kiện xảy ra khi nào, thực thể nào liên quan và các thuộc tính nghiệp vụ có ý nghĩa gì. Nó có thể gửi event bằng Elasticsearch client hoặc REST API.
+Applications are usually the best data source for events only they fully understand, such as `order.created`, `payment.failed`, `shipment.dispatched`, or `user.signed_in`. An application knows when an event occurred, which entities are involved, and what business attributes mean. It can send events using an Elasticsearch client or the REST API.
 
-Với lưu lượng thấp, một request index có thể đủ. Với lưu lượng lớn, nên dùng Bulk API để gửi nhiều document trong một request, giảm overhead mạng và tăng hiệu quả. Ví dụ gửi một event vào data stream đã được tạo sẵn:
+For low volume, single-document index requests may suffice. For high volume, use the Bulk API to send multiple documents per request, reducing network overhead and improving efficiency. Example writing an event to a pre-created data stream:
 
 ```http
 POST /logs-orders-prod/_bulk
@@ -152,26 +152,26 @@ POST /logs-orders-prod/_bulk
 { "@timestamp": "2026-11-29T10:00:00Z", "service": { "name": "orders-api" }, "event": { "dataset": "orders.api" }, "message": "Order accepted", "order": { "id": "ord-7842" } }
 ```
 
-Data stream cần có index template phù hợp và trường `@timestamp` kiểu `date`. Khi ghi vào data stream, Bulk API dùng action `create`. Với index thông thường, có thể dùng các action phù hợp với yêu cầu ghi và cập nhật document.
+Data streams require a matching index template and a `date`-mapped `@timestamp` field. When writing to a data stream, the Bulk API uses the `create` action. For regular indices, use actions matching your document write and update requirements.
 
-Ứng dụng cần xử lý kết quả Bulk theo từng item. Một request Bulk có thể thành công ở cấp HTTP nhưng một số item bên trong vẫn thất bại. Khi gặp lỗi tạm thời như quá tải hoặc bị từ chối, ứng dụng nên retry có giới hạn và backoff; lỗi mapping hoặc dữ liệu sai cần được ghi nhận để sửa dữ liệu hoặc schema, không retry vô hạn. Nếu yêu cầu không được mất event khi Elasticsearch ngừng hoạt động, hãy cân nhắc transactional outbox, message broker hoặc hàng đợi bền vững thay vì chỉ giữ event trong bộ nhớ của tiến trình ứng dụng.
+Applications must inspect Bulk results per item. A Bulk request can succeed at the HTTP level while individual items inside fail. For transient errors like overload or rejections, applications should perform bounded retries with backoff; mapping errors or invalid data must be captured to fix the data or schema rather than retried endlessly. If events must not be lost during Elasticsearch outages, consider a transactional outbox, message broker, or durable queue instead of holding events only in application process memory.
 
-Không nên để mỗi request nghiệp vụ của người dùng phải chờ một lần ghi Elasticsearch nếu độ trễ của thao tác tìm kiếm không phải điều kiện bắt buộc để hoàn tất nghiệp vụ. Một mô hình bất đồng bộ thường giúp ứng dụng ít phụ thuộc hơn vào trạng thái tức thời của cụm tìm kiếm.
+Avoid making every user-facing business request wait on an Elasticsearch write if search latency is not required to complete the business operation. An asynchronous model generally keeps applications more resilient to the instantaneous state of the search cluster.
 
-## 6. Phân chia xử lý giữa Agent/Beats, Logstash và ingest pipeline
+## 6. Dividing processing across Agent/Beats, Logstash, and ingest pipelines
 
-Elasticsearch ingest pipeline chạy trong quá trình ingest document, trước khi document được lập chỉ mục. Pipeline gồm các processor như `set`, `rename`, `remove`, `date`, `grok`, `geoip` và nhiều processor khác. Pipeline phù hợp cho bước chuẩn hóa gần nơi lưu trữ, đặc biệt khi nhiều producer cần dùng chung một quy tắc.
+Elasticsearch ingest pipelines run while ingesting documents, before indexing. Pipelines consist of processors such as `set`, `rename`, `remove`, `date`, `grok`, `geoip`, and many others. Pipelines fit final normalization near storage, especially when multiple producers need to share a single rule set.
 
-Có thể phân chia trách nhiệm theo hướng sau:
+Responsibilities can be divided as follows:
 
-| Nơi xử lý | Nên đặt ở đây | Tránh đặt ở đây khi |
+| Processing tier | Place here | Avoid placing here when |
 |---|---|---|
-| Elastic Agent/Beats | Thu thập, lọc đơn giản, gắn metadata tại nguồn và xử lý định dạng phổ biến | Logic biến đổi phức tạp cần dùng chung cho nhiều producer hoặc phải quản lý tập trung ở nhiều hệ thống |
-| Logstash | Parse phức tạp, kết hợp nguồn, enrichment, điều kiện định tuyến và chuyển đổi giao thức | Chỉ cần một vài bước chuẩn hóa đơn giản mà ingest pipeline đã đáp ứng |
-| Elasticsearch ingest pipeline | Chuẩn hóa cuối, parse trường dùng chung, thêm metadata ingest và bảo đảm quy tắc trước khi lập chỉ mục | Cần điều phối luồng nhiều đích hoặc xử lý phụ thuộc dịch vụ ngoài theo cách mà processor không hỗ trợ |
-| Ứng dụng | Tạo sự kiện nghiệp vụ, xác định ý nghĩa trường và kiểm tra quy tắc nghiệp vụ | Muốn dùng ứng dụng làm bộ thu thập log/metric tổng quát cho toàn bộ hạ tầng |
+| Elastic Agent/Beats | Collection, simple filtering, source metadata tagging, and common format parsing | Complex transformation logic shared across many producers or managed centrally across systems |
+| Logstash | Complex parsing, multi-source merging, enrichment, conditional routing, and protocol conversion | Only a few simple normalization steps are needed that ingest pipelines already handle |
+| Elasticsearch ingest pipeline | Final normalization, shared field parsing, ingest metadata tagging, and pre-index rule enforcement | Orchestrating multi-destination flows or calling external services unsupported by processors |
+| Application | Emitting business events, defining field semantics, and validating business rules | Trying to turn the application into a generic infrastructure log/metric collector |
 
-Ví dụ tạo pipeline chuẩn hóa event:
+Example creating an event normalization pipeline:
 
 ```http
 PUT _ingest/pipeline/orders-normalize
@@ -203,7 +203,7 @@ PUT _ingest/pipeline/orders-normalize
 }
 ```
 
-Trước khi áp dụng pipeline cho dữ liệu thật, hãy mô phỏng bằng API `_simulate`:
+Before applying the pipeline to real data, simulate it using `_simulate`:
 
 ```http
 POST _ingest/pipeline/orders-normalize/_simulate
@@ -221,9 +221,9 @@ POST _ingest/pipeline/orders-normalize/_simulate
 }
 ```
 
-Pipeline có thể được chọn theo từng request bằng tham số `pipeline`, được đặt làm `index.default_pipeline` trong index settings hoặc được cấu hình trong output của Logstash. `index.default_pipeline` được dùng khi request không chỉ định pipeline khác. Nếu index có `index.final_pipeline`, final pipeline tiếp tục chạy sau pipeline được chọn cho request. Vì vậy, khi điều tra một document bị biến đổi, cần kiểm tra cả pipeline ở request, default pipeline và final pipeline.
+Pipelines can be selected per request via the `pipeline` parameter, set as `index.default_pipeline` in index settings, or configured in Logstash's output. `index.default_pipeline` runs when the request does not specify another pipeline. If the index defines `index.final_pipeline`, the final pipeline runs after the pipeline selected for the request. Therefore, when investigating how a document was transformed, check request-level pipelines, default pipelines, and final pipelines.
 
-Có thể gắn pipeline mặc định cho một nhóm index thông qua index template:
+You can attach a default pipeline to a group of indices via an index template:
 
 ```http
 PUT _index_template/orders-logs-template
@@ -243,51 +243,50 @@ PUT _index_template/orders-logs-template
 }
 ```
 
-Template trên minh họa cách gắn pipeline mặc định cho data stream khớp pattern. Trong hệ thống thật, hãy bổ sung mapping cho các trường nghiệp vụ, kiểm tra thứ tự ưu tiên giữa những template có pattern giao nhau và bảo đảm pipeline được tạo trước khi producer gửi dữ liệu.
+This template illustrates attaching a default pipeline to matching data streams. In real systems, add mappings for business fields, check template precedence across overlapping patterns, and ensure pipelines exist before producers send data.
 
-Điểm quan trọng là tránh parse cùng một trường ở nhiều tầng. Ví dụ, nếu Filebeat đã biến chuỗi thời gian thành `@timestamp`, Logstash và ingest pipeline không nên tiếp tục diễn giải lại trường đó nếu không có yêu cầu rõ ràng. Mỗi bước biến đổi nên có chủ sở hữu, đầu vào và đầu ra xác định để dễ kiểm thử và truy vết.
+Crucially, avoid parsing the same field across multiple tiers. For instance, if Filebeat has already turned a time string into `@timestamp`, Logstash and ingest pipelines should not reinterpret that field again unless explicitly required. Every transformation step should have a clear owner, defined inputs, and defined outputs for easy testing and tracing.
 
-## 7. Chọn thành phần theo tình huống
+## 7. Choosing components by scenario
 
-| Tình huống | Cách triển khai nên cân nhắc | Lý do |
+| Scenario | Deployment approach to consider | Reason |
 |---|---|---|
-| Thu thập log, metric và dữ liệu bảo mật trên nhiều máy chủ, cần policy tập trung | Elastic Agent + Fleet | Một agent và cơ chế quản lý tập trung cho nhiều integration |
-| Hệ thống đang dùng Filebeat/Metricbeat ổn định | Tiếp tục Beats hoặc lập kế hoạch chuyển đổi có kiểm soát | Tránh thay đổi đồng loạt khi cấu hình hiện tại vẫn đáp ứng yêu cầu |
-| Log có nhiều định dạng, cần parse và định tuyến theo điều kiện | Beats/Agent → Logstash → Elasticsearch | Logstash cung cấp filter và output linh hoạt |
-| Ứng dụng phát domain event có schema rõ ràng, lưu lượng vừa phải | Ứng dụng → Elasticsearch Bulk API → ingest pipeline | Ít tầng, ứng dụng kiểm soát ngữ nghĩa event |
-| Event cần được đệm bền vững, nhiều consumer hoặc nhiều đích | Ứng dụng/Agent → message broker → Logstash hoặc consumer → Elasticsearch | Tách producer và consumer, cho phép xử lý lại và mở rộng độc lập |
-| Chỉ cần chuẩn hóa vài trường trước khi lập chỉ mục | Producer → Elasticsearch ingest pipeline | Giữ logic chuẩn hóa dùng chung ở nơi lập chỉ mục |
+| Collecting logs, metrics, and security data across many hosts with centralized policies | Elastic Agent + Fleet | Single agent and centralized management across integrations |
+| Systems running steadily on Filebeat/Metricbeat | Keep Beats or plan a controlled migration | Avoid sweeping changes when current configs already meet requirements |
+| Logs in diverse formats needing parsing and conditional routing | Beats/Agent → Logstash → Elasticsearch | Logstash provides flexible filters and outputs |
+| Application emitting well-defined domain events at moderate volume | Application → Elasticsearch Bulk API → ingest pipeline | Fewer tiers, application controls event semantics |
+| Events needing durable buffering, multiple consumers, or multiple destinations | Application/Agent → message broker → Logstash or consumer → Elasticsearch | Decouples producers and consumers, enabling replay and independent scaling |
+| Only normalizing a few fields before indexing | Producer → Elasticsearch ingest pipeline | Keeps shared normalization logic right at indexing |
 
-Một số kiến trúc mẫu:
+Example architectures:
 
-**Thu thập telemetry máy chủ:** Elastic Agent được Fleet quản lý, đọc log và metric theo integration, sau đó gửi thẳng đến Elasticsearch. Ingest pipeline của integration hoặc pipeline do hệ thống cấu hình chuẩn hóa event trước khi ghi vào data stream.
+**Host telemetry collection:** Elastic Agent managed by Fleet reads logs and metrics via integrations and ships directly to Elasticsearch. Integration ingest pipelines or custom pipelines normalize events before writing to data streams.
 
-**Xử lý log tập trung:** Filebeat hoặc Elastic Agent đọc log trên máy chủ và gửi đến Logstash. Logstash parse định dạng riêng, gắn metadata môi trường, định tuyến theo dịch vụ rồi gửi đến Elasticsearch. Ingest pipeline đảm nhiệm những bước chuẩn hóa cuối dùng chung.
+**Centralized log processing:** Filebeat or Elastic Agent reads logs on hosts and sends them to Logstash. Logstash parses custom formats, tags environment metadata, routes by service, and forwards to Elasticsearch. Ingest pipelines handle final shared normalization steps.
 
-**Sự kiện nghiệp vụ:** ứng dụng phát event có schema ổn định. Với yêu cầu đơn giản, ứng dụng dùng Bulk API để gửi vào data stream. Khi cần đệm, phát lại hoặc phân phối cho nhiều hệ thống, ứng dụng ghi vào broker; một consumer hoặc Logstash chuyển event sang Elasticsearch.
+**Business events:** Applications emit schema-stable events. For simple needs, the application uses the Bulk API to write directly to a data stream. When buffering, replay, or fan-out to multiple systems is required, the application writes to a broker; a consumer or Logstash forwards events to Elasticsearch.
 
-## 8. Độ tin cậy, bảo mật và khả năng quan sát
+## 8. Reliability, security, and observability
 
-Một pipeline ingest cần được thiết kế cho cả lúc hệ thống bình thường lẫn lúc một thành phần bị chậm hoặc mất kết nối.
+An ingest pipeline architecture must be designed for both normal operation and periods when a component slows down or loses connectivity.
 
-- **Xử lý retry có giới hạn:** lỗi mạng và phản hồi quá tải có thể tạm thời. Dùng backoff, giới hạn số lần retry và theo dõi số event bị loại bỏ. Với Bulk API, kiểm tra lỗi từng item thay vì chỉ nhìn mã HTTP của request.
-- **Chọn nơi đệm phù hợp:** Agent/Beats, Logstash Persistent Queue hoặc message broker có thể giúp hấp thụ gián đoạn tùy kiến trúc và cấu hình. Không giả định hàng đợi trong bộ nhớ bảo đảm dữ liệu không mất khi tiến trình hoặc máy chủ dừng đột ngột.
-- **Kiểm soát trùng lặp:** retry có thể khiến cùng một event được gửi nhiều lần. Xác định yêu cầu idempotency, khóa sự kiện và cách xử lý bản ghi trùng ở producer hoặc consumer. Không mặc định `_id` đơn lẻ sẽ khử trùng lặp xuyên qua mọi lần rollover của data stream.
-- **Quản lý schema:** thống nhất kiểu dữ liệu và tên trường giữa các producer. Một trường lúc là số, lúc là chuỗi có thể gây mapping conflict và làm hỏng một phần batch.
-- **Bảo vệ đường truyền:** bật TLS, xác thực bằng API key hoặc thông tin xác thực phù hợp, cấp quyền tối thiểu cho từng agent, pipeline và ứng dụng. Không cấp quyền quản trị cụm cho tiến trình chỉ cần ghi vào một data stream.
-- **Theo dõi từng tầng:** kiểm tra trạng thái Agent/Fleet, số event và queue của Logstash, lỗi output, thống kê ingest pipeline, bulk rejection và trạng thái shard/index trong Elasticsearch. Gắn `service.name`, `event.dataset`, `event.id` hoặc correlation ID phù hợp để lần theo một event qua các tầng.
+- **Bounded retries:** network errors and overload responses can be transient. Use backoff, cap retry attempts, and track dropped events. With the Bulk API, check item-level errors instead of looking only at the request HTTP status.
+- **Appropriate buffering:** Agent/Beats, Logstash Persistent Queues, or message brokers can absorb outages depending on architecture and configuration. Never assume in-memory queues prevent data loss if a process or server crashes abruptly.
+- **Duplicate control:** retries can send the same event multiple times. Define idempotency requirements, event keys, and deduplication behavior in producers or consumers. Never assume a bare `_id` deduplicates across every data stream rollover.
+- **Schema governance:** standardize field types and names across producers. A field arriving sometimes as a number and sometimes as a string causes mapping conflicts and breaks portions of batches.
+- **Transport security:** enable TLS, authenticate with API keys or appropriate credentials, and grant least-privilege permissions per agent, pipeline, and application. Never grant cluster-admin rights to a process that only needs to write to one data stream.
+- **Per-tier monitoring:** track Agent/Fleet health, Logstash event rates and queues, output errors, ingest pipeline statistics, bulk rejections, and Elasticsearch shard/index health. Include `service.name`, `event.dataset`, `event.id`, or correlation IDs to trace events across tiers.
 
-## 9. Cách khoanh vùng khi dữ liệu không xuất hiện
+## 9. Pinpointing issues when data does not appear
 
-Khi một event không có trong kết quả tìm kiếm, kiểm tra theo chiều từ nguồn đến đích:
+When an event is missing from search results, trace downstream from source to destination:
 
-1. **Nguồn có phát dữ liệu không?** Xác nhận file log được tạo, quyền đọc file, endpoint còn hoạt động hoặc ứng dụng đã phát event.
-2. **Agent/Beat có thu thập không?** Kiểm tra policy, integration, input path, trạng thái tiến trình và log của agent. Với Fleet-managed Agent, kiểm tra Agent đã nhận policy mới chưa.
-3. **Output có kết nối được không?** Kiểm tra DNS, firewall, TLS, chứng thư, thông tin xác thực và quyền ghi. Xác định output đang trỏ thẳng đến Elasticsearch hay Logstash.
-4. **Nếu có Logstash, event có qua input và filter không?** Kiểm tra pipeline đã được nạp, cổng input, điều kiện filter, queue, DLQ và log lỗi plugin.
-5. **Elasticsearch có nhận được request không?** Xem lỗi Bulk item, mapping rejection, quyền truy cập và trạng thái cụm. Một request thành công không có nghĩa mọi item đều thành công.
-6. **Ingest pipeline có làm thất bại hoặc thay đổi document không?** Chạy `_simulate`, xem pipeline được gọi ở request hay cấu hình index, rồi kiểm tra `index.default_pipeline` và `index.final_pipeline` nếu có.
-7. **Đang tìm đúng nơi chưa?** Xác nhận tên data stream/index, namespace, thời gian `@timestamp`, bộ lọc truy vấn và khoảng thời gian tìm kiếm.
+1. **Is the source emitting data?** Confirm log files exist, file read permissions are intact, endpoints are active, or the application actually emitted the event.
+2. **Is the Agent/Beat collecting it?** Inspect policies, integrations, input paths, process status, and agent logs. For Fleet-managed Agents, confirm the Agent received the latest policy.
+3. **Can the output connect?** Check DNS, firewalls, TLS, certificates, credentials, and write privileges. Confirm whether output targets Elasticsearch directly or Logstash.
+4. **If Logstash is present, did the event pass input and filter?** Check loaded pipelines, input ports, filter conditions, queues, DLQ, and plugin error logs.
+5. **Did Elasticsearch receive the request?** Inspect Bulk item errors, mapping rejections, access permissions, and cluster health. A successful request does not mean every item succeeded.
+6. **Did an ingest pipeline fail or alter the document?** Run `_simulate`, verify which pipeline was specified on the request or index, and check `index.default_pipeline` and `index.final_pipeline` if configured.
+7. **Are you searching the right place?** Confirm data stream/index name, namespace, `@timestamp` value, query filters, and search time window.
 
-Khi triển khai một luồng mới, hãy thử bằng một event đại diện trước, xác nhận document sau ingest có đúng trường và kiểu dữ liệu, sau đó mới tăng lưu lượng. Lưu lại một event mẫu ở đầu vào và đầu ra của từng tầng sẽ giúp so sánh nhanh khi có thay đổi cấu hình.
-
+When deploying a new flow, test with a single representative event first, verify the post-ingest document has the expected fields and types, and then ramp up traffic. Saving a sample event at the input and output of each tier helps compare quickly whenever configurations change.

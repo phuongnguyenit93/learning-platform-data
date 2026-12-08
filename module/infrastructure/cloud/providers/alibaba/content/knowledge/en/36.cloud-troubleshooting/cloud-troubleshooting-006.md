@@ -1,68 +1,68 @@
-# OSS trả lỗi chữ ký, thời hạn URL hoặc quyền truy cập: chẩn đoán và khắc phục
+# OSS Returning Signature, URL Expiration, or Access Errors: Diagnosis and Remediation
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng Spring Boot có thể truy cập Alibaba Cloud Object Storage Service (OSS) thành công từ ECS nhưng lại gặp lỗi khi chạy trên ACK. Cũng một file ảnh, người dùng A tải được còn người dùng B nhận HTTP 403; URL vừa được tạo hoạt động trong vài phút rồi ngừng; hoặc upload trực tiếp từ browser thất bại dù backend đã cấp presigned URL. Các triệu chứng giống nhau ở mức HTTP, nhưng nguyên nhân có thể nằm ở **chữ ký, thời gian, credential STS, RAM policy, bucket policy, object ACL, CORS, endpoint hoặc CDN**.
+A Spring Boot application may access Alibaba Cloud Object Storage Service (OSS) smoothly from ECS yet fail when running on ACK. For the exact same image file, user A downloads it while user B gets HTTP 403; a newly generated URL works for a few minutes then stops; or direct browser uploads fail even though the backend issued a presigned URL. The symptoms look identical at the HTTP level, yet the root cause can lie in **signatures, clock/timing, STS credentials, RAM policies, bucket policies, object ACLs, CORS, endpoints, or CDN**.
 
-Bài học này nằm trong chương **Khắc phục sự cố** của module `CLOUD_PROVIDERS_ALIBABA`, module thực hành vận hành Alibaba Cloud từ tài khoản và RAM, VPC, ECS, OSS, RDS tới container, serverless, giám sát, bảo mật và tối ưu chi phí. Trọng tâm là một quy trình điều tra **dựa trên bằng chứng** cho ba nhóm vấn đề:
+This lesson sits in the **Troubleshooting** chapter of module `CLOUD_PROVIDERS_ALIBABA`, the hands-on Alibaba Cloud operations module covering accounts and RAM, VPC, ECS, OSS, RDS, containers, serverless, monitoring, security, and cost optimization. It centers on an **evidence-based** investigation workflow for three problem classes:
 
-1. **Chữ ký:** `SignatureDoesNotMatch` hoặc chữ ký V4 không hợp lệ.
-2. **Thời hạn:** presigned URL hết hạn, đồng hồ lệch hoặc STS credential hết hiệu lực.
-3. **Quyền:** `AccessDenied`, explicit deny, thiếu quyền `oss:GetObject`/`oss:PutObject`, giới hạn truy cập mạng hoặc chính sách bảo vệ public access.
+1. **Signatures:** `SignatureDoesNotMatch` or invalid V4 signature.
+2. **Expiration:** expired presigned URL, clock skew, or expired STS credentials.
+3. **Permissions:** `AccessDenied`, explicit deny, missing `oss:GetObject`/`oss:PutObject` permissions, network access restrictions, or public access blocks.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Đọc response XML của OSS, nhận biết `Code`, `Message`, `RequestId`, `HostId`, `EC` và chi tiết quyền khi có.
-- Phân biệt **xác thực danh tính**, **kiểm tra chữ ký**, **kiểm tra thời gian**, **ủy quyền thao tác** và **CORS ở browser**.
-- Phân tích các tham số `x-oss-*` trên signed URL V4 và quy tắc hết hạn thực tế.
-- Khắc phục các lỗi thường gặp về HTTP method, signed headers, URI encoding, endpoint/region, STS token và proxy/CDN.
-- Đọc RAM/Bucket Policy để tìm thiếu Allow hoặc explicit Deny, không cấp toàn quyền chỉ để hết lỗi.
-- Tạo và kiểm thử presigned URL an toàn bằng OSS SDK cho Java/Spring Boot, có log/trace nhưng không làm lộ URL hoặc secret.
-- Xây runbook cho tình huống lỗi production, thực hành tái hiện trong bucket lab và xác minh hồi phục.
+- Read OSS XML error responses, recognizing `Code`, `Message`, `RequestId`, `HostId`, `EC`, and authorization details when present.
+- Distinguish **identity authentication**, **signature verification**, **time validation**, **operation authorization**, and **browser CORS**.
+- Analyze `x-oss-*` parameters on V4 signed URLs and actual expiration rules.
+- Fix common issues involving HTTP methods, signed headers, URI encoding, endpoints/regions, STS tokens, and proxies/CDNs.
+- Inspect RAM/Bucket Policies to spot missing Allows or explicit Denies without granting broad permissions just to silence errors.
+- Safely generate and test presigned URLs using the OSS SDK for Java/Spring Boot, with logging/tracing that never leaks URLs or secrets.
+- Build a runbook for production failures, rehearse reproduction in a lab bucket, and verify recovery.
 
-**Tình huống xuyên suốt:** dịch vụ `order-api` chạy trên ACK, phát URL tải hóa đơn từ bucket OSS private. Ở môi trường staging mọi thứ hoạt động; sau khi chuyển production, một số người dùng gặp 403. Nhóm phải xác định URL sai chữ ký, đã hết hạn hay bị chính sách quyền chặn, không thay bucket sang `public-read` để “sửa nhanh”.
+**Running scenario:** the `order-api` service on ACK issues URLs to download invoices from a private OSS bucket. Everything worked in staging; after moving to production, some users hit 403. The team must determine whether URLs have invalid signatures, expired, or are blocked by access policies—without switching the bucket to `public-read` as a "quick fix."
 
-> **Nguyên tắc an toàn:** presigned URL là một **bearer capability**: bất kỳ ai có URL hợp lệ có thể thực hiện hành động được ký trong khoảng thời gian còn hiệu lực, trong giới hạn các chính sách hiện hành. Không chia sẻ URL hoàn chỉnh, query chứa chữ ký/token, AccessKey hoặc response có dữ liệu khách hàng trong ticket công khai.
+> **Safety principle:** a presigned URL is a **bearer capability**: anyone holding the valid URL can execute the signed action during its validity window, subject to active policies. Never share complete URLs, query strings containing signatures/tokens, AccessKeys, or customer-data responses in public tickets.
 
-## 2. Request tới OSS được kiểm tra qua những lớp nào?
+## 2. Which Layers Inspect an OSS Request?
 
 ```mermaid
 flowchart TD
     U[Client / Browser / Backend] --> D[DNS, TLS, endpoint, region]
-    D --> R[OSS nhận HTTP request]
-    R --> M{Phương thức xác thực?}
-    M -->|Authorization header| H[Kiểm tra chữ ký header]
-    M -->|Presigned URL| Q[Kiểm tra chữ ký query]
-    M -->|Anonymous| A[Đánh giá public access]
+    D --> R[OSS receives HTTP request]
+    R --> M{Authentication mode?}
+    M -->|Authorization header| H[Verify header signature]
+    M -->|Presigned URL| Q[Verify query signature]
+    M -->|Anonymous| A[Evaluate public access]
     H --> T[Time / credential / token validity]
     Q --> T
     T --> P[RAM, STS session, bucket policy, ACL, conditions]
     A --> P
-    P --> O{Được phép operation?}
-    O -->|Có| S[GetObject, PutObject, HeadObject...]
-    O -->|Không| E[4xx + OSS error XML]
+    P --> O{Operation permitted?}
+    O -->|Yes| S[GetObject, PutObject, HeadObject...]
+    O -->|No| E[4xx + OSS error XML]
     H -. mismatch .-> E
     Q -. mismatch .-> E
-    T -. hết hạn/lệch giờ .-> E
+    T -. expired/clock skew .-> E
 ```
 
-Sơ đồ là **mô hình phân tích**, không khẳng định OSS luôn thực hiện từng bước tuần tự theo thứ tự này; hệ thống có thể kiểm tra các điều kiện song song hoặc trả lỗi sớm. Điểm quan trọng là phải tìm **lớp đầu tiên không thỏa điều kiện**, không suy diễn chỉ từ status code.
+This diagram is an **analytical model**; it does not assert OSS always runs every check sequentially in this exact order—the service may evaluate conditions in parallel or fail fast. What matters is identifying the **first failing condition** rather than guessing from the HTTP status code alone.
 
-### 2.1. Năm lớp thường bị nhầm lẫn
+### 2.1. Five Frequently Confused Layers
 
-| Lớp | Câu hỏi | Dấu hiệu |
+| Layer | Question | Signals |
 | --- | --- | --- |
-| **Địa chỉ đích** | Bucket/key/region/endpoint/Host có đúng không? | `NoSuchBucket`, redirect, `SignatureDoesNotMatch`, TLS/DNS |
-| **Danh tính và chữ ký** | Có đúng credential, thuật toán, method, header và canonical request không? | `SignatureDoesNotMatch`, `InvalidAccessKeyId` |
-| **Thời gian** | Request date, URL expiry và STS token còn hiệu lực không? | `RequestTimeTooSkewed`, lỗi expiry/token |
-| **Ủy quyền** | Principal có `Allow`, có `Deny`/condition nào chặn không? | `AccessDenied` và diagnostic detail |
-| **Browser/gateway** | CORS, redirect, proxy hoặc CDN có thay request hay che lỗi gốc không? | Browser CORS error, CDN 403, Host/query bị sửa |
+| **Target addressing** | Are bucket/key/region/endpoint/Host right? | `NoSuchBucket`, redirect, `SignatureDoesNotMatch`, TLS/DNS |
+| **Identity & signature** | Are credential, algorithm, method, headers, and canonical request right? | `SignatureDoesNotMatch`, `InvalidAccessKeyId` |
+| **Timing** | Are request date, URL expiry, and STS token still valid? | `RequestTimeTooSkewed`, expiry/token errors |
+| **Authorization** | Does principal have `Allow`, and is any `Deny`/condition blocking? | `AccessDenied` and diagnostic detail |
+| **Browser/gateway** | Did CORS, redirects, proxies, or CDN alter the request or mask the original error? | Browser CORS error, CDN 403, altered Host/query |
 
-**HTTP 403 không phải là tên nguyên nhân.** Nhiều lỗi chữ ký, URL hết hạn và permission đều có thể trả 403. Phải đọc response body/XML hoặc SDK exception để xác định đúng `Code`.
+**HTTP 403 is not a root cause.** Signature mismatches, expired URLs, and permission denials can all return 403. Read the XML response body or SDK exception to capture the exact `Code`.
 
-## 3. Đọc lỗi OSS đúng cách
+## 3. Reading OSS Errors Properly
 
-Phản hồi điển hình khi OSS từ chối một request có dạng XML. Ví dụ minh họa (không phải response thật):
+A typical XML error when OSS rejects a request looks like this (illustrative example, not a live response):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -75,52 +75,52 @@ Phản hồi điển hình khi OSS từ chối một request có dạng XML. Ví
 </Error>
 ```
 
-Những trường cần ghi vào nhật ký sự cố:
+Fields to record in the incident log:
 
-| Trường | Vai trò | Quy tắc lưu |
+| Field | Role | Recording Rule |
 | --- | --- | --- |
-| HTTP status | Cho biết nhóm lỗi cấp HTTP | Không coi 403 là nguyên nhân đầy đủ |
-| `Code` | Tên lỗi OSS, ví dụ `SignatureDoesNotMatch` | Luôn lưu đúng nguyên văn |
-| `Message` | Thông tin bổ sung cho lỗi | Có thể chứa dữ liệu kỹ thuật cần review |
-| `RequestId` | ID phục vụ tra cứu log và yêu cầu hỗ trợ | Giữ nguyên, cùng UTC timestamp và region |
-| `HostId` | Endpoint OSS thực tế xử lý request | Giữ để phân biệt region/domain |
-| `EC` | Mã lỗi chi tiết (nếu trả về) | Dùng tìm tài liệu xử lý đúng trường hợp |
-| `AccessDeniedDetail` | Principal/action/policy/deny explanation (khi có) | Chỉ chia sẻ nội bộ theo quyền, redaction |
-| `StringToSign` / `SignatureProvided` | Một số thông tin debug chữ ký ở trường hợp cụ thể | Không đưa lên public log/ticket; không suy ra secret |
+| HTTP status | Indicates HTTP error class | Do not treat 403 as a full root cause |
+| `Code` | OSS error name, e.g., `SignatureDoesNotMatch` | Always preserve verbatim |
+| `Message` | Supplemental error text | May include technical details needing review |
+| `RequestId` | ID for log lookup and support cases | Preserve verbatim with UTC timestamp and region |
+| `HostId` | Actual OSS endpoint handling the request | Keep to distinguish region/domain |
+| `EC` | Detailed subcode (if returned) | Look up exact documented scenario |
+| `AccessDeniedDetail` | Principal/action/policy/deny explanation (when present) | Share internally only per permissions, redacted |
+| `StringToSign` / `SignatureProvided` | Signature debug info in specific cases | Never post to public logs/tickets; never derive secrets from it |
 
-Trong response HTTP có thể có `x-oss-request-id` để đối chiếu. Nếu truy cập qua CDN, phân biệt ID ở CDN và ID ở OSS origin; một HTTP 403 có thể được CDN trả từ cache mà **không có request mới tới OSS**.
+HTTP response headers may include `x-oss-request-id` for correlation. When traffic goes through CDN, distinguish the CDN ID from the OSS origin ID; an HTTP 403 might be served from CDN cache **without hitting OSS at all**.
 
-### 3.1. Ví dụ ánh xạ triệu chứng
+### 3.1. Example Symptom Mapping
 
-| HTTP/Code | Ý nghĩa thường gặp | Hướng điều tra đầu tiên |
+| HTTP/Code | Common Meaning | First Investigation Path |
 | --- | --- | --- |
-| `403 SignatureDoesNotMatch` | Chữ ký client khác chữ ký OSS tính | Method, signed headers, key/encoding, credential, endpoint |
-| `403 RequestTimeTooSkewed` | Timestamp request lệch quá giới hạn cho phép | Clock/NTP/UTC của signer và client |
-| V4 expiry, `EC 0002-00000236` | Request đến sau `x-oss-date + x-oss-expires` | Timestamp, TTL, cache URL, STS expiry |
-| V4 not yet valid, `EC 0002-00000235` | Request đến quá sớm so với sign date | Clock signer chạy nhanh, lệch giờ |
-| `403 AccessDenied` | Principal hoặc anonymous request bị từ chối | RAM, bucket policy, ACL, conditions, Block Public Access |
-| `InvalidAccessKeyId` | AK ID không hợp lệ/không nhận diện | Nguồn credential và tài khoản đúng |
-| STS token error/expired | Token thiếu, trộn sai bộ hoặc quá hạn | STS session, role, SDK refresh |
-| `NoSuchKey` | Key/version không tồn tại hoặc URL trỏ sai | Object key, case, versionId, prefix |
-| CORS `AccessForbidden`/browser blocked | CORS preflight/rule không khớp | Origin, OPTIONS, allowed methods/headers |
-| `400 Bad Request` | Request format/body/header không hợp lệ | Cấu trúc HTTP, operation, SDK |
+| `403 SignatureDoesNotMatch` | Client signature differs from OSS-computed signature | Method, signed headers, key/encoding, credential, endpoint |
+| `403 RequestTimeTooSkewed` | Request timestamp drifts beyond allowed window | Signer and client clocks/NTP/UTC |
+| V4 expiry, `EC 0002-00000236` | Request arrived after `x-oss-date + x-oss-expires` | Timestamp, TTL, cached URL, STS expiry |
+| V4 not yet valid, `EC 0002-00000235` | Request arrived too early relative to sign date | Signer clock running fast / skew |
+| `403 AccessDenied` | Principal or anonymous request denied | RAM, bucket policy, ACL, conditions, Block Public Access |
+| `InvalidAccessKeyId` | Invalid or unrecognized AK ID | Credential source and exact account |
+| STS token error/expired | Missing, mismatched, or expired token | STS session, role, SDK refresh |
+| `NoSuchKey` | Key/version absent or URL targets wrong path | Object key, case sensitivity, `versionId`, prefix |
+| CORS `AccessForbidden`/browser blocked | CORS preflight/rule mismatch | Origin, OPTIONS, allowed methods/headers |
+| `400 Bad Request` | Malformed request/body/header | HTTP structure, operation, SDK |
 
-Tên `Code`/`EC` thực tế có thể khác tùy API, signature V1/V4, cách gọi qua proxy và thời điểm cập nhật sản phẩm. **Phải ưu tiên response trả về**, không ép mọi HTTP 403 thành cùng một lỗi.
+Actual `Code`/`EC` values can vary by API, V1 vs V4 signatures, proxy paths, and product updates. **Always prioritize the actual returned response** rather than forcing all HTTP 403s into one bucket.
 
-## 4. Chữ ký V4 trên OSS là gì?
+## 4. What Is V4 Signing on OSS?
 
-Alibaba Cloud khuyến nghị dùng **OSS Signature Version 4 (V4)** và OSS SDK để ký request. Chữ ký giúp OSS xác định request do bên có credential hợp lệ tạo, gắn với các trường HTTP được ký; nhưng **chữ ký hợp lệ không tự cấp quyền** đối với bucket/object.
+Alibaba Cloud recommends **OSS Signature Version 4 (V4)** and the OSS SDK for request signing. A signature lets OSS verify that a request was crafted by a holder of valid credentials bound to the signed HTTP fields; however, **a valid signature does not grant permissions** to a bucket or object.
 
-### 4.1. Hai cách đưa chữ ký vào request
+### 4.1. Two Ways to Attach a Signature
 
-1. **Authorization header:** backend/ECS/ACK SDK ký request ngay khi gửi, phù hợp giao tiếp server-to-server. Chữ ký V4 có scope `date/region/oss/aliyun_v4_request`.
-2. **Presigned URL:** backend cấp URL có `x-oss-*` query để browser/ứng dụng thứ ba GET/PUT trực tiếp trong thời gian ngắn; client nhận URL **không cần** biết AccessKey secret.
+1. **Authorization header:** backend/ECS/ACK SDK signs requests on send, suited for server-to-server calls. V4 scope takes the form `date/region/oss/aliyun_v4_request`.
+2. **Presigned URL:** backend issues a URL with `x-oss-*` query parameters so browsers or third-party clients can GET/PUT directly for a short window; clients **do not** need the AccessKey secret.
 
-**Không dùng URL ký cho GET rồi gửi HEAD**: HTTP method là một thành phần của canonical request. Một lệnh `curl -I` dùng HEAD có thể trả `SignatureDoesNotMatch` dù cùng URL hoạt động với GET.
+**Never sign a URL for GET and then send HEAD**: the HTTP method is part of the canonical request. Running `curl -I` (which sends HEAD) can return `SignatureDoesNotMatch` even when GET works with the same URL.
 
-### 4.2. Canonical request và nguyên nhân mismatch
+### 4.2. Canonical Request and Mismatch Causes
 
-Trong V4, signature phụ thuộc vào biểu diễn chuẩn của các phần request:
+In V4, the signature depends on a canonical representation of request components:
 
 ```text
 CanonicalRequest =
@@ -132,24 +132,24 @@ CanonicalRequest =
   Hashed Payload
 ```
 
-Đây là mô hình rút gọn dựa trên tài liệu chữ ký V4. Cách canonicalize, sort, encode, payload hash và các header bắt buộc phải theo chính xác **phiên bản signature/SDK**. Nếu tự viết signer, một khác biệt ở method, query, host, byte UTF-8, whitespace, capitalization của header hoặc ký tự URL có thể khiến OSS tính signature khác.
+This is a simplified model based on V4 signature docs. Exact canonicalization, sorting, encoding, payload hashing, and mandatory headers must follow the exact **signature/SDK specification**. When hand-rolling signers, any mismatch in method, query, host, UTF-8 bytes, whitespace, header casing, or URL encoding causes OSS to compute a different signature.
 
-**Ví dụ:** backend ký `PUT /invoices/2026-11/report%20A.pdf` với `Content-Type: application/pdf`, nhưng browser upload bằng `POST multipart/form-data` tới cùng URL. Chữ ký PUT không xác thực được request POST đó; cách xử lý là sửa **phương thức upload**, không nới RAM permission.
+**Example:** backend signs `PUT /invoices/2026-11/report%20A.pdf` with `Content-Type: application/pdf`, yet the browser uploads using `POST multipart/form-data` to that URL. A PUT signature cannot authenticate a POST request; fix the **upload method**, not RAM permissions.
 
-### 4.3. Signature V1 và V4 không dùng chung các tham số
+### 4.3. Signature V1 and V4 Use Different Parameters
 
-| Đặc điểm | V1 (legacy) | V4 (khuyến nghị) |
+| Feature | V1 (Legacy) | V4 (Recommended) |
 | --- | --- | --- |
-| Dấu hiệu URL | `OSSAccessKeyId`, `Expires`, `Signature` | `x-oss-signature-version=OSS4-HMAC-SHA256` và `x-oss-*` |
-| Mốc hết hạn | `Expires` theo Unix timestamp | `x-oss-date` cộng `x-oss-expires` giây |
-| Phạm vi ký | Theo chuẩn canonicalization V1 | Scope có date + region + `oss` + `aliyun_v4_request` |
-| Hướng khắc phục | Xem đúng tài liệu V1 nếu hệ thống cũ | Ưu tiên nâng SDK và dùng V4 |
+| URL markers | `OSSAccessKeyId`, `Expires`, `Signature` | `x-oss-signature-version=OSS4-HMAC-SHA256` and `x-oss-*` |
+| Expiry format | `Expires` as Unix timestamp | `x-oss-date` plus `x-oss-expires` seconds |
+| Signing scope | Per V1 canonicalization spec | Scope includes date + region + `oss` + `aliyun_v4_request` |
+| Remediation path | Check V1 docs for legacy systems | Prefer upgrading SDK to V4 |
 
-Đừng nhìn URL V4 rồi tìm `Expires`; cũng đừng lấy `x-oss-expires` làm Unix timestamp. Khi di chuyển sang SDK mới, phải ghi rõ ký V4 và kiểm thử URL được client cũ sử dụng.
+Do not look for `Expires` in a V4 URL, and do not interpret `x-oss-expires` as a Unix timestamp. When migrating to a newer SDK, explicitly confirm V4 signing and test URLs consumed by legacy clients.
 
-## 5. Đọc presigned URL V4 và tính thời hạn
+## 5. Reading V4 Presigned URLs and Computing Expiration
 
-Một URL minh họa, signature/token được thay bằng giá trị giả:
+An illustrative URL with signature/token redacted:
 
 ```text
 https://examplebucket.oss-cn-hangzhou.aliyuncs.com/invoices/sample.pdf
@@ -161,19 +161,19 @@ https://examplebucket.oss-cn-hangzhou.aliyuncs.com/invoices/sample.pdf
 &x-oss-signature=SIGNATURE_REDACTED
 ```
 
-Phần xuống dòng chỉ để đọc, không phải URL thực có thể dùng ngay. Với V4:
+Line breaks are for readability only, not a literal usable URL. For V4:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `x-oss-signature-version` | Thuật toán, thông thường `OSS4-HMAC-SHA256` |
-| `x-oss-credential` | AK ID và scope ngày/region/dịch vụ, không chứa AK secret |
-| `x-oss-date` | UTC time dùng ký, dạng `yyyyMMdd'T'HHmmss'Z'` |
-| `x-oss-expires` | Thời hạn URL tính bằng **giây**, từ `x-oss-date` |
-| `x-oss-signature` | Chữ ký được tính; **không được chỉnh sửa** |
-| `x-oss-additional-headers` | Những header được đưa thêm vào phép ký; có thể gồm `host` |
-| `x-oss-security-token` | Cần có khi tạo URL bằng STS temporary credentials |
+| `x-oss-signature-version` | Algorithm, normally `OSS4-HMAC-SHA256` |
+| `x-oss-credential` | AK ID and date/region/service scope; contains no AK secret |
+| `x-oss-date` | UTC signing timestamp, format `yyyyMMdd'T'HHmmss'Z'` |
+| `x-oss-expires` | URL lifetime in **seconds**, counted from `x-oss-date` |
+| `x-oss-signature` | Computed signature; **must not be modified** |
+| `x-oss-additional-headers` | Extra headers included in signing; may include `host` |
+| `x-oss-security-token` | Required when signing with STS temporary credentials |
 
-Với URL mẫu:
+For the sample URL:
 
 ```text
 Signed at:       2026-11-29 10:00:00 UTC
@@ -181,16 +181,16 @@ x-oss-expires:   600 seconds
 URL expiry:      2026-11-29 10:10:00 UTC
 ```
 
-Theo tài liệu OSS V4 cập nhật tháng 9/2026:
+Per OSS V4 documentation updated September 2026:
 
-- Với AccessKey pair, `x-oss-expires` trong khoảng **1–604.800 giây (7 ngày)**.
-- Với STS temporary credentials, tối đa **43.200 giây (12 giờ)** trong giới hạn URL; **token có thể hết hạn sớm hơn**.
-- Khoảng hợp lệ về mốc thời gian cơ bản: `x-oss-date - 15 phút ≤ thời điểm nhận request ≤ x-oss-date + x-oss-expires`.
-- Nếu thời điểm nhận request quá sớm hoặc quá muộn, OSS có thể trả mã lỗi thời gian V4 tương ứng.
+- With an AccessKey pair, `x-oss-expires` ranges from **1–604,800 seconds (7 days)**.
+- With STS temporary credentials, the URL parameter allows up to **43,200 seconds (12 hours)**; **the token itself may expire sooner**.
+- Basic request arrival validity window: `x-oss-date - 15 minutes <= request arrival time <= x-oss-date + x-oss-expires`.
+- Requests arriving too early or too late receive the corresponding V4 timing error code.
 
-### 5.1. Thời hạn hiệu dụng của URL ký bằng STS
+### 5.1. Effective Lifetime of STS-Signed URLs
 
-Với URL ký bằng STS, quyền dùng URL còn bị giới hạn bởi expiration của **STS session**. Mô hình thực tế:
+For URLs signed with STS, usability is also bounded by the **STS session** expiration. Practical model:
 
 ```text
 effective_expiry = min(
@@ -199,85 +199,85 @@ effective_expiry = min(
 )
 ```
 
-Ví dụ:
+Example:
 
-| Mốc | Giá trị |
+| Timestamp | Value |
 | --- | --- |
-| 09:00 UTC | Signer nhận STS credential, hết hạn 09:20 |
-| 09:10 UTC | Signer cấp URL V4 `expires=3600` (60 phút) |
-| 09:20 UTC | STS credential hết hạn |
-| 10:10 UTC | Hết hạn theo thời gian khai báo trên URL |
+| 09:00 UTC | Signer fetches STS credentials expiring at 09:20 |
+| 09:10 UTC | Signer issues V4 URL with `expires=3600` (60 min) |
+| 09:20 UTC | STS credentials expire |
+| 10:10 UTC | Declared URL expiration |
 
-Mặc dù URL mang TTL một giờ, **nó có thể ngừng hoạt động từ 09:20 UTC** vì credential đã hết hạn. Khi retry, backend nên lấy/refresh credential hợp lệ và tạo URL mới; không “gia hạn” bằng cách sửa `x-oss-expires` trên URL cũ.
+Although the URL carries a one-hour TTL, **it can stop working at 09:20 UTC** because the underlying credentials expired. On retry, the backend must obtain/refresh valid credentials and generate a new URL; never try to "extend" it by editing `x-oss-expires` on the old URL.
 
-### 5.2. URL vừa tạo đã hết hạn?
+### 5.2. Newly Generated URL Already Expired?
 
-Các tình huống:
+Common causes:
 
-- Server signer có đồng hồ chạy chậm/nhanh, dùng local timezone sai khi tự tính giờ.
-- Cấp URL ngay trước khi credential STS hết hạn.
-- API/browser/CDN cache lại một URL có TTL ngắn rồi gửi cho người dùng sau nhiều phút.
-- Frontend nhận URL từ database/queue trước đó và dùng lại cho lần tải sau.
-- URL được tạo cho region/host/path này nhưng bị redirect/rewrite tới host/path khác.
-- Phần query bị URL decoder/encoder thay đổi khi lưu trong JSON, HTML hoặc truyền qua proxy.
+- Signer server clock runs slow/fast, or custom code confuses local timezone with UTC.
+- Issuing a URL right before the STS credential expires.
+- API/browser/CDN caches a short-TTL URL and serves it minutes later.
+- Frontend stores a URL from a database/queue and reuses it much later.
+- URL was signed for one region/host/path yet redirected/rewritten to another host/path.
+- Query parameters get altered by URL encoding/decoding in JSON, HTML, or proxies.
 
-**Không sửa timestamp/query thủ công.** Tạo signed URL mới bằng SDK, sử dụng TTL ngắn hợp lý với thời gian thực mà client cần và giới hạn phù hợp với STS. Nếu request có thể được đưa vào queue lâu, hãy ký **gần thời điểm sử dụng**, không ký sẵn một URL có thể cũ trước khi worker chạy.
+**Never edit timestamps/query strings manually.** Generate fresh signed URLs via SDK with short TTLs suited to actual client needs and bounded by STS lifetime. If work sits in a queue, sign **close to execution time** rather than pre-signing URLs that can age out before a worker picks them up.
 
-## 6. Quy trình điều tra 403 trong 10 bước
+## 6. 10-Step Investigation Workflow for 403 Errors
 
 ```mermaid
 flowchart TD
-    A[Client nhận lỗi 4xx] --> B[Đọc OSS Code, EC, RequestId, HostId]
-    B --> C{Lỗi nào?}
-    C -->|SignatureDoesNotMatch| D[Kiểm method, signed headers, path, query, host, region]
-    C -->|Expired/TimeSkew| E[Đối chiếu UTC, x-oss-date, TTL, STS expiration]
-    C -->|AccessDenied| F[Kiểm principal, action, resource, policy/ACL/conditions]
-    C -->|CORS/browser| G[Kiểm preflight OPTIONS, Origin, allowed headers]
-    D --> H[Tạo URL mới bằng SDK, request nguyên vẹn]
+    A[Client gets 4xx error] --> B[Read OSS Code, EC, RequestId, HostId]
+    B --> C{Which error?}
+    C -->|SignatureDoesNotMatch| D[Check method, signed headers, path, query, host, region]
+    C -->|Expired/TimeSkew| E[Check UTC, x-oss-date, TTL, STS expiration]
+    C -->|AccessDenied| F[Check principal, action, resource, policy/ACL/conditions]
+    C -->|CORS/browser| G[Check OPTIONS preflight, Origin, allowed headers]
+    D --> H[Mint new URL via SDK, keep request intact]
     E --> H
-    F --> I[Chỉnh policy tối thiểu có review]
-    G --> J[Chỉnh CORS chính xác và retest]
-    H --> K[GET/PUT test trong bucket lab]
+    F --> I[Apply minimal reviewed policy fix]
+    G --> J[Fix exact CORS rule and retest]
+    H --> K[GET/PUT test in lab bucket]
     I --> K
     J --> K
-    K --> L{Thành công và policy đúng?}
-    L -->|Không| B
-    L -->|Có| M[Xác nhận SLO, log, thông báo và đóng incident]
+    K --> L{Succeeded and policy sound?}
+    L -->|No| B
+    L -->|Yes| M[Verify SLO, logs, notify, and close incident]
 ```
 
-Trình tự chi tiết:
+Detailed sequence:
 
-1. **Ghi scope:** ai bị lỗi, môi trường, OSS bucket/key (ẩn dữ liệu nhạy cảm), region, thời điểm UTC, operation và ảnh hưởng nghiệp vụ.
-2. **Xác định nơi trả lỗi:** browser, CDN, WAF/proxy, API backend hay OSS origin; tìm response XML gốc nếu có.
-3. **Lưu bằng chứng tối thiểu:** status, `Code`, `EC`, `RequestId`, `HostId`, method, endpoint, user agent, app version và correlation ID. Không copy URL chứa signature.
-4. **Kiểm tra địa chỉ:** bucket nằm region nào, endpoint `oss-<region>.aliyuncs.com` hay `-internal`, host có bị CNAME/proxy rewrite không.
-5. **Kiểm tra danh tính:** signer dùng RAM user/role nào, AK/STS có đúng account và được refresh không.
-6. **Kiểm tra chữ ký và thời gian:** V1/V4, method, signed headers, encoding, `x-oss-date`/`Expires`, khoảng hết hạn STS.
-7. **Kiểm tra quyền:** policy action/resource, bucket policy, ACL, explicit Deny, source IP/VPC conditions, Block Public Access.
-8. **Thử trên object lab:** cùng method, endpoint, headers với một URL mới, không nới quyền production chỉ để chẩn đoán.
-9. **Khắc phục có kiểm soát:** sửa một yếu tố tại một thời điểm, có owner/change ID và rollback; không xóa mọi policy.
-10. **Xác nhận hồi phục:** GET/PUT, browser flow, tenant isolation, latency/error rate, audit và khả năng tự làm mới token.
+1. **Record scope:** affected users, environment, OSS bucket/key (redact sensitive details), region, UTC timestamp, operation, and business impact.
+2. **Locate responder:** browser, CDN, WAF/proxy, API backend, or OSS origin; capture raw XML response if present.
+3. **Save minimal evidence:** status, `Code`, `EC`, `RequestId`, `HostId`, method, endpoint, user agent, app version, and correlation ID. Never copy signature-bearing URLs.
+4. **Verify addressing:** bucket region, `oss-<region>.aliyuncs.com` vs `-internal` endpoint, and any CNAME/proxy host rewrites.
+5. **Verify identity:** which RAM user/role the signer uses, whether AK/STS belongs to the right account, and refresh behavior.
+6. **Inspect signature and timing:** V1/V4, method, signed headers, encoding, `x-oss-date`/`Expires`, STS expiration window.
+7. **Inspect permissions:** policy actions/resources, bucket policy, ACL, explicit Denies, source IP/VPC conditions, Block Public Access.
+8. **Test on a lab object:** identical method, endpoint, and headers with a freshly generated URL—never loosen production permissions to diagnose.
+9. **Fix with control:** change one variable at a time with owner/change ID and rollback; never wipe all policies.
+10. **Verify recovery:** GET/PUT, browser flow, tenant isolation, latency/error rate, audit trail, and token auto-refresh.
 
-## 7. SignatureDoesNotMatch: kiểm tra từng thành phần
+## 7. `SignatureDoesNotMatch`: Checking Every Component
 
-### 7.1. AccessKey không đúng hoặc credential bị trộn
+### 7.1. Wrong AccessKey or Mixed Credentials
 
-Nếu signer chọn nhầm AccessKey ID/secret, OSS không tạo được chữ ký khớp. Với STS, ba thành phần **AccessKey ID, AccessKey Secret, SecurityToken** phải đến từ **cùng một phiên**. Trộn AccessKey từ environment với token từ một role khác có thể khiến request thất bại.
+If the signer uses the wrong AccessKey ID/secret, OSS rejects the signature. With STS, all three pieces—**AccessKey ID, AccessKey Secret, SecurityToken**—must originate from the **same session**. Mixing environment AccessKeys with a token from another role breaks signing.
 
-Đặc biệt trên ECS/ACK:
+Especially on ECS/ACK:
 
-- Container có biến môi trường `OSS_ACCESS_KEY_ID` cũ có thể được SDK ưu tiên thay cho RRSA/instance role theo provider chain.
-- Hai pods khác revision có thể sử dụng các credential provider khác nhau.
-- Container image chứa credential cũ là lỗi bảo mật nghiêm trọng, không nên khắc phục bằng cách hardcode credential mới.
-- Cần kiểm tra credential source bằng metadata an toàn, không log `AccessKeySecret` hoặc STS token.
+- A container with a stale `OSS_ACCESS_KEY_ID` env var can override RRSA/instance roles in the SDK's provider chain.
+- Two Pod revisions may resolve different credential providers.
+- Baking old credentials into a container image is a severe security flaw; never fix it by hardcoding new credentials.
+- Inspect credential sources via safe metadata without logging `AccessKeySecret` or STS tokens.
 
-**Hành động:** xác nhận identity qua RAM/RRSA/STS session và đường provider thực tế; loại bỏ cấu hình credential tĩnh không cần thiết, dùng SDK credential provider được hỗ trợ và thử lại trên object test.
+**Action:** verify identity via RAM/RRSA/STS session metadata and active provider chain; remove stray static credentials, use supported SDK providers, and retest on a test object.
 
-### 7.2. Sai region, endpoint hoặc Host
+### 7.2. Wrong Region, Endpoint, or Host
 
-V4 đưa **region** vào scope ký. Nếu bucket ở `ap-southeast-1` mà code ký với region `cn-hangzhou`, request có thể thất bại. Tương tự, gửi tới hostname khác sau khi ký có thể làm khác canonical request, nhất là khi `host` được ký.
+V4 embeds **region** in the signing scope. If the bucket lives in `ap-southeast-1` yet code signs with `cn-hangzhou`, requests fail. Likewise, sending the signed request to a different hostname alters the canonical request, especially when `host` is signed.
 
-Ví dụ đúng về cấu trúc:
+Valid structural alignment:
 
 ```text
 Bucket region:  ap-southeast-1
@@ -286,35 +286,35 @@ Internal host:  examplebucket.oss-ap-southeast-1-internal.aliyuncs.com
 V4 sign region: ap-southeast-1
 ```
 
-Không hoán đổi public/internal URL đã ký bằng cách thay hostname trong chuỗi. Nếu cần dùng endpoint khác, **tạo lại chữ ký cho endpoint sẽ dùng** theo SDK/algorithm; cân nhắc chính sách network và khả năng client truy cập endpoint. Client Internet thường không dùng được internal endpoint dành cho cloud resources cùng region.
+Never swap between public and internal URLs by string-replacing the hostname after signing. To use a different endpoint, **re-sign for the exact endpoint you will call** via SDK/algorithm, accounting for network policies and client reachability. Internet clients generally cannot reach internal endpoints meant for same-region cloud resources.
 
-### 7.3. HTTP method khác với method đã ký
+### 7.3. HTTP Method Differs from Signed Method
 
-| Method được ký | Request thực | Kết quả cần mong đợi |
+| Signed Method | Actual Request | Expected Result |
 | --- | --- | --- |
-| `GET` | `GET` | Có thể thành công nếu còn hạn và đủ quyền |
-| `GET` | `HEAD` | Có thể không khớp signature |
-| `PUT` | `PUT` | Có thể thành công nếu headers/body rules khớp |
-| `PUT` | `POST multipart/form-data` | Không phải cùng operation, thường thất bại |
-| `DELETE` | `GET` | Không phải quyền/method tương ứng |
+| `GET` | `GET` | Succeeds if unexpired and authorized |
+| `GET` | `HEAD` | Fails signature match |
+| `PUT` | `PUT` | Succeeds if headers/body rules match |
+| `PUT` | `POST multipart/form-data` | Different operation; typically fails |
+| `DELETE` | `GET` | Mismatched permission/method |
 
-Một lỗi debug phổ biến là chạy `curl -I "<signed-GET-url>"` để “kiểm tra header”. `-I` gửi HEAD, làm thay method. Muốn thử một GET signed URL, **dùng GET**, có thể bỏ output ra file an toàn; không dùng HEAD làm phép thử chữ ký GET.
+A classic debugging trap is running `curl -I "<signed-GET-url>"` to "check headers." `-I` sends HEAD, altering the method. To test a GET signed URL, **send GET** (redirecting body to a safe file); never use HEAD to test a GET signature.
 
-### 7.4. Header đã ký khác header request
+### 7.4. Signed Headers Differ from Request Headers
 
-Với upload URL ký cho PUT, nếu signer đưa `Content-Type`, `Content-MD5` hoặc các `x-oss-*` headers vào chữ ký, client phải gửi đúng những giá trị được yêu cầu. Các trường hợp dễ lỗi:
+For signed PUT uploads, if the signer includes `Content-Type`, `Content-MD5`, or `x-oss-*` headers in the signature, the client must send identical values. Common pitfalls:
 
-- Backend ký `Content-Type: application/pdf`, browser gửi `application/octet-stream`.
-- SDK ký một `x-oss-meta-*` header, proxy loại bỏ hoặc đổi nội dung.
-- Header `Host` bị CDN/reverse proxy thay đổi.
-- Trình duyệt gửi thêm header làm preflight CORS thất bại; lỗi này **khác** chữ ký không khớp nếu header thêm không nằm trong signed set.
-- Middleware thêm query parameter xử lý ảnh `x-oss-process` hoặc versionId sau khi URL đã ký mà không tạo lại chữ ký.
+- Backend signs `Content-Type: application/pdf`, browser sends `application/octet-stream`.
+- SDK signs an `x-oss-meta-*` header that a proxy strips or modifies.
+- `Host` header gets rewritten by a CDN/reverse proxy.
+- Browser sends extra headers that fail CORS preflight; this differs from signature mismatch if the extra header is outside the signed set.
+- Middleware appends `x-oss-process` or `versionId` after signing without re-signing.
 
-**Không thêm/chỉnh header đã ký để “thử” trên production.** So request được signer dùng và request thực tế gửi đi. Với SDK thế hệ mới, API presign có thể trả cả **method, URL, signed headers**; phải chuyển đủ thông tin đó tới client theo hợp đồng upload.
+**Never add/edit signed headers in production just to "test."** Compare what the signer signed against what actually went over the wire. Newer SDK presign APIs may return **method, URL, and signed headers**; pass all of them to the client per the upload contract.
 
-### 7.5. URI encoding, key có dấu và ký tự đặc biệt
+### 7.5. URI Encoding, Accented Keys, and Special Characters
 
-Các object keys này khác nhau:
+These object keys are all distinct:
 
 ```text
 reports/2026/Q4 final.pdf
@@ -323,103 +323,103 @@ reports/2026/Q4%20final.pdf
 reports/2026/q4 final.pdf
 ```
 
-`+` có thể bị URL parser coi là space trong **query string** nếu xử lý như form encoding; dấu `%` nếu bị encode hai lần thành `%25` sẽ thay bytes. Key là case-sensitive; nhiều hệ thống tự normalize dấu `/`, Unicode hoặc path segments.
+`+` can be parsed as a space in **query strings** under form encoding; double-encoding `%` into `%25` alters bytes. Keys are case-sensitive, and systems differ on normalizing `/`, Unicode, or path segments.
 
-Quy tắc:
+Rules:
 
-1. Lưu object key gốc dưới dạng một chuỗi **logic** trong ứng dụng, để OSS SDK thực hiện ký/encode.
-2. Không gọi `URLDecoder.decode` hoặc `URLEncoder.encode` lên **toàn bộ signed URL** rồi dùng lại.
-3. Không nối bằng tay `?download=...` hay `&x-oss-process=...` vào URL đã ký.
-4. Khi truyền URL trong JSON, HTML, QR hoặc email, đảm bảo phần `&`/`%` không bị HTML entity conversion hoặc double-encoding.
-5. Với các key có Unicode, space, `+`, `%`, `#`, `?`, viết test case có round-trip qua client/proxy/CDN.
-6. Nếu client copy URL qua phần mềm chat, email hoặc link shortener, kiểm tra dịch vụ có làm mất query hay đổi thứ tự/giá trị không.
+1. Store the raw **logical** object key in the application and let the OSS SDK handle signing/encoding.
+2. Never pass a **complete signed URL** through `URLDecoder.decode` or `URLEncoder.encode` and reuse it.
+3. Never append `?download=...` or `&x-oss-process=...` manually to an already signed URL.
+4. When embedding URLs in JSON, HTML, QR codes, or emails, prevent HTML entity escaping or double-encoding of `&`/`%`.
+5. For keys with Unicode, spaces, `+`, `%`, `#`, or `?`, write round-trip tests through client/proxy/CDN.
+6. If users copy URLs through chat, email, or link shorteners, verify the tool does not strip, reorder, or alter query parameters.
 
-Mặc dù canonicalization có quy tắc sort query, **đừng dựa vào việc tự reorder/rewrite URL sau ký**. Giữ nguyên URL do SDK trả về để loại bỏ một lớp lỗi.
+Even though canonicalization sorts query parameters, **do not rely on manually reordering/rewriting signed URLs**. Keep SDK-generated URLs verbatim to eliminate an entire class of bugs.
 
-### 7.6. Conditional signing theo IP/VPC và proxy
+### 7.6. IP/VPC Conditional Signing and Proxies
 
-Một số cơ chế ký hoặc chính sách truy cập giới hạn theo source IP, CIDR hay VPC. Nếu user đổi mạng di động, request đi qua NAT/CDN hoặc địa chỉ IP quan sát ở OSS khác dự kiến, yêu cầu có thể bị từ chối.
+Some signing mechanisms or access policies restrict source IP, CIDR, or VPC. If a user switches mobile networks, goes through NAT/CDN, or presents a different source IP to OSS than expected, requests can fail.
 
-Cần phân biệt:
+Distinguish:
 
-- **Điều kiện nằm trong signature** theo API sử dụng: có thể dẫn tới `SignatureDoesNotMatch`.
-- **Điều kiện nằm trong RAM/bucket policy**: có thể dẫn tới `AccessDenied`.
-- **Referrer/anti-hotlink, CORS, WAF/CDN access policy**: biểu hiện và điểm chặn khác nhau.
+- **Conditions inside the signature** per API: can yield `SignatureDoesNotMatch`.
+- **Conditions inside RAM/bucket policies**: can yield `AccessDenied`.
+- **Referrer/anti-hotlink, CORS, WAF/CDN access policies**: fail differently at different layers.
 
-Không vô hiệu hóa whitelist toàn bucket để sửa một client. Tìm chính xác **địa chỉ nguồn nhìn từ OSS** và quy tắc đã ký/cấp quyền, sau đó cập nhật ít nhất có thể.
+Never disable bucket-wide whitelists to fix one client. Identify the exact **source address seen by OSS** and the active signing/policy condition, then apply the minimal update.
 
-## 8. URL hết hạn và RequestTimeTooSkewed
+## 8. Expired URLs and `RequestTimeTooSkewed`
 
-### 8.1. Đối chiếu UTC thay vì nhìn đồng hồ local
+### 8.1. Compare UTC Rather Than Local Wall Clocks
 
-Khi tự thiết kế signer, cần thống nhất:
+When designing signers, standardize on UTC:
 
 ```text
-Signer time (UTC):    2026-11-29T10:00:00Z
-URL TTL (seconds):    600
-Expected end (UTC):  2026-11-29T10:10:00Z
-Client request (UTC):2026-11-29T10:11:00Z
-Result:               expired
+Signer time (UTC):     2026-11-29T10:00:00Z
+URL TTL (seconds):     600
+Expected end (UTC):    2026-11-29T10:10:00Z
+Client request (UTC):  2026-11-29T10:11:00Z
+Result:                expired
 ```
 
-Một máy ở Việt Nam có thể hiển thị 17:00 theo UTC+7 cho cùng mốc 10:00Z; **khác timezone không phải sai đồng hồ**. Sai xảy ra khi lập trình coi giờ địa phương như UTC hoặc clock thực tế chạy lệch. OSS tài liệu mô tả `RequestTimeTooSkewed` khi chênh lệch thời gian lớn hơn khoảng **15 phút**.
+A machine in Vietnam shows 17:00 in UTC+7 for the same instant `10:00Z`; **timezone differences are not clock drift**. Errors arise when code treats local time as UTC or the hardware clock actually drifts. OSS docs describe `RequestTimeTooSkewed` when request time drifts past roughly **15 minutes**.
 
-Kiểm tra thời gian hệ điều hành theo cách chỉ đọc:
+Read-only OS clock checks:
 
 ```bash
-# Linux host hoặc bên trong container nếu có utility.
+# Linux host or inside a container if utilities exist.
 date -u +"%Y-%m-%dT%H:%M:%SZ"
 date -R
 timedatectl status
 ```
 
-Không phải image container nào cũng có `timedatectl`; container chia sẻ đồng hồ kernel của node, nên điều tra clock synchronization **ở node/host thực** thay vì chỉ đổi timezone trong pod. Với ECS Linux, dùng NTP/chrony theo chính sách tổ chức; không tự ý chỉnh thời gian production khi chưa review tác động tới certificate, database hoặc logging.
+Not every container image includes `timedatectl`; containers share the host kernel clock, so check NTP sync **on the underlying node/host** rather than just changing TZ inside a Pod. On Linux ECS, configure NTP/chrony per org policy; never jump production clocks arbitrarily without checking certificate, DB, and logging impacts.
 
-### 8.2. Phân biệt ba tình huống thời gian
+### 8.2. Separating Three Timing Scenarios
 
-| Trường hợp | Đặc điểm | Hành động |
+| Case | Characteristics | Action |
 | --- | --- | --- |
-| URL expiry | `now > x-oss-date + expires` | Tạo URL mới bằng credential còn hạn |
-| URL “chưa có hiệu lực” | `now` sớm hơn `x-oss-date` quá allowance | Sửa clock của signer/thiết lập UTC |
-| `RequestTimeTooSkewed` | Date header/request time lệch OSS server quá lớn | Đồng bộ NTP và xác minh request time |
+| URL expiry | `now > x-oss-date + expires` | Issue new URL using valid credentials |
+| URL "not yet valid" | `now` precedes `x-oss-date` beyond allowance | Fix signer clock / UTC handling |
+| `RequestTimeTooSkewed` | Date header/request time too far from OSS server time | Sync NTP and check request timestamps |
 
-Nếu chỉ một pod phát URL sai còn những pod khác đúng, so node clock, SDK version, source credential và cùng mốc `x-oss-date` theo revision. Nếu toàn bộ người dùng bị lỗi sau 20 phút, nghi ngờ **STS session TTL** hoặc **cache signed URL** trước khi thay RAM policy.
+If only one Pod issues bad URLs while peers succeed, compare node clocks, SDK versions, credential sources, and `x-oss-date` across revisions. If all users fail after 20 minutes, suspect **STS session TTL** or **signed URL caching** before changing RAM policies.
 
-### 8.3. Presigned URL cache sai cách
+### 8.3. Misusing Caches for Presigned URLs
 
-Không cache URL đã ký trong CDN/browser/application database như một tài nguyên bất biến lâu dài. Hai mức cache khác nhau:
+Never cache signed URLs in CDNs, browsers, or application databases as long-lived immutable assets. Separate two caching layers:
 
-- **Cache nội dung file public**: phù hợp với CDN theo Cache-Control và chính sách truy cập.
-- **Cache bearer URL có chữ ký**: chỉ hợp lệ tới deadline và có rủi ro chia sẻ capability giữa người dùng.
+- **Caching public file bytes**: appropriate for CDN with Cache-Control and access policies.
+- **Caching signed bearer URLs**: valid only until deadline and risks leaking capabilities across users.
 
-Backend có thể cache metadata object/key và tạo URL ngắn hạn **khi client yêu cầu**, thay vì cache URL trong nhiều ngày. Nếu dùng caching để giảm tải signer, thời gian cache phải nhỏ hơn đáng kể thời hạn hiệu dụng và phải xét revocation, tenant permission, nguồn STS và clock skew.
+Backends can cache object keys/metadata and mint short-lived URLs **on demand**, rather than storing URLs for days. If caching briefly to ease signer load, keep cache TTL well below effective expiry and account for revocation, tenant authorization, STS source, and clock skew.
 
-### 8.4. “Tăng expires lên 7 ngày” có giải quyết được không?
+### 8.4. Does "Setting `expires` to 7 Days" Fix It?
 
-Không nhất thiết. Nếu presigned URL ký bằng STS chỉ còn 12 phút, tăng `expires` từ 600 lên 604.800 vừa có thể **vượt giới hạn loại credential** vừa không kéo dài quyền STS. Kể cả với AccessKey dài hạn, URL 7 ngày tăng nguy cơ lộ và khó thu hồi.
+Not necessarily. If an STS-signed URL's token has 12 minutes left, bumping `expires` from 600 to 604,800 both **exceeds credential limits** and fails to extend STS validity. Even with long-lived AccessKeys, 7-day URLs widen exposure and hinder revocation.
 
-**Khuyến nghị thực hành:** phát URL có TTL ngắn theo tác vụ (ví dụ 5–15 phút cho upload/download thông thường), cấp URL mới khi cần, xác thực user ở backend trước khi ký. Với file tải lâu, phải thiết kế resume/retry và ký lại request kế tiếp khi cần, không chia sẻ quyền truy cập lâu dài.
+**Recommended practice:** issue task-scoped short TTLs (e.g., 5–15 minutes for normal downloads/uploads), mint fresh URLs as needed, and authenticate users on the backend before signing. For long transfers, design resume/retry with fresh signatures per part rather than sharing long-lived access links.
 
-## 9. AccessDenied: chữ ký có thể đúng nhưng quyền vẫn sai
+## 9. `AccessDenied`: Valid Signature Yet Rejected Permissions
 
-Sau khi OSS xác thực được request, quyền thao tác được đánh giá từ nhiều cơ chế như **RAM policy, STS role/session policy, bucket policy, bucket/object ACL, conditions và Block Public Access**. Một signer có thể sinh URL thành công ở phía ứng dụng mà **chưa gọi OSS để kiểm tra quyền**; đến lúc client GET/PUT, OSS mới từ chối.
+After OSS authenticates a request, authorization evaluates **RAM policies, STS role/session policies, bucket policies, bucket/object ACLs, conditions, and Block Public Access**. A signer can generate a URL locally **without calling OSS to check permissions**; OSS only denies it later when the client runs GET/PUT.
 
-### 9.1. Xác định operation và resource cần quyền
+### 9.1. Identify Required Operations and Resources
 
-| Tác vụ | API thường tương ứng | Action RAM cần đánh giá | Resource ví dụ |
+| Task | Typical API | RAM Action to Check | Example Resource |
 | --- | --- | --- | --- |
-| Tải một file | GetObject | `oss:GetObject` | `acs:oss:*:*:examplebucket/invoices/*` |
-| Upload file | PutObject | `oss:PutObject` | `acs:oss:*:*:examplebucket/uploads/*` |
-| Xóa file | DeleteObject | `oss:DeleteObject` | Đúng object/prefix |
-| Liệt kê prefix | ListObjects/ListObjectsV2 | `oss:ListObjects` hoặc action API tương ứng | Bucket-level ARN, conditions prefix |
-| Đọc thông tin bucket | GetBucketInfo/Stat | Action bucket cụ thể | `acs:oss:*:*:examplebucket` |
-| Thao tác ACL/policy | PutObjectAcl/PutBucketPolicy | Action quản trị riêng | Chỉ cấp cho role quản trị |
+| Download a file | GetObject | `oss:GetObject` | `acs:oss:*:*:examplebucket/invoices/*` |
+| Upload a file | PutObject | `oss:PutObject` | `acs:oss:*:*:examplebucket/uploads/*` |
+| Delete a file | DeleteObject | `oss:DeleteObject` | Exact object/prefix |
+| List a prefix | ListObjects/ListObjectsV2 | `oss:ListObjects` or matching API action | Bucket-level ARN, prefix conditions |
+| Read bucket info | GetBucketInfo/Stat | Specific bucket action | `acs:oss:*:*:examplebucket` |
+| Edit ACL/policy | PutObjectAcl/PutBucketPolicy | Admin-specific action | Grant only to admin roles |
 
-Tùy version và API, **ListBucket/ListObjects** dùng quyền và resource scope khác GetObject. Có quyền tải `invoices/a.pdf` không mặc nhiên cho phép liệt kê toàn bộ tên object trong bucket.
+Depending on version/API, **ListBucket/ListObjects** uses different actions and resource scopes than GetObject. Permission to read `invoices/a.pdf` does not grant listing all object keys in the bucket.
 
-### 9.2. Ví dụ policy chỉ cho đọc một prefix
+### 9.2. Example Policy Granting Read Access to One Prefix
 
-Một RAM policy minh họa để cấp role đọc các hóa đơn trong bucket lab:
+Illustrative RAM policy allowing a role to read invoices in a lab bucket:
 
 ```json
 {
@@ -438,22 +438,22 @@ Một RAM policy minh họa để cấp role đọc các hóa đơn trong bucket
 }
 ```
 
-Đây chỉ là **policy ví dụ**, không tự tạo role hoặc bucket. Một role có policy này có thể GetObject trong prefix nhưng không nhất thiết ListObjects, upload, xóa hoặc đọc ngoài prefix. Với cross-account, bucket policy/trust/role và các điều kiện bổ sung có thể cần thiết.
+This is an **example policy** only—it does not create roles or buckets by itself. A role with this policy can `GetObject` inside the prefix, not `ListObjects`, upload, delete, or read outside the prefix. Cross-account scenarios may require bucket policies, trust policies, and extra conditions.
 
-**Không cấp `oss:*` trên `acs:oss:*:*:*` cho ứng dụng production** chỉ để kiểm tra lỗi. Một policy có thể Allow action nhưng vẫn bị một **explicit Deny** trong policy khác chặn.
+**Never grant `oss:*` on `acs:oss:*:*:*` to production apps** just to debug. An Allow in one policy can also still be blocked by an **explicit Deny** in another policy.
 
-### 9.3. Explicit Deny được ưu tiên
+### 9.3. Explicit Deny Takes Precedence
 
-Theo tài liệu RAM Policy OSS hiện hành, khi có Deny khớp yêu cầu, Deny được ưu tiên so với Allow. Những nơi phải kiểm tra:
+Per current OSS RAM Policy docs, when a matching Deny exists, Deny overrides Allow. Places to inspect:
 
-1. RAM user/role policies và group policies theo danh tính đang dùng.
-2. STS session policy nếu sử dụng token tạm.
-3. Bucket Policy, bao gồm cross-account, IP, VPC, TLS/HTTPS hoặc prefix conditions.
-4. Service Control Policy (SCP) ở cấp tổ chức nếu được bật.
-5. Bucket/object ACL và Block Public Access đối với anonymous/public access.
-6. Chính sách KMS key hoặc dịch vụ phụ thuộc nếu object mã hóa và operation cần giải mã.
+1. RAM user/role policies and group policies for the active identity.
+2. STS session policies if using temporary tokens.
+3. Bucket Policies, including cross-account, IP, VPC, TLS/HTTPS, or prefix conditions.
+4. Organization-level Service Control Policies (SCPs) if enabled.
+5. Bucket/object ACLs and Block Public Access for anonymous/public requests.
+6. KMS key policies or dependent service policies if objects are encrypted and require decryption.
 
-Một số OSS error có `AccessDeniedDetail`:
+Some OSS errors return `AccessDeniedDetail`:
 
 ```xml
 <AccessDeniedDetail>
@@ -464,34 +464,34 @@ Một số OSS error có `AccessDeniedDetail`:
 </AccessDeniedDetail>
 ```
 
-Đây là mẫu hình, không phải field luôn có. `PolicyType`/`NoPermissionType` và `AuthAction` có thể giúp xác định **lớp đang chặn**, thay vì sửa ngẫu nhiên bucket ACL. Nếu được cung cấp `EncodedDiagnosticMessage`, chỉ người có quyền phù hợp (ví dụ quyền giải mã chẩn đoán RAM theo tài liệu) nên sử dụng trong công cụ troubleshoot chính thức; không đăng nó công khai.
+This is a structural example; not every response contains it. `PolicyType`/`NoPermissionType` and `AuthAction` help pinpoint **which layer blocked the call** rather than randomly toggling bucket ACLs. If `EncodedDiagnosticMessage` is present, only authorized users (per RAM diagnostic decode permissions) should decode it via official troubleshooting tools; never publish it openly.
 
-### 9.4. Bucket/object ACL và Block Public Access
+### 9.4. Bucket/Object ACLs and Block Public Access
 
-ACL `private` không cấm một signed URL hợp lệ của identity **được cấp quyền**; nó chủ yếu ngăn anonymous access không được cấp quyền. Vấn đề thường xảy ra khi ứng dụng gọi một object bằng URL **không có chữ ký** mà kỳ vọng public-read.
+A `private` ACL does not block valid signed URLs from an **authorized identity**; it blocks unauthorized anonymous access. Failures commonly happen when an app calls an **unsigned URL** expecting `public-read`.
 
-Alibaba Cloud có tính năng **Block Public Access** ở cấp account, bucket và access point. Khi bật, các quyền public từ ACL/bucket policy không được áp dụng theo phạm vi và độ ưu tiên của cấu hình. Vì vậy một object có ACL `public-read` vẫn có thể từ chối anonymous GET.
+Alibaba Cloud provides **Block Public Access** at account, bucket, and access-point levels. When enabled, public permissions from ACLs/bucket policies are ignored per scope and precedence. Thus, even a `public-read` object can reject anonymous GETs.
 
-**Cách sửa an toàn:** nếu file hóa đơn là private, giữ Block Public Access và bucket ACL private; backend xác thực user rồi cấp presigned GET URL trong TTL ngắn với role được phép. Không vô hiệu hóa Block Public Access trên toàn account chỉ để một URL tĩnh hoạt động.
+**Safe fix:** for private invoices, keep Block Public Access enabled and bucket ACL private; authenticate users in the backend and issue short-TTL presigned GET URLs via an authorized role. Never disable account-wide Block Public Access just to make a static URL work.
 
-### 9.5. Điều kiện Source IP, Referer và đường mạng
+### 9.5. Source IP, Referer, and Network Path Conditions
 
-Bucket policy có thể giới hạn `SourceIp`/`SourceVpc` hoặc các điều kiện khác. URL tạo trên ECS trong VPC được phép nhưng người dùng Internet có IP không khớp có thể nhận AccessDenied. Với source IP sau NAT hoặc CDN, phải xác minh địa chỉ **thực tế OSS đánh giá** theo cách truy cập.
+Bucket policies can enforce `SourceIp`/`SourceVpc` or similar conditions. A URL minted on an allowed VPC ECS still fails with `AccessDenied` if the Internet client's IP does not match. Behind NAT or CDN, check which address **OSS actually evaluates** on the wire.
 
-**Hotlink protection (Referer whitelist)** là cơ chế riêng: browser có thể có `Referer`, CLI/curl có thể không; cấu hình deny empty Referer hoặc whitelist sai gây kết quả khác nhau. Không dựa vào Referer làm cơ chế authorization cho dữ liệu nhạy cảm, vì client không phải browser có thể tự đặt header này.
+**Hotlink protection (Referer whitelist)** is a separate feature: browsers may attach `Referer`, while CLI/curl may omit it; blocking empty Referers or wrong whitelists produces inconsistent results. Never rely on `Referer` to protect sensitive data, as non-browser clients forge headers trivially.
 
-### 9.6. Object chưa tồn tại hay không được đọc?
+### 9.6. Does the Object Not Exist, or Is Read Denied?
 
-`NoSuchKey` thường chỉ object key không có; `AccessDenied` nghĩa là policy có thể ngăn đọc, và một số kịch bản có thể giới hạn khả năng dò tên object. Khi debug:
+`NoSuchKey` typically means the object key is missing; `AccessDenied` means policy denies access, and some setups restrict probing nonexistent keys. When debugging:
 
-- Kiểm tra exact bucket/key/version bằng **danh tính quản trị được phép**.
-- Không công khai bucket list hoặc nới ListObjects chỉ để phân biệt một lỗi.
-- Kiểm tra case, prefix, dấu `/` đầu chuỗi, unicode normalization, versioned object và delete markers nếu dùng OSS versioning.
-- Nếu dùng CDN, bảo đảm origin path và rewrite rules đang trỏ đúng object.
+- Check exact bucket/key/version with an **authorized admin identity**.
+- Never enable public bucket listing or widen `ListObjects` just to debug one error.
+- Check casing, prefixes, leading `/`, Unicode normalization, object versions, and delete markers when OSS versioning is enabled.
+- Behind CDN, verify origin path and rewrite rules point to the exact object.
 
-## 10. STS, RAM roles và RRSA trên ACK
+## 10. STS, RAM Roles, and RRSA on ACK
 
-Với Spring Boot chạy ACK, nên dùng **RAM role/STS** thay AccessKey dài hạn. Nếu cluster hỗ trợ **RAM Roles for Service Accounts (RRSA)**, service account có thể nhận credential tạm qua OIDC federation, dùng riêng quyền cho `order-api`.
+For Spring Boot on ACK, prefer **RAM roles/STS** over long-lived AccessKeys. When the cluster supports **RAM Roles for Service Accounts (RRSA)**, a ServiceAccount receives temporary credentials via OIDC federation, isolating permissions strictly to `order-api`.
 
 ```mermaid
 sequenceDiagram
@@ -499,52 +499,52 @@ sequenceDiagram
     participant STS as RAM/STS
     participant OSS as OSS
     participant B as Browser
-    API->>STS: Credential provider lấy credential tạm
+    API->>STS: Credential provider fetches temporary credentials
     STS-->>API: AK ID + AK Secret + SecurityToken + Expiration
-    API->>API: Xác thực user, tạo presigned URL V4
-    API-->>B: URL GET/PUT ngắn hạn
-    B->>OSS: HTTP request đúng method + URL
-    OSS->>OSS: Verify signature, token và policies
-    OSS-->>B: File hoặc XML error
+    API->>API: Authenticate user, mint V4 presigned URL
+    API-->>B: Short-lived GET/PUT URL
+    B->>OSS: HTTP request with exact method + URL
+    OSS->>OSS: Verify signature, token, and policies
+    OSS-->>B: File or XML error
 ```
 
-Nếu URL ký bằng STS:
+When signing with STS:
 
-- Phải có `x-oss-security-token` trên URL theo signature V4.
-- Token, AccessKey ID và AccessKey Secret phải cùng một STS session.
-- Policy của RAM role và session policy phải cho phép operation trên object.
-- Thời hạn URL hiệu dụng không vượt thời hạn STS session.
-- Khi token hết hạn, **chỉ tạo URL mới với credential mới**; không sửa query của URL cũ.
+- The URL must include `x-oss-security-token` per V4 spec.
+- Token, AccessKey ID, and AccessKey Secret must belong to the same STS session.
+- Both RAM role policy and session policy must permit the operation on the object.
+- Effective URL expiry cannot outlive the STS session.
+- Once the token expires, **mint a fresh URL with fresh credentials**; never edit query strings on old URLs.
 
-### 10.1. Các lỗi cấu hình thường gặp trên ACK
+### 10.1. Common ACK Configuration Mistakes
 
-| Lỗi | Biểu hiện | Cách khắc phục |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Pod không được liên kết đúng ServiceAccount | Không lấy được STS hoặc identity khác mong đợi | Kiểm tra SA/annotation/trust RRSA của cluster |
-| OIDC provider/subject/audience không khớp | STS AssumeRoleWithOIDC bị từ chối | Kiểm tra RAM role trust và token audience |
-| SDK giữ credential tạm quá lâu | Lỗi chỉ xuất hiện sau một khoảng uptime | Dùng auto-refresh credentials provider |
-| Environment chứa AccessKey tĩnh cũ | Một số pod ký bằng tài khoản khác | Xóa credential tĩnh và kiểm tra provider chain |
-| Role thiếu `oss:GetObject` hoặc `oss:PutObject` | Presigned URL sinh được nhưng client 403 | Cấp quyền đúng bucket/prefix/operation |
-| STS sắp hết hạn lúc sign | URL 10 phút nhưng lỗi sau 1 phút | Refresh trước khi ký và giới hạn TTL hiệu dụng |
-| Pod đổi endpoint internal sang public | Host/signing scope/route sai | Ký đúng host, region và network path |
-| Chưa cấp quyền KMS key | OSS request tới object mã hóa bị từ chối | Kiểm tra chính sách KMS, không mở bucket public |
+| Pod not bound to the right ServiceAccount | Cannot obtain STS or assumes unexpected identity | Check SA/annotations/cluster RRSA trust |
+| OIDC provider/subject/audience mismatch | STS `AssumeRoleWithOIDC` rejected | Check RAM role trust policy and token audience |
+| SDK caches temporary credentials too long | Failures start only after some uptime | Use an auto-refreshing credentials provider |
+| Env vars hold stale static AccessKeys | Some Pods sign with another account | Remove static credentials and check provider chain |
+| Role lacks `oss:GetObject` or `oss:PutObject` | Presigned URL builds locally yet client gets 403 | Grant scoped bucket/prefix/operation permissions |
+| STS nearly expired when signing | 10-min URL fails after 1 minute | Refresh before signing and cap effective TTL |
+| Pod switches between internal and public endpoints | Host/signing scope/route mismatch | Sign using the exact host, region, and network path |
+| Missing KMS key permission | OSS rejects encrypted object reads/writes | Fix KMS policy; never make bucket public |
 
-Khi xét credential cho container, chú ý **image-pull credential ACR** khác credential pod dùng để gọi OSS. Việc pod kéo được image từ ACR không chứng minh service account có quyền đọc bucket OSS.
+Also remember **ACR image-pull credentials** differ from Pod runtime OSS credentials. Pulling an image from ACR successfully does not prove the ServiceAccount can read OSS buckets.
 
-## 11. Trình duyệt báo CORS: không đánh đồng với AccessDenied
+## 11. Browser Reports CORS: Do Not Equate with `AccessDenied`
 
-Browser có cùng-origin policy. JavaScript trên `https://shop.example.com` gọi `https://examplebucket.oss-ap-southeast-1.aliyuncs.com` là cross-origin. OSS cần trả CORS headers phù hợp cho browser đọc response; CORS **không thay thế RAM/bucket authorization**.
+Browsers enforce the same-origin policy. JavaScript on `https://shop.example.com` calling `https://examplebucket.oss-ap-southeast-1.aliyuncs.com` is cross-origin. OSS must return matching CORS headers for browsers to read responses; CORS **never replaces RAM/bucket authorization**.
 
-### 11.1. Browser flow có hai loại request
+### 11.1. Two Browser Request Flows
 
-| Trường hợp | Browser gửi gì? | CORS cần kiểm tra |
+| Scenario | What Browser Sends | CORS to Inspect |
 | --- | --- | --- |
-| GET đơn giản | GET với `Origin` | Origin, allowed method, response headers |
-| PUT signed upload | Preflight `OPTIONS`, sau đó `PUT` | Allowed origins, methods, request headers |
-| POST có custom header | Preflight rồi POST | Allowed methods/headers, cách ký POST form |
-| API gọi từ server-side Java | Không bị browser same-origin policy | OSS auth/policy vẫn áp dụng |
+| Simple GET | GET with `Origin` | Origin, allowed methods, exposed response headers |
+| Signed PUT upload | Preflight `OPTIONS`, then `PUT` | Allowed origins, methods, request headers |
+| POST with custom headers | Preflight then POST | Allowed methods/headers, POST policy signing |
+| Server-side Java API call | Exempt from browser same-origin policy | OSS auth/policies still apply |
 
-Ví dụ preflight bằng curl **trên bucket test** (không cần presigned PUT URL):
+Preflight test with curl **against a test bucket** (no presigned PUT URL needed):
 
 ```bash
 curl -sS -i -X OPTIONS \
@@ -554,30 +554,30 @@ curl -sS -i -X OPTIONS \
   -H 'Access-Control-Request-Headers: content-type,x-oss-meta-origin'
 ```
 
-Kiểm tra response có `Access-Control-Allow-Origin` khớp origin, `Access-Control-Allow-Methods` gồm PUT và `Access-Control-Allow-Headers` phù hợp. Nếu preflight bị 403 `AccessForbidden`, **request PUT thực có thể chưa hề được gửi**; lúc này sửa signature PUT không giải quyết được CORS.
+Verify response includes `Access-Control-Allow-Origin` matching the origin, `Access-Control-Allow-Methods` including PUT, and matching `Access-Control-Allow-Headers`. If preflight fails with 403 `AccessForbidden`, **the actual PUT may never have been sent**; tweaking PUT signatures will not fix CORS.
 
-**Không đặt CORS `Origin: *` với mọi method/header cho bucket chứa dữ liệu nhạy cảm để chữa lỗi production.** Chỉ khai báo origins, methods và headers cần thiết; vẫn phải có authorization đúng. Dùng `Vary: Origin` khi có nhiều origins và CDN/proxy caching theo tài liệu.
+**Never set CORS `Origin: *` for all methods/headers on sensitive buckets as a production fix.** Whitelist only needed origins, methods, and headers, and keep real authorization intact. Add `Vary: Origin` when supporting multiple origins with CDN/proxy caching per docs.
 
-### 11.2. CDN có thể che CORS thực tế
+### 11.2. CDN Can Mask True CORS State
 
-Nếu response đi qua CDN, kiểm tra CDN có tự gắn CORS header hay pass-through từ OSS. CDN cache response thiếu `Access-Control-Allow-Origin` có thể làm browser fail dù OSS đã sửa rule; cần kiểm tra cache key/invalidations và cấu hình `Vary` phù hợp.
+When responses traverse CDN, check whether CDN injects CORS headers or passes them from OSS. If CDN cached a response lacking `Access-Control-Allow-Origin`, browsers keep failing even after updating OSS CORS rules; inspect cache keys, invalidations, and `Vary` headers.
 
-Phân biệt:
+Distinguish:
 
-- **OSS trả 403 trong Network tab:** đọc XML body để xem signature/policy.
-- **Preflight OPTIONS trả 403:** xem OSS CORS rules, origin/method/headers.
-- **OSS trả 200 nhưng browser chặn response:** thường là thiếu/không khớp CORS headers hoặc policy của browser, không phải OSS từ chối GET ở lớp authorization.
-- **CDN trả 403:** xem error code và source của CDN trước khi quy trách nhiệm OSS.
+- **OSS returns 403 in Network tab:** read XML body for signature/policy errors.
+- **Preflight OPTIONS returns 403:** check OSS CORS rules, origin/method/headers.
+- **OSS returns 200 yet browser blocks response:** missing/mismatched CORS headers or browser policy, not OSS rejecting GET authorization.
+- **CDN returns 403:** inspect CDN error codes and origin status before blaming OSS.
 
-## 12. Upload bằng signed PUT URL: các lỗi đặc thù
+## 12. Uploading via Signed PUT URL: Specific Pitfalls
 
-### 12.1. PUT không phải multipart/form-data
+### 12.1. PUT Is Not `multipart/form-data`
 
-Presigned PUT URL dành cho **HTTP PUT trực tiếp nội dung object**, không phải browser form upload có `FormData` mặc định. Với form-based POST upload, OSS có cơ chế **POST policy/signature** riêng. Không thay HTTP method sau khi ký để tận dụng một URL.
+Presigned PUT URLs expect **raw HTTP PUT of object bytes**, not default browser `FormData` multipart uploads. Form-based POST uploads use OSS's separate **POST policy/signature** mechanism. Never swap HTTP methods after signing to reuse a URL.
 
-### 12.2. Hợp đồng ký và upload phải thống nhất
+### 12.2. Signing Contract and Upload Must Match
 
-Ví dụ hợp đồng API backend cấp upload URL:
+Example backend API contract issuing an upload URL:
 
 ```json
 {
@@ -591,12 +591,12 @@ Ví dụ hợp đồng API backend cấp upload URL:
 }
 ```
 
-JSON là mô hình giao tiếp ví dụ, không phải response chuẩn bắt buộc của OSS. Backend cần xác thực người dùng/tenant, chỉ cấp objectKey do server kiểm soát và ký đúng method/headers. Nếu Content-Type đã được ký, frontend phải gửi đúng; nếu chưa được ký, vẫn cần tuân thủ hợp đồng/validation của hệ thống.
+This JSON is an illustrative payload, not an official OSS response format. The backend must authenticate the user/tenant, issue a server-controlled `objectKey`, and sign the exact method/headers. If `Content-Type` was signed, the frontend must send that exact header; even if unsigned, enforce validation per system contract.
 
-Một ví dụ frontend đơn giản:
+Simple frontend example:
 
 ```javascript
-// API signer trả response chứa method, url và headers đã được phê duyệt.
+// Signer API returns approved method, url, and headers.
 const signed = await fetch("/api/uploads/presign", {
   method: "POST",
   credentials: "include",
@@ -618,52 +618,52 @@ if (!response.ok) {
 }
 ```
 
-Đoạn code giả định biến `file` đã là một `File` hợp lệ và backend signer có kiểm tra auth/quota/file type. **Không in `signed.url` hoặc gửi nó vào analytics**. Nếu upload lớn, cần cân nhắc multipart upload chính thức của OSS thay vì một PUT presigned URL duy nhất và các giới hạn body/timeout của client.
+This assumes `file` is a valid `File` and the backend signer enforces auth, quotas, and file type checks. **Never log `signed.url` or send it to analytics.** For large uploads, evaluate official OSS multipart uploads instead of one giant presigned PUT bounded by client timeouts and body limits.
 
-### 12.3. Content-Type, Content-MD5, metadata và checksum
+### 12.3. Content-Type, Content-MD5, Metadata, and Checksums
 
-Nếu request ký với `Content-MD5` hoặc metadata headers, client phải gửi giá trị đúng theo signature. Đồng thời, `Content-MD5` không phải là chữ ký OSS; nó giúp kiểm tra integrity nội dung theo quy tắc API. Với upload từ browser, custom `x-oss-*` headers có thể kích hoạt CORS preflight.
+If signed with `Content-MD5` or metadata headers, clients must supply exact matching values. `Content-MD5` verifies payload integrity per API rules rather than acting as the OSS signature itself. In browsers, custom `x-oss-*` headers trigger CORS preflight.
 
-Đừng bỏ kiểm tra file size/type/checksum ở backend chỉ vì PUT được ký; presigned URL là quyền sử dụng operation, không tự bảo đảm file an toàn hay hợp lệ. Sau upload có thể cần server-side verification, antivirus/content scanning và object ACL/metadata policy.
+Never skip backend validation of file size/type/checksums merely because PUT is signed; a presigned URL authorizes the storage operation, not file safety or validity. Post-upload verification, malware/content scanning, and object ACL/metadata enforcement may still be necessary.
 
-## 13. Custom domain, CDN và nguồn phát 403
+## 13. Custom Domains, CDN, and Sources of 403
 
-### 13.1. URL mặc định OSS khác URL CDN
+### 13.1. Default OSS URLs Differ from CDN URLs
 
-Một hệ thống thường có hai luồng:
+Systems often involve two flows:
 
 ```mermaid
 flowchart LR
-    B[Browser] -->|GET signed OSS URL| OSS[OSS bucket private]
+    B[Browser] -->|GET signed OSS URL| OSS[Private OSS bucket]
     B -->|GET CDN domain| CDN[CDN Edge]
     CDN -->|Origin fetch| OSS
     API[Spring Boot signer] -->|Generate V4 signed URL| B
 ```
 
-**Presigned OSS URL** và **CDN URL authentication** là hai cơ chế khác nhau. Một URL được ký cho OSS default hostname có thể không hoạt động khi chỉ thay domain thành CDN CNAME. Nếu CDN được cấu hình URL auth của chính nó, tham số ký, lifetime và quá trình xác thực phải theo tài liệu CDN tương ứng.
+**Presigned OSS URLs** and **CDN URL authentication** are distinct mechanisms. A URL signed for the default OSS hostname may fail if you merely swap the domain to a CDN CNAME. If CDN enables its own URL auth, signing parameters, lifetimes, and validation follow CDN documentation.
 
-### 13.2. Các tình huống gây lỗi
+### 13.2. Failure Scenarios
 
-| Tình huống | Triệu chứng | Cách phân tích |
+| Scenario | Symptom | Analysis |
 | --- | --- | --- |
-| CDN rewrite `Host` hoặc query | OSS origin `SignatureDoesNotMatch` | Bắt request đến origin, kiểm signed host/query và CDN origin settings |
-| CDN cache 403 của URL cũ | User vẫn lỗi dù backend đã cấp URL mới | Cache key/TTL/invalidation và response source |
-| OSS private origin nhưng CDN không có quyền | CDN 403 ở cache miss | Kiểm origin authorization/OSS bucket policy theo kiến trúc |
-| CDN signed URL hết hạn | Lỗi ở edge, OSS không có request mới | Kiểm CDN auth expiry riêng |
-| HTTP → HTTPS redirect đổi hostname | Host/path khác với chữ ký | Tạo URL ký trực tiếp với HTTPS endpoint mục tiêu |
-| Image processing `x-oss-process` được thêm sau ký | Sai canonical query | Sign kèm processing query ngay từ đầu |
+| CDN rewrites `Host` or query | OSS origin returns `SignatureDoesNotMatch` | Capture origin-bound request; inspect signed host/query and CDN origin settings |
+| CDN caches 403 from an old URL | Users still fail despite new backend URL | Inspect cache key/TTL/invalidation and response source |
+| Private OSS origin yet CDN lacks access | CDN gets 403 on cache miss | Check origin authorization / OSS bucket policy per architecture |
+| CDN signed URL expired | Fails at edge; no new request hits OSS | Check CDN's separate auth expiry |
+| HTTP → HTTPS redirect changes hostname | Host/path mismatches signature | Sign directly against the target HTTPS endpoint |
+| `x-oss-process` appended post-signing | Breaks canonical query | Include processing params when signing |
 
-**Không biến OSS bucket thành public chỉ để CDN hết lỗi** khi dữ liệu private. Thiết kế quyền CDN-origin theo khả năng chính thức của sản phẩm và tính chất public/private của file.
+**Never make an OSS bucket public just to fix CDN errors** when data is private. Configure CDN-to-origin access using supported product capabilities matching data sensitivity.
 
-### 13.3. CNAME và ký Host
+### 13.3. CNAMEs and Signing Host
 
-V4 có `x-oss-additional-headers`; trong những trường hợp có `host` trong signed set, đổi domain sau khi tạo URL có thể làm thay dữ liệu ký. Ngay cả khi header Host không được thêm, URL rewrite vẫn có thể đổi resource addressing/canonical URI. Cách ổn định là **ký cho endpoint/cơ chế domain thực sự sử dụng**, rồi thử qua đường network thật; không thao tác string replace trên URL đã ký.
+V4 supports `x-oss-additional-headers`; when `host` is included in the signed header set, altering the domain post-signing invalidates signed data. Even without `host` signed, URL rewrites can alter canonical URIs. Always **sign for the exact endpoint/domain actually called** and test along the live network path—never string-replace domains on signed URLs.
 
-## 14. Spring Boot: tạo presigned URL bằng OSS Java SDK V4
+## 14. Spring Boot: Minting Presigned URLs with OSS Java SDK V4
 
-Để tránh tự viết HMAC/canonical request, ưu tiên OSS SDK. Ví dụ dưới dùng kiểu API trong **Alibaba Cloud OSS SDK for Java 3.x** được tài liệu OSS hướng dẫn, không phải API của mọi thế hệ Java SDK; kiểm tra version dependency và class imports của dự án.
+Avoid hand-rolling HMAC/canonicalization; use the OSS SDK. The snippet below reflects **Alibaba Cloud OSS SDK for Java 3.x** idioms per OSS docs, not every Java SDK generation; check your project's dependency versions and imports.
 
-### 14.1. Ví dụ Java cơ bản
+### 14.1. Basic Java Example
 
 ```java
 import com.aliyun.oss.ClientBuilderConfiguration;
@@ -686,8 +686,8 @@ public final class OssSignedUrlExample {
         String bucket = "examplebucket";
         String key = "invoices/lab/test.pdf";
 
-        // Demo: provider đọc OSS_ACCESS_KEY_ID / OSS_ACCESS_KEY_SECRET.
-        // Trong ACK production, dùng credential provider hỗ trợ RAM role/RRSA.
+        // Demo: provider reads OSS_ACCESS_KEY_ID / OSS_ACCESS_KEY_SECRET.
+        // In ACK production, use a provider supporting RAM role/RRSA.
         EnvironmentVariableCredentialsProvider provider =
             CredentialsProviderFactory.newEnvironmentVariableCredentialsProvider();
 
@@ -708,8 +708,8 @@ public final class OssSignedUrlExample {
                 System.currentTimeMillis() + Duration.ofMinutes(10).toMillis()));
 
             URL url = client.generatePresignedUrl(req);
-            // Chỉ trả URL cho người dùng đã được xác thực/ủy quyền.
-            // Không ghi URL đầy đủ vào application logs hoặc traces.
+            // Return URL only to authenticated/authorized users.
+            // Never write full URLs into application logs or traces.
             System.out.println("Signed GET URL generated (redacted)");
         } finally {
             client.shutdown();
@@ -718,56 +718,56 @@ public final class OssSignedUrlExample {
 }
 ```
 
-**Giới hạn ví dụ:** để chạy cần dependency OSS SDK for Java phiên bản tương thích. Provider môi trường được tài liệu mô tả cho AK pair và có thể cần cấu hình khác để dùng STS hoặc RRSA; **không** tự trộn `OSS_ACCESS_KEY_ID`, `OSS_ACCESS_KEY_SECRET` với token tạm chưa được provider hỗ trợ. Trên ACK production, cấu hình SDK với credential provider tự refresh đúng cơ chế RAM/OIDC và kiểm thử giả lập hết hạn STS.
+**Example limits:** running requires a compatible OSS SDK for Java version. The environment-variable provider targets AK pairs and may need different configuration for STS or RRSA; **never** manually mix `OSS_ACCESS_KEY_ID`, `OSS_ACCESS_KEY_SECRET`, and temporary tokens unless supported by the provider. In ACK production, configure an auto-refreshing RAM/OIDC provider and unit-test near-expired STS tokens.
 
-### 14.2. Cấp URL từ backend phải kiểm tra quyền user
+### 14.2. Backend URL Issuance Must Enforce User Authorization
 
-Controller/service Spring Boot cần:
+The Spring Boot controller/service must:
 
-1. Xác thực user/token và kiểm tra user có quyền tới **invoice ID** cụ thể.
-2. Tra cứu objectKey đã lưu trong database theo tenant; không cho client gửi objectKey tự do để ký bất cứ file nào.
-3. Chọn method `GET` hoặc `PUT` đúng nghiệp vụ; dùng bucket/prefix private.
-4. Chọn TTL ngắn hơn time remaining của credential tạm và nhu cầu thực tế của người dùng.
-5. Tạo URL bằng SDK; chỉ trả cho client qua HTTPS, tránh cache response chứa URL.
-6. Ghi audit event chỉ với `tenantId`/`invoiceId`/`objectKeyHash`, requested method, expiry time, signer identity reference và correlation ID; không ghi full query.
+1. Authenticate user/token and verify access to the specific **invoice ID**.
+2. Look up the stored `objectKey` in the database scoped to the tenant; never let clients pass arbitrary objectKeys to sign.
+3. Select the exact `GET` or `PUT` method for the flow; keep buckets/prefixes private.
+4. Choose a TTL shorter than remaining temporary credential lifetime and actual client need.
+5. Generate the URL via SDK; return it only over HTTPS and prevent caching of the response containing the URL.
+6. Emit audit events with only `tenantId`/`invoiceId`/`objectKeyHash`, requested method, expiry timestamp, signer identity reference, and correlation ID—never log the full query string.
 
-Nếu sử dụng API upload, cần kiểm file type/size, tổ chức object key theo tenant, chống overwrite tùy nghiệp vụ và quét nội dung sau upload. Backend chỉ được phép cấp URL theo action đã kiểm tra.
+For upload APIs, enforce file type/size, partition object keys per tenant, prevent unintended overwrites, and scan uploads afterward. The backend must sign strictly for checked actions.
 
-### 14.3. Log SDK exception không lộ credential
+### 14.3. Logging SDK Exceptions Without Leaking Credentials
 
-Đối với `OSSException` của Java SDK, những trường có ích:
+For Java SDK `OSSException`, capture useful fields:
 
 ```java
 try {
-    // Gọi ossClient.getObject(...) hoặc operation phù hợp.
+    // Call ossClient.getObject(...) or appropriate operation.
 } catch (com.aliyun.oss.OSSException ex) {
-    // Bằng chứng có thể lưu sau khi áp dụng chính sách redaction:
+    // Evidence safe to store after applying redaction policy:
     System.err.println("OSS code=" + ex.getErrorCode());
     System.err.println("OSS requestId=" + ex.getRequestId());
     System.err.println("OSS hostId=" + ex.getHostId());
     System.err.println("OSS status=" + ex.getStatusCode());
-    // Không in AccessKey secret, token, toàn bộ signed URL hoặc object data.
+    // Never print AccessKey secret, token, full signed URL, or object data.
     throw ex;
 }
 ```
 
-Trong production, dùng structured logger với trace ID và lọc PII/object key. Nếu message SDK có thể chứa URL, query hoặc thông tin nhạy cảm, không log nguyên văn `ex.getMessage()`; kiểm tra nội dung trước khi xuất ra SLS/ARMS. Tránh bật DEBUG HTTP wire logs kéo dài cho yêu cầu có chữ ký.
+In production, use a structured logger with trace IDs and PII/object-key scrubbing. If an SDK message might embed URLs, query parameters, or sensitive fields, inspect content rather than logging raw `ex.getMessage()` straight to SLS/ARMS. Avoid leaving HTTP wire DEBUG logs enabled on signed traffic.
 
-## 15. Lệnh kiểm tra an toàn: không làm sai method
+## 15. Safe Testing Commands: Do Not Alter the Method
 
-### 15.1. Dùng URL mẫu của bucket lab
+### 15.1. Using a Lab Bucket Sample URL
 
-Thử trên **object test không nhạy cảm**, không chia sẻ query:
+Test on **non-sensitive lab objects** without sharing query strings:
 
 ```bash
-# Nhập signed GET URL qua kênh an toàn; không ghi nó trong script/Git.
-# -s: không echo khi gõ, -r: giữ nguyên dấu backslash.
+# Read signed GET URL securely; never commit it in scripts/Git.
+# -s: suppress echo while typing, -r: preserve backslashes.
 read -r -s -p "Paste signed GET URL (lab only): " SIGNED_URL
 printf '\n'
 
-# Gửi GET thật, không dùng -I vì -I là HEAD.
-# --globoff: tránh curl hiểu [] và {} trong URL như pattern glob.
-# --path-as-is: tránh chuẩn hóa path ngoài ý muốn khi debug.
+# Send an actual GET; avoid -I because -I sends HEAD.
+# --globoff: prevent curl from treating [] and {} in URLs as globs.
+# --path-as-is: prevent unintended path normalization while debugging.
 curl --globoff --path-as-is -sS \
   -D ./oss-lab-headers.txt \
   -o ./oss-lab-body.bin \
@@ -776,13 +776,13 @@ curl --globoff --path-as-is -sS \
 unset SIGNED_URL
 ```
 
-Chỉ lưu `oss-lab-body.bin` và header file trong thư mục lab **được bảo vệ quyền**. Nếu response 403, body có thể là XML lỗi; nếu thành công, body là **file thật** (có thể nhạy cảm) nên không làm như trên với hóa đơn production. Không bật `curl -v` mặc định khi URL chứa token vì verbose output có thể in full request URL.
+Store `oss-lab-body.bin` and header files only in a **permission-restricted** lab folder. On 403, the body holds the XML error; on success, it holds the **actual file** (so never run this on live production invoices). Avoid default `curl -v` on token-bearing URLs since verbose mode prints the full request URL.
 
-**Cảnh báo:** đối với signed PUT URL, dùng request PUT đúng method và bytes/headers đã ký; thử GET URL sẽ cho kết quả không tương ứng. Đối với presigned PUT, client có thể cần gửi thêm các signed headers được API signer trả về.
+**Warning:** for signed PUT URLs, send a PUT matching the signed bytes and headers; testing with GET will fail differently. Presigned PUTs may also require passing signed headers returned by the signer API.
 
-### 15.2. Đối chiếu URL mà không tiết lộ signature
+### 15.2. Correlating URLs Without Exposing Signatures
 
-Có thể ghi **metadata đã redacted**:
+Record **redacted metadata**:
 
 ```text
 oss_error_code:       SignatureDoesNotMatch
@@ -800,146 +800,146 @@ request_id:           EXAMPLE-REQUEST-ID
 app_version:          order-api:v2
 ```
 
-Từ metadata này đã có thể thấy URL **hết hiệu lực vì STS lúc 10:05**, dù URL `x-oss-expires` kết thúc 10:10. Không cần in token hay signature.
+From metadata alone, it is obvious the URL **failed because STS expired at 10:05**, even though `x-oss-expires` runs to 10:10—no tokens or signatures needed.
 
-### 15.3. Kiểm tra server clock và endpoint
+### 15.3. Checking Server Clocks and Endpoints
 
 ```bash
 date -u +"%Y-%m-%dT%H:%M:%SZ"
 
-# Chỉ kiểm tra DNS/TLS/khả năng nhận response từ endpoint công khai;
-# request không ký có thể trả 403 nhưng vẫn chứng minh OSS reachable.
+# Checks only DNS/TLS/reachability of the public endpoint;
+# an unsigned request may return 403 yet still proves OSS is reachable.
 curl -sS -o /dev/null -w 'http=%{http_code}\n' \
   'https://examplebucket.oss-cn-hangzhou.aliyuncs.com/'
 ```
 
-Một HTTP 403 khi truy cập anonymous bucket root **không tự chứng minh credential sai**; nó có thể chỉ cho biết bucket private. Không dùng `ping` để kết luận OSS API hoạt động: ICMP khác HTTPS. Với AK/RAM, test một API có quyền rõ ràng trên object lab bằng chính provider đang dùng.
+An HTTP 403 on anonymous bucket root access **does not prove bad credentials**; it simply reflects a private bucket. Never use `ping` to test OSS API health: ICMP differs from HTTPS. For AK/RAM checks, run an explicitly permitted API against a lab object using the active provider.
 
-## 16. Troubleshooting matrix theo triệu chứng
+## 16. Symptom Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra cần làm | Không nên làm |
+| Symptom | Possible Cause | Checks to Run | Avoid Doing |
 | --- | --- | --- | --- |
-| Vừa copy URL vào browser đã `SignatureDoesNotMatch` | URL bị decode/encode, sai method, host/query bị đổi | So URL gốc và request thực, object key/signed headers | Tăng quyền bucket |
-| GET ký thành công qua curl nhưng `curl -I` thất bại | HEAD khác GET | Thử đúng GET | Cho rằng OSS không ổn định |
-| PUT browser 403 nhưng GET object được | Signer chỉ có GetObject; Content-Type hoặc method PUT sai | Check action `oss:PutObject`, signed headers, CORS | Bật public-write |
-| URL hoạt động 10 phút rồi 403 | TTL URL hoặc STS token hết hạn | So `x-oss-date`/`expires` và STS expiry | Sửa query `x-oss-expires` thủ công |
-| URL TTL 60 phút nhưng lỗi sau 15 phút | STS session gần hết hạn hoặc URL cache | Xem credential session expiry, tuổi URL khi nhận | Tăng TTL tới 7 ngày |
-| Chỉ một pod ACK phát URL sai | Credential source, node clock, SDK version khác | So revision, node, provider chain, sign scope | Restart mọi pod không chẩn đoán |
-| `RequestTimeTooSkewed` | Đồng hồ lệch > khoảng 15 phút | UTC time/NTP và request date | Sửa timezone tùy tiện trên production |
-| OSS SDK 403 nhưng RAM policy có Allow | Bucket policy/SCP Deny hoặc resource condition | AccessDeniedDetail, policy evaluation | Thêm `oss:*` toàn account |
-| Bucket private, anonymous URL 403 | Không có chữ ký và không được public | Cấp presigned URL sau auth | Bật public-read cho hóa đơn |
-| Public-read vẫn 403 | Block Public Access, bucket policy, anti-leech | Account/bucket public block, policy, referer | Tắt mọi bảo vệ public access |
-| Browser lỗi CORS, curl GET 200 | Browser Origin/preflight/headers không match | Network tab OPTIONS, CORS rules/CDN | Thêm signature vào mọi request |
-| Chỉ qua CDN lỗi, direct OSS OK | Origin Host/query rewrite, CDN auth/cache | CDN logs, origin response, cache status | Public hóa OSS bucket |
-| Key có dấu `+`/space bị lỗi | URL encoding/path normalization | Byte-level comparison, test special keys | Tự replace `+`/`%` |
-| Cross-account chỉ một bucket lỗi | Trust, RAM role, bucket policy hoặc SCP | Caller account, exact action/resource, explicit deny | Dùng root AK |
-| Object mã hóa đọc bị lỗi | Thiếu quyền giải mã KMS theo cấu hình | OSS error detail, KMS policy/key state | Xóa mã hóa |
-| Upload thành công nhưng app không thấy file | Sai key/prefix/bucket/version hoặc async workflow | Check response, actual object key, DB metadata | Đổi bucket ACL vô cớ |
+| Pasted URL in browser immediately gets `SignatureDoesNotMatch` | URL encoded/decoded, wrong method, altered host/query | Compare raw URL vs actual request, key/signed headers | Broadening bucket permissions |
+| Signed GET passes via curl yet `curl -I` fails | HEAD differs from GET | Test with true GET | Blaming OSS instability |
+| Browser PUT gets 403 while object GET works | Signer only has GetObject; wrong Content-Type or PUT method | Check `oss:PutObject`, signed headers, CORS | Enabling public-write |
+| URL works 10 min then returns 403 | URL TTL or STS token expired | Compare `x-oss-date`/`expires` and STS expiry | Manually editing `x-oss-expires` |
+| 60-min TTL URL fails after 15 min | STS session nearly expired or URL cached | Check credential session expiry and URL age at use | Increasing TTL to 7 days |
+| Only one ACK Pod issues bad URLs | Different credential source, node clock, or SDK version | Compare revisions, nodes, provider chain, sign scope | Blindly restarting all Pods |
+| `RequestTimeTooSkewed` | Clock drift > ~15 minutes | UTC time/NTP and request date | Randomly shifting production timezones |
+| OSS SDK gets 403 despite RAM policy Allow | Bucket policy/SCP Deny or resource condition | `AccessDeniedDetail`, policy evaluation | Granting account-wide `oss:*` |
+| Private bucket, anonymous URL gets 403 | Unsigned request on non-public object | Issue presigned URL after auth | Turning invoices `public-read` |
+| `public-read` still gets 403 | Block Public Access, bucket policy, anti-leech | Account/bucket public blocks, policies, referer | Disabling all public access blocks |
+| Browser CORS fails while curl GET returns 200 | Browser Origin/preflight/headers mismatch | Network tab OPTIONS, CORS rules/CDN | Signing every request blindly |
+| Fails only via CDN, direct OSS works | Origin Host/query rewrite, CDN auth/cache | CDN logs, origin response, cache status | Making OSS bucket public |
+| Keys with `+`/spaces fail | URL encoding/path normalization | Byte-level diff, test special keys | Manual `+`/`%` replacements |
+| Cross-account fails on one bucket | Trust, RAM role, bucket policy, or SCP | Caller account, exact action/resource, explicit deny | Using root AK |
+| Encrypted object read fails | Missing KMS decryption rights per config | OSS error detail, KMS policy/key state | Removing encryption |
+| Upload succeeds yet app misses file | Wrong key/prefix/bucket/version or async workflow | Check response, actual object key, DB metadata | Changing bucket ACL blindly |
 
-## 17. Case study: presigned GET cho hóa đơn lỗi sau migration ACK
+## 17. Case Study: Presigned Invoice GET Fails After ACK Migration
 
-### 17.1. Tình huống
+### 17.1. Scenario
 
-Ứng dụng `order-api` từ ECS chuyển sang ACK. ECS trước đây ký URL bằng RAM user AccessKey dài hạn (không phải thiết kế khuyến nghị); ACK dùng RRSA nhận STS credentials thời hạn ngắn. API cấp URL tải hóa đơn với `x-oss-expires=3600`; sau chuyển môi trường, URL thường lỗi khoảng 10 phút sau khi tạo.
+`order-api` migrated from ECS to ACK. ECS previously signed URLs using a long-lived RAM user AccessKey (not a recommended design); ACK uses RRSA for short-lived STS credentials. The API issues invoice URLs with `x-oss-expires=3600`; post-migration, URLs often start failing ~10 minutes after creation.
 
-### 17.2. Timeline giả định
+### 17.2. Hypothetical Timeline
 
-| UTC | Sự kiện | Bằng chứng |
+| UTC | Event | Evidence |
 | --- | --- | --- |
-| 10:00 | Pod nhận STS credentials, expiration 10:20 | STS provider metadata đã redacted |
-| 10:10 | Backend cấp signed GET URL TTL 3600 | `x-oss-date` và `x-oss-expires` |
-| 10:13 | Browser GET thành công | OSS 200, RequestId |
-| 10:21 | Browser dùng lại URL bị 403 | OSS `Code` về token/expiry |
-| 10:23 | Ops xác nhận URL chưa tới 11:10 nhưng STS đã hết lúc 10:20 | Đối chiếu hai deadlines |
-| 10:30 | Fix signer refresh credential và giới hạn TTL hiệu dụng | Change PR, test với token sắp hết hạn |
-| 10:38 | Browser nhận URL mới và GET thành công | OSS 200, application metric |
+| 10:00 | Pod obtains STS credentials expiring at 10:20 | Redacted STS provider metadata |
+| 10:10 | Backend issues signed GET URL with TTL 3600 | `x-oss-date` and `x-oss-expires` |
+| 10:13 | Browser GET succeeds | OSS 200, RequestId |
+| 10:21 | Browser reuses URL and gets 403 | OSS `Code` indicating token/expiry |
+| 10:23 | Ops confirms URL hasn't reached 11:10 yet STS ended at 10:20 | Compared both deadlines |
+| 10:30 | Signer updated to refresh credentials and cap effective TTL | Change PR, tested near token expiry |
+| 10:38 | Browser receives fresh URL and GET succeeds | OSS 200, app metrics |
 
-**Chẩn đoán:** code không quan tâm thời hạn STS, trả cho browser URL có TTL dài hơn session còn lại. Không cần mở thêm RAM permission; chính sách truy cập vốn đúng.
+**Diagnosis:** code ignored STS lifetime and returned URLs whose TTL exceeded remaining session time. No extra RAM permissions are needed; access policies were already right.
 
-**Khắc phục:** dùng credential provider tự refresh, yêu cầu có đủ thời hạn sống trước khi ký, giới hạn thời gian URL cấp cho user theo deadline có biên an toàn; không lưu signed URL lâu trong cache/API response. Test gần mốc hết hạn và sau khi Pod chạy lâu.
+**Remediation:** use an auto-refreshing credential provider, enforce minimum remaining credential lifetime before signing, cap user URL TTL with a safety margin, and stop caching signed URLs across long intervals. Test near expiry boundaries and after long Pod uptimes.
 
-**Phòng tái diễn:** alert tỷ lệ OSS 403 theo `Code`/revision, unit test tính TTL, integration test với STS gần hết hạn, hướng dẫn không ghi URL/token vào SLS.
+**Recurrence prevention:** alert on OSS 403 rates by `Code`/revision, unit-test TTL calculation, add integration tests with expiring STS tokens, and enforce guidelines barring URLs/tokens in SLS.
 
-### 17.3. Biến thể: URL fail ngay với SignatureDoesNotMatch
+### 17.3. Variant: URL Fails Immediately with `SignatureDoesNotMatch`
 
-Sau khi sửa TTL, frontend gắn tham số `download=1` vào URL để điều chỉnh filename. Vì query thay đổi sau khi ký, request mới không còn tương ứng với canonical query gốc. Cách sửa là **đưa response-content-disposition hoặc tham số OSS được hỗ trợ vào request trước khi ký** bằng SDK, không nối query tùy ý ở client.
+After fixing TTL, the frontend appended `download=1` to customize the filename. Altering the query string post-signing broke the original canonical query match. Fix by **passing `response-content-disposition` or supported OSS params into the SDK request before signing**, never appending arbitrary query params client-side.
 
-### 17.4. Biến thể: AccessDenied dù signature hợp lệ
+### 17.4. Variant: `AccessDenied` Despite Valid Signature
 
-Backend role được cấp:
+The backend role held:
 
 ```text
 Allow oss:GetObject on examplebucket/public/*
 ```
 
-nhưng hóa đơn nằm ở `examplebucket/invoices/*`. Request ký có thể tạo ra URL hợp lệ về mặt mật mã nhưng OSS từ chối vì role không có quyền với key đích. Sửa policy theo **prefix hóa đơn được phép**, kiểm tra tenant authorization ở API signer và tránh cấp ListObjects/Write/Delete không cần thiết.
+while invoices live under `examplebucket/invoices/*`. The signer produced a cryptographically valid URL that OSS rejected because the role lacked permission on the target key. Scope policy to the **authorized invoices prefix**, enforce tenant auth in the signer API, and avoid granting unneeded `ListObjects`/Write/Delete rights.
 
-## 18. Bài thực hành: phân biệt 4 nguyên nhân 403
+## 18. Hands-On Lab: Distinguishing Four Causes of 403
 
-**Mục tiêu:** sử dụng bucket OSS private trong tài khoản/region lab có quyền, tạo file không chứa dữ liệu cá nhân, triển khai signer Java/Spring Boot hoặc công cụ SDK tương đương; chứng minh học viên biết xác định nguyên nhân từ response thay vì thử thay policy ngẫu nhiên.
+**Goal:** using a private OSS bucket in an authorized lab account/region, create a non-PII file and run a Java/Spring Boot signer or SDK tool; prove learners diagnose from responses instead of flipping policies randomly.
 
-### 18.1. Chuẩn bị
+### 18.1. Preparation
 
-1. Chọn bucket test private và object `lab/hello.txt` hoặc `lab/demo.pdf`; bật logging/monitoring theo quyền và ngân sách.
-2. Tạo RAM role có `oss:GetObject` cho đúng prefix; không dùng root AccessKey.
-3. Cấu hình signer V4 với endpoint/region đúng, method `GET`, TTL 300 giây.
-4. Chạy với test browser hoặc curl, ghi `RequestId` và `Code`. Không chia sẻ URL đầy đủ trong báo cáo.
-5. Tạo thêm role hoặc policy lab không có quyền PutObject để thử 403 một cách an toàn.
+1. Pick a private test bucket and object `lab/hello.txt` or `lab/demo.pdf`; enable logging/monitoring per permissions and budget.
+2. Create a RAM role with `oss:GetObject` on the exact prefix; never use a root AccessKey.
+3. Configure a V4 signer with exact endpoint/region, method `GET`, and 300s TTL.
+4. Test via test browser or curl, capturing `RequestId` and `Code`. Never put complete URLs in reports.
+5. Prepare an extra lab role or policy lacking `PutObject` permission to induce 403 safely.
 
-### 18.2. Bốn kịch bản
+### 18.2. Four Scenarios
 
-| Kịch bản | Thao tác lab | Kỳ vọng | Bằng chứng cần lưu |
+| Scenario | Lab Action | Expected Result | Evidence to Save |
 | --- | --- | --- | --- |
-| **A — URL hợp lệ** | GET đúng URL, method và thời hạn | HTTP 200, file đúng | Status, request ID, checksum mẫu |
-| **B — Chữ ký sai** | Trên bản sao URL lab thay một ký tự path/query (không dùng file thật) | Lỗi signature hoặc key khác tùy cách thay | Error Code/EC, before/after đã redacted |
-| **C — URL hết hạn** | Tạo URL TTL rất ngắn, đợi tới sau expiry và GET | Lỗi thời gian/expiry | x-oss-date, expires, UTC request time |
-| **D — Quyền bị từ chối** | Sign GET với identity không có `oss:GetObject` cho prefix test | `AccessDenied` | Principal/role, action, policy, error detail |
+| **A — Valid URL** | GET with valid URL, method, and window | HTTP 200, intact file | Status, request ID, sample checksum |
+| **B — Bad signature** | On a copy of the lab URL, alter one path/query char (no real files) | Signature error or different key depending on edit | Error Code/EC, redacted before/after |
+| **C — Expired URL** | Mint a very short-TTL URL, wait past expiry, and GET | Timing/expiry error | `x-oss-date`, expires, UTC request time |
+| **D — Denied access** | Sign GET with an identity lacking `oss:GetObject` on test prefix | `AccessDenied` | Principal/role, action, policy, error detail |
 
-**Tùy chọn E — CORS:** trang `https://lab.example.com` PUT một object lab, cấu hình Origin không khớp; quan sát `OPTIONS` bị chặn, sau đó chỉnh CORS rules chỉ cho origin đúng và thử lại. Không mở `Origin: *` trong production.
+**Optional E — CORS:** `https://lab.example.com` PUTs a lab object with a mismatched Origin; observe `OPTIONS` blocked, then update CORS strictly for the exact origin and retest. Never open `Origin: *` in production.
 
-### 18.3. Kịch bản STS thời hạn ngắn
+### 18.3. Short-Lived STS Scenario
 
-Nếu có môi trường cung cấp STS hợp lệ:
+If an authorized STS environment is available:
 
-1. Nhận session token thời hạn theo policy lab, ghi `expirationUtc` (không ghi token).
-2. Sinh signed GET URL với `expires` dài hơn **thời gian còn lại của session** nhưng vẫn trong giới hạn V4/STS.
-3. GET trước khi session hết hạn rồi thử lại sau khi hết hạn.
-4. Xác minh lỗi và thiết kế signer để cấp URL mới theo session mới.
+1. Obtain a session token per lab policy and record `expirationUtc` (never record the token).
+2. Mint a signed GET URL whose `expires` outlasts **remaining session time** while staying within V4/STS limits.
+3. Run GET before session expiry, then retry after expiry.
+4. Verify the error and update signer logic to issue fresh URLs against fresh sessions.
 
-Không cố xin STS privilege mới nếu tổ chức không cho phép. Có thể làm **unit test giả lập thời gian** thay vì chờ session thật.
+Do not request elevated STS privileges if org policy forbids it. You may write **time-mocked unit tests** instead of waiting on live sessions.
 
-### 18.4. Thiết kế unit tests cho signer
+### 18.4. Signer Unit Test Design
 
 | Test | Input | Expected |
 | --- | --- | --- |
-| Expiry trong giới hạn | TTL 300s, STS còn 900s | URL TTL 300s |
-| STS sắp hết | TTL 900s, STS còn 120s, margin 30s | URL <= 90s hoặc refresh session |
-| STS đã hết | STS expiration trước now | Không phát URL; refresh/error |
-| User sai tenant | User A yêu cầu invoice B | HTTP 403 ở **API signer**, không trả URL |
-| Method mismatch | Sign GET, thử HEAD | Test nhận biết chữ ký khác method |
-| Special characters | Key có space/`+`/unicode | SDK round-trip đúng object |
-| Signed header mismatch | PUT signed Content-Type PDF, client gửi text/plain | Detect mismatch và hướng sửa |
-| Host rewrite | Sign OSS host, client đổi host | Test fail có kiểm soát, không string replace |
+| Expiry within bounds | TTL 300s, STS 900s left | URL TTL 300s |
+| STS nearly expired | TTL 900s, STS 120s left, 30s margin | URL <= 90s or refresh session |
+| STS already expired | STS expiration before now | Refuse URL; refresh/error |
+| Cross-tenant user | User A requests invoice B | HTTP 403 at **signer API**, no URL issued |
+| Method mismatch | Sign GET, test HEAD | Test catches method-bound signature difference |
+| Special characters | Keys with spaces/`+`/Unicode | SDK round-trips exact object |
+| Signed header mismatch | PUT signed for PDF Content-Type, client sends text/plain | Detects mismatch and points to fix |
+| Host rewrite | Sign OSS host, client swaps host | Controlled failure test, no string replace |
 
-### 18.5. Mẫu báo cáo nghiệm thu
+### 18.5. Acceptance Report Template
 
 ```text
 SERVICE_NAME:           CLOUD_PROVIDERS_ALIBABA
 Lesson:                 OSS signature, signed URL expiration and access
-Environment/region:     <lab, không chứa secret>
+Environment/region:     <lab, no secrets>
 Bucket classification:  private / lab only
 Signature version:      V4
 SDK version:            <version>
 Endpoint type:          public / internal / custom domain
-Credential source:      RAM role / STS / RRSA (chỉ reference)
+Credential source:      RAM role / STS / RRSA (reference only)
 Operation:              GET / PUT / HEAD
-Object key reference:   <redacted hoặc hash>
+Object key reference:   <redacted or hash>
 URL issued at UTC:      <time>
 URL TTL seconds:        <time>
-STS expiry UTC:         <time hoặc N/A>
+STS expiry UTC:         <time or N/A>
 HTTP status + OSS Code: <value>
-EC/RequestId/HostId:    <redacted theo policy>
-Principal/action/policy:<scope, không có secret>
+EC/RequestId/HostId:    <redacted per policy>
+Principal/action/policy:<scope, no secrets>
 Diagnosis:              <signature / time / permission / CORS>
 Fix:                    <code/policy change>
 Validation:             <success, failure cases, SLO>
@@ -947,106 +947,106 @@ Security review:        <least privilege, no URL leak>
 Outcome:                PASS / PARTIAL / FAIL
 ```
 
-**Tiêu chí đạt:** phân biệt được lỗi chữ ký/thời hạn/quyền qua `Code` và metadata; tự chứng minh thời hạn hiệu dụng STS; xử lý URL từ SDK nguyên vẹn; sửa policy nhỏ nhất cần thiết; browser CORS được phân loại riêng; không log hoặc công khai URL/secret.
+**Passing criteria:** distinguishes signature/expiration/permission errors via `Code` and metadata; proves effective STS lifetime; keeps SDK URLs intact; applies minimal policy fixes; isolates browser CORS separately; never logs or exposes URLs/secrets.
 
-## 19. Vận hành, cảnh báo và bảo mật
+## 19. Operations, Alerting, and Security
 
-### 19.1. Metric/alert cần theo dõi
+### 19.1. Metrics/Alerts to Track
 
-| Tín hiệu | Mục đích | Nguồn |
+| Signal | Purpose | Source |
 | --- | --- | --- |
-| OSS 4xx theo `Code` | Phân biệt signature/expired/access | SLS access logs, application structured logs |
-| Tỷ lệ presign cấp URL lỗi | Tìm lỗi signer trước khi client gửi | Spring Boot metrics |
-| Signed URL tuổi tại thời điểm dùng | Tìm cache URL cũ | Client telemetry không chứa URL |
-| STS credential remaining lifetime | Tìm session sát expiry | Signer metric, không log token |
-| Lỗi riêng theo app revision/node | Tìm pod sai clock/provider | ARMS/SLS + ACK labels |
-| CDN 403 vs OSS origin 403 | Phân biệt edge/origin | CDN/OSS logs |
-| CORS OPTIONS failures | Phân biệt browser policy | Browser Network + OSS logs |
-| AccessDenied theo action/prefix | Phát hiện policy drift hoặc hành vi bất thường | OSS/RAM audit, SLS, ActionTrail nơi hỗ trợ |
+| OSS 4xx by `Code` | Separate signature/expired/access | SLS access logs, structured app logs |
+| Presign error rate | Catch signer failures before client calls | Spring Boot metrics |
+| Signed URL age at use | Spot stale URL caching | Client telemetry without raw URLs |
+| STS credential remaining lifetime | Spot sessions near expiry | Signer metrics, never log tokens |
+| Errors isolated by revision/node | Spot Pods with drifted clocks/providers | ARMS/SLS + ACK labels |
+| CDN 403 vs OSS origin 403 | Separate edge vs origin | CDN/OSS logs |
+| CORS OPTIONS failures | Spot browser policy issues | Browser Network + OSS logs |
+| `AccessDenied` by action/prefix | Detect policy drift or anomalous behavior | OSS/RAM audit, SLS, ActionTrail where supported |
 
-Khi dựng dashboard, tránh đưa `full_url`, `signature`, `security_token` hoặc `object_key` có dữ liệu cá nhân làm metric labels: vừa tăng cardinality, vừa gây rò rỉ. Dùng `error_code`, `operation`, `region`, `bucket_classification` và `service_version` với cardinality có kiểm soát.
+When building dashboards, avoid `full_url`, `signature`, `security_token`, or PII-bearing `object_key` as metric labels—that explodes cardinality and leaks secrets. Use bounded labels like `error_code`, `operation`, `region`, `bucket_classification`, and `service_version`.
 
-### 19.2. Audit và vòng đời quyền
+### 19.2. Audit and Permission Lifecycle
 
-- Mỗi quyền OSS cần có owner, mục tiêu, bucket/prefix và cách thu hồi.
-- API signer nên dùng RAM role/STS tạm, principal không có `oss:DeleteObject` nếu nghiệp vụ chỉ cần GET/PUT.
-- Tách upload prefix `uploads/<tenant>/*`, dùng policy với điều kiện phù hợp, validate tenant ở backend.
-- Đặt TTL URL đủ ngắn; không dùng dài hạn để thay share management.
-- Nếu URL đã bị lộ, biện pháp thu hồi có thể gồm thay object key, thay quyền/policy hoặc credential theo chiến lược; không giả định có một API revoke từng URL riêng lẻ.
-- Nếu AccessKey bị lộ, thu hồi/xoay theo incident response, rà soát logs/audit và credential đã ký.
-- Không đổi ACL bucket sang `public-read` hoặc tắt Block Public Access chỉ để hỗ trợ debug.
-- Đảm bảo SLS/CDN analytics/trace không lưu full request URI có token ở dạng đọc rộng quyền.
+- Every OSS permission needs an owner, purpose, bucket/prefix, and revocation path.
+- API signers should use temporary RAM roles/STS lacking `oss:DeleteObject` if business flows only need GET/PUT.
+- Isolate uploads under `uploads/<tenant>/*` with conditional policies and backend tenant checks.
+- Keep URL TTLs short; never use long-lived URLs instead of proper sharing controls.
+- If a URL leaks, mitigations include rotating the object key, updating policies, or revoking/rotating credentials per strategy—do not assume a per-URL revocation API exists.
+- If an AccessKey leaks, revoke/rotate per incident response and audit logs/signed requests.
+- Never flip a bucket to `public-read` or disable Block Public Access just to ease debugging.
+- Ensure SLS/CDN analytics/traces do not store full token-bearing request URIs under broad-read permissions.
 
-### 19.3. Runbook incident production
+### 19.3. Production Incident Runbook
 
-1. **Mở incident** khi tỷ lệ 403 hoặc lỗi tải hóa đơn vượt ngưỡng, ghi scope, mã lỗi, UTC và RequestId.
-2. **Giữ bằng chứng**: response XML/log có redaction, đường deploy, signer version, principal reference, STS expiry.
-3. **Khoanh vùng**: chỉ ACK revision mới hay toàn hệ thống, có CDN hoặc không, GET hay PUT, URL vừa tạo hay URL cũ.
-4. **Mitigate an toàn**: nếu lỗi ở bản signer mới, rollback code/GitOps hoặc chuyển traffic về stable; vẫn giữ private policy.
-5. **Fix căn nguyên**: correct method/headers/endpoint/TTL/clock hoặc policy prefix đúng; chạy test lab trước.
-6. **Verify**: tạo URL mới, thử browser và SDK, rà soát tenant isolation, kiểm SLO và thời gian token refresh.
-7. **Communicate**: cập nhật người dùng/kênh nội bộ theo severity, không công khai mã xác thực và URL.
-8. **Postmortem**: tìm lý do test bỏ sót STS expiry, URL encoding, CDN rewrite, CORS hoặc explicit Deny; thêm automated regression tests.
+1. **Declare incident** when 403 or invoice-download failure rates cross thresholds; record scope, error codes, UTC, and RequestIds.
+2. **Preserve evidence:** redacted XML responses/logs, deploy history, signer version, principal reference, STS expiry.
+3. **Isolate scope:** only new ACK revisions or global? CDN involved or direct? GET or PUT? Fresh URLs or old URLs?
+4. **Mitigate safely:** if triggered by a new signer release, roll back code/GitOps or shift traffic to stable while keeping private policies intact.
+5. **Fix root cause:** fix method/headers/endpoint/TTL/clock or exact prefix policy; test in lab first.
+6. **Verify:** mint fresh URL, test browser and SDK, verify tenant isolation, check SLOs and token refresh over time.
+7. **Communicate:** update users/internal channels per severity without exposing auth tokens or URLs.
+8. **Postmortem:** pinpoint why tests missed STS expiry, URL encoding, CDN rewrites, CORS, or explicit Denies; add automated regression tests.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Thấy HTTP 403 và mở toàn bucket public:** dễ lộ dữ liệu, thường không sửa lỗi chữ ký.
-2. **Nhầm presigned GET URL với URL tĩnh public:** private object cần chữ ký/ủy quyền phù hợp.
-3. **Dùng `curl -I` kiểm signed GET:** HEAD và GET khác method đã ký.
-4. **Thêm query parameter sau khi ký:** làm thay canonical request.
-5. **Tự encode/decode toàn URL:** dấu `+`, `%2F`, Unicode và `&` có thể thay đổi.
-6. **Chỉ kiểm `x-oss-expires`, quên STS session expiry:** URL có thể hết hiệu lực sớm hơn.
-7. **Nhầm UTC với giờ địa phương:** giờ hiển thị khác không nhất thiết clock lệch, nhưng tính timestamp sai sẽ gây lỗi.
-8. **Ký host public rồi đổi sang internal/CDN:** request host/path không còn tương ứng khi đã ký.
-9. **Không truyền signed headers cho browser upload:** Content-Type/MD5/metadata không khớp.
-10. **Dùng FormData POST với URL ký PUT:** hai cơ chế upload khác nhau.
-11. **Coi CORS là chính sách cấp quyền bucket:** CORS chỉ điều khiển browser cross-origin behavior.
-12. **Coi RAM Allow là đủ:** bucket policy/SCP/STS session Deny hoặc điều kiện khác có thể chặn.
-13. **Không biết nguồn credential SDK:** môi trường/role/RRSA khác nhau giữa pods.
-14. **Đưa full presigned URL vào log SLS/ARMS:** làm lộ capability, đặc biệt khi log đọc rộng quyền.
-15. **Bật public-read để CDN origin hoạt động:** cần thiết kế nguồn CDN và private access đúng sản phẩm.
-16. **Không có RequestId/EC trong incident:** khó truy dấu và hỗ trợ từ nhà cung cấp.
-17. **Không test token refresh qua thời gian:** chỉ test GET ngay sau khi deploy nên không thấy lỗi sau 20 phút.
-18. **Tin signed URL tự giới hạn size/type/tenant:** cần validation ở signer và phía nhận, đúng method/prefix/header.
+1. **Seeing HTTP 403 and making the bucket public:** leaks data and usually fails to fix signature bugs.
+2. **Confusing presigned GET URLs with static public URLs:** private objects require valid signatures/authorization.
+3. **Using `curl -I` to test a signed GET:** HEAD and GET differ in the signed method.
+4. **Appending query params after signing:** breaks the canonical request.
+5. **Encoding/decoding the entire URL:** alters `+`, `%2F`, Unicode, and `&`.
+6. **Checking only `x-oss-expires` and forgetting STS session expiry:** URL can die sooner.
+7. **Confusing UTC with local time:** timezone display differs from clock drift, yet wrong UTC math breaks signing.
+8. **Signing public host then swapping to internal/CDN:** signed host/path no longer matches.
+9. **Not passing signed headers to browser uploads:** Content-Type/MD5/metadata mismatch.
+10. **Using FormData POST with a PUT-signed URL:** two distinct upload protocols.
+11. **Treating CORS as bucket authorization:** CORS only governs cross-origin browser behavior.
+12. **Assuming RAM Allow suffices:** bucket policy/SCP/STS session Denies or conditions can still block.
+13. **Not checking which credential source SDK picked:** env/role/RRSA can differ across Pods.
+14. **Logging full presigned URLs to SLS/ARMS:** leaks bearer capabilities wherever logs are readable.
+15. **Enabling `public-read` so CDN origin works:** use supported CDN-to-private-origin access designs.
+16. **Missing RequestId/EC in incident records:** slows tracing and provider support.
+17. **Skipping time-based token refresh tests:** testing GET right after deploy misses failures 20 minutes later.
+18. **Assuming signed URLs enforce size/type/tenant:** validate at the signer and server-side with exact methods/prefixes/headers.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao chỉ nhìn HTTP 403 không xác định được nguyên nhân lỗi OSS?
-2. Trường `RequestId`, `HostId` và `EC` hỗ trợ việc điều tra như thế nào?
-3. Chữ ký V4 phụ thuộc những thành phần nào của HTTP request?
-4. Điều gì xảy ra nếu frontend dùng HEAD để kiểm tra một signed GET URL?
-5. `x-oss-date` và `x-oss-expires` khác `Expires` của V1 như thế nào?
-6. Với `x-oss-date=10:00Z` và `x-oss-expires=600`, URL hết hạn lúc nào?
-7. Nếu STS hết hạn 10:05 nhưng URL còn TTL tới 10:10 thì thời điểm nào khiến URL không còn dùng được?
-8. Trên ACK, tại sao một pod ký URL thành công còn pod khác `SignatureDoesNotMatch`?
-9. Vì sao sửa `host` hoặc `x-oss-process` sau khi ký có thể làm lỗi?
-10. RAM role có Allow GetObject nhưng bucket policy Deny cùng prefix thì kết quả ra sao?
-11. Khi Block Public Access bật, ACL public-read còn tác dụng với anonymous GET không?
-12. Khác biệt giữa CORS preflight `OPTIONS` và actual signed `PUT` là gì?
-13. Vì sao không nên dùng `Origin: *` để thay cho authorization?
-14. Trong custom domain/CDN, vì sao không thể tùy tiện thay hostname của presigned OSS URL?
-15. Làm sao chứng minh người dùng chỉ có quyền tải đúng hóa đơn của tenant mình?
-16. Những dữ liệu nào cần redaction khi lưu OSS error vào SLS và báo cáo sự cố?
-17. Nếu một URL hết hạn, có thể sửa `x-oss-expires` ngay trên link để dùng tiếp không? Tại sao?
-18. Khi nào nên sửa code signer, khi nào nên sửa RAM policy và khi nào nên sửa CORS?
+1. Why can HTTP 403 alone not tell you the cause of an OSS error?
+2. How do `RequestId`, `HostId`, and `EC` assist troubleshooting?
+3. Which parts of an HTTP request does a V4 signature bind?
+4. What happens if a frontend checks a signed GET URL using HEAD?
+5. How do `x-oss-date` and `x-oss-expires` differ from V1 `Expires`?
+6. With `x-oss-date=10:00Z` and `x-oss-expires=600`, when does the URL expire?
+7. If STS expires at 10:05 while URL TTL runs to 10:10, when does the URL stop working?
+8. On ACK, why can one Pod sign valid URLs while another triggers `SignatureDoesNotMatch`?
+9. Why can editing `host` or `x-oss-process` after signing break requests?
+10. A RAM role allows `GetObject` while a bucket policy denies the same prefix—what happens?
+11. When Block Public Access is enabled, does `public-read` ACL allow anonymous GETs?
+12. How do CORS preflight `OPTIONS` and an actual signed `PUT` differ?
+13. Why shouldn't you use `Origin: *` as a substitute for authorization?
+14. With custom domains/CDN, why can't you casually swap the hostname in a presigned OSS URL?
+15. How do you guarantee users can download only their own tenant's invoices?
+16. Which fields must be redacted before saving OSS errors to SLS or incident reports?
+17. If a URL expires, can you edit `x-oss-expires` in the link to keep using it? Why?
+18. When should you fix signer code vs RAM policy vs CORS?
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-Các tài liệu dưới đây phản ánh cơ chế OSS theo thông tin công bố đến **tháng 11/2026**. Kiểm tra SDK version, region, loại endpoint và policy thực tế trước khi áp dụng:
+Documents below reflect OSS mechanics published through **November 2026**. Verify exact SDK version, region, endpoint type, and policies before applying:
 
-- [OSS — V4 signatures in presigned URLs](https://www.alibabacloud.com/help/en/oss/developer-reference/add-signatures-to-urls): format `x-oss-*`, canonical query/headers và expiry.
-- [OSS — Include a V4 signature in Authorization header](https://www.alibabacloud.com/help/en/oss/developer-reference/recommend-to-use-signature-version-4): scope region/date và header signing.
-- [OSS — Troubleshoot SignatureDoesNotMatch](https://www.alibabacloud.com/help/en/oss/when-you-use-oss-api-or-oss-sdks-the-signaturedoesnotmatch-error-is-reported): credential, endpoint, SDK và signing mismatch.
-- [OSS — Error 0002-00000602](https://www.alibabacloud.com/help/en/oss/user-guide/0002-00000602): mismatch do HTTP method, headers, query hoặc giới hạn IP khi ký.
-- [OSS — Resolve RequestTimeTooSkewed](https://www.alibabacloud.com/help/en/oss/the-the-difference-between-the-request-time-and-the-current-time-is-too-large-error-message-is-returned): clock skew và UTC.
-- [OSS — Error 0002-00000235](https://www.alibabacloud.com/help/en/oss/user-guide/0002-00000235): thời gian request sớm hơn hiệu lực URL.
-- [OSS — Error 0002-00000236](https://www.alibabacloud.com/help/en/oss/user-guide/0002-00000236): signed URL đã hết hạn.
-- [OSS — Use presigned URLs for uploads](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls): V4 Java example, PUT/POST và signed headers.
-- [OSS — RAM Policy](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/): principal, resource, explicit deny và policy diagnostics.
-- [OSS — Access control mechanisms](https://www.alibabacloud.com/help/en/oss/how-to-control-access-permissions-on-oss): RAM, bucket policy, ACL, STS và referer.
-- [OSS — Block Public Access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access): quyền truy cập anonymous và cấp độ bảo vệ.
-- [OSS — Configure CORS](https://www.alibabacloud.com/help/en/oss/user-guide/configure-cross-origin-resource-sharing/): origins, methods, headers và preflight.
-- [OSS — HTTP 403 error codes](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code): định danh mã lỗi theo response.
-- [ACK — Use RRSA for pod access](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services): STS/OIDC identity trên ACK.
+- [OSS — V4 signatures in presigned URLs](https://www.alibabacloud.com/help/en/oss/developer-reference/add-signatures-to-urls): `x-oss-*` format, canonical query/headers, and expiry.
+- [OSS — Include a V4 signature in Authorization header](https://www.alibabacloud.com/help/en/oss/developer-reference/recommend-to-use-signature-version-4): region/date scope and header signing.
+- [OSS — Troubleshoot SignatureDoesNotMatch](https://www.alibabacloud.com/help/en/oss/when-you-use-oss-api-or-oss-sdks-the-signaturedoesnotmatch-error-is-reported): credentials, endpoints, SDKs, and signing mismatches.
+- [OSS — Error 0002-00000602](https://www.alibabacloud.com/help/en/oss/user-guide/0002-00000602): mismatch from HTTP method, headers, query, or signing IP restrictions.
+- [OSS — Resolve RequestTimeTooSkewed](https://www.alibabacloud.com/help/en/oss/the-the-difference-between-the-request-time-and-the-current-time-is-too-large-error-message-is-returned): clock skew and UTC.
+- [OSS — Error 0002-00000235](https://www.alibabacloud.com/help/en/oss/user-guide/0002-00000235): request arrives before URL validity window.
+- [OSS — Error 0002-00000236](https://www.alibabacloud.com/help/en/oss/user-guide/0002-00000236): signed URL expired.
+- [OSS — Use presigned URLs for uploads](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls): V4 Java example, PUT/POST, and signed headers.
+- [OSS — RAM Policy](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/): principal, resource, explicit deny, and policy diagnostics.
+- [OSS — Access control mechanisms](https://www.alibabacloud.com/help/en/oss/how-to-control-access-permissions-on-oss): RAM, bucket policy, ACL, STS, and referer.
+- [OSS — Block Public Access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access): anonymous access and protection scopes.
+- [OSS — Configure CORS](https://www.alibabacloud.com/help/en/oss/user-guide/configure-cross-origin-resource-sharing/): origins, methods, headers, and preflight.
+- [OSS — HTTP 403 error codes](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code): mapping response codes.
+- [ACK — Use RRSA for pod access](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services): STS/OIDC identity on ACK.
 
-**Điểm cần ghi nhớ:** để sửa OSS 403, phải biết **OSS đang bác bỏ điều gì**: signature, thời hạn, identity hay policy. V4 presigned URL ràng buộc method/URI/query/headers, hết hiệu lực theo **URL deadline và cả STS deadline**, trong khi `AccessDenied` đòi hỏi kiểm action/resource/explicit deny. Dùng SDK V4, RAM role tạm với quyền tối thiểu, response `Code/EC/RequestId`, log đã redacted và các phép thử đúng method/endpoint sẽ giúp khắc phục lỗi chính xác mà không đánh đổi bảo mật dữ liệu.
+**Key takeaway:** fixing OSS 403 requires knowing **what OSS actually rejected**: signature, timing, identity, or policy. V4 presigned URLs bind method/URI/query/headers and expire at the earlier of **URL deadline and STS deadline**, whereas `AccessDenied` requires checking actions, resources, and explicit denies. Rely on SDK V4, temporary least-privilege RAM roles, `Code/EC/RequestId` responses, redacted logs, and exact method/endpoint tests to resolve failures cleanly without compromising data security.

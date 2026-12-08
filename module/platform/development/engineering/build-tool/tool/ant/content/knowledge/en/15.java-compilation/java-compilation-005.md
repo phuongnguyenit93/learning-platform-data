@@ -1,19 +1,19 @@
-# Thiết lập encoding, debug, deprecation và compilerarg
+# Configuring encoding, debug, deprecation, and compilerarg
 
-Trong Apache Ant, task `<javac>` điều khiển quá trình biên dịch mã nguồn Java. Ngoài thư mục source, thư mục output và classpath, task này còn cho phép cấu hình cách compiler đọc văn bản, lượng thông tin debug được ghi vào bytecode, cách báo việc sử dụng API đã deprecated và các tùy chọn compiler chuyên biệt.
+In Apache Ant, the `<javac>` task controls the Java source compilation process. In addition to source directories, output directories, and classpath, this task also lets you configure how the compiler reads text, how much debug information is written into bytecode, how usage of deprecated APIs is reported, and specialized compiler options.
 
-Bốn nhóm cấu hình cần nắm là:
+The four configuration groups to master are:
 
-- `encoding`: chọn charset để đọc các tệp `.java`.
-- `debug` và `debuglevel`: yêu cầu compiler ghi thông tin phục vụ debug vào tệp `.class`.
-- `deprecation`: yêu cầu compiler thông báo khi mã sử dụng API đã deprecated.
-- `<compilerarg>`: truyền trực tiếp các đối số mà compiler hỗ trợ, chẳng hạn `-Xlint`, `--release`, `-parameters` hoặc tùy chọn annotation processing.
+- `encoding`: selects the charset for reading `.java` files.
+- `debug` and `debuglevel`: instructs the compiler to write debugging information into `.class` files.
+- `deprecation`: instructs the compiler to report when code uses deprecated APIs.
+- `<compilerarg>`: passes compiler-supported arguments directly, such as `-Xlint`, `--release`, `-parameters`, or annotation processing options.
 
-Các tùy chọn này tác động đến những phần khác nhau của build. Encoding ảnh hưởng cách đọc source; debug ảnh hưởng metadata trong bytecode; deprecation và lint ảnh hưởng thông báo chẩn đoán; compilerarg mở rộng cấu hình theo khả năng của compiler đang dùng.
+These options affect different parts of the build. Encoding affects how source is read; debug affects metadata in bytecode; deprecation and lint affect diagnostic messages; compilerarg extends configuration according to the capabilities of the compiler in use.
 
-## 1. Cấu hình cơ bản của task `<javac>`
+## 1. Basic Configuration of the `<javac>` Task
 
-Một target compile thường xác định thư mục source, nơi ghi class và classpath:
+A compile target typically defines the source directory, class output location, and classpath:
 
 ~~~xml
 <property name="src.main" location="src/main/java"/>
@@ -27,13 +27,13 @@ Một target compile thường xác định thư mục source, nơi ghi class v�
 </target>
 ~~~
 
-Các thuộc tính trong ví dụ:
+Attributes in the example:
 
-- `srcdir`: thư mục chứa mã nguồn Java.
-- `destdir`: thư mục nhận các tệp `.class`.
-- `includeantruntime="false"`: không tự đưa thư viện runtime của Ant vào classpath ứng dụng.
+- `srcdir`: directory containing Java source code.
+- `destdir`: directory receiving `.class` files.
+- `includeantruntime="false"`: does not automatically add Ant's runtime libraries to the application classpath.
 
-Có thể bổ sung encoding, debug, deprecation và compilerarg ngay trong task:
+You can add encoding, debug, deprecation, and compilerarg directly inside the task:
 
 ~~~xml
 <target name="compile">
@@ -50,15 +50,15 @@ Có thể bổ sung encoding, debug, deprecation và compilerarg ngay trong task
 </target>
 ~~~
 
-Đây là cấu hình minh họa cho compiler tương thích với các tùy chọn được truyền. Nếu dùng compiler khác như Eclipse compiler, cần kiểm tra adapter và tập tùy chọn mà compiler đó hỗ trợ.
+This is an illustrative configuration for a compiler compatible with the passed options. If using another compiler such as the Eclipse compiler, check the adapter and the set of options supported by that compiler.
 
-## 2. Chọn encoding cho mã nguồn Java
+## 2. Selecting Encoding for Java Source Code
 
-### 2.1. Vì sao cần khai báo encoding?
+### 2.1. Why Declare Encoding?
 
-Tệp `.java` là văn bản. Khi đọc source, compiler cần biết các byte trong file được mã hóa theo charset nào để chuyển chúng thành ký tự. Nếu không chỉ định encoding, compiler thường dùng charset mặc định của môi trường chạy. Charset đó có thể khác giữa máy phát triển, agent CI hoặc hệ điều hành.
+`.java` files are text. When reading source, the compiler needs to know which charset was used to encode the bytes in the file so it can convert them into characters. If encoding is unspecified, the compiler usually uses the default charset of the runtime environment. That charset can differ across development machines, CI agents, or operating systems.
 
-Ví dụ source có ký tự tiếng Việt:
+Example source containing Vietnamese characters:
 
 ~~~java
 public class Greeting {
@@ -68,11 +68,11 @@ public class Greeting {
 }
 ~~~
 
-Nếu file được lưu bằng UTF-8 nhưng compiler đọc theo một charset khác, ký tự có dấu có thể bị giải mã sai hoặc gây lỗi biên dịch. Build local có thể chạy trong môi trường dùng cùng charset với editor, trong khi CI lại thất bại.
+If the file is saved as UTF-8 but the compiler reads it with a different charset, accented characters can be decoded incorrectly or cause compilation errors. A local build may succeed in an environment using the same charset as the editor, while CI fails.
 
-### 2.2. Dùng thuộc tính `encoding`
+### 2.2. Using the `encoding` Attribute
 
-Đặt `encoding` trên task `<javac>`:
+Set `encoding` on the `<javac>` task:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -81,21 +81,21 @@ Nếu file được lưu bằng UTF-8 nhưng compiler đọc theo một charset 
        includeantruntime="false"/>
 ~~~
 
-`encoding="UTF-8"` yêu cầu compiler đọc các source được task biên dịch bằng UTF-8. Đây là lựa chọn phổ biến cho dự án mới và giúp kết quả nhất quán giữa các hệ điều hành.
+`encoding="UTF-8"` tells the compiler to read the sources compiled by the task as UTF-8. This is a common choice for new projects and helps keep results consistent across operating systems.
 
-Nếu dự án cũ lưu source bằng một charset khác, phải khai báo đúng charset thực tế của các file đó. Không thể chỉ đổi thuộc tính `encoding` để chuyển đổi nội dung file; muốn đổi charset lưu trữ, cần chuyển đổi file bằng editor hoặc công cụ chuyển mã trước.
+If a legacy project saved sources using a different charset, declare the actual charset of those files. You cannot merely change the `encoding` attribute to convert file contents; to change storage charset, convert the files using an editor or encoding conversion tool first.
 
-### 2.3. Encoding của source khác encoding của resource
+### 2.3. Source Encoding Differs from Resource Encoding
 
-Thuộc tính `encoding` trên `<javac>` chỉ điều khiển cách compiler đọc mã nguồn Java. Nó không tự cấu hình cách task `<copy>`, `<filter>`, `<concat>` hoặc một công cụ khác đọc và ghi tài nguyên văn bản.
+The `encoding` attribute on `<javac>` only controls how the compiler reads Java source code. It does not automatically configure how `<copy>`, `<filter>`, `<concat>`, or other tools read and write text resources.
 
-Ví dụ, nếu copy file `.properties` có lọc nội dung, cần cấu hình encoding của task xử lý tài nguyên theo thuộc tính mà task đó hỗ trợ. Không nên giả định rằng `javac encoding="UTF-8"` khiến toàn bộ build sử dụng UTF-8.
+For example, if copying `.properties` files with content filtering, configure the resource-processing task's encoding using the attributes supported by that task. Do not assume that `javac encoding="UTF-8"` makes the entire build use UTF-8.
 
-Cũng cần phân biệt encoding của source với encoding đầu ra mà chương trình sử dụng lúc chạy. Một ứng dụng có thể đọc source UTF-8, nhưng cách nó ghi ra console hoặc đọc file runtime còn phụ thuộc API, cấu hình JVM và encoding của dữ liệu.
+Also distinguish source encoding from the output encoding used by the program at runtime. An application may read UTF-8 source, yet how it writes to the console or reads runtime files still depends on APIs, JVM settings, and data encoding.
 
-## 3. Bật thông tin debug bằng `debug`
+## 3. Enabling Debug Information with `debug`
 
-Compiler có thể ghi thêm metadata vào bytecode để debugger liên kết mã đang chạy với source. Thuộc tính `debug` của task `<javac>` bật hoặc tắt việc tạo thông tin debug.
+The compiler can write additional metadata into bytecode so a debugger can link running code with source. The `debug` attribute of the `<javac>` task enables or disables generating debug information.
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -105,28 +105,28 @@ Compiler có thể ghi thêm metadata vào bytecode để debugger liên kết m
        includeantruntime="false"/>
 ~~~
 
-Khi `debug="true"`, compiler được yêu cầu tạo thông tin debug theo khả năng của nó. Với `javac`, thông tin này thường bao gồm tên source, số dòng và thông tin biến cục bộ. Giá trị mặc định của Ant cho `debug` là tắt; nên khai báo rõ trong build nếu cần kết quả nhất quán.
+When `debug="true"`, the compiler is requested to generate debug information according to its capabilities. With `javac`, this information typically includes source filename, line numbers, and local variable information. Ant's default value for `debug` is off; declare it explicitly in the build if consistent results are needed.
 
-Thông tin debug giúp:
+Debug information helps:
 
-- Debugger hiển thị số dòng source khi dừng tại breakpoint.
-- Stack trace có thể chỉ ra số dòng trong source khi metadata tương ứng có sẵn.
-- Debugger hiển thị tên và giá trị biến cục bộ khi compiler đã ghi thông tin đó.
-- IDE liên kết bytecode với source dễ hơn.
+- Debuggers display source line numbers when stopping at breakpoints.
+- Stack traces indicate line numbers in source when the corresponding metadata is available.
+- Debuggers display local variable names and values when the compiler has recorded that information.
+- IDEs link bytecode to source more easily.
 
-Bật debug không có nghĩa chương trình chạy chậm hơn một cách đáng kể trong mọi trường hợp; đây chủ yếu là metadata bổ sung trong class file. Tuy nhiên, thông tin biến cục bộ có thể làm tăng kích thước bytecode và tiết lộ tên biến nội bộ. Với artifact phát hành, nhóm dự án nên quyết định chính sách debug dựa trên nhu cầu vận hành và bảo mật.
+Enabling debug does not mean the program runs noticeably slower in all cases; it is primarily additional metadata in class files. However, local variable information can increase bytecode size and expose internal variable names. For release artifacts, project teams should decide debug policy based on operational and security needs.
 
-### 3.1. Chọn mức thông tin bằng `debuglevel`
+### 3.1. Choosing the Level of Detail with `debuglevel`
 
-Thuộc tính `debuglevel` chọn nhóm metadata debug mà compiler ghi. Với `javac`, các mức thường dùng là:
+The `debuglevel` attribute selects which groups of debug metadata the compiler records. With `javac`, common levels are:
 
-| Mức | Thông tin được ghi |
+| Level | Information Recorded |
 |---|---|
-| `source` | Tên file source được dùng để biên dịch |
-| `lines` | Bảng ánh xạ vị trí bytecode với số dòng source |
-| `vars` | Thông tin biến cục bộ và tham số theo khả năng compiler |
+| `source` | Name of the source file used for compilation |
+| `lines` | Table mapping bytecode positions to source line numbers |
+| `vars` | Local variable and parameter information as supported by the compiler |
 
-Có thể kết hợp nhiều mức bằng dấu phẩy:
+Multiple levels can be combined with commas:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -136,7 +136,7 @@ Có thể kết hợp nhiều mức bằng dấu phẩy:
        includeantruntime="false"/>
 ~~~
 
-Nếu chỉ cần số dòng cho stack trace, có thể chọn:
+If only line numbers for stack traces are needed, you can choose:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -146,19 +146,19 @@ Nếu chỉ cần số dòng cho stack trace, có thể chọn:
        includeantruntime="false"/>
 ~~~
 
-`debuglevel` có ý nghĩa khi debug được bật. Nếu `debug="false"`, không nên kỳ vọng chỉ định `debuglevel` sẽ tự bật metadata debug. Cú pháp và mức được hỗ trợ còn phụ thuộc compiler adapter.
+`debuglevel` is meaningful when debug is enabled. If `debug="false"`, do not expect specifying `debuglevel` to turn on debug metadata automatically. Supported syntax and levels also depend on the compiler adapter.
 
-### 3.2. Debug metadata không phải source code
+### 3.2. Debug Metadata Is Not Source Code
 
-Bật `debug` không nhúng toàn bộ nội dung `.java` vào `.class`. Nó ghi metadata phục vụ công cụ debug. Nếu muốn phân phối source kèm thư viện, cần đóng gói source JAR hoặc artifact riêng bằng task phù hợp.
+Enabling `debug` does not embed the entire `.java` content inside `.class`. It writes metadata to support debugging tools. If you want to distribute source alongside a library, package a source JAR or separate artifact using an appropriate task.
 
-Tương tự, việc có `debug="true"` không bảo đảm debugger luôn hiển thị đầy đủ tên biến. Cần compiler hỗ trợ, metadata tương ứng được tạo và debugger có source phù hợp.
+Similarly, having `debug="true"` does not guarantee a debugger will always show full variable names. Compiler support, generated metadata, and having matching source in the debugger are all required.
 
-## 4. Báo việc sử dụng API deprecated bằng `deprecation`
+## 4. Reporting Usage of Deprecated APIs with `deprecation`
 
-Trong Java, một class, method, constructor hoặc field có thể được đánh dấu `@Deprecated` để thông báo rằng API đó không còn được khuyến nghị sử dụng. API có thể vẫn hoạt động, nhưng có thể bị thay thế hoặc loại bỏ trong phiên bản tương lai.
+In Java, a class, method, constructor, or field can be annotated with `@Deprecated` to indicate that the API is no longer recommended for use. The API may still work, but it may be replaced or removed in a future version.
 
-Ví dụ:
+Example:
 
 ~~~java
 class LegacyApi {
@@ -174,7 +174,7 @@ class LegacyApi {
 }
 ~~~
 
-Nếu mã nguồn gọi `oldMethod()`, compiler có thể phát ra thông báo về API deprecated. Trong Ant, thuộc tính `deprecation` của `<javac>` điều khiển việc yêu cầu compiler phát thông tin deprecation:
+If source code calls `oldMethod()`, the compiler can emit notices about the deprecated API. In Ant, the `deprecation` attribute of `<javac>` controls requesting deprecation notices from the compiler:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -184,11 +184,11 @@ Nếu mã nguồn gọi `oldMethod()`, compiler có thể phát ra thông báo v
        includeantruntime="false"/>
 ~~~
 
-Khi bật, compiler cung cấp thông tin về việc sử dụng hoặc khai báo API deprecated theo cách compiler hỗ trợ. Thuộc tính này không tự sửa mã nguồn, không thay thế API cũ và cũng không mặc định làm build thất bại.
+When enabled, the compiler provides information about using or declaring deprecated APIs in the manner supported by the compiler. This attribute does not automatically fix source code, does not replace old APIs, and does not by default fail the build.
 
-### 4.1. Dùng lint để có cảnh báo chi tiết hơn
+### 4.1. Using Lint for More Detailed Warnings
 
-Với `javac`, có thể yêu cầu cảnh báo deprecation chi tiết qua compiler option `-Xlint:deprecation`:
+With `javac`, you can request detailed deprecation warnings via the `-Xlint:deprecation` compiler option:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -198,28 +198,28 @@ Với `javac`, có thể yêu cầu cảnh báo deprecation chi tiết qua compi
 </javac>
 ~~~
 
-`deprecation="true"` và `-Xlint:deprecation` có liên quan nhưng không phải cùng một thuộc tính Ant. Thuộc tính `deprecation` bật chế độ thông báo deprecation của task; `-Xlint:deprecation` là tùy chọn cụ thể của `javac` để yêu cầu mức cảnh báo lint chi tiết hơn.
+`deprecation="true"` and `-Xlint:deprecation` are related but not the same Ant attribute. The `deprecation` attribute turns on the task's deprecation reporting mode; `-Xlint:deprecation` is a `javac`-specific option requesting more detailed lint warning levels.
 
-Nếu dự án muốn cảnh báo nhiều nhóm vấn đề, có thể dùng:
+If the project wants warnings across multiple issue categories, you can use:
 
 ~~~xml
 <compilerarg value="-Xlint:unchecked"/>
 <compilerarg value="-Xlint:deprecation"/>
 ~~~
 
-Hoặc:
+Or:
 
 ~~~xml
 <compilerarg value="-Xlint:all"/>
 ~~~
 
-`-Xlint:all` có thể tạo nhiều cảnh báo hơn, bao gồm những cảnh báo trước đây chưa được hiển thị. Nên bật trong một thay đổi có kiểm soát, xem lại cảnh báo mới và thống nhất chính sách xử lý trước khi áp dụng `-Werror`.
+`-Xlint:all` can produce many more warnings, including ones not previously displayed. Enable it in a controlled change, review new warnings, and agree on a handling policy before applying `-Werror`.
 
-## 5. Truyền tùy chọn compiler bằng `<compilerarg>`
+## 5. Passing Compiler Options with `<compilerarg>`
 
-Không phải mọi tùy chọn của `javac` đều có thuộc tính riêng trên Ant `<javac>`. Nested element `<compilerarg>` cho phép truyền đối số trực tiếp tới compiler adapter.
+Not every `javac` option has a dedicated attribute on Ant `<javac>`. The nested `<compilerarg>` element lets you pass arguments directly to the compiler adapter.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -233,9 +233,9 @@ Ví dụ:
 </javac>
 ~~~
 
-Mỗi `<compilerarg value="..."/>` cung cấp một đối số. Dùng nhiều phần tử riêng giúp nhìn rõ ranh giới từng đối số, nhất là với option nhận thêm một giá trị.
+Each `<compilerarg value="..."/>` supplies a single argument. Using multiple separate elements makes each argument's boundary clear, especially for options that take an additional value.
 
-Ví dụ truyền `--release` và số phiên bản thành hai đối số:
+Example passing `--release` and the version number as two arguments:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -247,24 +247,24 @@ Ví dụ truyền `--release` và số phiên bản thành hai đối số:
 </javac>
 ~~~
 
-Với compiler `javac` từ JDK 9 trở lên, `--release 17` yêu cầu compiler áp dụng mức ngôn ngữ, định dạng bytecode và tập API Java công khai tương ứng với Java 17. Đây thường là cách phù hợp hơn việc chỉ đặt `source` và `target` khi cần biên dịch trên JDK mới nhưng giữ khả năng chạy trên một phiên bản Java cũ hơn.
+With the `javac` compiler from JDK 9 onward, `--release 17` instructs the compiler to apply the language level, bytecode format, and public Java API set corresponding to Java 17. This is usually preferable to just setting `source` and `target` when compiling on a newer JDK while preserving compatibility with an older Java version.
 
-Không kết hợp `--release` với `source`/`target` trong cùng một lần gọi compiler. Hãy chọn một cách cấu hình nhất quán và bảo đảm compiler thực sự hỗ trợ option đó.
+Do not combine `--release` with `source`/`target` in the same compiler invocation. Choose one consistent configuration approach and ensure the compiler actually supports that option.
 
-### 5.1. Một số compilerarg thường dùng
+### 5.1. Common compilerarg Options
 
-| Đối số | Mục đích | Lưu ý |
+| Argument | Purpose | Notes |
 |---|---|---|
-| `-Xlint:unchecked` | Cảnh báo thao tác generic không được kiểm tra đầy đủ | Hữu ích khi làm việc với raw type hoặc ép kiểu không an toàn |
-| `-Xlint:deprecation` | Cảnh báo chi tiết khi dùng API deprecated | Có thể kết hợp với `deprecation="true"` |
-| `-Xlint:all` | Bật nhiều nhóm cảnh báo lint | Có thể tạo nhiều cảnh báo cần xử lý |
-| `-Werror` | Chuyển warning thành lỗi compiler | Chỉ bật khi nhóm đã kiểm soát được warning hiện có |
-| `-parameters` | Ghi tên tham số method/constructor vào class file | Hữu ích cho reflection và framework đọc tên tham số; cần compiler Java hỗ trợ |
-| `-proc:none` | Tắt annotation processing trong lượt compile | Chỉ dùng nếu dự án không cần annotation processor tạo mã hoặc kiểm tra |
-| `--release 17` | Chọn API, cú pháp và bytecode tương thích Java 17 | Cần compiler JDK 9 trở lên |
-| `-Akey=value` | Truyền option cho annotation processor | Tên option phụ thuộc processor |
+| `-Xlint:unchecked` | Warn about unchecked generic operations | Useful when working with raw types or unsafe casts |
+| `-Xlint:deprecation` | Detailed warnings when using deprecated APIs | Can be combined with `deprecation="true"` |
+| `-Xlint:all` | Enable multiple lint warning categories | May produce many warnings to address |
+| `-Werror` | Treat warnings as compiler errors | Only enable when the team has existing warnings under control |
+| `-parameters` | Record method/constructor parameter names in class files | Useful for reflection and frameworks reading parameter names; requires Java compiler support |
+| `-proc:none` | Disable annotation processing during compilation pass | Use only if the project does not need annotation processors for code generation or checking |
+| `--release 17` | Select API, syntax, and bytecode compatible with Java 17 | Requires JDK 9 or later compiler |
+| `-Akey=value` | Pass option to annotation processor | Option name depends on processor |
 
-Ví dụ kết hợp lint và giữ tên tham số:
+Example combining lint and retaining parameter names:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -277,7 +277,7 @@ Ví dụ kết hợp lint và giữ tên tham số:
 </javac>
 ~~~
 
-Ví dụ cấu hình annotation processor:
+Example configuring an annotation processor:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -287,24 +287,24 @@ Ví dụ cấu hình annotation processor:
 </javac>
 ~~~
 
-Compiler chuyển option `-A` cho annotation processor. Processor phải khai báo và hỗ trợ option đó; nếu không, compiler có thể báo option không được nhận diện hoặc không được sử dụng.
+The compiler forwards `-A` options to annotation processors. A processor must declare and support that option; otherwise, the compiler may report the option as unrecognized or unused.
 
-### 5.2. Truyền option gồm nhiều phần
+### 5.2. Passing Multi-Part Options
 
-Với option cần một giá trị riêng, hãy truyền mỗi phần như một đối số riêng:
+For options that require a separate value, pass each part as a separate argument:
 
 ~~~xml
 <compilerarg value="--release"/>
 <compilerarg value="17"/>
 ~~~
 
-Không ghép hai phần thành một chuỗi duy nhất nếu compiler mong đợi hai đối số. Có thể dùng thuộc tính `line` để truyền một dòng đối số, nhưng các phần tử `value` riêng thường dễ đọc và tránh nhầm lẫn hơn.
+Do not combine two parts into a single string if the compiler expects two arguments. The `line` attribute can be used to pass a line of arguments, but separate `value` elements are usually easier to read and avoid mistakes.
 
-Một số tùy chọn JVM bắt đầu bằng `-J`, ví dụ `-J-Xmx2g`, chỉ có ý nghĩa khi gọi executable `javac` theo cách forked. Chúng điều khiển JVM chạy compiler, không phải tùy chọn ngôn ngữ hay bytecode của source. Nếu Ant đang biên dịch in-process, không thể dùng `-J` theo cách như một tiến trình javac bên ngoài.
+Some JVM options starting with `-J`, such as `-J-Xmx2g`, are only meaningful when invoking the `javac` executable in forked mode. They control the JVM running the compiler, not source language or bytecode options. If Ant is compiling in-process, `-J` cannot be used the same way as with an external javac process.
 
-## 6. Kết hợp encoding, debug, deprecation và compilerarg
+## 6. Combining encoding, debug, deprecation, and compilerarg
 
-Một target compile có thể gom các lựa chọn phổ biến thành cấu hình dùng chung:
+A compile target can group common choices into a shared configuration:
 
 ~~~xml
 <property name="src.main" location="src/main/java"/>
@@ -328,37 +328,37 @@ Một target compile có thể gom các lựa chọn phổ biến thành cấu h
 </target>
 ~~~
 
-Cấu hình này có ý nghĩa:
+This configuration means:
 
-1. Source được đọc bằng UTF-8.
-2. Bytecode có metadata debug gồm source, line number và local variable theo compiler hỗ trợ.
-3. Compiler báo việc sử dụng API deprecated.
-4. Compiler nhận các cảnh báo lint về unchecked operation và deprecation.
-5. Compiler JDK 9+ tạo đầu ra theo Java release được đặt trong property `java.release`.
+1. Sources are read using UTF-8.
+2. Bytecode contains debug metadata including source, line numbers, and local variables as supported by the compiler.
+3. The compiler reports usage of deprecated APIs.
+4. The compiler receives lint warnings for unchecked operations and deprecation.
+5. A JDK 9+ compiler generates output for the Java release set in the `java.release` property.
 
-Nếu dùng `-Werror`, mọi warning được compiler xem là warning và có thể bị nâng thành lỗi. Chỉ thêm option này khi dự án đã xử lý các cảnh báo hiện hữu hoặc có quy trình quản lý warning rõ ràng.
+If `-Werror` is used, any warning considered a warning by the compiler may be promoted to an error. Only add this option when the project has resolved existing warnings or has a clear warning-management process.
 
-## 7. Phân biệt tùy chọn Ant với tùy chọn riêng của javac
+## 7. Distinguishing Ant Options from javac-Specific Options
 
-Một số cấu hình có thuộc tính riêng trong task `<javac>`, trong khi một số khác phải truyền qua `<compilerarg>`.
+Some settings have dedicated attributes on the Ant `<javac>` task, while others must be passed via `<compilerarg>`.
 
-| Mục tiêu | Cấu hình Ant | Tùy chọn compiler liên quan |
+| Goal | Ant Configuration | Related Compiler Option |
 |---|---|---|
-| Đọc source theo UTF-8 | `encoding="UTF-8"` | `-encoding UTF-8` |
-| Tạo debug metadata | `debug="true"` | `-g` |
-| Chọn nhóm debug metadata | `debuglevel="lines,vars,source"` | `-g:lines,vars,source` |
-| Báo deprecation | `deprecation="true"` | `-deprecation` hoặc lint tương ứng tùy compiler |
-| Cảnh báo unchecked | Nested `<compilerarg>` | `-Xlint:unchecked` |
-| Giới hạn Java API/bytecode đích | `release` nếu phiên bản Ant hỗ trợ, hoặc `<compilerarg>` | `--release 17` |
-| Giữ tên tham số | Nested `<compilerarg>` | `-parameters` |
+| Read source as UTF-8 | `encoding="UTF-8"` | `-encoding UTF-8` |
+| Generate debug metadata | `debug="true"` | `-g` |
+| Choose debug metadata groups | `debuglevel="lines,vars,source"` | `-g:lines,vars,source` |
+| Report deprecation | `deprecation="true"` | `-deprecation` or equivalent lint depending on compiler |
+| Warn on unchecked | Nested `<compilerarg>` | `-Xlint:unchecked` |
+| Restrict target Java API/bytecode | `release` if supported by Ant version, or `<compilerarg>` | `--release 17` |
+| Retain parameter names | Nested `<compilerarg>` | `-parameters` |
 
-Khi một thuộc tính Ant đã cung cấp cách cấu hình trực tiếp, nên dùng thuộc tính đó để build file thể hiện rõ ý định. Dùng compilerarg cho tùy chọn không có thuộc tính riêng hoặc khi cần tính năng đặc thù của compiler.
+When an Ant attribute provides direct configuration, use that attribute so the buildfile expresses intent clearly. Use compilerarg for options without a dedicated attribute or when compiler-specific features are needed.
 
-Không nên truyền lặp lại cùng một option qua cả thuộc tính Ant và `<compilerarg>` nếu chưa hiểu cách adapter tạo command line. Ví dụ, không cần vừa dùng `encoding="UTF-8"` vừa tự truyền `-encoding UTF-8`; hai cấu hình trùng nhau làm build khó đọc và có thể tạo xung đột nếu giá trị khác nhau.
+Avoid passing the same option redundantly via both an Ant attribute and `<compilerarg>` unless you understand how the adapter builds the command line. For instance, do not use both `encoding="UTF-8"` and manually pass `-encoding UTF-8`; duplicate configurations make the build harder to read and can cause conflicts if values differ.
 
-## 8. Compiler chạy in-process và fork ảnh hưởng thế nào?
+## 8. How In-Process and Forked Compiler Execution Affect Options
 
-Task `<javac>` có thể biên dịch trong tiến trình Ant hoặc gọi compiler ở một tiến trình riêng.
+The `<javac>` task can compile inside Ant's process or invoke the compiler in a separate process.
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -368,9 +368,9 @@ Task `<javac>` có thể biên dịch trong tiến trình Ant hoặc gọi compi
        includeantruntime="false"/>
 ~~~
 
-Với `fork="false"` (mặc định), Ant thường dùng compiler trong JVM đang chạy Ant thông qua compiler adapter. Các compilerarg được adapter hỗ trợ sẽ được truyền tới compiler đó.
+With `fork="false"` (the default), Ant typically uses the compiler inside the JVM running Ant via the compiler adapter. Compilerargs supported by the adapter are passed to that compiler.
 
-Nếu cần gọi một executable `javac` riêng:
+If you need to invoke a separate `javac` executable:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -385,28 +385,28 @@ Nếu cần gọi một executable `javac` riêng:
 </javac>
 ~~~
 
-Trên Windows, `executable` thường trỏ tới `bin/javac.exe`. Khi fork, Ant khởi chạy compiler bên ngoài; các tùy chọn phải phù hợp với executable và phiên bản JDK đó. Cấu hình `fork` không làm thay đổi JVM đang chạy Ant.
+On Windows, `executable` typically points to `bin/javac.exe`. When forked, Ant launches the external compiler; options must match that executable and JDK version. The `fork` setting does not alter the JVM running Ant.
 
-Tùy chọn compilerarg không phải lúc nào cũng dùng được với mọi compiler. Ví dụ `-Xlint` và `--release` là tùy chọn của `javac`; nếu chuyển sang compiler adapter khác, hãy kiểm tra cú pháp tương đương. Các tùy chọn `-J...` yêu cầu gọi executable forked và không được hiểu như compiler option thông thường khi biên dịch in-process.
+Compilerarg options do not always work with every compiler. For example, `-Xlint` and `--release` are `javac` options; if switching to another compiler adapter, verify the equivalent syntax. `-J...` options require invoking a forked executable and are not interpreted as normal compiler options during in-process compilation.
 
-## 9. Tương thích phiên bản Java và compiler
+## 9. Java and Compiler Version Compatibility
 
-Các option compiler có vòng đời riêng. JDK cũ có thể không hiểu option được thêm ở JDK mới; ngược lại, compiler mới có thể chấp nhận option nhưng tạo đầu ra không tương thích với runtime mục tiêu nếu cấu hình sai.
+Compiler options have their own lifecycles. Older JDKs may not understand options added in newer JDKs; conversely, a newer compiler may accept options yet generate output incompatible with the target runtime if misconfigured.
 
-Một số nguyên tắc:
+Several guidelines:
 
-- `encoding`, `debug`, `debuglevel` và `deprecation` là cấu hình phổ biến của task Ant `<javac>`.
-- `-Xlint` là nhóm tùy chọn riêng của `javac`; nhóm lint và cảnh báo có thể thay đổi giữa các phiên bản JDK.
-- `--release` có từ JDK 9. Compiler JDK 8 không hỗ trợ option này.
-- `-parameters` có từ Java 8 và cần compiler hỗ trợ.
-- `-Werror` có thể làm build bắt đầu thất bại khi JDK mới bổ sung warning hoặc thay đổi mức cảnh báo.
-- Compiler khác `javac` có thể có cú pháp option và mức hỗ trợ khác.
+- `encoding`, `debug`, `debuglevel`, and `deprecation` are common configurations on Ant's `<javac>` task.
+- `-Xlint` is a `javac`-specific option group; lint categories and warnings can change between JDK versions.
+- `--release` has existed since JDK 9. JDK 8 compilers do not support this option.
+- `-parameters` has existed since Java 8 and requires compiler support.
+- `-Werror` can cause a build to start failing when a newer JDK adds warnings or changes warning levels.
+- Compilers other than `javac` may have different option syntax and support levels.
 
-Nếu dự án cần chạy trên Java 17 nhưng build agent dùng JDK 21, có thể dùng compiler JDK 21 cùng `--release 17`. Điều này giới hạn API Java công khai và bytecode theo release 17, nhưng không tự động bảo đảm các thư viện bên thứ ba cũng tương thích Java 17. Dependency và runtime vẫn cần được kiểm tra.
+If the project must run on Java 17 while the build agent uses JDK 21, you can use the JDK 21 compiler with `--release 17`. This restricts public Java APIs and bytecode to release 17, but does not automatically guarantee that third-party libraries are also Java 17 compatible. Dependencies and runtime still need verification.
 
-## 10. Ví dụ target compile riêng cho main và test
+## 10. Example Separate Compile Targets for Main and Test
 
-Có thể dùng chung encoding, debug và compilerarg cho mã chính và mã test thông qua property hoặc macro/taskdef phù hợp. Một ví dụ trực tiếp:
+You can share encoding, debug, and compilerarg across main and test code using properties or appropriate macros/taskdefs. A direct example:
 
 ~~~xml
 <property name="main.src" location="src/main/java"/>
@@ -452,26 +452,26 @@ Có thể dùng chung encoding, debug và compilerarg cho mã chính và mã tes
 </target>
 ~~~
 
-Mã test nhìn thấy class chính thông qua classpath bổ sung `${main.classes}`. Cả hai lượt compile dùng cùng encoding và mức debug để kết quả nhất quán. Dự án có thể bổ sung thư viện test riêng vào classpath của target `test-compile`.
+Test code sees main classes via the classpath adding `${main.classes}`. Both compile passes use the same encoding and debug level for consistent results. The project can add test-specific libraries to the `test-compile` target's classpath.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ký tự tiếng Việt bị lỗi hoặc báo ký tự không hợp lệ | Encoding của source khác encoding compiler đang dùng | Kiểm tra charset thực tế của file và đặt `encoding` đúng |
-| Local compile được nhưng CI lỗi ký tự | Dựa vào charset mặc định khác nhau giữa môi trường | Khai báo encoding tường minh, thường là UTF-8 |
-| Debugger không hiện số dòng | Debug metadata không được tạo hoặc thiếu `lines` | Bật `debug="true"` và kiểm tra `debuglevel` |
-| Debugger không hiển thị biến local | Metadata `vars` không có hoặc compiler không hỗ trợ | Bật `debuglevel` có `vars`, kiểm tra compiler và class file |
-| Có API deprecated nhưng không thấy cảnh báo chi tiết | Chưa bật deprecation/lint phù hợp | Bật `deprecation="true"` và/hoặc `-Xlint:deprecation` |
-| Build thất bại sau khi thêm `-Werror` | Warning hiện có bị nâng thành lỗi | Xử lý warning trước hoặc bỏ `-Werror` trong giai đoạn chuyển tiếp |
-| `invalid flag: --release` | Compiler đang dùng quá cũ hoặc không phải javac tương thích | Kiểm tra JDK/compiler thực tế; `--release` yêu cầu JDK 9+ |
-| `compilerarg` không được nhận diện | Option không thuộc compiler hoặc adapter hiện tại | Đối chiếu tài liệu compiler, kiểm tra adapter và fork mode |
-| `-J-Xmx...` không có tác dụng | Compiler đang chạy in-process | Dùng `fork="true"` và executable javac nếu cần tùy chọn JVM compiler |
-| Tên tham số không có khi reflection | Chưa tạo metadata parameter | Thêm `-parameters` và biên dịch lại |
+| Vietnamese characters corrupted or illegal character reported | Source encoding differs from encoding used by compiler | Check actual file charset and set `encoding` correctly |
+| Local compile works but CI fails on characters | Relying on different default charsets across environments | Declare encoding explicitly, usually UTF-8 |
+| Debugger does not show line numbers | Debug metadata not generated or missing `lines` | Enable `debug="true"` and check `debuglevel` |
+| Debugger does not show local variables | `vars` metadata absent or compiler unsupported | Enable `debuglevel` with `vars`, check compiler and class files |
+| Deprecated APIs present but no detailed warnings | Appropriate deprecation/lint not enabled | Enable `deprecation="true"` and/or `-Xlint:deprecation` |
+| Build fails after adding `-Werror` | Existing warnings promoted to errors | Resolve warnings first or remove `-Werror` during transition |
+| `invalid flag: --release` | Compiler in use is too old or not a compatible javac | Check actual JDK/compiler; `--release` requires JDK 9+ |
+| `compilerarg` unrecognized | Option does not belong to current compiler or adapter | Consult compiler docs, check adapter and fork mode |
+| `-J-Xmx...` has no effect | Compiler is running in-process | Use `fork="true"` and javac executable if compiler JVM options are needed |
+| Parameter names unavailable via reflection | Parameter metadata not generated | Add `-parameters` and recompile |
 
-Khi điều tra, hãy xác định compiler thực tế trước. Với `fork="false"`, compiler thường thuộc JDK chạy Ant. Với `fork="true"`, kiểm tra `executable`. Sau đó xem log chi tiết để biết option đã được truyền hay chưa.
+When investigating, identify the actual compiler first. With `fork="false"`, the compiler usually belongs to the JDK running Ant. With `fork="true"`, check `executable`. Then inspect verbose logs to see whether options were passed.
 
-Có thể chạy:
+You can run:
 
 ~~~bash
 ant -verbose compile
@@ -479,32 +479,32 @@ ant -debug compile
 javac -version
 ~~~
 
-Nếu Ant dùng executable riêng, chạy chính đường dẫn `javac` đó với `-version`; lệnh `javac -version` từ PATH có thể trỏ tới JDK khác.
+If Ant uses a separate executable, run that exact `javac` path with `-version`; running `javac -version` from PATH may point to a different JDK.
 
-## 12. Quy ước cấu hình nên dùng trong dự án
+## 12. Recommended Project Configuration Conventions
 
-Một build dễ bảo trì nên thống nhất các lựa chọn sau:
+A maintainable build should standardize the following choices:
 
-- Lưu source Java bằng một charset thống nhất và khai báo `encoding` rõ ràng.
-- Chọn `debug`/`debuglevel` theo nhu cầu phát triển, kiểm thử và vận hành.
-- Bật deprecation/lint để phát hiện API cũ trước khi nâng cấp JDK hoặc thư viện.
-- Chỉ dùng `-Werror` khi warning baseline đã được kiểm soát.
-- Dùng `<compilerarg>` cho tùy chọn thực sự cần thiết và được compiler hỗ trợ.
-- Ghi rõ phiên bản Java đích bằng `--release` khi compiler hỗ trợ, tránh chỉ dựa vào JDK đang chạy Ant.
-- Cố định JDK/compiler và phiên bản Ant trong CI để tránh khác biệt giữa máy.
-- Tránh truyền trùng một option qua thuộc tính Ant và compilerarg.
-- Ghi log phiên bản Java/compiler khi cần chẩn đoán build.
+- Save Java sources using one consistent charset and declare `encoding` explicitly.
+- Choose `debug`/`debuglevel` according to development, testing, and operational needs.
+- Enable deprecation/lint to catch outdated APIs before upgrading JDKs or libraries.
+- Only use `-Werror` once the baseline warning count is controlled.
+- Use `<compilerarg>` for options truly needed and supported by the compiler.
+- Explicitly specify the target Java version with `--release` when supported by the compiler, rather than relying solely on the JDK running Ant.
+- Pin JDK/compiler and Ant versions in CI to avoid differences across machines.
+- Avoid passing the same option redundantly through both Ant attributes and compilerarg.
+- Log Java/compiler versions when diagnosing build issues.
 
-Có thể tách cấu hình theo mục tiêu:
+Configuration can be separated by purpose:
 
-| Mục tiêu | Encoding | Debug | Deprecation/lint | Compilerarg khác |
+| Goal | Encoding | Debug | Deprecation/lint | Other compilerarg |
 |---|---|---|---|---|
-| Compile khi phát triển | UTF-8 | Bật đầy đủ | Bật cảnh báo | `-Xlint:unchecked` |
-| CI kiểm tra chất lượng | UTF-8 | Theo chính sách dự án | Bật lint | Có thể bật `-Werror` sau khi warning sạch |
-| Artifact release | UTF-8 | Theo chính sách phát hành | Bật kiểm tra trước release | `--release` để cố định Java target, nếu hỗ trợ |
+| Development compile | UTF-8 | Fully enabled | Warnings enabled | `-Xlint:unchecked` |
+| CI quality check | UTF-8 | Per project policy | Lint enabled | Can enable `-Werror` once warnings are clean |
+| Release artifact | UTF-8 | Per release policy | Pre-release check enabled | `--release` to pin Java target, if supported |
 
-Các cấu hình trên là gợi ý tổ chức. Một số nhóm vẫn giữ debug metadata trong artifact release để hỗ trợ điều tra production; nhóm khác tắt hoặc giảm metadata. Hãy thống nhất theo nhu cầu vận hành và chính sách bảo mật của sản phẩm.
+The configurations above are organizational suggestions. Some teams retain debug metadata in release artifacts to aid production troubleshooting; others disable or reduce metadata. Standardize according to operational needs and product security policies.
 
-## Kết luận
+## Conclusion
 
-Trong Ant `<javac>`, `encoding` quyết định cách đọc source, `debug` và `debuglevel` quyết định metadata hỗ trợ debugger, còn `deprecation` bật thông báo về API đã deprecated. Nested `<compilerarg>` mở rộng cấu hình bằng các tùy chọn của compiler như `-Xlint`, `-Werror`, `-parameters` hoặc `--release`. Hãy chọn option theo compiler thực tế, cố định encoding và Java release của dự án, rồi xác minh cấu hình trên cùng môi trường JDK/Ant mà CI sử dụng.
+In Ant `<javac>`, `encoding` determines how source is read, `debug` and `debuglevel` determine metadata assisting debuggers, and `deprecation` enables notices about deprecated APIs. Nested `<compilerarg>` extends configuration with compiler options such as `-Xlint`, `-Werror`, `-parameters`, or `--release`. Choose options matching the actual compiler, pin the project's encoding and Java release, and verify the configuration on the same JDK/Ant environment used by CI.

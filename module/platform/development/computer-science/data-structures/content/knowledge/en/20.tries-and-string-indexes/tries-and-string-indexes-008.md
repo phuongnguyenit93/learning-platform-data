@@ -1,22 +1,22 @@
-# Cây radix, Patricia trie và cách phân biệt bit của khóa
+# Radix Trees, Patricia Tries, and Key Bit Discrimination
 
-Trong chương **Trie và chỉ mục chuỗi** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, cây radix và Patricia trie là các cấu trúc tìm kiếm dựa trên tiền tố và những vị trí phân biệt giữa khóa. Chúng hữu ích khi dữ liệu là chuỗi, địa chỉ mạng, khóa nhị phân hoặc các định danh có chung nhiều ký tự đầu.
+In the **Tries and String Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, radix trees and Patricia tries are search structures based on prefixes and distinguishing positions between keys. They are useful when data consists of strings, network addresses, binary keys, or identifiers sharing many leading characters.
 
-Trie thông thường đi theo từng ký tự hoặc từng bit. Khi nhiều khóa có chung tiền tố dài, cây có thể chứa nhiều nút chỉ có một nhánh con. **Radix tree** nén các đoạn đường đi đó thành nhãn cạnh gồm nhiều ký tự hoặc chữ số. **Patricia trie** chỉ giữ những vị trí thực sự phân biệt các khóa; trong biến thể nhị phân, mỗi nút nhánh lưu vị trí bit đầu tiên khác nhau giữa hai nhóm khóa.
+A standard trie steps character by character or bit by bit. When many keys share long prefixes, the tree can contain many nodes with only a single child branch. A **radix tree** compresses those path segments into edge labels containing multiple characters or digits. A **Patricia trie** retains only positions that actually distinguish keys; in the binary variant, each branch node stores the first bit position where two groups of keys differ.
 
-Bài học phân biệt ba cách biểu diễn:
+This lesson distinguishes three representations:
 
-- Trie thông thường: mỗi cạnh thường biểu diễn một ký tự hoặc một bit.
-- Radix trie: một cạnh có thể biểu diễn cả một đoạn chuỗi; các đường đi đơn được nén.
-- Binary Patricia trie: nút trong lưu **bit phân biệt (critical bit)**, còn lá lưu khóa đầy đủ để xác minh kết quả.
+- Standard trie: each edge typically represents one character or one bit.
+- Radix trie: an edge can represent an entire string segment; single-child paths are compressed.
+- Binary Patricia trie: internal nodes store a **critical bit**, while leaves store the full key to verify results.
 
-Ta sẽ xem cách nén đường đi, xử lý khóa là tiền tố của khóa khác, tìm bit khác nhau bằng XOR, chèn và xóa trong Patricia trie, rồi cài đặt cây Patricia nhị phân cho khóa số nguyên có độ rộng cố định bằng Python.
+We will see how to compress paths, handle keys that are prefixes of other keys, find the differing bit using XOR, insert and delete in a Patricia trie, and implement a binary Patricia tree for fixed-width integer keys in Python.
 
-Trong bức tranh cấu trúc dữ liệu rộng hơn, mảng và danh sách liên kết lưu phần tử theo vị trí hoặc liên kết; stack và queue quản lý thứ tự truy cập; bảng băm tra cứu theo khóa; cây và heap tổ chức dữ liệu phân cấp hoặc theo độ ưu tiên; đồ thị biểu diễn quan hệ giữa các đỉnh. Trie là một họ cây chuyên biệt, khai thác tiền tố và các ký hiệu phân biệt để lập chỉ mục chuỗi hoặc khóa bit.
+In the broader landscape of data structures, arrays and linked lists store elements by position or links; stacks and queues manage access order; hash tables look up by key; trees and heaps organize data hierarchically or by priority; graphs represent relationships between vertices. Tries are a specialized tree family that exploits prefixes and distinguishing symbols to index strings or bit keys.
 
-## 1. Từ trie thông thường đến radix tree
+## 1. From Standard Tries to Radix Trees
 
-Trie là cây tìm kiếm mà đường đi từ root tới một vị trí biểu diễn tiền tố của khóa. Với tập từ `to`, `tea`, `ten`, `in`, `inn`, một trie ký tự có thể chia sẻ các nhánh đầu:
+A trie is a search tree where the path from the root to a position represents a key prefix. For the word set `to`, `tea`, `ten`, `in`, `inn`, a character trie can share leading branches:
 
 ~~~text
 (root)
@@ -30,11 +30,11 @@ Trie là cây tìm kiếm mà đường đi từ root tới một vị trí bi�
        └─ n*
 ~~~
 
-Dấu `*` biểu thị một nút kết thúc từ. Một nút vừa kết thúc một từ vừa có con vẫn hợp lệ, vì có thể tồn tại từ dài hơn bắt đầu bằng từ đó.
+The `*` marks a word-ending node. A node that both ends a word and has children is still valid, because a longer word starting with that word may exist.
 
-### 1.1. Nén các đường đi đơn
+### 1.1. Compressing Single-Child Paths
 
-Giả sử chỉ mục lưu các chuỗi:
+Suppose an index stores the strings:
 
 ~~~text
 international
@@ -43,12 +43,12 @@ internal
 interval
 ~~~
 
-Nhiều ký tự đầu được dùng chung. Trie một ký tự trên mỗi cạnh có thể tạo nhiều nút nối tiếp chỉ có một con. Những nút này không tạo ra lựa chọn khi tìm kiếm.
+Many leading characters are shared. A single-character-per-edge trie can create many consecutive nodes with only one child. These nodes create no branching choices during lookup.
 
-Radix tree nén các đoạn nối tiếp như vậy:
+A radix tree compresses such consecutive segments:
 
 ~~~text
-Trie theo từng ký tự:
+Character-by-character trie:
 
 (root) - i - n - t - e - r - ...
 
@@ -57,23 +57,23 @@ Radix tree:
 (root) - "int" - ...
 ~~~
 
-Thay vì lưu một nút cho mỗi ký tự của đoạn chung, radix tree lưu nhãn cạnh là một chuỗi con. Một cạnh có thể mang `inter`, `nation` hoặc một đoạn khác tùy vị trí phân nhánh.
+Instead of storing one node per character of the common segment, a radix tree stores a substring as an edge label. An edge might carry `inter`, `nation`, or another segment depending on where branching occurs.
 
-### 1.2. Bất biến của radix tree
+### 1.2. Radix Tree Invariants
 
-- Nhãn của mỗi cạnh là một ký tự, chữ số hoặc chuỗi không rỗng.
-- Các cạnh đi ra từ cùng một nút có ký tự đầu khác nhau nếu dùng bảng chữ cái ký tự.
-- Nút có nhiều nhánh biểu diễn điểm phân biệt giữa các tiền tố.
-- Nút kết thúc khóa được đánh dấu riêng, thường bằng `terminal = True`.
-- Một nút terminal có thể đồng thời có các cạnh con.
+- Every edge's label is a non-empty character, digit, or string.
+- Outgoing edges from the same node have distinct starting characters when using a character alphabet.
+- Multi-branch nodes represent distinguishing points between prefixes.
+- Key-ending nodes are marked separately, typically via `terminal = True`.
+- A terminal node can simultaneously have child edges.
 
-Nhãn cạnh có thể được lưu bằng chuỗi độc lập hoặc lát cắt tham chiếu vào vùng lưu trữ chuỗi. Cách lưu ảnh hưởng chi phí bộ nhớ và sao chép, nhưng không thay đổi ý nghĩa cấu trúc.
+Edge labels can be stored as standalone strings or slices referencing a string buffer. Storage representation affects memory and copying costs, not structural semantics.
 
-Với dữ liệu văn bản, cần chọn nhất quán đơn vị ký hiệu: Unicode code point hay byte sau khi mã hóa (chẳng hạn UTF-8). Nếu hệ thống chuẩn hóa Unicode hoặc không phân biệt hoa/thường, phải áp dụng cùng quy tắc trước khi chèn và tìm kiếm. Khóa chuỗi rỗng có thể được biểu diễn bằng cách đánh dấu root là terminal; tiền tố rỗng khớp mọi khóa đã lưu.
+For text data, choose the symbol unit consistently: Unicode code points or encoded bytes (such as UTF-8). If the system normalizes Unicode or is case-insensitive, apply the same rule before inserting and searching. The empty-string key can be represented by marking the root as terminal; the empty prefix matches all stored keys.
 
-### 1.3. Ví dụ nén cạnh và khóa tiền tố
+### 1.3. Edge Compression and Prefix Key Example
 
-Với các khóa `car`, `cart`, `cat` và `dog`:
+With keys `car`, `cart`, `cat`, and `dog`:
 
 ~~~text
 (root)
@@ -84,118 +84,118 @@ Với các khóa `car`, `cart`, `cat` và `dog`:
  └─ "dog" [terminal]
 ~~~
 
-Tại nút sau `ca`, hai nhánh `r` và `t` khác nhau. Từ `car` kết thúc tại nút sau `r`, nhưng `cart` tiếp tục qua cạnh `t`. Vì thế terminal là thuộc tính độc lập với việc nút có con hay không.
+At the node after `ca`, the two branches `r` and `t` diverge. The word `car` ends at the node after `r`, yet `cart` continues along edge `t`. Thus `terminal` is an attribute independent of whether a node has children.
 
-## 2. Nén tiền tố và thao tác trên radix tree
+## 2. Prefix Compression and Operations on Radix Trees
 
-Một cấu trúc chỉ mục chuỗi phải phân biệt khóa kết thúc tại vị trí hiện tại, khóa tiếp tục đi sâu hơn và truy vấn dừng giữa một nhãn cạnh.
+A string index structure must distinguish a key ending at the current position, a key continuing deeper, and a query stopping mid-edge label.
 
-### 2.1. Exact search và prefix search
+### 2.1. Exact Search and Prefix Search
 
-**Exact search** hỏi một khóa có tồn tại đầy đủ hay không. Truy vấn phải khớp hết các nhãn cạnh và kết thúc ở nút có `terminal = True`.
+**Exact search** asks whether a full key exists. The query must match edge labels completely and end at a node with `terminal = True`.
 
-**Prefix search** hỏi có khóa nào bắt đầu bằng tiền tố đã cho hay không. Nếu tiền tố kết thúc giữa một nhãn cạnh nhưng toàn bộ tiền tố đã khớp, kết quả vẫn là có.
+**Prefix search** asks whether any key starts with a given prefix. If the prefix ends mid-edge label yet the entire prefix matched, the answer is still yes.
 
-Ví dụ cạnh có nhãn `ation`:
+For example, an edge labeled `ation`:
 
-- Tìm chính xác `ata`: không khớp.
-- Kiểm tra tiền tố `at`: nếu `at` khớp phần đầu cạnh `ation`, vẫn có khóa nằm dưới nhánh này.
-- Tìm chính xác `ation`: phải đi hết nhãn cạnh và tới nút terminal.
+- Exact search `ata`: no match.
+- Prefix check `at`: since `at` matches the start of edge `ation`, keys still exist beneath this branch.
+- Exact search `ation`: must traverse the entire edge label and reach a terminal node.
 
-### 2.2. Tách cạnh khi chèn
+### 2.2. Splitting an Edge During Insertion
 
-Giả sử một nút hiện có cạnh nhãn `compression` và ta muốn chèn khóa mới có phần còn lại là `compare`. Tìm **longest common prefix (LCP)** của hai chuỗi:
+Suppose a node currently has an edge labeled `compression` and we want to insert a new key with remainder `compare`. Find the **longest common prefix (LCP)** of the two strings:
 
 ~~~text
-Cạnh cũ:     compression
-Khóa mới:    compare
+Old edge:    compression
+New key:     compare
              ^^^
 LCP:         comp
 
-Tách thành:
+Split into:
 
              "comp"
                 |
               (middle)
               /      \
        "ression"     "are"
-        nhánh cũ    nhánh mới
+       old branch   new branch
 ~~~
 
-Các bước chèn tổng quát:
+General insertion steps:
 
-1. Tại nút hiện tại, chọn cạnh có ký tự đầu trùng ký tự đầu của phần khóa còn lại.
-2. Tính LCP giữa nhãn cạnh và phần khóa còn lại.
-3. Nếu toàn bộ nhãn cạnh khớp, đi xuống nút con và tiếp tục.
-4. Nếu chỉ khớp một phần, tách cạnh tại vị trí LCP.
-5. Tạo cạnh cho phần hậu tố mới, hoặc đánh dấu nút giữa terminal nếu khóa mới kết thúc tại đó.
-6. Nếu không có cạnh phù hợp, thêm cạnh mới chứa toàn bộ hậu tố còn lại.
+1. At the current node, select the edge whose first character matches the first character of the remaining key.
+2. Compute the LCP between the edge label and the remaining key.
+3. If the entire edge label matches, descend to the child node and continue.
+4. If only part matches, split the edge at the LCP position.
+5. Create an edge for the new suffix, or mark the middle node terminal if the new key ends there.
+6. If no matching edge exists, add a new edge containing the entire remaining suffix.
 
-Nút giữa có thể là terminal nếu khóa mới kết thúc đúng tại vị trí tách. Nếu không, nó có hai cạnh con chứa các hậu tố tương ứng.
+The middle node can be terminal if the new key ends right at the split point. Otherwise, it gets two child edges carrying the respective suffixes.
 
-### 2.3. Nén lại sau khi xóa
+### 2.3. Recompressing After Deletion
 
-Khi xóa một khóa, bỏ cờ terminal hoặc payload tại nút kết thúc. Sau đó có thể rút gọn:
+When deleting a key, clear the terminal flag or payload at the ending node. Then simplify:
 
-- Nút không terminal và không có con: xóa nút cùng cạnh đi vào nó.
-- Nút không terminal và chỉ có một con: nối nhãn cạnh đi vào với nhãn cạnh đi ra, rồi bỏ nút trung gian.
-- Nút terminal: giữ lại ngay cả khi chỉ có một con, vì nó đại diện cho một khóa đã lưu.
+- Non-terminal node with no children: remove the node and its incoming edge.
+- Non-terminal node with only one child: concatenate the incoming edge label with the outgoing edge label, then remove the intermediate node.
+- Terminal node: keep it even if it has only one child, because it represents a stored key.
 
-Quy tắc này duy trì đặc tính nén mà không làm mất các khóa là tiền tố của khóa khác.
+This rule preserves the compression property without losing keys that are prefixes of other keys.
 
-## 3. Patricia trie và binary Patricia trie
+## 3. Patricia Tries and Binary Patricia Tries
 
-Tên **Patricia trie** thường được dùng cho họ trie đã nén đường đi. Trong bài này, ta tập trung vào biến thể **binary Patricia trie**: khóa được xem như chuỗi bit có độ rộng cố định; mỗi nút trong kiểm tra một vị trí bit phân biệt, và mỗi lá lưu toàn bộ khóa.
+The name **Patricia trie** is commonly used for the family of path-compressed tries. In this lesson, we focus on the **binary Patricia trie** variant: keys are treated as fixed-width bit strings; each internal node inspects one distinguishing bit position, and each leaf stores the complete key.
 
-Khác với trie nhị phân thông thường, Patricia không tạo một nút cho mọi bit. Nó chỉ tạo nút tại các vị trí mà ít nhất hai khóa trong tập đang được phân chia có giá trị bit khác nhau.
+Unlike a standard binary trie, Patricia does not create a node for every bit. It only creates nodes at positions where at least two keys in the partitioned subset differ in bit value.
 
-### 3.1. Nút nhánh và nút lá
+### 3.1. Branch Nodes and Leaf Nodes
 
-Một binary Patricia trie có hai loại nút:
+A binary Patricia trie has two node types:
 
-- **Leaf:** lưu khóa đầy đủ và giá trị đi kèm.
-- **Branch:** lưu chỉ số bit cần kiểm tra, cùng hai nhánh `zero` và `one`.
+- **Leaf:** stores the complete key and associated value.
+- **Branch:** stores the bit index to inspect, along with two branches `zero` and `one`.
 
-Tại một branch có chỉ số bit `b`:
+At a branch with bit index `b`:
 
-- Nếu bit `b` của khóa bằng 0, đi nhánh `zero`.
-- Nếu bit `b` bằng 1, đi nhánh `one`.
+- If bit `b` of the key is 0, take the `zero` branch.
+- If bit `b` of the key is 1, take the `one` branch.
 
-Nút trong không cần lưu bản sao toàn bộ khóa. Nó chỉ cần vị trí bit phân biệt; lá giữ khóa đầy đủ để kiểm tra chính xác sau khi đi hết đường tìm kiếm.
+Internal nodes do not need to store a copy of the full key. They only need the distinguishing bit position; leaves hold full keys for exact verification after traversing the search path.
 
-### 3.2. Vì sao lá vẫn phải lưu khóa đầy đủ?
+### 3.2. Why Must Leaves Still Store Full Keys?
 
-Một đường tìm kiếm chỉ kiểm tra một số bit được chọn. Không phải mọi bit của khóa đều được kiểm tra trên đường đó.
+A search path only inspects selected bits. Not every bit of the key is checked along that path.
 
-Vì vậy sau khi đến lá, phải so sánh khóa truy vấn với khóa lưu trong lá. Nếu khác nhau, khóa truy vấn không tồn tại dù nó đã đi theo đúng các nhánh bit đã kiểm tra.
+Therefore, upon reaching a leaf, the query key must be compared against the key stored in the leaf. If they differ, the query key does not exist even though it followed all inspected bit branches accurately.
 
-Đây là bước xác minh cần thiết của Patricia trie.
+This verification step is essential in a Patricia trie.
 
-### 3.3. Quy ước đánh số bit
+### 3.3. Bit Numbering Convention
 
-Ta dùng khóa không dấu có độ rộng `W` bit và đánh số từ bit có trọng số lớn nhất:
+We use unsigned keys of width `W` bits and number them from the most significant bit:
 
 ~~~text
 W = 8
 
 Bit index:  0 1 2 3 4 5 6 7
-Giá trị:    0 0 1 0 1 1 0 0
+Value:      0 0 1 0 1 1 0 0
             ^             ^
           MSB             LSB
 ~~~
 
-- Bit index `0` là bit trái nhất (most significant bit, MSB).
-- Bit index `W-1` là bit phải nhất (least significant bit, LSB).
-- Nhánh `zero` ứng với bit 0.
-- Nhánh `one` ứng với bit 1.
+- Bit index `0` is the leftmost bit (most significant bit, MSB).
+- Bit index `W-1` is the rightmost bit (least significant bit, LSB).
+- The `zero` branch corresponds to bit 0.
+- The `one` branch corresponds to bit 1.
 
-Một số tài liệu đánh số từ LSB hoặc dùng quy ước chỉ số khác. Thuật toán không đổi nếu nhất quán, nhưng không được trộn hai quy ước trong cùng một implementation.
+Some texts number from LSB or use different indexing conventions. The algorithm is unchanged as long as it is consistent, yet never mix two conventions in the same implementation.
 
-## 4. Bit phân biệt đầu tiên và phép XOR
+## 4. First Distinguishing Bit and XOR
 
-Cho hai khóa nhị phân có cùng độ rộng. **Bit phân biệt đầu tiên** là vị trí từ trái sang phải mà hai khóa có giá trị khác nhau.
+Given two binary keys of the same width, the **first distinguishing bit** is the leftmost position where the two keys differ.
 
-Ví dụ với 8 bit:
+Example with 8 bits:
 
 ~~~text
 A = 0010 1100
@@ -204,18 +204,18 @@ B = 0011 1100
     bit index 3
 ~~~
 
-Hai khóa có cùng các bit ở vị trí 0, 1, 2; bit đầu tiên khác nhau là vị trí 3.
+The two keys share bits at positions 0, 1, 2; the first differing bit is position 3.
 
-### 4.1. Tìm bit khác nhau bằng XOR
+### 4.1. Finding the Differing Bit with XOR
 
-XOR có tính chất:
+XOR has the property:
 
 - `0 XOR 0 = 0`
 - `1 XOR 1 = 0`
 - `0 XOR 1 = 1`
 - `1 XOR 0 = 1`
 
-Do đó `A XOR B` có bit 1 chính xác ở các vị trí mà hai khóa khác nhau. Vị trí bit 1 ngoài cùng bên trái trong kết quả XOR chính là bit phân biệt đầu tiên.
+Hence `A XOR B` has a 1 bit precisely at positions where the two keys differ. The position of the leftmost 1 bit in the XOR result is the first distinguishing bit.
 
 ~~~text
 A       = 0010 1100
@@ -225,32 +225,32 @@ A XOR B = 0001 0000
           bit index 3
 ~~~
 
-### 4.2. Tính chỉ số bằng bit_length
+### 4.2. Computing the Index with bit_length
 
-Với độ rộng `W`, nếu `xor = A ^ B` khác 0 thì:
+For width `W`, if `xor = A ^ B` is non-zero then:
 
 \[
 first\_diff = W - xor.bit\_length()
 \]
 
-`bit_length()` cho biết độ dài nhị phân của XOR, không tính các số 0 đứng đầu. Lấy `W` trừ đi độ dài này sẽ cho chỉ số từ trái sang.
+`bit_length()` gives the binary length of XOR excluding leading zeros. Subtracting this length from `W` gives the zero-based index from the left.
 
-Ví dụ `W=8`, `xor=0b00010000`:
+Example `W=8`, `xor=0b00010000`:
 
 - `xor.bit_length() = 5`.
 - `first_diff = 8 - 5 = 3`.
 
-Nếu `xor == 0`, hai khóa bằng nhau và không có bit phân biệt.
+If `xor == 0`, the two keys are equal and have no distinguishing bit.
 
-### 4.3. Đọc bit tại chỉ số MSB-first
+### 4.3. Reading a Bit at an MSB-First Index
 
-Với chỉ số `i` từ trái sang phải, vị trí dịch phải là `W - 1 - i`:
+With index `i` from left to right, the right-shift amount is `W - 1 - i`:
 
 \[
 bit(x,i)=(x \gg (W-1-i))\ \&\ 1
 \]
 
-Hàm đọc bit:
+Bit-reading function:
 
 ~~~python
 def bit_at(key: int, index: int, width: int) -> int:
@@ -258,67 +258,67 @@ def bit_at(key: int, index: int, width: int) -> int:
     return (key >> shift) & 1
 ~~~
 
-## 5. Bất biến của binary Patricia trie
+## 5. Binary Patricia Trie Invariants
 
-Binary Patricia trie dựa trên các bất biến:
+A binary Patricia trie relies on these invariants:
 
-1. Mỗi lá lưu một khóa hoàn chỉnh và một giá trị.
-2. Mỗi branch có đúng hai nhánh `zero` và `one`.
-3. Chỉ số bit của branch nằm trong khoảng 0 tới `W-1`.
-4. Trên mỗi đường từ root xuống lá, chỉ số bit tăng nghiêm ngặt.
-5. Mọi lá ở nhánh `zero` của branch bit `b` có bit `b` bằng 0.
-6. Mọi lá ở nhánh `one` của branch bit `b` có bit `b` bằng 1.
-7. Không có hai lá lưu cùng một khóa.
-8. Với `n` khóa phân biệt, cây có `n` lá và `n-1` branch nếu `n > 0`.
+1. Each leaf stores one complete key and one value.
+2. Each branch has exactly two children: `zero` and `one`.
+3. A branch's bit index lies in the range 0 to `W-1`.
+4. Along every root-to-leaf path, bit indices strictly increase.
+5. Every leaf in the `zero` subtree of a branch at bit `b` has bit `b` equal to 0.
+6. Every leaf in the `one` subtree of a branch at bit `b` has bit `b` equal to 1.
+7. No two leaves store the same key.
+8. With `n` distinct keys, the tree has `n` leaves and `n-1` branches when `n > 0`.
 
-### 5.1. Vì sao chỉ số bit tăng nghiêm ngặt?
+### 5.1. Why Do Bit Indices Strictly Increase?
 
-Một branch ở bit `b` đã chia các khóa theo giá trị tại bit `b`. Bên trong mỗi nhánh, các khóa có cùng giá trị bit `b`. Nếu tiếp tục kiểm tra lại bit `b` thì kết quả luôn giống nhau, không tạo thêm sự phân biệt.
+A branch at bit `b` already splits keys according to their value at bit `b`. Inside each branch, all keys share the same bit `b` value. Inspecting bit `b` again would always yield the same result, providing no further distinction.
 
-Vì thế các branch phía dưới phải kiểm tra bit có chỉ số lớn hơn `b`. Nhờ điều kiện này, một đường đi không thể kiểm tra lại cùng vị trí hoặc quay ngược về một bit có trọng số lớn hơn.
+Therefore, branches further down must inspect bit indices strictly greater than `b`. This guarantees a path never re-checks the same position or moves backward to a more significant bit.
 
-### 5.2. Vì sao có n-1 branch?
+### 5.2. Why Are There n-1 Branches?
 
-Mỗi branch có đúng hai con. Với một cây nhị phân đầy đủ có `L` lá và `I` nút trong:
+Each branch has exactly two children. In a full binary tree with `L` leaves and `I` internal nodes:
 
 \[
 2I=I+L-1
 \]
 
-Vế trái là số cạnh tính theo hai con của mỗi nút trong; vế phải là số cạnh của cây có `I+L` nút. Suy ra:
+The left side counts edges via two children per internal node; the right side counts edges in a tree with `I+L` nodes. Therefore:
 
 \[
 I=L-1
 \]
 
-Do đó với `n` khóa phân biệt, số branch là `n-1`. Patricia trie không cần một nút cho mỗi bit của mỗi khóa.
+Hence for `n` distinct keys, there are `n-1` branches. A Patricia trie does not need a node for every bit of every key.
 
-## 6. Tìm kiếm trong binary Patricia trie
+## 6. Searching in a Binary Patricia Trie
 
-Tìm kiếm đi qua các branch theo thứ tự chỉ số bit tăng dần:
+Search traverses branches in ascending order of bit index:
 
 ~~~text
 SEARCH(key):
     node = root
 
-    while node là Branch:
+    while node is Branch:
         b = node.bit
         if bit(key, b) == 0:
             node = node.zero
         else:
             node = node.one
 
-    nếu node là Leaf và node.key == key:
-        trả về node.value
-    ngược lại:
-        không tìm thấy
+    if node is Leaf and node.key == key:
+        return node.value
+    else:
+        not found
 ~~~
 
-Điểm quan trọng là tìm kiếm **không dừng ngay khi đến lá**. Nó phải xác minh khóa đầy đủ vì đường đi chỉ kiểm tra các bit phân biệt đã lưu.
+Crucially, search **does not stop merely upon reaching a leaf**. It must verify the full key because the path only checked stored distinguishing bits.
 
-### 6.1. Ví dụ tìm kiếm
+### 6.1. Search Example
 
-Giả sử có ba khóa 8 bit:
+Suppose there are three 8-bit keys:
 
 ~~~text
 0x10 = 0001 0000
@@ -326,9 +326,9 @@ Giả sử có ba khóa 8 bit:
 0x50 = 0101 0000
 ~~~
 
-Hai khóa `0x10` và `0x30` khác nhau đầu tiên tại bit index 2. Khóa `0x50` khác nhóm đó tại bit index 1.
+`0x10` and `0x30` first differ at bit index 2. Key `0x50` differs from that group at bit index 1.
 
-Cây có thể là:
+The tree can look like:
 
 ~~~text
                   Branch(bit=1)
@@ -342,37 +342,37 @@ Cây có thể là:
         Leaf 0x10   Leaf 0x30
 ~~~
 
-Tìm `0x30`:
+Searching for `0x30`:
 
-1. Bit 1 của `0x30` là 0, đi `zero`.
-2. Bit 2 của `0x30` là 1, đi `one`.
-3. Tới lá `0x30`, so sánh toàn bộ khóa và xác nhận thành công.
+1. Bit 1 of `0x30` is 0, go `zero`.
+2. Bit 2 of `0x30` is 1, go `one`.
+3. Reach leaf `0x30`, compare full keys, and confirm success.
 
-Tìm một khóa khác không có trong cây có thể đi tới một lá hiện có, nhưng phép so sánh toàn khóa sẽ từ chối.
+Searching for an absent key may reach an existing leaf, yet the full-key comparison will reject it.
 
-## 7. Chèn khóa và tạo branch tại bit phân biệt
+## 7. Inserting a Key and Creating a Branch at the Distinguishing Bit
 
-Chèn vào Patricia trie có một điểm khác với trie thông thường: ta không đi qua từng bit. Ta tìm một lá ứng viên trước, rồi xác định bit đầu tiên khác nhau giữa khóa mới và khóa ở lá đó.
+Insertion into a Patricia trie differs from a standard trie: we do not step bit by bit. We first locate a candidate leaf, then find the first bit where the new key differs from that leaf's key.
 
-Các bước:
+Steps:
 
-1. Dùng các branch hiện có để tìm lá ứng viên.
-2. Nếu khóa lá bằng khóa mới, cập nhật giá trị hoặc báo khóa đã tồn tại.
-3. Tính bit phân biệt đầu tiên giữa hai khóa.
-4. Đi lại từ root, chỉ đi qua các branch có chỉ số bit nhỏ hơn bit phân biệt.
-5. Chèn branch mới tại vị trí vừa dừng.
-6. Một con của branch mới là cây con cũ; con còn lại là lá mới.
-7. Chọn nhánh `zero`/`one` dựa trên bit phân biệt của khóa mới.
+1. Use existing branches to find a candidate leaf.
+2. If the leaf's key equals the new key, update the value or report that the key already exists.
+3. Compute the first distinguishing bit between the two keys.
+4. Walk again from the root, descending only through branches whose bit index is less than the distinguishing bit.
+5. Insert the new branch at the stopping point.
+6. One child of the new branch is the existing subtree; the other child is the new leaf.
+7. Choose `zero`/`one` based on the new key's distinguishing bit.
 
-### 7.1. Vì sao phải chèn đúng thứ tự bit?
+### 7.1. Why Must the Branch Be Inserted in Bit Order?
 
-Giả sử các branch trên đường đi đang kiểm tra bit 1 rồi bit 4. Khóa mới khác lá ứng viên tại bit 3.
+Suppose branches along the path check bit 1 and then bit 4. The new key differs from the candidate leaf at bit 3.
 
-Branch mới phải được đặt **sau bit 1 nhưng trước bit 4**. Nếu đặt dưới branch bit 4, đường đi có thể kiểm tra bit 4 trước bit 3, vi phạm thứ tự tăng nghiêm ngặt và có thể đưa khóa mới vào sai nhánh.
+The new branch must be placed **after bit 1 and before bit 4**. Placing it beneath the bit 4 branch would cause paths to inspect bit 4 before bit 3, violating strict ascending order and potentially routing the new key to the wrong branch.
 
-### 7.2. Ví dụ thêm khóa thứ ba
+### 7.2. Example Adding a Third Key
 
-Với:
+With:
 
 ~~~text
 A = 0001 0000
@@ -380,7 +380,7 @@ B = 0101 0000
 C = 0011 0000
 ~~~
 
-A và B khác đầu tiên tại bit 1:
+A and B first differ at bit 1:
 
 ~~~text
 Branch(bit=1)
@@ -388,14 +388,14 @@ Branch(bit=1)
 └─ one:  B
 ~~~
 
-Khi thêm C:
+When adding C:
 
-- Tìm theo branch bit 1: bit của C là 0, nên đến lá A.
-- So sánh C với A: bit khác đầu tiên là bit 2.
-- Đi lại từ root: branch bit 1 nhỏ hơn 2, nên đi xuống nhánh zero.
-- Gặp lá A và chèn branch bit 2 tại đây.
+- Search via branch bit 1: C's bit is 0, reaching leaf A.
+- Compare C with A: first differing bit is bit 2.
+- Walk again from root: branch bit 1 is less than 2, so descend `zero`.
+- Hit leaf A and insert branch bit 2 here.
 
-Kết quả:
+Result:
 
 ~~~text
 Branch(bit=1)
@@ -405,40 +405,40 @@ Branch(bit=1)
 └─ one:  B
 ~~~
 
-Các branch vẫn theo thứ tự bit tăng dần: 1 rồi 2.
+Branches remain in ascending bit order: 1 then 2.
 
-## 8. Xóa khóa trong binary Patricia trie
+## 8. Deleting a Key in a Binary Patricia Trie
 
-Vì mỗi branch có đúng hai con, khi xóa một lá không cần giữ lại branch cha của nó:
+Because each branch has exactly two children, deleting a leaf means its parent branch no longer needs to exist:
 
-1. Tìm lá theo các branch bit.
-2. Nếu lá không lưu đúng khóa cần xóa, trả về không thành công.
-3. Tìm anh em (sibling) của lá: nhánh còn lại của parent.
-4. Xóa parent cùng lá khỏi cây.
-5. Nối sibling trực tiếp vào vị trí trước đó của parent.
-6. Giảm số khóa đi một.
+1. Find the leaf following bit branches.
+2. If the leaf does not store the target key, return failure.
+3. Identify the leaf's sibling: the other branch of `parent`.
+4. Remove `parent` and the leaf from the tree.
+5. Link the sibling directly into `parent`'s previous slot.
+6. Decrement the key count by one.
 
-Nếu parent là root, sibling trở thành root mới. Nếu parent nằm dưới một branch khác, thay liên kết từ grandparent tới parent bằng sibling.
+If `parent` was the root, the sibling becomes the new root. If `parent` sat under another branch, replace the link from `grandparent` to `parent` with the sibling.
 
-### 8.1. Vì sao không cần tái tạo branch?
+### 8.1. Why Is Branch Reconstruction Unnecessary?
 
-Branch cha chỉ tồn tại để phân biệt hai nhóm con. Sau khi xóa một trong hai lá hoặc cây con, branch đó chỉ còn một nhánh hữu ích. Nén nó đi bằng cách đưa nhánh còn lại lên vị trí của nó giữ nguyên mọi quyết định phân biệt cần thiết.
+The parent branch only existed to separate two child groups. After removing one of the two leaves or subtrees, that branch has only one useful child left. Compressing it away by promoting the remaining branch preserves every needed distinguishing decision.
 
-Các branch phía trên vẫn hợp lệ vì sibling vốn nằm dưới cùng các quyết định bit của parent. Những branch bên trong sibling có chỉ số bit lớn hơn parent, nên thứ tự tăng vẫn được bảo toàn khi đưa sibling lên.
+Branches higher up remain valid because the sibling already satisfied `parent`'s ancestor bit decisions. Branches inside the sibling have bit indices greater than `parent`, so ascending order is preserved when promoting the sibling.
 
-## 9. Cài đặt binary Patricia trie cho khóa số nguyên độ rộng cố định
+## 9. Binary Patricia Trie Implementation for Fixed-Width Integer Keys
 
-Ta dùng khóa không dấu nằm trong khoảng:
+We use unsigned keys in the range:
 
 \[
 0 \le key < 2^W
 \]
 
-`W` được cố định khi tạo trie. Điều này bảo đảm mọi khóa có cùng số bit, kể cả các số có nhiều bit 0 ở đầu.
+`W` is fixed when constructing the trie. This ensures all keys have the same bit count, including numbers with leading zero bits.
 
-Mỗi lá lưu `key` và `value`. Mỗi branch lưu `bit`, `zero`, `one`.
+Each leaf stores `key` and `value`. Each branch stores `bit`, `zero`, `one`.
 
-Ví dụ Python dùng cú pháp kiểu hợp nhất `A | B` và `dataclass(slots=True)`, nên cần Python 3.10 trở lên.
+The Python example uses union type syntax `A | B` and `dataclass(slots=True)`, requiring Python 3.10 or later.
 
 ~~~python
 from __future__ import annotations
@@ -464,9 +464,9 @@ PatriciaNode = PatriciaLeaf | PatriciaBranch
 class BinaryPatriciaTrie:
     def __init__(self, width: int):
         if not isinstance(width, int) or isinstance(width, bool):
-            raise TypeError("width phải là số nguyên")
+            raise TypeError("width must be an integer")
         if width <= 0:
-            raise ValueError("width phải lớn hơn 0")
+            raise ValueError("width must be greater than 0")
 
         self.width = width
         self.root: PatriciaNode | None = None
@@ -474,9 +474,9 @@ class BinaryPatriciaTrie:
 
     def _check_key(self, key: int) -> None:
         if not isinstance(key, int) or isinstance(key, bool):
-            raise TypeError("Khóa phải là số nguyên")
+            raise TypeError("Key must be an integer")
         if key < 0 or key >= (1 << self.width):
-            raise ValueError("Khóa nằm ngoài độ rộng đã khai báo")
+            raise ValueError("Key is outside the configured width")
 
     def _bit(self, key: int, index: int) -> int:
         shift = self.width - 1 - index
@@ -485,7 +485,7 @@ class BinaryPatriciaTrie:
     def _first_diff_bit(self, a: int, b: int) -> int:
         xor = a ^ b
         if xor == 0:
-            raise ValueError("Hai khóa bằng nhau, không có bit phân biệt")
+            raise ValueError("Keys are equal; no distinguishing bit")
         return self.width - xor.bit_length()
 
     def _find_leaf(self, key: int) -> PatriciaLeaf | None:
@@ -514,9 +514,9 @@ class BinaryPatriciaTrie:
         return leaf.value
 
     def insert(self, key: int, value: object) -> bool:
-        """Thêm khóa; cập nhật value nếu khóa đã tồn tại.
+        """Insert key; update value if key already exists.
 
-        Trả True nếu thêm khóa mới, False nếu chỉ cập nhật value.
+        Returns True if a new key was added, False if only value was updated.
         """
         self._check_key(key)
 
@@ -538,7 +538,7 @@ class BinaryPatriciaTrie:
         parent_side = None
         current = self.root
 
-        # Đi qua các branch có bit đứng trước bit phân biệt.
+        # Descend through branches whose bit precedes the distinguishing bit.
         while (
             isinstance(current, PatriciaBranch)
             and current.bit < diff_bit
@@ -551,7 +551,7 @@ class BinaryPatriciaTrie:
             else:
                 current = current.one
 
-        # Chèn branch mới trước current.
+        # Insert the new branch right before current.
         if self._bit(key, diff_bit) == 0:
             new_branch = PatriciaBranch(
                 bit=diff_bit,
@@ -576,7 +576,7 @@ class BinaryPatriciaTrie:
         return True
 
     def delete(self, key: int) -> bool:
-        """Xóa khóa; trả False nếu khóa không tồn tại."""
+        """Delete key; return False if key does not exist."""
         self._check_key(key)
 
         if self.root is None:
@@ -606,7 +606,7 @@ class BinaryPatriciaTrie:
         if current.key != key:
             return False
 
-        # Bỏ parent và lá hiện tại; đưa sibling lên thay parent.
+        # Remove parent and current leaf; promote sibling to replace parent.
         sibling = parent.one if side == 0 else parent.zero
 
         if grandparent is None:
@@ -620,7 +620,7 @@ class BinaryPatriciaTrie:
         return True
 
     def items(self) -> list[tuple[int, object]]:
-        """Trả các cặp theo thứ tự khóa tăng dần."""
+        """Return pairs in ascending key order."""
         result = []
 
         def visit(node: PatriciaNode | None) -> None:
@@ -631,7 +631,7 @@ class BinaryPatriciaTrie:
                 result.append((node.key, node.value))
                 return
 
-            # Nhánh zero đứng trước nhánh one theo thứ tự số.
+            # zero branch precedes one branch in numerical order.
             visit(node.zero)
             visit(node.one)
 
@@ -642,7 +642,7 @@ class BinaryPatriciaTrie:
         return self.size
 
     def validate(self) -> bool:
-        """Kiểm tra thứ tự bit, nhánh và số lượng node."""
+        """Check bit ordering, branching, and node counts."""
         if self.root is None:
             return self.size == 0
 
@@ -701,41 +701,41 @@ class BinaryPatriciaTrie:
         )
 ~~~
 
-### 9.1. Đọc mã chèn
+### 9.1. Reading the Insert Code
 
-Đường tìm kiếm chỉ kiểm tra các bit đã được lưu trong branch. Vì vậy `_find_leaf` trả về một lá ứng viên, chưa khẳng định khóa có tồn tại.
+The search path checks only the bits stored in branches. Thus `_find_leaf` returns a candidate leaf without confirming that the key exists.
 
-Nếu khóa ứng viên khác khóa mới, `_first_diff_bit` tìm vị trí đầu tiên chúng khác nhau. Đây là vị trí cần thêm thông tin phân nhánh mới.
+If the candidate key differs from the new key, `_first_diff_bit` finds the first position where they differ. That is where new branching information must be added.
 
-Sau đó vòng lặp chèn quay lại từ root và đi qua mọi branch có `bit < diff_bit`. Nó dừng ngay trước branch có chỉ số lớn hơn, hoặc tại lá. Branch mới được chèn tại vị trí đó, giữ thứ tự tăng nghiêm ngặt của các bit kiểm tra.
+The insertion loop then returns to the root and passes through all branches with `bit < diff_bit`. It stops right before a branch with a larger index, or at a leaf. The new branch is inserted there, preserving strict ascending order of inspected bits.
 
-### 9.2. Đọc mã xóa
+### 9.2. Reading the Delete Code
 
-Cây không lưu parent pointer để giảm trường dữ liệu. Khi tìm lá, thuật toán giữ bốn thông tin:
+The tree does not store parent pointers to reduce node fields. While locating the leaf, the algorithm tracks four variables:
 
-- `parent`: branch trực tiếp chứa lá.
-- `side`: lá nằm ở nhánh zero hay one của parent.
-- `grandparent`: branch chứa parent.
-- `parent_side`: parent nằm ở nhánh nào của grandparent.
+- `parent`: the branch directly holding the leaf.
+- `side`: whether the leaf is on the zero or one branch of `parent`.
+- `grandparent`: the branch holding `parent`.
+- `parent_side`: which branch of `grandparent` holds `parent`.
 
-Khi bỏ parent, sibling của lá được đưa lên vị trí parent. Nếu parent là root thì sibling trở thành root mới.
+When removing `parent`, the leaf's sibling is promoted into `parent`'s position. If `parent` was the root, the sibling becomes the new root.
 
-### 9.3. Validator kiểm tra điều gì?
+### 9.3. What Does the Validator Check?
 
-`validate()` kiểm tra:
+`validate()` checks:
 
-- Không có object node nào xuất hiện hai lần.
-- Không có khóa lặp.
-- Mọi chỉ số bit tăng nghiêm ngặt trên đường đi.
-- Khóa ở nhánh zero/one thực sự có bit tương ứng bằng 0/1.
-- Số lá khớp `size`.
-- Số branch bằng số lá trừ một.
+- No node object appears twice.
+- No duplicate keys exist.
+- Every bit index strictly increases along paths.
+- Keys in zero/one subtrees actually have 0/1 at the corresponding bit.
+- Leaf count matches `size`.
+- Branch count equals leaf count minus one.
 
-Validator là công cụ kiểm tra invariant cho ví dụ học tập; nó duyệt toàn cây và có thể tốn O(nW), không phải thao tác tìm kiếm dùng trong ứng dụng. Đệ quy của `items()` và `validate()` có độ sâu bị chặn bởi số branch trên một đường đi (tối đa W); với W rất lớn, có thể đổi sang duyệt stack tường minh để tránh giới hạn đệ quy của ngôn ngữ.
+The validator is an invariant-checking tool for educational examples; it traverses the entire tree and can take O(nW), not a search operation used in production. Recursion in `items()` and `validate()` has depth bounded by the number of branches on a path (at most W); for very large W, replace it with an explicit stack traversal to avoid hitting language recursion limits.
 
-## 10. Kiểm thử Patricia trie bằng ví dụ
+## 10. Testing the Patricia Trie by Example
 
-Dùng độ rộng 8 bit:
+Using 8-bit width:
 
 ~~~python
 trie = BinaryPatriciaTrie(width=8)
@@ -752,26 +752,26 @@ assert trie.get(0x50) == "B"
 assert trie.get(0x90) == "D"
 assert trie.validate()
 
-# Chèn trùng khóa chỉ cập nhật value, không tăng size.
+# Duplicate key insert only updates value, without increasing size.
 assert not trie.insert(0x30, "C-updated")
 assert trie.get(0x30) == "C-updated"
 assert len(trie) == 4
 
-# items đi theo thứ tự khóa tăng dần.
+# items yields pairs in ascending key order.
 assert [key for key, _ in trie.items()] == [
     0x10, 0x30, 0x50, 0x90
 ]
 
-# Khóa chưa tồn tại có thể đi tới một lá khác, nhưng exact search từ chối.
+# Absent key may land on another leaf, yet exact search rejects it.
 assert not trie.contains(0x31)
 
-# Xóa một lá, rồi kiểm tra lại cấu trúc.
+# Delete a leaf, then re-verify structure.
 assert trie.delete(0x30)
 assert not trie.contains(0x30)
 assert trie.validate()
 assert len(trie) == 3
 
-# Xóa tiếp các khóa để kiểm tra trường hợp còn một lá và cây rỗng.
+# Delete remaining keys to test single-leaf and empty-tree cases.
 assert trie.delete(0x10)
 assert trie.delete(0x50)
 assert trie.validate()
@@ -782,7 +782,7 @@ assert len(trie) == 0
 assert trie.validate()
 ~~~
 
-### 10.1. Kiểm tra bit phân biệt
+### 10.1. Testing the Distinguishing Bit
 
 ~~~python
 width = 8
@@ -798,185 +798,185 @@ assert ((a >> (width - 1 - first_diff)) & 1) == 0
 assert ((b >> (width - 1 - first_diff)) & 1) == 1
 ~~~
 
-Ví dụ này xác nhận bit index được đánh số từ MSB: chỉ số 3 là vị trí khác nhau đầu tiên của hai khóa.
+This example confirms that bit index is numbered from MSB: index 3 is the first position where the two keys differ.
 
-## 11. Radix tree theo chuỗi và Patricia theo bit
+## 11. String Radix Trees vs. Bitwise Patricia Tries
 
-| Tiêu chí | Radix trie theo chuỗi | Binary Patricia trie |
+| Criterion | String Radix Trie | Binary Patricia Trie |
 |---|---|---|
-| Đơn vị khóa | Ký tự, byte hoặc chữ số | Bit của khóa |
-| Thông tin tại cạnh/nút | Nhãn cạnh là chuỗi con | Branch lưu chỉ số bit phân biệt |
-| Nén | Gộp các đoạn đường đi đơn thành nhãn cạnh dài | Bỏ các bit không tạo phân nhánh |
-| Điểm phân nhánh | Ký tự đầu tiên khác nhau của các hậu tố | Bit đầu tiên khác nhau |
-| Nút kết thúc | Cờ terminal/payload | Lá lưu toàn bộ khóa |
-| Khóa có độ dài khác nhau | Tự nhiên với terminal flag | Cần quy ước độ dài/terminator hoặc mã hóa prefix-free |
-| Ứng dụng | Từ điển, autocomplete, định tuyến theo tiền tố | Địa chỉ IP, khóa bit, bảng tra cứu nhị phân |
+| Key unit | Characters, bytes, or digits | Bits of a key |
+| Information at edge/node | Edge label is a substring | Branch stores distinguishing bit index |
+| Compression | Merges single-child path segments into long edge labels | Skips bits that create no branching |
+| Branching point | First differing character of suffixes | First differing bit |
+| End node | Terminal flag/payload | Leaf stores full key |
+| Variable-length keys | Natural with terminal flag | Needs length/terminator convention or prefix-free encoding |
+| Applications | Dictionaries, autocomplete, prefix routing | IP addresses, bit keys, binary lookup tables |
 
-Tên gọi trong tài liệu có thể chồng lấn: Patricia thường được mô tả là một dạng radix trie nén. Trong bài này, ta dùng “radix trie” cho cây có nhãn cạnh chuỗi và “binary Patricia trie” cho biến thể kiểm tra critical bit, để làm rõ hai cách biểu diễn.
+Terminology in the literature can overlap: Patricia is often described as a form of compressed radix trie. In this lesson, we use "radix trie" for trees with string edge labels and "binary Patricia trie" for the critical-bit-checking variant, to clarify the two representations.
 
-### 11.1. Radix theo cơ số r
+### 11.1. Radix in Base r
 
-Radix có nghĩa là cơ số. Một trie có thể phân nhánh theo:
+Radix means base. A trie can branch in:
 
-- 2 chữ số: bit 0 và bit 1.
-- 10 chữ số: các chữ số thập phân.
-- 16 chữ số: các chữ số hex.
-- Bảng chữ cái: các ký tự hợp lệ.
+- 2 digits: bit 0 and bit 1.
+- 10 digits: decimal digits.
+- 16 digits: hexadecimal digits.
+- An alphabet: valid characters.
 
-Với radix `r`, một nút có tối đa `r` nhánh. Radix tree có thể nén chuỗi chữ số giống nhau giữa các điểm phân nhánh.
+With radix `r`, a node has at most `r` branches. A radix tree can compress identical digit sequences between branching points.
 
-Binary Patricia là trường hợp đặc biệt tập trung vào radix 2, nhưng thay vì lưu mọi bit trên đường đi, nó lưu chỉ số bit cần kiểm tra.
+Binary Patricia is a special case focusing on radix 2, yet instead of storing every bit along the path, it stores the bit index to inspect.
 
-## 12. Khóa có độ dài thay đổi và ký hiệu kết thúc
+## 12. Variable-Length Keys and Terminators
 
-Binary Patricia trong code dùng số nguyên không dấu có cùng độ rộng `W`, vì thế mọi khóa đều có đúng `W` bit. Nếu khóa là chuỗi bit có độ dài khác nhau, cần biểu diễn rõ điểm kết thúc.
+Binary Patricia in the code uses unsigned integers of the same width `W`, so every key has exactly `W` bits. If keys are variable-length bit strings, the ending point must be explicitly represented.
 
-Ví dụ:
+Example:
 
 ~~~text
-Khóa A: 101
-Khóa B: 1010
+Key A: 101
+Key B: 1010
 ~~~
 
-Nếu chỉ xét các bit có mặt, A là tiền tố của B. Cấu trúc phải biết A kết thúc sau bit thứ ba, còn B tiếp tục.
+Considering only present bits, A is a prefix of B. The structure must know that A ends after the third bit while B continues.
 
-Có thể dùng một trong các cách:
+One of several methods can be used:
 
-1. **Ký hiệu kết thúc riêng:** mở rộng bảng chữ cái với ký hiệu `END` không trùng bit 0/1. Nút phân nhánh phải có khả năng phân biệt ký hiệu này.
-2. **Mã hóa prefix-free:** biến mỗi khóa thành chuỗi bit sao cho không khóa nào là tiền tố của khóa khác.
-3. **Lưu độ dài khóa:** so sánh cả nội dung và độ dài, đồng thời bảo đảm cấu trúc tìm kiếm biểu diễn được điểm kết thúc.
+1. **Dedicated terminator symbol:** extend the alphabet with an `END` symbol distinct from bits 0/1. Branching nodes must be able to distinguish this symbol.
+2. **Prefix-free encoding:** transform each key into a bit string such that no key is a prefix of another.
+3. **Store key length:** compare both content and length, while ensuring the search structure represents the endpoint.
 
-Với radix trie ký tự, `terminal` thường là cách tự nhiên nhất: nút biểu diễn tiền tố có thể đồng thời là một khóa hoàn chỉnh. Với binary Patricia số nguyên độ rộng cố định, độ dài đã được cố định bởi `W`.
+For character radix tries, `terminal` is usually the most natural choice: a prefix node can simultaneously be a complete key. For fixed-width integer binary Patricia tries, length is already fixed by `W`.
 
-Không nên tự ý thêm một bit 0 hoặc 1 vào cuối mọi khóa mà không chứng minh cách mã hóa đó là không nhập nhằng; sentinel phải có biểu diễn không thể nhầm với dữ liệu.
+Do not arbitrarily append a 0 or 1 bit to every key without proving the encoding is unambiguous; a sentinel must have a representation indistinguishable from data.
 
-## 13. Độ phức tạp thời gian và bộ nhớ
+## 13. Time and Space Complexity
 
-Gọi `n` là số khóa phân biệt, `W` là độ rộng bit của khóa Patricia, `L` là độ dài chuỗi truy vấn và `C` là tổng số ký tự trong dữ liệu chuỗi được lưu.
+Let `n` be the number of distinct keys, `W` be the bit width of Patricia keys, `L` be the query string length, and `C` be the total character count in stored string data.
 
-### 13.1. Binary Patricia trie
+### 13.1. Binary Patricia Trie
 
-Mỗi branch kiểm tra một bit và chỉ số bit tăng nghiêm ngặt từ 0 tới `W-1`. Vì vậy một đường tìm kiếm có tối đa `W` branch.
+Each branch inspects one bit, and bit indices strictly increase from 0 to `W-1`. Thus a search path visits at most `W` branches.
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 |---|---:|
 | `contains` / `get` | O(W) |
 | `insert` | O(W) |
 | `delete` | O(W) |
-| Duyệt mọi khóa | O(n) nếu chỉ tính số node; O(nW) nếu sao chép/kiểm tra toàn bộ bit khóa |
-| Bộ nhớ node | O(n) |
-| Bộ nhớ khóa đầy đủ tại lá | O(nW) bit nếu mỗi khóa lưu riêng |
+| Iterate all keys | O(n) counting nodes; O(nW) if copying/verifying all key bits |
+| Node space | O(n) |
+| Full keys at leaves | O(nW) bits if each key is stored separately |
 
-Với khóa là số nguyên máy có độ rộng cố định (ví dụ 32 hoặc 64 bit), `W` là hằng số của mô hình máy, nên số lần kiểm tra bit bị chặn. Trong phân tích theo độ dài khóa, vẫn nên giữ O(W).
+For fixed-width machine integers (e.g., 32 or 64 bits), `W` is a machine-model constant, so bit checks are bounded. When analyzing by key length, keep O(W).
 
-Cây có `n` lá và `n-1` branch, nên tổng số node là O(n). Patricia tránh tạo `W` node cho mỗi khóa, nhưng vẫn cần lưu khóa ở lá để xác minh chính xác.
+The tree has `n` leaves and `n-1` branches, so total nodes is O(n). Patricia avoids creating `W` nodes per key, yet still stores keys at leaves for exact verification.
 
-### 13.2. Radix trie theo chuỗi
+### 13.2. String Radix Trie
 
-Với chuỗi dài `L`:
+For a string of length `L`:
 
-| Thao tác | Độ phức tạp điển hình |
+| Operation | Typical Complexity |
 |---|---:|
 | Exact search | O(L) |
-| Prefix search | O(P), với P là độ dài tiền tố |
-| Insert | O(L) ký tự được so sánh, cộng chi phí tách cạnh |
-| Delete và nén lại | O(L) trên đường tìm khóa |
-| Bộ nhớ | Phụ thuộc tổng độ dài nhãn cạnh và số nút |
+| Prefix search | O(P), where P is prefix length |
+| Insert | O(L) characters compared, plus edge-splitting cost |
+| Delete and recompress | O(L) along the search path |
+| Space | Depends on total edge label length and node count |
 
-Nếu bảng con là hash map, việc chọn cạnh theo ký tự đầu có chi phí kỳ vọng O(1). Nếu dùng mảng kích thước bảng chữ cái, chi phí truy cập O(1) nhưng mỗi nút có thể tốn nhiều ô trống.
+If child tables are hash maps, choosing an edge by first character takes O(1) expected cost. Using an alphabet-sized array gives O(1) access, though each node may waste many empty slots.
 
-### 13.3. Chọn cấu trúc theo dữ liệu
+### 13.3. Choosing a Structure by Data
 
-- Cần autocomplete hoặc tìm theo tiền tố chuỗi: radix trie là lựa chọn tự nhiên.
-- Khóa là địa chỉ IP hoặc chuỗi bit cố định: binary Patricia phù hợp.
-- Cần tìm chuỗi con bất kỳ, không chỉ tiền tố: trie không tự giải quyết toàn bộ bài toán; có thể cần suffix array/tree hoặc chỉ mục khác.
-- Bộ nhớ là giới hạn chính: so sánh số node, cách lưu nhãn cạnh, bảng con và chi phí sao chép chuỗi trước khi chọn.
+- Need autocomplete or string prefix search: a radix trie is a natural choice.
+- Keys are IP addresses or fixed-width bit strings: binary Patricia fits well.
+- Need arbitrary substring search, not just prefixes: tries do not solve the entire problem alone; a suffix array/tree or another index may be required.
+- Memory is the primary constraint: compare node counts, edge label storage, child tables, and string-copying costs before choosing.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Nhầm radix tree với trie một ký tự trên mỗi cạnh.** Radix tree nén các đoạn đường đi thành nhãn cạnh dài.
-2. **Cho rằng mọi nút terminal đều là lá.** Một khóa có thể là tiền tố của khóa dài hơn.
-3. **Dùng exact search thay cho prefix search.** Tiền tố kết thúc giữa nhãn cạnh vẫn có thể là tiền tố hợp lệ.
-4. **Không tách cạnh tại LCP khi chèn radix tree.** Hai hậu tố khác nhau phải được chia tại điểm chung dài nhất.
-5. **Xóa nút terminal mà không nén lại.** Cây vẫn đúng về kết quả nhưng có thể mất đặc tính nén.
-6. **Nhầm chỉ số bit từ MSB với LSB.** Phải giữ một quy ước nhất quán trong đọc bit, XOR và branch.
-7. **Dùng XOR nhưng không tính từ bit 1 cao nhất.** Bit khác đầu tiên từ trái là bit 1 cao nhất trong kết quả XOR.
-8. **Quên xác minh khóa đầy đủ ở lá Patricia.** Đường đi chỉ kiểm tra các bit phân biệt đã lưu.
-9. **Chèn branch mới dưới một branch có chỉ số bit lớn hơn.** Điều này phá thứ tự bit tăng nghiêm ngặt.
-10. **Đặt nhầm khóa vào nhánh zero/one.** Bit phân biệt bằng 0 phải vào zero, bằng 1 phải vào one.
-11. **Xóa lá nhưng giữ branch chỉ còn một con.** Patricia cần nén branch đó bằng cách đưa sibling lên.
-12. **Không xử lý khóa trùng.** Hai khóa bằng nhau không có bit phân biệt; phải cập nhật giá trị hoặc từ chối theo hợp đồng API.
-13. **Dùng số nguyên độ rộng không xác định.** Patricia bitwise cần quy ước độ rộng hoặc cách mã hóa độ dài.
-14. **Tự thêm sentinel có thể trùng dữ liệu.** Ký hiệu kết thúc phải phân biệt được với mọi ký hiệu khóa.
-15. **Cho rằng Patricia luôn có chiều cao O(log n).** Chiều cao bị chặn bởi số bit W, không nhất thiết bởi log n.
-16. **Cho rằng radix trie luôn ít bộ nhớ hơn trong mọi trường hợp.** Nhãn cạnh, bảng con và cách cấp phát có thể làm chi phí thực tế thay đổi.
+1. **Confusing a radix tree with a single-character-per-edge trie.** A radix tree compresses path segments into multi-character edge labels.
+2. **Assuming every terminal node is a leaf.** One key can be a prefix of a longer key.
+3. **Using exact search instead of prefix search.** A prefix ending mid-edge label can still be a valid prefix.
+4. **Failing to split an edge at the LCP during radix tree insertion.** Diverging suffixes must split at the longest common point.
+5. **Deleting a terminal node without recompressing.** The tree remains functionally correct yet may lose its compression property.
+6. **Confusing MSB-first bit indices with LSB-first.** Keep one consistent convention across bit reading, XOR, and branches.
+7. **Using XOR without taking the highest 1 bit.** The first differing bit from the left is the highest 1 bit in the XOR result.
+8. **Forgetting to verify the full key at a Patricia leaf.** The path only checks stored distinguishing bits.
+9. **Inserting a new branch below a branch with a larger bit index.** This breaks strictly increasing bit order.
+10. **Placing a key in the wrong zero/one branch.** Distinguishing bit 0 must go to `zero`; 1 must go to `one`.
+11. **Deleting a leaf while leaving a single-child branch.** Patricia must compress that branch away by promoting its sibling.
+12. **Not handling duplicate keys.** Two equal keys have no distinguishing bit; update the value or reject per the API contract.
+13. **Using integers of unspecified width.** Bitwise Patricia requires a width convention or length encoding.
+14. **Adding a sentinel that can collide with data.** End markers must be distinguishable from all key symbols.
+15. **Assuming Patricia always has height O(log n).** Height is bounded by bit width W, not necessarily log n.
+16. **Assuming radix tries always use less memory in every case.** Edge labels, child tables, and allocation patterns can change actual costs.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** Trie thông thường biểu diễn khóa như thế nào?
+**Question 1.** How does a standard trie represent keys?
 
-**Đáp án:** Đường đi từ root qua các cạnh ký tự hoặc bit biểu diễn tiền tố của khóa.
+**Answer:** A path from the root through character or bit edges represents a key's prefix.
 
-**Câu 2.** Radix tree nén phần nào của trie?
+**Question 2.** Which part of a trie does a radix tree compress?
 
-**Đáp án:** Các đoạn đường đi đơn, nơi không có lựa chọn phân nhánh, được gộp thành nhãn cạnh gồm nhiều ký tự/chữ số.
+**Answer:** Unbranched path segments, where no branching choices occur, are merged into edge labels containing multiple characters/digits.
 
-**Câu 3.** Vì sao cần cờ terminal?
+**Question 3.** Why is a terminal flag needed?
 
-**Đáp án:** Vì một khóa có thể là tiền tố của khóa khác; nút kết thúc khóa có thể vẫn có con.
+**Answer:** Because one key can be a prefix of another; a key-ending node may still have children.
 
-**Câu 4.** LCP dùng để làm gì khi chèn vào radix tree?
+**Question 4.** What is LCP used for when inserting into a radix tree?
 
-**Đáp án:** Xác định đoạn nhãn cạnh chung để tách cạnh tại điểm hai hậu tố bắt đầu khác nhau.
+**Answer:** Determining the shared edge label prefix to split the edge at the point where two suffixes begin to differ.
 
-**Câu 5.** Binary Patricia branch lưu gì?
+**Question 5.** What does a binary Patricia branch store?
 
-**Đáp án:** Chỉ số bit phân biệt cùng hai nhánh zero và one.
+**Answer:** The distinguishing bit index along with the `zero` and `one` branches.
 
-**Câu 6.** Vì sao lá Patricia phải lưu khóa đầy đủ?
+**Question 6.** Why must a Patricia leaf store the full key?
 
-**Đáp án:** Đường đi chỉ kiểm tra một số bit; so sánh khóa đầy đủ tại lá xác minh truy vấn có thật sự tồn tại.
+**Answer:** The path inspects only selected bits; full-key comparison at the leaf verifies whether the query truly exists.
 
-**Câu 7.** XOR giúp tìm bit phân biệt đầu tiên thế nào?
+**Question 7.** How does XOR help find the first distinguishing bit?
 
-**Đáp án:** XOR đặt bit 1 tại các vị trí hai khóa khác nhau; bit 1 cao nhất là vị trí khác nhau đầu tiên từ MSB.
+**Answer:** XOR sets bit 1 at positions where two keys differ; the highest 1 bit is the first differing position from MSB.
 
-**Câu 8.** Với `W=8` và `xor=00010000`, bit phân biệt có chỉ số nào nếu đánh số từ MSB?
+**Question 8.** With `W=8` and `xor=00010000`, what is the distinguishing bit's index if numbered from MSB?
 
-**Đáp án:** `8 - bit_length(16) = 8 - 5 = 3`.
+**Answer:** `8 - bit_length(16) = 8 - 5 = 3`.
 
-**Câu 9.** Vì sao chỉ số bit của Patricia branch phải tăng trên đường root tới lá?
+**Question 9.** Why must Patricia branch bit indices increase along root-to-leaf paths?
 
-**Đáp án:** Mỗi branch đã cố định giá trị bit đó trong cây con; kiểm tra lại bit cũ không tạo thêm phân biệt và phá thứ tự tìm kiếm.
+**Answer:** Each branch already fixes that bit's value inside its subtrees; re-checking an earlier bit adds no distinction and breaks search ordering.
 
-**Câu 10.** Khi chèn khóa mới, vì sao phải tìm lá ứng viên trước?
+**Question 10.** When inserting a new key, why must a candidate leaf be found first?
 
-**Đáp án:** Để có một khóa đang lưu làm đối chứng, từ đó tìm bit khác đầu tiên và vị trí chèn branch mới.
+**Answer:** To obtain a stored key as a reference, from which the first differing bit and insertion position for the new branch are found.
 
-**Câu 11.** Khi xóa một lá, tại sao có thể bỏ cả parent branch?
+**Question 11.** When deleting a leaf, why can the parent branch be removed too?
 
-**Đáp án:** Parent chỉ phân chia hai cây con; sau khi bỏ một con, sibling còn lại có thể thay trực tiếp parent mà vẫn giữ các branch bit phía dưới.
+**Answer:** Parent merely separated two subtrees; after removing one child, the remaining sibling can directly replace parent while keeping lower bit branches intact.
 
-**Câu 12.** Patricia trie trong bài có hỗ trợ khóa số nguyên dài tùy ý không?
+**Question 12.** Does the Patricia trie in this lesson support arbitrary-length integer keys?
 
-**Đáp án:** Implementation yêu cầu độ rộng W cố định. Khóa độ dài khác nhau cần sentinel, độ dài hoặc mã hóa prefix-free.
+**Answer:** The implementation requires a fixed width W. Variable-length keys require a sentinel, explicit length, or prefix-free encoding.
 
-**Câu 13.** Độ phức tạp tìm kiếm của binary Patricia trie là bao nhiêu?
+**Question 13.** What is the search complexity of a binary Patricia trie?
 
-**Đáp án:** O(W), vì mỗi đường đi kiểm tra tối đa W vị trí bit.
+**Answer:** O(W), because every path checks at most W bit positions.
 
-**Câu 14.** Radix trie và binary Patricia trie khác nhau ở cách biểu diễn nào?
+**Question 14.** How do a string radix trie and a binary Patricia trie differ in representation?
 
-**Đáp án:** Radix trie theo chuỗi lưu nhãn cạnh gồm nhiều ký tự; binary Patricia lưu chỉ số bit phân biệt ở branch và khóa đầy đủ tại lá.
+**Answer:** A string radix trie stores multi-character edge labels; binary Patricia stores distinguishing bit indices at branches and full keys at leaves.
 
-## Ghi nhớ
+## Summary
 
-- Radix tree nén các đường đi đơn của trie thành nhãn cạnh nhiều ký tự hoặc chữ số.
-- Cờ terminal cho phép một khóa đồng thời là tiền tố của khóa dài hơn.
-- Patricia trie nén theo các vị trí phân biệt; binary Patricia branch lưu bit index và hai nhánh zero/one.
-- XOR xác định vị trí hai khóa khác nhau; bit 1 cao nhất của XOR là bit phân biệt đầu tiên khi đánh số từ MSB.
-- Patricia search phải xác minh toàn bộ khóa tại lá.
-- Khi insert, tìm lá ứng viên, xác định critical bit rồi chèn branch trước branch có bit index lớn hơn.
-- Khi delete, bỏ branch cha của lá và đưa sibling lên thay; thứ tự bit tăng được giữ nguyên.
-- Với khóa độ rộng W, search/insert/delete của binary Patricia là O(W), và cây có n lá cùng n-1 branch.
-- Radix trie phù hợp cho tìm kiếm theo tiền tố chuỗi; binary Patricia phù hợp cho khóa bit cố định như địa chỉ mạng.
+- Radix trees compress single-child trie paths into multi-character or multi-digit edge labels.
+- Terminal flags allow a key to simultaneously be a prefix of a longer key.
+- Patricia tries compress along distinguishing positions; binary Patricia branches store a bit index and `zero`/`one` links.
+- XOR identifies positions where two keys differ; the highest 1 bit of XOR is the first distinguishing bit when numbered from MSB.
+- Patricia search must verify the full key at the leaf.
+- On insert, locate a candidate leaf, determine the critical bit, and insert the branch before any branch with a larger bit index.
+- On delete, remove the leaf's parent branch and promote its sibling; ascending bit order is preserved.
+- For keys of width W, search/insert/delete in binary Patricia is O(W), and the tree has n leaves and n-1 branches.
+- Radix tries fit string prefix search; binary Patricia fits fixed-bit keys such as network addresses.

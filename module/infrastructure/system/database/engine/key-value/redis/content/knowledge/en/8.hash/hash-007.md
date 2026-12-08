@@ -1,10 +1,10 @@
-# Lựa chọn Hash, nhiều khóa String hoặc tài liệu JSON trong Redis
+# Choosing Between a Hash, Multiple String Keys, or a JSON Document in Redis
 
-## 1. Bài toán: cùng một thực thể, nhiều cách lưu trữ
+## 1. The Problem: Same Entity, Multiple Ways to Store It
 
-Redis hỗ trợ nhiều cấu trúc dữ liệu, nhưng việc lựa chọn không chỉ dựa vào kiểu dữ liệu ban đầu trong Java. Cùng một hồ sơ người dùng có thể được lưu bằng **một Hash**, **nhiều String key**, **một String chứa JSON**, hoặc **một tài liệu RedisJSON** nếu máy chủ đã có chức năng tương ứng. Mỗi phương án ảnh hưởng tới cách đọc từng trường, cập nhật, đặt TTL, xử lý đồng thời, dung lượng bộ nhớ và số lần trao đổi qua mạng.
+Redis supports multiple data structures, and choosing among them should not rest solely on the initial Java data type. The exact same user profile can be stored using **one Hash**, **multiple String keys**, **one String holding JSON**, or **a RedisJSON document** if the server provides that capability. Each option affects per-field reads, updates, TTL management, concurrency handling, memory footprint, and network round trips.
 
-Giả sử hồ sơ có dữ liệu logic:
+Suppose the profile has this logical payload:
 
 ~~~json
 {
@@ -19,34 +19,34 @@ Giả sử hồ sơ có dữ liệu logic:
 }
 ~~~
 
-Ứng dụng có ba tình huống sử dụng: mỗi request hiển thị tên và quốc gia; khi mua hàng, tăng điểm tích lũy; khi mở trang cài đặt, đọc hoặc thay đổi cả `preferences`. Cấu trúc lưu trữ tốt cần tối ưu cho **tần suất và tính chất của các thao tác này**, không chỉ cho việc biến object thành byte.
+The application has three usage patterns: every request displays name and country; on purchase, loyalty points are incremented; when opening settings, the entire `preferences` block is read or updated. A good storage structure optimizes for the **frequency and nature of these operations**, not merely for serializing an object into bytes.
 
-Sau bài học thuộc chương **Hash**, bạn có thể:
+After this lesson in the **Hash** chapter, you will be able to:
 
-1. Mô tả sự khác biệt giữa Redis Hash, nhiều key String, JSON nằm trong String và RedisJSON.
-2. Chọn cấu trúc theo thao tác đọc/ghi, TTL, tính nguyên tử, kích thước dữ liệu và khả năng triển khai.
-3. Biết dùng `HSET`, `HGET`, `HMGET`, `HINCRBY`, `GET`, `MGET` và các lệnh JSON khi phù hợp.
-4. Giải thích các lỗi thường gặp: `WRONGTYPE`, mất TTL, cập nhật ghi đè, `CROSSSLOT` và big key.
-5. Xây dựng quy trình đo đạc, chuyển đổi schema và dùng Java client một cách nhất quán.
+1. Describe the differences between a Redis Hash, multiple String keys, JSON inside a String, and RedisJSON.
+2. Select a structure based on read/write patterns, TTL, atomicity, data size, and deployment capabilities.
+3. Use `HSET`, `HGET`, `HMGET`, `HINCRBY`, `GET`, `MGET`, and JSON commands where appropriate.
+4. Explain common failures: `WRONGTYPE`, lost TTL, overwrite races, `CROSSSLOT`, and big keys.
+5. Build a consistent measurement process, schema migration plan, and Java client usage.
 
-## 2. Bốn phương án cần phân biệt
+## 2. Four Options to Distinguish
 
-| Phương án | Hình thức lưu | Điểm mạnh chính | Chi phí / giới hạn chính |
+| Option | Storage form | Key strengths | Main costs / limits |
 |---|---|---|---|
-| **Một Redis Hash** | Một key; nhiều field → value | Đọc/cập nhật field riêng; số lệnh thấp; có `HINCRBY` | Chủ yếu là cấu trúc field–value phẳng; TTL thường gắn với cả key; Hash quá lớn có chi phí |
-| **Nhiều String key** | Một key cho mỗi thuộc tính | Từng thuộc tính có TTL, quy tắc truy cập hoặc vòng đời riêng | Nhiều key hơn, thêm metadata; phải phối hợp nhiều key khi cần nhất quán |
-| **Một String chứa JSON** | Một key; value là chuỗi JSON được mã hóa | Đơn giản, dễ di chuyển giữa dịch vụ; đọc cả object bằng `GET` | Cập nhật một field thường phải đọc–parse–ghi lại toàn bộ JSON |
-| **RedisJSON** | Một key có kiểu dữ liệu tài liệu JSON do module/chức năng hỗ trợ | Truy cập đường dẫn JSON, cập nhật một nhánh; mô hình lồng nhau | Cần RedisJSON khả dụng; có chi phí riêng về bộ nhớ, CPU và vận hành |
+| **One Redis Hash** | One key; multiple field → value pairs | Individual field read/update; fewer commands; `HINCRBY` | Primarily flat field–value structure; TTL usually key-wide; oversized Hashes carry costs |
+| **Multiple String keys** | One key per attribute | Independent TTL, access policy, or lifecycle per attribute | More keys and metadata; must coordinate multiple keys for consistency |
+| **One String containing JSON** | One key; value is encoded JSON text | Simple, portable across services; read whole object with `GET` | Updating one field usually requires read–parse–rewrite of full JSON |
+| **RedisJSON** | One key with JSON document data type provided by module/capability | JSONPath access, subtree updates; nested modeling | Requires RedisJSON availability; distinct memory, CPU, and operational cost |
 
-**Phân biệt quan trọng:** `SET profile '{"name":"Lan"}'` chỉ lưu một **Redis String chứa văn bản JSON**. Nó không tự tạo tài liệu RedisJSON, không cho phép `JSON.GET` trên key String đó và không tự cung cấp chỉ mục tìm kiếm theo trường.
+**Crucial distinction:** `SET profile '{"name":"Lan"}'` only stores a **Redis String containing JSON text**. It does not create a RedisJSON document, does not allow `JSON.GET` on that String key, and does not automatically provide field search indexes.
 
-RedisJSON cung cấp các lệnh như `JSON.SET`, `JSON.GET` và `JSON.NUMINCRBY` khi môi trường Redis có hỗ trợ. Trước khi chọn, xác minh phiên bản, gói triển khai, quyền sử dụng các lệnh và khả năng tương thích của client. Redis OSS chỉ với những lệnh cốt lõi không mặc định có RedisJSON.
+RedisJSON provides commands like `JSON.SET`, `JSON.GET`, and `JSON.NUMINCRBY` when supported by the Redis environment. Before choosing it, verify server version, deployment tier, command permissions, and client compatibility. Core Redis OSS commands alone do not include RedisJSON by default.
 
-## 3. Phương án A — Một Hash cho một thực thể
+## 3. Option A — One Hash per Entity
 
-### 3.1. Ví dụ cấu trúc và thao tác
+### 3.1. Structure and Operations Example
 
-Một Hash có các trường cấp một:
+A Hash with top-level fields:
 
 ~~~text
 Key: app:profile:{u42}:hash
@@ -58,9 +58,9 @@ Fields:
   preferences_json -> "{\"theme\":\"dark\",\"language\":\"vi\"}"
 ~~~
 
-Trong ví dụ này, `preferences_json` là **JSON dạng văn bản nằm trong một Hash field**, không phải object lồng nhau mà Redis tự hiểu. Các field của Hash chứa dữ liệu byte; ứng dụng chịu trách nhiệm diễn giải định dạng.
+In this example, `preferences_json` is **JSON text inside a Hash field**, not a nested object understood natively by Redis. Hash fields store byte data; the application is responsible for interpreting formats.
 
-Thực hành trên Redis dùng để học:
+Practice on a learning Redis instance:
 
 ~~~redis
 HSET app:lab:profile:{u42}:hash display_name "Lan" country_code "VN" loyalty_points 120 preferences_json "{\"theme\":\"dark\",\"language\":\"vi\"}"
@@ -71,27 +71,27 @@ HGET app:lab:profile:{u42}:hash loyalty_points
 HLEN app:lab:profile:{u42}:hash
 ~~~
 
-Kết quả chính: `HGET` trả giá trị của một field, `HMGET` trả giá trị các field theo thứ tự yêu cầu, `HINCRBY` tăng `loyalty_points` thành `130`, còn `HLEN` trả số lượng field.
+Key outcomes: `HGET` returns one field value, `HMGET` returns field values in requested order, `HINCRBY` increments `loyalty_points` to `130`, and `HLEN` returns the field count.
 
-Lệnh `HSET` có thể đặt **nhiều cặp field/value trong một lần gọi** và được Redis thực thi như một lệnh nguyên tử. Nếu ứng dụng thay `display_name` và `country_code` cùng một lần `HSET`, client khác không quan sát được trạng thái nằm giữa hai cập nhật trong chính lệnh đó.
+`HSET` can set **multiple field/value pairs in a single call** and is executed by Redis as one atomic command. If the application updates `display_name` and `country_code` in the same `HSET`, other clients cannot observe an intermediate state between those two updates within that command.
 
-### 3.2. Lợi thế khi chủ yếu đọc và sửa một vài trường
+### 3.2. Advantage When Mostly Reading and Editing a Subset of Fields
 
-Giả sử API gọi 10.000 lần/phút để hiển thị tên và quốc gia. Với Hash, có thể dùng một `HMGET`:
+Suppose an API is called 10,000 times/minute to display name and country. With a Hash, a single `HMGET` suffices:
 
 ~~~redis
 HMGET app:lab:profile:{u42}:hash display_name country_code
 ~~~
 
-Không cần tải `preferences_json` và các field khác chỉ để hiển thị hai chuỗi nhỏ. Một số phép cập nhật số nguyên có thể thực hiện nguyên tử bằng `HINCRBY`; nếu chỉ thay một field, `HSET` không phải ghi lại toàn bộ object JSON.
+There is no need to transfer `preferences_json` or other fields just to show two short strings. Integer increments can run atomically via `HINCRBY`; modifying a single field with `HSET` avoids rewriting the entire JSON object.
 
-Điều đó thường hữu ích với hồ sơ, feature flags theo thực thể, bộ đếm thuộc tính, thông tin cache phẳng hoặc trạng thái có nhiều field được đọc độc lập.
+This is typically advantageous for profiles, per-entity feature flags, attribute counters, flat cache records, or state with independently read fields.
 
-### 3.3. Hash không phải “object Java tự động”
+### 3.3. A Hash Is Not an "Automatic Java Object"
 
-Các field/value trong Hash về cơ bản là chuỗi byte. Redis không tự kiểm tra rằng `country_code` chỉ có hai ký tự hay `loyalty_points` luôn dương. `HINCRBY` sẽ báo lỗi nếu value hiện tại không phải số nguyên hợp lệ. Ứng dụng vẫn cần schema, validation, đơn vị đo, quy tắc codec và versioning.
+Fields and values in a Hash are fundamentally byte strings. Redis does not enforce that `country_code` is always two characters or `loyalty_points` is always positive. `HINCRBY` errors if the current value is not a valid integer. The application still owns schema, validation, units, codec rules, and versioning.
 
-Các thao tác đọc:
+Read operations:
 
 ~~~redis
 HEXISTS app:lab:profile:{u42}:hash display_name
@@ -100,22 +100,22 @@ HGETALL app:lab:profile:{u42}:hash
 HSTRLEN app:lab:profile:{u42}:hash display_name
 ~~~
 
-`HGET` trả nil/null khi field không tồn tại; một field chứa chuỗi rỗng vẫn là field **có tồn tại**. `HEXISTS` giúp phân biệt hai trường hợp. `HSTRLEN` đo byte của field value, không phải số ký tự Unicode.
+`HGET` returns nil/null when a field does not exist; a field containing an empty string still **exists**. `HEXISTS` distinguishes the two cases. `HSTRLEN` measures bytes of the field value, not Unicode character count.
 
-**Tránh `HGETALL` trên Hash cực lớn** chỉ để đọc một hai field. `HGETALL` có chi phí tăng theo số field và kích thước phản hồi. Khi cần duyệt một Hash lớn, cân nhắc `HSCAN` theo cursor, xử lý trùng lặp và hiểu rằng việc quét không tạo snapshot nhất quán.
+**Avoid `HGETALL` on huge Hashes** just to read one or two fields. `HGETALL` cost scales with field count and response size. When iterating a large Hash is necessary, consider cursor-based `HSCAN`, handle duplicates, and keep in mind that scanning does not yield a consistent snapshot.
 
-## 4. Phương án B — Nhiều key String cho từng thuộc tính
+## 4. Option B — Multiple String Keys per Attribute
 
-### 4.1. Ví dụ tách từng key
+### 4.1. Splitting Key Examples
 
 ~~~text
 app:profile:{u42}:display_name  -> "Lan"
 app:profile:{u42}:country_code  -> "VN"
 app:profile:{u42}:points        -> "120"
-app:profile:{u42}:prefs         -> JSON hoặc byte tùy quy ước
+app:profile:{u42}:prefs         -> JSON or bytes per convention
 ~~~
 
-Các lệnh thường dùng:
+Common commands:
 
 ~~~redis
 SET app:lab:profile:{u42}:display_name "Lan" EX 3600
@@ -127,32 +127,32 @@ TTL app:lab:profile:{u42}:display_name
 TTL app:lab:profile:{u42}:points
 ~~~
 
-Mỗi thuộc tính là một Redis key độc lập. Mô hình này phù hợp khi một số thuộc tính có **TTL riêng**, quyền truy cập riêng, tải ghi rất khác nhau hoặc cần sử dụng lệnh của kiểu dữ liệu khác. Ví dụ, token tạm có TTL rất ngắn trong khi phần cài đặt người dùng lưu lâu hơn.
+Each attribute is an independent Redis key. This model fits when some attributes have **separate TTLs**, distinct access rules, very different write rates, or require commands of different data types. For instance, a short-lived token has a brief TTL while user settings stay cached longer.
 
-Ưu điểm khác: nếu `points` phải là bộ đếm String, ứng dụng có thể dùng `INCRBY` mà không cần xử lý các field khác. Tuy nhiên, nếu thuộc tính đều được đọc cùng lúc và có cùng vòng đời, nhiều key có thể chỉ làm tăng số key, overhead bộ nhớ và việc quản lý.
+Another advantage: if `points` is a String counter, the application can call `INCRBY` without touching other fields. However, if attributes are always read together and share the same lifecycle, multiple keys may simply add key count, memory metadata overhead, and management complexity.
 
-### 4.2. MGET/MSET và ranh giới nguyên tử
+### 4.2. MGET/MSET and Atomicity Boundaries
 
-`MGET` cho phép đọc nhiều String key trong một round trip, và `MSET` ghi nhiều String key bằng một lệnh. Trong Redis standalone, các lệnh nhiều key đó được xử lý nguyên tử tại server trong phạm vi một lệnh.
+`MGET` reads multiple String keys in one round trip, and `MSET` writes multiple String keys in one command. In standalone Redis, such multi-key commands are executed atomically on the server within the scope of that single command.
 
-Điều cần lưu ý:
+Important caveats:
 
-- `MGET` chỉ thích hợp cho các key có giá trị kiểu String; key tồn tại với kiểu khác có thể trả nil cho vị trí tương ứng, nên cần theo dõi schema đúng.
-- `MSET` ghi đè giá trị của các key đích và có thể **xóa TTL đã gắn với các key bị ghi đè**. Đừng dùng `MSET` rồi mặc định TTL cũ được giữ.
-- Nhiều lệnh `SET` riêng biệt, kể cả được gửi qua pipeline, **không trở thành một thao tác nguyên tử** chỉ vì client gửi cùng đợt.
-- `MGET`/`MSET` không tự động đảm bảo tính nhất quán với database bên ngoài.
+- `MGET` is only suitable for String-typed keys; keys existing with other types can return nil at their positions, so track schemas carefully.
+- `MSET` overwrites target key values and can **clear TTLs attached to overwritten keys**. Do not run `MSET` assuming old TTLs are preserved.
+- Multiple separate `SET` commands, even when sent via a pipeline, **do not become one atomic operation** merely because the client sent them in one batch.
+- `MGET`/`MSET` do not automatically maintain consistency with an external database.
 
-Trong **Redis Cluster**, các lệnh multi-key thông thường như `MGET`/`MSET` yêu cầu các key được xử lý cùng một hash slot. Nếu cần thao tác nhiều thuộc tính của cùng user, quy ước `{u42}` trong tên key giúp chúng cùng slot. Đừng dùng một hash tag chung như `{profiles}` cho mọi user vì sẽ dồn tải lên một slot.
+In **Redis Cluster**, standard multi-key commands such as `MGET`/`MSET` require all involved keys to belong to the same hash slot. If operations span multiple attributes of the same user, embedding `{u42}` in the key names places them in the same slot. Never use one shared tag like `{profiles}` for all users, which would concentrate all load onto a single slot.
 
-### 4.3. Chi phí thiết kế cần cân nhắc
+### 4.3. Design Costs to Weigh
 
-Mỗi Redis key có metadata, thông tin expiration (nếu có), và overhead cấp phát. Nếu mỗi user có 20 thuộc tính, chuyển một Hash thành 20 key String tạo thêm rất nhiều entry trong keyspace khi số user lớn. Việc xóa toàn bộ một hồ sơ, gia hạn TTL đồng bộ hoặc thống kê số hồ sơ cũng phức tạp hơn.
+Every Redis key carries metadata, expiration info (if set), and allocator overhead. If every user has 20 attributes, turning one Hash into 20 String keys adds many extra keyspace entries at scale. Deleting an entire profile, renewing TTLs in lockstep, or counting profiles also gets harder.
 
-Tuy vậy, **nhiều String key không luôn chậm hơn Hash**. Nếu một thuộc tính riêng biệt có tần suất đọc rất cao và có cache policy riêng, key độc lập có thể phù hợp. Kết luận cần dựa trên số key, phân bố kích thước, thao tác thực tế và số liệu.
+That said, **multiple String keys are not always slower than a Hash**. If one particular attribute has extremely high read traffic and a distinct caching policy, a separate key can fit well. Decisions should rest on key count, size distribution, real operations, and measurements.
 
-## 5. Phương án C — Một Redis String chứa tài liệu JSON
+## 5. Option C — One Redis String Containing a JSON Document
 
-### 5.1. Ví dụ lưu object như một blob
+### 5.1. Storing the Object as a Blob Example
 
 ~~~redis
 SET app:lab:profile:{u42}:json "{\"userId\":\"u42\",\"displayName\":\"Lan\",\"countryCode\":\"VN\",\"loyaltyPoints\":120,\"preferences\":{\"theme\":\"dark\",\"language\":\"vi\"}}" EX 3600
@@ -161,13 +161,13 @@ TYPE app:lab:profile:{u42}:json
 STRLEN app:lab:profile:{u42}:json
 ~~~
 
-`TYPE` trả `string`, kể cả khi nội dung giống JSON hợp lệ. Redis core không kiểm tra schema JSON, không hiểu `preferences.theme` và không có lệnh `HGET` trên key đó.
+`TYPE` returns `string`, even when the content looks like valid JSON. Core Redis does not validate JSON schemas, understand `preferences.theme`, or support `HGET` on that key.
 
-Cách này có ưu điểm khi ứng dụng thường đọc/ghi **toàn bộ tài liệu**; có một key và một TTL, thao tác cache-aside đơn giản, dễ vận chuyển qua nhiều ngôn ngữ nhờ JSON UTF-8. Có thể dùng JSON trong String để cache kết quả API, cấu hình nhỏ hoặc snapshot.
+This approach excels when the application usually reads/writes **the entire document**; there is one key and one TTL, cache-aside logic is simple, and UTF-8 JSON is portable across languages. JSON in a String works well for caching HTTP API responses, small configurations, or snapshots.
 
-### 5.2. Cập nhật một trường: vấn đề đọc–sửa–ghi
+### 5.2. Updating One Field: The Read–Modify–Write Problem
 
-Giả sử hai request cùng đọc tài liệu tại revision 5. Request A đổi `displayName`, request B tăng `loyaltyPoints`. Cả hai cùng parse JSON, sửa object rồi gọi `SET`:
+Suppose two requests read the document at revision 5. Request A changes `displayName`, while Request B increments `loyaltyPoints`. Both parse the JSON, mutate the object, and call `SET`:
 
 ~~~mermaid
 sequenceDiagram
@@ -178,29 +178,29 @@ sequenceDiagram
     R-->>A: profile rev 5
     B->>R: GET JSON (revision 5)
     R-->>B: profile rev 5
-    A->>R: SET JSON (đổi displayName)
+    A->>R: SET JSON (change displayName)
     R-->>A: OK
-    B->>R: SET JSON (đổi loyaltyPoints)
+    B->>R: SET JSON (change loyaltyPoints)
     R-->>B: OK
-    Note over R: Có thể mất thay đổi displayName của A
+    Note over R: A's displayName change may be lost
 ~~~
 
-Đây là lost update. `SET` là nguyên tử **ở thời điểm ghi toàn bộ value**, nhưng chuỗi thao tác `GET → parse → mutate → SET` không nguyên tử.
+This is a lost update. `SET` is atomic **when writing the entire value**, but the sequence `GET → parse → mutate → SET` is not atomic.
 
-Các lựa chọn để xử lý:
+Options for handling this:
 
-- Nếu dữ liệu là cache tái dựng được, cập nhật nguồn sự thật và **xóa cache** để lần đọc sau tái tạo.
-- Nếu cần đọc–sửa–ghi có điều kiện, dùng `WATCH` + `MULTI`/`EXEC` hoặc cơ chế compare-and-set thích hợp để phát hiện key đã thay đổi rồi thử lại.
-- Nếu cập nhật một trường thường xuyên và cần tính nguyên tử tiện lợi, cân nhắc chuyển sang Hash với `HSET`/`HINCRBY` hoặc RedisJSON nếu tính năng sẵn có.
-- Nếu object rất lớn, tránh cứ thay đổi một thuộc tính mà phải tải, parse và gửi lại toàn bộ value.
+- If the data is a reconstructible cache, update the source of truth and **delete the cache** so the next read rebuilds it.
+- If conditional read–modify–write is required, use `WATCH` + `MULTI`/`EXEC` or an appropriate compare-and-set mechanism to detect concurrent changes and retry.
+- If single-field updates happen frequently and clean atomicity is needed, consider moving to a Hash with `HSET`/`HINCRBY` or RedisJSON where available.
+- If objects are large, avoid downloading, parsing, and re-uploading the entire value just to alter one attribute.
 
-Khi dùng `SET` để ghi JSON mới, cần lưu ý **TTL**: `SET` thông thường thay giá trị đồng thời bỏ expiration hiện có; có thể dùng `EX`/`PX` để đặt TTL mới hoặc `KEEPTTL` khi môi trường hỗ trợ và muốn giữ thời điểm hết hạn cũ.
+When using `SET` to write updated JSON, watch **TTL**: plain `SET` replaces the value and drops existing expiration; use `EX`/`PX` to set a new TTL or `KEEPTTL` when supported and you want to preserve the prior expiration time.
 
-## 6. Phương án D — Tài liệu RedisJSON
+## 6. Option D — RedisJSON Documents
 
-### 6.1. JSON thực sự là kiểu dữ liệu do RedisJSON cung cấp
+### 6.1. JSON as a Native Data Type Provided by RedisJSON
 
-**RedisJSON** cung cấp các lệnh để lưu, đọc và sửa tài liệu theo đường dẫn JSONPath. Ví dụ trong môi trường **đã có RedisJSON**:
+**RedisJSON** provides commands to store, read, and modify documents by JSONPath. Example in an environment **with RedisJSON enabled**:
 
 ~~~redis
 JSON.SET app:lab:profile:{u42}:doc $ '{"userId":"u42","displayName":"Lan","countryCode":"VN","loyaltyPoints":120,"preferences":{"theme":"dark","language":"vi"}}'
@@ -210,49 +210,49 @@ JSON.SET app:lab:profile:{u42}:doc $.preferences.theme '"light"'
 JSON.NUMINCRBY app:lab:profile:{u42}:doc $.loyaltyPoints 10
 ~~~
 
-Dấu `$` trong ví dụ là đường dẫn gốc theo cú pháp JSONPath của RedisJSON; `$.preferences.theme` định vị trường lồng nhau. Khi gán một JSON string, giá trị phải được biểu diễn như **chuỗi JSON hợp lệ** (ví dụ `'"light"'` bao gồm dấu nháy kép bên trong payload).
+`$` in the example is the root path in RedisJSON's JSONPath syntax; `$.preferences.theme` targets a nested field. When assigning a JSON string, the value must be formatted as a **valid JSON string** (e.g., `'"light"'` with inner double quotes in the payload).
 
-RedisJSON cho phép thao tác vào nhánh mà client không cần tự `GET` toàn bộ rồi `SET` toàn bộ như String JSON. Tuy nhiên, các lệnh này vẫn tiêu tốn CPU/bộ nhớ; việc sửa một mảng lớn hoặc truy vấn JSONPath phức tạp có thể đắt. Đặc tính phản hồi của `JSON.GET` có thể phụ thuộc cú pháp path và phiên bản.
+RedisJSON allows subtree operations without forcing the client to `GET` and `SET` the entire document like JSON-in-String. However, these commands still consume CPU and memory; modifying large arrays or running complex JSONPath queries can be costly. `JSON.GET` response formatting can also depend on path syntax and version.
 
-RedisJSON **không mặc định nghĩa là đã có chỉ mục tìm kiếm**. Muốn truy vấn tài liệu theo nhiều điều kiện, thường phải thiết kế thêm Redis Search / Query Engine và index phù hợp nếu nền tảng hỗ trợ; lưu JSON đơn thuần không tự tạo index.
+RedisJSON **does not automatically include search indexing**. To query documents by multiple conditions, you typically must configure Redis Search / Query Engine and appropriate indexes if your platform supports them; storing JSON alone does not create indexes.
 
-### 6.2. Khi nào RedisJSON đáng cân nhắc?
+### 6.2. When Is RedisJSON Worth Considering?
 
-RedisJSON phù hợp khi:
+RedisJSON fits when:
 
-- Dữ liệu có **cấu trúc lồng nhau**, mảng hoặc object mà ứng dụng thường sửa một nhánh.
-- Nhiều dịch vụ cần truy cập các đường dẫn cụ thể trong tài liệu.
-- Hệ sinh thái và Redis deployment hiện tại hỗ trợ chức năng JSON, client, backup/restore và quan sát phù hợp.
-- Chi phí bộ nhớ, độ trễ và complexity đã được đo với dữ liệu thật.
+- Data has **nested structures**, arrays, or objects where the application frequently edits a single branch.
+- Multiple services need to access specific paths inside the document.
+- Your ecosystem and Redis deployment support JSON features, client APIs, backup/restore, and observability properly.
+- Memory overhead, latency, and complexity have been measured against real data.
 
-RedisJSON có thể **không phải** lựa chọn tốt nếu payload rất đơn giản (vài cặp field/value), toàn bộ tài liệu luôn được đọc một lần, hoặc môi trường Redis cần dùng chỉ có lệnh core. Trong những trường hợp này Hash hoặc String JSON có thể dễ vận hành hơn.
+RedisJSON may **not** be a good fit if payloads are very simple (a few flat field/value pairs), the entire document is always read at once, or your target Redis deployment only supports core commands. In those cases, a Hash or JSON String can be simpler to operate.
 
-**Không giả định RedisJSON có cùng giới hạn tài nguyên hay biểu diễn bộ nhớ như Redis String**. Tài liệu có thể tồn tại dưới cấu trúc nội bộ, và hiệu năng phụ thuộc cấu trúc/phiên bản. Hãy kiểm thử `JSON.GET`/`JSON.SET` trên môi trường tương ứng trước khi chọn cho production.
+**Do not assume RedisJSON has the same resource limits or memory layout as a Redis String.** Documents may be stored in internal tree structures, with performance varying by structure and version. Benchmark `JSON.GET`/`JSON.SET` on your target environment before choosing it for production.
 
-## 7. So sánh theo mẫu truy cập thực tế
+## 7. Comparison by Real-World Access Patterns
 
-| Nhu cầu | Hash | Nhiều String | String JSON | RedisJSON |
+| Need | Hash | Multiple Strings | JSON String | RedisJSON |
 |---|---|---|---|---|
-| Đọc 1–3 field của một thực thể | `HGET`, `HMGET` rất thuận tiện | `GET`, `MGET` thuận tiện nhưng nhiều key | Thường phải `GET` toàn bộ và parse | `JSON.GET` theo path |
-| Đọc toàn bộ dữ liệu nhỏ | `HGETALL` nếu số field ít | `MGET` nếu cùng slot trong Cluster | `GET` một lần, parse JSON | `JSON.GET` toàn tài liệu |
-| Tăng một field số nguyên | `HINCRBY` | `INCRBY` trên key riêng | Đọc–sửa–ghi; cần kiểm soát concurrency | `JSON.NUMINCRBY` nếu JSON type/path phù hợp |
-| Sửa một thuộc tính đơn giản | `HSET` | `SET` | Thường cần ghi lại cả JSON | `JSON.SET` theo path |
-| Dữ liệu lồng nhau, mảng | Serialize phần lồng trong field | Tách key hoặc serialize | Tự nhiên cho JSON nhưng cần parse cả object | Hỗ trợ đường dẫn JSON |
-| TTL cho cả hồ sơ | `EXPIRE` trên key Hash | Đặt và đồng bộ TTL cho từng key | `SET EX`/`EXPIRE` trên một key | `EXPIRE` trên key JSON |
-| TTL từng thuộc tính | Phụ thuộc hỗ trợ hash-field TTL ở phiên bản Redis; cần xác minh | Mỗi key có TTL riêng | Không có TTL riêng cho trường bên trong chuỗi JSON | TTL key; TTL subpath không được mặc định hỗ trợ |
-| Bộ nhớ khi rất nhiều field nhỏ | Có thể tốt nhờ mã hóa nội bộ gọn | Nhiều key làm tăng metadata | Có chi phí tên field trong text JSON | Phụ thuộc cấu trúc tài liệu, cần đo |
-| Chạy trên Redis chỉ có core commands | Có | Có | Có | Cần hỗ trợ RedisJSON |
-| Mối lo chính | Big Hash, TTL chung, schema phẳng | Số key/TTL/đa key | Whole-document rewrite, lost update | Phụ thuộc module, CPU/RAM và JSONPath |
+| Read 1–3 fields of one entity | Very convenient with `HGET`, `HMGET` | Convenient with `GET`, `MGET` but more keys | Usually must `GET` all and parse | `JSON.GET` by path |
+| Read entire small record | `HGETALL` if few fields | `MGET` if same slot in Cluster | Single `GET`, parse JSON | `JSON.GET` whole document |
+| Increment an integer field | `HINCRBY` | `INCRBY` on separate key | Read–modify–write; needs concurrency control | `JSON.NUMINCRBY` if JSON type/path fits |
+| Edit a simple attribute | `HSET` | `SET` | Usually requires rewriting whole JSON | `JSON.SET` by path |
+| Nested data, arrays | Serialize nested part inside a field | Split keys or serialize | Natural for JSON but must parse whole object | Native JSON path support |
+| TTL for the whole profile | `EXPIRE` on Hash key | Set and sync TTL per key | `SET EX`/`EXPIRE` on one key | `EXPIRE` on JSON key |
+| Per-attribute TTL | Depends on hash-field TTL support in Redis version; verify | Each key has its own TTL | No per-field TTL inside a JSON string | Key TTL; subpath TTL not supported by default |
+| Memory with many small fields | Can be compact via packed internal encoding | Many keys increase metadata | Repeats field names in JSON text | Depends on document structure; measure |
+| Runs on core-command-only Redis | Yes | Yes | Yes | Requires RedisJSON support |
+| Primary concerns | Big Hash, shared TTL, flat schema | Key count/TTL/multi-key ops | Whole-document rewrite, lost updates | Module dependency, CPU/RAM, JSONPath cost |
 
-Bảng này là **hướng dẫn quyết định**, không phải bảng xếp hạng hiệu năng tuyệt đối. Ví dụ Hash có thể rất tiết kiệm bộ nhớ cho nhiều field nhỏ, nhưng một Hash chứa hàng triệu field vẫn là big key, khiến lệnh `HGETALL`, xóa hoặc duyệt toàn bộ có chi phí lớn.
+This table is a **decision guide**, not an absolute performance ranking. For instance, Hashes can be very memory-efficient for small fields, yet a Hash with millions of fields becomes a big key, making `HGETALL`, deletion, or full scans expensive.
 
-## 8. TTL: khác biệt có thể quyết định thiết kế
+## 8. TTL: Differences That Can Drive the Design
 
-TTL trả lời câu hỏi “**cái gì hết hạn cùng nhau?**”.
+TTL answers the question: "**what expires together?**"
 
-### 8.1. TTL cấp key
+### 8.1. Key-Level TTL
 
-Redis thông thường đặt TTL ở cấp **key**:
+Standard Redis applies TTL at the **key** level:
 
 ~~~redis
 HSET app:lab:session:{s42}:hash user_id u42 last_seen 1700000000
@@ -260,110 +260,110 @@ EXPIRE app:lab:session:{s42}:hash 1800
 TTL app:lab:session:{s42}:hash
 ~~~
 
-Nếu key Hash hết hạn, toàn bộ field của Hash biến mất. `HSET` trên Hash đã tồn tại **thường giữ TTL của chính key**; khi `HSET` tạo một Hash hoàn toàn mới, key đó chưa có TTL nếu không đặt thêm.
+When the Hash key expires, all fields of that Hash vanish. `HSET` on an existing Hash **generally preserves the key's TTL**; when `HSET` creates a brand-new Hash, that key has no TTL unless explicitly set.
 
-Đây là hai lệnh riêng, vì vậy thao tác `HSET` rồi `EXPIRE` có **khoảng trống** nếu client bị ngắt giữa chừng. Khi yêu cầu “khởi tạo và đặt TTL nguyên tử”, có thể dùng Lua script ngắn hoặc cơ chế transaction phù hợp. Không dựa vào việc pipeline hai lệnh là đủ để có atomicity.
+Because these are two separate commands, `HSET` followed by `EXPIRE` leaves a **gap** if the client disconnects in between. When "atomic create and set TTL" is required, use a short Lua script or an appropriate transaction mechanism. Do not rely on pipelining two commands as sufficient for atomicity.
 
-Với String JSON, có thể sử dụng một lệnh để ghi và đặt TTL:
+With a JSON String, one command can write and set TTL together:
 
 ~~~redis
 SET app:lab:session:{s42}:json '{"userId":"u42","active":true}' EX 1800
 ~~~
 
-Với nhiều String key, mỗi key có TTL riêng nên phải quyết định các mốc hết hạn có cần đồng bộ chính xác hay được phép khác nhau.
+With multiple String keys, each key has its own TTL, so you must decide whether expirations must stay strictly synchronized or may diverge.
 
-### 8.2. Hash field expiration trên một số phiên bản
+### 8.2. Hash Field Expiration in Newer Versions
 
-Từ **Redis 7.4**, Redis bổ sung cơ chế hết hạn từng field của Hash (nhóm lệnh `HEXPIRE`, `HPEXPIRE` và các lệnh liên quan, tùy phiên bản/triển khai). Nếu tính năng này có mặt và phù hợp, lựa chọn Hash không nhất thiết đồng nghĩa tất cả field luôn có chung TTL.
+Starting in **Redis 7.4**, Redis introduced per-field Hash expiration (`HEXPIRE`, `HPEXPIRE`, and related commands, depending on version/deployment). Where available and suitable, choosing a Hash no longer strictly forces all fields to share one TTL.
 
-Nhưng cần xác minh **phiên bản server, cách cập nhật field ảnh hưởng tới expiration, chính sách mã hóa, quyền lệnh và client support**. TTL của chính key Hash vẫn áp dụng cho cả Hash: khi key hết hạn, không field nào còn tồn tại dù TTL riêng của field từng dài hơn.
+Still, verify **server version, how field updates affect expiration, encoding policies, command ACLs, and client support**. The Hash key's own TTL still applies to the entire Hash: once the key expires, no fields remain even if a field's individual TTL was longer.
 
-Ví dụ với Redis hỗ trợ `HEXPIRE`:
+Example on Redis supporting `HEXPIRE`:
 
 ~~~redis
 HSET app:lab:profile:{u42}:hash verification_code "123456"
 HEXPIRE app:lab:profile:{u42}:hash 300 FIELDS 1 verification_code
 ~~~
 
-Ví dụ chỉ minh họa cú pháp cấu hình hạn field; không nên đặt mã xác thực thật ở ví dụ dùng chung và không giả định mọi server Redis đều nhận `HEXPIRE`.
+This example only illustrates field-expiry configuration syntax; never place real verification codes in shared examples, and do not assume every Redis server accepts `HEXPIRE`.
 
-### 8.3. Không kéo dài TTL ngoài chủ ý
+### 8.3. Avoid Extending or Dropping TTL Unintentionally
 
-Khi sửa một String bằng `SET`, expiration cũ thường bị xóa trừ khi có tùy chọn phù hợp. Khi cập nhật nhiều key qua `MSET`, không thể giả định TTL từng key vẫn nguyên. Khi đọc/cập nhật RedisJSON, kiểm tra hành vi expiration của các lệnh JSON trên phiên bản đang dùng.
+When modifying a String with `SET`, old expiration is usually cleared unless an explicit option is given. When updating multiple keys with `MSET`, do not assume individual key TTLs remain intact. When reading/updating RedisJSON, verify expiration behavior of JSON commands on your target version.
 
-Với cache hoặc session, xác định rõ **fixed expiration** hay **sliding expiration**. Một phần dữ liệu phiên sống lâu hơn chính phiên đăng nhập có thể gây lỗi nghiệp vụ hoặc bảo mật.
+For caches or sessions, explicitly choose **fixed expiration** vs. **sliding expiration**. Letting part of a session outlive the login session itself can cause business or security bugs.
 
-## 9. Atomicity: một lệnh an toàn tới đâu?
+## 9. Atomicity: How Far Does a Single Command Go?
 
-### 9.1. Những điều một lệnh Redis có thể đảm bảo
+### 9.1. What a Single Redis Command Guarantees
 
-Redis thực thi từng lệnh một cách nguyên tử đối với các lệnh khác trên cùng instance, ví dụ:
+Redis executes individual commands atomically relative to other commands on the same instance, for example:
 
-- Một lệnh `HSET key fieldA valueA fieldB valueB` cập nhật hai field mà client khác không chen lệnh vào giữa.
-- Một `HINCRBY` tăng field số nguyên mà không có khoảng đọc–ghi riêng tại client.
-- Một `SET key json EX 600` ghi value và TTL trong cùng lệnh.
-- Một `MSET` ghi nhiều String key trong phạm vi một lệnh ở nơi lệnh multi-key được cho phép.
-- Một `JSON.SET` thay giá trị tại path theo hành vi của RedisJSON trong một lệnh.
+- A single `HSET key fieldA valueA fieldB valueB` updates two fields without another client interleaving commands in between.
+- An `HINCRBY` increments an integer field without a client-side read–write gap.
+- A `SET key json EX 600` writes both value and TTL in one command.
+- An `MSET` writes multiple String keys within one command where multi-key commands are allowed.
+- A `JSON.SET` replaces a path value atomically within one command per RedisJSON behavior.
 
-Điều này **không bảo đảm** rằng nhiều lệnh liên tiếp từ ứng dụng Java sẽ tạo ra một transaction nghiệp vụ. Ví dụ, `HSET` rồi `EXPIRE` chưa đủ nguyên tử, và `HGET` rồi `HSET` vẫn có thể làm mất cập nhật nếu nhiều writer cạnh tranh.
+This **does not guarantee** that multiple consecutive commands from a Java application form a business transaction. For example, `HSET` then `EXPIRE` is not atomic, and `HGET` then `HSET` can still lose updates under concurrent writers.
 
-### 9.2. WATCH/MULTI/EXEC, Lua và cập nhật có điều kiện
+### 9.2. WATCH/MULTI/EXEC, Lua, and Conditional Updates
 
-Khi cần kiểm soát revision:
+When revision control is required:
 
-1. Đọc dữ liệu cùng version/revision.
-2. Đảm bảo writer khác chưa sửa key trong lúc chuẩn bị cập nhật.
-3. Ghi phiên bản mới hoặc retry khi phát hiện conflict.
+1. Read the data along with its version/revision.
+2. Ensure no other writer modified the key while preparing the update.
+3. Write the new version or retry upon detecting a conflict.
 
-Có thể dùng `WATCH` + `MULTI`/`EXEC` cho optimistic concurrency, hoặc một Lua script ngắn để kiểm tra điều kiện và cập nhật cùng lúc. Các thao tác đa key trong Redis Cluster phải tôn trọng hash slot; script cũng phải khai báo key đúng qua `KEYS`. Nếu cần transaction với hệ thống bên ngoài Redis, phải thiết kế ranh giới nhất quán riêng.
+You can use `WATCH` + `MULTI`/`EXEC` for optimistic concurrency, or a short Lua script to check conditions and update together. Multi-key operations in Redis Cluster must respect hash slots; scripts must also declare keys properly via `KEYS`. If transactions must span systems outside Redis, design explicit cross-system consistency boundaries.
 
-### 9.3. Idempotency và retry
+### 9.3. Idempotency and Retries
 
-Khi client Java timeout, không thể luôn biết lệnh đã được Redis xử lý hay chưa. Retry `HINCRBY` hoặc `INCRBY` có thể tăng **hai lần**; đây là vấn đề idempotency, không phải khác biệt giữa Hash và String.
+When a Java client times out, you cannot always tell whether Redis processed the command. Retrying `HINCRBY` or `INCRBY` can increment **twice**; this is an idempotency problem, not a difference between Hash and String.
 
-Với thao tác cần áp dụng đúng một lần, cần event ID/idempotency key và điều kiện kiểm tra–ghi nguyên tử. Nếu dữ liệu là cache và có thể tái tạo từ nguồn chính, cách tốt hơn đôi khi là invalidation rồi refresh.
+For operations that must apply exactly once, use event IDs/idempotency keys and atomic check-and-write logic. If the data is a cache reconstructible from a primary store, invalidating and refreshing is sometimes cleaner.
 
-## 10. Redis Cluster, namespace và bố trí key
+## 10. Redis Cluster, Namespaces, and Key Layout
 
-### 10.1. Đặt tên để cùng entity có thể được thao tác cùng slot
+### 10.1. Naming Keys So One Entity Can Share a Slot
 
-So sánh:
+Compare:
 
 ~~~text
-Một Hash:
+One Hash:
   app:profile:{u42}:hash
 
-Nhiều String:
+Multiple Strings:
   app:profile:{u42}:display_name
   app:profile:{u42}:country_code
   app:profile:{u42}:points
 
-String JSON:
+JSON String:
   app:profile:{u42}:json
 
 RedisJSON:
   app:profile:{u42}:doc
 ~~~
 
-Phần `{u42}` là **hash tag**. Trong Redis Cluster, các key có cùng nội dung bên trong ngoặc nhọn đầu tiên hợp lệ có thể được ánh xạ vào cùng hash slot. Nhờ đó, khi cần `MGET`/`MSET` hoặc transaction/script nhiều key của **cùng user**, chúng có thể đáp ứng điều kiện cùng slot.
+The `{u42}` segment is a **hash tag**. In Redis Cluster, keys sharing the same substring inside the first valid curly braces map to the same hash slot. Thus, when `MGET`/`MSET` or multi-key transactions/scripts operate across attributes of **the same user**, they satisfy the same-slot rule.
 
-**Không đưa mọi user về một tag `{profile}`**; điều này có thể dồn toàn bộ hồ sơ lên một hash slot. Dùng tag theo thực thể mà nghiệp vụ cần xử lý cùng nhau.
+**Do not put all users under a single `{profile}` tag**; that would funnel all profiles onto one hash slot. Scope hash tags to the entity unit that business operations process together.
 
-### 10.2. Khi chỉ cần một Hash hoặc một tài liệu
+### 10.2. When One Hash or Document Key Suffices
 
-Một Hash hoặc tài liệu JSON chỉ sử dụng **một Redis key** cho toàn thực thể. Các thao tác một key không gặp vấn đề `CROSSSLOT` giữa nhiều thuộc tính. Tuy nhiên, việc gom quá nhiều dữ liệu nóng vào một key có thể gây mất cân bằng tải: trong Redis Cluster, một key không tự tách ra nhiều shard để xử lý song song.
+One Hash or JSON document uses **a single Redis key** for the entire entity. Single-key operations never hit `CROSSSLOT` errors across attributes. However, packing too much hot data under one key can cause load imbalance: in Redis Cluster, a single key is not automatically split across multiple shards for parallel processing.
 
-Nếu một user hoặc tenant cực lớn có hàng triệu field và lưu lượng truy cập dồn lên một key, cần xem lại cách chia dữ liệu theo nhóm, theo cửa sổ thời gian hoặc theo thực thể con.
+If one massive user or tenant accumulates millions of fields and heavy traffic on a single key, reconsider partitioning by subgroup, time window, or sub-entity.
 
-## 11. Bộ nhớ, kích thước và hiệu năng thực tế
+## 11. Memory, Size, and Practical Performance
 
-### 11.1. Chênh lệch bộ nhớ không chỉ là kích thước payload
+### 11.1. Memory Differences Are Not Just Payload Size
 
-Redis Hash nhỏ với field/value ngắn có thể dùng biểu diễn nội bộ gọn, trong khi nhiều String key có thêm metadata cho mỗi key. Tuy nhiên, khi Hash vượt ngưỡng hoặc dữ liệu thay đổi hình dạng, cách biểu diễn nội bộ có thể khác. RedisJSON cũng có overhead để quản lý cây tài liệu, còn JSON văn bản lặp lại tên field trong payload.
+Small Redis Hashes with short fields and values can use a compact internal encoding, whereas multiple String keys incur per-key metadata. However, once a Hash crosses thresholds or data shapes change, internal representation changes too. RedisJSON also carries tree-management overhead, while JSON text repeats field names in the payload.
 
-Không thể khẳng định một quy tắc như “Hash luôn tiết kiệm 50% RAM”. Đo trong **đúng phiên bản Redis và phân bố dữ liệu** mà hệ thống dùng.
+You cannot state a blanket rule like "Hashes always save 50% RAM." Measure on **the exact Redis version and data distribution** your system uses.
 
-Ví dụ lệnh quan sát có kiểm soát:
+Controlled inspection commands:
 
 ~~~redis
 MEMORY USAGE app:lab:profile:{u42}:hash
@@ -374,36 +374,36 @@ STRLEN app:lab:profile:{u42}:json
 INFO memory
 ~~~
 
-`MEMORY USAGE` đo ước lượng bộ nhớ Redis cấp phát cho một key/value, có thể gồm overhead; `STRLEN`/`HSTRLEN` đo độ dài **byte của nội dung String/field**. Chúng không phải đại lượng tương đương. Khi đo RedisJSON, dùng công cụ và khả năng quan sát phù hợp với môi trường có hỗ trợ JSON.
+`MEMORY USAGE` estimates memory allocated by Redis for a key/value, including overhead; `STRLEN`/`HSTRLEN` measures **byte length of the String/field content**. They are not equivalent metrics. When measuring RedisJSON, use observability tools suited to your JSON-enabled environment.
 
-### 11.2. Big key và phản hồi lớn
+### 11.2. Big Keys and Large Responses
 
-- Với Hash lớn, `HGETALL` có thể trả quá nhiều field. Dùng `HMGET` cho các field đã biết, hoặc `HSCAN` khi thực sự cần duyệt.
-- Với nhiều String key, `MGET` danh sách rất dài có thể tạo response lớn; tách lô nếu cần.
-- Với String JSON, `GET` phải chuyển toàn bộ blob qua mạng dù client chỉ quan tâm một trường.
-- Với RedisJSON, query path và kích thước mảng/tài liệu vẫn tiêu tốn bộ nhớ và CPU; `JSON.GET key $` trên một tài liệu lớn có thể có phản hồi lớn.
+- With large Hashes, `HGETALL` can return too many fields. Use `HMGET` for known fields, or `HSCAN` when traversal is truly needed.
+- With many String keys, `MGET` over a huge list can produce oversized replies; batch if needed.
+- With JSON Strings, `GET` transfers the entire blob over the network even if the client only cares about one field.
+- With RedisJSON, path queries and document/array sizes still consume memory and CPU; `JSON.GET key $` on a large document produces a large response.
 
-Mục tiêu tối ưu không chỉ là **ít byte lưu nhất**, mà còn là tổng chi phí đọc, ghi, network, CPU, bộ nhớ của client, latency p95/p99, replication và persistence.
+Optimization is not merely about **fewest stored bytes**, but total cost across reads, writes, network, CPU, client memory, p95/p99 latency, replication, and persistence.
 
-### 11.3. Thiết kế thử nghiệm so sánh có ý nghĩa
+### 11.3. Designing a Meaningful Benchmark
 
-Để quyết định trên dữ liệu thật, thử cùng số lượng thực thể và cùng tập trường trong môi trường tương đương:
+To decide on real data, test with the same entity count and field set in an equivalent environment:
 
-| Chỉ số | Cách đánh giá |
+| Metric | How to evaluate |
 |---|---|
-| Tổng RAM | `INFO memory` trước/sau khi nạp cùng tập dữ liệu; đối chiếu `MEMORY USAGE` mẫu |
-| Đọc field | Latency và bytes trả về cho `HMGET`, `MGET`, `GET` JSON, `JSON.GET` path |
-| Đọc toàn tài liệu | Latency và kích thước phản hồi khi lấy đủ object |
-| Cập nhật field | Throughput và p95/p99 khi sửa một thuộc tính có contention |
-| TTL/eviction | Số key hết hạn, cache miss, tài nguyên giải phóng, hành vi khi thiếu RAM |
-| Tính nhất quán | Lost update, sai revision, retry trùng, xung đột khi rolling deploy |
-| Vận hành | Khả năng backup/restore, client support, xử lý schema lỗi, quyền lệnh |
+| Total RAM | `INFO memory` before/after loading the same dataset; cross-check sample `MEMORY USAGE` |
+| Field reads | Latency and bytes returned for `HMGET`, `MGET`, JSON `GET`, `JSON.GET` path |
+| Whole-document reads | Latency and reply size when loading the full object |
+| Field updates | Throughput and p95/p99 when updating one attribute under contention |
+| TTL/eviction | Expired key counts, cache misses, reclaimed memory, low-RAM behavior |
+| Consistency | Lost updates, stale revisions, duplicate retries, rolling-deploy conflicts |
+| Operations | Backup/restore behavior, client support, malformed schema handling, command ACLs |
 
-Không đo chỉ một lệnh trên vài key rồi kết luận cho production. Hãy dùng dữ liệu có phân bố kích thước tương tự, tỷ lệ read/write thực tế và theo dõi tài nguyên server lẫn client.
+Do not benchmark a single command on a handful of keys and extrapolate to production. Use realistic size distributions, actual read/write ratios, and monitor both server and client resources.
 
-## 12. Ví dụ Java với Jedis: đọc và sửa Hash, String JSON
+## 12. Java Example with Jedis: Reading and Updating Hash and JSON String
 
-Đoạn sau minh họa Java cùng Redis core; giả sử đã thêm dependency Jedis tương thích, có Redis dành cho học tập ở `127.0.0.1:6379` và không yêu cầu xác thực. Với môi trường thực tế, sử dụng pool, timeout, ACL/TLS và codec theo cấu hình ứng dụng.
+The snippet below illustrates Java with core Redis; it assumes a compatible Jedis dependency and a learning Redis instance at `127.0.0.1:6379` with no authentication. In production, use pooling, timeouts, ACL/TLS, and codecs per application configuration.
 
 ~~~java
 import java.util.List;
@@ -417,7 +417,7 @@ public class ProfileStorageExamples {
         String jsonKey = "app:lab:profile:{u42}:json";
 
         try (Jedis jedis = new Jedis("127.0.0.1", 6379)) {
-            // A: Hash phẳng, thao tác theo từng field.
+            // A: Flat Hash, operating per field.
             jedis.hset(hashKey, Map.of(
                 "display_name", "Lan",
                 "country_code", "VN",
@@ -430,7 +430,7 @@ public class ProfileStorageExamples {
             long newPoints = jedis.hincrBy(hashKey, "loyalty_points", 10);
             System.out.println(smallView + ", points=" + newPoints);
 
-            // C: JSON chỉ là một Redis String; Jedis không tự parse object.
+            // C: JSON is just a Redis String; Jedis does not auto-parse objects.
             String json = "{\"userId\":\"u42\",\"displayName\":\"Lan\","
                 + "\"countryCode\":\"VN\",\"loyaltyPoints\":120}";
             jedis.set(jsonKey, json, SetParams.setParams().ex(600));
@@ -438,64 +438,64 @@ public class ProfileStorageExamples {
             String storedJson = jedis.get(jsonKey);
             System.out.println(storedJson);
 
-            // Xóa đúng các key lab, không xóa key production.
+            // Delete only lab keys, never production keys.
             jedis.del(hashKey, jsonKey);
         }
     }
 }
 ~~~
 
-**Điểm cần nhìn ra:**
+**Key takeaways:**
 
-- Hash cho phép `hmget` hai field và `hincrBy` điểm nguyên tử.
-- JSON String được ghi và đặt TTL trong **một** lệnh `SET EX`.
-- Nếu phải sửa `loyaltyPoints` ở `storedJson`, cần parser JSON, thao tác chuyển đổi rồi ghi JSON mới; phải xử lý concurrent update, schema và TTL.
-- Nếu Redis là Cluster, kết nối Jedis standalone ở đây không thay cho Redis Cluster client. Nếu RedisJSON chưa được cài, các lệnh `JSON.*` không chạy được chỉ vì có Jedis.
+- Hash allows `hmget` for two fields and atomic `hincrBy` for points.
+- JSON String is written with TTL in **one** `SET EX` command.
+- Modifying `loyaltyPoints` in `storedJson` requires a JSON parser, object transformation, and writing back the whole JSON while handling concurrent updates, schema, and TTL.
+- In Redis Cluster, the standalone Jedis connection shown here does not replace a Redis Cluster client. If RedisJSON is not installed on the server, `JSON.*` commands will not run merely because Jedis is used.
 
-Không lưu thẳng một object Java bằng Java native serialization mặc định rồi coi đó là JSON. Cần serializer có hợp đồng schema/encoding rõ ràng. Với dữ liệu do nhiều hệ thống cùng xử lý, UTF-8 và versioning giúp giảm lỗi tương thích.
+Never serialize a Java object using default Java native serialization and treat it as JSON. Use a serializer with an explicit schema/encoding contract. When data is shared across multiple systems, UTF-8 and versioning reduce compatibility issues.
 
-## 13. Tình huống lựa chọn theo nghiệp vụ
+## 13. Business Scenario Selection
 
-### 13.1. Hồ sơ người dùng có 15 field phẳng
+### 13.1. User Profile with 15 Flat Fields
 
-Yêu cầu: đa số request chỉ đọc tên, avatar URL và ngôn ngữ; một vài field được cập nhật riêng, tất cả có TTL chung. **Hash** là ứng viên tốt: `HMGET` lấy đúng field, `HSET` sửa field, ít key cho mỗi hồ sơ. Cần theo dõi tổng kích thước Hash và thời điểm hết hạn.
+Requirement: most requests read only name, avatar URL, and language; a few fields update independently, and all share one TTL. **Hash** is a strong candidate: `HMGET` reads exact fields, `HSET` edits fields, fewer keys per profile. Monitor total Hash size and expiration timing.
 
-### 13.2. Feature flags có TTL không giống nhau
+### 13.2. Feature Flags with Different TTLs
 
-Yêu cầu: mỗi flag có tuổi thọ, nguồn cập nhật và số lần đọc khác nhau; flag A cần hết hạn sau 30 giây, flag B sau một ngày. **Nhiều String key** có thể dễ quản lý nếu mỗi flag là một đơn vị độc lập. Hash có field-level expiration trong một số Redis mới hơn cũng đáng khảo sát nếu hạ tầng hỗ trợ; nhưng phải so sánh complexity và hành vi update.
+Requirement: each flag has its own lifetime, update source, and read frequency; flag A expires in 30 seconds, flag B in one day. **Multiple String keys** can be easier to manage when each flag is independent. Hash with field-level expiration in newer Redis versions is also worth evaluating if infrastructure supports it, weighing complexity and update behavior.
 
-### 13.3. Cache kết quả một HTTP API
+### 13.3. HTTP API Response Cache
 
-Yêu cầu: phần lớn request lấy toàn bộ payload JSON 3 KiB, ít sửa từng field, có thể tái dựng từ database. **String JSON** với `SET EX` là phương án đơn giản. Có thể dùng version trong key khi schema thay đổi. Invalidating key khi dữ liệu nguồn cập nhật thường dễ hơn cố đồng bộ nhiều field cache.
+Requirement: most requests fetch the entire 3 KiB JSON payload, rarely edit individual fields, and can rebuild from the database. **JSON String** with `SET EX` is simple. Version tags can be embedded in the key when schemas change. Invalidating the key when source data updates is often easier than synchronizing multiple cached fields.
 
-### 13.4. Cấu hình lồng nhau thường đổi một nhánh
+### 13.4. Nested Configuration Frequently Editing One Branch
 
-Yêu cầu: tài liệu JSON có nhiều object và array; API hay đổi `preferences.notification.channels` nhưng ít cần lấy toàn bộ. Nếu môi trường đã có RedisJSON, thử `JSON.SET` theo path và đo latency/bộ nhớ. Nếu không, cân nhắc tách những nhánh truy cập nóng thành Hash/keys, hoặc giữ JSON String và cập nhật theo revision.
+Requirement: a JSON document has nested objects and arrays; an API often edits `preferences.notification.channels` while rarely needing the full document. If the environment provides RedisJSON, test `JSON.SET` by path and measure latency/memory. Otherwise, consider splitting hot branches into Hashes/keys, or keeping a JSON String with revision-based updates.
 
-### 13.5. Điểm thưởng và dữ liệu tài chính
+### 13.5. Loyalty Points and Financial Data
 
-Điểm thưởng nguyên có thể dùng `HINCRBY` trong Hash hoặc `INCRBY` trên một String, tùy TTL và pattern truy cập. Với tiền, dùng **đơn vị nguyên nhỏ nhất** hoặc kho giao dịch có số thập phân chính xác; chọn Hash/JSON không tự giải quyết yêu cầu số học và kiểm toán.
+Integer loyalty points can use `HINCRBY` in a Hash or `INCRBY` on a String, depending on TTL and access patterns. For currency, use the **smallest integer unit** or a transactional store with exact decimal precision; choosing Hash vs. JSON alone does not satisfy arithmetic and auditing requirements.
 
-### 13.6. Giỏ hàng chứa nhiều sản phẩm thay đổi liên tục
+### 13.6. Shopping Cart with Rapidly Changing Items
 
-Hash với `productId → quantity` có thể thích hợp để tăng/giảm lượng sản phẩm, nếu giá và thuộc tính khác được quản lý riêng. Nếu giỏ hàng có object sâu, tùy truy vấn mà có thể dùng JSON String hoặc RedisJSON. Cần quy tắc TTL cả giỏ và thao tác xóa đồng thời với cập nhật nguồn đơn hàng.
+A Hash mapping `productId → quantity` fits well for incrementing/decrementing item quantities when prices and other attributes are managed separately. If cart items contain deep nested objects, JSON String or RedisJSON may suit depending on queries. Define cart-wide TTL rules and coordinate deletion when orders are finalized.
 
-## 14. Quy trình chọn mô hình dữ liệu
+## 14. Data Model Selection Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu: một thực thể có nhiều thuộc tính"] --> B{"Thường đọc/ghi toàn bộ object?"}
-    B -- "Có" --> C{"Cần sửa nhánh JSON thường xuyên?"}
-    C -- "Không" --> D["String chứa JSON + TTL/schema"]
-    C -- "Có" --> E{"RedisJSON khả dụng và chi phí phù hợp?"}
-    E -- "Có" --> F["RedisJSON; kiểm tra path/đồng thời"]
-    E -- "Không" --> G["Xem lại cấu trúc hoặc String JSON + CAS"]
-    B -- "Không" --> H{"Các field phẳng và có vòng đời gần giống nhau?"}
-    H -- "Có" --> I["Hash + HGET/HMGET/HSET/HINCRBY"]
-    H -- "Không" --> J{"Thuộc tính cần TTL/quyền/loại riêng?"}
-    J -- "Có" --> K["Nhiều String key hoặc mô hình hỗn hợp"]
-    J -- "Không" --> L["Thử Hash/RedisJSON với workload thực"]
-    D --> M["Đo RAM, p95/p99, concurrency, TTL, failure"]
+    A["Start: an entity with multiple attributes"] --> B{"Usually read/write the whole object?"}
+    B -- "Yes" --> C{"Need frequent edits to JSON subpaths?"}
+    C -- "No" --> D["String holding JSON + TTL/schema"]
+    C -- "Yes" --> E{"RedisJSON available & cost fits?"}
+    E -- "Yes" --> F["RedisJSON; check paths/concurrency"]
+    E -- "No" --> G["Revisit structure or JSON String + CAS"]
+    B -- "No" --> H{"Flat fields with similar lifecycles?"}
+    H -- "Yes" --> I["Hash + HGET/HMGET/HSET/HINCRBY"]
+    H -- "No" --> J{"Attributes need separate TTL/ACL/type?"}
+    J -- "Yes" --> K["Multiple String keys or hybrid model"]
+    J -- "No" --> L["Benchmark Hash/RedisJSON with real workload"]
+    D --> M["Measure RAM, p95/p99, concurrency, TTL, failure"]
     F --> M
     G --> M
     I --> M
@@ -503,45 +503,45 @@ flowchart TD
     L --> M
 ~~~
 
-Quy trình không bắt buộc chọn **một loại duy nhất cho toàn bộ domain**. Ví dụ hồ sơ có Hash cho field phẳng, String key riêng cho token ngắn hạn, Redis Stream cho sự kiện thay đổi và database làm nguồn dữ liệu chính. Ranh giới chọn dựa trên cách các phần dữ liệu được đọc/ghi cùng nhau.
+The workflow does not force **one type across the entire domain**. For instance, a profile might use a Hash for flat attributes, separate String keys for short-lived tokens, a Redis Stream for change events, and a primary database as the source of truth. Boundaries depend on which pieces of data are read and written together.
 
-## 15. Chuyển đổi schema và khả năng tương thích
+## 15. Schema Evolution and Compatibility
 
-Khi đã dùng String JSON v1 nhưng muốn chuyển sang Hash v2, **không đổi kiểu của một key đang được reader cũ truy cập**. Nếu reader cũ dùng `GET` trên key mà writer mới chuyển thành Hash, sẽ có lỗi `WRONGTYPE`.
+When migrating from v1 JSON String to v2 Hash, **do not change the type of a key currently accessed by legacy readers**. If a legacy reader calls `GET` on a key that a new writer switched to a Hash, `WRONGTYPE` errors will occur.
 
-Một hướng triển khai an toàn:
+A safe rollout approach:
 
-1. Định nghĩa key v1 (`app:profile:{u42}:json:v1`) và key v2 (`app:profile:{u42}:hash:v2`) riêng biệt, kèm hợp đồng field và codec.
-2. Deploy reader mới có thể đọc v2, fallback v1 hoặc tái dựng từ nguồn dữ liệu chính.
-3. Thống nhất nguồn ghi có thẩm quyền; nếu dùng dual-write, phải xử lý revision, retry và lỗi ghi một phía.
-4. Backfill theo đợt bằng `SCAN` (không dùng `KEYS *` trên keyspace lớn), tạo v2 idempotent, bảo toàn TTL và không ghi đè bản revision mới hơn.
-5. Đo tỉ lệ fallback, key v2 thiếu field, độ trễ, RAM, eviction và tình trạng writer cũ trước khi chuyển đọc hoàn toàn.
-6. Chỉ xóa v1 sau khi không còn client cũ phụ thuộc, qua thời hạn rollback và đã xác nhận xử lý xóa/invalidation đúng.
+1. Define separate v1 keys (`app:profile:{u42}:json:v1`) and v2 keys (`app:profile:{u42}:hash:v2`), along with field and codec contracts.
+2. Deploy new readers capable of reading v2, falling back to v1 or rebuilding from the primary database.
+3. Establish an authoritative write path; if dual-writing, handle revisions, retries, and single-side write failures.
+4. Backfill in batches using `SCAN` (never `KEYS *` on large keyspaces), writing v2 idempotently while preserving TTL and avoiding overwriting newer revisions.
+5. Monitor fallback rates, v2 missing-field cases, latency, RAM, evictions, and legacy writer activity before cutting reads over completely.
+6. Delete v1 only after no legacy clients depend on it, after the rollback window passes, and after verifying deletion/invalidation logic.
 
-**Lưu ý với TTL:** khi chuyển String JSON có TTL sang Hash mới, `HSET` không tự sao chép TTL. Dùng `PTTL` để lấy thời gian còn lại rồi áp dụng có kiểm soát cho v2, hoặc tái tạo từ nguồn sự thật theo chính sách cache. Không để cache v2 sống lâu hơn dữ liệu nhạy cảm hay phiên đăng nhập.
+**Note on TTL:** when migrating a JSON String with a TTL to a new Hash, `HSET` does not copy the TTL automatically. Use `PTTL` to fetch remaining lifetime and apply it carefully to v2, or rebuild from the source of truth per cache policy. Never allow v2 cached entries to outlive sensitive data or login sessions.
 
-## 16. Những lỗi thường gặp và cách chẩn đoán
+## 16. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to inspect |
 |---|---|---|
-| `WRONGTYPE Operation against a key holding the wrong kind of value` | Đọc `GET` trên Hash hoặc `HGET` trên String | `TYPE key`, xác minh schema/version |
-| `HGET` trả nil | Field không tồn tại hoặc key hết hạn | `HEXISTS`, `EXISTS`, `TTL`; không nhầm với chuỗi rỗng |
-| `GET` JSON trả dữ liệu cũ sau khi cập nhật | Lost update từ GET–SET hoặc cache invalidation sai | Kiểm tra revision, nguồn ghi, thời điểm ghi và retry |
-| `MGET` trả nil ở một vị trí | Key thiếu hoặc sai Redis type | `TYPE` của key, đối chiếu tên key và TTL |
-| `CROSSSLOT` trong Cluster | Các key của lệnh multi-key không cùng slot | Kiểm tra hash tag và `CLUSTER KEYSLOT` |
-| Key sống quá lâu | `HSET` tạo Hash mới không có TTL; TTL mất sau `SET`/`MSET` | `TTL`/`PTTL`, quy tắc đặt expiration |
-| Redis dùng RAM cao sau khi tách field | Số lượng String key và metadata tăng mạnh | `DBSIZE`, `INFO memory`, `MEMORY USAGE` |
-| Lệnh `HGETALL` làm p99 tăng | Hash rất lớn; response nhiều field | `HLEN`, đo kích thước, dùng `HMGET`/`HSCAN` |
-| `JSON.GET` trả unknown command | Không có RedisJSON hoặc không đủ quyền/module | Kiểm tra deployment, tính năng và quyền lệnh |
-| Counter tăng hai lần | Retry lệnh `INCRBY`/`HINCRBY` sau timeout | Event ID, idempotency và log thao tác |
+| `WRONGTYPE Operation against a key holding the wrong kind of value` | Calling `GET` on a Hash or `HGET` on a String | `TYPE key`, verify schema/version |
+| `HGET` returns nil | Field absent or key expired | `HEXISTS`, `EXISTS`, `TTL`; do not confuse with empty string |
+| `GET` JSON returns stale data after update | Lost update from GET–SET or buggy cache invalidation | Check revision, write source, write timestamp, retries |
+| `MGET` returns nil at one slot | Key missing or wrong Redis type | `TYPE` of key, verify key name and TTL |
+| `CROSSSLOT` in Cluster | Keys in multi-key command are in different slots | Check hash tags and `CLUSTER KEYSLOT` |
+| Keys live too long | New Hash created by `HSET` without TTL; TTL dropped by `SET`/`MSET` | `TTL`/`PTTL`, expiration rules |
+| High Redis RAM after splitting fields | Sharp increase in String keys and metadata | `DBSIZE`, `INFO memory`, `MEMORY USAGE` |
+| `HGETALL` spikes p99 latency | Huge Hash; large multi-field response | `HLEN`, measure size, switch to `HMGET`/`HSCAN` |
+| `JSON.GET` returns unknown command | RedisJSON not installed or missing module/ACL | Check deployment, capabilities, command ACLs |
+| Counter increments twice | Retrying `INCRBY`/`HINCRBY` after timeout | Event IDs, idempotency, operation logs |
 
-Trong quá trình điều tra, ưu tiên dùng key thử nghiệm và lệnh đọc có phạm vi nhỏ. `KEYS *`, `HGETALL` trên big key hoặc `MONITOR` liên tục có thể làm tăng tải hệ thống đang phục vụ người dùng.
+During investigations, prefer test keys and narrow read commands. `KEYS *`, `HGETALL` on big keys, or continuous `MONITOR` can add heavy load to production traffic.
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Cùng dữ liệu, ba cách lưu
+### Exercise 1 — Same Data, Three Storage Models
 
-Trên Redis học tập, tạo:
+On a learning Redis instance, create:
 
 ~~~redis
 HSET app:lab:exercise:{u7}:hash name "Mai" city "Da Nang" points 10
@@ -551,9 +551,9 @@ SET app:lab:exercise:{u7}:points 10 EX 300
 SET app:lab:exercise:{u7}:json '{"name":"Mai","city":"Da Nang","points":10}' EX 300
 ~~~
 
-Thực hiện `HGET`, `HMGET`, `MGET` và `GET` để trả về chỉ `name` hoặc toàn bộ object. So sánh số key, số lệnh, dạng phản hồi và cách xử lý TTL. Sau đó thử tăng điểm bằng `HINCRBY` và `INCRBY`, giải thích vì sao String JSON phải có cơ chế cập nhật khác.
+Run `HGET`, `HMGET`, `MGET`, and `GET` to retrieve only `name` or the entire object. Compare key count, command count, reply shape, and TTL behavior. Then try incrementing points with `HINCRBY` and `INCRBY`, and explain why JSON String requires a different update mechanism.
 
-### Bài 2 — Phát hiện lỗi do sai kiểu
+### Exercise 2 — Detecting Wrong-Type Errors
 
 ~~~redis
 SET app:lab:exercise:{u7}:wrong '{"name":"Mai"}'
@@ -561,37 +561,37 @@ HGET app:lab:exercise:{u7}:wrong name
 TYPE app:lab:exercise:{u7}:wrong
 ~~~
 
-Giải thích thông báo lỗi. Đề xuất cách đặt tên key/schema version để Java client cũ và mới có thể cùng hoạt động trong giai đoạn migration.
+Explain the error message. Propose key/schema version naming so old and new Java clients can coexist during migration.
 
-### Bài 3 — Khảo sát TTL
+### Exercise 3 — Observing TTL Behavior
 
-Tạo một Hash bằng `HSET`, đặt `EXPIRE ... 30`, sau đó sửa field bằng `HSET` và đọc lại `TTL`. Tạo một String bằng `SET ... EX 30`, sau đó dùng `SET key new-value` mà không có tùy chọn TTL và đối chiếu `TTL` trước/sau.
+Create a Hash with `HSET`, set `EXPIRE ... 30`, then update a field with `HSET` and check `TTL`. Create a String with `SET ... EX 30`, then run `SET key new-value` without TTL options and compare `TTL` before and after.
 
-**Câu hỏi:** trường hợp nào có nguy cơ tạo key không hết hạn? Nếu đây là session, bạn sẽ sửa logic ghi như thế nào?
+**Question:** which case risks creating a non-expiring key? If this represents a session, how would you fix the write logic?
 
-### Bài 4 — Thiết kế cho Redis Cluster
+### Exercise 4 — Designing for Redis Cluster
 
-Thiết kế tên ba String key chứa `name`, `country`, `points` của cùng user để `MGET` không gặp `CROSSSLOT`. Giải thích vì sao không được đặt một tag duy nhất cho mọi user. Đề xuất trường hợp nên dùng Hash thay vì ba String key.
+Design names for three String keys storing `name`, `country`, and `points` for the same user so `MGET` does not hit `CROSSSLOT`. Explain why you must not assign one single tag across all users. Suggest when a Hash should replace three String keys.
 
-### Bài 5 — Tranh chấp cập nhật JSON
+### Exercise 5 — JSON Update Contention
 
-Mô phỏng hai client cùng đọc JSON rồi sửa hai trường khác nhau. Mô tả trình tự gây lost update; đưa ra cách giải quyết bằng `WATCH`/`MULTI`/`EXEC`, invalidation hoặc thay đổi mô hình dữ liệu. Chỉ rõ trường hợp **cập nhật khác field trong cùng một `HSET`** có lợi thế gì.
+Simulate two clients reading JSON concurrently and editing two different fields. Describe the sequence causing a lost update; present fixes using `WATCH`/`MULTI`/`EXEC`, invalidation, or changing the data model. Point out the advantage of **updating different fields in separate `HSET` commands**.
 
-### Bài 6 — Quyết định từ số liệu
+### Exercise 6 — Data-Driven Decisions
 
-Giả sử có 2 triệu user, mỗi hồ sơ có 12 field ngắn; 80% request chỉ đọc hai field, 15% đọc toàn bộ, 5% cập nhật một field. Soạn kế hoạch benchmark các mô hình Hash, nhiều String và String JSON: đo memory, p95/p99, network bytes và số key. Nêu một trường hợp dữ liệu lồng nhau đủ lớn khiến bạn muốn thử RedisJSON và một giới hạn khiến bạn không chọn nó.
+Suppose there are 2 million users, each profile has 12 short fields; 80% of requests read only two fields, 15% read everything, and 5% update one field. Draft a benchmark plan comparing Hash, multiple Strings, and JSON String: measure memory, p95/p99, network bytes, and key count. Describe one nested-data case large enough to evaluate RedisJSON and one constraint that would rule it out.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Một key có nội dung JSON nhưng được ghi bằng `SET` có phải RedisJSON không? Vì sao?
-2. Khi chủ yếu đọc hai field của một hồ sơ phẳng, `HMGET` có lợi gì so với `GET` cả JSON String?
-3. Khi nào nhiều String key hợp lý hơn một Hash dù có thêm metadata?
-4. Vì sao `MSET` không đảm bảo giữ TTL của các String key bị ghi đè?
-5. Redis 7.4 mở rộng khả năng TTL cho Hash field theo hướng nào, và vì sao vẫn phải kiểm tra server/client hiện tại?
-6. Lệnh `HINCRBY` giải quyết loại concurrency nào? Nó có tự đảm bảo retry đúng một lần không?
-7. Vì sao `JSON.SET` theo path khác với thao tác `GET` rồi `SET` toàn bộ JSON?
-8. Tại sao Redis Cluster có thể báo `CROSSSLOT` khi `MGET` các String key của cùng user?
-9. Khi chuyển String JSON sang Hash, vì sao chỉ dùng một tên key duy nhất có thể làm ứng dụng cũ lỗi?
-10. Làm sao kiểm chứng lựa chọn bằng số liệu thay vì khẳng định Hash, String hay RedisJSON luôn tốt nhất?
+1. Is a key holding JSON text written via `SET` a RedisJSON document? Why or why not?
+2. When mostly reading two fields of a flat profile, what advantage does `HMGET` have over `GET` of a JSON String?
+3. When are multiple String keys more appropriate than one Hash despite extra metadata?
+4. Why does `MSET` not guarantee preserving TTLs on overwritten String keys?
+5. How does Redis 7.4 expand TTL capabilities for Hash fields, and why must you still verify your server/client?
+6. What kind of concurrency does `HINCRBY` solve? Does it automatically guarantee once-only retries?
+7. How does path-based `JSON.SET` differ from `GET` followed by `SET` of the full JSON?
+8. Why can Redis Cluster report `CROSSSLOT` when calling `MGET` across String keys of the same user?
+9. When migrating from JSON String to Hash, why can reusing a single key name break older applications?
+10. How do you validate your choice with metrics rather than claiming Hash, String, or RedisJSON is always best?
 
-**Ghi nhớ:** chọn Redis Hash khi có nhiều field tương đối phẳng và thường đọc/cập nhật từng field; chọn nhiều String key khi thuộc tính thật sự cần vòng đời hoặc chính sách độc lập; chọn String JSON khi thường đọc nguyên tài liệu và muốn đơn giản; xem xét RedisJSON khi cấu trúc lồng nhau và nhu cầu thao tác theo path đủ lớn để bù chi phí. Quyết định cuối cùng phải dựa trên **access pattern, TTL, atomicity, Redis Cluster, kích thước dữ liệu và kết quả đo thực tế**.
+**Takeaway:** Choose a Redis Hash when you have relatively flat fields and frequently read/update individual fields; choose multiple String keys when attributes genuinely need independent lifecycles or policies; choose JSON Strings when reading whole documents for simplicity; consider RedisJSON when nested structures and subpath updates justify the operational cost. Final decisions should be grounded in **access patterns, TTL, atomicity, Redis Cluster, data size, and real benchmarks**.

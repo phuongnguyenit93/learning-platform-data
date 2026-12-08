@@ -1,241 +1,241 @@
-# Counting Bloom filter và rủi ro khi cập nhật bộ đếm sai
+# Counting Bloom Filters and the Risks of Wrong Counter Updates
 
-## 1. Khi bộ lọc Bloom cần hỗ trợ xóa
+## 1. When a Bloom Filter Needs to Support Deletion
 
-Bloom filter là cấu trúc xác suất dùng để kiểm tra một phần tử có thể thuộc tập hợp hay chắc chắn không thuộc tập hợp. Nó tiết kiệm bộ nhớ hơn một tập hợp chính xác, đổi lại có thể trả lời dương tính giả (*false positive*):
+A Bloom filter is a probabilistic structure used to test whether an element might belong to a set or definitely does not belong to it. It saves memory compared to an exact set, at the cost of allowing **false positives**:
 
-- Trả lời âm tính: phần tử chắc chắn chưa được thêm.
-- Trả lời dương tính: phần tử có thể đã được thêm.
+- Negative response: the element has definitely not been added.
+- Positive response: the element might have been added.
 
-Bloom filter chuẩn dùng một mảng bit. Khi thêm phần tử, ta đặt một số bit thành 1. Khi xóa phần tử, ta không thể đơn giản đặt các bit tương ứng về 0, vì những bit đó có thể đang được nhiều phần tử khác dùng chung. Một lần xóa như vậy có thể làm phần tử khác bị báo âm tính dù nó vẫn còn trong tập.
+A standard Bloom filter uses a bit array. When adding an element, we set certain bits to 1. When deleting an element, we cannot simply set the corresponding bits to 0, because those bits may be shared with other elements. Such a deletion could cause another element still in the set to report negative.
 
-**Counting Bloom filter** giải quyết vấn đề này bằng cách thay mỗi bit bằng một bộ đếm. Khi thêm một phần tử, ta tăng các bộ đếm tại các vị trí hash; khi xóa một lần chèn đã biết là hợp lệ, ta giảm các bộ đếm đó. Phép kiểm tra vẫn chỉ cần xem các bộ đếm có lớn hơn 0 hay không.
+A **Counting Bloom filter** solves this by replacing each bit with a counter. When adding an element, we increment counters at the hash positions; when deleting a known valid insertion, we decrement those counters. Membership testing still only checks whether all corresponding counters are greater than 0.
 
-Nhưng khả năng xóa đi kèm một rủi ro quan trọng: nếu giảm bộ đếm cho một phần tử chưa từng được thêm, các bộ đếm đang được phần tử thật sử dụng có thể về 0. Khi đó, bộ lọc tạo **false negative** — một lỗi nghiêm trọng hơn false positive trong nhiều ứng dụng.
+However, the ability to delete carries an important risk: decrementing counters for an element that was never added can drive counters used by real elements down to 0. When that happens, the filter produces **false negatives**—a more severe error than false positives in many applications.
 
-Trong chương **Cấu trúc xác suất** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này xây dựng mô hình bộ đếm, bất biến cần duy trì, phân tích lỗi khi xóa nhầm, tràn/thiếu bộ đếm, cập nhật đồng thời và lỗi giữa chừng. Ta cũng cài đặt một phiên bản Python tham chiếu có sổ theo dõi chính xác để minh họa cách xóa an toàn.
+Within the **Probabilistic Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson develops the counter model, invariants to maintain, error analysis for mistaken deletions, counter overflow/underflow, concurrent updates, and mid-operation crashes. We also implement a reference Python version with an exact tracking ledger to illustrate safe deletion.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích cách Counting Bloom filter thêm, kiểm tra và xóa phần tử.
-2. Phát biểu bất biến của từng bộ đếm sau chuỗi thao tác hợp lệ.
-3. Chứng minh vì sao kết quả membership dương tính không đủ để cho phép xóa.
-4. Phân tích tác động của phần tử trùng, va chạm hash và vị trí hash lặp.
-5. Nhận biết lỗi underflow, overflow, saturation và lost update.
-6. Thiết kế cập nhật an toàn khi có đồng thời, retry hoặc crash.
-7. Chọn chính sách bộ đếm và cơ chế xác minh phù hợp với yêu cầu hệ thống.
+1. Explain how a Counting Bloom filter adds, checks, and deletes elements.
+2. State the invariant of each counter after a valid sequence of operations.
+3. Prove why a positive membership result is insufficient to permit deletion.
+4. Analyze the effects of duplicate items, hash collisions, and repeated hash positions.
+5. Recognize underflow, overflow, saturation, and lost-update bugs.
+6. Design safe updates under concurrency, retries, or crashes.
+7. Choose counter policies and verification mechanisms suited to system requirements.
 
-## 2. Ôn lại Bloom filter chuẩn
+## 2. Reviewing Standard Bloom Filters
 
-Bloom filter gồm:
+A Bloom filter comprises:
 
-- Một mảng m bit, ban đầu tất cả bằng 0.
-- k hàm hash hoặc k vị trí hash được sinh từ một cơ chế hash.
-- Một tập các phần tử được thêm vào.
+- An array of m bits, initially all 0.
+- k hash functions or k hash positions derived from a hashing scheme.
+- A set of added elements.
 
-Với phần tử x, ta tính các vị trí:
+For an element x, we compute positions:
 
 \[
 h_1(x),h_2(x),\ldots,h_k(x)\pmod m.
 \]
 
-Khi thêm x, đặt tất cả bit tại các vị trí này thành 1. Khi kiểm tra x:
+When adding x, set all bits at these positions to 1. When checking x:
 
-- Nếu có ít nhất một bit bằng 0, x chắc chắn chưa được thêm.
-- Nếu mọi bit đều bằng 1, x có thể đã được thêm.
+- If at least one bit is 0, x was definitely not added.
+- If all bits are 1, x might have been added.
 
-Một phần tử khác có thể đã đặt các bit đó thành 1, vì vậy dương tính không chứng minh sự tồn tại chính xác.
+Another element may have set those bits to 1, so a positive answer does not prove exact existence.
 
-### 2.1. Xác suất false positive
+### 2.1. False-Positive Probability
 
-Với n phần tử phân biệt, m bit và k hàm hash độc lập, xác suất gần đúng một bit vẫn bằng 0 sau khi chèn là:
+With n distinct elements, m bits, and k independent hash functions, the approximate probability a bit remains 0 after insertions is:
 
 \[
 P(bit=0)\approx e^{-kn/m}.
 \]
 
-Do đó, xác suất false positive gần đúng:
+Thus, the approximate false-positive probability is:
 
 \[
 p\approx(1-e^{-kn/m})^k.
 \]
 
-Giá trị k tối ưu gần đúng:
+The approximate optimal value of k is:
 
 \[
 k\approx\frac{m}{n}\ln 2.
 \]
 
-Và số bit tối ưu trên mỗi phần tử cho xác suất p là:
+And the optimal bits per element for target probability p is:
 
 \[
 \frac{m}{n}\approx-\frac{\ln p}{(\ln 2)^2}.
 \]
 
-Các công thức này là xấp xỉ dưới giả định hash phân bố đều và độc lập. Trong triển khai, có thể dùng double hashing để sinh k vị trí từ hai giá trị hash; khi đó cần đo và kiểm tra chất lượng hash thực tế.
+These formulas are approximations assuming uniform and independent hashing. In implementations, double hashing can generate k positions from two hash values; actual hash quality should then be measured and verified.
 
-## 3. Từ bit sang bộ đếm
+## 3. From Bits to Counters
 
-Counting Bloom filter thay mảng bit bằng m bộ đếm không âm:
+A Counting Bloom filter replaces the bit array with m non-negative counters:
 
 \[
 C[0],C[1],\ldots,C[m-1].
 \]
 
-Ban đầu:
+Initially:
 
 \[
 C[j]=0\qquad\forall j.
 \]
 
-Với phần tử x, các vị trí hash là:
+For element x, the hash positions are:
 
 \[
 H(x)=(h_1(x),\ldots,h_k(x)).
 \]
 
-Khi thêm một lần x, tăng bộ đếm ở mọi vị trí do các hàm hash tạo ra. Khi kiểm tra x, trả về có thể tồn tại nếu mọi bộ đếm tương ứng đều dương:
+When adding one instance of x, increment counters at every position produced by the hash functions. When checking x, return possibly present if all corresponding counters are positive:
 
 \[
 maybeContains(x)=\bigwedge_{i=1}^{k}(C[h_i(x)]>0).
 \]
 
-Khi xóa một lần chèn hợp lệ của x, giảm đúng các đóng góp mà lần chèn đó đã tạo ra.
+When deleting a valid insertion of x, subtract the exact contributions that insertion created.
 
-### 3.1. Vì sao dùng bộ đếm?
+### 3.1. Why Use Counters?
 
-Trong Bloom filter chuẩn, một bit chỉ ghi nhận có ít nhất một phần tử sử dụng vị trí đó. Ta không biết có bao nhiêu phần tử cùng dùng bit.
+In a standard Bloom filter, a bit only records that at least one element uses that position. We do not know how many elements share the bit.
 
-Trong Counting Bloom filter, bộ đếm ghi nhận số đóng góp hash đang còn hiệu lực tại vị trí. Khi xóa một phần tử đã được xác nhận, ta giảm một đóng góp. Bit tương ứng chỉ trở thành 0 khi không còn đóng góp nào.
+In a Counting Bloom filter, a counter tracks how many active hash contributions currently point to that position. When deleting a verified element, we subtract one contribution. The position becomes 0 only when no contributions remain.
 
-### 3.2. Đếm đóng góp, không đếm phần tử phân biệt
+### 3.2. Counting Contributions, Not Distinct Elements
 
-Một bộ đếm không lưu danh tính phần tử. Nó chỉ lưu tổng số lần các lần chèn đang hoạt động đóng góp vào vị trí đó.
+A counter does not store element identities. It only stores the total number of times active insertions have contributed to that position.
 
-Nếu hai phần tử cùng hash tới một vị trí, cả hai cùng tăng bộ đếm. Nếu một phần tử được chèn hai lần, nó cũng tạo hai lần đóng góp tại mỗi vị trí hash của nó.
+If two elements hash to the same position, both increment the counter. If an element is inserted twice, it also makes two contributions at each of its hash positions.
 
-Vì vậy, bộ đếm không thể tự trả lời câu hỏi "phần tử x đã được chèn bao nhiêu lần?". Muốn xóa đúng số lần, ứng dụng cần biết lịch sử hoặc multiplicity của x từ một nguồn chính xác.
+Therefore, counters cannot themselves answer “how many times was element x inserted?”. To delete the right number of times, the application needs the history or multiplicity of x from an exact source.
 
-## 4. Bất biến của bộ đếm
+## 4. The Counter Invariant
 
-Đây là phần quan trọng nhất để hiểu rủi ro cập nhật.
+This is the most critical concept for understanding update risks.
 
-Giả sử mỗi lần chèn đang hoạt động được xem là một bản ghi riêng. Với vị trí j, bất biến lý tưởng là:
+Treat each active insertion as an individual record. For position j, the ideal invariant is:
 
 \[
 C[j]=\sum_{x\in ActiveInsertions}
 \sum_{i=1}^{k}\mathbf{1}[h_i(x)=j].
 \]
 
-Trong đó:
+Where:
 
-- ActiveInsertions là đa tập các lần chèn chưa bị xóa hợp lệ.
-- \(\mathbf{1}[condition]\) bằng 1 nếu điều kiện đúng, ngược lại bằng 0.
-- Nếu nhiều hàm hash của cùng x trùng một vị trí, mỗi lần xuất hiện vẫn là một đóng góp.
+- `ActiveInsertions` is the multiset of insertions not yet validly deleted.
+- \(\mathbf{1}[condition]\) is 1 if the condition is true, 0 otherwise.
+- If multiple hash functions of the same x collide on a position, each occurrence still counts as one contribution.
 
-Nói cách khác, C[j] bằng chính xác số đóng góp hash còn hoạt động tại j.
+In other words, C[j] equals the exact number of active hash contributions at j.
 
-### 4.1. Bất biến khi thêm
+### 4.1. Invariant on Insertion
 
-Thêm một lần x phải tạo ra:
+Adding one instance of x must produce:
 
 \[
 C'[j]=C[j]+
 \sum_{i=1}^{k}\mathbf{1}[h_i(x)=j].
 \]
 
-### 4.2. Bất biến khi xóa
+### 4.2. Invariant on Deletion
 
-Chỉ khi biết một lần chèn x thực sự đang hoạt động, ta mới được giảm:
+Only when an insertion of x is known to be active may we decrement:
 
 \[
 C'[j]=C[j]-
 \sum_{i=1}^{k}\mathbf{1}[h_i(x)=j].
 \]
 
-Sau thao tác hợp lệ, mọi bộ đếm phải vẫn không âm.
+After a valid operation, every counter must remain non-negative.
 
-### 4.3. Bất biến membership
+### 4.3. Membership Invariant
 
-Nếu x còn ít nhất một lần chèn đang hoạt động, mọi vị trí hash của x phải có bộ đếm dương:
+If x has at least one active insertion, every hash position of x must have a positive counter:
 
 \[
 x\in Active\Rightarrow maybeContains(x)=true.
 \]
 
-Điều này đảm bảo không có false negative nếu bộ đếm và cập nhật được duy trì đúng.
+This ensures no false negatives if counters and updates are properly maintained.
 
-Chiều ngược lại không đúng:
+The converse does not hold:
 
 \[
 maybeContains(x)=true\not\Rightarrow x\in Active.
 \]
 
-Đây là lý do không được dùng kết quả dương tính của Bloom filter làm bằng chứng duy nhất để xóa.
+This is why a positive Bloom filter result must never be used as sole proof to permit deletion.
 
-## 5. Các thao tác cơ bản
+## 5. Core Operations
 
-### 5.1. Thêm phần tử
+### 5.1. Adding an Element
 
-Với phần tử x:
+For element x:
 
-1. Chuẩn hóa biểu diễn của x.
-2. Tính k vị trí hash.
-3. Tăng bộ đếm tại từng vị trí theo đúng số lần vị trí xuất hiện.
-4. Ghi nhận lần chèn thành công trong nguồn dữ liệu có thẩm quyền nếu cần hỗ trợ xóa.
+1. Normalize the representation of x.
+2. Compute k hash positions.
+3. Increment the counter at each position according to how many times that position appears.
+4. Record the successful insertion in an authoritative data source if deletion must be supported.
 
-### 5.2. Kiểm tra membership
+### 5.2. Checking Membership
 
-Với phần tử x:
+For element x:
 
-1. Chuẩn hóa x giống hệt lúc thêm.
-2. Tính lại đúng k vị trí bằng cùng hash algorithm, seed và cấu hình.
-3. Nếu có bộ đếm bằng 0, trả về chắc chắn không có.
-4. Nếu tất cả dương, trả về có thể có.
+1. Normalize x identically to insertion.
+2. Recompute the exact k positions using the same hash algorithm, seed, and configuration.
+3. If any counter is 0, return definitely absent.
+4. If all are positive, return possibly present.
 
-Không được diễn giải kết quả dương tính thành "đã tồn tại chắc chắn".
+Never interpret a positive result as “definitely exists”.
 
-### 5.3. Xóa phần tử
+### 5.3. Deleting an Element
 
-Xóa an toàn cần hai điều kiện:
+Safe deletion requires two conditions:
 
-- Hệ thống biết một lần chèn tương ứng đang hoạt động.
-- Mọi bộ đếm cần giảm còn đủ số đóng góp để giảm mà không vi phạm bất biến.
+- The system knows a corresponding insertion is currently active.
+- Every counter to decrement still has enough contributions to subtract without violating the invariant.
 
-Sau đó mới giảm các bộ đếm và cập nhật sổ theo dõi chính xác hoặc nguồn dữ liệu có thẩm quyền.
+Only then decrement the counters and update the exact tracking ledger or authoritative source.
 
-Chỉ kiểm tra mọi bộ đếm đều dương là chưa đủ. Một phần tử chưa từng được thêm vẫn có thể có tất cả bộ đếm dương do va chạm hash.
+Merely checking that all counters are positive is not enough. An unadded element can still have all positive counters due to hash collisions.
 
-## 6. Rủi ro cốt lõi: xóa một false positive
+## 6. Core Risk: Deleting a False Positive
 
-Xét bộ lọc có ba bộ đếm và hai vị trí hash cho mỗi phần tử. Giả sử:
+Consider a filter with three counters and two hash positions per element. Suppose:
 
-- Phần tử thật a dùng vị trí 0 và 1.
-- Phần tử thật b dùng vị trí 1 và 2.
-- Bộ đếm sau khi thêm a và b là [1, 2, 1].
+- Real element a uses positions 0 and 1.
+- Real element b uses positions 1 and 2.
+- Counters after adding a and b are `[1, 2, 1]`.
 
-Một phần tử chưa từng được thêm là x có thể va chạm và dùng vị trí 0 và 2. Vì cả hai bộ đếm đều dương, kiểm tra membership trả về có thể tồn tại.
+An element x that was never added happens to collide and use positions 0 and 2. Because both counters are positive, membership testing returns possibly present.
 
-Nếu hệ thống gọi remove(x) chỉ vì kiểm tra này trả về true:
+If the system calls `remove(x)` solely because this check returned true:
 
 ```text
-Trước remove(x):
+Before remove(x):
   C = [1, 2, 1]
 
-x dùng các vị trí [0, 2]
+x uses positions [0, 2]
 
-Sau remove(x) sai:
+After erroneous remove(x):
   C = [0, 2, 0]
 
-Kiểm tra a dùng [0, 1] -> false
-Kiểm tra b dùng [1, 2] -> false
+Check a using [0, 1] -> false
+Check b using [1, 2] -> false
 ```
 
-Cả a và b vẫn đang tồn tại, nhưng bộ lọc trả về âm tính cho chúng. False positive của x đã biến thành false negative của a và b.
+Both a and b still exist, yet the filter returns negative for both of them. x's false positive has turned into false negatives for a and b.
 
-### 6.1. Kiểm tra bộ đếm dương không bảo vệ được
+### 6.1. Checking Positive Counters Does Not Protect
 
-Một cách cài đặt sai thường làm:
+A common buggy implementation:
 
 ```python
 def unsafe_remove(item):
@@ -245,236 +245,236 @@ def unsafe_remove(item):
             counters[p] -= 1
 ```
 
-Điều kiện trên chỉ ngăn giảm một bộ đếm đang bằng 0. Nó không xác minh item đã từng được thêm.
+That guard only prevents decrementing a counter that is already 0. It does not verify that `item` was ever added.
 
-### 6.2. Không thể suy ra danh tính từ bộ đếm tổng hợp
+### 6.2. Cannot Deduce Identity from Aggregated Counters
 
-Các bộ đếm đã gộp đóng góp của nhiều phần tử. Không có thông tin nào trong một bộ đếm riêng lẻ cho biết đóng góp đến từ a, b hay x.
+Counters aggregate contributions from many elements. Nothing in an individual counter reveals whether a contribution came from a, b, or x.
 
-Do đó, Counting Bloom filter thuần không thể tự xác minh một yêu cầu xóa tùy ý. Ứng dụng phải có một nguồn sự thật khác, ví dụ:
+Consequently, a pure Counting Bloom filter cannot self-verify an arbitrary deletion request. The application must rely on another source of truth, such as:
 
-- Tập hợp chính xác các phần tử đang hoạt động.
-- Bảng ID hoặc khóa với multiplicity.
-- Cơ sở dữ liệu chính xác đứng sau bộ lọc.
-- Nhật ký giao dịch đáng tin cậy ghi nhận lần chèn và lần xóa.
+- An exact set of active elements.
+- A table of IDs or keys with multiplicity.
+- An authoritative database backing the filter.
+- A reliable transaction log recording insertions and deletions.
 
-## 7. Phần tử trùng và multiplicity
+## 7. Duplicate Elements and Multiplicity
 
-Giả sử x được thêm hai lần. Mỗi lần thêm tăng các bộ đếm của x một lần. Sau lần xóa đầu tiên, x vẫn còn một lần chèn hoạt động.
+Suppose x is added twice. Each addition increments x's counters once. After the first deletion, x still has one active insertion.
 
-Nếu hệ thống chỉ lưu một bit "x đã có" trong sổ theo dõi, nó không thể phân biệt:
+If the tracking ledger only stores a single bit “x is present”, it cannot distinguish:
 
-- x được thêm một lần.
-- x được thêm ba lần.
-- Một lần xóa đã xử lý.
-- Một lần xóa cần retry.
+- x added once.
+- x added three times.
+- A deletion already processed.
+- A deletion needing retry.
 
-### 7.1. Dùng số lần tham chiếu
+### 7.1. Using Reference Counts
 
-Một sổ theo dõi chính xác có thể lưu:
+An exact ledger can store:
 
 \[
-activeCount[x]=\text{số lần chèn x chưa bị xóa}.
+activeCount[x]=\text{number of insertions of x not yet deleted}.
 \]
 
-Quy tắc:
+Rules:
 
-- add(x): tăng activeCount[x].
-- remove(x): chỉ thực hiện nếu activeCount[x] > 0, rồi giảm một.
-- Khi activeCount[x] về 0, x không còn lần chèn hoạt động.
+- `add(x)`: increment `activeCount[x]`.
+- `remove(x)`: perform only if `activeCount[x] > 0`, then decrement by one.
+- When `activeCount[x]` reaches 0, x has no active insertions left.
 
-Mỗi lần remove phải giảm đúng một đóng góp hash, không phải xóa toàn bộ các lần chèn của x.
+Each `remove` must subtract exactly one hash contribution, not wipe out all insertions of x.
 
-### 7.2. Nếu bộ lọc đại diện cho tập hợp thay vì đa tập?
+### 7.2. What If the Filter Represents a Set Instead of a Multiset?
 
-Một số ứng dụng chỉ muốn biểu diễn membership của tập hợp, không muốn một phần tử được thêm lặp làm tăng multiplicity. Khi đó, lớp bao phải chỉ gọi add khi phần tử chuyển từ absent sang present, và chỉ gọi remove khi chuyển từ present sang absent.
+Some applications want set membership semantics, avoiding multiplicity growth when an element is added repeatedly. Then a wrapper should call `add` only when the element transitions from absent to present, and `remove` only when transitioning from present to absent.
 
-Việc chuyển trạng thái này cần nguồn dữ liệu chính xác. Bloom filter không thể tự quyết định vì câu trả lời dương tính có thể là false positive.
+This state transition requires an exact data store. The Bloom filter cannot decide this itself because a positive answer may be a false positive.
 
-## 8. Va chạm hash và vị trí lặp
+## 8. Hash Collisions and Repeated Positions
 
-Hai phần tử khác nhau có thể dùng chung một hoặc nhiều vị trí hash. Đây là đặc tính bình thường của Bloom filter.
+Different elements can share one or more hash positions. That is normal Bloom filter behavior.
 
-Ngoài ra, với một phần tử, hai hàm hash khác nhau đôi khi có thể tạo cùng vị trí sau phép modulo m.
+Additionally, for a single element, two different hash functions can sometimes yield the same position after modulo m.
 
-### 8.1. Vị trí lặp phải được xử lý nhất quán
+### 8.1. Repeated Positions Must Be Handled Consistently
 
-Giả sử H(x) là [4, 4, 9]. Nếu thuật toán thêm tăng theo từng hàm hash, bộ đếm 4 phải tăng hai lần và bộ đếm 9 tăng một lần.
+Suppose `H(x)` is `[4, 4, 9]`. If insertion increments per hash function, counter 4 must be incremented twice and counter 9 once.
 
-Khi xóa, phải giảm bộ đếm 4 hai lần và bộ đếm 9 một lần. Nếu khi thêm ta loại vị trí trùng nhưng khi xóa lại đếm cả ba hash, bộ đếm sẽ bị sai.
+On deletion, counter 4 must be decremented twice and counter 9 once. If insertion deduplicates positions while deletion counts all three hashes, counters will drift.
 
-Có hai cách hợp lệ:
+There are two valid approaches:
 
-1. Giữ danh sách vị trí có lặp và tăng/giảm theo từng lần xuất hiện.
-2. Gộp thành map vị trí → số lần đóng góp rồi cập nhật theo multiplicity.
+1. Keep the list of positions including duplicates and increment/decrement per occurrence.
+2. Aggregate into a map of `position → contribution count` and update by multiplicity.
 
-Không được dùng set để loại trùng ở một phía mà không áp dụng cùng quy tắc ở phía còn lại.
+Never use a `set` to deduplicate on one side without applying the exact same rule on the other side.
 
-### 8.2. Double hashing
+### 8.2. Double Hashing
 
-Một cách phổ biến để giảm chi phí tính k hash là:
+A common way to reduce the cost of computing k hashes is:
 
 \[
 h_i(x)=(h_1(x)+i\cdot h_2(x))\bmod m.
 \]
 
-Đây là kỹ thuật double hashing. Chất lượng phân bố phụ thuộc hash nền, cách chọn m và h2. Nếu m có cấu trúc ước chung bất lợi với h2, dãy vị trí có thể lặp sớm. Cần kiểm tra cấu hình và đo tỷ lệ vị trí phân biệt.
+This is double hashing. Distribution quality depends on the base hashes and how m and `h2` are chosen. If m shares unfavorable common divisors with `h2`, the sequence can cycle early. Verify configuration and measure distinct position ratios.
 
-## 9. Underflow: bộ đếm bị giảm quá mức
+## 9. Underflow: Over-Decrementing Counters
 
-Underflow xảy ra khi một thao tác giảm làm bộ đếm nhỏ hơn 0. Với bộ đếm unsigned cố định, phép trừ có thể wrap-around về một số rất lớn.
+Underflow occurs when a decrement drives a counter below 0. With fixed-width unsigned counters, subtraction can wrap around to a very large number.
 
-Ví dụ với bộ đếm 4-bit:
+For example, with a 4-bit counter:
 
 \[
 0-1\pmod {16}=15.
 \]
 
-Một bộ đếm lẽ ra bằng 0 trở thành 15, làm bộ lọc có thể trả dương tính cho rất nhiều phần tử.
+A counter that should be 0 becomes 15, causing the filter to return positive for many elements.
 
-### 9.1. Các nguyên nhân
+### 9.1. Causes
 
-- Xóa một phần tử chưa từng được thêm.
-- Xóa cùng một lần chèn hai lần.
-- Retry một yêu cầu xóa không có tính idempotent.
-- Giảm sai số lần khi vị trí hash bị lặp.
-- Hai luồng đồng thời cùng giảm hoặc cập nhật mất đồng bộ.
-- Khôi phục từ snapshot không nhất quán giữa bộ đếm và sổ theo dõi.
+- Deleting an element never added.
+- Deleting the same insertion twice.
+- Retrying a non-idempotent delete request.
+- Decrementing the wrong count when hash positions repeat.
+- Two concurrent threads decrementing or losing synchronization.
+- Restoring from an inconsistent snapshot between counters and ledger.
 
-### 9.2. Guard chống underflow
+### 9.2. Underflow Guards
 
-Implementation nên kiểm tra số đóng góp cần giảm tại từng vị trí trước khi cập nhật. Nếu bộ đếm không đủ, từ chối thao tác và phát cảnh báo.
+Implementations should check that enough contributions exist at each position before updating. If a counter is insufficient, reject the operation and alert.
 
-Tuy nhiên, guard chỉ phát hiện một số lỗi số học. Nó không chứng minh phần tử được yêu cầu xóa thực sự đã được thêm. Ví dụ xóa false positive có thể giảm các bộ đếm đang dương và không gây underflow, nhưng vẫn tạo false negative cho phần tử thật.
+Still, a guard only catches arithmetic errors. It does not prove the deleted element was actually added. For instance, deleting a false positive can decrement positive counters without underflowing, yet still cause false negatives for real elements.
 
-## 10. Overflow và saturation
+## 10. Overflow and Saturation
 
-Counting Bloom filter thường dùng bộ đếm nhỏ để tiết kiệm bộ nhớ, chẳng hạn 4-bit hoặc 8-bit. Bộ đếm có giới hạn tối đa.
+Counting Bloom filters often use small counters to save memory, such as 4-bit or 8-bit counters. Counters have a maximum capacity.
 
-Với bộ đếm b-bit không dấu:
+With a b-bit unsigned counter:
 
 \[
 0\le C[j]\le 2^b-1.
 \]
 
-Nếu có quá nhiều đóng góp vào cùng một vị trí, bộ đếm có thể vượt giới hạn.
+If too many contributions land on one position, the counter can exceed its bound.
 
-### 10.1. Wrap-around
+### 10.1. Wrap-Around
 
-Nếu phép cộng vượt giới hạn và quay vòng modulo, một bộ đếm lớn có thể trở thành 0 hoặc một số nhỏ. Điều đó có thể khiến phần tử đang tồn tại bị báo âm tính.
+If addition overflows and wraps modulo `2^b`, a large counter can become 0 or a small number. That can cause existing elements to be reported negative.
 
-### 10.2. Saturating counter
+### 10.2. Saturating Counters
 
-Một lựa chọn là không tăng quá giá trị cực đại:
+One option is clamping at the maximum value:
 
 \[
 C[j]\leftarrow\min(C[j]+1,C_{max}).
 \]
 
-Nhưng saturation làm mất thông tin về số đóng góp vượt giới hạn. Nếu sau đó giảm bình thường, bộ đếm có thể về 0 trong khi vẫn còn đóng góp chưa được ghi nhận.
+However, saturation loses information about contributions beyond the cap. Later normal decrements can drive the counter to 0 while active contributions still exist.
 
-Ví dụ: giá trị thật là 20, bộ đếm 4-bit bão hòa ở 15. Sau 15 lần xóa, bộ đếm về 0 dù vẫn còn 5 đóng góp. Đây là false negative.
+Example: true value is 20, 4-bit counter saturates at 15. After 15 deletions, the counter hits 0 even though 5 contributions remain. This is a false negative.
 
-### 10.3. Các chính sách an toàn hơn
+### 10.3. Safer Policies
 
-- Chọn độ rộng bộ đếm đủ lớn dựa trên tải tối đa dự kiến.
-- Dùng bảng overflow lưu phần vượt quá giới hạn.
-- Dùng cờ sticky overflow: một bộ đếm đã tràn được giữ ở trạng thái luôn dương cho tới khi rebuild. Cách này bảo toàn tính không âm tính giả do tràn nhưng làm tăng false positive.
-- Theo dõi counter gần ngưỡng và lên kế hoạch rebuild trước khi tràn.
+- Choose counter width large enough based on expected peak load.
+- Use an overflow table to store excess counts beyond the cap.
+- Use a sticky overflow flag: once a counter overflows, keep it permanently positive until rebuild. This preserves no-false-negatives on overflow at the cost of higher false positives.
+- Monitor near-max counters and schedule a rebuild before overflow occurs.
 
-Không được giả định saturation đơn thuần vẫn cho phép xóa chính xác.
+Never assume plain saturation still permits accurate deletion.
 
-## 11. Cập nhật đồng thời
+## 11. Concurrent Updates
 
-Một lần thêm hoặc xóa cần cập nhật k bộ đếm. Dù từng phép tăng/giảm riêng lẻ là atomic, toàn bộ nhóm cập nhật vẫn có thể không atomic.
+One insertion or deletion updates k counters. Even if individual increments/decrements are atomic, the entire group update may not be atomic.
 
-### 11.1. Lost update
+### 11.1. Lost Updates
 
-Hai luồng cùng đọc bộ đếm bằng 5, mỗi luồng muốn tăng 1. Nếu cả hai cùng ghi 6, kết quả cuối là 6 thay vì 7. Đây là lost update.
+Two threads both read a counter as 5 and each wants to add 1. If both write 6, the final result is 6 instead of 7. This is a lost update.
 
-Dùng atomic fetch_add/fetch_sub cho từng bộ đếm ngăn lost update tại một vị trí, nhưng chưa bảo đảm toàn bộ k vị trí được cập nhật như một giao dịch.
+Using atomic `fetch_add`/`fetch_sub` per counter prevents lost updates at a single cell, yet does not make all k positions update as a single transaction.
 
-### 11.2. Reader nhìn thấy cập nhật một phần
+### 11.2. Readers Observing Partial Updates
 
-Giả sử một lần chèn cần tăng các vị trí [2, 5, 8]. Một truy vấn đồng thời có thể chạy sau khi vị trí 2 đã tăng nhưng trước khi 5 và 8 được cập nhật. Nó có thể nhìn thấy một số bộ đếm bằng 0 và trả âm tính cho phần tử đang được thêm.
+Suppose an insertion must increment positions `[2, 5, 8]`. A concurrent query may execute after position 2 increments but before 5 and 8 update. It could see zero counters and return negative for an element being inserted.
 
-Nếu ứng dụng yêu cầu truy vấn tuyến tính hóa (*linearizable*) theo từng thao tác, cần cơ chế đồng bộ để reader không quan sát trạng thái dở dang.
+If the application requires linearizable queries per operation, synchronization is needed so readers never observe half-finished states.
 
-### 11.3. Các lựa chọn
+### 11.3. Options
 
-- Khóa toàn bộ filter trong lúc cập nhật và truy vấn.
-- Dùng striped locks theo nhóm bộ đếm, kết hợp quy tắc khóa theo thứ tự để tránh deadlock.
-- Dùng transaction hoặc versioned snapshot để reader chỉ thấy trạng thái hoàn chỉnh.
-- Ghi cập nhật vào delta log rồi áp dụng theo batch có version.
+- Lock the entire filter during updates and queries.
+- Use striped locks over counter groups, combined with lock ordering to avoid deadlocks.
+- Use transactions or versioned snapshots so readers only see complete states.
+- Append updates to a delta log and apply in versioned batches.
 
-Atomic counter hữu ích, nhưng không tự tạo ra transaction nhiều bộ đếm.
+Atomic counters help, but do not automatically create multi-counter transactions.
 
-## 12. Crash giữa chừng và retry
+## 12. Mid-Operation Crashes and Retries
 
-Một tiến trình có thể dừng sau khi đã cập nhật một số bộ đếm nhưng chưa cập nhật hết.
+A process may crash after updating some counters but before updating all of them.
 
-### 12.1. Chèn dở dang
+### 12.1. Partial Insertions
 
-Nếu chỉ một phần vị trí được tăng, phần tử mới có thể bị báo âm tính vì các vị trí còn lại vẫn bằng 0.
+If only some positions were incremented, the new element can report negative because the remaining positions are still 0.
 
-### 12.2. Xóa dở dang
+### 12.2. Partial Deletions
 
-Nếu chỉ một phần vị trí bị giảm, bộ lọc có trạng thái không tương ứng với tập phần tử đang hoạt động. Một số phần tử khác chia sẻ vị trí có thể bị báo âm tính.
+If only some positions were decremented, the filter enters a state inconsistent with active elements. Other elements sharing positions may report negative.
 
-### 12.3. Retry không idempotent
+### 12.3. Non-Idempotent Retries
 
-Nếu một yêu cầu add đã cập nhật xong bộ đếm nhưng phản hồi bị mất, client retry có thể tăng bộ đếm lần thứ hai. Nếu một yêu cầu remove được thực hiện hai lần, nó có thể giảm quá mức.
+If an `add` updates counters successfully but its response is lost, a client retry can increment counters a second time. If a `remove` executes twice, it can over-decrement.
 
-### 12.4. Cách bảo vệ
+### 12.4. Protections
 
-- Dùng operation ID duy nhất và lưu trạng thái xử lý.
-- Ghi write-ahead log trước khi thay đổi bộ đếm.
-- Ghi nhận đủ các vị trí và multiplicity của thao tác để rollback hoặc replay.
-- Commit bộ đếm và sổ theo dõi trong cùng transaction nếu hệ lưu trữ hỗ trợ.
-- Khi phát hiện trạng thái không nhất quán, rebuild từ nguồn dữ liệu chính xác thay vì đoán bộ đếm cần sửa.
+- Use unique operation IDs and track processing state.
+- Write to a write-ahead log before mutating counters.
+- Record all positions and multiplicities of an operation for rollback or replay.
+- Commit counters and ledger in the same transaction if the storage engine supports it.
+- On detecting inconsistency, rebuild from the authoritative source instead of guessing counter fixes.
 
-## 13. Hash seed, chuẩn hóa khóa và phiên bản cấu hình
+## 13. Hash Seeds, Key Normalization, and Configuration Versioning
 
-Một Counting Bloom filter chỉ hoạt động đúng nếu cùng một phần tử luôn được ánh xạ tới cùng các vị trí trong suốt vòng đời của bộ lọc.
+A Counting Bloom filter works properly only if the same element always maps to the same positions throughout the filter's lifetime.
 
-Các thông tin phải giữ nhất quán:
+Information that must stay consistent:
 
-- Kích thước m.
-- Số hàm hash k.
-- Thuật toán hash.
-- Seed hoặc secret key.
-- Quy tắc chuẩn hóa dữ liệu.
-- Encoding byte.
-- Quy tắc xử lý vị trí trùng.
+- Size m.
+- Hash count k.
+- Hash algorithm.
+- Seed or secret key.
+- Data normalization rules.
+- Byte encoding.
+- Duplicate-position handling rules.
 
-Nếu thay seed hoặc thuật toán hash mà vẫn giữ nguyên bộ đếm cũ, truy vấn sẽ đọc các vị trí khác và có thể trả false negative.
+Changing the seed or hash algorithm while retaining old counters causes queries to read different positions and risk false negatives.
 
-### 13.1. Chuẩn hóa dữ liệu
+### 13.1. Data Normalization
 
-Ví dụ chuỗi "Cafe" và "cafe" có thể được xem là cùng khóa hoặc hai khóa khác nhau tùy ứng dụng. Nếu lúc add dùng lowercase nhưng lúc query không lowercase, bộ lọc sẽ không nhất quán.
+For example, strings `"Cafe"` and `"cafe"` may count as the same key or two different keys depending on the application. If `add` lowercases while `query` does not, the filter becomes inconsistent.
 
-Nên có một hàm canonicalize dùng chung cho add, query và remove.
+Use a single shared canonicalization function for `add`, `query`, and `remove`.
 
-### 13.2. Đổi cấu hình
+### 13.2. Changing Configuration
 
-Khi thay m, k hoặc hash seed:
+When changing m, k, or hash seed:
 
-1. Tạo filter mới với cấu hình mới.
-2. Duyệt nguồn dữ liệu chính xác đang hoạt động.
-3. Thêm lại từng phần tử và multiplicity cần thiết.
-4. Xác minh kết quả.
-5. Chuyển reader sang filter mới.
-6. Loại filter cũ sau khi không còn reader sử dụng.
+1. Create a new filter with the new configuration.
+2. Scan the active authoritative data source.
+3. Re-add each element with its required multiplicity.
+4. Verify the result.
+5. Switch readers to the new filter.
+6. Retire the old filter once no readers use it.
 
-Không thể chỉ đổi cấu hình hash rồi tiếp tục đọc bộ đếm cũ.
+You cannot simply change the hash configuration and continue reading old counters.
 
-## 14. Cài đặt Python tham chiếu
+## 14. Reference Python Implementation
 
-Ví dụ sau dùng bộ đếm số nguyên không giới hạn của Python để tập trung vào logic. Nó cũng lưu một Counter chính xác theo khóa để xác minh xóa và multiplicity.
+The example below uses Python's unbounded integer counters to focus on logic. It also keeps an exact `Counter` by key to verify deletions and multiplicity.
 
-Sổ theo dõi này làm tăng bộ nhớ lên O(n) theo số khóa phân biệt đang hoạt động. Trong hệ thống thực, nguồn xác minh có thể là database hoặc registry chính xác đã tồn tại; không nên coi sổ này là miễn phí.
+This ledger increases memory to O(n) in active distinct keys. In real systems, the verification source may already exist as a database or exact registry; do not treat this ledger as free memory.
 
-Implementation giả định khóa là chuỗi UTF-8 đã được chuẩn hóa ở phía gọi. Hash được domain-separate theo chỉ số hàm bằng cách đưa i vào đầu vào BLAKE2b. Danh sách vị trí có thể chứa phần tử trùng và được giữ nguyên multiplicity.
+The implementation assumes keys are UTF-8 strings normalized by the caller. Hashes are domain-separated per function index by feeding `i` into BLAKE2b. The position list may contain duplicates and preserves multiplicity.
 
 ```python
 from collections import Counter
@@ -492,8 +492,8 @@ class CountingBloomFilter:
         self.k = k
         self.counters = [0] * m
 
-        # Sổ chính xác để chỉ xóa các lần chèn thực sự đang hoạt động.
-        # Đây là phần minh họa tính đúng đắn, không phải bộ nhớ miễn phí.
+        # Exact ledger to delete only genuinely active insertions.
+        # This illustrates correctness, not zero-cost memory.
         self.active_counts = Counter()
 
     def _positions(self, item):
@@ -513,7 +513,7 @@ class CountingBloomFilter:
     def add(self, item):
         positions = self._positions(item)
 
-        # Giữ cả vị trí trùng: mỗi hash occurrence là một đóng góp.
+        # Keep duplicates: each hash occurrence is one contribution.
         for position in positions:
             self.counters[position] += 1
 
@@ -524,14 +524,14 @@ class CountingBloomFilter:
         return all(self.counters[position] > 0 for position in positions)
 
     def remove(self, item):
-        # Membership dương tính không đủ để chứng minh item đã được thêm.
+        # Positive membership is insufficient to prove item was added.
         if self.active_counts.get(item, 0) == 0:
             return False
 
         positions = self._positions(item)
         needed = Counter(positions)
 
-        # Kiểm tra đủ multiplicity ở từng vị trí trước khi sửa bất kỳ ô nào.
+        # Verify sufficient multiplicity at every position before mutating any cell.
         for position, amount in needed.items():
             if self.counters[position] < amount:
                 raise RuntimeError("counter invariant is corrupted")
@@ -546,7 +546,7 @@ class CountingBloomFilter:
         return True
 
     def exact_active_count(self, item):
-        # Chỉ dùng cho ví dụ và kiểm tra; không phải truy vấn Bloom.
+        # Used only for examples and testing; not a Bloom query.
         return self.active_counts.get(item, 0)
 
 
@@ -569,27 +569,27 @@ assert not cbf.remove("alpha")
 assert cbf.might_contain("beta")
 ```
 
-### 14.1. Vì sao remove dùng Counter(positions)?
+### 14.1. Why Does `remove` Use `Counter(positions)`?
 
-Nếu hai hàm hash tạo cùng vị trí, ví dụ [4,4,9], một lần add tăng bộ đếm 4 hai lần. Khi remove, cần giảm đúng hai lần tại 4. Counter(positions) giúp kiểm tra và trừ theo multiplicity.
+If two hash functions produce the same position, e.g., `[4,4,9]`, a single `add` increments counter 4 twice. When removing, we must decrement position 4 twice. `Counter(positions)` checks and subtracts by multiplicity.
 
-### 14.2. Vì sao cần active_counts?
+### 14.2. Why Is `active_counts` Needed?
 
-Nếu item chưa từng được thêm nhưng tình cờ có tất cả bộ đếm dương, might_contain vẫn có thể trả true. active_counts mới là nguồn xác nhận chính xác trong ví dụ này.
+If `item` was never added yet happens to have all positive counters, `might_contain` still returns true. `active_counts` serves as the exact confirmation source in this example.
 
-### 14.3. Giới hạn của implementation
+### 14.3. Implementation Limitations
 
-- Không hỗ trợ cập nhật đồng thời; cần khóa hoặc giao thức đồng bộ bên ngoài.
-- Bộ đếm Python không tràn nhưng không đại diện cho bộ đếm 4-bit/8-bit trong hệ thống tiết kiệm bộ nhớ.
-- Sổ active_counts tiêu tốn bộ nhớ tỷ lệ với số khóa phân biệt.
-- Chưa triển khai write-ahead log hoặc phục hồi crash.
-- Không hỗ trợ đổi hash seed/config trên dữ liệu đang tồn tại.
+- Does not support concurrent updates; requires external locking or synchronization.
+- Python integers do not overflow, so they do not model fixed 4-bit/8-bit counters in memory-constrained systems.
+- The `active_counts` ledger consumes memory proportional to distinct keys.
+- Does not implement a write-ahead log or crash recovery.
+- Does not support changing hash seed/config on existing data.
 
-Đây là implementation tham chiếu để học bất biến và rủi ro xóa, không phải thư viện production hoàn chỉnh.
+This is a reference implementation for studying invariants and deletion risks, not a complete production library.
 
-## 15. Ví dụ lỗi: membership dương tính nhưng xóa không an toàn
+## 15. Failure Example: Positive Membership Yet Unsafe Deletion
 
-Ta mô phỏng trực tiếp ba bộ đếm:
+Let us simulate three counters directly:
 
 ```python
 counters = [1, 2, 1]
@@ -600,7 +600,7 @@ positions_absent_x = [0, 2]
 
 assert all(counters[p] > 0 for p in positions_absent_x)
 
-# Lỗi: x chưa từng được thêm nhưng bị xóa chỉ vì membership dương tính.
+# Bug: x was never added yet gets deleted purely because membership was positive.
 for p in positions_absent_x:
     counters[p] -= 1
 
@@ -609,256 +609,256 @@ assert not all(counters[p] > 0 for p in positions_a)
 assert not all(counters[p] > 0 for p in positions_b)
 ```
 
-Hai phần tử thật a và b đều bị báo không tồn tại sau thao tác sai. Ví dụ này cho thấy kiểm tra chống underflow không thay thế được xác minh danh tính.
+Both genuine elements a and b are reported absent after the erroneous operation. This example demonstrates that underflow checks cannot substitute for identity verification.
 
-## 16. Phân tích bộ nhớ và xác suất
+## 16. Memory and Probability Analysis
 
-Counting Bloom filter dùng m bộ đếm thay vì m bit. Nếu mỗi bộ đếm có b bit, phần bộ nhớ chính là:
+A Counting Bloom filter uses m counters instead of m bits. If each counter uses b bits, main memory is:
 
 \[
-M=m\cdot b\text{ bit}.
+M=m\cdot b\text{ bits}.
 \]
 
-Với cùng mục tiêu false positive p và n khóa phân biệt đang hoạt động, xấp xỉ:
+For the same false-positive target p and n active distinct keys, approximately:
 
 \[
 \frac{m}{n}\approx-\frac{\ln p}{(\ln 2)^2}
 \]
 
-và:
+and:
 
 \[
 k\approx\frac{m}{n}\ln 2.
 \]
 
-### 16.1. Ví dụ với false positive 1%
+### 16.1. Example with 1% False Positives
 
-Với p = 0,01:
+With p = 0.01:
 
-- m/n xấp xỉ 9,59 bộ đếm cho mỗi khóa phân biệt.
-- k xấp xỉ 6,64, thường chọn 7.
-- Nếu mỗi bộ đếm dùng 4 bit, bộ nhớ bộ đếm xấp xỉ 38,4 bit cho mỗi khóa.
+- `m/n` is approximately 9.59 counters per distinct key.
+- `k` is approximately 6.64, typically chosen as 7.
+- If each counter uses 4 bits, counter memory is roughly 38.4 bits per key.
 
-Với một triệu khóa phân biệt, ước lượng này tương đương khoảng 4,8 MB thập phân cho mảng bộ đếm 4-bit, chưa tính metadata, căn chỉnh và cấu trúc overflow.
+For one million distinct keys, this estimate corresponds to about 4.8 decimal MB for the 4-bit counter array, excluding metadata, alignment, and overflow structures.
 
-Bloom filter chuẩn với cùng p cần khoảng 9,6 bit mỗi khóa, tức xấp xỉ 1,2 MB cho một triệu khóa. Counting Bloom filter tốn thêm bộ nhớ để hỗ trợ xóa.
+A standard Bloom filter with the same p needs about 9.6 bits per key, or roughly 1.2 MB for one million keys. A Counting Bloom filter spends extra memory to support deletion.
 
-### 16.2. Phần tử trùng ảnh hưởng ra sao?
+### 16.2. How Do Duplicate Elements Affect It?
 
-Về occupancy và false positive, số khóa phân biệt đang hoạt động là đại lượng quan trọng: chèn cùng một khóa nhiều lần không tạo thêm vị trí hash mới.
+For occupancy and false positives, the active distinct key count is what matters: inserting the same key repeatedly does not create new hash positions.
 
-Nhưng multiplicity vẫn làm giá trị bộ đếm tăng. Vì vậy, phần tử trùng có thể làm một số bộ đếm tiến gần giới hạn nhanh hơn dù xác suất false positive do số khóa phân biệt không tăng tương ứng.
+However, multiplicity still increases counter values. Therefore, duplicate elements can push some counters toward their cap faster even when the false-positive probability from distinct keys does not rise accordingly.
 
-### 16.3. Chọn độ rộng counter
+### 16.3. Choosing Counter Width
 
-Độ rộng b phải dựa trên tải đóng góp lớn nhất có thể dồn vào một vị trí, không chỉ dựa trên số khóa trung bình. Hash skew, khóa lặp và vị trí hash lặp đều có thể làm một số bộ đếm cao hơn kỳ vọng.
+Width b must be chosen for the peak contribution load that could land on a single position, not merely the average key count. Hash skew, repeated keys, and colliding hash positions can all push specific counters higher than average expectations.
 
-Nên đo histogram bộ đếm, tỷ lệ bộ đếm gần max và số lần overflow. Nếu cần bảo đảm không false negative, không được để counter âm thầm wrap hoặc saturation rồi tiếp tục giảm như thể giá trị chính xác.
+Measure counter histograms, near-max counter fractions, and overflow counts. If no-false-negatives must be guaranteed, never allow counters to silently wrap or saturate and then decrement as though values were exact.
 
-### 16.4. Độ phức tạp thao tác
+### 16.4. Operation Complexity
 
-Gọi k là số vị trí hash, m là số bộ đếm và n là số khóa phân biệt đang hoạt động:
+Let k be the number of hash positions, m the number of counters, and n the active distinct keys:
 
-| Thao tác | Thời gian | Ghi chú |
+| Operation | Time | Notes |
 | --- | ---: | --- |
-| add(x) | O(k) | Tính k vị trí và tăng các đóng góp |
-| might_contain(x) | O(k) | Kiểm tra k bộ đếm |
-| remove(x) | O(k) | Có thêm bước xác minh chính xác |
-| Bộ đếm | O(m) bộ nhớ | m counter, mỗi counter b bit |
-| Exact active-count registry | O(n) bộ nhớ | Lưu khóa và multiplicity |
+| `add(x)` | O(k) | Computes k positions and increments contributions |
+| `might_contain(x)` | O(k) | Checks k counters |
+| `remove(x)` | O(k) | Includes exact verification step |
+| Counters | O(m) space | m counters, each b bits |
+| Exact active-count registry | O(n) space | Stores keys and multiplicity |
 
-Nếu dùng map vị trí để gộp các hash index lặp, việc tạo map tốn O(k) thời gian và O(k) bộ nhớ tạm. Với registry dùng hash table, tra cứu khóa có thời gian kỳ vọng O(1), nhưng vẫn cần tính chi phí lưu khóa, ID hoặc operation log. Counting Bloom filter chỉ giữ được ưu thế bộ nhớ khi nguồn xác minh chính xác đã tồn tại vì mục đích khác hoặc được quản lý riêng theo một trade-off chấp nhận được.
+If a position map aggregates repeated hash indices, building the map takes O(k) time and O(k) temporary space. With a hash-table registry, key lookup takes expected O(1) time, though key/ID/log storage costs still count. A Counting Bloom filter retains its memory advantage only when the authoritative verification source already exists for another reason or is managed separately under an acceptable trade-off.
 
-Các bậc O(k) ở bảng trên tính số lần truy cập bộ đếm và giả định chi phí tính mỗi hash là hằng số. Với khóa dài L byte và implementation phải đọc toàn bộ khóa để tính từng digest, chi phí hash có thể là O(kL); có thể giảm hằng số bằng double hashing nhưng vẫn phải xử lý nội dung khóa ít nhất một lần.
+The O(k) bounds above count counter accesses and assume constant hash evaluation cost. For long keys of L bytes where the implementation reads the whole key per digest, hashing costs O(kL); double hashing can reduce the constant factor while still reading the key at least once.
 
-## 17. Counting Bloom filter so với các lựa chọn khác
+## 17. Counting Bloom Filters vs. Alternatives
 
-| Cấu trúc | False positive | False negative do cấu trúc | Xóa |
+| Structure | False Positives | Structural False Negatives | Deletion |
 | --- | --- | --- | --- |
-| Bloom filter chuẩn | Có | Không nếu chỉ thêm và hash nhất quán | Không hỗ trợ trực tiếp |
-| Counting Bloom filter | Có | Có thể xảy ra nếu xóa/cập nhật sai | Có, nếu xác minh lần chèn và giữ bộ đếm đúng |
-| Hash set chính xác | Không | Không do xác suất | Có |
-| Cuckoo filter | Có | Có thể xảy ra nếu xóa nhầm fingerprint/cấu hình sai | Hỗ trợ xóa theo fingerprint |
-| Database/index chính xác | Không do Bloom | Phụ thuộc tính đúng đắn hệ lưu trữ | Có |
+| Standard Bloom filter | Yes | No if append-only and hashing is consistent | Not directly supported |
+| Counting Bloom filter | Yes | Possible on wrong delete/update | Yes, if insertions are verified and counters kept exact |
+| Exact hash set | No | Not probabilistic | Yes |
+| Cuckoo filter | Yes | Possible on wrong fingerprint delete/misconfiguration | Supports deletion by fingerprint |
+| Exact database/index | Not from Bloom | Depends on storage correctness | Yes |
 
-### 17.1. Khi nào Counting Bloom filter phù hợp?
+### 17.1. When Is a Counting Bloom Filter Suitable?
 
-- Tập dữ liệu lớn, cần membership gần đúng.
-- Có nhu cầu xóa phần tử.
-- Có nguồn dữ liệu chính xác để xác minh thao tác xóa.
-- Chấp nhận false positive nhưng không chấp nhận false negative do lỗi cập nhật.
-- Có thể quản lý counter width, đồng bộ và rebuild.
+- Large datasets needing approximate membership.
+- Requirement to delete elements.
+- An exact data source exists to verify deletion operations.
+- False positives are tolerable, while update-induced false negatives are unacceptable.
+- Counter width, synchronization, and rebuilds can be managed.
 
-### 17.2. Khi nào không nên dùng?
+### 17.2. When Should You Avoid It?
 
-- Không có cách xác minh một lần chèn trước khi xóa.
-- Xóa tùy ý dựa trên kết quả membership của chính bộ lọc.
-- Cần tính đúng đắn tuyệt đối nhưng không có nguồn dữ liệu chính xác.
-- Tải cập nhật đồng thời cao mà không có cơ chế giao dịch.
-- Bộ đếm nhỏ có nguy cơ tràn nhưng không có overflow strategy.
+- No way to verify an insertion before deleting.
+- Arbitrary deletion based solely on the filter's own membership check.
+- Strict exactness required without an authoritative backing store.
+- High concurrent update load without transactional mechanisms.
+- Small counters at overflow risk without an overflow strategy.
 
-Nếu không cần xóa, Bloom filter chuẩn thường đơn giản và tiết kiệm bộ nhớ hơn. Nếu cần xóa nhưng có thể lưu fingerprint và chấp nhận trade-off tương ứng, có thể đánh giá Cuckoo filter; nó cũng cần API xóa được thiết kế cẩn thận.
+If deletion is unnecessary, a standard Bloom filter is simpler and more memory-efficient. If deletion is needed and fingerprints with their trade-offs fit, consider a Cuckoo filter; it still requires a carefully designed deletion API.
 
-## 18. Quy trình cập nhật an toàn
+## 18. Safe Update Workflow
 
-Một API production nên phân biệt rõ:
+A production API should clearly distinguish:
 
-- add(item): ghi nhận một lần chèn mới.
-- might_contain(item): truy vấn gần đúng.
-- remove(item): xóa một lần chèn đã được xác minh.
+- `add(item)`: records a new insertion.
+- `might_contain(item)`: approximate query.
+- `remove(item)`: deletes a verified insertion.
 
-Không nên để remove gọi might_contain rồi coi kết quả true là đủ điều kiện xóa.
+Never let `remove` call `might_contain` and treat `true` as sufficient authorization to delete.
 
-### 18.1. Quy trình remove
+### 18.1. Deletion Workflow
 
-1. Xác minh item đang hoạt động bằng nguồn dữ liệu chính xác.
-2. Xác định multiplicity hoặc ID của lần chèn cần xóa.
-3. Tính đúng vị trí hash và số lần mỗi vị trí xuất hiện.
-4. Kiểm tra bộ đếm đủ lớn cho toàn bộ đóng góp cần giảm.
-5. Áp dụng cập nhật theo transaction hoặc cơ chế có thể phục hồi.
-6. Đánh dấu lần xóa đã commit để retry không thực hiện lần hai.
-7. Ghi metric và phát hiện trạng thái bất thường.
+1. Verify `item` is active via the exact data source.
+2. Determine the multiplicity or ID of the insertion to delete.
+3. Compute exact hash positions and occurrence counts per position.
+4. Verify counters are large enough for all contributions to subtract.
+5. Apply the update transactionally or via a recoverable mechanism.
+6. Mark the deletion committed so retries do not run a second time.
+7. Emit metrics and detect anomalous states.
 
-### 18.2. Khi không có exact membership store
+### 18.2. When No Exact Membership Store Exists
 
-Nếu hệ thống không có nguồn xác minh chính xác, có ba hướng:
+If the system lacks an exact verification source, there are three paths:
 
-- Không hỗ trợ remove; dùng Bloom filter chuẩn hoặc rebuild theo snapshot.
-- Thêm registry chính xác cho các phần tử có thể bị xóa.
-- Thay cấu trúc bằng một bộ lọc khác có semantics phù hợp và vẫn đánh giá rủi ro collision khi xóa.
+- Do not support `remove`; use a standard Bloom filter or rebuild from snapshots.
+- Add an exact registry for elements eligible for deletion.
+- Switch to another filter structure with appropriate semantics while still evaluating collision risks on deletion.
 
-Không có phép kiểm tra nội bộ nào trên các bộ đếm tổng hợp có thể chứng minh một khóa đã được thêm.
+No internal check on aggregated counters can prove a key was added.
 
-## 19. Theo dõi và kiểm tra bất biến
+## 19. Monitoring and Invariant Verification
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Counter zero ratio | Tỷ lệ vị trí chưa có đóng góp |
-| Counter histogram | Phân bố giá trị bộ đếm |
-| Near-overflow count | Số bộ đếm gần giới hạn |
-| Overflow events | Số lần chạm ngưỡng hoặc dùng overflow table |
-| Underflow attempts | Số thao tác bị từ chối vì thiếu đóng góp |
-| False-positive estimate | Ước lượng tỷ lệ dương tính giả |
-| Active key count | Số khóa phân biệt đang hoạt động từ nguồn chính xác |
-| Add/remove operations | Đối chiếu tổng thao tác và nhật ký |
-| Rebuild count | Tần suất tái tạo bộ lọc |
+| Counter zero ratio | Fraction of positions with zero contributions |
+| Counter histogram | Distribution of counter values |
+| Near-overflow count | Number of counters approaching cap |
+| Overflow events | Number of cap hits or overflow table uses |
+| Underflow attempts | Operations rejected due to insufficient contributions |
+| False-positive estimate | Estimated false-positive rate |
+| Active key count | Active distinct keys from the exact source |
+| Add/remove operations | Reconcile total operations and logs |
+| Rebuild count | Frequency of filter reconstruction |
 
-### 19.1. Kiểm tra đối chiếu
+### 19.1. Cross-Checking
 
-Trong môi trường kiểm thử, duy trì một tập chính xác S. Sau mỗi chuỗi thao tác:
+In test environments, maintain an exact set S. After every sequence of operations:
 
-- Với mọi x trong S, filter phải trả might_contain(x) = true.
-- Với x không thuộc S, filter có thể trả true hoặc false.
-- Sau khi remove hợp lệ, nếu x không còn multiplicity, bộ lọc không được bắt buộc trả true; false positive vẫn có thể xảy ra do phần tử khác.
-- Mọi counter phải không âm và khớp số đóng góp hash được tính lại từ S cùng multiplicity.
+- For all x in S, the filter must return `might_contain(x) = true`.
+- For x not in S, the filter may return `true` or `false`.
+- After a valid removal, if x has zero remaining multiplicity, the filter is not required to return `true`; false positives may still occur via other elements.
+- Every counter must be non-negative and match recomputed hash contributions from S and multiplicities.
 
-Kiểm tra bộ đếm bằng cách tái tính từ tập chính xác là cách mạnh để phát hiện lost update, remove lặp hoặc sai multiplicity.
+Validating counters by recomputing from the exact set is a strong way to catch lost updates, duplicate removals, or wrong multiplicities.
 
-### 19.2. Property-based testing
+### 19.2. Property-Based Testing
 
-Có thể tạo ngẫu nhiên chuỗi add/remove/query, duy trì Counter chính xác làm oracle và sau mỗi thao tác kiểm tra:
+Generate random `add`/`remove`/`query` sequences, maintain an exact `Counter` as an oracle, and check after every operation:
 
-1. Counter không âm.
-2. Bộ đếm khớp phép tính lại từ các lần chèn đang hoạt động.
-3. Không có false negative cho khóa còn hoạt động.
-4. Remove khóa không hoạt động không làm thay đổi bộ lọc.
-5. Add/remove lặp được xử lý theo multiplicity đã định nghĩa.
+1. Counters are non-negative.
+2. Counters match recomputation from active insertions.
+3. No false negatives for active keys.
+4. Removing inactive keys leaves the filter unchanged.
+5. Repeated `add`/`remove` calls follow defined multiplicity rules.
 
-Với bộ lọc fixed-width, bổ sung kiểm thử tại ngưỡng 0, max-1, max và overflow.
+For fixed-width filters, add boundary tests at 0, `max-1`, `max`, and overflow.
 
-## 20. Lỗi thường gặp
+## 20. Common Mistakes
 
-### Lỗi 1 — Xóa chỉ vì might_contain trả true
+### Mistake 1 — Deleting Just Because `might_contain` Returned `true`
 
-Dương tính có thể là false positive. Cần nguồn xác minh chính xác trước khi giảm counter.
+A positive can be a false positive. An exact verification source is required before decrementing counters.
 
-### Lỗi 2 — Nghĩ mỗi counter thuộc về một phần tử
+### Mistake 2 — Thinking Each Counter Belongs to One Element
 
-Một counter có thể chứa đóng góp của rất nhiều phần tử. Bộ lọc không lưu danh tính các phần tử đó.
+A counter can aggregate contributions from many elements. The filter does not retain element identities.
 
-### Lỗi 3 — Bỏ qua duplicate insert
+### Mistake 3 — Ignoring Duplicate Inserts
 
-Chèn một khóa nhiều lần tạo multiplicity. Một lần remove chỉ nên đảo một lần add.
+Inserting a key multiple times creates multiplicity. One `remove` should undo only one `add`.
 
-### Lỗi 4 — Dùng set cho vị trí hash
+### Mistake 4 — Using a `set` for Hash Positions
 
-Nếu add đếm vị trí lặp nhưng remove loại trùng, hoặc ngược lại, bộ đếm sẽ lệch. Giữ cùng semantics ở cả hai phía.
+If `add` counts repeated positions while `remove` deduplicates them, or vice versa, counters drift. Keep identical semantics on both sides.
 
-### Lỗi 5 — Chỉ guard counter > 0
+### Mistake 5 — Guarding Only `counter > 0`
 
-Điều kiện này không bảo đảm đủ multiplicity khi vị trí lặp, và cũng không chứng minh item đã được chèn.
+That condition neither guarantees sufficient multiplicity for repeated positions nor proves the item was inserted.
 
-### Lỗi 6 — Cho phép unsigned underflow
+### Mistake 6 — Allowing Unsigned Underflow
 
-Wrap-around có thể biến 0 thành giá trị lớn và làm membership sai. Dùng checked decrement.
+Wrap-around can turn 0 into a large value and corrupt membership. Use checked decrements.
 
-### Lỗi 7 — Saturation rồi vẫn decrement bình thường
+### Mistake 7 — Saturating and Then Decrementing Normally
 
-Saturation làm mất thông tin về số đóng góp vượt ngưỡng. Cần overflow table, sticky policy hoặc rebuild.
+Saturation discards overflow counts. An overflow table, sticky policy, or rebuild is required.
 
-### Lỗi 8 — Cho rằng atomic counter là atomic filter
+### Mistake 8 — Thinking Atomic Counters Make an Atomic Filter
 
-Một thao tác cập nhật k bộ đếm là một nhóm thay đổi. Reader có thể thấy trạng thái dở dang nếu không có đồng bộ.
+Updating k counters is a group of mutations. Readers can observe partial states without synchronization.
 
-### Lỗi 9 — Retry add/remove mà không có operation ID
+### Mistake 9 — Retrying `add`/`remove` Without Operation IDs
 
-Retry có thể tăng hoặc giảm nhiều lần. Cần idempotency key hoặc log giao dịch.
+Retries can increment or decrement multiple times. Use idempotency keys or transaction logs.
 
-### Lỗi 10 — Đổi hash seed nhưng giữ counter cũ
+### Mistake 10 — Changing Hash Seeds While Keeping Old Counters
 
-Các vị trí mới không tương ứng bộ đếm cũ. Phải rebuild từ nguồn chính xác.
+New positions do not match old counters. Rebuild from the exact source.
 
-### Lỗi 11 — Chỉ kiểm tra membership mà không đối chiếu counter
+### Mistake 11 — Testing Only Membership Without Verifying Counters
 
-False positive vốn là hành vi hợp lệ. Cần kiểm tra bất biến bộ đếm với oracle chính xác trong kiểm thử.
+False positives are valid behavior. Verify counter invariants against an exact oracle in tests.
 
-### Lỗi 12 — Không phân biệt false positive và false negative
+### Mistake 12 — Confusing False Positives with False Negatives
 
-False positive làm kiểm tra tốn thêm công việc; false negative có thể khiến hệ thống bỏ qua một phần tử thực sự tồn tại. Xóa sai có thể biến một bộ lọc vốn chỉ có false positive thành bộ lọc có false negative.
+False positives cause extra verification work; false negatives can make the system skip genuinely existing elements. Wrong deletions can turn a false-positive-only filter into one producing false negatives.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-**Bài 1 — Cấu trúc.** Counting Bloom filter thay bit bằng loại dữ liệu nào và vì sao?
+**Exercise 1 — Structure.** What data type does a Counting Bloom filter substitute for bits, and why?
 
-**Bài 2 — Membership.** Nếu tất cả counter tại các vị trí hash đều dương, ta có thể kết luận điều gì?
+**Exercise 2 — Membership.** If all counters at the hash positions are positive, what can we conclude?
 
-**Bài 3 — Bất biến.** Viết ý nghĩa của C[j] sau một chuỗi add/remove hợp lệ.
+**Exercise 3 — Invariant.** Write the meaning of `C[j]` after a valid sequence of `add`/`remove` operations.
 
-**Bài 4 — Xóa false positive.** Vì sao kiểm tra mọi counter > 0 trước khi remove vẫn có thể tạo false negative cho phần tử khác?
+**Exercise 4 — Deleting a False Positive.** Why can checking all `counters > 0` before `remove` still produce false negatives for other elements?
 
-**Bài 5 — Phần tử trùng.** Nếu x được add hai lần, remove một lần thì trạng thái multiplicity đúng của x là bao nhiêu?
+**Exercise 5 — Duplicate Elements.** If x is added twice and removed once, what is x's proper multiplicity state?
 
-**Bài 6 — Vị trí lặp.** Nếu H(x) = [4,4,9], một lần add phải thay đổi các counter như thế nào?
+**Exercise 6 — Repeated Positions.** If `H(x) = [4,4,9]`, how must a single `add` update counters?
 
-**Bài 7 — Underflow.** Bộ đếm unsigned 4-bit bị giảm từ 0 có thể trở thành giá trị nào theo modulo 16?
+**Exercise 7 — Underflow.** What value can an unsigned 4-bit counter decremented from 0 wrap around to modulo 16?
 
-**Bài 8 — Saturation.** Vì sao counter bão hòa ở 15 không thể giảm chính xác sau khi giá trị thật từng vượt 15?
+**Exercise 8 — Saturation.** Why cannot a counter saturated at 15 be decremented accurately after its true value exceeded 15?
 
-**Bài 9 — Đồng thời.** Atomic fetch_add cho từng counter có bảo đảm reader không thấy một lần add dở dang không?
+**Exercise 9 — Concurrency.** Does atomic `fetch_add` on individual counters guarantee readers never see a half-finished `add`?
 
-**Bài 10 — Retry.** Vì sao operation ID hữu ích khi client không biết yêu cầu add đã commit hay chưa?
+**Exercise 10 — Retries.** Why is an operation ID useful when a client does not know whether an `add` request committed?
 
-**Bài 11 — Hash version.** Điều gì xảy ra nếu đổi seed hash mà giữ nguyên counter array?
+**Exercise 11 — Hash Version.** What happens if the hash seed changes while keeping the existing counter array?
 
-**Bài 12 — Thiết kế.** Nếu ứng dụng cần xóa nhưng không có tập chính xác hoặc nhật ký lần chèn, nên thay đổi API/chọn cấu trúc thế nào?
+**Exercise 12 — Design.** If an application needs deletion without an exact set or insertion log, how should the API or structure choice change?
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** Dùng m bộ đếm để ghi số đóng góp hash, nhờ đó có thể giảm đóng góp khi xóa một lần chèn hợp lệ.
-- **Bài 2:** Chỉ kết luận phần tử có thể tồn tại; vẫn có thể là false positive.
-- **Bài 3:** C[j] bằng tổng số lần các lần chèn đang hoạt động có một hàm hash ánh xạ tới j.
-- **Bài 4:** Một khóa chưa từng thêm có thể va chạm với các counter dương; giảm chúng có thể đưa counter dùng chung về 0.
-- **Bài 5:** Còn một lần chèn đang hoạt động.
-- **Bài 6:** Tăng counter 4 hai lần và counter 9 một lần; remove phải giảm đúng như vậy.
-- **Bài 7:** 15, vì 0-1 modulo 16 bằng 15.
-- **Bài 8:** Bộ đếm đã mất thông tin về số đóng góp vượt 15; giảm từ giá trị bão hòa có thể về 0 quá sớm.
-- **Bài 9:** Không. Reader vẫn có thể quan sát một số counter đã tăng và các counter khác chưa tăng.
-- **Bài 10:** Để retry cùng một thao tác không tạo thêm một lần tăng ngoài ý muốn.
-- **Bài 11:** Query tính vị trí khác với lúc add và có thể trả false negative.
-- **Bài 12:** Không cho phép remove chỉ dựa trên membership; dùng nguồn xác minh chính xác, registry multiplicity hoặc chọn filter không hỗ trợ xóa.
+- **Exercise 1:** Uses m counters to record hash contribution counts, allowing contributions to be decremented when deleting a valid insertion.
+- **Exercise 2:** Only conclude the element is possibly present; it could still be a false positive.
+- **Exercise 3:** `C[j]` equals the total number of times active insertions have a hash function mapping to j.
+- **Exercise 4:** An unadded key can collide with positive counters; decrementing them can drive a shared counter to 0.
+- **Exercise 5:** One active insertion remains.
+- **Exercise 6:** Increment counter 4 twice and counter 9 once; `remove` must decrement identically.
+- **Exercise 7:** 15, since `0 - 1 mod 16 = 15`.
+- **Exercise 8:** The counter lost information about contributions above 15; decrementing from the saturated value can hit 0 prematurely.
+- **Exercise 9:** No. Readers can still observe some counters incremented while others have not yet updated.
+- **Exercise 10:** So retrying the same operation does not cause an unintended second increment.
+- **Exercise 11:** Queries compute different positions than `add` did and can return false negatives.
+- **Exercise 12:** Do not allow `remove` based purely on membership; use an exact verification source, a multiplicity registry, or choose a non-deleting filter.
 
-## 22. Ghi nhớ
+## 22. Summary
 
-Counting Bloom filter thay mảng bit bằng bộ đếm để hỗ trợ xóa các lần chèn đã được xác minh. Mỗi counter phải bằng tổng đóng góp hash còn hoạt động tại vị trí đó. Kiểm tra mọi counter dương chỉ cho biết phần tử có thể tồn tại; false positive không phải bằng chứng để xóa. Remove sai có thể giảm counter dùng chung và tạo false negative cho phần tử thật. Cần quản lý multiplicity, vị trí hash lặp, underflow, overflow, saturation, đồng thời, crash và retry. Muốn xóa an toàn phải có nguồn dữ liệu chính xác hoặc nhật ký lần chèn; các cập nhật nhiều counter cần transaction hay cơ chế phục hồi phù hợp. Hãy coi bất biến counter là điều kiện đúng đắn cốt lõi và kiểm tra nó bằng một oracle chính xác trong kiểm thử.
+A Counting Bloom filter replaces bit arrays with counters to support deleting verified insertions. Every counter must equal the sum of active hash contributions at that position. Seeing all positive counters only means an element is possibly present; a false positive is not proof for deletion. Wrong removals can decrement shared counters and cause false negatives for real elements. You must manage multiplicity, repeated hash positions, underflow, overflow, saturation, concurrency, crashes, and retries. Safe deletion requires an exact data source or insertion log; multi-counter updates need transactions or proper recovery mechanisms. Treat the counter invariant as the core correctness condition and verify it with an exact oracle in tests.

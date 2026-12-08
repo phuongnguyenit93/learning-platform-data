@@ -1,42 +1,42 @@
-# WebServerFactoryCustomizer và tùy biến Tomcat
+# WebServerFactoryCustomizer and Customizing Tomcat
 
-Trong ứng dụng **Spring Boot** chạy trên nền Servlet, một cách thông dụng để phục vụ HTTP là đóng gói **Apache Tomcat Embedded** cùng ứng dụng. Spring Boot tự tạo Web Server Factory, khởi động Connector và Servlet Context; người phát triển chủ yếu viết Controller, Filter và các bean nghiệp vụ. Tuy nhiên, khi hệ thống cần tinh chỉnh thread pool, timeout, connection limits, Servlet Context hoặc Valve, chỉ sử dụng các mặc định của framework có thể không đủ.
+In a Servlet-based **Spring Boot** application, a common way to serve HTTP is packaging **embedded Apache Tomcat** with the application. Spring Boot automatically creates the Web Server Factory, starts the Connector, and initializes the Servlet Context; developers primarily write Controllers, Filters, and business beans. However, when a system needs to tune thread pools, timeouts, connection limits, the Servlet Context, or Valves, relying solely on framework defaults may not be enough.
 
-**`WebServerFactoryCustomizer`** là extension point của Spring Boot cho phép can thiệp vào **factory tạo embedded web server trước khi server được khởi động**. Khi ứng dụng dùng Tomcat, một customizer có thể nhắm tới **`TomcatServletWebServerFactory`** để truy cập API của Tomcat; còn các cấu hình đơn giản như port, context path, threads và access log thường đã có sẵn **`server.*` properties**.
+**`WebServerFactoryCustomizer`** is Spring Boot's extension point allowing intervention in the **factory that builds the embedded web server before the server starts**. When an application uses Tomcat, a customizer can target **`TomcatServletWebServerFactory`** to access Tomcat's API; meanwhile, simpler settings such as port, context path, threads, and access logs usually already have **`server.*` properties**.
 
-Mục tiêu của bài là hiểu ranh giới giữa cấu hình Spring Boot và Tomcat gốc, viết customizer an toàn, lý giải thứ tự áp dụng cấu hình, quản lý Connector/Context/Valve đúng lifecycle, rồi kiểm chứng trên HTTP endpoint, JMX/metrics và log thực tế. Nội dung nằm trong phạm vi module `RUNTIME_SERVLET_CONTAINER_TOMCAT`: dù Spring Boot cung cấp auto-configuration, Servlet lifecycle, thread processing, classloader, session, TLS, logging và hiệu năng vẫn là các đặc tính của **Tomcat đang chạy bên trong JVM**.
+This lesson aims to clarify the boundary between Spring Boot configuration and native Tomcat, write safe customizers, explain configuration application order, manage Connectors/Contexts/Valves in the proper lifecycle, and verify against HTTP endpoints, JMX/metrics, and actual logs. The content falls within module `RUNTIME_SERVLET_CONTAINER_TOMCAT`: even though Spring Boot provides auto-configuration, Servlet lifecycle, thread processing, classloaders, sessions, TLS, logging, and performance remain characteristics of **Tomcat running inside the JVM**.
 
-> Các ví dụ Java chọn **Spring Boot 3.x, Java 17 và Tomcat 10.1/Jakarta Servlet** làm nền minh họa. Tên API và danh mục configuration properties có thể khác ở các dòng Boot/Tomcat; hãy kiểm tra version được tổ chức phê duyệt, BOM và runtime thực tế trước khi đưa vào production. Bài không dùng hoặc khuyến nghị một patch release cố định chưa được kiểm chứng.
+> Java examples use **Spring Boot 3.x, Java 17, and Tomcat 10.1/Jakarta Servlet** as an illustrative baseline. API names and configuration property catalogs may differ across Boot/Tomcat branches; check the organization-approved version, BOM, and actual runtime before moving to production. This lesson does not use or recommend an unverified fixed patch release.
 
-## 1. Vì sao cần tùy biến embedded Tomcat?
+## 1. Why Customize Embedded Tomcat?
 
-Trong môi trường production, team có thể cần:
+In production environments, a team may need to:
 
-- Giới hạn số HTTP worker threads, số kết nối, keep-alive và thời gian chờ phù hợp tải đo được.
-- Đặt Servlet Context path khác `/` hoặc thêm các setting riêng cho Context.
-- Gắn Tomcat `Valve` để ghi access log, chuẩn hóa trusted proxy metadata hoặc xử lý chức năng container-level phù hợp.
-- Kích hoạt HTTPS/HTTP/2, kết nối quản trị nội bộ hoặc giao diện khác, nhưng không mở thêm listener trái với chính sách mạng.
-- Cấu hình điều kiện theo môi trường mà `application.properties` không biểu diễn được.
-- Đảm bảo Tomcat nhận các resource/Connector customizers trước khi Context và Connector start.
+- Bound HTTP worker threads, connections, keep-alive, and wait times to match measured load.
+- Set a Servlet Context path other than `/` or apply Context-specific settings.
+- Attach a Tomcat `Valve` for access logging, normalizing trusted proxy metadata, or handling appropriate container-level behavior.
+- Enable HTTPS/HTTP/2, internal admin listeners, or additional interfaces without opening extra listeners against network policy.
+- Apply conditional environment configuration that `application.properties` cannot express.
+- Ensure Tomcat receives resource/Connector customizers before Context and Connector startup.
 
-**Không phải nhu cầu nào cũng cần Java customizer.** Boot đã có property binding cho nhiều thiết lập. Nếu có thể biểu đạt bằng một cấu hình rõ ràng, kiểm thử được và không chồng chéo, nên ưu tiên property thay vì viết code đụng trực tiếp vào container internals.
+**Not every requirement needs a Java customizer.** Boot already provides property binding for many settings. If something can be expressed via a clear, testable, non-overlapping property, prefer the property instead of writing code touching container internals directly.
 
-### 1.1. Ví dụ yêu cầu
+### 1.1. Example Requirements
 
-Dịch vụ `orders` phục vụ REST API sau Nginx. Bạn muốn:
+The `orders` service serves a REST API behind Nginx. You want:
 
-1. Port chính là 8080, Context path `/orders`.
-2. HTTP worker pool tối đa 200 threads, accept backlog setting 100, giới hạn connections có cơ sở.
-3. Giới hạn keep-alive requests trong những kết nối kéo dài.
-4. Ghi access log với request ID do trusted ingress tạo.
-5. Chỉ nhận `X-Forwarded-*` từ proxy đáng tin và trả HTTPS redirects đúng.
-6. Không lộ các cổng phụ, actuator, JMX và thông tin nhạy cảm ra Internet.
+1. Primary port 8080, Context path `/orders`.
+2. HTTP worker pool capped at 200 threads, accept backlog setting 100, reasoned connection limit.
+3. Keep-alive request limit on long-lived connections.
+4. Access logs recording the request ID generated by trusted ingress.
+5. Accept `X-Forwarded-*` only from trusted proxies and return accurate HTTPS redirects.
+6. Avoid exposing secondary ports, actuator, JMX, or sensitive info to the Internet.
 
-Những mục đầu nên xem **`server.*` properties**. Những tùy biến chưa được framework expose hoặc có điều kiện phức tạp mới dùng **`WebServerFactoryCustomizer<TomcatServletWebServerFactory>`**.
+For the first items, look at **`server.*` properties**. Only customizations not exposed by the framework or requiring complex conditionals should use **`WebServerFactoryCustomizer<TomcatServletWebServerFactory>`**.
 
-## 2. Spring Boot tạo Tomcat bằng cách nào?
+## 2. How Does Spring Boot Create Tomcat?
 
-Khi trên classpath có Spring MVC/Servlet runtime và embedded Tomcat phù hợp, Spring Boot kích hoạt servlet web application context và cấu hình factory của Tomcat. Luồng đơn giản hóa:
+When Spring MVC/Servlet runtime and compatible embedded Tomcat are on the classpath, Spring Boot activates the servlet web application context and configures Tomcat's factory. Simplified flow:
 
 ~~~mermaid
 flowchart TD
@@ -52,39 +52,39 @@ flowchart TD
     H --> I[Web server running]
 ~~~
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ServletWebServerApplicationContext` | Spring ApplicationContext dành cho Servlet web server, phối hợp tạo/khởi động server |
-| `ServletWebServerFactory` | Contract tạo web server cho Servlet stack |
-| `ConfigurableServletWebServerFactory` | API cấu hình chung như port, context path, error pages |
-| `TomcatServletWebServerFactory` | Implementation tạo embedded Tomcat |
-| `WebServerFactoryCustomizer<T>` | Gọi `customize(T factory)` để tinh chỉnh factory trước khi server start |
-| `TomcatConnectorCustomizer` | Callback áp lên Tomcat Connector được factory quản lý |
-| `TomcatContextCustomizer` | Callback áp lên Tomcat `Context` |
-| `Valve` | Thành phần container pipeline, ví dụ `AccessLogValve` |
-| `WebServerInitializedEvent` | Tín hiệu web server đã khởi tạo, có thể đọc cổng thực tế |
+| `ServletWebServerApplicationContext` | Spring `ApplicationContext` for Servlet web servers; coordinates creating/starting the server |
+| `ServletWebServerFactory` | Contract creating a web server for the Servlet stack |
+| `ConfigurableServletWebServerFactory` | Common configuration API such as port, context path, error pages |
+| `TomcatServletWebServerFactory` | Implementation creating embedded Tomcat |
+| `WebServerFactoryCustomizer<T>` | Invokes `customize(T factory)` to tweak the factory before server start |
+| `TomcatConnectorCustomizer` | Callback applied to Tomcat Connectors managed by the factory |
+| `TomcatContextCustomizer` | Callback applied to Tomcat `Context` |
+| `Valve` | Container pipeline component, e.g. `AccessLogValve` |
+| `WebServerInitializedEvent` | Signal that the web server initialized, allowing reading the actual port |
 
-Ở dòng Boot tương ứng, auto-configuration tạo factory theo điều kiện **không có bean factory tương đương đã khai báo**. Nếu ứng dụng tự định nghĩa một `TomcatServletWebServerFactory`, phần tạo factory mặc định có thể nhường chỗ cho bean đó. Tuy nhiên, các `WebServerFactoryCustomizer` phù hợp vẫn có thể được áp dụng trên factory do người dùng tạo; không nên nhầm “tự cung cấp factory” với “Boot không chạy customizers nữa”.
+In corresponding Boot branches, auto-configuration creates the factory conditionally when **no equivalent factory bean is already declared**. If the app defines its own `TomcatServletWebServerFactory`, default factory creation may back off in favor of that bean. However, matching `WebServerFactoryCustomizer`s can still apply to the user-created factory; do not confuse "providing your own factory" with "Boot stops running customizers."
 
-### 2.1. Customizer được gọi khi nào?
+### 2.1. When Are Customizers Invoked?
 
-Trong quy trình tạo bean, Boot sử dụng cơ chế post-processing để gọi các factory customizers **trước khi factory sinh ra web server**. Vì vậy:
+During bean creation, Boot uses post-processing to invoke factory customizers **before the factory produces the web server**. Therefore:
 
-- `customize(...)` là bước **cấu hình lúc startup**, không phải callback cho từng HTTP request.
-- Không nên gọi `tomcat.start()`, `connector.start()` hoặc tự quản lý server lifecycle bên trong customizer.
-- Không giả định có thể sửa mọi property của Connector sau khi đã bind/start.
-- Thay đổi cấu hình bean qua một API runtime khác không tự động gọi lại toàn bộ customizers.
-- Với thay đổi cần restart/redeploy, nên thực hiện rolling rollout và xác minh setting ở instance mới.
+- `customize(...)` is a **startup configuration step**, not a per-HTTP-request callback.
+- Do not call `tomcat.start()`, `connector.start()`, or manually manage server lifecycle inside a customizer.
+- Do not assume you can modify any Connector property after it has bound/started.
+- Changing bean configuration via another runtime API does not automatically re-run all customizers.
+- Changes requiring restart/redeploy should go through a rolling rollout and verify settings on the new instance.
 
-### 2.2. Servlet stack và reactive stack
+### 2.2. Servlet Stack vs. Reactive Stack
 
-Bài này tập trung vào **Spring MVC/Servlet với TomcatServletWebServerFactory**. Nếu ứng dụng dùng WebFlux thuần với Reactor Netty, loại factory là **ReactiveWebServerFactory**, và một customizer chỉ nhắm `TomcatServletWebServerFactory` sẽ không áp dụng. WebFlux cũng có thể chạy với một servlet-based runtime theo topology cụ thể, nên hãy xác minh **web application type và server factory thực tế**, không quyết định chỉ bằng tên starter trong POM.
+This lesson focuses on **Spring MVC/Servlet with `TomcatServletWebServerFactory`**. If an app uses pure WebFlux with Reactor Netty, the factory type is **`ReactiveWebServerFactory`**, and a customizer targeting `TomcatServletWebServerFactory` will not apply. WebFlux can also run on a servlet-based runtime in specific topologies, so verify the **actual web application type and server factory** rather than judging solely by the starter name in the POM.
 
-## 3. Cấu hình nào nên dùng `application.properties`?
+## 3. Which Settings Should Use `application.properties`?
 
-Trước khi viết Java code, xem những settings Spring Boot expose cho Tomcat. Ví dụ minh họa với Boot 3.x:
+Before writing Java code, review what Spring Boot exposes for Tomcat. Illustrative example with Boot 3.x:
 
 ~~~properties
 spring.application.name=orders-service
@@ -98,53 +98,53 @@ server.tomcat.threads.min-spare=20
 server.tomcat.max-connections=8192
 server.tomcat.accept-count=100
 
-# HTTP/1.1 keep-alive và connection timeout.
+# HTTP/1.1 keep-alive and connection timeout.
 server.tomcat.connection-timeout=20s
 server.tomcat.keep-alive-timeout=20s
 server.tomcat.max-keep-alive-requests=100
 
-# HTTP access log (cần writable directory và log collection).
+# HTTP access log (requires writable directory and log collection).
 server.tomcat.accesslog.enabled=true
 server.tomcat.accesslog.pattern=%h %t "%m %U" %s %b %D
 
-# Servlet session: chính sách thực tế tùy ứng dụng.
+# Servlet session: actual policy depends on application.
 server.servlet.session.timeout=30m
 server.servlet.session.cookie.http-only=true
 
-# Chỉ dùng nếu proxy phía trước thực sự đáng tin và cấu hình đầy đủ.
+# Use only if the front proxy is truly trusted and fully configured.
 # server.forward-headers-strategy=native
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `server.port` và `server.servlet.context-path` là cấu hình ở tầng Boot.
-- `server.tomcat.threads.max/min-spare` cấu hình Tomcat worker capacity trong topology tương ứng. Nếu ứng dụng khai báo shared Executor/connector đặc biệt, cần kiểm tra pool **thực sự** xử lý request.
-- `server.tomcat.max-connections` khác `server.tomcat.threads.max`: HTTP keep-alive connections không nhất thiết giữ worker trong toàn bộ thời gian idle.
-- `server.tomcat.accept-count` là thiết lập accept backlog, **không phải đồng hồ đo số request đang queue**.
-- `connection-timeout`, `keep-alive-timeout` và `max-keep-alive-requests` giải quyết các thời điểm khác nhau của connection, không phải business request deadline.
-- `accesslog.enabled` chỉ bật access log của Tomcat. Application logging, proxy logs và request correlation ID còn cần cấu hình riêng.
-- `http-only` làm cookie khó bị đọc bởi browser JavaScript, nhưng không thay yêu cầu HTTPS/Secure/SameSite và bảo vệ session fixation.
+- `server.port` and `server.servlet.context-path` are Boot-layer settings.
+- `server.tomcat.threads.max/min-spare` configure Tomcat worker capacity in the corresponding topology. If the app declares a shared Executor or special connector, verify which pool **actually** processes requests.
+- `server.tomcat.max-connections` differs from `server.tomcat.threads.max`: HTTP keep-alive connections do not necessarily occupy a worker across their entire idle time.
+- `server.tomcat.accept-count` configures the accept backlog, **not a meter of queued requests**.
+- `connection-timeout`, `keep-alive-timeout`, and `max-keep-alive-requests` govern different connection phases, not business request deadlines.
+- `accesslog.enabled` only turns on Tomcat's access log. Application logging, proxy logs, and request correlation IDs still need separate configuration.
+- `http-only` makes cookies harder for browser JavaScript to read, yet does not replace HTTPS/`Secure`/`SameSite` or session fixation protection.
 
-**Quan trọng:** các property names và default values có thể thay đổi giữa các dòng Boot. Một property không được binding vì sai tên có thể để Tomcat chạy với default; phải quan sát **effective runtime config** thay vì suy từ sự hiện diện của dòng text.
+**Important:** property names and defaults can change across Boot branches. A property that fails to bind due to a typo may leave Tomcat running on defaults; inspect the **effective runtime config** instead of trusting a line of text.
 
-### 3.1. Phân biệt property, bean customizer và direct Tomcat API
+### 3.1. Distinguishing Properties, Bean Customizers, and Direct Tomcat API
 
-| Nhu cầu | Cách ưu tiên | Khi nào dùng code |
+| Need | Preferred Approach | When to Use Code |
 |---|---|---|
-| Port, context path, session timeout | `server.*` properties | Khi phải tính theo profile/logic không biểu diễn được |
-| Thread/connection limits, basic timeout | `server.tomcat.*` | Khi cần một option chưa được expose hoặc sửa theo Connector cụ thể |
-| Access log | `server.tomcat.accesslog.*` | Khi cần Valve khác hoặc pattern behavior ngoài cấu hình sẵn |
-| Trusted proxy forwarding | `server.forward-headers-strategy` + trusted proxy settings | Khi cần custom chain, sau đánh giá security |
-| Servlet-level Filters/Listeners | `@Bean FilterRegistrationBean`/Servlet registration | Khi xử lý request ở ứng dụng, không phải container Valve |
-| Tomcat Connector options nâng cao | `TomcatConnectorCustomizer` | Khi không có property tương đương |
-| Context-level Tomcat settings | `TomcatContextCustomizer` | Khi có lý do container-specific đã kiểm chứng |
-| Truy vấn port thực sau startup | Event hoặc test `@LocalServerPort` | Không dùng factory customizer để đo port đã bind |
+| Port, context path, session timeout | `server.*` properties | When computed dynamically by profile/logic that properties cannot express |
+| Thread/connection limits, basic timeouts | `server.tomcat.*` | When an option is unexposed or varies per Connector |
+| Access log | `server.tomcat.accesslog.*` | When needing another Valve or pattern behavior beyond built-in config |
+| Trusted proxy forwarding | `server.forward-headers-strategy` + trusted proxy settings | When needing a custom chain, after security review |
+| Servlet-level Filters/Listeners | `@Bean FilterRegistrationBean`/Servlet registration | When processing requests at app level rather than container Valve |
+| Advanced Tomcat Connector options | `TomcatConnectorCustomizer` | When no equivalent property exists |
+| Context-level Tomcat settings | `TomcatContextCustomizer` | When there is a verified container-specific reason |
+| Reading actual port after startup | Event or test `@LocalServerPort` | Do not use a factory customizer to read the bound port |
 
-**Đặt cùng một setting ở hai nơi có thể tạo xung đột.** Ví dụ `server.tomcat.max-connections=8192` nhưng user customizer lại gọi `setMaxConnections(10000)`. Giá trị thực tế phụ thuộc thứ tự customizer và việc Connector được tạo; cấu hình “source of truth” phải rõ ràng, không nên dựa vào thứ tự ngẫu nhiên.
+**Setting the same parameter in two places can create conflicts.** For example, `server.tomcat.max-connections=8192` while a user customizer calls `setMaxConnections(10000)`. The effective value depends on customizer ordering and Connector creation; keep a clear "source of truth" rather than relying on accidental ordering.
 
-## 4. Tạo một `WebServerFactoryCustomizer` đầu tiên
+## 4. Creating Your First `WebServerFactoryCustomizer`
 
-Generic customizer nhắm API Servlet web server:
+Generic customizer targeting the Servlet web server API:
 
 ~~~java
 package com.example.orders.config;
@@ -168,42 +168,42 @@ public class GenericWebServerConfig {
 }
 ~~~
 
-Mục đích của ví dụ là cho thấy **cú pháp và nơi extension point được gọi**, không phải khuyến nghị hardcode port/context path trong mọi môi trường. Với hai settings này, sử dụng `server.port` và `server.servlet.context-path` trong external configuration thường tốt hơn.
+The goal of this example is showing **syntax and where the extension point is called**, not recommending hardcoded ports/context paths in all environments. For these two settings, using `server.port` and `server.servlet.context-path` in external configuration is usually better.
 
-### 4.1. Generic type quyết định phạm vi
+### 4.1. Generic Type Determines Scope
 
-`WebServerFactoryCustomizer<ConfigurableServletWebServerFactory>` áp dụng cho factory tương thích contract đó trong Servlet stack; nó không có API Tomcat-specific như `addConnectorCustomizers(...)`. Khi cần dùng Tomcat classes, hãy nhắm trực tiếp:
+`WebServerFactoryCustomizer<ConfigurableServletWebServerFactory>` applies to any compatible factory in the Servlet stack; it lacks Tomcat-specific APIs like `addConnectorCustomizers(...)`. When you need Tomcat classes, target directly:
 
 ~~~java
 WebServerFactoryCustomizer<TomcatServletWebServerFactory>
 ~~~
 
-Điều đó giúp:
+This helps by:
 
-- Compiler biết kiểu factory, không cần cast không an toàn.
-- Rõ ứng dụng đang phụ thuộc Tomcat; nếu đổi sang Jetty/Undertow, customizer này không còn phù hợp và cần được xem xét.
-- Không làm framework phải ép mọi web server implementation hiểu Tomcat Connector/Valve.
+- Letting the compiler know the exact factory type without unsafe casts.
+- Making the Tomcat dependency explicit; if switching to Jetty/Undertow, this customizer no longer applies and must be reviewed.
+- Avoiding forcing the framework to make every web server implementation understand Tomcat Connectors/Valves.
 
-### 4.2. Customizer không phải `TomcatServletWebServerFactory` bean
+### 4.2. A Customizer Is Not a `TomcatServletWebServerFactory` Bean
 
-Đừng viết một bean factory mới chỉ để đổi một tham số:
+Do not write a new factory bean just to change one parameter:
 
 ~~~java
-// Cần cân nhắc kỹ: tự định nghĩa factory có thể làm auto-configuration
-// mặc định backing-off và buộc bạn đảm nhận thêm trách nhiệm.
+// Think carefully: declaring your own factory can cause default
+// auto-configuration to back off and shift extra responsibility onto you.
 @Bean
 TomcatServletWebServerFactory replacementFactory() {
     return new TomcatServletWebServerFactory();
 }
 ~~~
 
-Nếu chỉ cần thêm Connector setting, ưu tiên customizer trên factory do Boot tạo. Chỉ cung cấp factory bean đầy đủ khi cần **thay chiến lược tạo server** và đã hiểu tất cả auto-configuration đang bị thay thế.
+If you only need to add Connector settings, prefer a customizer on the Boot-created factory. Only supply a full factory bean when you need to **replace the server creation strategy** and understand every piece of auto-configuration being replaced.
 
-## 5. Tùy biến Tomcat Connector bằng Java code
+## 5. Customizing the Tomcat Connector with Java Code
 
-Một Connector có `ProtocolHandler` thực hiện HTTP parsing, quản lý sockets và tương tác với worker threads/Executor. Với Tomcat HTTP/1.1 NIO phổ biến, protocol handler có thể là subtype của `AbstractHttp11Protocol`.
+A Connector has a `ProtocolHandler` that performs HTTP parsing, manages sockets, and interacts with worker threads/Executors. With standard Tomcat HTTP/1.1 NIO, the protocol handler may be a subtype of `AbstractHttp11Protocol`.
 
-Ví dụ một customizer cho `TomcatServletWebServerFactory`:
+Example customizer for `TomcatServletWebServerFactory`:
 
 ~~~java
 package com.example.orders.config;
@@ -233,65 +233,65 @@ public class TomcatConnectorTuning {
 }
 ~~~
 
-Đây là **đoạn minh họa cú pháp Boot 3.x/Tomcat 10.1**; các số 20.000 ms/8.192/100 không phải khuyến nghị cấu hình chung. Cần kiểm tra đúng API trong Tomcat artifact và runtime đã chọn trước khi phát hành.
+This **illustrates Boot 3.x/Tomcat 10.1 syntax**; the values 20,000 ms/8,192/100 are not general recommendations. Verify exact APIs in the chosen Tomcat artifact and runtime before releasing.
 
-### 5.1. Vì sao dùng `addConnectorCustomizers`?
+### 5.1. Why Use `addConnectorCustomizers`?
 
-`TomcatServletWebServerFactory` sẽ tạo các Connector theo lifecycle của nó. `addConnectorCustomizers(...)` cho phép đăng ký callback xử lý Connector **trước khi Tomcat start**, thay vì tìm Connector sau startup rồi sửa qua side effect.
+`TomcatServletWebServerFactory` creates Connectors during its lifecycle. `addConnectorCustomizers(...)` lets you register a callback acting on the Connector **before Tomcat starts**, rather than hunting for Connectors after startup and mutating them via side effects.
 
-Các lợi ích:
+Benefits:
 
-- Boot vẫn sở hữu factory/server lifecycle và nhiều setting mặc định.
-- Có thể kiểm tra `ProtocolHandler` rồi chỉ áp dụng tùy chỉnh cho loại tương thích.
-- Không tự tạo một Tomcat server thứ hai trong ApplicationContext.
-- Tùy chỉnh được mô tả bằng một bean dễ kiểm thử/review.
+- Boot continues owning the factory/server lifecycle and most default settings.
+- You can inspect `ProtocolHandler` and apply tuning only to compatible types.
+- You avoid creating a second Tomcat server in `ApplicationContext`.
+- Customizations live in a clean, reviewable, testable bean.
 
-### 5.2. Tránh cast thẳng sang class implementation
+### 5.2. Avoid Casting Directly to an Implementation Class
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
-// KHÔNG KHUYẾN NGHỊ: giả định mọi Connector đều là NIO HTTP/1.1.
+// NOT RECOMMENDED: assumes every Connector is NIO HTTP/1.1.
 var protocol = (org.apache.coyote.http11.Http11NioProtocol)
         connector.getProtocolHandler();
 ~~~
 
-Nếu Connector được đổi sang handler khác, cast có thể thất bại lúc khởi động. Dùng `instanceof` với API chung phù hợp hoặc thất bại có kiểm soát nếu **yêu cầu của ứng dụng thực sự bắt buộc** handler cụ thể. Đừng im lặng bỏ qua một tuning critical rồi báo đã áp dụng thành công.
+If the Connector changes to another handler, the cast can fail at startup. Use `instanceof` with an appropriate base API, or fail explicitly if the **application strictly requires** a specific handler. Never silently skip critical tuning and report success.
 
-### 5.3. Đơn vị và phạm vi của các settings
+### 5.3. Units and Scope of Settings
 
-| Option | Ý nghĩa | Giới hạn của cách diễn giải |
+| Option | Meaning | Scope of Interpretation |
 |---|---|---|
-| `setConnectionTimeout(20000)` | Timeout kết nối/đọc ở những giai đoạn Tomcat định nghĩa, đơn vị milliseconds | Không thay business transaction timeout |
-| `setMaxConnections(8192)` | Giới hạn concurrent connections quản lý bởi ProtocolHandler | Không đồng nghĩa 8192 threads chạy Servlet |
-| `setMaxKeepAliveRequests(100)` | Giới hạn requests tái sử dụng trên connection | Không phải giới hạn tổng HTTP requests/second |
-| `maxThreads` hoặc shared Executor | Worker concurrency | Có thể thuộc Executor ngoài ProtocolHandler |
-| `acceptCount` | Accept/backlog configuration | Không phải queue-depth metric |
-| `maxPostSize` | Form/parameter parsing scope theo Connector | Không phải global raw-body upload cap |
+| `setConnectionTimeout(20000)` | Connect/read timeout for Tomcat-defined phases, in milliseconds | Does not replace business transaction timeouts |
+| `setMaxConnections(8192)` | Limit of concurrent connections managed by `ProtocolHandler` | Does not equal 8,192 threads running Servlets |
+| `setMaxKeepAliveRequests(100)` | Limit of reused requests per connection | Not a total HTTP requests/second cap |
+| `maxThreads` or shared Executor | Worker concurrency | May belong to an Executor outside `ProtocolHandler` |
+| `acceptCount` | Accept/backlog configuration | Not a live queue-depth metric |
+| `maxPostSize` | Connector-level form/parameter parsing scope | Not a global raw-body upload cap |
 
-Nếu một request giữ worker lâu vì database/API chậm, tăng `maxConnections` không tăng năng lực database. Ngược lại, keep-alive sockets nhiều có thể tiêu thụ file descriptors/native memory dù worker busy thấp.
+If a request holds a worker long because of a slow database/API, increasing `maxConnections` does not expand database capacity. Conversely, many keep-alive sockets can consume file descriptors/native memory even with low busy workers.
 
-### 5.4. Option không được Spring Boot expose
+### 5.4. Options Not Exposed by Spring Boot
 
-Trong một số use case, container có setter hỗ trợ nhưng Boot không có property tương ứng. Có thể dùng `connector.setProperty("name", "value")` hoặc setter trực tiếp trên handler, **sau khi xác nhận option/property trên phiên bản Tomcat**. Chỉ gọi `setProperty` rồi không kiểm tra hiệu lực rất dễ tạo cấu hình im lặng không áp dụng do typo, alias hoặc option không thuộc handler đó.
+In some use cases, the container supports a setter that Boot has no property for. You can call `connector.setProperty("name", "value")` or a setter directly on the handler **after confirming the option/property in that Tomcat version**. Calling `setProperty` without checking effectiveness easily creates silently ignored configs due to typos, aliases, or options belonging to another handler.
 
-### 5.5. Tại sao nên giữ phần lớn settings trong property?
+### 5.5. Why Keep Most Settings in Properties?
 
-Nếu hệ thống dùng `server.tomcat.threads.max` từ environment, người vận hành có thể điều chỉnh bằng configuration pipeline và so sánh giữa environments. Một customizer Java hardcode same setting khiến effective value khó dự đoán, đòi rebuild artifact và dễ gây drift. Với những option Boot đã hỗ trợ, **property-first, code-second** là nguyên tắc giảm chi phí vận hành.
+If a system reads `server.tomcat.threads.max` from the environment, operators can tune via configuration pipelines and compare across environments. Hardcoding the same setting in a Java customizer makes effective values harder to predict, forces artifact rebuilds, and invites drift. For Boot-supported options, **property-first, code-second** reduces operational cost.
 
-## 6. Tùy biến Servlet Context và Valve
+## 6. Customizing Servlet Context and Valves
 
-Tomcat có nhiều điểm mở rộng khác nhau. Cần phân biệt:
+Tomcat offers multiple extension points. Distinguish:
 
-- **Connector:** giao thức/network và connection/worker behavior.
-- **Context:** một web application, ServletContext, session, resources, lifecycle và deployment settings.
-- **Valve:** thành phần trong Catalina pipeline của Engine/Host/Context, có thể thấy request **trước hoặc sau** khi vào Servlet Filter tùy vị trí.
-- **Servlet Filter:** chạy trong pipeline của Servlet application, có quyền xử lý application request/response.
-- **Spring MVC HandlerInterceptor:** được gọi trong dispatch của Spring MVC, không bao phủ mọi Container-level request/error.
+- **Connector:** protocol/network and connection/worker behavior.
+- **Context:** a web application, `ServletContext`, sessions, resources, lifecycle, and deployment settings.
+- **Valve:** Catalina pipeline component on Engine/Host/Context, able to see requests **before or after** entering Servlet Filters depending on placement.
+- **Servlet Filter:** runs inside the Servlet application pipeline, handling application requests/responses.
+- **Spring MVC `HandlerInterceptor`:** invoked during Spring MVC dispatch, not covering container-level requests/errors.
 
-### 6.1. Tomcat Context customizer
+### 6.1. Tomcat Context Customizer
 
-Ví dụ một Context-level setting Tomcat-specific, khi **đã quyết định không sử dụng property tương đương**:
+Example of a Tomcat-specific Context setting when **having decided not to use the equivalent property**:
 
 ~~~java
 package com.example.orders.config;
@@ -314,11 +314,11 @@ public class TomcatContextConfig {
 }
 ~~~
 
-`useHttpOnly` liên quan HTTP-only session cookies trong Context. **Trong Spring Boot, property `server.servlet.session.cookie.http-only=true` thường là cách rõ ràng hơn.** Ví dụ chỉ cho thấy API `addContextCustomizers(...)` và phạm vi của nó. Các session cookie flags khác như Secure/SameSite/domain/path cũng cần cấu hình phù hợp TLS proxy, browser và security policy; HttpOnly không phải cơ chế xác thực.
+`useHttpOnly` controls HTTP-only session cookies in the Context. **In Spring Boot, `server.servlet.session.cookie.http-only=true` is usually clearer.** The example merely demonstrates the `addContextCustomizers(...)` API and its scope. Other cookie flags like `Secure`/`SameSite`/domain/path must also match TLS proxy, browser, and security policies; `HttpOnly` is not an authentication mechanism.
 
-### 6.2. Tomcat AccessLogValve
+### 6.2. Tomcat `AccessLogValve`
 
-Tomcat hỗ trợ `AccessLogValve` để ghi HTTP access log theo pattern. Nếu cần tự tạo Valve thay vì property:
+Tomcat supports `AccessLogValve` for pattern-based HTTP access logging. If creating a Valve manually instead of using properties:
 
 ~~~java
 package com.example.orders.config;
@@ -350,29 +350,29 @@ public class TomcatAccessLogConfig {
 }
 ~~~
 
-**Không bật đồng thời `server.tomcat.accesslog.enabled=true` và tự gắn một `AccessLogValve` mà không có chủ đích**: có thể tạo hai access logs cho cùng request, tăng I/O và gây nhiễu collector. Chọn một chủ sở hữu logging config.
+**Do not simultaneously set `server.tomcat.accesslog.enabled=true` and attach a manual `AccessLogValve` unintentionally**: this can emit two access log lines per request, increasing I/O and confusing log collectors. Choose one logging config owner.
 
-Pattern `%{X-Request-ID}i` lấy request header do ingress cung cấp. Header này **không được tin chỉ vì có tên X-Request-ID**: Internet client có thể giả mạo. Trusted edge nên tạo/chuẩn hóa, giới hạn ký tự và ghi đè header; Tomcat backend cần được bảo vệ khỏi bypass. Không dùng request ID làm session credential, RBAC hay quyền tra cứu log.
+Pattern `%{X-Request-ID}i` reads an ingress-supplied request header. This header **must not be trusted merely because it is named `X-Request-ID`**: Internet clients can spoof it. Trusted ingress should generate/normalize, sanitize characters, and overwrite the header; backend Tomcat must be shielded from bypass. Never use request IDs as session credentials, RBAC, or authorization to read logs.
 
-**Vị trí Valve có ý nghĩa.** Context Valve có thể quan sát khác Engine/Host Valve với lỗi xảy ra trước mapping Context. Với mục tiêu access logging toàn server hoặc các lỗi 404 trước Servlet, cần đánh giá việc gắn Valve ở scope phù hợp. Những khác biệt này không được sửa bằng cách tùy tiện gắn thêm ba Valve trùng chức năng.
+**Valve placement matters.** A Context Valve may observe differently from an Engine/Host Valve for errors occurring before Context mapping. For server-wide access logging or pre-Servlet 404s, evaluate placing the Valve at the appropriate scope. Do not fix discrepancies by randomly attaching three duplicate Valves.
 
-### 6.3. Engine Valve và trusted reverse proxy
+### 6.3. Engine Valve and Trusted Reverse Proxies
 
-`TomcatServletWebServerFactory` có cơ chế thêm Engine Valve; `RemoteIpValve` thuộc nhóm xử lý remote IP, scheme/host và trusted proxy semantics. Tuy nhiên, **không nên vừa bật forward headers handling của Boot, vừa tạo một RemoteIpValve tùy biến khác mà chưa kiểm chứng**. Cấu hình trùng có thể làm sai scheme, tạo redirect loop hoặc tin địa chỉ do client giả.
+`TomcatServletWebServerFactory` has a mechanism to add Engine Valves; `RemoteIpValve` handles remote IP, scheme/host, and trusted proxy semantics. However, **do not enable Boot's forwarded-headers handling while simultaneously creating another custom `RemoteIpValve` unverified**. Duplicate configs can break scheme, trigger redirect loops, or trust spoofed client addresses.
 
-Một thiết kế an toàn cần:
+A secure design requires:
 
-1. Nhận diện Nginx/CDN/LB nào thực sự đáng tin.
-2. Chặn truy cập trực tiếp vào embedded Tomcat backend nếu không phải public listener.
-3. Xác định headers được proxy ghi đè (`X-Forwarded-For`, `X-Forwarded-Proto` hoặc chuẩn `Forwarded`).
-4. Giới hạn dải trusted proxy/internal proxy rõ ràng.
-5. Kiểm tra IP thật, `request.isSecure()`, redirect URL, cookie Secure flag và access logs qua từng hop.
+1. Identifying which Nginx/CDN/LB hops are genuinely trusted.
+2. Blocking direct access to embedded Tomcat backend if it is not a public listener.
+3. Specifying which headers proxies overwrite (`X-Forwarded-For`, `X-Forwarded-Proto`, or standard `Forwarded`).
+4. Explicitly bounding trusted/internal proxy CIDR/ranges.
+5. Verifying real IP, `request.isSecure()`, redirect URLs, `Secure` cookie flags, and access logs at every hop.
 
-### 6.4. Đừng dùng Valve thay toàn bộ security filter chain
+### 6.4. Do Not Replace the Entire Security Filter Chain with a Valve
 
-Valve thường ở lớp container. Authentication/authorization, CSRF, session fixation defense và quyền nghiệp vụ vẫn nên do security framework/app thực hiện đúng chỗ. Một custom Valve không tự có các bảo đảm của Spring Security; phải hiểu lifecycle và order để tránh bỏ qua những request/error paths.
+Valves sit at the container layer. Authentication/authorization, CSRF, session fixation defense, and business permissions belong in the security framework/app. A custom Valve lacks Spring Security's guarantees; you must understand lifecycle and ordering to avoid skipping request/error paths.
 
-## 7. Phân biệt các điểm mở rộng theo luồng request
+## 7. Distinguishing Extension Points Along the Request Flow
 
 ~~~mermaid
 flowchart TD
@@ -387,180 +387,180 @@ flowchart TD
     H --> DB[(Database / downstream)]
 ~~~
 
-Bảng chọn điểm can thiệp:
+Choosing the right extension point:
 
-| Công việc | Nên đặt tại | Vì sao |
+| Task | Where to Place | Why |
 |---|---|---|
-| Connection timeout, max connections | Connector/ProtocolHandler | Áp dụng trước Servlet dispatch |
-| HTTP access log cho container requests | AccessLogValve hoặc ingress | Có thể bao phủ request không đi tới Controller |
-| Request ID gắn vào MDC ứng dụng | Servlet Filter | Có `try/finally`, cleanup trên worker |
-| Authentication/authorization | Spring Security/Servlet security | Scope phù hợp identity/permissions |
-| MVC request transformations | Interceptor, argument resolvers | Thuộc logic Spring MVC |
+| Connection timeout, max connections | Connector/`ProtocolHandler` | Applies before Servlet dispatch |
+| Container HTTP access logs | `AccessLogValve` or ingress | Can capture requests never reaching Controllers |
+| Request ID placed into app MDC | Servlet Filter | Has `try/finally` cleanup on worker thread |
+| Authentication/authorization | Spring Security/Servlet security | Matches identity/permission scope |
+| MVC request transformations | Interceptor, argument resolvers | Belongs to Spring MVC logic |
 | Servlet init/session/context settings | Context/Servlet registration | Lifecycle/context-specific |
-| HTTP-to-HTTPS, public body limit | Edge/proxy và backend policy | Bảo vệ trước khi request tới app |
-| Metric HTTP business operation | Spring/Micrometer/custom instrumentation | Hiểu SLI nghiệp vụ |
+| HTTP-to-HTTPS, public body limits | Edge/proxy and backend policy | Protects before requests hit the app |
+| Business HTTP operation metrics | Spring/Micrometer/custom instrumentation | Captures business SLIs |
 
-Một customizer **không** là nơi tốt để ghi log từng request hoặc đọc JWT, vì `customize(factory)` chạy một lần lúc startup. Muốn request correlation ID trong MDC, dùng Filter có cleanup, không giữ `HttpServletRequest` trong singleton customizer.
+A customizer is **not** the right place to log individual requests or read JWTs, because `customize(factory)` runs once at startup. For request correlation IDs in MDC, use a Filter with cleanup rather than holding `HttpServletRequest` in a singleton customizer.
 
-## 8. Thứ tự áp dụng customizers và xung đột cấu hình
+## 8. Customizer Order and Configuration Conflicts
 
-Spring Boot có các customizers từ auto-configuration và customizers do người dùng khai báo. Thứ tự được quy định bởi cơ chế ordering/BeanPostProcessor của framework, không nên giả định “class được scan sau thì giá trị thắng”.
+Spring Boot runs auto-configured customizers and user-declared customizers. Order is governed by the framework's ordering/`BeanPostProcessor` mechanics—do not assume "the class scanned later wins."
 
-Ví dụ có hai nguồn:
+For instance, given two sources:
 
 ~~~properties
 server.tomcat.max-connections=8192
 ~~~
 
-và:
+and:
 
 ~~~java
-// Trong Tomcat Connector customizer khác:
+// Inside another Tomcat Connector customizer:
 http11.setMaxConnections(4096);
 ~~~
 
-Một trong hai giá trị sẽ là **effective value**, nhưng dựa vào văn bản POM hoặc số thứ tự dòng trong source để dự đoán là không đáng tin khi nâng cấp Spring Boot hoặc bổ sung thêm customizer.
+One of the two becomes the **effective value**, yet predicting which from POM order or source line numbers is unreliable across Spring Boot upgrades or when adding more customizers.
 
-### 8.1. `@Order` hoặc `Ordered` có thể hỗ trợ, nhưng không là thiết kế tối ưu
+### 8.1. `@Order` or `Ordered` Can Help, Yet Is Not Optimal Design
 
-Nếu nhiều customizers cần phối hợp, có thể dùng `Ordered` hoặc order metadata theo cơ chế Boot đang hỗ trợ. Tuy nhiên:
+If multiple customizers must coordinate, `Ordered` or order metadata per Boot's mechanism can be used. However:
 
-- `HIGHEST_PRECEDENCE` thông thường được áp dụng trước trong order sorting; nó không có nghĩa “luôn ghi đè cuối cùng”.
-- Không tự giả định class tùy biến chạy trước/sau `ServerProperties` hoặc Tomcat auto customizers nếu chưa kiểm chứng startup implementation.
-- Các customizers khác nhau có thể thay nhau ghi vào cùng field hoặc đăng ký thêm callback được gọi sau.
-- Cách ít lỗi nhất là **mỗi setting có một owner**; tránh cùng thay một option ở property, customizer và factory bean.
+- `HIGHEST_PRECEDENCE` typically runs *first* in order sorting; it does not mean "always overrides last."
+- Do not assume a custom class runs before/after `ServerProperties` or Tomcat auto-customizers without checking startup implementation.
+- Different customizers may overwrite the same field or register callbacks invoked later.
+- The least error-prone pattern is **one owner per setting**; avoid setting the same option across properties, customizers, and factory beans.
 
-Nếu cần đảm bảo một policy bắt buộc, hãy viết **integration test/diagnostic** kiểm tra effective value sau khi factory khởi tạo/server start. Thứ tự customizer chỉ là cơ chế, không thay bằng chứng runtime.
+If a mandatory policy must hold, write an **integration test/diagnostic** asserting the effective value after factory initialization/server start. Customizer order is only a mechanism, not runtime proof.
 
-### 8.2. Cảnh giác với bean initialization sớm
+### 8.2. Beware Early Bean Initialization
 
-Factory customizers được dùng trong giai đoạn khởi tạo web server và application context. Đừng đặt công việc nặng/side effects trong `customize()`:
+Factory customizers run while initializing the web server and application context. Avoid heavy work or side effects inside `customize()`:
 
-- Không query database để suy `maxThreads` nếu DB có thể chưa sẵn sàng.
-- Không tạo background threads, schedulers hoặc JDBC pools mới chỉ để set Connector field.
-- Không giữ reference lâu dài tới mutable Tomcat server internals trong singleton app bean.
-- Không tự khởi động Connector hoặc gọi `refresh()` context.
-- Không log secret config hoặc thay đổi hệ thống bên ngoài lúc auto-configuration đang chạy.
+- Do not query the database to compute `maxThreads` when the DB may not be ready.
+- Do not spawn background threads, schedulers, or new JDBC pools just to set a Connector field.
+- Do not hold long-lived references to mutable Tomcat internals inside singleton app beans.
+- Do not manually start Connectors or call context `refresh()`.
+- Do not log secret config or mutate external systems while auto-configuration is running.
 
-Khi cần giá trị theo môi trường, inject một cấu hình immutable đã được validate hoặc dùng property binding; thất bại rõ ở startup khi config không hợp lệ tốt hơn khởi động với setting sai rồi gặp lỗi production.
+When environment-specific values are needed, inject an immutable validated configuration or use property binding; failing clearly at startup on invalid config beats starting with wrong settings in production.
 
-## 9. Giới hạn thread/connection và bài toán hiệu năng
+## 9. Thread/Connection Limits and Performance Modeling
 
-Tùy biến Tomcat nên xuất phát từ **đo tải và hiểu bottleneck**, không từ việc sao chép những con số “tối ưu” trên Internet.
+Tomcat tuning should start from **load measurement and bottleneck identification**, not copying "optimal" numbers off the Internet.
 
-### 9.1. Worker threads, sockets và backlog là ba thứ khác nhau
+### 9.1. Worker Threads, Sockets, and Backlog Are Three Different Things
 
-- **Worker threads:** thực thi code request/Servlet. Blocking DB/HTTP call có thể giữ worker mà không dùng CPU.
-- **Open connections:** các TCP connections được Connector quản lý. NIO keep-alive idle connections không mặc nhiên giữ worker thread liên tục.
-- **Accept backlog/`acceptCount`:** tham số tác động lên khâu chấp nhận connection tùy OS/Connector, **không phải metric đo queue depth tại thời điểm hiện tại**.
+- **Worker threads:** execute request/Servlet code. Blocking DB/HTTP calls can occupy workers while burning zero CPU.
+- **Open connections:** TCP connections managed by the Connector. NIO idle keep-alive connections do not continuously hold worker threads.
+- **Accept backlog/`acceptCount`:** parameter influencing connection acceptance per OS/Connector, **not a metric of current queue depth**.
 
-Nếu một ứng dụng giữ JDBC connection trong 3 giây rồi chờ API khác, tăng threads từ 200 lên 800 có thể làm nhiều request cùng chờ DB và gây timeout nặng hơn. Cần đo p95/p99 latency, busy threads, HTTP errors, JDBC pool waiters, SQL locks, dependency latency và proxy upstream timing.
+If an app holds a JDBC connection for 3 seconds and waits on another API, raising threads from 200 to 800 can stack more requests onto the DB and worsen timeouts. Measure p95/p99 latency, busy threads, HTTP errors, JDBC pool waiters, SQL locks, dependency latency, and proxy upstream timing.
 
-### 9.2. Một ví dụ về concurrency
+### 9.2. A Concurrency Example
 
-Giả sử dịch vụ nhận 500 requests/s ở peak, mỗi request giữ một worker trung bình 0,2 giây khi đồng bộ. Theo **Little's Law** ở trạng thái ổn định, concurrency trung bình xấp xỉ:
+Suppose a service receives 500 requests/s at peak, and each request holds a worker for 0.2 seconds on average synchronously. By **Little's Law** in steady state, average concurrency is approximately:
 
 \[
 L \approx \lambda W = 500 \times 0.2 = 100
 \]
 
-Điều này không có nghĩa đặt `maxThreads=100` sẽ an toàn: tail latency, burst, GC pauses, kết nối dài và failure mode cần headroom, còn `L` không đo đúng mọi resource. Nhưng nó chỉ ra **khi một dependency kéo request time lên gấp 5 lần**, số tác vụ đang chạy/chờ có thể tăng tương ứng ngay cả khi ingress RPS không đổi.
+This does not mean setting `maxThreads=100` is safe: tail latency, bursts, GC pauses, long connections, and failure modes need headroom, and `L` does not measure every resource. Still, it shows **when a dependency makes request time 5x slower**, active/waiting tasks can grow proportionally even at unchanged ingress RPS.
 
-Một load test hữu ích phải đo **throughput, p95/p99, 5xx, worker busy, TCP connections, GC, JDBC acquisition latency và saturation của downstream** ở nhiều concurrency levels. Chỉ thay một setting mỗi lần, ghi version/config và có rollback plan.
+A useful load test must measure **throughput, p95/p99, 5xx, busy workers, TCP connections, GC, JDBC acquisition latency, and downstream saturation** across concurrency levels. Change one setting at a time, record version/config, and keep a rollback plan.
 
-## 10. Timeout của Tomcat không phải một deadline chung
+## 10. Tomcat Timeouts Are Not a Global Deadline
 
-Một lỗi rất phổ biến là tăng `server.tomcat.connection-timeout` rồi hy vọng khắc phục HTTP `504 Gateway Timeout` hoặc SQL query chạy hàng phút. Thực tế, timeout có phạm vi khác nhau:
+A very common mistake is raising `server.tomcat.connection-timeout` hoping to fix HTTP `504 Gateway Timeout` or SQL queries running for minutes. In reality, timeouts have distinct scopes:
 
-| Vị trí | Ví dụ | Công việc được giới hạn | Không giải quyết |
+| Location | Example | What Is Bounded | What It Does Not Solve |
 |---|---|---|---|
-| Edge proxy | `proxy_connect_timeout` | Đợi kết nối tới upstream | SQL query chậm sau khi đã kết nối |
-| Proxy upstream read | `proxy_read_timeout` | Chờ dữ liệu từ upstream giữa các lần đọc theo semantics proxy | Tổng deadline toàn bộ request trong mọi trường hợp |
-| Tomcat connection | `server.tomcat.connection-timeout` | Các giai đoạn chờ I/O connection theo Connector/ProtocolHandler | Business transaction timeout |
-| Tomcat keep-alive | `server.tomcat.keep-alive-timeout` | Chờ request tiếp theo trên một keep-alive connection | Thời gian controller được phép chạy |
-| Servlet async | `AsyncContext.setTimeout` / framework | Timeout xử lý Servlet async tương ứng | Mọi blocking task/SDK tự động bị hủy |
-| Outbound HTTP client | Connect/read/response timeout | Lời gọi HTTP từ service sang dependency | Kết nối inbound client tới Tomcat |
-| JDBC pool | Connection acquisition wait | Mượn connection từ pool | SQL execution lâu sau khi đã mượn |
-| JDBC/SQL | Query/transaction timeout | Query/transaction theo driver/database | Proxy chờ response nếu chưa có rollback/cancel |
-| Overall business deadline | App policy | Thời gian tối đa để hoàn tất nghiệp vụ | Có thể cần propagate/cancel downstream riêng |
+| Edge proxy | `proxy_connect_timeout` | Waiting to connect to upstream | Slow SQL queries after connecting |
+| Proxy upstream read | `proxy_read_timeout` | Waiting for upstream data between reads per proxy semantics | Total end-to-end request deadline in all cases |
+| Tomcat connection | `server.tomcat.connection-timeout` | Connection I/O wait stages per Connector/`ProtocolHandler` | Business transaction timeout |
+| Tomcat keep-alive | `server.tomcat.keep-alive-timeout` | Waiting for next request on a keep-alive connection | Allowed controller execution time |
+| Servlet async | `AsyncContext.setTimeout` / framework | Corresponding Servlet async processing timeout | Automatically cancelling every blocking task/SDK |
+| Outbound HTTP client | Connect/read/response timeout | HTTP call from service to dependency | Inbound client connection to Tomcat |
+| JDBC pool | Connection acquisition wait | Borrowing a connection from the pool | Long SQL execution after borrowing |
+| JDBC/SQL | Query/transaction timeout | Query/transaction per driver/database | Proxy waiting for response without rollback/cancel |
+| Overall business deadline | App policy | Max time to complete business work | May require separate downstream propagation/cancellation |
 
-Ví dụ request `POST /orders/checkout` đang đợi payment provider 40 giây. Nếu Nginx có upstream timeout 30 giây, người dùng có thể thấy `504` dù Tomcat worker tiếp tục chạy thêm. Tăng `Tomcat connectionTimeout` từ 20 lên 60 giây thường **không** sửa lỗi payment provider chậm mà còn có thể tăng rủi ro giữ sockets.
+For example, `POST /orders/checkout` waits 40 seconds on a payment provider. If Nginx has a 30-second upstream timeout, users may see `504` even while the Tomcat worker keeps running. Increasing `Tomcat connectionTimeout` from 20 to 60 seconds usually **does not** fix a slow payment provider and can increase socket retention risk.
 
-### 10.1. Timeout quá dài cũng là vấn đề tài nguyên
+### 10.1. Overly Long Timeouts Are Also a Resource Problem
 
-Nếu mỗi request chờ một dependency 60 giây và lưu lượng lớn, worker threads có thể bị chiếm đến ngưỡng, tăng queue và kéo sập những endpoint khác. Cần:
+If each request waits 60 seconds on a dependency under heavy traffic, worker threads can saturate, queues grow, and unrelated endpoints collapse. You need to:
 
-1. Đặt deadline phù hợp SLO của endpoint.
-2. Tạo timeout và retry budget cho downstream calls.
-3. Giới hạn số requests đang chờ bằng bulkheads/admission control.
-4. Có circuit breaker/backpressure khi dependency lỗi.
-5. Tránh retry có tác dụng phụ nếu chưa có idempotency key.
-6. Đo latency tại edge, Tomcat, JDBC pool và downstream thay vì đổi một thông số theo cảm tính.
+1. Set deadlines matching endpoint SLOs.
+2. Define timeouts and retry budgets for downstream calls.
+3. Limit waiting requests via bulkheads/admission control.
+4. Use circuit breakers/backpressure when dependencies fail.
+5. Avoid retries with side effects unless an idempotency key exists.
+6. Measure latency at the edge, Tomcat, JDBC pool, and downstream instead of tweaking one number by gut feel.
 
-### 10.2. HTTP body lớn cần giới hạn khác
+### 10.2. Large HTTP Bodies Need Different Limits
 
-`maxPostSize` trong Tomcat tập trung vào phạm vi parameter/form parsing; nó **không** phải tường chắn kích thước toàn bộ raw JSON/binary upload. `maxSwallowSize` lại liên quan body còn lại khi request bị từ chối, không phải “max upload size”. Với Spring Boot, có các properties cho multipart request/file size ở cấp Spring/Servlet, cùng chính sách `client_max_body_size` tại proxy.
+`maxPostSize` in Tomcat targets parameter/form parsing scope; it is **not** a barrier for total raw JSON/binary upload size. `maxSwallowSize` deals with remaining body bytes when a request is rejected, not "max upload size." Spring Boot provides Spring/Servlet properties for multipart request/file sizes, alongside `client_max_body_size` policies at the proxy.
 
-Nếu endpoint nhận file lớn, phải kết hợp giới hạn tại ingress, parser/Servlet, byte-counting khi streaming raw body, timeout/concurrency, temp disk quota và antivirus/content validation phù hợp. Một customizer Connector không thay thế toàn bộ upload security policy.
+If an endpoint accepts large files, combine limits at ingress, parser/Servlet, byte-counting while streaming raw bodies, timeouts/concurrency, temp disk quotas, and appropriate antivirus/content validation. A Connector customizer does not replace a full upload security policy.
 
-## 11. Proxy forwarding, HTTPS và cookie security
+## 11. Proxy Forwarding, HTTPS, and Cookie Security
 
-Một ứng dụng Spring Boot đứng sau Nginx/LB thường nhận kết nối HTTP nội bộ trong khi browser sử dụng HTTPS. Nếu không chuẩn hóa thông tin về request gốc, ứng dụng có thể:
+A Spring Boot app behind Nginx/LB often receives internal HTTP connections while browsers use HTTPS. Without normalizing original request info, the app may:
 
-- Sinh redirect `http://` thay vì `https://`.
-- Thiết lập cookie Secure/SameSite sai.
-- Ghi sai client IP trong access log.
-- Chuyển hướng lặp vô tận giữa proxy và app.
-- Tin header giả mạo do client tự gửi và tạo URL/cookie sai.
+- Emit `http://` redirects instead of `https://`.
+- Set `Secure`/`SameSite` cookies wrongly.
+- Log the proxy IP instead of the client IP in access logs.
+- Cause infinite redirect loops between proxy and app.
+- Trust spoofed client headers and build wrong URLs/cookies.
 
-### 11.1. Chuỗi trust phải rõ ràng
+### 11.1. The Trust Chain Must Be Clear
 
 ~~~mermaid
 flowchart LR
     U[Browser HTTPS] --> E[Trusted edge / LB]
-    E -->|HTTP nội bộ hoặc mTLS| T[Tomcat embedded]
+    E -->|Internal HTTP or mTLS| T[Tomcat embedded]
     T --> F[Remote IP / forwarding handling]
     F --> A[Spring MVC / Spring Security]
     E --> EL[(Edge logs)]
     T --> TL[(Tomcat access logs)]
 ~~~
 
-Cấu hình Boot 3.x có thể sử dụng:
+Boot 3.x configuration may use:
 
 ~~~properties
-# Chỉ khi hệ thống có proxy đáng tin và policy trusted peers phù hợp.
+# Only when the system has trusted proxies and matching trusted peer policy.
 server.forward-headers-strategy=native
 server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.http-only=true
 ~~~
 
-`native` thường chọn cơ chế xử lý forwarded headers ở container (Tomcat), còn chiến lược `framework` có semantics khác khi Spring xử lý. **Không copy `native` vào một server public nhận header trực tiếp từ Internet rồi tin mọi `X-Forwarded-*`.** Phải cấu hình trusted proxies/internal networks theo topology, đồng thời xác nhận proxy ghi đè inbound spoofed headers.
+`native` normally selects the container's forwarded-header handling (Tomcat), while `framework` has different semantics via Spring processing. **Do not copy `native` onto a public server receiving direct Internet traffic and trust all `X-Forwarded-*` headers.** Configure trusted proxies/internal networks to match topology and ensure the proxy overwrites inbound spoofed headers.
 
-Không tự thêm một `RemoteIpValve` trong customizer khi Boot cũng đã thêm forwarding handling, trừ khi đã kiểm chứng chính xác thứ tự và chỉ có một lớp tin cậy. Với nhiều proxies/CDN/LB nối tầng, cần kiểm tra địa chỉ peer, danh sách trusted hops và thông tin thực tế của request.
+Do not manually add a `RemoteIpValve` inside a customizer when Boot already configures forwarding handling, unless you have verified exact ordering and a single trust layer. With chained proxies/CDN/LB, verify peer addresses, trusted hop lists, and actual request values.
 
-### 11.2. TLS termination ở proxy hoặc trong Tomcat
+### 11.2. TLS Termination at Proxy or Inside Tomcat
 
-TLS có thể kết thúc tại Nginx/LB và chuyển traffic nội bộ tới Tomcat, hoặc embedded Tomcat tự terminate HTTPS. Nếu terminate ở embedded Tomcat, thông thường nên dùng **`server.ssl.*`** hoặc cơ chế được framework hỗ trợ để cấu hình certificate/keystore, thay vì tự xây Tomcat SSLHostConfig khi không cần.
+TLS can terminate at Nginx/LB with internal traffic forwarded to Tomcat, or embedded Tomcat can terminate HTTPS itself. If terminating at embedded Tomcat, prefer **`server.ssl.*`** or framework-supported mechanisms for certificates/keystores rather than building Tomcat `SSLHostConfig` manually unnecessarily.
 
-Nếu chuyển traffic nội bộ qua HTTP, cần đảm bảo mạng/private ingress đáng tin và phù hợp yêu cầu tổ chức. Với môi trường yêu cầu mã hóa end-to-end, dùng TLS/mTLS giữa proxy và Tomcat và kiểm chứng chứng chỉ. Không bật HTTP listener phụ trong customizer để “debug” mà vô tình mở đường bypass authentication/TLS của edge.
+If forwarding internal traffic over HTTP, ensure the network/private ingress is trusted and compliant with organizational requirements. Where end-to-end encryption is required, use TLS/mTLS between proxy and Tomcat and verify certificates. Never open a secondary HTTP listener in a customizer just to "debug" and accidentally create an unauthenticated/unencrypted bypass around edge TLS.
 
-### 11.3. Tomcat Connector không phải nơi tự động bảo vệ ứng dụng
+### 11.3. The Tomcat Connector Does Not Automatically Secure the App
 
-Tùy biến Connector có thể cải thiện timeout/connection limits và TLS behavior, nhưng security còn nằm ở nhiều lớp: network policies, Spring Security, authorization rules, CSRF theo loại client, session management, cookies, CORS và rate limiting. Không lấy việc có một `Valve` hoặc giới hạn max connections làm bằng chứng ứng dụng an toàn.
+Customizing the Connector can improve timeouts, connection limits, and TLS behavior, yet security spans many layers: network policies, Spring Security, authorization rules, client-appropriate CSRF, session management, cookies, CORS, and rate limiting. Do not treat having a `Valve` or connection cap as proof the application is secure.
 
-## 12. Cấu hình động theo môi trường mà không hardcode
+## 12. Dynamic Environment Config Without Hardcoding
 
-Một lợi ích của Spring Boot là phân tách artifact và environment config. Nếu phải đưa một setting Tomcat-specific vào customizer, nên có nguồn cấu hình rõ và validate đầu vào.
+A major benefit of Spring Boot is separating the artifact from environment config. If a customizer must pass a Tomcat-specific setting, use a clear configuration source and validate inputs.
 
-Ví dụ cấu hình riêng dành cho một setting khi team có lý do không dùng thuộc tính `server.tomcat.max-keep-alive-requests` sẵn có:
+Example custom config for a setting when a team has a reason not to use the built-in `server.tomcat.max-keep-alive-requests`:
 
 ~~~properties
-# Ví dụ cách truyền giá trị ứng dụng, không khuyến nghị
-# tạo một alias cho built-in property nếu chưa có nhu cầu đặc biệt.
+# Example showing how to pass an app value; creating an alias for a
+# built-in property is not recommended without a specific need.
 orders.connector.keep-alive-requests=100
 ~~~
 
-Một POJO cấu hình:
+A configuration POJO:
 
 ~~~java
 package com.example.orders.config;
@@ -578,7 +578,7 @@ public record ConnectorPolicy(int keepAliveRequests) {
 }
 ~~~
 
-Và sử dụng trong customizer:
+And consuming it inside a customizer:
 
 ~~~java
 package com.example.orders.config;
@@ -608,24 +608,24 @@ public class ValidatedConnectorConfig {
 }
 ~~~
 
-**Ví dụ chủ yếu giải thích binding và validation.** Bản thân `max-keep-alive-requests` đã có property Boot ở những dòng tương ứng, vì vậy trong dự án thực, sử dụng trực tiếp property sẵn có thường tốt hơn dựng `ConnectorPolicy`. Custom policy có ý nghĩa khi cần tính/kiểm tra nhiều điều kiện liên quan mà framework chưa hỗ trợ bằng properties.
+**This example primarily illustrates binding and validation.** `max-keep-alive-requests` itself already has a Boot property in matching branches, so in real projects using the built-in property directly is usually better than building `ConnectorPolicy`. A custom policy makes sense when computing/validating coupled constraints not expressible through framework properties.
 
-### 12.1. Những điều cần tránh với configuration
+### 12.1. What to Avoid with Configuration
 
-- Không hardcode production secrets/keystore password vào Java customizer.
-- Không lấy config từ database vào startup customizer nếu phụ thuộc DB sẽ khiến server không thể khởi tạo lúc có sự cố.
-- Không dựa vào `Environment` mutable rồi kỳ vọng Connector tự thay đổi khi property refresh.
-- Không bắt tất cả exceptions, log warning rồi tiếp tục startup với một security-critical setting không áp dụng.
-- Không để một property cùng lúc bị override bởi profile, environment, command line và customizer mà không biết effective value.
-- Không sử dụng reflection truy cập private fields Tomcat để sửa thứ mà API công khai đã hỗ trợ.
+- Never hardcode production secrets/keystore passwords in a Java customizer.
+- Never fetch config from a database inside a startup customizer if DB unavailability would prevent the server from starting during an incident.
+- Never rely on a mutable `Environment` expecting the Connector to update automatically on property refresh.
+- Never catch all exceptions, log a warning, and continue startup when a security-critical setting failed to apply.
+- Never let one property be overridden simultaneously across profiles, environment, CLI, and customizers without knowing the effective value.
+- Never use reflection on Tomcat private fields to alter what public APIs already support.
 
-Nếu cần cấu hình thay đổi nóng, phải thiết kế tính an toàn và kiểm chứng riêng; trong đa số trường hợp thay Connector/SSL/threads là công việc **rollout một instance mới**, không phải request-level hot reload.
+If hot configuration updates are needed, design safety and verification separately; in most cases changing Connector/SSL/threads means **rolling out a new instance**, not request-level hot reload.
 
-## 13. Nhiều Connector, management port và phạm vi mở cổng
+## 13. Multiple Connectors, Management Port, and Port Exposure Scope
 
-`TomcatServletWebServerFactory` có thể hỗ trợ thêm Connector ngoài HTTP Connector chính, nhưng **thêm một listener là quyết định bảo mật và vận hành**, không chỉ một dòng Java thuận tiện.
+`TomcatServletWebServerFactory` can support adding Connectors beyond the primary HTTP Connector, yet **adding a listener is a security and operational decision**, not just a convenient Java line.
 
-Ví dụ Java minh họa API, **không khuyến nghị triển khai nguyên mẫu này trên public host**:
+Illustrative Java example of the API, **not recommended to deploy verbatim on a public host**:
 
 ~~~java
 package com.example.orders.config;
@@ -639,7 +639,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class AdditionalConnectorExample {
 
-    // Chỉ kích hoạt khi có yêu cầu và network policy đã được review.
+    // Enable only when required and network policy has been reviewed.
     // @Bean
     WebServerFactoryCustomizer<TomcatServletWebServerFactory>
     optionalLoopbackConnector() {
@@ -655,38 +655,38 @@ public class AdditionalConnectorExample {
 }
 ~~~
 
-Trong ví dụ, `@Bean` được comment chủ ý để **không vô tình kích hoạt listener phụ** nếu người học copy class. Nếu cần mở secondary Connector thật:
+In this example, `@Bean` is intentionally commented out to **avoid accidentally activating a secondary listener** if a learner copies the class. If a real secondary Connector is needed:
 
-- Kiểm tra bind address, firewall, container port publishing và Kubernetes Service.
-- Xác định listener có plaintext HTTP, TLS/mTLS và đường đi qua security controls nào.
-- Không giả định `server.ssl.*` của Connector chính tự áp dụng cho Connector phụ.
-- Kiểm tra actuator/management endpoint có lộ trên listener phụ không.
-- Tính thêm connection/thread/FD capacity, access logs, probes và termination behavior.
-- Xác nhận cách secondary Connector được tùy biến theo factory/Boot version. Không giả định mọi setting ở main Connector tự được clone.
+- Verify bind address, firewalls, container port publishing, and Kubernetes Services.
+- Determine whether the listener uses plaintext HTTP or TLS/mTLS and which security controls cover its path.
+- Do not assume `server.ssl.*` from the primary Connector applies automatically to the secondary Connector.
+- Check whether actuator/management endpoints are exposed on the secondary listener.
+- Account for extra connection/thread/FD capacity, access logs, probes, and termination behavior.
+- Verify how secondary Connectors are customized per factory/Boot version. Do not assume all settings from the main Connector are cloned.
 
-### 13.1. `management.server.port` khác tự thêm Connector
+### 13.1. `management.server.port` Differs from Manually Adding a Connector
 
-Với Spring Boot Actuator, thuộc tính `management.server.port` có thể tạo management web server/context riêng theo cấu hình. Đây **không giống** một Connector phụ được thêm cùng một webapp Context. Tùy web stack và management settings, factory lifecycle/customizers có thể tác động lên hơn một server context.
+With Spring Boot Actuator, `management.server.port` can create a separate management web server/context depending on configuration. This is **not the same** as adding a secondary Connector onto the same webapp Context. Depending on web stack and management settings, factory lifecycles/customizers may affect more than one server context.
 
-Vì vậy khi có management port riêng:
+Therefore, when using a separate management port:
 
-1. Xác định các ApplicationContext/server factory được tạo trong topology thực tế.
-2. Kiểm tra customizer nào chạy trên application server và management server.
-3. Không tính sai port, request log hoặc metric giữa hai listener.
-4. Giới hạn truy cập actuator/metrics/heap dump/health details theo security policy.
-5. Không expose `/actuator/env`, JMX, thread dumps hoặc config secrets ra Internet.
+1. Identify all `ApplicationContext`/server factories created in the actual topology.
+2. Check which customizers run on the application server vs. the management server.
+3. Do not mix up ports, request logs, or metrics between the two listeners.
+4. Restrict access to actuator/metrics/heap dump/health details per security policy.
+5. Never expose `/actuator/env`, JMX, thread dumps, or config secrets to the Internet.
 
-Khi không cần một management listener riêng, giữ đơn giản và chỉ expose những endpoints cần thiết. **Security boundary phải được kiểm chứng bằng kết nối từ bên ngoài mạng**, không chỉ bằng việc đặt một port “nội bộ”.
+When a separate management listener is unnecessary, keep things simple and expose only required endpoints. **Security boundaries must be verified by connecting from outside the network**, not merely by naming a port "internal."
 
-## 14. Cách xác minh hiệu lực thay vì đoán từ source
+## 14. How to Verify Effectiveness Instead of Guessing from Source
 
-Một customizer compile được không chứng minh setter đã tác động lên đúng Connector, thứ tự ghi đè và web server thực sự mở đúng port.
+A compiling customizer does not prove the setter changed the right Connector, override order worked, or the web server actually opened the intended port.
 
-### 14.1. Verify runtime port
+### 14.1. Verify Runtime Port
 
-Nếu `server.port=0` trong test, OS sẽ cấp một port ngẫu nhiên. `WebServerFactoryCustomizer` chỉ biết yêu cầu cấu hình trước start; **không** nên dùng nó để báo port được cấp thực tế.
+If `server.port=0` in tests, the OS assigns a random port. `WebServerFactoryCustomizer` only sees pre-start configuration requests; it should **not** be used to report the actual allocated port.
 
-Có thể quan sát sự kiện sau khi web server khởi tạo:
+You can observe the event after the web server initializes:
 
 ~~~java
 package com.example.orders.monitoring;
@@ -706,9 +706,9 @@ public class StartedServerLogger {
 }
 ~~~
 
-Đoạn code chỉ minh họa event API. Production logging nên dùng logger với service/version/instance metadata thay `System.out`; nếu có management web server riêng, cần biết event thuộc context nào. Trong integration test có thể dùng `@LocalServerPort` để lấy port thật, tránh hardcode 8080.
+This snippet only illustrates the event API. Production logging should use a logger with service/version/instance metadata instead of `System.out`; if a separate management web server exists, identify which context emitted the event. In integration tests, use `@LocalServerPort` to read the real port rather than hardcoding 8080.
 
-### 14.2. Thêm một endpoint đơn giản để thử request
+### 14.2. Add a Simple Endpoint to Test Requests
 
 ~~~java
 package com.example.orders;
@@ -735,9 +735,9 @@ class HealthController {
 }
 ~~~
 
-Ví dụ `/healthz` chỉ xác nhận request tới Spring MVC. Nó không phải readiness endpoint kiểm tra mọi dependency. Với `server.servlet.context-path=/orders`, URL sẽ là `/orders/healthz`.
+The `/healthz` example only confirms requests reach Spring MVC. It is not a readiness endpoint checking all dependencies. With `server.servlet.context-path=/orders`, the URL will be `/orders/healthz`.
 
-### 14.3. Integration test dùng random port
+### 14.3. Integration Test Using a Random Port
 
 ~~~java
 package com.example.orders;
@@ -775,204 +775,201 @@ class EmbeddedTomcatIntegrationTest {
 }
 ~~~
 
-Test giả định `server.servlet.context-path=/orders` đã được cấu hình trong profile/test properties tương ứng. Nó có thể phát hiện sai port/mapping và verify embedded server startup, nhưng **chưa tự xác minh** `maxConnections`, `maxKeepAliveRequests` hay thời gian chờ. Với các setting đó, cần thêm introspection có kiểm soát (JMX/Connector metadata), test protocol tương ứng hoặc load test.
+This test assumes `server.servlet.context-path=/orders` is configured in the matching test profile/properties. It catches wrong ports/mappings and verifies embedded server startup, yet **does not automatically verify** `maxConnections`, `maxKeepAliveRequests`, or wait timers. For those settings, add controlled introspection (JMX/Connector metadata), protocol tests, or load tests.
 
-Không chạy test này dưới `@SpringBootTest(webEnvironment = MOCK)` rồi tuyên bố đã kiểm chứng Connector; MOCK web environment thường không khởi động HTTP server thật.
+Do not run this test under `@SpringBootTest(webEnvironment = MOCK)` and claim you verified the Connector; the `MOCK` web environment normally does not start a real HTTP server.
 
-### 14.4. Kiểm chứng timeout/connection values
+### 14.4. Verifying Timeout/Connection Values
 
-Các bước khi review một customizer Connector:
+Steps when reviewing a Connector customizer:
 
-1. Ghi Java, Spring Boot và embedded Tomcat dependency versions.
-2. Bật cấu hình và khởi động một instance sạch trong staging.
-3. Đọc effective configuration/metadata của đúng ProtocolHandler/Connector bằng công cụ được hỗ trợ.
-4. Kiểm tra behavior qua HTTP client/proxy ở các tình huống giữ kết nối, timeout và slow requests.
-5. Load test có giới hạn để theo dõi worker threads, open connections, errors và p95/p99.
-6. Cố ý đưa một giá trị configuration không hợp lệ trong môi trường test để kiểm tra fail-fast policy.
-7. Test shutdown và startup trên nhiều instances, tránh lỗi port conflict hay resource leak.
+1. Record Java, Spring Boot, and embedded Tomcat dependency versions.
+2. Enable config and boot a clean instance in staging.
+3. Read effective configuration/metadata of the exact `ProtocolHandler`/Connector using supported tools.
+4. Test behavior via HTTP client/proxy under keep-alive, timeout, and slow-request scenarios.
+5. Run bounded load tests monitoring worker threads, open connections, errors, and p95/p99.
+6. Intentionally supply an invalid config value in a test environment to verify fail-fast behavior.
+7. Test shutdown and startup across multiple instances to avoid port conflicts or resource leaks.
 
-**Không thử tăng tải ác ý hoặc làm cạn connections trên production** chỉ để chứng minh một property có hiệu lực. Dùng staging, canary và giới hạn test theo năng lực thực tế.
+**Never run abusive traffic spikes or exhaust connections in production** just to prove a property took effect. Use staging, canaries, and tests bounded to real capacity.
 
-## 15. Logging, metrics và kiểm tra hậu triển khai
+## 15. Logging, Metrics, and Post-Deployment Checks
 
-### 15.1. Tách các nguồn log
+### 15.1. Separate Log Sources
 
-- **Ingress/proxy access log:** status người dùng nhận, upstream address, proxy latency và request ID ở trusted edge.
-- **Tomcat AccessLogValve:** request đã đến Connector/Context, method, path, status và server-side duration.
-- **Tomcat internal/JULI logs:** start/stop, Connector, classloader và container events theo logging pipeline.
+- **Ingress/proxy access log:** client-visible status, upstream address, proxy latency, and request ID at trusted edge.
+- **Tomcat `AccessLogValve`:** requests reaching Connector/Context, method, path, status, and server-side duration.
+- **Tomcat internal/JULI logs:** start/stop, Connector, classloader, and container events per logging pipeline.
 - **Spring application logs:** controller/service/DB/downstream business context.
-- **Tracing:** trace/span IDs nếu hệ thống dùng OpenTelemetry.
+- **Tracing:** trace/span IDs if the system uses OpenTelemetry.
 
-Một `AccessLogValve` không tự thêm request ID vào mọi dòng Spring application log; cần Filter/MDC và request propagation riêng. Cũng không nên đặt raw `JSESSIONID` hoặc Authorization headers trong access log để “dễ debug”.
+An `AccessLogValve` does not automatically insert request IDs into every Spring application log line; Filter/MDC and propagation are separate. Also never log raw `JSESSIONID` or Authorization headers in access logs for "easy debugging."
 
-### 15.2. Metrics cần theo dõi sau khi đổi Connector
+### 15.2. Metrics to Monitor After Changing the Connector
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 |---|---|
-| Edge HTTP error ratio / p95/p99 | Đo ảnh hưởng người dùng |
-| Tomcat `currentThreadsBusy` và max worker | Xác định saturation ở Executor |
-| Open connections và accept failures | Phát hiện network/Connector pressure |
-| Keep-alive reuse và connection resets | Đánh giá keep-alive policy |
-| JVM CPU/GC/heap/RSS | Đánh giá chi phí của threads và buffers |
-| JDBC pool active/wait/acquisition timeout | Tránh giải bài toán DB bằng cách tăng Connector threads |
-| Downstream timeout/retry | Xác định bottleneck ngoài Tomcat |
-| Release/build version và instance | So sánh canary, node lỗi và rollback |
+| Edge HTTP error ratio / p95/p99 | Measures user-facing impact |
+| Tomcat `currentThreadsBusy` and max workers | Detects saturation in the Executor |
+| Open connections and accept failures | Detects network/Connector pressure |
+| Keep-alive reuse and connection resets | Evaluates keep-alive policy |
+| JVM CPU/GC/heap/RSS | Evaluates thread and buffer overhead |
+| JDBC pool active/wait/acquisition timeout | Prevents solving DB issues by raising Connector threads |
+| Downstream timeouts/retries | Identifies bottlenecks outside Tomcat |
+| Release/build version and instance | Compares canaries, faulty nodes, and rollbacks |
 
-MBean names và exporter metrics series tùy Tomcat/Boot/Exporter version; không hardcode PromQL metric name chưa được kiểm tra. Quan sát **thực tế sau rollout** quan trọng hơn việc code có setter đúng cú pháp.
+MBean names and exporter metric series vary by Tomcat/Boot/Exporter version; never hardcode unverified PromQL metric names. Observing **actual post-rollout behavior** matters more than whether your code compiled with the right setter.
 
-### 15.3. Alert nên dựa vào user-facing SLO
+### 15.3. Alerts Should Follow User-Facing SLOs
 
-Một máy có worker busy 90% trong vài giây nhưng p95 và error ratio ổn chưa chắc cần page. Ngược lại, CPU thấp nhưng request timeout hàng loạt do DB vẫn là sự cố người dùng. Nên page theo SLI/SLO và dùng saturation metrics làm bằng chứng chẩn đoán. Nếu một customizer làm tăng 5xx sau deploy, có cơ chế canary/rollback thay vì tiếp tục tăng resource limits bừa bãi.
+A machine hitting 90% busy workers for a few seconds with stable p95 and error ratios may not need a page. Conversely, low CPU while requests time out en masse on the DB is a user-facing incident. Page on SLIs/SLOs and use saturation metrics as diagnostic evidence. If a customizer spikes 5xx after deploy, trigger canary/rollback rather than endlessly raising resource limits.
 
-## 16. Lỗi thường gặp khi sử dụng WebServerFactoryCustomizer
+## 16. Common Pitfalls When Using `WebServerFactoryCustomizer`
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra/khắc phục |
+| Symptom | Likely Cause | Check / Fix |
 |---|---|---|
-| Bean customizer được khai báo nhưng không chạy | Không thuộc component scan hoặc configuration không được import | Kiểm tra package, condition và bean registration |
-| Cast `TomcatServletWebServerFactory` thất bại | Ứng dụng dùng Jetty/Undertow/reactive factory | Xác nhận actual server factory; dùng generic type đúng |
-| Property có nhưng setting thực tế khác | Customizer khác ghi đè, sai key hoặc profile precedence | Xác định source of truth và effective runtime value |
-| Có HTTP server nhưng `404` mọi endpoint | Sai context path/mapping | Kiểm tra URL, `server.servlet.context-path` và route |
-| App fail với `ClassNotFoundException` | Tomcat/Jakarta dependencies/Boot BOM không tương thích | Kiểm tra dependency tree và Servlet namespace |
-| Khởi động lỗi `Port already in use` | Đụng main/secondary/management port | Kiểm tra listeners và port config |
-| Tăng `maxConnections` nhưng p99 không cải thiện | Nghẽn SQL/HTTP dependency, worker/GC | Đọc DB pool waiters, tracing, thread dumps |
-| `acceptCount` cao nhưng không có queue-depth metric | Nhầm configuration với current queue length | Đo OS backlog/proxy connect errors bằng telemetry phù hợp |
-| Access log ghi hai dòng mỗi request | Vừa bật Boot accesslog vừa gắn custom AccessLogValve | Chỉ định một logging owner |
-| Spring redirect thành `http://` sau proxy HTTPS | Forwarded headers không được xử lý đúng | Kiểm tra trusted proxy chain, `request.isSecure()` |
-| Redirect loop hoặc sai client IP | Duplicate RemoteIpValve/filter, tin header giả | Gỡ duplication, giới hạn trusted peers |
-| Cổng phụ bị truy cập từ Internet | Thêm Connector nhưng thiếu firewall/NetworkPolicy | Đóng/bind đúng interface, security review |
-| Actuator hiện trên cổng không mong muốn | Separate management context hoặc sai port exposure | Xác minh management web server và security |
-| Tùy biến thành công nhưng rollout chậm | Startup task nặng trong customizer | Chuyển sang phase đúng, cache cấu hình validated |
-| Tắt JVM mà background job còn gây vấn đề | Tự tạo Executor không shutdown đúng | Graceful lifecycle, cancel/close/await + idempotency |
-| Setting đổi trong config nhưng process cũ không cập nhật | Customizer chỉ chạy lúc startup | Rolling restart/redeploy và kiểm chứng instance |
-| Test pass với MockMvc nhưng runtime lỗi | Test không mở HTTP Connector thật | Dùng RANDOM_PORT test và smoke test qua proxy |
-| Không thấy access log trong container | File path không writable hoặc collector không theo dõi | Cấu hình stdout/file collection, permissions, rotation |
-| Cookie Secure/SameSite sai | TLS termination/proxy scheme và session cookie policy | Kiểm tra qua browser/proxy, không chỉ unit test |
+| Customizer bean declared yet never runs | Outside component scan or configuration not imported | Check package, conditions, and bean registration |
+| `TomcatServletWebServerFactory` cast fails | App uses Jetty/Undertow/reactive factory | Verify actual server factory; use right generic type |
+| Property exists yet actual setting differs | Another customizer overrides, wrong key, or profile precedence | Establish source of truth and effective runtime value |
+| HTTP server runs yet every endpoint 404s | Wrong context path/mapping | Check URL, `server.servlet.context-path`, and routes |
+| App fails with `ClassNotFoundException` | Incompatible Tomcat/Jakarta dependencies/Boot BOM | Inspect dependency tree and Servlet namespace |
+| Startup fails with `Port already in use` | Collision on main/secondary/management port | Inspect listeners and port config |
+| Raised `maxConnections` yet p99 unchanged | Bottleneck in SQL/HTTP dependency, workers, or GC | Check DB pool waiters, traces, thread dumps |
+| High `acceptCount` yet no queue-depth metric | Confusing config limit with live queue length | Measure OS backlog/proxy connect errors with proper telemetry |
+| Access log writes two lines per request | Both Boot accesslog enabled and custom `AccessLogValve` attached | Assign a single logging owner |
+| Spring redirects to `http://` behind HTTPS proxy | Forwarded headers mishandled | Verify trusted proxy chain, `request.isSecure()` |
+| Redirect loop or wrong client IP | Duplicate `RemoteIpValve`/filter, trusting spoofed headers | Remove duplication, restrict trusted peers |
+| Secondary port reachable from Internet | Added Connector without firewall/NetworkPolicy | Close or bind proper interface, security review |
+| Actuator appears on unexpected port | Separate management context or wrong port exposure | Verify management web server and security |
+| Customization succeeds yet rollout is slow | Heavy startup task inside customizer | Move to proper phase, cache validated config |
+| Background job breaks during JVM stop | Manually created Executor lacks clean shutdown | Graceful lifecycle, cancel/close/await + idempotency |
+| Setting changed in config yet old process unchanged | Customizers run only at startup | Rolling restart/redeploy and verify instance |
+| MockMvc tests pass yet runtime fails | Tests never opened a real HTTP Connector | Add `RANDOM_PORT` tests and proxy smoke tests |
+| Access log missing inside container | Unwritable file path or collector not tailing it | Configure stdout/file collection, permissions, rotation |
+| Wrong `Secure`/`SameSite` cookie flags | TLS termination/proxy scheme vs. session cookie policy | Test via browser/proxy, not unit tests alone |
 
-## 17. Incident mẫu: tăng maxThreads nhưng timeout càng nhiều
+## 17. Sample Incident: Raising `maxThreads` Increased Timeouts
 
-Một đội triển khai customizer đổi `maxThreads` từ 200 lên 800 sau khi thấy Tomcat worker busy cao. Sau release:
+A team deployed a customizer changing `maxThreads` from 200 to 800 after seeing high Tomcat busy worker counts. After release:
 
 ~~~text
-HTTP incoming RPS:         gần như không đổi
+HTTP incoming RPS:         nearly unchanged
 Tomcat busy threads:       600 / 800
 JDBC pool active:          32 / 32
-JDBC connection wait p99:  6 giây
-HTTP 5xx / timeout:        tăng
-Database CPU / locks:      tăng
+JDBC connection wait p99:  6 seconds
+HTTP 5xx / timeouts:       increased
+Database CPU / locks:      increased
 ~~~
 
-**Giả thuyết:** HTTP workers chủ yếu bị block chờ database connection hoặc SQL; tăng thread count chỉ cho nhiều request vào đoạn code đang nghẽn, không tăng capacity của database.
+**Hypothesis:** HTTP workers were primarily blocked waiting on database connections or SQL; raising thread count simply admitted more requests into the bottlenecked path without increasing database capacity.
 
-Quy trình:
+Procedure:
 
-1. Xác nhận user-facing impact tại proxy/SLI, không chỉ nhìn 600 threads.
-2. Kiểm tra thread dumps và JDBC pool active/wait/acquire latency.
-3. Xem SQL query/transaction duration, locks và DB connection budget **toàn cụm**.
-4. Đối chiếu change/commit khiến threads tăng; nếu regression, rollback theo policy.
-5. Sửa đường giữ connection lâu, giới hạn admission/concurrency hoặc tăng capacity đúng tầng sau load test.
-6. Verify p95/p99, 5xx, DB waits và saturation phục hồi.
-7. Điều chỉnh alert để không page chỉ vì busy ratio và ngăn tự động “tăng threads” thiếu bằng chứng.
+1. Confirm user-facing impact at proxy/SLIs rather than staring only at 600 threads.
+2. Inspect thread dumps and JDBC pool active/wait/acquire latency.
+3. Inspect SQL query/transaction duration, locks, and **cluster-wide** DB connection budget.
+4. Trace the commit/change that raised threads; if a regression, roll back per policy.
+5. Fix long-held connection paths, enforce admission/concurrency limits, or scale the right tier after load tests.
+6. Verify p95/p99, 5xx, DB waits, and saturation recover.
+7. Adjust alerts so they do not page solely on busy ratio and discourage blindly "raising threads" without evidence.
 
-**Không dùng một Connector customizer như công cụ giải quyết mọi latency.** Servlet worker chỉ là một tầng của chuỗi xử lý request.
+**Never treat a Connector customizer as a cure-all for latency.** Servlet workers are only one layer of the request pipeline.
 
-## 18. Incident mẫu: HTTPS redirect loop sau khi thêm RemoteIpValve
+## 18. Sample Incident: HTTPS Redirect Loop After Adding `RemoteIpValve`
 
-Một ứng dụng Spring Boot đứng sau Nginx terminate TLS. Ban đầu cấu hình `server.forward-headers-strategy=native` hoạt động đúng. Sau đó team thêm một custom `RemoteIpValve` khác và đổi `internalProxies` quá rộng để “lấy IP thật”.
+A Spring Boot app sits behind Nginx terminating TLS. Initially `server.forward-headers-strategy=native` worked fine. Later the team added another custom `RemoteIpValve` in code and widened `internalProxies` overly broadly to "get real IPs."
 
-Triệu chứng:
+Symptoms:
 
-- Redirect HTTP→HTTPS lặp.
-- URL sinh ra có scheme/host sai.
-- Access log hiển thị địa chỉ client bất thường.
-- Browser có cookie Secure hoặc SameSite không khớp mong đợi.
-- Đường gọi trực tiếp backend và đường qua ingress trả kết quả khác nhau.
+- Repeated HTTP→HTTPS redirects.
+- Generated URLs have wrong scheme/host.
+- Access logs show unusual client addresses.
+- Browsers receive mismatched `Secure` or `SameSite` cookies.
+- Direct backend calls and ingress calls behave differently.
 
-Hướng điều tra:
+Investigation steps:
 
-1. Vẽ topology thật: CDN → LB → Nginx → Tomcat, những hop nào đáng tin?
-2. Xác minh proxy nào **ghi đè** `X-Forwarded-Proto`/`X-Forwarded-For`, header có thể bị Internet client giả.
-3. Kiểm tra Boot native/framework strategy và các Valve/filters custom có chạy trùng không.
-4. Quan sát request scheme, server name, remote address **ở từng hop**.
-5. Gỡ cấu hình trùng; giới hạn trusted proxy ranges theo network policy.
-6. Test URL redirect/cookie qua public HTTPS và qua đường nội bộ được phép.
-7. Rollout canary, kiểm tra auth/session/callback URLs và access logs.
+1. Draw the actual topology: CDN → LB → Nginx → Tomcat; which hops are trusted?
+2. Confirm which proxy **overwrites** `X-Forwarded-Proto`/`X-Forwarded-For`, and whether Internet clients can spoof headers.
+3. Check whether Boot's native/framework strategy and custom Valves/filters run twice.
+4. Observe request scheme, server name, and remote address **at every hop**.
+5. Remove duplicate config; restrict trusted proxy ranges per network policy.
+6. Test redirect/cookie URLs over public HTTPS and authorized internal paths.
+7. Canary rollout; verify auth/session/callback URLs and access logs.
 
-Không khắc phục bằng cách tin mọi địa chỉ IP từ forwarded headers hoặc tắt TLS validation; đó là mở rộng bề mặt tấn công.
+Never "fix" this by trusting all IP addresses from forwarded headers or disabling TLS verification; that widens the attack surface.
 
-## 19. Runbook thay đổi cấu hình Tomcat an toàn
+## 19. Safe Tomcat Configuration Change Runbook
 
 ~~~mermaid
 flowchart TD
-    R[Yêu cầu cấu hình hiệu năng/bảo mật] --> P{Có server.* property phù hợp?}
-    P -->|Có| C[Chọn property làm source of truth]
-    P -->|Không| X[WebServerFactoryCustomizer theo đúng Tomcat API]
-    C --> V[Kiểm tra binding/version/units]
+    R[Performance/security config requirement] --> P{Suitable server.* property exists?}
+    P -->|Yes| C[Choose property as source of truth]
+    P -->|No| X[WebServerFactoryCustomizer using right Tomcat API]
+    C --> V[Verify binding/version/units]
     X --> V
     V --> I[Integration test: RANDOM_PORT, runtime effective config]
-    I --> L[Staging load/negative tests và graceful stop]
-    L --> S{SLI/Security/Resource budgets đạt?}
-    S -->|Không| B[Rollback / sửa cấu hình]
-    S -->|Có| D[Canary rollout có giám sát]
-    D --> F[Verify và cập nhật runbook]
+    I --> L[Staging load/negative tests and graceful stop]
+    L --> S{SLI/Security/Resource budgets met?}
+    S -->|No| B[Rollback / fix config]
+    S -->|Yes| D[Monitored canary rollout]
+    D --> F[Verify and update runbook]
 ~~~
 
-Một runbook thay đổi nên có:
+A change runbook should cover:
 
-1. **Mục đích:** cần giải quyết triệu chứng nào, bằng chứng hiện tại là gì?
-2. **Setting:** tên API/property, version và đơn vị (milliseconds, bytes, number of connections, count).
-3. **Owner:** property hay một customizer duy nhất.
-4. **Tác động:** heap/native/threads/FDs/DB/downstream, session/SSL/access logs.
-5. **Validation:** functional, security, negative tests và metric để xác minh.
-6. **Rollback:** revert configuration/JAR version, cách drain/stop instance cũ.
-7. **Hậu kiểm:** quan sát SLO, alerts, performance và updated documentation.
+1. **Purpose:** what symptom is being addressed and what current evidence exists?
+2. **Setting:** API/property name, version, and unit (milliseconds, bytes, connections, count).
+3. **Owner:** property or a single customizer.
+4. **Impact:** heap/native/threads/FDs/DB/downstream, sessions/SSL/access logs.
+5. **Validation:** functional, security, negative tests, and verification metrics.
+6. **Rollback:** revert config/JAR version, drain/stop old instances.
+7. **Post-check:** observe SLOs, alerts, performance, and updated docs.
 
-Hãy ghi lại **giá trị trước/sau** theo instance và release. Chỉ so sánh `application.properties` trước/sau là chưa đủ nếu các deployment profiles, environment variables và customizer beans có thể ghi đè.
+Record **before/after values** per instance and release. Comparing `application.properties` alone is insufficient when deployment profiles, environment variables, and customizer beans can override values.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-### A. Cấu hình và phiên bản
+### A. Configuration and Versions
 
-- [ ] Đã xác định Boot/Tomcat/Jakarta/JDK versions và dependency BOM tương thích.
-- [ ] Từng option có một owner: `server.*` property hoặc customizer có lý do rõ.
-- [ ] Các biến cấu hình quan trọng có validation và fail-fast policy.
-- [ ] Không hardcode secrets, keystore passwords hoặc trusted proxy CIDRs bừa bãi trong JAR.
-- [ ] Không dựa vào thứ tự bean scan để quyết định final Connector value.
-- [ ] Các customizers không start Connector hoặc tạo uncontrolled threads khi cấu hình.
+- [ ] Identified compatible Boot/Tomcat/Jakarta/JDK versions and dependency BOM.
+- [ ] Each option has one owner: `server.*` property or a clearly justified customizer.
+- [ ] Critical config variables have validation and fail-fast policies.
+- [ ] No hardcoded secrets, keystore passwords, or indiscriminate trusted proxy CIDRs inside the JAR.
+- [ ] Not relying on bean scan order to decide final Connector values.
+- [ ] Customizers do not start Connectors or spawn uncontrolled threads during configuration.
 
 ### B. Connector/Context/Valve
 
-- [ ] HTTP threads, max connections, keep-alive và accept backlog có baseline/load-test.
-- [ ] Đã phân biệt connection timeout, upstream timeout, SQL timeout và business deadline.
-- [ ] `TomcatConnectorCustomizer` dùng đúng ProtocolHandler subtype.
-- [ ] `TomcatContextCustomizer` chỉ sửa Context settings thực sự cần thiết.
-- [ ] Không gắn AccessLogValve trùng với Boot accesslog config.
-- [ ] Proxy forwarding được giới hạn theo trusted hop, không chấp nhận spoofed headers.
-- [ ] Secondary connectors/management port không expose trái phép.
-- [ ] Session cookie flags, HTTPS và redirect logic đã kiểm tra qua public ingress.
+- [ ] HTTP threads, max connections, keep-alive, and accept backlog have baselines/load tests.
+- [ ] Distinguished connection timeout, upstream timeout, SQL timeout, and business deadline.
+- [ ] `TomcatConnectorCustomizer` uses the right `ProtocolHandler` subtype.
+- [ ] `TomcatContextCustomizer` touches only genuinely required Context settings.
+- [ ] No duplicate `AccessLogValve` alongside Boot's accesslog config.
+- [ ] Proxy forwarding is restricted to trusted hops, rejecting spoofed headers.
+- [ ] Secondary connectors/management ports are not exposed without authorization.
+- [ ] Session cookie flags, HTTPS, and redirect logic are verified through public ingress.
 
-### C. Kiểm thử và observability
+### C. Testing and Observability
 
-- [ ] Có integration test `@SpringBootTest(RANDOM_PORT)` mở server thật.
-- [ ] Đã kiểm tra context path, HTTP status, readiness và failure cases.
-- [ ] Đã đọc effective port/Connector settings, không chỉ các dòng trong source.
-- [ ] Có request correlation ID giữa ingress, Tomcat access log và Spring app logs.
-- [ ] JMX/Micrometer metrics/alerts theo đúng series thực, không copy tên giả định.
-- [ ] Có load-test so sánh trước/sau trên latency, errors, busy threads, DB pool và GC.
-- [ ] Có canary rollout, rollback plan và metrics theo build/version/instance.
+- [ ] `@SpringBootTest(RANDOM_PORT)` integration tests open a real server.
+- [ ] Verified context path, HTTP statuses, readiness, and failure cases.
+- [ ] Inspected effective port/Connector settings, not just lines in source.
+- [ ] Request correlation ID links ingress, Tomcat access log, and Spring app logs.
+- [ ] JMX/Micrometer metrics/alerts match actual series rather than assumed names.
+- [ ] Before/after load tests compare latency, errors, busy threads, DB pool, and GC.
+- [ ] Canary rollout, rollback plan, and per-build/version/instance metrics exist.
 
-### D. Vận hành lâu dài
+### D. Long-Term Operations
 
-- [ ] Cấu hình phải restart có quy trình rolling rollout rõ.
-- [ ] Application-owned Executors/HTTP clients/DB pools được cleanup khi stop.
-- [ ] Có shutdown/draining và kiểm tra in-flight request, session/WebSocket khi thay instance.
-- [ ] Không public actuator internals, JMX hoặc logs chứa token/session secrets.
-- [ ] Đã ghi lại lý do customizer khác property thông thường, người chịu trách nhiệm và test bảo vệ khi nâng Boot/Tomcat.
+- [ ] Changes requiring restart follow a documented rolling rollout process.
+- [ ] Application-owned Executors/HTTP clients/DB pools clean up cleanly on stop.
+- [ ] Shutdown/draining and in-flight requests/sessions/WebSockets are verified during instance replacement.
+- [ ] Actuator internals, JMX, or logs containing token/session secrets are never public.
+- [ ] Documented why any customizer differs from standard properties, who owns it, and guard tests for Boot/Tomcat upgrades.
 
-## Kết luận
+## Conclusion
 
-**`WebServerFactoryCustomizer` là điểm mở rộng quan trọng của Spring Boot để tùy biến embedded web server trước lúc khởi động.** Với Servlet/Tomcat, nên nhắm đúng `TomcatServletWebServerFactory` và sử dụng `addConnectorCustomizers`, `addContextCustomizers` hoặc Valve APIs khi cần thao tác mà Boot chưa expose bằng property. Với những cấu hình phổ biến như port, context path, thread/connection limits, keep-alive và access logs, **`server.*` properties thường rõ ràng, dễ audit và ít rủi ro hơn**.
+**`WebServerFactoryCustomizer` is Spring Boot's primary extension point for customizing an embedded web server before startup.** For Servlet/Tomcat, target `TomcatServletWebServerFactory` and use `addConnectorCustomizers`, `addContextCustomizers`, or Valve APIs when you need options Boot has not exposed via properties. For common settings like port, context path, thread/connection limits, keep-alive, and access logs, **`server.*` properties are usually clearer, easier to audit, and lower-risk**.
 
-Tùy biến Tomcat đúng không dừng ở việc gọi một setter. Cần hiểu Connector/Executor/Context/Valve chạy ở lớp nào, tránh cấu hình trùng hoặc trust proxy sai, đo effective values sau startup, kiểm chứng bằng HTTP integration tests và load tests, rồi theo dõi user-facing SLO khi rollout. **Một customizer chỉ có giá trị khi cấu hình tạo ra đúng hành vi vận hành, không làm giảm bảo mật và vẫn có cách kiểm thử/rollback rõ ràng.**
-
-
-
+Proper Tomcat customization goes beyond invoking a setter. You must understand which layer Connectors/Executors/Contexts/Valves run in, avoid duplicate config or broken proxy trust, measure effective values after startup, verify with HTTP integration and load tests, and watch user-facing SLOs during rollout. **A customizer has value only when the resulting configuration produces the intended operational behavior, preserves security, and remains cleanly testable and rollback-ready.**

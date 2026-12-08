@@ -1,168 +1,168 @@
 # nosniff
 
-> **Chương:** Content type  
-> **Chủ đề:** nosniff  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Content type  
+> **Topic:** nosniff  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms. Practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and empirical behavior verification.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích MIME type và lý do browser có thể sniff nội dung response.
-2. Mô tả tác dụng của response header X-Content-Type-Options: nosniff.
-3. Phân biệt MIME type của HTML, JavaScript, CSS, JSON, ảnh và file tải xuống.
-4. Hiểu browser áp dụng strict MIME checking cho script và stylesheet như thế nào.
-5. Cấu hình Content-Type và nosniff nhất quán trên server, CDN và object storage.
-6. Phục vụ file upload an toàn, tránh để nội dung không tin cậy được diễn giải như active content.
-7. Chẩn đoán lỗi MIME type trên DevTools và response headers.
-8. Kiểm thử behavior bằng lab local và nhận biết giới hạn của nosniff.
+1. Explain MIME types and why browsers may sniff response content.
+2. Describe the effect of the `X-Content-Type-Options: nosniff` response header.
+3. Distinguish MIME types for HTML, JavaScript, CSS, JSON, images, and downloads.
+4. Understand how browsers apply strict MIME checking to scripts and stylesheets.
+5. Configure `Content-Type` and `nosniff` consistently across servers, CDNs, and object storage.
+6. Serve uploaded files safely, preventing untrusted content from being interpreted as active content.
+7. Diagnose MIME type errors in DevTools and response headers.
+8. Test behavior with a local lab and recognize the limitations of `nosniff`.
 
-## 1. MIME type là gì?
+## 1. What is a MIME type?
 
-MIME type mô tả loại dữ liệu của một representation. Trong HTTP response, server thường gửi header Content-Type để browser biết body là HTML, JavaScript, CSS, JSON, ảnh, âm thanh, video hay một định dạng khác.
+A MIME type describes the data type of a representation. In an HTTP response, the server typically sends the `Content-Type` header so the browser knows whether the body is HTML, JavaScript, CSS, JSON, an image, audio, video, or another format.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 
 <!doctype html>
-<html lang="vi">...</html>
+<html lang="en">...</html>
 ```
 
-Một số MIME type thường gặp:
+Some common MIME types:
 
-| Nội dung | Content-Type thường dùng |
+| Content | Common Content-Type |
 |---|---|
-| HTML | text/html; charset=utf-8 |
-| JavaScript | text/javascript |
-| CSS | text/css |
-| JSON | application/json |
-| XML | application/xml hoặc loại XML chuyên biệt |
-| Plain text | text/plain; charset=utf-8 |
-| PNG | image/png |
-| JPEG | image/jpeg |
-| SVG | image/svg+xml |
-| PDF | application/pdf |
-| WebAssembly | application/wasm |
-| Binary không xác định | application/octet-stream |
+| HTML | `text/html; charset=utf-8` |
+| JavaScript | `text/javascript` |
+| CSS | `text/css` |
+| JSON | `application/json` |
+| XML | `application/xml` or specialized XML type |
+| Plain text | `text/plain; charset=utf-8` |
+| PNG | `image/png` |
+| JPEG | `image/jpeg` |
+| SVG | `image/svg+xml` |
+| PDF | `application/pdf` |
+| WebAssembly | `application/wasm` |
+| Unknown binary | `application/octet-stream` |
 
-MIME type là metadata do server cung cấp. Browser dùng nó cùng request destination, Fetch/HTML rules và các security checks để quyết định cách xử lý body. Phần mở rộng file không đủ để xác định an toàn nội dung: file có đuôi .jpg vẫn có thể chứa HTML hoặc dữ liệu không đúng định dạng ảnh.
+MIME type is metadata provided by the server. The browser uses it together with the request destination, Fetch/HTML rules, and security checks to decide how to process the body. File extensions alone are insufficient to determine content safety: a file with a `.jpg` extension can still contain HTML or invalid image data.
 
-### 1.1. Content-Type của request và response
+### 1.1. Request and response Content-Type
 
-Hai header có mục đích khác nhau:
+The two headers serve different purposes:
 
-- Request Content-Type mô tả định dạng body mà client gửi lên, ví dụ JSON hoặc multipart/form-data.
-- Response Content-Type mô tả định dạng body server trả về, ví dụ application/json hoặc text/html.
+- Request `Content-Type` describes the format of the body the client is sending, such as JSON or `multipart/form-data`.
+- Response `Content-Type` describes the format of the body the server is returning, such as `application/json` or `text/html`.
 
-X-Content-Type-Options: nosniff là response header. Nó hướng dẫn browser không suy đoán một số loại response để xử lý như script hoặc stylesheet khi MIME type không phù hợp. Nó không xác thực MIME type request và không thay thế validation dữ liệu upload ở server.
+`X-Content-Type-Options: nosniff` is a response header. It directs the browser not to guess certain response types in order to process them as scripts or stylesheets when the MIME type is inappropriate. It does not validate request MIME types and does not replace server-side upload data validation.
 
-### 1.2. MIME type phải khớp nội dung thực tế
+### 1.2. MIME type must match actual content
 
-Nếu server trả JavaScript nhưng khai báo text/plain, browser có thể từ chối thực thi tùy loại request và strict MIME checks. Nếu server trả JSON nhưng khai báo text/html, browser có thể diễn giải body thành HTML khi người dùng điều hướng trực tiếp tới URL.
+If the server returns JavaScript but declares `text/plain`, the browser may refuse to execute it depending on request type and strict MIME checks. If the server returns JSON but declares `text/html`, the browser may interpret the body as HTML when a user navigates directly to the URL.
 
-Luôn đặt Content-Type dựa trên representation thực tế, không chỉ dựa vào tên file hoặc giá trị do client gửi. Với dữ liệu không xác định, application/octet-stream là lựa chọn phù hợp hơn việc đoán thành HTML hoặc JavaScript.
+Always set `Content-Type` based on the actual representation, not solely on the filename or client-sent values. For unknown data, `application/octet-stream` is a better choice than guessing HTML or JavaScript.
 
-## 2. MIME sniffing là gì?
+## 2. What is MIME sniffing?
 
-MIME sniffing là quá trình browser phân tích một phần nội dung response để suy đoán loại dữ liệu khi Content-Type thiếu, không rõ ràng hoặc không phù hợp với ngữ cảnh. Việc sniffing từng giúp tương thích với server cũ vốn gửi MIME type sai hoặc không gửi header.
+MIME sniffing is the process where the browser analyzes part of a response's content to guess the data type when `Content-Type` is missing, ambiguous, or inappropriate for the context. Sniffing historically helped compatibility with older servers that sent incorrect MIME types or omitted the header.
 
-Tuy nhiên, suy đoán có thể tạo ra ranh giới bảo mật ngoài dự kiến. Một response được ứng dụng nghĩ là plain text hoặc binary có thể bị browser diễn giải như HTML hay script nếu nó được phục vụ trong ngữ cảnh phù hợp.
+However, guessing can create unexpected security boundaries. A response that the application considers plain text or binary may be interpreted by the browser as HTML or script if served in the right context.
 
-Ví dụ rủi ro:
+Example risk:
 
-1. Người dùng upload file có nội dung HTML nhưng server lưu file dưới tên có vẻ như ảnh hoặc text.
-2. Server phục vụ file với Content-Type không chính xác hoặc thiếu.
-3. Attacker khiến nạn nhân mở URL file trên cùng origin với ứng dụng.
-4. Browser có thể diễn giải nội dung theo cách nguy hiểm nếu MIME handling và các cơ chế khác không chặn.
+1. A user uploads a file containing HTML, and the server saves it under a name that looks like an image or text.
+2. The server serves the file with an incorrect or missing `Content-Type`.
+3. An attacker tricks a victim into opening the file URL on the same origin as the application.
+4. The browser may interpret the content dangerously if MIME handling and other controls do not block it.
 
-Tác động cụ thể phụ thuộc browser, MIME type, request destination, cách file được điều hướng và các security controls khác. Không phải mọi response thiếu Content-Type đều tự động thực thi như script.
+The exact impact depends on the browser, MIME type, request destination, how the file is navigated to, and other security controls. Not every response missing `Content-Type` automatically executes as script.
 
 ## 3. X-Content-Type-Options: nosniff
 
-Header này có dạng:
+This header has the form:
 
 ```http
 X-Content-Type-Options: nosniff
 ```
 
-Giá trị nosniff yêu cầu browser không dùng MIME sniffing để biến response có MIME type không phù hợp thành tài nguyên script hoặc stylesheet trong các trường hợp được chuẩn hóa. Nó giúp giảm nguy cơ nội dung không tin cậy bị thực thi chỉ vì browser suy đoán sai loại response.
+The `nosniff` value instructs the browser not to use MIME sniffing to turn a response with an inappropriate MIME type into a script or stylesheet resource in standardized cases. It helps reduce the risk of untrusted content being executed merely because the browser guessed the wrong response type.
 
-Đặt header trên response do ứng dụng phục vụ, đặc biệt:
+Set the header on responses served by the application, especially:
 
-- JavaScript và CSS.
-- JSON/API response.
-- File upload hoặc nội dung do người dùng cung cấp.
-- Trang và endpoint có thể bị điều hướng hoặc nhúng.
-- Static assets được phân phối qua CDN hoặc object storage.
+- JavaScript and CSS.
+- JSON/API responses.
+- Uploaded files or user-supplied content.
+- Pages and endpoints that can be navigated to or embedded.
+- Static assets distributed via CDNs or object storage.
 
-Một cấu hình response phổ biến:
+A common response configuration:
 
 ```http
 Content-Type: application/json; charset=utf-8
 X-Content-Type-Options: nosniff
 ```
 
-Header cần được gửi trên response thực tế mà browser nhận. Cấu hình tại application server nhưng CDN xóa header, hoặc một route upload trả response không có header, vẫn để lại khoảng trống.
+The header must be sent on the actual response received by the browser. Configuring it on the application server while a CDN strips it, or leaving an upload route without the header, still leaves a gap.
 
-### 3.1. nosniff không phải bộ lọc nội dung tổng quát
+### 3.1. nosniff is not a general-purpose content filter
 
-nosniff không:
+`nosniff` does not:
 
-- Kiểm tra file có thực sự là ảnh, PDF hoặc JSON hay không.
-- Làm sạch HTML hoặc ngăn XSS trong HTML hợp lệ.
-- Chặn mọi navigation tới response có MIME type nguy hiểm.
-- Ngăn JavaScript cùng origin đọc response mà nó có quyền truy cập.
-- Thay thế CSP, sandbox, CORS, CORP hoặc authorization.
-- Thu hồi file đã upload hoặc sửa MIME type sai ở source.
+- Check whether a file is genuinely an image, PDF, or JSON.
+- Sanitize HTML or prevent XSS inside valid HTML.
+- Block all navigations to responses with dangerous MIME types.
+- Prevent same-origin JavaScript from reading responses it has permission to access.
+- Replace CSP, sandboxing, CORS, CORP, or authorization.
+- Revoke already uploaded files or fix wrong MIME types at the source.
 
-Nếu người dùng điều hướng trực tiếp tới response text/html, browser vẫn render HTML theo Content-Type. nosniff không biến HTML thành text/plain.
+If a user navigates directly to a `text/html` response, the browser still renders HTML according to `Content-Type`. `nosniff` does not convert HTML into `text/plain`.
 
-### 3.2. Phạm vi strict checking
+### 3.2. Scope of strict checking
 
-Các browser hiện đại áp dụng MIME checks chặt cho script và stylesheet. Với response có X-Content-Type-Options: nosniff, browser chặn script/style request khi MIME type không thuộc nhóm phù hợp cho destination đó. JavaScript module luôn có MIME checking nghiêm ngặt theo module script rules; stylesheet cũng có quy tắc MIME riêng.
+Modern browsers apply strict MIME checks to scripts and stylesheets. For responses with `X-Content-Type-Options: nosniff`, the browser blocks script/style requests when the MIME type does not belong to the appropriate set for that destination. JavaScript modules always enforce strict MIME checking under module script rules; stylesheets also have dedicated MIME rules.
 
-Chi tiết hành vi có thể khác theo loại request, browser version và tiêu chuẩn được hỗ trợ. Không dựa vào việc một browser cũ có thể sniff rồi thực thi response sai MIME. Hãy khai báo MIME đúng và kiểm tra Console/Network ở các browser mục tiêu.
+Behavioral details may vary by request type, browser version, and supported standards. Never rely on an older browser potentially sniffing and executing a wrong-MIME response. Declare the right MIME type and inspect Console/Network in target browsers.
 
-## 4. nosniff với JavaScript và CSS
+## 4. nosniff with JavaScript and CSS
 
 ### 4.1. JavaScript
 
-JavaScript response cần MIME type JavaScript phù hợp, thường là text/javascript. Ví dụ:
+JavaScript responses require an appropriate JavaScript MIME type, commonly `text/javascript`. Example:
 
 ```http
 Content-Type: text/javascript; charset=utf-8
 X-Content-Type-Options: nosniff
 ```
 
-Nếu script URL trả text/plain hoặc text/html, browser có thể chặn script do strict MIME checking. Console thường có thông báo MIME type không hợp lệ hoặc strict MIME type checking.
+If a script URL returns `text/plain` or `text/html`, the browser may block the script due to strict MIME checking. The Console typically displays an invalid MIME type or strict MIME type checking message.
 
-Không phục vụ JavaScript dưới text/plain chỉ vì nội dung là text. Không đặt application/json cho file .js và mong browser tự hiểu đó là script.
+Do not serve JavaScript under `text/plain` merely because the content is text. Do not set `application/json` for `.js` files expecting the browser to treat them as scripts.
 
 ### 4.2. CSS
 
-Stylesheet nên được phục vụ với:
+Stylesheets should be served with:
 
 ```http
 Content-Type: text/css; charset=utf-8
 X-Content-Type-Options: nosniff
 ```
 
-Nếu link rel=stylesheet nhận response text/plain, browser có thể từ chối áp dụng stylesheet. Đây là lỗi thường gặp khi static server hoặc CDN gán MIME type dựa trên extension sai.
+If `link rel=stylesheet` receives a `text/plain` response, the browser may refuse to apply the stylesheet. This is a common issue when static servers or CDNs assign MIME types from wrong extensions.
 
-### 4.3. Script module và import
+### 4.3. Script modules and imports
 
-Module script luôn có strict MIME type checking. Cả entry module và các module được import phải được phục vụ với JavaScript MIME type hợp lệ. Thêm nosniff là defense-in-depth và giúp behavior rõ ràng hơn; nó không thay thế việc cấu hình Content-Type đúng cho toàn bộ module graph.
+Module scripts always enforce strict MIME type checking. Both the entry module and imported modules must be served with valid JavaScript MIME types. Adding `nosniff` provides defense-in-depth and clarifies behavior; it does not replace configuring accurate `Content-Type` headers across the entire module graph.
 
-Nếu một module import từ CDN trả text/html do redirect tới trang lỗi hoặc trang đăng nhập, browser sẽ từ chối parse module. Kiểm tra response cuối cùng, redirect chain, Content-Type và status thay vì chỉ kiểm tra URL trong source code.
+If a module imported from a CDN returns `text/html` due to a redirect to an error or login page, the browser will refuse to parse the module. Check the final response, redirect chain, `Content-Type`, and status rather than checking only the URL in source code.
 
-## 5. JSON, HTML và các response khác
+## 5. JSON, HTML, and other responses
 
 ### 5.1. JSON
 
-API JSON nên trả:
+JSON APIs should return:
 
 ```http
 Content-Type: application/json; charset=utf-8
@@ -170,46 +170,46 @@ X-Content-Type-Options: nosniff
 Cache-Control: no-store
 ```
 
-nosniff giúp ngăn browser xử lý response sai MIME như script/style trong các ngữ cảnh áp dụng. Nó không tự giải quyết CSRF, JSON data exposure, authorization hoặc mọi kỹ thuật JSON hijacking cũ. API vẫn cần authentication, authorization, CORS/CSRF policy và serialization đúng.
+`nosniff` helps prevent browsers from handling wrong-MIME responses as scripts/styles in applicable contexts. It does not by itself solve CSRF, JSON data exposure, authorization, or legacy JSON hijacking techniques. APIs still require authentication, authorization, CORS/CSRF policies, and proper serialization.
 
-Không trả JSON với Content-Type text/html. Nếu API trả error page HTML cho request mong JSON, client cần xử lý status và content type thay vì parse body như JSON một cách mù quáng.
+Do not return JSON with `Content-Type: text/html`. If an API returns an HTML error page for a request expecting JSON, the client must inspect status and content type rather than blindly parsing the body as JSON.
 
 ### 5.2. HTML
 
-Trang HTML phải được khai báo text/html. nosniff có thể được gửi cùng các security headers khác, nhưng không ngăn browser render HTML như HTML.
+HTML pages must be declared as `text/html`. `nosniff` can be sent alongside other security headers, but it does not stop browsers from rendering HTML as HTML.
 
-Nếu HTML có dữ liệu do người dùng kiểm soát, cần output encoding theo context, tránh DOM XSS và triển khai CSP phù hợp. nosniff không thay thế XSS defense.
+If HTML contains user-controlled data, apply context-aware output encoding, avoid DOM XSS, and deploy an appropriate CSP. `nosniff` does not replace XSS defenses.
 
-### 5.3. Plain text và binary
+### 5.3. Plain text and binary
 
-Plain text nên trả text/plain; charset=utf-8. Binary không xác định nên dùng application/octet-stream và thường cân nhắc Content-Disposition: attachment để browser tải xuống thay vì hiển thị nội tuyến.
+Plain text should return `text/plain; charset=utf-8`. Unknown binary data should use `application/octet-stream` and generally consider `Content-Disposition: attachment` so the browser downloads rather than displaying inline.
 
-Content-Disposition điều khiển cách response được trình bày như inline hoặc attachment; nó không phải MIME validator. Browser vẫn cần Content-Type đúng và ứng dụng vẫn phải kiểm soát nội dung file.
+`Content-Disposition` controls whether a response is presented inline or as an attachment; it is not a MIME validator. Browsers still require the right `Content-Type` and applications must still validate file content.
 
-## 6. File upload và download an toàn
+## 6. Safe file uploads and downloads
 
-File do người dùng upload là dữ liệu không tin cậy, kể cả khi tên file có phần mở rộng quen thuộc. Attacker có thể đổi extension, giả Content-Type trong multipart request hoặc tạo polyglot file được nhiều parser diễn giải theo cách khác nhau.
+User-uploaded files are untrusted data, even when filenames have familiar extensions. Attackers can rename extensions, spoof `Content-Type` in multipart requests, or craft polyglot files interpreted differently by multiple parsers.
 
-### 6.1. Không tin Content-Type do client gửi
+### 6.1. Do not trust client-supplied Content-Type
 
-Trong multipart/form-data, mỗi file part có thể chứa filename và Content-Type do browser/client khai báo. Giá trị này hữu ích cho UX nhưng không chứng minh định dạng thực tế.
+In `multipart/form-data`, each file part can carry a `filename` and `Content-Type` declared by the browser/client. Those values are helpful for UX but do not prove the actual format.
 
-Server nên:
+The server should:
 
-1. Giới hạn kích thước, số lượng và loại file được phép.
-2. Kiểm tra extension theo allowlist sau khi chuẩn hóa tên.
-3. Kiểm tra file signature/magic bytes bằng parser phù hợp.
-4. Parse hoặc decode file bằng thư viện cập nhật và có giới hạn tài nguyên.
-5. Re-encode ảnh sang định dạng được hỗ trợ nếu workflow cho phép.
-6. Lưu file ngoài web root hoặc trong object storage với quyền truy cập riêng.
-7. Tạo tên lưu trữ ngẫu nhiên, không dùng trực tiếp filename do user cung cấp.
-8. Khi phục vụ file, tự xác định Content-Type theo loại đã xác minh.
+1. Limit file size, count, and allowed file types.
+2. Check extensions against an allowlist after normalizing the name.
+3. Inspect file signatures/magic bytes with an appropriate parser.
+4. Parse or decode the file using an updated library with resource limits.
+5. Re-encode images into supported formats if the workflow allows.
+6. Store files outside the web root or in object storage with separate access permissions.
+7. Generate random storage names instead of directly using user-supplied filenames.
+8. When serving files, assign `Content-Type` independently from the verified type.
 
-Magic bytes cũng không phải bằng chứng tuyệt đối: file polyglot hoặc parser differential có thể vượt qua một kiểm tra đơn giản. Hãy kết hợp allowlist, parser, giới hạn tài nguyên và quy trình xử lý phù hợp với từng định dạng.
+Magic bytes are not absolute proof either: polyglot files or parser differentials can bypass a simple check. Combine allowlists, parsers, resource limits, and format-appropriate processing pipelines.
 
-### 6.2. Phục vụ file do người dùng cung cấp
+### 6.2. Serving user-supplied files
 
-Nếu file không cần render trong browser, ưu tiên tải xuống:
+If a file does not need to render inside the browser, prefer downloading:
 
 ```http
 Content-Type: application/octet-stream
@@ -218,68 +218,68 @@ X-Content-Type-Options: nosniff
 Cache-Control: private, no-store
 ```
 
-Filename trong Content-Disposition phải được encode theo chuẩn phù hợp; không nối chuỗi trực tiếp từ dữ liệu người dùng. Khi cần filename Unicode, server nên dùng cú pháp filename* theo RFC 6266 và thư viện/framework đã kiểm tra.
+Filenames in `Content-Disposition` must be encoded according to relevant standards; never concatenate raw user data. When Unicode filenames are needed, the server should use `filename*` syntax per RFC 6266 and tested libraries/frameworks.
 
-Nếu ứng dụng cần hiển thị ảnh inline, chỉ cho phép định dạng ảnh đã xác minh, decode rồi re-encode khi phù hợp và trả MIME type chính xác như image/png hoặc image/jpeg. Không cho phép HTML/SVG không tin cậy chạy cùng origin ứng dụng chỉ vì file có đuôi .svg hoặc .html.
+If the application needs to display images inline, allow only verified image formats, decode and re-encode where appropriate, and return accurate MIME types such as `image/png` or `image/jpeg`. Never allow untrusted HTML/SVG to execute on the same origin as the application simply because the file ends in `.svg` or `.html`.
 
-### 6.3. Tách origin cho nội dung không tin cậy
+### 6.3. Isolate origins for untrusted content
 
-Một cách giảm tác động là phục vụ user content từ một site/origin riêng biệt, không chia sẻ session cookie với ứng dụng chính. Ví dụ ứng dụng ở app.example.com và nội dung upload ở user-content.example.net. Tách registrable domain thường tạo ranh giới cookie/site mạnh hơn việc chỉ dùng subdomain cùng site.
+One way to reduce impact is serving user content from a separate site/origin that does not share session cookies with the main application. For example, the app lives at `app.example.com` and uploaded content at `user-content.example.net`. Separating registrable domains typically establishes stronger cookie/site boundaries than merely using another subdomain on the same site.
 
-Nếu phải phục vụ nội dung chủ động như HTML, cân nhắc:
+If active content such as HTML must be served, consider:
 
-- Dùng domain riêng không có cookie xác thực của ứng dụng.
-- Dùng Content-Disposition: attachment khi không cần render.
-- Dùng CSP sandbox chặt cho nội dung cần xem trong iframe.
-- Không cho phép script, form submission hoặc top-level navigation ngoài nhu cầu.
-- Không cấp CORS credential hoặc quyền truy cập API của ứng dụng cho origin nội dung upload.
+- Using a separate domain without the application's authentication cookies.
+- Using `Content-Disposition: attachment` when rendering is unnecessary.
+- Using a strict CSP `sandbox` for content that must be viewed in an iframe.
+- Disallowing scripts, form submissions, or top-level navigation unless needed.
+- Not granting CORS credentials or access to application APIs for the upload content origin.
 
-Origin riêng giảm nguy cơ cookie và same-origin access bị chia sẻ, nhưng không thay thế kiểm tra file, CSP, authorization và kiểm soát download.
+A separate origin reduces the risk of shared cookies and same-origin access, but it does not replace file inspection, CSP, authorization, and download controls.
 
-### 6.4. SVG, HTML và định dạng chủ động
+### 6.4. SVG, HTML, and active formats
 
-SVG có thể chứa script, event handler, external references hoặc nội dung tương tác khi được mở như document. HTML hiển nhiên là active content. PDF và một số định dạng khác cũng có thể có tính năng tương tác.
+SVG can contain scripts, event handlers, external references, or interactive content when opened as a document. HTML is obviously active content. PDF and several other formats can also carry interactive features.
 
-Không xem SVG/HTML là ảnh hoặc dữ liệu tĩnh chỉ dựa trên extension. Nếu chỉ cần ảnh, rasterize/re-encode thành PNG/JPEG/WebP theo pipeline tin cậy. Nếu cần giữ định dạng gốc, phục vụ như attachment hoặc từ origin cách ly với policy phù hợp.
+Never treat SVG/HTML as passive images or static data solely based on file extensions. If you only need images, rasterize/re-encode them into PNG/JPEG/WebP through a trusted pipeline. If preserving the original format is necessary, serve as an `attachment` or from an isolated origin with appropriate policies.
 
-## 7. nosniff không thay thế các cơ chế khác
+## 7. nosniff does not replace other mechanisms
 
-Các header và browser controls giải quyết những câu hỏi khác nhau:
+Different headers and browser controls answer different questions:
 
-| Cơ chế | Câu hỏi nó trả lời |
+| Mechanism | Question it answers |
 |---|---|
-| Content-Type | Representation này được khai báo là loại dữ liệu nào? |
-| X-Content-Type-Options: nosniff | Browser có được sniff để xử lý response như script/style khi MIME không phù hợp không? |
-| CSP | Trang được phép nạp/chạy loại nội dung nào và từ nguồn nào? |
-| Same-Origin Policy | Script của origin này được đọc dữ liệu origin khác tới đâu? |
-| CORS | Server có cho phép JavaScript origin khác đọc response không? |
-| CORP/COEP | Resource có được phép nhúng hoặc tham gia cross-origin isolation không? |
-| Content-Disposition | Browser nên hiển thị nội tuyến hay gợi ý tải xuống? |
-| Authentication/authorization | Ai được phép truy cập resource? |
+| `Content-Type` | What data type is this representation declared to be? |
+| `X-Content-Type-Options: nosniff` | May the browser sniff to treat the response as script/style when MIME is inappropriate? |
+| CSP | What content types and from which sources is the page allowed to load/run? |
+| Same-Origin Policy | To what extent can scripts from this origin read data from another origin? |
+| CORS | Does the server permit cross-origin JavaScript to read the response? |
+| CORP/COEP | Is the resource allowed to be embedded or participate in cross-origin isolation? |
+| `Content-Disposition` | Should the browser display inline or suggest downloading? |
+| Authentication/authorization | Who is permitted to access the resource? |
 
-### 7.1. nosniff không phải CORS
+### 7.1. nosniff is not CORS
 
-Một response có Content-Type application/json và nosniff vẫn không tự cho phép JavaScript từ origin khác đọc body. CORS quyết định quyền đọc cross-origin qua Fetch/XHR; nosniff không thêm Access-Control-Allow-Origin và cũng không bỏ Same-Origin Policy.
+A response with `Content-Type: application/json` and `nosniff` still does not automatically allow JavaScript from another origin to read its body. CORS determines cross-origin read permissions via Fetch/XHR; `nosniff` does not add `Access-Control-Allow-Origin` and does not bypass the Same-Origin Policy.
 
-Ngược lại, CORS cho phép đọc response không có nghĩa MIME type sai trở nên an toàn. Cần cấu hình cả hai theo đúng mục đích.
+Conversely, CORS allowing a response to be read does not make an incorrect MIME type safe. Both must be configured for their intended purposes.
 
-### 7.2. nosniff không phải CSP
+### 7.2. nosniff is not CSP
 
-CSP có thể giới hạn nguồn script và chặn inline script theo policy. nosniff kiểm soát một phần MIME interpretation cho script/style request. Dùng CSP và nosniff cùng nhau, đồng thời bảo đảm Content-Type chính xác.
+CSP can restrict script sources and block inline scripts according to policy. `nosniff` governs part of MIME interpretation for script/style requests. Use CSP and `nosniff` together while ensuring `Content-Type` is accurate.
 
-Nếu một trang HTML có XSS trong nội dung hợp lệ, nosniff không loại bỏ script đã được browser xử lý như HTML. Cần output encoding, sanitization theo context, Trusted Types khi phù hợp và CSP.
+If an HTML page has XSS inside valid content, `nosniff` does not strip scripts that the browser already processes as HTML. Context-aware output encoding, sanitization, Trusted Types where appropriate, and CSP are required.
 
-### 7.3. nosniff không phải antivirus hoặc file validator
+### 7.3. nosniff is not an antivirus or file validator
 
-Header không quét malware, không parse file và không bảo đảm file đúng extension. File độc hại vẫn có thể được tải xuống, lưu trữ hoặc khai thác bởi ứng dụng mở file. Upload pipeline cần scanning/validation phù hợp với loại nội dung và threat model.
+The header does not scan for malware, does not parse files, and does not guarantee a file matches its extension. Malicious files can still be downloaded, stored, or exploited by applications opening them. Upload pipelines require scanning/validation appropriate for the content type and threat model.
 
-## 8. Cấu hình Content-Type và nosniff đồng bộ
+## 8. Configuring Content-Type and nosniff consistently
 
-### 8.1. Application server
+### 8.1. Application servers
 
-Đặt header ở middleware hoặc response helper dùng chung để mọi route static/API/upload đều nhận policy phù hợp. Với response động, xác định Content-Type trước khi ghi body; tránh gửi header chung nhưng bỏ sót route error hoặc redirect.
+Set headers in shared middleware or response helpers so every static, API, and upload route receives the proper policy. For dynamic responses, determine `Content-Type` before writing the body; avoid setting common headers while missing error or redirect routes.
 
-Ví dụ Node.js:
+Node.js example:
 
 ```js
 function sendJson(res, status, data) {
@@ -301,76 +301,76 @@ function sendJavaScript(res, source) {
 }
 ```
 
-### 8.2. Nginx và Apache
+### 8.2. Nginx and Apache
 
-Nginx có thể thêm header ở server/location phù hợp:
+Nginx can add the header in the appropriate `server`/`location` block:
 
 ```nginx
 add_header X-Content-Type-Options "nosniff" always;
 ```
 
-Apache với mod_headers có thể dùng:
+Apache with `mod_headers` can use:
 
 ```apache
 Header always set X-Content-Type-Options "nosniff"
 ```
 
-Kiểm tra inheritance và thứ tự cấu hình. Một location block hoặc proxy có thể thay thế/ghi đè header; cần xác minh response thực tế ở từng route.
+Check inheritance and configuration order. A `location` block or proxy may replace or override headers; verify the actual response on every route.
 
-### 8.3. CDN và object storage
+### 8.3. CDN and object storage
 
-CDN/object storage có thể tự gán Content-Type theo metadata object hoặc extension. Khi upload artifact, bảo đảm metadata đúng và header nosniff được gắn ở origin hoặc edge. Kiểm tra:
+CDNs/object storage may automatically assign `Content-Type` based on object metadata or file extensions. When uploading artifacts, ensure metadata is accurate and the `nosniff` header is attached at the origin or edge. Verify:
 
-- Response từ origin.
-- Response qua CDN/edge.
-- Redirect và error response.
-- File upload/download.
-- Static assets có extension lạ hoặc MIME mapping tùy chỉnh.
+- Responses from the origin.
+- Responses through the CDN/edge.
+- Redirect and error responses.
+- File uploads/downloads.
+- Static assets with unusual extensions or custom MIME mappings.
 
-Không chỉ kiểm tra cấu hình source. Browser nhìn thấy response cuối cùng sau redirect và proxy, nên đó mới là điểm cần xác minh.
+Do not inspect only source configs. The browser sees the final response after redirects and proxies, so that is what must be verified.
 
-## 9. Chẩn đoán lỗi MIME type
+## 9. Diagnosing MIME type errors
 
-Khi browser không tải script hoặc stylesheet, mở DevTools → Network và Console:
+When the browser fails to load a script or stylesheet, open DevTools → Network and Console:
 
-1. Chọn request resource bị lỗi.
-2. Kiểm tra status code và redirect chain.
-3. Xem response Content-Type thực tế.
-4. Xem X-Content-Type-Options có phải nosniff không.
-5. Xem response body có phải trang login, error page hoặc proxy HTML thay vì asset không.
-6. Kiểm tra MIME type có phù hợp destination script/style không.
-7. Kiểm tra CDN/static server mapping và build artifact path.
+1. Select the failing resource request.
+2. Check the status code and redirect chain.
+3. Inspect the actual response `Content-Type`.
+4. Check whether `X-Content-Type-Options` is `nosniff`.
+5. Inspect whether the response body is a login page, error page, or proxy HTML instead of the asset.
+6. Verify whether the MIME type is appropriate for a script/style destination.
+7. Check CDN/static server mappings and build artifact paths.
 
-Thông báo thường gặp có dạng strict MIME type checking, MIME type không hợp lệ hoặc stylesheet không được load vì MIME type không phải text/css. Không sửa bằng cách bỏ nosniff trước khi tìm nguyên nhân server trả sai Content-Type.
+Common messages include strict MIME type checking, invalid MIME type, or stylesheet not loaded because its MIME type is not `text/css`. Do not fix these by removing `nosniff` before finding why the server returned the wrong `Content-Type`.
 
-### 9.1. Lỗi thường gặp
+### 9.1. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| JS bị chặn với text/plain | Static server gán MIME type sai | Sửa MIME mapping thành text/javascript |
-| JS nhận text/html | Asset URL bị redirect tới login/404 HTML | Sửa route, auth/static hosting và redirect |
-| CSS bị chặn | Response không phải text/css | Sửa Content-Type hoặc URL |
-| JSON endpoint hiển thị HTML | Error middleware trả HTML cho API | Chuẩn hóa API error response và Content-Type |
-| Upload HTML được render cùng origin | File không tin cậy phục vụ inline trên domain chính | Dùng attachment hoặc origin cách ly, validation và CSP |
-| Header có ở API nhưng thiếu ở static asset | Middleware không áp dụng cho CDN/static route | Cấu hình ở edge/static host và xác minh response |
-| Browser khác behavior | MIME checking và sniffing khác theo request/browser | Khai báo MIME đúng, nosniff và test browser mục tiêu |
+| JS blocked with `text/plain` | Static server assigned wrong MIME type | Fix MIME mapping to `text/javascript` |
+| JS receives `text/html` | Asset URL redirected to login/404 HTML | Fix route, auth/static hosting, and redirect |
+| CSS blocked | Response is not `text/css` | Fix `Content-Type` or URL |
+| JSON endpoint displays HTML | Error middleware returned HTML for API | Standardize API error responses and `Content-Type` |
+| Uploaded HTML rendered same-origin | Untrusted file served inline on main domain | Use `attachment` or isolated origin, validation, and CSP |
+| Header present on API but missing on static assets | Middleware not applied to CDN/static routes | Configure at edge/static host and verify responses |
+| Behavior differs across browsers | MIME checking and sniffing vary by request/browser | Declare right MIME, `nosniff`, and test target browsers |
 
-## 10. Thực hành: nosniff với Node.js
+## 10. Practice: nosniff with Node.js
 
-Lab tạo các endpoint có MIME type đúng và sai để bạn quan sát response headers, Console và behavior của script/style. Route sai MIME có nosniff phải bị browser chặn trong strict script/style checks; route không có nosniff được đưa vào để so sánh hành vi browser, không phải mẫu cấu hình production.
+This lab creates endpoints with valid and invalid MIME types so you can observe response headers, Console messages, and script/style behavior. Wrong-MIME routes with `nosniff` must be blocked by browsers under strict script/style checks; a route without `nosniff` is included to compare browser behavior, not as a production configuration sample.
 
-### Bước 1 — Tạo file `nosniff-lab.cjs`
+### Step 1 — Create `nosniff-lab.cjs`
 
 ```js
 const http = require('node:http');
 
 const page = [
   '<!doctype html>',
-  '<html lang="vi"><head><meta charset="utf-8">',
+  '<html lang="en"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>nosniff lab</title></head><body>',
   '<h1>X-Content-Type-Options: nosniff lab</h1>',
-  '<p>Thử các script có Content-Type đúng/sai và nosniff bật/tắt.</p>',
+  '<p>Test scripts with valid/invalid Content-Type and nosniff enabled/disabled.</p>',
   '<button id="good" type="button">Load correct JavaScript MIME</button>',
   '<button id="bad-nosniff" type="button">Load text/plain with nosniff</button>',
   '<button id="bad-no-header" type="button">Load text/plain without nosniff</button>',
@@ -490,81 +490,81 @@ server.listen(3000, 'localhost', () => {
 });
 ```
 
-### Bước 2 — Chạy lab
+### Step 2 — Run the lab
 
 ```sh
 node nosniff-lab.cjs
 ```
 
-Mở http://localhost:3000. Nếu cổng 3000 đang được sử dụng, đổi cổng trong server và URL base trong new URL().
+Open `http://localhost:3000`. If port 3000 is already in use, change the port in the server and the base URL in `new URL()`.
 
-### Bước 3 — So sánh script
+### Step 3 — Compare scripts
 
-1. Mở DevTools → Network và Console.
-2. Nhấn **Load correct JavaScript MIME**; script phải tải và thực thi.
-3. Nhấn **Load text/plain with nosniff**; browser phải chặn script do MIME type không hợp lệ.
-4. Nhấn **Load text/plain without nosniff**; quan sát behavior và Console. Browser có thể sniff hoặc vẫn chặn theo implementation/request rules. Không dựa vào trường hợp nào để cấu hình production.
-5. So sánh response Content-Type và X-Content-Type-Options của ba route.
+1. Open DevTools → Network and Console.
+2. Click **Load correct JavaScript MIME**; the script should load and execute.
+3. Click **Load text/plain with nosniff**; the browser must block the script due to an invalid MIME type.
+4. Click **Load text/plain without nosniff**; observe behavior and Console. The browser may sniff or still block depending on implementation/request rules. Never rely on either outcome for production configuration.
+5. Compare `Content-Type` and `X-Content-Type-Options` responses across all three routes.
 
-### Bước 4 — JSON và download
+### Step 4 — JSON and download
 
-1. Nhấn **Fetch JSON response**; kiểm tra application/json và nosniff.
-2. Mở /download/sample; browser nhận application/octet-stream và Content-Disposition attachment.
-3. Kiểm tra response headers trong Network.
-4. Mở trực tiếp /assets/wrong.css hoặc tạo link stylesheet tới route đó để xem CSS MIME check trong Console.
+1. Click **Fetch JSON response**; verify `application/json` and `nosniff`.
+2. Open `/download/sample`; the browser receives `application/octet-stream` and `Content-Disposition: attachment`.
+3. Inspect response headers in Network.
+4. Open `/assets/wrong.css` directly or create a stylesheet link to that route to observe the CSS MIME check in Console.
 
-Lab không dùng file người dùng upload, không chạy third-party script và chỉ trả nội dung synthetic.
+The lab uses no user-uploaded files, executes no third-party scripts, and returns only synthetic content.
 
-## 11. Checklist triển khai nosniff
+## 11. nosniff implementation checklist
 
-- [ ] Mọi response có Content-Type đúng với representation thực tế.
-- [ ] JavaScript dùng JavaScript MIME type hợp lệ.
-- [ ] CSS dùng text/css.
-- [ ] JSON API dùng application/json.
-- [ ] Static host/CDN không ghi đè MIME mapping sai.
-- [ ] X-Content-Type-Options: nosniff được gửi trên response cần bảo vệ.
-- [ ] Redirect/error route không trả HTML thay cho JS/CSS mà không được phát hiện.
-- [ ] File upload không tin filename hoặc Content-Type do client cung cấp.
-- [ ] Upload được validate bằng allowlist, parser/signature và giới hạn tài nguyên.
-- [ ] User content được phục vụ dạng attachment hoặc từ origin cách ly khi phù hợp.
-- [ ] SVG/HTML không tin cậy không chạy cùng origin ứng dụng.
-- [ ] Download dùng Content-Disposition phù hợp và MIME type đã xác minh.
-- [ ] CSP, CORS và authorization được cấu hình riêng theo mục đích.
-- [ ] DevTools được dùng để kiểm tra response cuối cùng sau CDN/redirect.
-- [ ] Có test cho script/style sai MIME và route static/error.
+- [ ] Every response has a `Content-Type` matching its actual representation.
+- [ ] JavaScript uses a valid JavaScript MIME type.
+- [ ] CSS uses `text/css`.
+- [ ] JSON APIs use `application/json`.
+- [ ] Static hosts/CDNs do not overwrite MIME mappings inaccurately.
+- [ ] `X-Content-Type-Options: nosniff` is sent on responses requiring protection.
+- [ ] Redirect/error routes do not silently return HTML in place of JS/CSS.
+- [ ] File uploads do not trust client-supplied filenames or `Content-Type`.
+- [ ] Uploads are validated with allowlists, parsers/signatures, and resource limits.
+- [ ] User content is served as `attachment` or from an isolated origin when appropriate.
+- [ ] Untrusted SVG/HTML does not run on the same origin as the application.
+- [ ] Downloads use appropriate `Content-Disposition` and verified MIME types.
+- [ ] CSP, CORS, and authorization are configured separately for their intended purposes.
+- [ ] DevTools is used to inspect the final response after CDNs/redirects.
+- [ ] Tests exist for wrong-MIME scripts/styles and static/error routes.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**1.** Content-Type mô tả điều gì?  
-**Trả lời:** MIME type của representation trong HTTP response hoặc request body, tùy header được xét.
+**1.** What does `Content-Type` describe?  
+**Answer:** The MIME type of the representation in an HTTP response or request body, depending on which header is examined.
 
-**2.** MIME sniffing là gì?  
-**Trả lời:** Browser phân tích nội dung response để suy đoán loại dữ liệu khi MIME metadata thiếu hoặc không rõ trong các ngữ cảnh được hỗ trợ.
+**2.** What is MIME sniffing?  
+**Answer:** The browser analyzing response content to guess the data type when MIME metadata is missing or unclear in supported contexts.
 
-**3.** X-Content-Type-Options: nosniff có tác dụng chính gì?  
-**Trả lời:** Ngăn browser sniff để xử lý response như script hoặc stylesheet khi MIME type không phù hợp theo strict checking rules.
+**3.** What is the primary effect of `X-Content-Type-Options: nosniff`?  
+**Answer:** Preventing the browser from sniffing to treat a response as a script or stylesheet when the MIME type does not comply with strict checking rules.
 
-**4.** nosniff có biến response text/html thành text/plain không?  
-**Trả lời:** Không. Browser vẫn render HTML như HTML khi navigation tới response có Content-Type text/html.
+**4.** Does `nosniff` turn a `text/html` response into `text/plain`?  
+**Answer:** No. The browser still renders HTML as HTML when navigating to a response with `Content-Type: text/html`.
 
-**5.** JavaScript nên được phục vụ với MIME type nào?  
-**Trả lời:** JavaScript MIME type hợp lệ, phổ biến là text/javascript.
+**5.** What MIME type should JavaScript be served with?  
+**Answer:** A valid JavaScript MIME type, commonly `text/javascript`.
 
-**6.** Vì sao không tin Content-Type trong multipart upload?  
-**Trả lời:** Client kiểm soát giá trị đó và có thể khai báo sai so với nội dung file thực tế.
+**6.** Why should you not trust `Content-Type` in multipart uploads?  
+**Answer:** The client controls that value and can declare something different from the actual file content.
 
-**7.** nosniff có thay thế CSP không?  
-**Trả lời:** Không. CSP giới hạn nguồn và hành vi nội dung; nosniff kiểm soát một phần MIME interpretation.
+**7.** Does `nosniff` replace CSP?  
+**Answer:** No. CSP restricts content sources and behavior; `nosniff` governs part of MIME interpretation.
 
-**8.** nosniff có thay CORS không?  
-**Trả lời:** Không. CORS quyết định quyền đọc response cross-origin; nosniff không cấp quyền đó.
+**8.** Does `nosniff` replace CORS?  
+**Answer:** No. CORS determines cross-origin response read permissions; `nosniff` grants no such permissions.
 
-**9.** Vì sao nên tách origin cho user uploads?  
-**Trả lời:** Giảm khả năng nội dung không tin cậy chia sẻ cookie và same-origin privileges với ứng dụng chính.
+**9.** Why should user uploads be placed on a separate origin?  
+**Answer:** To reduce the chance that untrusted content shares cookies and same-origin privileges with the main application.
 
-**10.** Nếu JS bị chặn vì MIME type text/html, nên làm gì?  
-**Trả lời:** Kiểm tra route, redirect, error page, static server và Content-Type; sửa response thực tế thay vì bỏ nosniff.
+**10.** If JS is blocked due to a `text/html` MIME type, what should you do?  
+**Answer:** Check routes, redirects, error pages, static servers, and `Content-Type`; fix the actual response instead of removing `nosniff`.
 
-## Tổng kết
+## Summary
 
-X-Content-Type-Options: nosniff giúp browser không diễn giải một số response sai MIME như script hoặc stylesheet trong các ngữ cảnh strict checking. Header này phát huy tác dụng khi server khai báo Content-Type chính xác và được gửi nhất quán qua application server, CDN và object storage. Nó không làm sạch HTML, không xác thực file upload, không chặn mọi navigation và không thay CSP, CORS hay authorization. Với user content, cần xác minh định dạng, phục vụ bằng attachment hoặc origin cách ly và kiểm tra response cuối cùng trên browser mục tiêu.
+`X-Content-Type-Options: nosniff` helps prevent browsers from interpreting certain wrong-MIME responses as scripts or stylesheets in strict checking contexts. This header works effectively when the server declares an accurate `Content-Type` and sends it consistently through application servers, CDNs, and object storage. It does not sanitize HTML, validate file uploads, block every navigation, or replace CSP, CORS, or authorization. For user content, verify the format, serve via `attachment` or an isolated origin, and inspect the final response in target browsers.

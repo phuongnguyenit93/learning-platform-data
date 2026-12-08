@@ -1,40 +1,40 @@
-# Network error trong ứng dụng web
+# Network errors in web applications
 
-Network error là tình huống trình duyệt hoặc ứng dụng không hoàn tất được một thao tác mạng như dự kiến. Lỗi có thể xuất hiện khi phân giải tên miền, thiết lập kết nối, xác minh chứng chỉ TLS, gửi request, nhận response hoặc khi chính sách bảo mật của trình duyệt chặn việc sử dụng dữ liệu. Một thao tác cũng có thể bị hủy bởi người dùng, hết thời gian chờ hoặc bị Service Worker xử lý theo nhánh offline.
+A network error is a situation where the browser or application fails to complete a network operation as expected. Errors can arise during domain resolution, connection establishment, TLS certificate verification, sending requests, receiving responses, or when browser security policies block data usage. An operation can also be canceled by the user, time out, or be routed through an offline branch by a Service Worker.
 
-Trong bảo mật ứng dụng web, cần xác định đúng lớp phát sinh lỗi trước khi thay đổi cấu hình. Một request bị CORS chặn có ý nghĩa khác với máy chủ không phản hồi; status `403` khác với lỗi DNS; và một request `200` vẫn có thể trả dữ liệu không đúng quyền. Việc phân loại chính xác giúp khắc phục sự cố mà không vô tình nới lỏng CORS, bỏ qua TLS, tắt CSP hoặc làm lộ thông tin xác thực.
+In web application security, you must identify the exact layer where an error originated before changing configurations. A request blocked by CORS means something different from an unresponsive server; status `403` differs from a DNS failure; and a `200` request can still return improperly authorized data. Accurate classification resolves issues without inadvertently relaxing CORS, bypassing TLS, disabling CSP, or exposing credentials.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt lỗi mạng ở tầng trình duyệt, kết nối, HTTP và ứng dụng.
-- Dùng Network panel, Console và thông tin timing để tìm request lỗi.
-- Nhận diện các nguyên nhân thường gặp như DNS, TLS, CORS, mixed content, CSP, cookie, proxy và Service Worker.
-- Xử lý timeout, hủy request và retry theo cách an toàn.
-- Thu thập bằng chứng chẩn đoán có thể đối chiếu với log máy chủ mà không làm lộ token hoặc dữ liệu cá nhân.
+- Distinguish network errors at the browser, transport, HTTP, and application layers.
+- Use the Network panel, Console, and timing breakdowns to locate failing requests.
+- Recognize common causes such as DNS, TLS, CORS, mixed content, CSP, cookies, proxies, and Service Workers.
+- Handle timeouts, request cancellations, and retries safely.
+- Collect diagnostic evidence that correlates with server logs without exposing tokens or personal data.
 
-## 1. Network error là gì?
+## 1. What is a network error?
 
-Trong giao diện người dùng, nhiều tình huống khác nhau đều có thể được gọi chung là “lỗi mạng”. Khi điều tra, hãy phân biệt ít nhất bốn nhóm:
+In user interfaces, many distinct situations are loosely referred to as a "network error." During investigation, distinguish at least four categories:
 
-| Nhóm | Điều đã xảy ra | Ví dụ |
+| Category | What happened | Example |
 |---|---|---|
-| Lỗi kết nối hoặc truyền tải | Trình duyệt không thiết lập được kết nối hoặc không nhận được response HTTP hoàn chỉnh | DNS thất bại, máy chủ từ chối kết nối, kết nối bị reset, timeout |
-| Lỗi chính sách trình duyệt | Request hoặc response bị giới hạn bởi chính sách bảo mật của trình duyệt | CORS, mixed content, CSP, CORP/COEP hoặc nội dung bị chặn |
-| HTTP error response | Máy chủ hoặc gateway đã trả về một response HTTP có mã lỗi | `401`, `403`, `404`, `429`, `500`, `502`, `503`, `504` |
-| Lỗi ở tầng ứng dụng | Request hoàn tất nhưng dữ liệu hoặc trạng thái không đáp ứng điều kiện nghiệp vụ | JSON sai định dạng, validation thất bại, thao tác bị từ chối, response không có trường bắt buộc |
+| Connection or transport error | Browser failed to establish a connection or receive a complete HTTP response | DNS failure, server refused connection, connection reset, timeout |
+| Browser policy error | Request or response restricted by browser security policy | CORS, mixed content, CSP, CORP/COEP, or blocked content |
+| HTTP error response | Server or gateway returned an HTTP response with an error code | `401`, `403`, `404`, `429`, `500`, `502`, `503`, `504` |
+| Application-layer error | Request completed, but data or state failed business conditions | Malformed JSON, validation failure, rejected operation, response missing required fields |
 
-Ngoài ra, request có thể được hủy có chủ đích, chẳng hạn người dùng rời trang, nhập truy vấn mới hoặc mã ứng dụng gọi `AbortController.abort()`. Đây là một kết quả cần xử lý riêng, không nhất thiết là sự cố của máy chủ.
+Additionally, requests can be intentionally canceled—for example when a user leaves a page, types a new query, or application code calls `AbortController.abort()`. This is an outcome to handle separately, not necessarily a server failure.
 
-### 1.1. Không đồng nhất lỗi mạng với HTTP status
+### 1.1. Do not equate network errors with HTTP statuses
 
-Một response HTTP có status `404` hoặc `500` chứng minh rằng trình duyệt đã nhận được response từ một máy chủ hoặc gateway. Ngược lại, lỗi DNS hoặc lỗi TLS thường xảy ra trước khi có response HTTP mà ứng dụng có thể đọc.
+An HTTP response with status `404` or `500` proves the browser received a response from a server or gateway. Conversely, DNS or TLS failures usually occur before an HTTP response readable by the application exists.
 
-Với `fetch()`, Promise thường chỉ bị reject khi có lỗi khiến request không thể cung cấp response cho mã JavaScript, ví dụ lỗi mạng, lỗi CORS hoặc request bị abort. Các status `404`, `500` và những status HTTP khác vẫn tạo ra một đối tượng `Response`; ứng dụng phải kiểm tra `response.ok` hoặc `response.status`.
+With `fetch()`, the Promise generally rejects only when an error prevents the request from delivering a response to JavaScript, such as network errors, CORS failures, or aborted requests. Statuses `404`, `500`, and other HTTP codes still produce a `Response` object; the application must check `response.ok` or `response.status`.
 
 ```javascript
 const response = await fetch("/api/profile");
 
-// fetch không tự reject chỉ vì máy chủ trả 404 hoặc 500.
+// fetch does not reject solely because the server returns 404 or 500.
 if (!response.ok) {
   throw new Error(`HTTP ${response.status}`);
 }
@@ -42,151 +42,151 @@ if (!response.ok) {
 const profile = await response.json();
 ```
 
-Một số thư viện hoặc lớp wrapper có thể chủ động ném lỗi khi status không thành công. Vì vậy, hãy kiểm tra hợp đồng của thư viện đang dùng trước khi kết luận request đã thất bại ở tầng kết nối.
+Some libraries or wrapper layers proactively throw on unsuccessful statuses. Check your library's contract before concluding a request failed at the transport layer.
 
-### 1.2. Vì sao giao diện có thể chỉ hiển thị “Network Error”?
+### 1.2. Why the UI might show only "Network Error"
 
-Trình duyệt giới hạn thông tin chi tiết mà JavaScript được phép đọc khi một request cross-origin bị chặn. Với CORS, ứng dụng có thể chỉ nhận một `TypeError` chung như `Failed to fetch`, trong khi Console giải thích cụ thể response thiếu header cho phép origin. Một số lỗi TLS, DNS hoặc kết nối cũng được trình duyệt biểu diễn bằng thông báo chung.
+Browsers restrict details JavaScript is allowed to read when a cross-origin request is blocked. With CORS, the application may receive only a generic `TypeError` like `Failed to fetch`, while Console specifically explains that the response lacked a header allowing the origin. Certain TLS, DNS, or connection errors are also surfaced by browsers via generic messages.
 
-Do đó, nội dung exception trong mã ứng dụng thường chưa đủ để tìm nguyên nhân. Hãy kết hợp Network panel, Console, trạng thái kết nối, request ID và log phía máy chủ.
+Therefore, exception text in application code is rarely enough to pinpoint the cause. Combine the Network panel, Console, connection state, request IDs, and server-side logs.
 
-## 2. Các lớp có thể gây ra lỗi
+## 2. Layers where errors can occur
 
-Một request đi qua nhiều thành phần trước khi ứng dụng nhận được dữ liệu. Trình tự dưới đây là mô hình chẩn đoán; các giao thức, proxy, cache và Service Worker có thể làm thay đổi đường đi thực tế.
+A request traverses multiple components before the application receives data. The sequence below is a diagnostic model; protocols, proxies, caches, and Service Workers can alter the actual path.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo request] --> B{Kiểm tra chính sách request?}
-    B -- Bị chặn --> C[CSP / mixed content / extension]
-    B -- Được phép --> D[DNS và định tuyến]
-    D --> E[Kết nối TCP hoặc QUIC]
-    E --> F[TLS và xác minh chứng chỉ]
+    A[Application creates request] --> B{Request policy check?}
+    B -- Blocked --> C[CSP / mixed content / extension]
+    B -- Allowed --> D[DNS and routing]
+    D --> E[TCP or QUIC connection]
+    E --> F[TLS and certificate verification]
     F --> G[Proxy / CDN / gateway]
-    G --> H[Web server và API]
+    G --> H[Web server and API]
     H --> I[HTTP response]
-    I --> J{Response được phép cung cấp?}
-    J -- Không --> K[CORS / CORP / COEP block]
-    J -- Có --> L[Ứng dụng xử lý dữ liệu]
+    I --> J{Response allowed to be exposed?}
+    J -- No --> K[CORS / CORP / COEP block]
+    J -- Yes --> L[Application processes data]
 ```
 
-| Lớp | Dấu hiệu thường gặp | Câu hỏi cần trả lời |
+| Layer | Common indicators | Questions to answer |
 |---|---|---|
-| Mã ứng dụng | Không có request, lỗi đồng bộ trước `fetch`, request bị abort | Hàm có thực sự chạy và tạo request không? |
-| Chính sách trình duyệt | Console báo CORS/CSP/mixed content; request hiển thị blocked | Chính sách nào áp dụng và response nào tạo ra chính sách đó? |
-| DNS và mạng | Không phân giải được host, timeout, không có kết nối | Tên miền có phân giải đúng và đường mạng có hoạt động không? |
-| TLS | Cảnh báo chứng chỉ hoặc lỗi handshake | Hostname, thời hạn, chuỗi tin cậy và cấu hình TLS có hợp lệ không? |
-| Proxy/CDN/gateway | `502`, `503`, `504`, response khác giữa các mạng | Thành phần trung gian nào nhận request và trả lỗi? |
-| API/server | `4xx`, `5xx`, response sai hoặc chậm | Log server ghi nhận request nào và xử lý tới đâu? |
-| Xử lý response | HTTP thành công nhưng giao diện lỗi | JSON, schema và trạng thái nghiệp vụ có hợp lệ không? |
+| Application code | No request, synchronous error before `fetch`, aborted request | Did the function actually run and initiate the request? |
+| Browser policy | Console reports CORS/CSP/mixed content; request shows blocked | Which policy applied and which response set it? |
+| DNS and network | Host unresolved, timeout, no connectivity | Does the domain resolve properly and is the network path working? |
+| TLS | Certificate warnings or handshake failures | Are hostname, validity period, trust chain, and TLS config valid? |
+| Proxy/CDN/gateway | `502`, `503`, `504`, responses differ across networks | Which intermediary received the request and returned the error? |
+| API/server | `4xx`, `5xx`, wrong or slow responses | Which request did server logs record and how far did processing go? |
+| Response handling | HTTP succeeded but UI failed | Are JSON, schema, and business state valid? |
 
-## 3. Đọc lỗi trong Network panel và Console
+## 3. Reading errors in the Network panel and Console
 
-Mở DevTools trước khi tái hiện sự cố, chọn **Network**, sau đó thực hiện lại thao tác gây lỗi. Nếu có điều hướng hoặc redirect, bật **Preserve log** để giữ lại chuỗi request. Xóa các dòng cũ trước lần thử mới để tránh nhầm request từ một thao tác trước đó.
+Open DevTools before reproducing the issue, select **Network**, and then repeat the failing action. If navigation or redirects occur, enable **Preserve log** to retain the request chain. Clear old entries before each new attempt to avoid confusing requests from prior actions.
 
-### 3.1. Tìm đúng request
+### 3.1. Finding the right request
 
-1. Chọn **Fetch/XHR** nếu lỗi xảy ra khi gọi API; chọn **Doc** nếu trang không tải hoặc điều hướng thất bại.
-2. Lọc theo domain hoặc một phần URL.
-3. Quan sát cột Status và các dòng được đánh dấu `(failed)`, `blocked` hoặc có biểu tượng lỗi.
-4. Chọn request để đọc Headers, Payload, Response, Cookies, Initiator và Timing nếu các tab này có sẵn.
-5. Mở Console để xem thông báo do trình duyệt hoặc mã ứng dụng phát ra.
+1. Filter by **Fetch/XHR** if the error happens during an API call; select **Doc** if the page fails to load or navigation fails.
+2. Filter by domain or part of the URL.
+3. Inspect the Status column and rows marked `(failed)`, `blocked`, or displaying an error icon.
+4. Select the request to inspect Headers, Payload, Response, Cookies, Initiator, and Timing where available.
+5. Open Console to check messages emitted by the browser or application code.
 
-Đừng chỉ dựa vào màu sắc hoặc một dòng status. Hãy xem chi tiết lỗi, URL, method, thời điểm, initiator và request liên quan trước đó. Với request bị chặn trước khi gửi, có thể không có response headers hay response body.
+Do not rely solely on color or a single status line. Examine error details, URL, method, timestamp, initiator, and preceding related requests. For requests blocked before sending, response headers or a response body may not exist.
 
-### 3.2. Đọc các giai đoạn Timing
+### 3.2. Reading Timing phases
 
-Timing giúp xác định request dừng ở giai đoạn nào. Tên các giai đoạn có thể thay đổi theo phiên bản trình duyệt và giao thức.
+Timing helps identify which phase the request stalled in. Phase names may vary by browser version and protocol.
 
-| Giai đoạn | Ý nghĩa khi chẩn đoán |
+| Phase | Diagnostic meaning |
 |---|---|
-| Queueing / Stalled | Request chờ tài nguyên trình duyệt, kết nối hoặc điều kiện lập lịch |
-| DNS Lookup | Trình duyệt phân giải tên miền thành địa chỉ mạng |
-| Initial connection | Thiết lập kết nối tới máy chủ hoặc proxy |
-| SSL / TLS | Thương lượng và xác minh kết nối TLS khi có giai đoạn riêng |
-| Request sent | Gửi request tới peer đang kết nối |
-| Waiting / TTFB | Chờ byte đầu tiên của response; có thể gồm thời gian xử lý ở máy chủ và mạng |
-| Content Download | Nhận phần còn lại của response |
+| Queueing / Stalled | Request waiting on browser resources, connection slots, or scheduling conditions |
+| DNS Lookup | Browser resolving domain name to network address |
+| Initial connection | Establishing connection to server or proxy |
+| SSL / TLS | Negotiating and verifying TLS connection when shown as a distinct phase |
+| Request sent | Sending request to the connected peer |
+| Waiting / TTFB | Waiting for first byte of response; can include server processing and network time |
+| Content Download | Receiving remainder of the response |
 
-Nếu DNS Lookup kéo dài hoặc thất bại, hãy kiểm tra DNS và cấu hình mạng. Nếu kết nối thành công nhưng Waiting rất lâu, cần đối chiếu thời gian xử lý API, hàng đợi và gateway. Nếu Content Download kéo dài, xem kích thước response, băng thông và việc truyền dữ liệu có bị gián đoạn không.
+If DNS Lookup is slow or fails, check DNS and network settings. If connection succeeds but Waiting is very long, correlate API processing time, queues, and gateways. If Content Download is slow, check response size, bandwidth, and whether transfer was interrupted.
 
-### 3.3. Xem thông tin blocked reason
+### 3.3. Inspecting blocked reasons
 
-Một số phiên bản DevTools hiển thị lý do chặn trong phần chi tiết request hoặc cột liên quan. Ví dụ, request có thể bị chặn bởi extension, CSP, mixed content, CORP/COEP hoặc chính sách nội dung. Khi giao diện chỉ hiển thị một mã lỗi chung, thông báo Console thường cung cấp thêm ngữ cảnh.
+Some DevTools versions show the block reason in request details or a dedicated column. For instance, a request may be blocked by an extension, CSP, mixed content, CORP/COEP, or content policy. When the UI displays a generic error code, Console messages often provide extra context.
 
-Network panel của Chromium có thể hiển thị các mã `net::ERR_*`. Đây là mã chẩn đoán riêng của họ trình duyệt Chromium, không phải bộ mã HTTP chuẩn và không đảm bảo xuất hiện giống hệt trong Firefox hoặc Safari.
+Chromium's Network panel can display `net::ERR_*` codes. These are diagnostic codes specific to Chromium-based browsers, not standard HTTP codes, and are not guaranteed to appear identically in Firefox or Safari.
 
-## 4. Các lỗi kết nối thường gặp
+## 4. Common connection errors
 
-| Dấu hiệu hoặc mã thường thấy | Nguyên nhân có thể | Hướng kiểm tra |
+| Common indicator or code | Possible cause | Investigation direction |
 |---|---|---|
-| `ERR_NAME_NOT_RESOLVED` | DNS không phân giải được tên miền | Kiểm tra hostname, DNS record, resolver, VPN và cấu hình mạng |
-| `ERR_CONNECTION_REFUSED` | Máy đích từ chối kết nối hoặc không có dịch vụ lắng nghe tại cổng đó | Kiểm tra host, port, trạng thái service, firewall và reverse proxy |
-| `ERR_CONNECTION_RESET` | Kết nối bị đóng đột ngột bởi peer hoặc thiết bị trung gian | Đối chiếu log proxy, gateway, server và điều kiện mạng |
-| `ERR_CONNECTION_TIMED_OUT` | Không thiết lập được kết nối trong thời gian chờ | Kiểm tra định tuyến, firewall, tải máy chủ và timeout ở các lớp |
-| `ERR_INTERNET_DISCONNECTED` | Trình duyệt phát hiện thiết bị không có kết nối mạng | Kiểm tra trạng thái mạng và hành vi offline của ứng dụng |
-| `ERR_CERT_AUTHORITY_INVALID` | Chứng chỉ không được chuỗi tin cậy của thiết bị chấp nhận | Kiểm tra CA, certificate chain, proxy TLS inspection và trust store |
-| `ERR_CERT_DATE_INVALID` | Chứng chỉ hết hạn/chưa có hiệu lực hoặc đồng hồ thiết bị sai | Kiểm tra thời hạn chứng chỉ và thời gian hệ thống |
-| `ERR_CERT_COMMON_NAME_INVALID` | Hostname truy cập không khớp danh tính chứng chỉ | Kiểm tra SAN của chứng chỉ và hostname trong URL |
-| `ERR_BLOCKED_BY_CLIENT` | Extension hoặc cơ chế lọc phía client chặn request | Kiểm tra extension, chính sách thiết bị và filter list |
-| `ERR_ABORTED` | Request bị hủy hoặc điều hướng thay thế | Kiểm tra thao tác người dùng, route, AbortController và lifecycle |
+| `ERR_NAME_NOT_RESOLVED` | DNS failed to resolve domain | Check hostname, DNS records, resolver, VPN, and network config |
+| `ERR_CONNECTION_REFUSED` | Target refused connection or nothing listening on that port | Check host, port, service status, firewall, and reverse proxy |
+| `ERR_CONNECTION_RESET` | Connection closed abruptly by peer or middlebox | Correlate proxy, gateway, server logs, and network conditions |
+| `ERR_CONNECTION_TIMED_OUT` | Failed to establish connection within timeout | Check routing, firewall, server load, and timeouts across layers |
+| `ERR_INTERNET_DISCONNECTED` | Browser detects device has no network connection | Check network state and offline behavior of the app |
+| `ERR_CERT_AUTHORITY_INVALID` | Certificate not accepted by device trust chain | Check CA, certificate chain, TLS inspection proxy, and trust store |
+| `ERR_CERT_DATE_INVALID` | Certificate expired/not yet valid or wrong device clock | Check certificate validity dates and system time |
+| `ERR_CERT_COMMON_NAME_INVALID` | Accessed hostname does not match certificate identity | Check certificate SANs and URL hostname |
+| `ERR_BLOCKED_BY_CLIENT` | Extension or client-side filter blocked request | Check extensions, device policies, and filter lists |
+| `ERR_ABORTED` | Request canceled or superseded by navigation | Check user actions, routing, `AbortController`, and lifecycle |
 
-Các mã trên là gợi ý điều tra, không phải bằng chứng duy nhất về nguyên nhân. Một lỗi có thể do proxy, VPN, phần mềm bảo mật, mạng doanh nghiệp hoặc môi trường máy phát triển. Hãy so sánh cùng request trên một mạng và thiết bị được kiểm soát khi cần.
+These codes are investigative hints, not sole proof of root cause. A failure can stem from a proxy, VPN, security software, corporate network, or developer workstation environment. Compare the same request on a controlled network and device when needed.
 
-### 4.1. DNS và hostname
+### 4.1. DNS and hostnames
 
-Kiểm tra hostname trong Request URL có đúng môi trường hay không: development, staging và production có thể dùng domain khác nhau. DNS sai hoặc record cũ có thể khiến request đi tới máy chủ không mong muốn, gây lỗi kết nối hoặc trả chứng chỉ không khớp.
+Verify whether the hostname in the Request URL matches the right environment: development, staging, and production may use different domains. Misconfigured DNS or stale records can route requests to unintended servers, causing connection failures or certificate mismatches.
 
-Khi kiểm tra, xác nhận:
+When checking, confirm:
 
-- Hostname được viết đúng và có record DNS dự kiến.
-- Máy đang dùng đúng VPN, resolver hoặc mạng nội bộ theo yêu cầu.
-- CDN hoặc DNS cache không giữ địa chỉ cũ sau thay đổi hạ tầng.
-- Không có cấu hình hosts file hoặc proxy cục bộ trỏ nhầm đích.
+- Hostname is spelled correctly and has expected DNS records.
+- Machine is connected to the required VPN, resolver, or internal network.
+- CDN or DNS caches are not holding stale addresses after infrastructure changes.
+- No hosts file or local proxy configuration points to the wrong target.
 
-Không đưa request có token hoặc dữ liệu nhạy cảm tới một hostname lạ chỉ để thử xem nó có phản hồi hay không.
+Never send requests carrying tokens or sensitive data to an unfamiliar hostname just to test if it responds.
 
-### 4.2. TLS và chứng chỉ
+### 4.2. TLS and certificates
 
-HTTPS bảo vệ tính bí mật và toàn vẹn của dữ liệu trên đường truyền, đồng thời xác thực danh tính máy chủ theo chứng chỉ. Lỗi TLS có thể xuất hiện trước khi server nhận được HTTP request. Vì vậy, Network panel có thể không có status HTTP để đọc.
+HTTPS protects confidentiality and integrity in transit while authenticating server identity via certificates. TLS errors can occur before the server receives any HTTP request. Therefore, the Network panel may have no HTTP status to read.
 
-Kiểm tra hostname, thời hạn chứng chỉ, chuỗi chứng chỉ trung gian, CA tin cậy và cấu hình TLS của endpoint. Đồng hồ hệ thống sai cũng có thể khiến chứng chỉ hợp lệ bị đánh giá là chưa có hiệu lực hoặc đã hết hạn.
+Inspect hostname, certificate validity, intermediate certificate chain, trusted CA, and endpoint TLS configuration. An incorrect system clock can also cause valid certificates to be evaluated as not yet valid or expired.
 
-Không hướng dẫn người dùng bỏ qua cảnh báo chứng chỉ trên môi trường thật. Việc bỏ qua có thể khiến thông tin xác thực và dữ liệu phiên bị gửi tới một máy chủ giả mạo. Với HSTS, trình duyệt còn có thể từ chối cho phép người dùng tiếp tục qua kết nối không an toàn.
+Do not instruct users to bypass certificate warnings in live environments. Bypassing can send credentials and session data to a spoofed server. With HSTS, the browser may also refuse to let users proceed over an insecure connection.
 
-### 4.3. Proxy, VPN và gateway
+### 4.3. Proxies, VPNs, and gateways
 
-Request có thể đi qua proxy doanh nghiệp, VPN, CDN, WAF hoặc reverse proxy. Một thành phần trung gian có thể chặn kết nối, thay chứng chỉ, áp dụng giới hạn hoặc trả status `502`, `503`, `504`.
+Requests can traverse corporate proxies, VPNs, CDNs, WAFs, or reverse proxies. An intermediary can block connections, substitute certificates, enforce rate limits, or return `502`, `503`, `504`.
 
-Hãy xác định response được tạo bởi API hay gateway. Dùng request ID, timestamp và thông tin route để nhờ nhóm vận hành đối chiếu log. Không tự ý tắt proxy bảo mật hoặc VPN do tổ chức quản lý để khắc phục tạm thời.
+Determine whether the response was generated by the API or a gateway. Use request ID, timestamp, and route details so operations teams can correlate logs. Do not disable organization-managed security proxies or VPNs as a temporary workaround.
 
-## 5. Phân biệt HTTP error với lỗi mạng
+## 5. Distinguishing HTTP errors from network errors
 
-Khi Network panel hiển thị status HTTP, hãy xử lý nó như một response cần phân tích. Một số mã phổ biến:
+When the Network panel displays an HTTP status, treat it as a response to analyze. Common codes include:
 
-| Status | Ý nghĩa | Điều tra tiếp |
+| Status | Meaning | Next investigation |
 |---|---|---|
-| `400` / `422` | Request sai cú pháp hoặc dữ liệu không hợp lệ | Kiểm tra schema, payload và validation phía server |
-| `401` | Thiếu hoặc không chấp nhận thông tin xác thực | Kiểm tra phiên, token, thời hạn và cơ chế refresh |
-| `403` | Máy chủ từ chối thao tác theo chính sách hoặc quyền | Kiểm tra quyền của principal và tài nguyên được yêu cầu |
-| `404` | Không tìm thấy route/tài nguyên hoặc server che giấu tài nguyên | Kiểm tra URL, route, phiên bản API và quyền |
-| `408` | Máy chủ hoặc thành phần trung gian không nhận đủ request trong thời gian cho phép | Kiểm tra kết nối, upload và timeout phía server |
-| `429` | Bị giới hạn tần suất | Đọc `Retry-After`, quota và chính sách rate limit |
-| `500` | Lỗi nội bộ phía server | Đối chiếu exception và request ID trong log server |
-| `502` | Gateway nhận response không hợp lệ từ upstream | Kiểm tra upstream, proxy và kết nối nội bộ |
-| `503` | Dịch vụ tạm thời không sẵn sàng | Kiểm tra health, bảo trì, quá tải và retry policy |
-| `504` | Gateway không nhận response upstream đúng hạn | Kiểm tra timeout giữa gateway và service |
+| `400` / `422` | Malformed syntax or invalid request data | Check schema, payload, and server-side validation |
+| `401` | Missing or unaccepted authentication credentials | Check session, token, expiration, and refresh mechanism |
+| `403` | Server denies action per policy or permissions | Check principal permissions and requested resource |
+| `404` | Route/resource not found or server hides existence | Check URL, route, API version, and permissions |
+| `408` | Server or intermediary did not receive full request within allowed time | Check connection, upload, and server-side timeout |
+| `429` | Rate limited | Inspect `Retry-After`, quotas, and rate-limit policy |
+| `500` | Server-side internal error | Correlate exception and request ID in server logs |
+| `502` | Gateway received invalid response from upstream | Check upstream, proxy, and internal connectivity |
+| `503` | Service temporarily unavailable | Check health, maintenance, overload, and retry policy |
+| `504` | Gateway did not receive upstream response in time | Check timeouts between gateway and service |
 
-Status không tự giải thích nguyên nhân đầy đủ. Ví dụ, `403` có thể do quyền truy cập, CSRF protection, WAF hoặc quy tắc nghiệp vụ. Hãy đọc response body theo mức độ an toàn, header và log phía server để phân biệt.
+A status alone does not explain the full cause. For example, `403` might stem from access permissions, CSRF protection, WAF rules, or business logic. Read the response body safely, inspect headers, and check server logs to distinguish.
 
-## 6. Lỗi do chính sách bảo mật của trình duyệt
+## 6. Errors caused by browser security policies
 
-Một request có thể thất bại dù máy chủ vẫn hoạt động bình thường. Trong các tình huống này, cần sửa chính sách ở đúng nơi và giữ nguyên mục tiêu bảo vệ.
+A request can fail even when the server is operating normally. In these cases, fix the policy in the right place while preserving the security objective.
 
 ### 6.1. CORS
 
-CORS kiểm soát việc JavaScript đọc response từ origin khác. Khi response thiếu `Access-Control-Allow-Origin` phù hợp, trình duyệt có thể chặn response khỏi mã ứng dụng. DevTools có thể cho thấy request `OPTIONS` thất bại, request thật bị chặn hoặc request đã được gửi nhưng response không được phép đọc.
+CORS controls whether JavaScript can read responses from another origin. When a response lacks a matching `Access-Control-Allow-Origin`, the browser can block application code from reading the response. DevTools may show a failed `OPTIONS` request, a blocked actual request, or a request sent whose response could not be read.
 
-Ví dụ request JSON có thể kích hoạt preflight:
+Example JSON request that can trigger a preflight:
 
 ```javascript
 await fetch("https://api.example.test/profile", {
@@ -197,7 +197,7 @@ await fetch("https://api.example.test/profile", {
 });
 ```
 
-Kiểm tra các header sau:
+Inspect these request headers:
 
 ```http
 Origin: https://app.example.test
@@ -205,7 +205,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ```
 
-Và response preflight có thể cần:
+And the preflight response may require:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -215,37 +215,37 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Với request có credentials, server phải trả origin cụ thể được cho phép; `Access-Control-Allow-Origin: *` không hợp lệ khi kết hợp `Access-Control-Allow-Credentials: true`. Kiểm tra cả response preflight lẫn response thực tế. Nếu origin được phản hồi động, `Vary: Origin` giúp cache phân biệt response theo origin.
+For credentialed requests, the server must return the specific allowed origin; `Access-Control-Allow-Origin: *` is invalid when combined with `Access-Control-Allow-Credentials: true`. Check both the preflight response and the actual response. If origins are echoed dynamically, `Vary: Origin` helps caches distinguish responses by origin.
 
-Không khắc phục lỗi CORS bằng cách cho phép mọi origin hoặc bật chế độ bảo mật không an toàn trong trình duyệt. CORS không phải cơ chế xác thực và không thay thế CSRF protection. Một request đơn giản cross-origin vẫn có thể được gửi trong một số tình huống dù JavaScript không đọc được response.
+Never fix CORS errors by allowing all origins or enabling insecure browser modes. CORS is not an authentication mechanism and does not replace CSRF protection. A simple cross-origin request may still be transmitted in certain situations even if JavaScript cannot read the response.
 
-### 6.2. CSP và tài nguyên bị chặn
+### 6.2. CSP and blocked resources
 
-Content Security Policy có thể chặn script, connect, image, font, worker hoặc frame không khớp directive. Ví dụ, `connect-src` quyết định những đích mà một số API kết nối như `fetch`, XHR và WebSocket được phép truy cập.
+Content Security Policy can block scripts, connections, images, fonts, workers, or frames that fail to match directives. For example, `connect-src` governs destinations accessible via APIs such as `fetch`, XHR, and WebSocket.
 
 ```http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example.test; object-src 'none'; base-uri 'self'
 ```
 
-Nếu API bị chặn, chọn request trong Network và đọc thông báo CSP trong Console. Kiểm tra đúng response document đã thiết lập policy và directive áp dụng. Sửa allowlist ở mức domain/path cần thiết, không thêm wildcard rộng chỉ để làm biến mất lỗi.
+If an API is blocked, select the request in Network and read the CSP message in Console. Verify the exact document response that set the policy and the applicable directive. Narrowly update the allowlist at the required domain/path level; never add broad wildcards just to silence errors.
 
-Nếu policy dùng `Content-Security-Policy-Report-Only`, trình duyệt báo cáo vi phạm nhưng không chặn theo policy đó. Hãy phân biệt chế độ này với CSP đang được thực thi.
+If the policy uses `Content-Security-Policy-Report-Only`, the browser reports violations without blocking under that policy. Distinguish this mode from an enforced CSP.
 
 ### 6.3. Mixed content
 
-Trang HTTPS tải một số tài nguyên qua HTTP có thể bị trình duyệt chặn hoặc tự nâng cấp tùy loại tài nguyên và hành vi trình duyệt. Network panel có thể đánh dấu request bị blocked và Console cho biết URL gây ra vấn đề.
+An HTTPS page loading resources over HTTP may be blocked or automatically upgraded by the browser depending on resource type and browser behavior. The Network panel may mark the request blocked and Console indicates the offending URL.
 
-Sửa URL tài nguyên, cấu hình CDN và endpoint để dùng HTTPS. Không hạ trang chính xuống HTTP để né cảnh báo, vì điều đó làm suy yếu bảo vệ toàn bộ phiên.
+Fix resource URLs, CDN configurations, and endpoints to use HTTPS. Never downgrade the main page to HTTP to avoid warnings, as doing so weakens protection for the entire session.
 
-### 6.4. CORP, COEP và nội dung cross-origin
+### 6.4. CORP, COEP, and cross-origin content
 
-Các chính sách như Cross-Origin Resource Policy (CORP) và Cross-Origin Embedder Policy (COEP) có thể ngăn tài nguyên cross-origin được nhúng khi điều kiện chia sẻ không đáp ứng. Một số trình duyệt cũng có thể chặn nội dung đáng ngờ theo cơ chế bảo vệ riêng.
+Policies like Cross-Origin Resource Policy (CORP) and Cross-Origin Embedder Policy (COEP) can prevent cross-origin resources from being embedded when sharing conditions are unmet. Some browsers may also block suspicious content via their own protections.
 
-Khi thấy lỗi liên quan tới tài nguyên cross-origin, kiểm tra response header của tài nguyên và policy trên document đang nhúng nó. Xác minh mục đích chia sẻ tài nguyên trước khi thêm `Cross-Origin-Resource-Policy` hoặc thay đổi COEP. Không dùng `crossorigin` hay CORS header một cách máy móc nếu tài nguyên không nên được chia sẻ.
+When seeing errors related to cross-origin resources, inspect the resource's response headers and the embedding document's policy. Verify the intended sharing model before adding `Cross-Origin-Resource-Policy` or changing COEP. Do not blindly add `crossorigin` or CORS headers if a resource should not be shared.
 
-### 6.5. Cookie và credentials
+### 6.5. Cookies and credentials
 
-Request có thể hoàn tất nhưng không mang cookie phiên vì domain, path, thời hạn, `Secure`, `SameSite` hoặc chế độ credentials không phù hợp. Với `fetch`, chế độ mặc định `credentials` là `same-origin`; request cross-origin cần cấu hình phù hợp nếu kiến trúc thực sự sử dụng cookie cross-site.
+A request can complete without carrying session cookies due to domain, path, expiration, `Secure`, `SameSite`, or credential mode mismatches. With `fetch`, the default `credentials` mode is `same-origin`; cross-origin requests require appropriate configuration if the architecture genuinely uses cross-site cookies.
 
 ```javascript
 const response = await fetch("https://api.example.test/account", {
@@ -253,29 +253,29 @@ const response = await fetch("https://api.example.test/account", {
 });
 ```
 
-Khi dùng credentials cross-origin, server cũng phải cấu hình CORS phù hợp với origin cụ thể và `Access-Control-Allow-Credentials: true`. Trình duyệt có thể tiếp tục áp dụng chính sách cookie bên thứ ba, partitioning và SameSite. Vì vậy, `credentials: "include"` không đảm bảo cookie sẽ luôn được gửi.
+When using cross-origin credentials, the server must also configure CORS for the specific origin and `Access-Control-Allow-Credentials: true`. Browsers may still apply third-party cookie restrictions, partitioning, and `SameSite` rules. Thus, `credentials: "include"` does not guarantee cookies will always be sent.
 
-Nếu request trả `401`, kiểm tra phiên hoặc token. Nếu trả `403`, kiểm tra quyền, CSRF token và chính sách server. Không ghi giá trị cookie hoặc Authorization header vào báo cáo lỗi.
+If a request returns `401`, check session or token state. If it returns `403`, check permissions, CSRF tokens, and server policy. Never log cookie values or `Authorization` headers into error reports.
 
-## 7. Service Worker và trạng thái offline
+## 7. Service Workers and offline state
 
-Service Worker có thể nhận request từ trang, trả response từ Cache Storage, chuyển tiếp tới mạng hoặc cung cấp trang offline. Vì vậy, một request hiển thị thành công không nhất thiết đã tới máy chủ; ngược lại, lỗi có thể phát sinh từ logic trong Service Worker.
+A Service Worker can intercept page requests, return responses from Cache Storage, forward to the network, or serve an offline page. Therefore, a request appearing successful did not necessarily reach the server; conversely, errors may originate from Service Worker logic.
 
-Khi điều tra:
+When investigating:
 
-1. Kiểm tra request có được phục vụ bởi Service Worker hay cache không.
-2. Xem Console của Service Worker và các thông báo lỗi liên quan.
-3. Kiểm tra logic `fetch` event, cache key, version cache và nhánh fallback offline.
-4. So sánh hành vi khi Service Worker hoạt động với môi trường thử nghiệm đã kiểm soát việc bypass nó.
-5. Kiểm tra update lifecycle để chắc chắn client không dùng phiên bản worker cũ ngoài dự kiến.
+1. Check whether the request was served by a Service Worker or cache.
+2. Inspect the Service Worker's Console and related error messages.
+3. Review `fetch` event logic, cache keys, cache versions, and offline fallback branches.
+4. Compare behavior with the Service Worker active versus a test environment controlling Service Worker bypass.
+5. Check the update lifecycle to ensure clients are not unexpectedly stuck on an old worker version.
 
-Chỉ bypass Service Worker như một phép thử có kiểm soát; điều đó thay đổi đường đi request và có thể che lỗi trong cơ chế offline thực tế. Không xóa toàn bộ dữ liệu trình duyệt của người dùng để xử lý một lỗi chưa được chẩn đoán.
+Bypass a Service Worker only as a controlled diagnostic test; doing so alters the request path and can mask bugs in real offline mechanisms. Never wipe all browser data for users to work around an undiagnosed bug.
 
-## 8. Xử lý lỗi trong mã JavaScript
+## 8. Error handling in JavaScript code
 
-Mã ứng dụng nên phân biệt HTTP error, network error, timeout và thao tác bị hủy. Giao diện có thể đưa ra thông báo ngắn gọn, còn log kỹ thuật lưu thông tin đã được làm sạch để hỗ trợ điều tra.
+Application code should distinguish HTTP errors, network errors, timeouts, and canceled operations. The UI can present concise messages while technical logs record sanitized information to aid investigation.
 
-### 8.1. Bắt lỗi và kiểm tra HTTP status
+### 8.1. Catching errors and checking HTTP status
 
 ```javascript
 async function loadProfile() {
@@ -285,7 +285,7 @@ async function loadProfile() {
     });
 
     if (!response.ok) {
-      // Không đưa response body chưa kiểm duyệt vào log người dùng.
+      // Do not put unvetted response bodies into user-visible logs.
       throw new Error(`HTTP_ERROR_${response.status}`);
     }
 
@@ -298,13 +298,13 @@ async function loadProfile() {
     return await response.json();
   } catch (error) {
     if (error.name === "AbortError") {
-      // Request đã bị hủy; có thể là thao tác điều hướng hoặc người dùng.
+      // Request was canceled; may be due to navigation or user action.
       throw new Error("REQUEST_ABORTED");
     }
 
     if (error instanceof TypeError) {
-      // Có thể là lỗi mạng hoặc lỗi bị trình duyệt che như CORS.
-      // Cần DevTools/telemetry để phân loại chính xác hơn.
+      // Could be a network error or a browser-masked error such as CORS.
+      // DevTools/telemetry is needed for more accurate classification.
       throw new Error("NETWORK_OR_BROWSER_POLICY_ERROR");
     }
 
@@ -313,11 +313,11 @@ async function loadProfile() {
 }
 ```
 
-Không nên hiển thị nguyên văn exception cho người dùng nếu nó chứa URL nội bộ, payload hoặc chi tiết hạ tầng. Đồng thời, không gộp mọi lỗi thành “hãy kiểm tra Internet”: lỗi `401`, `403`, `429` và lỗi validation cần hướng dẫn khác nhau.
+Avoid showing raw exceptions to users if they may contain internal URLs, payloads, or infrastructure details. Also avoid collapsing every error into "check your Internet": `401`, `403`, `429`, and validation errors require different guidance.
 
-### 8.2. Timeout và AbortController
+### 8.2. Timeouts and AbortController
 
-Một request có thể chờ vô hạn nếu ứng dụng không đặt giới hạn phù hợp với nghiệp vụ. `AbortController` cho phép hủy request sau thời gian chờ hoặc khi người dùng không còn cần kết quả.
+A request can hang indefinitely if the application does not set a timeout suited to the operation. `AbortController` lets you cancel a request after a timeout or when the user no longer needs the result.
 
 ```javascript
 async function fetchWithTimeout(url, timeoutMs = 8000) {
@@ -345,19 +345,19 @@ async function fetchWithTimeout(url, timeoutMs = 8000) {
 }
 ```
 
-Giá trị timeout phải dựa trên đặc tính thao tác, mạng và trải nghiệm người dùng. Timeout quá ngắn có thể hủy request hợp lệ trên mạng chậm; timeout quá dài khiến giao diện có vẻ bị treo. Việc abort ở trình duyệt cũng không đảm bảo máy chủ đã dừng xử lý nếu request đã tới server.
+Timeout values should reflect operation characteristics, network conditions, and UX. Too short a timeout cancels valid requests on slow networks; too long makes the UI appear frozen. Aborting in the browser also does not guarantee the server stopped processing if the request already arrived.
 
-### 8.3. Retry có kiểm soát
+### 8.3. Controlled retries
 
-Retry có thể hữu ích với lỗi tạm thời như một số trường hợp `429`, `502`, `503`, `504` hoặc mất kết nối ngắn hạn. Tuy nhiên, retry không phù hợp với mọi request.
+Retries can help with transient failures like certain `429`, `502`, `503`, `504` responses or brief disconnects. However, retrying is not appropriate for every request.
 
-- Ưu tiên retry thao tác idempotent, ví dụ GET hoặc PUT được thiết kế idempotent.
-- Với `429` và một số response tạm thời, tôn trọng `Retry-After` nếu có.
-- Dùng exponential backoff và jitter để nhiều client không đồng loạt gửi lại cùng lúc.
-- Giới hạn số lần thử và tổng thời gian retry.
-- Không tự động retry thao tác tạo giao dịch, thanh toán hoặc thay đổi trạng thái không idempotent nếu chưa có cơ chế chống thực thi trùng.
+- Prefer retrying idempotent operations, such as GET or idempotently designed PUTs.
+- For `429` and some transient responses, honor `Retry-After` if present.
+- Use exponential backoff and jitter so many clients do not retry simultaneously.
+- Cap attempt count and total retry duration.
+- Never automatically retry transaction-creating, payment, or non-idempotent state-changing operations without duplicate-execution protection.
 
-Ví dụ một chính sách backoff đơn giản cho thao tác đọc:
+Example of a simple backoff policy for read operations:
 
 ```javascript
 function delay(ms) {
@@ -391,142 +391,142 @@ async function getWithRetry(url, attempts = 3) {
 }
 ```
 
-Đoạn mã trên chỉ minh họa nguyên tắc cho request đọc. Trong ứng dụng thực tế cần phân loại lỗi mạng cụ thể hơn, tránh chờ hai lần cho cùng một lỗi, xử lý `Retry-After` theo cả dạng số giây và HTTP-date, hỗ trợ hủy bởi người dùng và tránh retry vượt quá deadline. Với thao tác ghi, dùng idempotency key do server quản lý nếu nghiệp vụ hỗ trợ; không tự tạo key mới cho mỗi lần retry của cùng một thao tác logic.
+This snippet illustrates the principle for read requests only. Real applications must classify network errors more specifically, avoid waiting twice for the same error, handle `Retry-After` in both seconds and HTTP-date formats, support user cancellation, and avoid retrying past deadlines. For write operations, use server-managed idempotency keys where supported by business logic; do not generate a fresh key on each retry of the same logical operation.
 
-## 9. Quy trình điều tra Network error
+## 9. Network error investigation workflow
 
-Áp dụng quy trình sau cho một lỗi cụ thể để có thể tái hiện và chuyển giao cho nhóm phụ trách.
+Follow this workflow for a concrete error so it can be reproduced and handed off to the responsible team.
 
-### Bước 1: Ghi lại điều kiện tái hiện
+### Step 1: Record reproduction conditions
 
-Ghi môi trường (development, staging hay production), trình duyệt và phiên bản, thời điểm, route, thao tác, tài khoản thử nghiệm và tần suất xảy ra. Ghi nhận lỗi xuất hiện với mọi người dùng hay chỉ một mạng, thiết bị hoặc tài khoản.
+Note the environment (development, staging, or production), browser and version, timestamp, route, action, test account, and frequency. Record whether the error affects all users or only a specific network, device, or account.
 
-### Bước 2: Xác định request
+### Step 2: Locate the request
 
-Mở Network trước khi tái hiện. Tìm URL, method, resource type, status hoặc blocked reason. Nếu không có request, kiểm tra mã có chạy tới `fetch` hay không, event handler, validation phía client và điều kiện hủy.
+Open Network before reproducing. Find the URL, method, resource type, status, or blocked reason. If no request appears, check whether code reached `fetch`, event handlers, client-side validation, and cancellation conditions.
 
-### Bước 3: Phân loại kết quả
+### Step 3: Classify the result
 
-- Có HTTP status: đọc response headers/body và phân loại `4xx` hay `5xx`.
-- Không có status HTTP: kiểm tra DNS, kết nối, TLS, CORS, CSP, mixed content, proxy hoặc abort.
-- Có response thành công nhưng giao diện lỗi: kiểm tra MIME, JSON parsing, schema, dữ liệu và logic cập nhật UI.
+- HTTP status present: read response headers/body and classify `4xx` vs `5xx`.
+- No HTTP status: check DNS, connectivity, TLS, CORS, CSP, mixed content, proxy, or abort.
+- Successful response but UI fails: check MIME type, JSON parsing, schema, data, and UI update logic.
 
-### Bước 4: Kiểm tra request và response
+### Step 4: Inspect request and response
 
-Đối chiếu URL, method, origin, credentials, request headers, payload, redirect, response headers và response body. Xem cookie có bị loại trừ không, request có gửi CSRF token không và response có đúng Content-Type không.
+Check URL, method, origin, credentials, request headers, payload, redirects, response headers, and response body. Verify whether cookies were excluded, CSRF tokens were sent, and the response has the right `Content-Type`.
 
-### Bước 5: Dùng Timing và Initiator
+### Step 5: Use Timing and Initiator
 
-Xác định request dừng ở DNS, kết nối, TLS, chờ server hay tải dữ liệu. Dùng Initiator để tìm đoạn mã tạo request và kiểm tra request trước đó có thiết lập trạng thái cần thiết không.
+Identify whether the request stopped at DNS, connection, TLS, waiting on the server, or content download. Use Initiator to trace the code that triggered the request and verify prior requests established required state.
 
-### Bước 6: Đối chiếu phía máy chủ
+### Step 6: Correlate server-side
 
-Dùng request ID hoặc trace ID để tìm log tương ứng. Nếu server không ghi nhận request, điều tra DNS, mạng, TLS, proxy hoặc chính sách trình duyệt. Nếu server ghi nhận request nhưng không hoàn tất, kiểm tra ứng dụng, database, upstream và timeout.
+Use the request ID or trace ID to find matching logs. If the server recorded no request, investigate DNS, network, TLS, proxies, or browser policies. If the server recorded the request without completing it, check the application, database, upstream dependencies, and timeouts.
 
-### Bước 7: Thay đổi một yếu tố mỗi lần
+### Step 7: Change one variable at a time
 
-Thử trên một môi trường được kiểm soát: cùng URL với tài khoản thử nghiệm khác, cùng tài khoản trên mạng khác, hoặc cùng request sau khi xác minh cache. Ghi lại điều kiện và kết quả từng lần để tránh thay nhiều cấu hình cùng lúc.
+Test in a controlled environment: same URL with a different test account, same account on a different network, or same request after verifying cache state. Record conditions and outcomes for each run rather than changing multiple settings at once.
 
-### Bước 8: Xác minh cách khắc phục
+### Step 8: Verify the fix
 
-Tái hiện lại đúng thao tác ban đầu sau khi sửa. Kiểm tra cả đường thành công và đường lỗi, chẳng hạn API trả `401`, timeout, offline hoặc `429`. Đảm bảo thay đổi không làm suy yếu CORS, TLS, CSP, cookie hoặc phân quyền.
+Reproduce the original action after fixing. Test both success and failure paths, such as API returning `401`, timeout, offline, or `429`. Ensure the change did not weaken CORS, TLS, CSP, cookies, or authorization.
 
-## 10. Đối chiếu bằng curl và công cụ khác
+## 10. Cross-checking with curl and other tools
 
-`curl` có thể giúp xác định endpoint có phản hồi HTTP hay không, kiểm tra status và header từ một môi trường cụ thể:
+`curl` helps check whether an endpoint responds over HTTP, inspect statuses, and view headers from a given environment:
 
 ```bash
 curl -i --connect-timeout 5 --max-time 15 https://api.example.test/health
 ```
 
-Để xem thêm quá trình phân giải, kết nối và TLS, có thể dùng chế độ verbose trong môi trường thử nghiệm:
+To inspect resolution, connection, and TLS details further, use verbose mode in a test environment:
 
 ```bash
 curl -v --connect-timeout 5 --max-time 15 https://api.example.test/health
 ```
 
-Kết quả curl không chứng minh trình duyệt sẽ cho phép JavaScript đọc response. Curl không thực thi Same-Origin Policy, CORS, CSP, chính sách cookie của trình duyệt hay Service Worker theo cách browser thực hiện. Curl cũng có thể dùng DNS, proxy, trust store và cookie jar khác máy người dùng.
+A successful `curl` run does not prove the browser will allow JavaScript to read the response. `curl` does not enforce Same-Origin Policy, CORS, CSP, browser cookie policies, or Service Workers the way browsers do. `curl` may also use a different DNS, proxy, trust store, and cookie jar than a user's machine.
 
-Không dán bearer token, cookie phiên hoặc URL ký số vào lệnh được lưu trong shell history hay ticket. Nếu cần kiểm tra endpoint có xác thực, dùng thông tin thử nghiệm có thời hạn ngắn và tuân thủ quy định của môi trường.
+Never paste bearer tokens, session cookies, or signed URLs into commands saved in shell history or tickets. When testing authenticated endpoints, use short-lived test credentials following environment policies.
 
-## 11. Ghi nhận và báo cáo lỗi an toàn
+## 11. Recording and reporting errors safely
 
-Một báo cáo lỗi hữu ích cần đủ dữ liệu để người khác tái hiện nhưng không chứa bí mật.
+A useful error report needs enough data for someone else to reproduce without containing secrets.
 
-Thông tin nên ghi:
+Information to record:
 
-- Thời điểm và múi giờ xảy ra lỗi.
-- Môi trường, trình duyệt và phiên bản.
-- Route và thao tác đã thực hiện.
-- URL đã loại bỏ query nhạy cảm; method, status hoặc mã lỗi trình duyệt.
-- Request ID/trace ID nếu hệ thống cung cấp.
-- Thời gian xảy ra lỗi và các giai đoạn Timing đáng chú ý.
-- Thông báo Console đã được rà soát dữ liệu nhạy cảm.
-- Kết quả tái hiện và điều kiện mạng liên quan.
+- Timestamp and timezone when the error occurred.
+- Environment, browser, and version.
+- Route and action performed.
+- URL stripped of sensitive queries; method, status, or browser error code.
+- Request ID/trace ID if provided by the system.
+- Error duration and notable Timing phases.
+- Console messages reviewed for sensitive data.
+- Reproduction results and relevant network conditions.
 
-Không đưa các dữ liệu sau vào ticket hoặc log thông thường:
+Do not include the following in tickets or general logs:
 
-- Cookie phiên, refresh token, access token, API key và header `Authorization`.
-- Mật khẩu, mã xác thực một lần hoặc URL đặt lại mật khẩu.
-- Dữ liệu cá nhân, payload tài khoản và response chứa thông tin nhạy cảm.
-- Query string có chữ ký, mã truy cập hoặc định danh bí mật.
+- Session cookies, refresh tokens, access tokens, API keys, and `Authorization` headers.
+- Passwords, one-time codes, or password reset URLs.
+- Personal data, account payloads, and responses containing sensitive details.
+- Query strings with signatures, access codes, or secret identifiers.
 
-HAR, Copy as cURL và ảnh chụp Network panel có thể chứa thông tin xác thực đang còn hiệu lực. Trước khi chia sẻ, hãy loại bỏ cookie, token, header nhạy cảm, query và payload riêng tư; chỉ giữ request cần thiết. Nếu lỡ chia sẻ bí mật còn hiệu lực, xử lý như một sự cố lộ thông tin: thu hồi hoặc xoay vòng thông tin xác thực theo quy trình của tổ chức.
+HAR exports, "Copy as cURL", and Network panel screenshots can contain live authentication credentials. Before sharing, strip cookies, tokens, sensitive headers, queries, and private payloads; retain only necessary requests. If live secrets are accidentally shared, treat it as an information exposure incident: revoke or rotate credentials per organizational procedure.
 
-## 12. Ví dụ tình huống thực tế
+## 12. Real-world scenario examples
 
-### Tình huống A: API hiện “Failed to fetch” nhưng server vẫn hoạt động
+### Scenario A: API shows "Failed to fetch" while server is healthy
 
-Ứng dụng ở `https://app.example.test` gọi API tại `https://api.example.test`. Trang báo `TypeError: Failed to fetch`, nhưng mở API health check cho thấy server đang chạy.
+An app at `https://app.example.test` calls an API at `https://api.example.test`. The page reports `TypeError: Failed to fetch`, yet checking the API health endpoint shows the server is running.
 
-Hướng điều tra:
+Investigation steps:
 
-1. Xem Console để tìm thông báo CORS.
-2. Lọc Fetch/XHR và kiểm tra request `OPTIONS` nếu có preflight.
-3. Đối chiếu `Origin`, method và request headers với allowlist server.
-4. Kiểm tra response preflight và response của request thực tế.
-5. Nếu dùng cookie cross-origin, kiểm tra `credentials`, `Access-Control-Allow-Credentials`, origin cụ thể và cookie policy.
+1. Check Console for CORS messages.
+2. Filter Fetch/XHR and inspect the `OPTIONS` request if preflight occurred.
+3. Compare `Origin`, method, and request headers against the server's allowlist.
+4. Inspect the preflight response and actual request response.
+5. If using cross-origin cookies, check `credentials`, `Access-Control-Allow-Credentials`, specific origin, and cookie policies.
 
-Kết luận chỉ được đưa ra sau khi xác định browser policy đang chặn ở bước nào. Không bật wildcard origin hoặc tắt bảo vệ trình duyệt để che lỗi.
+Draw conclusions only after identifying which step browser policy blocked. Never enable wildcard origins or disable browser protections to mask errors.
 
-### Tình huống B: Chỉ người dùng trong mạng doanh nghiệp gặp lỗi chứng chỉ
+### Scenario B: Only corporate network users see certificate errors
 
-Người dùng ngoài mạng doanh nghiệp truy cập bình thường, còn người dùng trong mạng nội bộ thấy cảnh báo TLS hoặc `ERR_CERT_AUTHORITY_INVALID`.
+Users outside the corporate network connect normally, while internal users see TLS warnings or `ERR_CERT_AUTHORITY_INVALID`.
 
-Hướng điều tra: kiểm tra proxy có TLS inspection không, chứng chỉ được proxy cấp có chuỗi tin cậy hợp lệ trên thiết bị không, hostname có khớp không và chính sách trust store của thiết bị có đúng không. Phối hợp với nhóm quản trị mạng để xử lý chứng chỉ; không yêu cầu người dùng bỏ qua cảnh báo.
+Investigation steps: check whether a proxy performs TLS inspection, whether the proxy-issued certificate has a valid trust chain on the device, whether hostnames match, and whether device trust store policies are accurate. Coordinate with network administrators to fix the certificate; never ask users to bypass warnings.
 
-### Tình huống C: Người dùng nhấn “Lưu” hai lần sau khi thấy timeout
+### Scenario C: User clicks "Save" twice after seeing a timeout
 
-Giao diện báo timeout, nhưng request đầu tiên có thể đã tới server và hoàn tất giao dịch. Nếu client tự gửi lại POST, thao tác có thể bị thực hiện hai lần.
+The UI reports a timeout, but the first request may have reached the server and completed the transaction. If the client automatically resends the POST, the action may execute twice.
 
-Hướng xử lý: thiết kế idempotency key cho một thao tác logic, lưu trạng thái xử lý ở server và cho phép client truy vấn kết quả khi trạng thái chưa rõ. Không xem timeout ở trình duyệt là bằng chứng giao dịch chưa được thực hiện.
+Resolution: design an idempotency key per logical operation, persist processing state server-side, and let the client query the outcome when state is uncertain. Never treat a browser timeout as proof the transaction did not execute.
 
-### Tình huống D: Trang hiển thị dữ liệu cũ dù request thành công
+### Scenario D: Page shows stale data even though request succeeded
 
-Network panel cho thấy API trả `200`, nhưng giao diện không cập nhật. Kiểm tra response body, `Cache-Control`, nguồn cache, Service Worker, JSON parsing và logic đồng bộ state. Request thành công ở tầng HTTP chưa chứng minh dữ liệu mới đã được ứng dụng sử dụng.
+Network panel shows the API returned `200`, but the UI does not update. Inspect response body, `Cache-Control`, cache source, Service Worker, JSON parsing, and state synchronization logic. HTTP-level success does not prove the application consumed fresh data.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-- **Mọi lỗi `fetch` đều là mất Internet:** CORS, CSP, TLS, abort và lỗi trình duyệt cũng có thể khiến Promise reject.
-- **`404` hoặc `500` làm `fetch` tự reject:** cần kiểm tra `response.ok` hoặc `response.status`.
-- **CORS lỗi nghĩa là server không nhận request:** với request đơn giản, browser có thể gửi request nhưng chặn JavaScript đọc response.
-- **CORS là biện pháp xác thực:** CORS không thay thế xác thực, phân quyền hoặc CSRF protection.
-- **Timeout nghĩa là server chưa xử lý:** server có thể đã nhận và hoàn tất thao tác sau khi client ngừng chờ.
-- **Retry luôn an toàn:** retry thao tác ghi có thể tạo side effect trùng nếu không có idempotency.
-- **Curl chạy được nghĩa là browser phải chạy được:** curl không áp dụng các chính sách bảo mật của browser như CORS, CSP và cookie policy.
-- **Tắt TLS verification hoặc CSP là cách sửa lỗi:** cách đó làm mất cơ chế bảo vệ và có thể che giấu nguyên nhân thật.
-- **Không có request trong Network nghĩa là mạng lỗi:** mã có thể chưa tạo request, request bị abort sớm hoặc thao tác không đi qua API mạng.
+- **Every `fetch` error means no Internet:** CORS, CSP, TLS, aborts, and browser errors can also reject the Promise.
+- **`404` or `500` makes `fetch` reject automatically:** you must check `response.ok` or `response.status`.
+- **A CORS error means the server never received the request:** for simple requests, the browser may send the request while blocking JavaScript from reading the response.
+- **CORS is an authentication control:** CORS does not replace authentication, authorization, or CSRF protection.
+- **Timeout means the server did not process the request:** the server may have received and finished the operation after the client stopped waiting.
+- **Retrying is always safe:** retrying write operations can cause duplicate side effects without idempotency.
+- **`curl` working means the browser must work:** `curl` does not enforce browser security policies like CORS, CSP, and cookie rules.
+- **Disabling TLS verification or CSP fixes the issue:** doing so removes protections and masks the real root cause.
+- **No request in Network means the network failed:** code may not have issued a request, the request was aborted early, or the action did not use network APIs.
 
-## 14. Checklist kết thúc điều tra
+## 14. Investigation completion checklist
 
-- [ ] Đã tái hiện lỗi và ghi lại môi trường, thời điểm, thao tác.
-- [ ] Đã tìm đúng request hoặc xác định mã chưa tạo request.
-- [ ] Đã phân biệt HTTP status, lỗi kết nối, browser policy và lỗi ứng dụng.
-- [ ] Đã kiểm tra Console, blocked reason, Headers, Payload, Response, Initiator và Timing khi phù hợp.
-- [ ] Đã xem xét DNS, TLS, proxy, CORS, CSP, mixed content, cookie và Service Worker theo dấu hiệu thực tế.
-- [ ] Đã đối chiếu request ID với log máy chủ nếu request tới được hạ tầng.
-- [ ] Đã kiểm tra retry và timeout không gây thao tác trùng hoặc bỏ qua lỗi xác thực.
-- [ ] Đã che token, cookie, dữ liệu cá nhân và bí mật khỏi HAR, cURL, ảnh chụp và ticket.
-- [ ] Đã tái kiểm tra sau khi sửa và xác nhận các chính sách bảo mật vẫn được thực thi.
+- [ ] Reproduced the error and recorded environment, timestamp, and action.
+- [ ] Found the exact request or confirmed code never created a request.
+- [ ] Distinguished HTTP status, connection error, browser policy, and application error.
+- [ ] Inspected Console, blocked reason, Headers, Payload, Response, Initiator, and Timing as appropriate.
+- [ ] Evaluated DNS, TLS, proxy, CORS, CSP, mixed content, cookies, and Service Workers based on observed signs.
+- [ ] Correlated request ID with server logs if the request reached infrastructure.
+- [ ] Verified retries and timeouts do not cause duplicate operations or bypass auth errors.
+- [ ] Scrubbed tokens, cookies, personal data, and secrets from HARs, cURL, screenshots, and tickets.
+- [ ] Re-tested after fixing and verified security policies remain enforced.
 
-Network error chỉ là biểu hiện bên ngoài của một request chưa đạt kết quả mong đợi. Khi phân loại theo từng lớp, đối chiếu bằng chứng từ trình duyệt với hệ thống phía server và xử lý riêng timeout, hủy request cùng HTTP status, bạn có thể khắc phục sự cố có kiểm soát mà vẫn giữ được ranh giới bảo mật của ứng dụng web.
+A network error is only the outward symptom of a request failing to reach the expected outcome. By classifying layer by layer, correlating browser evidence with server-side systems, and handling timeouts, cancellations, and HTTP statuses distinctly, you can resolve issues cleanly while preserving web application security boundaries.

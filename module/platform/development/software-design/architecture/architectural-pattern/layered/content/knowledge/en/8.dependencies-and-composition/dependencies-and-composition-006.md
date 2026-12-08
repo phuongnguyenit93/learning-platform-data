@@ -1,14 +1,14 @@
-# Phân biệt dependency injection với dependency inversion
+# Distinguishing Dependency Injection from Dependency Inversion
 
-Khi tổ chức phần mềm theo kiến trúc phân tầng, một câu hỏi quan trọng là: tầng ứng dụng lấy những đối tượng cộng tác như repository, cổng gửi thông báo hoặc dịch vụ định giá từ đâu? Nếu tự tạo các lớp triển khai cụ thể, tầng ứng dụng dễ bị gắn chặt với công nghệ bên dưới. Nếu có một thành phần bên ngoài cung cấp các dependency qua constructor hoặc một cơ chế lắp ráp khác, tầng ứng dụng có thể tập trung vào ca sử dụng.
+When organizing software with layered architecture, an important question is: where does the application layer obtain collaborating objects such as repositories, notification gateways, or pricing services? If it instantiates concrete implementation classes itself, the application layer easily becomes tightly coupled to underlying technology. If an external component supplies dependencies through constructors or another composition mechanism, the application layer can focus on use cases.
 
-Hai khái niệm thường xuất hiện trong tình huống này là **dependency injection (DI)** và **dependency inversion principle (DIP)**. Chúng liên quan nhưng giải quyết hai câu hỏi khác nhau. DI là kỹ thuật cung cấp một đối tượng mà thành phần cần dùng từ bên ngoài. DIP là nguyên tắc thiết kế quy định hướng phụ thuộc giữa chính sách cấp cao và chi tiết cấp thấp. Một hệ thống có thể dùng DI mà vẫn vi phạm DIP; ngược lại, có thể tuân theo DIP mà không cần một DI container như Spring.
+Two concepts frequently arise in this situation: **dependency injection (DI)** and the **dependency inversion principle (DIP)**. They are related, yet solve two different questions. DI is a technique for supplying an object a component needs from outside. DIP is a design principle governing the dependency direction between high-level policies and low-level details. A system can use DI while still violating DIP; conversely, one can follow DIP without needing a DI container like Spring.
 
-Trong module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED, mục tiêu là học tổ chức phần mềm theo kiến trúc phân tầng. Bài này đặt DI và DIP vào bối cảnh các tầng trình bày, ứng dụng, miền và hạ tầng, đồng thời giải thích cách lắp ráp đối tượng sao cho các ranh giới vẫn có ý nghĩa.
+In the SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED module, the goal is learning to organize software with layered architecture. This lesson places DI and DIP in the context of presentation, application, domain, and infrastructure layers, and explains how to wire objects so boundaries remain meaningful.
 
-## 1. Dependency là gì?
+## 1. What Is a Dependency?
 
-Một lớp có dependency khi nó cần một lớp, interface hoặc dịch vụ khác để thực hiện trách nhiệm. Ví dụ, một service tạo đơn hàng cần khả năng lưu đơn hàng:
+A class has a dependency when it needs another class, interface, or service to fulfill its responsibility. For example, an order placement service needs the ability to persist orders:
 
 ~~~java
 public class PlaceOrderService {
@@ -24,18 +24,18 @@ public class PlaceOrderService {
 }
 ~~~
 
-PlaceOrderService phụ thuộc vào OrderRepository. Nó không thể hoàn thành thao tác lưu nếu không có một đối tượng đáp ứng hợp đồng đó. Mối quan hệ này có thể được nhìn ở hai mức:
+PlaceOrderService depends on OrderRepository. It cannot complete the save operation without an object fulfilling that contract. This relationship can be viewed at two levels:
 
-- **Phụ thuộc mã nguồn:** lớp cần tham chiếu kiểu OrderRepository để biên dịch. Đây là quan hệ thể hiện trong đồ thị package hoặc module.
-- **Phụ thuộc lúc chạy:** một đối tượng cụ thể được truyền vào constructor và nhận lời gọi save. Đối tượng đó có thể là adapter JPA, adapter JDBC hoặc một fake dùng trong kiểm thử.
+- **Source-code dependency:** the class must reference the OrderRepository type to compile. This is the relationship shown in package or module graphs.
+- **Runtime dependency:** a concrete object is passed into the constructor and receives the save call. That object may be a JPA adapter, a JDBC adapter, or a fake used in tests.
 
-Đừng nhầm dependency với thứ tự gọi phương thức. PlaceOrderService có thể gọi OrderRepository lúc chạy, nhưng hướng phụ thuộc mã nguồn còn phụ thuộc vào kiểu mà service tham chiếu. Nếu trường và constructor dùng JpaOrderRepository, service phụ thuộc trực tiếp vào adapter JPA. Nếu chúng dùng interface OrderRepository, service chỉ phụ thuộc vào hợp đồng.
+Do not confuse dependencies with method call ordering. PlaceOrderService may call OrderRepository at runtime, yet source-code dependency direction also depends on the type the service references. If fields and constructors use JpaOrderRepository, the service depends directly on the JPA adapter. If they use the OrderRepository interface, the service depends only on the contract.
 
-## 2. Dependency injection: cung cấp dependency từ bên ngoài
+## 2. Dependency Injection: Supplying Dependencies from Outside
 
-**Dependency injection** là kỹ thuật đưa dependency vào một đối tượng thay vì để đối tượng đó tự tìm hoặc tự tạo dependency. Thành phần nhận dependency không chịu trách nhiệm quyết định cách khởi tạo implementation cụ thể.
+**Dependency injection** is a technique for passing dependencies into an object rather than having that object locate or instantiate dependencies itself. The component receiving dependencies is not responsible for deciding how concrete implementations are created.
 
-Ví dụ, PlaceOrderService nhận OrderRepository qua constructor:
+For example, PlaceOrderService receives OrderRepository via constructor:
 
 ~~~java
 public class PlaceOrderService {
@@ -51,38 +51,38 @@ public class PlaceOrderService {
 }
 ~~~
 
-Đối tượng gọi tạo repository rồi truyền vào:
+The caller creates the repository and passes it in:
 
 ~~~java
 OrderRepository repository = new JpaOrderRepository(entityManager);
 PlaceOrderService service = new PlaceOrderService(repository);
 ~~~
 
-Dependency đã được inject vào service. Ví dụ này không cần Spring, Guice hay một container nào khác. Một factory hoặc composition root có thể tạo các đối tượng theo cách thủ công và truyền chúng qua constructor.
+The dependency has been injected into the service. This example does not require Spring, Guice, or any other container. A factory or composition root can instantiate objects manually and pass them via constructors.
 
-DI có thể dùng nhiều hình thức:
+DI can take several forms:
 
-| Hình thức | Cách hoạt động | Khi nào phù hợp |
+| Form | How It Works | When Appropriate |
 |---|---|---|
-| Constructor injection | Dependency được truyền khi tạo đối tượng | Dependency bắt buộc; thường là lựa chọn mặc định |
-| Setter injection | Dependency được gán sau khi đối tượng được tạo | Dependency tùy chọn hoặc có thể cấu hình lại |
-| Method injection | Dependency được truyền vào một phương thức cụ thể | Chỉ cần dependency trong một thao tác, hoặc muốn phạm vi sử dụng rõ ràng |
-| Field injection | Container gán trực tiếp vào trường | Có thể gặp trong framework, nhưng làm đối tượng khó khởi tạo độc lập và khó kiểm thử hơn |
+| Constructor injection | Dependencies are passed when constructing the object | Required dependencies; usually the default choice |
+| Setter injection | Dependencies are assigned after the object is constructed | Optional or reconfigurable dependencies |
+| Method injection | Dependencies are passed into a specific method | Needed only for one operation, or wanting explicit usage scope |
+| Field injection | Container assigns directly to fields | Seen in frameworks, yet makes objects harder to instantiate independently and harder to test |
 
-Constructor injection làm lộ rõ các dependency bắt buộc, cho phép trường được khai báo final và giúp đối tượng không tồn tại ở trạng thái thiếu dependency. Setter injection có thể hợp lý với dependency thực sự tùy chọn; không nên dùng setter chỉ để né constructor dài mà không xem lại trách nhiệm của lớp. Field injection phụ thuộc vào container để hoàn tất khởi tạo, khiến việc tạo đối tượng trong unit test hoặc dùng ngoài Spring khó hơn.
+Constructor injection makes required dependencies explicit, allows fields to be declared final, and prevents objects from existing in a state missing dependencies. Setter injection can make sense for genuinely optional dependencies; do not use setters merely to dodge long constructors without revisiting the class's responsibilities. Field injection relies on a container to complete initialization, making object instantiation in unit tests or outside Spring more difficult.
 
-DI chỉ nói về cách dependency được cung cấp. Nó chưa nói dependency đó có phải abstraction phù hợp hay không. Nếu constructor nhận một lớp hạ tầng cụ thể, việc inject vẫn là DI, nhưng thiết kế có thể vẫn vi phạm nguyên tắc đảo ngược phụ thuộc.
+DI speaks only to how dependencies are supplied. It does not say whether that dependency is an appropriate abstraction. If a constructor accepts a concrete infrastructure class, injecting it is still DI, yet the design may still violate the dependency inversion principle.
 
-## 3. Dependency inversion principle: đảo hướng phụ thuộc thiết kế
+## 3. Dependency Inversion Principle: Inverting Design Dependency Direction
 
-**Dependency inversion principle (DIP)** là nguyên tắc thiết kế có hai ý chính:
+The **dependency inversion principle (DIP)** is a design principle with two main tenets:
 
-1. Chính sách cấp cao không nên phụ thuộc trực tiếp vào chi tiết cấp thấp. Cả hai nên phụ thuộc vào abstraction.
-2. Abstraction không nên phụ thuộc vào chi tiết; chi tiết nên phụ thuộc vào abstraction.
+1. High-level policy should not depend directly on low-level details. Both should depend on abstractions.
+2. Abstractions should not depend on details; details should depend on abstractions.
 
-Trong ví dụ đặt hàng, tầng ứng dụng chứa chính sách điều phối ca sử dụng. JPA, JDBC hoặc một dịch vụ lưu trữ cụ thể là chi tiết kỹ thuật. Nếu PlaceOrderService import JpaOrderRepository, thay đổi công nghệ persistence có thể kéo theo thay đổi tầng ứng dụng.
+In the ordering example, the application layer holds use case orchestration policy. JPA, JDBC, or a specific storage service are technical details. If PlaceOrderService imports JpaOrderRepository, changing persistence technology can force changes in the application layer.
 
-Có thể đảo hướng phụ thuộc mã nguồn bằng cách để tầng ứng dụng định nghĩa interface mô tả khả năng nó cần:
+Source-code dependency direction can be inverted by having the application layer define an interface describing the capability it needs:
 
 ~~~java
 // application/port/OrderRepository.java
@@ -118,16 +118,16 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-PlaceOrderService chỉ biết OrderRepository. JpaOrderRepository phụ thuộc vào interface để triển khai hợp đồng. Hướng phụ thuộc mã nguồn đã thay đổi:
+PlaceOrderService knows only OrderRepository. JpaOrderRepository depends on the interface to implement the contract. Source-code dependency direction has changed:
 
 ~~~mermaid
 flowchart TB
-    subgraph App["Tầng ứng dụng"]
+    subgraph App["Application layer"]
         S["PlaceOrderService"]
         P["OrderRepository<br/>(abstraction / port)"]
         S --> P
     end
-    subgraph Infra["Tầng hạ tầng"]
+    subgraph Infra["Infrastructure layer"]
         J["JpaOrderRepository<br/>(implementation / adapter)"]
         DB["JPA / Database"]
         J --> DB
@@ -135,15 +135,15 @@ flowchart TB
     J -. "implements" .-> P
 ~~~
 
-Trong sơ đồ, mũi tên nét liền biểu diễn tham chiếu sử dụng trong mã nguồn; đường nét đứt biểu diễn quan hệ hiện thực interface. Tầng ứng dụng sở hữu hợp đồng vì nó xác định khả năng cần có để thực hiện ca sử dụng. Adapter hạ tầng phụ thuộc vào hợp đồng đó để cung cấp khả năng bằng công nghệ cụ thể.
+In the diagram, solid arrows represent usage references in source code; dashed lines represent interface implementation relationships. The application layer owns the contract because it defines the capability required to execute the use case. The infrastructure adapter depends on that contract to supply the capability with a concrete technology.
 
-Đây là một cách áp dụng DIP thường gặp trong kiến trúc phân tầng hoặc kiến trúc ports and adapters. Không có quy định mọi interface đều phải nằm trong tầng ứng dụng. Vị trí sở hữu abstraction nên theo trách nhiệm: bên cần một khả năng và định nghĩa ý nghĩa của nó thường là bên phù hợp để sở hữu hợp đồng. Với một hợp đồng tích hợp dùng chung hoặc một ranh giới module khác, vị trí có thể khác.
+This is a common way to apply DIP in layered architecture or ports-and-adapters architecture. There is no rule that every interface must reside in the application layer. Abstraction ownership should follow responsibility: the side needing a capability and defining its semantics is usually best suited to own the contract. For a shared integration contract or another module boundary, placement may differ.
 
-## 4. Vì sao DI và DIP không phải cùng một khái niệm?
+## 4. Why DI and DIP Are Not the Same Concept?
 
-Hãy xem hai ví dụ:
+Consider two examples:
 
-**Ví dụ A — Có DI nhưng chưa tuân DIP**
+**Example A — Has DI but does not follow DIP**
 
 ~~~java
 public class PlaceOrderService {
@@ -155,9 +155,9 @@ public class PlaceOrderService {
 }
 ~~~
 
-Một đối tượng JpaOrderRepository được truyền từ bên ngoài qua constructor, nên dependency đã được inject. Tuy nhiên, tầng ứng dụng vẫn tham chiếu trực tiếp lớp JPA cụ thể. Cách khởi tạo đã dùng DI nhưng hướng phụ thuộc mã nguồn chưa được đảo ngược.
+A JpaOrderRepository object is passed from outside via constructor, so the dependency is injected. However, the application layer still references the concrete JPA class directly. Instantiation uses DI, yet source-code dependency direction has not been inverted.
 
-**Ví dụ B — Có DIP và dùng DI**
+**Example B — Has DIP and uses DI**
 
 ~~~java
 public class PlaceOrderService {
@@ -169,25 +169,25 @@ public class PlaceOrderService {
 }
 ~~~
 
-Service phụ thuộc abstraction OrderRepository và nhận implementation từ bên ngoài. Ví dụ này dùng DI để cung cấp dependency và dùng DIP để giữ hướng phụ thuộc về abstraction.
+The service depends on the OrderRepository abstraction and receives an implementation from outside. This example uses DI to supply the dependency and uses DIP to keep dependency direction pointing toward the abstraction.
 
-Có thể tóm tắt sự khác biệt:
+The differences can be summarized as follows:
 
-| Câu hỏi | Dependency injection | Dependency inversion principle |
+| Question | Dependency injection | Dependency inversion principle |
 |---|---|---|
-| Giải quyết điều gì? | Đối tượng nhận dependency bằng cách nào? | Các thành phần nên phụ thuộc theo hướng nào? |
-| Trọng tâm | Cách tạo và kết nối đối tượng | Cấu trúc phụ thuộc mã nguồn và quyền sở hữu abstraction |
-| Công cụ bắt buộc | Không; có thể truyền thủ công hoặc dùng container | Không; là nguyên tắc thiết kế |
-| Dấu hiệu | Constructor, setter, method hoặc container cung cấp dependency | Chính sách cấp cao tham chiếu abstraction; chi tiết hiện thực abstraction |
-| Có thể dùng riêng? | Có, kể cả khi inject lớp cụ thể | Có, không nhất thiết phải dùng DI container |
+| What does it solve? | How does an object receive its dependencies? | Which direction should components depend on one another? |
+| Focus | How objects are created and connected | Source-code dependency structure and abstraction ownership |
+| Mandatory tooling | None; can pass manually or use a container | None; it is a design principle |
+| Signs | Constructor, setter, method, or container supplies dependencies | High-level policy references abstractions; details implement abstractions |
+| Can be used alone? | Yes, even when injecting concrete classes | Yes, does not strictly require a DI container |
 
-Một hệ thống có thể inject qua constructor nhưng vẫn phụ thuộc vào lớp cụ thể. Ngược lại, một hệ thống có thể đặt interface đúng phía và giữ hướng phụ thuộc phù hợp, nhưng việc tạo implementation vẫn được thực hiện thủ công ở composition root. DI thường hỗ trợ triển khai DIP thuận tiện hơn, nhưng bản thân DI không bảo đảm DIP.
+A system can inject via constructors while still depending on concrete classes. Conversely, a system can place interfaces on the right side and keep proper dependency direction while creating implementations manually at the composition root. DI usually makes implementing DIP more convenient, yet DI by itself does not guarantee DIP.
 
-## 5. Lắp ráp đối tượng bằng Spring
+## 5. Wiring Objects with Spring
 
-Trong ứng dụng Spring, container đóng vai trò tạo bean, quản lý vòng đời và inject dependency. Tầng ứng dụng không cần gọi container để tìm repository; nó chỉ khai báo dependency trong constructor.
+In a Spring application, the container creates beans, manages lifecycles, and injects dependencies. The application layer does not need to call the container to look up repositories; it simply declares dependencies in constructors.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface OrderRepository {
@@ -222,9 +222,9 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Khi component scanning tìm thấy các bean, Spring tạo JpaOrderRepository, tạo PlaceOrderService và truyền bean phù hợp vào constructor. Việc chọn implementation có thể dựa trên một bean duy nhất, qualifier hoặc cấu hình rõ ràng. Nếu có nhiều bean cùng implement OrderRepository mà không có quy tắc chọn, ứng dụng có thể không khởi động do dependency chưa được phân giải.
+When component scanning finds the beans, Spring instantiates JpaOrderRepository, instantiates PlaceOrderService, and passes the matching bean into the constructor. Choosing an implementation can rely on a single bean, qualifiers, or explicit configuration. If multiple beans implement OrderRepository without a selection rule, the application may fail to start due to an unresolved dependency.
 
-Với cấu hình tường minh, có thể dùng @Configuration và @Bean:
+For explicit configuration, `@Configuration` and `@Bean` can be used:
 
 ~~~java
 @Configuration
@@ -243,13 +243,13 @@ public class OrderConfiguration {
 }
 ~~~
 
-Ví dụ này minh họa composition bằng cấu hình. Trong một ứng dụng thực tế, hãy chọn component scanning hoặc khai báo bean tường minh theo quy ước dự án; không cần khai báo trùng một bean bằng cả hai cách.
+This example illustrates composition via configuration. In a real application, choose component scanning or explicit bean declarations per project conventions; avoid declaring the same bean twice using both methods.
 
-## 6. Composition root: nơi quyết định lắp ráp
+## 6. Composition Root: Where Wiring Decisions Are Made
 
-**Composition root** là điểm trong ứng dụng chịu trách nhiệm tạo và kết nối các thành phần. Đây thường là vùng gần điểm khởi động ứng dụng hoặc cấu hình container, chẳng hạn lớp cấu hình Spring và phương thức main. Nó biết các implementation cụ thể cần dùng trong môi trường hiện tại.
+The **composition root** is the point in the application responsible for creating and connecting components. This is typically near the application entry point or container configuration, such as Spring configuration classes and the main method. It knows the concrete implementations needed in the current environment.
 
-Một cách nhìn đơn giản:
+A simple view:
 
 ~~~mermaid
 flowchart TD
@@ -258,28 +258,28 @@ flowchart TD
     PORT["OrderRepository abstraction"]
     ADAPTER["JpaOrderRepository"]
     TECH["EntityManager / Database"]
-    MAIN -->|"lắp ráp bean"| APP
-    MAIN -->|"chọn implementation"| ADAPTER
+    MAIN -->|"wires beans"| APP
+    MAIN -->|"selects implementation"| ADAPTER
     APP --> PORT
     ADAPTER -. "implements" .-> PORT
     ADAPTER --> TECH
 ~~~
 
-Composition root biết cả abstraction lẫn implementation vì nó có nhiệm vụ kết nối chúng. Chính sách nghiệp vụ không cần biết cách chọn adapter. Khi đổi từ JPA sang JDBC, có thể thay cách lắp ráp hoặc cấu hình bean mà không cần sửa PlaceOrderService, miễn là implementation mới đáp ứng hợp đồng.
+The composition root knows both abstractions and implementations because its job is connecting them. Business policy does not need to know how adapters are selected. When switching from JPA to JDBC, wiring or bean configuration can be changed without editing PlaceOrderService, provided the new implementation fulfills the contract.
 
-Trong Spring, container đảm nhận phần lớn việc lắp ráp. Không nên để mọi service tự gọi ApplicationContext.getBean hoặc inject ApplicationContext rồi tra cứu bean theo tên. Cách đó thường được gọi là service locator: dependency bị ẩn trong thân phương thức, người đọc khó biết lớp cần những gì và unit test phải dựng container hoặc mô phỏng cơ chế tra cứu.
+In Spring, the container handles most wiring. Avoid having every service call ApplicationContext.getBean or inject ApplicationContext to look up beans by name. That pattern is often called a service locator: dependencies are hidden inside method bodies, making it harder for readers to see what a class needs and forcing unit tests to spin up a container or mock the lookup mechanism.
 
-## 7. Dependency direction và runtime call flow
+## 7. Dependency Direction and Runtime Call Flow
 
-Một điểm dễ gây nhầm lẫn là hướng phụ thuộc mã nguồn có thể khác với hướng lời gọi lúc chạy.
+A common point of confusion is that source-code dependency direction can differ from runtime call direction.
 
-Với ví dụ repository:
+In the repository example:
 
-- Khi biên dịch, PlaceOrderService tham chiếu interface OrderRepository.
-- JpaOrderRepository tham chiếu và triển khai interface OrderRepository.
-- Khi chạy, PlaceOrderService gọi phương thức save trên đối tượng được inject; đối tượng thực tế có thể là JpaOrderRepository.
+- At compile time, PlaceOrderService references the OrderRepository interface.
+- JpaOrderRepository references and implements the OrderRepository interface.
+- At runtime, PlaceOrderService invokes save on the injected object; the actual object may be JpaOrderRepository.
 
-Vì thế, lời gọi runtime có thể đi từ tầng ứng dụng đến adapter hạ tầng, trong khi hướng phụ thuộc mã nguồn của adapter đi về abstraction thuộc tầng ứng dụng. Đây là ý nghĩa của việc đảo ngược hướng phụ thuộc trong thiết kế. Không nên dùng sơ đồ runtime call để kết luận ngay rằng mã nguồn của tầng ứng dụng phải import lớp hạ tầng.
+Thus, runtime calls can travel from the application layer to the infrastructure adapter, while the adapter's source-code dependency points toward the abstraction belonging to the application layer. This is the point of inverting dependencies in design. Do not use a runtime call diagram to immediately conclude that application-layer source code must import infrastructure classes.
 
 ~~~mermaid
 sequenceDiagram
@@ -288,19 +288,19 @@ sequenceDiagram
     participant J as JpaOrderRepository
     participant DB as Database
     C->>A: place(command)
-    Note over A,J: Kiểu tham chiếu lúc biên dịch là OrderRepository; đối tượng runtime là JpaOrderRepository
-    A->>J: save(order) qua interface OrderRepository
+    Note over A,J: Compile-time reference type is OrderRepository; runtime object is JpaOrderRepository
+    A->>J: save(order) via OrderRepository interface
     J->>DB: Persist entity
-    DB-->>J: Kết quả
-    J-->>A: Hoàn tất
-    A-->>C: Kết quả ca sử dụng
+    DB-->>J: Result
+    J-->>A: Done
+    A-->>C: Use case result
 ~~~
 
-Sơ đồ trình tự diễn tả lời gọi lúc chạy. Sơ đồ package/module mới cho biết lớp nào cần tham chiếu lớp nào để biên dịch. Hai góc nhìn bổ sung cho nhau nhưng không thể thay thế nhau.
+Sequence diagrams describe runtime calls. Package/module diagrams show which classes must reference which classes to compile. These two views complement each other but cannot replace one another.
 
-## 8. DI giúp kiểm thử độc lập như thế nào?
+## 8. How Does DI Help Independent Testing?
 
-Khi service nhận dependency qua constructor, kiểm thử có thể truyền một fake hoặc mock mà không cần tạo cơ sở dữ liệu hay khởi động Spring:
+When a service receives dependencies through its constructor, tests can pass a fake or mock without creating a database or starting Spring:
 
 ~~~java
 class InMemoryOrderRepository implements OrderRepository {
@@ -330,25 +330,25 @@ class PlaceOrderServiceTest {
 }
 ~~~
 
-Ví dụ dùng fake repository để minh họa việc thay implementation. Unit test này xác nhận service sử dụng hợp đồng; nó không chứng minh adapter JPA ghi dữ liệu đúng. Cần có persistence integration test riêng để kiểm tra mapping và hành vi database.
+The example uses a fake repository to illustrate swapping implementations. This unit test verifies the service uses the contract; it does not prove the JPA adapter writes data properly. Separate persistence integration tests are needed to verify mappings and database behavior.
 
-DI cũng làm cho các dependency bắt buộc trở nên rõ ràng. Nếu một service cần repository, clock và cổng gửi thông báo, constructor thể hiện các yêu cầu đó. Nếu danh sách dependency tăng quá nhiều, đó có thể là dấu hiệu lớp đang gánh quá nhiều trách nhiệm hoặc cần một abstraction phù hợp hơn. Không nên gom mọi dependency vào một ServiceContext hoặc ApplicationContext chỉ để làm constructor ngắn; cách đó che giấu mối quan hệ thay vì giải quyết nó.
+DI also makes required dependencies explicit. If a service needs a repository, clock, and notification gateway, the constructor exposes those requirements. If the dependency list grows too large, that may signal the class is taking on too many responsibilities or needs a better abstraction. Avoid bundling all dependencies into a ServiceContext or ApplicationContext just to shorten constructors; that hides relationships rather than resolving them.
 
-## 9. Các lỗi thường gặp khi áp dụng DI và DIP
+## 9. Common Mistakes When Applying DI and DIP
 
-- **Inject implementation cụ thể:** constructor injection có mặt nhưng tầng ứng dụng vẫn tham chiếu JpaOrderRepository. Hãy xác định hợp đồng mà ca sử dụng cần và phụ thuộc vào abstraction phù hợp.
-- **Tạo interface cho mọi lớp:** interface không tự động làm thiết kế tốt hơn. Chỉ tạo abstraction khi nó biểu đạt ranh giới, khả năng thay thế, hợp đồng hoặc chính sách cần ổn định.
-- **Đưa abstraction về sai phía:** nếu interface chỉ phản ánh API của framework hoặc schema của database, tầng ứng dụng vẫn bị chi tiết thấp cấp chi phối. Hãy để hợp đồng diễn đạt nhu cầu của bên sử dụng.
-- **Dùng service locator:** tra cứu dependency bên trong phương thức khiến dependency bị ẩn. Ưu tiên khai báo dependency rõ ràng qua constructor.
-- **Field injection cho dependency bắt buộc:** đối tượng có thể tồn tại trước khi field được inject và khó tạo độc lập. Constructor injection thường phù hợp hơn.
-- **Có nhiều implementation nhưng không cấu hình lựa chọn:** Spring không biết bean nào cần inject. Dùng qualifier, primary hoặc cấu hình rõ ràng theo ngữ cảnh.
-- **Chu trình dependency:** A cần B và B cần A trong constructor có thể khiến container không tạo được bean. Xem lại trách nhiệm, tách hợp đồng hoặc điều chỉnh luồng cộng tác thay vì chỉ che chu trình bằng tra cứu động.
-- **Nhầm DI với DIP:** có container không có nghĩa kiến trúc đã đảo ngược phụ thuộc. Hãy kiểm tra kiểu được import và đồ thị module.
+- **Injecting concrete implementations:** constructor injection is present, yet the application layer still references JpaOrderRepository. Identify the contract the use case needs and depend on an appropriate abstraction.
+- **Creating interfaces for every class:** interfaces do not automatically improve design. Create abstractions only when they express boundaries, substitutability, contracts, or policies needing stability.
+- **Placing abstractions on the wrong side:** if an interface merely reflects a framework API or database schema, the application layer remains governed by low-level details. Let contracts express the consumer's needs.
+- **Using a service locator:** looking up dependencies inside methods hides dependencies. Prefer explicit dependency declaration through constructors.
+- **Field injection for required dependencies:** objects can exist before fields are injected and are hard to construct standalone. Constructor injection is generally preferable.
+- **Having multiple implementations without configuring selection:** Spring cannot tell which bean to inject. Use qualifiers, primary markers, or explicit context-based configuration.
+- **Dependency cycles:** A needing B and B needing A in constructors can prevent the container from creating beans. Revisit responsibilities, split contracts, or adjust collaboration flow instead of merely masking cycles with dynamic lookups.
+- **Confusing DI with DIP:** having a container does not mean the architecture has inverted dependencies. Inspect imported types and the module graph.
 
-## 10. Cân nhắc mức độ áp dụng
+## 10. Weighing Adoption Level
 
-DI là một kỹ thuật có ích khi một thành phần cần cộng tác với đối tượng khác và việc tạo implementation nên thuộc về bên lắp ráp. DIP hữu ích khi chính sách cấp cao cần ổn định trước thay đổi của chi tiết cấp thấp. Hai khái niệm hỗ trợ nhau nhưng không bắt buộc mọi lớp phải có interface hoặc mọi ứng dụng phải dùng container.
+DI is a useful technique when a component must collaborate with other objects and creating implementations belongs to the composer. DIP is useful when high-level policy must stay stable against changes in low-level details. Both concepts support each other, yet neither requires every class to have an interface or every application to use a container.
 
-Với một chương trình nhỏ, có thể truyền dependency thủ công trong main hoặc factory. Với ứng dụng Spring, container giúp quản lý việc tạo bean và kết nối implementation. Với một hệ thống có nhiều adapter hoặc cần thay đổi công nghệ độc lập, abstraction thuộc đúng ranh giới giúp giữ hướng phụ thuộc rõ ràng. Chi phí của interface, cấu hình và ánh xạ cũng cần được cân nhắc; chỉ thêm chúng khi chúng bảo vệ một hợp đồng hoặc ranh giới có ý nghĩa.
+For a small program, dependencies can be passed manually in main or a factory. For a Spring application, the container helps manage bean creation and wire implementations. For a system with multiple adapters or needing independent technology changes, abstractions at the right boundaries keep dependency directions clear. The cost of interfaces, configuration, and mapping must also be weighed; add them only when they protect a meaningful contract or boundary.
 
-Khi xem một lớp trong hệ thống phân tầng, hãy tự hỏi: lớp này cần khả năng nào, dependency được cung cấp ở đâu, kiểu mà nó tham chiếu là abstraction hay chi tiết cụ thể, ai chịu trách nhiệm lắp ráp implementation, và có thể thay implementation trong kiểm thử mà không thay đổi chính sách nghiệp vụ hay không. Trả lời được các câu hỏi đó sẽ giúp phân biệt rõ kỹ thuật DI với nguyên tắc DIP và áp dụng chúng đúng chỗ.
+When examining a class in a layered system, ask yourself: which capability does this class need, where are dependencies supplied, are referenced types abstractions or concrete details, who is responsible for wiring implementations, and can implementations be swapped in tests without altering business policy? Answering these questions helps clearly distinguish the DI technique from the DIP principle and apply them in the right places.

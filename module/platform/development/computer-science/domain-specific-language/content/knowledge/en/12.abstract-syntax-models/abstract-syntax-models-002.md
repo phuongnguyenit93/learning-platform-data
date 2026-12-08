@@ -1,64 +1,64 @@
-# Lớp và thuộc tính
+# Classes and Attributes
 
-Trong thiết kế ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), mô hình trừu tượng mô tả những khái niệm mà chương trình DSL có thể biểu diễn và cách các khái niệm đó liên kết với nhau. Hai thành phần nền tảng của mô hình này là **lớp (class)** và **thuộc tính (attribute)**. Lớp định nghĩa một loại khái niệm hoặc cấu trúc; thuộc tính mô tả dữ liệu đặc trưng của một phần tử thuộc lớp đó.
+In Domain-Specific Language (DSL) design, an abstract model describes the concepts that a DSL program can represent and how those concepts connect to one another. Two foundational building blocks of this model are **classes** and **attributes**. A class defines a kind of concept or structure; an attribute describes the characteristic data of an element belonging to that class.
 
-Ví dụ, một DSL dùng để mô tả quy trình xử lý đơn hàng có thể có lớp `DonHang` với các thuộc tính `maDon`, `ngayTao` và `tongTien`. Mỗi đơn hàng cụ thể là một đối tượng (object) hoặc một phần tử mô hình thuộc lớp `DonHang`. Một lớp khác như `DongHang` có thể có thuộc tính `soLuong` và `donGia`.
+For example, a DSL for describing order-processing workflows might have a `DonHang` class with attributes `maDon`, `ngayTao`, and `tongTien`. Each concrete order is an object or model element belonging to the `DonHang` class. Another class such as `DongHang` might have attributes `soLuong` and `donGia`.
 
-Lớp và thuộc tính giúp chuyển những khái niệm trong miền thành một cấu trúc dữ liệu có kiểu, có tên và có quy tắc. Chúng cũng là cơ sở để xây dựng cây cú pháp trừu tượng (Abstract Syntax Tree, AST), kiểm tra ngữ nghĩa, sinh mã, hiển thị mô hình và hỗ trợ công cụ biên tập DSL. Nếu lớp hoặc thuộc tính được thiết kế sai, chương trình DSL có thể vẫn phân tích cú pháp thành công nhưng biểu diễn sai ý nghĩa miền.
+Classes and attributes turn domain concepts into a typed, named, rule-governed data structure. They also form the basis for building Abstract Syntax Trees (ASTs), semantic checking, code generation, model visualization, and DSL editor support. If classes or attributes are poorly designed, a DSL program may still parse successfully yet represent the wrong domain meaning.
 
-## 1. Lớp trong mô hình trừu tượng
+## 1. Classes in the Abstract Model
 
-**Lớp** là mô tả chung cho một nhóm phần tử có cùng loại đặc điểm và cấu trúc. Lớp quy định một phần tử thuộc loại đó có những thuộc tính nào, có thể liên kết với những phần tử nào và phải tuân theo những ràng buộc gì.
+A **class** is a general description for a group of elements sharing the same kinds of characteristics and structure. A class specifies which attributes an element of that type has, which elements it can link to, and which constraints it must satisfy.
 
-Trong mô hình trừu tượng của DSL, lớp thường đại diện cho một khái niệm miền hoặc một cấu trúc ngôn ngữ. Ví dụ:
+In the abstract model of a DSL, a class typically represents a domain concept or a language construct. For example:
 
-- `DonHang` biểu diễn một đơn hàng trong miền thương mại.
-- `QuyTacGia` biểu diễn một quy tắc định giá.
-- `DieuKien` biểu diễn một điều kiện trong chương trình DSL.
-- `PhepSoSanh` biểu diễn một biểu thức so sánh trong AST.
-- `TaiNguyen` biểu diễn một tài nguyên được khai báo trong DSL hạ tầng.
+- `DonHang` represents an order in a commerce domain.
+- `QuyTacGia` represents a pricing rule.
+- `DieuKien` represents a condition in a DSL program.
+- `PhepSoSanh` represents a comparison expression in the AST.
+- `TaiNguyen` represents a resource declared in an infrastructure DSL.
 
-Lớp không phải là một đơn hàng cụ thể. Nó là khuôn mô tả cấu trúc mà các đơn hàng cụ thể phải tuân theo.
+A class is not a specific order. It is the blueprint describing the structure that concrete orders must follow.
 
-### 1.1. Lớp và đối tượng
+### 1.1. Classes and Objects
 
-**Đối tượng (object)** là một phần tử cụ thể được tạo theo định nghĩa của lớp. Nếu `DonHang` là lớp, `DH102` có thể là một đối tượng thuộc lớp đó.
+An **object** is a concrete element created according to a class definition. If `DonHang` is a class, `DH102` can be an object belonging to that class.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Lớp | `DonHang` | Định nghĩa loại phần tử |
-| Đối tượng | Đơn hàng có mã `DH102` | Một phần tử cụ thể của lớp |
-| Thuộc tính | `tongTien` | Đặc điểm được lớp khai báo |
-| Giá trị thuộc tính | `650000 VND` | Giá trị cụ thể của một đối tượng |
+| Class | `DonHang` | Defines the kind of element |
+| Object | Order with code `DH102` | A concrete element of the class |
+| Attribute | `tongTien` | Characteristic declared by the class |
+| Attribute value | `650000 VND` | Concrete value on a specific object |
 
-Có thể hình dung:
+This can be visualized as:
 
 ```text
-Lớp DonHang
+Class DonHang
   - maDon: String
   - ngayTao: DateTime
   - tongTien: Money
 
-Đối tượng DH102 : DonHang
+Object DH102 : DonHang
   - maDon = "DH102"
   - ngayTao = 2026-11-15T09:00:00
   - tongTien = 650000 VND
 ```
 
-Lớp định nghĩa cấu trúc; đối tượng cung cấp giá trị cho cấu trúc đó. Một lớp có thể có nhiều đối tượng, và nhiều đối tượng cùng lớp có cùng tập thuộc tính nhưng mang giá trị khác nhau.
+The class defines the structure; the object supplies values for that structure. A class can have many objects, and multiple objects of the same class share the same set of attributes while holding different values.
 
-### 1.2. Lớp trong mô hình miền và lớp trong AST
+### 1.2. Classes in the Domain Model and Classes in the AST
 
-Trong một dự án DSL, từ “lớp” có thể được dùng ở hai tầng khác nhau:
+In a DSL project, the word "class" can be used at two different layers:
 
-| Tầng | Lớp đại diện cho | Ví dụ |
+| Layer | What the class represents | Example |
 |---|---|---|
-| Mô hình miền | Khái niệm nghiệp vụ hoặc kỹ thuật | `DonHang`, `KhachHang`, `TuyenGiao` |
-| Mô hình cú pháp trừu tượng | Cấu trúc của chương trình DSL | `PolicyDeclaration`, `BinaryExpression`, `AttributeAccess` |
+| Domain model | Business or technical concepts | `DonHang`, `KhachHang`, `TuyenGiao` |
+| Abstract syntax model | Structure of the DSL program | `PolicyDeclaration`, `BinaryExpression`, `AttributeAccess` |
 
-Hai tầng có thể liên hệ nhưng không nhất thiết trùng nhau. Một lớp AST như `PolicyDeclaration` có thể chứa tham chiếu đến một đối tượng miền `DonHang`, hoặc chỉ chứa tên và biểu thức cần được liên kết về sau. Không nên coi mọi lớp trong mã parser là lớp miền.
+The two layers may be related, but they do not necessarily coincide. An AST class such as `PolicyDeclaration` may hold a reference to a domain object `DonHang`, or merely hold a name and expression to be linked later. Not every class in parser code should be treated as a domain class.
 
-Ví dụ, câu DSL:
+For example, the DSL statement:
 
 ```text
 don_hang DH102 {
@@ -66,41 +66,41 @@ don_hang DH102 {
 }
 ```
 
-có thể được parser biểu diễn bằng lớp AST `EntityDeclaration` và `PropertyAssignment`. Sau bước kiểm tra ngữ nghĩa, các phần tử đó có thể được ánh xạ thành đối tượng miền `DonHang` cùng giá trị `tongTien`.
+may be represented by the parser using AST classes `EntityDeclaration` and `PropertyAssignment`. After semantic checking, those elements can be mapped into a domain object `DonHang` with the value `tongTien`.
 
-## 2. Vai trò của lớp trong DSL
+## 2. Role of Classes in a DSL
 
-Lớp giúp tổ chức mô hình trừu tượng thành các loại phần tử có ý nghĩa. Mỗi lớp là một khái niệm có ranh giới, tên gọi và trách nhiệm.
+Classes help organize the abstract model into meaningful element kinds. Each class is a concept with a boundary, a name, and a responsibility.
 
-### 2.1. Biểu diễn khái niệm miền
+### 2.1. Representing Domain Concepts
 
-Khi chuyên gia miền nói về đơn hàng, khách hàng, khoản thanh toán và kiện hàng như những đối tượng riêng, mô hình có thể tạo các lớp tương ứng. Điều này giúp giữ cách phân loại mà người dùng đã quen thuộc.
+When domain experts talk about orders, customers, payments, and packages as distinct objects, the model can create corresponding classes. This preserves the categorization familiar to users.
 
-Không phải mọi danh từ đều cần trở thành lớp. Một từ có thể chỉ là thuộc tính, giá trị, vai trò hoặc trạng thái. Ví dụ, `trangThai` thường là thuộc tính của `DonHang`, còn `DaThanhToan` có thể là một giá trị của kiểu liệt kê `TrangThaiDonHang`.
+Not every noun needs to become a class. A word may simply be an attribute, a value, a role, or a state. For example, `trangThai` is usually an attribute of `DonHang`, while `DaThanhToan` may be a value of the enumeration `TrangThaiDonHang`.
 
-### 2.2. Biểu diễn cấu trúc chương trình
+### 2.2. Representing Program Structure
 
-Với DSL văn bản, lớp còn biểu diễn các cấu trúc cú pháp sau khi parser phân tích. Ví dụ:
+For textual DSLs, classes also represent syntactic constructs after parsing. For example:
 
-- `LiteralExpression` biểu diễn hằng số.
-- `VariableReference` biểu diễn tham chiếu biến.
-- `BinaryExpression` biểu diễn biểu thức có toán tử hai ngôi.
-- `IfStatement` biểu diễn câu lệnh điều kiện.
-- `ResourceDeclaration` biểu diễn khai báo tài nguyên.
+- `LiteralExpression` represents a constant value.
+- `VariableReference` represents a variable reference.
+- `BinaryExpression` represents an expression with a binary operator.
+- `IfStatement` represents a conditional statement.
+- `ResourceDeclaration` represents a resource declaration.
 
-Những lớp này tạo thành AST. Compiler hoặc validator có thể duyệt AST theo loại lớp để kiểm tra hoặc chuyển đổi.
+These classes form the AST. A compiler or validator can traverse the AST by class type to check or transform it.
 
-### 2.3. Xác định ranh giới và tính hợp lệ
+### 2.3. Defining Boundaries and Validity
 
-Lớp quy định loại dữ liệu mà một phần tử có thể mang. Nếu `KhoiLuong` là kiểu đại lượng, lớp `KienHang` có thể có thuộc tính `khoiLuong: KhoiLuong`. Một giá trị ngày giờ không nên được gán vào thuộc tính này.
+A class defines the kind of data an element can carry. If `KhoiLuong` is a quantity type, the `KienHang` class can have an attribute `khoiLuong: KhoiLuong`. A date-time value should not be assigned to this attribute.
 
-Lớp cũng có thể mang các ràng buộc như thuộc tính bắt buộc, số lượng phần tử tối thiểu, phạm vi giá trị hoặc quan hệ hợp lệ với lớp khác.
+A class can also carry constraints such as required attributes, minimum element counts, value ranges, or valid relationships with other classes.
 
-## 3. Thuộc tính là gì?
+## 3. What Is an Attribute?
 
-**Thuộc tính (attribute)** là đặc điểm có tên được khai báo trong một lớp. Mỗi thuộc tính có thể có kiểu dữ liệu, giá trị mặc định, tính bắt buộc, giới hạn số lượng và các ràng buộc khác.
+An **attribute** is a named characteristic declared within a class. Each attribute can have a data type, a default value, requiredness, multiplicity limits, and other constraints.
 
-Ví dụ, lớp `KienHang` có thể khai báo:
+For example, the `KienHang` class might declare:
 
 ```text
 class KienHang {
@@ -111,91 +111,91 @@ class KienHang {
 }
 ```
 
-`maKien`, `khoiLuong`, `chieuDai` và `daDongGoi` là các thuộc tính. Chúng cho biết một kiện hàng có mã nào, nặng bao nhiêu, dài bao nhiêu và đã đóng gói hay chưa.
+`maKien`, `khoiLuong`, `chieuDai`, and `daDongGoi` are attributes. They indicate what code a package has, how much it weighs, how long it is, and whether it has been packed.
 
-### 3.1. Tên thuộc tính
+### 3.1. Attribute Names
 
-Tên thuộc tính nên phản ánh ý nghĩa miền, ngắn gọn và nhất quán. Ví dụ `ngayTao`, `tongTien`, `trangThai` thường dễ hiểu hơn những tên phụ thuộc vào cách lưu trữ như `col_03` hoặc `field_x`.
+Attribute names should reflect domain meaning, be concise, and be consistent. For example, `ngayTao`, `tongTien`, and `trangThai` are usually easier to understand than storage-dependent names like `col_03` or `field_x`.
 
-Một quy ước đặt tên cần trả lời:
+A naming convention needs to answer:
 
-- Dùng tiếng Việt, tiếng Anh hay kết hợp?
-- Dùng camelCase, snake_case hay một quy tắc khác?
-- Có phân biệt chữ hoa và chữ thường không?
-- Tên có thể chứa dấu tiếng Việt hoặc ký tự Unicode không?
-- Từ khóa dành riêng có được dùng làm tên thuộc tính không?
-- Có cho phép bí danh hoặc tên cũ khi di trú mô hình không?
+- Use Vietnamese, English, or a combination?
+- Use camelCase, snake_case, or another rule?
+- Is it case-sensitive?
+- Can names contain Vietnamese diacritics or Unicode characters?
+- Can reserved keywords be used as attribute names?
+- Are aliases or legacy names allowed during model migration?
 
-Tên thuộc tính trong mô hình nội bộ không nhất thiết phải giống hệt cách viết trong DSL. Một parser có thể ánh xạ tên `tong_tien` trong mã nguồn sang thuộc tính nội bộ `totalAmount`. Tuy nhiên, ánh xạ phải ổn định và có thể truy xuất để thông báo lỗi đúng vị trí.
+Attribute names in the internal model do not have to match the exact spelling in the DSL. A parser can map `tong_tien` in source code to the internal attribute `totalAmount`. However, the mapping must be stable and traceable so errors can be reported at the exact source location.
 
-### 3.2. Giá trị thuộc tính
+### 3.2. Attribute Values
 
-Giá trị thuộc tính là dữ liệu cụ thể gắn với một đối tượng. Ví dụ, `tongTien` có kiểu `Money`, còn giá trị của nó ở một đơn hàng cụ thể là `650000 VND`.
+An attribute value is the concrete data attached to an object. For example, `tongTien` has type `Money`, while its value on a specific order is `650000 VND`.
 
-Một thuộc tính có thể:
+An attribute can:
 
-- Có giá trị ngay khi đối tượng được tạo.
-- Được cung cấp trong chương trình DSL.
-- Được suy ra từ thuộc tính hoặc quan hệ khác.
-- Được nạp từ dữ liệu của ứng dụng chủ.
-- Chưa có giá trị hoặc không áp dụng trong một trạng thái nhất định.
+- Have a value as soon as the object is created.
+- Be supplied in the DSL program.
+- Be derived from other attributes or relationships.
+- Be loaded from host application data.
+- Have no value yet or be inapplicable in a certain state.
 
-Đặc tả cần nói rõ thuộc tính nào được phép thiếu và cách phân biệt giá trị chưa biết với giá trị mặc định.
+The specification must clearly state which attributes are allowed to be missing and how to distinguish an unknown value from a default value.
 
-### 3.3. Thuộc tính dữ liệu và tham chiếu
+### 3.3. Data Attributes and References
 
-Trong nhiều mô hình, cần phân biệt thuộc tính chứa một giá trị đơn giản với tham chiếu đến đối tượng khác.
+In many models, it is necessary to distinguish an attribute holding a simple value from a reference to another object.
 
-Ví dụ:
+For example:
 
 ```text
 class DonHang {
-    maDon: String                 // thuộc tính dữ liệu
-    tongTien: Money               // thuộc tính dữ liệu
-    khachHang: KhachHang          // tham chiếu đến đối tượng khác
+    maDon: String                 // data attribute
+    tongTien: Money               // data attribute
+    khachHang: KhachHang          // reference to another object
 }
 ```
 
-Trong một số công nghệ mô hình hóa, `maDon` và `tongTien` được xem là thuộc tính dữ liệu (`EAttribute`), còn `khachHang` là tham chiếu (`EReference`). Trong UML, phần tử thứ ba thường được biểu diễn bằng association hoặc property có kiểu là lớp khác. Cách đặt tên và cơ chế cụ thể phụ thuộc metamodel.
+In some modeling technologies, `maDon` and `tongTien` are treated as data attributes (`EAttribute`), while `khachHang` is a reference (`EReference`). In UML, the third member is usually represented as an association or a property whose type is another class. Specific naming and mechanisms depend on the metamodel.
 
-## 4. Kiểu dữ liệu của thuộc tính
+## 4. Data Types of Attributes
 
-Kiểu dữ liệu xác định loại giá trị mà thuộc tính chấp nhận và các phép toán có thể áp dụng.
+A data type determines the kind of values an attribute accepts and the operations that can be applied to them.
 
-### 4.1. Các kiểu dữ liệu nguyên thủy
+### 4.1. Primitive Data Types
 
-Các kiểu cơ bản thường gặp gồm:
+Common basic types include:
 
-| Kiểu | Ví dụ giá trị | Công dụng |
+| Type | Example value | Purpose |
 |---|---|---|
-| `String` | `"DH102"` | Mã, tên và văn bản |
-| `Integer` | `12` | Số nguyên |
-| `Decimal` | `19.95` | Số thập phân |
-| `Boolean` | `true`, `false` | Giá trị đúng/sai |
-| `Date` | `2026-11-15` | Ngày lịch |
-| `DateTime` | `2026-11-15T09:00:00Z` | Thời điểm |
-| `Duration` | `30 min` | Khoảng thời gian |
-| `Binary` | Dữ liệu byte | Nội dung nhị phân |
+| `String` | `"DH102"` | Codes, names, and text |
+| `Integer` | `12` | Whole numbers |
+| `Decimal` | `19.95` | Decimal numbers |
+| `Boolean` | `true`, `false` | Truth values |
+| `Date` | `2026-11-15` | Calendar date |
+| `DateTime` | `2026-11-15T09:00:00Z` | Point in time |
+| `Duration` | `30 min` | Time span |
+| `Binary` | Byte data | Binary content |
 
-Không phải mọi DSL đều cần tất cả kiểu trên. Chỉ nên đưa kiểu vào mô hình khi chúng có ý nghĩa đối với miền hoặc cấu trúc ngôn ngữ.
+Not every DSL needs all of these types. Include types in the model only when they are meaningful for the domain or language structure.
 
-### 4.2. Kiểu miền chuyên biệt
+### 4.2. Domain-Specific Types
 
-Kiểu miền biểu diễn những đại lượng hoặc khái niệm có quy tắc riêng, ví dụ:
+Domain types represent quantities or concepts with their own rules, for example:
 
-- `Money`: số tiền kèm mã tiền tệ.
-- `Distance`: khoảng cách kèm đơn vị.
-- `Weight`: khối lượng.
-- `Percentage`: tỷ lệ phần trăm.
-- `EmailAddress`: địa chỉ email đã được chuẩn hóa hoặc kiểm tra.
-- `OrderId`: định danh đơn hàng.
-- `GeoPoint`: tọa độ địa lý.
+- `Money`: monetary amount accompanied by a currency code.
+- `Distance`: distance accompanied by a unit.
+- `Weight`: weight/mass.
+- `Percentage`: percentage rate.
+- `EmailAddress`: normalized or validated email address.
+- `OrderId`: order identifier.
+- `GeoPoint`: geographic coordinates.
 
-Kiểu miền giúp ngăn việc gán nhầm dữ liệu chỉ vì chúng cùng được lưu dưới dạng chuỗi hoặc số. Ví dụ `OrderId` và `CustomerId` đều có thể có dạng văn bản, nhưng chúng đại diện cho hai loại định danh khác nhau.
+Domain types help prevent misassigning data simply because values happen to be stored as strings or numbers. For example, `OrderId` and `CustomerId` may both be textual, yet they represent two different kinds of identifiers.
 
-### 4.3. Kiểu liệt kê
+### 4.3. Enumeration Types
 
-Kiểu liệt kê (enumeration, enum) xác định một tập giá trị hữu hạn và có tên.
+An enumeration (`enum`) defines a finite, named set of values.
 
 ```text
 enum TrangThaiDonHang {
@@ -211,52 +211,52 @@ class DonHang {
 }
 ```
 
-Enum phù hợp với thuộc tính có các lựa chọn xác định như trạng thái, loại giao hàng hoặc mức ưu tiên. Nếu danh sách giá trị thay đổi thường xuyên hoặc do người dùng tự cấu hình, có thể cần mô hình đối tượng tham chiếu thay vì enum cố định.
+Enums are well suited for attributes with fixed choices such as status, delivery type, or priority level. If the list of values changes frequently or is user-configured, a referenced object model may be needed instead of a fixed enum.
 
-### 4.4. Kiểu phức hợp và kiểu dữ liệu do người dùng định nghĩa
+### 4.4. Composite Types and User-Defined Data Types
 
-Một lớp có thể chứa thuộc tính có kiểu là lớp khác hoặc một kiểu phức hợp. Ví dụ `DiaChi` có thể gồm `soNha`, `duong`, `quan` và `maBuuChinh`. Nếu địa chỉ được dùng như một giá trị không có danh tính riêng, mô hình có thể xem nó là value object hoặc datatype phức hợp.
+A class can contain an attribute whose type is another class or a composite type. For example, `DiaChi` may consist of `soNha`, `duong`, `quan`, and `maBuuChinh`. If an address is used as a value without its own identity, the model can treat it as a value object or composite datatype.
 
-Không nên tạo lớp cho mọi nhóm trường chỉ để gom dữ liệu. Hãy xem nhóm đó có danh tính, vòng đời, quan hệ và quy tắc độc lập hay không.
+Do not create a class for every group of fields merely to bundle data. Check whether that group has an independent identity, lifecycle, relationships, and rules.
 
-## 5. Thuộc tính bắt buộc, tùy chọn và số lượng
+## 5. Required, Optional, and Multi-Valued Attributes
 
-Ngoài kiểu, một thuộc tính còn có giới hạn về số lượng giá trị mà nó có thể nhận.
+Beyond its type, an attribute also has bounds on how many values it can hold.
 
-### 5.1. Thuộc tính bắt buộc
+### 5.1. Required Attributes
 
-Thuộc tính bắt buộc phải có giá trị trong mọi đối tượng hợp lệ hoặc trong một giai đoạn cụ thể của vòng đời.
+A required attribute must have a value in every valid object or during a specific stage of its lifecycle.
 
-Ví dụ, `maDon` có thể bắt buộc khi tạo đơn hàng. `ngayGiao` có thể chưa bắt buộc khi đơn mới được tạo, nhưng phải có khi trạng thái chuyển sang `DA_GIAO`.
+For example, `maDon` may be required when creating an order. `ngayGiao` might not yet be required when an order is newly created, but must be present when its status transitions to `DA_GIAO`.
 
-Điều này cho thấy tính bắt buộc có thể phụ thuộc trạng thái hoặc điều kiện, không chỉ là một cờ đơn giản ở lớp.
+This shows that requiredness can depend on state or conditions, rather than being just a simple flag on the class.
 
-### 5.2. Thuộc tính tùy chọn
+### 5.2. Optional Attributes
 
-Thuộc tính tùy chọn có thể không có giá trị. Ví dụ, `ghiChu` có thể để trống; `maVanDon` chỉ xuất hiện sau khi đơn được bàn giao.
+An optional attribute may have no value. For example, `ghiChu` may be left blank; `maVanDon` appears only after the order has been handed over to a carrier.
 
-Trong mô hình, có thể biểu diễn thuộc tính tùy chọn bằng kiểu optional, giá trị null được phép hoặc bội số tối thiểu bằng 0. Cần quy định cách phân biệt:
+In a model, an optional attribute can be represented using an optional type, an allowed null value, or a lower multiplicity bound of 0. It is necessary to specify how to distinguish:
 
-- Thuộc tính chưa được cung cấp.
-- Thuộc tính được cung cấp nhưng có giá trị rỗng.
-- Thuộc tính không áp dụng.
-- Thuộc tính chưa thể xác định.
+- An attribute that was not provided.
+- An attribute that was provided with an empty value.
+- An attribute that is not applicable.
+- An attribute that cannot be determined yet.
 
-Các trạng thái này có thể có ý nghĩa nghiệp vụ khác nhau.
+These states can carry different business meanings.
 
-### 5.3. Bội số (multiplicity)
+### 5.3. Multiplicity
 
-Bội số quy định số lượng giá trị hoặc phần tử mà một thuộc tính hay tham chiếu có thể có.
+Multiplicity specifies the number of values or elements an attribute or reference can have.
 
-| Bội số | Ý nghĩa | Ví dụ |
+| Multiplicity | Meaning | Example |
 |---|---|---|
-| `1` | Chính xác một | `maDon` |
-| `0..1` | Không hoặc một | `ghiChu` |
-| `0..*` | Không hoặc nhiều | `nhan` |
-| `1..*` | Ít nhất một | `dongHang` |
-| `2..5` | Từ hai đến năm | `nguoiPheDuyet` trong quy trình cụ thể |
+| `1` | Exactly one | `maDon` |
+| `0..1` | Zero or one | `ghiChu` |
+| `0..*` | Zero or more | `nhan` |
+| `1..*` | At least one | `dongHang` |
+| `2..5` | Two to five | `nguoiPheDuyet` in a specific workflow |
 
-Ví dụ:
+Example:
 
 ```text
 class DonHang {
@@ -267,19 +267,19 @@ class DonHang {
 }
 ```
 
-Ký hiệu trong ví dụ là một cách viết minh họa. UML, Ecore hoặc DSL mô hình hóa khác có thể dùng cú pháp riêng để biểu diễn multiplicity.
+The notation in this example is illustrative. UML, Ecore, or other modeling DSLs may use their own syntax to represent multiplicity.
 
-### 5.4. Bội số của thuộc tính và bội số của quan hệ
+### 5.4. Attribute Multiplicity vs. Relationship Multiplicity
 
-Một thuộc tính nhiều giá trị và một quan hệ một-nhiều có thể trông giống nhau nhưng không nhất thiết mang cùng ý nghĩa.
+A multi-valued attribute and a one-to-many relationship may look similar, but they do not necessarily carry the same meaning.
 
-Ví dụ `nhan: String [0..*]` là danh sách chuỗi. `dongHang: DongHang [1..*]` là nhiều phần tử thuộc lớp `DongHang`, tức quan hệ giữa các đối tượng. Trong metamodel, quan hệ thường cần thêm thông tin như containment, thứ tự, tính duy nhất và vòng đời.
+For example, `nhan: String [0..*]` is a list of strings. `dongHang: DongHang [1..*]` consists of multiple elements of class `DongHang`, which is a relationship between objects. In a metamodel, relationships often need additional information such as containment, ordering, uniqueness, and lifecycle.
 
-## 6. Giá trị mặc định và khởi tạo thuộc tính
+## 6. Default Values and Attribute Initialization
 
-Giá trị mặc định là giá trị được sử dụng khi thuộc tính không được cung cấp theo cách mà mô hình cho phép.
+A default value is the value used when an attribute is not provided in a manner permitted by the model.
 
-Ví dụ:
+Example:
 
 ```text
 class CauHinhGiaoHang {
@@ -289,30 +289,30 @@ class CauHinhGiaoHang {
 }
 ```
 
-Giá trị mặc định giúp chương trình DSL ngắn gọn và có hành vi nhất quán. Tuy nhiên, cần phân biệt giá trị mặc định với giá trị bắt buộc và giá trị do hệ thống tự suy ra.
+Default values keep DSL programs concise and ensure consistent behavior. However, default values must be distinguished from required values and system-derived values.
 
-### 6.1. Khi nào nên có mặc định?
+### 6.1. When Should a Default Exist?
 
-Giá trị mặc định phù hợp khi:
+A default value is appropriate when:
 
-- Có một giá trị chuẩn được cộng đồng miền chấp nhận.
-- Giá trị không làm thay đổi ý nghĩa theo ngữ cảnh bất ngờ.
-- Người dùng có thể dự đoán kết quả khi bỏ qua thuộc tính.
-- Giá trị mặc định có thể được tài liệu hóa và phiên bản hóa.
+- There is a standard value accepted by the domain community.
+- The value does not unexpectedly alter meaning depending on context.
+- Users can predict the outcome when omitting the attribute.
+- The default value can be documented and versioned.
 
-Không nên tự đặt mặc định cho thuộc tính có tác động lớn như mức phí, quyền truy cập hoặc thời hạn pháp lý nếu miền chưa xác nhận.
+Avoid setting defaults arbitrarily for high-impact attributes such as fee rates, access permissions, or legal deadlines if the domain has not confirmed them.
 
-### 6.2. Thời điểm áp dụng mặc định
+### 6.2. When Defaults Are Applied
 
-Mặc định có thể được áp dụng khi parse, khi tạo đối tượng mô hình, khi kiểm tra ngữ nghĩa hoặc khi runtime thực thi. Cần chọn một thời điểm rõ ràng để tránh hai thành phần áp dụng giá trị khác nhau.
+Defaults may be applied during parsing, when creating model objects, during semantic checking, or at runtime execution. A clear point in time should be chosen so two components do not apply different values.
 
-Nếu mặc định phụ thuộc môi trường, tenant hoặc thời điểm, nên cung cấp qua cấu hình hoặc dịch vụ miền thay vì nhúng vào metamodel tĩnh.
+If a default depends on environment, tenant, or time, it should be provided through configuration or a domain service rather than embedded into a static metamodel.
 
-## 7. Thuộc tính dẫn xuất và thuộc tính tính toán
+## 7. Derived and Computed Attributes
 
-Một số thuộc tính không được người dùng nhập trực tiếp mà được tính từ thuộc tính khác.
+Some attributes are not entered directly by users, but are computed from other attributes.
 
-Ví dụ:
+Example:
 
 ```text
 class DongHang {
@@ -322,39 +322,39 @@ class DongHang {
 }
 ```
 
-`thanhTien` là thuộc tính dẫn xuất từ `soLuong` và `donGia`.
+`thanhTien` is a derived attribute computed from `soLuong` and `donGia`.
 
-### 7.1. Thuộc tính lưu trữ và thuộc tính dẫn xuất
+### 7.1. Stored vs. Derived Attributes
 
-| Loại | Đặc điểm | Ví dụ |
+| Kind | Characteristics | Example |
 |---|---|---|
-| Thuộc tính lưu trữ | Có giá trị được nhập hoặc nạp từ dữ liệu | `soLuong`, `donGia` |
-| Thuộc tính dẫn xuất | Được tính từ thuộc tính hoặc quan hệ khác | `thanhTien` |
-| Thuộc tính suy luận | Được xác định bằng quy tắc hoặc truy vấn | `duDieuKienMienPhi` |
+| Stored attribute | Has a value entered or loaded from data | `soLuong`, `donGia` |
+| Derived attribute | Computed from other attributes or relationships | `thanhTien` |
+| Inferred attribute | Determined by rules or queries | `duDieuKienMienPhi` |
 
-### 7.2. Đồng bộ và tính nhất quán
+### 7.2. Synchronization and Consistency
 
-Nếu thuộc tính dẫn xuất được lưu lại để tối ưu, cần có cơ chế cập nhật khi dữ liệu nguồn thay đổi. Nếu không, giá trị có thể lỗi thời.
+If a derived attribute is persisted for optimization, a mechanism is needed to update it when source data changes. Otherwise, the value may become stale.
 
-Với thuộc tính thuần tính toán, có thể tính lại khi truy cập. Tuy nhiên, cần cân nhắc chi phí tính toán và khả năng dữ liệu nguồn thay đổi trong lúc đánh giá.
+For purely computed attributes, they can be recalculated on access. However, computation cost and the possibility of source data changing during evaluation must be considered.
 
-### 7.3. Phụ thuộc vòng
+### 7.3. Circular Dependencies
 
-Không nên để thuộc tính dẫn xuất phụ thuộc vòng lẫn nhau nếu không có cơ chế giải quyết rõ ràng.
+Derived attributes should not depend on each other circularly without a clear resolution mechanism.
 
-Ví dụ, `tongTien` phụ thuộc `thanhTien`, trong khi `thanhTien` lại phụ thuộc `tongTien` sẽ tạo vòng tính toán. Validator có thể phát hiện đồ thị phụ thuộc có chu trình và báo lỗi.
+For example, `tongTien` depending on `thanhTien` while `thanhTien` depends on `tongTien` creates a calculation cycle. A validator can detect cycles in the dependency graph and report an error.
 
-## 8. Thuộc tính và quan hệ giữa các lớp
+## 8. Attributes and Relationships Between Classes
 
-Lớp thường liên kết với lớp khác. Cần phân biệt một giá trị đơn giản được lưu trong thuộc tính với một quan hệ tham chiếu đến đối tượng.
+Classes frequently link to other classes. It is important to distinguish a simple value stored in an attribute from a reference relationship to an object.
 
-### 8.1. Thuộc tính dữ liệu
+### 8.1. Data Attributes
 
-Thuộc tính dữ liệu có kiểu nguyên thủy hoặc kiểu giá trị như `String`, `Integer`, `Money`, `DateTime`. Nó lưu dữ liệu trực tiếp của đối tượng.
+A data attribute has a primitive or value type such as `String`, `Integer`, `Money`, or `DateTime`. It stores data directly on the object.
 
-### 8.2. Tham chiếu đến lớp khác
+### 8.2. References to Other Classes
 
-Tham chiếu biểu diễn quan hệ giữa các đối tượng. Ví dụ một đơn hàng thuộc về một khách hàng:
+A reference represents a relationship between objects. For example, an order belongs to a customer:
 
 ```text
 class DonHang {
@@ -368,13 +368,13 @@ class KhachHang {
 }
 ```
 
-`khachHang` không chỉ là một chuỗi chứa tên khách hàng; nó là tham chiếu đến một đối tượng `KhachHang`. Điều này cho phép mô hình truy cập các thuộc tính của khách hàng và kiểm tra tính nhất quán của quan hệ.
+`khachHang` is not merely a string containing a customer's name; it is a reference to a `KhachHang` object. This allows the model to access customer attributes and validate relationship consistency.
 
 ### 8.3. Association
 
-Trong UML, association mô tả quan hệ cấu trúc giữa các lớp. Association có thể có tên, vai trò ở mỗi đầu, bội số và hướng điều hướng.
+In UML, an association describes a structural relationship between classes. An association can have a name, roles at each end, multiplicities, and navigability.
 
-Ví dụ, một `DonHang` có một `KhachHang`, còn một `KhachHang` có thể có nhiều `DonHang`:
+For example, a `DonHang` has one `KhachHang`, while a `KhachHang` can have many `DonHang` instances:
 
 ```mermaid
 classDiagram
@@ -389,33 +389,33 @@ classDiagram
     KhachHang "1" --> "0..*" DonHang : dat
 ```
 
-Sơ đồ cho biết mỗi đơn hàng gắn với một khách hàng, còn một khách hàng có thể có không hoặc nhiều đơn hàng. Nếu miền cho phép đơn hàng chưa gắn khách hàng trong một trạng thái đặc biệt, bội số cần phản ánh đúng quy tắc đó.
+The diagram shows that each order is associated with one customer, while a customer can have zero or more orders. If the domain allows an order without a customer attached in a special state, the multiplicity must accurately reflect that rule.
 
-### 8.4. Composition và containment
+### 8.4. Composition and Containment
 
-Composition biểu diễn quan hệ toàn thể-bộ phận có vòng đời phụ thuộc. Ví dụ `DonHang` chứa các `DongHang`; khi đơn hàng bị xóa khỏi mô hình, các dòng hàng thuộc nó thường cũng không còn tồn tại độc lập trong mô hình đó.
+Composition represents a whole-part relationship with dependent lifecycles. For example, `DonHang` contains `DongHang` items; when the order is deleted from the model, its line items typically cease to exist independently in that model.
 
-Trong AST, containment thường được dùng để biểu diễn cây cú pháp: một `IfStatement` chứa điều kiện, khối lệnh đúng và khối lệnh sai. Mỗi node con thuộc về một vị trí trong cây.
+In an AST, containment is commonly used to represent the syntax tree: an `IfStatement` contains a condition, a true branch block, and a false branch block. Each child node belongs to a single position in the tree.
 
-Không phải mọi quan hệ một-nhiều đều là composition. Một `KhachHang` có nhiều `DonHang`, nhưng đơn hàng có vòng đời nghiệp vụ riêng và không nên bị xem là phần dữ liệu bị xóa cùng khách hàng theo nghĩa composition.
+Not every one-to-many relationship is composition. A `KhachHang` has many `DonHang` instances, yet orders have their own business lifecycle and should not be treated as data deleted together with the customer in the sense of composition.
 
-### 8.5. Quan hệ một chiều và hai chiều
+### 8.5. Unidirectional and Bidirectional Relationships
 
-Một quan hệ một chiều chỉ cho phép truy cập từ một đầu, ví dụ `DonHang.khachHang`. Quan hệ hai chiều cho phép truy cập ngược từ `KhachHang.donHangs`.
+A unidirectional relationship allows navigation from only one end, such as `DonHang.khachHang`. A bidirectional relationship allows reverse navigation from `KhachHang.donHangs`.
 
-Quan hệ hai chiều tiện cho truy vấn nhưng cần giữ đồng bộ hai đầu. Nếu thay đổi một đầu mà không cập nhật đầu kia, mô hình có thể không nhất quán. Chỉ nên tạo quan hệ hai chiều khi các thao tác miền thực sự cần nó.
+Bidirectional relationships are convenient for querying, but both ends must be kept synchronized. Updating one end without updating the other can leave the model inconsistent. Bidirectional relationships should only be created when domain operations genuinely require them.
 
-## 9. Lớp trừu tượng, lớp cụ thể và kế thừa
+## 9. Abstract Classes, Concrete Classes, and Inheritance
 
-Một mô hình có thể có các lớp tổng quát và lớp chuyên biệt.
+A model may contain general classes and specialized classes.
 
-### 9.1. Lớp cụ thể
+### 9.1. Concrete Classes
 
-Lớp cụ thể có thể được dùng để tạo đối tượng. Ví dụ `DonHang`, `KhachHang` hoặc `KienHang`.
+Concrete classes can be used to instantiate objects. Examples include `DonHang`, `KhachHang`, or `KienHang`.
 
-### 9.2. Lớp trừu tượng
+### 9.2. Abstract Classes
 
-Lớp trừu tượng mô tả đặc điểm chung nhưng không được tạo đối tượng trực tiếp. Ví dụ:
+An abstract class describes shared characteristics but is not instantiated directly. For example:
 
 ```text
 abstract class DoiTuongCoDinhDanh {
@@ -431,41 +431,41 @@ class KhachHang extends DoiTuongCoDinhDanh {
 }
 ```
 
-`DoiTuongCoDinhDanh` gom thuộc tính `id` dùng chung. `DonHang` và `KhachHang` kế thừa thuộc tính đó nhưng bổ sung dữ liệu riêng.
+`DoiTuongCoDinhDanh` gathers the shared `id` attribute. `DonHang` and `KhachHang` inherit that attribute while adding their own data.
 
-### 9.3. Kế thừa
+### 9.3. Inheritance
 
-Kế thừa (inheritance) cho phép lớp con nhận các thuộc tính và quan hệ của lớp cha. Nó phù hợp khi lớp con thực sự là một dạng chuyên biệt của lớp cha và tuân theo hợp đồng chung.
+Inheritance allows a subclass to receive attributes and relationships from a parent class. It is appropriate when the subclass is genuinely a specialized form of the parent class and adheres to a shared contract.
 
-Ví dụ, `ChuyenKhoan` và `TienMat` có thể là hai dạng của `PhuongThucThanhToan` nếu chúng chia sẻ một tập thuộc tính và hành vi chung.
+For example, `ChuyenKhoan` and `TienMat` can be two forms of `PhuongThucThanhToan` if they share a common set of attributes and behaviors.
 
-Không nên dùng kế thừa chỉ để tránh lặp vài thuộc tính. Nếu hai khái niệm chỉ tình cờ có cùng trường dữ liệu nhưng có vòng đời hoặc ngữ nghĩa khác nhau, có thể dùng value object, composition hoặc interface.
+Do not use inheritance just to avoid repeating a few attributes. If two concepts only happen to share fields while having different lifecycles or semantics, use a value object, composition, or an interface instead.
 
-### 9.4. Kế thừa đơn và đa kế thừa
+### 9.4. Single and Multiple Inheritance
 
-Kế thừa đơn cho phép một lớp có một lớp cha trực tiếp. Đa kế thừa cho phép nhiều lớp cha. Đa kế thừa có thể gây xung đột nếu các lớp cha định nghĩa thuộc tính cùng tên hoặc quy tắc khác nhau.
+Single inheritance allows a class to have at most one direct parent class. Multiple inheritance allows multiple parent classes. Multiple inheritance can cause conflicts if parent classes define attributes with the same name or conflicting rules.
 
-Một metamodel có thể giới hạn kế thừa đơn để đơn giản hóa. Nếu cần chia sẻ khả năng mà không tạo quan hệ phân loại, interface hoặc trait có thể phù hợp hơn.
+A metamodel may restrict inheritance to single inheritance for simplicity. If capabilities need to be shared without creating a classification hierarchy, interfaces or traits may be more suitable.
 
-### 9.5. Kế thừa và đa hình
+### 9.5. Inheritance and Polymorphism
 
-Đa hình cho phép xử lý nhiều lớp con thông qua kiểu cha hoặc interface chung. Ví dụ, một danh sách `PhuongThucThanhToan` có thể chứa cả `TienMat` và `ChuyenKhoan`.
+Polymorphism allows multiple subclasses to be handled through a common parent type or interface. For example, a list of `PhuongThucThanhToan` can contain both `TienMat` and `ChuyenKhoan`.
 
-Trong DSL, đa hình có thể giúp định nghĩa một quy tắc chung cho nhiều loại phần tử. Tuy nhiên, cần xác định cách chọn thuộc tính hoặc thao tác phù hợp với lớp cụ thể khi chạy.
+In a DSL, polymorphism makes it possible to define a common rule for multiple element types. However, it is necessary to specify how attributes or operations matching the concrete class are selected at runtime.
 
-## 10. Lớp và thuộc tính trong AST
+## 10. Classes and Attributes in an AST
 
-Với DSL văn bản, parser thường tạo AST. AST là mô hình trừu tượng của chương trình, trong đó các lớp biểu diễn các loại node và thuộc tính chứa thông tin cần thiết.
+For textual DSLs, a parser typically produces an AST. The AST is the abstract model of the program, in which classes represent node kinds and attributes hold necessary information.
 
-### 10.1. Ví dụ AST cho biểu thức
+### 10.1. AST Example for an Expression
 
-Xét biểu thức:
+Consider the expression:
 
 ```text
 tong_tien >= 500000 VND
 ```
 
-AST có thể được mô hình hóa như sau:
+The AST can be modeled as follows:
 
 ```text
 abstract class Expression
@@ -486,7 +486,7 @@ class MoneyLiteral extends Expression {
 }
 ```
 
-Đối tượng AST tương ứng có thể là:
+The corresponding AST object could be:
 
 ```text
 BinaryExpression
@@ -495,27 +495,27 @@ BinaryExpression
   right = MoneyLiteral(amount = 500000, currency = VND)
 ```
 
-`BinaryExpression` có hai tham chiếu `left` và `right` đến các node biểu thức, cùng thuộc tính `operator`. `VariableReference` lưu tên biến. `MoneyLiteral` lưu số tiền và mã tiền tệ.
+`BinaryExpression` has two references `left` and `right` to expression nodes, along with an `operator` attribute. `VariableReference` stores the variable name. `MoneyLiteral` stores the monetary amount and currency code.
 
-### 10.2. Thuộc tính nguồn (source location)
+### 10.2. Source Location Attributes
 
-Node AST thường cần giữ vị trí nguồn như số dòng, cột hoặc khoảng ký tự trong tệp DSL. Thông tin này có thể được mô hình hóa bằng thuộc tính chung hoặc một đối tượng `SourceSpan`.
+AST nodes often need to retain source locations such as line numbers, columns, or character offsets in the DSL file. This information can be modeled via shared attributes or a `SourceSpan` object.
 
-Ví dụ, khi kiểu của `tong_tien` không phù hợp với phép so sánh, compiler có thể trỏ lỗi về đúng biểu thức người dùng đã viết.
+For example, when the type of `tong_tien` does not match the comparison, the compiler can point the error directly to the expression the user wrote.
 
-Thông tin vị trí nguồn thường phục vụ công cụ phát triển hơn là ngữ nghĩa miền. Có thể tách nó thành metadata để không làm lẫn dữ liệu nghiệp vụ với thông tin biên tập.
+Source location information serves development tooling rather than domain semantics. It can be separated as metadata so business data is not mixed with editing information.
 
-### 10.3. AST không nhất thiết giữ nguyên cú pháp cụ thể
+### 10.3. The AST Need Not Preserve Concrete Syntax Verbatim
 
-Hai cách viết khác nhau có thể tạo cùng một cấu trúc AST nếu chúng biểu đạt cùng ý nghĩa. Ví dụ DSL cho phép cả `a AND b` và `AND(a, b)` thì cả hai có thể tạo `LogicalExpression` giống nhau.
+Two different ways of writing can produce the same AST structure if they express the same meaning. For example, if a DSL allows both `a AND b` and `AND(a, b)`, both can produce the same `LogicalExpression`.
 
-Ngược lại, những chi tiết cần phục vụ formatter hoặc công cụ refactoring như dấu ngoặc, comment và khoảng trắng có thể cần được giữ trong concrete syntax tree (CST) hoặc token stream, không nhất thiết nằm trong AST thuần.
+Conversely, details needed by a formatter or refactoring tool—such as parentheses, comments, and whitespace—may need to be retained in a concrete syntax tree (CST) or token stream, and do not necessarily belong in a pure AST.
 
-## 11. Mô hình lớp và metamodel
+## 11. Class Models and Metamodels
 
-**Metamodel** là mô hình mô tả cấu trúc của một loại mô hình khác. Trong DSL, metamodel thường định nghĩa các lớp, thuộc tính, quan hệ và ràng buộc mà mô hình DSL hợp lệ phải tuân theo.
+A **metamodel** is a model describing the structure of another kind of model. In a DSL, the metamodel typically defines the classes, attributes, relationships, and constraints that valid DSL models must follow.
 
-Ví dụ, metamodel của DSL chính sách có thể định nghĩa:
+For example, the metamodel of a policy DSL might define:
 
 ```text
 class Policy {
@@ -534,52 +534,52 @@ class ThresholdRule extends Rule {
 }
 ```
 
-Một mô hình chính sách cụ thể là instance của metamodel này. Cần phân biệt:
+A concrete policy model is an instance of this metamodel. It is important to distinguish:
 
-- **Metamodel:** Định nghĩa `Policy`, `Rule`, `ThresholdRule` và các thuộc tính.
-- **Model:** Một chính sách cụ thể có tên và danh sách quy tắc.
-- **Runtime data:** Dữ liệu đơn hàng hoặc khách hàng mà chính sách được đánh giá trên đó.
+- **Metamodel:** Defines `Policy`, `Rule`, `ThresholdRule`, and their attributes.
+- **Model:** A concrete policy with a name and a list of rules.
+- **Runtime data:** Order or customer data on which the policy is evaluated.
 
-### 11.1. Meta-level và model-level
+### 11.1. Meta-Level and Model-Level
 
-Có thể hình dung các tầng:
+The layers can be pictured as:
 
 ```text
 Metamodel
-  định nghĩa các lớp và quan hệ
+  defines classes and relationships
        |
        v
 Model
-  tạo các đối tượng theo metamodel
+  creates objects conforming to the metamodel
        |
        v
 Runtime data / Execution
-  cung cấp dữ liệu và thực thi mô hình
+  supplies data and executes the model
 ```
 
-Một lớp `Policy` thuộc metamodel; một đối tượng `giao_hang_tieu_chuan` thuộc model; một đơn hàng `DH102` là dữ liệu được đưa vào khi đánh giá chính sách. Trong một số kiến trúc, dữ liệu runtime cũng là model theo metamodel riêng, nhưng cần nêu rõ tầng đang nói đến.
+A `Policy` class belongs to the metamodel; an object `giao_hang_tieu_chuan` belongs to the model; an order `DH102` is data passed in when evaluating the policy. In some architectures, runtime data is also a model conforming to its own metamodel, so it is important to state clearly which layer is being discussed.
 
-### 11.2. Metamodel không phải database schema
+### 11.2. A Metamodel Is Not a Database Schema
 
-Metamodel mô tả khái niệm và cấu trúc mô hình. Database schema mô tả cách dữ liệu được lưu trữ. Chúng có thể được ánh xạ nhưng không nhất thiết giống nhau.
+A metamodel describes concepts and model structure. A database schema describes how data is stored. They can be mapped to each other, but they do not have to be identical.
 
-Ví dụ một lớp `DonHang` có thể được lưu trong nhiều bảng; một thuộc tính phức hợp `DiaChi` có thể được lưu trong cùng bảng hoặc bảng riêng. Thiết kế metamodel nên bắt đầu từ ngữ nghĩa miền và nhu cầu ngôn ngữ, sau đó mới quyết định ánh xạ lưu trữ.
+For example, a `DonHang` class might be stored across multiple tables; a composite attribute `DiaChi` might be stored in the same table or in a separate table. Metamodel design should start from domain semantics and language needs, and storage mapping should be decided afterward.
 
-## 12. Ràng buộc trên lớp và thuộc tính
+## 12. Constraints on Classes and Attributes
 
-Khai báo lớp và thuộc tính mới chỉ xác định cấu trúc. Một mô hình hợp lệ còn cần tuân thủ các ràng buộc.
+Declaring classes and attributes only defines the structure. A valid model must also comply with constraints.
 
-### 12.1. Ràng buộc kiểu
+### 12.1. Type Constraints
 
-Giá trị gán cho thuộc tính phải tương thích với kiểu đã khai báo. Ví dụ `tongTien: Money` không nhận chuỗi tùy ý nếu không có quy tắc chuyển đổi.
+Values assigned to an attribute must be compatible with the declared type. For example, `tongTien: Money` should not accept an arbitrary string without conversion rules.
 
-### 12.2. Ràng buộc bắt buộc và bội số
+### 12.2. Requiredness and Multiplicity Constraints
 
-Nếu `maDon` có bội số `1`, mọi đối tượng `DonHang` hợp lệ phải có đúng một mã. Nếu `dongHang` có bội số `1..*`, đơn hàng phải có ít nhất một dòng hàng.
+If `maDon` has multiplicity `1`, every valid `DonHang` object must have exactly one code. If `dongHang` has multiplicity `1..*`, an order must have at least one line item.
 
-### 12.3. Ràng buộc miền giá trị
+### 12.3. Value-Domain Constraints
 
-Một thuộc tính có thể có giới hạn:
+An attribute can have value bounds:
 
 ```text
 class KienHang {
@@ -588,17 +588,17 @@ class KienHang {
 }
 ```
 
-Ví dụ này minh họa rằng khối lượng phải dương. Cú pháp `where` không phải cú pháp chuẩn bắt buộc; cách biểu diễn phụ thuộc ngôn ngữ mô hình hóa.
+This example illustrates that weight must be positive. The `where` syntax is not a mandatory standard; the exact representation depends on the modeling language.
 
-### 12.4. Ràng buộc duy nhất
+### 12.4. Uniqueness Constraints
 
-Một thuộc tính có thể cần duy nhất trong phạm vi lớp hoặc một tập đối tượng. Ví dụ `maDon` không được trùng giữa các đơn hàng trong cùng hệ thống.
+An attribute may need to be unique within a class or a set of objects. For example, `maDon` must not be duplicated across orders in the same system.
 
-Ràng buộc duy nhất có thể cần kiểm tra trên toàn mô hình hoặc trong kho dữ liệu, không chỉ trên một đối tượng riêng lẻ.
+Uniqueness constraints may need to be checked across the entire model or data store, not just on a single object in isolation.
 
-### 12.5. Ràng buộc liên thuộc tính
+### 12.5. Cross-Attribute Constraints
 
-Một quy tắc có thể liên quan nhiều thuộc tính:
+A rule may involve multiple attributes:
 
 ```text
 class KhoangThoiGian {
@@ -609,48 +609,48 @@ class KhoangThoiGian {
 }
 ```
 
-Ràng buộc `ketThuc > batDau` chỉ hợp lệ khi hai thuộc tính đều có giá trị và cùng hệ quy chiếu thời gian.
+The constraint `ketThuc > batDau` is only valid when both attributes have values and share the same time reference.
 
-### 12.6. Ràng buộc phụ thuộc trạng thái
+### 12.6. State-Dependent Constraints
 
-Một thuộc tính có thể bắt buộc ở trạng thái này nhưng tùy chọn ở trạng thái khác. Ví dụ `maVanDon` chỉ bắt buộc khi đơn hàng ở trạng thái `DANG_GIAO` hoặc `DA_GIAO`.
+An attribute may be required in one state yet optional in another. For example, `maVanDon` is only required when the order is in status `DANG_GIAO` or `DA_GIAO`.
 
-Những quy tắc này thường thuộc validation hoặc ngữ nghĩa miền, không phải chỉ là multiplicity tĩnh của thuộc tính.
+Such rules typically belong to validation or domain semantics rather than static attribute multiplicity alone.
 
-## 13. Thuộc tính tĩnh, thuộc tính đối tượng và metadata
+## 13. Static Attributes, Object Attributes, and Metadata
 
-Một số mô hình cần phân biệt dữ liệu thuộc về từng đối tượng với dữ liệu dùng chung cho toàn lớp.
+Some models need to distinguish data belonging to individual objects from data shared across an entire class.
 
-### 13.1. Thuộc tính đối tượng
+### 13.1. Object Attributes
 
-Mỗi đối tượng có giá trị riêng. Ví dụ `maDon` hoặc `tongTien` của từng đơn hàng.
+Each object has its own value. For example, `maDon` or `tongTien` of each individual order.
 
-### 13.2. Thuộc tính lớp hoặc thuộc tính tĩnh
+### 13.2. Class or Static Attributes
 
-Thuộc tính tĩnh thuộc về lớp và được chia sẻ giữa các đối tượng, ví dụ một hằng số hoặc cấu hình chung. Trong mô hình miền, loại dữ liệu này cần được dùng thận trọng vì cấu hình toàn cục có thể phụ thuộc tenant hoặc môi trường.
+Static attributes belong to the class and are shared among objects, such as a constant or shared configuration. In domain models, this kind of data must be used carefully because global configuration can depend on tenant or environment.
 
 ### 13.3. Metadata
 
-Metadata mô tả chính lớp, thuộc tính hoặc mô hình thay vì dữ liệu nghiệp vụ. Ví dụ:
+Metadata describes the class, attribute, or model itself rather than business data. For example:
 
-- Nhãn hiển thị trong editor.
-- Mô tả trợ giúp.
-- Thứ tự hiển thị thuộc tính.
-- Nhóm trong giao diện.
-- Đơn vị hiển thị.
-- Quy tắc ẩn hoặc chỉ đọc trong một chế độ biên tập.
+- Display labels in an editor.
+- Help descriptions.
+- Attribute display order.
+- UI grouping.
+- Display units.
+- Hidden or read-only rules in an editing mode.
 
-Metadata có thể được gắn bằng annotation, tag hoặc mô hình riêng. Nên tách metadata giao diện khỏi ngữ nghĩa cốt lõi để thay đổi giao diện không làm thay đổi ý nghĩa chương trình DSL.
+Metadata can be attached using annotations, tags, or a separate model. UI metadata should be separated from core semantics so interface changes do not alter the meaning of DSL programs.
 
-## 14. Lớp và thuộc tính trong UML và Ecore
+## 14. Classes and Attributes in UML and Ecore
 
-UML và Ecore là hai cách mô hình hóa thường gặp trong hệ sinh thái kỹ nghệ mô hình.
+UML and Ecore are two common modeling approaches in the model engineering ecosystem.
 
-### 14.1. Biểu đồ lớp UML
+### 14.1. UML Class Diagrams
 
-UML class diagram biểu diễn lớp, thuộc tính, phương thức và quan hệ. Một lớp thường được vẽ thành hình chữ nhật có ngăn tên, thuộc tính và thao tác.
+A UML class diagram represents classes, attributes, methods, and relationships. A class is typically drawn as a rectangle with compartments for name, attributes, and operations.
 
-Ví dụ:
+Example:
 
 ```text
 +------------------------------+
@@ -664,36 +664,36 @@ Ví dụ:
 +------------------------------+
 ```
 
-Ký hiệu `-` thường biểu thị private và `+` biểu thị public trong UML. DSL không nhất thiết phải sử dụng mức truy cập theo mô hình hướng đối tượng; chỉ nên đưa visibility vào metamodel nếu nó có ý nghĩa đối với người dùng hoặc công cụ.
+In UML, `-` usually denotes private and `+` denotes public. A DSL does not necessarily have to use object-oriented visibility levels; visibility should only be included in the metamodel if it has meaning for users or tools.
 
 ### 14.2. Ecore
 
-Ecore là metamodel cốt lõi của Eclipse Modeling Framework (EMF). Trong Ecore:
+Ecore is the core metamodel of the Eclipse Modeling Framework (EMF). In Ecore:
 
-- `EClass` mô tả một lớp mô hình.
-- `EAttribute` mô tả thuộc tính dữ liệu có kiểu.
-- `EReference` mô tả tham chiếu giữa các đối tượng.
-- `EDataType` mô tả kiểu dữ liệu.
-- `EEnum` mô tả kiểu liệt kê.
-- `EPackage` gom các thành phần mô hình trong một namespace và không gian tên.
+- `EClass` describes a model class.
+- `EAttribute` describes a typed data attribute.
+- `EReference` describes a reference between objects.
+- `EDataType` describes a data type.
+- `EEnum` describes an enumeration type.
+- `EPackage` groups model elements under a namespace.
 
-Ví dụ khái niệm: `DonHang` là `EClass`; `maDon: EString` và `tongTien: EDecimal` là `EAttribute`; `khachHang: KhachHang` là `EReference` đến lớp khác.
+Conceptual example: `DonHang` is an `EClass`; `maDon: EString` and `tongTien: EDecimal` are `EAttribute`s; `khachHang: KhachHang` is an `EReference` to another class.
 
-Ecore còn hỗ trợ multiplicity, containment, tính duy nhất, thứ tự và metadata. Những khả năng này hữu ích khi xây dựng editor mô hình, validator hoặc sinh mã từ metamodel.
+Ecore also supports multiplicity, containment, uniqueness, ordering, and metadata. These capabilities are useful when building model editors, validators, or code generators from a metamodel.
 
-### 14.3. Khi nào dùng UML hoặc Ecore?
+### 14.3. When to Use UML or Ecore?
 
-UML phù hợp để trao đổi thiết kế và mô tả cấu trúc ở mức khái niệm. Ecore cung cấp mô hình máy có thể dùng trực tiếp trong EMF để sinh lớp Java, parser hoặc editor theo công cụ tương ứng.
+UML is well suited for design discussions and describing structure at a conceptual level. Ecore provides a machine-readable model that can be used directly in EMF to generate Java classes, parsers, or editors with matching tools.
 
-Không bắt buộc DSL phải dùng UML hoặc Ecore. Có thể định nghĩa metamodel bằng schema, lớp Java, kiểu dữ liệu trong ngôn ngữ chủ hoặc một định dạng riêng. Điều quan trọng là mô hình có hợp đồng rõ và có thể kiểm tra.
+A DSL does not have to use UML or Ecore. A metamodel can be defined using schemas, Java classes, data types in a host language, or a custom format. What matters is that the model has a clear contract and can be validated.
 
-## 15. Ánh xạ lớp và thuộc tính từ DSL văn bản
+## 15. Mapping Classes and Attributes from a Textual DSL
 
-DSL văn bản thường có một bước ánh xạ từ cú pháp cụ thể sang mô hình trừu tượng.
+Textual DSLs usually include a mapping step from concrete syntax to the abstract model.
 
-### 15.1. Ví dụ khai báo
+### 15.1. Declaration Example
 
-Giả sử người dùng viết:
+Suppose a user writes:
 
 ```text
 don_hang DH102 {
@@ -703,149 +703,149 @@ don_hang DH102 {
 }
 ```
 
-Parser có thể tạo AST với một node khai báo, tên định danh và các phép gán thuộc tính. Bước ngữ nghĩa tìm lớp `DonHang`, xác minh các thuộc tính được phép và chuyển giá trị về kiểu tương ứng.
+The parser may produce an AST with a declaration node, an identifier name, and attribute assignments. The semantic step locates the `DonHang` class, verifies allowed attributes, and converts values to their corresponding types.
 
-### 15.2. Ánh xạ tên
+### 15.2. Name Mapping
 
-Tên trong DSL có thể khác tên trong metamodel:
+Names in the DSL may differ from names in the metamodel:
 
-| Tên trong DSL | Thuộc tính mô hình | Kiểu |
+| Name in DSL | Model attribute | Type |
 |---|---|---|
 | `ngay_tao` | `DonHang.createdAt` | `Date` |
 | `tong_tien` | `DonHang.totalAmount` | `Money` |
 | `trang_thai` | `DonHang.status` | `TrangThaiDonHang` |
 
-Ánh xạ cần được định nghĩa tường minh để parser, validator, serializer và editor cùng hiểu một cách.
+The mapping must be explicitly defined so the parser, validator, serializer, and editor share a single interpretation.
 
-### 15.3. Kiểm tra thuộc tính chưa biết
+### 15.3. Checking Unknown Attributes
 
-Nếu người dùng viết `tong_tienn` do gõ sai, validator nên báo thuộc tính không tồn tại và có thể gợi ý `tong_tien`. Không nên tự tạo thuộc tính mới một cách ngầm định trừ khi DSL được thiết kế theo kiểu mở.
+If a user writes `tong_tienn` by mistake, the validator should report a nonexistent attribute and optionally suggest `tong_tien`. Unknown attributes should not be created implicitly unless the DSL is explicitly designed to be open-ended.
 
-### 15.4. Giá trị và chuyển đổi kiểu
+### 15.4. Values and Type Conversion
 
-Parser có thể nhận `650000 VND` thành literal tiền tệ. Validator kiểm tra kiểu thuộc tính `Money`, mã tiền tệ được hỗ trợ và quy tắc độ chính xác. Việc chuyển đổi cần giữ đơn vị thay vì chỉ lưu số `650000`.
+The parser may recognize `650000 VND` as a currency literal. The validator checks the `Money` attribute type, supported currency codes, and precision rules. Conversion must preserve the unit rather than storing only the number `650000`.
 
-## 16. Lớp và thuộc tính trong DSL nhúng và DSL độc lập
+## 16. Classes and Attributes in Embedded and Standalone DSLs
 
-Lớp và thuộc tính có thể được định nghĩa hoặc hiện thực khác nhau tùy cách triển khai DSL.
+Classes and attributes can be defined or implemented differently depending on how the DSL is realized.
 
-### 16.1. DSL độc lập
+### 16.1. Standalone DSLs
 
-DSL độc lập có metamodel riêng. Parser đọc văn bản và tạo đối tượng AST hoặc model theo các lớp đã định nghĩa. Nhóm phát triển kiểm soát tên, kiểu, bội số và quan hệ.
+A standalone DSL has its own metamodel. A parser reads text and creates AST or model objects according to defined classes. The development team controls names, types, multiplicities, and relationships.
 
-### 16.2. DSL nhúng
+### 16.2. Embedded DSLs
 
-DSL nhúng sử dụng lớp và thuộc tính của ngôn ngữ chủ hoặc thư viện. Ví dụ một DSL Java có thể dùng object model gồm `Policy`, `Rule`, `Condition` và `AttributeReference`, được tạo qua API fluent.
+An embedded DSL uses the classes and properties of a host language or library. For example, a Java DSL might use an object model consisting of `Policy`, `Rule`, `Condition`, and `AttributeReference`, constructed via a fluent API.
 
-Ngôn ngữ chủ cung cấp hệ thống lớp và kiểu, nhưng nhóm vẫn cần định nghĩa ngữ nghĩa miền và cách các đối tượng đó biểu diễn chương trình DSL.
+The host language supplies the class and type system, yet the team must still define domain semantics and how those objects represent a DSL program.
 
-### 16.3. Lớp trong mã nguồn không tự động là metamodel
+### 16.3. Source-Code Classes Are Not Automatically a Metamodel
 
-Một lớp Java chỉ trở thành thành phần của metamodel khi nó được dùng và công bố như một phần của hợp đồng mô hình. Các lớp tiện ích, DTO vận chuyển dữ liệu hoặc lớp dịch vụ không nhất thiết là khái niệm trong mô hình trừu tượng.
+A Java class becomes part of the metamodel only when it is used and published as part of the model contract. Utility classes, data-transfer DTOs, or service classes are not necessarily concepts in the abstract model.
 
-Tách metamodel khỏi lớp triển khai giúp tránh để thay đổi framework hoặc cách lưu trữ làm thay đổi cấu trúc ngôn ngữ.
+Separating the metamodel from implementation classes prevents framework or storage changes from altering language structure.
 
-## 17. Quy trình thiết kế lớp và thuộc tính
+## 17. Process for Designing Classes and Attributes
 
-Có thể xây dựng lớp và thuộc tính theo quy trình sau:
+Classes and attributes can be designed using the following process:
 
-1. **Xác định khái niệm:** Tìm các đối tượng và cấu trúc mà người dùng cần biểu diễn trong miền.
-2. **Xác định trách nhiệm lớp:** Mỗi lớp cần có định nghĩa, ranh giới và vai trò rõ.
-3. **Liệt kê thuộc tính:** Ghi nhận đặc điểm dữ liệu mà người dùng cần đọc, khai báo hoặc kiểm tra.
-4. **Chọn kiểu dữ liệu:** Dùng kiểu nguyên thủy, enum, datatype hoặc kiểu miền chuyên biệt.
-5. **Định nghĩa multiplicity:** Xác định bắt buộc, tùy chọn và số lượng giá trị.
-6. **Xác định mặc định:** Chỉ đặt giá trị mặc định khi có căn cứ miền.
-7. **Mô hình hóa quan hệ:** Phân biệt thuộc tính dữ liệu, tham chiếu và composition.
-8. **Xem xét kế thừa:** Chỉ tạo lớp cha khi có khái niệm chung thực sự.
-9. **Định nghĩa ràng buộc:** Bổ sung giới hạn giá trị, tính duy nhất và invariant.
-10. **Ánh xạ cú pháp DSL:** Quy định cách lớp và thuộc tính xuất hiện trong chương trình.
-11. **Kiểm tra bằng ví dụ:** Dùng mô hình mẫu và trường hợp biên để xác nhận cấu trúc.
-12. **Tài liệu hóa:** Ghi định nghĩa, kiểu, multiplicity, quan hệ và phiên bản.
+1. **Identify concepts:** find the objects and structures users need to represent in the domain.
+2. **Define class responsibilities:** each class needs a clear definition, boundary, and role.
+3. **List attributes:** record the data characteristics users need to read, declare, or validate.
+4. **Choose data types:** use primitive types, enums, datatypes, or domain-specific types.
+5. **Define multiplicity:** specify requiredness, optionality, and value counts.
+6. **Define defaults:** set default values only when justified by the domain.
+7. **Model relationships:** distinguish data attributes, references, and composition.
+8. **Review inheritance:** create parent classes only when genuine shared concepts exist.
+9. **Define constraints:** add value bounds, uniqueness, and invariants.
+10. **Map DSL syntax:** specify how classes and attributes appear in programs.
+11. **Validate with examples:** use sample models and edge cases to verify the structure.
+12. **Document:** record definitions, types, multiplicities, relationships, and versions.
 
-Quy trình này có thể lặp lại khi phát hiện một khái niệm bị gộp quá rộng hoặc một thuộc tính thực chất là một lớp độc lập.
+This process can be iterated when a concept turns out to be too broadly combined or an attribute is actually an independent class.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-### 18.1. Tạo lớp cho mọi danh từ
+### 18.1. Creating a Class for Every Noun
 
-Không phải mọi danh từ đều là thực thể hoặc lớp. Một số từ chỉ trạng thái, giá trị, vai trò hoặc thuộc tính. Cần xác định vòng đời, danh tính và quan hệ trước khi tạo lớp.
+Not every noun is an entity or a class. Some words only indicate states, values, roles, or attributes. Check lifecycle, identity, and relationships before creating a class.
 
-### 18.2. Gom nhiều khái niệm vào một lớp quá lớn
+### 18.2. Packing Too Many Concepts into One Oversized Class
 
-Một lớp `ThongTin` chứa hàng chục thuộc tính từ nhiều lĩnh vực làm mô hình khó hiểu và khó kiểm tra. Nên tách theo trách nhiệm và khái niệm miền.
+A `ThongTin` class containing dozens of attributes from multiple areas makes the model hard to understand and validate. Split classes by responsibility and domain concept.
 
-### 18.3. Dùng kiểu chuỗi cho mọi thuộc tính
+### 18.3. Using String for Every Attribute
 
-Lưu tiền, ngày, trạng thái và định danh dưới dạng chuỗi làm mất khả năng kiểm tra kiểu và phép toán. Dùng kiểu chuyên biệt khi ý nghĩa miền yêu cầu.
+Storing money, dates, statuses, and identifiers as strings loses type checking and domain operations. Use specialized types when domain meaning requires them.
 
-### 18.4. Nhầm thuộc tính với quan hệ
+### 18.4. Confusing Attributes with Relationships
 
-Lưu tên khách hàng vào `DonHang.tenKhachHang` có thể không đủ nếu cần truy cập hồ sơ khách hàng hoặc bảo đảm tham chiếu. Khi đó, `khachHang` nên là tham chiếu đến lớp `KhachHang`.
+Storing a customer's name in `DonHang.tenKhachHang` may be insufficient if you need to access the customer record or enforce referential integrity. In that case, `khachHang` should be a reference to the `KhachHang` class.
 
-### 18.5. Bội số không phản ánh quy tắc
+### 18.5. Multiplicities That Do Not Reflect Rules
 
-Đặt mọi thuộc tính là tùy chọn khiến mô hình chấp nhận đối tượng thiếu dữ liệu bắt buộc. Đặt mọi thuộc tính là bắt buộc lại làm khó các trạng thái chưa hoàn tất. Cần xét vòng đời và điều kiện nghiệp vụ.
+Making every attribute optional causes the model to accept objects missing required data. Making every attribute required makes incomplete states awkward. Consider lifecycle stages and business conditions.
 
-### 18.6. Dùng kế thừa chỉ để tái sử dụng trường
+### 18.6. Using Inheritance Just to Reuse Fields
 
-Hai lớp có cùng thuộc tính chưa chắc có quan hệ “là một dạng của”. Kế thừa sai làm mô hình cứng nhắc và tạo quan hệ khái niệm giả.
+Two classes having the same attributes do not necessarily have an "is-a" relationship. Misused inheritance makes the model rigid and creates false conceptual relationships.
 
-### 18.7. Đưa chi tiết lưu trữ vào mô hình trừu tượng
+### 18.7. Putting Storage Details into the Abstract Model
 
-Tên cột, kiểu database hoặc cấu trúc bảng không nhất thiết là khái niệm miền. Metamodel nên biểu diễn ý nghĩa trước, ánh xạ lưu trữ sau.
+Column names, database types, or table layouts are not necessarily domain concepts. The metamodel should express meaning first and storage mapping afterward.
 
-### 18.8. Không quản lý metadata và phiên bản
+### 18.8. Failing to Manage Metadata and Versions
 
-Đổi tên thuộc tính hoặc thay kiểu có thể làm chương trình DSL cũ không còn hợp lệ. Cần quản lý thay đổi, bí danh và di trú mô hình.
+Renaming attributes or changing types can break existing DSL programs. Changes, aliases, and model migrations must be managed.
 
-## 19. Kiểm thử mô hình lớp và thuộc tính
+## 19. Testing Class and Attribute Models
 
-Kiểm thử giúp xác nhận metamodel có thể biểu diễn các tình huống mà DSL cần hỗ trợ và từ chối cấu trúc không hợp lệ.
+Testing confirms that the metamodel can represent the scenarios the DSL must support and reject invalid structures.
 
-### 19.1. Kiểm thử cấu trúc
+### 19.1. Structural Tests
 
-Kiểm tra lớp có đủ thuộc tính, quan hệ và kiểu dữ liệu cần thiết. Kiểm tra tên lớp và tên thuộc tính được định nghĩa duy nhất trong namespace.
+Verify that classes have all required attributes, relationships, and data types. Verify that class names and attribute names are uniquely defined within their namespaces.
 
-### 19.2. Kiểm thử kiểu và multiplicity
+### 19.2. Type and Multiplicity Tests
 
-Tạo đối tượng với giá trị đúng kiểu, sai kiểu, thiếu thuộc tính bắt buộc, thừa phần tử hoặc thiếu phần tử trong quan hệ nhiều giá trị.
+Create objects with valid types, invalid types, missing required attributes, too many elements, or too few elements in multi-valued relationships.
 
-### 19.3. Kiểm thử ràng buộc
+### 19.3. Constraint Tests
 
-Thử giá trị ở biên và ngoài miền hợp lệ. Ví dụ khối lượng bằng 0, âm hoặc vượt giới hạn; thời điểm kết thúc bằng hoặc trước thời điểm bắt đầu.
+Test boundary and out-of-range values. For example, weight equal to 0, negative, or above the limit; end time equal to or before start time.
 
-### 19.4. Kiểm thử quan hệ
+### 19.4. Relationship Tests
 
-Kiểm tra tham chiếu đến đối tượng tồn tại, tham chiếu sai kiểu, quan hệ containment và các ràng buộc vòng đời.
+Test references to existing objects, wrong-type references, containment relationships, and lifecycle constraints.
 
-### 19.5. Kiểm thử ánh xạ DSL
+### 19.5. DSL Mapping Tests
 
-Với mỗi ví dụ DSL, xác minh parser và validator tạo đúng lớp, thuộc tính, giá trị và quan hệ. Cần kiểm tra cả thông báo lỗi khi người dùng dùng tên thuộc tính không tồn tại.
+For each DSL example, verify that the parser and validator produce the right classes, attributes, values, and relationships. Also test error messages when a user writes a nonexistent attribute name.
 
-### 19.6. Kiểm thử tương thích
+### 19.6. Compatibility Tests
 
-Khi đổi tên, xóa hoặc đổi kiểu thuộc tính, chạy lại các chương trình DSL cũ và kiểm tra công cụ di trú. Nếu thay đổi ảnh hưởng đến cách hiểu chương trình, cần phiên bản hóa metamodel hoặc ngôn ngữ.
+When renaming, removing, or changing the type of an attribute, re-run legacy DSL programs and verify migration tools. If a change affects how programs are interpreted, version the metamodel or language.
 
-## 20. Thuật ngữ cần nhớ
+## 20. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Class (lớp) | Mô tả một loại phần tử với cấu trúc và đặc điểm chung |
-| Object (đối tượng) | Phần tử cụ thể thuộc một lớp |
-| Attribute (thuộc tính) | Đặc điểm có tên được khai báo trong lớp |
-| Attribute Value | Giá trị cụ thể của thuộc tính trên một đối tượng |
-| Data Type | Kiểu xác định loại giá trị mà thuộc tính chấp nhận |
-| Enumeration / Enum | Kiểu có tập giá trị hữu hạn được đặt tên |
-| Multiplicity | Giới hạn số lượng giá trị hoặc phần tử |
-| Default Value | Giá trị được dùng khi không cung cấp giá trị tường minh theo quy tắc |
-| Derived Attribute | Thuộc tính được tính từ dữ liệu khác |
-| Association | Quan hệ cấu trúc giữa các lớp |
-| Composition / Containment | Quan hệ toàn thể-bộ phận với quyền sở hữu hoặc vòng đời phụ thuộc |
-| Inheritance | Cơ chế lớp con nhận cấu trúc từ lớp cha |
-| Abstract Class | Lớp dùng làm nền tảng chung, không tạo instance trực tiếp |
-| AST | Cây biểu diễn cấu trúc trừu tượng của chương trình DSL |
-| Metamodel | Mô hình định nghĩa cấu trúc và quy tắc của các model |
-| Invariant | Điều kiện phải luôn đúng đối với mô hình hợp lệ |
-| EClass / EAttribute / EReference | Các khái niệm lớp, thuộc tính dữ liệu và tham chiếu trong Ecore |
+| Class | Description of an element kind with shared structure and characteristics |
+| Object | Concrete element belonging to a class |
+| Attribute | Named characteristic declared within a class |
+| Attribute Value | Concrete value of an attribute on an object |
+| Data Type | Type specifying the kind of values an attribute accepts |
+| Enumeration / Enum | Type with a finite set of named values |
+| Multiplicity | Bounds on the number of values or elements |
+| Default Value | Value used when no explicit value is provided according to rules |
+| Derived Attribute | Attribute computed from other data |
+| Association | Structural relationship between classes |
+| Composition / Containment | Whole-part relationship with ownership or dependent lifecycle |
+| Inheritance | Mechanism by which a subclass receives structure from a parent class |
+| Abstract Class | Class used as a shared foundation, not instantiated directly |
+| AST | Tree representing the abstract structure of a DSL program |
+| Metamodel | Model defining the structure and rules of models |
+| Invariant | Condition that must always hold for a valid model |
+| EClass / EAttribute / EReference | Concepts for class, data attribute, and reference in Ecore |
 
-Lớp và thuộc tính tạo nên bộ khung của mô hình trừu tượng. Lớp xác định những loại khái niệm mà DSL có thể biểu diễn; thuộc tính mô tả dữ liệu của từng loại; kiểu, multiplicity, quan hệ và ràng buộc xác định cấu trúc nào hợp lệ. Khi mô hình hóa đúng các khái niệm miền và tách rõ lớp miền với node AST, nhóm phát triển có thể xây dựng parser, validator, editor và runtime dựa trên một mô hình nhất quán.
+Classes and attributes form the backbone of an abstract model. Classes define the kinds of concepts a DSL can represent; attributes describe the data of each kind; types, multiplicities, relationships, and constraints determine which structures are valid. When domain concepts are modeled accurately and domain classes are kept distinct from AST nodes, development teams can build parsers, validators, editors, and runtimes on top of a consistent model.

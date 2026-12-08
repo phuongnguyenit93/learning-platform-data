@@ -1,14 +1,14 @@
-# Đọc, ghi một phần và thiết kế bộ phân định thông điệp
+# Partial Reads and Writes and Designing Message Framing
 
-Khi hai chương trình giao tiếp qua TCP, một lần gọi `send()` không nhất thiết gửi hết dữ liệu và một lần gọi `recv()` cũng không nhất thiết nhận đủ dữ liệu mà ứng dụng mong muốn. TCP cung cấp một **luồng byte có thứ tự**, không cung cấp ranh giới thông điệp của ứng dụng. Vì vậy, chương trình phải xử lý việc đọc/ghi một phần và tự xác định điểm bắt đầu, kết thúc của từng thông điệp.
+When two programs communicate over TCP, a single `send()` call does not necessarily transmit all of the data, and a single `recv()` call does not necessarily receive all the data the application wants. TCP provides an **ordered byte stream**; it does not provide application-level message boundaries. Therefore, programs must handle partial reads/writes and determine the start and end of each message themselves.
 
-Nếu bỏ qua hai vấn đề này, ứng dụng có thể xử lý thiếu dữ liệu, ghép nhầm hai thông điệp hoặc chờ vô hạn dù dữ liệu đã tới một phần. Bài học này trình bày nguyên nhân, cách viết vòng lặp đọc/ghi, các chiến lược phân định thông điệp (message framing) và cách xây dựng bộ phân tích dữ liệu an toàn.
+Ignoring these two issues can cause an application to process incomplete data, accidentally merge two messages, or wait indefinitely even though part of the data has already arrived. This lesson explains the causes, how to write read/write loops, message framing strategies, and how to build a safe parser.
 
-## 1. TCP truyền luồng byte, không truyền từng thông điệp
+## 1. TCP Transmits a Byte Stream, Not Individual Messages
 
-TCP là giao thức hướng kết nối. Sau khi kết nối được thiết lập, hai đầu trao đổi một luồng byte theo thứ tự. TCP bảo đảm dữ liệu được giao tới ứng dụng nhận theo thứ tự byte đã gửi khi kết nối hoạt động bình thường; TCP không giữ lại ranh giới giữa các lần gửi của ứng dụng.
+TCP is a connection-oriented protocol. Once a connection is established, both endpoints exchange an ordered byte stream. TCP guarantees that data is delivered to the receiving application in the byte order sent while the connection is operating normally; TCP does not preserve boundaries between application send calls.
 
-Giả sử ứng dụng gửi ba thông điệp:
+Suppose an application sends three messages:
 
 ```text
 send("HELLO")
@@ -16,30 +16,30 @@ send("WORLD")
 send("BYE")
 ```
 
-Ứng dụng nhận có thể quan sát dữ liệu theo bất kỳ cách phân đoạn nào sau đây, miễn là thứ tự byte được giữ nguyên:
+The receiving application may observe the data in any of the following segmentations, as long as byte order is preserved:
 
 ```text
-Lần recv 1: "HEL"
-Lần recv 2: "LOWOR"
-Lần recv 3: "LDBYE"
+recv call 1: "HEL"
+recv call 2: "LOWOR"
+recv call 3: "LDBYE"
 ```
 
-Hoặc:
+Or:
 
 ```text
-Lần recv 1: "HELLOWORLDBYE"
+recv call 1: "HELLOWORLDBYE"
 ```
 
-Hai trường hợp đều hợp lệ. Một lần `send()` có thể được nhận qua nhiều lần `recv()`, và dữ liệu từ nhiều lần `send()` có thể xuất hiện trong cùng một lần `recv()`.
+Both cases are valid. One `send()` may be received across multiple `recv()` calls, and data from multiple `send()` calls may appear in a single `recv()`.
 
 ```mermaid
 flowchart LR
-    subgraph Sender[Ứng dụng gửi]
+    subgraph Sender[Sending application]
         A[send HELLO]
         B[send WORLD]
         C[send BYE]
     end
-    A --> S[Luồng byte TCP<br/>HELLOWORLDBYE]
+    A --> S[TCP byte stream<br/>HELLOWORLDBYE]
     B --> S
     C --> S
     S --> R1[recv: HEL]
@@ -47,59 +47,59 @@ flowchart LR
     S --> R3[recv: LDBYE]
 ```
 
-TCP chia dữ liệu thành các segment để truyền trên mạng, nhưng ranh giới segment cũng không phải ranh giới thông điệp ứng dụng. Ứng dụng không nên dựa vào kích thước gói tin, kích thước buffer hoặc số lần gọi `send()` để suy ra một thông điệp đã hoàn chỉnh.
+TCP divides data into segments for transmission over the network, but segment boundaries are also not application message boundaries. Applications should not rely on packet sizes, buffer sizes, or the number of `send()` calls to infer that a message is complete.
 
-## 2. Vì sao thao tác đọc có thể chỉ nhận được một phần?
+## 2. Why Can a Read Return Only Partial Data?
 
-Lời gọi `recv(socket, buffer, length, flags)` yêu cầu nhận tối đa `length` byte. Lời gọi có thể trả về ngay khi có một lượng dữ liệu dương sẵn sàng, dù lượng đó nhỏ hơn `length`.
+The call `recv(socket, buffer, length, flags)` requests up to `length` bytes. It can return as soon as a positive amount of data is available, even if that amount is smaller than `length`.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Chỉ một phần dữ liệu đã tới socket nhận; phần còn lại vẫn đang truyền trên mạng.
-- Kernel đã có một lượng byte trong receive buffer và trả lượng đó cho ứng dụng.
-- Buffer của ứng dụng lớn hơn số byte hiện có.
-- Socket ở chế độ non-blocking và hiện không có thêm dữ liệu để đọc.
-- Kết nối bị đóng sau khi chỉ nhận được một phần thông điệp.
+- Only part of the data has arrived at the receiving socket; the rest is still in transit over the network.
+- The kernel already has some bytes in the receive buffer and returns that amount to the application.
+- The application's buffer is larger than the number of bytes currently available.
+- The socket is in non-blocking mode and no further data is currently available to read.
+- The connection is closed after only part of a message was received.
 
-Với socket TCP, giá trị trả về của `recv()` thường được hiểu như sau:
+For TCP sockets, the return value of `recv()` is typically interpreted as follows:
 
-| Giá trị | Ý nghĩa | Cách xử lý thường gặp |
+| Value | Meaning | Typical Handling |
 | --- | --- | --- |
-| `n > 0` | Đã nhận `n` byte | Chỉ xử lý số byte thực nhận; tiếp tục tích lũy nếu cần thêm. |
-| `n == 0` | Đầu bên kia đã đóng hướng gửi một cách có trật tự (EOF) | Kết thúc luồng đọc; kiểm tra xem có thông điệp nào đang dang dở không. |
-| `n < 0`, `errno == EINTR` | Lời gọi bị ngắt bởi tín hiệu | Thử lại nếu thao tác vẫn còn cần thiết. |
-| `n < 0`, `errno == EAGAIN` hoặc `EWOULDBLOCK` | Socket non-blocking hiện chưa có dữ liệu | Chờ sự kiện đọc rồi thử lại, không xem đây là EOF. |
-| Lỗi khác | Lỗi socket hoặc kết nối | Ghi nhận lỗi và xử lý theo trạng thái kết nối. |
+| `n > 0` | Received `n` bytes | Process only the actual bytes received; keep accumulating if more are needed. |
+| `n == 0` | Peer has closed its sending direction in an orderly way (EOF) | End the read stream; check whether any message is incomplete. |
+| `n < 0`, `errno == EINTR` | Call interrupted by a signal | Retry if the operation is still needed. |
+| `n < 0`, `errno == EAGAIN` or `EWOULDBLOCK` | Non-blocking socket currently has no data | Wait for a read event and retry; do not treat as EOF. |
+| Other error | Socket or connection error | Record the error and handle according to connection state. |
 
-`recv()` trả về `0` trên TCP là dấu hiệu EOF cho hướng nhận. Trong kết nối hai chiều, đầu bên kia có thể đã ngừng gửi nhưng vẫn còn khả năng nhận dữ liệu từ ứng dụng hiện tại; đây là trạng thái đóng một nửa (half-close). Ứng dụng cần quyết định có tiếp tục gửi phản hồi hay đóng hoàn toàn kết nối.
+`recv()` returning `0` on TCP signals EOF for the receive direction. In a bidirectional connection, the peer may have stopped sending while still able to receive data from the local application; this is a half-close state. The application must decide whether to continue sending responses or close the connection completely.
 
-## 3. Vì sao thao tác ghi có thể chỉ gửi được một phần?
+## 3. Why Can a Write Send Only Partial Data?
 
-Lời gọi `send(socket, buffer, length, flags)` cố gắng chuyển tối đa `length` byte vào đường gửi của socket. Giá trị trả về dương cho biết số byte đã được chấp nhận, có thể nhỏ hơn số byte yêu cầu.
+The call `send(socket, buffer, length, flags)` attempts to transfer up to `length` bytes into the socket's send path. A positive return value indicates how many bytes were accepted, which may be fewer than requested.
 
-Điều này có thể xảy ra khi:
+This can happen when:
 
-- Send buffer của kernel không còn đủ chỗ cho toàn bộ dữ liệu.
-- Socket non-blocking chỉ có thể chấp nhận một phần trước khi cần chờ.
-- Tài nguyên hệ thống hoặc trạng thái kết nối giới hạn lượng dữ liệu được nhận vào hàng đợi gửi.
-- Một lỗi hoặc tín hiệu xuất hiện sau khi một phần dữ liệu đã được chấp nhận.
+- The kernel's send buffer does not have enough free space for all the data.
+- A non-blocking socket can accept only part of the data before needing to wait.
+- System resources or connection state limit how much data is admitted to the send queue.
+- An error or signal occurs after part of the data has already been accepted.
 
-Nếu chương trình gọi `send()` một lần rồi bỏ qua phần còn lại, thông điệp có thể bị cắt cụt. Cách xử lý là duy trì offset đã gửi và tiếp tục từ byte kế tiếp cho đến khi hoàn tất hoặc gặp lỗi không thể phục hồi.
+If a program calls `send()` once and ignores the remaining bytes, the message can be truncated. The fix is to maintain the sent offset and continue from the next byte until finished or an unrecoverable error occurs.
 
 ```text
-Dữ liệu cần gửi:  [ A B C D E F G H ]
-Lần send thứ 1:   [ A B C ]           -> trả về 3
-Lần send thứ 2:         [ D E F ]   -> trả về 3
-Lần send thứ 3:               [ G H ] -> trả về 2
+Data to send:    [ A B C D E F G H ]
+1st send call:   [ A B C ]           -> returns 3
+2nd send call:         [ D E F ]     -> returns 3
+3rd send call:               [ G H ] -> returns 2
 
-Tổng số byte đã gửi: 3 + 3 + 2 = 8
+Total bytes sent: 3 + 3 + 2 = 8
 ```
 
-Một lần `send()` trả về thành công chỉ cho biết kernel đã nhận số byte đó vào đường gửi. Nó không chứng minh ứng dụng bên kia đã đọc hoặc xử lý thông điệp. Muốn biết nghiệp vụ đã được thực hiện, giao thức ứng dụng cần có phản hồi hoặc xác nhận riêng.
+A successful `send()` return only indicates that the kernel has accepted those bytes into the send path. It does not prove that the remote application has read or processed the message. To know whether business logic has executed, the application protocol needs its own response or acknowledgment.
 
-## 4. Vòng lặp gửi toàn bộ dữ liệu
+## 4. Loop to Send All Data
 
-Với socket blocking, ứng dụng có thể viết một vòng lặp để gửi cho đến khi hết buffer. Ví dụ Python:
+With a blocking socket, an application can write a loop to send until the buffer is exhausted. Python example:
 
 ```python
 def send_all(sock, data):
@@ -113,13 +113,13 @@ def send_all(sock, data):
         sent += n
 ```
 
-`memoryview` cho phép gửi phần còn lại mà không phải tạo bản sao mới của toàn bộ dữ liệu ở mỗi vòng lặp. Nếu `send()` phát sinh exception, chương trình phải xử lý lỗi theo trạng thái kết nối; không được giả định toàn bộ thông điệp chưa được gửi, vì một phần có thể đã được chấp nhận ở những lần gọi trước.
+`memoryview` allows sending the remaining slice without creating a new copy of all the data on every iteration. If `send()` raises an exception, the program must handle the error according to connection state; it must not assume the entire message was unsent, because part of it may have been accepted in earlier calls.
 
-Python cung cấp `socket.sendall(data)` để thực hiện vòng lặp gửi cho tới khi toàn bộ dữ liệu được chuyển vào socket hoặc xảy ra lỗi. Với API cấp thấp như `send()` trong C, ứng dụng cần tự quản lý offset. Khi dùng socket non-blocking, vòng lặp còn phải xử lý `EAGAIN`/`EWOULDBLOCK` bằng cách chờ sự kiện writable qua `select`, `poll`, `epoll` hoặc cơ chế tương đương.
+Python provides `socket.sendall(data)` to loop sending until all data is transferred to the socket or an error occurs. With low-level APIs like `send()` in C, the application must manage the offset itself. When using non-blocking sockets, the loop must also handle `EAGAIN`/`EWOULDBLOCK` by waiting for a writable event via `select`, `poll`, `epoll`, or an equivalent mechanism.
 
-## 5. Vòng lặp nhận đủ một lượng byte xác định
+## 5. Loop to Receive an Exact Number of Bytes
 
-Nếu giao thức đã cho biết cần đúng `N` byte, ứng dụng có thể lặp cho đến khi nhận đủ số byte đó. Ví dụ Python:
+If the protocol specifies that exactly `N` bytes are needed, the application can loop until that exact byte count is received. Python example:
 
 ```python
 def recv_exact(sock, size):
@@ -129,36 +129,36 @@ def recv_exact(sock, size):
         chunk = sock.recv(size - len(data))
         if not chunk:
             if not data:
-                return None  # EOF trước khi bắt đầu trường dữ liệu
+                return None  # EOF before the start of a data field
             raise ConnectionError("EOF in the middle of a field")
         data.extend(chunk)
 
     return bytes(data)
 ```
 
-Hàm trên minh họa socket blocking. Nếu EOF xảy ra trước khi nhận byte nào của trường tiếp theo, hàm trả về `None` để báo kết nối kết thúc sạch tại ranh giới trường. Nếu đã nhận một phần rồi EOF, dữ liệu bị cắt cụt và cần báo lỗi giao thức hoặc kết nối.
+The function above illustrates a blocking socket. If EOF occurs before receiving any bytes of the next field, the function returns `None` to signal a clean connection close at a field boundary. If part of the field was already received before EOF, the data is truncated and a protocol or connection error must be raised.
 
-Hàm này không tự giải quyết socket non-blocking. Trong chế độ non-blocking, `recv()` có thể báo `EAGAIN` trước khi đủ dữ liệu; chương trình phải lưu trạng thái đã nhận và tiếp tục sau sự kiện đọc tiếp theo, thay vì bỏ buffer rồi bắt đầu lại.
+This function does not handle non-blocking sockets on its own. In non-blocking mode, `recv()` can report `EAGAIN` before enough data arrives; the program must preserve the bytes already received and resume on the next read event, rather than discarding the buffer and starting over.
 
-## 6. Message framing: làm sao biết một thông điệp kết thúc ở đâu?
+## 6. Message Framing: How Do We Know Where a Message Ends?
 
-Vì TCP chỉ cung cấp byte stream, giao thức ứng dụng phải định nghĩa **framing**: cách xác định ranh giới và độ dài của từng thông điệp. Một giao thức thường chọn một trong các chiến lược sau.
+Because TCP only provides a byte stream, the application protocol must define **framing**: how to determine the boundaries and length of each message. A protocol typically chooses one of the following strategies.
 
-### Thông điệp có độ dài cố định
+### Fixed-Length Messages
 
-Mỗi thông điệp luôn có cùng số byte, ví dụ một bản ghi cảm biến 16 byte. Bên nhận chỉ cần đọc đủ 16 byte cho mỗi bản ghi.
+Every message always has the exact same number of bytes, such as a 16-byte sensor record. The receiver simply reads 16 bytes for each record.
 
-Ưu điểm là parser đơn giản và không cần trường độ dài. Nhược điểm là lãng phí khi dữ liệu có kích thước thay đổi, hoặc phải thiết kế trường đệm và quy tắc sử dụng cho các bản ghi ngắn.
+The advantage is a simple parser with no length field required. The disadvantage is wasted bandwidth when data varies in size, or having to design padding fields and usage rules for short records.
 
-### Dấu phân cách (delimiter)
+### Delimiter
 
-Thông điệp kết thúc bằng một chuỗi byte đặc biệt, ví dụ ký tự newline `\n` trong giao thức dòng văn bản. Bên nhận tích lũy dữ liệu cho đến khi tìm thấy delimiter.
+Messages end with a special byte sequence, such as a newline character `\n` in a line-based text protocol. The receiver accumulates data until it finds the delimiter.
 
-Ưu điểm là dễ quan sát và phù hợp với giao thức dòng. Nhược điểm là nếu nội dung có thể chứa delimiter, giao thức phải quy định cách escape, mã hóa hoặc cấm ký tự đó trong payload. Parser cũng cần giới hạn chiều dài một dòng để tránh bộ đệm tăng vô hạn.
+The advantage is readability and suitability for line-oriented protocols. The disadvantage is that if the content can contain the delimiter, the protocol must specify escaping, encoding, or forbid that character in the payload. The parser must also limit line length to prevent the buffer from growing unboundedly.
 
-### Tiền tố độ dài (length prefix)
+### Length Prefix
 
-Thông điệp bắt đầu bằng trường độ dài, tiếp theo là đúng số byte payload được khai báo. Ví dụ, 4 byte đầu chứa độ dài payload theo big-endian, sau đó là payload.
+A message starts with a length field, followed by the exact number of payload bytes declared. For example, the first 4 bytes contain the payload length in big-endian, followed by the payload.
 
 ```text
 +----------------------+------------------------------+
@@ -166,28 +166,28 @@ Thông điệp bắt đầu bằng trường độ dài, tiếp theo là đúng 
 +----------------------+------------------------------+
 ```
 
-Ưu điểm là hỗ trợ payload nhị phân tùy ý và parser biết cần đọc bao nhiêu byte. Nhược điểm là phải xử lý trường header chưa nhận đủ, kiểm tra độ dài và giới hạn bộ nhớ trước khi cấp phát.
+The advantage is support for arbitrary binary payloads and the parser knows how many bytes to read. The disadvantage is having to handle a partially received header, validate the length, and enforce memory limits before allocating.
 
-### Header có cấu trúc hoặc TLV
+### Structured Header or TLV
 
-Giao thức phức tạp có thể dùng header gồm phiên bản, loại thông điệp, cờ, độ dài và các trường TLV (Type-Length-Value). Cách này dễ mở rộng hơn, nhưng cần quy tắc rõ về byte order, trường bắt buộc, trường tùy chọn và tương thích phiên bản.
+Complex protocols can use a header containing version, message type, flags, length, and TLV (Type-Length-Value) fields. This approach is easier to extend, but requires clear rules on byte order, mandatory fields, optional fields, and version compatibility.
 
-Không có chiến lược framing tốt nhất cho mọi ứng dụng. Hãy chọn theo loại payload, khả năng mở rộng, yêu cầu tương thích và độ phức tạp mà parser có thể quản lý.
+There is no single best framing strategy for every application. Choose based on payload type, extensibility, compatibility requirements, and the complexity the parser can safely manage.
 
-## 7. Ví dụ giao thức length-prefix 4 byte
+## 7. Example of a 4-Byte Length-Prefix Protocol
 
-Giả sử mỗi thông điệp có cấu trúc:
+Suppose each message has the structure:
 
 ```text
-+--------------------------+-----------------------------+
-| Payload length (uint32)  | Payload                     |
-| 4 byte, network byte order| length byte                 |
-+--------------------------+-----------------------------+
++---------------------------+-----------------------------+
+| Payload length (uint32)   | Payload                     |
+| 4 bytes, network byte order| length bytes               |
++---------------------------+-----------------------------+
 ```
 
-`uint32` có thể biểu diễn độ dài từ 0 đến 4.294.967.295. Tuy nhiên, ứng dụng không nên cho phép mọi giá trị đó nếu không có nhu cầu thực tế. Ví dụ, đặt giới hạn tối đa 1 MiB giúp kiểm soát bộ nhớ và giảm nguy cơ bị lạm dụng.
+A `uint32` can represent lengths from 0 to 4,294,967,295. However, an application should not allow all such values if there is no practical need. For instance, setting a maximum limit of 1 MiB helps control memory and reduce abuse risk.
 
-Ví dụ Python dùng `struct`:
+Python example using `struct`:
 
 ```python
 import struct
@@ -204,7 +204,7 @@ def send_frame(sock, payload):
 def recv_frame(sock):
     header = recv_exact(sock, 4)
     if header is None:
-        return None  # kết nối đóng tại ranh giới thông điệp
+        return None  # connection closed at message boundary
 
     (length,) = struct.unpack("!I", header)
     if length > MAX_FRAME:
@@ -216,115 +216,115 @@ def recv_frame(sock):
     return payload
 ```
 
-Trong ví dụ, `!I` chỉ định số nguyên không dấu 32-bit theo network byte order (big-endian). Cả hai phía phải thống nhất cách mã hóa trường độ dài. `recv_exact()` đọc đủ header và payload dù dữ liệu đến qua nhiều lần `recv()`.
+In the example, `!I` specifies a 32-bit unsigned integer in network byte order (big-endian). Both sides must agree on how the length field is encoded. `recv_exact()` reads the full header and payload even if data arrives across multiple `recv()` calls.
 
-Giới hạn `MAX_FRAME` phải được kiểm tra ngay sau khi đọc header, trước khi cấp phát bộ nhớ theo độ dài do peer cung cấp. Trong chương trình thực tế, cần xử lý cả timeout, lỗi socket, giới hạn tổng bộ nhớ của các kết nối đồng thời và chính sách đóng kết nối khi nhận frame không hợp lệ.
+The `MAX_FRAME` limit must be checked immediately after reading the header, before allocating memory based on the peer-supplied length. In a real program, you also need to handle timeouts, socket errors, total memory limits across concurrent connections, and policies for closing connections upon receiving invalid frames.
 
-## 8. Parser tăng dần và trạng thái bộ phân tích
+## 8. Incremental Parsers and Parser State
 
-Trong máy chủ xử lý nhiều kết nối, socket thường ở chế độ non-blocking và được giám sát bằng event loop. Một lần sự kiện readable không có nghĩa toàn bộ header hoặc payload đã tới. Parser cần giữ trạng thái qua nhiều lần đọc.
+In a server handling many connections, sockets are usually in non-blocking mode and monitored by an event loop. A single readable event does not mean the entire header or payload has arrived. The parser must maintain state across multiple reads.
 
-Với giao thức length-prefix, có thể mô hình hóa parser bằng hai trạng thái:
+For a length-prefix protocol, the parser can be modeled with two states:
 
-1. **Đọc header:** tích lũy đủ 4 byte, giải mã độ dài và kiểm tra giới hạn.
-2. **Đọc payload:** tích lũy đủ số byte đã khai báo, phát thông điệp hoàn chỉnh rồi quay lại trạng thái đọc header.
+1. **Read header:** accumulate 4 bytes, decode the length, and validate against limits.
+2. **Read payload:** accumulate the declared number of bytes, emit the complete message, and return to the header-reading state.
 
 ```mermaid
 stateDiagram-v2
     [*] --> ReadHeader
-    ReadHeader --> ReadHeader: Chưa đủ header
-    ReadHeader --> ValidateLength: Đã đủ header
-    ValidateLength --> ReadPayload: Độ dài hợp lệ
-    ValidateLength --> Error: Độ dài vượt giới hạn
-    ReadPayload --> ReadPayload: Chưa đủ payload
-    ReadPayload --> EmitFrame: Đã đủ payload
-    EmitFrame --> ReadHeader: Có thể còn byte tiếp theo
+    ReadHeader --> ReadHeader: Incomplete header
+    ReadHeader --> ValidateLength: Full header received
+    ValidateLength --> ReadPayload: Valid length
+    ValidateLength --> Error: Length exceeds limit
+    ReadPayload --> ReadPayload: Incomplete payload
+    ReadPayload --> EmitFrame: Full payload received
+    EmitFrame --> ReadHeader: More bytes may remain
     Error --> [*]
 ```
 
-Một lần đọc có thể chứa một phần header, nhiều frame hoàn chỉnh hoặc một frame hoàn chỉnh cộng với một phần frame tiếp theo. Vì vậy, parser không nên giả định mỗi lần nhận tương ứng một frame. Nó cần tiêu thụ các frame hoàn chỉnh liên tiếp trong buffer, giữ lại phần byte cuối chưa đủ để phân tích lần sau.
+A single read may contain part of a header, multiple complete frames, or one complete frame plus part of the next frame's header. Therefore, the parser must not assume each receive corresponds to one frame. It must consume consecutive complete frames in the buffer and retain the trailing incomplete bytes for the next pass.
 
-Các cấu trúc thường dùng gồm buffer tuyến tính, ring buffer hoặc bộ đệm theo từng kết nối. Khi buffer tuyến tính đã tiêu thụ phần đầu, chương trình có thể dời phần còn lại về đầu; ring buffer giảm thao tác sao chép nhưng cần xử lý trường hợp một header hoặc payload đi qua cuối vòng đệm.
+Commonly used structures include linear buffers, ring buffers, or per-connection buffers. Once a linear buffer consumes the front portion, the program can shift remaining bytes to the beginning; a ring buffer reduces copying operations but must handle the case where a header or payload wraps around the end of the buffer.
 
-Với payload lớn, không nhất thiết phải giữ toàn bộ frame trong RAM. Parser có thể đọc theo từng đoạn và chuyển dần cho bộ xử lý hoặc ghi ra tệp, miễn là vẫn kiểm soát đúng độ dài và trạng thái frame.
+For large payloads, it is not necessary to hold the entire frame in RAM. The parser can read in chunks and pass them incrementally to a processor or write them to a file, provided it still accurately tracks frame length and state.
 
-## 9. Socket non-blocking và backpressure
+## 9. Non-Blocking Sockets and Backpressure
 
-Socket blocking có thể làm luồng gọi dừng lại khi chưa đủ điều kiện đọc hoặc ghi. Socket non-blocking trả quyền điều khiển ngay; nếu hiện chưa thể thực hiện thao tác, nó báo `EAGAIN` hoặc `EWOULDBLOCK`.
+Blocking sockets can pause the calling thread when read or write conditions are not met. Non-blocking sockets return control immediately; if an operation cannot proceed right now, they report `EAGAIN` or `EWOULDBLOCK`.
 
-Trong event loop:
+In an event loop:
 
-- Khi socket **readable**, đọc một hoặc nhiều đoạn dữ liệu cho đến khi hết dữ liệu hiện có hoặc nhận `EAGAIN`.
-- Khi socket **writable**, gửi phần dữ liệu còn nằm trong hàng đợi gửi cho đến khi hết hoặc nhận `EAGAIN`.
-- Nếu vẫn còn byte chưa gửi, giữ lại offset và đăng ký chờ sự kiện writable tiếp theo.
-- Chỉ đăng ký writable liên tục khi thực sự còn dữ liệu cần gửi; nếu không, event loop có thể bận xử lý sự kiện writable dù không có công việc.
+- When a socket is **readable**, read one or more chunks until currently available data is drained or `EAGAIN` is returned.
+- When a socket is **writable**, send queued outgoing data until empty or `EAGAIN` is returned.
+- If bytes remain unsent, keep the offset and register interest for the next writable event.
+- Only stay registered for writable events when there is actually data waiting to be sent; otherwise, the event loop may spin handling writable events with no work to do.
 
-**Backpressure** là cơ chế điều tiết khi bên nhận hoặc bộ xử lý không theo kịp tốc độ bên gửi. Nếu cứ đọc và xếp dữ liệu vào hàng đợi không giới hạn, máy chủ có thể cạn RAM. Ứng dụng cần giới hạn kích thước buffer, số frame chờ, số yêu cầu đang xử lý và có thể tạm ngừng đọc hoặc từ chối yêu cầu khi vượt ngưỡng.
+**Backpressure** is the throttling mechanism used when the receiver or processor cannot keep pace with the sender. If the server keeps reading and queueing data without bounds, it can run out of RAM. Applications need to limit buffer sizes, pending frame counts, and in-flight requests, and may pause reading or reject requests when thresholds are exceeded.
 
-Timeout cũng cần được thiết kế theo giao thức. Có thể đặt thời hạn cho việc hoàn tất header, hoàn tất payload hoặc toàn bộ yêu cầu. Một peer gửi từng byte rất chậm có thể giữ kết nối và bộ nhớ của máy chủ trong thời gian dài nếu không có deadline phù hợp.
+Timeouts must also be designed into the protocol. Deadlines can be set for completing the header, completing the payload, or the entire request. A peer sending one byte very slowly can tie up a connection and server memory for a long time without proper deadlines.
 
-## 10. EOF và kết nối đóng giữa chừng
+## 10. EOF and Mid-Message Connection Close
 
-Đóng kết nối có thể xảy ra ở nhiều thời điểm:
+Connection closure can occur at different points:
 
-- **EOF tại ranh giới frame:** bên gửi đã hoàn thành mọi thông điệp rồi đóng hướng gửi. Đây có thể là kết thúc bình thường.
-- **EOF giữa header:** chỉ nhận được một phần trường độ dài. Frame không hoàn chỉnh và thường phải xem là lỗi giao thức.
-- **EOF giữa payload:** header đã khai báo độ dài nhưng kết nối đóng trước khi nhận đủ payload. Đây là dữ liệu bị cắt cụt.
+- **EOF at a frame boundary:** the sender finished all messages and closed its sending direction. This can be a normal termination.
+- **EOF mid-header:** only part of the length field was received. The frame is incomplete and usually must be treated as a protocol error.
+- **EOF mid-payload:** the header declared a length, but the connection closed before receiving the full payload. This is truncated data.
 
-Ứng dụng cần phân biệt ba trường hợp. Nếu coi mọi EOF là kết thúc bình thường, chương trình có thể âm thầm chấp nhận thông điệp bị cắt cụt. Nếu coi mọi EOF là lỗi, ứng dụng có thể báo sai khi peer chủ động đóng kết nối sau một phiên giao tiếp hợp lệ.
+Applications must distinguish these three cases. Treating every EOF as normal termination can silently accept truncated messages. Treating every EOF as an error can trigger false alarms when a peer cleanly closes the connection after a valid session.
 
-TCP cho phép đóng một nửa kết nối. Ví dụ, client gửi hết yêu cầu rồi gọi `shutdown(SHUT_WR)` để báo không gửi thêm byte nào, nhưng vẫn chờ server gửi phản hồi. Server đọc tới EOF, xử lý yêu cầu và vẫn có thể gửi dữ liệu về client trước khi đóng hướng gửi của mình.
+TCP allows half-closing a connection. For example, a client sends its entire request and calls `shutdown(SHUT_WR)` to signal no more bytes will be sent, while still waiting for the server's response. The server reads until EOF, processes the request, and can still send data back to the client before closing its own sending direction.
 
-## 11. TCP và UDP xử lý ranh giới dữ liệu khác nhau
+## 11. TCP and UDP Handle Data Boundaries Differently
 
-TCP là byte stream; UDP là giao thức datagram. Với UDP, mỗi lần gửi tạo một datagram riêng và ranh giới datagram được giữ khi giao tới ứng dụng nhận. Một lần `recvfrom()` nhận một datagram, nhưng buffer nhận quá nhỏ có thể làm datagram bị cắt cụt; cách phát hiện phụ thuộc API và cờ được dùng.
+TCP is a byte stream; UDP is a datagram protocol. With UDP, each send creates a separate datagram and datagram boundaries are preserved upon delivery to the receiving application. A single `recvfrom()` call receives one datagram, though too small a receive buffer can truncate the datagram; detection depends on the API and flags used.
 
-| Khía cạnh | TCP | UDP |
+| Aspect | TCP | UDP |
 | --- | --- | --- |
-| Mô hình dữ liệu | Luồng byte liên tục | Các datagram riêng biệt |
-| Ranh giới ứng dụng | Không được giữ; ứng dụng phải framing | Ranh giới datagram được giữ |
-| Thứ tự | Byte được giao theo thứ tự trong luồng | Datagram có thể đến sai thứ tự |
-| Mất dữ liệu | TCP retransmit và quản lý truyền tin cậy trong kết nối | Datagram có thể mất; ứng dụng tự xử lý nếu cần |
-| Đọc một phần | `recv()` có thể trả ít byte hơn yêu cầu | Một datagram có thể bị cắt nếu buffer không đủ |
-| Kích thước | Luồng có thể dài tùy giao thức và tài nguyên | Bị giới hạn bởi kích thước datagram và MTU/đường truyền |
+| Data model | Continuous byte stream | Discrete datagrams |
+| Application boundaries | Not preserved; application must frame | Datagram boundaries preserved |
+| Ordering | Bytes delivered in stream order | Datagrams may arrive out of order |
+| Data loss | TCP retransmits and manages reliable delivery in connection | Datagrams may be lost; application handles if needed |
+| Partial read | `recv()` may return fewer bytes than requested | A datagram may be truncated if buffer is too small |
+| Size | Stream can be arbitrarily long per protocol and resources | Limited by datagram size and path MTU |
 
-UDP không cần framing theo kiểu ghép nhiều lần `send()` thành một luồng TCP, nhưng payload datagram vẫn cần định dạng để ứng dụng hiểu các trường. Nếu ứng dụng chia một thông điệp lớn thành nhiều datagram, nó phải tự thiết kế số thứ tự, ghép mảnh, phát hiện thiếu mảnh và giới hạn kích thước.
+UDP does not require framing to split a continuous TCP stream built from multiple `send()` calls, but datagram payloads still need a format so the application understands the fields. If an application splits a large message across multiple datagrams, it must design sequence numbers, reassembly, missing-fragment detection, and size limits itself.
 
-## 12. An toàn khi phân tích thông điệp
+## 12. Safety When Parsing Messages
 
-Parser mạng xử lý dữ liệu do peer cung cấp. Không nên tin trường độ dài, loại thông điệp hoặc nội dung chỉ vì dữ liệu đến qua kết nối đã thiết lập.
+Network parsers process peer-supplied data. Do not trust length fields, message types, or contents merely because data arrives over an established connection.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Giới hạn độ dài:** đặt giới hạn cho frame, header, chuỗi và cấu trúc lồng nhau trước khi cấp phát bộ nhớ.
-- **Kiểm tra số học:** khi cộng header và payload hoặc tính số phần tử nhân kích thước phần tử, kiểm tra tràn số nguyên trước khi cấp phát hay truy cập buffer.
-- **Kiểm tra trường bắt buộc:** từ chối loại thông điệp không hợp lệ, phiên bản không hỗ trợ hoặc trường vượt miền cho phép.
-- **Deadline và giới hạn tốc độ:** tránh để peer gửi dữ liệu quá chậm hoặc quá nhiều nhằm giữ tài nguyên vô hạn.
-- **Xử lý lỗi nhất quán:** khi parser phát hiện frame sai cấu trúc, đóng kết nối hoặc phục hồi theo quy tắc giao thức rõ ràng; không tiếp tục đọc từ vị trí không còn xác định.
-- **Xác thực và mã hóa:** framing không thay thế xác thực peer, kiểm tra quyền hoặc TLS khi cần bảo vệ tính bí mật và toàn vẹn trên đường truyền.
+- **Length limits:** enforce limits on frames, headers, strings, and nested structures before allocating memory.
+- **Arithmetic checks:** when adding header and payload lengths or multiplying element counts by element size, check for integer overflow before allocating or indexing buffers.
+- **Required field validation:** reject invalid message types, unsupported versions, or out-of-range fields.
+- **Deadlines and rate limits:** prevent a peer from sending data too slowly or too rapidly to hold resources indefinitely.
+- **Consistent error handling:** when the parser detects a malformed frame, close the connection or recover per clear protocol rules; do not keep reading from an indeterminate position.
+- **Authentication and encryption:** framing does not replace peer authentication, authorization checks, or TLS when confidentiality and integrity in transit are required.
 
-Không nên cấp phát một buffer theo độ dài 32-bit nhận được rồi mới kiểm tra giới hạn. Kẻ tấn công có thể gửi giá trị cực lớn để gây cạn bộ nhớ hoặc làm phép tính kích thước bị tràn.
+Never allocate a buffer based on a received 32-bit length and check limits afterward. An attacker could send an enormous value to exhaust memory or overflow size calculations.
 
-## 13. Kiểm thử đọc/ghi một phần
+## 13. Testing Partial Reads and Writes
 
-Một chương trình có thể chạy tốt trên máy phát triển nhưng lỗi khi dữ liệu đến chậm hoặc bị chia thành nhiều đoạn. Kiểm thử framing nên chủ động tạo các tình huống phân đoạn khác nhau:
+A program may work fine on a development machine yet fail when data arrives slowly or split into multiple chunks. Framing tests should actively create varied segmentation scenarios:
 
-1. Gửi header thành từng byte, rồi gửi payload thành nhiều đoạn nhỏ.
-2. Gửi nhiều frame liên tiếp trong một lần ghi để kiểm tra parser xử lý nhiều thông điệp trong một buffer.
-3. Gửi một frame hoàn chỉnh và một phần header của frame kế tiếp.
-4. Đóng kết nối sau từng vị trí có thể trong header và payload để kiểm tra phát hiện frame bị cắt cụt.
-5. Gửi frame rỗng, frame đúng kích thước tối đa và frame vượt giới hạn.
-6. Làm bên nhận đọc chậm để kiểm tra hàng đợi và backpressure.
-7. Kiểm tra timeout, lỗi mạng và việc gửi lại yêu cầu khi kết quả trước đó chưa rõ.
+1. Send the header byte by byte, then send the payload in small chunks.
+2. Send multiple consecutive frames in a single write to test that the parser handles multiple messages in one buffer.
+3. Send one complete frame plus part of the next frame's header.
+4. Close the connection after every possible byte position in the header and payload to verify truncated-frame detection.
+5. Send an empty frame, an exact max-size frame, and an oversized frame.
+6. Make the receiver read slowly to test queues and backpressure.
+7. Test timeouts, network errors, and request retries when the prior outcome is ambiguous.
 
-Một parser tốt phải cho cùng kết quả dù một luồng byte được chia thành một đoạn lớn hay nhiều đoạn nhỏ. Đây là thuộc tính quan trọng để kiểm thử vì ranh giới `recv()` không thuộc về giao thức ứng dụng.
+A good parser must produce the exact same result whether a byte stream is delivered in one large chunk or many tiny chunks. This is an essential property to test because `recv()` boundaries are not part of the application protocol.
 
-## Ghi nhớ
+## Key Takeaways
 
-- TCP là luồng byte; ranh giới giữa các lần `send()` không được giữ ở phía nhận.
-- `send()` có thể gửi ít byte hơn yêu cầu và `recv()` có thể nhận ít byte hơn buffer; ứng dụng phải giữ offset và tích lũy dữ liệu.
-- `recv() == 0` báo EOF ở hướng nhận; cần phân biệt EOF tại ranh giới frame với EOF giữa header hoặc payload.
-- Message framing xác định ranh giới thông điệp bằng độ dài cố định, delimiter, length-prefix hoặc header có cấu trúc.
-- Parser phải xử lý header/payload bị chia nhỏ, nhiều frame gộp trong một lần đọc và giới hạn kích thước do peer cung cấp.
-- Socket non-blocking cần lưu trạng thái qua các sự kiện đọc/ghi; backpressure và timeout giúp bảo vệ tài nguyên.
-- UDP giữ ranh giới datagram nhưng không cung cấp thứ tự và độ tin cậy như TCP; datagram vẫn có thể bị mất hoặc cắt cụt nếu buffer nhận quá nhỏ.
+- TCP is a byte stream; boundaries between `send()` calls are not preserved on the receiving side.
+- `send()` may transmit fewer bytes than requested and `recv()` may return fewer bytes than the buffer size; applications must track offsets and accumulate data.
+- `recv() == 0` signals EOF on the receive direction; distinguish EOF at a frame boundary from EOF mid-header or mid-payload.
+- Message framing defines message boundaries using fixed lengths, delimiters, length prefixes, or structured headers.
+- Parsers must handle split headers/payloads, multiple frames coalesced in a single read, and limits on peer-supplied sizes.
+- Non-blocking sockets require maintaining state across read/write events; backpressure and timeouts protect resources.
+- UDP preserves datagram boundaries but does not provide TCP-like ordering or reliability; datagrams can still be lost or truncated if the receive buffer is too small.

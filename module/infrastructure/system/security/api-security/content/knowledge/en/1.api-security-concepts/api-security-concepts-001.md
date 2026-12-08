@@ -1,87 +1,87 @@
-# API là trust boundary giữa client, service và dữ liệu
+# APIs are the trust boundary between clients, services, and data
 
-Trong một hệ thống có API, client gửi yêu cầu đến service để đọc hoặc thay đổi dữ liệu. Mỗi yêu cầu đi qua một ranh giới tin cậy (*trust boundary*): dữ liệu, danh tính và ý định đến từ một miền bảo mật phải được kiểm tra trước khi miền tiếp nhận cho phép chúng tác động đến tài nguyên của mình.
+In an API-driven system, a client sends requests to a service to read or modify data. Every request crosses a *trust boundary*: data, identity, and intent originating from one security domain must be verified before the receiving domain allows them to affect its resources.
 
-API Security vì vậy phải được thiết kế theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Đăng nhập thành công chỉ cho biết hệ thống đã nhận diện được chủ thể của yêu cầu. HTTPS chỉ bảo vệ dữ liệu khi truyền. Cả hai đều chưa chứng minh rằng chủ thể được phép gọi một chức năng cụ thể, truy cập một bản ghi cụ thể hay thực hiện một thay đổi hợp lệ.
+API Security must therefore be designed per endpoint, data object, and business flow. Successful login only tells you that the system has identified the caller's principal. HTTPS only protects data in transit. Neither proves that the principal is allowed to invoke a specific function, access a specific record, or perform a valid state change.
 
-## 1. Trust boundary là gì?
+## 1. What is a trust boundary?
 
-Trust boundary là điểm mà dữ liệu hoặc quyền hạn đi từ một miền có mức tin cậy này sang miền có mức tin cậy khác. Ở phía nhận, hệ thống phải xác minh những gì cần thiết trước khi dựa vào thông tin vừa đi qua ranh giới.
+A trust boundary is the point where data or authority crosses from a domain of one trust level into a domain of another trust level. On the receiving side, the system must verify what is required before relying on the information that just crossed the boundary.
 
-Ví dụ, một ứng dụng mua sắm có thể có các miền sau:
+For example, a shopping application may have the following domains:
 
 ```mermaid
 flowchart LR
-    C[Client / trình duyệt / ứng dụng di động] -->|HTTPS, token, request| G[API Gateway / Edge]
-    G -->|Yêu cầu đã qua kiểm tra ở lớp edge| S[Order Service]
-    S -->|Truy vấn theo quyền của chủ thể| D[(Order Database)]
-    S -->|Yêu cầu ra ngoài có kiểm soát| X[Payment Provider]
+    C[Client / browser / mobile app] -->|HTTPS, token, request| G[API Gateway / Edge]
+    G -->|Request verified at the edge layer| S[Order Service]
+    S -->|Query scoped to principal permissions| D[(Order Database)]
+    S -->|Controlled outbound request| X[Payment Provider]
 ```
 
-Các mũi tên biểu diễn những lần thông tin đi qua ranh giới. Chúng không có nghĩa là thành phần phía sau mặc nhiên được tin tưởng. Gateway có thể lọc lưu lượng và xác minh token, nhưng service vẫn phải kiểm tra quyền đối với đơn hàng. Service có thể được phép truy cập database, nhưng câu truy vấn vẫn phải giới hạn đúng tenant và đúng bản ghi. Khi service gọi một hệ thống bên ngoài, URL và dữ liệu phản hồi cũng cần được kiểm soát.
+The arrows represent points where information crosses a boundary. They do not mean that downstream components are implicitly trusted. The gateway may filter traffic and verify tokens, but the service still has to enforce authorization on orders. The service may be permitted to access the database, but queries still have to be scoped to the right tenant and the right record. When the service calls an external system, both the target URL and the response data must also be controlled.
 
-Mức tin cậy không phải một nhãn nhị phân “đã đăng nhập” hoặc “nội bộ”. Một request có thể đã được xác thực nhưng vẫn không đáng tin ở các khía cạnh khác:
+Trust is not a binary label of "logged in" or "internal". A request can be authenticated yet still untrusted in other respects:
 
-- Người gọi là ai có thể đã được xác minh, nhưng họ có quyền thực hiện hành động này không vẫn cần kiểm tra.
-- ID trong đường dẫn có thể đúng định dạng, nhưng bản ghi tương ứng có thuộc phạm vi truy cập của người gọi không vẫn cần kiểm tra.
-- JSON có thể parse thành công, nhưng giá trị có hợp lệ theo quy tắc nghiệp vụ không vẫn cần kiểm tra.
-- Một service nội bộ có thể được xác thực, nhưng dữ liệu nó gửi sang service khác vẫn cần được kiểm tra theo hợp đồng và quyền được cấp.
+- Who the caller is may have been verified, but whether they are allowed to perform this action still needs to be checked.
+- An ID in the path may be well-formed, but whether the corresponding record falls within the caller's access scope still needs to be checked.
+- JSON may parse successfully, but whether the values satisfy business rules still needs to be checked.
+- An internal service may be authenticated, but the data it sends to another service still needs to be validated against the contract and granted permissions.
 
-## 2. Vì sao API là ranh giới bảo mật quan trọng?
+## 2. Why is the API a critical security boundary?
 
-API thường là nơi một hệ thống mở các khả năng nghiệp vụ và dữ liệu của mình cho client hoặc hệ thống khác. Service phía sau có thể sở hữu thông tin xác thực database, quyền gọi dịch vụ nội bộ hoặc quyền thực hiện giao dịch. Nếu API tin quá nhiều vào request, một lỗi nhỏ ở ranh giới có thể dẫn đến việc đọc dữ liệu của người khác, thay đổi trạng thái trái phép hoặc khiến tài nguyên bị tiêu hao.
+The API is typically where a system exposes its business capabilities and data to clients or other systems. The backend service may hold database credentials, permission to call internal services, or authority to execute transactions. If an API trusts requests too readily, a minor flaw at the boundary can lead to reading other users' data, unauthorized state changes, or resource exhaustion.
 
-Những phần của request cần được xem là đầu vào do bên gọi kiểm soát gồm:
+Parts of a request that must be treated as caller-controlled input include:
 
-- Path và query parameters, chẳng hạn `orderId`, `page`, `sort` hoặc bộ lọc tìm kiếm.
-- Headers, gồm token, tenant hint, `Origin`, `Forwarded` và các header do proxy chuyển tiếp.
-- Body JSON, form data, tệp tải lên và nội dung webhook.
-- URL hoặc hostname mà client yêu cầu service truy cập.
-- Tần suất gọi, kích thước payload, số lượng phần tử trong một batch và thứ tự gọi endpoint.
+- Path and query parameters, such as `orderId`, `page`, `sort`, or search filters.
+- Headers, including tokens, tenant hints, `Origin`, `Forwarded`, and proxy-forwarded headers.
+- JSON bodies, form data, uploaded files, and webhook payloads.
+- URLs or hostnames that the client asks the service to access.
+- Call rate, payload size, number of items in a batch, and endpoint invocation order.
 
-Ngay cả khi request đến từ một ứng dụng chính thức, người dùng vẫn có thể sửa request bằng công cụ phát triển trình duyệt, proxy hoặc script. Không được coi giao diện người dùng là cơ chế phân quyền. Việc ẩn nút “Xóa” không ngăn người dùng gửi trực tiếp `DELETE /api/orders/{id}`.
+Even when requests come from an official application, users can still modify requests using browser developer tools, proxies, or scripts. The user interface must never be treated as an authorization mechanism. Hiding a "Delete" button does not stop a user from sending `DELETE /api/orders/{id}` directly.
 
-Tương tự, không nên tin một request chỉ vì nó đến từ mạng nội bộ. Service có thể bị gọi bởi một workload khác, một tài khoản dịch vụ bị lộ hoặc một thành phần đã bị xâm nhập. Mỗi service cần xác minh danh tính của caller và chỉ cấp quyền cần thiết cho từng thao tác.
+Similarly, a request should not be trusted merely because it originates from an internal network. A service may be called by another workload, a compromised service account, or a breached component. Each service needs to verify the caller's identity and grant only the permissions required for each operation.
 
-## 3. Phân tích một request qua bốn câu hỏi
+## 3. Analyzing a request through four questions
 
-Trước khi triển khai một endpoint, hãy xác định ít nhất bốn yếu tố:
+Before implementing an endpoint, define at least four elements:
 
-| Yếu tố | Câu hỏi cần trả lời | Ví dụ với `GET /api/orders/{orderId}` |
+| Element | Question to answer | Example with `GET /api/orders/{orderId}` |
 |---|---|---|
-| Chủ thể (*actor*) | Ai đang gọi? | Người dùng có subject `user-123` trong access token đã được xác minh |
-| Hành động (*action*) | Họ muốn làm gì? | Đọc chi tiết đơn hàng |
-| Đối tượng (*object*) | Tài nguyên nào bị tác động? | Đơn hàng có ID trong path |
-| Phạm vi và ngữ cảnh (*scope/context*) | Họ được phép làm việc đó trong phạm vi nào? | Đơn hàng thuộc người dùng hoặc tenant mà họ được cấp quyền truy cập |
+| Actor | Who is calling? | User with subject `user-123` in a verified access token |
+| Action | What do they want to do? | Read order details |
+| Object | Which resource is affected? | The order with the ID in the path |
+| Scope/context | Within what scope are they allowed to do it? | An order belonging to the user or tenant they are authorized to access |
 
-Với thao tác ghi dữ liệu, cần xem thêm những thuộc tính nào được phép thay đổi và trạng thái nghiệp vụ hiện tại có cho phép thao tác hay không. Ví dụ, người mua có thể được xem đơn hàng của mình nhưng không được tự đổi `customerId`, `totalAmount` hoặc trạng thái thanh toán.
+For write operations, you also need to check which attributes are allowed to change and whether the current business state permits the operation. For example, a buyer may be allowed to view their own order, but must not be able to change `customerId`, `totalAmount`, or payment status themselves.
 
-Một quyết định cho phép truy cập thường cần đồng thời thỏa mãn các điều kiện sau:
+An access-control decision typically needs to satisfy all of the following conditions simultaneously:
 
-1. Danh tính của caller đã được xác thực.
-2. Caller có quyền gọi chức năng tương ứng.
-3. Caller có quyền trên đúng đối tượng và đúng tenant.
-4. Các trường dữ liệu được gửi lên nằm trong phạm vi được phép cập nhật.
-5. Trạng thái và ngữ cảnh hiện tại cho phép thực hiện hành động.
+1. The caller's identity has been authenticated.
+2. The caller is authorized to invoke the corresponding function.
+3. The caller is authorized on the specific object and tenant.
+4. The submitted data fields fall within the allowed updatable scope.
+5. The current state and context allow performing the action.
 
-Nếu chỉ kiểm tra vai trò chung như `USER` hoặc `ADMIN`, hệ thống có thể bỏ sót quyền trên từng đối tượng. Đây là nguyên nhân phổ biến của lỗi *Broken Object Level Authorization* (BOLA), còn thường được gọi là IDOR: người dùng thay ID trong URL và đọc hoặc sửa được bản ghi của người khác.
+Checking only a coarse role such as `USER` or `ADMIN` can cause the system to miss object-level permissions. This is a common root cause of *Broken Object Level Authorization* (BOLA), often referred to as IDOR: a user swaps an ID in the URL and reads or modifies someone else's record.
 
-## 4. Xác thực danh tính không thay thế phân quyền
+## 4. Authentication does not replace authorization
 
-**Xác thực (authentication)** trả lời “caller là ai?”. Với access token dạng JWT, resource server cần xác minh chữ ký bằng khóa tin cậy và kiểm tra các claim phù hợp với hợp đồng phát hành token, chẳng hạn `iss`, `aud`, `exp` và `nbf`. Chỉ decode payload JWT không phải là xác thực. Hệ thống cũng cần quản lý vòng đời khóa, thu hồi hoặc giới hạn thời gian sống token theo yêu cầu bảo mật.
+**Authentication** answers "who is the caller?". With JWT-based access tokens, the resource server must verify the signature using trusted keys and validate claims against the token issuance contract, such as `iss`, `aud`, `exp`, and `nbf`. Merely decoding a JWT payload is not authentication. The system also needs key lifecycle management, revocation, or token lifetime limits according to security requirements.
 
-**Phân quyền (authorization)** trả lời “caller được làm gì trên tài nguyên nào?”. Phân quyền nên được kiểm tra ở nơi có đủ ngữ cảnh nghiệp vụ. Có thể chia thành các lớp:
+**Authorization** answers "what is the caller allowed to do on which resource?". Authorization should be enforced where sufficient business context exists. It can be broken down into layers:
 
-- **Quyền chức năng:** caller có được gọi chức năng đọc, tạo, hoàn tiền hoặc xóa không?
-- **Quyền đối tượng:** bản ghi có thuộc caller hoặc nằm trong phạm vi mà caller được giao quản lý không?
-- **Quyền thuộc tính:** caller có được sửa trường cụ thể như địa chỉ giao hàng hay giá trị thanh toán không?
-- **Quyền theo trạng thái nghiệp vụ:** đơn hàng đã thanh toán hoặc đã giao có còn được hủy không?
+- **Function-level authorization:** is the caller allowed to invoke read, create, refund, or delete functionality?
+- **Object-level authorization:** does the record belong to the caller or lie within the scope the caller is assigned to manage?
+- **Property-level authorization:** is the caller allowed to modify specific fields such as shipping address or payment amount?
+- **Business-state authorization:** can an order that is already paid or delivered still be canceled?
 
-Không lấy `userId`, `ownerId`, `role` hoặc `tenantId` trong body làm bằng chứng về danh tính hay quyền hạn. Các giá trị đó có thể là dữ liệu nghiệp vụ cần kiểm tra, nhưng danh tính caller phải đến từ security context đã được xác minh. Nếu ứng dụng hỗ trợ quản trị viên hoặc ủy quyền, hãy kiểm tra quyền quản trị/ủy quyền bằng một quy tắc rõ ràng và có thể kiểm toán.
+Do not take `userId`, `ownerId`, `role`, or `tenantId` from the request body as proof of identity or authority. Those values may be business data to validate, but the caller's identity must come from a verified security context. If the application supports administrators or delegation, enforce administrative/delegated access using an explicit, auditable rule.
 
-### Ví dụ: kiểm tra quyền đọc đơn hàng trong Spring
+### Example: enforcing order read access in Spring
 
-Ví dụ sau minh họa hai lớp kiểm tra: quyền gọi chức năng và quyền truy cập đúng bản ghi. Giả sử Spring Security Resource Server đã xác minh JWT, method security đã được bật và claim `sub` được quy ước ánh xạ sang ID khách hàng nội bộ.
+The following example illustrates two layers of checks: function-level permission and access to the specific record. Assume Spring Security Resource Server has verified the JWT, method security is enabled, and the `sub` claim maps to the internal customer ID by convention.
 
 ```java
 @RestController
@@ -101,7 +101,7 @@ class OrderController {
 }
 ```
 
-Service giới hạn truy vấn theo cả ID đơn hàng và ID khách hàng:
+The service scopes the query by both order ID and customer ID:
 
 ```java
 @Service
@@ -121,28 +121,28 @@ class OrderService {
 }
 ```
 
-Phương thức repository có thể được Spring Data JPA tạo từ tên:
+The repository method can be derived by Spring Data JPA from its name:
 
 ```java
 Optional<Order> findByIdAndCustomerId(UUID id, UUID customerId);
 ```
 
-Kiểm tra scope chặn người không có quyền đọc đơn hàng. Điều kiện `id` và `customerId` trong truy vấn ngăn người dùng có scope hợp lệ đọc đơn hàng của khách hàng khác. Ứng dụng thực tế cần xử lý trường hợp `sub` không phải UUID hoặc không trực tiếp là ID khách hàng bằng cách ánh xạ principal sang tài khoản nội bộ. Nếu có quyền truy cập được ủy quyền, điều kiện truy vấn cần phản ánh quan hệ ủy quyền đó.
+The scope check blocks callers without permission to read orders. The `id` and `customerId` predicates in the query prevent a user with a valid scope from reading another customer's order. Production applications need to handle cases where `sub` is not a UUID or not directly the customer ID by mapping the principal to an internal account. If delegated access exists, the query condition must reflect that delegation relationship.
 
-Tùy chính sách sản phẩm, service có thể trả `404 Not Found` cho cả trường hợp không tồn tại và trường hợp caller không có quyền trên bản ghi để tránh tiết lộ sự tồn tại của tài nguyên. Nếu trả `403 Forbidden`, cần cân nhắc liệu việc tiết lộ tài nguyên tồn tại có phù hợp hay không. Dù chọn cách nào, không được trả dữ liệu của bản ghi trước khi hoàn tất kiểm tra quyền.
+Depending on product policy, the service may return `404 Not Found` for both non-existent records and unauthorized records to avoid disclosing resource existence. If returning `403 Forbidden`, consider whether disclosing that the resource exists is appropriate. Either way, record data must never be returned before authorization checks complete.
 
-## 5. Kiểm tra dữ liệu ở ranh giới vào và ra
+## 5. Validating data at ingress and egress boundaries
 
-Validation xác nhận dữ liệu có đúng cấu trúc và hợp lệ theo quy tắc mà endpoint chấp nhận. Nên kiểm tra ở nhiều mức:
+Validation verifies that data is structurally sound and conforms to the rules accepted by the endpoint. It should be enforced at multiple levels:
 
-- **Kiểu và định dạng:** UUID có parse được không, ngày có đúng định dạng không, enum có thuộc tập giá trị hỗ trợ không?
-- **Giới hạn:** chuỗi tối đa bao nhiêu ký tự, số lượng phần tử tối đa bao nhiêu, kích thước request và tệp tải lên tối đa là bao nhiêu?
-- **Ngữ nghĩa:** số lượng đặt hàng phải lớn hơn 0, ngày kết thúc không trước ngày bắt đầu, trạng thái chuyển đổi có hợp lệ không?
-- **Quan hệ dữ liệu:** sản phẩm có tồn tại và còn được phép đặt không, địa chỉ có thuộc tài khoản hiện tại không?
+- **Type and format:** can the UUID be parsed, is the date formatted properly, and does the enum belong to the supported value set?
+- **Bounds:** what are the maximum string length, maximum element count, and maximum request and file upload sizes?
+- **Semantics:** must order quantity be greater than 0, must the end date not precede the start date, and is the state transition valid?
+- **Data relationships:** does the product exist and remain available for ordering, and does the address belong to the current account?
 
-Ưu tiên DTO đầu vào có danh sách trường cho phép. Không bind trực tiếp request vào entity có các trường nội bộ như `ownerId`, `tenantId`, `role`, `approved`, `balance` hoặc `paymentStatus`. Đây là cách giảm lỗi *mass assignment*: caller thêm trường ngoài ý muốn vào JSON và ghi đè thuộc tính mà họ không được phép điều khiển.
+Prefer input DTOs with an explicit allowlist of fields. Do not bind requests directly to entities containing internal fields such as `ownerId`, `tenantId`, `role`, `approved`, `balance`, or `paymentStatus`. This mitigates *mass assignment* vulnerabilities, where a caller adds unintended fields to JSON and overwrites properties they are not allowed to control.
 
-Ví dụ, endpoint cập nhật địa chỉ giao hàng chỉ nên nhận các trường địa chỉ:
+For example, a shipping address update endpoint should accept only address fields:
 
 ```java
 public record UpdateShippingAddressRequest(
@@ -153,88 +153,88 @@ public record UpdateShippingAddressRequest(
 }
 ```
 
-Sau khi validate, service vẫn phải xác minh caller có quyền cập nhật địa chỉ của đơn hàng và trạng thái đơn hàng cho phép thay đổi. Validation không thay thế authorization.
+After validation, the service still must verify that the caller is authorized to update the order's address and that the order status permits the change. Validation does not replace authorization.
 
-Khi truy vấn database, dùng parameterized query hoặc cơ chế binding của ORM thay vì nối chuỗi SQL từ input. Khi trả response, ánh xạ sang response DTO chỉ chứa trường cần thiết cho caller. Không serialize toàn bộ entity nếu entity có dữ liệu nội bộ hoặc dữ liệu cá nhân không cần công khai.
+When querying the database, use parameterized queries or ORM binding mechanisms instead of concatenating SQL strings from input. When returning responses, map to a response DTO containing only the fields the caller needs. Do not serialize entire entities if they contain internal fields or personal data that should not be exposed.
 
-## 6. Kiểm soát lời gọi ra ngoài và nguy cơ SSRF
+## 6. Controlling outbound calls and SSRF risk
 
-Một endpoint có thể nhận URL từ người dùng để tải ảnh, kiểm tra webhook hoặc lấy dữ liệu từ một nguồn khác. Nếu service gọi URL tùy ý bằng quyền mạng của chính nó, attacker có thể khiến service truy cập tài nguyên nội bộ hoặc endpoint metadata của hạ tầng. Đây là rủi ro *Server-Side Request Forgery* (SSRF).
+An endpoint may accept a URL from a user to fetch an image, verify a webhook, or retrieve data from another source. If the service fetches arbitrary URLs using its own network privileges, an attacker can force the service to access internal resources or infrastructure metadata endpoints. This is the risk of *Server-Side Request Forgery* (SSRF).
 
-Các biện pháp quan trọng gồm:
+Key controls include:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS, và ưu tiên allowlist hostname/dịch vụ đã được phê duyệt thay vì chấp nhận URL tùy ý.
-- Kiểm tra địa chỉ IP sau phân giải DNS; chặn loopback, private, link-local và các dải địa chỉ hạ tầng nhạy cảm nếu không có nhu cầu hợp lệ.
-- Xử lý redirect một cách nghiêm ngặt; không để URL được allowlist chuyển hướng sang một đích bị cấm.
-- Đặt timeout, giới hạn kích thước phản hồi và số lần redirect; không đọc phản hồi không giới hạn vào bộ nhớ.
-- Dùng egress policy hoặc proxy kiểm soát kết nối ra ngoài để giới hạn tác động nếu kiểm tra ở ứng dụng bị bỏ sót.
+- Allow only necessary schemes, typically HTTPS, and prefer an allowlist of approved hostnames/services over accepting arbitrary URLs.
+- Inspect IP addresses after DNS resolution; block loopback, private, link-local, and sensitive infrastructure address ranges unless there is a legitimate requirement.
+- Handle redirects strictly; never allow an allowlisted URL to redirect to a prohibited destination.
+- Set timeouts, response size limits, and redirect count limits; never read unbounded responses into memory.
+- Use egress policies or outbound proxies to restrict connections and limit impact if application-level checks are bypassed.
 
-Chỉ kiểm tra chuỗi hostname ban đầu là chưa đủ trong mọi tình huống, vì DNS có thể trả về địa chỉ khác và redirect có thể thay đổi đích đến. Quy tắc kiểm tra phải áp dụng cho địa chỉ thực sự được kết nối.
+Checking only the initial hostname string is insufficient in many situations, because DNS can resolve to a different address and redirects can alter the destination. Validation rules must apply to the actual address being connected to.
 
-## 7. Ngăn lạm dụng tài nguyên và phá vỡ luồng nghiệp vụ
+## 7. Preventing resource abuse and business flow bypass
 
-Một request hợp lệ về cú pháp vẫn có thể gây thiệt hại nếu nó tiêu tốn quá nhiều tài nguyên hoặc gọi sai thứ tự nghiệp vụ. API cần giới hạn theo khả năng xử lý và giá trị nghiệp vụ của từng endpoint.
+A syntactically valid request can still cause harm if it consumes excessive resources or calls business steps out of order. APIs must enforce limits aligned with processing capacity and the business value of each endpoint.
 
-Ví dụ về kiểm soát tài nguyên:
+Examples of resource controls:
 
-- Giới hạn page size, độ sâu phân trang, số ID trong batch và kích thước body.
-- Giới hạn loại tệp, kích thước tệp, thời gian xử lý và số tác vụ chạy đồng thời.
-- Áp dụng rate limit hoặc quota theo tài khoản, API key, tenant và loại thao tác; endpoint tốn kém có thể cần giới hạn riêng.
-- Đặt timeout cho truy vấn database và lời gọi dịch vụ phụ thuộc; tránh để một request giữ kết nối hoặc worker quá lâu.
-- Trả `429 Too Many Requests` khi caller vượt giới hạn phù hợp và có thể cung cấp thông tin retry an toàn.
+- Limit page size, pagination depth, number of IDs in a batch, and body size.
+- Restrict file types, file sizes, processing time, and concurrent tasks.
+- Apply rate limits or quotas by account, API key, tenant, and operation type; expensive endpoints may require dedicated limits.
+- Configure timeouts for database queries and downstream service calls; avoid letting one request hold connections or workers too long.
+- Return `429 Too Many Requests` when callers exceed limits appropriately, optionally providing safe retry information.
 
-Đối với luồng nghiệp vụ, server phải tự xác định giá, chủ sở hữu và trạng thái hiện tại từ nguồn dữ liệu đáng tin cậy. Ví dụ, không nhận `totalAmount` từ client làm số tiền phải thu. Khi tạo thanh toán hoặc thực hiện thao tác có thể được gửi lặp lại do retry mạng, cân nhắc idempotency key và ràng buộc duy nhất ở database để tránh tạo giao dịch trùng.
+For business flows, the server must determine price, owner, and current state from trusted data sources. For instance, do not accept `totalAmount` from the client as the amount to charge. When creating payments or performing operations that may be retried due to network failures, consider idempotency keys and database uniqueness constraints to prevent duplicate transactions.
 
-Hãy mô hình hóa chuyển trạng thái một cách tường minh. Một đơn hàng có thể chuyển từ `PENDING` sang `PAID` sau khi xác minh kết quả thanh toán, nhưng không nên cho phép client tự gửi `status: "PAID"` để bỏ qua bước xác nhận. Mỗi chuyển trạng thái cần kiểm tra chủ thể, quyền, trạng thái hiện tại và điều kiện nghiệp vụ.
+Model state transitions explicitly. An order may transition from `PENDING` to `PAID` after payment outcome verification, but the client should never be allowed to send `status: "PAID"` directly to skip confirmation. Every state transition must verify the actor, permissions, current state, and business conditions.
 
-## 8. Bảo vệ dữ liệu qua toàn bộ vòng đời request
+## 8. Protecting data across the entire request lifecycle
 
-Khi dữ liệu đi qua API, cần kiểm soát cả lúc truyền, lúc lưu, lúc xử lý và lúc ghi log:
+As data flows through an API, controls are needed in transit, at rest, in processing, and in logs:
 
-- Dùng TLS cho kết nối bên ngoài và xác thực phù hợp giữa các service; không coi mã hóa đường truyền là thay thế cho phân quyền.
-- Áp dụng quyền database tối thiểu cho từng service và giới hạn truy vấn theo tenant hoặc phạm vi dữ liệu cần thiết.
-- Chỉ trả các trường caller cần. Che hoặc loại bỏ thông tin nhạy cảm khỏi response, thông báo lỗi và log.
-- Không ghi access token, mật khẩu, secret, dữ liệu thẻ hoặc payload chứa dữ liệu cá nhân đầy đủ vào log.
-- Lưu secret trong hệ thống quản lý secret; có quy trình xoay vòng và thu hồi thông tin xác thực.
-- Mã hóa dữ liệu nhạy cảm khi lưu trữ theo yêu cầu của hệ thống và quản lý khóa tách biệt với dữ liệu.
+- Use TLS for external connections and appropriate authentication between services; do not treat transport encryption as a substitute for authorization.
+- Apply least-privilege database permissions per service and scope queries to the required tenant or data boundary.
+- Return only the fields the caller needs. Mask or strip sensitive data from responses, error messages, and logs.
+- Never log access tokens, passwords, secrets, card data, or payloads containing full personal data.
+- Store secrets in a secret management system; maintain processes for rotating and revoking credentials.
+- Encrypt sensitive data at rest according to system requirements and manage keys separately from data.
 
-Thông báo lỗi cho client nên đủ để xử lý nhưng không tiết lộ stack trace, câu SQL, đường dẫn nội bộ hoặc cấu hình hạ tầng. Chi tiết phục vụ điều tra nên nằm trong log nội bộ có kiểm soát truy cập.
+Error messages returned to clients should be informative enough to handle without leaking stack traces, SQL queries, internal paths, or infrastructure configurations. Investigative details belong in internal logs with restricted access.
 
-## 9. Kiểm thử và giám sát theo ranh giới tin cậy
+## 9. Testing and monitoring along trust boundaries
 
-Kiểm thử API Security cần tập trung vào cả trường hợp được phép và trường hợp bị từ chối. Với mỗi endpoint, hãy kiểm tra ít nhất các tình huống sau:
+API Security testing must cover both allowed cases and denied cases. For each endpoint, test at least the following scenarios:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 |---|---|
-| Không có token hoặc token sai chữ ký/hết hạn | Request bị từ chối trước khi truy cập dữ liệu |
-| Token hợp lệ nhưng thiếu quyền chức năng | Không thực hiện thao tác; trả mã trạng thái phù hợp |
-| Người dùng A thay ID để truy cập dữ liệu của B | Không đọc, sửa hoặc xóa được dữ liệu của B |
-| Caller gửi thêm `ownerId`, `role` hoặc `status` ngoài DTO | Trường bị từ chối hoặc bỏ qua theo hợp đồng; không thay đổi quyền hay trạng thái trái phép |
-| Caller gửi dữ liệu sai định dạng hoặc vượt giới hạn | Request bị từ chối có kiểm soát, không làm service quá tải |
-| Caller yêu cầu service truy cập URL nội bộ | Kết nối bị chặn theo chính sách SSRF |
-| Caller lặp lại thao tác thanh toán hoặc gửi request đồng thời | Không tạo giao dịch trùng hoặc chuyển trạng thái không hợp lệ |
-| Caller truy cập tenant khác | Không thể đọc hoặc làm thay đổi dữ liệu ngoài tenant được cấp |
+| Missing token or invalid signature/expired token | Request is rejected before accessing data |
+| Valid token but missing functional permission | Action is not executed; appropriate status code returned |
+| User A alters ID to access User B's data | Cannot read, modify, or delete User B's data |
+| Caller sends extra `ownerId`, `role`, or `status` outside the DTO | Fields are rejected or ignored per contract; no unauthorized privilege or state change |
+| Caller sends malformed or out-of-bounds data | Request is cleanly rejected without overloading the service |
+| Caller asks the service to access an internal URL | Connection is blocked per SSRF policy |
+| Caller repeats payment action or sends concurrent requests | No duplicate transaction or invalid state transition occurs |
+| Caller accesses another tenant | Cannot read or modify data outside the granted tenant |
 
-Nên có test riêng cho từng endpoint và từng loại đối tượng, thay vì chỉ kiểm tra rằng middleware xác thực hoạt động. Kiểm thử tích hợp cần xác minh điều kiện phân quyền thực sự được áp dụng ở service hoặc truy vấn dữ liệu. Với luồng quan trọng, bổ sung kiểm thử đồng thời và retry.
+Maintain dedicated tests for each endpoint and object type, rather than only verifying that authentication middleware runs. Integration tests should confirm that authorization conditions are actually enforced in the service or data query. For critical flows, add concurrency and retry tests.
 
-Giám sát production nên ghi nhận actor đã được xác minh, endpoint, hành động, mã tham chiếu tài nguyên, quyết định cho phép/từ chối, correlation ID và kết quả xử lý ở mức phù hợp. Không ghi bí mật hoặc payload nhạy cảm. Theo dõi các dấu hiệu như số lượng `401`/`403` tăng bất thường, nhiều lần thử truy cập ID khác nhau, `429` tăng cao, request có kích thước bất thường, truy vấn chậm và lỗi khi gọi hệ thống ngoài. Log cần được bảo vệ khỏi sửa đổi và chỉ người có thẩm quyền mới được truy cập.
+Production monitoring should record the verified actor, endpoint, action, resource reference identifier, allow/deny decision, correlation ID, and processing outcome at an appropriate level. Do not log secrets or sensitive payloads. Track signals such as unusual spikes in `401`/`403` responses, repeated attempts to access different IDs, elevated `429` rates, unusually large requests, slow queries, and errors when calling external systems. Logs must be protected from tampering and accessible only to authorized personnel.
 
-## 10. Checklist thiết kế cho từng endpoint
+## 10. Design checklist for each endpoint
 
-Trước khi đưa endpoint vào sử dụng, hãy trả lời các câu hỏi sau:
+Before releasing an endpoint into production, answer the following questions:
 
-- [ ] Ai là caller hợp lệ và hệ thống xác minh danh tính của họ bằng cách nào?
-- [ ] Caller cần quyền chức năng nào để thực hiện thao tác?
-- [ ] Quyền trên từng object và tenant được kiểm tra ở đâu?
-- [ ] Những trường nào caller được phép gửi hoặc cập nhật?
-- [ ] Quy tắc định dạng, giới hạn và nghiệp vụ nào được áp dụng cho input?
-- [ ] Response có tiết lộ dữ liệu ngoài nhu cầu của caller không?
-- [ ] Endpoint có gọi URL hoặc dịch vụ bên ngoài không; đích đến được giới hạn thế nào?
-- [ ] Có giới hạn kích thước, tần suất, thời gian xử lý và số tác vụ đồng thời không?
-- [ ] Retry hoặc gọi đồng thời có thể tạo giao dịch trùng hay phá vỡ trạng thái không?
-- [ ] Có test cho truy cập trái phép, sai tenant, input độc hại và lạm dụng tài nguyên không?
-- [ ] Log và metric có đủ để phát hiện hành vi bất thường mà không làm lộ dữ liệu nhạy cảm không?
+- [ ] Who is a legitimate caller and how does the system verify their identity?
+- [ ] What functional permissions does the caller need to perform the operation?
+- [ ] Where are object-level and tenant-level permissions checked?
+- [ ] Which fields is the caller allowed to send or update?
+- [ ] What format, bounds, and business rules are enforced on input?
+- [ ] Does the response expose data beyond what the caller needs?
+- [ ] Does the endpoint call external URLs or services; how are destinations restricted?
+- [ ] Are there limits on size, rate, processing time, and concurrent operations?
+- [ ] Can retries or concurrent calls create duplicate transactions or corrupt state?
+- [ ] Are there tests for unauthorized access, cross-tenant access, malicious input, and resource abuse?
+- [ ] Are logs and metrics sufficient to detect anomalous behavior without exposing sensitive data?
 
-## Kết luận
+## Conclusion
 
-Hãy xem mỗi API endpoint là một cổng thực thi chính sách bảo mật giữa caller và năng lực của service. Hệ thống phải xác minh danh tính, quyền chức năng, quyền trên object, dữ liệu được phép thay đổi và điều kiện nghiệp vụ trước khi truy cập hoặc cập nhật dữ liệu. Gateway, service, database và các kết nối ra ngoài đều cần thực thi phần kiểm soát phù hợp với ranh giới mà chúng quản lý. Cách tiếp cận này giúp API Security bảo vệ đúng tài nguyên và luồng nghiệp vụ, thay vì chỉ dựa vào việc người dùng đã đăng nhập hoặc kết nối đã được mã hóa.
+Treat every API endpoint as a security policy enforcement gate between the caller and the service's capabilities. The system must verify identity, functional permissions, object permissions, modifiable fields, and business conditions before reading or updating data. Gateways, services, databases, and outbound connections all need to enforce controls appropriate to the boundary they govern. This approach ensures API Security protects the actual resources and business flows, rather than relying solely on whether a user is logged in or the connection is encrypted.

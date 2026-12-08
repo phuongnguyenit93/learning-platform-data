@@ -1,21 +1,21 @@
-# Thời điểm mở rộng property, property chưa được đặt và ký tự escape
+# Property Expansion Timing, Unset Properties, and Escape Characters
 
-Trong Apache Ant, property là cách lưu các giá trị cấu hình để tái sử dụng trong `build.xml`. Bạn thường gặp cú pháp `${tên-property}` trong đường dẫn, tên tệp, classpath hoặc thông điệp. Tuy nhiên, một property chỉ thay thế được khi nó đã có giá trị tại thời điểm Ant xử lý phần tham chiếu đó.
+In Apache Ant, properties are how configuration values are stored for reuse in `build.xml`. You frequently encounter the `${property-name}` syntax in paths, filenames, classpaths, or messages. However, a property is only substituted if it already has a value at the time Ant processes that reference.
 
-Điều này đặc biệt quan trọng khi property được đặt bên trong target, khi một target phụ thuộc vào target khác, hoặc khi buildfile cần giữ nguyên một chuỗi trông giống property reference. Nếu hiểu sai thời điểm mở rộng, bạn có thể thấy `${...}` vẫn xuất hiện trong đầu ra, hoặc một đường dẫn nhận giá trị không như mong đợi.
+This is especially important when a property is set inside a target, when one target depends on another, or when a buildfile needs to preserve a string that looks like a property reference. If you misunderstand expansion timing, you may see literal `${...}` still appearing in output, or a path receiving an unexpected value.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách Ant mở rộng biểu thức `${property.name}`.
-- Xác định khi nào một property cần được đặt để task sử dụng được nó.
-- Hiểu điều gì xảy ra khi tham chiếu một property chưa tồn tại.
-- Phân biệt property chưa được đặt với property có giá trị rỗng.
-- Dùng `$${...}` để giữ nguyên một property reference dưới dạng văn bản.
-- Phân biệt escape của Ant với escape của XML và tệp `.properties`.
+- Explain how Ant expands `${property.name}` expressions.
+- Determine when a property must be set so a task can use it.
+- Understand what happens when referencing a non-existent property.
+- Distinguish an unset property from an empty-valued property.
+- Use `$${...}` to preserve a property reference as literal text.
+- Distinguish Ant escaping from XML escaping and `.properties` file escaping.
 
-## 1. Property và cú pháp tham chiếu
+## 1. Properties and reference syntax
 
-Property lưu một giá trị cấu hình dưới một tên. Có thể khai báo property bằng task `<property>`:
+A property stores a configuration value under a name. Properties can be declared using the `<property>` task:
 
 ```xml
 <project name="property-demo" default="show">
@@ -29,36 +29,36 @@ Property lưu một giá trị cấu hình dưới một tên. Có thể khai b�
 </project>
 ```
 
-Khi Ant xử lý các task trong target `show`, các biểu thức:
+When Ant processes the tasks in the `show` target, the expressions:
 
-- `${app.name}` được thay bằng giá trị của property `app.name`.
-- `${build.dir}` được thay bằng đường dẫn đã được xác định cho property `build.dir`.
+- `${app.name}` is replaced by the value of the `app.name` property.
+- `${build.dir}` is replaced by the path resolved for the `build.dir` property.
 
-Kết quả thông báo có dạng:
+The message output looks like:
 
 ```text
 Application: HelloApp
 Build directory: .../build
 ```
 
-Đường dẫn đầy đủ phụ thuộc vào thư mục dự án trên máy đang chạy build.
+The full path depends on the project directory on the machine running the build.
 
-Tên property phân biệt chữ hoa và chữ thường. `${build.dir}` và `${Build.dir}` là hai tham chiếu khác nhau. Nên đặt tên có ý nghĩa và dùng nhất quán, ví dụ `src.dir`, `build.dir`, `classes.dir`, `jar.file`.
+Property names are case-sensitive. `${build.dir}` and `${Build.dir}` are two different references. Use meaningful and consistent names, such as `src.dir`, `build.dir`, `classes.dir`, and `jar.file`.
 
-Property thường được dùng trong thuộc tính task:
+Properties are commonly used in task attributes:
 
 ```xml
 <mkdir dir="${build.dir}/classes" />
 <javac srcdir="${src.dir}" destdir="${build.dir}/classes" />
 ```
 
-Khi Ant cấu hình task để thực thi, nó thay thế các tham chiếu property có thể giải quyết bằng giá trị hiện có. Property vì vậy giúp tránh lặp lại các đường dẫn và thông tin cấu hình ở nhiều nơi.
+When Ant configures a task for execution, it replaces resolvable property references with their current values. Properties thus help avoid repeating paths and configuration details across multiple places.
 
-## 2. Thời điểm mở rộng property
+## 2. Property expansion timing
 
-Điểm cần ghi nhớ là Ant mở rộng property reference dựa trên những property đang có tại thời điểm giá trị được xử lý. Với các task nằm trong target, việc cấu hình và thực thi task diễn ra khi target được chạy. Do đó, một task có thể sử dụng property do task trước đó trong cùng luồng thực thi đặt ra.
+The key point to remember is that Ant expands property references based on the properties existing at the time the value is processed. For tasks inside a target, task configuration and execution happen when the target runs. Consequently, a task can use a property set by an earlier task in the same execution flow.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="timing-demo" default="show">
@@ -69,17 +69,17 @@ Ví dụ:
 </project>
 ```
 
-Khi chạy `ant show`, Ant thực hiện task `<property>` trước, sau đó mới cấu hình và thực hiện task `<echo>`. Vì `greeting` đã được đặt trước khi `<echo>` cần giá trị đó, kết quả là:
+When running `ant show`, Ant executes the `<property>` task first, then configures and executes the `<echo>` task. Because `greeting` was set before `<echo>` needed that value, the output is:
 
 ```text
 Hello from Ant
 ```
 
-Thứ tự task bên trong target có ý nghĩa. Nếu một task cần property do task khác tạo ra, task thiết lập property phải chạy trước task sử dụng nó.
+Task order inside a target matters. If one task needs a property created by another task, the task setting the property must run before the task using it.
 
-### 2.1. Property được đặt trong target phụ thuộc
+### 2.1. Properties set in a dependent target
 
-Property cũng có thể được đặt ở một target riêng, rồi dùng trong target phụ thuộc vào nó:
+A property can also be set in a separate target and then used in a target that depends on it:
 
 ```xml
 <project name="timing-demo" default="package">
@@ -96,9 +96,9 @@ Property cũng có thể được đặt ở một target riêng, rồi dùng tr
 </project>
 ```
 
-Khi chạy `ant package`, Ant giải quyết phụ thuộc `define-output` trước. Target này đặt `release.dir`; sau đó target `package` mới thực hiện các task sử dụng `${release.dir}`.
+When running `ant package`, Ant resolves the `define-output` dependency first. That target sets `release.dir`; afterward, the `package` target executes the tasks using `${release.dir}`.
 
-Trình tự có thể biểu diễn như sau:
+The sequence can be illustrated as follows:
 
 ```text
 ant package
@@ -106,20 +106,20 @@ ant package
      v
 define-output
      |
-     +-- đặt release.dir
+     +-- sets release.dir
      |
      v
 package
      |
-     +-- mở rộng ${release.dir}
-     +-- tạo thư mục và tệp JAR
+     +-- expands ${release.dir}
+     +-- creates directory and JAR file
 ```
 
-Đây là lý do `depends` không chỉ giúp sắp xếp các bước build mà còn bảo đảm property cần thiết được đặt trước khi target sử dụng nó.
+This is why `depends` not only orders build steps, but also ensures required properties are set before a target uses them.
 
-### 2.2. Tham chiếu trước khi property được đặt
+### 2.2. Referencing before the property is set
 
-Nếu task sử dụng property trước khi property đó tồn tại, Ant không thể thay thế tham chiếu bằng giá trị mong muốn. Ví dụ:
+If a task uses a property before that property exists, Ant cannot replace the reference with the desired value. Example:
 
 ```xml
 <project name="timing-demo" default="wrong-order">
@@ -137,15 +137,15 @@ Nếu task sử dụng property trước khi property đó tồn tại, Ant khô
 </project>
 ```
 
-Khi chạy `ant wrong-order`, target `show-version` được xử lý trước `set-version`. Tại thời điểm task `<echo>` trong `show-version` được cấu hình, `app.version` chưa tồn tại. Ant thường giữ nguyên tham chiếu chưa giải quyết, nên thông điệp có dạng:
+When running `ant wrong-order`, the `show-version` target is processed before `set-version`. At the time the `<echo>` task in `show-version` is configured, `app.version` does not exist yet. Ant typically leaves unresolved references intact, so the message looks like:
 
 ```text
 Version: ${app.version}
 ```
 
-Sau đó `set-version` mới đặt property `app.version`. Việc đặt property muộn không quay lại cấu hình và thực hiện lại task `<echo>` đã chạy trước đó.
+Then `set-version` sets the `app.version` property. Setting the property late does not go back to reconfigure and re-execute the `<echo>` task that already ran earlier.
 
-Sửa thứ tự phụ thuộc:
+Fix the dependency order:
 
 ```xml
 <target name="correct-order" depends="set-version,show-version">
@@ -153,25 +153,25 @@ Sửa thứ tự phụ thuộc:
 </target>
 ```
 
-Khi chạy `ant correct-order`, `set-version` được thực hiện trước `show-version`, vì vậy thông điệp sẽ là:
+When running `ant correct-order`, `set-version` executes before `show-version`, so the message will be:
 
 ```text
 Version: 1.0
 ```
 
-Trong buildfile thực tế, hãy khai báo quan hệ phụ thuộc theo dữ liệu mà target sau cần. Đừng dựa vào việc property có thể được đặt ở một target nào đó mà không bảo đảm target đó chạy trước.
+In real buildfiles, declare dependencies according to the data needed by subsequent targets. Do not rely on a property being set in some target without ensuring that target runs first.
 
-### 2.3. Property khai báo ở cấp project và property trong target
+### 2.3. Project-level properties vs. target-level properties
 
-Property có thể được khai báo ở cấp `<project>` hoặc bên trong `<target>`:
+Properties can be declared at the `<project>` level or inside a `<target>`:
 
 ```xml
 <project name="demo" default="compile">
-    <!-- Cấu hình chung của project -->
+    <!-- Shared project configuration -->
     <property name="src.dir" location="src" />
 
     <target name="compile">
-        <!-- Cấu hình chỉ được đặt khi target này chạy -->
+        <!-- Configuration set only when this target runs -->
         <property name="classes.dir" location="build/classes" />
         <mkdir dir="${classes.dir}" />
         <javac srcdir="${src.dir}" destdir="${classes.dir}" />
@@ -179,13 +179,13 @@ Property có thể được khai báo ở cấp `<project>` hoặc bên trong `<
 </project>
 ```
 
-Property ở cấp project thường dùng cho cấu hình chung mà nhiều target cần. Property đặt trong target hữu ích khi giá trị chỉ cần được thiết lập khi target đó chạy hoặc khi việc thiết lập phụ thuộc vào một bước trước đó.
+Project-level properties are typically used for shared configuration needed by many targets. Properties placed inside a target are useful when a value only needs to be set if that target runs or when setup depends on an earlier step.
 
-Không nên hiểu rằng property khai báo trong target chỉ có hiệu lực cục bộ trong target đó. Property thông thường của Ant là property cấp project và có thể được các target chạy sau sử dụng. Nếu cần phạm vi cục bộ, Ant có cơ chế riêng như task `<local>` trong các phiên bản hỗ trợ; đó là chủ đề nâng cao và khác với property thông thường.
+Do not assume that a property declared inside a target is scoped locally to that target. Standard Ant properties are project-wide and can be used by targets that run afterward. If local scope is needed, Ant has a dedicated mechanism such as the `<local>` task in supported versions; that is an advanced topic and differs from standard properties.
 
-## 3. Property chưa được đặt: điều gì xảy ra?
+## 3. Unset properties: what happens?
 
-Một property chưa được đặt là property không tồn tại trong tập property hiện có tại thời điểm Ant xử lý tham chiếu. Ví dụ:
+An unset property is a property that does not exist in the current property set at the time Ant processes the reference. Example:
 
 ```xml
 <target name="show">
@@ -193,59 +193,59 @@ Một property chưa được đặt là property không tồn tại trong tập
 </target>
 ```
 
-Nếu không có khai báo nào đặt `output.dir` trước khi task `<echo>` được cấu hình, Ant thường để nguyên chuỗi `${output.dir}`. Ant không mặc định thay property chưa tồn tại thành chuỗi rỗng.
+If no declaration set `output.dir` before the `<echo>` task is configured, Ant typically leaves the string `${output.dir}` unchanged. Ant does not replace non-existent properties with an empty string by default.
 
-Điều này quan trọng khi dùng property trong đường dẫn:
+This matters when using properties in paths:
 
 ```xml
 <copy file="config/app.properties" todir="${deploy.dir}" />
 ```
 
-Nếu `deploy.dir` chưa được đặt, task có thể nhận chuỗi chứa nguyên tham chiếu `${deploy.dir}` làm đường dẫn và thất bại khi thực thi. Khi thấy một property reference xuất hiện nguyên dạng trong log hoặc thông báo, hãy kiểm tra xem property đó đã được khai báo hay chưa và target thiết lập nó có chạy trước hay không.
+If `deploy.dir` is not set yet, the task may receive the string containing the literal reference `${deploy.dir}` as the path and fail during execution. When you see a literal property reference appear in logs or messages, check whether that property has been declared and whether the target setting it ran earlier.
 
-### 3.1. Các cách đặt property
+### 3.1. Ways to set properties
 
-Property có thể được đặt từ nhiều nguồn. Một số cách thường dùng:
+Properties can be set from multiple sources. Some common methods:
 
-**Khai báo trực tiếp trong buildfile:**
+**Declaring directly in the buildfile:**
 
 ```xml
 <property name="app.version" value="1.0" />
 ```
 
-**Đọc từ tệp property:**
+**Reading from a property file:**
 
 ```xml
 <property file="build.properties" />
 ```
 
-Ví dụ nội dung `build.properties`:
+Example contents of `build.properties`:
 
 ```properties
 app.version=1.0
 deploy.dir=build/deploy
 ```
 
-**Nhận giá trị từ dòng lệnh:**
+**Receiving values from the command line:**
 
 ```bash
 ant -Dapp.version=2.0 package
 ```
 
-Trong buildfile, có thể tham chiếu `${app.version}`. Giá trị truyền bằng `-D` được đặt từ lúc khởi chạy Ant và thường được dùng để ghi đè giá trị mặc định trong buildfile, bởi property của Ant không thể bị thay đổi sau khi đã được đặt.
+In the buildfile, you can reference `${app.version}`. Values passed with `-D` are set when Ant starts and are commonly used to override default values in the buildfile, since Ant properties cannot be modified once set.
 
-**Đọc biến môi trường:**
+**Reading environment variables:**
 
 ```xml
 <property environment="env" />
 <echo message="Java home: ${env.JAVA_HOME}" />
 ```
 
-Với khai báo `environment="env"`, Ant đưa các biến môi trường vào property có tiền tố `env.`. Chẳng hạn, biến môi trường `JAVA_HOME` được tham chiếu bằng `${env.JAVA_HOME}`.
+With the `environment="env"` declaration, Ant brings environment variables into properties prefixed with `env.`. For example, the `JAVA_HOME` environment variable is referenced with `${env.JAVA_HOME}`.
 
-### 3.2. Thứ tự khai báo và tính bất biến
+### 3.2. Declaration order and immutability
 
-Property thông thường của Ant là bất biến: sau khi đã có giá trị, một lần khai báo thông thường tiếp theo không thay đổi giá trị đó.
+Standard Ant properties are immutable: once a property has a value, a subsequent standard declaration does not change that value.
 
 ```xml
 <property name="environment" value="development" />
@@ -254,33 +254,33 @@ Property thông thường của Ant là bất biến: sau khi đã có giá tr�
 <echo message="Environment: ${environment}" />
 ```
 
-Thông điệp vẫn là:
+The message remains:
 
 ```text
 Environment: development
 ```
 
-Lệnh khai báo thứ hai không ghi đè giá trị đã có. Quy tắc này cũng giải thích vì sao property truyền bằng `-D` có thể giữ giá trị ưu tiên: khi buildfile chạy đến khai báo cùng tên, property đã tồn tại nên giá trị mới không thay thế nó.
+The second declaration does not overwrite the existing value. This rule also explains why properties passed via `-D` retain priority: when the buildfile reaches a declaration of the same name, the property already exists, so the new value does not replace it.
 
-Vì vậy, nếu một property chưa được đặt, bạn có thể đặt nó ở bước sau để các task tiếp theo sử dụng. Nhưng nếu property đã được đặt, không thể xem nó như một biến thông thường để gán lại nhiều lần. Hãy dùng tên property khác cho các giá trị khác nhau hoặc chọn một cơ chế cấu hình phù hợp.
+Therefore, if a property is not yet set, you can set it in a later step for subsequent tasks to use. However, if a property is already set, you cannot treat it as a regular variable to reassign multiple times. Use different property names for different values or choose an appropriate configuration mechanism.
 
-## 4. Phân biệt property chưa đặt và property rỗng
+## 4. Distinguishing unset properties from empty properties
 
-Hai trạng thái này không giống nhau:
+These two states are not the same:
 
-- **Chưa đặt:** Ant không có property với tên đó.
-- **Đã đặt giá trị rỗng:** property tồn tại, nhưng giá trị của nó là chuỗi rỗng.
+- **Unset:** Ant has no property with that name.
+- **Set to empty:** the property exists, but its value is an empty string.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="optional.suffix" value="" />
 <echo message="Suffix=[${optional.suffix}]" />
 ```
 
-Property `optional.suffix` tồn tại và có giá trị rỗng, nên thông điệp có dạng `Suffix=[]`. Nếu property chưa được khai báo, tham chiếu có thể vẫn xuất hiện nguyên dạng là `${optional.suffix}`.
+The `optional.suffix` property exists and has an empty value, so the message looks like `Suffix=[]`. If the property had not been declared, the reference might still appear literally as `${optional.suffix}`.
 
-Sự khác biệt này đặc biệt quan trọng với điều kiện `if` và `unless` của target. Các thuộc tính này kiểm tra **sự tồn tại của property**, không kiểm tra xem giá trị có phải chuỗi `true` hay không.
+This distinction is especially important for a target's `if` and `unless` conditions. These attributes test **property existence**, not whether the value is the string `true`.
 
 ```xml
 <target name="publish" if="publish.enabled">
@@ -292,14 +292,14 @@ Sự khác biệt này đặc biệt quan trọng với điều kiện `if` và 
 </target>
 ```
 
-- Target `publish` được xét để chạy khi property `publish.enabled` đã tồn tại.
-- Target `local-only` được xét để chạy khi property `ci.build` chưa tồn tại.
-- Nếu đặt `publish.enabled` thành chuỗi `false`, property vẫn tồn tại; điều kiện `if="publish.enabled"` vẫn được thỏa mãn.
-- Một property có giá trị rỗng vẫn là property đã được đặt.
+- The `publish` target is considered for execution when the `publish.enabled` property exists.
+- The `local-only` target is considered for execution when the `ci.build` property does not exist.
+- If `publish.enabled` is set to the string `false`, the property still exists; the `if="publish.enabled"` condition is still satisfied.
+- A property with an empty value is still a set property.
 
-Nếu cần kiểm tra điều kiện theo giá trị, hãy dùng các task điều kiện như `<condition>` cùng những điều kiện con phù hợp, thay vì coi `if`/`unless` của target là phép so sánh boolean.
+If you need to evaluate conditions by value, use conditional tasks such as `<condition>` with appropriate nested conditions instead of treating target `if`/`unless` as boolean comparisons.
 
-Ví dụ kiểm tra một property có tồn tại:
+Example checking whether a property exists:
 
 ```xml
 <target name="check-version">
@@ -310,15 +310,15 @@ Ví dụ kiểm tra một property có tồn tại:
 </target>
 ```
 
-`<isset>` kiểm tra sự tồn tại của property `app.version`; task `<condition>` đặt `version.is.set` khi điều kiện đúng. Đây là cách hữu ích khi muốn biến trạng thái tồn tại thành một property khác để các bước sau sử dụng.
+`<isset>` checks the existence of the `app.version` property; the `<condition>` task sets `version.is.set` when the condition is true. This is a useful way to turn existence status into another property for later steps to use.
 
-## 5. Ký tự escape trong property reference
+## 5. Escape characters in property references
 
-Ant nhận diện cú pháp `${...}` là tham chiếu property. Đôi khi bạn muốn giữ nguyên cú pháp này dưới dạng văn bản, ví dụ khi tạo tệp mẫu, viết hướng dẫn hoặc truyền một placeholder cho công cụ khác xử lý sau.
+Ant recognizes `${...}` syntax as a property reference. Sometimes you want to preserve this syntax as literal text, for instance when generating template files, writing instructions, or passing a placeholder to another tool to process later.
 
-Trong Ant hiện đại, có thể dùng hai ký tự `$` để escape phần mở đầu của property reference. Cú pháp thường dùng là `$${tên-property}`. Ant bỏ một ký tự `$` escape và giữ lại chuỗi `${tên-property}` thay vì mở rộng property đó ở lần xử lý hiện tại.
+In modern Ant, you can use two `$` characters to escape the opening of a property reference. The common syntax is `$${property-name}`. Ant strips one escape `$` character and keeps the string `${property-name}` instead of expanding that property during the current pass.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="escape-demo" default="show">
@@ -331,25 +331,25 @@ Ví dụ:
 </project>
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Expanded: 1.0
 Literal: ${app.version}
 ```
 
-Ở dòng đầu, Ant thay `${app.version}` bằng giá trị `1.0`. Ở dòng thứ hai, `$${app.version}` yêu cầu Ant giữ cú pháp `${app.version}` như văn bản.
+On the first line, Ant replaces `${app.version}` with the value `1.0`. On the second line, `$${app.version}` instructs Ant to keep the `${app.version}` syntax as text.
 
-### 5.1. Khi nào cần giữ nguyên `${...}`?
+### 5.1. When do you need to preserve `${...}`?
 
-Một số trường hợp thực tế:
+Some practical cases:
 
-- Tạo tệp cấu hình mẫu có placeholder để ứng dụng thay thế ở thời điểm chạy.
-- Sinh một script hoặc tệp build khác có cú pháp `${...}` riêng.
-- In hướng dẫn cho người dùng, trong đó cần hiển thị cú pháp property.
-- Truyền một biểu thức đến công cụ xử lý ở bước sau thay vì để Ant thay thế ngay.
+- Generating a template configuration file containing placeholders for an application to substitute at runtime.
+- Generating another script or buildfile that has its own `${...}` syntax.
+- Printing instructions for users where property syntax needs to be shown.
+- Passing an expression to a downstream tool rather than having Ant substitute it immediately.
 
-Ví dụ tạo tệp mẫu:
+Example generating a template file:
 
 ```xml
 <target name="write-template">
@@ -357,88 +357,88 @@ Ví dụ tạo tệp mẫu:
 </target>
 ```
 
-Khi task `<echo>` ghi tệp, các placeholder `${API_URL}` và `${API_KEY}` được giữ lại để ứng dụng hoặc công cụ triển khai thay thế sau. `${line.separator}` là property của Ant, nên nó được mở rộng thành ký tự xuống dòng của hệ điều hành.
+When the `<echo>` task writes the file, the placeholders `${API_URL}` and `${API_KEY}` are preserved for the application or deployment tool to substitute later. `${line.separator}` is an Ant property, so it expands to the operating system's newline character.
 
-Lưu ý: ví dụ trên minh họa việc escape placeholder cho một bước xử lý sau. Nếu tệp đầu ra cần một định dạng cụ thể, hãy kiểm tra thêm quy tắc escape của chính định dạng đó.
+Note: the example above illustrates escaping placeholders for a later processing step. If the output file requires a specific format, also check the escaping rules of that format itself.
 
-### 5.2. Escape không giống dấu gạch chéo ngược
+### 5.2. Escaping is not done with a backslash
 
-Không nên mặc định dùng dấu gạch chéo ngược để escape property reference trong buildfile:
+Do not assume a backslash escapes a property reference in a buildfile:
 
 ```xml
 <echo message="${app.version}" />
 ```
 
-Đây là property reference thông thường. Việc viết `\${app.version}` không phải cách escape property reference đáng tin cậy trong cú pháp Ant; hãy dùng `$${app.version}` khi muốn giữ nguyên placeholder.
+This is a standard property reference. Writing `\${app.version}` is not a reliable way to escape a property reference in Ant syntax; use `$${app.version}` when you want to keep the placeholder literal.
 
-Trong XML, dấu `$` không phải ký tự đặc biệt. Escape `$` là quy tắc của cơ chế property expansion của Ant, không phải quy tắc của XML.
+In XML, the `$` sign is not a special character. `$` escaping is a rule of Ant's property expansion mechanism, not an XML rule.
 
-## 6. Phân biệt escape của Ant, XML và tệp `.properties`
+## 6. Distinguishing escaping in Ant, XML, and `.properties` files
 
-Một buildfile XML có thể trải qua nhiều lớp xử lý. Mỗi lớp có quy tắc riêng:
+An XML buildfile may pass through multiple processing layers. Each layer has its own rules:
 
-| Ngữ cảnh | Ký hiệu hoặc cách viết | Ý nghĩa |
+| Context | Notation or syntax | Meaning |
 |---|---|---|
-| Ant property expansion | `${name}` | Tham chiếu property tên `name`. |
-| Escape property expansion của Ant | `$${name}` | Giữ lại chuỗi `${name}` như văn bản. |
-| XML attribute | `&amp;` | Biểu diễn ký tự `&` trong nội dung XML. |
-| XML attribute | `&lt;` và `&gt;` | Biểu diễn ký tự `<` và `>` trong nội dung XML. |
-| XML attribute | `&quot;` và `&apos;` | Biểu diễn dấu nháy kép và nháy đơn khi cần. |
-| Java properties file | `\n`, `\t`, `\\`, `\uXXXX` | Các dạng escape theo cú pháp tệp properties của Java. |
+| Ant property expansion | `${name}` | References the property named `name`. |
+| Ant property expansion escape | `$${name}` | Preserves the literal string `${name}` as text. |
+| XML attribute | `&amp;` | Represents the `&` character in XML content. |
+| XML attribute | `&lt;` and `&gt;` | Represents the `<` and `>` characters in XML content. |
+| XML attribute | `&quot;` and `&apos;` | Represents double and single quotes when needed. |
+| Java properties file | `\n`, `\t`, `\\`, `\uXXXX` | Escapes according to Java properties file syntax. |
 
-Ví dụ:
+Example:
 
 ```xml
 <echo message="A &amp; B" />
 <echo message="Literal placeholder: $${user.name}" />
 ```
 
-Dòng thứ nhất dùng `&amp;` để XML biểu diễn dấu `&`. Dòng thứ hai dùng `$${user.name}` để Ant không mở rộng property reference. Hai cách escape giải quyết hai vấn đề khác nhau.
+The first line uses `&amp;` so XML represents the `&` sign. The second line uses `$${user.name}` so Ant does not expand the property reference. The two escaping styles solve two different problems.
 
-Nếu nạp tệp bằng `<property file="build.properties" />`, nội dung tệp được đọc theo quy tắc của Java properties. Ví dụ:
+If loading a file with `<property file="build.properties" />`, file contents are read according to Java properties rules. Example:
 
 ```properties
 message=Line one\nLine two
 windows.path=C:\\tools\\java
 ```
 
-Ở đây `\n` và `\\` thuộc cú pháp của tệp properties; chúng không phải cú pháp escape `${...}` của Ant.
+Here `\n` and `\\` belong to properties file syntax; they are not Ant `${...}` escape syntax.
 
-## 7. Những tình huống cần chú ý về thời điểm mở rộng
+## 7. Scenarios requiring attention regarding expansion timing
 
-### 7.1. Giá trị property được mở rộng khi property được thiết lập
+### 7.1. Property values are expanded when the property is set
 
-Khi một task `<property>` đặt giá trị dựa trên property khác, các tham chiếu trong giá trị được xử lý tại thời điểm task property thiết lập giá trị đó. Ví dụ:
+When a `<property>` task sets a value based on another property, references inside that value are processed at the time the property task sets that value. Example:
 
 ```xml
 <property name="base.dir" location="project" />
 <property name="classes.dir" location="${base.dir}/build/classes" />
 ```
 
-`classes.dir` được tạo từ giá trị `base.dir` đang có ở thời điểm khai báo thứ hai được xử lý. Vì vậy, nên đặt các property nền trước các property dẫn xuất.
+`classes.dir` is constructed from the value of `base.dir` present at the time the second declaration is processed. Therefore, place base properties before derived properties.
 
-Nếu tham chiếu chưa tồn tại tại thời điểm thiết lập property, đừng kỳ vọng nó tự động được tính lại sau khi một property khác xuất hiện. Hãy sắp xếp lại thứ tự khai báo hoặc đặt property dẫn xuất trong target chạy sau khi các giá trị nền đã sẵn sàng.
+If a reference does not exist yet at the time a property is set, do not expect it to be automatically recomputed after another property appears. Reorder the declarations or set the derived property in a target that runs after the base values are ready.
 
-### 7.2. Giá trị property không tự thay đổi khi nguồn thay đổi
+### 7.2. Property values do not automatically update when sources change
 
-Property bất biến nên một giá trị dẫn xuất không hoạt động như công thức spreadsheet được tính lại mỗi khi đầu vào đổi. Ví dụ:
+Properties are immutable, so a derived value does not behave like a spreadsheet formula recalculated whenever an input changes. Example:
 
 ```xml
 <property name="root.dir" value="build" />
 <property name="output.dir" value="${root.dir}/classes" />
 ```
 
-Sau khi `output.dir` được đặt, nó giữ giá trị đã thiết lập. Việc có một khai báo khác cho `root.dir` sau đó không làm `output.dir` tự tính lại.
+Once `output.dir` is set, it retains the set value. Having another declaration for `root.dir` later does not cause `output.dir` to recalculate.
 
-### 7.3. Giá trị đến từ dòng lệnh
+### 7.3. Values coming from the command line
 
-Khi người dùng truyền property bằng `-D`, giá trị đó có sẵn từ lúc Ant khởi chạy:
+When a user passes a property via `-D`, that value is available from the moment Ant launches:
 
 ```bash
 ant -Dbuild.dir=build-ci package
 ```
 
-Trong buildfile:
+In the buildfile:
 
 ```xml
 <property name="build.dir" value="build" />
@@ -447,26 +447,26 @@ Trong buildfile:
 </target>
 ```
 
-Giá trị `build-ci` từ dòng lệnh được giữ lại vì property đã được đặt trước khi task `<property>` trong buildfile cố đặt giá trị mặc định `build`. Đây là cách thường dùng để cho phép thay đổi đường dẫn hoặc chế độ build mà không sửa buildfile.
+The `build-ci` value from the command line is kept because the property was already set before the `<property>` task in the buildfile tried to set the default value `build`. This is the standard way to allow changing paths or build modes without modifying the buildfile.
 
-### 7.4. Giá trị được đặt bởi tệp property
+### 7.4. Values set by a property file
 
-Có thể kết hợp giá trị mặc định với tệp cấu hình:
+You can combine default values with a configuration file:
 
 ```xml
 <property name="build.dir" value="build" />
 <property file="build.properties" />
 ```
 
-Nếu `build.properties` có `build.dir=build-local`, giá trị mặc định đã được đặt trước nên tệp properties không ghi đè nó. Nếu muốn tệp cấu hình cung cấp giá trị trước, hãy đặt `<property file="build.properties" />` trước khai báo mặc định hoặc dùng cấu trúc fallback thích hợp. Vì property bất biến, thứ tự nguồn cấu hình có ảnh hưởng đến kết quả.
+If `build.properties` contains `build.dir=build-local`, the default value was already set first, so the properties file does not overwrite it. If you want the configuration file to supply values first, place `<property file="build.properties" />` before default declarations or use an appropriate fallback structure. Because properties are immutable, the order of configuration sources affects the result.
 
-## 8. Ví dụ tổng hợp: quản lý cấu hình và placeholder
+## 8. Comprehensive example: managing configuration and placeholders
 
-Ví dụ sau kết hợp property cấp project, property được đặt trong target, property truyền từ dòng lệnh, property chưa được đặt và escape placeholder:
+The following example combines project-level properties, target-set properties, command-line properties, unset properties, and placeholder escaping:
 
 ```xml
 <project name="property-lifecycle" default="show">
-    <!-- Giá trị mặc định; có thể được thay bằng -D từ dòng lệnh -->
+    <!-- Default values; can be replaced with -D from the command line -->
     <property name="app.name" value="SampleApp" />
     <property name="build.dir" value="build" />
 
@@ -485,13 +485,13 @@ Ví dụ sau kết hợp property cấp project, property được đặt trong 
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant show
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Application: SampleApp
@@ -501,27 +501,27 @@ Template placeholder: ${DEPLOY_ENV}
 Optional value: ${optional.value}
 ```
 
-Giải thích:
+Explanation:
 
-- `app.name` và `build.dir` được đặt ở cấp project.
-- `release.dir` và `app.version` được đặt khi target `define-release` chạy.
-- `show` phụ thuộc `define-release`, nên các property trong target này đã tồn tại khi task echo cần chúng.
-- `$${DEPLOY_ENV}` giữ nguyên placeholder để một hệ thống khác thay thế sau.
-- `optional.value` chưa được đặt, nên tham chiếu của nó vẫn hiển thị nguyên dạng.
+- `app.name` and `build.dir` are set at the project level.
+- `release.dir` and `app.version` are set when the `define-release` target runs.
+- `show` depends on `define-release`, so the properties from that target already exist when the `echo` tasks need them.
+- `$${DEPLOY_ENV}` preserves the placeholder for another system to substitute later.
+- `optional.value` is not set yet, so its reference still displays literally.
 
-Thử truyền giá trị khác:
+Try passing different values:
 
 ```bash
 ant -Dapp.name=TrainingApp -Dbuild.dir=out show
 ```
 
-Các giá trị `app.name` và `build.dir` từ dòng lệnh được ưu tiên vì chúng đã được đặt trước khi các khai báo mặc định trong buildfile được xử lý. Khi đó `release.dir` được thiết lập dựa trên `build.dir` có giá trị `out`.
+The `app.name` and `build.dir` values from the command line take precedence because they were set before the default declarations in the buildfile were processed. Then `release.dir` is set based on `build.dir` having the value `out`.
 
-## 9. Bài thực hành
+## 9. Practice exercises
 
-### Bài 1: Property được đặt trước hay sau khi sử dụng?
+### Exercise 1: Is the property set before or after use?
 
-Cho buildfile:
+Given the buildfile:
 
 ```xml
 <project name="timing" default="run">
@@ -537,11 +537,11 @@ Cho buildfile:
 </project>
 ```
 
-Hãy dự đoán thông điệp được in ra khi chạy `ant run`. Sau đó đổi thứ tự thành `depends="set-name,print"` và giải thích sự khác biệt.
+Predict the message printed when running `ant run`. Then change the order to `depends="set-name,print"` and explain the difference.
 
-### Bài 2: Property chưa đặt và property rỗng
+### Exercise 2: Unset property vs. empty property
 
-Xét hai trường hợp:
+Consider two cases:
 
 ```xml
 <property name="empty.value" value="" />
@@ -552,21 +552,21 @@ Xét hai trường hợp:
 </target>
 ```
 
-Hãy giải thích vì sao hai thông điệp có kết quả khác nhau. Sau đó thử dùng `if="empty.value"` và `if="missing.value"` trên hai target riêng để quan sát điều kiện kiểm tra sự tồn tại.
+Explain why the two messages produce different results. Then try using `if="empty.value"` and `if="missing.value"` on two separate targets to observe how existence checks behave.
 
-### Bài 3: Giữ nguyên placeholder
+### Exercise 3: Preserving a placeholder
 
-Cho yêu cầu tạo một tệp mẫu có nội dung:
+Given the requirement to create a template file with content:
 
 ```text
 server.url=${SERVER_URL}
 ```
 
-Viết task `<echo>` dùng Ant để ghi nội dung đó vào tệp, kể cả khi property `SERVER_URL` chưa được đặt. Sử dụng cú pháp escape phù hợp.
+Write an `<echo>` task using Ant to write that content to a file, even when the `SERVER_URL` property is not set. Use the appropriate escape syntax.
 
-### Bài 4: Thứ tự nguồn cấu hình
+### Exercise 4: Order of configuration sources
 
-Xét buildfile:
+Consider the buildfile:
 
 ```xml
 <property name="mode" value="development" />
@@ -574,15 +574,15 @@ Xét buildfile:
 <echo message="Mode: ${mode}" />
 ```
 
-Nếu `build.properties` chứa `mode=production`, hãy dự đoán giá trị cuối cùng. Sau đó đổi thứ tự hai khai báo property và giải thích vì sao kết quả thay đổi.
+If `build.properties` contains `mode=production`, predict the final value. Then swap the order of the two property declarations and explain why the result changes.
 
-### Đáp án gợi ý
+### Suggested answers
 
-- Bài 1: Với thứ tự `print,set-name`, task echo chạy khi `app.name` chưa tồn tại nên tham chiếu có thể được giữ nguyên. Khi đổi thành `set-name,print`, property đã có giá trị `AntDemo` trước khi echo chạy.
-- Bài 2: `empty.value` tồn tại nhưng có giá trị chuỗi rỗng; `missing.value` chưa tồn tại nên tham chiếu thường được giữ nguyên. `if` kiểm tra sự tồn tại của property.
-- Bài 3: Dùng `server.url=$${SERVER_URL}` trong nội dung được ghi để Ant giữ nguyên `${SERVER_URL}`.
-- Bài 4: Với thứ tự ban đầu, `mode` đã được đặt thành `development`, nên tệp properties không ghi đè. Nếu nạp tệp trước, `mode=production` được đặt trước và khai báo mặc định sau đó không thay thế giá trị.
+- Exercise 1: With `print,set-name`, the `echo` task runs when `app.name` does not yet exist, so the reference may remain unexpanded. Changing to `set-name,print` ensures the property has the value `AntDemo` before `echo` runs.
+- Exercise 2: `empty.value` exists with an empty string value; `missing.value` does not exist, so the reference usually remains literal. `if` checks property existence.
+- Exercise 3: Use `server.url=$${SERVER_URL}` in the written content so Ant preserves `${SERVER_URL}`.
+- Exercise 4: With the original order, `mode` was already set to `development`, so the properties file does not overwrite it. If the file is loaded first, `mode=production` is set first and the later default declaration does not replace the value.
 
-## Kết luận
+## Conclusion
 
-Ant mở rộng property reference dựa trên những giá trị đã tồn tại tại thời điểm task hoặc giá trị cấu hình được xử lý. Vì vậy, thứ tự khai báo và quan hệ `depends` quyết định task có nhìn thấy property hay không. Property chưa được đặt thường được giữ nguyên dưới dạng `${name}`, còn property có giá trị rỗng vẫn được xem là đã tồn tại. Khi cần truyền nguyên placeholder cho bước xử lý sau, hãy dùng `$${name}` để escape property expansion của Ant. Đồng thời, hãy phân biệt quy tắc này với escape ký tự của XML và tệp `.properties`.
+Ant expands property references based on values already present at the time the task or configuration value is processed. Therefore, declaration order and `depends` relationships determine whether a task sees a property. Unset properties are typically kept literally as `${name}`, whereas empty-valued properties are still considered set. When you need to pass a literal placeholder to a later processing step, use `$${name}` to escape Ant property expansion. At the same time, distinguish this rule from XML character escaping and `.properties` file escaping.

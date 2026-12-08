@@ -1,39 +1,39 @@
-# Bền vững từng phần, toàn phần và hợp nhất các nhánh phiên bản
+# Partial, Full, and Confluent Persistence: Merging Version Branches
 
-Một cấu trúc dữ liệu persistent giữ được các phiên bản cũ sau khi cập nhật. Tuy nhiên, không phải cấu trúc nào cũng cho phép cập nhật mọi phiên bản hoặc kết hợp hai nhánh lịch sử. Ba mức quan trọng là **partial persistence**, **full persistence** và **confluent persistence**. Chúng khác nhau ở quyền cập nhật phiên bản và cách các phiên bản liên hệ với nhau.
+A persistent data structure preserves old versions after updates. However, not every structure allows updating all versions or combining two history branches. Three important levels are **partial persistence**, **full persistence**, and **confluent persistence**. They differ in version update permissions and how versions relate to one another.
 
-- **Partial persistence:** đọc được mọi phiên bản đã tạo, nhưng chỉ phiên bản mới nhất được phép cập nhật.
-- **Full persistence:** có thể đọc và cập nhật bất kỳ phiên bản nào; cập nhật một phiên bản cũ tạo ra một nhánh mới.
-- **Confluent persistence:** ngoài khả năng tạo nhánh, cấu trúc còn hỗ trợ kết hợp hai phiên bản thành một phiên bản mới.
+- **Partial persistence:** every created version can be read, but only the latest version is allowed to be updated.
+- **Full persistence:** any version can be read and updated; updating an old version creates a new branch.
+- **Confluent persistence:** in addition to branching, the structure supports combining two versions into a new version.
 
-Những mức này hữu ích cho lịch sử cấu hình, undo/redo, nhánh thử nghiệm, snapshot nhất quán và hệ thống cần so sánh hoặc hợp nhất trạng thái. Để triển khai đúng, cần quản lý gốc phiên bản, chia sẻ cấu trúc, quy tắc xung đột và bất biến của cấu trúc dữ liệu sau mỗi lần cập nhật hoặc hợp nhất.
+These levels are useful for configuration history, undo/redo, experimental branches, consistent snapshots, and systems that need to compare or merge states. Proper implementation requires managing version roots, structural sharing, conflict rules, and data structure invariants after each update or merge.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Các mức persistence là cách áp dụng những nguyên tắc đó để quản lý nhiều trạng thái và lịch sử cập nhật.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training you to read invariants and evaluate time and memory complexity to select suitable structures. Persistence levels apply those principles to manage multiple states and update histories.
 
-## 1. Mô hình phiên bản
+## 1. Version Model
 
-Một phiên bản là một trạng thái hoàn chỉnh của cấu trúc dữ liệu tại một thời điểm logic. Với cây persistent, phiên bản thường được đại diện bằng một con trỏ gốc. Với danh sách liên kết, đó là con trỏ đầu. Với mảng persistent, đó là gốc của trie hoặc cây phân nhánh.
+A version is a complete state of a data structure at a logical point in time. For a persistent tree, a version is typically represented by a root pointer. For a linked list, it is a head pointer. For a persistent array, it is the root of a trie or branching tree.
 
-Thao tác cập nhật nhận một phiên bản đầu vào và trả về một phiên bản mới. Nếu dùng structural sharing, các nút không đổi được dùng chung; các nút bị ảnh hưởng được tạo mới. Những nút đã chia sẻ không được sửa tại chỗ, nếu không các phiên bản khác cũng bị thay đổi.
+An update operation takes an input version and returns a new version. If structural sharing is used, unchanged nodes are shared; affected nodes are newly created. Shared nodes must not be modified in place, otherwise other versions would be altered as well.
 
-Ví dụ, bắt đầu từ tập khóa V0:
+For example, starting from a key set V0:
 
 ~~~text
 V0 = {10, 20, 30}
 ~~~
 
-Ta có thể tạo hai trạng thái khác nhau:
+We can create two different states:
 
 ~~~text
 V1 = insert(V0, 40)   // {10, 20, 30, 40}
 V2 = delete(V0, 20)   // {10, 30}
 ~~~
 
-V1 và V2 cùng xuất phát từ V0. Cả hai thao tác không làm thay đổi V0. Nếu cấu trúc hỗ trợ full persistence, ta có thể tiếp tục cập nhật V1 hoặc V2 bất kỳ lúc nào.
+V1 and V2 both originate from V0. Neither operation alters V0. If the structure supports full persistence, we can continue updating V1 or V2 at any time.
 
-### 1.1. Đồ thị phiên bản
+### 1.1. Version Graph
 
-Nếu mỗi cập nhật tạo đúng một phiên bản con từ một phiên bản cha, lịch sử có dạng cây:
+If every update creates a single child version from a single parent version, the history has a tree shape:
 
 ~~~text
              V0
@@ -43,34 +43,34 @@ Nếu mỗi cập nhật tạo đúng một phiên bản con từ một phiên b
           V3      V4
 ~~~
 
-Mỗi nút là một phiên bản; cạnh từ cha tới con biểu diễn thao tác cập nhật. Trong mô hình này, một phiên bản chỉ có một cha. Khi cho phép hợp nhất hai phiên bản, lịch sử có thể trở thành đồ thị có hướng không chu trình (DAG), vì một phiên bản mới có thể có hai phiên bản cha.
+Each node is a version; an edge from parent to child represents an update operation. In this model, a version has only one parent. When merging two versions is allowed, history can become a directed acyclic graph (DAG), because a new version can have two parent versions.
 
-### 1.2. Persistent không đồng nghĩa với lưu trữ bền vững
+### 1.2. Persistent Is Not Synonymous with Durable Storage
 
-Persistent trong cấu trúc dữ liệu nói về việc giữ nhiều trạng thái logic có thể truy vấn trong vòng đời chương trình hoặc kho dữ liệu. Nó không tự bảo đảm dữ liệu còn nguyên sau khi tiến trình dừng hoặc máy mất điện. Muốn có độ bền trên đĩa, hệ thống vẫn cần snapshot, log, giao dịch hoặc cơ chế lưu trữ phù hợp.
+Persistent in data structures refers to retaining multiple queryable logical states during the lifetime of a program or data store. It does not automatically guarantee data survives process termination or power loss. For disk durability, a system still needs snapshots, logs, transactions, or appropriate storage mechanisms.
 
-## 2. Partial persistence
+## 2. Partial Persistence
 
-Trong **partial persistence**, mọi phiên bản đã tạo đều có thể được đọc, nhưng chỉ phiên bản mới nhất được cập nhật. Các cập nhật tạo thành một chuỗi tuyến tính:
+In **partial persistence**, every created version can be read, but only the latest version is updated. Updates form a linear chain:
 
 ~~~text
 V0 -> V1 -> V2 -> V3 -> V4
 ~~~
 
-Giả sử V0 là cấu hình ban đầu. Ta tạo V1 bằng cách thay giới hạn yêu cầu, V2 bằng cách đổi thời gian chờ, rồi V3 bằng cách thêm một cờ tính năng. Hệ thống có thể đọc lại V0, V1 hoặc V2 để so sánh lịch sử, nhưng thao tác ghi tiếp theo chỉ được thực hiện trên V3.
+Suppose V0 is the initial configuration. We create V1 by changing a request limit, V2 by adjusting a timeout, then V3 by enabling a feature flag. The system can re-read V0, V1, or V2 to compare history, but the next write operation can only be performed on V3.
 
-### 2.1. Đặc điểm
+### 2.1. Characteristics
 
-- Có thể truy vấn mọi phiên bản cũ.
-- Mọi cập nhật đều bắt đầu từ phiên bản mới nhất.
-- Lịch sử có một nhánh cập nhật chính, dễ theo dõi.
-- Không cần giải quyết trường hợp hai nhánh độc lập cùng sửa một khóa.
+- All old versions can be queried.
+- Every update starts from the latest version.
+- History has a single main update line, making it easy to follow.
+- No need to resolve cases where two independent branches modify the same key.
 
-Partial persistence phù hợp khi ứng dụng cần lịch sử để xem lại hoặc kiểm toán, nhưng không cần quay về một phiên bản cũ để tạo một nhánh cập nhật mới.
+Partial persistence fits when an application needs history for inspection or auditing, without needing to revert to an old version to start a new update branch.
 
-### 2.2. Cách triển khai đơn giản
+### 2.2. Simple Implementation
 
-Một cách triển khai là lưu danh sách các gốc phiên bản:
+One implementation approach is to store a list of version roots:
 
 ~~~text
 versions = [root0]
@@ -86,22 +86,22 @@ read(version_id, query):
     return persistent_query(root, query)
 ~~~
 
-Hàm cập nhật luôn lấy gốc cuối danh sách. Hàm đọc có thể lấy bất kỳ gốc nào còn được giữ. Nếu cấu trúc bên dưới không chia sẻ dữ liệu, cách làm này vẫn đúng nhưng có thể tốn O(n) bộ nhớ cho mỗi snapshot. Persistent tree hoặc persistent list giúp chỉ tạo phần nút bị ảnh hưởng.
+The update function always grabs the last root in the list. The read function can take any retained root. If the underlying structure does not share data, this approach still works but can cost O(n) memory per snapshot. A persistent tree or persistent list ensures only affected nodes are created.
 
-### 2.3. Ví dụ lịch sử cấu hình
+### 2.3. Configuration History Example
 
-| Phiên bản | Thay đổi | Có thể đọc? | Có thể cập nhật? |
+| Version | Change | Readable? | Updatable? |
 |---|---|---|---|
-| V0 | Cấu hình ban đầu | Có | Không |
-| V1 | Tăng giới hạn tải | Có | Không |
-| V2 | Điều chỉnh thời gian chờ | Có | Không |
-| V3 | Bật tính năng mới | Có | Có |
+| V0 | Initial configuration | Yes | No |
+| V1 | Increase load limit | Yes | No |
+| V2 | Adjust timeout | Yes | No |
+| V3 | Enable new feature | Yes | Yes |
 
-Các phiên bản cũ vẫn có giá trị để so sánh hoặc khôi phục trạng thái bằng cách tạo lại một bản mới từ nội dung tương ứng. Trong mô hình partial persistence thuần túy, không sửa trực tiếp V1 để tạo nhánh riêng.
+Old versions remain valuable for comparison or restoring a state by creating a new copy from their contents. In pure partial persistence, you do not modify V1 directly to create a separate branch.
 
-## 3. Full persistence
+## 3. Full Persistence
 
-Trong **full persistence**, mọi phiên bản đều có thể được đọc và dùng làm đầu vào cho cập nhật. Khi cập nhật một phiên bản cũ, hệ thống tạo một phiên bản con mới mà không làm thay đổi phiên bản nguồn hoặc các nhánh khác.
+In **full persistence**, every version can be read and used as input for an update. When updating an old version, the system creates a new child version without altering the source version or other branches.
 
 ~~~text
              V0
@@ -111,35 +111,35 @@ Trong **full persistence**, mọi phiên bản đều có thể được đọc 
           V3   V4 V5
 ~~~
 
-V1 và V2 được tạo từ V0. V3 tiếp tục từ V1; V4 và V5 là hai nhánh khác nhau được tạo từ V2. Tất cả phiên bản vẫn có thể được đọc nếu gốc của chúng còn được giữ.
+V1 and V2 are created from V0. V3 continues from V1; V4 and V5 are two different branches created from V2. All versions remain readable as long as their roots are retained.
 
-### 3.1. Ví dụ hai nhánh cập nhật
+### 3.1. Two Update Branches Example
 
-Giả sử một tập hợp ban đầu:
+Suppose an initial set is:
 
 ~~~text
 V0 = {red, green, blue}
 ~~~
 
-Nhóm A tạo nhánh để thêm yellow:
+Team A creates a branch to add yellow:
 
 ~~~text
 VA = insert(V0, yellow)
    = {red, green, blue, yellow}
 ~~~
 
-Nhóm B tạo nhánh khác từ V0 để xóa green:
+Team B creates another branch from V0 to delete green:
 
 ~~~text
 VB = delete(V0, green)
    = {red, blue}
 ~~~
 
-VA và VB cùng tồn tại và không ảnh hưởng lẫn nhau. Ta vẫn có thể truy vấn V0 để biết trạng thái ban đầu, VA để xem thử nghiệm của nhóm A và VB để xem thử nghiệm của nhóm B.
+VA and VB coexist without affecting each other. We can still query V0 to see the initial state, VA to inspect Team A's experiment, and VB to inspect Team B's experiment.
 
-### 3.2. Cài đặt bằng path copying
+### 3.2. Implementing with Path Copying
 
-Với cây persistent, cập nhật một khóa thường sao chép các nút trên đường tìm kiếm và chia sẻ cây con không đổi. Vì mỗi phiên bản có gốc riêng, cập nhật có thể bắt đầu từ bất kỳ gốc nào:
+With a persistent tree, updating a key typically copies nodes along the search path and shares unchanged subtrees. Because each version has its own root, an update can start from any root:
 
 ~~~text
 update(version_root, operation):
@@ -149,17 +149,17 @@ update(version_root, operation):
     return version_id
 ~~~
 
-Điểm quyết định là persistent_apply không sửa các nút mà version_root đang tham chiếu. Với cây cân bằng, một cập nhật thường tạo O(log n) nút mới, cộng các nút cần thiết cho bước tái cân bằng. Với danh sách liên kết, thêm đầu tạo một nút mới O(1); cập nhật ở vị trí i cần sao chép tiền tố O(i).
+The decisive point is that `persistent_apply` does not mutate nodes referenced by `version_root`. For balanced trees, an update typically creates O(log n) new nodes plus nodes needed for rebalancing. For linked lists, prepending creates one new node in O(1); updating at index i requires copying an O(i) prefix.
 
-### 3.3. Lợi ích và chi phí
+### 3.3. Benefits and Costs
 
-Full persistence hỗ trợ nhánh thử nghiệm, undo/redo theo nhiều hướng và các phép tính dựa trên snapshot cũ. Đổi lại, hệ thống cần quản lý nhiều gốc hơn, theo dõi quan hệ cha-con và thu hồi nút khi không còn phiên bản nào sử dụng.
+Full persistence supports experimental branches, multi-directional undo/redo, and computations based on old snapshots. In return, the system must manage more roots, track parent-child relationships, and reclaim nodes when no version uses them anymore.
 
-Nếu có b nhánh và mỗi nhánh tạo u cập nhật, tổng số nút mới phụ thuộc tổng số cập nhật trên mọi nhánh và số nút bị sao chép mỗi lần. Không nên ước lượng bộ nhớ chỉ bằng số phiên bản; một phiên bản có thể tạo rất ít nút mới, nhưng nhiều cập nhật ở vị trí sâu hoặc thay đổi lớn có thể tạo lượng dữ liệu đáng kể.
+If there are b branches and each branch makes u updates, total new nodes depend on total updates across all branches and the number of nodes copied per update. Do not estimate memory solely by version count; a version may create very few new nodes, whereas many deep updates or large changes can create substantial data.
 
-## 4. Confluent persistence
+## 4. Confluent Persistence
 
-**Confluent persistence** mở rộng mô hình full persistence bằng cách cho phép kết hợp hai phiên bản để tạo một phiên bản mới. Thay vì chỉ có một phiên bản cha, phiên bản hợp nhất có thể có hai nguồn:
+**Confluent persistence** extends full persistence by allowing two versions to be combined to create a new version. Instead of having only one parent version, a merged version can have two sources:
 
 ~~~text
              V0
@@ -169,13 +169,13 @@ Nếu có b nhánh và mỗi nhánh tạo u cập nhật, tổng số nút mới
              V3
 ~~~
 
-V1 và V2 là hai nhánh phát triển độc lập từ V0. V3 là kết quả hợp nhất. Lịch sử lúc này là một DAG: V3 phụ thuộc vào cả V1 lẫn V2.
+V1 and V2 are two branches developed independently from V0. V3 is the merged result. The history is now a DAG: V3 depends on both V1 and V2.
 
-Confluent persistence không có nghĩa mọi cấu trúc dữ liệu đều có một phép hợp nhất tự nhiên. Hệ thống phải định nghĩa rõ cách kết hợp nội dung, xử lý khóa bị sửa ở cả hai nhánh, xung đột xóa-cập nhật và các bất biến cần giữ sau hợp nhất.
+Confluent persistence does not mean every data structure has a natural merge operation. The system must clearly define how to combine contents, handle keys modified on both branches, handle delete-update conflicts, and preserve invariants after merging.
 
-### 4.1. Ví dụ hợp nhất hai bản đồ
+### 4.1. Example: Merging Two Maps
 
-Giả sử bản đồ ban đầu:
+Suppose the initial map is:
 
 ~~~text
 V0 = {
@@ -185,7 +185,7 @@ V0 = {
 }
 ~~~
 
-Nhánh A đổi host:
+Branch A changes `host`:
 
 ~~~text
 VA = {
@@ -195,7 +195,7 @@ VA = {
 }
 ~~~
 
-Nhánh B đổi timeout:
+Branch B changes `timeout`:
 
 ~~~text
 VB = {
@@ -205,7 +205,7 @@ VB = {
 }
 ~~~
 
-Vì hai nhánh sửa các khóa khác nhau, có thể hợp nhất thành:
+Because the two branches modified different keys, they can be merged into:
 
 ~~~text
 V3 = {
@@ -215,18 +215,18 @@ V3 = {
 }
 ~~~
 
-Các giá trị host và timeout đều được giữ từ nhánh đã thay đổi tương ứng. Giá trị retries không đổi nên có thể chia sẻ hoặc lấy từ bất kỳ phiên bản nào.
+Both `host` and `timeout` values are kept from the respective branch that changed them. The `retries` value is unchanged and can be shared or taken from either version.
 
-### 4.2. Phát hiện xung đột bằng phiên bản gốc chung
+### 4.2. Conflict Detection Using a Common Base Version
 
-Khi hai nhánh có cùng phiên bản gốc V0, có thể dùng so sánh ba chiều (three-way merge):
+When two branches share a common base version V0, a three-way merge can be used:
 
-- Nếu hai nhánh có cùng giá trị, giữ giá trị đó.
-- Nếu chỉ nhánh trái thay đổi so với gốc, lấy giá trị của nhánh trái.
-- Nếu chỉ nhánh phải thay đổi so với gốc, lấy giá trị của nhánh phải.
-- Nếu cả hai cùng thay đổi theo hai cách khác nhau, phát hiện xung đột và gọi quy tắc giải quyết.
+- If both branches have the same value, keep that value.
+- If only the left branch changed relative to the base, take the left branch's value.
+- If only the right branch changed relative to the base, take the right branch's value.
+- If both changed in different ways, detect a conflict and invoke the resolution rule.
 
-Giả mã cho từng khóa:
+Pseudocode per key:
 
 ~~~text
 merge_value(base, left, right):
@@ -242,27 +242,27 @@ merge_value(base, left, right):
     return CONFLICT
 ~~~
 
-Trong triển khai thật, cần có một giá trị đánh dấu ABSENT để phân biệt khóa không tồn tại với khóa có giá trị null. Nhờ đó, xóa cũng được xem là một thay đổi. Ví dụ, nếu nhánh trái xóa khóa K còn nhánh phải cập nhật K, đây là xung đột xóa-cập nhật cần quy tắc nghiệp vụ quyết định.
+In a real implementation, a sentinel `ABSENT` value is needed to distinguish a missing key from a key with value `null`. That way, deletion is also treated as a change. For example, if the left branch deletes key K while the right branch updates K, this is a delete-update conflict requiring a business rule decision.
 
-### 4.3. Các chính sách giải quyết xung đột
+### 4.3. Conflict Resolution Policies
 
-| Chính sách | Cách xử lý | Khi phù hợp |
+| Policy | Handling | When suitable |
 |---|---|---|
-| Ưu tiên nhánh trái | Lấy giá trị từ phiên bản được chọn làm ưu tiên | Có thứ tự ưu tiên rõ ràng |
-| Ưu tiên nhánh phải | Lấy giá trị từ phiên bản còn lại | Một nhánh có thẩm quyền cao hơn |
-| Last-write-wins | Chọn thay đổi có dấu thời gian mới hơn | Dữ liệu có timestamp đáng tin cậy và chấp nhận mất cập nhật |
-| Từ chối hợp nhất | Trả danh sách xung đột để người dùng xử lý | Cấu hình hoặc dữ liệu quan trọng |
-| Hàm hợp nhất nghiệp vụ | Kết hợp theo quy tắc riêng của miền | Giá trị có thể cộng, gộp hoặc hợp nhất có ý nghĩa |
+| Prefer left branch | Takes the value from the version chosen as priority | Clear priority order exists |
+| Prefer right branch | Takes the value from the other version | One branch has higher authority |
+| Last-write-wins | Picks the change with the newer timestamp | Data has reliable timestamps and overwriting updates is acceptable |
+| Reject merge | Returns conflict list for user resolution | Critical configurations or data |
+| Domain merge function | Combines according to domain-specific rules | Values can be summed, aggregated, or meaningfully merged |
 
-Không nên mặc định last-write-wins luôn an toàn. Đồng hồ giữa các máy có thể lệch, và thay đổi mới hơn về thời gian chưa chắc có ý nghĩa ưu tiên cao hơn. Với dữ liệu quan trọng, từ chối hợp nhất khi xung đột thường an toàn hơn việc âm thầm ghi đè.
+Do not assume last-write-wins is always safe. Clocks between machines can skew, and a later change in time does not necessarily have higher semantic priority. For critical data, rejecting the merge on conflict is usually safer than silently overwriting.
 
-## 5. Hợp nhất các cấu trúc khác nhau
+## 5. Merging Different Structures
 
-Quy tắc merge phụ thuộc vào ngữ nghĩa của cấu trúc dữ liệu.
+Merge rules depend on the semantics of the data structure.
 
-### 5.1. Persistent set
+### 5.1. Persistent Set
 
-Với tập hợp, các phép hợp, giao và hiệu có thể tạo kết quả mới:
+For sets, union, intersection, and difference operations can produce a new result:
 
 ~~~text
 union(A, B)
@@ -270,65 +270,65 @@ intersection(A, B)
 difference(A, B)
 ~~~
 
-Nếu ứng dụng chỉ cần hợp tất cả phần tử của hai tập, union là quy tắc rõ ràng. Nhưng nếu mỗi nhánh biểu diễn các thao tác thêm và xóa kể từ một phiên bản gốc, cần xác định xung đột khi một nhánh thêm phần tử còn nhánh kia xóa cùng phần tử.
+If the application simply needs to combine all elements of both sets, `union` is a clear rule. But if each branch represents additions and deletions since a base version, a conflict must be defined when one branch adds an element while the other deletes that same element.
 
-### 5.2. Persistent map
+### 5.2. Persistent Map
 
-Với map, cần hợp nhất theo từng khóa và so sánh giá trị của base, left, right. Nếu hai nhánh thay đổi các khóa khác nhau, có thể kết hợp độc lập. Nếu cùng thay một khóa, phải giải quyết xung đột theo chính sách.
+For maps, merge key by key and compare values of `base`, `left`, and `right`. If two branches changed different keys, they can be combined independently. If both changed the same key, resolve the conflict according to policy.
 
-Persistent hash trie hoặc balanced tree có thể chia sẻ các nhánh không đổi. Khi merge, nếu hai nút gốc con trỏ tới cùng một nút, có thể bỏ qua vùng đó vì nội dung giống nhau. Nếu hai nhánh có vùng khác nhau, chỉ duyệt và kết hợp phần bị thay đổi. Đây là lợi thế của structural sharing khi có định danh nút ổn định.
+Persistent hash tries or balanced trees can share unchanged branches. During merge, if two sub-roots point to the exact same node, that region can be skipped because the contents are identical. If the two branches have differing regions, only traverse and combine the modified parts. This is an advantage of structural sharing when nodes have stable identities.
 
-### 5.3. Persistent search tree
+### 5.3. Persistent Search Tree
 
-Với cây tìm kiếm, kết quả merge phải giữ bất biến thứ tự: mọi khóa trong cây con trái nhỏ hơn khóa ở nút và mọi khóa trong cây con phải lớn hơn. Nếu dùng AVL hoặc cây đỏ-đen, còn phải duy trì cân bằng và các metadata như chiều cao hoặc màu nút.
+For search trees, the merged result must preserve the ordering invariant: every key in the left subtree is smaller than the node's key, and every key in the right subtree is larger. If using AVL or red-black trees, balance and metadata such as height or node color must also be maintained.
 
-Một cách đơn giản là duyệt các khóa của hai cây rồi dựng lại cây kết quả; cách này có thể tốn O(n + m) thời gian và bộ nhớ cho kết quả. Thuật toán merge chuyên biệt có thể khai thác các cây con dùng chung và thứ tự khóa để giảm công việc khi hai phiên bản chỉ khác nhau ở một số vùng.
+A simple approach is to traverse the keys of both trees and rebuild the resulting tree; this can take O(n + m) time and memory for the result. Specialized merge algorithms can exploit shared subtrees and key ordering to reduce work when two versions differ only in a few regions.
 
-### 5.4. Danh sách liên kết bất biến
+### 5.4. Immutable Linked List
 
-Hai danh sách có thể chia sẻ cùng phần đuôi, nhưng điều đó không tự tạo ra một phép merge theo thứ tự. Nếu cần nối A trước B, phải tạo lại các nút của A để nút cuối mới trỏ tới B. Nếu hai nhánh thêm phần tử khác nhau từ cùng một danh sách gốc, ứng dụng cần quyết định thứ tự các phần tử mới trong kết quả; cấu trúc danh sách không thể tự suy ra ý định đó.
+Two lists can share a tail, yet that does not automatically create an ordered merge operation. To concatenate A before B, nodes of A must be recreated so the new last node points to B. If two branches prepend different elements from the same base list, the application must decide the order of new elements in the result; the list structure cannot infer that intent on its own.
 
-## 6. Bất biến và an toàn của phiên bản sau hợp nhất
+## 6. Invariants and Post-Merge Version Safety
 
-Hợp nhất chỉ đúng khi kết quả thỏa các bất biến của cấu trúc:
+Merging is only correct when the result satisfies the structure's invariants:
 
-- **Danh sách:** liên kết phải tạo thành chuỗi hữu hạn, không vô tình tạo chu trình; nút dùng chung không bị sửa.
-- **Cây tìm kiếm:** thứ tự khóa giữa nút cha và các cây con phải được giữ.
-- **Cây cân bằng:** chiều cao, màu, hệ số cân bằng hoặc metadata phải được cập nhật đúng.
-- **Heap:** quan hệ thứ tự giữa cha và con phải tiếp tục đúng.
-- **Map:** mỗi khóa có tối đa một giá trị theo chính sách xung đột đã chọn; thao tác xóa phải phân biệt với giá trị null.
-- **Cấu trúc tổng hợp:** các bộ đếm, tổng đoạn hoặc metadata dẫn xuất phải được tính lại cho các nút mới.
+- **List:** links must form a finite chain without accidentally introducing cycles; shared nodes are not modified.
+- **Search tree:** key ordering between parent nodes and subtrees must be preserved.
+- **Balanced tree:** height, color, balance factor, or metadata must be updated properly.
+- **Heap:** parent-child ordering relationships must remain valid.
+- **Map:** each key has at most one value per chosen conflict policy; deletion must be distinguished from a null value.
+- **Composite structures:** counts, segment sums, or derived metadata must be recomputed for new nodes.
 
-Không được sửa một nút đang được các phiên bản cha hoặc nhánh khác tham chiếu. Kết quả hợp nhất phải dùng nút mới cho phần thay đổi và chỉ chia sẻ những phần chắc chắn không đổi.
+Never mutate a node referenced by parent versions or other branches. The merged result must use new nodes for changed parts and only share parts guaranteed unchanged.
 
-## 7. Độ phức tạp và chi phí quản lý
+## 7. Complexity and Management Overhead
 
-Không có một độ phức tạp chung cho mọi thuật toán merge. Chi phí phụ thuộc vào cấu trúc, kích thước hai phiên bản, số vùng khác nhau và cách phát hiện vùng chia sẻ.
+There is no single complexity bound for all merge algorithms. Cost depends on the structure, sizes of both versions, number of differing regions, and how shared regions are detected.
 
-| Hoạt động | Chi phí điển hình | Yếu tố ảnh hưởng |
-|---|---:|---|
-| Đọc một phiên bản | Theo cấu trúc nền | Ví dụ cây cân bằng O(log n) cho tìm kiếm |
-| Cập nhật persistent tree cân bằng | O(log n) nút mới thường gặp | Đường tìm kiếm và tái cân bằng |
-| Thêm đầu persistent list | O(1) | Tạo một nút |
-| Sao chép snapshot toàn bộ | O(n) | Kích thước cấu trúc |
-| Merge hai map tổng quát | O(n + m) trường hợp đơn giản | Số khóa trong hai map và chính sách xung đột |
-| Merge có structural sharing | Có thể gần tỷ lệ với phần khác biệt | Khả năng nhận diện nút hoặc nhánh giống nhau |
+| Activity | Typical cost | Influencing factors |
+|---|---|---|
+| Reading one version | Per underlying structure | E.g., balanced tree O(log n) for search |
+| Updating balanced persistent tree | Commonly O(log n) new nodes | Search path and rebalancing |
+| Prepending to persistent list | O(1) | Creating one node |
+| Full snapshot copy | O(n) | Structure size |
+| General merge of two maps | O(n + m) in simple case | Number of keys in both maps and conflict policy |
+| Merge with structural sharing | Can be near proportional to difference | Ability to recognize identical nodes or branches |
 
-Gọi n và m là số phần tử của hai phiên bản. Một merge tổng quát có thể cần xem xét O(n + m) khóa. Nếu hai phiên bản chia sẻ phần lớn cấu trúc và nút được định danh ổn định, thuật toán có thể bỏ qua các vùng giống hệt nhau. Tuy nhiên, hiệu quả đó phụ thuộc cách biểu diễn và không phải bảo đảm tự động của mọi persistent structure.
+Let n and m be the number of elements in the two versions. A general merge may need to inspect O(n + m) keys. If two versions share most of their structure and nodes have stable identities, the algorithm can skip identical regions. However, that efficiency depends on representation and is not an automatic guarantee of every persistent structure.
 
-Ngoài chi phí tính toán, cần tính chi phí lưu metadata phiên bản, quan hệ cha-con, nhật ký thao tác, danh sách xung đột và các nút mới được tạo trong lúc hợp nhất.
+Beyond computation cost, account for storing version metadata, parent-child relationships, operation logs, conflict lists, and new nodes created during merging.
 
-## 8. Quản lý định danh và lịch sử phiên bản
+## 8. Managing Version Identifiers and History
 
-Một hệ thống có nhiều nhánh cần quản lý phiên bản như các thực thể riêng:
+A multi-branch system needs to manage versions as distinct entities:
 
-- Mã phiên bản duy nhất.
-- Một hoặc hai mã phiên bản cha.
-- Thao tác hoặc thông điệp mô tả thay đổi.
-- Gốc cấu trúc dữ liệu tương ứng.
-- Thời điểm tạo và trạng thái hợp nhất nếu ứng dụng cần.
+- Unique version ID.
+- One or two parent version IDs.
+- Operation or message describing the change.
+- Corresponding data structure root.
+- Creation timestamp and merge status if needed by the application.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~text
 version_id: V3
@@ -337,88 +337,88 @@ operation: merge
 root: root_pointer_3
 ~~~
 
-Không nên dùng địa chỉ bộ nhớ của gốc làm mã phiên bản. Địa chỉ có thể được tái sử dụng sau khi bộ nhớ được thu hồi, và hai phiên bản có thể cùng trỏ tới một gốc nếu thao tác không tạo thay đổi thực sự. Mã phiên bản cần ổn định độc lập với địa chỉ nút.
+Do not use the memory address of the root as a version ID. Addresses can be reused after memory is reclaimed, and two versions can point to the same root if an operation made no actual change. Version IDs must be stable independently of node addresses.
 
-### 8.1. Giữ và thu hồi phiên bản
+### 8.1. Retaining and Reclaiming Versions
 
-Một nút chỉ có thể được thu hồi khi không còn gốc phiên bản hoặc nút cha nào tham chiếu tới nó. Có thể dùng garbage collection, reference counting hoặc arena theo vòng đời. Khi xóa một phiên bản khỏi lịch sử, cần kiểm tra các phiên bản con và các nhánh khác có còn phụ thuộc vào nút đó hay không.
+A node can only be reclaimed when no version root or parent node still references it. Garbage collection, reference counting, or lifecycle arenas can be used. When deleting a version from history, check whether child versions or other branches still depend on its nodes.
 
-### 8.2. Lưu dấu nguồn gốc
+### 8.2. Recording Provenance
 
-Khi tạo V3 bằng cách hợp nhất V1 và V2, nên lưu cả hai phiên bản cha. Thông tin nguồn gốc giúp giải thích kết quả, kiểm tra xung đột và truy ngược thay đổi. Nếu chỉ lưu gốc V3 mà bỏ quan hệ cha, hệ thống có thể mất khả năng kiểm toán vì sao một giá trị được chọn.
+When creating V3 by merging V1 and V2, both parent versions should be recorded. Provenance information helps explain results, inspect conflicts, and trace changes. Storing only root V3 while discarding parent relationships can make the system lose auditability into why a value was chosen.
 
-## 9. Ứng dụng thực tế
+## 9. Practical Applications
 
-### 9.1. Lịch sử cấu hình
+### 9.1. Configuration History
 
-Partial persistence phù hợp khi cần xem lại cấu hình theo thời gian và chỉ có một luồng cập nhật chính. Full persistence hữu ích khi muốn thử nhiều phương án từ cùng một cấu hình. Confluent persistence có ích khi cần kết hợp các thay đổi độc lập từ nhiều nhóm.
+Partial persistence fits when configuration history needs review over time and there is one main update stream. Full persistence helps when testing multiple options from a single configuration. Confluent persistence helps when combining independent changes from multiple teams.
 
-### 9.2. Undo và redo
+### 9.2. Undo and Redo
 
-Một chuỗi thao tác thông thường tạo các phiên bản mới. Undo chuyển con trỏ hiện tại về phiên bản cha; redo chuyển sang một phiên bản con đã chọn. Nếu người dùng chỉnh sửa sau khi quay lại một phiên bản cũ, full persistence tạo nhánh mới. Khi cần hợp nhất hai nhánh, ứng dụng cần cơ chế merge và giải quyết xung đột.
+A typical sequence of operations creates new versions. Undo moves the current pointer back to the parent version; redo moves forward to a selected child version. If a user edits after reverting to an old version, full persistence creates a new branch. When two branches need combining, the application needs a merge and conflict-resolution mechanism.
 
-### 9.3. Trình soạn thảo cộng tác
+### 9.3. Collaborative Editors
 
-Hai người dùng có thể tạo thay đổi từ cùng một snapshot. Hệ thống nhận hai nhánh và hợp nhất khi cả hai gửi thay đổi. Với văn bản, phép hợp nhất cần hiểu vị trí chèn, xóa, thứ tự thao tác và xung đột; persistent data structure giúp giữ các snapshot nhưng không tự giải quyết ngữ nghĩa cộng tác. CRDT hoặc thuật toán đồng bộ văn bản có thể cần thiết khi nhiều người chỉnh sửa đồng thời.
+Two users can make changes from the same snapshot. The system receives two branches and merges them when both submit changes. For text, merging must understand insert/delete positions, operation ordering, and conflicts; persistent data structures help preserve snapshots but do not automatically resolve collaborative semantics. CRDTs or text synchronization algorithms may be needed when multiple users edit concurrently.
 
-### 9.4. Phân tích dữ liệu theo phiên bản
+### 9.4. Versioned Data Analytics
 
-Một hệ thống có thể lưu gốc của từng phiên bản dữ liệu và so sánh kết quả truy vấn trước/sau cập nhật. Persistent segment tree hỗ trợ truy vấn lịch sử trên các đoạn; persistent map hỗ trợ xem giá trị khóa ở từng phiên bản. Chia sẻ cấu trúc giúp tránh sao chép toàn bộ dữ liệu cho các thay đổi nhỏ.
+A system can store the root of each data version and compare query results before and after updates. Persistent segment trees support historical queries over ranges; persistent maps support inspecting key values at each version. Structural sharing avoids copying entire datasets for small changes.
 
-## 10. So sánh ba mức persistence
+## 10. Comparing the Three Persistence Levels
 
-| Tiêu chí | Partial persistence | Full persistence | Confluent persistence |
+| Criterion | Partial persistence | Full persistence | Confluent persistence |
 |---|---|---|---|
-| Đọc phiên bản cũ | Có | Có | Có |
-| Cập nhật phiên bản cũ | Không, chỉ cập nhật bản mới nhất | Có | Có |
-| Tạo nhánh | Không | Có | Có |
-| Hợp nhất hai phiên bản | Không phải khả năng cốt lõi | Không phải khả năng cốt lõi | Có |
-| Đồ thị lịch sử | Chuỗi | Cây phiên bản | DAG có thể có nhiều cha |
-| Xử lý xung đột nhánh | Không cần | Chưa cần nếu không merge | Phải có chính sách |
-| Độ phức tạp thiết kế | Thường đơn giản nhất | Cần quản lý nhánh | Phức tạp nhất do merge |
+| Read old versions | Yes | Yes | Yes |
+| Update old versions | No, only updates latest version | Yes | Yes |
+| Branching | No | Yes | Yes |
+| Merge two versions | Not a core capability | Not a core capability | Yes |
+| History graph | Chain | Version tree | DAG allowing multiple parents |
+| Branch conflict handling | Not needed | Not needed if no merge | Must have policy |
+| Design complexity | Usually simplest | Must manage branches | Most complex due to merge |
 
-Confluent persistence bao hàm khả năng làm việc với nhiều nhánh và thêm thao tác hợp nhất. Tuy nhiên, từ góc nhìn ứng dụng, một cấu trúc full persistent không tự động trở thành confluent persistent: cần có thuật toán merge được định nghĩa và bảo toàn bất biến.
+Confluent persistence encompasses working with multiple branches and adds the merge operation. However, from an application perspective, a fully persistent structure does not automatically become confluently persistent: a well-defined, invariant-preserving merge algorithm is required.
 
-## 11. Quy trình thiết kế một hệ thống nhiều phiên bản
+## 11. Process for Designing a Multi-Version System
 
-1. **Xác định nhu cầu lịch sử:** chỉ cần đọc lại hay cần tạo nhánh từ phiên bản cũ?
-2. **Xác định nhu cầu hợp nhất:** các nhánh có thể được kết hợp không, và dữ liệu có quy tắc merge tự nhiên không?
-3. **Chọn cấu trúc nền:** danh sách, cây cân bằng, persistent map, segment tree hoặc cấu trúc phù hợp với thao tác chính.
-4. **Chọn cách chia sẻ:** path copying, nút có lịch sử thay đổi hoặc snapshot theo khối.
-5. **Định nghĩa phiên bản:** mã định danh, quan hệ cha, gốc và metadata cập nhật.
-6. **Định nghĩa xung đột:** ưu tiên nhánh, từ chối merge, resolver nghiệp vụ hoặc cơ chế đồng bộ khác.
-7. **Bảo vệ bất biến:** không sửa nút dùng chung và kiểm tra lại thứ tự, cân bằng, tổng hợp hoặc metadata sau merge.
-8. **Quản lý vòng đời:** xác định thời gian giữ phiên bản, cách thu hồi nút và giới hạn bộ nhớ.
-9. **Đo chi phí:** theo dõi số nút mới, kích thước lịch sử, thời gian cập nhật, truy vấn và merge.
+1. **Identify history needs:** only re-reading or also branching from old versions?
+2. **Identify merge needs:** can branches be combined, and does data have natural merge rules?
+3. **Choose backing structure:** list, balanced tree, persistent map, segment tree, or structure matching primary operations.
+4. **Choose sharing method:** path copying, nodes with change logs, or block-level snapshots.
+5. **Define versions:** identifier, parent relationships, root, and update metadata.
+6. **Define conflicts:** branch priority, reject merge, domain resolver, or other sync mechanism.
+7. **Protect invariants:** never mutate shared nodes and verify ordering, balance, aggregates, or metadata post-merge.
+8. **Manage lifecycle:** define version retention duration, node reclamation, and memory limits.
+9. **Measure costs:** monitor new node counts, history size, update, query, and merge times.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-### Nhầm full persistence với confluent persistence
+### Confusing Full Persistence with Confluent Persistence
 
-Full persistence cho phép tạo nhiều nhánh từ phiên bản cũ. Nó không tự định nghĩa cách kết hợp hai nhánh. Nếu ứng dụng cần merge, phải thiết kế thêm thuật toán và chính sách xung đột.
+Full persistence allows creating multiple branches from old versions. It does not automatically define how to combine two branches. If the application needs merging, an additional merge algorithm and conflict policy must be designed.
 
-### Hợp nhất mà không có phiên bản gốc
+### Merging Without a Base Version
 
-So sánh ba chiều cần biết trạng thái base. Nếu chỉ nhìn left và right, hệ thống khó phân biệt một giá trị được giữ nguyên với một giá trị được sửa về đúng giá trị cũ. Có thể dùng log thay đổi hoặc metadata khác, nhưng cần một nguồn thông tin tương đương.
+Three-way comparison requires knowing the base state. Looking only at `left` and `right`, the system can barely distinguish an unchanged value from a value modified back to the old value. Change logs or other metadata can be used, provided an equivalent source of truth exists.
 
-### Dùng last-write-wins cho mọi dữ liệu
+### Using Last-Write-Wins for All Data
 
-Timestamp không phải lúc nào cũng phản ánh thứ tự nghiệp vụ. Việc ghi đè có thể làm mất thay đổi hợp lệ. Chọn resolver theo ý nghĩa của dữ liệu và mức độ chấp nhận mất cập nhật.
+Timestamps do not always reflect business ordering. Overwriting can lose valid changes. Choose a resolver based on data meaning and tolerance for lost updates.
 
-### Sửa nút dùng chung trong lúc merge
+### Mutating Shared Nodes During Merge
 
-Một thao tác hợp nhất chỉ sửa trực tiếp nút đang dùng chung có thể làm thay đổi cả hai nhánh đầu vào. Hãy tạo nút mới cho phần kết quả và chia sẻ vùng không đổi.
+A merge operation that directly mutates a shared node can alter both input branches. Create new nodes for the resulting parts and share unchanged regions.
 
-### Bỏ qua bất biến sau khi hợp nhất
+### Ignoring Invariants After Merging
 
-Hai cây tìm kiếm hợp nhất theo danh sách khóa chưa chắc đã là cây cân bằng hợp lệ. Hai heap ghép các nút tùy ý có thể vi phạm quan hệ cha-con. Luôn kiểm tra hoặc xây dựng lại cấu trúc để thỏa bất biến.
+Two search trees merged by key list are not automatically a valid balanced tree. Two heaps joined arbitrarily can violate parent-child relationships. Always verify or rebuild the structure to satisfy invariants.
 
-### Không kiểm soát số lượng phiên bản
+### Failing to Control Version Count
 
-Giữ mọi gốc mãi mãi có thể giữ sống nhiều nút không còn cần thiết. Cần chính sách lưu lịch sử, xóa phiên bản và kiểm soát tham chiếu.
+Keeping all roots forever can keep many unneeded nodes alive. A history retention policy, version pruning, and reference control are required.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Partial persistence cho phép đọc mọi phiên bản nhưng chỉ cập nhật phiên bản mới nhất. Full persistence cho phép cập nhật bất kỳ phiên bản nào và tạo nhiều nhánh. Confluent persistence cho phép hợp nhất hai phiên bản để tạo một phiên bản mới, khiến lịch sử có dạng DAG và đòi hỏi quy tắc xử lý xung đột.
+Partial persistence allows reading all versions but only updating the latest version. Full persistence allows updating any version and creating multiple branches. Confluent persistence allows merging two versions to create a new version, making the history a DAG and requiring conflict-handling rules.
 
-Các mức persistence đều dựa trên việc giữ gốc phiên bản và không sửa dữ liệu đang được chia sẻ. Hãy chọn mức phù hợp với nhu cầu đọc lịch sử, tạo nhánh và hợp nhất; định nghĩa rõ ngữ nghĩa merge; bảo vệ bất biến của danh sách, cây, heap hoặc map; đồng thời quản lý bộ nhớ và nguồn gốc phiên bản. Cấu trúc persistent giữ được trạng thái cũ, còn việc kết hợp các trạng thái cần logic riêng phù hợp với dữ liệu của ứng dụng.
+All levels of persistence rely on retaining version roots and never mutating shared data. Choose the level matching your historical reading, branching, and merging needs; clearly define merge semantics; protect invariants of lists, trees, heaps, or maps; and manage memory and version provenance. Persistent structures preserve old states, while combining states requires dedicated logic suited to the application's data.

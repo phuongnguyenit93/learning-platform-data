@@ -1,167 +1,167 @@
-# Đọc cảnh báo tự động và lập luận mức độ liên quan
+# Interpreting Automated Warnings and Reasoning About Relevance
 
-Một pipeline CI báo 47 cảnh báo sau khi nhóm nâng phiên bản công cụ phân tích mã. Trong đó có cảnh báo về độ phức tạp của một phương thức, một dependency có CVE, một nhánh có thể dereference giá trị null, một quy tắc đặt tên và một cảnh báo SQL injection. Nhóm không thể sửa tất cả ngay trong một ngày. Nếu chỉ nhìn màu đỏ hoặc mức severity do công cụ gán, họ có thể dành thời gian cho những cảnh báo ít tác động trong khi bỏ sót một đường chạy có rủi ro bảo mật thật. Nếu bỏ qua hàng loạt vì “tool thường báo sai”, lỗi quan trọng cũng có thể đi vào production.
+A CI pipeline reports 47 warnings after a team upgrades its code-analysis tool. Among them are a method-complexity warning, a dependency CVE, a potential null dereference, a naming rule violation, and a SQL injection alert. The team cannot fix everything in a single day. Looking solely at red badges or tool-assigned severities risks spending hours on low-impact findings while overlooking a path with genuine security exposure. Conversely, dismissing warnings wholesale because "the tool is noisy" lets critical defects reach production.
 
-Cảnh báo tự động là **tín hiệu cần điều tra**, không phải phán quyết cuối cùng về chất lượng hay rủi ro. Công cụ phân tích dựa trên quy tắc, mô hình và dữ liệu mà nó có thể quan sát. Nó có thể phát hiện một mẫu code đáng ngờ nhưng không biết đầy đủ nghiệp vụ, cấu hình runtime, khả năng truy cập của người dùng hoặc biện pháp bảo vệ ở các lớp khác.
+Automated warnings are **signals requiring investigation**, not final verdicts on quality or risk. Analysis tools operate on rules, models, and the code artifacts visible to them. They can spot a suspicious pattern without knowing business context, runtime configuration, user reachability, or compensating controls in other layers.
 
-Bài học **“Đọc cảnh báo tự động và lập luận mức độ liên quan”** thuộc chương **Thực hành** của module `CODE_QUALITY_FUNDAMENTALS`. Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Đọc cảnh báo tốt giúp nhóm chuyển tín hiệu kỹ thuật thành quyết định có căn cứ: sửa ngay, tạo công việc, chấp nhận rủi ro có thời hạn, loại trừ có bằng chứng hoặc yêu cầu thêm thông tin.
+The lesson **"Interpreting Automated Warnings and Reasoning About Relevance"** belongs to the **Practice** chapter of `CODE_QUALITY_FUNDAMENTALS`. The module's goal is understanding what makes source code **reliable, understandable, and changeable**. Skillful triage turns raw tool signals into evidence-backed decisions: fix now, schedule work, accept risk with an expiration date, suppress with proof, or gather missing information.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cảnh báo của công cụ với defect đã được xác nhận.
-- Đọc rule, vị trí, dữ liệu đầu vào và giới hạn phát hiện của công cụ.
-- Đánh giá một finding theo khả năng xảy ra, khả năng tiếp cận, tác động và bối cảnh vận hành.
-- Phân biệt false positive, finding không áp dụng, duplicate, accepted risk và vấn đề đã được khắc phục.
-- Đưa ra lập luận có bằng chứng thay vì chỉ nói “cảnh báo này không liên quan”.
-- Chọn mức ưu tiên dựa trên rủi ro thực tế, không chỉ dựa vào severity mặc định.
-- Dùng suppression hoặc exception có phạm vi hẹp, chủ sở hữu và thời hạn xem lại.
-- Ghi nhận quyết định triage để reviewer và người bảo trì sau này hiểu được.
+- Distinguish a tool finding from a confirmed defect.
+- Read rule definitions, locations, input data, and tool detection limits.
+- Evaluate a finding by likelihood, reachability, impact, and operational context.
+- Distinguish false positives, non-applicable findings, duplicates, accepted risks, and already-fixed issues.
+- Present evidence-backed reasoning instead of saying "this warning is irrelevant."
+- Prioritize by real risk rather than relying solely on default tool severity.
+- Apply narrow suppressions or exceptions with an owner and review date.
+- Record triage decisions so future reviewers and maintainers understand why.
 
-## 1. Cảnh báo tự động đang nói điều gì?
+## 1. What Is an Automated Warning Telling You?
 
-Một công cụ có thể phát hiện:
+A tool may flag:
 
-- Một biến có thể được dùng trước khi kiểm tra null.
-- Một chuỗi được nối trực tiếp vào câu SQL.
-- Một dependency có phiên bản nằm trong advisory bảo mật.
-- Một phương thức có nhiều nhánh hoặc quá nhiều tham số.
-- Một nhánh điều kiện không thể chạy theo phân tích tĩnh.
-- Một API có thể làm lộ dữ liệu nhạy cảm trong log.
-- Một đoạn code không tuân thủ formatter hoặc coding convention.
-- Một test chưa bao phủ nhánh quan trọng.
+- A variable possibly used before a null check.
+- A string concatenated directly into a SQL statement.
+- A dependency version listed in a security advisory.
+- A method with too many branches or parameters.
+- An unreachable branch according to static analysis.
+- An API that might leak sensitive data into logs.
+- Code violating a formatter or coding convention.
+- A test suite missing coverage on a branch.
 
-Mỗi finding thường gồm một số thông tin:
+Each finding typically includes:
 
-| Thành phần | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Rule ID | Mã quy tắc để tra cứu cách phát hiện và giới hạn |
-| Message | Mô tả điều công cụ nghi ngờ |
-| Location | File, dòng, symbol hoặc dependency liên quan |
-| Severity | Mức độ nghiêm trọng theo mô hình của công cụ |
-| Confidence | Mức tin cậy của bộ phát hiện, nếu công cụ cung cấp |
-| Evidence/trace | Đường dữ liệu, call path hoặc đoạn code làm cơ sở |
-| Remediation | Gợi ý sửa hoặc liên kết tài liệu |
-| Suppression state | Finding có bị loại trừ hoặc chấp nhận ngoại lệ không |
+| Rule ID | Rule code to look up detection logic and limitations |
+| Message | Description of what the tool suspects |
+| Location | File, line, symbol, or dependency involved |
+| Severity | Seriousness according to the tool's model |
+| Confidence | Detector certainty level, if provided |
+| Evidence / trace | Data flow, call path, or snippet supporting the alert |
+| Remediation | Suggested fix or documentation link |
+| Suppression state | Whether the finding is excluded or waived |
 
-Không phải công cụ nào cũng cung cấp đủ các trường trên. Nếu thiếu evidence hoặc confidence, người triage phải tìm thêm bằng chứng từ source, test, cấu hình hoặc runtime.
+Not every tool populates all fields. When evidence or confidence is missing, the triager must inspect source, tests, configs, or runtime behavior directly.
 
-### Finding chưa đồng nghĩa với lỗi đã xảy ra
+### A Finding Does Not Automatically Mean a Bug Occurred
 
-Ví dụ cảnh báo “possible null dereference” có thể có nghĩa:
+For example, a "possible null dereference" warning might mean:
 
-1. Công cụ thấy một đường điều khiển mà biến có thể null.
-2. Đường đó có thực sự đi tới lệnh dereference hay không cần xem thêm.
-3. Dữ liệu đầu vào có thể tạo trạng thái null hay không cần xem hợp đồng và validation.
-4. Nếu xảy ra, hậu quả có thể là exception, lỗi request hoặc ảnh hưởng rộng hơn.
+1. The tool observed a control-flow path where a variable could be null.
+2. Whether that path actually reaches the dereference needs verification.
+3. Whether valid inputs can ever produce null depends on contracts and validation.
+4. If triggered, consequences could range from an exception or failed request to broader corruption.
 
-Chỉ sau khi xác minh các điểm này, nhóm mới biết finding là defect có thể tái hiện, rủi ro tiềm ẩn, cảnh báo không áp dụng hay false positive.
+Only after checking these points does the team know if the finding is a reproducible defect, latent risk, non-applicable alert, or false positive.
 
-## 2. Phân biệt các kết luận khi triage
+## 2. Distinguishing Triage Dispositions
 
-Không nên gom mọi quyết định thành hai trạng thái “sửa” và “bỏ qua”. Có nhiều kết luận khác nhau:
+Do not collapse every decision into "fix" or "ignore." Distinct outcomes exist:
 
-| Kết luận | Ý nghĩa | Hành động |
+| Disposition | Meaning | Action |
 | --- | --- | --- |
-| **Confirmed issue** | Có lỗi hoặc rủi ro thực trong bối cảnh hiện tại | Sửa, giảm thiểu hoặc lập kế hoạch xử lý |
-| **True positive, low relevance** | Mẫu code được phát hiện là có thật nhưng ít tác động hoặc không nằm trong đường chạy đang xét | Ghi lý do và quyết định ưu tiên |
-| **False positive** | Điều kiện mà rule giả định không đúng với code thực tế | Ghi bằng chứng, loại trừ theo quy trình |
-| **Not applicable** | Rule đúng nói chung nhưng không áp dụng cho loại file, môi trường hoặc cách dùng cụ thể | Ghi phạm vi và lý do |
-| **Duplicate** | Cùng một nguyên nhân đã được báo ở finding khác | Liên kết finding gốc, tránh xử lý trùng |
-| **Already fixed** | Source hiện tại đã được sửa, kết quả scan hoặc branch đang xem đã cũ | Chạy lại scan đúng commit và xác nhận |
-| **Accepted risk** | Rủi ro có thật nhưng chủ sở hữu quyết định tạm chấp nhận | Ghi người chấp nhận, biện pháp giảm thiểu và ngày xem lại |
-| **Needs investigation** | Bằng chứng hiện tại chưa đủ kết luận | Giao người điều tra và câu hỏi cần trả lời |
+| **Confirmed issue** | Real defect or risk in the current context | Fix, mitigate, or schedule remediation |
+| **True positive, low relevance** | Pattern exists as reported, yet low impact or off active paths | Document rationale and set priority |
+| **False positive** | Condition assumed by the rule does not hold in real code | Document proof and suppress per process |
+| **Not applicable** | Rule is valid generally, yet inapplicable to this file type, environment, or usage | Record scope and rationale |
+| **Duplicate** | Same root cause already reported elsewhere | Link to primary finding, avoid double work |
+| **Already fixed** | Current source is fixed; scan result or branch is stale | Re-scan the right commit and confirm |
+| **Accepted risk** | Risk is real, yet the owner decides to accept it temporarily | Record approver, mitigations, and review date |
+| **Needs investigation** | Current evidence is insufficient to conclude | Assign investigator and open questions |
 
-Một finding true positive có thể có mức ưu tiên thấp. Ngược lại, một cảnh báo có confidence chưa cao vẫn có thể cần điều tra ngay nếu hậu quả tiềm tàng rất nghiêm trọng. **Độ đúng của phát hiện, mức liên quan và mức ưu tiên là ba câu hỏi khác nhau.**
+A true-positive finding can still have low priority. Conversely, a low-confidence alert may demand immediate investigation if potential impact is severe. **Detection accuracy, contextual relevance, and action priority are three separate questions.**
 
-## 3. Đọc rule trước khi kết luận
+## 3. Read the Rule Before Concluding
 
-Khi nhận một finding, đừng chỉ đọc message. Hãy tìm tài liệu của rule và trả lời:
+When inspecting a finding, never stop at the summary message. Read the rule documentation and ask:
 
-- Rule đang phát hiện mẫu code hoặc điều kiện nào?
-- Nó dùng phân tích cú pháp, type, data flow, taint analysis hay dependency metadata?
-- Nó có yêu cầu cấu hình đặc biệt để hiểu framework không?
-- Nó có giới hạn liên quan tới reflection, generated code hoặc dynamic dispatch không?
-- Có known false positive hoặc cách cấu hình loại trừ được khuyến nghị không?
-- Severity do rule đặt cố định hay được tính từ context?
-- Phiên bản rule/tool nào tạo ra finding?
+- What code pattern or condition does the rule look for?
+- Does it use syntax matching, type analysis, control flow, taint tracking, or dependency metadata?
+- Does it require special configuration to understand the framework?
+- Does it have known limitations around reflection, generated code, or dynamic dispatch?
+- Are there documented false positives or recommended exclusion patterns?
+- Is severity fixed by the rule or adjusted by context?
+- Which rule/tool version produced this finding?
 
-Ví dụ, một rule phát hiện SQL injection có thể tìm việc nối chuỗi vào câu SQL. Nếu công cụ không theo được một wrapper nội bộ để nhận ra tham số đã được bind, nó có thể cảnh báo dù đường thực thi thực tế dùng parameterized query. Tuy nhiên, chỉ nói “ứng dụng có repository layer” không đủ chứng minh an toàn; cần lần theo giá trị tới câu SQL cuối cùng.
+For instance, a SQL-injection rule may flag string concatenation inside SQL wrappers. If the analyzer cannot trace an internal helper to see parameters are properly bound, it may warn even when runtime uses parameterized queries. Still, saying "we have a repository layer" proves nothing—trace values all the way to the final SQL execution.
 
-### Rule ID quan trọng hơn câu mô tả ngắn
+### Rule ID Matters More Than Short Messages
 
-Message thường được rút gọn để hiển thị trên dashboard. Rule ID giúp tra cứu định nghĩa chính xác, phiên bản và hướng xử lý. Khi ghi nhận triage, giữ rule ID cùng vị trí và phiên bản scanner để người khác có thể kiểm tra lại sau khi rule thay đổi.
+Dashboard messages are often truncated. The Rule ID points to exact definitions, versions, and guidance. Record Rule ID alongside location and scanner version during triage so others can re-verify when rules evolve.
 
-## 4. Đánh giá mức liên quan theo bối cảnh
+## 4. Evaluating Relevance in Context
 
-Một finding cần được xem trong bối cảnh của đường chạy, dữ liệu và hệ thống. Có thể dùng các câu hỏi sau:
+Judge a finding within its execution paths, data flow, and system environment using these questions:
 
-### Khả năng tiếp cận
+### Reachability
 
-- Code có được gọi trong production không?
-- Entry point nào dẫn tới nó?
-- Có feature flag hoặc cấu hình khiến nhánh bị tắt không?
-- Người dùng hoặc hệ thống ngoài có thể kiểm soát dữ liệu đầu vào không?
-- Có quyền hoặc điều kiện trước đó giới hạn người gọi không?
+- Is this code invoked in production?
+- Which entry points reach it?
+- Does a feature flag or configuration disable the branch?
+- Can users or external systems control the inputs?
+- Do permissions or preconditions restrict callers?
 
-### Khả năng xảy ra
+### Likelihood
 
-- Điều kiện gây cảnh báo có thể xuất hiện với dữ liệu hợp lệ không?
-- Validation có thực sự bảo đảm điều kiện đó không?
-- Có race condition hoặc trạng thái bất đồng bộ không?
-- Đường code có thể chạy trong cấu hình triển khai hiện tại không?
+- Can the warning condition occur with valid inputs?
+- Does validation actually enforce that constraint?
+- Are race conditions or async states involved?
+- Can the path execute under the current deployment config?
 
-### Tác động
+### Impact
 
-- Có thể gây crash, sai dữ liệu, mất dữ liệu hoặc giao dịch trùng không?
-- Có thể lộ thông tin, vượt quyền hoặc làm gián đoạn dịch vụ không?
-- Chỉ ảnh hưởng một request hay lan sang nhiều tenant/service?
-- Có thể phát hiện và phục hồi nhanh không?
+- Can it cause crashes, data corruption, data loss, or duplicate transactions?
+- Can it leak sensitive data, bypass authorization, or degrade availability?
+- Does it affect a single request or cross tenants/services?
+- How quickly can it be detected and recovered?
 
-### Biện pháp bảo vệ hiện có
+### Existing Controls
 
-- Có validation ở ranh giới tin cậy không?
-- Có parameterized query, encoding hoặc authorization enforcement ở lớp khác không?
-- Có transaction, idempotency hoặc constraint bảo vệ không?
-- Có rate limit, timeout, monitoring hoặc rollback không?
-- Biện pháp đó được kiểm tra bằng test hay chỉ được giả định?
+- Is there validation at a trusted boundary?
+- Are parameterized queries, output encoding, or authorization enforced elsewhere?
+- Do transactions, idempotency keys, or DB constraints protect invariants?
+- Are rate limits, timeouts, monitoring, or rollbacks active?
+- Are those controls verified by tests or merely assumed?
 
-Không phải mọi câu hỏi đều cần câu trả lời dài. Với một cảnh báo format, chỉ cần xác định quy ước dự án. Với cảnh báo SQL injection hoặc authorization, cần truy dấu dữ liệu và quyền đầy đủ hơn.
+Not every finding requires a long essay. A formatting alert needs only project style rules. A SQL-injection or authorization alert requires tracing data and permissions thoroughly.
 
-## 5. Severity của công cụ không phải mức ưu tiên của nhóm
+## 5. Tool Severity Is Not Team Priority
 
-Công cụ thường gán severity như Blocker, Critical, High, Medium, Low hoặc một thang riêng. Severity giúp phân loại ban đầu nhưng không tự phản ánh toàn bộ rủi ro trong hệ thống cụ thể.
+Tools assign severities such as Blocker, Critical, High, Medium, or Low. Severity provides an initial sort, not the whole risk picture for your system.
 
-Ví dụ:
+Examples:
 
-- Một cảnh báo High về secret hard-coded trong mã test chỉ dùng giá trị giả có thể không có cùng tác động như secret production thật.
-- Một cảnh báo Medium về thiếu kiểm tra quyền ở endpoint quản trị có thể ảnh hưởng dữ liệu nhạy cảm và cần xử lý gấp.
-- Một cảnh báo Low về complexity ở đoạn code ít thay đổi có thể được xếp sau lỗi dữ liệu ở đường thanh toán.
-- Một CVE Critical trong dependency không được nạp hoặc không nằm trên đường sử dụng vẫn cần xác minh reachability và điều kiện triển khai; không nên tự động bỏ qua chỉ vì chưa thấy call site trực tiếp.
+- A High alert for a hard-coded secret in test code using dummy values does not carry the same impact as a live production credential.
+- A Medium alert for missing authorization on an admin endpoint can expose sensitive data and require urgent action.
+- A Low complexity alert in stable code rarely touched should rank below a data-correctness defect on the payment path.
+- A Critical CVE in a dependency that is unloaded or off active paths still needs reachability and deployment checks; never dismiss it just because no direct import exists.
 
-Ưu tiên nên cân nhắc ít nhất:
+Prioritization should weigh at least:
 
-1. **Severity kỹ thuật:** mức hậu quả theo rule hoặc advisory.
-2. **Exposure:** khả năng người dùng, dữ liệu hoặc đường chạy tiếp cận.
-3. **Impact:** phạm vi và mức thiệt hại nếu xảy ra.
-4. **Likelihood:** khả năng điều kiện kích hoạt xuất hiện.
-5. **Compensating controls:** biện pháp giảm rủi ro đã được xác minh.
-6. **Urgency:** thời điểm cần xử lý do exploit đang hoạt động, release, audit hoặc thay đổi sắp tới.
+1. **Technical severity:** consequence under the rule or advisory.
+2. **Exposure:** how easily users, data, or execution paths reach it.
+3. **Impact:** blast radius and damage if triggered.
+4. **Likelihood:** how readily triggering conditions occur.
+5. **Compensating controls:** verified risk-mitigation measures.
+6. **Urgency:** timelines driven by active exploits, releases, audits, or upcoming changes.
 
-Có thể dùng ma trận định tính:
+A qualitative priority matrix:
 
-| Mức ưu tiên | Dấu hiệu | Hành động thường phù hợp |
+| Priority | Signals | Typical Action |
 | --- | --- | --- |
-| **P0 — Khẩn cấp** | Đường khai thác hoặc lỗi nghiêm trọng đang hoạt động, tác động lớn và exposure cao | Kích hoạt quy trình incident/security, giảm thiểu ngay |
-| **P1 — Cao** | Rủi ro nghiêm trọng, đường chạy có thể tiếp cận, chưa có kiểm soát đủ mạnh | Ưu tiên sửa trước thay đổi ít rủi ro |
-| **P2 — Bình thường** | Có vấn đề thực nhưng exposure/tác động giới hạn hoặc có workaround đã xác minh | Lên kế hoạch trong chu kỳ phù hợp |
-| **P3 — Thấp** | Chủ yếu ảnh hưởng maintainability hoặc phạm vi rất hẹp | Gom theo khu vực khi có thay đổi liên quan |
-| **Triage thêm** | Bằng chứng chưa đủ, hậu quả có thể cao | Đặt thời hạn điều tra ngắn và người sở hữu |
+| **P0 — Urgent** | Active exploit path or severe defect, high impact, high exposure | Trigger incident/security workflow, mitigate immediately |
+| **P1 — High** | Serious risk, reachable path, insufficient controls | Prioritize fixing ahead of lower-risk work |
+| **P2 — Normal** | Real issue with bounded exposure/impact or verified workaround | Schedule within normal planning cycle |
+| **P3 — Low** | Primarily maintainability impact or very narrow scope | Batch when touching related code |
+| **Further triage** | Insufficient evidence, potentially high consequence | Set short investigation deadline and owner |
 
-Đây là ví dụ cách nhóm tổ chức ưu tiên, không phải chuẩn severity phổ quát. Nhóm cần định nghĩa P0–P3 theo quy trình của mình.
+This illustrates one way a team structures priority, not a universal severity standard. Each team must define P0–P3 within its own process.
 
-## 6. Ví dụ 1: cảnh báo possible null dereference
+## 6. Example 1: Possible Null Dereference Warning
 
-Giả sử công cụ báo tại dòng gọi `customer.email().toLowerCase()`:
+Suppose the tool flags `customer.email().toLowerCase()`:
 
 ```java
 String normalizeEmail(Customer customer) {
@@ -169,25 +169,25 @@ String normalizeEmail(Customer customer) {
 }
 ```
 
-Finding có thể liên quan đến hai giá trị:
+Two values may be involved:
 
-- `customer` có thể null.
-- `customer.email()` có thể trả null.
+- `customer` could be null.
+- `customer.email()` could return null.
 
-Không nên trả lời “không thể null vì database có NOT NULL” nếu hàm cũng được gọi từ API, test, import file hoặc một object tạo thủ công. Constraint database chỉ bảo vệ dữ liệu được ghi qua đường đó; nó không tự bảo vệ mọi object trong JVM.
+Never reply "it cannot be null because the database has NOT NULL" if the method is also called from APIs, tests, file imports, or manually instantiated objects. A database constraint protects only rows persisted through that path; it does not protect every object inside the JVM.
 
-### Bằng chứng cần kiểm tra
+### Evidence to Check
 
-- Tất cả call site của `normalizeEmail`.
-- Constructor/factory tạo `Customer`.
-- Validation ở API hoặc mapping layer.
-- Database constraint và dữ liệu lịch sử.
-- Test cho customer null và email null.
-- Hợp đồng của domain model: email có bắt buộc trong mọi trạng thái không?
+- All call sites of `normalizeEmail`.
+- Constructors/factories building `Customer`.
+- API or mapping-layer validation.
+- Database constraints and historical rows.
+- Tests for null customer and null email.
+- Domain contract: is email mandatory in all states?
 
-Nếu hàm chỉ nhận `Customer` được tạo bởi factory đã kiểm tra email và constructor không cho phép null, đó là bằng chứng có ích. Nhưng cần xác minh không có deserialization, reflection hoặc đường tạo object khác phá bất biến.
+If the method only accepts `Customer` constructed via a factory enforcing non-null email and disallowing null in constructors, that is useful evidence. Still check that deserialization, reflection, or alternate constructors cannot bypass the invariant.
 
-### Cách sửa nếu finding là thật
+### Fixing If Confirmed
 
 ```java
 String normalizeEmail(Customer customer) {
@@ -198,13 +198,13 @@ String normalizeEmail(Customer customer) {
 }
 ```
 
-Đoạn này chuyển lỗi tiềm ẩn thành lỗi hợp đồng rõ tại ranh giới hàm. Nếu email thiếu là tình huống nghiệp vụ hợp lệ, nên dùng kiểu/nhánh biểu diễn tình huống đó thay vì ném exception tùy tiện.
+This turns an accidental crash into an explicit boundary contract. If a missing email is a valid business case, represent and branch on it explicitly rather than throwing exceptions casually.
 
-Nếu rule báo null nhưng một invariant được kiểm tra ở mọi đường tạo object, nhóm có thể kết luận false positive cho vị trí đó. Khi ấy cần trích bằng chứng về invariant và các call site, không chỉ ghi “đã validate ở nơi khác”.
+If the tool warns on null despite an invariant proven across every object construction path, the team may mark that location a false positive—documenting the invariant and call-site evidence rather than writing "validated elsewhere."
 
-## 7. Ví dụ 2: cảnh báo SQL injection
+## 7. Example 2: SQL Injection Warning
 
-Một đoạn code đáng ngờ:
+Suspicious code:
 
 ```java
 String sql = "SELECT id, email FROM customer WHERE email = '"
@@ -213,329 +213,329 @@ Statement statement = connection.createStatement();
 ResultSet result = statement.executeQuery(sql);
 ```
 
-Nếu `email` có thể chứa dữ liệu do người dùng kiểm soát, việc nối trực tiếp vào SQL có thể thay đổi cấu trúc câu truy vấn. Đây là finding cần ưu tiên điều tra vì dữ liệu đầu vào có thể trở thành cú pháp.
+If `email` can contain user-controlled input, concatenating it into SQL can alter query syntax. This finding demands immediate investigation because data can become code.
 
-Cách viết dùng tham số:
+Parameterized version:
 
 ```java
 String sql = "SELECT id, email FROM customer WHERE email = ?";
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(1, email);
     try (ResultSet result = statement.executeQuery()) {
-        // Xử lý kết quả.
+        // Process results.
     }
 }
 ```
 
-Dùng `PreparedStatement` theo cách này tách giá trị khỏi cú pháp SQL. Tuy nhiên, parameter binding không thay thế authorization, validation nghiệp vụ hoặc kiểm soát các phần SQL động như tên cột và hướng sắp xếp.
+Using `PreparedStatement` separates values from SQL syntax. Even so, parameter binding does not replace authorization, business validation, or strict allowlisting for dynamic identifiers like column names and sort directions.
 
-### Lập luận mức liên quan
+### Reasoning About Relevance
 
-Một báo cáo triage tốt cần nêu:
+A solid triage note answers:
 
-- `email` đến từ đâu và có bị người dùng kiểm soát không?
-- Giá trị có đi tới câu SQL cuối cùng không?
-- Có nối chuỗi ở wrapper hoặc query builder phía dưới không?
-- Query có chạy trong production path không?
-- Tài khoản database có quyền đọc/ghi những bảng nào?
-- Có parameter binding ở lớp cuối cùng không?
+- Where does `email` originate and can users control it?
+- Does the value reach the final SQL statement?
+- Is there string concatenation inside underlying wrappers or query builders?
+- Does the query run on production paths?
+- Which tables can the DB account read or write?
+- Is parameter binding enforced at the final layer?
 
-Nếu công cụ báo trên một đoạn wrapper nhưng trace cho thấy mọi giá trị được bind thành parameter, có thể là false positive. Cần đưa ra đường dữ liệu cụ thể và test/implementation của wrapper. Không nên kết luận chỉ từ tên phương thức `querySafe`.
+If a tool flags a wrapper whose traced flow proves all values are bound as parameters, it may be a false positive. Present the concrete data flow and wrapper test/implementation—never conclude safety solely from a method name like `querySafe`.
 
-## 8. Ví dụ 3: dependency có CVE
+## 8. Example 3: Dependency With a CVE
 
-Một scanner báo dependency `example-json-lib` phiên bản 2.1 có CVE. Cần xem:
+A scanner reports a CVE in `example-json-lib` version 2.1. Inspect:
 
-- Dependency trực tiếp hay bắc cầu?
-- Phiên bản thực tế được đóng gói trong artifact production là gì?
-- Advisory áp dụng cho phiên bản, module và cấu hình nào?
-- Ứng dụng có gọi thành phần bị ảnh hưởng không?
-- Dữ liệu đầu vào có thể kích hoạt code dễ tổn thương không?
-- Có mitigation chính thức hoặc phiên bản vá không?
-- Nâng phiên bản có ảnh hưởng tương thích hoặc serialization không?
+- Direct or transitive dependency?
+- Which version actually gets packaged in the production artifact?
+- Which versions, modules, and configurations does the advisory affect?
+- Does the application invoke the vulnerable component?
+- Can input data trigger the vulnerable code path?
+- Is there an official mitigation or patched version?
+- Does upgrading risk compatibility or serialization changes?
 
-Không nên tự kết luận “không dùng nên bỏ qua” chỉ vì không tìm thấy import trực tiếp. Framework có thể nạp dependency qua reflection, service loader hoặc code generated. Cần xem dependency tree, packaged artifact và cách framework sử dụng.
+Never dismiss an alert as "unused" just because there are no direct imports. Frameworks load dependencies via reflection, service loaders, or generated code. Check the dependency tree, packaged artifact, and framework wiring.
 
-Ngược lại, scanner có thể phân tích manifest hoặc lockfile cũ không còn phản ánh artifact đang phát hành. Khi đó cần chạy lại scan trên commit/artifact chính xác và lưu phiên bản công cụ.
+Conversely, a scanner may read stale manifests or lockfiles that no longer match shipped artifacts. Re-run against the exact commit/artifact and record the tool version.
 
-**Reachability là bằng chứng quan trọng nhưng không phải điều kiện duy nhất để xử lý CVE.** Chính sách bảo mật, khả năng khai thác, exposure và hậu quả vẫn cần được xem xét.
+**Reachability is strong evidence, not the sole criterion for handling a CVE.** Security policy, exploitability, exposure, and impact all matter.
 
-## 9. Ví dụ 4: cảnh báo complexity hoặc code smell
+## 9. Example 4: Complexity or Code Smell Warning
 
-Một công cụ báo phương thức có cognitive complexity cao. Đây thường là tín hiệu maintainability, không nhất thiết là lỗi chức năng.
+A tool reports high cognitive complexity on a method. This is usually a maintainability signal, not necessarily a functional defect.
 
-Hãy hỏi:
+Ask:
 
-- Phương thức có nhiều trách nhiệm độc lập hay một thuật toán gắn kết?
-- Đường chạy có được thay đổi thường xuyên không?
-- Có lỗi hồi quy hoặc thời gian điều tra cao ở vùng này không?
-- Test có bảo vệ các nhánh và trạng thái quan trọng không?
-- Việc tách phương thức có làm rõ ý nghĩa hay chỉ tạo thêm helper?
-- Có thay đổi sắp tới khiến refactor mang lại giá trị thực không?
+- Does the method mix unrelated responsibilities or express one cohesive algorithm?
+- Does this path change frequently?
+- Has this area suffered regressions or long debugging sessions?
+- Do tests cover key branches and states?
+- Would splitting clarify intent or merely scatter helpers?
+- Are upcoming features about to touch this area?
 
-Một phương thức parser dài có thể biểu diễn một state machine rõ ràng, trong khi một phương thức ngắn điều phối nhiều side effect có thể khó bảo trì hơn. Finding complexity nên được đọc cùng cohesion, churn, defect history và mục tiêu thay đổi.
+A long parser method may cleanly represent a state machine, while a short method orchestrating side effects may be harder to maintain. Read complexity alerts alongside cohesion, churn, defect history, and upcoming work.
 
-Có thể kết luận finding là **true positive về số đo** nhưng chưa cần sửa ngay. Đây không phải false positive. Nhóm thừa nhận cấu trúc có độ phức tạp cao nhưng quyết định ưu tiên thấp dựa trên bối cảnh và ghi lại lý do.
+You can conclude a finding is **measurably true positive** yet low immediate priority. That is not a false positive: the team acknowledges high complexity while deferring refactoring with a documented reason.
 
-## 10. Ví dụ 5: cảnh báo hard-coded secret
+## 10. Example 5: Hard-Coded Secret Warning
 
-Scanner phát hiện một chuỗi giống API key:
+The scanner flags a string resembling an API key:
 
 ```java
 private static final String API_KEY = "sk_example_value";
 ```
 
-Không thể kết luận đó là secret thật chỉ từ hình dạng chuỗi. Cần xác minh:
+Pattern appearance alone does not prove a live secret. Verify:
 
-- Giá trị có phải credential có hiệu lực không?
-- Nó có từng được commit hoặc xuất hiện trong artifact/log không?
-- Có thể truy cập từ môi trường ngoài production không?
-- Credential có quyền gì và còn hiệu lực không?
-- Có lịch sử sử dụng hoặc audit trail cần kiểm tra không?
+- Is the value an active credential?
+- Was it committed or leaked into artifacts/logs?
+- Could it grant access outside test environments?
+- What permissions does the credential carry, and is it active?
+- Does usage history or audit trail need inspection?
 
-Nếu đó là secret thật, xóa chuỗi khỏi file hiện tại chưa đủ. Cần **thu hồi/rotate credential**, kiểm tra nơi đã lộ và chuyển sang secret management phù hợp. Lịch sử Git vẫn có thể chứa giá trị cũ.
+If it is a real secret, deleting it from the current file is not enough. **Revoke/rotate the credential**, audit exposure, and move to proper secret management. Git history still retains old commits.
 
-Nếu đó là chuỗi giả trong test fixture, hãy chứng minh nó không có hiệu lực và được tạo cho mục đích kiểm thử. Có thể cấu hình scanner loại trừ file/đường dẫn hẹp nếu quy trình cho phép; không tắt toàn bộ rule chỉ để hết cảnh báo.
+If it is a dummy string in a test fixture, prove it is non-functional and created solely for testing. Configure a narrow file/path exclusion if policy permits; never disable the entire rule just to silence one alert.
 
-## 11. Ví dụ 6: cảnh báo coverage thấp
+## 11. Example 6: Low Coverage Warning
 
-Một công cụ báo một package chỉ có 42% line coverage. Con số này chưa cho biết package có thiếu kiểm thử hành vi quan trọng hay không.
+A tool reports 42% line coverage for a package. That percentage alone does not tell whether critical behavior lacks tests.
 
-Cần xem:
+Inspect:
 
-- Package có chứa code generated hoặc adapter mỏng không?
-- Các nhánh rủi ro đã được test chưa?
-- Test có assert kết quả hay chỉ gọi method?
-- Có exception path, boundary và concurrency chưa được kiểm tra không?
-- Coverage có giảm vì code mới hay vì cấu hình đo thay đổi?
-- Có report theo branch/method thay vì chỉ line không?
+- Does the package hold generated code or thin adapters?
+- Are high-risk branches tested?
+- Do tests assert outcomes or merely invoke methods?
+- Are exception paths, boundaries, and concurrency covered?
+- Did coverage drop due to new code or changed measurement config?
+- Are branch/method reports available instead of line coverage alone?
 
-Coverage thấp có thể chỉ ra khoảng trống đáng điều tra. Coverage cao cũng không chứng minh test tốt. Một test gọi `calculate()` nhưng không assert kết quả có thể tăng line coverage mà không bảo vệ quy tắc.
+Low coverage signals potential blind spots to investigate. High coverage does not guarantee good tests either: calling `calculate()` with no assertions boosts line coverage without protecting any rule.
 
-Khi lập luận mức liên quan, chỉ ra **hành vi chưa được kiểm tra**, thay vì dùng phần trăm làm kết luận duy nhất.
+When arguing relevance, point to **specific untested behaviors** rather than treating percentages as the whole story.
 
-## 12. Xây dựng lập luận: claim, evidence, reasoning, decision
+## 12. Building an Argument: Claim, Evidence, Reasoning, Decision
 
-Một phản hồi triage dễ review có thể dùng bốn phần:
+A reviewable triage note works well with four parts:
 
-1. **Claim — Kết luận tạm thời:** finding có liên quan, không liên quan, đã được sửa hay cần điều tra.
-2. **Evidence — Bằng chứng:** file/call site, cấu hình, test, dependency tree, trace hoặc contract.
-3. **Reasoning — Lập luận:** bằng chứng đó làm thay đổi khả năng xảy ra hoặc tác động như thế nào.
-4. **Decision — Quyết định:** sửa ngay, tạo issue, chấp nhận rủi ro, loại trừ hoặc tiếp tục điều tra.
+1. **Claim:** working conclusion—relevant, not relevant, already fixed, or needs investigation.
+2. **Evidence:** files/call sites, configs, tests, dependency trees, traces, or contracts.
+3. **Reasoning:** how the evidence alters likelihood or impact.
+4. **Decision:** fix now, file an issue, accept risk, suppress, or investigate further.
 
-Ví dụ:
+Example:
 
 ```text
 Finding:
-  Possible null dereference tại CustomerNormalizer.java:42.
+  Possible null dereference at CustomerNormalizer.java:42.
 
 Claim:
-  Finding có liên quan và cần sửa.
+  Finding is relevant and requires fixing.
 
 Evidence:
-  normalize() được gọi từ API import khách hàng.
-  DTO cho phép email null; không có validation trước call site.
-  Test import hiện chưa có trường hợp thiếu email.
+  normalize() is invoked from the customer import API.
+  The DTO allows null email; there is no validation before the call site.
+  Import tests currently lack a missing-email case.
 
 Reasoning:
-  Dữ liệu ngoài có thể tạo trạng thái null.
-  Lời gọi toLowerCase() có thể ném NullPointerException,
-  làm thất bại toàn bộ batch import.
+  External input can supply null.
+  Calling toLowerCase() can throw NullPointerException,
+  failing the entire import batch.
 
 Decision:
-  Thêm validation tại boundary và test null.
-  Giữ rule bật trong CI.
+  Add validation at the boundary and a null test.
+  Keep the rule enabled in CI.
 ```
 
-Một phản hồi không đủ căn cứ:
+An unsubstantiated response:
 
 ```text
-Không liên quan. Chỗ này chắc chắn không null.
+Not relevant. Definitely never null here.
 ```
 
-Nó không cho biết ai bảo đảm invariant, ở đâu, bằng cách nào và có bao nhiêu đường vào. Nếu người khác xem lại sau sáu tháng, họ không thể đánh giá quyết định.
+It fails to state who enforces the invariant, where, how, and across how many entry points. Six months later, no one can verify that decision.
 
-## 13. Phân biệt false positive với accepted risk
+## 13. Distinguishing False Positives From Accepted Risks
 
-Hai kết luận này thường bị dùng lẫn:
+These two labels are often confused:
 
-- **False positive:** công cụ báo điều kiện mà thực tế không tồn tại theo rule hoặc giả định của nó.
-- **Accepted risk:** finding mô tả rủi ro có thật, nhưng người có thẩm quyền quyết định tạm thời chấp nhận.
+- **False positive:** the tool flagged a condition that does not actually exist under the rule's assumptions.
+- **Accepted risk:** the finding identifies a genuine risk that an authorized owner deliberately accepts temporarily.
 
-Ví dụ false positive: scanner cho rằng một biến có thể null, nhưng type invariant và mọi constructor được xác minh bảo đảm không null trên tất cả đường sử dụng liên quan.
+False positive example: a scanner claims a variable may be null, while type invariants and every verified constructor guarantee non-null across all relevant paths.
 
-Ví dụ accepted risk: dependency có lỗ hổng thật, ứng dụng có exposure giới hạn và chưa thể nâng ngay do tương thích. Chủ sở hữu bảo mật chấp nhận trong thời gian ngắn với mitigation, deadline và kế hoạch nâng.
+Accepted risk example: a dependency carries a real vulnerability, exposure is limited, and immediate upgrade breaks compatibility. The security owner grants short-term acceptance with mitigations, a deadline, and an upgrade plan.
 
-Không nên đánh dấu accepted risk thành false positive để làm dashboard xanh. Điều đó làm mất thông tin về rủi ro còn tồn tại.
+Never label an accepted risk as a false positive merely to make dashboards green. Doing so erases visibility into real residual risk.
 
-### “Không liên quan” cần nói rõ không liên quan ở khía cạnh nào
+### "Irrelevant" Must Specify in What Sense
 
-Có thể finding không nằm trên đường chạy production hiện tại nhưng vẫn là code được build và có thể được kích hoạt trong profile khác. Có thể rule đúng nhưng tác động nhỏ. Có thể cảnh báo trùng với finding gốc.
+A finding might sit outside current production paths yet still get built and activated in another profile. A rule might be accurate yet low impact. Or an alert might duplicate an existing finding.
 
-Hãy dùng nhãn chính xác và nêu điều kiện: “Không được đóng gói trong artifact production của profile hiện tại theo dependency report của commit X” có giá trị hơn “không dùng”.
+Use precise labels with explicit conditions: "Not packaged in the current profile's production artifact per dependency report on commit X" is far more valuable than "unused."
 
-## 14. Dùng suppression có trách nhiệm
+## 14. Using Suppressions Responsibly
 
-Suppression là chỉ dẫn cho công cụ bỏ qua một finding hoặc một phạm vi nhất định. Nó có thể cần thiết cho false positive đã xác minh hoặc rủi ro được chấp nhận, nhưng cũng có thể che lỗi tương lai.
+Suppression instructs a tool to ignore a finding or scope. It is appropriate for verified false positives or approved accepted risks, yet it can also mask future defects.
 
-Một suppression tốt nên:
+A sound suppression should:
 
-- Chỉ áp dụng cho rule và vị trí cần thiết.
-- Có lý do cụ thể, không chỉ “false positive”.
-- Trỏ tới bằng chứng hoặc issue giải thích.
-- Có người sở hữu nếu là accepted risk.
-- Có thời hạn hoặc ngày xem lại với ngoại lệ tạm thời.
-- Không vô tình bỏ qua các finding mới cùng rule ở file khác.
-- Được review như một thay đổi cấu hình có tác động tới quality gate.
+- Target only the specific rule and location needed.
+- Include a concrete rationale, never just "false positive."
+- Point to supporting evidence or an explanatory issue.
+- Name an owner if it represents accepted risk.
+- Carry an expiration or review date for temporary waivers.
+- Never silently suppress new findings for the same rule in other files.
+- Be reviewed like any config change affecting quality gates.
 
-Ví dụ comment minh họa:
+Illustrative comment example:
 
 ```java
 @SuppressWarnings("ExampleRule")
 void mapTrustedValue(TrustedValue value) {
-    // Suppression chỉ hợp lệ nếu invariant được bảo đảm
-    // ở constructor và mọi đường tạo object đã được xác minh.
+    // Suppression valid only while invariant is enforced in constructor
+    // and all object-creation paths remain verified.
 }
 ```
 
-Tên rule ở đây chỉ minh họa. Cú pháp suppression và khả năng hỗ trợ phụ thuộc công cụ. Comment không tự chứng minh an toàn; bằng chứng phải tồn tại ở code, test hoặc tài liệu liên quan.
+The rule name here is illustrative. Suppression syntax and support vary by tool. Comments alone do not prove safety; real proof must live in code, tests, or linked records.
 
-### Khi không nên suppression
+### When Not to Suppress
 
-- Chưa hiểu rule phát hiện gì.
-- Chỉ muốn pipeline xanh trước deadline.
-- Finding có thể được sửa với chi phí nhỏ.
-- Suppression phải bao phủ cả package/module để bỏ qua một vị trí.
-- Không có người chịu trách nhiệm hoặc ngày xem lại cho risk acceptance.
-- Một finding security có thể cần xử lý incident hoặc credential rotation.
+- You do not yet understand what the rule detects.
+- You only want the pipeline green before a deadline.
+- Fixing the finding is inexpensive.
+- Suppression would have to cover an entire package/module just to silence one spot.
+- No owner or review date exists for risk acceptance.
+- A security finding may require incident response or credential rotation.
 
-Nếu chưa đủ bằng chứng, chọn trạng thái **Needs investigation** và đặt thời hạn xử lý thay vì suppress.
+When evidence is lacking, choose **Needs investigation** with a short deadline instead of suppressing.
 
-## 15. Triage finding theo một quy trình lặp lại
+## 15. Repeatable Triage Workflow
 
-Một quy trình thực tế:
+A practical sequence:
 
-### Bước 1 — Xác định đúng phiên bản và phạm vi scan
+### Step 1 — Verify Scan Commit and Scope
 
-Kiểm tra commit, branch, artifact, phiên bản scanner, rule set và cấu hình. Tránh xử lý report cũ hoặc report từ nhánh khác.
+Check commit, branch, artifact, scanner version, ruleset, and config. Avoid triaging stale reports or findings from a different branch.
 
-### Bước 2 — Đọc rule và vị trí
+### Step 2 — Read Rule and Location
 
-Tra Rule ID, xem code quanh vị trí, call site và evidence/trace mà công cụ cung cấp.
+Look up Rule ID, inspect surrounding code, check call sites, and examine tool-supplied traces.
 
-### Bước 3 — Tìm đường chạy và dữ liệu
+### Step 3 — Trace Paths and Data
 
-Xác định entry point, input, điều kiện kích hoạt, cấu hình runtime và consumer. Với dependency, kiểm tra dependency tree và artifact được đóng gói.
+Identify entry points, inputs, trigger conditions, runtime config, and consumers. For dependencies, inspect dependency trees and packaged artifacts.
 
-### Bước 4 — Đánh giá exposure và impact
+### Step 4 — Assess Exposure and Impact
 
-Ai có thể kích hoạt? Điều gì xảy ra nếu finding là thật? Phạm vi ảnh hưởng là một request, tenant, service hay toàn hệ thống?
+Who can trigger it? What breaks if true? Is blast radius a single request, tenant, service, or whole system?
 
-### Bước 5 — Kiểm tra biện pháp bảo vệ
+### Step 5 — Check Mitigating Controls
 
-Tìm validation, parameter binding, authorization, transaction, constraint, timeout, monitoring hoặc mitigation. Xác minh bằng test và implementation, không chỉ giả định.
+Look for validation, parameter binding, authorization, transactions, constraints, timeouts, monitoring, or mitigations. Verify with tests and code rather than assumptions.
 
-### Bước 6 — Chọn disposition
+### Step 6 — Select Disposition
 
-Confirmed issue, false positive, not applicable, duplicate, already fixed, accepted risk hoặc needs investigation.
+Confirmed issue, false positive, not applicable, duplicate, already fixed, accepted risk, or needs investigation.
 
-### Bước 7 — Đặt priority và owner
+### Step 7 — Assign Priority and Owner
 
-Dùng severity, exposure, impact, likelihood và urgency. Gán người chịu trách nhiệm và mốc xem lại.
+Weigh severity, exposure, impact, likelihood, and urgency. Assign an owner and review milestone.
 
-### Bước 8 — Ghi quyết định và bằng chứng
+### Step 8 — Record Decision and Evidence
 
-Ghi claim, evidence, reasoning và decision. Liên kết issue, test hoặc tài liệu rule khi có thể.
+Document claim, evidence, reasoning, and decision. Link issues, tests, or rule docs where helpful.
 
-### Bước 9 — Xác minh sau sửa hoặc suppression
+### Step 9 — Re-Verify After Fix or Suppression
 
-Chạy lại scanner trên commit mới. Xác nhận finding đã biến mất vì được sửa, không phải vì rule bị tắt hoặc phạm vi scan bị thu hẹp ngoài ý muốn.
+Re-run the scanner on the new commit. Confirm the finding disappeared because it was fixed, not because a rule was disabled or scan scope shrank unintentionally.
 
-## 16. Phân biệt finding mới, finding cũ và baseline
+## 16. New Findings, Legacy Findings, and Baselines
 
-Một dự án có thể đã có hàng trăm finding trước khi nhóm đưa scanner vào CI. Nếu pipeline đột ngột chặn mọi PR vì toàn bộ nợ cũ, nhóm có thể tìm cách tắt scanner. Nếu bỏ qua toàn bộ baseline, code mới tiếp tục thêm nợ.
+A project may already carry hundreds of findings before adding a scanner to CI. Blocking every PR immediately over legacy debt pushes teams to disable the scanner. Ignoring the baseline entirely lets new code pile on fresh debt.
 
-Một chiến lược có thể dùng:
+A workable strategy:
 
-- Ghi nhận baseline tại một commit hoặc phiên bản công cụ cụ thể.
-- Chặn finding mới có mức rủi ro đã định nghĩa.
-- Không làm tăng số finding hoặc severity trong phạm vi được kiểm soát.
-- Tạo backlog xử lý finding cũ theo rủi ro.
-- Định kỳ nâng baseline và giảm nợ.
-- Khi nâng phiên bản scanner, review thay đổi rule set và số finding mới.
+- Capture a baseline at a specific commit and tool version.
+- Block new findings exceeding defined risk thresholds.
+- Prevent growth in finding count or severity across controlled scopes.
+- Track legacy findings in a risk-prioritized backlog.
+- Periodically ratchet down the baseline as debt is retired.
+- Review ruleset deltas and new alerts whenever upgrading scanners.
 
-Baseline không có nghĩa finding cũ vô hại. Nó chỉ phân biệt **nợ đã tồn tại** với **hồi quy do thay đổi mới**. Finding cũ nghiêm trọng vẫn cần xử lý theo quy trình security/incident phù hợp.
+A baseline does not mean old findings are harmless. It simply separates **pre-existing debt** from **regressions introduced by new changes**. Critical legacy findings still need handling under normal security/incident processes.
 
-### Không dùng “new code” để che rủi ro cũ đang được kích hoạt
+### Never Use "New Code" Rules to Hide Activated Legacy Risk
 
-Một thay đổi nhỏ có thể mở một đường chạy mới tới code cũ có finding nghiêm trọng. Dù finding nằm trong baseline, thay đổi mới làm exposure tăng thì cần đánh giá lại. Phạm vi mới không chỉ là dòng được sửa; còn là đường chạy vừa được mở.
+A small PR can open a new execution path into legacy code holding a severe flaw. Even if that finding sits in the baseline, increased exposure demands re-evaluation. "New scope" covers not only edited lines, but newly exposed paths.
 
-## 17. Công cụ khác nhau có giới hạn khác nhau
+## 17. Different Tools Have Different Blind Spots
 
-Một số nhóm công cụ thường gặp:
+Common tool categories:
 
-| Loại công cụ | Có thể phát hiện | Giới hạn cần nhớ |
+| Tool Type | What It Detects | Limits to Remember |
 | --- | --- | --- |
-| Compiler và type checker | Lỗi cú pháp, kiểu, một số bất nhất tĩnh | Không chứng minh nghiệp vụ đúng |
-| Formatter/linter | Quy ước, style, một số mẫu lỗi | Không đánh giá toàn bộ thiết kế |
-| Static analysis | Nullability, control flow, bug pattern, complexity | Có thể không hiểu hết runtime/reflection |
-| SAST/taint analysis | Luồng dữ liệu từ source tới sink đáng ngờ | Phụ thuộc framework model và cấu hình |
-| Dependency scanner | Phiên bản nằm trong advisory/CVE | Cần xem artifact, module và reachability |
-| Secret scanner | Chuỗi giống credential | Cần xác minh giá trị có hiệu lực và phạm vi lộ |
-| Test coverage | Dòng/nhánh đã được chạy | Không chứng minh assertion có ý nghĩa |
-| Dynamic analysis | Hành vi trong lần chạy cụ thể | Không bao phủ mọi input và đường chạy |
-| Performance profiler | Hot path, allocation, latency trong workload đo | Kết quả phụ thuộc môi trường và workload |
+| Compiler and type checker | Syntax, type errors, some static inconsistencies | Does not prove business logic is right |
+| Formatter / linter | Style, conventions, simple patterns | Does not evaluate architecture or design |
+| Static analysis | Nullability, control flow, bug patterns, complexity | May miss runtime wiring/reflection |
+| SAST / taint analysis | Data flow from sources to sensitive sinks | Depends on framework models and config |
+| Dependency scanner | Versions listed in advisories/CVEs | Must check artifacts, modules, and reachability |
+| Secret scanner | Credential-like strings | Must verify live validity and exposure |
+| Test coverage | Executed lines/branches | Does not prove assertions are meaningful |
+| Dynamic analysis | Behavior observed during specific runs | Covers only executed inputs and paths |
+| Performance profiler | Hot paths, allocations, latency under measured loads | Depends heavily on workload and environment |
 
-Không nên yêu cầu một công cụ trả lời câu hỏi nằm ngoài khả năng của nó. Ví dụ, coverage không chứng minh không có SQL injection; SAST không chứng minh quy tắc hoàn tiền đúng; formatter không chứng minh phương thức dễ bảo trì.
+Never ask a tool to answer questions beyond its design. Coverage cannot prove absence of SQL injection; SAST cannot verify refund formulas; formatters cannot confirm maintainability.
 
-## 18. Mẫu ghi nhận triage
+## 18. Triage Record Template
 
-Một bản ghi finding có thể dùng mẫu sau:
+A finding log can follow this template:
 
 ```markdown
-# Triage finding
+# Triage Finding
 
-## Định danh
+## Identification
 - Tool:
 - Tool version:
 - Rule ID:
-- Commit/artifact:
-- File và vị trí:
+- Commit / artifact:
+- File and location:
 
-## Mô tả
-- Message của công cụ:
-- Evidence/trace:
-- Severity và confidence do công cụ cung cấp:
+## Description
+- Tool message:
+- Evidence / trace:
+- Tool-reported severity and confidence:
 
-## Bối cảnh
-- Entry point/đường chạy:
-- Dữ liệu đầu vào:
-- Runtime/configuration:
-- Consumer hoặc dependency liên quan:
+## Context
+- Entry point / execution path:
+- Input data:
+- Runtime / configuration:
+- Related consumers or dependencies:
 
-## Đánh giá
-- Có thể tiếp cận không?
-- Điều kiện kích hoạt:
-- Impact nếu xảy ra:
-- Biện pháp bảo vệ đã xác minh:
-- Giới hạn của bằng chứng:
+## Assessment
+- Reachable?
+- Trigger conditions:
+- Impact if triggered:
+- Verified safeguards:
+- Limits of evidence:
 
-## Kết luận
+## Conclusion
 - Disposition:
 - Priority:
-- Lý do:
-- Bằng chứng liên kết:
+- Rationale:
+- Linked evidence:
 
-## Hành động
+## Action
 - Owner:
-- Cách xử lý:
-- Ngày cần hoàn thành/xem lại:
-- Suppression/exception nếu có:
+- Remediation plan:
+- Due / review date:
+- Suppression / exception if any:
 ```
 
-Mẫu này không phải yêu cầu phải điền dài cho mọi cảnh báo. Một warning style có thể chỉ cần ghi nhận ngắn. Finding bảo mật hoặc dữ liệu cần bằng chứng và người chịu trách nhiệm rõ hơn.
+You do not need to fill every field in detail for every alert. A style warning needs only a brief note. Security or data-integrity findings deserve thorough evidence and clear ownership.
 
-### Ví dụ bản ghi ngắn cho cảnh báo complexity
+### Example Short Record for a Complexity Alert
 
 ```text
 Rule:
@@ -548,146 +548,146 @@ Disposition:
   True positive, low immediate priority.
 
 Evidence:
-  Method có nhiều nhánh trạng thái, nhưng tất cả nhánh
-  cùng thực hiện một quy trình đối soát.
-  Test hiện có bao phủ các trạng thái hợp lệ.
-  Module ít thay đổi trong các release gần đây.
+  Method has many state branches, yet all branches execute
+  a single cohesive reconciliation flow.
+  Existing tests cover all valid transitions.
+  Module has low churn in recent releases.
 
 Reasoning:
-  Complexity cao là tín hiệu maintainability thật.
-  Chưa có bằng chứng rằng việc tách ngay giảm rủi ro
-  nhiều hơn chi phí tạo abstraction mới.
+  High complexity is a genuine maintainability signal.
+  No evidence yet that splitting now reduces risk more than
+  the cost of introducing new abstractions.
 
 Decision:
-  Tạo backlog refactor có điều kiện khi mở rộng trạng thái
-  hoặc khi xuất hiện lỗi liên quan.
-  Không suppress rule toàn module.
+  Create conditional backlog refactor item when expanding states
+  or if related bugs appear.
+  Do not suppress the rule module-wide.
 ```
 
-Đây là ví dụ quyết định ưu tiên thấp, không phải lời khẳng định rằng code sẽ không bao giờ cần refactor.
+This is an example of assigning low immediate priority, not a claim that the code will never need refactoring.
 
-## 19. Những lỗi thường gặp khi đọc cảnh báo
+## 19. Common Mistakes When Interpreting Warnings
 
-**Tin tuyệt đối vào severity.** Severity là đầu vào; cần thêm exposure, impact, likelihood và bối cảnh.
+**Trusting tool severity blindly.** Severity is one input; add exposure, impact, likelihood, and context.
 
-**Bỏ qua vì công cụ từng báo sai.** False positive trước đây không chứng minh finding hiện tại sai.
+**Ignoring alerts because the tool had false positives before.** Past noise does not prove the current finding is wrong.
 
-**Chỉ nhìn một dòng được đánh dấu.** Data flow và call path có thể nằm ở nhiều file.
+**Reading only the flagged line.** Data flow and call paths span multiple files.
 
-**Không kiểm tra artifact hoặc commit.** Report có thể cũ, sai branch hoặc không phản ánh dependency thực tế.
+**Skipping artifact or commit verification.** Reports may be stale, from another branch, or misaligned with shipped dependencies.
 
-**Gọi mọi finding chưa khai thác là false positive.** Rủi ro có thể có thật dù chưa có exploit quan sát được.
+**Calling unexploited findings false positives.** A risk can be real even without an observed exploit yet.
 
-**Dùng “không reachable” mà không kiểm tra wiring.** Reflection, framework, configuration hoặc job có thể kích hoạt code.
+**Claiming "unreachable" without checking wiring.** Reflection, frameworks, configs, or scheduled jobs can invoke code.
 
-**Nhầm true positive với ưu tiên cao.** Một code smell có thể đúng nhưng ít urgency; một finding ít confidence có thể cần điều tra ngay vì impact lớn.
+**Confusing true positive with high priority.** A real code smell may carry low urgency; a low-confidence alert may warrant urgent review due to high impact.
 
-**Suppress quá rộng.** Tắt rule cho package có thể che các finding mới không liên quan.
+**Overly broad suppressions.** Silencing a rule across a package hides unrelated future defects.
 
-**Không có owner hoặc thời hạn.** Accepted risk dễ trở thành rủi ro bị quên.
+**Omitting owners or expiration dates.** Accepted risks easily become forgotten risks.
 
-**Chỉ sửa dòng được cảnh báo.** Root cause có thể nằm ở input boundary, API contract, dependency hoặc configuration.
+**Patching only the flagged line.** Root causes often sit at input boundaries, API contracts, dependencies, or configurations.
 
-**Chạy lại scanner nhưng không kiểm tra phạm vi.** Finding biến mất vì scanner bỏ qua file hoặc rule không có nghĩa lỗi đã được sửa.
+**Re-running scanners without verifying scan scope.** A vanished finding means nothing if files were excluded or rules disabled.
 
-**Dùng số lượng finding làm KPI chất lượng đơn giản.** Scanner mới có thể tạo thêm finding dù code không thay đổi; nhóm cần theo dõi xu hướng, severity, tuổi finding và mức xử lý có bằng chứng.
+**Using raw finding counts as a simple quality KPI.** Tool upgrades can add warnings without code changes; track trends, severity, age, and evidence-backed resolution.
 
-## 20. Thực hành lập luận mức độ liên quan
+## 20. Practicing Relevance Reasoning
 
-Với mỗi finding, hãy thử viết bốn câu:
+For each finding, draft four sentences:
 
-1. **Tôi kết luận gì?** Nêu disposition tạm thời.
-2. **Bằng chứng nào ủng hộ?** Chỉ ra call site, input, test, config hoặc artifact.
-3. **Bằng chứng đó nói lên điều gì?** Giải thích khả năng xảy ra và tác động.
-4. **Tôi đề xuất quyết định gì?** Sửa, tạo issue, suppress hẹp, chấp nhận rủi ro hoặc điều tra tiếp.
+1. **What do I conclude?** State provisional disposition.
+2. **What evidence supports it?** Point to call sites, inputs, tests, configs, or artifacts.
+3. **What does that evidence imply?** Explain likelihood and impact.
+4. **What decision do I propose?** Fix, open an issue, narrow suppression, accept risk, or investigate further.
 
-Ví dụ:
+Example:
 
 ```text
-Kết luận:
-  Finding SQL injection là confirmed issue.
+Conclusion:
+  The SQL injection finding is a confirmed issue.
 
-Bằng chứng:
-  Query được tạo bằng nối chuỗi.
-  Tham số xuất phát từ HTTP request.
-  Không có parameter binding ở tầng JDBC cuối.
+Evidence:
+  Query is built via string concatenation.
+  Parameter originates from an HTTP request.
+  No parameter binding exists at the final JDBC layer.
 
-Lập luận:
-  Người gọi có thể đưa dữ liệu làm thay đổi cấu trúc SQL.
-  Đường này chạy trong production và truy vấn bảng khách hàng.
+Reasoning:
+  Callers can supply input altering SQL syntax.
+  This path executes in production and queries the customer table.
 
-Quyết định:
-  Chuyển sang PreparedStatement, thêm test với input chứa
-  ký tự SQL đặc biệt và giữ rule bật trong CI.
+Decision:
+  Switch to PreparedStatement, add tests with special SQL characters,
+  and keep the CI rule enabled.
 ```
 
-Nếu thiếu bằng chứng, hãy nói rõ “chưa xác minh được” và đặt câu hỏi cần trả lời. Sự trung thực về mức chắc chắn tốt hơn một kết luận dứt khoát nhưng không có cơ sở.
+Where evidence is missing, state "not yet verified" and list the open questions. Honesty about certainty beats confident guessing without proof.
 
-## 21. Bài tập tình huống
+## 21. Case Study Exercises
 
-### Tình huống A — Null warning trong một domain object
+### Scenario A — Null Warning in a Domain Object
 
-Scanner báo có thể null tại `order.customer().email().toLowerCase()`. Entity được đọc từ database có constraint NOT NULL, nhưng cùng method cũng được gọi từ import CSV và test fixture.
+A scanner flags possible null at `order.customer().email().toLowerCase()`. Entities loaded from the database have a NOT NULL constraint, yet the same method is also called from CSV imports and test fixtures.
 
-Hãy xác định các đường tạo object, kiểm tra hợp đồng null ở từng đường và quyết định finding là confirmed issue, false positive hay cần điều tra thêm. Nêu test nào sẽ cung cấp bằng chứng.
+Identify every object-creation path, check null contracts on each path, and decide whether the finding is a confirmed issue, false positive, or needs further investigation. State which test will provide evidence.
 
-### Tình huống B — SQL injection ở query wrapper
+### Scenario B — SQL Injection in a Query Wrapper
 
-SAST đánh dấu một query builder nội bộ. Call site truyền tham số đã bind, nhưng wrapper có một overload nhận raw SQL string.
+SAST flags an internal query builder. Call sites pass bound parameters, yet the wrapper also exposes an overload taking a raw SQL string.
 
-Hãy lần theo data flow đến JDBC sink, xác định overload nào được gọi trong production và đưa ra bằng chứng cho kết luận. Nếu chỉ một overload an toàn, suppression nên đặt ở đâu và vì sao?
+Trace data flow to the JDBC sink, determine which overload runs in production, and present supporting evidence. If only one overload is safe, where should any suppression be placed and why?
 
-### Tình huống C — CVE trong dependency bắc cầu
+### Scenario C — CVE in a Transitive Dependency
 
-Scanner báo CVE Critical trong một thư viện bắc cầu. Dependency tree cho thấy module có trong artifact, nhưng chưa xác định tính năng dễ tổn thương có được sử dụng.
+A scanner reports a Critical CVE in a transitive library. The dependency tree shows the module sits inside the artifact, yet it is unclear whether the vulnerable feature is used.
 
-Hãy phân biệt presence, reachability, exploitability và impact. Quyết định ưu tiên cần thêm bằng chứng nào? Vì sao không nên tự động dismiss chỉ vì không có import trực tiếp?
+Distinguish presence, reachability, exploitability, and impact. What additional evidence is needed to prioritize? Why must it not be dismissed automatically simply for lacking a direct import?
 
-### Tình huống D — Complexity cao nhưng ít thay đổi
+### Scenario D — High Complexity in Stable Code
 
-Một phương thức có cognitive complexity cao, nhưng nó biểu diễn state machine ổn định và có test cho mọi chuyển trạng thái hợp lệ.
+A method has high cognitive complexity, yet implements a stable state machine with tests covering every valid transition.
 
-Hãy giải thích vì sao finding có thể là true positive nhưng priority thấp. Những thay đổi hoặc bằng chứng nào khiến bạn nâng mức ưu tiên?
+Explain why the finding can be a true positive with low priority. What changes or evidence would make you raise its priority?
 
-### Tình huống E — Secret scanner trên test fixture
+### Scenario E — Secret Scanner on Test Fixtures
 
-Scanner báo một chuỗi giống token trong fixture. Nhóm nói đó là giá trị giả.
+A scanner flags a token-like string in a fixture. The team says it is dummy data.
 
-Hãy xác định bằng chứng để chứng minh giá trị không có hiệu lực, kiểm tra lịch sử commit và quyết định có cần rotate secret hay không. Suppression nào đủ hẹp?
+Identify the evidence needed to prove the value is invalid, check commit history, and decide whether secret rotation is required. What suppression scope is narrow enough?
 
-### Tình huống F — Coverage giảm sau khi nâng scanner
+### Scenario F — Coverage Drop After Tool Upgrade
 
-Coverage giảm từ 78% xuống 64% dù source không đổi. Phiên bản tool mới thay đổi cách tính generated code và branch coverage.
+Coverage falls from 78% to 64% without source changes. The new tool version changed how generated code and branch coverage are calculated.
 
-Hãy kiểm tra report, cấu hình include/exclude và baseline. Có nên tạo ngay nhiều task bổ sung test không? Cần phân biệt thay đổi số đo với thay đổi thực của chất lượng ra sao?
+Inspect reports, include/exclude settings, and baselines. Should you immediately create tasks to add tests? How do you distinguish measurement changes from real quality changes?
 
-### Tình huống G — Finding bị suppress rộng
+### Scenario G — Overly Broad Suppression
 
-Một nhóm thêm suppression cho toàn package để bỏ qua một cảnh báo null ở file generated. Một tháng sau, scanner không còn báo một lỗi null mới trong service viết tay.
+A team suppresses a null warning package-wide to silence alerts in generated files. A month later, the scanner fails to report a new null bug in hand-written service code.
 
-Hãy xác định vì sao suppression quá rộng nguy hiểm, cách thu hẹp phạm vi và cách xác minh finding mới sau khi bật lại rule.
+Explain why broad suppressions are dangerous, how to narrow the scope, and how to re-verify new findings after re-enabling the rule.
 
-### Tình huống H — Accepted risk bị quên
+### Scenario H — Forgotten Accepted Risk
 
-Một dependency có rủi ro đã được chấp nhận vì chưa thể nâng trước release. Không có owner hoặc ngày xem lại, và dependency tiếp tục được dùng trong một endpoint mới.
+A dependency risk was accepted because upgrading before release was infeasible. No owner or review date was recorded, and the dependency later got used in a new endpoint.
 
-Hãy đánh giá lại exposure, xác định ai có thẩm quyền chấp nhận, biện pháp giảm thiểu và điều kiện hết hạn của ngoại lệ. Việc mở thêm đường sử dụng mới có làm quyết định cũ mất hiệu lực không?
+Reassess exposure, identify who has authority to accept, define mitigations, and set expiration terms. Does adding a new usage path invalidate the prior acceptance?
 
-Với mỗi tình huống, trả lời theo chuỗi: **rule và finding → đường chạy/bối cảnh → bằng chứng → khả năng và tác động → disposition → priority → owner/hành động → cách xác minh lại**.
+For each scenario, follow the chain: **rule & finding → path/context → evidence → likelihood & impact → disposition → priority → owner/action → re-verification**.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Đọc cảnh báo tự động là quá trình **đánh giá tín hiệu bằng bằng chứng và bối cảnh**, không phải đếm số dòng đỏ hoặc làm dashboard xanh.
+Interpreting automated warnings is **evaluating signals with evidence and context**, not counting red lines or turning dashboards green.
 
-- Tra Rule ID và hiểu giới hạn của công cụ trước khi kết luận.
-- Phân biệt finding với defect đã xác nhận; true positive, false positive, not applicable và accepted risk có ý nghĩa khác nhau.
-- Đánh giá exposure, likelihood, impact và biện pháp bảo vệ đã xác minh.
-- Không đồng nhất severity của tool với priority của nhóm.
-- Lần theo input, call path, runtime wiring, artifact và dữ liệu trước khi tuyên bố finding không liên quan.
-- Viết lập luận theo claim, evidence, reasoning và decision.
-- Suppression phải hẹp, có lý do, người sở hữu và thời hạn xem lại khi là ngoại lệ.
-- Chạy lại scanner trên đúng commit/artifact và xác minh finding biến mất vì nguyên nhân đã được xử lý.
-- Dùng baseline để quản lý nợ cũ, nhưng không bỏ qua rủi ro cũ khi thay đổi mới mở thêm đường tiếp cận.
-- Ưu tiên theo rủi ro và tác động thực tế; ghi rõ điều chưa biết và bước tiếp theo.
+- Look up Rule IDs and understand tool limitations before concluding.
+- Distinguish findings from confirmed defects; true positive, false positive, not applicable, and accepted risk carry distinct meanings.
+- Evaluate exposure, likelihood, impact, and verified safeguards.
+- Never equate tool severity with team priority.
+- Trace inputs, call paths, runtime wiring, artifacts, and data before declaring a finding irrelevant.
+- Structure arguments using claim, evidence, reasoning, and decision.
+- Keep suppressions narrow, justified, owned, and time-bound when granting exceptions.
+- Re-scan the exact commit/artifact and confirm findings vanished because root causes were addressed.
+- Use baselines to manage legacy debt without ignoring old risks activated by new paths.
+- Prioritize by real risk and impact; explicitly record unknowns and next steps.
 
-Một quyết định triage tốt cho phép người khác đọc lại và hiểu **công cụ đã phát hiện gì, hệ thống thực sự làm gì, bằng chứng nào hỗ trợ kết luận và vì sao nhóm chọn hành động đó**. Đó là cách biến cảnh báo tự động thành cải thiện chất lượng có trách nhiệm.
+A solid triage decision lets anyone reading it later understand **what the tool detected, what the system actually does, which evidence backs the conclusion, and why the team chose that action**. That turns automated alerts into responsible quality improvements.

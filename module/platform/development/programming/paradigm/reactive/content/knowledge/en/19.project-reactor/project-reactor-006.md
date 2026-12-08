@@ -1,12 +1,12 @@
-# ConnectableFlux, share và cache trong quản lý nguồn dùng chung
+# ConnectableFlux, share, and cache in Managing Shared Sources
 
-Trong Project Reactor, một publisher cold thường tạo hoặc thực thi nguồn dữ liệu riêng cho mỗi subscription. Điều này phù hợp khi mỗi consumer cần một lần truy vấn hoặc một phép tính độc lập. Tuy nhiên, có những trường hợp nhiều consumer cần quan sát cùng một lần phát dữ liệu, chẳng hạn nhiều màn hình cùng theo dõi một feed sự kiện hoặc nhiều thành phần cùng dùng kết quả tải cấu hình. Khi đó, việc subscribe nhiều lần vào nguồn cold có thể tạo nhiều kết nối, request hoặc tác vụ trùng lặp.
+In Project Reactor, a cold publisher typically creates or executes a separate data source for each subscription. This suits cases where each consumer needs an independent query or computation. However, there are cases where multiple consumers need to observe the same data emission, such as multiple screens tracking the same event feed or multiple components using the same configuration load result. In such cases, subscribing multiple times to a cold source can create duplicate connections, requests, or tasks.
 
-Reactor cung cấp ConnectableFlux, share() và cache() để điều khiển cách nhiều subscriber dùng chung một nguồn. Các công cụ này có semantics khác nhau về thời điểm kết nối, ngắt kết nối, phát lại dữ liệu và lưu giữ terminal signal. Chọn đúng công cụ đòi hỏi phải xác định consumer cần nhận dữ liệu trực tiếp từ thời điểm đăng ký hay cần xem lại dữ liệu cũ, ai sở hữu vòng đời upstream và dữ liệu được giữ trong bộ nhớ bao lâu.
+Reactor provides `ConnectableFlux`, `share()`, and `cache()` to control how multiple subscribers share a single source. These tools have different semantics regarding connection timing, disconnection, data replay, and retention of terminal signals. Choosing the right tool requires determining whether consumers need live data from the moment they subscribe or need to see older data, who owns the upstream lifecycle, and how long data stays in memory.
 
-## 1. Vì sao cần chia sẻ nguồn?
+## 1. Why Share a Source?
 
-Một publisher cold thường bắt đầu công việc khi có subscriber. Mỗi subscription có thể tạo một lần thực thi mới:
+A cold publisher typically starts work when a subscriber arrives. Each subscription can trigger a new execution:
 
 ~~~java
 Mono<Configuration> configuration = webClient.get()
@@ -18,21 +18,21 @@ configuration.subscribe(this::updateDashboard);
 configuration.subscribe(this::updateAuditView);
 ~~~
 
-Nếu publisher này là cold, hai subscription có thể tạo hai HTTP request riêng. Điều đó có thể hợp lý nếu mỗi consumer cần dữ liệu mới độc lập. Nhưng nếu cả hai cần dùng cùng một kết quả tải cấu hình, việc gọi nguồn hai lần có thể lãng phí tài nguyên và tạo hai kết quả khác nhau nếu cấu hình thay đổi giữa hai request.
+If this publisher is cold, two subscriptions can produce two separate HTTP requests. That may be reasonable if each consumer needs fresh independent data. But if both need the same configuration load result, calling the source twice wastes resources and can produce two different results if configuration changes between requests.
 
-Một nguồn dùng chung có thể giúp:
+A shared source can help:
 
-- Chỉ tạo một subscription upstream cho nhiều subscriber đang cùng tham gia.
-- Phân phối cùng một luồng sự kiện đến nhiều consumer.
-- Kiểm soát thời điểm nguồn bắt đầu chạy.
-- Giữ lại một phần hoặc toàn bộ tín hiệu để subscriber đến muộn có thể nhận lại.
-- Giảm số lần gọi dịch vụ hoặc tính toán khi nhiều consumer cần cùng kết quả.
+- Create only a single upstream subscription for multiple concurrently participating subscribers.
+- Distribute the same event stream to multiple consumers.
+- Control when the source starts running.
+- Retain some or all signals so late subscribers can receive them.
+- Reduce service calls or computations when multiple consumers need the same result.
 
-Tuy nhiên, chia sẻ nguồn cũng làm thay đổi semantics. Consumer không còn nhất thiết sở hữu một lần thực thi độc lập. Subscriber có thể bỏ lỡ phần tử đã phát trước khi nó đăng ký; một consumer hủy subscription có thể ảnh hưởng đến kết nối upstream nếu chính sách là ref-count; dữ liệu cache có thể cũ hoặc không phù hợp với ngữ cảnh bảo mật. Vì vậy, cần chọn theo yêu cầu vòng đời và tính mới của dữ liệu.
+However, sharing a source also changes semantics. A consumer no longer necessarily owns an independent execution. A subscriber can miss elements emitted before it subscribed; one consumer canceling its subscription can affect the upstream connection if the policy is ref-counting; cached data can become stale or inappropriate for a security context. Therefore, choose based on lifecycle and data freshness requirements.
 
-## 2. ConnectableFlux trì hoãn thời điểm kết nối
+## 2. ConnectableFlux Defers Connection Timing
 
-Toán tử publish() chuyển một Flux thành ConnectableFlux. Việc gọi subscribe() trên ConnectableFlux đăng ký consumer nhưng chưa tự khởi động nguồn upstream. Nguồn chỉ bắt đầu khi caller gọi connect().
+The `publish()` operator turns a Flux into a `ConnectableFlux`. Calling `subscribe()` on a `ConnectableFlux` registers the consumer but does not start the upstream source on its own. The source only starts when the caller invokes `connect()`.
 
 ~~~java
 ConnectableFlux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
@@ -49,9 +49,9 @@ Disposable second = sharedTicks.subscribe(
 Disposable connection = sharedTicks.connect();
 ~~~
 
-Hai subscriber được đăng ký trước khi nguồn bắt đầu. Khi connect() được gọi, Reactor thiết lập một kết nối upstream và phân phối các tick đến những subscriber đang tham gia. connect() trả về một Disposable đại diện cho kết nối; caller có thể dispose nó để yêu cầu ngắt nguồn dùng chung.
+Both subscribers are registered before the source starts. When `connect()` is called, Reactor establishes one upstream connection and distributes ticks to the participating subscribers. `connect()` returns a `Disposable` representing the connection; the caller can dispose it to request disconnecting the shared source.
 
-Mô hình vòng đời:
+Lifecycle model:
 
 ~~~mermaid
 sequenceDiagram
@@ -61,25 +61,25 @@ sequenceDiagram
     participant P as Upstream
     A->>C: subscribe
     B->>C: subscribe
-    Note over C,P: Chưa kết nối nguồn
+    Note over C,P: Source not connected yet
     C->>P: connect()
     P-->>C: onNext(...)
     C-->>A: onNext(...)
     C-->>B: onNext(...)
-    Note over C,P: Một nguồn dùng chung
+    Note over C,P: Single shared source
 ~~~
 
-### Khi nào cần điều khiển connect thủ công?
+### When Is Manual connect Control Needed?
 
-ConnectableFlux hữu ích khi ứng dụng muốn đợi một số subscriber đăng ký xong rồi mới bắt đầu nguồn. Ví dụ, một dashboard có nhiều widget cần cùng nhận một feed; ứng dụng có thể tạo các subscription trước, sau đó gọi connect() khi màn hình đã sẵn sàng.
+`ConnectableFlux` is useful when the application wants to wait until a set of subscribers has registered before starting the source. For instance, a dashboard has multiple widgets that need to receive the same feed; the application can create the subscriptions first and then call `connect()` once the screen is ready.
 
-Nó cũng hữu ích khi cần tách thời điểm lắp ráp pipeline khỏi thời điểm kích hoạt nguồn. Caller có thể quyết định lúc nào bắt đầu, giữ handle kết nối và chủ động ngắt khi phạm vi sử dụng kết thúc.
+It is also useful when separating pipeline assembly timing from source activation timing. The caller decides when to start, holds the connection handle, and actively disconnects when the usage scope ends.
 
-Nếu không có thành phần nào chịu trách nhiệm gọi connect(), các subscriber sẽ không nhận dữ liệu từ nguồn. Đây là lỗi thường gặp khi dùng publish() nhưng quên bước kết nối.
+If no component takes responsibility for calling `connect()`, subscribers will receive no data from the source. This is a common mistake when using `publish()` and forgetting the connect step.
 
-## 3. autoConnect tự kết nối khi đủ subscriber
+## 3. autoConnect Connects Automatically Once Enough Subscribers Arrive
 
-Nếu không cần gọi connect() thủ công, có thể dùng autoConnect(n). Toán tử này tự kết nối upstream khi số subscriber đạt ngưỡng n.
+If manual `connect()` is unnecessary, you can use `autoConnect(n)`. This operator automatically connects upstream when the subscriber count reaches the threshold `n`.
 
 ~~~java
 Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
@@ -87,11 +87,11 @@ Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
     .autoConnect(2);
 ~~~
 
-Nguồn chỉ bắt đầu khi có ít nhất hai subscriber đăng ký. Điều này hữu ích khi một luồng chỉ nên chạy khi đủ các consumer bắt buộc. Với autoConnect(1), nguồn bắt đầu khi subscriber đầu tiên đăng ký.
+The source only starts once at least two subscribers have subscribed. This is useful when a stream should only run once all required consumers are present. With `autoConnect(1)`, the source starts when the first subscriber subscribes.
 
-autoConnect phù hợp khi muốn tự động kích hoạt một lần và để kết nối tiếp tục hoạt động. Nó không phải chính sách tự ngắt khi tất cả subscriber rời đi. Nếu cần tự ngắt upstream khi không còn đủ subscriber, hãy xem xét refCount hoặc share.
+`autoConnect` fits when you want a one-time automatic activation and want the connection to remain active afterward. It is not a policy that automatically disconnects when all subscribers leave. If you need upstream to disconnect automatically when too few subscribers remain, consider `refCount` or `share`.
 
-Có thể nhận handle kết nối qua overload nhận callback:
+You can obtain the connection handle via an overload accepting a callback:
 
 ~~~java
 Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
@@ -101,11 +101,11 @@ Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
     );
 ~~~
 
-Ví dụ giả định connectionRegistry quản lý Disposable theo vòng đời ứng dụng. Cần có chủ sở hữu rõ ràng cho handle này nếu nguồn có thể chạy vô hạn; nếu không, kết nối có thể tiếp tục hoạt động lâu hơn thời gian cần thiết.
+This example assumes `connectionRegistry` manages the `Disposable` according to the application lifecycle. There must be a clear owner for this handle if the source can run indefinitely; otherwise, the connection may stay active longer than needed.
 
-## 4. refCount quản lý kết nối theo số subscriber đang hoạt động
+## 4. refCount Manages Connection by Active Subscriber Count
 
-refCount(n) kết nối upstream khi số subscriber đạt ngưỡng n và ngắt kết nối khi số subscriber còn hoạt động giảm xuống dưới ngưỡng đó.
+`refCount(n)` connects upstream when the subscriber count reaches threshold `n` and disconnects when the number of active subscribers drops below that threshold.
 
 ~~~java
 Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
@@ -113,22 +113,22 @@ Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
     .refCount(2);
 ~~~
 
-Trong ví dụ, hai subscriber cần cùng tham gia để nguồn bắt đầu. Nếu một subscriber hủy và số subscriber còn lại thấp hơn hai, kết nối upstream được ngắt theo chính sách ref-count.
+In this example, two subscribers must participate for the source to start. If one subscriber cancels and the remaining subscriber count falls below two, the upstream connection is disconnected according to the ref-count policy.
 
-| Cơ chế | Khi nào kết nối? | Khi subscriber rời đi |
+| Mechanism | When Does It Connect? | When Subscribers Leave |
 | --- | --- | --- |
-| connect() thủ công | Khi caller gọi connect() | Caller quản lý Disposable kết nối |
-| autoConnect(n) | Khi đạt ít nhất n lần đăng ký | Không tự ngắt chỉ vì số subscriber giảm |
-| refCount(n) | Khi số subscriber đang hoạt động đạt n | Ngắt khi số subscriber giảm dưới n |
-| share() | Khi subscriber đầu tiên đăng ký | Dùng ref-count để ngắt khi không còn subscriber |
+| Manual `connect()` | When the caller calls `connect()` | Caller manages the connection `Disposable` |
+| `autoConnect(n)` | When at least `n` subscriptions are reached | Does not auto-disconnect merely because subscriber count drops |
+| `refCount(n)` | When active subscriber count reaches `n` | Disconnects when subscriber count drops below `n` |
+| `share()` | When the first subscriber subscribes | Uses ref-counting to disconnect when no subscribers remain |
 
-refCount(1) thường được dùng để biểu diễn chia sẻ bắt đầu ở subscriber đầu tiên và ngắt khi subscriber cuối cùng hủy. share() là cách viết ngắn cho kiểu chia sẻ này trong các trường hợp thông thường.
+`refCount(1)` is commonly used to express sharing that starts on the first subscriber and disconnects when the last subscriber cancels. `share()` is shorthand for this sharing pattern in standard cases.
 
-Một số overload của refCount cho phép cấu hình thời gian chờ trước khi ngắt kết nối. Grace period hữu ích khi subscriber có thể rời đi trong thời gian ngắn rồi đăng ký lại, ví dụ chuyển màn hình hoặc reconnect. Trong khoảng chờ, kết nối có thể được giữ để tránh tạo lại nguồn liên tục. Cần đối chiếu overload và semantics với phiên bản Reactor đang dùng.
+Some `refCount` overloads allow configuring a grace period before disconnecting. A grace period is useful when a subscriber might leave briefly and resubscribe, such as switching screens or reconnecting. During the wait window, the connection can be kept alive to avoid repeatedly recreating the source. Verify overloads and semantics against your specific Reactor version.
 
-## 5. share chia sẻ luồng trực tiếp
+## 5. share Shares a Live Stream
 
-share() giúp nhiều subscriber dùng chung một subscription upstream. Nguồn bắt đầu khi subscriber đầu tiên tham gia; kết nối được quản lý theo số subscriber đang hoạt động. Subscriber đến khi luồng đã chạy thường chỉ nhận những phần tử được phát từ thời điểm nó đăng ký.
+`share()` lets multiple subscribers share a single upstream subscription. The source starts when the first subscriber joins; the connection is managed by active subscriber count. Subscribers arriving once the stream is already running typically receive only elements emitted from the time they subscribe onward.
 
 ~~~java
 Flux<MarketPrice> prices = marketDataClient.prices()
@@ -138,67 +138,67 @@ Disposable screenA = prices.subscribe(this::renderPrice);
 Disposable screenB = prices.subscribe(this::updateWatchlist);
 ~~~
 
-Hai consumer đang cùng tham gia có thể nhận dữ liệu từ một nguồn upstream. Nếu screen B đăng ký sau khi một số giá đã được phát, B không tự động nhận lại các giá cũ. share() tập trung vào phân phối trực tiếp, không phải lưu lịch sử.
+Two concurrently active consumers can receive data from one upstream source. If screen B subscribes after some prices have already been emitted, B does not automatically receive older prices. `share()` focuses on live distribution, not retaining history.
 
-### share phù hợp với dữ liệu nào?
+### Which Data Suits share?
 
-Các ví dụ phù hợp:
+Suitable examples:
 
-- Feed giá hoặc telemetry mà consumer hiện tại chỉ cần cập nhật mới.
-- Một nguồn sự kiện dùng chung cho nhiều widget đang mở.
-- Một nguồn polling được chia sẻ trong thời gian có ít nhất một consumer.
-- Một luồng thông báo tạm thời mà subscriber đến muộn không cần lịch sử.
+- Price feeds or telemetry where current consumers only need new updates.
+- A shared event source for multiple open widgets.
+- A polling source shared while at least one consumer is present.
+- A transient notification stream where late subscribers do not need history.
 
-Nếu mỗi consumer cần toàn bộ lịch sử hoặc cần giá trị mới nhất ngay khi đăng ký, share() đơn thuần không đáp ứng. Hãy xem xét replay, cache hoặc snapshot từ kho trạng thái.
+If each consumer needs full history or needs the latest value immediately upon subscribing, `share()` alone does not suffice. Consider `replay`, `cache`, or a snapshot from a state store.
 
-### share không phải cache
+### share Is Not a Cache
 
-share() không lưu lại các phần tử đã phát để phát lại cho subscriber đến muộn. Nó cũng không bảo đảm một kết quả được lưu bền sau khi mọi subscriber rời đi. Nếu kết nối bị ngắt và một subscription mới xuất hiện sau đó, nguồn có thể được đăng ký lại theo lifecycle của ref-count. Không dựa vào share() để lưu kết quả hoặc đảm bảo dữ liệu tồn tại qua restart.
+`share()` does not save emitted elements to replay for late subscribers. Nor does it guarantee a result remains stored after all subscribers leave. If the connection is closed and a new subscription appears later, the source may be resubscribed according to ref-count lifecycle rules. Do not rely on `share()` to store results or ensure data survives restarts.
 
-## 6. cache lưu tín hiệu để phát lại cho subscriber sau
+## 6. cache Stores Signals to Replay to Later Subscribers
 
-cache() biến publisher thành nguồn chia sẻ có lưu giữ tín hiệu. Khi subscriber đầu tiên kích hoạt nguồn, Reactor subscribe upstream và cache các tín hiệu; subscriber tiếp theo có thể nhận lại tín hiệu đã lưu thay vì tạo một lần thực thi upstream mới.
+`cache()` turns a publisher into a shared source that retains signals. When the first subscriber triggers the source, Reactor subscribes upstream and caches the signals; subsequent subscribers can receive the stored signals instead of triggering a new upstream execution.
 
-Với Mono, cache thường phù hợp để chia sẻ một kết quả đơn lẻ:
+With `Mono`, `cache` is often suitable for sharing a single result:
 
 ~~~java
 Mono<Configuration> cachedConfiguration = configClient.load()
     .cache();
 ~~~
 
-Subscriber đầu tiên kích hoạt việc tải cấu hình. Các subscriber sau nhận lại tín hiệu đã cache. Với Mono, tín hiệu được cache có thể là giá trị, hoàn tất rỗng hoặc lỗi. Vì vậy, cache() không chỉ lưu kết quả thành công.
+The first subscriber triggers loading the configuration. Subsequent subscribers receive the cached signal. For `Mono`, the cached signal can be a value, empty completion, or an error. Thus, `cache()` does not only store successful results.
 
-Có thể giới hạn thời gian lưu một kết quả:
+You can bound how long a result is retained:
 
 ~~~java
 Mono<Configuration> cachedConfiguration = configClient.load()
     .cache(Duration.ofMinutes(2));
 ~~~
 
-Sau thời hạn cache, một subscription tiếp theo có thể kích hoạt lần tải mới. TTL cần phù hợp với tốc độ thay đổi của dữ liệu và yêu cầu freshness. Nếu dữ liệu thay đổi nhanh hơn hai phút, consumer có thể nhận cấu hình cũ trong khoảng TTL.
+After the cache TTL expires, a subsequent subscription can trigger a fresh load. The TTL must match the data's rate of change and freshness requirements. If data changes faster than two minutes, consumers may receive stale configuration within the TTL window.
 
-### Cache cho Flux
+### Cache for Flux
 
-Với Flux, cache có thể lưu các tín hiệu đã phát để subscriber mới nhận lại lịch sử được giữ. Một số overload cho phép giới hạn số phần tử lịch sử:
+For `Flux`, `cache` can store emitted signals so new subscribers receive the retained history. Some overloads allow limiting the number of history elements:
 
 ~~~java
 Flux<AuditEvent> recentEvents = auditEventSource
     .cache(100);
 ~~~
 
-Subscriber mới có thể nhận lại tối đa 100 phần tử gần nhất đã cache, cùng terminal signal khi nguồn đã kết thúc. cache() không giới hạn lịch sử có thể giữ toàn bộ phần tử trong vòng đời nguồn; với một stream vô hạn, điều này có thể làm bộ nhớ tăng không giới hạn. Chỉ dùng cache lịch sử không giới hạn cho nguồn hữu hạn và có kích thước được kiểm soát.
+New subscribers can receive up to the 100 most recent cached elements, along with the terminal signal if the source has terminated. Unbounded-history `cache()` can retain all elements for the source's lifetime; with an infinite stream, this can cause unbounded memory growth. Use unbounded history caching only for finite sources of controlled size.
 
-## 7. Phân biệt share, replay và cache
+## 7. Distinguishing share, replay, and cache
 
-Ba cách dùng này thường bị nhầm lẫn vì đều có thể khiến nhiều subscriber quan sát cùng một nguồn.
+These three usages are often confused because all three can make multiple subscribers observe the same source.
 
-| Cơ chế | Subscriber hiện tại | Subscriber đến muộn | Lưu giữ dữ liệu |
+| Mechanism | Current Subscribers | Late Subscribers | Data Retention |
 | --- | --- | --- | --- |
-| share() | Nhận phần tử mới từ nguồn dùng chung | Thường chỉ nhận phần tử phát sau khi tham gia | Không replay lịch sử |
-| replay() qua ConnectableFlux | Nhận phần tử mới | Có thể nhận lại lịch sử theo giới hạn replay | Giữ các tín hiệu theo replay policy |
-| cache() | Dùng chung lần thực thi nguồn | Nhận lại tín hiệu đã cache | Lưu tín hiệu theo semantics và giới hạn đã chọn |
+| `share()` | Receive new elements from shared source | Usually receive only elements emitted after joining | Does not replay history |
+| `replay()` via `ConnectableFlux` | Receive new elements | Can replay history up to replay limit | Retains signals per replay policy |
+| `cache()` | Share the source execution | Receive cached signals | Retains signals per chosen semantics and limits |
 
-Ví dụ dùng replay có giới hạn:
+Example using bounded replay:
 
 ~~~java
 ConnectableFlux<AuditEvent> replayed = auditEventSource
@@ -207,27 +207,27 @@ ConnectableFlux<AuditEvent> replayed = auditEventSource
 replayed.connect();
 ~~~
 
-Nguồn được kết nối và giữ tối đa 50 phần tử gần nhất cho subscriber đến muộn. Với replay(), cần chọn giới hạn phù hợp; replay toàn bộ lịch sử của một nguồn vô hạn cũng có nguy cơ tăng bộ nhớ giống cache không giới hạn.
+The source is connected and keeps up to the 50 most recent elements for late subscribers. With `replay()`, choose an appropriate bound; replaying full history of an infinite source carries the same risk of memory growth as unbounded caching.
 
-replay() trên ConnectableFlux cho phép điều khiển thời điểm kết nối giống publish(), nhưng khác ở việc phát lại các phần tử đã giữ. cache() thuận tiện hơn khi muốn nguồn tự khởi động ở subscription đầu tiên và lưu tín hiệu cho những subscription sau. Nếu cần quản lý kết nối thủ công, replay ConnectableFlux có thể phù hợp hơn.
+`replay()` on `ConnectableFlux` lets you control connection timing just like `publish()`, while differing by replaying retained elements. `cache()` is more convenient when you want the source to start automatically on the first subscription and store signals for subsequent subscriptions. If manual connection management is needed, a replay `ConnectableFlux` may fit better.
 
-## 8. Cache và cancellation có semantics khác ref-count
+## 8. Cache and Cancellation Have Different Semantics from Ref-Count
 
-Với share()/refCount, số subscriber đang hoạt động quyết định khi nào upstream được kết nối hoặc ngắt kết nối. Khi subscriber cuối cùng hủy, ref-count có thể hủy upstream.
+With `share()`/`refCount`, the number of active subscribers governs when upstream is connected or disconnected. When the last subscriber cancels, ref-count can cancel upstream.
 
-Với cache(), mục tiêu là thu nhận và lưu tín hiệu để phát lại. Đặc biệt với Mono.cache, sau khi subscription đầu tiên kích hoạt nguồn, quá trình nạp và cache tín hiệu không bị hủy chỉ vì subscriber đầu tiên dispose. Điều này giúp subscriber sau vẫn có thể nhận kết quả, nhưng cũng có nghĩa là caller không nên dùng cache như cơ chế quản lý vòng đời của một nguồn cần dừng ngay khi không còn consumer.
+With `cache()`, the goal is to capture and store signals for replay. Especially with `Mono.cache`, once the first subscription triggers the source, loading and caching the signal is not canceled merely because the first subscriber disposes. This ensures subsequent subscribers can still receive the result, but it also means callers must not use `cache` as a lifecycle mechanism for a source that must stop immediately when no consumers remain.
 
-Hãy chọn theo ownership:
+Choose by ownership:
 
-- Nếu nguồn chỉ nên chạy khi có consumer và phải dừng khi consumer cuối rời đi, dùng share() hoặc refCount.
-- Nếu nguồn phải bắt đầu khi có consumer đầu tiên rồi tiếp tục tạo dữ liệu để lưu lại cho subscriber sau, cân nhắc cache() với giới hạn phù hợp.
-- Nếu caller muốn quyết định lúc kết nối và ngắt nguồn, dùng ConnectableFlux cùng handle Disposable.
+- If the source should only run while consumers are present and must stop when the last consumer leaves, use `share()` or `refCount`.
+- If the source should start on the first consumer and continue producing data to retain for later subscribers, consider `cache()` with appropriate bounds.
+- If the caller wants to decide when to connect and disconnect the source, use `ConnectableFlux` together with its `Disposable` handle.
 
-Đối với Flux.cache, hãy kiểm tra semantics của overload và phiên bản Reactor cụ thể trước khi dựa vào hành vi cancellation hoặc TTL. Không giả định cache có cùng lifecycle với ref-count.
+For `Flux.cache`, check the semantics of the specific overload and Reactor version before relying on cancellation or TTL behavior. Do not assume `cache` shares the same lifecycle as ref-count.
 
-## 9. Vị trí của retry, timeout và fallback
+## 9. Placement of retry, timeout, and fallback
 
-Thứ tự toán tử ảnh hưởng trực tiếp đến việc lỗi được cache hay được thử lại. Ví dụ:
+Operator order directly determines whether errors are cached or retried. For example:
 
 ~~~java
 Mono<Configuration> retriedThenCached = configClient.load()
@@ -235,9 +235,9 @@ Mono<Configuration> retriedThenCached = configClient.load()
     .cache(Duration.ofMinutes(1));
 ~~~
 
-Ở đây, retry nằm trước cache. Nguồn có thể được thử lại theo chính sách retry; tín hiệu cuối cùng sau các lần thử được cache. Subscriber sau nhận lại kết quả hoặc lỗi đã cache trong TTL.
+Here, `retry` comes before `cache`. The source can be retried according to the retry policy; the final signal after retries is cached. Subsequent subscribers receive the cached result or error during the TTL.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 Mono<Configuration> cachedThenRetried = configClient.load()
@@ -245,9 +245,9 @@ Mono<Configuration> cachedThenRetried = configClient.load()
     .retry(2);
 ~~~
 
-Trong trường hợp cache đã lưu lỗi, retry phía sau có thể subscribe lại vào cache và nhận lại cùng lỗi đã lưu, thay vì tạo một request nguồn mới. Vì vậy, retry đặt sau cache thường không có tác dụng thử lại nguồn theo cách người đọc dễ kỳ vọng.
+If the cache has stored an error, a `retry` placed afterward may resubscribe to the cache and receive the same stored error again, rather than issuing a new source request. Thus, `retry` placed after `cache` typically does not retry the source in the way readers might expect.
 
-Fallback cũng nên được đặt theo ý nghĩa mong muốn:
+Fallback should also be placed according to intended semantics:
 
 ~~~java
 Mono<Configuration> configuration = configClient.load()
@@ -255,59 +255,59 @@ Mono<Configuration> configuration = configClient.load()
     .cache(Duration.ofMinutes(1));
 ~~~
 
-Mẫu này cache cả kết quả fallback. Nếu fallback chỉ nên áp dụng riêng cho một consumer, hãy đặt xử lý lỗi phía sau cache thay vì cache kết quả đã phục hồi. Vị trí toán tử phải phản ánh rõ liệu fallback là một phần của dữ liệu dùng chung hay chính sách riêng của từng consumer.
+This pattern caches the fallback result as well. If fallback should only apply per consumer, place error handling after `cache` instead of caching the recovered result. Operator placement must clearly reflect whether fallback is part of the shared data or each consumer's individual policy.
 
-Timeout đặt trước cache có thể làm timeout trở thành tín hiệu được cache; timeout đặt sau cache giới hạn thời gian chờ của consumer nhưng không nhất thiết thay đổi kết quả nguồn đang được cache. Cần xác định timeout thuộc thao tác tải dữ liệu hay thuộc yêu cầu chờ của từng consumer.
+A `timeout` placed before `cache` can cause the timeout error itself to be cached; a `timeout` placed after `cache` bounds an individual consumer's wait time without necessarily altering the cached source result. Determine whether the timeout belongs to the data-loading operation or to each consumer's wait requirement.
 
-## 10. Cache không tự giải quyết invalidation
+## 10. Cache Does Not Solve Invalidation Automatically
 
-Cache chỉ giữ tín hiệu theo chính sách đã cấu hình. Nó không biết khi nào dữ liệu nghiệp vụ thay đổi. Với dữ liệu thay đổi thường xuyên, cần một chiến lược invalidation hoặc refresh:
+Cache only holds signals according to the configured policy. It does not know when business data changes. For frequently changing data, you need an invalidation or refresh strategy:
 
-- TTL ngắn để giới hạn thời gian dữ liệu cũ được sử dụng.
-- Làm mới cache khi nhận sự kiện thay đổi cấu hình.
-- Tạo publisher cache mới khi version dữ liệu đổi.
-- Dùng một cache bên ngoài có key, TTL và invalidation rõ ràng nếu cần quản lý nhiều thực thể.
-- Đọc trạng thái mới từ nguồn chính khi yêu cầu freshness cao.
+- Short TTL to limit how long stale data is used.
+- Refresh the cache when a configuration-change event arrives.
+- Create a new cached publisher when the data version changes.
+- Use an external cache with explicit keys, TTL, and invalidation if managing multiple entities.
+- Read fresh state from the primary source when high freshness is required.
 
-Không nên cache vô thời hạn dữ liệu có thể thay đổi mà không có cơ chế làm mới. Một cache giữ lỗi vô thời hạn cũng có thể khiến lỗi tạm thời trở thành lỗi kéo dài cho mọi subscriber sau.
+Do not cache mutable or evolving data indefinitely without a refresh mechanism. A cache that retains an error indefinitely can also turn a transient failure into a persistent error for all subsequent subscribers.
 
-## 11. Rủi ro bộ nhớ và dữ liệu dùng chung
+## 11. Memory Risks and Shared Data
 
-Chia sẻ và cache giảm công việc lặp lại nhưng có thể tăng thời gian sống của object. Nếu cache giữ một object mutable, nhiều subscriber có thể nhận cùng tham chiếu và thay đổi dữ liệu mà consumer khác đang đọc. Ưu tiên DTO bất biến hoặc copy dữ liệu ở ranh giới consumer nếu cần chỉnh sửa.
+Sharing and caching reduce duplicate work, but can extend object lifetimes. If a cache holds a mutable object, multiple subscribers can receive the same reference and mutate data that another consumer is reading. Prefer immutable DTOs or copy data at the consumer boundary if modification is needed.
 
-Với dữ liệu phụ thuộc tenant, user hoặc quyền truy cập, không chia sẻ một publisher cache giữa các ngữ cảnh khác nhau nếu cache key không thể hiện đầy đủ phạm vi. Ví dụ, không dùng một biến Mono<UserProfile> toàn cục để cache hồ sơ của người dùng hiện tại; subscriber khác có thể nhận dữ liệu sai người dùng. Hãy tạo cache theo khóa tenant/user hoặc theo lifecycle của request/session phù hợp.
+For data depending on tenant, user, or access permissions, do not share a single cached publisher across different contexts if the cache key does not represent the full scope. For example, do not use a global `Mono<UserProfile>` variable to cache the current user's profile; another subscriber could receive the wrong user's data. Key caches by tenant/user or tie them to an appropriate request/session lifecycle.
 
-Các rủi ro chính:
+Key risks:
 
-- Cache không giới hạn: giữ quá nhiều phần tử hoặc object graph trong heap.
-- TTL quá dài: consumer nhận dữ liệu cũ.
-- Không invalidation: cập nhật từ nguồn chính không được phản ánh.
-- Cache lỗi: lỗi tạm thời được phát lại cho nhiều consumer.
-- Chia sẻ mutable object: consumer này làm thay đổi dữ liệu consumer khác đang dùng.
-- Sai phạm vi bảo mật: dữ liệu của tenant/user này được chia sẻ sang tenant/user khác.
-- Nguồn vô hạn: replay hoặc cache toàn bộ stream liên tục làm bộ nhớ tăng.
+- Unbounded cache: retains too many elements or object graphs on the heap.
+- Overly long TTL: consumers receive stale data.
+- Missing invalidation: updates from the primary source are not reflected.
+- Error caching: transient errors are replayed to many consumers.
+- Sharing mutable objects: one consumer modifies data used by another consumer.
+- Wrong security scope: data from one tenant/user leaks to another tenant/user.
+- Infinite sources: replaying or caching an entire continuous stream causes memory growth.
 
-## 12. Ví dụ chọn cơ chế theo bài toán
+## 12. Examples of Choosing a Mechanism by Problem
 
-### Nhiều widget cùng xem một feed trực tiếp
+### Multiple Widgets Viewing One Live Feed
 
 ~~~java
 Flux<MarketPrice> livePrices = marketDataClient.prices()
     .share();
 ~~~
 
-Chọn share() nếu widget chỉ cần giá mới từ lúc tham gia và nguồn nên dừng khi không còn widget nào đăng ký. Nếu widget mới cần giá gần nhất ngay, có thể kết hợp snapshot hoặc replay latest.
+Choose `share()` if widgets only need new prices from when they join and the source should stop when no widgets remain subscribed. If new widgets need the latest price immediately, combine with a snapshot or replay latest.
 
-### Một lần tải cấu hình dùng chung trong thời gian ngắn
+### A Shared Configuration Load for a Short Period
 
 ~~~java
 Mono<Configuration> configuration = configClient.load()
     .cache(Duration.ofMinutes(2));
 ~~~
 
-Chọn Mono.cache(Duration) nếu nhiều consumer cần cùng một kết quả trong TTL. Xác định rõ cache có bao gồm lỗi/empty hay không và TTL có phù hợp freshness không.
+Choose `Mono.cache(Duration)` if multiple consumers need the same result within the TTL. Clarify whether caching includes errors/empty and whether the TTL meets freshness needs.
 
-### Một nguồn chỉ bắt đầu khi đủ hai consumer
+### A Source Starting Only When Two Consumers Are Ready
 
 ~~~java
 Flux<Alert> alerts = alertSource.alerts()
@@ -315,9 +315,9 @@ Flux<Alert> alerts = alertSource.alerts()
     .autoConnect(2);
 ~~~
 
-Chọn autoConnect(2) nếu nguồn chỉ được khởi động khi hai subscriber đã đăng ký và không cần tự ngắt chỉ vì subscriber rời đi. Nếu cần tự ngắt khi số subscriber giảm, dùng refCount(2).
+Choose `autoConnect(2)` if the source should only start once two subscribers have registered and does not need to disconnect merely because subscribers leave. If automatic disconnection when subscriber count drops is needed, use `refCount(2)`.
 
-### Điều khiển nguồn bằng lifecycle của component
+### Controlling a Source by Component Lifecycle
 
 ~~~java
 ConnectableFlux<Metric> metrics = metricSource.metrics()
@@ -325,15 +325,15 @@ ConnectableFlux<Metric> metrics = metricSource.metrics()
 
 Disposable connection = metrics.connect();
 
-// Khi component sở hữu nguồn kết thúc:
+// When the component owning the source shuts down:
 connection.dispose();
 ~~~
 
-Chọn kết nối thủ công nếu component có trách nhiệm rõ ràng trong việc bắt đầu và dừng nguồn. Không để handle kết nối bị mất nếu nguồn có thể chạy vô hạn.
+Choose manual connection if the component has explicit responsibility for starting and stopping the source. Do not lose the connection handle if the source can run indefinitely.
 
-## 13. Kiểm thử việc chia sẻ nguồn
+## 13. Testing Source Sharing
 
-Có thể dùng AtomicInteger để đếm số lần nguồn cold được subscribe. Ví dụ, cache() nên chỉ kích hoạt nguồn một lần trong thời gian cache còn hiệu lực:
+You can use `AtomicInteger` to count how many times a cold source is subscribed to. For example, `cache()` should trigger the source only once while the cache remains valid:
 
 ~~~java
 AtomicInteger subscriptions = new AtomicInteger();
@@ -354,9 +354,9 @@ StepVerifier.create(cached)
 assertEquals(1, subscriptions.get());
 ~~~
 
-Test xác minh hai subscriber tuần tự nhận cùng giá trị và supplier chỉ được gọi một lần. Có thể bổ sung test cho empty và error để xác minh terminal signal cũng được cache theo semantics của Mono.cache.
+The test verifies that two sequential subscribers receive the same value and the supplier is called only once. You can add tests for empty and error to verify that terminal signals are also cached according to `Mono.cache` semantics.
 
-### Kiểm thử ConnectableFlux
+### Testing ConnectableFlux
 
 ~~~java
 ConnectableFlux<Integer> connectable = Flux.range(1, 3)
@@ -376,64 +376,64 @@ assertEquals(List.of(1, 2, 3), secondValues);
 connection.dispose();
 ~~~
 
-Hai subscriber đăng ký trước khi connect nên đều nhận đủ ba phần tử. Với nguồn đồng bộ hữu hạn, nguồn có thể hoàn tất ngay trong lần gọi connect(). Với nguồn vô hạn, giữ handle connection và dispose khi test kết thúc để không để tác vụ chạy nền.
+Both subscribers subscribe before `connect`, so both receive all three elements. With a finite synchronous source, the source may complete immediately during the `connect()` call. With an infinite source, retain the connection handle and dispose it when the test finishes so background work is not left running.
 
-### Kiểm thử share và vòng đời subscriber
+### Testing share and Subscriber Lifecycle
 
-Với share(), nên kiểm tra số lần subscribe nguồn, hành vi khi subscriber đầu tiên đến, khi subscriber cuối hủy và khi một subscriber mới tham gia sau đó. Có thể dùng TestPublisher, doOnSubscribe và doOnCancel để quan sát lifecycle. Điều khiển thứ tự subscribe/phát rõ ràng; không dùng Thread.sleep để giả định một subscriber đã kịp tham gia.
+With `share()`, verify how many times the source is subscribed to, behavior when the first subscriber arrives, when the last subscriber cancels, and when a new subscriber joins afterward. You can use `TestPublisher`, `doOnSubscribe`, and `doOnCancel` to observe the lifecycle. Control subscription/emission order explicitly; do not use `Thread.sleep` to assume a subscriber has joined in time.
 
-Các trường hợp nên bao phủ:
+Cases to cover:
 
-1. Hai subscriber cùng hoạt động nhận một lần phát upstream.
-2. Subscriber đến muộn không nhận lại lịch sử khi dùng share().
-3. Subscriber cuối hủy làm ref-count ngắt upstream theo cấu hình.
-4. Subscriber mới sau khi ngắt kết nối kích hoạt lifecycle mới theo semantics của phiên bản đang dùng.
-5. autoConnect(n) không kết nối trước khi đạt ngưỡng.
-6. Cache replay lại value, empty hoặc error theo chính sách đã chọn.
-7. TTL hết hạn khiến nguồn được tải lại như kỳ vọng.
-8. Retry đặt trước/sau cache có hành vi đúng với chính sách lỗi.
+1. Two active subscribers share a single upstream emission.
+2. A late subscriber does not receive history when using `share()`.
+3. The last subscriber canceling causes ref-count to disconnect upstream as configured.
+4. A new subscriber after disconnection triggers a new lifecycle per the semantics of the version in use.
+5. `autoConnect(n)` does not connect before reaching the threshold.
+6. Cache replays value, empty, or error according to the selected policy.
+7. TTL expiration triggers reloading the source as expected.
+8. Retry placed before/after cache behaves consistently with the error policy.
 
-## 14. Bảng chọn nhanh
+## 14. Quick Selection Table
 
-| Yêu cầu | Cơ chế phù hợp |
+| Requirement | Suitable Mechanism |
 | --- | --- |
-| Muốn đăng ký nhiều subscriber rồi tự quyết định lúc bắt đầu nguồn | publish() + connect() |
-| Tự kết nối khi đủ số subscriber và giữ kết nối sau đó | autoConnect(n) |
-| Kết nối khi đủ subscriber và ngắt khi số lượng giảm dưới ngưỡng | refCount(n) |
-| Chia sẻ trực tiếp, kết nối ở subscriber đầu tiên và ngắt khi không còn consumer | share() |
-| Phát lại lịch sử đã giữ cho subscriber đến muộn, đồng thời điều khiển connect | replay() + connect() |
-| Cache kết quả Mono để dùng lại, có thể đặt TTL | Mono.cache(...) |
-| Cache một phần lịch sử Flux | Flux.cache(history) hoặc replay có giới hạn |
-| Cần dữ liệu bền qua restart hoặc chia sẻ giữa nhiều instance | Cache/broker/store bên ngoài, không chỉ in-memory Reactor |
+| Register multiple subscribers first and manually decide when to start the source | `publish()` + `connect()` |
+| Automatically connect once enough subscribers arrive and keep connection afterward | `autoConnect(n)` |
+| Connect when enough subscribers arrive and disconnect when count drops below threshold | `refCount(n)` |
+| Live sharing, connect on first subscriber and disconnect when no consumers remain | `share()` |
+| Replay retained history to late subscribers while controlling connect manually | `replay()` + `connect()` |
+| Cache a Mono result for reuse, optionally with TTL | `Mono.cache(...)` |
+| Cache partial Flux history | `Flux.cache(history)` or bounded replay |
+| Need data to survive restarts or be shared across instances | External cache/broker/store, not only in-memory Reactor |
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-- Gọi publish() nhưng quên connect(): nguồn không bắt đầu nên subscriber không nhận dữ liệu.
-- Dùng autoConnect rồi mong nguồn tự dừng: autoConnect không phải chính sách ref-count; cần quản lý connection hoặc dùng refCount/share.
-- Dùng share() khi cần phát lại lịch sử: subscriber đến muộn không tự nhận các phần tử đã phát.
-- Dùng cache() cho nguồn vô hạn không giới hạn: lịch sử có thể giữ trong heap và tăng không ngừng.
-- Cho rằng cache chỉ lưu giá trị thành công: Mono.cache có thể cache cả empty và error.
-- Đặt retry sau cache và mong nguồn chạy lại: cache có thể phát lại lỗi đã lưu; retry có thể lặp trên cùng tín hiệu lỗi.
-- Không đặt TTL hoặc invalidation: consumer có thể nhận dữ liệu cũ trong thời gian dài.
-- Chia sẻ cache giữa nhiều tenant/user: có nguy cơ dùng sai dữ liệu hoặc vi phạm phạm vi truy cập.
-- Dùng object mutable trong cache: nhiều subscriber có thể quan sát cùng một object đã bị thay đổi.
-- Không quản lý Disposable của connect: nguồn vô hạn có thể tiếp tục chạy sau khi component kết thúc.
-- Cho rằng cache là lưu trữ bền vững: cache trong bộ nhớ mất khi process dừng và không thay thế database/event store.
+- Calling `publish()` and forgetting `connect()`: the source never starts, so subscribers receive no data.
+- Using `autoConnect` and expecting the source to stop on its own: `autoConnect` is not a ref-count policy; manage the connection or use `refCount`/`share`.
+- Using `share()` when history replay is required: late subscribers do not automatically receive previously emitted elements.
+- Using unbounded `cache()` for an infinite source: history can accumulate on the heap and grow indefinitely.
+- Assuming `cache` stores only successful values: `Mono.cache` can cache empty and error as well.
+- Placing `retry` after `cache` and expecting the source to re-run: cache may replay the stored error; retry may repeat on the same error signal.
+- Omitting TTL or invalidation: consumers can receive stale data for a long time.
+- Sharing caches across multiple tenants/users: risks serving wrong data or violating access boundaries.
+- Putting mutable objects in a cache: multiple subscribers can observe the same mutated object.
+- Failing to manage the `Disposable` from `connect`: infinite sources can keep running after the owning component shuts down.
+- Treating `cache` as persistent storage: in-memory cache is lost when the process stops and does not replace a database/event store.
 
-## 16. Quy trình chọn và vận hành nguồn dùng chung
+## 16. Checklist for Choosing and Operating Shared Sources
 
-Trước khi chọn một operator, hãy xác định:
+Before choosing an operator, determine:
 
-1. Mỗi subscriber có cần một lần thực thi độc lập hay tất cả dùng chung một lần thực thi?
-2. Subscriber đến muộn có cần lịch sử, giá trị mới nhất hay chỉ dữ liệu tương lai?
-3. Ai quyết định thời điểm kết nối nguồn?
-4. Khi subscriber cuối hủy, upstream cần tiếp tục chạy hay phải dừng?
-5. Nguồn là hữu hạn hay vô hạn? Có giới hạn lịch sử và bộ nhớ không?
-6. Cache cần TTL, invalidation hoặc refresh theo sự kiện nào?
-7. Value, empty và error có được cache như nhau không?
-8. Retry và fallback nằm trước hay sau cache theo semantics mong muốn?
-9. Dữ liệu có phụ thuộc tenant, người dùng hoặc quyền truy cập không?
-10. Ai sở hữu Disposable của kết nối và chịu trách nhiệm giải phóng nó?
-11. Test có xác minh số lần subscribe, replay, disconnect, TTL và terminal signal không?
+1. Does each subscriber need an independent execution, or do all share one execution?
+2. Do late subscribers need history, the latest value, or only future data?
+3. Who decides when the source connects?
+4. When the last subscriber cancels, should upstream keep running or stop?
+5. Is the source finite or infinite? Are history and memory bounded?
+6. What TTL, invalidation, or event-driven refresh does the cache need?
+7. Should value, empty, and error be cached the same way?
+8. Should retry and fallback be placed before or after cache for the intended semantics?
+9. Does the data depend on tenant, user, or access permissions?
+10. Who owns the connection `Disposable` and is responsible for disposing it?
+11. Do tests verify subscription count, replay, disconnect, TTL, and terminal signals?
 
-ConnectableFlux cho phép điều khiển rõ thời điểm kết nối; autoConnect tự kết nối khi đủ subscriber; refCount và share gắn vòng đời nguồn với số consumer đang hoạt động; cache lưu tín hiệu để phát lại cho subscriber sau. Chúng giải quyết những nhu cầu khác nhau. Hãy chọn theo cách dữ liệu cần được chia sẻ, thời điểm consumer tham gia, chính sách hủy và thời gian lưu giữ. Giới hạn cache, quản lý connection handle, bảo vệ phạm vi dữ liệu và kiểm thử lifecycle sẽ giúp nguồn dùng chung trong Reactor tiết kiệm tài nguyên mà vẫn giữ đúng semantics của ứng dụng.
+`ConnectableFlux` allows explicit control over connection timing; `autoConnect` connects automatically when enough subscribers arrive; `refCount` and `share` tie source lifecycle to active consumer count; `cache` stores signals to replay to later subscribers. They solve distinct needs. Choose based on how data must be shared, when consumers join, cancellation policy, and retention duration. Bounding caches, managing connection handles, protecting data scope, and testing lifecycles will keep shared Reactor sources resource-efficient while preserving application semantics.

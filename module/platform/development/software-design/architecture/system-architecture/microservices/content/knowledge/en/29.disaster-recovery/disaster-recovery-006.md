@@ -1,86 +1,86 @@
-# Chuyển vùng, failover và nguy cơ nhiều bên cùng nhận quyền ghi
+# Region Switching, Failover, and the Risk of Dual Writers
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Khôi phục thảm họa.  
-> **Mục tiêu:** thiết kế chuyển vùng an toàn khi hạ tầng gặp sự cố, hiểu sự khác biệt giữa chuyển traffic và chuyển quyền ghi, ngăn **split-brain** bằng quorum/fencing, kiểm soát replication lag, RPO/RTO, và thực hiện failover, đối soát, failback có bằng chứng.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Disaster Recovery.  
+> **Objective:** design safe regional switching during infrastructure failures, understand the difference between shifting traffic and transferring write authority, prevent **split-brain** with quorum/fencing, manage replication lag and RPO/RTO, and execute failover, reconciliation, and failback with verifiable evidence.
 
-## 1. Bài toán: hai vùng đều tưởng mình là primary
+## 1. The Problem: Both Regions Think They Are Primary
 
-Một hệ thống thương mại điện tử có hai vùng triển khai:
+An e-commerce system runs across two deployment regions:
 
-- **Region A:** vùng chính chạy Order Service, Payment Service, Inventory Service và các database writer.
-- **Region B:** vùng dự phòng với replica dữ liệu, compute, broker và hạ tầng cần thiết.
-- **Global routing:** DNS hoặc global load balancer đưa request đến vùng được phép phục vụ.
-- **Data replication:** dữ liệu từ A được gửi sang B qua cơ chế replication của database.
+- **Region A:** primary region running Order Service, Payment Service, Inventory Service, and database writers.
+- **Region B:** standby region with data replicas, compute, broker, and supporting infrastructure.
+- **Global routing:** DNS or a global load balancer directs requests to the authorized serving region.
+- **Data replication:** data flows from A to B via database replication.
 
-Lúc 10:00, kết nối giữa A và B gặp sự cố. B không thấy heartbeat từ A và cho rằng A đã ngừng hoạt động. Hệ thống promote replica ở B lên writer, rồi chuyển traffic sang B.
+At 10:00, connectivity between A and B breaks. B stops seeing heartbeats from A and assumes A is down. The system promotes the replica in B to writer, then shifts traffic to B.
 
-Nhưng A thực sự vẫn chạy: một số client giữ DNS cache cũ, kết nối TCP còn mở, webhook của đối tác vẫn đến URL A, và background worker còn tiếp tục xử lý. Nếu A và B đều có quyền ghi vào bản sao dữ liệu riêng, hệ thống có thể xuất hiện:
+Yet A is actually still running: some clients hold stale DNS caches, open TCP connections persist, partner webhooks still hit A's URL, and background workers continue processing. If both A and B can write to their own data copies, the system can experience:
 
-- Hai Order cùng dùng idempotency key nhưng payload hoặc trạng thái khác nhau.
-- Một sản phẩm còn 1 chiếc nhưng hai vùng đều xác nhận giữ hàng.
-- Payment đã charge ở A nhưng B không có record do replication lag.
-- Hai event streams phát ra các sự kiện mâu thuẫn.
-- Một người dùng được báo thành công ở cả hai vùng nhưng không thể hòa giải bằng timestamp.
+- Two Orders using the same idempotency key with differing payloads or states.
+- A single remaining unit of inventory reserved in both regions.
+- A payment charged in A with no record in B due to replication lag.
+- Two event streams emitting conflicting events.
+- A user receiving success confirmations from both regions that cannot be reconciled by timestamp.
 
-Đây là **split-brain**: nhiều thành phần cùng hành động như leader/writer hợp lệ cho cùng dữ liệu khi không có sự phối hợp hoặc fencing đủ mạnh.
+This is **split-brain**: multiple actors operating concurrently as valid leaders/writers for the same data without adequate coordination or fencing.
 
-**Thông điệp chính:** Không liên lạc được với Region A **không chứng minh A đã chết**. Thay traffic sang B không bảo đảm old writer ở A đã mất quyền. Khôi phục an toàn phải xét quyền ghi, độ mới dữ liệu và side effects.
+**Key takeaway:** Inability to reach Region A **does not prove A is dead**. Shifting traffic to B does not guarantee the old writer in A lost write permission. Safe recovery must address write authority, data freshness, and side effects.
 
-## 2. Thuật ngữ quan trọng
+## 2. Key Terminology
 
-| Thuật ngữ | Giải thích | Điều dễ nhầm |
+| Term | Explanation | Common misconception |
 | --- | --- | --- |
-| **Region** | Vùng triển khai hạ tầng tương đối độc lập | Hai region không mặc định đồng bộ dữ liệu |
-| **AZ / failure domain** | Một miền có thể lỗi độc lập | Mất node/AZ khác với mất cả region |
-| **Failover** | Chuyển phục vụ từ nơi lỗi sang nơi thay thế | Không chỉ là cập nhật DNS |
-| **Failback** | Đưa quyền phục vụ về nơi cũ sau khi phục hồi | Cần chuyển quyền ghi như một đợt mới |
-| **Active-passive** | Một primary, vùng còn lại dự phòng | Passive vẫn có thể chạy replica/read |
-| **Active-active** | Hai hay nhiều vùng cùng phục vụ | Không nhất thiết cùng ghi mọi record |
-| **Single writer** | Một authority ghi một tập dữ liệu tại một thời điểm | Có thể có nhiều read replicas |
-| **Multi-writer** | Nhiều vùng ghi đồng thời theo thiết kế | Phải giải quyết consistency/conflicts |
-| **Split-brain** | Nhiều phía cùng tin mình là writer hợp lệ | Có thể tạo dữ liệu phân kỳ |
-| **Quorum** | Nhóm đủ phiếu để quyết định theo giao thức | Health check không thay quorum |
-| **Fencing** | Vô hiệu hóa khả năng ghi của writer cũ | Đổi route không phải fencing |
-| **Epoch/term** | Thế hệ tăng đơn điệu của quyền lãnh đạo | Storage phải từ chối epoch cũ |
-| **Replication lag** | Độ trễ bản sao theo log/transaction | Follower Ready chưa chắc đủ dữ liệu |
-| **RPO** | Mức mất dữ liệu tối đa có thể chấp nhận | Không tự bằng 0 nếu có replica |
-| **RTO** | Thời gian phục hồi mục tiêu | Phải đo qua diễn tập thật |
+| **Region** | Relatively independent infrastructure deployment area | Two regions do not sync data by default |
+| **AZ / failure domain** | A domain that can fail independently | Node/AZ loss differs from full-region loss |
+| **Failover** | Shifting service from a failed site to an alternate one | Not merely updating DNS |
+| **Failback** | Returning serving authority to the original site post-recovery | Must transfer write authority like a fresh cutover |
+| **Active-passive** | One primary, other region on standby | Passive may still run replicas/reads |
+| **Active-active** | Two or more regions serving concurrently | Does not necessarily write all records everywhere |
+| **Single writer** | One write authority per dataset at a time | Can still have multiple read replicas |
+| **Multi-writer** | Multiple regions writing concurrently by design | Must solve consistency/conflicts |
+| **Split-brain** | Multiple sides believing they are valid writers | Can produce divergent data |
+| **Quorum** | Sufficient votes to decide per protocol | Health checks do not replace quorum |
+| **Fencing** | Disabling write capability of the old writer | Rerouting traffic is not fencing |
+| **Epoch/term** | Monotonically increasing leadership generation | Storage must reject stale epochs |
+| **Replication lag** | Replica delay in logs/transactions | Follower Ready does not guarantee up-to-date data |
+| **RPO** | Maximum acceptable data loss | Not automatically 0 just because replicas exist |
+| **RTO** | Target recovery duration | Must be measured through real drills |
 
-## 3. Mục tiêu: safety, availability và recoverability
+## 3. Objectives: Safety, Availability, and Recoverability
 
-Có ba mục tiêu cần phân biệt:
+Three goals must be distinguished:
 
-**Safety (an toàn):** không có hai writer cam kết những thay đổi mâu thuẫn trên cùng phạm vi dữ liệu. Một payment không được charge hai lần chỉ vì retry sang region khác.
+**Safety:** no two writers commit conflicting changes to the same data scope. A payment must never charge twice simply because a request retried to another region.
 
-**Availability (khả dụng):** service còn có thể nhận và hoàn thành request trong giới hạn SLO khi một phần hạ tầng lỗi.
+**Availability:** the service continues accepting and completing requests within SLO bounds when part of the infrastructure fails.
 
-**Recoverability (khả năng khôi phục):** có thể đưa dịch vụ và dữ liệu về trạng thái nghiệp vụ hợp lệ, kể cả khi phải restore, replay hoặc bù trừ.
+**Recoverability:** services and data can return to a valid business state, even if requiring restore, replay, or compensation.
 
-Trong network partition, một hệ thống cần **single-writer consistency** có thể buộc vùng không có quorum hoặc authority dừng nhận write. Đây là lựa chọn bảo vệ dữ liệu, dù làm giảm availability của vùng đó.
+During a network partition, a system needing **single-writer consistency** may force the side lacking quorum or authority to stop accepting writes. That choice protects data even at the cost of availability in that region.
 
-Nếu muốn cả hai vùng tiếp tục ghi khi partition, dữ liệu phải có cơ chế phân quyền theo shard hoặc mô hình multi-writer giải quyết xung đột được thiết kế rõ. Không thể nhận đồng thời ba lời hứa: luôn writable ở cả hai nơi khi mất mạng, không có phối hợp, và luôn giữ bất biến chung tuyệt đối.
+If both regions must keep writing during a partition, data must be sharded by authority or follow a well-designed conflict-resolving multi-writer model. You cannot simultaneously obtain all three guarantees: always writable in both sites during partitions, zero coordination, and strict global invariants.
 
-## 4. RPO và RTO phải xuất phát từ nghiệp vụ
+## 4. RPO and RTO Must Originate from the Business
 
-**Recovery Point Objective (RPO)** là độ lùi dữ liệu có thể chấp nhận sau sự cố. **Recovery Time Objective (RTO)** là thời gian mục tiêu để khôi phục chức năng.
+**Recovery Point Objective (RPO)** is acceptable data regression after an incident. **Recovery Time Objective (RTO)** is the target time to restore functionality.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Luồng | RTO mục tiêu | RPO cần cân nhắc |
+| Flow | Target RTO | RPO considerations |
 | --- | --- | --- |
-| Nội dung sản phẩm và gợi ý | Vài chục phút đến vài giờ | Có thể tái tạo từ nguồn gốc |
-| Checkout API | Mục tiêu ngắn theo hoạt động kinh doanh | Dữ liệu tạo đơn cần đối soát |
-| Payment ledger | Phục hồi theo quy trình kiểm soát tài chính | Không tự chấp nhận mất giao dịch |
-| Analytics read model | Có thể chịu chậm lâu hơn | Rebuild từ event/source |
-| Search index | Tùy UX | Có thể tái tạo nếu nguồn còn |
+| Product content and recommendations | Tens of minutes to hours | Rebuildable from canonical sources |
+| Checkout API | Short target per business operations | Order creation data requires reconciliation |
+| Payment ledger | Recover per financial control procedures | Cannot casually accept losing transactions |
+| Analytics read model | Can tolerate longer delays | Rebuild from events/sources |
+| Search index | Per UX needs | Rebuildable if source remains intact |
 
-Các giá trị là định hướng; tổ chức phải đặt con số cụ thể theo nhu cầu. Không được tuyên bố RPO=0 chỉ vì replication bật hoặc có ba replica.
+Values are directional; organizations must set concrete targets per need. Never declare RPO=0 just because replication is on or three replicas exist.
 
-Khi diễn tập, đo **RTO thực tế** từ lúc chức năng mất phục vụ đến lúc phục vụ đúng trở lại, và **RPO thực tế** theo log position hoặc record thực sự thiếu. Một HTTP health endpoint trả 200 không chứng minh dữ liệu hoàn chỉnh.
+During drills, measure **actual RTO** from when the function stopped serving until it serves accurately again, and **actual RPO** by log position or genuinely missing records. An HTTP health endpoint returning 200 does not prove complete data.
 
-## 5. Kiến trúc multi-region cơ bản
+## 5. Baseline Multi-Region Architecture
 
-Sơ đồ logic:
+Logical diagram:
 
     Client / Partner
             |
@@ -96,131 +96,131 @@ Sơ đồ logic:
        External payments
        
     Coordination / authority / cluster manager
-       -> quản lý leader, term, fencing
+       -> manages leader, term, fencing
        
-    Backup tách failure domain
-       -> khả năng restore/PITR
+    Failure-domain-isolated backups
+       -> restore/PITR capability
 
-Sơ đồ không nói rằng mọi database đều cần một coordination service bên ngoài. Một số distributed databases có consensus tích hợp; một số relational HA setups cần cluster manager. Điều quan trọng là **giao thức cụ thể** có bảo đảm một writer hợp lệ trong phạm vi được định nghĩa.
+This diagram does not imply every database needs an external coordination service. Some distributed databases embed consensus; some relational HA setups rely on a cluster manager. What matters is whether the **concrete protocol** guarantees a single valid writer within the defined scope.
 
-Đừng gộp các lớp:
+Do not conflate layers:
 
-- Routing quyết định request đi vùng nào.
-- Scheduler quyết định process chạy ở đâu.
-- Database authority quyết định write nào được commit.
-- Replication quyết định dữ liệu nào được sao chép.
-- Backup quyết định điểm lịch sử nào có thể khôi phục.
+- Routing decides which region receives requests.
+- Schedulers decide where processes run.
+- Database authority decides which writes commit.
+- Replication decides which data is copied.
+- Backups decide which historical points can be restored.
 
-Một lớp không tự hoàn thành trách nhiệm của lớp khác.
+No layer automatically fulfills another layer's responsibility.
 
-## 6. Các mô hình triển khai DR
+## 6. DR Deployment Topologies
 
-### Cold standby
+### Cold Standby
 
-Region B chỉ giữ backup, image và hạ tầng tối thiểu. Khi outage, phải dựng compute, restore database và cấu hình routing. Chi phí thường thấp hơn nhưng RTO có thể dài, phụ thuộc thời gian khôi phục và quota cấp phát.
+Region B holds only backups, images, and minimal infrastructure. During an outage, you must provision compute, restore databases, and configure routing. Costs less, yet RTO can be long depending on restore time and quota provisioning.
 
-### Warm standby
+### Warm Standby
 
-Region B có một số service và replica dữ liệu, cần promote và scale. RTO thường ngắn hơn cold standby, nhưng replication lag, việc tạo writer và traffic switch vẫn có rủi ro.
+Region B runs reduced services and data replicas, requiring promotion and scaling. RTO is usually shorter than cold standby, yet replication lag, writer promotion, and traffic switching still carry risks.
 
-### Hot standby
+### Hot Standby
 
-Region B gần sẵn sàng nhận traffic; compute và data replica hoạt động. Tuy nhiên **hot standby không tự loại split-brain**. Vẫn phải quản lý quyền writer.
+Region B is nearly ready for traffic; compute and data replicas are running. However, **hot standby does not automatically eliminate split-brain**. Writer authority must still be governed.
 
-### Active-active reads, single-writer writes
+### Active-Active Reads, Single-Writer Writes
 
-A/B có thể cùng trả dữ liệu đọc với freshness phù hợp, nhưng writes của cùng một dữ liệu đi tới writer duy nhất. Phải xử lý stale reads, read-your-writes và partition.
+A and B can both serve reads within freshness bounds, while writes for the same data go to a single writer. Stale reads, read-your-writes, and partitions must be handled.
 
-### Active-active multi-writer
+### Active-Active Multi-Writer
 
-Hai vùng được phép tạo thay đổi ở cùng hoặc các phần dữ liệu theo thiết kế. Cần định nghĩa consistency, conflict resolution, uniqueness, quota và side effects. Đây là mô hình khác về cả domain lẫn vận hành, không phải chỉ tăng một số replica.
+Both regions can mutate the same or partitioned datasets by design. Requires defining consistency, conflict resolution, uniqueness, quotas, and side effects. This is a different domain and operational model, not just adding replicas.
 
-## 7. Network partition khác region outage hoàn toàn
+## 7. A Network Partition Differs from a Full Region Outage
 
-Khi region thật sự tắt, process cũ không còn chạy. Khi **network partition**, region có thể vẫn khỏe đối với client của nó nhưng không liên lạc với region khác. Tín hiệu như ping timeout hoặc heartbeat missing chỉ là quan sát từ một vị trí, không phải bằng chứng process đã dừng.
+When a region genuinely shuts down, old processes stop running. During a **network partition**, a region may remain healthy to its own clients while unreachable from the other region. Signals such as ping timeouts or missing heartbeats are observations from one vantage point, not proof a process terminated.
 
-Kịch bản:
+Scenario:
 
-    10:00 A và B mất liên lạc.
-    10:01 Client X vẫn gọi A.
-    10:02 Client Y chỉ gọi được B.
-    10:03 Hệ thống B nghĩ A đã chết.
-    10:04 Nếu B tự promote mà không fence A,
-          cả A và B có thể nhận write.
+    10:00 A and B lose connectivity.
+    10:01 Client X still reaches A.
+    10:02 Client Y only reaches B.
+    10:03 System B assumes A is dead.
+    10:04 If B self-promotes without fencing A,
+          both A and B can accept writes.
 
-Một failure detector nhạy có thể rút ngắn thời gian phát hiện outage thật nhưng tăng false positives khi mạng nhiễu. Quorum/fencing tách **quyết định cấp quyền** khỏi một tín hiệu sức khỏe không đáng tin.
+An overly sensitive failure detector speeds up detecting real outages yet increases false positives on noisy networks. Quorum/fencing decouples **granting write authority** from an unreliable health signal.
 
-## 8. Những nguồn gây split-brain
+## 8. Sources of Split-Brain
 
-1. **Partition:** A còn sống nhưng B không thấy.
-2. **Leader lease stale:** A mất lease nhưng vẫn ghi vào database.
-3. **GC pause:** A kiểm tra quyền rồi bị pause, B nhận quyền mới, A tỉnh lại và ghi tiếp.
-4. **Restart từ disk:** A phục hồi đọc cấu hình local còn isPrimary=true.
-5. **Manual và automation cùng promote:** hai quy trình không chia sẻ state machine.
-6. **Two independent databases:** mỗi bên tự giữ bảng writer_authority local.
-7. **Stale DNS/cache:** client tiếp tục gửi request đến A.
-8. **Background jobs:** job scheduler hoặc consumer ở A tiếp tục chạy dù request traffic đã chuyển.
-9. **Failback không có quy trình:** khi A hồi phục, nó tự nhận lại writer.
-10. **Uncontrolled multi-master replication:** dữ liệu nhận từ nhiều writer không có conflict model.
+1. **Partition:** A is alive while B cannot see it.
+2. **Stale leader lease:** A loses its lease yet keeps writing to the database.
+3. **GC pause:** A checks authority, pauses for GC, B acquires authority, A wakes and writes.
+4. **Restart from disk:** A restarts reading an old local config with `isPrimary=true`.
+5. **Manual and automated promotion racing:** two workflows without a shared state machine.
+6. **Two independent databases:** each maintains its own local `writer_authority` table.
+7. **Stale DNS/caches:** clients keep routing requests to A.
+8. **Background jobs:** job schedulers or consumers in A keep running after traffic shifted.
+9. **Unstructured failback:** when A recovers, it unilaterally reclaims primary status.
+10. **Uncontrolled multi-master replication:** updates accepted from multiple writers lacking a conflict model.
 
-Điểm chung là **thẩm quyền ghi không được bảo vệ tại nơi thực sự commit data**.
+The common thread is **write authority not being enforced where data actually commits**.
 
-## 9. Quorum và majority
+## 9. Quorum and Majority
 
-Trong mô hình majority quorum với N voters:
+In a majority quorum model with N voters:
 
 \[
 Q = \left\lfloor\frac{N}{2}\right\rfloor + 1
 \]
 
-- N=3 cần 2 phiếu.
-- N=5 cần 3 phiếu.
-- N=2 cần 2 phiếu theo majority thông thường.
+- N=3 requires 2 votes.
+- N=5 requires 3 votes.
+- N=2 requires 2 votes under standard majority.
 
-Hai region, mỗi region có một voter, khi partition sẽ không bên nào tự đạt majority. Có thể dùng voter thứ ba/witness ở failure domain độc lập, tùy giao thức.
+With two regions holding one voter each, a partition prevents either side from achieving majority alone. A third voter/witness in an independent failure domain can be used, depending on the protocol.
 
     Region A voter --- Third-domain witness
            \               /
             \             /
              Region B voter
 
-Witness phải tham gia consensus/leader protocol; một service chỉ trả lời “A đang sống” chưa đủ. Việc bố trí voter phải xét mất zone, mất region và network partition, không chỉ số node chẵn hay lẻ.
+The witness must participate in the consensus/leader protocol; a simple service reporting "A is alive" is insufficient. Voter placement must account for zone loss, region loss, and network partitions, not merely odd vs. even counts.
 
-**Quorum không tự chặn ghi tại database ngoài giao thức.** Nếu A không còn majority nhưng vẫn có thể ghi trực tiếp vào một database độc lập, phải thêm fencing hoặc bảo vệ tương đương.
+**Quorum does not automatically block writes on a database outside the protocol.** If A loses majority yet can still write directly to an isolated database, fencing or equivalent protection must be added.
 
-## 10. Fencing là gì?
+## 10. What Is Fencing?
 
-**Fencing** ngăn writer đã mất quyền tiếp tục ảnh hưởng tới dữ liệu quan trọng:
+**Fencing** prevents a deposed writer from continuing to mutate critical data:
 
-- **Storage fencing:** backend từ chối một node/process đã mất quyền.
-- **Database cluster semantics:** chỉ writer được leader/quorum cấp quyền mới commit theo giao thức.
-- **STONITH/power fencing:** cách ly hoặc tắt node cũ theo cơ chế được hỗ trợ.
-- **Credential/network fencing:** thu hồi đường ghi khi có thể chứng minh hiệu lực.
-- **Fencing token:** mỗi lần chuyển quyền cấp epoch tăng đơn điệu; nơi ghi từ chối token cũ.
+- **Storage fencing:** backend rejects a node/process that lost authority.
+- **Database cluster semantics:** only the writer authorized by leader/quorum can commit per protocol.
+- **STONITH/power fencing:** isolating or powering off the old node via supported mechanisms.
+- **Credential/network fencing:** revoking write paths when enforcement is provable.
+- **Fencing tokens:** each leadership transfer issues a monotonically increasing epoch; storage rejects older tokens.
 
-Không coi việc xóa Pod hoặc chuyển DNS là fencing nếu old region unreachable. Có thể lệnh điều khiển chưa tới Pod, process vẫn chạy, hoặc client còn dùng connection cũ.
+Never treat deleting Pods or switching DNS as fencing when the old region is unreachable. Control commands might not reach the Pod, processes may keep running, or clients may hold open connections.
 
-### 10.1. Epoch tăng đơn điệu
+### 10.1. Monotonically Increasing Epochs
 
-    Epoch 41: A có quyền ghi.
-    Epoch 42: B được cấp quyền ghi.
-    Write mang epoch 41 -> bị chặn tại storage.
-    Write mang epoch 42 -> được xét theo contract.
+    Epoch 41: A holds write authority.
+    Epoch 42: B is granted write authority.
+    Write carrying epoch 41 -> rejected at storage.
+    Write carrying epoch 42 -> evaluated per contract.
 
-Điều kiện an toàn:
+Safety conditions:
 
-1. Authority cấp epoch phải **nhất quán và bền**, không tự tăng riêng từng region.
-2. Epoch tăng theo lần chuyển owner.
-3. Mọi đường ghi có hiệu lực đều bị ràng buộc bởi epoch.
-4. Check epoch và write phải atomic hoặc có cơ chế storage/database tương đương.
-5. Writer cũ không thể tự nâng epoch.
-6. Không có thẩm quyền/quorum thì không nhận writes yêu cầu single-writer safety.
+1. The authority issuing epochs must be **consistent and durable**, never incremented independently per region.
+2. Epochs increase upon every ownership transfer.
+3. Every valid write path is bound to an epoch.
+4. Epoch checks and writes must be atomic or enforced equivalently at storage/database level.
+5. Old writers cannot bump epochs themselves.
+6. Without authority/quorum, reject writes requiring single-writer safety.
 
-Một biến boolean **isLeader** trong RAM không phải fencing.
+An in-memory boolean **`isLeader`** in RAM is not fencing.
 
-## 11. Ví dụ Java: contract bắt buộc tại write boundary
+## 11. Java Example: Enforcing Contracts at the Write Boundary
 
-Một abstraction Java giúp thể hiện yêu cầu:
+A Java abstraction illustrating the requirement:
 
     public record WriterPermit(
         String partitionId,
@@ -235,8 +235,8 @@ Một abstraction Java giúp thể hiện yêu cầu:
     ) {}
 
     public interface FencedOrderStore {
-        // Check authority và commit phải được bảo vệ atomic
-        // tại authoritative storage, không chỉ kiểm tra local.
+        // Authority check and commit must be protected atomically
+        // at authoritative storage, not merely checked locally.
         void insertOrder(WriterPermit permit, CreateOrder command);
     }
 
@@ -252,336 +252,336 @@ Một abstraction Java giúp thể hiện yêu cầu:
         }
     }
 
-Đây là code minh họa interface; chưa có implementation. Nếu insertOrder chỉ kiểm tra local permit rồi gửi SQL vào database không có fencing, vẫn có **time-of-check/time-of-use race**.
+This code illustrates interfaces without an implementation. If `insertOrder` checks the permit locally and then sends SQL to an unfenced database, a **time-of-check/time-of-use race** remains.
 
-Trong một **database authoritative duy nhất**, check epoch có thể nằm cùng transaction với write; mẫu SQL khái niệm:
+Within a **single authoritative database**, epoch checks can share the write transaction; conceptual SQL pattern:
 
     BEGIN;
     SELECT epoch FROM writer_authority
     WHERE partition_id = :partition_id FOR UPDATE;
 
-    -- Nếu epoch khác :caller_epoch, ROLLBACK.
-    -- Chỉ sau đó mới ghi trong cùng transaction.
+    -- If epoch differs from :caller_epoch, ROLLBACK.
+    -- Only then write inside the same transaction.
 
     INSERT INTO orders(id, amount_minor, currency)
     VALUES (:order_id, :amount_minor, :currency);
     COMMIT;
 
-SQL chỉ minh họa ý tưởng; phải dùng isolation/locking đúng công nghệ và kiểm soát quyền, transaction failures. **Hai bảng writer_authority ở hai database đang partition không tạo ra một thẩm quyền toàn cục**.
+This SQL is conceptual only; use engine-appropriate isolation/locking, access controls, and failure handling. **Two separate `writer_authority` tables in partitioned databases do not form a global authority.**
 
-## 12. Leader lease và lỗi process bị pause
+## 12. Leader Leases and Paused Processes
 
-Một lease thường có thời hạn, nhưng thời hạn có thể tạo race:
+Leases expire, yet expiration introduces races:
 
-    A check lease: còn hợp lệ.
-    A bị GC pause 20 giây.
-    Lease A hết hạn; B nhận lease mới.
-    A tỉnh dậy và thực hiện write cũ.
+    A checks lease: still valid.
+    A experiences a 20-second GC pause.
+    A's lease expires; B acquires a new lease.
+    A wakes up and executes the stale write.
 
-Nếu storage không kiểm tra epoch, A vẫn có thể commit dù đã mất quyền. Do đó leader lease ở tầng app không đủ nếu thiếu **data-plane fencing**.
+If storage does not check epochs, A can still commit after losing authority. Thus app-layer leader leases are insufficient without **data-plane fencing**.
 
-Kubernetes có đối tượng **Lease** và có thể dùng cho leader election, nhưng dùng Lease object không tự làm database hay hệ thống ngoài cluster từ chối process cũ.
+Kubernetes offers a **Lease** object usable for leader election, yet using Lease objects does not automatically cause external databases or off-cluster systems to reject old processes.
 
-## 13. Async replication và mất commit đã ACK
+## 13. Async Replication and Loss of Acknowledged Commits
 
-Với asynchronous replication:
+Under asynchronous replication:
 
-    10:00:00.000 A commit order O123.
-    10:00:00.020 A trả HTTP 201.
-    10:00:00.050 Kết nối A-B bị đứt.
-    10:00:00.100 B chưa nhận WAL chứa O123.
-    10:00:05.000 B được promote.
+    10:00:00.000 A commits order O123.
+    10:00:00.020 A returns HTTP 201.
+    10:00:00.050 Link A-B breaks.
+    10:00:00.100 B has not received WAL containing O123.
+    10:00:05.000 B is promoted.
 
-Order O123 không có tại B dù client nhận thành công. Đây là loại mất dữ liệu hoặc divergence phải dự phòng theo RPO và reconciliation.
+Order `O123` is missing from B despite the client receiving success. This is the exact data loss or divergence that RPO and reconciliation must prepare for.
 
-**Ưu điểm async:** không phải đợi WAN replica trên mọi commit, latency write có thể thấp hơn.  
-**Đánh đổi:** có cửa sổ các acknowledged writes chưa được sao chép.
+**Async advantage:** no waiting for WAN replicas on every commit, yielding lower write latency.  
+**Trade-off:** a window of acknowledged writes not yet replicated.
 
-Cần xác minh last sent, received, flushed và applied log positions/LSN theo database thực tế; một metric lag bị stale không chứng minh replica đã bắt kịp.
+Inspect last sent, received, flushed, and applied log positions/LSNs per your actual database; a stale lag metric does not prove replicas caught up.
 
-## 14. Sync replication và trade-off availability
+## 14. Sync Replication and Availability Trade-offs
 
-Synchronous replication có thể yêu cầu follower/quorum xác nhận log theo một mức durability nhất định trước khi primary trả commit thành công.
+Synchronous replication can require followers/quorum to confirm logs to a specified durability level before the primary confirms commit success.
 
-- Có thể giảm khả năng mất acknowledged writes trong failure model được bảo đảm.
-- Tăng latency vì phụ thuộc network/replica.
-- Khi mất quorum hoặc replication target, phải quyết định ngừng ghi hay giảm durability.
-- Cần biết log đã nhận vào memory hay đã flush bền.
-- Có thể có chế độ semi-sync với mức bảo đảm khác.
+- Reduces risk of losing acknowledged writes within the guaranteed failure model.
+- Increases latency due to network/replica dependencies.
+- Upon losing quorum or replication targets, you must choose between halting writes or lowering durability.
+- Distinguish logs received in memory vs. durably flushed to disk.
+- Semi-sync modes carry different guarantees.
 
-Không kết luận tự động “sync replication = RPO 0 trong mọi sự cố”. Phải hiểu commit semantics, data durability, failover election và timeline của hệ quản trị.
+Never assume "sync replication = RPO 0 across all failures". Examine commit semantics, durability, failover election, and DBMS timelines.
 
-## 15. Khi nào nên promote replica?
+## 15. When Should a Replica Be Promoted?
 
-Trước promotion, cần biết:
+Before promoting, check:
 
-- Replica đã có đến LSN/offset nào?
-- Log đã received, flushed và applied đến đâu?
-- Schema/data format có tương thích app đang chạy?
-- Có primary/replica khác mang log mới hơn?
-- Có transaction đã ACK tại A nhưng chưa tới B?
-- Có khả năng old writer A còn nhận client?
-- Có thể fencing A bằng cơ chế đáng tin không?
-- RPO tiềm năng có nằm trong giới hạn đã phê duyệt?
-- Kế hoạch xử lý pending payments/outbox/events sau promote?
+- Up to which LSN/offset has the replica received?
+- How far are logs received, flushed, and applied?
+- Are schemas/data formats compatible with running apps?
+- Does another primary/replica hold newer logs?
+- Were transactions acknowledged at A without reaching B?
+- Could old writer A still accept clients?
+- Can A be reliably fenced?
+- Does potential RPO stay within approved bounds?
+- What is the plan for pending payments/outbox/events post-promotion?
 
-**Readiness check ở B không đủ bằng chứng**. B có thể khởi động tốt nhưng dữ liệu quá cũ, hoặc được promote trong khi A vẫn ghi.
+**Readiness checks at B are insufficient evidence.** B can boot cleanly with overly stale data, or get promoted while A continues writing.
 
-Với PostgreSQL, log sequence number/timeline có ý nghĩa quan trọng, nhưng thao tác promote/rejoin phải tuân thủ PostgreSQL HA manager/operator và version đang dùng; không viết lệnh thủ công chỉ dựa trên một dashboard.
+With PostgreSQL, log sequence numbers/timelines matter, yet promote/rejoin operations must follow your PostgreSQL HA manager/operator and version; never improvise manual commands purely from a dashboard.
 
-## 16. Chuyển traffic và chuyển authority là hai việc khác nhau
+## 16. Shifting Traffic and Transferring Authority Are Different
 
-Global routing thường sử dụng DNS failover, global load balancer, anycast, Gateway hoặc client-side region selection. Nhưng có nhiều nguồn traffic cũ:
+Global routing commonly uses DNS failover, global load balancers, anycast, gateways, or client-side region selection. Yet stale traffic sources persist:
 
-- DNS resolver cache vượt dự kiến.
-- HTTP keep-alive hoặc connection pool chưa đóng.
-- Mobile app lưu regional endpoint.
-- Đối tác gọi callback URL cố định.
-- Background job không đi qua public load balancer.
-- Event consumer ở A vẫn chạy.
-- Internal service gọi thẳng DNS nội vùng.
+- DNS resolver caches lasting longer than expected.
+- Open HTTP keep-alive or connection pools.
+- Mobile apps caching regional endpoints.
+- Partners hitting fixed callback URLs.
+- Background jobs bypassing public load balancers.
+- Event consumers still running in A.
+- Internal services calling regional internal DNS directly.
 
-TTL=30 giây không bảo đảm toàn bộ client chuyển trong 30 giây. **Traffic switch không phải write fencing**.
+A 30-second TTL does not guarantee all clients switch in 30 seconds. **Traffic switching is not write fencing.**
 
-Khi writer đã chuyển sang B, A phải từ chối ghi hoặc được cô lập theo giao thức; những client còn đến A cần nhận redirect/error có ý nghĩa, không được tạo record mới vào timeline cũ.
+Once write authority moves to B, A must reject writes or be isolated per protocol; stray clients hitting A should receive meaningful redirects/errors, never new records committed to the old timeline.
 
-## 17. Read-only/degraded mode khi authority chưa rõ
+## 17. Read-Only/Degraded Mode When Authority Is Unclear
 
-Nếu network partition khiến không thể biết vùng nào được quyền single-writer, có thể giảm chức năng:
+If a network partition makes single-writer authority indeterminate, degrade functionality safely:
 
-- Catalog mô tả sản phẩm có thể đọc cache stale theo policy.
-- Lịch sử order có thể hiển thị dữ liệu đến recovery point và thông báo trạng thái đồng bộ.
-- Checkout/payment cần từ chối hoặc đưa vào trạng thái tạm dừng khi không thể xác định write authority.
-- Các thao tác thay đổi quyền/tiền/tồn kho không nên được ghi tại hai nơi chỉ để giữ tỷ lệ HTTP 200.
+- Product catalogs can serve stale cached reads per policy.
+- Order history can show data up to the recovery point alongside sync status notices.
+- Checkout/payment should reject or pause when write authority cannot be verified.
+- Mutations altering permissions/money/inventory must never be written in two regions just to preserve HTTP 200 rates.
 
-Phân biệt response **UNAVAILABLE**, **READ_ONLY**, **PENDING** và **SUCCESS**. Không đánh dấu thành công một giao dịch chưa được commit authoritative.
+Distinguish **UNAVAILABLE**, **READ_ONLY**, **PENDING**, and **SUCCESS** responses. Never mark a transaction successful before authoritative commit.
 
-### 17.1. Read-your-writes
+### 17.1. Read-Your-Writes
 
-Nếu client vừa tạo order ở A rồi đọc từ B còn lag, nó có thể không thấy record. Giải pháp phụ thuộc backend:
+If a client creates an order in A and then reads from a lagging B, it may miss the record. Backend solutions include:
 
-- Route đọc tới writer hoặc replica đã theo kịp commit version.
-- Dùng consistency token/log position khi hỗ trợ.
-- Chờ catch-up trong deadline.
-- Trả trạng thái pending rõ ràng.
+- Routing reads to the writer or a replica caught up to the commit version.
+- Using consistency tokens/log positions where supported.
+- Waiting for catch-up within a deadline.
+- Returning an explicit pending status.
 
-Đừng suy ra “payment chưa xảy ra” chỉ vì read replica stale chưa thấy record rồi charge lần nữa.
+Never infer "payment never happened" just because a stale read replica lacks the record and charge again.
 
-## 18. Idempotency xuyên vùng trong Payment
+## 18. Cross-Region Idempotency in Payments
 
-Giả sử client gửi:
+Suppose a client sends:
 
     POST /api/payments
     Idempotency-Key: pay-order-123
     Authorization: Bearer <access-token>
 
-A đã charge tiền nhưng response mất. Client retry sang B sau failover. Nếu B chưa có idempotency record của A, B có thể tạo charge thứ hai.
+A charges the card, yet the response drops. The client retries to B after failover. If B lacks A's idempotency record, B could issue a second charge.
 
-Biện pháp:
+Measures:
 
-1. Xác định logical operation theo merchant/tenant, orderId và payload được phép.
-2. Lưu idempotency key và kết quả theo consistency đáp ứng RPO nghiệp vụ.
-3. Tra cứu trạng thái từ provider qua transaction ID/reference nếu kết quả UNKNOWN.
-4. Không cấp một key mới để charge lại khi attempt cũ chưa được xác minh.
-5. Bảo vệ race giữa các region và concurrent requests.
-6. Giữ key đủ lâu cho retry, failover, reconciliation.
-7. Audit và đối soát transaction đã ACK nhưng thiếu record cục bộ.
+1. Identify the logical operation by merchant/tenant, `orderId`, and permitted payload.
+2. Persist idempotency keys and outcomes with consistency matching business RPO.
+3. Query provider status via transaction ID/reference when the outcome is UNKNOWN.
+4. Never issue a new key to re-charge before verifying the prior attempt.
+5. Guard against races across regions and concurrent requests.
+6. Retain keys long enough for retries, failover, and reconciliation.
+7. Audit and reconcile transactions acknowledged externally yet missing local records.
 
-**Idempotency không chỉ là một header.** Nó là contract về nhận diện một nghiệp vụ duy nhất qua nhiều attempts và nhiều vùng.
+**Idempotency is not just a header.** It is a contract identifying a single business operation across retries and regions.
 
-## 19. Inventory và oversell khi hai writer
+## 19. Inventory and Overselling Under Two Writers
 
-Kho có một sản phẩm SKU-1, nhưng do split-brain:
+Inventory holds one unit of `SKU-1`, yet due to split-brain:
 
-    Region A đọc available=1 -> reserve cho Order OA.
-    Region B đọc available=1 -> reserve cho Order OB.
+    Region A reads available=1 -> reserves for Order OA.
+    Region B reads available=1 -> reserves for Order OB.
 
-Khi mạng phục hồi, cả hai đều đã hứa giao cùng một món hàng. Last-write-wins không làm hai lời hứa trở nên đúng.
+When connectivity heals, both promised the same physical unit. Last-write-wins cannot make two promises true.
 
-Các chiến lược phù hợp có thể gồm:
+Appropriate strategies include:
 
-- Một writer theo SKU/warehouse.
-- Database transaction/quorum bảo vệ invariant số lượng.
-- Phân ownership theo warehouse để mỗi vùng dùng một pool riêng.
-- **Escrow quota:** cấp trước số lượng riêng cho từng vùng, không vượt quota local; điều chuyển quota cần protocol.
-- Compensation khi đã oversell, nhưng đó chỉ là xử lý hậu quả.
+- Single writer per SKU/warehouse.
+- Database transactions/quorum protecting quantity invariants.
+- Warehouse ownership so each region draws from its own pool.
+- **Escrow quotas:** pre-allocating regional sub-quotas without exceeding local budgets; quota transfers follow a protocol.
+- Compensation when overselling occurs—though that is damage control after the fact.
 
-Với tiền và hàng hữu hạn, quyết định consistency phải được đưa ra **trước** khi định nghĩa active-active routing.
+For money and finite stock, consistency choices must happen **before** defining active-active routing.
 
-## 20. Active-active multi-writer và xung đột
+## 20. Active-Active Multi-Writer and Conflicts
 
-Multi-writer có thể phù hợp cho dữ liệu có phép merge được thiết kế:
+Multi-writer fits data with designed merge semantics:
 
-- Một số loại counter hoặc tập hợp theo CRDT.
-- Metadata có thể chấp nhận eventual consistency.
-- Draft/Preference với conflict resolution rõ.
+- Certain CRDT counters or sets.
+- Metadata tolerating eventual consistency.
+- Drafts/preferences with clear conflict resolution.
 
-Nhưng một CRDT counter cộng dồn không tự bảo vệ quota toàn cục nếu các vùng đều tiêu cùng một tài nguyên hữu hạn. Last-write-wins có thể làm mất một thao tác người dùng đã được xác nhận.
+However, an additive CRDT counter cannot enforce a global quota when regions consume from a shared finite pool. Last-write-wins can silently drop a confirmed user action.
 
-Trước khi dùng multi-writer, phải trả lời:
+Before using multi-writer, answer:
 
-1. Invariant nào cần đúng tuyệt đối?
-2. Operation có commutative/associative/idempotent không?
-3. Uniqueness và ID generation quản lý thế nào?
-4. Conflict được lưu và giải quyết ở đâu?
-5. Khi partition, có cho phép write hay dừng?
-6. Người dùng thấy trạng thái tạm không nhất quán thế nào?
-7. Audit và compensation xử lý khi merge ra kết quả khác thế nào?
+1. Which invariants must hold strictly?
+2. Are operations commutative/associative/idempotent?
+3. How are uniqueness and ID generation governed?
+4. Where are conflicts stored and resolved?
+5. During partitions, do writes continue or halt?
+6. How do users see temporary inconsistencies?
+7. How do auditing and compensation handle unexpected merge outcomes?
 
-**Active-active không phải đồng nghĩa mọi nơi ghi vào cùng bảng một cách tự do.**
+**Active-active does not mean every site writes freely to the same tables.**
 
-## 21. Ownership theo tenant hoặc shard
+## 21. Ownership by Tenant or Shard
 
-Một mô hình khác cho phép hai vùng đều active nhưng sở hữu các partition khác nhau:
+Another topology keeps both regions active while owning disjoint partitions:
 
     Tenant 1-500     -> Region A writer
     Tenant 501-1000  -> Region B writer
 
-Khi cần chuyển một tenant từ A sang B:
+To migrate a tenant from A to B:
 
-1. Định danh partition/tenant và epoch.
-2. Chặn hoặc drain write mới tại owner cũ.
-3. Fence A cho partition đó.
-4. Đồng bộ dữ liệu tới recovery point được chấp nhận.
-5. Cấp epoch mới và quyền writer cho B.
-6. Cập nhật routing theo owner map.
-7. Xử lý retry bằng idempotency.
-8. Theo dõi stale requests và báo lỗi/redirect.
-9. Ghi audit và thiết kế failback tương tự.
+1. Identify partition/tenant and epoch.
+2. Block or drain new writes at the old owner.
+3. Fence A for that partition.
+4. Sync data to an acceptable recovery point.
+5. Grant a new epoch and write authority to B.
+6. Update routing per ownership map.
+7. Handle retries via idempotency.
+8. Monitor stale requests and return errors/redirects.
+9. Audit and design failback symmetrically.
 
-Ownership map cũng phải được quản lý bởi nguồn thẩm quyền nhất quán. Hai bản đồ ownership độc lập bị partition có thể cùng cấp một tenant cho hai vùng.
+The ownership map itself must reside in a consistent authority. Two partitioned independent maps could assign one tenant to both regions.
 
-## 22. Queue, Kafka và event processing
+## 22. Queues, Kafka, and Event Processing
 
-Trong event-driven systems, quyền xử lý message và side effect cũng quan trọng như quyền ghi database.
+In event-driven systems, message processing authority and side effects matter as much as database write authority.
 
-Ví dụ:
+Example:
 
-1. Consumer tại A đọc PaymentRequested.
-2. A gọi payment provider thành công.
-3. A lỗi trước khi ack/commit offset.
-4. B nhận lại message sau consumer failover.
-5. Nếu không dedup, B gọi charge một lần nữa.
+1. Consumer in A reads `PaymentRequested`.
+2. A successfully calls the payment provider.
+3. A fails before ack/offset commit.
+4. B receives the message again after consumer failover.
+5. Without dedup, B charges a second time.
 
-Cần idempotent consumer, inbox/dedup, transaction state, outbox/reconciliation. Consumer group assignment không đảm bảo side effect ngoài broker được thực hiện đúng một lần.
+Idempotent consumers, inbox/dedup, transaction states, and outbox/reconciliation are required. Consumer group assignments do not guarantee external side effects execute once.
 
-Với hai broker clusters cross-region, còn phải xác định:
+Across two cross-region broker clusters, also specify:
 
-- Producer nào được phép phát event?
-- Offset/sequence được ánh xạ khi chuyển cluster ra sao?
-- Có duplicate/gap do replication async không?
-- Message nào đã được consumer xử lý?
-- Event schema mới có tương thích consumer cũ không?
-- DLQ và backlog sẽ được replay thế nào?
+- Which producers are authorized to emit events?
+- How are offsets/sequences mapped during cluster switches?
+- Could async replication create duplicates or gaps?
+- Which messages did consumers already process?
+- Are new event schemas compatible with older consumers?
+- How will DLQs and backlogs be replayed?
 
-Không phát lại mọi message mù khi reconnect; Payment, Notification hoặc Inventory có thể đã thực hiện side effect.
+Never blindly replay all messages on reconnect; Payment, Notification, or Inventory may already have executed side effects.
 
-## 23. Những dependency khác cần kế hoạch DR
+## 23. Other Dependencies Requiring a DR Plan
 
 ### Cache
 
-Region B có thể có cache lạnh, gây cache miss storm xuống database mới promote. Cần cache warmup, request coalescing, bounded concurrency, rate limiting và circuit breaker.
+Region B may start with cold caches, triggering a cache-miss storm against the newly promoted database. Use cache warm-up, request coalescing, bounded concurrency, rate limiting, and circuit breakers.
 
-### Search/read model
+### Search/Read Models
 
-Projection có thể rebuild từ nguồn, nhưng phải có event log và replay semantics. Định nghĩa freshness/lag; không dùng search index stale để cam kết tồn kho.
+Projections can rebuild from sources, provided event logs and replay semantics exist. Define freshness/lag bounds; never commit inventory off a stale search index.
 
-### Object storage
+### Object Storage
 
-Replication cross-region có thể asynchronous. Object vừa upload ở A chưa chắc có ở B. Kiểm tra IAM, metadata, versioning, encryption keys, data residency và công cụ đối soát.
+Cross-region replication may be asynchronous. An object just uploaded to A may not exist in B yet. Verify IAM, metadata, versioning, encryption keys, data residency, and reconciliation tools.
 
-### Identity và secrets
+### Identity and Secrets
 
-Nếu B phụ thuộc KMS, secret manager hoặc identity provider chỉ có ở A, failover có thể thất bại ngay cả khi compute/DB đã sẵn sàng. Thiết kế key recovery và hạn chế access theo threat model.
+If B relies on KMS, secret managers, or identity providers only present in A, failover fails even when compute/DB are ready. Design key recovery and scoped access per threat model.
 
-### External providers
+### External Providers
 
-Payment, shipping, webhook callback có thể gắn endpoint/region. Đảm bảo các provider nhận cùng transaction reference và không tạo duplicate effect khi callback được gửi tới cả hai vùng.
+Payments, shipping, and webhook callbacks may bind to regional endpoints. Ensure providers accept shared transaction references and do not trigger duplicate effects if callbacks hit both regions.
 
-## 24. Runbook: phát hiện, cô lập, chuyển writer
+## 24. Runbook: Detect, Isolate, Switch Writer
 
-### Pha A — Detect và declare
+### Phase A — Detect and Declare
 
-1. Thu thập alert, SLO, synthetic probes từ nhiều vị trí.
-2. Phân biệt outage hoàn toàn với network partition.
-3. Ghi incident ID, timeline, affected region và owner.
-4. Xác định workflow ghi quan trọng, pending operations và event backlog.
-5. Tạm dừng rollout/change không thiết yếu.
-6. Đưa các write rủi ro vào degraded/read-only mode nếu authority chưa rõ.
+1. Gather alerts, SLOs, and synthetic probes from multiple vantage points.
+2. Distinguish a full outage from a network partition.
+3. Record incident ID, timeline, affected region, and owner.
+4. Identify critical write workflows, pending operations, and event backlogs.
+5. Freeze non-essential rollouts/changes.
+6. Shift high-risk writes into degraded/read-only mode if authority is unclear.
 
-### Pha B — Authority và fencing
+### Phase B — Authority and Fencing
 
-1. Từ database cluster manager/consensus, xác định leader/epoch hiện tại.
-2. Không suy ra old writer chết từ heartbeat timeout.
-3. Thực hiện hoặc xác minh **fencing** theo cơ chế được hỗ trợ.
-4. Kiểm tra process/connection cũ không thể ghi.
-5. Ghi bằng chứng và người phê duyệt promotion.
-6. Nếu fencing/quorum chưa đạt, không tự promote single-writer database.
+1. Determine current leader/epoch from the database cluster manager/consensus.
+2. Never infer the old writer is dead from heartbeat timeouts alone.
+3. Execute or verify **fencing** via supported mechanisms.
+4. Verify old processes/connections cannot write.
+5. Record promotion evidence and approvers.
+6. Never unilaterally promote a single-writer database if fencing/quorum are unmet.
 
-### Pha C — Kiểm tra dữ liệu B
+### Phase C — Inspect Data in B
 
-1. Xem received/flushed/applied log positions.
-2. Xác định replication lag và cửa sổ dữ liệu thiếu.
-3. Đánh giá RPO tiềm năng so với mức đã phê duyệt.
-4. Kiểm tra schema, version ứng dụng, event contracts.
-5. Xác định outbox, pending payment, idempotency và queue gaps.
-6. Chọn promote, đợi thêm hoặc recovery strategy khác.
+1. Check received/flushed/applied log positions.
+2. Measure replication lag and missing-data window.
+3. Assess potential RPO against approved thresholds.
+4. Verify schemas, application versions, and event contracts.
+5. Inspect outbox, pending payments, idempotency, and queue gaps.
+6. Choose whether to promote, wait longer, or execute an alternate recovery strategy.
 
-## 25. Runbook: promote, route, reconcile
+## 25. Runbook: Promote, Route, Reconcile
 
-### Pha D — Promote
+### Phase D — Promote
 
-1. Promote B bằng phương pháp chính thức của database/operator.
-2. Cấp epoch/term mới nếu kiến trúc cần.
-3. Xác nhận **chỉ một writable authority hợp lệ**.
-4. Thử ghi/đọc synthetic operation an toàn.
-5. Kiểm tra stale epoch bị từ chối.
-6. Không chạy lệnh thủ công bypass cluster manager.
+1. Promote B using the official database/operator procedure.
+2. Issue a new epoch/term if required by architecture.
+3. Confirm **only one valid writable authority exists**.
+4. Run safe synthetic write/read tests.
+5. Confirm stale epochs are rejected.
+6. Never run manual commands bypassing the cluster manager.
 
-### Pha E — Traffic
+### Phase E — Traffic
 
-1. Bảo đảm B có compute, connections, quota và capacity.
-2. Kiểm tra TLS/KMS/identity/secrets/downstream.
-3. Chuyển global routing theo runbook.
-4. Theo dõi connections và requests còn đến A.
-5. Kiểm soát retries, idempotency và side effects.
-6. Quan sát p95/p99, error rate, backlog, DB writes và cache miss.
+1. Ensure B has compute, connections, quotas, and capacity.
+2. Verify TLS/KMS/identity/secrets/downstream connectivity.
+3. Shift global routing per runbook.
+4. Monitor lingering connections and requests still reaching A.
+5. Control retries, idempotency, and side effects.
+6. Watch p95/p99, error rates, backlog, DB writes, and cache misses.
 
-### Pha F — Reconciliation
+### Phase F — Reconciliation
 
-1. So sánh log/data timeline khi A có thể truy cập an toàn.
-2. Xác định commits chưa replicate.
-3. Đối soát Order, Payment, Inventory, outbox, event IDs.
-4. Repair hoặc compensation bằng job idempotent có checkpoint.
-5. Ghi actual RTO/RPO và unresolved records.
-6. Giữ A fenced cho đến khi có rejoin/failback plan riêng.
+1. Compare log/data timelines once A is safely reachable.
+2. Identify unreplicated commits.
+3. Reconcile Order, Payment, Inventory, outbox, and event IDs.
+4. Repair or compensate via idempotent, checkpointed jobs.
+5. Record actual RTO/RPO and unresolved items.
+6. Keep A fenced until a separate rejoin/failback plan executes.
 
-**Failover không hoàn thành chỉ vì một trang đã trả 200 tại B.** Nó hoàn thành khi authority, dữ liệu và giao dịch đã đạt điều kiện chấp nhận.
+**Failover is not complete just because a page returned 200 in B.** It completes when authority, data, and transactions satisfy acceptance criteria.
 
-## 26. Failback: vùng cũ hồi phục không được tự nhận primary
+## 26. Failback: A Recovering Old Region Must Not Self-Declare Primary
 
-Giả sử B được promote ở epoch 42 và nhận 10.000 write mới. A quay về với dữ liệu cũ và có thể chứa vài write chưa replicate.
+Suppose B was promoted at epoch 42 and accepted 10,000 new writes. A comes back with stale data and potentially some unreplicated writes.
 
-Nếu A tự chạy với cấu hình isPrimary=true cũ, sẽ tạo một nhánh lịch sử mới hoặc ghi đè trạng thái đúng.
+If A boots under its old `isPrimary=true` configuration, it creates a divergent history or overwrites valid state.
 
-Quy trình:
+Procedure:
 
-1. Giữ A fenced/read-only.
-2. Xác định timeline và những write chỉ có ở A.
-3. Không gộp payment/inventory theo updatedAt lớn hơn.
-4. Rebuild/rewind/reseed A từ nguồn authoritative B theo cơ chế database hỗ trợ.
-5. Reconcile những transaction cần bù trừ hoặc đưa vào dữ liệu chuẩn.
-6. Cho A tham gia như follower và chờ catch-up.
-7. Kiểm tra schema, data integrity và consumer compatibility.
-8. Nếu thật sự cần, chuyển quyền từ B về A bằng **planned handoff** mới: fence B, cấp epoch, verify writer, chuyển route.
-9. Theo dõi stale client, workers và logs.
-10. Ghi audit và postmortem.
+1. Keep A fenced/read-only.
+2. Inspect timelines and writes unique to A.
+3. Never merge payments/inventory by picking the larger `updatedAt`.
+4. Rebuild/rewind/reseed A from authoritative B using database-supported mechanisms.
+5. Reconcile transactions needing compensation or incorporation into canonical data.
+6. Rejoin A as a follower and wait for catch-up.
+7. Verify schemas, data integrity, and consumer compatibility.
+8. If genuinely needed, hand authority back from B to A via a **planned handoff**: fence B, issue epoch, verify writer, switch routes.
+9. Monitor stale clients, workers, and logs.
+10. Document audits and postmortem.
 
-Không nhất thiết phải failback ngay khi A có lại mạng. Giữ B làm primary tạm thời có thể an toàn hơn.
+Failing back immediately once A regains networking is unnecessary. Keeping B as primary temporarily is often safer.
 
-## 27. Reconciliation khi đã có dữ liệu phân kỳ
+## 27. Reconciliation After Data Divergence
 
-Một sự cố có thể tạo hai timeline:
+An incident can produce two timelines:
 
     Region A:
       O100 created
@@ -593,213 +593,213 @@ Một sự cố có thể tạo hai timeline:
       P100 charged again
       O102 created
 
-Không có thuật toán merge chung cho mọi nghiệp vụ. Quy trình điều tra:
+No universal merge algorithm fits all business workflows. Investigation procedure:
 
-- Bảo toàn WAL/log, backup, event IDs và transaction references.
-- Xác định authoritative state của payment từ provider/ledger.
-- Phân loại records thành replayable, compensatable hoặc manual review.
-- Không tự charge lại khi trạng thái cũ UNKNOWN.
-- Chạy repair idempotent có checkpoint, optimistic locking và audit before/after.
-- Phát correction events nếu cần, không xóa history cần đối soát.
-- Xác nhận business invariants như không double charge và không oversell.
+- Preserve WAL/logs, backups, event IDs, and transaction references.
+- Determine authoritative payment status from provider/ledger.
+- Classify records as replayable, compensatable, or manual review.
+- Never re-charge when prior status is UNKNOWN.
+- Execute idempotent repairs with checkpoints, optimistic locking, and before/after audits.
+- Emit correction events if needed without erasing reconciliation history.
+- Verify business invariants such as zero double charges and zero overselling.
 
-**RTO của API và thời gian hoàn tất data repair là hai đại lượng khác nhau.** Giao dịch cần xử lý hậu sự cố có thể tồn tại sau khi traffic đã ổn định.
+**API RTO and time to finish data repair are separate quantities.** Post-incident transactions needing reconciliation may remain after traffic stabilizes.
 
-## 28. Backup, restore và PITR
+## 28. Backup, Restore, and PITR
 
-Replication không thay backup. Một DELETE nhầm hoặc corruption có thể propagate sang mọi replica.
+Replication does not replace backups. Accidental DELETEs or corruption can propagate to all replicas.
 
-Cần:
+Requirements:
 
-- Backup ở failure domain phù hợp, tách quyền xóa.
-- Encryption, KMS/key recovery và retention rõ.
-- WAL/transaction log archiving và PITR nếu công nghệ hỗ trợ.
-- Restore drill định kỳ, kiểm tra checksum/invariants.
-- Xem mốc khôi phục của từng database; restore Order mà không restore Payment có thể tạo lệch trạng thái.
-- Reconcile transactions và outbox/events sau recovery point.
-- Đo RPO/RTO thực tế thay vì chỉ tin vào lịch backup.
+- Backups in appropriate failure domains with separated delete permissions.
+- Encryption, KMS/key recovery, and clear retention.
+- WAL/transaction log archiving and PITR where supported.
+- Periodic restore drills verifying checksums/invariants.
+- Coordinate recovery points per database; restoring Order without Payment causes divergence.
+- Reconcile transactions and outbox/events past recovery points.
+- Measure actual RPO/RTO instead of trusting backup schedules blindly.
 
-Backup job báo thành công chưa chứng minh bản backup có thể restore. Cần thử khôi phục vào môi trường cô lập và xác minh dữ liệu.
+A backup job reporting success does not prove the backup can restore. Test restoring in an isolated environment and verify data.
 
-## 29. Kubernetes và giới hạn của controller
+## 29. Kubernetes and Controller Limits
 
-Kubernetes hỗ trợ Deployments, StatefulSets, PVC, Service, Ingress/Gateway, Lease, PodDisruptionBudget và operators. Nhưng tự nó không bảo đảm:
+Kubernetes provides Deployments, StatefulSets, PVCs, Services, Ingress/Gateway, Leases, PodDisruptionBudgets, and operators. Yet by itself it does not guarantee:
 
-- Database replication xuyên region an toàn.
-- Global single-writer authority cho hai database độc lập.
-- Fencing old process khi control plane không truy cập được.
-- Data conflict resolution cho active-active writes.
+- Safe cross-region database replication.
+- Global single-writer authority across two independent databases.
+- Fencing old processes when the control plane is unreachable.
+- Conflict resolution for active-active writes.
 - Exactly-once external side effects.
-- Cross-service reconciliation và DR objectives.
+- Cross-service reconciliation and DR targets.
 
-Một StatefulSet có ba Pod PostgreSQL chưa chắc là PostgreSQL HA: replication, leader election, quorum, failover và fencing cần cơ chế database/cluster manager cụ thể.
+A StatefulSet with three PostgreSQL Pods is not automatically PostgreSQL HA: replication, leader election, quorum, failover, and fencing require dedicated database/cluster-manager mechanics.
 
-Pod Ready không đồng nghĩa Pod có quyền ghi. Trong mô hình DR, nên có **read health**, **write health** và authority validation phù hợp.
+Pod Ready does not equal write authority. In DR architectures, design appropriate **read health**, **write health**, and authority validation.
 
-## 30. Bảo mật khi failover
+## 30. Security During Failover
 
-Sự cố khẩn không phải lý do bỏ các kiểm soát bắt buộc:
+Emergencies are never an excuse to drop mandatory controls:
 
-- Region B có IAM/service accounts phù hợp và least privilege.
-- TLS/mTLS, certificates và secret rotation vẫn hoạt động.
-- Backup và replication được mã hóa.
-- KMS/identity không phụ thuộc duy nhất vùng hỏng.
-- Quyền promote, failback, restore có owner/approval/audit.
-- Không lưu plaintext credential trong runbook.
-- Không dùng flag bỏ qua authentication hoặc authorization để “khôi phục nhanh”.
-- Kiểm tra data residency, tenant isolation và quyền truy cập dữ liệu tại vùng dự phòng.
-- Cảnh báo khi API hoặc storage ghi nhận stale epoch/double-writer attempts.
+- Region B has proper IAM/service accounts and least privilege.
+- TLS/mTLS, certificates, and secret rotation keep working.
+- Backups and replication are encrypted.
+- KMS/identity do not depend solely on the failing region.
+- Promote, failback, and restore privileges have owners/approvals/audits.
+- Never store plaintext credentials in runbooks.
+- Never add flags bypassing authentication or authorization to "recover faster".
+- Verify data residency, tenant isolation, and data access permissions in the standby region.
+- Alert when APIs or storage reject stale-epoch/double-writer attempts.
 
-Một kế hoạch DR giúp API nhanh phục vụ lại nhưng làm lộ dữ liệu hoặc mất kiểm soát quyền ghi chưa thể gọi là thành công.
+A DR plan that restores APIs quickly yet leaks data or loses write-authority control is not a success.
 
-## 31. Metrics và tracing để biết thực sự đã khôi phục
+## 31. Metrics and Tracing to Prove True Recovery
 
-| Nhóm | Cần đo |
+| Group | What to measure |
 | --- | --- |
-| Routing | Traffic theo region, old-region requests, connection drain |
-| Authority | Leader/epoch/quorum, fencing state, stale writer rejections |
-| Database | Log sent/received/flushed/applied, replication lag, commit errors |
-| Service | 5xx, p95/p99, timeout, queue, overloaded/downstream errors |
+| Routing | Traffic by region, old-region requests, connection drain |
+| Authority | Leader/epoch/quorum, fencing state, stale-writer rejections |
+| Database | Logs sent/received/flushed/applied, replication lag, commit errors |
+| Service | 5xx, p95/p99, timeouts, queues, overloaded/downstream errors |
 | Payments | Pending/UNKNOWN, duplicate attempts, reconciliation backlog |
 | Inventory | Oversell candidates, stuck reservations |
-| Events | Outbox backlog, consumer lag, DLQ, duplicate deliveries |
-| Security | Unexpected write permission, stale credentials, audit changes |
+| Events | Outbox backlog, consumer lag, DLQs, duplicate deliveries |
+| Security | Unexpected write permissions, stale credentials, audit changes |
 | DR | Detect time, fence time, promote time, traffic convergence, actual RPO/RTO |
-| Backup | Age, successful restore drills, missing WAL/log |
+| Backup | Age, successful restore drills, missing WAL/logs |
 
-Không đặt raw orderId, userId hoặc token vào high-cardinality metrics labels. Điều tra từng transaction bằng tracing và audit có kiểm soát.
+Never place raw `orderId`, `userId`, or tokens into high-cardinality metric labels. Trace individual transactions via distributed tracing and controlled audit logs.
 
-Một **dual-writer attempt** cần cảnh báo nghiêm trọng, kể cả khi request hiện vẫn trả 200. Nếu monitor chỉ theo dõi availability mà bỏ qua quyền ghi, có thể phát hiện split-brain quá muộn.
+Any **dual-writer attempt** requires a critical alert, even if requests return 200. Monitoring availability alone while ignoring write authority detects split-brain too late.
 
-## 32. Diễn tập các failure mode
+## 32. Rehearsing Failure Modes
 
-Các bài DR drill nên thử:
+DR drills should test:
 
-1. A thực sự down hoàn toàn.
-2. A↔B partition nhưng A vẫn nhận client.
-3. A mất leader lease rồi tỉnh sau GC pause.
-4. B bị replication lag 10 phút.
-5. DNS cache/long-lived connection tiếp tục gửi tới A.
-6. Payment đã charge nhưng response timeout.
+1. A completely down.
+2. A↔B partitioned while A still accepts clients.
+3. A loses leader lease and wakes after a GC pause.
+4. B suffers 10 minutes of replication lag.
+5. DNS caches/long-lived connections keep hitting A.
+6. Payment charged while response timed out.
 7. Control plane/witness unavailable.
-8. A hồi phục đột ngột và thử nhận lại quyền.
-9. Automation và manual failover được gọi gần đồng thời.
-10. Cache lạnh tại B gây cache stampede.
-11. Broker replay event và consumer tạo side effect trùng.
-12. Backup cần restore vào vùng khác khi KMS/secret manager ở A lỗi.
-13. Region B hết compute quota lúc cần scale.
-14. Ownership một tenant/shard chuyển khi đang có concurrent requests.
+8. A recovers abruptly and attempts to reclaim authority.
+9. Automated and manual failovers triggered near-simultaneously.
+10. Cold cache in B triggers a cache stampede.
+11. Broker replays events and consumers risk duplicate side effects.
+12. Backups need restoring in another region when KMS/secret manager in A is down.
+13. Region B hits compute quota when scaling.
+14. Tenant/shard ownership transfers during concurrent requests.
 
-Mỗi drill phải có owner, phạm vi test, expected invariants, abort conditions, telemetry và postmortem. Không chạy payment thật lặp lại để kiểm thử.
+Each drill requires an owner, test scope, expected invariants, abort conditions, telemetry, and postmortem. Never trigger repeated real charges for testing.
 
-**Đặc biệt phải thử network partition khi old region còn sống**, không chỉ mô phỏng tắt hẳn cluster A.
+**Crucially, test network partitions while the old region remains alive**, not just powering down cluster A completely.
 
-## 33. Những sai lầm thường gặp
+## 33. Common Mistakes
 
-1. Dựa vào ping để tuyên bố primary đã chết.
-2. Chỉ đổi DNS mà không fence writer cũ.
-3. Hai DB độc lập đều writable rồi gọi đó là HA.
-4. Dùng Kubernetes Lease nhưng storage không chặn stale epoch.
-5. Cho old region tự nhận primary sau restart.
-6. Promote follower async không kiểm tra lag và RPO.
-7. Tin metric lag=0 nhưng không xác định log position/cửa sổ đo.
-8. Dùng last-write-wins cho tiền hoặc inventory.
-9. Không có idempotency xuyên failover.
-10. Retry charge khi timeout mà không tra trạng thái.
-11. Quên workers, webhooks, mobile endpoint và partner direct URLs.
-12. Cho cả hai regions xử lý cùng event gây side effect trùng.
-13. Không backup vì đã có replica.
-14. Restore DB riêng lẻ mà không reconcile service khác.
-15. Không kiểm tra schema/event version trước khi promote.
-16. Không dự phòng cache cold-start và quota vùng B.
-17. Failback bằng cách đổi DNS ngay khi A lên lại.
-18. Trộn auto/manual failover thiếu audit/state machine.
-19. Không kiểm tra KMS/identity ở vùng dự phòng.
-20. Tạm tắt authorization để tăng availability.
-21. Chỉ nhìn HTTP 200 thay vì business correctness.
-22. Không diễn tập partition với old writer còn sống.
-23. Không ghi actual RPO/RTO và unresolved records sau incident.
+1. Relying on pings to declare the primary dead.
+2. Only updating DNS without fencing the old writer.
+3. Making two independent DBs writable and calling it HA.
+4. Using Kubernetes Leases while storage fails to reject stale epochs.
+5. Letting the old region reclaim primary status after restart.
+6. Promoting async followers without checking lag and RPO.
+7. Trusting `lag=0` metrics without checking log positions/measurement windows.
+8. Using last-write-wins for money or inventory.
+9. Lacking cross-failover idempotency.
+10. Retrying charges on timeouts without checking status.
+11. Forgetting background workers, webhooks, mobile endpoints, and partner direct URLs.
+12. Letting both regions process the same events, creating duplicate side effects.
+13. Skipping backups because replicas exist.
+14. Restoring individual DBs without reconciling other services.
+15. Skipping schema/event version checks before promoting.
+16. Neglecting cache cold-start load and region B quotas.
+17. Failing back by switching DNS immediately when A comes back up.
+18. Mixing automated and manual failovers without unified state machines/audits.
+19. Failing to verify KMS/identity in the standby region.
+20. Temporarily disabling authorization to boost availability.
+21. Watching only HTTP 200 instead of business correctness.
+22. Never rehearsing partitions with a live old writer.
+23. Failing to record actual RPO/RTO and unresolved records post-incident.
 
-## 34. Checklist triển khai
+## 34. Implementation Checklist
 
-### Data safety
+### Data Safety
 
-- [ ] Xác định authoritative writer của mỗi partition/dataset.
-- [ ] Có single-writer protocol hoặc multi-writer conflict model.
-- [ ] Quorum/fencing thực thi tại write boundary.
-- [ ] Old region không tự lấy lại quyền.
-- [ ] Replication lag và log positions đo được.
-- [ ] RPO/RTO có chủ sở hữu và được kiểm chứng.
-- [ ] Idempotency, uniqueness và ledger invariants đúng qua failover.
-- [ ] Backup/restore/reconciliation đã thiết kế.
+- [ ] Authoritative writer defined per partition/dataset.
+- [ ] Single-writer protocol or multi-writer conflict model in place.
+- [ ] Quorum/fencing enforced at the write boundary.
+- [ ] Old region cannot unilaterally reclaim authority.
+- [ ] Replication lag and log positions measured.
+- [ ] RPO/RTO have owners and empirical verification.
+- [ ] Idempotency, uniqueness, and ledger invariants hold across failovers.
+- [ ] Backups/restores/reconciliation designed.
 
-### Routing và dependencies
+### Routing and Dependencies
 
-- [ ] Biết tất cả routes: DNS, regional URLs, webhook, workers.
-- [ ] Có degraded/read-only mode khi authority chưa rõ.
-- [ ] Region B đủ compute, quota, storage và network.
-- [ ] KMS, TLS, identity, secrets dùng được tại B.
-- [ ] Broker, object storage, search/cache có DR plan.
-- [ ] Schema và application version tương thích.
-- [ ] Có metric traffic cũ và stale-epoch rejections.
+- [ ] All routes inventoried: DNS, regional URLs, webhooks, workers.
+- [ ] Degraded/read-only mode exists when authority is unclear.
+- [ ] Region B has sufficient compute, quotas, storage, and networking.
+- [ ] KMS, TLS, identity, secrets work in B.
+- [ ] Brokers, object storage, search/caches have DR plans.
+- [ ] Schemas and application versions are compatible.
+- [ ] Metrics track old-region traffic and stale-epoch rejections.
 
-### Vận hành
+### Operations
 
-- [ ] Runbook detect → fence → promote → route → reconcile rõ.
-- [ ] Manual và automation dùng một source of truth.
-- [ ] Owner/approval/audit cho promotion và restore.
-- [ ] Failback có kế hoạch riêng, không tự đảo DNS.
-- [ ] Có chaos test network partition và old region recovery.
-- [ ] Đo actual RPO/RTO và ghi bài học từ drill.
+- [ ] Clear detect → fence → promote → route → reconcile runbook.
+- [ ] Manual and automated paths share a single source of truth.
+- [ ] Owners/approvals/audits exist for promotions and restores.
+- [ ] Dedicated failback plan instead of blindly flipping DNS.
+- [ ] Chaos tests cover network partitions and old-region recovery.
+- [ ] Actual RPO/RTO measured and drill lessons documented.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**1. Region B không ping được A có chứng minh A chết không?**  
-Không; có thể là network partition.
+**1. If Region B cannot ping A, does that prove A is dead?**  
+No; it may be a network partition.
 
-**2. Đổi DNS sang B có chặn A ghi không?**  
-Không; stale clients, connections và background jobs vẫn có thể gọi A.
+**2. Does switching DNS to B stop A from writing?**  
+No; stale clients, open connections, and background jobs can still hit A.
 
-**3. Split-brain là gì?**  
-Nhiều phía cùng hành động như writer/leader hợp lệ cho cùng dữ liệu, tạo lịch sử ghi mâu thuẫn.
+**3. What is split-brain?**  
+Multiple parties simultaneously acting as valid writers/leaders for the same data, creating conflicting write histories.
 
-**4. Fencing token giúp gì khi A bị GC pause?**  
-A thức dậy với epoch cũ và bị write boundary từ chối, dù process còn sống.
+**4. How do fencing tokens help when A suffers a GC pause?**  
+A wakes up with an old epoch and is rejected at the write boundary, even though its process is still alive.
 
-**5. Quorum có đủ nếu database vẫn chấp nhận old writer?**  
-Không. Phải có enforcement ở nơi dữ liệu thật được ghi.
+**5. Is quorum sufficient if the database still accepts writes from the old writer?**  
+No. Enforcement must exist where data is actually written.
 
-**6. Async replication có thể mất record nào?**  
-Record primary đã ACK nhưng chưa replicate tới vùng được promote.
+**6. Which records can async replication lose?**  
+Records acknowledged by the primary that have not yet replicated to the promoted region.
 
-**7. Synchronous replication luôn bảo đảm RPO=0?**  
-Không thể chỉ suy từ tên; phải xét cơ chế commit, durability và failover cụ thể.
+**7. Does synchronous replication always guarantee RPO=0?**  
+You cannot infer that from the name alone; inspect commit mechanics, durability, and failover specifics.
 
-**8. Active-active có nghĩa cả hai cùng ghi payment ledger?**  
-Không. Có thể active-active reads nhưng single-writer writes; multi-writer cần thiết kế riêng.
+**8. Does active-active mean both regions write to the payment ledger?**  
+No. You can have active-active reads with single-writer writes; multi-writer requires dedicated design.
 
-**9. Vì sao last-write-wins nguy hiểm cho inventory?**  
-Vì nó có thể loại bỏ một reservation đã được xác nhận, vi phạm lời hứa giao hàng.
+**9. Why is last-write-wins dangerous for inventory?**  
+It can overwrite a confirmed reservation, violating fulfillment commitments.
 
-**10. A hồi phục sau failover sang B thì làm gì?**  
-Giữ A fenced, đồng bộ/reconcile, rồi mới chuyển quyền theo planned failback nếu cần.
+**10. What should be done when A recovers after failing over to B?**  
+Keep A fenced, sync/reconcile, and only transfer authority via a planned failback if necessary.
 
-**11. Vì sao Payment cần idempotency xuyên vùng?**  
-Retry sang B có thể xảy ra sau charge thành công ở A nhưng record chưa replicate.
+**11. Why does Payment need cross-region idempotency?**  
+Retries to B can arrive after a successful charge in A whose record has not replicated yet.
 
-**12. Replication thay thế backup?**  
-Không; xóa/corruption có thể lan theo replication.
+**12. Does replication replace backup?**  
+No; deletions/corruption can propagate via replication.
 
-**13. Nếu không xác định được writer khi partition, có nên cho cả hai ghi?**  
-Không đối với dữ liệu cần single-writer safety; có thể tạm dừng write.
+**13. If write authority is indeterminate during a partition, should both sides write?**  
+No for data needing single-writer safety; pause writes instead.
 
-**14. Vì sao chỉ test tắt toàn A chưa đủ?**  
-Vì split-brain thường xuất hiện khi A còn sống nhưng bị partition.
+**14. Why is testing a complete shutdown of A insufficient?**  
+Because split-brain typically arises when A remains alive yet partitioned.
 
-**15. Khi nào failover được coi là thực sự hoàn thành?**  
-Khi authority duy nhất, route, RPO/RTO, tính đúng đắn dữ liệu và reconciliation đạt điều kiện nghiệp vụ, không chỉ API trả 200.
+**15. When is failover genuinely complete?**  
+When a single authority, routing, RPO/RTO, data correctness, and reconciliation satisfy business criteria—not just APIs returning 200.
 
-## 36. Tài liệu tham khảo
+## 36. References
 
 - Google SRE Workbook — Disaster Recovery Planning: https://sre.google/workbook/disaster-recovery/
 - Google SRE Book — Addressing Cascading Failures: https://sre.google/sre-book/addressing-cascading-failures/
@@ -813,4 +813,4 @@ Khi authority duy nhất, route, RPO/RTO, tính đúng đắn dữ liệu và re
 - Microsoft — Compensating Transaction Pattern: https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction
 - AWS Well-Architected Reliability Pillar: https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html
 
-**Ghi nhớ:** Failover multi-region an toàn đòi hỏi **chuyển quyền ghi có bằng chứng**, **fencing old writer**, xác minh dữ liệu theo **RPO**, giữ **idempotency** xuyên vùng và đối soát side effects. Chuyển traffic nhanh không thể thay thế những bảo đảm này; failback cũng phải là một quá trình chuyển quyền mới có kiểm soát.
+**Remember:** Safe multi-region failover requires **verifiable transfer of write authority**, **fencing the old writer**, validating data against **RPO**, maintaining cross-region **idempotency**, and reconciling side effects. Fast traffic switching cannot substitute for these guarantees; failback must likewise be a controlled authority transition.

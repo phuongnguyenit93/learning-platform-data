@@ -1,57 +1,57 @@
-# LoggingHandler và giới hạn khi ghi payload trong Netty
+# LoggingHandler and Limits on Logging Payloads in Netty
 
-## 1. Bài toán: quan sát luồng mạng mà không làm lộ dữ liệu
+## 1. The Problem: Observing Network Traffic Without Exposing Data
 
-Trong dịch vụ mạng bất đồng bộ xây dựng bằng **Netty**, một lỗi thường khó chẩn đoán chỉ bằng log nghiệp vụ: kết nối TCP đã mở nhưng server không nhận được frame hoàn chỉnh; client báo đã gửi nhưng server không phản hồi; hoặc phản hồi đã được ghi vào `Channel` nhưng socket đóng ngay sau đó. `LoggingHandler` giúp nhìn thấy các **sự kiện I/O đi qua một vị trí trong `ChannelPipeline`** để xác định dữ liệu đã đi tới đâu.
+In an asynchronous network service built with **Netty**, one class of issues is often hard to diagnose from business logs alone: a TCP connection opens, yet the server never receives a complete frame; a client reports sending data, yet the server never responds; or a response is written to the `Channel`, yet the socket closes immediately afterward. `LoggingHandler` makes **I/O events passing through a specific point in the `ChannelPipeline`** visible so you can determine how far data traveled.
 
-Tuy nhiên, dữ liệu mạng có thể chứa mã truy cập, cookie, số điện thoại, thông tin tài khoản, dữ liệu cá nhân và khóa bí mật. Ghi toàn bộ payload có thể biến hệ thống log thành một bản sao dữ liệu nhạy cảm, làm tăng chi phí, giảm hiệu năng `EventLoop` và khiến việc điều tra sự cố khó hơn vì quá nhiều dòng log.
+However, network data can contain access tokens, cookies, phone numbers, account details, personal data, and secret keys. Logging full payloads can turn the logging system into a replica of sensitive data, increase storage/transfer costs, degrade `EventLoop` performance, and make incident investigation harder due to excessive log volume.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Hiểu `LoggingHandler` quan sát những gì, phân biệt log sự kiện với log payload.
-- Gắn handler đúng vị trí trong pipeline để trả lời câu hỏi chẩn đoán cụ thể.
-- Dùng `LogLevel` và `ByteBufFormat` có chủ đích; nhận diện giới hạn của `SIMPLE`.
-- Thiết kế logging tối thiểu dữ liệu, bảo toàn luồng sự kiện và ownership của `ByteBuf`.
-- Đưa log vào bức tranh quan sát hệ thống cùng metrics, tracing và kiểm soát backpressure.
+- Understand what `LoggingHandler` observes, distinguishing event logging from payload logging.
+- Place the handler at the right position in the pipeline to answer specific diagnostic questions.
+- Use `LogLevel` and `ByteBufFormat` intentionally; recognize the limitations of `SIMPLE`.
+- Design minimal-data logging that preserves event flow and `ByteBuf` ownership.
+- Fit logging into the broader observability picture alongside metrics, tracing, and backpressure control.
 
-**Phạm vi:** Netty 4.1.x, các khái niệm áp dụng tương tự cho nhiều bản Netty hiện đại. Ví dụ sử dụng Java và pipeline `ChannelInboundHandler`/`ChannelOutboundHandler`.
+**Scope:** Netty 4.1.x; the concepts apply similarly across modern Netty versions. Examples use Java and a `ChannelInboundHandler`/`ChannelOutboundHandler` pipeline.
 
-## 2. `LoggingHandler` thực sự làm gì?
+## 2. What Does `LoggingHandler` Actually Do?
 
-`io.netty.handler.logging.LoggingHandler` kế thừa `ChannelDuplexHandler`. Nó có thể quan sát các sự kiện **inbound** và **outbound** đi qua `ChannelHandlerContext` nơi được đặt, rồi chuyển tiếp chúng theo cơ chế pipeline thông thường.
+`io.netty.handler.logging.LoggingHandler` extends `ChannelDuplexHandler`. It can observe **inbound** and **outbound** events passing through the `ChannelHandlerContext` where it is placed, and then forward them according to normal pipeline mechanics.
 
-Một số sự kiện thường gặp:
+Commonly observed events:
 
-| Sự kiện log | Hướng/ý nghĩa | Câu hỏi hỗ trợ trả lời |
+| Log Event | Direction / Meaning | Question It Helps Answer |
 | --- | --- | --- |
-| `REGISTERED`, `ACTIVE`, `INACTIVE`, `UNREGISTERED` | Vòng đời channel | Kết nối đã hoạt động/chấm dứt lúc nào? |
-| `READ` | Inbound `channelRead` với một `msg` | Có object nào đi đến vị trí handler này? |
-| `READ COMPLETE` | Kết thúc một đợt đọc inbound | Một lượt đọc đã hoàn tất chưa? |
-| `WRITE` và `FLUSH` | Outbound `write`/`flush` | Có yêu cầu ghi và đẩy dữ liệu qua vị trí handler này? |
-| `CONNECT`, `BIND`, `CLOSE`, `DISCONNECT` | Thao tác outbound | Kết nối hoặc thao tác điều khiển diễn ra ra sao? |
-| `EXCEPTION` | Ngoại lệ chạy qua handler | Tầng nào báo lỗi, lỗi xuất hiện vào thời điểm nào? |
-| `USER_EVENT`, `WRITABILITY CHANGED` | Event người dùng / trạng thái có thể ghi | Có tín hiệu timeout, handshake hoặc backpressure nào xuất hiện? |
+| `REGISTERED`, `ACTIVE`, `INACTIVE`, `UNREGISTERED` | Channel lifecycle | When did the connection become active/terminate? |
+| `READ` | Inbound `channelRead` with a `msg` | Did an object reach this handler position? |
+| `READ COMPLETE` | End of an inbound read batch | Did a read cycle finish? |
+| `WRITE` and `FLUSH` | Outbound `write`/`flush` | Was a write and flush requested through this handler position? |
+| `CONNECT`, `BIND`, `CLOSE`, `DISCONNECT` | Outbound operations | How did connection or control operations proceed? |
+| `EXCEPTION` | Exception passing through the handler | Which layer reported an error, and when did it occur? |
+| `USER_EVENT`, `WRITABILITY CHANGED` | User event / writability state | Did timeout, handshake, or backpressure signals appear? |
 
-Tên và cách trình bày chính xác tùy phiên bản Netty và đối tượng log. Một dòng `WRITE` chỉ chứng minh ứng dụng đã **gửi yêu cầu ghi qua handler**; nó **không chứng minh** bytes đã đến máy đối tác hay được ứng dụng đối tác xử lý. Muốn biết kết quả ghi, cần theo dõi `ChannelFuture`/`ChannelPromise`; muốn biết kết quả nghiệp vụ, cần phản hồi hoặc ACK ở tầng giao thức phù hợp.
+Exact names and formatting vary by Netty version and logged object. A `WRITE` line only proves that the application **issued a write request through the handler**; it **does not prove** that bytes reached the peer machine or were processed by the peer application. To know the write outcome, track `ChannelFuture`/`ChannelPromise`; to know the business outcome, use a protocol-appropriate response or ACK.
 
-`LoggingHandler` không tự tạo trace phân tán, không đếm request nghiệp vụ, không tái dựng thông điệp TCP hoàn chỉnh và không thay thế metrics.
+`LoggingHandler` does not automatically create distributed traces, count business requests, reconstruct complete TCP messages, or replace metrics.
 
-### 2.1. Hai chế độ ghi `ByteBuf`
+### 2.1. Two `ByteBuf` Formatting Modes
 
-Netty cung cấp `io.netty.handler.logging.ByteBufFormat`:
+Netty provides `io.netty.handler.logging.ByteBufFormat`:
 
-| Chế độ | Nội dung đối với `ByteBuf` / `ByteBufHolder` | Khuyến nghị |
+| Mode | Content Logged for `ByteBuf` / `ByteBufHolder` | Recommendation |
 | --- | --- | --- |
-| `HEX_DUMP` | Thông tin buffer và bảng biểu diễn bytes dạng hexadecimal/ASCII | Chỉ dùng tạm trong môi trường cách ly, với dữ liệu thử nghiệm đã kiểm soát |
-| `SIMPLE` | Thông tin ngắn gọn về buffer, **không** dump nội dung bytes | Lựa chọn phù hợp hơn để chẩn đoán lưu lượng |
+| `HEX_DUMP` | Buffer info plus a hexadecimal/ASCII representation table of the bytes | Use only temporarily in isolated environments with controlled test data |
+| `SIMPLE` | Concise buffer info, **without** dumping byte contents | Better choice for traffic diagnosis |
 
-**Điểm dễ bỏ sót:** `LoggingHandler` mặc định bật **hex dump** đối với `ByteBuf`. Ví dụ `new LoggingHandler()` hoặc `new LoggingHandler(LogLevel.DEBUG)` không tự động giới hạn payload. Khi muốn giảm rủi ro, chỉ rõ `ByteBufFormat.SIMPLE`.
+**Easy-to-miss detail:** `LoggingHandler` enables **hex dump** for `ByteBuf` by default. For example, `new LoggingHandler()` or `new LoggingHandler(LogLevel.DEBUG)` does not automatically restrict payloads. To reduce risk, explicitly specify `ByteBufFormat.SIMPLE`.
 
-`SIMPLE` **không đồng nghĩa với bảo đảm không lộ dữ liệu**: đối tượng không phải `ByteBuf`/`ByteBufHolder` có thể được định dạng thông qua `toString()`; ví dụ một object HTTP có thể chứa đường dẫn, query string hay headers. Ngoại lệ cũng có thể mang thông tin nhạy cảm trong thông điệp lỗi. Vì vậy cần biết handler đang gặp **loại message nào** tại vị trí được gắn.
+`SIMPLE` **does not guarantee zero data exposure**: objects that are not `ByteBuf`/`ByteBufHolder` may be formatted via `toString()`; for example, an HTTP object may contain paths, query strings, or headers. Exceptions can also carry sensitive information in their error messages. Therefore, you must know **what message types** the handler encounters at its placement point.
 
-## 3. Gắn `LoggingHandler` và cấu hình mức log
+## 3. Attaching `LoggingHandler` and Configuring Log Levels
 
-Ví dụ thêm log sự kiện và kích thước buffer vào pipeline của một `SocketChannel`:
+Example of adding event and buffer-size logging to a `SocketChannel` pipeline:
 
 ~~~java
 import io.netty.channel.ChannelInitializer;
@@ -66,26 +66,26 @@ public final class DebugPipeline extends ChannelInitializer<SocketChannel> {
         ch.pipeline().addLast(
             "wire-observe",
             new LoggingHandler(
-                "netty.wire",          // Tên logger để cấu hình riêng
+                "netty.wire",          // Logger name for dedicated configuration
                 LogLevel.DEBUG,
-                ByteBufFormat.SIMPLE // Không hex dump ByteBuf
+                ByteBufFormat.SIMPLE // No ByteBuf hex dump
             )
         );
 
-        // Bổ sung frame decoder, codec và business handler của ứng dụng ở đây.
+        // Add application frame decoders, codecs, and business handlers here.
     }
 }
 ~~~
 
-Cần cho phép mức `DEBUG` đối với logger tên `netty.wire` ở logging backend thực tế. `LogLevel.DEBUG` là mức được handler phát ra; nếu cấu hình ghi log của ứng dụng chỉ nhận `INFO` trở lên, các dòng debug sẽ bị lọc. Netty dùng cơ chế `InternalLogger` để tích hợp với logging backend có trên classpath, nên cách đặt cấu hình phụ thuộc hệ thống logging đang sử dụng.
+You must enable `DEBUG` level for the logger named `netty.wire` in the actual logging backend. `LogLevel.DEBUG` is the level emitted by the handler; if the application's logging config only accepts `INFO` and above, debug lines will be filtered out. Netty uses `InternalLogger` to integrate with the logging backend on the classpath, so configuration details depend on your logging framework.
 
-Có thể triển khai cấu hình an toàn hơn bằng **feature flag vận hành**: chỉ thêm `LoggingHandler` ở môi trường điều tra đã kiểm soát, giới hạn thời gian bật, tắt ngay khi thu thập đủ bằng chứng. Hạ log level tại backend giúp bớt dòng log nhưng handler vẫn nằm trong pipeline; tháo handler khi không cần sẽ tránh cả overhead chuyển qua thêm một handler.
+A safer configuration uses an **operational feature flag**: add `LoggingHandler` only in a controlled investigation environment, limit how long it stays enabled, and disable it immediately once sufficient evidence is collected. Raising the log threshold in the backend suppresses log lines, but the handler remains in the pipeline; removing the handler when not needed avoids even the overhead of traversing an extra handler.
 
-`LoggingHandler` được đánh dấu `@Sharable`, nên có thể tái sử dụng một instance ở nhiều pipeline. Điều này không đồng nghĩa mọi handler tự viết cũng chia sẻ an toàn.
+`LoggingHandler` is annotated `@Sharable`, so a single instance can be reused across multiple pipelines. That does not mean every custom handler you write is safe to share.
 
-### 3.1. Đọc log đúng ngữ nghĩa
+### 3.1. Reading Logs with Accurate Semantics
 
-Ví dụ **minh họa**, không phải cam kết format ký tự chính xác:
+**Illustrative** example, not a guarantee of exact character formatting:
 
 ~~~text
 DEBUG netty.wire - [id: 0xabc123] ACTIVE
@@ -95,88 +95,88 @@ DEBUG netty.wire - [id: 0xabc123] WRITE: 20B
 DEBUG netty.wire - [id: 0xabc123] FLUSH
 ~~~
 
-Có thể suy ra:
+You can infer:
 
-1. Channel đã active.
-2. Một message có buffer 48 bytes đi qua điểm quan sát theo chiều inbound.
-3. Có một message outbound 20 bytes đi qua điểm quan sát và một lệnh flush.
+1. The channel became active.
+2. A message with a 48-byte buffer passed the observation point inbound.
+3. A 20-byte outbound message passed the observation point, followed by a flush command.
 
-Chưa thể kết luận 48 bytes là **một request hoàn chỉnh**, vì TCP là luồng bytes; việc ghép thành frame do decoder hoặc protocol xử lý. Cũng không thể kết luận 20 bytes đã được client nhận.
+You cannot yet conclude that 48 bytes is **one complete request**, because TCP is a byte stream; framing into messages is handled by a decoder or protocol layer. Nor can you conclude that the client received the 20 bytes.
 
-## 4. Vị trí handler quyết định ta nhìn thấy gì
+## 4. Handler Position Determines What You See
 
-Trong Netty, inbound thông thường truyền từ **đầu pipeline sang cuối pipeline**; outbound `write` truyền theo **chiều ngược lại**, bắt đầu từ vị trí phát lệnh outbound. Điều này khiến vị trí `LoggingHandler` ảnh hưởng trực tiếp đến dạng dữ liệu.
+In Netty, inbound events normally propagate from **the head of the pipeline toward the tail**; outbound `write` calls travel in the **reverse direction**, starting from the point where the outbound call is issued. Thus, the position of `LoggingHandler` directly affects the form of data seen.
 
-### 4.1. Trước và sau bộ giải mã frame
+### 4.1. Before and After a Frame Decoder
 
-Xét pipeline:
+Consider this pipeline:
 
 ~~~text
 Socket -> LoggingHandler A -> LengthFieldBasedFrameDecoder
        -> LoggingHandler B -> BusinessHandler
 ~~~
 
-- **A** nhìn thấy các `ByteBuf` nhận từ transport: một lần đọc có thể chứa nửa frame, một frame hoặc nhiều frame.
-- **B** nhìn thấy các frame đã được decoder tách, nếu decoder tạo ra một message cho mỗi frame.
-- Handler nằm sau object decoder (JSON/Protobuf/HTTP...) có thể gặp object nghiệp vụ với `toString()` để lộ trường dữ liệu.
+- **A** sees raw `ByteBuf` instances received from the transport: a single read may contain half a frame, one frame, or multiple frames.
+- **B** sees frames already separated by the decoder, assuming the decoder emits one message per frame.
+- A handler placed after an object decoder (JSON/Protobuf/HTTP...) may encounter business objects whose `toString()` exposes data fields.
 
-Dùng A khi phân tích framing, độ dài message đến socket hoặc lỗi nửa gói. Dùng B khi xác định frame decoder đã phát ra message hay chưa. Không cần bật cả hai ở mọi channel vì cùng một lưu lượng sẽ được ghi nhiều lần.
+Use A when analyzing framing, incoming socket message sizes, or partial-packet issues. Use B when verifying whether the frame decoder has emitted a message. You do not need both enabled on every channel, as the same traffic would be logged multiple times.
 
-### 4.2. Trước và sau TLS (`SslHandler`)
+### 4.2. Before and After TLS (`SslHandler`)
 
-Thứ tự inbound:
+Inbound order:
 
 ~~~text
 TCP socket -> [A] LoggingHandler -> SslHandler
            -> [B] LoggingHandler -> decoder -> business
 ~~~
 
-| Vị trí | Inbound | Outbound |
+| Position | Inbound | Outbound |
 | --- | --- | --- |
-| A: phía socket của `SslHandler` | Thường thấy bytes TLS đã mã hóa | Thường thấy bytes sau khi mã hóa |
-| B: phía ứng dụng của `SslHandler` | Có thể thấy dữ liệu ứng dụng đã giải mã | Có thể thấy dữ liệu ứng dụng trước khi mã hóa |
+| A: socket side of `SslHandler` | Typically sees encrypted TLS bytes | Typically sees bytes after encryption |
+| B: application side of `SslHandler` | May see decrypted application data | May see application data before encryption |
 
-B nguy hiểm nếu bật `HEX_DUMP` vì nội dung truyền qua TLS được nhìn thấy ở dạng plaintext. Mặc dù A chủ yếu thấy ciphertext, metadata sự kiện, thông điệp exception và những handler khác vẫn cần được rà soát. Đừng coi việc có TLS là lý do hợp lệ để dump payload ở phía ứng dụng.
+Position B is dangerous with `HEX_DUMP` enabled because TLS traffic is visible in plaintext. Even though A mostly sees ciphertext, event metadata, exception messages, and other handlers still require review. Never treat the presence of TLS as a valid excuse to dump payloads on the application side.
 
-Vị trí của A/B chỉ có ý nghĩa khi luồng outbound thực sự đi qua các handler đó; lời gọi `ctx.write(...)` bắt đầu từ context hiện tại, còn `channel.write(...)` bắt đầu từ cuối pipeline.
+Positions A/B only matter if outbound traffic actually traverses those handlers; `ctx.write(...)` starts from the current context, whereas `channel.write(...)` starts from the tail of the pipeline.
 
-## 5. Giới hạn và rủi ro khi ghi payload
+## 5. Limits and Risks of Logging Payloads
 
-### 5.1. Lộ dữ liệu nhạy cảm
+### 5.1. Sensitive Data Exposure
 
-Payload/headers có thể chứa `Authorization`, bearer token, session cookie, mật khẩu, mã OTP, thông tin người dùng, nội dung chat và dữ liệu nhị phân chứa secret. Khi ghi vào stdout hoặc hệ thống tập trung, dữ liệu có thể tiếp tục xuất hiện ở:
+Payloads/headers can contain `Authorization`, bearer tokens, session cookies, passwords, OTP codes, user information, chat messages, and binary data holding secrets. Once written to stdout or a centralized log system, that data can persist in:
 
-- hệ thống thu thập log, kho lưu trữ và bản sao dự phòng;
-- dashboard, công cụ tìm kiếm, cảnh báo hoặc ticket được chép lại;
-- máy tính của người có quyền xem log.
+- log collectors, archives, and backups;
+- dashboards, search tools, alerts, or copied support tickets;
+- workstations of anyone with log access.
 
-Che bớt chuỗi sau khi đã dump đầy đủ có thể bỏ sót encoding, split-frame hoặc payload nén/mã hóa. Biện pháp đáng tin hơn là **không tạo bản dump** khi không thật sự cần. Khi cần logging ở tầng ứng dụng, chọn các trường nghiệp vụ được cho phép theo nguyên tắc allowlist và che giấu giá trị có rủi ro ngay trước khi phát log.
+Redacting strings after performing a full dump can miss alternative encodings, split frames, or compressed/encrypted payloads. A more reliable safeguard is **not producing the dump in the first place** unless truly necessary. When application-level logging is required, select permitted business fields via an allowlist and mask risky values right before emitting the log.
 
-### 5.2. Chi phí CPU, heap, I/O và `EventLoop`
+### 5.2. CPU, Heap, I/O, and `EventLoop` Cost
 
-Một `ByteBuf` vài KiB có thể biến thành nhiều dòng hex/ASCII. Ở lưu lượng lớn, hệ quả là:
+A `ByteBuf` of a few KiB can expand into dozens of hex/ASCII lines. At high traffic, the consequences are:
 
-- Tốn CPU để duyệt từng byte và dựng chuỗi log; phát sinh cấp phát object và áp lực GC.
-- Tăng dung lượng đĩa, băng thông chuyển log và chi phí ingest/retention.
-- Nếu logger hoặc appender ghi đồng bộ/chờ tài nguyên, callback trên `EventLoop` có thể bị kéo dài; các channel khác dùng chung loop cũng bị ảnh hưởng.
-- Log liên tục có thể che mất log lỗi quan trọng, làm quá tải hệ thống quan sát.
+- CPU spent iterating over every byte and building log strings; object allocations and GC pressure.
+- Increased disk usage, log shipping bandwidth, and ingest/retention costs.
+- If the logger or appender writes synchronously or blocks on resources, `EventLoop` callbacks stall; other channels sharing the same loop are affected too.
+- Continuous noisy logging can drown out critical error logs and overload the observability pipeline.
 
-Appender bất đồng bộ giúp giảm rủi ro chặn luồng, nhưng vẫn phải giới hạn lưu lượng, hàng đợi và chính sách khi hàng đợi đầy; nó không xóa chi phí tạo chuỗi hay rủi ro lộ dữ liệu.
+Asynchronous appenders reduce thread-blocking risk, yet you must still bound throughput, queue depth, and queue-full policies; they do not eliminate string-formatting CPU cost or data-exposure risk.
 
-### 5.3. Log có thể gây hiểu nhầm
+### 5.3. Logs That Can Mislead
 
-- Một `READ` không tương ứng 1 TCP packet hay 1 request.
-- `WRITE` không đồng nghĩa ghi xuống socket thành công hoặc phía xa đã xác nhận.
-- `READ COMPLETE` là kết thúc một chu kỳ đọc tại điểm quan sát, không phải kết thúc body nghiệp vụ.
-- Buffer được đóng gói/nén/mã hóa có thể không đọc được bằng hex dump.
-- `toString()` của object có thể quá dài, thay đổi theo phiên bản hoặc mang dữ liệu nhạy cảm.
-- Chuỗi do đầu vào bên ngoài kiểm soát có thể chứa dấu xuống dòng/ký tự điều khiển, gây nhiễu phân tích log nếu nối thẳng vào thông điệp.
+- One `READ` does not correspond to 1 TCP packet or 1 request.
+- `WRITE` does not mean the socket write succeeded or the remote side acknowledged it.
+- `READ COMPLETE` marks the end of a read cycle at the observation point, not the end of a business body.
+- Framed/compressed/encrypted buffers may be unreadable in a hex dump.
+- Object `toString()` output can be overly long, change across versions, or carry sensitive data.
+- Strings controlled by external input may contain newlines or control characters, corrupting log parsing if concatenated directly into log messages.
 
-**Quy tắc vận hành:** chỉ bật thông tin tối thiểu đủ để trả lời một giả thuyết điều tra đã xác định, ở phạm vi và thời gian hữu hạn.
+**Operational rule:** enable only the minimum information needed to test a specific investigative hypothesis, within a bounded scope and duration.
 
-## 6. Khi cần log có kiểm soát: chỉ ghi kích thước và chiều
+## 6. Controlled Logging: Size and Direction Only
 
-Nếu yêu cầu là quan sát số bytes đi qua pipeline, có thể dùng handler tự viết và **không chuyển message thành chuỗi**. Ví dụ sau ghi độ dài của `ByteBuf` hoặc `ByteBufHolder`; các kiểu khác được bỏ qua. Nó không đọc bytes của payload, không thay đổi `readerIndex`, không retain/release và không lấy ownership message.
+If the requirement is simply to observe byte counts passing through the pipeline, write a custom handler that **never converts messages into strings**. The following example logs the length of `ByteBuf` or `ByteBufHolder`; other types are ignored. It does not read payload bytes, modify `readerIndex`, retain/release, or take ownership of the message.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -198,7 +198,7 @@ public final class SizeOnlyTrafficHandler extends ChannelDuplexHandler {
         if (msg instanceof ByteBufHolder) {
             return ((ByteBufHolder) msg).content().readableBytes();
         }
-        return -1; // Không cố gọi toString() cho object khác
+        return -1; // Do not attempt to call toString() on other objects
     }
 
     @Override
@@ -209,7 +209,7 @@ public final class SizeOnlyTrafficHandler extends ChannelDuplexHandler {
             LOG.debug("netty_event=read channel={} bytes={}",
                     ctx.channel().id().asShortText(), bytes);
         }
-        ctx.fireChannelRead(msg); // Chuyển tiếp, không release
+        ctx.fireChannelRead(msg); // Forward without releasing
     }
 
     @Override
@@ -220,94 +220,94 @@ public final class SizeOnlyTrafficHandler extends ChannelDuplexHandler {
             LOG.debug("netty_event=write channel={} bytes={}",
                     ctx.channel().id().asShortText(), bytes);
         }
-        ctx.write(msg, promise); // Giữ nguyên promise và ownership
+        ctx.write(msg, promise); // Preserve promise and ownership
     }
 }
 ~~~
 
-**Điểm cần hiểu trong ví dụ:**
+**Key points in this example:**
 
-1. `ByteBufHolder` bao gồm các kiểu message bọc buffer, chẳng hạn `HttpContent`. Ví dụ chỉ log số bytes nội dung, không log HTTP headers, body hay `toString()`.
-2. Đếm `readableBytes()` ở **vị trí handler** là đếm message đi qua đó; trước/sau giải mã hoặc mã hóa sẽ cho số bytes khác nhau.
-3. Callback `channelRead` và `write` phải tiếp tục `ctx.fireChannelRead(msg)` và `ctx.write(msg, promise)`; bỏ một trong hai có thể làm đứt luồng xử lý. Ví dụ không tự release vì ownership được chuyển tiếp theo pipeline.
-4. Handler tự viết này không có `@Sharable`; tạo một instance cho mỗi pipeline khi sử dụng.
-5. Ví dụ vẫn ghi **một dòng cho mỗi message** được chọn. Ở production nên thay bằng metrics tổng hợp, sampling có giới hạn hoặc kích hoạt tạm thời theo channel/đợt điều tra để tránh tạo quá nhiều log.
-6. Logger ứng dụng trong ví dụ là SLF4J; cần có dependency và backend tương ứng trong dự án nếu triển khai thực tế.
+1. `ByteBufHolder` covers buffer-wrapping message types such as `HttpContent`. The example logs only content byte counts, never HTTP headers, body, or `toString()`.
+2. Counting `readableBytes()` at the **handler's position** measures messages passing that point; counts before and after decoding or encryption will differ.
+3. The `channelRead` and `write` callbacks must continue via `ctx.fireChannelRead(msg)` and `ctx.write(msg, promise)`; omitting either breaks the processing flow. The example does not release buffers because ownership is passed along the pipeline.
+4. This custom handler is not `@Sharable`; create one instance per pipeline when used.
+5. The example still emits **one log line per selected message**. In production, replace this with aggregated metrics, bounded sampling, or temporary activation per channel/investigation to avoid excessive log volume.
+6. The application logger in the example is SLF4J; the corresponding dependency and backend must be configured in a real project.
 
-Nếu chỉ cần độ dài và trạng thái sự kiện thông dụng, `LoggingHandler` với `SIMPLE` có thể đủ cho debug. Handler custom phù hợp hơn khi cần **giới hạn loại thông tin được phép ghi** và bảo đảm không gọi `toString()` trên message nghiệp vụ.
+If you only need lengths and standard event states, `LoggingHandler` with `SIMPLE` may suffice for debugging. A custom handler is preferable when you must **strictly limit what information may be logged** and guarantee `toString()` is never invoked on business messages.
 
-## 7. Chọn công cụ quan sát theo câu hỏi cần trả lời
+## 7. Choosing the Right Observability Tool for the Question
 
-| Nhu cầu | Công cụ phù hợp | Điểm cần tránh |
+| Need | Appropriate Tool | What to Avoid |
 | --- | --- | --- |
-| Xác định channel active/inactive, có event read/write | `LoggingHandler` `SIMPLE` bật có điều kiện | Bật debug toàn hệ thống lâu dài |
-| Đo lưu lượng inbound/outbound, kích thước frame, tần suất lỗi | Counter, histogram, metrics theo vị trí pipeline | Ghi từng buffer vào log tập trung |
-| Theo dõi thời gian hoàn thành request nghiệp vụ | Request ID, tracing, timer ở codec/business layer | Dùng `WRITE` làm bằng chứng request thành công |
-| Xác định vì sao một frame bị lỗi | Log frame length, codec exception, test dữ liệu giả lập | Dump payload khách hàng thật |
-| Điều tra lỗi giao thức nhị phân đặc biệt | `HEX_DUMP` với fixture giả, môi trường cô lập, thời hạn rõ | Sao chép secret và payload production vào ticket |
-| Điều tra slow consumer và backpressure | `channelWritabilityChanged`, `isWritable()`, pending outbound bytes, hàng đợi | Chỉ dựa vào số dòng `WRITE` |
+| Verify channel active/inactive, read/write events | Conditionally enabled `LoggingHandler` `SIMPLE` | Leaving debug enabled system-wide long-term |
+| Measure inbound/outbound traffic, frame sizes, error rates | Counters, histograms, pipeline-stage metrics | Logging every buffer to centralized logs |
+| Track business request completion duration | Request ID, tracing, timers at codec/business layer | Treating `WRITE` as proof of request success |
+| Identify why a frame failed | Log frame length, codec exceptions, test with synthetic data | Dumping real customer payloads |
+| Debug a tricky binary protocol bug | `HEX_DUMP` with synthetic fixtures, isolated environment, clear expiry | Copying production secrets and payloads into tickets |
+| Investigate slow consumers and backpressure | `channelWritabilityChanged`, `isWritable()`, pending outbound bytes, queues | Relying solely on `WRITE` log counts |
 
-Đối với **metrics**, tránh dùng channel ID hay user ID làm label có cardinality cao. Dùng các nhãn ổn định như tên dịch vụ, loại message, chiều truyền và nhóm lỗi. Đối với **tracing**, liên kết trace ID với request ở tầng giao thức đã decode; TCP message có thể bị chia/ghép trước khi tạo request.
+For **metrics**, avoid high-cardinality labels like channel ID or user ID. Use stable labels such as service name, message type, direction, and error category. For **tracing**, associate the trace ID with the request at the decoded protocol layer; TCP messages may be split or coalesced before a request is formed.
 
-## 8. Quy trình điều tra thực tế: server nhận dữ liệu nhưng không phản hồi
+## 8. Practical Investigation Workflow: Server Receives Data Without Responding
 
-Giả sử server dùng length-field framing (4 bytes độ dài đầu khung) và codec nghiệp vụ. Client gửi một request nhưng timeout.
+Suppose a server uses length-field framing (4-byte length prefix) and a business codec. A client sends a request and times out.
 
-**Bước 1 — Nêu giả thuyết.** Có thể bytes chưa đến socket; frame chưa hoàn chỉnh; decoder lỗi; business handler không xử lý; hoặc response không được flush.
+**Step 1 — State hypotheses.** Bytes may not have reached the socket; the frame may be incomplete; the decoder may have errored; the business handler may not have processed it; or the response may not have been flushed.
 
-**Bước 2 — Đặt điểm quan sát có mục tiêu.** Gắn logger `SIMPLE` trước frame decoder và một điểm sau decoder trong môi trường thử nghiệm. Đặt tên logger khác nhau để biết vị trí. Với lưu lượng thật, giới hạn channel/thời gian điều tra và dùng metrics khi có thể.
+**Step 2 — Place targeted observation points.** Attach a `SIMPLE` logger before the frame decoder and another point after the decoder in a test environment. Use distinct logger names to distinguish positions. With real traffic, restrict the target channels/duration and use metrics wherever possible.
 
-**Bước 3 — Diễn giải kết quả.**
+**Step 3 — Interpret observations.**
 
-| Quan sát | Hướng kiểm tra tiếp |
+| Observation | Next Check |
 | --- | --- |
-| Không có `READ` trước decoder | Kết nối, client, firewall, TLS handshake, thời điểm gửi |
-| Có `READ` trước decoder, chưa thấy frame sau decoder | Length field, endian, max frame length, dữ liệu chưa đủ, lỗi decoder |
-| Có frame sau decoder, không có xử lý nghiệp vụ | Pipeline ordering, handler exception, routing, `autoRead` hoặc trạng thái channel |
-| Business đã tạo response, không có `WRITE` ở điểm mong đợi | Đường gọi outbound `ctx.write`, vị trí context, promise |
-| Có `WRITE`/`FLUSH` nhưng client vẫn timeout | Kiểm tra `ChannelPromise`, trạng thái socket, TLS, network và parser phía client |
+| No `READ` before the decoder | Connection state, client, firewall, TLS handshake, send timing |
+| `READ` before decoder, no frame after decoder | Length field, endianness, max frame length, insufficient data, decoder error |
+| Frame emitted after decoder, no business processing | Pipeline ordering, handler exceptions, routing, `autoRead`, or channel state |
+| Business created response, no `WRITE` at expected point | Outbound call path `ctx.write`, context position, promise |
+| `WRITE`/`FLUSH` present yet client still times out | Check `ChannelPromise`, socket state, TLS, network, and client parser |
 
-**Bước 4 — Kiểm tra bằng chứng độc lập.** Đối chiếu request ID/trace ID, thời gian xử lý, số frame lỗi, kết quả future của lệnh ghi và metrics lưu lượng. Không suy đoán “đã gửi thành công” chỉ từ `WRITE`.
+**Step 4 — Cross-check independent evidence.** Correlate request ID/trace ID, processing duration, malformed frame counts, write future results, and traffic metrics. Never assume "sent successfully" from `WRITE` alone.
 
-**Bước 5 — Thu hẹp và tắt debug.** Sau khi xác định nguyên nhân, bỏ handler hoặc tắt feature flag và xác minh lượng log trở lại bình thường.
+**Step 5 — Narrow down and disable debugging.** Once the root cause is identified, remove the handler or turn off the feature flag and verify that log volume returns to normal.
 
-## 9. Nguyên tắc triển khai an toàn
+## 9. Safe Deployment Principles
 
-Trước khi bật log trên một dịch vụ Netty phục vụ dữ liệu thật, cần trả lời:
+Before enabling logging on a Netty service handling live traffic, answer:
 
-- **Mục tiêu:** đang kiểm chứng sự kiện nào và cần log trong bao lâu?
-- **Vị trí:** handler nằm trước hay sau `SslHandler`, frame decoder, HTTP codec và decoder nghiệp vụ?
-- **Kiểu message:** sẽ thấy `ByteBuf`, `ByteBufHolder` hay object có `toString()` chứa dữ liệu?
-- **Nội dung:** đã chọn `SIMPLE` hoặc allowlist metadata đủ dùng chưa? Có thực sự cần payload không?
-- **Phạm vi:** có giới hạn môi trường, instance, channel, mức log và số lượng sự kiện không?
-- **Hiệu năng:** có theo dõi độ trễ EventLoop, GC, hàng đợi logger, số dòng log/giây không?
-- **Vòng đời:** ai được bật/tắt, ai được xem log, log lưu bao lâu và xử lý thế nào nếu lỡ ghi dữ liệu nhạy cảm?
+- **Goal:** which specific event is being verified, and for how long is logging needed?
+- **Position:** is the handler before or after `SslHandler`, frame decoders, HTTP codecs, and business decoders?
+- **Message types:** will it encounter `ByteBuf`, `ByteBufHolder`, or objects whose `toString()` exposes data?
+- **Content:** have you chosen `SIMPLE` or a sufficient metadata allowlist? Is payload logging truly needed?
+- **Scope:** are environment, instance, channel, log level, and event volume bounded?
+- **Performance:** are EventLoop lag, GC, logger queue depth, and log lines/sec monitored?
+- **Lifecycle:** who can enable/disable it, who can view the logs, how long are they retained, and what is the incident response if sensitive data is accidentally logged?
 
-Đừng dựa vào mask bằng regex trên bản dump hex: secret có thể xuất hiện ở nhiều encoding, bị chia thành nhiều `ByteBuf` hoặc được nén. Cách giảm rủi ro hiệu quả nhất là chọn **metadata được phép**, bỏ payload ngay từ nguồn log.
+Do not rely on regex masking over hex dumps: secrets can appear in multiple encodings, span multiple `ByteBuf` instances, or be compressed. The most effective risk reduction is selecting **permitted metadata** and omitting payloads at the log source.
 
-## 10. Thực hành tự kiểm tra
+## 10. Hands-On Self-Check Exercises
 
-### Bài tập 1 — Thấy bytes, chưa thấy frame
+### Exercise 1 — Seeing Bytes, Not Yet a Frame
 
-Viết một client gửi frame gồm length prefix 4 bytes và payload 12 bytes, nhưng chia thành hai lần ghi. Gắn `LoggingHandler(SIMPLE)` trước `LengthFieldBasedFrameDecoder` và thêm điểm quan sát sau decoder. Ghi lại số lần `READ` ở từng vị trí; thay đổi cách chia bytes và giải thích vì sao số lần có thể khác nhau. Không dùng dữ liệu thật.
+Write a client that sends a frame with a 4-byte length prefix and a 12-byte payload split across two writes. Attach `LoggingHandler(SIMPLE)` before `LengthFieldBasedFrameDecoder` and add an observation point after the decoder. Record the `READ` count at each position; vary how the bytes are split and explain why the counts can differ. Do not use real data.
 
-### Bài tập 2 — Kiểm tra hai chế độ
+### Exercise 2 — Comparing the Two Modes
 
-Với payload giả lập như `TEST_FRAME_123` trong môi trường local, so sánh kết quả `SIMPLE` và `HEX_DUMP`. Kiểm tra rằng hex dump có thể tái hiện bytes, trong khi SIMPLE không đưa nội dung `ByteBuf` vào log. Sau đó chuyển qua object tùy biến có `toString()` trả về chuỗi thử nghiệm; giải thích tại sao `SIMPLE` chưa đủ cho mọi loại message.
+Using synthetic payload data such as `TEST_FRAME_123` locally, compare `SIMPLE` and `HEX_DUMP` output. Verify that hex dump can reconstruct the bytes, while `SIMPLE` omits `ByteBuf` contents from the log. Then pass a custom object whose `toString()` returns a test string; explain why `SIMPLE` is not enough for all message types.
 
-### Bài tập 3 — Kiểm tra truyền tiếp và ownership
+### Exercise 3 — Verifying Forwarding and Ownership
 
-Thêm `SizeOnlyTrafficHandler` vào pipeline kiểm thử. Xác nhận handler phía sau vẫn nhận đúng message inbound và lệnh outbound vẫn có `ChannelPromise` hoàn tất theo kết quả thực tế; `readerIndex` của `ByteBuf` và reference count không bị thay đổi chỉ vì log kích thước. Tắt `DEBUG` và xác nhận không còn dòng traffic debug.
+Add `SizeOnlyTrafficHandler` to a test pipeline. Verify that downstream handlers still receive inbound messages intact and outbound writes still complete their `ChannelPromise` according to actual results; neither `ByteBuf.readerIndex` nor reference count changes merely from logging size. Disable `DEBUG` and verify that traffic debug lines stop.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- `LoggingHandler` giúp chẩn đoán event I/O **tại một điểm trong pipeline**, không xác nhận giao dịch mạng hay giao dịch nghiệp vụ thành công.
-- Mặc định Netty bật hex dump cho `ByteBuf`. Hãy chỉ rõ `ByteBufFormat.SIMPLE` khi cần hạn chế ghi bytes.
-- `SIMPLE` vẫn có thể lộ thông tin qua `toString()` của object khác và nội dung lỗi; không xem nó là bộ lọc bí mật.
-- Thứ tự với `SslHandler` và decoder quyết định ghi ciphertext, plaintext, frame hay object.
-- Mặc định ưu tiên metrics, tracing và log metadata có chọn lọc; chỉ dùng payload giả lập để debug sâu, trong phạm vi kiểm soát.
+- `LoggingHandler` helps diagnose I/O events **at a specific point in the pipeline**; it does not confirm network delivery or business transaction success.
+- Netty enables hex dump for `ByteBuf` by default. Explicitly pass `ByteBufFormat.SIMPLE` when restricting byte output.
+- `SIMPLE` can still expose information via `toString()` on other objects and exception messages; do not treat it as a secret filter.
+- Ordering relative to `SslHandler` and decoders determines whether you log ciphertext, plaintext, frames, or objects.
+- Default to metrics, tracing, and selective metadata logging; use synthetic payloads for deep debugging only within controlled bounds.
 
-## Tài liệu tham khảo
+## References
 
 - Netty 4.1 Javadoc — `LoggingHandler`: https://netty.io/4.1/api/io/netty/handler/logging/LoggingHandler.html
 - Netty 4.1 Javadoc — `ByteBufFormat`: https://netty.io/4.1/api/io/netty/handler/logging/ByteBufFormat.html

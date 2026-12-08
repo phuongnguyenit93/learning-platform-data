@@ -1,124 +1,124 @@
-# Chi phí truy cập, tìm kiếm, chèn, xóa và duyệt
+# Costs of Access, Search, Insertion, Deletion, and Traversal
 
-## 1. Mục tiêu: đo đúng thao tác trước khi chọn cấu trúc
+## 1. Goal: measure the right operation before choosing a structure
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng về **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**. Mục tiêu không dừng ở việc biết cách lưu dữ liệu: cần hiểu **bất biến**, **thao tác** và **độ phức tạp thời gian, bộ nhớ** để lựa chọn cấu trúc phù hợp với từng bài toán.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build a foundation in **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**. The goal goes beyond storing data: you must understand **invariants**, **operations**, and **time and memory complexity** to choose the right structure for each problem.
 
-Ở chương **Đặc tả và chi phí**, năm thao tác phổ biến nhất là:
+In the **Specifications and Costs** chapter, the five most common operations are:
 
-1. **Truy cập (access):** lấy phần tử tại một vị trí hoặc theo một khóa đã biết.
-2. **Tìm kiếm (search):** xác định phần tử thỏa điều kiện khi chưa biết nó ở đâu.
-3. **Chèn (insert):** đưa một phần tử mới hoặc cặp khóa–giá trị vào cấu trúc.
-4. **Xóa (delete):** loại bỏ phần tử và giữ cấu trúc còn lại hợp lệ.
-5. **Duyệt (traverse):** lần lượt thăm phần tử để đọc hoặc xử lý dữ liệu.
+1. **Access:** retrieving an element at a known position or by a known key.
+2. **Search:** locating an element matching a condition when its position is unknown.
+3. **Insertion:** placing a new element or key–value pair into the structure.
+4. **Deletion:** removing an element while keeping the remaining structure valid.
+5. **Traversal:** visiting elements sequentially to read or process data.
 
-Giả sử hệ thống quản lý một triệu sản phẩm. Nếu cần lấy **phần tử thứ i**, mảng truy cập trực tiếp; danh sách liên kết phải đi theo các nút. Nếu cần tìm bằng **product_id**, bảng băm thường phù hợp. Nếu cần liệt kê **mã sản phẩm theo thứ tự tăng dần**, cây tìm kiếm cân bằng có lợi. Nếu liên tục lấy **công việc có ưu tiên cao nhất**, nên cân nhắc heap. Không có một cấu trúc tốt nhất cho mọi thao tác.
+Suppose a system manages one million products. If it needs the **i-th element**, an array accesses it directly; a linked list must walk through nodes. If it searches by **product_id**, a hash table is usually appropriate. If it lists **product IDs in ascending order**, a balanced search tree is advantageous. If it repeatedly extracts the **highest-priority task**, consider a heap. No single structure is best for every operation.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Nêu tiền điều kiện, hậu điều kiện và bất biến của từng thao tác.
-- Phân biệt chi phí **xấu nhất**, **kỳ vọng/trung bình**, **khấu hao** và **bộ nhớ phụ**.
-- Giải thích vì sao truy cập, tìm kiếm, chèn, xóa, duyệt có thể khác nhau trên cùng cấu trúc.
-- So sánh các cấu trúc nền dựa trên tải truy vấn, mức dữ liệu, thứ tự yêu cầu và chi phí duy trì.
+- State preconditions, postconditions, and invariants for each operation.
+- Distinguish **worst-case**, **expected/average**, **amortized** costs, and **auxiliary space**.
+- Explain why access, search, insertion, deletion, and traversal differ on the same structure.
+- Compare foundational structures based on query workload, data scale, ordering needs, and maintenance costs.
 
-## 2. Điều kiện để một kết luận Big-O có ý nghĩa
+## 2. Conditions for a meaningful Big-O statement
 
-### 2.1. Ký hiệu và mô hình chi phí
+### 2.1. Notation and cost model
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| \(n\) | Số phần tử hiện có của mảng, danh sách, bảng băm, cây hoặc heap |
-| \(i\) | Chỉ số trong dãy, đánh số từ 0 |
-| \(h\) | Chiều cao cây hoặc độ dài đường từ gốc tới nút cần xử lý |
-| \(V, E\) | Số đỉnh và số cạnh của đồ thị |
-| \(\deg(u)\) | Số đỉnh/cạnh kề với đỉnh u trong biểu diễn đang xét |
-| \(m\) | Dung lượng bảng băm (số ô lưu trữ), có thể lớn hơn n |
-| \(L\) | Độ dài khóa, ví dụ số ký tự cần băm hoặc so sánh |
+| \(n\) | Current number of elements in an array, list, hash table, tree, or heap |
+| \(i\) | Sequence index, 0-based |
+| \(h\) | Tree height or path length from root to the target node |
+| \(V, E\) | Number of vertices and edges in a graph |
+| \(\deg(u)\) | Number of vertices/edges adjacent to vertex u in the chosen representation |
+| \(m\) | Hash table capacity (number of slots), which may exceed n |
+| \(L\) | Key length, e.g., number of characters to hash or compare |
 
-**Thời gian** đo mức tăng của số bước khi dữ liệu lớn lên; **bộ nhớ lưu trữ** đo phần không gian để giữ cấu trúc; **bộ nhớ phụ** đo các vùng tạm cần cho một thao tác. Ví dụ, duyệt mảng bằng vòng lặp chỉ cần O(1) biến phụ, nhưng tạo bản sao của n phần tử cần O(n) bộ nhớ đầu ra. Với khóa chuỗi dài L, việc tính hash hoặc so sánh khóa cũng có thể phụ thuộc L; phát biểu tra cứu O(1) thường giả định chi phí thao tác trên khóa là hằng số.
+**Time** measures how step count grows with data size; **storage memory** measures space holding the structure itself; **auxiliary space** measures temporary regions needed by an operation. For instance, scanning an array with a loop needs only O(1) auxiliary variables, whereas copying n elements needs O(n) output memory. With long string keys of length L, computing hashes or comparing keys can also depend on L; claiming O(1) lookup usually assumes constant-cost key operations.
 
-### 2.2. Ba loại chi phí cần phân biệt
+### 2.2. Three kinds of cost to distinguish
 
-| Loại | Định nghĩa | Ví dụ |
+| Kind | Definition | Example |
 | --- | --- | --- |
-| **Worst case** (xấu nhất) | Số bước lớn nhất đối với một đầu vào kích thước n | Không tìm thấy giá trị trong mảng chưa sắp xếp: O(n) |
-| **Average/expected** (trung bình/kỳ vọng) | Chi phí theo phân bố dữ liệu hoặc ngẫu nhiên giả định | Hash map có hàm băm tốt: O(1) kỳ vọng theo khóa |
-| **Amortized** (khấu hao) | Chi phí bình quân trên chuỗi thao tác dù một số lần riêng lẻ đắt | Thêm cuối mảng động: O(1) khấu hao dù có lần O(n) khi mở rộng |
+| **Worst case** | Maximum steps for any input of size n | Value not found in an unsorted array: O(n) |
+| **Average/expected** | Cost under a data distribution or assumed randomization | Hash map with a sound hash function: O(1) expected by key |
+| **Amortized** | Average cost across an operation sequence even if occasional calls are expensive | Dynamic array append at end: O(1) amortized despite O(n) resizes |
 
-**Khấu hao** không giống **kỳ vọng**: phân tích khấu hao phân bổ chi phí qua một chuỗi thao tác, còn kỳ vọng cần mô hình xác suất. Vì thế, không nên phát biểu “mọi lần thêm vào mảng động đều O(1)” hoặc “bảng băm luôn tìm O(1)”.
+**Amortized** differs from **expected**: amortized analysis spreads costs across a sequence of operations, whereas expected cost requires a probabilistic model. Thus, avoid saying "every append to a dynamic array is O(1)" or "hash table lookup is always O(1)."
 
-### 2.3. Đặc tả thao tác: tiền điều kiện, hậu điều kiện, bất biến
+### 2.3. Operation specification: preconditions, postconditions, invariants
 
-Trước khi phân tích, hãy trả lời ba câu hỏi:
+Before analyzing, answer three questions:
 
-1. **Tiền điều kiện:** cấu trúc rỗng hay không, chỉ số có hợp lệ không, khóa có tồn tại không, đã có tham chiếu tới vị trí cần sửa chưa?
-2. **Hậu điều kiện:** trả về giá trị gì, kích thước thay đổi bao nhiêu, thứ tự phần tử còn được giữ không?
-3. **Bất biến:** quan hệ liên kết, thứ tự khóa, tính chất heap, thứ tự FIFO/LIFO và số lượng phần tử còn đúng không?
+1. **Preconditions:** is the structure non-empty, is the index valid, does the key exist, do we already hold a reference to the target location?
+2. **Postconditions:** what value is returned, how does size change, is element order preserved?
+3. **Invariants:** do link relationships, key ordering, heap property, FIFO/LIFO order, and element count remain valid?
 
-Ví dụ, đặc tả xóa phần tử tại chỉ số i của mảng là: với \(0 \le i < n\), xóa giá trị cũ tại i, giảm kích thước một, giữ nguyên thứ tự những phần tử còn lại. Hậu điều kiện này thường yêu cầu dịch các phần tử phía sau i; nếu cho phép đổi thứ tự, có thể dùng cách xóa khác nhanh hơn.
+For example, the specification for deleting at array index i is: given \(0 \le i < n\), remove the old value at i, decrement size by one, and preserve the relative order of remaining elements. This postcondition typically requires shifting elements after i; if reordering is permitted, a faster deletion technique applies.
 
-## 3. Định nghĩa thao tác phải chính xác
+## 3. Operation definitions must be exact
 
-| Thao tác | Cần làm rõ | Hai trường hợp có chi phí khác nhau |
+| Operation | Needs clarification | Two cases with different costs |
 | --- | --- | --- |
-| **Truy cập** | Theo chỉ số, theo khóa hay chỉ xem phần tử đầu/cuối? | Mảng truy cập phần tử i với danh sách liên kết truy cập phần tử i |
-| **Tìm kiếm** | Theo giá trị bất kỳ, khóa duy nhất hay điều kiện có thứ tự? | Tìm theo khóa trong hash map với tìm theo giá trị trong hash map |
-| **Chèn** | Vào đầu/cuối, vị trí i, sau nút đã biết hay giữ thứ tự? | Mảng động thêm cuối với chèn đầu |
-| **Xóa** | Xóa đầu/cuối, theo chỉ số, khóa hay giá trị? | Linked list xóa nút đã có con trỏ với tìm rồi xóa |
-| **Duyệt** | Duyệt hết hay một phần, theo thứ tự nào, có tạo bản sao không? | Duyệt BST theo khóa tăng dần với duyệt bảng băm |
+| **Access** | By index, by key, or only peeking front/back? | Array access at index i vs. linked list access at index i |
+| **Search** | By arbitrary value, unique key, or ordered condition? | Search by key in hash map vs. search by value in hash map |
+| **Insert** | At front/back, index i, after a known node, or preserving order? | Dynamic array append at end vs. insert at front |
+| **Delete** | Delete front/back, by index, key, or value? | Linked list delete given node pointer vs. search then delete |
+| **Traverse** | Full or partial, in what order, creating a copy or not? | Inorder BST traversal by ascending key vs. hash table traversal |
 
-**Lưu ý:** Stack/queue có thể dùng mảng để hiện thực, nhưng giao diện trừu tượng của chúng không cam kết lấy phần tử thứ i. Khi phân tích cấu trúc dữ liệu, không nên đánh đồng khả năng của **cách lưu trữ bên dưới** với thao tác được **ADT** công bố.
+**Note:** Stacks and queues may be implemented with arrays, yet their abstract interfaces do not commit to accessing the i-th element. When analyzing data structures, do not conflate capabilities of the **underlying storage** with operations exposed by the **ADT**.
 
-## 4. Mảng động: truy cập O(1), chèn/xóa giữa thường O(n)
+## 4. Dynamic array: O(1) access, typically O(n) middle insert/delete
 
-Trong mảng, địa chỉ của phần tử được tính từ chỉ số nên lấy phần tử thứ i là O(1) nếu i hợp lệ. Nếu dữ liệu chưa sắp xếp, tìm giá trị x bất kỳ có thể phải quét toàn bộ n phần tử: O(n) trường hợp xấu nhất.
+In an array, an element's address is computed from its index, so reading the i-th element is O(1) when i is valid. When data is unsorted, finding an arbitrary value x may scan all n elements: O(n) worst case.
 
-### 4.1. Đếm phần tử phải dời
+### 4.1. Counting elements shifted
 
-Khi chèn tại chỉ số i để **giữ thứ tự**, phải dịch \(n-i\) phần tử sang phải. Khi xóa tại i, phải dịch \(n-i-1\) phần tử sang trái. Nếu i gần đầu, số phần tử dịch tỷ lệ với n.
+When inserting at index i while **preserving order**, \(n-i\) elements must shift right. When deleting at i, \(n-i-1\) elements must shift left. If i is near the front, the number of shifted elements is proportional to n.
 
 ~~~text
-Chèn X tại i = 2:
-Trước: [A, B, C, D, E]
-               C  D  E   <- phần tử phải dời sang phải
-Sau:   [A, B, X, C, D, E]
+Insert X at i = 2:
+Before: [A, B, C, D, E]
+               C  D  E   <- elements shifted right
+After:  [A, B, X, C, D, E]
 
-Xóa tại i = 1:
-Trước: [A, B, C, D, E]
-            C  D  E      <- phần tử phải dời sang trái
-Sau:   [A, C, D, E]
+Delete at i = 1:
+Before: [A, B, C, D, E]
+            C  D  E      <- elements shifted left
+After:  [A, C, D, E]
 ~~~
 
-| Thao tác trên mảng động | Chi phí thời gian | Điều kiện |
+| Operation on dynamic array | Time cost | Condition |
 | --- | --- | --- |
-| Lấy phần tử thứ i | O(1) | Chỉ số hợp lệ |
-| Tìm theo giá trị, dãy chưa sắp xếp | O(n) xấu nhất | Có thể phải kiểm tra tất cả phần tử |
-| Thêm cuối | O(1) khấu hao | Có lần mở rộng và sao chép O(n) |
-| Chèn đầu/giữa | O(n) xấu nhất | Cần dịch phần tử để giữ thứ tự |
-| Xóa cuối | O(1) thường gặp | Không tính các công việc thu hồi đặc biệt |
-| Xóa đầu/giữa | O(n) xấu nhất | Cần dịch phần tử để giữ thứ tự |
-| Duyệt toàn bộ | O(n) | Đọc n phần tử |
-| Bộ nhớ lưu trữ | O(n) | Có thể dự phòng sức chứa |
+| Read element at index i | O(1) | Valid index |
+| Search by value, unsorted sequence | O(n) worst case | May check every element |
+| Append at end | O(1) amortized | Occasional O(n) expansion and copy |
+| Insert at front/middle | O(n) worst case | Must shift elements to preserve order |
+| Delete at end | O(1) typically | Excluding special reclamation work |
+| Delete at front/middle | O(n) worst case | Must shift elements to preserve order |
+| Full traversal | O(n) | Reads n elements |
+| Storage memory | O(n) | May reserve spare capacity |
 
-Nếu mảng **đã sắp xếp**, tìm kiếm nhị phân có thể O(log n), nhưng chèn/xóa giữ thứ tự vẫn thường O(n) do dịch phần tử. Nếu **không cần bảo toàn thứ tự**, có thể xóa phần tử đã biết chỉ số i bằng cách gán phần tử cuối vào vị trí i rồi giảm kích thước, chi phí O(1). Đây là **đặc tả khác** vì thứ tự đã thay đổi.
+If the array is **sorted**, binary search can run in O(log n), yet order-preserving insert/delete still usually takes O(n) due to shifting. If **order does not need to be preserved**, deleting at a known index i can overwrite slot i with the last element and decrement size in O(1). That is a **different specification** because order changes.
 
 ~~~python
 values = ["A", "B", "C", "D", "E"]
-values.insert(2, "X")  # O(n): dịch C, D, E
+values.insert(2, "X")  # O(n): shifts C, D, E
 print(values)          # ['A', 'B', 'X', 'C', 'D', 'E']
 
-values.pop(1)          # O(n): dịch phần tử sau vị trí 1
+values.pop(1)          # O(n): shifts elements after index 1
 print(values)          # ['A', 'X', 'C', 'D', 'E']
 
-values.append("F")     # O(1) khấu hao
-last = values.pop()    # Thường O(1)
+values.append("F")     # O(1) amortized
+last = values.pop()    # Typically O(1)
 ~~~
 
-Trong CPython, kiểu **list** là mảng động chứa tham chiếu. Việc chèn/xóa chỉnh sửa trực tiếp có thể chỉ cần O(1) bộ nhớ phụ nếu đủ dung lượng, còn tạo bản sao mảng cần O(n) bộ nhớ phụ. Mảng thường có **tính cục bộ bộ nhớ** tốt khi duyệt tuần tự; hằng số thực tế có thể tốt hơn linked list dù cả hai có độ phức tạp duyệt O(n).
+In CPython, **list** is a dynamic array of object references. In-place insert/delete can use O(1) auxiliary space if capacity suffices, whereas copying the array takes O(n) auxiliary space. Arrays generally enjoy strong **memory locality** during sequential scans; practical constant factors can beat linked lists even though both traverse in O(n).
 
-## 5. Danh sách liên kết: nhanh khi đã biết nút cần xử lý
+## 5. Linked list: fast when the target node is already known
 
-**Singly linked list** lưu mỗi nút gồm giá trị và tham chiếu tới nút tiếp theo; **doubly linked list** có thêm tham chiếu tới nút trước. Chỉ có **head** thì không nhảy thẳng tới nút thứ i: cần lần theo liên kết, nên truy cập theo chỉ số hoặc tìm giá trị là O(n) trường hợp xấu nhất.
+A **singly linked list** stores each node with a value and a reference to the next node; a **doubly linked list** adds a reference to the previous node. Given only **head**, you cannot jump straight to the i-th node: you must follow links, so indexed access or value search is O(n) worst case.
 
 ~~~text
 head
@@ -127,154 +127,154 @@ head
 [A | next] ---> [B | next] ---> [C | null]
 ~~~
 
-Nếu **đã có con trỏ tới B**, chèn X sau B chỉ cần đổi vài liên kết: đặt X.next trỏ tới nút sau B rồi đặt B.next trỏ tới X. Đó là O(1). Nhưng nếu yêu cầu “tìm nút có giá trị B rồi chèn”, riêng bước tìm có thể tốn O(n). Khi **xóa nút B của danh sách đơn**, cần biết nút đứng trước B; nếu chỉ có tham chiếu tới B thì không tự động xóa được nút B theo cách tổng quát trong O(1). Với danh sách đôi, có thể nối nút trước và nút sau khi đã biết chính nút cần xóa.
+If **you already hold a pointer to B**, inserting X after B only updates a few links: set X.next to the node after B, then set B.next to X. That is O(1). Yet if the task is "find the node with value B and insert," the search step alone can take O(n). When **deleting node B in a singly linked list**, you need the node preceding B; holding only a reference to B does not let you delete B in O(1) in general. With a doubly linked list, you can link predecessor and successor in O(1) once the target node is known.
 
-| Thao tác trên linked list | Chi phí | Giả định |
+| Operation on linked list | Cost | Assumption |
 | --- | --- | --- |
-| Truy cập phần tử thứ i | O(n) xấu nhất | Không có chỉ mục phụ |
-| Tìm theo giá trị | O(n) xấu nhất | Duyệt từ head |
-| Chèn đầu | O(1) | Có head |
-| Chèn sau nút đã biết | O(1) | Đã có tham chiếu trực tiếp tới nút |
-| Thêm cuối | O(1) với tail; O(n) nếu phải tìm cuối | Duy trì tail chính xác |
-| Xóa đầu | O(1) | Cập nhật head và tail khi danh sách rỗng |
-| Xóa nút trong danh sách đôi | O(1) | Biết nút, sửa đủ prev/next, head/tail |
-| Xóa theo giá trị/chỉ số | O(n) xấu nhất | Phải tìm vị trí |
-| Duyệt toàn bộ | O(n) | Theo chuỗi các nút |
-| Bộ nhớ lưu trữ | O(n) | Mỗi nút có thêm tham chiếu |
+| Access i-th element | O(n) worst case | No secondary index |
+| Search by value | O(n) worst case | Traverse from head |
+| Insert at head | O(1) | Have head |
+| Insert after known node | O(1) | Already hold direct node reference |
+| Append at tail | O(1) with tail; O(n) if tail must be found | Maintain tail accurately |
+| Delete at head | O(1) | Update head and tail when list becomes empty |
+| Delete node in doubly linked list | O(1) | Node known; update prev/next, head/tail properly |
+| Delete by value/index | O(n) worst case | Must locate position |
+| Full traversal | O(n) | Walk node chain |
+| Storage memory | O(n) | Each node carries extra references |
 
-**Bất biến:** head là nút đầu hoặc rỗng; tail là nút cuối nếu được lưu; tail.next trống; nếu có liên kết đôi thì prev/next nhất quán; kích thước bằng số nút thực.
+**Invariants:** head is the first node or null; tail is the last node if tracked; tail.next is null; if doubly linked, prev/next pointers are consistent; size matches actual node count.
 
-**Ví dụ:** Bộ nhớ đệm LRU thường phối hợp hash map và doubly linked list. Hash map tìm nút theo khóa **O(1) kỳ vọng**, danh sách đôi di chuyển nút đã biết lên đầu trong **O(1)**. Nếu chỉ có linked list, tìm nút theo khóa vẫn O(n). Chi phí cần tính là **cả hành trình thao tác**, không riêng lệnh đổi con trỏ.
+**Example:** An LRU cache typically pairs a hash map with a doubly linked list. The hash map finds a node by key in **O(1) expected**, and the doubly linked list moves that known node to the front in **O(1)**. With a linked list alone, looking up a node by key would still be O(n). You must count **the entire operation path**, not just the pointer update.
 
-## 6. Stack và queue: ràng buộc thứ tự LIFO/FIFO
+## 6. Stack and queue: LIFO/FIFO ordering constraints
 
-**Stack** duy trì **LIFO**: phần tử vào sau ra trước, với các thao tác push, pop, peek. **Queue** duy trì **FIFO**: phần tử vào trước ra trước, với enqueue, dequeue, front.
+A **Stack** enforces **LIFO**: last in, first out, via push, pop, peek. A **Queue** enforces **FIFO**: first in, first out, via enqueue, dequeue, front.
 
-| Cấu trúc | Các thao tác chính | Chi phí với cách cài thích hợp |
+| Structure | Core operations | Cost with suitable implementation |
 | --- | --- | --- |
-| Stack dùng mảng động | Push, pop, peek ở cuối | O(1) khấu hao cho push; O(1) cho pop/peek thường gặp |
-| Stack dùng linked list | Push, pop, peek ở head | O(1) |
-| Queue dùng deque hoặc mảng vòng | Enqueue cuối, dequeue/front đầu | O(1), hoặc O(1) khấu hao nếu có mở rộng |
-| Queue dùng singly linked list có head/tail | Thêm ở tail, lấy ở head | O(1) |
+| Stack using dynamic array | Push, pop, peek at end | O(1) amortized for push; O(1) for pop/peek typically |
+| Stack using linked list | Push, pop, peek at head | O(1) |
+| Queue using deque or circular array | Enqueue at back, dequeue/front at front | O(1), or O(1) amortized if resizing occurs |
+| Queue using singly linked list with head/tail | Insert at tail, remove at head | O(1) |
 
-Điểm dễ nhầm: một queue cài bằng mảng động với cách xóa đầu tương tự **list.pop(0)** có thể tốn O(n) mỗi lần dequeue vì phải dịch các phần tử còn lại. Với n lượt xóa như vậy, tổng có thể O(n²). Dùng **collections.deque** trong Python giải quyết thao tác lấy đầu mà không dịch toàn dãy.
+Common pitfall: a queue built on a dynamic array using front deletion like **list.pop(0)** can take O(n) per dequeue because remaining elements shift. Across n removals, total work can reach O(n²). Using **collections.deque** in Python handles front removal without shifting the whole sequence.
 
 ~~~python
 from collections import deque
 
 undo = []
-undo.append("tạo")            # Push
-undo.append("sửa")            # Push
-assert undo.pop() == "sửa"    # LIFO
+undo.append("create")         # Push
+undo.append("edit")           # Push
+assert undo.pop() == "edit"   # LIFO
 
 jobs = deque(["A", "B"])
 jobs.append("C")              # Enqueue
 assert jobs.popleft() == "A"  # FIFO
 ~~~
 
-Tìm phần tử bất kỳ trong stack/queue **không phải thao tác cốt lõi của ADT**. Nếu cho phép quét cấu trúc bên dưới, tìm giá trị thường O(n). Muốn tìm theo mã công việc thường xuyên, cần thêm cấu trúc chỉ mục và chi phí duy trì chỉ mục tương ứng.
+Searching for an arbitrary element inside a stack or queue is **not a core ADT operation**. Scanning the underlying storage typically costs O(n). If lookups by job ID are frequent, add an auxiliary index and account for its maintenance cost.
 
-## 7. Bảng băm: truy cập theo khóa O(1) kỳ vọng
+## 7. Hash table: O(1) expected key access
 
-**Hash map** lưu cặp khóa–giá trị; **hash set** lưu các khóa không trùng. Hàm băm chuyển khóa thành vị trí ứng viên. Khi nhiều khóa rơi vào cùng vùng lưu trữ, cài đặt dùng cách xử lý **va chạm** như chaining hoặc open addressing. Khi quản lý **hệ số tải \(\alpha=n/m\)** hợp lý, việc tìm/chèn/xóa theo khóa thường có **O(1) kỳ vọng**.
+A **hash map** stores key–value pairs; a **hash set** stores unique keys. A hash function maps a key to a candidate slot. When multiple keys land in the same region, the implementation resolves **collisions** via chaining or open addressing. With a well-managed **load factor \(\alpha=n/m\)**, key search/insert/delete is typically **O(1) expected**.
 
-Điều kiện cần chú ý:
+Conditions to keep in mind:
 
-- Va chạm nhiều có thể khiến một lần tra cứu thành **O(n) xấu nhất** trên bảng băm tổng quát.
-- Mở rộng và **rehash** có thể mất O(n) cho **một lần chèn**, dù chuỗi chèn có thể đạt chi phí khấu hao tốt.
-- Tìm **theo giá trị**, thay vì theo khóa, thường cần duyệt O(n).
-- Duyệt n mục phải mất ít nhất O(n); ở cài đặt quét toàn bộ **m ô**, chi phí có thể là O(m).
-- Duyệt bảng băm **không mặc nhiên cho thứ tự khóa tăng dần**; nếu phải sắp xếp n khóa, có thể cần thêm O(n log n).
-- Khóa chuỗi dài hoặc phép so sánh khóa phức tạp làm tăng chi phí tính hash/so sánh.
+- Heavy collisions can turn an individual lookup into **O(n) worst case** in a general hash table.
+- Expanding and **rehashing** can take O(n) for **a single insertion**, even when a sequence of insertions achieves good amortized cost.
+- Searching **by value**, rather than by key, generally requires an O(n) scan.
+- Iterating over n entries takes at least O(n); implementations scanning all **m buckets** can take O(m).
+- Iterating a hash table **does not by default produce keys in sorted order**; sorting n keys can take an extra O(n log n).
+- Long string keys or expensive key comparisons increase hashing/comparison cost.
 
-| Thao tác | Thời gian tham khảo | Ghi chú |
+| Operation | Reference time | Notes |
 | --- | --- | --- |
-| Truy cập/tìm kiếm theo khóa | O(1) kỳ vọng | Worst case có thể O(n) |
-| Chèn hoặc cập nhật theo khóa | O(1) kỳ vọng, với chi phí mở rộng được khấu hao trong cài đặt thông dụng | Một lần rehash O(n) |
-| Xóa theo khóa | O(1) kỳ vọng | Phải xử lý va chạm và ô đã xóa đúng |
-| Tìm theo giá trị | O(n) | Không có chỉ mục ngược |
-| Duyệt toàn bảng | O(n) thường gặp; có thể O(m) | Không tự đảm bảo thứ tự đã sắp xếp |
-| Bộ nhớ lưu trữ | O(n) với hệ số tải kiểm soát | Có ô trống và metadata |
+| Access/search by key | O(1) expected | Worst case can be O(n) |
+| Insert or update by key | O(1) expected, with expansion costs amortized in common implementations | Single rehash is O(n) |
+| Delete by key | O(1) expected | Must handle collisions and tombstones/deleted slots properly |
+| Search by value | O(n) | No reverse index |
+| Full-table traversal | O(n) typically; can be O(m) | Does not automatically guarantee sorted order |
+| Storage memory | O(n) with controlled load factor | Includes empty slots and metadata |
 
 ~~~python
 stock = {"sp-101": 12, "sp-205": 3}
-stock["sp-300"] = 8     # Chèn theo khóa
-stock["sp-101"] = 11    # Cập nhật
-quantity = stock.get("sp-205")  # Tra cứu
-del stock["sp-300"]     # Xóa theo khóa
+stock["sp-300"] = 8     # Insert by key
+stock["sp-101"] = 11    # Update
+quantity = stock.get("sp-205")  # Lookup
+del stock["sp-300"]     # Delete by key
 
 for product_id, amount in stock.items():
     print(product_id, amount)
 ~~~
 
-Một số thư viện giữ **thứ tự chèn** khi duyệt hash map, nhưng **thứ tự chèn không phải thứ tự khóa tăng dần**. Phải kiểm tra hợp đồng của thư viện thay vì suy từ tên cấu trúc.
+Some libraries preserve **insertion order** when iterating a hash map, but **insertion order is not ascending key order**. Always check the library's contract rather than assuming from the structure's name.
 
-## 8. Cây: tìm/chèn/xóa phụ thuộc chiều cao
+## 8. Trees: search/insert/delete depend on height
 
-**Cây tổng quát** mô tả quan hệ cha–con. Không có quy tắc tìm kiếm hoặc chỉ mục phụ, tìm một giá trị tùy ý có thể mất O(n).
+A **general tree** captures parent–child relationships. Without search rules or secondary indices, finding an arbitrary value can take O(n).
 
-**Binary Search Tree (BST)** duy trì quy tắc: mọi khóa ở nhánh trái nhỏ hơn khóa nút gốc; nhánh phải lớn hơn, với quy tắc thống nhất cho khóa trùng. Tìm, chèn, xóa theo khóa đi theo một đường từ gốc, có chi phí **O(h)** khi h là chiều cao cây.
+A **Binary Search Tree (BST)** maintains the rule: every key in the left subtree is smaller than the node's key; every key in the right subtree is larger, with a consistent rule for duplicate keys. Search, insert, and delete by key follow one root-to-node path, costing **O(h)** where h is tree height.
 
-| Thao tác BST | BST được cân bằng | BST bị suy biến |
+| BST operation | Balanced BST | Degenerate BST |
 | --- | --- | --- |
-| Tìm khóa | O(log n) | O(n) |
-| Chèn khóa | O(log n) | O(n) |
-| Xóa khóa | O(log n) | O(n) |
-| Duyệt n nút | O(n) | O(n) |
-| Bộ nhớ lưu trữ | O(n) | O(n) |
+| Search key | O(log n) | O(n) |
+| Insert key | O(log n) | O(n) |
+| Delete key | O(log n) | O(n) |
+| Traverse n nodes | O(n) | O(n) |
+| Storage memory | O(n) | O(n) |
 
-Chèn lần lượt các khóa 10, 20, 30, 40, 50 vào một BST đơn giản có thể tạo chuỗi lệch phải nên h = O(n). **AVL** và **red–black tree** duy trì bất biến cân bằng để giữ h = O(log n), đổi lại có công việc tái cân bằng khi cập nhật.
+Inserting keys 10, 20, 30, 40, 50 sequentially into an unbalanced BST can form a right-skewed chain with h = O(n). **AVL** and **red–black trees** maintain balance invariants to keep h = O(log n), at the cost of rebalancing work during updates.
 
-### 8.1. Chi phí duyệt cây và bộ nhớ phụ
+### 8.1. Tree traversal costs and auxiliary space
 
-- **Preorder:** gốc → trái → phải.
-- **Inorder:** trái → gốc → phải; với BST đúng bất biến sẽ cho khóa theo thứ tự tăng dần.
-- **Postorder:** trái → phải → gốc.
-- **Level-order:** từng tầng từ trên xuống, dùng queue.
+- **Preorder:** root → left → right.
+- **Inorder:** left → root → right; on a valid BST, yields keys in ascending order.
+- **Postorder:** left → right → root.
+- **Level-order:** layer by layer from top to bottom, using a queue.
 
-Duyệt toàn bộ n nút cần **O(n) thời gian**. Duyệt sâu dùng stack hoặc đệ quy với **O(h) bộ nhớ phụ**. Duyệt theo tầng bằng queue dùng **O(w) bộ nhớ phụ**, w là độ rộng lớn nhất của một tầng. Nếu tạo danh sách chứa toàn bộ kết quả, riêng đầu ra chiếm O(n).
+Traversing all n nodes takes **O(n) time**. Depth-first traversals use a stack or recursion with **O(h) auxiliary space**. Level-order traversal with a queue uses **O(w) auxiliary space**, where w is the maximum level width. Materializing a list of all outputs occupies O(n) for the output itself.
 
-Xem khóa nhỏ nhất/lớn nhất trong BST thường cần đi theo nhánh trái/phải O(h). Tìm **phần tử có thứ hạng k** không mặc nhiên O(log n); muốn vậy thường phải duy trì thêm kích thước cây con hoặc metadata thích hợp.
+Finding the minimum or maximum key in a BST typically walks down the left/right spine in O(h). Finding the **k-th ranked element** is not automatically O(log n); doing so usually requires maintaining subtree sizes or suitable metadata.
 
-## 9. Heap: chọn phần tử ưu tiên, không phải tìm mọi phần tử
+## 9. Heap: selecting priority items, not searching arbitrary items
 
-**Binary min-heap** duy trì bất biến khóa cha không lớn hơn khóa con; max-heap đảo chiều. Heap thường biểu diễn bằng mảng, nhưng **không phải mảng được sắp xếp hoàn toàn**.
+A **binary min-heap** maintains the invariant that each parent's key is no larger than its children's keys; a max-heap reverses the inequality. Heaps are usually stored in arrays, yet **are not fully sorted arrays**.
 
-| Thao tác trên binary heap | Thời gian | Lý do |
+| Binary heap operation | Time | Reason |
 | --- | --- | --- |
-| Xem cực trị ở gốc | O(1) | Gốc luôn là phần tử ưu tiên nhất |
-| Chèn phần tử | O(log n) | Điều chỉnh từ nút mới về phía gốc |
-| Lấy và xóa gốc | O(log n) | Khôi phục bất biến qua các mức |
-| Tìm phần tử bất kỳ theo giá trị | O(n) xấu nhất | Không có quy tắc tìm như BST |
-| Xóa phần tử bất kỳ | O(n) tìm + O(log n) sửa | Nếu đã có chỉ số trong indexed heap, sửa O(log n) |
-| Duyệt tất cả | O(n) | Thứ tự lưu trong mảng không phải thứ tự sắp xếp |
-| Bộ nhớ | O(n) | Thường cài bằng mảng |
+| Peek extremum at root | O(1) | Root is always the top-priority element |
+| Insert element | O(log n) | Sifts up from new slot toward root |
+| Extract and remove root | O(log n) | Restores invariant across levels |
+| Search arbitrary element by value | O(n) worst case | Lacks BST search ordering |
+| Delete arbitrary element | O(n) search + O(log n) fix | If index known in indexed heap, fix is O(log n) |
+| Traverse all elements | O(n) | Array storage order is not sorted order |
+| Memory | O(n) | Usually array-backed |
 
-Ví dụ với bộ lập lịch: heap tốt khi cần lấy công việc có ưu tiên cao nhất. Nếu đồng thời cần cập nhật trạng thái theo **job_id** bất kỳ, chỉ dùng heap có thể phải quét O(n). Có thể kết hợp hash map từ ID tới chỉ số heap, nhưng phải cập nhật chỉ số sau mỗi lần hai phần tử đổi chỗ; hoặc dùng mục phiên bản cũ được bỏ qua khi lấy ra.
+Scheduler example: a heap works well for fetching the highest-priority job. If the scheduler must also update status by an arbitrary **job_id**, a plain heap may require an O(n) scan. You can pair a hash map from ID to heap index—updating indices on every swap—or insert updated versions and ignore stale entries upon extraction.
 
-## 10. Đồ thị: phân biệt thao tác trên cạnh với duyệt đỉnh
+## 10. Graphs: distinguishing edge checks from vertex traversals
 
-Một đồ thị có **V đỉnh, E cạnh**. Hai cách biểu diễn phổ biến là:
+A graph has **V vertices and E edges**. Two common representations are:
 
-- **Danh sách kề:** lưu các láng giềng của mỗi đỉnh, bộ nhớ O(V + E), phù hợp đồ thị thưa.
-- **Ma trận kề:** bảng V × V biểu diễn có/không có cạnh, bộ nhớ O(V²), thuận tiện kiểm tra cạnh cụ thể.
+- **Adjacency list:** stores neighbors per vertex, O(V + E) memory, suited for sparse graphs.
+- **Adjacency matrix:** a V × V table indicating edge presence, O(V²) memory, suited for fast specific-edge checks.
 
-Với đồ thị, “truy cập” thường là **kiểm tra cạnh u → v**, còn “duyệt” là thăm các đỉnh và cạnh có thể đến được. Bảng sau giả định đỉnh được đánh chỉ số sẵn, danh sách kề dùng **danh sách thông thường** (không có hash set phụ), và xử lý một cạnh trên đồ thị có hướng:
+For graphs, "access" often means **checking edge u → v**, while "traversal" visits reachable vertices and edges. The table below assumes vertices are pre-indexed, adjacency lists use **plain lists** (no secondary hash set), and considers a directed edge:
 
-| Thao tác | Danh sách kề | Ma trận kề |
+| Operation | Adjacency list | Adjacency matrix |
 | --- | --- | --- |
-| Kiểm tra cạnh u → v | O(deg(u)) xấu nhất | O(1) |
-| Thêm cạnh u → v | O(1) khấu hao nếu thêm cuối và không kiểm tra trùng | O(1) |
-| Xóa cạnh u → v | O(deg(u)) để tìm/xóa | O(1) |
-| Liệt kê láng giềng của u | O(deg(u)) | O(V) để quét hàng u |
-| BFS/DFS toàn đồ thị | O(V + E) | O(V²) |
-| Bộ nhớ biểu diễn | O(V + E) | O(V²) |
+| Check edge u → v | O(deg(u)) worst case | O(1) |
+| Add edge u → v | O(1) amortized if appended without duplicate check | O(1) |
+| Remove edge u → v | O(deg(u)) to locate/remove | O(1) |
+| List neighbors of u | O(deg(u)) | O(V) to scan row u |
+| Full-graph BFS/DFS | O(V + E) | O(V²) |
+| Representation memory | O(V + E) | O(V²) |
 
-Nếu dùng hash set để lưu láng giềng thay vì danh sách, kiểm tra cạnh trên danh sách kề có thể là **O(1) kỳ vọng**, đổi lại cần thêm bộ nhớ. Với đồ thị **vô hướng**, thao tác thêm/xóa một cạnh thường phải cập nhật ở cả hai đỉnh. Thêm/xóa **đỉnh** phức tạp hơn thêm/xóa cạnh vì có thể phải sửa nhiều quan hệ hoặc đánh lại chỉ số; không thể dùng cùng chi phí một cách máy móc.
+If neighbors are stored in hash sets instead of lists, edge checks on adjacency lists can become **O(1) expected**, trading extra memory. In an **undirected** graph, adding or removing an edge typically updates both endpoints. Adding or removing **vertices** is more involved than updating edges because it may affect many relationships or require re-indexing; costs cannot be copied blindly.
 
-### 10.1. Tại sao BFS/DFS là O(V + E) với danh sách kề?
+### 10.1. Why is BFS/DFS O(V + E) with adjacency lists?
 
-BFS dùng **queue**, DFS dùng **stack** hoặc đệ quy. Nếu đánh dấu mỗi đỉnh đã thăm, mỗi đỉnh được xử lý tối đa một lần và toàn bộ danh sách kề được đọc với tổng độ dài tỷ lệ E (hoặc 2E ở đồ thị vô hướng lưu cạnh hai chiều). Do đó duyệt **toàn bộ đồ thị** mất O(V + E). Nếu chỉ bắt đầu từ một đỉnh và duyệt phần đến được, có thể đánh giá chặt hơn bằng số đỉnh/cạnh thực sự được thăm.
+BFS uses a **queue**, while DFS uses a **stack** or recursion. By marking each visited vertex, every vertex is processed at most once and all adjacency lists are scanned with total length proportional to E (or 2E in undirected graphs storing symmetric edges). Hence traversing the **entire graph** takes O(V + E). Starting from one vertex and exploring only reachable components can be bounded more tightly by reachable vertices and edges.
 
 ~~~python
 from collections import deque
@@ -302,101 +302,101 @@ graph = {
 print(bfs(graph, "A"))  # ['A', 'B', 'C', 'D']
 ~~~
 
-Bộ nhớ phụ của BFS gồm tập **visited**, queue và danh sách kết quả có thể lên tới O(V); phần đồ thị đầu vào dạng danh sách kề tốn O(V + E). Với ma trận kề, mỗi đỉnh được thăm phải quét V ô để tìm láng giềng, nên duyệt toàn bộ thường O(V²).
+BFS auxiliary memory—the **visited** set, queue, and result list—can reach O(V); the input adjacency-list graph occupies O(V + E). With an adjacency matrix, each visited vertex scans V slots to find neighbors, so full traversal typically costs O(V²).
 
-## 11. Bảng đối chiếu năm thao tác
+## 11. Comparison table across the five operations
 
-**Cách đọc:** Mỗi ô chỉ đúng khi giữ nguyên **giả định** ở cột cuối; không phải mọi cấu trúc đều có cùng một ý nghĩa “truy cập” hoặc “tìm kiếm”. Ký hiệu **không thuộc ADT** nghĩa là giao diện trừu tượng không cam kết thao tác đó, dù cách cài cụ thể có thể cung cấp thêm.
+**How to read:** Each cell holds only under the **assumptions** in the final column; not every structure gives "access" or "search" the same meaning. **Not part of ADT** means the abstract interface does not commit to that operation, even if a concrete implementation might expose it.
 
-| Cấu trúc | Truy cập | Tìm kiếm | Chèn | Xóa | Duyệt | Giả định |
+| Structure | Access | Search | Insert | Delete | Traverse | Assumptions |
 | --- | --- | --- | --- | --- | --- | --- |
-| Mảng động | O(1) theo chỉ số | O(n) tìm giá trị | O(1) khấu hao cuối; O(n) giữa | O(1) cuối; O(n) giữa | O(n) | Giữ thứ tự khi chèn/xóa giữa |
-| Singly linked list | O(n) theo chỉ số | O(n) | O(1) đầu/sau nút đã biết | O(1) đầu/nút có prev đã biết; O(n) tìm rồi xóa | O(n) | Có tham chiếu cần thiết |
-| Stack | O(1) xem đỉnh | Không thuộc ADT | O(1) khấu hao push bằng mảng động | O(1) pop cuối | O(n) nếu cho phép | Chỉ thao tác LIFO |
-| Queue | O(1) xem đầu | Không thuộc ADT | O(1) enqueue bằng deque | O(1) dequeue bằng deque | O(n) nếu cho phép | Chỉ thao tác FIFO |
-| Hash map | O(1) kỳ vọng theo khóa | O(1) kỳ vọng theo khóa; O(n) theo giá trị | O(1) kỳ vọng/khấu hao | O(1) kỳ vọng | O(n) điển hình | Hàm băm tốt và hệ số tải được quản lý |
-| BST cân bằng | O(log n) theo khóa | O(log n) theo khóa | O(log n) | O(log n) | O(n) | Duy trì cân bằng |
-| Binary heap | O(1) xem cực trị | O(n) tìm bất kỳ | O(log n) | O(log n) xóa gốc; tìm rồi xóa tùy ý O(n) | O(n) | Không sắp xếp hoàn toàn |
-| Đồ thị danh sách kề | O(deg(u)) kiểm tra cạnh | O(V + E) khám phá toàn đồ thị | O(1) khấu hao thêm cạnh không kiểm tra trùng | O(deg(u)) xóa cạnh | O(V + E) | Láng giềng lưu dạng danh sách |
+| Dynamic array | O(1) by index | O(n) by value | O(1) amortized end; O(n) middle | O(1) end; O(n) middle | O(n) | Order preserved on middle insert/delete |
+| Singly linked list | O(n) by index | O(n) | O(1) at head/after known node | O(1) at head/node with known prev; O(n) search then delete | O(n) | Required references already held |
+| Stack | O(1) peek top | Not part of ADT | O(1) amortized push via dynamic array | O(1) pop top | O(n) if allowed | Strictly LIFO operations |
+| Queue | O(1) peek front | Not part of ADT | O(1) enqueue via deque | O(1) dequeue via deque | O(n) if allowed | Strictly FIFO operations |
+| Hash map | O(1) expected by key | O(1) expected by key; O(n) by value | O(1) expected/amortized | O(1) expected | O(n) typically | Sound hash function and managed load factor |
+| Balanced BST | O(log n) by key | O(log n) by key | O(log n) | O(log n) | O(n) | Balance invariant maintained |
+| Binary heap | O(1) peek extremum | O(n) arbitrary search | O(log n) | O(log n) extract root; arbitrary search+delete O(n) | O(n) | Not totally sorted |
+| Adjacency-list graph | O(deg(u)) edge check | O(V + E) full graph exploration | O(1) amortized edge add without duplicate check | O(deg(u)) edge removal | O(V + E) | Neighbors stored as lists |
 
-Với **mảng**, truy cập theo chỉ số và tìm theo giá trị là hai phép khác nhau. Với **BST** và **hash map**, truy cập/tìm theo khóa gần như là cùng một phép. Với **stack**, “chèn” chỉ là push theo vị trí được phép; với **đồ thị**, “chèn” có thể mang nghĩa thêm đỉnh hoặc thêm cạnh. Vì vậy, đừng chọn cấu trúc chỉ bằng cách so sánh các con số trong bảng nếu chưa thống nhất đặc tả.
+In an **array**, indexed access and value search are distinct operations. In a **BST** or **hash map**, key access and key search are nearly identical. In a **stack**, "insert" means pushing only at the permitted top; in a **graph**, "insert" could mean adding a vertex or an edge. Therefore, never select a structure merely by comparing numbers in a table without agreeing on the specification.
 
-## 12. Tính chi phí theo tải công việc thực tế
+## 12. Computing cost under a realistic workload
 
-Nếu một ứng dụng phát sinh nhiều kiểu thao tác, có thể mô hình hóa tổng chi phí:
+If an application generates multiple operation types, total cost can be modeled as:
 
 \[
-T_{\text{tổng}}\approx
+T_{\text{total}}\approx
 q_a T_a + q_s T_s + q_i T_i + q_d T_d + q_t T_t
 \]
 
-Trong đó mỗi \(q\) là **số lần** thao tác truy cập, tìm kiếm, chèn, xóa hoặc duyệt xuất hiện, còn mỗi \(T\) là **chi phí của một lần**. Đây là mô hình so sánh, không phải thời gian tính bằng giây. Cũng phải cộng chi phí xây dựng, duy trì chỉ mục và bộ nhớ nếu ứng dụng dùng nhiều cấu trúc cùng lúc.
+Where each \(q\) is the **count** of access, search, insert, delete, or traversal calls, and each \(T\) is the **cost per call**. This is a comparative model, not wall-clock seconds. Also include index construction, maintenance, and memory if the application maintains multiple structures together.
 
-### Tình huống A — Truy cập theo chỉ số và duyệt thường xuyên
+### Scenario A — Frequent indexed access and scans
 
-Một công cụ phân tích dữ liệu liên tục đọc bản ghi ở chỉ số i, duyệt tuần tự, rất ít chèn ở giữa. **Mảng động** thường hợp lý nhờ truy cập O(1), duyệt O(n) và tính cục bộ bộ nhớ. Linked list có thể làm mỗi lần lấy phần tử thứ i tốn O(n).
+A data analytics tool continually reads records at index i, scans sequentially, and rarely inserts in the middle. A **dynamic array** fits well due to O(1) access, O(n) traversal, and memory locality. A linked list could turn every i-th element read into O(n).
 
-### Tình huống B — Tra cứu theo mã định danh
+### Scenario B — Lookup by identifier
 
-Kho hàng có 100.000 sản phẩm, mỗi ngày cần tra cứu **product_id** rất nhiều lần. **Hash map** có tra cứu kỳ vọng O(1) theo khóa, tốt hơn quét dãy O(n) mỗi lần trong điều kiện giả định phù hợp. Nếu cần truy vấn khoảng theo khóa, cân nhắc **cây tìm kiếm cân bằng** hoặc chỉ mục bổ sung.
+A warehouse holds 100,000 products and looks up **product_id** heavily every day. A **hash map** offers O(1) expected key lookup, outperforming an O(n) linear scan under proper assumptions. If range queries on keys are needed, consider a **balanced search tree** or a secondary index.
 
-### Tình huống C — Luôn lấy công việc khẩn cấp nhất
+### Scenario C — Always extracting the most urgent job
 
-Hàng nghìn công việc được thêm liên tục, hệ thống phải lấy công việc có độ ưu tiên tốt nhất. **Heap** thực hiện xem gốc O(1), chèn/xóa gốc O(log n). Khi cần tìm trạng thái theo **job_id**, có thể kết hợp hash map. Khi công việc phụ thuộc nhau, cần cấu trúc đồ thị và thuật toán phù hợp.
+Thousands of jobs arrive continuously, and the system must pick the highest-priority job. A **heap** peeks the root in O(1) and inserts/extracts in O(log n). When status lookups by **job_id** are also needed, pair it with a hash map. When jobs have dependencies, use a graph structure and appropriate algorithms.
 
-### Tình huống D — Duyệt mạng phụ thuộc
+### Scenario D — Traversing dependency networks
 
-Một hệ thống có nhiều dịch vụ và quan hệ phụ thuộc, cần duyệt tất cả dịch vụ bị ảnh hưởng khi một dịch vụ gặp lỗi. **Đồ thị** biểu diễn quan hệ nhiều-nhiều. Danh sách kề thường tiết kiệm bộ nhớ khi E nhỏ so với V²; BFS/DFS cho phép duyệt vùng liên quan theo số đỉnh/cạnh thực sự được thăm.
+A system has many services and dependency links, needing to trace all affected services when one fails. A **graph** models many-to-many relationships. Adjacency lists save memory when E is small compared to V²; BFS/DFS explores the affected subgraph proportionally to actually visited vertices and edges.
 
-## 13. Thực hành: đếm công việc thay vì chỉ đo đồng hồ
+## 13. Practice: counting work rather than only watching the clock
 
-Đo thời gian trên dữ liệu nhỏ có thể nhiễu bởi runtime, cấp phát và cache. Trước hết hãy **đếm số phần tử phải dời** khi chèn/xóa trong mảng:
+Timing on small datasets can be noisy due to runtime, allocation, and cache effects. Start by **counting shifted elements** on array insert/delete:
 
 ~~~python
 def moved_when_insert(n, i):
-    """Số phần tử phải dời khi chèn tại i."""
+    """Number of elements shifted when inserting at i."""
     assert 0 <= i <= n
     return n - i
 
 def moved_when_delete(n, i):
-    """Số phần tử phải dời khi xóa tại i."""
+    """Number of elements shifted when deleting at i."""
     assert 0 <= i < n
     return n - i - 1
 
 for n in (10, 100, 1000):
     print(
         n,
-        moved_when_insert(n, 0),  # Chèn đầu: n lần dời
-        moved_when_insert(n, n),  # Chèn cuối: 0 lần dời
-        moved_when_delete(n, 0),  # Xóa đầu: n - 1 lần dời
+        moved_when_insert(n, 0),  # Insert at front: n shifts
+        moved_when_insert(n, n),  # Append at end: 0 shifts
+        moved_when_delete(n, 0),  # Delete at front: n - 1 shifts
     )
 ~~~
 
-Khi n tăng gấp 10, công việc dịch chuyển khi chèn/xóa đầu tăng xấp xỉ gấp 10. Đó là cách trực quan nhận ra O(n). Đoạn mã chỉ đếm chi phí **dời phần tử**, chưa tính một lần cấp phát lại của mảng động. Hãy thử sửa yêu cầu thành “xóa không cần giữ thứ tự” và giải thích vì sao số lần dời có thể giảm còn hằng số.
+When n grows 10×, shifting work for front insert/delete grows roughly 10×. That gives an intuitive grasp of O(n). The snippet counts only **element shifts**, excluding occasional dynamic-array reallocations. Try changing the requirement to "delete without preserving order" and explain why shift count drops to a constant.
 
-## 14. Bài tập vận dụng
+## 14. Applied exercises
 
-**Bài 1 — Phân biệt truy cập và tìm kiếm.** Với mảng chưa sắp xếp n phần tử, so sánh: đọc phần tử tại chỉ số 7; tìm phần tử có giá trị 7; chèn vào chỉ số 7; xóa phần tử cuối; duyệt toàn bộ. *Gợi ý đáp án:* O(1), O(n) xấu nhất, O(n) xấu nhất, O(1) thường gặp và O(n).
+**Exercise 1 — Distinguishing access and search.** On an unsorted n-element array, compare: reading at index 7; finding value 7; inserting at index 7; deleting the last element; traversing all elements. *Answer hint:* O(1), O(n) worst case, O(n) worst case, O(1) typically, and O(n).
 
-**Bài 2 — Linked list có/không có tail.** So sánh thêm cuối với tail, thêm cuối khi chỉ có head, xóa đầu và xóa cuối danh sách liên kết đơn. *Gợi ý:* O(1), O(n), O(1), O(n) nếu không có con trỏ tới nút ngay trước tail.
+**Exercise 2 — Linked list with/without tail.** Compare appending at the end with a tail pointer, appending with only head, deleting head, and deleting tail in a singly linked list. *Hint:* O(1), O(n), O(1), O(n) if lacking a pointer to the node right before tail.
 
-**Bài 3 — Queue.** Vì sao việc xử lý n yêu cầu FIFO bằng cách xóa đầu Python list có thể kém nhiều so với dùng deque? *Gợi ý:* Phải dịch hàng loạt phần tử sau mỗi lần xóa đầu list.
+**Exercise 3 — Queue.** Why can processing n FIFO requests by deleting from the front of a Python list perform much worse than using deque? *Hint:* shifting large numbers of elements after each front removal.
 
-**Bài 4 — Hash, BST hay heap?** Chọn cấu trúc chính cho: (a) tìm hồ sơ bằng ID; (b) duyệt các khóa tăng dần và lọc theo khoảng; (c) liên tục lấy tác vụ ưu tiên nhất. *Gợi ý:* hash map, BST cân bằng, heap.
+**Exercise 4 — Hash, BST, or heap?** Choose the primary structure for: (a) looking up records by ID; (b) iterating keys in ascending order and range filtering; (c) repeatedly fetching the highest-priority task. *Hint:* hash map, balanced BST, heap.
 
-**Bài 5 — Đồ thị.** Với V = 5.000 đỉnh và E = 8.000 cạnh, so sánh bộ nhớ danh sách kề với ma trận kề, chi phí tìm láng giềng và duyệt BFS. *Gợi ý:* O(V + E) so với O(V²) bộ nhớ; BFS dùng danh sách kề O(V + E), ma trận kề O(V²) nếu duyệt toàn đồ thị.
+**Exercise 5 — Graph.** With V = 5,000 vertices and E = 8,000 edges, compare adjacency list vs. adjacency matrix memory, neighbor listing cost, and BFS traversal. *Hint:* O(V + E) vs. O(V²) memory; BFS takes O(V + E) with adjacency lists and O(V²) with an adjacency matrix for full traversal.
 
-**Bài 6 — Khấu hao.** Một lần thêm cuối mảng động có thể sao chép n phần tử. Vì sao vẫn được nói chi phí O(1) khấu hao cho mỗi lần append trên một chuỗi n lần chèn khi chính sách tăng dung lượng phù hợp? *Gợi ý:* Tổng số phần tử sao chép trên toàn chuỗi là O(n) với chính sách mở rộng theo hệ số, dù một lần riêng lẻ có thể O(n).
+**Exercise 6 — Amortized cost.** A single append at the end of a dynamic array can copy n elements. Why can we still say append costs O(1) amortized over a sequence of n appends under a suitable growth policy? *Hint:* total elements copied across the whole sequence is O(n) under geometric growth, even though a single call can be O(n).
 
-## 15. Checklist đánh giá chi phí
+## 15. Cost evaluation checklist
 
-1. **Đã thống nhất thao tác chưa?** Truy cập theo chỉ số khác tra cứu theo khóa; xóa theo giá trị khác xóa khi đã có nút.
-2. **Có phải tìm vị trí trước khi chèn/xóa không?** Không được bỏ quên chi phí tìm của linked list hoặc heap.
-3. **Cần giữ thứ tự không?** Điều này quyết định có phải dịch phần tử hay cần chỉ mục có thứ tự.
-4. **Đang nói worst case, kỳ vọng hay khấu hao?** Nêu rõ với mảng động và bảng băm.
-5. **Bộ nhớ lưu trữ và phụ trợ ra sao?** Cân nhắc ô trống, con trỏ, stack đệ quy, ma trận O(V²), kết quả sao chép.
-6. **Dữ liệu có trường hợp bất lợi nào?** BST lệch, hash collision, đồ thị dày, khóa quá dài, tải cập nhật lớn.
-7. **Có cấu trúc phụ trợ phải đồng bộ không?** Hash map kết hợp heap, linked list, cây hoặc đồ thị đều có chi phí cập nhật chỉ mục.
-8. **Bất biến còn đúng sau thao tác không?** Độ phức tạp đẹp không có giá trị nếu thứ tự BST, liên kết, heap property hoặc số lượng phần tử bị phá vỡ.
+1. **Are the operations agreed upon?** Indexed access differs from key lookup; deleting by value differs from deleting given a node pointer.
+2. **Must the position be found before inserting/deleting?** Never overlook search cost in a linked list or heap.
+3. **Must order be preserved?** This determines whether elements must shift or an ordered index is needed.
+4. **Are we stating worst-case, expected, or amortized cost?** State explicitly for dynamic arrays and hash tables.
+5. **What are storage and auxiliary memory costs?** Consider empty slots, pointers, recursion stack, O(V²) matrices, and copied outputs.
+6. **What adversarial data cases exist?** Skewed BST, hash collisions, dense graphs, very long keys, heavy update loads.
+7. **Are there auxiliary structures to synchronize?** Pairing a hash map with a heap, linked list, tree, or graph adds index maintenance cost.
+8. **Do invariants still hold after operations?** Attractive complexity means nothing if BST order, links, heap property, or element counts break.
 
-**Kết luận:** Độ phức tạp của **truy cập, tìm kiếm, chèn, xóa và duyệt** phải luôn được gắn với **đặc tả**, **cấu trúc và cách cài đặt**, **loại chi phí** và **mức sử dụng bộ nhớ**. Bảng Big-O là công cụ lý giải và dự đoán khả năng mở rộng; quyết định cuối cùng cần dựa vào kiểu truy vấn thực tế, tần suất thao tác, bất biến và giới hạn tài nguyên.
+**Conclusion:** The complexity of **access, search, insertion, deletion, and traversal** must always be tied to **specification**, **structure and implementation**, **cost category**, and **memory usage**. Big-O tables are tools for reasoning and predicting scalability; final choices should rest on real query patterns, operation frequencies, invariants, and resource constraints.

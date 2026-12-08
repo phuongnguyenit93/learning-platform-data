@@ -1,76 +1,76 @@
-# Strangler Fig và chuyển dần lưu lượng sang phần mới
+# Strangler Fig and Gradually Shifting Traffic to the New Implementation
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Một hệ thống lâu năm thường chứa nghiệp vụ quan trọng, dữ liệu tích lũy nhiều năm, các tích hợp khó thay thế và quy trình vận hành đã quen thuộc. Khi muốn hiện đại hóa, việc viết lại toàn bộ hệ thống rồi chuyển traffic trong một lần có rủi ro rất lớn: phạm vi thay đổi rộng, khó kiểm thử mọi trường hợp, dữ liệu có thể không đồng bộ, rollback phức tạp và tổ chức phải duy trì hai hệ thống gần như hoàn chỉnh trong thời gian dài.
+Long-lived systems often contain critical business logic, years of accumulated data, hard-to-replace integrations, and familiar operational processes. When modernizing, rewriting the entire system and switching traffic all at once carries huge risks: broad change scope, difficulty testing every scenario, potential data desynchronization, complex rollbacks, and the burden of maintaining two nearly complete systems for a long time.
 
-**Strangler Fig Pattern** là chiến lược chuyển đổi kiến trúc theo từng phần. Một lớp điều phối hoặc routing đứng trước hệ thống hiện tại, rồi từng năng lực nghiệp vụ được chuyển dần sang implementation mới. Phần cũ tiếp tục phục vụ những luồng chưa chuyển; phần mới tiếp nhận các luồng đã đủ điều kiện. Khi một năng lực đã được thay thế, đường đi cũ của năng lực đó được thu hẹp rồi loại bỏ.
+The **Strangler Fig Pattern** is an incremental architecture transformation strategy. An orchestration or routing layer stands in front of the existing system, and business capabilities are gradually migrated to new implementations one by one. The old part continues serving unmigrated flows; the new part takes over qualified flows. Once a capability is replaced, the old path for that capability is narrowed and then retired.
 
-Tên gọi lấy cảm hứng từ cây strangler fig: cây mới phát triển bao quanh cây chủ, dần thay thế vai trò của nó. Trong kiến trúc phần mềm, ý tưởng là **thay thế có kiểm soát qua nhiều bước nhỏ, mỗi bước có thể quan sát và khôi phục**, thay vì đặt toàn bộ hệ thống vào một lần chuyển đổi lớn.
+The name is inspired by the strangler fig tree: the new tree grows around the host tree, gradually taking over its role. In software architecture, the idea is **controlled replacement through small steps, each observable and recoverable**, rather than placing the entire system into a single large cutover.
 
-Bài học thuộc nhóm Chuyển đổi kiến trúc, tập trung vào Strangler Fig và việc chuyển dần lưu lượng sang phần mới. Sau khi học, người đọc có thể:
+This lesson belongs to Architecture Modernization and focuses on Strangler Fig and gradually shifting traffic to the new implementation. After studying it, you will be able to:
 
-- Nhận diện khi nào Strangler Fig phù hợp và khi nào nên chọn modular monolith, replatform hoặc thay thế theo cách khác.
-- Xác định seam, bounded context và năng lực nghiệp vụ có thể tách khỏi legacy.
-- Thiết kế facade/routing layer để đưa từng request tới hệ thống cũ hoặc mới.
-- Phân biệt chuyển traffic theo route, tenant, cohort, feature flag, percentage và shadow traffic.
-- Kiểm soát dữ liệu, transaction, event, cache và consistency khi hai implementation cùng tồn tại.
-- Thiết kế rollout, canary, rollback, reconciliation và các tiêu chí chuyển giai đoạn.
-- Theo dõi cả technical metrics và business correctness để biết phần mới đã đủ an toàn.
-- Quản lý phụ thuộc legacy, tránh tạo thêm một lớp kiến trúc tồn tại vĩnh viễn.
-- Lập kế hoạch loại bỏ code, hạ tầng, dữ liệu và chi phí của phần cũ sau cutover.
+- Recognize when Strangler Fig fits and when to choose a modular monolith, replatforming, or another replacement approach.
+- Identify seams, bounded contexts, and business capabilities separable from legacy.
+- Design a facade/routing layer to direct each request to either the old or new system.
+- Distinguish traffic shifting by route, tenant, cohort, feature flag, percentage, and shadow traffic.
+- Control data, transactions, events, caches, and consistency while two implementations coexist.
+- Design rollouts, canaries, rollbacks, reconciliation, and phase-transition criteria.
+- Monitor both technical metrics and business correctness to determine whether the new implementation is safe.
+- Manage legacy dependencies and avoid creating an extra permanent architectural layer.
+- Plan the removal of legacy code, infrastructure, data, and costs after cutover.
 
-## 2. Vì sao không viết lại toàn bộ rồi chuyển một lần?
+## 2. Why Not Rewrite Everything and Switch All at Once?
 
-Một big-bang rewrite thường gặp các vấn đề:
+A big-bang rewrite typically suffers from:
 
-- Không thể liệt kê đầy đủ mọi hành vi legacy, đặc biệt các edge cases chỉ xuất hiện trong production.
-- Hệ thống mới được phát triển trong thời gian dài nhưng không nhận được feedback từ traffic thật.
-- Trong lúc viết lại, legacy vẫn tiếp tục thay đổi nghiệp vụ và dữ liệu, khiến khoảng cách giữa hai hệ thống tăng.
-- Cả hai implementation phải được duy trì, nhưng chỉ một bên đang nhận traffic.
-- Khi cutover, lỗi có thể ảnh hưởng nhiều domain cùng lúc.
-- Rollback không đơn giản nếu schema, event hoặc dữ liệu đã thay đổi theo cách không tương thích.
-- Khó xác định phần nào của rewrite tạo ra regression.
-- Team có thể trì hoãn cutover vì không thể chứng minh parity cho toàn bộ hệ thống.
+- Inability to catalog all legacy behaviors, especially edge cases appearing only in production.
+- Long development of the new system without feedback from real traffic.
+- Continued business and data changes in legacy during the rewrite, widening the gap between the two systems.
+- Maintaining both implementations while only one receives traffic.
+- At cutover, defects impacting multiple domains simultaneously.
+- Difficult rollbacks if schemas, events, or data changed incompatibly.
+- Difficulty isolating which part of the rewrite caused a regression.
+- Delayed cutover because teams cannot prove parity across the entire system.
 
-Strangler Fig giảm kích thước của mỗi lần thay đổi. Ví dụ một ứng dụng thương mại điện tử có thể chuyển dần:
+Strangler Fig shrinks the size of each change. For instance, an e-commerce application might migrate incrementally:
 
 ~~~text
-Bước 0: Toàn bộ request -> Legacy application
+Step 0: All requests -> Legacy application
 
-Bước 1: Product catalog -> New Catalog Service
+Step 1: Product catalog -> New Catalog Service
         Orders, payments, inventory -> Legacy
 
-Bước 2: Inventory -> New Inventory Service
+Step 2: Inventory -> New Inventory Service
         Orders, payments -> Legacy
 
-Bước 3: Order query/read model -> New Order Query Service
+Step 3: Order query/read model -> New Order Query Service
         Order commands, payments -> Legacy
 
-Bước 4: Payment orchestration -> New Payment Service
-        Legacy chỉ còn một số năng lực chưa chuyển
+Step 4: Payment orchestration -> New Payment Service
+        Legacy holds only remaining unmigrated capabilities
 
-Bước 5: Loại bỏ các module legacy đã hết trách nhiệm
+Step 5: Remove legacy modules with no remaining responsibilities
 ~~~
 
-Các bước này chỉ là ví dụ. Thứ tự phải dựa trên coupling, rủi ro, khả năng tách dữ liệu, giá trị kinh doanh và năng lực vận hành. Không phải cứ module ít code nhất là nên chuyển trước.
+These steps are illustrative only. Sequencing must follow coupling, risk, data separability, business value, and operational capacity. Do not automatically migrate the smallest-code module first.
 
-**Mỗi lát cắt phải tạo ra một trạng thái hoạt động có thể kiểm chứng**, không phải một nửa tính năng chưa thể phục vụ người dùng.
+**Each slice must produce a verifiable working state**, not half a feature unable to serve users.
 
-## 3. Các thành phần cốt lõi của Strangler Fig
+## 3. Core Components of Strangler Fig
 
-Một kiến trúc phổ biến có:
+A typical architecture includes:
 
-1. **Legacy system:** hệ thống hiện tại tiếp tục phục vụ các năng lực chưa chuyển.
-2. **Strangler facade / routing layer:** điểm vào ổn định, quyết định request đi legacy hay implementation mới.
-3. **New services/modules:** phần năng lực được xây lại theo ranh giới phù hợp.
-4. **Data migration/replication path:** đồng bộ, chuyển đổi hoặc sở hữu dữ liệu giữa các hệ thống.
-5. **Observability:** metrics, traces, logs, business SLI và rollout markers.
-6. **Feature flags / routing policy:** điều khiển phạm vi traffic được chuyển.
-7. **Rollback/mitigation path:** cách quay lại đường cũ hoặc giảm tác động khi phần mới gặp lỗi.
-8. **Decommission plan:** kế hoạch thu hồi code, DB, queue, credentials, jobs và hạ tầng legacy.
+1. **Legacy system:** existing system continuing to serve unmigrated capabilities.
+2. **Strangler facade / routing layer:** stable entry point deciding whether requests go to legacy or the new implementation.
+3. **New services/modules:** capabilities rebuilt along appropriate boundaries.
+4. **Data migration/replication path:** syncing, transforming, or owning data across systems.
+5. **Observability:** metrics, traces, logs, business SLIs, and rollout markers.
+6. **Feature flags / routing policy:** controlling the scope of shifted traffic.
+7. **Rollback/mitigation path:** ways to revert to the old path or limit impact when the new part fails.
+8. **Decommission plan:** plan to retire legacy code, DBs, queues, credentials, jobs, and infrastructure.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
                   Clients
@@ -95,87 +95,87 @@ Sơ đồ khái niệm:
              Observability & Control
 ~~~
 
-Không phải mọi request cần đi qua một gateway mới. Nếu hệ thống đã có API Gateway, reverse proxy, BFF hoặc modular monolith boundary phù hợp, có thể bổ sung routing ở đó. Thêm một proxy riêng chỉ đáng làm khi nó tạo được ranh giới kiểm soát thực sự.
+Not every request needs a brand-new gateway. If the system already has an API Gateway, reverse proxy, BFF, or suitable modular monolith boundary, routing can be added there. Introducing a separate proxy is worthwhile only when it establishes a genuine control boundary.
 
-## 4. Chọn đúng seam để tách
+## 4. Choosing the Right Seam to Split
 
-**Seam** là ranh giới nơi có thể thay đổi implementation mà không phải thay toàn bộ caller. Một seam tốt thường có:
+A **seam** is a boundary where implementation can be swapped without changing all callers. A good seam usually has:
 
-- Hợp đồng input/output rõ.
-- Trách nhiệm nghiệp vụ tương đối tập trung.
-- Ít phụ thuộc trực tiếp vào internal state của module khác.
-- Có thể định nghĩa ownership của dữ liệu.
-- Có khả năng đo thành công/thất bại.
-- Có thể chuyển traffic theo phạm vi nhỏ.
-- Có thể rollback hoặc xử lý dữ liệu đã ghi.
-- Có giá trị đủ lớn để biện minh chi phí vận hành.
+- Clear input/output contracts.
+- Relatively focused business responsibility.
+- Minimal direct dependency on another module's internal state.
+- Definable data ownership.
+- Measurable success/failure.
+- Ability to shift traffic in small scopes.
+- Ability to roll back or handle written data.
+- Enough value to justify operational overhead.
 
-Ví dụ:
+Examples:
 
-- Catalog read API có thể tách tương đối dễ nếu data ownership và search contract đã rõ.
-- Payment authorization có side effects tài chính, idempotency và reconciliation phức tạp; thường cần thiết kế cẩn thận hơn.
-- Một màn hình dashboard lấy dữ liệu từ 12 bảng của nhiều module không phải seam tốt nếu nó truy cập trực tiếp database nội bộ của tất cả module.
-- Một lớp tính giá dùng chung bởi nhiều use cases có thể cần được trích thành domain capability trước khi chuyển service.
+- A Catalog read API may split relatively easily if data ownership and search contracts are clear.
+- Payment authorization involves financial side effects, idempotency, and complex reconciliation; it typically requires more careful design.
+- A dashboard screen querying 12 tables across multiple modules is not a good seam if it directly accesses every module's internal database.
+- A shared pricing class used by multiple use cases may need extraction into a domain capability before moving to a service.
 
-### 4.1. Không chọn seam chỉ dựa trên folder hoặc table
+### 4.1. Do Not Choose Seams Based Solely on Folders or Tables
 
-Legacy code thường phân lớp theo kỹ thuật: controller, service, DAO, utils. Chuyển cả folder DAO sang service mới không tự tạo bounded context. Cần tìm **năng lực nghiệp vụ và quyền sở hữu**: ai quyết định trạng thái, ai bảo vệ invariant, ai được phép ghi dữ liệu.
+Legacy code is often layered technically: controller, service, DAO, utils. Moving an entire DAO folder into a new service does not automatically create a bounded context. Look for **business capabilities and ownership**: who decides state, who protects invariants, and who is permitted to write data.
 
-### 4.2. Bounded context và modular monolith
+### 4.2. Bounded Contexts and Modular Monoliths
 
-Strangler Fig có thể dẫn tới microservices, nhưng không bắt buộc. Phần mới có thể là module độc lập trong cùng deployment hoặc một service riêng.
+Strangler Fig can lead to microservices, though not mandatorily. The new part can be an independent module in the same deployment or a separate service.
 
-Nếu một capability cần transaction chặt với phần legacy và chưa có cách tách dữ liệu an toàn, có thể trước tiên tạo module boundary trong cùng codebase. Modular monolith là bước chuyển tiếp hợp lý trong nhiều trường hợp.
+If a capability requires tight transactions with legacy and lacks a safe data-splitting approach yet, establish module boundaries inside the same codebase first. A modular monolith is a sensible intermediate step in many cases.
 
-### 4.3. Đánh giá độ sẵn sàng của seam
+### 4.3. Evaluating Seam Readiness
 
-Một bảng quyết định:
+A decision table:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 |---|---|
-| Domain cohesion | Nghiệp vụ có một trách nhiệm rõ? |
-| Data ownership | Ai là nguồn sự thật và ai được ghi? |
-| Contract | API/event có thể định nghĩa và version? |
-| Dependency | Có gọi trực tiếp internal tables hoặc code của module khác? |
-| Transaction | Có invariant cần transaction xuyên ranh giới? |
-| Traffic control | Có thể định tuyến một nhóm request? |
-| Observability | Có thể đo riêng phần mới và phần cũ? |
-| Rollback | Có thể đưa traffic về cũ mà không làm sai dữ liệu? |
-| Operational readiness | Team có thể trực và xử lý service mới? |
-| Business value | Tách ra giải quyết vấn đề cụ thể nào? |
+| Domain cohesion | Does the capability have one clear responsibility? |
+| Data ownership | Who is the source of truth and who may write? |
+| Contract | Can APIs/events be defined and versioned? |
+| Dependencies | Does it call internal tables or code of other modules directly? |
+| Transactions | Are there invariants requiring cross-boundary transactions? |
+| Traffic control | Can a specific subset of requests be routed? |
+| Observability | Can the new and old parts be measured separately? |
+| Rollback | Can traffic revert to old without corrupting data? |
+| Operational readiness | Can the team staff on-call and operate the new service? |
+| Business value | Which concrete problem does extraction solve? |
 
-Nếu nhiều câu hỏi chưa có lời giải, hãy làm rõ boundary trước khi viết service mới.
+If many questions lack answers, clarify boundaries before writing a new service.
 
-## 5. Vai trò của facade và routing layer
+## 5. Role of the Facade and Routing Layer
 
-Facade là điểm điều phối giúp client không cần biết implementation nào đang xử lý một capability. Nó có thể nằm tại:
+The facade is the coordination point shielding clients from knowing which implementation handles a capability. It can live at:
 
-- API Gateway/reverse proxy.
-- Backend for Frontend.
-- Một application facade trong legacy.
+- An API Gateway/reverse proxy.
+- A Backend for Frontend (BFF).
+- An application facade inside legacy.
 - Service mesh/ingress routing.
-- Một adapter chuyên biệt cho capability.
+- A dedicated adapter for a capability.
 
-Nhiệm vụ thường gặp:
+Typical responsibilities:
 
-- Nhận diện route/capability.
-- Xác định tenant, cohort hoặc feature flag.
-- Chọn legacy hay new implementation.
-- Giữ contract bên ngoài ổn định.
-- Gắn version/route decision vào logs và traces.
-- Áp dụng timeout, rate limit và retry policy phù hợp.
-- Có cơ chế kill switch hoặc chuyển traffic về đường cũ.
-- Không vô tình gửi cùng một side-effecting request đến cả hai bên.
+- Identify route/capability.
+- Determine tenant, cohort, or feature flag.
+- Choose legacy or new implementation.
+- Keep external contracts stable.
+- Attach version/route decisions to logs and traces.
+- Apply appropriate timeouts, rate limits, and retry policies.
+- Provide a kill switch or fallback routing to the old path.
+- Never accidentally send the same side-effecting request to both backends.
 
-### 5.1. Giữ contract bên ngoài ổn định
+### 5.1. Keeping External Contracts Stable
 
-Ví dụ client vẫn gọi:
+For example, clients still call:
 
 ~~~http
 GET /api/catalog/items/sku-123
 ~~~
 
-Trong giai đoạn chuyển đổi:
+During transition:
 
 ~~~text
 Request
@@ -183,24 +183,24 @@ Request
    v
 Facade
    |
-   +-- flag OFF / chưa migrate ---> Legacy Catalog Module
+   +-- flag OFF / unmigrated ---------> Legacy Catalog Module
    |
-   +-- flag ON / cohort đủ điều kiện -> New Catalog Service
+   +-- flag ON / eligible cohort -----> New Catalog Service
 ~~~
 
-Client không cần thay đổi URL chỉ vì backend được chuyển. Điều này giảm số nhóm phải phối hợp và cho phép chuyển implementation độc lập.
+Clients do not need to change URLs simply because the backend shifted. This minimizes the number of teams needing coordination and allows independent backend migration.
 
-### 5.2. Facade không nên chứa toàn bộ domain logic
+### 5.2. The Facade Should Not Absorb All Domain Logic
 
-Facade nên quyết định routing, kiểm tra những điều kiện cross-cutting phù hợp và giữ contract. Nếu nó bắt đầu tính giá, cập nhật order state, quản lý inventory và chứa mọi quy tắc legacy, facade trở thành một monolith mới.
+The facade should handle routing decisions, appropriate cross-cutting checks, and contract preservation. If it starts calculating prices, updating order states, managing inventory, and holding all legacy rules, the facade becomes a new monolith.
 
-Business invariants nên nằm trong service/module sở hữu nghiệp vụ. Facade không được biến thành một lớp bypass mọi ranh giới dữ liệu.
+Business invariants belong in the service/module owning the business capability. The facade must never become a layer that bypasses data boundaries.
 
-## 6. Các chiến lược routing
+## 6. Routing Strategies
 
-### 6.1. Routing theo route hoặc endpoint
+### 6.1. Route- or Endpoint-Based Routing
 
-Chuyển toàn bộ một nhóm API sang implementation mới:
+Move an entire group of APIs to the new implementation:
 
 ~~~text
 GET /catalog/**       -> New Catalog
@@ -208,33 +208,33 @@ POST /orders/**       -> Legacy Orders
 GET /reports/**       -> Legacy Reports
 ~~~
 
-Ưu điểm: dễ hiểu, dễ quan sát, ít phải tính toán cohort. Hạn chế: route có thể không tương ứng một capability hoàn chỉnh; API read và command có thể đi khác nơi nếu không thiết kế cẩn thận.
+Pros: easy to understand, easy to observe, minimal cohort computation. Cons: routes may not correspond to complete capabilities; read and command APIs might split across backends unless carefully designed.
 
-### 6.2. Routing theo tenant/customer cohort
+### 6.2. Tenant/Customer Cohort Routing
 
-Một tập tenant được chuyển sang phần mới:
+A subset of tenants shifts to the new implementation:
 
 ~~~text
 tenant A, B, C -> New
 tenant D, E    -> Legacy
 ~~~
 
-Phù hợp khi cần giới hạn blast radius và đo theo nhóm khách hàng. Cần bảo đảm tất cả request trong một business workflow được định tuyến nhất quán. Nếu một order command vào legacy nhưng order read ngay sau đó vào new projection chưa đồng bộ, người dùng có thể thấy trạng thái cũ.
+Suitable when limiting blast radius and measuring per customer group. Ensure all requests within a single business workflow route consistently. If an order command hits legacy while an immediate order read hits an unsynchronized new projection, users may see stale state.
 
-### 6.3. Routing theo feature flag
+### 6.3. Feature-Flag Routing
 
-Flag có thể bật capability mới cho một nhóm:
+A flag enables the new capability for a target group:
 
 ~~~text
 catalog.new-read-path = true for internal users
 catalog.new-read-path = false for everyone else
 ~~~
 
-Cần quản lý flag lifecycle: owner, purpose, default, allowed values, audit, expiry và rollback. Flag migration không nên tồn tại vĩnh viễn sau khi cutover hoàn tất.
+Manage flag lifecycles: owner, purpose, default, allowed values, audits, expiry, and rollback. Migration flags must not remain permanently after cutover finishes.
 
-### 6.4. Percentage-based routing
+### 6.4. Percentage-Based Routing
 
-Traffic được chia theo tỷ lệ:
+Traffic splits by ratio:
 
 ~~~text
 0% new   -> 100% legacy
@@ -245,15 +245,15 @@ Traffic được chia theo tỷ lệ:
 100% new -> 0% legacy
 ~~~
 
-Phù hợp để đánh giá capacity và behavior dưới tải thật, nhưng **percentage không tự bảo đảm sample đại diện**. Traffic thấp, tenant skew, route mix khác nhau hoặc một vài khách hàng lớn có thể làm kết quả sai lệch.
+Useful for evaluating capacity and behavior under real load, though **percentages do not guarantee representative samples**. Low traffic, tenant skew, differing route mixes, or a few large customers can distort results.
 
-### 6.5. Routing theo version/capability
+### 6.5. Version/Capability-Based Routing
 
-Có thể route theo API version, client capability hoặc loại operation. Cần giữ backward compatibility và tránh làm client phải biết quá nhiều chi tiết migration nội bộ.
+Routing can use API version, client capability, or operation type. Maintain backward compatibility and avoid forcing clients to understand internal migration details.
 
-### 6.6. Deterministic routing
+### 6.6. Deterministic Routing
 
-Với tenant/customer, dùng hash ổn định theo key để một tenant nhất quán đi một backend trong giai đoạn rollout:
+For tenants/customers, use stable hashing on a key so a tenant consistently hits one backend during rollout:
 
 ~~~text
 bucket = hash(tenant_id) mod 100
@@ -264,23 +264,23 @@ else:
     route to legacy
 ~~~
 
-Không dùng random routing riêng cho từng request nếu workflow yêu cầu consistency. Hash key cần ổn định, có salt/version policy rõ, và không đưa raw PII vào log/metrics.
+Do not use per-request random routing when workflows need consistency. Hash keys must be stable, with clear salt/version policies, and must never log raw PII into logs/metrics.
 
-## 7. Percentage rollout và canary không hoàn toàn giống nhau
+## 7. Percentage Rollout and Canary Are Not Identical
 
-Canary thường là kỹ thuật phát hành phiên bản mới với một lượng traffic nhỏ để quan sát lỗi, latency, capacity và correctness. Strangler Fig là chiến lược chuyển dần **trách nhiệm của một capability từ hệ thống cũ sang hệ thống mới**.
+Canary is typically a technique to release a new version to a small slice of traffic to observe errors, latency, capacity, and correctness. Strangler Fig is a strategy to gradually shift **ownership of a capability from an old system to a new system**.
 
-Có thể dùng canary để thực hiện từng bước Strangler Fig, nhưng hai khái niệm không đồng nghĩa:
+Canaries can be used to execute steps within Strangler Fig, yet the two concepts are not synonymous:
 
-- Canary một phiên bản của cùng service không nhất thiết thay đổi ownership kiến trúc.
-- Strangler có thể chuyển từng route/tenant/command/query qua nhiều release.
-- Strangler cần kế hoạch data ownership và loại bỏ legacy, không chỉ quan sát một đợt deploy.
+- Canarying a version of the same service does not necessarily alter architectural ownership.
+- Strangler may shift individual routes/tenants/commands/queries across many releases.
+- Strangler requires data-ownership and legacy-retirement plans, not merely observing a single deploy.
 
-Một migration có thể có canary release cho New Catalog, sau đó giữ new path làm implementation chính và tiếp tục strangling capability kế tiếp.
+A migration might run a canary release for New Catalog, keep the new path as primary, and then continue strangling the next capability.
 
-## 8. Shadow traffic: quan sát mà không nhân đôi side effects
+## 8. Shadow Traffic: Observing Without Duplicating Side Effects
 
-Shadow traffic (dark launch) gửi bản sao request tới implementation mới để so sánh kết quả nhưng **chỉ một implementation được phép tạo side effect chính thức**.
+Shadow traffic (dark launch) sends a copy of requests to the new implementation to compare results, while **only one implementation is permitted to produce authoritative side effects**.
 
 ~~~text
 Client Request
@@ -296,36 +296,36 @@ Client Request
                   Compare / Observe
 ~~~
 
-Shadow hữu ích để:
+Shadowing is useful to:
 
-- Đánh giá latency và resource usage.
-- So response shape và dữ liệu trả về.
-- Phát hiện business rules bị bỏ sót.
-- Kiểm tra behavior trên traffic distribution thật.
-- Tìm các edge cases mà test fixture chưa có.
+- Evaluate latency and resource usage.
+- Compare response shapes and returned data.
+- Uncover missed business rules.
+- Verify behavior against real traffic distributions.
+- Find edge cases absent from test fixtures.
 
-### 8.1. Những điều cần bảo vệ
+### 8.1. What Must Be Protected
 
-Không được nhân đôi payment, email, order creation, inventory reservation, webhook hoặc bất kỳ side effect nào chỉ vì shadow request được gửi tới new service.
+Never duplicate payments, emails, order creations, inventory reservations, webhooks, or any side effects simply because shadow requests hit the new service.
 
-Các biện pháp:
+Safeguards:
 
-- Chế độ read-only hoặc sandbox mode.
-- Adapter giả lập external side effects.
-- Bỏ qua commit/write path một cách có kiểm soát.
-- Dùng dữ liệu đã mask/anonymize khi cần.
-- Hạn chế payload và rate.
-- Gắn shadow marker để trace/log tách biệt.
-- Không để shadow traffic ảnh hưởng metrics user-facing hoặc tính billing.
-- Không cho phép shadow response trở thành response chính khi chưa bật route chính thức.
+- Read-only or sandbox mode.
+- Adapters mocking external side effects.
+- Controlled skipping of commit/write paths.
+- Masked/anonymized data when needed.
+- Payload and rate caps.
+- Shadow markers so traces/logs stay separate.
+- Prevent shadow traffic from affecting user-facing metrics or billing.
+- Prevent shadow responses from becoming primary responses before the official route is enabled.
 
-Nếu new implementation phải ghi DB để đánh giá transaction behavior, dùng một môi trường shadow riêng với dữ liệu phù hợp; không tự tạo side effect trong production.
+If the new implementation must write to a DB to evaluate transaction behavior, use a dedicated shadow environment with appropriate data; never generate side effects in production.
 
-### 8.2. So sánh response
+### 8.2. Comparing Responses
 
-Response comparison cần normalize các field không ổn định như timestamp, generated IDs, ordering không được đảm bảo hoặc metadata nội bộ. So sánh semantics của kết quả, không chỉ byte-for-byte JSON.
+Response comparison must normalize unstable fields like timestamps, generated IDs, non-guaranteed ordering, or internal metadata. Compare result semantics, not byte-for-byte JSON.
 
-Ví dụ:
+Example:
 
 ~~~text
 Legacy:
@@ -341,47 +341,47 @@ New:
 Normalized comparison: MATCH
 ~~~
 
-Khi mismatch, phân loại:
+When mismatches occur, classify them:
 
-- Lỗi logic ở new.
-- Lỗi/behavior cũ đã được xác định cần sửa.
-- Dữ liệu không đồng bộ.
-- Khác biệt hợp lệ do contract mới.
-- Non-deterministic field.
-- Lỗi trong normalization/comparison.
+- Logic bug in the new implementation.
+- Known legacy bug/behavior intended to be fixed.
+- Out-of-sync data.
+- Valid difference due to the new contract.
+- Non-deterministic fields.
+- Normalization/comparison bug.
 
-Không tự động coi legacy là đúng tuyệt đối; có thể chính migration là cơ hội sửa lỗi nghiệp vụ đã tồn tại, nhưng phải có quyết định domain owner và contract rõ.
+Never assume legacy is unconditionally right; migration can be an opportunity to fix longstanding business bugs, provided domain owners decide and contracts stay explicit.
 
-## 9. Data ownership là vấn đề khó nhất
+## 9. Data Ownership Is the Hardest Problem
 
-Khi legacy và new cùng hoạt động, câu hỏi quan trọng nhất thường không phải routing HTTP mà là **ai có quyền ghi trạng thái thật**.
+When legacy and new operate concurrently, the most critical question is rarely HTTP routing—it is **who holds authority to write true state**.
 
-Ví dụ Order Service mới được xây nhưng legacy vẫn có thể sửa orders table. Nếu cả hai cùng ghi trực tiếp cùng một bảng, các vấn đề có thể xuất hiện:
+For example, a new Order Service is built while legacy can still update the `orders` table. If both write directly to the same table, problems emerge:
 
-- Quy tắc validation khác nhau.
-- Transaction boundaries khác nhau.
-- Một hệ thống không biết version/state do hệ thống kia tạo.
-- Lost update hoặc ghi đè trạng thái mới.
-- Audit trail không đầy đủ.
-- Một bug ở new làm legacy không thể phục hồi dữ liệu.
+- Divergent validation rules.
+- Divergent transaction boundaries.
+- One system unaware of versions/states created by the other.
+- Lost updates or overwriting newer states.
+- Incomplete audit trails.
+- A bug in the new service leaving legacy unable to recover data.
 
-Cần xác định từng entity/capability:
+Define for each entity/capability:
 
-| Dữ liệu | Owner trong giai đoạn hiện tại | Hướng đích |
+| Data | Current-phase owner | Target direction |
 |---|---|---|
 | Catalog product state | Legacy Catalog | New Catalog |
 | Order lifecycle | Legacy Orders | New Order Service |
-| Payment state | Payment module cũ | New Payment Service |
+| Payment state | Old payment module | New Payment Service |
 | Inventory reservation | Legacy Inventory | New Inventory |
 | Analytics projection | Analytics platform | Read-only derived data |
 
-Trong migration, owner có thể thay đổi theo từng bước nhưng phải có **một nguồn sự thật có quyền quyết định** cho mỗi state transition. Hai bên cùng giữ một bản authoritative cho cùng một field thường là dấu hiệu boundary chưa rõ.
+During migration, owners may shift step by step, yet there must be **one authoritative source of truth** for every state transition. Both sides maintaining authoritative copies for the same field usually indicates unclear boundaries.
 
-## 10. Các mô hình chuyển dữ liệu
+## 10. Data Transition Models
 
-### 10.1. Legacy là owner, new đọc projection
+### 10.1. Legacy Is Owner, New Reads Projection
 
-Legacy tiếp tục ghi nguồn dữ liệu. CDC/event/ETL đưa bản sao sang new service để phục vụ read hoặc shadow.
+Legacy continues writing the data source. CDC/events/ETL replicate copies to the new service for reads or shadowing.
 
 ~~~text
 Legacy DB (source of truth)
@@ -391,13 +391,13 @@ Legacy DB (source of truth)
        +-------------------> Legacy writes
 ~~~
 
-Ưu điểm: rủi ro thấp khi bắt đầu, không thay command path. Hạn chế: new vẫn phụ thuộc freshness và schema/contract từ legacy; không thể tự sở hữu lifecycle.
+Pros: low starting risk, no changes to command paths. Cons: new still depends on legacy freshness and schemas/contracts; cannot own the lifecycle yet.
 
-Phù hợp với việc chuyển query trước, khi read model mới có thể được xây độc lập.
+Fits migrating queries first, when new read models can be built independently.
 
-### 10.2. New là owner, legacy đọc projection
+### 10.2. New Is Owner, Legacy Reads Projection
 
-Sau cutover của một capability, new service nhận command và phát changes sang legacy nếu các phần cũ còn cần đọc:
+After a capability cuts over, the new service handles commands and publishes changes back to legacy if old components still need reads:
 
 ~~~text
 Client -> Facade -> New Service -> New DB (source of truth)
@@ -405,21 +405,21 @@ Client -> Facade -> New Service -> New DB (source of truth)
                                 +---- events/CDC ----> Legacy projection
 ~~~
 
-Legacy không được tiếp tục ghi authoritative state cho capability đã chuyển. Các module cũ phải gọi API/command của owner mới hoặc dùng projection read-only có freshness contract.
+Legacy must no longer write authoritative state for migrated capabilities. Old modules must call the new owner's API/commands or read a read-only projection with a freshness contract.
 
-### 10.3. Dual-read
+### 10.3. Dual-Read
 
-Cả hai hệ thống có thể được truy vấn để so sánh hoặc fallback. Nhưng cần định nghĩa rõ response nào được trả và khi nào. Nếu mỗi request đọc legacy rồi new một cách đồng bộ, latency và failure surface tăng; không biến dual-read thành mặc định lâu dài.
+Both systems can be queried for comparison or fallback. Clearly define which response is returned and when. Querying legacy then new synchronously on every request increases latency and failure surface; do not make dual-read a permanent default.
 
-### 10.4. Dual-write
+### 10.4. Dual-Write
 
-Cùng một nghiệp vụ ghi cả hai database trực tiếp là cách dễ gây lỗi nhất nếu không có transaction coordination. Có thể xảy ra một bên commit, bên kia fail; retry tạo duplicate; hai bên áp rule khác nhau.
+Having one business operation write directly to both databases is the most error-prone approach without transaction coordination. One side can commit while the other fails; retries create duplicates; both sides apply differing rules.
 
-Không dùng dual-write chỉ để "giữ dữ liệu giống nhau". Ưu tiên một authoritative write path rồi publish event/outbox/CDC sang read projection. Nếu có giai đoạn cần dual-write thật sự, phải có thiết kế consistency, idempotency, reconciliation, retry, ownership và rollback được kiểm chứng.
+Do not use dual-write just to "keep data identical." Prefer a single authoritative write path publishing events/outbox/CDC to read projections. If a phase genuinely requires dual-write, verify consistency, idempotency, reconciliation, retries, ownership, and rollback designs thoroughly.
 
-## 11. Transactional outbox và event propagation
+## 11. Transactional Outbox and Event Propagation
 
-Khi new service sở hữu command, nó có thể ghi state và outbox event trong cùng transaction:
+When the new service owns commands, it can persist state and outbox events in the same transaction:
 
 ~~~text
 New Order Service transaction
@@ -440,69 +440,69 @@ Broker
    +--> Analytics
 ~~~
 
-Outbox giúp tránh tình huống DB commit thành công nhưng publish event thất bại. Tuy nhiên relay có thể gửi trùng sau crash; consumer phải idempotent.
+Outbox avoids situations where DB commit succeeds while event publishing fails. However, the relay may redeliver after crashes; consumers must be idempotent.
 
-Event nên có:
+Events should carry:
 
-- eventId ổn định.
-- eventType và schemaVersion.
-- aggregateId và aggregateVersion.
-- occurredAt/source position có semantics rõ.
-- trace/correlation context.
-- payload tối thiểu cần thiết.
-- data classification và retention rules.
+- Stable `eventId`.
+- `eventType` and `schemaVersion`.
+- `aggregateId` and `aggregateVersion`.
+- `occurredAt`/source position with clear semantics.
+- Trace/correlation context.
+- Minimal necessary payload.
+- Data classification and retention rules.
 
-Không đưa toàn bộ entity hoặc PII vào event chỉ để consumers khỏi gọi thêm API. Event contract là một phần public của domain boundary và cần quản trị compatibility.
+Do not stuff entire entities or PII into events just to save consumers an API call. Event contracts are a public part of the domain boundary and require compatibility governance.
 
-### 11.1. Consumer idempotency
+### 11.1. Consumer Idempotency
 
-Consumer có thể lưu processed event IDs, upsert theo aggregate version hoặc dùng cơ chế sink transaction phù hợp. Không giả định broker exactly-once sẽ bao phủ external database và side effects.
+Consumers can store processed event IDs, upsert by aggregate version, or use appropriate sink transactions. Never assume broker exactly-once covers external databases and side effects.
 
 ### 11.2. Ordering
 
-Nếu OrderCreated, OrderPaid và OrderCancelled có thứ tự quan trọng, partition theo aggregate ID hoặc dùng version sequence để phát hiện event đến sai thứ tự. Ordering toàn cục giữa nhiều partitions/services thường không có sẵn.
+If `OrderCreated`, `OrderPaid`, and `OrderCancelled` require order preservation, partition by aggregate ID or use version sequences to detect out-of-order events. Global ordering across multiple partitions/services is generally unavailable.
 
-## 12. Migration theo read path trước, write path sau?
+## 12. Migrate Read Path First, Write Path Later?
 
-Một cách triển khai phổ biến là tách query/read path trước vì nó thường ít side effect hơn, nhưng không phải quy tắc tuyệt đối.
+A common rollout pattern extracts query/read paths first because they usually carry fewer side effects, though it is not a universal rule.
 
-Ví dụ:
+Example:
 
-1. Xây New Catalog read model từ dữ liệu legacy.
-2. Shadow GET requests, so kết quả và latency.
-3. Chuyển một cohort GET sang new.
-4. Theo dõi freshness, correctness, errors và fallback.
-5. Khi read path ổn định, chuyển command/write path bằng một kế hoạch ownership riêng.
-6. Cập nhật consumers và các luồng nghiệp vụ phụ thuộc.
-7. Loại bỏ legacy code cho capability đó.
+1. Build New Catalog read model from legacy data.
+2. Shadow GET requests, comparing outputs and latency.
+3. Shift one cohort of GETs to new.
+4. Monitor freshness, correctness, errors, and fallback.
+5. Once the read path stabilizes, migrate command/write paths under a separate ownership plan.
+6. Update consumers and dependent business flows.
+7. Remove legacy code for that capability.
 
-### 12.1. Tại sao read path có thể chưa đơn giản?
+### 12.1. Why Read Paths Might Still Be Non-Trivial
 
-- Read model chưa đủ freshness cho màn hình cần trạng thái tức thời.
-- Legacy API có implicit authorization hoặc tenant scoping.
-- Một query cũ kết hợp nhiều module mà new service chưa sở hữu.
-- Client dựa vào field/ordering undocumented.
-- Cùng endpoint vừa đọc vừa sửa state.
-- Read-after-write yêu cầu consistency mạnh.
+- Read models lack sufficient freshness for screens needing immediate state.
+- Legacy APIs carry implicit authorization or tenant scoping.
+- An old query joins multiple modules the new service does not yet own.
+- Clients rely on undocumented fields/ordering.
+- The same endpoint both reads and mutates state.
+- Read-after-write requires strong consistency.
 
-Nếu query mới đọc projection trễ, phải quyết định behavior: chờ projection, trả trạng thái pending, đọc từ owner, hoặc dùng read-your-writes token. Không giấu eventual consistency bằng cách giả vờ dữ liệu mới là realtime.
+If a new query reads a lagging projection, decide the behavior: wait for projection, return pending state, read from the owner, or use a read-your-writes token. Never hide eventual consistency by pretending new data is real-time.
 
-### 12.2. Command path cần kế hoạch riêng
+### 12.2. Command Paths Need Separate Plans
 
-Command có side effects phải xác định:
+Side-effecting commands must specify:
 
-- Thời điểm chuyển authoritative writer.
-- Idempotency key và duplicate handling.
-- In-flight requests/transactions khi đổi routing.
-- State version và conflict resolution.
+- When authoritative writer authority transfers.
+- Idempotency keys and duplicate handling.
+- In-flight requests/transactions during routing switches.
+- State versions and conflict resolution.
 - Outbox/event propagation.
-- Compensation nếu một bước workflow thất bại.
-- Reconciliation cho dữ liệu đã ghi.
-- Rollback khi new đã nhận command và thay đổi state.
+- Compensation if a workflow step fails.
+- Reconciliation for written data.
+- Rollback behavior once new has accepted commands and altered state.
 
-## 13. Routing theo percentage: không chỉ chỉnh một con số
+## 13. Percentage Routing: More Than Tweaking One Number
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 Migration: catalog-read-v2
@@ -520,90 +520,90 @@ Rollback:
   route to legacy, preserve new data for investigation
 ~~~
 
-Đây là cấu trúc policy minh họa. Từng ngưỡng phải dựa trên baseline, traffic volume, risk tier và business outcome.
+This is an illustrative policy structure. Every threshold must derive from baselines, traffic volumes, risk tiers, and business outcomes.
 
-### 13.1. Tại sao không tăng 1% -> 100% ngay?
+### 13.1. Why Not Jump Straight from 1% to 100%?
 
-Một phần traffic nhỏ có thể chưa chạm tới:
+A tiny traffic slice may miss:
 
-- Tenant có lượng dữ liệu lớn.
-- Các request ít gặp như refund, cancellation, bulk import.
-- Peak traffic và burst.
-- Region có network/dependency khác.
-- Các trạng thái cũ/historical edge cases.
-- Một tỷ lệ hiếm của permissions và feature combinations.
+- Tenants with massive data volumes.
+- Infrequent requests such as refunds, cancellations, or bulk imports.
+- Peak traffic and bursts.
+- Regions with distinct networks/dependencies.
+- Old states/historical edge cases.
+- Rare permission and feature combinations.
 
-Rollout phải có thời gian/sample đủ để kiểm tra các cohort có rủi ro, không chỉ đợi vài phút rồi tự động tăng.
+Rollouts need sufficient time/samples to exercise risky cohorts, rather than waiting a few minutes and auto-incrementing.
 
-### 13.2. Stable cohort và fairness
+### 13.2. Stable Cohorts and Fairness
 
-Nếu dùng tenant hash, một số tenant lớn có thể vô tình nằm trong 1% đầu tiên. Cần xem phân bố theo request volume, size, plan, region và business criticality. Có thể bắt đầu với internal tenants, test tenants hoặc nhóm có đặc điểm đại diện, sau đó mở rộng.
+With tenant hashing, a few large tenants might accidentally land in the initial 1%. Inspect distribution by request volume, size, plan, region, and business criticality. You can start with internal tenants, test tenants, or representative groups, then expand.
 
-Không dùng PII trực tiếp làm routing key hoặc log value. Dùng identifier phù hợp với privacy policy và deterministic hash có quản lý.
+Never use raw PII as routing keys or metric/log values. Use privacy-compliant identifiers and managed deterministic hashing.
 
-## 14. Canary guardrails và điều kiện dừng
+## 14. Canary Guardrails and Stop Criteria
 
-Mỗi stage cần tiêu chí **go / hold / rollback**.
+Each stage needs explicit **go / hold / rollback** criteria.
 
-| Tín hiệu | Ví dụ guardrail | Cách diễn giải |
+| Signal | Example guardrail | Interpretation |
 |---|---|---|
-| Request success | Không thấp hơn baseline quá mức đã thống nhất | Tách lỗi do client/dependency |
-| Business success | Order/catalog action hoàn tất đúng | Không chỉ nhìn HTTP 2xx |
-| Latency | p95/p99 nằm trong budget | So cùng traffic cohort |
-| Dependency | DB/provider errors và saturation | Phát hiện overload downstream |
-| Data correctness | Mismatch trong tolerance | Cần cutoff/semantics rõ |
-| Freshness | Projection lag trong SLO | Quan trọng với read path |
-| Capacity | CPU/memory/pool/queue có headroom | Tránh tăng traffic vào hệ thống thiếu capacity |
-| Security | Authorization failures không tăng bất thường | Phát hiện routing bỏ qua policy |
-| Cost | Chi phí/transaction không tăng bất hợp lý | Tránh chuyển traffic nhưng tạo overhead quá lớn |
+| Request success | Not below baseline beyond agreed margin | Separate client/dependency errors |
+| Business success | Order/catalog action completes properly | Do not look only at HTTP 2xx |
+| Latency | p95/p99 within budget | Compare identical traffic cohorts |
+| Dependencies | DB/provider errors and saturation | Detect downstream overload |
+| Data correctness | Mismatches within tolerance | Requires clear cutoff/semantics |
+| Freshness | Projection lag within SLO | Crucial for read paths |
+| Capacity | CPU/memory/pool/queue headroom | Avoid shifting load to undersized systems |
+| Security | Authorization failures do not spike abnormally | Catch routing bypassing policies |
+| Cost | Cost/transaction stays reasonable | Avoid shifting traffic at excessive overhead |
 
-Một policy nên có:
+A policy should specify:
 
-- Stage duration hoặc minimum sample count.
-- Tín hiệu nào đủ tin cậy để đánh giá.
-- Ngưỡng hold để điều tra thêm.
-- Ngưỡng rollback tự động hoặc thủ công.
-- Người được quyền quyết định.
-- Hành động khi metrics mất dữ liệu.
-- Runbook và kill switch.
-- Quy trình sau khi rollback.
+- Stage duration or minimum sample count.
+- Which signals are reliable enough to evaluate.
+- Hold thresholds for further investigation.
+- Automatic or manual rollback thresholds.
+- Who holds decision authority.
+- Actions when metrics data drops out.
+- Runbook and kill switch.
+- Post-rollback procedures.
 
-Không dùng một tỷ lệ lỗi cố định cho mọi service. Một payment correctness mismatch có thể cần dừng ngay dù chỉ một mẫu; một chênh lệch latency nhỏ trong internal read API có thể cần thêm mẫu để xác định.
+Do not apply a fixed error percentage to every service. A single payment correctness mismatch may require immediate halt, whereas a minor latency delta on an internal read API may need more samples to confirm.
 
-## 15. Shadow comparison và data parity
+## 15. Shadow Comparison and Data Parity
 
-Khi shadowing, response có thể khác vì:
+During shadowing, responses may differ because:
 
-- Legacy có bug đã tồn tại.
-- New áp business rule mới.
+- Legacy has an existing bug.
+- New applies updated business rules.
 - Data replication lag.
-- Rounding, timezone hoặc currency conversion.
+- Rounding, timezone, or currency conversions.
 - Null/default semantics.
-- Ordering không được bảo đảm.
-- Permissions hoặc tenant scope khác.
-- Timestamps/generated IDs khác nhau.
-- Một bên trả cache cũ.
+- Non-guaranteed ordering.
+- Differing permissions or tenant scopes.
+- Differing timestamps/generated IDs.
+- One side returning stale cache.
 
-Cần xây **normalization và classification** thay vì đếm mọi khác biệt thành lỗi. Với dữ liệu tài chính, số tiền phải so theo currency, scale và business definition; không so float hoặc string display.
+Build **normalization and classification** rather than counting every difference as a bug. For financial data, compare monetary values by currency, scale, and business definition—never by floats or display strings.
 
-### 15.1. Parity test
+### 15.1. Parity Tests
 
-Có thể kiểm tra theo các lớp:
+Verify across layers:
 
 1. Schema/contract parity: fields, status codes, pagination, error semantics.
-2. Functional parity: kết quả use case với cùng input/state.
-3. Data parity: các key/versions/aggregates tại cùng cutoff.
-4. Authorization parity: cùng principal được phép/không được phép như nhau.
-5. Operational parity: timeout, retry, idempotency, failure behavior.
-6. Performance parity: latency/throughput/cost dưới cùng tải.
+2. Functional parity: use-case outcomes given identical inputs/state.
+3. Data parity: keys/versions/aggregates at the same cutoff.
+4. Authorization parity: identical principals allowed/denied identically.
+5. Operational parity: timeouts, retries, idempotency, failure behavior.
+6. Performance parity: latency/throughput/cost under identical load.
 
-Không nhất thiết mọi behavior legacy phải được giữ nguyên. Khác biệt mong muốn cần được phê duyệt và ghi trong migration decision.
+Not every legacy behavior must be preserved. Intentional differences must be approved and recorded in migration decisions.
 
-## 16. Rollback không đơn giản là route về legacy
+## 16. Rollback Is Not Simply Routing Back to Legacy
 
-Với read-only operation, quay routing về legacy có thể tương đối đơn giản nếu dữ liệu legacy vẫn còn đủ mới.
+For read-only operations, reverting routing to legacy can be relatively straightforward if legacy data remains fresh enough.
 
-Với command đã chuyển sang new và đã ghi state, rollback phức tạp hơn:
+For commands migrated to new that have already committed state, rollback is more complex:
 
 ~~~text
 Traffic -> New Service
@@ -614,222 +614,222 @@ Operator routes traffic back to Legacy
 Legacy may not yet contain latest state
 ~~~
 
-Nếu legacy không biết những thay đổi đã commit ở new, route back có thể làm người dùng thấy trạng thái cũ hoặc ghi đè dữ liệu.
+If legacy is unaware of changes committed in new, routing back can show users stale state or overwrite data.
 
-### 16.1. Phân loại rollback
+### 16.1. Rollback Categories
 
-- **Traffic rollback:** đưa request về implementation cũ.
-- **Code rollback:** quay artifact/feature flag.
-- **Data rollback:** hoàn tác hoặc bù trừ dữ liệu, không phải lúc nào cũng có thể.
-- **Schema rollback:** thường cần expand/contract và compatibility.
-- **Business compensation:** thực hiện nghiệp vụ bù, ví dụ refund/reversal theo contract.
-- **Operational fallback:** chuyển sang degraded mode, queue command hoặc read-only.
+- **Traffic rollback:** route requests back to the old implementation.
+- **Code rollback:** revert artifacts/feature flags.
+- **Data rollback:** undo or compensate data, not always possible.
+- **Schema rollback:** usually relies on expand/contract and compatibility.
+- **Business compensation:** execute compensating business actions, e.g., refunds/reversals per contract.
+- **Operational fallback:** switch to degraded mode, queue commands, or read-only mode.
 
-Mỗi migration phải chỉ ra rollback nào khả thi, rollback nào không, và cần điều kiện gì.
+Every migration must specify which rollbacks are feasible, which are not, and under what conditions.
 
-### 16.2. Giữ legacy synchronized trong cửa sổ rollback
+### 16.2. Keeping Legacy Synchronized During the Rollback Window
 
-Nếu muốn route command về legacy sau khi new đã nhận traffic, có thể cần một projection/event stream từ new sang legacy. Nhưng projection có thể trễ và không nhất thiết đủ để legacy tiếp tục xử lý command an toàn.
+To allow routing commands back to legacy after new takes traffic, a projection/event stream from new back to legacy may be needed. Yet projections can lag and may not suffice for legacy to resume processing commands safely.
 
-Một số lựa chọn:
+Options:
 
-- Giữ legacy làm owner cho đến khi hoàn tất giai đoạn cutover.
-- Chỉ chuyển read path trước.
-- Giới hạn command scope của new cho một cohort có thể tách.
-- Đồng bộ state và xác minh consistency trước khi cho phép rollback command.
-- Khi không thể rollback, dùng forward-fix hoặc compensation với quy trình được thiết kế trước.
+- Keep legacy as owner until cutover stabilizes.
+- Migrate read paths first.
+- Restrict new command scope to an isolatable cohort.
+- Sync state and verify consistency before permitting command rollbacks.
+- When rollback is impossible, use pre-designed forward-fix or compensation procedures.
 
-Không tuyên bố "có kill switch" là đã có rollback nếu dữ liệu mới không tương thích với phần cũ.
+Never claim "we have a kill switch" equals having rollback if new data is incompatible with the old system.
 
-## 17. Database/schema migration trong giai đoạn coexistence
+## 17. Database/Schema Migrations During Coexistence
 
-Legacy và new thường chạy nhiều version cùng lúc. Schema phải chịu được:
+Legacy and new often run multiple versions concurrently. Schemas must tolerate:
 
-- Legacy v1 đang chạy.
-- New v2 đang triển khai.
-- Batch/CDC đang đọc.
-- Background jobs chưa chuyển.
-- Rollback quay về code cũ.
+- Legacy v1 running.
+- New v2 deploying.
+- Batch/CDC reading.
+- Unmigrated background jobs.
+- Rollback to old code.
 
-Chiến lược **expand-and-contract**:
+**Expand-and-contract** strategy:
 
-1. Expand: thêm column/table/index nullable hoặc compatible.
-2. Deploy code có thể đọc schema cũ và mới.
-3. Dual-read hoặc backfill có kiểm soát nếu cần.
-4. Chuyển traffic và data ownership.
-5. Theo dõi không còn consumer phụ thuộc cấu trúc cũ.
-6. Contract: loại cột/bảng/logic cũ trong release riêng.
+1. Expand: add nullable or compatible columns/tables/indexes.
+2. Deploy code capable of reading both old and new schemas.
+3. Dual-read or controlled backfill if needed.
+4. Shift traffic and data ownership.
+5. Confirm no consumers still depend on the old structure.
+6. Contract: drop old columns/tables/logic in a separate release.
 
-Ví dụ:
+Example:
 
 ~~~text
-Release A: thêm new_status, vẫn duy trì old_status
-Release B: legacy/new đọc được cả hai
+Release A: add new_status while keeping old_status
+Release B: legacy/new can read both
 Backfill: copy old_status -> new_status
-Release C: new service dùng new_status làm owner
-Observe: không còn consumer đọc old_status
-Release D: xóa old_status sau khi hết rollback window
+Release C: new service uses new_status as owner
+Observe: no remaining consumers reading old_status
+Release D: drop old_status after rollback window expires
 ~~~
 
-Không drop column ngay khi new code deploy thành công. Có thể còn report, batch, admin tool hoặc một phiên bản service cũ vẫn đang đọc.
+Never drop columns as soon as new code deploys successfully. Reports, batches, admin tools, or old service instances may still be reading them.
 
-### 17.1. Schema ownership
+### 17.1. Schema Ownership
 
-Khi một service mới sở hữu domain, nên dần chuyển quyền quản lý schema sang service đó. Các service khác không tự truy cập bảng private của owner mới; dùng API/event hoặc projection được công bố.
+Once a new service owns a domain, gradually transfer schema governance to it. Other services must not directly access the new owner's private tables; use published APIs/events or projections.
 
-Trong giai đoạn chuyển tiếp, nếu cả legacy và new cùng ghi cùng bảng, phải có quy tắc write ownership rõ theo entity/partition/time window và test race conditions. Tránh hai bên cùng ghi một row theo kiểu "ai tới trước".
+During transition, if both legacy and new write to the same table, enforce clear write ownership by entity/partition/time window and test race conditions. Avoid having both write to the same row on a "first-come" basis.
 
-## 18. Data migration và backfill
+## 18. Data Migration and Backfill
 
-Trước khi new service nhận traffic, dữ liệu cần đủ để xử lý request:
+Before the new service serves traffic, data must suffice to handle requests:
 
-- Initial snapshot từ legacy.
-- Backfill lịch sử cần thiết.
-- Incremental changes trong lúc backfill.
-- Mapping IDs và reference keys.
+- Initial snapshot from legacy.
+- Required historical backfill.
+- Incremental changes during backfill.
+- Mapping of IDs and reference keys.
 - Defaults/null semantics.
-- Timezone/currency/enum conversion.
-- Deletes, tombstones và corrections.
-- Data quality checks và reconciliation.
+- Timezone/currency/enum conversions.
+- Deletes, tombstones, and corrections.
+- Data quality checks and reconciliation.
 
-### 18.1. Quy trình snapshot + CDC
+### 18.1. Snapshot + CDC Flow
 
 ~~~text
-T0: xác định snapshot cutoff/log position
-T1: bắt đầu copy lịch sử theo batch
-T2: capture các thay đổi mới trong transaction log
-T3: nạp snapshot vào new data store
-T4: áp CDC theo position/version
-T5: đối soát counts, totals và invariants
-T6: xác nhận lag trong SLO
-T7: cho phép shadow hoặc traffic stage đầu
+T0: establish snapshot cutoff/log position
+T1: start copying history in batches
+T2: capture ongoing changes in transaction log
+T3: load snapshot into new data store
+T4: apply CDC by position/version
+T5: reconcile counts, totals, and invariants
+T6: verify lag within SLO
+T7: permit shadow or initial traffic stage
 ~~~
 
-Cần dùng semantics của CDC tool/database cụ thể. Không tự ghép snapshot và log stream chỉ theo timestamp nếu có nguy cơ bỏ sót hoặc áp event cũ sau mới.
+Follow the semantics of your specific CDC tool/database. Never stitch snapshots and log streams by timestamp alone if gaps or out-of-order replays could occur.
 
 ### 18.2. Reconciliation
 
-Kiểm tra:
+Verify:
 
-- Row counts theo partition/status/time window.
+- Row counts by partition/status/time window.
 - Unique business keys.
-- Totals theo currency và trạng thái.
-- Relationship order/payment/refund.
-- State transitions hợp lệ.
-- Sample records từ cả happy path và edge cases.
+- Totals by currency and status.
+- Order/payment/refund relationships.
+- Valid state transitions.
+- Sample records from both happy paths and edge cases.
 - Deleted/archived records.
-- Event lag và duplicate count.
-- Các dữ liệu có thể chênh hợp lệ do eventual consistency.
+- Event lag and duplicate counts.
+- Legitimate differences due to eventual consistency.
 
-Chọn cùng cutoff/watermark và định nghĩa business metric. So tổng hiện tại của hai hệ thống khi CDC còn lag sẽ tạo mismatch giả.
+Use identical cutoffs/watermarks and business metric definitions. Comparing live totals across two systems while CDC lags generates false mismatches.
 
-### 18.3. Backfill an toàn
+### 18.3. Safe Backfills
 
-Backfill nên có:
+Backfills should have:
 
-- Job ID và source/target version.
-- Phạm vi dữ liệu, batch size, checkpoint.
-- Rate limit để bảo vệ OLTP và sink.
-- Retry/idempotency.
+- Job ID and source/target versions.
+- Data scope, batch size, and checkpoints.
+- Rate limits protecting OLTP and sinks.
+- Retries/idempotency.
 - Error quarantine.
-- Pause/resume.
-- Progress và estimated completion.
+- Pause/resume capability.
+- Progress and ETA reporting.
 - Data quality gates.
-- Dataset staging/atomic swap nếu cần.
-- Audit và quyền chạy.
+- Dataset staging/atomic swaps if needed.
+- Audits and execution permissions.
 
-Không chạy full-table scan không giới hạn trên primary chỉ vì migration cần nhanh. Nếu nguồn có read replica hoặc export snapshot được hỗ trợ, đánh giá tải và lag trước.
+Never run unbounded full-table scans on primary databases just to finish migration quickly. If supported read replicas or snapshot exports exist, evaluate load and lag first.
 
-## 19. Cache và search index trong migration
+## 19. Caches and Search Indexes During Migration
 
-Legacy có thể có cache key, invalidation rule và search index riêng. New service không thể mặc định dùng lại cache cũ nếu semantics khác.
+Legacy may have its own cache keys, invalidation rules, and search indexes. The new service cannot assume it can reuse legacy caches if semantics differ.
 
-Cần xem:
+Check:
 
-- Cache key namespace/version.
-- TTL và stale data tolerance.
-- Invalidation source/owner.
-- Warm-up và cold-start behavior.
-- Cache stampede.
-- Search index mapping/analyzer.
-- Eventual consistency của projection.
-- Cutover và rollback của cache/index.
+- Cache key namespaces/versions.
+- TTLs and stale-data tolerances.
+- Invalidation sources/owners.
+- Warm-up and cold-start behavior.
+- Cache stampedes.
+- Search index mappings/analyzers.
+- Eventual consistency of projections.
+- Cutover and rollback of caches/indexes.
 - Tenant/security boundaries.
-- Xử lý dữ liệu bị xóa hoặc thay đổi quyền.
+- Handling deleted data or permission changes.
 
-Một lỗi thường gặp là new service dùng cùng Redis key nhưng hiểu value theo schema mới, gây deserialize error hoặc trả dữ liệu sai. Dùng versioned key namespace khi cần và có kế hoạch dọn key cũ.
+A common pitfall is the new service reading the same Redis key while parsing values under a new schema, causing deserialization errors or returning wrong data. Use versioned key namespaces when needed and plan old-key cleanup.
 
-Với search, có thể xây index mới song song, chạy shadow queries và so relevance/filters, sau đó đổi alias/routing khi đủ điều kiện. Không ghi đè index cũ trước khi có cách rebuild/rollback.
+For search, build the new index alongside, run shadow queries comparing relevance/filters, then swap aliases/routing when ready. Never overwrite the old index before having a rebuild/rollback path.
 
-## 20. Legacy strangler facade có thể trở thành bottleneck
+## 20. Legacy Strangler Facades Can Become Bottlenecks
 
-Facade giúp điều phối nhưng nếu mọi request phải qua một service proxy trung tâm, nó có thể trở thành:
+A facade helps coordinate routing, yet if every request passes through a single central proxy service, it can become:
 
-- Single point of failure.
-- Bottleneck latency/throughput.
-- Nơi chứa quá nhiều domain logic.
-- Nơi giữ feature flags khó quản lý.
-- Một lớp coupling mới mà mọi team phải chờ.
-- Nơi làm sai auth/tenant routing.
+- A single point of failure.
+- A latency/throughput bottleneck.
+- A dumping ground for excessive domain logic.
+- A place holding unruly feature flags.
+- A new coupling layer every team must wait on.
+- A source of broken auth/tenant routing.
 
-Cần:
+Ensure:
 
-- Chạy nhiều replicas và có capacity phù hợp.
-- Stateless routing policy hoặc state store có HA.
-- Timeout/connection pooling hợp lý.
-- Fail-safe default route đã được xác định.
-- Metrics route decision và routing error.
-- Versioned policy/config.
-- Tránh lookup remote flag service cho mỗi request nếu nó tạo critical dependency; dùng cache/snapshot phù hợp.
-- Không cho phép client tự chọn target backend qua header không tin cậy.
-- Có kế hoạch giảm/loại facade khi migration hoàn tất.
+- Multiple replicas with adequate capacity.
+- Stateless routing policies or HA state stores.
+- Reasonable timeouts/connection pooling.
+- Defined fail-safe default routes.
+- Metrics on route decisions and routing errors.
+- Versioned policies/configs.
+- Avoid remote flag lookups per request if they create a critical dependency; use appropriate caches/snapshots.
+- Never allow clients to select target backends via untrusted headers.
+- Plan to shrink/remove the facade once migration completes.
 
-Nếu Gateway hiện tại đã có routing/flag capability, dùng lại có thể giảm thêm một hop và operational component. Nhưng phải kiểm tra nó có hỗ trợ quyết định theo domain/tenant, audit và rollback cần thiết hay không.
+If an existing Gateway already supports routing/flags, reusing it avoids an extra hop and operational component. Check whether it supports domain/tenant decisions, audits, and needed rollbacks.
 
-## 21. Authentication, authorization và identity trong hai hệ thống
+## 21. Authentication, Authorization, and Identity Across Both Systems
 
-Khi traffic chuyển từ legacy sang new, security behavior phải giữ hoặc cải thiện:
+As traffic moves from legacy to new, security behavior must stay equivalent or improve:
 
-- Cùng issuer/audience/scope contract phù hợp.
-- Không tin header do client tự gán.
-- Forward end-user identity theo cách có kiểm chứng.
-- Service-to-service identity tách biệt user identity.
-- Authorization theo resource/tenant tại owner.
-- Audit trail và trace context.
-- Secret rotation và certificate trust.
-- CORS, CSRF và rate limiting nếu có frontend/browser.
-- Error behavior không tiết lộ sự tồn tại của dữ liệu nhạy cảm.
+- Consistent issuer/audience/scope contracts.
+- Never trust client-supplied headers.
+- Forward end-user identity verifiably.
+- Separate service-to-service identity from user identity.
+- Resource/tenant authorization enforced at the owner.
+- Audit trails and trace context.
+- Secret rotation and certificate trust.
+- CORS, CSRF, and rate limiting if frontend/browser-facing.
+- Error behavior that does not leak existence of sensitive data.
 
-Một gateway có thể authenticate token nhưng new service vẫn cần kiểm tra quyền trên resource. Shadow traffic phải tránh tạo side effects và không gửi payload nhạy cảm tới môi trường không được phép.
+A gateway may authenticate tokens, yet the new service must still authorize resource access. Shadow traffic must avoid side effects and never send sensitive payloads into unauthorized environments.
 
-### 21.1. Parity về quyền truy cập
+### 21.1. Access Control Parity
 
-Trong shadow comparison, không chỉ so response của user được phép. Cần test cả:
+In shadow comparisons, do not compare only authorized-user responses. Also test:
 
-- User không thuộc tenant.
-- User chỉ có quyền read.
-- User có quyền admin theo scope.
-- Resource đã bị xóa hoặc chuyển owner.
-- Token hết hạn/audience sai.
-- Service identity thiếu quyền.
+- Users outside the tenant.
+- Read-only users.
+- Scoped admin users.
+- Deleted or reassigned resources.
+- Expired tokens or wrong audiences.
+- Service identities lacking permissions.
 
-Một migration thành công không được biến 403 của legacy thành 200 của new.
+A successful migration must never turn legacy's 403 into new's 200.
 
-## 22. Observability theo migration stage
+## 22. Observability by Migration Stage
 
-Không đủ nếu dashboard chỉ hiển thị tổng latency của cả legacy và new. Cần phân tách:
+Dashboards showing only combined latency of legacy and new are insufficient. Break down by:
 
-- service/implementation version.
-- route decision (legacy/new/shadow).
-- rollout stage và cohort.
-- region/zone.
-- request type/business outcome.
-- data freshness/version.
-- dependency latency.
-- error class/retry attempts.
-- rollback/flag events.
+- Service/implementation version.
+- Route decision (legacy/new/shadow).
+- Rollout stage and cohort.
+- Region/zone.
+- Request type/business outcome.
+- Data freshness/version.
+- Dependency latency.
+- Error classes/retry attempts.
+- Rollback/flag events.
 
-Ví dụ metric dimensions có cardinality được kiểm soát:
+Example metric dimensions with controlled cardinality:
 
 ~~~text
 migration_requests_total{
@@ -846,26 +846,26 @@ migration_route_decisions_total{
 }
 ~~~
 
-Không gắn tenant_id, user_id, order_id hoặc raw path động làm metric label. Những thông tin cần điều tra cụ thể có thể nằm trong logs/traces có access control phù hợp.
+Never attach `tenant_id`, `user_id`, `order_id`, or raw dynamic paths as metric labels. Investigation details belong in access-controlled logs/traces.
 
-### 22.1. Dashboard theo từng stage
+### 22.1. Stage-by-Stage Dashboards
 
-Một dashboard migration nên trả lời:
+A migration dashboard should answer:
 
-1. Bao nhiêu traffic đang vào legacy/new/shadow?
-2. Có cohort nào bị lệch traffic ngoài dự kiến?
-3. Success rate theo business outcome thế nào?
-4. p95/p99 theo cùng route và cohort?
-5. Có data parity mismatch, projection lag hoặc duplicate?
-6. Dependency nào đang saturation?
-7. Có authorization/error pattern khác legacy?
-8. Rollback/kill switch đã được test chưa?
-9. New service có đủ capacity nếu tăng stage tiếp theo?
-10. Legacy traffic thực sự giảm hay có hidden consumers còn gọi trực tiếp?
+1. How much traffic hits legacy/new/shadow?
+2. Is any cohort receiving unexpected traffic skew?
+3. What is the success rate by business outcome?
+4. What are p95/p99 latencies along identical routes and cohorts?
+5. Are there data parity mismatches, projection lags, or duplicates?
+6. Which dependencies are saturating?
+7. Do authorization/error patterns differ from legacy?
+8. Have rollbacks/kill switches been tested?
+9. Does the new service have capacity for the next stage increase?
+10. Is legacy traffic genuinely dropping, or are hidden consumers still calling it directly?
 
-### 22.2. Trace route decision
+### 22.2. Tracing Route Decisions
 
-Một span/event có thể ghi:
+A span/event can record:
 
 ~~~text
 migration.capability = catalog-read
@@ -875,258 +875,258 @@ migration.reason = tenant-cohort
 service.version = 2.0.0
 ~~~
 
-Đây là thuộc tính minh họa. Tránh đưa giá trị tenant/user nhạy cảm vào span. Route decision giúp nối lỗi với stage và xác định traffic đã thực sự đi đâu.
+These are illustrative attributes. Avoid putting sensitive tenant/user values into spans. Route decisions link errors to stages and verify where traffic actually went.
 
-## 23. Business metrics quan trọng hơn việc chỉ nhìn HTTP 200
+## 23. Business Metrics Matter More Than HTTP 200s
 
-Một hệ thống có thể trả 200 nhưng không thực hiện đúng nghiệp vụ:
+A system can return 200 while failing business logic:
 
-- Order được tạo hai lần.
-- Inventory bị giữ hai lần.
-- Payment authorization không gắn với order.
-- Refund bị mất.
-- Catalog trả giá cũ.
-- User nhìn thấy dữ liệu tenant khác.
-- Search index chưa cập nhật.
-- Command mới đã commit nhưng event projection không phát.
+- Orders created twice.
+- Inventory reserved twice.
+- Payment authorizations unlinked from orders.
+- Lost refunds.
+- Catalog returning stale prices.
+- Users viewing another tenant's data.
+- Search indexes out of date.
+- New commands committing without emitting projection events.
 
-Các SLI có thể gồm:
+Example SLIs:
 
 | Capability | Business SLI |
 |---|---|
-| Catalog | Tỷ lệ truy vấn trả đúng item/permission/price |
-| Inventory | Tỷ lệ reservation thành công và không oversell |
-| Orders | Tỷ lệ order state transition hợp lệ, không duplicate |
-| Payment | Tỷ lệ payment/order reconciliation khớp |
-| Search | Tỷ lệ kết quả đúng filter/relevance theo contract |
-| Reporting | Freshness và completeness theo cutoff |
-| Notification | Tỷ lệ gửi đúng recipient, không gửi lặp |
-| Workflow | Tỷ lệ hoàn tất trong deadline |
+| Catalog | Ratio of queries returning accurate items/permissions/prices |
+| Inventory | Reservation success rate without overselling |
+| Orders | Valid order state transition rate without duplicates |
+| Payment | Payment/order reconciliation match rate |
+| Search | Ratio of queries matching contract filters/relevance |
+| Reporting | Freshness and completeness at cutoff |
+| Notification | Rate delivered to right recipients without duplicates |
+| Workflow | Completion rate within deadline |
 
-Đặc biệt với payment, inventory và order, cần có reconciliation trước và sau mỗi stage. Không tăng traffic chỉ vì p95 của new thấp hơn nếu business correctness chưa được chứng minh.
+Especially for payments, inventory, and orders, reconcile before and after every stage. Never increase traffic simply because new p95 is lower if business correctness remains unproven.
 
-## 24. Error handling và fallback
+## 24. Error Handling and Fallback
 
-Một facade có thể fallback từ new sang legacy khi new trả lỗi, nhưng điều này không phải lúc nào cũng an toàn.
+A facade might fall back from new to legacy when new errors out, yet this is not always safe.
 
-Ví dụ GET catalog có thể đọc legacy khi new lỗi nếu dữ liệu tương thích. Nhưng POST create payment nếu new timeout sau khi commit thì gửi lại legacy có thể tạo payment thứ hai.
+For instance, catalog GETs may fall back to legacy on error if data is compatible. However, if a payment creation POST times out after committing in new, retrying against legacy could create a second payment.
 
-Trước khi cho phép fallback, xác định:
+Before allowing fallback, determine:
 
-- Operation read hay command?
-- Request có idempotency key không?
-- New đã có thể commit side effect chưa?
-- Có cách tra trạng thái operation không?
-- Legacy có đủ dữ liệu/version mới nhất không?
-- Retry/fallback có làm khuếch đại traffic không?
-- Response semantics có tương thích?
-- Client có thể nhận kết quả không chắc chắn hay cần polling?
+- Is the operation a read or a command?
+- Does the request carry an idempotency key?
+- Could new have committed a side effect?
+- Is there an operation-status lookup?
+- Does legacy hold the latest data/version?
+- Will retries/fallbacks amplify traffic?
+- Are response semantics compatible?
+- Can clients accept uncertain results or poll?
 
-### 24.1. Fallback theo operation
+### 24.1. Fallback by Operation Type
 
-| Operation | Fallback khả thi? | Điều kiện |
+| Operation | Fallback feasible? | Conditions |
 |---|---|---|
-| GET read-only | Thường dễ hơn | Legacy data đủ mới, cùng authorization |
-| Search | Có thể | Index/schema và query semantics tương thích |
-| Create order | Rủi ro cao | Idempotency, authoritative writer rõ |
-| Payment authorize | Rất thận trọng | Idempotency, status lookup, reconciliation |
-| Inventory reserve | Rủi ro cao | Reservation owner/consistency |
-| Export async | Có thể | Job identity và trạng thái không trùng |
-| Update profile | Tùy | Một writer và đồng bộ state |
+| Read-only GET | Usually easier | Fresh legacy data, identical authorization |
+| Search | Possible | Compatible index/schema and query semantics |
+| Create order | High risk | Idempotency, clear authoritative writer |
+| Payment authorize | Extreme caution | Idempotency, status lookup, reconciliation |
+| Inventory reserve | High risk | Reservation owner/consistency |
+| Async export | Possible | Non-duplicating job identity and state |
+| Profile update | Depends | Single writer and state synchronization |
 
-Không tạo retry/fallback tự động chỉ từ HTTP 500. Phải biết operation có thể đã commit hay chưa.
+Never build automatic retries/fallbacks solely on HTTP 500. You must know whether the operation might already have committed.
 
-## 25. Quản lý feature flags và routing policy
+## 25. Managing Feature Flags and Routing Policies
 
-Một flag migration nên có metadata:
+A migration flag should carry metadata:
 
-- Name và capability.
+- Name and capability.
 - Owner/team.
-- Mục đích và phạm vi.
-- Default per environment.
+- Purpose and scope.
+- Per-environment defaults.
 - Cohort/routing rules.
 - Rollout stages.
 - Guardrails.
-- Kill switch behavior.
+- Kill-switch behavior.
 - Audit/change history.
 - Expiry/removal date.
-- Người được quyền thay đổi.
+- Authorized modifiers.
 
-### 25.1. Tránh flag debt
+### 25.1. Avoiding Flag Debt
 
-Một flag được bật 100% trong sáu tháng nhưng không xóa sẽ tạo đường đi kép, test matrix lớn và khiến team không biết code legacy còn được dùng không.
+A flag left at 100% for six months without removal leaves dual code paths, bloated test matrices, and uncertainty over whether legacy code is still used.
 
-Khi 100% traffic đã chuyển và criteria ổn định:
+Once 100% traffic has migrated and criteria stabilize:
 
-1. Xác minh không có hidden caller.
-2. Xóa legacy routing branch.
-3. Xóa flag và config không còn dùng.
-4. Cập nhật tests/docs/catalog.
-5. Theo dõi sau khi loại bỏ.
-6. Thu hồi quyền/secret/route của phần cũ nếu phù hợp.
+1. Verify zero hidden callers.
+2. Delete the legacy routing branch.
+3. Delete obsolete flags and configs.
+4. Update tests/docs/catalogs.
+5. Monitor post-removal.
+6. Revoke old credentials/secrets/routes if applicable.
 
-Flag migration có lifecycle riêng; không để trở thành cấu hình vĩnh viễn.
+Migration flags have a finite lifecycle; never let them become permanent configuration.
 
-## 26. Kế hoạch cutover theo từng giai đoạn
+## 26. Phased Cutover Plan
 
-Một mẫu quy trình:
+Sample workflow:
 
-### Giai đoạn 0 — Khảo sát và baseline
+### Phase 0 — Assessment and Baseline
 
-- Xác định capability và domain owner.
-- Liệt kê callers, routes, jobs, tables, events và reports.
-- Đo traffic mix, latency, errors, business outcomes.
-- Xác định legacy behaviors và undocumented contracts.
-- Chốt source of truth, seam và rollback constraints.
-- Chọn một lát cắt có blast radius kiểm soát được.
+- Identify capability and domain owner.
+- List callers, routes, jobs, tables, events, and reports.
+- Measure traffic mix, latency, errors, business outcomes.
+- Document legacy behaviors and undocumented contracts.
+- Finalize source of truth, seam, and rollback constraints.
+- Choose a slice with controllable blast radius.
 
-### Giai đoạn 1 — Xây implementation mới
+### Phase 1 — Build New Implementation
 
-- Tạo API/event contracts.
-- Xây service/module và data model.
-- Đưa auth, observability, SLO và runbook vào từ đầu.
-- Tạo tests parity, edge cases và contract compatibility.
-- Xác định capacity và deployment strategy.
+- Create API/event contracts.
+- Build the service/module and data model.
+- Bake in auth, observability, SLOs, and runbooks from the start.
+- Build parity, edge-case, and contract-compatibility tests.
+- Define capacity and deployment strategy.
 
-### Giai đoạn 2 — Chuẩn bị dữ liệu
+### Phase 2 — Prepare Data
 
 - Initial snapshot/backfill.
-- CDC/event synchronization nếu cần.
-- Idempotency và ordering.
-- Reconciliation tại cùng cutoff.
-- Kiểm tra freshness và deletion semantics.
-- Xác định khi nào new có thể phục vụ read/command.
+- CDC/event synchronization if needed.
+- Idempotency and ordering.
+- Reconciliation at identical cutoffs.
+- Verify freshness and deletion semantics.
+- Define when new can serve reads/commands.
 
-### Giai đoạn 3 — Shadow
+### Phase 3 — Shadow
 
-- Gửi request bản sao có kiểm soát.
-- Ngăn side effects.
-- So normalized responses.
-- Theo dõi latency, capacity, security và mismatch.
-- Sửa lỗi trước khi new trở thành authoritative.
+- Send controlled request copies.
+- Prevent side effects.
+- Compare normalized responses.
+- Monitor latency, capacity, security, and mismatches.
+- Fix bugs before new becomes authoritative.
 
-### Giai đoạn 4 — Canary nhỏ
+### Phase 4 — Small Canary
 
-- Bật một cohort/route/tenant phù hợp.
-- Duy trì legacy cho phần còn lại.
-- Theo dõi business SLI và technical guardrails.
-- Có người trực và stop criteria.
-- Không tăng stage nếu sample chưa đủ hoặc data parity chưa đạt.
+- Enable an appropriate cohort/route/tenant.
+- Keep legacy for the remainder.
+- Monitor business SLIs and technical guardrails.
+- Maintain on-call staffing and stop criteria.
+- Do not advance stages if samples are insufficient or data parity fails.
 
-### Giai đoạn 5 — Mở rộng dần
+### Phase 5 — Gradual Expansion
 
-- Tăng stage theo policy.
-- Kiểm tra các cohort/regions/edge cases.
-- Reconcile state và event lag.
-- Cập nhật dependency owners.
-- Xem xét capacity và cost khi new nhận thêm tải.
+- Advance stages per policy.
+- Exercise varied cohorts/regions/edge cases.
+- Reconcile state and event lag.
+- Keep dependency owners updated.
+- Review capacity and cost as new absorbs more load.
 
-### Giai đoạn 6 — Cutover
+### Phase 6 — Cutover
 
-- Chuyển 100% traffic thuộc capability.
-- Chỉ định new là authoritative owner.
-- Chặn đường write cũ.
-- Giữ thời gian quan sát và rollback plan đã xác định.
-- Xác minh mọi caller/job/report đã chuyển.
+- Shift 100% of the capability's traffic.
+- Designate new as authoritative owner.
+- Block old write paths.
+- Maintain defined observation windows and rollback plans.
+- Verify all callers/jobs/reports migrated.
 
-### Giai đoạn 7 — Decommission
+### Phase 7 — Decommission
 
-- Xóa route/flag/adapter cũ.
-- Xóa legacy module/table/queue khi an toàn.
-- Thu hồi credentials và quyền.
-- Dừng jobs, alerts và dashboards không còn cần.
-- Giải phóng compute/storage.
-- Cập nhật sơ đồ kiến trúc, catalog và runbook.
-- Đo chi phí và operational burden sau migration.
+- Remove old routes/flags/adapters.
+- Delete legacy modules/tables/queues when safe.
+- Revoke old credentials and privileges.
+- Stop obsolete jobs, alerts, and dashboards.
+- Reclaim compute/storage.
+- Update architecture diagrams, catalogs, and runbooks.
+- Measure post-migration costs and operational burden.
 
-Các giai đoạn có thể lặp cho nhiều capabilities; không cần chờ toàn bộ ứng dụng hoàn tất mới loại bỏ từng module đã được thay thế an toàn.
+Phases can repeat across capabilities; you do not need to wait for the entire application to finish before retiring safely replaced modules.
 
-## 27. Kiểm thử migration
+## 27. Testing Migration
 
-### 27.1. Contract tests
+### 27.1. Contract Tests
 
-Kiểm tra API/event của new tương thích với callers và consumers đang tồn tại. Test success, validation, authorization, error codes, pagination, ordering, null/defaults và version compatibility.
+Verify new APIs/events remain compatible with existing callers and consumers. Test success cases, validation, authorization, error codes, pagination, ordering, nulls/defaults, and version compatibility.
 
-### 27.2. Characterization tests
+### 27.2. Characterization Tests
 
-Đối với legacy behavior khó hiểu, ghi lại hành vi quan sát được từ các inputs representative để làm baseline. Không phải behavior cũ nào cũng đúng; đánh dấu những hành vi cần giữ và những bug được phép sửa có chủ đích.
+For poorly understood legacy behavior, record observed outputs from representative inputs as a baseline. Not all old behaviors are correct; mark behaviors to preserve vs. bugs intentionally approved to fix.
 
-### 27.3. Golden dataset / differential tests
+### 27.3. Golden Dataset / Differential Tests
 
-Dùng bộ dữ liệu đã kiểm soát, chạy cả legacy và new rồi so kết quả theo business rules. Dataset cần có edge cases: trạng thái cũ, nulls, duplicate, timezone boundary, currency, deleted records, tenant isolation và lịch sử dài.
+Using a controlled dataset, execute both legacy and new and compare results against business rules. Datasets need edge cases: old states, nulls, duplicates, timezone boundaries, currencies, deleted records, tenant isolation, and long histories.
 
-### 27.4. Shadow tests
+### 27.4. Shadow Tests
 
-Đảm bảo shadow mode không phát side effects, không làm tăng tải vượt mức, không gửi dữ liệu nhạy cảm ra môi trường không được phép và có thể tắt ngay.
+Verify shadow mode produces no side effects, stays within load limits, leaks no sensitive data to unauthorized environments, and can be disabled instantly.
 
-### 27.5. Failure tests
+### 27.5. Failure Tests
 
-Mô phỏng:
+Simulate:
 
-- New service timeout hoặc 5xx.
-- Legacy timeout.
+- New service timeouts or 5xx.
+- Legacy timeouts.
 - Data projection lag.
-- Broker unavailable.
+- Broker unavailability.
 - Duplicate/out-of-order events.
 - Database pool exhaustion.
-- Feature flag service mất kết nối.
-- Gateway routing config sai.
-- Pod restart trong lúc có request.
-- Một vùng bị network partition.
+- Feature-flag service disconnects.
+- Misconfigured gateway routing.
+- Pod restarts during active requests.
+- Regional network partitions.
 
-Xác nhận fallback, timeout, retry, alert và recovery có hành vi đúng.
+Verify fallbacks, timeouts, retries, alerts, and recovery behave as intended.
 
-### 27.6. Load and soak tests
+### 27.6. Load and Soak Tests
 
-Traffic 1% ở canary có thể ít nhưng khi 100% traffic vào new, pool/DB/provider có thể quá tải. Test ở mức peak đại diện, burst, long-running soak, cold cache và autoscaling. Không suy capacity 100% bằng phép nhân tuyến tính nếu dependency hoặc contention dùng chung.
+1% canary traffic may look light, yet 100% traffic on new can overload pools/DBs/providers. Test representative peaks, bursts, long-running soak runs, cold caches, and autoscaling. Do not extrapolate 100% capacity linearly if dependencies or shared contention exist.
 
-## 28. Các lỗi migration thường gặp
+## 28. Common Migration Mistakes
 
-### 28.1. Không phát hiện hidden callers
+### 28.1. Missing Hidden Callers
 
-Một cronjob, admin tool hoặc integration cũ vẫn gọi trực tiếp legacy endpoint/database sau cutover. Kết quả: legacy không thể shutdown hoặc state diverge.
+A cron job, admin tool, or legacy integration keeps calling the legacy endpoint/database post-cutover. Result: legacy cannot shut down or states diverge.
 
-Cách giảm: inventory access logs, DB clients, job schedules, network flows, API consumers và service catalog; dùng deprecation signals có thời hạn.
+Mitigation: inventory access logs, DB clients, job schedules, network flows, API consumers, and service catalogs; use time-bound deprecation signals.
 
-### 28.2. Facade chỉ route HTTP nhưng batch vẫn đọc DB cũ
+### 28.2. Facade Routes HTTP While Batches Still Read Old DB
 
-Một capability tưởng đã chuyển nhưng báo cáo/ETL vẫn truy vấn legacy tables. Cần map toàn bộ consumers, không chỉ API.
+A capability seems migrated while reports/ETL still query legacy tables. Map all consumers, not just APIs.
 
-### 28.3. Hai hệ thống cùng ghi authoritative state
+### 28.3. Two Systems Writing Authoritative State
 
-Tạo race, lost updates và reconciliation phức tạp. Xác định một owner theo state/partition/time và chuyển quyền có kiểm soát.
+Causes races, lost updates, and complex reconciliation. Designate one owner per state/partition/time and transfer authority deliberately.
 
-### 28.4. Percentage traffic không đại diện
+### 28.4. Unrepresentative Percentage Traffic
 
-Cohort nhỏ có ít dữ liệu hoặc chỉ gồm internal users. Tăng traffic theo sample count, segment coverage và risk, không chỉ theo đồng hồ.
+Small cohorts hold little data or consist solely of internal users. Advance traffic by sample counts, segment coverage, and risk—not just wall-clock time.
 
-### 28.5. Shadow gây side effects
+### 28.5. Shadow Causing Side Effects
 
-Gửi duplicate payment hoặc email. Shadow phải read-only/sandbox/side-effect disabled và được test.
+Produces duplicate payments or emails. Shadow must be read-only/sandboxed/side-effect disabled and tested.
 
-### 28.6. Rollback chỉ có routing flag
+### 28.6. Rollback Relies Solely on a Routing Flag
 
-New đã ghi dữ liệu mà legacy không biết. Cần data compatibility, projection lag, idempotency và compensation plan.
+New wrote data unknown to legacy. Plan data compatibility, projection lag, idempotency, and compensation.
 
-### 28.7. Eventual consistency không được công bố
+### 28.7. Uncommunicated Eventual Consistency
 
-Người dùng thấy stale order status sau khi write. Cần read-your-writes strategy, consistency token hoặc route read về owner.
+Users see stale order statuses after writes. Provide read-your-writes strategies, consistency tokens, or route reads to the owner.
 
-### 28.8. Legacy không bao giờ được xóa
+### 28.8. Legacy Never Removed
 
-Team giữ facade, adapter, table, job và feature flags mãi mãi. Cần decommission owner, deadline, acceptance criteria và ngân sách cleanup.
+Teams leave facades, adapters, tables, jobs, and feature flags forever. Assign a decommission owner, deadline, acceptance criteria, and cleanup budget.
 
-### 28.9. Tách service trước khi hiểu domain
+### 28.9. Splitting Services Before Understanding the Domain
 
-New service chỉ là remote wrapper quanh legacy DB; network call tăng nhưng coupling vẫn nguyên. Phải thiết lập domain ownership và data boundary thực sự.
+The new service becomes a remote wrapper around the legacy DB; network calls increase while coupling stays unchanged. Establish real domain ownership and data boundaries.
 
-### 28.10. Không theo dõi correctness
+### 28.10. Ignoring Correctness Monitoring
 
-Dashboard chỉ thấy latency/error rate, trong khi duplicate orders hoặc missing refunds xuất hiện. Business reconciliation phải là guardrail.
+Dashboards show only latency/error rates while duplicate orders or missing refunds accumulate. Business reconciliation must act as a guardrail.
 
-## 29. Ví dụ: chuyển Catalog từ legacy monolith sang service mới
+## 29. Example: Migrating Catalog from Legacy Monolith to a New Service
 
-### 29.1. Hiện trạng
+### 29.1. Current State
 
 ~~~text
 Legacy Monolith
@@ -1136,14 +1136,14 @@ Legacy Monolith
   - product tables
   - category tables
   - image metadata
-  - price rules (một phần)
+  - price rules (partial)
 ~~~
 
-Một số chức năng khác của monolith vẫn cần product data. Client đang gọi /api/products. Team muốn chuyển catalog query và quản lý sản phẩm sang Catalog Service.
+Other monolith functions still need product data. Clients call `/api/products`. The team wants to move catalog queries and product management to Catalog Service.
 
-### 29.2. Chọn boundary
+### 29.2. Choosing Boundaries
 
-Catalog Service sở hữu product metadata, category và lifecycle publish/unpublish. Pricing và Inventory vẫn do service/module khác sở hữu. Catalog không tự ghi giá tồn kho vào DB của Inventory.
+Catalog Service owns product metadata, categories, and publish/unpublish lifecycles. Pricing and Inventory remain owned by other services/modules. Catalog never writes stock prices into Inventory's DB.
 
 Contract:
 
@@ -1155,49 +1155,49 @@ PATCH /catalog/items/{sku}
 POST /catalog/items/{sku}/publish
 ~~~
 
-Các command có authorization và audit. Search query có thể dùng projection/index riêng.
+Commands enforce authorization and auditing. Search queries can use a separate projection/index.
 
-### 29.3. Data preparation
+### 29.3. Data Preparation
 
-- Backfill product/category từ legacy.
-- Tạo mapping ID/sku.
-- CDC hoặc outbox cho thay đổi trong giai đoạn sync.
-- Chọn thời điểm cutover writer.
-- Reconcile counts, SKU uniqueness, published status, category relationships.
-- Xác minh image metadata và references.
+- Backfill products/categories from legacy.
+- Create ID/SKU mappings.
+- Set up CDC or outbox for changes during sync.
+- Select writer cutover timestamp.
+- Reconcile counts, SKU uniqueness, published statuses, category relationships.
+- Verify image metadata and references.
 
-### 29.4. Shadow reads
+### 29.4. Shadow Reads
 
-Gateway vẫn trả response từ legacy nhưng gửi shadow GET tới new. Normalization bỏ các field generated timestamp khác nhau. So status, product attributes, permissions, category membership và latency.
+Gateway returns legacy responses while sending shadow GETs to new. Normalization ignores differing generated timestamps. Compare statuses, product attributes, permissions, category memberships, and latency.
 
 ### 29.5. Canary
 
-Bật 1% cohort phù hợp cho GET. Theo dõi p95, error, mismatch, cache hit, data freshness và authorization. Sau khi đạt sample/guardrails, tăng 5%, 25%, 50%, 100%.
+Enable a 1% cohort for GETs. Watch p95, errors, mismatches, cache hits, data freshness, and authorization. After hitting sample/guardrail targets, increase to 5%, 25%, 50%, 100%.
 
-### 29.6. Chuyển write ownership
+### 29.6. Transferring Write Ownership
 
-Trước khi nhận POST/PATCH từ new:
+Before accepting POST/PATCH in new:
 
-- Dừng legacy writer hoặc route command về owner mới.
-- Xử lý in-flight writes và sequence/version.
-- Đồng bộ legacy consumers bằng event/projection nếu còn cần.
-- Kiểm tra idempotency, optimistic concurrency và audit.
-- Xác minh mọi admin tool/cronjob đã chuyển.
+- Stop legacy writers or route commands to the new owner.
+- Handle in-flight writes and sequences/versions.
+- Sync legacy consumers via events/projections if still needed.
+- Verify idempotency, optimistic concurrency, and audits.
+- Confirm all admin tools/cron jobs migrated.
 
 ### 29.7. Decommission
 
-- Chặn direct legacy product write.
-- Chuyển các batch jobs và reports.
-- Xóa legacy product controller/repository/table sau thời gian an toàn.
-- Thu hồi DB credentials và permissions cũ.
-- Xóa route/flag và dashboard không còn cần.
-- Cập nhật service catalog và sơ đồ phụ thuộc.
+- Block direct legacy product writes.
+- Migrate batch jobs and reports.
+- Delete legacy product controllers/repositories/tables after a safety window.
+- Revoke old DB credentials and permissions.
+- Remove obsolete routes/flags and dashboards.
+- Update the service catalog and dependency diagrams.
 
-Không chuyển Pricing hoặc Inventory chỉ vì chúng xuất hiện trong cùng màn hình Product. Mỗi capability cần seam, owner và migration plan riêng.
+Do not migrate Pricing or Inventory simply because they share the Product screen. Each capability needs its own seam, owner, and migration plan.
 
-## 30. Ví dụ routing facade bằng Spring Boot
+## 30. Example Routing Facade in Spring Boot
 
-Một facade tối giản có thể dùng một interface chọn implementation. Đây là minh họa logic, không phải production-ready feature flag framework.
+A minimal facade can use an interface to select implementations. This illustrates logic only, not a production-ready feature-flag framework.
 
 ~~~java
 public interface CatalogReader {
@@ -1243,7 +1243,7 @@ public class NewCatalogReader implements CatalogReader {
 }
 ~~~
 
-Facade chọn target:
+Facade selecting the target:
 
 ~~~java
 @Service
@@ -1270,22 +1270,22 @@ public class CatalogFacade {
 }
 ~~~
 
-MigrationPolicy cần được định nghĩa với config/flag provider, deterministic cohort assignment, audit và safe default. tenantKey phải đến từ identity đã xác thực, không nhận tùy tiện từ query/header client. Code mẫu bỏ qua metrics, timeout, exception mapping và tracing; triển khai thực cần bổ sung các cross-cutting concerns đó.
+`MigrationPolicy` must back onto a config/flag provider with deterministic cohort assignment, audits, and safe defaults. `tenantKey` must originate from authenticated identity, never arbitrarily from client query parameters/headers. Sample code omits metrics, timeouts, exception mapping, and tracing; real implementations must include those cross-cutting concerns.
 
-### 30.1. Không fallback mù
+### 30.1. Do Not Blindly Fall Back
 
-Không nên viết:
+Avoid writing:
 
 ~~~text
 try new
 catch any error -> legacy
 ~~~
 
-Cách đó có thể che lỗi new, làm tải legacy tăng bất ngờ và tạo double side effect nếu request đã commit. Fallback phải được quyết định theo operation, error class, commit uncertainty và data consistency.
+That hides bugs in new, unpredictably spikes legacy load, and creates duplicate side effects if requests already committed. Fallbacks must depend on operation type, error class, commit uncertainty, and data consistency.
 
-## 31. Chiến lược routing ở Gateway/Ingress
+## 31. Routing Strategies at Gateway/Ingress
 
-Một gateway có thể route theo path:
+A gateway can route by path:
 
 ~~~yaml
 # Pseudocode-like example: exact syntax depends on gateway/controller.
@@ -1296,261 +1296,261 @@ routes:
     destination: legacy-monolith
 ~~~
 
-Với canary percentage hoặc tenant cohort, dùng capability thực tế của gateway/controller/service mesh hoặc một routing service được kiểm soát. Không giả định YAML trên là resource chuẩn của Kubernetes.
+For canary percentages or tenant cohorts, use actual capabilities of your gateway/controller/service mesh or a controlled routing service. Do not assume the YAML above is a standard Kubernetes resource.
 
-Cần kiểm tra:
+Check:
 
-- Sticky/deterministic cohort.
-- Header trust boundary.
-- Path rewrite và forwarded headers.
+- Sticky/deterministic cohorts.
+- Header trust boundaries.
+- Path rewrites and forwarded headers.
 - Authentication/authorization propagation.
-- Timeout/retry policy ở gateway và downstream.
-- Connection pooling và HTTP protocol.
+- Timeout/retry policies at gateway and downstream.
+- Connection pooling and HTTP protocols.
 - Routing config rollout/rollback.
 - Metrics per destination.
 - Gateway availability/capacity.
-- Behavior khi flag provider unavailable.
+- Behavior when the flag provider is unavailable.
 
-Một header như X-Route-To: new do client tự gửi không được phép quyết định đi thẳng vào backend nội bộ. Routing policy phải được xác thực và audit.
+A client-supplied header like `X-Route-To: new` must never dictate routing directly to internal backends. Routing policies must be authenticated and audited.
 
-## 32. Kiểm soát blast radius và capacity
+## 32. Controlling Blast Radius and Capacity
 
-Một service mới có thể đúng chức năng nhưng chưa chịu được traffic production:
+A new service may be functionally correct yet unable to sustain production load:
 
-- CPU/memory requests chưa phù hợp.
-- DB pool quá nhỏ hoặc quá lớn.
-- Cache cold và stampede.
-- Provider quota thấp.
-- Autoscaling phản ứng chậm.
-- Node capacity chưa đủ.
-- Trace/log sampling gây overhead.
-- Downstream services chưa được capacity test.
+- Inappropriate CPU/memory requests.
+- Undersized or oversized DB pools.
+- Cold caches and stampedes.
+- Low provider quotas.
+- Slow autoscaling reactions.
+- Insufficient node capacity.
+- Trace/log sampling overhead.
+- Downstream services untested for capacity.
 
-Khi tăng stage, đánh giá **tải tổng thể**: legacy load giảm bao nhiêu, new load tăng bao nhiêu, shared dependencies có thay đổi ra sao. Nếu new và legacy cùng dùng một DB/provider, giảm load tại một process không đồng nghĩa giảm tổng load dependency.
+When increasing stages, evaluate **total load**: how much legacy load drops, how much new load rises, and how shared dependencies shift. If new and legacy share a DB/provider, lowering load on one process does not reduce total dependency load.
 
-Giữ max traffic stage dưới capacity đã thử nghiệm, có headroom cho burst và rollout. Không dùng 100% production traffic làm load test lần đầu.
+Keep maximum stage traffic below tested capacity with headroom for bursts and rollouts. Never use 100% production traffic as your first load test.
 
-## 33. Thời điểm legacy được coi là đã thay thế
+## 33. When Is Legacy Considered Replaced?
 
-Không phải chỉ khi 100% API traffic đi new. Một capability chỉ có thể decommission khi:
+Not merely when 100% of API traffic hits new. A capability can be decommissioned only when:
 
-- Không còn caller chính thức gọi đường cũ.
-- Không còn job/cron/batch/admin tool phụ thuộc.
-- New là owner rõ ràng của state transitions.
-- Dữ liệu đã chuyển và reconciliation đạt tiêu chí.
-- Events/consumers/downstream dependencies đã chuyển.
-- Reporting/analytics và audit đã có nguồn mới.
-- Không còn rollback requirement chưa được xử lý.
-- Runbook, alerts, dashboards và catalog đã cập nhật.
-- Security/DB credentials cũ có thể thu hồi.
-- Hạ tầng và chi phí cũ đã được tính.
-- Domain owner và platform/operations xác nhận readiness.
+- No legitimate callers hit the old path.
+- No jobs/crons/batches/admin tools still depend on it.
+- New is the clear owner of state transitions.
+- Data is migrated and reconciliation passes criteria.
+- Events/consumers/downstream dependencies have migrated.
+- Reporting/analytics and audits use the new source.
+- No unresolved rollback requirements remain.
+- Runbooks, alerts, dashboards, and catalogs are updated.
+- Old security/DB credentials can be revoked.
+- Old infrastructure and costs are accounted for.
+- Domain owners and platform/operations confirm readiness.
 
-Có thể dùng access logs/DB audit/network telemetry để chứng minh legacy path không còn được dùng trong một cửa sổ phù hợp. Không dựa vào việc "team nghĩ không còn ai gọi".
+Use access logs/DB audits/network telemetry to prove the legacy path saw zero usage over a suitable window. Never rely on "the team thinks nobody calls it anymore."
 
-### 33.1. Legacy decommission checklist
+### 33.1. Legacy Decommission Checklist
 
-- [ ] Tắt routing/flag cũ.
-- [ ] Chặn API/endpoint cũ theo giai đoạn và có cảnh báo caller còn lại.
-- [ ] Dừng scheduled jobs và batch consumers cũ.
-- [ ] Chuyển database ownership/migrations.
-- [ ] Backup/archive dữ liệu theo retention.
-- [ ] Thu hồi service accounts, DB users, secrets và certificates.
-- [ ] Xóa queues/topics cũ khi retention/replay policy cho phép.
-- [ ] Xóa code, tests, configs, dashboards và alerts không còn dùng.
-- [ ] Giải phóng compute/storage/load balancer.
-- [ ] Cập nhật architecture diagram và service catalog.
-- [ ] Xác nhận cost reduction và operational ownership.
-- [ ] Theo dõi sau shutdown và có kế hoạch xử lý hidden dependency.
+- [ ] Disable old routing/flags.
+- [ ] Phase out old APIs/endpoints with warnings to remaining callers.
+- [ ] Stop old scheduled jobs and batch consumers.
+- [ ] Transfer database ownership/migrations.
+- [ ] Back up/archive data per retention policies.
+- [ ] Revoke old service accounts, DB users, secrets, and certificates.
+- [ ] Delete old queues/topics when retention/replay policies allow.
+- [ ] Remove obsolete code, tests, configs, dashboards, and alerts.
+- [ ] Release compute/storage/load balancers.
+- [ ] Update architecture diagrams and service catalogs.
+- [ ] Confirm cost reductions and operational ownership.
+- [ ] Monitor post-shutdown with a plan for hidden dependencies.
 
-## 34. Đo thành công của chương trình migration
+## 34. Measuring Migration Program Success
 
-Không chỉ đo số microservices mới hoặc tỷ lệ traffic đã chuyển. Các chỉ số có ý nghĩa:
+Do not measure only the count of new microservices or shifted traffic percentages. Meaningful metrics:
 
-| Nhóm | Chỉ số |
+| Category | Metric |
 |---|---|
-| Delivery | Lead time cho một capability, số lần rollout bị dừng |
-| Reliability | Error rate, SLO attainment, incident rate |
+| Delivery | Lead time per capability, number of halted rollouts |
+| Reliability | Error rates, SLO attainment, incident rates |
 | Performance | p95/p99, throughput, resource cost per transaction |
-| Correctness | Parity mismatch, duplicate/missing records, reconciliation |
+| Correctness | Parity mismatches, duplicate/missing records, reconciliation |
 | Data | CDC lag, projection freshness, backfill completion |
 | Operations | MTTR/mitigation time, on-call load, runbook usage |
-| Architecture | Legacy dependencies còn lại, direct DB access |
-| Decommission | Legacy compute/storage/credentials đã thu hồi |
-| Developer experience | Độ khó deploy, test và vận hành |
-| Business value | Năng lực mới, thời gian thay đổi, rủi ro giảm |
+| Architecture | Remaining legacy dependencies, direct DB access |
+| Decommission | Legacy compute/storage/credentials reclaimed |
+| Developer experience | Ease of deploying, testing, and operating |
+| Business value | New capabilities, faster change delivery, reduced risk |
 
-Một migration tăng số service nhưng tăng lỗi, chi phí và on-call burden có thể chưa thành công. Cần so với mục tiêu ban đầu: scale độc lập, thay đổi nhanh hơn, giảm rủi ro legacy, cải thiện reliability hoặc cho phép phát triển capability mới.
+A migration increasing service count while increasing errors, costs, and on-call burden has not succeeded. Compare against initial goals: independent scaling, faster changes, reduced legacy risk, improved reliability, or enabling new capabilities.
 
-## 35. Runbook cho một stage chuyển traffic
+## 35. Runbook for a Traffic-Shifting Stage
 
-Trước stage:
+Before the stage:
 
-1. Xác nhận change ticket, owner và người trực.
-2. Xác nhận version, config, routing policy và stage hiện tại.
-3. Kiểm tra baseline metrics, data freshness, parity và capacity.
-4. Kiểm tra rollback route và kill switch.
-5. Kiểm tra các dependency có incident đang diễn ra không.
-6. Thống nhất go/hold/rollback criteria.
-7. Xác nhận business test/synthetic transaction.
+1. Verify change ticket, owner, and on-call engineer.
+2. Verify version, config, routing policy, and current stage.
+3. Check baseline metrics, data freshness, parity, and capacity.
+4. Verify rollback routes and kill switches.
+5. Check whether dependencies have ongoing incidents.
+6. Agree on go/hold/rollback criteria.
+7. Confirm business/synthetic test transactions.
 
-Trong stage:
+During the stage:
 
-1. Tăng cohort theo policy.
-2. Xác minh actual traffic distribution, không chỉ desired percentage.
-3. Theo dõi errors, latency, business outcomes, data lag và dependency.
-4. Chọn trace đại diện từ new và legacy.
-5. Không thay thêm config không liên quan trong cùng thời điểm.
-6. Ghi stage marker và quyết định.
-7. Dừng tăng nếu sample chưa đủ hoặc guardrail không đạt.
+1. Increase cohort per policy.
+2. Verify actual traffic distribution, not just desired percentage.
+3. Monitor errors, latency, business outcomes, data lag, and dependencies.
+4. Inspect representative traces from both new and legacy.
+5. Do not alter unrelated configs at the same time.
+6. Record stage markers and decisions.
+7. Stop advancing if samples are insufficient or guardrails fail.
 
-Khi có vấn đề:
+When problems occur:
 
-1. Xác nhận tác động và phạm vi.
-2. Hold rollout hoặc kill switch.
-3. Chọn mitigation theo loại operation.
-4. Kiểm tra commit uncertainty, in-flight work và data projection.
-5. Route về legacy chỉ khi đường cũ còn authoritative/đủ dữ liệu và rollback an toàn.
-6. Nếu không thể route back, dùng forward-fix hoặc business compensation đã thiết kế.
-7. Xác nhận business SLI phục hồi.
-8. Ghi timeline, preserve traces/logs và mở incident review.
+1. Confirm impact and scope.
+2. Hold rollout or trigger kill switch.
+3. Pick mitigation by operation type.
+4. Check commit uncertainty, in-flight work, and data projections.
+5. Route back to legacy only if the old path remains authoritative/sufficiently fresh and rollback is safe.
+6. If routing back is unsafe, execute pre-designed forward-fixes or business compensation.
+7. Confirm business SLIs recover.
+8. Record timeline, preserve traces/logs, and open an incident review.
 
-Sau stage:
+After the stage:
 
-1. Lưu kết quả, sample size và cohort.
-2. Reconcile dữ liệu theo cutoff.
-3. Cập nhật migration dashboard và risk register.
-4. Quyết định tiếp tục, giữ stage hoặc rollback.
-5. Xử lý các mismatch trước khi tăng tỷ lệ.
+1. Save results, sample sizes, and cohorts.
+2. Reconcile data at cutoff.
+3. Update migration dashboards and risk registers.
+4. Decide to advance, hold, or roll back.
+5. Resolve mismatches before raising percentages.
 
-## 36. Bài tập thực hành
+## 36. Practical Exercises
 
-### Bài 1 — Chọn seam
+### Exercise 1 — Choosing a Seam
 
-Một monolith có Catalog, Pricing, Orders và Payments. Catalog có API riêng, dữ liệu product không được module khác ghi trực tiếp; Pricing đọc product data và có logic độc lập.
+A monolith contains Catalog, Pricing, Orders, and Payments. Catalog has its own API and its product data is not written directly by other modules; Pricing reads product data and has independent logic.
 
-**Câu hỏi:** Có nên chuyển toàn bộ Product/Pricing/Orders/Payments cùng lúc?
+**Question:** Should Product/Pricing/Orders/Payments all migrate simultaneously?
 
-**Đáp án:** Không có lý do để chuyển cùng lúc. Có thể chọn Catalog read path làm lát cắt đầu nếu contract và freshness rõ, rồi đánh giá Pricing riêng. Orders/Payments có side effects và invariant cần migration plan khác.
+**Answer:** There is no reason to migrate all at once. You can pick the Catalog read path as the first slice if contracts and freshness are clear, then evaluate Pricing separately. Orders/Payments carry side effects and invariants needing separate migration plans.
 
-### Bài 2 — Percentage routing
+### Exercise 2 — Percentage Routing
 
-Một gateway đặt 5% request vào new service, nhưng 5% request đó toàn bộ đến từ một tenant lớn. Có thể kết luận new service đã được test trên traffic đại diện không?
+A gateway sends 5% of requests to the new service, yet all 5% come from one large tenant. Can we conclude the new service was tested on representative traffic?
 
-**Đáp án:** Không. Cần xem tenant distribution, route mix, payload và cohort. Có thể chọn deterministic cohort và mở rộng theo các phân đoạn có đặc tính khác nhau.
+**Answer:** No. Inspect tenant distribution, route mix, payloads, and cohorts. Choose deterministic cohorts and expand across segments with diverse traits.
 
-### Bài 3 — Shadow side effects
+### Exercise 3 — Shadow Side Effects
 
-Một endpoint POST /payments/authorize được shadow sang new implementation. Cả legacy và new đều gọi provider.
+A `POST /payments/authorize` endpoint is shadowed to the new implementation. Both legacy and new call the provider.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Đáp án:** Có thể tạo hai payment authorizations. Shadow phải không thực hiện side effects hoặc dùng provider sandbox/mock và dữ liệu tách biệt; chỉ một bên là authoritative.
+**Answer:** Two payment authorizations could occur. Shadowing must avoid side effects or use provider sandboxes/mocks and isolated data; only one side is authoritative.
 
-### Bài 4 — Rollback sau khi new đã ghi
+### Exercise 4 — Rollback After New Has Written
 
-New Order Service đã tạo 500 đơn, nhưng event sang legacy projection đang trễ 10 phút. New gặp lỗi và team route toàn bộ traffic về legacy.
+New Order Service created 500 orders, while events to the legacy projection lag by 10 minutes. New fails and the team routes all traffic back to legacy.
 
-**Câu hỏi:** Có an toàn không?
+**Question:** Is this safe?
 
-**Đáp án:** Chưa thể kết luận. Legacy có thể không nhìn thấy 500 đơn vừa tạo; route back có thể cho phép duplicate hoặc ghi đè state. Cần chờ/khôi phục projection, tra cứu owner mới, hoặc dùng forward-fix/compensation. Rollback policy phải được thiết kế trước.
+**Answer:** Not conclusively. Legacy may not yet see the 500 newly created orders; routing back can allow duplicates or overwrite state. Wait for/recover the projection, query the new owner, or use forward-fix/compensation. Rollback policies must be designed upfront.
 
-### Bài 5 — Dual-write
+### Exercise 5 — Dual-Write
 
-Legacy và new cùng cập nhật product stock trong hai DB. Một lần ghi thành công ở new nhưng timeout ở legacy.
+Legacy and new both update product stock across two DBs. One write succeeds in new but times out in legacy.
 
-**Câu hỏi:** Vì sao retry cả hai không đủ?
+**Question:** Why is retrying both insufficient?
 
-**Đáp án:** Không biết lần ghi nào đã commit; retry có thể ghi lặp hoặc tạo state diverge. Cần một authoritative writer, idempotency/version và event projection/reconciliation. Tránh dual-write trực tiếp không có coordination.
+**Answer:** You do not know which write committed; retries can double-write or diverge state. Use one authoritative writer, idempotency/versioning, and event projections/reconciliation. Avoid uncoordinated direct dual-writes.
 
-### Bài 6 — Read-your-writes
+### Exercise 6 — Read-Your-Writes
 
-User cập nhật catalog item qua new service rồi lập tức GET qua route vẫn đang vào legacy projection.
+A user updates a catalog item via the new service and immediately sends a GET that routes to a legacy projection.
 
-**Câu hỏi:** User có thể thấy gì?
+**Question:** What might the user see?
 
-**Đáp án:** Giá trị cũ do projection lag. Cần routing nhất quán theo owner, read-your-writes token/version hoặc đọc trực tiếp new owner trong thời gian phù hợp.
+**Answer:** Stale values due to projection lag. Use consistent owner routing, read-your-writes tokens/versions, or read directly from the new owner when appropriate.
 
-### Bài 7 — Canary guardrail
+### Exercise 7 — Canary Guardrail
 
-New service có p95 thấp hơn legacy nhưng business success giảm 0,5% do một số SKU không tìm thấy.
+The new service shows lower p95 than legacy, yet business success drops 0.5% because some SKUs are not found.
 
-**Câu hỏi:** Có nên tăng từ 25% lên 50%?
+**Question:** Should traffic increase from 25% to 50%?
 
-**Đáp án:** Không. Correctness guardrail không đạt; giữ/rollback và điều tra dữ liệu, mapping, contract. Latency không bù được nghiệp vụ sai.
+**Answer:** No. The correctness guardrail failed; hold/roll back and investigate data, mappings, and contracts. Latency never compensates for wrong business outcomes.
 
-### Bài 8 — Decommission
+### Exercise 8 — Decommission
 
-Sau cutover, access log API cũ không có request trong 7 ngày. Có thể xóa DB/table legacy ngay không?
+Seven days post-cutover, legacy API access logs show zero requests. Can legacy DBs/tables be deleted immediately?
 
-**Đáp án:** Chưa chắc. Cần xem batch jobs, direct DB clients, reporting, scheduled jobs, retention, backups và các chu kỳ nghiệp vụ ít xảy ra hơn 7 ngày. Dùng nhiều nguồn bằng chứng và kế hoạch decommission.
+**Answer:** Not necessarily. Check batch jobs, direct DB clients, reporting, scheduled jobs, retention, backups, and business cycles occurring less frequently than every 7 days. Use multiple evidence sources and a decommission plan.
 
-### Bài 9 — Facade failure
+### Exercise 9 — Facade Failure
 
-Facade flag provider bị outage. Hệ thống có nên route toàn bộ request về new?
+The facade's flag provider suffers an outage. Should the system route all requests to new?
 
-**Đáp án:** Phải theo safe default đã thiết kế cho capability và consistency. Không mặc định new là an toàn; có thể dùng cached policy snapshot, route legacy, reject/hold hoặc degraded mode tùy data ownership và operation. Quyết định phải được test trước.
+**Answer:** Follow the safe default designed for that capability and consistency model. Never assume new is safe by default; use cached policy snapshots, route to legacy, reject/hold, or enter degraded mode depending on data ownership and operation type. Decisions must be tested beforehand.
 
-### Bài 10 — Phân biệt Strangler và canary
+### Exercise 10 — Distinguishing Strangler from Canary
 
-Team deploy v2 của cùng Catalog Service bằng canary 10%, nhưng vẫn giữ cùng database/schema và ownership.
+A team deploys v2 of the same Catalog Service as a 10% canary while keeping the exact same database/schema and ownership.
 
-**Câu hỏi:** Đây đã là Strangler Fig chưa?
+**Question:** Is this Strangler Fig?
 
-**Đáp án:** Đó là canary release của một version. Chỉ trở thành một bước trong Strangler nếu đang chuyển dần capability/ownership khỏi implementation legacy theo một migration plan. Hai kỹ thuật có thể kết hợp nhưng không đồng nghĩa.
+**Answer:** That is a version canary release. It becomes a Strangler step only if capability/ownership is incrementally migrating off a legacy implementation under a migration plan. The two techniques combine well yet are not synonymous.
 
-## 37. Checklist trước khi chuyển một capability
+## 37. Pre-Migration Checklist for a Capability
 
-### Boundary và contract
+### Boundaries and Contracts
 
-- [ ] Capability có domain owner và seam rõ.
-- [ ] Đã liệt kê callers, jobs, reports và hidden dependencies.
-- [ ] API/event contract, error semantics và version compatibility đã định nghĩa.
-- [ ] Authn/authz và tenant isolation parity đã được kiểm tra.
-- [ ] Invariants và transaction boundaries được hiểu.
-- [ ] Không tách service chỉ dựa trên folder hoặc table.
+- [ ] Capability has a clear domain owner and seam.
+- [ ] Callers, jobs, reports, and hidden dependencies are inventoried.
+- [ ] API/event contracts, error semantics, and version compatibility are defined.
+- [ ] Authn/authz and tenant isolation parity are verified.
+- [ ] Invariants and transaction boundaries are understood.
+- [ ] Services are not split solely by folders or tables.
 
-### Data và consistency
+### Data and Consistency
 
-- [ ] Source of truth và writer owner rõ ở từng giai đoạn.
-- [ ] Snapshot/backfill/CDC/outbox strategy được kiểm chứng.
-- [ ] Idempotency, ordering, duplicate và late events có policy.
-- [ ] Read-your-writes/eventual consistency được xử lý.
-- [ ] Reconciliation dùng cutoff và business definitions thống nhất.
-- [ ] Schema migration tương thích legacy/new trong rollout.
-- [ ] Deletes, corrections và retention được xử lý.
+- [ ] Source of truth and writer owner are clear at every phase.
+- [ ] Snapshot/backfill/CDC/outbox strategies are validated.
+- [ ] Idempotency, ordering, duplicates, and late events have policies.
+- [ ] Read-your-writes/eventual consistency are handled.
+- [ ] Reconciliation uses consistent cutoffs and business definitions.
+- [ ] Schema migrations stay compatible with legacy/new during rollout.
+- [ ] Deletes, corrections, and retention are handled.
 
-### Traffic và operations
+### Traffic and Operations
 
-- [ ] Facade/routing policy có owner, audit, kill switch.
-- [ ] Cohort/percentage deterministic khi workflow cần.
-- [ ] Shadow mode không tạo side effects.
-- [ ] Canary có sample criteria, duration, guardrails và stop conditions.
-- [ ] Dashboard phân biệt legacy/new/shadow và rollout stage.
-- [ ] SLI business correctness cùng technical latency/error được theo dõi.
-- [ ] Capacity test đủ cho traffic stage tiếp theo.
-- [ ] Fallback/rollback theo operation đã được test.
-- [ ] Có người trực, runbook và incident escalation.
+- [ ] Facade/routing policies have an owner, audit trail, and kill switch.
+- [ ] Cohorts/percentages are deterministic when workflows require it.
+- [ ] Shadow mode creates zero side effects.
+- [ ] Canaries have sample criteria, durations, guardrails, and stop conditions.
+- [ ] Dashboards separate legacy/new/shadow and rollout stages.
+- [ ] Business correctness SLIs are tracked alongside technical latency/errors.
+- [ ] Capacity testing covers the next traffic stage.
+- [ ] Operation-specific fallbacks/rollbacks are tested.
+- [ ] On-call staff, runbooks, and incident escalation are ready.
 
-### Cutover và retirement
+### Cutover and Retirement
 
-- [ ] New đã nhận đúng ownership của capability.
-- [ ] Legacy writer/caller đã được ngăn hoặc chuyển.
-- [ ] Hidden consumers được xác minh bằng nhiều nguồn.
-- [ ] Rollback window và data constraints được chốt.
-- [ ] Decommission owner, criteria và timeline có.
-- [ ] Credentials, tables, jobs, routes và infrastructure cũ được thu hồi an toàn.
-- [ ] Catalog, diagrams, docs và alerts được cập nhật.
-- [ ] Kết quả migration được đo theo reliability, cost và business value.
+- [ ] New properly holds ownership of the capability.
+- [ ] Legacy writers/callers are blocked or migrated.
+- [ ] Hidden consumers are verified across multiple sources.
+- [ ] Rollback windows and data constraints are finalized.
+- [ ] Decommission owner, criteria, and timeline exist.
+- [ ] Old credentials, tables, jobs, routes, and infrastructure are safely revoked.
+- [ ] Catalogs, diagrams, docs, and alerts are updated.
+- [ ] Migration outcomes are measured against reliability, cost, and business value.
 
-## 38. Ghi nhớ
+## 38. Key Takeaways
 
-Strangler Fig là một chiến lược chuyển đổi kiến trúc theo từng capability. Facade hoặc routing layer giữ contract bên ngoài ổn định, trong khi từng route/tenant/cohort được chuyển dần từ legacy sang implementation mới. Shadow traffic, canary và feature flags hỗ trợ quan sát và điều khiển, nhưng không thay thế việc xác định domain boundary và data ownership.
+Strangler Fig is a capability-by-capability architectural transformation strategy. A facade or routing layer keeps external contracts stable while individual routes/tenants/cohorts gradually shift from legacy to new implementations. Shadow traffic, canaries, and feature flags aid observation and control, yet do not replace defining domain boundaries and data ownership.
 
-**Dữ liệu quyết định độ an toàn của migration.** Cần một nguồn sự thật rõ cho từng state, một writer authoritative tại từng giai đoạn, event/CDC/outbox có semantics, idempotency, ordering, backfill và reconciliation. Dual-write không kiểm soát và fallback mù có thể tạo lỗi nghiêm trọng dù routing trông đơn giản.
+**Data determines migration safety.** Every state needs a clear source of truth, a single authoritative writer per phase, semantic events/CDC/outbox, idempotency, ordering, backfills, and reconciliation. Uncontrolled dual-writes and blind fallbacks can cause severe failures even when routing appears simple.
 
-Chuyển traffic theo stage phải có guardrails technical và business, đủ sample, observability theo version/cohort và rollback plan phản ánh cả code lẫn dữ liệu. Khi new đã nhận command và commit state, route về legacy có thể không an toàn; có thể cần forward-fix hoặc compensation.
+Staged traffic shifting requires technical and business guardrails, sufficient samples, version/cohort observability, and rollback plans reflecting both code and data. Once new accepts commands and commits state, routing back to legacy may be unsafe; forward-fixes or compensation may be needed.
 
-Migration chỉ hoàn tất khi các callers, jobs, data consumers và ownership đã chuyển, legacy không còn trách nhiệm cần thiết, rồi code/hạ tầng/quyền cũ được decommission có bằng chứng.
+Migration finishes only once callers, jobs, data consumers, and ownership have transferred, legacy holds no remaining responsibilities, and old code/infrastructure/credentials are decommissioned with evidence.
 
-**Nguyên tắc cốt lõi: chia quá trình hiện đại hóa thành những lát cắt nghiệp vụ nhỏ, có một chủ sở hữu dữ liệu rõ ràng, chuyển traffic theo điều kiện có thể đo, bảo vệ tính đúng đắn ở mọi giai đoạn và chỉ loại bỏ legacy khi đã chứng minh không còn phụ thuộc.**
+**Core principle: break modernization into small business slices with one clear data owner, shift traffic under measurable conditions, protect correctness at every stage, and retire legacy only after proving zero remaining dependencies.**

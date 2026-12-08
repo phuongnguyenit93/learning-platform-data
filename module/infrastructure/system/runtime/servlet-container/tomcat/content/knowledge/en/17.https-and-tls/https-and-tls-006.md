@@ -1,80 +1,80 @@
-# SNI và nhiều chứng chỉ trên một điểm lắng nghe
+# SNI and Multiple Certificates on One Listening Endpoint
 
-Một máy chủ Apache Tomcat có thể phục vụ nhiều tên miền qua **cùng một địa chỉ IP và một cổng HTTPS**, ví dụ www.example.test, api.example.test và admin.example.test cùng kết nối tới 203.0.113.10:443. Mỗi tên miền có thể cần một chứng chỉ TLS riêng, chính sách protocol/cipher riêng hoặc một web application khác nhau. Công nghệ **Server Name Indication (SNI)** cho phép client gửi tên máy chủ mong muốn ngay trong giai đoạn bắt tay TLS để server lựa chọn cấu hình TLS và chứng chỉ phù hợp **trước khi nhận HTTP request**.
+An Apache Tomcat server can serve multiple domains over **the same IP address and a single HTTPS port**—for example, `www.example.test`, `api.example.test`, and `admin.example.test` all connecting to `203.0.113.10:443`. Each domain may require its own TLS certificate, protocol/cipher policy, or web application. **Server Name Indication (SNI)** lets the client send the target server name during the TLS handshake so the server can choose the right TLS configuration and certificate **before receiving an HTTP request**.
 
-Trong Tomcat, một HTTPS Connector có thể chứa **nhiều SSLHostConfig**, mỗi cấu hình đại diện cho một TLS virtual host. Mỗi SSLHostConfig có một hay nhiều phần tử Certificate để cung cấp chứng chỉ và private key cho các loại thuật toán được hỗ trợ. Đây là cơ chế thiết yếu khi vận hành nhiều website/API dùng chung một điểm lắng nghe.
+In Tomcat, one HTTPS Connector can hold **multiple `SSLHostConfig` elements**, each representing a TLS virtual host. Each `SSLHostConfig` contains one or more `Certificate` elements providing certificates and private keys for supported algorithm types. This mechanism is essential when running multiple websites or APIs behind a single listener.
 
-Tuy nhiên, SNI **không phải** cơ chế chọn web application và **không phải** cơ chế xác thực người dùng. SNI được dùng trong TLS handshake để chọn chứng chỉ; sau khi thiết lập TLS, Tomcat còn có quá trình chọn Host và Context từ tên host trong HTTP request. Hai quá trình phải được cấu hình nhất quán nhưng về bản chất là **độc lập**.
+However, SNI is **not** a web application routing mechanism and **not** a user authentication mechanism. SNI operates during the TLS handshake to select a certificate; once TLS is established, Tomcat separately selects the `Host` and `Context` from the host in the HTTP request. Both steps must be configured consistently, though they remain fundamentally **independent**.
 
-Bài học thuộc chương **HTTPS và TLS** của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Trong bối cảnh học kiến trúc và vận hành Tomcat như servlet container cho ứng dụng Java, từ Connector, vòng đời Servlet, classloader, triển khai WAR, session và JNDI đến logging, giám sát, hiệu năng và xử lý sự cố production, chúng ta sẽ tập trung vào cách SNI hoạt động, cấu hình nhiều chứng chỉ, kiểm chứng kết quả và quản lý an toàn trong production.
+This lesson belongs to the **HTTPS and TLS** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT`. Within the broader study of Tomcat architecture and operations as a Java servlet container—from Connectors, Servlet lifecycle, classloaders, WAR deployment, sessions, and JNDI to logging, monitoring, performance, and production troubleshooting—we focus here on how SNI works, configuring multiple certificates, verifying behavior, and managing them safely in production.
 
-## 1. Vì sao một Connector cần nhiều chứng chỉ?
+## 1. Why Does One Connector Need Multiple Certificates?
 
-Giả sử một tổ chức có ba dịch vụ:
+Suppose an organization runs three services:
 
-| Tên miền | Ứng dụng | Yêu cầu chứng chỉ |
+| Domain | Application | Certificate Requirement |
 |---|---|---|
-| www.example.test | Website khách hàng | Chứng chỉ có SAN cho www.example.test |
-| api.example.test | REST API | Chứng chỉ có SAN cho api.example.test |
-| admin.example.test | Trang quản trị | Chứng chỉ riêng cho admin.example.test |
+| `www.example.test` | Customer website | Certificate with SAN for `www.example.test` |
+| `api.example.test` | REST API | Certificate with SAN for `api.example.test` |
+| `admin.example.test` | Admin portal | Dedicated certificate for `admin.example.test` |
 
-Các tên miền có thể cùng trỏ DNS đến một reverse proxy hoặc trực tiếp đến một Tomcat instance. Nếu Tomcat nhận HTTPS trực tiếp, nó phải biết chứng chỉ nào cần gửi cho từng kết nối. Trước khi có SNI, trên một IP:port thường phải chọn một chứng chỉ chung, dùng chứng chỉ có nhiều tên SAN/wildcard hoặc dành riêng IP/cổng cho từng chứng chỉ.
+DNS for these domains can point to the same reverse proxy or directly to one Tomcat instance. When Tomcat terminates HTTPS directly, it must know which certificate to send for each connection. Before SNI, a single IP:port had to use one shared certificate, a multi-SAN/wildcard certificate, or dedicate a separate IP/port to each certificate.
 
-SNI giúp Tomcat chọn cấu hình TLS theo tên miền ngay trong ClientHello. Nhờ đó:
+SNI enables Tomcat to select the TLS configuration by domain right inside `ClientHello`. Consequently, you can:
 
-- Dùng một Connector HTTPS để phục vụ nhiều hostname.
-- Quản lý chứng chỉ và private key theo tên miền.
-- Tách một phần cấu hình TLS theo hostname khi có yêu cầu.
-- Gia hạn hoặc thay đổi chứng chỉ cho từng hostname với phạm vi rõ ràng.
-- Giảm nhu cầu mở một cổng HTTPS riêng cho từng ứng dụng.
+- Use a single HTTPS Connector to serve multiple hostnames.
+- Manage certificates and private keys per domain.
+- Isolate certain TLS policies per hostname where required.
+- Renew or rotate certificates for individual hostnames with clear blast radius.
+- Avoid opening a separate HTTPS port for each application.
 
-SNI **không thay thế DNS**. Client vẫn phải tìm được IP/port đích để mở TCP connection. DNS quyết định client kết nối đến đâu; SNI giúp server trên connection đó biết tên miền TLS mà client muốn.
+SNI **does not replace DNS**. The client still needs the target IP/port to open a TCP connection. DNS determines where the client connects; SNI tells the server on that connection which TLS domain the client wants.
 
-## 2. TLS handshake: SNI xuất hiện ở bước nào?
+## 2. TLS Handshake: Where Does SNI Appear?
 
-Một quy trình truy cập HTTPS đơn giản:
+A simplified HTTPS flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Browser / HTTP client
     participant T as Tomcat TLS Connector
     participant A as Tomcat Host / Context
-    C->>C: Resolve DNS cho api.example.test
-    C->>T: TCP connect tới IP:443
+    C->>C: Resolve DNS for api.example.test
+    C->>T: TCP connect to IP:443
     C->>T: TLS ClientHello (SNI=api.example.test)
-    T->>T: Tìm SSLHostConfig theo SNI
-    T-->>C: TLS handshake, certificate chain thích hợp
-    C->>C: Kiểm tra CA, SAN, thời hạn và trust policy
-    C-->>T: Hoàn tất TLS handshake
+    T->>T: Look up SSLHostConfig by SNI
+    T-->>C: TLS handshake, matching certificate chain
+    C->>C: Verify CA, SAN, validity, and trust policy
+    C-->>T: Complete TLS handshake
     C->>T: HTTPS GET /orders; Host=api.example.test
-    T->>A: Chọn HTTP virtual Host, Context và Servlet
-    A-->>C: HTTP response bên trong TLS
+    T->>A: Select HTTP virtual Host, Context, and Servlet
+    A-->>C: HTTP response inside TLS
 ~~~
 
-SNI được gửi trong extension của TLS ClientHello (RFC 6066). Với TLS 1.3, phần lớn handshake tiếp theo được bảo vệ bằng mã hóa, nhưng tên SNI thông thường vẫn có thể nhìn thấy trong ClientHello. Những kỹ thuật mới như Encrypted ClientHello (ECH) là chủ đề khác và không nên mặc định rằng một Connector Tomcat đã hỗ trợ ECH chỉ vì nó hỗ trợ SNI.
+SNI is sent as an extension in TLS `ClientHello` (RFC 6066). In TLS 1.3, most subsequent handshake messages are encrypted, though the SNI name itself normally remains visible in `ClientHello`. Newer mechanisms like Encrypted ClientHello (ECH) are a separate topic; do not assume a Tomcat Connector supports ECH merely because it supports SNI.
 
-### 2.1. Điều gì được biết trước và sau handshake?
+### 2.1. What Is Known Before vs. After the Handshake?
 
-| Thời điểm | Dữ liệu liên quan | Thành phần sử dụng |
+| Stage | Relevant Data | Consuming Component |
 |---|---|---|
-| Sau DNS lookup | IP đích và cổng | Client/network |
-| TLS ClientHello | SNI, phiên bản TLS, cipher/signature capabilities, ALPN | TLS implementation của Tomcat |
-| Trong TLS handshake | Chứng chỉ và bằng chứng sở hữu private key | TLS server và client |
-| Sau khi TLS đã thiết lập | HTTP Host hoặc HTTP/2 :authority, URL path, header, cookie | Engine, Host, Context, Servlet |
+| After DNS lookup | Target IP and port | Client/network |
+| TLS `ClientHello` | SNI, TLS versions, cipher/signature capabilities, ALPN | Tomcat TLS implementation |
+| During TLS handshake | Certificate and proof of private key possession | TLS server and client |
+| After TLS is established | HTTP `Host` or HTTP/2 `:authority`, URL path, headers, cookies | `Engine`, `Host`, `Context`, `Servlet` |
 
-Tomcat không thể chờ đọc HTTP Host rồi mới chọn chứng chỉ trong một handshake TLS thông thường: client phải xác thực chứng chỉ **trước khi** tin cậy và gửi HTTP request. Đó chính là vấn đề SNI giải quyết.
+Tomcat cannot wait to read the HTTP `Host` header before picking a certificate in a standard TLS handshake: the client must validate the certificate **before** trusting the connection and sending HTTP requests. That is precisely what SNI solves.
 
-### 2.2. SNI, HTTP Host và SAN không phải một khái niệm
+### 2.2. SNI, HTTP Host, and SAN Are Distinct Concepts
 
-- **SNI** là hostname mà client gửi trong TLS ClientHello nhằm chọn TLS virtual host.
-- **HTTP Host** (hoặc :authority của HTTP/2) là authority của request HTTP sau khi thiết lập TLS, được dùng trong định tuyến HTTP.
-- **SAN** (Subject Alternative Name) là danh sách định danh mà chứng chỉ được cấp để xác nhận, do client đối chiếu với tên miền đích.
+- **SNI** is the hostname the client sends in TLS `ClientHello` to choose the TLS virtual host.
+- **HTTP Host** (or HTTP/2 `:authority`) is the authority of the HTTP request after TLS setup, used for HTTP routing.
+- **SAN** (Subject Alternative Name) is the list of identities the certificate was issued for, checked by the client against the target domain.
 
-Ba giá trị thường giống nhau trong một request bình thường nhưng không bắt buộc phải đồng nhất về mặt giao thức. Không được dùng giá trị SNI hoặc Host header tự khai làm bằng chứng người dùng có quyền truy cập một ứng dụng.
+These three values usually match in normal requests, though the protocol does not enforce equality. Never treat client-declared SNI or `Host` headers as proof that a user is authorized to access an application.
 
-## 3. Tomcat phân chia trách nhiệm: Connector, SSLHostConfig, Host
+## 3. How Tomcat Splits Responsibilities: Connector, SSLHostConfig, Host
 
-Trong server.xml, những thành phần liên quan:
+In `server.xml`, the relevant elements are:
 
 ~~~text
 Server
@@ -95,11 +95,11 @@ Server
             └── Context /
 ~~~
 
-Đây là **sơ đồ trách nhiệm**, không phải bản cấu hình XML hoàn chỉnh. Connector thuộc Service cùng với Engine; mỗi Host/Context có cấu hình triển khai riêng.
+This is a **responsibility diagram**, not a complete XML configuration. The `Connector` belongs to the `Service` alongside `Engine`; each `Host`/`Context` has its own deployment config.
 
-### 3.1. Connector: một điểm lắng nghe TCP/TLS
+### 3.1. Connector: One TCP/TLS Listening Endpoint
 
-Một Connector HTTPS thường có:
+An HTTPS Connector typically looks like:
 
 ~~~xml
 <Connector
@@ -109,55 +109,55 @@ Một Connector HTTPS thường có:
     scheme="https"
     secure="true"
     defaultSSLHostConfigName="www.example.test">
-    <!-- SSLHostConfig nằm tại đây -->
+    <!-- SSLHostConfig goes here -->
 </Connector>
 ~~~
 
-port xác định cổng lắng nghe; SSLEnabled yêu cầu dùng TLS. Thuộc tính scheme="https" và secure="true" giúp cung cấp thông tin scheme/secure phù hợp cho các Servlet khi Connector này thực sự phục vụ HTTPS.
+`port` sets the listening port; `SSLEnabled` activates TLS. `scheme="https"` and `secure="true"` supply proper scheme/secure metadata to Servlets when this Connector actually terminates HTTPS.
 
-defaultSSLHostConfigName chỉ định cấu hình TLS được sử dụng **khi ClientHello không có SNI hoặc tên SNI không khớp cấu hình nào**. Nếu không khai báo, giá trị mặc định là _default_. Tomcat yêu cầu trong mỗi TLS Connector phải có SSLHostConfig tương ứng với tên default này.
+`defaultSSLHostConfigName` specifies the TLS config used **when `ClientHello` lacks SNI or the SNI name matches no configured host**. If omitted, it defaults to `_default_`. Tomcat requires every TLS Connector to have an `SSLHostConfig` matching this default name.
 
-### 3.2. SSLHostConfig: TLS virtual host
+### 3.2. SSLHostConfig: TLS Virtual Host
 
-Một phần tử SSLHostConfig quy định TLS configuration theo hostname. Ví dụ:
+An `SSLHostConfig` element defines TLS settings per hostname. Example:
 
 ~~~xml
 <SSLHostConfig
     hostName="api.example.test"
     protocols="TLSv1.2,TLSv1.3">
-    <!-- Certificate nằm ở đây -->
+    <!-- Certificate goes here -->
 </SSLHostConfig>
 ~~~
 
-hostName có thể là FQDN, hoặc wildcard domain như *.example.test theo cú pháp được Tomcat hỗ trợ. Giá trị được chuẩn hóa chữ thường. Các tên SSLHostConfig trong cùng Connector phải duy nhất.
+`hostName` can be an FQDN or a wildcard domain such as `*.example.test` per Tomcat's supported syntax. Values are normalized to lowercase. `SSLHostConfig` names within the same Connector must be unique.
 
-Nếu không đặt hostName, cấu hình này mang tên _default_. Nó chỉ là tên cấu hình mặc định của Tomcat, **không** phải một tên DNS có thể đưa vào chứng chỉ TLS.
+If `hostName` is omitted, the config takes the name `_default_`. That is merely Tomcat's internal default configuration name, **not** a public DNS name to put inside a TLS certificate.
 
-### 3.3. Certificate: chứng chỉ và private key
+### 3.3. Certificate: Certificate and Private Key
 
-Mỗi SSLHostConfig phải có ít nhất một credential TLS thích hợp, thông thường là phần tử Certificate chứa:
+Each `SSLHostConfig` must contain at least one appropriate TLS credential—normally a `Certificate` element supplying:
 
-- Chứng chỉ máy chủ.
-- Private key tương ứng.
-- Intermediate certificate chain cần thiết.
-- Loại thuật toán chứng chỉ (ví dụ RSA hoặc EC), đặc biệt khi dùng nhiều Certificate cùng hostname.
+- The server certificate.
+- The matching private key.
+- Any required intermediate certificate chain.
+- The certificate algorithm type (e.g., `RSA` or `EC`), especially when multiple `Certificate` elements share one hostname.
 
-Các nguồn thường dùng là file PEM (certificateFile, certificateKeyFile, certificateChainFile) hoặc keystore (certificateKeystoreFile, certificateKeystoreType, v.v.). Cấu hình phải nhất quán với kiểu dữ liệu được dùng và TLS implementation.
+Common sources are PEM files (`certificateFile`, `certificateKeyFile`, `certificateChainFile`) or keystores (`certificateKeystoreFile`, `certificateKeystoreType`, etc.). Attributes must remain consistent with the data format and TLS implementation.
 
-### 3.4. Engine/Host: định tuyến HTTP sau TLS
+### 3.4. Engine/Host: HTTP Routing After TLS
 
-Phần tử Host trong Engine phục vụ **HTTP virtual hosting**. Host name="api.example.test" không tự cấp chứng chỉ TLS cho tên miền đó. Ngược lại, thêm SSLHostConfig hostName="api.example.test" không tự triển khai ứng dụng vào Host cùng tên.
+The `Host` element inside `Engine` provides **HTTP virtual hosting**. Adding `<Host name="api.example.test">` does not issue a TLS certificate for that domain. Conversely, adding `<SSLHostConfig hostName="api.example.test">` does not deploy an application into a matching HTTP Host.
 
-| Ánh xạ | Đầu vào | Đầu ra |
+| Mapping | Input | Output |
 |---|---|---|
-| TLS SNI routing | ClientHello SNI | SSLHostConfig và certificate |
-| HTTP Host routing | HTTP Host / :authority | Tomcat Host, Context và Servlet |
+| TLS SNI routing | `ClientHello` SNI | `SSLHostConfig` and certificate |
+| HTTP Host routing | HTTP `Host` / `:authority` | Tomcat `Host`, `Context`, and `Servlet` |
 
-Trong production, nên giữ tập hostname ở hai bảng này nhất quán theo thiết kế, đồng thời kiểm soát trường hợp hostname không nhận diện được.
+In production, keep the hostnames across both tables aligned by design, and explicitly handle unrecognized hostnames.
 
-## 4. Cấu hình nhiều tên miền, nhiều chứng chỉ trong một Connector
+## 4. Configuring Multiple Domains and Certificates in One Connector
 
-Giả sử các file chứng chỉ đã được CA cấp và đưa tới máy chạy Tomcat, với quyền truy cập phù hợp:
+Suppose CA-issued certificate files have been placed on the Tomcat host with appropriate permissions:
 
 ~~~text
 $CATALINA_BASE/
@@ -174,9 +174,9 @@ $CATALINA_BASE/
         └── admin-chain.pem
 ~~~
 
-Các file .crt chứa certificate PEM; .key chứa private key tương ứng; *-chain.pem chứa các intermediate certificates cần thiết, **không lặp lại leaf certificate** ở đầu chain. Tên file chỉ là ví dụ. Không tạo hay lưu private key trong repository của bài học.
+`.crt` files contain PEM certificates; `.key` files hold matching private keys; `*-chain.pem` files hold required intermediate certificates, **without repeating the leaf certificate** at the start of the chain. Filenames are illustrative only. Never generate or store real private keys in lesson repositories.
 
-### 4.1. Ví dụ server.xml dùng PEM
+### 4.1. `server.xml` Example Using PEM
 
 ~~~xml
 <Service name="Catalina">
@@ -227,35 +227,35 @@ Các file .crt chứa certificate PEM; .key chứa private key tương ứng; *-
 </Service>
 ~~~
 
-Ví dụ tập trung vào TLS/SNI và ánh xạ Host, chưa có các thành phần khác của server.xml như Server, Listener hoặc GlobalNamingResources. Không chép đè toàn bộ server.xml thực tế bằng đoạn trích này.
+This example focuses on TLS/SNI and Host mapping and omits other `server.xml` elements such as `Server`, `Listener`, or `GlobalNamingResources`. Do not overwrite an active `server.xml` verbatim with this excerpt.
 
-Các điều kiện:
+Requirements:
 
-1. Ba SSLHostConfig có hostName khác nhau, cùng nằm trong **một** Connector.
-2. defaultSSLHostConfigName trùng chính xác với một SSLHostConfig, ở đây là www.example.test.
-3. Mỗi SSLHostConfig có chứng chỉ và key phù hợp với hostname.
-4. Các đường dẫn PEM tương đối được giải quyết từ CATALINA_BASE.
-5. Host HTTP có cấu hình triển khai ứng dụng tương ứng, nhưng không được suy ra từ SSLHostConfig.
-6. Trong production, DNS, listener thực tế, proxy, firewall, role/authorization và certificate chain phải được cấu hình riêng.
+1. Three `SSLHostConfig` elements with distinct `hostName` values inside **one** Connector.
+2. `defaultSSLHostConfigName` matches one `SSLHostConfig` exactly—here `www.example.test`.
+3. Each `SSLHostConfig` has a certificate and key matching its hostname.
+4. Relative PEM paths resolve from `CATALINA_BASE`.
+5. HTTP `Host` entries deploy the corresponding apps independently; they are not inferred from `SSLHostConfig`.
+6. In production, DNS, live listeners, proxies, firewalls, roles/authorization, and certificate chains must be configured properly.
 
-Khi dùng ví dụ trên, kết nối tới api.example.test:8443 với SNI phù hợp sẽ chọn certificate của API; kết nối tới admin.example.test:8443 chọn certificate của Admin. **Không phải mở ba cổng HTTPS**.
+With this config, connections to `api.example.test:8443` sending the right SNI receive the API certificate; connections to `admin.example.test:8443` receive the Admin certificate. **No need to open three HTTPS ports.**
 
-### 4.2. Kiểm tra cert và key trước khi khởi động
+### 4.2. Verify Certs and Keys Before Starting
 
-Mỗi certificate cần có SAN phù hợp tên miền, chưa hết hạn, được CA client tin cậy và khớp private key. Có thể xem các thông tin không bí mật:
+Each certificate needs a matching SAN, must be unexpired, trusted by clients, and match its private key. Inspect non-secret metadata:
 
 ~~~bash
 openssl x509 -in conf/tls/api.crt -noout \
   -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Không dùng subject CN làm cơ sở duy nhất để kiểm tra tên miền. Client hiện đại xác minh danh tính dịch vụ chủ yếu qua SAN (dNSName); CN fallback có thể không được chấp nhận.
+Never rely solely on Subject CN for domain checks. Modern clients verify service identity primarily via SAN (`dNSName`); CN fallback may be rejected.
 
-Kiểm tra key và certificate là một cặp có thể thực hiện bằng cách trích xuất public key tương ứng và đối chiếu fingerprint trong môi trường bảo mật, không công bố private key. Chỉ cần key đọc được bởi account chạy Tomcat; người dùng khác không nên có quyền đọc.
+Verify that key and certificate form a matching pair by comparing public key fingerprints in a secure environment without exposing the private key. Ensure only the account running Tomcat can read the key; other users must not have read access.
 
-## 5. Không có SNI hoặc hostname không khớp: default hoạt động thế nào?
+## 5. Missing SNI or Unmatched Hostname: How Does Default Work?
 
-Một số client cũ hoặc công cụ kiểm thử có thể không gửi SNI. Một số client gửi SNI khác mọi SSLHostConfig được cấu hình. Tomcat khi đó sử dụng SSLHostConfig được xác định bởi defaultSSLHostConfigName.
+Older clients or test tools may omit SNI. Some clients send an SNI matching no configured `SSLHostConfig`. In those cases, Tomcat uses the `SSLHostConfig` identified by `defaultSSLHostConfigName`.
 
 ~~~text
 Connector :8443
@@ -264,15 +264,15 @@ Connector :8443
 SNI="api.example.test"       -> api.example.test certificate
 SNI="admin.example.test"     -> admin.example.test certificate
 SNI="www.example.test"       -> www.example.test certificate
-Không có SNI                -> www.example.test certificate
+No SNI                       -> www.example.test certificate
 SNI="unknown.example.test"   -> www.example.test certificate
 ~~~
 
-**Fallback không biến chứng chỉ default thành chứng chỉ hợp lệ cho mọi tên miền.** Client truy cập unknown.example.test bình thường sẽ kiểm tra hostname và có thể từ chối TLS vì certificate SAN không chứa tên đó.
+**Fallback does not make the default certificate valid for arbitrary domains.** A client visiting `unknown.example.test` performs hostname verification and will normally reject the TLS connection because the certificate SAN lacks that name.
 
-### 5.1. Mặc định _default_
+### 5.1. The `_default_` Default
 
-Nếu Connector không đặt defaultSSLHostConfigName, Tomcat dùng _default_. Khi đó phải tồn tại cấu hình:
+If the Connector omits `defaultSSLHostConfigName`, Tomcat uses `_default_`. A corresponding config must exist:
 
 ~~~xml
 <SSLHostConfig hostName="_default_">
@@ -283,37 +283,37 @@ Nếu Connector không đặt defaultSSLHostConfigName, Tomcat dùng _default_. 
 </SSLHostConfig>
 ~~~
 
-Đây là cấu hình fallback; _default_ **không phải** hostname public và không phải SAN mong muốn. Một certificate ở đó vẫn cần có tên miền thực tế để client có thể xác minh khi truy cập tên mà chứng chỉ bao phủ.
+This is a fallback config; `_default_` is **not** a public hostname and not an intended SAN. Any certificate placed there still needs real domain SANs so clients visiting a covered name can verify it.
 
-### 5.2. Default TLS host khác HTTP defaultHost
+### 5.2. Default TLS Host vs. HTTP defaultHost
 
-Một bẫy phổ biến là nhầm hai thuộc tính:
+A common pitfall is confusing these two attributes:
 
 ~~~xml
 <Connector defaultSSLHostConfigName="www.example.test" ... />
 <Engine defaultHost="www.example.test" ... />
 ~~~
 
-Hai thuộc tính này nằm ở hai tầng khác nhau. defaultSSLHostConfigName chọn cấu hình TLS khi không khớp SNI; defaultHost trên Engine chọn HTTP Host khi không khớp định tuyến hostname HTTP. Chúng có thể đặt bằng cùng tên để dễ vận hành nhưng **không phụ thuộc cơ học vào nhau**.
+They operate at two different layers. `defaultSSLHostConfigName` chooses the TLS config when SNI does not match; `defaultHost` on `Engine` chooses the HTTP `Host` when HTTP hostname routing does not match. They can share the same name for operational clarity, yet they are **not mechanically linked**.
 
-Không được dùng việc server chọn default certificate làm bằng chứng request đã được định tuyến đến ứng dụng cùng tên. Cần kiểm tra cả kết quả TLS và HTTP response.
+Never treat the server selecting a default certificate as proof that the request routed to the same-named application. Verify both TLS outcomes and HTTP responses.
 
-### 5.3. Client cũ không hỗ trợ SNI
+### 5.3. Legacy Clients Without SNI Support
 
-Một client không gửi SNI vẫn có thể hoàn tất TLS nếu chứng chỉ fallback hợp lệ đối với tên miền mà client truy cập. Nếu chứng chỉ không bao phủ tên đó, client xác minh certificate đúng chuẩn sẽ từ chối kết nối.
+A client omitting SNI can still complete TLS if the fallback certificate is valid for the domain the client accessed. If the certificate does not cover that name, compliant clients will reject the connection.
 
-Đối với ứng dụng bắt buộc hỗ trợ client cũ, có những lựa chọn thiết kế:
+When legacy non-SNI clients must be supported, design options include:
 
-- Dùng một chứng chỉ nhiều SAN bao phủ các hostname cần hỗ trợ.
-- Dùng wildcard certificate nếu phù hợp phạm vi domain và chính sách PKI.
-- Dành IP/port riêng cho hostname cần tương thích client không có SNI.
-- Đưa HTTPS termination ra một thành phần cân bằng tải có khả năng giải quyết yêu cầu tương thích cụ thể.
+- Using one multi-SAN certificate covering all supported hostnames.
+- Using a wildcard certificate if domain scope and PKI policy allow.
+- Dedicating a separate IP/port for the hostname needing non-SNI compatibility.
+- Offloading TLS termination to a load balancer configured for that compatibility requirement.
 
-Không tắt xác minh chứng chỉ ở client để “hỗ trợ” SNI thiếu. Điều đó loại bỏ một phần thiết yếu của TLS.
+Never disable certificate verification on clients to "support" missing SNI. That strips away a core protection of TLS.
 
-## 6. Wildcard hostname trong SNI và wildcard certificate
+## 6. Wildcard Hostnames in SNI and Wildcard Certificates
 
-Tomcat cho phép cấu hình SSLHostConfig với tên dạng wildcard:
+Tomcat allows configuring `SSLHostConfig` with a wildcard name:
 
 ~~~xml
 <SSLHostConfig hostName="*.example.test">
@@ -324,13 +324,13 @@ Tomcat cho phép cấu hình SSLHostConfig với tên dạng wildcard:
 </SSLHostConfig>
 ~~~
 
-Wildcard SSLHostConfig là **quy tắc chọn TLS configuration**. Wildcard trong SAN của certificate là **quy tắc xác minh tên miền của client**. Hai điều này cần tương thích nhưng không thay thế nhau.
+A wildcard `SSLHostConfig` is a **TLS configuration selection rule**. A wildcard in a certificate SAN is a **client domain verification rule**. Both must align, though neither replaces the other.
 
-Thông thường, một certificate có dNSName là *.example.test bao phủ một nhãn như api.example.test hoặc www.example.test, nhưng không tự bao phủ example.test hay tên hai tầng như v2.api.example.test. Quy tắc xác minh cuối cùng tuân theo client, PKI profile và chuẩn định danh dịch vụ.
+Normally, a certificate with `dNSName` `*.example.test` covers single-label subdomains like `api.example.test` or `www.example.test`, without covering `example.test` or two-level names like `v2.api.example.test`. Exact validation rules follow the client, PKI profile, and service-identity standards.
 
-### 6.1. Khi có cả exact hostname và wildcard
+### 6.1. Combining Exact Hostnames and Wildcards
 
-Ví dụ Connector có:
+Suppose a Connector has:
 
 ~~~text
 SSLHostConfig hostName="api.example.test"
@@ -338,24 +338,24 @@ SSLHostConfig hostName="*.example.test"
 SSLHostConfig hostName="_default_"
 ~~~
 
-Mục tiêu là hostname chính xác api.example.test dùng certificate riêng, các subdomain phù hợp wildcard dùng wildcard configuration, còn hostname không khớp rơi về default. Phải xác minh lựa chọn thực tế với đúng Tomcat version khi có tập wildcard chồng lấn hoặc tên nhiều tầng, không tự suy wildcard có thể khớp mọi độ sâu.
+The intent is for exact hostname `api.example.test` to use its dedicated certificate, matching subdomains to use the wildcard configuration, and unmatched names to fall back to default. Verify actual selection behavior on your exact Tomcat version when overlapping wildcards or multi-level names exist; never assume a wildcard matches arbitrary depths.
 
-Một cấu hình TLS wildcard không có nghĩa Tomcat Engine tự tạo mọi HTTP Host tương ứng. Nếu chưa có Host/Context phù hợp, HTTP request vẫn có thể về Engine defaultHost hoặc một kết quả khác theo cấu hình HTTP.
+A wildcard TLS config does not make Tomcat `Engine` auto-create matching HTTP `Host` entries. Without a matching `Host`/`Context`, HTTP requests still go to `Engine` `defaultHost` or follow HTTP config.
 
-### 6.2. Wildcard và an toàn khóa riêng
+### 6.2. Wildcards and Private Key Security
 
-Chứng chỉ wildcard tiện khi có nhiều subdomain nhưng một private key bị lộ có thể ảnh hưởng toàn bộ tập hostname được chứng chỉ bao phủ. Cần cân bằng sự tiện lợi với phạm vi blast radius, quy trình cấp phát và khả năng thu hồi chứng chỉ. Với hệ thống quản trị hoặc API nhạy cảm, sử dụng certificate riêng theo hostname thường dễ cô lập quyền truy cập khóa hơn.
+Wildcard certificates are convenient across many subdomains, but one leaked private key compromises every hostname covered. Balance convenience against blast radius, issuance workflows, and revocation impact. For sensitive admin portals or APIs, dedicated per-hostname certificates isolate key access better.
 
-## 7. Một hostname có cả chứng chỉ RSA và EC
+## 7. One Hostname with Both RSA and EC Certificates
 
-Có hai mô hình khác nhau thường bị gọi chung là “nhiều chứng chỉ”:
+Two distinct setups are commonly conflated as "multiple certificates":
 
-1. **Nhiều hostname, mỗi hostname một chứng chỉ:** nhiều SSLHostConfig nằm trong một Connector.
-2. **Một hostname, nhiều thuật toán chứng chỉ:** nhiều Certificate nằm trong **một** SSLHostConfig.
+1. **Multiple hostnames, one certificate each:** multiple `SSLHostConfig` elements inside one Connector.
+2. **One hostname, multiple key algorithms:** multiple `Certificate` elements inside **one** `SSLHostConfig`.
 
-Ở mô hình thứ hai, server có thể cung cấp lựa chọn RSA hoặc EC tùy khả năng TLS/client và TLS implementation. Tomcat yêu cầu thuộc tính type rõ ràng khi một SSLHostConfig chứa nhiều Certificate; **mỗi loại phải duy nhất**.
+In the second setup, the server can offer either RSA or EC depending on TLS/client capabilities and the TLS implementation. Tomcat requires an explicit `type` attribute whenever an `SSLHostConfig` holds multiple `Certificate` elements; **each type must be unique**.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <SSLHostConfig hostName="api.example.test">
@@ -370,23 +370,23 @@ Ví dụ:
 </SSLHostConfig>
 ~~~
 
-Đây là ví dụ khi hai certificate/key thực sự được cấp và cấu hình đúng. Client và server phải tìm được giao điểm về TLS version, signature algorithm và ciphers thích hợp để kết nối thành công.
+This applies when both certificate/key pairs are genuinely issued and configured. Client and server must share compatible TLS versions, signature algorithms, and ciphers to connect.
 
-Lưu ý vận hành:
+Operational notes:
 
-- Không cấu hình hai Certificate cùng type="RSA" trong một SSLHostConfig để biểu diễn hai domain: **tách thành hai SSLHostConfig theo hostname**.
-- Một Certificate duy nhất có thể bỏ thuộc tính type; khi có nhiều Certificate phải khai báo type khác nhau.
-- Nếu dùng certificateChainFile trong một SSLHostConfig có nhiều certificate type, tài liệu Tomcat yêu cầu các chứng chỉ đó sử dụng chung một certificate chain; hãy kiểm tra sự tương thích về CA/chain.
-- RSA và EC ở đây chỉ loại khóa/chữ ký của chứng chỉ, **không** đồng nghĩa với việc client đã thương lượng một cipher suite cụ thể hay ALPN.
-- Hãy kiểm thử lựa chọn chứng chỉ từ client thực tế; không đoán server sẽ luôn chọn EC.
+- Do not place two `Certificate` elements with `type="RSA"` inside one `SSLHostConfig` to represent two domains: **split into two `SSLHostConfig` elements by hostname**.
+- A single `Certificate` can omit `type`; multiple `Certificate` elements must each specify a distinct `type`.
+- When using `certificateChainFile` in an `SSLHostConfig` with multiple certificate types, Tomcat docs require those certificates to share the same certificate chain; verify CA/chain compatibility.
+- RSA and EC here specify the certificate key/signature type, **not** whether the client negotiated a specific cipher suite or ALPN.
+- Test certificate selection from real clients; do not assume the server always picks EC.
 
-Nếu muốn dùng hai certificate cho hai hostname, không đưa cả hai vào một SSLHostConfig với type khác nhau để chọn theo SNI. Việc chọn certificate theo SNI nằm ở cấp SSLHostConfig; việc chọn certificate theo thuật toán nằm ở cấp Certificate bên trong một SSLHostConfig.
+To serve two certificates for two different hostnames, never put both inside one `SSLHostConfig` with different `type` values expecting SNI selection. SNI selection happens at the `SSLHostConfig` level; algorithm selection happens at the `Certificate` level inside an `SSLHostConfig`.
 
-## 8. Cấu hình nhiều SSLHostConfig bằng PKCS12 keystore
+## 8. Configuring Multiple SSLHostConfig Elements with PKCS12 Keystores
 
-Không phải hệ thống nào cũng lưu certificate và private key dưới dạng PEM. Với JSSE-style configuration, Tomcat cũng hỗ trợ keystore JKS hoặc PKCS12, cùng certificate alias khi cần chọn một key entry cụ thể.
+Not every system stores certificates and keys as PEM files. With JSSE-style configuration, Tomcat supports JKS or PKCS12 keystores along with certificate aliases to pick specific key entries.
 
-Ví dụ cho một Connector có hai SSLHostConfig, mỗi hostname dùng một PKCS12 file:
+Example Connector with two `SSLHostConfig` elements, each using a PKCS12 file:
 
 ~~~xml
 <Connector
@@ -417,13 +417,13 @@ Ví dụ cho một Connector có hai SSLHostConfig, mỗi hostname dùng một P
 </Connector>
 ~~~
 
-Đường dẫn, alias và keystore file ở ví dụ đều giả định. Hai file password phải tồn tại, đúng định dạng và chỉ được đọc bởi tài khoản phù hợp. Không đưa secret thực vào server.xml, output console hoặc version control.
+Paths, aliases, and keystore files here are illustrative. Both password files must exist, be properly formatted, and be readable only by the intended account. Never place real secrets in `server.xml`, console output, or version control.
 
-### 8.1. Tại sao certificateKeyAlias quan trọng?
+### 8.1. Why Is `certificateKeyAlias` Important?
 
-Một keystore có thể chứa nhiều private key entry. Nếu không cấu hình alias, lựa chọn key entry có thể phụ thuộc thứ tự hoặc hành vi của provider và không phù hợp certificate dự kiến. Dùng certificateKeyAlias để xác định đúng key/certificate mong muốn, sau đó kiểm chứng từ client.
+A keystore can contain multiple private key entries. Without an explicit alias, entry selection can depend on order or provider behavior and pick the wrong certificate. Use `certificateKeyAlias` to pin the desired key/certificate, then verify from a client.
 
-Có thể xem metadata keystore mà không in private key:
+Inspect keystore metadata without printing private keys:
 
 ~~~bash
 keytool -list -v \
@@ -431,29 +431,29 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Khi lệnh hỏi password, nhập theo cơ chế quản trị secret phù hợp; tránh đưa password thẳng vào shell history hoặc command arguments. Thông tin certificate, subject/SAN và alias phải khớp cấu hình đã triển khai.
+When prompted for the password, enter it using secure secret management; avoid passing passwords in shell history or command arguments. Certificate details, subject/SAN, and alias must match the deployed configuration.
 
-### 8.2. Không trộn style TLS một cách tùy tiện
+### 8.2. Do Not Arbitrarily Mix TLS Styles
 
-Tomcat NIO/NIO2 có thể sử dụng JSSE hoặc OpenSSL implementation tùy cấu hình/runtime. Cả hai implementation hỗ trợ các nhóm attribute tương ứng theo tài liệu, nhưng trong một Connector phải giữ cách sử dụng thuộc tính nhất quán trong từng nhóm cấu hình TLS; không tự ý gộp một keystore JSSE với PEM private key kiểu OpenSSL cho cùng certificate.
+Tomcat NIO/NIO2 can use JSSE or OpenSSL implementations depending on configuration and runtime. Both implementations support their documented attribute groups, yet within one Connector you must keep attribute usage consistent within each TLS configuration group; never combine a JSSE keystore with an OpenSSL PEM private key for the same certificate.
 
-Khả năng hỗ trợ các thuộc tính phụ thuộc Tomcat/JDK/OpenSSL phiên bản đang dùng. Trước khi đưa lên production, đọc log TLS implementation thực sự được chọn và kiểm chứng certificate/chain qua handshake.
+Attribute support varies by Tomcat/JDK/OpenSSL version. Before going to production, check startup logs for the selected TLS implementation and verify the certificate/chain via handshake.
 
-## 9. SNI và ALPN, HTTP/1.1, HTTP/2: ba lớp độc lập
+## 9. SNI, ALPN, HTTP/1.1, and HTTP/2: Three Independent Layers
 
-SNI và ALPN đều có thể xuất hiện trong TLS ClientHello, nhưng phục vụ mục đích khác nhau:
+SNI and ALPN can both appear in TLS `ClientHello`, yet serve different purposes:
 
-| Cơ chế | Câu hỏi được giải quyết |
+| Mechanism | Question Resolved |
 |---|---|
-| SNI | Client muốn kết nối đến tên máy chủ nào để server chọn TLS virtual host và certificate? |
-| ALPN | Client và server thống nhất application protocol nào trên TLS connection, ví dụ h2 hay http/1.1? |
-| HTTP Host / :authority | HTTP request đã nhận cần được định tuyến đến Host/Context nào? |
+| SNI | Which server hostname does the client want so the server can select the TLS virtual host and certificate? |
+| ALPN | Which application protocol do client and server agree to speak over the TLS connection (e.g., `h2` or `http/1.1`)? |
+| HTTP `Host` / `:authority` | Which `Host`/`Context` should handle the received HTTP request? |
 
-Một Connector có thể chọn certificate api.example.test từ SNI, thương lượng h2 qua ALPN rồi phục vụ request HTTP/2 có :authority=api.example.test. Cũng có thể cùng certificate ấy được dùng cho HTTP/1.1.
+A Connector can pick the `api.example.test` certificate via SNI, negotiate `h2` via ALPN, and then serve an HTTP/2 request with `:authority=api.example.test`. That same certificate can equally serve HTTP/1.1.
 
-### 9.1. Bật HTTP/2 trên HTTPS Connector
+### 9.1. Enabling HTTP/2 on an HTTPS Connector
 
-Với Tomcat phù hợp, có thể thêm UpgradeProtocol vào Connector đã cấu hình TLS:
+On compatible Tomcat versions, add `UpgradeProtocol` inside the TLS Connector:
 
 ~~~xml
 <Connector
@@ -476,9 +476,9 @@ Với Tomcat phù hợp, có thể thêm UpgradeProtocol vào Connector đã c�
 </Connector>
 ~~~
 
-Ví dụ này không có ý nghĩa chọn certificate dựa vào HTTP version. Certificate vẫn được chọn từ TLS/SNI và khả năng signature/cipher. ALPN là bước thương lượng h2 hoặc HTTP/1.1 trên connection đó.
+This does not select certificates based on HTTP version. Certificates are still selected by TLS/SNI and signature/cipher capabilities. ALPN negotiates `h2` vs. HTTP/1.1 on that connection.
 
-### 9.2. Kiểm tra SNI độc lập với ALPN
+### 9.2. Testing SNI Independently of ALPN
 
 ~~~bash
 openssl s_client \
@@ -487,19 +487,19 @@ openssl s_client \
   -alpn h2,http/1.1
 ~~~
 
-Kết quả có thể cho biết ALPN protocol được chọn, ví dụ h2, cùng chain certificate. Nếu server không hỗ trợ HTTP/2 hoặc TLS settings không phù hợp, kết nối vẫn có thể chọn http/1.1. Không dùng kết quả ALPN để suy ra SNI đã chọn đúng certificate: phải kiểm tra certificate và hostname riêng.
+The output indicates the chosen ALPN protocol (e.g., `h2`) along with the certificate chain. If the server lacks HTTP/2 support or TLS settings disallow it, the connection can still pick `http/1.1`. Never infer from ALPN output that SNI picked the right certificate: check the certificate and hostname separately.
 
-### 9.3. HTTP/2 connection reuse và nhiều authority
+### 9.3. HTTP/2 Connection Reuse and Multiple Authorities
 
-Client HTTP/2 có thể tái sử dụng một TLS connection cho những request thỏa điều kiện coalescing theo giao thức, chứng chỉ, DNS và chính sách client. Vì vậy, không nên thiết kế authorization dựa trên việc “một connection chỉ xử lý một hostname duy nhất”. Định tuyến và phân quyền phải được thực hiện theo từng HTTP request.
+HTTP/2 clients may coalesce/reuse one TLS connection across requests that satisfy protocol, certificate, DNS, and client-policy criteria. Therefore, never base authorization on the assumption that "one connection serves only one hostname." Routing and authorization must run per HTTP request.
 
-Với các request có :authority không phù hợp connection, một triển khai có thể từ chối bằng HTTP 421 Misdirected Request trong những tình huống tương ứng. Không giả định mọi phiên bản Tomcat hoặc reverse proxy tự động thực thi chính sách chống domain fronting mong muốn: phải xác minh hành vi thực tế trên đúng topology.
+For requests whose `:authority` does not match the connection, an implementation may reject with HTTP `421 Misdirected Request` in applicable situations. Do not assume every Tomcat or reverse proxy version automatically enforces your desired anti-domain-fronting policy: verify actual behavior on your exact topology.
 
-## 10. Kiểm chứng certificate thực sự được gửi bằng OpenSSL
+## 10. Verifying the Actual Certificate Sent with OpenSSL
 
-Tập lệnh sau nên được chạy trong staging trước khi đưa cấu hình vào production. Thay hostname, IP và port bằng thông tin của môi trường thử nghiệm.
+Run the following checks in staging before promoting configurations to production. Substitute your test hostname, IP, and port.
 
-### 10.1. SNI cho từng tên miền
+### 10.1. SNI for Each Domain
 
 ~~~bash
 openssl s_client \
@@ -518,17 +518,17 @@ openssl s_client \
   -showcerts
 ~~~
 
-Lựa chọn -connect dùng địa chỉ backend trực tiếp, còn -servername đặt SNI. Như vậy, có thể kiểm chứng certificate selection ngay cả khi DNS public chưa được đổi sang máy mới.
+`-connect` targets the backend address directly while `-servername` sets SNI. This lets you verify certificate selection before switching public DNS to a new host.
 
-Quan sát:
+Observe:
 
-- Leaf certificate có subject/SAN phù hợp với hostname đang kiểm thử.
-- Chain có intermediate hợp lệ; không bị thiếu.
-- Certificate chưa hết hạn và được client trust.
-- TLS handshake thành công với version/cipher mong muốn.
-- Các request thực sự đến đúng Connector được cấu hình.
+- Leaf certificate subject/SAN matches the tested hostname.
+- Chain includes valid intermediates with nothing missing.
+- Certificate is unexpired and trusted by clients.
+- TLS handshake succeeds with expected version/cipher.
+- Requests actually reach the configured Connector.
 
-Để xem leaf certificate trong output một cách ngắn hơn:
+To inspect just the leaf certificate briefly:
 
 ~~~bash
 openssl s_client \
@@ -538,9 +538,9 @@ openssl s_client \
       -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Lệnh dạng pipe phù hợp với môi trường shell Unix và không tự thực hiện mọi kiểm tra trust/hostname. Để xác minh toàn diện, cần dùng các tùy chọn verification thích hợp cùng trust store/CA đã biết.
+This pipeline suits Unix shells and does not perform full trust/hostname verification on its own. For thorough verification, supply verification flags along with a known trust store/CA.
 
-### 10.2. Kiểm tra xác minh tên miền và CA
+### 10.2. Testing Domain and CA Verification
 
 ~~~bash
 openssl s_client \
@@ -550,7 +550,7 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Nếu dùng CA nội bộ chưa được OpenSSL trust, cung cấp CA file tương ứng, ví dụ:
+If using an internal CA not trusted by OpenSSL by default, pass the CA file:
 
 ~~~bash
 openssl s_client \
@@ -561,11 +561,11 @@ openssl s_client \
   -CAfile /secure/trust/inventory-root-ca.pem
 ~~~
 
-Tránh chỉ đọc câu Verify return code: 0 của một lệnh kiểm thử đã bị thay đổi verification options mà không hiểu chain và store đang dùng. Với chứng chỉ public, OpenSSL dùng CA store theo hệ điều hành/cấu hình, có thể khác browser hoặc Java trust store.
+Avoid merely reading `Verify return code: 0` from a command with altered verification flags without understanding the chain and store used. For public certs, OpenSSL uses the OS/configured CA store, which can differ from browsers or Java trust stores.
 
-### 10.3. Kiểm tra trường hợp không có SNI
+### 10.3. Testing Without SNI
 
-Trên bản OpenSSL hỗ trợ -noservername:
+On OpenSSL builds supporting `-noservername`:
 
 ~~~bash
 openssl s_client \
@@ -574,9 +574,9 @@ openssl s_client \
   -showcerts
 ~~~
 
-So sánh certificate này với SSLHostConfig được đặt bởi defaultSSLHostConfigName. Trong cấu hình ví dụ, default phải là chứng chỉ www.example.test.
+Compare this certificate against the `SSLHostConfig` named by `defaultSSLHostConfigName`. In our example, the default must be the `www.example.test` certificate.
 
-### 10.4. Kiểm tra hostname SNI không tồn tại
+### 10.4. Testing a Nonexistent SNI Hostname
 
 ~~~bash
 openssl s_client \
@@ -585,11 +585,11 @@ openssl s_client \
   -showcerts
 ~~~
 
-Kỳ vọng cấu hình fallback được chọn nếu không có SSLHostConfig phù hợp. Nếu test đồng thời xác minh hostname unexpected.example.test, xác minh thường phải thất bại nếu default certificate không bao phủ tên đó. Đây là hành vi an toàn mong đợi, không phải lý do tắt hostname verification.
+Expect the fallback configuration to be selected when no `SSLHostConfig` matches. If you also verify hostname `unexpected.example.test`, verification should fail whenever the default certificate lacks that name. That is expected secure behavior, not a reason to disable hostname verification.
 
-### 10.5. Kiểm tra certificate RSA và EC của cùng hostname
+### 10.5. Testing RSA and EC Certificates for the Same Hostname
 
-Khi cấu hình đồng thời RSA/EC, client cần báo các signature algorithms và TLS capabilities phù hợp. Có thể thử các phiên bản TLS được môi trường cho phép:
+When both RSA and EC are configured, clients advertise signature algorithms and TLS capabilities. You can test across environment-permitted TLS versions:
 
 ~~~bash
 openssl s_client \
@@ -603,33 +603,33 @@ openssl s_client \
   -tls1_3
 ~~~
 
-Sau mỗi lần, kiểm tra leaf certificate và thuật toán public key, ví dụ qua openssl x509 -text. Không giả định -tls1_3 buộc chọn EC hoặc -tls1_2 buộc chọn RSA; lựa chọn phụ thuộc client capabilities, chứng chỉ và implementation TLS.
+After each run, check the leaf certificate and public key algorithm (e.g., via `openssl x509 -text`). Do not assume `-tls1_3` forces EC or `-tls1_2` forces RSA; selection depends on client capabilities, certificates, and TLS implementation.
 
-## 11. Kiểm chứng HTTPS request bằng curl
+## 11. Verifying HTTPS Requests with curl
 
-SNI là dữ liệu ở tầng TLS. Vì vậy, nếu chỉ thay HTTP Host header trên một HTTPS request tới IP, bạn chưa chứng minh được server chọn đúng certificate theo SNI.
+SNI lives at the TLS layer. Consequently, overriding only the HTTP `Host` header on an HTTPS request to an IP does not verify that the server picked the right certificate by SNI.
 
-Ví dụ **không đủ** để kiểm chứng SNI:
+An **insufficient** example for verifying SNI:
 
 ~~~bash
 curl -H "Host: api.example.test" \
   https://127.0.0.1:8443/
 ~~~
 
-URL ở đây là IP nên client có thể không gửi SNI cho api.example.test; việc đặt Host header chỉ ảnh hưởng HTTP layer sau TLS. Chứng chỉ cũng có thể không được xác minh với api.example.test.
+Because the URL uses an IP, the client may not send `api.example.test` as SNI; setting `Host` only affects the HTTP layer after TLS. Certificate verification against `api.example.test` may also be skipped or mismatched.
 
-### 11.1. Dùng --resolve để giữ nguyên URL hostname
+### 11.1. Using `--resolve` to Preserve the URL Hostname
 
-Cách phù hợp hơn là:
+A proper approach:
 
 ~~~bash
 curl --resolve api.example.test:8443:127.0.0.1 \
   -i https://api.example.test:8443/health
 ~~~
 
-Tùy chọn --resolve buộc tên miền được giải thành IP thử nghiệm nhưng vẫn giữ api.example.test trong URL, từ đó client dùng hostname đó cho SNI, xác minh certificate và HTTP Host một cách nhất quán.
+`--resolve` maps the domain to the test IP while keeping `api.example.test` in the URL, so the client uses that hostname consistently for SNI, certificate verification, and HTTP `Host`.
 
-Nếu certificate được cấp bởi CA nội bộ, dùng:
+If the certificate is signed by an internal CA, use:
 
 ~~~bash
 curl --resolve api.example.test:8443:127.0.0.1 \
@@ -637,11 +637,11 @@ curl --resolve api.example.test:8443:127.0.0.1 \
   -i https://api.example.test:8443/health
 ~~~
 
-Đối với production, không sử dụng -k/--insecure để “sửa” lỗi certificate mismatch. Tùy chọn này bỏ qua kiểm tra an toàn của TLS và có thể che lỗi SNI, chain hoặc SAN.
+In production, never use `-k`/`--insecure` to "fix" certificate mismatches. It disables TLS safety checks and hides SNI, chain, or SAN faults.
 
-### 11.2. Kiểm tra đúng web application
+### 11.2. Verifying the Right Web Application
 
-Một TLS handshake thành công chứng minh các bên đã thống nhất một kênh TLS, **không** chứng minh Context đã deploy thành công. Sau kiểm chứng certificate, gọi endpoint health hoặc endpoint nghiệp vụ phù hợp từng Host:
+A successful TLS handshake proves both sides established a TLS channel; it **does not** prove the Context deployed cleanly. After verifying certificates, call health or business endpoints per `Host`:
 
 ~~~text
 https://www.example.test:8443/
@@ -649,163 +649,163 @@ https://api.example.test:8443/api/health
 https://admin.example.test:8443/
 ~~~
 
-Nếu Host HTTP khác hostname SNI hoặc application không tồn tại tại path, kết quả có thể là 404/403/421 hoặc response từ defaultHost tùy cấu hình. Phải tách rõ lỗi TLS và lỗi HTTP mapping để chẩn đoán chính xác.
+If HTTP `Host` differs from SNI or the application is absent at that path, you may get 404/403/421 or a response from `defaultHost` depending on config. Separate TLS errors from HTTP mapping errors to diagnose accurately.
 
-### 11.3. Kết nối qua proxy
+### 11.3. Connecting Through a Proxy
 
-Nếu có load balancer, kiểm thử cả:
+With a load balancer, test:
 
-- Kết nối trực tiếp đến backend Tomcat trong mạng quản trị.
-- Kết nối đến frontend proxy/LB với tên miền public.
-- Kết nối giữa proxy và backend khi upstream là HTTPS.
+- Direct connection to Tomcat backend over the management network.
+- Connection to the frontend proxy/LB using public domains.
+- Proxy-to-backend connection when upstream uses HTTPS.
 
-Nếu trực tiếp Tomcat gửi đúng certificate nhưng qua proxy gửi sai certificate, cần kiểm tra SNI/cert ở proxy hoặc upstream của proxy, không vội thay đổi Tomcat server.xml.
+If Tomcat directly serves the right cert while going through the proxy returns the wrong cert, inspect SNI/certs on the proxy or its upstream settings before touching Tomcat `server.xml`.
 
-## 12. Reverse proxy: SNI có thể được xử lý ở tầng khác
+## 12. Reverse Proxies: SNI May Be Handled at Another Layer
 
-Có ít nhất ba mô hình kết nối phổ biến:
+There are at least three common topologies:
 
-### 12.1. TLS termination tại Tomcat
+### 12.1. TLS Termination at Tomcat
 
 ~~~text
 Client -- HTTPS/TLS (SNI) --> Tomcat :8443 --> Servlet
 ~~~
 
-Tomcat là TLS endpoint mà client xác thực. SSLHostConfig của Tomcat quyết định certificate được gửi đến client. Đây là mô hình trọng tâm của bài.
+Tomcat is the TLS endpoint clients authenticate. Tomcat's `SSLHostConfig` determines which certificate goes to clients. This is the primary focus of this lesson.
 
-### 12.2. TLS termination ở proxy, HTTP vào Tomcat
+### 12.2. TLS Termination at Proxy, HTTP to Tomcat
 
 ~~~text
 Client -- HTTPS/TLS (SNI) --> Proxy -- HTTP --> Tomcat :8080
 ~~~
 
-Trong mô hình này, **proxy** chọn certificate theo SNI của client. Tomcat không thấy ClientHello của kết nối frontend, nên các SSLHostConfig ở Tomcat **không điều khiển chứng chỉ public**. Nếu backend chỉ dùng HTTP, Tomcat không cần HTTPS Connector riêng cho chặng đó.
+Here, the **proxy** selects the certificate from client SNI. Tomcat never sees the frontend `ClientHello`, so Tomcat's `SSLHostConfig` elements **do not govern public certificates**. If the backend runs plain HTTP, Tomcat needs no HTTPS Connector for that hop.
 
-Đừng suy ra SNI public chỉ bằng cách nhìn file server.xml của Tomcat khi TLS được terminate phía trước. Phải kiểm tra cấu hình và certificate trên proxy/LB.
+Do not infer public SNI behavior just by reading Tomcat's `server.xml` when TLS terminates upstream. Check configs and certificates on the proxy/LB.
 
-### 12.3. TLS termination ở proxy, tái mã hóa TLS tới Tomcat
+### 12.3. TLS Termination at Proxy, Re-encrypted TLS to Tomcat
 
 ~~~text
 Client -- HTTPS/TLS A --> Proxy -- HTTPS/TLS B --> Tomcat :8443
 ~~~
 
-Có **hai handshake TLS riêng**. SNI của client tới proxy là một giá trị; SNI mà proxy gửi tới Tomcat có thể là giá trị khác, hoặc không được gửi tùy cấu hình upstream. Tomcat chỉ có thể chọn SSLHostConfig dựa trên handshake TLS B.
+There are **two separate TLS handshakes**. Client-to-proxy SNI is one value; proxy-to-Tomcat SNI may be another value or omitted depending on upstream config. Tomcat can select `SSLHostConfig` only from handshake TLS B.
 
-Để vận hành đúng:
+To operate properly:
 
-- Proxy phải gửi SNI upstream đúng hostname mà Tomcat kỳ vọng nếu muốn chọn certificate riêng ở backend.
-- Proxy phải xác minh certificate backend theo tên dịch vụ đúng, không mặc định tin certificate bất kỳ.
-- HTTP Host được chuyển tiếp phải phù hợp với Host/Context muốn phục vụ.
-- Backend Connector phải được giới hạn trong mạng đáng tin cậy; bảo vệ thêm TLS/mTLS nếu yêu cầu threat model.
+- The proxy must send the expected upstream hostname as SNI when distinct backend certificates are needed.
+- The proxy must verify the backend certificate against the right service name rather than blindly trusting any cert.
+- Forwarded HTTP `Host` must match the target `Host`/`Context`.
+- Backend Connectors must be restricted to trusted networks; add TLS/mTLS if required by the threat model.
 
-### 12.4. TCP/TLS passthrough
+### 12.4. TCP/TLS Passthrough
 
 ~~~text
 Client -- HTTPS/TLS --> TCP load balancer (passthrough) --> Tomcat
 ~~~
 
-Nếu load balancer chỉ chuyển tiếp bytes TCP, Tomcat tiếp tục nhận ClientHello gốc và xử lý SNI của client. Một số load balancer có khả năng đọc SNI để chọn backend mà không terminate TLS; phải phân biệt chức năng này với termination thực sự.
+If the load balancer only forwards raw TCP bytes, Tomcat receives the original `ClientHello` and handles client SNI. Some load balancers inspect SNI to pick backends without terminating TLS; distinguish this from true termination.
 
-### 12.5. Bảng xác định nơi chọn certificate
+### 12.5. Table Identifying Where Certificates Are Selected
 
-| Mô hình | Ai chọn chứng chỉ public? | Tomcat có xử lý SNI public? |
+| Model | Who Picks the Public Certificate? | Does Tomcat Process Public SNI? |
 |---|---|---|
-| Client kết nối TLS trực tiếp Tomcat | Tomcat | Có |
-| TLS termination tại proxy, backend HTTP | Proxy | Không |
-| Proxy terminate và re-encrypt | Proxy cho frontend; Tomcat cho backend | Tomcat chỉ xử lý SNI trên backend |
-| TCP passthrough | Tomcat | Có |
+| Client TLS directly to Tomcat | Tomcat | Yes |
+| TLS termination at proxy, HTTP backend | Proxy | No |
+| Proxy terminates and re-encrypts | Proxy for frontend; Tomcat for backend | Tomcat processes SNI on backend only |
+| TCP passthrough | Tomcat | Yes |
 
-Việc nhận biết đúng topology ngăn sự cố rất thường gặp: đổi chứng chỉ trong Tomcat nhưng browser vẫn thấy chứng chỉ cũ vì certificate thực tế được phục vụ bởi một proxy khác.
+Identifying the right topology prevents a very common incident: updating a certificate in Tomcat while browsers still see the old certificate because another proxy serves the public cert.
 
-## 13. Những giới hạn và rủi ro bảo mật cần quản lý
+## 13. Security Limits and Risks to Manage
 
-### 13.1. SNI không phải cơ chế authorization
+### 13.1. SNI Is Not an Authorization Mechanism
 
-SNI là một hint tên miền được client gửi khi khởi tạo TLS connection. Nó không xác thực người dùng, không xác nhận quyền truy cập Host và không phải dữ liệu đáng tin cậy để quyết định người dùng được đọc thông tin gì.
+SNI is a domain hint sent by the client when initiating a TLS connection. It does not authenticate users, grant access to a `Host`, or serve as trusted data for deciding what a user can read.
 
-Những yêu cầu bảo mật phải có chính sách riêng:
+Security controls require separate policies:
 
-- Authorization cấp URL/method qua Servlet security constraint, framework filter hoặc middleware phù hợp.
-- Authorization cấp đối tượng/tenant ở tầng nghiệp vụ.
-- Authentication người dùng qua cơ chế được thiết kế như session, client certificate, identity provider hoặc API token.
-- Giới hạn Host/authority được phục vụ và xử lý mismatch ở reverse proxy/container theo threat model.
+- URL/method-level authorization via Servlet security constraints, framework filters, or middleware.
+- Object/tenant-level authorization in the business layer.
+- User authentication via sessions, client certificates, identity providers, or API tokens.
+- Restricting served `Host`/authority values and handling mismatches at the reverse proxy/container per threat model.
 
-Nếu SNI=www.example.test nhưng HTTP Host=admin.example.test, **không** suy ra request được phép truy cập trang quản trị chỉ vì TLS handshake thành công. Việc chống domain fronting, kiểm tra Host mismatch và cô lập hostname phải được thiết kế riêng và kiểm thử trên phiên bản Tomcat/proxy thực tế.
+If `SNI=www.example.test` while HTTP `Host=admin.example.test`, **never** assume the request is authorized for admin pages simply because the TLS handshake succeeded. Anti-domain-fronting, Host-mismatch checks, and hostname isolation must be explicitly designed and tested on your real Tomcat/proxy versions.
 
-### 13.2. Certificate chain, SAN và Extended Key Usage
+### 13.2. Certificate Chain, SAN, and Extended Key Usage
 
-Chứng chỉ cần được kiểm tra nhiều thuộc tính chứ không chỉ xem Subject:
+Certificates need multi-attribute validation beyond just `Subject`:
 
-- SAN chứa tên DNS mà client sử dụng, hoặc wildcard bao phủ đúng tên đó.
-- Certificate còn trong thời hạn hiệu lực.
-- Chain dẫn tới CA mà client tin cậy.
-- Chứng chỉ có thuật toán/chữ ký, độ dài khóa và Extended Key Usage phù hợp với TLS server authentication.
-- Intermediate certificates được cung cấp theo yêu cầu của hệ thống PKI.
-- Private key khớp public key trong certificate.
+- SAN includes the client-requested DNS name or a matching wildcard.
+- Certificate is within its validity window.
+- Chain traces to a CA trusted by the client.
+- Signature algorithm, key length, and Extended Key Usage fit TLS server authentication.
+- Intermediates are supplied as required by the PKI.
+- Private key matches the public key in the certificate.
 
-Thiếu intermediate có thể làm trình duyệt này hoạt động nhưng Java client khác thất bại vì khác trust store hoặc khả năng xây dựng chain. Không coi thành công trên một browser là đủ. Hãy kiểm tra bằng client Java và automation thực sự sẽ dùng dịch vụ.
+Missing intermediates may let one browser work while a Java client fails due to differing trust stores or chain building. Never treat a single browser succeeding as sufficient. Test with Java clients and real automation.
 
-### 13.3. Quyền truy cập private key
+### 13.3. Private Key Access Permissions
 
-Private key tương ứng với certificate có quyền đại diện cho máy chủ trong TLS. Cần:
+The private key paired with a certificate carries server impersonation power in TLS. Ensure:
 
-- Chỉ cho user/service account của Tomcat hoặc cơ chế TLS endpoint được quyền đọc key.
-- Không đưa key, keystore password hoặc file secrets vào version control.
-- Không log private key, password, keystore content hoặc dữ liệu TLS nhạy cảm.
-- Dùng secret manager, ACL, filesystem permissions hoặc HSM phù hợp môi trường.
-- Kiểm tra quyền file sau mỗi lần gia hạn; automation có thể tạo key mới với owner/group khác.
-- Phân tách khóa của các hostname nhạy cảm khi cần giảm blast radius.
+- Only the Tomcat user/service account or TLS endpoint process can read keys.
+- Keys, keystore passwords, and secret files are never committed to version control.
+- Private keys, passwords, keystore contents, or sensitive TLS data are never logged.
+- Environment-appropriate secret managers, ACLs, filesystem permissions, or HSMs are used.
+- File permissions are verified after every renewal; automation may create new keys with altered ownership/groups.
+- Keys for sensitive hostnames are separated when blast radius must be minimized.
 
-Giả sử server.xml tham chiếu đường dẫn tương đối conf/tls/api.key, đường dẫn được giải quyết theo CATALINA_BASE. Khi chuyển Tomcat instance hoặc container image, cần bảo đảm file thực sự được mount đúng nơi, đủ quyền đọc và có vòng đời bí mật an toàn.
+When `server.xml` references a relative path like `conf/tls/api.key`, it resolves against `CATALINA_BASE`. Across Tomcat upgrades or container images, verify files mount at the expected paths with proper read permissions and safe secret lifecycles.
 
-### 13.4. TLS versions và cipher policy
+### 13.4. TLS Versions and Cipher Policy
 
-Nên giới hạn TLS versions theo tiêu chuẩn bảo mật hiện hành và client support. Trong ví dụ của bài, SSLHostConfig dùng TLSv1.2,TLSv1.3. Dù là một cấu hình khởi đầu thường gặp, bộ protocol/cipher cuối cùng phải phù hợp phiên bản JDK, OpenSSL provider, chính sách tổ chức và hệ sinh thái client.
+Restrict TLS versions according to current security standards and client support. Examples in this lesson use `TLSv1.2,TLSv1.3`. While that is a common baseline, final protocols/ciphers must match your JDK version, OpenSSL provider, organizational policy, and client ecosystem.
 
-Không kích hoạt SSLv3/TLSv1.0/TLSv1.1 chỉ để chữa lỗi handshake với client cũ mà chưa đánh giá rủi ro. Nếu một client phụ thuộc protocol đã lỗi thời, cần kế hoạch migration hoặc endpoint legacy được cô lập có thời hạn.
+Do not enable SSLv3/TLSv1.0/TLSv1.1 merely to clear handshake failures with an old client without a risk assessment. If a client relies on deprecated protocols, plan a migration or a time-boxed isolated legacy endpoint.
 
-Khi nhiều SSLHostConfig có cấu hình TLS khác nhau trên cùng Connector, phải kiểm tra từng hostname. Một cấu hình mặc định an toàn không bảo đảm tất cả hostname có cùng bộ protocol/cipher.
+When multiple `SSLHostConfig` elements on one Connector carry different TLS settings, test every hostname. A secure default does not guarantee every hostname enforces the same protocols/ciphers.
 
-### 13.5. Client certificate authentication (mTLS) khác SNI
+### 13.5. Client Certificate Authentication (mTLS) Differs from SNI
 
-Mutual TLS (mTLS) yêu cầu client xuất trình certificate và server xác minh certificate chain. SNI là lựa chọn server-side TLS virtual host. Hai tính năng có thể kết hợp nhưng không đồng nhất:
+Mutual TLS (mTLS) requires clients to present certificates and the server to verify the client chain. SNI selects the server-side TLS virtual host. Both features can work together, yet remain distinct:
 
-| Tính năng | Ai gửi certificate? | Mục tiêu |
+| Feature | Who Sends Certificate? | Purpose |
 |---|---|---|
-| HTTPS server certificate | Server | Client xác minh danh tính TLS endpoint |
-| SNI | Client gửi hostname trong ClientHello | Server chọn TLS configuration/certificate |
-| mTLS client certificate | Client | Server xác minh identity của client theo PKI |
+| HTTPS server certificate | Server | Client verifies TLS endpoint identity |
+| SNI | Client sends hostname in `ClientHello` | Server selects TLS configuration/certificate |
+| mTLS client certificate | Client | Server verifies client identity via PKI |
 
-Tomcat SSLHostConfig có certificateVerification và các thuộc tính truststore/CA phục vụ xác minh client certificate. Không bật mTLS một cách tùy tiện trong bài cấu hình SNI vì có thể khiến client browser/API không có chứng chỉ bị từ chối ngay ở handshake.
+Tomcat `SSLHostConfig` provides `certificateVerification` and truststore/CA attributes for client certificate checks. Do not enable mTLS casually in an SNI tutorial setup, as browser/API clients lacking certificates will be rejected at the handshake.
 
-### 13.6. Giới hạn kích thước ClientHello và sniParseLimit
+### 13.6. ClientHello Size Limits and `sniParseLimit`
 
-Tomcat NIO/NIO2 phải đệm và phân tích ClientHello để lấy SNI. Thuộc tính sniParseLimit của Connector đặt giới hạn kích thước message đầu tiên mà Tomcat xem xét; tài liệu Tomcat 10.1 ghi mặc định 65.536 bytes. Nếu message vượt giới hạn, Tomcat có thể xử lý kết nối **như thể không có SNI**, dẫn đến default SSLHostConfig.
+Tomcat NIO/NIO2 must buffer and parse `ClientHello` to extract SNI. The Connector's `sniParseLimit` attribute caps the first message size Tomcat examines; Tomcat 10.1 documentation lists a default of 65,536 bytes. If the message exceeds that limit, Tomcat may handle the connection **as if no SNI were sent**, falling back to the default `SSLHostConfig`.
 
-Không nên tự ý tăng giới hạn thật lớn để “sửa” việc chọn certificate mà chưa xác minh kích thước ClientHello, client extensions, TLS implementation và nguy cơ tiêu tốn bộ nhớ. Với handshake bất thường, theo dõi log và lưu thông tin đủ để tái hiện có kiểm soát.
+Do not arbitrarily inflate the limit to "fix" certificate selection without checking `ClientHello` size, client extensions, TLS implementation, and memory consumption risks. For unusual handshakes, monitor logs and capture controlled reproducible diagnostics.
 
-## 14. Gia hạn và nạp lại nhiều chứng chỉ
+## 14. Renewing and Reloading Multiple Certificates
 
-Quản lý nhiều certificate đồng nghĩa quản lý nhiều ngày hết hạn, khóa riêng, intermediate chains và các quy trình gia hạn. Một certificate hết hạn trong một SSLHostConfig có thể chỉ ảnh hưởng một hostname, nhưng nếu nó được chọn làm fallback thì cả các kết nối không có hoặc không khớp SNI cũng sẽ thấy certificate lỗi.
+Managing multiple certificates means tracking multiple expiration dates, private keys, intermediate chains, and renewal pipelines. One expired certificate in an `SSLHostConfig` may impact just one hostname—yet if that host is the fallback, connections lacking SNI or with unmatched SNI will also hit the expired cert.
 
-### 14.1. Tách gia hạn chứng chỉ khỏi cập nhật cấu hình
+### 14.1. Separate Certificate Renewal from Config Updates
 
-Cần phân biệt hai loại thay đổi:
+Distinguish two change types:
 
-1. **Thay certificate/key/chain tại đường dẫn đang được cấu hình:** có thể dùng cơ chế reload TLS configuration được Tomcat hỗ trợ.
-2. **Thêm, xóa hoặc sửa SSLHostConfig, hostname, đường dẫn trong server.xml:** cần áp dụng cấu hình Connector/Tomcat mới; không giả định thao tác reload certificate cũng đọc lại server.xml.
+1. **Replacing cert/key/chain files at already-configured paths:** can use Tomcat's supported TLS configuration reload mechanisms.
+2. **Adding, removing, or editing `SSLHostConfig`, hostnames, or paths in `server.xml`:** requires applying the updated Connector/Tomcat configuration; never assume a certificate reload operation re-reads `server.xml`.
 
-Theo tài liệu Tomcat 10.1, Manager text interface có thao tác SSL reload ở môi trường đã cài và được bảo vệ phù hợp, ví dụ ở mức khái niệm:
+Per Tomcat 10.1 docs, the Manager text interface provides an SSL reload endpoint when installed and properly secured, conceptually:
 
 ~~~text
 /manager/text/sslReload?tlsHostName=api.example.test
 ~~~
 
-Thao tác này làm Tomcat đọc lại các file certificate/key cho TLS host được nêu (hoặc các host nếu bỏ tên tùy API), **không đọc lại cấu hình server.xml**. Không đưa endpoint Manager ra Internet hoặc dùng tài khoản Manager quyền cao từ một hệ thống không được kiểm soát.
+This tells Tomcat to reload certificate/key files for the named TLS host (or all hosts if omitted per API), **without re-reading `server.xml`**. Never expose Manager endpoints to the Internet or use privileged Manager accounts from uncontrolled systems.
 
 ### 14.2. TLSCertificateReloadListener
 
-Tomcat 10.1 hiện hành có TLSCertificateReloadListener để hỗ trợ reload certificate đã được một quá trình khác gia hạn:
+Current Tomcat 10.1 offers `TLSCertificateReloadListener` to reload certificates renewed by an external process:
 
 ~~~xml
 <Server port="8005" shutdown="SHUTDOWN">
@@ -814,149 +814,149 @@ Tomcat 10.1 hiện hành có TLSCertificateReloadListener để hỗ trợ reloa
         checkPeriod="86400"
         daysBefore="14" />
 
-    <!-- Các Service/Connector cấu hình riêng -->
+    <!-- Services/Connectors configured separately -->
 </Server>
 ~~~
 
-Đây là **đoạn minh họa vị trí Listener** bên trong Server, không phải server.xml đầy đủ và không phải hướng dẫn mở shutdown port public. Thuộc tính checkPeriod tính theo giây (mặc định 86.400), daysBefore là số ngày trước khi certificate hết hạn để trigger kiểm tra/reload (mặc định 14).
+This snippet **illustrates Listener placement** inside `Server`, not a complete `server.xml` nor advice to expose shutdown ports publicly. `checkPeriod` is in seconds (default `86400`), and `daysBefore` is the number of days before expiry to trigger checking/reloading (default `14`).
 
-Listener **không tự cấp mới hoặc gia hạn chứng chỉ**. Nó giả định một công cụ khác đã thay thế certificate/key phù hợp và chỉ thực hiện reload TLS configuration trong điều kiện được hỗ trợ. Listener **không đọc lại server.xml**. Nếu cấu trúc Host hoặc Connector thay đổi, áp dụng kế hoạch restart/rollout phù hợp.
+The Listener **does not issue or renew certificates itself**. It assumes another tool replaced the certificate/key files and performs a TLS configuration reload where supported. The Listener **does not re-read `server.xml`**. When Host or Connector structures change, follow a planned restart/rollout.
 
-### 14.3. Quy trình gia hạn an toàn
+### 14.3. Safe Renewal Workflow
 
-1. Theo dõi hạn của certificate trên tất cả hostname, bao gồm fallback.
-2. Tạo hoặc nhận certificate và chain mới từ hệ thống PKI đã phê duyệt.
-3. Kiểm tra SAN, EKU, chain, thời hạn và private key tương ứng.
-4. Đưa file mới vào nơi staging bí mật; xác minh định dạng và permissions.
-5. Thay thế file theo quy trình tránh trạng thái “certificate mới nhưng private key cũ”.
-6. Dùng cơ chế reload TLS phù hợp hoặc rolling restart nếu cần.
-7. **Mở kết nối TLS mới** đến từng hostname để kiểm tra certificate được gửi thực tế; kết nối cũ có thể vẫn dùng trạng thái TLS đã thiết lập.
-8. Theo dõi handshake errors, error rate, latency và client compatibility.
-9. Giữ phương án rollback đến certificate/key cũ còn hợp lệ, nếu policy bảo mật cho phép.
+1. Track certificate expiration across all hostnames, including the fallback.
+2. Obtain new certificates and chains from an approved PKI system.
+3. Verify SAN, EKU, chain, validity dates, and matching private key.
+4. Stage new files in a secure area; verify formats and permissions.
+5. Swap files cleanly to avoid a "new certificate with old private key" mismatch.
+6. Use an appropriate TLS reload mechanism or rolling restart.
+7. **Open a fresh TLS connection** to each hostname to verify the live served certificate; existing connections may retain prior TLS state.
+8. Monitor handshake errors, error rates, latency, and client compatibility.
+9. Retain a rollback path to the prior valid cert/key if security policy permits.
 
-Nếu key cũ đã bị lộ hoặc certificate đã bị thu hồi, **không rollback** về thông tin đó; cần cấp lại an toàn và xử lý incident theo chính sách PKI.
+If the old key was compromised or the certificate revoked, **never roll back** to it; reissue safely and handle as a PKI incident.
 
-## 15. Troubleshooting: SNI gửi sai chứng chỉ
+## 15. Troubleshooting: SNI Sends the Wrong Certificate
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| Mọi hostname đều nhận default certificate | Client không gửi SNI, SSLHostConfig hostName không khớp hoặc proxy không chuyển SNI upstream | Dùng openssl s_client -servername, kiểm tra topology, tên config |
-| Tomcat không start HTTPS Connector | Không có SSLHostConfig trùng defaultSSLHostConfigName, hostname trùng, certificate/key không đọc được hoặc cấu hình XML sai | Đọc Catalina startup log và server.xml |
-| Handshake thành công nhưng browser báo hostname mismatch | Certificate SAN không bao phủ tên truy cập | Xem SAN của leaf certificate và SNI/URL |
-| Unknown SNI nhận chứng chỉ của www | Fallback được chọn theo defaultSSLHostConfigName | Kiểm tra default và chính sách cho unknown hostname |
-| Chỉ api.example.test sai certificate | API SSLHostConfig sai hostName/path/alias hoặc certificate cũ | Kiểm tra CodeSource của config, keystore alias và s_client |
-| Certificate mới đã copy nhưng client vẫn thấy cũ | TLS config chưa reload, proxy terminate TLS hoặc kết nối cũ được reuse | Kiểm tra frontend/backend, reload, mở connection mới |
-| Handshake fail với một số client | TLS protocol, signature/cipher compatibility hoặc chain khác nhau | Đo với TLS 1.2/1.3, client capabilities, chứng chỉ RSA/EC |
-| PKCS12 chứa nhiều entry chọn nhầm certificate | Thiếu certificateKeyAlias hoặc alias sai | keytool -list và SSLHostConfig Certificate |
-| Cert/key mismatch | Certificate và private key không cùng cặp | Kiểm tra public key tương ứng |
-| Java client báo PKIX path building failed | CA không được trust hoặc thiếu intermediate | Kiểm tra chain/trust store Java và CA file |
-| HTTPS hoạt động nhưng sai ứng dụng | HTTP Host/Context không khớp, Engine defaultHost hoặc proxy rewrite | curl --resolve và Host/Context mapping |
-| HTTPS qua proxy sai, backend trực tiếp đúng | Certificate public nằm tại proxy hoặc upstream SNI không đúng | Kiểm tra TLS termination, proxy SNI và trust |
-| HTTP/2 fail nhưng HTTP/1.1 dùng được | ALPN/HTTP2 config hoặc TLS/cipher incompatibility | Test độc lập SNI, ALPN, h2 protocol và client |
-| Một số ClientHello dài nhận default certificate | sniParseLimit bị vượt hoặc ClientHello không phân tích được | TLS debug, kích thước ClientHello, sniParseLimit |
-| Certificate sau gia hạn không đọc được | Permission, symlink/secret mount, PEM format hoặc password sai | Kiểm tra ownership, file integrity và log khi reload |
+| Every hostname receives the default certificate | Client omits SNI, `SSLHostConfig` `hostName` mismatch, or proxy drops upstream SNI | Run `openssl s_client -servername`, check topology and config names |
+| Tomcat fails to start HTTPS Connector | No `SSLHostConfig` matches `defaultSSLHostConfigName`, duplicate hostnames, unreadable cert/key, or bad XML | Check Catalina startup logs and `server.xml` |
+| Handshake succeeds yet browser shows hostname mismatch | Certificate SAN does not cover accessed name | Check leaf SAN vs. SNI/URL |
+| Unknown SNI receives the `www` certificate | Fallback triggered per `defaultSSLHostConfigName` | Check default setting and policy for unknown hostnames |
+| Only `api.example.test` gets the wrong certificate | API `SSLHostConfig` wrong `hostName`/path/alias or stale cert | Check config path, keystore alias, and `s_client` |
+| New cert copied yet clients still see old one | TLS config not reloaded, proxy terminates TLS, or connection reused | Check frontend/backend, reload, open new connection |
+| Handshake fails for certain clients | Differing TLS protocols, signature/cipher support, or chains | Test TLS 1.2/1.3, client capabilities, RSA/EC certs |
+| PKCS12 with multiple entries picks wrong cert | Missing or wrong `certificateKeyAlias` | Run `keytool -list` and check `SSLHostConfig` `Certificate` |
+| Cert/key mismatch | Certificate and private key are not a pair | Compare corresponding public keys |
+| Java client reports `PKIX path building failed` | CA untrusted or missing intermediate | Check chain/Java trust store and CA file |
+| HTTPS works yet hits wrong application | HTTP `Host`/`Context` mismatch, `Engine` `defaultHost`, or proxy rewrite | Run `curl --resolve` and check Host/Context mappings |
+| Broken over proxy, works directly to backend | Public cert lives on proxy or wrong upstream SNI | Check TLS termination, proxy SNI, and trust |
+| HTTP/2 fails while HTTP/1.1 works | ALPN/HTTP2 config or TLS/cipher incompatibility | Test SNI, ALPN, `h2`, and client independently |
+| Long `ClientHello` gets default certificate | `sniParseLimit` exceeded or unparseable `ClientHello` | TLS debug, `ClientHello` size, `sniParseLimit` |
+| Renewed certificate unreadable | Permissions, symlink/secret mount, PEM format, or wrong password | Check ownership, file integrity, and reload logs |
 
-### 15.1. Phân biệt lỗi ở tầng nào
+### 15.1. Pinpointing Which Layer Failed
 
-Một quy trình chẩn đoán hiệu quả:
+An effective diagnostic sequence:
 
-1. Xác định IP, cổng và thành phần **thực sự terminate TLS** cho URL đang lỗi.
-2. Dùng openssl s_client với -servername để kiểm tra leaf certificate được gửi.
-3. Kiểm tra SAN/CA/chain và khả năng xác minh client.
-4. Nếu certificate đúng, dùng curl --resolve gọi HTTP endpoint theo hostname.
-5. Kiểm tra Engine/Host/Context/Servlet mapping nếu HTTP trả 404 hoặc sai ứng dụng.
-6. Nếu proxy là tầng TLS đầu tiên, kiểm tra certificate và SNI ở proxy trước khi sửa Tomcat.
-7. Nếu lỗi chỉ xảy ra với một TLS version/client, kiểm tra ALPN, signature algorithm, cipher policy và mTLS requirements.
-8. Xác minh cấu hình đã được restart/reload và kết nối thử là kết nối TLS mới.
+1. Identify the IP, port, and component **actually terminating TLS** for the failing URL.
+2. Run `openssl s_client` with `-servername` to inspect the presented leaf certificate.
+3. Verify SAN/CA/chain and client validation.
+4. Once the certificate is right, run `curl --resolve` against the HTTP endpoint by hostname.
+5. Check `Engine`/`Host`/`Context`/`Servlet` mappings if HTTP returns 404 or the wrong app.
+6. If a proxy terminates TLS first, inspect certificates and SNI at the proxy before editing Tomcat.
+7. If failures occur only on one TLS version/client, inspect ALPN, signature algorithms, cipher policies, and mTLS rules.
+8. Confirm configs were restarted/reloaded and test with a fresh TLS connection.
 
-Không kết luận “SNI không hoạt động” chỉ vì HTTP 404, hoặc “ứng dụng lỗi” khi TLS handshake đã thất bại trước khi HTTP được gửi.
+Never conclude "SNI is broken" from an HTTP 404, or "the app is broken" when the TLS handshake failed before HTTP started.
 
-### 15.2. Phân tích log đúng nơi
+### 15.2. Collecting Logs from the Right Place
 
-Các thông tin nên thu thập:
+Useful diagnostics to gather:
 
-- Tomcat/JDK version, TLS implementation JSSE/OpenSSL thực tế.
-- Tên Connector, port, defaultSSLHostConfigName.
-- Danh sách SSLHostConfig hostname và certificate expiry/alias (không lộ private key).
-- Timestamp của lần reload certificate và rollout config.
-- Handshake failure, certificate warning và protocol/cipher không tương thích.
-- SNI requested hostname, nếu hệ thống observability thu thập được an toàn.
-- HTTP Host, Context và request ID khi đã qua TLS.
+- Tomcat/JDK version and actual JSSE/OpenSSL TLS implementation.
+- Connector name, port, `defaultSSLHostConfigName`.
+- List of `SSLHostConfig` hostnames and certificate expiries/aliases (without exposing private keys).
+- Timestamps of certificate reloads and config rollouts.
+- Handshake failures, certificate warnings, and protocol/cipher incompatibilities.
+- Requested SNI hostname, if observability tools capture it safely.
+- HTTP `Host`, `Context`, and request ID once past TLS.
 
-Đừng bật JSSE SSL debug verbose trong production liên tục: log có thể rất lớn và chứa thông tin kết nối nhạy cảm. Với vấn đề khó tái hiện, bật chẩn đoán có thời hạn, chỉ ở instance cần thiết, rồi tắt và xóa log theo chính sách.
+Do not leave verbose JSSE SSL debugging enabled continuously in production: logs grow massive and leak sensitive connection details. For hard-to-reproduce issues, enable diagnostics temporarily on the target instance only, then disable and purge logs per policy.
 
-## 16. Kiểm thử toàn bộ cấu hình và kế hoạch rollout
+## 16. Full Configuration Testing and Rollout Plan
 
-### 16.1. Ma trận test tối thiểu
+### 16.1. Minimum Test Matrix
 
-| Trường hợp | SNI | Kỳ vọng |
+| Case | SNI | Expected Result |
 |---|---|---|
-| Website chính | www.example.test | Certificate www đúng SAN, chain hợp lệ |
-| API | api.example.test | Certificate API, HTTP Host vào API Context |
-| Admin | admin.example.test | Certificate Admin, vào Admin Context với auth phù hợp |
-| Không gửi SNI | Không có | Certificate mặc định được gửi |
-| SNI không tồn tại | unknown.example.test | Fallback certificate; verify hostname fail nếu SAN không bao phủ |
-| Uppercase hostname | API.EXAMPLE.TEST | Tên hostname được chuẩn hóa; kiểm chứng certificate |
-| Wildcard subdomain | v2.example.test | Wildcard SSLHostConfig nếu đã cấu hình, SAN tương thích |
-| Tên nhiều cấp | x.y.example.test | Không giả định wildcard một cấp bao phủ |
-| TLS 1.2 | api.example.test | Handshake thành công với client còn hỗ trợ |
-| TLS 1.3 | api.example.test | Handshake thành công nếu hai phía hỗ trợ |
-| ALPN h2 | api.example.test | HTTP/2 khi đã cấu hình và client/server thương lượng |
-| Certificate renewed | api.example.test | Connection mới thấy certificate mới sau reload |
+| Main website | `www.example.test` | `www` certificate with right SAN, valid chain |
+| API | `api.example.test` | API certificate, HTTP `Host` routes to API Context |
+| Admin | `admin.example.test` | Admin certificate, routes to Admin Context with auth |
+| No SNI | None | Default certificate served |
+| Nonexistent SNI | `unknown.example.test` | Fallback certificate; hostname verify fails if uncovered |
+| Uppercase hostname | `API.EXAMPLE.TEST` | Hostname normalized; certificate verified |
+| Wildcard subdomain | `v2.example.test` | Wildcard `SSLHostConfig` if configured, matching SAN |
+| Multi-level name | `x.y.example.test` | Do not assume single-level wildcard covers it |
+| TLS 1.2 | `api.example.test` | Handshake succeeds for supported clients |
+| TLS 1.3 | `api.example.test` | Handshake succeeds when both sides support it |
+| ALPN `h2` | `api.example.test` | HTTP/2 when configured and negotiated |
+| Certificate renewed | `api.example.test` | New connections see updated certificate after reload |
 
-### 16.2. Rollout theo từng bước
+### 16.2. Step-by-Step Rollout
 
-1. Lưu baseline server.xml, keystore/PEM location và certificate fingerprints của từng hostname.
-2. Kiểm tra chứng chỉ mới và key/chain ở môi trường staging.
-3. Tạo SSLHostConfig của từng hostname và chọn defaultSSLHostConfigName có chủ đích.
-4. Chạy cấu hình thử với đúng Tomcat/JDK/provider và route backend.
-5. Dùng OpenSSL, curl --resolve, browser và Java client thật để kiểm thử ma trận.
-6. Deploy lên một node canary hoặc một instance không nhận production traffic.
-7. Theo dõi handshake errors, 4xx/5xx, các cảnh báo certificate và latency.
-8. Chuyển traffic dần sau khi DNS/LB/proxy đã sẵn sàng.
-9. Duy trì giám sát expiry và lịch gia hạn cho mọi hostname.
-10. Chuẩn bị cấu hình và artifact rollback; chỉ rollback về khóa/certificate vẫn an toàn.
+1. Save baseline `server.xml`, keystore/PEM paths, and certificate fingerprints for every hostname.
+2. Validate new certificates and keys/chains in staging.
+3. Create each hostname's `SSLHostConfig` and set `defaultSSLHostConfigName` intentionally.
+4. Dry-run with exact Tomcat/JDK/provider and backend routing.
+5. Run the test matrix using OpenSSL, `curl --resolve`, real browsers, and Java clients.
+6. Deploy to one canary node or an instance outside production traffic.
+7. Watch handshake errors, 4xx/5xx, certificate warnings, and latency.
+8. Shift traffic gradually once DNS/LB/proxy are ready.
+9. Maintain expiry monitoring and renewal schedules for every hostname.
+10. Prepare rollback configs and artifacts; roll back only to still-safe keys/certificates.
 
-Thay đổi server.xml như thêm SSLHostConfig không nên được coi là hot reload chỉ vì Tomcat có chức năng reload certificate files. Lập kế hoạch rolling restart có kiểm soát khi cấu trúc Connector thay đổi. Với cụm nhiều node, kiểm tra mọi node cùng có certificate/chain và cấu hình hostname phù hợp trước khi tăng traffic.
+Changes to `server.xml` such as adding an `SSLHostConfig` must not be assumed hot-reloadable just because Tomcat can reload certificate files. Plan controlled rolling restarts when Connector structure changes. In multi-node clusters, ensure every node has matching certificates/chains and hostname configs before scaling traffic.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- [ ] Đã xác nhận IP/port và thành phần thực tế terminate TLS.
-- [ ] Đã kiểm tra các hostname public và DNS/LB/backend topology.
-- [ ] Một TLS Connector có tối thiểu một SSLHostConfig phù hợp.
-- [ ] Các SSLHostConfig hostName trong Connector là duy nhất.
-- [ ] defaultSSLHostConfigName khớp một cấu hình có certificate hợp lệ.
-- [ ] Đã biết rõ kết quả khi client không gửi SNI hoặc gửi SNI không tồn tại.
-- [ ] Mỗi hostname có certificate SAN và CA chain phù hợp.
-- [ ] Leaf certificate khớp private key và chưa hết hạn.
-- [ ] Private key được bảo vệ bằng filesystem ACL/secret management.
-- [ ] Không trộn PEM/keystore/TLS style trái quy tắc của phiên bản Tomcat.
-- [ ] Nếu một SSLHostConfig có nhiều Certificate, mỗi type là duy nhất.
-- [ ] Đã kiểm thử RSA/EC khi cần hỗ trợ hai thuật toán.
-- [ ] Wildcard SSLHostConfig và wildcard SAN được kiểm chứng riêng.
-- [ ] Cấu hình Host/Context HTTP đồng nhất với hostname TLS theo thiết kế.
-- [ ] Không dùng SNI hoặc HTTP Host header như bằng chứng authorization.
-- [ ] Đã kiểm chứng openssl s_client với đúng -servername và -noservername.
-- [ ] Đã kiểm chứng curl --resolve, không bỏ xác minh certificate.
-- [ ] Đã test HTTPS frontend, backend và từng chặng proxy/re-encryption.
-- [ ] TLS versions/ALPN/HTTP2 được kiểm tra theo client thực tế.
-- [ ] Đã kiểm tra hạn chứng chỉ và cơ chế thay cert/reload.
-- [ ] Đã phân biệt reload certificate files với thay đổi server.xml.
-- [ ] Có test matrix, canary, log/metrics và rollback an toàn.
+- [ ] Verified IP/port and actual component terminating TLS.
+- [ ] Audited all public hostnames and DNS/LB/backend topology.
+- [ ] TLS Connector contains at least one valid `SSLHostConfig`.
+- [ ] `SSLHostConfig` `hostName` values within the Connector are unique.
+- [ ] `defaultSSLHostConfigName` matches a configuration with a valid certificate.
+- [ ] Behavior documented when clients send no SNI or an unmatched SNI.
+- [ ] Every hostname has a matching SAN certificate and CA chain.
+- [ ] Leaf certificate matches its private key and is unexpired.
+- [ ] Private keys are protected by filesystem ACLs/secret management.
+- [ ] PEM/keystore/TLS styles are not mixed in violation of Tomcat rules.
+- [ ] If an `SSLHostConfig` holds multiple `Certificate` elements, each `type` is unique.
+- [ ] RSA/EC tested when dual algorithms are required.
+- [ ] Wildcard `SSLHostConfig` and wildcard SAN verified separately.
+- [ ] HTTP `Host`/`Context` configs align with TLS hostnames by design.
+- [ ] SNI or HTTP `Host` header is never used as authorization proof.
+- [ ] Tested `openssl s_client` with both `-servername` and `-noservername`.
+- [ ] Tested `curl --resolve` without disabling certificate verification.
+- [ ] Tested frontend HTTPS, backend, and every proxy/re-encryption hop.
+- [ ] TLS versions/ALPN/HTTP2 verified against real clients.
+- [ ] Certificate expiries and cert replacement/reload mechanisms verified.
+- [ ] Reloading certificate files distinguished from `server.xml` changes.
+- [ ] Test matrix, canary, logs/metrics, and safe rollback plan are in place.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Apache Tomcat 10.1 - HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): SNI, defaultSSLHostConfigName, SSLHostConfig/Certificate, sniParseLimit và JSSE/OpenSSL attributes.
-- [Apache Tomcat 10.1 - SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): cấu hình certificate/keystore, TLS Connector, certificate renewal.
-- [Apache Tomcat 10.1 - Lifecycle Listeners](https://tomcat.apache.org/tomcat-10.1-doc/config/listeners.html): TLSCertificateReloadListener, checkPeriod và daysBefore.
-- [Apache Tomcat 10.1 - Manager Application](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): SSL reload endpoint cho TLS host đã cấu hình.
-- [Apache Tomcat 10.1 - Virtual Hosting How-To](https://tomcat.apache.org/tomcat-10.1-doc/virtual-hosting-howto.html): Host/Context và hostname định tuyến HTTP.
-- [RFC 6066 - TLS Extensions](https://www.rfc-editor.org/rfc/rfc6066): Server Name Indication trong ClientHello.
-- [RFC 8446 - TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): cấu trúc và bảo mật TLS 1.3 handshake.
-- [RFC 7301 - Application-Layer Protocol Negotiation](https://www.rfc-editor.org/rfc/rfc7301): ALPN trong TLS.
-- [RFC 9525 - Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): đối chiếu identity DNS của dịch vụ với certificate.
-- [OpenSSL - s_client Manual](https://docs.openssl.org/3.0/man1/openssl-s_client/): thử nghiệm SNI, certificate validation và ALPN.
+- [Apache Tomcat 10.1 - HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): SNI, `defaultSSLHostConfigName`, `SSLHostConfig`/`Certificate`, `sniParseLimit`, and JSSE/OpenSSL attributes.
+- [Apache Tomcat 10.1 - SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): certificate/keystore setup, TLS Connector, certificate renewal.
+- [Apache Tomcat 10.1 - Lifecycle Listeners](https://tomcat.apache.org/tomcat-10.1-doc/config/listeners.html): `TLSCertificateReloadListener`, `checkPeriod`, and `daysBefore`.
+- [Apache Tomcat 10.1 - Manager Application](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): SSL reload endpoint for configured TLS hosts.
+- [Apache Tomcat 10.1 - Virtual Hosting How-To](https://tomcat.apache.org/tomcat-10.1-doc/virtual-hosting-howto.html): `Host`/`Context` and HTTP routing hostnames.
+- [RFC 6066 - TLS Extensions](https://www.rfc-editor.org/rfc/rfc6066): Server Name Indication in `ClientHello`.
+- [RFC 8446 - TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS 1.3 handshake structure and security.
+- [RFC 7301 - Application-Layer Protocol Negotiation](https://www.rfc-editor.org/rfc/rfc7301): ALPN in TLS.
+- [RFC 9525 - Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): matching service DNS identity against certificates.
+- [OpenSSL - s_client Manual](https://docs.openssl.org/3.0/man1/openssl-s_client/): testing SNI, certificate validation, and ALPN.
 
-Các cấu hình tham khảo dùng Apache Tomcat 10.1 và Connector NIO làm mốc; giá trị mặc định, thuộc tính TLS, provider và chức năng reload có thể thay đổi theo phiên bản. Khi triển khai, cần đối chiếu tài liệu đúng nhánh Tomcat/JDK/OpenSSL đang sử dụng và file cấu hình có hiệu lực.
+Reference configurations use Apache Tomcat 10.1 and the NIO Connector as a baseline; defaults, TLS attributes, providers, and reload features vary across versions. Before deploying, consult documentation for your exact Tomcat/JDK/OpenSSL branch and inspect the effective configuration file.
 
-**Kết luận:** SNI cho phép một HTTPS Connector của Tomcat dùng nhiều certificate theo hostname, bằng cách chọn SSLHostConfig ngay trong TLS handshake. Việc chọn TLS configuration theo SNI, xác minh SAN của certificate và chọn web application theo HTTP Host là **ba bước riêng biệt**. Một cấu hình production tốt phải có default rõ ràng, certificate/key/chain an toàn, kiểm chứng bằng công cụ gửi SNI thật, nhận diện đúng điểm TLS termination và quy trình gia hạn/rollback có thể quan sát được.
+**Conclusion:** SNI enables a single Tomcat HTTPS Connector to serve multiple per-hostname certificates by picking an `SSLHostConfig` right during the TLS handshake. Selecting a TLS config via SNI, validating the certificate's SAN, and selecting a web application via HTTP `Host` are **three separate steps**. A solid production configuration requires a clear default, secure certificates/keys/chains, verification using tools that send real SNI, accurate awareness of where TLS terminates, and observable renewal/rollback workflows.

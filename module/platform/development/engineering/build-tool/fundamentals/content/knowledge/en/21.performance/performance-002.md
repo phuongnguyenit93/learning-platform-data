@@ -1,62 +1,62 @@
-# Phân biệt thời gian cấu hình, tải phụ thuộc và thực thi tác vụ
+# Distinguishing Configuration Time, Dependency Download Time, and Task Execution Time
 
-Khi một lệnh build chạy lâu, không nên mặc định compiler hoặc test là nguyên nhân. Gradle và Maven đều thực hiện nhiều công việc: khởi tạo build, đọc cấu hình, tìm plugin, giải quyết dependency, tải artifact, lập kế hoạch công việc rồi thực thi compiler, test và đóng gói. Mỗi phần có nguyên nhân chậm và cách tối ưu khác nhau.
+When a build command takes a long time, you should not assume the compiler or tests are the cause. Both Gradle and Maven perform many operations: initializing the build, reading configuration, locating plugins, resolving dependencies, downloading artifacts, planning work, and then executing compilers, tests, and packaging. Each part has different causes of slowness and different optimization strategies.
 
-Bài học này phân biệt ba nhóm thời gian: **thời gian cấu hình**, **thời gian giải quyết/tải phụ thuộc**, và **thời gian thực thi tác vụ**. Chúng có liên quan nhưng không phải lúc nào cũng diễn ra tuần tự hoàn toàn. Dependency resolution có thể xảy ra khi Gradle cấu hình project hoặc khi task cần classpath; plugin và build logic cũng cần được resolve trước khi một số project được cấu hình. Muốn tối ưu đúng, cần xác định hoạt động nào đang tiêu tốn thời gian thay vì chỉ nhìn tổng thời gian build.
+This lesson distinguishes three categories of time: **configuration time**, **dependency resolution/download time**, and **task execution time**. They are related, though they do not always happen strictly sequentially. Dependency resolution can occur while Gradle configures projects or when a task needs a classpath; plugins and build logic must also be resolved before certain projects are configured. To optimize effectively, you need to determine which activity consumes the time rather than looking only at total build duration.
 
-## 1. Ba loại thời gian trong một lần build
+## 1. Three Time Categories in a Build
 
-| Phần thời gian | Công việc điển hình | Dấu hiệu thường gặp |
+| Time Category | Typical Work | Common Signs |
 |---|---|---|
-| Configuration time | Khởi tạo build model, đọc settings/build script, áp dụng plugin, cấu hình task và tạo task graph | Chậm trước khi task bắt đầu; nhiều project hoặc build logic xử lý nặng |
-| Dependency resolution/download time | Đọc metadata, chọn version, tải POM/module metadata/JAR/plugin artifact | Chờ repository hoặc mạng; lần đầu thường chậm hơn; log có hoạt động resolve/download |
-| Task execution time | Biên dịch, chạy test, xử lý resource, đóng gói, tạo report | Task có thời gian thực thi lớn; CPU, I/O hoặc test process hoạt động |
+| Configuration time | Initializing build model, reading settings/build scripts, applying plugins, configuring tasks, building task graph | Slow before tasks start; many projects or heavy build logic processing |
+| Dependency resolution/download time | Reading metadata, selecting versions, downloading POM/module metadata/JAR/plugin artifacts | Waiting on repositories or network; first run is slower; logs show resolve/download activity |
+| Task execution time | Compiling, running tests, processing resources, packaging, generating reports | Tasks have large durations; CPU, I/O, or test processes are active |
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ```text
-Lệnh build
+Build command
    |
    v
-Khởi tạo và đọc cấu hình
+Initialize and read configuration
    |
    v
-Giải quyết dependency cần thiết
+Resolve required dependencies
    |
    v
-Lập task graph
+Build task graph
    |
    v
-Thực thi task
+Execute tasks
    |
    v
-Kết quả build
+Build result
 ```
 
-Đây là cách phân loại để chẩn đoán, không phải mô tả cứng rằng dependency download luôn nằm giữa configuration và execution. Thời điểm resolve phụ thuộc build tool, plugin và cách build script truy cập dependency.
+This is a diagnostic classification, not a rigid claim that dependency downloads always occur between configuration and execution. When resolution occurs depends on the build tool, plugins, and how build scripts access dependencies.
 
-Ví dụ một lần chạy Gradle có thể mất 2 giây khởi tạo/cấu hình, 8 giây resolve và tải artifact chưa có trong cache, 20 giây compile/test và 3 giây tạo report. Tổng thời gian là 33 giây, nhưng tối ưu cần nhắm đúng phần chiếm thời gian.
+For example, a Gradle run might spend 2 seconds on initialization/configuration, 8 seconds resolving and downloading uncached artifacts, 20 seconds compiling/testing, and 3 seconds generating reports. Total time is 33 seconds, but optimization needs to target the portion consuming the time.
 
-Các con số chỉ minh họa. Build thật có thể chồng lấp I/O, daemon startup, worker và task execution nên không phải lúc nào cũng cộng thành ba khoảng độc lập.
+These numbers are illustrative only. Real builds may overlap I/O, daemon startup, workers, and task execution, so they do not always add up as three independent blocks.
 
-## 2. Gradle build lifecycle
+## 2. Gradle Build Lifecycle
 
-Gradle có ba phase lớn: Initialization, Configuration và Execution.
+Gradle has three major phases: Initialization, Configuration, and Execution.
 
 ### Initialization
 
-Gradle xác định build nào tham gia, đọc settings và tạo các project tương ứng. Với multi-project build, settings xác định root project, subprojects và included builds.
+Gradle determines which builds participate, reads settings, and creates the corresponding projects. For multi-project builds, settings define the root project, subprojects, and included builds.
 
 ```groovy
 rootProject.name = 'commerce'
 include 'app', 'domain', 'infrastructure'
 ```
 
-Trong initialization, Gradle có thể cần resolve plugin hoặc build logic được khai báo ở settings, plugin management hoặc included build. Vì vậy, build có thể mất thời gian trước khi task ứng dụng đầu tiên bắt đầu.
+During initialization, Gradle may need to resolve plugins or build logic declared in settings, plugin management, or included builds. As a result, a build can spend time before the first application task begins.
 
 ### Configuration
 
-Gradle đánh giá build script và plugin để tạo mô hình project, cấu hình task, dependency và quan hệ giữa task.
+Gradle evaluates build scripts and plugins to construct the project model, configure tasks, dependencies, and task relationships.
 
 ```groovy
 plugins {
@@ -70,33 +70,33 @@ tasks.register('hello') {
 }
 ```
 
-Task được đăng ký/cấu hình trong configuration phase. Nội dung trong doLast là action của task và chỉ chạy khi task được đưa vào execution graph.
+Tasks are registered/configured during the configuration phase. Code inside `doLast` is a task action and only runs when the task is included in the execution graph.
 
-Nếu build script duyệt filesystem lớn, gọi process, truy vấn mạng hoặc resolve configuration eager trong lúc cấu hình, các hoạt động đó có thể kéo dài configuration time.
+If build scripts traverse large filesystems, invoke processes, query the network, or eagerly resolve configurations during configuration, those activities can lengthen configuration time.
 
 ### Execution
 
-Sau khi xác định task graph, Gradle thực thi những task cần chạy theo quan hệ dependency và ordering.
+After determining the task graph, Gradle executes the tasks that need to run according to dependencies and ordering rules.
 
 ```bash
 ./gradlew :app:test
 ```
 
-Gradle cấu hình build cần thiết, xác định task graph cho :app:test và các prerequisite, sau đó thực thi những task cần thiết. Không phải tất cả task đã đăng ký đều được thực thi.
+Gradle configures the necessary build, determines the task graph for `:app:test` and its prerequisites, and executes the required tasks. Not all registered tasks are executed.
 
-### Dependency resolution không phải một phase cố định thứ tư
+### Dependency Resolution Is Not a Fixed Fourth Phase
 
-Initialization và configuration có ranh giới lifecycle rõ, nhưng dependency resolution có thể xảy ra ở nhiều thời điểm. Plugin resolution có thể diễn ra khi xử lý settings/build logic; project dependency có thể được resolve khi task cần compile/runtime classpath; build script eager có thể ép resolve sớm trong configuration.
+Initialization and configuration have clear lifecycle boundaries, whereas dependency resolution can happen at multiple points. Plugin resolution can occur while processing settings/build logic; project dependencies can be resolved when tasks need compile/runtime classpaths; eager build scripts can force early resolution during configuration.
 
-Khi đo hiệu năng, nên ghi nhận hoạt động cụ thể và phase liên quan thay vì gán mọi thời gian tải dependency vào một khối cố định.
+When measuring performance, record the specific activity and related phase rather than lumping all dependency download time into one fixed block.
 
-## 3. Dependency resolution khác artifact download
+## 3. Dependency Resolution vs. Artifact Download
 
-**Dependency resolution** là quá trình build tool xác định module và phiên bản nào đáp ứng yêu cầu trong dependency graph. Nó xem xét tọa độ, metadata, version constraints, platform/BOM, exclusions, variants, capabilities và dependency bắc cầu.
+**Dependency resolution** is the process where the build tool determines which modules and versions satisfy requirements in the dependency graph. It evaluates coordinates, metadata, version constraints, platforms/BOMs, exclusions, variants, capabilities, and transitive dependencies.
 
-**Artifact download** là quá trình lấy file cần thiết từ repository, ví dụ POM, Gradle Module Metadata, JAR, ZIP hoặc plugin artifact.
+**Artifact download** is the process of fetching required files from a repository, such as POMs, Gradle Module Metadata, JARs, ZIPs, or plugin artifacts.
 
-Ví dụ:
+Example:
 
 ```groovy
 repositories {
@@ -108,27 +108,27 @@ dependencies {
 }
 ```
 
-Gradle cần xác định metadata của jackson-databind, biết các dependency liên quan, chọn version phù hợp và lấy artifact nếu chúng chưa có trong cache.
+Gradle must locate metadata for `jackson-databind`, discover related dependencies, select matching versions, and fetch artifacts if they are not already cached.
 
-Một số trường hợp cần đọc metadata nhưng không cần tải lại JAR vì artifact đã có trong cache. Ngược lại, metadata hết hạn hoặc dynamic version cần kiểm tra lại có thể tạo request đến repository dù JAR cuối cùng không đổi.
+In some cases Gradle reads metadata without re-downloading JARs because the artifacts are already cached. Conversely, expired metadata or dynamic versions requiring re-checks can generate repository requests even when the underlying JAR has not changed.
 
-| Thành phần | Nội dung thường chứa | Vai trò |
+| Component | Typical Contents | Role |
 |---|---|---|
-| POM | Coordinates, dependencies, scopes, metadata Maven | Mô tả artifact và dependency |
-| Gradle Module Metadata | Variants, attributes, capabilities, constraints | Cung cấp thông tin module cho Gradle |
-| JAR | Bytecode và resources | Được dùng khi compile hoặc runtime |
-| Plugin artifact | Plugin implementation và dependency | Cung cấp logic build |
-| Checksum/signature | Dữ liệu xác minh nội dung | Hỗ trợ xác thực artifact |
+| POM | Coordinates, dependencies, scopes, Maven metadata | Describes artifacts and dependencies |
+| Gradle Module Metadata | Variants, attributes, capabilities, constraints | Provides rich module information for Gradle |
+| JAR | Bytecode and resources | Used at compile time or runtime |
+| Plugin artifact | Plugin implementation and dependencies | Provides build logic |
+| Checksum/signature | Content verification data | Supports artifact verification |
 
-Lần đầu trên máy mới có thể phải tải wrapper distribution, plugin, build logic dependency, project dependency và metadata, rồi mới compile/test. Lần sau thường nhanh hơn nhờ cache. Nhưng build script, dependency, cache state hoặc task input thay đổi có thể khiến một phần công việc phải thực hiện lại.
+The first run on a new machine may need to download the wrapper distribution, plugins, build logic dependencies, project dependencies, and metadata before compiling/testing. Subsequent runs are typically faster thanks to caches. However, changes to build scripts, dependencies, cache state, or task inputs can force part of the work to run again.
 
-## 4. Plugin resolution khác project dependency resolution
+## 4. Plugin Resolution vs. Project Dependency Resolution
 
-Cần phân biệt dependency của build logic với dependency của ứng dụng.
+Distinguish build logic dependencies from application dependencies.
 
-### Plugin resolution
+### Plugin Resolution
 
-Plugin cung cấp khả năng build:
+Plugins provide build capabilities:
 
 ```groovy
 plugins {
@@ -137,9 +137,9 @@ plugins {
 }
 ```
 
-Gradle cần tìm plugin marker, implementation artifact và dependency của plugin. Quá trình này có thể diễn ra trước khi task ứng dụng được thực thi.
+Gradle needs to find the plugin marker, implementation artifact, and plugin dependencies. This process can occur before application tasks execute.
 
-Repository plugin có thể được cấu hình trong settings:
+Plugin repositories can be configured in settings:
 
 ```groovy
 pluginManagement {
@@ -150,11 +150,11 @@ pluginManagement {
 }
 ```
 
-Nếu plugin chưa có trong cache, repository chậm hoặc plugin kéo theo nhiều dependency, build có thể chậm ngay ở phần khởi tạo/cấu hình.
+If a plugin is not cached, the repository is slow, or the plugin pulls in many dependencies, the build can be slow right in initialization/configuration.
 
-### Buildscript classpath
+### Buildscript Classpath
 
-Build logic cũ hoặc một số plugin script có thể khai báo dependency qua buildscript classpath:
+Older build logic or certain script plugins may declare dependencies via `buildscript` classpath:
 
 ```groovy
 buildscript {
@@ -167,9 +167,9 @@ buildscript {
 }
 ```
 
-Đây là dependency phục vụ build script, khác với dependency runtime/compile của ứng dụng.
+These are dependencies for the build script itself, distinct from the application's runtime/compile dependencies.
 
-### Project dependencies
+### Project Dependencies
 
 ```groovy
 dependencies {
@@ -177,22 +177,22 @@ dependencies {
 }
 ```
 
-Đây là dependency của source code hoặc runtime application. Nó thường được resolve khi một configuration như compileClasspath hoặc runtimeClasspath được sử dụng.
+These are dependencies of the application's source code or runtime. They are typically resolved when a configuration such as `compileClasspath` or `runtimeClasspath` is used.
 
-Nếu build mất thời gian trước task đầu tiên, kiểm tra plugin/build logic và configuration code. Nếu task compile bắt đầu rồi mới chờ tải JAR, xem project dependency resolution và repository.
+If the build spends time before the first task, inspect plugins/build logic and configuration code. If compilation tasks start and then wait to download JARs, examine project dependency resolution and repositories.
 
-## 5. Khi nào Gradle resolve dependency?
+## 5. When Does Gradle Resolve Dependencies?
 
-Gradle dùng configuration để mô tả nhóm dependency. Với Java plugin, các configuration thường gặp:
+Gradle uses configurations to describe groups of dependencies. With the Java plugin, common configurations include:
 
-- compileClasspath: dependency cần cho biên dịch source chính.
-- runtimeClasspath: dependency cần khi chạy source chính.
-- testCompileClasspath: dependency cần khi biên dịch test.
-- testRuntimeClasspath: dependency cần khi chạy test.
+- `compileClasspath`: dependencies needed to compile main sources.
+- `runtimeClasspath`: dependencies needed when running main sources.
+- `testCompileClasspath`: dependencies needed to compile tests.
+- `testRuntimeClasspath`: dependencies needed when running tests.
 
-Dependency được khai báo không nhất thiết lập tức tải mọi artifact. Resolution thường diễn ra khi một configuration được yêu cầu ở trạng thái cần resolve, ví dụ task compiler cần compileClasspath.
+Declaring a dependency does not necessarily download all artifacts immediately. Resolution typically happens when a configuration is requested in a resolvable state, such as a compiler task needing `compileClasspath`.
 
-Build script có thể ép resolution sớm:
+A build script can force early resolution:
 
 ```groovy
 configurations.compileClasspath.files.each {
@@ -200,11 +200,11 @@ configurations.compileClasspath.files.each {
 }
 ```
 
-Truy cập files có thể làm Gradle resolve configuration ngay khi build script được đánh giá. Nếu thực hiện tương tự trên nhiều configuration hoặc nhiều project, configuration time có thể tăng mạnh.
+Accessing `.files` can make Gradle resolve the configuration immediately when the build script is evaluated. Doing this across multiple configurations or projects can significantly increase configuration time.
 
-Nên tránh resolve dependency eager khi không cần. Ưu tiên Provider, Configuration, FileCollection và task input để Gradle trì hoãn công việc đến khi cần.
+Avoid resolving dependencies eagerly when unnecessary. Prefer `Provider`, `Configuration`, `FileCollection`, and task inputs so Gradle defers the work until needed.
 
-Ví dụ task sử dụng runtime classpath:
+Example task using the runtime classpath:
 
 ```groovy
 tasks.register('inspectLibraries') {
@@ -218,16 +218,16 @@ tasks.register('inspectLibraries') {
 }
 ```
 
-Đây là ví dụ minh họa. Với custom task dùng lâu dài, nên khai báo property input có kiểu phù hợp và tránh truy cập project model không được hỗ trợ trong task action nếu cần configuration cache.
+This is an illustrative example. For long-lived custom tasks, declare properly typed input properties and avoid unsupported access to the project model inside task actions if configuration cache support is needed.
 
-## 6. Cấu hình eager làm tăng configuration time
+## 6. Eager Configuration Increases Configuration Time
 
-Một build script có thể thực hiện công việc nặng ngay khi Gradle cấu hình project, dù task liên quan không được chạy.
+A build script can perform heavy work as soon as Gradle configures the project, even when the associated task is not run.
 
-Ví dụ:
+Example:
 
 ```groovy
-// Chạy ngay trong configuration phase.
+// Runs immediately during the configuration phase.
 def allFiles = fileTree('src').files
 println "Found " + allFiles.size() + " files"
 
@@ -238,9 +238,9 @@ tasks.register('countSources') {
 }
 ```
 
-Truy cập fileTree.files ngay lúc cấu hình có thể duyệt filesystem lớn. Dù người dùng chỉ chạy một task khác, đoạn code vẫn làm chậm cấu hình.
+Accessing `fileTree.files` at configuration time can traverse a large filesystem. Even if the user runs an unrelated task, this code slows down configuration.
 
-Nên trì hoãn việc truy cập đến task action:
+Defer access until the task action:
 
 ```groovy
 tasks.register('countSources') {
@@ -251,7 +251,7 @@ tasks.register('countSources') {
 }
 ```
 
-Trong custom task thực tế, nên mô hình hóa source file bằng input property để Gradle biết task phụ thuộc vào dữ liệu nào:
+In real custom tasks, model source files via an input property so Gradle knows what data the task depends on:
 
 ```groovy
 abstract class CountSources extends DefaultTask {
@@ -269,22 +269,22 @@ tasks.register('countSources', CountSources) {
 }
 ```
 
-Cách này làm rõ input và giúp Gradle quản lý task tốt hơn.
+This clarifies inputs and allows Gradle to manage the task better.
 
-## 7. Task execution không có nghĩa mọi task đều làm việc thật
+## 7. Task Execution Does Not Mean Every Task Does Real Work
 
-Task có thể xuất hiện trong task graph nhưng không nhất thiết thực thi action.
+A task may appear in the task graph without necessarily executing its action.
 
-| Trạng thái | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| EXECUTED | Task đã thực thi action |
-| UP-TO-DATE | Input/output phù hợp trạng thái đã ghi nhận; task không cần chạy lại |
-| FROM-CACHE | Output được khôi phục từ build cache |
-| NO-SOURCE | Không có source input phù hợp để xử lý |
-| SKIPPED | Task bị bỏ qua do điều kiện hoặc cấu hình |
-| FAILED | Task thực thi và thất bại |
+| `EXECUTED` | The task executed its action |
+| `UP-TO-DATE` | Inputs/outputs match recorded state; the task does not need to re-run |
+| `FROM-CACHE` | Outputs were restored from the build cache |
+| `NO-SOURCE` | No matching source inputs to process |
+| `SKIPPED` | The task was skipped due to a condition or configuration |
+| `FAILED` | The task executed and failed |
 
-Ví dụ:
+Example:
 
 ```text
 :compileJava UP-TO-DATE
@@ -292,78 +292,78 @@ Ví dụ:
 :jar SKIPPED
 ```
 
-Build có thể nhanh vì compile output đã hợp lệ và test output được lấy từ cache. Nếu tổng thời gian vẫn cao, nút thắt có thể nằm ở configuration, dependency resolution hoặc task khác.
+The build can be fast because compile outputs are valid and test outputs are fetched from cache. If total time remains high, the bottleneck may lie in configuration, dependency resolution, or another task.
 
-### Ba loại cache khác nhau
+### Three Different Types of Caches
 
-| Cache | Tái sử dụng điều gì? | Có thể giảm |
+| Cache | What Does It Reuse? | What Can It Reduce? |
 |---|---|---|
-| Configuration cache | Kết quả cấu hình và task graph cho invocation phù hợp | Configuration time |
-| Build cache | Output của task có thể cache | Task execution time |
-| Dependency cache | Metadata và artifact dependency đã tải | Resolve/download time |
+| Configuration cache | Configuration results and task graph for matching invocations | Configuration time |
+| Build cache | Outputs of cacheable tasks | Task execution time |
+| Dependency cache | Downloaded dependency metadata and artifacts | Resolve/download time |
 
-Bật build cache không tự làm build script cấu hình nhanh hơn. Bật configuration cache không tự tải sẵn mọi dependency. Dependency cache không thay thế output của compiler/test.
+Enabling the build cache does not automatically make build scripts configure faster. Enabling the configuration cache does not pre-download all dependencies. The dependency cache does not replace compiler/test outputs.
 
-## 8. Configuration cache trong Gradle
+## 8. Configuration Cache in Gradle
 
-Configuration cache lưu trạng thái cấu hình build để lần chạy sau có thể bỏ qua phần lớn việc đánh giá build script nếu điều kiện đầu vào phù hợp.
+The configuration cache stores the build configuration state so subsequent runs can skip most build script evaluation when input conditions match.
 
 ```bash
 ./gradlew test --configuration-cache
 ```
 
-Lần đầu, Gradle cấu hình build và lưu cache entry. Lần sau, nếu build logic tương thích và input cấu hình không thay đổi, Gradle có thể tái sử dụng configuration cache.
+On the first run, Gradle configures the build and stores a cache entry. On subsequent runs, if the build logic is compatible and configuration inputs have not changed, Gradle can reuse the configuration cache.
 
-Có thể bật qua gradle.properties:
+It can be enabled in `gradle.properties`:
 
 ```properties
 org.gradle.configuration-cache=true
 ```
 
-Khi settings, build script, plugin, version catalog hoặc input cấu hình được theo dõi thay đổi, cache có thể bị invalidated và Gradle phải cấu hình lại.
+When settings, build scripts, plugins, version catalogs, or tracked configuration inputs change, the cache can be invalidated and Gradle must re-configure.
 
-Những việc dễ cản trở configuration cache:
+Things that easily hinder the configuration cache:
 
-- Truy cập hoặc giữ object Gradle Project ở task action theo cách không được hỗ trợ.
-- Dùng biến global mutable chia sẻ trạng thái giữa task.
-- Gọi process hoặc đọc environment/configuration ngoài mô hình input được khai báo.
-- Tạo side effect trong lúc cấu hình.
-- Dùng plugin cũ không hỗ trợ configuration cache.
+- Accessing or holding a Gradle `Project` object inside task actions in an unsupported way.
+- Using mutable global variables to share state between tasks.
+- Invoking processes or reading environment/configuration outside declared input models.
+- Producing side effects during configuration.
+- Using legacy plugins that do not support configuration cache.
 
-Hãy đọc thông báo Gradle và xử lý compatibility thay vì tắt cache ngay khi gặp vấn đề.
+Read Gradle's diagnostic messages and address compatibility rather than disabling the cache at the first issue.
 
-## 9. Dependency cache trong Gradle
+## 9. Dependency Cache in Gradle
 
-Gradle lưu artifact và metadata trong cache người dùng, thường nằm dưới Gradle user home. Dependency cache có thể gồm:
+Gradle stores artifacts and metadata in the user cache, typically under the Gradle user home. The dependency cache can include:
 
-- Metadata về module và version.
-- Kết quả resolve dynamic version.
-- Artifact đã tải như JAR, POM và module metadata.
-- Thông tin repository và cache state.
+- Module and version metadata.
+- Dynamic version resolution results.
+- Downloaded artifacts such as JARs, POMs, and module metadata.
+- Repository information and cache state.
 
-Lần build trên máy đã có cache có thể không cần tải lại dependency. Một runner CI mới có thể phải tải nhiều artifact.
+Builds on a machine with a populated cache may not need to re-download dependencies. A fresh CI runner may need to fetch many artifacts.
 
-### Refresh dependency
+### Refreshing Dependencies
 
 ```bash
 ./gradlew build --refresh-dependencies
 ```
 
-Tùy chọn này yêu cầu Gradle làm mới trạng thái dependency cache và kiểm tra metadata/artifact cần thiết. Nó không đồng nghĩa mọi file JAR chắc chắn được tải lại nếu artifact hiện có vẫn khớp.
+This option tells Gradle to refresh dependency cache state and check required metadata/artifacts. It does not mean every JAR is guaranteed to be re-downloaded if existing artifacts still match.
 
-Đây là công cụ chẩn đoán hoặc cập nhật có chủ đích, không nên thêm vào mọi lệnh build thông thường vì có thể tăng truy cập mạng và thời gian build.
+This is a diagnostic or deliberate update tool and should not be added to routine build commands, as it can increase network access and build times.
 
-### Offline mode
+### Offline Mode
 
 ```bash
 ./gradlew build --offline
 ```
 
-Offline mode yêu cầu Gradle không truy cập mạng để resolve dependency. Build chỉ thành công nếu metadata và artifact cần thiết đã có trong cache. Nó hữu ích để kiểm tra build có phụ thuộc vào repository trong lần chạy đó không; nó không phải cách cập nhật dependency.
+Offline mode instructs Gradle not to access the network to resolve dependencies. The build only succeeds if required metadata and artifacts are already cached. It is useful for checking whether a build depends on repositories during that run; it is not a way to update dependencies.
 
 ### Cache TTL
 
-Gradle cache kết quả dynamic version và changing module theo khoảng thời gian. Với một project development cần nhận snapshot nhanh hơn, có thể cấu hình:
+Gradle caches dynamic version and changing module resolution results for a period of time. For a development project needing faster snapshot pickup, you can configure:
 
 ```groovy
 configurations.configureEach {
@@ -374,25 +374,25 @@ configurations.configureEach {
 }
 ```
 
-Ví dụ này rút ngắn thời gian cache tương ứng. TTL quá thấp có thể khiến build liên tục hỏi repository, làm pipeline chậm và phụ thuộc mạng nhiều hơn. Chỉ thay đổi khi có nhu cầu thực tế và phạm vi rõ ràng.
+This example shortens the corresponding cache durations. Setting TTL too low can cause builds to query repositories constantly, slowing pipelines and increasing network dependency. Change it only when genuinely needed and with a clear scope.
 
-## 10. Tải dependency bị chi phối bởi mạng và repository
+## 10. Dependency Downloads Governed by Network and Repositories
 
-Nếu log cho thấy build dừng lâu ở các request HTTP, nguyên nhân có thể là:
+If logs show the build stalling on HTTP requests, possible causes include:
 
-- Repository phản hồi chậm.
-- DNS, proxy hoặc TLS handshake mất thời gian.
-- Repository yêu cầu xác thực.
-- Metadata bị kiểm tra lại thường xuyên.
-- Có nhiều repository được thử lần lượt.
-- Dynamic version hoặc snapshot cần kiểm tra cập nhật.
-- Plugin hoặc build logic tải nhiều artifact.
+- Slow repository responses.
+- Slow DNS, proxy, or TLS handshake.
+- Repositories requiring authentication.
+- Metadata being re-checked frequently.
+- Multiple repositories being tried sequentially.
+- Dynamic versions or snapshots requiring update checks.
+- Plugins or build logic downloading many artifacts.
 
-Tăng số worker không giải quyết repository chậm. Tăng heap cũng không làm server Maven phản hồi nhanh hơn.
+Increasing worker counts will not fix a slow repository. Increasing heap also will not make a Maven server respond faster.
 
-### Repository order và content filter
+### Repository Order and Content Filters
 
-Nên khai báo repository cần thiết và giới hạn nội dung nếu phù hợp:
+Declare only needed repositories and restrict content where appropriate:
 
 ```groovy
 repositories {
@@ -407,114 +407,114 @@ repositories {
 }
 ```
 
-Content filter giới hạn group nào được tìm trong repository nội bộ. Điều này giúp resolution rõ ràng hơn và giảm truy vấn nhầm nguồn. Cần bảo đảm chính sách không vô tình loại bỏ dependency cần thiết.
+Content filters restrict which groups are searched in the internal repository. This clarifies resolution and reduces queries to the wrong source. Ensure policies do not accidentally exclude needed dependencies.
 
-Tổ chức có thể dùng repository manager để proxy Maven Central và lưu cache artifact. Cách này giúp giảm latency, tăng độ ổn định khi upstream gián đoạn và kiểm soát nguồn dependency. Repository manager cần có chính sách retention, metadata, quyền truy cập và tính bất biến của release artifact.
+Organizations can use a repository manager to proxy Maven Central and cache artifacts. This reduces latency, improves resilience during upstream outages, and controls dependency sources. A repository manager needs retention, metadata, access control, and release artifact immutability policies.
 
-## 11. Task execution bị giới hạn bởi CPU, I/O hoặc tiến trình ngoài
+## 11. Task Execution Limited by CPU, I/O, or External Processes
 
-Sau khi task bắt đầu, thời gian thực thi có nhiều nguyên nhân:
+Once a task begins, execution time has multiple causes:
 
-- CPU-bound: compiler, xử lý bytecode, phân tích tĩnh.
-- I/O-bound: đọc nhiều file, giải nén, copy resource.
-- Process-bound: test worker, Docker, Node, compiler ngoài.
-- Network-bound: integration test gọi dịch vụ từ xa.
-- Contention: nhiều task cạnh tranh CPU, RAM, disk hoặc lock.
+- CPU-bound: compiler, bytecode processing, static analysis.
+- I/O-bound: reading many files, unpacking archives, copying resources.
+- Process-bound: test workers, Docker, Node, external compilers.
+- Network-bound: integration tests calling remote services.
+- Contention: multiple tasks competing for CPU, RAM, disk, or locks.
 
-Test task chạy lâu không nhất thiết do dependency download. Nó có thể do test chờ database, HTTP server hoặc timeout.
+A long-running test task is not necessarily caused by dependency downloads. It may be waiting on a database, HTTP server, or timeout.
 
-Hãy xem task nào có thời gian lớn, process nào hoạt động và tài nguyên nào bị bão hòa trước khi tăng parallelism.
+Check which tasks have large durations, which processes are active, and which resources are saturated before increasing parallelism.
 
-## 12. Parallel execution không sửa được mọi loại chậm
+## 12. Parallel Execution Does Not Fix Every Kind of Slowness
 
-Gradle có thể chạy task độc lập song song khi task graph và cấu hình cho phép. Tuy nhiên, song song có thể làm tăng contention.
+Gradle can run independent tasks in parallel when the task graph and configuration allow. However, parallelism can increase contention.
 
-- Nếu CPU đang đầy, tăng worker có thể khiến từng task chậm hơn.
-- Nếu disk quá tải, nhiều compiler/test cùng đọc ghi có thể làm I/O chậm.
-- Nếu repository chậm, nhiều request đồng thời có thể tăng áp lực lên server.
-- Nếu task phụ thuộc lẫn nhau, không thể chạy song song tùy ý.
+- If CPU is saturated, adding workers can make individual tasks slower.
+- If disk is overloaded, concurrent compilers/tests reading and writing can slow I/O.
+- If repositories are slow, concurrent requests can increase pressure on the server.
+- If tasks depend on each other, they cannot run arbitrarily in parallel.
 
-Với multi-project build, có thể bật parallel project execution:
+For multi-project builds, you can enable parallel project execution:
 
 ```properties
 org.gradle.parallel=true
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew build --parallel
 ```
 
-Chỉ nên bật sau khi xác nhận build logic và task an toàn với concurrency. Song song hóa tận dụng tài nguyên khi có công việc độc lập; nó không thay thế việc loại bỏ công việc thừa hoặc xử lý repository chậm.
+Enable it only after confirming build logic and tasks are safe under concurrency. Parallelism leverages resources when independent work exists; it does not replace eliminating redundant work or fixing slow repositories.
 
-## 13. Đo thời gian bằng Gradle profile và log
+## 13. Measuring Time with Gradle Profiles and Logs
 
-Bắt đầu bằng:
+Start with:
 
 ```bash
 ./gradlew test --profile
 ```
 
-Gradle có thể tạo profile report trong thư mục reports của build, thường dưới:
+Gradle can generate a profile report in the build's reports directory, typically under:
 
 ```text
 build/reports/profile/
 ```
 
-Profile report cung cấp dữ liệu về thời gian build và các hoạt động như configuration, task execution hoặc dependency resolution tùy phiên bản. Đường dẫn và chi tiết report có thể thay đổi theo phiên bản.
+The profile report provides timing data for the build and activities such as configuration, task execution, or dependency resolution depending on the version. Exact paths and report details may vary by version.
 
-Có thể tăng log:
+You can increase logging:
 
 ```bash
 ./gradlew test --info
 ```
 
-Hoặc xem stack trace khi thất bại:
+Or inspect stack traces on failure:
 
 ```bash
 ./gradlew test --stacktrace
 ```
 
-Build Scan có thể cung cấp timeline và thông tin task/dependency. Việc publish scan phụ thuộc plugin, cấu hình và chính sách chia sẻ dữ liệu của tổ chức; cần kiểm tra dữ liệu nhạy cảm trước khi chia sẻ.
+Build Scans can provide timelines and task/dependency details. Publishing scans depends on plugins, configuration, and organizational data-sharing policies; check for sensitive data before sharing.
 
-Nếu thời gian trước task đầu tiên lớn, kiểm tra initialization/settings, plugin resolution, buildscript classpath, configuration của từng project, configuration cache hit/miss và dependency resolution bị ép eager.
+If time before the first task is large, inspect initialization/settings, plugin resolution, buildscript classpath, per-project configuration, configuration cache hits/misses, and eagerly forced dependency resolution.
 
-Nếu task đầu tiên xuất hiện nhanh nhưng compile/test task chờ lâu, kiểm tra dependency resolution/download, compile/runtime classpath, CPU/RAM/disk, test process, external service và task input/output.
+If the first task appears quickly but compile/test tasks take long, inspect dependency resolution/downloads, compile/runtime classpaths, CPU/RAM/disk, test processes, external services, and task inputs/outputs.
 
-## 14. Chẩn đoán dependency resolution
+## 14. Diagnosing Dependency Resolution
 
-Xem dependency graph:
+Inspect the dependency graph:
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
 ```
 
-Lệnh này có thể kích hoạt resolution của configuration. Không nên coi nó là phép đo hoàn toàn không tác động; hãy ghi nhận rằng lệnh đang yêu cầu resolve dependency.
+This command can trigger resolution of the configuration. Do not treat it as an entirely zero-impact measurement; note that the command itself requests dependency resolution.
 
-Tìm lý do version được chọn:
+Find out why a version was chosen:
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-dependencyInsight giúp phân tích version conflict và constraint, không phải profiler mạng. Nếu nghi ngờ tải chậm, xem log --info, Build Scan hoặc log repository manager.
+`dependencyInsight` helps analyze version conflicts and constraints, not network performance. If slow downloads are suspected, check `--info` logs, Build Scans, or repository manager logs.
 
-Có thể so sánh hai lần chạy:
+You can compare two runs:
 
 ```bash
 ./gradlew test --offline
 ./gradlew test --refresh-dependencies
 ```
 
-- --offline kiểm tra build có thể dùng cache mà không truy cập mạng hay không.
-- --refresh-dependencies yêu cầu kiểm tra lại trạng thái dependency.
+- `--offline` checks whether the build can use caches without network access.
+- `--refresh-dependencies` requests re-checking dependency status.
 
-Không nên so sánh một lần chạy đơn lẻ rồi kết luận chắc chắn. Kết quả còn phụ thuộc task outputs, daemon, filesystem cache, network và trạng thái build. Lặp lại trong điều kiện có kiểm soát.
+Do not compare a single run and draw firm conclusions. Results also depend on task outputs, daemon, filesystem cache, network, and build state. Repeat under controlled conditions.
 
-## 15. Maven lifecycle và thời gian thực thi
+## 15. Maven Lifecycle and Execution Time
 
-Maven có mô hình lifecycle gồm các phase. Với packaging JAR, những phase thường gặp:
+Maven has a lifecycle model composed of phases. For JAR packaging, common phases include:
 
 ```text
 validate
@@ -532,72 +532,72 @@ install
 deploy
 ```
 
-Mỗi phase có thể gắn một hoặc nhiều plugin goal. Khi chạy:
+Each phase can have one or more plugin goals bound to it. When running:
 
 ```bash
 mvn verify
 ```
 
-Maven thực thi các phase trước verify theo thứ tự lifecycle và các goal được bind vào chúng.
+Maven executes phases preceding `verify` in lifecycle order along with their bound goals.
 
-Maven cũng cần đọc POM, kế thừa parent, áp dụng profile, xây effective model, resolve plugin và dependency rồi mới thực hiện goal. Thời gian trước compiler/test có thể do model building, plugin resolution hoặc dependency resolution.
+Maven must also read POMs, inherit parents, apply profiles, build the effective model, and resolve plugins and dependencies before executing goals. Time before the compiler or tests may come from model building, plugin resolution, or dependency resolution.
 
-### Maven model building
+### Maven Model Building
 
-Trước khi thực thi goal, Maven xây dựng mô hình project từ:
+Before executing goals, Maven constructs the project model from:
 
-- POM hiện tại.
-- Parent POM.
-- Properties và interpolation.
+- The current POM.
+- Parent POMs.
+- Properties and interpolation.
 - Dependency management.
 - Plugin management.
-- Profiles được kích hoạt.
-- Các module trong reactor.
+- Activated profiles.
+- Modules in the reactor.
 
-Parent POM phức tạp hoặc nhiều profile có thể làm tăng thời gian chuẩn bị. Plugin cũng được resolve khi Maven cần thực thi goal.
+Complex parent POMs or many profiles can increase preparation time. Plugins are also resolved when Maven needs to execute goals.
 
-### Dependency resolution
+### Dependency Resolution
 
-Maven đọc metadata và tải dependency theo scope. Dependency cần cho compile, test hoặc runtime có thể được resolve ở những thời điểm khác nhau trong lifecycle. Repository chậm có thể khiến Maven mất thời gian trước khi compiler hoặc test bắt đầu.
+Maven reads metadata and downloads dependencies by scope. Dependencies needed for compile, test, or runtime may be resolved at different points in the lifecycle. Slow repositories can make Maven spend time before compilation or tests begin.
 
-### Goal execution
+### Goal Execution
 
-Sau khi chuẩn bị xong, plugin goal thực hiện compile, test, package, report hoặc deploy. Đây là phần tương đương gần nhất với task execution trong Gradle, nhưng Maven dùng lifecycle/goal thay vì task graph theo cùng mô hình.
+Once preparation is complete, plugin goals perform compilation, testing, packaging, reporting, or deployment. This is the closest equivalent to task execution in Gradle, though Maven uses lifecycle/goals rather than a task graph of the same model.
 
-## 16. Đo và chẩn đoán Maven
+## 16. Measuring and Diagnosing Maven
 
-Chạy:
+Run:
 
 ```bash
 mvn -B -ntp test
 ```
 
-- -B bật batch mode.
-- -ntp tắt progress transfer output để log CI dễ đọc hơn.
+- `-B` enables batch mode.
+- `-ntp` disables transfer progress output so CI logs are easier to read.
 
-Khi cần debug:
+When debugging is needed:
 
 ```bash
 mvn -X test
 ```
 
--X bật debug output rất chi tiết. Log có thể dài và chứa đường dẫn hoặc thuộc tính nhạy cảm tùy plugin; cần kiểm tra trước khi lưu hoặc chia sẻ.
+`-X` enables very verbose debug output. Logs can be long and contain sensitive paths or properties depending on plugins; review before saving or sharing.
 
-Xem dependency graph:
+Inspect the dependency graph:
 
 ```bash
 mvn dependency:tree
 ```
 
-Xem POM hiệu lực:
+Inspect the effective POM:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Các lệnh này giúp hiểu cấu hình và graph, nhưng không thay thế việc đo thời gian bằng profiler hoặc CI timeline.
+These commands help understand configuration and graphs, though they do not replace measuring time with a profiler or CI timeline.
 
-Maven thường lưu artifact tải về trong local repository, mặc định là .m2/repository dưới user home. Khi artifact đã có sẵn và được xem là hợp lệ, Maven có thể tái sử dụng thay vì tải lại.
+Maven typically stores downloaded artifacts in the local repository, defaulting to `.m2/repository` under user home. When artifacts are already present and considered valid, Maven can reuse them instead of re-downloading.
 
 Offline mode:
 
@@ -605,365 +605,365 @@ Offline mode:
 mvn -o test
 ```
 
-Nếu dependency hoặc plugin cần thiết chưa có trong local repository, build sẽ thất bại thay vì truy cập mạng.
+If required dependencies or plugins are missing from the local repository, the build fails instead of accessing the network.
 
-Cập nhật snapshot:
+Updating snapshots:
 
 ```bash
 mvn -U verify
 ```
 
--U yêu cầu Maven kiểm tra snapshot đã cập nhật và release bị thiếu. Nó không có nghĩa mọi release dependency luôn được tải lại từ đầu.
+`-U` tells Maven to check for updated snapshots and missing releases. It does not mean all release dependencies are always re-downloaded from scratch.
 
-## 17. Maven parallel build
+## 17. Maven Parallel Builds
 
-Maven có thể chạy một số module trong reactor song song:
+Maven can execute independent modules in the reactor in parallel:
 
 ```bash
 mvn -T 1C verify
 ```
 
--T 1C yêu cầu số thread dựa trên số core theo quy tắc Maven. Có thể chỉ định số thread cụ thể, ví dụ -T 4.
+`-T 1C` requests a thread count based on core count according to Maven's rule. You can specify a fixed thread count, such as `-T 4`.
 
-Parallel reactor build có thể giảm thời gian khi module độc lập. Nhưng nếu test hoặc plugin cạnh tranh database, port, filesystem hoặc tài nguyên dùng chung, chạy song song có thể gây lỗi hoặc chậm hơn.
+Parallel reactor builds can reduce duration when modules are independent. However, if tests or plugins contend over databases, ports, the filesystem, or shared resources, parallel execution can cause failures or slower builds.
 
-Không nên bật parallel chỉ vì build dài. Hãy xác định phần chậm là model/dependency resolution hay goal execution; số thread không giải quyết được mọi nguyên nhân.
+Do not enable parallelism simply because a build is long. Identify whether the slowness is in model/dependency resolution or goal execution; thread count does not solve every cause.
 
-## 18. So sánh Gradle và Maven
+## 18. Comparing Gradle and Maven
 
-| Hoạt động | Gradle | Maven |
+| Activity | Gradle | Maven |
 |---|---|---|
-| Đọc cấu trúc build | Initialization và settings evaluation | Đọc POM, xây Maven model/reactor |
-| Cấu hình build | Configuration phase | Model building và chuẩn bị plugin/lifecycle |
-| Tải plugin | Plugin management/build logic resolution | Plugin resolution |
-| Giải quyết dependency ứng dụng | Configuration resolution khi cần | Dependency resolution theo project/goal |
-| Tải artifact | Dependency cache và repository | Local repository và remote repository |
-| Lập kế hoạch công việc | Task graph | Lifecycle phase và plugin goal trong reactor |
-| Thực thi | Task actions | Plugin goal |
-| Tái sử dụng output | UP-TO-DATE, build cache | Một số plugin hỗ trợ incremental/cache; mô hình khác Gradle |
-| Giảm cấu hình lặp | Configuration cache | Maven model/plugin behavior và tối ưu theo plugin |
-| Parallelism | Task/project execution tùy cấu hình | Reactor parallelism với -T |
+| Reading build structure | Initialization and settings evaluation | Reading POMs, building Maven model/reactor |
+| Build configuration | Configuration phase | Model building and plugin/lifecycle preparation |
+| Downloading plugins | Plugin management/build logic resolution | Plugin resolution |
+| Resolving application dependencies | Configuration resolution when needed | Dependency resolution per project/goal |
+| Downloading artifacts | Dependency cache and repositories | Local repository and remote repositories |
+| Work planning | Task graph | Lifecycle phases and plugin goals in reactor |
+| Execution | Task actions | Plugin goals |
+| Output reuse | `UP-TO-DATE`, build cache | Some plugins support incremental/caching; model differs from Gradle |
+| Reducing repeated configuration | Configuration cache | Maven model/plugin behavior and plugin-level optimizations |
+| Parallelism | Task/project execution per configuration | Reactor parallelism via `-T` |
 
-Không nên cố ánh xạ mọi chi tiết Maven thành Gradle phase hoặc ngược lại. Hai công cụ có mô hình khác nhau. Bảng này chỉ giúp nhận diện hoạt động tương đương ở mức khái niệm.
+Do not try to map every Maven detail to a Gradle phase or vice versa. The two tools have different models. This table only helps identify conceptually comparable activities.
 
-## 19. Các yếu tố làm configuration time tăng trong Gradle
+## 19. Factors Increasing Configuration Time in Gradle
 
-### Nhiều project hoặc included build
+### Many Projects or Included Builds
 
-Build nhiều project có thể cần đánh giá nhiều build script và plugin. Included build hoặc build logic riêng cũng có thể làm tăng công việc khởi tạo.
+Builds with many projects may need to evaluate numerous build scripts and plugins. Included builds or separate build logic can also increase initialization work.
 
-### Build script thực hiện công việc ngoài cấu hình
+### Build Scripts Doing Work Outside Configuration
 
-Ví dụ duyệt hàng chục nghìn file, đọc file lớn, gọi process, truy vấn mạng hoặc resolve dependency eager.
+Examples include traversing tens of thousands of files, reading large files, spawning processes, querying the network, or eagerly resolving dependencies.
 
-### Plugin cấu hình nặng
+### Heavy Plugin Configuration
 
-Plugin có thể quét source, phân tích project model hoặc đăng ký nhiều task. Plugin cũ có thể không tận dụng tốt lazy configuration.
+Plugins may scan sources, analyze the project model, or register many tasks. Older plugins may not take advantage of lazy configuration well.
 
-### Tạo task eager
+### Eager Task Creation
 
-Sử dụng API eager để tạo/cấu hình tất cả task khi không cần có thể làm configuration phase nặng hơn. Ưu tiên tasks.register và tasks.named khi phù hợp.
+Using eager APIs to create/configure every task unnecessarily makes the configuration phase heavier. Prefer `tasks.register` and `tasks.named` where appropriate.
 
-### Không tái sử dụng configuration
+### Not Reusing Configuration
 
-Nếu build script hoặc plugin không tương thích configuration cache, Gradle có thể phải cấu hình lại ở mỗi invocation.
+If build scripts or plugins are incompatible with the configuration cache, Gradle may have to re-configure on every invocation.
 
-### Cách chẩn đoán
+### How to Diagnose
 
-- Dùng --profile hoặc Build Scan.
-- Xem thời gian configuration theo project.
-- Kiểm tra plugin và build logic.
-- Tìm truy cập file/network/process trong configuration phase.
-- Kiểm tra configuration cache hit/miss và lý do miss.
+- Use `--profile` or Build Scan.
+- Check configuration time per project.
+- Inspect plugins and build logic.
+- Search for file/network/process access during configuration phase.
+- Check configuration cache hits/misses and miss reasons.
 
-## 20. Các yếu tố làm dependency download chậm
+## 20. Factors Slowing Dependency Downloads
 
-- **Repository phản hồi chậm:** kiểm tra latency, DNS, proxy, TLS và tình trạng repository server.
-- **Cache lạnh:** runner mới hoặc user home mới chưa có metadata/artifact.
-- **Dynamic version và snapshot:** selector linh hoạt hoặc changing module có thể yêu cầu kiểm tra metadata định kỳ.
-- **Quá nhiều repository:** repository không cần thiết hoặc content filter không rõ có thể làm resolution thử nhiều nguồn.
-- **Plugin kéo theo nhiều dependency:** plugin có graph riêng và cần tải trước khi project configuration hoàn tất.
-- **Cache không được chia sẻ trong CI:** mỗi job dùng Gradle user home hoặc Maven local repository mới thì artifact phải tải lại.
+- **Slow repository responses:** check latency, DNS, proxy, TLS, and repository server health.
+- **Cold cache:** new runners or fresh user homes lack metadata/artifacts.
+- **Dynamic versions and snapshots:** flexible selectors or changing modules may require periodic metadata checks.
+- **Too many repositories:** unnecessary repositories or unclear content filters can cause resolution to probe multiple sources.
+- **Plugins pulling many dependencies:** plugins have their own dependency graphs and must be downloaded before project configuration completes.
+- **Unshared caches in CI:** if each job uses a fresh Gradle user home or Maven local repository, artifacts must be re-downloaded.
 
-Có thể dùng cache của nền tảng CI hoặc repository proxy, nhưng cần cache key và invalidation hợp lý.
+You can use CI platform caches or a repository proxy, provided cache keys and invalidation are well designed.
 
-## 21. Các yếu tố làm task execution chậm
+## 21. Factors Slowing Task Execution
 
-- **Compile:** lượng source lớn, annotation processor, compiler options, generated source hoặc toolchain.
-- **Test:** test chậm, test chạy tuần tự, khởi tạo application context, database/container, network hoặc timeout.
-- **Resource processing:** copy nhiều file, filter template, nén hoặc biến đổi resource.
-- **Static analysis:** Checkstyle, PMD, SpotBugs và các công cụ tương tự có thể quét nhiều module.
-- **Packaging:** tạo fat JAR, nén asset, ký artifact hoặc tạo image có thể tốn CPU và I/O.
-- **External tools:** Docker, Node, npm, native compiler hoặc script ngoài có startup và cache riêng.
+- **Compilation:** large source volume, annotation processors, compiler options, generated sources, or toolchain overhead.
+- **Tests:** slow tests, sequential tests, application context startup, databases/containers, network, or timeouts.
+- **Resource processing:** copying many files, template filtering, compressing, or transforming resources.
+- **Static analysis:** Checkstyle, PMD, SpotBugs, and similar tools scanning multiple modules.
+- **Packaging:** building fat JARs, compressing assets, signing artifacts, or building images can be CPU- and I/O-intensive.
+- **External tools:** Docker, Node, npm, native compilers, or external scripts with their own startup and caches.
 
-Hãy tìm task cụ thể tiêu tốn thời gian và phân tích input/output, CPU, memory, disk, process và network của task đó.
+Identify the specific task consuming time and analyze its inputs/outputs, CPU, memory, disk, processes, and network usage.
 
-## 22. Một quy trình đo hiệu năng có kiểm soát
+## 22. A Controlled Performance Measurement Workflow
 
-Để tránh tối ưu dựa trên cảm giác:
+To avoid optimizing based on guesswork:
 
-1. Chọn lệnh build đại diện, ví dụ ./gradlew clean test hoặc mvn clean verify.
-2. Ghi lại commit, JDK, build tool version, OS, runner và trạng thái cache.
-3. Đo cold build trên môi trường cache sạch nếu cần đánh giá tải dependency.
-4. Đo warm build khi dependency và output cache đã có.
-5. Dùng profile/timeline để xác định thời gian configuration, resolution và task execution.
-6. Xác định task hoặc hoạt động chiếm nhiều thời gian nhất.
-7. Thay đổi một yếu tố mỗi lần, ví dụ configuration cache, repository proxy hoặc test parallelism.
-8. Chạy lại trong điều kiện tương đương và so sánh nhiều lần.
-9. Kiểm tra correctness: build/test phải giữ cùng kết quả.
-10. Ghi lại thay đổi và bằng chứng để nhóm có thể tái kiểm tra.
+1. Choose a representative build command, such as `./gradlew clean test` or `mvn clean verify`.
+2. Record commit, JDK, build tool version, OS, runner, and cache state.
+3. Measure a cold build in a clean cache environment if evaluating dependency downloads.
+4. Measure a warm build when dependencies and output caches are present.
+5. Use profiles/timelines to determine configuration, resolution, and task execution times.
+6. Identify the task or activity consuming the most time.
+7. Change one factor at a time, such as configuration cache, repository proxy, or test parallelism.
+8. Re-run under equivalent conditions and compare multiple runs.
+9. Verify correctness: builds/tests must preserve the same results.
+10. Document changes and evidence so the team can re-verify.
 
-| Loại chạy | Trạng thái thường gặp | Điều muốn đo |
+| Run Type | Typical State | What It Measures |
 |---|---|---|
-| Cold dependency cache | Chưa có artifact/metadata cần thiết | Chi phí repository và download ban đầu |
-| Warm dependency cache | Dependency đã có trong cache | Chi phí resolution và task còn lại |
-| Warm task output | Task input/output không đổi | UP-TO-DATE hoặc build cache reuse |
-| Configuration cache hit | Build configuration phù hợp đã được lưu | Chi phí configuration giảm |
-| Clean build | Output project bị xóa | Chi phí compile/test/package từ đầu, dependency cache có thể vẫn nóng |
+| Cold dependency cache | Required artifacts/metadata missing | Initial repository and download cost |
+| Warm dependency cache | Dependencies already cached | Remaining resolution and task costs |
+| Warm task outputs | Task inputs/outputs unchanged | `UP-TO-DATE` or build cache reuse |
+| Configuration cache hit | Matching build configuration stored | Reduced configuration cost |
+| Clean build | Project outputs deleted | Compile/test/package cost from scratch, dependency cache may still be warm |
 
-clean thường xóa output project, không đồng nghĩa xóa Gradle dependency cache hoặc Maven local repository. Vì vậy, clean test không tự tạo ra cold dependency cache.
+`clean` normally deletes project outputs, which does not mean clearing the Gradle dependency cache or Maven local repository. Thus, `clean test` does not automatically create a cold dependency cache.
 
-## 23. Không nhầm clean build với cache lạnh
+## 23. Do Not Confuse Clean Builds with Cold Caches
 
 ```bash
 ./gradlew clean test
 ```
 
-Lệnh này xóa output của project rồi chạy test. Gradle vẫn có thể tái sử dụng dependency đã tải và configuration cache nếu điều kiện phù hợp.
+This command deletes project outputs and then runs tests. Gradle can still reuse downloaded dependencies and the configuration cache if conditions match.
 
-Để kiểm tra dependency offline:
+To check dependencies offline:
 
 ```bash
 ./gradlew test --offline
 ```
 
-Để kiểm tra resolution mới:
+To check fresh resolution:
 
 ```bash
 ./gradlew test --refresh-dependencies
 ```
 
-Để kiểm tra task output có thể được tái sử dụng, chạy lại cùng task với cùng input và xem trạng thái UP-TO-DATE/FROM-CACHE. Không nên gộp các phép đo khác mục tiêu thành một con số duy nhất.
+To check whether task outputs can be reused, re-run the same task with the same inputs and inspect `UP-TO-DATE`/`FROM-CACHE` statuses. Do not merge measurements with different goals into a single number.
 
-## 24. CI cache: cần chọn đúng dữ liệu để lưu
+## 24. CI Caches: Choosing the Right Data to Store
 
-Trong CI, có thể cache:
+In CI, you can cache:
 
-- Gradle user home hoặc các phần cache dependency phù hợp.
+- Gradle user home or appropriate dependency cache directories.
 - Maven local repository.
 - Wrapper distribution.
-- Một số output cache nếu build tool và pipeline hỗ trợ.
-- Dependency verification/lock metadata trong repository như source input.
+- Certain output caches if supported by the build tool and pipeline.
+- Dependency verification/lock metadata stored in the repository as source input.
 
-Không nên cache toàn bộ workspace một cách mù quáng. Output cũ có thể làm build khó hiểu nếu task không khai báo input/output đúng hoặc cache key không phản ánh đầy đủ môi trường.
+Do not blindly cache the entire workspace. Stale outputs can make builds confusing if tasks fail to declare inputs/outputs properly or cache keys do not fully reflect the environment.
 
-### Gradle CI cache
+### Gradle CI Cache
 
-Cache dependency có thể giảm thời gian download trên runner mới. Gradle remote build cache có thể chia sẻ output task giữa các build nếu task cacheable và input được khai báo đúng.
+Dependency caching can reduce download times on fresh runners. Gradle remote build cache can share task outputs across builds if tasks are cacheable and inputs are properly declared.
 
-- Dependency cache lưu metadata và artifact thư viện.
-- Build cache lưu output của task.
+- Dependency cache stores library metadata and artifacts.
+- Build cache stores task outputs.
 
-### Maven CI cache
+### Maven CI Cache
 
-Maven local repository chứa dependency và plugin đã tải. Cache thư mục repository có thể giảm network time, nhưng cần tránh dùng chung cache bị ghi đồng thời không an toàn giữa nhiều job hoặc tiến trình không được quản lý.
+The Maven local repository holds downloaded dependencies and plugins. Caching the repository directory can reduce network time, though you must avoid unsafe concurrent writes to a shared cache across multiple unmanaged jobs or processes.
 
-Cache key có thể dựa trên OS, JDK, build file hoặc wrapper version tùy hệ thống CI. Key quá rộng có thể làm cache không phù hợp; key quá hẹp có thể khiến cache bị bỏ lỡ thường xuyên.
+Cache keys can be based on OS, JDK, build files, or wrapper version depending on the CI platform. Keys that are too broad can cause incompatible caches; keys that are too narrow can cause frequent cache misses.
 
-## 25. Tối ưu configuration time trong Gradle
+## 25. Optimizing Configuration Time in Gradle
 
-Các hướng thường hữu ích:
+Useful directions typically include:
 
-- Ưu tiên lazy task registration bằng tasks.register.
-- Cấu hình task hiện có bằng tasks.named.
-- Dùng configureEach thay vì cấu hình eager khi phù hợp.
-- Tránh resolve dependency trong build script nếu task chưa cần.
-- Tránh duyệt filesystem lớn hoặc gọi process/network trong configuration phase.
-- Chuyển logic dùng chung vào convention plugin có API rõ ràng.
-- Bật configuration cache sau khi xử lý compatibility.
-- Giảm số plugin hoặc cấu hình nặng không cần thiết.
-- Tránh tạo task và project model không được dùng.
+- Prefer lazy task registration with `tasks.register`.
+- Configure existing tasks with `tasks.named`.
+- Use `configureEach` instead of eager configuration where appropriate.
+- Avoid resolving dependencies in build scripts before tasks need them.
+- Avoid traversing large filesystems or invoking processes/network during the configuration phase.
+- Move shared logic into convention plugins with clean APIs.
+- Enable the configuration cache after resolving compatibility issues.
+- Reduce unnecessary plugins or heavy configuration.
+- Avoid creating unused tasks and project models.
 
-Không nên xóa task hoặc dependency cần thiết chỉ để giảm thời gian. Mục tiêu là tránh công việc không cần thiết và trì hoãn công việc đến lúc cần.
+Do not remove needed tasks or dependencies just to reduce time. The goal is to avoid unnecessary work and defer work until needed.
 
-## 26. Tối ưu dependency resolution và download
+## 26. Optimizing Dependency Resolution and Downloads
 
-- Dùng repository đáng tin cậy, ổn định và gần runner.
-- Dùng repository proxy/cache trong tổ chức khi phù hợp.
-- Pin version và dùng platform/BOM rõ ràng.
-- Tránh dynamic version hoặc snapshot trong build phát hành.
-- Hạn chế repository trùng lặp và cấu hình content filter.
-- Dùng dependency cache CI với key hợp lý.
-- Chỉ refresh dependency khi có chủ đích.
-- Kiểm tra plugin resolution riêng với application dependency.
-- Không tải lại artifact không cần thiết trong mỗi task action.
+- Use reliable, stable repositories close to runners.
+- Use an organizational repository proxy/cache where appropriate.
+- Pin versions and use explicit platforms/BOMs.
+- Avoid dynamic versions or snapshots in release builds.
+- Limit redundant repositories and configure content filters.
+- Use CI dependency caching with sensible keys.
+- Refresh dependencies only intentionally.
+- Inspect plugin resolution separately from application dependencies.
+- Do not re-download unnecessary artifacts in every task action.
 
-Nếu build chỉ chậm ở lần đầu, cache có thể là giải pháp chính. Nếu build warm vẫn chậm ở resolution, kiểm tra metadata refresh, repository và dynamic version.
+If the build is only slow on the first run, caching may be the main solution. If warm builds are still slow on resolution, check metadata refresh, repositories, and dynamic versions.
 
-## 27. Tối ưu task execution
+## 27. Optimizing Task Execution
 
-- Xác định task chậm nhất qua profile/timeline.
-- Bảo đảm input/output task được khai báo đúng.
-- Tránh làm task chạy lại vì timestamp hoặc input không ổn định.
-- Bật build cache cho task cacheable khi phù hợp.
-- Tối ưu test setup và loại bỏ test trùng lặp.
-- Dùng parallel execution khi task độc lập và tài nguyên cho phép.
-- Giảm file/resource không cần xử lý.
-- Tối ưu annotation processor và generated source.
-- Tách integration test nặng khỏi feedback loop nhanh khi quy trình cho phép.
-- Đo lại sau từng thay đổi.
+- Identify the slowest tasks via profiles/timelines.
+- Ensure task inputs/outputs are declared properly.
+- Avoid causing tasks to re-run due to timestamps or unstable inputs.
+- Enable the build cache for cacheable tasks where appropriate.
+- Optimize test setup and eliminate duplicate tests.
+- Use parallel execution when tasks are independent and resources allow.
+- Reduce unnecessary file/resource processing.
+- Optimize annotation processors and generated sources.
+- Separate heavy integration tests from fast feedback loops when workflow permits.
+- Re-measure after each change.
 
-## 28. Ví dụ chẩn đoán: build chậm trước task đầu tiên
+## 28. Diagnostic Example: Build Slow Before the First Task
 
-Tình huống: chạy ./gradlew test, terminal im lặng khoảng 25 giây rồi mới hiện :compileJava.
+Situation: running `./gradlew test`, the terminal sits silent for about 25 seconds before `:compileJava` appears.
 
-Có thể nguyên nhân nằm ở:
+Possible causes lie in:
 
-- Gradle daemon startup hoặc JVM startup.
+- Gradle daemon startup or JVM startup.
 - Initialization/settings evaluation.
 - Plugin resolution.
-- Configuration của nhiều subproject.
-- Dependency resolution bị ép eager.
+- Configuration of many subprojects.
+- Eagerly forced dependency resolution.
 - Configuration cache miss.
 
-Cách điều tra:
+How to investigate:
 
-1. Chạy với --info và --profile.
-2. Xem configuration time theo project.
-3. Kiểm tra plugin management và buildscript classpath.
-4. Tìm code truy cập .files, .get() hoặc resolve configuration trong build script.
-5. Xem configuration cache có được tái sử dụng không.
-6. So sánh lần đầu và lần sau trong cùng điều kiện.
+1. Run with `--info` and `--profile`.
+2. Inspect configuration time per project.
+3. Check plugin management and buildscript classpath.
+4. Search for code accessing `.files`, `.get()`, or resolving configurations in build scripts.
+5. Check whether the configuration cache is being reused.
+6. Compare the first run and subsequent runs under the same conditions.
 
-Không nên tăng số worker trước khi biết task execution đã bắt đầu hay chưa.
+Do not increase worker counts before knowing whether task execution has even started.
 
-## 29. Ví dụ chẩn đoán: build chậm ở compileJava
+## 29. Diagnostic Example: Build Slow at `compileJava`
 
-Tình huống: configuration nhanh, nhưng :app:compileJava mất 40 giây và log có nhiều hoạt động tải.
+Situation: configuration is fast, yet `:app:compileJava` takes 40 seconds and logs show heavy download activity.
 
-Có thể nguyên nhân là compile classpath chưa được cache hoặc dependency resolution cần metadata/artifact mới.
+The cause may be an uncached compile classpath or dependency resolution needing new metadata/artifacts.
 
-Cách điều tra:
+How to investigate:
 
-1. Xem :app:compileJava có thực sự chạy hay không.
-2. Xem compileClasspath bằng dependencies.
-3. Kiểm tra repository và log --info.
-4. Xác định JAR nào được tải và thời gian request.
-5. So sánh với lần chạy offline nếu cache đã đủ.
-6. Kiểm tra annotation processor và compiler sau khi dependency sẵn sàng.
+1. Check whether `:app:compileJava` actually executes.
+2. Inspect `compileClasspath` using `dependencies`.
+3. Check repositories and `--info` logs.
+4. Identify which JARs are downloaded and request durations.
+5. Compare against an offline run if the cache is already populated.
+6. Inspect annotation processors and the compiler once dependencies are ready.
 
-Nếu compile task chạy lâu dù dependency đã cache, cần xem CPU, source count, annotation processor và compiler behavior thay vì tiếp tục tối ưu repository.
+If the compile task takes long even when dependencies are cached, examine CPU, source count, annotation processors, and compiler behavior instead of continuing to tune repositories.
 
-## 30. Ví dụ chẩn đoán: Maven test chậm
+## 30. Diagnostic Example: Slow Maven Tests
 
-Tình huống: mvn test mất nhiều thời gian trước khi Surefire bắt đầu.
+Situation: `mvn test` spends significant time before Surefire begins.
 
-Có thể nguyên nhân là:
+Possible causes:
 
-- Maven đang tải plugin hoặc dependency.
-- Parent POM/profile làm model building phức tạp.
-- Repository chậm.
-- Compiler plugin hoặc annotation processor cần resolve artifact.
+- Maven is downloading plugins or dependencies.
+- Parent POMs/profiles make model building complex.
+- Repositories are slow.
+- Compiler plugin or annotation processors need to resolve artifacts.
 
-Nếu Surefire bắt đầu sớm nhưng test kéo dài, nguyên nhân có thể là test setup, database, external service hoặc test concurrency.
+If Surefire starts promptly but tests drag on, the cause may be test setup, databases, external services, or test concurrency.
 
-Cách điều tra:
+How to investigate:
 
-1. Dùng mvn -B -ntp test để log CI dễ đọc.
-2. Dùng mvn -X test khi cần debug sâu.
-3. Kiểm tra local repository có cache dependency không.
-4. Dùng mvn dependency:tree để xem graph.
-5. Xem report Surefire để tìm test chậm.
-6. Tách thời gian compile và test bằng cách chạy goal phù hợp.
-7. Đo lại trong điều kiện warm/cold đã ghi nhận.
+1. Use `mvn -B -ntp test` for cleaner CI logs.
+2. Use `mvn -X test` when deep debugging is needed.
+3. Check whether the local repository caches dependencies.
+4. Use `mvn dependency:tree` to inspect the graph.
+5. Check Surefire reports to find slow tests.
+6. Separate compile and test times by running the corresponding goals.
+7. Re-measure under recorded warm/cold conditions.
 
-## 31. Bảng quyết định nhanh
+## 31. Quick Decision Table
 
-| Triệu chứng | Phần cần kiểm tra trước | Công cụ gợi ý |
+| Symptom | What to Check First | Suggested Tools |
 |---|---|---|
-| Chậm trước task đầu tiên | Initialization/configuration/plugin resolution | Gradle --profile, Build Scan, --info |
-| Chậm khi tìm plugin | Plugin repository và build logic classpath | Plugin management, log resolution |
-| Chậm khi compile classpath được tạo | Dependency resolution/download | dependencies, dependencyInsight, repository logs |
-| Lần đầu chậm, lần sau nhanh rõ rệt | Cold dependency cache hoặc task output cache | So sánh cold/warm, offline mode |
-| Configuration chậm mỗi lần | Build script/plugin, configuration cache | --configuration-cache, profile report |
-| Compile task chạy lâu | Compiler, annotation processor, source count | Task timing, compiler log |
-| Test task chạy lâu | Test body, test worker, external services | Test report, test logging |
-| Package task chạy lâu | Archive, compression, signing, image creation | Task profile, process/I/O |
-| Maven chậm trước goal | POM model, plugin/dependency resolution | mvn -X, effective POM |
-| Maven chậm trong Surefire | Test execution | Surefire reports và test logs |
+| Slow before the first task | Initialization/configuration/plugin resolution | Gradle `--profile`, Build Scan, `--info` |
+| Slow finding plugins | Plugin repositories and build logic classpath | Plugin management, resolution logs |
+| Slow when compile classpath is built | Dependency resolution/downloads | `dependencies`, `dependencyInsight`, repository logs |
+| First run slow, subsequent runs much faster | Cold dependency cache or task output cache | Cold/warm comparison, offline mode |
+| Configuration slow every time | Build scripts/plugins, configuration cache | `--configuration-cache`, profile report |
+| Compile task runs long | Compiler, annotation processors, source count | Task timing, compiler logs |
+| Test task runs long | Test bodies, test workers, external services | Test reports, test logging |
+| Package task runs long | Archiving, compression, signing, image creation | Task profile, process/I/O |
+| Maven slow before goals | POM model, plugin/dependency resolution | `mvn -X`, effective POM |
+| Maven slow inside Surefire | Test execution | Surefire reports and test logs |
 
-## 32. Những nhầm lẫn thường gặp
+## 32. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Dependency download luôn là một phase tách biệt sau configuration | Resolution/download có thể xảy ra khi configuration hoặc task cần dependency. |
-| Configuration time chỉ là đọc build file | Nó còn gồm đánh giá script, áp dụng plugin, tạo model và có thể cả công việc eager. |
-| Mọi task trong graph đều thực thi action | Task có thể UP-TO-DATE, FROM-CACHE, NO-SOURCE hoặc SKIPPED. |
-| clean xóa mọi cache | clean thường xóa output project, không xóa dependency cache của user. |
-| Build cache giảm configuration time | Configuration cache tái sử dụng kết quả cấu hình; build cache tái sử dụng task outputs. |
-| --refresh-dependencies luôn tải lại mọi JAR | Gradle làm mới trạng thái cache và kiểm tra cần thiết; artifact hợp lệ có thể được tái sử dụng. |
-| Tăng worker luôn làm build nhanh | Chỉ hữu ích khi có công việc độc lập và tài nguyên không bị bão hòa. |
-| Maven -T giải quyết repository chậm | Nó tăng parallelism cho reactor; không loại bỏ network latency hoặc model building. |
-| Chạy offline là cách cập nhật dependency | Offline chỉ dùng cache hiện có và không truy cập repository. |
-| Tổng thời gian build đủ để tìm nút thắt | Cần timeline/profile và phân biệt các giai đoạn. |
+| Dependency download is always a separate phase after configuration | Resolution/downloads can occur when configuration or tasks require dependencies. |
+| Configuration time is only reading build files | It also includes script evaluation, applying plugins, building models, and potentially eager work. |
+| Every task in the graph executes its action | Tasks can be `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, or `SKIPPED`. |
+| `clean` deletes all caches | `clean` typically deletes project outputs, not the user dependency cache. |
+| Build cache reduces configuration time | Configuration cache reuses configuration results; build cache reuses task outputs. |
+| `--refresh-dependencies` always re-downloads every JAR | Gradle refreshes cache state and performs required checks; valid artifacts may be reused. |
+| Adding workers always makes builds faster | It helps only when independent work exists and resources are not saturated. |
+| Maven `-T` solves slow repositories | It increases reactor parallelism; it does not eliminate network latency or model building. |
+| Running offline is a way to update dependencies | Offline mode only uses existing caches and does not contact repositories. |
+| Total build time is enough to find bottlenecks | Timelines/profiles and phase separation are needed. |
 
-## 33. Checklist đo và tối ưu một build chậm
+## 33. Checklist for Measuring and Optimizing a Slow Build
 
-Trước khi thay đổi cấu hình, hãy ghi nhận:
+Before changing configuration, record:
 
-- Lệnh build chính xác và mục tiêu cần đo.
-- Commit, JDK, Gradle/Maven version và hệ điều hành.
-- Build đang dùng cache lạnh hay nóng.
-- Thời gian từ lúc gọi lệnh đến task đầu tiên.
-- Thời gian configuration theo project nếu có.
-- Thời gian resolve/download dependency.
-- Task nào chiếm nhiều thời gian nhất.
-- Task có thực thi, UP-TO-DATE hay FROM-CACHE.
-- CPU, RAM, disk và network có bị bão hòa không.
-- Plugin hoặc build logic nào thực hiện công việc eager.
-- CI có cache dependency và output phù hợp không.
-- Thay đổi tối ưu có giữ nguyên kết quả compile/test/package không.
+- Exact build command and measurement target.
+- Commit, JDK, Gradle/Maven version, and OS.
+- Whether the build uses cold or warm caches.
+- Time from command invocation to the first task.
+- Per-project configuration time if available.
+- Dependency resolve/download time.
+- Which tasks take the most time.
+- Whether tasks executed, were `UP-TO-DATE`, or were `FROM-CACHE`.
+- Whether CPU, RAM, disk, and network are saturated.
+- Which plugins or build logic perform eager work.
+- Whether CI caches dependencies and outputs appropriately.
+- Whether optimizations preserve compile/test/package results.
 
-## 34. Quy trình chọn đúng hướng tối ưu
+## 34. Process for Choosing the Right Optimization Direction
 
 ```text
-Build chậm
+Slow build
    |
    v
-Thời gian chủ yếu trước task đầu tiên?
+Time mostly before first task?
    |
-   +-- Có --> Kiểm tra initialization/configuration/plugin
+   +-- Yes --> Check initialization/configuration/plugins
    |             |
-   |             +--> Build script eager?
-   |             +--> Plugin resolution chậm?
+   |             +--> Eager build scripts?
+   |             +--> Slow plugin resolution?
    |             +--> Configuration cache miss?
    |
-   +-- Không
+   +-- No
           |
           v
-Thời gian chủ yếu ở dependency resolution/download?
+Time mostly in dependency resolution/download?
           |
-          +-- Có --> Kiểm tra repository, cache, metadata, version selector
+          +-- Yes --> Check repositories, caches, metadata, version selectors
           |
-          +-- Không
+          +-- No
                  |
                  v
-           Task execution chậm?
+           Task execution slow?
                  |
-                 +--> Compile / annotation processor
-                 +--> Test / external service
+                 +--> Compiler / annotation processors
+                 +--> Tests / external services
                  +--> Static analysis
                  +--> Packaging / I/O
 ```
 
-Sau khi xác định đúng phần chậm, chọn giải pháp tương ứng:
+After identifying the slow portion, apply the corresponding fix:
 
-- Configuration chậm: giảm công việc eager, tối ưu plugin/build logic, dùng configuration cache khi tương thích.
-- Download chậm: dùng cache, repository proxy, pin version và kiểm soát refresh.
-- Task chậm: tối ưu input/output, build cache, test, compiler, I/O hoặc parallelism theo bằng chứng.
+- Slow configuration: reduce eager work, optimize plugins/build logic, use configuration cache when compatible.
+- Slow downloads: use caches, repository proxies, pin versions, and control refreshes.
+- Slow tasks: optimize inputs/outputs, build cache, tests, compiler, I/O, or parallelism based on evidence.
 
-## 35. Nguyên tắc áp dụng trong thực tế
+## 35. Practical Principles
 
-Thời gian cấu hình, tải phụ thuộc và thực thi tác vụ là ba góc nhìn cần tách ra khi phân tích hiệu năng build. Gradle có initialization/configuration/execution phase, nhưng dependency resolution có thể diễn ra ở nhiều thời điểm tùy cách build được viết. Maven xây model, resolve plugin/dependency rồi thực thi lifecycle goal. Cả hai đều có cache và cơ chế parallelism, nhưng chúng phục vụ các loại công việc khác nhau.
+Configuration time, dependency download time, and task execution time are three perspectives to separate when analyzing build performance. Gradle has initialization/configuration/execution phases, while dependency resolution can occur at various points depending on how the build is written. Maven builds its model, resolves plugins/dependencies, and then executes lifecycle goals. Both have caches and parallelism mechanisms, serving different types of work.
 
-Khi build chậm, hãy đo trước khi tối ưu. Xác định thời gian bị tiêu tốn trước task đầu tiên, trong lúc resolve/download hay bên trong task cụ thể. Sau đó dùng công cụ tương ứng: Gradle profile/configuration cache/dependency insight, Maven debug/effective POM/dependency tree, log repository và báo cáo task. Một thay đổi tối ưu chỉ có giá trị khi nó giảm đúng phần thời gian mục tiêu mà vẫn giữ nguyên tính đúng đắn và khả năng tái lập của build.
+When a build is slow, measure before optimizing. Determine whether time is spent before the first task, during resolution/downloads, or inside specific tasks. Then use the corresponding tools: Gradle profile/configuration cache/dependency insight, Maven debug/effective POM/dependency tree, repository logs, and task reports. An optimization is valuable only when it reduces the target time while preserving build correctness and reproducibility.

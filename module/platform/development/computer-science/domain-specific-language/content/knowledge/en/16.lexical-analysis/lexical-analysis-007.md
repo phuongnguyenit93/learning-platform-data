@@ -1,19 +1,19 @@
-﻿# Theo dõi dòng và cột
+﻿# Line and Column Tracking
 
-Trong quá trình phân tích từ vựng (lexical analysis), lexer đọc văn bản nguồn và chuyển các chuỗi ký tự thành token như từ khóa, tên định danh, số, chuỗi và toán tử. Ngoài loại token và giá trị của nó, lexer cần ghi nhận token xuất hiện ở đâu trong tài liệu. **Theo dõi dòng và cột (line and column tracking)** là cơ chế cập nhật vị trí nguồn khi đọc từng ký tự, để parser, bộ kiểm tra ngữ nghĩa, IDE và thông báo lỗi có thể trỏ chính xác đến phần mã liên quan.
+During lexical analysis, the lexer reads source text and turns character sequences into tokens such as keywords, identifiers, numbers, strings, and operators. Besides the token kind and its value, the lexer needs to record where the token appears in the document. **Line and column tracking** is the mechanism that updates source positions as each character is read, allowing the parser, semantic checker, IDE, and error messages to point accurately to the relevant code slice.
 
-Vị trí nguồn tưởng như chỉ là thông tin phụ, nhưng nó ảnh hưởng trực tiếp đến trải nghiệm sử dụng DSL. Khi người viết gặp lỗi như thiếu dấu ngoặc, dùng tên chưa khai báo hoặc truyền sai kiểu, thông báo “lỗi cú pháp” không đủ hữu ích. Công cụ cần chỉ ra tệp, dòng, cột và vùng văn bản gây lỗi. Để làm được điều đó nhất quán, mọi giai đoạn cần dùng chung quy ước về vị trí, độ dài token, cách xử lý xuống dòng, Unicode và tab.
+Source position may seem like secondary metadata, yet it directly shapes the DSL user experience. When authors encounter errors such as a missing brace, an undeclared name, or passing the wrong type, a message saying "syntax error" is not useful enough. Tooling needs to pinpoint the file, line, column, and offending text range. To do this consistently, every phase must share conventions for positions, token lengths, newline handling, Unicode, and tabs.
 
-## 1. Vị trí nguồn trong quá trình phân tích từ vựng
+## 1. Source Positions During Lexical Analysis
 
-Một tài liệu DSL là chuỗi ký tự. Lexer thường duy trì một con trỏ (cursor) cho biết vị trí ký tự tiếp theo sẽ được đọc. Khi con trỏ tiến lên, lexer cập nhật các thông tin vị trí:
+A DSL document is a sequence of characters. The lexer typically maintains a cursor indicating the position of the next character to be read. As the cursor advances, the lexer updates position metadata:
 
-- **Offset:** vị trí trong chuỗi nguồn, thường tính bằng đơn vị mã hoặc byte theo quy ước đã chọn.
-- **Line:** số dòng hiện tại.
-- **Column:** vị trí cột hiện tại trong dòng.
-- **Source ID:** định danh tệp hoặc tài liệu chứa đoạn mã, nếu dự án có nhiều nguồn.
+- **Offset:** position in the source string, typically measured in code units or bytes per the chosen convention.
+- **Line:** current line number.
+- **Column:** current column position within the line.
+- **Source ID:** identifier of the file or document containing the snippet, if a project has multiple sources.
 
-Ví dụ:
+Example:
 
 ```text
 service "catalog" {
@@ -22,55 +22,55 @@ service "catalog" {
 }
 ```
 
-Token `replicas` bắt đầu ở dòng 2, cột 5 nếu dòng và cột được đánh số từ 1. Token `3` nằm ở dòng 2, cột 16. Nếu người viết gõ `replicas =` rồi thiếu giá trị, lexer hoặc parser có thể báo lỗi tại vị trí dòng 2, cột 15 hoặc tại vị trí EOF, tùy điểm mà parser phát hiện thiếu token.
+The `replicas` token starts on line 2, column 5 if lines and columns are 1-based. The token `3` is on line 2, column 16. If the author writes `replicas =` and omits the value, the lexer or parser can report an error at line 2, column 15 or at EOF, depending on where the parser detects the missing token.
 
-Vị trí thường được ghi nhận ngay khi bắt đầu quét token. Sau khi lexer nhận diện xong token, nó lưu cả vị trí bắt đầu và kết thúc. Các giai đoạn sau có thể dùng span này mà không phải tính lại từ đầu tệp.
+The start position is typically recorded right when scanning a token begins. After the lexer finishes recognizing the token, it records the end position as well. Subsequent stages can use this span without recomputing positions from the start of the file.
 
-## 2. Offset, dòng, cột và source span
+## 2. Offset, Line, Column, and Source Span
 
 ### 2.1. Offset
 
-Offset là chỉ số đánh dấu vị trí trong nguồn. Có nhiều quy ước:
+An offset is an index marking a position in the source. There are several conventions:
 
-- **Byte offset:** vị trí tính theo byte trong tệp đã mã hóa, ví dụ UTF-8.
-- **Code-unit offset:** vị trí tính theo đơn vị mã của chuỗi, ví dụ UTF-16 code unit trong Java `String`.
-- **Code-point offset:** vị trí tính theo Unicode code point.
+- **Byte offset:** position counted in bytes inside the encoded file, e.g., UTF-8.
+- **Code-unit offset:** position counted in string code units, e.g., UTF-16 code units in a Java `String`.
+- **Code-point offset:** position counted in Unicode code points.
 
-Ba cách này không luôn có cùng giá trị. Với ký tự ASCII, mỗi ký tự chiếm một byte UTF-8, một UTF-16 code unit và một code point. Với ký tự ngoài BMP, một code point có thể chiếm hai UTF-16 code unit và bốn byte UTF-8.
+These three do not always have the same value. For ASCII characters, each character takes one UTF-8 byte, one UTF-16 code unit, and one code point. For characters outside the BMP, one code point can take two UTF-16 code units and four UTF-8 bytes.
 
-Java `String` sử dụng UTF-16. Vì vậy, `String.length()` và chỉ số dùng cho `substring()` đếm UTF-16 code unit, không phải số ký tự người dùng nhìn thấy. Nếu lexer lưu offset để cắt chuỗi bằng `substring`, offset UTF-16 rất thuận tiện vì tương thích trực tiếp với API Java.
+Java `String` uses UTF-16. Thus, `String.length()` and indices used for `substring()` count UTF-16 code units, not user-perceived characters. If the lexer stores offsets to slice strings via `substring`, UTF-16 offsets are convenient because they align directly with the Java API.
 
-### 2.2. Dòng và cột
+### 2.2. Line and column
 
-Dòng (line) xác định dòng văn bản. Cột (column) xác định vị trí bên trong dòng. Thông thường, cả hai được đánh số từ 1 để khớp với cách biên tập viên hiển thị: dòng đầu tiên là 1 và ký tự đầu tiên trên dòng là cột 1.
+Line identifies the text line. Column identifies the position inside the line. Typically, both are 1-based to match how editors display them: the first line is 1 and the first character on a line is column 1.
 
-Tuy nhiên, “cột” cần được định nghĩa rõ. Nó có thể là:
+However, "column" must be clearly defined. It can be:
 
-- Số code unit từ đầu dòng.
-- Số Unicode code point từ đầu dòng.
-- Cột hiển thị sau khi mở rộng tab.
-- Cột hiển thị theo độ rộng grapheme hoặc terminal.
+- Number of code units from the start of the line.
+- Number of Unicode code points from the start of the line.
+- Display column after tab expansion.
+- Display column based on grapheme or terminal width.
 
-Một DSL nên chọn quy ước ổn định và công bố cho công cụ. Cột code point dễ tính và không chia đôi một ký tự Unicode ngoài BMP; cột hiển thị phù hợp hơn khi vẽ dấu gạch dưới trong giao diện, nhưng phải tính đến tab, ký tự kết hợp và độ rộng ký tự theo font.
+A DSL should pick a stable convention and publish it for tooling. Code-point columns are easy to compute and do not split a non-BMP Unicode character; display columns work better when drawing underlines in UIs, though they must account for tabs, combining characters, and font character widths.
 
 ### 2.3. Source span
 
-Source span là khoảng nguồn mà token hoặc nút cú pháp chiếm giữ. Một quy ước phổ biến là khoảng nửa mở (half-open): bao gồm offset bắt đầu và không bao gồm offset kết thúc.
+A source span is the source range occupied by a token or syntax node. A common convention is a half-open interval: inclusive of the start offset and exclusive of the end offset.
 
 \[
 span = [startOffset, endOffset)
 \]
 
-Ví dụ, token `port` trong đoạn `port = 8080` có thể có span bắt đầu tại offset 4 và kết thúc tại offset 8 nếu chuỗi con được tính theo UTF-16 và phần đầu dòng là `port`. Độ dài token được tính bằng `endOffset - startOffset`.
+For example, the `port` token in `port = 8080` can have a span starting at offset 4 and ending at offset 8 if substrings are indexed in UTF-16 and the line begins with `port`. Token length is computed as `endOffset - startOffset`.
 
-Khoảng nửa mở có một số lợi ích:
+Half-open intervals offer several benefits:
 
-- Token rỗng có thể biểu diễn bằng `startOffset == endOffset`.
-- Hai token liền nhau có thể có span nối tiếp mà không chồng lấn.
-- Có thể lấy văn bản bằng `source.substring(startOffset, endOffset)`.
-- Điểm kết thúc chính là vị trí ngay sau token, thuận tiện cho parser và editor.
+- An empty token can be represented as `startOffset == endOffset`.
+- Two adjacent tokens can have contiguous spans without overlapping.
+- Text can be extracted with `source.substring(startOffset, endOffset)`.
+- The end offset is the exact position immediately after the token, convenient for parsers and editors.
 
-Một cấu trúc vị trí và span có thể được biểu diễn trong Java:
+A position and span structure can be represented in Java:
 
 ```java
 record SourcePosition(int offset, int line, int column) {}
@@ -78,66 +78,66 @@ record SourcePosition(int offset, int line, int column) {}
 record SourceSpan(SourcePosition start, SourcePosition end) {}
 ```
 
-Trong dự án nhiều tệp, span nên đi kèm `SourceId` hoặc tham chiếu đến tài liệu, vì offset 25 trong hai tệp khác nhau không chỉ cùng một vị trí.
+In multi-file projects, a span should carry a `SourceId` or document reference, since offset 25 in two different files does not refer to the same location.
 
-## 3. Quy ước đánh số dòng và cột
+## 3. Line and Column Numbering Conventions
 
-Cần chọn một quy ước nhất quán trước khi triển khai lexer. Một lựa chọn phổ biến cho DSL là:
+Choose a consistent convention before implementing the lexer. A common choice for DSLs is:
 
-- Dòng bắt đầu từ 1.
-- Cột bắt đầu từ 1.
-- Offset dùng UTF-16 code unit nếu nguồn được lưu trong Java `String`.
-- Cột đếm Unicode code point hoặc cột hiển thị theo tab stop đã công bố.
-- Span dùng khoảng nửa mở `[start, end)`.
-- Vị trí EOF là điểm ngay sau ký tự cuối cùng của tài liệu.
+- Lines start at 1.
+- Columns start at 1.
+- Offsets use UTF-16 code units if source is stored in a Java `String`.
+- Columns count Unicode code points or display columns per a published tab stop.
+- Spans use half-open intervals `[start, end)`.
+- EOF position is the point immediately after the last character of the document.
 
-Không có một quy ước cột duy nhất phù hợp với mọi editor hoặc giao thức. Nếu DSL tích hợp với Language Server Protocol (LSP), cần chuyển đổi theo position encoding mà client và server đã thống nhất. Một số giao thức hoặc API cũ dùng UTF-16 code unit; hệ thống khác có thể dùng UTF-8 byte hoặc Unicode code point.
+No single column convention suits every editor or protocol. If the DSL integrates with the Language Server Protocol (LSP), convert according to the position encoding negotiated between client and server. Some older protocols or APIs use UTF-16 code units; other systems may use UTF-8 bytes or Unicode code points.
 
-Điều quan trọng là không trộn lẫn các quy ước. Nếu lexer tính cột theo code point nhưng IDE hiểu cột là UTF-16 code unit, vị trí lỗi sẽ bị lệch sau khi gặp ký tự ngoài BMP.
+What matters is not mixing conventions. If the lexer computes columns in code points while the IDE interprets columns as UTF-16 code units, error positions will drift after encountering non-BMP characters.
 
-## 4. Xử lý các kiểu xuống dòng
+## 4. Handling Line Break Styles
 
-Tệp văn bản có thể dùng nhiều quy ước xuống dòng:
+Text files can use several line break conventions:
 
-| Dạng | Ký hiệu | Cách biểu diễn thường gặp |
+| Form | Name | Common representation |
 |---|---|---|
 | Line Feed | LF | `\n` |
 | Carriage Return | CR | `\r` |
 | Carriage Return + Line Feed | CRLF | `\r\n` |
 
-LF thường gặp trên Linux và macOS hiện đại; CRLF phổ biến trong tệp Windows; CR xuất hiện trong một số định dạng cũ. Một lexer chỉ tăng dòng khi gặp `\n` có thể xử lý sai tệp dùng CR đơn.
+LF is common on modern Linux and macOS; CRLF is common in Windows files; CR appears in some legacy formats. A lexer that increments the line counter only on `\n` may mishandle files using standalone CR.
 
-### 4.1. Coi CRLF là một lần xuống dòng
+### 4.1. Treating CRLF as a single line break
 
-Trong CRLF, hai code unit `\r` và `\n` tạo thành một dấu xuống dòng logic. Nếu lexer tăng dòng hai lần, tất cả vị trí sau đó sẽ lệch một dòng. Cách xử lý thông dụng là:
+In CRLF, two code units `\r` and `\n` form one logical line break. If the lexer increments the line counter twice, all subsequent positions shift off by one line. Standard handling is:
 
-- Khi gặp `\r`, tăng dòng một lần, đặt cột về 1 và nếu ký tự tiếp theo là `\n` thì tiêu thụ nó cùng lần xuống dòng đó.
-- Khi gặp `\n` độc lập, tăng dòng một lần và đặt cột về 1.
-- Khi gặp `\r` độc lập, cũng tăng dòng một lần và đặt cột về 1.
+- On `\r`, increment line once, reset column to 1, and if the next character is `\n`, consume it as part of that same line break.
+- On standalone `\n`, increment line once and reset column to 1.
+- On standalone `\r`, likewise increment line once and reset column to 1.
 
-Ví dụ nguồn có CRLF:
+Example source with CRLF:
 
 ```text
 first\r\nsecond
 ```
 
-Ký tự `s` của `second` bắt đầu ở dòng 2, cột 1, không phải dòng 3.
+The `s` of `second` starts at line 2, column 1, not line 3.
 
-### 4.2. Chuẩn hóa hay giữ nguyên xuống dòng?
+### 4.2. Normalize or preserve line breaks?
 
-Lexer có thể chuẩn hóa CRLF và CR thành một dấu xuống dòng logic khi phân tích. Tuy nhiên, nếu cần bảo toàn chính xác văn bản, formatter hoặc công cụ chỉnh sửa cần giữ offset và văn bản gốc. Không nên thay đổi chuỗi nguồn trước khi lưu span nếu các offset sau đó cần trỏ về tệp ban đầu.
+The lexer can normalize CRLF and CR to a single logical newline during analysis. However, if exact text preservation is required, formatters or editing tools need the original offsets and text. Do not mutate the source string before saving spans if later offsets must point back to the original file.
 
-Một cách an toàn là giữ nguyên nguồn gốc, nhưng để cursor xử lý các dạng newline như cùng một sự kiện logic. Khi trích xuất token, dùng offset gốc để lấy đúng đoạn văn bản đã viết.
+A safe approach is keeping the raw source intact while letting the cursor handle all newline forms as the same logical event. When extracting tokens, use the original offsets to obtain the exact text written.
 
-### 4.3. Các dấu phân dòng Unicode
+### 4.3. Unicode line separators
 
-Unicode có những ký tự phân dòng khác như Line Separator (U+2028) và Paragraph Separator (U+2029). DSL có thể hỗ trợ chúng như newline hoặc chỉ chấp nhận LF/CRLF/CR. Quyết định cần được ghi trong đặc tả lexer, bởi nó ảnh hưởng đến line tracking, chuỗi nhiều dòng và thông báo lỗi.
+Unicode defines other line separators such as Line Separator (`U+2028`) and Paragraph Separator (`U+2029`). A DSL may support them as newlines or accept only LF/CRLF/CR. Document the decision in the lexer specification because it affects line tracking, multiline strings, and error messages.
 
-## 5. Cập nhật vị trí khi đọc ký tự
+## 5. Updating Positions While Reading Characters
 
-Lexer thường có một hàm duy nhất để tiến con trỏ và cập nhật vị trí. Mọi thao tác tiêu thụ ký tự nên đi qua hàm này, kể cả khi đọc khoảng trắng, chú thích, chuỗi nhiều dòng hoặc ký tự escape.
+A lexer usually has a single function to advance the cursor and update positions. Every character consumption operation should go through this function, including reading whitespace, comments, multiline strings, or escape characters.
 
-Một cursor có thể lưu:
+A cursor can store:
 
 ```java
 final class Cursor {
@@ -199,15 +199,15 @@ final class Cursor {
 }
 ```
 
-Trong ví dụ, offset tương thích với chỉ số UTF-16 của Java `String`; line và column bắt đầu từ 1; CRLF được tính là một newline; tab di chuyển đến tab stop tiếp theo. Cột đếm code point thông thường, còn tab được mở rộng theo `tabWidth`.
+In this example, `offset` matches Java `String` UTF-16 indices; `line` and `column` are 1-based; CRLF counts as one newline; and tabs advance to the next tab stop. Columns count regular code points, while tabs expand according to `tabWidth`.
 
-Đây là một cursor minh họa. Một triển khai thực tế cần xác thực `tabWidth` lớn hơn 0, quyết định cách xử lý U+2028/U+2029, quy định cột hiển thị cho ký tự kết hợp và cung cấp cách lưu/khôi phục trạng thái nếu parser có backtracking.
+This is an illustrative cursor. A production implementation must validate `tabWidth > 0`, decide how to handle `U+2028`/`U+2029`, define display columns for combining characters, and support saving/restoring state if the parser uses backtracking.
 
-## 6. Theo dõi vị trí khi tạo token
+## 6. Tracking Positions When Creating Tokens
 
-Khi bắt đầu quét token, lexer lưu vị trí hiện tại. Sau khi tiêu thụ toàn bộ token, nó lưu vị trí kết thúc và tạo span.
+When starting to scan a token, the lexer saves the current position. After consuming the full token, it saves the end position and creates the span.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```java
 Token scanIdentifier() {
@@ -228,9 +228,9 @@ Token scanIdentifier() {
 }
 ```
 
-Việc dùng `appendCodePoint` bảo toàn ký tự ngoài BMP trong tên định danh nếu grammar cho phép. Điều kiện `isIdentifierPart` cũng cần nhận code point, không nên giả định mọi ký tự luôn chiếm một `char` Java.
+Using `appendCodePoint` preserves non-BMP characters in identifiers if allowed by the grammar. The `isIdentifierPart` predicate must also accept a code point rather than assuming every character fits in a single Java `char`.
 
-Một token có thể lưu:
+A token can store:
 
 ```java
 record Token(
@@ -240,20 +240,20 @@ record Token(
 ) {}
 ```
 
-Trong một lexer tối ưu, token có thể chỉ lưu loại và span, rồi lấy lexeme từ nguồn khi cần. Cách này tránh sao chép nhiều chuỗi, nhưng đòi hỏi nguồn vẫn còn tồn tại và span luôn hợp lệ.
+In an optimized lexer, a token can store only its kind and span, retrieving the lexeme from the source when needed. This avoids copying many strings, though it requires keeping the source around and ensuring spans remain valid.
 
-## 7. Theo dõi vị trí trong lexer có lookahead
+## 7. Tracking Positions in Lexers with Lookahead
 
-Lexer thường cần nhìn trước một hoặc nhiều ký tự để quyết định token. Ví dụ, khi gặp `=`, lexer cần kiểm tra ký tự tiếp theo để phân biệt `=` và `==`.
+A lexer often needs to look ahead one or more characters to choose a token. For example, on `=`, the lexer checks the next character to tell `=` apart from `==`.
 
-Có hai cách phổ biến:
+There are two common ways:
 
-- **Peek không tiêu thụ:** đọc ký tự ở offset hiện tại hoặc offset kế tiếp mà không thay đổi cursor. Đây thường là cách đơn giản nhất.
-- **Mark và reset:** lưu toàn bộ trạng thái cursor trước khi thử một nhánh, rồi khôi phục nếu nhánh đó không phù hợp.
+- **Non-consuming peek:** read characters at the current or upcoming offset without mutating the cursor. This is usually the simplest approach.
+- **Mark and reset:** save the full cursor state before trying a branch, then restore it if that branch fails.
 
-Nếu có reset, phải khôi phục tất cả thành phần vị trí: offset, line, column và mọi trạng thái phụ như vị trí sau tab hoặc trạng thái CRLF. Chỉ khôi phục offset mà quên line/column sẽ làm vị trí token sau đó sai.
+When resetting, restore every component of position: `offset`, `line`, `column`, and any auxiliary state such as tab state or CRLF state. Restoring only `offset` while forgetting `line`/`column` will corrupt later token positions.
 
-Ví dụ trạng thái có thể được lưu:
+Example state that can be saved:
 
 ```java
 record CursorState(int offset, int line, int column) {}
@@ -269,15 +269,15 @@ void restore(CursorState state) {
 }
 ```
 
-Với lexer chỉ dùng lookahead hữu hạn, peek thường ít lỗi hơn reset. Nếu parser hoặc lexer có backtracking phức tạp, trạng thái cursor cần được quản lý như một đối tượng bất biến hoặc snapshot rõ ràng.
+For lexers with bounded lookahead, `peek` is usually less error-prone than `reset`. If the parser or lexer uses complex backtracking, manage cursor state as an immutable object or explicit snapshot.
 
-## 8. Tab và cột hiển thị
+## 8. Tabs and Display Columns
 
-Tab (`\t`) không nhất thiết chiếm một cột hiển thị. Editor thường mở rộng tab thành khoảng trắng đến tab stop tiếp theo. Nếu lexer chỉ tăng column thêm 1, vị trí báo lỗi có thể không trùng với cột mà người dùng nhìn thấy.
+A tab (`\t`) does not necessarily occupy one display column. Editors usually expand tabs with spaces up to the next tab stop. If the lexer simply increments `column` by 1, reported error columns may not match what the user sees visually.
 
-Giả sử tab width là 4 và cột được đánh số từ 1:
+Suppose tab width is 4 and columns are 1-based:
 
-| Cột trước tab | Cột sau tab |
+| Column before tab | Column after tab |
 |---:|---:|
 | 1 | 5 |
 | 2 | 5 |
@@ -285,25 +285,25 @@ Giả sử tab width là 4 và cột được đánh số từ 1:
 | 4 | 5 |
 | 5 | 9 |
 
-Công thức cập nhật trong ví dụ cursor là:
+The update formula in the cursor example is:
 
 \[
 nextColumn = \left\lfloor\frac{column - 1}{tabWidth}\right\rfloor \cdot tabWidth + tabWidth + 1
 \]
 
-Công thức này đưa vị trí đến đầu cột sau tab stop kế tiếp. Nếu editor cho phép tab width cấu hình theo dự án, lexer hoặc lớp hiển thị cần dùng cùng giá trị.
+This formula moves the position to the start of the column right after the next tab stop. If the editor lets users configure tab width per project, the lexer or display layer must use the same setting.
 
-Một lựa chọn khác là lưu column logic theo số code point và chỉ tính cột hiển thị trong lớp diagnostics. Cách này tách ngữ nghĩa vị trí khỏi cách editor trình bày. Tuy nhiên, khi vẽ dấu `^` dưới lỗi trong terminal, lớp hiển thị phải mở rộng tab giống cách terminal hiển thị văn bản.
+Another option is storing a logical column as a code-point count and computing display columns only in the diagnostic rendering layer. This decouples position semantics from editor presentation. However, when drawing `^` markers under errors in a terminal, the rendering layer must expand tabs the same way the terminal displays text.
 
-## 9. Unicode và khái niệm “một ký tự”
+## 9. Unicode and the Notion of "One Character"
 
-Unicode khiến việc đếm cột phức tạp hơn việc tăng biến đếm sau mỗi `char`.
+Unicode makes column counting more complex than incrementing a counter on every `char`.
 
-### 9.1. Code unit và code point
+### 9.1. Code units and code points
 
-Java `char` là một UTF-16 code unit. Một số ký tự Unicode ngoài Basic Multilingual Plane (BMP) được biểu diễn bằng cặp surrogate, tức hai `char` nhưng một code point.
+A Java `char` is a UTF-16 code unit. Some Unicode characters outside the Basic Multilingual Plane (BMP) are represented as a surrogate pair—two `char`s yet one code point.
 
-Ví dụ:
+Example:
 
 ```java
 String text = "A😀B";
@@ -311,53 +311,53 @@ System.out.println(text.length());          // 4 UTF-16 code units
 System.out.println(text.codePointCount(0, text.length())); // 3 code points
 ```
 
-Nếu lexer tăng cột cho từng `char`, vị trí của `B` sẽ bị tính là cột 4 theo UTF-16 code unit, trong khi số code point trước nó chỉ là 2. Cả hai quy ước đều có thể dùng nếu được công bố, nhưng không được trộn lẫn.
+If the lexer increments `column` for every `char`, the position of `B` is counted as column 4 in UTF-16 code units, while the number of preceding code points is only 2. Both conventions are fine if documented, as long as they are not mixed.
 
-### 9.2. Grapheme cluster
+### 9.2. Grapheme clusters
 
-Một ký tự người dùng nhìn thấy đôi khi được tạo từ nhiều code point, chẳng hạn chữ cái kết hợp dấu phụ. Emoji cũng có thể gồm nhiều code point kết hợp bằng variation selector hoặc zero-width joiner. Vì vậy, số code point vẫn có thể khác số ký tự nhìn thấy.
+A user-perceived character is sometimes built from multiple code points, such as a base letter combined with diacritics. Emoji can also consist of multiple code points joined by variation selectors or zero-width joiners. Hence, the code-point count can still differ from the visible character count.
 
-Lexer thường không cần tính grapheme cluster để nhận diện token. Có thể giữ offset theo code unit và cột logic theo code point, rồi để editor tính cột hiển thị. Nếu cần gạch chân chính xác theo vị trí hiển thị, lớp giao diện cần dùng thuật toán phân đoạn grapheme và quy tắc độ rộng phù hợp.
+Lexers normally do not need to compute grapheme clusters to recognize tokens. You can keep offsets in code units and logical columns in code points, letting the editor compute display columns. If precise underlines at display positions are needed, the UI layer must use a grapheme segmentation algorithm and appropriate character-width rules.
 
-### 9.3. Chuẩn hóa Unicode
+### 9.3. Unicode normalization
 
-Hai chuỗi có thể nhìn giống nhau nhưng được biểu diễn bằng chuỗi code point khác nhau, ví dụ ký tự có dấu có thể được mã hóa thành một code point dựng sẵn hoặc chữ cái cộng dấu kết hợp. Nếu DSL chuẩn hóa Unicode khi so sánh định danh, cần giữ ánh xạ từ tên chuẩn hóa về span gốc để thông báo lỗi vẫn trỏ đúng văn bản người dùng viết.
+Two strings can look identical while represented by different code-point sequences—for example, an accented letter encoded as one precomposed code point versus a base letter plus a combining mark. If the DSL normalizes Unicode when comparing identifiers, maintain a mapping from normalized names back to original spans so error messages still point to the text the user wrote.
 
-Không nên chuẩn hóa chuỗi nguồn một cách âm thầm rồi dùng offset trên chuỗi đã thay đổi để trỏ về tệp gốc. Nếu có bước chuẩn hóa, cần giữ source map hoặc quan hệ giữa offset trước và sau chuẩn hóa.
+Do not silently normalize the source string and then apply offsets from the modified string back to the original file. If normalization is performed, preserve a source map or relationship between pre- and post-normalization offsets.
 
-## 10. Vị trí trong chuỗi nhiều dòng và chú thích
+## 10. Positions in Multiline Strings and Comments
 
-Một chuỗi có thể chứa newline nếu DSL cho phép chuỗi nhiều dòng:
+A string can contain newlines if the DSL permits multiline strings:
 
 ```text
-message = "Dòng thứ nhất
-Dòng thứ hai"
+message = "First line
+Second line"
 ```
 
-Lexer phải gọi cùng hàm cập nhật vị trí khi đọc bên trong chuỗi. Khi token kết thúc, span của token trải qua nhiều dòng; line/column cuối phải phản ánh vị trí sau dấu nháy đóng.
+The lexer must call the same position-updating function when reading inside strings. When the token ends, its span crosses multiple lines; the final line/column must reflect the position right after the closing quote.
 
-Chú thích cũng có thể kéo dài nhiều dòng:
+Comments can also span multiple lines:
 
 ```text
 /*
-  Cấu hình cho môi trường production.
-  Người vận hành cần kiểm tra trước khi chạy.
+  Configuration for production environment.
+  Operators must verify before running.
 */
 ```
 
-Nếu lexer bỏ qua chú thích mà không cập nhật line/column, mọi token phía sau sẽ sai vị trí. Do đó, dù whitespace và comment không được phát ra thành token chính, lexer vẫn phải tiêu thụ chúng qua cursor chung.
+If the lexer skips comments without updating line/column, every subsequent token will have wrong positions. Thus, even when whitespace and comments are not emitted as primary tokens, the lexer must still consume them through the shared cursor.
 
-Một số DSL giữ comment như trivia để formatter và IDE có thể bảo toàn. Trong trường hợp đó, trivia cũng nên có source span giống token thông thường.
+Some DSLs preserve comments as trivia so formatters and IDEs can keep them. In that case, trivia should carry source spans just like ordinary tokens.
 
-## 11. Vị trí token và thông báo lỗi
+## 11. Token Positions and Error Messages
 
-Token span cho phép parser báo lỗi chính xác. Ví dụ, nếu grammar yêu cầu `=` sau tên thuộc tính nhưng gặp số nguyên:
+Token spans enable the parser to report accurate errors. For example, if the grammar requires `=` after a property name yet encounters an integer:
 
 ```text
 replicas 3
 ```
 
-Parser có thể báo:
+The parser can report:
 
 ```text
 config.dsl:2:14: expected '=' after property name
@@ -365,23 +365,23 @@ replicas 3
          ^
 ```
 
-Vị trí cột trong ví dụ là minh họa theo quy ước tab/Unicode đã chọn. Một diagnostic hữu ích thường chứa:
+The column in the example is illustrative for the chosen tab/Unicode convention. A useful diagnostic typically contains:
 
-- Tên tệp hoặc URI nguồn.
-- Vị trí bắt đầu và kết thúc của vùng lỗi.
-- Mã lỗi ổn định để công cụ có thể phân loại.
-- Thông điệp dễ hiểu.
-- Token hoặc cấu trúc được mong đợi.
-- Gợi ý sửa nếu có thể xác định an toàn.
-- Vị trí liên quan khác, chẳng hạn nơi khai báo tên bị trùng.
+- File name or source URI.
+- Start and end positions of the offending region.
+- A stable error code so tools can categorize it.
+- A clear message.
+- Expected token or construct.
+- A suggested fix if it can be determined safely.
+- Related locations, such as where a duplicate name was first declared.
 
-Nên lưu span thay vì chỉ lưu một cặp dòng/cột. Offset giúp editor chọn chính xác vùng văn bản; dòng/cột giúp hiển thị cho con người. Nếu tệp được chỉnh sửa, dòng/cột cũ có thể không còn đúng, trong khi span gắn với revision nguồn cho biết chẩn đoán thuộc phiên bản nào.
+Store spans rather than only a single line/column pair. Offsets help editors select the exact text range; lines/columns help display to humans. If the file is edited, old lines/columns may become stale, whereas a span tied to a source revision identifies which document version the diagnostic belongs to.
 
-## 12. Vị trí trong AST và lỗi ngữ nghĩa
+## 12. Positions in ASTs and Semantic Errors
 
-Vị trí nguồn không chỉ dành cho token. Mỗi nút AST hoặc mô hình trung gian nên giữ span của cấu trúc tương ứng khi có thể.
+Source positions are not only for tokens. Every AST node or intermediate model element should retain the span of its corresponding construct whenever possible.
 
-Ví dụ:
+Example:
 
 ```text
 service "catalog" {
@@ -389,32 +389,32 @@ service "catalog" {
 }
 ```
 
-Parser có thể tạo AST hợp lệ cho thuộc tính `replicas`. Semantic analyzer phát hiện số lượng không hợp lệ và báo lỗi tại span của literal `-2` hoặc toàn bộ thuộc tính. Nếu mô hình miền giữ liên kết về nút AST, thông báo lỗi có thể chỉ đúng vùng nguồn dù kiểm tra diễn ra ở giai đoạn sau.
+The parser can construct a valid AST for the `replicas` property. The semantic analyzer detects an invalid count and reports an error at the span of the `-2` literal or the entire property. If the domain model keeps links back to AST nodes, error messages can pinpoint the exact source region even when checks run much later.
 
-Một nút tổng hợp có thể có span bao trùm các nút con. Ví dụ, span của `ServiceDeclaration` bắt đầu ở từ khóa `service` và kết thúc ngay sau dấu `}` cuối. Span của `replicas` chỉ bao phủ khai báo thuộc tính tương ứng.
+A composite node can have a span encompassing its child nodes. For instance, the span of `ServiceDeclaration` starts at the `service` keyword and ends right after the closing `}`. The span of `replicas` covers only its corresponding property declaration.
 
-Với lỗi liên quan nhiều vị trí, diagnostics có thể chứa một vị trí chính và các vị trí phụ. Ví dụ khai báo tên trùng có thể trỏ đến khai báo thứ hai và kèm vị trí khai báo đầu tiên.
+For errors involving multiple locations, diagnostics can include one primary location and secondary locations. For example, a duplicate declaration can point to the second declaration along with the location of the first declaration.
 
-## 13. EOF và vị trí thiếu token
+## 13. EOF and Missing-Token Positions
 
-Khi parser cần một token nhưng đã đến cuối tài liệu, lỗi thường được đặt tại EOF. EOF không phải một ký tự thực trong nguồn, nhưng vẫn có vị trí hợp lệ: điểm ngay sau ký tự cuối cùng.
+When the parser expects a token yet reaches the end of the document, errors are typically placed at EOF. EOF is not an actual character in the source, yet it still has a valid position: the point immediately after the final character.
 
-Ví dụ:
+Example:
 
 ```text
 service "catalog" {
     replicas = 3
 ```
 
-Parser cần dấu `}` nhưng đã hết đầu vào. Nếu tài liệu có hai dòng và dòng cuối kết thúc sau `3`, vị trí EOF là cột ngay sau ký tự `3` trên dòng 2. Nếu tài liệu kết thúc bằng newline, vị trí EOF nằm ở dòng kế tiếp, cột 1 theo quy ước cursor đã nêu.
+The parser expects `}` yet runs out of input. If the document has two lines and the last line ends after `3`, the EOF position is the column right after `3` on line 2. If the document ends with a newline, the EOF position lies on the next line, column 1 under the cursor convention described above.
 
-Nên thống nhất cách tính EOF để parser, editor và diagnostics không đưa ra vị trí khác nhau. Một token EOF có thể có span rỗng `[n, n)` tại offset cuối.
+Unify how EOF is computed so the parser, editor, and diagnostics do not report differing positions. An EOF token can have an empty span `[n, n)` at the final offset.
 
-## 14. Nguồn nhiều tệp và source map
+## 14. Multi-File Sources and Source Maps
 
-Một dự án DSL có thể nhập nhiều tệp hoặc sinh cấu hình từ template. Khi đó, vị trí nguồn cần xác định cả tệp và đoạn văn bản.
+A DSL project may import multiple files or generate configurations from templates. In such cases, source positions must identify both the file and the text slice.
 
-Một cấu trúc source location có thể gồm:
+A source location structure can include:
 
 ```java
 record SourceId(String uri) {}
@@ -425,106 +425,106 @@ record SourceLocation(
 ) {}
 ```
 
-Nếu một tệp được ghép từ nhiều nguồn, hoặc DSL được sinh từ template, source map ánh xạ vị trí trong văn bản sinh ra về vị trí trong nguồn ban đầu. Điều này giúp lỗi runtime hoặc lỗi parser trong tệp sinh ra vẫn trỏ về template hoặc cấu hình mà người dùng có thể sửa.
+If a file is assembled from multiple sources, or a DSL is generated from a template, a source map maps positions in the generated text back to positions in the original source. This ensures runtime or parser errors in generated files still point back to the template or configuration that users can edit.
 
-Ví dụ, template `service.template` có thể sinh `generated.dsl`. Nếu token ở offset 120 trong `generated.dsl` bắt nguồn từ dòng 8 của template, source map giữ quan hệ đó. Không nên giả định offset của hai tài liệu giống nhau.
+For example, the template `service.template` might generate `generated.dsl`. If a token at offset 120 in `generated.dsl` originated from line 8 of the template, the source map tracks that relationship. Do not assume offsets in the two documents match.
 
-## 15. Đồng bộ vị trí với IDE và LSP
+## 15. Synchronizing Positions with IDEs and LSP
 
-IDE thường cần vị trí để tô màu token, đặt con trỏ, hiển thị hover, điều hướng đến khai báo và gạch chân lỗi. Các giao thức như LSP biểu diễn vị trí theo dòng và ký tự, thường dùng chỉ số bắt đầu từ 0 trong thông điệp giao tiếp. Trong khi đó, tài liệu hướng người dùng thường đánh số từ 1.
+IDEs need positions for token highlighting, cursor placement, hover tooltips, go-to-definition, and error squiggles. Protocols such as LSP represent positions by line and character, normally using 0-based indices in wire messages. Meanwhile, user-facing docs and CLI diagnostics usually use 1-based numbering.
 
-Vì vậy, lớp tích hợp cần chuyển đổi rõ ràng:
+Therefore, the integration layer needs explicit conversions:
 
-- Lexer có thể dùng offset UTF-16 và line/column 1-based.
-- API nội bộ có thể giữ span half-open.
-- LSP adapter chuyển sang line/character 0-based và position encoding đã thương lượng.
-- Giao diện có thể chuyển về cách hiển thị 1-based.
+- The lexer can use UTF-16 offsets and 1-based lines/columns.
+- Internal APIs can retain half-open spans.
+- The LSP adapter converts to 0-based line/character coordinates and the negotiated position encoding.
+- User interfaces can convert back to 1-based display formatting.
 
-Không nên sửa quy ước nội bộ chỉ để khớp một giao thức. Tạo lớp chuyển đổi ở ranh giới giúp lexer không phụ thuộc vào editor cụ thể.
+Do not change internal conventions solely to match one protocol. Adding a conversion layer at the boundary keeps the lexer independent of specific editors.
 
-## 16. Phân tích gia tăng và vị trí sau khi chỉnh sửa
+## 16. Incremental Analysis and Positions After Edits
 
-Trong IDE, người dùng có thể sửa một đoạn nhỏ của tài liệu. Các token và AST phía sau vùng sửa có thể cần được tính lại vị trí vì offset, dòng hoặc cột đã thay đổi.
+In an IDE, users may edit a small snippet of a document. Tokens and AST nodes after the edited region may need updated positions because offsets, lines, or columns shifted.
 
-Một hệ thống incremental lexer có thể:
+An incremental lexer system can:
 
-1. Xác định vùng văn bản bị sửa và revision mới.
-2. Tìm điểm bắt đầu an toàn để quét lại, thường là đầu token hoặc vùng lexical state ổn định trước thay đổi.
-3. Quét lại các token bị ảnh hưởng.
-4. Dịch chuyển hoặc tính lại span của các token sau vùng sửa.
-5. Tiếp tục đến khi trạng thái lexer và chuỗi token khớp với một điểm đồng bộ cũ.
-6. Cập nhật diagnostics gắn với revision mới.
+1. Determine the edited text range and the new revision.
+2. Find a safe starting point to re-scan, usually a token boundary or stable lexical state before the change.
+3. Re-scan affected tokens.
+4. Shift or recompute spans of tokens following the edited region.
+5. Continue until the lexer state and token sequence match a previous synchronization point.
+6. Update diagnostics attached to the new revision.
 
-Nếu chỉnh sửa thêm một newline, vị trí dòng của mọi token phía sau có thể tăng. Nếu chỉnh sửa chỉ thay một ký tự trong cùng dòng, offset và cột phía sau có thể thay đổi nhưng line không đổi. Cần dùng revision để tránh áp dụng kết quả phân tích cũ lên tài liệu mới.
+If an edit inserts a newline, the line numbers of all downstream tokens increase. If an edit replaces a single character on the same line, downstream offsets and columns may shift while line numbers remain unchanged. Use revisions to avoid applying stale analysis results onto a newer document.
 
-Với DSL nhỏ, phân tích lại toàn bộ tệp thường đơn giản và đủ nhanh. Incremental lexing chỉ cần khi tài liệu lớn hoặc công cụ tương tác cần phản hồi nhanh.
+For small DSLs, re-analyzing the entire file is usually simple and fast enough. Incremental lexing is needed only when documents are large or interactive tools require fast responsiveness.
 
-## 17. Các lỗi thường gặp khi theo dõi vị trí
+## 17. Common Mistakes When Tracking Positions
 
-Một số lỗi triển khai phổ biến:
+Some common implementation mistakes:
 
-- Chỉ tăng dòng khi gặp LF nên xử lý sai CR đơn.
-- Tính CRLF thành hai lần xuống dòng.
-- Quên cập nhật vị trí khi bỏ qua whitespace hoặc comment.
-- Tăng cột theo `char` trong Java và làm lệch vị trí sau surrogate pair.
-- Dùng một quy ước cột cho lexer và quy ước khác cho IDE mà không chuyển đổi.
-- Tính tab như một ký tự thông thường trong khi editor mở rộng tab.
-- Lưu offset byte nhưng dùng trực tiếp làm chỉ số `String.substring()`.
-- Reset con trỏ khi backtracking nhưng quên khôi phục line/column.
-- Chỉ lưu dòng/cột mà không lưu offset hoặc source span.
-- Tạo diagnostics từ revision cũ sau khi tài liệu đã thay đổi.
-- Chuẩn hóa Unicode hoặc newline trước khi lưu source map.
+- Incrementing lines only on LF, thus mishandling standalone CR.
+- Counting CRLF as two line breaks.
+- Forgetting to update positions when skipping whitespace or comments.
+- Incrementing columns per `char` in Java, causing drift after surrogate pairs.
+- Using one column convention in the lexer and another in the IDE without conversion.
+- Counting tabs as one regular character while the editor expands tabs.
+- Storing byte offsets yet passing them directly to `String.substring()`.
+- Resetting the cursor on backtracking while forgetting to restore line/column.
+- Storing only line/column without storing offsets or source spans.
+- Generating diagnostics from an old revision after the document has changed.
+- Normalizing Unicode or newlines before recording a source map.
 
-Cách giảm lỗi hiệu quả là tập trung việc di chuyển cursor vào một API duy nhất, định nghĩa rõ đơn vị của từng trường vị trí và kiểm thử với nhiều dạng văn bản thay vì chỉ dùng ví dụ ASCII một dòng.
+An effective way to prevent bugs is centralizing cursor movement in a single API, clearly defining units for every position field, and testing across diverse texts rather than only single-line ASCII examples.
 
-## 18. Kiểm thử line và column tracking
+## 18. Testing Line and Column Tracking
 
-Bộ kiểm thử nên bao gồm các trường hợp có thể làm sai lệch vị trí:
+The test suite should cover cases prone to shifting positions:
 
-| Trường hợp | Đầu vào hoặc tình huống | Điều cần xác nhận |
+| Case | Input or scenario | What to verify |
 |---|---|---|
-| ASCII một dòng | `a = 1` | Offset và cột tăng đúng |
-| LF | Hai dòng phân cách bằng `\n` | Dòng sau bắt đầu ở line kế tiếp, column 1 |
-| CRLF | Hai dòng phân cách bằng `\r\n` | Chỉ tăng line một lần |
-| CR đơn | Hai dòng phân cách bằng `\r` | Newline được nhận diện theo đặc tả |
-| Tab | Dòng có `\t` | Cột theo đúng tab width |
-| Ký tự ngoài BMP | Tên hoặc chuỗi có emoji | Offset UTF-16 và cột code point nhất quán |
-| Dấu kết hợp | Chữ cái cộng combining mark | Quy ước cột được áp dụng đúng |
-| Comment nhiều dòng | Khối comment qua nhiều dòng | Token sau comment có vị trí đúng |
-| Chuỗi nhiều dòng | Literal chứa newline | Span và vị trí cuối token chính xác |
-| EOF | Tệp kết thúc ngay sau token hoặc newline | Vị trí EOF đúng quy ước |
-| Backtracking | Lexer mark rồi restore | Toàn bộ trạng thái cursor được khôi phục |
+| Single-line ASCII | `a = 1` | Offsets and columns advance properly |
+| LF | Two lines separated by `\n` | Second line starts at next line, column 1 |
+| CRLF | Two lines separated by `\r\n` | Line increments only once |
+| Standalone CR | Two lines separated by `\r` | Newline recognized per specification |
+| Tab | Line containing `\t` | Column aligns with tab width |
+| Non-BMP characters | Name or string with emoji | UTF-16 offset and code-point column stay consistent |
+| Combining marks | Letter plus combining mark | Column convention applied properly |
+| Multiline comments | Block comment across lines | Token after comment has accurate position |
+| Multiline strings | Literal containing newlines | Span and end position are accurate |
+| EOF | File ending right after token or newline | EOF position matches convention |
+| Backtracking | Lexer marks then restores | Entire cursor state is restored |
 
-Nên kiểm tra cả span của token và vị trí trong diagnostics. Ví dụ, với token `port`, xác nhận `source.substring(startOffset, endOffset)` trả đúng lexeme và line/column tương ứng với vị trí hiển thị.
+Check both token spans and diagnostic positions. For instance, for the `port` token, verify `source.substring(startOffset, endOffset)` returns the exact lexeme and line/column match the display position.
 
-Một số kiểm thử có thể kiểm tra tính chất tổng quát: offset luôn không giảm; line không giảm; column bắt đầu lại ở 1 sau newline; end offset không nhỏ hơn start offset; span của các token không chồng lấn nếu grammar không cho phép; và offset luôn nằm trong giới hạn nguồn.
+Property tests can verify general invariants: offsets never decrease; line numbers never decrease; columns reset to 1 after a newline; end offset is never less than start offset; token spans do not overlap unless permitted by grammar; and offsets stay within source bounds.
 
-## 19. Quy trình triển khai trong lexer
+## 19. Implementation Process in a Lexer
 
-Có thể triển khai theo trình tự:
+You can implement in this order:
 
-1. **Chọn quy ước vị trí:** xác định offset là byte, UTF-16 hay code point; line/column bắt đầu từ 0 hay 1; span đóng hay nửa mở.
-2. **Xây cursor dùng chung:** cung cấp `peek`, `advance`, `position`, `mark` và `restore` nếu cần.
-3. **Xử lý newline:** nhận diện LF, CRLF, CR và các dấu phân dòng được DSL hỗ trợ.
-4. **Xử lý Unicode:** đọc code point đúng cách và định nghĩa cách tính cột.
-5. **Xử lý tab:** thống nhất tab stop hoặc tách cột logic khỏi cột hiển thị.
-6. **Gắn span vào token:** lưu vị trí bắt đầu và kết thúc ngay trong quá trình quét.
-7. **Giữ vị trí trong AST:** liên kết nút cú pháp và mô hình với nguồn để diagnostics có thể trỏ ngược.
-8. **Tạo adapter cho công cụ:** chuyển đổi sang định dạng vị trí mà IDE hoặc giao thức yêu cầu.
-9. **Kiểm thử trường hợp biên:** dùng nhiều newline, Unicode, comment, chuỗi nhiều dòng, EOF và backtracking.
-10. **Theo dõi revision:** nếu hỗ trợ chỉnh sửa tương tác, bảo đảm kết quả phân tích thuộc đúng phiên bản tài liệu.
+1. **Choose position conventions:** decide whether offsets are bytes, UTF-16, or code points; whether lines/columns are 0- or 1-based; and whether spans are closed or half-open.
+2. **Build a shared cursor:** provide `peek`, `advance`, `position`, `mark`, and `restore` if needed.
+3. **Handle newlines:** recognize LF, CRLF, CR, and any DSL-supported line separators.
+4. **Handle Unicode:** read code points properly and define how columns are counted.
+5. **Handle tabs:** agree on tab stops or separate logical columns from display columns.
+6. **Attach spans to tokens:** capture start and end positions directly during scanning.
+7. **Preserve positions in the AST:** link syntax nodes and domain models back to source so diagnostics point backward accurately.
+8. **Create tool adapters:** convert to position formats required by IDEs or protocols.
+9. **Test edge cases:** cover multiple newline styles, Unicode, comments, multiline strings, EOF, and backtracking.
+10. **Track revisions:** if supporting interactive editing, ensure analysis results match the right document version.
 
-## 20. Nguyên tắc thiết kế
+## 20. Design Principles
 
-- **Một nguồn cập nhật vị trí:** mọi thao tác tiêu thụ ký tự đều đi qua cursor chung.
-- **Đơn vị được ghi rõ:** không dùng chung trường `offset` cho byte, code unit và code point.
-- **Span nửa mở:** dùng `[start, end)` để trích xuất và kết hợp vùng nguồn thuận tiện.
-- **Newline nhất quán:** CRLF được tính là một lần xuống dòng; CR và LF riêng được xử lý theo đặc tả.
-- **Unicode có chủ đích:** phân biệt code unit, code point và grapheme cluster.
-- **Tab phù hợp editor:** xác định tab width hoặc chuyển cột hiển thị ở lớp giao diện.
-- **Giữ nguồn gốc:** token, AST và diagnostics cần biết tệp và revision tương ứng.
-- **Không làm mất vị trí khi backtracking:** snapshot phải lưu đầy đủ trạng thái cursor.
-- **Tách nội bộ khỏi giao thức:** chuyển đổi vị trí ở adapter thay vì để lexer phụ thuộc IDE.
-- **Kiểm thử nhiều loại văn bản:** không chỉ dựa vào chuỗi ASCII một dòng.
+- **Single source of position updates:** every character consumption operation goes through a shared cursor.
+- **Explicit units:** do not share one `offset` field across bytes, code units, and code points.
+- **Half-open spans:** use `[start, end)` for convenient slicing and combining of source ranges.
+- **Consistent newlines:** CRLF counts as one line break; standalone CR and LF are handled per specification.
+- **Intentional Unicode:** distinguish code units, code points, and grapheme clusters.
+- **Editor-aligned tabs:** define tab width or compute display columns in the presentation layer.
+- **Keep provenance:** tokens, ASTs, and diagnostics need to know their corresponding file and revision.
+- **Do not lose position on backtracking:** snapshots must store full cursor state.
+- **Decouple internals from protocols:** convert positions in adapters instead of coupling the lexer to an IDE.
+- **Test varied text inputs:** do not rely solely on single-line ASCII strings.
 
-Theo dõi dòng và cột là một phần cốt lõi của lexer vì nó kết nối cấu trúc chương trình với vị trí mà người viết nhìn thấy. Khi offset, line, column và source span được định nghĩa nhất quán; newline, tab và Unicode được xử lý có chủ đích; và vị trí được giữ qua AST, semantic analysis cùng công cụ IDE, DSL có thể đưa ra chẩn đoán chính xác và hỗ trợ chỉnh sửa đáng tin cậy.
+Line and column tracking is a core part of a lexer because it connects program structure to the locations authors see. When offsets, lines, columns, and source spans are consistently defined; newlines, tabs, and Unicode are intentionally handled; and positions are preserved across the AST, semantic analysis, and IDE tools, a DSL can deliver accurate diagnostics and reliable editing support.

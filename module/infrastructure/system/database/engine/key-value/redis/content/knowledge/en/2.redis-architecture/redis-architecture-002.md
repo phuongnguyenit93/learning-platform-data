@@ -1,74 +1,74 @@
-# Mô hình thực thi lệnh và ý nghĩa của xử lý tuần tự trong Redis
+# Command Execution Model and the Meaning of Sequential Processing in Redis
 
-## 1. Vì sao cần hiểu mô hình thực thi lệnh?
+## 1. Why Understand the Command Execution Model?
 
-Redis là hệ thống dữ liệu khóa–giá trị trong bộ nhớ, hỗ trợ String, Hash, Set, Sorted Set, Streams, TTL và nhiều thao tác dữ liệu khác. Điểm quan trọng khi xây dựng cache, bộ đếm, hàng đợi, rate limiter hay dịch vụ Java sử dụng Redis là **phân biệt việc phục vụ đồng thời nhiều kết nối với việc thực thi đồng thời nhiều lệnh**.
+Redis is an in-memory key-value data system supporting String, Hash, Set, Sorted Set, Streams, TTL, and many other data operations. A critical point when building caches, counters, queues, rate limiters, or Java services backed by Redis is **distinguishing between serving many connections concurrently and executing many commands concurrently**.
 
-Với các lệnh dữ liệu thông thường trên **một Redis server (một tiến trình thực thi lệnh)**, Redis xử lý các lệnh theo một thứ tự tuần tự: một lệnh hoàn tất phần thực thi của nó trước khi lệnh dữ liệu tiếp theo được thực thi. Nhờ đó, nhiều thao tác như `INCR`, `HINCRBY`, `LPUSH` hoặc `SET key value NX EX ...` có tính nguyên tử đối với các lệnh khác trên cùng server. Tuy nhiên, nếu một yêu cầu nghiệp vụ phải gọi **nhiều lệnh riêng lẻ**, những lệnh từ client khác vẫn có thể xen vào giữa chúng.
+For ordinary data commands on **a single Redis server (one command-execution process)**, Redis processes commands in a sequential order: one command finishes its execution before the next data command begins executing. As a result, many operations such as `INCR`, `HINCRBY`, `LPUSH`, or `SET key value NX EX ...` are atomic with respect to other commands on the same server. However, if a business operation requires calling **multiple separate commands**, commands from other clients can still interleave between them.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Mô tả đường đi từ kết nối client qua event loop đến bộ xử lý lệnh Redis.
-- Giải thích vì sao Redis có thể phục vụ nhiều client cùng lúc dù phần lớn lệnh dữ liệu được thực thi tuần tự.
-- Phân biệt tính nguyên tử của **một lệnh**, **pipeline**, **`MULTI/EXEC`** và **Lua script/Redis Function**.
-- Nhận diện race condition giữa nhiều lệnh và ảnh hưởng của lệnh chậm, dữ liệu lớn, TTL, replication, cluster.
-- Chọn thao tác Redis phù hợp cho ứng dụng Java có nhiều luồng hoặc nhiều instance.
+- Describe the path from a client connection through the event loop to the Redis command processor.
+- Explain why Redis can serve many clients simultaneously even though most data commands execute sequentially.
+- Distinguish the atomicity of a **single command**, **pipelining**, **`MULTI/EXEC`**, and **Lua scripts / Redis Functions**.
+- Identify race conditions across multiple commands and the effects of slow commands, large payloads, TTL, replication, and clustering.
+- Choose appropriate Redis operations for multi-threaded or multi-instance Java applications.
 
-## 2. Đường đi của một lệnh Redis
+## 2. The Path of a Redis Command
 
-Redis vận hành theo kiểu **event-driven**. Thay vì tạo một luồng xử lý lệnh riêng cho từng kết nối, một vòng lặp sự kiện (event loop) theo dõi nhiều socket, nhận dữ liệu đã sẵn sàng, giải mã yêu cầu, thực thi lệnh và chuẩn bị phản hồi.
+Redis operates in an **event-driven** manner. Rather than spawning a dedicated command-processing thread per connection, an event loop monitors many sockets, reads ready data, decodes requests, executes commands, and prepares replies.
 
 ```mermaid
 flowchart TD
-    A["Client A (Java)"] --> N["Các kết nối TCP / giao thức RESP"]
+    A["Client A (Java)"] --> N["TCP connections / RESP protocol"]
     B["Client B (CLI)"] --> N
-    C["Client C (service khác)"] --> N
-    N --> E["Event loop: phát hiện socket sẵn sàng"]
-    E --> P["Đọc và phân tích cú pháp lệnh"]
-    P --> X["Bộ thực thi lệnh dữ liệu: xử lý lần lượt"]
-    X --> M[("Keyspace trong bộ nhớ")]
-    X --> R["Chuẩn bị phản hồi cho client"]
+    C["Client C (other service)"] --> N
+    N --> E["Event loop: detect ready sockets"]
+    E --> P["Read and parse commands"]
+    P --> X["Data command executor: process one at a time"]
+    X --> M[("In-memory keyspace")]
+    X --> R["Prepare reply for client"]
     R --> N
-    X -. "Phát sinh hoạt động liên quan" .-> BG["Persistence / replication / tác vụ nền"]
+    X -. "Triggers related work" .-> BG["Persistence / replication / background tasks"]
 ```
 
-Một vòng xử lý có thể khái quát như sau:
+A processing cycle can be summarized as follows:
 
-1. Nhiều client gửi yêu cầu qua các kết nối TCP. Redis có thể nhận và giữ hàng nghìn kết nối tùy cấu hình, tài nguyên và tải thực tế.
-2. Cơ chế I/O multiplexing (ví dụ `epoll` trên Linux, `kqueue` trên một số hệ điều hành khác) thông báo socket nào sẵn sàng, giảm nhu cầu tạo một thread cho mỗi kết nối.
-3. Redis đọc và phân tích lệnh; khi đến lượt, lệnh dữ liệu được thực thi trên trạng thái hiện tại.
-4. Redis tạo kết quả, đưa dữ liệu phản hồi vào bộ đệm và gửi lại qua mạng.
-5. Những hoạt động liên quan như ghi AOF, tạo snapshot RDB hoặc truyền dữ liệu tới replica có thể có cơ chế bất đồng bộ, tiến trình hay thread riêng theo cấu hình.
+1. Many clients send requests over TCP connections. Redis can accept and maintain thousands of connections depending on configuration, resources, and actual load.
+2. An I/O multiplexing mechanism (such as `epoll` on Linux or `kqueue` on some other operating systems) notifies Redis which sockets are ready, avoiding the need to create a thread per connection.
+3. Redis reads and parses the command; when its turn arrives, the data command executes against the current state.
+4. Redis produces the result, places the reply data into a buffer, and sends it back over the network.
+5. Related activities such as writing AOF, creating an RDB snapshot, or propagating data to replicas may use asynchronous mechanisms, separate processes, or separate threads depending on configuration.
 
-**Phạm vi của chữ “đơn luồng”:** trong kiến trúc Redis phổ biến, **đường thực thi các lệnh trên keyspace chủ yếu tuần tự trên main thread**, còn hệ thống nói chung không chỉ có một thread. Redis có các tác vụ nền và các phiên bản hiện đại có thể dùng I/O threads để hỗ trợ đọc/ghi socket. I/O threads **không có nghĩa** các lệnh thông thường như `INCR` trên cùng một instance được thực thi song song trên nhiều lõi CPU. Một số module/tính năng chuyên biệt có thể dùng cơ chế thực thi riêng; khi dùng chúng cần xem hợp đồng nhất quán và concurrency của chính tính năng đó.
+**Scope of the term "single-threaded":** In common Redis architecture, **the execution path for commands against the keyspace is primarily sequential on the main thread**, while the system as a whole does not consist of only one thread. Redis runs background tasks, and modern versions can use I/O threads to assist with socket reads and writes. I/O threads **do not mean** that ordinary commands like `INCR` on the same instance are executed in parallel across multiple CPU cores. Some specialized modules or features may use their own execution mechanisms; when using them, check the concurrency and consistency contract of that specific feature.
 
-## 3. Tuần tự hóa lệnh đem lại điều gì?
+## 3. What Does Command Serialization Provide?
 
-Giả sử giá trị `visits` đang là `10` và hai client cùng yêu cầu `INCR visits`:
+Suppose the value of `visits` is currently `10` and two clients simultaneously request `INCR visits`:
 
 ```text
-Trạng thái ban đầu: visits = 10
+Initial state: visits = 10
 
 Client A: INCR visits  ──┐
-                         ├─> Redis chọn một thứ tự thực thi
+                         ├─> Redis chooses an execution order
 Client B: INCR visits  ──┘
 
-Trường hợp A trước: A nhận 11, B nhận 12
-Trường hợp B trước: B nhận 11, A nhận 12
+If A runs first: A receives 11, B receives 12
+If B runs first: B receives 11, A receives 12
 
-Trạng thái sau cùng: visits = 12
+Final state: visits = 12
 ```
 
-Điểm cốt lõi:
+Key points:
 
-- **Không có hai lệnh `INCR` cùng sửa giá trị ở đúng một thời điểm** trên đường thực thi dữ liệu thông thường của server đó. Redis tự đọc, tăng và ghi giá trị trong một lệnh; không cần client tự khóa cho phép cộng này.
-- **Thứ tự giữa các client không được định trước.** Nó phụ thuộc thời điểm dữ liệu đến và cách event loop phục vụ các kết nối. Client A gửi “gần như cùng lúc” không có nghĩa A luôn chạy trước B.
-- **Thứ tự trên cùng một kết nối được giữ theo thứ tự lệnh gửi đi.** Điều này không tạo thứ tự toàn cục cho nhiều kết nối.
-- **Một lệnh nguyên tử không đồng nghĩa một quy trình nghiệp vụ nguyên tử.** Trạng thái có thể thay đổi ở khoảng giữa hai lệnh riêng biệt.
+- **No two `INCR` commands modify the value at the exact same instant** on that server's normal data execution path. Redis reads, increments, and writes the value within one command; clients do not need to lock around this addition themselves.
+- **Order across clients is not predetermined.** It depends on packet arrival timing and how the event loop services connections. Client A sending "almost at the same time" does not mean A always runs before B.
+- **Order on the same connection is preserved in the order commands were sent.** This does not establish a global ordering across multiple connections.
+- **An atomic command does not mean an atomic business workflow.** State can change in the gap between two separate commands.
 
-### 3.1. Ví dụ race condition: `GET` rồi `SET`
+### 3.1. Race Condition Example: `GET` Followed by `SET`
 
-Hai tiến trình Java dùng cách tăng bộ đếm sau:
+Two Java processes increment a counter using the following approach:
 
 ```java
 String oldValue = commands.get("visits");
@@ -76,18 +76,18 @@ long nextValue = Long.parseLong(oldValue) + 1;
 commands.set("visits", Long.toString(nextValue));
 ```
 
-Giả sử ban đầu `visits = 10`. Một lịch thực thi hợp lệ là:
+Assume `visits = 10` initially. One valid execution schedule is:
 
-| Lượt xử lý | Client | Lệnh | Kết quả |
+| Step | Client | Command | Result |
 |---|---|---|---|
-| 1 | A | `GET visits` | Trả `10` |
-| 2 | B | `GET visits` | Trả `10` |
-| 3 | A | `SET visits 11` | Giá trị thành `11` |
-| 4 | B | `SET visits 11` | Giá trị vẫn là `11` |
+| 1 | A | `GET visits` | Returns `10` |
+| 2 | B | `GET visits` | Returns `10` |
+| 3 | A | `SET visits 11` | Value becomes `11` |
+| 4 | B | `SET visits 11` | Value remains `11` |
 
-Hai lượt tăng nhưng kết quả chỉ tăng một đơn vị: đây là **lost update**. Không có lệnh riêng lẻ nào thực thi sai; sai ở giả định rằng ba bước “đọc → tính → ghi” là một thao tác không thể bị chen ngang.
+Two increments happened, yet the result only increased by one: this is a **lost update**. Neither individual command executed incorrectly; the mistake is assuming the three-step "read → compute → write" sequence is an uninterruptible operation.
 
-Với bộ đếm số nguyên, giải pháp trực tiếp là dùng **một lệnh nguyên tử**:
+For integer counters, the direct solution is to use **a single atomic command**:
 
 ```redis
 SET visits 10
@@ -96,70 +96,70 @@ INCR visits
 GET visits
 ```
 
-Các câu lệnh trên lần lượt trả về `OK`, `11`, `12` và `"12"`. Trong Java, với Lettuce `RedisCommands<String, String> commands` đã kết nối:
+These commands return `OK`, `11`, `12`, and `"12"` respectively. In Java, with a connected Lettuce `RedisCommands<String, String> commands`:
 
 ```java
 Long newValue = commands.incr("visits");
 ```
 
-Một lệnh `INCR` vừa giảm số lần đi lại qua mạng vừa tránh race condition của `GET + SET`.
+A single `INCR` command both reduces network round trips and eliminates the `GET + SET` race condition.
 
-### 3.2. “Atomic” có giới hạn cụ thể
+### 3.2. "Atomic" Has Specific Boundaries
 
-Trong phạm vi các lệnh bình thường trên cùng instance, một lệnh quan sát và thay đổi dữ liệu như một thao tác không bị lệnh khác chen vào giữa. Tuy nhiên:
+Within the scope of normal commands on the same instance, a single command observes and mutates data as one uninterrupted unit. However:
 
-- Tính nguyên tử **không tự bảo đảm độ bền** sau mất điện. Redis có chính sách AOF/RDB riêng; một lệnh đã trả về thành công chưa chắc đã được đồng bộ xuống đĩa.
-- Tính nguyên tử **không bảo đảm replica thấy ngay dữ liệu mới**. Replication Redis thông thường là bất đồng bộ, nên đọc từ replica có thể thấy dữ liệu cũ.
-- Tính nguyên tử **không mở rộng qua nhiều Redis primary** trong Redis Cluster. Mỗi primary có thứ tự xử lý riêng, và các thao tác nhiều khóa trong Cluster còn chịu ràng buộc hash slot.
-- TTL, eviction hoặc client khác có thể làm một khóa thay đổi hoặc biến mất **giữa** hai lệnh của ứng dụng.
+- Atomicity **does not automatically guarantee durability** after a power failure. Redis has separate AOF/RDB policies; a command that already returned success may not yet be synced to disk.
+- Atomicity **does not guarantee replicas immediately see the new data**. Standard Redis replication is asynchronous, so reading from a replica may return stale data.
+- Atomicity **does not span across multiple Redis primaries** in Redis Cluster. Each primary has its own execution order, and multi-key operations in Cluster are also subject to hash slot constraints.
+- TTL, eviction, or another client can modify or remove a key **between** two commands sent by the application.
 
-## 4. Đồng thời ở phía client và thực thi tuần tự ở Redis
+## 4. Client-Side Concurrency and Server-Side Sequential Execution
 
-Một ứng dụng Java có thể có hàng trăm request HTTP, thread hay coroutine cùng dùng Redis. Những request ấy **concurrent ở phía ứng dụng**, nhưng các lệnh tới một Redis primary phải đi qua đường xử lý lệnh của primary đó. Điều này đem lại cách lập trình đơn giản với các primitive nguyên tử, đồng thời tạo điểm nghẽn chung nếu một lệnh tốn quá nhiều thời gian.
+A Java application may have hundreds of HTTP requests, threads, or coroutines using Redis concurrently. Those requests are **concurrent on the application side**, but commands sent to a single Redis primary must pass through that primary's command-processing path. This provides a simple programming model with atomic primitives, while also creating a shared bottleneck if any single command takes too long.
 
-Ví dụ thứ tự được Redis thực sự xử lý có thể là:
+An example of the order Redis actually processes commands might look like:
 
 ```text
-Connection A          Redis (một luồng lệnh)          Connection B
+Connection A        Redis (single command thread)       Connection B
     |                        |                            |
     | --- SET user:1 ... --> |                            |
     |                        | <-- HGETALL profile:2 -----|
     | <-------- OK --------- |                            |
-    |                        | ---- dữ liệu profile ----->|
+    |                        | ---- profile data -------->|
     | --- INCR views ------> |                            |
     | <-------- 1 ---------- |                            |
 ```
 
-Các đường mạng có thể hoạt động đồng thời; hình chỉ minh họa **một thứ tự hợp lệ**, không quy định tất cả lịch xử lý.
+Network connections operate concurrently; the diagram illustrates **one valid interleaving**, not a fixed schedule for all runs.
 
-**Một điểm khác biệt:** các lệnh *blocking* được thiết kế để **chờ dữ liệu**, chẳng hạn `BLPOP` hoặc `XREAD BLOCK`, có thể treo **client đang đợi** mà vẫn để Redis tiếp tục xử lý lệnh của các client khác. Ngược lại, một lệnh tính toán nặng hoặc script chạy lâu trong main thread sẽ kéo dài thời gian các lệnh phía sau phải chờ. “Client bị chặn” và “event loop bị chiếm” là hai tình huống khác nhau.
+**An important distinction:** *blocking* commands designed to **wait for data**, such as `BLPOP` or `XREAD BLOCK`, can suspend the **waiting client** while allowing Redis to continue processing commands from other clients. Conversely, a compute-heavy command or long-running script on the main thread increases wait times for all subsequent commands. "Client blocked" and "event loop occupied" are two different situations.
 
-## 5. Hệ quả về độ trễ và hiệu năng
+## 5. Implications for Latency and Performance
 
-Xử lý tuần tự tránh nhiều chi phí đồng bộ khi sửa keyspace, nhưng tạo **head-of-line blocking**: một thao tác chậm làm các thao tác đằng sau trong hàng đợi trễ theo.
+Sequential processing avoids extensive synchronization overhead when modifying the keyspace, but introduces **head-of-line blocking**: one slow operation delays the operations behind it in the queue.
 
 ```text
-Lệnh A: 0,1 ms  | Lệnh B: 35 ms (quét dữ liệu lớn) | Lệnh C: 0,1 ms
-                ^                                 ^
-                C phải chờ B xong mới được thực thi
+Command A: 0.1 ms | Command B: 35 ms (large data scan) | Command C: 0.1 ms
+                  ^                                    ^
+                  C must wait for B to finish before executing
 ```
 
-Độ trễ mà client nhìn thấy còn gồm thời gian chờ hàng đợi, mạng, tuần tự hóa/giải mã phản hồi và tải của hệ thống. Vì vậy “mỗi lệnh nhỏ chạy rất nhanh” **không đủ** để kết luận hệ thống có độ trễ tốt khi đang có các lệnh nặng.
+The latency observed by a client also includes queue wait time, network transit, reply serialization/decoding, and overall system load. Therefore, "every small command is very fast" is **not enough** to conclude the system has good latency when heavy commands are present.
 
-### 5.1. Những thao tác cần xem xét kỹ
+### 5.1. Operations Requiring Careful Review
 
-| Thao tác | Điều có thể làm chậm server | Cách thiết kế phù hợp |
+| Operation | What Can Slow Down the Server | Appropriate Design |
 |---|---|---|
-| `KEYS *` | Quét toàn bộ keyspace, độ phức tạp tăng theo số khóa | Dùng `SCAN` theo từng đợt cho tác vụ khám phá/duy trì; không chạy `KEYS *` trong đường request lớn |
-| `HGETALL`, `SMEMBERS`, `LRANGE 0 -1` | Trả về toàn bộ cấu trúc rất lớn; chi phí xử lý và truyền dữ liệu | Hạn chế kích thước cấu trúc; phân trang/quét theo nhu cầu bằng `HSCAN`, `SSCAN`, `LRANGE` giới hạn |
-| `SUNION`, `SORT`, thao tác tập hợp lớn | Chi phí CPU và tạo kết quả tỷ lệ với lượng dữ liệu | Xem độ phức tạp từng lệnh; cân nhắc tiền tính toán hoặc giới hạn phạm vi |
-| Lua script / Redis Function chạy lâu | Chiếm đường thực thi lệnh, các client khác phải đợi | Giữ script ngắn, tránh vòng lặp không giới hạn theo dữ liệu |
-| Xóa một key chứa rất nhiều phần tử | Giải phóng bộ nhớ có thể tốn thời gian | Cân nhắc `UNLINK` để giải phóng bộ nhớ theo cơ chế bất đồng bộ |
-| Pipeline hàng chục nghìn lệnh không giới hạn | Tăng bộ đệm, thời gian hàng đợi và rủi ro gây chậm client khác | Chia thành các batch vừa phải, theo dõi độ trễ và memory |
+| `KEYS *` | Scans the entire keyspace; complexity grows with key count | Use `SCAN` in batches for discovery/maintenance; do not run `KEYS *` on busy request paths |
+| `HGETALL`, `SMEMBERS`, `LRANGE 0 -1` | Returns an entire very large structure; processing and network transfer cost | Bound structure size; paginate or scan incrementally with `HSCAN`, `SSCAN`, or bounded `LRANGE` |
+| `SUNION`, `SORT`, large set operations | CPU cost and result construction scale with data volume | Check per-command complexity; consider precomputation or bounding scope |
+| Long-running Lua script / Redis Function | Occupies the command execution path, forcing other clients to wait | Keep scripts short, avoid unbounded loops over data |
+| Deleting a key with very many elements | Freeing memory can take significant time | Consider `UNLINK` to reclaim memory asynchronously |
+| Unbounded pipelining of tens of thousands of commands | Increases buffer usage, queue wait time, and risk of stalling other clients | Split into moderate batches; monitor latency and memory |
 
-**Lưu ý về `SCAN`:** mỗi lần gọi thường thực hiện ít công việc hơn so với `KEYS *`, nhưng `SCAN` vẫn cần được giới hạn và quản lý khối lượng. `COUNT` là gợi ý cho server, không bảo đảm chính xác số phần tử trả về. Việc duyệt toàn bộ có thể trả phần tử trùng lặp và thay đổi trong lúc quét, nên ứng dụng phải xử lý phù hợp.
+**Note on `SCAN`:** Each call typically performs less work than `KEYS *`, but `SCAN` still needs to be bounded and rate-controlled. `COUNT` is a hint to the server, not a guarantee of the exact number of elements returned. A full traversal may return duplicate elements and reflect concurrent changes during scanning, so the application must handle this appropriately.
 
-### 5.2. Các công cụ quan sát
+### 5.2. Observability Tools
 
 ```bash
 redis-cli SLOWLOG GET 10
@@ -169,29 +169,29 @@ redis-cli INFO stats
 redis-cli --latency
 ```
 
-- `SLOWLOG` ghi nhận các lệnh vượt ngưỡng thời gian thực thi được cấu hình; thời gian này chủ yếu phản ánh thực thi lệnh và **không bao gồm thời gian đi qua mạng**. Nó hữu ích để tìm lệnh đắt.
-- `LATENCY DOCTOR` giúp phân tích các spike mà hệ thống theo dõi latency ghi nhận (cần cấu hình theo dõi tương ứng).
-- `INFO commandstats` cho biết thống kê thực thi theo loại lệnh; `INFO stats` cung cấp các chỉ số tổng quan như số lệnh xử lý.
-- `redis-cli --latency` đo trải nghiệm round-trip của client tại vị trí chạy lệnh, chịu tác động cả của mạng lẫn tải server.
+- `SLOWLOG` records commands exceeding the configured execution time threshold; this time primarily reflects command execution and **excludes network transit time**. It is useful for spotting expensive commands.
+- `LATENCY DOCTOR` helps analyze latency spikes captured by the latency monitoring system (requires appropriate monitoring configuration).
+- `INFO commandstats` reports execution statistics per command type; `INFO stats` provides general metrics such as total commands processed.
+- `redis-cli --latency` measures client round-trip latency from where the command is run, reflecting both network conditions and server load.
 
-Khi điều tra độ trễ, hãy kết hợp số liệu Redis, độ trễ ở ứng dụng và đặc điểm kích thước dữ liệu; tránh kết luận chỉ từ một chỉ số.
+When investigating latency, combine Redis metrics, application-side latency, and payload/data-size characteristics; avoid drawing conclusions from a single metric alone.
 
-## 6. Nhiều lệnh: pipeline, transaction và script khác nhau thế nào?
+## 6. Multiple Commands: How Do Pipelining, Transactions, and Scripts Differ?
 
-| Cơ chế | Công dụng chính | Client khác có thể chen giữa các lệnh trong nhóm? | Có rollback tự động khi một lệnh lỗi? |
+| Mechanism | Primary Purpose | Can Other Clients Interleave Between Commands in the Group? | Automatic Rollback on Command Error? |
 |---|---|---|---|
-| Gửi nhiều lệnh riêng | Đơn giản, xử lý từng request | Có | Không |
-| **Pipeline** | Giảm số lượt đi–về mạng bằng cách gửi nhiều lệnh trước khi đợi kết quả | Không có cam kết nguyên tử cho cả nhóm | Không |
-| **`MULTI/EXEC`** | Xếp hàng rồi thực thi các lệnh của transaction liền nhau khi `EXEC` | Không, trong pha thực thi `EXEC` trên cùng instance | Không |
-| **Lua script / Redis Function** | Gom kiểm tra và cập nhật thành logic thực thi nguyên tử | Không với đoạn script/function đồng bộ thông thường | Không |
+| Sending separate commands | Simple, per-request processing | Yes | No |
+| **Pipelining** | Reduces network round trips by sending multiple commands before waiting for replies | No atomicity guarantee for the group as a whole | No |
+| **`MULTI/EXEC`** | Queues commands and executes the transaction back-to-back during `EXEC` | No, during the `EXEC` execution phase on the same instance | No |
+| **Lua script / Redis Function** | Combines checks and updates into atomic execution logic | No, for ordinary synchronous scripts/functions | No |
 
-### 6.1. Pipeline tối ưu mạng, không tạo transaction
+### 6.1. Pipelining Optimizes Networking, Not Transactions
 
-Nếu Java gửi `SET a 1` rồi đợi phản hồi, sau đó mới gửi `SET b 2`, client tốn hai lượt chờ round-trip. Pipeline gửi nhiều lệnh liên tiếp mà chưa cần đợi mỗi phản hồi, giúp cải thiện throughput khi độ trễ mạng đáng kể.
+If Java sends `SET a 1`, waits for the reply, and then sends `SET b 2`, the client pays two network round-trip waits. Pipelining sends multiple commands consecutively without waiting for each reply individually, improving throughput when network latency is non-trivial.
 
-Tuy nhiên, pipeline **không định nghĩa** một giao dịch nguyên tử. Hệ thống không được dựa vào giả định các lệnh trong pipeline luôn là một khối không thể xen ngang. Nếu nghiệp vụ đòi hỏi bất biến trên nhiều bước, hãy chọn primitive nguyên tử, transaction hoặc script.
+However, pipelining **does not define** an atomic transaction. A system must not rely on the assumption that commands in a pipeline always form an uninterruptible block. If business logic requires multi-step invariants, choose an atomic primitive, a transaction, or a script.
 
-### 6.2. `MULTI/EXEC`: thực thi tuần tự như một nhóm
+### 6.2. `MULTI/EXEC`: Executing Sequentially as a Group
 
 ```redis
 MULTI
@@ -200,29 +200,29 @@ LPUSH audit:events "order-created"
 EXEC
 ```
 
-Redis phản hồi `QUEUED` cho các lệnh đã xếp hàng; tới `EXEC`, Redis thực thi chúng liên tiếp mà không chèn lệnh của client khác vào giữa nhóm. Mục đích là giữ một chuỗi thay đổi như một khối trong lịch thực thi của Redis.
+Redis replies `QUEUED` for queued commands; upon `EXEC`, Redis executes them back-to-back without interleaving commands from other clients in between. The goal is to keep a sequence of mutations together as a unit in Redis's execution schedule.
 
-Hai giới hạn thiết kế cần nhớ:
+Two design limitations to remember:
 
-1. **Không có rollback kiểu cơ sở dữ liệu quan hệ.** Một lệnh lỗi tại thời điểm `EXEC` (ví dụ `WRONGTYPE`) không đồng nghĩa các thay đổi thành công khác trong transaction bị hoàn tác.
-2. `MULTI/EXEC` đơn thuần không giúp một client đọc dữ liệu, tính toán trong Java rồi sửa dữ liệu mà không gặp race condition. Logic đọc bên ngoài transaction vẫn có thể cũ.
+1. **No relational-database-style rollback.** A command failing at `EXEC` time (for example, `WRONGTYPE`) does not roll back other successful mutations within the transaction.
+2. Plain `MULTI/EXEC` does not let a client read data, compute in Java, and update data without race conditions. Read logic outside the transaction can still become stale.
 
-Khi cần cập nhật có điều kiện dựa trên dữ liệu đã đọc ở client, có thể dùng **`WATCH` + `MULTI/EXEC`** theo mô hình optimistic concurrency:
+When conditional updates based on client-read data are required, you can use **`WATCH` + `MULTI/EXEC`** in an optimistic concurrency pattern:
 
 ```text
 WATCH stock:sku-1
 GET stock:sku-1
-... ứng dụng kiểm tra còn hàng ...
+... application checks if stock is available ...
 MULTI
 DECR stock:sku-1
 EXEC
 ```
 
-Nếu khóa được `WATCH` thay đổi trong khoảng theo dõi (kể cả các trường hợp hết hạn/loại bỏ khóa được Redis xem là thay đổi), `EXEC` sẽ bị hủy; ứng dụng phải kiểm tra kết quả và có thể đọc rồi thử lại với giới hạn phù hợp. Ví dụ chỉ mô tả luồng xử lý, không thay thế việc kiểm tra kết quả và chính sách retry trong mã thực tế.
+If a `WATCH`ed key changes during the watch window (including expiration or eviction cases treated as changes by Redis), `EXEC` is aborted; the application must check the result and can re-read and retry with appropriate limits. This example only illustrates the flow and does not replace result checking and retry policies in production code.
 
-### 6.3. Lua script: kiểm tra và cập nhật trong một lượt
+### 6.3. Lua Scripts: Check and Update in One Round Trip
 
-Với tình huống “chỉ trừ tồn kho nếu còn hàng”, tách `GET` và `DECR` thành hai lệnh có race condition. Một đoạn Lua nhỏ có thể giải quyết:
+For the "decrement inventory only if in stock" scenario, splitting `GET` and `DECR` into two commands introduces a race condition. A small Lua script solves this:
 
 ```lua
 local stock = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -232,63 +232,63 @@ end
 return redis.call('DECR', KEYS[1])
 ```
 
-Ví dụ gọi với một key `stock:sku-1`:
+Example invocation with one key `stock:sku-1`:
 
 ```bash
 redis-cli SET stock:sku-1 2
 redis-cli EVAL "local n=tonumber(redis.call('GET',KEYS[1]) or '0'); if n<=0 then return 0 end; return redis.call('DECR',KEYS[1])" 1 stock:sku-1
 ```
 
-Lần chạy đầu trả `1`; các lần tiếp theo trả `0` rồi `0`, không trừ xuống số âm nếu mọi thao tác trừ tồn kho cùng tuân thủ quy tắc đó. Redis thực thi script đồng bộ như một đơn vị, nên client khác không chen vào giữa phần kiểm tra và phần `DECR`.
+The first run returns `1`; subsequent runs return `0` and then `0`, never decrementing below zero provided all stock-decrement operations follow the same rule. Redis executes the script synchronously as a single unit, so no other client can interleave between the check and the `DECR`.
 
-Giữ script **ngắn, xác định được chi phí**, chỉ truy cập các key đã khai báo đúng cách (đặc biệt ở Cluster) và xử lý cả trường hợp input không hợp lệ. Script lỗi cũng không tự động rollback các thay đổi đã thực hiện trước lỗi. Với các nghiệp vụ cần độ bền, kiểm toán, đặt hàng đa dịch vụ hoặc cập nhật nhiều hệ thống, vẫn phải thiết kế thêm tầng giao dịch/phối hợp ở ứng dụng.
+Keep scripts **short, with predictable cost**, accessing only properly declared keys (especially in Cluster) and handling invalid inputs. A failing script also does not automatically roll back changes made before the error. For workflows requiring durability, auditing, multi-service ordering, or multi-system updates, an application-level transaction or coordination layer is still required.
 
-## 7. Những trường hợp “đơn luồng” dễ bị diễn giải sai
+## 7. Cases Where "Single-Threaded" Is Easily Misinterpreted
 
-### 7.1. I/O threads và tác vụ nền
+### 7.1. I/O Threads and Background Tasks
 
-Từ Redis 6, có thể cấu hình I/O threading cho một số công việc I/O. Redis còn dùng hoạt động nền cho các tác vụ như ghi tệp, giải phóng bộ nhớ hay fork tiến trình tạo RDB/AOF rewrite tùy phiên bản và cấu hình. Vì vậy câu “Redis chỉ dùng duy nhất một CPU core cho mọi việc” là không chính xác.
+Since Redis 6, I/O threading can be configured for certain I/O tasks. Redis also uses background activities for tasks such as file writes, memory reclamation, or forking processes for RDB creation / AOF rewrites depending on version and configuration. Therefore, the claim "Redis only ever uses a single CPU core for everything" is inaccurate.
 
-Điều cần giữ trong đầu là: **đối với đường thực thi lệnh key-value thông thường của một primary, Redis vẫn phải tuần tự hóa các thao tác trên keyspace**. Tăng số thread trong ứng dụng Java hoặc tăng I/O threads không tự biến một lệnh dữ liệu phức tạp thành tác vụ chạy song song trên nhiều CPU cores.
+What to keep in mind is: **for the ordinary key-value command execution path of a single primary, Redis still serializes operations on the keyspace**. Adding more threads in a Java application or increasing I/O threads does not automatically turn a complex data command into a parallel task across multiple CPU cores.
 
-### 7.2. Blocking client không nhất thiết là blocking server
+### 7.2. Blocking Clients Do Not Necessarily Block the Server
 
-Khi client gọi `BLPOP jobs 0` mà danh sách `jobs` đang rỗng, Redis ghi nhận client đang chờ. Client khác vẫn có thể gọi `LPUSH jobs task-1`, từ đó kích hoạt việc trả phần tử cho client bị chờ. Một script chạy vòng lặp lớn trong đường xử lý lệnh lại có thể trì hoãn các yêu cầu khác.
+When a client calls `BLPOP jobs 0` while the `jobs` list is empty, Redis records the client as waiting. Another client can still call `LPUSH jobs task-1`, which triggers delivering the element to the waiting client. By contrast, a script running a large loop in the command-processing path can delay other requests.
 
-### 7.3. Redis Cluster có nhiều hàng đợi thực thi độc lập
+### 7.3. Redis Cluster Has Multiple Independent Execution Queues
 
-Trong Redis Cluster, mỗi primary xử lý phần keyspace của mình. Hai lệnh trên các key thuộc hai primary có thể thực thi song song vì chúng ở **hai server khác nhau**; không có thứ tự lệnh toàn cục cho toàn cluster.
+In Redis Cluster, each primary manages its own portion of the keyspace. Two commands on keys belonging to two different primaries can execute in parallel because they run on **two different servers**; there is no global command order across the entire cluster.
 
-Các thao tác nhiều key cần phù hợp quy tắc hash slot của Redis Cluster. Ví dụ cách đặt tên `{user:42}:profile` và `{user:42}:cart` giúp hai key chia sẻ hash tag `user:42` và nằm trong cùng slot, khi nghiệp vụ cần thao tác kết hợp hợp lệ trên một shard. Dù cùng slot, tính nguyên tử vẫn phụ thuộc cơ chế lệnh, transaction hoặc script được chọn.
+Multi-key operations must obey Redis Cluster hash slot rules. For example, naming keys `{user:42}:profile` and `{user:42}:cart` lets both keys share the hash tag `user:42` and reside in the same slot when business logic requires valid combined operations on a single shard. Even in the same slot, atomicity still depends on the chosen command, transaction, or script mechanism.
 
-### 7.4. Replication, persistence và TTL không được quyết định chỉ bằng thứ tự thực thi lệnh
+### 7.4. Replication, Persistence, and TTL Are Not Governed Solely by Command Execution Order
 
-Một primary đã chạy xong `SET key value` và trả phản hồi vẫn có thể chưa fsync thay đổi xuống đĩa, hoặc replica chưa xử lý đến thay đổi đó. `WAIT` có thể giúp chờ xác nhận từ số replica mong muốn trong giới hạn thời gian, nhưng không biến replication bất đồng bộ thành cam kết dữ liệu tuyệt đối bền vững qua mọi sự cố.
+A primary that has finished running `SET key value` and returned a reply may not yet have fsynced the change to disk, nor may replicas have processed that change yet. `WAIT` can wait for acknowledgments from a desired number of replicas within a timeout, but it does not turn asynchronous replication into an absolute durability guarantee across every failure scenario.
 
-Khóa có TTL có thể hết hạn giữa hai request. Vì thế các thao tác “đọc → kiểm tra → ghi” phải tính đến việc key biến mất, hết hạn, bị eviction hay được client khác sửa. Việc chạy tuần tự không làm biến mất các thay đổi hợp lệ giữa **hai** lệnh.
+A key with a TTL can expire between two requests. Therefore, "read → check → write" sequences must account for keys disappearing, expiring, being evicted, or being modified by another client. Sequential execution does not prevent valid mutations from occurring between **two** separate commands.
 
-## 8. Quy tắc thiết kế cho ứng dụng Redis
+## 8. Design Guidelines for Redis Applications
 
-Khi code với Lettuce, Jedis hoặc một client Java khác, hãy đặt câu hỏi: **bất biến nghiệp vụ nằm trong một lệnh hay trải trên nhiều lệnh?**
+When writing code with Lettuce, Jedis, or another Java client, ask: **does the business invariant lie within a single command or span multiple commands?**
 
-| Yêu cầu | Cách tiếp cận |
+| Requirement | Recommended Approach |
 |---|---|
-| Tăng lượt xem, tổng số lần thử, số lượng trong Hash | `INCR`, `INCRBY`, `HINCRBY` thay cho đọc–sửa–ghi |
-| Tạo key chỉ khi chưa có, đồng thời đặt TTL | Một lệnh `SET key value NX EX seconds` |
-| Lấy phần tử từ hàng đợi theo cách nhiều consumer không lấy trùng cùng một phần tử | Dùng primitive nguyên tử như `LPOP` / `BLPOP`; nếu cần cơ chế xác nhận và xử lý lại, cân nhắc Streams/consumer group |
-| Cập nhật có điều kiện dựa trên nhiều bước kiểm tra dữ liệu | Lua script/Redis Function ngắn hoặc `WATCH` + `MULTI/EXEC` có retry |
-| Giảm round-trip khi gửi hàng loạt thao tác độc lập | Pipeline có giới hạn kích thước |
-| Dữ liệu phân tán trên nhiều primary hoặc nhiều hệ thống | Thiết kế phối hợp, idempotency, xử lý lỗi và nhất quán ở tầng ứng dụng |
+| Incrementing views, attempt counts, or Hash counters | `INCR`, `INCRBY`, `HINCRBY` instead of read-modify-write |
+| Creating a key only if absent while setting a TTL | Single command `SET key value NX EX seconds` |
+| Popping items from a queue so multiple consumers do not get the same item | Use atomic primitives like `LPOP` / `BLPOP`; if acknowledgments and redelivery are needed, consider Streams / consumer groups |
+| Conditional updates based on multiple data checks | Short Lua script / Redis Function or `WATCH` + `MULTI/EXEC` with retries |
+| Reducing round trips for batches of independent operations | Bounded pipelining |
+| Data distributed across multiple primaries or multiple systems | Design coordination, idempotency, error handling, and consistency at the application layer |
 
-Trước khi chọn giải pháp, cần xem **phạm vi nguyên tử**, **độ phức tạp lệnh**, **kích thước key/response**, **thứ tự giữa các client**, **chế độ persistence/replication** và **sự cố trong quá trình retry**.
+Before choosing a solution, evaluate **atomicity scope**, **command complexity**, **key/response sizes**, **cross-client ordering**, **persistence/replication mode**, and **behavior during retries**.
 
-## 9. Thực hành kiểm chứng
+## 9. Verification Exercises
 
-**Bài tập 1 — Bộ đếm:** mở hai terminal cùng kết nối tới một Redis instance và gọi `INCR demo:counter` nhiều lần đồng thời. Trước đó chạy `SET demo:counter 0`. Đếm tổng số lệnh `INCR` thành công, sau đó `GET demo:counter`. Giá trị cuối bằng số lần tăng thành công, miễn không có client khác sửa/xóa key và không gặp sự cố mất dữ liệu. Thử thay mỗi lần `INCR` bằng `GET` rồi `SET` sẽ thấy nguy cơ lost update khi thao tác xen kẽ.
+**Exercise 1 — Counters:** Open two terminals connected to the same Redis instance and run `INCR demo:counter` many times concurrently. First run `SET demo:counter 0`. Count the total number of successful `INCR` commands, then run `GET demo:counter`. The final value equals the number of successful increments, provided no other client modified/deleted the key and no data-loss crash occurred. Try replacing each `INCR` with `GET` followed by `SET` to observe the risk of lost updates when operations interleave.
 
-**Bài tập 2 — Lệnh chờ:** ở terminal A chạy `BLPOP demo:jobs 0`, sau đó ở terminal B chạy `LPUSH demo:jobs job-1`. Quan sát A nhận phần tử và Redis vẫn phục vụ B khi A đang đợi.
+**Exercise 2 — Blocking commands:** In Terminal A run `BLPOP demo:jobs 0`, then in Terminal B run `LPUSH demo:jobs job-1`. Observe A receiving the item and Redis still serving B while A was waiting.
 
-**Bài tập 3 — Nhận diện lỗi thiết kế:** xét mã sau:
+**Exercise 3 — Spotting a design flaw:** Consider the following code:
 
 ```java
 long balance = Long.parseLong(commands.get("points:user:7"));
@@ -297,18 +297,18 @@ if (balance >= 10) {
 }
 ```
 
-Hai request cùng đọc `balance = 10` có thể đều vượt qua điều kiện và cùng trừ, khiến số dư âm. Hãy thay bằng script kiểm tra rồi giảm nguyên tử, hoặc dùng `WATCH` với `MULTI/EXEC` và xử lý transaction bị hủy. Việc mỗi lệnh `GET` và `DECRBY` tự nó nguyên tử **không giải quyết** lỗi trên.
+Two concurrent requests reading `balance = 10` can both pass the check and both decrement, driving the balance negative. Replace this with a script that checks and decrements atomically, or use `WATCH` with `MULTI/EXEC` and handle aborted transactions. The fact that `GET` and `DECRBY` are each individually atomic **does not fix** this bug.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao hai lệnh `INCR` đồng thời không mất cập nhật, trong khi hai chuỗi `GET + SET` có thể mất?
-2. Redis nhận nhiều kết nối đồng thời bằng cơ chế nào và vì sao điều đó không đòi hỏi thực thi lệnh cùng lúc trên một keyspace?
-3. Pipeline cải thiện điều gì? Tại sao pipeline không được coi là một transaction?
-4. Khi một Lua script chạy lâu, điều gì xảy ra với các client khác? Điều này khác gì với `BLPOP`?
-5. Tính nguyên tử trên một Redis primary có đảm bảo ghi bền xuống đĩa hoặc nhất quán tức thời trên replica/cluster không?
+1. Why do two concurrent `INCR` commands never lose an update, while two `GET + SET` sequences can?
+2. By what mechanism does Redis accept many concurrent connections, and why does that not require executing commands simultaneously against a single keyspace?
+3. What does pipelining improve? Why is pipelining not considered a transaction?
+4. When a Lua script runs for a long time, what happens to other clients? How does this differ from `BLPOP`?
+5. Does atomicity on a single Redis primary guarantee durability on disk or immediate consistency across replicas/cluster?
 
-## 10. Ghi nhớ khi vận dụng
+## 10. Takeaways
 
-Redis tạo được các thao tác dữ liệu nguyên tử đơn giản nhờ **tuần tự hóa thực thi các lệnh thông thường trên một instance**. Ưu điểm này giúp giảm nhu cầu khóa ở phía ứng dụng và hỗ trợ các primitive nhanh như `INCR`, `SET NX EX`, thao tác danh sách, tập hợp và hash. Đồng thời, lệnh quá nặng có thể làm các request khác chờ.
+Redis achieves simple atomic data operations by **serializing execution of ordinary commands on a single instance**. This eliminates much application-side locking and enables fast primitives such as `INCR`, `SET NX EX`, and list, set, and hash operations. At the same time, overly heavy commands can force other requests to wait.
 
-Khi một bất biến nghiệp vụ cần nhiều bước, hãy chủ động chọn thao tác nguyên tử phù hợp, `MULTI/EXEC` kết hợp `WATCH` hoặc Lua script/Redis Function. Luôn xác định rõ ranh giới của sự bảo đảm: **một lệnh / một nhóm lệnh trên một server**, khác với bảo đảm trên replica, qua nhiều primary hoặc sau sự cố mất điện.
+When a business invariant spans multiple steps, proactively choose an appropriate atomic operation, `MULTI/EXEC` combined with `WATCH`, or a Lua script / Redis Function. Always keep the exact guarantee boundary clear: **one command or one command group on one server** is distinct from guarantees on replicas, across multiple primaries, or after a power failure.

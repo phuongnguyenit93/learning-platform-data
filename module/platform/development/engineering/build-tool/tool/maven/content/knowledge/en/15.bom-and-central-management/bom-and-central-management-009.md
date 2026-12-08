@@ -1,31 +1,31 @@
-# Giới hạn của dependencyManagement đối với phụ thuộc của Maven plugin
+# Limitations of dependencyManagement regarding Maven plugin dependencies
 
-## 1. Tình huống: BOM đã khóa version nhưng plugin vẫn dùng bản khác
+## 1. Scenario: BOM locked the version, yet a plugin still uses another release
 
-Giả sử một dự án Maven đã nhập BOM hoặc khai báo `dependencyManagement` để dùng `org.apache.commons:commons-lang3:3.14.0`. Khi xem `dependency:tree`, bạn thấy ứng dụng chọn đúng bản `3.14.0`. Thế nhưng lúc thực thi một Maven plugin, log debug lại cho thấy plugin nạp `commons-lang3:3.12.0` trong classpath riêng của nó.
+Suppose a Maven project imported a BOM or declared `dependencyManagement` to use `org.apache.commons:commons-lang3:3.14.0`. Inspecting `dependency:tree`, you see the application selects version `3.14.0`. Yet when executing a Maven plugin, debug logs show the plugin loading `commons-lang3:3.12.0` on its own classpath.
 
-Hai kết quả này **không mâu thuẫn**. Maven giải quyết **phụ thuộc của dự án** và **phụ thuộc dùng để chạy plugin** trong những ngữ cảnh khác nhau. `<project><dependencyManagement>` và BOM import **không tự áp chính sách version** sang các dependency, kể cả dependency bắc cầu, của Maven plugins trong cùng effective POM.
+These two observations **do not contradict each other**. Maven resolves **project dependencies** and **dependencies used to execute plugins** in separate contexts. `<project><dependencyManagement>` and BOM imports **do not automatically apply version policies** to dependencies—including transitive dependencies—of Maven plugins in the same effective POM.
 
-Đây là một giới hạn được Apache Maven nêu rõ trong tài liệu *Introduction to the Dependency Mechanism*: dependency management của dự án chi phối project dependencies, **không chi phối dependencies của plugins**. Muốn cấu hình dependency mà một plugin sử dụng, người phát triển phải dùng cách được Maven và plugin hỗ trợ, thường là `<build><plugins><plugin><dependencies>` hoặc cấu hình plugin cụ thể; đồng thời cần quản lý phiên bản **chính plugin** qua `pluginManagement`.
+This limitation is explicitly stated by Apache Maven in *Introduction to the Dependency Mechanism*: project dependency management governs project dependencies, **not plugin dependencies**. To configure a dependency used by a plugin, developers must use the mechanism supported by Maven and the plugin, typically `<build><plugins><plugin><dependencies>` or specific plugin configuration; meanwhile, **the plugin's own version** should be managed via `pluginManagement`.
 
-**Câu hỏi trung tâm:** Nếu bạn đặt `commons-lang3=3.14.0` trong BOM, plugin có nhất thiết chuyển sang dùng 3.14.0 không? **Không.** Ứng dụng và plugin có thể cùng phụ thuộc một tọa độ thư viện nhưng chọn hai phiên bản khác nhau theo hai luồng phân giải.
+**Central question:** If you put `commons-lang3=3.14.0` in a BOM, will plugins necessarily switch to 3.14.0? **No.** An application and a plugin can depend on the same library coordinates yet select two different versions via two separate resolution paths.
 
-Mục tiêu sau bài học:
+Lesson objectives:
 
-1. Phân biệt project dependency graph, plugin dependency graph và plugin execution/class realm.
-2. Hiểu chính xác `dependencyManagement`/BOM ảnh hưởng tới phần nào của POM và **không ảnh hưởng** tới phần nào.
-3. Phân biệt `dependencyManagement` với `pluginManagement`; tránh hiểu nhầm `pluginManagement` là BOM cho mọi dependency của plugin.
-4. Biết khai báo `<plugin><dependencies>` để bổ sung/đổi dependency plugin một cách có chủ đích.
-5. Dùng `dependency:tree`, `dependency:resolve-plugins`, `help:effective-pom` và Maven `-X` để kiểm tra từng lớp.
-6. Chạy ví dụ Java 17 có cùng thư viện `commons-lang3` nhưng khác version trong application graph và plugin realm.
-7. Đánh giá rủi ro binary compatibility, bảo mật, dependency convergence và tính tái lập của plugin overrides.
-8. Chọn cách sửa đúng khi phát sinh lỗi ở plugin, không làm thay đổi classpath ứng dụng một cách vô ích.
+1. Distinguish the project dependency graph, plugin dependency graph, and plugin execution/class realm.
+2. Understand accurately which parts of a POM `dependencyManagement`/BOM affect and which parts they **do not affect**.
+3. Distinguish `dependencyManagement` from `pluginManagement`; avoid mistaking `pluginManagement` for a BOM covering all plugin dependencies.
+4. Know how to declare `<plugin><dependencies>` to intentionally add/change a plugin dependency.
+5. Use `dependency:tree`, `dependency:resolve-plugins`, `help:effective-pom`, and Maven `-X` to inspect each layer.
+6. Run a Java 17 example having the same `commons-lang3` library at different versions in the application graph and the plugin realm.
+7. Assess binary compatibility, security, dependency convergence, and reproducibility risks of plugin overrides.
+8. Pick the right fix when a plugin error occurs without pointlessly altering the application classpath.
 
-## 2. Ba khối cấu hình thường bị nhầm lẫn
+## 2. Three configuration blocks commonly confused
 
-### 2.1. `<dependencies>` và `<dependencyManagement>` của dự án
+### 2.1. Project `<dependencies>` and `<dependencyManagement>`
 
-Project dependencies nằm dưới:
+Project dependencies reside under:
 
 ~~~xml
 <project>
@@ -38,7 +38,7 @@ Project dependencies nằm dưới:
 </project>
 ~~~
 
-Đoạn trên chỉ là **minh họa cấu trúc**, không phải POM đầy đủ. Nếu `<version>` được quản lý ở `dependencyManagement` thì dự án có thể bỏ version ở dependency trực tiếp:
+The snippet above is a **structural illustration**, not a complete POM. If `<version>` is managed in `dependencyManagement`, the project can omit the version on the direct dependency:
 
 ~~~xml
 <dependencyManagement>
@@ -52,21 +52,21 @@ Project dependencies nằm dưới:
 </dependencyManagement>
 ~~~
 
-Các tác dụng chính:
+Key effects:
 
-- Quản lý phiên bản/metadata cho dependencies của **project** khi chúng xuất hiện trực tiếp hoặc bắc cầu theo quy tắc Maven.
-- Có thể thay đổi version mà dependency transitive được chọn, thay vì chỉ dùng nguyên tắc *nearest definition*.
-- Tập trung hóa policy dependency ở parent POM hoặc BOM.
-- **Không tự đưa** artifact mới vào project nếu chưa có dependency nào cần nó.
-- **Không phải cấu hình global** ép mọi plugin cùng dùng version đó.
+- Manages versions/metadata for **project** dependencies when they appear directly or transitively under Maven rules.
+- Can change which version a transitive dependency resolves to instead of using only *nearest definition*.
+- Centralizes dependency policy in a parent POM or BOM.
+- **Does not automatically introduce** new artifacts into the project if no dependency requests them.
+- **Is not a global configuration** forcing every plugin to use that same version.
 
-Cần phân biệt “quản lý” với “sử dụng”: chỉ khai `commons-lang3` ở `dependencyManagement` chưa khiến `commons-lang3` xuất hiện trên application classpath.
+Distinguish "managing" from "using": merely declaring `commons-lang3` in `dependencyManagement` does not put `commons-lang3` on the application classpath.
 
-### 2.2. `<build><plugins>` và `<pluginManagement>`
+### 2.2. `<build><plugins>` and `<pluginManagement>`
 
-Maven plugin là công cụ phục vụ build, ví dụ Maven Compiler Plugin, Surefire Plugin, Maven Antrun Plugin, Maven JAR Plugin. Plugin bản thân cũng có một artifact/version và có các dependencies để chạy goal.
+A Maven plugin is a build tool, such as Maven Compiler Plugin, Surefire Plugin, Maven Antrun Plugin, or Maven JAR Plugin. A plugin itself has an artifact/version and has dependencies to run its goals.
 
-Cấu hình plugin thường nằm dưới:
+Plugin configuration normally lives under:
 
 ~~~xml
 <build>
@@ -80,7 +80,7 @@ Cấu hình plugin thường nằm dưới:
 </build>
 ~~~
 
-Để quản lý cấu hình và version **plugin** trên nhiều module, Maven hỗ trợ `pluginManagement`:
+To manage **plugin** versions and configurations across multiple modules, Maven supports `pluginManagement`:
 
 ~~~xml
 <build>
@@ -96,11 +96,11 @@ Cấu hình plugin thường nằm dưới:
 </build>
 ~~~
 
-`pluginManagement` không tự động thực thi một goal tùy ý. Nó cung cấp version/configuration/executions và cả các khai báo plugin dependencies mà plugin tương ứng có thể nhận khi plugin **được sử dụng** bởi `<plugins>`, lifecycle binding hoặc ngữ cảnh Maven thích hợp. Đừng nhầm `pluginManagement` với `dependencyManagement`, vì hai phần tử quản lý **hai nhóm cấu hình khác nhau**.
+`pluginManagement` does not automatically run an arbitrary goal. It supplies versions/configurations/executions and also plugin dependency declarations that the corresponding plugin can receive when the plugin **is used** via `<plugins>`, lifecycle bindings, or appropriate Maven contexts. Do not confuse `pluginManagement` with `dependencyManagement`, as the two elements manage **two different sets of configuration**.
 
-### 2.3. `<plugin><dependencies>` — dependency để plugin thực thi
+### 2.3. `<plugin><dependencies>` — dependencies for plugin execution
 
-Maven có đường dẫn cấu hình dành riêng cho một plugin:
+Maven provides a dedicated configuration path for a specific plugin:
 
 ~~~xml
 <build>
@@ -121,17 +121,17 @@ Maven có đường dẫn cấu hình dành riêng cho một plugin:
 </build>
 ~~~
 
-**Điểm khác:** phần `<dependencies>` trong `<plugin>` này gắn artifact vào **dependency resolution của plugin**, không phải danh sách dependencies của mã nguồn ứng dụng. Version `3.12.0` được khai **rõ ràng trong plugin dependency**, độc lập với version `3.14.0` được quản lý cho project.
+**The difference:** this `<dependencies>` block inside `<plugin>` attaches the artifact to **the plugin's dependency resolution**, not the application source code's dependency list. Version `3.12.0` is declared **explicitly in the plugin dependency**, independent of version `3.14.0` managed for the project.
 
-Có thể khai cùng thông tin trong một entry `pluginManagement` dành cho plugin đó, rồi để module sử dụng plugin. Đây là cách **quản lý cấu hình plugin cụ thể** ở parent, không phải cách biến project dependencyManagement thành plugin BOM.
+The same information can be declared inside a `pluginManagement` entry for that plugin, and then used by modules. That is how to **manage a specific plugin's configuration** in a parent, not a way to turn project `dependencyManagement` into a plugin BOM.
 
-## 3. Hình dung hai đồ thị phụ thuộc
+## 3. Visualizing the two dependency graphs
 
 ~~~text
 Maven project: my-app
 │
 ├── Project dependency resolution
-│   ├── <dependencyManagement> / BOM của project
+│   ├── Project <dependencyManagement> / BOM
 │   │   └── commons-lang3 : 3.14.0
 │   └── <dependencies>
 │       └── commons-lang3 : 3.14.0  → compile/runtime classpath
@@ -140,24 +140,24 @@ Maven project: my-app
     └── maven-antrun-plugin : 3.1.0
         ├── <plugin><dependencies>
         │   └── commons-lang3 : 3.12.0
-        └── các thư viện khác theo plugin POM/resolver
-            → plugin class realm khi goal chạy
+        └── other libraries per plugin POM/resolver
+            → plugin class realm when goal runs
 ~~~
 
-Maven tạo **plugin realm/classloader** để nạp mã của plugin và những dependencies thích hợp của nó. Project compile/runtime classpath là một ngữ cảnh khác được xây dựng từ project dependencies. Vì thế:
+Maven creates a **plugin realm/classloader** to load the plugin's code and its appropriate dependencies. The project compile/runtime classpath is a separate context built from project dependencies. Therefore:
 
-- `dependency:tree` của project có thể cho thấy `commons-lang3:3.14.0`.
-- Debug plugin realm có thể cho thấy `commons-lang3:3.12.0`.
-- Hai version khác nhau không nhất thiết xung đột trong cùng một classloader.
-- Việc plugin **nhìn hoặc xử lý project classpath** là một chức năng của plugin, không đồng nghĩa dependencies để **chạy chính plugin** được chọn theo project `dependencyManagement`.
+- Project `dependency:tree` can show `commons-lang3:3.14.0`.
+- Plugin realm debugging can show `commons-lang3:3.12.0`.
+- Two different versions do not necessarily conflict in the same classloader.
+- A plugin **reading or processing the project classpath** is a feature of that plugin, not evidence that dependencies used to **run the plugin itself** are chosen from project `dependencyManagement`.
 
-**Tránh nói tuyệt đối rằng plugin và project “không thể giao tiếp”.** Nhiều plugin nhận project artifacts, mở classpath ứng dụng, chạy compiler, fork JVM hoặc khởi động tests; chúng *có thể sử dụng* project dependencies theo chức năng của mình. Phần không tự áp là **cơ chế management của project sang dependency graph nội bộ của plugin**.
+**Avoid making absolute statements that plugins and the project "cannot interact."** Many plugins inspect project artifacts, open application classpaths, run compilers, fork JVMs, or launch tests; they *can use* project dependencies as part of their functionality. What does not apply automatically is **project management governing the plugin's internal dependency graph**.
 
-## 4. BOM import chỉ quản lý dependencies của project
+## 4. BOM import only manages project dependencies
 
-BOM (*Bill of Materials*) là một POM, thường có `<packaging>pom</packaging>` và danh sách `<dependencyManagement>`. Project nhập BOM bằng `type=pom` và `scope=import` **bên trong `dependencyManagement`**.
+A BOM (*Bill of Materials*) is a POM, usually with `<packaging>pom</packaging>` and a `<dependencyManagement>` list. A project imports a BOM using `type=pom` and `scope=import` **inside `dependencyManagement`**.
 
-Ví dụ cấu trúc (artifact `com.example:team-bom:1.0.0` chỉ là minh họa; không được giả định tồn tại trên Maven Central):
+Structural example (artifact `com.example:team-bom:1.0.0` is illustrative only; do not assume it exists on Maven Central):
 
 ~~~xml
 <dependencyManagement>
@@ -173,17 +173,17 @@ Ví dụ cấu trúc (artifact `com.example:team-bom:1.0.0` chỉ là minh họa
 </dependencyManagement>
 ~~~
 
-Nếu BOM quản lý `org.apache.commons:commons-lang3:3.14.0` thì `commons-lang3` có thể được chọn 3.14.0 cho project, theo ưu tiên và các khai báo khác. Nhưng BOM **không tự đưa `commons-lang3:3.14.0` vào plugin class realm**.
+If the BOM manages `org.apache.commons:commons-lang3:3.14.0`, then `commons-lang3` can be selected as 3.14.0 for the project, subject to precedence and other declarations. Yet the BOM **does not automatically place `commons-lang3:3.14.0` into any plugin class realm**.
 
-Điểm cần nắm:
+Points to grasp:
 
-1. `import` scope dành cho dependency có `type=pom` trong **project dependencyManagement**; không phải “scope import cho plugin dependency”.
-2. Các mục do BOM nhập trở thành phần của danh sách managed project dependencies.
-3. Một BOM chỉ có `dependencyManagement` **không tương đương với một parent POM** có thể cung cấp `pluginManagement`. Maven không tự nhập `<build><pluginManagement>` của một BOM chỉ vì bạn dùng BOM import.
-4. Khi tổ chức muốn quản lý **cả** project dependency policy **và** plugin policy, thường dùng **BOM cho project libraries** và **parent POM chứa pluginManagement** (hoặc một cấu hình plugin được kiểm soát riêng) cho build plugins.
-5. Dependency version của plugin có thể sử dụng một property chung **khi được khai trực tiếp** trong `<plugin><dependencies>`, nhưng đó là **interpolation property** chứ không phải tự động áp `dependencyManagement`.
+1. `import` scope is for `type=pom` dependencies in **project `dependencyManagement`**; there is no "import scope for plugin dependencies."
+2. Entries imported by a BOM become part of the managed project dependencies list.
+3. A BOM containing only `dependencyManagement` **is not equivalent to a parent POM** that can provide `pluginManagement`. Maven does not automatically import `<build><pluginManagement>` from a BOM just because you use a BOM import.
+4. When an organization wants to manage **both** project dependency policy **and** plugin policy, it typically uses **BOMs for project libraries** and a **parent POM containing `pluginManagement`** (or a separately controlled plugin configuration) for build plugins.
+5. A plugin dependency version can share a common property **when declared directly** inside `<plugin><dependencies>`, yet that is **property interpolation**, not automatic application of `dependencyManagement`.
 
-Ví dụ dùng chung property một cách có chủ đích:
+Example of intentionally sharing a property:
 
 ~~~xml
 <properties>
@@ -218,25 +218,25 @@ Ví dụ dùng chung property một cách có chủ đích:
 </build>
 ~~~
 
-Đây là **đoạn cấu hình của `<project>`**, không phải POM hoàn chỉnh. Hai chỗ cùng version vì **người viết đã khai hai chỗ**, không vì Maven tự nối hai dependency graphs. Hơn nữa, nâng version cho cả plugin bằng property chỉ an toàn khi plugin tương thích với bản library đó.
+This is a **configuration snippet of `<project>`**, not a complete POM. Both places share a version because **the author wrote it in both places**, not because Maven automatically linked the two dependency graphs. Furthermore, upgrading a library version for a plugin via a shared property is only safe when the plugin is compatible with that library release.
 
-## 5. Bảng phân biệt để chọn chỗ sửa
+## 5. Distinction table to pick the right place to edit
 
-| Thành phần | Đối tượng | Có tác động tới plugin transitive dependencies? | Cách kiểm tra |
+| Element | Target | Affects plugin transitive dependencies? | How to verify |
 | --- | --- | --- | --- |
-| `project/dependencies` | Dependencies của project | **Không trực tiếp** | `dependency:tree` |
-| `project/dependencyManagement` | Quản lý project dependencies | **Không** tự chi phối plugin transitive graph | `dependency:tree`, `effective-pom` |
-| BOM import vào `dependencyManagement` | Danh sách managed dependencies của project | **Không** | Effective POM và project tree |
-| `build/plugins/plugin/version` | Version của plugin | Chọn một bản plugin, **có thể đổi chính graph dependencies của plugin** | Build log, plugin realm, `help:effective-pom` |
-| `build/pluginManagement` | Cấu hình/version/executions/dependencies cho plugin khi được dùng | Có thể cung cấp **plugin-specific** dependency declarations | Effective POM, log goal |
-| `build/plugins/plugin/dependencies` | Dependencies của **chính plugin** | **Có**, trong phạm vi plugin và quy tắc resolver | `-X`, `dependency:resolve-plugins` |
-| Plugin-specific config, ví dụ annotation processor path | Đường dẫn công cụ do plugin kiểm soát | Phụ thuộc semantics của plugin, **không giống mặc định plugin realm** | Tài liệu plugin và debug log |
+| `project/dependencies` | Project dependencies | **Not directly** | `dependency:tree` |
+| `project/dependencyManagement` | Manages project dependencies | **Does not** automatically govern plugin transitive graph | `dependency:tree`, `effective-pom` |
+| BOM import in `dependencyManagement` | Project managed dependencies list | **No** | Effective POM and project tree |
+| `build/plugins/plugin/version` | Plugin version | Selects a plugin release, **which can change the plugin's own dependency graph** | Build log, plugin realm, `help:effective-pom` |
+| `build/pluginManagement` | Config/version/executions/dependencies for a plugin when used | Can provide **plugin-specific** dependency declarations | Effective POM, goal log |
+| `build/plugins/plugin/dependencies` | Dependencies of **the plugin itself** | **Yes**, within the plugin scope and resolver rules | `-X`, `dependency:resolve-plugins` |
+| Plugin-specific config, e.g., annotation processor path | Tool path controlled by the plugin | Depends on plugin semantics, **not identical to default plugin realm** | Plugin documentation and debug logs |
 
-**Quy tắc ghi nhớ:** hỏi “thư viện này được mã ứng dụng sử dụng, hay plugin cần để chạy chính nó?” trước khi chọn `dependencyManagement` hay `plugin/dependencies`.
+**Rule of thumb:** ask "is this library used by application code, or needed by a plugin to run itself?" before choosing `dependencyManagement` vs `plugin/dependencies`.
 
-## 6. Một lỗi thường gặp: tưởng dependencyManagement là global override
+## 6. Common mistake: treating dependencyManagement as a global override
 
-Giả sử POM có:
+Suppose a POM has:
 
 ~~~xml
 <dependencyManagement>
@@ -250,33 +250,33 @@ Giả sử POM có:
 </dependencyManagement>
 ~~~
 
-Sau đó trong log `mvn -X` vẫn có một artifact `commons-lang3` với version khác dưới class realm của plugin. **Không nên kết luận Maven đã bỏ qua BOM hoặc đang bị hỏng cache.**
+Later, in `mvn -X` logs, an artifact `commons-lang3` with a different version still appears under a plugin's class realm. **Do not conclude Maven ignored the BOM or has a corrupted cache.**
 
-Thay vì cập nhật POM bằng cách thêm thêm một phiên bản vào `dependencyManagement`, xác định:
+Instead of editing the POM to add yet another version to `dependencyManagement`, determine:
 
-1. Log thuộc **project dependency graph** hay **plugin class realm**?
-2. Plugin cụ thể là gì (groupId/artifactId/version/goal)?
-3. Version được chọn của plugin có bị quản lý bởi parent `pluginManagement` không?
-4. Plugin có khai `<plugin><dependencies>` riêng hoặc tự phụ thuộc thư viện đó transitively không?
-5. Plugin có tài liệu hỗ trợ phiên bản thư viện/công cụ đó không?
-6. Nếu cần đổi, phải đổi plugin version, thêm/cập nhật plugin-specific dependency hoặc dùng tham số plugin được hỗ trợ.
+1. Do the logs belong to the **project dependency graph** or a **plugin class realm**?
+2. Which specific plugin is it (`groupId`/`artifactId`/`version`/`goal`)?
+3. Is the selected version of the plugin managed by parent `pluginManagement`?
+4. Does the plugin declare its own `<plugin><dependencies>` or depend on that library transitively?
+5. Does the plugin documentation support that library/tool version?
+6. If a change is needed, must you change the plugin version, add/update a plugin-specific dependency, or use a supported plugin parameter?
 
-**Tác động gián tiếp không bị phủ nhận:** khi project `dependencyManagement` đổi project classpath, một plugin như Compiler, Surefire, JAR hoặc Assembly có thể **xử lý đầu vào khác đi** vì project artifacts thay đổi. Nhưng việc đó khác với việc version của thư viện **nạp trong plugin realm** đã bị quản lý.
+**Indirect impact is not denied:** when project `dependencyManagement` alters the project classpath, a plugin such as Compiler, Surefire, JAR, or Assembly may **process different inputs** because project artifacts changed. Yet that differs from managing the version of a library **loaded inside the plugin realm**.
 
-## 7. Thực hành Java 17: cùng commons-lang3, hai version tách biệt
+## 7. Java 17 hands-on: same commons-lang3, two separate versions
 
-Ví dụ này cố ý đặt **`commons-lang3:3.14.0` trong project** nhưng **`commons-lang3:3.12.0` trong dependency của Maven Antrun Plugin**. Người học có thể chứng minh project tree không bị plugin dependency chi phối, và plugin realm được cấu hình riêng.
+This example deliberately places **`commons-lang3:3.14.0` in the project** while placing **`commons-lang3:3.12.0` in a Maven Antrun Plugin dependency**. Learners can prove the project tree is not governed by the plugin dependency, and the plugin realm is configured separately.
 
-Điều kiện:
+Prerequisites:
 
-- JDK 17 trở lên.
-- Maven 3.9.x hoặc phiên bản Maven tương thích với plugins minh họa; nên kiểm tra bằng `mvn -version`.
-- Kết nối Maven Central hoặc repository/mirror của tổ chức ở lần tải artifact/plugin đầu.
-- Thư mục học tập không cần Spring Boot, JUnit, Docker hay database.
+- JDK 17 or newer.
+- Maven 3.9.x or a Maven version compatible with the illustrative plugins; check via `mvn -version`.
+- Connection to Maven Central or an organizational repository/mirror on the first artifact/plugin download.
+- The learning directory needs no Spring Boot, JUnit, Docker, or database.
 
-Tên các phiên bản dùng trong lab: Maven Compiler Plugin `3.14.0`, Maven Antrun Plugin `3.1.0`, Maven Help Plugin `3.5.2`, Maven Dependency Plugin `3.11.0`, Exec Maven Plugin `3.5.1`. Tất cả đều được chỉ định rõ khi sử dụng. Các bản `commons-lang3:3.12.0` và `3.14.0` là hai artifact thực tế được phát hành.
+Versions used in the lab: Maven Compiler Plugin `3.14.0`, Maven Antrun Plugin `3.1.0`, Maven Help Plugin `3.5.2`, Maven Dependency Plugin `3.11.0`, Exec Maven Plugin `3.5.1`. All are explicitly specified when used. `commons-lang3:3.12.0` and `3.14.0` are both real published artifacts.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 plugin-dependency-lab/
@@ -289,7 +289,7 @@ plugin-dependency-lab/
                     └── PluginIsolationApp.java
 ~~~
 
-### 7.1. Toàn bộ pom.xml
+### 7.1. Complete pom.xml
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -309,7 +309,7 @@ plugin-dependency-lab/
         <commons.project.version>3.14.0</commons.project.version>
     </properties>
 
-    <!-- Version này áp cho project dependency, KHÔNG tự áp cho plugin -->
+    <!-- This version applies to project dependency, NOT automatically to plugins -->
     <dependencyManagement>
         <dependencies>
             <dependency>
@@ -329,13 +329,13 @@ plugin-dependency-lab/
 
     <build>
         <plugins>
-            <!-- Plugin dùng để minh họa class realm riêng -->
+            <!-- Plugin used to demonstrate a separate class realm -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-antrun-plugin</artifactId>
                 <version>3.1.0</version>
 
-                <!-- Dependency dành cho plugin, version explicit -->
+                <!-- Dependency dedicated to the plugin, explicit version -->
                 <dependencies>
                     <dependency>
                         <groupId>org.apache.commons</groupId>
@@ -376,18 +376,18 @@ plugin-dependency-lab/
 </project>
 ~~~
 
-**Lưu ý quan trọng về thiết kế thử nghiệm:**
+**Important notes on experiment design:**
 
-- `<dependencyManagement>` đặt `commons-lang3` của **project** thành `3.14.0`.
-- Trong `<project><dependencies>`, `commons-lang3` không có version; Maven lấy version đã được quản lý.
-- Maven Antrun Plugin có **plugin dependency riêng** `commons-lang3:3.12.0` được khai báo chính xác bên dưới `<plugin><dependencies>`.
-- `antrun:run` được bind vào `validate` để bắt buộc plugin được giải quyết/chạy trong mỗi lệnh build tới phase `validate`.
-- Antrun chỉ in thông báo, **không trực tiếp gọi API commons-lang3**; bằng chứng về version plugin dependency sẽ đến từ **debug plugin realm hoặc báo cáo plugin resolution**, không phải dòng echo.
-- Các plugin khác trong POM không bị áp `commons-lang3:3.12.0` bởi block của Antrun; khai báo plugin dependencies có **phạm vi plugin tương ứng**.
+- `<dependencyManagement>` sets **project** `commons-lang3` to `3.14.0`.
+- Inside `<project><dependencies>`, `commons-lang3` has no version; Maven takes the managed version.
+- Maven Antrun Plugin has its **own plugin dependency** `commons-lang3:3.12.0` declared specifically under `<plugin><dependencies>`.
+- `antrun:run` is bound to `validate` to ensure the plugin is resolved/executed during every build reaching `validate`.
+- Antrun only prints a message and **does not directly call `commons-lang3` APIs**; evidence of the plugin dependency version comes from **plugin realm debugging or the plugin resolution report**, not the echo line.
+- Other plugins in the POM do not receive `commons-lang3:3.12.0` from Antrun's block; plugin dependency declarations are **scoped to their respective plugin**.
 
-### 7.2. Java class có thể chạy thật
+### 7.2. Runnable Java class
 
-Tạo `src/main/java/dev/example/PluginIsolationApp.java`:
+Create `src/main/java/dev/example/PluginIsolationApp.java`:
 
 ~~~java
 package dev.example;
@@ -404,11 +404,11 @@ public final class PluginIsolationApp {
 }
 ~~~
 
-Ứng dụng **dùng project classpath** và khai trực tiếp API `StringUtils` của `commons-lang3`. Phương thức `upperCase(String)` tồn tại ở những version mẫu. Kết quả không thể hiện số version vì cả hai bản đều có API đó; version nào được dùng phải được xác nhận bằng dependency tree và plugin debug.
+The application **uses the project classpath** and directly calls `commons-lang3`'s `StringUtils` API. The `upperCase(String)` method exists in both sample versions. Output alone does not indicate version numbers since both versions share that API; which version is used must be confirmed via the dependency tree and plugin debug output.
 
-### 7.3. Chạy build và ứng dụng
+### 7.3. Building and running the application
 
-Tại thư mục `plugin-dependency-lab`:
+In `plugin-dependency-lab`:
 
 ~~~bash
 java -version
@@ -417,43 +417,43 @@ mvn -B -ntp clean package
 mvn -B -ntp org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=dev.example.PluginIsolationApp
 ~~~
 
-`clean package` chạy lần lượt các phase; goal Antrun ở `validate` in thông điệp `ANTRUN GOAL EXECUTED`, sau đó Maven compile ứng dụng và đóng gói JAR. Lệnh `exec:java` sử dụng classpath phù hợp của project để chạy main class đã biên dịch.
+`clean package` runs phases sequentially; the Antrun goal at `validate` prints `ANTRUN GOAL EXECUTED`, then Maven compiles the application and packages the JAR. `exec:java` uses the project's appropriate classpath to run the compiled main class.
 
-**Dòng stdout do chương trình Java in ra:**
+**Stdout line printed by the Java program:**
 
 ~~~text
 PROJECT REALM OK
 ~~~
 
-Lưu ý Maven còn in các dòng log khác. Thông điệp Ant `ANTRUN GOAL EXECUTED` cũng có thể được ghi với tiền tố `[echo]`; không coi hai thông điệp đó là toàn bộ stdout của các lệnh Maven.
+Note that Maven prints other log lines as well. The Ant message `ANTRUN GOAL EXECUTED` may also appear prefixed with `[echo]`; do not treat those two messages as the entire stdout of the Maven commands.
 
-### 7.4. Xem project dependency tree
+### 7.4. Viewing the project dependency tree
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Trong tree của project, tìm node tương đương:
+In the project's tree, look for the matching node:
 
 ~~~text
 org.apache.commons:commons-lang3:jar:3.14.0:compile
 ~~~
 
-Đây là **dòng rút gọn**, log thực tế có root artifact, đầu dòng `+-` và tiền tố `[INFO]` khác nhau. Kết quả quan trọng là **3.14.0** trong project dependency tree, mặc dù Antrun đã khai dependency plugin version **3.12.0**.
+This is a **condensed line**; actual logs have the root artifact, `+-` prefixes, and `[INFO]` prefixes that vary. The key outcome is **3.14.0** in the project dependency tree, even though Antrun declared plugin dependency version **3.12.0**.
 
-Nếu bạn chỉ dùng `dependency:tree` để tìm `commons-lang3:3.12.0` của plugin, thông thường **sẽ không thấy**: goal này hiển thị **project dependency graph**, không phải mọi thư viện nạp để chạy Maven plugins.
+If you only use `dependency:tree` looking for the plugin's `commons-lang3:3.12.0`, you normally **will not see it**: this goal displays the **project dependency graph**, not every library loaded to run Maven plugins.
 
-### 7.5. Kiểm tra dependency mà plugin sử dụng
+### 7.5. Checking dependencies used by the plugin
 
-Chạy Antrun dưới chế độ Maven debug:
+Run Antrun in Maven debug mode:
 
 ~~~bash
 mvn -B -ntp -X validate
 ~~~
 
-Tìm các dòng được log ở mức debug, chẳng hạn:
+Look for debug-level lines such as:
 
 ~~~text
 Created new class realm plugin>org.apache.maven.plugins:maven-antrun-plugin:3.1.0
@@ -461,70 +461,70 @@ Populating class realm plugin>org.apache.maven.plugins:maven-antrun-plugin:3.1.0
 Included: org.apache.commons:commons-lang3:jar:3.12.0
 ~~~
 
-**Đây là các mẫu nhận diện nội dung log, không phải stdout nguyên văn được đảm bảo 100%.** Tên class realm, thứ tự log, prefix `[DEBUG]` và dạng tọa độ có thể thay đổi theo Maven core/plugin version. Nếu không thấy một dòng đúng hệt, tìm `maven-antrun-plugin`, `commons-lang3` và `3.12.0` trong log `-X`, rồi xác nhận chúng nằm ở **plugin realm** thay vì một đoạn mô tả project dependencies.
+**These are log-content identification patterns, not 100% guaranteed verbatim stdout.** Class realm names, log order, `[DEBUG]` prefixes, and coordinate formatting can vary across Maven core/plugin versions. If an exact line does not appear, search `-X` logs for `maven-antrun-plugin`, `commons-lang3`, and `3.12.0`, and verify they sit inside the **plugin realm** rather than a section describing project dependencies.
 
-Cần xác minh cả hai sự thật:
+Verify both facts:
 
-1. `dependency:tree` cho biết app dùng `commons-lang3:3.14.0`.
-2. Plugin realm của `maven-antrun-plugin` có thể chứa `commons-lang3:3.12.0` vì POM đã khai plugin-specific dependency.
+1. `dependency:tree` shows the app uses `commons-lang3:3.14.0`.
+2. The plugin realm of `maven-antrun-plugin` can contain `commons-lang3:3.12.0` because the POM declared a plugin-specific dependency.
 
-Đừng kết luận lỗi classloader chỉ vì có hai version trong tổng log của Maven. Hai version có thể thuộc hai phạm vi classloader khác nhau.
+Do not diagnose a classloader error just because two versions appear in combined Maven logs. Two versions can belong to two separate classloader scopes.
 
-### 7.6. Dùng dependency:resolve-plugins để tìm plugin artifacts
+### 7.6. Using dependency:resolve-plugins to inspect plugin artifacts
 
-Maven Dependency Plugin có goal **`dependency:resolve-plugins`** dành cho plugins và dependencies của chúng:
+Maven Dependency Plugin has the **`dependency:resolve-plugins`** goal for plugins and their dependencies:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
 ~~~
 
-Theo mô tả chính thức, goal này phân giải plugins được project dùng và báo artifact/dependency của chúng; mặc định `excludeTransitive=false`. Output phụ thuộc danh sách plugin thực tế, version và các artifact đã được phân giải.
+Per official documentation, this goal resolves plugins used by the project and reports their artifacts/dependencies; `excludeTransitive=false` by default. Output depends on the actual plugin list, versions, and resolved artifacts.
 
-**Giới hạn:** `resolve-plugins` không phải là `dependency:tree` với chú thích `omitted for conflict` cho một plugin realm cụ thể. Nếu cần xác định **chính xác thư viện nạp khi chạy một goal**, `-X` cùng goal đó và plugin execution log thường cung cấp ngữ cảnh tốt hơn. Đừng suy chỉ từ một danh sách download/cache.
+**Limitation:** `resolve-plugins` is not a `dependency:tree` with `omitted for conflict` annotations for a specific plugin realm. If you need to verify **the exact libraries loaded when running a goal**, `-X` on that goal and plugin execution logs usually give better context. Do not guess from a download/cache listing alone.
 
-### 7.7. Dùng effective POM để tách hai khai báo
+### 7.7. Using effective POM to separate both declarations
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom.xml
 ~~~
 
-Trong file `effective-pom.xml`, tìm:
+In `effective-pom.xml`, look for:
 
-- `/project/dependencyManagement/dependencies`: `commons-lang3` được quản lý version 3.14.0.
-- `/project/dependencies`: dependency trực tiếp của project.
-- `/project/build/plugins/plugin[artifactId='maven-antrun-plugin']/dependencies`: version 3.12.0 dành riêng cho plugin.
-- `/project/build/plugins/plugin[artifactId='maven-antrun-plugin']/executions`: goal `antrun:run` ở phase `validate`.
+- `/project/dependencyManagement/dependencies`: `commons-lang3` managed at version 3.14.0.
+- `/project/dependencies`: direct dependency of the project.
+- `/project/build/plugins/plugin[artifactId='maven-antrun-plugin']/dependencies`: version 3.12.0 dedicated to the plugin.
+- `/project/build/plugins/plugin[artifactId='maven-antrun-plugin']/executions`: `antrun:run` goal at phase `validate`.
 
-Đường dẫn ở đây là **mô tả vị trí XML**, không phải XPath hoàn chỉnh để copy vào parser mà không xử lý namespace POM.
+Paths here are **XML location descriptions**, not complete XPaths to copy into a parser without handling the POM namespace.
 
-`-Dverbose=true` ở Help Plugin hỗ trợ chú thích nguồn của các phần tử khi phiên bản plugin hỗ trợ. Effective POM thể hiện **cấu hình model**; nó chưa đủ để khẳng định mọi transitive plugin dependency đã được chọn như thế nào. Cần đối chiếu runtime/debug của plugin.
+`-Dverbose=true` in Help Plugin supports origin comments for elements when supported by the plugin version. The Effective POM displays **model configuration**; it is not enough to prove how every transitive plugin dependency was selected. Cross-check with plugin runtime/debug output.
 
-## 8. Thí nghiệm thay một phía và dự đoán kết quả
+## 8. Experiments changing one side and predicting outcomes
 
-Sau khi chạy lab nguyên bản, thực hiện hai thay đổi **tách biệt** (mỗi lần sửa POM rồi chạy lại, sau đó hoàn nguyên).
+After running the original lab, perform two **separate** edits (edit POM, re-run, then revert each time).
 
-### 8.1. Chỉ đổi version của project dependencyManagement
+### 8.1. Changing only the project dependencyManagement version
 
-Trong `<properties>`:
+In `<properties>`:
 
 ~~~xml
 <commons.project.version>3.13.0</commons.project.version>
 ~~~
 
-Giữ **nguyên** plugin dependency `commons-lang3:3.12.0`. Bản `3.13.0` có tồn tại trên Maven Central.
+Keep plugin dependency `commons-lang3:3.12.0` **unchanged**. Release `3.13.0` exists on Maven Central.
 
-Dự đoán:
+Prediction:
 
-- `dependency:tree` của project chuyển sang `commons-lang3:3.13.0`.
-- Plugin-specific declaration cho Antrun vẫn là `commons-lang3:3.12.0` và sẽ được plugin resolution xử lý độc lập, trừ khi có yếu tố khác trong graph plugin ảnh hưởng.
-- Ứng dụng Java vẫn in `PROJECT REALM OK` do API minh họa không đổi.
-- Sửa `dependencyManagement` không tự sửa version trong `<plugin><dependencies>`.
+- Project `dependency:tree` switches to `commons-lang3:3.13.0`.
+- The plugin-specific declaration for Antrun stays `commons-lang3:3.12.0` and is processed independently by plugin resolution, unless other factors in the plugin graph affect it.
+- The Java application still prints `PROJECT REALM OK` because the demo API did not change.
+- Editing `dependencyManagement` does not automatically edit versions inside `<plugin><dependencies>`.
 
-Nếu bạn muốn xem bản 3.14.0 trở lại, đổi property về `3.14.0`.
+To restore 3.14.0, set the property back to `3.14.0`.
 
-### 8.2. Chỉ đổi dependency của plugin
+### 8.2. Changing only the plugin dependency
 
-Giữ project dependencyManagement là `3.14.0`, nhưng đổi dưới `maven-antrun-plugin`:
+Keep project `dependencyManagement` at `3.14.0`, yet change under `maven-antrun-plugin`:
 
 ~~~xml
 <dependencies>
@@ -536,23 +536,23 @@ Giữ project dependencyManagement là `3.14.0`, nhưng đổi dưới `maven-an
 </dependencies>
 ~~~
 
-Dự đoán:
+Prediction:
 
-- Project `dependency:tree` vẫn chọn version `3.14.0`.
-- Plugin Antrun sẽ được yêu cầu dùng `commons-lang3:3.14.0` theo plugin dependency declaration mới; debug/plugin resolution cần kiểm chứng version nạp thực tế.
-- Các plugin khác không tự nhận bản `3.14.0` qua thay đổi này.
+- Project `dependency:tree` still selects version `3.14.0`.
+- Antrun plugin is instructed to use `commons-lang3:3.14.0` per the new plugin dependency declaration; debug/plugin resolution should verify the actually loaded version.
+- Other plugins do not automatically receive `3.14.0` from this change.
 
-**Kết luận:** một version xuất hiện ở hai nơi là **hai quyết định cấu hình**. Giữ chúng giống nhau có thể là chính sách hợp lý khi plugin cần API tương ứng, nhưng Maven không tự đồng bộ từ project `dependencyManagement`.
+**Conclusion:** the same version appearing in two places represents **two configuration decisions**. Keeping them aligned can be a sensible policy when a plugin needs matching APIs, yet Maven does not synchronize them automatically from project `dependencyManagement`.
 
-### 8.3. Chỉ đổi version của Maven plugin
+### 8.3. Changing only the Maven plugin version
 
-Giả sử tổ chức có bản plugin mới đã thay một dependency transitive để khắc phục lỗi. Nâng `<version>` của **chính plugin** có thể giải quyết vấn đề mà **không cần override** thư viện nội bộ.
+Suppose an organization has a newer plugin release that already updated a transitive dependency to fix a bug. Bumping the `<version>` of **the plugin itself** can solve the issue **without overriding** internal libraries.
 
-Thay đổi này không được thực hiện mù trong lab: phải xem release notes, compatibility của plugin với Maven core/JDK, behavior của goals và các dependencies được plugin POM mang theo. Tăng plugin version có thể thay graph plugin và cả behavior build, chứ không chỉ đổi một JAR.
+Do not perform this change blindly in a lab: read release notes, plugin compatibility with Maven core/JDK, goal behavior, and dependencies brought by the plugin POM. Raising a plugin version can change the plugin graph and build behavior, not just swap one JAR.
 
-## 9. Quản lý plugin ở parent POM qua pluginManagement
+## 9. Managing plugins in a parent POM via pluginManagement
 
-Trong hệ thống đa module, một parent POM thường quản lý version của các build plugins:
+In multi-module systems, a parent POM typically manages build plugin versions:
 
 ~~~xml
 <build>
@@ -575,7 +575,7 @@ Trong hệ thống đa module, một parent POM thường quản lý version c�
 </build>
 ~~~
 
-Đây là **fragment của parent POM**. Module cần sử dụng plugin thì có thể khai dưới `build/plugins`:
+This is a **parent POM fragment**. A module needing to use the plugin declares it under `build/plugins`:
 
 ~~~xml
 <build>
@@ -583,78 +583,78 @@ Trong hệ thống đa module, một parent POM thường quản lý version c�
         <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-antrun-plugin</artifactId>
-            <!-- Thêm execution/goal phù hợp ở module hoặc parent -->
+            <!-- Add appropriate execution/goal in module or parent -->
         </plugin>
     </plugins>
 </build>
 ~~~
 
-**Sự phân công:**
+**Division of responsibilities:**
 
-- Parent `dependencyManagement` quản lý dependencies của project modules.
-- Parent `pluginManagement` quản lý khai báo và thông số các plugins.
-- Một entry plugin trong `pluginManagement` có thể cung cấp `<dependencies>` **cho plugin đó** khi được sử dụng.
-- `pluginManagement` **không phải một danh sách quản lý version tự động cho mọi transitive library của mọi plugin**.
-- Nếu plugin không được dùng bởi execution/binding/direct goal thích hợp, một khai báo quản lý đơn thuần không bảo đảm plugin goal sẽ chạy.
+- Parent `dependencyManagement` manages dependencies of project modules.
+- Parent `pluginManagement` manages plugin declarations and parameters.
+- A plugin entry in `pluginManagement` can supply `<dependencies>` **for that plugin** when used.
+- `pluginManagement` **is not an automatic version-management list for every transitive library of every plugin**.
+- If a plugin is not invoked via an execution/binding/direct goal, a standalone managed declaration does not guarantee the plugin goal will run.
 
-Đây là cách giữ chính sách build nhất quán cho nhiều modules mà không trông chờ BOM import điều khiển plugin class realm.
+This keeps build policies consistent across modules without expecting a BOM import to govern plugin class realms.
 
-### 9.1. Không nhầm parent POM với BOM import
+### 9.1. Do not confuse parent POM with BOM import
 
-Một parent POM có thể chứa đồng thời `dependencyManagement` và `pluginManagement`. Khi một module khai `<parent>`, Maven có thể kế thừa cả hai theo quy tắc inheritance/merge.
+A parent POM can contain both `dependencyManagement` and `pluginManagement`. When a module declares `<parent>`, Maven can inherit both per inheritance/merge rules.
 
-Nhưng khi một module chỉ khai **import BOM** bằng `type=pom`, `scope=import` ở `dependencyManagement`, Maven chỉ nhập danh sách **managed project dependencies** của BOM, **không nhập toàn bộ cấu hình build/pluginManagement** như khi kế thừa parent. Vì vậy đừng mô tả BOM là “quản lý mọi thư viện, plugin và compiler của công ty” nếu BOM chỉ chứa dependencies.
+Yet when a module only declares a **BOM import** with `type=pom`, `scope=import` in `dependencyManagement`, Maven only imports the BOM's **managed project dependencies** list, **not full build/`pluginManagement` configuration** as with parent inheritance. Therefore, do not describe a BOM as "managing every library, plugin, and compiler for the company" if the BOM contains only dependencies.
 
-## 10. Một số trường hợp dễ gây kết luận sai
+## 10. Cases prone to wrong conclusions
 
-### 10.1. Maven Compiler Plugin dùng project classpath
+### 10.1. Maven Compiler Plugin uses the project classpath
 
-Compiler Plugin nạp mã của chính plugin và điều khiển compiler. Còn compiler biên dịch source code lại dùng project classpath và các compiler flags. Nếu project `dependencyManagement` thay version của một thư viện ứng dụng, Compiler Plugin có thể biên dịch với thư viện mới **qua classpath đầu vào**, dù các dependencies để **chạy Compiler Plugin** không bị BOM quản lý.
+Compiler Plugin loads the plugin's own code and drives the compiler. Meanwhile, the compiler compiling source code uses the project classpath and compiler flags. If project `dependencyManagement` changes the version of an application library, Compiler Plugin may compile against the new library **via the input classpath**, even though dependencies used to **run Compiler Plugin itself** are not managed by the BOM.
 
-Không được nói “dependencyManagement không liên quan gì tới plugin” một cách tuyệt đối: nó **có thể đổi dữ liệu đầu vào mà plugin làm việc trên**, chỉ không tự quản lý plugin realm.
+Do not make the absolute claim "dependencyManagement has nothing to do with plugins": it **can change the inputs a plugin operates on**, while not automatically managing the plugin realm.
 
-### 10.2. Surefire, Failsafe và test runtime
+### 10.2. Surefire, Failsafe, and test runtime
 
-Surefire/Failsafe có plugin dependencies, providers, test classpath và có thể fork JVM để chạy tests. Version JUnit, Mockito, SLF4J trong `<project><dependencies>` hoặc `dependencyManagement` ảnh hưởng **test classpath**. Nó **không tự nâng** những thư viện nội bộ mà Surefire/Failsafe plugin dùng để triển khai goal.
+Surefire/Failsafe have plugin dependencies, providers, a test classpath, and can fork JVMs to run tests. Versions of JUnit, Mockito, and SLF4J in `<project><dependencies>` or `dependencyManagement` affect the **test classpath**. They **do not automatically upgrade** internal libraries used by Surefire/Failsafe to implement goals.
 
-Khi lỗi xảy ra ở **test code**, kiểm tra project test graph; khi lỗi xảy ra ở **plugin provider/goal/classloader**, kiểm tra plugin version, plugin realm, provider/version compatibility. Hai loại lỗi có thể có thông điệp gần giống nhau nhưng cách chữa khác hẳn.
+When a failure occurs in **test code**, inspect the project test graph; when a failure occurs in a **plugin provider/goal/classloader**, inspect the plugin version, plugin realm, and provider/version compatibility. Both kinds of errors can produce similar-looking messages yet require totally different fixes.
 
-### 10.3. Annotation processors có đường cấu hình riêng
+### 10.3. Annotation processors have their own configuration path
 
-Compiler Plugin có những tham số đặc biệt liên quan đến annotation processors, ví dụ cấu hình `annotationProcessorPaths` trong các phiên bản plugin hỗ trợ. Đây là **classpath/đường phân giải phục vụ trình biên dịch** do Compiler Plugin quy định, không nhất thiết là plugin `<dependencies>` thông thường.
+Compiler Plugin has special parameters for annotation processors, such as `annotationProcessorPaths` in supported plugin versions. This is a **compiler-tool classpath/resolution path** defined by Compiler Plugin, not necessarily ordinary plugin `<dependencies>`.
 
-Một số phiên bản Compiler Plugin còn có tham số liên quan việc sử dụng dependency management cho dependencies bắc cầu của processor path. **Phải tra đúng tài liệu của phiên bản Compiler Plugin đang dùng**; không áp quy tắc “BOM điều khiển mọi annotation processor” hoặc “BOM không thể ảnh hưởng bất kỳ processor nào” một cách tuyệt đối.
+Some Compiler Plugin versions also have parameters regarding whether to use dependency management for transitive dependencies of processor paths. **Consult the documentation of the exact Compiler Plugin version you use**; do not apply an absolute rule like "BOM controls every annotation processor" or "BOM can never affect any processor."
 
-**Bài học chung:** xác định dependency thuộc project graph, plugin realm, provider/tool path hay classpath khác do plugin cấu hình. Mỗi ngữ cảnh có quy tắc resolution riêng.
+**General lesson:** identify whether a dependency belongs to the project graph, plugin realm, provider/tool path, or another plugin-configured classpath. Each context has its own resolution rules.
 
-### 10.4. Plugin có dependency đã đóng gói/shaded
+### 10.4. Plugins with shaded/bundled dependencies
 
-Một plugin có thể đã *shade* hoặc nhúng thư viện vào chính JAR của plugin. Nếu vậy, thêm một version mới dưới `<plugin><dependencies>` **không chắc thay thế mã đã đóng gói sẵn**. Việc nâng plugin hoặc nhận bản vá từ tác giả có thể là cách đúng hơn.
+A plugin may have *shaded* or embedded a library inside the plugin's own JAR. If so, adding a new version under `<plugin><dependencies>` **may not replace the pre-bundled code**. Upgrading the plugin or obtaining a patched release from the author may be the proper path.
 
-Không cố sửa lỗ hổng bảo mật bằng cách thêm một JAR khác version rồi tuyên bố tất cả class của plugin đã được thay. Xác minh chính xác artifact, bytecode, class loading và thử plugin goal thực tế.
+Do not attempt to patch a security vulnerability by adding a different JAR version and claiming all plugin classes were replaced. Verify the exact artifact, bytecode, class loading, and test the real plugin goal.
 
-### 10.5. Plugin transitive dependencies cũng có version conflict riêng
+### 10.5. Plugin transitive dependencies have their own version conflicts
 
-Các dependencies mà plugin sử dụng có thể tiếp tục kéo thêm nhiều thư viện transitively và gặp conflict trong **plugin graph**. Một entry trong project `dependencyManagement` không làm Maven hòa giải các conflict đó theo chính sách project.
+Dependencies used by a plugin can transitively pull in more libraries and hit conflicts within the **plugin graph**. An entry in project `dependencyManagement` does not cause Maven to mediate those conflicts using project policy.
 
-Khai thêm `<plugin><dependencies>` có thể bổ sung hoặc yêu cầu phiên bản khác và làm thay đổi graph plugin, nhưng không bảo đảm mọi override đều an toàn. Thư viện plugin cũ có thể gọi API đã bị xóa ở version mới, gây `NoSuchMethodError` hoặc `ClassNotFoundException` trong Maven build, ngay cả khi ứng dụng của bạn vẫn compile thành công.
+Adding `<plugin><dependencies>` can supplement or request different versions and alter the plugin graph, yet does not guarantee every override is safe. Older plugin libraries may call APIs removed in a newer version, causing `NoSuchMethodError` or `ClassNotFoundException` in the Maven build even when your application still compiles.
 
-### 10.6. Dependencies của plugin không phải dependencies của ứng dụng
+### 10.6. Plugin dependencies are not application dependencies
 
-Nếu một plugin được khai dùng `commons-lang3`, điều đó **không tự thêm `commons-lang3` vào runtime classpath của ứng dụng**. Muốn source code Java ứng dụng import `org.apache.commons.lang3.StringUtils`, hãy khai project dependency tương ứng ở `<project><dependencies>`.
+If a plugin is declared to use `commons-lang3`, that **does not automatically add `commons-lang3` to the application's runtime classpath**. For application Java code to import `org.apache.commons.lang3.StringUtils`, declare the corresponding project dependency in `<project><dependencies>`.
 
-Ngược lại, một thư viện chỉ có trong project dependencies không nhất thiết xuất hiện trong class realm của plugin. Không xem việc “Maven đã download file này” là chứng cứ nó đã được chọn trong đúng classloader.
+Conversely, a library present only in project dependencies does not necessarily appear in a plugin's class realm. Do not treat "Maven downloaded this file" as proof it was selected in the right classloader.
 
-## 11. Quy trình điều tra một lỗi ở plugin dependency
+## 11. Workflow for investigating a plugin dependency error
 
-**Bước 1 — đọc loại lỗi.**
+**Step 1 — classify the error.**
 
-- `Cannot resolve plugin` hoặc `PluginResolutionException`: có thể là thiếu plugin/artifact, repository, credentials hoặc plugin dependency.
-- `NoClassDefFoundError`, `ClassNotFoundException`, `NoSuchMethodError` khi đang chạy plugin goal: có thể là mismatch trong plugin realm, plugin provider hoặc runtime path.
-- Lỗi biên dịch Java như `package ... does not exist`: thường liên quan project compile classpath; không vội sửa plugin dependencies.
-- `Tests run: 0` hoặc test runtime lỗi: xem Failsafe/Surefire discovery, provider, test classpath và cấu hình plugin.
+- `Cannot resolve plugin` or `PluginResolutionException`: could be missing plugin/artifact, repository, credentials, or plugin dependency.
+- `NoClassDefFoundError`, `ClassNotFoundException`, `NoSuchMethodError` while running a plugin goal: could be a mismatch in plugin realm, plugin provider, or runtime path.
+- Java compile errors like `package ... does not exist`: usually related to project compile classpath; do not rush to edit plugin dependencies.
+- `Tests run: 0` or test runtime failure: check Failsafe/Surefire discovery, provider, test classpath, and plugin configuration.
 
-**Bước 2 — ghi lại ngữ cảnh thực tế.**
+**Step 2 — capture actual context.**
 
 ~~~bash
 mvn -version
@@ -662,134 +662,134 @@ mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom.xml
 ~~~
 
-Đặc biệt xem Maven Wrapper, JDK đang chạy Maven, profile đang active, parent/pluginManagement và version plugin. Một plugin version khác có thể có transitive graph khác.
+Check specifically Maven Wrapper, JDK running Maven, active profiles, parent/`pluginManagement`, and plugin versions. A different plugin version can have a different transitive graph.
 
-**Bước 3 — xác nhận project graph.**
+**Step 3 — confirm the project graph.**
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Mục tiêu: xác định phiên bản ứng dụng đang dùng. **Không dùng kết quả này làm bằng chứng đầy đủ cho plugin realm.**
+Goal: verify which versions the application uses. **Do not use this result as sufficient proof for the plugin realm.**
 
-**Bước 4 — xác nhận plugin artifacts và dependency.**
+**Step 4 — confirm plugin artifacts and dependencies.**
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
 ~~~
 
-Lệnh giúp xác định plugin dependencies. Nếu cần tìm classloader đúng goal, chạy **chính goal bị lỗi** với `-X` và nhìn phần plugin realm. Debug output có thể dài và chứa cấu hình môi trường, repository URLs hoặc dữ liệu nhạy cảm; phải lọc trước khi gửi ra ngoài.
+This helps identify plugin dependencies. When needing the exact goal's classloader, run **the failing goal itself** with `-X` and examine the plugin realm section. Debug output can be long and expose environment config, repository URLs, or sensitive data; redact before sharing externally.
 
-**Bước 5 — xem plugin POM và tài liệu tương thích.**
+**Step 5 — inspect plugin POM and compatibility docs.**
 
-Đọc version plugin được chọn, POM artifact của plugin, dependency graph của nó và release notes. Nếu gặp `NoSuchMethodError` trong plugin, xác định class/method thuộc artifact nào và version nào đang được plugin realm nạp. **Đừng cho rằng version trong project BOM là version plugin đã load.**
+Check the selected plugin version, plugin POM artifact, its dependency graph, and release notes. If encountering `NoSuchMethodError` inside a plugin, identify which artifact owns the class/method and which version the plugin realm loaded. **Do not assume the version in the project BOM is what the plugin loaded.**
 
-**Bước 6 — chọn cách sửa ít rủi ro.**
+**Step 6 — choose the lowest-risk fix.**
 
-Ưu tiên thứ tự cân nhắc:
+Consider in priority order:
 
-1. Nâng **chính plugin** lên version được dự án hỗ trợ và đã chứa bản vá/compatible dependency.
-2. Nếu tài liệu plugin cho phép, dùng plugin-specific configuration cho công cụ/provider/processor path.
-3. Nếu cần thiết và an toàn, khai dependency cụ thể dưới `<plugin><dependencies>` với version đã kiểm thử.
-4. Tập trung cấu hình nhiều module bằng parent `pluginManagement`, không dùng project BOM như công cụ ép plugin library.
-5. Kiểm tra dependency của project bằng `dependencyManagement`/BOM **khi lỗi thực sự nằm ở project graph**.
+1. Upgrade **the plugin itself** to a project-supported version containing the fix/compatible dependency.
+2. If plugin docs support it, use plugin-specific configuration for tool/provider/processor paths.
+3. If necessary and safe, declare a specific dependency under `<plugin><dependencies>` with a tested version.
+4. Centralize multi-module setup using parent `pluginManagement`, rather than treating a project BOM as a tool to force plugin libraries.
+5. Inspect project dependencies with `dependencyManagement`/BOM **when the error actually lies in the project graph**.
 
-**Bước 7 — xác minh lại.**
+**Step 7 — re-verify.**
 
-Chạy goal plugin hoặc lifecycle build có liên quan và `mvn clean verify` khi phù hợp. Kiểm tra plugin realm/debug, project tree và test runtime. Một build xanh ở `validate` không chứng minh ứng dụng chạy đúng nếu vấn đề là runtime API compatibility; cần test theo chính đường bị lỗi.
+Run the relevant plugin goal or lifecycle build and `mvn clean verify` as appropriate. Inspect the plugin realm/debug, project tree, and test runtime. A green `validate` build does not prove the application works if the issue is runtime API compatibility; test along the exact failing path.
 
-## 12. Những sai lầm thường gặp và hướng sửa
+## 12. Common mistakes and fixes
 
-| Nhận định hoặc thao tác sai | Cách hiểu/hướng sửa |
+| Wrong belief or action | Correct understanding / fix |
 | --- | --- |
-| “BOM nhập vào dependencyManagement sẽ ép mọi plugin dùng đúng version đó.” | Sai; BOM quản lý project dependencies. Xem plugin realm, version plugin và plugin-specific dependencies. |
-| “Đặt version compiler plugin ở dependencyManagement.” | Compiler Plugin là **plugin**; pin version trong `build/plugins` hoặc parent `pluginManagement`. |
-| “pluginManagement tự chạy mọi goal đã khai.” | Không; plugin cần được sử dụng/bind phù hợp. |
-| “Đặt commons-lang3 ở plugin dependencies giúp App.java import được StringUtils.” | Sai; mã ứng dụng cần project dependency. |
-| “Maven dependency:tree liệt kê toàn bộ plugin transitive graph.” | Sai; tree thông thường dành cho project dependencies. Dùng `resolve-plugins`/` -X `. |
-| “Một plugin tải JAR 3.12.0 có nghĩa app dùng 3.12.0.” | Không; cần xem classpath của project hoặc runtime thích hợp. |
-| “Hai version khác nhau trong log luôn gây conflict.” | Không nhất thiết; có thể thuộc class realms khác nhau. |
-| “Thay version project dependencyManagement sẽ sửa NoSuchMethodError trong plugin.” | Chưa chắc; thường cần sửa plugin/version của chính plugin. |
-| “Override plugin dependency mới nhất luôn tốt hơn.” | Không; plugin có thể chưa tương thích hoặc đã shade thư viện cũ. |
-| “Chỉ cần đổi plugin dependency version ở parent BOM import.” | BOM import không mang theo pluginManagement; cần parent POM hoặc plugin declaration riêng. |
-| “Version annotation processor luôn do dependencyManagement quản lý.” | Tùy Compiler Plugin và cấu hình processor path; đọc đúng documentation plugin. |
-| “Maven -X luôn an toàn để gửi qua ticket công khai.” | Debug có thể lộ metadata/môi trường hoặc secret; lọc/ẩn thông tin nhạy cảm. |
+| "A BOM imported into `dependencyManagement` forces every plugin to use that version." | False; BOM manages project dependencies. Inspect plugin realm, plugin version, and plugin-specific dependencies. |
+| "Put the compiler plugin version in `dependencyManagement`." | Compiler Plugin is a **plugin**; pin its version in `build/plugins` or parent `pluginManagement`. |
+| "`pluginManagement` automatically runs every declared goal." | No; plugins must be used/bound properly. |
+| "Putting `commons-lang3` in plugin dependencies lets `App.java` import `StringUtils`." | False; application code needs a project dependency. |
+| "Maven `dependency:tree` lists the entire plugin transitive graph." | False; ordinary tree is for project dependencies. Use `resolve-plugins`/`-X`. |
+| "A plugin downloaded JAR 3.12.0 means the app uses 3.12.0." | No; check the project's classpath or appropriate runtime. |
+| "Two different versions in logs always mean a conflict." | Not necessarily; they can belong to separate class realms. |
+| "Changing project `dependencyManagement` version will fix `NoSuchMethodError` in a plugin." | Unlikely; usually requires fixing the plugin or its version. |
+| "Overriding to the latest plugin dependency is always better." | No; the plugin may be incompatible or have shaded older libraries. |
+| "Just change the plugin dependency version in the parent BOM import." | BOM import does not carry `pluginManagement`; use a parent POM or separate plugin declaration. |
+| "Annotation processor versions are always managed by `dependencyManagement`." | Depends on Compiler Plugin and processor path config; read the exact plugin documentation. |
+| "`mvn -X` is always safe to paste into public tickets." | Debug logs can leak environment metadata or secrets; filter/redact sensitive info. |
 
-## 13. Checklist thiết kế build Maven có BOM và plugin
+## 13. Checklist for designing Maven builds with BOMs and plugins
 
-- [ ] Phân biệt hai câu hỏi: version **ứng dụng sử dụng** và version **plugin dùng để chạy goal**.
-- [ ] Nhập BOM dưới `project/dependencyManagement` với `type=pom` và `scope=import`; không giả định nó nhập plugin policy.
-- [ ] Giữ `pluginManagement` ở parent khi muốn quản lý version/configuration plugins xuyên modules.
-- [ ] Pin version của các Maven plugins quan trọng.
-- [ ] Không dùng project `dependencyManagement` để kỳ vọng sửa plugin transitive dependencies.
-- [ ] Nếu thêm `plugin/dependencies`, chọn version tương thích theo tài liệu plugin.
-- [ ] Đã kiểm tra `dependency:tree` cho project graph.
-- [ ] Đã kiểm tra `dependency:resolve-plugins` và/hoặc `-X` cho plugin artifacts/realm.
-- [ ] Đã dùng `help:effective-pom` xác nhận vị trí của dependencyManagement và plugin dependencies.
-- [ ] Khi sửa lỗi, đã xác định classpath thuộc project, plugin, provider hay annotation processor.
-- [ ] Không nâng một thư viện trong plugin realm để vá lỗ hổng khi plugin đã shade mã cần vá.
-- [ ] Đã chạy goal plugin bị ảnh hưởng và toàn bộ build/test cần thiết.
-- [ ] Khi thấy version khác nhau giữa local và CI, kiểm tra Maven core, JDK, parent, pluginManagement và repository.
-- [ ] Không commit log debug hoặc effective settings chứa thông tin nhạy cảm.
-- [ ] Ghi trong PR nguyên nhân, phiên bản trước/sau, scope sửa và kết quả thử.
+- [ ] Distinguish two questions: version **the application uses** and version **a plugin uses to run its goal**.
+- [ ] Import BOMs under `project/dependencyManagement` with `type=pom` and `scope=import`; do not assume it imports plugin policy.
+- [ ] Keep `pluginManagement` in the parent when managing plugin versions/configurations across modules.
+- [ ] Pin versions of critical Maven plugins.
+- [ ] Do not use project `dependencyManagement` expecting to fix plugin transitive dependencies.
+- [ ] If adding `plugin/dependencies`, pick compatible versions per plugin documentation.
+- [ ] Checked `dependency:tree` for the project graph.
+- [ ] Checked `dependency:resolve-plugins` and/or `-X` for plugin artifacts/realms.
+- [ ] Used `help:effective-pom` to confirm the placement of `dependencyManagement` and plugin dependencies.
+- [ ] When fixing errors, identified whether the classpath belongs to project, plugin, provider, or annotation processor.
+- [ ] Do not upgrade a library in a plugin realm to patch a vulnerability when the plugin shaded the vulnerable code.
+- [ ] Ran the affected plugin goal and full required build/tests.
+- [ ] When versions differ between local and CI, checked Maven core, JDK, parent, `pluginManagement`, and repositories.
+- [ ] Never commit debug logs or effective settings containing sensitive information.
+- [ ] Documented root cause, before/after versions, fix scope, and test results in the PR.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-**Bài 1 — xác định phạm vi.** Trong `<dependencyManagement>` của project có `commons-lang3:3.14.0`; trong plugin `maven-antrun-plugin` có dependency `commons-lang3:3.12.0`. `dependency:tree` của project cần cho thấy bản nào nếu project có dependency không khai version?
+**Exercise 1 — identifying scope.** Project `<dependencyManagement>` has `commons-lang3:3.14.0`; `maven-antrun-plugin` has dependency `commons-lang3:3.12.0`. Which version should project `dependency:tree` show if the project declares the dependency without a version?
 
-**Đáp án:** `3.14.0`, vì project dependencyManagement quản lý version của project dependency; `3.12.0` ở plugin realm không được tự thêm vào project graph.
+**Answer:** `3.14.0`, because project `dependencyManagement` manages project dependency versions; `3.12.0` in the plugin realm is not added to the project graph.
 
-**Bài 2 — BOM.** Một team-bom nhập vào `dependencyManagement` quản lý JUnit, SLF4J và Jackson. Maven Surefire Plugin và Maven Compiler Plugin có tự nâng dependencies nội bộ theo BOM không?
+**Exercise 2 — BOM.** A `team-bom` imported into `dependencyManagement` manages JUnit, SLF4J, and Jackson. Do Maven Surefire Plugin and Maven Compiler Plugin automatically upgrade their internal dependencies according to the BOM?
 
-**Đáp án:** không. BOM có thể điều khiển JUnit/SLF4J/Jackson trên project test/runtime classpath mà plugins sử dụng làm **đầu vào**; nó không tự quản lý dependencies nội bộ để chạy plugin goal.
+**Answer:** No. The BOM can govern JUnit/SLF4J/Jackson on the project test/runtime classpath that plugins use as **inputs**; it does not automatically manage internal dependencies used to execute plugin goals.
 
-**Bài 3 — plugin version.** Nên đặt `maven-compiler-plugin:3.14.0` trong `dependencyManagement` hay `pluginManagement`?
+**Exercise 3 — plugin version.** Should `maven-compiler-plugin:3.14.0` go in `dependencyManagement` or `pluginManagement`?
 
-**Đáp án:** `pluginManagement` (hoặc `build/plugins` của module), vì đó là version của một plugin, không phải dependency thông thường của project.
+**Answer:** `pluginManagement` (or module `build/plugins`), because it is a plugin version, not an ordinary project dependency.
 
-**Bài 4 — parent và BOM.** Project chỉ nhập `team-bom` với `scope=import`. Nó có tự kế thừa `build/pluginManagement` từ POM của BOM không?
+**Exercise 4 — parent and BOM.** A project only imports `team-bom` with `scope=import`. Does it automatically inherit `build/pluginManagement` from the BOM's POM?
 
-**Đáp án:** không. Import BOM nhập managed project dependencies; kế thừa parent `<parent>` mới là một cơ chế khác có thể mang theo pluginManagement.
+**Answer:** No. BOM import imports managed project dependencies; parent inheritance `<parent>` is a separate mechanism that can carry `pluginManagement`.
 
-**Bài 5 — thí nghiệm.** Đổi `commons.project.version` trong lab từ `3.14.0` thành `3.13.0` mà giữ plugin dependency `3.12.0`. Dự đoán `dependency:tree` và plugin `-X`.
+**Exercise 5 — experiment.** Change `commons.project.version` in the lab from `3.14.0` to `3.13.0` while keeping plugin dependency `3.12.0`. Predict `dependency:tree` and plugin `-X`.
 
-**Đáp án:** project tree chọn 3.13.0; plugin declaration vẫn yêu cầu 3.12.0, và cần xem plugin realm để xác nhận version thực sự nạp.
+**Answer:** project tree picks 3.13.0; plugin declaration still requests 3.12.0, and inspect the plugin realm to verify the actually loaded version.
 
-**Bài 6 — lỗi classloader.** Một plugin lỗi `NoSuchMethodError` từ thư viện mà nó cần. Thêm version mới ở project `dependencyManagement` đã đủ chứng minh lỗi được khắc phục chưa?
+**Exercise 6 — classloader error.** A plugin throws `NoSuchMethodError` from a library it needs. Is adding a new version in project `dependencyManagement` enough proof that the error is fixed?
 
-**Đáp án:** chưa. Cần xác định lỗi thuộc classrealm nào, kiểm tra plugin version/dependency của chính plugin, thử sửa có hỗ trợ và chạy lại plugin goal.
+**Answer:** Not yet. Determine which classrealm the error belongs to, check the plugin's own version/dependencies, apply a supported fix, and re-run the plugin goal.
 
-**Bài 7 — dependencyManagement có ảnh hưởng gián tiếp tới plugin không?**
+**Exercise 7 — does dependencyManagement indirectly affect plugins?**
 
-**Đáp án:** có thể ảnh hưởng **dữ liệu mà plugin thao tác** (ví dụ project/test classpath), nhưng không tự thay version các thư viện plugin nạp trong class realm của nó.
+**Answer:** It can affect **the data a plugin operates on** (such as project/test classpaths), yet does not automatically change versions of libraries loaded by the plugin in its own class realm.
 
-**Bài 8 — gợi ý thiết kế parent POM.** Team muốn quản lý cả version dependencies ứng dụng và version Maven plugins. Nên tổ chức thế nào?
+**Exercise 8 — parent POM design tip.** A team wants to manage both application dependency versions and Maven plugin versions. How should it organize them?
 
-**Đáp án:** project dependency versions trong BOM/parent `dependencyManagement`; Maven plugin versions/configuration trong parent `pluginManagement`; plugin-specific dependencies chỉ khai ở từng plugin khi thực sự cần và đã kiểm tra compatibility.
+**Answer:** project dependency versions in BOM/parent `dependencyManagement`; Maven plugin versions/configuration in parent `pluginManagement`; plugin-specific dependencies declared only on individual plugins when genuinely needed and tested for compatibility.
 
-## 15. Tổng kết
+## 15. Summary
 
-`dependencyManagement` là công cụ quan trọng để ổn định **dependency graph của dự án**, kể cả khi dùng BOM import. Nhưng nó có **ranh giới rõ ràng**: các thư viện để chạy **Maven plugin** và các dependency bắc cầu của plugin không tự bị quản lý bởi project dependencyManagement.
+`dependencyManagement` is an essential tool for stabilizing **a project's dependency graph**, including when using BOM imports. Yet it has a **clear boundary**: libraries used to run **Maven plugins** and transitive dependencies of plugins are not automatically managed by project `dependencyManagement`.
 
-Hãy xem:
+Keep in mind:
 
 ~~~text
 project dependency policy  → dependencyManagement / BOM
 plugin version & setup     → pluginManagement / build/plugins
-plugin-specific libraries  → plugin/dependencies (hoặc cấu hình plugin phù hợp)
-chứng cứ project graph     → dependency:tree
-chứng cứ plugin resolution → dependency:resolve-plugins / -X plugin realm
-model sau khi ghép          → help:effective-pom
+plugin-specific libraries  → plugin/dependencies (or suitable plugin config)
+project graph evidence     → dependency:tree
+plugin resolution evidence → dependency:resolve-plugins / -X plugin realm
+merged model               → help:effective-pom
 ~~~
 
-Khi sửa vấn đề version, hãy tìm **đúng lớp** trước; không sửa BOM nếu lỗi thực chất nằm ở plugin realm, và không override plugin library nếu lỗi là project runtime classpath.
+When fixing version issues, locate **the right layer** first; do not edit the BOM if the bug actually lies in a plugin realm, and do not override plugin libraries if the issue is the project runtime classpath.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official references
 
-1. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): dependency management, transitive dependencies, BOM import; xác nhận rõ project dependency management không chi phối plugin dependencies.
-2. [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): cấu hình plugin, version, `<dependencies>` dưới plugin, `pluginManagement`.
-3. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): cấu trúc `dependencies`, `dependencyManagement`, `build/plugins` và `pluginManagement`.
-4. [Maven Dependency Plugin — dependency:resolve-plugins](https://maven.apache.org/plugins/maven-dependency-plugin/resolve-plugins-mojo.html): giải quyết plugins và dependencies của chúng.
-5. [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): xem resolved **project dependency graph**.
-6. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): xem POM sau inheritance/profile/management.
-7. [Maven Help Plugin — help:describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): xem tham số/goal của plugin khi điều tra hành vi thực tế.
+1. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): dependency management, transitive dependencies, BOM import; explicitly confirms project dependency management does not govern plugin dependencies.
+2. [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): plugin configuration, versions, `<dependencies>` under plugin, `pluginManagement`.
+3. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): structure of `dependencies`, `dependencyManagement`, `build/plugins`, and `pluginManagement`.
+4. [Maven Dependency Plugin — dependency:resolve-plugins](https://maven.apache.org/plugins/maven-dependency-plugin/resolve-plugins-mojo.html): resolving plugins and their dependencies.
+5. [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): viewing the resolved **project dependency graph**.
+6. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): viewing the POM after inheritance/profiles/management.
+7. [Maven Help Plugin — help:describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): inspecting plugin parameters/goals when investigating actual behavior.

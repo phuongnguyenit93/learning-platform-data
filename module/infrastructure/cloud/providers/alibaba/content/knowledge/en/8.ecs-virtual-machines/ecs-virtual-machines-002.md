@@ -1,72 +1,72 @@
-# Chọn instance family, CPU, RAM và kiến trúc bộ xử lý cho Alibaba Cloud ECS
+# Choosing Instance Family, CPU, RAM, and Processor Architecture for Alibaba Cloud ECS
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Elastic Compute Service (ECS)** là dịch vụ máy chủ ảo của Alibaba Cloud, giúp triển khai ứng dụng trong VPC mà không phải quản lý máy chủ vật lý. Trong module **CLOUD_PROVIDERS_ALIBABA**, ECS có thể chạy ứng dụng Spring Boot, web server, worker xử lý dữ liệu, thành phần container hoặc dịch vụ nội bộ kết nối OSS, cơ sở dữ liệu, serverless và hệ thống sự kiện. Chọn cấu hình ECS là quyết định ảnh hưởng trực tiếp đến **hiệu năng, độ ổn định, khả năng mở rộng, bảo mật và chi phí**.
+**Elastic Compute Service (ECS)** is Alibaba Cloud's virtual server service, enabling application deployment inside a VPC without managing physical servers. In the **CLOUD_PROVIDERS_ALIBABA** module, ECS can run Spring Boot applications, web servers, data processing workers, container components, or internal services connecting to OSS, databases, serverless, and event systems. Choosing an ECS configuration is a decision that directly impacts **performance, stability, scalability, security, and cost**.
 
-Bài học thuộc chương **Máy chủ ảo ECS**, đi sâu vào câu hỏi **“Chọn instance family, CPU, RAM và kiến trúc bộ xử lý như thế nào?”**. Sau khi học, bạn có thể:
+This lesson belongs to the **ECS Virtual Machines** chapter and delves into the question: **"How do you choose the instance family, CPU, RAM, and processor architecture?"** After studying it, you will be able to:
 
-1. Đọc tên ECS instance type và suy ra họ tài nguyên, loại CPU, thế hệ và cấu hình vCPU/RAM theo quy ước.
-2. Phân biệt các nhóm **general-purpose (g)**, **compute-optimized (c)**, **memory-optimized (r)** cùng những họ đặc thù.
-3. Tính nhu cầu vCPU và bộ nhớ ban đầu từ các chỉ số vận hành, rồi chọn cấu hình có khoảng dự phòng hợp lý.
-4. So sánh **x86-64 Intel/AMD** và **Arm64 YiTian** theo tính tương thích image, binary, container, Java và native dependency.
-5. Nhận biết tình huống nghẽn CPU, RAM, network hoặc cloud disk để tránh nâng cấp sai tài nguyên.
-6. Thiết kế cách thử tải, đo lường, lựa chọn chi phí và thay đổi cấu hình an toàn.
+1. Read an ECS instance type name and deduce its resource family, CPU type, generation, and vCPU/RAM specification by convention.
+2. Distinguish **general-purpose (g)**, **compute-optimized (c)**, **memory-optimized (r)**, and specialized families.
+3. Calculate initial vCPU and memory requirements from operational metrics, then select a configuration with appropriate headroom.
+4. Compare **x86-64 Intel/AMD** and **Arm64 YiTian** in terms of image, binary, container, Java, and native dependency compatibility.
+5. Recognize CPU, RAM, network, or cloud disk bottlenecks to avoid upgrading the wrong resource.
+6. Design load testing, measurement, cost selection, and safe configuration changes.
 
-**Giới hạn:** Ví dụ instance type chỉ minh họa quy ước và tỷ lệ thông dụng. Alibaba Cloud có thể thay đổi loại instance có bán, số liệu hiệu năng, quota, giá và tính năng theo region/AZ. Khi đặt mua, phải đối chiếu trang **ECS Instance Families**, **ECS Instance Type Selection**, bảng giá và trạng thái còn tài nguyên trong vùng triển khai thực tế.
+**Scope limits:** Example instance types only illustrate conventions and common ratios. Alibaba Cloud may change available instance types, performance figures, quotas, pricing, and features by region/AZ. When purchasing, verify against the official **ECS Instance Families** and **ECS Instance Type Selection** pages, pricing tables, and actual resource inventory in the target deployment zone.
 
-## 2. Tách instance family, instance type và máy chủ ECS
+## 2. Separating Instance Family, Instance Type, and ECS Server
 
-Một ECS hoàn chỉnh gồm nhiều quyết định:
+A complete ECS setup involves multiple decisions:
 
-| Quyết định | Ý nghĩa | Ví dụ |
+| Decision | Meaning | Example |
 | --- | --- | --- |
-| **Instance family** | Dòng phần cứng/hiệu năng theo nhu cầu | g9i, c9i, r9i |
-| **Instance type/size** | Cấu hình cụ thể của dòng đó | ecs.g9i.xlarge |
-| **Architecture** | Tập lệnh của CPU/kiến trúc chạy binary | x86-64 hoặc Arm64 |
-| **Image** | Hệ điều hành/ảnh khởi tạo phù hợp kiến trúc | Linux x86_64 hay Linux aarch64 |
-| **System/data disk** | Ổ đĩa, hiệu năng và dung lượng | ESSD phù hợp IOPS/throughput |
-| **Network** | VPC, vSwitch, ENI, private/public IP, bandwidth | vSwitch trong AZ-A |
-| **Billing** | Cách trả tiền và vòng đời | Pay-as-you-go, subscription, spot nếu hỗ trợ |
+| **Instance family** | Hardware/performance line for specific needs | g9i, c9i, r9i |
+| **Instance type/size** | Specific configuration within that family | ecs.g9i.xlarge |
+| **Architecture** | CPU instruction set / binary execution architecture | x86-64 or Arm64 |
+| **Image** | Operating system / boot image matching the architecture | Linux x86_64 or Linux aarch64 |
+| **System/data disk** | Disk, performance level, and capacity | ESSD with appropriate IOPS/throughput |
+| **Network** | VPC, vSwitch, ENI, private/public IP, bandwidth | vSwitch in AZ-A |
+| **Billing** | Payment method and lifecycle | Pay-as-you-go, subscription, spot if supported |
 
-**Instance family** là nhóm các type có đặc điểm phần cứng và tỷ lệ CPU/RAM tương đồng. **Instance type** là một cấu hình cụ thể trong nhóm, xác định số vCPU, RAM và các hạn mức hiệu năng như network bandwidth, packet rate hoặc disk I/O.
+An **instance family** is a group of types sharing similar hardware characteristics and CPU/RAM ratios. An **instance type** is a specific specification within the group, defining the vCPU count, RAM, and performance limits such as network bandwidth, packet rate, or disk I/O.
 
-Không thể đánh giá máy chủ chỉ bằng “có 8 vCPU và 32 GiB RAM”. Hai instance cùng số CPU/RAM nhưng khác thế hệ, CPU vendor, storage/network limit hoặc mô hình chia sẻ tài nguyên có thể cho hiệu năng khác nhau dưới cùng workload.
+You cannot evaluate a server simply by "it has 8 vCPUs and 32 GiB of RAM." Two instances with the same CPU/RAM counts but different generations, CPU vendors, storage/network limits, or resource-sharing models can deliver different performance under the same workload.
 
 ~~~mermaid
 flowchart TD
-    Goal["Yêu cầu ứng dụng và SLO"] --> Family["Chọn instance family"]
-    Family --> Size["Chọn vCPU/RAM và instance size"]
-    Size --> Arch["Chọn kiến trúc CPU và image"]
-    Arch --> IO["Kiểm tra disk/network/ENI/GPU"]
-    IO --> Avail["Kiểm tra region/AZ, quota và tồn kho"]
-    Avail --> Benchmark["Benchmark và đánh giá chi phí"]
-    Benchmark --> Deploy["Triển khai, đo và điều chỉnh"]
+    Goal["Application requirements and SLOs"] --> Family["Choose instance family"]
+    Family --> Size["Choose vCPU/RAM and instance size"]
+    Size --> Arch["Choose CPU architecture and image"]
+    Arch --> IO["Check disk/network/ENI/GPU"]
+    IO --> Avail["Check region/AZ, quotas, and inventory"]
+    Avail --> Benchmark["Benchmark and evaluate cost"]
+    Benchmark --> Deploy["Deploy, measure, and adjust"]
 ~~~
 
-## 3. Đọc tên ECS instance type
+## 3. Reading ECS Instance Type Names
 
-Alibaba Cloud thường đặt tên theo mẫu:
+Alibaba Cloud generally names types following the pattern:
 
 ~~~text
 ecs.<family>.<size>
 ~~~
 
-Ví dụ **ecs.g9i.xlarge**:
+Example **ecs.g9i.xlarge**:
 
-- **ecs**: mã dịch vụ Elastic Compute Service.
-- **g**: nhóm general-purpose, thường 1 vCPU : 4 GiB RAM.
-- **9**: thế hệ của family.
-- **i**: hậu tố chỉ CPU Intel trong quy ước của những family này.
-- **xlarge**: size thường tương ứng 4 vCPU; family g cho 16 GiB RAM.
+- **ecs**: Elastic Compute Service code.
+- **g**: general-purpose group, typically 1 vCPU : 4 GiB RAM.
+- **9**: generation of the family.
+- **i**: suffix indicating Intel CPU in the naming convention of these families.
+- **xlarge**: size typically corresponding to 4 vCPUs; family g gives 16 GiB RAM.
 
-Ví dụ **ecs.c9i.2xlarge**: family compute-optimized c9i; size 2xlarge thường là **8 vCPU** và tỷ lệ 1:2 nên RAM **16 GiB**.
+Example **ecs.c9i.2xlarge**: compute-optimized c9i family; size 2xlarge is typically **8 vCPUs** and a 1:2 ratio gives **16 GiB** RAM.
 
-Ví dụ **ecs.r9i.2xlarge**: family memory-optimized r9i; size 2xlarge thường là **8 vCPU**, tỷ lệ 1:8 nên RAM **64 GiB**.
+Example **ecs.r9i.2xlarge**: memory-optimized r9i family; size 2xlarge is typically **8 vCPUs**, and a 1:8 ratio gives **64 GiB** RAM.
 
-### 3.1. Quy ước kích thước phổ biến
+### 3.1. Common Size Conventions
 
-| Size | Số vCPU theo quy ước thông dụng |
+| Size | Typical vCPU Count by Convention |
 | --- | ---: |
 | small | 1 |
 | large | 2 |
@@ -77,416 +77,416 @@ Ví dụ **ecs.r9i.2xlarge**: family memory-optimized r9i; size 2xlarge thườn
 | 8xlarge | 32 |
 | 16xlarge | 64 |
 
-**Lưu ý:** Đây là quy tắc đọc tên cho nhiều họ ECS phổ biến; một số family đặc biệt có hậu tố và quy tắc kích thước khác. Luôn dùng bảng thông số chính thức của **đúng instance type** để xác nhận.
+**Note:** These are naming rules for many common ECS families; certain specialized families use different suffixes and sizing rules. Always use the official specification table for the **exact instance type** to confirm.
 
-### 3.2. Hậu tố bộ xử lý và tính năng
+### 3.2. Processor and Feature Suffixes
 
-| Hậu tố ví dụ | Ý nghĩa trong các family liên quan |
+| Example Suffix | Meaning in Related Families |
 | --- | --- |
 | **i** | Intel |
 | **a** | AMD |
 | **ae** | AMD-enhanced |
-| **y** | Alibaba Cloud YiTian, kiến trúc Arm |
-| **ne / nex** | Nâng cao khả năng network của một số family |
-| **se** | Nâng cao khả năng storage của một số family |
+| **y** | Alibaba Cloud YiTian, Arm architecture |
+| **ne / nex** | Network-enhanced capability in certain families |
+| **se** | Storage-enhanced capability in certain families |
 
-Các ký tự không thể được diễn giải tách khỏi toàn bộ family. Đặc biệt, một ký tự **i** trong tên họ local SSD hoặc chuỗi GPU có thể mang ý nghĩa khác cách đọc hậu tố Intel. Bảng quy ước instance naming của ECS mới là nguồn quyết định.
+Characters cannot be interpreted in isolation from the full family name. In particular, an **i** in a local SSD family name or GPU series may carry a different meaning from the Intel suffix. The ECS instance naming convention table is the authoritative reference.
 
-**Thế hệ cao hơn** thường đem lại công nghệ mới, nhưng không thể suy ra rằng mỗi vCPU của mọi thế hệ cao hơn đều nhanh hơn với mọi workload. Việc đo CPU feature, tần số, latency, network, disk và giá phải dựa trên loại instance và ứng dụng thật.
+A **higher generation** usually brings newer technology, but you cannot assume every vCPU of every newer generation is faster for every workload. Measuring CPU features, clock frequency, latency, network, disk, and pricing must be based on the actual instance type and application.
 
-## 4. Chọn nhóm instance family theo tài nguyên chi phối
+## 4. Choosing an Instance Family by Dominant Resource
 
-Ba nhóm đầu tiên nên xem khi triển khai ứng dụng doanh nghiệp thường là **c**, **g** và **r**.
+The first three groups to consider for enterprise application deployments are usually **c**, **g**, and **r**.
 
-| Family | Tỷ lệ vCPU : RAM phổ biến | Phù hợp với | Cần chú ý |
+| Family | Common vCPU : RAM Ratio | Suitable For | Things to Watch |
 | --- | --- | --- | --- |
-| **c — compute-optimized** | 1 : 2 GiB | CPU-bound API, batch, mã hóa, phân tích và một số web worker | RAM có thể hạn chế với ứng dụng cache/JVM lớn |
-| **g — general-purpose** | 1 : 4 GiB | Spring Boot, API, web server, ứng dụng doanh nghiệp, worker cân bằng | Cần kiểm tra bottleneck thực tế |
-| **r — memory-optimized** | 1 : 8 GiB | Cache, in-memory analytics, JVM heap lớn, database nhiều cache | Không nên trả thêm RAM nếu workload không sử dụng |
-| **u — universal** | Nhiều tỷ lệ (1:1, 1:2, 1:4, 1:8) tùy type | Workload thông dụng nhạy chi phí | Xác minh CPU platform, hiệu năng và thông số type |
-| **e — economy** | Phụ thuộc type | Dev/test, workload nhỏ nhạy chi phí | Khả năng chia sẻ tài nguyên; phù hợp khi chấp nhận biến thiên |
-| **t — burstable** | Phụ thuộc type | Ứng dụng tải thấp, thỉnh thoảng tăng CPU | CPU credits và baseline; nguy cơ giảm tốc độ khi hết credit |
-| **hf** (hfc/hfg/hfr...) | Thường theo c/g/r | Game server hoặc workload nhạy hiệu năng đơn luồng/tần số | Không thay thế benchmark latency |
-| **i / d / re / GPU** | Đặc thù | Local SSD, big data, rất nhiều RAM, AI/GPU | Storage lifecycle, phần cứng, chi phí và giới hạn riêng |
+| **c — compute-optimized** | 1 : 2 GiB | CPU-bound APIs, batch jobs, encryption, analytics, and some web workers | RAM may be limiting for large cache/JVM applications |
+| **g — general-purpose** | 1 : 4 GiB | Spring Boot, APIs, web servers, enterprise apps, balanced workers | Must verify the actual bottleneck |
+| **r — memory-optimized** | 1 : 8 GiB | Caches, in-memory analytics, large JVM heaps, cache-heavy databases | Avoid paying for extra RAM if the workload does not use it |
+| **u — universal** | Multiple ratios (1:1, 1:2, 1:4, 1:8) depending on type | Cost-sensitive general workloads | Verify CPU platform, performance, and type specifications |
+| **e — economy** | Depends on type | Dev/test, small cost-sensitive workloads | Resource sharing behavior; suitable when variance is acceptable |
+| **t — burstable** | Depends on type | Low-load apps with occasional CPU spikes | CPU credits and baseline; risk of throttling when credits run out |
+| **hf** (hfc/hfg/hfr...) | Usually follows c/g/r | Game servers or workloads sensitive to single-thread performance/frequency | Does not replace latency benchmarking |
+| **i / d / re / GPU** | Specialized | Local SSD, big data, very high RAM, AI/GPU | Storage lifecycle, hardware, costs, and specific limits |
 
-### 4.1. Khi nào chọn compute-optimized c?
+### 4.1. When to Choose Compute-Optimized (c)?
 
-Chọn khi **CPU là điểm nghẽn chính** và bộ nhớ cần cho mỗi vCPU tương đối thấp. Ví dụ:
+Choose **c** when **CPU is the primary bottleneck** and memory needed per vCPU is relatively low. For example:
 
-- Worker chuyển đổi hình ảnh, nén dữ liệu hoặc chạy mã hóa/giải mã CPU.
-- Dịch vụ tính toán nhiều thuật toán, thời gian chờ ngắn, dữ liệu trung gian không lớn.
-- Nginx/API proxy xử lý nhiều kết nối và TLS nếu thực tế CPU là yếu tố giới hạn.
+- Workers performing image transformation, data compression, or CPU encryption/decryption.
+- Computation-heavy services running algorithms with short wait times and small intermediate data.
+- Nginx/API proxies handling many connections and TLS handshakes if CPU is genuinely the limiting factor.
 
-**Không nên chọn c chỉ vì request nhiều.** API nhận nhiều request nhưng mỗi request chờ truy vấn DB có thể nghẽn database hoặc network, trong khi CPU application thấp. Thêm vCPU không giúp nếu bottleneck nằm ngoài ECS.
+**Do not choose c just because request volume is high.** An API receiving many requests where each waits on DB queries may be bottlenecked by the database or network while application CPU remains low. Adding vCPUs will not help if the bottleneck lies outside ECS.
 
-### 4.2. Khi nào chọn general-purpose g?
+### 4.2. When to Choose General-Purpose (g)?
 
-Đây là điểm bắt đầu hữu ích cho web/API có hỗn hợp CPU, RAM, connection pool, cache và background jobs. Ví dụ một ứng dụng Spring Boot tiêu thụ 4 vCPU và khoảng 10–12 GiB RAM có thể được đánh giá trên một type g có 4 vCPU/16 GiB.
+This is a practical starting point for web/APIs with a mix of CPU, RAM, connection pools, caches, and background jobs. For example, a Spring Boot app consuming 4 vCPUs and roughly 10–12 GiB of RAM can be evaluated on a **g** type with 4 vCPU/16 GiB.
 
-Tuy nhiên, cùng tỷ lệ 1:4 không phải lựa chọn tối ưu nếu ứng dụng thường xuyên dùng 15 GiB RAM nhưng CPU chỉ 10%; có thể cân nhắc r nhỏ hơn về mặt số CPU khi hiệu năng yêu cầu phù hợp, hoặc tách cache khỏi app.
+However, the 1:4 ratio is not optimal if the app routinely uses 15 GiB RAM while CPU stays at 10%; you might consider an **r** type with fewer vCPUs if performance meets requirements, or separate the cache from the app.
 
-### 4.3. Khi nào chọn memory-optimized r?
+### 4.3. When to Choose Memory-Optimized (r)?
 
-Chọn khi bộ nhớ là tài nguyên khan hiếm:
+Choose **r** when memory is the scarce resource:
 
-- Redis hoặc cache in-memory với dữ liệu lớn.
-- Database tự quản lý cần nhiều page cache/buffer pool.
-- Java application có heap lớn và các cấu trúc dữ liệu in-memory.
-- Analytics hoặc search đòi hỏi dữ liệu/cấu trúc index nằm trong RAM.
+- Self-managed Redis or in-memory caches with large datasets.
+- Self-managed databases needing large page caches/buffer pools.
+- Java applications with large heaps and in-memory data structures.
+- Analytics or search workloads requiring data/index structures to reside in RAM.
 
-**Cảnh báo:** Việc chuyển từ g sang r chỉ hợp lý sau khi hiểu memory working set. Nếu vấn đề là memory leak, r chỉ trì hoãn sự cố.
+**Warning:** Moving from **g** to **r** only makes sense after understanding the memory working set. If the problem is a memory leak, **r** only delays the crash.
 
-### 4.4. Các họ chuyên biệt không chỉ khác RAM
+### 4.4. Specialized Families Differ by More Than RAM
 
-- **Local SSD (i)**: có thể phù hợp workload I/O cục bộ cao, nhưng cần hiểu vòng đời dữ liệu và rủi ro dữ liệu của **local disk** khi máy bị lỗi/đổi máy. Không thay thế backup hoặc replication.
-- **Big data (d)**: phù hợp workload phân tích/lưu dữ liệu chuyên biệt, phải xem storage và network.
-- **GPU (gn/gi và family liên quan)**: khi nhu cầu xử lý song song được thư viện/framework hỗ trợ. Không xem tăng RAM của CPU instance là thay thế GPU.
-- **Bare metal/SCC**: phù hợp nhu cầu phần cứng, HPC hoặc kết nối đặc thù; thường không cần cho API thông dụng.
+- **Local SSD (i):** suitable for high local I/O workloads, but you must understand the data lifecycle and data risk of **local disks** upon host failure or instance replacement. It does not replace backups or replication.
+- **Big data (d):** suitable for specialized analytics/storage workloads; storage and network must be reviewed.
+- **GPU (gn/gi and related families):** when parallel processing needs are supported by libraries/frameworks. Do not treat adding RAM to a CPU instance as a substitute for a GPU.
+- **Bare metal/SCC:** suited for dedicated hardware, HPC, or specialized interconnect needs; usually unnecessary for standard APIs.
 
-## 5. vCPU là gì và vì sao số vCPU chưa đo đủ sức mạnh CPU?
+## 5. What Is a vCPU and Why vCPU Count Alone Does Not Measure CPU Power?
 
-Một **vCPU** là đơn vị năng lực xử lý logic được ECS cấp cho instance. Trên nhiều family x86 enterprise, một vCPU có thể tương ứng với **một hardware thread** của CPU vật lý sử dụng SMT/Hyper-Threading. Vì vậy:
+A **vCPU** is a logical processing capacity unit allocated by ECS to an instance. On many enterprise x86 families, one vCPU may correspond to **one hardware thread** on a physical CPU using SMT/Hyper-Threading. Therefore:
 
-- **8 vCPU không mặc định bằng 8 physical cores độc lập.**
-- Hai CPU kiến trúc khác nhau có IPC (instructions per cycle), tần số, cache và tập lệnh khác nhau.
-- Một tác vụ đơn luồng không thể dùng hết 8 vCPU chỉ vì VM có 8 vCPU.
-- CPU sử dụng 70% trung bình chưa chứng minh mọi request được xử lý nhanh nếu có thread contention hoặc tail latency cao.
+- **8 vCPUs do not automatically equal 8 independent physical cores.**
+- Two CPUs of different architectures have different IPC (instructions per cycle), clock frequencies, caches, and instruction sets.
+- A single-threaded task cannot utilize all 8 vCPUs merely because the VM has 8 vCPUs.
+- An average CPU utilization of 70% does not prove all requests are served fast if thread contention or high tail latency exists.
 
-### 5.1. Các chỉ số CPU quan trọng
+### 5.1. Key CPU Metrics
 
-| Chỉ số | Ý nghĩa | Tác động lựa chọn |
+| Metric | Meaning | Selection Impact |
 | --- | --- | --- |
-| CPU utilization | Tỷ lệ thời gian CPU bận | Chọn khả năng tính toán trung bình và headroom |
-| Load average / run queue | Mức độ tác vụ đang chạy/chờ CPU | Phát hiện tranh chấp CPU; cần kết hợp số vCPU và I/O wait |
-| User/system CPU | Phần thời gian cho ứng dụng hoặc kernel | Xác định chi phí tính toán vs xử lý hệ thống |
-| iowait | Thời gian chờ I/O ghi nhận trên Linux | Gợi ý bottleneck I/O, không đồng nghĩa CPU thiếu |
-| p95/p99 latency | Độ trễ cao của request | Có thể xấu dù CPU trung bình chưa cao |
-| CPU throttling/credits | Giới hạn công suất tại family hoặc container | Tránh đánh giá sai tài nguyên |
-| Single-thread performance | Hiệu năng một luồng | Quan trọng với thread nóng, transaction tuần tự |
-| CPU instructions | AVX/NEON/SVE, vector operations, crypto | Ảnh hưởng binary và benchmark giữa architecture |
+| CPU utilization | Percentage of time CPU is busy | Choose average compute capacity and headroom |
+| Load average / run queue | Level of tasks running/waiting for CPU | Detect CPU contention; combine with vCPU count and I/O wait |
+| User/system CPU | Time spent in application vs. kernel space | Identify computation cost vs. system overhead |
+| iowait | Time waiting for I/O recorded on Linux | Suggests an I/O bottleneck, not necessarily insufficient CPU |
+| p95/p99 latency | High-percentile request latency | May be poor even when average CPU is not high |
+| CPU throttling/credits | Capacity cap at family or container level | Avoid misjudging available resources |
+| Single-thread performance | Performance of a single thread | Critical for hot threads and sequential transactions |
+| CPU instructions | AVX/NEON/SVE, vector operations, crypto | Affects binaries and cross-architecture benchmarks |
 
-Không nên dùng **CPU % trung bình cả ngày** làm dữ liệu chọn size. Cần xem phân vị và đoạn cao điểm (ví dụ phút cao điểm, promotion, batch). Theo dõi đồng thời CPU host, ứng dụng và container CPU throttling nếu workload chạy trên Docker/Kubernetes.
+Do not use **all-day average CPU %** to choose instance size. Look at percentiles and peak windows (such as traffic spikes, promotions, and batch runs). Monitor host CPU, application metrics, and container CPU throttling simultaneously if workloads run on Docker/Kubernetes.
 
-### 5.2. CPU model, cache và tần số
+### 5.2. CPU Model, Cache, and Frequency
 
-Loại CPU, xung nhịp cơ sở/turbo và cache L3 có thể ảnh hưởng đáng kể đến workload:
+CPU model, base/turbo clock speeds, and L3 cache can significantly affect workloads:
 
-- Một service xử lý chủ yếu một luồng có thể hưởng lợi từ IPC hoặc tần số cao hơn.
-- Mã số học/vector có thể tận dụng instruction set cụ thể.
-- Workload nhiều thread phụ thuộc cả số vCPU, memory bandwidth, locks và scheduler.
-- Tần số turbo/boost không phải mức hiệu năng liên tục được bảo đảm trong mọi điều kiện.
+- A mostly single-threaded service can benefit from higher IPC or clock frequency.
+- Math/vector code can leverage specific instruction sets.
+- Multi-threaded workloads depend on vCPU count, memory bandwidth, locks, and scheduler behavior.
+- Turbo/boost frequencies are not sustained performance levels guaranteed under all conditions.
 
-Vì vậy nếu workload nhạy CPU, hãy kiểm tra bảng instance family và **benchmark thực tế**, không chọn chỉ theo số vCPU.
+Therefore, if a workload is CPU-sensitive, check the instance family specifications and run **real benchmarks** rather than choosing by vCPU count alone.
 
-### 5.3. Tùy chọn CPU cores và Hyper-Threading
+### 5.3. CPU Cores and Hyper-Threading Options
 
-Một số instance family hỗ trợ **CPU Options** để điều chỉnh số physical cores đang hoạt động hoặc số threads per core. Ví dụ các family x86 nhất định thuộc dòng g/c/r thế hệ mới hỗ trợ điều chỉnh theo tài liệu ECS.
+Some instance families support **CPU Options** to adjust the number of active physical cores or threads per core. For example, certain x86 families in newer g/c/r generations support adjustments per ECS documentation.
 
-Chức năng này không có trên mọi size/instance. Việc giảm số thread/core có thể phục vụ những yêu cầu licensing hoặc hiệu năng nhất định, nhưng phải kiểm tra CPU options và tính phí tương ứng; không mặc định giảm số vCPU tự động giảm tiền theo tỷ lệ.
+This feature is not available on every size or instance. Reducing threads/cores can serve specific licensing or performance needs, but you must check CPU options and corresponding billing; do not assume reducing vCPUs automatically reduces price proportionally.
 
-### 5.4. Burstable CPU credits của t5/t6
+### 5.4. Burstable CPU Credits on t5/t6
 
-Burstable instance dành cho ứng dụng có **baseline CPU thấp nhưng có đợt tăng tải ngắn**. CPU credits tích lũy khi sử dụng thấp hơn baseline và bị tiêu thụ khi chạy trên baseline.
+Burstable instances are designed for applications with a **low baseline CPU but short bursts of load**. CPU credits accumulate when usage stays below the baseline and are consumed when running above the baseline.
 
-Ví dụ lý thuyết: một instance có baseline CPU thấp nhưng đôi khi đạt 90% sử dụng. Khi credit còn đủ, burst có thể đáp ứng đợt tăng. Khi credit hết ở **standard mode**, hiệu năng không còn vượt baseline theo cơ chế sản phẩm. **Unlimited mode** có thể cho phép tiếp tục burst nhưng phát sinh phí cho credit bổ sung.
+Theoretical example: an instance has a low baseline CPU but occasionally reaches 90% utilization. While sufficient credits remain, bursts can absorb the spike. When credits run out in **standard mode**, performance can no longer exceed the baseline per product mechanics. **Unlimited mode** may allow continued bursting, but incurs fees for surplus credits.
 
-**Không dùng t-series làm mặc định** cho batch chạy CPU liên tục hoặc production có SLO chặt mà chưa mô phỏng được chu kỳ credit. Cần đọc baseline và chính sách credit/chi phí của chính type được chọn.
+**Do not use t-series as a default** for continuously CPU-heavy batch jobs or production services with tight SLOs without modeling credit cycles. Read the baseline and credit/cost policy of the exact type selected.
 
-## 6. RAM: tính nhu cầu từ working set và vòng đời ứng dụng
+## 6. RAM: Calculating Needs from Working Set and Application Lifecycle
 
-**RAM là bộ nhớ vật lý ảo hóa cấp cho instance**, tính bằng **GiB** trong thông số ECS. Một GiB bằng 2^30 byte, không đồng nhất với một GB thập phân bằng 10^9 byte.
+**RAM is virtualized physical memory allocated to the instance**, measured in **GiB** in ECS specifications. One GiB equals $2^{30}$ bytes, which is not identical to a decimal GB ($10^9$ bytes).
 
-Dung lượng cần dựa vào các phần:
+Required capacity depends on:
 
-- Bộ nhớ hệ điều hành, agents, daemon, monitoring/log.
-- Ứng dụng: heap, stack, runtime và thư viện.
+- Operating system memory, agents, daemons, monitoring/logging.
+- Application: heap, stack, runtime, and libraries.
 - Off-heap/native allocations, direct buffers, mmap.
-- Page cache dùng để tăng hiệu năng I/O.
-- Tiến trình phụ: sidecar, cron, worker, container runtime.
-- Khoảng dự phòng để hấp thụ spike và tránh OOM.
+- Page cache used to accelerate I/O performance.
+- Auxiliary processes: sidecars, cron jobs, workers, container runtime.
+- Headroom to absorb spikes and avoid OOM.
 
-### 6.1. Công thức ước tính có thể kiểm tra
+### 6.1. A Testable Estimation Formula
 
-Một cách bắt đầu:
+One way to start:
 
 \[
 RAM_{required}=RAM_{OS}+RAM_{app}+RAM_{native}+RAM_{sidecar}+RAM_{headroom}
 \]
 
-Các thành phần phải tránh đếm trùng. Ví dụ **RAM_app** chỉ tính Java heap thì native/direct memory cần tách riêng; nếu số đo là tổng RSS/working set của JVM thì đã bao gồm nhiều phần ngoài heap.
+Avoid double-counting components. For example, if **RAM_app** counts only Java heap, native/direct memory must be separated; if the measurement is total JVM RSS/working set, it already includes many non-heap areas.
 
-**Minh họa ứng dụng Spring Boot:**
+**Spring Boot Application Illustration:**
 
-| Thành phần | Ước lượng minh họa |
+| Component | Illustrative Estimate |
 | --- | ---: |
-| Java heap mục tiêu | 6 GiB |
-| Non-heap, thread stack, direct buffer, JVM native | 1.5 GiB |
-| OS, agents và sidecar | 1.5 GiB |
-| Page cache/đệm sử dụng có ích | 1 GiB |
-| Dự phòng spike và tăng trưởng | 2 GiB |
-| **Tổng ước tính** | **12 GiB** |
+| Target Java heap | 6 GiB |
+| Non-heap, thread stacks, direct buffers, JVM native | 1.5 GiB |
+| OS, agents, and sidecars | 1.5 GiB |
+| Useful page cache/buffering | 1 GiB |
+| Spike and growth headroom | 2 GiB |
+| **Total estimate** | **12 GiB** |
 
-Ứng dụng đó có thể cần ECS khoảng **16 GiB RAM** để tạo không gian an toàn, nhưng đây chỉ là giả định ban đầu; phải đo RSS, peak commit, swap và container memory limit khi thử tải.
+That application may need an ECS with roughly **16 GiB RAM** to provide a safety margin, though this is only an initial assumption; measure RSS, peak commit, swap, and container memory limits under load testing.
 
-### 6.2. Khi nào RAM chưa đủ?
+### 6.2. When Is RAM Insufficient?
 
-Các tín hiệu:
+Signals include:
 
-- Linux liên tục dùng swap và tăng major page fault, thời gian phản hồi tăng.
-- Kernel OOM killer dừng tiến trình hoặc container bị **OOMKilled**.
-- JVM GC liên tục, heap dùng gần giới hạn và pause tăng.
-- Database giảm hit ratio của buffer cache, I/O đọc đĩa tăng.
-- Worker không đủ RAM để giữ batch, phải phân trang/đọc đĩa liên tục.
+- Linux continuously uses swap with rising major page faults and increasing response times.
+- The kernel OOM killer terminates processes or containers get **OOMKilled**.
+- Continuous JVM GC, heap usage near its limit, and increasing GC pauses.
+- Database buffer cache hit ratio drops, and disk read I/O increases.
+- Workers lack RAM to hold batches, continuously paging or reading from disk.
 
-Không xem con số **used memory** trên Linux một cách đơn lẻ là dấu hiệu thiếu RAM: cache có thể được kernel thu hồi. Hãy xem **MemAvailable**, swap in/out, RSS, page faults và hiệu năng ứng dụng.
+Do not treat the Linux **used memory** number in isolation as a sign of low RAM: cache can be reclaimed by the kernel. Inspect **MemAvailable**, swap in/out, RSS, page faults, and application performance.
 
-### 6.3. JVM và container cần xem giới hạn riêng
+### 6.3. JVM and Containers Require Separate Limit Checks
 
-Một Java service có **-Xmx** bằng 8 GiB không có nghĩa RSS luôn <= 8 GiB. JVM còn dùng metaspace, thread stack, JIT code cache, direct buffers và phần native. Nếu chạy Docker/Kubernetes, phải đo cùng **container memory limit**; OOMKilled có thể xảy ra trước khi RAM của cả ECS cạn.
+A Java service with **-Xmx** set to 8 GiB does not mean RSS will always stay $\le$ 8 GiB. The JVM also uses metaspace, thread stacks, JIT code cache, direct buffers, and native allocations. When running Docker/Kubernetes, measure alongside the **container memory limit**; **OOMKilled** can happen before the entire ECS host runs out of RAM.
 
-Tránh đặt **-Xmx** sát toàn bộ RAM VM, nhất là khi có nhiều Java process, Fluent Bit/agent hoặc sidecar.
+Avoid setting **-Xmx** close to the entire VM RAM, especially when multiple Java processes, Fluent Bit/agents, or sidecars are present.
 
-## 7. Chọn kiến trúc CPU: x86-64 Intel/AMD và Arm64 YiTian
+## 7. Choosing CPU Architecture: x86-64 Intel/AMD and Arm64 YiTian
 
-Alibaba Cloud ECS có các family dựa trên **x86-64** (Intel/AMD và các biến thể) và **Arm64** (nổi bật là Alibaba YiTian 710). Đây là lựa chọn có ảnh hưởng đến hệ điều hành, thư viện native, container image và quy trình CI/CD.
+Alibaba Cloud ECS offers families based on **x86-64** (Intel/AMD and variants) and **Arm64** (notably Alibaba YiTian 710). This choice affects the operating system, native libraries, container images, and CI/CD pipelines.
 
-### 7.1. Bảng so sánh kiến trúc
+### 7.1. Architecture Comparison Table
 
-| Tiêu chí | x86-64 (Intel/AMD) | Arm64 (YiTian) |
+| Criterion | x86-64 (Intel/AMD) | Arm64 (YiTian) |
 | --- | --- | --- |
-| Binary machine code | Bộ lệnh x86-64 | Bộ lệnh AArch64 |
-| Hệ điều hành | Dùng image x86-64 tương thích type | Dùng image Arm64 tương thích type |
-| Java/Python/Node | Thường có runtime x86-64 phong phú | Nhiều runtime có bản Arm64, cần xác nhận |
-| Native/JNI | Binary .so/.dll phù hợp x86 | Phải có bản biên dịch Arm64 |
-| Container image | Manifest amd64/x86_64 | Manifest arm64 hoặc multi-arch |
-| SIMD | Thường có SSE/AVX tùy CPU | NEON/SVE tùy CPU và compiler |
-| Phần mềm đóng | Thường dễ tìm build x86 | Phải kiểm tra vendor hỗ trợ Arm |
-| Chi phí/hiệu năng | Phụ thuộc model và region | Phụ thuộc workload, compiler và instance type |
+| Binary machine code | x86-64 instruction set | AArch64 instruction set |
+| Operating system | Uses type-compatible x86-64 images | Uses type-compatible Arm64 images |
+| Java/Python/Node | Usually abundant x86-64 runtimes | Many runtimes have Arm64 builds; verify |
+| Native/JNI | `.so`/`.dll` binaries compiled for x86 | Must have Arm64-compiled binaries |
+| Container image | `amd64`/`x86_64` manifest | `arm64` or multi-arch manifest |
+| SIMD | Typically SSE/AVX depending on CPU | NEON/SVE depending on CPU and compiler |
+| Proprietary software | Usually easier to find x86 builds | Must check vendor support for Arm |
+| Cost/performance | Depends on model and region | Depends on workload, compiler, and instance type |
 
-**Không thể chạy nguyên một binary x86-64 native trên Arm64** mà không có lớp tương thích/emulation và điều kiện tương ứng, vốn có thể làm giảm hiệu năng. Với ứng dụng production, nên build artifact đúng kiến trúc thay vì dựa vào giả định emulation.
+**You cannot run a native x86-64 binary unmodified on Arm64** without a compatibility/emulation layer and corresponding conditions, which can degrade performance. For production applications, build artifacts for the target architecture rather than relying on emulation assumptions.
 
-### 7.2. Intel hay AMD trong hệ sinh thái x86?
+### 7.2. Intel or AMD in the x86 Ecosystem?
 
-Cả hai sử dụng kiến trúc x86-64 nên nhiều ứng dụng và hệ điều hành có thể chạy trên cả hai mà không biên dịch lại. Tuy vậy, vẫn cần kiểm tra:
+Both use the x86-64 architecture, so many applications and operating systems run on either without recompiling. Even so, check:
 
-- Tập lệnh cụ thể ứng dụng đòi hỏi, như AVX2/AVX-512.
-- IPC, tần số, cache và memory bandwidth.
-- Nhu cầu phần mềm được vendor chứng nhận trên CPU model nào.
-- Phần cứng/driver, virtualized features và giấy phép phần mềm.
-- Giá/hiệu năng ở đúng region và AZ.
+- Specific instruction sets required by the application, such as AVX2/AVX-512.
+- IPC, frequency, cache, and memory bandwidth.
+- Whether vendor-certified software requires a specific CPU model.
+- Hardware/drivers, virtualized features, and software licensing.
+- Price/performance in the exact region and AZ.
 
-**Đừng mặc định AMD nhanh hơn/giá thấp hơn Intel trong mọi kịch bản** hoặc ngược lại. Benchmark thực tế và hỗ trợ của sản phẩm mới cho phép kết luận.
+**Do not assume AMD is always faster/cheaper than Intel in every scenario**, or vice versa. Only real benchmarks and product support confirm the outcome.
 
-### 7.3. Arm64 và YiTian cho ứng dụng Java
+### 7.3. Arm64 and YiTian for Java Applications
 
-Java bytecode thường có tính di động, miễn là **JDK/JRE hỗ trợ Arm64** và toàn bộ thư viện phụ thuộc tương thích. Dù vậy:
+Java bytecode is generally portable, provided the **JDK/JRE supports Arm64** and all dependencies are compatible. However:
 
-- JNI/JNA gọi thư viện native phải có bản Arm64.
-- Hình ảnh container phải có architecture **linux/arm64** hoặc multi-platform manifest.
-- JIT/runtime, cryptography, compression codec và các tối ưu SIMD có thể cho hiệu năng khác.
-- Native executable (GraalVM Native Image, Go, C/C++, Rust) cần được build đúng target.
-- Base image, monitoring agent, tracing agent, antivirus và thư viện đóng cần kiểm tra từ vendor.
+- JNI/JNA calls to native libraries must have Arm64 builds.
+- Container images must include the **linux/arm64** architecture or a multi-platform manifest.
+- JIT/runtime, cryptography, compression codecs, and SIMD optimizations may yield different performance.
+- Native executables (GraalVM Native Image, Go, C/C++, Rust) must be built for the target architecture.
+- Base images, monitoring agents, tracing agents, antivirus, and proprietary libraries must be verified with vendors.
 
-Ví dụ:
+Example:
 
 ~~~text
-Artifact Java:
-app.jar (bytecode) -- chạy được trên JDK Arm64 tương thích
+Java artifact:
+app.jar (bytecode) -- runs on a compatible Arm64 JDK
 
 Native dependency:
-libfastcodec.so (x86_64) -- KHÔNG dùng trực tiếp trên Arm64
-libfastcodec.so (aarch64) -- có thể dùng nếu ABI, version và dependencies phù hợp
+libfastcodec.so (x86_64) -- CANNOT be used directly on Arm64
+libfastcodec.so (aarch64) -- usable if ABI, version, and dependencies match
 ~~~
 
-### 7.4. Kiểm tra nhanh kiến trúc trong Linux
+### 7.4. Quick Architecture Check in Linux
 
 ~~~bash
 uname -m
 lscpu
 getconf LONG_BIT
 
-# Kiểm tra binary khi có công cụ file
+# Inspect a binary if the file tool is available
 file /usr/bin/java
 
-# Kiểm tra kiến trúc Java runtime khi có JDK
+# Check Java runtime architecture when JDK is installed
 java -XshowSettings:properties -version
 ~~~
 
-Đầu ra **x86_64** thường chỉ môi trường x86-64; **aarch64** thường chỉ Arm64. Lệnh cần chạy trên môi trường kiểm thử do tổ chức cho phép; không kết luận binary chạy được chỉ từ một dòng **uname -m** vì có thể còn dependency native không tương thích.
+Output **x86_64** typically indicates an x86-64 environment; **aarch64** typically indicates Arm64. Run these commands in an organization-approved test environment; do not conclude all binaries will run solely from a single **uname -m** line because incompatible native dependencies may still exist.
 
-### 7.5. Migrate từ x86 sang Arm64 theo cách kiểm soát được
+### 7.5. Migrating from x86 to Arm64 in a Controlled Manner
 
-1. Liệt kê image OS, runtime, container, binary, native library, compiler và agent đang dùng.
-2. Xác nhận tất cả dependency có bản Arm64 hợp lệ.
-3. Build multi-architecture image; kiểm tra manifest, package manager và registry.
-4. Triển khai bản Arm64 trên môi trường thử nghiệm với cấu hình tương đương.
-5. Benchmark throughput, latency, memory RSS và chi phí trên cùng kịch bản.
-6. So sánh functional tests, TLS/crypto, image processing, serialization và native features.
-7. Chạy canary/blue-green nếu cần, giữ đường rollback sang x86.
-8. Chỉ chuyển hết khi số liệu, tính tương thích và quy trình vận hành đạt yêu cầu.
+1. Inventory the OS image, runtime, containers, binaries, native libraries, compilers, and agents in use.
+2. Confirm all dependencies have valid Arm64 builds.
+3. Build multi-architecture images; verify manifests, package managers, and registries.
+4. Deploy the Arm64 build in a test environment with equivalent specifications.
+5. Benchmark throughput, latency, memory RSS, and cost under the same scenario.
+6. Compare functional tests, TLS/crypto, image processing, serialization, and native features.
+7. Run canary/blue-green if needed, keeping a rollback path to x86.
+8. Cut over completely only when metrics, compatibility, and operational processes meet requirements.
 
-Các family **g8y, c8y, r8y** là ví dụ YiTian 710 Arm64 trong tài liệu ECS; region, số lượng và mức giá phải xác minh ở thời điểm mua.
+Families **g8y, c8y, and r8y** are examples of YiTian 710 Arm64 in ECS documentation; regional availability, capacity, and pricing must be verified at purchase time.
 
-## 8. Đo workload trước khi quyết định vCPU/RAM
+## 8. Measuring Workloads Before Deciding vCPU/RAM
 
-### 8.1. Tách tải thành các loại bottleneck
+### 8.1. Separating Load into Bottleneck Types
 
-| Hiện tượng | Số liệu cần thu | Hướng lựa chọn |
+| Symptom | Metrics to Collect | Selection Direction |
 | --- | --- | --- |
-| CPU cao liên tục, run queue dài | CPU utilization, p95 latency, instruction profile | Tăng CPU, chọn c/hf hoặc scale-out nếu workload chia được |
-| RAM thiếu, page fault/OOM | MemAvailable, RSS, heap, GC, swap | Tăng RAM/chọn r hoặc sửa memory leak |
-| Đợi storage | IOPS, throughput, queue depth, await latency, iowait | Xem disk ESSD/instance I/O limit, không chỉ thêm CPU |
-| Đợi network | PPS, connection count, bandwidth, retransmits | Chọn type có network capacity/ENI phù hợp |
-| Database chậm | Query latency, lock wait, connections | Tối ưu DB hoặc managed DB, không chỉ tăng ECS app |
-| Spike ngắn, tải nền thấp | CPU time series và credit balance | Cân nhắc t-series nếu credit/chi phí phù hợp |
-| Nhiều request độc lập | RPS, latency, concurrent tasks | Xem scale-out qua ALB/NLB và Auto Scaling |
-| Một tác vụ đơn luồng nóng | Single-core utilization và p99 | Chọn hiệu năng một luồng, chỉnh thuật toán/cache |
+| Sustained high CPU, long run queue | CPU utilization, p95 latency, instruction profile | Add CPU, choose c/hf, or scale out if workload is splittable |
+| Low RAM, page faults/OOM | MemAvailable, RSS, heap, GC, swap | Increase RAM/choose r, or fix memory leaks |
+| Waiting on storage | IOPS, throughput, queue depth, await latency, iowait | Check ESSD disk/instance I/O limits, not just adding CPU |
+| Waiting on network | PPS, connection count, bandwidth, retransmits | Choose a type with suitable network capacity/ENIs |
+| Slow database | Query latency, lock waits, connections | Optimize DB or managed DB, not just scaling app ECS |
+| Short spikes, low baseline load | CPU time series and credit balance | Consider t-series if credits/costs align |
+| Many independent requests | RPS, latency, concurrent tasks | Consider scale-out via ALB/NLB and Auto Scaling |
+| One hot single-threaded task | Single-core utilization and p99 | Prioritize single-thread performance, tune algorithms/cache |
 
-### 8.2. Thu thập số liệu đại diện
+### 8.2. Collecting Representative Metrics
 
-Cần ít nhất:
+At a minimum, collect:
 
-- Tải thấp, tải trung bình, **peak giờ cao điểm** và tăng trưởng dự kiến.
-- CPU average và p95; RSS/heap peak, GC pauses, swap, OOM.
-- RPS/QPS, request concurrency, p50/p95/p99 latency và error rate.
-- Disk IOPS và throughput, read/write latency, cache hit rate nếu có.
-- Network baseline/burst, số connection, PPS, retransmits.
-- Thời gian khởi động, kích thước image, yêu cầu OS và license.
-- Chi phí đang dùng và chi phí dự báo khi tăng tải.
+- Low load, average load, **peak-hour load**, and projected growth.
+- Average and p95 CPU; peak RSS/heap, GC pauses, swap, OOM events.
+- RPS/QPS, request concurrency, p50/p95/p99 latency, and error rate.
+- Disk IOPS and throughput, read/write latency, cache hit rate if applicable.
+- Network baseline/burst, connection count, PPS, retransmits.
+- Boot time, image size, OS and licensing requirements.
+- Current cost and projected cost under load growth.
 
-Số liệu thường có thể thu từ **CloudMonitor**, host metrics, logs/metrics ứng dụng, APM và các công cụ đo hiệu năng của hệ điều hành. Phải định nghĩa kỳ đo và đơn vị rõ ràng để so sánh giữa các type.
+Metrics can typically be gathered from **CloudMonitor**, host metrics, application logs/metrics, APM, and OS performance tools. Define clear measurement windows and units to compare across types.
 
-### 8.3. Lệnh quan sát cơ bản trên Linux ECS
+### 8.3. Basic Observation Commands on Linux ECS
 
 ~~~bash
-# Kiến trúc CPU, số logical CPU, cache và CPU model
+# CPU architecture, logical CPU count, cache, and CPU model
 lscpu
 
-# Bộ nhớ tổng, phần còn có thể sử dụng
+# Total and available memory
 free -h
 
-# Ảnh chụp tải và uptime
+# Load snapshot and uptime
 uptime
 
-# Tài nguyên CPU/RAM theo tiến trình
+# Per-process CPU/RAM usage
 top -b -n 1
 
-# Chỉ số CPU/memory/IO theo thời gian nếu có công cụ
+# CPU/memory/IO metrics over time if tool is installed
 vmstat 1 5
 
-# Dung lượng phân vùng hiện có
+# Available partition disk space
 df -h
 ~~~
 
-Các lệnh trên dùng để xem trạng thái; **một ảnh chụp ngắn không đủ** cho quyết định sizing. Với workload production, nên dùng metrics theo chuỗi thời gian và thử tải lặp lại nhiều lần để tránh nhiễu.
+These commands show point-in-time state; **a brief snapshot is insufficient** for sizing decisions. For production workloads, use time-series metrics and repeated load tests to avoid noise.
 
-## 9. Tính sơ bộ số vCPU và RAM
+## 9. Preliminary Calculation of vCPU and RAM
 
-Không có công thức duy nhất cho mọi workload, nhưng có thể bắt đầu từ số đo và mục tiêu headroom.
+There is no single formula for all workloads, but you can start from measurements and headroom targets.
 
-### 9.1. Ước tính CPU từ mức sử dụng đã đo
+### 9.1. Estimating CPU from Measured Utilization
 
-Giả sử dịch vụ hiện chạy **8 vCPU**, ở giờ cao điểm CPU trung bình mỗi vCPU được đo khoảng **75%**, và ứng dụng còn nhu cầu tăng tải **30%**. Số vCPU tương đương tải hiện tại:
+Suppose a service currently runs on **8 vCPUs**, peak average CPU per vCPU is measured at **75%**, and the application needs **30%** load growth. Current equivalent vCPU load:
 
 \[
 8 \times 0.75 = 6\ \text{vCPU-equivalent}
 \]
 
-Nếu tải tăng 30% và mong muốn CPU mục tiêu không quá 65%:
+If load grows by 30% and target CPU utilization must not exceed 65%:
 
 \[
 vCPU_{candidate}=\left\lceil\frac{6\times1.30}{0.65}\right\rceil
 =\lceil12\rceil=12
 \]
 
-Kết quả 12 vCPU là **ước tính dung lượng tính toán ban đầu**, không phải cam kết một instance 12 vCPU sẽ cho latency đúng. Nếu đổi thế hệ/architecture, vCPU không còn hoàn toàn tương đương; cần benchmark. Một số size 12 vCPU có thể không được cung cấp ở AZ đang chọn; có thể cân nhắc 16 vCPU hoặc chia tải thành nhiều instance.
+The 12 vCPU result is an **initial compute capacity estimate**, not a guarantee that one 12-vCPU instance will deliver the target latency. Changing generations or architectures makes vCPUs non-equivalent; benchmarking is required. A 12-vCPU size might not be available in the chosen AZ; consider 16 vCPUs or splitting load across multiple instances.
 
-### 9.2. Ước tính RAM theo peak memory
+### 9.2. Estimating RAM from Peak Memory
 
-Nếu ứng dụng có peak RSS/working set tổng cộng **12 GiB** và muốn giữ khoảng dự phòng **25% trên mức nhu cầu**:
+If an application has a total peak RSS/working set of **12 GiB** and you want **25% headroom above demand**:
 
 \[
 RAM_{candidate} \ge 12\times 1.25=15\ \text{GiB}
 \]
 
-Một cấu hình **16 GiB** là lựa chọn ban đầu để kiểm thử. Tuy nhiên, nếu RAM đo được đã bao gồm page cache có thể thu hồi hoặc container đang overcommit, cách tính cần chỉnh theo dữ liệu thực tế. Không dùng một tỷ lệ headroom cố định để thay cho phép đo.
+A **16 GiB** configuration is an initial candidate for testing. However, if measured RAM includes reclaimable page cache or containers are overcommitted, adjust the calculation using real data. Do not substitute a fixed headroom percentage for actual measurement.
 
-### 9.3. Kết hợp kết quả CPU và RAM
+### 9.3. Combining CPU and RAM Results
 
-Giả sử nhu cầu đồng thời là **12 vCPU** và **16 GiB RAM**, so sánh các phương án:
+Assuming simultaneous demand of **12 vCPUs** and **16 GiB RAM**, compare options:
 
-| Phương án minh họa | Cấu hình gần nhu cầu | Nhận xét |
+| Illustrative Option | Closest Configuration | Notes |
 | --- | --- | --- |
-| Family c, size 3xlarge (nếu có) | 12 vCPU / 24 GiB | Phù hợp CPU-heavy hơn |
-| Family g, size 3xlarge (nếu có) | 12 vCPU / 48 GiB | Có thể dư RAM |
-| Chia thành 3 ECS compute-optimized | Mỗi ECS khoảng 4 vCPU / 8 GiB | Cho khả năng scale-out, nhưng tăng số máy vận hành |
-| Một ECS compute-optimized lớn hơn | 16 vCPU / 32 GiB | Headroom cao, chi phí lớn hơn và điểm lỗi tập trung |
+| Family c, size 3xlarge (if available) | 12 vCPU / 24 GiB | Better suited for CPU-heavy loads |
+| Family g, size 3xlarge (if available) | 12 vCPU / 48 GiB | May overprovision RAM |
+| Split into 3 compute-optimized ECS | ~4 vCPU / 8 GiB each | Enables scale-out, but increases operational machine count |
+| One larger compute-optimized ECS | 16 vCPU / 32 GiB | High headroom, higher cost, and single point of failure |
 
-Không xem các mẫu trên là inventory có sẵn ở mọi zone: phải kiểm tra loại instance thực. Việc **chia tải** chỉ hợp lý nếu ứng dụng cho phép nhiều replica và lưu trạng thái đúng cách.
+Do not treat these samples as guaranteed inventory in every zone: verify actual instance types. **Splitting load** only makes sense if the application supports multiple replicas and handles state properly.
 
-## 10. Ví dụ so sánh các type cụ thể
+## 10. Example Comparison of Specific Types
 
-Theo bảng thông số ECS được công bố tháng 10–11/2026, ba dòng Intel thế hệ 9 có cấu hình minh họa:
+According to ECS specification tables published in October–November 2026, three 9th-generation Intel families have the following illustrative configurations:
 
-| Instance type | vCPU | RAM | Tỷ lệ | Điểm nổi bật |
+| Instance Type | vCPU | RAM | Ratio | Highlight |
 | --- | ---: | ---: | --- | --- |
 | **ecs.c9i.large** | 2 | 4 GiB | 1:2 | Compute-optimized |
 | **ecs.g9i.large** | 2 | 8 GiB | 1:4 | General-purpose |
 | **ecs.r9i.large** | 2 | 16 GiB | 1:8 | Memory-optimized |
 | **ecs.c9i.xlarge** | 4 | 8 GiB | 1:2 | CPU-heavy application |
-| **ecs.g9i.xlarge** | 4 | 16 GiB | 1:4 | API/JVM thông dụng |
+| **ecs.g9i.xlarge** | 4 | 16 GiB | 1:4 | General API/JVM |
 | **ecs.r9i.xlarge** | 4 | 32 GiB | 1:8 | Memory-heavy service |
 
-Bảng này chỉ nói đến **vCPU và RAM**, không nói hết hiệu năng. Những type cùng size có thể khác giới hạn network bandwidth, PPS, storage IOPS, ENI và tính năng máy chủ. Giá, loại type bán, quota và khả năng đặt mua phải xem lại tại region/AZ.
+This table covers only **vCPU and RAM**, not total performance. Types of the same size can differ in network bandwidth limits, PPS, storage IOPS, ENI counts, and host features. Pricing, purchasable types, quotas, and availability must be verified per region/AZ.
 
-### 10.1. Nhìn rộng hơn CPU và RAM
+### 10.1. Looking Beyond CPU and RAM
 
-Khi chọn hai type có cùng CPU/RAM, kiểm tra thêm:
+When comparing two types with identical CPU/RAM, also check:
 
-- CPU vendor/model, generation và instruction set.
-- Baseline/burst network bandwidth, PPS và concurrent connections.
-- Disk IOPS baseline/burst, bandwidth của instance, loại cloud disk hỗ trợ.
-- Số ENI và địa chỉ IP có thể gán.
-- Hỗ trợ IPv6, eRDMA, jumbo frame, trusted computing/vTPM nếu cần.
-- Image OS và boot mode tương thích.
-- Quota, tồn kho theo AZ, khả năng thay instance type.
-- Pricing và resource discount theo purchasing option.
+- CPU vendor/model, generation, and instruction set.
+- Baseline/burst network bandwidth, PPS, and concurrent connections.
+- Baseline/burst disk IOPS, instance storage bandwidth, and supported cloud disk types.
+- Number of attachable ENIs and IP addresses.
+- Support for IPv6, eRDMA, jumbo frames, and trusted computing/vTPM if needed.
+- OS image and boot mode compatibility.
+- Quotas, AZ inventory, and instance type change compatibility.
+- Pricing and resource discounts by purchasing option.
 
-**Network burst và disk IOPS burst không phải mức bền vững được bảo đảm.** Với workload chạy liên tục, ưu tiên số **baseline** và kết quả test ổn định.
+**Network burst and disk IOPS burst are not guaranteed sustained levels.** For continuously running workloads, prioritize **baseline** figures and steady-state test results.
 
-## 11. Chọn loại ECS theo ứng dụng thực tế
+## 11. Selecting ECS Types by Real-World Application
 
-| Workload | Tín hiệu chính | Family nên bắt đầu đánh giá | Lưu ý thêm |
+| Workload | Primary Signal | Starting Family to Evaluate | Additional Notes |
 | --- | --- | --- | --- |
-| Spring Boot API nhiều route | CPU/RAM tương đối cân bằng | g | Đo heap, non-heap, GC, p95 latency |
-| Nginx reverse proxy hoặc API tính toán nhẹ | CPU/net nhiều hơn memory | c hoặc g | PPS, bandwidth, TLS handshakes |
-| Worker batch chuyển đổi ảnh/nén | CPU-bound | c | Có thể cần GPU nếu thuật toán hỗ trợ |
-| Redis tự quản lý / memory cache | Working set lớn | r | Tránh OOM, replication, persistence và HA |
-| Database tự quản lý | Cache/I/O/CPU, quy trình backup | r/g hoặc family storage chuyên biệt | Cân nhắc ApsaraDB RDS để giảm gánh vận hành |
-| Small dev/test | Giá, ít tải, không nhạy tail latency | u/e/t tùy hỗ trợ | Burst credits, shared CPU và chi phí |
-| Video encoding/AI | CPU vector hoặc GPU | c/hf hoặc GPU | So sánh throughput trên input thật |
-| Search/Elasticsearch | RAM, CPU, disk I/O | r/g hoặc family local SSD được hỗ trợ | Indexing, page cache, IOPS |
-| Gateway IoT | PPS, nhiều kết nối, throughput | c/g hoặc network-enhanced | Kết hợp NLB, kiểm tra connection quota |
+| Multi-route Spring Boot API | Relatively balanced CPU/RAM | g | Measure heap, non-heap, GC, p95 latency |
+| Nginx reverse proxy or light compute API | More CPU/network than memory | c or g | PPS, bandwidth, TLS handshakes |
+| Image transformation/compression batch worker | CPU-bound | c | May need GPU if algorithm supports it |
+| Self-managed Redis / memory cache | Large working set | r | Prevent OOM, plan replication, persistence, and HA |
+| Self-managed database | Cache/I/O/CPU, backup procedures | r/g or specialized storage family | Consider ApsaraDB RDS to reduce operational burden |
+| Small dev/test | Cost, light load, insensitive to tail latency | u/e/t depending on support | Burst credits, shared CPU, and cost |
+| Video encoding/AI | Vector CPU or GPU | c/hf or GPU | Compare throughput on real inputs |
+| Search/Elasticsearch | RAM, CPU, disk I/O | r/g or supported local SSD family | Indexing, page cache, IOPS |
+| IoT Gateway | PPS, high connection count, throughput | c/g or network-enhanced | Pair with NLB, verify connection quotas |
 
-Đây là **điểm xuất phát**. Mỗi dòng cần benchmark và đối chiếu chi phí, không phải danh sách “family tốt nhất” bất biến.
+These are **starting points**. Each case requires benchmarking and cost comparison rather than treating this as an immutable list of "best families."
 
-### 11.1. Ví dụ Spring Boot trên Alibaba Cloud
+### 11.1. Spring Boot Example on Alibaba Cloud
 
-Một API Spring Boot có tính chất:
+A Spring Boot API has these characteristics:
 
-- 800 request/giây vào giờ cao điểm, p95 latency mục tiêu dưới 200 ms.
-- Peak RAM đo được 10–12 GiB cho JVM + agents.
-- CPU peak khoảng 60–70% trên 4 vCPU.
-- Database nằm trên ApsaraDB RDS; các object lớn đặt OSS.
-- Dịch vụ cần chịu lỗi một ECS/AZ.
+- 800 requests/second at peak, target p95 latency under 200 ms.
+- Measured peak RAM of 10–12 GiB for JVM + agents.
+- Peak CPU around 60–70% on 4 vCPUs.
+- Database on ApsaraDB RDS; large objects stored in OSS.
+- Service must tolerate the failure of one ECS/AZ.
 
-Thay vì tạo một ECS rất lớn, có thể thử **2 ECS g family** ở hai AZ sau ALB, mỗi ECS 4 vCPU/16 GiB nếu phép đo cho thấy mỗi replica có đủ tải và RAM. Khi đó:
+Instead of creating one very large ECS, you can test **2 g-family ECS instances** across two AZs behind an ALB, each 4 vCPU/16 GiB if measurements show each replica handles the load and memory. Then:
 
-- Định tuyến và health check do ALB xử lý.
-- App dùng RAM/CPU riêng cho từng replica.
-- Phải đo xem tổng 800 RPS được chia như thế nào và database có chịu được số kết nối tăng lên hay không.
-- RAM 16 GiB mỗi máy là một giả định, có thể dư/thừa tùy kết quả.
-- Quyền OSS/RDS cần được cấu hình riêng bằng RAM, network, database user, không phải chỉ chọn ECS đúng size.
+- Routing and health checks are handled by ALB.
+- Each replica uses its own RAM/CPU.
+- You must measure how the total 800 RPS is distributed and whether the database can handle the increased connection count.
+- 16 GiB RAM per machine is an assumption and may be overprovisioned depending on test results.
+- OSS/RDS permissions must be configured separately via RAM, network, and database users, not merely by sizing ECS.
 
 ~~~mermaid
 flowchart LR
@@ -499,229 +499,229 @@ flowchart LR
     B --> OSS
 ~~~
 
-### 11.2. Nếu cùng workload có nhiều CPU hơn RAM?
+### 11.2. What If the Same Workload Needs More CPU Than RAM?
 
-Giả sử Spring Boot là xử lý ảnh CPU-bound, mỗi worker dùng 3–4 vCPU nhưng chỉ 4–6 GiB RAM và các tác vụ độc lập. Lúc này có thể thử **c family** hoặc tăng số worker ngang, với benchmark throughput/job, thời gian hàng đợi và giới hạn CPU.
+Suppose Spring Boot performs CPU-bound image processing, with each worker using 3–4 vCPUs but only 4–6 GiB RAM on independent tasks. In that case, test the **c family** or scale out workers horizontally, benchmarking throughput/job, queue time, and CPU limits.
 
-### 11.3. Nếu heap và cache lớn hơn CPU?
+### 11.3. What If Heap and Cache Exceed CPU?
 
-Nếu service cần heap 24 GiB cộng native/OS nhưng chỉ 4 vCPU hoạt động đều, có thể thử **r family**. Song song đó, kiểm tra memory leak, cache policy và khả năng chuyển dữ liệu khỏi heap. Nếu nguyên nhân là thiết kế cache vô hạn, nâng RAM đơn thuần không giải quyết gốc rễ.
+If a service needs a 24 GiB heap plus native/OS memory while only 4 vCPUs remain moderately active, test the **r family**. At the same time, check for memory leaks, cache policies, and offloading data from the heap. If an unbounded cache design is the root cause, simply adding RAM will not fix the problem.
 
-## 12. Cân nhắc network và storage khi chọn size
+## 12. Network and Storage Considerations When Choosing Size
 
-Một ECS có số vCPU/RAM phù hợp vẫn có thể bị giới hạn ở **network** hoặc **storage I/O**.
+An ECS with sufficient vCPU/RAM can still be bottlenecked by **network** or **storage I/O**.
 
-### 12.1. Network baseline, burst và PPS
+### 12.1. Network Baseline, Burst, and PPS
 
-Alibaba Cloud mô tả baseline bandwidth, khả năng burst của một số type, packet forwarding rate (PPS), giới hạn ENI/địa chỉ IP. Từ góc độ ứng dụng:
+Alibaba Cloud documents baseline bandwidth, burst capability on certain types, packet forwarding rate (PPS), and ENI/IP address limits. From an application perspective:
 
-- API truyền tệp lớn quan tâm **bandwidth/throughput**.
-- DNS proxy hoặc giao thức nhiều gói nhỏ quan tâm **PPS**.
-- Workload có nhiều socket quan tâm **concurrent connections** và giới hạn hệ điều hành.
-- Một số NIC/ENI nhiều queue có thể giúp throughput khi CPU và driver phù hợp.
+- APIs transferring large files care about **bandwidth/throughput**.
+- DNS proxies or protocols with many small packets care about **PPS**.
+- Workloads with many open sockets care about **concurrent connections** and OS limits.
+- Multi-queue NICs/ENIs can improve throughput when CPU and drivers match.
 
-Burst network performance có thể phụ thuộc tín dụng/điều kiện tài nguyên và không được bảo đảm như baseline. Đừng lấy burst tối đa làm dung lượng đường truyền chắc chắn trong thiết kế SLO.
+Burst network performance may depend on credits or resource availability and is not guaranteed like the baseline. Do not rely on maximum burst as guaranteed link capacity in SLO designs.
 
-### 12.2. Cloud disk throughput và IOPS
+### 12.2. Cloud Disk Throughput and IOPS
 
-Cần tách:
+Separate:
 
-- **Dung lượng (GiB):** có chứa đủ dữ liệu không?
-- **IOPS:** số thao tác I/O/giây.
-- **Throughput:** MB/s hoặc Gbit/s thực tế.
-- **Latency:** thời gian hoàn tất một I/O.
-- **Instance-level I/O limit:** giới hạn mà ECS có thể xử lý.
-- **Disk-level I/O limit:** giới hạn theo loại và kích thước disk.
+- **Capacity (GiB):** is there enough space for the data?
+- **IOPS:** number of read/write I/O operations per second.
+- **Throughput:** actual MB/s or Gbit/s.
+- **Latency:** time to complete a single I/O operation.
+- **Instance-level I/O limit:** the limit the ECS can process.
+- **Disk-level I/O limit:** the limit determined by disk type and size.
 
-Hiệu năng cuối cùng có thể bị giới hạn bởi phần nhỏ hơn giữa **disk** và **instance** hoặc cấu hình ứng dụng. Mua ổ ESSD cao cấp nhưng chọn ECS với storage bandwidth/IOPS thấp vẫn có thể không đạt kỳ vọng.
+Final performance can be capped by the smaller of **disk** and **instance** limits or application configuration. Buying a high-tier ESSD on an ECS with low storage bandwidth/IOPS may still fall short of expectations.
 
-### 12.3. Một số type cho phép điều chỉnh phân bổ network/storage
+### 12.3. Some Types Allow Adjusting Network/Storage Bandwidth Allocation
 
-Tài liệu Alibaba Cloud tháng 9/2026 mô tả khả năng **Network and Storage Bandwidth Configuration** với một số type lớn thuộc g9i/g9ae, c9i/c9ae và r9i/r9ae. Tùy chọn có thể tăng baseline network bandwidth và giảm bandwidth cho cloud disk, hoặc ngược lại, **không tăng tổng ngân sách băng thông vật lý**.
+Alibaba Cloud documentation from September 2026 describes **Network and Storage Bandwidth Configuration** on certain large types in the g9i/g9ae, c9i/c9ae, and r9i/r9ae families. This option can increase baseline network bandwidth at the expense of cloud disk bandwidth, or vice versa, **without increasing the total physical bandwidth budget**.
 
-Đây là tính năng **phụ thuộc instance family và size**, không phải công tắc có cho mọi ECS. Nếu tải đồng thời đòi hỏi cả network và disk throughput lớn, cần tính mức đánh đổi thay vì chọn một option theo cảm tính.
+This feature **depends on the instance family and size**, not a universal toggle for every ECS. If a workload simultaneously demands high network and high disk throughput, evaluate the trade-off rather than flipping an option by guesswork.
 
-## 13. Chi phí và rủi ro của từng lựa chọn
+## 13. Costs and Risks of Each Choice
 
-Chi phí ECS không chỉ là giá instance mỗi giờ. Cần tính cả:
+ECS cost is more than the hourly instance price. Also include:
 
-| Hạng mục | Điều phải tính |
+| Item | What Must Be Counted |
 | --- | --- |
-| Compute instance | Pay-as-you-go, subscription, reserved capacity/discount, spot nếu hỗ trợ |
-| Disk | System/data disk, loại ESSD/PL, dung lượng, snapshot |
-| Network | Public bandwidth/EIP, traffic Internet, NAT, load balancer, cross-AZ/region nếu có |
-| Vận hành | CloudMonitor/logging, backup, security, agent, license |
-| Khả dụng | Nhiều replica/AZ, dự phòng, staging, capacity buffer |
-| Di chuyển | Downtime, test, image, thay đổi architecture, chuyển dữ liệu |
+| Compute instance | Pay-as-you-go, subscription, reserved capacity/discounts, spot if supported |
+| Disk | System/data disks, ESSD/PL tier, capacity, snapshots |
+| Network | Public bandwidth/EIP, Internet traffic, NAT, load balancer, cross-AZ/region if applicable |
+| Operations | CloudMonitor/logging, backups, security, agents, licenses |
+| Availability | Multiple replicas/AZs, redundancy, staging, capacity buffers |
+| Migration | Downtime, testing, images, architecture changes, data transfer |
 
-### 13.1. Pay-as-you-go, subscription và Spot
+### 13.1. Pay-as-you-go, Subscription, and Spot
 
-- **Pay-as-you-go:** linh hoạt, hợp cho thử nghiệm hoặc tải biến thiên nhưng cần theo dõi giờ chạy và phí đĩa/network.
-- **Subscription:** phù hợp tải ổn định trong một thời hạn và có kế hoạch mua; kiểm tra ràng buộc thanh toán, đổi cấu hình và hoàn tiền nếu có.
-- **Spot:** có thể kinh tế cho batch, CI hoặc worker chấp nhận bị thu hồi. **Không đặt thành phần đơn nhất quan trọng lên Spot** khi không có cơ chế retry/checkpoint/recovery.
+- **Pay-as-you-go:** flexible, suitable for experiments or variable loads, but monitor running hours and disk/network charges.
+- **Subscription:** suitable for steady workloads over a committed term with purchasing plans; check billing constraints, resize rules, and refund policies if any.
+- **Spot:** economical for batch jobs, CI, or workers tolerant of reclamation. **Do not place a critical single component on Spot** without retry/checkpoint/recovery mechanisms.
 
-Giá và chính sách thay đổi theo region, AZ, type và thời điểm. Không đưa con số đơn giá cũ vào quyết định sản xuất; cần dùng **ECS Pricing Calculator** và trang mua của tài khoản thực tế.
+Prices and policies vary by region, AZ, type, and time. Do not rely on outdated unit prices for production decisions; use the **ECS Pricing Calculator** and the actual account purchase page.
 
-### 13.2. Quy tắc chi phí theo kết quả công việc
+### 13.2. Cost-per-Work-Unit Rule
 
-Một cách so sánh workload batch:
+One way to compare batch workloads:
 
 \[
 CostPerJob = \frac{InstanceCostDuringTest + RelatedCosts}{CompletedJobs}
 \]
 
-Hoặc với web/API:
+Or for web/APIs:
 
 \[
 CostPerMillionRequests = \frac{TotalCostInPeriod}{SuccessfulRequests/1{,}000{,}000}
 \]
 
-Cùng lúc phải bảo đảm đạt **SLO latency và error rate**. Instance rẻ hơn theo giờ có thể đắt hơn theo số tác vụ hoàn tất, nếu hiệu năng thấp dẫn đến chạy lâu, timeout hoặc cần thêm replica.
+At the same time, ensure **latency and error rate SLOs** are met. A cheaper hourly instance can cost more per completed task if lower performance leads to longer runs, timeouts, or needing more replicas.
 
-### 13.3. Dự phòng và quyền quản trị
+### 13.3. Redundancy and Administrative Permissions
 
-Một ECS lớn rẻ hơn hai ECS nhỏ trong một số phương án, nhưng rủi ro điểm lỗi đơn lẻ và downtime có thể không phù hợp. Hãy so tổng chi phí cả **ALB, hai AZ, backup, Auto Scaling** và chi phí vận hành.
+One large ECS may be cheaper than two smaller ECS instances in some scenarios, yet single-point-of-failure and downtime risks may be unacceptable. Compare total cost including **ALB, two AZs, backups, Auto Scaling**, and operational overhead.
 
-Với ứng dụng cần quyền OSS/RDS, thiết lập RAM role/credentials theo cơ chế được hỗ trợ, SG chặt, backup và giám sát. Chọn instance family tốt không thay việc bảo vệ root account, mạng VPC hoặc quản lý secret.
+For applications needing OSS/RDS access, configure supported RAM roles/credentials, tight SGs, backups, and monitoring. Choosing a good instance family does not substitute for protecting the root account, VPC network, or secrets management.
 
-## 14. Quy trình chọn và thử nghiệm instance type
+## 14. Process for Selecting and Testing an Instance Type
 
-### Bước 1 — Viết tiêu chí chấp nhận
+### Step 1 — Write Acceptance Criteria
 
-Ghi rõ workload, concurrency, peak RPS/job throughput, p95 latency, CPU/memory peak, disk/network, thời gian khởi động, RTO/RPO nếu liên quan, SLA và ngân sách.
+Document workload, concurrency, peak RPS/job throughput, p95 latency, peak CPU/memory, disk/network, startup time, RTO/RPO if applicable, SLA, and budget.
 
-### Bước 2 — Chọn danh sách ngắn theo family
+### Step 2 — Shortlist by Family
 
-Ví dụ cho API Java: so sánh một type **g** x86, một type **c** nếu CPU-bound, và một type **r** nếu dữ liệu chứng minh memory-bound. Khi muốn đánh giá Arm64, thêm family **g8y/c8y/r8y** phù hợp với version phần mềm.
+For a Java API, for example: compare an x86 **g** type, a **c** type if CPU-bound, and an **r** type if data proves memory-bound. To evaluate Arm64, add **g8y/c8y/r8y** compatible with software versions.
 
-### Bước 3 — Kiểm tra điều kiện cung cấp
+### Step 3 — Check Provisioning Conditions
 
-- Region và AZ có bán instance type không?
-- Quota/capacity đủ cho production và HA không?
-- Image OS, boot mode, driver và architecture có phù hợp không?
-- Có đủ ENI, disk, baseline network/storage và tính năng bảo mật?
-- Có đường thay đổi instance type hoặc scale-out khi tăng tải?
+- Are the instance types sold in the target region and AZ?
+- Are quotas/capacity sufficient for production and HA?
+- Are the OS image, boot mode, drivers, and architecture compatible?
+- Are ENIs, disks, baseline network/storage, and security features sufficient?
+- Is there an upgrade path for changing instance types or scaling out as load grows?
 
-### Bước 4 — Tạo môi trường benchmark cô lập
+### Step 4 — Build an Isolated Benchmark Environment
 
-Dùng image, version code, JVM flags, disk type và network topology tương đương. Chỉ thay một số yếu tố cần so sánh; nếu đổi x86 sang Arm, ghi rõ binary và JDK/OS được build tương ứng.
+Use equivalent images, code versions, JVM flags, disk types, and network topologies. Change only the variables under comparison; when switching x86 to Arm, explicitly record the matching binaries and JDK/OS builds.
 
-Đối với API, thử nhiều mức RPS; đối với batch, chạy cùng dữ liệu đầu vào; đối với cache, kiểm tra cả tải đọc/ghi; đối với database, so query latency, IOPS và buffer hit rate.
+For APIs, test multiple RPS levels; for batch, run identical input data; for caches, test both read and write loads; for databases, compare query latency, IOPS, and buffer hit rates.
 
-### Bước 5 — Ghi kết quả đủ để kết luận
+### Step 5 — Record Enough Metrics to Conclude
 
-| Mẫu kết quả | Loại cần đo |
+| Result Area | What to Measure |
 | --- | --- |
-| Throughput | Successful RPS hoặc completed jobs/giờ |
+| Throughput | Successful RPS or completed jobs/hour |
 | Latency | p50, p95, p99 |
 | CPU | Average/peak, run queue, throttling |
 | RAM | RSS, heap, GC, swap, OOM |
-| I/O và network | Disk latency, IOPS, throughput, PPS, retransmits |
-| Chi phí | Instance + disk/network, cost per request/job |
-| Sự ổn định | 30–60 phút steady state hoặc khoảng đo phù hợp workload; lặp lại khi cần |
+| I/O and network | Disk latency, IOPS, throughput, PPS, retransmits |
+| Cost | Instance + disk/network, cost per request/job |
+| Stability | 30–60 minutes steady state or workload-appropriate window; repeat as needed |
 
-Giả sử ba phương án đều đạt p95 mục tiêu, chọn phương án có **chi phí theo năng lực** và khả năng vận hành hợp lý; đừng chỉ chọn CPU usage thấp nhất. Nếu một phương án rẻ nhưng p99 có spike lớn, phải điều tra nguyên nhân trước khi quyết định.
+If three candidates all meet the p95 target, pick the one with reasonable **cost per unit of capacity** and operability; do not blindly choose the lowest CPU utilization. If a cheap option exhibits big p99 spikes, investigate the root cause before deciding.
 
-### Bước 6 — Chọn size và kế hoạch mở rộng
+### Step 6 — Choose Size and Scaling Plan
 
-Xác định ngưỡng tăng/giảm khi CPU/RAM/latency thay đổi. Ứng dụng stateless nên cân nhắc **scale-out** qua ALB + Auto Scaling. Ứng dụng stateful hoặc license theo core có thể ưu tiên **scale-up** nhưng phải cân nhắc downtime và HA.
+Define scale-up/scale-down thresholds for CPU/RAM/latency changes. Stateless apps should consider **scale-out** via ALB + Auto Scaling. Stateful apps or per-core licensed software may prefer **scale-up**, factoring in downtime and HA.
 
-### Bước 7 — Theo dõi sau triển khai
+### Step 7 — Monitor After Deployment
 
-Đặt dashboard và cảnh báo CloudMonitor/APM, log ứng dụng, CPU/RAM, I/O, network, p95 latency và chi phí. Sau vài tuần hoặc sau đợt cao điểm đầu tiên, đối chiếu benchmark với số liệu thật để điều chỉnh.
+Set up CloudMonitor/APM dashboards and alerts for application logs, CPU/RAM, I/O, network, p95 latency, and cost. After a few weeks or the first peak event, compare benchmarks against live metrics and adjust.
 
-## 15. Thay đổi instance type và chuyển kiến trúc an toàn
+## 15. Changing Instance Type and Migrating Architecture Safely
 
-Thay đổi instance type có thể yêu cầu **stop/restart** hoặc áp dụng giới hạn theo billing/type. Các type có thể thay đổi sang nhau theo **ma trận tương thích** của Alibaba Cloud. Một số chuyển đổi liên thế hệ hoặc khác CPU architecture có thể không được hỗ trợ trực tiếp, cần tạo ECS mới.
+Changing instance types may require **stop/restart** or be constrained by billing/type rules. Types can transition according to Alibaba Cloud's **compatibility matrix**. Some cross-generation or cross-architecture changes are not supported directly and require launching a new ECS.
 
-Quy trình khuyến nghị:
+Recommended procedure:
 
-1. Kiểm tra backup/snapshot và kế hoạch rollback.
-2. Đọc ma trận thay đổi instance type, điều kiện stop/restart và phí.
-3. Xác minh capacity target ở AZ; chuẩn bị vùng khác nếu loại mới hết hàng.
-4. Kiểm tra image, disk driver, boot mode và CPU architecture, nhất là khi chuyển sang Arm.
-5. Nếu không tương thích, dựng ECS mới từ image đúng architecture và triển khai code/data qua pipeline.
-6. Chạy health check, smoke test, benchmark, kiểm tra log và metric.
-7. Chuyển lưu lượng từng phần qua ALB/NLB hoặc dịch vụ điều phối thích hợp.
-8. Theo dõi lỗi/latency và rollback khi vượt ngưỡng đã thỏa thuận.
-9. Dọn tài nguyên cũ khi hết giai đoạn quan sát để tránh trả tiền hai nơi.
+1. Verify backups/snapshots and rollback plan.
+2. Review the instance type change matrix, stop/restart requirements, and pricing.
+3. Verify target capacity in the AZ; prepare an alternate zone if the new type is out of stock.
+4. Check image, disk drivers, boot mode, and CPU architecture, especially when moving to Arm.
+5. If incompatible, provision a new ECS from an architecture-matched image and deploy code/data via pipeline.
+6. Run health checks, smoke tests, benchmarks, and check logs and metrics.
+7. Shift traffic gradually via ALB/NLB or an appropriate orchestrator.
+8. Monitor errors/latency and roll back if agreed thresholds are breached.
+9. Clean up old resources after the observation window ends to avoid paying twice.
 
-**Không giả định snapshot/image x86-64 có thể khởi động nguyên trạng trên ECS Arm64.** Cần image và binary đúng kiến trúc; dữ liệu có thể chuyển theo cơ chế lưu trữ riêng.
+**Do not assume an x86-64 snapshot/image can boot as-is on an Arm64 ECS.** Architecture-matched images and binaries are required; data can be migrated through separate storage mechanisms.
 
-### 15.1. Scale-up và scale-out
+### 15.1. Scale-up vs. Scale-out
 
-| Chiến lược | Lợi ích | Giới hạn |
+| Strategy | Benefits | Limitations |
 | --- | --- | --- |
-| **Scale-up** (tăng size của một ECS) | Dễ áp dụng với workload khó phân tán | Giới hạn kích thước, có thể cần dừng máy, điểm lỗi tập trung |
-| **Scale-out** (thêm replica) | Hỗ trợ HA, phân phối tải đa AZ | Cần ứng dụng stateless/cơ chế chia dữ liệu, LB và chi phí vận hành |
-| **Chuyển family** | Cân bằng lại tỷ lệ CPU/RAM | Phải benchmark, có thể đổi cách tính phí và tương thích |
-| **Chuyển architecture** | Có thể cải thiện cost/performance | Phải rebuild/test image, native dependencies và rollback |
+| **Scale-up** (increase one ECS size) | Easy to apply for hard-to-distribute workloads | Size ceiling, may require stopping, single point of failure |
+| **Scale-out** (add replicas) | Supports HA, multi-AZ load distribution | Requires stateless apps/data partitioning, LB, and operational overhead |
+| **Change family** | Rebalances CPU/RAM ratio | Requires benchmarking; may alter billing and compatibility |
+| **Change architecture** | Can improve cost/performance | Must rebuild/test images, native dependencies, and rollback |
 
-Đối với việc mở rộng từ ECS sang ACK/container/serverless, nguyên tắc chọn CPU/RAM và kiểm tra kiến trúc vẫn cần áp dụng ở các node, container image, worker và backend.
+When expanding from ECS to ACK/containers/serverless, CPU/RAM sizing principles and architecture checks still apply to nodes, container images, workers, and backends.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn c vì thấy API có nhiều request | Nghẽn DB/RAM vẫn còn | Đo bottleneck, RPS và p95 latency trước |
-| Chọn r khi chỉ có memory leak | RAM tiếp tục tăng cho tới OOM | Profiling/heap dump theo quy trình, sửa leak |
-| Dùng t-series cho CPU 90% liên tục | Hết credit, giảm hiệu năng hoặc phát sinh phí | Kiểm tra baseline/credit và đổi sang family phù hợp |
-| Đồng nhất vCPU với physical cores | Dự báo sức mạnh CPU sai | Đọc CPU model, SMT và benchmark |
-| Nhầm GB và GiB | Thiếu dung lượng bộ nhớ | Chuẩn hóa đơn vị |
-| Chuyển sang Arm nhưng image/binary x86 | Không khởi chạy hoặc native library lỗi | Build Arm64, multi-arch images và kiểm thử dependencies |
-| Mua ESSD nhanh nhưng ECS I/O thấp | Không đạt IOPS mong muốn | Kiểm tra disk-level và instance-level limit |
-| Lấy network burst làm throughput bền vững | Đứt SLO khi hết burst | Tính trên baseline và đo peak dài |
-| Chỉ xem CPU average | Bỏ sót p99 latency hoặc spike | Dùng metrics phân vị và thử tải |
-| Chọn type chỉ vì giá/giờ thấp | Chi phí/job cao, nhiều retry | So cost per successful request/job |
-| Không kiểm tra tồn kho tại AZ | Không tạo đủ replica khi scale | Kiểm tra region/AZ, quota, phương án type thay thế |
-| Thay type production không có rollback | Downtime và lỗi tương thích | Có image/backup, canary và quy trình chuyển traffic |
+| Choosing c because the API gets many requests | DB/RAM bottlenecks remain | Measure bottleneck, RPS, and p95 latency first |
+| Choosing r when there is only a memory leak | RAM keeps growing until OOM | Profile/capture heap dumps per procedure and fix the leak |
+| Using t-series for continuous 90% CPU | Credits exhaust, throttling or extra fees | Check baseline/credits and switch to a suitable family |
+| Equating vCPUs with physical cores | Misjudges CPU power | Check CPU model, SMT, and benchmark |
+| Confusing GB and GiB | Under-provisioned memory | Standardize units |
+| Moving to Arm with x86 images/binaries | Fails to start or native libraries crash | Build Arm64/multi-arch images and test dependencies |
+| Buying fast ESSDs on low-I/O ECS | Fails to reach target IOPS | Check both disk-level and instance-level limits |
+| Treating network burst as sustained throughput | Breaks SLOs once burst expires | Size on baseline and measure long peaks |
+| Looking only at average CPU | Misses p99 latency or spikes | Use percentile metrics and load tests |
+| Picking a type solely for low hourly price | High cost/job, many retries | Compare cost per successful request/job |
+| Skipping AZ inventory checks | Unable to launch enough replicas when scaling | Check region/AZ, quotas, and fallback types |
+| Resizing production without rollback | Downtime and compatibility failures | Have images/backups, canary, and traffic-shift procedures |
 
-## 17. Bài thực hành: chọn ECS cho ứng dụng Spring Boot
+## 17. Practice Exercise: Selecting ECS for a Spring Boot Application
 
-### 17.1. Đề bài
+### 17.1. Problem Statement
 
-Một nhóm đang triển khai Spring Boot REST API kết nối ApsaraDB RDS và OSS. Nhóm dự kiến:
+A team is deploying a Spring Boot REST API connecting to ApsaraDB RDS and OSS. Expected requirements:
 
-- 1.200 request/giây ở giờ cao điểm, p95 latency mục tiêu dưới 250 ms.
-- Đã thử trên ECS 4 vCPU/16 GiB: CPU peak 78%, peak memory RSS 11 GiB.
-- Ứng dụng không giữ session tại local memory; có thể chạy nhiều replica.
-- Mỗi replica phải nằm ở AZ thích hợp; mục tiêu vẫn hoạt động khi một instance lỗi.
-- Có một thư viện native nén ảnh hiện chỉ có binary x86-64.
-- Ngân sách ưu tiên nhưng không được đánh đổi SLO và khả năng HA.
+- 1,200 requests/second at peak, target p95 latency under 250 ms.
+- Tested on a 4 vCPU/16 GiB ECS: peak CPU 78%, peak RSS memory 11 GiB.
+- The application stores no sessions in local memory; multiple replicas can run.
+- Each replica must be placed in an appropriate AZ; target is to keep operating if one instance fails.
+- One native image-compression library currently has only x86-64 binaries.
+- Budget is a priority, but SLOs and HA must not be compromised.
 
-### 17.2. Phần A — Chọn family và kiến trúc
+### 17.2. Part A — Choose Family and Architecture
 
-1. Giải thích vì sao **g family** là ứng viên xuất phát cho JVM API.
-2. Khi nào **c family** sẽ đáng thử? Khi nào **r family** sẽ đáng thử?
-3. Trong tình trạng dependency native chỉ có x86-64, có nên lập tức chọn **g8y Arm64** không? Hãy nêu điều kiện để đánh giá.
-4. Tại sao không nên chuyển workload CPU cao liên tục sang **t-series** chỉ để tiết kiệm phí?
+1. Explain why the **g family** is a solid starting candidate for a JVM API.
+2. When would the **c family** be worth testing? When would the **r family** be worth testing?
+3. Given the native dependency only exists for x86-64, should you immediately pick **g8y Arm64**? State the conditions required to evaluate it.
+4. Why should a continuously high-CPU workload not be moved to **t-series** just to save money?
 
-**Gợi ý:** Với các số liệu hiện có, g family x86-64 là ứng viên dễ thử. c family phù hợp nếu giảm RAM vẫn đủ an toàn và CPU chi phối. r family có thể dư RAM nếu peak chỉ 11 GiB. Arm64 chỉ đánh giá khi thư viện native có bản Arm64 và đã kiểm thử chức năng/hiệu năng.
+**Hint:** Based on current measurements, x86-64 g family is an easy starting candidate. The c family fits if lower RAM remains safe and CPU dominates. The r family may overprovision RAM if peak is only 11 GiB. Arm64 should only be evaluated once the native library has an Arm64 build and passes functional/performance tests.
 
-### 17.3. Phần B — Tính CPU và RAM cần dự phòng
+### 17.3. Part B — Calculate CPU and RAM Headroom
 
-Giả sử CPU hiện tại 4 vCPU ở 78%, lượng request dự kiến tăng 25%, CPU mục tiêu 65%:
+Assuming current CPU is 4 vCPUs at 78%, expected request volume grows 25%, and target CPU is 65%:
 
 \[
 vCPU_{candidate}=\left\lceil\frac{4\times0.78\times1.25}{0.65}\right\rceil
 =\lceil6\rceil=6
 \]
 
-Đây là ước tính **năng lực CPU tổng** nếu công việc mỗi request không đổi. Không có nghĩa phải mua một ECS 6 vCPU: cần chọn size thực tế và xem scale-out.
+This is an estimate of **total CPU capacity** assuming constant work per request. It does not mean you must buy a single 6-vCPU ECS: select an actual size and consider scale-out.
 
-Peak RSS 11 GiB, giả định cần dự phòng 25%:
+Peak RSS is 11 GiB, assuming 25% headroom:
 
 \[
 RAM_{candidate}\ge 11\times1.25=13.75\ \text{GiB}
 \]
 
-Một instance 16 GiB có thể đáp ứng trên giấy nếu phép đo và dữ liệu đúng. Nhưng nếu phải chịu lỗi một replica, cần xác định tổng tải mà replica còn lại nhận sau failover. Hãy thử thực tế với một ECS bị loại khỏi ALB.
+A 16 GiB instance appears sufficient on paper if measurements and data hold. However, if it must survive losing one replica, calculate the total load the remaining replica receives after failover. Test directly by removing one ECS from the ALB.
 
-### 17.4. Phần C — Đề xuất topology
+### 17.4. Part C — Propose Topology
 
 ~~~mermaid
 flowchart TD
-    Users["Client"] --> ALB["ALB HTTPS / health check"]
+    Users["Clients"] --> ALB["ALB HTTPS / health check"]
     ALB --> A["ECS API AZ-A"]
     ALB --> B["ECS API AZ-B"]
     A --> DB["ApsaraDB RDS"]
@@ -730,49 +730,49 @@ flowchart TD
     B --> OSS
 ~~~
 
-**Yêu cầu nộp:**
+**Submission requirements:**
 
-- Một bảng ứng viên ít nhất ba cấu hình thuộc g/c/r hoặc g x86 vs g Arm.
-- Một bảng benchmark trên cùng dữ liệu đầu vào, ghi CPU, RAM, RPS, latency, lỗi và cost per million requests.
-- Một sơ đồ VPC/vSwitch/SG/ALB và cách đảm bảo backend RDS/OSS được truy cập đúng quyền.
-- Một kế hoạch dùng hai AZ và kiểm thử khi một ECS lỗi.
-- Một kết luận chọn family/architecture kèm bằng chứng, rủi ro và bước rollback.
+- A candidate table of at least three configurations across g/c/r or g x86 vs. g Arm.
+- A benchmark table on identical input data recording CPU, RAM, RPS, latency, errors, and cost per million requests.
+- A VPC/vSwitch/SG/ALB diagram showing how backend RDS/OSS access is properly authorized.
+- A dual-AZ plan and failure test when one ECS goes down.
+- A final family/architecture recommendation with evidence, risks, and rollback steps.
 
-Không tạo tài nguyên tính phí khi chưa được phép; nếu không có sandbox, hoàn thành bằng mô phỏng/giả định và nêu rõ kết quả chưa đo thực nghiệm.
+Do not create billable resources without authorization; if no sandbox is available, complete via simulation/assumptions and clearly state that results are not empirically measured.
 
-## 18. Ma trận quyết định nhanh
+## 18. Quick Decision Matrix
 
-| Điều kiện quan sát | Ứng viên ưu tiên |
+| Observed Condition | Preferred Candidate |
 | --- | --- |
-| CPU-bound, ít RAM trên mỗi vCPU | **c** |
-| Tải CPU/RAM cân bằng, web/API/JVM | **g** |
-| In-memory, heap/cache rất lớn | **r** |
-| Nhạy chi phí, dev/test, chấp nhận dao động hiệu năng | **u/e**, kiểm tra SLA và loại type |
-| CPU baseline thấp, burst ngắn | **t**, kiểm tra CPU credits |
-| Latency đơn luồng/tần số rất quan trọng | **hf** nếu workload chứng minh lợi ích |
-| Cần SSD local, throughput đặc thù | **i/d** theo yêu cầu storage và vòng đời dữ liệu |
-| Workload GPU/ML được tối ưu | **GPU family**, xác minh GPU model và framework |
-| Mã và dependencies đã hỗ trợ Arm64 | So sánh **g8y/c8y/r8y** với x86 bằng benchmark |
-| Binary đóng/JNI chỉ hỗ trợ x86-64 | Dùng family x86 tương thích cho đến khi có bản Arm64 |
+| CPU-bound, low RAM per vCPU | **c** |
+| Balanced CPU/RAM, web/API/JVM | **g** |
+| In-memory, very large heap/cache | **r** |
+| Cost-sensitive, dev/test, tolerates performance variance | **u/e**, check SLA and type |
+| Low baseline CPU, short bursts | **t**, check CPU credits |
+| Single-thread latency/frequency critical | **hf** if workload proves benefit |
+| Needs local SSD, specialized throughput | **i/d** per storage and data lifecycle needs |
+| Optimized GPU/ML workloads | **GPU family**, verify GPU model and framework |
+| Code and dependencies already support Arm64 | Compare **g8y/c8y/r8y** vs. x86 via benchmarks |
+| Proprietary binary/JNI supports x86-64 only | Use compatible x86 family until an Arm64 build exists |
 
-**Đường ra quyết định nên là:** xác định tải → phân loại bottleneck → chọn family và architecture tương thích → chọn vCPU/RAM → kiểm tra network/disk và AZ/quota → benchmark → dự toán chi phí → triển khai với giám sát và đường khôi phục.
+**The decision path should be:** characterize load → classify bottleneck → choose compatible family and architecture → choose vCPU/RAM → verify network/disk and AZ/quotas → benchmark → estimate cost → deploy with monitoring and a recovery path.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-Những tài liệu Alibaba Cloud sau cung cấp thông tin về family, naming, kiến trúc và các giới hạn cần kiểm tra trong lúc triển khai:
+The following Alibaba Cloud documents provide details on families, naming, architectures, and limits to verify during deployment:
 
-1. [Instance families – ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-families/) — nhóm instance, tỷ lệ CPU/RAM và quy ước hậu tố.
-2. [Instance type categorization and naming](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-specification-naming-and-classification) — cách đọc ecs.family.size.
-3. [Instance family overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-instance-families) — danh mục theo CPU và tính năng.
-4. [General-purpose instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/general-purpose-instance-families) — dòng g, thông số cụ thể.
-5. [Compute-optimized instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/compute-optimized-instance-families) — dòng c.
-6. [Memory-optimized instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/memory-optimized-instance-families-1) — dòng r.
-7. [ECS instance type selection](https://www.alibabacloud.com/help/en/ecs/user-guide/best-practices-for-instance-type-selection) — cách chọn theo workload.
-8. [Migrate x86 applications to YiTian ECS instances](https://www.alibabacloud.com/help/en/ecs/user-guide/summary-of-the-migration) — Arm64 và điều kiện chuyển ứng dụng.
-9. [Overview of burstable instances](https://www.alibabacloud.com/help/en/ecs/user-guide/burst-performance-instance-overview) — CPU credits của t5/t6.
-10. [CPU Options for ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/specify-and-view-cpu-options) — khả năng thay CPU cores/threads.
-11. [ECS instance network and storage bandwidth](https://www.alibabacloud.com/help/en/ecs/user-guide/network-and-storage-bandwidth-configuration-of-an-ecs-instance) — đánh đổi network/storage ở type được hỗ trợ.
-12. [ECS storage I/O performance](https://www.alibabacloud.com/help/en/ecs/user-guide/storage-i-or-o-performance) và [Network bandwidth](https://www.alibabacloud.com/help/en/ecs/user-guide/network-bandwidth/) — baseline/burst và giới hạn.
-13. [Instance type change compatibility](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-families-that-support-instance-type-changes) — khi lên cấu hình/đổi thế hệ.
+1. [Instance families – ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-families/) — instance groups, CPU/RAM ratios, and suffix conventions.
+2. [Instance type categorization and naming](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-specification-naming-and-classification) — how to read `ecs.family.size`.
+3. [Instance family overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-instance-families) — catalog by CPU and features.
+4. [General-purpose instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/general-purpose-instance-families) — g series, specific specs.
+5. [Compute-optimized instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/compute-optimized-instance-families) — c series.
+6. [Memory-optimized instance families](https://www.alibabacloud.com/help/en/ecs/user-guide/memory-optimized-instance-families-1) — r series.
+7. [ECS instance type selection](https://www.alibabacloud.com/help/en/ecs/user-guide/best-practices-for-instance-type-selection) — how to select by workload.
+8. [Migrate x86 applications to YiTian ECS instances](https://www.alibabacloud.com/help/en/ecs/user-guide/summary-of-the-migration) — Arm64 and application migration conditions.
+9. [Overview of burstable instances](https://www.alibabacloud.com/help/en/ecs/user-guide/burst-performance-instance-overview) — CPU credits for t5/t6.
+10. [CPU Options for ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/specify-and-view-cpu-options) — adjusting CPU cores/threads.
+11. [ECS instance network and storage bandwidth](https://www.alibabacloud.com/help/en/ecs/user-guide/network-and-storage-bandwidth-configuration-of-an-ecs-instance) — network/storage trade-off on supported types.
+12. [ECS storage I/O performance](https://www.alibabacloud.com/help/en/ecs/user-guide/storage-i-or-o-performance) and [Network bandwidth](https://www.alibabacloud.com/help/en/ecs/user-guide/network-bandwidth/) — baseline/burst and limits.
+13. [Instance type change compatibility](https://www.alibabacloud.com/help/en/ecs/user-guide/instance-families-that-support-instance-type-changes) — when scaling up or changing generations.
 
-**Lưu ý vận hành:** Tên family, thông số, giá, image và số lượng instance còn hàng phụ thuộc region/AZ và có thể thay đổi. Ví dụ cấu hình trong bài là điểm khởi đầu để thực hành, không thay cho tài liệu sản phẩm hiện hành hoặc kết quả benchmark trên ứng dụng thật.
+**Operational note:** Family names, specifications, prices, images, and available instance stock depend on region/AZ and are subject to change. Example configurations in this lesson are starting points for practice, not substitutes for current product documentation or benchmark results on the real application.

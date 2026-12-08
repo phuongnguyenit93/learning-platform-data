@@ -1,38 +1,38 @@
-# Chương trình gốc, bộ dệt và kết quả sau khi dệt trong AOP
+# Base Program, Weaver, and Woven Result in AOP
 
-## 1. Ba thành phần tạo nên mô hình dệt aspect
+## 1. Three Components Forming the Aspect Weaving Model
 
-Trong **Aspect-Oriented Programming (AOP)**, chương trình có thể được mô tả bằng hai nhóm quan tâm: hành vi chính của ứng dụng và các quy tắc xuyên cắt như quan sát thời gian chạy, kiểm toán, truy vết hay một số chính sách thực thi. **Weaving (dệt aspect)** là quá trình kết hợp các quy tắc xuyên cắt với những điểm thực thi được chọn, để hành vi cuối cùng bao gồm cả logic gốc lẫn phần được bổ sung.
+In **Aspect-Oriented Programming (AOP)**, a program can be described in terms of two groups of concerns: the primary application behavior and cross-cutting rules such as runtime observation, auditing, tracing, or certain execution policies. **Weaving (aspect weaving)** is the process of combining cross-cutting rules with selected execution points, so that the resulting behavior includes both the original logic and the added parts.
 
-Ba thành phần của mô hình cần hiểu là:
+The three model components to understand are:
 
-1. **Chương trình gốc (base program / target program):** những lớp, phương thức và luồng xử lý hiện có, trước khi áp dụng một bộ quy tắc aspect cụ thể.
-2. **Bộ dệt (weaver):** cơ chế dùng định nghĩa aspect và quy tắc chọn điểm thực thi để gắn hành vi xuyên cắt vào đúng vị trí; cách gắn phụ thuộc thời điểm và công nghệ triển khai.
-3. **Kết quả sau khi dệt (woven program / woven behavior):** chương trình hoặc cấu trúc thực thi có hành vi kết hợp. Khi dùng bytecode weaving, đó có thể là các tệp lớp đã biến đổi. Với interception bằng proxy, lớp gốc có thể không thay đổi trên đĩa, còn hành vi kết hợp tồn tại trong đường gọi qua proxy.
+1. **Base program / target program:** existing classes, methods, and processing flows prior to applying a specific set of aspect rules.
+2. **Weaver:** the mechanism using aspect definitions and execution-point selection rules to attach cross-cutting behavior in the right locations; how it attaches depends on timing and implementation technology.
+3. **Woven program / woven behavior:** the program or execution structure with combined behavior. With bytecode weaving, this can be transformed class files. With proxy-based interception, original classes may remain unchanged on disk while combined behavior exists along the call path through the proxy.
 
-Công thức tư duy:
+Mental formula:
 
 ~~~text
-Chương trình gốc ─────────────────────┐
+Base program ─────────────────────────┐
                                       │
-Định nghĩa aspect (pointcut + advice) ├──► Bộ dệt / cơ chế áp dụng
+Aspect definition (pointcut + advice) ├──► Weaver / application mechanism
                                       │           │
-Cấu hình, kiểu dữ liệu và môi trường ─┘           ▼
-                                       Kết quả sau khi dệt
+Config, data types, and environment ──┘           ▼
+                                            Woven result
                                                   │
                                                   ▼
-                                    Hành vi thực thi kết hợp
+                                      Combined execution behavior
 ~~~
 
-Hình trên là **mô hình khái niệm**. Không phải mọi cơ chế AOP đều chạy một bước biến đổi độc lập trước khi ứng dụng khởi động; có những cơ chế chèn hành vi khi tải lớp hoặc điều phối lời gọi ngay trong lúc chạy.
+The diagram above is a **conceptual model**. Not every AOP mechanism runs a standalone transformation step before the application starts; some mechanisms inject behavior at class-load time or dispatch calls right at runtime.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn cần phân biệt được phần mã gốc với quy tắc aspect, giải thích cách bộ dệt xác định join point và gắn advice, dự đoán hành vi sau khi dệt, cũng như xác định được điều gì có thể quan sát trong tệp biên dịch và điều gì chỉ xuất hiện ở runtime.
+After this lesson, you should be able to separate base code from aspect rules, explain how a weaver identifies join points and attaches advice, predict post-weaving behavior, and distinguish what is observable in compiled files versus what appears only at runtime.
 
-## 2. Chương trình gốc: mô tả hành vi trước khi có aspect
+## 2. Base Program: Describing Behavior Before Aspects
 
-**Chương trình gốc** là phần mã mang chức năng mà người dùng ứng dụng trực tiếp cần. Ví dụ một dịch vụ tính đơn giá:
+The **base program** is the code carrying functionality directly needed by application users. For example, a unit-price calculation service:
 
 ~~~java
 final class PriceCalculator {
@@ -42,32 +42,32 @@ final class PriceCalculator {
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, chưa phải chương trình độc lập có hàm main. Khi chưa áp dụng aspect, lời gọi **total(100)** trả về **120**; lớp chưa chứa thao tác ghi dấu bắt đầu hoặc kết thúc.
+This is an **illustrative snippet**, not a standalone program with a `main` method. Without an aspect applied, calling **total(100)** returns **120**; the class contains no operations recording start or end markers.
 
-Cần hiểu đúng phạm vi của khái niệm “gốc”:
+Understand the scope of the term "base" accurately:
 
-- **Ở mức source:** đó có thể là file Java được lập trình viên viết.
-- **Ở mức mã biên dịch:** đó có thể là bytecode tạo ra từ Java trước bước dệt.
-- **Ở mức một đối tượng đích:** đó có thể là instance thực thi nghiệp vụ mà một interceptor sẽ ủy quyền đến.
+- **At the source level:** it can be the `.java` files written by developers.
+- **At the compiled-code level:** it can be the bytecode produced from Java before the weaving step.
+- **At the target-object level:** it can be the business-executing instance to which an interceptor delegates.
 
-Vì vậy, câu nói “bộ dệt sửa chương trình gốc” cần được làm rõ. Có bộ dệt sửa bytecode; có cơ chế tạo đối tượng đại diện; có cơ chế thêm đường điều phối mà vẫn giữ nguyên file lớp gốc. Không thể suy ra hình dạng kết quả chỉ từ tên gọi “AOP”.
+Therefore, the statement "the weaver modifies the base program" needs clarification. Some weavers modify bytecode; some mechanisms create representative objects; some add dispatch paths while leaving original class files untouched. You cannot deduce the shape of the result solely from the label "AOP."
 
-Chương trình gốc vẫn cần có trách nhiệm đúng, giao diện hợp lý và hành vi nghiệp vụ nhất quán. Weaving không tự sửa thiết kế miền sai hoặc bổ sung các bất biến bị thiếu.
+The base program still needs proper responsibilities, sensible interfaces, and consistent business behavior. Weaving does not fix flawed domain design or supply missing invariants.
 
-## 3. Định nghĩa aspect là đầu vào thứ hai của quá trình dệt
+## 3. Aspect Definition as the Second Input to the Weaving Process
 
-Một aspect thường mô tả **điểm cần áp dụng** và **hành vi được áp dụng**. Các khái niệm liên quan:
+An aspect typically describes **where to apply** and **what behavior is applied**. Related concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| **Join point** | Một điểm thực thi mà mô hình AOP hỗ trợ nhận diện: ví dụ lúc thực thi phương thức, tại lời gọi phương thức, hoặc khi truy cập trường dữ liệu tùy công nghệ. |
-| **Pointcut** | Biểu thức hoặc quy tắc chọn những join point thuộc phạm vi cần xử lý. |
-| **Advice** | Hành vi bổ sung chạy trước, sau, khi thất bại hoặc bao quanh join point. |
-| **Aspect** | Đơn vị đóng gói pointcut, advice và có thể cả cấu hình, trạng thái hoặc các khai báo bổ sung. |
-| **Target** | Lớp/đối tượng/mã thực thi gốc chịu tác động. |
-| **Weaver** | Bộ xử lý kết hợp các quy tắc aspect với chương trình ở giai đoạn mà cơ chế hỗ trợ. |
+| **Join point** | An execution point the AOP model supports recognizing: e.g., at method execution, at method call, or upon field access depending on the technology. |
+| **Pointcut** | An expression or rule selecting join points within the scope to process. |
+| **Advice** | Additional behavior running before, after, on failure, or around a join point. |
+| **Aspect** | Unit encapsulating pointcuts, advice, and potentially configuration, state, or additional declarations. |
+| **Target** | Original class/object/execution code affected. |
+| **Weaver** | Processor combining aspect rules with the program at a stage supported by the mechanism. |
 
-Ví dụ **giả mã ngôn ngữ aspect trung lập với công cụ**, không phải cú pháp Java có thể đưa trực tiếp vào javac:
+**Tool-neutral aspect pseudocode** example, not Java syntax that can be passed directly to `javac`:
 
 ~~~text
 aspect TracePrice
@@ -82,85 +82,85 @@ aspect TracePrice
 end
 ~~~
 
-Ý nghĩa của ví dụ là: chọn điểm **thực thi PriceCalculator.total(int)**; thực hiện một hành vi trước khi chạy mã gốc và một hành vi kết thúc bất kể đường ra thông thường hay ngoại lệ, theo quy tắc giả định. Nếu công nghệ được chọn không hỗ trợ loại join point hoặc advice đó, phải điều chỉnh cấu hình hoặc lựa chọn cơ chế khác.
+The meaning of the example is: select the **execution of PriceCalculator.total(int)**; run one behavior before running base code and a final behavior regardless of normal or exception exit, per hypothetical rules. If the chosen technology does not support that join-point or advice type, configuration must be adjusted or another mechanism selected.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Join point** là tập vị trí mà hệ thống *có khả năng* tác động.
-- **Pointcut** chỉ chọn *một phần* trong tập đó.
-- **Advice** quy định *làm gì* tại những vị trí đã chọn.
-- **Weaver** quyết định *cách hiện thực* quy tắc trên mã hoặc đường gọi thực tế.
+- **Join point** is the set of locations the system *is capable of* affecting.
+- **Pointcut** selects only *a subset* of that set.
+- **Advice** specifies *what to do* at those selected locations.
+- **Weaver** decides *how to realize* the rule on actual code or call paths.
 
-Pointcut không phải là câu lệnh trong thân hàm gốc; cũng không phải cứ một tên phương thức xuất hiện trong biểu thức là mọi lời gọi đến phương thức đó đều chắc chắn được chặn. Tính bao phủ phụ thuộc loại join point, quy tắc khớp và cơ chế dệt.
+A pointcut is not a statement inside the base function body; nor does merely having a method name appear in an expression guarantee every call to that method will be intercepted. Coverage depends on join-point kind, matching rules, and the weaving mechanism.
 
-## 4. Bộ dệt thực hiện những công việc gì?
+## 4. What Tasks Does a Weaver Perform?
 
-Dưới góc nhìn khái niệm, bộ dệt giải quyết năm vấn đề.
+Conceptually, a weaver addresses five concerns.
 
-### 4.1. Nhận đầu vào và xây dựng ngữ cảnh
+### 4.1. Receive Inputs and Build Context
 
-Bộ dệt cần biết những lớp/mã nào có thể tác động, định nghĩa aspect nào hoạt động và những quy tắc nào áp dụng. Tùy công cụ, đầu vào có thể là mã nguồn, các file đã biên dịch, thư viện trên classpath/module path, annotation, cấu hình tải lớp hoặc metadata về kiểu.
+The weaver needs to know which classes/code can be affected, which aspect definitions are active, and which rules apply. Depending on the tool, inputs may be source code, compiled files, libraries on the classpath/module path, annotations, class-loading configuration, or type metadata.
 
-Ví dụ một pointcut chọn phương thức mang annotation sẽ cần cách đọc annotation thích hợp. Một pointcut chọn chữ ký phương thức cần thông tin về tên, tham số và kiểu. Các điều kiện phụ thuộc ngữ cảnh chạy có thể cần được kiểm tra muộn hơn so với giai đoạn đọc mã.
+For example, a pointcut selecting annotated methods needs an appropriate way to read annotations. A pointcut selecting method signatures needs information about names, parameters, and types. Conditions depending on runtime context may need checking later than the code-reading phase.
 
-### 4.2. Tìm và kiểm tra các join point có thể áp dụng
+### 4.2. Locate and Check Applicable Join Points
 
-Bộ dệt hoặc cơ chế interceptor xác định các điểm thực thi phù hợp với mô hình được hỗ trợ. Cần phân biệt:
+The weaver or interceptor mechanism identifies execution points matching the supported model. Distinguish:
 
-- **Method execution:** điểm mã phương thức bắt đầu được thực thi.
-- **Method call:** vị trí trong mã gọi một phương thức khác.
-- **Field access:** đọc/ghi trường dữ liệu, nếu công nghệ hỗ trợ.
-- **Các điểm khác:** khởi tạo đối tượng, constructor execution hoặc exception handler tùy mô hình và công nghệ.
+- **Method execution:** point where a method's body begins executing.
+- **Method call:** site in code calling another method.
+- **Field access:** reading/writing a field, if supported by the technology.
+- **Other points:** object instantiation, constructor execution, or exception handlers depending on model and technology.
 
-Một lần gọi phương thức có thể liên quan cả **call join point** tại bên gọi và **execution join point** bên được gọi. Hai lựa chọn đó khác nhau về vị trí và số lượng điểm bị tác động. Công cụ chỉ hỗ trợ interception qua interface/proxy thường không quan sát được toàn bộ các điểm vừa kể.
+One method invocation can involve both a **call join point** on the caller side and an **execution join point** on the callee side. Those two choices differ in location and number of affected points. Tools that only support interception via interfaces/proxies usually cannot observe all of the points listed above.
 
-### 4.3. Ghép advice vào đường thực thi
+### 4.3. Attach Advice to the Execution Path
 
-Khi một điểm khớp, bộ dệt chọn cách gắn **before**, **after**, **around** hoặc các loại advice được hỗ trợ. Một mẫu đơn giản có dạng:
+When a point matches, the weaver selects how to attach **before**, **after**, **around**, or other supported advice types. A simple pattern looks like:
 
 ~~~text
 Caller
    │
    ▼
-Advice trước
+Before advice
    │
    ▼
-Hành vi gốc
+Base behavior
    │
    ▼
-Advice sau
+After advice
    │
    ▼
-Caller nhận kết quả
+Caller receives result
 ~~~
 
-Sơ đồ này cố ý đơn giản: ngoại lệ, around advice, trả về sớm hoặc nhiều aspect có thể làm luồng thực tế phức tạp hơn. Với **around advice**, hành vi gốc không bắt buộc được gọi đúng một lần nếu công nghệ cho phép advice điều khiển **proceed**. Bỏ gọi proceed có thể bỏ qua hẳn công việc gốc; gọi nhiều lần có thể lặp tác dụng phụ. Đây là một năng lực mạnh đồng thời là rủi ro ngữ nghĩa.
+This diagram is intentionally simplified: exceptions, around advice, early returns, or multiple aspects can make the actual flow more complex. With **around advice**, base behavior does not have to be invoked strictly once if the technology lets advice control **proceed**. Skipping `proceed` can skip the base work entirely; invoking it multiple times can repeat side effects. This is both a powerful capability and a semantic risk.
 
-### 4.4. Bảo toàn hợp đồng của lời gọi hoặc thay đổi có chủ đích
+### 4.4. Preserve the Call Contract or Make Intentional Changes
 
-Weaving thường phải bảo toàn những yếu tố như chữ ký gọi được, kiểu trả về hợp lệ, khả năng lan truyền ngoại lệ và tính đúng đắn của mã biên dịch. Nhưng **bảo toàn chữ ký không đồng nghĩa bảo toàn hành vi**: aspect có thể thay giá trị trả về, ném lỗi mới, gây I/O, trì hoãn lời gọi hoặc từ chối gọi vào phương thức gốc.
+Weaving must generally preserve callable signatures, valid return types, exception propagation capability, and compiled-code validity. Yet **preserving signatures does not mean preserving behavior**: an aspect can alter the return value, throw a new error, perform I/O, delay the call, or refuse to invoke the base method.
 
-Chính sách thiết kế phải nêu rõ điều gì được phép thay đổi. Ví dụ advice chỉ đo thời gian nên không âm thầm đổi giá trị trả về hoặc nuốt ngoại lệ. Advice thực hiện retry thì bắt buộc xét idempotency của hành vi gốc.
+Design policy must state explicitly what may change. For example, timing-only advice should not silently change the return value or swallow exceptions. Advice performing retry must account for idempotency of the base behavior.
 
-### 4.5. Tạo hiện vật đầu ra hoặc thiết lập cơ chế thực thi
+### 4.5. Produce Output Artifacts or Set Up Execution Mechanisms
 
-Đầu ra có thể là:
+Outputs can be:
 
-- Bytecode đã dệt được lưu thành class/JAR.
-- Bytecode được biến đổi khi lớp nạp vào JVM.
-- Proxy/interceptor cùng một chuỗi gọi kết hợp tại runtime.
+- Woven bytecode saved as class files / JARs.
+- Bytecode transformed when classes load into the JVM.
+- Proxies/interceptors along with a combined call chain at runtime.
 
-Do vậy, “kết quả sau khi dệt” cần được mô tả ở hai cấp: **hiện vật vật lý** (file/class/proxy/configuration) và **hành vi quan sát** (advice có chạy, chạy khi nào, có đổi kết quả hay không).
+Thus, the "woven result" should be described at two levels: **physical artifact** (files/classes/proxies/configuration) and **observable behavior** (whether advice runs, when it runs, and whether it alters outcomes).
 
-## 5. Từ chương trình gốc đến chương trình đã dệt: một ví dụ từng bước
+## 5. From Base Program to Woven Program: A Step-by-Step Example
 
-Giả sử có lớp **PriceCalculator** ở phần 2, cùng quy tắc thực thi giả định:
+Suppose we have the **PriceCalculator** class from section 2, along with hypothetical execution rules:
 
-- Trước mỗi lần thực thi **total(int)**, in **trace: start**.
-- Khi phương thức kết thúc, kể cả khi ném ngoại lệ, in **trace: end**.
-- Giữ nguyên phép tính giá và trả kết quả cho bên gọi.
+- Before each execution of **total(int)**, print **trace: start**.
+- When the method finishes, even if it throws an exception, print **trace: end**.
+- Preserve price calculation and return the result to the caller.
 
-### 5.1. Trước khi dệt
+### 5.1. Before Weaving
 
 ~~~java
 final class PriceCalculator {
@@ -170,20 +170,20 @@ final class PriceCalculator {
 }
 ~~~
 
-Luồng thực thi:
+Execution flow:
 
 ~~~text
-Call total(100) → cộng 20 → trả về 120
+Call total(100) → add 20 → return 120
 ~~~
 
-### 5.2. Bộ dệt xử lý
+### 5.2. Weaver Processes It
 
-Bộ dệt xác nhận có join point tương ứng với điểm thực thi **total(int)**, pointcut chọn được join point và advice được áp dụng theo trình tự đã định.
+The weaver confirms a join point exists corresponding to the execution point of **total(int)**, the pointcut selects that join point, and advice is applied in the defined sequence.
 
-### 5.3. Mã sau dệt ở dạng mô phỏng dễ đọc
+### 5.3. Post-Weaving Code as a Readable Simulation
 
 ~~~java
-// MÔ PHỎNG logic sau dệt; không phải mã nguồn chắc chắn được bộ dệt sinh ra.
+// SIMULATION of post-weaving logic; not necessarily exact source generated by a weaver.
 final class PriceCalculatorWovenSketch {
     int total(int basePrice) {
         System.out.println("trace: start");
@@ -196,54 +196,54 @@ final class PriceCalculatorWovenSketch {
 }
 ~~~
 
-Khi gọi **total(100)**, hành vi mong đợi:
+When calling **total(100)**, expected behavior:
 
 ~~~text
 trace: start
 trace: end
 ~~~
 
-Sau đó caller nhận giá trị **120**. Trong trường hợp thêm lệnh **System.out.println(result)** ở caller, dòng **120** mới xuất hiện trên stdout. Bản thân phương thức chỉ trả số nguyên, không tự in kết quả.
+Then the caller receives the value **120**. If `System.out.println(result)` is added at the caller, the line **120** appears on stdout. The method itself only returns an integer and does not print the result itself.
 
-**Chú ý về phạm vi minh họa:** bộ dệt thật có thể chèn instruction, tạo method phụ, thay đổi call site, thêm wrapper hoặc dùng hình thức khác; không nhất thiết tạo đúng Java source như lớp minh họa. Nội dung có ý nghĩa ở đây là **hành vi thực thi**, không phải lời khẳng định về hình dạng bytecode.
+**Note on illustration scope:** a real weaver may insert instructions, generate helper methods, rewrite call sites, add wrappers, or use other forms; it does not necessarily generate exact Java source like the sketch class. What matters here is **runtime behavior**, not claims about bytecode layout.
 
-### 5.4. Mã đầu ra có thể khác nhau nhưng quan sát giống nhau
+### 5.4. Output Code Can Differ While Observation Looks Identical
 
-Hai triển khai khác nhau có thể đều ghi dòng bắt đầu/kết thúc và trả về 120:
+Two different implementations can both print start/end lines and return 120:
 
-1. Biến đổi trực tiếp bytecode của **PriceCalculator**.
-2. Giữ **PriceCalculator** nguyên vẹn, nhưng caller sử dụng một đối tượng bao ngoài hoặc proxy chặn lời gọi.
+1. Directly transforming the bytecode of **PriceCalculator**.
+2. Leaving **PriceCalculator** intact, while callers use a wrapper object or proxy intercepting calls.
 
-Kết quả quan sát ở đường gọi được chọn giống nhau, nhưng **khả năng bao phủ** khác nhau. Nếu caller giữ tham chiếu trực tiếp đến đối tượng gốc và gọi mà không đi qua proxy, phương án thứ hai có thể bỏ qua advice.
+Observable output along the chosen call path is identical, yet **coverage capability** differs. If a caller holds a direct reference to the original object and invokes without going through the proxy, the second option may bypass advice.
 
-Đó là lý do không nên kết luận từ stdout rằng hệ thống đã thực hiện compile-time weaving.
+That is why you must not conclude from stdout alone that the system performed compile-time weaving.
 
-## 6. Phân biệt thời điểm dệt và loại đầu ra
+## 6. Distinguishing Weaving Time and Output Types
 
-Ở đây câu hỏi chính không chỉ là *weaving xảy ra lúc nào* mà là **hiện vật nào được tạo ra và caller đang chạy bản nào**. Cùng một aspect có thể tạo kết quả vật lý khác nhau:
+Here the key question is not only *when weaving happens*, but **which artifact is produced and which version callers execute**. The same aspect can produce different physical results:
 
-| Cơ chế | Đầu vào chính | Đầu ra cần kiểm chứng | Sai sót dễ bỏ qua |
+| Mechanism | Primary inputs | Output to verify | Easily overlooked pitfalls |
 | --- | --- | --- | --- |
-| **Compile-time weaving** | Mã nguồn, aspect, compiler hỗ trợ | Class/JAR sau biên dịch đã có advice | Chạy nhầm output từ compiler thường |
-| **Post-compile/binary weaving** | Class/JAR gốc, aspect và weaver | **Bản binary mới**, giữ tách khỏi bản gốc | Đóng gói nhầm JAR chưa weave hoặc dùng lại output làm input |
-| **Load-time weaving** | Bytecode, agent/transformer và cấu hình | Định nghĩa lớp đã biến đổi trong JVM; file đĩa có thể giữ nguyên | Class đã load sớm, sai classloader hoặc agent không bật |
-| **Runtime proxy/interception** | Target, proxy/chuỗi interceptor | Đối tượng trung gian và đường gọi qua nó; class target có thể giữ nguyên | Caller nắm target thô hoặc self-invocation bỏ qua proxy ủy quyền |
+| **Compile-time weaving** | Source, aspects, supporting compiler | Post-compile class/JAR containing advice | Accidentally running output from a plain compiler |
+| **Post-compile/binary weaving** | Original class/JAR, aspects, and weaver | **New binary**, kept separate from original | Packaging an unwoven JAR or reusing output as input |
+| **Load-time weaving** | Bytecode, agent/transformer, and configuration | Transformed class definition in the JVM; files on disk may stay unchanged | Class loaded early, wrong classloader, or agent disabled |
+| **Runtime proxy/interception** | Target, proxy/interceptor chain | Intermediary object and call path through it; target class may stay unchanged | Caller holds raw target or self-invocation bypasses delegating proxy |
 
-**Bài kiểm tra artifact:** giả sử `PriceCalculator.java` tạo ra `out/plain/PriceCalculator.class`, sau đó một bước binary weaving sinh `out/woven/PriceCalculator.class`. Test phải **nạp bản trong `out/woven`** để quan sát advice. Với proxy, kiểm tra receiver có là proxy hay không; với load-time weaving, kiểm tra **định nghĩa lớp** đã được biến đổi chứ không chỉ thấy JAR agent trên classpath.
+**Artifact check exercise:** suppose `PriceCalculator.java` produces `out/plain/PriceCalculator.class`, and then a binary-weaving step produces `out/woven/PriceCalculator.class`. Tests must **load the version in `out/woven`** to observe advice. With proxies, verify the receiver is a proxy; with load-time weaving, verify the **class definition** was transformed rather than merely checking that the agent JAR sits on the classpath.
 
-Compile-time weaving thuận tiện khi muốn kiểm chứng artifact trước phát hành nhưng cần toolchain phù hợp và có thể phải build lại. Binary weaving đòi hỏi quản lý cả trước/sau. Load-time weaving phụ thuộc thời điểm nạp lớp, cấu hình và classloader. Proxy dễ lắp ở API boundary nhưng không tự chặn đường gọi bỏ qua nó. Đây là **phân tích đầu ra của quá trình dệt**, không đánh đồng proxy với biến đổi bytecode.
+Compile-time weaving is convenient when wanting to verify artifacts before release, but requires a suitable toolchain and may require rebuilding. Binary weaving demands managing both pre- and post-artifacts. Load-time weaving depends on class-loading timing, configuration, and classloaders. Proxies are easy to plug in at API boundaries, yet do not automatically intercept paths bypassing them. This is **output analysis of the weaving process**, without equating proxies with bytecode transformation.
 
-## 7. Ví dụ Java 17 chạy được: trước và sau khi thêm lớp chặn
+## 7. Runnable Java 17 Example: Before and After Adding an Interception Layer
 
-Để quan sát sự khác biệt mà không cần cài công cụ AOP riêng, chương trình sau xây dựng ba đường gọi:
+To observe the difference without installing a separate AOP tool, the program below builds three call paths:
 
-1. Gọi **BasePriceService** trực tiếp, đại diện cho đường đi của chương trình gốc.
-2. Gọi qua **WrappedPriceService**, mô phỏng hành vi sau khi một bộ dệt chèn before/finally quanh lời gọi.
-3. Gọi qua **JDK dynamic proxy**, minh họa một cơ chế interception ở runtime.
+1. Calling **BasePriceService** directly, representing the base program's path.
+2. Calling through **WrappedPriceService**, simulating behavior after a weaver inserts before/finally around the call.
+3. Calling through a **JDK dynamic proxy**, illustrating a runtime interception mechanism.
 
-Cần phân biệt chính xác: hai đường gọi cuối **chỉ minh họa hiệu ứng kết hợp hành vi và giới hạn của wrapper/proxy**; chương trình demo không thực hiện một bước bytecode weaving thực sự.
+Distinguish accurately: the latter two call paths **only illustrate behavior-combination effects and wrapper/proxy limits**; the demo program does not perform real bytecode weaving.
 
-Tạo file **WeavingModelDemo.java**:
+Create file **WeavingModelDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -307,14 +307,14 @@ public class WeavingModelDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 WeavingModelDemo.java
 java WeavingModelDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 core: quote
@@ -329,80 +329,80 @@ advice: after
 proxy = 120
 ~~~
 
-Đọc kết quả:
+Reading the output:
 
-- **original:** chỉ mã lõi chạy, vì đối tượng gốc không được bao bởi một interceptor trong đường gọi đó.
-- **wrapped:** phần before và phần finally bao quanh lần thực thi lõi, kết quả 120 không đổi.
-- **proxy:** cuộc gọi qua JDK dynamic proxy kích hoạt handler; handler gọi method gốc bằng reflection, rồi phần finally chạy.
+- **original:** only core code runs, because the original object is not wrapped by an interceptor on that call path.
+- **wrapped:** before and finally parts wrap the core execution, while result 120 remains unchanged.
+- **proxy:** calling through the JDK dynamic proxy triggers the handler; the handler invokes the original method via reflection, and then the finally block runs.
 
-Việc bắt **InvocationTargetException** và ném lại **getCause()** giữ ngoại lệ gây ra bởi phương thức đích, thay vì bắt caller nhận một lớp bọc do reflection. Ví dụ tập trung vào phương thức **quote** và không chứng minh rằng mọi phương thức của Java đều có thể bị proxy chặn trong mọi môi trường.
+Catching **InvocationTargetException** and rethrowing **getCause()** preserves the exception raised by the target method, instead of forcing callers to receive a reflection wrapper. The example focuses on the **quote** method and does not prove that every Java method can be intercepted by a proxy in every environment.
 
-### Tại sao kết quả ba đường đi không giống kết quả ba chương trình đã dệt khác nhau?
+### Why Do the Three Paths Differ from Three Differently Woven Programs?
 
-Vì chúng đều chạy trong **một chương trình minh họa** có ba đối tượng. Bước thứ hai là Decorator được lập trình viên viết; bước thứ ba là JDK proxy. Một bytecode weaver thực thụ có thể tạo đường thực thi tương tự nhưng artifact, ngữ nghĩa join point và quy tắc chọn phương thức phải được kiểm chứng trên công cụ thực. Demo chỉ giúp nhìn thấy điều cần dự đoán khi học mô hình dệt.
+Because all three run inside **a single illustrative program** with three objects. The second step is a developer-written Decorator; the third step is a JDK proxy. A real bytecode weaver can produce a similar execution path, yet artifacts, join-point semantics, and method-selection rules must be verified on the real tool. The demo only helps visualize what to expect when learning the weaving model.
 
-## 8. Hình dạng kết quả sau dệt: vật lý và ngữ nghĩa
+## 8. Shape of the Woven Result: Physical and Semantic
 
-Để tránh nhầm lẫn, đánh giá kết quả theo hai câu hỏi.
+To avoid confusion, evaluate the result along two questions.
 
-### 8.1. Hiện vật vật lý thay đổi ra sao?
+### 8.1. How Do Physical Artifacts Change?
 
-Các khả năng bao gồm:
+Possibilities include:
 
-- **Tệp class thay đổi:** mã máy ảo bổ sung lời gọi đến advice, cấu trúc method, metadata hoặc thành phần phụ trợ.
-- **JAR đã được dệt:** artifact được đóng gói từ những class đầu ra đã qua bước binary/compile-time weaving.
-- **Định nghĩa lớp trong JVM thay đổi:** bộ biến đổi cung cấp bytecode đã dệt khi tải lớp, nhưng bản trên đĩa có thể chưa được dệt.
-- **Đối tượng proxy mới:** class gốc giữ nguyên, thay đổi nằm ở đối tượng đại diện và đường gọi được lắp ghép.
+- **Modified class files:** VM bytecode gains calls to advice, method structures, metadata, or helper members.
+- **Woven JAR:** artifact packaged from output classes that passed through binary/compile-time weaving.
+- **Modified class definitions in the JVM:** a transformer supplies woven bytecode upon class loading, while files on disk may remain unwoven.
+- **New proxy objects:** original class stays unchanged; changes reside in representative objects and wired call paths.
 
-Không phải mọi bộ dệt đều sinh ra file **.java**. Việc decompile một class có thể giúp hình dung luồng nhưng mã decompile không nhất thiết tương ứng với cấu trúc nguồn và thứ tự debug ban đầu.
+Not every weaver outputs **.java** files. Decompiling a class can help visualize flow, yet decompiled code does not necessarily match original source structure or debug line ordering.
 
-### 8.2. Hành vi ngữ nghĩa thay đổi ra sao?
+### 8.2. How Does Semantic Behavior Change?
 
-Đây mới là tiêu chí đánh giá chính khi viết Knowledge:
+This is the primary evaluation criterion when writing technical Knowledge:
 
-- Join point nào thực sự có advice chạy?
-- Advice chạy trước, sau, khi có ngoại lệ hay bao quanh?
-- Chạy bao nhiêu lần trên một lời gọi?
-- Giá trị trả về, ngoại lệ và các tác dụng phụ có giữ nguyên không?
-- Có thể đi theo một đường khác để bỏ qua advice không?
-- Khi nhiều aspect cùng áp dụng thì thứ tự là gì?
+- Which join points actually have advice running?
+- Does advice run before, after, on exception, or around?
+- How many times does it run per invocation?
+- Are return values, exceptions, and side effects preserved?
+- Is there an alternate path that bypasses advice?
+- When multiple aspects apply together, what is the ordering?
 
-Một class thay đổi bytecode **không bảo đảm** rule mong muốn đã áp dụng chính xác. Ngược lại, một proxy làm thay đổi hành vi mà không có file class gốc nào bị sửa.
+A class with transformed bytecode **does not guarantee** the desired rule applied correctly. Conversely, a proxy changes behavior without any original `.class` file being modified.
 
-## 9. Matching ở lúc dệt và điều kiện quyết định khi chạy
+## 9. Weaving-Time Matching and Runtime Decision Conditions
 
-Không phải mọi pointcut đều có thể được giải quyết hoàn toàn từ mã tĩnh.
+Not every pointcut can be resolved completely from static code.
 
-Ví dụ:
+For example:
 
-- **Điều kiện tĩnh:** một phương thức có chữ ký xác định hoặc mang annotation đánh dấu, nếu bộ dệt có thể nhìn thấy metadata đó.
-- **Điều kiện động:** chỉ ghi nhận nếu tham số tại thời điểm gọi thỏa điều kiện hoặc context của tác vụ có giá trị nhất định.
+- **Static conditions:** a method has a specific signature or carries a marker annotation, if the weaver can inspect that metadata.
+- **Dynamic conditions:** record only if an argument at call time meets a criterion or task context holds a specific value.
 
-Bộ dệt có thể xác định tập vị trí tiềm năng ở giai đoạn compile/load, rồi để lại các điều kiện kiểm tra khi chương trình chạy. Cũng có công nghệ đánh giá selector khi interceptor nhận lời gọi.
+A weaver may identify potential locations at compile/load time, then leave runtime checks to execute when the program runs. Other technologies evaluate selectors when an interceptor receives a call.
 
-Vì vậy, cần phân biệt ba tập:
+Therefore, distinguish three sets:
 
-1. **Join point được mô hình AOP hỗ trợ**.
-2. **Join point có thể khớp pointcut theo thông tin đã biết**.
-3. **Join point thực sự kích hoạt advice trong một lần chạy cụ thể**.
+1. **Join points supported by the AOP model**.
+2. **Join points potentially matching the pointcut based on known information**.
+3. **Join points that actually trigger advice in a specific run**.
 
-Thống kê “có bao nhiêu phương thức khớp ở lúc biên dịch” và “advice đã chạy bao nhiêu lần” trả lời hai câu hỏi khác nhau. Đường đi điều kiện, lazy loading, ngoại lệ hoặc lời gọi bất đồng bộ có thể khiến số lần thực thi nhỏ hoặc lớn hơn số điểm tĩnh.
+Statistics for "how many methods matched at compile time" and "how many times advice ran" answer two different questions. Conditional paths, lazy loading, exceptions, or asynchronous calls can make actual executions fewer or greater than static sites.
 
-## 10. Vấn đề thứ tự khi nhiều aspect cùng áp dụng
+## 10. Ordering When Multiple Aspects Apply Together
 
-Giả sử một thao tác được cả **Tracing** và **Retry** bao quanh.
+Suppose an operation is wrapped by both **Tracing** and **Retry**.
 
 ~~~text
 Tracing(Retry(Core))
-  → Tracing nhìn một chu kỳ gồm tất cả lần thử.
+  → Tracing sees one cycle containing all attempts.
 
 Retry(Tracing(Core))
-  → Tracing có thể nhìn riêng từng lần thử.
+  → Tracing may see each attempt separately.
 ~~~
 
-Sự khác biệt chỉ đúng khi các wrapper/advice hiện thực những hành vi như trong sơ đồ, nhưng nó cho thấy thứ tự ghép ảnh hưởng **ý nghĩa đầu ra**, không chỉ hình thức. Khi có before/after từ nhiều aspect, việc “cái nào chạy trước” cần được xác định qua cơ chế precedence/order của công cụ và kiểm thử thực tế.
+The difference holds only when wrappers/advice implement the behaviors shown in the diagram, yet it demonstrates that composition order affects **output meaning**, not merely appearance. When before/after exist from multiple aspects, "which runs first" must be specified via the tool's precedence/order mechanism and verified in practice.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 Before A
@@ -412,15 +412,15 @@ Before A
 After A
 ~~~
 
-Đây là **một thứ tự lồng nhau hợp lệ**, không phải quy luật mặc định cho mọi công cụ. Nếu hai aspect không có thứ tự ổn định, việc phụ thuộc vào trình tự log hoặc thay đổi trạng thái là một lỗi thiết kế.
+This is **one valid nesting order**, not a universal default across all tools. If two aspects lack stable ordering, depending on log ordering or state mutation is a design bug.
 
-Một **around advice** có thể bỏ qua lời gọi lõi nếu nó không chuyển tiếp, hoặc có thể lặp lời gọi nếu nó retry; kết quả sau dệt vì thế có thể khác rõ so với chương trình gốc. Nếu lõi có thao tác gửi tiền hoặc phát thông điệp, việc lặp gọi cần có bảo đảm chống thực hiện trùng.
+An **around advice** can skip the core call if it does not forward, or repeat the call if it retries; post-weaving output can therefore differ noticeably from the base program. If core logic sends money or publishes messages, repeated invocation requires duplicate-prevention guarantees.
 
-## 11. Các ranh giới dễ gây hiểu sai về phạm vi dệt
+## 11. Easily Misunderstood Boundaries of Weaving Scope
 
-### 11.1. Self-invocation qua proxy
+### 11.1. Self-Invocation Through a Proxy
 
-Xét đoạn code khái niệm:
+Consider conceptual code:
 
 ~~~java
 void outer() {
@@ -428,174 +428,174 @@ void outer() {
 }
 
 void inner() {
-    // Xử lý cần theo dõi
+    // Processing needing tracking
 }
 ~~~
 
-Nếu đối tượng **outer** đang chạy là target gốc và lời gọi **inner()** được thực hiện nội bộ, bộ chặn dựa hoàn toàn vào proxy bên ngoài có thể không nhìn thấy lời gọi đó. Với một cơ chế dệt bytecode hỗ trợ join point **execution của inner**, advice vẫn có thể được áp dụng. Muốn dự đoán chính xác, phải biết **loại join point và đường đi thực tế**.
+If the object executing **outer** is the raw target and the **inner()** call happens internally, an interceptor relying entirely on an external proxy may not see that call. With a bytecode-weaving mechanism supporting the **execution of inner** join point, advice can still apply. To predict accurately, know **the join-point kind and actual call path**.
 
-### 11.2. Lời gọi phương thức không đồng nghĩa truy cập trường
+### 11.2. Method Calls Do Not Equal Field Accesses
 
-Một proxy method-call không tự động trở thành bộ chặn read/write của field. Nếu cần aspect theo dõi field access hoặc constructor, phải xác minh công cụ có loại join point này. Không nên khẳng định mọi annotation hoặc mọi thành viên trong lớp đều được xử lý như nhau.
+A method-call proxy does not automatically become a field read/write interceptor. If an aspect needs to track field access or constructors, verify the tool has those join-point types. Do not claim all annotations or all class members are treated identically.
 
-### 11.3. Một class có nhiều loader hoặc không nằm trong phạm vi weaving
+### 11.3. Multiple Loaders for a Class or Classes Outside Weaving Scope
 
-Ở những hệ thống sử dụng class loader, cùng một tên class có thể được nạp dưới nhiều danh tính lớp khác nhau. Cấu hình dệt phải áp dụng đến đúng vùng lớp đang được dùng. Một class được nạp trước khi transformer được thiết lập có thể không tự được sửa về sau, trừ khi công nghệ hỗ trợ và thực hiện retransformation/redefinition phù hợp.
+In systems using class loaders, the same class name can be loaded under multiple distinct class identities. Weaving configuration must cover the exact class scope in use. A class loaded before a transformer is installed may not automatically be modified afterward, unless the technology supports and performs appropriate retransformation/redefinition.
 
-### 11.4. Source giữ nguyên không chứng minh advice không hoạt động
+### 11.4. Unchanged Source Does Not Prove Advice Is Inactive
 
-Biên dịch hoặc load-time weaving có thể làm đường thực thi thay đổi dù người đọc file Java chỉ thấy mã nghiệp vụ. Vì vậy, khi điều tra lỗi không thể chỉ tìm bằng văn bản xem thân phương thức có gọi helper hay không; cần xem công cụ dệt, điểm chọn và artifact/runtime.
+Compile-time or load-time weaving can change execution paths even when reading a `.java` file shows only business code. Hence, when investigating bugs, you cannot merely text-search a method body for helper calls; check the weaver, selection points, and artifact/runtime.
 
-### 11.5. Thoát bằng ngoại lệ khác trả về thành công
+### 11.5. Exiting via Exception Differs from Returning Normally
 
-**After-returning** và **after-throwing** diễn tả những tình huống khác nhau; **after-finally** có thể dùng để đảm bảo phần kết thúc chạy khi cả đường thành công hoặc lỗi, tùy ngữ nghĩa công cụ. Không nên ghi “thao tác thành công” trong advice chỉ được chứng minh là phương thức đã kết thúc. Đặc biệt, một phương thức trả về đối tượng biểu diễn công việc bất đồng bộ chưa có nghĩa công việc đó đã hoàn thành.
+**After-returning** and **after-throwing** express different outcomes; **after-finally** can ensure exit logic runs on both success and error paths, depending on tool semantics. Do not log "operation succeeded" in advice that only proves the method ended. In particular, a method returning an object representing async work does not mean that work has finished.
 
-## 12. Bộ dệt và hợp đồng đúng đắn của chương trình
+## 12. The Weaver and Program Correctness Contracts
 
-Một bài phân tích weaving tốt phải vượt qua câu hỏi “có in thêm log không?” để xem **hợp đồng thực thi**.
+Good weaving analysis goes beyond "did it print extra logs?" to examine **execution contracts**.
 
-### 12.1. Giá trị trả về
+### 12.1. Return Value
 
-Nếu target trả về số **120**, advice quan sát thuần túy nên để caller tiếp tục nhận **120**. Với **around advice** được phép thay kết quả, thay đổi phải là một phần chính sách có chủ đích và tương thích với hợp đồng phương thức.
+If the target returns **120**, pure observation advice should let the caller continue receiving **120**. For **around advice** allowed to alter results, changes must be an intentional part of policy and compatible with the method contract.
 
-### 12.2. Ngoại lệ
+### 12.2. Exceptions
 
-Nếu target ném lỗi, interceptor nên có chính sách rõ về việc truyền tiếp, chuyển đổi hoặc ghi nhận. Nuốt ngoại lệ trong advice vô tình biến thất bại thành thành công và có thể làm hỏng invariant của caller. Một exception do chính advice ném ra cũng có thể thay thế exception gốc; cần quyết định cách ưu tiên và ghi nhận lỗi.
+If the target throws an error, interceptors should have a clear policy on forwarding, transforming, or recording it. Swallowing exceptions inside advice accidentally turns failures into successes and can break caller invariants. An exception thrown by advice itself can also replace the original exception; decide precedence and error recording explicitly.
 
-### 12.3. Tác dụng phụ
+### 12.3. Side Effects
 
-Log hoặc đo metric có thể có lỗi I/O. Trong một số hệ thống, lỗi quan sát không nên làm hỏng nghiệp vụ; trong hệ thống kiểm toán bắt buộc, thất bại ghi nhận có thể phải chặn thao tác. Đây là quyết định chính sách, không phải hành vi mặc định của từ khóa advice.
+Logging or metrics recording can encounter I/O errors. In some systems, observation errors must not break business logic; in mandatory audit systems, recording failures may need to block the operation. That is a policy decision, not default behavior of an advice keyword.
 
-### 12.4. Concurrency và trạng thái aspect
+### 12.4. Concurrency and Aspect State
 
-Nếu aspect lưu trạng thái chia sẻ giữa nhiều lời gọi, cần xét an toàn luồng và reentrancy. Nếu lưu context theo thread, công việc bất đồng bộ có thể chạy trên thread khác; phải có chiến lược truyền context phù hợp. Weaving không tự giải quyết các vấn đề đồng bộ.
+If an aspect stores state shared across multiple calls, evaluate thread safety and reentrancy. If storing context per thread, asynchronous work may run on another thread; an appropriate context-propagation strategy is needed. Weaving does not solve concurrency issues on its own.
 
-### 12.5. Bảo mật và dữ liệu
+### 12.5. Security and Data
 
-Advice ghi tham số hay giá trị trả về có thể vô tình lưu thông tin nhạy cảm. Bộ dệt chỉ gắn hành vi vào đúng vị trí; nó không quyết định dữ liệu nào được phép thu thập. Những pointcut áp dụng rộng phải được kiểm soát phạm vi và dữ liệu đầu ra.
+Advice recording arguments or return values can accidentally store sensitive information. The weaver only attaches behavior at the right places; it does not decide what data may be collected. Broadly applied pointcuts must have controlled scope and output data.
 
-## 13. Cách kiểm chứng một kết quả sau khi dệt
+## 13. How to Verify a Post-Weaving Result
 
-Quy trình kiểm tra nên phân biệt **đã nạp/cấu hình bộ dệt** với **advice thực sự chạy**.
+A verification procedure should distinguish **weaver loaded/configured** from **advice actually executed**.
 
-### Bước 1 — Xác định hợp đồng dự kiến
+### Step 1 — Define the Expected Contract
 
-Ghi rõ lớp/method nào cần khớp, loại join point, advice nào áp dụng, ngoại lệ dự kiến và yêu cầu thứ tự. Ví dụ: mọi lần **PriceService.quote** được gọi qua đường chặn cụ thể đều ghi begin/end đúng một lần, vẫn trả cùng kết quả.
+Document which classes/methods must match, join-point kind, which advice applies, expected exceptions, and ordering requirements. For example: every call to **PriceService.quote** via the specific interception path records begin/end exactly once and still returns the same result.
 
-### Bước 2 — Kiểm tra cấu hình và hiện vật
+### Step 2 — Inspect Configuration and Artifacts
 
-Tùy cơ chế:
+Depending on the mechanism:
 
-- Với compile-time/binary weaving, kiểm tra artifact triển khai là bản đã dệt.
-- Với load-time weaving, kiểm tra transformer/agent và phạm vi tải lớp đã hoạt động.
-- Với proxy, kiểm tra caller đang giữ tham chiếu proxy thay vì target trực tiếp.
+- With compile-time/binary weaving, check that the deployed artifact is the woven one.
+- With load-time weaving, check that the transformer/agent and class-loading scope are active.
+- With proxies, check that callers hold proxy references rather than direct targets.
 
-Có thể dùng các công cụ kiểm tra class/bytecode thích hợp hoặc thông tin chẩn đoán của weaver, nhưng tránh coi việc nhìn thấy một instruction đơn lẻ là bằng chứng đầy đủ về mọi lần chạy.
+Appropriate class/bytecode inspection tools or weaver diagnostics can be used, while avoiding treating a single observed instruction as complete proof for all runs.
 
-### Bước 3 — Kiểm tra hành vi ở đường đi thật
+### Step 3 — Test Behavior on Real Paths
 
-Tạo ca có khớp pointcut và ca không khớp. Với ca khớp, kiểm tra số lần advice chạy, kết quả trả về và thứ tự. Với ca không khớp, bảo đảm advice không kích hoạt sai.
+Create cases matching the pointcut and cases not matching it. For matching cases, verify advice execution count, return value, and order. For non-matching cases, ensure advice does not misfire.
 
-### Bước 4 — Kiểm tra ca biên
+### Step 4 — Test Edge Cases
 
-Bao gồm ngoại lệ, nhiều aspect cùng khớp, gọi lồng nhau, self-invocation nếu dùng proxy, đường gọi trực tiếp vào target, chạy song song và bất đồng bộ khi có liên quan. Đặc biệt kiểm tra điều kiện động của pointcut tại runtime.
+Include exceptions, multiple aspects matching together, nested calls, self-invocation when using proxies, direct calls to target, concurrent execution, and asynchrony where relevant. Especially test dynamic pointcut conditions at runtime.
 
-### Bước 5 — Đối chiếu hành vi cũ và mới
+### Step 5 — Compare Old and New Behavior
 
-Tách phép so sánh thành:
+Split the comparison into:
 
-| Thuộc tính | Trước dệt | Sau dệt | Câu hỏi cần kiểm chứng |
+| Property | Before weaving | After weaving | Verification question |
 |---|---|---|---|
-| Kết quả nghiệp vụ | Trả **120** | Thường vẫn **120** với advice quan sát thuần túy | Có bị thay giá trị không? |
-| Side effect kỹ thuật | Không có trace | Có trace trước/sau | Đúng vị trí, đúng số lần chứ? |
-| Ngoại lệ | Truyền lỗi gốc | Có thể thêm ghi nhận lỗi | Có nuốt hoặc đổi lỗi ngoài ý muốn không? |
-| Đường gọi | Caller đến target | Có thể qua proxy hoặc mã biến đổi | Có đường đi bỏ qua advice không? |
-| Hiện vật | Class/chương trình chưa dệt | Class dệt, lớp nạp đã biến đổi hoặc runtime proxy | Bộ dệt thực tế đã tác động vào đâu? |
+| Business result | Returns **120** | Usually still **120** with pure observation advice | Was the value altered? |
+| Technical side effects | No trace | Trace before/after present | Right positions, right count? |
+| Exceptions | Propagates original error | May add error logging | Unintentionally swallowed or replaced? |
+| Call path | Caller to target | May go through proxy or transformed code | Any paths bypassing advice? |
+| Artifact | Unwoven class/program | Woven class, transformed loaded class, or runtime proxy | What did the weaver actually modify? |
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Sai lầm 1 — Xem aspect là mã tự chạy chỉ vì đã khai báo.** Một khai báo aspect phải được cơ chế AOP nhận diện và áp dụng. Nếu weaver chưa được kích hoạt hoặc pointcut không khớp, hành vi mong muốn có thể không xuất hiện.
+**Mistake 1 — Treating an aspect as self-executing code just because it was declared.** An aspect declaration must be recognized and applied by an AOP mechanism. If the weaver is not enabled or the pointcut does not match, expected behavior may not appear.
 
-**Sai lầm 2 — Nghĩ kết quả sau dệt luôn là một file Java mới.** Phần lớn phân tích thực tế phải nhìn ở lớp bytecode, class loading hoặc đường chặn lời gọi; mã nguồn Java có thể không đổi.
+**Mistake 2 — Thinking the woven result is always a new Java file.** Most practical analysis looks at bytecode, class loading, or call-interception paths; Java source may not change.
 
-**Sai lầm 3 — Nhầm static weaving với proxy.** Weaving có thể tác động trực tiếp vào vị trí thực thi đã chọn, còn proxy thường phụ thuộc lời gọi đi qua đại diện. Không thể lấy hạn chế của một công cụ để suy ra giới hạn phổ quát của AOP.
+**Mistake 3 — Confusing static weaving with proxies.** Weaving can directly affect chosen execution locations, whereas proxies usually depend on calls passing through a representative. You cannot generalize one tool's limits into universal limits of AOP.
 
-**Sai lầm 4 — Chỉ kiểm tra một đường thành công.** Kết quả có thể đúng ở đường thường nhưng advice bị bỏ qua khi gọi nội bộ, chạy lặp khi retry, hoặc xử lý ngoại lệ không đúng.
+**Mistake 4 — Testing only a single happy path.** Behavior may look right on normal paths while advice is skipped on internal calls, duplicated during retries, or mishandled on exceptions.
 
-**Sai lầm 5 — Xem pointcut là không thể bị ảnh hưởng bởi refactor.** Đổi tên package, annotation, method hoặc cách tổ chức lớp có thể làm tập điểm khớp khác đi. Cần kiểm thử phạm vi và cách đặt tên ổn định.
+**Mistake 5 — Treating pointcuts as immune to refactoring.** Renaming packages, annotations, methods, or reorganizing classes can change the matched set. Test scope and adopt stable naming.
 
-**Sai lầm 6 — Cho rằng after luôn đồng nghĩa thành công.** Advice chạy khi phương thức kết thúc không đảm bảo thao tác nghiệp vụ đã commit hoặc tác vụ bất đồng bộ đã xong.
+**Mistake 6 — Assuming after always implies success.** Advice running when a method finishes does not guarantee a business operation committed or an async task finished.
 
-**Sai lầm 7 — Bỏ qua thứ tự aspect.** Các advice lồng nhau có thể đổi nghĩa phép đo, transaction, retry hoặc cache. Khi thứ tự là điều kiện đúng đắn, phải đặc tả và kiểm chứng.
+**Mistake 7 — Ignoring aspect ordering.** Nested advice can change the meaning of metrics, transactions, retries, or caching. When ordering is a correctness condition, specify and verify it.
 
-**Sai lầm 8 — Giả định woven artifact đồng nhất trên mọi máy.** Đầu vào classpath, phiên bản compiler/weaver, class loader và cấu hình có thể ảnh hưởng kết quả. Build và runtime phải có khả năng tái lập, quan sát được.
+**Mistake 8 — Assuming woven artifacts are identical across every machine.** Classpath inputs, compiler/weaver versions, class loaders, and configuration can affect results. Builds and runtimes must be reproducible and observable.
 
-## 15. Bài tập suy luận từ ba thành phần
+## 15. Reasoning Exercises from the Three Components
 
-### Bài tập 1: Bộ dệt có tạo file mới không?
+### Exercise 1: Does the Weaver Create a New File?
 
-Một ứng dụng dùng proxy để bọc **PriceService**. File **BasePriceService.class** không thay đổi, nhưng log advice xuất hiện khi gọi qua interface.
+An application uses a proxy to wrap **PriceService**. **BasePriceService.class** on disk does not change, yet advice logs appear when calling through the interface.
 
-**Hỏi:** có thể xem đó là chương trình có hành vi kết hợp không? Có thể kết luận đã biến đổi bytecode của BasePriceService không?
+**Question:** Can that be viewed as a program with combined behavior? Can you conclude **BasePriceService** bytecode was modified?
 
-**Gợi ý:** hành vi kết hợp là có trên đường proxy; không có căn cứ nói class gốc đã được sửa.
+**Hint:** Combined behavior exists on the proxy path; there is no basis to say the original class was modified.
 
-### Bài tập 2: Cùng source, khác kết quả
+### Exercise 2: Same Source, Different Result
 
-Hai lần triển khai từ cùng source: môi trường A kích hoạt load-time weaving, môi trường B bỏ qua cấu hình bộ biến đổi. B có chạy advice chắc chắn không?
+Two deployments from the same source: environment A enables load-time weaving, environment B omits the transformer configuration. Does B definitely run the advice?
 
-**Gợi ý:** không; cần kiểm tra thực tế bộ dệt và lớp được áp dụng. Source giống nhau chưa đủ khẳng định hành vi giống nhau.
+**Hint:** No; you must inspect the actual weaver and applied classes. Identical source code is not enough to assert identical behavior.
 
-### Bài tập 3: Chọn đúng join point
+### Exercise 3: Selecting the Right Join Point
 
-Muốn ghi dấu **mỗi lần thực thi** của phương thức X, nhưng pointcut lại chọn các vị trí **gọi X** trong chỉ một nhóm caller.
+You want to mark **every execution** of method X, yet the pointcut selects sites **calling X** in only one group of callers.
 
-**Hỏi:** có thể bỏ sót khi X được gọi từ nơi khác không?
+**Question:** Can invocations be missed when X is called from elsewhere?
 
-**Gợi ý:** có. Call join point của một tập caller không giống execution join point tại chính X.
+**Hint:** Yes. Call join points from one set of callers are not the same as execution join points at X itself.
 
-### Bài tập 4: Around advice bỏ qua hành vi gốc
+### Exercise 4: Around Advice Skipping Base Behavior
 
-Một advice nhận lời gọi nhưng trả về giá trị mặc định mà không gọi tiếp vào hành vi gốc.
+An advice intercepts a call and returns a default value without forwarding to base behavior.
 
-**Hỏi:** chương trình sau dệt còn giữ chắc chắn chức năng ban đầu không?
+**Question:** Does the woven program still definitely preserve original functionality?
 
-**Gợi ý:** không. Nếu không có bảo đảm rõ về quy tắc này, bộ dệt hoặc advice đã thay đổi ngữ nghĩa nghiệp vụ.
+**Hint:** No. Without clear guarantees around this rule, the weaver or advice has altered business semantics.
 
-### Bài tập 5: Kiểm thử tương đương
+### Exercise 5: Equivalence Testing
 
-Chương trình chưa dệt trả 120. Chương trình đã dệt cũng trả 120 nhưng ghi hai lần cùng một metric. Chỉ dùng assert kết quả 120 đã đủ chưa?
+The unwoven program returns 120. The woven program also returns 120, yet records the same metric twice. Is asserting result 120 alone enough?
 
-**Gợi ý:** chưa; cần kiểm tra hiệu ứng bổ sung, số lần và thứ tự advice, đồng thời xác minh các đường lỗi và đường gọi ngoài phạm vi.
+**Hint:** Not yet; you must check additional effects, advice execution count and order, and also verify error paths and out-of-scope call paths.
 
-## 16. Sơ đồ ghi nhớ để đọc một hệ thống AOP bất kỳ
+## 16. Reference Diagram for Reading Any AOP System
 
 ~~~text
 (1) BASE PROGRAM
-    Source / bytecode / đối tượng target
-    "Hành vi gốc là gì?"
+    Source / bytecode / target object
+    "What is the original behavior?"
                 │
                 ├─────────────────┐
                 │                 │
 (2) ASPECT SPECIFICATION          │
-    Pointcut: ở đâu?              │
-    Advice: làm gì?               │
-    Precedence: thứ tự?           │
+    Pointcut: where?              │
+    Advice: what to do?           │
+    Precedence: what order?       │
                 │                 │
                 ▼                 ▼
 (3) WEAVER / INTERCEPTOR MECHANISM
     Compile / post-compile / load / runtime
-    "Loại join point nào thực sự được hỗ trợ?"
+    "Which join-point kinds are actually supported?"
                 │
                 ▼
 (4) WOVEN RESULT
-    Bytecode biến đổi hoặc đường gọi qua proxy
-    "Hiện vật nào thay đổi?"
+    Transformed bytecode or call path via proxy
+    "Which artifact changed?"
                 │
                 ▼
 (5) OBSERVED EXECUTION
-    Advice nào chạy, lúc nào, bao nhiêu lần?
-    Target có được gọi? Kết quả và lỗi ra sao?
+    Which advice ran, when, how many times?
+    Was target called? What were the result and error?
 ~~~
 
-Khi gặp một công nghệ AOP mới, trước tiên xác định **mã gốc, định nghĩa aspect, cơ chế dệt và điểm áp dụng thực tế**. Sau đó phân biệt **artifact sau dệt** với **hành vi quan sát khi chạy**. Hai bước này giúp đọc và chẩn đoán một hệ thống aspect đúng về mặt kỹ thuật, kể cả khi chương trình gốc không chứa lời gọi trực tiếp đến logic xuyên cắt.
+When encountering a new AOP technology, first identify **base code, aspect definitions, weaving mechanism, and actual application points**. Then distinguish **post-weaving artifacts** from **runtime-observed behavior**. These two steps let you read and diagnose an aspect-based system technically accurately, even when the base program contains no direct calls to cross-cutting logic.

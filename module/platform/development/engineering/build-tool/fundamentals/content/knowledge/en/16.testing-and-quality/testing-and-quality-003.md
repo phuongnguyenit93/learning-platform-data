@@ -1,16 +1,16 @@
-# Tổ chức unit test và integration test trong chuỗi build
+# Organizing Unit Tests and Integration Tests in the Build Chain
 
-Một chuỗi build đáng tin cậy cần kiểm tra cả logic nhỏ của từng thành phần và cách các thành phần phối hợp khi chạy cùng nhau. **Unit test** tập trung vào một đơn vị mã nguồn trong phạm vi hẹp; **integration test** kiểm tra sự phối hợp giữa nhiều thành phần hoặc với hệ thống bên ngoài như cơ sở dữ liệu, HTTP service, filesystem hay message broker.
+A reliable build chain must verify both the small-scale logic of individual components and how components collaborate when running together. **Unit tests** focus on a single unit of source code in a narrow scope; **integration tests** verify collaboration across multiple components or with external systems such as databases, HTTP services, filesystems, or message brokers.
 
-Trong Gradle, có thể tổ chức hai nhóm kiểm thử thành các source set và task riêng. Cách tổ chức này giúp mỗi nhóm có dependency, classpath, cấu hình và thời gian chạy phù hợp. Sau đó, ta liên kết các task kiểm thử vào lifecycle task **check** để lệnh **build** thực hiện đầy đủ các bước xác minh.
+In Gradle, these two testing groups can be organized into separate source sets and tasks. This organization gives each group appropriate dependencies, classpaths, configurations, and execution times. You then wire the test tasks into the **check** lifecycle task so that the **build** command executes all verification steps.
 
-## 1. Unit test và integration test khác nhau ở đâu?
+## 1. How Do Unit Tests and Integration Tests Differ?
 
-### Unit test
+### Unit Tests
 
-Unit test kiểm tra hành vi của một đơn vị nhỏ, thường là một class hoặc một nhóm hàm có trách nhiệm rõ ràng. Mục tiêu là phát hiện lỗi trong logic mà không cần khởi động toàn bộ hệ thống.
+Unit tests verify the behavior of a small unit, typically a class or a group of functions with clear responsibilities. The goal is to detect logic errors without starting the entire system.
 
-Ví dụ, một lớp tính giá đơn hàng có thể được kiểm tra với các đầu vào khác nhau:
+For example, an order price calculation class can be tested with various inputs:
 
 ~~~java
 class PriceCalculator {
@@ -49,21 +49,21 @@ class PriceCalculatorTest {
 }
 ~~~
 
-Unit test thường có các đặc điểm:
+Unit tests typically have these characteristics:
 
-- Chạy nhanh và có thể thực hiện thường xuyên.
-- Dùng dữ liệu kiểm soát được.
-- Không phụ thuộc vào mạng, database thật hoặc dịch vụ dùng chung.
-- Dễ xác định nguyên nhân khi thất bại.
-- Có thể dùng fake, stub hoặc mock khi cần cô lập một dependency.
+- Run quickly and can be executed frequently.
+- Use controlled data.
+- Do not depend on the network, real databases, or shared services.
+- Easy to pinpoint the root cause on failure.
+- Can use fakes, stubs, or mocks when a dependency needs isolation.
 
-Không phải unit test nào cũng cần mock mọi dependency. Nếu một đối tượng nhỏ có thể chạy với implementation thật, đơn giản và ổn định, dùng trực tiếp thường giúp test dễ đọc hơn.
+Not every unit test needs to mock every dependency. If a small object can run with its real, simple, and deterministic implementation, using it directly often makes tests easier to read.
 
-### Integration test
+### Integration Tests
 
-Integration test kiểm tra các thành phần khi phối hợp với nhau. Phạm vi có thể là nhiều lớp trong cùng ứng dụng, ứng dụng với database, hoặc ứng dụng với dịch vụ bên ngoài.
+Integration tests verify components collaborating together. The scope can cover multiple layers within the same application, the application with a database, or the application with an external service.
 
-Ví dụ, thay vì chỉ kiểm tra một phương thức tính giá, integration test có thể kiểm tra luồng lưu và đọc đơn hàng qua service, repository và database:
+For example, instead of testing only a price calculation method, an integration test can verify saving and reading an order through the service, repository, and database:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -85,35 +85,35 @@ class OrderRepositoryIntegrationTest {
 }
 ~~~
 
-**TestDatabase.createRepository()** ở đây đại diện cho phần thiết lập database kiểm thử. Trong dự án thật, có thể dùng database riêng, database chạy trong container, hoặc một dịch vụ test được quản lý bởi fixture.
+**TestDatabase.createRepository()** here represents setting up a test database. In a real project, this could be a dedicated database, a database running in a container, or a test service managed by a fixture.
 
-Integration test thường:
+Integration tests typically:
 
-- Chạy lâu hơn unit test.
-- Cần khởi tạo và dọn dẹp tài nguyên.
-- Có thể cần database, filesystem, server hoặc network.
-- Kiểm tra cấu hình, mapping, serialization và giao tiếp thực tế.
-- Cần kiểm soát dữ liệu để tránh test ảnh hưởng lẫn nhau.
+- Take longer to run than unit tests.
+- Require resource initialization and cleanup.
+- May need a database, filesystem, server, or network.
+- Verify configuration, mapping, serialization, and real communication.
+- Require data control to prevent tests from interfering with each other.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Tiêu chí | Unit test | Integration test |
+| Criterion | Unit Tests | Integration Tests |
 |---|---|---|
-| Phạm vi | Một đơn vị logic nhỏ | Nhiều thành phần phối hợp |
-| Mục tiêu | Kiểm tra hành vi và quy tắc nghiệp vụ | Kiểm tra kết nối và tương tác thực tế |
-| Tốc độ | Thường nhanh | Thường chậm hơn |
-| Dependency bên ngoài | Thường được cô lập | Có thể dùng implementation thật |
-| Môi trường | Ít yêu cầu | Có thể cần dịch vụ hoặc dữ liệu riêng |
-| Vị trí thường dùng | **src/test/java** | **src/integrationTest/java** |
-| Task Gradle | **test** | **integrationTest** do dự án tạo |
+| Scope | A small unit of logic | Multiple collaborating components |
+| Goal | Verify behavior and business rules | Verify real wiring and interactions |
+| Speed | Usually fast | Usually slower |
+| External dependencies | Usually isolated | May use real implementations |
+| Environment | Minimal requirements | May require services or dedicated data |
+| Typical location | **src/test/java** | **src/integrationTest/java** |
+| Gradle task | **test** | **integrationTest** created by the project |
 
-Hai loại test bổ sung cho nhau. Unit test giúp phát hiện lỗi logic sớm; integration test phát hiện vấn đề khi các thành phần kết hợp, chẳng hạn sai SQL, cấu hình kết nối hoặc serialization không tương thích.
+The two test types complement each other. Unit tests help catch logic bugs early; integration tests catch issues when components combine, such as faulty SQL, connection configuration, or incompatible serialization.
 
-## 2. Chuỗi build thường tổ chức kiểm thử như thế nào?
+## 2. How Does the Build Chain Typically Organize Testing?
 
-Với Java plugin, Gradle tạo source set **main** và **test**, cùng các task biên dịch và kiểm thử tương ứng.
+With the Java plugin, Gradle creates the **main** and **test** source sets along with their corresponding compilation and testing tasks.
 
-Một chuỗi build đơn giản có thể hình dung:
+A simple build chain can be visualized as:
 
 ~~~text
 build
@@ -128,16 +128,16 @@ build
             └── processResources
 ~~~
 
-Trong đó:
+In this structure:
 
-- **compileJava** biên dịch mã nguồn chính.
-- **compileTestJava** biên dịch mã nguồn unit test.
-- **test** chạy các test thuộc source set **test**.
-- **check** là lifecycle task gom các bước xác minh.
-- **assemble** tạo các sản phẩm build.
-- **build** kết hợp **check** và **assemble**.
+- **compileJava** compiles main source code.
+- **compileTestJava** compiles unit test source code.
+- **test** runs tests belonging to the **test** source set.
+- **check** is the lifecycle task aggregating verification steps.
+- **assemble** creates build artifacts.
+- **build** combines **check** and **assemble**.
 
-Khi dự án thêm task integration test, task đó không tự động trở thành một phần của **check** chỉ vì nó có tên chứa từ test. Cần liên kết task một cách rõ ràng:
+When a project adds an integration test task, that task does not automatically become part of **check** simply because its name contains the word "test". The task must be wired explicitly:
 
 ~~~text
 build
@@ -147,11 +147,11 @@ build
 └── assemble
 ~~~
 
-Khi đã thêm dependency từ **check** đến **integrationTest**, lệnh **build** sẽ kéo cả hai nhóm kiểm thử vào graph.
+Once a dependency from **check** to **integrationTest** is added, the **build** command pulls both testing groups into the graph.
 
-## 3. Tổ chức thư mục test
+## 3. Organizing Test Directories
 
-Một cấu trúc Java phổ biến:
+A common Java project layout:
 
 ~~~text
 my-app/
@@ -168,52 +168,52 @@ my-app/
 └── build.gradle.kts
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **src/main/java**: mã nguồn ứng dụng.
-- **src/main/resources**: tài nguyên được đóng gói cùng ứng dụng.
-- **src/test/java**: unit test.
-- **src/test/resources**: dữ liệu và cấu hình dành cho unit test.
-- **src/integrationTest/java**: integration test.
-- **src/integrationTest/resources**: dữ liệu và cấu hình dành cho integration test.
+- **src/main/java**: application source code.
+- **src/main/resources**: resources packaged with the application.
+- **src/test/java**: unit tests.
+- **src/test/resources**: data and configuration for unit tests.
+- **src/integrationTest/java**: integration tests.
+- **src/integrationTest/resources**: data and configuration for integration tests.
 
-Gradle Java plugin tự nhận biết **main** và **test**. Source set **integrationTest** là source set bổ sung do dự án tạo, vì vậy cần cấu hình classpath, dependency configuration và task chạy riêng.
+The Gradle Java plugin automatically recognizes **main** and **test**. The **integrationTest** source set is an additional source set created by the project, so its classpaths, dependency configurations, and execution task must be configured separately.
 
-Có thể dùng tên khác như **functionalTest** hoặc **acceptanceTest** nếu phù hợp với cách nhóm phân chia kiểm thử. Điều quan trọng là tên source set và task phải thể hiện rõ phạm vi kiểm thử.
+Other names such as **functionalTest** or **acceptanceTest** can be used if they match how the team partitions tests. What matters is that the source set and task names clearly express the testing scope.
 
-## 4. Dependency dành cho từng nhóm test
+## 4. Dependencies for Each Test Group
 
-Unit test và integration test có thể dùng chung framework như JUnit Jupiter, nhưng integration test đôi khi cần thêm thư viện hoặc driver để kết nối môi trường kiểm thử.
+Unit tests and integration tests can share a framework such as JUnit Jupiter, while integration tests sometimes need extra libraries or drivers to connect to test environments.
 
-Ví dụ dependencies trong Kotlin DSL:
+Example dependencies in Kotlin DSL:
 
 ~~~kotlin
 dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-    // Dependency riêng cho integration test có thể được thêm
-    // vào integrationTestImplementation sau khi tạo source set.
+    // Dependencies specific to integration tests can be added
+    // to integrationTestImplementation after creating the source set.
 }
 ~~~
 
-Một số configuration thường gặp:
+Common configurations:
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| **testImplementation** | Dependency cần để biên dịch unit test |
-| **testRuntimeOnly** | Dependency chỉ cần khi chạy unit test |
-| **integrationTestImplementation** | Dependency cần để biên dịch integration test |
-| **integrationTestRuntimeOnly** | Dependency chỉ cần khi chạy integration test |
-| **integrationTestCompileOnly** | Dependency chỉ cần trong compile classpath của integration test |
+| **testImplementation** | Dependencies needed to compile unit tests |
+| **testRuntimeOnly** | Dependencies needed only when running unit tests |
+| **integrationTestImplementation** | Dependencies needed to compile integration tests |
+| **integrationTestRuntimeOnly** | Dependencies needed only when running integration tests |
+| **integrationTestCompileOnly** | Dependencies needed only on the integration test compile classpath |
 
-Nếu integration test cần cùng framework và một số dependency test như unit test, có thể cho các configuration integration test kế thừa từ configuration test tương ứng. Như vậy không phải khai báo lặp lại cùng một framework.
+If integration tests need the same framework and some of the test dependencies as unit tests, integration test configurations can extend from the corresponding test configurations. This avoids declaring the same framework twice.
 
-Không nên tự động cho integration test kế thừa tất cả dependency của production hoặc test nếu không cần. Hãy giữ dependency rõ ràng để classpath của từng nhóm test dễ kiểm soát.
+Do not automatically make integration tests inherit all production or unit test dependencies if unnecessary. Keep dependencies explicit so each test group's classpath remains easy to control.
 
-## 5. Tạo source set integrationTest trong Gradle Kotlin DSL
+## 5. Creating the `integrationTest` Source Set in Gradle Kotlin DSL
 
-Ví dụ sau tạo source set **integrationTest**, cho phép integration test sử dụng lớp đã biên dịch từ **main**, kế thừa dependency test cần thiết, và tạo task **integrationTest**.
+The following example creates the **integrationTest** source set, lets integration tests access compiled classes from **main**, inherits necessary test dependencies, and creates the **integrationTest** task.
 
 ~~~kotlin
 plugins {
@@ -230,12 +230,12 @@ dependencies {
 }
 
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
-    // Integration test cần truy cập lớp production.
+    // Integration tests need access to production classes.
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output
 }
 
-// Dùng lại framework và dependency kiểm thử chung.
+// Reuse shared testing framework and dependencies.
 configurations.named(integrationTestSourceSet.implementationConfigurationName) {
     extendsFrom(configurations.testImplementation.get())
 }
@@ -259,33 +259,33 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     testClassesDirs = integrationTestSourceSet.output.classesDirs
     classpath = integrationTestSourceSet.runtimeClasspath
 
-    // Bảo đảm source set được biên dịch trước khi chạy.
+    // Ensure the source set is compiled before running.
     dependsOn(integrationTestSourceSet.classesTaskName)
 
-    // Nếu test và integrationTest cùng được chọn, chạy test trước.
+    // If test and integrationTest are both selected, run test first.
     shouldRunAfter(tasks.test)
 }
 
-// Đưa integration test vào lifecycle verification.
+// Wire integration tests into the verification lifecycle.
 tasks.named("check") {
     dependsOn(integrationTestTask)
 }
 ~~~
 
-Các phần chính:
+Key parts:
 
-1. **sourceSets.create("integrationTest")** tạo source set bổ sung.
-2. **compileClasspath** và **runtimeClasspath** được bổ sung output của source set **main**, giúp test truy cập mã ứng dụng.
-3. Các configuration integration test kế thừa dependency của unit test.
-4. **tasks.withType<Test>().configureEach { useJUnitPlatform() }** bật JUnit Platform cho cả hai task.
-5. **tasks.register<Test>("integrationTest")** tạo task thực thi riêng.
-6. **dependsOn(integrationTestSourceSet.classesTaskName)** đảm bảo test class được biên dịch trước.
-7. **shouldRunAfter(tasks.test)** đặt thứ tự khi cả hai task đã được chọn.
-8. **check** phụ thuộc vào **integrationTest**, do đó **build** sẽ bao gồm integration test.
+1. **sourceSets.create("integrationTest")** creates the additional source set.
+2. **compileClasspath** and **runtimeClasspath** add the output of the **main** source set, allowing tests to access application code.
+3. Integration test configurations inherit unit test dependencies.
+4. **tasks.withType<Test>().configureEach { useJUnitPlatform() }** enables JUnit Platform for both tasks.
+5. **tasks.register<Test>("integrationTest")** creates a dedicated execution task.
+6. **dependsOn(integrationTestSourceSet.classesTaskName)** ensures test classes are compiled first.
+7. **shouldRunAfter(tasks.test)** sets ordering when both tasks are selected.
+8. **check** depends on **integrationTest**, so **build** includes integration tests.
 
-Tên configuration được lấy từ source set để tránh phải tự ghép chuỗi. Ví dụ source set **integrationTest** tạo ra các configuration có tên như **integrationTestImplementation** và **integrationTestRuntimeOnly**.
+Configuration names are retrieved from the source set to avoid manual string concatenation. For example, the **integrationTest** source set creates configurations named **integrationTestImplementation** and **integrationTestRuntimeOnly**.
 
-Nếu integration test cần một thư viện riêng, có thể thêm:
+If integration tests need a dedicated library, you can add it:
 
 ~~~kotlin
 dependencies {
@@ -296,13 +296,13 @@ dependencies {
 }
 ~~~
 
-Ví dụ này minh họa cách thêm dependency vào configuration implementation của source set. Phiên bản và thư viện thực tế cần phù hợp với Java, Gradle và môi trường test của dự án.
+This example illustrates adding a dependency to the source set's implementation configuration. Actual versions and libraries should match the project's Java, Gradle, and test environment.
 
-## 6. Cấu hình unit test và integration test riêng biệt
+## 6. Configuring Unit Tests and Integration Tests Separately
 
-Hai task **test** và **integrationTest** có thể có cấu hình khác nhau.
+The **test** and **integrationTest** tasks can have different settings.
 
-Ví dụ, unit test có thể chạy với số lượng worker phù hợp và không cần dịch vụ bên ngoài:
+For example, unit tests can run with an appropriate number of workers and without external services:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -311,7 +311,7 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Integration test có thể cần biến môi trường, system property hoặc cấu hình timeout:
+Integration tests might need environment variables, system properties, or timeout settings:
 
 ~~~kotlin
 tasks.named<Test>("integrationTest") {
@@ -324,9 +324,9 @@ tasks.named<Test>("integrationTest") {
 }
 ~~~
 
-Ví dụ trên giả định môi trường test có database tương ứng. Không nên trỏ integration test vào database production hoặc database dùng chung mà test có thể làm thay đổi dữ liệu của người khác.
+The example above assumes the test environment has a matching database. Never point integration tests at a production database or a shared database where tests could modify someone else's data.
 
-Có thể đặt cấu hình chung cho tất cả task Test:
+Shared settings can be applied to all `Test` tasks:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -337,17 +337,17 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Sau đó cấu hình riêng từng task nếu cần. Cách này giảm lặp lại nhưng vẫn cho phép integration test có môi trường và mức song song khác unit test.
+Then configure each task individually as needed. This reduces duplication while still allowing integration tests to have different environments and parallelism levels from unit tests.
 
-## 7. Đưa integration test vào chuỗi build
+## 7. Integrating Integration Tests into the Build Chain
 
-Có ba việc cần phân biệt:
+Three actions must be distinguished:
 
-- **Đăng ký task:** Gradle biết task **integrationTest** tồn tại.
-- **Đặt thứ tự:** quy định task nào chạy trước task nào nếu cả hai đã được chọn.
-- **Thêm dependency vào lifecycle:** bảo đảm task được chọn khi gọi task tổng hợp như **check** hoặc **build**.
+- **Registering the task:** Gradle knows the **integrationTest** task exists.
+- **Ordering:** specifies which task runs before which if both are selected.
+- **Adding a lifecycle dependency:** ensures the task is selected when invoking an aggregating task such as **check** or **build**.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.named("check") {
@@ -355,9 +355,9 @@ tasks.named("check") {
 }
 ~~~
 
-Đây là cấu hình khiến **integrationTest** được chọn khi chạy **check**.
+This is the configuration that causes **integrationTest** to be selected when running **check**.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~kotlin
 tasks.named<Test>("integrationTest") {
@@ -365,9 +365,9 @@ tasks.named<Test>("integrationTest") {
 }
 ~~~
 
-chỉ yêu cầu integration test chạy sau unit test nếu cả hai đã có trong graph. **shouldRunAfter** không tự đưa **test** vào graph khi chỉ gọi **integrationTest**, và cũng không tự đưa **integrationTest** vào graph khi chỉ gọi **test**.
+only requires integration tests to run after unit tests if both are already in the graph. **shouldRunAfter** does not pull **test** into the graph when only **integrationTest** is invoked, nor does it pull **integrationTest** into the graph when only **test** is invoked.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 ./gradlew test
@@ -379,7 +379,7 @@ Có thể hình dung:
 ./gradlew check
     ├── test
     └── integrationTest
-        (thứ tự được ràng buộc nếu cả hai được chọn)
+        (ordering constrained if both are selected)
 
 ./gradlew build
     ├── check
@@ -388,159 +388,159 @@ Có thể hình dung:
     └── assemble
 ~~~
 
-Nếu muốn chạy tất cả kiểm thử qua một lệnh, có thể gọi:
+To run all tests with one command, invoke:
 
 ~~~bash
 ./gradlew check
 ~~~
 
-Nếu muốn build cả artifact:
+To also build artifacts:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-## 8. Khi nào nên chạy integration test?
+## 8. When Should Integration Tests Run?
 
-Không phải mọi nhóm test đều cần chạy ở mọi bước phát triển.
+Not every test group needs to run at every development step.
 
-Một chiến lược phổ biến:
+A common strategy:
 
-| Giai đoạn | Unit test | Integration test |
+| Stage | Unit Tests | Integration Tests |
 |---|---|---|
-| Khi lập trình cục bộ | Chạy thường xuyên | Chạy khi thay đổi liên quan |
-| Pull request | Chạy đầy đủ | Chạy nhóm thiết yếu |
-| CI trên nhánh chính | Chạy đầy đủ | Chạy đầy đủ theo chính sách |
-| Trước phát hành | Chạy đầy đủ | Chạy đầy đủ và kiểm tra môi trường gần production |
-| Kiểm tra nhanh | Chọn test liên quan | Có thể bỏ qua nếu không liên quan |
+| Local development | Run frequently | Run when related code changes |
+| Pull request | Run in full | Run essential subset |
+| CI on main branch | Run in full | Run in full per policy |
+| Before release | Run in full | Run in full and test production-like environment |
+| Quick check | Select relevant tests | May be skipped if unrelated |
 
-Cách tổ chức cụ thể tùy vào thời gian build và mức độ rủi ro. Nếu integration test nhanh và ổn định, có thể đưa toàn bộ vào **check**. Nếu một nhóm integration test cần môi trường đặc biệt hoặc chạy rất lâu, nhóm có thể tạo task riêng và chỉ đưa một tập test phù hợp vào pipeline thường xuyên.
+The exact setup depends on build duration and risk level. If integration tests are fast and stable, all of them can be wired into **check**. If a group of integration tests needs special environments or runs very slowly, the team can create a dedicated task and put an appropriate subset into the regular pipeline.
 
-Dù chọn chiến lược nào, cần bảo đảm pipeline phát hành có một bước xác minh integration test mà nhóm xem là bắt buộc. Việc một task tồn tại trong build script không có nghĩa CI tự động chạy nó.
+Regardless of the chosen strategy, ensure the release pipeline includes a verification step for integration tests that the team considers mandatory. Having a task defined in the build script does not mean CI runs it automatically.
 
-## 9. Chạy và lọc test bằng Gradle
+## 9. Running and Filtering Tests with Gradle
 
-Chạy unit test:
+Run unit tests:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-Chạy integration test:
+Run integration tests:
 
 ~~~bash
 ./gradlew integrationTest
 ~~~
 
-Chạy cả hai qua lifecycle task:
+Run both through the lifecycle task:
 
 ~~~bash
 ./gradlew check
 ~~~
 
-Chạy toàn bộ build:
+Run the full build:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Lọc theo tên class hoặc phương thức với tùy chọn **--tests**:
+Filter by class or method name with the **--tests** option:
 
 ~~~bash
 ./gradlew test --tests "com.example.service.PriceCalculatorTest"
 ~~~
 
-Với integration test:
+For integration tests:
 
 ~~~bash
 ./gradlew integrationTest --tests "com.example.integration.OrderRepositoryIntegrationTest"
 ~~~
 
-Có thể bật log chi tiết hơn:
+Enable more detailed logging:
 
 ~~~bash
 ./gradlew integrationTest --info --console=plain
 ~~~
 
-Khi chỉ muốn xem task nào được chọn mà không chạy test action:
+When you only want to see which tasks are selected without executing task actions:
 
 ~~~bash
 ./gradlew check --dry-run --console=plain
 ~~~
 
-Dry run giúp xác nhận **integrationTest** có được đưa vào graph thông qua **check** hay không. Các dòng **SKIPPED** trong dry run chỉ thể hiện chế độ xem kế hoạch, không phải kết quả kiểm thử thật.
+A dry run helps confirm whether **integrationTest** is pulled into the graph via **check**. **SKIPPED** lines in a dry run only indicate plan preview mode, not actual test outcomes.
 
-## 10. Báo cáo và kết quả test
+## 10. Test Reports and Results
 
-Gradle **Test** task tạo báo cáo HTML và kết quả XML. Với task **test**, báo cáo thường nằm tại:
+Gradle's **Test** task generates HTML reports and XML results. For the **test** task, reports are typically located at:
 
 ~~~text
 build/reports/tests/test/index.html
 build/test-results/test/
 ~~~
 
-Với task **integrationTest**, báo cáo thường nằm tại:
+For the **integrationTest** task, reports are typically located at:
 
 ~~~text
 build/reports/tests/integrationTest/index.html
 build/test-results/integrationTest/
 ~~~
 
-Báo cáo có thể cho biết:
+Reports can show:
 
-- Tổng số test được thực thi.
-- Test thành công, thất bại hoặc bị bỏ qua.
-- Thời gian chạy.
-- Assertion hoặc exception gây thất bại.
-- Test class và phương thức liên quan.
+- Total number of tests executed.
+- Passed, failed, or skipped tests.
+- Execution duration.
+- Assertions or exceptions that caused failures.
+- Associated test classes and methods.
 
-Trong CI, kết quả XML thường được dùng để hệ thống CI thu thập và hiển thị test report. HTML hữu ích khi lập trình viên cần điều tra một test thất bại cục bộ.
+In CI, XML results are commonly used for the CI system to collect and display test reports. HTML is useful when developers need to investigate a failing test locally.
 
-Không nên chỉ nhìn trạng thái **BUILD SUCCESSFUL** mà bỏ qua số test thực sự được chạy. Một task có thể chạy nhưng không tìm thấy test nào nếu source set, test class pattern hoặc framework configuration sai.
+Do not only look at **BUILD SUCCESSFUL** and ignore the actual number of tests executed. A task can run yet find zero tests if the source set, test class pattern, or framework configuration is wrong.
 
-## 11. Quản lý dữ liệu và môi trường cho integration test
+## 11. Managing Data and Environments for Integration Tests
 
-Integration test thường tương tác với tài nguyên có trạng thái. Nếu nhiều test dùng chung một database hoặc thư mục, test có thể ảnh hưởng lẫn nhau.
+Integration tests often interact with stateful resources. If multiple tests share a database or directory, tests can interfere with each other.
 
-Một số nguyên tắc hữu ích:
+Several helpful principles:
 
-### Dùng môi trường test riêng
+### Use a Dedicated Test Environment
 
-Tạo database hoặc schema dành riêng cho test. Không dùng thông tin kết nối production trong file cấu hình test.
+Create a dedicated test database or schema. Never put production connection details in test configuration files.
 
-### Tạo dữ liệu có thể tái lập
+### Create Reproducible Data
 
-Mỗi test nên tạo dữ liệu cần thiết hoặc dùng fixture được kiểm soát. Tránh phụ thuộc vào dữ liệu được một test khác tạo trước đó.
+Each test should create the data it needs or use controlled fixtures. Avoid relying on data created by a previously executed test.
 
-### Dọn dẹp sau test
+### Clean Up After Tests
 
-Đóng connection, xóa dữ liệu test và dừng server/container sau khi test kết thúc. Dùng lifecycle hook của framework test hoặc fixture có trách nhiệm rõ ràng.
+Close connections, delete test data, and stop servers/containers after tests finish. Use test framework lifecycle hooks or fixtures with clear cleanup responsibilities.
 
-### Cô lập test chạy song song
+### Isolate Parallel Tests
 
-Nếu nhiều test chạy đồng thời, hãy dùng database/schema hoặc resource name riêng cho từng test. Với hệ thống có port động, tránh hard-code một port dùng chung.
+If multiple tests run concurrently, use a separate database/schema or resource name for each test. For systems using dynamic ports, avoid hardcoding a shared port.
 
-### Tránh phụ thuộc vào dịch vụ không ổn định
+### Avoid Depending on Unstable Services
 
-Nếu integration test gọi dịch vụ bên ngoài, cần có chiến lược retry hợp lý, timeout và môi trường test có thể kiểm soát. Test phụ thuộc trực tiếp vào dịch vụ công cộng có thể thất bại do mạng hoặc bảo trì ngoài dự án.
+If integration tests call external services, establish reasonable retry strategies, timeouts, and controllable test environments. Tests depending directly on public services can fail due to network issues or external maintenance.
 
-### Giữ test độc lập với thứ tự chạy
+### Keep Tests Independent of Execution Order
 
-Một test không nên cần test khác chạy trước để tạo trạng thái. Gradle có thể chạy task song song và thứ tự test trong một task không nên được dùng như cơ chế quản lý dữ liệu.
+A test should not require another test to run beforehand to set up state. Gradle can run tasks in parallel, and test order within a task should not be used as a data management mechanism.
 
-## 12. Kiểm soát thời gian và độ ổn định
+## 12. Controlling Execution Time and Stability
 
-Integration test có thể chiếm phần lớn thời gian build. Một số cách kiểm soát:
+Integration tests can account for most of the build time. Some ways to keep them under control:
 
-- Chỉ khởi động các dịch vụ thực sự cần.
-- Dùng fixture chung có lifecycle rõ ràng thay vì khởi động lại dịch vụ nặng cho từng test nếu điều đó an toàn.
-- Chia test theo nhóm hoặc tag để CI chọn tập phù hợp.
-- Dùng timeout cho thao tác network và database.
-- Tránh sleep cố định; chờ điều kiện thực tế với giới hạn thời gian.
-- Giữ log đủ để xác định môi trường và dữ liệu gây lỗi.
-- Chạy test song song chỉ khi tài nguyên được cô lập.
+- Start only the services that are actually needed.
+- Use shared fixtures with clear lifecycles instead of restarting heavy services for every test when safe to do so.
+- Partition tests by group or tag so CI selects the right subset.
+- Set timeouts for network and database operations.
+- Avoid fixed sleeps; wait for real conditions with a time limit.
+- Retain enough logs to identify the environment and data causing errors.
+- Run tests in parallel only when resources are isolated.
 
-Có thể cấu hình số worker của một Test task:
+You can configure the number of workers for a `Test` task:
 
 ~~~kotlin
 tasks.named<Test>("integrationTest") {
@@ -548,29 +548,29 @@ tasks.named<Test>("integrationTest") {
 }
 ~~~
 
-Giá trị này giới hạn số process test fork cho task đó. Nếu integration test dùng chung tài nguyên, bắt đầu với một fork thường dễ kiểm soát hơn. Sau khi test được cô lập đúng cách, nhóm có thể tăng mức song song để giảm thời gian.
+This value limits the number of forked test processes for that task. If integration tests share resources, starting with one fork is usually easier to manage. Once tests are properly isolated, the team can increase parallelism to reduce duration.
 
-Không nên dùng **ignoreFailures = true** để che lỗi test bắt buộc. Nếu có test tùy chọn hoặc môi trường đặc biệt, hãy thiết kế task và pipeline riêng để trạng thái được thể hiện rõ.
+Do not use **ignoreFailures = true** to hide failures in mandatory tests. If there are optional tests or tests for special environments, design separate tasks and pipelines so statuses are communicated clearly.
 
-## 13. Phân biệt test task, source set và lifecycle task
+## 13. Distinguishing Test Tasks, Source Sets, and Lifecycle Tasks
 
-Ba khái niệm thường bị nhầm lẫn:
+Three concepts are often confused:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Source set | **main**, **test**, **integrationTest** | Xác định nhóm source, resources và classpath |
-| Test task | **test**, **integrationTest** | Thực thi các test class đã biên dịch |
-| Lifecycle task | **check**, **build** | Gom các task theo mục tiêu lớn hơn |
+| Source set | **main**, **test**, **integrationTest** | Defines a group of sources, resources, and classpaths |
+| Test task | **test**, **integrationTest** | Executes compiled test classes |
+| Lifecycle task | **check**, **build** | Aggregates tasks toward a broader goal |
 
-Source set không tự chạy test. Test task cần biết test class directories và runtime classpath. Lifecycle task cần phụ thuộc vào test task nếu muốn đưa nó vào chuỗi build.
+A source set does not run tests by itself. A test task needs to know test class directories and the runtime classpath. A lifecycle task must depend on the test task to include it in the build chain.
 
-Ví dụ, tạo source set **integrationTest** mà không đăng ký task sẽ chỉ tạo cấu trúc source và configuration. Tạo task **integrationTest** nhưng không nối vào **check** có nghĩa task đó chỉ chạy khi được gọi trực tiếp hoặc được task khác yêu cầu.
+For example, creating the **integrationTest** source set without registering a task only creates the source structure and configurations. Creating the **integrationTest** task without wiring it to **check** means the task only runs when invoked directly or required by another task.
 
-## 14. Ví dụ thực hành từ đầu đến cuối
+## 14. End-to-End Practical Example
 
-Giả sử ứng dụng Java có unit test và integration test dùng JUnit 5.
+Suppose a Java application has unit tests and integration tests using JUnit 5.
 
-**Bước 1: Tạo thư mục**
+**Step 1: Create directories**
 
 ~~~text
 src/
@@ -579,7 +579,7 @@ src/
 └── integrationTest/java/
 ~~~
 
-**Bước 2: Khai báo dependency chung**
+**Step 2: Declare shared dependencies**
 
 ~~~kotlin
 dependencies {
@@ -588,7 +588,7 @@ dependencies {
 }
 ~~~
 
-**Bước 3: Tạo source set integrationTest**
+**Step 3: Create the `integrationTest` source set**
 
 ~~~kotlin
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
@@ -597,7 +597,7 @@ val integrationTestSourceSet = sourceSets.create("integrationTest") {
 }
 ~~~
 
-**Bước 4: Kế thừa dependency test**
+**Step 4: Inherit test dependencies**
 
 ~~~kotlin
 configurations.named(integrationTestSourceSet.implementationConfigurationName) {
@@ -609,7 +609,7 @@ configurations.named(integrationTestSourceSet.runtimeOnlyConfigurationName) {
 }
 ~~~
 
-**Bước 5: Đăng ký task chạy integration test**
+**Step 5: Register the integration test execution task**
 
 ~~~kotlin
 val integrationTestTask = tasks.register<Test>("integrationTest") {
@@ -625,7 +625,7 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
 }
 ~~~
 
-**Bước 6: Nối vào check**
+**Step 6: Wire into `check`**
 
 ~~~kotlin
 tasks.named("check") {
@@ -633,7 +633,7 @@ tasks.named("check") {
 }
 ~~~
 
-**Bước 7: Chạy kiểm thử**
+**Step 7: Run tests**
 
 ~~~bash
 ./gradlew test
@@ -642,35 +642,35 @@ tasks.named("check") {
 ./gradlew build
 ~~~
 
-**Bước 8: Xem báo cáo**
+**Step 8: Inspect reports**
 
-Mở báo cáo HTML của từng task trong thư mục **build/reports/tests/**. Nếu task không chạy hoặc không tìm thấy test, kiểm tra source set output, test class directories, runtime classpath và cấu hình JUnit Platform.
+Open each task's HTML report inside **build/reports/tests/**. If a task does not run or finds no tests, check the source set output, test class directories, runtime classpath, and JUnit Platform configuration.
 
-## 15. Những lỗi thường gặp
+## 15. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| **integrationTest** không được chạy khi gọi **build** | Task chưa được nối vào **check** hoặc lifecycle task khác | Thêm **dependsOn(integrationTestTask)** vào **check** |
-| Không tìm thấy test class | Source set hoặc **testClassesDirs** cấu hình sai | Kiểm tra **integrationTest.output.classesDirs** và task compile |
-| Không tìm thấy lớp production | Output của **main** chưa có trong compile/runtime classpath | Bổ sung **sourceSets.main.output** vào classpath integration test |
-| Không tìm thấy JUnit engine | Thiếu dependency runtime của test framework | Kiểm tra **integrationTestRuntimeOnly** và cấu hình JUnit Platform |
-| Unit test chạy nhưng integration test không chạy trên JUnit 5 | Chỉ cấu hình **useJUnitPlatform()** cho task **test** | Cấu hình cho mọi **Test** task hoặc riêng **integrationTest** |
-| Test thất bại do port/database đã được dùng | Nhiều test chia sẻ tài nguyên hoặc chạy song song | Cô lập dữ liệu, schema, port và giảm **maxParallelForks** khi cần |
-| Test chạy cục bộ nhưng thất bại trên CI | Khác biệt môi trường, biến môi trường hoặc dịch vụ phụ thuộc | Khai báo môi trường rõ ràng và kiểm tra log CI |
-| Integration test chạy nhiều lần ngoài ý muốn | Task được nối vào nhiều nhánh hoặc gọi qua nhiều lifecycle task | Xem task graph và dependency để hiểu đường yêu cầu |
+| **integrationTest** does not run when calling **build** | The task is not wired into **check** or another lifecycle task | Add **dependsOn(integrationTestTask)** to **check** |
+| Test classes not found | Source set or **testClassesDirs** is misconfigured | Check **integrationTest.output.classesDirs** and compilation tasks |
+| Production classes not found | **main** output is missing from compile/runtime classpath | Add **sourceSets.main.output** to the integration test classpaths |
+| JUnit engine not found | Missing runtime dependency for the test framework | Check **integrationTestRuntimeOnly** and JUnit Platform configuration |
+| Unit tests run on JUnit 5, but integration tests do not | **useJUnitPlatform()** was only configured on the **test** task | Configure it for all **Test** tasks or specifically for **integrationTest** |
+| Tests fail because a port or database is already in use | Multiple tests share resources or run in parallel | Isolate data, schemas, and ports, and reduce **maxParallelForks** when needed |
+| Tests pass locally but fail on CI | Environment differences, environment variables, or dependent services | Declare environments explicitly and inspect CI logs |
+| Integration tests run multiple times unexpectedly | The task is wired into multiple branches or invoked across multiple lifecycle tasks | Inspect the task graph and dependencies to trace how it is requested |
 
-## 16. Những nguyên tắc cần nhớ
+## 16. Key Principles to Remember
 
-- Unit test kiểm tra logic trong phạm vi hẹp; integration test kiểm tra sự phối hợp giữa nhiều thành phần hoặc hệ thống bên ngoài.
-- Gradle Java plugin cung cấp source set **main** và **test**; integration test thường cần source set và task riêng.
-- Integration test phải có main output trên compile và runtime classpath để sử dụng mã ứng dụng.
-- Có thể cho configuration integration test kế thừa dependency framework từ unit test để tránh khai báo lặp.
-- **Test** task cần test class directories, runtime classpath và task biên dịch tương ứng.
-- **shouldRunAfter** chỉ ràng buộc thứ tự khi cả hai task đã được chọn; **dependsOn** mới đưa task vào graph.
-- Nối integration test vào **check** để **build** thực hiện nó qua lifecycle verification.
-- Dùng báo cáo riêng của từng Test task để xem kết quả và điều tra lỗi.
-- Cô lập database, file, port và dịch vụ test để tránh phụ thuộc thứ tự hoặc trạng thái dùng chung.
-- Điều chỉnh mức song song dựa trên khả năng cô lập tài nguyên và thời gian build.
-- CI cần chạy những nhóm test mà chính sách chất lượng của dự án yêu cầu; task chỉ được đăng ký không đồng nghĩa tự động được thực thi.
+- Unit tests check logic in a narrow scope; integration tests check collaboration between multiple components or external systems.
+- The Gradle Java plugin provides the **main** and **test** source sets; integration tests usually need a separate source set and task.
+- Integration tests must have the main output on their compile and runtime classpaths to use application code.
+- Integration test configurations can inherit framework dependencies from unit tests to avoid duplicate declarations.
+- A **Test** task needs test class directories, a runtime classpath, and the corresponding compilation task.
+- **shouldRunAfter** only constrains ordering when both tasks are selected; **dependsOn** is what pulls a task into the graph.
+- Wire integration tests into **check** so **build** runs them through the verification lifecycle.
+- Use each `Test` task's own reports to inspect results and investigate failures.
+- Isolate databases, files, ports, and test services to avoid order dependencies or shared state.
+- Adjust parallelism based on resource isolation capability and build duration.
+- CI must run the test groups required by the project's quality policy; merely registering a task does not automatically execute it.
 
-Tổ chức unit test và integration test thành các nhóm riêng giúp chuỗi build phản ánh rõ mục tiêu kiểm thử, thời gian và môi trường của từng nhóm. Khi các task được nối đúng vào lifecycle **check**, nhóm có thể chạy nhanh unit test trong lúc phát triển và vẫn bảo đảm integration test được thực hiện trong những bước xác minh cần thiết.
+Organizing unit tests and integration tests into separate groups helps the build chain clearly reflect the testing goal, duration, and environment of each group. When tasks are wired properly into the **check** lifecycle, the team can run unit tests quickly during development while ensuring integration tests execute during required verification steps.

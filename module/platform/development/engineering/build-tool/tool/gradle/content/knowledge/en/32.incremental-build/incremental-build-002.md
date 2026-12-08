@@ -1,111 +1,111 @@
-# Phân biệt task không cần chạy với kết quả lấy từ build cache trong Gradle
+# Distinguishing Tasks That Don't Need to Run from Build Cache Results in Gradle
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Trong một dự án Java có hàng trăm Gradle tasks, câu hỏi “tại sao task không chạy?” có nhiều đáp án. Hai kết quả đặc biệt dễ bị nhầm:
+In a Java project with hundreds of Gradle tasks, the question “why didn't the task run?” has multiple answers. Two outcomes are especially easy to confuse:
 
-- **UP-TO-DATE** — Gradle có bằng chứng rằng đầu vào và đầu ra của task **vẫn hợp lệ tại workspace này** so với execution history đã lưu; không cần chạy action.
-- **FROM-CACHE** — Gradle nhận ra một task cần kết quả nhưng **tìm được output tương đương trong build cache**, rồi khôi phục output thay vì chạy action.
+- **UP-TO-DATE** — Gradle has evidence that the task's inputs and outputs **remain valid in this workspace** compared to the stored execution history; there is no need to run the action.
+- **FROM-CACHE** — Gradle determines that a task needs a result, **finds an equivalent output in the build cache**, and restores the output instead of running the action.
 
-Cả hai tiết kiệm thời gian, song **UP-TO-DATE không phải một cache hit**. Build cache còn có thể cung cấp kết quả từ workspace, branch hoặc CI agent khác; up-to-date check thường dựa trên trạng thái đang có trong workspace hiện tại. Phân biệt sai sẽ dẫn đến phân tích performance sai, cấu hình remote cache không cần thiết hoặc đánh giá thiếu chính xác mức độ kiểm thử trên CI.
+Both save time, yet **UP-TO-DATE is not a cache hit**. The build cache can also supply results from another workspace, branch, or CI agent; up-to-date checks typically rely on the state currently in the local workspace. Confusing the two leads to flawed performance analysis, unnecessary remote cache configuration, or inaccurate assessment of CI test coverage.
 
-Bài thuộc nhóm **Build tăng dần** của **Build Tool Gradle**, trực tiếp trả lời đề bài **“Phân biệt task không cần chạy với kết quả lấy từ build cache”**.
+This lesson belongs to the **Incremental Build** topic of **Build Tool Gradle** and directly addresses **“Distinguishing tasks that don't need to run from results retrieved from the build cache”**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích task selection, inputs/outputs, execution history, fingerprints và build cache key.
-2. Phân biệt **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE**, **SKIPPED**, **FAILED**, task chạy thật và task không có trong graph.
-3. Hiểu tại sao tắt build cache vẫn nhận UP-TO-DATE.
-4. Hiểu tại sao clean rồi chạy lại vẫn có thể FROM-CACHE.
-5. Dùng chính xác **--build-cache**, **--no-build-cache**, **--rerun-tasks**, **--info** và **--console=plain**.
-6. Tạo **Java 17 custom @CacheableTask** với @Input, @InputFile, @OutputFile và PathSensitivity.
-7. Thực hành chuỗi EXECUTED → UP-TO-DATE → FROM-CACHE, đổi input gây cache miss rồi quay về một cache entry cũ.
-8. Phân biệt Gradle task output cache, dependency cache, configuration cache và incremental compilation bên trong task.
-9. Nhận diện undeclared inputs, nondeterminism, absolute paths, non-cacheable tasks, security threats và remote-cache misses.
-10. Thiết kế quy trình CI tận dụng cache nhưng không làm sai correctness hoặc che test failures.
+1. Explain task selection, inputs/outputs, execution history, fingerprints, and build cache keys.
+2. Distinguish **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE**, **SKIPPED**, **FAILED**, actual task execution, and tasks absent from the graph.
+3. Understand why disabling the build cache still yields `UP-TO-DATE`.
+4. Understand why running `clean` and then building again can still yield `FROM-CACHE`.
+5. Use **--build-cache**, **--no-build-cache**, **--rerun-tasks**, **--info**, and **--console=plain** accurately.
+6. Create a **Java 17 custom `@CacheableTask`** with `@Input`, `@InputFile`, `@OutputFile`, and `PathSensitivity`.
+7. Practice the sequence EXECUTED → UP-TO-DATE → FROM-CACHE, change an input to trigger a cache miss, and then revert to an older cache entry.
+8. Distinguish Gradle's task output cache, dependency cache, configuration cache, and incremental compilation inside a task.
+9. Identify undeclared inputs, nondeterminism, absolute paths, non-cacheable tasks, security threats, and remote-cache misses.
+10. Design CI workflows that leverage caching without compromising correctness or masking test failures.
 
-## 2. Sơ đồ quyết định ở mức khái niệm
+## 2. Conceptual Decision Flowchart
 
 ~~~text
-Yêu cầu: ./gradlew generateGreeting --build-cache
+Request: ./gradlew generateGreeting --build-cache
                       |
                       v
-              Task có được chọn?
+             Is the task selected?
                   /       \
-                Không     Có
+                No        Yes
                  |         |
-          Không có outcome v
-                    Có điều kiện skip/no source?
+         No outcome        v
+                 Are there skip/no-source conditions?
                          /          \
-                       Có            Không
-                        |              |
-                  SKIPPED hoặc         v
-                   NO-SOURCE    Inputs/outputs tại
-                                workspace vẫn đúng?
+                       Yes           No
+                        |             |
+                  SKIPPED or          v
+                   NO-SOURCE   Are workspace inputs/outputs
+                               still valid?
                                    /       \
-                                 Có         Không
-                                  |           |
-                             UP-TO-DATE       v
-                                       Cache được bật?
-                                       Task cacheable?
+                                 Yes        No
+                                  |          |
+                             UP-TO-DATE      v
+                                       Is cache enabled?
+                                       Is task cacheable?
                                             |
-                                       Có cache hit?
+                                       Cache hit?
                                          /      \
-                                       Có       Không
+                                       Yes       No
                                         |         |
-                                    FROM-CACHE   Task chạy
-                                    restore      actions
-                                    outputs      có thể store
+                                    FROM-CACHE   Task runs
+                                    restore      actions,
+                                    outputs      may store
 ~~~
 
-Sơ đồ là mô hình học tập, không phải bảo đảm thứ tự nội bộ của mọi plugin. Task còn có điều kiện onlyIf, enabled, source filtering, custom up-to-date predicates, validation rules và task-type behavior riêng.
+This diagram is an educational model, not a guarantee of every plugin's internal ordering. Tasks also have `onlyIf` conditions, `enabled` flags, source filtering, custom up-to-date predicates, validation rules, and task-type-specific behavior.
 
-### 2.1. Task chưa được chọn không có outcome
+### 2.1. An Unselected Task Has No Outcome
 
-Nếu người dùng yêu cầu **:compileJava**, task **:test** có thể không nằm trong graph. Không thể nói “test UP-TO-DATE” chỉ vì lần build đó không hiển thị **:test**. **Task avoidance/selection** diễn ra trước vấn đề output có được tái sử dụng hay không.
+If the user requests **:compileJava**, the **:test** task may not be in the graph. You cannot say “test was UP-TO-DATE” merely because **:test** did not appear in that build. **Task avoidance/selection** happens before the question of whether outputs are reused.
 
-### 2.2. UP-TO-DATE không lấy một bản output mới từ cache
+### 2.2. UP-TO-DATE Does Not Fetch a New Output from Cache
 
-Nếu kết quả hiện tại đã đủ, Gradle skip action. Một task nhận UP-TO-DATE **không chứng minh** cache đã bật, có cache entry hay đã tải tệp từ server.
+If the current result is already sufficient, Gradle skips the action. A task receiving `UP-TO-DATE` **does not prove** that the cache is enabled, that a cache entry exists, or that files were downloaded from a server.
 
-### 2.3. FROM-CACHE phải có output được khôi phục
+### 2.3. FROM-CACHE Must Have Outputs Restored
 
-Khi task hợp lệ để caching, build cache được bật và key trùng, Gradle có thể phục hồi outputs. Trong trường hợp đó action không chạy, nên những side effects không nằm trong declared outputs cũng **không được thực hiện**.
+When a task is eligible for caching, the build cache is enabled, and the key matches, Gradle can restore the outputs. In that case the action does not run, so side effects outside declared outputs are **also not executed**.
 
-## 3. Bảng phân biệt mọi trạng thái thường gặp
+## 3. Comparison Table of Common States
 
-| Outcome/hiển thị | Task action chạy? | Ý nghĩa | Có chứng minh build-cache hit? |
+| Outcome/Display | Does Task Action Run? | Meaning | Proves Build-Cache Hit? |
 | --- | --- | --- | --- |
-| **UP-TO-DATE** | Không | Outputs hiện có hợp lệ với execution history và inputs | **Không** |
-| **FROM-CACHE** | Không | Outputs được restore từ local/remote build cache | **Có** |
-| **NO-SOURCE** | Không | Không có source files phù hợp để xử lý | Không |
-| **SKIPPED** | Không | Bị bỏ qua theo onlyIf, enabled hoặc điều kiện tương tự | Không |
-| **> Task :compileJava** không suffix | Thường có | Task actions thực thi | Không |
-| **FAILED** | Có lỗi trong task/build | Task không hoàn tất thành công | Không |
-| Task không xuất hiện | Không được chọn trong invocation | Không có outcome để đánh giá | Không |
-| **UP-TO-DATE** của task lifecycle không có actions | Không có action hữu ích | Không tự chứng minh binary/test được tạo mới | Không |
+| **UP-TO-DATE** | No | Existing outputs are valid against execution history and inputs | **No** |
+| **FROM-CACHE** | No | Outputs restored from local/remote build cache | **Yes** |
+| **NO-SOURCE** | No | No matching source files to process | No |
+| **SKIPPED** | No | Skipped due to `onlyIf`, `enabled`, or similar condition | No |
+| **> Task :compileJava** with no suffix | Usually yes | Task actions executed | No |
+| **FAILED** | Error occurred in task/build | Task did not complete successfully | No |
+| Task does not appear | Not selected in invocation | No outcome to evaluate | No |
+| **UP-TO-DATE** on an actionless lifecycle task | No useful action | Does not itself prove binaries/tests were freshly produced | No |
 
-**Không có suffix** vẫn có thể là task được thực thi *incrementally bên trong*, chứ không phải nhất thiết xử lý lại tất cả input files.
+**No suffix** can still mean a task executed *incrementally internally*, rather than necessarily reprocessing every input file.
 
-### 3.1. Những kết luận sai
+### 3.1. Wrong Conclusions
 
-Sai: “compileJava UP-TO-DATE là do Gradle lấy class từ cache.”
+Wrong: “`compileJava UP-TO-DATE` means Gradle fetched the classes from the cache.”
 
-Đúng: Các compiled class outputs tại workspace vẫn hợp lệ; không cần restore.
+Right: The compiled class outputs in the workspace are still valid; no restore is needed.
 
-Sai: “test FROM-CACHE nghĩa là tests vừa chạy thành công trên runner này.”
+Wrong: “`test FROM-CACHE` means the tests just ran successfully on this runner.”
 
-Đúng: Outputs của lần test phù hợp trước đó được khôi phục. Tùy release policy, team có thể cần một job chạy tests thật.
+Right: Outputs from a matching prior test run were restored. Depending on release policy, the team may require a job that runs real tests.
 
-Sai: “build success là tất cả tests đã được thực thi.”
+Wrong: “Build success means all tests executed.”
 
-Đúng: Một số tasks có thể NO-SOURCE, SKIPPED, UP-TO-DATE hoặc FROM-CACHE. Phải kiểm tra đúng task outcomes và JUnit XML counts.
+Right: Some tasks might be `NO-SOURCE`, `SKIPPED`, `UP-TO-DATE`, or `FROM-CACHE`. You must inspect exact task outcomes and JUnit XML counts.
 
-## 4. Task inputs, outputs và snapshots
+## 4. Task Inputs, Outputs, and Snapshots
 
-Gradle tối ưu task execution nhờ **mô hình inputs/outputs**.
+Gradle optimizes task execution through the **inputs/outputs model**.
 
-Ví dụ JavaCompile:
+`JavaCompile` example:
 
 ~~~text
 Inputs:
@@ -113,169 +113,169 @@ Inputs:
   Java toolchain / compiler options
   compileClasspath
   annotation processor setup
-  implementation của task
+  task implementation
 
 Task action:
-  gọi compiler / incremental compiler
+  invokes compiler / incremental compiler
 
 Outputs:
   build/classes/java/main/**/*.class
 ~~~
 
-Một lần task chạy thành công, Gradle có thể ghi fingerprints của inputs và outputs. Ở invocation sau, Gradle so sánh các fingerprints/state với history đã lưu. Nếu không có thay đổi liên quan, Gradle đánh dấu UP-TO-DATE và không chạy actions.
+Once a task runs successfully, Gradle can record fingerprints of its inputs and outputs. On a subsequent invocation, Gradle compares current fingerprints/state against the stored history. If there are no relevant changes, Gradle marks it `UP-TO-DATE` and skips running actions.
 
-### 4.1. Input fingerprint gồm những gì?
+### 4.1. What Does an Input Fingerprint Include?
 
-Tùy task, fingerprint có thể liên quan:
+Depending on the task, a fingerprint can involve:
 
-- File contents/hash.
+- File contents/hashes.
 - Normalized file paths.
-- Thứ tự classpath nếu thứ tự có ý nghĩa.
-- Scalar parameters và property values.
-- Compiler flags, Java version, toolchain, locale/encoding khi chúng tác động output.
+- Classpath order if order is significant.
+- Scalar parameters and property values.
+- Compiler flags, Java version, toolchain, locale/encoding when they affect output.
 - Task implementation/action implementation.
-- Các input values được khai báo qua annotations hoặc TaskInputs DSL.
+- Input values declared via annotations or the `TaskInputs` DSL.
 
-Không được quên một biến môi trường, file cấu hình hay tham số **thực sự ảnh hưởng đầu ra** rồi kỳ vọng Gradle tự biết.
+Never omit an environment variable, config file, or parameter that **actually affects the output** and expect Gradle to know automatically.
 
-### 4.2. Output fingerprint gồm những gì?
+### 4.2. What Does an Output Fingerprint Include?
 
-Gradle biết các file/directory được khai báo là outputs, nên có thể phát hiện outputs bị mất hoặc thay đổi. Ví dụ compileJava sẽ cần xây lại outputs nếu các class files bị xóa; nếu cache có entry phù hợp, có thể restore thay vì compile.
+Gradle knows the files/directories declared as outputs, so it can detect missing or modified outputs. For instance, `compileJava` needs to rebuild outputs if class files are deleted; if the cache has a matching entry, it can restore instead of compiling.
 
-Một task tự ghi vào **src/** hoặc một thư mục chung nhưng không khai báo output có thể phá khả năng theo dõi. Nên dùng output directory riêng dưới **build/** và nối task producers/consumers bằng Provider APIs.
+A task writing into **src/** or a shared directory without declaring outputs can break tracking. Use a dedicated output directory under **build/** and wire producer/consumer tasks via Provider APIs.
 
-### 4.3. Task không có output
+### 4.3. Tasks Without Outputs
 
-Một custom doLast task chỉ in log hoặc gọi API mà không khai báo output không thể sử dụng file up-to-date checking như một compiler task. Một số task lifecycle không có actions lại có thể hiện UP-TO-DATE vì không có hành động phải làm; đừng kết luận mọi task không khai báo outputs có chung một outcome.
+A custom `doLast` task that only prints logs or calls an API without declaring outputs cannot use file up-to-date checking like a compiler task. Some actionless lifecycle tasks may show `UP-TO-DATE` because there is no work to do; do not conclude that every task without declared outputs shares the same outcome.
 
-### 4.4. Incremental không đồng nghĩa cache
+### 4.4. Incremental Is Not Synonymous with Cache
 
-**Incremental build** giúp tránh làm lại những task có inputs/outputs không đổi và cũng có thể giúp task chạy xử lý một phần thay đổi. **Task output caching** giúp reuse kết quả hoàn chỉnh của một task execution từ cache key khớp. Hai cơ chế bổ trợ nhau, không phải một.
+**Incremental build** avoids redoing tasks with unchanged inputs/outputs and can also help an executing task process only a subset of changes. **Task output caching** reuses the complete result of a task execution from a matching cache key. The two mechanisms complement each other; they are not the same thing.
 
-## 5. Build cache key là gì?
+## 5. What Is a Build Cache Key?
 
-Gradle tính cache key để định danh một bộ kết quả task theo những điều kiện đầu vào.
+Gradle computes a cache key to identify a task result set based on input conditions.
 
-Các thành phần quan trọng gồm:
+Key components include:
 
 1. Task type/implementation.
 2. Task action implementation.
-3. Implementation classpath và code/plugin versions khi ảnh hưởng execution.
-4. Tên output properties.
-5. Tên và giá trị input properties.
-6. Fingerprints của input file collections, classpaths và normalized file paths.
+3. Implementation classpath and code/plugin versions when affecting execution.
+4. Output property names.
+5. Input property names and values.
+6. Fingerprints of input file collections, classpaths, and normalized file paths.
 
-Khi một task có cùng key với kết quả đã cache, Gradle có thể lấy output mà không thực thi task action.
+When a task has the same key as a cached result, Gradle can retrieve the outputs without executing the task action.
 
-**Cache key không chỉ là checksum của một file Java.** Nếu Java source không đổi nhưng compiler options, toolchain, dependencies, annotation processors hoặc implementation thay đổi, key có thể khác.
+**A cache key is not just the checksum of a single Java file.** Even if Java source is unchanged, if compiler options, toolchain, dependencies, annotation processors, or implementation change, the key can differ.
 
-### 5.1. Cache key không bắt buộc gắn với task name duy nhất
+### 5.1. A Cache Key Is Not Necessarily Tied to a Single Task Name
 
-Hai tasks ở những projects khác nhau có thể reuse kết quả nếu task implementation và mọi inputs/cache-key components thực sự tương đương. Đó là lý do Gradle build cache hữu ích cho workspaces, branches và CI agents khác nhau.
+Two tasks in different projects can reuse results if the task implementation and all inputs/cache-key components are genuinely equivalent. That is why the Gradle build cache is useful across different workspaces, branches, and CI agents.
 
-### 5.2. Không cache mọi task tùy tiện
+### 5.2. Do Not Cache Every Task Arbitrarily
 
-Cache có ích với compilation, deterministic code generation và static-analysis tasks có inputs đầy đủ. Nhưng **Copy/Sync** thường có execution cost rẻ hơn cache transfer; **publish/deploy**, thay database, gửi thông báo và các operations có side effects thường không phù hợp.
+Caching is useful for compilation, deterministic code generation, and static-analysis tasks with complete inputs. However, **Copy/Sync** often has a lower execution cost than cache transfer; **publish/deploy**, database mutations, sending notifications, and side-effecting operations are generally unsuitable.
 
-## 6. UP-TO-DATE và FROM-CACHE qua chuỗi thời gian
+## 6. `UP-TO-DATE` and `FROM-CACHE` Over Time
 
-Giả sử task nhận input **S**, output **O**, cache key **K**:
+Suppose a task takes input **S**, output **O**, and cache key **K**:
 
 ~~~text
-Lần 1:
-  Output O chưa có.
-  Task EXECUTED -> tạo O.
-  Cache enabled -> store output theo K.
+Run 1:
+  Output O does not exist yet.
+  Task EXECUTED -> creates O.
+  Cache enabled -> stores output under K.
 
-Lần 2:
-  S không đổi, O vẫn ở workspace.
-  Gradle kiểm tra history -> UP-TO-DATE.
+Run 2:
+  S unchanged, O still in workspace.
+  Gradle checks history -> UP-TO-DATE.
 
-Lần 3:
-  clean -> build/ bị xóa.
-  Cache K còn ở local build cache.
+Run 3:
+  clean -> build/ is deleted.
+  Cache K still exists in local build cache.
 
-Lần 4:
-  S không đổi, O không còn.
-  Cache lookup K -> FROM-CACHE, restore O.
+Run 4:
+  S unchanged, O gone.
+  Cache lookup K -> FROM-CACHE, restores O.
 
-Lần 5:
-  Không sửa gì sau restore.
-  O hợp lệ -> thường UP-TO-DATE.
+Run 5:
+  Nothing modified after restore.
+  O valid -> usually UP-TO-DATE.
 ~~~
 
-**clean không xóa local build cache theo mặc định.** Clean thường xóa **build/**, còn local build cache thông thường ở Gradle User Home hoặc một đường dẫn đã cấu hình.
+**`clean` does not delete the local build cache by default.** `clean` typically deletes **build/**, whereas the local build cache normally resides in Gradle User Home or a configured directory.
 
-### 6.1. FROM-CACHE không được bảo đảm sau clean
+### 6.1. `FROM-CACHE` Is Not Guaranteed After `clean`
 
-Nếu task không cacheable, cache chưa bật khi execution đầu tiên, entry không tồn tại, key thay đổi, cache bị xóa hoặc remote cache không truy cập được, task phải thực thi.
+If the task is not cacheable, the cache was not enabled during the first execution, the entry does not exist, the key changed, the cache was purged, or the remote cache is unreachable, the task must execute.
 
-### 6.2. Có thể FROM-CACHE mà không clean
+### 6.2. `FROM-CACHE` Can Happen Without `clean`
 
-Giả sử:
+Suppose:
 
 ~~~text
 recipient=Gradle -> output K1 -> cached
 recipient=Java   -> output K2 -> cached
-recipient=Gradle -> inputs trở về K1
-                   hiện tại output vẫn là kết quả K2
-                   -> FROM-CACHE nếu entry K1 còn
+recipient=Gradle -> inputs revert to K1
+                   current output is still K2's result
+                   -> FROM-CACHE if entry K1 remains
 ~~~
 
-Cache giữ kết quả cho các **input states khác nhau**, không chỉ phục hồi sau clean.
+The cache retains results for **different input states**, not just for recovery after `clean`.
 
-## 7. Các tùy chọn Gradle cần nhớ
+## 7. Gradle Options to Remember
 
-| Tùy chọn | Tác dụng | Không có nghĩa là |
+| Option | Effect | Does NOT Mean |
 | --- | --- | --- |
-| **--build-cache** | Bật task output caching cho invocation | Mọi task sẽ FROM-CACHE |
-| **--no-build-cache** | Tắt task output build cache trong invocation | Tắt UP-TO-DATE checks |
-| **org.gradle.caching=true** | Bật build cache mặc định từ gradle.properties | Custom tasks tự nhiên cacheable |
-| **--rerun-tasks** | Ép task được chọn và dependencies thực thi, bỏ qua up-to-date skipping | Xóa cache directory |
-| **--no-build-cache --rerun-tasks** | Thí nghiệm buộc actions chạy mà không restore cache | Xóa tất cả outputs |
-| **clean** | Xóa build outputs mà clean task quản lý | Xóa Gradle user home/cache entries |
-| **--info** | In thêm reason của up-to-date/cache decision | Bật cache |
-| **--console=plain** | Hiển thị log ổn định hơn cho CI | Thay đổi task semantics |
-| **--offline** | Chế độ không kết nối mạng cho dependency resolution | Tắt local build cache |
-| **--refresh-dependencies** | Kiểm tra/cập nhật dependency resolution | Xóa toàn bộ task output cache |
-| **--configuration-cache** | Reuse configuration phase khi hợp lệ | Task FROM-CACHE |
-| **-x test** | Loại task khỏi graph | Test UP-TO-DATE hoặc FROM-CACHE |
+| **--build-cache** | Enables task output caching for the invocation | Every task will be `FROM-CACHE` |
+| **--no-build-cache** | Disables task output build cache for the invocation | Disables `UP-TO-DATE` checks |
+| **org.gradle.caching=true** | Enables build cache by default in `gradle.properties` | Custom tasks are automatically cacheable |
+| **--rerun-tasks** | Forces selected tasks and dependencies to execute, bypassing up-to-date skipping | Deletes the cache directory |
+| **--no-build-cache --rerun-tasks** | Experiment forcing actions to run without cache restore | Deletes all outputs |
+| **clean** | Deletes build outputs managed by the `clean` task | Deletes Gradle user home/cache entries |
+| **--info** | Prints additional reasons for up-to-date/cache decisions | Enables cache |
+| **--console=plain** | Displays more stable logs for CI | Changes task semantics |
+| **--offline** | Offline mode for dependency resolution | Disables local build cache |
+| **--refresh-dependencies** | Checks/updates dependency resolution | Clears the entire task output cache |
+| **--configuration-cache** | Reuses configuration phase when valid | Tasks are `FROM-CACHE` |
+| **-x test** | Excludes task from graph | Test is `UP-TO-DATE` or `FROM-CACHE` |
 
-Theo tài liệu Gradle, build cache **không bật mặc định**. Dùng **--build-cache** hoặc thêm **org.gradle.caching=true** trong Gradle properties; chọn một chính sách có kiểm soát.
+According to Gradle documentation, the build cache is **not enabled by default**. Use **--build-cache** or add **org.gradle.caching=true** in Gradle properties; choose a controlled policy.
 
-### 7.1. --no-build-cache nhưng vẫn UP-TO-DATE
+### 7.1. `--no-build-cache` Still Yields `UP-TO-DATE`
 
 ~~~bash
 ./gradlew compileJava --no-build-cache
 ./gradlew compileJava --no-build-cache
 ~~~
 
-Nếu input/output state không đổi, lần thứ hai vẫn có thể UP-TO-DATE. Đây là bằng chứng trực tiếp rằng hai cơ chế độc lập.
+If input/output state is unchanged, the second run can still be `UP-TO-DATE`. This is direct proof that the two mechanisms are independent.
 
-### 7.2. --rerun-tasks không phải clean
+### 7.2. `--rerun-tasks` Is Not `clean`
 
 ~~~bash
 ./gradlew compileJava --rerun-tasks --no-build-cache
 ~~~
 
-Task được yêu cầu thực thi lại dù outputs tồn tại, nhưng không vì thế xóa mọi thứ trong **build/**. Chỉ dùng khi cần debug hoặc policy bắt buộc execution mới.
+The task is told to re-execute even though outputs exist, yet it does not delete everything in **build/**. Use only when debugging or when policy requires fresh execution.
 
-## 8. Lab Java 17: custom cacheable task đầy đủ
+## 8. Java 17 Lab: Complete Custom Cacheable Task
 
-Ta xây một dự án nhỏ **cache-outcomes-lab**, gồm:
+We build a small project **cache-outcomes-lab** containing:
 
-- Java 17 application **demo.cache.App** với stdout xác định.
-- JUnit Jupiter tests để kiểm tra application.
-- Custom Gradle task **generateGreeting** viết bằng Java trong **buildSrc**.
-- File input template: **config/greeting-template.txt**.
+- Java 17 application **demo.cache.App** with deterministic stdout.
+- JUnit Jupiter tests to verify the application.
+- Custom Gradle task **generateGreeting** written in Java inside **buildSrc**.
+- Input template file: **config/greeting-template.txt**.
 - Scalar input property **recipient**.
 - Output: **build/generated/greeting.txt**.
-- Local build cache riêng: **.gradle/lab-task-cache**.
-- Log **ACTION_EXECUTED: generateGreeting** chỉ xuất hiện khi task action chạy.
+- Dedicated local build cache: **.gradle/lab-task-cache**.
+- Log **ACTION_EXECUTED: generateGreeting** appearing only when the task action runs.
 
-Mục đích lab là quan sát sự khác nhau giữa skip do **UP-TO-DATE** và restore do **FROM-CACHE**, không phụ thuộc remote-cache server.
+The lab's goal is to observe the difference between skipping via **UP-TO-DATE** and restoring via **FROM-CACHE**, without relying on a remote-cache server.
 
-### 8.1. Cây thư mục
+### 8.1. Directory Tree
 
 ~~~text
 cache-outcomes-lab/
@@ -295,11 +295,11 @@ cache-outcomes-lab/
     └── test/java/demo/cache/AppTest.java
 ~~~
 
-Cần JDK 17 và một Gradle Wrapper tương thích. Nếu chưa có Wrapper, chạy **gradle wrapper** bằng Gradle CLI đã cài phù hợp, rồi commit script/JAR/properties của Wrapper. **buildSrc** được Gradle tự phát hiện và compile trước khi cấu hình main build, nên class **GenerateGreeting** có trên build script classpath.
+JDK 17 and a compatible Gradle Wrapper are required. If you don't have a Wrapper yet, run **gradle wrapper** with an installed compatible Gradle CLI, then commit the Wrapper script/JAR/properties. **buildSrc** is automatically discovered and compiled by Gradle before configuring the main build, so **GenerateGreeting** is available on the build script classpath.
 
-Trong hệ thống lớn, hãy cân nhắc chuyển task type vào **build-logic**/convention plugin thay vì tích lũy quá nhiều buildSrc scripts. Lab ưu tiên tính trực quan.
+In larger systems, consider moving task types into **build-logic**/convention plugins instead of accumulating too many `buildSrc` scripts. The lab prioritizes clarity.
 
-### 8.2. settings.gradle
+### 8.2. `settings.gradle`
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -320,13 +320,13 @@ buildCache {
 }
 ~~~
 
-- **mavenCentral()** là nơi resolve JUnit 5 dependencies của app.
-- **local.enabled/push** quy định local cache được đọc/ghi nếu build cache được bật ở cấp Gradle invocation.
-- **directory** đưa cache vào vùng **.gradle** của lab, tách khỏi output **build/**.
-- Các lệnh trong lab vẫn dùng **--build-cache** để bật caching rõ ràng; cấu hình nơi lưu cache không thay thế cờ bật này.
-- Trong dự án thật, có thể dùng local cache mặc định tại Gradle User Home thay vì đưa cache vào thư mục repo.
+- **mavenCentral()** is where the app's JUnit 5 dependencies are resolved.
+- **local.enabled/push** specifies that the local cache is read/written if build cache is enabled at the Gradle invocation level.
+- **directory** places the cache inside the lab's **.gradle** area, separated from **build/** outputs.
+- Lab commands still pass **--build-cache** to explicitly enable caching; configuring the cache location does not replace that flag.
+- In real projects, you can use the default local cache in Gradle User Home instead of placing the cache inside the repository folder.
 
-### 8.3. build.gradle
+### 8.3. `build.gradle`
 
 ~~~groovy
 plugins {
@@ -369,17 +369,17 @@ tasks.register(
 }
 ~~~
 
-Custom task đăng ký lazy qua **tasks.register**. Values được gắn vào typed properties, và Gradle sẽ biết **recipient** cùng **templateFile** là inputs, **outputFile** là output khi nhìn các annotations của task type.
+The custom task is registered lazily via **tasks.register**. Values are bound to typed properties, and Gradle knows **recipient** and **templateFile** are inputs while **outputFile** is an output by inspecting the task type's annotations.
 
-**application plugin** cung cấp task **run** để chạy Java Main, còn **generateGreeting** là một task sinh file text độc lập. Không nhầm task output cache của GenerateGreeting với Java dependency caches.
+The **application plugin** provides the **run** task to run Java `main`, whereas **generateGreeting** is an independent text-generating task. Do not confuse `GenerateGreeting`'s task output cache with Java dependency caches.
 
-### 8.4. buildSrc/settings.gradle
+### 8.4. `buildSrc/settings.gradle`
 
 ~~~groovy
 rootProject.name = 'buildSrc'
 ~~~
 
-### 8.5. buildSrc/build.gradle
+### 8.5. `buildSrc/build.gradle`
 
 ~~~groovy
 plugins {
@@ -396,9 +396,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Dependency **gradleApi()** cho phép code trong buildSrc import **DefaultTask**, **Property**, **RegularFileProperty** và annotations của Gradle API. Vì chạy Java 17, buildSrc source cũng dùng Java 17 syntax tiêu chuẩn.
+The **gradleApi()** dependency lets code in `buildSrc` import **DefaultTask**, **Property**, **RegularFileProperty**, and Gradle API annotations. Because it targets Java 17, `buildSrc` source also uses standard Java 17 syntax.
 
-### 8.6. buildSrc/src/main/java/org/example/build/GenerateGreeting.java
+### 8.6. `buildSrc/src/main/java/org/example/build/GenerateGreeting.java`
 
 ~~~java
 package org.example.build;
@@ -460,28 +460,28 @@ public abstract class GenerateGreeting extends DefaultTask {
 }
 ~~~
 
-Đây là **một Java task class hoàn chỉnh**, không phải pseudocode.
+This is a **complete Java task class**, not pseudocode.
 
-**Từng annotation có trách nhiệm cụ thể:**
+**Each annotation has a specific responsibility:**
 
-- **@CacheableTask**: task type opt-in để outputs có thể lưu/khôi phục qua build cache.
-- **@Input**: recipient là giá trị ảnh hưởng output content.
-- **@InputFile**: template file content ảnh hưởng output.
-- **@PathSensitive(PathSensitivity.RELATIVE)**: đường dẫn input được normalize theo đường dẫn tương đối; giúp giảm phụ thuộc vào absolute workspace path khi không cần.
-- **@OutputFile**: Gradle biết output nào cần fingerprint và restore.
-- **@TaskAction**: chỉ thực thi khi task không được bỏ qua/restore.
-- **UTF-8** và newline cố định **"\n"** tránh sai khác do default charset/OS line endings.
-- **Locale.ROOT** giúp quá trình String.format không phụ thuộc locale hệ thống.
+- **@CacheableTask**: task type opts in so outputs can be stored/restored via the build cache.
+- **@Input**: `recipient` is a value affecting output content.
+- **@InputFile**: template file content affects output.
+- **@PathSensitive(PathSensitivity.RELATIVE)**: input path is normalized by relative path; helps reduce unnecessary dependence on absolute workspace paths.
+- **@OutputFile**: tells Gradle which output needs fingerprinting and restoration.
+- **@TaskAction**: executes only when the task is neither skipped nor restored.
+- **UTF-8** and fixed **"\n"** newline avoid discrepancies from default charsets/OS line endings.
+- **Locale.ROOT** keeps `String.format` independent of system locale.
 
-**Giới hạn rõ ràng:** Input template của bài học là tệp tin tin cậy có một placeholder **%s**. Với template tùy ý có nhiều format specifiers, phải có validation hoặc dùng templating library phù hợp. Không dùng task này để render dữ liệu nhạy cảm rồi đẩy lên shared remote cache.
+**Clear limitation:** The lesson's input template is a trusted file containing one **%s** placeholder. For arbitrary templates with multiple format specifiers, validation or an appropriate templating library is required. Do not use this task to render sensitive data and push it to a shared remote cache.
 
-### 8.7. config/greeting-template.txt
+### 8.7. `config/greeting-template.txt`
 
 ~~~text
 Xin chào, %s!
 ~~~
 
-### 8.8. src/main/java/demo/cache/App.java
+### 8.8. `src/main/java/demo/cache/App.java`
 
 ~~~java
 package demo.cache;
@@ -504,13 +504,13 @@ public final class App {
 }
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 APP=Gradle 17
 ~~~
 
-### 8.9. src/test/java/demo/cache/AppTest.java
+### 8.9. `src/test/java/demo/cache/AppTest.java`
 
 ~~~java
 package demo.cache;
@@ -537,9 +537,9 @@ class AppTest {
 }
 ~~~
 
-Hai JUnit tests được thiết kế để pass khi chạy qua Gradle **test**. Với project này, JUnit dependencies chỉ nằm trên **testImplementation/testRuntimeOnly**, không đi vào runtime classpath của app production.
+The two JUnit tests are designed to pass when run through Gradle **test**. In this project, JUnit dependencies sit only on **testImplementation/testRuntimeOnly**, not on the production app's runtime classpath.
 
-### 8.10. .gitignore
+### 8.10. `.gitignore`
 
 ~~~gitignore
 .gradle/
@@ -548,11 +548,11 @@ buildSrc/build/
 out/
 ~~~
 
-**Không commit** cache blobs, generated files hoặc compiler outputs. Cache không thay thế source code, artifact repository, checksum hoặc release provenance.
+**Do not commit** cache blobs, generated files, or compiler outputs. Caches do not replace source code, artifact repositories, checksums, or release provenance.
 
-## 9. Thí nghiệm thứ nhất — chạy task action thật
+## 9. Experiment 1 — Running the Real Task Action
 
-Từ root của **cache-outcomes-lab/** trên Linux/macOS:
+From the root of **cache-outcomes-lab/** on Linux/macOS:
 
 ~~~bash
 ./gradlew clean generateGreeting \
@@ -561,7 +561,7 @@ Từ root của **cache-outcomes-lab/** trên Linux/macOS:
   --info
 ~~~
 
-Trong checkout sạch và cache chưa có entry khớp, bạn sẽ thấy tương tự:
+In a clean checkout where the cache does not yet have a matching entry, you will see output similar to:
 
 ~~~text
 > Task :generateGreeting
@@ -569,21 +569,21 @@ ACTION_EXECUTED: generateGreeting
 BUILD SUCCESSFUL
 ~~~
 
-Tệp được tạo:
+Generated file:
 
 ~~~text
 build/generated/greeting.txt
 ~~~
 
-Nội dung chính xác:
+Exact content:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-**Đây là kết quả dự kiến của source Java**, không phải log đã đo trên một máy cụ thể. Console có thể có thêm task lines và thông tin buildSrc. Nếu cache đã từng được làm nóng, ngay lần đầu của một phiên mới cũng có thể nhận FROM-CACHE sau clean.
+**This is the expected result of the Java source**, not a log measured on one specific machine. The console may include additional task lines and `buildSrc` info. If the cache was previously warmed, even the first run of a new session can receive `FROM-CACHE` after `clean`.
 
-### 9.1. Đọc output
+### 9.1. Reading the Output
 
 Linux/macOS:
 
@@ -597,11 +597,11 @@ Windows PowerShell:
 Get-Content -Encoding UTF8 build\generated\greeting.txt
 ~~~
 
-Chỉ đọc file không phân biệt được task execution hay cache restore. Hãy quan sát nhãn task và logger **ACTION_EXECUTED**.
+Reading the file alone cannot distinguish task execution from cache restore. Observe the task label and the **ACTION_EXECUTED** logger.
 
-## 10. Thí nghiệm thứ hai — UP-TO-DATE
+## 10. Experiment 2 — `UP-TO-DATE`
 
-Không sửa bất kỳ source hoặc input nào:
+Without modifying any sources or inputs:
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -610,21 +610,21 @@ Không sửa bất kỳ source hoặc input nào:
   --info
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 > Task :generateGreeting UP-TO-DATE
 ~~~
 
-Lần này không có:
+This time there is no:
 
 ~~~text
 ACTION_EXECUTED: generateGreeting
 ~~~
 
-**Nguyên nhân:** recipient vẫn là Gradle, template chưa đổi, task implementation ổn định và output file còn đúng trong workspace.
+**Reason:** `recipient` is still `Gradle`, the template hasn't changed, the task implementation is stable, and the output file remains valid in the workspace.
 
-### 10.1. Tắt cache vẫn có UP-TO-DATE
+### 10.1. Disabling Cache Still Yields `UP-TO-DATE`
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -632,15 +632,15 @@ ACTION_EXECUTED: generateGreeting
   --console=plain
 ~~~
 
-Với inputs/outputs không đổi, outcome vẫn có thể là:
+With unchanged inputs/outputs, the outcome can still be:
 
 ~~~text
 > Task :generateGreeting UP-TO-DATE
 ~~~
 
-Đây là thí nghiệm tốt nhất để chống nhầm lẫn: **UP-TO-DATE không cần build cache đang bật**.
+This is the best experiment to prevent confusion: **UP-TO-DATE does not require the build cache to be enabled**.
 
-## 11. Thí nghiệm thứ ba — clean rồi FROM-CACHE
+## 11. Experiment 3 — `clean` Then `FROM-CACHE`
 
 ~~~bash
 ./gradlew clean --console=plain
@@ -651,48 +651,48 @@ Với inputs/outputs không đổi, outcome vẫn có thể là:
   --info
 ~~~
 
-**clean** xóa **build/generated/greeting.txt**, nhưng **.gradle/lab-task-cache** được cấu hình bên ngoài build directory nên entry cũ có thể còn.
+**clean** deletes **build/generated/greeting.txt**, but **.gradle/lab-task-cache** is configured outside the build directory so the old entry can remain.
 
-Nếu local cache có entry đúng key, outcome dự kiến:
+If the local cache has an entry matching the key, the expected outcome is:
 
 ~~~text
 > Task :generateGreeting FROM-CACHE
 ~~~
 
-Task action không chạy, nhưng **build/generated/greeting.txt** được khôi phục với nội dung:
+The task action does not run, yet **build/generated/greeting.txt** is restored with content:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-Đây là trường hợp chỉ nhờ **build cache** mà output trở lại workspace.
+This is the case where the output returns to the workspace solely thanks to the **build cache**.
 
-### 11.1. Sau FROM-CACHE có thể UP-TO-DATE
+### 11.1. After `FROM-CACHE`, `UP-TO-DATE` Can Follow
 
-Chạy lại:
+Run again:
 
 ~~~bash
 ./gradlew generateGreeting --build-cache --console=plain
 ~~~
 
-Nếu output đã được restore đúng và không đổi input, Gradle thường trả **UP-TO-DATE**. Không có lý do phải restore lại một file đang tồn tại hợp lệ.
+If the output was properly restored and inputs have not changed, Gradle usually returns **UP-TO-DATE**. There is no reason to restore a file that already exists validly.
 
-### 11.2. Nếu lại thấy EXECUTED?
+### 11.2. What If `EXECUTED` Appears Again?
 
-Kiểm tra **--info** và những điều kiện:
+Check **--info** and these conditions:
 
-- Có bật --build-cache ở lần task execution trước để lưu entry?
-- Task có đủ @Input/@Output và @CacheableTask?
-- Cache entry có bị dọn/xóa?
-- buildSrc implementation có bị sửa?
-- Input template hoặc recipient có khác?
-- Gradle/Java/Gradle API classpath khác?
-- Cache bị vô hiệu hóa vì validation hoặc configuration?
-- Cấu hình cache directory có đúng không?
+- Was `--build-cache` enabled on the previous task execution to store the entry?
+- Does the task have proper `@Input`/`@Output` and `@CacheableTask`?
+- Was the cache entry evicted/deleted?
+- Was the `buildSrc` implementation modified?
+- Did the input template or `recipient` differ?
+- Did the Gradle/Java/Gradle API classpath change?
+- Was caching disabled due to validation or configuration?
+- Is the cache directory configuration correct?
 
-Đừng cố thay cache key bằng tay hoặc copy arbitrary cache blobs để ép FROM-CACHE.
+Do not try to manually alter cache keys or copy arbitrary cache blobs to force `FROM-CACHE`.
 
-## 12. Thí nghiệm thứ tư — đổi recipient
+## 12. Experiment 4 — Changing `recipient`
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -702,22 +702,22 @@ Kiểm tra **--info** và những điều kiện:
   --info
 ~~~
 
-Nếu chưa có cache entry cho recipient mới, task action chạy:
+If no cache entry exists yet for the new recipient, the task action runs:
 
 ~~~text
 > Task :generateGreeting
 ACTION_EXECUTED: generateGreeting
 ~~~
 
-Output mới:
+New output:
 
 ~~~text
 Xin chào, Java!
 ~~~
 
-**@Input** khiến Gradle nhận thấy recipient thay từ **Gradle** sang **Java**. Kết quả output cũ không còn đúng cho input mới.
+**@Input** lets Gradle detect that `recipient` changed from **Gradle** to **Java**. The old output is no longer valid for the new input.
 
-Bây giờ đổi về input ban đầu:
+Now revert to the original input:
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -727,25 +727,25 @@ Bây giờ đổi về input ban đầu:
   --info
 ~~~
 
-Nếu entry cho recipient=Gradle vẫn còn, Gradle có thể nhận **FROM-CACHE** mà **không cần clean**: nó restore một kết quả cũ phù hợp key, thay cho output Java hiện tại.
+If the entry for `recipient=Gradle` still exists, Gradle can report **FROM-CACHE** **without needing `clean`**: it restores an older result matching the key, replacing the current Java output.
 
 ~~~text
 K1: recipient=Gradle -> "Xin chào, Gradle!"
 K2: recipient=Java   -> "Xin chào, Java!"
-Quay lại K1           -> cache K1 được tái dùng
+Back to K1           -> cached K1 is reused
 ~~~
 
-**Điều kiện “cache entry vẫn tồn tại” phải được giữ rõ.** Không tuyên bố luôn FROM-CACHE nếu cache bị dọn hoặc task implementation thay đổi.
+**The condition “the cache entry still exists” must remain clear.** Never claim `FROM-CACHE` always occurs if the cache was cleared or the task implementation changed.
 
-## 13. Thí nghiệm thứ năm — đổi nội dung input file
+## 13. Experiment 5 — Changing Input File Content
 
-Tạm đổi template:
+Temporarily edit the template:
 
 ~~~text
 Chào mừng, %s!
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -754,41 +754,41 @@ Chạy:
   --info
 ~~~
 
-Output mới nếu recipient vẫn là Gradle:
+New output if `recipient` is still `Gradle`:
 
 ~~~text
 Chào mừng, Gradle!
 ~~~
 
-**Vì sao?** Template có @InputFile; đổi file content làm input fingerprint khác, nên task không UP-TO-DATE theo trạng thái cũ. Nếu chưa có cache entry cho template mới, action chạy.
+**Why?** The template has `@InputFile`; changing file content changes the input fingerprint, so the task is not `UP-TO-DATE` relative to the old state. If there is no cache entry for the new template, the action runs.
 
-Khôi phục template ban đầu và chạy lần nữa; nếu entry cũ còn, có thể FROM-CACHE. Nếu các trạng thái/history đã được thay đổi bởi một hoạt động khác, hãy phân tích task outcome thực thay vì ép kết quả.
+Restore the original template and run again; if the old entry remains, it can be `FROM-CACHE`. If state/history was changed by another operation, analyze the real task outcome instead of forcing a result.
 
-### 13.1. Path sensitivity
+### 13.1. Path Sensitivity
 
-Một số kiểu normalization:
+Some normalization types:
 
-| Kiểu | Semantics điển hình | Cẩn trọng |
+| Type | Typical Semantics | Caution |
 | --- | --- | --- |
-| **ABSOLUTE** | Absolute path là một phần ý nghĩa input | Cache kém khi chuyển workspace |
-| **RELATIVE** | Relative path và content có ý nghĩa | Đổi đường dẫn tương đối có thể đổi fingerprint |
-| **NAME_ONLY** | Basename và content là đủ | File cùng tên trong các thư mục khác dễ va chạm |
-| **NONE** | Chỉ content quan trọng, path không liên quan | Sai nếu output chứa hoặc dùng input path |
+| **ABSOLUTE** | Absolute path is part of input meaning | Poor caching across moved workspaces |
+| **RELATIVE** | Relative path and content are meaningful | Changing relative path changes fingerprint |
+| **NAME_ONLY** | Basename and content suffice | Files with same name in different folders collide easily |
+| **NONE** | Only content matters, path irrelevant | Wrong if output contains or uses input path |
 
-Chọn **@PathSensitive** theo hành vi thật, không chỉ để tăng cache hits. Nếu output chứa absolute paths của máy developer, việc khai báo NONE hoặc RELATIVE sai cách có thể phục hồi output không hợp lệ ở máy khác.
+Choose **@PathSensitive** based on actual behavior, not solely to increase cache hits. If the output embeds developer-machine absolute paths, wrongly declaring `NONE` or `RELATIVE` can restore invalid outputs on another machine.
 
-## 14. Thí nghiệm thứ sáu — ép task chạy, không dùng cache
+## 14. Experiment 6 — Forcing Task Execution Without Cache
 
-### 14.1. Không có output và cache tắt
+### 14.1. No Output and Cache Disabled
 
 ~~~bash
 ./gradlew clean --console=plain
 ./gradlew generateGreeting --no-build-cache --console=plain
 ~~~
 
-Vì output đã bị clean và không được restore từ cache, task cần chạy action; logger **ACTION_EXECUTED** sẽ xuất hiện.
+Because the output was cleaned and cannot be restored from cache, the task must run its action; the **ACTION_EXECUTED** log appears.
 
-### 14.2. Không cần xóa output vẫn ép chạy
+### 14.2. Forcing Execution Without Deleting Outputs
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -797,13 +797,13 @@ Vì output đã bị clean và không được restore từ cache, task cần ch
   --console=plain
 ~~~
 
-Lệnh này buộc task chạy lại thay vì dùng up-to-date/cache reuse, nhưng **không tự xóa toàn bộ build directory**.
+This command forces the task to re-run instead of using up-to-date/cache reuse, yet **does not delete the entire build directory**.
 
-### 14.3. Không biến các cờ debug thành mặc định production
+### 14.3. Do Not Make Debug Flags Production Defaults
 
-Nếu mọi CI run đều dùng clean + --rerun-tasks --no-build-cache không cần thiết, bạn sẽ đánh mất khả năng tăng tốc mà Gradle cung cấp. Chỉ buộc execution mới cho những quality gates hoặc investigations có lý do rõ.
+If every CI run uses `clean` + `--rerun-tasks --no-build-cache` unnecessarily, you forfeit the speedups Gradle offers. Force fresh execution only for quality gates or investigations with clear justification.
 
-## 15. Chạy ứng dụng Java 17
+## 15. Running the Java 17 Application
 
 Gradle:
 
@@ -812,7 +812,7 @@ Gradle:
 ./gradlew -q run
 ~~~
 
-Stdout của Java Main:
+Stdout of Java `Main`:
 
 ~~~text
 APP=Gradle 17
@@ -825,9 +825,9 @@ Windows PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-### 15.1. javac/java độc lập
+### 15.1. Standalone `javac`/`java`
 
-Từ root, Linux/macOS:
+From root, Linux/macOS:
 
 ~~~bash
 mkdir -p out
@@ -850,13 +850,13 @@ Stdout:
 APP=Gradle 17
 ~~~
 
-**Điều được kiểm chứng:** Source Java 17 compile và run đúng.
+**What is verified:** Java 17 source compiles and runs properly.
 
-**Điều chưa được kiểm chứng:** Gradle task annotation processing, cache key, local cache restore, JUnit tests, buildSrc wiring hoặc CI cache policy. Muốn chứng minh chúng hoạt động, cần chạy Gradle Wrapper và đọc outcome/results thực.
+**What is not yet verified:** Gradle task annotation processing, cache key, local cache restore, JUnit tests, `buildSrc` wiring, or CI cache policy. To prove those work, run the Gradle Wrapper and inspect real outcomes/results.
 
-## 16. Gradle JavaCompile cũng là một ví dụ thực tế
+## 16. Gradle `JavaCompile` Is Also a Practical Example
 
-Gradle JavaCompile là một loại built-in cacheable task. Có thể thử:
+Gradle `JavaCompile` is a built-in cacheable task type. You can try:
 
 ~~~bash
 ./gradlew compileJava --build-cache --console=plain
@@ -865,7 +865,7 @@ Gradle JavaCompile là một loại built-in cacheable task. Có thể thử:
 ./gradlew compileJava --build-cache --console=plain
 ~~~
 
-Một chuỗi outcome có thể là:
+A possible outcome sequence is:
 
 ~~~text
 > Task :compileJava
@@ -873,161 +873,161 @@ Một chuỗi outcome có thể là:
 > Task :compileJava FROM-CACHE
 ~~~
 
-Đây là các dòng **minh họa** (mỗi dòng đến từ một invocation khác). Nếu cache đã ấm, input khác, compiler options đổi hoặc output bị plugin can thiệp, quan sát thực có thể khác.
+These are **illustrative lines** (each coming from a separate invocation). If the cache is already warm, inputs differ, compiler options changed, or outputs were altered by a plugin, actual observations may differ.
 
-**Không suy mọi task Java đều cacheable.** Jar, Copy, lifecycle tasks và Test có đặc tính chi phí, caching opt-in và output model khác nhau.
+**Do not assume every Java task is cacheable.** `Jar`, `Copy`, lifecycle tasks, and `Test` have different cost profiles, caching opt-in defaults, and output models.
 
-### 16.1. Test cacheability và correctness
+### 16.1. `Test` Cacheability and Correctness
 
-Test task built-in hỗ trợ caching, nhưng tests phụ thuộc database ngoài, clock, environment, browser, locale, services hoặc port ngẫu nhiên có thể không an toàn nếu các điều kiện không được mô hình hóa. Cần:
+The built-in `Test` task supports caching, yet tests depending on external databases, clocks, environments, browsers, locales, services, or random ports may be unsafe if those conditions are not modeled. You need to:
 
-- Cô lập test environment.
-- Khai báo test JVM args/system properties có ảnh hưởng.
-- Dùng fixtures deterministic.
-- Tránh test phụ thuộc network state chưa được khai báo.
-- Vô hiệu cache của tests không thể deterministic nếu policy yêu cầu.
-- Có job kiểm thử release thật trong environment đáng tin khi cần.
+- Isolate the test environment.
+- Declare influential test JVM args/system properties.
+- Use deterministic fixtures.
+- Avoid tests relying on undeclared network state.
+- Disable caching for non-deterministic tests if policy requires.
+- Have a job running real release tests in a trusted environment when needed.
 
-## 17. Custom @CacheableTask phải thật sự deterministic
+## 17. Custom `@CacheableTask` Must Be Truly Deterministic
 
-Thêm annotation không làm task đúng một cách kỳ diệu.
+Adding the annotation does not magically make a task correct.
 
-### 17.1. Undeclared environment input
+### 17.1. Undeclared Environment Input
 
-Nếu task đọc:
+If a task reads:
 
 ~~~java
 String region = System.getenv("BUILD_REGION");
 ~~~
 
-bên trong action, rồi ghi region vào output nhưng không khai báo **@Input**, Gradle có thể UP-TO-DATE sai hoặc lấy FROM-CACHE của region khác. Đây là lỗi **correctness nghiêm trọng**.
+inside the action and writes `region` to the output without declaring **@Input**, Gradle may falsely report `UP-TO-DATE` or fetch `FROM-CACHE` for another region. This is a **serious correctness bug**.
 
-Cách đúng là mô hình hóa region thành **Property<String> @Input** và cấp qua Provider environment variable; task action chỉ đọc property. Tuy nhiên, đừng đưa secrets trực tiếp vào cache key/output nếu điều đó làm lộ dữ liệu.
+The proper approach is to model `region` as a **Property<String> @Input** fed via an environment variable Provider; the task action only reads the property. However, do not put secrets directly into cache keys/outputs if doing so leaks sensitive data.
 
-### 17.2. Thiếu output declaration
+### 17.2. Missing Output Declaration
 
-Nếu action ghi:
+If an action writes:
 
 ~~~text
 build/generated/report.txt
 ~~~
 
-nhưng task type không khai báo @OutputFile/@OutputDirectory, Gradle không biết phải theo dõi hoặc restore file nào. Task có thể không được tối ưu hợp lệ và dễ xảy ra overlap.
+but the task type does not declare `@OutputFile`/`@OutputDirectory`, Gradle does not know which file to track or restore. The task may fail to optimize properly and easily suffer overlaps.
 
-### 17.3. Không ghi ngoài declared outputs
+### 17.3. Do Not Write Outside Declared Outputs
 
-Nếu custom task vừa tạo **build/generated/result.txt**, vừa sửa **src/main/java/App.java**, cache restoration không tái diễn side effect sửa source, và lần build sau có thể không đúng. Hãy đặt generated sources dưới build/ và nối vào sourceSets bằng Provider/TaskProvider.
+If a custom task both creates **build/generated/result.txt** and modifies **src/main/java/App.java**, cache restoration will not replay the side effect of editing the source, and subsequent builds may be wrong. Place generated sources under `build/` and connect them to `sourceSets` via Provider/`TaskProvider`.
 
-### 17.4. Clock, randomness và network
+### 17.4. Clock, Randomness, and Network
 
-Một task lấy **currentTimeMillis()** hoặc ngẫu nhiên làm output mà không khai báo chúng là inputs sẽ không deterministic. Tác vụ deploy, gửi email, thực thi database migrations hoặc gọi remote APIs có external side effects không nên được coi là task có thể phục hồi đầy đủ bằng một cache blob.
+A task using **currentTimeMillis()** or randomness in its output without declaring them as inputs is not deterministic. Deploying, sending emails, running database migrations, or calling remote APIs with external side effects should not be treated as tasks fully restorable from a cache blob.
 
-### 17.5. Output phụ thuộc filesystem/OS/JDK
+### 17.5. Outputs Depending on Filesystem/OS/JDK
 
-Lỗi thường gặp:
+Common mistakes:
 
-- File output dùng default charset khác UTF-8.
-- Dùng **System.lineSeparator()** nên output khác CRLF/LF.
-- Ghi absolute path của workspace vào artifact.
-- Compiler/JDK version khác nhau.
-- Task dùng locale/timezone mặc định.
-- Classpath hoặc resource order chưa ổn định.
-- Output chứa timestamp/random value.
+- File output using a default charset other than UTF-8.
+- Using **System.lineSeparator()**, causing CRLF/LF output differences.
+- Writing the workspace's absolute path into an artifact.
+- Different compiler/JDK versions.
+- Task using default locale/timezone.
+- Unstable classpath or resource order.
+- Output containing timestamps/random values.
 
-Để cache reuse đúng giữa máy, cần ổn định hoặc khai báo các yếu tố có ảnh hưởng. Có thể dùng **@NormalizeLineEndings** và classpath normalization khi đúng semantics, không nên dùng để che những khác biệt quan trọng.
+For reliable cross-machine cache reuse, stabilize or declare all influential factors. You can use **@NormalizeLineEndings** and classpath normalization when semantically valid, but not to hide meaningful differences.
 
-### 17.6. Sai PathSensitivity
+### 17.6. Wrong `PathSensitivity`
 
-Nếu output là JSON chứa path source, nhưng file input được đánh dấu **PathSensitivity.NONE**, hai đường dẫn khác nhau có thể bị xem là cùng input khi thực tế output khác. Không tối ưu cache bằng cách đánh đổi tính đúng đắn.
+If the output is JSON containing source paths, yet the input file is marked **PathSensitivity.NONE**, two different paths may be treated as the same input when the output actually differs. Do not optimize caching at the expense of correctness.
 
-### 17.7. Task implementation phải theo dõi được
+### 17.7. Task Implementation Must Be Trackable
 
-Gradle theo dõi implementation/action code. Nếu plugin sử dụng untracked/unknown classloader hoặc lambda implementation không thể fingerprint ổn định, caching và thậm chí up-to-date checks có thể bị vô hiệu. Đọc warnings trong **--info** và task validation report.
+Gradle tracks implementation/action code. If a plugin uses an untracked/unknown classloader or a lambda implementation that cannot be fingerprinted stably, caching and even up-to-date checks may be disabled. Read warnings in **--info** and the task validation report.
 
-## 18. Incremental task execution là tầng thứ ba
+## 18. Incremental Task Execution Is the Third Layer
 
-Đôi khi một task vẫn chạy nhưng chỉ xử lý những file đã thay đổi.
+Sometimes a task still runs, yet processes only the changed files.
 
 ~~~text
-A.java không đổi
-B.java đổi implementation
-compileJava được thực thi
+A.java unchanged
+B.java implementation changed
+compileJava executes
 
 > Task :compileJava
 
-Compiler có thể chỉ compile những phần cần thiết.
+Compiler may compile only the necessary parts.
 ~~~
 
-Task outcome lúc này không phải UP-TO-DATE vì action đã chạy. Tuy nhiên, công việc bên trong có thể incremental.
+The task outcome here is not `UP-TO-DATE` because the action ran. However, the internal work can be incremental.
 
-Gradle cung cấp **InputChanges** cho custom incremental tasks, giúp phát hiện files ADDED/MODIFIED/REMOVED. Một ví dụ API minh họa:
+Gradle provides **InputChanges** for custom incremental tasks, detecting `ADDED`/`MODIFIED`/`REMOVED` files. An illustrative API example:
 
 ~~~java
 @TaskAction
 public void execute(InputChanges changes) {
-    // Duyệt thay đổi của các input file properties,
-    // xử lý từng file thay vì xử lý toàn bộ tập.
+    // Iterate over changes of input file properties,
+    // processing per file instead of the entire set.
 }
 ~~~
 
-**Snippet trên không độc lập:** Cần task class, annotations, import **org.gradle.work.InputChanges** và file input properties thích hợp. Không thêm nó vào GenerateGreeting của lab, vì task đó tạo đúng một output nhỏ từ một template.
+**The snippet above is not standalone:** It requires a task class, annotations, importing **org.gradle.work.InputChanges**, and appropriate input file properties. Do not add it to the lab's `GenerateGreeting`, because that task creates a single small output from one template.
 
-**FROM-CACHE:** Action không chạy, nên cũng không có incremental processing trong action của invocation đó.
+**FROM-CACHE:** The action does not run, so there is no incremental processing inside the action on that invocation either.
 
-## 19. Cache của những task khác nhau
+## 19. Cacheability of Different Tasks
 
-| Loại task | Có thể cache? | Lưu ý |
+| Task Type | Cacheable? | Notes |
 | --- | --- | --- |
-| **JavaCompile** | Có, built-in cacheable | Compiler, flags, classpath, JDK ảnh hưởng key |
-| **Javadoc** | Có, built-in cacheable | Tool/options/source inputs cần ổn định |
-| **Test** | Có, built-in cacheable | Cần deterministic tests và environment modeling |
-| **Checkstyle/PMD/CodeNarc** | Nhiều built-in tasks hỗ trợ | Rules và tool versions ảnh hưởng output |
-| **JacocoReport** | Có hỗ trợ | Dữ liệu test execution/classes/source ảnh hưởng |
-| **Copy / Sync** | Thường không cache mặc định | I/O local có thể rẻ hơn restore |
-| **Jar** | Không tự suy là cacheable | Up-to-date/reproducible archives vẫn hữu ích |
-| **Custom @CacheableTask** | Có điều kiện | Declared inputs/outputs, correct implementation |
-| **Publish/deploy** | Không nên cache side effects | Remote state/credentials không được restore bằng file |
-| **Lifecycle build/check/classes** | Không phải một artifact action riêng | Có thể UP-TO-DATE mà không có cache hit |
+| **JavaCompile** | Yes, built-in cacheable | Compiler, flags, classpath, JDK affect key |
+| **Javadoc** | Yes, built-in cacheable | Tool/options/source inputs must be stable |
+| **Test** | Yes, built-in cacheable | Requires deterministic tests and environment modeling |
+| **Checkstyle/PMD/CodeNarc** | Many built-in tasks supported | Rules and tool versions affect output |
+| **JacocoReport** | Supported | Test execution data/classes/sources affect key |
+| **Copy / Sync** | Usually not cached by default | Local I/O may be cheaper than restore |
+| **Jar** | Not assumed cacheable | Up-to-date/reproducible archives are still useful |
+| **Custom `@CacheableTask`** | Conditionally | Declared inputs/outputs, correct implementation |
+| **Publish/deploy** | Should not cache side effects | Remote state/credentials cannot be restored via files |
+| **Lifecycle `build`/`check`/`classes`** | Not an individual artifact action | Can be `UP-TO-DATE` without a cache hit |
 
-**Lợi ích cache không phải vô điều kiện.** Một task Copy vài bytes tốn vài mili-giây có thể chậm hơn nếu phải tar/upload/download/unpack output.
+**Caching benefits are not unconditional.** A `Copy` task moving a few bytes in a few milliseconds can be slower if it has to tar/upload/download/unpack outputs.
 
-## 20. Local build cache khác output directory
+## 20. Local Build Cache vs Output Directory
 
-Trong lab:
+In the lab:
 
 ~~~text
-build/generated/greeting.txt     <-- output đang ở workspace
-.gradle/lab-task-cache/          <-- các cached entries
+build/generated/greeting.txt     <-- output in workspace
+.gradle/lab-task-cache/          <-- cached entries
 ~~~
 
-Thông thường, Gradle local build cache được quản lý trong **Gradle User Home**. Gradle có cleanup/retention policy; entry có thể bị xóa, khiến cache miss dù inputs không đổi.
+Normally, Gradle's local build cache is managed in **Gradle User Home**. Gradle has a cleanup/retention policy; entries can be evicted, causing cache misses even with unchanged inputs.
 
-### 20.1. Vì sao build/ không phải local cache?
+### 20.1. Why Isn't `build/` the Local Cache?
 
-**build/** chứa kết quả có thể được tiêu thụ trực tiếp bởi tasks/ứng dụng. Khi clean, output này biến mất.
+**build/** contains results directly consumable by tasks/applications. On `clean`, these outputs disappear.
 
-**Local build cache** giữ các entries theo keys, không phải “bản sao trực tiếp” với path giống build/ mà developer cần thao tác. Không viết code đọc trực tiếp internal cache files như một public API.
+The **local build cache** stores entries by keys, not as a “live copy” with `build/`-like paths for developers to manipulate. Do not write code that reads internal cache files directly as a public API.
 
-### 20.2. Đừng commit cache blobs
+### 20.2. Do Not Commit Cache Blobs
 
-Cache có thể chứa generated outputs, test artifacts và trong task sai thiết kế có cả dữ liệu nhạy cảm. Không đưa **.gradle/** hoặc **~/.gradle/** lên Git hay vào public CI artifacts.
+Caches can contain generated outputs, test artifacts, and—in poorly designed tasks—even sensitive data. Never commit **.gradle/** or **~/.gradle/** to Git or public CI artifacts.
 
-### 20.3. Caching thực sự giúp nhanh khi nào?
+### 20.3. When Does Caching Actually Speed Things Up?
 
-So sánh:
+Comparison:
 
 ~~~text
-UP-TO-DATE = fingerprint kiểm tra, không cần restore
-FROM-CACHE local = lookup + đọc/unpack/copy
+UP-TO-DATE        = fingerprint checked, no restore needed
+FROM-CACHE local  = lookup + read/unpack/copy
 FROM-CACHE remote = lookup + network transfer + unpack
-EXECUTED = chạy logic thật + có thể store cache
+EXECUTED          = runs real logic + may store to cache
 ~~~
 
-Bởi vậy UP-TO-DATE thường ít tốn công hơn FROM-CACHE. Với tasks rẻ, remote restore có thể chậm hơn thực thi.
+Therefore `UP-TO-DATE` usually costs less work than `FROM-CACHE`. For cheap tasks, remote restore can be slower than execution.
 
-## 21. Remote build cache và CI
+## 21. Remote Build Cache and CI
 
-Remote build cache cho phép nhiều agents/workspaces chia sẻ task outputs khi key khớp:
+A remote build cache allows multiple agents/workspaces to share task outputs when keys match:
 
 ~~~text
 Trusted CI
@@ -1037,40 +1037,40 @@ Trusted CI
    v
 HTTPS remote cache
    |
-   +--> Dev A đọc K -> FROM-CACHE
+   +--> Dev A reads K -> FROM-CACHE
    |
-   +--> CI B đọc K -> FROM-CACHE
+   +--> CI B reads K -> FROM-CACHE
 ~~~
 
-### 21.1. Local và remote cache
+### 21.1. Local vs Remote Cache
 
-| Khía cạnh | Local | Remote |
+| Aspect | Local | Remote |
 | --- | --- | --- |
-| Vị trí | Máy hiện tại | Cache server |
-| Giá trị | Branch switching và repeated builds | Chia sẻ giữa team/CI agents |
-| Chi phí | Disk I/O | Network/auth/unpack |
+| Location | Current machine | Cache server |
+| Value | Branch switching and repeated builds | Sharing across team/CI agents |
+| Cost | Disk I/O | Network/auth/unpack |
 | Access | Filesystem permissions | TLS, credentials, server policy |
 | Retention | Local cleanup | Server retention/quota |
-| Bảo mật | Không làm lộ dữ liệu local | Có rủi ro cache poisoning/secret leakage |
-| Push | Local process theo cấu hình | Chỉ trusted identities nên được ghi |
+| Security | Does not expose local data remotely | Risk of cache poisoning/secret leakage |
+| Push | Local process per config | Only trusted identities should write |
 
-Gradle có thể thử local trước, sau đó remote nếu local miss. Remote hit có thể được lưu lại local để lần sau nhanh hơn.
+Gradle can check local first, then remote on a local miss. Remote hits can be cached locally to make subsequent runs faster.
 
-### 21.2. Chỉ trusted CI được push remote cache
+### 21.2. Only Trusted CI Should Push to Remote Cache
 
-Một chính sách hợp lý:
+A sensible policy:
 
-- Protected CI builds được phép **push**, với service identity và quyền phù hợp.
-- Developer và untrusted PR builds dùng **read-only** hoặc không được truy cập cache nhạy cảm.
-- Server kiểm soát TLS, credentials, audit và quota.
-- Không cho fork/unreviewed code đưa cache entry tùy ý để trusted jobs tiêu thụ.
-- Không cache files chứa secrets/PII hoặc generated credentials.
+- Protected CI builds are allowed to **push**, with proper service identity and permissions.
+- Developers and untrusted PR builds use **read-only** access or have no access to sensitive caches.
+- Server enforces TLS, credentials, auditing, and quotas.
+- Do not let fork/unreviewed code write arbitrary cache entries consumed by trusted jobs.
+- Do not cache files containing secrets/PII or generated credentials.
 
-**Cache poisoning** có thể xảy ra nếu bên không tin cậy có quyền ghi output giả dưới key. Caching cần nằm trong threat model của software supply chain.
+**Cache poisoning** can occur if an untrusted party has permission to write fake outputs under a key. Caching belongs in your software supply chain threat model.
 
-### 21.3. Cấu hình remote theo Settings API
+### 21.3. Configuring Remote Cache via the Settings API
 
-Khi có cache server thật, Gradle hỗ trợ **buildCache { remote(HttpBuildCache) { ... } }**. Ví dụ cấu hình dạng tham khảo:
+When a real cache server is available, Gradle supports **buildCache { remote(HttpBuildCache) { ... } }**. Reference configuration example:
 
 ~~~groovy
 def endpoint =
@@ -1086,56 +1086,56 @@ if (endpoint != null) {
 }
 ~~~
 
-Đây là **snippet mở rộng**, không thuộc lab đầy đủ vì cần URL service thực. Trong production phải thêm authentication/secret management theo API và chỉ cho phép push bởi **trusted CI server credentials**. Không dùng project property do PR tùy ý đặt để tự cấp quyền ghi.
+This is an **extension snippet**, not part of the standalone lab since it requires a real service URL. In production, add authentication/secret management per API and permit push only for **trusted CI server credentials**. Do not use an arbitrary PR-supplied project property to self-grant write access.
 
-Không bật **allowUntrustedServer** hoặc vô hiệu TLS verification để né lỗi chứng chỉ. Sửa CA trust store và cache endpoint đúng.
+Do not enable **allowUntrustedServer** or disable TLS verification to bypass certificate errors. Fix the CA trust store and cache endpoint properly.
 
-## 22. Dependency cache và configuration cache khác task output cache
+## 22. Dependency Cache and Configuration Cache Differ from Task Output Cache
 
-| Cơ chế | Lưu cái gì? | Dấu hiệu |
+| Mechanism | What Does It Store? | Indicator |
 | --- | --- | --- |
-| **Up-to-date history** | Inputs/outputs hiện hành được theo dõi tại workspace | UP-TO-DATE |
-| **Task output build cache** | Cached outputs của tasks theo key | FROM-CACHE |
-| **Dependency cache** | Downloaded JARs, metadata và resolution state | Không đồng nghĩa FROM-CACHE |
-| **Configuration cache** | Kết quả configuration/task graph khi hợp lệ | Configuration cache entry reused |
-| **Incremental compiler state** | Dữ liệu phục vụ compile một phần | Task có thể vẫn EXECUTED |
-| **Gradle daemon/VFS** | Process và filesystem-state optimization | Không tự là task output cache |
+| **Up-to-date history** | Current inputs/outputs tracked in workspace | `UP-TO-DATE` |
+| **Task output build cache** | Cached task outputs by key | `FROM-CACHE` |
+| **Dependency cache** | Downloaded JARs, metadata, and resolution state | Not synonymous with `FROM-CACHE` |
+| **Configuration cache** | Configuration/task graph results when valid | `Configuration cache entry reused` |
+| **Incremental compiler state** | Data supporting partial compilation | Task can still be `EXECUTED` |
+| **Gradle daemon/VFS** | Process and filesystem-state optimization | Not itself a task output cache |
 
-### 22.1. Tải JUnit dependency từ cache không phải test FROM-CACHE
+### 22.1. Loading a JUnit Dependency from Cache Is Not `test FROM-CACHE`
 
-Gradle có thể sử dụng JUnit JAR đã được download ở dependency cache, nhưng **test** vẫn chạy action. Đây là việc tái sử dụng một dependency artifact, khác hoàn toàn việc restore test report/task outputs.
+Gradle can use a JUnit JAR already downloaded in the dependency cache, yet **test** still executes its action. That is reusing a dependency artifact, completely different from restoring test reports/task outputs.
 
-### 22.2. Configuration cache reuse không chứng minh task output reuse
+### 22.2. Configuration Cache Reuse Does Not Prove Task Output Reuse
 
-Ví dụ:
+Example:
 
 ~~~text
 Configuration cache entry reused.
 > Task :compileJava
 ~~~
 
-Gradle không cần cấu hình lại task graph, nhưng compileJava vẫn có thể thực thi. Ngược lại, task có thể FROM-CACHE dù configuration cache tắt.
+Gradle did not need to reconfigure the task graph, yet `compileJava` can still execute. Conversely, a task can be `FROM-CACHE` even with configuration cache disabled.
 
-### 22.3. --refresh-dependencies không phải xóa task output cache
+### 22.3. `--refresh-dependencies` Does Not Clear the Task Output Cache
 
-Cờ này ảnh hưởng trạng thái dependency resolution. Không dùng nó như một lệnh “ép compileJava chạy lại”, và không xóa cả Gradle user home khi chỉ cần xem một input thay đổi.
+This flag affects dependency resolution state. Do not use it as a command to “force `compileJava` to rerun,” and do not wipe the entire Gradle user home just to inspect a changed input.
 
-## 23. Debug khi task đáng lẽ UP-TO-DATE nhưng vẫn chạy
+## 23. Debugging When a Task Should Be `UP-TO-DATE` but Still Runs
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Lệnh thực tế có dùng **--rerun-tasks** không?
-2. Input file hoặc scalar property nào đã đổi?
-3. Output file có bị xóa/sửa bởi task khác hoặc shell script không?
-4. Task implementation/buildSrc/plugin version có đổi không?
-5. Java toolchain, compiler options hoặc dependency graph có khác không?
-6. Task action có undeclared input nào như clock/env/absolute path không?
-7. Có task output validation warning hoặc overlapping directories không?
-8. Task có **outputs.upToDateWhen { false }** hoặc **doNotTrackState** không?
-9. CI checkout mới có mất workspace history không?
-10. Có task no-source/skip rules thay vì up-to-date không?
+1. Did the actual command pass **--rerun-tasks**?
+2. Did any input file or scalar property change?
+3. Was an output file deleted/modified by another task or shell script?
+4. Did task implementation/`buildSrc`/plugin version change?
+5. Did Java toolchain, compiler options, or dependency graph differ?
+6. Does the task action have an undeclared input like clock/env/absolute path?
+7. Are there task output validation warnings or overlapping directories?
+8. Does the task use **outputs.upToDateWhen { false }** or **doNotTrackState**?
+9. Did a fresh CI checkout lack workspace history?
+10. Are there no-source/skip rules instead of up-to-date checks?
 
-Dùng:
+Use:
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -1144,9 +1144,9 @@ Dùng:
   --console=plain
 ~~~
 
-Quan sát cụ thể lý do task executed hoặc UP-TO-DATE, không đoán từ thời gian chạy ngắn.
+Inspect the specific reason the task executed or was `UP-TO-DATE`, rather than guessing from short execution time.
 
-### 23.1. Không lạm dụng upToDateWhen
+### 23.1. Do Not Abuse `upToDateWhen`
 
 ~~~groovy
 tasks.named('generateGreeting') {
@@ -1154,30 +1154,30 @@ tasks.named('generateGreeting') {
 }
 ~~~
 
-Đây là **antipattern minh họa** nếu mục tiêu chỉ là ép task chạy mà chưa hiểu inputs. Nó có thể vô hiệu up-to-date skipping. Cần sửa mô hình inputs/outputs hoặc dùng **--rerun-tasks** khi chỉ debug.
+This is an **illustrative anti-pattern** if the goal is merely to force a task to run without understanding its inputs. It disables up-to-date skipping. Fix the input/output model instead, or use **--rerun-tasks** strictly when debugging.
 
-### 23.2. Task thực sự không thể track state
+### 23.2. Tasks That Genuinely Cannot Track State
 
-**doNotTrackState(...)** hoặc **@UntrackedTask** phù hợp cho task có external state khó mô hình hóa hoặc công cụ tự quản lý state. Những task đó thường không có up-to-date/build-cache reuse chuẩn. Không giả đánh dấu @CacheableTask là đủ để “cache” một thao tác deploy.
+**doNotTrackState(...)** or **@UntrackedTask** suits tasks with external state that is hard to model or tools that manage state themselves. Those tasks generally lack standard up-to-date/build-cache reuse. Do not falsely add `@CacheableTask` to “cache” a deploy operation.
 
-## 24. Debug khi cache bật nhưng không thấy FROM-CACHE
+## 24. Debugging When Cache Is Enabled but `FROM-CACHE` Does Not Appear
 
-Những điều kiện cần kiểm tra:
+Conditions to verify:
 
-- Cache có bật bởi CLI/property không?
-- Task type có @CacheableTask hoặc một caching rule hợp lệ không?
-- Task có declared outputs và không vi phạm validation?
-- Task có thật sự không UP-TO-DATE? Nếu UP-TO-DATE, cache lookup không cần.
-- Input fingerprint và implementation có giống một entry cũ không?
-- Cache entry có bị cleanup/eviction không?
-- Local/remote cache có readable không?
-- Network/TLS/authentication của remote cache có hoạt động không?
-- Task có bị skip bởi onlyIf/no-source không?
-- Task execution lần trước có thành công và được lưu cache không?
-- Task output có chứa nondeterminism không?
-- File path sensitivity và classpath normalization có phù hợp không?
+- Is the cache enabled via CLI/property?
+- Does the task type have `@CacheableTask` or a valid caching rule?
+- Does the task have declared outputs with no validation violations?
+- Is the task actually not `UP-TO-DATE`? If `UP-TO-DATE`, cache lookup is unnecessary.
+- Do input fingerprints and implementation match a previous entry?
+- Was the cache entry evicted/cleaned up?
+- Is the local/remote cache readable?
+- Are remote cache network/TLS/authentication working?
+- Was the task skipped by `onlyIf`/no-source?
+- Did the prior task execution succeed and push to cache?
+- Does the task output contain nondeterminism?
+- Are file path sensitivity and classpath normalization appropriate?
 
-### 24.1. Một bảng lệnh chẩn đoán
+### 24.1. A Diagnostic Command Set
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -1194,45 +1194,45 @@ Những điều kiện cần kiểm tra:
   --info --console=plain
 ~~~
 
-Hãy chạy chúng trong **lab riêng**, không thực hiện clean trên workspace chứa outputs quan trọng chưa được backup.
+Run these in a **dedicated lab**, never running `clean` on a workspace holding important unbacked-up outputs.
 
 ### 24.2. “Caching disabled for task”
 
-Gradle có thể không cache vì task chưa opt-in, không có outputs, có validation problem, source/action implementation không theo dõi được, caching rule bị disable hoặc task thuộc loại không nên cache. **--info** và task validation giúp tìm lý do cụ thể.
+Gradle may disable caching because the task hasn't opted in, has no outputs, has validation problems, has untrackable source/action implementation, has a disabled caching rule, or belongs to a type that should not be cached. **--info** and task validation help identify the specific reason.
 
-Một cache miss hoàn toàn có thể là **hành vi đúng** khi input thay đổi. Đừng tối ưu số lượng cache hits bằng cách bỏ qua một input quan trọng.
+A cache miss can be completely **correct behavior** when an input changes. Do not inflate cache hit counts by omitting an important input.
 
-## 25. Các lỗi và cách sửa
+## 25. Common Mistakes and Fixes
 
-| Vấn đề | Nguyên nhân/hiểu nhầm | Cách xử lý |
+| Issue | Cause/Misconception | Remedy |
 | --- | --- | --- |
-| UP-TO-DATE được gọi là cache hit | Output đang hợp lệ tại workspace | Phân biệt nhãn và execution history |
-| FROM-CACHE được gọi là task execution | Action thực ra không chạy | Kiểm tra logs và restored outputs |
-| Clean xong không compile | Cache entry phù hợp đã tồn tại | Đây có thể là FROM-CACHE đúng |
-| --no-build-cache vẫn UP-TO-DATE | Incremental up-to-date checks độc lập | Không nhầm cờ cache |
-| Không có FROM-CACHE dù bật cache | Output đã UP-TO-DATE | Không cần cache restore |
-| Task luôn execute | Thiếu declared outputs hoặc model không ổn định | Sửa inputs/outputs |
-| @CacheableTask không có hit | Validation, disabled caching, key khác | Đọc --info và cacheability reason |
-| NoClassDefFoundError sau cache hit | Dependency/model sai hoặc outputs cũ | Kiểm tra task inputs, artifact content, dependency graph |
-| NO-SOURCE được tính test pass | Không có tests/source thực thi | Kiểm tra JUnit counts/source sets |
-| SKIPPED bị hiểu là up-to-date | Task bị onlyIf/skip condition | Xem task condition |
-| Cache hit nhưng output khác môi trường | Undeclared env/path/JDK input | Mô hình hóa hoặc disable caching |
-| Remote cache không hit | Auth/TLS/retention/key mismatch | Kiểm tra server và --info |
-| Remote cache bị đầu độc | Untrusted writers | Server permissions và trusted CI push |
-| Cache chứa secret | Task cache output nhạy cảm | Không cache secret-dependent tasks |
-| --refresh-dependencies không làm task rerun | Dependency cache khác build cache | Dùng đúng flags/debug |
-| Configuration cache reused nhưng task chạy | Config state khác task output state | Phân biệt hai cache |
-| Task output bị task khác ghi đè | Output ownership overlap | Tách output locations/producers |
-| Cache từ Windows không hợp Linux | Charset/newline/native binaries | Normalize hoặc khai báo platform input |
-| --rerun-tasks khiến build chậm | Ép actions, bỏ qua tối ưu | Chỉ dùng khi cần |
-| Cache miss sau sửa buildSrc | Implementation classpath đổi | Đây thường là invalidation đúng |
-| FROM-CACHE không nhanh | Tệp lớn/network cost cao | Đo download/unpack vs execution |
-| Task action được bỏ qua khi deploy | Đã cache task có side effect | Thiết kế publish/deploy không-cache |
-| Cache hit được coi là code an toàn | Caching không phải security scan | Giữ tests, review, SBOM và provenance |
+| `UP-TO-DATE` called a cache hit | Outputs already valid in workspace | Distinguish labels and execution history |
+| `FROM-CACHE` called task execution | Action actually did not run | Inspect logs and restored outputs |
+| No compilation after `clean` | Matching cache entry already exists | This can be valid `FROM-CACHE` |
+| `--no-build-cache` still `UP-TO-DATE` | Incremental up-to-date checks are independent | Do not confuse cache flags |
+| No `FROM-CACHE` despite cache enabled | Output already `UP-TO-DATE` | No cache restore needed |
+| Task always executes | Missing declared outputs or unstable model | Fix inputs/outputs |
+| `@CacheableTask` gets no hits | Validation, caching disabled, differing keys | Read `--info` and cacheability reason |
+| `NoClassDefFoundError` after cache hit | Wrong dependency/model or stale outputs | Check task inputs, artifact contents, dependency graph |
+| `NO-SOURCE` counted as passing tests | No tests/sources executed | Check JUnit counts/source sets |
+| `SKIPPED` mistaken for up-to-date | Task hit `onlyIf`/skip condition | Inspect task condition |
+| Cache hit gives wrong output across envs | Undeclared env/path/JDK input | Model input or disable caching |
+| Remote cache misses | Auth/TLS/retention/key mismatch | Inspect server and `--info` |
+| Remote cache poisoned | Untrusted writers | Server permissions and trusted CI push |
+| Cache contains secrets | Task cached sensitive output | Do not cache secret-dependent tasks |
+| `--refresh-dependencies` doesn't rerun task | Dependency cache differs from build cache | Use proper flags/debugging |
+| Configuration cache reused yet task runs | Config state differs from task output state | Distinguish both caches |
+| Task output overwritten by another task | Overlapping output ownership | Separate output locations/producers |
+| Cache from Windows fails on Linux | Charset/newline/native binaries | Normalize or declare platform input |
+| `--rerun-tasks` slows build | Forces actions, bypasses optimizations | Use only when necessary |
+| Cache miss after editing `buildSrc` | Implementation classpath changed | Usually valid invalidation |
+| `FROM-CACHE` isn't fast | Large files/high network cost | Measure download/unpack vs execution |
+| Task action skipped on deploy | Cached a task with side effects | Design publish/deploy as non-cacheable |
+| Cache hit treated as secure code | Caching is not a security scan | Keep tests, reviews, SBOM, and provenance |
 
-## 26. CI minh họa cho bài học
+## 26. Illustrative CI for the Lesson
 
-Tạo **.github/workflows/cache-lab.yml** nếu muốn quan sát trong một GitHub Actions run:
+Create **.github/workflows/cache-lab.yml** if you want to observe this in a GitHub Actions run:
 
 ~~~yaml
 name: Gradle caching lab
@@ -1289,26 +1289,26 @@ jobs:
           retention-days: 14
 ~~~
 
-**Workflow này chủ yếu chứng minh UP-TO-DATE trong cùng job.** Nó không giả rằng một ephemeral runner đã có remote-cache entry để FROM-CACHE giữa các CI runs. Nếu tổ chức muốn reuse remote cache, phải cấu hình endpoint/auth/retention phù hợp và đo cache hit thực.
+**This workflow mainly demonstrates `UP-TO-DATE` within the same job.** It does not assume an ephemeral runner already has a remote-cache entry for `FROM-CACHE` across CI runs. If an organization wants remote cache reuse, it must configure endpoints/auth/retention properly and measure actual cache hits.
 
-### 26.1. Giữ quality gate đúng
+### 26.1. Keep Quality Gates Sound
 
-- Test failures vẫn làm Gradle process exit nonzero.
-- Không thêm **|| true** hoặc **continue-on-error** chỉ để pipeline xanh.
-- Upload reports có **if: always()**, nhưng không tự tạo test reports nếu task chưa thực thi.
-- Cache hit không thay signing/release checks.
-- Untrusted PR jobs không được ghi vào shared trusted cache.
-- Không upload Gradle user home hoặc secret credentials.
+- Test failures must still exit the Gradle process with a nonzero code.
+- Never add **|| true** or **continue-on-error** just to make a pipeline green.
+- Upload reports with **if: always()**, without fabricating test reports if the task never executed.
+- Cache hits do not replace signing/release checks.
+- Untrusted PR jobs must not write to shared trusted caches.
+- Never upload Gradle user home or secret credentials.
 
-### 26.2. Chỉ đo có ý nghĩa
+### 26.2. Measure What Matters
 
-Theo dõi số task EXECUTED, UP-TO-DATE, FROM-CACHE; thời gian cấu hình; thời gian lookup/upload/download; kích thước cache entries; critical path của build và tỷ lệ miss vì input changes. Không lấy một benchmark cold start làm kết luận tổng quát.
+Track counts of `EXECUTED`, `UP-TO-DATE`, and `FROM-CACHE` tasks; configuration time; lookup/upload/download times; cache entry sizes; the build's critical path; and miss rates due to input changes. Do not draw broad conclusions from a single cold-start benchmark.
 
-## 27. Bài tập thực hành
+## 27. Hands-on Exercises
 
-### Bài 1 — Đọc outcome
+### Exercise 1 — Reading Outcomes
 
-Cho:
+Given:
 
 ~~~text
 > Task :compileJava UP-TO-DATE
@@ -1317,135 +1317,135 @@ Cho:
 > Task :publish
 ~~~
 
-Xác định task nào restore output, task nào không có source và task nào có thể đã thực thi action. Có thể kết luận tests chạy ở job này không?
+Identify which task restored outputs, which had no sources, and which may have executed its action. Can we conclude the tests ran on this job?
 
-### Bài 2 — Tắt cache nhưng còn up-to-date
+### Exercise 2 — Cache Disabled Yet Still Up-to-date
 
-Chạy GenerateGreeting hai lần với **--no-build-cache**. Giải thích vì sao lần hai vẫn có thể UP-TO-DATE.
+Run `GenerateGreeting` twice with **--no-build-cache**. Explain why the second run can still be `UP-TO-DATE`.
 
-### Bài 3 — Clean và restore
+### Exercise 3 — Clean and Restore
 
-Bật build cache, chạy task để tạo entry, clean, rồi gọi task với --build-cache. Xem label và nội dung output.
+Enable the build cache, run the task to seed an entry, run `clean`, then invoke the task with `--build-cache`. Observe the label and output content.
 
-### Bài 4 — Input property
+### Exercise 4 — Input Property
 
-Thay recipient từ Gradle sang Java, quan sát output và outcome. Quay lại Gradle; giải thích khi nào có thể FROM-CACHE.
+Change `recipient` from `Gradle` to `Java`, observing output and outcome. Revert to `Gradle`; explain when `FROM-CACHE` can happen.
 
-### Bài 5 — Input file
+### Exercise 5 — Input File
 
-Đổi nội dung template, chạy lại task. Vì sao đây là cache miss hợp lệ?
+Change the template content and re-run the task. Why is this a valid cache miss?
 
-### Bài 6 — JavaCompile
+### Exercise 6 — `JavaCompile`
 
-Sửa implementation của App.java, chạy **compileJava --info**. Phân biệt task execution với incremental compilation bên trong.
+Modify `App.java`'s implementation and run **compileJava --info**. Distinguish task execution from internal incremental compilation.
 
-### Bài 7 — No-source
+### Exercise 7 — No-source
 
-Tạo một Java project không có test sources; chạy **test**. Vì sao NO-SOURCE không chứng minh test pass?
+Create a Java project with no test sources; run **test**. Why doesn't `NO-SOURCE` prove tests passed?
 
-### Bài 8 — Undeclared input
+### Exercise 8 — Undeclared Input
 
-Trong branch thử nghiệm, đọc một environment variable trong @TaskAction nhưng không khai báo input. Giải thích vì sao output có thể sai do up-to-date/cache reuse. Sửa bằng Provider/property hoặc tắt caching nếu task phụ thuộc secret/external state.
+In an experimental branch, read an environment variable inside `@TaskAction` without declaring an input. Explain why output can be wrong due to up-to-date/cache reuse. Fix it with a Provider/property or disable caching if the task depends on secrets/external state.
 
-### Bài 9 — Rerun
+### Exercise 9 — Rerun
 
-Chạy **--rerun-tasks --no-build-cache**; xác nhận logger ACTION_EXECUTED xuất hiện khi task actions chạy.
+Run **--rerun-tasks --no-build-cache**; confirm the `ACTION_EXECUTED` log appears when task actions run.
 
-### Bài 10 — Cross-workspace
+### Exercise 10 — Cross-workspace
 
-Copy lab sang đường dẫn khác nhưng dùng cùng build cache policy. Giải thích ý nghĩa **PathSensitivity.RELATIVE** và các yếu tố khác có thể khiến cache key khác.
+Copy the lab to another path using the same build cache policy. Explain the role of **PathSensitivity.RELATIVE** and other factors that could still change the cache key.
 
-### Bài 11 — Remote threat model
+### Exercise 11 — Remote Threat Model
 
-Thiết kế chính sách “trusted CI push, developer/untrusted PR read-only”. Rủi ro gì xảy ra nếu PR có thể push cache entry mà protected release jobs sẽ dùng?
+Design a policy of “trusted CI push, developer/untrusted PR read-only.” What risks arise if a PR can push a cache entry that protected release jobs consume?
 
-### Bài 12 — Side-effect task
+### Exercise 12 — Side-effect Task
 
-Một task gửi email, deploy container, hoặc chạy migration có nên @CacheableTask không? Vì sao file outputs không đại diện đầy đủ trạng thái remote?
+Should a task that sends email, deploys a container, or runs a migration have `@CacheableTask`? Why don't file outputs fully represent remote state?
 
-### Bài 13 — Configuration cache
+### Exercise 13 — Configuration Cache
 
-Bật --configuration-cache trên build hỗ trợ, so sánh thông báo configuration-cache reuse với FROM-CACHE. Hai kết quả thuộc hai giai đoạn nào?
+Enable `--configuration-cache` on a supported build and compare the configuration-cache reuse message with `FROM-CACHE`. Which two phases do these results belong to?
 
-### Bài 14 — JDK/OS
+### Exercise 14 — JDK/OS
 
-Thử chạy Java task ở hai môi trường, một bên dùng UTF-8/newline cố định, bên khác dùng platform defaults. Khác biệt đó có thể làm cache reuse sai hoặc miss thế nào?
+Try running a Java task in two environments—one using fixed UTF-8/newlines, the other using platform defaults. How can those differences cause wrong cache reuse or misses?
 
-### Bài 15 — Đo hiệu suất
+### Exercise 15 — Measuring Performance
 
-So sánh một task JavaCompile tốn nhiều giây và một Copy task vài milliseconds. Khi nào download cache entry chậm hơn thực thi action?
+Compare a multi-second `JavaCompile` task with a few-millisecond `Copy` task. When is downloading a cache entry slower than executing the action?
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check Questions
 
-1. UP-TO-DATE có nghĩa gì?
-2. FROM-CACHE có nghĩa gì?
-3. Hai outcome đó có chạy @TaskAction không?
-4. Vì sao UP-TO-DATE không chứng minh cache hit?
-5. Vì sao FROM-CACHE không nhất thiết download từ Internet?
-6. Build cache mặc định có bật không?
-7. Cờ nào bật task output caching?
-8. Gradle property nào bật cache mặc định?
-9. --no-build-cache có tắt up-to-date checking không?
-10. clean có xóa cache entries mặc định không?
-11. Vì sao task sau clean có thể FROM-CACHE?
-12. Cache key phụ thuộc những thông tin gì?
-13. Vì sao một task cùng source nhưng đổi compiler flags có thể miss?
-14. @CacheableTask tự động làm custom task an toàn không?
-15. @Input trong lab chứa gì?
-16. @InputFile trong lab chỉ vào file nào?
-17. @OutputFile có vai trò gì?
-18. PathSensitivity.RELATIVE khác ABSOLUTE thế nào?
-19. Đổi recipient tác động tới key như thế nào?
-20. Quay lại recipient cũ có thể FROM-CACHE không?
-21. Task không có trong graph có outcome gì?
-22. NO-SOURCE khác UP-TO-DATE thế nào?
-23. SKIPPED khác FROM-CACHE ở đâu?
-24. --rerun-tasks giúp điều tra điều gì?
-25. Task chạy incremental bên trong có phải UP-TO-DATE không?
-26. Test FROM-CACHE có thực thi tests trong job hiện tại không?
-27. Dependency cache khác task output cache thế nào?
-28. Configuration cache khác task output cache thế nào?
-29. Vì sao không cache publish/deploy?
-30. Rủi ro của undeclared environment input?
-31. Vì sao UTF-8 và newline cố định hỗ trợ caching?
-32. Cache hit có tự chứng minh mã không có CVE không?
-33. Remote cache poisoning là gì?
-34. Khi nào một cache hit có thể chậm hơn execute?
-35. Lệnh nào kiểm tra Java 17 độc lập với Gradle?
+1. What does `UP-TO-DATE` mean?
+2. What does `FROM-CACHE` mean?
+3. Do those two outcomes run `@TaskAction`?
+4. Why doesn't `UP-TO-DATE` prove a cache hit?
+5. Why doesn't `FROM-CACHE` necessarily download from the Internet?
+6. Is the build cache enabled by default?
+7. Which flag enables task output caching?
+8. Which Gradle property enables caching by default?
+9. Does `--no-build-cache` disable up-to-date checking?
+10. Does `clean` delete cache entries by default?
+11. Why can a task be `FROM-CACHE` after `clean`?
+12. What information does the cache key depend on?
+13. Why can a task with the same source but changed compiler flags miss the cache?
+14. Does `@CacheableTask` automatically make a custom task safe?
+15. What does `@Input` hold in the lab?
+16. Which file does `@InputFile` point to in the lab?
+17. What is `@OutputFile`'s role?
+18. How does `PathSensitivity.RELATIVE` differ from `ABSOLUTE`?
+19. How does changing `recipient` affect the key?
+20. Can reverting to the old `recipient` yield `FROM-CACHE`?
+21. What outcome does a task absent from the graph have?
+22. How does `NO-SOURCE` differ from `UP-TO-DATE`?
+23. How does `SKIPPED` differ from `FROM-CACHE`?
+24. What does `--rerun-tasks` help investigate?
+25. Is a task running incrementally internally `UP-TO-DATE`?
+26. Does `test FROM-CACHE` execute tests in the current job?
+27. How does the dependency cache differ from the task output cache?
+28. How does the configuration cache differ from the task output cache?
+29. Why not cache publish/deploy?
+30. What is the risk of an undeclared environment input?
+31. Why do UTF-8 and fixed newlines support caching?
+32. Does a cache hit automatically prove code has no CVEs?
+33. What is remote cache poisoning?
+34. When can a cache hit be slower than execution?
+35. Which commands verify Java 17 independently of Gradle?
 
-**Đáp án gợi ý:** (1) outputs tại workspace hợp lệ; (2) outputs từ local/remote cache; (3) không; (4) không có restore; (5) có local cache; (6) không; (7) --build-cache; (8) org.gradle.caching=true; (9) không; (10) không; (11) cache entry vẫn còn; (12) implementation/inputs/output property names; (13) compiler flags là inputs; (14) không; (15) recipient; (16) greeting-template.txt; (17) output được tracking/restore; (18) normalized path semantics; (19) key mới; (20) có nếu entry phù hợp; (21) không có outcome; (22) thiếu sources so với outputs hợp lệ; (23) conditional skip so với restore; (24) ép action execution; (25) không; (26) không; (27) downloaded dependencies so với task outputs; (28) configuration graph so với outputs; (29) external side effects; (30) stale/incorrect cached outputs; (31) deterministic bytes; (32) không; (33) output giả từ untrusted writer; (34) cache transfer cost cao; (35) javac --release 17 và java -cp.
+**Suggested answers:** (1) workspace outputs are valid; (2) outputs from local/remote cache; (3) no; (4) no restore occurred; (5) local cache exists; (6) no; (7) `--build-cache`; (8) `org.gradle.caching=true`; (9) no; (10) no; (11) cache entry still exists; (12) implementation/inputs/output property names; (13) compiler flags are inputs; (14) no; (15) `recipient`; (16) `greeting-template.txt`; (17) output is tracked/restored; (18) normalized path semantics; (19) new key; (20) yes if matching entry exists; (21) no outcome; (22) missing sources vs valid outputs; (23) conditional skip vs restore; (24) forcing action execution; (25) no; (26) no; (27) downloaded dependencies vs task outputs; (28) configuration graph vs outputs; (29) external side effects; (30) stale/incorrect cached outputs; (31) deterministic bytes; (32) no; (33) fake output from an untrusted writer; (34) high cache transfer cost; (35) `javac --release 17` and `java -cp`.
 
-## 29. Checklist trước khi tin một cache hit
+## 29. Checklist Before Trusting a Cache Hit
 
-- [ ] Task được chọn đúng trong graph.
-- [ ] Không đồng nhất UP-TO-DATE với FROM-CACHE.
-- [ ] NO-SOURCE/SKIPPED không bị diễn giải thành kiểm thử thành công.
-- [ ] Build cache bật bằng flag hoặc property phù hợp.
-- [ ] Cacheable task có inputs/outputs đầy đủ và validation sạch.
-- [ ] Output không phụ thuộc clock/random/network/environment chưa khai báo.
-- [ ] Output nằm trong directory do task sở hữu.
-- [ ] Path normalization đúng với semantics.
-- [ ] Java toolchain/compiler flags/classpath được theo dõi.
-- [ ] Custom task có @CacheableTask khi thật sự deterministic.
-- [ ] Caching không được áp dụng tùy tiện cho publish/deploy.
-- [ ] Cache output không chứa secrets hoặc PII trái policy.
-- [ ] Test tasks phụ thuộc external state được cô lập hoặc tắt cache.
-- [ ] Có thí nghiệm hai lần cùng input cho UP-TO-DATE.
-- [ ] Có thí nghiệm clean rồi cache restore.
-- [ ] Có thí nghiệm đổi input và quay về input cũ.
-- [ ] --rerun-tasks --no-build-cache dùng để kiểm chứng action khi cần.
-- [ ] Không dùng clean/rerun thường xuyên thiếu lý do.
-- [ ] Phân biệt configuration cache và dependency cache.
-- [ ] Local cache retention và disk usage được quản lý.
-- [ ] Remote cache dùng TLS, auth và least-privilege writers.
-- [ ] Untrusted PR/fork không được poison trusted cache.
-- [ ] Build artifact/test report được kiểm tra bằng bytes và counts.
-- [ ] CI không che test failures vì cache/skip.
-- [ ] Công cụ đo tính performance xét cả restore/store cost.
-- [ ] Gradle Wrapper/JDK/plugin versions tương thích giữa các environments.
-- [ ] Cache correctness được kiểm tra trên fresh/relocated workspaces.
+- [ ] Task is properly selected in the graph.
+- [ ] `UP-TO-DATE` is not equated with `FROM-CACHE`.
+- [ ] `NO-SOURCE`/`SKIPPED` are not interpreted as successful test runs.
+- [ ] Build cache is enabled via appropriate flag or property.
+- [ ] Cacheable task has complete inputs/outputs and clean validation.
+- [ ] Output does not depend on undeclared clock/random/network/environment.
+- [ ] Output resides in a directory owned by the task.
+- [ ] Path normalization matches semantics.
+- [ ] Java toolchain/compiler flags/classpath are tracked.
+- [ ] Custom task has `@CacheableTask` only when truly deterministic.
+- [ ] Caching is not arbitrarily applied to publish/deploy.
+- [ ] Cached outputs do not contain secrets or policy-violating PII.
+- [ ] Test tasks depending on external state are isolated or have caching disabled.
+- [ ] Tested two consecutive runs with identical inputs for `UP-TO-DATE`.
+- [ ] Tested `clean` followed by cache restore.
+- [ ] Tested changing an input and reverting to the old input.
+- [ ] `--rerun-tasks --no-build-cache` used to verify the action when needed.
+- [ ] `clean`/rerun not used routinely without reason.
+- [ ] Configuration cache and dependency cache are distinguished.
+- [ ] Local cache retention and disk usage are managed.
+- [ ] Remote cache uses TLS, auth, and least-privilege writers.
+- [ ] Untrusted PRs/forks cannot poison trusted caches.
+- [ ] Build artifacts/test reports are verified by bytes and counts.
+- [ ] CI does not mask test failures due to caching/skipping.
+- [ ] Performance measurements account for restore/store costs.
+- [ ] Gradle Wrapper/JDK/plugin versions are compatible across environments.
+- [ ] Cache correctness is verified on fresh/relocated workspaces.
 
-## 30. Tài liệu chính thức
+## 30. Official Documentation
 
 - [Gradle — Incremental Builds and Build Caching](https://docs.gradle.org/current/userguide/gradle_optimizations.html)
 - [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html)
@@ -1459,4 +1459,4 @@ So sánh một task JavaCompile tốn nhiều giây và một Copy task vài mil
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html)
 - [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html)
 
-**Kết luận:** **UP-TO-DATE** có nghĩa Gradle **không cần chạy lại vì outputs hiện tại còn hợp lệ**. **FROM-CACHE** có nghĩa Gradle **không chạy actions mà phục hồi outputs từ build cache**. Hai cơ chế khác nhau nhưng bổ trợ: incremental up-to-date checks tận dụng kết quả đang có, build cache mang kết quả từ các builds/workspaces trước đến nơi cần chúng. Muốn sử dụng đúng, phải khai báo đầy đủ task inputs/outputs, chỉ cache công việc deterministic, dùng đúng flags, hiểu clean không xóa cache và đọc outcomes/actual files thay vì suy diễn từ tốc độ build.
+**Conclusion:** **UP-TO-DATE** means Gradle **does not need to re-run because current outputs are still valid**. **FROM-CACHE** means Gradle **skips running actions by restoring outputs from the build cache**. The two mechanisms are distinct yet complementary: incremental up-to-date checks leverage results already present, while the build cache brings results from prior builds/workspaces to where they are needed. To use them correctly, declare complete task inputs/outputs, cache only deterministic work, use the right flags, remember that `clean` does not erase the cache, and inspect task outcomes and actual files instead of guessing from build speed.

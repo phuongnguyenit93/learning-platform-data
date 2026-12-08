@@ -1,421 +1,421 @@
-# Xác định vấn đề, nhóm người dùng và giá trị cần tạo
+# Defining the Problem, User Segments, and Value to Create
 
-## 1. Vì sao phải bắt đầu từ vấn đề thay vì tính năng?
+## 1. Why Start from the Problem Instead of Features?
 
-Trong phát triển phần mềm theo **Agile**, việc giao sản phẩm sớm, tăng dần và nhận phản hồi liên tục chỉ thực sự hiệu quả khi nhóm đang giải quyết một vấn đề đáng giải quyết. Viết được nhiều tính năng không tự động đồng nghĩa với tạo ra giá trị: người dùng có thể không sử dụng chúng, một công việc vốn đơn giản lại trở nên phức tạp hơn, hoặc tổ chức phải duy trì một giải pháp tốn kém cho nhu cầu hiếm gặp.
+In **Agile** software development, delivering early, incrementally, and gathering continuous feedback only works well when the team is solving a problem worth solving. Building many features does not automatically mean creating value: users might not use them, an originally simple task might become more complicated, or the organization might have to maintain an expensive solution for a rare need.
 
-Ví dụ, một phòng khám yêu cầu nhóm xây dựng bộ lọc bác sĩ theo 20 tiêu chí. Nếu nhóm lập tức triển khai, sản phẩm có thể đáp ứng đúng mô tả nhưng không cải thiện việc đặt lịch. Khi quan sát thực tế, nhóm có thể nhận ra trở ngại lớn nhất là **người bệnh không biết khung giờ nào còn trống và phải gọi điện nhiều lần để xác nhận**. Một luồng xem giờ trống đáng tin cậy và đặt lịch trực tiếp có thể giải quyết vấn đề tốt hơn bộ lọc phức tạp.
+For example, a clinic asks a team to build a doctor filter with 20 criteria. If the team implements it immediately, the product may match the specification yet fail to improve appointment booking. Through real-world observation, the team might discover that the biggest obstacle is that **patients do not know which time slots are still available and have to call repeatedly to confirm**. A reliable available-slot view and direct booking flow could solve the problem far better than a complex filter.
 
-Trước khi viết user story, sắp xếp backlog hay chọn Scrum, Kanban hoặc XP để phối hợp, nhóm cần trả lời ba câu hỏi:
+Before writing user stories, ordering the backlog, or choosing Scrum, Kanban, or XP to collaborate, the team should answer three questions:
 
-1. **Vấn đề nào đang xảy ra?** Ai gặp khó khăn, trong tình huống nào, hậu quả ra sao và có bằng chứng gì?
-2. **Nhóm người dùng nào cần được phục vụ?** Họ có mục tiêu, hành vi, điều kiện sử dụng và ràng buộc gì? Ai mua, ai quyết định và ai bị ảnh hưởng?
-3. **Giá trị cần tạo là gì?** Điều gì sẽ tốt lên cho người dùng và tổ chức, và làm sao biết được sự cải thiện đã xảy ra?
+1. **What problem is happening?** Who is struggling, in what situation, with what consequences, and supported by what evidence?
+2. **Which user group needs to be served?** What are their goals, behaviors, usage conditions, and constraints? Who buys, who decides, and who is affected?
+3. **What value needs to be created?** What will improve for users and the organization, and how will we know the improvement happened?
 
-Ba câu hỏi này gắn trực tiếp với mục tiêu của module **AGILE_DEVELOPMENT**: phát triển thích ứng qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Việc xác định vấn đề và giá trị không phải hoạt động chỉ làm một lần khi khởi động dự án; nhóm cần xem xét lại khi có bằng chứng mới.
+These three questions tie directly to the objectives of the **AGILE_DEVELOPMENT** module: adaptive development through early feedback, incremental delivery, and continuous improvement. Defining problems and value is not a one-off activity at project kickoff; the team needs to revisit it whenever new evidence emerges.
 
-**Kết quả học tập:** Sau bài này, người học có thể phân biệt vấn đề với giải pháp, xác định và phân đoạn nhóm người dùng, thu thập bằng chứng, mô tả giá trị mong muốn, tạo giả thuyết kiểm chứng được và chuyển kết quả khám phá thành công việc trong Product Backlog.
+**Learning outcome:** After this lesson, learners can distinguish problems from solutions, identify and segment user groups, gather evidence, describe desired value, formulate testable hypotheses, and turn discovery findings into Product Backlog work.
 
-## 2. Phân biệt vấn đề, nhu cầu, triệu chứng, giải pháp và giá trị
+## 2. Distinguishing Problem, Need, Symptom, Solution, and Value
 
-Nhiều cuộc thảo luận về sản phẩm bị rối vì các bên dùng chung một từ cho những khái niệm khác nhau.
+Many product discussions get tangled because participants use the same word for different concepts.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ ở sản phẩm đặt lịch khám |
+| Concept | Question to answer | Example in an appointment booking product |
 |---|---|---|
-| **Bối cảnh (context)** | Người dùng đang làm gì, ở đâu, trong điều kiện nào? | Đặt lịch trên điện thoại vào buổi tối khi tổng đài đã ngừng làm việc. |
-| **Mục tiêu/nhu cầu (need)** | Người dùng muốn đạt kết quả gì? | Có một buổi khám phù hợp và được xác nhận rõ ràng. |
-| **Vấn đề (problem)** | Điều gì cản trở mục tiêu hoặc gây tổn thất? | Không biết giờ nào còn trống, phải gọi lại hoặc thử nhiều lần. |
-| **Triệu chứng (symptom)** | Dấu hiệu nào đang được quan sát? | Nhiều cuộc gọi hỏi giờ trống; nhiều phiên đặt lịch bị bỏ dở. |
-| **Nguyên nhân giả định** | Vì sao tình trạng đó có thể xảy ra? | Dữ liệu lịch trống chưa được đồng bộ giữa các kênh. |
-| **Giải pháp (solution)** | Ta đề xuất thay đổi điều gì? | Hiển thị giờ trống được đồng bộ và xác nhận đặt lịch trực tiếp. |
-| **Giá trị (value)** | Ai được cải thiện điều gì và như thế nào? | Người bệnh đỡ mất thời gian; nhân viên giảm gọi lại; phòng khám ít đặt trùng. |
+| **Context** | What is the user doing, where, and under what conditions? | Booking on a phone in the evening after the call center has closed. |
+| **Goal / Need** | What result does the user want to achieve? | Get a suitable appointment with a clear confirmation. |
+| **Problem** | What blocks the goal or causes harm/cost? | Not knowing which slots are open, forcing retries or repeat calls. |
+| **Symptom** | What visible signs are being observed? | High volume of calls asking for open slots; many abandoned booking sessions. |
+| **Suspected root cause** | Why might that situation be happening? | Slot availability data is not synchronized across channels. |
+| **Solution** | What change are we proposing? | Display synchronized open slots and confirm bookings directly. |
+| **Value** | Who benefits, in what way, and how? | Patients save time; staff handle fewer follow-up calls; the clinic has fewer double bookings. |
 
-**“Thêm bộ lọc bác sĩ” là một giải pháp được đề xuất, chưa phải mô tả vấn đề.** Giải pháp đó vẫn có thể hữu ích, nhưng nhóm phải kiểm tra nó giúp người dùng đạt mục tiêu nào và có phải ưu tiên cần giải quyết ngay không.
+**"Add a doctor filter" is a proposed solution, not a problem description.** That solution could still be useful, but the team must check which user goal it serves and whether it is the right immediate priority.
 
-Một triệu chứng cũng có thể xuất phát từ nhiều nguyên nhân. Số người bỏ dở đặt lịch tăng có thể do giao diện khó dùng, không còn khung giờ phù hợp, yêu cầu xác thực quá rườm rà, lỗi kỹ thuật hoặc thông tin giá chưa rõ. Nhóm không nên biến nguyên nhân đầu tiên được nêu thành kết luận khi chưa kiểm tra.
+A single symptom can also stem from multiple causes. Rising booking abandonment could result from a confusing UI, lack of available slots, overly tedious authentication, technical errors, or unclear pricing. The team must not turn the first suggested cause into a conclusion before checking.
 
-### 2.1. Nhu cầu của người dùng khác nhiệm vụ được giao cho đội phát triển
+### 2.1. User Needs Differ from Tasks Assigned to the Development Team
 
-Khách hàng có thể nói: “Chúng tôi cần một ứng dụng di động”. Nhu cầu sâu hơn có thể là: “Khách hàng muốn theo dõi đơn hàng mà không phải gọi tổng đài”. Trong một số tình huống, cải thiện website hiện tại, thông báo trạng thái hoặc tích hợp với kênh đang dùng sẽ tạo giá trị nhanh hơn việc xây ứng dụng mới.
+A client may say: "We need a mobile app." The deeper need might be: "Customers want to track their orders without calling the hotline." In some situations, improving the existing website, sending status notifications, or integrating with an existing channel creates value faster than building a new app.
 
-Những câu hỏi khám phá hữu ích:
+Useful discovery questions:
 
-- Người dùng đang cố hoàn thành công việc gì và kết quả nào khiến họ hài lòng?
-- Họ đang làm việc đó theo cách nào, bước nào mất thời gian hoặc thường thất bại?
-- Vấn đề xuất hiện ở đâu, thường xuyên đến mức nào và hậu quả ra sao?
-- Họ đang dùng giải pháp thay thế nào? Những điểm chưa tốt của cách đó là gì?
-- Nếu vấn đề giảm đi, hành vi hoặc kết quả nào có thể quan sát được?
-- Có ràng buộc nào về chi phí, quyền riêng tư, an toàn, khả năng tiếp cận hoặc vận hành?
+- What job is the user trying to accomplish, and what outcome would satisfy them?
+- How are they doing it today, and which steps take too long or frequently fail?
+- Where does the problem appear, how often, and with what consequences?
+- What workarounds are they using? What are the drawbacks of those workarounds?
+- If the problem decreases, what observable behavior or result will change?
+- What constraints exist around cost, privacy, safety, accessibility, or operations?
 
-Các câu hỏi giúp đặt hướng nghiên cứu; **câu trả lời của một người không tự động trở thành bằng chứng đại diện cho tất cả người dùng**.
+Questions set research direction; **one person's answer does not automatically constitute representative evidence for all users**.
 
-## 3. Xác định đúng nhóm người dùng
+## 3. Identifying the Right User Segments
 
-Một sản phẩm thường phục vụ nhiều vai trò với mục tiêu và ràng buộc khác nhau. Câu “sản phẩm dành cho tất cả mọi người” quá rộng để hỗ trợ quyết định thiết kế, nghiên cứu hay ưu tiên backlog.
+A product often serves multiple roles with differing goals and constraints. Saying "the product is for everyone" is too broad to support design, research, or backlog prioritization decisions.
 
-### 3.1. Phân biệt người dùng, người mua và các bên liên quan
+### 3.1. Distinguish Users, Buyers, and Stakeholders
 
-| Vai trò | Ý nghĩa | Ví dụ |
+| Role | Meaning | Example |
 |---|---|---|
-| **End user** | Người trực tiếp tương tác với phần mềm để làm việc. | Người bệnh chọn giờ khám; nhân viên tiếp nhận xác nhận lịch. |
-| **Customer/buyer** | Cá nhân hoặc tổ chức mua hoặc trả tiền sử dụng sản phẩm. | Ban quản lý phòng khám mua hệ thống đặt lịch. |
-| **Decision-maker** | Người có quyền chọn, triển khai hoặc tiếp tục đầu tư giải pháp. | Giám đốc vận hành phê duyệt nhà cung cấp. |
-| **Stakeholder** | Người ảnh hưởng hoặc bị ảnh hưởng bởi sản phẩm. | Bác sĩ, nhân viên tổng đài, bộ phận bảo mật, đội vận hành. |
-| **Beneficiary** | Người được hưởng lợi dù không trực tiếp thao tác. | Người thân được hỗ trợ sắp xếp lịch theo quyền được cấp. |
+| **End user** | Person who directly interacts with the software to get work done. | Patients choosing appointment times; receptionists confirming schedules. |
+| **Customer / buyer** | Individual or organization purchasing or paying for the product. | Clinic management buying the booking system. |
+| **Decision-maker** | Person with authority to select, deploy, or continue investing in a solution. | Operations director approving the vendor. |
+| **Stakeholder** | Anyone who influences or is affected by the product. | Doctors, call center staff, security team, operations team. |
+| **Beneficiary** | Person who benefits without necessarily operating the software directly. | Family members helped with scheduling under granted permissions. |
 
-Trong sản phẩm B2B, **người mua không nhất thiết là người sử dụng**. Phần mềm có thể đáp ứng yêu cầu mua sắm của quản lý nhưng khiến nhân viên mất quá nhiều thao tác. Ngược lại, một tính năng được người dùng thích nhưng không đáp ứng yêu cầu bảo mật hoặc không thể vận hành với chi phí chấp nhận được cũng khó tồn tại lâu dài.
+In B2B products, **the buyer is not necessarily the user**. Software might satisfy management's procurement checklist while forcing staff through excessive steps. Conversely, a feature loved by end users that fails security requirements or cannot be operated at an acceptable cost is unlikely to last.
 
-Nhóm nên làm rõ ai góp ý về **tính hữu ích**, ai xác nhận **phù hợp quy trình**, ai đánh giá **rủi ro** và ai quyết định **đầu tư**. Các tiếng nói này quan trọng nhưng không hoàn toàn thay thế nhau.
+The team should clarify who provides input on **usefulness**, who verifies **workflow fit**, who assesses **risks**, and who makes **investment decisions**. These perspectives matter and cannot completely substitute for one another.
 
-### 3.2. Phân đoạn theo mục tiêu, hành vi và bối cảnh
+### 3.2. Segment by Goals, Behavior, and Context
 
-Phân đoạn người dùng (user segmentation) giúp tìm ra những nhu cầu đủ khác biệt để dẫn đến quyết định sản phẩm khác nhau. Ngoài đặc điểm nhân khẩu học, những tiêu chí thường hữu ích trong phần mềm gồm:
+User segmentation helps uncover needs different enough to require different product decisions. Beyond demographics, useful criteria in software include:
 
-- **Công việc muốn hoàn thành:** đặt lịch lần đầu, đặt lịch tái khám, đổi lịch hoặc xác nhận lịch cho người khác.
-- **Hành vi và tần suất:** người dùng mới, người dùng thường xuyên, người dùng chỉ có một lượt sử dụng.
-- **Bối cảnh thao tác:** điện thoại ngoài giờ hành chính hay máy tính tại quầy; mạng yếu hay ổn định.
-- **Mức độ thành thạo:** quen hoặc ít quen với quy trình và công nghệ.
-- **Ràng buộc tiếp cận:** nhu cầu dùng bàn phím, trình đọc màn hình, phóng to chữ hoặc hỗ trợ ngôn ngữ.
-- **Rủi ro nghiệp vụ:** chỉ xem thông tin khác với đặt lịch, thanh toán hoặc sửa thông tin cá nhân.
+- **Job to be done:** booking a first visit, booking a follow-up, rescheduling, or confirming for someone else.
+- **Behavior and frequency:** first-time users, regular users, one-off users.
+- **Usage context:** mobile phone outside business hours vs. desktop at a reception desk; weak vs. stable network.
+- **Proficiency level:** familiar vs. unfamiliar with the workflow and technology.
+- **Accessibility constraints:** need for keyboard navigation, screen readers, larger text, or language support.
+- **Business risk:** read-only browsing differs from booking, payment, or editing personal details.
 
-Ví dụ, ba nhóm người dùng ban đầu của hệ thống đặt lịch có thể được mô tả như sau:
+For example, three initial segments in an appointment booking system might be described as:
 
-| Nhóm giả định | Công việc chính | Trở ngại cần xác minh |
+| Hypothetical segment | Primary job | Obstacles to verify |
 |---|---|---|
-| Người bệnh đặt lịch lần đầu | Tìm đúng chuyên khoa và giờ khám phù hợp. | Không biết nên chọn dịch vụ nào hoặc giờ trống không rõ ràng. |
-| Người bệnh quay lại | Đặt tái khám hoặc đổi lịch thuận tiện. | Phải nhập lại thông tin và lặp nhiều bước. |
-| Nhân viên tiếp nhận | Điều phối lịch chính xác và xử lý thay đổi kịp thời. | Lịch giữa các kênh không đồng bộ, nhiều cuộc gọi xác nhận. |
+| First-time booking patients | Find the right specialty and suitable time slot. | Unsure which service to choose or unclear slot availability. |
+| Returning patients | Book follow-ups or reschedule conveniently. | Re-entering personal details and repeating many steps. |
+| Reception staff | Coordinate schedules accurately and handle changes promptly. | Desynchronized schedules across channels, many confirmation calls. |
 
-Đây là **giả thuyết phân đoạn**, chưa phải kết luận nghiên cứu. Nhóm cần dùng dữ liệu và phỏng vấn thực tế để kiểm tra.
+These are **segmentation hypotheses**, not research conclusions. The team needs real data and interviews to test them.
 
-### 3.3. Chọn nhóm ưu tiên mà không bỏ sót nhóm bị ảnh hưởng
+### 3.3. Prioritize a Segment Without Overlooking Affected Groups
 
-Không nhất thiết phải giải quyết mọi tình huống trong phiên bản đầu tiên. Nhóm có thể chọn một nhóm mục tiêu dựa trên mức độ nghiêm trọng của vấn đề, tần suất, quy mô, giá trị chiến lược, khả năng tiếp cận để nghiên cứu, tác động nếu không giải quyết và các ràng buộc của sản phẩm.
+It is not necessary to solve every scenario in the first version. A team can select a target segment based on problem severity, frequency, size, strategic value, research accessibility, impact of inaction, and product constraints.
 
-**Nhóm dễ tiếp cận để phỏng vấn chưa chắc là nhóm cần ưu tiên nhất.** Người dùng ít dùng công nghệ hoặc có nhu cầu hỗ trợ khả năng tiếp cận có thể ít xuất hiện trong dữ liệu trực tuyến nhưng lại chịu ảnh hưởng lớn nếu quy trình mới thay thế hoàn toàn kênh cũ.
+**The easiest segment to interview is not necessarily the highest-priority segment.** Users less comfortable with technology or needing accessibility support may rarely show up in online analytics yet suffer severely if a new workflow completely replaces an old channel.
 
-Persona có thể giúp nhóm ghi nhớ mục tiêu và bối cảnh người dùng khi nó **được tổng hợp từ bằng chứng**. Không nên tạo một nhân vật hư cấu với quá nhiều chi tiết rồi coi đó là dữ liệu. Một hồ sơ gọn thường chỉ cần công việc chính, bối cảnh, hành vi, trở ngại và nguồn quan sát hỗ trợ.
+Personas can help a team remember user goals and contexts when **synthesized from evidence**. Avoid inventing fictional characters packed with made-up details and treating them as data. A concise profile usually needs only primary jobs, context, behaviors, obstacles, and supporting observation sources.
 
-## 4. Khám phá và kiểm chứng vấn đề bằng bằng chứng
+## 4. Discovering and Validating Problems with Evidence
 
-**Product discovery (khám phá sản phẩm)** nhằm giảm bất định về người dùng, vấn đề, giá trị và giải pháp. Trong Agile, việc khám phá có thể diễn ra song song với phát triển; nhóm thử những phần nhỏ, học từ phản hồi, rồi điều chỉnh lựa chọn tiếp theo.
+**Product discovery** aims to reduce uncertainty about users, problems, value, and solutions. In Agile, discovery can run in parallel with delivery; the team tests small pieces, learns from feedback, and adjusts what comes next.
 
-### 4.1. Phân biệt giả định với quan sát
+### 4.1. Distinguish Assumptions from Observations
 
-| Phát biểu | Bản chất | Hành động tiếp theo |
+| Statement | Nature | Next action |
 |---|---|---|
-| “Người bệnh không thích gọi điện.” | Giả định về cảm nhận. | Phỏng vấn về lần đặt lịch gần nhất và lý do phải gọi. |
-| “Nhiều cuộc gọi trong tuần hỏi giờ khám.” | Quan sát có thể kiểm chứng nếu có dữ liệu. | Xác định số liệu, mẫu, thời gian và nguyên nhân liên hệ. |
-| “Mọi người sẽ dùng màn hình xem giờ trống.” | Giả thuyết về hành vi tương lai. | Cho thử nguyên mẫu hoặc chức năng tối thiểu, quan sát thao tác. |
-| “Sau thay đổi, tỷ lệ hoàn tất tăng.” | Kết quả đo cần xem thiết kế đánh giá. | Kiểm tra cùng cách đo, nhóm người dùng và những thay đổi đồng thời. |
+| "Patients dislike making phone calls." | Assumption about sentiment. | Interview about their last booking experience and why they called. |
+| "Many calls during the week ask about appointment times." | Verifiable observation if data exists. | Check numbers, sample, timeframe, and reasons for calling. |
+| "Everyone will use the open-slots screen." | Hypothesis about future behavior. | Test with a prototype or minimal feature and observe interactions. |
+| "After the change, completion rate rose." | Measured result requiring evaluation review. | Verify consistent measurement, user mix, and concurrent changes. |
 
-Bằng chứng hữu ích cần có **nguồn, thời điểm, phạm vi và giới hạn**. Một phản hồi riêng lẻ vẫn rất giá trị để khám phá vấn đề, nhưng không chứng minh tần suất trong toàn bộ quần thể.
+Useful evidence needs **source, timing, scope, and limitations**. A single piece of individual feedback is still valuable for discovering an issue, even though it does not prove prevalence across the entire population.
 
-### 4.2. Chọn phương pháp nghiên cứu phù hợp
+### 4.2. Choose Appropriate Research Methods
 
-| Phương pháp | Phù hợp để hiểu | Giới hạn thường gặp |
+| Method | Good for understanding | Common limitations |
 |---|---|---|
-| **Phỏng vấn người dùng** | Động lực, mục tiêu, trải nghiệm và cách xử lý hiện tại. | Lời kể có thể khác hành vi; câu hỏi dẫn dắt gây thiên lệch. |
-| **Quan sát công việc/usability testing** | Các bước thao tác, điểm mắc kẹt và vấn đề giao diện. | Môi trường thử có thể không phản ánh bối cảnh thực. |
-| **Phân tích dữ liệu sản phẩm** | Tần suất, hành trình, tỷ lệ hoàn thành, xu hướng. | Biết điều gì xảy ra chưa đủ để biết vì sao. |
-| **Nhật ký hỗ trợ và sự cố** | Vấn đề lặp lại, tác động, mức độ khẩn cấp. | Người liên hệ hỗ trợ có thể không đại diện cho mọi người dùng. |
-| **Khảo sát** | Mức độ phổ biến của trải nghiệm trong một mẫu xác định. | Chọn mẫu, cách hỏi và tỷ lệ phản hồi ảnh hưởng kết luận. |
-| **Thử nguyên mẫu** | Mức độ hiểu, khả năng thao tác và kỳ vọng ban đầu. | Dùng được trong thử nghiệm không bảo đảm sẽ dùng lâu dài. |
+| **User interviews** | Motivations, goals, experiences, and current workarounds. | Self-reported accounts can differ from actual behavior; leading questions introduce bias. |
+| **Task observation / usability testing** | Interaction steps, sticking points, and UI issues. | Test environment may not reflect real-world context. |
+| **Product data analysis** | Frequency, flows, completion rates, trends. | Knowing *what* happens is rarely enough to know *why*. |
+| **Support and incident logs** | Recurring problems, impact, urgency. | Support contactors may not represent all users. |
+| **Surveys** | Prevalence of experiences within a defined sample. | Sampling, question wording, and response rates affect conclusions. |
+| **Prototype testing** | Comprehension, operability, and initial expectations. | Success in a test does not guarantee sustained real-world use. |
 
-Kết hợp phương pháp **định tính** với **định lượng** thường tạo góc nhìn đầy đủ hơn. Dữ liệu có thể cho thấy nhiều người dừng ở bước chọn giờ; quan sát giúp phát hiện họ không hiểu giờ hiển thị đã có người đặt hay chưa.
+Combining **qualitative** and **quantitative** methods usually creates a fuller picture. Analytics may show many users stopping at time-slot selection; observation reveals they cannot tell whether displayed slots are already taken.
 
-### 4.3. Hỏi về hành vi thật thay vì xin lời hứa
+### 4.3. Ask About Real Behavior Rather Than Promises
 
-Thay vì hỏi “Bạn có thích một bộ lọc thông minh không?”, hãy hỏi:
+Instead of asking "Would you like a smart filter?", ask:
 
-> “Lần gần nhất bạn đặt lịch khám diễn ra như thế nào? Bạn thực hiện những bước nào, điều gì làm bạn mất thời gian và cuối cùng giải quyết ra sao?”
+> "How did your last appointment booking go? What steps did you take, what slowed you down, and how did you resolve it in the end?"
 
-Có thể tiếp tục với “Điều gì khiến bước đó khó?”, “Bạn đã thử cách khác chưa?”, “Nếu không giải quyết được thì hậu quả gì?”, “Ai còn tham gia quyết định?”. Các câu hỏi gắn với sự kiện cụ thể giúp giảm nguy cơ người được hỏi đồng ý xã giao với một ý tưởng mới.
+Follow up with "What made that step difficult?", "Did you try another way?", "What happens if this isn't solved?", "Who else is involved in the decision?" Questions anchored in concrete past events reduce the risk of interviewees politely agreeing with a new idea.
 
-Khi ghi âm, quan sát hoặc sử dụng dữ liệu sản phẩm, cần tuân thủ quy định về đồng ý tham gia, giới hạn mục đích, quyền truy cập và bảo vệ thông tin cá nhân. Với ví dụ y tế, không thu thập dữ liệu sức khỏe nhạy cảm chỉ để kiểm tra một giao diện nếu dữ liệu giả lập hoặc đã ẩn danh là đủ.
+When recording, observing, or analyzing product data, follow rules on participant consent, purpose limitation, access control, and personal data protection. In healthcare examples, do not collect sensitive health data just to test a UI when synthetic or anonymized data suffices.
 
-### 4.4. Tìm nguyên nhân gốc, nhưng không nhầm giả thuyết với kết luận
+### 4.4. Look for Root Causes Without Confusing Hypotheses for Conclusions
 
-Các cách đặt câu hỏi như “5 Whys”, bản đồ hành trình hoặc sơ đồ nguyên nhân–kết quả giúp nhóm nhìn sâu hơn triệu chứng:
+Techniques like "5 Whys," journey mapping, or cause-and-effect diagrams help the team look beneath symptoms:
 
-1. Người bệnh gọi tổng đài nhiều lần. **Vì sao?** Có thể họ không chắc giờ nào trống.
-2. Họ không chắc giờ nào trống. **Vì sao?** Có thể trang web không hiển thị lịch cập nhật.
-3. Trang web không cập nhật. **Vì sao?** Có thể các kênh đặt lịch đang dùng cơ chế đồng bộ khác nhau.
+1. Patients call the hotline repeatedly. **Why?** Maybe they are unsure which slots are free.
+2. They are unsure which slots are free. **Why?** Maybe the website does not show updated schedules.
+3. The website is out of date. **Why?** Maybe booking channels use different synchronization mechanisms.
 
-Chuỗi trên là **giả thuyết để kiểm tra**, chưa phải chẩn đoán chắc chắn. Nhóm cần quan sát trải nghiệm, kiểm tra dữ liệu đồng bộ và trao đổi với người vận hành trước khi quyết định thay đổi hệ thống.
+This chain is a **hypothesis to verify**, not a definitive diagnosis. The team must observe the experience, inspect sync data, and talk to operators before changing system architecture.
 
-## 5. Viết problem statement rõ ràng
+## 5. Writing a Clear Problem Statement
 
-**Problem statement** mô tả vấn đề, người chịu ảnh hưởng và kết quả mong muốn, đồng thời để ngỏ cách giải quyết. Một cấu trúc có thể dùng:
+A **problem statement** describes the problem, who is affected, and the desired outcome, while keeping solutions open. A usable template:
 
-> **[Nhóm người dùng]**, khi **[bối cảnh/công việc]**, gặp **[trở ngại cụ thể]**, dẫn đến **[hậu quả]**. Bằng chứng hiện có là **[quan sát/dữ liệu và phạm vi]**. Nhóm cần cải thiện **[kết quả mong muốn]** trong khi bảo đảm **[ràng buộc quan trọng]**.
+> **[User group]**, when **[context/task]**, encounters **[specific obstacle]**, leading to **[consequence]**. Current evidence is **[observations/data and scope]**. The team needs to improve **[desired outcome]** while ensuring **[key constraints]**.
 
-**Ví dụ giả định:**
+**Hypothetical example:**
 
-> Người bệnh đặt lịch ngoài giờ hành chính, khi cần chọn buổi khám phù hợp, không nhìn thấy những khung giờ trống đáng tin cậy nên phải thử lại hoặc gọi tổng đài vào hôm sau. Quan sát các phiên sử dụng thử và phản hồi hỗ trợ ban đầu cho thấy bước chọn giờ gây lúng túng. Nhóm cần giúp họ hoàn tất một lịch hẹn hợp lệ nhanh hơn, đồng thời tránh đặt trùng và bảo vệ dữ liệu cá nhân.
+> Patients booking outside office hours, when choosing a suitable visit time, cannot see reliable available slots and must retry or call the hotline the next day. Exploratory usability observations and early support feedback indicate confusion at the slot-selection step. The team needs to help them complete a valid booking faster while preventing double bookings and protecting personal data.
 
-Trong công việc thực tế, câu “quan sát ban đầu” phải được thay bằng nguồn và số liệu khi có dữ liệu. Ví dụ này không phải kết quả nghiên cứu thật.
+In real work, phrases like "early observations" must be replaced with actual sources and figures when data exists. This example is not real research data.
 
-Một mô tả vấn đề tốt có các đặc điểm:
+A good problem statement has these traits:
 
-- Nói rõ **ai** gặp vấn đề và **ở bối cảnh nào**.
-- Nêu **trở ngại** và **hậu quả**, chưa khóa vào một tính năng cụ thể.
-- Đánh dấu rõ điều **đã biết** và điều **cần kiểm chứng**.
-- Có kết quả mong muốn quan sát được và ràng buộc quan trọng.
-- Đủ hẹp để nhóm có thể thử cải thiện trong một vài phần bàn giao.
+- States clearly **who** faces the problem and **in what context**.
+- Names the **obstacle** and **consequence** without locking into a specific feature.
+- Marks what is **already known** versus what **needs verification**.
+- Includes an observable desired outcome and essential constraints.
+- Is narrow enough that the team can attempt improvements across a few deliveries.
 
-Câu “Cần xây dashboard dùng AI để tăng tương tác” vẫn chủ yếu là **ý tưởng giải pháp**. Cần làm rõ ai thiếu thông tin nào để quyết định, quá trình hiện tại có trở ngại gì và vì sao dashboard có khả năng giúp ích.
+Saying "We need to build an AI dashboard to increase engagement" is still mostly a **solution idea**. Clarify who lacks what information to decide, what obstacles exist in the current process, and why a dashboard is likely to help.
 
-## 6. Định nghĩa giá trị từ nhiều góc nhìn
+## 6. Defining Value from Multiple Perspectives
 
-**Giá trị** là sự cải thiện có ý nghĩa đối với người dùng, tổ chức hoặc bên chịu tác động khi vấn đề được giải quyết. Giá trị không nhất thiết chỉ là doanh thu và không thể suy ra trực tiếp từ số tính năng đã phát hành.
+**Value** is a meaningful improvement for users, the organization, or affected parties when a problem is resolved. Value is not solely revenue and cannot be inferred directly from the count of released features.
 
-### 6.1. Những loại giá trị thường gặp
+### 6.1. Common Types of Value
 
-| Góc nhìn | Giá trị cần quan tâm | Dấu hiệu có thể đo |
+| Perspective | Value of interest | Measurable signals |
 |---|---|---|
-| **Người dùng** | Tiết kiệm thời gian, giảm công sức, hoàn thành công việc dễ hơn, tăng sự tin cậy. | Tỷ lệ hoàn thành tác vụ, thời gian thực hiện, số lần phải làm lại. |
-| **Kinh doanh** | Tăng khả năng phục vụ, duy trì khách hàng, giảm chi phí phù hợp. | Chi phí xử lý một yêu cầu, tỷ lệ khách quay lại, tỷ lệ đặt lịch thành công. |
-| **Vận hành** | Giảm lỗi thủ công, giảm hỗ trợ lặp lại, tăng tính ổn định. | Số yêu cầu xử lý bằng tay, tỷ lệ đặt trùng, số sự cố. |
-| **An toàn và tuân thủ** | Bảo vệ dữ liệu, giảm rủi ro, đáp ứng yêu cầu bắt buộc. | Lỗi kiểm soát, sự cố bảo mật, mức đáp ứng tiêu chí tiếp cận. |
-| **Dài hạn** | Giữ khả năng thay đổi, chất lượng kỹ thuật và học hỏi. | Lỗi hồi quy, thời gian thay đổi an toàn, thời gian phục hồi sự cố. |
+| **User** | Saves time, reduces effort, completes tasks more easily, increases trust. | Task completion rate, time to complete, number of retries. |
+| **Business** | Increases service capacity, retains customers, lowers avoidable costs. | Cost per request handled, repeat customer rate, valid booking rate. |
+| **Operations** | Reduces manual work, reduces repeat support, improves stability. | Manual handling volume, double-booking rate, incident count. |
+| **Safety and compliance** | Protects data, reduces risk, meets mandatory obligations. | Control failures, security incidents, accessibility conformance. |
+| **Long-term** | Preserves modifiability, technical quality, and organizational learning. | Regression bugs, safe change lead time, incident recovery time. |
 
-Cần làm rõ **giá trị cho ai** vì cải thiện cho một phía có thể gây bất lợi cho phía khác. Ví dụ, giảm thời gian xử lý ở quầy bằng cách bắt người bệnh nhập rất nhiều dữ liệu có thể chuyển gánh nặng từ nhân viên sang người bệnh. Nhóm nên đánh giá tác động tổng thể.
+Always clarify **value for whom**, because improving things for one party can burden another. For instance, cutting counter check-in time by forcing patients to type massive amounts of data may simply shift workload from staff to patients. Evaluate the overall impact.
 
-### 6.2. Output, outcome và impact
+### 6.2. Output, Outcome, and Impact
 
-- **Output (đầu ra):** những thứ nhóm bàn giao, như màn hình chọn giờ, API lịch trống hoặc bản phát hành.
-- **Outcome (kết quả):** sự thay đổi hành vi hoặc trải nghiệm, chẳng hạn người dùng hoàn tất đặt lịch dễ hơn, ít phải gọi điện hoặc ít gặp lỗi.
-- **Impact (tác động rộng hơn):** cải thiện khả năng tiếp cận dịch vụ, giảm chi phí vận hành hoặc tăng mức hài lòng bền vững.
+- **Output:** what the team delivers, such as a slot-selection screen, an availability API, or a release.
+- **Outcome:** changes in behavior or experience—for example, users complete bookings more easily, call less, or encounter fewer errors.
+- **Impact:** broader improvements such as better access to care, lower operating costs, or sustained satisfaction.
 
 ~~~mermaid
 flowchart LR
-    A[Vấn đề có bằng chứng] --> B[Giả thuyết giải pháp]
-    B --> C[Output: phần mềm đã bàn giao]
-    C --> D[Outcome: hành vi và kết quả]
-    D --> E[Impact: giá trị dài hạn]
-    D --> F[Phản hồi và dữ liệu]
+    A[Evidenced problem] --> B[Solution hypothesis]
+    B --> C[Output: delivered software]
+    C --> D[Outcome: behavior and results]
+    D --> E[Impact: long-term value]
+    D --> F[Feedback and data]
     F --> B
 ~~~
 
-“Đã phát hành màn hình đặt lịch” là output. “Người bệnh đặt được lịch mà không cần gọi điện” là outcome. “Phòng khám phục vụ thuận tiện hơn mà không tăng gánh nặng vận hành” là impact có thể kỳ vọng nhưng cần thời gian và bằng chứng để xác nhận.
+"Released the booking screen" is an output. "Patients book appointments without calling" is an outcome. "The clinic serves patients more conveniently without raising operational burden" is an expected impact that requires time and evidence to confirm.
 
-**Đo output cho biết nhóm có bàn giao hay không; đo outcome giúp kiểm tra phần bàn giao có giải quyết vấn đề hay không.** Cả hai đều hữu ích nhưng không thể dùng thay nhau.
+**Measuring output tells whether the team delivered; measuring outcome checks whether what was delivered solved the problem.** Both are useful, but they are not interchangeable.
 
-### 6.3. Định nghĩa chỉ số trước khi triển khai
+### 6.3. Define Metrics Before Implementation
 
-| Vai trò thước đo | Chỉ số minh họa | Ý nghĩa và điều kiện |
+| Metric role | Illustrative metric | Meaning and conditions |
 |---|---|---|
-| **Outcome chính** | Tỷ lệ phiên bắt đầu đặt lịch dẫn đến xác nhận lịch hợp lệ. | Định nghĩa rõ “phiên”, “bắt đầu” và “xác nhận hợp lệ”. |
-| **Outcome hỗ trợ** | Thời gian từ lúc chọn dịch vụ đến lúc đặt lịch thành công. | So sánh theo nhóm người dùng và bối cảnh tương đồng. |
-| **Outcome hỗ trợ** | Số cuộc gọi hỏi giờ trống trên một lượng yêu cầu tương đương. | Tính đến thay đổi lưu lượng và kênh tiếp nhận. |
-| **Guardrail (chỉ số bảo vệ)** | Tỷ lệ đặt trùng, hủy bất thường, lỗi hệ thống, sự cố dữ liệu cá nhân. | Không để tốc độ cải thiện bằng cách làm giảm độ tin cậy và an toàn. |
+| **Primary outcome** | Proportion of started booking sessions leading to valid confirmations. | Define "session," "started," and "valid confirmation" precisely. |
+| **Supporting outcome** | Time from selecting a service to successful booking. | Compare across similar user groups and contexts. |
+| **Supporting outcome** | Number of slot-inquiry calls per equivalent request volume. | Account for traffic changes and intake channels. |
+| **Guardrail** | Double-booking rate, abnormal cancellations, system errors, personal data incidents. | Do not improve speed by sacrificing reliability and safety. |
 
-Công thức ví dụ:
+Example formula:
 
 ~~~text
-Tỷ lệ hoàn tất đặt lịch (%)
-  = Số phiên đặt lịch được xác nhận hợp lệ
-    / Số phiên bắt đầu quy trình đặt lịch
+Booking completion rate (%)
+  = Validly confirmed booking sessions
+    / Sessions starting the booking flow
     × 100
 ~~~
 
-**Đơn vị đo phải rõ ràng.** Một người có thể bắt đầu nhiều phiên; tùy mục tiêu, nhóm có thể đo theo phiên, theo người hoặc theo yêu cầu. Nếu đổi định nghĩa ở giữa giai đoạn, các số liệu không còn so sánh trực tiếp được.
+**Measurement units must be clear.** One person may start multiple sessions; depending on the goal, the team may measure by session, by user, or by request. Changing definitions mid-period makes metrics no longer directly comparable.
 
-Khi chọn chỉ số, cần ghi:
+When choosing metrics, document:
 
-1. **Baseline:** giá trị ban đầu trước thay đổi, dùng cùng cách đo.
-2. **Hướng cải thiện mong muốn:** tăng, giảm hoặc nằm trong ngưỡng phù hợp.
-3. **Phân đoạn áp dụng:** nhóm người dùng và bối cảnh đang đánh giá.
-4. **Khung thời gian:** khi nào bắt đầu và kết thúc đánh giá.
-5. **Guardrail:** các điều kiện chất lượng và an toàn không được xấu đi.
+1. **Baseline:** initial value before the change, measured identically.
+2. **Desired direction:** increase, decrease, or stay within an acceptable range.
+3. **Target segment:** user group and context being evaluated.
+4. **Timeframe:** when evaluation starts and ends.
+5. **Guardrails:** quality and safety conditions that must not degrade.
 
-Một mục tiêu định lượng cần có căn cứ; không nên tự đặt tỷ lệ tăng bất kỳ rồi mặc định đạt tỷ lệ đó là bằng chứng tính năng đã thành công.
+Quantitative targets need grounding; do not invent an arbitrary percentage gain and assume hitting it automatically proves feature success.
 
-## 7. Xây dựng giả thuyết giá trị có thể kiểm chứng
+## 7. Building a Testable Value Hypothesis
 
-Khi đã xác định một vấn đề đáng quan tâm, nhóm còn phải kiểm tra **giải pháp nào có thể tạo ra outcome mong muốn**. Giả thuyết giá trị nên kết nối nhóm người dùng, thay đổi đề xuất, kết quả kỳ vọng và cách kiểm chứng.
+Once a worthwhile problem is identified, the team must still test **which solution can produce the desired outcome**. A value hypothesis should link user segment, proposed change, expected result, and verification method.
 
-Mẫu:
+Template:
 
-> Chúng tôi tin rằng với **[nhóm người dùng]** đang **[làm công việc cụ thể]**, nếu cung cấp **[thay đổi/giải pháp giả định]**, họ sẽ **[đạt hành vi hoặc kết quả tốt hơn]**. Chúng tôi sẽ kiểm tra bằng **[thử nghiệm]**, theo dõi **[chỉ số và phản hồi]**, đồng thời bảo đảm **[guardrail]**.
+> We believe that for **[user group]** doing **[specific task]**, providing **[proposed change/solution]** will lead them to **[achieve better behavior or result]**. We will test this via **[experiment]**, tracking **[metrics and feedback]**, while ensuring **[guardrails]**.
 
-Ví dụ:
+Example:
 
-> Với người bệnh đặt lịch ngoài giờ hành chính, nếu hiển thị khung giờ còn trống được đồng bộ và cho phép xác nhận đặt lịch trực tiếp, chúng tôi kỳ vọng tỷ lệ hoàn tất đặt lịch tăng và số cuộc gọi hỏi giờ trống giảm. Nhóm sẽ thử trên phạm vi giới hạn, theo dõi tỷ lệ hoàn tất, thời gian đặt lịch và phản hồi người bệnh, đồng thời kiểm tra lỗi đặt trùng.
+> For patients booking outside business hours, if we display synchronized available slots and allow direct booking confirmation, we expect booking completion rate to rise and slot-inquiry calls to drop. The team will pilot this in a limited scope, track completion rate, booking time, and patient feedback, while monitoring for double-booking errors.
 
-Một giả thuyết chỉ thực sự hữu ích khi nhóm có thể xác định điều gì sẽ được quan sát và **kết quả nào có thể khiến nhóm thay đổi hoặc bác bỏ ý tưởng**. “Tạo trải nghiệm tuyệt vời” là kỳ vọng tốt nhưng chưa đủ rõ để thử nghiệm.
+A hypothesis is truly useful only when the team can state what will be observed and **what result would cause the team to change or reject the idea**. "Create an amazing experience" is a good aspiration, but too vague to test.
 
-### 7.1. Bốn loại giả định quan trọng
+### 7.1. Four Critical Assumption Categories
 
-| Loại giả định | Câu hỏi | Cách giảm bất định |
+| Assumption type | Question | Ways to reduce uncertainty |
 |---|---|---|
-| **Giá trị (value)** | Người dùng có thật sự cần và sẽ dùng giải pháp không? | Phỏng vấn hành vi, thử nguyên mẫu, đo sử dụng thực tế. |
-| **Khả dụng (usability)** | Họ có thể hiểu, tiếp cận và hoàn thành tác vụ không? | Thử nghiệm khả năng sử dụng, kiểm tra trường hợp biên và tiếp cận. |
-| **Khả thi (feasibility)** | Nhóm có thể triển khai đáng tin cậy với công nghệ và nguồn lực hiện tại không? | Spike kỹ thuật, kiểm tra dữ liệu và tích hợp. |
-| **Khả năng tồn tại (viability)** | Giải pháp có phù hợp chi phí, chiến lược, vận hành và ràng buộc tổ chức không? | Phân tích chi phí, rủi ro, yêu cầu pháp lý và trao đổi với bên quyết định. |
+| **Value** | Do users truly need and will they use the solution? | Behavioral interviews, prototype tests, measuring real usage. |
+| **Usability** | Can they understand, access, and complete the task? | Usability testing, edge-case and accessibility checks. |
+| **Feasibility** | Can the team build it reliably with current tech and resources? | Technical spikes, data and integration checks. |
+| **Viability** | Does the solution fit costs, strategy, operations, and organizational constraints? | Cost, risk, and regulatory analysis; alignment with decision-makers. |
 
-Các loại giả định có liên hệ với nhau. Một tính năng hữu ích nhưng không thể đồng bộ lịch chính xác sẽ không đem lại giá trị bền vững. Một tính năng khả thi kỹ thuật nhưng làm lộ dữ liệu nhạy cảm cũng không nên được triển khai theo cách đó.
+Assumption categories interact. A useful feature that cannot synchronize schedules accurately will not deliver lasting value. A technically feasible feature that leaks sensitive data should not be deployed that way either.
 
-### 7.2. Chọn thử nghiệm nhỏ nhất để học điều quan trọng nhất
+### 7.2. Choose the Smallest Experiment to Learn the Most Important Thing
 
-Không phải mọi giả thuyết đều cần lập trình:
+Not every hypothesis requires writing code:
 
-- **Phỏng vấn hoặc quan sát:** kiểm tra vấn đề, hoàn cảnh và mức ảnh hưởng.
-- **Nguyên mẫu tương tác:** kiểm tra người dùng có hiểu luồng và thực hiện được thao tác không.
-- **Thử nghiệm thủ công có kiểm soát:** học về nhu cầu trước khi tự động hóa toàn bộ.
-- **Spike kỹ thuật:** kiểm chứng khả năng tích hợp, độ chính xác dữ liệu hoặc giới hạn hiệu năng.
-- **Pilot/phát hành giới hạn:** kiểm tra hành vi thực tế và tác động vận hành ở phạm vi nhỏ.
-- **Thử nghiệm so sánh có thiết kế phù hợp:** đánh giá tác động của những phương án khác nhau khi có điều kiện so sánh đáng tin.
+- **Interviews or observation:** verify problem, context, and severity.
+- **Interactive prototypes:** check whether users understand the flow and can perform steps.
+- **Controlled manual trials:** learn about demand before automating fully.
+- **Technical spikes:** verify integration feasibility, data accuracy, or performance limits.
+- **Pilot / limited release:** examine real behavior and operational effects at small scale.
+- **Well-designed comparative experiments:** assess impact of alternatives when reliable comparison conditions exist.
 
-**MVP (Minimum Viable Product)** có thể là phiên bản đủ nhỏ để mang lại giá trị hoặc kiểm tra giả định cốt lõi qua phản hồi thực. “Minimum” không có nghĩa bỏ qua an toàn, quyền riêng tư hoặc chất lượng thiết yếu. Với đặt lịch khám, phiên bản giới hạn vẫn cần kiểm soát đặt trùng, sai giờ và quyền truy cập.
+An **MVP (Minimum Viable Product)** can be a version small enough to deliver value or test core assumptions via real feedback. "Minimum" never means omitting safety, privacy, or essential quality. For medical booking, a limited version still must prevent double bookings, wrong times, and unauthorized access.
 
-Khi phân tích kết quả, nhóm cần xem xét thiên lệch mẫu, số quan sát, yếu tố mùa vụ và các thay đổi diễn ra đồng thời. Dữ liệu sớm thường giúp ra **quyết định tiếp theo**, không phải lúc nào cũng cho phép kết luận nhân quả chắc chắn.
+When analyzing results, examine sampling bias, sample size, seasonality, and concurrent changes. Early data usually informs the **next decision**, rather than always permitting firm causal conclusions.
 
-## 8. Kết nối phát hiện với Product Backlog
+## 8. Connecting Discovery to the Product Backlog
 
-Agile tạo giá trị theo từng phần nhỏ. Nhóm đưa các vấn đề đã được ưu tiên và giả thuyết cần kiểm chứng vào **Product Backlog**, rồi làm rõ thành những hạng mục đủ nhỏ để phát triển và đánh giá.
+Agile creates value in small increments. The team brings prioritized problems and hypotheses to test into the **Product Backlog**, refining them into items small enough to build and evaluate.
 
 ~~~mermaid
 flowchart TD
-    A[Mục tiêu sản phẩm] --> B[Nhóm người dùng ưu tiên]
-    B --> C[Vấn đề và bằng chứng]
-    C --> D[Outcome và chỉ số]
-    D --> E[Giả thuyết giải pháp]
-    E --> F[Backlog được ưu tiên]
-    F --> G[Thử nghiệm hoặc Increment nhỏ]
-    G --> H[Phản hồi và điều chỉnh]
+    A[Product Goal] --> B[Priority user segment]
+    B --> C[Problem and evidence]
+    C --> D[Outcome and metrics]
+    D --> E[Solution hypothesis]
+    E --> F[Prioritized backlog]
+    F --> G[Small experiment or Increment]
+    G --> H[Feedback and adaptation]
     H --> C
 ~~~
 
-Backlog không nên chỉ là danh sách tính năng đã được yêu cầu. Nó có thể chứa hoạt động nghiên cứu, thử nghiệm kỹ thuật, khắc phục lỗi, cải tiến chất lượng và phát triển chức năng; thứ tự ưu tiên phản ánh giá trị, mức khẩn cấp, độ bất định và chi phí tương đối.
+A backlog should not be just a list of requested features. It can hold research tasks, technical spikes, bug fixes, quality improvements, and feature development; priority order reflects value, urgency, uncertainty, and relative cost.
 
-### 8.1. Viết user story từ nhu cầu thật
+### 8.1. Writing User Stories from Real Needs
 
-Mẫu thường dùng:
+Common format:
 
-> Với vai trò là **[người dùng]**, tôi muốn **[khả năng]** để **[lợi ích/kết quả]**.
+> As a **[user]**, I want **[capability]** so that **[benefit/outcome]**.
 
-Ví dụ:
+Example:
 
-> Với vai trò là người bệnh đặt lịch ngoài giờ hành chính, tôi muốn xem các khung giờ còn trống của chuyên khoa đã chọn để có thể đặt lịch mà không phải gọi tổng đài.
+> As a patient booking outside office hours, I want to see available slots for a chosen specialty so that I can complete my booking without calling the hotline.
 
-User story là lời nhắc để **trao đổi**, không phải đặc tả kỹ thuật hoàn chỉnh. Nhóm phải làm rõ tiêu chí chấp nhận và những ràng buộc cần thiết, chẳng hạn:
+A user story is a reminder for **conversation**, not a complete technical specification. The team must clarify acceptance criteria and necessary constraints, such as:
 
-1. Chỉ hiển thị những khung giờ hiện có thể đặt.
-2. Nếu hai người cùng chọn một giờ, hệ thống không tạo hai lịch trùng nhau; người đến sau được thông báo và chọn lại.
-3. Sau khi đặt thành công, người dùng nhận xác nhận đúng địa điểm, ngày và giờ.
-4. Khi không tải được lịch, hệ thống không đưa ra xác nhận giả.
-5. Dữ liệu cá nhân được xử lý theo quyền truy cập đã thống nhất.
+1. Show only slots currently available to book.
+2. If two people choose the same slot simultaneously, the system creates no duplicate bookings; the later person is notified and chooses again.
+3. After successful booking, the user receives confirmation with accurate location, date, and time.
+4. When schedule data fails to load, the system does not show a fake confirmation.
+5. Personal data is handled according to agreed access controls.
 
-Ví dụ trên cần được kiểm tra với nghiệp vụ và kiến trúc thực tế, không thể lấy làm đặc tả triển khai cho mọi phòng khám.
+The example above must be checked against real business rules and architecture, not copied verbatim as an implementation spec for every clinic.
 
-### 8.2. Chia nhỏ theo phần giá trị và phần rủi ro
+### 8.2. Slice by Value and Risk
 
-| Giai đoạn | Phần bàn giao hoặc thử nghiệm | Câu hỏi được học |
+| Stage | Deliverable or experiment | Question learned |
 |---|---|---|
-| 1 | Nguyên mẫu chọn chuyên khoa và giờ; cho người dùng thử. | Người dùng có hiểu cách tìm giờ không? |
-| 2 | Luồng xem giờ trống đáng tin cậy trong phạm vi giới hạn. | Dữ liệu từ các kênh có đồng bộ đúng không? |
-| 3 | Đặt và xác nhận lịch hợp lệ, xử lý trùng lịch. | Người dùng có hoàn tất mà không cần gọi điện không? |
-| 4 | Mở rộng phạm vi và theo dõi hành vi thực tế. | Giá trị có duy trì khi quy mô sử dụng tăng không? |
-| 5 | Ưu tiên đổi lịch, nhắc lịch hoặc tìm kiếm theo phản hồi. | Vấn đề quan trọng tiếp theo là gì? |
+| 1 | Prototype for selecting specialty and slot; user test. | Do users understand how to find a slot? |
+| 2 | Reliable available-slot flow in a limited scope. | Does data sync accurately across channels? |
+| 3 | Book and confirm valid appointments, handle conflicts. | Do users finish without calling? |
+| 4 | Expand scope and track real behavior. | Does value hold as usage grows? |
+| 5 | Prioritize rescheduling, reminders, or search from feedback. | What is the next most important problem? |
 
-Một số giai đoạn là thử nghiệm khám phá, một số tạo **Increment** có thể dùng được. Nhóm cần phân biệt trạng thái của chúng và chỉ tính phần mềm đạt **Definition of Done** là hoàn thành.
+Some stages are discovery experiments, while others produce a usable **Increment**. The team should distinguish their statuses and count only software meeting the **Definition of Done** as complete.
 
-### 8.3. Ưu tiên công việc theo giá trị và ràng buộc
+### 8.3. Prioritize Work by Value and Constraints
 
-Nhóm nên cùng xem:
+The team should jointly examine:
 
-- **Giá trị kỳ vọng:** vấn đề được giảm đến đâu, cho ai và mức ảnh hưởng có đáng kể không?
-- **Bằng chứng:** độ tin cậy của những điều đã biết và phần còn là giả định.
-- **Mức khẩn cấp:** thời gian, nghĩa vụ bắt buộc hoặc chi phí trì hoãn.
-- **Nỗ lực và phụ thuộc:** công sức phát triển, kỹ năng cần có và tích hợp liên quan.
-- **Rủi ro:** bảo mật, dữ liệu, khả năng tiếp cận, chất lượng, vận hành và bảo trì.
+- **Expected value:** how much is the problem reduced, for whom, and is the impact significant?
+- **Evidence:** how reliable is what is known versus what remains an assumption?
+- **Urgency:** timing, mandatory obligations, or cost of delay.
+- **Effort and dependencies:** development effort, needed skills, and integrations involved.
+- **Risks:** security, data, accessibility, quality, operations, and maintenance.
 
-Ma trận giá trị so với nỗ lực hoặc cách chấm điểm khác có thể hỗ trợ thảo luận. Điểm số phụ thuộc giả định đầu vào, vì vậy không nên trở thành quyết định tự động.
+Value-vs-effort matrices or scoring models can aid discussion. Scores depend on input assumptions, so they should never become automated decisions.
 
-## 9. Tình huống xuyên suốt: sản phẩm đặt lịch khám
+## 9. End-to-End Scenario: Appointment Booking Product
 
-**Toàn bộ ví dụ dưới đây là giả định để minh họa phương pháp, không phải kết quả nghiên cứu thực tế.**
+**All examples below are hypothetical to illustrate methodology, not real research findings.**
 
-### 9.1. Từ yêu cầu ban đầu đến câu hỏi đúng
+### 9.1. From Initial Request to the Right Question
 
-Ban quản lý nói: “Hãy xây bộ lọc thông minh cho phép người bệnh tìm bác sĩ nhanh hơn.” Nhóm làm rõ kết quả mà quản lý mong muốn: giảm số người bỏ dở đặt lịch và giảm tải cuộc gọi cho tổng đài. Nhóm không phủ nhận ý tưởng bộ lọc nhưng vẫn kiểm tra xem vướng mắc chính nằm ở tìm bác sĩ, chọn giờ hay xác nhận lịch.
+Management says: "Build a smart filter so patients can find doctors faster." The team clarifies the outcome management wants: reduce booking abandonment and lower call center volume. The team does not dismiss the filter idea, but checks whether the main bottleneck is finding a doctor, picking a time slot, or confirming the appointment.
 
-### 9.2. Tìm nhóm mục tiêu và bằng chứng
+### 9.2. Identify Target Segment and Evidence
 
-Nhóm tạm ưu tiên người bệnh đặt lịch trên điện thoại ngoài giờ hành chính, kết hợp quan sát hành trình dùng thử, phân tích phiên đặt lịch có quản lý quyền truy cập phù hợp và trao đổi với nhân viên tiếp nhận.
+The team tentatively prioritizes patients booking on mobile outside office hours, combining observation of trial journeys, analysis of booking sessions with proper access governance, and conversations with receptionists.
 
-| Quan sát giả định | Hàm ý cần kiểm tra |
+| Hypothetical observation | Implication to verify |
 |---|---|
-| Người dùng thường quay lại bước chọn giờ. | Trạng thái giờ trống có thể khó hiểu hoặc không đáng tin. |
-| Nhiều người hỏi tổng đài còn giờ nào. | Cách công bố lịch hoặc chất lượng dữ liệu có thể chưa tốt. |
-| Một số yêu cầu đặt lịch không được xác nhận ngay. | Cần kiểm tra luồng đồng bộ và thông báo. |
+| Users frequently navigate back from the slot-selection step. | Slot availability status may be confusing or untrustworthy. |
+| Many callers ask the hotline which slots are open. | Schedule publication or data quality may be poor. |
+| Some booking requests are not confirmed immediately. | Need to inspect synchronization and notification flows. |
 
-Các quan sát gợi ý vấn đề nhưng chưa chứng minh bộ lọc là không cần thiết.
+These observations suggest problems, though they do not prove a filter is unnecessary.
 
-### 9.3. Thống nhất vấn đề và giá trị
+### 9.3. Align on Problem and Value
 
-**Problem statement:** Người bệnh đặt lịch ngoài giờ hành chính khó xác định và xác nhận khung giờ còn trống; họ phải thử nhiều lần hoặc gọi vào hôm sau, khiến bản thân và nhân viên tiếp nhận tốn thêm công sức.
+**Problem statement:** Patients booking after hours struggle to see and confirm available slots; they retry multiple times or call the next day, costing both them and receptionists extra effort.
 
-**Outcome:** Người bệnh hoàn thành lịch hẹn hợp lệ, hiểu trạng thái xác nhận và ít cần liên hệ hỗ trợ hơn.
+**Outcome:** Patients complete valid bookings, understand confirmation status, and need support less often.
 
-**Giá trị tổ chức:** Giảm thao tác xác nhận thủ công và tăng độ tin cậy của lịch hẹn.
+**Organizational value:** Fewer manual confirmation tasks and higher appointment reliability.
 
-**Guardrail:** Không tạo lịch trùng, không làm lộ dữ liệu cá nhân và không gửi xác nhận trước khi ghi nhận thành công.
+**Guardrails:** No double bookings, no personal data exposure, and no confirmation sent before recording success.
 
-### 9.4. Thử nghiệm và điều chỉnh backlog
+### 9.4. Experiment and Adapt the Backlog
 
-Giả thuyết: “Hiển thị giờ trống nhất quán và xác nhận trực tiếp giúp người bệnh hoàn tất đặt lịch dễ hơn so với chỉ thêm bộ lọc bác sĩ ở giai đoạn đầu.”
+Hypothesis: "Displaying consistent open slots and direct confirmation helps patients finish bookings more easily than adding a doctor filter alone at the outset."
 
-Nhóm cho nhóm mục tiêu thử nguyên mẫu, kiểm tra phương án đồng bộ lịch, rồi phát hành giới hạn luồng đặt lịch có tiêu chí chấp nhận rõ ràng. Họ theo dõi tỷ lệ hoàn tất, thời gian đặt, cuộc gọi hỏi giờ và lỗi đặt trùng. Định nghĩa chỉ số, giai đoạn đo và cách ra quyết định được thống nhất từ trước.
+The team tests a prototype with the target group, verifies schedule sync approaches, and releases a limited booking flow with clear acceptance criteria. They track completion rate, booking time, slot-inquiry calls, and double-booking errors. Metric definitions, evaluation window, and decision rules are agreed upfront.
 
-Nếu phản hồi vẫn cho thấy người dùng không biết chọn bác sĩ hoặc chuyên khoa nào, nhóm có thể ưu tiên chức năng hướng dẫn hoặc tìm kiếm phù hợp hơn ở lần tiếp theo. **Phản hồi có thể xác nhận, bác bỏ hoặc thay đổi giả thuyết**: đó là giá trị của vòng lặp Agile.
+If feedback still shows users do not know which doctor or specialty to pick, the team can prioritize guidance or better search next. **Feedback can confirm, refute, or reshape a hypothesis**: that is the value of the Agile loop.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Bắt đầu từ tính năng do người có chức vụ cao đề xuất. | Đầu tư vào giải pháp chưa chắc đúng vấn đề. | Hỏi mục tiêu, bối cảnh và bằng chứng; xem nhiều phương án. |
-| Coi vài cuộc phỏng vấn đại diện cho tất cả người dùng. | Bỏ sót nhóm có nhu cầu khác. | Ghi phạm vi mẫu, phân đoạn và đối chiếu dữ liệu. |
-| Tạo persona hư cấu quá chi tiết. | Quyết định dựa trên câu chuyện không có bằng chứng. | Ghi rõ dữ liệu nghiên cứu và giả định chưa xác minh. |
-| Đồng nhất người mua với người sử dụng. | Hệ thống có thể bán được nhưng khó dùng. | Nghiên cứu end user cùng yêu cầu của người quyết định. |
-| Đo số tính năng, điểm story point như giá trị. | Output tăng mà outcome không cải thiện. | Theo dõi hành vi thực, kết quả và chất lượng. |
-| Chỉ tối ưu chi phí trước mắt cho tổ chức. | Chuyển gánh nặng sang người dùng và tạo rủi ro dài hạn. | Đánh giá giá trị cho các bên, chất lượng và vận hành. |
-| Bảo vệ ý tưởng ban đầu bất kể phản hồi. | Tiếp tục đầu tư vào giả định yếu. | Xác định dấu hiệu thành công/thất bại và điều chỉnh backlog. |
-| Chờ “nghiên cứu hoàn hảo” mới giao phần mềm. | Phản hồi thực đến quá muộn. | Chọn thử nghiệm nhỏ có kiểm soát, học dần. |
-| Bỏ qua an toàn hoặc quyền riêng tư vì “chỉ là MVP”. | Giải pháp có thể gây hại hoặc không sử dụng được. | Đưa ràng buộc thiết yếu vào thử nghiệm và Definition of Done. |
+| Starting from a feature suggested by a senior stakeholder. | Investing in a solution that may not fit the real problem. | Ask for goals, context, and evidence; explore multiple options. |
+| Treating a few interviews as representative of all users. | Missing groups with different needs. | Document sample scope, segment, and cross-check with data. |
+| Creating overly detailed fictional personas. | Decisions based on stories without evidence. | Clearly label research data vs. unverified assumptions. |
+| Equating buyer with end user. | System may sell well yet be painful to use. | Research end users alongside buyer/decision-maker requirements. |
+| Measuring feature counts or story points as value. | Output rises while outcomes stay flat. | Track real behavior, outcomes, and quality. |
+| Optimizing only immediate internal cost. | Shifting burden onto users and creating long-term risks. | Assess value across stakeholders, quality, and operations. |
+| Defending the initial idea regardless of feedback. | Continuing to invest in weak assumptions. | Define success/failure signals and adapt the backlog. |
+| Waiting for "perfect research" before shipping software. | Real feedback arrives too late. | Pick small controlled experiments and learn iteratively. |
+| Skipping safety or privacy because "it's just an MVP." | Solution may cause harm or be unusable. | Embed essential constraints into experiments and Definition of Done. |
 
-## 11. Mẫu làm việc cho một nhóm Agile
+## 11. Working Template for an Agile Team
 
-Nhóm có thể dùng một bảng ngắn như sau khi làm rõ sản phẩm; mỗi ô nên phân biệt **điều đã có bằng chứng** và **điều còn là giả định**.
+A team can use a short table like this when clarifying a product; each cell should separate **what has evidence** from **what remains an assumption**.
 
-| Ô thông tin | Câu hỏi |
+| Field | Question |
 |---|---|
-| **Nhóm người dùng ưu tiên** | Ai đang gặp vấn đề? Trong bối cảnh nào? |
-| **Công việc cần hoàn thành** | Họ muốn đạt kết quả gì? Hiện làm bằng cách nào? |
-| **Vấn đề và tác động** | Trở ngại nào xảy ra và gây hậu quả ra sao? |
-| **Bằng chứng hiện có** | Dữ liệu, phản hồi hoặc quan sát nào hỗ trợ? Có giới hạn gì? |
-| **Giá trị mong muốn** | Điều gì sẽ tốt hơn cho người dùng, tổ chức và bên liên quan? |
-| **Outcome và guardrail** | Đo sự cải thiện thế nào? Điều gì không được xấu đi? |
-| **Giả thuyết cần kiểm tra** | Nguyên nhân hoặc giải pháp nào chưa chắc chắn? |
-| **Thử nghiệm/Increment nhỏ** | Hành động nào giảm bất định với chi phí phù hợp? |
-| **Quyết định tiếp theo** | Dựa trên dữ liệu nào để tiếp tục, thay đổi hoặc dừng? |
+| **Priority user segment** | Who is facing the problem? In what context? |
+| **Job to be done** | What result do they want? How do they do it today? |
+| **Problem and impact** | What obstacle occurs and with what consequences? |
+| **Existing evidence** | What data, feedback, or observations support this? What are the limits? |
+| **Desired value** | What improves for users, the organization, and stakeholders? |
+| **Outcomes and guardrails** | How will improvement be measured? What must not degrade? |
+| **Hypotheses to test** | Which causes or solutions are uncertain? |
+| **Small experiment / Increment** | What action reduces uncertainty at reasonable cost? |
+| **Next decision** | Based on what data will we continue, change, or stop? |
 
-Quy trình thực hành:
+Practical workflow:
 
-1. **Làm rõ mục tiêu sản phẩm:** chọn một kết quả quan trọng trước khi liệt kê tính năng.
-2. **Chọn nhóm người dùng trọng tâm:** mô tả công việc, hoàn cảnh và người chịu tác động.
-3. **Thu thập bằng chứng đủ để quyết định:** kết hợp quan sát, phản hồi và dữ liệu, ghi rõ giới hạn.
-4. **Viết problem statement và giả thuyết giá trị:** tách sự thật quan sát được khỏi điều cần kiểm tra.
-5. **Định nghĩa outcome, baseline và guardrail:** thống nhất cách đo trước khi thay đổi.
-6. **Chọn thử nghiệm hoặc Increment nhỏ:** làm rõ tiêu chí chấp nhận rồi ưu tiên vào backlog.
-7. **Nhận phản hồi và cải tiến:** xem xét hành vi thực tế, chất lượng và chi phí, sau đó điều chỉnh hướng tiếp theo.
+1. **Clarify the product goal:** choose a key outcome before listing features.
+2. **Select the focus user segment:** describe their job, environment, and affected parties.
+3. **Gather enough evidence to decide:** combine observation, feedback, and data, noting limits.
+4. **Write the problem statement and value hypothesis:** separate observed facts from things to test.
+5. **Define outcomes, baseline, and guardrails:** align on measurement before changing anything.
+6. **Pick a small experiment or Increment:** clarify acceptance criteria and prioritize into the backlog.
+7. **Gather feedback and improve:** review actual behavior, quality, and cost, then adjust direction.
 
-Quy trình này không bắt buộc một cuộc họp hay biểu mẫu riêng. Trong **Scrum**, kết quả khám phá giúp hình thành Product Goal và làm rõ Product Backlog. Với **Kanban**, nhóm có thể trực quan hóa cả công việc khám phá và phát triển, theo dõi thời gian chờ và giới hạn WIP. Với **XP**, thử nghiệm kỹ thuật, kiểm thử tự động và phần phát hành nhỏ giúp kiểm chứng giải pháp an toàn. Các cách phối hợp hỗ trợ việc bàn giao; **vấn đề và giá trị** vẫn là cơ sở lựa chọn việc cần làm.
+This workflow mandates no separate meeting or fixed form. In **Scrum**, discovery findings shape the Product Goal and refine the Product Backlog. With **Kanban**, the team can visualize both discovery and delivery work, track wait times, and limit WIP. With **XP**, technical experiments, automated tests, and small releases help validate solutions safely. Collaboration frameworks support delivery; **problems and value** remain the basis for choosing what to build.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Trong Agile, xác định vấn đề, nhóm người dùng và giá trị cần tạo là một vòng học hỏi liên tục. Nhóm bắt đầu từ **mục tiêu và bối cảnh của người dùng**, kiểm chứng vấn đề bằng dữ liệu và quan sát, nhận diện các bên chịu tác động và định nghĩa **kết quả mong muốn** trước khi đầu tư lớn vào giải pháp.
+In Agile, defining the problem, user segments, and value to create is a continuous learning loop. The team starts from **user goals and context**, verifies problems with data and observation, identifies affected parties, and defines **desired outcomes** before investing heavily in solutions.
 
-Giá trị cần được đánh giá bằng thay đổi có ý nghĩa đối với người dùng và tổ chức, đồng thời bảo đảm chất lượng, an toàn và khả năng duy trì. Nhóm chuyển những giả thuyết có ưu tiên cao thành thử nghiệm hoặc phần sản phẩm nhỏ, đưa vào Product Backlog, bàn giao, đo lường và học từ phản hồi. Nhờ vậy, phát triển tăng dần và cải tiến liên tục giúp tạo ra **phần mềm giải quyết đúng vấn đề cho đúng nhóm người dùng**.
+Value should be judged by meaningful improvements for users and the organization while safeguarding quality, safety, and maintainability. High-priority hypotheses become small experiments or product slices placed in the Product Backlog, delivered, measured, and learned from via feedback. In doing so, incremental development and continuous improvement help produce **software that solves the right problem for the right users**.

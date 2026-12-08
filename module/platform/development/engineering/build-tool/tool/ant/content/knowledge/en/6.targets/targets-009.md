@@ -1,59 +1,59 @@
-# Phân biệt target công khai và target hỗ trợ nội bộ
+# Distinguishing Public Targets and Internal Helper Targets
 
-Trong Apache Ant, một build file có thể chứa nhiều target: một số target là điểm vào mà lập trình viên hoặc CI gọi trực tiếp, số khác chỉ là bước phụ trợ để những target chính dùng lại. Phân biệt hai nhóm này giúp build file có giao diện dễ hiểu, phần trợ giúp gọn và phần triển khai bên trong có thể thay đổi mà không làm người dùng phải nhớ quá nhiều chi tiết.
+In Apache Ant, a build file can contain many targets: some are entry points that developers or CI invoke directly, while others are merely helper steps reused by the main targets. Distinguishing these two groups gives the build file a clear interface, keeps help output concise, and allows internal implementation to change without forcing users to remember too many details.
 
-Ant không có từ khóa `public`, `private` hay cơ chế phân quyền target giống access modifier trong Java. Khái niệm **target công khai** và **target hỗ trợ nội bộ** chủ yếu là quy ước tổ chức build file. Ant có quy ước tên bắt đầu bằng dấu gạch nối (`-`) để đánh dấu target nội bộ và loại target đó khỏi danh sách trợ giúp `-projecthelp`.
+Ant has no `public` or `private` keywords or access-modifier enforcement for targets like Java does. The concepts of **public targets** and **internal helper targets** are primarily build-file organization conventions. Ant has a naming convention starting with a hyphen (`-`) to mark internal targets and exclude them from the `-projecthelp` listing.
 
-## 1. Target công khai là giao diện sử dụng của build file
+## 1. Public targets are the user interface of the build file
 
-Target công khai (public target) là bước mà người dùng dự án được khuyến khích gọi trực tiếp. Nó biểu diễn một mục đích ở mức công việc, ví dụ:
+A public target is a step that project users are encouraged to invoke directly. It expresses a goal at the workflow level, for example:
 
-- `clean`: xóa kết quả build cũ.
-- `compile`: biên dịch mã nguồn.
-- `test`: chạy kiểm thử.
-- `package`: tạo JAR hoặc gói phân phối.
-- `deploy`: triển khai sản phẩm tới môi trường đã cấu hình.
+- `clean`: remove old build outputs.
+- `compile`: compile source code.
+- `test`: run tests.
+- `package`: create a JAR or distribution archive.
+- `deploy`: deploy the artifact to a configured environment.
 
-Người dùng không cần biết target phải tạo thư mục nào, copy tài nguyên ra sao hay gọi task nào theo thứ tự nào. Họ chỉ cần biết mục tiêu muốn thực hiện.
+Users do not need to know which directories the target creates, how it copies resources, or which tasks it calls in what order. They only need to know the goal they want to perform.
 
-Một target công khai thường có tên dễ nhớ và thuộc tính `description` giải thích rõ công việc:
+A public target usually has an easy-to-remember name and a `description` attribute clearly explaining the work:
 
 ~~~xml
 <target name="compile"
-        description="Biên dịch mã nguồn Java">
-    <!-- Các bước biên dịch được khai báo ở đây -->
+        description="Compile Java source code">
+    <!-- Compilation steps are declared here -->
 </target>
 
 <target name="package"
-        description="Đóng gói ứng dụng thành tệp JAR">
-    <!-- Các bước đóng gói được khai báo ở đây -->
+        description="Package the application into a JAR file">
+    <!-- Packaging steps are declared here -->
 </target>
 ~~~
 
-Khi người dùng chạy:
+When users run:
 
 ~~~bash
 ant compile
 ant package
 ~~~
 
-Ant chọn target theo tên và xử lý các target phụ thuộc của nó trước khi thực hiện phần thân target được yêu cầu.
+Ant selects the target by name and processes its dependent targets before executing the body of the requested target.
 
-Target công khai cũng có thể là target mặc định của project:
+A public target can also be the project's default target:
 
 ~~~xml
 <project name="inventory" default="package">
-    <!-- Các target -->
+    <!-- Targets -->
 </project>
 ~~~
 
-Khi chạy `ant` mà không chỉ định tên target, Ant bắt đầu từ target `package`. Việc chọn target mặc định nên phản ánh hành động thông thường và an toàn mà người dùng mong đợi từ build file.
+When running `ant` without specifying a target name, Ant starts from target `package`. Choosing the default target should reflect the normal, safe action users expect from the build file.
 
-## 2. Target hỗ trợ nội bộ phục vụ việc triển khai
+## 2. Internal helper targets serve implementation
 
-Target hỗ trợ nội bộ (internal/helper target) mô tả một bước kỹ thuật nhỏ để target khác sử dụng. Người dùng thông thường không cần gọi hoặc ghi nhớ nó như một lệnh riêng.
+An internal helper target describes a small technical step for other targets to use. Typical users do not need to invoke or remember it as a standalone command.
 
-Ví dụ, trước khi biên dịch, build cần tạo thư mục đầu ra. Có thể tách thao tác này thành target phụ trợ:
+For example, before compiling, the build needs to create output directories. This operation can be separated into a helper target:
 
 ~~~xml
 <target name="-prepare-output">
@@ -68,29 +68,29 @@ Ví dụ, trước khi biên dịch, build cần tạo thư mục đầu ra. Có
 
 <target name="compile"
         depends="-compile-main"
-        description="Biên dịch mã nguồn Java"/>
+        description="Compile Java source code"/>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `-prepare-output` chuẩn bị thư mục.
-- `-compile-main` thực hiện thao tác biên dịch sau khi thư mục đã sẵn sàng.
-- `compile` là điểm vào có ý nghĩa với người dùng; nó phụ thuộc vào bước biên dịch nội bộ.
+- `-prepare-output` prepares the directories.
+- `-compile-main` performs the compilation operation once directories are ready.
+- `compile` is the user-meaningful entry point; it depends on the internal compilation step.
 
-Người dùng gọi `ant compile`, còn build file chịu trách nhiệm điều phối các bước phụ trợ. Nếu sau này cách chuẩn bị thư mục thay đổi, người viết build có thể sửa target nội bộ mà không cần đổi tên lệnh `compile` mà nhóm phát triển hoặc pipeline đang sử dụng.
+Users invoke `ant compile`, while the build file orchestrates the helper steps. Later, if the way directories are prepared changes, the build author can update the internal target without changing the `compile` command name used by the development team or pipelines.
 
-## 3. Quy ước tên bắt đầu bằng dấu gạch nối
+## 3. Naming convention starting with a hyphen
 
-Ant có quy ước: target có tên bắt đầu bằng dấu gạch nối (`-`) được xem là target nội bộ và không được liệt kê trong phần trợ giúp project do `-projecthelp` tạo ra.
+Ant follows a convention: a target whose name begins with a hyphen (`-`) is treated as an internal target and is not listed in the project help output generated by `-projecthelp`.
 
-Ví dụ:
+Example:
 
 ~~~xml
-<target name="clean" description="Xóa kết quả build cũ">
+<target name="clean" description="Remove old build outputs">
     <delete dir="build"/>
 </target>
 
-<target name="compile" description="Biên dịch mã nguồn Java">
+<target name="compile" description="Compile Java source code">
     <javac srcdir="src/main/java"
            destdir="build/classes"
            includeantruntime="false"/>
@@ -101,30 +101,30 @@ Ví dụ:
 </target>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant -projecthelp
 ~~~
 
-Các target `clean` và `compile` xuất hiện trong danh sách trợ giúp vì có mô tả. Target `-prepare-output` không xuất hiện do tên bắt đầu bằng `-`.
+Targets `clean` and `compile` appear in the help list because they have descriptions. Target `-prepare-output` does not appear because its name starts with `-`.
 
-Quy ước này hữu ích khi build file có nhiều target kỹ thuật. Người dùng có thể tập trung vào các lệnh ở mức công việc, trong khi các bước triển khai vẫn được khai báo rõ ràng trong XML.
+This convention is helpful when a build file has many technical targets. Users can focus on workflow-level commands while implementation steps remain clearly declared in XML.
 
-### Dấu gạch nối không phải cơ chế bảo mật
+### A hyphen is not a security mechanism
 
-Tên bắt đầu bằng `-` chỉ thể hiện quy ước nội bộ và ảnh hưởng đến việc liệt kê trong trợ giúp. Nó không phải access modifier, không cấp quyền và không bảo vệ thao tác khỏi người có thể đọc hoặc sửa build file.
+A name starting with `-` only signals an internal convention and affects listing in help output. It is not an access modifier, does not grant permissions, and does not protect operations from anyone who can read or edit the build file.
 
-Target nội bộ vẫn là target của project. Các target khác có thể tham chiếu nó trong `depends`; nó cũng có thể được gọi từ logic build phù hợp. Vì vậy, không dùng tiền tố `-` để bảo vệ bí mật, ngăn truy cập hoặc thay thế kiểm soát quyền đối với môi trường triển khai.
+An internal target is still a project target. Other targets can reference it in `depends`; it can also be invoked from build logic where appropriate. Therefore, do not use the `-` prefix to protect secrets, block access, or replace permission controls on deployment environments.
 
-## 4. Không có description khác với tên bắt đầu bằng dấu gạch nối
+## 4. Omitting description differs from starting a name with a hyphen
 
-Hai cách tổ chức này có kết quả khác nhau trong `-projecthelp`:
+These two organizational styles produce different results in `-projecthelp`:
 
-1. Target không có `description` nhưng tên không bắt đầu bằng `-` thường được đưa vào nhóm **Other targets**.
-2. Target có tên bắt đầu bằng `-` được xem là nội bộ và bị ẩn khỏi danh sách trợ giúp project.
+1. A target without `description` whose name does not start with `-` is typically placed in the **Other targets** group.
+2. A target whose name starts with `-` is treated as internal and hidden from the project help listing.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="init">
@@ -136,26 +136,26 @@ Ví dụ:
 </target>
 
 <target name="compile"
-        description="Biên dịch mã nguồn Java">
+        description="Compile Java source code">
     <javac srcdir="src/main/java"
            destdir="build/classes"
            includeantruntime="false"/>
 </target>
 ~~~
 
-Có thể hiểu cách phân loại như sau:
+The classification can be understood as follows:
 
-| Khai báo target | Cách thể hiện trong `-projecthelp` |
+| Target declaration | How it appears in `-projecthelp` |
 |---|---|
-| `name="compile"` có `description` | Nhóm Main targets |
-| `name="init"` không có `description` | Nhóm Other targets |
-| `name="-prepare-classes"` | Không liệt kê trong project help |
+| `name="compile"` with `description` | Main targets group |
+| `name="init"` without `description` | Other targets group |
+| `name="-prepare-classes"` | Not listed in project help |
 
-Do đó, **bỏ description không đồng nghĩa với ẩn target**. Nếu muốn một bước phụ trợ không xuất hiện trong danh sách trợ giúp, hãy dùng quy ước tên bắt đầu bằng dấu gạch nối. Nếu muốn target vẫn được nhìn thấy nhưng không phải mục tiêu chính, có thể để target không có mô tả; tuy nhiên, nên cân nhắc việc thêm mô tả để người bảo trì hiểu mục đích của nó nếu target cần được biết đến.
+Therefore, **omitting `description` is not the same as hiding a target**. If you want a helper step not to appear in the help listing, use the hyphen-prefix naming convention. If you want a target to remain visible without being a primary goal, you can leave it without a description; however, consider adding a description so maintainers understand its purpose if the target is meant to be known.
 
-## 5. Dùng depends để nối target công khai với target nội bộ
+## 5. Using depends to connect public targets with internal targets
 
-Target nội bộ phát huy tác dụng khi nó được nối vào quy trình thông qua `depends`. Thuộc tính này xác định những target cần hoàn thành trước target hiện tại.
+An internal target becomes useful when connected into the workflow via `depends`. This attribute specifies which targets must finish before the current target.
 
 ~~~xml
 <target name="-prepare-output">
@@ -171,53 +171,53 @@ Target nội bộ phát huy tác dụng khi nó được nối vào quy trình t
 
 <target name="compile"
         depends="-compile-main"
-        description="Biên dịch mã nguồn Java"/>
+        description="Compile Java source code"/>
 
 <target name="package"
         depends="-compile-main"
-        description="Đóng gói ứng dụng thành JAR">
+        description="Package the application into a JAR">
     <jar destfile="build/dist/inventory.jar"
          basedir="build/classes"/>
 </target>
 ~~~
 
-Đồ thị phụ thuộc:
+Dependency graph:
 
 ~~~mermaid
 flowchart TD
     P["-prepare-output"] --> C["-compile-main"]
-    C --> U["compile (công khai)"]
-    C --> J["package (công khai)"]
+    C --> U["compile (public)"]
+    C --> J["package (public)"]
 ~~~
 
-Người dùng có thể chạy một trong hai lệnh:
+Users can run either command:
 
 ~~~bash
 ant compile
 ant package
 ~~~
 
-Cả hai đều dùng chung các bước chuẩn bị và biên dịch. Khi một target chung xuất hiện trong nhiều nhánh phụ thuộc của cùng một lượt build, Ant chỉ xử lý target đó một lần trong lượt thực thi project.
+Both share the preparation and compilation steps. When a shared target appears in multiple dependency branches of the same build run, Ant processes that target only once during the project execution.
 
-Cách tổ chức này giảm lặp lại task. Nếu mỗi target công khai tự khai báo lại thao tác tạo thư mục và biên dịch, khi cần thay đổi đường dẫn hoặc tùy chọn compiler, người bảo trì phải sửa nhiều nơi. Tách phần chung thành helper target giúp các điểm vào cùng dùng một cách triển khai.
+This organization reduces task duplication. If each public target redefined directory creation and compilation, changing a path or compiler option would require editing multiple places. Extracting shared work into helper targets lets entry points share one implementation.
 
-### Target công khai cũng có thể là target điều phối
+### Public targets can also be orchestration targets
 
-Một target công khai có thể không chứa task nào mà chỉ tập hợp các bước cần thiết:
+A public target may contain no tasks and instead only gather required steps:
 
 ~~~xml
 <target name="verify"
         depends="-compile-main,-run-tests"
-        description="Biên dịch và chạy kiểm thử"/>
+        description="Compile and run tests"/>
 ~~~
 
-Lệnh `ant verify` thể hiện mục tiêu ở mức người dùng. Các bước chi tiết được ủy quyền cho target nội bộ. Cách làm này phù hợp khi target công khai biểu diễn một quy trình gồm nhiều giai đoạn.
+The command `ant verify` expresses a user-level goal. Detailed steps are delegated to internal targets. This approach works well when a public target represents a multi-stage workflow.
 
-Cần đặt thứ tự trong `depends` theo đúng yêu cầu công việc. Nếu target sau cần đầu ra của target trước, quan hệ phụ thuộc phải thể hiện điều đó. Không dựa vào vị trí khai báo target trong file để suy ra thứ tự thực thi.
+Order items in `depends` according to actual work requirements. If a downstream target needs an earlier target's output, the dependency relationship must express that. Do not rely on target declaration position in the file to infer execution order.
 
-## 6. Ví dụ build.xml có cả hai nhóm target
+## 6. Example build.xml containing both target groups
 
-Ví dụ dưới đây tổ chức một ứng dụng Java nhỏ. Người dùng có thể gọi `clean`, `compile` hoặc `package`. Các thao tác tạo thư mục và biên dịch được đặt trong target nội bộ.
+The example below organizes a small Java application. Users can invoke `clean`, `compile`, or `package`. Directory creation and compilation operations are placed in internal targets.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -228,7 +228,7 @@ Ví dụ dưới đây tổ chức một ứng dụng Java nhỏ. Người dùng
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="dist.dir" location="${build.dir}/dist"/>
 
-    <!-- Các target hỗ trợ nội bộ -->
+    <!-- Internal helper targets -->
 
     <target name="-prepare-output">
         <mkdir dir="${classes.dir}"/>
@@ -241,20 +241,20 @@ Ví dụ dưới đây tổ chức một ứng dụng Java nhỏ. Người dùng
                includeantruntime="false"/>
     </target>
 
-    <!-- Các target công khai -->
+    <!-- Public targets -->
 
     <target name="clean"
-            description="Xóa kết quả build cũ">
+            description="Remove old build outputs">
         <delete dir="${build.dir}"/>
     </target>
 
     <target name="compile"
             depends="-compile-main"
-            description="Biên dịch mã nguồn Java"/>
+            description="Compile Java source code"/>
 
     <target name="package"
             depends="-compile-main"
-            description="Đóng gói ứng dụng thành JAR">
+            description="Package the application into a JAR">
         <jar destfile="${dist.dir}/inventory.jar"
              basedir="${classes.dir}"/>
     </target>
@@ -262,72 +262,71 @@ Ví dụ dưới đây tổ chức một ứng dụng Java nhỏ. Người dùng
 </project>
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~bash
-# Xem các mục tiêu công khai
+# View public goals
 ant -projecthelp
 
-# Biên dịch
+# Compile
 ant compile
 
-# Đóng gói (target mặc định)
+# Package (default target)
 ant
 
-# Xóa kết quả build
+# Remove build outputs
 ant clean
 ~~~
 
-Với cấu trúc trên:
+With the structure above:
 
-- `ant -projecthelp` hiển thị `clean`, `compile`, `package` trong nhóm target có mô tả.
-- `-prepare-output` và `-compile-main` không xuất hiện trong phần trợ giúp vì tên bắt đầu bằng dấu gạch nối.
-- `ant compile` xử lý `-prepare-output`, rồi `-compile-main`, sau đó hoàn thành target `compile`.
-- `ant package` cũng xử lý các bước nội bộ trước khi tạo JAR.
-- `ant` chọn `package` vì project khai báo `default="package"`.
+- `ant -projecthelp` displays `clean`, `compile`, and `package` under the targets with descriptions.
+- `-prepare-output` and `-compile-main` do not appear in help output because their names start with a hyphen.
+- `ant compile` processes `-prepare-output`, then `-compile-main`, and then completes target `compile`.
+- `ant package` also processes the internal steps before creating the JAR.
+- `ant` selects `package` because the project declares `default="package"`.
 
-Target `clean` được gọi riêng, không nằm trong chuỗi phụ thuộc của `package`. Vì vậy, lệnh đóng gói không tự động xóa thư mục build.
+Target `clean` is invoked separately and is not in `package`'s dependency chain. Therefore, packaging does not automatically delete the build directory.
 
-## 7. Chọn mức độ công khai phù hợp
+## 7. Choosing the right level of visibility
 
-Không phải mọi target đều cần được xem là lệnh dành cho người dùng. Có thể dùng các tiêu chí sau khi thiết kế build file:
+Not every target needs to be treated as a user-facing command. You can apply the following criteria when designing a build file:
 
-| Tiêu chí | Target công khai | Target hỗ trợ nội bộ |
+| Criterion | Public target | Internal helper target |
 |---|---|---|
-| Mục đích | Một công việc người dùng muốn yêu cầu | Một thao tác kỹ thuật phục vụ công việc khác |
-| Người gọi chính | Developer, CI hoặc người vận hành | Các target khác trong build |
-| Tên | Ngắn, ổn định, diễn đạt hành động | Thường có tiền tố `-` và mô tả chi tiết thao tác |
-| Trợ giúp | Nên có `description` để xuất hiện trong Main targets | Có thể dùng tiền tố `-` để ẩn khỏi project help |
-| Phạm vi thay đổi | Nên ổn định vì script bên ngoài có thể gọi | Có thể thay đổi cùng cách triển khai bên trong |
-| Ví dụ | `clean`, `compile`, `test`, `package` | `-prepare-output`, `-compile-main`, `-copy-resources` |
+| Purpose | A workflow action a user wants to request | A technical operation serving other work |
+| Primary caller | Developers, CI, or operators | Other targets in the build |
+| Naming | Short, stable, action-oriented | Typically has a `-` prefix and describes the operation in detail |
+| Help output | Should have `description` to appear in Main targets | Can use `-` prefix to hide from project help |
+| Scope of change | Should stay stable since external scripts may call it | Can change alongside internal implementation |
+| Examples | `clean`, `compile`, `test`, `package` | `-prepare-output`, `-compile-main`, `-copy-resources` |
 
-Một target nên là công khai khi nó biểu diễn một hành động có ý nghĩa độc lập đối với người dùng. Một target nên là nội bộ khi nó chỉ là chi tiết triển khai, thường không cần được gọi riêng và có thể thay đổi cùng cấu trúc build.
+A target should be public when it represents an independently meaningful action for users. A target should be internal when it is merely an implementation detail, generally does not need to be invoked directly, and may evolve with the build structure.
 
-Không nên tạo helper target cho từng task đơn lẻ nếu việc tách đó không tăng khả năng dùng lại hoặc làm rõ trách nhiệm. Quá nhiều target nhỏ khiến người đọc phải lần theo nhiều lớp phụ thuộc. Ngược lại, một target công khai quá lớn chứa toàn bộ thao tác của nhiều giai đoạn sẽ khó bảo trì và khó tái sử dụng. Hãy tách theo trách nhiệm thực tế.
+Do not create a helper target for every single task if splitting does not improve reusability or clarify responsibilities. Too many tiny targets force readers to trace many layers of dependencies. Conversely, an overly large public target containing every operation across multiple stages is hard to maintain and hard to reuse. Split according to real responsibilities.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Cách tổ chức | Vấn đề | Cách cải thiện |
+| Organization pattern | Problem | How to improve |
 |---|---|---|
-| Mọi target đều có tên kỹ thuật và xuất hiện trong trợ giúp | Người dùng khó nhận biết lệnh chính | Tạo các điểm vào công khai, đặt helper với tiền tố `-` |
-| Bỏ description với mục đích ẩn target | Target vẫn có thể xuất hiện trong Other targets | Dùng quy ước tên bắt đầu bằng `-` nếu đó là helper nội bộ |
-| Dùng tiền tố `-` để nghĩ rằng target được bảo vệ | Tiền tố không phải cơ chế phân quyền | Kiểm soát quyền ở môi trường và hệ thống thực thi bên ngoài Ant |
-| Lặp lại cùng task ở nhiều target công khai | Sửa cấu hình phải thực hiện ở nhiều nơi | Tách thao tác dùng chung thành helper target |
-| Một target công khai chứa quá nhiều bước không liên quan | Khó hiểu và khó tái sử dụng | Chia theo trách nhiệm và nối bằng `depends` |
-| Target helper không có mô tả lẫn quy ước tên rõ ràng | Người bảo trì khó hiểu vai trò của nó | Dùng tên helper có ý nghĩa và comment khi cần |
-| Phụ thuộc vòng giữa target | Ant không thể sắp xếp thứ tự thực thi | Thiết kế lại đồ thị phụ thuộc để không có chu trình |
+| Every target has a technical name and appears in help | Users struggle to identify main commands | Create public entry points and give helpers a `-` prefix |
+| Omitting `description` intending to hide a target | Target can still appear under Other targets | Use the hyphen-prefix naming convention for internal helpers |
+| Using `-` prefix assuming the target is protected | The prefix is not an authorization mechanism | Enforce permissions in environments and execution systems outside Ant |
+| Repeating the same tasks across multiple public targets | Configuration changes must be made in multiple places | Extract shared operations into a helper target |
+| A public target contains too many unrelated steps | Hard to understand and hard to reuse | Split by responsibility and connect with `depends` |
+| Helper target has neither a description nor a clear naming convention | Maintainers struggle to understand its role | Use meaningful helper names and comments when needed |
+| Circular dependencies between targets | Ant cannot determine an execution order | Redesign the dependency graph to have no cycles |
 
-Khi đọc một build file lạ, hãy bắt đầu từ các target có mô tả và target mặc định. Sau đó lần theo `depends` để tìm các helper có tiền tố `-`. Cách đọc từ ngoài vào trong giúp hiểu mục tiêu của quy trình trước khi đi sâu vào từng task.
+When reading an unfamiliar build file, start from targets that have descriptions and the default target. Then follow `depends` to locate helpers prefixed with `-`. Reading from the outside in helps you understand the workflow's goals before diving into individual tasks.
 
-## 9. Ghi nhớ
+## 9. Key takeaways
 
-- Ant không có khai báo access modifier cho target. Công khai và nội bộ là quy ước tổ chức build.
-- Target công khai là các điểm vào có ý nghĩa với developer hoặc CI; nên đặt tên rõ ràng và có `description`.
-- Target hỗ trợ nội bộ thực hiện các bước kỹ thuật mà target khác cần dùng lại.
-- Tiền tố `-` là quy ước đánh dấu target nội bộ và khiến target không được liệt kê trong `-projecthelp`.
-- Target không có `description` nhưng không có tiền tố `-` vẫn có thể xuất hiện trong nhóm Other targets.
-- Tiền tố `-` không phải cơ chế bảo mật hay phân quyền.
-- Dùng `depends` để nối các bước và giữ cho giao diện target công khai ổn định khi chi tiết triển khai thay đổi.
+- Ant has no access-modifier declarations for targets. Public and internal are build-organization conventions.
+- Public targets are meaningful entry points for developers or CI; they should be named clearly and have a `description`.
+- Internal helper targets perform technical steps that other targets need to reuse.
+- The `-` prefix is a convention marking internal targets and keeping them out of `-projecthelp`.
+- A target without `description` and without a `-` prefix can still appear in the Other targets group.
+- The `-` prefix is not a security or access-control mechanism.
+- Use `depends` to connect steps and keep the public target interface stable as internal implementation details change.
 
-Một build file được tổ chức tốt cho phép người dùng nhìn thấy một tập lệnh ngắn, có ý nghĩa như `clean`, `compile`, `test` và `package`, trong khi Ant vẫn có thể sử dụng các target phụ trợ để thực hiện từng bước kỹ thuật. Ranh giới này làm cho quy trình build dễ khám phá, dễ gọi từ CI và dễ bảo trì khi cách triển khai thay đổi.
-
+A well-organized build file lets users see a short, meaningful set of commands such as `clean`, `compile`, `test`, and `package`, while Ant still uses helper targets to execute individual technical steps. This boundary makes the build process easy to discover, easy to invoke from CI, and easy to maintain as implementation changes.

@@ -1,137 +1,137 @@
-# Fuzzy query, khoảng cách chỉnh sửa và giới hạn ứng viên trong Elasticsearch
+# Fuzzy Queries, Edit Distance, and Candidate Limits in Elasticsearch
 
-## 1. Bài toán: người dùng gõ sai nhưng vẫn muốn tìm thấy dữ liệu
+## 1. Problem: Users Make Typos Yet Still Expect Relevant Results
 
-Trong chương **Truy vấn chính xác** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta tìm hiểu cách Elasticsearch xử lý những truy vấn gần đúng bằng **fuzzy query**. Module học cách lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Fuzzy matching nằm ở ranh giới giữa truy vấn theo term và trải nghiệm tìm kiếm chịu lỗi gõ sai.
+In the **Exact Match Queries** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we explore how Elasticsearch handles approximate queries using the **fuzzy query**. The module covers indexing and full-text search on documents, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Fuzzy matching sits at the boundary between term-level queries and typo-tolerant search experiences.
 
-Ví dụ catalog có sản phẩm tên **Quick brown fox**. Người dùng nhập nhầm thành **quikc** vì đảo vị trí hai ký tự cuối. Truy vấn exact thông thường không tìm thấy term này, dù người dùng gần như chắc chắn muốn tìm **quick**.
+For example, a catalog has a product named **Quick brown fox**. A user mistypes it as **quikc** by swapping the last two characters. Standard exact queries will not find this term, even though the user almost certainly meant **quick**.
 
-Fuzzy query cho phép tìm các term có khoảng cách chỉnh sửa nằm trong giới hạn cho phép. Nhưng nếu cho phép quá nhiều chỉnh sửa hoặc mở rộng quá nhiều ứng viên, truy vấn có thể tốn CPU và trả về những kết quả không liên quan. Vì vậy cần hiểu ba vấn đề:
+A fuzzy query finds terms within an allowed edit distance. However, allowing too many edits or expanding too many candidates can consume CPU and return irrelevant results. Thus, three aspects must be understood:
 
-1. **Edit distance** đo mức độ khác nhau giữa hai term như thế nào?
-2. **Fuzziness** quyết định số lần sửa tối đa được chấp nhận ra sao?
-3. **Candidate expansion** được giới hạn bằng các tham số prefix, expansion count và rewrite như thế nào?
+1. How **edit distance** measures differences between two terms.
+2. How **fuzziness** determines the maximum allowed number of edits.
+3. How **candidate expansion** is bounded via prefix length, expansion limits, and rewrite strategies.
 
-Sau bài học, bạn có thể chọn giữa fuzzy query và match có fuzziness, đọc các tham số chính, kiểm soát số ứng viên và kiểm tra tác động đến relevance cũng như hiệu năng.
+After this lesson, you will be able to choose between `fuzzy` queries and `match` with fuzziness, read the key parameters, control candidate counts, and evaluate impacts on relevance and performance.
 
-## 2. Fuzzy matching hoạt động trên term đã được lập chỉ mục
+## 2. Fuzzy Matching Operates on Indexed Terms
 
-Elasticsearch không so sánh chuỗi truy vấn với toàn bộ _source theo kiểu tìm chuỗi con. Fuzzy query tạo ra một tập các biến thể của term đầu vào trong giới hạn edit distance, sau đó tìm những term tương ứng trong inverted index.
+Elasticsearch does not compare the query string against raw `_source` like a substring scan. A fuzzy query generates variants of the input term within the edit distance limit, then looks up matching terms in the inverted index.
 
-Ví dụ:
+Example:
 
 ```text
-Term trong index:  quick
-Term người dùng:   quikc
+Term in index:  quick
+User term:      quikc
 
-Biến đổi:
+Transformation:
   quick -> quikc
           ^   ^
-          hai ký tự liền kề đổi chỗ
+          two adjacent characters swapped
 
-Nếu transpositions=true:
-  một phép chuyển vị liền kề được tính là một edit
+If transpositions=true:
+  one adjacent transposition counts as one edit
 ```
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```mermaid
 flowchart TD
-    A["Term truy vấn: quikc"] --> B["Tính giới hạn fuzziness"]
-    B --> C["Sinh/duyệt các term ứng viên trong term dictionary"]
-    C --> D["Giữ ứng viên trong edit distance cho phép"]
-    D --> E["Giới hạn bằng max_expansions và prefix_length"]
-    E --> F["Rewrite thành dạng truy vấn có thể thực thi"]
-    F --> G["Tìm document chứa các term phù hợp"]
+    A["Query term: quikc"] --> B["Compute fuzziness limit"]
+    B --> C["Generate/scan candidate terms in term dictionary"]
+    C --> D["Keep candidates within allowed edit distance"]
+    D --> E["Constrain using max_expansions and prefix_length"]
+    E --> F["Rewrite into an executable query form"]
+    F --> G["Find documents containing matching terms"]
 ```
 
-**Fuzzy matching là tìm term gần giống trong term dictionary**, không phải phép sửa chính tả trên nội dung _source. Elasticsearch không tự thay chuỗi người dùng nhập, không sửa document và không đảm bảo kết quả gần nhất sẽ đứng đầu.
+**Fuzzy matching looks for similar terms in the term dictionary**, not spell-checking raw `_source` content. Elasticsearch does not rewrite the user's input, modify documents, or guarantee that the closest match ranks first.
 
-## 3. Edit distance: chèn, xóa, thay thế và chuyển vị
+## 3. Edit Distance: Insertion, Deletion, Substitution, and Transposition
 
-Edit distance là số thao tác ký tự tối thiểu cần để biến một term thành term khác. Elasticsearch mô tả fuzziness theo **Levenshtein edit distance**, với tùy chọn cho phép chuyển vị hai ký tự liền kề.
+Edit distance is the minimum number of character operations needed to transform one term into another. Elasticsearch defines fuzziness using **Levenshtein edit distance**, with an option to allow adjacent character transpositions.
 
-| Loại thao tác | Ý nghĩa | Ví dụ | Số edit |
+| Operation | Meaning | Example | Edits |
 |---|---|---|---:|
-| **Substitution** | Thay một ký tự bằng ký tự khác. | cat → bat | 1 |
-| **Insertion** | Chèn thêm một ký tự. | cat → cart | 1 |
-| **Deletion** | Xóa một ký tự. | black → lack | 1 |
-| **Transposition** | Đổi chỗ hai ký tự liền kề khi transpositions=true. | act → cat | 1 |
+| **Substitution** | Replace one character with another. | cat → bat | 1 |
+| **Insertion** | Insert an extra character. | cat → cart | 1 |
+| **Deletion** | Delete a character. | black → lack | 1 |
+| **Transposition** | Swap two adjacent characters when `transpositions=true`. | act → cat | 1 |
 
-Nếu tắt transposition, việc đổi chỗ hai ký tự liền kề được tính như hai phép thay thế trong ví dụ đơn giản này. Tham số transpositions mặc định là true.
+If transpositions are disabled, swapping two adjacent characters counts as two substitutions in this simple example. The `transpositions` parameter defaults to `true`.
 
-### 3.1. Ví dụ khoảng cách
+### 3.1. Distance Examples
 
-| Term gốc | Term nhập | Thao tác | Khoảng cách khi cho phép transposition |
+| Original term | Typed term | Operation | Distance with transpositions enabled |
 |---|---|---|---:|
-| quick | quikc | Đổi k và c ở cuối term | 1 |
-| book | boook | Chèn một o | 1 |
-| phone | fone | Thay p bằng f và xóa h | 2 |
-| cat | cut | Thay a bằng u | 1 |
-| search | searhc | Chuyển vị c và h | 1 |
+| quick | quikc | Swap k and c at the end | 1 |
+| book | boook | Insert one o | 1 |
+| phone | fone | Substitute p with f and delete h | 2 |
+| cat | cut | Substitute a with u | 1 |
+| search | searhc | Transpose c and h | 1 |
 
-Khoảng cách không đo độ gần về nghĩa. car và bus có thể gần nhau về ngữ cảnh giao thông nhưng edit distance lớn; cat và bat chỉ khác một ký tự nhưng nghĩa khác nhau. Fuzzy query giải quyết lỗi chính tả ở cấp term, không phải tìm kiếm đồng nghĩa.
+Distance does not measure semantic proximity. `car` and `bus` may be related in a transport context yet have a large edit distance; `cat` and `bat` differ by one character yet mean completely different things. Fuzzy queries address term-level typos, not synonym search.
 
-### 3.2. Vì sao chỉ cho phép tối đa hai edit?
+### 3.2. Why Is Only Up to Two Edits Allowed?
 
-Fuzzy query của Elasticsearch giới hạn fuzziness ở mức tối đa **2**. Nếu cho phép nhiều thay đổi hơn, số biến thể có thể tăng nhanh và độ chính xác giảm mạnh. Với term ngắn, một ký tự khác biệt đã có thể làm thay đổi phần lớn chuỗi; vì vậy không nên áp dụng cùng một ngưỡng cho mọi độ dài term.
+Elasticsearch's fuzzy query caps fuzziness at **2**. Allowing more edits causes the number of variants to explode and precision to drop sharply. For short terms, even a single-character difference changes most of the string; therefore, you should not apply the same threshold across all term lengths.
 
-## 4. Fuzziness: chọn số edit được phép
+## 4. Fuzziness: Choosing the Allowed Edit Count
 
-Tham số fuzziness xác định khoảng cách chỉnh sửa tối đa:
+The `fuzziness` parameter sets the maximum allowed edit distance:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| 0 | Khớp chính xác, không cho phép edit. |
-| 1 | Cho phép tối đa một edit. |
-| 2 | Cho phép tối đa hai edit. |
-| AUTO | Tự chọn ngưỡng theo độ dài term. |
+| 0 | Exact match; zero edits allowed. |
+| 1 | At most one edit allowed. |
+| 2 | At most two edits allowed. |
+| AUTO | Automatically picks threshold based on term length. |
 
-Trong phần lớn tình huống tìm kiếm tự do, AUTO là điểm khởi đầu hợp lý vì term ngắn được xử lý nghiêm ngặt hơn term dài.
+In most free-text search scenarios, `AUTO` is a sensible starting point because short terms are treated more strictly than long terms.
 
-### 4.1. Ngưỡng mặc định của AUTO
+### 4.1. Default Thresholds of `AUTO`
 
-AUTO mặc định tương đương AUTO:3,6:
+`AUTO` defaults to `AUTO:3,6`:
 
-| Độ dài term | Fuzziness | Ý nghĩa |
+| Term length | Fuzziness | Meaning |
 |---:|---:|---|
-| 0–2 ký tự | 0 | Phải khớp chính xác. |
-| 3–5 ký tự | 1 | Cho phép một edit. |
-| Trên 5 ký tự | 2 | Cho phép tối đa hai edit. |
+| 0–2 characters | 0 | Must match exactly. |
+| 3–5 characters | 1 | Allows one edit. |
+| Over 5 characters | 2 | Allows up to two edits. |
 
-Ví dụ:
+Examples:
 
-| Term | Độ dài | AUTO cho phép |
+| Term | Length | `AUTO` allows |
 |---|---:|---:|
-| id | 2 | 0 edit |
+| id | 2 | 0 edits |
 | cat | 3 | 1 edit |
 | quick | 5 | 1 edit |
-| search | 6 | 2 edit |
-| elasticsearch | 13 | 2 edit |
+| search | 6 | 2 edits |
+| elasticsearch | 13 | 2 edits |
 
-AUTO:[low],[high] cho phép điều chỉnh các ngưỡng theo độ dài term. Hãy thử nghiệm trên bộ truy vấn thực tế trước khi thay đổi ngưỡng mặc định; tăng fuzziness không đồng nghĩa tăng chất lượng tìm kiếm.
+`AUTO:[low],[high]` allows tuning thresholds by term length. Test on real query sets before changing defaults; increasing fuzziness does not automatically improve search quality.
 
-### 4.2. Vì sao term ngắn cần nghiêm ngặt?
+### 4.2. Why Do Short Terms Need Strictness?
 
-Giả sử người dùng nhập id, ip, db hoặc mã gồm hai ký tự. Nếu cho phép một edit, rất nhiều term không liên quan có thể trở thành ứng viên. AUTO giữ các term ngắn ở mức exact match để tránh mở rộng quá rộng.
+Suppose a user enters `id`, `ip`, `db`, or a two-character code. Allowing one edit would turn huge numbers of unrelated terms into candidates. `AUTO` keeps short terms as exact matches to avoid overly broad expansion.
 
-Với mã nghiệp vụ ngắn, identifier hoặc SKU, thường nên ưu tiên keyword và exact query. Chỉ bật fuzzy khi đã xác định rõ cách người dùng thường nhập sai và có bộ kiểm thử cho các trường hợp đó.
+For short business codes, identifiers, or SKUs, usually prefer `keyword` and exact queries. Enable fuzzy matching only after identifying common user typo patterns and preparing tests for those cases.
 
-## 5. Fuzzy query và match có fuzziness khác nhau
+## 5. `fuzzy` Query vs. `match` with Fuzziness
 
-Đây là khác biệt quan trọng nhất khi thiết kế Query DSL.
+This is the most important distinction when designing Query DSL.
 
-| Tiêu chí | Fuzzy query | Match với fuzziness |
+| Criterion | `fuzzy` query | `match` with fuzziness |
 |---|---|---|
-| Loại query | Term-level query. | Full-text query. |
-| Phân tích chuỗi truy vấn | Không chạy analyzer toàn văn như match. | Phân tích chuỗi theo analyzer của field hoặc analyzer được chỉ định. |
-| Phạm vi fuzzy | Một term được cung cấp trong value. | Fuzzy matching được áp dụng cho từng term sau khi phân tích query. |
-| Phù hợp | Một term đã chuẩn hóa, field keyword hoặc term cụ thể. | Tên, tiêu đề, mô tả có nhiều từ. |
-| Kiểm soát logic nhiều từ | Không tự phân tích câu thành các term. | Có operator, minimum_should_match và các tùy chọn full-text khác. |
+| Query type | Term-level query. | Full-text query. |
+| Query string analysis | Does not run full-text analyzer like `match`. | Analyzes the string using the field's analyzer or a specified analyzer. |
+| Fuzzy scope | A single term provided in `value`. | Fuzzy matching is applied to each term produced after analyzing the query. |
+| Best suited for | A single normalized term, `keyword` field, or specific term. | Multi-word names, titles, descriptions. |
+| Multi-word logic control | Does not tokenize sentences into terms. | Has `operator`, `minimum_should_match`, and other full-text options. |
 
-### 5.1. Fuzzy query: một term cụ thể
+### 5.1. `fuzzy` Query: A Specific Term
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -147,13 +147,13 @@ GET /products/_search
 }
 ```
 
-Giá trị quikc được dùng như term để tìm biến thể gần giống. Nếu field title là text và analyzer lúc index đã chuyển term thành chữ thường, hãy gửi giá trị phù hợp với term được lưu, ví dụ quikc. Fuzzy query không tự chạy toàn bộ pipeline analyzer để tách câu và chuyển chữ hoa/thường như match.
+The value `quikc` is used as the term to find similar variants. If `title` is `text` and the index-time analyzer lowercased terms, send a value compatible with the stored terms, e.g., `quikc`. A `fuzzy` query does not automatically run the full analyzer pipeline to split sentences and lowercase characters like `match`.
 
-Vì thế, fuzzy query thích hợp khi bạn biết rõ term cần so sánh. Không nên gửi một câu nhiều từ vào value rồi mong Elasticsearch tự tách và fuzzy từng từ.
+Thus, `fuzzy` works well when you already know the specific term to compare. Do not send a multi-word sentence into `value` expecting Elasticsearch to split and fuzz each word automatically.
 
-### 5.2. Match query: phân tích câu trước khi fuzzy
+### 5.2. `match` Query: Analyze the Sentence Before Fuzzing
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -170,13 +170,13 @@ GET /products/_search
 }
 ```
 
-Với analyzer standard thông thường, chuỗi truy vấn được phân tích thành các term tương ứng, thường là quikc và fox, sau đó fuzzy matching được tạo cho từng term phù hợp. operator: and yêu cầu các term sau phân tích đều phải thỏa điều kiện.
+With the standard analyzer, the query string is analyzed into corresponding terms—typically `quikc` and `fox`—and fuzzy matching is generated for each eligible term. `operator: and` requires all analyzed terms to match.
 
-Điều này phù hợp với tiêu đề hoặc mô tả có nhiều từ. Tuy nhiên, fuzziness không biến cả câu thành một phép đo edit distance duy nhất. Nó hoạt động trên **các term riêng lẻ** được analyzer tạo ra.
+This fits multi-word titles or descriptions. However, fuzziness does not turn the whole sentence into a single edit-distance check. It operates on **individual terms** emitted by the analyzer.
 
-### 5.3. Tránh nhầm với exact match
+### 5.3. Avoid Confusing with Exact Match
 
-Với field text dùng analyzer lowercase:
+On a `text` field using a lowercase analyzer:
 
 ```http
 GET /products/_search
@@ -189,24 +189,24 @@ GET /products/_search
 }
 ```
 
-Truy vấn term không thực hiện phân tích toàn văn như match. Nếu inverted index lưu term quick, truy vấn QUICK có thể không khớp. Dùng match nếu muốn analyzer xử lý chữ hoa/thường; dùng term khi đã biết chính xác term cần tra.
+The `term` query does not run full-text analysis like `match`. If the inverted index stores `quick`, querying `QUICK` may not match. Use `match` if you want the analyzer to normalize case; use `term` when you already know the exact indexed term.
 
-## 6. Các tham số kiểm soát fuzzy expansion
+## 6. Parameters Controlling Fuzzy Expansion
 
-Một fuzzy query có các tham số quan trọng sau:
+A fuzzy query has these key parameters:
 
-| Tham số | Mặc định | Vai trò |
+| Parameter | Default | Role |
 |---|---:|---|
-| value | Bắt buộc | Term muốn tìm. |
-| fuzziness | Tùy cấu hình query | Khoảng cách edit tối đa. |
-| max_expansions | 50 | Số biến thể term tối đa được tạo/giữ cho expansion. |
-| prefix_length | 0 | Số ký tự đầu phải giữ nguyên. |
-| transpositions | true | Cho phép đổi chỗ hai ký tự liền kề tính là một edit. |
-| rewrite | constant_score_blended | Cách chuyển multi-term fuzzy query thành dạng thực thi. |
+| `value` | Required | Term to look up. |
+| `fuzziness` | Depends on query config | Maximum edit distance. |
+| `max_expansions` | 50 | Maximum number of variant terms generated/retained for expansion. |
+| `prefix_length` | 0 | Number of leading characters that must stay unchanged. |
+| `transpositions` | true | Whether swapping two adjacent characters counts as one edit. |
+| `rewrite` | `constant_score_blended` | How the multi-term fuzzy query is rewritten for execution. |
 
-### 6.1. Prefix length: giữ nguyên phần đầu
+### 6.1. `prefix_length`: Preserving the Beginning
 
-prefix_length xác định số ký tự đầu của term phải giống nhau. Ví dụ:
+`prefix_length` specifies how many leading characters of the term must match identically. Example:
 
 ```json
 {
@@ -216,21 +216,21 @@ prefix_length xác định số ký tự đầu của term phải giống nhau. 
 }
 ```
 
-Với prefix_length: 1, ký tự đầu q phải giữ nguyên; các phép sửa chỉ được áp dụng sau phần prefix này.
+With `prefix_length: 1`, the first character `q` must remain unchanged; edits are only allowed after this prefix.
 
-| Giá trị | Hệ quả |
+| Value | Consequence |
 |---:|---|
-| 0 | Không cố định ký tự đầu; có thể tìm cả lỗi ở đầu term nhưng phạm vi ứng viên rộng hơn. |
-| 1 | Ký tự đầu phải trùng; giảm một phần ứng viên. |
-| 2 | Hai ký tự đầu phải trùng; giảm thêm ứng viên nhưng bỏ qua lỗi ở hai ký tự đầu. |
+| 0 | No fixed starting characters; can catch typos at the very beginning of the term, though candidate scope is wider. |
+| 1 | First character must match; reduces candidate count somewhat. |
+| 2 | First two characters must match; reduces candidates further, though typos in the first two characters are missed. |
 
-Tăng prefix_length thường giúp giảm công việc expansion, nhưng có thể làm mất kết quả nếu người dùng gõ sai ngay phần đầu. Không có giá trị tối ưu cho mọi ngôn ngữ và mọi loại dữ liệu.
+Increasing `prefix_length` generally reduces expansion work, but can miss results if users mistype the start of a word. There is no single optimal value for all languages and datasets.
 
-### 6.2. Max expansions: giới hạn số ứng viên
+### 6.2. `max_expansions`: Capping Candidate Terms
 
-max_expansions giới hạn số term biến thể được xét. Mặc định là 50. Giá trị cao cho phép nhiều term tương tự hơn, nhưng cũng có thể làm truy vấn chậm, nhất là khi prefix_length bằng 0.
+`max_expansions` caps how many variant terms are considered. The default is 50. Higher values allow more similar terms, though they can slow down queries, especially when `prefix_length` is 0.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -241,13 +241,13 @@ Ví dụ:
 }
 ```
 
-Hãy hiểu max_expansions là giới hạn **term ứng viên**, không phải số document kết quả. Một term có thể xuất hiện trong rất nhiều document; ngược lại, nhiều term ứng viên có thể cùng dẫn đến một tập document.
+Understand `max_expansions` as a limit on **candidate terms**, not returned document counts. One term may appear in many documents; conversely, many candidate terms may point to the same set of documents.
 
-Nếu giới hạn quá thấp, một số term hợp lệ trong edit distance có thể không được xét. Nếu quá cao, chi phí rewrite và thực thi tăng. Nên đo lường bằng tập dữ liệu và truy vấn đại diện.
+If the cap is too low, some valid terms within the edit distance may be omitted. If too high, rewrite and execution costs rise. Measure on representative datasets and queries.
 
-### 6.3. Transpositions: xử lý lỗi đảo hai ký tự
+### 6.3. `transpositions`: Handling Adjacent Swapped Characters
 
-Mặc định transpositions là true, nên đổi chỗ hai ký tự liền kề được tính như một edit:
+By default, `transpositions` is `true`, so swapping two adjacent characters counts as a single edit:
 
 ```http
 GET /products/_search
@@ -266,7 +266,7 @@ GET /products/_search
 }
 ```
 
-So sánh với:
+Compare with:
 
 ```http
 GET /products/_search
@@ -285,37 +285,37 @@ GET /products/_search
 }
 ```
 
-Trong ví dụ quikc so với quick, bật transposition cho phép một lần đổi vị trí ký tự liền kề. Khi tắt, phép chuyển vị không còn được tính là một edit duy nhất; fuzziness bằng 1 có thể không đủ để khớp.
+In the `quikc` vs. `quick` example, enabling transpositions allows a single adjacent character swap. When disabled, that swap no longer counts as a single edit; `fuzziness: 1` may be insufficient to match.
 
-### 6.4. Rewrite: chuyển query để thực thi
+### 6.4. `rewrite`: Transforming the Query for Execution
 
-Fuzzy là một dạng multi-term query. Lucene không thực thi trực tiếp cấu trúc fuzzy ở dạng ban đầu; Elasticsearch phải **rewrite** thành dạng đơn giản hơn như boolean query hoặc bit set.
+Fuzzy is a form of multi-term query. Lucene does not execute the fuzzy construct directly in its raw form; Elasticsearch must **rewrite** it into simpler structures such as a boolean query or bit set.
 
-rewrite ảnh hưởng:
+`rewrite` affects:
 
-- Cách tính relevance score cho document khớp.
-- Cách query được chuyển đổi để thực thi.
-- Các term nào được đưa vào boolean query nếu dùng cách rewrite dựa trên top terms.
+- How relevance scores are computed for matching documents.
+- How the query is transformed for execution.
+- Which terms are included in the boolean query when using a top-terms rewrite mode.
 
-Giá trị mặc định của fuzzy query là constant_score_blended. Các lựa chọn khác có thể bao gồm constant_score, constant_score_boolean, scoring_boolean, top_terms_blended_freqs_N, top_terms_boost_N và top_terms_N.
+The default for `fuzzy` queries is `constant_score_blended`. Other options can include `constant_score`, `constant_score_boolean`, `scoring_boolean`, `top_terms_blended_freqs_N`, `top_terms_boost_N`, and `top_terms_N`.
 
-Đây là tham số dành cho người dùng có kinh nghiệm. Thay đổi rewrite có thể ảnh hưởng hiệu năng và relevance; hãy giữ mặc định cho tới khi có bằng chứng đo lường cho thấy cần thay đổi.
+This is an advanced parameter. Changing `rewrite` can impact performance and relevance; stick with the default until measurements show a need to change it.
 
-## 7. Fuzzy query không xếp hạng theo khoảng cách chỉnh sửa đơn thuần
+## 7. Fuzzy Queries Do Not Rank Purely by Edit Distance
 
-Một hiểu lầm thường gặp là document có term cách query một edit sẽ luôn đứng trên document cách hai edit. Điều đó **không được bảo đảm**.
+A common misconception is that a document with a term 1 edit away will always rank above a document with a term 2 edits away. That is **not guaranteed**.
 
-Với rewrite mặc định constant_score_blended, các document khớp được gán score theo boost của query. Vì vậy fuzzy query mặc định không phải bảng xếp hạng “term nào gần chính tả nhất thì đứng đầu”.
+With the default `constant_score_blended` rewrite, matching documents receive scores based on the query's boost. Thus, a default fuzzy query is not a ranking of “closest spelling first”.
 
-Trong match có fuzziness, rewrite mặc định khác: top_terms_blended_freqs_N, trong đó N được lấy từ max_expansions. Score chịu ảnh hưởng bởi cơ chế blended term frequencies và similarity. Dù vậy, _score vẫn không đơn giản bằng nghịch đảo edit distance.
+In `match` with fuzziness, the default rewrite differs: `top_terms_blended_freqs_N`, where N comes from `max_expansions`. Scores are influenced by blended term frequencies and similarity. Even then, `_score` is still not simply the inverse of edit distance.
 
-Nếu sản phẩm cần hiển thị gợi ý chính tả theo thứ tự gần nhất, hãy đánh giá **Suggesters** hoặc một pipeline ranking riêng. Không suy luận thứ tự chính tả từ _score của fuzzy query.
+If a product needs spelling suggestions ordered by closest distance, evaluate **Suggesters** or a dedicated ranking pipeline. Do not infer spelling closeness order from fuzzy `_score`.
 
-## 8. Thực hành: tạo index và dữ liệu kiểm thử
+## 8. Lab: Creating an Index and Test Data
 
-Các bước dưới đây chạy trong **Kibana Dev Tools Console**. Dùng index lab riêng lab-fuzzy-search-008; cần cluster hoạt động và quyền tạo index, ghi document, tìm kiếm. Một primary shard và không replica chỉ giúp bài lab đơn giản trên cluster một data node, không phải cấu hình production.
+The following steps run in **Kibana Dev Tools Console**. Use a dedicated lab index `lab-fuzzy-search-008`; you need a running cluster and permissions to create indices, write documents, and search. One primary shard and zero replicas keep the lab simple on a single-node cluster and are not a production configuration.
 
-### 8.1. Tạo mapping
+### 8.1. Create the Mapping
 
 ```http
 PUT /lab-fuzzy-search-008
@@ -336,11 +336,11 @@ PUT /lab-fuzzy-search-008
 }
 ```
 
-Field title và description là text, phù hợp với full-text analyzer và match query. Field sku, product_id, category là keyword, phù hợp với exact match và aggregation. Lab không khai báo custom analyzer để người học quan sát hành vi mặc định.
+`title` and `description` are `text`, suitable for full-text analyzers and `match` queries. `sku`, `product_id`, and `category` are `keyword`, suitable for exact matches and aggregations. The lab declares no custom analyzer so learners can observe default behavior.
 
-Nếu index lab đã tồn tại, kiểm tra trước hoặc chọn tên khác; không xóa index khi chưa xác minh dữ liệu.
+If the lab index already exists, inspect it first or choose a different name; never delete indices without verifying data.
 
-### 8.2. Ghi các document mẫu
+### 8.2. Write Sample Documents
 
 ```http
 PUT /lab-fuzzy-search-008/_doc/p001?refresh=wait_for
@@ -380,11 +380,11 @@ PUT /lab-fuzzy-search-008/_doc/p004?refresh=wait_for
 }
 ```
 
-refresh=wait_for giúp các request search trong lab nhìn thấy document vừa ghi. Không cần dùng tham số này cho mọi thao tác ghi ở hệ thống ingest có tải cao.
+`refresh=wait_for` lets lab search requests see newly written documents. You do not need this parameter on every write in high-throughput ingest systems.
 
-## 9. Chạy fuzzy query và so sánh kết quả
+## 9. Running Fuzzy Queries and Comparing Results
 
-### 9.1. Tìm term bị đảo ký tự
+### 9.1. Finding a Term with Transposed Characters
 
 ```http
 GET /lab-fuzzy-search-008/_search
@@ -404,9 +404,9 @@ GET /lab-fuzzy-search-008/_search
 }
 ```
 
-Term quick trong inverted index khác quikc bởi một chuyển vị ký tự liền kề. Với các tham số trên, document p001 và p004 có thể khớp vì title chứa term quick.
+The term `quick` in the inverted index differs from `quikc` by one adjacent character transposition. With the parameters above, documents `p001` and `p004` match because their titles contain the term `quick`.
 
-### 9.2. Tắt transposition
+### 9.2. Disabling Transpositions
 
 ```http
 GET /lab-fuzzy-search-008/_search
@@ -426,9 +426,9 @@ GET /lab-fuzzy-search-008/_search
 }
 ```
 
-Khi tắt transposition, term quick không còn cách quikc một edit theo cấu hình này. So sánh tập hit giữa hai request để hiểu vai trò của transpositions.
+When transpositions are disabled, `quick` is no longer within 1 edit of `quikc` under this configuration. Compare the hit sets between the two requests to see the role of `transpositions`.
 
-### 9.3. So sánh exact term và fuzzy
+### 9.3. Comparing Exact `term` and `fuzzy`
 
 ```http
 GET /lab-fuzzy-search-008/_search
@@ -453,11 +453,11 @@ GET /lab-fuzzy-search-008/_search
 }
 ```
 
-Truy vấn term tìm đúng term quikc, thường không có hit trong dữ liệu mẫu. Fuzzy query tìm các term gần giống như quick. Điều này không có nghĩa fuzzy tự phân tích câu hoặc tự chuyển chữ hoa/thường.
+The `term` query looks for the exact term `quikc` and typically yields no hits in the sample data. The `fuzzy` query finds similar terms like `quick`. This does not mean `fuzzy` automatically tokenizes sentences or lowercases letters.
 
-## 10. Dùng match với fuzziness cho tiêu đề nhiều từ
+## 10. Using `match` with Fuzziness for Multi-Word Titles
 
-Với dữ liệu văn bản, match thường là lựa chọn dễ kiểm soát hơn vì analyzer phân tích chuỗi truy vấn trước:
+For text data, `match` is usually easier to control because the analyzer processes the query string first:
 
 ```http
 GET /lab-fuzzy-search-008/_search
@@ -478,11 +478,11 @@ GET /lab-fuzzy-search-008/_search
 }
 ```
 
-Analyzer standard thông thường chuẩn hóa chữ hoa/thường và tách chuỗi thành term. Fuzzy matching được tạo cho các term phù hợp sau phân tích. Với operator: and, cả quikc và fox phải tìm được term tương ứng trong document.
+The standard analyzer normalizes letter case and splits the string into terms. Fuzzy matching is generated for eligible analyzed terms. With `operator: and`, both `quikc` and `fox` must find corresponding terms in the document.
 
-Thử thay operator: and bằng or để quan sát sự khác biệt. or có thể tăng recall nhưng trả thêm document chỉ khớp một phần truy vấn. Nếu cần kiểm soát số term bắt buộc, hãy tìm hiểu minimum_should_match.
+Try changing `operator: and` to `or` to observe the difference. `or` can increase recall, though it returns additional documents matching only part of the query. If you need control over how many terms are required, explore `minimum_should_match`.
 
-### 10.1. Fuzzy trên nhiều field bằng multi_match
+### 10.1. Fuzzy Across Multiple Fields with `multi_match`
 
 ```http
 GET /lab-fuzzy-search-008/_search
@@ -501,62 +501,62 @@ GET /lab-fuzzy-search-008/_search
 }
 ```
 
-title^3 tăng trọng số của field tiêu đề so với mô tả. best_fields tìm theo từng field và ưu tiên điểm của field phù hợp nhất. Fuzzy matching có thể giúp chịu lỗi gõ ở các term của truy vấn.
+`title^3` boosts the weight of the title field relative to the description. `best_fields` searches each field and prioritizes the score of the best-matching field. Fuzzy matching helps tolerate typos in the query terms.
 
-### 10.2. Những kiểu multi_match không hỗ trợ fuzziness
+### 10.2. `multi_match` Types That Do Not Support Fuzziness
 
-Không phải kiểu multi_match nào cũng nhận fuzziness:
+Not every `multi_match` type accepts `fuzziness`:
 
-| type | Fuzziness |
+| `type` | Fuzziness |
 |---|---|
-| best_fields | Hỗ trợ. |
-| most_fields | Hỗ trợ. |
-| phrase | Không hỗ trợ. |
-| phrase_prefix | Không hỗ trợ. |
-| cross_fields | Không hỗ trợ. |
-| bool_prefix | Fuzzy có thể áp dụng cho các term tạo term query, nhưng không tác động lên prefix query của term cuối. |
+| `best_fields` | Supported. |
+| `most_fields` | Supported. |
+| `phrase` | Not supported. |
+| `phrase_prefix` | Not supported. |
+| `cross_fields` | Not supported. |
+| `bool_prefix` | Fuzziness can apply to terms producing term queries, but does not apply to the prefix query of the final term. |
 
-Nếu yêu cầu nghiệp vụ là cụm từ chính xác hoặc prefix autocomplete, cần chọn query phù hợp thay vì cố bật fuzziness cho mọi kiểu.
+If business requirements call for exact phrases or prefix autocomplete, pick the appropriate query instead of trying to enable fuzziness everywhere.
 
-## 11. Giới hạn hiệu năng và search.allow_expensive_queries
+## 11. Performance Limits and `search.allow_expensive_queries`
 
-Fuzzy query phải tìm các term gần giống trong term dictionary, sinh hoặc duyệt các expansion, rồi rewrite query để thực thi. Chi phí phụ thuộc:
+A fuzzy query must look up similar terms in the term dictionary, generate or traverse expansions, and rewrite the query for execution. Cost depends on:
 
-- Độ dài term và số edit được phép.
-- prefix_length giữ nguyên bao nhiêu ký tự đầu.
-- max_expansions cho phép bao nhiêu term ứng viên.
-- Số term trong câu query khi dùng match hoặc multi_match.
-- Kích thước term dictionary, số shard và cấu trúc dữ liệu.
-- Rewrite method và các query khác được kết hợp.
+- Term length and allowed edit count.
+- How many starting characters `prefix_length` keeps fixed.
+- How many candidate terms `max_expansions` permits.
+- Number of terms in the query when using `match` or `multi_match`.
+- Term dictionary size, shard count, and data structure.
+- Rewrite method and other combined queries.
 
-**Không nên đặt max_expansions cao cùng prefix_length: 0 một cách tùy tiện.** Tài liệu Elastic cảnh báo cấu hình đó có thể làm hiệu năng kém do phải xem xét nhiều biến thể.
+**Do not arbitrarily set a high `max_expansions` together with `prefix_length: 0`.** Elastic documentation warns that such configurations can cause poor performance due to evaluating many variants.
 
-### 11.1. Khi cluster tắt expensive queries
+### 11.1. When a Cluster Disables Expensive Queries
 
-Nếu cluster đặt:
+If a cluster sets:
 
 ```yaml
 search.allow_expensive_queries: false
 ```
 
-Fuzzy query sẽ không được thực thi. Match query có fuzziness cũng trả lỗi khi fuzzy matching cần chạy; trường hợp lenient: true có thể khiến field đó không khớp document thay vì ném lỗi theo cách thông thường.
+Fuzzy queries will not execute. `match` queries with fuzziness also return an error when fuzzy matching needs to run; setting `lenient: true` may cause the field to match no documents instead of throwing the usual error.
 
-Đây là kiểm soát cấp cluster nhằm hạn chế các query có chi phí cao. Không nên tự bật setting trên production chỉ để làm một request fuzzy chạy được. Hãy xem lại nhu cầu, giới hạn ứng viên, prefix, query design và chính sách vận hành.
+This is a cluster-level control to curb costly queries. Do not enable this setting in production just to make a fuzzy request work. Review the requirement, candidate limits, prefix, query design, and operational policies.
 
-### 11.2. Chiến lược giảm số ứng viên
+### 11.2. Strategies to Reduce Candidate Counts
 
-| Cách làm | Lợi ích | Đánh đổi |
+| Approach | Benefit | Trade-off |
 |---|---|---|
-| Dùng AUTO | Giữ term ngắn nghiêm ngặt hơn. | Term dài vẫn có thể cho phép hai edit. |
-| Tăng prefix_length | Giảm số term có prefix không phù hợp. | Lỗi ở đầu từ có thể không được tìm thấy. |
-| Giảm max_expansions | Giới hạn số term expansion. | Có thể bỏ lỡ term hợp lệ. |
-| Giới hạn field bằng multi_match.fields | Tránh fuzzy trên mọi field. | Cần chọn field đúng theo nghiệp vụ. |
-| Giảm số token truy vấn | Giảm số fuzzy query con được tạo. | Cần UX hoặc logic xử lý query phù hợp. |
-| Dùng exact match trước, fuzzy fallback sau | Truy vấn phổ biến có thể dùng đường đi rẻ hơn. | Cần thiết kế hai giai đoạn và xử lý kết quả. |
+| Use `AUTO` | Keeps short terms stricter. | Long terms can still allow two edits. |
+| Increase `prefix_length` | Eliminates terms with mismatched prefixes. | Typos at the very start of a word may be missed. |
+| Decrease `max_expansions` | Caps expanded term count. | May miss valid terms. |
+| Limit fields via `multi_match.fields` | Avoids fuzzing across every field. | Must select fields carefully per business need. |
+| Reduce query token count | Reduces child fuzzy queries generated. | Requires suitable UX or query preprocessing logic. |
+| Exact match first, fuzzy fallback second | Common queries take a cheaper path. | Requires a two-stage design and result handling. |
 
-### 11.3. Dùng filter để thu hẹp tập document
+### 11.3. Using Filters to Narrow the Document Set
 
-Có thể kết hợp fuzzy với điều kiện filter nghiệp vụ:
+You can combine fuzziness with business filter conditions:
 
 ```http
 GET /lab-fuzzy-search-008/_search
@@ -587,11 +587,11 @@ GET /lab-fuzzy-search-008/_search
 }
 ```
 
-Filter giúp giới hạn document theo điều kiện cấu trúc như category, tenant hoặc trạng thái. Nó không làm thay đổi edit distance của fuzzy query, nhưng có thể giúp kết quả phù hợp hơn với phạm vi nghiệp vụ.
+Filters constrain documents by structural conditions such as category, tenant, or status. They do not change the edit distance of the fuzzy query, but can make results align better with business boundaries.
 
-## 12. Analyzer, normalization và fuzzy matching
+## 12. Analyzers, Normalization, and Fuzzy Matching
 
-Fuzzy matching so sánh term trong inverted index. Do đó cần hiểu analyzer đã biến đổi chuỗi như thế nào:
+Fuzzy matching compares terms in the inverted index. Therefore, you must understand how the analyzer transformed strings:
 
 ```text
 _source.title: "QUICK Brown Fox"
@@ -604,49 +604,49 @@ standard analyzer
         +--> fox
 ```
 
-Với match query, analyzer cũng xử lý chuỗi truy vấn trước khi fuzzy matching. Với fuzzy query trực tiếp, không có bước phân tích toàn văn tương tự; giá trị phải tương thích với term đã được index.
+With `match`, the analyzer also processes the query string before fuzzy matching. With a direct `fuzzy` query, there is no equivalent full-text analysis step; the value must be compatible with indexed terms.
 
-### 12.1. Case và dấu
+### 12.1. Casing and Diacritics
 
-Nếu analyzer lowercase, term được index có thể là quick, không phải QUICK. Một fuzzy query trực tiếp gửi QUICK có thể không khớp term quick vì query không chạy lowercase analyzer. Match query sẽ phân tích input theo analyzer tương ứng.
+If the analyzer lowercases, the indexed term is `quick`, not `QUICK`. A direct `fuzzy` query sending `QUICK` may fail to match `quick` because the query does not run the lowercase analyzer. A `match` query analyzes the input with the corresponding analyzer.
 
-Tương tự, fuzzy không tự hiểu hai từ khác dấu là tương đương. Nếu analyzer dùng asciifolding hoặc ICU folding, term trong index có thể đã được chuẩn hóa. Hãy kiểm tra _analyze trước khi điều chỉnh fuzziness.
+Similarly, fuzzy does not automatically consider two words with different diacritics equivalent. If an analyzer uses `asciifolding` or ICU folding, indexed terms may already be normalized. Check `_analyze` before tuning fuzziness.
 
-### 12.2. Stop words và synonym
+### 12.2. Stop Words and Synonyms
 
-Fuzziness trong match không được áp dụng cho các term có synonym hoặc các trường hợp analyzer tạo nhiều token tại cùng một position. Những trường hợp đó được xử lý bằng synonym query chuyên biệt và không hỗ trợ fuzzy expansion theo cùng cách.
+Fuzziness in `match` is not applied to terms with synonyms or cases where an analyzer produces multiple tokens at the same position. Those cases are handled by specialized synonym queries and do not support fuzzy expansion in the same way.
 
-Nếu pipeline có synonym, hãy kiểm tra analyzer và Query DSL bằng những ví dụ nhỏ. Đừng giả định tất cả token được sinh ra đều nhận cùng hành vi fuzzy.
+If a pipeline includes synonyms, test the analyzer and Query DSL using small examples. Do not assume every emitted token receives identical fuzzy behavior.
 
-### 12.3. Không dùng fuzzy để thay thế stemming
+### 12.3. Do Not Use Fuzzy to Replace Stemming
 
-Fuzzy xử lý lỗi ký tự, ví dụ runing gần running. Stemming xử lý quan hệ hình thái như running, runs, ran theo thuật toán/ngôn ngữ. Hai vấn đề khác nhau:
+Fuzzy handles character typos, such as `runing` close to `running`. Stemming handles morphological relationships like `running`, `runs`, and `ran` via linguistic algorithms. The two problems differ:
 
-| Nhu cầu | Công cụ thường phù hợp |
+| Need | Typically suitable tool |
 |---|---|
-| Sai một ký tự khi nhập | Fuzzy query. |
-| Thiếu dấu hoặc khác dạng Unicode | Analyzer/normalizer phù hợp. |
-| Khác dạng biến đổi của một từ | Stemming hoặc lemmatization theo ngôn ngữ. |
-| Từ đồng nghĩa | Synonym filter/query. |
-| Tìm theo nghĩa gần nhau | Semantic/vector search. |
-| Tìm prefix khi đang nhập | Prefix, edge n-gram hoặc search-as-you-type. |
+| Single-character typing error | Fuzzy query. |
+| Missing diacritics or Unicode variants | Appropriate analyzer/normalizer. |
+| Inflected forms of a word | Language-specific stemming or lemmatization. |
+| Synonyms | Synonym filter/query. |
+| Searching by semantic similarity | Semantic/vector search. |
+| Prefix matching while typing | Prefix, edge n-gram, or `search_as_you_type`. |
 
-## 13. Fuzzy không phải autocomplete, wildcard hay semantic search
+## 13. Fuzzy Is Not Autocomplete, Wildcard, or Semantic Search
 
-| Cơ chế | Câu hỏi nó giải quyết | Ví dụ |
+| Mechanism | Question it answers | Example |
 |---|---|---|
-| Exact term | Có đúng term này không? | quick |
-| Fuzzy | Có term nào sai một/vài ký tự nhưng vẫn gần giống không? | quikc → quick |
-| Prefix | Có term nào bắt đầu bằng chuỗi nhập không? | qui → quick |
-| Wildcard | Có term nào khớp mẫu ký tự không? | qu*ck |
-| Phrase | Các term có xuất hiện đúng thứ tự/gần nhau không? | quick brown |
-| Semantic/vector | Nội dung có gần về ý nghĩa không? | fox tìm nội dung về động vật tương tự |
+| Exact term | Is this exact term present? | `quick` |
+| Fuzzy | Is there a term differing by one/a few characters? | `quikc` → `quick` |
+| Prefix | Is there a term starting with the input string? | `qui` → `quick` |
+| Wildcard | Is there a term matching a character pattern? | `qu*ck` |
+| Phrase | Do terms appear in order/close together? | `quick brown` |
+| Semantic/vector | Is the content close in meaning? | `fox` finding content about similar animals |
 
-Không dùng fuzzy để tìm chuỗi con tùy ý hoặc để thay thế autocomplete. Nếu người dùng mới gõ vài ký tự đầu, prefix hoặc search-as-you-type thường phù hợp hơn. Nếu họ nhập từ sai chính tả, fuzzy có thể phù hợp.
+Do not use fuzzy to search arbitrary substrings or replace autocomplete. When users have only typed the first few characters, `prefix` or `search_as_you_type` is usually better. When they type misspelled words, `fuzzy` can be appropriate.
 
-## 14. Đọc relevance và kiểm tra truy vấn
+## 14. Inspecting Relevance and Query Execution
 
-Để kiểm tra vì sao document khớp, có thể thêm explain: true vào Search API:
+To inspect why a document matched, you can add `explain: true` to the Search API:
 
 ```http
 GET /lab-fuzzy-search-008/_search
@@ -663,103 +663,103 @@ GET /lab-fuzzy-search-008/_search
 }
 ```
 
-Response có thể chứa explanation dài cho từng hit. Dùng nó để hiểu các term/query con và score, nhưng không nên bật explain cho mọi truy vấn production vì phần giải thích làm tăng chi phí và kích thước response.
+The response can include a lengthy explanation for each hit. Use it to understand subterms/subqueries and scores, but do not enable `explain` on all production queries because explanations increase cost and response size.
 
-Một số nguyên tắc:
+Some principles:
 
-- Fuzzy query không xếp hạng trực tiếp theo edit distance.
-- Match fuzzy có scoring dựa trên các term được rewrite và similarity.
-- Boost field có thể làm title quan trọng hơn description.
-- Filter giới hạn ngữ cảnh nhưng không thay thế analyzer.
-- Tập hit và thứ tự cần được đánh giá bằng truy vấn thực tế, không chỉ bằng một ví dụ typo.
+- Fuzzy queries do not rank directly by edit distance.
+- Fuzzy `match` uses scoring based on rewritten terms and similarity.
+- Field boosts can make `title` carry more weight than `description`.
+- Filters bound context without replacing analyzers.
+- Hit sets and ordering should be evaluated using real queries, not just a single typo example.
 
-## 15. Mô hình triển khai: exact-first, fuzzy fallback
+## 15. Implementation Pattern: Exact-First, Fuzzy Fallback
 
-Một trải nghiệm tìm kiếm có thể thực hiện hai bước:
+A search experience can operate in two steps:
 
-1. Chạy exact/full-text query thông thường trước.
-2. Nếu kết quả quá ít, chạy fuzzy query với AUTO, prefix_length và max_expansions giới hạn.
+1. Run an ordinary exact/full-text query first.
+2. If too few results are returned, run a fuzzy query with `AUTO`, bounded `prefix_length`, and bounded `max_expansions`.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    A["Người dùng gửi query"] --> B["Chuẩn hóa và phân tích query"]
+    A["User submits query"] --> B["Normalize and analyze query"]
     B --> C["Exact / match search"]
-    C --> D{"Đủ kết quả?"}
-    D -->|Có| E["Trả kết quả"]
-    D -->|Không| F["Fuzzy fallback có giới hạn"]
-    F --> G["Gộp và loại trùng kết quả"]
-    G --> H["Xếp hạng / trả kết quả"]
+    C --> D{"Enough results?"}
+    D -->|Yes| E["Return results"]
+    D -->|No| F["Bounded fuzzy fallback"]
+    F --> G["Merge and deduplicate results"]
+    G --> H["Rank / return results"]
 ```
 
-Ưu điểm là phần lớn truy vấn viết đúng không cần trả chi phí fuzzy expansion. Nhưng cần quy định rõ:
+The advantage is that most correctly spelled queries do not pay the cost of fuzzy expansion. However, you must clearly define:
 
-- Ngưỡng nào được xem là “đủ kết quả”.
-- Fuzzy fallback có dùng cùng filter/tenant/permission không.
-- Kết quả exact có được ưu tiên hơn fuzzy không.
-- Có loại trùng document giữa hai lượt không.
-- Có giới hạn thời gian và số kết quả hay không.
+- What threshold counts as “enough results”.
+- Whether the fuzzy fallback applies the exact same filters/tenant/permissions.
+- Whether exact matches rank above fuzzy matches.
+- Whether documents are deduplicated across both passes.
+- Time and result count limits.
 
-Đây là chiến lược ứng dụng, không phải hành vi tự động của Elasticsearch.
+This is an application strategy, not automatic Elasticsearch behavior.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Fuzzy query không tìm thấy term dù chỉ sai một ký tự | Fuzziness thấp, prefix không trùng hoặc term query không đúng dạng đã index. | Kiểm tra analyzer/mapping, prefix_length, transpositions. |
-| quikc không khớp quick với fuzziness 1 | transpositions bị tắt hoặc prefix constraint không phù hợp. | Bật transpositions: true và kiểm tra prefix. |
-| Từ ngắn trả quá nhiều kết quả | Fuzziness cố định quá rộng. | Dùng AUTO hoặc exact match cho term ngắn. |
-| Fuzzy query chậm | max_expansions cao, prefix_length thấp, nhiều term hoặc nhiều field. | Giảm ứng viên, giới hạn field và đo hiệu năng. |
-| Fuzzy query bị từ chối | search.allow_expensive_queries đang tắt. | Kiểm tra policy cluster và thiết kế query thay thế. |
-| Fuzzy trực tiếp không khớp chữ hoa | Giá trị không cùng dạng term đã index; term-level query không chạy full analyzer. | Dùng match fuzziness hoặc gửi term đã chuẩn hóa. |
-| Fuzzy không tìm được từ đồng nghĩa | Edit distance không đo quan hệ ngữ nghĩa. | Dùng synonym hoặc semantic search. |
-| multi_match báo tham số fuzziness không hợp lệ | Chọn phrase, phrase_prefix hoặc cross_fields. | Chọn kiểu query hỗ trợ hoặc thiết kế truy vấn khác. |
-| Kết quả không đứng theo độ gần chính tả | Rewrite mặc định không xếp hạng đơn thuần theo edit distance. | Dùng suggest/ranking riêng nếu cần. |
-| max_expansions thấp làm mất kết quả mong muốn | Số term ứng viên bị giới hạn. | Đo lường và tăng có kiểm soát; cân nhắc prefix. |
+| Fuzzy query misses a term differing by 1 character | Low fuzziness, mismatched prefix, or term query does not match indexed form. | Check analyzer/mapping, `prefix_length`, `transpositions`. |
+| `quikc` does not match `quick` with fuzziness 1 | `transpositions` disabled or unsuitable prefix constraint. | Enable `transpositions: true` and check prefix. |
+| Short words return too many results | Fixed fuzziness too broad. | Use `AUTO` or exact match for short terms. |
+| Fuzzy query is slow | High `max_expansions`, low `prefix_length`, many terms or fields. | Reduce candidates, limit fields, and measure performance. |
+| Fuzzy query rejected | `search.allow_expensive_queries` is disabled. | Check cluster policy and design an alternative query. |
+| Direct `fuzzy` misses uppercase words | Value form differs from indexed term; term-level query skips full analyzer. | Use `match` fuzziness or pass normalized terms. |
+| Fuzzy fails to find synonyms | Edit distance does not measure semantic relationships. | Use synonyms or semantic search. |
+| `multi_match` reports invalid `fuzziness` parameter | Selected `phrase`, `phrase_prefix`, or `cross_fields`. | Choose a supported type or redesign the query. |
+| Results not ordered by spelling closeness | Default rewrite does not rank strictly by edit distance. | Use suggesters/custom ranking if needed. |
+| Low `max_expansions` misses desired results | Candidate term count was capped. | Measure and increase carefully; consider prefixes. |
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-Thực hiện trên lab-fuzzy-search-008:
+Perform on `lab-fuzzy-search-008`:
 
-**Bài 1 — Đếm edit.** Tính số edit để biến quick thành quikc khi cho phép transposition.
+**Exercise 1 — Count edits.** Calculate the number of edits to turn `quick` into `quikc` with transpositions allowed.
 
-*Đáp án:* một phép chuyển vị hai ký tự liền kề.
+*Answer:* one adjacent transposition of two characters.
 
-**Bài 2 — AUTO.** Term dài 2, 4 và 8 ký tự được AUTO mặc định cho phép bao nhiêu edit?
+**Exercise 2 — AUTO.** How many edits does default `AUTO` allow for terms of length 2, 4, and 8 characters?
 
-*Đáp án:* lần lượt 0, 1 và 2 edit.
+*Answer:* 0, 1, and 2 edits, respectively.
 
-**Bài 3 — Prefix.** Nếu prefix_length: 2, người dùng nhập sai ký tự đầu tiên có thể được fuzzy tìm thấy không?
+**Exercise 3 — Prefix.** If `prefix_length: 2`, can a user who mistypes the first character be found by fuzzy search?
 
-*Đáp án:* không nếu phần prefix bắt buộc phải giữ nguyên; fuzzy expansion chỉ sửa phần sau prefix.
+*Answer:* no, because the prefix must stay unchanged; fuzzy expansion only modifies characters after the prefix.
 
-**Bài 4 — Expansion.** Vì sao max_expansions: 500 cùng prefix_length: 0 có thể làm truy vấn tốn kém?
+**Exercise 4 — Expansion.** Why can `max_expansions: 500` combined with `prefix_length: 0` make a query expensive?
 
-*Đáp án:* số term biến thể được xét có thể lớn, làm tăng chi phí expansion và rewrite.
+*Answer:* the number of candidate term variants evaluated can be large, increasing expansion and rewrite cost.
 
-**Bài 5 — Fuzzy vs match.** Gửi fuzzy với value: QUikc trên field đã lowercase và so sánh với match có fuzziness. Vì sao kết quả khác?
+**Exercise 5 — Fuzzy vs. match.** Send a `fuzzy` query with `value: QUikc` on a lowercased field and compare with `match` using fuzziness. Why do the results differ?
 
-*Đáp án:* match phân tích query bằng analyzer; fuzzy là term-level query, không chạy toàn bộ analyzer.
+*Answer:* `match` analyzes the query using the analyzer; `fuzzy` is a term-level query and does not run the full analyzer.
 
-**Bài 6 — Multi-match.** Thử best_fields và phrase với fuzziness. Kiểu nào hỗ trợ?
+**Exercise 6 — Multi-match.** Test `best_fields` and `phrase` with fuzziness. Which type supports it?
 
-*Đáp án:* best_fields hỗ trợ; phrase không hỗ trợ fuzziness.
+*Answer:* `best_fields` supports it; `phrase` does not support fuzziness.
 
-**Bài 7 — Expensive query.** Nếu search.allow_expensive_queries là false, điều gì xảy ra?
+**Exercise 7 — Expensive query.** If `search.allow_expensive_queries` is false, what happens?
 
-*Đáp án:* fuzzy query không được thực thi; match có fuzziness cũng báo lỗi trong trường hợp thông thường.
+*Answer:* the `fuzzy` query will not execute; `match` with fuzziness also errors in normal circumstances.
 
-**Bài 8 — Đánh giá chất lượng.** Tạo danh sách 20 lỗi gõ thực tế và ghi lại recall, false positives, latency với các cấu hình AUTO, prefix_length 0/1 và max_expansions 25/50.
+**Exercise 8 — Quality evaluation.** Create a list of 20 real typos and record recall, false positives, and latency across `AUTO`, `prefix_length` 0/1, and `max_expansions` 25/50.
 
-*Đáp án:* không có một cấu hình tối ưu chung. Chọn cấu hình theo chất lượng và hiệu năng đo được trên dữ liệu thực.
+*Answer:* there is no single universal optimal setting. Select the configuration based on measured quality and performance on real data.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Elastic — Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query): edit distance, expansion, max_expansions, prefix_length, transpositions, rewrite.
-- [Elastic — Fuzziness](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/common-options#fuzziness): giá trị 0, 1, 2, AUTO và các ngưỡng theo độ dài term.
-- [Elastic — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): analyzer, fuzziness theo từng term, rewrite và giới hạn khi có synonym.
-- [Elastic — Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): kiểu best_fields, most_fields, phrase, cross_fields, bool_prefix và khả năng hỗ trợ fuzziness.
-- [Elastic — Rewrite parameter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-term-rewrite): các phương thức rewrite và tác động đến score/hiệu năng.
+- [Elastic — Fuzzy query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-fuzzy-query): edit distance, expansion, `max_expansions`, `prefix_length`, `transpositions`, `rewrite`.
+- [Elastic — Fuzziness](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/common-options#fuzziness): values 0, 1, 2, `AUTO`, and term-length thresholds.
+- [Elastic — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): analyzers, per-term fuzziness, rewrite, and limitations with synonyms.
+- [Elastic — Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): `best_fields`, `most_fields`, `phrase`, `cross_fields`, `bool_prefix`, and fuzziness support.
+- [Elastic — Rewrite parameter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-term-rewrite): rewrite methods and impact on score/performance.
 
-**Ghi nhớ:** fuzzy query tìm những term gần giống theo số phép chỉnh sửa ký tự. Hãy chọn fuzziness phù hợp với độ dài term, giới hạn ứng viên bằng prefix_length và max_expansions, hiểu tác động của transpositions và rewrite, đồng thời phân biệt term-level fuzzy với full-text match có fuzziness. Fuzzy matching chỉ nên được bật khi chất lượng kết quả và chi phí truy vấn đã được kiểm thử trên dữ liệu thật.
+**Key Takeaways:** A fuzzy query searches for similar terms within a character edit distance limit. Choose fuzziness suited to term length, constrain candidates with `prefix_length` and `max_expansions`, understand the impact of `transpositions` and `rewrite`, and distinguish term-level `fuzzy` from full-text `match` with fuzziness. Fuzzy matching should only be enabled after result quality and query cost have been tested on real data.

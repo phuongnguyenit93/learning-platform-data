@@ -1,16 +1,16 @@
-# SET, GET và các tùy chọn ghi có điều kiện trong Redis
+# SET, GET, and Conditional Write Options in Redis
 
-Redis là hệ thống dữ liệu khóa–giá trị hoạt động chủ yếu trong bộ nhớ, hỗ trợ String, Hash, Set, Sorted Set và Streams. Trong đó, **String** là kiểu dữ liệu đơn giản nhất nhưng rất quan trọng: nó có thể giữ văn bản, JSON, dữ liệu nhị phân hoặc biểu diễn số dùng làm bộ đếm. Hai lệnh nền tảng để làm việc với String là **`SET`** (ghi giá trị) và **`GET`** (đọc giá trị).
+Redis is a primarily in-memory key–value data store supporting String, Hash, Set, Sorted Set, and Streams. Among these, **String** is the simplest yet foundational data type: it can hold text, JSON, binary data, or numeric representations used as counters. The two foundational commands for working with Strings are **`SET`** (write a value) and **`GET`** (read a value).
 
-Trong chương **Chuỗi và bộ đếm** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, bài này tập trung vào các trường hợp ghi **không điều kiện** và **có điều kiện**: chỉ ghi nếu khóa chưa tồn tại (`NX`), chỉ ghi nếu khóa đã tồn tại (`XX`), trả giá trị cũ (`GET` trong `SET`), và kết hợp các tùy chọn đó với thời hạn tồn tại (TTL). Đây là các thao tác thường xuất hiện khi xây cache, session, dấu mốc idempotency, xử lý tranh chấp đồng thời và tích hợp Redis vào ứng dụng Java.
+In the **Strings and Counters** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, this lesson focuses on **unconditional** and **conditional** writes: writing only if the key does not exist (`NX`), writing only if the key already exists (`XX`), returning the previous value (`GET` within `SET`), and combining those options with a time-to-live (TTL). These operations frequently appear when building caches, sessions, idempotency markers, handling concurrent contention, and integrating Redis into Java applications.
 
-**Mục tiêu:** sau bài học, bạn có thể dự đoán kết quả của `GET`/`SET`, phân biệt `nil` với chuỗi rỗng, sử dụng `NX` và `XX` đúng yêu cầu nghiệp vụ, thiết lập TTL cùng lúc ghi, giải thích giới hạn tính nguyên tử của một lệnh và nhận ra khi nào cần giao dịch hoặc kiểm tra giá trị cũ.
+**Objectives:** after this lesson, you will be able to predict the outcome of `GET`/`SET`, distinguish `nil` from an empty string, use `NX` and `XX` appropriately for business requirements, set TTL atomically at write time, explain the atomicity boundaries of a single command, and recognize when a transaction or prior-value check is required.
 
-## 1. Redis String và mô hình khóa–giá trị
+## 1. Redis Strings and the Key–Value Model
 
-Một key Redis có **một kiểu dữ liệu** tại mỗi thời điểm. Với kiểu String, giá trị thực chất là **một chuỗi byte**, không bắt buộc phải là văn bản Unicode. Redis có thể lưu chuỗi UTF-8, chuỗi chứa JSON, số nguyên dưới dạng ký tự hoặc payload nhị phân. Ứng dụng quyết định cách tuần tự hóa và giải mã giá trị.
+A Redis key has **one data type** at any given time. For the String type, the value is actually **a sequence of bytes**, not necessarily Unicode text. Redis can store UTF-8 strings, JSON-encoded strings, integers represented as characters, or binary payloads. The application decides how to serialize and decode the value.
 
-Ví dụ trên Redis lab:
+Example in a Redis lab:
 
 ```redis
 SET user:42:name "Lan"
@@ -23,27 +23,27 @@ SET view:article:17 0
 GET view:article:17
 ```
 
-Kết quả tương ứng là `Lan`, `dark` và chuỗi biểu diễn số `0`. Với `view:article:17`, ta có thể dùng `INCR` để tăng số đếm một cách nguyên tử, thay vì viết logic đọc–cộng–ghi ở Java.
+The respective results are `Lan`, `dark`, and the string representation of `0`. For `view:article:17`, we can use `INCR` to increment the count atomically instead of writing read–add–write logic in Java.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Key** | Tên định danh như `user:42:name`; dùng để tìm dữ liệu |
-| **Value** | Nội dung String; có thể là văn bản hoặc byte nhị phân |
-| **Type** | Kiểu dữ liệu của key, ví dụ `string`, `hash`, `set` |
-| **TTL** | Thời hạn tồn tại có thể có của **toàn bộ key** |
-| **Reply** | Phản hồi Redis: thành công, giá trị, `nil` hoặc lỗi |
+| **Key** | Identifier name such as `user:42:name`; used to locate data |
+| **Value** | String contents; can be text or binary bytes |
+| **Type** | Data type of the key, e.g., `string`, `hash`, `set` |
+| **TTL** | Optional expiration lifetime of the **entire key** |
+| **Reply** | Redis response: success, value, `nil`, or error |
 
-**Không nhầm String trong Redis với tập ký tự Java `String`.** Chẳng hạn một file nhỏ đã được nén hoặc một giá trị protobuf vẫn có thể lưu trong Redis String, nhưng đọc bằng codec UTF-8 sẽ không nhất thiết tạo ra văn bản có nghĩa. Với dữ liệu nhị phân, cần dùng client và serializer hỗ trợ `byte[]`.
+**Do not confuse a Redis String with Java's character-based `String`.** For example, a small compressed file or a protobuf payload can be stored in a Redis String, but reading it with a UTF-8 codec will not necessarily yield meaningful text. For binary data, use a client and serializer that support `byte[]`.
 
-## 2. GET: đọc nội dung của khóa kiểu String
+## 2. GET: Reading the Contents of a String Key
 
-Cú pháp:
+Syntax:
 
 ```text
 GET key
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 SET lab:strings:color "blue"
@@ -51,14 +51,14 @@ GET lab:strings:color
 GET lab:strings:missing
 ```
 
-| Tình huống | Kết quả GET |
+| Scenario | GET Result |
 | --- | --- |
-| Key tồn tại và là String `blue` | Trả chuỗi byte có nội dung `blue` |
-| Key tồn tại với String rỗng | Trả String rỗng (`""`), **khác null** |
-| Key không tồn tại hoặc đã hết hạn | Trả `nil`/Null Reply |
-| Key đang chứa Hash/List/Set/... | Trả lỗi `WRONGTYPE` |
+| Key exists and holds String `blue` | Returns byte sequence containing `blue` |
+| Key exists with an empty String | Returns empty String (`""`), **distinct from null** |
+| Key does not exist or has expired | Returns `nil` / Null Reply |
+| Key holds a Hash/List/Set/... | Returns `WRONGTYPE` error |
 
-Ví dụ phân biệt chuỗi rỗng và key không tồn tại:
+Example distinguishing an empty string from a missing key:
 
 ```redis
 SET lab:strings:empty ""
@@ -68,13 +68,13 @@ GET lab:strings:missing
 EXISTS lab:strings:missing
 ```
 
-`GET` **không tự làm mới TTL**. Một key có hạn 60 giây vẫn đếm ngược sau mỗi lần đọc `GET`. Nếu nghiệp vụ cần gia hạn khi đọc, phải thiết kế cơ chế thích hợp, ví dụ `GETEX` trên phiên bản hỗ trợ hoặc lệnh thay đổi TTL khác; không thể dựa vào `GET` thông thường.
+`GET` **does not automatically refresh the TTL**. A key with a 60-second expiration continues counting down after each `GET` read. If business logic requires extending the expiration on read, an appropriate mechanism such as `GETEX` on supported versions or another TTL-updating command must be used; you cannot rely on a plain `GET`.
 
-Khi làm việc với `redis-cli`, chế độ hiển thị mặc định có thể trình bày chuỗi rỗng và `(nil)` khác nhau, còn `--raw` có thể làm mất một số dấu hiệu hiển thị. Không nên dựa vào một ảnh chụp màn hình CLI để suy ra rằng một chuỗi trống là key không tồn tại.
+When using `redis-cli`, the default output mode displays an empty string and `(nil)` differently, whereas `--raw` can omit certain visual cues. Do not rely on a CLI screenshot alone to conclude that an empty string is a nonexistent key.
 
-### 2.1. GET trả lỗi khi nào?
+### 2.1. When Does GET Return an Error?
 
-Lệnh sau tạo Hash:
+The following command creates a Hash:
 
 ```redis
 HSET lab:strings:profile name "Lan"
@@ -82,13 +82,13 @@ TYPE lab:strings:profile
 GET lab:strings:profile
 ```
 
-`TYPE` báo `hash`. `GET` yêu cầu String nên Redis trả `WRONGTYPE`; server không tự chuyển Hash thành JSON hoặc String. Muốn đọc trường `name` của Hash phải dùng `HGET lab:strings:profile name`.
+`TYPE` reports `hash`. Because `GET` requires a String, Redis returns `WRONGTYPE`; the server does not automatically convert a Hash into JSON or a String. To read the `name` field of the Hash, use `HGET lab:strings:profile name`.
 
-**Độ phức tạp:** `GET` có độ phức tạp tra cứu trung bình O(1), nhưng khi value lớn, tổng thời gian phản hồi còn gồm sao chép dữ liệu, truyền mạng và giải mã ở client. Vì vậy không nên suy luận `GET` của một giá trị nhiều MB sẽ nhanh ngang `GET` của chuỗi vài byte.
+**Complexity:** `GET` has an average lookup complexity of O(1), but for large values, total response time also includes data copying, network transfer, and client-side decoding. Therefore, you should not assume a `GET` of a multi-MB value is as fast as a `GET` of a few bytes.
 
-## 3. SET: ghi mới hoặc ghi đè giá trị
+## 3. SET: Writing a New Value or Overwriting an Existing One
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```text
 SET key value
@@ -102,11 +102,11 @@ SET lab:strings:status "approved"
 GET lab:strings:status
 ```
 
-Nếu không có tùy chọn ràng buộc, `SET` **tạo key nếu chưa có** và **ghi đè nếu đã có**. Nếu lệnh thành công và không dùng tùy chọn `GET`, Redis trả `OK`.
+Without conditional options, `SET` **creates the key if it does not exist** and **overwrites it if it does**. If the command succeeds without the `GET` option, Redis returns `OK`.
 
-### 3.1. SET có thể thay đổi kiểu của key
+### 3.1. SET Can Change a Key's Type
 
-Không giống `GET`, `SET` không yêu cầu giá trị cũ phải là String. Nếu một key đang chứa Hash, `SET` không điều kiện có thể thay thế nội dung cũ bằng một String:
+Unlike `GET`, `SET` does not require the existing value to be a String. If a key currently holds a Hash, an unconditional `SET` replaces the previous content with a String:
 
 ```redis
 HSET lab:strings:record name Lan
@@ -116,9 +116,9 @@ TYPE lab:strings:record
 GET lab:strings:record
 ```
 
-Sau `SET`, key có kiểu `string`. Điều này là tính năng Redis nhưng cũng là rủi ro nếu ứng dụng dùng trùng tên key cho nhiều mục đích. Hãy thiết kế namespace như `user:42:profile` (Hash) khác `user:42:name` (String), đồng thời quy định rõ nơi sở hữu dữ liệu.
+After `SET`, the key has type `string`. This is standard Redis behavior, but also a risk if an application reuses the same key name for different purposes. Design namespaces such as `user:42:profile` (Hash) separately from `user:42:name` (String), and clearly define data ownership.
 
-### 3.2. SET thông thường làm mất TTL cũ
+### 3.2. A Plain SET Clears the Existing TTL
 
 ```redis
 SET lab:strings:token "v1" EX 120
@@ -128,11 +128,11 @@ SET lab:strings:token "v2"
 TTL lab:strings:token
 ```
 
-Lệnh `SET` thứ hai không có tùy chọn expiration; nếu ghi thành công, Redis **xóa thời hạn hết hạn đã có**. `TTL` khi đó trả `-1` (key tồn tại, không có TTL), thay vì tiếp tục giảm từ 120. Đây là nguyên nhân rất thường gặp khiến cache hoặc session sống lâu hơn dự kiến.
+The second `SET` command has no expiration option; when the write succeeds, Redis **removes the existing expiration**. `TTL` then returns `-1` (key exists, no TTL), rather than continuing to count down from 120. This is a very common cause of caches or sessions living longer than intended.
 
-## 4. Cú pháp SET đầy đủ và các nhóm tùy chọn
+## 4. Full SET Syntax and Option Groups
 
-Trong các phiên bản Redis hiện đại, cú pháp thường gặp:
+In modern Redis versions, the standard syntax is:
 
 ```text
 SET key value [NX | XX] [GET]
@@ -140,32 +140,32 @@ SET key value [NX | XX] [GET]
                EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL]
 ```
 
-| Tùy chọn | Điều kiện/tác dụng | Nhóm |
+| Option | Condition / Effect | Group |
 | --- | --- | --- |
-| `NX` | Chỉ SET nếu key **chưa tồn tại** | Điều kiện ghi |
-| `XX` | Chỉ SET nếu key **đã tồn tại** | Điều kiện ghi |
-| `GET` | Trả về **giá trị String trước khi ghi** (nếu có) | Kiểu phản hồi |
-| `EX n` | Gắn TTL mới là `n` giây | Expiration tương đối |
-| `PX n` | Gắn TTL mới là `n` mili giây | Expiration tương đối |
-| `EXAT t` | Hết hạn tại Unix timestamp `t` tính bằng giây | Expiration tuyệt đối |
-| `PXAT t` | Hết hạn tại Unix timestamp `t` tính bằng mili giây | Expiration tuyệt đối |
-| `KEEPTTL` | Giữ thời điểm hết hạn cũ của key khi ghi đè | Expiration giữ nguyên |
+| `NX` | Only SET if the key **does not exist** | Write condition |
+| `XX` | Only SET if the key **already exists** | Write condition |
+| `GET` | Returns the **previous String value before writing** (if any) | Reply mode |
+| `EX n` | Sets a new TTL of `n` seconds | Relative expiration |
+| `PX n` | Sets a new TTL of `n` milliseconds | Relative expiration |
+| `EXAT t` | Expires at Unix timestamp `t` in seconds | Absolute expiration |
+| `PXAT t` | Expires at Unix timestamp `t` in milliseconds | Absolute expiration |
+| `KEEPTTL` | Retains the key's existing expiration when overwriting | Preserved expiration |
 
-Các điều kiện `NX` và `XX` **loại trừ nhau**. Tương tự, chỉ chọn **tối đa một** trong `EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`. Có thể ghép một điều kiện ghi với một tùy chọn expiration, ví dụ `SET key value NX EX 60`.
+`NX` and `XX` are **mutually exclusive**. Likewise, choose **at most one** of `EX`, `PX`, `EXAT`, `PXAT`, or `KEEPTTL`. You can combine one write condition with one expiration option, such as `SET key value NX EX 60`.
 
-**Lưu ý tương thích:** bộ tùy chọn của `SET` được mở rộng theo thời gian. `KEEPTTL` có từ Redis 6.0, còn `GET` trong `SET` và `EXAT`/`PXAT` có từ Redis 6.2. Cần đối chiếu phiên bản server và client thực tế trước khi dùng một tính năng mới trên cụm hoặc dịch vụ Redis được quản lý.
+**Compatibility note:** `SET` options have expanded over time. `KEEPTTL` was introduced in Redis 6.0, while `GET` inside `SET` and `EXAT`/`PXAT` were introduced in Redis 6.2. Always verify the actual server and client versions before using newer features on a cluster or managed Redis service.
 
-## 5. NX: chỉ tạo key nếu chưa tồn tại
+## 5. NX: Create a Key Only If It Does Not Exist
 
-`NX` là viết tắt của *Not eXists*. Khi gắn vào `SET`:
+`NX` stands for *Not eXists*. When passed to `SET`:
 
 ```text
 SET key value NX
 ```
 
-Redis kiểm tra sự tồn tại của key và chỉ ghi nếu key đang **không tồn tại** tại thời điểm lệnh được thực thi. Kiểm tra này và thao tác ghi nằm **trong cùng một lệnh**, tránh được khoảng trống tranh chấp giữa kiểm tra và ghi.
+Redis checks whether the key exists and writes only if the key **does not exist** at the moment the command executes. Both the check and the write occur **within the same command**, eliminating the race window between checking and writing.
 
-Ví dụ:
+Example:
 
 ```redis
 DEL lab:strings:once
@@ -174,33 +174,33 @@ SET lab:strings:once "worker-B" NX
 GET lab:strings:once
 ```
 
-Giả sử không có client khác sửa key:
+Assuming no other client modifies the key:
 
-1. Lần `SET ... NX` đầu thành công, trả `OK` và lưu `worker-A`.
-2. Lần `SET ... NX` thứ hai không thực hiện ghi, trả Null Reply (thường được `redis-cli` hiển thị là `(nil)`).
-3. `GET` trả `worker-A`, không phải `worker-B`.
+1. The first `SET ... NX` succeeds, returns `OK`, and stores `worker-A`.
+2. The second `SET ... NX` does not write and returns a Null Reply (typically displayed as `(nil)` by `redis-cli`).
+3. `GET` returns `worker-A`, not `worker-B`.
 
-### 5.1. NX với TTL: tạo dấu mốc có thời hạn
+### 5.1. NX with TTL: Creating an Expiring Marker
 
 ```redis
 SET dedup:request:8f21 "processing" NX EX 600
 TTL dedup:request:8f21
 ```
 
-Lệnh này có hai đặc tính:
+This command has two properties:
 
-- Nếu key chưa tồn tại, tạo giá trị `processing` **và** TTL 600 giây trong một thao tác.
-- Nếu key đã tồn tại, **không** thay đổi giá trị và **không** gia hạn TTL.
+- If the key does not exist, it creates the value `processing` **and** a 600-second TTL in a single operation.
+- If the key already exists, it **does not** modify the value and **does not** extend the TTL.
 
-Mẫu này thường hỗ trợ chống xử lý một request lặp trong một khoảng thời gian. Tuy nhiên, nó **không tự bảo đảm exactly-once** cho tác động bên ngoài Redis. Nếu dấu mốc bị hết hạn trước khi workflow hoàn tất, hoặc Redis failover làm mất ghi, request có thể được thực hiện lại. Với thanh toán hoặc đơn hàng, cần thêm idempotency bền vững ở nguồn giao dịch và cách xử lý retry.
+This pattern commonly helps prevent duplicate processing of a repeated request within a time window. However, it **does not guarantee exactly-once** side effects outside Redis. If the marker expires before the workflow finishes, or a Redis failover loses the write, the request may execute again. For payments or orders, durable idempotency at the transactional source of truth and proper retry handling are still required.
 
-### 5.2. NX và trạng thái đã hết hạn
+### 5.2. NX and Expired Keys
 
-Redis xem key đã hết hạn là không tồn tại khi kiểm tra điều kiện ghi. Vì vậy, sau khi một key được đặt TTL và đã hết hạn, `SET ... NX` có thể tạo lại key đó. Đừng dùng NX để bảo đảm một ID chỉ được tạo đúng một lần trong toàn bộ lịch sử nếu key có thể bị xóa hoặc hết hạn.
+Redis treats an expired key as nonexistent when evaluating write conditions. Consequently, once a key with a TTL expires, `SET ... NX` can create that key again. Do not rely on `NX` to guarantee that an ID is created only once over all history if the key can expire or be deleted.
 
-## 6. XX: chỉ ghi đè key đang tồn tại
+## 6. XX: Overwrite Only an Existing Key
 
-`XX` là viết tắt của *eXists*. Khi dùng `SET key value XX`, Redis chỉ ghi nếu key tồn tại **tại lúc thực thi**:
+`XX` stands for *eXists*. With `SET key value XX`, Redis writes only if the key exists **at execution time**:
 
 ```redis
 DEL lab:strings:session
@@ -212,9 +212,9 @@ SET lab:strings:session "v2" XX
 GET lab:strings:session
 ```
 
-Khi key chưa tồn tại, `XX` không tạo mới và trả Null Reply. Khi key đã tồn tại, `XX` ghi giá trị mới. Nếu bản ghi đã hết hạn trước khi lệnh thực thi, `XX` không làm bản ghi “sống lại”.
+When the key does not exist, `XX` does not create it and returns a Null Reply. When the key exists, `XX` writes the new value. If the entry expired before the command executes, `XX` does not "resurrect" it.
 
-### 6.1. XX không giữ TTL nếu không yêu cầu
+### 6.1. XX Does Not Preserve TTL Unless Requested
 
 ```redis
 SET lab:strings:session "v1" EX 180
@@ -222,9 +222,9 @@ SET lab:strings:session "v2" XX
 TTL lab:strings:session
 ```
 
-**Kết quả:** lệnh `XX` chỉ kiểm tra key có tồn tại, không tự giữ hạn cũ. Khi cập nhật thành công, `SET` thông thường xóa TTL, vì vậy `TTL` trả `-1`.
+**Result:** `XX` only checks whether the key exists; it does not automatically keep the previous expiration. Upon a successful update, a plain `SET` clears the TTL, so `TTL` returns `-1`.
 
-Nếu muốn cập nhật key tồn tại mà **giữ nguyên mốc hết hạn**:
+To update an existing key while **keeping the same expiration deadline**:
 
 ```redis
 SET lab:strings:session "v1" EX 180
@@ -232,58 +232,58 @@ SET lab:strings:session "v2" XX KEEPTTL
 TTL lab:strings:session
 ```
 
-Nếu muốn cập nhật và **gia hạn từ thời điểm ghi**:
+To update and **extend the expiration from the write time**:
 
 ```redis
 SET lab:strings:session "v2" XX EX 180
 ```
 
-Hai chiến lược có ý nghĩa khác nhau:
+These two strategies have different semantics:
 
-| Chiến lược | Lệnh | Mốc hết hạn |
+| Strategy | Command | Expiration Deadline |
 | --- | --- | --- |
-| **Absolute session lifetime** | `SET ... XX KEEPTTL` | Giữ deadline đã có |
-| **Sliding session lifetime** | `SET ... XX EX 180` | Bắt đầu một hạn mới 180 giây |
+| **Absolute session lifetime** | `SET ... XX KEEPTTL` | Preserves the existing deadline |
+| **Sliding session lifetime** | `SET ... XX EX 180` | Starts a fresh 180-second expiration |
 
-`XX` không có nghĩa “chỉ cập nhật nếu giá trị cũ bằng giá trị mong đợi”. Đó là **kiểm tra sự tồn tại**, không phải *compare-and-set theo giá trị*.
+`XX` does not mean "update only if the old value matches an expected value." It is an **existence check**, not a *value-based compare-and-set*.
 
-## 7. So sánh không điều kiện, NX và XX
+## 7. Comparing Unconditional, NX, and XX
 
-| Trước khi gọi SET | `SET k "B"` | `SET k "B" NX` | `SET k "B" XX` |
+| State Before Calling SET | `SET k "B"` | `SET k "B" NX` | `SET k "B" XX` |
 | --- | --- | --- | --- |
-| Key chưa tồn tại | Ghi `B`, `OK` | Ghi `B`, `OK` | Không ghi, Null |
-| Key có String `A` | Ghi đè thành `B`, `OK` | Không ghi, Null | Ghi đè thành `B`, `OK` |
-| Key có Hash | Thay Hash bằng String `B`, `OK` | Không ghi, Null | Thay Hash bằng String `B`, `OK` |
-| Key đã hết hạn | Xem như không tồn tại rồi ghi `B` | Có thể ghi `B` | Không ghi nếu key đã hết hạn |
+| Key does not exist | Writes `B`, `OK` | Writes `B`, `OK` | No write, Null |
+| Key holds String `A` | Overwrites with `B`, `OK` | No write, Null | Overwrites with `B`, `OK` |
+| Key holds a Hash | Replaces Hash with String `B`, `OK` | No write, Null | Replaces Hash with String `B`, `OK` |
+| Key has expired | Treated as missing, writes `B` | Can write `B` | No write if expired |
 
-Giả định các trường hợp không bị thay đổi đồng thời bởi client khác và không dùng `GET` trong `SET`. Khi một lệnh `SET` bị chặn bởi `NX` hoặc `XX`, **value và TTL hiện có không đổi**. Khi `SET` thực sự ghi thành công, các quy tắc thay đổi TTL của `SET` áp dụng như bình thường.
+These cases assume no concurrent modification by another client and no `GET` option inside `SET`. When a `SET` command is skipped due to `NX` or `XX`, **the existing value and TTL remain unchanged**. When `SET` actually writes successfully, normal `SET` TTL-modification rules apply.
 
 ```mermaid
 flowchart TD
-    Start["Client: SET k v"] --> Cond{"Có tùy chọn NX / XX?"}
-    Cond -->|Không| Write["Ghi v; áp dụng TTL mới hoặc xóa/giữ TTL theo option"]
-    Cond -->|NX| Nx{"Key chưa tồn tại?"}
-    Cond -->|XX| Xx{"Key đang tồn tại?"}
-    Nx -->|Có| Write
-    Nx -->|Không| Skip["Bỏ qua; giá trị và TTL không đổi"]
-    Xx -->|Có| Write
-    Xx -->|Không| Skip
-    Write --> Success["Phản hồi thành công: OK nếu không dùng GET"]
-    Skip --> NoWrite["Phản hồi Null nếu không dùng GET"]
+    Start["Client: SET k v"] --> Cond{"Has NX / XX option?"}
+    Cond -->|No| Write["Write v; apply new TTL or clear/keep TTL per option"]
+    Cond -->|NX| Nx{"Key does not exist?"}
+    Cond -->|XX| Xx{"Key exists?"}
+    Nx -->|Yes| Write
+    Nx -->|No| Skip["Skip; value and TTL unchanged"]
+    Xx -->|Yes| Write
+    Xx -->|No| Skip
+    Write --> Success["Success reply: OK if GET not used"]
+    Skip --> NoWrite["Null reply if GET not used"]
 ```
 
-Sơ đồ mô tả ngữ nghĩa ở cấp lệnh. Redis xử lý các bước kiểm tra và ghi của **một lệnh `SET`** như một thao tác nguyên tử trên key đó; các chi tiết persistence và failover là một lớp bảo đảm khác.
+The diagram illustrates command-level semantics. Redis processes the check and write steps of **a single `SET` command** atomically on that key; persistence and failover details belong to a separate layer of guarantees.
 
-## 8. GET là lệnh đọc, còn GET trong SET là lấy giá trị cũ
+## 8. GET as a Read Command vs. GET Inside SET to Fetch the Old Value
 
-Hai cách dùng từ `GET` có ý nghĩa khác nhau:
+The two uses of the word `GET` have distinct meanings:
 
-| Cú pháp | Chức năng | Có sửa key không? |
+| Syntax | Function | Modifies the Key? |
 | --- | --- | --- |
-| `GET key` | Đọc String hiện tại | Không |
-| `SET key newValue GET` | Ghi String mới và trả String **trước khi ghi** | Có, nếu điều kiện ghi cho phép |
+| `GET key` | Reads the current String | No |
+| `SET key newValue GET` | Writes the new String and returns the String **before the write** | Yes, if the write condition permits |
 
-Ví dụ thay thế một giá trị và lấy phiên bản cũ:
+Example replacing a value and retrieving the prior version:
 
 ```redis
 SET lab:strings:mode "draft"
@@ -291,11 +291,11 @@ SET lab:strings:mode "published" GET
 GET lab:strings:mode
 ```
 
-Lệnh `SET ... GET` trả `draft`, còn lần `GET` tiếp theo trả `published`. Tính năng này tương đương trường hợp đơn giản dùng `GETSET`, nhưng `SET` linh hoạt hơn vì có thể kết hợp điều kiện và tùy chọn TTL tùy phiên bản.
+`SET ... GET` returns `draft`, while the subsequent `GET` returns `published`. In simple cases this behaves like `GETSET`, though `SET` is more flexible because it can combine conditions and TTL options depending on the version.
 
-Khi key chưa có, `SET k "new" GET` có thể ghi `new` nhưng trả `nil` vì **không có giá trị cũ**. Vì vậy **`nil` từ `SET ... GET` không tự chứng minh rằng thao tác ghi thất bại**.
+When the key does not exist yet, `SET k "new" GET` writes `new` but returns `nil` because **there was no previous value**. Therefore, **`nil` from `SET ... GET` does not by itself prove that the write failed**.
 
-### 8.1. GET trong SET và TTL
+### 8.1. GET Inside SET and TTL
 
 ```redis
 SET lab:strings:mode "draft" EX 60
@@ -303,9 +303,9 @@ SET lab:strings:mode "published" GET KEEPTTL
 TTL lab:strings:mode
 ```
 
-Thao tác ghi trả giá trị cũ và giữ nguyên deadline. Nếu bỏ `KEEPTTL`, `SET ... GET` vẫn làm mất TTL như một lệnh `SET` không khai báo expiration.
+The write returns the old value and preserves the deadline. Omitting `KEEPTTL` causes `SET ... GET` to clear the TTL just like any `SET` without an expiration option.
 
-### 8.2. GET trong SET với NX/XX
+### 8.2. GET Inside SET with NX/XX
 
 ```redis
 SET lab:strings:guard "first" NX EX 30
@@ -313,38 +313,38 @@ SET lab:strings:guard "second" NX GET EX 30
 GET lab:strings:guard
 ```
 
-Lệnh thứ hai không ghi vì key đã tồn tại; với `GET`, Redis có thể trả **giá trị String đang có** (`first`) thay cho phản hồi thành công `OK`. Đừng viết code giả định rằng mọi `SET` có điều kiện đều trả `OK` hoặc `nil` khi kết hợp `GET`. Hãy đọc chính xác ngữ nghĩa phản hồi của bộ tùy chọn và phiên bản Redis mà ứng dụng sử dụng.
+The second command does not write because the key already exists; with `GET`, Redis can return the **existing String value** (`first`) instead of `OK`. Do not write code assuming every conditional `SET` returns `OK` or `nil` when combined with `GET`. Check the exact reply semantics for the option combination and Redis version your application runs.
 
-Nếu key đang chứa kiểu không phải String, `SET ... GET` có thể trả lỗi `WRONGTYPE` vì cần lấy **giá trị cũ dạng String**; điều này khác với `SET` thông thường có khả năng ghi đè một Hash thành String.
+If the key currently holds a non-String type, `SET ... GET` can return a `WRONGTYPE` error because it needs to retrieve the **old String value**; this differs from a plain `SET`, which can overwrite a Hash with a String.
 
-## 9. SET với EX, PX, EXAT, PXAT và KEEPTTL
+## 9. SET with EX, PX, EXAT, PXAT, and KEEPTTL
 
-Để String tồn tại có thời hạn, ứng dụng nên gắn TTL ngay trong lệnh ghi, không tách `SET` và `EXPIRE` thành hai lệnh nếu nghiệp vụ bắt buộc key luôn có TTL.
+For expiring Strings, applications should attach the TTL directly in the write command rather than splitting `SET` and `EXPIRE` into two commands whenever business rules require the key to always have a TTL.
 
-| Tùy chọn | Ví dụ | Ý nghĩa |
+| Option | Example | Meaning |
 | --- | --- | --- |
-| `EX 60` | `SET cache:42 v EX 60` | Hết hạn sau 60 giây |
-| `PX 1500` | `SET cache:42 v PX 1500` | Hết hạn sau 1.500 mili giây |
-| `EXAT 1893456000` | `SET campaign:42 v EXAT 1893456000` | Hết hạn lúc 00:00:00 UTC ngày 01/01/2030 |
-| `PXAT 1893456000000` | `SET campaign:42 v PXAT 1893456000000` | Cùng mốc thời gian, đơn vị mili giây |
-| `KEEPTTL` | `SET session:42 v2 KEEPTTL` | Giữ deadline đã có nếu key tồn tại |
+| `EX 60` | `SET cache:42 v EX 60` | Expires after 60 seconds |
+| `PX 1500` | `SET cache:42 v PX 1500` | Expires after 1,500 milliseconds |
+| `EXAT 1893456000` | `SET campaign:42 v EXAT 1893456000` | Expires at 00:00:00 UTC on 2030-01-01 |
+| `PXAT 1893456000000` | `SET campaign:42 v PXAT 1893456000000` | Same timestamp, in milliseconds |
+| `KEEPTTL` | `SET session:42 v2 KEEPTTL` | Preserves the existing deadline if the key exists |
 
-Ví dụ kết hợp điều kiện và TTL:
+Combining conditions and TTLs:
 
 ```redis
-# Tạo nếu chưa có; thời hạn tối đa 10 phút
+# Create if absent; maximum lifetime of 10 minutes
 SET cache:product:42 "{json}" NX EX 600
 
-# Chỉ cập nhật khóa có sẵn, đồng thời giữ hạn cũ
+# Update only if the key exists, preserving the old expiration
 SET cache:product:42 "{new-json}" XX KEEPTTL
 
-# Chỉ cập nhật khóa có sẵn và đặt TTL mới
+# Update only if the key exists and set a new TTL
 SET cache:product:42 "{new-json}" XX PX 30000
 ```
 
-Không dùng `EX` cùng `KEEPTTL` trong một `SET` vì chúng là các lựa chọn loại trừ nhau. `EX/PX` là hạn **tương đối**; `EXAT/PXAT` là thời điểm **tuyệt đối**, tính từ Unix epoch. Dùng sai đơn vị timestamp có thể làm key hết hạn ngay hoặc sống rất lâu.
+Do not use `EX` together with `KEEPTTL` in a single `SET`, as they are mutually exclusive. `EX`/`PX` specify **relative** durations; `EXAT`/`PXAT` specify **absolute** timestamps measured from the Unix epoch. Using the wrong timestamp unit can cause a key to expire immediately or persist far longer than intended.
 
-Các lệnh kiểm tra:
+Inspection commands:
 
 ```redis
 TTL cache:product:42
@@ -352,15 +352,15 @@ PTTL cache:product:42
 EXISTS cache:product:42
 ```
 
-`TTL` trả thời gian còn lại theo giây, `PTTL` theo mili giây; `-1` biểu thị key còn tồn tại nhưng không có hạn, `-2` biểu thị key không tồn tại. Do thời gian trôi giữa các lệnh, không nên yêu cầu TTL trả chính xác một con số tuyệt đối trong kiểm thử.
+`TTL` returns remaining time in seconds and `PTTL` in milliseconds; `-1` indicates the key exists without an expiration, and `-2` indicates the key does not exist. Because time elapses between commands, tests should not assert an exact fixed TTL value.
 
-## 10. Tính nguyên tử và vấn đề race condition
+## 10. Atomicity and Race Conditions
 
-Redis thực thi một lệnh `SET` đơn lẻ với điều kiện `NX`/`XX` như một thao tác không bị lệnh khác chen vào giữa **khâu kiểm tra và ghi**. Nhưng nếu ứng dụng tách thao tác thành nhiều lệnh, giữa chúng có thể xuất hiện tranh chấp.
+Redis executes a single `SET` command with `NX`/`XX` without allowing other commands to interleave between **the check and the write**. However, if the application splits an operation into multiple commands, contention can occur between them.
 
-### 10.1. Sai: GET rồi quyết định SET từ client
+### 10.1. Wrong: Calling GET Then Deciding to SET on the Client
 
-Giả sử hai worker cùng muốn tạo một key:
+Suppose two workers both attempt to create a key:
 
 ```mermaid
 sequenceDiagram
@@ -375,29 +375,29 @@ sequenceDiagram
     Redis-->>A: OK
     B->>Redis: SET job:42:owner B
     Redis-->>B: OK
-    Note over A,B: Worker B đã ghi đè Worker A
+    Note over A,B: Worker B overwrote Worker A
 ```
 
-Cả hai cùng quan sát key chưa tồn tại, nhưng kết quả cuối là `B`. Nếu thay bằng `SET job:42:owner A NX` và `SET job:42:owner B NX`, chỉ một lệnh có thể tạo key thành công trên một primary Redis đang xử lý tuần tự.
+Both observe the key missing, and the final result becomes `B`. Replacing this with `SET job:42:owner A NX` and `SET job:42:owner B NX` ensures only one command can create the key on a sequentially executing Redis primary.
 
-**Tuy nhiên**, tính nguyên tử của `NX` không tương đương bảo đảm không mất ghi sau lỗi mạng, crash hoặc failover trong mọi cấu hình persistence/replication. Nếu quyền sở hữu một tài nguyên có hậu quả quan trọng, phải đánh giá cả tình huống lỗi, timeout, fencing token và hệ thống giao dịch cuối cùng.
+**However**, the atomicity of `NX` is not equivalent to guaranteeing zero write loss across network errors, crashes, or failovers under every persistence/replication configuration. When resource ownership carries critical consequences, evaluate failure modes, timeouts, fencing tokens, and the authoritative transactional system.
 
-### 10.2. XX chỉ kiểm tra tồn tại, không phải compare-and-set theo giá trị
+### 10.2. XX Checks Existence, Not Value Compare-and-Set
 
-Giả sử một profile đang có phiên bản `v1`. Hai client đều đọc `v1`, mỗi client thực hiện `SET profile:42 v2 XX`. Cả hai lệnh có thể thành công vì key luôn tồn tại. Redis không biết rằng client thứ hai muốn tránh ghi đè thay đổi của client thứ nhất.
+Suppose a profile currently has version `v1`. Two clients both read `v1`, and each executes `SET profile:42 v2 XX`. Both commands can succeed because the key continues to exist. Redis has no way of knowing the second client wanted to avoid overwriting the first client's update.
 
-Nếu cần ngữ nghĩa “chỉ ghi khi giá trị hiện tại vẫn bằng `v1`”, phải dùng cơ chế phù hợp:
+If you need "write only if the current value is still `v1`," use an appropriate mechanism:
 
-- **`WATCH` + `MULTI`/`EXEC`:** optimistic locking; transaction hủy khi key bị thay đổi sau `WATCH` và trước `EXEC`. Client cần đọc, kiểm tra điều kiện, thử `EXEC` và xử lý retry.
-- **Lua script hoặc Redis Function:** thực hiện kiểm tra giá trị và cập nhật trong một đoạn xử lý nguyên tử, với script đủ ngắn và chỉ thao tác trên dữ liệu phù hợp.
-- **Cơ sở dữ liệu nguồn có transaction/version column:** cần thiết nếu quyết định nghiệp vụ phải có ràng buộc bền vững mạnh hoặc liên quan nhiều thực thể.
+- **`WATCH` + `MULTI`/`EXEC`:** optimistic locking; the transaction aborts if the watched key is modified between `WATCH` and `EXEC`. The client must read, check the condition, attempt `EXEC`, and handle retries.
+- **Lua script or Redis Function:** performs the value check and update inside an atomic execution block, keeping the script short and operating only on appropriate keys.
+- **Authoritative database with transactions/version columns:** necessary if business decisions require strong durable constraints or span multiple entities.
 
-Ví dụ logic compare-and-set với Lua trên **một key String**:
+Example compare-and-set logic in Lua for **one String key**:
 
 ```lua
--- KEYS[1]: key cần cập nhật
--- ARGV[1]: giá trị cũ mong đợi
--- ARGV[2]: giá trị mới
+-- KEYS[1]: key to update
+-- ARGV[1]: expected old value
+-- ARGV[2]: new value
 local oldValue = redis.call('GET', KEYS[1])
 if oldValue == false or oldValue ~= ARGV[1] then
     return 0
@@ -406,11 +406,11 @@ redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
 return 1
 ```
 
-Script trả `1` khi cập nhật, `0` khi key không tồn tại hoặc giá trị không khớp. Nó giữ TTL cũ khi cập nhật thành công. Đây là ví dụ học tập để hiểu **kiểm tra và ghi trong cùng vùng thực thi**, không phải một hệ thống compare-and-swap phân tán đầy đủ. Trên Redis Cluster, các key trong script phải tuân thủ ràng buộc hash slot và cách định danh key bằng `KEYS`.
+The script returns `1` when updated and `0` when the key does not exist or the value does not match. It preserves the existing TTL upon a successful update. This is a learning example illustrating **check-and-write within the same execution scope**, not a complete distributed compare-and-swap system. On Redis Cluster, keys in the script must satisfy hash slot constraints and be declared via `KEYS`.
 
-## 11. Bộ đếm: vì sao GET rồi SET không thay thế INCR?
+## 11. Counters: Why GET Then SET Cannot Replace INCR
 
-Redis String cũng dùng để lưu số nguyên dạng văn bản:
+Redis Strings are also used to store integers as text:
 
 ```redis
 SET stats:page:17 0
@@ -418,23 +418,23 @@ INCR stats:page:17
 GET stats:page:17
 ```
 
-`INCR` đọc, tăng và ghi kết quả **trong một lệnh**, nên hai client tăng cùng key không gây mất một lần tăng theo mô hình đọc–ghi tách biệt.
+`INCR` reads, increments, and writes back the result **in one command**, so two clients incrementing the same key will not lose an increment as happens in a split read–write pattern.
 
-Ngược lại, đoạn logic sau có thể sai khi có nhiều request:
+By contrast, the following logic breaks under concurrent requests:
 
 ```text
 GET stats:page:17        -> 10
-Ứng dụng cộng 1           -> 11
-SET stats:page:17 11     -> ghi
+Application adds 1       -> 11
+SET stats:page:17 11     -> write
 ```
 
-Nếu hai client đều đọc `10` và cùng ghi `11`, tổng tăng chỉ 1 thay vì 2. `SET ... XX` vẫn không sửa được bài toán vì nó không kiểm tra **giá trị cũ**. Khi thao tác là tăng số, dùng `INCR`/`INCRBY`/`DECR`/`DECRBY` và xử lý riêng các yêu cầu về TTL.
+If both clients read `10` and both write `11`, the total increase is only 1 instead of 2. `SET ... XX` still fails to solve this because it does not verify the **previous value**. When incrementing or decrementing a number, use `INCR`/`INCRBY`/`DECR`/`DECRBY` and handle TTL requirements separately.
 
-`INCR` không tự thiết lập thời hạn hết hạn. Nếu cần “bộ đếm trong cửa sổ thời gian”, phải thiết kế mốc thời gian, key theo bucket, hoặc thao tác nguyên tử phù hợp để bảo đảm TTL được đặt đúng khi key mới được tạo.
+`INCR` does not automatically set an expiration. If you need a "windowed counter," design timestamps, bucketed keys, or an appropriate atomic operation to ensure the TTL is applied reliably when a new key is created.
 
-## 12. Java/Spring Data Redis: ghi có điều kiện và kiểm tra phản hồi
+## 12. Java / Spring Data Redis: Conditional Writes and Checking Replies
 
-Ứng dụng Java thường dùng Lettuce, Jedis hoặc Spring Data Redis thay vì tự gửi RESP qua socket. Ví dụ với `StringRedisTemplate` của Spring Data Redis:
+Java applications typically use Lettuce, Jedis, or Spring Data Redis rather than speaking raw RESP over sockets. Example using Spring Data Redis `StringRedisTemplate`:
 
 ```java
 import java.time.Duration;
@@ -471,32 +471,32 @@ public final class RedisStringService {
 }
 ```
 
-Ở đây:
+Here:
 
-- `setIfAbsent(..., Duration)` thể hiện ý tưởng `SET ... NX EX/PX ...`: chỉ tạo khi chưa có và cấp TTL ngay.
-- `setIfPresent(..., Duration)` thể hiện `SET ... XX EX/PX ...`: chỉ cập nhật key hiện có và **đặt lại TTL** theo `Duration`.
-- `get` đọc giá trị và trả `null` khi key không tồn tại; với JSON/binary serializer, loại trả về phụ thuộc template/codec.
-- Dùng `Boolean.TRUE.equals(...)` để phân biệt thành công với thất bại; một số ngữ cảnh giao dịch/pipeline của Spring Data Redis có thể không trả Boolean trực tiếp theo cách gọi đồng bộ đơn giản.
+- `setIfAbsent(..., Duration)` expresses `SET ... NX EX/PX ...`: creates only if missing and assigns the TTL immediately.
+- `setIfPresent(..., Duration)` expresses `SET ... XX EX/PX ...`: updates only an existing key and **resets the TTL** to `Duration`.
+- `get` reads the value and returns `null` when the key does not exist; with JSON/binary serializers, the return type depends on the template/codec.
+- Using `Boolean.TRUE.equals(...)` safely distinguishes success from failure; in some Spring Data Redis transactional or pipelined contexts, operations may return `null` directly instead of an immediate Boolean.
 
-**Bảo mật:** không ghép thẳng `requestId` thiếu kiểm tra nguồn vào namespace nhạy cảm; cần giới hạn độ dài, ký tự, tránh key trùng và không ghi token bí mật ra log. TTL chỉ kiểm soát hạn dùng của khóa Redis, không thay thế xác thực và phân quyền ở ứng dụng.
+**Security:** do not concatenate an unvalidated `requestId` directly into sensitive namespaces; enforce length and character restrictions, avoid key collisions, and do not log secret tokens. TTL only controls the Redis key's lifetime and does not replace application-level authentication and authorization.
 
-### 12.1. Vì sao nên ưu tiên API một lệnh?
+### 12.1. Why Prefer Single-Command APIs?
 
-Không nên viết như sau nếu yêu cầu bắt buộc là “tạo marker phải có TTL”:
+Avoid writing code like this when the requirement is "the marker must be created with a TTL":
 
 ```java
-// KHÔNG an toàn nếu tiến trình gặp sự cố giữa hai lệnh.
+// UNSAFE if the process crashes between the two commands.
 redis.opsForValue().set("dedup:request:42", "processing");
 redis.expire("dedup:request:42", Duration.ofMinutes(10));
 ```
 
-Nếu tiến trình dừng sau `set` nhưng trước `expire`, key còn lại không có TTL. Thay bằng `setIfAbsent(key, value, Duration)` hoặc thao tác một lệnh thích hợp. Đồng thời, không nên dựa vào lệnh đó để suy ra một transaction ngoại vi đã được thực hiện exactly-once.
+If the process stops after `set` but before `expire`, the key remains without a TTL. Replace it with `setIfAbsent(key, value, Duration)` or an appropriate single-command operation. At the same time, do not infer from that command alone that an external transaction executed exactly once.
 
-## 13. Kiểm tra bằng redis-cli trên môi trường lab
+## 13. Verifying with redis-cli in a Lab Environment
 
-Các lệnh sau dùng key có tiền tố `lab:strings:` và phù hợp với instance thử nghiệm riêng. Không sử dụng key production hoặc đưa token/credential thật vào dòng lệnh.
+The following commands use keys prefixed with `lab:strings:` and are intended for a dedicated test instance. Do not use production keys or pass real tokens/credentials on the command line.
 
-### Thí nghiệm A — Ghi đè String và phân biệt nil
+### Experiment A — Overwriting a String and Distinguishing `nil`
 
 ```bash
 redis-cli DEL lab:strings:name lab:strings:empty
@@ -509,9 +509,9 @@ redis-cli GET lab:strings:name
 redis-cli TYPE lab:strings:name
 ```
 
-Dự đoán: key chưa tồn tại trả nil; key String rỗng vẫn có `EXISTS` bằng 1; key `name` có kiểu `string`.
+Prediction: a missing key returns nil; an empty String key still has `EXISTS` equal to 1; the `name` key has type `string`.
 
-### Thí nghiệm B — NX và XX
+### Experiment B — NX and XX
 
 ```bash
 redis-cli DEL lab:strings:owner
@@ -522,9 +522,9 @@ redis-cli SET lab:strings:owner "C" XX
 redis-cli GET lab:strings:owner
 ```
 
-Dự đoán: thao tác `NX` đầu tạo `A`, lần thứ hai không đổi `A`, sau đó `XX` đổi thành `C`.
+Prediction: the first `NX` creates `A`, the second leaves `A` unchanged, and `XX` then changes it to `C`.
 
-### Thí nghiệm C — TTL khi ghi có điều kiện
+### Experiment C — TTL Under Conditional Writes
 
 ```bash
 redis-cli SET lab:strings:session "v1" EX 60
@@ -540,9 +540,9 @@ redis-cli SET lab:strings:session "v4" XX
 redis-cli TTL lab:strings:session
 ```
 
-Hãy giải thích vì sao `NX` thất bại không làm mới TTL; `XX KEEPTTL` thành công giữ deadline; `XX` không có expiration sẽ xóa TTL và dẫn đến `TTL = -1`.
+Explain why a failed `NX` does not refresh the TTL; a successful `XX KEEPTTL` preserves the deadline; and `XX` without an expiration option removes the TTL, resulting in `TTL = -1`.
 
-### Thí nghiệm D — SET GET trả giá trị cũ
+### Experiment D — `SET GET` Returning the Previous Value
 
 ```bash
 redis-cli SET lab:strings:mode "draft"
@@ -550,9 +550,9 @@ redis-cli SET lab:strings:mode "published" GET
 redis-cli GET lab:strings:mode
 ```
 
-Dự đoán: kết quả `SET ... GET` là `draft`; `GET` sau đó là `published`. Không nhập `GET` hai lần vào lệnh `SET` chỉ vì nhìn thấy cả tên lệnh `GET` và tùy chọn `GET`.
+Prediction: `SET ... GET` returns `draft`; the subsequent `GET` returns `published`. Do not type `GET` twice inside `SET` just because you see both the `GET` command name and the `GET` option.
 
-### Lệnh quan sát bổ sung
+### Additional Observation Commands
 
 ```bash
 redis-cli INFO commandstats
@@ -562,27 +562,27 @@ redis-cli TTL lab:strings:session
 redis-cli PTTL lab:strings:session
 ```
 
-`INFO commandstats` cho biết thống kê theo lệnh, `SLOWLOG` giúp phát hiện lệnh chậm ở server; không thay thế phép đo latency end-to-end tại Java client. Việc `MEMORY USAGE` tăng hay giảm phụ thuộc value, overhead và cách Redis mã hóa/cấp phát bộ nhớ.
+`INFO commandstats` shows per-command statistics and `SLOWLOG` helps spot slow commands on the server; neither replaces end-to-end latency measurement in the Java client. Whether `MEMORY USAGE` increases or decreases depends on the value, overhead, and how Redis encodes/allocates memory.
 
-## 14. Lỗi thường gặp và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Tự viết `GET` rồi `SET` để tạo key duy nhất | Hai client có thể cùng thấy key trống rồi ghi đè nhau | Dùng `SET ... NX` |
-| Nghĩ `XX` kiểm tra giá trị cũ | Có thể ghi đè cập nhật đồng thời | Dùng WATCH/transaction, Lua hoặc versioning phù hợp |
-| Dùng `SET` trên tên key đã chứa Hash | Thay toàn bộ Hash bằng String | Thiết kế namespace và kiểm tra `TYPE` khi cần |
-| Nhầm `GET key` với `SET key value GET` | Đọc sai giá trị cũ/mới | Phân biệt lệnh GET và tùy chọn GET |
-| Coi mọi Null Reply của `SET ... GET` là ghi thất bại | Có thể xử lý sai trường hợp tạo mới thành công | Xem ngữ nghĩa tổ hợp tùy chọn |
-| Ghi lại cache bằng `SET` không có TTL | Vô tình xóa TTL của key | Đặt `EX/PX` mới hoặc `KEEPTTL` |
-| Ghi token NX nhưng không đặt hạn | Key có thể chặn xử lý lặp vô thời hạn | Chọn TTL hợp lý, có xử lý trạng thái bị mắc kẹt |
-| Coi `SET NX EX` bảo đảm đúng một lần cho thanh toán | Redis crash/failover hoặc marker hết hạn gây xử lý lại | Dùng idempotency bền vững ở nguồn giao dịch |
-| Dùng `GET` nhiều lần để gia hạn session | `GET` không gia hạn TTL | Thiết kế sliding TTL bằng lệnh hỗ trợ |
-| Dùng `GET` rồi `SET` để tăng bộ đếm | Mất lượt tăng khi đồng thời | Dùng `INCR`/`INCRBY` |
-| Dùng giá trị nhiều MB mà chỉ nhìn O(1) | Độ trễ mạng, copy, giải mã cao | Giới hạn kích thước value, đo end-to-end |
+| Writing `GET` then `SET` to create a unique key | Two clients can both see the key absent and overwrite each other | Use `SET ... NX` |
+| Thinking `XX` checks the previous value | Concurrent updates can silently overwrite each other | Use `WATCH`/transactions, Lua, or proper versioning |
+| Calling `SET` on a key holding a Hash | Replaces the entire Hash with a String | Design clear namespaces and check `TYPE` when needed |
+| Confusing `GET key` with `SET key value GET` | Misreading old vs. new values | Distinguish the `GET` command from the `GET` option |
+| Treating every Null Reply from `SET ... GET` as a failed write | Mishandling successful creation of a new key | Check the semantics of the combined options |
+| Rewriting a cache key with `SET` and no TTL | Accidentally removes the key's TTL | Specify a new `EX/PX` or `KEEPTTL` |
+| Writing an `NX` token without an expiration | Key can block retries indefinitely | Choose an appropriate TTL and handle stuck states |
+| Assuming `SET NX EX` guarantees payment exactly-once | Redis crash/failover or marker expiration causes reprocessing | Use durable idempotency in the transactional source |
+| Calling `GET` repeatedly to extend a session | `GET` does not refresh TTL | Design sliding TTL with supported commands |
+| Using `GET` then `SET` to increment a counter | Lost increments under concurrency | Use `INCR`/`INCRBY` |
+| Storing multi-MB values while only thinking of O(1) | High network, copy, and decoding latency | Bound value sizes and measure end-to-end |
 
-## 15. Câu hỏi và bài tập vận dụng
+## 15. Questions and Practice Exercises
 
-**Bài tập 1 — Bảng trạng thái.** Bắt đầu từ một key không tồn tại. Dự đoán reply và giá trị sau từng lệnh:
+**Exercise 1 — State Table.** Starting from a nonexistent key, predict the reply and value after each command:
 
 ```redis
 SET lab:exercise:k "A" NX
@@ -591,12 +591,12 @@ SET lab:exercise:k "C" XX
 GET lab:exercise:k
 ```
 
-**Bài tập 2 — TTL.** Một key đang có TTL 50 giây. Sau `SET k "new" XX`, `TTL k` còn bao nhiêu? Câu trả lời thay đổi thế nào nếu dùng `XX KEEPTTL` hoặc `XX EX 120`?
+**Exercise 2 — TTL.** A key currently has a TTL of 50 seconds. After `SET k "new" XX`, what is `TTL k`? How does the answer change if you use `XX KEEPTTL` or `XX EX 120`?
 
-**Bài tập 3 — Thiết kế hệ thống.** API nhận request thanh toán có `requestId`. Hãy đề xuất một cách dùng `SET ... NX EX` để chặn retry gần nhau, rồi giải thích vì sao vẫn phải có khóa idempotency/unique constraint ở cơ sở dữ liệu giao dịch chính.
+**Exercise 3 — System Design.** An API receives payment requests with a `requestId`. Propose a way to use `SET ... NX EX` to block close-together retries, and explain why an idempotency key / unique constraint is still required in the primary transactional database.
 
-**Bài tập 4 — Đồng thời.** Hai client cùng muốn đổi trạng thái `pending` sang `approved` chỉ khi trạng thái vẫn là `pending`. Tại sao `SET state approved XX` chưa đủ? Hãy phác thảo quy trình dùng `WATCH`/`MULTI`/`EXEC` hoặc Lua để kiểm tra giá trị rồi ghi.
+**Exercise 4 — Concurrency.** Two clients both want to transition status `pending` to `approved` only if the status is still `pending`. Why is `SET state approved XX` insufficient? Outline a workflow using `WATCH`/`MULTI`/`EXEC` or Lua to verify the value before writing.
 
-**Bài tập 5 — Java client.** Viết phương thức nhận `sessionId`, `payload` và `Duration`, chỉ cập nhật session nếu key còn tồn tại và đặt lại TTL. Phân biệt ngữ nghĩa đó với việc cập nhật mà giữ deadline cũ.
+**Exercise 5 — Java Client.** Write a method accepting `sessionId`, `payload`, and `Duration` that updates the session only if the key still exists and resets the TTL. Contrast those semantics with updating while preserving the original deadline.
 
-**Ghi nhớ:** `GET` đọc String, `SET` tạo mới hoặc ghi đè String; `NX` yêu cầu key chưa tồn tại, `XX` yêu cầu key đang tồn tại, còn tùy chọn `GET` trong `SET` giúp lấy giá trị cũ. Điều kiện kiểm tra và ghi của **một lệnh `SET`** có tính nguyên tử, nhưng `NX`/`XX` không so sánh giá trị cũ, không biến Redis thành nguồn giao dịch bền vững và không thay thế xử lý lỗi/failover. Luôn kiểm tra ý nghĩa của TTL, phản hồi, phiên bản Redis và trường hợp concurrent access trước khi đưa mẫu lệnh vào Java production.
+**Key takeaway:** `GET` reads a String, `SET` creates or overwrites a String; `NX` requires the key not to exist, `XX` requires the key to exist, and the `GET` option inside `SET` returns the previous value. The condition check and write of **a single `SET` command** are atomic, but `NX`/`XX` do not compare old values, do not turn Redis into a durable transactional store, and do not replace failure/failover handling. Always verify TTL semantics, reply values, Redis version behavior, and concurrent access edge cases before adopting a command pattern in production Java services.

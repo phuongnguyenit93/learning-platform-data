@@ -1,68 +1,68 @@
-# Phân tích tĩnh cho mẫu lỗi và luồng dữ liệu
+# Static Analysis for Bug Patterns and Data Flow
 
-Một phương thức Java có thể biên dịch thành công nhưng vẫn có đường đi gây `NullPointerException`. Một biến nhận dữ liệu từ HTTP request có thể đi qua vài lớp rồi được nối vào câu SQL. Một file được mở nhưng chỉ được đóng ở nhánh chạy bình thường, còn nhánh ném ngoại lệ để rò rỉ tài nguyên. Những lỗi này không phải lúc nào cũng xuất hiện trong các ca kiểm thử thông thường.
+A Java method can compile cleanly yet still contain a path that triggers `NullPointerException`. A variable receiving data from an HTTP request can pass through several layers and end up concatenated into a SQL query. A file can be opened and closed only along the normal execution path, while an exception-throwing branch leaks the resource. These bugs do not always appear in standard test cases.
 
-**Phân tích tĩnh** (*static analysis*) giúp tìm những dấu hiệu rủi ro bằng cách xem xét mã nguồn, bytecode hoặc mô hình chương trình **mà không cần chạy chính đường đi ứng dụng đang được phân tích**. Trong chương **Kiểm tra tự động** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào hai nhóm kỹ thuật: **nhận diện mẫu lỗi** (*bug-pattern detection*) và **theo dõi luồng dữ liệu** (*data-flow analysis*). Mục tiêu gắn với toàn học phần: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không.
+**Static analysis** helps locate risk signals by examining source code, bytecode, or program models **without executing the specific application path being analyzed**. In the **Automated Checks** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on two groups of techniques: **bug-pattern detection** and **data-flow analysis**. The goal ties back to the entire module: understanding the properties that determine whether source code is **reliable, understandable, and easy to change**.
 
-Phân tích tĩnh không thay thế compiler, kiểm thử hay review. Giá trị của nó nằm ở khả năng tự động nhận diện một số kiểu lỗi lặp lại, chỉ ra đường đi đáng ngờ và đưa phản hồi sớm trước khi lỗi đến môi trường chạy thật.
+Static analysis does not replace the compiler, testing, or code review. Its value lies in automatically identifying recurring error patterns, highlighting suspicious paths, and delivering early feedback before bugs reach production.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kiểm tra cú pháp, kiểu dữ liệu, quy tắc mã nguồn, mẫu lỗi và phân tích luồng dữ liệu.
-2. Giải thích vai trò của **AST**, **control-flow graph** và trạng thái trừu tượng trong việc phát hiện lỗi.
-3. Nhận diện những cảnh báo liên quan đến `null`, tài nguyên, giá trị trả về, dữ liệu không đáng tin cậy và các đường đi không được xử lý.
-4. Hiểu khái niệm **source**, **sink**, **sanitizer** và **taint propagation** trong phân tích bảo mật.
-5. Phân biệt *true positive*, *false positive* và những lỗi phân tích tĩnh có thể bỏ sót.
-6. Đưa kiểm tra tự động vào IDE, pull request và CI với quy tắc phân loại, xử lý nợ cũ và ghi nhận ngoại lệ có trách nhiệm.
+1. Distinguish syntax checking, type checking, source-code rules, bug patterns, and data-flow analysis.
+2. Explain the roles of the **AST**, **control-flow graph**, and abstract state in detecting errors.
+3. Recognize warnings related to `null`, resources, return values, untrusted data, and unhandled paths.
+4. Understand the concepts of **source**, **sink**, **sanitizer**, and **taint propagation** in security analysis.
+5. Distinguish *true positives*, *false positives*, and bugs static analysis can miss.
+6. Integrate automated checks into IDEs, pull requests, and CI with triage rules, legacy debt handling, and accountable exception recording.
 
-## 1. Phân tích tĩnh khác gì chạy chương trình?
+## 1. How does static analysis differ from running the program?
 
-Hãy xem ba cách phát hiện lỗi:
+Consider three ways of detecting errors:
 
-| Cách kiểm tra | Nó quan sát gì? | Ví dụ |
+| Checking method | What does it observe? | Example |
 | --- | --- | --- |
-| **Compiler/type checker** | Cú pháp, kiểu, các ràng buộc ngôn ngữ bắt buộc khi biên dịch. | Không cho gán `String` vào biến `int` nếu không có chuyển đổi phù hợp. |
-| **Phân tích tĩnh bổ sung** | Mẫu mã, quan hệ giữa biến, nhánh điều kiện, lời gọi, luồng nguồn–đích. | Phát hiện một đường đi có thể dereference `null`; giá trị từ request có thể chảy vào câu SQL không được tham số hóa. |
-| **Kiểm thử/chạy thực tế** | Kết quả và tác dụng phụ khi thực thi với input, môi trường, lịch chạy cụ thể. | Gọi API với một request rồi xác nhận response, dữ liệu DB và số lần phát sự kiện. |
+| **Compiler/type checker** | Syntax, types, mandatory compile-time language constraints. | Disallows assigning a `String` to an `int` variable without a valid conversion. |
+| **Additional static analysis** | Code patterns, variable relationships, conditional branches, calls, source–sink flows. | Detects a path that may dereference `null`; a value from a request may flow into an unparameterized SQL query. |
+| **Testing/actual execution** | Results and side effects when executing with specific inputs, environment, and schedule. | Calls an API with a request and asserts the response, DB state, and emitted event count. |
 
-Compiler thường bắt được lỗi ngôn ngữ chắc chắn theo quy tắc biên dịch, nhưng nhiều hành vi hợp lệ về cú pháp vẫn có thể nguy hiểm. Ví dụ, Java cho phép khai báo một tham chiếu đối tượng có giá trị `null` và gọi method trên tham chiếu đó; chương trình chỉ ném ngoại lệ khi đường đi nguy hiểm được thực thi.
+The compiler usually catches definite language violations per compilation rules, yet many syntactically valid behaviors remain dangerous. For example, Java allows declaring an object reference holding `null` and calling a method on it; the program only throws an exception when the dangerous path executes.
 
-Một công cụ phân tích tĩnh có thể xem nhiều đường đi điều khiển mà test chưa thử, nhưng nó phải **xấp xỉ** hành vi có thể xảy ra. Phép xấp xỉ tạo ra hai giới hạn: công cụ đôi khi cảnh báo một đường không thể xảy ra trong thực tế, và đôi khi không nhận ra một lỗi thật.
+A static analysis tool can inspect many control-flow paths that tests have not exercised, but it must **approximate** possible behavior. Approximation creates two limitations: a tool occasionally warns about a path impossible in practice, and occasionally misses a real bug.
 
-### Không phải công cụ nào cũng phân tích sâu như nhau
+### Not every tool analyzes to the same depth
 
-“Static analyzer” là tên chung của nhiều công cụ có phạm vi khác biệt:
+"Static analyzer" is an umbrella term for many tools with distinct scopes:
 
-- Công cụ **format/lint** kiểm tra quy ước mã, import, tên gọi, độ dài hoặc kiểu trình bày.
-- Công cụ **bug-pattern** phát hiện cấu trúc code thường dẫn đến lỗi, như so sánh đối tượng không phù hợp, bỏ qua kết quả quan trọng hay mẫu đóng tài nguyên đáng ngờ.
-- Công cụ **data-flow** theo dõi giá trị qua phép gán, nhánh rẽ, lời gọi và vòng lặp.
-- Công cụ **security taint analysis** theo dõi đầu vào có thể bị kiểm soát đến những thao tác nhạy cảm.
-- Công cụ **kiểm tra kiến trúc/phụ thuộc** rà soát quan hệ import, vòng phụ thuộc hoặc quy tắc phân lớp.
+- **Format/lint tools** check coding conventions, imports, naming, length, or presentation style.
+- **Bug-pattern tools** detect code structures that commonly lead to bugs, such as improper object comparisons, ignored critical return values, or suspicious resource-closing patterns.
+- **Data-flow tools** track values across assignments, branches, calls, and loops.
+- **Security taint analysis tools** track potentially controllable inputs to sensitive operations.
+- **Architecture/dependency checkers** audit import relationships, cyclic dependencies, or layering rules.
 
-Một công cụ có thể kết hợp nhiều nhóm, nhưng không nên suy rằng nó hiểu đầy đủ mọi bất biến nghiệp vụ chỉ vì được gọi là “phân tích tĩnh”.
+One tool may combine several groups, yet you should never assume it understands all business invariants simply because it is called "static analysis."
 
-## 2. Từ mã nguồn đến đường đi cần phân tích
+## 2. From source code to analyzable paths
 
-Để hiểu vì sao công cụ báo một lỗi, có thể hình dung một quy trình đơn giản:
+To understand why a tool reports a finding, picture a simplified pipeline:
 
 ```mermaid
 flowchart LR
-    SRC["Mã Java / bytecode"] --> AST["Cấu trúc cú pháp, kiểu, ký hiệu"]
-    AST --> CFG["Đồ thị luồng điều khiển"]
-    CFG --> DATA["Theo dõi trạng thái dữ liệu"]
-    DATA --> RULES["Quy tắc mẫu lỗi / bảo mật"]
-    RULES --> OUT["Cảnh báo + vị trí + đường dẫn"]
+    SRC["Java code / bytecode"] --> AST["Syntax structure, types, symbols"]
+    AST --> CFG["Control-flow graph"]
+    CFG --> DATA["Data state tracking"]
+    DATA --> RULES["Bug pattern / security rules"]
+    RULES --> OUT["Warning + location + path"]
 ```
 
-Đây là **mô hình khái niệm**, không bắt buộc mọi analyzer đều triển khai đúng các bước này hoặc dùng AST khi phân tích bytecode.
+This is a **conceptual model**; not every analyzer implements these exact steps or uses an AST when analyzing bytecode.
 
-### 2.1. AST: biết chương trình được viết dưới cấu trúc nào
+### 2.1. AST: knowing what structure the program is written in
 
-**Abstract Syntax Tree** biểu diễn cấu trúc cú pháp như lời gọi method, toán tử, nhánh `if`, vòng lặp và khai báo biến.
+An **Abstract Syntax Tree** represents syntactic constructs such as method calls, operators, `if` branches, loops, and variable declarations.
 
-Ví dụ:
+Example:
 
 ```java
 if (quantity > 0) {
@@ -70,13 +70,13 @@ if (quantity > 0) {
 }
 ```
 
-AST giúp nhận diện đây là một câu lệnh điều kiện, phép so sánh, phép nhân và phép gán. Một quy tắc thuần cú pháp có thể phát hiện dạng viết đáng ngờ mà chưa cần biết nhiều đường đi chạy.
+The AST reveals this is a conditional statement, a comparison, a multiplication, and an assignment. A purely syntactic rule can spot suspicious forms without knowing many runtime execution paths.
 
-Tuy nhiên, chỉ nhìn AST không đủ để biết ở một dòng nào đó biến có thể bằng `null` sau nhiều nhánh và phép gán trước đó hay không.
+However, looking at the AST alone is insufficient to tell whether a variable on a given line could be `null` after multiple prior branches and assignments.
 
-### 2.2. CFG: biết đường đi nào có thể tới dòng mã
+### 2.2. CFG: knowing which paths can reach a line of code
 
-**Control-flow graph (CFG)** mô hình hóa các bước có thể nối tiếp trong một phương thức, gồm nhánh điều kiện, vòng lặp, kết thúc và một số luồng ngoại lệ.
+A **control-flow graph (CFG)** models possible execution transitions within a method, including conditional branches, loops, exits, and certain exception flows.
 
 ```java
 String code = request.code();
@@ -86,40 +86,40 @@ if (code == null) {
 return code.trim().toUpperCase(java.util.Locale.ROOT);
 ```
 
-Đường đi đến `code.trim()` chỉ tồn tại sau khi nhánh `code == null` đã bị loại. Công cụ theo dõi nhánh có thể suy ra `code` khác `null` tại lời gọi này.
+The path to `code.trim()` exists only after the `code == null` branch has been ruled out. A branch-tracking tool can deduce `code` is non-`null` at that call.
 
-Ngược lại:
+Conversely:
 
 ```java
 String code = request.code();
 if (code == null) {
     logger.warn("Code is missing");
 }
-return code.trim(); // Có đường đi code == null.
+return code.trim(); // Path exists where code == null.
 ```
 
-Nhánh `if` chỉ ghi log, không `return` hay gán giá trị thay thế. CFG cho thấy cả nhánh `null` vẫn đi đến `trim()`, vì vậy lời gọi có nguy cơ `NullPointerException`.
+The `if` branch only logs and does not `return` or assign a fallback value. The CFG shows the `null` branch still flows into `trim()`, putting the call at risk of `NullPointerException`.
 
-### 2.3. Luồng dữ liệu: biết giá trị đã được kiểm tra hay thay đổi
+### 2.3. Data flow: knowing whether a value was checked or modified
 
-**Data-flow analysis** lan truyền thông tin về biến qua các cạnh của CFG. Thông tin đó không nhất thiết là giá trị chính xác; có thể chỉ là trạng thái trừu tượng:
+**Data-flow analysis** propagates information about variables along the edges of the CFG. That information need not be exact concrete values; it can simply be abstract states:
 
-| Trạng thái trừu tượng | Ý nghĩa |
+| Abstract state | Meaning |
 | --- | --- |
-| `NULL` | Phân tích xác định tham chiếu đang bằng `null` trên đường đang xét. |
-| `NON_NULL` | Phân tích xác định tham chiếu khác `null` trên đường đang xét. |
-| `MAYBE_NULL` | Có ít nhất một khả năng `null` chưa được loại trừ. |
-| `UNKNOWN` | Không đủ thông tin để kết luận, tùy mô hình của công cụ. |
+| `NULL` | Analysis determines the reference is `null` on the path under consideration. |
+| `NON_NULL` | Analysis determines the reference is non-`null` on the path under consideration. |
+| `MAYBE_NULL` | At least one `null` possibility has not been ruled out. |
+| `UNKNOWN` | Insufficient information to conclude, depending on the tool's model. |
 
-Đây là **ví dụ mô hình đơn giản**, không phải tập trạng thái chuẩn của mọi analyzer. Công cụ thực tế có thể dùng lattice, annotation và các quy tắc hợp nhất khác nhau.
+This is a **simplified example model**, not a standard state set shared by every analyzer. Real tools may use lattices, annotations, and differing merge rules.
 
-Khi hai nhánh nhập lại, phân tích thường phải **gộp thông tin**. Một nhánh cho `NON_NULL`, nhánh kia có thể cho `NULL` thì trạng thái sau điểm nhập không thể mặc định là `NON_NULL`.
+When two branches merge, the analysis typically must **join information**. If one branch yields `NON_NULL` and the other can yield `NULL`, the state after the merge point cannot default to `NON_NULL`.
 
-## 3. Ví dụ Java: kiểm tra `null` theo đường đi
+## 3. Java example: path-sensitive `null` checking
 
-Xét một yêu cầu tạo nhãn hiển thị. Theo hợp đồng ví dụ, người dùng không nhập tên thì ứng dụng dùng `"Guest"`; còn tên được nhập phải được cắt khoảng trắng đầu/cuối.
+Consider a requirement to produce a display label. Under the example contract, if a user does not provide a name, the application uses `"Guest"`; provided names must have leading/trailing whitespace trimmed.
 
-### 3.1. Mã dễ phát sinh lỗi
+### 3.1. Error-prone code
 
 ```java
 record ProfileRequest(String displayName) {}
@@ -129,13 +129,13 @@ static String makeLabel(ProfileRequest request) {
     if (name == null) {
         System.out.println("Missing display name");
     }
-    return name.trim(); // Có thể dereference null.
+    return name.trim(); // May dereference null.
 }
 ```
 
-Công cụ có khả năng phân tích `null` theo nhánh có thể cảnh báo tại `name.trim()`. Nhưng lưu ý còn một trường hợp khác: nếu `request == null`, lỗi xuất hiện sớm hơn ở `request.displayName()`. Những cảnh báo nào thực sự xuất hiện tùy công cụ, cấu hình và thông tin về việc tham số có được phép null hay không.
+A tool capable of branch-sensitive `null` analysis may warn at `name.trim()`. Note another case as well: if `request == null`, the failure occurs earlier at `request.displayName()`. Which warnings actually appear depends on the tool, its configuration, and information about whether parameters are allowed to be null.
 
-### 3.2. Sửa cho đúng hợp đồng
+### 3.2. Fixing to match the contract
 
 ```java
 import java.util.Objects;
@@ -154,55 +154,55 @@ final class ProfileLabels {
 }
 ```
 
-Ở đây `request` không được phép `null` và việc thiếu tên được xử lý rõ ràng. `Objects.requireNonNull` báo lỗi tại ranh giới đầu vào thay vì để một lời gọi sâu bên trong vô tình ném ngoại lệ.
+Here `request` is not allowed to be `null`, and a missing name is handled explicitly. `Objects.requireNonNull` fails at the input boundary instead of letting an inner call accidentally throw an exception.
 
-Không phải sửa mọi cảnh báo `null` bằng một câu `if` rồi trả mặc định. Nếu tên là **trường bắt buộc theo nghiệp vụ**, việc trả `"Guest"` có thể che đầu vào sai. Khi ấy nên từ chối dữ liệu không hợp lệ và có test cho hợp đồng đó. **Phân tích tĩnh chỉ chỉ ra rủi ro; quyết định ứng xử đúng thuộc về yêu cầu nghiệp vụ.**
+Not every `null` warning should be fixed with an `if` returning a default. If the name is a **required business field**, returning `"Guest"` can mask bad input. In that case, reject invalid data and add tests for that contract. **Static analysis only highlights risk; deciding the right behavior belongs to business requirements.**
 
-### 3.3. Annotation hỗ trợ nhưng không thay hợp đồng
+### 3.3. Annotations assist but do not replace the contract
 
-Nhiều hệ sinh thái Java có annotation như `@Nullable` và `@NonNull` để mô tả quan hệ nullness; tên package và khả năng diễn giải thay đổi theo thư viện/công cụ. Các annotation này **không tự khiến JVM thực thi kiểm tra tại runtime**, trừ khi có cơ chế riêng.
+Many Java ecosystems have annotations such as `@Nullable` and `@NonNull` to describe nullness relationships; package names and interpretation capabilities vary by library/tool. These annotations **do not automatically make the JVM enforce checks at runtime**, unless a dedicated mechanism exists.
 
-Nếu public API ghi một tham số là non-null, công cụ phù hợp có thể phát hiện lời gọi truyền null. Nhưng nếu implementation vẫn có đường gán null trái với khai báo, người viết cần kiểm tra cả annotation, mã và test để tránh hợp đồng bị mâu thuẫn.
+If a public API marks a parameter non-null, a capable tool can flag calls passing null. Yet if the implementation still has a path assigning null contrary to the declaration, authors must check annotations, code, and tests together to avoid a contradictory contract.
 
-## 4. Mẫu lỗi: từ dấu hiệu cú pháp đến rủi ro hành vi
+## 4. Bug patterns: from syntactic cues to behavioral risk
 
-**Bug pattern** là cấu trúc mã đã biết thường gắn với một lỗi hoặc sai sót. Chúng không cần lúc nào cũng phân tích mọi đường đi để hữu ích.
+A **bug pattern** is a known code structure commonly associated with an error or mistake. They do not always need full multi-path analysis to be helpful.
 
-| Mẫu đáng ngờ | Ví dụ Java | Vì sao cần xem |
+| Suspicious pattern | Java example | Why it warrants inspection |
 | --- | --- | --- |
-| **So sánh tham chiếu thay vì nội dung** | `a == b` với hai `String`. | `==` so sánh cùng đối tượng, không so sánh nội dung ký tự. |
-| **Giá trị trả về bị bỏ qua** | `name.trim();`. | `String` bất biến; chuỗi gốc không thay đổi. |
-| **Kiểm tra null sai thứ tự** | `name.trim().isEmpty() || name == null`. | Dereference xảy ra trước khi kiểm tra `null`. |
-| **Bắt lỗi rồi im lặng** | `catch (IOException e) { }`. | Lỗi I/O có thể bị giấu và dữ liệu sai vẫn được sử dụng. |
-| **Mở tài nguyên mà không đóng đúng** | `Files.lines(path).count()` nhưng stream không được đóng. | Có thể giữ tài nguyên file ngoài ý muốn. |
-| **Điều kiện có vẻ vô nghĩa** | `if (x > 0 && x < 0)`. | Với cùng một `x` nguyên, điều kiện luôn sai. |
-| **Ghi đè giá trị trước khi dùng** | `result = read(); result = fallback();`. | Việc đọc ban đầu có thể là công việc vô ích hoặc mất kết quả. |
-| **Tác dụng phụ bị giấu** | `stream.peek(sendEmail).findFirst()`. | Thao tác có thể đánh giá lười và dừng sớm. |
+| **Reference comparison instead of content** | `a == b` for two `String` objects. | `==` checks object identity, not character content. |
+| **Ignored return value** | `name.trim();`. | `String` is immutable; the original string does not change. |
+| **Wrong-order null check** | `name.trim().isEmpty() \|\| name == null`. | Dereference happens before checking `null`. |
+| **Silent exception swallowing** | `catch (IOException e) { }`. | I/O failures can be hidden while corrupted data keeps flowing. |
+| **Opening a resource without proper close** | `Files.lines(path).count()` leaving stream unclosed. | Can hold onto file handles unintentionally. |
+| **Seemingly vacuous condition** | `if (x > 0 && x < 0)`. | For the same integer `x`, the condition is always false. |
+| **Value overwritten before use** | `result = read(); result = fallback();`. | The initial read may be wasted work or a lost result. |
+| **Hidden side effects** | `stream.peek(sendEmail).findFirst()`. | Operation may evaluate lazily and short-circuit early. |
 
-Từng mẫu cần xem ngữ cảnh. Ví dụ `==` đúng khi cố ý kiểm tra *identity*, như so sánh với một singleton; việc thay tự động mọi `==` bằng `equals` có thể làm sai chương trình. Cảnh báo là **điểm cần điều tra**, không phải lệnh sửa máy móc.
+Each pattern requires checking context. For instance, `==` is right when intentionally checking *identity*, such as comparing against a singleton; blindly replacing every `==` with `equals` can break a program. A warning is a **starting point for investigation**, not a mechanical edit command.
 
-### Ví dụ bỏ qua kết quả trả về
+### Example of ignoring a return value
 
 ```java
 String normalized = "  A-42  ";
-normalized.trim(); // Không thay đổi normalized.
+normalized.trim(); // Does not modify normalized.
 System.out.println(normalized);
 ```
 
-`String.trim()` trả về chuỗi kết quả; nó không sửa đối tượng gốc. Mã thể hiện rõ ý định hơn:
+`String.trim()` returns a resulting string; it does not mutate the original object. Code expressing intent clearly:
 
 ```java
 String normalized = "  A-42  ";
 normalized = normalized.trim();
 ```
 
-Các API như `String.strip()`, `BigDecimal.add()` hay `LocalDate.plusDays()` cũng tạo giá trị mới. Một analyzer có thể có quy tắc nhận biết việc bỏ qua kết quả, nhưng khả năng nhận diện phụ thuộc danh sách API và cách công cụ xử lý lời gọi.
+APIs such as `String.strip()`, `BigDecimal.add()`, or `LocalDate.plusDays()` also create new values. An analyzer may have a rule recognizing ignored results, though recognition depends on its API list and how the tool handles calls.
 
-## 5. Phân tích vòng đời tài nguyên
+## 5. Resource lifecycle analysis
 
-Tài nguyên như file handle, stream I/O, socket hoặc kết nối DB thường có vòng đời vượt ra ngoài bộ nhớ heap do GC quản lý. Một đường đi ném ngoại lệ có thể bỏ qua bước đóng tài nguyên nếu mã không tổ chức đúng.
+Resources such as file handles, I/O streams, sockets, or DB connections typically have lifecycles extending beyond GC-managed heap memory. An exception-throwing path can skip closing a resource if code is not structured properly.
 
-### Mẫu dễ bỏ sót nhánh lỗi
+### Pattern prone to missing error branches
 
 ```java
 import java.nio.file.Files;
@@ -218,9 +218,9 @@ static long countLines(Path path) throws IOException {
 }
 ```
 
-Nếu `count()` ném exception, `close()` không được gọi ở luồng điều khiển bình thường. Một analyzer có quy tắc theo dõi tài nguyên có thể báo rủi ro “không đóng trên mọi đường đi”.
+If `count()` throws an exception, `close()` is skipped in normal control flow. An analyzer with resource-tracking rules may report a risk of "not closed on all paths."
 
-### Sửa bằng try-with-resources
+### Fixing with try-with-resources
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -237,40 +237,40 @@ static long countLines(Path path) throws IOException {
 }
 ```
 
-`try-with-resources` đảm bảo `close()` được gọi khi ra khỏi scope, cả khi thân khối ném exception, theo ngữ nghĩa của Java. Với nhiều tài nguyên, thứ tự đóng và ngoại lệ `suppressed` cũng được ngôn ngữ quy định; người viết không nên tự thay bằng `finally` nếu không có lý do.
+`try-with-resources` guarantees `close()` is invoked upon exiting the scope, even if the block body throws an exception, per Java semantics. With multiple resources, closing order and `suppressed` exceptions are also defined by the language; authors should not hand-roll `finally` without good reason.
 
-Tuy nhiên, **tài nguyên nào cần đóng phụ thuộc hợp đồng API**. Ví dụ `ByteArrayInputStream` không có cùng tác động ngoại hệ thống như `Files.lines`. Static analyzer dựa vào kiểu, annotation hay mô hình thư viện; nó có thể cảnh báo nhầm hoặc bỏ sót khi ownership được truyền qua nhiều hàm.
+However, **which resources must be closed depends on the API contract**. For instance, `ByteArrayInputStream` does not carry the same external-system impact as `Files.lines`. Static analyzers rely on types, annotations, or library models; they may warn falsely or miss leaks when ownership passes across multiple functions.
 
-### Phụ thuộc quyền sở hữu
+### Dependence on ownership
 
 ```java
 void consume(java.io.InputStream input) throws IOException {
-    // Ai chịu trách nhiệm đóng input: hàm này hay người gọi?
+    // Who is responsible for closing input: this method or the caller?
 }
 ```
 
-Không phải cứ nhận `InputStream` là phải đóng ngay. Hợp đồng phải chỉ rõ **ai sở hữu tài nguyên** và lúc nào quyền sở hữu được chuyển giao. Nếu một hàm đóng stream mà caller vẫn cần dùng, “sửa rò rỉ” lại trở thành lỗi hành vi. Đó là ví dụ điển hình cho giới hạn của quy tắc máy móc nếu thiếu thông tin ownership.
+Receiving an `InputStream` does not automatically mean closing it immediately. The contract must specify **who owns the resource** and when ownership transfers. If a method closes a stream that the caller still needs, "fixing a leak" becomes a behavioral bug. That is a classic example of the limits of mechanical rules lacking ownership context.
 
-## 6. Luồng dữ liệu không đáng tin cậy: source, sink và sanitizer
+## 6. Untrusted data flow: source, sink, and sanitizer
 
-Trong phân tích bảo mật, **taint analysis** theo dõi dữ liệu xuất phát từ một nguồn có thể bị bên không đáng tin cậy kiểm soát và tìm xem nó có chảy tới thao tác nhạy cảm hay không.
+In security analysis, **taint analysis** tracks data originating from a source controllable by an untrusted party and checks whether it flows into a sensitive operation.
 
-Ba khái niệm chính:
+Three core concepts:
 
-- **Source:** điểm dữ liệu đi vào, ví dụ tham số HTTP, header, file tải lên, dữ liệu từ message queue hoặc một response của hệ thống bên ngoài.
-- **Sink:** thao tác nguy hiểm nếu nhận dữ liệu chưa được xử lý phù hợp, ví dụ thực thi SQL bằng cách nối chuỗi, tạo lệnh shell, dựng đường dẫn tệp hoặc chèn HTML vào trang.
-- **Sanitizer / biện pháp bảo vệ:** phép xử lý làm cho dữ liệu an toàn **đối với một loại sink và ngữ cảnh cụ thể**, chẳng hạn tham số hóa SQL thay vì nối chuỗi.
+- **Source:** where data enters, e.g., HTTP parameters, headers, uploaded files, message queue payloads, or an external system response.
+- **Sink:** a dangerous operation if given improperly handled data, e.g., executing SQL built via string concatenation, constructing shell commands, building file paths, or injecting HTML into a page.
+- **Sanitizer / safeguard:** processing that renders data safe **for a specific sink type and context**, such as parameterizing SQL instead of concatenating strings.
 
 ```mermaid
 flowchart LR
     A["HTTP request: email"] --> B["Controller"]
     B --> C["Service"]
-    C --> D["Nối vào chuỗi SQL"]
+    C --> D["Concatenated into SQL string"]
     D --> E["Statement.executeQuery (sink)"]
-    F["PreparedStatement + bind parameter"] -. "Thay cách tạo truy vấn" .-> D
+    F["PreparedStatement + bind parameter"] -. "Replaces query construction" .-> D
 ```
 
-### 6.1. Ví dụ không an toàn: nối dữ liệu vào câu SQL
+### 6.1. Unsafe example: concatenating data into a SQL query
 
 ```java
 import java.sql.Connection;
@@ -289,11 +289,11 @@ static boolean emailExists(Connection connection, String email)
 }
 ```
 
-Đường dữ liệu trong ví dụ: `email` là dữ liệu đầu vào → nối vào `sql` → chuyển đến `Statement.executeQuery`. Nếu `email` do client kiểm soát, nội dung có thể làm thay đổi cú pháp và ý nghĩa của truy vấn. Một analyzer bảo mật có mô hình phù hợp có thể cảnh báo **SQL injection** trên đường đi này.
+The data flow in this example: `email` is input data → concatenated into `sql` → passed to `Statement.executeQuery`. If `email` is client-controlled, its contents can alter the syntax and meaning of the query. A security analyzer with the appropriate model can warn about **SQL injection** along this path.
 
-Không cần tự viết payload tấn công trong test để hiểu quy tắc. Vấn đề nằm ở chỗ **dữ liệu trở thành một phần cú pháp truy vấn**.
+You do not need to write attack payloads in tests to understand the rule. The core problem is that **data becomes part of query syntax**.
 
-### 6.2. Cách làm an toàn hơn: tham số hóa
+### 6.2. Safer approach: parameterization
 
 ```java
 import java.sql.Connection;
@@ -314,32 +314,32 @@ static boolean emailExists(Connection connection, String email)
 }
 ```
 
-`PreparedStatement` với placeholder và `setString` đưa giá trị `email` vào **tham số dữ liệu**, không nối nó thành cú pháp SQL. Ứng dụng vẫn cần kiểm tra độ dài, định dạng và quyền truy cập theo hợp đồng; parameter binding giải quyết một lớp rủi ro injection chứ không tự bảo đảm mọi quy tắc nghiệp vụ.
+`PreparedStatement` with placeholders and `setString` binds the `email` value as a **data parameter**, rather than concatenating it into SQL syntax. The application still must check length, format, and access permissions per contract; parameter binding solves one class of injection risk rather than guaranteeing all business rules.
 
-**Giới hạn quan trọng:** placeholder SQL thường được dùng cho **giá trị dữ liệu**, không thay được tên bảng/cột hoặc cấu trúc truy vấn một cách tùy ý. Nếu phải chọn tên cột động, dùng một danh sách tên cột được phép, cố định theo mã, thay vì chèn chuỗi không đáng tin vào SQL.
+**Important limitation:** SQL placeholders are generally used for **data values**, and cannot arbitrarily substitute table/column names or query structure. If dynamic column selection is required, use a fixed, code-defined allowlist of column names instead of inserting untrusted strings into SQL.
 
-### 6.3. “Đã sanitize” phải gắn với ngữ cảnh
+### 6.3. "Sanitized" must match the context
 
-Thay ký tự `<` bằng entity HTML có thể hữu ích trong một **ngữ cảnh xuất HTML**, nhưng không làm cho chuỗi an toàn khi dùng làm lệnh shell hoặc SQL. Tương tự, `trim()`, `toLowerCase()` hay kiểm tra `isBlank()` không phải biện pháp chống SQL injection.
+Replacing `<` with an HTML entity can help in an **HTML output context**, but does not make a string safe as a shell command or SQL query. Likewise, `trim()`, `toLowerCase()`, or `isBlank()` checks are not SQL injection defenses.
 
-Một số công cụ theo dõi phép chuyển đổi đã biết và loại bỏ cảnh báo tại sink khi thấy biện pháp bảo vệ phù hợp. Nếu thư viện tự viết wrapper quanh `PreparedStatement`, analyzer có thể **không nhận ra** luồng dữ liệu đã an toàn cho đến khi được cấu hình mô hình tương ứng.
+Some tools recognize known transformations and clear warnings at the sink when an appropriate safeguard is detected. If a library writes custom wrappers around `PreparedStatement`, an analyzer may **fail to recognize** that the flow is safe until configured with the corresponding model.
 
-## 7. Data-flow analysis có thể đi sâu đến đâu?
+## 7. How deep can data-flow analysis go?
 
-Phân tích một phương thức không đủ cho mọi dự án. Dữ liệu có thể đi qua controller, service, repository, callback và đối tượng dùng chung.
+Analyzing a single method is insufficient for most projects. Data can travel across controllers, services, repositories, callbacks, and shared objects.
 
-### 7.1. Nội thủ tục và liên thủ tục
+### 7.1. Intraprocedural and interprocedural
 
-- **Intraprocedural analysis** xem một phương thức và giả định/tóm tắt hành vi của các lời gọi ngoài.
-- **Interprocedural analysis** theo dõi quan hệ giữa nhiều phương thức, ví dụ một tham số được controller truyền sang service rồi tới JDBC.
+- **Intraprocedural analysis** inspects one method and assumes or summarizes the behavior of external calls.
+- **Interprocedural analysis** tracks relationships across multiple methods, such as a parameter passed from a controller to a service and then to JDBC.
 
-Phân tích liên thủ tục có thể phát hiện những đường nguy hiểm dài hơn nhưng cũng tăng chi phí, phức tạp của mô hình và nguy cơ không hiểu đúng thư viện/framework động.
+Interprocedural analysis can uncover longer dangerous paths, but also increases cost, model complexity, and the risk of misunderstanding dynamic libraries/frameworks.
 
 ### 7.2. Path sensitivity
 
-Một bộ phân tích **path-sensitive** có thể giữ riêng điều kiện trên từng nhánh, chẳng hạn chỉ báo lỗi khi `value == null` ở nhánh có thể đi tới `value.length()`. Bộ phân tích gộp nhánh quá sớm có thể báo một `MAYBE_NULL` dù điều kiện kiểm tra đã loại trừ null trên đường thực tế.
+A **path-sensitive** analyzer keeps separate conditions per branch, e.g., only reporting an error when `value == null` on a branch that can reach `value.length()`. An analyzer that merges branches too early may report `MAYBE_NULL` even when checks already eliminated null along the actual path.
 
-### 7.3. Alias và dữ liệu có thể thay đổi
+### 7.3. Aliasing and mutable data
 
 ```java
 UserProfile a = profile;
@@ -348,19 +348,19 @@ b.setEmail(null);
 sendEmail(a.getEmail());
 ```
 
-`a` và `b` cùng tham chiếu một đối tượng. Nếu analyzer chỉ theo dõi tên biến mà không hiểu alias/mutation, nó có thể bỏ qua việc `a.getEmail()` đã bị thay đổi gián tiếp.
+`a` and `b` reference the same object. If an analyzer only tracks variable names without understanding aliasing/mutation, it may miss that `a.getEmail()` was modified indirectly.
 
-Tương tự, trong mã đồng thời, một điều kiện `if (shared.value != null)` không nhất thiết bảo đảm `shared.value` còn non-null ở lời gọi sau nếu luồng khác có quyền thay đổi trường đó. Phân tích nullness thông thường không thay thế cơ chế đồng bộ và mô hình bộ nhớ Java.
+Similarly, in concurrent code, `if (shared.value != null)` does not guarantee `shared.value` remains non-null at a subsequent call if another thread can mutate that field. Ordinary nullness analysis does not replace synchronization mechanisms and the Java memory model.
 
-### 7.4. Reflection, native code và cấu hình runtime
+### 7.4. Reflection, native code, and runtime configuration
 
-Reflection, dependency injection động, proxy, JNI, code generation và việc nạp cấu hình lúc chạy làm đường gọi thực tế khó quan sát chỉ từ source. Một công cụ có thể dùng mô hình framework hoặc metadata bổ sung, nhưng không thể mặc định rằng nó hiểu mọi đường đi.
+Reflection, dynamic dependency injection, proxies, JNI, code generation, and runtime configuration loading make actual call paths hard to observe from source alone. A tool may use framework models or extra metadata, but you cannot assume it sees every path.
 
-**Không có cảnh báo không đồng nghĩa không có lỗi**. Điều đó chỉ cho biết công cụ, phiên bản, quy tắc và cấu hình đã chạy không phát hiện vấn đề thuộc phạm vi phân tích của nó.
+**Zero warnings does not mean zero bugs.** It only indicates that the tool, version, rules, and configuration that ran did not detect issues within its analysis scope.
 
-## 8. Kết quả phân tích: hiểu cảnh báo trước khi sửa
+## 8. Analysis results: understand warnings before fixing
 
-Một báo cáo có thể gồm quy tắc, mức độ, vị trí, dòng gọi liên quan và đường đi dữ liệu. Ví dụ minh họa:
+A report may include a rule, severity, location, related call sites, and data-flow path. Illustrative example:
 
 ```text
 Rule: POSSIBLE_NULL_DEREFERENCE
@@ -371,35 +371,35 @@ Evidence:
   value.trim() is called on a possible null value
 ```
 
-Đây **không phải output bắt buộc của một công cụ cụ thể**, mà là dạng thông tin hữu ích khi triage.
+This is **not mandatory output from a specific tool**, but rather the kind of information useful during triage.
 
-### Phân biệt những khái niệm dễ nhầm
+### Distinguishing commonly confused concepts
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| **True positive** | Công cụ chỉ ra một vấn đề thực sự thuộc loại quy tắc đang kiểm tra. |
-| **False positive** | Công cụ cảnh báo nhưng đường đi hoặc vi phạm đó không tồn tại theo hợp đồng/ngữ cảnh thật. |
-| **False negative** | Có vấn đề thực nhưng công cụ không cảnh báo. |
-| **Severity** | Mức nghiêm trọng của tác động khi vấn đề xảy ra; cần đánh giá bối cảnh. |
-| **Confidence** | Mức tin cậy của công cụ đối với cảnh báo, nếu công cụ cung cấp. |
+| **True positive** | The tool points out a real issue belonging to the rule being checked. |
+| **False positive** | The tool warns, but that path or violation does not exist under the real contract/context. |
+| **False negative** | A real issue exists, yet the tool does not warn. |
+| **Severity** | Seriousness of impact if the issue occurs; requires evaluating context. |
+| **Confidence** | The tool's certainty in the warning, if provided by the tool. |
 
-Một cảnh báo có độ tin cậy cao chưa chắc tác động lớn. Ví dụ lỗi tiềm ẩn ở lệnh dùng trong bộ test không có dữ liệu sản xuất khác với lỗi SQL injection ở endpoint công khai. Ngược lại, lỗi có xác suất thấp nhưng liên quan quyền truy cập hoặc giao dịch tiền vẫn có thể rất nghiêm trọng.
+A high-confidence warning need not have high impact. For instance, a potential issue in a test-only command with no production data differs from a SQL injection flaw on a public endpoint. Conversely, a low-probability bug involving access control or financial transactions can still be critical.
 
-### Quy trình triage một cảnh báo
+### Workflow to triage a warning
 
-1. **Đọc quy tắc:** công cụ tuyên bố điều gì có thể sai, ở điều kiện nào?
-2. **Theo đường đi:** xác định nguồn dữ liệu, nhánh, lời gọi và điểm có thể gặp lỗi.
-3. **Kiểm tra hợp đồng:** có giả định nullness, quyền sở hữu tài nguyên, dữ liệu trusted/untrusted nào bị bỏ sót không?
-4. **Đánh giá khả năng thực hiện:** đường đi có thật sự xảy ra với dữ liệu hợp lệ và cách gọi hiện hữu không?
-5. **Đánh giá ảnh hưởng:** lỗi dữ liệu, bảo mật, rò rỉ tài nguyên hay chỉ là quy ước mã?
-6. **Chọn thay đổi phù hợp:** sửa mã, làm rõ contract/annotation, thay API, bổ sung test hoặc cập nhật mô hình công cụ.
-7. **Xác nhận kết quả:** chạy lại phân tích và kiểm thử liên quan, xem cảnh báo mất vì nguyên nhân đã được xử lý hay chỉ bị che đi.
+1. **Read the rule:** what does the tool claim can go wrong, and under what conditions?
+2. **Trace the path:** identify data sources, branches, calls, and the potential failure point.
+3. **Check the contract:** are any nullness, resource ownership, or trusted/untrusted data assumptions missed?
+4. **Assess feasibility:** can the path actually occur with valid inputs and existing callers?
+5. **Assess impact:** data corruption, security flaw, resource leak, or merely a coding convention?
+6. **Choose an appropriate change:** fix code, clarify contract/annotations, change API, add tests, or update tool models.
+7. **Verify the outcome:** rerun analysis and relevant tests; check whether the warning disappeared because the root cause was resolved or merely masked.
 
-Khi không có cách tái hiện lỗi bằng test vì đường đi hiếm, phân tích tĩnh vẫn có thể đưa bằng chứng hợp lý để sửa; không cần buộc mọi cảnh báo đều phải có một test runtime trước khi giải quyết.
+When a bug cannot be reproduced in a test because the path is rare, static analysis can still provide sound evidence to fix it; you do not need to force a runtime test for every warning before resolving it.
 
-## 9. Ví dụ kiểm thử làm rõ hợp đồng sau khi sửa
+## 9. Testing example clarifying the contract after a fix
 
-Giả sử `ProfileLabels` ở mục 3 đã được sửa. Một bộ kiểm thử JUnit 5 giúp ngăn việc người khác sau này vô tình bỏ nhánh xử lý thiếu tên:
+Suppose `ProfileLabels` in section 3 has been fixed. A JUnit 5 test suite prevents someone from later accidentally removing the missing-name branch:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -430,16 +430,16 @@ class ProfileLabelsTest {
 }
 ```
 
-Các test trên kiểm tra **hợp đồng hành vi đã chọn**. Static analyzer có thể phát hiện rủi ro null ở những nhánh khác, nhưng không biết nghiệp vụ có muốn dùng `"Guest"` hay phải báo lỗi. Phân tích tĩnh và test bổ sung cho nhau:
+These tests verify the **chosen behavioral contract**. A static analyzer can detect null risks on other branches, yet does not know whether the business wants `"Guest"` or an error. Static analysis and tests complement each other:
 
-- Phân tích tĩnh tìm đường đi, pattern và quan hệ dữ liệu đáng ngờ.
-- Unit test diễn đạt kết quả có chủ đích cho những input đã chọn.
-- Property-based testing có thể thử nhiều input theo bất biến.
-- Integration test kiểm chứng resource, DB, HTTP, transaction và tác dụng phụ thật.
+- Static analysis locates suspicious paths, patterns, and data relationships.
+- Unit tests express intentional outcomes for chosen inputs.
+- Property-based testing can exercise many inputs against invariants.
+- Integration tests verify resources, DB, HTTP, transactions, and real side effects.
 
-### Một ví dụ cảnh báo cần chứng minh ngữ cảnh
+### Example warning requiring contextual proof
 
-Giả sử analyzer cảnh báo `statement` có thể không được đóng, nhưng `statement` được trao quyền sở hữu cho một lớp khác chịu trách nhiệm đóng:
+Suppose an analyzer warns that `statement` might not be closed, yet `statement` transfers ownership to another class responsible for closing it:
 
 ```java
 ResultSet openCursor(Connection connection) throws SQLException {
@@ -448,166 +448,166 @@ ResultSet openCursor(Connection connection) throws SQLException {
 }
 ```
 
-Đoạn mã này **không tự thể hiện hợp đồng ownership** và còn đặt ra rủi ro mất tham chiếu cần đóng `Statement`; một `ResultSet` có thể không tự đủ để quản lý toàn bộ vòng đời resource theo cách mong muốn. Nếu ý định là chuyển ownership, nên thiết kế một kiểu bao gói `AutoCloseable` giữ cả statement/result set, hoặc xử lý kết quả bên trong scope `try-with-resources`. Không nên chỉ thêm suppression với lý do “caller sẽ đóng hộ” khi API không cho caller phương tiện rõ ràng để làm điều đó.
+This snippet **does not express an ownership contract by itself** and creates a risk of losing the reference needed to close `Statement`; a `ResultSet` alone may not suffice to manage the entire resource lifecycle as intended. If transferring ownership is intended, design an `AutoCloseable` wrapper holding both the statement and result set, or process results inside a `try-with-resources` scope. Never simply add a suppression saying "caller will close it" when the API gives callers no clear means to do so.
 
-## 10. Các nhóm công cụ trong hệ sinh thái Java
+## 10. Tool groups in the Java ecosystem
 
-Ví dụ các công cụ thường được dùng, với phạm vi và khả năng thay đổi theo phiên bản/cấu hình:
+Examples of commonly used tools, whose scope and capabilities vary by version/configuration:
 
-| Nhóm công cụ | Thế mạnh thường gặp | Cần hiểu giới hạn |
+| Tool group | Common strengths | Limitations to understand |
 | --- | --- | --- |
-| **Compiler diagnostics / `javac`** | Lỗi cú pháp, kiểu và một số cảnh báo khi bật lựa chọn phù hợp. | Không chứng minh mọi logic nghiệp vụ. |
-| **Checkstyle** | Quy ước mã, cấu trúc/trình bày, một số kiểm tra nguồn. | Trọng tâm là quy tắc code style và cấu trúc, không thay thế phân tích dữ liệu sâu. |
-| **PMD** | Quy tắc mã nguồn và những mẫu có thể dẫn đến lỗi/bảo trì kém. | Kết quả phụ thuộc rule set và loại phân tích được bật. |
-| **SpotBugs** | Mẫu lỗi dựa trên bytecode Java, có thể kết hợp một số plugin mở rộng. | Không nhất thiết hiểu hợp đồng framework hay nghiệp vụ tùy biến. |
-| **Error Prone** | Những kiểm tra mẫu lỗi tích hợp vào quy trình biên dịch Java. | Quy tắc cần phù hợp JDK, build và mã đang dùng. |
-| **SonarQube / Sonar analyzer** | Kết hợp kiểm tra chất lượng, bảo trì và một số phân tích bảo mật tùy sản phẩm/cấu hình. | Phạm vi từng quy tắc và khả năng taint analysis phụ thuộc môi trường/phiên bản/tính năng được sử dụng. |
+| **Compiler diagnostics / `javac`** | Syntax, type errors, and some warnings when appropriate flags are enabled. | Does not prove all business logic. |
+| **Checkstyle** | Coding conventions, structure/layout, certain source checks. | Focus is code style and structural rules, not deep data-flow analysis. |
+| **PMD** | Source rules and patterns that can lead to bugs/poor maintainability. | Results depend on rule sets and enabled analyses. |
+| **SpotBugs** | Bug patterns based on Java bytecode, optionally extended with plugins. | Does not inherently understand framework contracts or custom business rules. |
+| **Error Prone** | Bug-pattern checks integrated into Java compilation. | Rules must fit the JDK, build, and codebase in use. |
+| **SonarQube / Sonar analyzer** | Combines quality, maintainability, and certain security analyses depending on edition/config. | Rule scope and taint analysis capabilities depend on environment/version/features used. |
 
-Không cần dùng **tất cả** công cụ. Hai analyzer có thể cùng báo một vấn đề, gây trùng cảnh báo. Hãy chọn tập công cụ theo loại lỗi thật sự quan trọng và khả năng nhóm phát triển duy trì chất lượng cảnh báo.
+You do not need to use **every** tool. Two analyzers can report the same issue, creating duplicate warnings. Select a toolset based on the bug classes that actually matter and the team's capacity to maintain warning quality.
 
-### Các công cụ không thay thế nhau
+### Tools do not replace one another
 
-Một quy tắc cấm wildcard import có thể giúp đồng nhất style nhưng không phát hiện SQL injection. Một bộ taint analysis có thể tìm luồng dữ liệu nguy hiểm nhưng không bảo đảm code có cohesion cao, tên biến dễ hiểu hay quy trình giao dịch đúng. **Chất lượng mã là nhiều chiều**; kiểm tra tự động chỉ bao phủ những chiều mà quy tắc có khả năng mô hình hóa.
+A rule banning wildcard imports helps unify style but does not detect SQL injection. A taint analysis engine finds dangerous data flows but does not guarantee high cohesion, readable variable names, or sound transaction design. **Code quality is multi-dimensional**; automated checks only cover the dimensions that rules can model.
 
-## 11. Đưa phân tích tĩnh vào IDE, PR và CI
+## 11. Bringing static analysis into IDE, PR, and CI
 
-Một quy trình hiệu quả thường có nhiều lớp phản hồi:
+An effective workflow typically includes multiple feedback layers:
 
 ```mermaid
 flowchart TD
-    A["Lập trình trong IDE"] --> B["Kiểm tra nhanh tại local"]
+    A["Coding in IDE"] --> B["Fast local checks"]
     B --> C["Pull request"]
-    C --> D["Analyzer trong CI"]
-    D --> E{"Có vấn đề cần xử lý?"}
-    E -->|Không| F["Review + kiểm thử khác"]
-    E -->|Có| G["Phân loại rủi ro và phạm vi"]
-    G --> H["Sửa mã, làm rõ hợp đồng hoặc suppression có lý do"]
+    C --> D["Analyzer in CI"]
+    D --> E{"Issues needing action?"}
+    E -->|No| F["Review + other tests"]
+    E -->|Yes| G["Triage risk and scope"]
+    G --> H["Fix code, clarify contract, or justified suppression"]
     H --> C
 ```
 
-### Ba tầng phản hồi
+### Three feedback tiers
 
-1. **IDE/local:** các cảnh báo nhanh ở file đang sửa, giúp phát hiện lỗi đơn giản ngay khi viết.
-2. **PR/CI:** chạy bộ quy tắc đã thống nhất với cấu hình có thể tái hiện, tập trung vào thay đổi mới và rủi ro quan trọng.
-3. **Quét định kỳ:** phân tích toàn bộ mã để xem nợ kỹ thuật, thay đổi rule set và những phát hiện nằm ngoài file mới sửa.
+1. **IDE/local:** rapid warnings in the file being edited, catching simple mistakes while writing code.
+2. **PR/CI:** runs the agreed rule set with reproducible configuration, focused on new changes and critical risks.
+3. **Scheduled scans:** analyzes the full codebase to track technical debt, rule-set changes, and findings outside recently touched files.
 
-Nên lưu lại **phiên bản công cụ, cấu hình rules và bản build** khi so sánh kết quả. Nếu thay JDK, framework hoặc bộ quy tắc trong cùng PR với nhiều thay đổi mã, số cảnh báo tăng/giảm có thể đến từ công cụ chứ không phải chất lượng implementation.
+Record **tool versions, rule configurations, and build versions** when comparing results. If JDK, frameworks, or rule sets change in the same PR as many code edits, warning count changes may stem from tools rather than implementation quality.
 
-### Quality gate phù hợp
+### Appropriate quality gates
 
-Một chính sách gợi ý:
+A suggested policy:
 
-| Loại phát hiện | Cách xử lý thường phù hợp |
+| Finding type | Typically appropriate handling |
 | --- | --- |
-| Lỗ hổng bảo mật mức nghiêm trọng, có bằng chứng rõ, ở mã thay đổi. | Ưu tiên chặn merge và xử lý trước khi phát hành. |
-| Rủi ro null/resource leak đáng tin cậy ở đường đi mới. | Yêu cầu sửa hoặc có giải trình cụ thể được review. |
-| Lỗi style có auto-fix an toàn. | Tự động sửa theo công cụ hoặc phản hồi sớm ở local. |
-| Cảnh báo cũ với số lượng lớn. | Lập baseline và kế hoạch giảm dần, không để chúng che vấn đề mới. |
-| Cảnh báo nghi false positive. | Kiểm tra đường đi và hợp đồng trước khi suppression. |
+| High-severity security vulnerability with clear evidence in changed code. | Prioritize blocking merge and fixing before release. |
+| Reliable null/resource leak risk on new paths. | Require a fix or reviewed explicit justification. |
+| Style violations with safe auto-fix. | Auto-fix via tool or surface early locally. |
+| Legacy warnings in large numbers. | Establish a baseline and gradual paydown plan; do not let them hide new issues. |
+| Suspected false positive. | Verify path and contract before suppressing. |
 
-Đây là **gợi ý quy trình**, không phải ngưỡng chất lượng áp dụng chung. Nếu CI chặn mọi cảnh báo dù không quan trọng và công cụ thường báo sai, người dùng dễ tắt kiểm tra; nếu bỏ qua mọi cảnh báo bảo mật quan trọng, quality gate trở nên vô nghĩa.
+These are **workflow suggestions**, not universal quality thresholds. If CI blocks on every trivial warning and tools frequently misfire, developers will disable checks; if all critical security warnings are ignored, quality gates lose meaning.
 
-## 12. Baseline, suppression và quản lý nợ cảnh báo
+## 12. Baselines, suppressions, and managing warning debt
 
-Trong mã nguồn lớn, bật analyzer mới có thể tạo hàng nghìn cảnh báo trên code cũ. Đôi khi không thể xử lý hết trong một PR.
+In large codebases, enabling a new analyzer can produce thousands of warnings in legacy code. Sometimes it is impossible to fix all of them in one PR.
 
-**Baseline** ghi nhận những cảnh báo hiện có, để CI tập trung kiểm tra **cảnh báo mới xuất hiện**. Nó giúp áp dụng quy tắc dần dần, nhưng không khiến những cảnh báo cũ trở nên an toàn.
+A **baseline** records existing warnings so CI focuses on **newly introduced warnings**. It supports gradual rule adoption, though it does not make legacy warnings safe.
 
-Một quy trình có trách nhiệm:
+A responsible process:
 
-1. Phân loại cảnh báo mới và cũ, ưu tiên vấn đề bảo mật/độ tin cậy cao.
-2. Ghi nhận số lượng, mức độ và xu hướng cảnh báo trong baseline.
-3. Đặt mục tiêu xử lý nợ cũ ở khu vực mã thường thay đổi hoặc rủi ro lớn.
-4. Khi một module được refactor, cân nhắc giải quyết các cảnh báo liên quan trước khi tái cấu trúc.
-5. Định kỳ rà soát các cảnh báo bị bỏ qua sau khi công cụ hoặc hệ thống thay đổi.
+1. Separate new from old warnings, prioritizing high-security/reliability issues.
+2. Track counts, severities, and trends within the baseline.
+3. Set debt reduction targets in high-churn or high-risk code areas.
+4. When a module is refactored, consider resolving related warnings before restructuring.
+5. Periodically review suppressed warnings after tools or systems change.
 
-### Khi nào suppression hợp lý?
+### When is suppression reasonable?
 
-Nếu đã xác minh đây là false positive vì công cụ không hiểu một hợp đồng đặc thù, có thể suppression với **phạm vi nhỏ nhất**, lý do và khả năng truy vết. Ví dụ:
+If verified as a false positive because the tool does not understand a specific contract, you can suppress with **smallest scope**, a reason, and traceability. For example:
 
 ```java
-// Ví dụ minh họa về ý tưởng suppression:
-// "Analyzer chưa nhận ra hàm này chỉ trả dữ liệu đã được
-//  xác thực ở lớp adapter. Có integration test X kiểm tra."
+// Illustrative example of a suppression rationale:
+// "Analyzer does not recognize this method only returns data
+//  validated in the adapter layer. Covered by integration test X."
 ```
 
-Cú pháp annotation/suppression thực tế khác nhau theo công cụ; không nên copy một tên rule tưởng tượng vào code production. Nếu hợp đồng có thể làm rõ bằng API/annotation hoặc sửa code để analyzer hiểu đúng mà **không làm giảm khả năng đọc**, thường tốt hơn việc tắt cảnh báo toàn cục.
+Actual annotation/suppression syntax varies by tool; never copy an imaginary rule name into production code. If the contract can be clarified via APIs/annotations or code adjustments without **hurting readability**, that is usually better than silencing warnings globally.
 
-Một suppression **không thay thế bằng chứng an toàn**. Nếu đường đi có khả năng gây lỗi thật, tắt cảnh báo chỉ làm mất tín hiệu và có thể khiến lỗi tái xuất hiện.
+A suppression **does not replace safety evidence**. If a path can genuinely fail, silencing the warning merely removes a signal and can allow bugs to resurface.
 
-## 13. Rủi ro và giới hạn cần nhận thức
+## 13. Risks and limits to recognize
 
-### Độ bao phủ không đồng nghĩa đúng toàn bộ
+### Coverage does not equal complete correctness
 
-Analyzer có thể kiểm được hàng triệu dòng mà không chạy hệ thống, nhưng nó vẫn có phạm vi mô hình hóa. Một quy tắc SQL injection không thể bảo đảm không có lỗi phân quyền theo tenant; một phân tích nullness không chứng minh số tiền thanh toán đúng.
+An analyzer can scan millions of lines without running the system, yet it still has modeling limits. A SQL injection rule cannot guarantee there are no per-tenant authorization bugs; a nullness analysis cannot prove payment amounts are right.
 
-### Phản hồi quá nhiều có thể làm giảm chất lượng
+### Too much noise degrades quality
 
-Hàng nghìn cảnh báo chung chung khiến người viết không biết nên xử lý gì trước. Chất lượng quy tắc nên được đánh giá bằng khả năng tìm lỗi thật, mức nhiễu và chi phí review, không chỉ số lượng cảnh báo.
+Thousands of generic warnings leave authors unsure what to tackle first. Rule quality should be judged by true-bug discovery, noise level, and review cost—not raw warning volume.
 
-### Phân tích động và kiểm thử vẫn cần thiết
+### Dynamic analysis and testing remain essential
 
-Kiểm thử tích hợp phát hiện khác biệt giữa mã và dịch vụ thực, timeout, DB constraint, lịch đồng thời và cấu hình runtime. Công cụ phân tích tĩnh không quan sát được mọi giá trị môi trường hoặc trạng thái bên ngoài.
+Integration tests catch mismatches between code and real services, timeouts, DB constraints, concurrent interleavings, and runtime configuration. Static analysis tools cannot observe every environment value or external state.
 
-### Bảo mật cần xét đúng bối cảnh sử dụng
+### Security requires considering usage context
 
-Một chuỗi là “không đáng tin” không có nghĩa phải bị từ chối ở mọi nơi. Nó có thể được lưu và hiển thị an toàn nếu được xử lý đúng ngữ cảnh. Một sanitizer HTML không thay cho SQL parameterization; một kiểm tra kiểu không thay cho authorization. **Điểm đích và hợp đồng bảo mật quyết định quy tắc phù hợp**.
+An "untrusted" string does not always need to be rejected everywhere. It can be stored and displayed safely if handled appropriately for the context. An HTML sanitizer does not replace SQL parameterization; type checking does not replace authorization. **The destination and security contract dictate the appropriate safeguard**.
 
-### Kiểm thử không phải phép xác minh tuyệt đối của cảnh báo
+### Testing is not an absolute oracle for warnings
 
-Nếu không tái hiện được lỗi bằng một test, cảnh báo vẫn có thể đúng trên đường đi hiếm. Nếu có test xanh, analyzer vẫn có thể tìm đường đi mà test bỏ sót. Hai phương pháp có thế mạnh và giới hạn khác nhau.
+If a bug cannot be reproduced by a test, the warning may still be valid on a rare path. If tests pass, an analyzer may still uncover a path that tests missed. Both methods have distinct strengths and limitations.
 
-## 14. Checklist áp dụng cho một dự án Java
+## 14. Checklist for adopting in a Java project
 
-Khi bắt đầu hoặc cải thiện quy trình:
+When starting or improving a workflow:
 
-1. **Xác định rủi ro ưu tiên:** null, tài nguyên, SQL injection, bỏ qua kết quả, vòng đời, quy tắc mã và các lỗi thực tế từng gặp.
-2. **Chọn công cụ phù hợp:** không chọn chỉ theo tên; xem rule set, độ sâu phân tích, khả năng tích hợp build và chi phí duy trì.
-3. **Bật cấu hình thống nhất:** IDE và CI nên dùng các quy tắc tương thích; ghi lại version JDK và analyzer.
-4. **Chạy một vòng quét ban đầu:** xem độ nhiễu và các vấn đề nghiêm trọng; không vội chặn merge bằng toàn bộ nợ cũ.
-5. **Phân loại theo bằng chứng:** xem đường đi, input, ngữ cảnh runtime, contract và tác động trước khi sửa.
-6. **Đặt chất lượng gate có lý do:** ưu tiên cảnh báo mới, mức rủi ro cao và những false positive cần được ghi nhận.
-7. **Sửa từ nguyên nhân gốc:** dùng guard clause hợp lý, try-with-resources, SQL parameterization, hợp đồng ownership rõ ràng, không chỉ che cảnh báo.
-8. **Thêm test phù hợp:** unit test cho nghiệp vụ và biên, integration test cho resource/DB, security test cho điểm nhạy cảm.
-9. **Giới hạn suppression:** kèm lý do, owner và khả năng review lại khi code/công cụ thay đổi.
-10. **Theo dõi hiệu quả:** số lỗi thật được tìm thấy, cảnh báo trùng, nợ cũ và thời gian review; điều chỉnh rules khi cần.
+1. **Identify priority risks:** null, resources, SQL injection, ignored return values, lifecycles, coding conventions, and historical bugs.
+2. **Choose appropriate tools:** do not choose by name alone; evaluate rule sets, analysis depth, build integration, and maintenance cost.
+3. **Enable consistent configuration:** IDE and CI should use compatible rules; record JDK and analyzer versions.
+4. **Run an initial baseline scan:** inspect noise and critical issues; avoid immediately blocking merges on all legacy debt.
+5. **Triage by evidence:** inspect paths, inputs, runtime context, contracts, and impact before fixing.
+6. **Set justified quality gates:** prioritize new warnings, high risk, and documented false positives.
+7. **Fix root causes:** use sound guard clauses, try-with-resources, SQL parameterization, and explicit ownership contracts rather than hiding warnings.
+8. **Add appropriate tests:** unit tests for business rules and boundaries, integration tests for resources/DB, security tests for sensitive endpoints.
+9. **Limit suppressions:** include rationale, owner, and reviewability when code or tools change.
+10. **Track effectiveness:** true bugs found, duplicate warnings, legacy debt, and review time; tune rules when needed.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Vì sao chương trình Java biên dịch thành công vẫn có thể bị analyzer cảnh báo `NullPointerException`?
+**Question 1.** Why can a Java program that compiles cleanly still receive a `NullPointerException` warning from an analyzer?
 
-*Gợi ý:* Biên dịch đúng kiểu không bảo đảm tham chiếu không null trên mọi đường đi. Phân tích data-flow có thể tìm đường nhánh mà biến null vẫn đến lời gọi method.
+*Hint:* Type-correct compilation does not guarantee references are non-null on all paths. Data-flow analysis can locate branches where a null variable still reaches a method call.
 
-**Câu 2.** Một nhánh `if (name == null)` chỉ log rồi chương trình gọi `name.trim()`. Vì sao logger không loại trừ cảnh báo?
+**Question 2.** An `if (name == null)` branch only logs and then the program calls `name.trim()`. Why does logging not clear the warning?
 
-*Gợi ý:* Nhánh null vẫn tiếp tục thực thi; không có `return`, `throw` hoặc phép gán làm rõ giá trị. CFG cho thấy đường dereference null còn tồn tại.
+*Hint:* The null branch continues executing; there is no `return`, `throw`, or assignment clarifying the value. The CFG shows the null-dereference path still exists.
 
-**Câu 3.** Đổi `Statement` nối chuỗi SQL sang `PreparedStatement` với tham số có ý nghĩa gì với taint analysis?
+**Question 3.** What does switching from string-concatenated SQL `Statement` to parameterized `PreparedStatement` mean for taint analysis?
 
-*Gợi ý:* Dữ liệu từ source được gắn làm **giá trị** thay vì cú pháp của truy vấn. Đây là biện pháp bảo vệ phù hợp với sink SQL; không thay thế validation và authorization nghiệp vụ.
+*Hint:* Data from the source is bound as a **value** rather than query syntax. This is an appropriate safeguard for a SQL sink; it does not replace business validation and authorization.
 
-**Câu 4.** Một công cụ cảnh báo rò rỉ tài nguyên ở method trả `InputStream` cho caller. Có nên luôn gọi `close()` ngay trước khi trả không?
+**Question 4.** A tool warns of a resource leak in a method returning an `InputStream` to the caller. Should `close()` always be called right before returning?
 
-*Gợi ý:* Không. Phải xác định hợp đồng ownership; đóng trước khi caller dùng sẽ là lỗi. Có thể chuyển ownership rõ hoặc trả kiểu bao gói có vòng đời được quản lý.
+*Hint:* No. The ownership contract must be established; closing before the caller uses it would be a bug. Ownership can be transferred explicitly or via a lifecycle-managed wrapper.
 
-**Câu 5.** Vì sao không có cảnh báo bảo mật không đồng nghĩa ứng dụng an toàn?
+**Question 5.** Why does having no security warnings not mean the application is secure?
 
-*Gợi ý:* Công cụ chỉ kiểm tra những quy tắc, mô hình đường đi và thư viện mà nó hỗ trợ. Có thể bỏ sót đường reflection, quyền truy cập sai và quy tắc nghiệp vụ.
+*Hint:* Tools only check the rules, path models, and libraries they support. They can miss reflection paths, broken access control, and business-logic flaws.
 
-**Câu 6.** Một cảnh báo được xác nhận là false positive. Cách xử lý tốt hơn việc tắt cả nhóm rule là gì?
+**Question 6.** A warning is confirmed to be a false positive. What is better than disabling the entire rule group?
 
-*Gợi ý:* Làm rõ contract/mô hình nếu có thể, hoặc suppression phạm vi nhỏ với lý do, bằng chứng và người chịu trách nhiệm; tiếp tục kiểm tra các trường hợp khác.
+*Hint:* Clarify the contract/model if possible, or apply a narrowly scoped suppression with rationale, evidence, and an owner; continue checking other cases.
 
-**Câu 7.** Một dự án mới bật analyzer có 2.000 cảnh báo cũ. Có nên chặn mọi pull request đến khi tất cả được xử lý?
+**Question 7.** A project newly enables an analyzer and gets 2,000 legacy warnings. Should all pull requests be blocked until every one is resolved?
 
-*Gợi ý:* Cân nhắc baseline cho nợ cũ, xử lý ngay vấn đề nghiêm trọng, chặn cảnh báo mới theo mức rủi ro và lên kế hoạch giảm dần. Chính sách phải đủ tin cậy để nhóm không bỏ qua kiểm tra.
+*Hint:* Consider a baseline for legacy debt, fix critical issues immediately, gate new warnings by risk, and plan gradual paydown. Policy must be trustworthy so the team does not bypass checks.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Phân tích tĩnh** xem xét mã hoặc bytecode mà không cần thực thi đường đi đang phân tích; nó bổ sung, không thay thế kiểm thử và review.
-- **Mẫu lỗi** nhận diện cấu trúc đáng ngờ; **phân tích luồng dữ liệu** theo dõi thông tin qua nhánh, phép gán và lời gọi để tìm các đường có khả năng vi phạm.
-- Với bảo mật, hãy hiểu **source → propagation → sink** và biện pháp xử lý đúng **ngữ cảnh**; nối chuỗi SQL với dữ liệu không đáng tin cần được thay bằng truy vấn tham số hóa.
-- **Cảnh báo phải được triage theo đường đi và hợp đồng**; có thể có false positive, false negative và các giới hạn do reflection, alias, đồng thời hoặc framework.
-- **Tự động hóa có giá trị khi tạo phản hồi sớm, ít nhiễu và có quy trình xử lý rõ**. CI, baseline, suppression có lý do và kiểm thử bổ sung giúp duy trì chất lượng dài hạn.
+- **Static analysis** inspects code or bytecode without executing the path under analysis; it complements rather than replaces testing and review.
+- **Bug patterns** recognize suspicious structures; **data-flow analysis** tracks information across branches, assignments, and calls to locate potentially violating paths.
+- For security, understand **source → propagation → sink** and safeguards matched to the **context**; SQL string concatenation with untrusted data should be replaced with parameterized queries.
+- **Warnings must be triaged by path and contract**; false positives, false negatives, and limits from reflection, aliasing, concurrency, or frameworks can occur.
+- **Automation is valuable when it yields early, low-noise feedback with clear triage workflows.** CI, baselines, justified suppressions, and complementary tests sustain long-term quality.
 
-**Câu hỏi khi đọc một cảnh báo:** “Dữ liệu hoặc trạng thái nào có thể đi từ đâu đến thao tác nào, qua những nhánh nào, và điều kiện nào trong hợp đồng khiến đường đi đó thực sự an toàn hay nguy hiểm?”
+**Question to ask when reading a warning:** "What data or state can travel from where to which operation, through what branches, and what condition in the contract makes that path actually safe or dangerous?"

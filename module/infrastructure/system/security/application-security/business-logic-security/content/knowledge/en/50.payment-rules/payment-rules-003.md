@@ -1,133 +1,133 @@
-# Payment method authorization: kiểm soát quyền dùng phương thức thanh toán
+# Payment method authorization: controlling permission to use a payment instrument
 
-Trong chương **Payment Rules**, một phương thức thanh toán đã được lưu không có nghĩa mọi người dùng đều được phép sử dụng nó, cũng không có nghĩa mọi khoản thu đều đã được chủ phương thức đồng ý. Nếu API chỉ nhận `paymentMethodId` rồi gọi nhà cung cấp thanh toán, người dùng có thể thay ID để dùng phương thức của tài khoản khác, tăng số tiền ngoài phạm vi đồng ý hoặc gửi đồng thời nhiều yêu cầu để vượt hạn mức.
+In the **Payment Rules** chapter, a saved payment method does not mean every user is allowed to use it, nor does it mean every charge has been consented to by the method owner. If an API simply accepts `paymentMethodId` and calls the payment provider, a user can swap the ID to use another account's method, increase the amount beyond the consented scope, or send concurrent requests to exceed limits.
 
-Bài học tập trung vào bảo vệ logic nghiệp vụ: bất biến, phân quyền theo đối tượng, phạm vi đồng ý, state machine, transaction, idempotency và kiểm thử tình huống lạm dụng. Các ví dụ sử dụng một giao thức thanh toán giả định, không phụ thuộc API cụ thể của nhà cung cấp.
+This lesson focuses on protecting business logic: invariants, object-level authorization, consent scope, state machines, transactions, idempotency, and abuse testing. Examples use a hypothetical payment protocol independent of any specific provider API.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền sử dụng phương thức với xác thực người dùng và authorization giữ tiền ở nhà cung cấp.
-- Ràng buộc người thao tác, phương thức, bên nhận tiền, đơn hàng, số tiền và tiền tệ thành một quyết định nghiệp vụ.
-- Thiết kế grant hoặc mandate có phạm vi rõ ràng cho phương thức được lưu, được chia sẻ hoặc dùng định kỳ.
-- Ngăn yêu cầu đồng thời tạo nhiều khoản giữ tiền hoặc dùng lại cùng hạn mức thanh toán.
-- Xử lý bước xác minh bổ sung, callback, retry và kết quả chưa rõ mà không mở đường bỏ qua phê duyệt.
+- Distinguish permission to use a payment method from user authentication and provider-side authorization holds.
+- Bind the actor, method, receiving party, order, amount, and currency into a single business decision.
+- Design a clearly scoped grant or mandate for saved, shared, or recurring methods.
+- Prevent concurrent requests from creating multiple holds or reusing the same payment limit.
+- Handle additional verification steps, callbacks, retries, and unknown outcomes without opening paths to bypass approval.
 
-Giả sử An đã liên kết một phương thức thanh toán trong cửa hàng thuộc tenant T. An muốn dùng phương thức đó để thanh toán đơn O có tổng giá trị 500.000 đồng. Bình có tài khoản hợp lệ trong cùng cửa hàng, nhưng điều này không tự cho Bình quyền dùng phương thức của An. Nếu đây là phương thức của doanh nghiệp được chia sẻ, quyền của Bình phải đến từ một cơ chế ủy quyền được xác định rõ.
+Suppose An linked a payment method in a store belonging to tenant T. An wants to use that method to pay for order O with a total of 500,000 VND. Binh has a valid account in the same store, but that does not automatically give Binh permission to use An's method. If this is a shared corporate method, Binh's permission must come from an explicitly defined authorization mechanism.
 
-Đơn hàng có chủ sở hữu, phương thức thanh toán có chủ thể được phép sử dụng, còn người chịu tiền có thể là một chủ thể khác. Sản phẩm phải định nghĩa quan hệ giữa các bên; không nên suy ra rằng chủ đơn luôn sở hữu phương thức hoặc người trả tiền luôn có quyền xem toàn bộ đơn.
+An order has an owner, a payment method has authorized users, and the payer bearing the cost may be a different principal. The product must define relationships among the parties; do not assume the order owner always owns the method or that the payer always has permission to view the entire order.
 
-## 2. Phân biệt các lớp thường bị gọi chung là authorization
+## 2. Distinguish layers often lumped together as authorization
 
-| Lớp kiểm soát | Câu hỏi cần trả lời | Không đủ để chứng minh điều gì? |
+| Control layer | Question to answer | What it is NOT enough to prove |
 | --- | --- | --- |
-| Xác thực người thao tác | Ai đang gửi yêu cầu? | Đăng nhập không chứng minh có quyền dùng mọi phương thức |
-| Phân quyền đối tượng | Người này có được dùng đúng phương thức này cho đúng đơn không? | Có quyền xem đơn chưa chắc có quyền sử dụng phương thức của người khác |
-| Đồng ý hoặc ủy quyền thanh toán | Chủ thể có đồng ý với mục đích, phạm vi và điều kiện sử dụng không? | Đã liên kết phương thức không có nghĩa đồng ý mọi lần thu |
-| Xác minh bổ sung | Bước xác minh do chính sách hoặc nhà cung cấp yêu cầu đã hoàn tất chưa? | Redirect về ứng dụng không tự chứng minh bước đó thành công |
-| Authorization tại nhà cung cấp | Nhà cung cấp đã chấp thuận giữ hoặc dành hạn mức cho khoản tiền cụ thể chưa? | Chưa đồng nghĩa tiền đã được capture hoặc giao dịch không thể bị điều chỉnh về sau |
-| Capture | Khoản được phép đã được thu theo giao thức thanh toán chưa? | Không tự cấp quyền hoàn tiền sang một đích khác |
+| Actor authentication | Who is sending the request? | Being logged in does not prove permission to use every method |
+| Object-level authorization | Is this person allowed to use this specific method for this specific order? | Permission to view an order does not guarantee permission to use someone else's method |
+| Payment consent or mandate | Did the principal agree to the purpose, scope, and terms of use? | Linking a method does not mean consenting to every future charge |
+| Additional verification | Has the verification required by policy or provider completed? | Redirecting back to the app does not prove that step succeeded |
+| Provider authorization | Did the provider approve holding or reserving limit for a specific amount? | Does not mean funds are captured or the transaction cannot be adjusted later |
+| Capture | Has the authorized amount been collected per the payment protocol? | Does not automatically grant permission to refund to a different destination |
 
-Trong bài, **quyền sử dụng phương thức** là quyết định của ứng dụng, còn **authorization tại nhà cung cấp** là một kết quả riêng của giao thức thanh toán. Có thể đủ quyền sử dụng nhưng bị nhà cung cấp từ chối; ngược lại, một nhà cung cấp có thể nhận được lệnh hợp lệ về kỹ thuật trong khi ứng dụng đã cho phép sai người sử dụng.
+In this lesson, **permission to use a method** is an application decision, whereas **provider authorization** is a separate outcome of the payment protocol. A user may have sufficient usage permission yet be declined by the provider; conversely, a provider may receive a technically valid command when the application permitted the wrong person to use it.
 
-Một số phương thức không tách riêng giữ tiền và thu tiền. Khi đó cần điều chỉnh state machine theo giao thức thực tế, nhưng vẫn giữ kiểm soát ai được dùng, dùng cho khoản nào và chống thực hiện lặp.
+Some methods do not separate holding funds from collecting funds. In those cases, adjust the state machine to the actual protocol while preserving controls over who may use it, for what obligation, and duplicate execution prevention.
 
-## 3. Mô hình đe dọa của phương thức thanh toán
+## 3. Payment method threat model
 
-Kẻ tấn công có thể đã đăng nhập, có đơn hợp lệ và biết một ID phương thức từ log, URL hoặc lỗi lộ dữ liệu. Một tác vụ nền hoặc tài khoản hỗ trợ bị cấp quyền quá rộng cũng có thể tạo khoản thu trái quy tắc.
+An attacker may already be logged in, have a valid order, and learn a method ID from logs, URLs, or data-exposure bugs. A background job or an overly privileged support account can also create unauthorized charges.
 
-| Cách lạm dụng | Lỗi logic | Hậu quả |
+| Abuse method | Logic flaw | Consequence |
 | --- | --- | --- |
-| Thay `paymentMethodId` bằng ID của An | Chỉ xác minh phương thức tồn tại | Dùng phương thức của người khác |
-| Gửi token nhà cung cấp trực tiếp | Xem token như bằng chứng quyền sử dụng | Vượt ánh xạ và chính sách của ứng dụng |
-| Dùng phương thức khác tenant hoặc merchant account | Không kiểm tra phạm vi thanh toán | Thu trên sai bên nhận tiền hoặc sai ranh giới dữ liệu |
-| Sửa `amount` hoặc `currency` trong request | Tin giá trị do client tính | Thu sai giá trị, đổi ý nghĩa hạn mức |
-| Đổi phương thức sau khi đã xác nhận | Không ràng buộc bước xác nhận với ý định thanh toán | Dùng xác nhận của đối tượng này cho đối tượng khác |
-| Tái sử dụng đồng ý cho đơn khác | Consent chỉ là một cờ `true` | Mở rộng mục đích thu ngoài phạm vi |
-| Gọi API off-session dù chỉ đồng ý lần hiện tại | Trộn quyền lưu phương thức với quyền thu về sau | Khoản thu không có căn cứ nghiệp vụ |
-| Hai request cùng nhìn thấy hạn mức còn đủ | Kiểm tra ngoài transaction | Vượt ngân sách chia sẻ hoặc giữ tiền nhiều lần |
-| Timeout rồi thử lại bằng thao tác mới | Coi không có phản hồi là thất bại chắc chắn | Hai authorization hoặc hai khoản thu |
-| Giả `success=true` ở trang quay về | Tin dữ liệu trình duyệt làm bằng chứng | Đánh dấu đơn đã có tiền dù chưa có kết quả hợp lệ |
-| Callback thật nhưng ghép sai order | Chỉ xác thực nguồn thông điệp | Ghi nhận khoản tiền cho sai đơn hoặc tenant |
-| Thu hồi quyền nhưng worker cũ vẫn chạy | Chỉ kiểm tra quyền lúc xếp hàng | Phát lệnh thanh toán từ quyết định đã hết hiệu lực |
+| Replacing `paymentMethodId` with An's ID | Only checking that the method exists | Using someone else's method |
+| Submitting a provider token directly | Treating the token as proof of usage rights | Bypassing application mappings and policies |
+| Using a method from another tenant or merchant account | Not checking payment scope | Collecting on the wrong payee or crossing data boundaries |
+| Tampering with `amount` or `currency` in request | Trusting client-computed values | Collecting the wrong value, altering limit semantics |
+| Swapping method after confirmation | Not binding verification step to payment intent | Using verification from one object for another |
+| Reusing consent for another order | Consent is only a `true` flag | Expanding collection purpose out of scope |
+| Calling off-session API despite single-session consent | Mixing method storage with future charging permission | Charge without business basis |
+| Two requests both seeing sufficient remaining limit | Checking outside a transaction | Exceeding shared budget or creating multiple holds |
+| Timing out and retrying with a new operation | Treating no response as definite failure | Two authorizations or two charges |
+| Faking `success=true` on the return page | Trusting browser data as evidence | Marking order funded without a valid outcome |
+| Valid callback matched to the wrong order | Only verifying message origin | Recording funds to the wrong order or tenant |
+| Revoking permission while an old worker still runs | Checking permission only at queue time | Dispatching a payment command from an invalidated decision |
 
-Ẩn ID phương thức, giới hạn tần suất và yêu cầu đăng nhập có thể giảm khả năng khai thác, nhưng không thay thế quan hệ cấp quyền và các điều kiện nghiệp vụ.
+Hiding method IDs, rate limiting, and requiring login can reduce exploitability, but cannot replace authorization relationships and business preconditions.
 
-## 4. Xác định các bất biến trước khi xây API
+## 4. Define invariants before building APIs
 
-### 4.1. Bất biến về người dùng và đối tượng
+### 4.1. User and object invariants
 
-1. Actor phải có quyền khởi tạo thanh toán cho đúng đơn hoặc payment intent đang xử lý.
-2. Actor phải có quyền dùng đúng phương thức thông qua sở hữu trực tiếp hoặc grant được chấp nhận. Cùng tenant không tự tạo quyền này.
-3. Phương thức phải hoạt động và ánh xạ tới đúng customer cùng tài khoản merchant ở nhà cung cấp theo mô hình tích hợp.
-4. Mỗi lần sử dụng phải có căn cứ đồng ý hoặc ủy quyền phù hợp với mục đích hiện tại; nếu cần xác minh bổ sung thì chưa được coi đã hoàn tất trước khi có bằng chứng tin cậy.
-5. Quyền quản trị hoặc hỗ trợ không mặc nhiên là quyền thu tiền bằng phương thức của khách. Ngoại lệ phải có quyền chuyên biệt, lý do và dấu vết.
+1. The actor must have permission to initiate payment for the specific order or payment intent being processed.
+2. The actor must have permission to use the specific method via direct ownership or an accepted grant. Sharing a tenant does not create this permission.
+3. The method must be active and mapped to the right customer and merchant account at the provider per the integration model.
+4. Every use must have consent or authorization valid for the current purpose; if additional verification is needed, it must not be treated as complete before trusted evidence arrives.
+5. Admin or support roles do not implicitly grant permission to charge a customer's method. Exceptions require dedicated permission, justification, and audit trails.
 
-### 4.2. Bất biến về nội dung thanh toán
+### 4.2. Payment content invariants
 
-1. Số tiền, tiền tệ và bên nhận tiền được xác định từ dữ liệu phía máy chủ cùng chính sách có hiệu lực.
-2. Ý định thanh toán gắn với một phiên bản điều kiện đơn hàng; thay đổi quan trọng phải được xét lại trước khi phát lệnh.
-3. Căn cứ đồng ý gắn với đúng phương thức, mục đích, bên nhận tiền và giới hạn đã xác định. Không chuyển sang phương thức khác rồi giữ nguyên kết luận đã xác nhận.
-4. Tổng lượng giá trị đang được dành và đã thu không vượt mức được phép của đơn theo chính sách mẫu.
-5. Các hạn mức của grant hoặc tài khoản chia sẻ tính cả thao tác đang xử lý, không chỉ khoản đã thành công.
+1. Amount, currency, and receiving party are determined from server-side data and active policy.
+2. The payment intent is bound to a version of order terms; material changes must be re-evaluated before dispatching commands.
+3. Consent evidence is bound to the exact method, purpose, receiving party, and defined limits. Do not switch to another method while retaining the previous confirmation conclusion.
+4. Total reserved and collected value must not exceed the order's permitted amount under the sample policy.
+5. Grant or shared-account limits include in-flight operations, not only succeeded ones.
 
-### 4.3. Bất biến về vòng đời và tác dụng phụ
+### 4.3. Lifecycle and side-effect invariants
 
-1. Một thao tác thanh toán có định danh ổn định xuyên suốt retry, worker và đối soát.
-2. Một kết quả không rõ không được coi là từ chối chắc chắn để tự mở đường thanh toán lần nữa.
-3. Callback chỉ được cập nhật đối tượng đã ánh xạ, với trạng thái và giá trị phù hợp.
-4. Browser redirect không trực tiếp biến trạng thái thành `AUTHORIZED`, `CAPTURED` hoặc `PAID`.
-5. Việc ghi quyết định cục bộ, dành hạn mức và ghi ý định phát lệnh phải nhất quán; không giả định transaction cơ sở dữ liệu bao phủ cả nhà cung cấp.
-6. Mọi ngoại lệ, thu hồi và kết quả cuối đều có thể truy vết mà không ghi bí mật thanh toán vào log.
+1. A payment operation keeps a stable identifier across retries, workers, and reconciliation.
+2. An unknown outcome must not be treated as a definite decline to automatically open another payment attempt.
+3. Callbacks may update only mapped objects with appropriate states and values.
+4. Browser redirects do not directly transition state to `AUTHORIZED`, `CAPTURED`, or `PAID`.
+5. Writing local decisions, reserving limits, and recording dispatch intents must be consistent; do not assume database transactions cover the external provider.
+6. All exceptions, revocations, and final outcomes are traceable without logging payment secrets.
 
-Các bất biến này cần được kiểm tra ở tầng nghiệp vụ dùng chung. Nếu chỉ có controller kiểm tra ownership, tác vụ nền hoặc công cụ hỗ trợ vẫn có thể gọi đường khác để bỏ qua.
+These invariants must be enforced in a shared business layer. If only controllers check ownership, background jobs or support tools can still take other paths to bypass them.
 
-## 5. Phương thức đã lưu không phải là một grant không giới hạn
+## 5. A saved method is not an unlimited grant
 
-### 5.1. Tokenization giải quyết một vấn đề khác
+### 5.1. Tokenization solves a different problem
 
-Một token của nhà cung cấp đại diện cho phương thức trong một phạm vi kỹ thuật nhất định. Token không tự biểu diễn rằng actor hiện tại được quyền dùng phương thức cho đơn, số tiền và mục đích đang yêu cầu.
+A provider token represents a method within a specific technical scope. The token does not itself express that the current actor is permitted to use the method for the requested order, amount, and purpose.
 
-Ứng dụng nên dùng ID nội bộ, tải ánh xạ ở phía máy chủ và kiểm tra quan hệ trước khi dùng tham chiếu nhà cung cấp. Không nhận một `providerPaymentMethodRef` tùy ý từ client rồi dùng tài khoản merchant của hệ thống để thực hiện lệnh.
+Applications should use internal IDs, load mappings server-side, and verify relationships before using provider references. Never accept an arbitrary `providerPaymentMethodRef` from the client and execute commands using the system's merchant account.
 
-Luồng liên kết phương thức cũng phải được bảo vệ. Phương thức cần được gắn vào đúng tài khoản hoặc customer đã xác minh, dựa trên kết quả từ tích hợp có thẩm quyền. Không chỉ lưu `owner_id` từ request, hoặc cho người dùng nhận làm của mình một token thuộc customer khác.
+Method-linking flows must also be protected. The method must be attached to the right verified account or customer based on authoritative integration results. Do not just save `owner_id` from the request, or allow a user to claim a token belonging to another customer.
 
-### 5.2. Grant hoặc mandate nên biểu diễn phạm vi nào?
+### 5.2. What scope should a grant or mandate represent?
 
-Trong bài, **grant** là bản ghi ứng dụng dùng để mô tả quyền sử dụng. Một mandate do hệ thống thanh toán quản lý có thể là một phần bằng chứng liên quan; hai khái niệm không nhất thiết là cùng một đối tượng.
+In this lesson, a **grant** is an application record describing usage permission. A mandate managed by a payment system can be one piece of supporting evidence; the two concepts are not necessarily the same object.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| Chủ thể cấp quyền | Ai có thẩm quyền đồng ý cho phương thức được sử dụng? |
-| Chủ thể được dùng | Một người, nhóm, tổ chức hoặc dịch vụ cụ thể |
-| Phương thức | ID nội bộ và liên kết nhà cung cấp tương ứng |
-| Phạm vi bên nhận tiền | Tenant, merchant hoặc nhóm bên nhận được cho phép |
-| Mục đích | Một đơn, một hợp đồng hoặc loại khoản thu được xác định |
-| Chế độ sử dụng | Có người dùng trong phiên hiện tại, định kỳ hoặc tác vụ ngoài phiên theo chính sách |
-| Giới hạn | Số tiền mỗi lần, tiền tệ, số lần hoặc ngân sách theo kỳ |
-| Hiệu lực | Thời điểm bắt đầu, hết hạn, trạng thái thu hồi |
-| Phiên bản | Epoch hoặc version để phát hiện quyền đã thay đổi |
-| Bằng chứng | Tham chiếu điều kiện đã trình bày, thời điểm xác nhận và bằng chứng được chấp nhận |
+| Grantor | Who has authority to consent to the method being used? |
+| Grantee | A specific person, group, organization, or service |
+| Method | Internal ID and corresponding provider link |
+| Payee scope | Allowed tenant, merchant, or payee group |
+| Purpose | A defined order, contract, or charge category |
+| Usage mode | Customer present in session, recurring, or off-session task per policy |
+| Limits | Per-use amount, currency, count, or periodic budget |
+| Validity | Start time, expiration, revocation status |
+| Version | Epoch or version to detect permission changes |
+| Evidence | Reference to presented terms, confirmation time, and accepted proof |
 
-Không biểu diễn mọi thứ bằng `canCharge = true`. Quyền thanh toán cho đơn O không tự cho phép đơn P; quyền dùng trong phiên hiện tại không tự trở thành quyền thu định kỳ; quyền xem nhãn phương thức không tự trở thành quyền phát lệnh thanh toán.
+Do not represent everything with `canCharge = true`. Permission to pay order O does not permit order P; permission for in-session use does not become recurring charging permission; permission to view a method label does not become permission to dispatch payment commands.
 
-Một bước kiểm tra tài khoản hoặc authorization thử với giá trị nhỏ, nếu giao thức có hỗ trợ, cũng không tự thay thế căn cứ đồng ý cho một khoản thu có giá trị khác.
+An account check or small-value test authorization, if supported by the protocol, also does not substitute for consent to a charge of a different value.
 
-### 5.3. Phương thức doanh nghiệp hoặc chia sẻ
+### 5.3. Corporate or shared methods
 
-Ví dụ doanh nghiệp cấp cho Bình quyền dùng phương thức chung tối đa 1.000.000 đồng trong kỳ. Bình đã dùng 600.000 đồng và đang có thao tác giữ 300.000 đồng. Yêu cầu mới 200.000 đồng phải bị chặn nếu chính sách tính cả lượng đang giữ:
+For example, a company grants Binh permission to use a shared method up to 1,000,000 VND per period. Binh has spent 600,000 VND and has an operation holding 300,000 VND. A new request for 200,000 VND must be blocked if policy counts held amounts:
 
 ```text
-600.000 đã dùng + 300.000 đang dành + 200.000 yêu cầu mới
-    > 1.000.000 giới hạn
+600.000 used + 300.000 reserved + 200.000 new request
+    > 1.000.000 limit
 ```
 
-Hai request không được cùng đọc 100.000 đồng còn lại rồi mỗi request chiếm 100.000 đồng. Ngân sách grant phải được khóa hoặc cập nhật có điều kiện, với quy tắc rõ ràng về thời điểm dành, tiêu thụ và hoàn trả hạn mức.
+Two requests must not both read 100,000 VND remaining and each claim 100,000 VND. Grant budgets must be locked or conditionally updated, with clear rules on when limits are reserved, consumed, and released.
 
-## 6. Ràng buộc ý định thanh toán với điều kiện phía máy chủ
+## 6. Bind payment intent to server-side terms
 
-Một ý định thanh toán nên đóng băng những thuộc tính có ý nghĩa cho quyết định:
+A payment intent should freeze the attributes significant to the decision:
 
 ```text
 payment_intent_id
@@ -145,47 +145,47 @@ payment_intent_id
   policy_version
 ```
 
-`amount_minor` là số nguyên theo đơn vị nhỏ nhất mà hệ thống và tích hợp đã thống nhất. Lưu cả mã tiền tệ và không so sánh hai số tiền khác tiền tệ như thể chúng có cùng ý nghĩa. Nếu sản phẩm có chuyển đổi tiền tệ, cần một quyết định tỷ giá và thời điểm riêng được ràng buộc với ý định; không tự thêm chuyển đổi ở giữa luồng.
+`amount_minor` is an integer in the smallest unit agreed upon by the system and integration. Store the currency code alongside it and do not compare two amounts in different currencies as if they had the same meaning. If the product involves currency conversion, a separate exchange-rate decision and timestamp must be bound to the intent; do not inject ad-hoc conversion mid-flow.
 
-Máy chủ tính số tiền từ điều kiện đơn đã được chấp nhận: hàng hóa, chiết khấu, phí và các khoản đã được ghi nhận. Số tiền hiển thị ở trình duyệt có thể được gửi như giá trị kỳ vọng để phát hiện thay đổi, nhưng không là nguồn có thẩm quyền để quyết định thu.
+The server computes the amount from accepted order terms: items, discounts, fees, and already-recorded tenders. The amount displayed in the browser can be sent as an expected value to detect changes, but is never the authoritative source deciding the charge.
 
-Nếu tổng tiền hoặc điều kiện quan trọng đổi sau khi người dùng xác nhận, hệ thống cần tạo ý định mới hoặc yêu cầu xác nhận lại theo chính sách. Không cập nhật âm thầm `amount_minor` của một ý định đang chờ rồi dùng kết quả xác minh cũ.
+If the total or material terms change after user confirmation, the system must create a new intent or require re-confirmation per policy. Do not silently update `amount_minor` on a pending intent and reuse old verification results.
 
-Kết quả authorization tại nhà cung cấp phải được đối chiếu với ý định đã lưu: tham chiếu giao dịch, merchant account, số tiền, tiền tệ và trạng thái. Một khoản thành công ở đơn khác không được dùng làm bằng chứng cho đơn hiện tại.
+Provider authorization results must be reconciled against the stored intent: transaction reference, merchant account, amount, currency, and state. A succeeded charge on another order must never serve as evidence for the current order.
 
-## 7. State machine: không rút gọn mọi thứ thành success hoặc failed
+## 7. State machine: do not collapse everything to success or failed
 
-State machine minh họa cho một lần yêu cầu authorization tách riêng với capture:
+Illustrative state machine for an authorization request separated from capture:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> READY: Đủ quyền và đã dành hạn mức cục bộ
-    READY --> AUTHORIZING: Ghi nhận chuẩn bị gửi thao tác ổn định
-    READY --> CANCELLED: Chưa phát lệnh và hủy an toàn
-    AUTHORIZING --> REQUIRES_ACTION: Cần xác minh bổ sung
-    REQUIRES_ACTION --> AUTHORIZING: Tiếp tục theo kết quả được xác minh
-    AUTHORIZING --> AUTHORIZED: Kết quả hợp lệ từ nhà cung cấp
-    AUTHORIZING --> DECLINED: Từ chối chắc chắn
-    AUTHORIZING --> UNKNOWN: Chưa rõ kết quả
-    UNKNOWN --> REQUIRES_ACTION: Đối soát thấy cần xác minh
-    UNKNOWN --> AUTHORIZED: Đối soát xác nhận thành công
-    UNKNOWN --> DECLINED: Đối soát xác nhận không được chấp thuận
-    AUTHORIZED --> RELEASE_PENDING: Yêu cầu giải phóng authorization
-    RELEASE_PENDING --> RELEASED: Xác nhận giải phóng hợp lệ
-    AUTHORIZED --> EXPIRED: Xác nhận phần còn lại đã hết hiệu lực
+    [*] --> READY: Authorized and local limit reserved
+    READY --> AUTHORIZING: Persisted intent to dispatch stable operation
+    READY --> CANCELLED: Not yet dispatched and safely canceled
+    AUTHORIZING --> REQUIRES_ACTION: Additional verification required
+    REQUIRES_ACTION --> AUTHORIZING: Continue per verified result
+    AUTHORIZING --> AUTHORIZED: Valid outcome from provider
+    AUTHORIZING --> DECLINED: Definite decline
+    AUTHORIZING --> UNKNOWN: Outcome unknown
+    UNKNOWN --> REQUIRES_ACTION: Reconciliation shows verification needed
+    UNKNOWN --> AUTHORIZED: Reconciliation confirms success
+    UNKNOWN --> DECLINED: Reconciliation confirms not approved
+    AUTHORIZED --> RELEASE_PENDING: Release authorization requested
+    RELEASE_PENDING --> RELEASED: Valid release confirmed
+    AUTHORIZED --> EXPIRED: Remaining portion confirmed expired
     CANCELLED --> [*]
     DECLINED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
 ```
 
-Sơ đồ không mô tả hết vòng đời của mọi nhà cung cấp. `READY` là quyết định cục bộ, chưa phải đã giữ tiền bên ngoài. `AUTHORIZED` cũng chưa phải capture. Capture nên có thao tác và trạng thái riêng, liên kết tới authorization cho phép nó.
+This diagram does not depict every provider's full lifecycle. `READY` is a local decision, not an external hold on funds. `AUTHORIZED` is also not capture. Capture should have its own operation and state linked to the authorization that permits it.
 
-`UNKNOWN` có thể xuất hiện khi mạng ngắt sau khi nhà cung cấp đã xử lý. Chờ xác minh bổ sung quá lâu cũng cần quy trình đối soát hoặc hủy; không chỉ dựa vào thời gian chờ trên giao diện để giải phóng mọi hạn mức.
+`UNKNOWN` can arise when the network drops after the provider processed the request. Waiting too long for additional verification also requires a reconciliation or cancellation workflow; do not rely solely on UI timeouts to release all limits.
 
-Khi một thao tác đã kết thúc, một lần thử mới cần căn cứ mới từ trạng thái hiện tại và định danh mới theo chính sách. Không sửa bản ghi `DECLINED` thành `READY` rồi xóa mất lịch sử lần trước.
+Once an operation finishes, a new attempt requires a fresh basis from the current state and a new identifier per policy. Do not mutate a `DECLINED` record back to `READY` and erase the prior attempt's history.
 
-## 8. Mô hình dữ liệu phục vụ kiểm soát nghiệp vụ
+## 8. Data model supporting business controls
 
 ```text
 payment_methods
@@ -234,22 +234,22 @@ provider_inbox
   received_at, processing_result
 ```
 
-Đây là mô hình minh họa. Cần bổ sung khóa, ràng buộc cùng tenant và tính duy nhất phù hợp với hệ thống. Tham chiếu của nhà cung cấp phải được lấy từ ánh xạ phía máy chủ, không được đổi tùy ý qua API cập nhật thông tin người dùng.
+This is an illustrative model. Add keys, same-tenant constraints, and uniqueness constraints suited to the system. Provider references must come from server-managed mappings, never arbitrarily modified via user profile update APIs.
 
-Tách trạng thái phương thức với trạng thái grant. Một phương thức còn hoạt động có thể có grant đã bị thu hồi; một grant chưa hết hạn vẫn không cho phép dùng phương thức đã bị vô hiệu hóa.
+Separate method state from grant state. An active method can have a revoked grant; an unexpired grant still does not allow using a disabled method.
 
-Bằng chứng thanh toán và quyền truy cập dữ liệu nhạy cảm phải được bảo vệ riêng. Lưu phương thức dưới dạng token không làm cho việc ghi mọi dữ liệu phản hồi vào log trở nên an toàn.
+Payment evidence and access to sensitive data must be protected separately. Storing a method as a token does not make logging every response payload safe.
 
-## 9. Dành hạn mức để tránh nhiều yêu cầu cùng thắng
+## 9. Reserve limits to prevent multiple requests from winning
 
-### 9.1. Hạn mức của đơn và hạn mức của grant là hai lớp
+### 9.1. Order limits and grant limits are two layers
 
-Trong chính sách mẫu, đơn được phép thu tổng cộng `D` theo phiên bản điều kiện đã chấp nhận. Gọi:
+In the sample policy, the order is permitted to collect a total `D` under the accepted terms version. Let:
 
-- `C` là tổng capture đã được xác nhận cho nghĩa vụ thu ban đầu.
-- `B` là giá trị đang được dành nội bộ cho các thao tác chưa kết thúc việc thu: authorization đang chờ, kết quả chưa rõ, authorization còn có thể capture hoặc capture đang xử lý.
+- `C` be the total confirmed captures for the initial collection obligation.
+- `B` be the value currently reserved internally for operations that have not finished collecting: pending authorization, unknown outcome, authorization still capturable, or in-flight capture.
 
-Bất biến minh họa:
+Illustrative invariants:
 
 ```text
 0 <= C
@@ -257,36 +257,36 @@ Bất biến minh họa:
 C + B <= D
 ```
 
-Một phần giá trị chỉ được tính một lần trong `B` dù nó chuyển từ chờ authorization sang authorization thành công rồi sang capture đang xử lý. Khi capture được xác nhận, phần tương ứng chuyển từ `B` sang `C`; không cộng capture đang xử lý chồng lên chính authorization đã dành cho nó.
+A value portion is counted once in `B` even as it moves from pending authorization to succeeded authorization to in-flight capture. When capture is confirmed, the corresponding portion moves from `B` to `C`; do not stack an in-flight capture on top of the authorization already reserved for it.
 
-Ví dụ đơn 500.000 đồng đang có thao tác 500.000 đồng ở `UNKNOWN`: `B` vẫn là 500.000 đồng. Request khác không được tạo authorization mới 500.000 đồng chỉ vì chưa nhìn thấy `C` thành công.
+For example, a 500,000 VND order has a 500,000 VND operation in `UNKNOWN`: `B` remains 500,000 VND. Another request cannot create a new 500,000 VND authorization just because `C` is not yet seen as succeeded.
 
-Khi grant có ngân sách riêng, cũng phải dành ngân sách grant trong cùng quyết định nhất quán hoặc giao thức điều phối rõ ràng. Khóa được số dư đơn nhưng không khóa ngân sách chia sẻ vẫn có thể cho nhiều đơn cùng vượt giới hạn của phương thức doanh nghiệp.
+When a grant has its own budget, the grant budget must also be reserved in the same consistent decision or an explicit coordination protocol. Locking the order balance without locking the shared budget still lets multiple orders collectively exceed a corporate method's limit.
 
-### 9.2. Không mở lại quyền thu vì có hoàn tiền
+### 9.2. Do not reopen collection permission due to refunds
 
-`C` trong mô hình trên là giá trị capture của nghĩa vụ thu ban đầu, không phải số thu trừ số hoàn. Nếu đã thu 500.000 đồng rồi hoàn 100.000 đồng, ứng dụng không tự coi đơn còn được phép thu lại 100.000 đồng.
+`C` in the model above is the captured value of the initial collection obligation, not captured minus refunded. If 500,000 VND was collected and 100,000 VND was refunded, the application does not automatically treat the order as permitted to collect 100,000 VND again.
 
-Khoản thu bổ sung sau điều chỉnh, đổi hàng hoặc nghĩa vụ mới cần một căn cứ nghiệp vụ được xác định và đồng ý phù hợp. Refund, tranh chấp và điều chỉnh có sổ riêng; không tự đặt lại hạn mức của payment intent cũ.
+Additional charges after adjustments, exchanges, or new obligations require a defined business basis and appropriate consent. Refunds, disputes, and adjustments have their own ledgers; never reset the limit of an old payment intent.
 
-### 9.3. Capture cũng phải giữ phần hạn mức riêng của authorization
+### 9.3. Captures must also reserve the authorization's own limit
 
-Với authorization có giá trị `A`, gọi `C_a` là đã capture, `P_a` là capture đang xử lý và `V_a` là phần đã xác nhận không còn dùng được do giải phóng hoặc hết hiệu lực. Cần bảo vệ:
+For an authorization with value `A`, let `C_a` be already captured, `P_a` be in-flight captures, and `V_a` be the portion confirmed unusable due to release or expiration. Protect:
 
 ```text
 C_a + P_a + V_a <= A
 ```
 
-Đồng thời kiểm tra authorization vẫn cho phép thao tác theo trạng thái và chính sách hiện tại. Hai request capture không được cùng dùng một phần còn lại. Nếu capture đang không rõ kết quả, không đồng thời giải phóng hoặc cấp lại phần đó như thể chưa dùng.
+Also verify the authorization still allows operations under its current state and policy. Two capture requests must not both consume the same remaining portion. If a capture has an unknown outcome, do not simultaneously release or reallocate that portion as unused.
 
-Các công thức chỉ diễn tả chính sách mẫu cho khoản tiền có giá trị xác định. Sản phẩm có tăng authorization, nhiều loại tiền, tiền boa hoặc giao thức thu đặc biệt cần mô hình riêng, không bỏ điều kiện một cách tùy tiện.
+These formulas express a sample policy for fixed-value charges. Products with incremental authorizations, multiple currencies, tips, or special collection protocols need dedicated models rather than dropping constraints arbitrarily.
 
-## 10. Transaction cục bộ và lệnh ra nhà cung cấp
+## 10. Local transactions and provider commands
 
-### 10.1. Sai lầm: kiểm tra ở ngoài rồi gọi ngay
+### 10.1. Mistake: checking outside and calling immediately
 
 ```java
-// Ví dụ không an toàn về nghiệp vụ.
+// Business-logic-unsafe example.
 void pay(String orderId, String paymentMethodId, long clientAmount) {
     requireLoggedIn();
     PaymentMethod method = methods.find(paymentMethodId);
@@ -295,11 +295,11 @@ void pay(String orderId, String paymentMethodId, long clientAmount) {
 }
 ```
 
-Đoạn này thiếu quyền trên phương thức và đơn, nguồn số tiền có thẩm quyền, căn cứ đồng ý, ràng buộc merchant, hạn mức đồng thời, idempotency và trạng thái chưa rõ. Nó còn nhầm authorization với paid.
+This snippet lacks permissions on the method and order, an authoritative amount source, consent basis, merchant binding, concurrency limits, idempotency, and handling of unknown states. It also conflates authorization with paid.
 
-### 10.2. Ghi quyết định cục bộ trước khi phát lệnh
+### 10.2. Persist local decision before dispatching command
 
-Mã Java sau là mã giả minh họa. Các hàm kiểm tra, transaction và repository phải được hiện thực theo hạ tầng của hệ thống.
+The Java snippet below is illustrative pseudocode. Checks, transactions, and repositories must be implemented according to the system's infrastructure.
 
 ```java
 AuthorizationReceipt requestAuthorization(
@@ -316,7 +316,7 @@ AuthorizationReceipt requestAuthorization(
             return replay.minimalReceipt();
         }
 
-        // Tất cả lệnh xung đột tuân theo một thứ tự lấy khóa đã thống nhất.
+        // All conflicting commands follow an agreed lock acquisition order.
         Order order = orders.lock(actor.tenantId(), cmd.orderId());
         PaymentMethod method = methods.lock(
             actor.tenantId(), cmd.paymentMethodId()
@@ -352,123 +352,123 @@ AuthorizationReceipt requestAuthorization(
 }
 ```
 
-Đoạn mã giả giả định các dữ liệu cần dành hạn mức ở cùng miền transaction. Nếu quyền, ngân sách hoặc đơn thuộc hệ thống khác, cần giao thức điều phối phù hợp; không coi các lần gọi service độc lập là một transaction nguyên tử.
+The pseudocode assumes data requiring limit reservation resides in the same transaction boundary. If permissions, budgets, or orders live in separate services, an appropriate coordination protocol is required; never treat independent service calls as an atomic transaction.
 
-`READY` được trả về là đã tiếp nhận yêu cầu và dành hạn mức, chưa phải authorization bên ngoài thành công. API cần phản ánh sự khác biệt này để giao diện và hệ thống fulfillment không hiểu nhầm.
+Returning `READY` means the request was accepted and limits were reserved, not that external authorization succeeded. APIs must reflect that distinction so the UI and fulfillment systems do not misinterpret it.
 
-### 10.3. Worker xử lý ý định đã commit
+### 10.3. Worker processing committed intents
 
-Một worker có thể thực hiện theo các bước:
+A worker can execute the following steps:
 
-1. Tải operation cùng ý định đã lưu; kiểm tra nó chưa kết thúc hoặc đã được xử lý bởi một lần khác.
-2. Trong transaction, kiểm tra lại điều kiện nhạy cảm trước khi phát lệnh: phương thức, grant, phiên bản đơn, trạng thái giữ đơn và các giới hạn có liên quan.
-3. Nếu chưa từng phát lệnh mà điều kiện không còn hợp lệ, hủy an toàn và trả hạn mức theo chính sách. Nếu đã có thể phát lệnh, chuyển sang đối soát thay vì giả định không có tác dụng.
-4. Ghi trạng thái chuẩn bị gửi với định danh provider idempotency ổn định, rồi commit.
-5. Gọi nhà cung cấp bằng ánh xạ, merchant account, số tiền và tiền tệ đã lưu.
-6. Trong transaction tiếp theo, ghi kết quả có bằng chứng; giữ hạn mức nếu chưa rõ, hoặc chuyển và giải phóng đúng phần khi có kết quả chắc chắn.
+1. Load the operation and stored intent; verify it has not finished or already been handled by another execution.
+2. Inside a transaction, re-check sensitive conditions before dispatching: method, grant, order version, order holds, and relevant limits.
+3. If never dispatched and conditions are no longer valid, cancel safely and return limits per policy. If it may have already been dispatched, transition to reconciliation rather than assuming no effect occurred.
+4. Persist the preparing-to-send state with a stable provider idempotency identifier, then commit.
+5. Call the provider using the stored mapping, merchant account, amount, and currency.
+6. In a subsequent transaction, record the evidenced outcome; keep limits reserved if unknown, or convert and release exact portions upon a definite outcome.
 
-Nếu tiến trình dừng sau bước 4 hoặc sau khi đối tác xử lý nhưng trước bước 6, retry phải dùng cùng định danh thao tác hoặc truy vấn kết quả. Không tạo thao tác mới chỉ vì worker không nhớ đã nhận phản hồi hay chưa.
+If the process stops after step 4 or after the partner processed it but before step 6, retries must use the same operation identifier or query the outcome. Never create a new operation just because the worker forgot whether it received a response.
 
-Outbox giúp giữ ý định phát lệnh cùng transaction cục bộ. Nó không khiến lời gọi bên ngoài có thể rollback và không tự bảo đảm nhà cung cấp chỉ thực hiện một lần.
+The outbox preserves the dispatch intent alongside the local transaction. It does not make the external call rollbackable and does not by itself guarantee the provider executes only once.
 
-## 11. Idempotency cần giữ đúng cả lệnh và ý định
+## 11. Idempotency must keep both command and intent consistent
 
-Một phạm vi khóa minh họa là:
+An illustrative key scope is:
 
 ```text
 (tenant_id, actor_id, command_type, idempotency_key)
 ```
 
-Dấu vân tay lệnh chuẩn hóa gồm order, phiên bản điều kiện kỳ vọng, phương thức, grant và chế độ sử dụng. Các giá trị phía máy chủ đã quyết định ở lần đầu như số tiền, currency và merchant được lưu bền vững trong intent tương ứng.
+The normalized command fingerprint includes order, expected terms version, method, grant, and usage mode. Server-decided values from the first execution—such as amount, currency, and merchant—are durably stored in the corresponding intent.
 
-Phân biệt dấu vân tay của request với nội dung intent đã giải quyết. Khi replay cùng request đã hoàn tất bước tiếp nhận, không tính lại giá hiện tại rồi âm thầm sửa lệnh cũ. Trả biên nhận tối thiểu cho đúng lệnh; một yêu cầu có điều kiện hoặc nội dung mới cần đi qua quyết định mới.
+Distinguish the request fingerprint from the resolved intent contents. When replaying a request that already completed acceptance, do not recompute current pricing and silently mutate the old command. Return a minimal receipt for the exact command; a request with new conditions or content must go through a new decision.
 
-| Trường hợp | Hành vi mong muốn |
+| Case | Expected behavior |
 | --- | --- |
-| Cùng khóa, cùng actor, cùng lệnh đã tiếp nhận | Trả cùng operation hoặc biên nhận |
-| Cùng khóa nhưng đổi phương thức hoặc grant | Từ chối do nội dung khác |
-| Hai request cùng khóa đến đồng thời | Một quyết định cục bộ nhờ ràng buộc duy nhất hoặc giữ chỗ tương đương |
-| Dùng khóa mới khi operation cũ còn `UNKNOWN` | Hạn mức đơn và trạng thái chặn tạo khoản giữ trùng |
-| Worker gửi lại cùng operation | Dùng cùng khóa nhà cung cấp theo giao thức được hỗ trợ |
-| Actor khác dùng cùng chuỗi khóa | Không nhận kết quả riêng tư của actor ban đầu |
-| Bản ghi khóa hết thời gian lưu | Hạn mức và trạng thái bền vững vẫn ngăn xử lý trái quy tắc |
+| Same key, same actor, same accepted command | Return the same operation or receipt |
+| Same key, different method or grant | Reject due to mismatched content |
+| Two requests with same key arrive concurrently | Single local decision via unique constraint or equivalent reservation |
+| New key used while old operation is still `UNKNOWN` | Order limit and state block creating duplicate holds |
+| Worker resends same operation | Use same provider key per supported protocol |
+| Different actor uses same key string | Does not receive the original actor's private outcome |
+| Key record expires past retention | Durable limits and states still prevent unauthorized processing |
 
-Khóa phía ứng dụng và khóa nhà cung cấp là hai lớp khác nhau. Khóa nhà cung cấp nên được tạo từ định danh operation và phạm vi tích hợp có kiểm soát, không chỉ chuyển nguyên một chuỗi client cung cấp sang mọi merchant account.
+Application-side keys and provider keys are two separate layers. Provider keys should be derived from the operation identifier and controlled integration scope, rather than forwarding a raw client-supplied string across all merchant accounts.
 
-Thời gian lưu, phạm vi và hành vi retry của nhà cung cấp phải được tích hợp theo hợp đồng thực tế. Khi không thể dựa chắc vào khả năng chống trùng, cần đối soát hoặc xử lý ngoại lệ; không khẳng định mọi API thanh toán đều có cùng cơ chế.
+Retention periods, scope, and provider retry behavior must follow the actual contract. When deduplication cannot be relied upon, reconcile or handle exceptions; never claim every payment API shares the same mechanism.
 
-## 12. Xác minh bổ sung và callback không được trở thành đường tắt
+## 12. Additional verification and callbacks must not become shortcuts
 
-### 12.1. Ràng buộc bước xác minh với đúng ý định
+### 12.1. Bind verification steps to the exact intent
 
-Nếu nhà cung cấp yêu cầu một hành động bổ sung, ứng dụng cần liên kết luồng đó với đúng payment intent, operation, phiên hoặc chủ thể được phép và thời hạn. Sau khi người dùng quay lại, máy chủ kiểm tra kết quả qua kênh tin cậy.
+If the provider requires an additional action, the application must link that flow to the exact payment intent, operation, session or authorized principal, and expiration. After the user returns, the server checks the outcome over a trusted channel.
 
-Không dùng các giá trị sau làm bằng chứng thành công:
+Never use the following values as evidence of success:
 
 ```text
 ?success=true
 localStorage.paymentConfirmed = true
 requestBody.challengeCompleted = true
-một URL quay về hợp lệ nhưng không có kết quả từ nhà cung cấp
+a valid return URL without a provider result
 ```
 
-Một kết quả xác minh của intent A không được gắn vào intent B. Thay đổi phương thức, tiền tệ, bên nhận hoặc điều kiện số tiền cần được kiểm tra theo đúng phạm vi mà bằng chứng hỗ trợ.
+A verification outcome for intent A must not be attached to intent B. Changes to method, currency, payee, or amount terms must be checked against the exact scope supported by the evidence.
 
-Nếu xác thực dựa trên cookie, các endpoint tạo hoặc tiếp tục lệnh thay đổi trạng thái cũng cần bảo vệ request giả mạo theo thiết kế ứng dụng. Biện pháp đó bổ sung cho phân quyền và phạm vi đồng ý, không thay thế chúng.
+If authentication is cookie-based, endpoints creating or continuing state-changing commands also need request-forgery protection per application design. That control complements authorization and consent scope rather than replacing them.
 
-### 12.2. Xác thực nguồn callback chưa đủ
+### 12.2. Verifying callback origin is not enough
 
-Luồng nhận callback cần:
+A callback reception flow must:
 
-1. Xác minh nguồn và tính toàn vẹn thông điệp theo hợp đồng tích hợp.
-2. Xác định đúng provider account và tenant từ ánh xạ được tin cậy.
-3. Ánh xạ provider operation tới operation nội bộ đã tồn tại.
-4. Đối chiếu loại thao tác, số tiền, tiền tệ và trạng thái.
-5. Ghi inbox và cập nhật nghiệp vụ nhất quán trong transaction.
-6. Chỉ tạo tác dụng phụ như cho phép fulfillment sau khi có trạng thái được chính sách công nhận.
+1. Verify message origin and integrity per the integration contract.
+2. Identify the right provider account and tenant from trusted mappings.
+3. Map the provider operation to an existing internal operation.
+4. Cross-check operation type, amount, currency, and state.
+5. Persist inbox and business updates consistently within a transaction.
+6. Trigger side effects such as enabling fulfillment only after a policy-recognized state is reached.
 
-Khóa duy nhất của inbox có thể dùng `(provider_id, provider_account_id, external_event_id)`. Nó chống lặp cùng event ID, nhưng không ngăn hai event ID khác nhau cùng mô tả một authorization. State machine và định danh operation tiếp tục bảo vệ việc dành hoặc chuyển hạn mức đúng một lần.
+The inbox unique key can use `(provider_id, provider_account_id, external_event_id)`. It prevents duplicate event IDs, but does not prevent two different event IDs from describing the same authorization. The state machine and operation identifier continue to protect reserving or converting limits exactly once.
 
-Không so sánh trạng thái theo thứ tự số rồi nhận bất kỳ trạng thái lớn hơn. Callback có thể đến trễ, và trạng thái của authorization, capture, release là các đối tượng liên quan nhưng khác nhau.
+Do not compare states by numeric order and accept any larger number. Callbacks can arrive late, and the states of authorization, capture, and release belong to related but distinct objects.
 
-## 13. Thu hồi, gỡ phương thức và tác vụ đang bay
+## 13. Revocation, removing methods, and in-flight tasks
 
-Thu hồi grant, gỡ phương thức khỏi giao diện và giải phóng authorization ở nhà cung cấp là các hành động khác nhau.
+Revoking a grant, removing a method from the UI, and releasing an authorization at the provider are distinct actions.
 
-Một chính sách mẫu có thể quy định:
+A sample policy might stipulate:
 
-- Thu hồi chặn mọi lệnh mới dựa trên grant đó.
-- Operation chưa được phát hành ra ngoài phải kiểm tra phiên bản grant hiện tại trước khi chuyển sang đang gửi.
-- Operation có thể đã được phát hành phải được đối soát; nếu không còn được phép tiếp tục, yêu cầu giải phóng hoặc xử lý bù trừ theo chính sách.
-- Capture là một quyết định riêng: không tự cho phép chỉ vì đã từng authorization, cũng không tự hủy lịch sử nghĩa vụ chỉ vì người dùng đã ẩn phương thức.
+- Revocation blocks all new commands relying on that grant.
+- Operations not yet released externally must check the current grant version before transitioning to sending.
+- Operations that may have been dispatched must be reconciled; if no longer permitted to proceed, request release or compensating handling per policy.
+- Capture is a separate decision: not automatically permitted just because an authorization existed, nor is obligation history erased just because the user hid the method.
 
-`grant_epoch` giúp phát hiện tác vụ được tạo từ quyền cũ, nhưng chỉ hữu ích khi được đối chiếu ở các điểm sử dụng. Xóa cache sau thu hồi vẫn có thể để lại khoảng thời gian kết luận cũ được dùng; thao tác nhạy cảm cần nguồn quyền có thẩm quyền hoặc cơ chế nhất quán đáp ứng yêu cầu.
+`grant_epoch` helps detect tasks created from stale permissions, but only helps if checked at usage points. Clearing caches after revocation can still leave a window where stale decisions are used; sensitive operations need an authoritative permission source or consistency guarantees meeting requirements.
 
-Cần xác định điểm tuần tự hóa giữa thu hồi và phát lệnh. Ví dụ transaction đánh dấu operation đang gửi sau khi khóa grant là điểm đã phát hành về mặt cục bộ. Thu hồi đến sau điểm đó không thể đảm bảo nhà cung cấp chưa xử lý, kể cả cuộc gọi mạng chưa trả về. Không hứa rằng một thao tác thu hồi cục bộ sẽ lập tức đảo ngược mọi hiệu ứng bên ngoài.
+Identify the serialization point between revocation and dispatch. For example, the transaction marking an operation as sending after locking the grant is the local point of dispatch. A revocation arriving after that point cannot guarantee the provider has not processed it, even if the network call has not returned. Never promise that a local revocation immediately reverses all external effects.
 
-Gỡ phương thức không nên xóa các liên kết cần cho audit, đối soát hoặc xử lý giao dịch đang tồn tại. Có thể ngừng cho sử dụng mới và hạn chế dữ liệu hiển thị trong khi vẫn giữ tham chiếu cần thiết theo chính sách lưu trữ của hệ thống.
+Removing a method should not delete links needed for audits, reconciliation, or handling existing transactions. New usage can be blocked and displayed details restricted while retaining required references per the system's retention policy.
 
-## 14. Quyền đọc dữ liệu và quyền thu tiền phải tách riêng
+## 14. Read permissions and charge permissions must be separated
 
-Người có quyền thanh toán cho đơn không nhất thiết được xem lịch sử thanh toán của chủ phương thức. Người có quyền xem nhãn đã che bớt của phương thức cũng không nhất thiết được sử dụng nó.
+Someone permitted to pay an order is not necessarily permitted to view the method owner's payment history. Someone permitted to view a masked method label is not necessarily permitted to use it.
 
-| Tác vụ | Quyền cần quyết định riêng |
+| Task | Separate permission decision needed |
 | --- | --- |
-| Xem nhãn phương thức | Chỉ phần dữ liệu được phép hiển thị |
-| Dùng phương thức trong phiên | Grant, purpose, hạn mức và điều kiện hiện tại |
-| Thu định kỳ hoặc ngoài phiên | Phạm vi ủy quyền và lịch hoặc căn cứ tương ứng |
-| Gỡ phương thức | Chủ thể có thẩm quyền quản lý, không chỉ người đã từng sử dụng |
-| Capture | Quyền trên operation và authorization cụ thể |
-| Hoàn tiền | Quyền, hạn mức và đích hoàn được phép |
-| Xem bằng chứng nội bộ | Phạm vi hỗ trợ hoặc điều tra phù hợp |
+| View method label | Only the data permitted for display |
+| Use method in-session | Grant, purpose, limits, and current conditions |
+| Recurring or off-session charge | Mandate scope and corresponding schedule or basis |
+| Remove method | Principal with management authority, not merely anyone who ever used it |
+| Capture | Permission on the specific operation and authorization |
+| Refund | Permission, limits, and allowed refund destination |
+| View internal evidence | Appropriate support or investigation scope |
 
-Không trả provider token, bí mật dùng cho bước xác minh, thông tin phương thức đầy đủ hoặc toàn bộ payload nhạy cảm chỉ vì actor được xem đơn. Nếu giao thức cần đưa một capability tạm thời cho client, phải giới hạn đúng mục đích, thời hạn và đối tượng theo cơ chế của tích hợp.
+Do not return provider tokens, verification secrets, full method details, or entire sensitive payloads just because the actor can view the order. If the protocol requires passing a temporary capability to the client, restrict its purpose, lifetime, and principal per the integration mechanism.
 
-Các lỗi từ API cũng cần hạn chế khả năng dò tìm. Với người không có quyền, tránh phân biệt công khai quá chi tiết giữa phương thức không tồn tại và phương thức thuộc người khác. Nội bộ vẫn có thể ghi mã lý do để vận hành.
+API errors should also limit enumeration. For unauthorized callers, avoid publicly distinguishing in too much detail between a nonexistent method and someone else's method. Internal reason codes can still be logged for operations.
 
-## 15. Audit và đối soát có thể dựng lại quyết định
+## 15. Audits and reconciliation able to reconstruct decisions
 
-Một sự kiện tiếp nhận yêu cầu có thể ghi:
+A request-acceptance event might record:
 
 ```json
 {
@@ -491,52 +491,52 @@ Một sự kiện tiếp nhận yêu cầu có thể ghi:
 }
 ```
 
-Bổ sung thời điểm quyết định, tham chiếu bằng chứng và phiên bản điều kiện đơn. Không đưa token phương thức, cookie, bí mật xác minh hoặc dữ liệu xác thực của tích hợp vào audit. Các sự kiện phản ánh kết quả phải ghi nguồn bằng chứng và phân biệt thời gian bên ngoài với thời gian được hệ thống tiếp nhận.
+Include decision timestamp, evidence references, and order terms version. Never put method tokens, cookies, verification secrets, or integration credentials into audits. Outcome events must record the evidence source and distinguish external event time from system reception time.
 
-Đối soát cần tìm các operation `UNKNOWN`, các khoản đã được chấp thuận ở nhà cung cấp nhưng chưa ghi cục bộ, hạn mức không khớp trạng thái, callback không ánh xạ được và authorization cần giải phóng sau thu hồi.
+Reconciliation must look for `UNKNOWN` operations, provider-approved charges not yet recorded locally, limits mismatched with states, unmapped callbacks, and authorizations needing release after revocation.
 
-Không chữa sai lệch bằng cách đặt mọi operation lâu ngày thành `DECLINED` rồi mở hạn mức. Cần căn cứ để biết khoản tiền đã được giữ, thu hoặc giải phóng chưa. Nếu chưa xác định được, giữ trạng thái có thể điều tra và chuyển ngoại lệ theo chính sách.
+Do not fix discrepancies by setting aged operations to `DECLINED` to free up limits. Evidence is required to know whether funds were held, collected, or released. If undetermined, keep an investigable state and route exceptions per policy.
 
-## 16. Kiểm thử tình huống lạm dụng
+## 16. Testing abuse scenarios
 
-Bài kiểm thử cần kiểm tra trạng thái bền vững, hạn mức và số lệnh thực tế được phát, không chỉ mã HTTP. Với cuộc đua, dùng đồng bộ có kiểm soát để các transaction gặp nhau ở điểm quyết định.
+Tests must inspect durable state, limits, and actual dispatched commands—not just HTTP status codes. For race conditions, use controlled synchronization so transactions meet at the decision point.
 
-| Nhóm | Tình huống | Điều cần chứng minh |
+| Group | Scenario | What to prove |
 | --- | --- | --- |
-| Luồng hợp lệ | An dùng phương thức và grant đúng cho đơn O | Intent gắn đúng điều kiện; một operation, một lần dành hạn mức |
-| Sai chủ thể | Bình thay ID bằng phương thức riêng của An | Không phát lệnh nhà cung cấp, không lộ dữ liệu phương thức |
-| Được chia sẻ | Bình có grant hợp lệ với phương thức doanh nghiệp | Chỉ dùng được đúng phạm vi, không cần giả làm chủ phương thức |
-| Khác tenant | Phương thức hoặc grant thuộc tenant khác | Không truy cập hoặc sử dụng ngoài phạm vi |
-| Sai merchant | Tham chiếu phương thức gắn tài khoản merchant khác | Bị chặn trước khi gửi lệnh |
-| Liên kết giả | Gửi token của customer khác để nhận làm phương thức của mình | Không tạo quan hệ sở hữu hoặc quyền sử dụng sai |
-| Sửa số tiền | Client giảm, tăng hoặc gửi lượng âm | Giá trị có thẩm quyền không bị thay; dữ liệu không hợp lệ bị từ chối |
-| Đổi tiền tệ | Dùng hạn mức ở tiền tệ khác | Không so sánh số thuần hoặc chuyển đổi ngầm |
-| Đổi điều kiện | Giá hoặc phí đổi sau bước xác nhận | Không dùng intent cũ với số tiền mới trái phạm vi |
-| Đổi phương thức | Xác minh phương thức A rồi thay sang B | Bằng chứng không được dùng chéo |
-| Sai mục đích | Grant chỉ cho đơn O nhưng dùng cho đơn P | Bị từ chối dù cùng actor và phương thức |
-| Sai chế độ | Grant cho phiên hiện tại bị dùng cho tác vụ định kỳ | Không phát lệnh ngoài phạm vi |
-| Grant hết hạn | Request đợi khóa đến sau hạn | Quyết định dựa trên thời điểm được định nghĩa sau khi lấy khóa |
-| Thu hồi | Worker cũ xử lý sau khi grant đổi epoch | Operation chưa phát hành bị chặn; operation đang bay được đối soát |
-| Hai đơn cùng dùng ngân sách | Tổng hai yêu cầu vượt phần ngân sách còn lại | Không cùng được dành vượt hạn mức grant |
-| Hai phương thức cho một đơn | Hai request cùng thanh toán toàn bộ đơn | Hạn mức đơn ngăn giữ hai lần toàn bộ số tiền |
-| Timeout sau xử lý | Nhà cung cấp đã chấp thuận nhưng mất phản hồi | Giữ trạng thái chưa rõ và cùng định danh; không tạo authorization mới tùy ý |
-| Idempotency | Gửi lại cùng khóa và nội dung | Cùng biên nhận, không dành thêm hạn mức hoặc thêm ý định phát lệnh |
-| Đổi nội dung cùng khóa | Thay grant, phương thức hoặc phiên bản đơn | Từ chối do dấu vân tay không khớp |
-| Callback trùng | Cùng event ID đến hai lần | Một thay đổi nghiệp vụ |
-| Callback khác ID | Hai event ID cùng báo một operation thành công | Không dành hoặc chuyển hạn mức hai lần |
-| Callback sai ánh xạ | Sự kiện thật nhưng sai tiền tệ, merchant hoặc amount | Không ghi nhận thành công cho intent không khớp |
-| Redirect giả | Tự gọi URL quay về với `success=true` | Không đánh dấu authorization hoặc paid |
-| Capture đồng thời | Hai request dùng cùng phần còn lại | Không vượt hạn mức authorization, kể cả capture đang xử lý |
-| Refund | Thu xong rồi hoàn một phần | Không tự mở quyền thu lại trên intent cũ |
-| Lỗi transaction | Lỗi sau tạo intent nhưng trước ghi outbox | Intent, hạn mức và kết quả tiếp nhận cùng rollback |
-| Gỡ phương thức | Gỡ khi còn operation chưa rõ kết quả | Chặn dùng mới nhưng vẫn đối soát được giao dịch cũ |
-| Dữ liệu nhạy cảm | Actor chỉ có quyền xem đơn hoặc biên nhận | Không nhận token hoặc dữ liệu ngoài phạm vi |
+| Valid flow | An uses valid method and grant for order O | Intent binds exact terms; one operation, one limit reservation |
+| Wrong principal | Binh swaps ID to An's personal method | No provider command sent, no method details leaked |
+| Shared | Binh holds valid grant on corporate method | Usable strictly within scope, without pretending to own the method |
+| Different tenant | Method or grant belongs to another tenant | No access or use out of scope |
+| Wrong merchant | Method reference bound to another merchant account | Blocked before sending command |
+| Fake linking | Submit another customer's token to claim as own method | Does not create improper ownership or usage rights |
+| Amount tampering | Client lowers, raises, or sends negative amount | Authoritative value unchanged; invalid input rejected |
+| Currency switch | Use limit in a different currency | No raw number comparison or silent conversion |
+| Terms changed | Price or fee changes after confirmation step | Old intent not used with out-of-scope new amount |
+| Method swap | Verify method A then swap to B | Evidence cannot be cross-applied |
+| Wrong purpose | Grant for order O used on order P | Rejected despite same actor and method |
+| Wrong mode | In-session grant used for recurring job | No command dispatched out of scope |
+| Expired grant | Request waits on lock until past expiration | Decision uses defined timestamp after acquiring lock |
+| Revocation | Old worker processes after grant epoch changes | Unsent operation blocked; in-flight operation reconciled |
+| Two orders sharing budget | Sum of two requests exceeds remaining budget | Cannot jointly reserve beyond grant limit |
+| Two methods for one order | Two requests both pay full order | Order limit prevents holding full amount twice |
+| Post-processing timeout | Provider approved, response lost | Keeps unknown state and same identifier; no arbitrary new authorization |
+| Idempotency | Resend same key and content | Same receipt, no extra limit reserved or dispatch intent added |
+| Changed content, same key | Change grant, method, or order version | Rejected due to fingerprint mismatch |
+| Duplicate callback | Same event ID arrives twice | One business change |
+| Different-ID callback | Two event IDs report the same operation succeeded | Does not reserve or convert limits twice |
+| Mis-mapped callback | Real event but wrong currency, merchant, or amount | Does not record success for mismatched intent |
+| Fake redirect | Call return URL directly with `success=true` | Does not mark authorized or paid |
+| Concurrent captures | Two requests consume same remaining portion | Never exceeds authorization limit, including in-flight captures |
+| Refund | Collect then partially refund | Does not reopen collection permission on old intent |
+| Transaction failure | Failure after creating intent but before writing outbox | Intent, limits, and acceptance result roll back together |
+| Method removal | Remove while an operation has an unknown outcome | Blocks new usage while still reconciling old transaction |
+| Sensitive data | Actor only permitted to view order or receipt | Does not receive tokens or out-of-scope data |
 
-Có thể kiểm tra thuộc tính sau mỗi chuỗi lệnh: các hạn mức không âm, không vượt giới hạn đã định, mỗi operation chỉ tác động một lần và mọi kết quả thành công có ánh xạ cùng bằng chứng đúng đối tượng. Giả lập cả từ chối chắc chắn lẫn timeout chưa rõ; không biến mọi lỗi mạng thành cùng một nhánh thất bại.
+Invariants can be verified after each command sequence: non-negative limits, within defined bounds, each operation acts at most once, and every succeeded outcome maps with evidence to the exact target object. Simulate both definite declines and unknown timeouts; do not collapse all network errors into the same failure branch.
 
-## 17. Bài thực hành
+## 17. Practice exercise
 
-Cho endpoint sau:
+Given the endpoint:
 
 ```http
 POST /orders/{orderId}/pay
@@ -550,22 +550,22 @@ Content-Type: application/json
 }
 ```
 
-Service chỉ kiểm tra đăng nhập, gọi nhà cung cấp và đánh dấu `paid = true` nếu không có ngoại lệ. Hãy phân tích:
+The service only checks login, calls the provider, and sets `paid = true` if no exception occurs. Analyze:
 
-1. Cần kiểm tra quan hệ nào giữa actor, order, phương thức, customer ở nhà cung cấp và merchant?
-2. `consent: true` thiếu những thông tin gì để chứng minh phạm vi đồng ý?
-3. Số tiền nào được tin cậy và làm thế nào phát hiện điều kiện đơn đã thay đổi?
-4. Hai request đồng thời hoặc một timeout có thể tạo bao nhiêu thao tác bên ngoài?
-5. Khi nào phải chuyển sang `REQUIRES_ACTION` hoặc `UNKNOWN` thay vì `paid`?
-6. Thu hồi grant giữa lúc xếp hàng và phát lệnh được xử lý ở điểm nào?
+1. Which relationships among actor, order, method, provider customer, and merchant must be checked?
+2. What details does `consent: true` lack to prove consent scope?
+3. Which amount is trusted, and how can changes in order terms be detected?
+4. How many external operations can two concurrent requests or one timeout produce?
+5. When must the system transition to `REQUIRES_ACTION` or `UNKNOWN` instead of `paid`?
+6. At what point is grant revocation between queueing and dispatch handled?
 
-Một phương án sửa cần nêu được quyền theo đối tượng, grant có phạm vi, intent gắn điều kiện bất biến, hạn mức được dành nhất quán, định danh operation, idempotency, xử lý callback và đối soát. Sau đó chứng minh bằng tình huống hai phương thức cùng cố thanh toán toàn bộ một đơn rằng hệ thống không phát hành hai yêu cầu vượt hạn mức.
+A remediation plan must specify object-level authorization, scoped grants, intents bound to immutable terms, consistent limit reservation, operation identifiers, idempotency, callback handling, and reconciliation. Then prove, using a scenario where two methods simultaneously try to pay the full order, that the system does not emit two requests exceeding the limit.
 
-## 18. Những điểm cần nhớ
+## 18. Key takeaways
 
-- Biết ID hoặc token phương thức không đồng nghĩa có quyền sử dụng; đã lưu phương thức cũng không phải đồng ý mọi khoản thu.
-- Quyền dùng phải gắn người thao tác, phương thức, mục đích, bên nhận tiền, số tiền, tiền tệ và điều kiện hiện tại.
-- Authorization của ứng dụng, authorization tại nhà cung cấp và capture là các quyết định khác nhau.
-- Transaction bảo vệ quyết định và hạn mức cục bộ; thao tác bên ngoài cần định danh ổn định, chống trùng và đối soát.
-- Kết quả chưa rõ vẫn chiếm hạn mức phù hợp cho đến khi có căn cứ xử lý; retry không được tự mở khoản thanh toán mới.
-- Callback, redirect và tác vụ nền đều phải đi qua state machine cùng các bất biến, thay vì trở thành đường tắt bỏ qua phê duyệt.
+- Knowing a method ID or token does not equal permission to use it; saving a method is not consent to every charge.
+- Usage permission must bind the actor, method, purpose, receiving party, amount, currency, and current conditions.
+- Application authorization, provider authorization, and capture are distinct decisions.
+- Transactions protect local decisions and limits; external operations need stable identifiers, deduplication, and reconciliation.
+- Unknown outcomes continue occupying appropriate limits until resolved on a valid basis; retries must not automatically open new charges.
+- Callbacks, redirects, and background tasks must all pass through the state machine and invariants instead of becoming shortcuts bypassing approval.

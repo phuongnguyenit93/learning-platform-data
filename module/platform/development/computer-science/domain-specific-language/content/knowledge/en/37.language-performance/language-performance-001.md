@@ -1,12 +1,12 @@
-# Tốc độ phân tích
+# Parsing Speed
 
-Trong một hệ thống sử dụng ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), bước phân tích cú pháp (parsing) chuyển văn bản nguồn thành cấu trúc mà compiler, validator hoặc runtime có thể hiểu. Một DSL có thể được dùng để khai báo rule, workflow, schema, truy vấn, cấu hình hoặc biểu thức. Khi số lượng definition tăng, file lớn hơn hoặc ứng dụng cần xử lý DSL liên tục, tốc độ phân tích ảnh hưởng trực tiếp đến thời gian build, startup, deploy và phản hồi của công cụ phát triển.
+In a system that uses a Domain-Specific Language (DSL), the parsing step transforms source text into a structure that a compiler, validator, or runtime can understand. A DSL may be used to declare rules, workflows, schemas, queries, configurations, or expressions. As the number of definitions grows, files become larger, or the application needs to process DSLs continuously, parsing speed directly affects build, startup, and deployment times as well as developer tool responsiveness.
 
-**Tốc độ phân tích** (*parsing speed*) là hiệu năng mà parser chuyển input thành cấu trúc cú pháp hoặc model trung gian trong một khoảng thời gian và với mức sử dụng tài nguyên xác định. Nó thường được đo bằng thời gian xử lý, throughput, độ trễ theo kích thước input, allocation, peak memory và khả năng mở rộng khi phân tích nhiều file hoặc nhiều request đồng thời.
+**Parsing speed** is the performance with which a parser transforms input into a syntactic structure or intermediate model within a given period and with a defined level of resource usage. It is typically measured by processing time, throughput, latency relative to input size, allocations, peak memory, and scalability when parsing multiple files or concurrent requests.
 
-Tốc độ parsing không chỉ phụ thuộc thuật toán parser. Nó còn phụ thuộc tokenizer/lexer, thiết kế grammar, kích thước token, lookahead, backtracking, semantic predicate, error recovery, cấu trúc AST, cách đọc file, cache, garbage collection và môi trường chạy. Một parser có độ phức tạp lý thuyết tốt vẫn có thể chậm nếu tạo quá nhiều object nhỏ, dùng regex không phù hợp hoặc liên tục resolve symbol trong lúc parse.
+Parsing speed does not depend solely on the parser algorithm. It also depends on the tokenizer/lexer, grammar design, token size, lookahead, backtracking, semantic predicates, error recovery, AST structure, file reading, caching, garbage collection, and the execution environment. A parser with good theoretical complexity can still be slow if it allocates too many small objects, uses unsuitable regexes, or continuously resolves symbols while parsing.
 
-Ví dụ, một pipeline DSL thường có dạng:
+For example, a DSL pipeline typically looks like this:
 
 ~~~mermaid
 flowchart LR
@@ -19,13 +19,13 @@ flowchart LR
     G --> H[Executable model]
 ~~~
 
-Mỗi bước có chi phí riêng. Nếu đo toàn bộ pipeline rồi gọi kết quả là parse time, ta có thể tối ưu nhầm thành phần. Cần tách thời gian đọc source, lexing, parsing, AST construction và semantic analysis để biết chính xác bottleneck.
+Each step has its own cost. If you measure the entire pipeline and call the result parse time, you may optimize the wrong component. It is necessary to separate source loading, lexing, parsing, AST construction, and semantic analysis times to pinpoint the exact bottleneck.
 
-## 1. Parsing là gì và đo tốc độ parsing như thế nào?
+## 1. What is parsing and how is parsing speed measured?
 
-Parsing là quá trình xác định cấu trúc cú pháp của input theo grammar. Parser thường nhận token stream từ lexer và tạo parse tree, abstract syntax tree (AST) hoặc một model tương đương.
+Parsing is the process of determining the syntactic structure of input according to a grammar. A parser typically receives a token stream from a lexer and produces a parse tree, an abstract syntax tree (AST), or an equivalent model.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 rule EligibleCustomer {
@@ -34,123 +34,123 @@ rule EligibleCustomer {
 }
 ~~~
 
-Parser xác định rule mở một rule declaration, when chứa biểu thức điều kiện, and nối hai predicate và then chứa action call. Nó cần hiểu precedence, grouping, identifier, literal và ranh giới statement.
+The parser determines that `rule` opens a rule declaration, `when` contains a conditional expression, `and` joins two predicates, and `then` contains an action call. It must understand precedence, grouping, identifiers, literals, and statement boundaries.
 
-### Các đại lượng hiệu năng
+### Performance metrics
 
-| Đại lượng | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| Parse latency | Thời gian phân tích một input. | Đánh giá phản hồi cho một file/request. |
-| Throughput | Số byte, token hoặc file xử lý mỗi giây. | Đánh giá batch và build pipeline. |
-| CPU time | Thời gian CPU thực sự dùng cho parsing. | Phân biệt tính toán với I/O hoặc chờ. |
-| Allocation rate | Lượng object/byte được cấp phát mỗi giây. | Phát hiện AST/token allocation quá lớn. |
-| Peak heap | Bộ nhớ heap cao nhất trong lúc parse. | Đánh giá file lớn và khả năng chạy đồng thời. |
-| GC pause | Thời gian dừng do garbage collection. | Phát hiện allocation gây gián đoạn. |
-| Error-path latency | Thời gian parse input sai cú pháp. | Đánh giá editor và developer feedback. |
-| Incremental latency | Thời gian cập nhật parse result sau một chỉnh sửa nhỏ. | Đánh giá IDE/editor. |
+| Parse latency | Time to parse a single input. | Evaluate responsiveness for one file/request. |
+| Throughput | Number of bytes, tokens, or files processed per second. | Evaluate batch jobs and build pipelines. |
+| CPU time | CPU time actually spent on parsing. | Distinguish computation from I/O or waiting. |
+| Allocation rate | Amount of objects/bytes allocated per second. | Detect excessive AST/token allocation. |
+| Peak heap | Highest heap memory used during parsing. | Evaluate large files and concurrency capacity. |
+| GC pause | Pause time caused by garbage collection. | Detect allocations causing stalls. |
+| Error-path latency | Time to parse syntactically invalid input. | Evaluate editor and developer feedback. |
+| Incremental latency | Time to update parse results after a small edit. | Evaluate IDE/editor responsiveness. |
 
-### Đo theo nhiều đơn vị
+### Measuring in multiple units
 
-Có thể đo bytes/second, characters/second, tokens/second hoặc declarations/second. Các chỉ số này bổ sung cho nhau. Hai DSL có token density khác nhau nên so sánh tokens/second giữa chúng có thể gây hiểu nhầm.
+You can measure bytes/second, characters/second, tokens/second, or declarations/second. These metrics complement each other. Two DSLs have different token densities, so comparing tokens/second between them can be misleading.
 
-### Latency percentile
+### Latency percentiles
 
-Không chỉ đo trung bình. Với service parse request, p50, p95 và p99 cho biết trải nghiệm ở input thông thường và input khó. Một số grammar có thể xử lý hầu hết file nhanh nhưng chậm bất thường với một pattern backtracking.
+Do not measure only the average. For a service parsing requests, p50, p95, and p99 show the experience on typical and difficult inputs. Some grammars can process most files quickly yet become unusually slow on a backtracking pattern.
 
-### Cold và warm parsing
+### Cold and warm parsing
 
-Cold parse có thể bao gồm class loading, grammar initialization, JIT warm-up và cache miss. Warm parse phản ánh hiệu năng sau khi runtime đã ổn định. Cần báo cáo riêng để không trộn startup overhead với chi phí parse lặp.
+A cold parse may include class loading, grammar initialization, JIT warm-up, and cache misses. A warm parse reflects performance after the runtime has stabilized. Report them separately so startup overhead is not mixed with repeated parse cost.
 
-## 2. Parsing khác lexing và semantic analysis
+## 2. How parsing differs from lexing and semantic analysis
 
-Một pipeline compiler thường có nhiều giai đoạn:
+A compiler pipeline typically has multiple stages:
 
-- **Source loading:** đọc file hoặc nhận text từ API.
-- **Lexing/tokenization:** chuyển ký tự thành token.
-- **Parsing:** xác định cấu trúc token theo grammar.
-- **AST construction:** tạo node biểu diễn cú pháp trừu tượng.
-- **Name resolution:** tìm symbol, type, import và reference.
-- **Type checking:** kiểm tra tương thích kiểu.
-- **Semantic validation:** kiểm tra invariant và quy tắc miền.
-- **Lowering/compilation:** chuyển AST sang IR hoặc executable form.
+- **Source loading:** reading a file or receiving text from an API.
+- **Lexing/tokenization:** converting characters into tokens.
+- **Parsing:** determining token structure according to the grammar.
+- **AST construction:** creating nodes representing abstract syntax.
+- **Name resolution:** finding symbols, types, imports, and references.
+- **Type checking:** verifying type compatibility.
+- **Semantic validation:** checking invariants and domain rules.
+- **Lowering/compilation:** translating the AST into IR or an executable form.
 
-Một số parser kết hợp AST construction trực tiếp; một số parser tạo concrete syntax tree trước rồi mới chuyển thành AST.
+Some parsers combine AST construction directly; others produce a concrete syntax tree first and then convert it into an AST.
 
-### Vì sao phải tách thời gian?
+### Why separate timings?
 
-Nếu lexer chiếm 60% tổng thời gian, đổi parser algorithm có thể chỉ cải thiện rất ít. Nếu semantic resolution chiếm phần lớn, tối ưu parse tree không giải quyết bottleneck. Tách phase giúp đưa quyết định dựa trên số liệu.
+If the lexer accounts for 60% of total time, changing the parser algorithm may improve very little. If semantic resolution accounts for most of the time, optimizing the parse tree will not solve the bottleneck. Separating phases enables data-driven decisions.
 
-### Instrumentation theo phase
+### Phase-level instrumentation
 
-Có thể ghi timestamp hoặc dùng profiler span cho từng phase. Không nên thêm logging cho từng token trong benchmark vì logging làm thay đổi chính hiệu năng đang đo.
+You can record timestamps or use profiler spans for each phase. Do not add per-token logging in benchmarks because logging alters the very performance being measured.
 
-### Parse-only benchmark
+### Parse-only benchmarks
 
-Parse-only benchmark nên dùng input đã có sẵn trong memory để loại trừ filesystem I/O. Benchmark end-to-end vẫn cần thiết để hiểu trải nghiệm thực tế, nhưng phải được báo riêng.
+Parse-only benchmarks should use input already in memory to exclude filesystem I/O. End-to-end benchmarks are still needed to understand real-world experience, but must be reported separately.
 
-## 3. Những yếu tố ảnh hưởng tốc độ
+## 3. Factors affecting speed
 
-Tốc độ parser thường chịu tác động bởi các yếu tố sau:
+Parser speed is typically affected by the following factors:
 
-1. Kích thước input và số lượng token.
-2. Độ phức tạp, ambiguity và cách viết grammar.
-3. Thuật toán parser và chiến lược lookahead.
-4. Backtracking, memoization và semantic predicate.
-5. Cách lexer nhận diện token.
-6. Cách parser tạo node, list và source span.
-7. Error recovery và số lượng diagnostic.
-8. Name resolution hoặc semantic work bị thực hiện sớm trong parse.
-9. Cache grammar, module và compiled artifact.
-10. CPU, memory, JIT, garbage collector và mức concurrency.
+1. Input size and token count.
+2. Grammar complexity, ambiguity, and how it is written.
+3. Parser algorithm and lookahead strategy.
+4. Backtracking, memoization, and semantic predicates.
+5. How the lexer recognizes tokens.
+6. How the parser creates nodes, lists, and source spans.
+7. Error recovery and the number of diagnostics.
+8. Name resolution or semantic work performed eagerly during parsing.
+9. Caching of grammars, modules, and compiled artifacts.
+10. CPU, memory, JIT, garbage collector, and concurrency level.
 
-### Input size không phải thước đo duy nhất
+### Input size is not the only measure
 
-Một file 100 KB gồm nhiều declaration đơn giản có thể parse nhanh hơn file 20 KB chứa expression lồng sâu và nhiều nhánh grammar khó phân biệt. Cần benchmark theo cấu trúc input thực tế.
+A 100 KB file consisting of many simple declarations may parse faster than a 20 KB file containing deeply nested expressions and many hard-to-distinguish grammar branches. Benchmark against realistic input structures.
 
 ### Grammar shape
 
-Các production có prefix chung, recursion sâu hoặc lựa chọn mơ hồ có thể khiến parser thử nhiều hướng. Việc tổ chức grammar thường ảnh hưởng lớn hơn một micro-optimization nhỏ trong code.
+Productions with common prefixes, deep recursion, or ambiguous alternatives can force the parser to try many paths. Organizing the grammar often has a greater impact than small micro-optimizations in code.
 
-### Error input
+### Error inputs
 
-Một input sai cú pháp ở cuối file có thể khiến parser phải đọc gần như toàn bộ input trước khi báo lỗi. Recovery có thể tạo thêm diagnostic và node lỗi. Benchmark chỉ dùng input hợp lệ sẽ bỏ sót trường hợp quan trọng trong IDE.
+An input with a syntax error near the end of the file may force the parser to read nearly the entire input before reporting the error. Recovery may also create additional diagnostics and error nodes. Benchmarks that only use valid inputs miss an important case in IDEs.
 
-## 4. Độ phức tạp thuật toán parsing
+## 4. Algorithmic complexity of parsing
 
-Nhiều parser thông dụng có thời gian tuyến tính theo độ dài input trong điều kiện grammar và thuật toán phù hợp. Tuy nhiên, một số chiến lược backtracking có thể tạo thời gian tăng nhanh khi gặp input bất lợi.
+Many common parsers run in linear time with respect to input length under suitable grammar and algorithm conditions. However, some backtracking strategies can cause time to grow rapidly on unfavorable inputs.
 
-Gọi n là số token hoặc ký tự đầu vào:
+Let n be the number of input tokens or characters:
 
-- O(n): thời gian tuyến tính.
-- O(n log n): thường xuất hiện khi cần cấu trúc dữ liệu có thao tác logarithmic.
-- O(n²): có thể xuất hiện với một số cách thử lại hoặc scan lặp.
-- Exponential worst case: có thể xảy ra với backtracking parser không memoize trên grammar/input gây ambiguity.
+- O(n): linear time.
+- O(n log n): often appears when data structures with logarithmic operations are needed.
+- O(n²): can appear with certain retry approaches or repeated scanning.
+- Exponential worst case: can occur with non-memoizing backtracking parsers on grammars/inputs that cause ambiguity.
 
-Không nên chỉ nhìn Big-O. Constant factor, allocation và cache locality cũng quan trọng. Parser tuyến tính nhưng tạo hàng triệu object có thể chậm hơn parser có cấu trúc dữ liệu compact.
+Do not look only at Big-O. Constant factors, allocations, and cache locality also matter. A linear-time parser that allocates millions of objects can be slower than a parser with compact data structures.
 
-### Worst-case và average-case
+### Worst-case vs. average-case
 
-Input thường gặp có thể không kích hoạt worst case. Cần có cả corpus thực tế và adversarial input để đánh giá tính ổn định.
+Common inputs may not trigger the worst case. Both a realistic corpus and adversarial inputs are needed to evaluate stability.
 
-### Input do người dùng kiểm soát
+### User-controlled input
 
-Nếu DSL được gửi qua API hoặc do người dùng tự viết, parser cần giới hạn kích thước, nesting depth, token count, thời gian và bộ nhớ. Một grammar có worst-case không tốt có thể trở thành điểm gây denial of service.
+If a DSL is submitted via an API or written by users, the parser needs limits on size, nesting depth, token count, time, and memory. A grammar with a poor worst case can become a denial-of-service vector.
 
-### Linear-time không đồng nghĩa luôn nhanh
+### Linear-time does not always mean fast
 
-Một parser tuyến tính vẫn có thể bị chậm do regex lexer, allocation, object traversal hoặc I/O. Big-O giúp đánh giá xu hướng tăng trưởng, còn profiling cho biết chi phí thực tế.
+A linear parser can still be slow due to regex lexers, allocations, object traversal, or I/O. Big-O helps assess growth trends, while profiling reveals actual costs.
 
-## 5. Lexing nhanh và hiệu quả
+## 5. Fast and efficient lexing
 
-Lexer đọc ký tự và tạo token như identifier, keyword, number, string, operator và punctuation.
+The lexer reads characters and produces tokens such as identifiers, keywords, numbers, strings, operators, and punctuation.
 
-Ví dụ:
+Example:
 
 ~~~text
 total >= 100 and status == ACTIVE
 ~~~
 
-Token stream có thể là:
+The token stream may be:
 
 | Token | Lexeme |
 |---|---|
@@ -164,87 +164,87 @@ Token stream có thể là:
 
 ### Single-pass scanning
 
-Lexer thường đạt hiệu năng tốt khi duyệt source một lần với index tăng dần. Tránh tạo substring cho mọi token nếu chỉ cần giữ start/end offset.
+A lexer typically achieves good performance when scanning the source in a single pass with an increasing index. Avoid allocating a substring for every token if only start/end offsets need to be stored.
 
 ### Token representation
 
-Một token có thể chứa loại token, start offset, end offset và channel/flags. Token text được cắt từ source khi cần, thay vì copy riêng từng chuỗi.
+A token can hold token type, start offset, end offset, and channel/flags. Token text is sliced from the source when needed rather than copying every string individually.
 
 ~~~java
 record Token(TokenType type, int start, int end) {}
 ~~~
 
-Cách này giảm allocation, nhưng yêu cầu source buffer còn tồn tại trong thời gian token/AST cần tham chiếu.
+This approach reduces allocations, but requires the source buffer to remain alive as long as tokens/ASTs need to reference it.
 
 ### Keyword recognition
 
-Identifier có thể được scan một lần rồi đối chiếu keyword table. Một hash map hoặc perfect-hash-like lookup có thể phù hợp tùy số keyword. Không nên so sánh hàng chục chuỗi tuần tự cho mỗi identifier nếu lexer nóng.
+Identifiers can be scanned once and then checked against a keyword table. A hash map or perfect-hash-like lookup may be appropriate depending on the number of keywords. Avoid comparing dozens of strings sequentially for every identifier if the lexer is hot.
 
 ### Longest match
 
-Khi operator có prefix chung, lexer thường áp dụng maximal munch: chọn lexeme dài nhất hợp lệ. Ví dụ >= phải được nhận diện trước > nếu cả hai đều là token. Thứ tự rule không rõ có thể tạo tokenization sai hoặc thêm backtracking.
+When operators share a prefix, lexers usually apply maximal munch: choosing the longest valid lexeme. For example, `>=` must be recognized before `>` if both are tokens. Unclear rule ordering can cause wrong tokenization or extra backtracking.
 
-### Whitespace và comment
+### Whitespace and comments
 
-Nếu grammar cho phép bỏ qua whitespace/comment, lexer có thể skip chúng nhanh nhưng vẫn cần giữ source span để diagnostic và formatter. Với formatter hoặc refactoring tool, comment/trivia có thể phải được lưu như token phụ.
+If the grammar ignores whitespace/comments, the lexer can skip them quickly while still preserving source spans for diagnostics and formatters. For formatters or refactoring tools, comments/trivia may need to be stored as auxiliary tokens.
 
-### String literal
+### String literals
 
-Escape sequence, Unicode escape và multiline string có thể tốn chi phí. Lexer nên scan bằng state machine thay vì tạo nhiều substring hoặc regex phức tạp. Cần giới hạn độ dài literal nếu input không tin cậy.
+Escape sequences, Unicode escapes, and multiline strings can be costly. The lexer should scan using a state machine rather than creating many substrings or complex regexes. Limit literal length if input is untrusted.
 
-### Numeric literal
+### Numeric literals
 
-Number scanner phải xử lý dấu, decimal point, exponent, radix và suffix theo grammar. Tránh parse thành BigDecimal/Integer ngay ở lexer nếu parser chỉ cần token text; conversion có thể thực hiện khi build literal node hoặc semantic phase.
+A number scanner must handle signs, decimal points, exponents, radices, and suffixes according to the grammar. Avoid parsing into `BigDecimal`/`Integer` directly in the lexer if the parser only needs token text; conversion can happen when building the literal node or in the semantic phase.
 
 ### Unicode
 
-Identifier có thể cho phép Unicode. Cần quy định Unicode category, normalization và code point handling. Duyệt UTF-16 char đơn lẻ có thể tách surrogate pair; nếu grammar hỗ trợ code point ngoài BMP, scanner phải xử lý đúng.
+Identifiers may allow Unicode. Specify Unicode categories, normalization, and code point handling. Iterating single UTF-16 `char` values can split surrogate pairs; if the grammar supports code points outside the BMP, the scanner must handle them properly.
 
-## 6. Chọn thuật toán parser phù hợp
+## 6. Choosing the right parser algorithm
 
-Không có một thuật toán tối ưu cho mọi grammar. Lựa chọn phụ thuộc grammar, khả năng ambiguity, error reporting, incremental support và công cụ sinh parser.
+There is no single optimal algorithm for every grammar. The choice depends on the grammar, potential ambiguity, error reporting, incremental support, and parser generator tools.
 
-| Thuật toán | Đặc điểm | Ưu điểm | Lưu ý |
+| Algorithm | Characteristics | Advantages | Considerations |
 |---|---|---|---|
-| Recursive descent | Mỗi production thường là một hàm. | Dễ đọc, dễ tùy biến. | Cần xử lý left recursion và lookahead. |
-| LL(k) | Parse từ trái sang phải, tạo leftmost derivation với lookahead k. | Predictive, dễ phân tích. | Grammar phải phù hợp LL. |
-| Pratt parser | Parse expression dựa trên binding power/precedence. | Rất phù hợp expression grammar. | Cần định nghĩa precedence và associativity rõ. |
-| LR/LALR | Bottom-up parsing bằng state/action table. | Hỗ trợ nhiều grammar mạnh. | Table và diagnostics có thể khó tùy biến. |
-| GLR | Duy trì nhiều parse path khi grammar mơ hồ. | Có thể xử lý ambiguity. | Tốn tài nguyên nếu nhiều nhánh. |
-| PEG/packrat | Ordered choice, có thể memoize rule/position. | Grammar linh hoạt, tránh một số ambiguity. | Memoization có chi phí memory. |
-| Parser combinators | Ghép parser nhỏ thành parser lớn. | Composition tốt, tiện cho DSL nhỏ. | Cần chú ý allocation và backtracking. |
+| Recursive descent | Each production is typically a function. | Easy to read and customize. | Must handle left recursion and lookahead. |
+| LL(k) | Parses left-to-right, producing a leftmost derivation with lookahead k. | Predictive, easy to analyze. | Grammar must fit LL constraints. |
+| Pratt parser | Parses expressions based on binding power/precedence. | Very well suited for expression grammars. | Requires clear precedence and associativity definitions. |
+| LR/LALR | Bottom-up parsing using state/action tables. | Supports many powerful grammars. | Tables and diagnostics can be harder to customize. |
+| GLR | Maintains multiple parse paths when grammar is ambiguous. | Can handle ambiguity. | Resource-intensive with many branches. |
+| PEG/packrat | Ordered choice, can memoize rule/position. | Flexible grammar, avoids certain ambiguities. | Memoization has memory cost. |
+| Parser combinators | Composes small parsers into larger ones. | Good composition, convenient for small DSLs. | Must watch allocation and backtracking. |
 
 ### Recursive descent
 
-Recursive descent thường phù hợp DSL có grammar được thiết kế rõ và cần custom diagnostics. Mỗi nonterminal tương ứng một method, nên dễ trace. Tuy nhiên, left recursion trực tiếp có thể gây gọi đệ quy vô hạn.
+Recursive descent is often suitable for DSLs with clearly designed grammars that need custom diagnostics. Each nonterminal corresponds to a method, making it easy to trace. However, direct left recursion can cause infinite recursion.
 
 ### LL parsing
 
-LL parser chọn production dựa trên lookahead. Left factoring có thể giúp grammar dễ dự đoán. Nếu parser cần lookahead quá lớn hoặc nhiều semantic predicate, grammar có thể cần tổ chức lại.
+An LL parser chooses a production based on lookahead. Left factoring can make a grammar easier to predict. If the parser needs very large lookahead or many semantic predicates, the grammar may need restructuring.
 
-### Pratt parser cho expression
+### Pratt parser for expressions
 
-Pratt parser xử lý precedence bằng binding power. Nó thường đơn giản hơn viết nhiều tầng grammar cho mọi operator.
+A Pratt parser handles precedence via binding power. It is often simpler than writing many grammar layers for every operator.
 
 ### LR/LALR
 
-LR parser phù hợp grammar lớn hoặc grammar cần xử lý cấu trúc phức tạp. Parser generator có thể tạo table hiệu quả và phát hiện conflict trong grammar.
+LR parsers suit large grammars or grammars needing complex structures. Parser generators can produce efficient tables and detect conflicts in the grammar.
 
-### PEG và ordered choice
+### PEG and ordered choice
 
-Trong PEG, thứ tự alternative ảnh hưởng semantics. Alternative đầu tiên thành công có thể ngăn alternative sau được thử. Grammar cần được viết có chủ đích; đổi thứ tự rule có thể đổi cách parse.
+In PEG, the order of alternatives affects semantics. The first succeeding alternative prevents later ones from being tried. Grammars must be written intentionally; changing rule order can change how input parses.
 
-### Chọn theo yêu cầu tổng thể
+### Choosing based on overall requirements
 
-Cân nhắc cả hiệu năng, khả năng bảo trì grammar, chất lượng error message, hỗ trợ editor, incremental parsing và kinh nghiệm của nhóm. Một parser nhanh nhưng grammar khó bảo trì có thể làm chi phí phát triển tăng cao.
+Consider performance, grammar maintainability, error message quality, editor support, incremental parsing, and team experience. A fast parser with an unmaintainable grammar can drive up development costs.
 
-## 7. Thiết kế grammar để tránh ambiguity và backtracking
+## 7. Designing grammars to avoid ambiguity and backtracking
 
-Grammar có ảnh hưởng trực tiếp đến số lần parser phải thử lại.
+The grammar directly affects how often the parser must retry.
 
-### Prefix chung
+### Common prefixes
 
-Ví dụ grammar:
+Example grammar:
 
 ~~~text
 Declaration
@@ -252,7 +252,7 @@ Declaration
     | "let" Identifier ":" Type
 ~~~
 
-Hai nhánh cùng bắt đầu bằng let Identifier. Có thể left-factor:
+Both branches begin with `let Identifier`. They can be left-factored:
 
 ~~~text
 Declaration
@@ -263,7 +263,7 @@ DeclarationTail
     | ":" Type
 ~~~
 
-Parser có thể tiêu thụ prefix một lần rồi chọn nhánh theo token tiếp theo.
+The parser can consume the prefix once and then select the branch based on the next token.
 
 ### Left recursion
 
@@ -273,47 +273,47 @@ Grammar:
 Expression = Expression "+" Term | Term
 ~~~
 
-Recursive descent trực tiếp sẽ gọi Expression lặp lại trước khi tiêu thụ token. Có thể chuyển sang dạng lặp:
+Direct recursive descent would call `Expression` repeatedly before consuming a token. It can be converted into an iterative form:
 
 ~~~text
 Expression = Term ("+" Term)*
 ~~~
 
-Sau đó AST builder tạo phép cộng trái kết hợp nếu semantics yêu cầu.
+Then the AST builder constructs left-associative addition if semantics require it.
 
-### Ambiguous grammar
+### Ambiguous grammars
 
-Một biểu thức như a - b - c cần associativity rõ. Nếu không, parser có thể tạo nhiều tree hoặc grammar không xác định kết quả duy nhất.
+An expression like `a - b - c` needs clear associativity. Otherwise, the parser may produce multiple trees or the grammar will not define a unique result.
 
 ### Dangling else
 
-Cấu trúc nested if có thể gây ambiguity về else thuộc if nào. Grammar hoặc language rule cần quy định binding rõ, thường là else ghép với if gần nhất chưa có else.
+Nested `if` structures can create ambiguity about which `if` an `else` belongs to. The grammar or language rules must specify binding clearly, typically binding `else` to the nearest unmatched `if`.
 
 ### Precedence table
 
-Expression grammar nên có bảng precedence và associativity:
+An expression grammar should have a precedence and associativity table:
 
-| Mức | Operator | Associativity |
+| Level | Operator | Associativity |
 |---:|---|---|
-| Cao | *, /, % | Left |
-| Trung bình | +, - | Left |
-| So sánh | <, <=, >, >= | Thường non-associative |
-| Equality | ==, != | Thường non-associative |
+| High | *, /, % | Left |
+| Medium | +, - | Left |
+| Comparison | <, <=, >, >= | Usually non-associative |
+| Equality | ==, != | Usually non-associative |
 | AND | and | Left |
 | OR | or | Left |
-| Thấp | ?: | Thường right |
+| Low | ?: | Usually right |
 
-Bảng là ví dụ; DSL phải định nghĩa semantics riêng.
+The table is an example; each DSL must define its own semantics.
 
-### Semantic predicate
+### Semantic predicates
 
-Predicate cho phép parser chọn nhánh dựa trên semantic state. Nó có thể hữu ích nhưng làm parse phụ thuộc symbol table hoặc context, giảm khả năng cache/incremental và có thể tăng chi phí. Chỉ dùng khi grammar thuần cú pháp không đủ.
+Predicates allow the parser to choose a branch based on semantic state. They can be useful, but make parsing depend on symbol tables or context, reducing cacheability/incrementality and potentially increasing cost. Use them only when pure syntax is insufficient.
 
-## 8. Tối ưu expression parser bằng Pratt parsing
+## 8. Optimizing expression parsers with Pratt parsing
 
-Expression thường là phần xuất hiện nhiều và có nhiều operator. Pratt parser là lựa chọn phổ biến để giữ code ngắn và hiệu quả.
+Expressions are often the most frequent construct and have many operators. A Pratt parser is a popular choice to keep code concise and efficient.
 
-Ý tưởng là parser đọc prefix expression, sau đó tiếp tục tiêu thụ infix/postfix operator khi binding power của operator đủ lớn.
+The idea is that the parser reads a prefix expression and then continues consuming infix/postfix operators while the operator's binding power is high enough.
 
 ~~~java
 Expr parseExpression(int minBindingPower) {
@@ -337,183 +337,183 @@ Expr parseExpression(int minBindingPower) {
 }
 ~~~
 
-Đây là pseudocode rút gọn; implementation cần xử lý postfix call, indexing, member access, ternary, assignment và associativity.
+This is simplified pseudocode; an implementation must handle postfix calls, indexing, member access, ternary, assignment, and associativity.
 
 ### Binding power
 
-Với left-associative operator, right binding power thường lớn hơn left binding power theo quy ước implementation. Với right-associative operator, cặp binding power được chọn để phép đệ quy nhóm đúng.
+For left-associative operators, right binding power is typically greater than left binding power according to implementation convention. For right-associative operators, the binding power pair is chosen so recursion groups properly.
 
 ### Prefix parselet
 
-Prefix parser xử lý literal, identifier, unary operator, parenthesized expression, collection literal hoặc lambda.
+A prefix parser handles literals, identifiers, unary operators, parenthesized expressions, collection literals, or lambdas.
 
 ### Infix parselet
 
-Infix parser xử lý binary operator, function call, member access, index và conditional expression.
+An infix parser handles binary operators, function calls, member access, indexing, and conditional expressions.
 
-### Lợi ích hiệu năng
+### Performance benefits
 
-Pratt parser thường dùng vòng lặp cho operator chain thay vì nhiều tầng parser method. Nó cũng tránh xây grammar expression quá dài. Tuy vậy, cần benchmark với grammar và AST shape thực tế.
+A Pratt parser typically uses a loop for operator chains instead of many layers of parser methods. It also avoids building overly long expression grammars. Still, benchmark with your actual grammar and AST shape.
 
-## 9. Tránh backtracking không cần thiết
+## 9. Avoiding unnecessary backtracking
 
-Backtracking xảy ra khi parser thử một nhánh, thất bại rồi quay lại vị trí cũ để thử nhánh khác.
+Backtracking occurs when a parser tries a branch, fails, and rewinds to an earlier position to try another branch.
 
-### Backtracking có kiểm soát
+### Controlled backtracking
 
-Với parser combinator hoặc PEG, backtracking có thể là phần tự nhiên của thuật toán. Vấn đề xuất hiện khi nhiều nhánh thử cùng một prefix dài.
+In parser combinators or PEGs, backtracking may be a natural part of the algorithm. Problems arise when multiple branches retry the same long prefix.
 
-### Cut/commit point
+### Cut/commit points
 
-Sau khi parser đã nhận một token phân biệt một production, có thể commit vào nhánh đó. Nếu phần sau sai, báo lỗi tại nhánh đã chọn thay vì quay lại thử alternative không còn hợp lý.
+Once the parser has recognized a token that distinguishes a production, it can commit to that branch. If the remainder fails, report an error in the chosen branch instead of rewinding to try alternatives that no longer make sense.
 
 ### Lookahead
 
-Một token lookahead có thể phân biệt hai declaration. Nhưng nếu cần lookahead dài, hãy xem lại grammar và prefix factoring.
+A single lookahead token can distinguish two declarations. If long lookahead is needed, revisit the grammar and prefix factoring.
 
 ### Repeated alternatives
 
-Các alternative có prefix giống nhau có thể khiến parser scan cùng vùng source nhiều lần. Left factoring hoặc parse prefix chung một lần thường giảm chi phí.
+Alternatives with similar prefixes can cause the parser to scan the same source region multiple times. Left factoring or parsing the common prefix once usually reduces cost.
 
-### Backtracking budget
+### Backtracking budgets
 
-Với DSL do người dùng cung cấp, có thể đặt giới hạn parse steps hoặc thời gian để bảo vệ service. Khi vượt giới hạn, trả diagnostic rõ như PARSER_RESOURCE_LIMIT.
+For user-supplied DSLs, you can set a limit on parse steps or time to protect the service. When exceeded, return a clear diagnostic such as `PARSER_RESOURCE_LIMIT`.
 
-### Không tối ưu bằng cách bỏ semantics
+### Do not optimize by dropping semantics
 
-Không nên loại bỏ alternative hợp lệ chỉ để parser nhanh hơn nếu điều đó thay đổi ngôn ngữ. Cần giữ grammar contract và kiểm thử regression.
+Do not remove valid alternatives just to make the parser faster if doing so changes the language. Preserve the grammar contract and run regression tests.
 
-## 10. Memoization và packrat parsing
+## 10. Memoization and packrat parsing
 
-Memoization lưu kết quả parse của một rule tại một vị trí input để không tính lại cùng cặp rule/position.
+Memoization caches the parse result of a rule at an input position so the same rule/position pair is not recomputed.
 
-Với packrat parsing, mỗi rule-position có thể được tính tối đa một lần trong một parse, giúp kiểm soát backtracking và đạt thời gian tuyến tính theo số rule nhân số vị trí, với giả định phù hợp.
+With packrat parsing, each rule-position can be evaluated at most once per parse, controlling backtracking and achieving linear time in the number of rules times positions, under suitable assumptions.
 
 ### Memo key
 
-Key thường gồm rule ID và input offset. Nếu parsing phụ thuộc semantic context hoặc mode, key phải bao gồm context identity/version hoặc memoization có thể trả kết quả sai.
+The key typically consists of rule ID and input offset. If parsing depends on semantic context or mode, the key must include context identity/version or memoization may return stale/incorrect results.
 
 ### Memory tradeoff
 
-Memo table có thể chiếm memory tỷ lệ với số rule và input position. Với file rất lớn hoặc grammar nhiều rule, memory cost có thể đáng kể.
+A memo table can consume memory proportional to the number of rules and input positions. For very large files or grammars with many rules, the memory cost can be significant.
 
 ### Selective memoization
 
-Không nhất thiết memoize mọi rule. Có thể chỉ memoize rule có backtracking lặp hoặc chi phí cao. Cần profiler xác định rule nóng.
+Not every rule needs memoization. You can memoize only rules with repeated backtracking or high cost. Use a profiler to identify hot rules.
 
 ### Memo result
 
-Memo entry có thể lưu success/failure, end position và parse node/result. Nếu node mutable hoặc phụ thuộc source lifetime, cần ownership rõ.
+A memo entry can store success/failure, end position, and the parse node/result. If nodes are mutable or tied to source lifetime, ownership must be clear.
 
 ### Cache lifetime
 
-Memo table thường chỉ tồn tại trong một parse invocation. Chia sẻ memo table giữa các file hoặc source version cần thiết kế phức tạp hơn và có nguy cơ stale result.
+A memo table typically lives only for a single parse invocation. Sharing memo tables across files or source versions requires more complex design and carries a risk of stale results.
 
-## 11. AST construction và allocation
+## 11. AST construction and allocation
 
-AST là cấu trúc quan trọng để compiler và tooling sử dụng sau parsing. Cách tạo AST ảnh hưởng đáng kể đến allocation và memory.
+The AST is the key structure used by the compiler and tooling after parsing. How the AST is constructed significantly impacts allocation and memory.
 
-### Chỉ tạo node cần thiết
+### Create only needed nodes
 
-Concrete syntax tree giữ mọi token/trivia; AST thường chỉ giữ cấu trúc có ý nghĩa cho semantic processing. Nếu IDE cần formatting/refactoring, có thể giữ CST riêng hoặc trivia side table.
+A concrete syntax tree retains every token/trivia; an AST usually keeps only structurally meaningful elements for semantic processing. If an IDE needs formatting/refactoring, you can keep a separate CST or a trivia side table.
 
 ### Compact node representation
 
-Một node có thể chứa kind, child range và source span. Dùng object hierarchy giúp code dễ đọc nhưng tạo nhiều object; arena/flat array có thể tiết kiệm memory ở workload lớn.
+A node can store kind, child range, and source span. An object hierarchy makes code readable but creates many objects; an arena/flat array can save memory under heavy workloads.
 
-### Immutable AST
+### Immutable ASTs
 
-AST immutable giúp chia sẻ giữa thread và cache an toàn. Mutation trong semantic phase có thể được thay bằng side table chứa symbol/type information.
+Immutable ASTs can be shared safely across threads and caches. Mutations in semantic phases can be replaced by side tables containing symbol/type information.
 
-### Source span
+### Source spans
 
-Lưu start/end offset thay vì copy source substring cho từng node. Diagnostic và editor có thể lấy text từ source buffer.
+Store start/end offsets instead of copying source substrings for each node. Diagnostics and editors can slice text from the source buffer.
 
 ### Lazy materialization
 
-Một số literal hoặc metadata chỉ cần khi semantic analysis. Có thể trì hoãn conversion tốn kém, ví dụ parse BigDecimal hoặc decode string escape đến khi cần, nhưng phải cân bằng chi phí lặp.
+Some literals or metadata are only needed during semantic analysis. Expensive conversions, such as parsing `BigDecimal` or decoding string escapes, can be deferred until needed, balanced against repeated work.
 
 ### List building
 
-Không nên nối immutable list bằng cách copy toàn bộ list mỗi lần thêm child. Dùng mutable builder nội bộ rồi freeze, hoặc append-friendly data structure.
+Do not append to immutable lists by copying the entire list for every added child. Use an internal mutable builder and freeze it, or use an append-friendly data structure.
 
 ### Object pooling?
 
-Object pooling không mặc nhiên nhanh trong Java. Nó có thể giữ object sống lâu, tăng retention và phức tạp concurrency. Hãy đo allocation/GC trước khi dùng pool.
+Object pooling is not automatically faster in Java. It can keep objects alive longer, increase retention, and complicate concurrency. Measure allocation/GC before introducing a pool.
 
-## 12. Giảm chi phí source và token representation
+## 12. Reducing source and token representation costs
 
-Một số tối ưu không thay đổi grammar nhưng giảm công việc lặp.
+Some optimizations do not change the grammar yet reduce redundant work.
 
-### Source buffer
+### Source buffers
 
-Đọc source một lần vào buffer phù hợp. Với file lớn, có thể dùng byte buffer và decode có kiểm soát; với parser Java thông thường, String hoặc char array có thể đủ tốt.
+Read the source once into an appropriate buffer. For large files, a byte buffer with controlled decoding can help; for typical Java parsers, `String` or a `char` array may suffice.
 
-### Offset thay vì substring
+### Offsets instead of substrings
 
-Token lưu start/end offset. Khi cần lexeme, tạo view hoặc lấy substring một lần ở consumer. Cần giữ source immutable trong thời gian node tồn tại.
+Tokens store start/end offsets. When the lexeme is needed, create a view or slice a substring once at the consumer. Keep the source immutable while nodes exist.
 
-### Interning identifier
+### Interning identifiers
 
-Các identifier lặp như tên keyword hoặc symbol phổ biến có thể dùng symbol table. Không nên gọi String.intern() bừa bãi vì global string pool và lifetime có thể gây vấn đề. Một interner scoped theo compilation unit thường dễ quản lý hơn.
+Repeated identifiers such as keywords or common symbols can use a symbol table. Avoid calling `String.intern()` indiscriminately because the global string pool and its lifetime can cause issues. An interner scoped to a compilation unit is easier to manage.
 
-### Token channel
+### Token channels
 
-Whitespace/comment có thể nằm ở channel phụ để formatter sử dụng, trong khi parser chính chỉ nhận token có ý nghĩa cú pháp.
+Whitespace/comments can reside on an auxiliary channel for formatters while the main parser receives only syntactically significant tokens.
 
-### Avoid redundant conversion
+### Avoid redundant conversions
 
-Không chuyển token text sang nhiều representation liên tiếp. Ví dụ lexer đã parse integer thành primitive thì AST builder không nên parse lại; ngược lại, nếu chưa cần numeric value thì đừng parse sớm.
+Do not convert token text through multiple representations in sequence. For instance, if the lexer already parsed an integer into a primitive, the AST builder should not parse it again; conversely, if the numeric value is not yet needed, do not parse it early.
 
 ### Source encoding
 
-Decode đúng charset và xử lý BOM/newline nhất quán. Sai offset do byte index và character index khác nhau có thể làm diagnostic lệch vị trí.
+Decode with the correct charset and handle BOM/newlines consistently. Offset mismatches caused by differing byte and character indices can shift diagnostics to wrong positions.
 
-## 13. Incremental parsing cho IDE và editor
+## 13. Incremental parsing for IDEs and editors
 
-Trong IDE, người dùng thay đổi một vài ký tự nhưng parser có thể được yêu cầu cập nhật cấu trúc nhanh. Parse lại toàn bộ file sau mỗi phím gõ có thể gây latency và làm editor mất phản hồi.
+In an IDE, users change a few characters yet the parser may be asked to update the structure quickly. Reparsing the entire file on every keystroke can cause latency and make the editor unresponsive.
 
-**Incremental parsing** cập nhật parse result bằng cách tái sử dụng phần cấu trúc không bị ảnh hưởng bởi edit.
+**Incremental parsing** updates parse results by reusing structural parts unaffected by the edit.
 
 ### Edit range
 
-Một edit thường có start offset, deleted length và inserted text. Parser xác định vùng syntax có thể bị ảnh hưởng.
+An edit typically has a start offset, deleted length, and inserted text. The parser determines which syntactic region may be affected.
 
-### Reuse subtree
+### Reusing subtrees
 
-Nếu subtree nằm ngoài vùng thay đổi và context grammar không đổi, có thể tái sử dụng node cũ. Cần cập nhật source span/offset hoặc dùng structure có relative positions.
+If a subtree lies outside the changed region and its grammar context is unchanged, old nodes can be reused. Source spans/offsets must be updated or a relative-position structure used.
 
-### Syntax boundary
+### Syntax boundaries
 
-Một thay đổi nhỏ có thể ảnh hưởng vùng lớn hơn nếu nó đổi delimiter, quote hoặc comment boundary. Ví dụ thêm dấu ngoặc mở có thể làm phần còn lại của file được parse khác.
+A small change can affect a larger region if it alters delimiters, quotes, or comment boundaries. For instance, adding an opening parenthesis can cause the rest of the file to parse differently.
 
-### Incremental lexer
+### Incremental lexers
 
-Lexer có thể re-tokenize từ một checkpoint trước edit đến khi state/token boundary trở lại ổn định. Với multiline string/comment, checkpoint cần giữ lexical mode.
+The lexer can re-tokenize from a checkpoint before the edit until token states/boundaries stabilize again. For multiline strings/comments, checkpoints must capture lexical mode.
 
-### Incremental parser
+### Incremental parsers
 
-Parser cần xác định vùng grammar phụ thuộc vào token đã đổi. Một số parser generator hoặc tree-sitter-like approach hỗ trợ incremental tree; recursive descent custom có thể cần xây cache/subtree reuse riêng.
+The parser must identify grammar regions dependent on changed tokens. Some parser generators or tree-sitter-like approaches support incremental trees; custom recursive descent may need its own cache/subtree reuse.
 
-### Error-tolerant parse
+### Error-tolerant parsing
 
-Trong lúc người dùng gõ, source thường chưa hợp lệ. Parser editor cần tạo error node hoặc missing token placeholder để vẫn cung cấp outline, completion và syntax highlighting.
+While a user types, the source is often invalid. Editor parsers need to emit error nodes or missing-token placeholders so outline, completion, and syntax highlighting keep working.
 
-### Debounce và cancellation
+### Debouncing and cancellation
 
-Editor có thể debounce parse request và hủy parse cũ khi edit mới đến. Cancellation phải được kiểm tra ở các điểm an toàn để không tiếp tục tốn CPU cho version source đã lỗi thời.
+Editors can debounce parse requests and cancel stale parses when new edits arrive. Cancellation must be checked at safe points so CPU is not wasted on outdated source versions.
 
-### Source version
+### Source versions
 
-Mỗi parse result cần gắn source version. Kết quả parse từ version cũ không được ghi đè model của version mới khi các request hoàn thành sai thứ tự.
+Each parse result should carry a source version. Parse results from an old version must never overwrite the model of a newer version when requests complete out of order.
 
-## 14. Error recovery và tốc độ khi source không hợp lệ
+## 14. Error recovery and speed on invalid source
 
-Parser trong compiler batch có thể dừng khi gặp lỗi đầu tiên. Parser trong IDE thường cần tiếp tục để phát hiện thêm lỗi và giữ cấu trúc hữu ích.
+A batch compiler parser can stop on the first error. An IDE parser usually needs to continue to find more errors and preserve useful structure.
 
 ### Panic-mode recovery
 
-Parser bỏ qua token đến một synchronization token như semicolon, closing brace hoặc keyword bắt đầu declaration tiếp theo.
+The parser skips tokens until a synchronization token such as a semicolon, closing brace, or keyword starting the next declaration.
 
 ~~~text
 rule First {
@@ -527,213 +527,213 @@ rule Second {
 }
 ~~~
 
-Nếu thiếu semicolon sau điều kiện rule đầu, parser có thể skip đến then hoặc closing brace theo recovery strategy.
+If the semicolon after the first rule's condition is missing, the parser can skip to `then` or the closing brace according to its recovery strategy.
 
 ### Error productions
 
-Grammar có thể định nghĩa một số dạng lỗi phổ biến để tạo diagnostic tốt hơn. Nhưng quá nhiều error production có thể làm grammar lớn và parser phức tạp.
+The grammar can define common error patterns to produce better diagnostics. However, too many error productions can bloat the grammar and complicate the parser.
 
 ### Missing token insertion
 
-Parser có thể giả định một token bị thiếu, như ) hoặc ;, để tiếp tục. Diagnostic cần đánh dấu token được synthetic tạo ra.
+The parser can assume a missing token, such as `)` or `;`, in order to continue. Diagnostics should mark synthetically inserted tokens.
 
-### Error node
+### Error nodes
 
-AST có thể chứa ErrorNode để downstream tool vẫn hoạt động. Semantic analysis phải biết bỏ qua hoặc xử lý node lỗi an toàn.
+The AST can contain an `ErrorNode` so downstream tools keep functioning. Semantic analysis must safely skip or handle error nodes.
 
-### Diagnostic flood
+### Diagnostic floods
 
-Một lỗi đầu có thể tạo hàng trăm lỗi dây chuyền. Cần giới hạn số diagnostic, ưu tiên lỗi gốc và tránh parse recovery lặp vô hạn.
+One initial error can trigger hundreds of cascading errors. Limit diagnostic counts, prioritize root errors, and avoid infinite recovery loops.
 
-### Error-path benchmark
+### Error-path benchmarks
 
-Đo source sai ở đầu, giữa và cuối file; thiếu delimiter; string chưa đóng; token lạ; nesting sâu. Error recovery có thể tốn nhiều hơn parse hợp lệ.
+Measure invalid source at the beginning, middle, and end of files; missing delimiters; unclosed strings; unknown tokens; and deep nesting. Error recovery can cost more than valid parsing.
 
-## 15. Deep nesting và recursion depth
+## 15. Deep nesting and recursion depth
 
-Grammar có thể cho phép biểu thức hoặc block lồng sâu:
+A grammar may allow deeply nested expressions or blocks:
 
 ~~~text
 ((((((((value))))))))
 ~~~
 
-Recursive descent có thể dùng call stack tỷ lệ với nesting depth. Input rất sâu có thể gây StackOverflowError.
+Recursive descent can use call stack proportional to nesting depth. Very deep input can trigger a `StackOverflowError`.
 
-### Giới hạn nesting
+### Nesting limits
 
-Đặt max nesting depth và trả diagnostic thay vì để JVM stack overflow. Giới hạn phải được cấu hình hợp lý với DSL và threat model.
+Set a max nesting depth and emit a diagnostic rather than letting the JVM stack overflow. Limits must be configured appropriately for the DSL and threat model.
 
 ### Iterative parsing
 
-Một số cấu trúc có thể parse bằng explicit stack thay cho recursion. Điều này giúp kiểm soát memory và tránh giới hạn call stack, nhưng code phức tạp hơn.
+Some structures can be parsed using an explicit stack instead of recursion. This helps control memory and avoid call-stack limits, at the cost of more complex code.
 
 ### Tail recursion
 
-Java không đảm bảo tail-call optimization. Không nên giả định recursive parser sẽ được tối ưu thành vòng lặp.
+Java does not guarantee tail-call optimization. Do not assume a recursive parser will be optimized into a loop.
 
 ### AST depth
 
-Ngay cả khi parser không overflow, downstream visitor hoặc serializer đệ quy cũng có thể overflow. Cần xem toàn bộ pipeline với input lồng sâu.
+Even if the parser does not overflow, downstream recursive visitors or serializers can still overflow. Inspect the entire pipeline on deeply nested inputs.
 
 ### Adversarial nesting
 
-Test depth lớn, nested parentheses, nested arrays/blocks và chain unary operators để xác định giới hạn an toàn.
+Test large depths, nested parentheses, nested arrays/blocks, and chained unary operators to determine safe limits.
 
-## 16. Parsing nhiều file và module song song
+## 16. Parsing multiple files and modules in parallel
 
-Build system hoặc server có thể phân tích nhiều DSL file độc lập.
+A build system or server may parse many independent DSL files.
 
 ### File-level parallelism
 
-Nếu file không phụ thuộc nhau về cú pháp, có thể parse song song trên bounded executor. Mỗi parse invocation có lexer, parser và diagnostic buffer riêng.
+If files are syntactically independent, they can be parsed in parallel on a bounded executor. Each parse invocation keeps its own lexer, parser, and diagnostic buffer.
 
 ### Shared immutable grammar
 
-Grammar table hoặc parser metadata bất biến có thể được chia sẻ. Không chia sẻ mutable cursor, token buffer hoặc parse stack giữa thread.
+Immutable grammar tables or parser metadata can be shared. Never share mutable cursors, token buffers, or parse stacks across threads.
 
-### Module dependency
+### Module dependencies
 
-Nếu file import module khác, parse syntax có thể song song nhưng resolution/semantic analysis cần dependency graph. Có thể chia pipeline thành parse phase độc lập và resolve phase theo DAG.
+If files import other modules, syntax parsing can run in parallel while resolution/semantic analysis uses a dependency graph. The pipeline can be split into an independent parse phase and a DAG-ordered resolve phase.
 
 ### CPU saturation
 
-Tăng số thread không giúp khi CPU đã bão hòa; nó còn tăng context switching và memory pressure. Chọn parallelism theo core, workload và giới hạn heap.
+Increasing thread count does not help once CPU is saturated; it increases context switching and memory pressure. Choose parallelism based on cores, workload, and heap limits.
 
 ### Deterministic diagnostics
 
-Khi parse song song, thứ tự completion không ổn định. Nếu output cần reproducible, sort diagnostics theo file path/source offset thay vì arrival order.
+When parsing in parallel, completion order is non-deterministic. If output must be reproducible, sort diagnostics by file path/source offset instead of arrival order.
 
 ### Cancellation
 
-Nếu một build bị hủy, các parser task cần nhận cancellation và dừng sớm. Không để background parse tiếp tục chiếm executor sau khi caller đã bỏ request.
+If a build is canceled, parser tasks must observe cancellation and exit early. Do not leave background parses consuming executor capacity after the caller has abandoned the request.
 
 ### Backpressure
 
-Không submit hàng triệu file vào unbounded queue. Dùng bounded queue, streaming submission hoặc batch để kiểm soát memory.
+Do not submit millions of files into an unbounded queue. Use bounded queues, streaming submission, or batching to control memory.
 
-## 17. Cache trong parsing pipeline
+## 17. Caching in the parsing pipeline
 
-Cache có thể giảm thời gian lặp lại khi definition hoặc dependency không đổi.
+Caching can reduce repeated work when definitions or dependencies have not changed.
 
 ### Token cache
 
-Có thể cache token stream theo source content hash và lexer version. Cần tính cả lexical options và language version nếu chúng ảnh hưởng tokenization.
+Token streams can be cached by source content hash and lexer version. Include lexical options and language version if they affect tokenization.
 
 ### AST cache
 
-Cache AST theo source hash, grammar/language version và parser configuration. Nếu AST chứa mutable semantic annotations, cần tách phần immutable syntax khỏi semantic state.
+Cache ASTs by source hash, grammar/language version, and parser configuration. If the AST carries mutable semantic annotations, separate immutable syntax from semantic state.
 
 ### Compiled artifact cache
 
-Cache IR/bytecode theo definition version, compiler version và dependency fingerprint. Đây là cache sau parse nhưng thường được gọi chung trong compiler pipeline.
+Cache IR/bytecode by definition version, compiler version, and dependency fingerprint. This is a post-parse cache but is commonly grouped within the compiler pipeline.
 
 ### Incremental dependency cache
 
-Khi module A chỉ import B, thay đổi module C không liên quan không nên buộc parse lại A nếu dependency graph và cache policy cho phép.
+When module A only imports B, changing an unrelated module C should not force re-parsing A if the dependency graph and cache policy allow it.
 
 ### Cache invalidation
 
-Cache key thiếu language version hoặc plugin fingerprint có thể trả AST/executable sai semantics. Invalidation phải dựa trên identity/version đầy đủ.
+A cache key missing language version or plugin fingerprint can return an AST/executable with wrong semantics. Invalidation must rely on complete identity/version information.
 
-### Memory bound
+### Memory bounds
 
-Cache phải có giới hạn size/weight và eviction. File cũ hoặc tenant không còn hoạt động không nên giữ memory vô hạn.
+Caches must have size/weight limits and eviction. Old files or inactive tenants should not retain memory indefinitely.
 
 ### Cache metrics
 
-Theo dõi hit rate, miss rate, load time, eviction, memory weight và stale entry. Hit rate cao không có nghĩa cache có lợi nếu lookup/copy cost lớn.
+Track hit rate, miss rate, load time, eviction, memory weight, and stale entries. A high hit rate does not guarantee benefit if lookup/copy costs are large.
 
-## 18. Parser generator và runtime overhead
+## 18. Parser generators and runtime overhead
 
-Parser có thể được viết tay hoặc sinh từ grammar bằng parser generator.
+A parser can be hand-written or generated from a grammar by a parser generator.
 
-### Generated parser
+### Generated parsers
 
-Generator tạo code/table từ grammar. Lợi ích là grammar có thể được kiểm tra conflict và parser runtime được chuẩn hóa. Cần xem kích thước generated code, startup cost và khả năng custom diagnostics.
+Generators produce code/tables from a grammar. Benefits include conflict checking on the grammar and standardized parser runtimes. Watch generated code size, startup cost, and custom diagnostic capability.
 
-### Hand-written parser
+### Hand-written parsers
 
-Parser viết tay có thể tối ưu cho DSL nhỏ hoặc grammar đặc thù. Nó dễ tích hợp semantic context nhưng grammar có thể khó audit và dễ lệch với documentation.
+Hand-written parsers can be tailored for small DSLs or specialized grammars. They integrate easily with semantic context, though the grammar can be harder to audit and may drift from documentation.
 
 ### Runtime grammar loading
 
-Một số hệ thống load grammar động. Khi đó cần đo grammar compilation, cache và thread safety. Nếu grammar cố định, compile/build-time thường giảm startup overhead.
+Some systems load grammars dynamically. Measure grammar compilation, caching, and thread safety. If the grammar is fixed, build-time compilation typically reduces startup overhead.
 
 ### Parser table size
 
-LR table hoặc grammar metadata có thể lớn. Tối ưu table representation và initialization có thể ảnh hưởng memory/startup.
+LR tables or grammar metadata can be large. Optimizing table representation and initialization can impact memory/startup.
 
 ### Grammar changes
 
-Thay grammar có thể làm thay đổi generated parser và parse tree. Cần test corpus và compatibility, không chỉ benchmark tốc độ.
+Changing a grammar can alter the generated parser and parse tree. Test against a corpus and check compatibility, not just speed benchmarks.
 
-### Chọn tool theo hệ sinh thái
+### Choosing tools by ecosystem
 
-Cân nhắc khả năng tạo source location, error recovery, incremental parse, Unicode, grammar debugging, IDE integration và licensing/maintenance của tool.
+Consider source location tracking, error recovery, incremental parsing, Unicode support, grammar debugging, IDE integration, and tool licensing/maintenance.
 
-## 19. Regex và lexer performance
+## 19. Regex and lexer performance
 
-Regex có thể tiện cho token đơn giản nhưng cần chú ý catastrophic backtracking.
+Regexes can be convenient for simple tokens, but require caution against catastrophic backtracking.
 
-### Regex cho token nhỏ
+### Regexes for small tokens
 
-Pattern cho identifier hoặc integer đơn giản thường có thể hoạt động tốt. Tuy nhiên, một regex lớn kết hợp nhiều alternative có thể khó đoán hiệu năng.
+Patterns for simple identifiers or integers often work well. However, a large regex combining many alternatives can have unpredictable performance.
 
 ### Catastrophic backtracking
 
-Một pattern có nhiều nhóm lặp và alternative chồng lấn có thể thử rất nhiều đường trên input bất lợi. Nếu source do người dùng cung cấp, đây có thể là rủi ro từ chối dịch vụ.
+A pattern with nested quantifiers and overlapping alternatives can explore huge numbers of paths on unfavorable inputs. If source is user-supplied, this can be a denial-of-service risk.
 
-### Possessive quantifier và atomic group
+### Possessive quantifiers and atomic groups
 
-Một số regex engine hỗ trợ cách khóa backtracking trong phần pattern đã chắc chắn. Chỉ dùng khi semantics đúng và benchmark chứng minh có lợi.
+Some regex engines support locking out backtracking on matched subpatterns. Use them only when semantics are preserved and benchmarks show improvement.
 
-### State machine lexer
+### State-machine lexers
 
-Với lexical grammar phức tạp, state machine hoặc DFA có thể dễ kiểm soát worst-case hơn. Lexer có thể có state cho normal, string, comment, template hoặc interpolation.
+For complex lexical grammars, a state machine or DFA provides better worst-case control. A lexer can maintain states for normal code, strings, comments, templates, or interpolation.
 
-### Regex compile cost
+### Regex compilation cost
 
-Không compile Pattern mới cho mỗi token hoặc mỗi parse. Compile một lần rồi reuse thread-safe Pattern khi phù hợp, hoặc dùng scanner chuyên dụng.
+Do not compile a new `Pattern` for every token or every parse. Compile once and reuse a thread-safe `Pattern` where appropriate, or use a dedicated scanner.
 
-### Benchmark adversarial input
+### Benchmarking adversarial inputs
 
-Test chuỗi dài gần giống pattern nhưng không khớp, escape lồng, comment chưa đóng và identifier rất dài.
+Test long near-matching strings that fail to match, nested escapes, unclosed comments, and very long identifiers.
 
-## 20. Streaming parsing và file lớn
+## 20. Streaming parsing and large files
 
-Một số DSL file có thể rất lớn, ví dụ batch import, schema catalog hoặc generated rule set.
+Some DSL files can be very large, such as batch imports, schema catalogs, or generated rule sets.
 
 ### Whole-file parsing
 
-Đọc toàn file vào memory giúp parser random access và source span đơn giản. Phù hợp file vừa phải và cần AST toàn cục.
+Reading the entire file into memory gives the parser random access and simplifies source spans. It suits moderate file sizes and cases needing a global AST.
 
-### Streaming lexer/parser
+### Streaming lexers/parsers
 
-Streaming parser đọc chunk và giữ state qua chunk boundary. Cách này giảm peak memory nhưng grammar cần hỗ trợ xử lý tuần tự và diagnostic source position phức tạp hơn.
+A streaming parser reads chunks and preserves state across chunk boundaries. This reduces peak memory, though the grammar must support sequential processing and diagnostic source positions become more complex.
 
-### Chunk boundary
+### Chunk boundaries
 
-Token có thể bị chia giữa hai chunk, ví dụ identifier dài hoặc string literal. Lexer cần carry state và buffer phần token chưa hoàn chỉnh.
+A token can be split across two chunks, such as a long identifier or string literal. The lexer must carry state and buffer incomplete tokens.
 
 ### Top-level streaming
 
-Một giải pháp trung gian là parse từng top-level declaration, giữ source span và index cần thiết. Module có thể xử lý từng declaration rồi giải phóng phần không còn cần.
+An intermediate approach is parsing one top-level declaration at a time, retaining needed source spans and indices. A module can process each declaration and release what is no longer needed.
 
 ### Global reference resolution
 
-Nếu declaration tham chiếu lẫn nhau, streaming parse vẫn có thể cần symbol index hoặc deferred resolution. Cần xác định memory tradeoff.
+If declarations reference one another, streaming parsing may still need a symbol index or deferred resolution. Evaluate the memory tradeoff.
 
-### Backpressure trong stream
+### Backpressure in streams
 
-Khi parser phát declaration cho downstream processor, downstream cần khả năng báo chậm. Nếu producer tiếp tục đọc vô hạn, queue trung gian có thể chiếm hết memory.
+When a parser emits declarations to a downstream processor, the consumer needs a way to signal slowdown. If the producer keeps reading unchecked, intermediate queues can exhaust memory.
 
-### Partial result
+### Partial results
 
-Streaming parser có thể phát declaration đã hoàn tất trước khi file kết thúc. Consumer phải biết result là provisional hay committed và xử lý lỗi cuối file.
+A streaming parser can emit completed declarations before the file ends. Consumers must distinguish provisional from committed results and handle errors occurring later in the file.
 
-## 21. Parallel parsing trong một process Java
+## 21. Parallel parsing in a Java process
 
-Java có thể phân tích nhiều source file song song bằng executor.
+Java can parse multiple source files in parallel using an executor.
 
 ~~~java
 ExecutorService pool = Executors.newFixedThreadPool(
@@ -756,48 +756,48 @@ try {
 }
 ~~~
 
-Ví dụ trên chỉ minh họa. parserFactory.create() tạo parser state riêng cho mỗi task; nếu parser implementation được thiết kế immutable/thread-safe, có thể reuse theo contract.
+This example is illustrative. `parserFactory.create()` creates separate parser state per task; if a parser implementation is designed to be immutable/thread-safe, it can be reused according to its contract.
 
 ### Parser thread safety
 
-Parser thường có cursor, token buffer và error list mutable. Không dùng chung một parser instance giữa nhiều thread trừ khi implementation explicitly thread-safe.
+Parsers typically hold mutable cursors, token buffers, and error lists. Never share one parser instance across threads unless the implementation is explicitly thread-safe.
 
 ### Executor ownership
 
-Nếu pool do application tạo, application chịu trách nhiệm shutdown. Nếu engine tạo pool, engine cần đóng nó trong lifecycle. Tránh đóng executor bên ngoài khi task còn dùng.
+If the application creates the pool, the application is responsible for shutting it down. If the engine creates the pool, the engine must close it within its lifecycle. Avoid shutting down an external executor while tasks still use it.
 
 ### Bounded submission
 
-List Future cho tất cả file có thể giữ quá nhiều task và result. Với corpus lớn, dùng bounded queue hoặc completion service để tiêu thụ dần.
+A `List<Future>` for all files can hold too many tasks and results. For large corpora, use a bounded queue or completion service to consume incrementally.
 
 ### Deterministic aggregation
 
-Collect result theo source identity rồi sort để output ổn định. Không phụ thuộc thứ tự thread hoàn thành.
+Collect results by source identity and sort for stable output. Do not depend on thread completion order.
 
 ### Failure isolation
 
-Một file parse lỗi nên trả ParseResult chứa diagnostic thay vì làm hỏng toàn batch. Lỗi hạ tầng như executor shutdown cần được phân biệt với syntax error.
+A file with parse errors should return a `ParseResult` containing diagnostics instead of aborting the whole batch. Infrastructure failures such as executor shutdown must be distinguished from syntax errors.
 
-## 22. Benchmark parser một cách đáng tin cậy
+## 22. Benchmarking parsers reliably
 
-Benchmark cần phản ánh workload thực tế và tránh sai lệch đo lường.
+Benchmarks must reflect real workloads and avoid measurement bias.
 
 ### Corpus
 
-Tạo corpus có:
-- File nhỏ, trung bình và lớn.
-- Declaration đơn giản và expression phức tạp.
-- Nesting nông và sâu.
-- Nhiều comment/string literal.
-- Module nhiều reference.
-- Input hợp lệ và không hợp lệ.
-- Input có đặc điểm bất lợi cho backtracking.
+Build a corpus containing:
+- Small, medium, and large files.
+- Simple declarations and complex expressions.
+- Shallow and deep nesting.
+- Many comments/string literals.
+- Modules with many references.
+- Valid and invalid inputs.
+- Inputs unfavorable for backtracking.
 
 ### JMH
 
-Với Java, JMH phù hợp cho microbenchmark vì xử lý warm-up, fork, measurement iteration và một số vấn đề tối ưu hóa JVM.
+For Java, JMH is suitable for microbenchmarks because it handles warm-up, forking, measurement iterations, and several JVM optimization pitfalls.
 
-Ví dụ khung benchmark:
+Example benchmark skeleton:
 
 ~~~java
 @State(Scope.Thread)
@@ -818,215 +818,215 @@ public class ParserBenchmark {
 }
 ~~~
 
-Đây là khung minh họa. Cần bảo đảm ParseResult được tiêu thụ để tránh dead-code elimination, và parser state được reset đúng giữa các lần đo.
+This is an illustrative skeleton. Ensure `ParseResult` is consumed to prevent dead-code elimination, and reset parser state properly between invocations.
 
 ### Warm-up
 
-JVM cần thời gian JIT compile. Không đo vài lần đầu rồi kết luận parser chậm. Dùng warm-up iterations phù hợp và nhiều fork để giảm ảnh hưởng của process state.
+The JVM needs time to JIT-compile. Do not measure the first few runs and conclude the parser is slow. Use adequate warm-up iterations and multiple forks to reduce process-state variance.
 
 ### Avoid benchmark contamination
 
-Không đọc file, log hoặc tạo executor mới trong mỗi invocation nếu mục tiêu là đo parser core. Nếu muốn đo end-to-end, tạo benchmark riêng có các chi phí đó.
+Do not read files, log, or create new executors in each invocation if the goal is measuring the parser core. If measuring end-to-end, create a separate benchmark that includes those costs.
 
-### Throughput và average time
+### Throughput and average time
 
-Có thể dùng benchmark mode throughput và average time. Với request service, cần thêm load test để đo percentile latency dưới concurrency.
+Use throughput and average-time benchmark modes. For request services, add load tests to measure percentile latency under concurrency.
 
 ### Allocation profiling
 
-Dùng profiler để đo bytes allocated/op và object type nóng. Tối ưu allocation thường mang lại lợi ích lớn cho parser xử lý nhiều file.
+Use a profiler to measure bytes allocated/op and hot object types. Optimizing allocations often yields large gains for parsers processing many files.
 
 ### Reproducibility
 
-Ghi CPU, JVM version, heap, GC, OS, benchmark parameters, corpus version và commit. Không so sánh số liệu từ máy khác mà không nêu môi trường.
+Record CPU, JVM version, heap, GC, OS, benchmark parameters, corpus version, and commit. Do not compare figures across machines without stating environments.
 
 ### Statistical interpretation
 
-Chạy đủ iteration và xem variation/error. Một thay đổi 1-2% có thể chỉ là noise. Dùng confidence interval hoặc so sánh phân phối khi cần.
+Run enough iterations and inspect variation/error. A 1–2% difference may just be noise. Use confidence intervals or compare distributions when needed.
 
-## 23. Profiling để tìm bottleneck
+## 23. Profiling to find bottlenecks
 
-Benchmark cho biết có vấn đề; profiler giúp xác định vấn đề nằm ở đâu.
+Benchmarks show there is a problem; a profiler helps pinpoint where the problem lies.
 
 ### CPU profiling
 
-Xác định method chiếm CPU: lexer scan, parser method, regex, AST builder, string conversion hay semantic callback.
+Identify CPU-consuming methods: lexer scanning, parser methods, regex, AST builder, string conversion, or semantic callbacks.
 
 ### Allocation profiling
 
-Xác định object nào được tạo nhiều: Token, AST node, substring, collection, diagnostic hoặc temporary wrapper.
+Identify frequently allocated objects: `Token`, AST nodes, substrings, collections, diagnostics, or temporary wrappers.
 
 ### Heap analysis
 
-Kiểm tra retained object sau parse. AST cache hoặc source buffer có thể giữ memory lâu hơn dự kiến.
+Check retained objects after parsing. AST caches or source buffers may keep memory longer than intended.
 
 ### GC analysis
 
-Nếu parse throughput dao động, xem GC frequency, pause và allocation rate. Giảm allocation thường tốt hơn tăng heap vô hạn.
+If parse throughput fluctuates, examine GC frequency, pauses, and allocation rate. Reducing allocations is usually better than increasing heap indefinitely.
 
 ### Lock profiling
 
-Parser core thường có thể chạy độc lập. Nếu nhiều thread cùng parse nhưng bị lock ở global symbol table, cache hoặc interner, parallelism sẽ không mở rộng tốt.
+Parser cores can usually run independently. If multiple threads parse simultaneously yet contend on locks in a global symbol table, cache, or interner, parallelism will not scale well.
 
 ### I/O profiling
 
-Nếu source loading chiếm thời gian, parser algorithm không phải bottleneck. Có thể cần buffered read, asynchronous fetch hoặc cache source content.
+If source loading dominates time, the parser algorithm is not the bottleneck. You may need buffered reads, asynchronous fetching, or source content caching.
 
-### Flame graph
+### Flame graphs
 
-Flame graph giúp nhìn phần CPU tích lũy theo call stack. Cần chạy với workload đại diện và không bật instrumentation quá nặng.
+Flame graphs visualize cumulative CPU samples by call stack. Run with a representative workload and without overly heavy instrumentation.
 
-## 24. Tối ưu semantic work khỏi parsing
+## 24. Separating semantic work from parsing
 
-Một parser nên tập trung xây dựng cú pháp. Thực hiện quá nhiều lookup hoặc business validation trong lúc parse có thể làm parsing chậm và phụ thuộc context.
+A parser should focus on building syntax. Performing excessive lookups or business validation during parsing slows parsing and introduces context coupling.
 
-### Parse syntax trước
+### Parse syntax first
 
-Tạo AST với identifier và source span. Sau đó name resolution tìm symbol trong scope thích hợp.
+Build the AST with identifiers and source spans. Then name resolution looks up symbols in the appropriate scope.
 
-### Symbol table
+### Symbol tables
 
-Xây symbol table một lần theo scope/module thay vì tìm tuyến tính trong danh sách mỗi lần gặp identifier.
+Build symbol tables once per scope/module instead of linearly scanning lists every time an identifier is encountered.
 
 ### Deferred resolution
 
-Reference tới declaration xuất hiện sau có thể được lưu dưới dạng unresolved symbol rồi resolve sau khi đã index module.
+References to declarations appearing later can be stored as unresolved symbols and resolved after the module has been indexed.
 
 ### Type checking
 
-Type checker có thể chạy trên AST immutable và lưu type result trong side table. Điều này cho phép reuse syntax tree khi semantic environment thay đổi ít.
+The type checker can operate on an immutable AST and store type results in a side table. This allows reusing the syntax tree when the semantic environment changes little.
 
-### Semantic cache
+### Semantic caches
 
-Cache kết quả resolve/type check cần key gồm AST identity, scope version, dependency version và compiler semantics. Nếu environment đổi, cache cũ phải invalidated.
+Caches for resolution/type-check results need keys containing AST identity, scope version, dependency version, and compiler semantics. When the environment changes, old caches must be invalidated.
 
-### Parse API không làm I/O ẩn
+### No hidden I/O in parse APIs
 
-Parser không nên truy cập database hoặc network để resolve tên khi parse. Điều đó làm latency không ổn định và khó benchmark. Hãy tách source loading/resolution khỏi parser core.
+The parser should not query databases or the network to resolve names during parsing. That makes latency unpredictable and benchmarks hard to reproduce. Separate source loading/resolution from the parser core.
 
-## 25. Parser cancellation và resource limits
+## 25. Parser cancellation and resource limits
 
-Parsing có thể chạy trong API request, IDE hoặc build. Cần kiểm soát tài nguyên.
+Parsing may run in API requests, IDEs, or builds. Resource control is required.
 
-### Input size limit
+### Input size limits
 
-Giới hạn bytes hoặc characters trước khi parse. Nếu DSL cho phép file rất lớn, dùng limit riêng cho trusted build input và untrusted request.
+Limit bytes or characters before parsing. If the DSL permits very large files, use separate limits for trusted build inputs and untrusted requests.
 
-### Token limit
+### Token limits
 
-Một input có thể nhỏ nhưng tạo rất nhiều token. Token count limit giúp kiểm soát memory.
+A small input can still generate very many tokens. Token count limits help bound memory.
 
-### Nesting limit
+### Nesting limits
 
-Giới hạn nested expression/block để tránh stack exhaustion và pathological AST.
+Limit nested expressions/blocks to avoid stack exhaustion and pathological ASTs.
 
-### Time budget
+### Time budgets
 
-Parser có thể kiểm tra deadline hoặc cancellation token định kỳ. Kiểm tra quá thường xuyên cũng có overhead; cần đặt ở loop/phase phù hợp.
+The parser can periodically check deadlines or cancellation tokens. Checking too often also adds overhead; place checks in appropriate loops/phases.
 
-### Memory budget
+### Memory budgets
 
-Java không có cơ chế giới hạn heap riêng cho một parse đơn giản. Có thể giới hạn input/token/node count, chạy parser trong isolated process hoặc dùng quota ở service layer.
+Java lacks a built-in per-parse heap limit. You can bound input/token/node counts, run parsers in isolated processes, or enforce quotas at the service layer.
 
 ### Cancellation safety
 
-Khi cancel, parser phải không để shared state ở trạng thái nửa cập nhật. Parse result nên được publish khi hoàn tất hoặc có trạng thái cancelled rõ.
+When canceled, the parser must not leave shared state partially updated. Parse results should only be published on completion or marked clearly as canceled.
 
-### Diagnostic resource limit
+### Diagnostic resource limits
 
-Nếu quá nhiều lỗi, parser có thể dừng sau max diagnostics và trả TOO_MANY_ERRORS cùng vị trí tiếp theo.
+If there are too many errors, the parser can stop after max diagnostics and return `TOO_MANY_ERRORS` along with the position reached.
 
-## 26. Grammar và parser design cho DSL lớn
+## 26. Grammar and parser design for large DSLs
 
-DSL lớn thường được chia module hoặc grammar fragment.
+Large DSLs are often split into modules or grammar fragments.
 
-### Modular grammar
+### Modular grammars
 
-Chia declaration, expression, type, statement và annotation thành các phần có interface rõ. Module grammar cần khai báo dependency và extension point.
+Split declarations, expressions, types, statements, and annotations into parts with clear interfaces. Grammar modules should declare dependencies and extension points.
 
-### Avoid uncontrolled grammar extension
+### Avoid uncontrolled grammar extensions
 
-Plugin có thể thêm syntax mới, nhưng nhiều extension cùng sửa prefix hoặc precedence có thể gây ambiguity. Cần extension policy và conflict check.
+Plugins may add syntax, but multiple extensions modifying the same prefix or precedence can introduce ambiguity. Enforce an extension policy and conflict checks.
 
-### Language profile
+### Language profiles
 
-Một engine có thể bật subset syntax theo profile. Profile cần version và xác định token/production được phép, không nên thay đổi grammar âm thầm theo môi trường.
+An engine may enable syntax subsets by profile. Profiles must be versioned and explicitly define permitted tokens/productions, rather than silently altering the grammar based on environment.
 
-### Reserved keyword
+### Reserved keywords
 
-Thêm keyword có thể làm identifier cũ trở thành reserved và gây breaking change. Có thể dùng contextual keyword hoặc language version để tiến hóa.
+Adding a keyword can turn existing identifiers into reserved words and break compatibility. Contextual keywords or language versioning can help evolve the language.
 
 ### Grammar regression corpus
 
-Mỗi grammar change nên chạy corpus đại diện và kiểm tra AST/diagnostics. Đây là kiểm thử của parser implementation, không chỉ benchmark tốc độ.
+Every grammar change should run against a representative corpus and verify ASTs/diagnostics. This tests parser implementation correctness, not only speed.
 
 ### Grammar visualization
 
-Railroad diagram, parse tree và grammar report giúp nhóm hiểu production, conflict và lookahead. Tài liệu grammar tốt giảm lỗi khi tối ưu.
+Railroad diagrams, parse trees, and grammar reports help teams understand productions, conflicts, and lookahead. Good grammar documentation prevents bugs during optimization.
 
-## 27. Source location và diagnostic hiệu quả
+## 27. Efficient source locations and diagnostics
 
-Diagnostic tốt cần vị trí chính xác mà không làm parser chậm đáng kể.
+Good diagnostics require accurate positions without significantly slowing the parser.
 
-### Offset
+### Offsets
 
-Lưu offset theo code unit hoặc byte cần được quy định. Java String dùng UTF-16 code unit; editor/protocol có thể dùng UTF-16 position hoặc code point. Mapping cần rõ.
+Specify whether offsets count code units or bytes. Java `String` uses UTF-16 code units; editors/protocols may use UTF-16 positions or code points. The mapping must be explicit.
 
-### Line map
+### Line maps
 
-Có thể tạo line-start index khi lexer gặp newline. Khi cần chuyển offset thành line/column, binary search trên line-start array thay vì scan từ đầu file mỗi lần.
+A line-start index can be built whenever the lexer encounters a newline. When converting an offset to line/column, binary search the line-start array instead of scanning from the start of the file every time.
 
 ### Column calculation
 
-Tab và Unicode có thể khiến visual column khác character offset. Diagnostic API cần phân biệt raw offset, logical column và display column nếu cần.
+Tabs and Unicode can make visual columns differ from character offsets. Diagnostic APIs should distinguish raw offsets, logical columns, and display columns if needed.
 
 ### Lazy diagnostic rendering
 
-Lưu error code, source span và arguments; chỉ tạo message string khi client cần. Điều này giảm allocation khi parser sinh nhiều diagnostic nhưng consumer chỉ hiển thị một số.
+Store error code, source span, and arguments; format the message string only when the client requests it. This reduces allocations when the parser produces many diagnostics but consumers display only a subset.
 
 ### Error deduplication
 
-Recovery có thể báo cùng một lỗi ở nhiều phase. Dùng source span/code key để loại duplicate phù hợp.
+Recovery may report the same error across phases. Use source span/code keys to deduplicate where appropriate.
 
 ### Source retention
 
-Nếu AST giữ offset nhưng source buffer đã bị giải phóng, formatter/diagnostic không thể trích text. Cần quản lý lifetime hoặc copy nội dung cần thiết.
+If the AST stores offsets while the source buffer has been released, formatters/diagnostics cannot extract text. Manage lifetimes or copy needed snippets.
 
-## 28. Tốc độ parsing trong production service
+## 28. Parsing speed in production services
 
-Khi DSL được parse theo request, hiệu năng cần nhìn ở mức service.
+When a DSL is parsed per request, performance must be viewed at the service level.
 
 ### Request isolation
 
-Một request parse nên có context, memory budget và cancellation riêng. Không cho một file lớn làm nghẽn toàn bộ request nhỏ.
+Each parse request should have its own context, memory budget, and cancellation. Do not let one large file stall all small requests.
 
 ### Admission control
 
-Giới hạn số parse đồng thời. Nếu quá tải, trả response retryable hoặc queue theo policy thay vì nhận hết.
+Limit concurrent parses. Under overload, return retryable responses or queue according to policy rather than accepting everything.
 
-### Cache và deduplication
+### Caching and deduplication
 
-Hai request cùng parse một immutable source version có thể share result nếu cache key chính xác. In-flight request deduplication giúp tránh compile cùng definition nhiều lần.
+Two requests parsing the same immutable source version can share results if cache keys are exact. In-flight request deduplication prevents compiling the same definition multiple times.
 
 ### Tenant fairness
 
-Tenant có thể gửi nhiều definition lớn. Áp quota theo tenant và priority để tránh một tenant chiếm hết CPU.
+A tenant may submit many large definitions. Apply per-tenant quotas and priorities so one tenant cannot monopolize CPU.
 
-### Latency budget
+### Latency budgets
 
-Đặt mục tiêu parse latency theo kích thước/complexity class. Nếu vượt budget, ghi metric và có thể trả timeout/resource limit.
+Set target parse latencies by size/complexity class. If exceeded, record metrics and optionally return timeout/resource-limit errors.
 
 ### Graceful degradation
 
-Editor có thể ưu tiên outline/syntax highlighting từ partial parse; production publish có thể yêu cầu full parse và semantic validation. Hai use case có latency và correctness contract khác nhau.
+Editors may prioritize outline/syntax highlighting from partial parses; production publishing may require full parsing and semantic validation. The two use cases have different latency and correctness contracts.
 
 ### Observability
 
-Ghi source size, token count, parse duration, parser version, cache hit, error count và cancellation reason. Tránh ghi raw DSL source nếu chứa thông tin nhạy cảm.
+Record source size, token count, parse duration, parser version, cache hits, error counts, and cancellation reasons. Avoid logging raw DSL source if it contains sensitive information.
 
-## 29. Ví dụ pipeline parsing tối ưu trong Java
+## 29. Example optimized parsing pipeline in Java
 
-Một thiết kế tách phase có thể như sau:
+A phase-separated design may look like this:
 
 ~~~java
 public final class DslCompiler {
@@ -1055,155 +1055,154 @@ public final class DslCompiler {
 }
 ~~~
 
-Ví dụ minh họa này thể hiện separation of concerns:
-- Lexer chỉ tạo token.
-- Parser chỉ xây syntax model.
-- Resolver tìm reference.
-- Type checker kiểm tra kiểu.
-- Compiler tổng hợp result.
+This illustrative example demonstrates separation of concerns:
+- The lexer only produces tokens.
+- The parser only builds the syntax model.
+- The resolver finds references.
+- The type checker verifies types.
+- The compiler aggregates results.
 
 ### Parser factory
 
-Factory tạo parser state riêng cho từng invocation hoặc thread. Grammar metadata có thể được chia sẻ nếu immutable.
+The factory creates separate parser state per invocation or thread. Grammar metadata can be shared if immutable.
 
 ### Compilation result
 
-Result phân biệt lỗi parse, lỗi resolution, lỗi type và thành công. Điều này giúp benchmark từng phase và báo diagnostic đúng nguồn.
+The result distinguishes parse errors, resolution errors, type errors, and success. This helps benchmark each phase and attribute diagnostics accurately.
 
-### Avoid parse on every evaluation
+### Avoid parsing on every evaluation
 
-Nếu definition không đổi, compile một lần rồi reuse executable artifact. Parse lại cho mỗi request chỉ hợp lý khi source thực sự thay đổi hoặc runtime semantics yêu cầu dynamic evaluation.
+If definitions do not change, compile once and reuse the executable artifact. Re-parsing on every request is only justified when source actually changes or runtime semantics require dynamic evaluation.
 
-### Immutable compiled model
+### Immutable compiled models
 
-Model sau compile nên immutable hoặc có concurrency contract rõ. Execution context được tạo riêng cho từng request.
+Post-compile models should be immutable or have clear concurrency contracts. Execution contexts are created per request.
 
-## 30. Các chiến lược tối ưu theo loại DSL
+## 30. Optimization strategies by DSL type
 
-| Loại DSL | Bottleneck thường gặp | Hướng tối ưu |
+| DSL Type | Common Bottlenecks | Optimization Direction |
 |---|---|---|
-| Expression DSL | Operator precedence, function call, repeated parse. | Pratt parser, compiled expression cache. |
-| Rule DSL | Nhiều declaration, condition và reference. | Efficient lexer, grammar factoring, batch symbol resolution. |
-| Workflow DSL | Nested blocks, graph/reference validation. | Parse syntax riêng, build graph ở semantic phase. |
-| Schema DSL | Nested type, import và recursive reference. | Type cache, dependency graph và deferred resolution. |
-| Query DSL | Expression tree, identifier lookup và literal. | Specialized expression parser, prepared plan cache. |
-| Configuration DSL | Nhiều file nhỏ, startup latency. | Parallel file parse, bounded cache, precompiled config. |
-| Editor DSL | Parse sau từng edit, source chưa hoàn chỉnh. | Incremental parser, error recovery, cancellation. |
+| Expression DSL | Operator precedence, function calls, repeated parsing. | Pratt parser, compiled expression cache. |
+| Rule DSL | Many declarations, conditions, and references. | Efficient lexer, grammar factoring, batch symbol resolution. |
+| Workflow DSL | Nested blocks, graph/reference validation. | Parse syntax separately, build graph in semantic phase. |
+| Schema DSL | Nested types, imports, and recursive references. | Type cache, dependency graph, and deferred resolution. |
+| Query DSL | Expression trees, identifier lookups, and literals. | Specialized expression parser, prepared plan cache. |
+| Configuration DSL | Many small files, startup latency. | Parallel file parsing, bounded cache, precompiled config. |
+| Editor DSL | Parsing after each edit, incomplete source. | Incremental parser, error recovery, cancellation. |
 
-### Expression DSL
+### Expression DSLs
 
-Expression parser thường được gọi nhiều lần. Có thể compile expression thành reusable plan và tránh parse lại khi input expression không đổi.
+Expression parsers are often invoked frequently. Compile expressions into reusable plans and avoid re-parsing unchanged expression inputs.
 
-### Rule DSL
+### Rule DSLs
 
-Nhiều rule có thể dùng chung type/function. Resolve symbol một lần và reuse immutable symbol table theo module version.
+Many rules may share types/functions. Resolve symbols once and reuse an immutable symbol table per module version.
 
-### Workflow DSL
+### Workflow DSLs
 
-Parsing syntax chỉ tạo node; kiểm tra graph, reachability và cycle nên được tách thành validation phase để dễ profiling.
+Syntax parsing should only create nodes; graph, reachability, and cycle checks should be separated into a validation phase for easier profiling.
 
-### Schema DSL
+### Schema DSLs
 
-Nested type và recursive reference cần cache type resolution, nhưng phải pin version để tránh resolve sai dependency.
+Nested types and recursive references require caching type resolution, pinned by version to prevent resolving against wrong dependencies.
 
-### Configuration DSL
+### Configuration DSLs
 
-Startup có thể parse nhiều file độc lập. Parallel parse và prevalidation trong CI có thể giảm thời gian startup.
+Startup may parse many independent files. Parallel parsing and prevalidation in CI can reduce startup times.
 
-## 31. Những lỗi tối ưu thường gặp
+## 31. Common optimization mistakes
 
-**Đo cả I/O và gọi đó là parser time.** Không xác định được bottleneck thực sự. Tách source loading, lexing, parsing và semantic phases.
+**Measuring I/O and calling it parser time.** Fails to identify the real bottleneck. Separate source loading, lexing, parsing, and semantic phases.
 
-**Chỉ benchmark một file nhỏ.** Không đại diện cho workload production. Dùng corpus nhiều kích thước và cấu trúc.
+**Benchmarking only one small file.** Does not represent production workloads. Use a corpus with varied sizes and structures.
 
-**Chỉ đo input hợp lệ.** Error recovery có thể là phần lớn trải nghiệm editor. Thêm invalid corpus.
+**Measuring only valid inputs.** Error recovery can dominate the editor experience. Include an invalid-input corpus.
 
-**Tối ưu micro-method trước khi profile.** Có thể làm code khó hiểu mà không cải thiện tổng thể. Dùng CPU/allocation profiler trước.
+**Optimizing micro-methods before profiling.** Makes code harder to understand without overall improvement. Run CPU/allocation profilers first.
 
-**Chia sẻ parser mutable giữa thread.** Cursor và token buffer bị race, tạo lỗi không ổn định. Tạo parser state riêng cho mỗi invocation.
+**Sharing a mutable parser across threads.** Cursors and token buffers race, causing flaky failures. Create separate parser state per invocation.
 
-**Cache thiếu language/dependency version.** Có thể dùng parse result hoặc artifact sai semantics. Cache key phải đủ identity.
+**Caches missing language/dependency versions.** Can return parse results or artifacts with wrong semantics. Cache keys must include full identity.
 
-**Tạo substring cho mọi token.** Tăng allocation và GC. Dùng source offset nếu lifetime cho phép.
+**Creating substrings for every token.** Increases allocations and GC. Use source offsets when lifetimes permit.
 
-**Backtracking không giới hạn.** Input bất lợi có thể làm latency tăng mạnh. Left-factor grammar, commit point hoặc memoize có chọn lọc.
+**Unbounded backtracking.** Adversarial inputs can cause latency spikes. Left-factor the grammar, add commit points, or memoize selectively.
 
-**Dùng regex phức tạp cho toàn bộ lexer.** Có thể gặp catastrophic backtracking. Dùng scanner/state machine cho lexical structure phức tạp.
+**Using complex regexes for the entire lexer.** Risks catastrophic backtracking. Use a scanner/state machine for complex lexical structures.
 
-**Tăng thread pool vô hạn.** Làm queue và memory tăng, gây contention. Dùng bounded executor và admission control.
+**Unbounded thread pools.** Increases queues and memory, causing contention. Use bounded executors and admission control.
 
-**Object pooling không có số liệu.** Pool có thể làm object sống lâu và khó quản lý. Chỉ dùng khi benchmark chứng minh lợi ích.
+**Object pooling without data.** Pools can prolong object lifetimes and complicate management. Only pool when benchmarks prove a benefit.
 
-**Đưa database lookup vào parser.** Parsing trở nên phụ thuộc network và khó tái lập. Tách resolution/semantic phase.
+**Putting database lookups inside the parser.** Makes parsing network-dependent and hard to reproduce. Separate resolution/semantic phases.
 
-**Không giới hạn nesting hoặc input size.** Parser có thể bị StackOverflowError hoặc tiêu thụ quá nhiều resource. Đặt budget và diagnostic rõ.
+**Not bounding nesting or input size.** Parsers can hit `StackOverflowError` or consume excessive resources. Set budgets and clear diagnostics.
 
-**Tái sử dụng AST mutable giữa request.** Semantic annotation của request này có thể rò sang request khác. Tách immutable syntax tree và per-execution state.
+**Reusing mutable ASTs across requests.** Semantic annotations from one request can leak into another. Separate immutable syntax trees from per-execution state.
 
-**Bỏ qua source location để tiết kiệm memory.** Diagnostic và IDE experience giảm mạnh. Dùng offset compact thay vì bỏ hẳn vị trí.
+**Dropping source locations to save memory.** Severely degrades diagnostics and IDE experience. Use compact offsets instead of dropping positions entirely.
 
-## 32. Quy trình cải thiện tốc độ parsing
+## 32. Workflow for improving parsing speed
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Xác định workload:** loại DSL, kích thước file, số file, tần suất và môi trường sử dụng.
-2. **Đặt metric:** latency, throughput, allocation, peak heap, GC và error-path latency.
-3. **Tách pipeline:** đo source loading, lexing, parsing, AST, resolution và validation riêng.
-4. **Tạo corpus:** file nhỏ/lớn, syntax phức tạp, nesting sâu và invalid input.
-5. **Benchmark baseline:** dùng JMH cho parser core và load test cho service.
-6. **Profile:** tìm CPU hotspot, allocation, lock, GC và I/O.
-7. **Rà grammar:** prefix chung, left recursion, ambiguity, precedence và backtracking.
-8. **Tối ưu lexer:** single-pass scan, token offsets, keyword lookup và string handling.
-9. **Tối ưu parser:** chọn algorithm phù hợp, lookahead có giới hạn và memoization có chọn lọc.
-10. **Tối ưu AST:** compact node, immutable model, list builder và source span.
-11. **Tách semantic work:** resolution/type checking khỏi parse core.
-12. **Thêm cache/incremental:** theo version và dependency fingerprint.
-13. **Kiểm soát concurrency:** bounded pool, cancellation, quota và backpressure.
-14. **Kiểm thử regression:** AST/diagnostic không đổi ngoài dự kiến và performance không suy giảm.
-15. **Theo dõi production:** percentile, cache hit, source size, token count, error rate và resource limits.
+1. **Define the workload:** DSL type, file sizes, file count, frequency, and runtime environment.
+2. **Set metrics:** latency, throughput, allocations, peak heap, GC, and error-path latency.
+3. **Separate the pipeline:** measure source loading, lexing, parsing, AST, resolution, and validation separately.
+4. **Build a corpus:** small/large files, complex syntax, deep nesting, and invalid inputs.
+5. **Baseline benchmarks:** use JMH for the parser core and load tests for services.
+6. **Profile:** locate CPU hotspots, allocations, locks, GC, and I/O.
+7. **Review the grammar:** common prefixes, left recursion, ambiguity, precedence, and backtracking.
+8. **Optimize the lexer:** single-pass scanning, token offsets, keyword lookups, and string handling.
+9. **Optimize the parser:** choose the right algorithm, bounded lookahead, and selective memoization.
+10. **Optimize the AST:** compact nodes, immutable models, list builders, and source spans.
+11. **Decouple semantic work:** move resolution/type checking out of the parse core.
+12. **Add caching/incrementality:** keyed by version and dependency fingerprints.
+13. **Control concurrency:** bounded pools, cancellation, quotas, and backpressure.
+14. **Run regression tests:** ensure ASTs/diagnostics do not change unexpectedly and performance does not regress.
+15. **Monitor production:** percentiles, cache hits, source sizes, token counts, error rates, and resource limits.
 
-## 33. Checklist đánh giá parser performance
+## 33. Parser performance checklist
 
-Trước khi phát hành parser hoặc thay đổi grammar, cần xác nhận:
+Before releasing a parser or changing a grammar, confirm:
 
-- Đã tách thời gian loading, lexing, parsing và semantic analysis chưa?
-- Benchmark có corpus đại diện cho kích thước và cấu trúc thực tế không?
-- Có đo cold start, warm parse và invalid input không?
-- Có báo latency percentile và throughput không?
-- Có đo allocation, peak heap và GC không?
-- Grammar có ambiguity, left recursion hoặc prefix chung không cần thiết không?
-- Backtracking có giới hạn hoặc memoization phù hợp không?
-- Lexer có scan một lượt và tránh substring allocation không?
-- Unicode, string escape và numeric literal có xử lý hiệu quả, đúng semantics không?
-- AST có giữ source span mà không copy text dư thừa không?
-- Parser state có an toàn khi chạy đồng thời không?
-- Cache key có chứa language/parser/dependency version không?
-- Incremental parse có gắn source version và cancellation không?
-- Input size, token count, nesting và parse time có giới hạn không?
-- Error recovery có giới hạn diagnostic và tránh cascade không?
-- Batch parsing có bounded executor và backpressure không?
-- Semantic lookup có được tách khỏi parser core không?
-- Benchmark có ghi JVM, hardware, corpus và commit không?
-- Thay đổi hiệu năng có được đối chiếu với correctness/AST regression corpus không?
+- Are loading, lexing, parsing, and semantic analysis timed separately?
+- Does the benchmark corpus represent realistic sizes and structures?
+- Are cold start, warm parse, and invalid inputs measured?
+- Are latency percentiles and throughput reported?
+- Are allocations, peak heap, and GC measured?
+- Does the grammar have unnecessary ambiguity, left recursion, or common prefixes?
+- Is backtracking properly bounded or memoized?
+- Does the lexer scan in a single pass and avoid substring allocations?
+- Are Unicode, string escapes, and numeric literals handled efficiently and with correct semantics?
+- Does the AST retain source spans without redundant text copies?
+- Is parser state safe under concurrent execution?
+- Do cache keys include language/parser/dependency versions?
+- Does incremental parsing track source versions and cancellation?
+- Are input size, token count, nesting, and parse time bounded?
+- Does error recovery limit diagnostics and avoid cascades?
+- Does batch parsing use bounded executors and backpressure?
+- Are semantic lookups separated from the parser core?
+- Do benchmarks record JVM, hardware, corpus, and commit?
+- Are performance changes verified against a correctness/AST regression corpus?
 
-## 34. Kết quả cần có sau khi tối ưu tốc độ parsing
+## 34. Expected deliverables after optimizing parsing speed
 
-Một chiến lược parsing performance hoàn chỉnh thường cung cấp:
+A complete parsing performance strategy typically provides:
 
-- **Performance model:** latency, throughput, allocation, memory và GC metrics.
-- **Phase instrumentation:** source loading, lexing, parsing, AST construction, resolution và validation.
-- **Grammar design:** ambiguity, precedence, associativity, left factoring và recursion policy.
-- **Parser algorithm:** recursive descent, LL, Pratt, LR, PEG hoặc combinator được chọn theo yêu cầu.
-- **Lexer strategy:** single-pass scanning, token representation, Unicode và literal handling.
-- **Backtracking control:** lookahead, commit point, memoization và worst-case budget.
-- **AST strategy:** compact nodes, source spans, immutable syntax tree và allocation control.
-- **Incremental support:** edit range, subtree reuse, error tolerance và cancellation.
-- **Concurrency model:** parser isolation, bounded executor, deterministic result và backpressure.
-- **Caching policy:** token/AST/compiled artifact key, versioning, invalidation và memory bound.
-- **Resource limits:** input size, token count, nesting depth, time và diagnostic count.
-- **Benchmark suite:** JMH, representative corpus, invalid cases và load tests.
-- **Operational observability:** parse duration, source size, token count, cache hit, error count và cancellation.
-- **Regression evidence:** AST/diagnostic correctness và performance trend qua các phiên bản.
+- **Performance model:** latency, throughput, allocation, memory, and GC metrics.
+- **Phase instrumentation:** source loading, lexing, parsing, AST construction, resolution, and validation.
+- **Grammar design:** ambiguity, precedence, associativity, left factoring, and recursion policies.
+- **Parser algorithm:** recursive descent, LL, Pratt, LR, PEG, or combinators chosen according to requirements.
+- **Lexer strategy:** single-pass scanning, token representation, Unicode, and literal handling.
+- **Backtracking control:** lookahead, commit points, memoization, and worst-case budgets.
+- **AST strategy:** compact nodes, source spans, immutable syntax trees, and allocation control.
+- **Incremental support:** edit ranges, subtree reuse, error tolerance, and cancellation.
+- **Concurrency model:** parser isolation, bounded executors, deterministic results, and backpressure.
+- **Caching policy:** token/AST/compiled artifact keys, versioning, invalidation, and memory bounds.
+- **Resource limits:** input size, token count, nesting depth, time, and diagnostic counts.
+- **Benchmark suite:** JMH, representative corpus, invalid cases, and load tests.
+- **Operational observability:** parse duration, source size, token count, cache hits, error count, and cancellation.
+- **Regression evidence:** AST/diagnostic correctness and performance trends across versions.
 
-Tốc độ phân tích của DSL được quyết định bởi toàn bộ đường đi từ source text đến syntax model, không chỉ bởi parser algorithm. Muốn cải thiện đáng tin cậy, cần tách các phase để đo, chọn grammar ít ambiguity, tối ưu lexer và AST allocation, kiểm soát backtracking, đồng thời dùng cache hoặc incremental parsing khi source được tái sử dụng hay chỉnh sửa từng phần. Với Java, benchmark có warm-up và allocation profiling giúp phân biệt cải thiện thực với nhiễu của JVM; bounded concurrency, cancellation và resource limits bảo vệ ứng dụng khi xử lý nhiều hoặc input không tin cậy. Mọi tối ưu phải giữ nguyên semantics và diagnostic contract của DSL, vì parser nhanh nhưng tạo AST sai hoặc làm mất vị trí lỗi sẽ khiến toàn bộ hệ thống khó sử dụng và khó vận hành.
-
+DSL parsing speed is determined by the entire path from source text to syntax model, not solely by the parser algorithm. To achieve reliable improvements, measure phases separately, design low-ambiguity grammars, optimize lexer and AST allocations, control backtracking, and apply caching or incremental parsing when source is reused or edited partially. In Java, warmed benchmarks and allocation profiling distinguish real gains from JVM noise; bounded concurrency, cancellation, and resource limits protect applications when handling high volume or untrusted inputs. Every optimization must preserve the semantics and diagnostic contract of the DSL, because a fast parser that produces a wrong AST or loses error locations makes the whole system hard to use and operate.

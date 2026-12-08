@@ -1,66 +1,66 @@
 # Project Reactor
 
-## `publishOn`, `subscribeOn` và các bộ lập lịch của Reactor
+## `publishOn`, `subscribeOn`, and Reactor Schedulers
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Project Reactor cung cấp các bộ lập lịch (Scheduler) và hai toán tử quan trọng là `publishOn` và `subscribeOn` để điều khiển nơi một phần pipeline được thực thi.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. Project Reactor provides Schedulers and two key operators—`publishOn` and `subscribeOn`—to control where a part of a pipeline executes.
 
-Một Publisher mô tả cách phát dữ liệu, còn Scheduler quyết định công việc liên quan đến subscription hoặc xử lý tín hiệu được chạy trên thread nào. `subscribeOn` điều khiển nơi subscription đi vào nguồn; `publishOn` tạo ranh giới chuyển việc xử lý các tín hiệu downstream sang một Scheduler. Hai toán tử có vai trò khác nhau. Hiểu đúng vị trí của chúng giúp ta cô lập lời gọi blocking, chuyển phép tính CPU sang worker phù hợp và tránh chặn event loop của client reactive.
+A Publisher describes how data is emitted, whereas a Scheduler determines which thread executes work related to subscription or signal processing. `subscribeOn` controls where subscription enters the source; `publishOn` creates a boundary that switches downstream signal processing to a Scheduler. The two operators serve distinct roles. Understanding their placement lets us isolate blocking calls, move CPU computations to suitable workers, and avoid blocking the event loop of reactive clients.
 
-Scheduler không làm cho một API blocking trở thành non-blocking và cũng không tự chia một chuỗi xử lý thành nhiều phép tính song song. Nó chỉ điều phối việc thực thi. Muốn tăng concurrency, cần kết hợp với toán tử phù hợp như `flatMap` hoặc `ParallelFlux`, đồng thời giới hạn số tác vụ theo năng lực tài nguyên.
+A Scheduler does not turn a blocking API into a non-blocking one, nor does it automatically split a processing chain into parallel computations. It only schedules execution. To increase concurrency, combine with appropriate operators such as `flatMap` or `ParallelFlux`, while bounding active tasks according to resource capacity.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của Scheduler trong quá trình subscribe và xử lý tín hiệu.
-- Phân biệt chính xác hành vi của `subscribeOn` và `publishOn`.
-- Chọn `parallel`, `boundedElastic`, `single` hoặc Scheduler tùy chỉnh theo loại công việc.
-- Bọc API blocking bằng nguồn deferred và chuyển nó sang Scheduler phù hợp.
-- Đặt nhiều ranh giới `publishOn` trong một pipeline mà vẫn kiểm soát được luồng thực thi.
-- Hiểu prefetch, hàng đợi, demand và tác động của scheduler boundary đến backpressure.
-- Quản lý vòng đời Scheduler và tránh tạo quá nhiều thread.
-- Kiểm thử việc chuyển thread bằng Reactor Test.
+- Explain the role of a Scheduler during subscription and signal processing.
+- Distinguish accurately between the behavior of `subscribeOn` and `publishOn`.
+- Choose `parallel`, `boundedElastic`, `single`, or a custom Scheduler according to workload type.
+- Wrap blocking APIs in a deferred source and offload them to an appropriate Scheduler.
+- Place multiple `publishOn` boundaries in a pipeline while keeping execution flow under control.
+- Understand prefetch, queues, demand, and the impact of scheduler boundaries on backpressure.
+- Manage Scheduler lifecycles and avoid creating excessive threads.
+- Test thread switching using Reactor Test.
 
-## 1. Scheduler điều phối việc thực thi
+## 1. Schedulers Coordinate Execution
 
-Trong Reactor, Scheduler là một abstraction dùng để lập lịch tác vụ trên một hoặc nhiều worker. Một worker thường gắn với thread hoặc cơ chế thực thi do Scheduler quản lý. Các toán tử có thể dùng Scheduler để quyết định nơi đăng ký nguồn, phát tín hiệu theo thời gian hoặc xử lý tín hiệu downstream.
+In Reactor, a Scheduler is an abstraction for scheduling tasks onto one or more workers. A worker is typically backed by a thread or execution mechanism managed by the Scheduler. Operators can use a Scheduler to determine where to subscribe to the source, emit timed signals, or process downstream signals.
 
-Một pipeline có thể được hình dung như sau:
+A pipeline can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    A[Publisher nguồn] --> B[subscribeOn]
-    B --> C[Đọc hoặc tạo dữ liệu]
+    A[Source Publisher] --> B[subscribeOn]
+    B --> C[Read or produce data]
     C --> D[publishOn]
-    D --> E[Xử lý downstream]
+    D --> E[Downstream processing]
     E --> F[Subscriber]
 ~~~
 
-Sơ đồ chỉ thể hiện các ranh giới điều phối chính. Nguồn bất đồng bộ như WebClient có thể phát tín hiệu trên event loop do client quản lý; một toán tử thời gian có thể dùng Scheduler riêng; các bước downstream có thể được chuyển qua một hoặc nhiều Scheduler bằng `publishOn`.
+The diagram only shows the main scheduling boundaries. An asynchronous source such as WebClient may emit signals on a client-managed event loop; a time-based operator may use its own Scheduler; downstream steps can be switched across one or more Schedulers using `publishOn`.
 
-Không có yêu cầu rằng mỗi Publisher phải có một thread riêng. Một Scheduler có thể dùng chung nhiều worker cho nhiều subscription. Điều quan trọng là chọn đúng mô hình thực thi và giới hạn lượng công việc được đưa vào từng nhóm worker.
+There is no requirement that every Publisher must have its own dedicated thread. A Scheduler can share its workers across many subscriptions. What matters is choosing the right execution model and bounding the amount of work submitted to each worker group.
 
-### Thread không phải là trạng thái của dữ liệu
+### Threads Are Not Data State
 
-Không nên thiết kế nghiệp vụ dựa trên giả định rằng một phần tử luôn được xử lý trên cùng thread. Sau khi pipeline đi qua ranh giới bất đồng bộ, tín hiệu có thể được xử lý trên worker khác. Dữ liệu cần truyền qua giá trị của Publisher hoặc Reactor Context; không nên dựa vào một biến `ThreadLocal` tự tạo để giữ trạng thái request.
+Do not design business logic assuming an element is always processed on the same thread. Once a pipeline crosses an asynchronous boundary, signals can be processed on a different worker. Pass data through Publisher values or Reactor Context; do not rely on a custom `ThreadLocal` variable to hold request state.
 
-Reactor Context gắn dữ liệu với subscription và có thể được đọc trong pipeline dù tín hiệu đi qua nhiều Scheduler. Nếu ứng dụng dùng thư viện dựa trên ThreadLocal như MDC, cần cơ chế tích hợp hoặc context propagation tương thích thay vì giả định ThreadLocal tự chuyển theo tín hiệu.
+Reactor Context attaches data to the subscription and can be read inside the pipeline even as signals cross multiple Schedulers. If an application uses `ThreadLocal`-based libraries such as MDC, a compatible integration or context propagation mechanism is required instead of assuming `ThreadLocal` automatically follows signals.
 
-## 2. Các Scheduler thường dùng
+## 2. Commonly Used Schedulers
 
-Reactor cung cấp một số Scheduler dùng chung qua lớp `Schedulers`:
+Reactor provides several shared Schedulers via the `Schedulers` class:
 
-| Scheduler | Đặc điểm | Công việc phù hợp |
+| Scheduler | Characteristics | Suitable Work |
 |---|---|---|
-| `Schedulers.immediate()` | Thực thi tác vụ ngay trên thread hiện tại | Trường hợp đặc biệt cần giữ thực thi đồng bộ |
-| `Schedulers.single()` | Dùng một worker chia sẻ cho các tác vụ | Công việc nhẹ cần tuần tự trên một thread dùng chung |
-| `Schedulers.parallel()` | Pool worker dùng chung, parallelism thường dựa trên số CPU khả dụng | Tính toán CPU-bound không blocking |
-| `Schedulers.boundedElastic()` | Pool dành cho tác vụ blocking, có giới hạn thread và hàng đợi | JDBC đồng bộ, API legacy blocking, thao tác chờ I/O |
-| `Schedulers.fromExecutorService(...)` | Adapter từ ExecutorService có sẵn | Tích hợp với executor do ứng dụng quản lý |
+| `Schedulers.immediate()` | Executes tasks immediately on the current thread | Special cases requiring synchronous execution |
+| `Schedulers.single()` | Uses one shared worker for tasks | Lightweight work needing sequential execution on a shared thread |
+| `Schedulers.parallel()` | Shared worker pool, parallelism usually based on available CPUs | Non-blocking CPU-bound computations |
+| `Schedulers.boundedElastic()` | Pool for blocking tasks, with bounded threads and queues | Synchronous JDBC, legacy blocking APIs, blocking I/O waits |
+| `Schedulers.fromExecutorService(...)` | Adapter from an existing `ExecutorService` | Integration with an application-managed executor |
 
-### parallel cho công việc CPU-bound
+### parallel for CPU-Bound Work
 
-`Schedulers.parallel()` phù hợp với phép tính không blocking như mã hóa, biến đổi dữ liệu, tính điểm hoặc xử lý ảnh. Pool này có số worker hữu hạn để tận dụng CPU mà không tạo thread không giới hạn.
+`Schedulers.parallel()` suits non-blocking computations such as encryption, data transformation, scoring, or image processing. This pool has a finite number of workers to utilize CPUs without spawning unbounded threads.
 
 ~~~java
 Mono<Score> score =
@@ -68,35 +68,11 @@ Mono<Score> score =
         .subscribeOn(Schedulers.parallel());
 ~~~
 
-Nguồn được tạo khi subscribe và phép tính được thực hiện trên Scheduler parallel. Nếu phép tính chạy lâu, nó vẫn chiếm worker CPU trong thời gian đó; hãy tối ưu thuật toán và giới hạn số tác vụ đồng thời.
+The source is created upon subscribe and the computation executes on the `parallel` Scheduler. If a computation runs for a long time, it still occupies a CPU worker during that interval; optimize algorithms and limit concurrent tasks.
 
-### boundedElastic cho API blocking
+### boundedElastic for Blocking APIs
 
-`Schedulers.boundedElastic()` dành cho công việc có thể giữ thread trong lúc chờ, chẳng hạn gọi JDBC đồng bộ hoặc một thư viện HTTP blocking:
-
-~~~java
-Mono<Customer> customer =
-    Mono.fromCallable(() -> legacyDao.loadCustomer(customerId))
-        .subscribeOn(Schedulers.boundedElastic());
-~~~
-
-`fromCallable` trì hoãn lời gọi cho tới khi nguồn được thực thi. `subscribeOn` chuyển việc subscribe vào nguồn và thực thi callable sang bounded elastic. Nếu dùng `Mono.just(legacyDao.loadCustomer(customerId))`, lời gọi DAO đã chạy trước khi Mono được tạo nên Scheduler không thể chuyển nó đi.
-
-Bounded elastic có giới hạn tài nguyên. Khi nhiều tác vụ blocking cùng chờ, worker và hàng đợi có thể đầy. Cần giới hạn concurrency ở upstream, cấu hình pool phù hợp với connection pool và đặt timeout. Không dùng bounded elastic như một nơi chứa vô hạn mọi công việc.
-
-### single cho công việc cần một worker
-
-`Schedulers.single()` cung cấp Scheduler dùng chung với một worker. Nó có thể hữu ích cho công việc nhẹ cần thực thi tuần tự trên một thread. Một tác vụ chậm hoặc blocking sẽ làm các tác vụ khác dùng cùng Scheduler phải chờ, vì vậy không dùng nó cho I/O blocking.
-
-Nếu cần một worker riêng có vòng đời do thành phần sở hữu, có thể tạo bằng `Schedulers.newSingle("name")` và dispose khi thành phần kết thúc.
-
-### immediate cho thực thi ngay
-
-`Schedulers.immediate()` thực thi tác vụ ngay trên thread gọi. Nó không tạo thread mới và không phải lựa chọn để cô lập blocking. Dùng nó chỉ khi chủ đích là giữ việc thực thi trên thread hiện tại hoặc khi API yêu cầu một Scheduler nhưng không cần chuyển luồng.
-
-## 3. subscribeOn điều khiển subscription tới nguồn
-
-`subscribeOn(scheduler)` điều khiển nơi quá trình subscribe vào nguồn upstream được thực hiện. Với nguồn đồng bộ hoặc nguồn deferred, điều này cũng quyết định thread thực thi phần tạo dữ liệu của nguồn.
+`Schedulers.boundedElastic()` is designed for work that can hold a thread while waiting, such as synchronous JDBC calls or a blocking HTTP library:
 
 ~~~java
 Mono<Customer> customer =
@@ -104,18 +80,42 @@ Mono<Customer> customer =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Khi Subscriber đăng ký:
+`fromCallable` defers the call until the source executes. `subscribeOn` moves subscribing to the source and executing the callable onto bounded elastic. If you used `Mono.just(legacyDao.loadCustomer(customerId))`, the DAO call would already have run before the Mono was created, so the Scheduler could not offload it.
 
-1. Reactor lên lịch quá trình subscribe vào nguồn trên bounded elastic.
-2. Callable được thực thi trên worker tương ứng.
-3. Kết quả hoặc lỗi được phát vào pipeline.
-4. Các toán tử downstream tiếp tục nhận tín hiệu theo thread mà nguồn hoặc các ranh giới Scheduler tiếp theo quy định.
+Bounded elastic has resource bounds. When many blocking tasks wait simultaneously, workers and queues can fill up. Limit concurrency upstream, size the pool alongside the connection pool, and set timeouts. Do not treat bounded elastic as an infinite dumping ground for all work.
 
-`subscribeOn` hữu ích để cô lập nguồn đồng bộ hoặc lời gọi blocking. Nó không có nghĩa là mọi đoạn mã trong phương thức Java chứa pipeline đều chạy trên Scheduler đó. Các biểu thức được Java đánh giá trước khi Publisher được tạo vẫn chạy ngay trong lúc lắp ráp.
+### single for Work Needing One Worker
 
-### Phân biệt assembly time và subscription time
+`Schedulers.single()` provides a shared Scheduler with one worker. It can be useful for lightweight work requiring sequential execution on a single thread. A slow or blocking task delays other tasks sharing the same Scheduler, so never use it for blocking I/O.
 
-Đoạn mã sau không chuyển lời gọi blocking sang bounded elastic:
+If you need a dedicated worker with a component-owned lifecycle, create one via `Schedulers.newSingle("name")` and dispose it when the component shuts down.
+
+### immediate for Immediate Execution
+
+`Schedulers.immediate()` runs tasks immediately on the calling thread. It creates no new thread and is not an option for isolating blocking calls. Use it only when intentionally keeping execution on the current thread or when an API requires a Scheduler without needing a thread switch.
+
+## 3. subscribeOn Controls Subscription to the Source
+
+`subscribeOn(scheduler)` controls where subscribing to the upstream source takes place. For synchronous or deferred sources, this also determines the thread executing the source's data production.
+
+~~~java
+Mono<Customer> customer =
+    Mono.fromCallable(() -> legacyDao.loadCustomer(customerId))
+        .subscribeOn(Schedulers.boundedElastic());
+~~~
+
+When a Subscriber subscribes:
+
+1. Reactor schedules subscribing to the source on bounded elastic.
+2. The Callable executes on the corresponding worker.
+3. The result or error is emitted into the pipeline.
+4. Downstream operators continue receiving signals on the thread determined by the source or subsequent Scheduler boundaries.
+
+`subscribeOn` is useful for isolating synchronous sources or blocking calls. It does not mean every piece of code inside the Java method building the pipeline runs on that Scheduler. Expressions evaluated by Java before the Publisher is created still run immediately during assembly.
+
+### Distinguishing Assembly Time and Subscription Time
+
+The following code does not offload the blocking call to bounded elastic:
 
 ~~~java
 Mono<Customer> wrong =
@@ -123,9 +123,9 @@ Mono<Customer> wrong =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Java đánh giá đối số của `Mono.just` trước khi gọi `just`. Nếu `loadCustomer` blocking, thread đang lắp ráp pipeline bị chặn ngay tại đó.
+Java evaluates the argument to `Mono.just` before calling `just`. If `loadCustomer` blocks, the thread assembling the pipeline blocks right there.
 
-Dùng nguồn trì hoãn:
+Use a deferred source:
 
 ~~~java
 Mono<Customer> correct =
@@ -133,7 +133,7 @@ Mono<Customer> correct =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Hoặc dùng `defer` khi cần tạo Publisher mới cho từng subscription:
+Or use `defer` when a new Publisher must be created per subscription:
 
 ~~~java
 Mono<Customer> customer =
@@ -141,11 +141,11 @@ Mono<Customer> customer =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Ví dụ `defer` minh họa thời điểm gọi supplier; chỉ dùng bounded elastic nếu phần tạo/subscribe nguồn thực sự thực hiện công việc blocking. Nếu repository là reactive non-blocking, thường không cần chuyển nó sang bounded elastic.
+The `defer` example illustrates when the supplier runs; only use bounded elastic if creating/subscribing the source actually performs blocking work. If the repository is reactive and non-blocking, moving it to bounded elastic is usually unnecessary.
 
-### subscribeOn đặt ở đâu?
+### Where Should subscribeOn Be Placed?
 
-Thông thường, đặt `subscribeOn` gần nguồn giúp người đọc thấy rõ Scheduler dành cho nguồn:
+Typically, placing `subscribeOn` near the source helps readers clearly see which Scheduler is intended for the source:
 
 ~~~java
 Mono<Data> data =
@@ -154,13 +154,13 @@ Mono<Data> data =
         .map(this::transform);
 ~~~
 
-`subscribeOn` tác động theo hướng subscription đi ngược về nguồn, nên đặt nó sau một số toán tử trong chuỗi vẫn có thể ảnh hưởng tới subscription nguồn. Tuy nhiên, nhiều `subscribeOn` lồng nhau thường làm pipeline khó hiểu; trong đa số trường hợp, một `subscribeOn` ở ranh giới nguồn là đủ.
+`subscribeOn` affects the subscription path traveling backward toward the source, so placing it after several operators in the chain can still affect the source subscription. However, multiple stacked `subscribeOn` operators often make pipelines hard to read; in most cases, one `subscribeOn` at the source boundary is enough.
 
-Nếu nguồn tự quản lý Scheduler, ví dụ một toán tử phát theo thời gian có overload nhận Scheduler, hãy đọc hợp đồng của nguồn đó. `subscribeOn` không nhất thiết ghi đè mọi quyết định lập lịch nội bộ của một Publisher bất đồng bộ.
+If the source manages its own Scheduler—for example, a time-emitting operator with an overload taking a Scheduler—check that source's contract. `subscribeOn` does not necessarily override every internal scheduling decision of an asynchronous Publisher.
 
-## 4. publishOn chuyển xử lý downstream
+## 4. publishOn Switches Downstream Processing
 
-`publishOn(scheduler)` tạo một ranh giới thực thi trong chuỗi tín hiệu. Các toán tử downstream nằm sau nó được thực thi trên worker được chọn, cho tới ranh giới `publishOn` tiếp theo.
+`publishOn(scheduler)` creates an execution boundary in the signal chain. Downstream operators after it run on the chosen worker until the next `publishOn` boundary.
 
 ~~~java
 Flux<Integer> values =
@@ -171,17 +171,17 @@ Flux<Integer> values =
         .filter(this::isAccepted);
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Nguồn và `lightTransform` chạy theo thread thực thi upstream.
-- `publishOn` chuyển việc phát tín hiệu downstream sang Scheduler parallel.
-- `cpuHeavyTransform` và `isAccepted` được gọi trên worker downstream đó.
+- The source and `lightTransform` run on the upstream execution thread.
+- `publishOn` switches downstream signal delivery to the `parallel` Scheduler.
+- `cpuHeavyTransform` and `isAccepted` are called on that downstream worker.
 
-Một `publishOn` không chia từng phần tử thành nhiều phép tính song song. Một subscription qua một ranh giới `publishOn` thường xử lý tín hiệu tuần tự trên worker đã chọn. Nếu cần nhiều phần tử được xử lý đồng thời, phải dùng toán tử concurrency hoặc mô hình parallel phù hợp.
+A single `publishOn` does not split elements into parallel computations. A subscription crossing a `publishOn` boundary typically processes signals sequentially on the chosen worker. If multiple elements need concurrent processing, use a concurrency operator or an appropriate parallel model.
 
-### Nhiều publishOn tạo nhiều ranh giới
+### Multiple publishOn Create Multiple Boundaries
 
-Có thể chuyển thread nhiều lần khi loại công việc thay đổi:
+You can switch threads multiple times when the workload type changes:
 
 ~~~java
 Mono<Report> report =
@@ -193,22 +193,22 @@ Mono<Report> report =
         .map(this::writeLegacySummary);
 ~~~
 
-Nguồn đọc dữ liệu blocking chạy trên bounded elastic; phép tính báo cáo chạy trên parallel; bước ghi bằng API blocking được chuyển lại bounded elastic. Mỗi ranh giới có chi phí lập lịch và hàng đợi, vì vậy chỉ thêm khi có lý do rõ ràng.
+The blocking data read runs on bounded elastic; the report calculation runs on parallel; the blocking write step switches back to bounded elastic. Each boundary incurs scheduling and queuing overhead, so add them only when there is a clear reason.
 
-Nếu bước ghi trả về Publisher reactive non-blocking, hãy ghép trực tiếp Publisher đó thay vì chuyển sang bounded elastic chỉ vì nó là thao tác ghi.
+If the write step returns a non-blocking reactive Publisher, compose that Publisher directly instead of switching to bounded elastic merely because it is a write operation.
 
-## 5. So sánh subscribeOn và publishOn
+## 5. Comparing subscribeOn and publishOn
 
-| Tiêu chí | `subscribeOn` | `publishOn` |
+| Criterion | `subscribeOn` | `publishOn` |
 |---|---|---|
-| Điều khiển chính | Nơi subscribe vào nguồn upstream | Nơi xử lý tín hiệu downstream từ ranh giới |
-| Hướng tác động | Subscription đi ngược về nguồn | Tín hiệu đi xuôi tới Subscriber |
-| Vị trí thường đặt | Gần nguồn | Trước nhóm toán tử cần chuyển Scheduler |
-| Số lượng thường cần | Thường một ở ranh giới nguồn | Có thể nhiều khi pipeline đổi loại công việc |
-| Có tự tạo parallelism? | Không | Không |
-| Trường hợp điển hình | Chạy nguồn blocking trên bounded elastic | Chuyển phép tính downstream sang parallel |
+| Primary control | Where subscription enters the upstream source | Where downstream signals are processed from the boundary onward |
+| Direction of effect | Subscription traveling backward toward the source | Signals traveling forward toward the Subscriber |
+| Typical placement | Near the source | Before a group of operators needing a different Scheduler |
+| Typical count | Usually one at the source boundary | Can be multiple when the pipeline changes workload type |
+| Creates parallelism automatically? | No | No |
+| Typical use case | Running a blocking source on `boundedElastic` | Moving downstream computation to `parallel` |
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~java
 Mono<InvoiceView> invoice =
@@ -219,16 +219,16 @@ Mono<InvoiceView> invoice =
         .map(this::toView);
 ~~~
 
-Nguồn JDBC chạy trên bounded elastic. Sau khi dữ liệu được phát, `publishOn` chuyển các bước tính thuế và tạo view sang parallel. Nếu `toView` chỉ là phép biến đổi nhẹ, việc đặt chung sau một ranh giới là hợp lý; không cần thêm Scheduler cho từng `map`.
+The JDBC source runs on bounded elastic. Once data is emitted, `publishOn` moves tax calculation and view creation to parallel. If `toView` is only a lightweight transformation, grouping both after one boundary is sensible; there is no need to add a Scheduler for every single `map`.
 
-Một cách nhớ hữu ích:
+A helpful rule of thumb:
 
-- Dùng `subscribeOn` để chọn nơi nguồn bắt đầu làm việc.
-- Dùng `publishOn` để chọn nơi các bước phía sau nhận và xử lý tín hiệu.
+- Use `subscribeOn` to choose where the source starts working.
+- Use `publishOn` to choose where subsequent steps receive and process signals.
 
-## 6. I/O non-blocking và event loop
+## 6. Non-Blocking I/O and the Event Loop
 
-Một client reactive như WebClient thường thực hiện I/O non-blocking. Trong lúc chờ server, event loop có thể phục vụ các kết nối khác; không cần chuyển mỗi request sang bounded elastic.
+A reactive client such as WebClient typically performs non-blocking I/O. While waiting for the server, the event loop can serve other connections; there is no need to move every request onto bounded elastic.
 
 ~~~java
 Mono<Customer> customer =
@@ -238,7 +238,7 @@ Mono<Customer> customer =
         .bodyToMono(Customer.class);
 ~~~
 
-Nếu thêm một lời gọi blocking vào `map`, ta có thể chặn event loop:
+Adding a blocking call inside `map` can block the event loop:
 
 ~~~java
 Mono<CustomerView> wrong =
@@ -247,7 +247,7 @@ Mono<CustomerView> wrong =
         .map(this::toView);
 ~~~
 
-Hãy bọc riêng phần blocking:
+Wrap just the blocking part:
 
 ~~~java
 Mono<CustomerView> view =
@@ -258,15 +258,15 @@ Mono<CustomerView> view =
     );
 ~~~
 
-Nguồn WebClient tiếp tục dùng cơ chế non-blocking của client. Chỉ lời gọi DAO được cô lập trên bounded elastic. Nếu có thể thay API blocking bằng driver reactive, đó thường là lựa chọn tốt hơn; bounded elastic là ranh giới tương thích hữu ích cho thư viện cũ.
+The WebClient source continues using the client's non-blocking mechanism. Only the DAO call is isolated on bounded elastic. Whenever a blocking API can be replaced by a reactive driver, that is usually the better option; bounded elastic is a practical compatibility boundary for legacy libraries.
 
-Không gọi `block()`, `Thread.sleep()` hoặc `Future.get()` trên event loop hay Scheduler dành cho CPU. Một số thread Reactor được đánh dấu non-blocking và các thao tác chặn như `block()` có thể bị phát hiện, ném lỗi để ngăn việc chặn worker quan trọng.
+Never call `block()`, `Thread.sleep()`, or `Future.get()` on an event loop or a CPU Scheduler. Some Reactor threads are marked non-blocking, and blocking operations like `block()` can be detected and throw an error to prevent stalling critical workers.
 
-## 7. Scheduler không đồng nghĩa với parallelism
+## 7. A Scheduler Does Not Imply Parallelism
 
-Scheduler cung cấp nơi thực thi, còn toán tử quyết định cách các phần tử được xử lý. `publishOn(Schedulers.parallel())` chuyển một chuỗi downstream sang worker CPU; nó không tự chia luồng thành nhiều nhánh.
+A Scheduler provides where execution happens, while operators decide how elements are processed. `publishOn(Schedulers.parallel())` moves a downstream chain onto a CPU worker; it does not automatically split the stream into multiple branches.
 
-Nếu các phép tính độc lập và cần chạy đồng thời, có thể dùng `flatMap` với concurrency giới hạn:
+If computations are independent and need to run concurrently, you can use `flatMap` with bounded concurrency:
 
 ~~~java
 Flux<Score> scores =
@@ -277,9 +277,9 @@ Flux<Score> scores =
     );
 ~~~
 
-Tối đa bốn Publisher con được hoạt động đồng thời. Kết quả có thể phát theo thứ tự hoàn tất, không đảm bảo theo thứ tự nguồn. Nếu cần giữ thứ tự đầu vào, cân nhắc `flatMapSequential`; nếu công việc phải chạy lần lượt, dùng `concatMap`.
+At most four inner Publishers are active concurrently. Results can be emitted in completion order, not guaranteed to follow source order. If input order must be preserved, consider `flatMapSequential`; if work must run sequentially, use `concatMap`.
 
-Với phép tính CPU thuần, Reactor còn cung cấp `ParallelFlux`:
+For pure CPU computations, Reactor also provides `ParallelFlux`:
 
 ~~~java
 Flux<Score> scores =
@@ -290,15 +290,15 @@ Flux<Score> scores =
         .sequential();
 ~~~
 
-`parallel()` chia dữ liệu thành các rail; `runOn` chỉ định Scheduler để xử lý rail; `sequential()` hợp nhất kết quả thành Flux. Việc hợp nhất không nên được xem là bảo đảm thứ tự ban đầu. Chỉ dùng mô hình này khi phép tính độc lập và có thể xử lý song song.
+`parallel()` divides data into rails; `runOn` specifies the Scheduler to process the rails; `sequential()` merges results back into a Flux. Merging should not be assumed to preserve original order. Use this model only when computations are independent and can be processed in parallel.
 
-Concurrency cao không đồng nghĩa với throughput cao. Giới hạn số Publisher con theo CPU, connection pool, quota của dịch vụ và dung lượng hàng đợi.
+High concurrency does not equal high throughput. Bound the number of inner Publishers according to CPUs, connection pools, service quotas, and queue capacity.
 
-## 8. Backpressure tại ranh giới publishOn
+## 8. Backpressure at a publishOn Boundary
 
-`publishOn` phải chuyển tín hiệu từ upstream sang worker downstream. Để làm việc đó, nó dùng hàng đợi nội bộ và prefetch để yêu cầu trước một lượng phần tử từ upstream. Vì vậy, một ranh giới `publishOn` có ảnh hưởng đến demand và bộ nhớ.
+`publishOn` must transfer signals from upstream to the downstream worker. To do so, it uses an internal queue and prefetch to request a batch of elements from upstream in advance. Thus, a `publishOn` boundary affects demand and memory.
 
-Ví dụ có thể điều chỉnh prefetch:
+For example, prefetch can be tuned:
 
 ~~~java
 Flux<Result> results =
@@ -306,23 +306,23 @@ Flux<Result> results =
         .map(this::transform);
 ~~~
 
-Tham số 32 là lượng phần tử được prefetch ở ranh giới này, không phải số thread và cũng không phải số phần tử được xử lý song song. Khi downstream tiêu thụ, demand được điều phối để tiếp tục yêu cầu dữ liệu từ upstream.
+The parameter `32` is the number of elements prefetched at this boundary, not the thread count and not the number of elements processed in parallel. As downstream consumes, demand is coordinated to continue requesting data from upstream.
 
-Cần cân nhắc:
+Considerations:
 
-- Prefetch lớn có thể giữ nhiều phần tử trong hàng đợi và tăng bộ nhớ.
-- Prefetch nhỏ giảm lượng dữ liệu chờ nhưng có thể tăng số lần yêu cầu và làm giảm hiệu quả trong một số nguồn.
-- Một pipeline có nhiều ranh giới publishOn có thể có nhiều hàng đợi.
-- Nếu upstream là nguồn callback không hỗ trợ backpressure, adapter nguồn vẫn cần chính sách buffer/drop/latest/error phù hợp.
-- Nếu downstream chậm, việc chuyển Scheduler không tự làm nguồn phát chậm lại ngoài cơ chế demand mà nguồn hỗ trợ.
+- Large prefetch can retain more elements in the queue and increase memory usage.
+- Small prefetch reduces buffered items, yet can increase request frequency and reduce efficiency for certain sources.
+- A pipeline with multiple `publishOn` boundaries can have multiple queues.
+- If upstream is a callback source that does not support backpressure, the source adapter still needs an appropriate buffer/drop/latest/error policy.
+- If downstream is slow, switching Schedulers does not automatically slow down the source beyond the demand mechanism the source supports.
 
-Không nên tăng prefetch chỉ để che độ trễ xử lý. Hãy đo throughput, latency, queue depth và heap dưới tải đại diện.
+Do not raise prefetch merely to hide processing latency. Measure throughput, latency, queue depth, and heap under representative load.
 
-## 9. Scheduler dùng chung và Scheduler riêng
+## 9. Shared Schedulers vs. Dedicated Schedulers
 
-Các Scheduler lấy từ `Schedulers.parallel()`, `Schedulers.boundedElastic()` và `Schedulers.single()` là các Scheduler dùng chung do Reactor quản lý. Thông thường, ứng dụng không dispose chúng sau mỗi request hoặc subscription.
+Schedulers obtained from `Schedulers.parallel()`, `Schedulers.boundedElastic()`, and `Schedulers.single()` are shared Schedulers managed by Reactor. Normally, applications do not dispose them after each request or subscription.
 
-Nếu một thành phần cần giới hạn tài nguyên riêng, có thể tạo Scheduler tùy chỉnh:
+If a component needs its own resource bounds, you can create a custom Scheduler:
 
 ~~~java
 Scheduler legacyScheduler =
@@ -333,9 +333,9 @@ Scheduler legacyScheduler =
     );
 ~~~
 
-Ví dụ tạo Scheduler với tối đa 12 thread và giới hạn số tác vụ được xếp hàng theo hợp đồng của API. Các giá trị chỉ minh họa; cần chọn theo connection pool, thời gian chờ và tải thực tế.
+This example creates a Scheduler with up to 12 threads and a queued-task limit per the API contract. These values are illustrative; size them according to the connection pool, wait times, and real load.
 
-Dùng Scheduler này cho các lời gọi blocking thuộc thành phần:
+Use this Scheduler for blocking calls belonging to the component:
 
 ~~~java
 Mono<Customer> customer =
@@ -343,7 +343,7 @@ Mono<Customer> customer =
         .subscribeOn(legacyScheduler);
 ~~~
 
-Scheduler tùy chỉnh cần có chủ sở hữu vòng đời. Nếu tạo ở cấp service hoặc ứng dụng, hãy dispose khi thành phần đó shutdown:
+A custom Scheduler needs a lifecycle owner. If created at the service or application level, dispose it when that component shuts down:
 
 ~~~java
 @PreDestroy
@@ -352,15 +352,15 @@ void shutdown() {
 }
 ~~~
 
-Không tạo Scheduler mới trong mỗi lần gọi service. Điều đó có thể làm số thread và hàng đợi tăng liên tục, đồng thời khiến tài nguyên khó được giải phóng.
+Do not create a new Scheduler on every service call. Doing so can cause thread counts and queues to grow continuously and make resources hard to release.
 
-### Chọn giới hạn cho Scheduler blocking
+### Choosing Limits for a Blocking Scheduler
 
-Khi đặt thread cap, hãy đối chiếu với giới hạn connection của database và khả năng xử lý của dịch vụ. Nếu có 12 worker nhưng connection pool chỉ có 4 kết nối, nhiều worker sẽ chờ lấy connection. Nếu tăng worker quá cao, database có thể bị quá tải. Concurrency ở `flatMap`, thread cap, connection pool và timeout cần được thiết kế cùng nhau.
+When setting thread caps, align them with database connection limits and service capacity. If there are 12 workers while the connection pool has only 4 connections, many workers will sit idle waiting to acquire connections. If workers are increased too high, the database can be overwhelmed. Concurrency in `flatMap`, thread caps, connection pools, and timeouts must be designed together.
 
-## 10. Scheduler cho toán tử thời gian
+## 10. Schedulers for Time Operators
 
-Các toán tử như `delayElements`, `interval` và `timeout` cần bộ định thời. Một số overload dùng Scheduler mặc định; một số cho phép truyền Scheduler tường minh.
+Operators like `delayElements`, `interval`, and `timeout` require a timer. Some overloads use a default Scheduler; some accept an explicit Scheduler.
 
 ~~~java
 Flux<Long> ticks =
@@ -370,15 +370,15 @@ Flux<Long> ticks =
     );
 ~~~
 
-Ví dụ tạo tick mỗi giây trên Scheduler được chỉ định. Với pipeline có yêu cầu thời gian rõ ràng, dùng overload nhận Scheduler giúp xác định nơi bộ định thời phát tín hiệu.
+This example produces ticks every second on the specified Scheduler. For pipelines with explicit timing requirements, using the overload accepting a Scheduler makes clear where the timer emits signals.
 
-`publishOn` không thay thế Scheduler của nguồn thời gian. Nếu `Flux.interval` được tạo với Scheduler riêng, nó tiếp tục dùng Scheduler đó để lên lịch tick; `publishOn` có thể chuyển các bước downstream sau tick sang một worker khác.
+`publishOn` does not replace a time source's Scheduler. If `Flux.interval` is created with its own Scheduler, it continues using that Scheduler to schedule ticks; `publishOn` can move downstream steps after each tick to another worker.
 
-Trong kiểm thử, dùng `StepVerifier.withVirtualTime` để kiểm tra toán tử thời gian mà không phải chờ thời gian thực. Tạo Publisher bên trong supplier của `withVirtualTime` để Scheduler ảo có thể được cài trước khi pipeline được lắp ráp.
+In tests, use `StepVerifier.withVirtualTime` to test time operators without waiting in real time. Create the Publisher inside the `withVirtualTime` supplier so the virtual Scheduler can be installed before the pipeline is assembled.
 
-## 11. Scheduler và Reactor Context
+## 11. Schedulers and Reactor Context
 
-Scheduler thay đổi thread thực thi nhưng không làm mất Reactor Context của subscription. Nếu cần mang correlation ID hoặc thông tin request qua các bước bất đồng bộ, hãy dùng Context:
+Schedulers change the execution thread without losing the subscription's Reactor Context. If you need to carry a correlation ID or request details across asynchronous steps, use Context:
 
 ~~~java
 Mono<String> response =
@@ -393,13 +393,13 @@ Mono<String> response =
         .contextWrite(context -> context.put("requestId", requestId));
 ~~~
 
-Context thuộc về subscription, không thuộc về thread. Vì vậy, nó phù hợp hơn ThreadLocal tự quản lý khi pipeline đổi Scheduler. Với MDC hoặc thư viện yêu cầu ThreadLocal, cần tích hợp context propagation đúng phiên bản Reactor và framework.
+Context belongs to the subscription, not to the thread. Therefore, it is far more suitable than self-managed `ThreadLocal` when a pipeline switches Schedulers. For MDC or libraries requiring `ThreadLocal`, configure context propagation compatible with your Reactor and framework version.
 
-Không ghi dữ liệu nhạy cảm vào Context hoặc log chỉ vì nó có sẵn. Chỉ mang metadata cần thiết như correlation ID, trace ID hoặc tenant key theo chính sách bảo mật của ứng dụng.
+Do not place sensitive data into Context or logs simply because it is available. Only carry necessary metadata such as correlation ID, trace ID, or tenant key according to the application's security policy.
 
-## 12. Xử lý lỗi và cancellation qua Scheduler boundary
+## 12. Error Handling and Cancellation Across Scheduler Boundaries
 
-`publishOn` và `subscribeOn` không thay đổi ý nghĩa của tín hiệu lỗi. Nếu upstream phát `onError`, lỗi tiếp tục đi xuống pipeline và có thể được xử lý bằng `onErrorResume`, `onErrorMap` hoặc `doOnError`.
+`publishOn` and `subscribeOn` do not alter the semantics of error signals. If upstream emits `onError`, the error continues down the pipeline and can be handled with `onErrorResume`, `onErrorMap`, or `doOnError`.
 
 ~~~java
 Mono<Result> result =
@@ -411,15 +411,15 @@ Mono<Result> result =
             error -> cache.findResult());
 ~~~
 
-Lỗi từ lời gọi blocking hoặc phép biến đổi downstream đều có thể đi qua chuỗi xử lý lỗi. Đặt recovery tại nơi có đủ ngữ cảnh để quyết định fallback; không dùng hook toàn cục để thay thế xử lý lỗi nghiệp vụ.
+Errors from the blocking call or downstream transformations both pass through the error-handling chain. Place recovery where there is enough context to decide the fallback; do not use global hooks as a substitute for business error handling.
 
-Cancellation cũng truyền qua pipeline khi Subscriber hủy. Một ranh giới Scheduler có thể có công việc đang chờ trong hàng đợi; khi hủy, Reactor cố gắng dừng hoặc loại bỏ công việc không còn cần thiết theo hợp đồng của nguồn và Scheduler.
+Cancellation also propagates through the pipeline when a Subscriber cancels. A Scheduler boundary may have pending work in its queue; upon cancellation, Reactor attempts to stop or discard unneeded work according to the source and Scheduler contracts.
 
-Tuy nhiên, cancellation không bảo đảm dừng một API blocking đang chạy. Thư viện phải hỗ trợ interrupt hoặc cơ chế hủy tương ứng. Nếu lời gọi từ xa đã thực hiện tác dụng phụ, cancellation không tự rollback. Với lệnh ghi, cần idempotency và đối soát trạng thái.
+However, cancellation does not guarantee stopping an actively running blocking API. The library must support interruption or a corresponding cancellation mechanism. If a remote call has already produced side effects, cancellation does not automatically roll them back. For write commands, ensure idempotency and state reconciliation.
 
-## 13. Kiểm thử nơi thực thi
+## 13. Testing Execution Location
 
-Có thể dùng Scheduler riêng có tên để xác nhận một bước downstream được chuyển sang worker mong muốn. Test nên kiểm tra thuộc tính cần thiết thay vì phụ thuộc tên thread mặc định của Reactor.
+You can use a dedicated named Scheduler to verify that a downstream step is switched to the expected worker. Tests should verify required properties rather than relying on Reactor's default thread names.
 
 ~~~java
 @Test
@@ -446,9 +446,9 @@ void publishOnMovesDownstreamWorkToScheduler() {
 }
 ~~~
 
-Scheduler được tạo trong test phải được dispose ngay cả khi assertion thất bại. Điều này tránh để worker tồn tại và ảnh hưởng test khác.
+A Scheduler created in a test must be disposed even if assertions fail. This avoids leaving workers alive to interfere with other tests.
 
-Có thể kiểm thử `subscribeOn` với nguồn deferred:
+You can test `subscribeOn` with a deferred source:
 
 ~~~java
 @Test
@@ -475,49 +475,49 @@ void subscribeOnRunsCallableOnChosenScheduler() {
 }
 ~~~
 
-Các kiểm thử hữu ích khác:
+Other useful tests:
 
-- Xác minh lời gọi blocking chỉ chạy khi có subscription.
-- Xác minh `Mono.just(methodCall())` thực hiện lời gọi trong assembly, còn `fromCallable` trì hoãn nó.
-- Xác minh các bước trước và sau `publishOn` chạy ở ranh giới thread dự kiến.
-- Xác minh cancellation được truyền tới nguồn.
-- Kiểm thử backpressure và prefetch với nguồn có thể quan sát demand.
-- Dùng virtual time để kiểm thử `delayElements`, `interval` hoặc `timeout`.
-- Kiểm tra Scheduler tùy chỉnh được dispose khi thành phần shutdown.
+- Verify a blocking call runs only upon subscription.
+- Verify `Mono.just(methodCall())` runs the call during assembly, while `fromCallable` defers it.
+- Verify steps before and after `publishOn` run on the expected thread boundaries.
+- Verify cancellation propagates to the source.
+- Test backpressure and prefetch with a source that can observe demand.
+- Use virtual time to test `delayElements`, `interval`, or `timeout`.
+- Verify custom Schedulers are disposed when the component shuts down.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-- **`subscribeOn` và `publishOn` giống nhau:** subscribeOn điều khiển subscription tới nguồn; publishOn chuyển việc xử lý tín hiệu downstream từ vị trí của nó.
-- **Đặt publishOn ở cuối làm nguồn chạy trên Scheduler đó:** publishOn tác động các bước downstream; dùng subscribeOn để điều khiển subscription vào nguồn.
-- **`Mono.just(methodCall())` được chuyển thread:** lời gọi Java đã xảy ra trước khi Mono được tạo; dùng `fromCallable` hoặc `defer`.
-- **Một publishOn làm mọi phần tử chạy song song:** một ranh giới publishOn không tự chia chuỗi thành nhiều phép tính đồng thời.
-- **boundedElastic phù hợp với mọi I/O:** I/O non-blocking như WebClient thường nên giữ trên cơ chế event loop của client; boundedElastic dành cho lời gọi blocking.
-- **parallel phù hợp với JDBC:** JDBC blocking giữ worker CPU trong lúc chờ; dùng boundedElastic hoặc driver reactive.
-- **Scheduler có thread là đủ để kiểm soát tải:** vẫn cần giới hạn concurrency, pool, prefetch và hàng đợi.
-- **Mỗi request nên tạo Scheduler riêng:** Scheduler cần được tái sử dụng và quản lý theo vòng đời thành phần.
-- **Cancellation luôn dừng tác vụ blocking:** thư viện ngoài phải hỗ trợ hủy; tác dụng phụ đã commit không tự rollback.
-- **ThreadLocal tự đi theo pipeline:** thread có thể thay đổi; dùng Reactor Context hoặc cơ chế context propagation phù hợp.
+- **`subscribeOn` and `publishOn` are the same:** `subscribeOn` controls subscription to the source; `publishOn` switches downstream signal processing from its position onward.
+- **Placing `publishOn` at the end makes the source run on that Scheduler:** `publishOn` affects downstream steps; use `subscribeOn` to control source subscription.
+- **`Mono.just(methodCall())` gets thread-switched:** the Java call already executed before the Mono was created; use `fromCallable` or `defer`.
+- **One `publishOn` runs all elements in parallel:** a single `publishOn` boundary does not automatically split a chain into concurrent computations.
+- **`boundedElastic` fits all I/O:** non-blocking I/O like WebClient should stay on the client's event loop mechanism; `boundedElastic` is for blocking calls.
+- **`parallel` fits JDBC:** blocking JDBC holds CPU workers while waiting; use `boundedElastic` or a reactive driver.
+- **Having a Scheduler with threads is enough to control load:** you still need limits on concurrency, pools, prefetch, and queues.
+- **Every request should create its own Scheduler:** Schedulers should be reused and managed per component lifecycle.
+- **Cancellation always stops blocking tasks:** external libraries must support cancellation; committed side effects do not roll back automatically.
+- **`ThreadLocal` automatically follows the pipeline:** threads can change; use Reactor Context or an appropriate context propagation mechanism.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercise
 
-Một pipeline tạo báo cáo gồm ba bước:
+A report-generation pipeline consists of three steps:
 
-1. Đọc dữ liệu bằng JDBC đồng bộ.
-2. Tính tổng hợp và phân loại dữ liệu trên tập bản ghi lớn.
-3. Gọi WebClient để gửi kết quả tới dịch vụ báo cáo.
+1. Read data using synchronous JDBC.
+2. Compute aggregations and classifications over a large record set.
+3. Call WebClient to send the result to a reporting service.
 
-Hãy thiết kế pipeline và giải thích:
+Design the pipeline and explain:
 
-1. Vì sao bước JDBC cần được bọc bằng `Mono.fromCallable` và `subscribeOn(Schedulers.boundedElastic())`?
-2. Đặt `publishOn(Schedulers.parallel())` ở đâu để phép tính tổng hợp không chạy trên worker blocking?
-3. Bước WebClient có cần chuyển sang bounded elastic không? Vì sao?
-4. Nếu cần xử lý nhiều báo cáo đồng thời, giới hạn concurrency theo những tài nguyên nào?
-5. Nếu bước JDBC timeout, cancellation có bảo đảm driver dừng truy vấn ngay không?
-6. Nếu tạo Scheduler tùy chỉnh cho JDBC, thành phần nào sở hữu và dispose Scheduler đó?
-7. Viết một kiểm thử xác nhận phép tính chạy trên Scheduler CPU và một kiểm thử xác nhận nguồn JDBC chỉ chạy khi có subscription.
+1. Why must the JDBC step be wrapped with `Mono.fromCallable` and `subscribeOn(Schedulers.boundedElastic())`?
+2. Where should `publishOn(Schedulers.parallel())` be placed so the aggregation computation does not run on a blocking worker?
+3. Does the WebClient step need to switch to bounded elastic? Why or why not?
+4. If multiple reports must be processed concurrently, which resources should bound concurrency?
+5. If the JDBC step times out, does cancellation guarantee the driver stops the query immediately?
+6. If a custom Scheduler is created for JDBC, which component owns and disposes that Scheduler?
+7. Write a test verifying the computation runs on a CPU Scheduler and a test verifying the JDBC source runs only upon subscription.
 
-**Gợi ý:** bọc JDBC trong `fromCallable` và đặt `subscribeOn(boundedElastic)`; chuyển bước tổng hợp bằng `publishOn(parallel)`; giữ WebClient trên cơ chế non-blocking của client. Giới hạn số báo cáo đồng thời theo connection pool, CPU và năng lực dịch vụ đích. Đo queue, thread, connection và latency dưới tải trước khi điều chỉnh.
+**Hint:** wrap JDBC in `fromCallable` and apply `subscribeOn(boundedElastic)`; switch the aggregation step with `publishOn(parallel)`; keep WebClient on the client's non-blocking mechanism. Bound concurrent reports by connection pool, CPU, and target service capacity. Measure queues, threads, connections, and latency under load before tuning.
 
-## Kết luận
+## Conclusion
 
-`subscribeOn` điều khiển nơi subscription đi vào nguồn, còn `publishOn` chuyển việc xử lý các tín hiệu downstream sang Scheduler được chọn. Dùng `parallel` cho phép tính CPU không blocking, `boundedElastic` để cô lập API blocking, và giữ I/O non-blocking trên cơ chế event loop của client reactive. Scheduler không tự tạo parallelism hay bảo đảm giới hạn tải; cần phối hợp concurrency, prefetch, connection pool và timeout. Hãy tạo nguồn blocking theo cách lazy, đặt ranh giới Scheduler tại nơi loại công việc thay đổi, quản lý Scheduler tùy chỉnh theo vòng đời ứng dụng và kiểm thử bằng `StepVerifier`. Nhờ đó, pipeline Reactor có thể kết hợp nhiều loại công việc mà vẫn kiểm soát được thread, demand và cancellation.
+`subscribeOn` controls where subscription enters the source, while `publishOn` switches downstream signal processing to a chosen Scheduler. Use `parallel` for non-blocking CPU computations, `boundedElastic` to isolate blocking APIs, and keep non-blocking I/O on the reactive client's event loop mechanism. A Scheduler does not create parallelism or enforce load limits on its own; coordinate concurrency, prefetch, connection pools, and timeouts. Create blocking sources lazily, place Scheduler boundaries where workload types change, manage custom Schedulers according to application lifecycle, and test with `StepVerifier`. That way, Reactor pipelines can combine multiple workload types while retaining control over threads, demand, and cancellation.

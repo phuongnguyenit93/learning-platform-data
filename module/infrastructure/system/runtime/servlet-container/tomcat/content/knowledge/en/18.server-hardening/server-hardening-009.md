@@ -1,52 +1,52 @@
-# Giảm rò rỉ thông tin trong trang lỗi và header
+# Reducing Information Leakage in Error Pages and Headers
 
-Khi một ứng dụng Java chạy trên Apache Tomcat gặp lỗi, HTTP response có thể vô tình tiết lộ tên và phiên bản máy chủ, tên framework, đường dẫn file trên hệ điều hành, stack trace, đoạn mã JSP, câu SQL, hostname nội bộ hoặc thông tin của dịch vụ phía sau. Những chi tiết này hữu ích cho kỹ sư điều tra sự cố nhưng không nên được gửi nguyên vẹn cho người dùng hoặc người quét Internet.
+When a Java application running on Apache Tomcat encounters an error, the HTTP response can inadvertently disclose the server name and version, framework names, OS file paths, stack traces, JSP code snippets, SQL statements, internal hostnames, or downstream service details. These details help engineers troubleshoot incidents, but they should never be sent raw to users or Internet scanners.
 
-**Hardening trang lỗi và HTTP header** là quá trình giảm thông tin kỹ thuật không cần thiết trong response công khai, trong khi vẫn giữ đúng HTTP status, thông tin hướng dẫn người dùng và khả năng chẩn đoán ở phía server. Với Tomcat, cần làm ở nhiều lớp: `ErrorReportValve` ở Host, `Connector`, `DefaultServlet`, `web.xml`/Servlet/framework, reverse proxy/CDN và hệ thống logging.
+**Hardening error pages and HTTP headers** is the process of trimming unnecessary technical details from public responses while preserving accurate HTTP statuses, user-facing guidance, and server-side diagnostic capability. With Tomcat, this spans multiple layers: `ErrorReportValve` at the Host, `Connector`, `DefaultServlet`, `web.xml`/Servlets/frameworks, reverse proxies/CDNs, and logging systems.
 
-Điều quan trọng: **ẩn tên hoặc phiên bản Tomcat không thay thế việc vá lỗ hổng**. Mục tiêu ở đây là giảm bề mặt lộ thông tin, không tạo cảm giác an toàn giả. Bài học thuộc chương *Bảo vệ máy chủ* của module vận hành Apache Tomcat, dùng ví dụ cho Tomcat 11.0.x và chỉ rõ chỗ cần kiểm tra lại khi dùng nhánh khác.
+Importantly: **hiding Tomcat's name or version does not replace patching vulnerabilities**. The goal here is reducing information exposure, not creating a false sense of security. This lesson belongs to the *Server Hardening* chapter of the Apache Tomcat operations module, using examples for Tomcat 11.0.x and noting where to re-verify when running other branches.
 
-## 1. Tại sao trang lỗi và header có thể làm lộ thông tin?
+## 1. Why can error pages and headers leak information?
 
-### 1.1. Các dấu hiệu giúp nhận diện hệ thống
+### 1.1. Signals that help identify a system
 
-Một response lỗi không được xử lý có thể chứa:
+An unhandled error response may include:
 
-- Banner như `Apache Tomcat/11.0.x` trong trang HTML.
-- Tên Java class và package, ví dụ `com.example.orders.OrderServlet`.
-- Stack trace, số dòng source và đường dẫn đến JSP/Java file.
-- Tên bảng, câu SQL, database driver hoặc JDBC connection URL.
-- Đường dẫn tuyệt đối như `/srv/tomcat-orders/webapps/...` hoặc ổ đĩa Windows.
-- Hostname, địa chỉ IP hoặc cổng nội bộ phía sau load balancer.
-- Giá trị header debug, build number, runtime/framework version.
-- Dữ liệu request: session ID, token, cookie, tài khoản, email, hoặc payload lỗi.
+- Banners such as `Apache Tomcat/11.0.x` inside HTML pages.
+- Java class and package names, e.g., `com.example.orders.OrderServlet`.
+- Stack traces, source line numbers, and paths to JSP/Java files.
+- Table names, SQL statements, database drivers, or JDBC connection URLs.
+- Absolute paths like `/srv/tomcat-orders/webapps/...` or Windows drive letters.
+- Internal hostnames, IP addresses, or ports behind a load balancer.
+- Debug header values, build numbers, runtime/framework versions.
+- Request data: session IDs, tokens, cookies, usernames, emails, or malformed payloads.
 
-Các chi tiết như loại database, đường dẫn mã nguồn và cấu hình triển khai có thể hỗ trợ kẻ tấn công tìm thêm điểm yếu. Đồng thời, log lỗi kỹ thuật đầy đủ **vẫn có giá trị** nếu được giữ ở hệ thống nội bộ với phân quyền, lọc dữ liệu nhạy cảm và thời hạn lưu trữ phù hợp.
+Details such as database type, source paths, and deployment structure can help attackers find further weaknesses. At the same time, full technical error logs **remain valuable** when kept in internal systems with access controls, sensitive-data filtering, and appropriate retention.
 
-### 1.2. Ba nhóm rò rỉ chính
+### 1.2. Three primary leakage categories
 
-| Nhóm | Ví dụ | Vì sao cần xử lý |
+| Category | Examples | Why address it? |
 |---|---|---|
-| **Response body** | Trang 500 chứa stack trace, SQL error, tên Servlet/JSP | Bộc lộ thiết kế và dữ liệu nội bộ |
-| **Response headers** | `Server`, `X-Powered-By`, `X-App-Version`, `Location` có hostname nội bộ | Bộc lộ công nghệ, topology hoặc cấu hình |
-| **Response do lớp khác tạo** | Trang 502 của Nginx, lỗi CDN, JSON lỗi từ gateway | Hardening Tomcat không kiểm soát được nội dung này |
+| **Response body** | 500 page showing stack trace, SQL error, Servlet/JSP names | Exposes internal design and data |
+| **Response headers** | `Server`, `X-Powered-By`, `X-App-Version`, `Location` with internal hostname | Exposes tech stack, topology, or configuration |
+| **Responses generated by other layers** | Nginx 502 page, CDN error, gateway error JSON | Tomcat hardening does not control this content |
 
-Ngoài ra còn có **rò rỉ qua sự khác biệt hành vi**: ví dụ endpoint trả thông điệp khác nhau cho “user không tồn tại” và “password sai” có thể giúp liệt kê tài khoản. Không chỉ tìm tên phiên bản Tomcat; cần kiểm tra cả thông tin nghiệp vụ.
+There is also **leakage via behavioral differences**: for instance, an endpoint returning distinct messages for "user does not exist" vs. "wrong password" aids account enumeration. Look beyond Tomcat version strings; check business-level information exposure as well.
 
-### 1.3. Mục tiêu tối thiểu của một response an toàn
+### 1.3. Minimum goals for a safe response
 
-Với một lỗi server không mong đợi:
+For an unexpected server error:
 
-- Client nhận đúng mã lỗi, thường `500`, và thông điệp chung.
-- Không nhận stack trace, private path, SQL query hoặc credential.
-- Có thể nhận **mã tương quan** do server sinh, không nhạy cảm, để hỗ trợ tra cứu.
-- Server log/tracing lưu exception và context kỹ thuật cần thiết, có lọc secret.
-- Các lỗi phân loại rõ ràng như `400`, `401`, `403`, `404`, `429`, `503` vẫn giữ ý nghĩa đúng.
-- Header phản ánh đúng giao thức; chỉ loại thông tin không cần thiết, không phá cơ chế bảo mật hoặc caching.
+- Clients receive the right status code, typically `500`, and a generic message.
+- No stack traces, private paths, SQL queries, or credentials are returned.
+- A non-sensitive, server-generated **correlation ID** may be included to aid lookup.
+- Server logs/tracing record the exception and technical context with secrets filtered.
+- Explicit errors such as `400`, `401`, `403`, `404`, `429`, and `503` retain accurate semantics.
+- Headers reflect protocol requirements; strip only unneeded details without breaking security mechanisms or caching.
 
-## 2. Lớp nào thật sự tạo response?
+## 2. Which layer actually generates the response?
 
-### 2.1. Một request có thể gặp lỗi ở nhiều tầng
+### 2.1. A request can fail at multiple tiers
 
 ```mermaid
 flowchart TD
@@ -55,57 +55,57 @@ flowchart TD
     P --> T[Tomcat Connector]
     T --> H[Tomcat Host / ErrorReportValve]
     H --> A[Filter / Servlet / Framework]
-    A --> D[Database hoặc downstream API]
+    A --> D[Database or downstream API]
     D -.->|Dependency error| A
     A -.->|Unhandled exception| H
     T -.->|Malformed HTTP / protocol error| C
     H -.->|Container error response| P
-    P -.->|502/504 từ proxy| C
+    P -.->|502/504 from proxy| C
 ```
 
-Một lỗi có thể xuất phát ở:
+An error may originate at:
 
-1. **Edge/CDN:** chặn request, lỗi TLS hoặc request quá lớn.
-2. **Reverse proxy:** timeout upstream, upstream đóng connection, lỗi gateway.
-3. **Tomcat Connector:** request line/header không hợp lệ, protocol-level rejection.
-4. **Host/Context:** không tìm thấy ứng dụng hoặc lỗi khi tạo Context.
-5. **Servlet/JSP/framework:** exception, lỗi validation, authorization.
-6. **Dependency:** database hoặc HTTP API trả lỗi rồi ứng dụng chuyển thành response.
+1. **Edge/CDN:** blocked requests, TLS errors, or oversized requests.
+2. **Reverse proxy:** upstream timeouts, upstream connection closures, gateway errors.
+3. **Tomcat Connector:** invalid request lines/headers, protocol-level rejections.
+4. **Host/Context:** no matching application or Context initialization failures.
+5. **Servlet/JSP/framework:** exceptions, validation failures, authorization denials.
+6. **Dependencies:** databases or HTTP APIs returning errors that the app turns into responses.
 
-Nếu chỉ viết trang lỗi trong `WEB-INF/web.xml`, nó không bảo đảm xử lý lỗi được tạo **trước khi** request vào web application hay lỗi do proxy tạo.
+Defining error pages solely in `WEB-INF/web.xml` does not cover errors generated **before** a request enters the web application or errors created by the proxy.
 
-### 2.2. Lớp chịu trách nhiệm và phạm vi
+### 2.2. Responsible layers and scope
 
-| Thành phần | Kiểm soát | Không tự kiểm soát |
+| Component | Controls | Does not automatically control |
 |---|---|---|
-| `ErrorReportValve` | Trang báo lỗi mặc định do Tomcat xử lý tại Host | JSON do Controller tự viết; error page do proxy sinh |
-| `Connector` | Một số HTTP response headers như `Server` và `X-Powered-By` | Header của CDN/edge; lỗi nghiệp vụ tự render |
-| `DefaultServlet` | Directory listing/static resource behavior | Exception body của ứng dụng tùy biến |
-| `web.xml` / Servlet / framework | Trang lỗi hoặc API error của **Context** đó | Request bị từ chối trước khi Context được chọn |
-| Nginx / gateway | Server banner và lỗi của tầng proxy; có thể thêm/lọc header | Stack trace đã nằm trong body ứng dụng nếu không intercept/chặn |
-| Logging/APM | Dữ liệu điều tra nội bộ | Không tự ngăn client thấy thông điệp lỗi |
+| `ErrorReportValve` | Default error pages handled by Tomcat at the Host | JSON written by Controllers; proxy-generated error pages |
+| `Connector` | Certain HTTP response headers like `Server` and `X-Powered-By` | CDN/edge headers; custom app error bodies |
+| `DefaultServlet` | Directory listing / static resource behavior | Custom application exception bodies |
+| `web.xml` / Servlet / framework | Error pages or API errors for **that Context** | Requests rejected before a Context is selected |
+| Nginx / gateway | Proxy server banner and error pages; can add/hide headers | Stack traces already inside app bodies unless intercepted |
+| Logging/APM | Internal investigation data | Does not stop clients from seeing error messages |
 
-**Nguyên tắc:** xử lý thông tin lỗi ở đúng nơi nó được tạo, và kiểm tra kết quả tại URL bên ngoài nơi người dùng thực sự truy cập.
+**Principle:** fix error disclosure where it originates, and verify results at the external URL actually visited by users.
 
-## 3. Tomcat `ErrorReportValve` và thông tin mặc định
+## 3. Tomcat `ErrorReportValve` and default disclosures
 
-### 3.1. Vai trò của ErrorReportValve
+### 3.1. Role of ErrorReportValve
 
-Apache Tomcat có `org.apache.catalina.valves.ErrorReportValve` để tạo trang HTML báo lỗi khi response lỗi chưa được ứng dụng xử lý theo cách khác. Trong Tomcat 11.0.29, tài liệu mô tả các thuộc tính:
+Apache Tomcat includes `org.apache.catalina.valves.ErrorReportValve` to render HTML error pages when an error response has not already been handled by the application. In Tomcat 11.0.29, documentation describes these attributes:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Attribute | Default | Meaning |
 |---|---|---|
-| `showReport` | `true` | Có thể trình bày custom error message và/hoặc stack trace |
-| `showServerInfo` | `true` | Có thể trình bày thông tin phiên bản Tomcat |
-| `errorCode.nnn` | Không chỉ định | Dùng file HTML UTF-8 cho một HTTP status code |
-| `errorCode.0` | Không chỉ định | File HTML fallback khi chưa có mapping cụ thể |
-| `exceptionType.fullyQualifiedClassName` | Không chỉ định | Trang riêng cho loại exception tương ứng |
+| `showReport` | `true` | Can display custom error messages and/or stack traces |
+| `showServerInfo` | `true` | Can display Tomcat version information |
+| `errorCode.nnn` | Unspecified | Uses a UTF-8 HTML file for a specific HTTP status code |
+| `errorCode.0` | Unspecified | Fallback HTML file when no specific mapping matches |
+| `exceptionType.fullyQualifiedClassName` | Unspecified | Dedicated page for the matching exception class |
 
-Theo **Tomcat Security Considerations**, `ErrorReportValve` mặc định có thể hiển thị stack trace, thậm chí một phần nội dung JSP liên quan đến lỗi. Đó là lý do cần cấu hình tường minh khi đưa ứng dụng lên Internet.
+Per **Tomcat Security Considerations**, `ErrorReportValve` defaults can reveal stack traces and even portions of JSP code related to an error. Explicitly configure it before exposing applications to the Internet.
 
-### 3.2. Cấu hình bảo mật cơ bản tại Host
+### 3.2. Baseline security configuration at the Host
 
-Đặt `Valve` bên trong đúng `Host` của `$CATALINA_BASE/conf/server.xml`:
+Place the `Valve` inside the right `Host` in `$CATALINA_BASE/conf/server.xml`:
 
 ```xml
 <Host name="localhost"
@@ -121,44 +121,44 @@ Theo **Tomcat Security Considerations**, `ErrorReportValve` mặc định có th
 </Host>
 ```
 
-Đây là **đoạn cấu hình minh họa Host**, không phải `server.xml` hoàn chỉnh. Khi áp dụng, giữ lại các cấu hình Host cần thiết như `AccessLogValve` và thành phần hiện có; không thay cả Host chỉ để sao chép ví dụ.
+This is an **illustrative Host snippet**, not a complete `server.xml`. When applying it, preserve required Host elements such as `AccessLogValve` and existing components; never replace the whole Host just to paste an example.
 
-Hiệu quả:
+Effect:
 
-- `showReport="false"`: Tomcat không đưa nội dung report/stack trace của handler này ra response HTML.
-- `showServerInfo="false"`: Tomcat không hiển thị thông tin server trong trang lỗi do handler này tạo.
-- Nếu hai thuộc tính đều false và không có custom error page, tài liệu Tomcat ghi chú phần phản hồi của handler chỉ còn HTTP status code.
+- `showReport="false"`: Tomcat omits error report details/stack traces from HTML responses produced by this handler.
+- `showServerInfo="false"`: Tomcat hides server information on error pages produced by this handler.
+- When both are false and no custom error pages are configured, Tomcat documentation notes the handler's response body contains only the HTTP status code.
 
-**Giới hạn:** đây là biện pháp cho trang lỗi do ErrorReportValve tạo, không có nghĩa mọi response ở mọi tầng không còn rò rỉ.
+**Limitation:** this covers error pages generated by `ErrorReportValve`, not every response across every layer.
 
-### 3.3. Không đặt hai ErrorReportValve cạnh nhau
+### 3.3. Avoid placing two ErrorReportValves side by side
 
-Mỗi Host cần có một chính sách báo lỗi rõ ràng. Nếu một Host đã cấu hình custom error valve hoặc `errorReportValveClass`, không thêm handler khác mà chưa hiểu cách Tomcat khởi tạo default valve và sắp xếp pipeline.
+Each Host needs one clear error-reporting policy. If a Host already configures a custom error valve or `errorReportValveClass`, do not add another handler without understanding how Tomcat initializes the default valve and orders the pipeline.
 
-Cần kiểm tra cấu hình thực tế sau restart:
+Verify actual behavior after restart:
 
-- Host nào đang phục vụ domain công khai?
-- ErrorReportValve có được nạp thành công không?
-- Mỗi Host có một cơ chế fallback mong muốn không?
-- Có framework hoặc servlet riêng ghi response body khác với Valve không?
-- Khi Host không tìm được Context, phản hồi có phù hợp không?
+- Which Host serves the public domain?
+- Did `ErrorReportValve` load cleanly?
+- Does every Host have the intended fallback mechanism?
+- Does a framework or servlet write its own response body bypassing the Valve?
+- When no Context matches on a Host, is the response safe?
 
-### 3.4. `showServerInfo` không phải xóa `Server` header
+### 3.4. `showServerInfo` does not remove the `Server` header
 
-Hai khái niệm dễ bị nhầm:
+Two frequently confused concepts:
 
-- `ErrorReportValve.showServerInfo`: kiểm soát **thông tin phiên bản trong nội dung trang lỗi**.
-- `Connector.server` và `serverRemoveAppProvidedValues`: kiểm soát **HTTP `Server` header**.
+- `ErrorReportValve.showServerInfo`: controls **version info inside error page content**.
+- `Connector.server` and `serverRemoveAppProvidedValues`: control the **HTTP `Server` header**.
 
-Đặt `showServerInfo=false` **không đồng nghĩa** header `Server` bị gỡ. Ngược lại, xóa HTTP `Server` header không tự xóa footer có “Apache Tomcat” trong trang HTML.
+Setting `showServerInfo=false` **does not strip** the `Server` header. Conversely, removing the HTTP `Server` header does not remove the "Apache Tomcat" footer from HTML error pages.
 
-Cần kiểm tra **body và header độc lập**.
+Verify **body and headers independently**.
 
-## 4. Trang lỗi tĩnh được Tomcat quản lý
+## 4. Tomcat-managed static error pages
 
-### 4.1. Khi cần trang lỗi nhất quán toàn Host
+### 4.1. When consistent Host-wide error pages are needed
 
-Một số lỗi được phát sinh ngoài phạm vi ứng dụng, ví dụ không map được Context hoặc không có app-specific error page. Có thể chỉ định trang HTML UTF-8 chung cho ErrorReportValve:
+Some errors arise outside any application, such as an unmapped Context or missing app error pages. You can assign static UTF-8 HTML pages to `ErrorReportValve`:
 
 ```xml
 <Host name="localhost" appBase="webapps">
@@ -172,97 +172,97 @@ Một số lỗi được phát sinh ngoài phạm vi ứng dụng, ví dụ kh�
 </Host>
 ```
 
-Trong cấu hình này, đường dẫn tương đối được hiểu theo `$CATALINA_BASE`. Các file là **file HTML tĩnh** do operator cấp trước, không phải đường URL của webapp.
+Here, relative paths resolve against `$CATALINA_BASE`. These are **static HTML files** supplied by operators beforehand, not webapp URL paths.
 
-File `conf/errors/generic.html` có thể chứa:
+`conf/errors/generic.html` might contain:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>Không thể xử lý yêu cầu</title>
+    <title>Unable to process request</title>
 </head>
 <body>
-    <h1>Không thể xử lý yêu cầu</h1>
-    <p>Vui lòng thử lại sau hoặc liên hệ bộ phận hỗ trợ.</p>
+    <h1>Unable to process request</h1>
+    <p>Please try again later or contact support.</p>
 </body>
 </html>
 ```
 
-Trang cố định không chứa exception message, tên class, đường dẫn máy chủ hoặc dữ liệu request. Việc đưa file vào `conf/errors` chỉ là ví dụ cấu trúc; cần cấp quyền phù hợp cho account chạy Tomcat.
+Static pages contain no exception messages, class names, server paths, or request data. Placing files under `conf/errors` is just a structural example; grant appropriate read permissions to the Tomcat service account.
 
-### 4.2. Giữ HTTP status đúng
+### 4.2. Preserving accurate HTTP status codes
 
-Trang lỗi tùy biến nên giữ mã HTTP của tình huống ban đầu. Không dùng redirect 302 về `/error` rồi trả 200 khiến hệ thống giám sát, client hoặc cache hiểu rằng request thành công.
+Custom error pages should keep the original situation's HTTP status code. Never issue a 302 redirect to `/error` returning 200, which tricks monitoring, clients, and caches into thinking the request succeeded.
 
-Ví dụ kỳ vọng:
+Expected behavior:
 
-| Trường hợp | Status | Nội dung công khai |
+| Case | Status | Public content |
 |---|---:|---|
-| URL không tồn tại | `404` | Trang “Không tìm thấy” |
-| Servlet có exception chưa xử lý | `500` | Trang “Có lỗi xảy ra” |
-| Service tạm thời không đáp ứng | `503` | Thông điệp tạm thời, có thể thêm `Retry-After` theo chính sách |
-| Người dùng thiếu quyền | `403` | Thông điệp không có chi tiết policy nội bộ |
+| URL does not exist | `404` | "Not found" page |
+| Unhandled Servlet exception | `500` | "Something went wrong" page |
+| Service temporarily unavailable | `503` | Temporary notice, optionally with `Retry-After` per policy |
+| User lacks permission | `403` | Message without internal policy details |
 
-Không trả 404 cho mọi lỗi nếu điều đó làm mất ngữ nghĩa nghiệp vụ hoặc che giấu sự cố production.
+Do not return 404 for every error if doing so breaks business semantics or masks production outages.
 
-### 4.3. Khi custom error page không tìm thấy
+### 4.3. When a custom error page file is missing
 
-Theo tài liệu Tomcat 11, nếu `errorCode.nnn` hoặc `errorCode.0` không tìm thấy file phù hợp, ErrorReportValve có thể fallback sang cách tạo response mặc định. Vì thế, nên vẫn giữ `showReport=false` và `showServerInfo=false` để fallback không làm lộ thông tin.
+Per Tomcat 11 documentation, if `errorCode.nnn` or `errorCode.0` cannot find the target file, `ErrorReportValve` can fall back to default response generation. Therefore keep `showReport=false` and `showServerInfo=false` so fallback never leaks information.
 
-Kiểm thử trường hợp file lỗi bị xóa, sai ACL hoặc đường dẫn tương đối được giải thích khác dự kiến.
+Test scenarios where an error file is missing, has wrong ACLs, or resolves differently from expected.
 
-### 4.4. Không đóng gói trang lỗi cấp Host vào một WAR
+### 4.4. Do not package Host-level error pages inside a single WAR
 
-Nếu trang 404 của Host nằm hoàn toàn trong ứng dụng `/orders`, khi `/orders` undeploy hoặc không startup được, handler cấp Host có thể không truy cập được trang đó.
+If a Host's 404 page lives solely inside `/orders`, then when `/orders` is undeployed or fails startup, the Host-level handler cannot access that page.
 
-Tách file lỗi cấp Host ở nguồn hạ tầng Tomcat/instance và quản lý chúng bằng config management. Trang lỗi đặc thù của ứng dụng có thể sống trong WAR riêng và được xử lý qua `web.xml`/framework.
+Keep Host-level error files in Tomcat/instance infrastructure managed via config management. Application-specific error pages can live inside their respective WARs via `web.xml`/frameworks.
 
-## 5. JSON và Proxy Error Report Valve
+## 5. JSON and Proxy Error Report Valves
 
 ### 5.1. `JsonErrorReportValve`
 
-Tomcat 11 có `org.apache.catalina.valves.JsonErrorReportValve` để tạo response lỗi JSON ở lớp Host. Có thể chọn implementation qua thuộc tính `errorReportValveClass` của `Host`; khi cần chỉnh `showReport`, dùng cấu hình Valve phù hợp như tài liệu Host/Valve mô tả.
+Tomcat 11 includes `org.apache.catalina.valves.JsonErrorReportValve` to emit JSON error responses at the Host level. Select the implementation via `Host`'s `errorReportValveClass` attribute; to configure `showReport`, use the appropriate Valve element as documented in the Host/Valve reference.
 
-Các điểm cần hiểu:
+Key points:
 
-- JSON ErrorReportValve **không có cùng tập thuộc tính với HTML ErrorReportValve**.
-- `showReport` mặc định là `true`, nên cần đặt false nếu muốn loại message/description/stack.
-- Khi `showReport=false`, response JSON từ handler này chỉ còn thông tin status code theo tài liệu.
-- Nó không tự áp dụng business error contract, localization hoặc correlation ID của API.
+- `JsonErrorReportValve` **does not share the exact same attribute set as the HTML `ErrorReportValve`**.
+- `showReport` defaults to `true`, so set it to `false` to omit message/description/stack details.
+- With `showReport=false`, JSON output from this handler contains only status code details per documentation.
+- It does not automatically enforce an API's business error contract, localization, or correlation ID.
 
-Đừng giả định chọn một handler JSON cấp Host đồng nghĩa mọi Controller đã tự trả về cùng một JSON schema. Các API endpoint thường cần một exception handler riêng ở ứng dụng.
+Do not assume choosing a Host-level JSON handler makes every Controller automatically return a unified JSON schema. API endpoints usually need their own application-level exception handler.
 
 ### 5.2. `ProxyErrorReportValve`
 
-Tomcat còn có `ProxyErrorReportValve` để điều hướng hoặc proxy lỗi sang nơi khác. Cần đặc biệt cẩn trọng:
+Tomcat also provides `ProxyErrorReportValve` to redirect or proxy errors elsewhere. Exercise special caution:
 
-- `useRedirect=true` có thể gửi thông tin lỗi trong query parameters của redirect URL.
-- `showReport=true` có thể đưa message hoặc chi tiết lỗi vào tham số.
-- Với error proxy từ remote service, có khả năng fallback khi remote error handler không sẵn sàng.
-- URL error handler và log của proxy cần được bảo vệ khỏi thông tin nhạy cảm.
+- `useRedirect=true` can append error details in query parameters of the redirect URL.
+- `showReport=true` can pass error messages or details in parameters.
+- When proxying errors from a remote service, account for fallback behavior when the remote error handler is unavailable.
+- Protect error handler URLs and proxy logs against sensitive data.
 
-Nếu dùng cơ chế này, đặt `showReport=false` và kiểm tra cả redirect URL, response body và fallback. Không chuyển exception/stack trace qua query string; query string có thể được ghi vào access log, browser history và hệ thống giám sát.
+If using this mechanism, set `showReport=false` and inspect redirect URLs, response bodies, and fallback behavior. Never pass exceptions/stack traces via query strings; query strings end up in access logs, browser history, and monitoring tools.
 
-### 5.3. Chọn phương án theo nhu cầu
+### 5.3. Selecting an approach by need
 
-| Cơ chế | Phạm vi | Ưu điểm | Hạn chế |
+| Mechanism | Scope | Advantages | Limitations |
 |---|---|---|---|
-| ErrorReportValve mặc định đã harden | Host/Tomcat fallback | Đơn giản, ít nội dung công khai | Không phải error UX đầy đủ |
-| Static `errorCode.nnn` | Host | Trang đẹp, nhất quán khi app lỗi | Không có dữ liệu động/correlation ID theo request |
-| JsonErrorReportValve | Host | JSON cho lỗi do handler tạo | Khác error contract của app |
-| `<error-page>` trong `web.xml` | Một Context | Trang lỗi ứng dụng riêng | Không xử lý mọi lỗi trước Context |
-| Global exception handler trong framework | API/application | Kiểm soát validation, JSON schema, correlation | Cần xử lý mọi exception path và status |
-| Gateway/proxy error page | Public edge | Bao phủ 502/504 khi backend chết | Phải tránh thay status hoặc che mọi body API ngoài ý muốn |
+| Hardened default `ErrorReportValve` | Host/Tomcat fallback | Simple, minimal public content | Not a rich error UX |
+| Static `errorCode.nnn` | Host | Branded, consistent when app fails | No dynamic data/per-request correlation ID |
+| `JsonErrorReportValve` | Host | JSON for container-generated errors | Differs from app error contracts |
+| `<error-page>` in `web.xml` | Single Context | App-specific error pages | Does not catch errors before Context selection |
+| Global exception handler in framework | API/application | Controls validation, JSON schema, correlation | Must cover all exception paths and statuses |
+| Gateway/proxy error page | Public edge | Covers 502/504 when backend is down | Must avoid altering statuses or masking valid API bodies |
 
-Một hệ thống production thường dùng **nhiều cơ chế bổ trợ** thay vì chỉ một cấu hình duy nhất.
+Production systems commonly combine **multiple complementary mechanisms** rather than relying on one configuration alone.
 
-## 6. Trang lỗi của Servlet và `web.xml`
+## 6. Servlet error pages and `web.xml`
 
-### 6.1. Cấu hình `<error-page>`
+### 6.1. Configuring `<error-page>`
 
-Jakarta Servlet cho phép định nghĩa trang lỗi cho HTTP status code và exception class. Ví dụ cấu hình bên trong một deployment descriptor hợp lệ:
+Jakarta Servlet supports declaring error pages for HTTP status codes and exception classes. Example inside a valid deployment descriptor:
 
 ```xml
 <error-page>
@@ -281,25 +281,25 @@ Jakarta Servlet cho phép định nghĩa trang lỗi cho HTTP status code và ex
 </error-page>
 ```
 
-Đặt JSP lỗi dưới `WEB-INF` để người dùng không gọi trực tiếp view nội bộ. JSP nên là một template **tĩnh hoặc chỉ nhận dữ liệu đã được kiểm soát**, không tự in:
+Place error JSPs under `WEB-INF` so users cannot request internal views directly. Error JSPs should be **static templates or render only server-controlled data**, never printing raw exception details:
 
 ```jsp
-<%-- Ví dụ KHÔNG an toàn, không dùng trong production --%>
+<%-- UNSAFE example; NEVER use in production --%>
 <%= exception %>
 <%= request.getAttribute("jakarta.servlet.error.message") %>
 ```
 
-In exception trực tiếp có thể đưa tên class, stack trace, SQL message hoặc dữ liệu người dùng ra client.
+Printing exceptions directly can expose class names, stack traces, SQL messages, or user data to clients.
 
-### 6.2. `sendError` khác `setStatus`
+### 6.2. `sendError` differs from `setStatus`
 
-Theo Servlet specification:
+Per the Servlet specification:
 
-- `response.sendError(status)` báo tình trạng lỗi cho container; các mapping `<error-page>` phù hợp có thể được dùng.
-- `response.setStatus(status)` chỉ đặt status; nó không nhất thiết kích hoạt xử lý trang lỗi giống `sendError`.
-- Nếu response đã **committed**, ứng dụng có thể không thay được body/header; `sendError` có thể ném `IllegalStateException`.
+- `response.sendError(status)` signals an error condition to the container; matching `<error-page>` mappings may be invoked.
+- `response.setStatus(status)` only sets the status code; it does not necessarily trigger error-page handling like `sendError`.
+- If the response is already **committed**, the application may be unable to alter headers/body; `sendError` can throw `IllegalStateException`.
 
-Ví dụ:
+Example:
 
 ```java
 if (order == null) {
@@ -308,11 +308,11 @@ if (order == null) {
 }
 ```
 
-Không gọi `sendError` sau khi đã flush phần HTML nhạy cảm. Với streaming/SSE/download, cần dự tính thất bại trước khi commit response hoặc có cách xử lý gián đoạn riêng.
+Never call `sendError` after sensitive HTML has already been flushed. For streaming/SSE/downloads, anticipate failures before committing the response or handle mid-stream interruptions cleanly.
 
-### 6.3. Exception handler của ứng dụng nên che chi tiết
+### 6.3. Application exception handlers should mask details
 
-Một Servlet có thể đăng ký làm đích trang lỗi:
+A Servlet can be registered as an error-page target:
 
 ```xml
 <servlet>
@@ -335,11 +335,11 @@ Một Servlet có thể đăng ký làm đích trang lỗi:
 </error-page>
 ```
 
-Đoạn trên chưa phải file `web.xml` hoàn chỉnh. URL error handler là route có thể bị request trực tiếp nếu không hạn chế; mã trong handler phải an toàn cả khi thiếu các `jakarta.servlet.error.*` attributes. Có thể bổ sung filter/constraint để chỉ cho dispatch lỗi phù hợp theo thiết kế.
+This snippet is not a complete `web.xml`. An error-handler URL can be requested directly unless restricted; handler code must remain safe even when `jakarta.servlet.error.*` attributes are absent. Add filters/constraints if appropriate so only valid error dispatches invoke it.
 
-### 6.4. Ví dụ Servlet tạo response JSON an toàn
+### 6.4. Example Servlet producing a safe JSON response
 
-Ví dụ API cần trả lỗi dạng Problem Details tối giản:
+Example API returning minimal Problem Details errors:
 
 ```java
 import jakarta.servlet.RequestDispatcher;
@@ -369,9 +369,9 @@ public final class SafeErrorServlet extends HttpServlet {
 
         String requestId = UUID.randomUUID().toString();
 
-        // Không đọc getMessage() hoặc stack trace để gửi ra client.
-        // Exception đầy đủ nên được ghi ở logging layer nội bộ,
-        // gắn cùng correlation ID và tuân thủ chính sách lọc secret.
+        // Never read getMessage() or stack traces to send to clients.
+        // Full exceptions belong in internal logging layers,
+        // linked by correlation ID and obeying secret-redaction policies.
 
         response.setStatus(status);
         response.setContentType("application/problem+json");
@@ -382,8 +382,8 @@ public final class SafeErrorServlet extends HttpServlet {
         String title = status == 404
                 ? "Not Found" : "Request failed";
 
-        // Chỉ ghép giá trị kiểm soát từ server; trong hệ thống thật
-        // nên dùng JSON serializer thay vì tự ghép input từ client.
+        // Concatenate only server-controlled values; in real apps
+        // use a JSON serializer rather than manually concatenating client input.
         response.getWriter().write(
                 "{\"type\":\"about:blank\","
                 + "\"title\":\"" + title + "\","
@@ -393,37 +393,37 @@ public final class SafeErrorServlet extends HttpServlet {
 }
 ```
 
-Đây là ví dụ độc lập để giải thích cơ chế; `UUID` trong handler không tự có liên hệ với log nếu logging không dùng cùng ID. Trong production, nên sinh **correlation ID từ đầu request** và truyền vào logger/trace, rồi chỉ đưa một mã hợp lệ, không chứa PII, vào response.
+This standalone example illustrates the mechanism; a `UUID` generated inside the handler does not match logs unless the logging layer uses the same ID. In production, generate the **correlation ID at request entry**, propagate it to loggers/traces, and return only a valid, PII-free identifier in responses.
 
-**Cẩn thận:** một error handler được gọi sau lỗi đăng nhập không nên xóa nhầm header `WWW-Authenticate`; một handler dùng chung phải tôn trọng HTTP status và header nghiệp vụ thích hợp.
+**Caution:** an error handler invoked after an authentication failure must not inadvertently strip `WWW-Authenticate`; shared handlers must respect proper HTTP statuses and functional headers.
 
-### 6.5. Logging exception cần làm ở nơi riêng
+### 6.5. Exception logging belongs in a dedicated place
 
-Không chỉ ghi log trong Servlet tạo trang lỗi, vì:
+Do not log exceptions solely inside the error-page Servlet, because:
 
-- Exception có thể đã được framework/container log.
-- Error handler có thể không chạy nếu lỗi xảy ra trước Context.
-- Request có thể bị commit trước khi handler chạy.
-- Việc log lại toàn bộ exception nhiều lần làm tăng nhiễu và dung lượng lưu trữ.
+- The framework/container may have already logged the exception.
+- The error handler may not run if failure occurred prior to the Context.
+- The response may have committed before the handler executed.
+- Re-logging entire exceptions repeatedly creates noise and storage bloat.
 
-Thiết kế logging tập trung có correlation ID và phân loại severity, đồng thời tránh duplicate stack trace không cần thiết.
+Design centralized logging with correlation IDs and severity classification while avoiding duplicate stack traces.
 
-## 7. Header `Server` của Tomcat Connector
+## 7. Tomcat Connector `Server` header
 
-### 7.1. Mặc định Tomcat 11 có thể không gửi `Server`
+### 7.1. Tomcat 11 may omit `Server` by default
 
-Theo HTTP Connector Configuration Reference của Tomcat 11:
+Per Tomcat 11's HTTP Connector Configuration Reference:
 
-- `server`: nếu được cấu hình, giá trị này **ghi đè** `Server` header do web application đặt.
-- Nếu `server` không được cấu hình, Tomcat dùng giá trị do ứng dụng đặt, **nếu có**.
-- Nếu ứng dụng không đặt và `server` không được cấu hình, **không có `Server` header**.
-- `serverRemoveAppProvidedValues`: nếu true và `server` không được đặt, giá trị `Server` do ứng dụng cung cấp bị loại khỏi response; mặc định false.
+- `server`: if configured, **overrides** any `Server` header set by the web application.
+- If `server` is unset, Tomcat uses whatever value the application set, **if any**.
+- If neither the app nor `server` sets it, **no `Server` header is sent**.
+- `serverRemoveAppProvidedValues`: if true and `server` is unset, removes any app-provided `Server` header from responses; defaults to false.
 
-Không sao chép bài hướng dẫn Tomcat đời cũ cho rằng **mọi bản Tomcat luôn gửi banner `Apache-Coyote/1.1`**. Hành vi thực tế phụ thuộc phiên bản và các lớp phía trước.
+Do not copy legacy Tomcat tutorials claiming **every Tomcat always sends `Apache-Coyote/1.1`**. Actual behavior depends on version and upstream layers.
 
-### 7.2. Cấu hình chặn `Server` do ứng dụng tự đặt
+### 7.2. Blocking application-supplied `Server` headers
 
-Ví dụ HTTP Connector NIO:
+NIO HTTP Connector example:
 
 ```xml
 <Connector
@@ -433,13 +433,13 @@ Ví dụ HTTP Connector NIO:
     serverRemoveAppProvidedValues="true" />
 ```
 
-Trong ví dụ, ta **không** cấu hình `server` và yêu cầu loại bỏ `Server` header được ứng dụng cung cấp. Nếu một proxy nằm phía trước, proxy có thể tự phát header `Server` của **chính proxy**; cách cấu hình ở Tomcat không can thiệp được chuyện đó.
+Here we **omit** `server` and strip any `Server` header provided by the application. If a proxy sits in front, the proxy may inject **its own** `Server` header; Tomcat config cannot prevent that.
 
-Không đặt `server="Apache Tomcat/11.0.29"` hoặc banner phiên bản thật trong production chỉ để dễ kiểm tra node.
+Do not set `server="Apache Tomcat/11.0.29"` or real version banners in production merely to identify nodes easily.
 
-### 7.3. `server="..."` không phải cách xóa header
+### 7.3. `server="..."` does not remove the header
 
-Ví dụ:
+Example:
 
 ```xml
 <Connector
@@ -449,13 +449,13 @@ Ví dụ:
     serverRemoveAppProvidedValues="true" />
 ```
 
-Khi `server` được đặt, Tomcat có thể phát giá trị `WebServer` vào `Server` header. Theo docs, thuộc tính `serverRemoveAppProvidedValues` lúc đó **không còn tác dụng thực tế** vì `server` đã override.
+When `server` is set, Tomcat emits `WebServer` in the `Server` header. Per docs, `serverRemoveAppProvidedValues` then has **no practical effect** because `server` overrides it.
 
-Đổi sang banner chung chỉ là **ẩn bớt thông tin**, không xóa header. Tránh tạo cảm giác đã xóa sạch footprint; headers và body từ proxy/framework vẫn có thể nhận diện stack.
+Swapping in a generic banner merely **masks details** rather than removing the header. Avoid assuming your footprint is invisible; proxy/framework headers and bodies can still reveal the stack.
 
-### 7.4. Phân biệt banner từ Tomcat và Nginx
+### 7.4. Distinguishing Tomcat banners from Nginx banners
 
-Giả sử `curl -I https://example.test` trả:
+Suppose `curl -I https://example.test` returns:
 
 ```http
 HTTP/2 200
@@ -463,22 +463,22 @@ server: nginx
 content-type: text/html
 ```
 
-Điều này không chứng minh Tomcat đã phát `Server: nginx`. Có thể Nginx đang tự thêm header. Muốn xác định nguồn phát:
+This does not prove Tomcat sent `Server: nginx`. Nginx itself is likely adding the header. To determine the origin:
 
-1. Kiểm tra URL public qua CDN/proxy.
-2. Kiểm tra HTTP backend Tomcat trên mạng staging nội bộ.
-3. So sánh header và lỗi ở từng hop.
-4. Xác định HTTP response body do ai tạo khi 404/500/502 xảy ra.
+1. Check the public URL through CDN/proxy.
+2. Check Tomcat's HTTP backend on the internal staging network.
+3. Compare headers and error pages at each hop.
+4. Determine which component generates bodies for 404/500/502 responses.
 
-Không mở Connector backend ra Internet chỉ để thử header; dùng mạng quản trị đã giới hạn.
+Never expose the backend Connector to the Internet just to test headers; use a restricted management network.
 
-## 8. Header `X-Powered-By` và header debug khác
+## 8. `X-Powered-By` and other debug headers
 
-### 8.1. `xpoweredBy` của Tomcat
+### 8.1. Tomcat's `xpoweredBy`
 
-Thuộc tính `xpoweredBy` của Connector quảng bá hỗ trợ Servlet specification nếu bật. Tomcat 11 đặt giá trị mặc định `false`.
+The Connector's `xpoweredBy` attribute advertises Servlet specification support when enabled. Tomcat 11 defaults this to `false`.
 
-Ví dụ:
+Example:
 
 ```xml
 <Connector port="8080"
@@ -486,54 +486,54 @@ Ví dụ:
            xpoweredBy="false" />
 ```
 
-Đặt `xpoweredBy=false` không đảm bảo không có bất kỳ header `X-Powered-By` nào, vì ứng dụng/framework/reverse proxy vẫn có thể tự thêm một header cùng tên. Cần rà tất cả thành phần.
+Setting `xpoweredBy=false` does not guarantee no `X-Powered-By` header appears, since applications, frameworks, or reverse proxies can add their own header with the same name. Audit all components.
 
-### 8.2. Các header nên kiểm tra theo nguồn phát
+### 8.2. Headers to audit by origin
 
-| Header | Khi nào đáng lo? | Hành động |
+| Header | When concerning? | Action |
 |---|---|---|
-| `Server` | Phát tên/phiên bản server không cần thiết | Xác định nguồn: Tomcat, proxy, CDN |
-| `X-Powered-By` | Bộc lộ Servlet/framework/platform | Tắt ở Connector và framework nếu không cần |
-| `X-App-Version` / `X-Build-Id` | Lộ commit/version nội bộ | Chuyển sang log/metric nội bộ hoặc endpoint có auth |
-| `X-Debug` / `X-Exception` | Lộ trạng thái code hoặc lỗi | Xóa khỏi public response; sửa handler tạo header |
-| `X-Backend-Node` / `X-Upstream` | Lộ hostname/IP/topology | Không gửi public; giữ ở tracing nội bộ nếu cần |
-| `X-Trace-Id` / `X-Request-Id` | Mã tương quan, thường không bí mật | Có thể giữ nếu ID không chứa PII hoặc token |
-| `Location` | Redirect tới hostname/port nội bộ | Cấu hình proxy-aware URL generation |
-| `Set-Cookie` | Lộ session token qua logs hoặc flags yếu | `Secure`, `HttpOnly`, `SameSite` và kiểm soát log |
-| `Via` | Có thể cho thấy một proxy hop | Đánh giá theo yêu cầu protocol/vận hành; không xóa mù quáng |
+| `Server` | Discloses unneeded server name/version | Identify source: Tomcat, proxy, CDN |
+| `X-Powered-By` | Exposes Servlet/framework/platform | Disable in Connector and framework if unneeded |
+| `X-App-Version` / `X-Build-Id` | Exposes internal commit/version | Move to internal logs/metrics or authenticated endpoints |
+| `X-Debug` / `X-Exception` | Exposes code state or errors | Remove from public responses; fix generating handlers |
+| `X-Backend-Node` / `X-Upstream` | Exposes hostname/IP/topology | Never send publicly; keep in internal tracing if needed |
+| `X-Trace-Id` / `X-Request-Id` | Correlation ID, normally non-secret | Safe to keep if ID holds no PII or tokens |
+| `Location` | Redirects to internal hostname/port | Configure proxy-aware URL generation |
+| `Set-Cookie` | Leaks session tokens via logs or weak flags | Enforce `Secure`, `HttpOnly`, `SameSite`, and log controls |
+| `Via` | May reveal a proxy hop | Evaluate per protocol/ops needs; never strip blindly |
 
-Không phải header nào tiết lộ một chút thông tin kỹ thuật cũng là lỗ hổng. Ví dụ `Via` có vai trò trong cơ chế HTTP proxy; thay đổi nó cần tuân thủ giao thức. Tập trung vào thông tin **không cần thiết hoặc nhạy cảm**, không tối đa hóa số header bị xóa.
+Not every header disclosing minor technical metadata is a vulnerability. `Via`, for example, serves an HTTP proxy protocol role; altering it must respect protocol rules. Focus on **unnecessary or sensitive information**, not maximizing the number of deleted headers.
 
-### 8.3. Không xóa header thiết yếu chỉ để “sạch”
+### 8.3. Never delete essential headers just to look "clean"
 
-Những header như `Content-Type`, `Content-Length`, `Content-Encoding`, `Cache-Control`, `Vary`, `WWW-Authenticate`, `Retry-After` và `Set-Cookie` có thể cần thiết cho hoạt động đúng của client.
+Headers such as `Content-Type`, `Content-Length`, `Content-Encoding`, `Cache-Control`, `Vary`, `WWW-Authenticate`, `Retry-After`, and `Set-Cookie` may be vital for proper client operation.
 
-Ví dụ:
+Examples:
 
-- Xóa `WWW-Authenticate` khỏi response 401 BASIC có thể làm hỏng login flow.
-- Xóa `Content-Type` khiến browser đoán kiểu nội dung.
-- Xóa `Vary` không đúng cách có thể gây lỗi cache giữa các client.
-- Xóa `Cache-Control` có thể khiến nội dung riêng tư bị lưu cache không mong muốn.
+- Removing `WWW-Authenticate` from a 401 BASIC response breaks the login flow.
+- Removing `Content-Type` forces browsers into MIME sniffing.
+- Removing `Vary` improperly causes cross-client cache bugs.
+- Removing `Cache-Control` can cause private content to be cached unintentionally.
 
-Hardening đúng là **giảm rò rỉ mà giữ tính đúng đắn của HTTP**.
+Proper hardening **reduces leakage while preserving HTTP correctness**.
 
-### 8.4. Header rò rỉ không chỉ có ở response 200
+### 8.4. Header leaks do not happen only on 200 responses
 
-Kiểm tra 301/302 redirect, 400 parsing error, 401, 403, 404, 405, 413, 429, 500, 502, 503 và 504. Một filter/framework có thể chỉ thêm/xóa header trên luồng thành công mà bỏ qua error dispatch.
+Check 301/302 redirects, 400 parse errors, 401, 403, 404, 405, 413, 429, 500, 502, 503, and 504. A filter/framework might add/strip headers only on success paths while skipping error dispatches.
 
-Khi stream/download/Servlet async gặp lỗi, response có thể đã commit; logic thêm/xóa header quá muộn sẽ không có tác dụng. Phải bố trí middleware/filter đúng thời điểm.
+When streaming/downloading/async Servlets fail, the response may already be committed; middleware running too late cannot alter headers. Position filters/middleware early enough in the pipeline.
 
-## 9. Bảo vệ directory listing và trang hệ thống mặc định
+## 9. Protecting directory listings and default system pages
 
-### 9.1. `DefaultServlet` cũng có thể hiện server version
+### 9.1. `DefaultServlet` can also display server versions
 
-Tomcat DefaultServlet quản lý static resource và có thể tạo directory listing. Trong Tomcat 11:
+Tomcat's `DefaultServlet` serves static resources and can generate directory listings. In Tomcat 11:
 
-- `listings=false` là mặc định.
-- `showServerInfo=true` là mặc định **khi directory listing được bật**.
-- `debug=0` là mặc định.
+- `listings=false` is the default.
+- `showServerInfo=true` is the default **when directory listing is enabled**.
+- `debug=0` is the default.
 
-Nếu một ứng dụng cần directory listing, không nên để footer/version information xuất hiện công khai:
+If an application requires directory listings, never let version footers appear publicly:
 
 ```xml
 <servlet>
@@ -554,41 +554,41 @@ Nếu một ứng dụng cần directory listing, không nên để footer/versi
 </servlet>
 ```
 
-Đây chỉ là phần định nghĩa servlet minh họa, chưa bao gồm servlet mapping và toàn bộ descriptor; không cần override nếu global `conf/web.xml` đã bảo đảm không có listing. Với cấu hình Tomcat-specific có thể dùng `/WEB-INF/tomcat-web.xml`.
+This is an illustrative servlet definition excerpt without servlet mappings or the full descriptor; no override is needed if global `conf/web.xml` already disables listings. For Tomcat-specific overrides, `/WEB-INF/tomcat-web.xml` can be used.
 
-### 9.2. Tắt listing chưa đủ bảo vệ file
+### 9.2. Disabling listings is not enough to protect files
 
-Nếu `/public/backup.sql` tồn tại trong webroot, `listings=false` không ngăn client tải file bằng URL trực tiếp. Do đó:
+If `/public/backup.sql` sits in webroot, `listings=false` does not stop clients from downloading it by direct URL. Therefore:
 
-- Đặt backup, file config, secret và log ngoài document root.
-- Không mount cả thư mục `CATALINA_BASE` làm public resource.
-- Tránh dùng proxy `alias` trỏ vào `webapps` hoặc thư mục dự án rộng.
-- Kiểm tra `META-INF/resources` của JAR vì có thể phục vụ asset công khai theo Servlet spec.
-- Không cho endpoint download đọc path tùy ý từ client.
+- Keep backups, config files, secrets, and logs outside document root.
+- Never mount all of `CATALINA_BASE` as a public resource.
+- Avoid proxy `alias` directives pointing into `webapps` or broad project folders.
+- Inspect `META-INF/resources` in JARs, as the Servlet spec allows serving public assets from there.
+- Never let download endpoints read arbitrary client-supplied paths.
 
-### 9.3. Gỡ ứng dụng mặc định không cần dùng
+### 9.3. Remove unneeded default applications
 
-Theo Tomcat Security Considerations:
+Per Tomcat Security Considerations:
 
-- `ROOT` và `docs` mặc định có thể lộ phiên bản trong nội dung.
-- `examples` nên được gỡ khỏi môi trường nhạy cảm.
-- `manager` và `host-manager` cần bị loại bỏ hoặc chỉ truy cập từ mạng quản trị, có phân quyền mạnh.
+- Default `ROOT` and `docs` can expose version details in content.
+- `examples` should be removed from sensitive environments.
+- `manager` and `host-manager` should be removed or restricted to management networks with strong authorization.
 
-Trang index mặc định xuất hiện khi client gọi IP hoặc hostname chưa cấu hình là một nguồn rò rỉ dễ bị bỏ sót. Không chỉ test context path của ứng dụng chính.
+Default index pages served when clients hit bare IPs or unmapped hostnames are an easily overlooked leak. Never test only the primary application's context path.
 
-## 10. `HttpHeaderSecurityFilter` và các header tăng bảo vệ
+## 10. `HttpHeaderSecurityFilter` and defensive security headers
 
-### 10.1. Header bảo mật không trực tiếp xóa banner
+### 10.1. Security headers do not directly strip banners
 
-Tomcat có `org.apache.catalina.filters.HttpHeaderSecurityFilter` giúp thêm các header:
+Tomcat provides `org.apache.catalina.filters.HttpHeaderSecurityFilter` to add headers such as:
 
 - `Strict-Transport-Security` (HSTS).
-- `X-Frame-Options` để giảm clickjacking.
-- `X-Content-Type-Options: nosniff` để hạn chế MIME sniffing.
+- `X-Frame-Options` to mitigate clickjacking.
+- `X-Content-Type-Options: nosniff` to curb MIME sniffing.
 
-Các header này **không thay thế** việc tắt stack trace trong trang lỗi hay xóa `Server`/`X-Powered-By`. Chúng là lớp phòng vệ riêng, quan trọng khi công khai web application.
+These headers **do not replace** disabling stack traces on error pages or hiding `Server`/`X-Powered-By`. They are a distinct defense layer critical for public web applications.
 
-### 10.2. Ví dụ cấu hình Filter trong ứng dụng
+### 10.2. Example Filter configuration in an application
 
 ```xml
 <filter>
@@ -617,39 +617,39 @@ Các header này **không thay thế** việc tắt stack trace trong trang lỗ
 </filter-mapping>
 ```
 
-Đây là phần tử bên trong một `web.xml` hợp lệ. Tùy ứng dụng, `DENY` có thể chặn iframe hợp pháp; dùng `SAMEORIGIN` hoặc CSP `frame-ancestors` phù hợp khi có yêu cầu nhúng hợp pháp.
+This belongs inside a valid `web.xml`. Depending on the app, `DENY` can break legitimate iframes; use `SAMEORIGIN` or CSP `frame-ancestors` where framing is legitimately required.
 
-### 10.3. Đặt HSTS ở nơi hiểu được kết nối HTTPS bên ngoài
+### 10.3. Enforce HSTS where external HTTPS is understood
 
-Filter chỉ thêm HSTS cho request được container nhìn nhận là secure. Nếu TLS terminate ở reverse proxy nhưng Tomcat thấy backend HTTP, cần cấu hình nhận diện HTTPS thật từ proxy **đáng tin cậy** hoặc đặt HSTS ở edge.
+The Filter adds HSTS only on requests the container considers secure. If TLS terminates at a reverse proxy while Tomcat sees backend HTTP, configure trusted-proxy HTTPS detection properly or emit HSTS at the edge.
 
-Không tin trực tiếp header như `X-Forwarded-Proto` do client Internet gửi nếu không có chính sách trusted proxies. Proxy phải ghi đè/chuẩn hóa header từ bên ngoài.
+Never blindly trust `X-Forwarded-Proto` from Internet clients without a `trustedProxies` policy. The proxy must overwrite/normalize external headers.
 
-Không bật `includeSubDomains`/`preload` mà chưa kiểm kê mọi subdomain và khả năng phục vụ HTTPS, vì chính sách đó có thể khó rollback trên browser.
+Never enable `includeSubDomains`/`preload` without inventorying every subdomain and its HTTPS readiness, as those directives are hard to roll back in browsers.
 
-### 10.4. CSP, Referrer-Policy và cookie policy
+### 10.4. CSP, Referrer-Policy, and cookie policies
 
-Ngoài filter tích hợp, ứng dụng/proxy có thể đặt:
+Beyond built-in filters, applications/proxies can set:
 
-- `Content-Security-Policy`: giới hạn nguồn script/style/frame theo ứng dụng.
-- `Referrer-Policy`: giới hạn dữ liệu URL bị gửi qua Referer.
-- `Permissions-Policy`: giới hạn một số browser feature.
-- `Cache-Control: no-store` cho response nhạy cảm.
-- `Set-Cookie` với `Secure`, `HttpOnly`, `SameSite` theo use case.
+- `Content-Security-Policy`: restricts script/style/frame origins per app.
+- `Referrer-Policy`: limits URL leakage via `Referer`.
+- `Permissions-Policy`: restricts specific browser features.
+- `Cache-Control: no-store` on sensitive responses.
+- `Set-Cookie` with `Secure`, `HttpOnly`, and `SameSite` per use case.
 
-Các header này cần thiết kế từ thực tế frontend. Không đặt CSP quá rộng chỉ để “có header”; không copy một chính sách `default-src *` rồi kỳ vọng hiệu quả.
+Design these headers from actual frontend requirements. Never deploy overly broad CSPs just to "check a header box," nor paste `default-src *` expecting protection.
 
-## 11. Reverse proxy, Nginx và các header khác nguồn
+## 11. Reverse proxies, Nginx, and headers from other sources
 
-### 11.1. Proxy có banner riêng
+### 11.1. Proxies have their own banners
 
-Ngay cả khi Tomcat không trả `Server`, Nginx có thể trả:
+Even when Tomcat sends no `Server` header, Nginx can emit:
 
 ```http
 Server: nginx/1.xx.x
 ```
 
-Nginx có directive:
+Nginx provides this directive:
 
 ```nginx
 server {
@@ -664,13 +664,13 @@ server {
 }
 ```
 
-`server_tokens off` giúp **ẩn version Nginx** trong `Server` header và error page của Nginx. Nó **không nhất thiết xóa hoàn toàn `Server` header**; bản open-source thông thường có thể vẫn hiện `Server: nginx`.
+`server_tokens off` **hides the Nginx version** in Nginx's `Server` header and error pages. It **does not necessarily remove the `Server` header completely**; standard open-source builds still send `Server: nginx`.
 
-Không khẳng định đã loại sạch banner bằng directive này. Nếu tổ chức cần chính sách header khác, kiểm tra khả năng được hỗ trợ bởi phiên bản/distribution proxy thay vì dùng hack chưa được bảo trì.
+Do not claim banners are completely gone via this directive alone. If organizational policy requires stricter header control, verify capabilities supported by your proxy version/distribution rather than relying on unmaintained hacks.
 
-### 11.2. Header app và header proxy phải xử lý riêng
+### 11.2. App headers and proxy headers must be handled separately
 
-Ví dụ nếu ứng dụng backend thêm `X-Powered-By`, cấu hình Nginx có thể ẩn header đó khỏi response proxied:
+For instance, if a backend app adds `X-Powered-By`, Nginx can strip it from proxied responses:
 
 ```nginx
 location / {
@@ -679,45 +679,45 @@ location / {
 }
 ```
 
-Điều này chỉ áp dụng đúng context và response được Nginx proxy; nó không xóa nội dung trong body, không chặn framework viết header khác, và không xử lý lỗi do CDN ở phía trước tạo.
+This applies only to that context and proxied responses; it does not scrub response bodies, stop frameworks from emitting other headers, or modify errors generated by an upstream CDN.
 
-### 11.3. Proxy-generated error page
+### 11.3. Proxy-generated error pages
 
-Nếu Nginx không kết nối được Tomcat, response 502/504 có thể do chính Nginx tạo. Khi đó:
+When Nginx cannot reach Tomcat, Nginx itself may generate 502/504 responses. In that case:
 
-- Cấu hình `ErrorReportValve` trên Tomcat không có tác dụng.
-- Ứng dụng `web.xml` cũng không có cơ hội xử lý.
-- Trang proxy phải có thông điệp chung, không tiết lộ upstream hostname, port, đường dẫn hoặc stack.
-- HTTP status phải giữ đúng semantics; metric và access log vẫn phải ghi lỗi.
+- Tomcat's `ErrorReportValve` config has no effect.
+- The app's `web.xml` never executes.
+- Proxy pages must show generic messages without upstream hostnames, ports, paths, or stacks.
+- HTTP statuses must preserve accurate semantics; metrics and access logs must still record the failure.
 
-Có thể dùng Nginx `error_page` và trang tĩnh do proxy quản lý, nhưng kiểm thử response code/content-type và cách proxy có thể intercept lỗi backend.
+You can use Nginx `error_page` with proxy-managed static pages, testing status codes, `Content-Type`, and how proxy error interception behaves.
 
-### 11.4. Thận trọng với `proxy_intercept_errors`
+### 11.4. Be cautious with `proxy_intercept_errors`
 
-Khi bật `proxy_intercept_errors on`, Nginx có thể chuyển các upstream response lỗi sang error_page do proxy cấu hình. Điều này có thể:
+With `proxy_intercept_errors on`, Nginx replaces upstream error responses with proxy-configured `error_page`s. This can:
 
-- Che mất API error body hữu ích nhưng đã được sanitize.
-- Làm response JSON biến thành HTML ngoài dự kiến.
-- Gây khó debug nếu header hoặc status thay đổi.
-- Che mất correlation ID mà ứng dụng đã đưa vào response.
+- Mask helpful, already-sanitized API error bodies.
+- Turn JSON responses into unexpected HTML.
+- Complicate debugging if headers or statuses change.
+- Drop correlation IDs added by the application.
 
-Với API, cần quyết định rõ lớp nào sở hữu error contract; không bật intercept toàn bộ lỗi một cách thiếu phân biệt.
+For APIs, decide clearly which layer owns the error contract; do not intercept all errors indiscriminately.
 
-### 11.5. Redirect làm lộ hostname nội bộ
+### 11.5. Redirects exposing internal hostnames
 
-Một ứng dụng hoặc Tomcat có thể tạo redirect tuyệt đối dựa trên request scheme/host/port. Nếu không cấu hình proxy support đúng, client có thể thấy:
+An application or Tomcat may build absolute redirects from the request's scheme/host/port. Without proper proxy support configuration, clients can see:
 
 ```http
 Location: http://10.1.2.3:8080/orders/login
 ```
 
-Cần kiểm tra `proxyName`/`proxyPort`/`scheme`/`secure` hoặc `RemoteIpValve` theo mô hình TLS termination. Chỉ tin forwarded headers từ proxy tin cậy, không để client chọn tùy ý hostname trong redirect.
+Check `proxyName`/`proxyPort`/`scheme`/`secure` or `RemoteIpValve` matching your TLS termination model. Trust forwarded headers only from trusted proxies so clients cannot spoof redirect hostnames.
 
-## 12. Logging và correlation ID: giữ khả năng chẩn đoán nội bộ
+## 12. Logging and correlation IDs: preserving internal diagnostics
 
-### 12.1. Không gửi stack trace cho client; vẫn cần log đủ
+### 12.1. Hide stack traces from clients while logging thoroughly
 
-Một hệ thống được harden tốt cho client:
+A well-hardened response to the client:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -729,7 +729,7 @@ X-Request-Id: 38e7c7a5-93b2-4b7c-a971-6a2f32f4a5ce
  "requestId":"38e7c7a5-93b2-4b7c-a971-6a2f32f4a5ce"}
 ```
 
-Trong log nội bộ, cùng request ID có thể trỏ tới:
+In internal logs, the same request ID points to:
 
 ```text
 timestamp=2026-11-28T12:00:00Z
@@ -742,51 +742,51 @@ message=Database operation failed
 traceId=<internal-trace-id>
 ```
 
-Mã trên chỉ minh họa format. Không đưa connection string chứa credential, SQL parameter nhạy cảm, cookie hoặc token vào log. Nếu cần stack trace để điều tra, lưu trong hệ thống logging hạn chế quyền truy cập.
+This snippet illustrates format only. Never log connection strings with credentials, sensitive SQL parameters, cookies, or tokens. When stack traces are needed for debugging, store them in access-controlled internal logging systems.
 
-### 12.2. Correlation ID phải an toàn
+### 12.2. Correlation IDs must be safe
 
-Nếu nhận `X-Request-Id` từ client:
+When accepting `X-Request-Id` from clients:
 
-- Kiểm tra charset, độ dài và format.
-- Có thể tạo ID mới tại edge để tránh client chèn chuỗi rất dài hoặc ký tự điều khiển.
-- Không coi ID là bằng chứng xác thực hay quyền.
-- Không dùng username/email/session ID làm request ID.
-- Ghi cùng ID ở proxy → Tomcat → dependency nếu telemetry hỗ trợ.
+- Validate charset, length, and format.
+- Consider generating fresh IDs at the edge to prevent clients from injecting huge strings or control characters.
+- Never treat an ID as proof of authentication or authorization.
+- Never use usernames, emails, or session IDs as request IDs.
+- Propagate the same ID across proxy → Tomcat → dependencies if telemetry supports it.
 
-Điều này vừa giảm rò rỉ, vừa giữ khả năng ghép sự kiện nhiều tầng.
+This minimizes leaks while preserving multi-tier event correlation.
 
-### 12.3. Đừng log toàn bộ header/cookie
+### 12.3. Never log all headers/cookies
 
-Header dump đầy đủ có thể chứa:
+Full header dumps can contain:
 
-- `Authorization: Bearer ...`.
-- `Cookie: JSESSIONID=...`.
-- API key trong custom headers.
-- URL hoặc Referer có token.
-- Thông tin người dùng trong forwarded headers.
+- `Authorization: Bearer ...`
+- `Cookie: JSESSIONID=...`
+- API keys in custom headers.
+- URLs or `Referer` values containing tokens.
+- User info in forwarded headers.
 
-Access log và APM nên dùng allowlist trường được phép ghi, redaction và retention rõ ràng. **Đẩy exception chi tiết vào log không có nghĩa được phép log mọi secret.**
+Access logs and APMs should use field allowlists, redaction, and explicit retention. **Writing detailed exceptions to logs never justifies logging every secret.**
 
-### 12.4. Giảm lộ thông tin trong trang lỗi vẫn cần quan sát được lỗi
+### 12.4. Hiding details in error pages still requires error observability
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ `4xx` và `5xx` theo Context/version/route.
-- Exception type (không đưa raw message vào metric label).
-- Latency p95/p99 và timeout.
-- Error budget / SLO.
-- Correlation ID có thể tra cứu end-to-end.
-- Số lỗi do Tomcat Host so với do proxy/CDN.
-- Lỗi fallback của error handler hoặc mất template.
+- `4xx` and `5xx` rates by Context/version/route.
+- Exception types (never put raw exception messages in metric labels).
+- p95/p99 latency and timeouts.
+- Error budgets / SLOs.
+- End-to-end correlation ID lookup.
+- Tomcat Host errors vs. proxy/CDN errors.
+- Error-handler fallback failures or missing templates.
 
-Khi vận hành, hạn chế phát raw stack trace vào response nhưng không tắt toàn bộ logging làm mất khả năng điều tra.
+In operations, suppress raw stack traces in responses without disabling logging and blinding diagnostics.
 
-## 13. Những tình huống lỗi cần có chính sách riêng
+## 13. Error scenarios needing tailored policies
 
-### 13.1. Validation error (400/422)
+### 13.1. Validation errors (400/422)
 
-Ví dụ một client gửi số lượng hàng hóa không hợp lệ. API có thể trả:
+Suppose a client sends an invalid item quantity. The API may return:
 
 ```json
 {
@@ -798,23 +798,23 @@ Ví dụ một client gửi số lượng hàng hóa không hợp lệ. API có 
 }
 ```
 
-Thông tin như `field` và business code được cho phép có thể hữu ích. Không trả nguyên raw parser/SQL exception, cú pháp query hoặc danh sách validation rule nội bộ không cần thiết.
+Permitted `field` names and business codes are helpful. Never return raw parser/SQL exceptions, query syntax, or unneeded internal validation rule internals.
 
-### 13.2. Authentication error (401)
+### 13.2. Authentication errors (401)
 
-Nếu user/password sai, trả thông điệp chung như “Không thể xác thực” thay vì xác định rõ user có tồn tại hay không. Khi dùng HTTP BASIC, giữ `WWW-Authenticate` theo chuẩn; với FORM có thể redirect tới trang login phù hợp.
+When username/password fails, return a generic message like "Authentication failed" rather than confirming whether the account exists. With HTTP BASIC, keep standard `WWW-Authenticate`; with FORM login, redirect cleanly to the login page.
 
-Không ghi password đã nhập vào log lỗi.
+Never write submitted passwords into error logs.
 
-### 13.3. Authorization error (403 hoặc 404 theo chính sách)
+### 13.3. Authorization errors (403 or 404 by policy)
 
-Đối với tài nguyên private, một số ứng dụng cố ý trả 404 để không tiết lộ sự tồn tại của object cho người không có quyền. Cần thiết kế nhất quán, tránh response body hoặc timing giúp phân biệt quá dễ.
+For private resources, some applications intentionally return 404 to avoid confirming an object's existence to unauthorized callers. Design consistently so response bodies or timing do not make existence trivial to distinguish.
 
-Không dùng 403/404 để giấu **mọi** lỗi backend 500; điều đó có thể gây sai trạng thái client và mất dữ liệu.
+Never use 403/404 to mask **every** backend 500 failure; that misleads clients and risks data loss.
 
-### 13.4. Exception do database
+### 13.4. Database exceptions
 
-Không trả nội dung như:
+Never return content such as:
 
 ```text
 SQLIntegrityConstraintViolationException:
@@ -822,75 +822,75 @@ duplicate key value violates unique constraint
 "orders_user_id_idx" at /srv/orders/src/OrderRepository.java:91
 ```
 
-Thay bằng mã lỗi nghiệp vụ thích hợp (ví dụ conflict nếu đúng semantics), giữ exception chi tiết trong log nội bộ.
+Instead, return an appropriate business error code (e.g., conflict when semantically accurate) while keeping full exception details in internal logs.
 
-### 13.5. Timeout, overload và 502/504
+### 13.5. Timeouts, overload, and 502/504
 
-Tùy nơi phát lỗi:
+Depending on origin:
 
-- `503 Service Unavailable` thường phù hợp khi ứng dụng đang quá tải/tạm thời không sẵn sàng.
-- `504 Gateway Timeout` thường do gateway/proxy chờ upstream quá lâu.
-- `502 Bad Gateway` do gateway nhận response không hợp lệ/không kết nối được upstream.
-- Timeout trong nghiệp vụ không mặc nhiên biến thành 504 nếu ứng dụng không đóng vai trò gateway.
+- `503 Service Unavailable` usually fits overloaded or temporarily unready apps.
+- `504 Gateway Timeout` usually indicates a gateway/proxy timed out waiting on upstream.
+- `502 Bad Gateway` means the gateway received an invalid response or failed to connect upstream.
+- Internal business timeouts should not automatically become 504 unless the app acts as a gateway.
 
-Giữ mã status đúng để client có thể retry/backoff an toàn và hệ thống monitoring phân loại chính xác.
+Keep statuses accurate so clients can retry/backoff safely and monitoring classifies failures accurately.
 
-### 13.6. Stack trace khi JSP biên dịch lỗi
+### 13.6. Stack traces when JSP compilation fails
 
-Jasper có thể tạo exception với vị trí JSP, mã đã biên dịch và stack. Đó là thông tin rất hữu ích trong staging nhưng không thích hợp trong response production. Cần dùng:
+Jasper can throw exceptions containing JSP paths, generated code, and stack traces. That is invaluable in staging yet inappropriate in production responses. Use:
 
-- JSP/view error handling trong ứng dụng.
-- `ErrorReportValve.showReport=false` ở Host.
-- Logging nội bộ và kiểm thử JSP trong pipeline trước deploy.
-- Loại bỏ trang debug và sample application không cần thiết.
+- Application JSP/view error handling.
+- `ErrorReportValve.showReport=false` on the Host.
+- Internal logging and pre-deploy JSP compilation/testing in pipelines.
+- Removal of unneeded debug pages and sample apps.
 
-### 13.7. Error response sau khi body đã gửi một phần
+### 13.7. Error responses after partial body transmission
 
-Khi response đã commit, server có thể không thay toàn bộ body hoặc status. Vì vậy một file download/streaming API nên:
+Once a response is committed, the server cannot rewrite the entire status or body. Streaming/download APIs should therefore:
 
-- Kiểm tra authorization và dependency trước khi bắt đầu ghi nếu có thể.
-- Tránh in thông tin kỹ thuật vào stream sau khi phát sinh exception.
-- Dừng/đóng stream an toàn khi không thể tạo error page.
-- Ghi log sự cố và correlation ID ở server.
+- Perform authorization and dependency checks before starting writes whenever possible.
+- Avoid printing technical errors into the stream after an exception.
+- Abort/close the stream cleanly when rendering an error page is impossible.
+- Log the incident and correlation ID server-side.
 
-Không hứa rằng cấu hình một ErrorReportValve có thể “bọc” mọi loại exception đã phát sinh sau khi dữ liệu được gửi.
+Do not promise that `ErrorReportValve` can "wrap" every exception thrown after response bytes have already flushed.
 
-## 14. Bài kiểm thử HTTP header và error page
+## 14. Testing HTTP headers and error pages
 
-### 14.1. Kiểm thử trên staging do tổ chức quản lý
+### 14.1. Testing in organization-managed staging
 
-Tạo một ứng dụng lab với:
+Build a lab application with:
 
-- `/health`: trả 200.
-- `/missing`: trả 404.
-- `/lab/throw`: ném exception **chỉ được bật trong staging có kiểm soát**.
-- `/lab/send-error`: gọi `sendError(500)`.
-- `/private`: yêu cầu authentication.
-- Một route có khả năng trả 503 do overload giả lập.
+- `/health`: returns 200.
+- `/missing`: returns 404.
+- `/lab/throw`: throws an exception, **enabled only in controlled staging**.
+- `/lab/send-error`: calls `sendError(500)`.
+- `/private`: requires authentication.
+- A route capable of returning 503 via simulated overload.
 
-Không tạo endpoint gây lỗi cố ý trên production. Nếu cần test production, dùng synthetic request an toàn và quan sát response lỗi có sẵn, không kích hoạt failure gây tải.
+Never deploy deliberate error-triggering endpoints to production. If production checks are needed, use safe synthetic requests and observe existing error responses without inducing load failures.
 
-### 14.2. Xem status và headers
+### 14.2. Inspecting statuses and headers
 
 ```bash
-# In response headers (HEAD request); có thể khác GET ở một số app.
+# Print response headers (HEAD request); may differ from GET in some apps.
 curl --silent --show-error --head \
   "https://staging.example.test/health"
 
-# Dùng GET nhưng chỉ in headers, không tải body ra terminal.
+# Use GET while printing only headers, discarding body to /dev/null.
 curl --silent --show-error --dump-header - --output /dev/null \
   "https://staging.example.test/missing"
 
-# Lặp lại với lỗi do ứng dụng tạo trong lab.
+# Repeat with an application-generated error in the lab.
 curl --silent --show-error --dump-header - --output /dev/null \
   "https://staging.example.test/lab/send-error"
 ```
 
-Với response lỗi, kiểm tra cả `Server`, `X-Powered-By`, `Location`, `Cache-Control`, `Content-Type`, HSTS và cookie. Đừng chỉ sử dụng `curl -I` vì route có thể xử lý HEAD khác GET.
+On error responses, inspect `Server`, `X-Powered-By`, `Location`, `Cache-Control`, `Content-Type`, HSTS, and cookies. Never rely solely on `curl -I` since routes may handle HEAD differently from GET.
 
-### 14.3. Kiểm tra body nhưng không công bố raw data
+### 14.3. Inspecting bodies without publishing raw data
 
-Trong staging, có thể tải body của response lỗi vào file kiểm thử bảo vệ quyền truy cập, sau đó scan các chuỗi:
+In staging, save error bodies to a restricted test file and scan for indicators:
 
 ```text
 Apache Tomcat/
@@ -908,203 +908,203 @@ WEB-INF
 C:\
 ```
 
-Đây là **danh sách dấu hiệu**, không phải bằng chứng tự động cho mọi trường hợp: ứng dụng có thể chứa từ “Tomcat” trong tài liệu công khai hợp lệ. Khi gặp kết quả, kiểm tra nội dung thực tế và mức độ nhạy cảm.
+This is an **indicator list**, not automatic proof in every case: an app might legitimately mention "Tomcat" in public documentation. When matches occur, inspect actual context and sensitivity.
 
-Không đưa body có credential hoặc stack trace thật lên nền tảng bên ngoài để phân tích nếu chưa được phép.
+Never upload bodies containing real credentials or stack traces to external analysis services without authorization.
 
-### 14.4. So sánh Tomcat backend với public edge
+### 14.4. Comparing Tomcat backend with public edge
 
-Cần có ít nhất hai điểm nhìn:
+Test from at least two vantage points:
 
-| Điểm kiểm thử | Mục tiêu |
+| Test vantage point | Objective |
 |---|---|
-| Gọi trực tiếp Tomcat trên mạng staging nội bộ | Kiểm tra ErrorReportValve, Connector header và app error handling |
-| Gọi qua hostname public/proxy staging | Kiểm tra Nginx/CDN header, error page, redirect và routing |
-| Gọi hostname không map vào Host | Kiểm tra defaultHost và trang lỗi fallback |
-| Khi app undeploy ở staging | Kiểm tra lỗi cấp Host, không phải web.xml của app |
-| Khi upstream không sẵn sàng trong lab | Kiểm tra 502/504 do proxy tạo |
+| Direct call to Tomcat on internal staging network | Verify `ErrorReportValve`, Connector headers, and app error handling |
+| Call via staging public hostname/proxy | Verify Nginx/CDN headers, error pages, redirects, and routing |
+| Call with unmapped hostname | Verify `defaultHost` and fallback error pages |
+| While app is undeployed in staging | Verify Host-level errors rather than app `web.xml` |
+| While upstream is unavailable in lab | Verify proxy-generated 502/504 |
 
-Không mở cổng backend ra Internet. Dùng runner nằm trong mạng nội bộ/được phép.
+Never expose the backend port to the Internet for testing; run checks from authorized internal networks.
 
-### 14.5. Kiểm thử nhiều status và nhiều kiểu response
+### 14.5. Testing across multiple statuses and response types
 
-| Tình huống | Kỳ vọng |
+| Case | Expected |
 |---|---|
-| 200 HTML | Không rò rỉ header debug; security headers đúng |
-| 301/302 | `Location` không lộ hostname/port nội bộ |
-| 400 parser/request invalid | Không hiển thị stack hoặc config nội bộ |
-| 401 | Không liệt kê tài khoản; `WWW-Authenticate` đúng nếu BASIC |
-| 403 | Không nêu chi tiết role/policy không cần thiết |
-| 404 | Không hiện Tomcat version/footer từ handler |
-| 405 | Không tiết lộ internal endpoint/debug |
-| 429 | Không lộ quota của user khác; `Retry-After` đúng nếu áp dụng |
-| 500 unhandled exception | Body chung; không stack trace/JSP source/SQL |
-| 502/504 từ proxy | Error page của proxy an toàn, status đúng |
-| HEAD/OPTIONS | Không phát header bất thường hoặc sai semantics |
-| Streaming error | Không lộ exception sau response commit |
+| 200 HTML | No debug header leaks; security headers present |
+| 301/302 | `Location` exposes no internal hostname/port |
+| 400 parser/invalid request | Shows no stack or internal config |
+| 401 | Does not enumerate accounts; proper `WWW-Authenticate` for BASIC |
+| 403 | Exposes no unneeded role/policy details |
+| 404 | Shows no Tomcat version/footer from handler |
+| 405 | Exposes no internal endpoints/debug info |
+| 429 | Exposes no other users' quotas; `Retry-After` proper if used |
+| 500 unhandled exception | Generic body; no stack trace/JSP source/SQL |
+| 502/504 from proxy | Safe proxy error page, accurate status |
+| HEAD/OPTIONS | Emits no anomalous headers or broken semantics |
+| Streaming error | Leaks no exception after response commit |
 
-Nếu Content Security Policy, Cache-Control hoặc các security header bắt buộc vắng mặt trong error response, cần kiểm tra middleware/filter và cấu hình `add_header ... always` tại proxy phù hợp.
+If CSP, `Cache-Control`, or mandatory security headers are missing on error responses, check dispatcher filter behavior and proxy directives such as `add_header ... always`.
 
-### 14.6. Test tự động trong pipeline
+### 14.6. Automated pipeline tests
 
-Một kiểm thử integration có thể:
+An integration test can:
 
-1. Khởi động Tomcat staging với cấu hình production-equivalent.
-2. Deploy WAR thử nghiệm.
-3. Gửi request đến các endpoint lỗi đã chuẩn bị.
-4. Assert status đúng, headers không có banner/metadata không mong muốn.
-5. Assert response body không chứa dấu hiệu stack trace hay secret.
-6. Gọi qua reverse proxy của môi trường.
-7. Chạy test trên các Host, connector, version khác nhau nếu có.
-8. Dừng pipeline nếu có regression.
+1. Start staging Tomcat with production-equivalent configuration.
+2. Deploy a test WAR.
+3. Send requests to prepared error endpoints.
+4. Assert accurate status codes and absence of unwanted banners/metadata in headers.
+5. Assert response bodies contain no stack-trace or secret indicators.
+6. Test via the environment's reverse proxy.
+7. Run across multiple Hosts, Connectors, and versions if present.
+8. Fail the pipeline on regressions.
 
-Đừng chỉ assert absence `Server: Apache Tomcat`; bài toán rò rỉ còn gồm proxy, framework và response body.
+Do not merely assert the absence of `Server: Apache Tomcat`; leakage spans proxies, frameworks, and response bodies too.
 
-## 15. Quy trình hardening một Tomcat instance
+## 15. Procedure to harden a Tomcat instance
 
-### Bước 1 — Kiểm kê đường đi của request
+### Step 1 — Inventory the request path
 
-Vẽ topology:
+Map the topology:
 
 ```text
 Browser -> CDN/WAF -> LB -> Nginx -> Tomcat Connector -> Servlet -> DB
 ```
 
-Đánh dấu nơi TLS terminate, nơi tạo 502/504, Host/Context path, app framework và nơi có thể thêm HTTP headers.
+Mark where TLS terminates, where 502/504 are generated, Host/Context paths, app frameworks, and every place HTTP headers can be added.
 
-### Bước 2 — Thu thập baseline có kiểm soát
+### Step 2 — Collect a controlled baseline
 
-Trên staging, lưu status/header và một số error response đã được loại secret. Ghi lại:
+In staging, record statuses/headers and sanitized error responses. Note:
 
-- Có hiện Tomcat version trong HTML 404/500 không?
-- Có `Server`, `X-Powered-By` hay `X-Backend-*` không?
-- Trang lỗi từ app có khác trang lỗi cấp Host không?
-- Proxy có error page riêng không?
-- Có redirect tới internal hostname không?
+- Does HTML 404/500 show a Tomcat version?
+- Are `Server`, `X-Powered-By`, or `X-Backend-*` headers present?
+- Do app error pages differ from Host-level error pages?
+- Does the proxy serve its own error pages?
+- Are there redirects to internal hostnames?
 
-### Bước 3 — Harden ErrorReportValve
+### Step 3 — Harden ErrorReportValve
 
-Trong đúng Host, đặt `showReport=false` và `showServerInfo=false`. Nếu cần trải nghiệm người dùng, cung cấp static error page an toàn với status đúng.
+On the target Host, set `showReport=false` and `showServerInfo=false`. For user experience, provide safe static error pages preserving accurate status codes.
 
-### Bước 4 — Harden Connector headers
+### Step 4 — Harden Connector headers
 
-Giữ `xpoweredBy=false`; cân nhắc `serverRemoveAppProvidedValues=true` và không cấu hình `server` nếu mục tiêu là không phát banner từ Tomcat/app.
+Keep `xpoweredBy=false`; consider `serverRemoveAppProvidedValues=true` with `server` unset if the goal is emitting no banner from Tomcat/the app.
 
-Kiểm tra các Connector khác của instance nếu cùng có public traffic; đừng chỉ sửa Connector 8080 khi traffic thật đi qua 8443 hoặc Connector khác.
+Inspect other Connectors on the instance if they serve public traffic too; do not edit only Connector 8080 when real traffic arrives on 8443 or another Connector.
 
-### Bước 5 — Harden ứng dụng
+### Step 5 — Harden the application
 
-Định nghĩa `<error-page>` và global exception handler phù hợp framework. Giữ exception trong log nội bộ, gửi status/message chung và correlation ID an toàn cho client.
+Define `<error-page>` and framework-appropriate global exception handlers. Keep exceptions in internal logs and return generic statuses/messages plus safe correlation IDs to clients.
 
-### Bước 6 — Harden DefaultServlet và ứng dụng mặc định
+### Step 6 — Harden DefaultServlet and default apps
 
-Giữ `listings=false`, tránh lộ `showServerInfo` khi có listing; loại bỏ `docs`, `examples`, Manager không cần thiết hoặc giới hạn truy cập đúng.
+Keep `listings=false`, avoid exposing `showServerInfo` when listings exist, and remove unnecessary `docs`, `examples`, or Manager apps (or restrict their access tightly).
 
-### Bước 7 — Harden reverse proxy
+### Step 7 — Harden the reverse proxy
 
-Giảm version banner, kiểm soát upstream header và error page 502/504. Bảo đảm header bảo mật xuất hiện trên error response và không có absolute redirect tới địa chỉ nội bộ.
+Trim version banners, control upstream headers, and secure 502/504 error pages. Ensure security headers appear on error responses and no absolute redirects point to internal addresses.
 
-### Bước 8 — Kiểm tra và rollout
+### Step 8 — Verify and roll out
 
-Chạy lại ma trận test status/body/header trên staging. Triển khai bằng artifact/config version có thể rollback, đo 4xx/5xx/latency, không chỉ nhìn trang chính trả 200.
+Rerun the status/body/header matrix in staging. Deploy using versioned artifacts/configs with rollback capability, watching 4xx/5xx and latency rather than checking only 200 homepages.
 
-### Bước 9 — Theo dõi và kiểm toán
+### Step 9 — Monitor and audit
 
-Thêm kiểm thử định kỳ cho các đường lỗi an toàn, log thay đổi cấu hình, kiểm tra dependency/patch mới và có cảnh báo khi banner/debug header xuất hiện trở lại.
+Add recurring tests for safe error paths, log config changes, track dependency/patch updates, and alert if banners or debug headers reappear.
 
-## 16. Những sai lầm dễ gặp
+## 16. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ tắt `showServerInfo` | Trang lỗi vẫn có thể chứa stack trace | Tắt thêm `showReport` |
-| Chỉ xóa `Server` header | Body vẫn có Tomcat version hoặc SQL error | Kiểm tra ErrorReportValve và app handler |
-| Dùng `server="Custom"` và nghĩ header đã biến mất | Vẫn phát Server header, chỉ đổi giá trị | Không set `server` khi mục tiêu là không phát; dùng `serverRemoveAppProvidedValues` đúng |
-| Tin Tomcat 11 luôn phát Apache-Coyote banner | Dùng hướng dẫn sai phiên bản | Kiểm tra Connector docs và thực tế |
-| Chỉ cấu hình trang `web.xml` | Lỗi trước khi Context được chọn vẫn dùng fallback | Harden Host/proxy |
-| Chỉ harden Tomcat | Nginx/CDN 502/504 vẫn lộ info | Harden từng hop |
-| Trả 200 với một trang “Có lỗi” | Client và monitoring hiểu nhầm thành công | Giữ status lỗi thật |
-| Đưa `exception.getMessage()` vào JSON | Lộ SQL, path, user data | Trả message chung, log nội bộ |
-| Chỉ ẩn version mà không update Tomcat | Vẫn tồn tại CVE | Duy trì patching và giới hạn quyền |
-| Xóa tất cả header | Phá auth, caching, content decoding | Giữ header chuẩn cần thiết |
-| Ghi cookie/token vào access log | Chuyển rò rỉ sang logging | Mask/redact và log allowlist |
-| Bật JSON ErrorReportValve với showReport mặc định | Vẫn có thể gửi error details | Kiểm tra/tắt showReport |
-| Dùng ProxyErrorReportValve redirect chứa throwable | Lỗi bị lưu trong URL/log | `showReport=false`, không truyền exception qua query |
-| Tắt directory listing rồi đặt backup ở webroot | File có tên đoán được vẫn tải trực tiếp | Chuyển file khỏi public root |
-| Bật Nginx `server_tokens off` và nghĩ xóa Server header | Có thể vẫn thấy `Server: nginx` | Phân biệt giấu version với xóa header |
-| Filter chỉ áp dụng success path | Error response thiếu security headers | Kiểm tra dispatcher behavior và cấu hình proxy phù hợp |
-| Dùng header forwarded do client tự gửi | Có thể bị giả mạo host/scheme | Tin proxy đã cấu hình trusted, xóa/ghi đè header không tin |
-| Không test sau redeploy | Cấu hình mới bị ghi đè/regression | Test tự động trên staging và sau rollout |
+| Turning off `showServerInfo` only | Error pages can still display stack traces | Also disable `showReport` |
+| Removing `Server` header only | Bodies still show Tomcat version or SQL errors | Check `ErrorReportValve` and app handlers |
+| Setting `server="Custom"` thinking header vanished | Still sends `Server` header, just renamed | Leave `server` unset when suppressing; use `serverRemoveAppProvidedValues` properly |
+| Assuming Tomcat 11 always emits Apache-Coyote banner | Following outdated version guides | Check Connector docs and actual output |
+| Configuring only `web.xml` error pages | Pre-Context errors still hit container fallback | Harden Host and proxy |
+| Hardening Tomcat only | Nginx/CDN 502/504 still leak details | Harden every hop |
+| Returning 200 with an "Error occurred" page | Clients and monitors mistake errors for success | Preserve genuine error statuses |
+| Putting `exception.getMessage()` in JSON | Leaks SQL, paths, user data | Return generic messages; log internally |
+| Hiding versions without updating Tomcat | CVEs remain exploitable | Maintain patching and least privilege |
+| Stripping all headers | Breaks auth, caching, content decoding | Keep required standard headers |
+| Logging cookies/tokens in access logs | Shifts leakage into logs | Mask/redact and log allowlists |
+| Enabling `JsonErrorReportValve` with default `showReport` | Still emits error details | Verify/disable `showReport` |
+| Using `ProxyErrorReportValve` redirects carrying throwables | Errors captured in URLs/logs | Set `showReport=false`; never pass exceptions in queries |
+| Disabling listings while leaving backups in webroot | Guessable filenames remain downloadable | Move files out of public root |
+| Thinking Nginx `server_tokens off` removes `Server` | `Server: nginx` can still appear | Distinguish hiding version from removing header |
+| Filter applying only on success paths | Error responses miss security headers | Check dispatcher behavior and proxy config |
+| Trusting client-sent forwarded headers | Enables host/scheme spoofing | Trust configured proxies only; overwrite untrusted headers |
+| Skipping tests after redeploy | New config gets overwritten/regresses | Automate tests in staging and post-rollout |
 
-## 17. Checklist production
+## 17. Production checklist
 
-### Tomcat Host và Connector
+### Tomcat Host and Connector
 
-- [ ] `ErrorReportValve.showReport=false` tại mọi Host công khai.
-- [ ] `ErrorReportValve.showServerInfo=false` tại mọi Host công khai.
-- [ ] Lỗi Host/Context fallback trả status và body an toàn.
-- [ ] Nếu có custom HTML error pages, file hợp lệ và không chứa chi tiết nội bộ.
-- [ ] Không có hai cơ chế error valve xung đột trong cùng Host.
-- [ ] `xpoweredBy=false` trên Connector nhận traffic.
-- [ ] Cấu hình `serverRemoveAppProvidedValues` theo chính sách; biết rõ có/không `server`.
-- [ ] Header `Server` được kiểm tra tại backend và public edge riêng.
-- [ ] Không dùng đổi banner để thay thế patching.
+- [ ] `ErrorReportValve.showReport=false` on every public-facing Host.
+- [ ] `ErrorReportValve.showServerInfo=false` on every public-facing Host.
+- [ ] Host/Context fallback errors return safe statuses and bodies.
+- [ ] Custom HTML error pages, if used, are valid and free of internal details.
+- [ ] No conflicting error valves coexist on the same Host.
+- [ ] `xpoweredBy=false` on traffic-serving Connectors.
+- [ ] `serverRemoveAppProvidedValues` configured per policy; presence/absence of `server` verified.
+- [ ] `Server` header checked independently at backend and public edge.
+- [ ] Banner suppression is not treated as a substitute for patching.
 
-### Web application và JSP
+### Web applications and JSPs
 
-- [ ] `<error-page>` xử lý các status/exception phổ biến.
-- [ ] API handler trả schema lỗi ổn định, không in exception raw.
-- [ ] Lỗi 500 không gửi stack trace, SQL hoặc path.
-- [ ] Trang lỗi JSP dưới `WEB-INF` và không render raw error attributes.
-- [ ] `sendError` và `setStatus` được sử dụng đúng mục đích.
-- [ ] Không trả 200/302 sai cho một lỗi backend nghiêm trọng.
-- [ ] Có correlation ID không nhạy cảm và log nội bộ được kiểm soát.
-- [ ] Session/cookie/token không xuất hiện trong response debug hoặc log.
-- [ ] 401/403 giữ semantics, không lộ account/role policy không cần thiết.
-- [ ] Streaming/async lỗi được thiết kế riêng.
+- [ ] `<error-page>` handles common statuses/exceptions.
+- [ ] API handlers emit stable error schemas without raw exceptions.
+- [ ] 500 errors return no stack traces, SQL, or paths.
+- [ ] Error JSPs sit under `WEB-INF` and do not render raw error attributes.
+- [ ] `sendError` and `setStatus` are used appropriately.
+- [ ] No misleading 200/302 responses for severe backend errors.
+- [ ] Non-sensitive correlation IDs and controlled internal logging are active.
+- [ ] Sessions/cookies/tokens never appear in debug responses or logs.
+- [ ] 401/403 preserve HTTP semantics without leaking unneeded account/role details.
+- [ ] Streaming/async error handling is explicitly designed.
 
-### Proxy, browser và static resource
+### Proxy, browser, and static resources
 
-- [ ] Nginx/CDN/edge error pages không lộ version, upstream, IP/port nội bộ.
-- [ ] `Location` không redirect tới hostname nội bộ.
-- [ ] Security headers xuất hiện trên HTTPS và error paths cần thiết.
-- [ ] HSTS phù hợp với TLS termination và phạm vi subdomain.
-- [ ] CORS/CSP/cookie policy không bị sửa sai khi hardening.
-- [ ] DefaultServlet directory listings tắt nếu không có nhu cầu.
-- [ ] Nếu có directory listing, không hiển thị server info hoặc nội dung nội bộ.
-- [ ] Không để `docs`/`examples` hoặc endpoint debug public ngoài nhu cầu.
-- [ ] Không mount backup/log/conf làm public asset.
+- [ ] Nginx/CDN/edge error pages expose no versions, upstreams, or internal IPs/ports.
+- [ ] `Location` never redirects to internal hostnames.
+- [ ] Security headers appear on HTTPS and required error paths.
+- [ ] HSTS matches TLS termination and subdomain scope.
+- [ ] CORS/CSP/cookie policies remain intact after hardening.
+- [ ] `DefaultServlet` directory listings disabled unless required.
+- [ ] When listings are enabled, server info and internal content are hidden.
+- [ ] `docs`/`examples` and debug endpoints are not publicly exposed unnecessarily.
+- [ ] Backups/logs/configs are not mounted as public assets.
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Đã test 200, 3xx, 400, 401, 403, 404, 500, 502, 503, 504.
-- [ ] Đã kiểm tra HEAD và GET ở những route quan trọng.
-- [ ] Đã so sánh kết quả Tomcat trực tiếp và qua proxy.
-- [ ] Đã test Host mặc định và khi app chưa sẵn sàng.
-- [ ] Đã test content-type HTML/JSON và error body.
-- [ ] Không có “Apache Tomcat/…”, stack trace, SQL, path hoặc secret ngoài dự kiến.
-- [ ] Có metric/trace hỗ trợ điều tra mà không lộ dữ liệu nhạy cảm.
-- [ ] Có kiểm thử regression trong CI/staging và rollback config.
-- [ ] Có quy trình cập nhật Tomcat/JDK/dependency định kỳ.
+- [ ] Tested 200, 3xx, 400, 401, 403, 404, 500, 502, 503, and 504.
+- [ ] Checked both HEAD and GET on critical routes.
+- [ ] Compared direct Tomcat output against proxy output.
+- [ ] Tested defaultHost and unready-app states.
+- [ ] Tested HTML/JSON content types and error bodies.
+- [ ] No unexpected "Apache Tomcat/…", stack traces, SQL, paths, or secrets present.
+- [ ] Metrics/traces support debugging without exposing sensitive data.
+- [ ] Regression tests run in CI/staging alongside rollback-ready configs.
+- [ ] Regular Tomcat/JDK/dependency update workflow is maintained.
 
-## 18. Những điểm cần nhớ
+## 18. Key takeaways
 
-- Rò rỉ thông tin có thể xuất hiện ở **response body, HTTP headers, redirect URL và tầng proxy/CDN**, không chỉ ở trang 500.
-- `ErrorReportValve.showReport=false` giảm nội dung error report/stack trace; `showServerInfo=false` ẩn thông tin Tomcat **trong trang lỗi**.
-- `Connector.server` và `serverRemoveAppProvidedValues` điều khiển **HTTP Server header**, độc lập với ErrorReportValve.
-- Trên Tomcat 11, nếu ứng dụng không đặt `Server` và Connector không cấu hình `server`, Tomcat **không tự thêm Server header** theo tài liệu Connector.
-- `xpoweredBy=false` là mặc định nhưng framework/proxy vẫn có thể tự đặt `X-Powered-By`.
-- `web.xml` và framework exception handler xử lý lỗi trong Context; cần Host/proxy fallback cho lỗi ngoài Context.
-- API nên trả thông điệp chung và status đúng; exception kỹ thuật thuộc log nội bộ được bảo vệ.
-- `DefaultServlet listings=false` không bảo vệ file private có tên đã biết; phải tách private data khỏi webroot.
-- Nginx `server_tokens off` ẩn **phiên bản** Nginx, không chắc xóa toàn bộ `Server`.
-- Header security như HSTS, `X-Frame-Options` và `nosniff` tăng bảo vệ nhưng không xóa banner hoặc stack.
-- Không xóa các HTTP headers thiết yếu hoặc đổi mã lỗi sai chỉ để trông “gọn”.
-- Luôn kiểm tra cả Tomcat backend lẫn URL công khai, các error paths và tình huống app/proxy down.
-- Giảm nhận diện phiên bản không thể thay thế việc vá lỗi, phân quyền và bảo vệ dữ liệu.
+- Information leakage occurs across **response bodies, HTTP headers, redirect URLs, and proxy/CDN layers**, not just 500 pages.
+- `ErrorReportValve.showReport=false` trims error reports/stack traces; `showServerInfo=false` hides Tomcat details **inside error pages**.
+- `Connector.server` and `serverRemoveAppProvidedValues` govern the **HTTP `Server` header**, independent of `ErrorReportValve`.
+- In Tomcat 11, if neither the app sets `Server` nor the Connector configures `server`, Tomcat **adds no `Server` header** per Connector documentation.
+- `xpoweredBy=false` is the default, though frameworks/proxies can still emit `X-Powered-By`.
+- `web.xml` and framework exception handlers cover errors inside a Context; Host/proxy fallbacks handle errors outside Contexts.
+- APIs should return generic messages and accurate statuses; technical exceptions belong in protected internal logs.
+- `DefaultServlet` `listings=false` does not protect private files with known names; move private data out of webroot.
+- Nginx `server_tokens off` hides the Nginx **version**, not necessarily the entire `Server` header.
+- Security headers like HSTS, `X-Frame-Options`, and `nosniff` strengthen defense but do not strip banners or stack traces.
+- Never strip essential HTTP headers or return wrong status codes just to look "tidy."
+- Always test both the Tomcat backend and public URLs, error paths, and down/unready app states.
+- Hiding version strings never replaces patching, authorization, and data protection.
 
-## Tài liệu tham chiếu chính thức
+## Official references
 
-Nội dung và mặc định thuộc tính được đối chiếu với **Apache Tomcat 11.0.29** (tài liệu ngày 09/11/2026), Jakarta Servlet 6.1 và tài liệu OWASP, truy cập ngày **28/11/2026**. Khi dùng Tomcat 9/10 hoặc bản vá khác, đối chiếu Configuration Reference của đúng phiên bản trước khi triển khai.
+Attributes and defaults were cross-checked against **Apache Tomcat 11.0.29** (documentation dated 2026-11-09), Jakarta Servlet 6.1, and OWASP references accessed on **2026-11-28**. When running Tomcat 9/10 or other patch releases, verify the Configuration Reference for your exact version prior to deployment.
 
 - [Apache Tomcat 11 — Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html)
 - [Apache Tomcat 11 — Valve Component: Error Report Valve, JsonErrorReportValve, ProxyErrorReportValve](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html)

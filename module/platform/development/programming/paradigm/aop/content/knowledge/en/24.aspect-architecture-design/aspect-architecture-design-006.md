@@ -1,42 +1,42 @@
-# Biên giới mô-đun và khả năng hiểu hành vi từ mã nguồn khi dùng AOP
+# Module Boundaries and Source-Level Understandability When Using AOP
 
-## 1. Vấn đề kiến trúc: mã nguồn của phương thức chưa phản ánh toàn bộ hành vi lúc chạy
+## 1. Architectural problem: a method's source code does not reflect all runtime behavior
 
-Trong lập trình hướng khía cạnh (*Aspect-Oriented Programming — AOP*), một phương thức có thể trông rất đơn giản khi đọc mã nguồn nhưng hành vi thực tế còn chịu ảnh hưởng của các advice được gắn vào những join point tương ứng. Ví dụ phương thức xử lý thanh toán chỉ chứa thuật toán nghiệp vụ, trong khi khi gọi qua điểm chặn AOP, hệ thống có thể kiểm tra quyền, tạo trace, đo thời gian, kiểm soát retry hoặc ghi audit.
+In Aspect-Oriented Programming (*AOP*), a method can look very simple when reading its source code, yet its actual runtime behavior is also shaped by advice attached at corresponding join points. For example, a payment-processing method may contain only business logic, while calling it through an AOP interception point can cause the system to verify permissions, start traces, measure latency, control retries, or record audits.
 
-Cách tổ chức này có lợi: nhiều chức năng dùng chung cơ chế đo đạc và kiểm soát mà không cần sao chép mã. Nhưng nó đồng thời đặt ra hai câu hỏi kiến trúc:
+This organization has clear benefits: multiple features share instrumentation and control mechanisms without duplicating code. At the same time, it raises two architectural questions:
 
-1. **Biên giới mô-đun nằm ở đâu?** Mô-đun nào sở hữu hợp đồng nghiệp vụ, mô-đun nào sở hữu cơ chế AOP, và phần nào được phép biết chi tiết của mô-đun khác?
-2. **Có thể hiểu hành vi từ mã nguồn đến mức nào?** Khi đọc một phương thức, người bảo trì phải tìm thêm pointcut, advice, cấu hình weaving/interception, thứ tự áp dụng và đường gọi thực tế nào để biết điều gì sẽ xảy ra?
+1. **Where do module boundaries lie?** Which module owns the business contract, which owns the AOP mechanism, and which parts are permitted to know another module's internals?
+2. **How understandable is behavior from source code?** When reading a method, how many pointcuts, advice definitions, weaving/interception configurations, ordering rules, and actual call paths must a maintainer inspect to know what will happen?
 
-Một ứng dụng có AOP tốt cần giữ được cả hai: tách trách nhiệm xuyên suốt và giúp người đọc truy tìm được **luồng thực thi có hiệu lực** (*effective execution path*).
+A well-designed AOP application preserves both: separating cross-cutting responsibilities while letting readers trace the **effective execution path**.
 
-## 2. Các khái niệm nền tảng và cách chúng liên quan tới mô-đun
+## 2. Foundational concepts and how they relate to modules
 
-- **Mô-đun kiến trúc:** đơn vị đóng gói một trách nhiệm, có giao diện công khai, các phần triển khai nội bộ và quy tắc phụ thuộc. Nó có thể là package, thư viện, thành phần triển khai độc lập hoặc module của Java Platform Module System (JPMS), tùy kiến trúc.
-- **Join point:** vị trí AOP có thể can thiệp, ví dụ lúc phương thức được gọi hoặc thực thi. Các cơ chế AOP khác nhau hỗ trợ những loại join point khác nhau.
-- **Pointcut:** biểu thức/quy tắc chọn tập join point chịu chính sách.
-- **Advice:** hành vi được thực hiện trước, sau hoặc bao quanh join point; với around advice, phần logic có thể quyết định có chuyển tiếp vào thao tác gốc không.
-- **Aspect:** tập hợp pointcut và advice mô tả một mối quan tâm xuyên suốt.
-- **Weaving/interception:** cơ chế kết nối advice vào những join point phù hợp, có thể qua proxy, công cụ sửa bytecode lúc build/load hoặc cơ chế khác.
+- **Architectural module:** a unit encapsulating a responsibility, with a public interface, internal implementation parts, and dependency rules. It may be a package, library, independently deployable component, or Java Platform Module System (JPMS) module depending on architecture.
+- **Join point:** a point where AOP can intervene, such as a method call or execution. Different AOP mechanisms support different join point kinds.
+- **Pointcut:** an expression or rule selecting the join points governed by a policy.
+- **Advice:** behavior executed before, after, or around a join point; in around advice, the logic can decide whether to forward to the original operation.
+- **Aspect:** a collection of pointcuts and advice describing a cross-cutting concern.
+- **Weaving/interception:** the mechanism connecting advice to matching join points, via proxies, build/load-time bytecode transformation, or other means.
 
-**Mô-đun và aspect không phải cùng một trục phân chia.** Một mô-đun nghiệp vụ có thể sở hữu chức năng đặt hàng. Một mô-đun observability sở hữu logic trace dùng chung nhiều mô-đun; một mô-đun chính sách truy cập có thể áp dụng các kiểm tra xuyên suốt. Tuy nhiên, việc aspect áp dụng ở nhiều nơi không làm nó trở thành chủ sở hữu của toàn bộ quy tắc nghiệp vụ các nơi đó.
+**Modules and aspects do not slice along the same axis.** A business module may own order placement. An observability module owns tracing logic shared across modules; an access-policy module may enforce cross-cutting checks. However, applying an aspect in many places does not make it the owner of every module's business rules.
 
-### Biên giới cần bảo vệ
+### Boundaries to protect
 
-| Biên giới | Nên chứa | Không nên tự động kéo sang |
+| Boundary | Should Contain | Should Not Automatically Pull In |
 | --- | --- | --- |
-| API/hợp đồng mô-đun nghiệp vụ | Kiểu tham số, giá trị trả về, lỗi có chủ đích, ý nghĩa thao tác | Chi tiết đo lường/collector nội bộ |
-| Triển khai nội bộ | Thuật toán, bất biến nghiệp vụ, truy cập dữ liệu | Điểm mở công khai chỉ để pointcut nhận diện |
-| Mô-đun chính sách AOP | Advice, pointcut, cơ chế ghi metric/trace hoặc kiểm tra chung | Quy tắc domain chưa được xác nhận và dữ liệu riêng tư của mọi mô-đun |
-| Thành phần lắp ghép (*composition root*) | Đăng ký aspect, cấu hình scope/thứ tự, lắp các cổng gọi | Logic nghiệp vụ phân tán không kiểm soát |
-| Kiểm thử/quan sát | Bằng chứng cho đường gọi trực tiếp và đường qua advice | Giả định rằng chỉ đọc code thân phương thức đã là đủ |
+| Business module API/contract | Parameter types, return values, intentional errors, operation meaning | Internal measurement/collector details |
+| Internal implementation | Algorithms, business invariants, data access | Public entry hooks added solely for pointcuts to spot |
+| AOP policy module | Advice, pointcuts, metric/trace or shared check mechanics | Unverified domain rules and private data from every module |
+| Composition root | Aspect registration, scope/order config, wiring gateways | Uncontrolled scattered business logic |
+| Tests/observability | Evidence for direct calls and advice-wrapped calls | Assumptions that reading the method body alone suffices |
 
-Biên giới mô-đun chính là hợp đồng về điều gì được công khai, điều gì được che giấu và bên nào phải chịu trách nhiệm nếu một hành vi thay đổi.
+A module boundary is a contract defining what is exposed, what is hidden, and who is responsible when behavior changes.
 
-## 3. Khác biệt giữa luồng gọi nhìn thấy và luồng gọi thực tế
+## 3. Difference between visible call flow and effective call flow
 
-Giả sử đọc được:
+Suppose you read:
 
 ~~~java
 public String charge(int amount) {
@@ -44,7 +44,7 @@ public String charge(int amount) {
 }
 ~~~
 
-Đoạn này chỉ cho biết hành vi **trong thân phương thức**, không đủ kết luận về lời gọi khi có AOP. Nếu composition root lắp một advice kiểm tra quyền bên trong một advice tracing, đường chạy có thể là:
+This snippet tells you only what happens **inside the method body**, which is insufficient to conclude what happens under AOP. If the composition root wires permission-checking advice inside tracing advice, the execution flow can be:
 
 ~~~text
 caller
@@ -70,53 +70,53 @@ Tracing advice: success/error
 caller receives result/exception
 ~~~
 
-Nếu thứ tự lắp ngược lại, từ chối quyền có thể diễn ra **trước khi tracing bắt đầu**. Cả hai cách đều có thể hợp lý trong những hợp đồng khác nhau, nhưng người đọc không thể suy ra chỉ từ thân charge().
+If wired in reverse order, permission denial can happen **before tracing even starts**. Either design can be valid under different contracts, yet a reader cannot deduce it from `charge()`'s body alone.
 
-Một cách diễn đạt thực tế:
+A practical statement:
 
-> Hành vi quan sát được phụ thuộc vào thân phương thức, các advice thực sự được áp dụng, thứ tự của chúng, cơ chế interception, cấu hình triển khai và đường gọi.
+> Observable behavior depends on the method body, which advice layers actually apply, their order, the interception mechanism, deployment configuration, and the call path.
 
-Không có nghĩa mọi hệ thống cần mô tả từng bước runtime bằng tài liệu dài. Cần đủ thông tin để người đọc **lần ra đúng nơi phát sinh hành vi** và kiểm chứng giả thuyết bằng kiểm thử.
+This does not mean every system needs lengthy prose detailing every runtime step. Readers need just enough clarity to **locate where behaviors originate** and verify hypotheses through tests.
 
-## 4. Những nguyên tắc để AOP không phá vỡ biên giới mô-đun
+## 4. Principles so AOP does not break module boundaries
 
-### 4.1. Phụ thuộc vào hợp đồng ổn định, không bám vào chi tiết nội bộ
+### 4.1. Depend on stable contracts, not internal details
 
-Pointcut dựa vào tên lớp nội bộ, thứ tự package hoặc phương thức private cụ thể có thể bị ảnh hưởng khi mô-đun refactor. Nếu chính sách thật sự áp dụng cho mọi lời gọi qua một cổng nghiệp vụ, ưu tiên biểu diễn ranh giới công khai và quy tắc chọn có thể kiểm thử.
+Pointcuts tied to internal class names, package hierarchies, or specific private methods can break during module refactors. If a policy truly applies to all calls across a business gateway, prefer expressing public boundaries and testable selection rules.
 
-Chẳng hạn “đo mọi lần gọi qua cổng PaymentOperations” mô tả ranh giới rõ hơn “đo tất cả phương thức có tên chứa process thuộc một package bất kỳ”. Nhưng lựa chọn cụ thể còn tùy cơ chế weaving: với dynamic proxy dựa trên interface, chỉ các lời gọi đi qua proxy mới được chặn.
+For example, "measure every call through the `PaymentOperations` gateway" describes a clearer boundary than "measure every method whose name contains `process` in an arbitrary package." Still, specifics depend on the weaving mechanism: interface-based dynamic proxies intercept only calls passing through the proxy.
 
-### 4.2. Mô-đun nghiệp vụ giữ bất biến nghiệp vụ
+### 4.2. Business modules retain business invariants
 
-Kiểm tra số dư, hạn mức, trạng thái đơn hàng, quyền trên đúng tài nguyên, phát sinh sự kiện domain và tính nhất quán transaction thuộc hợp đồng nghiệp vụ. Một aspect kiểm tra quyền tổng quát có thể được tái sử dụng, nhưng aspect không nên tự suy diễn rằng “thao tác thành công tức đã thanh toán” nếu hợp đồng nghiệp vụ chưa xác nhận.
+Checking balances, limits, order states, permissions on concrete resources, emitting domain events, and ensuring transactional consistency belong to the business contract. A generic permission-checking aspect can be reused, yet the aspect must not infer "operation succeeded means payment settled" unless the business contract confirms it.
 
-Tương tự, một advice ghi audit truy cập khác với cơ chế tạo sự kiện nghiệp vụ đáng tin: hai loại bản ghi có vòng đời và điều kiện phát sinh khác nhau.
+Similarly, access-audit advice differs from emitting reliable business events: the two record kinds have different lifecycles and triggering conditions.
 
-### 4.3. Mô-đun AOP cung cấp cơ chế có giới hạn
+### 4.3. AOP modules provide bounded mechanisms
 
-Một aspect tốt có nhiệm vụ xác định: nó nhận dữ liệu gì, chạy khi nào, có thể chặn hay thay đổi kết quả không, và lỗi trong aspect được xử lý thế nào. Các trách nhiệm thường thích hợp để dùng chung là:
+A good aspect has a well-defined scope: what data it receives, when it runs, whether it can block or alter results, and how errors inside the aspect are handled. Commonly suitable shared responsibilities include:
 
-- Trace và correlation ID tại ranh giới đã chọn.
-- Đo duration/số lần gọi và trạng thái kỹ thuật.
-- Kiểm tra permission tổng quát theo policy rõ ràng.
-- Cơ chế timeout/retry cho thao tác thật sự an toàn khi lặp, đã có hợp đồng.
-- Cache cho các thao tác có kết quả tái sử dụng theo khóa và ngữ cảnh đúng.
+- Traces and correlation IDs at selected boundaries.
+- Duration/invocation counts and technical status.
+- Generic permission checks per explicit policy.
+- Timeout/retry mechanisms for operations proven safe to repeat with a clear contract.
+- Caching for operations with reusable results keyed safely with context.
 
-Nếu cùng một aspect vừa đo thời gian, quyết định giao dịch, cấp quyền cho từng đối tượng và sửa payload nghiệp vụ thì biên giới trách nhiệm đã quá mờ. Khi một chính sách có tác động nghiệp vụ, phải xác định người sở hữu và cách kiểm thử riêng.
+If one aspect measures latency, manages transactions, authorizes per-object access, and mutates business payloads, responsibility boundaries have blurred. Whenever a policy carries business impact, identify its owner and dedicated testing approach.
 
-### 4.4. Composition root cho thấy cách các mô-đun kết hợp
+### 4.4. The composition root reveals how modules connect
 
-Thành phần lắp ghép là nơi dễ đọc nhất để biết mô-đun nào được gắn advice nào, cấu hình thứ tự và điều kiện kích hoạt. Có thể dùng khai báo cấu hình, explicit decorators hoặc đăng ký weaving tùy nền tảng.
+The composition root is the clearest place to see which modules carry which advice, configured ordering, and activation conditions. This may use declarative configuration, explicit decorators, or weaving registration depending on platform.
 
-Nguyên tắc hữu ích là các quyết định ở composition root phải **có thể tìm kiếm, đối chiếu và kiểm thử**. Không làm người bảo trì phải suy từ những quy tắc ngầm không được kiểm soát qua hàng chục module.
+A useful rule: decisions at the composition root must be **searchable, cross-checkable, and testable**. Never force maintainers to infer behavior from uncontrolled implicit rules scattered across dozens of modules.
 
-## 5. Ví dụ Java 17: tách phần nghiệp vụ khỏi hai lớp advice
+## 5. Java 17 example: separating business logic from two advice layers
 
-Ví dụ dùng Java dynamic proxy để minh họa interception ở một ranh giới interface. Nó chạy bằng JDK chuẩn, không cần thư viện AOP bên ngoài. Thành phần nghiệp vụ chỉ ghi nhận khoản phí giả định; một proxy kiểm tra quyền, một proxy khác ghi trace kỹ thuật. Composition root thể hiện rõ thứ tự áp dụng.
+This example uses Java dynamic proxies to illustrate interception at an interface boundary. It runs on standard JDK without external AOP libraries. The business component records a simulated charge; one proxy checks permissions while another writes technical traces. The composition root makes application order explicit.
 
-Mặc dù đặt trong một tệp để dễ chạy, các kiểu trong ví dụ đại diện cho những phần có thể tách sang các mô-đun khác nhau.
+Although placed in one file for ease of execution, the types represent pieces that could live across distinct modules.
 
-Tạo tệp **ModularAopDemo.java**:
+Create file **ModularAopDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -139,7 +139,7 @@ public class ModularAopDemo {
         String charge(RequestContext context, int amount);
     }
 
-    // Trách nhiệm nghiệp vụ: xử lý một lần charge hợp lệ.
+    // Business responsibility: process a valid charge.
     static final class PaymentCore implements PaymentOperations {
         final AtomicInteger charges = new AtomicInteger();
 
@@ -171,7 +171,7 @@ public class ModularAopDemo {
         );
     }
 
-    // Advice kiểm soát permission tổng quát.
+    // Generic permission-enforcement advice.
     static PaymentOperations authorize(PaymentOperations target) {
         return proxy((instance, method, args) -> {
             RequestContext context = (RequestContext) args[0];
@@ -183,7 +183,7 @@ public class ModularAopDemo {
         });
     }
 
-    // Advice quan sát kỹ thuật, không ra quyết định nghiệp vụ.
+    // Technical observation advice, makes no business decisions.
     static PaymentOperations trace(PaymentOperations target) {
         return proxy((instance, method, args) -> {
             System.out.println("trace:start");
@@ -202,7 +202,7 @@ public class ModularAopDemo {
     public static void main(String[] args) {
         PaymentCore core = new PaymentCore();
 
-        // Composition root: tracing bao ngoài kiểm tra quyền.
+        // Composition root: tracing wraps authorization.
         PaymentOperations secured = authorize(core);
         PaymentOperations exposed = trace(secured);
 
@@ -225,14 +225,14 @@ public class ModularAopDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 ModularAopDemo.java
 java ModularAopDemo
 ~~~
 
-**Stdout theo đúng thứ tự:**
+**Stdout in exact order:**
 
 ~~~text
 trace:start
@@ -245,118 +245,118 @@ denied=forbidden
 coreCalls=1
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Lời gọi hợp lệ đi qua trace, sau đó authorize, rồi mới tới PaymentCore. Phương thức gốc được gọi đúng một lần và tạo ra receipt-100.
-2. Lời gọi không có quyền vẫn đi qua trace bên ngoài, nhưng bị authorize từ chối. PaymentCore không thực thi cho yêu cầu này.
-3. Do tracing bọc bên ngoài authorization, hệ thống ghi được cả lần bị từ chối. Nếu đổi thành authorize(trace(core)), lần bị từ chối không đi qua trace. Đây là **khác biệt hành vi do thứ tự lắp advice**, dù mã của PaymentCore không đổi.
-4. Nếu một thành phần khác giữ tham chiếu trực tiếp đến core và gọi core.charge(...), cả hai proxy đều bị bỏ qua. Composition root phải chỉ phát hành đúng cổng đã được bảo vệ ra ngoài ranh giới tin cậy.
+1. The valid call passes through `trace`, then `authorize`, and finally reaches `PaymentCore`. The core method executes once and returns `receipt-100`.
+2. The unauthorized call still traverses outer `trace`, then is rejected by `authorize`. `PaymentCore` never runs for this request.
+3. Because tracing wraps authorization, the system records the denied attempt too. Swapping to `authorize(trace(core))` means denied attempts bypass `trace`. This is a **behavioral difference caused solely by advice ordering**, with zero changes inside `PaymentCore`.
+4. If another component holds a direct reference to `core` and calls `core.charge(...)`, both proxies are bypassed. The composition root must expose only the protected gateway outside trust boundaries.
 
-**Giới hạn minh họa:** RequestContext được truyền như tham số để tái hiện được các tình huống. Trong hệ thống thật, subject và permissions phải đến từ danh tính đã xác thực và nguồn phân quyền tin cậy, không do người gọi tự khai. PaymentCore không xử lý thanh toán thật, transaction, idempotency hay bảo vệ tài nguyên cụ thể. Cơ chế dùng ở đây là dynamic proxy cho interface; phạm vi join point của cơ chế weaving khác có thể rộng hoặc khác hoàn toàn.
+**Illustration limits:** `RequestContext` is passed as a parameter to reproduce scenarios cleanly. In real systems, subject and permissions must originate from authenticated identities and trusted authorization sources, never caller-asserted values. `PaymentCore` omits real payments, transactions, idempotency, or resource protection. The mechanism shown is an interface dynamic proxy; join point scope in other weaving engines can be broader or entirely different.
 
-### Những điều mã nguồn cho thấy và không cho thấy
+### What the source shows and does not show
 
-Đọc riêng PaymentCore cho biết nghiệp vụ thuần, điều kiện amount > 0 và sự tăng bộ đếm charge. Muốn biết yêu cầu không có quyền bị từ chối hay có trace hay không, phải đọc **authorize()**, **trace()** và **main()**. Muốn biết một đường gọi có đi qua advice thật không, cần xem đối tượng nào được truyền cho caller và kiểm thử đường gọi ấy.
+Reading `PaymentCore` alone shows pure business logic, the `amount > 0` check, and incrementing the charge counter. To know whether unauthorized calls are rejected or traced, you must read **`authorize()`**, **`trace()`**, and **`main()`**. To verify whether a specific call path actually hits advice, inspect which instance is handed to the caller and test that call path.
 
-Cách làm này minh họa yêu cầu về khả năng hiểu hành vi: nhà phát triển có thể lần từ cổng công khai tới composition root, qua chuỗi advice rồi đến triển khai lõi; không cần suy đoán ở các điểm ẩn.
+This illustrates the understandability goal: developers can trace from the public gateway to the composition root, through the advice chain, and into the core implementation without guessing at hidden hooks.
 
-## 6. AOP có thể tạo phụ thuộc kiến trúc ẩn như thế nào?
+## 6. How can AOP create hidden architectural coupling?
 
-### 6.1. Pointcut quá rộng
+### 6.1. Overly broad pointcuts
 
-Giả sử một quy tắc chọn mọi phương thức có tiền tố save trong toàn bộ ứng dụng. Khi một mô-đun khác thêm saveDraft() với ý nghĩa mới, advice có thể tự động tác động vào phương thức ấy mà người viết không biết. Nếu advice chỉ ghi metric nhẹ, tác động có thể là overhead và nhiễu số liệu. Nếu advice thực hiện retry, ghi audit bắt buộc hoặc chặn quyền, hậu quả còn lớn hơn.
+Suppose a rule matches every method prefixed with `save` across the whole application. When another module adds `saveDraft()` with new semantics, advice can silently apply to it without the author's knowledge. If advice merely records lightweight metrics, the impact may be noise and overhead. If advice retries, writes mandatory audits, or blocks permissions, consequences are far worse.
 
-Thay đổi cấu trúc package, tên phương thức hoặc phạm vi public cũng có thể vô tình làm pointcut ngừng khớp. Cần xác định **phạm vi dự định** và có kiểm thử xác nhận tập join point được chọn.
+Package changes, method renames, or visibility changes can likewise break pointcut matches silently. Define the **intended scope** and test the matched join point set.
 
-### 6.2. Aspect đọc cấu trúc nội bộ của nhiều mô-đun
+### 6.2. Aspects inspecting internals of multiple modules
 
-Một advice dùng reflection để truy cập trường private, suy đoán ID người dùng từ vị trí tham số hoặc gọi trực tiếp repository nội bộ sẽ phụ thuộc vào chi tiết triển khai. Refactor hợp lệ của mô-đun có thể phá aspect.
+Advice using reflection to read private fields, guessing user IDs from argument positions, or calling internal repositories directly couples itself to implementation details. Valid module refactors can break the aspect.
 
-Nên cung cấp contract công khai như operation name, metadata của ngữ cảnh, interface chính sách hoặc adapter được chủ sở hữu mô-đun chấp nhận. Nếu cần khai báo pointcut bằng annotation, định nghĩa ngữ nghĩa annotation rõ ràng và tránh tạo vòng phụ thuộc giữa mô-đun domain với thư viện cơ chế không cần thiết.
+Expose public contracts instead: operation names, context metadata, policy interfaces, or adapters agreed upon by module owners. When declaring pointcuts via annotations, define annotation semantics clearly and avoid creating dependency cycles between domain modules and mechanism libraries unnecessarily.
 
-### 6.3. Mô-đun nghiệp vụ phụ thuộc ngược vào aspect
+### 6.3. Business modules depending back on aspects
 
-Một nghiệp vụ luôn cần ghi “transaction đã commit” mà chỉ trông đợi một advice có thể bật/tắt hoặc bỏ qua sẽ trở nên mong manh. Những bất biến và hiệu ứng bắt buộc phải được biểu diễn trong hợp đồng nghiệp vụ/transaction; aspect chỉ nên thực hiện chính sách xuyên suốt theo thiết kế có kiểm chứng.
+Business code that always requires recording "transaction committed" yet relies solely on an optional or bypassable advice layer is fragile. Mandatory invariants and effects belong in business/transaction contracts; aspects should implement cross-cutting policies per verified design.
 
-Tương tự, không cho cơ chế tracing quyết định tính thành công của nghiệp vụ nếu mất log; một collector quan sát gặp lỗi không nên mặc định làm hỏng kết quả trả về.
+Likewise, never let tracing determine business success when logs fail; a failing observability collector should not break business return values by default.
 
-### 6.4. Có quá nhiều cơ chế can thiệp cùng một điểm
+### 6.4. Too many interception mechanisms at one point
 
-Khi authorization, cache, retry, transaction, tracing và exception mapping đều quanh một join point, số thứ tự khả dĩ tăng nhanh. Không có thứ tự “luôn đúng” cho mọi hệ thống. Phải xác định phụ thuộc ngữ nghĩa, chẳng hạn:
+When authorization, caching, retries, transactions, tracing, and exception mapping all wrap one join point, valid permutations grow rapidly. No order is "always right" for every system. Identify semantic dependencies such as:
 
-- Quyền truy cập phải được kiểm soát trước khi dữ liệu từ cache có thể được tiết lộ.
-- Retry chỉ an toàn với lời gọi idempotent hoặc đã có thiết kế chống lặp.
-- Tracing bên ngoài hay bên trong retry quyết định đếm một thao tác tổng hay từng attempt.
-- Thời điểm transaction bắt đầu/commit quyết định advice nào quan sát được thành công thật sự.
-- Exception translation có thể làm thay đổi loại lỗi mà advice khác nhìn thấy.
+- Access permissions must be checked before cached data can be disclosed.
+- Retries are safe only for idempotent calls or calls with deduplication design.
+- Tracing outside vs. inside retry determines whether a logical operation or each attempt is counted.
+- Transaction start/commit timing determines which advice layers observe true success.
+- Exception translation can change the error types seen by outer advice layers.
 
-Cần ghi nhận thứ tự và lý do cho những tương tác có hậu quả nghiệp vụ hoặc bảo mật.
+Document the ordering and rationale whenever interactions carry business or security consequences.
 
-## 7. Khi nào mã nguồn dễ hiểu, khi nào trở nên khó đọc?
+## 7. When does source become easier vs. harder to understand?
 
-### Khả năng hiểu được cải thiện khi
+### Understandability improves when
 
-- Cổng public mô tả rõ dữ liệu đầu vào, kết quả và lỗi có thể xảy ra.
-- Mô-đun lõi tập trung vào domain, không trộn logging và metric ở mọi lớp.
-- Mỗi aspect có một nhiệm vụ dễ gọi tên, phạm vi pointcut được giới hạn và kiểm thử được.
-- Quy tắc kích hoạt và thứ tự được công khai ở composition root hoặc nơi đăng ký tương đương.
-- Trace/log cung cấp danh tính operation nhất quán giữa module, nhưng không làm rò rỉ dữ liệu nhạy cảm.
-- Sơ đồ luồng và tài liệu nêu cả các đường không được weaving hoặc không đi qua proxy.
-- Kiểm thử tích hợp chạy trên cấu hình lắp ghép thật thay vì chỉ gọi trực tiếp mã lõi.
+- Public gateways clearly describe inputs, outcomes, and expected errors.
+- Core modules focus on domain logic instead of mixing logging and metrics into every class.
+- Each aspect has one nameable responsibility, bounded pointcut scope, and tests.
+- Activation rules and ordering are explicit at the composition root or equivalent registry.
+- Traces/logs provide consistent operation identity across modules without leaking sensitive data.
+- Flow diagrams and documentation note paths that are unwoven or bypass proxies.
+- Integration tests run against actual wired compositions rather than invoking core classes directly.
 
-### Khả năng hiểu bị giảm khi
+### Understandability degrades when
 
-- Người đọc phải mở rất nhiều aspect để biết một phương thức có được gọi hay không.
-- Pointcut chọn theo mẫu tên/package mơ hồ nên thêm mã mới vô tình thay đổi hành vi.
-- Advice âm thầm thay kết quả, nuốt lỗi hoặc retry thao tác có tác dụng phụ.
-- Thứ tự khía cạnh được xác định bởi cấu hình khó tìm hoặc không được kiểm thử.
-- Kiểu phương thức/return value bị proxy đổi khác hợp đồng.
-- Cơ chế context dùng trạng thái toàn cục ngầm và không truyền đúng qua async.
-- Hai mô-đun lạm dụng dữ liệu nội bộ của nhau để tạo quyết định trong advice.
+- Readers must open dozens of aspects to know whether a method even executes.
+- Pointcuts match vague name/package patterns so adding new code accidentally shifts behavior.
+- Advice silently alters results, swallows errors, or retries operations with side effects.
+- Aspect order is determined by hard-to-find or untested configuration.
+- Method signatures/return values are altered by proxies outside contract.
+- Context mechanisms rely on hidden global state without propagating properly across async.
+- Two modules abuse each other's internals to drive advice decisions.
 
-Một nguyên tắc hữu ích là **mã lõi rõ nghĩa và đường can thiệp cũng phải tra cứu được**. Tránh đánh đổi sự lặp lại nhỏ của vài dòng code bằng một hệ thống chính sách không ai xác định được luồng chạy.
+A practical principle is **keep core code clear while keeping interception paths discoverable**. Never trade saving a few lines of boilerplate for a policy web where nobody can trace execution flow.
 
-## 8. Khả năng truy vết hành vi: từ source đến runtime
+## 8. Traceability: from source code to runtime behavior
 
-Khi điều tra câu hỏi “vì sao phương thức A trả lỗi trước khi chạy?”, người bảo trì cần một lộ trình nhất quán:
+When investigating "why did method A fail before executing?", maintainers need a consistent lookup path:
 
-1. **Tìm cổng công khai:** interface hoặc API mô tả thao tác, đầu vào và lỗi.
-2. **Tìm điểm lắp ghép:** cổng thực tế được tạo từ implementation và những proxy/advice nào?
-3. **Tìm pointcut:** join point cần xem có thật sự được chọn không? Có điều kiện cấu hình hoặc annotation nào?
-4. **Xác định thứ tự advice:** lớp nào bọc ngoài, lớp nào bọc trong, và lúc ném lỗi luồng đi qua lớp nào?
-5. **Kiểm tra quyền/nguồn dữ liệu:** advice dựa vào metadata, ThreadLocal, parameter hay trạng thái nào; dữ liệu đó đáng tin không?
-6. **Theo dõi proceed/invoke:** trường hợp nào bỏ qua gọi lõi, trường hợp nào gọi nhiều lần, trường hợp nào biến đổi kết quả?
-7. **Đối chiếu bằng kiểm thử/trace:** sử dụng đường gọi thật, xác nhận luồng kết quả, lỗi và hành vi khi bật/tắt aspect.
+1. **Locate the public gateway:** the interface or API describing the operation, inputs, and errors.
+2. **Locate the composition site:** which implementation and proxies/advice construct the exposed gateway?
+3. **Locate the pointcut:** does the join point under inspection match? Are there configuration conditions or annotations?
+4. **Determine advice order:** which layer wraps outside, which wraps inside, and how do errors propagate on failure?
+5. **Check permission/data sources:** what metadata, `ThreadLocal`, parameters, or state does advice read; is that data trustworthy?
+6. **Trace proceed/invoke:** when is core execution skipped, repeated, or its result transformed?
+7. **Verify with tests/traces:** run the real call path to confirm outcomes, errors, and behavior with aspects toggled.
 
-Một bảng **bản đồ can thiệp** theo module có thể giúp:
+An **interception map** table by module can help:
 
-| Cổng hoặc nhóm thao tác | Aspect áp dụng | Thứ tự có ý nghĩa | Điều kiện cần xác minh |
+| Gateway or Operation Group | Applied Aspects | Meaningful Order | Conditions to Verify |
 | --- | --- | --- | --- |
-| Charge operations | Trace, authorization | Trace bao ngoài authorization | DENY không chạy lõi; có trace cho DENY |
-| Query read-only | Authorization, cache, metrics | Quyền được thực thi trước khi tiết lộ dữ liệu | Không rò dữ liệu qua cache hit |
-| External call có retry | Trace, retry, timeout | Scope một request so với từng attempt | Idempotency và giới hạn thời gian |
-| Publish event | Metrics, exception handling | Quan sát lần gửi và trạng thái gửi | Không nhầm attempt với domain event |
+| Charge operations | Trace, authorization | Trace wraps outside authorization | DENY skips core; DENY is traced |
+| Read-only queries | Authorization, cache, metrics | Permissions enforced before disclosing data | No data leaks on cache hit |
+| Outbound call with retry | Trace, retry, timeout | Per-request scope vs. per-attempt scope | Idempotency and time bounds |
+| Event publishing | Metrics, exception handling | Observe send attempt vs. delivery status | Do not confuse attempt with domain event |
 
-Bảng này là tài liệu kiến trúc minh họa, **không phải định nghĩa mặc định** cho mọi dự án. Lưu nó gần cấu hình lắp ghép và cập nhật khi pointcut/thứ tự đổi; tốt hơn nữa, kiểm thử tự động có thể xác minh một phần bất biến từ bản đồ.
+This table is illustrative architectural documentation, **not a default specification** for every project. Keep it near composition configuration and update it whenever pointcuts or order change; better yet, verify invariants automatically in tests.
 
-## 9. Mô-đun trong Java: package, interface và JPMS
+## 9. Modules in Java: packages, interfaces, and JPMS
 
-Trong Java, chữ “module” có thể chỉ một thành phần kiến trúc hoặc một JPMS module khai báo bằng module-info.java. Hai khái niệm liên quan nhưng không đồng nhất:
+In Java, "module" can mean an architectural component or a JPMS module declared via `module-info.java`. They relate closely yet are not identical:
 
-- Package giúp tổ chức mã và kiểm soát truy cập theo visibility.
-- Interface và kiểu dữ liệu công khai xác định hợp đồng phụ thuộc.
-- JPMS có thể khai báo requires, exports và opens, qua đó điều khiển khả năng đọc module, khả năng truy cập API và quyền reflection theo chính sách runtime.
-- Một mô-đun kiến trúc vẫn có thể gồm nhiều package/JPMS modules; ngược lại, một JPMS module có thể chứa nhiều trách nhiệm nếu thiết kế chưa tốt.
+- Packages organize code and enforce visibility-based access control.
+- Interfaces and public types define dependency contracts.
+- JPMS declares `requires`, `exports`, and `opens`, controlling module readability, API accessibility, and runtime reflection permissions.
+- One architectural module may span multiple packages/JPMS modules; conversely, a single JPMS module can hold multiple responsibilities if poorly designed.
 
-Nếu cơ chế AOP dùng reflection hay proxy, phạm vi exports/opens và accessibility của các kiểu có thể ảnh hưởng khả năng interception. **Không nên mở toàn bộ package nội bộ chỉ để một pointcut tiện truy cập.** Ưu tiên thiết kế API cho điểm tích hợp rõ và cấp quyền truy cập tối thiểu theo cơ chế thực tế sử dụng.
+If AOP uses reflection or proxies, `exports`/`opens` scope and type accessibility affect interceptability. **Never open entire internal packages merely for a pointcut's convenience.** Design explicit integration APIs and grant minimal access required by the chosen mechanism.
 
-Không phải mọi phương thức private, constructor hay lời gọi nội bộ đều có thể bị can thiệp chỉ vì dự án đã bật AOP. Đây là giới hạn phụ thuộc công nghệ weaving; cần xác minh bằng tài liệu cơ chế đang dùng và kiểm thử đường thực tế.
+Not every private method, constructor, or internal call can be intercepted simply because AOP is enabled. Those limits depend on the weaving technology; verify against tool docs and test real call paths.
 
-## 10. Self-invocation và đường gọi bypass cơ chế AOP
+## 10. Self-invocation and paths bypassing the AOP mechanism
 
-Với cơ chế interception dựa trên proxy, lời gọi từ bên ngoài đi qua proxy có thể bị advice chặn. Nhưng một phương thức trong implementation gọi một phương thức khác trực tiếp trên cùng đối tượng (self-invocation) có thể không đi qua proxy.
+With proxy-based interception, external calls through the proxy hit advice. However, a method inside the implementation calling another method on the same object (self-invocation) may skip the proxy.
 
-Ví dụ mô hình:
+Model illustration:
 
 ~~~text
 caller -> proxy -> Service.publicMethod()
@@ -364,92 +364,92 @@ caller -> proxy -> Service.publicMethod()
                        v
                   this.internalMethod()
                        |
-                    (không đi qua proxy)
+                 (bypasses proxy)
 ~~~
 
-Nếu một chính sách bảo mật hoặc giao dịch chỉ nằm ở interceptor của internalMethod(), đường gọi nội bộ trên một đối tượng như vậy có thể bỏ qua chính sách. Cơ chế bytecode weaving tại điểm thực thi có thể có phạm vi khác; không được áp dụng kết luận self-invocation của proxy cho mọi cơ chế AOP.
+If a security or transaction policy sits only on `internalMethod()`'s interceptor, internal calls inside the same instance can skip it. Bytecode weaving at execution join points can have different coverage; never generalize proxy self-invocation limits to every AOP mechanism.
 
-Giải pháp phụ thuộc trách nhiệm: đặt enforcement ở cổng đáng tin mà mọi đường cần bảo vệ phải đi qua, trích một cộng tác viên có interface được bọc đúng, hoặc dùng phương án weaving được xác nhận. Đối với bất biến nghiệp vụ bắt buộc, không đặt toàn bộ an toàn vào một advice có thể bị bỏ qua bởi đường gọi hợp lệ khác.
+Solutions depend on responsibility: place enforcement at trusted gateways that every protected path traverses, extract collaborators behind properly wrapped interfaces, or use verified weaving strategies. For mandatory business invariants, never place full safety inside advice bypassable by another valid call path.
 
-## 11. Phân biệt cross-cutting concern với nghiệp vụ cốt lõi
+## 11. Distinguishing cross-cutting concerns from core business logic
 
-Không phải logic xuất hiện ở nhiều nơi đều nên chuyển thành aspect.
+Not all logic appearing in multiple places belongs in an aspect.
 
-**Các cơ chế phù hợp** thường có tính thống nhất: đo thời gian một nhóm lời gọi, tạo span, gắn correlation ID, kiểm tra quyền tổng quát theo policy rõ, ghi nhận thống kê cache.
+**Suitable mechanisms** are usually uniform: timing groups of calls, creating spans, attaching correlation IDs, generic permission checks per explicit policy, recording cache statistics.
 
-**Các quy tắc cần thuộc domain** thường liên quan ý nghĩa: thanh toán có hợp lệ, đơn hàng đã chuyển trạng thái, tồn kho có cho phép đặt, người dùng có thể sửa một tài nguyên trong trạng thái nào, event nghiệp vụ nào phải phát sinh.
+**Rules belonging to the domain** usually involve meaning: whether a payment is valid, whether an order transitioned state, whether inventory allows booking, in what states a user may edit a resource, which domain events must be emitted.
 
-Một phép thử thiết kế: nếu vô hiệu hóa aspect, thuật toán domain có vẫn xác định đúng kết quả theo hợp đồng không? Với advice chỉ ghi telemetry, câu trả lời thường là có. Với aspect bảo mật hoặc transaction bắt buộc, vô hiệu hóa có thể gây vi phạm; khi đó phải coi nó là **thành phần bắt buộc của ranh giới thực thi**, có kiểm thử và cấu hình fail-closed thay vì một tùy chọn ẩn.
+A design test: if the aspect is disabled, does the domain algorithm still compute the right contracted result? For telemetry-only advice, the answer is usually yes. For mandatory security or transaction aspects, disabling breaks invariants; treat those as **mandatory execution-boundary components** with tests and fail-closed config rather than hidden toggles.
 
-Không dùng việc “đặt trong aspect” để tránh phải xác định owner cho quy tắc. Cơ chế triển khai chỉ là một phần của quyết định kiến trúc; tính đúng và quyền sở hữu policy vẫn phải có người chịu trách nhiệm.
+Never use "putting it in an aspect" to dodge assigning rule ownership. Implementation mechanism is only part of the architectural decision; policy correctness and ownership still require accountable owners.
 
-## 12. Thứ tự advice, ngoại lệ và hành vi trả về
+## 12. Advice ordering, exceptions, and return behavior
 
-Một advice có thể thay đổi nhiều thứ ngoài việc ghi log:
+Advice can alter much more than logs:
 
-- **Before advice** có thể từ chối trước khi lõi chạy.
-- **Around advice** có thể bỏ qua, lặp lại hoặc thay đổi kết quả từ thao tác gốc.
-- **After-returning** chỉ thấy đường trả về bình thường theo join point được chọn; không có nghĩa transaction đã commit ở một nơi khác.
-- **After-throwing** thấy ngoại lệ đi qua ranh giới tương ứng; không phải mọi lỗi bất đồng bộ xảy ra sau khi phương thức trả về đều được quan sát ở đây.
-- **After/finally** có thể chạy cả đường thành công và thất bại, nhưng lỗi mới từ code quan sát có thể che mất lỗi gốc nếu xử lý kém.
+- **Before advice** can reject calls before core logic executes.
+- **Around advice** can skip, repeat, or mutate results from the core operation.
+- **After-returning** sees only normal returns at the selected join point; it does not prove a transaction committed elsewhere.
+- **After-throwing** sees exceptions crossing the boundary; not all asynchronous errors occurring after method return appear here.
+- **After/finally** runs on both success and failure paths, yet new errors from observation code can mask the original error if poorly handled.
 
-Nếu một phương thức trả CompletionStage/Future, return của phương thức tạo tác vụ thường chỉ chứng tỏ đã trả handle; không đồng nghĩa công việc bất đồng bộ hoàn tất. Một aspect chỉ đo khoảng trước/sau proceed có thể báo duration nhỏ hơn nhiều so với độ trễ kết quả cuối. Khi yêu cầu quan sát completion phải gắn callback hoặc instrument nơi hoàn tất, và nêu rõ trạng thái lỗi/huỷ.
+If a method returns `CompletionStage`/`Future`, returning from the task-submitting method only proves a handle was returned, not that async work finished. An aspect measuring purely around `proceed` may report latencies far smaller than final completion latency. When completion observation is required, attach callbacks or instrument completion sites while clarifying error/cancellation states.
 
-Đây là ví dụ điển hình cho khả năng hiểu mã nguồn: một phương thức có vẻ “trả kết quả” có thể thực tế mới hoàn tất **bước gửi việc**. Tài liệu hợp đồng và tên metric phải xác định rõ ranh giới được đo.
+This is a prime example of source understandability: a method appearing to "return a result" may actually only have finished **dispatching work**. Contract docs and metric names must make the measured boundary explicit.
 
-## 13. Kiểm thử ranh giới mô-đun và khả năng hiểu hành vi
+## 13. Testing module boundaries and behavioral understandability
 
-Nên có các lớp kiểm thử phục vụ mục đích khác nhau:
+Maintain separate test layers serving distinct goals:
 
-### Kiểm thử logic lõi
+### Testing core logic
 
-Gọi trực tiếp implementation để xác nhận bất biến nghiệp vụ, loại trừ việc advice gây nhiễu. Ví dụ kiểm tra amount không hợp lệ bị từ chối và không tạo charge. Kiểm thử này **không** chứng minh cổng đã được bảo vệ bởi AOP.
+Call implementations directly to verify domain invariants without advice interference—e.g., invalid amounts are rejected and create no charges. This **does not** prove the gateway is protected by AOP.
 
-### Kiểm thử chuỗi advice thực tế
+### Testing the real advice chain
 
-Khởi tạo đúng composition root hoặc đúng cấu hình weaving rồi xác nhận:
+Initialize the real composition root or weaving config and assert:
 
-1. Lời gọi được phép đi qua advice theo thứ tự mong muốn và vào lõi đúng số lần.
-2. Lời gọi bị từ chối không vào lõi, trả lỗi đúng hợp đồng.
-3. Advice ghi telemetry không thay đổi giá trị trả về hoặc ngoại lệ gốc.
-4. Bật/tắt các phần quan sát tùy chọn không làm đổi nghiệp vụ.
-5. Các điểm không được chọn bởi pointcut không bị can thiệp ngoài ý muốn.
-6. Các đường self-invocation, direct-call và async được xử lý đúng giới hạn cơ chế.
+1. Authorized calls traverse advice in intended order and hit core logic the exact expected number of times.
+2. Denied calls never enter core logic and throw contracted errors.
+3. Telemetry advice preserves original return values and exceptions.
+4. Toggling optional observation does not change business outcomes.
+5. Points outside the pointcut remain untouched.
+6. Self-invocation, direct calls, and async paths behave within mechanism bounds.
 
-### Kiểm thử kiến trúc
+### Architectural tests
 
-Kiểm tra dependency direction và ownership: ví dụ module domain không import collector quan sát, mô-đun AOP không gọi trực tiếp lớp repository nội bộ, các kiểu API được công khai tối thiểu, và danh sách pointcut áp dụng cho đúng cổng dự định.
+Verify dependency directions and ownership: e.g., domain modules do not import observability collectors, AOP modules do not invoke internal repository classes directly, exposed APIs remain minimal, and pointcut lists apply to intended gateways.
 
-Đối với chính sách bảo mật và transaction, nên có kiểm thử tích hợp trên đường đi thật. Mock lời gọi trực tiếp đến class lõi có thể bỏ qua proxy và cho kết quả đánh lừa.
+For security and transaction policies, run integration tests over real paths. Mocking or calling core classes directly bypasses proxies and yields misleading green tests.
 
-## 14. Sai lầm phổ biến và cách khắc phục
+## 14. Common mistakes and fixes
 
-| Sai lầm | Tại sao làm khó hiểu hoặc sai kiến trúc? | Cách sửa |
+| Mistake | Why It Hurts Understandability or Architecture | Fix |
 | --- | --- | --- |
-| Đọc thân phương thức rồi cho rằng đó là toàn bộ runtime | Không nhìn thấy advice và composition | Lần theo cổng, pointcut, thứ tự, đường gọi thật |
-| Pointcut trùm toàn bộ namespace quá rộng | Mô-đun mới vô tình chịu chính sách cũ | Chọn ranh giới có ý nghĩa; kiểm thử match set |
-| Aspect dùng reflection truy cập nhiều private field | Coupling với chi tiết nội bộ | Cấp metadata/hợp đồng tối thiểu |
-| Nhiều aspect tự sửa cùng return value | Kết quả phụ thuộc thứ tự khó theo dõi | Phân rõ owner và thứ tự, hạn chế biến đổi |
-| Retry mọi phương thức ở advice | Có thể lặp thao tác không idempotent | Chỉ retry theo hợp đồng và chính sách rõ |
-| Tracing hoặc cache che kiểm tra quyền | Có thể lộ dữ liệu hoặc mất audit | Xác minh thứ tự và ranh giới bảo mật |
-| Coi return bình thường là commit/domain event | Sự kiện sai khi rollback hoặc async còn chạy | Quan sát đúng mốc nghiệp vụ |
-| Bảo vệ chỉ bằng proxy nhưng caller giữ reference tới core | Đường trực tiếp bypass advice | Composition root chỉ xuất cổng được bảo vệ |
-| Đọc code lõi nhưng không kiểm thử aspect | Test xanh dù runtime thiếu policy | Kiểm thử lắp ghép và đường thực thi thực |
-| Bật aspect theo cấu hình khó tìm | Khó tái hiện hành vi giữa môi trường | Tập trung cấu hình và công khai trạng thái áp dụng |
+| Reading method body and assuming it is complete runtime behavior | Hides advice and composition | Trace gateway, pointcut, order, real call paths |
+| Pointcut spanning an overly broad namespace | New modules inherit legacy policies accidentally | Select meaningful boundaries; test match sets |
+| Advice using reflection to read many private fields | Couples tightly to internal details | Expose minimal metadata/contracts |
+| Multiple aspects mutating the same return value | Outcome depends on fragile ordering | Clarify owners and ordering; minimize mutations |
+| Retrying every method in advice | Can repeat non-idempotent actions | Retry only with explicit contracts and policies |
+| Tracing or caching hiding permission checks | Can leak data or miss audits | Verify order and security boundaries |
+| Treating normal return as commit/domain event | Wrong signals on rollback or ongoing async work | Observe exact business milestones |
+| Protecting only via proxy while callers hold core reference | Direct path bypasses advice | Composition root exposes only protected gateways |
+| Testing core code without testing aspect wiring | Tests pass despite missing runtime policies | Test composition and real execution paths |
+| Enabling aspects via obscure config | Hard to reproduce behavior across environments | Centralize configuration and surface active status |
 
-## 15. Checklist để giữ AOP vừa hữu ích vừa dễ bảo trì
+## 15. Checklist for keeping AOP useful and maintainable
 
-1. Xác định hợp đồng công khai và owner của mỗi mô-đun.
-2. Viết rõ lý do cross-cutting concern cần áp dụng xuyên nhiều cổng.
-3. Giữ logic domain, bất biến và sự kiện nghiệp vụ trong phạm vi sở hữu đúng.
-4. Định nghĩa pointcut bằng tiêu chí ổn định, kiểm chứng được tập join point.
-5. Giới hạn dữ liệu nội bộ mà aspect được phép đọc/ghi.
-6. Tập trung nơi đăng ký và thứ tự advice; mô tả lý do của các thứ tự quan trọng.
-7. Bảo vệ tất cả đường gọi cần enforcement, gồm direct-call, self-invocation và async.
-8. Ghi rõ khi nào advice được phép chặn, retry, cache hoặc đổi return/exception.
-9. Cho người đọc đường truy tìm từ API công khai đến code lõi và các aspect thực sự áp dụng.
-10. Kiểm thử song song domain thuần, composition có AOP và ranh giới kiến trúc.
-11. Đo overhead của advice và tránh logging/metric quá nặng trong đường nóng.
-12. Xem lại pointcut và chính sách AOP khi refactor API, di chuyển package, thay đổi giao dịch hoặc bổ sung mô-đun.
+1. Identify public contracts and owners for each module.
+2. Document why cross-cutting concerns must apply across multiple gateways.
+3. Keep domain logic, invariants, and business events under proper ownership.
+4. Define pointcuts using stable criteria and verify matched join point sets.
+5. Restrict internal data aspects may read or write.
+6. Centralize advice registration and ordering; document rationale for critical orders.
+7. Protect all call paths needing enforcement, including direct calls, self-invocation, and async.
+8. State clearly when advice may block, retry, cache, or alter returns/exceptions.
+9. Give readers a clear trail from public APIs to core code and active aspects.
+10. Test pure domain logic, AOP-wired compositions, and architectural boundaries together.
+11. Measure advice overhead and avoid heavy logging/metrics on hot paths.
+12. Re-evaluate pointcuts and AOP policies when refactoring APIs, moving packages, changing transactions, or adding modules.
 
-**Kết luận:** AOP có thể làm mã nghiệp vụ gọn và tăng tái sử dụng cơ chế xuyên suốt, nhưng nó thêm một lớp hành vi mà người đọc thân phương thức không nhìn thấy ngay. Kiến trúc tốt đặt aspect ở ranh giới rõ ràng, giữ quyền sở hữu domain, công khai composition và thứ tự can thiệp, đồng thời có kiểm thử xác nhận hành vi runtime. Khi đó, tách mô-đun và khả năng hiểu mã nguồn hỗ trợ nhau thay vì xung đột.
+**Conclusion:** AOP keeps business code concise and increases reuse of cross-cutting mechanisms, yet introduces a layer of behavior not immediately obvious when reading method bodies. Sound architecture places aspects at clear boundaries, preserves domain ownership, surfaces composition and ordering, and backs runtime behavior with tests. Done right, modularity and source understandability reinforce one another instead of colliding.

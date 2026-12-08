@@ -1,12 +1,12 @@
-# Giới hạn điều khiển luồng của Ant lõi và khi cần phần mở rộng
+# Control-Flow Limitations of Core Ant and When Extensions Are Needed
 
-Apache Ant được thiết kế chủ yếu để mô tả và thực thi các bước build thông qua target, dependency và task. XML của Ant có thể biểu diễn nhiều quy trình có điều kiện, nhưng Ant lõi không phải một ngôn ngữ lập trình tổng quát với đầy đủ cấu trúc `if/else`, vòng lặp và `switch` như Java.
+Apache Ant is primarily designed to describe and execute build steps through targets, dependencies, and tasks. Ant's XML can represent many conditional workflows, yet core Ant is not a general-purpose programming language with full `if/else`, loop, and `switch` constructs like Java.
 
-Khi build script cần rẽ nhánh hoặc lặp, trước hết hãy tận dụng các cơ chế sẵn có như `depends`, `if`, `unless`, task `<condition>`, các selector và những task có thể xử lý cả một tập file. Khi yêu cầu thực sự cần cấu trúc điều khiển phong phú, có thể dùng phần mở rộng như Ant-Contrib, viết custom task hoặc chọn một công cụ build phù hợp hơn.
+When a build script needs branching or iteration, first leverage built-in mechanisms such as `depends`, `if`, `unless`, the `<condition>` task, selectors, and tasks capable of processing an entire set of files. When requirements truly demand rich control structures, you can use extensions like Ant-Contrib, write a custom task, or choose a more suitable build tool.
 
-## 1. Ant lõi điều khiển quy trình bằng target và dependency
+## 1. Core Ant Controls Flow via Targets and Dependencies
 
-Một target là một nhóm công việc có tên. Thuộc tính `depends` xác định target nào phải hoàn tất trước target hiện tại.
+A target is a named group of work. The `depends` attribute specifies which targets must finish before the current target.
 
 ```xml
 <project name="sample" default="package" basedir=".">
@@ -26,20 +26,20 @@ Một target là một nhóm công việc có tên. Thuộc tính `depends` xác
 </project>
 ```
 
-Khi chạy `ant package`, Ant thực hiện `init`, rồi `compile`, sau đó mới `package`. Đây là cơ chế điều khiển luồng cơ bản và thường là đủ cho một build tuyến tính.
+When running `ant package`, Ant executes `init`, then `compile`, and then `package`. This is the fundamental control-flow mechanism and is usually sufficient for a linear build.
 
-Ant lõi phù hợp với những quan hệ như:
+Core Ant fits relationships such as:
 
-- Bước A phải hoàn tất trước bước B.
-- Một nhóm target dùng chung bước chuẩn bị.
-- Một target chỉ chạy khi property đã được đặt hoặc chưa được đặt.
-- Nhiều file được xử lý cùng một task thông qua `fileset`, `path` hoặc resource collection.
+- Step A must finish before step B.
+- A group of targets shares a preparation step.
+- A target only runs when a property has been set or unset.
+- Multiple files are processed by the same task via a `fileset`, `path`, or resource collection.
 
-Khi dependency graph rõ ràng, người đọc có thể nhìn vào `build.xml` để hiểu thứ tự build mà không phải lần theo một đoạn mã điều khiển phức tạp.
+When the dependency graph is clear, readers can look at `build.xml` to understand the build order without tracing complex control-flow code.
 
-## 2. Điều kiện cơ bản bằng if và unless trên target
+## 2. Basic Conditions Using `if` and `unless` on Targets
 
-Ant lõi cho phép khai báo `if` hoặc `unless` trên target:
+Core Ant allows declaring `if` or `unless` on a target:
 
 ```xml
 <target name="publish" if="publish.enabled">
@@ -51,16 +51,16 @@ Ant lõi cho phép khai báo `if` hoặc `unless` trên target:
 </target>
 ```
 
-- `if="publish.enabled"` cho phép chạy các task trong target nếu property `publish.enabled` đã tồn tại.
-- `unless="publish.enabled"` cho phép chạy các task trong target nếu property đó chưa tồn tại.
+- `if="publish.enabled"` allows the tasks in the target to run if the `publish.enabled` property already exists.
+- `unless="publish.enabled"` allows the tasks in the target to run if that property does not exist yet.
 
-Điều kiện cổ điển của target kiểm tra sự tồn tại của property, không kiểm tra giá trị boolean bên trong property. Nếu property được đặt thành chuỗi `false`, `if` vẫn được xem là đạt vì property đã tồn tại.
+Classic target conditions check property existence, not the boolean value inside the property. If a property is set to the string `false`, `if` is still considered satisfied because the property exists.
 
-Một giới hạn quan trọng về thứ tự: nếu target có `depends`, dependency chạy trước khi Ant kiểm tra `if` hoặc `unless` của target đó. Vì vậy, target bị bỏ qua vẫn có thể đã làm các dependency chạy xong. Chỉ đặt những công việc thực sự bắt buộc chung vào dependency; đặt công việc riêng của từng nhánh bên trong target có điều kiện.
+An important ordering limitation: if a target has `depends`, dependencies run before Ant checks `if` or `unless` on that target. Thus, a skipped target may still have caused its dependencies to run. Only place work that is truly mandatory in common inside dependencies; place branch-specific work inside the conditional target itself.
 
-## 3. Tạo nhánh if/else bằng target và condition
+## 3. Creating `if/else` Branches with Targets and `condition`
 
-Ant lõi không có task `if/else` tổng quát để đặt tùy ý giữa các task. Tuy nhiên, có thể biểu diễn hai nhánh bằng property được tạo bởi `<condition>`, sau đó dùng hai target có `if` và `unless`.
+Core Ant has no general-purpose `if/else` task to place arbitrarily between tasks. However, two branches can be expressed using a property created by `<condition>`, followed by two targets with `if` and `unless`.
 
 ```xml
 <project name="environment-build" default="dispatch" basedir=".">
@@ -74,49 +74,49 @@ Ant lõi không có task `if/else` tổng quát để đặt tùy ý giữa các
 
     <target name="build-production" depends="prepare" if="is.production">
         <echo message="Building production configuration"/>
-        <!-- Các task chỉ dành cho production đặt tại đây. -->
+        <!-- Tasks specific to production go here. -->
     </target>
 
     <target name="build-development" depends="prepare" unless="is.production">
         <echo message="Building non-production configuration"/>
-        <!-- Các task dành cho dev/test đặt tại đây. -->
+        <!-- Tasks for dev/test go here. -->
     </target>
 
     <target name="dispatch" depends="build-production,build-development"/>
 </project>
 ```
 
-Chạy với môi trường mặc định:
+Running with the default environment:
 
 ```bash
 ant dispatch
 ```
 
-Target `build-development` chạy. Target `build-production` bị bỏ qua vì property `is.production` chưa được đặt.
+The `build-development` target runs. The `build-production` target is skipped because the `is.production` property has not been set.
 
-Chạy production:
+Running for production:
 
 ```bash
 ant -Denvironment=production dispatch
 ```
 
-Target `prepare` đặt `is.production`; sau đó target production chạy và target development bị bỏ qua.
+The `prepare` target sets `is.production`; then the production target runs and the development target is skipped.
 
-Trong ví dụ, `prepare` là dependency chung. Các task của từng nhánh nằm bên trong target tương ứng, nên chúng chỉ chạy khi điều kiện của nhánh đạt. Không thêm các bước riêng của production vào `depends` của `build-production` nếu muốn chúng được bỏ qua khi môi trường không phải production.
+In this example, `prepare` is a shared dependency. Each branch's tasks reside inside its respective target, so they only run when that branch's condition is met. Do not add production-only steps to the `depends` of `build-production` if you want them skipped when the environment is not production.
 
-Ant property là bất biến. Giá trị `environment` truyền bằng `-D` có thể ghi đè default được khai báo trong build file vì user property có độ ưu tiên cao; một property đã được đặt thì lần khai báo sau không thay đổi được nó. Dùng property đầu vào riêng và property kết quả như `is.production` giúp luồng điều kiện dễ hiểu.
+Ant properties are immutable. An `environment` value passed via `-D` can override the default declared in the build file because user properties have higher priority; once a property is set, subsequent declarations cannot change it. Using a separate input property and result property like `is.production` keeps conditional flow easy to follow.
 
-## 4. Dùng task condition để kiểm tra nhiều loại điều kiện
+## 4. Using the `condition` Task to Check Multiple Condition Types
 
-Task `<condition>` đặt một property khi biểu thức lồng bên trong đúng. Ant có nhiều điều kiện con, ví dụ:
+The `<condition>` task sets a property when the nested expression inside it is true. Ant has many child conditions, for example:
 
-- `<equals>` so sánh hai giá trị.
-- `<isset>` kiểm tra property có tồn tại.
-- `<available>` kiểm tra file, thư mục hoặc resource có sẵn.
-- `<and>`, `<or>`, `<not>` kết hợp hoặc đảo điều kiện.
-- `<contains>` kiểm tra một chuỗi trong giá trị văn bản.
+- `<equals>` compares two values.
+- `<isset>` checks whether a property exists.
+- `<available>` checks whether a file, directory, or resource is available.
+- `<and>`, `<or>`, `<not>` combine or invert conditions.
+- `<contains>` checks for a substring in a text value.
 
-Ví dụ chỉ cho phép đóng gói khi file cấu hình tồn tại và môi trường là `production`:
+Example allowing packaging only when the configuration file exists and the environment is `production`:
 
 ```xml
 <target name="prepare-release">
@@ -133,9 +133,9 @@ Ví dụ chỉ cho phép đóng gói khi file cấu hình tồn tại và môi t
 </target>
 ```
 
-`condition` không chạy một nhánh task tùy ý. Nó đánh giá biểu thức và tạo property. Target có điều kiện sử dụng property đó để quyết định có chạy các task của mình hay không.
+`condition` does not execute an arbitrary task branch. It evaluates an expression and creates a property. Conditional targets use that property to decide whether to run their tasks.
 
-Nếu muốn dừng build khi điều kiện không đạt thay vì bỏ qua target, kết hợp `<condition>` với `<fail>`:
+If you want to stop the build when a condition is not met instead of skipping the target, combine `<condition>` with `<fail>`:
 
 ```xml
 <target name="validate-release">
@@ -151,13 +151,13 @@ Nếu muốn dừng build khi điều kiện không đạt thay vì bỏ qua tar
 </target>
 ```
 
-Sự khác biệt về ý nghĩa: target có `if` không đạt thì phần việc của target được bỏ qua; `<fail>` được kích hoạt thì toàn bộ build dừng với trạng thái thất bại.
+The semantic difference: when a target's `if` is not met, the target's work is skipped; when `<fail>` is triggered, the entire build stops with a failed status.
 
-## 5. Không phải mọi lần lặp đều cần vòng lặp
+## 5. Not Every Repetition Needs a Loop
 
-Một nhầm lẫn phổ biến là cố tạo vòng lặp XML để xử lý từng file. Nhiều task Ant đã nhận được một tập tài nguyên và tự xử lý từng phần tử trong tập đó.
+A common mistake is trying to build XML loops to process files one by one. Many Ant tasks already accept a collection of resources and process every element in that collection themselves.
 
-Ví dụ, không cần viết một target riêng cho từng file resource:
+For example, you do not need to write a separate target for each resource file:
 
 ```xml
 <target name="copy-resources">
@@ -170,36 +170,36 @@ Ví dụ, không cần viết một target riêng cho từng file resource:
 </target>
 ```
 
-Task `copy` xử lý tất cả file được chọn bởi fileset. Tương tự:
+The `copy` task processes all files selected by the fileset. Similarly:
 
-- `<delete>` có thể xóa một fileset.
-- `<checksum>` có thể tính checksum cho nhiều file trong một resource collection.
-- `<jar>` và `<zip>` có thể đóng gói nhiều file.
-- `<javac>` có thể biên dịch tập source được chọn.
-- `<apply>` có thể áp dụng một lệnh bên ngoài lên tập file phù hợp.
+- `<delete>` can delete a fileset.
+- `<checksum>` can compute checksums for multiple files in a resource collection.
+- `<jar>` and `<zip>` can package multiple files.
+- `<javac>` can compile a selected set of sources.
+- `<apply>` can apply an external command to a matching set of files.
 
-Hãy ưu tiên task xử lý tập tài nguyên khi công việc là một thao tác đồng nhất trên nhiều file. Cách này thường ngắn gọn và dễ bảo trì hơn việc tự viết vòng lặp để gọi lại cùng một task.
+Prefer tasks that process resource collections when the work is a uniform operation across many files. This is usually shorter and easier to maintain than writing loops to call the same task repeatedly.
 
-## 6. Những khả năng Ant lõi có nhưng không thay thế ngôn ngữ lập trình
+## 6. Capabilities Core Ant Has, Without Replacing a Programming Language
 
-Ant lõi có một số cấu trúc hỗ trợ tổ chức công việc:
+Core Ant provides several constructs to organize work:
 
-| Cơ chế | Công dụng | Giới hạn cần nhớ |
+| Mechanism | Purpose | Limitation to Remember |
 |---|---|---|
-| `depends` | Sắp xếp thứ tự giữa các target | Không phải câu lệnh rẽ nhánh tùy ý |
-| `if` / `unless` trên target | Bật hoặc bỏ qua task của target theo sự tồn tại property | Không kiểm tra trực tiếp giá trị boolean; dependency chạy trước điều kiện |
-| `<condition>` | Đánh giá biểu thức và đặt property | Chỉ tạo kết quả điều kiện, không chứa một khối task tùy ý |
-| `<fail>` | Dừng build khi điều kiện không đạt | Dừng cả lần build hiện tại |
-| `<antcall>` | Gọi target khác trong cùng build file | Tạo ngữ cảnh project mới cho lần gọi; lạm dụng làm luồng khó theo dõi |
-| `<subant>` | Gọi target trên nhiều build file con | Dùng để điều phối build con, không phải vòng lặp task tổng quát |
-| `<macrodef>` | Đóng gói chuỗi task có tham số để tái sử dụng | Không tự cung cấp cấu trúc if/else hoặc vòng lặp tổng quát |
-| `<parallel>` | Chạy các nhánh công việc độc lập đồng thời | Không dùng thay cho điều kiện; phải quản lý xung đột output và tài nguyên |
+| `depends` | Orders execution between targets | Not an arbitrary branching statement |
+| `if` / `unless` on targets | Enables or skips target tasks based on property existence | Does not directly check boolean values; dependencies run before conditions |
+| `<condition>` | Evaluates expressions and sets a property | Only produces a condition result; does not contain an arbitrary task block |
+| `<fail>` | Stops the build when a condition is not met | Halts the entire current build run |
+| `<antcall>` | Calls another target in the same build file | Creates a new project context per call; overuse makes flow hard to trace |
+| `<subant>` | Calls targets across multiple child build files | Coordinates sub-builds, not a general-purpose task loop |
+| `<macrodef>` | Encapsulates a parameterized task sequence for reuse | Does not provide general-purpose `if/else` or loop constructs itself |
+| `<parallel>` | Runs independent work branches concurrently | Not a substitute for conditions; must manage output and resource contention |
 
-Những cơ chế này đủ cho nhiều build script có luồng tuyến tính, một vài nhánh theo môi trường và các thao tác trên tập file. Khi logic bắt đầu có nhiều trạng thái, lặp lồng nhau hoặc xử lý lỗi theo nhánh, việc mô phỏng bằng hàng loạt target có thể khiến build khó đọc.
+These mechanisms are sufficient for many build scripts with linear flows, a few environment branches, and operations on file sets. When logic begins to involve extensive state, nested loops, or per-branch error handling, simulating it with dozens of targets can make the build hard to read.
 
-## 7. Dùng antcall để gọi một target sau khi nhánh đã được chọn
+## 7. Using `antcall` to Call a Target After a Branch Is Selected
 
-Task `<antcall>` gọi một target khác trong cùng project. Có thể đặt nó bên trong target có điều kiện để chỉ gọi phần việc chung khi nhánh đó được chọn.
+The `<antcall>` task calls another target within the same project. It can be placed inside a conditional target to invoke shared work only when that branch is selected.
 
 ```xml
 <project name="dispatch-build" default="dispatch" basedir=".">
@@ -231,38 +231,38 @@ Task `<antcall>` gọi một target khác trong cùng project. Có thể đặt 
 </project>
 ```
 
-Target `build-common` chỉ được gọi từ nhánh đã thỏa điều kiện. Phần `<param>` truyền property cho lần gọi target con.
+The `build-common` target is only called from the branch that satisfies the condition. The `<param>` section passes a property for that child target invocation.
 
-`antcall` có chi phí và ngữ nghĩa riêng: nó thực hiện target trong một project context mới, mặc định kế thừa các property của project gọi và có thể truyền thêm property bằng `param`. Không nên dùng `antcall` để thay thế mọi quan hệ `depends`. Với bước bắt buộc theo thứ tự, `depends` thường rõ ràng hơn. Dùng `antcall` khi thực sự cần gọi lại một target như một nhánh có tham số.
+`antcall` has its own overhead and semantics: it executes the target in a new project context, inheriting the caller project's properties by default and allowing extra properties to be passed with `param`. Do not use `antcall` to replace every `depends` relationship. For mandatory ordered steps, `depends` is usually clearer. Use `antcall` when you genuinely need to invoke a target like a parameterized branch.
 
-## 8. Khi nào Ant lõi bắt đầu trở nên khó dùng?
+## 8. When Does Core Ant Start Becoming Difficult to Use?
 
-Hãy xem xét một yêu cầu build như sau:
+Consider a build requirement like this:
 
-- Đọc danh sách mười môi trường.
-- Với từng môi trường, chọn một bộ cấu hình.
-- Nếu môi trường là production, chạy thêm bước ký artifact.
-- Nếu kiểm thử thất bại, ghi nhận lỗi rồi chuyển sang môi trường tiếp theo.
-- Cuối cùng tạo một báo cáo tổng hợp.
+- Read a list of ten environments.
+- For each environment, select a configuration set.
+- If the environment is production, run an extra artifact-signing step.
+- If tests fail, record the error and move on to the next environment.
+- Finally, generate a summary report.
 
-Ant lõi có thể thực hiện nhiều phần trong yêu cầu này bằng target, condition, antcall và task xử lý tập tài nguyên. Nhưng khi phải lặp qua danh sách, rẽ nhánh lồng nhau và tiếp tục sau lỗi theo từng phần tử, build file có thể trở nên dài và khó theo dõi.
+Core Ant can accomplish many parts of this requirement using targets, conditions, `antcall`, and resource-collection tasks. However, when you have to iterate over lists, nest branches, and continue after per-item errors, the build file can become long and hard to follow.
 
-Các dấu hiệu cho thấy đã đến lúc cần phần mở rộng hoặc công cụ khác:
+Signs that it is time for an extension or another tool:
 
-1. Có nhiều vòng lặp lồng nhau hoặc cần duyệt danh sách giá trị động.
-2. Có nhiều nhánh `if/else` bên trong cùng một nhóm task.
-3. Cần `switch/case`, `while`, `try/catch` hoặc xử lý lỗi theo từng phần tử.
-4. Phải dùng nhiều `antcall` chỉ để mô phỏng cấu trúc điều khiển.
-5. Property và target phụ thuộc nhau đến mức khó xác định giá trị nào có ở thời điểm nào.
-6. Một lỗi nhỏ trong luồng điều khiển khiến việc hiểu thứ tự thực thi mất nhiều thời gian.
+1. Having multiple nested loops or needing to iterate over dynamic lists of values.
+2. Having multiple `if/else` branches inside the same group of tasks.
+3. Needing `switch/case`, `while`, `try/catch`, or per-item error handling.
+4. Having to use many `antcall` invocations just to simulate control structures.
+5. Properties and targets depending on one another to the point where it is hard to tell which values exist at any given moment.
+6. A small bug in control flow taking a long time to understand execution order.
 
-Không phải cứ có một điều kiện là cần cài extension. Với một hoặc hai nhánh đơn giản, target condition thường là lựa chọn dễ đọc nhất.
+Having a single condition does not mean you need to install an extension. With one or two simple branches, target conditions are usually the most readable choice.
 
-## 9. Phần mở rộng Ant-Contrib
+## 9. The Ant-Contrib Extension
 
-Ant-Contrib là một tập hợp task và type bổ sung cho Ant. Nó thường được dùng khi build cần các cấu trúc điều khiển như `if/then/else`, vòng lặp `for`, `foreach`, `while`, `switch` hoặc `try/catch`.
+Ant-Contrib is a collection of supplementary tasks and types for Ant. It is commonly used when builds need control structures such as `if/then/else`, `for`, `foreach`, `while` loops, `switch`, or `try/catch`.
 
-Ant-Contrib là phần mở rộng bên ngoài Ant lõi. Muốn dùng, cần cài JAR tương thích và khai báo task bằng `taskdef`. Ví dụ cách nạp antlib:
+Ant-Contrib is an external extension outside core Ant. To use it, you need to install a compatible JAR and declare the tasks with `taskdef`. Example of loading the antlib:
 
 ```xml
 <project name="extended-build" default="build" basedir=".">
@@ -284,11 +284,11 @@ Ant-Contrib là phần mở rộng bên ngoài Ant lõi. Muốn dùng, cần cà
 </project>
 ```
 
-JAR Ant-Contrib phải nằm trên classpath của Ant hoặc được cung cấp theo cách `taskdef` có thể nạp được. Cách cài đặt cụ thể phụ thuộc môi trường và phiên bản Ant/Ant-Contrib; trong CI nên khai báo dependency này rõ ràng thay vì dựa vào thư viện cài thủ công trên một máy.
+The Ant-Contrib JAR must be on Ant's classpath or provided in a way `taskdef` can load it. The exact installation method depends on the environment and Ant/Ant-Contrib versions; in CI, declare this dependency explicitly instead of relying on a manually installed library on a single machine.
 
-### 9.1. Dùng if/then/else
+### 9.1. Using `if/then/else`
 
-Với Ant-Contrib, nhánh có thể được viết ngay trong một target:
+With Ant-Contrib, branches can be written directly inside a target:
 
 ```xml
 <if>
@@ -304,11 +304,11 @@ Với Ant-Contrib, nhánh có thể được viết ngay trong một target:
 </if>
 ```
 
-Điểm thuận tiện là các task của nhánh được đặt tại chỗ, giúp đọc một quy trình có điều kiện liên tiếp dễ hơn. Điều kiện con có thể dùng các điều kiện của Ant như `equals`, `available`, `and` hoặc `or`.
+The convenience is that branch tasks are placed inline, making sequential conditional workflows easier to read. Child conditions can use Ant's built-in conditions such as `equals`, `available`, `and`, or `or`.
 
-### 9.2. Lặp qua danh sách bằng for
+### 9.2. Iterating Over a List with `for`
 
-Task `for` của Ant-Contrib cho phép thực hiện một chuỗi task với từng phần tử trong danh sách:
+Ant-Contrib's `for` task lets you run a sequence of tasks for each element in a list:
 
 ```xml
 <for list="dev,test,production" param="env">
@@ -318,13 +318,13 @@ Task `for` của Ant-Contrib cho phép thực hiện một chuỗi task với t�
 </for>
 ```
 
-`param` đặt tên biến vòng lặp, và `@{env}` tham chiếu giá trị hiện tại trong phần `sequential`. Ví dụ này chỉ in tên môi trường, nhưng có thể thay bằng các task chuẩn bị tương ứng.
+`param` names the loop variable, and `@{env}` references the current value inside the `sequential` block. This example only prints the environment name, but it can be replaced with the corresponding preparation tasks.
 
-Không nên nhầm `@{env}` của macro/Ant-Contrib với `${env}` của Ant property. Property Ant có tính bất biến; biến tham số macro được thay thế theo lần gọi hoặc lần lặp.
+Do not confuse macro/Ant-Contrib `@{env}` with Ant property `${env}`. Ant properties are immutable; macro parameter variables are substituted per invocation or iteration.
 
-### 9.3. Dùng foreach để gọi target nhiều lần
+### 9.3. Using `foreach` to Call a Target Multiple Times
 
-`foreach` của Ant-Contrib phù hợp khi mỗi phần tử cần gọi một target riêng. Target được gọi nhận giá trị thông qua property tham số.
+Ant-Contrib's `foreach` fits when each element needs to invoke a separate target. The invoked target receives the value through the parameter property.
 
 ```xml
 <target name="build-environments">
@@ -338,49 +338,49 @@ Không nên nhầm `@{env}` của macro/Ant-Contrib với `${env}` của Ant pro
 </target>
 ```
 
-`for` đặt một chuỗi task bên trong vòng lặp; `foreach` gọi một target cho từng phần tử. Chọn loại phù hợp với cách tổ chức build và kiểm tra tài liệu của phiên bản Ant-Contrib đang cài để biết chính xác cách truyền property, kế thừa property và xử lý lỗi.
+`for` places a task sequence inside the loop; `foreach` calls a target for each element. Choose the form that fits your build organization and check the documentation of your installed Ant-Contrib version for exact details on property passing, property inheritance, and error handling.
 
-## 10. Cài đặt và quản lý phần mở rộng có kiểm soát
+## 10. Installing and Managing Extensions in a Controlled Manner
 
-Khi thêm Ant-Contrib hoặc một thư viện task khác, cần quản lý nó như dependency của build tool:
+When adding Ant-Contrib or another task library, manage it as a build tool dependency:
 
-1. Chọn phiên bản extension tương thích với phiên bản Ant và JDK đang dùng.
-2. Lưu hoặc tải JAR từ nguồn đáng tin cậy và khóa phiên bản trong quy trình build.
-3. Đưa JAR vào classpath của Ant hoặc khai báo classpath trong `taskdef`.
-4. Khai báo `taskdef` rõ ràng trong build file hoặc một file build support dùng chung.
-5. Bảo đảm máy cá nhân và CI dùng cùng phiên bản extension.
-6. Nếu task không được nhận diện, kiểm tra log nạp task, đường dẫn JAR và tên resource antlib.
+1. Choose an extension version compatible with the Ant and JDK versions in use.
+2. Store or download the JAR from a trusted source and pin the version in the build process.
+3. Place the JAR on Ant's classpath or declare the classpath in `taskdef`.
+4. Declare `taskdef` explicitly in the build file or a shared build-support file.
+5. Ensure developer machines and CI use the same extension version.
+6. If a task is not recognized, inspect the task-loading log, JAR path, and antlib resource name.
 
-Ví dụ `taskdef` có chỉ định classpath tường minh:
+Example `taskdef` specifying an explicit classpath:
 
 ```xml
 <taskdef resource="net/sf/antcontrib/antlib.xml"
          classpath="tools/ant-contrib.jar"/>
 ```
 
-Đường dẫn trên là ví dụ tương đối với thư mục chứa `build.xml`. Trong dự án thật, có thể dùng property `tools.dir` để tránh hard-code đường dẫn ở nhiều nơi.
+The path above is an example relative to the directory containing `build.xml`. In a real project, you can use a `tools.dir` property to avoid hard-coding paths in multiple places.
 
-Không nên thêm extension chỉ vì nó có nhiều task tiện lợi. Mỗi extension bổ sung một yêu cầu cài đặt và tương thích cho tất cả môi trường build. Hãy cân nhắc lợi ích đọc hiểu và giảm độ phức tạp trước khi đưa dependency mới vào.
+Do not add an extension just because it offers many convenient tasks. Every extension adds an installation and compatibility requirement for all build environments. Weigh readability gains and complexity reduction before introducing a new dependency.
 
-## 11. Khi nào nên dùng script hoặc custom task?
+## 11. When to Use Scripts or Custom Tasks?
 
-Nếu logic cần xử lý dữ liệu phức tạp, gọi API hoặc áp dụng thuật toán riêng, có thể cân nhắc một trong các hướng sau:
+If logic requires complex data processing, API calls, or custom algorithms, consider one of the following directions:
 
-### Script task
+### Script Task
 
-Ant có task `<script>` và cơ chế định nghĩa task bằng script trong một số cấu hình. Cách này cho phép viết logic bằng ngôn ngữ script nếu runtime có scripting engine tương thích. Khả năng sử dụng phụ thuộc JDK, engine và phiên bản Ant; không nên giả định mọi máy chạy Ant đều có sẵn cùng một engine.
+Ant has a `<script>` task and mechanisms for defining tasks via scripts in some configurations. This lets you write logic in a scripting language if the runtime has a compatible scripting engine. Availability depends on the JDK, engine, and Ant version; do not assume every machine running Ant has the same engine available.
 
-Script phù hợp với một đoạn tự động hóa nhỏ, nhưng cần giữ script ngắn, kiểm soát dependency và tránh đưa logic build quan trọng vào mã khó kiểm thử hoặc khó tái sử dụng.
+Scripts fit small automation snippets, but keep scripts short, control dependencies, and avoid putting critical build logic into code that is hard to test or reuse.
 
-### Custom task bằng Java
+### Custom Tasks in Java
 
-Khi logic phức tạp và có thể tái sử dụng, viết một custom task Java là lựa chọn có cấu trúc hơn. Task có thể nhận attribute/nested element, kiểm tra đầu vào và phát sinh `BuildException` khi thao tác không thành công.
+When logic is complex and reusable, writing a Java custom task is a more structured option. The task can accept attributes and nested elements, validate inputs, and throw `BuildException` when an operation fails.
 
-Custom task cần được biên dịch, đóng gói và nạp vào Ant bằng `taskdef`. Cần quản lý JAR, phiên bản Ant API và dependency của task như một thành phần của build infrastructure.
+Custom tasks must be compiled, packaged, and loaded into Ant via `taskdef`. Manage the JAR, Ant API version, and task dependencies as part of the build infrastructure.
 
-### Tách logic sang chương trình riêng
+### Extracting Logic into a Separate Program
 
-Nếu thao tác đã có một CLI chuyên dụng, có thể gọi nó bằng `<exec>`. Ant giữ vai trò điều phối; chương trình bên ngoài thực hiện xử lý dữ liệu. Dùng `failonerror="true"` khi mã thoát khác 0 phải làm build thất bại.
+If the operation already has a dedicated CLI, you can invoke it with `<exec>`. Ant acts as the orchestrator; the external program performs the data processing. Use `failonerror="true"` when a non-zero exit code must fail the build.
 
 ```xml
 <exec executable="java" failonerror="true">
@@ -390,63 +390,63 @@ Nếu thao tác đã có một CLI chuyên dụng, có thể gọi nó bằng `<
 </exec>
 ```
 
-Giữ giao diện dòng lệnh ổn định và xử lý exit code rõ ràng để build có thể chạy nhất quán trên máy cá nhân và CI.
+Keep the command-line interface stable and handle exit codes clearly so the build runs consistently on local machines and CI.
 
-## 12. Chọn giữa Ant lõi, Ant-Contrib và công cụ khác
+## 12. Choosing Between Core Ant, Ant-Contrib, and Other Tools
 
-| Nhu cầu | Hướng phù hợp | Lý do |
+| Need | Suitable Direction | Reason |
 |---|---|---|
-| Build tuyến tính theo thứ tự cố định | Ant lõi với `depends` | Đơn giản và dễ theo dõi |
-| Một vài nhánh theo môi trường | `condition` và target `if`/`unless` | Không cần cài thêm thư viện |
-| Xác thực đầu vào và dừng khi không hợp lệ | `<available>`, `<condition>`, `<fail>` | Có thể thể hiện rõ quy tắc build |
-| Xử lý hàng loạt file | `fileset`, resource collection và task chuẩn | Không cần tự tạo vòng lặp |
-| Lặp danh sách hoặc if/else lồng trong target | Ant-Contrib | Bổ sung cấu trúc điều khiển trực tiếp |
-| Logic nghiệp vụ riêng, phức tạp và tái sử dụng | Custom task Java hoặc CLI riêng | Có thể kiểm thử và đóng gói logic độc lập |
-| Dự án mới cần dependency graph, vòng đời và multi-module hiện đại | Đánh giá Maven hoặc Gradle | Có mô hình build cấp cao hơn và hệ sinh thái tương ứng |
+| Linear build in a fixed order | Core Ant with `depends` | Simple and easy to follow |
+| A few environment-based branches | `condition` and target `if`/`unless` | No extra library installation required |
+| Validate inputs and stop when invalid | `<available>`, `<condition>`, `<fail>` | Expresses build rules clearly |
+| Batch file processing | `fileset`, resource collections, and standard tasks | No need to write manual loops |
+| List iteration or nested `if/else` inside targets | Ant-Contrib | Adds control structures directly |
+| Custom, complex, reusable business logic | Java custom task or dedicated CLI | Logic can be tested and packaged independently |
+| New project needing modern dependency graph, lifecycle, and multi-module support | Evaluate Maven or Gradle | Provides a higher-level build model and corresponding ecosystem |
 
-Không có quy tắc rằng mọi build phức tạp đều phải rời Ant. Nhiều dự án cũ vẫn phù hợp với Ant nếu build script được tổ chức tốt. Nhưng nếu phần lớn file chỉ còn là cách mô phỏng một ngôn ngữ lập trình, chi phí bảo trì có thể lớn hơn lợi ích của việc giữ mọi logic trong Ant.
+There is no rule saying every complex build must leave Ant. Many legacy projects still fit Ant well if the build script is well organized. However, if most of the file has become a way to simulate a programming language, maintenance costs may outweigh the benefits of keeping all logic in Ant.
 
-## 13. Cách giữ build script dễ bảo trì
+## 13. How to Keep Build Scripts Maintainable
 
-Một số nguyên tắc giúp tránh biến build file thành một chương trình khó hiểu:
+Several principles help prevent a build file from turning into an unreadable program:
 
-1. Dùng target để đặt tên cho các bước nghiệp vụ: `validate`, `compile`, `test`, `package`, `publish`.
-2. Dùng `depends` cho thứ tự bắt buộc và giữ dependency graph càng rõ càng tốt.
-3. Dùng property và `<condition>` cho các quyết định đơn giản theo cấu hình.
-4. Đặt task riêng của từng nhánh bên trong target có điều kiện, tránh đưa side effect vào dependency sẽ luôn chạy.
-5. Dùng task xử lý resource collection thay vì lặp thủ công trên từng file.
-6. Dùng `macrodef` khi cần đóng gói một chuỗi task lặp lại với vài tham số.
-7. Dùng Ant-Contrib khi cấu trúc if/else hoặc vòng lặp làm build rõ hơn đáng kể; ghi rõ dependency và phiên bản extension.
-8. Chuyển logic tính toán phức tạp sang custom task hoặc chương trình riêng có thể kiểm thử.
-9. Viết thông báo lỗi có ngữ cảnh và để build thất bại khi điều kiện bắt buộc không đạt.
-10. Chạy cùng một build trên máy cá nhân và CI để phát hiện extension hoặc runtime bị thiếu.
+1. Use targets to name business steps: `validate`, `compile`, `test`, `package`, `publish`.
+2. Use `depends` for mandatory ordering and keep the dependency graph as clear as possible.
+3. Use properties and `<condition>` for simple configuration-based decisions.
+4. Put branch-specific tasks inside conditional targets, avoiding side effects in dependencies that always run.
+5. Use resource-collection tasks instead of manually looping over individual files.
+6. Use `macrodef` when you need to package a repeated task sequence with a few parameters.
+7. Use Ant-Contrib when `if/else` or loops make the build significantly clearer; document the extension dependency and version.
+8. Move complex computational logic into testable custom tasks or standalone programs.
+9. Write contextual error messages and fail the build when mandatory conditions are not met.
+10. Run the same build on developer machines and CI to catch missing extensions or runtimes.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1: Rẽ nhánh bằng Ant lõi
+### Exercise 1: Branching with Core Ant
 
-Tạo property `environment` mặc định là `dev`. Dùng `<condition>` tạo property `is.production`, rồi tạo hai target `build-production` và `build-development` với `if`/`unless`. Gọi chúng qua target `dispatch` và thử cả hai môi trường.
+Create an `environment` property defaulting to `dev`. Use `<condition>` to create the `is.production` property, then create two targets `build-production` and `build-development` with `if`/`unless`. Invoke them through a `dispatch` target and test both environments.
 
-### Bài 2: Xử lý file theo tập tài nguyên
+### Exercise 2: Processing Files with Resource Collections
 
-Tạo mười file `.properties`. Dùng một fileset và task `<copy>` để copy tất cả file phù hợp. Thêm `exclude` cho file local. Xác nhận không cần một target riêng cho từng file.
+Create ten `.properties` files. Use a `fileset` and the `<copy>` task to copy all matching files. Add an `exclude` for local files. Confirm that you do not need a separate target per file.
 
-### Bài 3: Dùng Ant-Contrib if/else
+### Exercise 3: Using Ant-Contrib `if/else`
 
-Cài Ant-Contrib tương thích, khai báo `taskdef`, rồi thay hai nhánh target trong bài 1 bằng task `<if>` với `<then>` và `<else>`. So sánh độ rõ ràng của hai cách tổ chức.
+Install a compatible Ant-Contrib, declare `taskdef`, and replace the two target branches in Exercise 1 with the `<if>` task using `<then>` and `<else>`. Compare the readability of the two styles.
 
-### Bài 4: Lặp danh sách bằng for
+### Exercise 4: Iterating Over a List with `for`
 
-Tạo danh sách `dev,test,production`, dùng Ant-Contrib `<for>` để in từng môi trường. Sau đó thêm một bước chuẩn bị file cho từng giá trị.
+Create the list `dev,test,production`, and use Ant-Contrib `<for>` to print each environment. Then add a file-preparation step for each value.
 
-### Bài 5: Chọn đúng công cụ
+### Exercise 5: Choosing the Right Tool
 
-Viết mô tả một build cần lặp qua hàng trăm module, có nhiều nhánh điều kiện và xử lý lỗi riêng cho từng module. Đề xuất giữ Ant lõi, thêm Ant-Contrib, viết custom task hay chuyển một phần logic sang chương trình riêng. Giải thích chi phí cài đặt, tính dễ đọc và khả năng chạy trên CI.
+Write a description of a build that needs to iterate over hundreds of modules, has many conditional branches, and requires per-module error handling. Propose whether to keep core Ant, add Ant-Contrib, write a custom task, or move part of the logic to a standalone program. Explain installation costs, readability, and CI compatibility.
 
-Sau khi hoàn thành, người học cần biết giới hạn điều khiển luồng của Ant lõi, tự biểu diễn được nhánh đơn giản bằng target condition và nhận ra lúc nào phần mở rộng thực sự giúp build dễ hiểu hơn.
+Upon completion, learners should understand the control-flow limits of core Ant, be able to express simple branches using conditional targets, and recognize when extensions genuinely make a build easier to understand.
 
-## 15. Nguyên tắc quyết định
+## 15. Decision Principles
 
-Ant lõi mạnh ở việc mô tả dependency, gọi task và xử lý tập tài nguyên. Hãy dùng target, property và condition cho các quyết định đơn giản; dùng task xử lý nhiều file khi công việc có tính đồng nhất. Chỉ thêm Ant-Contrib hoặc custom task khi build thực sự cần vòng lặp, nhánh phức tạp hoặc logic chuyên biệt.
+Core Ant excels at describing dependencies, invoking tasks, and processing resource collections. Use targets, properties, and conditions for simple decisions; use multi-file tasks when the work is uniform. Only add Ant-Contrib or custom tasks when the build genuinely needs loops, complex branching, or specialized logic.
 
-Mục tiêu của phần mở rộng là làm luồng build rõ ràng và dễ vận hành hơn. Nếu extension khiến mọi máy build phải cài thêm nhiều thành phần mà chỉ giải quyết một điều kiện nhỏ, cơ chế sẵn có của Ant thường là lựa chọn hợp lý hơn.
+The goal of an extension is to make build flow clearer and easier to operate. If an extension forces every build machine to install extra components just to solve one small condition, Ant's built-in mechanisms are usually the better choice.

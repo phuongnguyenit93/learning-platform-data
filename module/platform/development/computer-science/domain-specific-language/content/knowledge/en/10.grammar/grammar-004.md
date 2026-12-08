@@ -1,128 +1,128 @@
-﻿# Ưu tiên toán tử trong DSL
+﻿# Operator Precedence in DSLs
 
-Khi một biểu thức có nhiều toán tử, bộ phân tích và bộ thực thi cần biết toán tử nào được nhóm với toán hạng trước. Quy tắc đó được gọi là **độ ưu tiên toán tử** (*operator precedence*). Nó quyết định cách hiểu cấu trúc biểu thức khi người viết không dùng dấu ngoặc để chỉ rõ thứ tự nhóm.
+When an expression contains multiple operators, the parser and executor need to know which operator is grouped with its operands first. That rule is called **operator precedence**. It determines how an expression's structure is interpreted when the author does not use parentheses to explicitly specify the grouping order.
 
-Ví dụ, biểu thức:
+For example, the expression:
 
 ```text
 2 + 3 * 4
 ```
 
-có thể được hiểu là cộng 2 với kết quả nhân 3 và 4, hoặc nhân kết quả cộng 2 và 3 với 4. Nếu DSL quy định phép nhân có độ ưu tiên cao hơn phép cộng, biểu thức được hiểu là:
+could be understood as adding 2 to the result of multiplying 3 and 4, or multiplying the sum of 2 and 3 by 4. If the DSL specifies that multiplication has higher precedence than addition, the expression is interpreted as:
 
 ```text
 2 + (3 * 4)
 ```
 
-và cho kết quả 14. Nếu muốn cộng trước, người viết dùng dấu ngoặc:
+and yields 14. To add first, the author uses parentheses:
 
 ```text
 (2 + 3) * 4
 ```
 
-và nhận kết quả 20.
+and gets 20.
 
-Trong một DSL, ưu tiên toán tử là một phần của **grammar** và cách diễn giải biểu thức. Người thiết kế phải quy định rõ thứ tự ưu tiên, tính kết hợp, ý nghĩa của dấu ngoặc và cách xử lý những tổ hợp không hợp lệ. Người dùng cần có thể dự đoán cấu trúc được tạo ra từ biểu thức mình viết.
+In a DSL, operator precedence is part of the **grammar** and expression interpretation. Designers must clearly specify the precedence order, associativity, the meaning of parentheses, and how invalid combinations are handled. Users need to be able to predict the structure produced from the expressions they write.
 
-## 1. Operator precedence là gì?
+## 1. What Is Operator Precedence?
 
-**Operator precedence** là quy tắc xác định toán tử nào được liên kết với toán hạng trước khi xét những toán tử có độ ưu tiên thấp hơn trong cùng biểu thức.
+**Operator precedence** is the rule that determines which operator binds to its operands before lower-precedence operators in the same expression are considered.
 
-Ví dụ, giả sử DSL quy định thứ tự:
+For example, suppose a DSL defines the order:
 
-1. Nhóm bằng dấu ngoặc.
-2. Phép nhân và chia.
-3. Phép cộng và trừ.
+1. Grouping with parentheses.
+2. Multiplication and division.
+3. Addition and subtraction.
 
-Khi đó:
+Then:
 
 ```text
 10 + 6 / 2 * 3
 ```
 
-được nhóm thành:
+is grouped as:
 
 ```text
 10 + ((6 / 2) * 3)
 ```
 
-Phép chia và phép nhân có cùng mức ưu tiên, nên thứ tự giữa chúng được xác định thêm bởi **associativity** (tính kết hợp). Nếu chúng kết hợp trái, phép chia được thực hiện trước theo cấu trúc từ trái sang phải.
+Division and multiplication share the same precedence level, so the order between them is further determined by **associativity**. If they are left-associative, division is performed first according to a left-to-right structure.
 
-Độ ưu tiên không phải là tốc độ thực thi hay mức độ quan trọng của toán tử. Nó là quy tắc cấu trúc cho biết biểu thức được nhóm như thế nào.
+Precedence is not execution speed or the importance of an operator. It is a structural rule indicating how an expression is grouped.
 
-### Vì sao cần quy tắc ưu tiên?
+### Why Are Precedence Rules Needed?
 
-Nếu không có quy tắc ưu tiên hoặc quy tắc nhóm rõ ràng, một biểu thức có thể có nhiều cách phân tích cú pháp. Điều này gây ra:
+Without clear precedence or grouping rules, an expression can have multiple syntactic parses. This causes:
 
-- Người viết không biết biểu thức có ý nghĩa nào.
-- Hai bộ xử lý DSL có thể tạo ra cây cú pháp khác nhau.
-- Validator và runtime có thể hiểu không nhất quán.
-- Thông báo lỗi và công cụ hỗ trợ khó giải thích biểu thức.
-- Người dùng phải thêm dấu ngoặc ở mọi vị trí, khiến cú pháp dài và khó đọc.
+- Authors not knowing what meaning an expression has.
+- Two DSL processors producing different syntax trees.
+- Inconsistent interpretations between validator and runtime.
+- Error messages and tooling struggling to explain expressions.
+- Users having to add parentheses everywhere, making syntax verbose and hard to read.
 
-Một bảng ưu tiên được định nghĩa rõ giúp ngôn ngữ ngắn gọn nhưng vẫn có cách hiểu xác định.
+A well-defined precedence table keeps the language concise while ensuring a deterministic interpretation.
 
-## 2. Precedence, associativity và grouping
+## 2. Precedence, Associativity, and Grouping
 
-Ba khái niệm này phối hợp để xác định cấu trúc biểu thức.
+These three concepts work together to determine expression structure.
 
-### 2.1. Precedence – độ ưu tiên
+### 2.1. Precedence
 
-Precedence quyết định nhóm toán tử nào được xét trước. Ví dụ, nếu `*` có độ ưu tiên cao hơn `+`, biểu thức `a + b * c` được hiểu là `a + (b * c)`.
+Precedence determines which operator group is considered first. For example, if `*` has higher precedence than `+`, the expression `a + b * c` is interpreted as `a + (b * c)`.
 
-### 2.2. Associativity – tính kết hợp
+### 2.2. Associativity
 
-Associativity quyết định cách nhóm các toán tử có cùng mức ưu tiên khi chúng xuất hiện liên tiếp.
+Associativity determines how operators at the same precedence level are grouped when they appear consecutively.
 
-**Kết hợp trái (left-associative):**
+**Left-associative:**
 
 ```text
 a - b - c
 ```
 
-được nhóm thành:
+is grouped as:
 
 ```text
 (a - b) - c
 ```
 
-Nếu a = 10, b = 3 và c = 2, kết quả là 5.
+If a = 10, b = 3, and c = 2, the result is 5.
 
-**Kết hợp phải (right-associative):**
+**Right-associative:**
 
 ```text
 a = b = c
 ```
 
-trong một ngôn ngữ có phép gán kết hợp phải có thể được nhóm thành:
+in a language with right-associative assignment can be grouped as:
 
 ```text
 a = (b = c)
 ```
 
-Ý nghĩa cụ thể phụ thuộc vào semantics của phép gán trong DSL. Không phải mọi DSL đều cho phép phép gán chuỗi.
+The exact meaning depends on the semantics of assignment in the DSL. Not every DSL permits chained assignments.
 
-**Không kết hợp (non-associative):**
+**Non-associative:**
 
-Một số toán tử không được phép xuất hiện liên tiếp ở cùng mức nếu không có dấu ngoặc. Ví dụ, DSL có thể từ chối:
+Some operators are not allowed to appear consecutively at the same level without parentheses. For example, a DSL may reject:
 
 ```text
 a < b < c
 ```
 
-và yêu cầu người viết diễn đạt rõ:
+and require the author to write explicitly:
 
 ```text
 (a < b) AND (b < c)
 ```
 
-hoặc dùng một cú pháp so sánh chuỗi được định nghĩa riêng. Việc từ chối giúp tránh hiểu nhầm rằng biểu thức có nghĩa như trong toán học hoặc trong một ngôn ngữ khác.
+or use a separately defined chained-comparison syntax. Rejecting it avoids misleading interpretations as in mathematics or another language.
 
-### 2.3. Grouping – nhóm biểu thức
+### 2.3. Grouping
 
-Grouping xác định các toán hạng và toán tử thuộc cùng một biểu thức con. Dấu ngoặc thường được dùng để chỉ định nhóm một cách tường minh.
+Grouping determines which operands and operators belong to the same subexpression. Parentheses are commonly used to specify grouping explicitly.
 
-Ví dụ:
+Example:
 
 ```text
 a + b * c
@@ -130,61 +130,61 @@ a + b * c
 a + (b * c)
 ```
 
-Ba biểu thức có thể tạo ra các cây cú pháp khác nhau. Dấu ngoặc giúp người viết ghi rõ ý định và thường có ưu tiên cao nhất trong biểu thức.
+These three expressions can produce different syntax trees. Parentheses allow authors to state intent clearly and usually have the highest precedence in an expression.
 
-### Bảng phân biệt
+### Comparison Table
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Precedence | Toán tử nào nhóm trước? | `*` so với `+` |
-| Associativity | Nhóm từ trái hay phải khi cùng mức? | `a - b - c` |
-| Grouping | Thành phần nào thuộc cùng biểu thức con? | `(a + b) * c` |
+| Precedence | Which operator groups first? | `*` vs. `+` |
+| Associativity | Group left or right at the same level? | `a - b - c` |
+| Grouping | Which components belong to the same subexpression? | `(a + b) * c` |
 
-## 3. Độ ưu tiên không giống thứ tự thực thi
+## 3. Precedence Is Not the Same as Execution Order
 
-Precedence xác định cấu trúc biểu thức, thường được biểu diễn bằng AST. Nó không tự quyết định mọi chi tiết về thời điểm tính toán hoặc thứ tự có tác dụng phụ.
+Precedence determines the structure of an expression, usually represented as an AST. It does not by itself decide every detail of evaluation timing or the ordering of side effects.
 
-Ví dụ, nếu DSL cho phép lời gọi hàm:
+For example, if a DSL allows function calls:
 
 ```text
 loadA() + loadB() * loadC()
 ```
 
-độ ưu tiên có thể xác định AST là phép cộng có vế phải là phép nhân. Tuy nhiên, thứ tự gọi loadA, loadB và loadC còn phụ thuộc vào quy tắc evaluation của DSL.
+precedence can determine that the AST is an addition whose right-hand side is a multiplication. However, the call order of loadA, loadB, and loadC also depends on the DSL's evaluation rules.
 
-Một DSL thuần biểu thức có thể quy định thứ tự đánh giá từ trái sang phải. Một DSL khác có thể cho phép tối ưu hóa hoặc đánh giá lười. Vì vậy, đặc tả cần tách:
+A pure expression DSL might specify left-to-right evaluation order. Another DSL might permit optimizations or lazy evaluation. Therefore, the specification must separate:
 
-- **Cấu trúc cú pháp:** toán tử và toán hạng được nhóm như thế nào.
-- **Ngữ nghĩa đánh giá:** biểu thức con được tính khi nào và theo thứ tự nào.
-- **Ngữ nghĩa tác dụng phụ:** lời gọi hàm, cập nhật trạng thái hoặc truy cập tài nguyên có thể xảy ra theo thứ tự nào.
+- **Syntactic structure:** how operators and operands are grouped.
+- **Evaluation semantics:** when and in what order subexpressions are evaluated.
+- **Side-effect semantics:** in what order function calls, state updates, or resource accesses can occur.
 
-Không nên suy luận thứ tự thực thi chỉ từ bảng precedence.
+Do not infer execution order solely from a precedence table.
 
-## 4. Các nhóm toán tử và thứ tự ưu tiên thường gặp
+## 4. Common Operator Groups and Precedence Orders
 
-Không có một thứ tự ưu tiên duy nhất áp dụng cho mọi DSL. Mỗi ngôn ngữ cần định nghĩa bảng riêng theo mục tiêu miền và cách người dùng mong đợi biểu thức hoạt động.
+There is no single precedence order that applies to every DSL. Each language must define its own table based on domain goals and how users expect expressions to behave.
 
-Một DSL biểu thức tổng quát có thể chọn thứ tự minh họa sau, từ ưu tiên cao xuống thấp:
+A general expression DSL might choose the following illustrative order, from highest precedence to lowest:
 
-| Mức | Nhóm toán tử | Ví dụ | Associativity minh họa |
+| Level | Operator Group | Example | Illustrative Associativity |
 |---:|---|---|---|
-| 1 | Nhóm trong ngoặc, truy cập thành viên, gọi hàm | `(x)`, `order.total`, `f(x)` | Theo cấu trúc |
-| 2 | Toán tử một ngôi | `!x`, `-x`, `NOT x` | Phải |
-| 3 | Lũy thừa | `x ** y` | Phải |
-| 4 | Nhân, chia, chia lấy dư | `*`, `/`, `%` | Trái |
-| 5 | Cộng, trừ | `+`, `-` | Trái |
-| 6 | So sánh | `<`, `<=`, `>`, `>=` | Không kết hợp |
-| 7 | Bằng, khác | `==`, `!=` | Không kết hợp |
-| 8 | AND | `AND`, `&&` | Trái |
-| 9 | OR | `OR`, `||` | Trái |
-| 10 | Điều kiện ba ngôi | `condition ? a : b` | Thường phải |
-| 11 | Gán | `=`, `+=` | Thường phải |
+| 1 | Parenthesized grouping, member access, function call | `(x)`, `order.total`, `f(x)` | Structural |
+| 2 | Unary operators | `!x`, `-x`, `NOT x` | Right |
+| 3 | Exponentiation | `x ** y` | Right |
+| 4 | Multiplication, division, modulo | `*`, `/`, `%` | Left |
+| 5 | Addition, subtraction | `+`, `-` | Left |
+| 6 | Relational comparison | `<`, `<=`, `>`, `>=` | Non-associative |
+| 7 | Equality, inequality | `==`, `!=` | Non-associative |
+| 8 | AND | `AND`, `&&` | Left |
+| 9 | OR | `OR`, `||` | Left |
+| 10 | Ternary conditional | `condition ? a : b` | Usually right |
+| 11 | Assignment | `=`, `+=` | Usually right |
 
-Bảng này chỉ là ví dụ thiết kế. Một DSL truy vấn, chính sách hoặc cấu hình có thể không hỗ trợ lũy thừa, gán hoặc toán tử ba ngôi. Một số ngôn ngữ đặt phép NOT ở mức khác hoặc có các toán tử so sánh chuỗi, tập hợp và null riêng.
+This table is only a design example. A query, policy, or configuration DSL may not support exponentiation, assignment, or ternary operators. Some languages place NOT at a different level or have dedicated string, set, and null comparison operators.
 
-### 4.1. Toán tử một ngôi (unary operators)
+### 4.1. Unary Operators
 
-Toán tử một ngôi nhận một toán hạng. Ví dụ:
+A unary operator takes one operand. Example:
 
 ```text
 -amount
@@ -192,27 +192,27 @@ NOT active
 !enabled
 ```
 
-DSL cần xác định toán tử một ngôi có thể kết hợp với những biểu thức nào và ưu tiên của nó so với toán tử khác. Ví dụ, nếu dấu trừ một ngôi có ưu tiên cao hơn phép lũy thừa thì `-2 ** 2` có thể được nhóm thành `(-2) ** 2`. Nếu lũy thừa ưu tiên cao hơn, nó có thể được nhóm thành `-(2 ** 2)`. Không nên dựa vào thói quen của ngôn ngữ khác; đặc tả phải nói rõ.
+The DSL must define which expressions unary operators can combine with and their precedence relative to other operators. For instance, if unary minus has higher precedence than exponentiation, `-2 ** 2` may be grouped as `(-2) ** 2`. If exponentiation has higher precedence, it may be grouped as `-(2 ** 2)`. Do not rely on habits from another language; the specification must state this explicitly.
 
-### 4.2. Toán tử số học
+### 4.2. Arithmetic Operators
 
-Nhân, chia và chia lấy dư thường được đặt ưu tiên cao hơn cộng và trừ. Ví dụ:
+Multiplication, division, and modulo are usually given higher precedence than addition and subtraction. Example:
 
 ```text
 base + quantity * unitPrice
 ```
 
-được nhóm thành:
+is grouped as:
 
 ```text
 base + (quantity * unitPrice)
 ```
 
-Điều này hữu ích trong DSL tính giá, biểu thức tài chính hoặc công thức dữ liệu. Nếu các toán tử có cùng mức, associativity tiếp tục quyết định cách nhóm.
+This is useful in pricing DSLs, financial expressions, or data formulas. When operators are at the same level, associativity further determines grouping.
 
-### 4.3. Toán tử so sánh
+### 4.3. Comparison Operators
 
-Toán tử so sánh thường tạo ra giá trị Boolean:
+Comparison operators typically yield a Boolean value:
 
 ```text
 age >= 18
@@ -220,51 +220,51 @@ status == "ACTIVE"
 price != 0
 ```
 
-Nhiều DSL xem các toán tử so sánh là không kết hợp. Do đó, biểu thức `a < b < c` cần bị từ chối hoặc phải có semantics riêng. Nếu muốn hỗ trợ so sánh chuỗi, đặc tả cần định nghĩa rõ việc so sánh có nghĩa là `(a < b) AND (b < c)` hay một phép toán khác.
+Many DSLs treat comparison operators as non-associative. Consequently, an expression like `a < b < c` must be rejected or given separate semantics. If chained comparisons are desired, the specification must explicitly define whether `a < b < c` means `(a < b) AND (b < c)` or another operation.
 
-### 4.4. Toán tử logic
+### 4.4. Logical Operators
 
-Toán tử logic kết hợp các điều kiện Boolean. Một quy tắc phổ biến là NOT ưu tiên hơn AND, còn AND ưu tiên hơn OR:
+Logical operators combine Boolean conditions. A common rule is that NOT has higher precedence than AND, and AND has higher precedence than OR:
 
 ```text
 NOT blocked AND active OR admin
 ```
 
-được nhóm thành:
+is grouped as:
 
 ```text
 ((NOT blocked) AND active) OR admin
 ```
 
-Nếu ý định là điều kiện phải có active và một trong hai trường hợp không bị chặn hoặc là admin, người viết nên dùng:
+If the intent is that the condition requires active and either not blocked or admin, the author should write:
 
 ```text
 active AND (NOT blocked OR admin)
 ```
 
-Dấu ngoặc giúp biểu đạt ý định rõ ràng và tránh phụ thuộc vào việc người đọc có nhớ bảng ưu tiên hay không.
+Parentheses help express intent clearly and avoid relying on whether readers remember the precedence table.
 
-### 4.5. Toán tử điều kiện và gán
+### 4.5. Conditional and Assignment Operators
 
-Một DSL có thể cung cấp toán tử điều kiện ba ngôi để chọn một trong hai giá trị:
+A DSL may provide a ternary conditional operator to select one of two values:
 
 ```text
 discount = isMember ? 10 : 0
 ```
 
-Trong DSL hỗ trợ phép gán, cần xác định phép gán có ưu tiên thấp hơn các phép tính và kết hợp phải hay không. Một số DSL khai báo thuần túy không có phép gán biểu thức; thay vào đó, chúng dùng cú pháp thuộc tính như `discount = 10` trong một block.
+In DSLs supporting assignment, specify whether assignment has lower precedence than computations and is right-associative. Some purely declarative DSLs have no assignment expressions; instead, they use property syntax like `discount = 10` inside a block.
 
-## 5. Biểu diễn ưu tiên bằng cây cú pháp
+## 5. Representing Precedence with Syntax Trees
 
-Parser thường biểu diễn biểu thức bằng **Abstract Syntax Tree (AST)**. Mỗi toán tử trở thành một nút, các toán hạng hoặc biểu thức con trở thành các nút con.
+Parsers typically represent expressions using an **Abstract Syntax Tree (AST)**. Each operator becomes a node, and operands or subexpressions become child nodes.
 
-Với biểu thức:
+For the expression:
 
 ```text
 a + b * c
 ```
 
-nếu phép nhân ưu tiên cao hơn phép cộng, AST có dạng:
+if multiplication has higher precedence than addition, the AST takes the form:
 
 ```text
        Add
@@ -274,13 +274,13 @@ nếu phép nhân ưu tiên cao hơn phép cộng, AST có dạng:
          b        c
 ```
 
-Cấu trúc này thể hiện phép nhân được nhóm trước. Một biểu thức có dấu ngoặc:
+This structure shows that multiplication is grouped first. A parenthesized expression:
 
 ```text
 (a + b) * c
 ```
 
-sẽ tạo AST khác:
+produces a different AST:
 
 ```text
       Multiply
@@ -290,51 +290,51 @@ sẽ tạo AST khác:
   a     b
 ```
 
-AST giúp các giai đoạn sau hiểu cấu trúc mà không cần suy luận lại từ chuỗi ký tự. Interpreter có thể đánh giá nút con trước theo semantics; compiler có thể chuyển cây sang biểu diễn trung gian hoặc mã đích.
+The AST allows subsequent stages to understand the structure without re-inferring it from character strings. An interpreter can evaluate child nodes first according to semantics; a compiler can translate the tree into an intermediate representation or target code.
 
-### Parse tree và AST
+### Parse Tree and AST
 
-Parse tree thường thể hiện chi tiết quá trình áp dụng grammar, bao gồm các non-terminal trung gian. AST tập trung vào cấu trúc có ý nghĩa và thường loại bỏ một số nút cú pháp không cần thiết.
+A parse tree typically shows the full details of applying the grammar, including intermediate nonterminals. An AST focuses on meaningful structure and usually omits unnecessary syntactic nodes.
 
-Cả hai đều có thể thể hiện grouping, nhưng AST thường thuận tiện hơn cho kiểm tra kiểu, tối ưu hóa và thực thi.
+Both can represent grouping, but an AST is generally more convenient for type checking, optimization, and execution.
 
-## 6. Dấu ngoặc và cách ghi rõ ý định
+## 6. Parentheses and Stating Intent Clearly
 
-Dấu ngoặc là cơ chế nhóm biểu thức tường minh. Trong hầu hết DSL biểu thức, dấu ngoặc đơn có ưu tiên cao hơn các toán tử nhị phân bên trong.
+Parentheses are an explicit expression-grouping mechanism. In most expression DSLs, parentheses have higher precedence than the binary operators inside them.
 
-Ví dụ:
+Example:
 
 ```text
 total * (1 - discountRate)
 ```
 
-cho biết phải tính phần `1 - discountRate` trước khi nhân với total.
+indicates that `1 - discountRate` must be computed before multiplying by total.
 
-Dấu ngoặc hữu ích trong các trường hợp:
+Parentheses are helpful in the following cases:
 
-- Biểu thức có nhiều nhóm toán tử.
-- Người viết muốn nhấn mạnh cấu trúc nghiệp vụ.
-- Biểu thức có toán tử cùng mức nhưng cách nhóm không hiển nhiên.
-- Một biểu thức được đưa vào tài liệu, review hoặc cần bảo trì lâu dài.
-- Có khả năng người đọc quen với precedence của một ngôn ngữ khác.
+- Expressions with multiple groups of operators.
+- When the author wants to emphasize business structure.
+- Expressions with same-level operators whose grouping is not obvious.
+- When an expression goes into documentation, review, or long-term maintenance.
+- When readers may be accustomed to another language's precedence.
 
-Không nên bắt buộc người dùng đặt ngoặc quanh mọi phép toán nếu grammar đã rõ ràng. Tuy nhiên, ví dụ và hướng dẫn phong cách có thể khuyến khích dùng ngoặc khi biểu thức dài hoặc có nhiều lớp logic.
+Users should not be forced to put parentheses around every operation if the grammar is already clear. However, examples and style guides can encourage parentheses when expressions are long or contain multiple logic layers.
 
-### Dấu ngoặc không sửa được lỗi kiểu hoặc lỗi ngữ nghĩa
+### Parentheses Do Not Fix Type or Semantic Errors
 
-Ví dụ:
+Example:
 
 ```text
 (order.total + "shipping") * 2
 ```
 
-Dấu ngoặc có thể làm rõ grouping, nhưng nếu `order.total` là Decimal và `"shipping"` là String, biểu thức vẫn có thể sai kiểu. Grouping giải quyết cấu trúc; type checking và semantic analysis giải quyết tính hợp lệ.
+Parentheses can clarify grouping, but if `order.total` is Decimal and `"shipping"` is String, the expression may still be type-invalid. Grouping resolves structure; type checking and semantic analysis resolve validity.
 
-## 7. Cách mô tả precedence trong grammar
+## 7. Describing Precedence in a Grammar
 
-Một cách phổ biến là chia biểu thức thành nhiều mức non-terminal. Mỗi mức đại diện cho một nhóm ưu tiên. Mức có ưu tiên cao hơn được dùng làm thành phần bên trong mức thấp hơn.
+A common approach is to divide expressions into multiple nonterminal levels. Each level represents one precedence group. Higher-precedence levels are used as components inside lower-precedence levels.
 
-Ví dụ, grammar EBNF rút gọn cho biểu thức số học:
+For example, a simplified EBNF grammar for arithmetic expressions:
 
 ```ebnf
 expression  = term, { ("+" | "-"), term } ;
@@ -342,18 +342,18 @@ term        = factor, { ("*" | "/"), factor } ;
 factor      = number | identifier | "(", expression, ")" ;
 ```
 
-Ở đây:
+Here:
 
-- expression xử lý phép cộng và trừ.
-- term xử lý phép nhân và chia.
-- factor xử lý số, định danh và biểu thức trong ngoặc.
-- expression chứa term, nên phép nhân và chia được nhóm trước phép cộng và trừ.
+- expression handles addition and subtraction.
+- term handles multiplication and division.
+- factor handles numbers, identifiers, and parenthesized expressions.
+- expression contains term, so multiplication and division are grouped before addition and subtraction.
 
-Với biểu thức `a + b * c`, parser nhận `a` như factor, sau đó nhận `b * c` như term, rồi tạo expression cộng hai phần.
+For `a + b * c`, the parser recognizes `a` as a factor, then recognizes `b * c` as a term, and finally constructs an addition expression of the two parts.
 
-### 7.1. Grammar nhiều tầng và associativity
+### 7.1. Multi-Level Grammars and Associativity
 
-Grammar ở trên dùng lặp trái để biểu diễn nhóm trái. Có thể viết một cấu trúc tương tự bằng đệ quy trái:
+The grammar above uses left-iterated repetition to express left grouping. A similar structure can be written with left recursion:
 
 ```ebnf
 expression = expression, ("+" | "-"), term
@@ -363,38 +363,38 @@ term       = term, ("*" | "/"), factor
 factor     = number | identifier | "(", expression, ")" ;
 ```
 
-Đây là cách diễn đạt tự nhiên trong một số loại parser, đặc biệt parser LR. Với recursive descent parser thuần, đệ quy trái trực tiếp có thể gây gọi lặp vô hạn; người triển khai thường chuyển nó thành vòng lặp như grammar đầu tiên.
+This is a natural way to express it in some parser types, especially LR parsers. For pure recursive descent parsers, direct left recursion can cause infinite calls; implementers usually convert it into a loop as in the first grammar.
 
-Với toán tử kết hợp phải, cấu trúc grammar có thể dùng đệ quy phải:
+For right-associative operators, the grammar structure can use right recursion:
 
 ```ebnf
 assignment = identifier, "=", assignment
            | conditional ;
 ```
 
-Grammar minh họa trên cho phép một chuỗi phép gán được nhóm từ phải sang trái. Đặc tả vẫn cần định nghĩa kiểu và semantics của phép gán.
+The illustrative grammar above allows a chain of assignments to be grouped from right to left. The specification still needs to define the types and semantics of assignment.
 
-### 7.2. Vì sao chia tầng hoạt động?
+### 7.2. Why Does Stratifying Levels Work?
 
-Mỗi tầng chỉ kết hợp các toán tử thuộc một mức ưu tiên. Tầng thấp hơn nhận các biểu thức đã được phân tích ở tầng cao hơn làm toán hạng.
+Each level only combines operators belonging to one precedence level. A lower level receives expressions already parsed at a higher level as its operands.
 
-Ví dụ, nếu grammar quy định:
+For example, if the grammar specifies:
 
-- expression chứa term,
-- term chứa factor,
-- factor chứa primary,
+- expression contains term,
+- term contains factor,
+- factor contains primary,
 
-thì toán tử ở term không thể kéo một biểu thức expression đầy đủ vào làm toán hạng trừ khi có dấu ngoặc. Cách tổ chức này tạo ra cấu trúc ưu tiên mà không cần một bước sắp xếp toán tử riêng.
+then an operator at term cannot pull a full expression as an operand unless parentheses are present. This organization creates the precedence structure without requiring a separate operator-sorting pass.
 
-## 8. Các thuật toán phân tích biểu thức
+## 8. Expression Parsing Algorithms
 
-Ngoài việc viết grammar nhiều tầng, parser có thể xử lý precedence bằng các thuật toán chuyên biệt.
+Beyond writing a multi-level grammar, a parser can handle precedence using specialized algorithms.
 
-### 8.1. Recursive descent với nhiều tầng
+### 8.1. Recursive Descent with Multiple Levels
 
-Mỗi mức ưu tiên có một hàm phân tích riêng. Hàm expression gọi term; term gọi factor; factor xử lý literal, định danh, lời gọi hoặc biểu thức trong ngoặc.
+Each precedence level has its own parsing function. The expression function calls term; term calls factor; factor handles literals, identifiers, calls, or parenthesized expressions.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 parseExpression():
@@ -414,13 +414,13 @@ parseTerm():
     return node
 ```
 
-Vòng lặp cập nhật node bằng cách đặt node hiện tại ở bên trái. Vì vậy, các toán tử cùng tầng được nhóm trái. Đây là cách dễ hiểu và dễ kiểm soát cho DSL có số mức ưu tiên vừa phải.
+The loop updates node by placing the current node on the left. Thus, operators at the same level are left-grouped. This is an easy-to-understand and controllable approach for DSLs with a moderate number of precedence levels.
 
-### 8.2. Precedence climbing
+### 8.2. Precedence Climbing
 
-**Precedence climbing** là thuật toán phân tích biểu thức dựa trên mức ưu tiên tối thiểu mà một lời gọi parser chấp nhận. Parser đọc một toán hạng trái, sau đó tiếp tục nhận toán tử nếu toán tử có precedence đủ cao. Nó gọi đệ quy để phân tích toán hạng phải với ngưỡng phù hợp.
+**Precedence climbing** is an expression-parsing algorithm based on the minimum precedence level accepted by a parser call. The parser reads a left operand, then continues consuming operators as long as the operator has sufficiently high precedence. It recursively parses the right operand with an appropriate threshold.
 
-Ý tưởng tổng quát:
+General idea:
 
 ```text
 parseExpression(minPrecedence):
@@ -436,88 +436,88 @@ parseExpression(minPrecedence):
     return left
 ```
 
-Mã giả trên minh họa trường hợp toán tử nhị phân kết hợp trái. Với toán tử kết hợp phải, cách tính nextMin cần khác để cho phép toán tử cùng mức đi vào toán hạng phải. Một triển khai tổng quát thường lưu cả precedence và associativity trong bảng thông tin toán tử.
+The pseudocode above illustrates left-associative binary operators. For right-associative operators, the calculation of nextMin needs to differ so that an operator of the same level can enter the right operand. A general implementation usually stores both precedence and associativity in an operator metadata table.
 
-Ưu điểm của precedence climbing là có thể xử lý nhiều mức ưu tiên mà không cần một hàm riêng cho từng mức. Nó phù hợp với DSL biểu thức có bảng toán tử tương đối rõ ràng.
+The advantage of precedence climbing is that it can handle many precedence levels without needing a separate function for each level. It fits expression DSLs with a relatively clear operator table.
 
-### 8.3. Pratt parser
+### 8.3. Pratt Parser
 
-**Pratt parser**, còn gọi là top-down operator precedence parser, phân tích biểu thức bằng cách gắn quy tắc cho token ở vị trí tiền tố và trung tố. Mỗi toán tử có binding power hoặc mức liên kết để quyết định biểu thức bên phải được phép mở rộng đến đâu.
+A **Pratt parser**, also called a top-down operator precedence parser, parses expressions by attaching rules to tokens in prefix and infix positions. Each operator has a binding power or binding strength to decide how far the right-hand expression is allowed to extend.
 
-Pratt parser hữu ích khi DSL có nhiều dạng biểu thức:
+Pratt parsers are useful when a DSL has many expression forms:
 
 - Prefix: `-x`, `NOT x`.
 - Infix: `a + b`, `a AND b`.
-- Postfix: `value!` hoặc toán tử hậu tố do DSL định nghĩa.
+- Postfix: `value!` or DSL-defined postfix operators.
 - Call: `f(x)`.
 - Member access: `order.total`.
 - Indexing: `items[0]`.
 
-Mỗi loại token có thể định nghĩa hàm xử lý ở vị trí đầu biểu thức (*nud*) hoặc sau một biểu thức đã có (*led*). Cách tổ chức này linh hoạt khi ngôn ngữ cần mở rộng biểu thức theo thời gian.
+Each token type can define a handler at the start of an expression (*nud*) or after an existing expression (*led*). This organization is flexible when the language needs to extend expressions over time.
 
-### 8.4. Shunting-yard algorithm
+### 8.4. Shunting-Yard Algorithm
 
-**Shunting-yard** là thuật toán chuyển biểu thức trung tố (*infix*) thành biểu thức hậu tố (*postfix*) hoặc trực tiếp tạo cây biểu thức. Thuật toán dùng một stack toán tử và một đầu ra để sắp xếp toán tử theo precedence và associativity.
+**Shunting-yard** is an algorithm that converts an infix expression into a postfix expression or directly builds an expression tree. The algorithm uses an operator stack and an output to order operators by precedence and associativity.
 
-Ví dụ:
+Example:
 
 ```text
 a + b * c
 ```
 
-có thể chuyển thành:
+can be converted to:
 
 ```text
 a b c * +
 ```
 
-Trong biểu thức hậu tố, toán tử xuất hiện sau các toán hạng. Khi gặp toán tử, thuật toán so sánh độ ưu tiên và tính kết hợp với toán tử trên đỉnh stack để quyết định đẩy ra hay giữ lại.
+In a postfix expression, operators appear after their operands. When encountering an operator, the algorithm compares precedence and associativity with the operator at the top of the stack to decide whether to pop to output or keep it on the stack.
 
-Shunting-yard hữu ích cho bộ tính biểu thức nhỏ, DSL công thức hoặc máy tính biểu thức. Với ngôn ngữ có cấu trúc phức tạp như block, khai báo và kiểu dữ liệu phong phú, parser theo grammar thường phù hợp hơn để quản lý toàn bộ cú pháp.
+Shunting-yard is useful for small expression evaluators, formula DSLs, or expression calculators. For languages with complex constructs such as blocks, declarations, and rich data types, a grammar-based parser is usually better suited to manage the entire syntax.
 
-### So sánh các cách tiếp cận
+### Comparison of Approaches
 
-| Cách tiếp cận | Ý tưởng | Phù hợp khi |
+| Approach | Idea | Best Suited When |
 |---|---|---|
-| Grammar nhiều tầng | Mỗi mức ưu tiên có một non-terminal | Ngôn ngữ nhỏ đến vừa, muốn grammar dễ đọc |
-| Recursive descent | Hàm parser theo từng mức | Cần kiểm soát cú pháp và thông báo lỗi |
-| Precedence climbing | Dùng ngưỡng ưu tiên trong parser biểu thức | Nhiều toán tử nhị phân và bảng ưu tiên rõ |
-| Pratt parser | Binding power và handler theo loại token | Biểu thức đa dạng, cần mở rộng linh hoạt |
-| Shunting-yard | Stack toán tử để chuyển infix sang postfix | Bộ tính biểu thức hoặc DSL công thức |
+| Multi-level grammar | Each precedence level has a nonterminal | Small to medium languages wanting a readable grammar |
+| Recursive descent | Parser function per level | Fine control over syntax and error messages is needed |
+| Precedence climbing | Uses precedence thresholds in an expression parser | Many binary operators and a clear precedence table |
+| Pratt parser | Binding power and handlers per token type | Diverse expressions needing flexible extensibility |
+| Shunting-yard | Operator stack to convert infix to postfix | Expression evaluators or formula DSLs |
 
-Không có thuật toán nào tự định nghĩa semantics cho DSL. Chúng chỉ giúp xây dựng cấu trúc theo các quy tắc ưu tiên đã được đặc tả.
+No algorithm defines semantics for a DSL by itself. They only help build structure according to the specified precedence rules.
 
 
-## 9. Ví dụ phân tích biểu thức từ đầu đến cuối
+## 9. End-to-End Expression Parsing Example
 
-Giả sử DSL chính sách bán hàng hỗ trợ các toán tử:
+Suppose a sales-policy DSL supports the operators:
 
-- So sánh: `>`, `>=`, `==`.
-- Số học: `+`, `-`, `*`, `/`.
-- Logic: `NOT`, `AND`, `OR`.
+- Comparison: `>`, `>=`, `==`.
+- Arithmetic: `+`, `-`, `*`, `/`.
+- Logical: `NOT`, `AND`, `OR`.
 
-Đặc tả quy định:
+The specification defines:
 
-1. Dấu ngoặc và truy cập thuộc tính có ưu tiên cao nhất.
-2. NOT đứng trên AND.
-3. AND đứng trên OR.
-4. Nhân và chia đứng trên cộng và trừ.
-5. So sánh được nhóm trước các toán tử logic.
-6. Các phép so sánh không kết hợp; số học cùng mức kết hợp trái.
+1. Parentheses and property access have highest precedence.
+2. NOT sits above AND.
+3. AND sits above OR.
+4. Multiplication and division sit above addition and subtraction.
+5. Comparisons are grouped before logical operators.
+6. Comparisons are non-associative; arithmetic operators at the same level are left-associative.
 
-Xét biểu thức:
+Consider the expression:
 
 ```text
 customer.active AND order.total >= 500000 OR customer.isVip
 ```
 
-Theo precedence đã quy định, cấu trúc được nhóm thành:
+According to the defined precedence, the structure is grouped as:
 
 ```text
 (customer.active AND (order.total >= 500000)) OR customer.isVip
 ```
 
-Có thể mô tả AST rút gọn:
+A simplified AST can be illustrated as:
 
 ```text
                  OR
@@ -529,39 +529,39 @@ Có thể mô tả AST rút gọn:
              order.total      500000
 ```
 
-Giả sử customer.active là true, order.total là 300000 và customer.isVip là false:
+Suppose customer.active is true, order.total is 300000, and customer.isVip is false:
 
-- So sánh order.total >= 500000 cho kết quả false.
-- customer.active AND false cho kết quả false.
-- false OR customer.isVip cho kết quả false.
+- Comparing order.total >= 500000 yields false.
+- customer.active AND false yields false.
+- false OR customer.isVip yields false.
 
-Nếu customer.isVip là true, toàn biểu thức sẽ true dù tổng đơn chưa đạt 500000.
+If customer.isVip is true, the whole expression evaluates to true even though the order total has not reached 500000.
 
-### Khi muốn thay đổi grouping
+### When You Want to Change Grouping
 
-Nếu yêu cầu nghiệp vụ là khách hàng phải đang hoạt động và đồng thời là thành viên VIP hoặc có đơn đạt ngưỡng, biểu thức cần được viết:
+If the business requirement is that the customer must be active and also either be a VIP member or have an order reaching the threshold, the expression must be written:
 
 ```text
 customer.active AND (customer.isVip OR order.total >= 500000)
 ```
 
-Dấu ngoặc làm rõ nhánh OR nằm bên trong điều kiện AND. Cùng các toán tử và biến, nhưng grouping khác dẫn đến kết quả có thể khác.
+Parentheses clarify that the OR branch sits inside the AND condition. With the same operators and variables, different grouping leads to potentially different results.
 
-## 10. Ưu tiên toán tử trong DSL chuyên biệt
+## 10. Operator Precedence in Specialized DSLs
 
-Không phải DSL nào cũng cần bảng toán tử giống ngôn ngữ lập trình. Các toán tử nên phản ánh miền và loại biểu thức mà người dùng thường viết.
+Not every DSL needs a programming-language-style operator table. Operators should reflect the domain and the types of expressions users commonly write.
 
-### 10.1. DSL truy vấn
+### 10.1. Query DSLs
 
-Một DSL truy vấn có thể hỗ trợ:
+A query DSL may support:
 
-- Toán tử so sánh: `==`, `!=`, `>`.
-- Kiểm tra tập hợp: `IN`, `NOT IN`.
-- Kiểm tra tồn tại: `EXISTS`.
-- Logic: `NOT`, `AND`, `OR`.
-- Truy cập trường hoặc đường dẫn: `customer.address.city`.
+- Comparison operators: `==`, `!=`, `>`.
+- Set membership checks: `IN`, `NOT IN`.
+- Existence checks: `EXISTS`.
+- Logical operators: `NOT`, `AND`, `OR`.
+- Field or path access: `customer.address.city`.
 
-Ví dụ:
+Example:
 
 ```text
 status == "PAID"
@@ -569,23 +569,23 @@ AND amount >= 100000
 AND region IN ["HN", "HCM"]
 ```
 
-DSL cần quy định rõ `IN` có cùng precedence với so sánh khác hay có mức riêng, cũng như cách nhóm `NOT IN`.
+The DSL must specify whether `IN` shares precedence with other comparisons or has its own level, as well as how `NOT IN` is grouped.
 
-### 10.2. DSL tính giá
+### 10.2. Pricing DSLs
 
-Một DSL tính giá có thể hỗ trợ đơn vị tiền, phần trăm, phép nhân, làm tròn và thuế:
+A pricing DSL may support currency units, percentages, multiplication, rounding, and taxes:
 
 ```text
 subtotal + subtotal * taxRate - discount
 ```
 
-Bên cạnh precedence, DSL phải xác định kiểu tiền tệ, độ chính xác số thập phân, thứ tự làm tròn và đơn vị của tỷ lệ. Cây cú pháp đúng chưa đủ để bảo đảm kết quả nghiệp vụ chính xác nếu semantics số học không rõ.
+Besides precedence, the DSL must define currency types, decimal precision, rounding order, and rate units. A correct syntax tree is not enough to guarantee accurate business results if arithmetic semantics are unclear.
 
-### 10.3. DSL điều kiện chính sách
+### 10.3. Policy Condition DSLs
 
-Một DSL chính sách có thể dùng từ khóa miền như `MATCHES`, `CONTAINS`, `IS NULL` hoặc `BETWEEN`. Cần xác định các từ khóa nhiều token này được lexer nhận diện ra sao và precedence của chúng so với toán tử logic.
+A policy DSL may use domain keywords such as `MATCHES`, `CONTAINS`, `IS NULL`, or `BETWEEN`. It must define how these multi-token keywords are recognized by the lexer and their precedence relative to logical operators.
 
-Ví dụ:
+Example:
 
 ```text
 country == "VN"
@@ -593,124 +593,124 @@ AND age BETWEEN 18 AND 60
 AND email MATCHES ".*@example.com"
 ```
 
-Nếu `BETWEEN` dùng từ khóa `AND` bên trong cú pháp của nó, grammar phải phân biệt `AND` thuộc cặp biên của BETWEEN với toán tử AND nối điều kiện. Đây là ví dụ cho thấy thiết kế grammar phải tính đến xung đột giữa từ khóa của miền và toán tử logic.
+If `BETWEEN` uses the keyword `AND` inside its syntax, the grammar must distinguish the `AND` belonging to BETWEEN's bounds from the logical AND operator joining conditions. This is an example showing that grammar design must account for conflicts between domain keywords and logical operators.
 
-## 11. Toán tử tùy chỉnh và mở rộng precedence
+## 11. Custom Operators and Extensible Precedence
 
-Một DSL có thể cho phép định nghĩa toán tử riêng, ví dụ toán tử hợp nhất giá trị, kiểm tra quyền hoặc so khớp mẫu. Khi hỗ trợ toán tử tùy chỉnh, hệ thống cần quy định:
+A DSL may allow defining custom operators, such as value-merging operators, permission checks, or pattern matching. When supporting custom operators, the system needs to specify:
 
-- Ký hiệu hoặc tên toán tử hợp lệ.
-- Số lượng toán hạng: unary, binary hay nhiều toán hạng.
+- Valid operator symbols or names.
+- Arity: unary, binary, or multi-operand.
 - Precedence.
 - Associativity.
-- Kiểu dữ liệu được phép sử dụng.
-- Semantics và hành vi lỗi.
-- Khả năng overload theo kiểu, nếu có.
+- Permitted data types.
+- Semantics and error behavior.
+- Type overloading capabilities, if any.
 
-Ví dụ, DSL truy vấn có thể định nghĩa toán tử `contains` cho chuỗi và danh sách. Nhưng cùng tên toán tử có thể có semantics khác nhau theo kiểu dữ liệu. Cần quy định rõ để không gây bất ngờ.
+For example, a query DSL might define a `contains` operator for strings and lists. Yet the same operator name can have different semantics depending on data type. This must be clearly specified to avoid surprises.
 
-### Có nên cho người dùng tự đặt precedence?
+### Should Users Be Allowed to Define Custom Precedence?
 
-Cho phép người dùng định nghĩa precedence có thể hữu ích trong một ngôn ngữ mở rộng, nhưng làm tăng đáng kể độ phức tạp:
+Allowing users to define precedence can be useful in an extensible language, but it increases complexity significantly:
 
-- Cùng một biểu thức có thể được hiểu khác nhau tùy cấu hình.
-- Editor và formatter phải biết bảng ưu tiên hiện hành.
-- Tài liệu và thông báo lỗi phải phụ thuộc vào định nghĩa toán tử.
-- Các module có thể xung đột khi khai báo cùng ký hiệu hoặc cùng mức ưu tiên.
-- Việc nâng cấp định nghĩa toán tử có thể thay đổi AST của mã cũ.
+- The same expression can be interpreted differently depending on configuration.
+- Editors and formatters must know the active precedence table.
+- Documentation and error messages depend on operator definitions.
+- Modules can conflict when declaring the same symbol or precedence level.
+- Upgrading operator definitions can change the AST of existing code.
 
-Với DSL hướng đến chuyên gia miền, bảng precedence cố định và được tài liệu hóa thường dễ học, dễ review và dễ bảo trì hơn. Chỉ nên cho phép mở rộng nếu đó là nhu cầu cốt lõi của miền.
+For DSLs aimed at domain experts, a fixed, documented precedence table is usually easier to learn, review, and maintain. Extensibility should only be allowed if it is a core requirement of the domain.
 
-## 12. Ambiguity – sự mơ hồ trong biểu thức
+## 12. Ambiguity in Expressions
 
-**Ambiguity** xảy ra khi một chuỗi đầu vào có thể tạo ra nhiều cây phân tích cú pháp hợp lệ. Precedence và associativity là hai công cụ giúp giảm mơ hồ, nhưng grammar còn có thể mơ hồ vì nhiều lý do khác.
+**Ambiguity** occurs when an input string can produce multiple valid parse trees. Precedence and associativity are two tools that help reduce ambiguity, though a grammar can still be ambiguous for other reasons.
 
-Ví dụ:
+Example:
 
 ```text
 a < b < c
 ```
 
-Nếu grammar cho phép lặp toán tử so sánh mà không quy định grouping, có thể có hai cách phân tích:
+If the grammar allows repeating comparison operators without defining grouping, there can be two parses:
 
 - `(a < b) < c`
 - `a < (b < c)`
 
-Hai cấu trúc này thường không hợp lý nếu kết quả phép so sánh là Boolean và toán hạng tiếp theo là số. DSL có thể giải quyết bằng cách quy định toán tử so sánh không kết hợp và từ chối biểu thức này.
+These two structures are usually nonsensical if the comparison result is Boolean and the next operand is a number. The DSL can resolve this by specifying comparison operators as non-associative and rejecting this expression.
 
-Một ví dụ khác là dấu trừ:
+Another example is subtraction:
 
 ```text
 a - b - c
 ```
 
-Nếu không quy định associativity, parser có thể tạo cây nhóm trái hoặc nhóm phải. Đặt phép trừ là left-associative sẽ loại bỏ mơ hồ này.
+Without specifying associativity, a parser could build a left-grouped or right-grouped tree. Making subtraction left-associative eliminates this ambiguity.
 
-### Precedence không giải quyết mọi loại mơ hồ
+### Precedence Does Not Resolve Every Kind of Ambiguity
 
-Một grammar có thể mơ hồ do:
+A grammar can be ambiguous because:
 
-- Từ khóa cũng có thể được dùng làm identifier.
-- Token nhiều ký tự có thể xung đột với token ngắn.
-- Cú pháp lời gọi hàm và nhóm biểu thức có dạng giống nhau.
-- Một từ khóa miền có thể xuất hiện như một phần của biểu thức.
-- Các cấu trúc optional khiến parser không biết phần nào thuộc mệnh đề hiện tại.
+- Keywords can also be used as identifiers.
+- Multi-character tokens can conflict with shorter tokens.
+- Function call syntax and expression grouping look similar.
+- A domain keyword can appear as part of an expression.
+- Optional constructs prevent the parser from knowing which part belongs to the current clause.
 
-Các vấn đề này cần giải quyết bằng thiết kế token, grammar, quy tắc từ khóa và đôi khi bằng cách thay đổi cú pháp.
+These issues must be resolved through token design, grammar rules, keyword rules, and sometimes syntax changes.
 
-### Tokenization và toán tử dài nhất
+### Tokenization and Longest Match
 
-Nếu DSL có cả `>` và `>=`, lexer thường cần nhận diện toán tử dài nhất hợp lệ trước. Nếu không, `>=` có thể bị tách thành `>` và `=`, gây lỗi phân tích.
+If a DSL has both `>` and `>=`, the lexer usually needs to recognize the longest valid operator first. Otherwise, `>=` might be split into `>` and `=`, causing a parse error.
 
-Đặc tả lexical rules cần nêu rõ cách nhận diện toán tử, từ khóa nhiều ký tự và xung đột với identifier.
+Lexical rules specifications must state how operators, multi-character keywords, and identifier conflicts are recognized.
 
-## 13. Short-circuit và precedence là hai vấn đề khác nhau
+## 13. Short-Circuiting and Precedence Are Different Issues
 
-Với toán tử logic AND và OR, nhiều ngôn ngữ hỗ trợ **short-circuit evaluation**: nếu kết quả đã xác định từ toán hạng bên trái, toán hạng bên phải có thể không được đánh giá.
+For logical AND and OR operators, many languages support **short-circuit evaluation**: if the result is already determined by the left operand, the right operand may not be evaluated.
 
-Ví dụ, với AND:
+For example, with AND:
 
 ```text
 isAuthenticated AND hasPermission()
 ```
 
-nếu isAuthenticated là false, DSL có thể không gọi hasPermission(). Điều này có thể tránh thao tác không cần thiết hoặc lỗi khi truy cập dữ liệu không sẵn có.
+if isAuthenticated is false, the DSL may skip calling hasPermission(). This can avoid unnecessary work or errors when accessing unavailable data.
 
-Với OR:
+With OR:
 
 ```text
 isAdmin OR hasPermission()
 ```
 
-nếu isAdmin là true, DSL có thể không cần đánh giá vế phải.
+if isAdmin is true, the DSL may not need to evaluate the right-hand side.
 
-Precedence chỉ quyết định cách nhóm:
+Precedence only determines grouping:
 
 ```text
 a OR b AND c
 ```
 
-có thể được nhóm thành:
+can be grouped as:
 
 ```text
 a OR (b AND c)
 ```
 
-Short-circuit lại quyết định biểu thức con nào có được đánh giá hay không và theo thứ tự nào. Đặc tả cần mô tả cả hai nếu DSL có biểu thức logic.
+Short-circuiting, by contrast, determines which subexpressions are evaluated and in what order. The specification must describe both if the DSL has logical expressions.
 
-Nếu biểu thức có tác dụng phụ, short-circuit có thể ảnh hưởng đến hành vi. Vì vậy, DSL cần quy định liệu biểu thức điều kiện có được phép gọi hàm làm thay đổi trạng thái hay chỉ được phép đọc dữ liệu.
+If expressions have side effects, short-circuiting can affect behavior. Therefore, the DSL should specify whether conditional expressions are allowed to call state-mutating functions or only read data.
 
 
-## 14. Khai báo precedence trong parser generator
+## 14. Declaring Precedence in Parser Generators
 
-Một số công cụ sinh parser cho phép khai báo precedence và associativity trực tiếp thay vì phải viết lại grammar thành nhiều tầng. Cách khai báo cụ thể tùy công cụ, nhưng ý tưởng thường gồm:
+Some parser generator tools allow declaring precedence and associativity directly instead of rewriting the grammar into multiple levels. Exact declaration syntax depends on the tool, but the idea typically includes:
 
-- Khai báo các nhóm toán tử theo thứ tự ưu tiên.
-- Đánh dấu nhóm kết hợp trái, phải hoặc không kết hợp.
-- Gắn quy tắc ưu tiên với token hoặc production.
-- Dùng thông tin này để giải quyết một số xung đột parsing.
+- Declaring operator groups in precedence order.
+- Marking groups as left-associative, right-associative, or non-associative.
+- Attaching precedence rules to tokens or productions.
+- Using this information to resolve certain parsing conflicts.
 
-Ví dụ theo phong cách khai báo thường gặp trong họ công cụ Yacc/Bison:
+Example in the declaration style commonly seen in Yacc/Bison family tools:
 
 ```text
 %left '+' '-'
@@ -719,9 +719,9 @@ Ví dụ theo phong cách khai báo thường gặp trong họ công cụ Yacc/B
 %nonassoc '<' '>' LE GE
 ```
 
-Các khai báo precedence thường được đọc từ thấp đến cao trong nhiều công cụ thuộc họ này: nhóm khai báo sau có mức ưu tiên cao hơn. Tuy nhiên, phải kiểm tra tài liệu của parser generator cụ thể vì cú pháp và quy tắc áp dụng có thể khác.
+Precedence declarations are usually read from lowest to highest in many tools of this family: later declaration groups have higher precedence. However, always check the documentation of the specific parser generator because syntax and application rules may differ.
 
-Với grammar biểu thức có dạng đệ quy:
+For a recursive expression grammar of the form:
 
 ```text
 expr:
@@ -731,132 +731,132 @@ expr:
     ;
 ```
 
-parser generator có thể gặp xung đột shift/reduce khi không biết nên tiếp tục đọc toán tử hay rút gọn biểu thức hiện tại. Khai báo precedence có thể giúp chọn hành động phù hợp.
+a parser generator may encounter shift/reduce conflicts when it does not know whether to keep reading operators or reduce the current expression. Precedence declarations can help select the appropriate action.
 
-### Shift/reduce conflict
+### Shift/Reduce Conflicts
 
-- **Shift:** đọc token tiếp theo và tiếp tục mở rộng cấu trúc.
-- **Reduce:** rút gọn chuỗi token hiện tại theo một production đã nhận diện.
+- **Shift:** read the next token and continue expanding the construct.
+- **Reduce:** reduce the current token sequence according to a recognized production.
 
-Với biểu thức `a + b * c`, khi parser đã đọc `a + b` và nhìn thấy `*`, nó cần biết nên rút gọn `a + b` trước hay tiếp tục đọc phép nhân. Nếu `*` có precedence cao hơn `+`, parser nên shift để nhận đủ vế nhân trước.
+For `a + b * c`, when the parser has read `a + b` and sees `*`, it needs to know whether to reduce `a + b` first or keep reading the multiplication. If `*` has higher precedence than `+`, the parser should shift to consume the full multiplication operand first.
 
-Không nên dùng khai báo precedence chỉ để làm biến mất cảnh báo mà không hiểu cấu trúc được chọn. Người thiết kế cần kiểm tra AST được tạo ra và bảo đảm nó khớp với semantics mong muốn.
+Do not use precedence declarations just to make warnings disappear without understanding the chosen structure. The designer must inspect the generated AST and ensure it matches the intended semantics.
 
-## 15. Thiết kế precedence dễ học và dễ bảo trì
+## 15. Designing Easy-to-Learn and Maintainable Precedence
 
-Một bảng ưu tiên tốt nên nhất quán, có lý do và phù hợp với người dùng của DSL.
+A good precedence table should be consistent, well-reasoned, and tailored to the DSL's users.
 
-### Giữ số mức vừa đủ
+### Keep the Number of Levels Reasonable
 
-Nếu có quá nhiều mức precedence, người dùng khó ghi nhớ. Chỉ nên tách mức khi có sự khác biệt thực sự về cách nhóm hoặc semantics. Những toán tử thường được dùng cùng nhau có thể nằm cùng mức nếu associativity phù hợp.
+If there are too many precedence levels, users struggle to remember them. Only separate levels when there is a real difference in grouping or semantics. Operators frequently used together can share a level if associativity is appropriate.
 
-### Dùng quy ước quen thuộc khi có lợi
+### Use Familiar Conventions When Beneficial
 
-Với DSL có phép toán số học và logic, các quy ước phổ biến có thể giúp người dùng đọc nhanh hơn. Tuy nhiên, không nên sao chép bảng precedence của Java, Python hoặc SQL một cách máy móc. DSL có mục tiêu và semantics riêng.
+For DSLs with arithmetic and logical operations, common conventions can help users read faster. However, do not copy the precedence table of Java, Python, or SQL mechanically. A DSL has its own goals and semantics.
 
-### Tài liệu hóa bằng bảng và ví dụ
+### Document with Tables and Examples
 
-Tài liệu nên trình bày:
+Documentation should present:
 
-- Nhóm toán tử theo thứ tự ưu tiên.
-- Associativity của từng nhóm.
-- Những toán tử không được kết hợp.
-- Cách dấu ngoặc ảnh hưởng đến grouping.
-- Ví dụ có và không có dấu ngoặc.
-- Các biểu thức bị từ chối và lý do.
+- Operator groups in precedence order.
+- Associativity of each group.
+- Which operators are non-associative.
+- How parentheses affect grouping.
+- Examples with and without parentheses.
+- Rejected expressions and the reasons why.
 
-### Không để semantics ẩn sau cú pháp
+### Do Not Hide Semantics Behind Syntax
 
-Hai toán tử cùng mức có thể khác nhau về kiểu dữ liệu, phép so sánh null hoặc short-circuit. Bảng precedence không thay thế tài liệu ngữ nghĩa.
+Two operators at the same level may differ in data types, null comparison behavior, or short-circuiting. A precedence table does not replace semantic documentation.
 
-### Duy trì tính nhất quán giữa các công cụ
+### Maintain Consistency Across Tools
 
-Editor, formatter, parser, validator, interpreter và compiler phải dùng cùng quy tắc. Nếu formatter thêm dấu ngoặc theo một bảng ưu tiên nhưng runtime dùng bảng khác, công cụ có thể thay đổi ý nghĩa biểu thức.
+The editor, formatter, parser, validator, interpreter, and compiler must use the same rules. If the formatter adds parentheses according to one precedence table while the runtime uses another, tooling can alter expression meaning.
 
-Một cách tốt là định nghĩa bảng toán tử ở một nguồn chung hoặc sinh các thành phần liên quan từ cùng một đặc tả.
+A good practice is to define the operator table in a single shared source or generate related components from the same specification.
 
-## 16. Kiểm thử precedence
+## 16. Testing Precedence
 
-Kiểm thử cần xác nhận AST hoặc kết quả đánh giá tương ứng với từng quy tắc, không chỉ kiểm tra parser có chấp nhận biểu thức.
+Tests must verify the AST or evaluation result corresponding to each rule, not merely check whether the parser accepts the expression.
 
-Các nhóm trường hợp nên có:
+Recommended test groups:
 
-1. **Khác mức ưu tiên:** xác nhận toán tử ưu tiên cao được nhóm trước.
-2. **Cùng mức, kết hợp trái:** xác nhận cấu trúc từ trái sang phải.
-3. **Cùng mức, kết hợp phải:** xác nhận cấu trúc từ phải sang trái.
-4. **Không kết hợp:** xác nhận chuỗi toán tử bị từ chối khi đặc tả yêu cầu.
-5. **Dấu ngoặc:** xác nhận nhóm tường minh ghi đè precedence mặc định.
-6. **Unary và binary:** xác nhận dấu trừ một ngôi không bị nhầm với phép trừ.
-7. **Toán tử logic:** xác nhận thứ tự NOT, AND và OR.
-8. **Toán tử nhiều ký tự:** xác nhận lexer nhận diện đúng toán tử dài nhất.
-9. **Lời gọi và truy cập thuộc tính:** xác nhận precedence của call, member access và indexing.
-10. **Lỗi cú pháp:** xác nhận thông báo khi thiếu toán hạng hoặc dấu ngoặc.
+1. **Different precedence levels:** verify higher-precedence operators are grouped first.
+2. **Same level, left-associative:** verify left-to-right structure.
+3. **Same level, right-associative:** verify right-to-left structure.
+4. **Non-associative:** verify operator chains are rejected when required by the specification.
+5. **Parentheses:** verify explicit grouping overrides default precedence.
+6. **Unary and binary:** verify unary minus is not confused with subtraction.
+7. **Logical operators:** verify NOT, AND, and OR ordering.
+8. **Multi-character operators:** verify the lexer recognizes the longest operator properly.
+9. **Calls and member access:** verify precedence of call, member access, and indexing.
+10. **Syntax errors:** verify diagnostics when operands or parentheses are missing.
 
-### Ví dụ bộ kiểm thử
+### Example Test Suite
 
-Giả sử DSL quy định nhân ưu tiên hơn cộng, các phép số học cùng mức kết hợp trái và so sánh không kết hợp:
+Suppose a DSL specifies that multiplication has higher precedence than addition, same-level arithmetic operators are left-associative, and comparisons are non-associative:
 
-| Biểu thức | Kết quả mong đợi |
+| Expression | Expected Result |
 |---|---|
-| `2 + 3 * 4` | AST nhóm thành `2 + (3 * 4)` |
-| `(2 + 3) * 4` | AST nhóm phần cộng trước |
-| `10 - 3 - 2` | AST nhóm thành `(10 - 3) - 2` |
-| `a < b < c` | Báo lỗi nếu so sánh không kết hợp |
-| `a +` | Báo lỗi thiếu toán hạng |
-| `(a + b` | Báo lỗi thiếu dấu đóng ngoặc |
+| `2 + 3 * 4` | AST groups as `2 + (3 * 4)` |
+| `(2 + 3) * 4` | AST groups the addition first |
+| `10 - 3 - 2` | AST groups as `(10 - 3) - 2` |
+| `a < b < c` | Reports error if comparison is non-associative |
+| `a +` | Reports missing operand error |
+| `(a + b` | Reports missing closing parenthesis error |
 
-Với các biểu thức logic, nên kiểm tra cả AST lẫn kết quả với nhiều tổ hợp true/false. Nếu có short-circuit, cần kiểm tra cả việc toán hạng bên phải có được đánh giá hay không.
+For logical expressions, test both the AST and the result across multiple true/false combinations. If short-circuiting is supported, also test whether the right-hand operand is evaluated or not.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-**Cho rằng mọi DSL dùng cùng một bảng precedence.** Mỗi DSL phải định nghĩa quy tắc phù hợp với miền. Thói quen từ ngôn ngữ khác không phải là đặc tả.
+**Assuming all DSLs use the same precedence table.** Every DSL must define rules suited to its domain. Habits from other languages are not a specification.
 
-**Nhầm precedence với associativity.** Precedence so sánh các nhóm toán tử khác mức; associativity quyết định cách nhóm các toán tử cùng mức.
+**Confusing precedence with associativity.** Precedence compares operator groups at different levels; associativity decides how operators at the same level are grouped.
 
-**Cho rằng dấu ngoặc chỉ để trang trí.** Dấu ngoặc làm thay đổi grouping và có thể thay đổi kết quả biểu thức.
+**Assuming parentheses are purely decorative.** Parentheses change grouping and can change expression results.
 
-**Cho rằng precedence xác định thứ tự thực thi.** Precedence tạo cấu trúc AST; thứ tự đánh giá và tác dụng phụ thuộc semantics riêng.
+**Assuming precedence determines execution order.** Precedence produces the AST structure; evaluation order and side effects depend on separate semantics.
 
-**Cho rằng grammar đúng là biểu thức hợp lệ về nghiệp vụ.** Parser có thể tạo AST thành công nhưng type checker hoặc semantic analyzer vẫn có thể từ chối biểu thức.
+**Assuming a valid grammar means a business-valid expression.** The parser may build an AST successfully, yet the type checker or semantic analyzer can still reject the expression.
 
-**Cho rằng toán tử so sánh luôn kết hợp được.** Biểu thức so sánh chuỗi có thể gây lỗi kiểu hoặc mơ hồ. DSL cần quyết định rõ hỗ trợ, diễn giải hay từ chối.
+**Assuming comparison operators are always associable.** Chained comparison expressions can cause type errors or ambiguity. The DSL must clearly decide whether to support, interpret, or reject them.
 
-**Dùng precedence declaration để che mọi xung đột parser.** Một số xung đột phản ánh grammar mơ hồ hoặc thiết kế cú pháp chưa tốt. Cần hiểu nguyên nhân và kiểm tra cây cú pháp sau khi giải quyết.
+**Using precedence declarations to mask every parser conflict.** Some conflicts reflect an ambiguous grammar or poor syntax design. Understand the root cause and inspect the syntax tree after resolving.
 
-**Để editor và runtime dùng bảng ưu tiên khác nhau.** Sự không nhất quán có thể khiến người dùng thấy một cách nhóm trong editor nhưng runtime lại thực thi theo cách khác.
+**Letting the editor and runtime use different precedence tables.** Inconsistency can cause users to see one grouping in the editor while the runtime executes another.
 
-## 18. Quy trình xác định precedence cho một DSL
+## 18. Process for Defining Precedence in a DSL
 
-Khi thiết kế grammar hoặc bổ sung toán tử, có thể làm theo trình tự:
+When designing a grammar or adding operators, you can follow this sequence:
 
-1. Liệt kê các toán tử mà miền thực sự cần.
-2. Xác định số lượng toán hạng và kiểu toán tử: prefix, infix hoặc postfix.
-3. Nhóm các toán tử theo cách chúng cần liên kết với toán hạng.
-4. Quy định precedence giữa các nhóm.
-5. Quy định associativity cho từng nhóm.
-6. Xác định toán tử nào không được phép kết hợp liên tiếp.
-7. Định nghĩa cách dấu ngoặc nhóm biểu thức.
-8. Viết grammar hoặc cấu hình parser theo các quy tắc đó.
-9. Kiểm tra AST được tạo ra bằng các biểu thức đại diện.
-10. Định nghĩa riêng thứ tự evaluation và short-circuit nếu có.
-11. Đồng bộ parser, validator, formatter, editor và runtime.
-12. Tài liệu hóa bảng ưu tiên và kiểm thử các trường hợp biên.
+1. List the operators the domain genuinely needs.
+2. Determine the number of operands and operator kinds: prefix, infix, or postfix.
+3. Group operators by how they need to bind to operands.
+4. Define precedence between groups.
+5. Define associativity for each group.
+6. Identify which operators cannot be chained consecutively.
+7. Define how parentheses group expressions.
+8. Write the grammar or configure the parser according to those rules.
+9. Verify the generated AST using representative expressions.
+10. Separately define evaluation order and short-circuiting if applicable.
+11. Synchronize parser, validator, formatter, editor, and runtime.
+12. Document the precedence table and test edge cases.
 
-Nếu thay đổi precedence của một toán tử đã tồn tại, cần xem đó là thay đổi có thể ảnh hưởng đến ý nghĩa mã DSL cũ. Ví dụ, thêm một toán tử mới vào giữa hai mức có thể làm thay đổi cách nhóm biểu thức hiện có nếu grammar trước đó không quy định rõ.
+If changing the precedence of an existing operator, treat it as a change capable of altering the meaning of legacy DSL code. For example, inserting a new operator between two existing levels can alter the grouping of existing expressions if the grammar did not previously specify it clearly.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Operator precedence là gì và nó giải quyết vấn đề nào?
-2. Precedence khác associativity như thế nào?
-3. Vì sao phép trừ thường được định nghĩa là kết hợp trái?
-4. Non-associative operator có ý nghĩa gì? Nêu ví dụ.
-5. Dấu ngoặc ảnh hưởng đến AST như thế nào?
-6. Vì sao precedence không tự quyết định thứ tự gọi hàm?
-7. Grammar nhiều tầng biểu diễn thứ tự ưu tiên ra sao?
-8. Precedence climbing và Pratt parser khác nhau ở cách tổ chức như thế nào?
-9. Shift/reduce conflict là gì và precedence có thể giúp giải quyết ra sao?
-10. Vì sao DSL cần định nghĩa rõ thứ tự ưu tiên của NOT, AND và OR?
-11. Short-circuit evaluation khác precedence như thế nào?
-12. Khi thêm một toán tử mới, cần cập nhật những thành phần nào để bảo đảm parser, editor và runtime nhất quán?
+1. What is operator precedence, and what problem does it solve?
+2. How does precedence differ from associativity?
+3. Why is subtraction usually defined as left-associative?
+4. What does non-associative operator mean? Give an example.
+5. How do parentheses affect the AST?
+6. Why does precedence not by itself determine function call order?
+7. How does a multi-level grammar represent precedence order?
+8. How do precedence climbing and Pratt parsing differ in organization?
+9. What is a shift/reduce conflict, and how can precedence help resolve it?
+10. Why does a DSL need to clearly define the precedence order of NOT, AND, and OR?
+11. How does short-circuit evaluation differ from precedence?
+12. When adding a new operator, which components must be updated to keep the parser, editor, and runtime consistent?
 
-Khi hiểu được precedence, associativity và grouping, người học có thể đọc biểu thức DSL và dự đoán cây cú pháp của nó. Đây cũng là nền tảng để thiết kế grammar không mơ hồ, xây dựng parser nhất quán và giúp người dùng viết biểu thức miền dễ hiểu.
+By understanding precedence, associativity, and grouping, learners can read DSL expressions and predict their syntax trees. This is also the foundation for designing unambiguous grammars, building consistent parsers, and helping users write understandable domain expressions.

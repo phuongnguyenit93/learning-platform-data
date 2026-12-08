@@ -1,16 +1,16 @@
-# Đọc kế hoạch thực thi và giải thích vì sao tác vụ được chọn
+# Reading Execution Plans and Explaining Why a Task Was Selected
 
-Khi chạy một lệnh Gradle như **./gradlew build**, Gradle không thực thi mọi task có trong dự án. Trước tiên, nó xác định những task cần thiết để đáp ứng yêu cầu, mở rộng các quan hệ phụ thuộc, áp dụng các ràng buộc thứ tự rồi tạo thành một **task graph** (đồ thị tác vụ). Sau đó Gradle thực thi các task trong đồ thị theo thứ tự hợp lệ.
+When running a Gradle command such as **./gradlew build**, Gradle does not execute every task in the project. First, it determines the tasks needed to satisfy the request, expands dependency relationships, applies ordering constraints, and builds a **task graph**. Gradle then executes the tasks in the graph in a valid order.
 
-Đọc được kế hoạch thực thi giúp trả lời ba câu hỏi quan trọng: task nào sẽ được chạy, task đó được đưa vào kế hoạch vì lý do gì, và vì sao một task xuất hiện trong log nhưng không thực hiện action. Đây là kỹ năng hữu ích khi build lâu bất thường, một task không chạy như mong đợi, hoặc một thay đổi ở module này làm phát sinh công việc trong module khác.
+Reading an execution plan helps answer three important questions: which tasks will run, why a task was included in the plan, and why a task appears in the log without executing its actions. This is a valuable skill when builds are unusually slow, a task does not run as expected, or a change in one module triggers work in another module.
 
-## 1. Task graph là gì?
+## 1. What Is a Task Graph?
 
-Trong Gradle, một **task** là một đơn vị công việc có thể được thực hiện trong quá trình build. Ví dụ, một dự án Java có thể có các task để biên dịch mã nguồn, sao chép tài nguyên, chạy kiểm thử, tạo JAR và kiểm tra chất lượng.
+In Gradle, a **task** is a unit of work that can be executed during a build. For example, a Java project may have tasks to compile source code, copy resources, run tests, create a JAR, and check code quality.
 
-Task graph là đồ thị có hướng mô tả các task được chọn cho một lần build và các quan hệ cần thiết giữa chúng. Mỗi nút là một task. Các quan hệ phụ thuộc cho biết task nào cần hoàn thành trước task nào.
+A task graph is a directed graph describing the tasks selected for a single build run and the required relationships between them. Each node is a task. Dependency relationships indicate which task must finish before which task.
 
-Có thể hình dung một phần graph như sau:
+Part of the graph can be visualized as follows:
 
 ~~~text
 build
@@ -26,46 +26,46 @@ build
             └── processResources
 ~~~
 
-Sơ đồ trên minh họa các quan hệ thường gặp khi dùng Java plugin. Đây là cách biểu diễn rút gọn để giải thích: task **build** phụ thuộc vào các task vòng đời **check** và **assemble**; **check** dẫn đến kiểm thử; **assemble** dẫn đến tạo JAR; các task này tiếp tục cần những công việc biên dịch hoặc xử lý tài nguyên.
+The diagram illustrates common relationships when using the Java plugin. This is a condensed representation for explanation: the **build** task depends on the lifecycle tasks **check** and **assemble**; **check** leads to testing; **assemble** leads to creating a JAR; those tasks in turn need compilation or resource processing work.
 
-Trong quan hệ phụ thuộc, task ở phía trên cần các task phía dưới hoàn thành trước. Vì vậy, khi yêu cầu **build**, Gradle sẽ đưa các dependency cần thiết vào graph. Task có thể xuất hiện trong graph dù người dùng không gõ tên task đó trực tiếp trên dòng lệnh.
+In a dependency relationship, the upper task needs the lower tasks to complete first. Thus, when **build** is requested, Gradle brings the required dependencies into the graph. A task can appear in the graph even if the user did not type that task's name directly on the command line.
 
-Task graph thường là một đồ thị có hướng không chu trình (DAG — Directed Acyclic Graph). Một task có thể là dependency của nhiều task khác, nhưng trong cùng một lần build, Gradle không cần thực hiện task đó lặp lại chỉ vì nhiều nhánh cùng phụ thuộc vào nó.
+A task graph is typically a Directed Acyclic Graph (DAG). One task can be a dependency of multiple other tasks, yet within the same build run, Gradle does not need to execute that task repeatedly just because multiple branches depend on it.
 
-## 2. Gradle chọn task từ đâu?
+## 2. Where Does Gradle Select Tasks From?
 
-Điểm bắt đầu của graph là các task được yêu cầu trong lệnh chạy Gradle. Ví dụ:
+The starting point of the graph is the tasks requested in the Gradle command. For example:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-Lệnh này yêu cầu task **test**. Gradle tiếp tục tìm những task mà **test** phụ thuộc vào, rồi tìm dependency của các task đó cho đến khi graph có đủ các công việc cần thiết.
+This command requests the **test** task. Gradle continues finding the tasks that **test** depends on, and then the dependencies of those tasks, until the graph contains all required work.
 
-Nếu yêu cầu nhiều task:
+If multiple tasks are requested:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-thì **clean** và **build** đều là task gốc được yêu cầu. Gradle kết hợp các nhánh dependency của chúng thành một graph. Nếu nhiều nhánh cần cùng một task, task đó chỉ có một nút trong graph của lần build.
+both **clean** and **build** are requested root tasks. Gradle combines their dependency branches into a single graph. If multiple branches need the same task, that task has only one node in the graph for that build run.
 
-Ngoài các task được yêu cầu trực tiếp, graph có thể bao gồm task được thêm vào bởi:
+Besides directly requested tasks, the graph can include tasks added by:
 
-- Quan hệ **dependsOn** được khai báo trong build script hoặc plugin.
-- Các task vòng đời do plugin cung cấp, chẳng hạn **build**, **check**, **assemble**.
-- Quan hệ **finalizedBy**, dùng để chỉ định task cần chạy sau một task khác như một bước hoàn tất.
-- Các dependency được xác định từ cấu hình của dự án, ví dụ task của module phụ thuộc vào đầu ra của module khác.
+- **dependsOn** relationships declared in build scripts or plugins.
+- Lifecycle tasks provided by plugins, such as **build**, **check**, **assemble**.
+- **finalizedBy** relationships, used to specify a task that needs to run after another task as a completion step.
+- Dependencies derived from project configuration, such as a module's task depending on outputs from another module.
 
-Vì vậy, để giải thích một task được chọn, hãy lần ngược từ task đó đến task gốc của lệnh chạy, rồi xác định chuỗi dependency hoặc quy tắc đã đưa nó vào graph.
+Therefore, to explain why a task was selected, trace backward from that task to the root task of the command, then identify the dependency chain or rule that brought it into the graph.
 
-## 3. Phân biệt quan hệ phụ thuộc và quan hệ thứ tự
+## 3. Distinguishing Dependency Relationships from Ordering Relationships
 
-Đây là điểm quan trọng nhất khi đọc graph. Gradle có các cơ chế liên quan đến thứ tự task, nhưng chúng không có cùng ý nghĩa.
+This is the most important point when reading a graph. Gradle has mechanisms related to task order, yet they do not share the same meaning.
 
-### dependsOn: phụ thuộc và kéo task vào graph
+### dependsOn: dependency and pulling tasks into the graph
 
-Khi khai báo:
+When declaring:
 
 ~~~kotlin
 tasks.register("report") {
@@ -73,11 +73,11 @@ tasks.register("report") {
 }
 ~~~
 
-task **report** phụ thuộc vào **test**. Khi chạy **report**, Gradle cũng chọn **test** và các dependency của **test**. Task phụ thuộc phải được thực hiện trước task đang phụ thuộc vào nó.
+the **report** task depends on **test**. When running **report**, Gradle also selects **test** and **test**'s dependencies. The depended-on task must execute before the task depending on it.
 
-Đây là quan hệ trực tiếp giải thích vì sao một task được chọn dù tên của nó không xuất hiện trong lệnh gọi.
+This is the direct relationship explaining why a task is selected even though its name does not appear in the command invocation.
 
-### mustRunAfter: ràng buộc thứ tự giữa các task đã được chọn
+### mustRunAfter: ordering constraint between already-selected tasks
 
 ~~~kotlin
 tasks.named("report") {
@@ -85,17 +85,17 @@ tasks.named("report") {
 }
 ~~~
 
-Quy tắc này yêu cầu **report** chạy sau **test** nếu cả hai task đã có trong graph. Bản thân **mustRunAfter** không khiến **test** được chọn khi chỉ chạy **report**.
+This rule requires **report** to run after **test** if both tasks are already in the graph. **mustRunAfter** itself does not cause **test** to be selected when only **report** is run.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ./gradlew report
 ~~~
 
-thì chỉ có **report** và dependency của nó được chọn. Nếu **test** không được chọn bằng một con đường khác, ràng buộc thứ tự không tự thêm **test** vào graph.
+only **report** and its dependencies are selected. If **test** is not selected via another path, the ordering constraint does not automatically add **test** to the graph.
 
-### shouldRunAfter: gợi ý thứ tự
+### shouldRunAfter: ordering hint
 
 ~~~kotlin
 tasks.named("report") {
@@ -103,9 +103,9 @@ tasks.named("report") {
 }
 ~~~
 
-**shouldRunAfter** cũng chỉ tác động đến thứ tự khi cả hai task đã được chọn. Đây là gợi ý thứ tự mềm; Gradle có thể không tuân theo nếu việc áp dụng nó tạo ra xung đột hoặc chu trình với các ràng buộc khác.
+**shouldRunAfter** also affects order only when both tasks are already selected. It is a soft ordering hint; Gradle may ignore it if applying it creates a conflict or cycle with other constraints.
 
-### finalizedBy: thêm task hoàn tất
+### finalizedBy: adding a finalizer task
 
 ~~~kotlin
 tasks.named("test") {
@@ -113,37 +113,37 @@ tasks.named("test") {
 }
 ~~~
 
-Khi **test** được chọn, task **testReport** được đưa vào kế hoạch như một task hoàn tất. Cơ chế này thường dùng để tạo báo cáo, dọn dẹp hoặc thực hiện công việc cần chạy sau task chính.
+When **test** is selected, the **testReport** task is placed in the plan as a finalizer task. This mechanism is commonly used to generate reports, clean up, or perform work that must run after the main task.
 
-Có thể nhớ sự khác nhau như sau:
+You can remember the differences as follows:
 
-| Cơ chế | Có tự đưa task liên quan vào graph? | Vai trò |
+| Mechanism | Automatically brings related task into graph? | Role |
 |---|---|---|
-| **dependsOn** | Có | Khai báo dependency cần thực hiện |
-| **mustRunAfter** | Không | Bắt buộc thứ tự nếu cả hai task đã được chọn |
-| **shouldRunAfter** | Không | Gợi ý thứ tự nếu cả hai task đã được chọn |
-| **finalizedBy** | Có, khi task được hoàn tất được chọn | Đưa task hoàn tất vào kế hoạch |
+| **dependsOn** | Yes | Declares a dependency that must execute |
+| **mustRunAfter** | No | Enforces order if both tasks are already selected |
+| **shouldRunAfter** | No | Suggests order if both tasks are already selected |
+| **finalizedBy** | Yes, when the finalized task is selected | Places a completion task into the plan |
 
-Khi điều tra một task xuất hiện ngoài dự kiến, trước hết hãy tìm **dependsOn** hoặc **finalizedBy**. Chỉ thấy **mustRunAfter** hay **shouldRunAfter** trong build script thì chưa đủ để kết luận task được chọn bởi quy tắc đó.
+When investigating an unexpectedly appearing task, first look for **dependsOn** or **finalizedBy**. Seeing only **mustRunAfter** or **shouldRunAfter** in a build script is not enough to conclude the task was selected by that rule.
 
-## 4. Ví dụ: vì sao chạy build lại chọn nhiều task?
+## 4. Example: Why Does Running `build` Select Many Tasks?
 
-Khi dùng Java plugin, Gradle cung cấp các task vòng đời để gom nhóm những công việc phổ biến:
+When using the Java plugin, Gradle provides lifecycle tasks to group common work:
 
-- **classes** gom các công việc biên dịch mã nguồn chính và xử lý tài nguyên chính.
-- **test** thực hiện kiểm thử và cần các lớp kiểm thử được biên dịch.
-- **check** gom các tác vụ kiểm tra, trong đó thường có **test**.
-- **jar** tạo JAR từ đầu ra của source set chính.
-- **assemble** gom các tác vụ tạo sản phẩm build, thường có **jar**.
-- **build** là task vòng đời cấp cao, kết hợp **check** và **assemble**.
+- **classes** aggregates main source compilation and main resource processing work.
+- **test** executes tests and needs compiled test classes.
+- **check** aggregates verification tasks, typically including **test**.
+- **jar** creates a JAR from the outputs of the main source set.
+- **assemble** aggregates build artifact creation tasks, typically including **jar**.
+- **build** is the high-level lifecycle task combining **check** and **assemble**.
 
-Do đó, khi chạy:
+Thus, when running:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Gradle chọn các task cần thiết cho nhánh kiểm tra và nhánh tạo sản phẩm. Một phần kế hoạch có thể được minh họa như sau:
+Gradle selects the tasks needed for the verification branch and the artifact creation branch. Part of the plan can be illustrated as follows:
 
 ~~~text
 build
@@ -159,41 +159,41 @@ build
             └── processResources
 ~~~
 
-Nếu chỉ chạy:
+If you only run:
 
 ~~~bash
 ./gradlew jar
 ~~~
 
-thì mục tiêu là tạo JAR. Gradle cần các task tạo đầu ra chính như **classes**, nhưng không cần chạy nhánh kiểm thử chỉ vì task **test** có tồn tại trong dự án.
+the goal is to create the JAR. Gradle needs main output creation tasks like **classes**, but does not need to run the test branch just because the **test** task exists in the project.
 
-Tương tự, chạy:
+Similarly, running:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-không có nghĩa là Gradle phải chạy mọi task thuộc **assemble**. Task được chọn dựa trên dependency của task gốc, không phải dựa trên việc task đó có được định nghĩa trong dự án hay không.
+does not mean Gradle must run every task belonging to **assemble**. Tasks are selected based on the dependencies of the root task, not based on whether the task is defined in the project.
 
-Tên và dependency cụ thể có thể thay đổi theo plugin, cấu hình source set và phiên bản Gradle. Khi cần giải thích một dự án thật, hãy kiểm tra graph và build script của chính dự án đó thay vì chỉ dựa vào sơ đồ khái quát.
+Specific names and dependencies can vary by plugin, source set configuration, and Gradle version. When explaining a real project, inspect that project's own graph and build scripts rather than relying solely on a general diagram.
 
-## 5. Xem kế hoạch bằng --dry-run
+## 5. Viewing the Plan with `--dry-run`
 
-Cách trực tiếp để xem task nào nằm trong kế hoạch là chạy Gradle với tùy chọn **--dry-run**:
+The direct way to see which tasks are in the plan is to run Gradle with the **--dry-run** option:
 
 ~~~bash
 ./gradlew build --dry-run
 ~~~
 
-Trên Windows dùng Gradle Wrapper:
+On Windows using the Gradle Wrapper:
 
 ~~~powershell
 .\gradlew.bat build --dry-run
 ~~~
 
-Gradle vẫn thực hiện các bước cần thiết để cấu hình build và xác định task graph, nhưng không thực hiện action của các task trong kế hoạch. Kết quả thường hiển thị mỗi task cùng trạng thái **SKIPPED** vì đây là chế độ chạy thử.
+Gradle still performs the steps needed to configure the build and determine the task graph, without executing the actions of tasks in the plan. The output usually shows each task with the **SKIPPED** status because it is in dry-run mode.
 
-Ví dụ đầu ra minh họa:
+Illustrative example output:
 
 ~~~text
 > Task :compileJava SKIPPED
@@ -211,79 +211,79 @@ Ví dụ đầu ra minh họa:
 BUILD SUCCESSFUL
 ~~~
 
-Tên và thứ tự thực tế phụ thuộc vào dự án. Mục đích của ví dụ là cho thấy những task nào được chọn, không phải khẳng định mọi dự án đều có đúng danh sách này.
+Actual task names and order depend on the project. The purpose of the example is to show which tasks are selected, not to claim every project has this exact list.
 
-Đọc kết quả theo cách sau:
+Read the output as follows:
 
-1. Dòng **> Task :...** cho biết task đó nằm trong kế hoạch của lần chạy.
-2. Đường dẫn task cho biết project và tên task. Ví dụ **:app:test** là task **test** của project **app**.
-3. Hậu tố **SKIPPED** trong chế độ dry run cho biết action không được thực thi do đang xem thử kế hoạch.
-4. Nếu task không xuất hiện, task đó không thuộc graph được in ra cho lệnh hiện tại.
+1. A **> Task :...** line indicates that task is in the plan for this run.
+2. The task path identifies the project and task name. For example, **:app:test** is the **test** task of the **app** project.
+3. The **SKIPPED** suffix in dry-run mode indicates actions were not executed because the plan is being previewed.
+4. If a task does not appear, that task is not part of the printed graph for the current command.
 
-**Lưu ý:** **SKIPPED** trong kết quả dry run không có nghĩa task bị bỏ qua do điều kiện **onlyIf**, cũng không cho biết task sẽ là **UP-TO-DATE** hoặc **FROM-CACHE** khi chạy thật. Dry run cố ý không thực hiện task action, nên không thể dùng kết quả này để kết luận trạng thái thực thi thực tế.
+**Note:** **SKIPPED** in dry-run output does not mean the task would be skipped due to an **onlyIf** condition, nor does it indicate whether the task will be **UP-TO-DATE** or **FROM-CACHE** in a real run. Dry-run intentionally skips executing task actions, so you cannot use its output to conclude actual execution statuses.
 
-Có thể kết hợp với chế độ console đơn giản để log dễ đọc hơn:
+You can combine it with plain console mode to make logs easier to read:
 
 ~~~bash
 ./gradlew build --dry-run --console=plain
 ~~~
 
-Với dự án nhiều module, hãy thử task path đầy đủ để xem riêng nhánh cần điều tra:
+For multi-module projects, try the full task path to inspect only the branch under investigation:
 
 ~~~bash
 ./gradlew :app:test --dry-run --console=plain
 ~~~
 
-## 6. Dùng log để hiểu vì sao task được chọn hoặc bị bỏ qua
+## 6. Using Logs to Understand Why a Task Was Selected or Skipped
 
-Dry run trả lời câu hỏi task nào có trong graph. Khi cần tìm nguyên nhân sâu hơn, có thể bật log mức **--info**:
+Dry-run answers which tasks are in the graph. When deeper causes are needed, you can enable **--info** level logs:
 
 ~~~bash
 ./gradlew build --info --console=plain
 ~~~
 
-Mức log này cung cấp thêm thông tin về cấu hình, task và quyết định thực thi. Tùy trường hợp, log có thể cho biết task không cần chạy lại vì đầu vào và đầu ra không thay đổi, hoặc một điều kiện khiến task bị bỏ qua.
+This log level provides additional information about configuration, tasks, and execution decisions. Depending on the case, logs can indicate a task did not need to re-run because inputs and outputs did not change, or a condition caused the task to be skipped.
 
-Có thể dùng riêng task đang được điều tra để giảm lượng log:
+You can run just the task under investigation to reduce log volume:
 
 ~~~bash
 ./gradlew :app:test --info --console=plain
 ~~~
 
-Một số tùy chọn hữu ích khác:
+Some other helpful options:
 
-| Lệnh hoặc tùy chọn | Mục đích |
+| Command or option | Purpose |
 |---|---|
-| **./gradlew tasks --all** | Liệt kê các task có thể gọi, kể cả nhiều task không xuất hiện trong danh sách mặc định |
-| **./gradlew help --task test** | Hiển thị thông tin trợ giúp về một task |
-| **--dry-run** | Xem các task trong kế hoạch mà không chạy task action |
-| **--info** | Hiển thị thêm thông tin để chẩn đoán quyết định của Gradle |
-| **--console=plain** | Dùng đầu ra console đơn giản, thuận tiện khi đọc hoặc lưu log |
+| **./gradlew tasks --all** | Lists invocable tasks, including many tasks that do not appear in the default list |
+| **./gradlew help --task test** | Displays help information about a task |
+| **--dry-run** | Views tasks in the plan without running task actions |
+| **--info** | Displays additional information to diagnose Gradle's decisions |
+| **--console=plain** | Uses plain console output, convenient when reading or saving logs |
 
-Đừng nhầm **./gradlew tasks --all** với kế hoạch thực thi. Lệnh đó liệt kê các task đã được đăng ký trong dự án; nó không nói rằng tất cả các task đó sẽ chạy trong lần build tiếp theo. Muốn biết task nào được chọn cho một yêu cầu cụ thể, hãy dùng **--dry-run** với chính lệnh cần kiểm tra.
+Do not confuse **./gradlew tasks --all** with the execution plan. That command lists tasks registered in the project; it does not mean all those tasks will run in the next build. To see which tasks are selected for a specific request, use **--dry-run** with the exact command you want to check.
 
-Mức **--debug** tạo log rất chi tiết, thường chỉ cần khi **--info** chưa đủ. Log debug có thể chứa nhiều thông tin nội bộ của môi trường build; hãy thận trọng khi chia sẻ log từ máy hoặc pipeline có thông tin nhạy cảm.
+The **--debug** level produces very detailed logs and is usually only needed when **--info** is insufficient. Debug logs can contain extensive internal build environment details; be careful when sharing logs from machines or pipelines that contain sensitive information.
 
-## 7. Đọc trạng thái task trong một lần chạy thật
+## 7. Reading Task Statuses in a Real Run
 
-Sau khi đã xem graph, có thể chạy lệnh bình thường để quan sát trạng thái thực tế:
+After inspecting the graph, you can run the command normally to observe actual statuses:
 
 ~~~bash
 ./gradlew build --console=plain
 ~~~
 
-Gradle có thể hiển thị các trạng thái khác nhau. Chúng giúp phân biệt task được chọn nhưng không cần thực hiện action với task không nằm trong graph.
+Gradle can display various statuses. They help distinguish a task that was selected without needing to execute actions from a task not in the graph.
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Không có hậu tố đặc biệt | Task đã chạy các action cần thiết và hoàn tất |
-| **UP-TO-DATE** | Gradle xác định đầu vào và đầu ra của task không thay đổi theo cách cần thiết để chạy lại |
-| **FROM-CACHE** | Đầu ra phù hợp được khôi phục từ build cache |
-| **SKIPPED** | Task được chọn nhưng action bị bỏ qua, ví dụ do điều kiện thực thi không thỏa mãn |
-| **NO-SOURCE** | Task được chọn nhưng không có tệp nguồn phù hợp để xử lý |
-| **FAILED** | Task thực thi thất bại |
+| No special suffix | The task ran its required actions and completed |
+| **UP-TO-DATE** | Gradle determined the task's inputs and outputs have not changed in a way requiring re-execution |
+| **FROM-CACHE** | Matching outputs were restored from the build cache |
+| **SKIPPED** | The task was selected, yet actions were skipped, e.g. due to an unsatisfied execution condition |
+| **NO-SOURCE** | The task was selected, yet there are no matching source files to process |
+| **FAILED** | Task execution failed |
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :compileJava UP-TO-DATE
@@ -292,39 +292,39 @@ Ví dụ:
 > Task :jar
 ~~~
 
-Có thể diễn giải như sau:
+This can be interpreted as follows:
 
-- **compileJava** vẫn là task được chọn, nhưng Gradle không cần biên dịch lại vì kết quả còn hợp lệ.
-- **processResources** được chọn, nhưng không có tài nguyên nguồn phù hợp để xử lý.
-- **test** được thực thi.
-- **jar** được thực thi để tạo sản phẩm.
+- **compileJava** was still a selected task, yet Gradle did not need to recompile because the results are still valid.
+- **processResources** was selected, yet there were no matching resource sources to process.
+- **test** executed.
+- **jar** executed to produce the artifact.
 
-Đây là khác biệt quan trọng:
+This is an important distinction:
 
-- **Không được chọn:** task không có trong task graph của lệnh hiện tại.
-- **Được chọn nhưng không chạy action:** task có trong graph, nhưng Gradle quyết định không thực hiện action vì trạng thái hoặc điều kiện cụ thể.
+- **Not selected:** the task is not in the task graph of the current command.
+- **Selected but actions did not run:** the task is in the graph, yet Gradle decided not to execute actions due to a specific status or condition.
 
-Một task **UP-TO-DATE** không phải task bị quên hoặc không được chọn. Nó đã được xem xét trong graph và Gradle xác định rằng không cần thực hiện lại công việc.
+An **UP-TO-DATE** task is not a forgotten or unselected task. It was evaluated in the graph and Gradle determined that the work did not need to be performed again.
 
-## 8. Những lý do thường gặp khiến task được chọn nhưng bị bỏ qua
+## 8. Common Reasons a Selected Task Is Skipped
 
-### Đầu vào và đầu ra không thay đổi
+### Inputs and outputs have not changed
 
-Gradle theo dõi inputs và outputs của task. Nếu task có đầu ra hợp lệ và Gradle xác định các đầu vào không thay đổi, task có thể mang trạng thái **UP-TO-DATE**.
+Gradle tracks a task's inputs and outputs. If a task has valid outputs and Gradle determines its inputs have not changed, the task can receive the **UP-TO-DATE** status.
 
-Ví dụ, nếu mã nguồn Java không thay đổi giữa hai lần build, task biên dịch có thể không cần chạy lại.
+For example, if Java source code did not change between two builds, the compilation task may not need to run again.
 
-### Đầu ra được khôi phục từ build cache
+### Outputs restored from the build cache
 
-Nếu task có thể dùng build cache và Gradle tìm được đầu ra tương ứng, trạng thái có thể là **FROM-CACHE**. Task vẫn được chọn vì dependency graph yêu cầu nó, nhưng Gradle dùng kết quả đã lưu thay cho việc chạy lại action.
+If a task is eligible for the build cache and Gradle finds a matching output, the status can be **FROM-CACHE**. The task is still selected because the dependency graph requires it, yet Gradle uses saved results instead of re-running actions.
 
-### Không có mã nguồn để xử lý
+### No sources to process
 
-Một task xử lý tài nguyên hoặc biên dịch có thể được chọn nhưng không có tệp đầu vào phù hợp. Gradle có thể đánh dấu task là **NO-SOURCE**.
+A resource-processing or compilation task may be selected yet have no matching input files. Gradle can mark the task as **NO-SOURCE**.
 
-### Điều kiện onlyIf không thỏa mãn
+### Unsatisfied `onlyIf` condition
 
-Task có thể khai báo điều kiện chạy bằng **onlyIf**:
+A task can declare an execution condition via **onlyIf**:
 
 ~~~kotlin
 tasks.register("publishReport") {
@@ -337,15 +337,15 @@ tasks.register("publishReport") {
 }
 ~~~
 
-Khi điều kiện trả về **false**, task vẫn có thể nằm trong graph nhưng action bị bỏ qua. Muốn chạy task với điều kiện này, có thể gọi:
+When the condition returns **false**, the task can still be in the graph, yet its actions are skipped. To run the task with this condition, you can invoke:
 
 ~~~bash
 ./gradlew publishReport -PpublishReport=true
 ~~~
 
-### Task bị vô hiệu hóa
+### Disabled task
 
-Task có thể được cấu hình với **enabled = false**:
+A task can be configured with **enabled = false**:
 
 ~~~kotlin
 tasks.named("publishReport") {
@@ -353,24 +353,24 @@ tasks.named("publishReport") {
 }
 ~~~
 
-Task bị vô hiệu hóa sẽ không thực hiện action. Khi đọc log, hãy phân biệt trường hợp này với việc task không được chọn ngay từ đầu.
+A disabled task will not execute actions. When reading logs, distinguish this case from a task not being selected in the first place.
 
-## 9. Phân tích task không xuất hiện trong kế hoạch
+## 9. Analyzing Why a Task Does Not Appear in the Plan
 
-Khi kỳ vọng một task sẽ chạy nhưng không thấy nó trong kết quả dry run, hãy kiểm tra các nguyên nhân theo thứ tự:
+When expecting a task to run yet not seeing it in dry-run output, check causes in order:
 
-1. **Task có được yêu cầu trực tiếp không?** Xác nhận chính xác lệnh Gradle, task name và project path.
-2. **Có dependency dẫn đến task đó không?** Tìm khai báo **dependsOn** ở task gốc hoặc các task trung gian.
-3. **Task có thuộc đúng project không?** Trong dự án nhiều module, **test** và **:app:test** có thể chỉ đến các phạm vi khác nhau. Dùng task path đầy đủ khi cần.
-4. **Bạn đang nhầm quan hệ thứ tự với dependency không?** **mustRunAfter** và **shouldRunAfter** không tự đưa task vào graph.
-5. **Task có được thêm thông qua plugin hoặc finalizer không?** Kiểm tra cấu hình plugin và **finalizedBy**.
-6. **Task có thực sự được đăng ký trong cấu hình hiện tại không?** Dùng **tasks --all** để xem task có tồn tại trong lần cấu hình đó.
+1. **Was the task requested directly?** Verify the exact Gradle command, task name, and project path.
+2. **Is there a dependency leading to that task?** Look for **dependsOn** declarations on the root task or intermediate tasks.
+3. **Does the task belong to the right project?** In multi-module projects, **test** and **:app:test** may refer to different scopes. Use the full task path when needed.
+4. **Are you confusing an ordering relationship with a dependency?** **mustRunAfter** and **shouldRunAfter** do not automatically put a task in the graph.
+5. **Is the task added via a plugin or finalizer?** Check plugin configuration and **finalizedBy**.
+6. **Is the task actually registered under the current configuration?** Use **tasks --all** to verify whether the task exists in that configuration pass.
 
-Ví dụ, nếu có:
+For example, if you have:
 
 ~~~kotlin
 tasks.register("integrationTest") {
-    // Cấu hình tác vụ kiểm thử tích hợp
+    // Configure integration testing task
 }
 
 tasks.named("check") {
@@ -378,9 +378,9 @@ tasks.named("check") {
 }
 ~~~
 
-thì chạy **check** sẽ kéo **integrationTest** vào graph thông qua **dependsOn**.
+then running **check** pulls **integrationTest** into the graph via **dependsOn**.
 
-Nếu thay bằng:
+If instead you have:
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -388,64 +388,64 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-thì chạy **test** không tự chọn **integrationTest**. Quy tắc trên chỉ có ý nghĩa nếu cả hai task đã được chọn bằng những con đường khác.
+then running **test** does not automatically select **integrationTest**. The rule above only matters if both tasks are already selected via other paths.
 
-Khi task không xuất hiện, hãy lần theo dependency từ task gốc. Việc chỉ nhìn thấy task trong danh sách **tasks --all** không chứng minh task đó thuộc kế hoạch thực thi.
+When a task does not appear, trace dependencies from the root task. Merely seeing the task in **tasks --all** does not prove that task belongs to the execution plan.
 
-## 10. Dự án nhiều module và task path
+## 10. Multi-Module Projects and Task Paths
 
-Trong dự án Gradle nhiều module, tên task có thể giống nhau ở nhiều project. Ví dụ, cả project gốc và project con đều có thể có task **test**.
+In a multi-module Gradle project, task names can be identical across multiple projects. For example, both the root project and subprojects may have a **test** task.
 
-Task path giúp xác định đúng vị trí:
+Task paths pinpoint the exact location:
 
-- **:test**: task **test** ở project gốc.
-- **:app:test**: task **test** trong project con **app**.
-- **:service:test**: task **test** trong project con **service**.
+- **:test**: the **test** task in the root project.
+- **:app:test**: the **test** task in the **app** subproject.
+- **:service:test**: the **test** task in the **service** subproject.
 
-Để xem kế hoạch của một module cụ thể:
+To view the plan for a specific module:
 
 ~~~bash
 ./gradlew :app:build --dry-run --console=plain
 ~~~
 
-Nếu chạy task ở project gốc, các dependency giữa project có thể kéo thêm task từ module khác vào graph. Chẳng hạn, một module cần đầu ra của module thư viện, vì vậy build module ứng dụng có thể cần chạy task biên dịch hoặc đóng gói ở module thư viện trước.
+If running a task at the root project, inter-project dependencies can pull additional tasks from other modules into the graph. For instance, one module needs outputs of a library module, so building the application module may require running compilation or packaging tasks in the library module first.
 
-Khi đọc output, hãy chú ý phần project path trước tên task. Nếu log có **:core:compileJava**, đó là task biên dịch của project **core**, không phải của project gốc hoặc project **app**.
+When reading output, pay attention to the project path prefix before the task name. If the log has **:core:compileJava**, that is the compilation task of the **core** project, not of the root project or **app** project.
 
-## 11. Vì sao thứ tự hiển thị không phải lúc nào cũng là một chuỗi cố định?
+## 11. Why Is Display Order Not Always a Fixed Sequence?
 
-Task graph thể hiện các ràng buộc thứ tự, không nhất thiết là một danh sách tuyến tính duy nhất. Nếu hai task không phụ thuộc nhau và không có ràng buộc thứ tự, Gradle có thể thực thi chúng theo những thứ tự khác nhau. Khi bật thực thi song song, log cũng có thể xen kẽ giữa các task.
+A task graph expresses ordering constraints, not necessarily a single linear list. If two tasks do not depend on each other and have no ordering constraints, Gradle may execute them in different orders. When parallel execution is enabled, logs may also interleave between tasks.
 
-Ví dụ, hai task xử lý tài nguyên và biên dịch có thể cùng là dependency của một task tổng hợp. Nếu không có quan hệ bắt buộc giữa chúng, không nên suy ra rằng task xuất hiện trước trong log là dependency của task xuất hiện sau.
+For example, resource processing and compilation tasks might both be dependencies of an aggregate task. If there is no mandatory relationship between them, do not infer that a task appearing earlier in the log is a dependency of a task appearing later.
 
-Hãy đọc quan hệ phụ thuộc trong graph:
+Read dependency relationships in the graph:
 
-- Nếu **A dependsOn B**, B phải hoàn tất trước A.
-- Nếu A và B chỉ là hai dependency độc lập của cùng một task, chúng có thể chạy theo thứ tự khác nhau.
-- Nếu có **mustRunAfter** hoặc **shouldRunAfter**, hãy xét thêm ràng buộc thứ tự giữa các task đã được chọn.
-- Nếu có **finalizedBy**, task hoàn tất được đưa vào kế hoạch để chạy sau task được hoàn tất.
+- If **A dependsOn B**, B must finish before A.
+- If A and B are just two independent dependencies of the same task, they can run in different orders.
+- If **mustRunAfter** or **shouldRunAfter** exists, consider the additional ordering constraints between already-selected tasks.
+- If **finalizedBy** exists, the finalizer task is placed in the plan to run after the finalized task.
 
-Vì vậy, output console hữu ích để xem task được chọn và trạng thái của chúng, còn dependency graph và cấu hình mới giải thích quan hệ giữa các task.
+Thus, console output is useful for seeing selected tasks and their statuses, while the dependency graph and configuration explain relationships between tasks.
 
-## 12. Quy trình thực hành: giải thích vì sao một task được chọn
+## 12. Practical Workflow: Explaining Why a Task Was Selected
 
-Giả sử một thành viên trong nhóm hỏi: “Vì sao khi chạy **build**, Gradle lại chạy **compileTestJava**?”
+Suppose a teammate asks: "Why does Gradle run **compileTestJava** when running **build**?"
 
-Có thể điều tra theo quy trình sau.
+You can investigate using the following workflow.
 
-**Bước 1: Xác nhận lệnh gốc**
+**Step 1: Confirm the root command**
 
 ~~~bash
 ./gradlew build --dry-run --console=plain
 ~~~
 
-Xác nhận **compileTestJava** thực sự xuất hiện trong graph của lệnh này.
+Confirm that **compileTestJava** actually appears in the graph of this command.
 
-**Bước 2: Lần theo task vòng đời**
+**Step 2: Trace lifecycle tasks**
 
-Với Java plugin, **build** bao gồm nhánh **check**. Nhánh **check** cần **test**; task **test** cần các lớp kiểm thử đã được chuẩn bị, trong đó có **compileTestJava**.
+With the Java plugin, **build** includes the **check** branch. The **check** branch requires **test**; the **test** task requires prepared test classes, which includes **compileTestJava**.
 
-Có thể mô tả đường dependency khái quát:
+You can describe the high-level dependency path:
 
 ~~~text
 build
@@ -455,59 +455,59 @@ build
            -> compileTestJava
 ~~~
 
-**Bước 3: Xác nhận cấu hình thực tế**
+**Step 3: Confirm actual configuration**
 
-Nếu dự án có plugin hoặc build script tùy chỉnh, dùng log và kiểm tra cấu hình task để xác nhận các dependency thực tế. Không giả định graph của mọi dự án đều giống hoàn toàn graph mặc định của Java plugin.
+If the project has custom plugins or build scripts, use logs and inspect task configuration to confirm actual dependencies. Do not assume every project's graph is identical to the default Java plugin graph.
 
-**Bước 4: Phân biệt lựa chọn với thực thi**
+**Step 4: Distinguish selection from execution**
 
-Nếu dry run hiển thị:
+If dry-run displays:
 
 ~~~text
 > Task :compileTestJava SKIPPED
 ~~~
 
-điều đó cho biết task nằm trong graph nhưng action không chạy vì đang ở chế độ dry run. Khi chạy thật, task có thể thực thi, ở trạng thái **UP-TO-DATE**, hoặc được khôi phục từ cache.
+that indicates the task is in the graph, yet actions did not run because it is in dry-run mode. In a real run, the task may execute, be **UP-TO-DATE**, or be restored from cache.
 
-**Bước 5: Trình bày lời giải thích**
+**Step 5: Present the explanation**
 
-Một lời giải thích đầy đủ cần nêu:
+A complete explanation should state:
 
-- Task gốc được gọi là **build**.
-- **build** cần **check**.
-- **check** cần **test**.
-- Nhánh kiểm thử cần biên dịch mã nguồn kiểm thử, vì vậy **compileTestJava** được đưa vào graph.
-- Trạng thái thực thi của task phải được đọc từ lần chạy thật, không suy ra từ dry run.
+- The requested root task is **build**.
+- **build** needs **check**.
+- **check** needs **test**.
+- The testing branch needs test source code compiled, so **compileTestJava** is placed in the graph.
+- The actual execution status of the task must be read from a real run, not inferred from dry-run.
 
-Cách giải thích này cho thấy cả nguyên nhân task được chọn và trạng thái thực thi của nó.
+This explanation shows both why the task was selected and its execution status.
 
-## 13. Checklist đọc kế hoạch thực thi
+## 13. Execution Plan Reading Checklist
 
-Khi xem một task graph hoặc log Gradle, hãy tự hỏi:
+When examining a task graph or Gradle log, ask yourself:
 
-- Lệnh nào đã khởi tạo lần build?
-- Task nào được yêu cầu trực tiếp?
-- Những task nào được kéo vào qua **dependsOn**?
-- Có task hoàn tất nào được thêm bằng **finalizedBy** không?
-- Có quy tắc **mustRunAfter** hoặc **shouldRunAfter** ảnh hưởng đến thứ tự không?
-- Task path cho biết task thuộc project nào?
-- Task không xuất hiện vì không được chọn, hay xuất hiện với trạng thái cho biết action không chạy?
-- Kết quả đang xem đến từ **--dry-run** hay từ một lần thực thi thật?
-- Nếu task không cần chạy lại, trạng thái là **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE** hay **SKIPPED**?
+- Which command initiated the build run?
+- Which task was requested directly?
+- Which tasks were pulled in via **dependsOn**?
+- Were any completion tasks added with **finalizedBy**?
+- Are there **mustRunAfter** or **shouldRunAfter** rules affecting order?
+- Which project does the task path indicate the task belongs to?
+- Is the task missing because it was not selected, or present with a status indicating actions did not run?
+- Is the output you are reading from **--dry-run** or from a real execution?
+- If the task did not need to re-run, is the status **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE**, or **SKIPPED**?
 
-Một câu trả lời tốt cho câu hỏi “Vì sao task X được chọn?” nên chỉ ra được đường đi từ task gốc đến X qua các dependency hoặc cơ chế thêm task. Một câu trả lời tốt cho câu hỏi “Vì sao task X không thực hiện?” cần chỉ ra task có nằm trong graph hay không, sau đó giải thích trạng thái thực thi tương ứng.
+A good answer to "Why was task X selected?" should show the path from the root task to X through dependencies or task-addition mechanisms. A good answer to "Why didn't task X execute?" needs to state whether the task is in the graph, and then explain the corresponding execution status.
 
-## 14. Những nguyên tắc cần nhớ
+## 14. Principles to Remember
 
-- Gradle chỉ chọn task cần thiết cho những task được yêu cầu và các quan hệ liên quan; task được định nghĩa trong dự án không tự động chạy.
-- Task graph mô tả tập hợp task được chọn và các ràng buộc giữa chúng.
-- **dependsOn** tạo dependency và đưa task cần thiết vào graph.
-- **mustRunAfter** và **shouldRunAfter** điều chỉnh thứ tự giữa những task đã được chọn; chúng không tự chọn task.
-- **finalizedBy** thêm task hoàn tất khi task được hoàn tất được chọn.
-- **--dry-run** là cách nhanh để xem kế hoạch mà không thực hiện task action.
-- **tasks --all** liệt kê task có thể gọi, không phải kế hoạch của một lệnh build cụ thể.
-- **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE** và **SKIPPED** mô tả các trường hợp task đã được xem xét nhưng không thực hiện action theo cách thông thường.
-- Thứ tự log không phải lúc nào cũng chứng minh quan hệ phụ thuộc, nhất là khi có task độc lập hoặc build chạy song song.
-- Với dự án nhiều module, hãy dùng task path đầy đủ để xác định đúng project.
+- Gradle only selects tasks needed for the requested tasks and related relationships; tasks defined in the project do not run automatically.
+- The task graph describes the set of selected tasks and the constraints between them.
+- **dependsOn** creates a dependency and brings required tasks into the graph.
+- **mustRunAfter** and **shouldRunAfter** adjust ordering between tasks already selected; they do not select tasks themselves.
+- **finalizedBy** adds a finalizer task when the finalized task is selected.
+- **--dry-run** is a fast way to preview the plan without executing task actions.
+- **tasks --all** lists invocable tasks, not the plan of a specific build command.
+- **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE**, and **SKIPPED** describe cases where a task was evaluated yet did not execute actions in the usual way.
+- Log order does not always prove dependency relationships, especially when there are independent tasks or parallel builds.
+- In multi-module projects, use full task paths to identify the right project.
 
-Khi nắm được cách Gradle hình thành task graph và đọc được các trạng thái task, ta có thể giải thích rõ vì sao một task được chọn, vì sao một task không xuất hiện, và vì sao một task có trong kế hoạch nhưng không chạy action. Đây là nền tảng để chẩn đoán build hiệu quả và hiểu cách các plugin phối hợp trong một quy trình build lớn.
+Once you understand how Gradle forms the task graph and can read task statuses, you can clearly explain why a task was selected, why a task did not appear, and why a task is in the plan yet did not run its actions. This is the foundation for diagnosing builds effectively and understanding how plugins coordinate within a large build pipeline.

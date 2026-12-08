@@ -1,32 +1,32 @@
-# Phân biệt biên dịch, kiểm thử, đóng gói, phát hành và triển khai
+# Distinguishing Compile, Test, Package, Release, and Deploy
 
-Trong quy trình phát triển phần mềm, biên dịch, kiểm thử, đóng gói, phát hành và triển khai thường xuất hiện liên tiếp trong một pipeline. Vì chúng có thể được chạy bằng các lệnh Gradle gần nhau, người mới học dễ xem chúng như những tên gọi khác nhau của cùng một việc. Thực tế, mỗi công đoạn giải quyết một câu hỏi riêng và tạo ra một kết quả riêng.
+In the software development process, compile, test, package, release, and deploy often appear sequentially in a pipeline. Because they can be run via adjacent Gradle commands, beginners easily view them as different names for the same thing. In reality, each stage answers a distinct question and produces a distinct result.
 
-- **Biên dịch (compile):** mã nguồn có thể được chuyển thành dạng mà nền tảng thực thi hiểu được không?
-- **Kiểm thử (test):** chương trình có hành vi đúng trong những tình huống đã được kiểm tra không?
-- **Đóng gói (package):** những thành phần cần thiết đã được tập hợp thành một sản phẩm có thể phân phối chưa?
-- **Phát hành (release):** phiên bản sản phẩm đã được định danh và đưa tới nơi người khác có thể lấy về chưa?
-- **Triển khai (deploy):** phiên bản đó đã được cài đặt hoặc đưa vào chạy trong một môi trường cụ thể chưa?
+- **Compile:** Can the source code be transformed into a form that the execution platform understands?
+- **Test:** Does the program behave correctly in the scenarios that were tested?
+- **Package:** Have the necessary components been assembled into a distributable product?
+- **Release:** Has a version of the product been identified and placed somewhere others can retrieve it?
+- **Deploy:** Has that version been installed or launched into a specific environment?
 
-Có thể hình dung sản phẩm đi qua các bước từ mã nguồn, kết quả biên dịch, bằng chứng kiểm thử, gói phần mềm, kho phát hành rồi tới môi trường chạy. Một bước thành công là điều kiện hữu ích cho bước sau, nhưng không tự động chứng minh tất cả các bước sau đã hoàn tất.
+You can picture the product moving through steps from source code, compilation results, test evidence, software package, release storage, and finally to the runtime environment. One step succeeding is a helpful precondition for the next, but does not automatically prove all subsequent steps are complete.
 
-## 1. Bảng phân biệt nhanh
+## 1. Quick Comparison Table
 
-| Công đoạn | Đầu vào chính | Kết quả thường thấy | Câu hỏi được trả lời | Điều chưa được bảo đảm |
+| Stage | Primary Inputs | Typical Outputs | Question Answered | What Is Not Guaranteed |
 |---|---|---|---|---|
-| Biên dịch | Mã nguồn và cấu hình biên dịch | Bytecode hoặc tệp đối tượng | Mã nguồn có hợp lệ theo quy tắc của compiler không? | Logic nghiệp vụ đúng, ứng dụng chạy đúng |
-| Kiểm thử | Mã đã biên dịch, mã kiểm thử và môi trường kiểm thử | Kết quả pass/fail, báo cáo kiểm thử | Các hành vi được kiểm tra có đúng kỳ vọng không? | Mọi tình huống đều đúng, gói phát hành đã tồn tại |
-| Đóng gói | Lớp đã biên dịch, tài nguyên và cấu hình đóng gói | JAR, WAR, ZIP hoặc image | Có thể tạo ra một đơn vị phần mềm để phân phối không? | Gói đã được công bố cho người dùng hoặc đang chạy |
-| Phát hành | Artifact đã đóng gói và thông tin phiên bản | Phiên bản trong Maven repository, registry hoặc trang Release | Người nhận có thể lấy đúng phiên bản đã công bố không? | Phiên bản đã được cài đặt vào môi trường đích |
-| Triển khai | Artifact đã chọn, cấu hình môi trường và hạ tầng | Ứng dụng hoặc dịch vụ được đưa vào môi trường | Phiên bản đã được đưa vào chạy ở môi trường cần thiết chưa? | Ứng dụng không còn lỗi hoặc sẽ luôn hoạt động ổn định |
+| Compile | Source code and compiler config | Bytecode or object files | Is the source code valid according to the compiler's rules? | Business logic is correct, application runs properly |
+| Test | Compiled code, test code, and test environment | Pass/fail results, test reports | Do the tested behaviors match expectations? | All scenarios are correct, release package exists |
+| Package | Compiled classes, resources, and packaging config | JAR, WAR, ZIP, or image | Can a software unit be produced for distribution? | Package is published to users or currently running |
+| Release | Packaged artifact and version info | Version in Maven repository, registry, or Release page | Can recipients retrieve the exact published version? | Version is installed in the target environment |
+| Deploy | Selected artifact, environment config, and infrastructure | Application or service running in an environment | Has the version been put into service in the needed environment? | Application is bug-free or will always run stably |
 
-Các kết quả trong bảng là ví dụ phổ biến. Công cụ, plugin và loại ứng dụng có thể làm thay đổi tên tác vụ hoặc định dạng artifact, nhưng ý nghĩa của năm công đoạn vẫn có thể phân biệt như trên.
+The outputs in the table are common examples. Tools, plugins, and application types can change task names or artifact formats, but the meaning of the five stages can still be distinguished as above.
 
-## 2. Biên dịch (compile): chuyển mã nguồn thành dạng có thể thực thi
+## 2. Compile: Converting Source Code into Executable Form
 
-Biên dịch là quá trình dùng compiler chuyển mã nguồn sang một dạng biểu diễn khác mà nền tảng có thể xử lý. Với Java, compiler thường chuyển các tệp `.java` thành bytecode trong các tệp `.class`.
+Compilation is the process of using a compiler to convert source code into another representation that the platform can process. In Java, the compiler typically converts `.java` files into bytecode in `.class` files.
 
-Ví dụ, mã nguồn:
+For example, the source code:
 
 ```java
 public class Greeting {
@@ -36,34 +36,34 @@ public class Greeting {
 }
 ```
 
-được `javac` biên dịch thành `Greeting.class`. Bytecode này được JVM nạp và thực thi khi ứng dụng chạy.
+is compiled by `javac` into `Greeting.class`. This bytecode is loaded and executed by the JVM when the application runs.
 
-Compiler kiểm tra những điều thuộc phạm vi ngôn ngữ và kiểu dữ liệu, chẳng hạn cú pháp, tên biến, kiểu tham số, kiểu trả về, quyền truy cập và việc gọi phương thức có hợp lệ hay không. Nếu chương trình gọi một phương thức không tồn tại hoặc truyền một kiểu dữ liệu không tương thích, quá trình biên dịch có thể thất bại.
+The compiler checks things within the scope of the language and data types, such as syntax, variable names, parameter types, return types, access modifiers, and whether method calls are valid. If the program calls a nonexistent method or passes an incompatible data type, compilation can fail.
 
-Trong Gradle, dự án Java thường có các tác vụ như:
+In Gradle, Java projects typically have tasks such as:
 
 ```bash
 ./gradlew compileJava
 ./gradlew compileTestJava
 ```
 
-- `compileJava` biên dịch mã nguồn chính, thường nằm trong `src/main/java`.
-- `compileTestJava` biên dịch mã nguồn kiểm thử, thường nằm trong `src/test/java`. Tác vụ này cần các lớp chính và thư viện kiểm thử phù hợp trên classpath.
+- `compileJava` compiles main source code, usually located in `src/main/java`.
+- `compileTestJava` compiles test source code, usually located in `src/test/java`. This task requires the main classes and appropriate test libraries on the classpath.
 
-Biên dịch thành công chỉ cho biết compiler chấp nhận mã nguồn theo các quy tắc đang áp dụng. Một phương thức có thể biên dịch hoàn toàn bình thường nhưng vẫn tính sai tiền, xử lý sai dữ liệu hoặc ném exception khi chạy. Những vấn đề đó cần được phát hiện bằng kiểm thử và quan sát lúc chạy.
+Successful compilation only indicates that the compiler accepts the source code under the active rules. A method can compile completely normally while still miscalculating money, mishandling data, or throwing an exception at runtime. Those issues must be detected through testing and runtime observation.
 
-## 3. Kiểm thử (test): kiểm tra hành vi của chương trình
+## 3. Test: Checking Program Behavior
 
-Kiểm thử thực thi các đoạn mã kiểm thử hoặc kịch bản kiểm thử để so sánh kết quả thực tế với kết quả mong đợi. Thay vì chỉ hỏi mã nguồn có biên dịch được hay không, kiểm thử hỏi chương trình có làm đúng việc cần làm trong những tình huống đã chọn hay không.
+Testing executes test code or test scripts to compare actual results with expected results. Instead of only asking whether source code can compile, testing asks whether the program does the right thing in selected scenarios.
 
-Một số loại kiểm thử thường gặp:
+Some common types of testing:
 
-- **Unit test:** kiểm tra một đơn vị nhỏ, chẳng hạn một phương thức hoặc một lớp, thường cô lập các thành phần phụ thuộc.
-- **Integration test:** kiểm tra sự phối hợp giữa nhiều thành phần, chẳng hạn service với repository hoặc ứng dụng với cơ sở dữ liệu.
-- **End-to-end test:** kiểm tra một luồng sử dụng xuyên qua nhiều thành phần gần với cách người dùng thực tế tương tác.
-- **Acceptance test:** xác nhận hệ thống đáp ứng các tiêu chí chấp nhận hoặc yêu cầu nghiệp vụ đã thống nhất.
+- **Unit test:** tests a small unit, such as a method or class, usually isolating dependencies.
+- **Integration test:** tests coordination between multiple components, such as a service with a repository or an application with a database.
+- **End-to-end test:** tests a usage flow across multiple components close to how real users interact.
+- **Acceptance test:** confirms the system meets agreed-upon acceptance criteria or business requirements.
 
-Ví dụ một unit test cho `Greeting`:
+Example of a unit test for `Greeting`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -80,39 +80,39 @@ class GreetingTest {
 }
 ```
 
-Với cấu hình Java thông dụng của Gradle, có thể chạy:
+With a typical Gradle Java setup, you can run:
 
 ```bash
 ./gradlew test
 ```
 
-Tác vụ `test` thường cần biên dịch mã nguồn chính và mã kiểm thử trước khi chạy các test. Nếu một test thất bại, Gradle báo tác vụ thất bại và có thể tạo báo cáo để xem test nào không đạt, nguyên nhân hoặc assertion nào không khớp.
+The `test` task usually needs to compile main and test source code before running tests. If a test fails, Gradle marks the task as failed and can generate a report to inspect which test failed, the cause, or which assertion did not match.
 
-Kết quả kiểm thử cần được hiểu theo phạm vi kiểm thử đã chạy. Nếu chỉ có unit test cho một vài phương thức, kết quả pass không chứng minh toàn bộ ứng dụng đã đúng. Integration test cũng chỉ có giá trị khi môi trường và dữ liệu kiểm thử đại diện đủ tốt cho tình huống cần xác nhận.
+Test results must be interpreted according to the scope of tests executed. If there are only unit tests for a few methods, a passing result does not prove the entire application is correct. Integration tests are also only valuable when the test environment and test data represent the scenario being verified well enough.
 
-Trong hệ sinh thái Gradle, `check` là một tác vụ tổng hợp cho các bước kiểm tra được cấu hình trong dự án. Với Java Plugin tiêu chuẩn, `check` phụ thuộc vào `test`; các plugin khác có thể bổ sung thêm tác vụ kiểm tra. Vì vậy, `test` và `check` có liên quan nhưng không phải lúc nào cũng đồng nghĩa.
+In the Gradle ecosystem, `check` is an aggregate task for verification steps configured in the project. With the standard Java Plugin, `check` depends on `test`; other plugins can add additional verification tasks. Thus, `test` and `check` are related, but not always synonymous.
 
-## 4. Đóng gói (package): tạo artifact có thể phân phối
+## 4. Package: Creating a Distributable Artifact
 
-Sau khi mã đã được biên dịch và các bước kiểm tra cần thiết đã chạy, dự án thường cần gom các thành phần thành một sản phẩm có định dạng xác định. Quá trình này gọi là đóng gói. Sản phẩm đầu ra được gọi là **artifact**.
+Once code has been compiled and required checks have run, a project usually needs to gather components into a product with a defined format. This process is called packaging. The output product is called an **artifact**.
 
-Trong Java, các định dạng thường gặp gồm:
+In Java, common formats include:
 
-- **JAR (Java Archive):** tệp lưu trữ chứa bytecode, tài nguyên và metadata theo cấu trúc JAR.
-- **WAR (Web Application Archive):** gói ứng dụng web theo cấu trúc WAR.
-- **ZIP:** gói nhiều tệp hoặc một bộ mã nguồn/tài nguyên theo cấu trúc do dự án quy định.
-- **Container image:** ảnh chứa filesystem, ứng dụng và thông tin cần thiết để chạy trong container. Việc tạo image cũng là một dạng đóng gói artifact.
+- **JAR (Java Archive):** an archive file containing bytecode, resources, and metadata following the JAR layout.
+- **WAR (Web Application Archive):** a web application bundle following the WAR layout.
+- **ZIP:** packages multiple files or a set of code/resources in a project-defined structure.
+- **Container image:** an image containing the filesystem, application, and information needed to run in a container. Building an image is also a form of artifact packaging.
 
-Với Gradle Java Plugin, tác vụ `jar` thường tạo JAR từ output của source set chính. Với dự án Spring Boot có plugin tương ứng, `bootJar` thường tạo JAR có thể chạy độc lập, bao gồm ứng dụng và các dependency runtime theo cơ chế loader của Spring Boot.
+With the Gradle Java Plugin, the `jar` task typically creates a JAR from the main source set's outputs. In a Spring Boot project with the corresponding plugin, `bootJar` typically creates a self-contained runnable JAR, including the application and runtime dependencies using Spring Boot's loader mechanism.
 
 ```bash
 ./gradlew jar
 ./gradlew bootJar
 ```
 
-Hai lệnh trên chỉ là ví dụ. Tác vụ nào tồn tại và được bật phụ thuộc vào plugin cũng như cấu hình dự án. Một JAR thông thường không nhất thiết chứa tất cả thư viện runtime; JAR do Spring Boot đóng gói thường có cấu trúc khác để mang theo các dependency cần thiết.
+The two commands above are just examples. Which tasks exist and are enabled depends on plugins and project configuration. A standard JAR does not necessarily contain all runtime libraries; a JAR packaged by Spring Boot typically has a different layout to carry the necessary dependencies.
 
-Artifact thường xuất hiện trong thư mục đầu ra như `build/libs/`, nhưng vị trí và tên tệp có thể được tùy chỉnh. Ví dụ minh họa:
+Artifacts usually appear in an output directory such as `build/libs/`, though the location and filename can be customized. Illustrative example:
 
 ```text
 build/
@@ -120,100 +120,100 @@ build/
     └── inventory-service-1.2.0.jar
 ```
 
-Tạo được tệp JAR chỉ chứng minh tác vụ đóng gói đã tạo ra artifact theo cấu hình hiện tại. Tệp đó có thể vẫn nằm trên máy của người build. Nó chưa tự động được tải lên kho chung, gắn nhãn phiên bản phát hành hoặc cài đặt lên máy chủ.
+Creating a JAR file only proves that the packaging task produced an artifact according to the current configuration. That file may still sit only on the builder's machine. It has not automatically been uploaded to a shared repository, tagged with a release version, or installed onto a server.
 
-## 5. Phát hành (release): công bố một phiên bản
+## 5. Release: Publishing a Version
 
-Phát hành là đưa một phiên bản phần mềm đã được xác định tới nơi người dùng, hệ thống khác hoặc nhóm vận hành có thể lấy và sử dụng. Artifact phát hành thường được gắn với một phiên bản cụ thể, ví dụ `1.2.0`, cùng metadata như tên, checksum, ghi chú thay đổi hoặc chữ ký nếu quy trình yêu cầu.
+Releasing is delivering a defined software version to a place where users, other systems, or operations teams can retrieve and use it. A released artifact is typically tagged with a specific version, e.g., `1.2.0`, along with metadata such as name, checksum, changelog notes, or signatures if required by the process.
 
-Artifact có thể được công bố tới nhiều loại nơi lưu trữ:
+Artifacts can be published to various kinds of storage:
 
-- Maven repository để dự án Java khác khai báo dependency và tải thư viện.
-- Container registry để hệ thống triển khai lấy image theo tag hoặc digest.
-- GitHub Releases hoặc hệ thống quản lý phiên bản tương tự để người dùng tải JAR, ZIP và các tệp đính kèm.
-- Kho artifact nội bộ của tổ chức để các pipeline hoặc nhóm khác sử dụng.
+- A Maven repository so other Java projects can declare dependencies and download the library.
+- A container registry so deployment systems can pull images by tag or digest.
+- GitHub Releases or similar version management systems so users can download JARs, ZIPs, and attachments.
+- An organization's internal artifact repository for other pipelines or teams to consume.
 
-Trong Gradle, nếu dự án cấu hình Maven Publish Plugin và publication/repository tương ứng, có thể xuất hiện các tác vụ như:
+In Gradle, if a project configures the Maven Publish Plugin and corresponding publications/repositories, tasks such as the following may appear:
 
 ```bash
 ./gradlew publish
 ./gradlew publishToMavenLocal
 ```
 
-`publish` thường công bố publication tới các repository đã cấu hình. `publishToMavenLocal` đưa publication vào Maven local repository trên máy đang chạy lệnh; điều đó hữu ích cho phát triển cục bộ nhưng không có nghĩa phiên bản đã được công bố lên kho dùng chung hoặc phát hành công khai.
+`publish` usually publishes publications to configured repositories. `publishToMavenLocal` puts publications into the local Maven repository on the machine running the command; this is useful for local development, but does not mean the version has been published to a shared repository or publicly released.
 
-Không phải dự án Gradle nào cũng có sẵn tác vụ `publish`. Tác vụ này phụ thuộc vào plugin và cấu hình xuất bản. Tương tự, một pipeline có thể thực hiện release bằng Git tag, GitHub Release, upload artifact hoặc quy trình nội bộ mà không dùng tác vụ Gradle tên `release`.
+Not every Gradle project has a `publish` task available. This task depends on publishing plugins and configuration. Similarly, a pipeline may perform a release via a Git tag, GitHub Release, artifact upload, or internal workflow without using a Gradle task named `release`.
 
-Một lần phát hành có thể bao gồm nhiều việc: xác định phiên bản, tạo artifact, kiểm tra artifact, gắn tag, tải lên repository/registry, tạo release notes và xác nhận người nhận có thể tải đúng artifact. Mục tiêu là giúp người khác nhận diện và lấy lại chính xác phiên bản đã được công bố.
+A release can involve many actions: determining the version, creating artifacts, verifying artifacts, tagging, uploading to a repository/registry, generating release notes, and confirming recipients can download the right artifact. The goal is to allow others to identify and retrieve the exact published version.
 
-Phát hành không đồng nghĩa với triển khai. Một phiên bản có thể đã nằm trong Maven repository hoặc container registry nhưng chưa được đưa lên môi trường staging hay production. Ngược lại, trong một hệ thống nội bộ, đội vận hành có thể triển khai một artifact đã phát hành từ trước mà không tạo release mới.
+Releasing is not synonymous with deploying. A version may already exist in a Maven repository or container registry without being pushed to staging or production environments. Conversely, in an internal system, an operations team can deploy a previously released artifact without creating a new release.
 
-## 6. Triển khai (deploy): đưa phiên bản vào môi trường chạy
+## 6. Deploy: Putting a Version into a Runtime Environment
 
-Triển khai là quá trình đưa một artifact đã chọn vào một môi trường đích và làm cho nó sẵn sàng hoạt động. Môi trường có thể là máy ảo, máy chủ vật lý, Kubernetes, nền tảng container, serverless hoặc một dịch vụ lưu trữ tĩnh.
+Deployment is the process of delivering a selected artifact to a target environment and making it ready to operate. The environment can be a virtual machine, physical server, Kubernetes, a container platform, serverless, or a static hosting service.
 
-Một quy trình triển khai thường có các hoạt động như:
+A deployment process typically includes activities such as:
 
-1. Chọn chính xác phiên bản artifact cần triển khai.
-2. Chuẩn bị môi trường, tài nguyên, biến cấu hình và secret cần thiết.
-3. Tải artifact hoặc image về môi trường đích.
-4. Cài đặt, thay thế phiên bản cũ hoặc khởi chạy phiên bản mới.
-5. Kiểm tra health check, log và các chỉ số vận hành để xác nhận dịch vụ hoạt động.
-6. Theo dõi sau triển khai và rollback nếu phiên bản mới gây sự cố theo tiêu chí đã định.
+1. Selecting the exact artifact version to deploy.
+2. Preparing the environment, resources, configuration variables, and necessary secrets.
+3. Downloading the artifact or image to the target environment.
+4. Installing, replacing the old version, or starting the new version.
+5. Checking health checks, logs, and operational metrics to confirm the service works.
+6. Post-deployment monitoring and rolling back if the new version causes incidents according to defined criteria.
 
-Ví dụ, một container image `inventory-service:1.2.0` đã được phát hành lên registry. Bước triển khai có thể cập nhật workload Kubernetes để sử dụng image đó. Kubernetes sau đó tạo hoặc thay thế các Pod theo cấu hình. Việc image đã tồn tại trong registry chưa có nghĩa các Pod đã chạy phiên bản mới.
+For example, a container image `inventory-service:1.2.0` has been published to a registry. The deployment step may update a Kubernetes workload to use that image. Kubernetes then creates or replaces Pods according to configuration. Simply having the image exist in the registry does not mean Pods are already running the new version.
 
-Triển khai cũng không nhất thiết là chạy một lệnh Gradle. Có dự án dùng plugin Gradle cung cấp tác vụ deploy; có dự án giao việc này cho GitHub Actions, Jenkins, Argo CD, Helm, Kubernetes CLI hoặc nền tảng cloud. Vì vậy, `deploy` không phải là một tác vụ mặc định có mặt trong mọi dự án Gradle.
+Deployment is also not necessarily running a Gradle command. Some projects use Gradle plugins that provide deploy tasks; others delegate this work to GitHub Actions, Jenkins, Argo CD, Helm, Kubernetes CLI, or a cloud platform. Thus, `deploy` is not a default task present in every Gradle project.
 
-Một lần triển khai thành công cho biết quy trình đã đưa phiên bản vào môi trường theo các điều kiện xác nhận của nó. Ứng dụng vẫn cần giám sát sau đó: health check có thể pass trong khi một luồng nghiệp vụ hiếm gặp vẫn lỗi, hoặc dịch vụ có thể gặp vấn đề khi tải tăng cao.
+A successful deployment indicates that the process placed the version into the environment according to its verification conditions. The application still requires monitoring afterward: a health check may pass while a rare business flow still fails, or the service may encounter problems under increased load.
 
-## 7. Nhìn toàn bộ quy trình qua một ví dụ
+## 7. Viewing the Whole Process Through an Example
 
-Giả sử nhóm phát triển một ứng dụng quản lý kho bằng Java và muốn đưa phiên bản `1.2.0` lên production.
+Suppose a team develops an inventory management application in Java and wants to put version `1.2.0` into production.
 
 ```mermaid
 flowchart TD
-    A[Thay đổi mã nguồn] --> B[Biên dịch]
-    B --> C[Kiểm thử]
-    C --> D[Đóng gói artifact]
-    D --> E[Phát hành phiên bản 1.2.0]
-    E --> F[Triển khai lên staging]
-    F --> G[Kiểm tra trên staging]
-    G --> H[Triển khai lên production]
-    H --> I[Theo dõi và xác nhận vận hành]
+    A[Source code change] --> B[Compile]
+    B --> C[Test]
+    C --> D[Package artifact]
+    D --> E[Release version 1.2.0]
+    E --> F[Deploy to staging]
+    F --> G[Verify on staging]
+    G --> H[Deploy to production]
+    H --> I[Monitor and verify operations]
 ```
 
-Ở từng bước, nhóm cần giữ được mối liên hệ giữa mã nguồn, kết quả kiểm thử và artifact:
+At each step, the team needs to maintain traceability between source code, test results, and the artifact:
 
-- **Biên dịch:** xác nhận các lớp Java có thể được tạo từ mã nguồn.
-- **Kiểm thử:** chạy unit test và integration test để kiểm tra các hành vi quan trọng.
-- **Đóng gói:** tạo `inventory-service-1.2.0.jar` hoặc container image tương ứng.
-- **Phát hành:** đưa artifact đã chọn lên kho chung với định danh phiên bản `1.2.0`.
-- **Triển khai:** cấu hình môi trường staging rồi production để chạy đúng artifact `1.2.0`.
+- **Compile:** confirms Java classes can be generated from source code.
+- **Test:** runs unit tests and integration tests to verify critical behaviors.
+- **Package:** produces `inventory-service-1.2.0.jar` or the corresponding container image.
+- **Release:** uploads the selected artifact to a shared storage with version identifier `1.2.0`.
+- **Deploy:** configures staging and then production environments to run the exact `1.2.0` artifact.
 
-Nếu phát hiện lỗi trên staging, nhóm có thể dừng trước khi triển khai production. Nếu lỗi xuất hiện sau khi phát hành, nhóm có thể phát hành phiên bản sửa lỗi mới. Nếu phiên bản mới đã triển khai gây sự cố, đội vận hành có thể rollback về artifact của phiên bản trước nếu hệ thống hỗ trợ và quy trình cho phép.
+If a bug is found on staging, the team can stop before deploying to production. If a bug appears after release, the team can release a new bugfix version. If a newly deployed version causes an incident, the operations team can roll back to the previous version's artifact if the system supports it and the process allows it.
 
-Một nguyên tắc hữu ích là **xây dựng artifact một lần rồi đưa chính artifact đó qua các môi trường**. Ví dụ, cùng một image đã được kiểm thử có thể được triển khai lên staging rồi production; thông tin khác nhau giữa các môi trường được cung cấp qua cấu hình bên ngoài. Cách làm này giảm nguy cơ mỗi môi trường vô tình chạy một gói được build khác nhau.
+A useful principle is **building an artifact once and promoting that same artifact through environments**. For example, the same tested image can be deployed to staging and then production; environment-specific information is provided via external configuration. This approach reduces the risk of each environment accidentally running a differently built package.
 
-## 8. Các tác vụ Gradle liên quan và cách đọc đúng kết quả
+## 8. Related Gradle Tasks and Reading Results Correctly
 
-Gradle tổ chức công việc thành các task và task graph. Một task có thể phụ thuộc vào task khác, vì vậy khi chạy một lệnh, Gradle có thể tự thực hiện nhiều bước cần thiết trước đó.
+Gradle organizes work into tasks and a task graph. One task can depend on other tasks, so when running a command, Gradle can automatically execute multiple prerequisite steps.
 
-Với Java Plugin tiêu chuẩn, một số task thường gặp là:
+With the standard Java Plugin, some common tasks are:
 
-| Task | Vai trò thường gặp |
+| Task | Typical Role |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn chính |
-| `compileTestJava` | Biên dịch mã nguồn kiểm thử |
-| `test` | Chạy test đã cấu hình |
-| `check` | Chạy các bước kiểm tra được gom vào lifecycle verification |
-| `jar` | Tạo JAR từ output của source set |
-| `assemble` | Gom các artifact được cấu hình cho dự án |
-| `build` | Task lifecycle tổng hợp, thường phụ thuộc vào `check` và `assemble` |
+| `compileJava` | Compiles main source code |
+| `compileTestJava` | Compiles test source code |
+| `test` | Runs configured tests |
+| `check` | Runs checks grouped into the verification lifecycle |
+| `jar` | Creates a JAR from source set outputs |
+| `assemble` | Assembles configured artifacts for the project |
+| `build` | Aggregate lifecycle task, usually depending on `check` and `assemble` |
 
-Plugin Spring Boot, plugin xuất bản hoặc plugin triển khai có thể bổ sung task riêng như `bootJar`, `publish` hoặc task deploy do dự án định nghĩa. Không nên giả định mọi tên task đều tồn tại ở mọi module.
+The Spring Boot plugin, publishing plugins, or deployment plugins can add their own tasks such as `bootJar`, `publish`, or project-defined deploy tasks. Do not assume every task name exists in every module.
 
-Ví dụ, có thể chạy:
+For example, you can run:
 
 ```bash
 ./gradlew test
@@ -222,54 +222,54 @@ Ví dụ, có thể chạy:
 ./gradlew build --dry-run
 ```
 
-- `test` yêu cầu Gradle chạy các task cần thiết để thực hiện kiểm thử.
-- Với Java Plugin tiêu chuẩn, `build` gom phần kiểm tra và phần tạo artifact thông qua `check` và `assemble`. Plugin khác có thể mở rộng task graph.
-- `tasks --all` liệt kê task mà dự án hiện tại cung cấp, hữu ích khi cần tìm task do plugin hoặc dự án tự định nghĩa.
-- `--dry-run` cho xem những task Gradle dự định chạy mà không thực thi chúng, hữu ích để hiểu quan hệ phụ thuộc.
+- `test` asks Gradle to run the tasks necessary to perform testing.
+- With the standard Java Plugin, `build` combines verification and artifact creation via `check` and `assemble`. Other plugins can extend the task graph.
+- `tasks --all` lists tasks provided by the current project, useful when finding tasks added by plugins or defined by the project itself.
+- `--dry-run` previews which tasks Gradle intends to run without executing them, useful for understanding dependency relationships.
 
-Không nên suy luận rằng `build` luôn phát hành hoặc triển khai ứng dụng. Trong cấu hình Java thông dụng, `build` tập trung vào kiểm tra và tạo output. Việc upload artifact, tạo release hay cập nhật môi trường chạy thường thuộc các task/plugin khác hoặc pipeline CI/CD riêng.
+Do not infer that `build` always releases or deploys the application. In common Java configurations, `build` focuses on verification and generating outputs. Uploading artifacts, creating releases, or updating runtime environments typically belongs to other tasks/plugins or separate CI/CD pipelines.
 
-Khi đọc kết quả Gradle, hãy xem chính xác task nào đã chạy và task nào phụ thuộc vào nó. Dòng `BUILD SUCCESSFUL` có nghĩa các task được yêu cầu trong lần chạy đó hoàn tất thành công; nó không tự khẳng định toàn bộ quy trình phát hành phần mềm đã hoàn thành.
+When reading Gradle output, examine exactly which tasks ran and which tasks depended on them. The `BUILD SUCCESSFUL` line means the tasks requested in that run completed successfully; it does not by itself confirm that the entire software delivery process is complete.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Confusions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Confusion | Accurate Understanding |
 |---|---|
-| Biên dịch thành công nghĩa là chương trình đúng | Compiler xác nhận tính hợp lệ ở mức ngôn ngữ và kiểu; kiểm thử mới kiểm tra hành vi theo các trường hợp đã chọn. |
-| Chạy test thành công nghĩa là đã có gói phát hành | Test có thể chạy trực tiếp trên các lớp đã biên dịch; đóng gói và phát hành là các công đoạn riêng. |
-| Tạo được JAR nghĩa là người dùng đã tải được JAR | JAR có thể chỉ nằm trong thư mục `build/libs/` trên máy build. Cần công bố tới nơi nhận có thể truy cập. |
-| Upload artifact nghĩa là ứng dụng đã chạy | Upload chỉ đưa artifact tới repository hoặc registry. Triển khai còn cần đưa nó vào môi trường và khởi chạy. |
-| `build` nghĩa là release và deploy | `build` thường là task lifecycle của Gradle; ý nghĩa cụ thể phụ thuộc plugin, còn release/deploy thường cần cấu hình riêng. |
-| Deploy thành công nghĩa là ứng dụng không còn lỗi | Cần health check, log, metric và kiểm thử sau triển khai để đánh giá hoạt động thực tế. |
+| Successful compilation means the program is correct | The compiler validates at the language and type level; testing verifies behavior across selected cases. |
+| Passing tests means a release package already exists | Tests can run directly against compiled classes; packaging and releasing are separate stages. |
+| Creating a JAR means users can already download it | The JAR may only reside in `build/libs/` on the build machine. It must be published somewhere recipients can access. |
+| Uploading an artifact means the application is running | Uploading only puts the artifact in a repository or registry. Deployment still requires putting it into an environment and starting it. |
+| `build` means release and deploy | `build` is usually a Gradle lifecycle task; its exact meaning depends on plugins, while release/deploy usually require separate configuration. |
+| Successful deployment means the application is bug-free | Health checks, logs, metrics, and post-deployment testing are needed to evaluate actual operation. |
 
-Một số ví dụ thực tế giúp phân biệt rõ hơn:
+A few practical examples help distinguish them clearly:
 
-- `compileJava` thành công nhưng `test` thất bại: mã nguồn hợp lệ về mặt biên dịch, nhưng ít nhất một hành vi được kiểm tra không đạt.
-- `test` thành công nhưng `bootJar` thất bại: kiểm thử đã qua, nhưng cấu hình hoặc quá trình tạo gói vẫn có vấn đề.
-- `bootJar` thành công nhưng `publish` thất bại: artifact đã được tạo cục bộ, nhưng chưa được công bố tới repository theo yêu cầu.
-- `publish` thành công nhưng deploy thất bại: artifact đã có trong kho, nhưng môi trường đích hoặc bước cập nhật ứng dụng gặp vấn đề.
-- deploy thành công nhưng health check sau đó thất bại: phiên bản đã được đưa vào môi trường, nhưng chưa đáp ứng điều kiện vận hành mong muốn.
+- `compileJava` succeeds but `test` fails: the source code is valid for compilation, but at least one tested behavior fails.
+- `test` succeeds but `bootJar` fails: tests passed, but packaging configuration or the packaging process still has an issue.
+- `bootJar` succeeds but `publish` fails: the artifact was created locally, but was not published to the repository as required.
+- `publish` succeeds but deploy fails: the artifact is in storage, but the target environment or application update step encountered an issue.
+- Deploy succeeds but the subsequent health check fails: the version was placed into the environment, but does not meet desired operational conditions.
 
-## 10. Liên hệ với CI/CD
+## 10. Connection to CI/CD
 
-CI/CD tự động hóa nhiều công đoạn ở trên, nhưng các thuật ngữ này vẫn có ý nghĩa riêng:
+CI/CD automates many of the stages above, yet these terms retain their distinct meanings:
 
-- **Continuous Integration (CI):** thường tự động biên dịch và chạy kiểm thử khi có thay đổi mã nguồn để phát hiện lỗi tích hợp sớm.
-- **Continuous Delivery:** duy trì khả năng tạo ra phiên bản đã được xác minh và sẵn sàng phát hành; bước triển khai production có thể vẫn cần người phê duyệt.
-- **Continuous Deployment:** tự động triển khai thay đổi đã vượt qua các cổng kiểm tra tới production mà không cần một bước phê duyệt thủ công riêng cho từng lần phát hành.
+- **Continuous Integration (CI):** typically compiles and runs tests automatically upon source code changes to detect integration issues early.
+- **Continuous Delivery:** maintains the ability to produce a verified, release-ready version; deploying to production may still require human approval.
+- **Continuous Deployment:** automatically deploys changes that pass verification gates to production without requiring a separate manual approval step per release.
 
-Một pipeline có thể tự động chạy compile, test, package và publish, sau đó chờ phê duyệt trước khi deploy. Pipeline khác có thể tự động triển khai ngay khi mọi kiểm tra đạt. Mức độ tự động hóa khác nhau không làm thay đổi bản chất của từng công đoạn.
+A pipeline can automatically run compile, test, package, and publish, then wait for approval before deploy. Another pipeline can automatically deploy immediately when all checks pass. Different levels of automation do not alter the nature of each stage.
 
-## 11. Cách tự xác định một công đoạn đã hoàn tất
+## 11. How to Verify a Stage Is Complete Yourself
 
-Khi xem một pipeline hoặc đọc cấu hình build, hãy tìm bằng chứng phù hợp với từng mục tiêu:
+When inspecting a pipeline or reading build configuration, look for evidence matching each goal:
 
-1. **Biên dịch:** task compiler hoàn tất và có output lớp tương ứng.
-2. **Kiểm thử:** báo cáo test cho biết những test nào đã chạy, pass hoặc fail.
-3. **Đóng gói:** artifact được tạo đúng định dạng, tên và phiên bản mong đợi.
-4. **Phát hành:** repository, registry hoặc trang Release có thể truy xuất đúng artifact và định danh phiên bản.
-5. **Triển khai:** môi trường đích đang sử dụng đúng phiên bản; trạng thái rollout và health check đáp ứng điều kiện xác nhận.
+1. **Compile:** the compiler task completed and produced corresponding class outputs.
+2. **Test:** the test report shows which tests ran, passed, or failed.
+3. **Package:** the artifact was created with the expected format, name, and version.
+4. **Release:** the repository, registry, or Release page can fetch the exact artifact and version identifier.
+5. **Deploy:** the target environment is running the right version; rollout status and health checks meet verification conditions.
 
-Các lệnh kiểm tra task và task graph của Gradle có thể giúp hiểu phần build. Với release và deploy, cần kiểm tra thêm cấu hình CI/CD, quyền truy cập repository, trạng thái registry và trạng thái môi trường đích. Tên một task hoặc một dòng `BUILD SUCCESSFUL` không đủ để suy ra mọi công đoạn đều đã xảy ra.
+Gradle's task and task-graph inspection commands can help understand the build part. For release and deploy, you also need to inspect CI/CD configuration, repository access permissions, registry state, and target environment state. A task name or a `BUILD SUCCESSFUL` line is not enough to conclude that every stage has occurred.
 
-Khi phân tích sự cố, hãy xác định công đoạn đầu tiên không đạt rồi xem đầu vào và đầu ra của chính công đoạn đó. Ví dụ, nếu compile thất bại thì cần xử lý mã nguồn hoặc cấu hình compiler; nếu package thất bại sau khi test pass thì tập trung vào cấu hình đóng gói; nếu publish thất bại thì kiểm tra repository, credentials và metadata; nếu deploy thất bại thì kiểm tra artifact được chọn, cấu hình môi trường, quyền triển khai và trạng thái hạ tầng. Cách khoanh vùng này giúp tìm đúng nơi phát sinh vấn đề trong chuỗi bàn giao phần mềm.
+When troubleshooting an incident, identify the first stage that failed and inspect the inputs and outputs of that specific stage. For example, if compile fails, address source code or compiler configuration; if package fails after tests pass, focus on packaging configuration; if publish fails, check repository, credentials, and metadata; if deploy fails, check the selected artifact, environment configuration, deployment permissions, and infrastructure status. This scoping method helps pinpoint where the problem originated in the software delivery chain.

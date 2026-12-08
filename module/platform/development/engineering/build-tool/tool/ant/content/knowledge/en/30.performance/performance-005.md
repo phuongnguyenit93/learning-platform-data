@@ -1,125 +1,125 @@
-# Giới hạn tài nguyên và tránh tranh chấp khi dùng `parallel` trong Apache Ant
+# Limiting Resources and Avoiding Contention When Using `parallel` in Apache Ant
 
-Chạy nhiều công việc cùng lúc có thể rút ngắn thời gian build, đặc biệt khi các công việc độc lập và mỗi công việc có lúc phải chờ I/O. Trong **Apache Ant**, task `<parallel>` cho phép thực thi đồng thời các task con bằng các luồng Java. Tuy nhiên, tăng số luồng không đồng nghĩa với tăng hiệu năng tương ứng. Nếu nhiều task cùng dùng quá nhiều CPU, bộ nhớ, ổ đĩa hoặc cùng sửa một file, bản build có thể chậm hơn, hết bộ nhớ, sinh artifact lỗi hoặc thất bại ngẫu nhiên.
+Running multiple tasks concurrently can shorten build times, especially when tasks are independent and each spends time waiting on I/O. In **Apache Ant**, the `<parallel>` task executes nested tasks concurrently using Java threads. However, increasing thread count does not guarantee proportional speedups. If multiple tasks consume too much CPU, memory, or disk bandwidth, or modify the same file simultaneously, the build can run slower, run out of memory, produce corrupted artifacts, or fail intermittently.
 
-Bài học này thuộc chủ đề **Build Tool Ant → Hiệu năng**. Trọng tâm là **chọn mức song song dựa trên ngân sách tài nguyên** và **thiết kế các task không tranh chấp dữ liệu hay tài nguyên bên ngoài**.
+This lesson belongs to **Build Tool Ant → Performance**. The focus is **choosing concurrency levels based on resource budgets** and **designing tasks that do not contend over data or external resources**.
 
-## 1. Hiểu đúng phạm vi của `<parallel>`
+## 1. Understanding the Scope of `<parallel>`
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="work">
     <parallel threadCount="2" failonany="true">
         <sequential>
-            <echo message="Nhánh A bắt đầu"/>
+            <echo message="Branch A started"/>
             <sleep seconds="2"/>
-            <echo message="Nhánh A xong"/>
+            <echo message="Branch A finished"/>
         </sequential>
         <sequential>
-            <echo message="Nhánh B bắt đầu"/>
+            <echo message="Branch B started"/>
             <sleep seconds="2"/>
-            <echo message="Nhánh B xong"/>
+            <echo message="Branch B finished"/>
         </sequential>
     </parallel>
-    <echo message="Hai nhánh đã kết thúc"/>
+    <echo message="Both branches finished"/>
 </target>
 ```
 
-Trong đoạn trên:
+In this snippet:
 
-- `<parallel>` điều phối các task con để chúng có thể chạy đồng thời.
-- `threadCount="2"` giới hạn số luồng thực hiện **các task con trực tiếp của khối `parallel`**. Nó không đặt giới hạn tổng số luồng hoặc tiến trình của toàn bộ hệ thống.
-- Mỗi `<sequential>` là một đơn vị công việc có các bước chạy **theo thứ tự bên trong nhánh**. Hai nhánh `sequential` có thể chạy cùng lúc.
-- Dòng log từ hai nhánh có thể đan xen; đừng dựa vào thứ tự log để suy ra thứ tự hoàn tất.
-- Khi các tác vụ thông thường trong khối đã hoàn thành, Ant mới thực hiện lệnh `echo` tiếp theo. Các tác vụ khai báo riêng dưới `<daemons>` có cách chờ hoàn tất khác, nên không dùng chúng cho công việc bắt buộc phải kết thúc trước khi đóng gói.
+- `<parallel>` coordinates its child tasks so they can run concurrently.
+- `threadCount="2"` caps the number of threads executing **direct children of the `parallel` block**. It does not impose a system-wide limit on threads or processes.
+- Each `<sequential>` block is a unit of work whose nested steps run **in order within that branch**. The two `sequential` branches can run concurrently.
+- Log lines from both branches may interleave; do not infer completion order from log output order.
+- Once regular tasks inside the block finish, Ant proceeds to the trailing `echo`. Tasks declared separately under `<daemons>` follow different completion semantics, so never place work there that must finish before packaging.
 
-Ant không tự đọc cấu trúc dependency để đoán task nào an toàn cho việc chạy song song. Nếu đặt hai thao tác cần cùng một file vào `<parallel>`, chính người viết build phải bảo đảm chúng không xung đột.
+Ant does not inspect dependency structures to guess which tasks are safe to run concurrently. If you put two operations touching the same file inside `<parallel>`, it is the build author's responsibility to ensure they do not collide.
 
-### Phân biệt ba loại song song
+### Distinguishing Three Kinds of Concurrency
 
-| Cơ chế | Điều gì chạy đồng thời? | Giới hạn cần lưu ý |
-| --- | --- | --- |
-| `<parallel>` | Các task Ant con trong cùng bản build | `threadCount` chỉ quản lý công việc được khối đó điều phối |
-| Task mở tiến trình ngoài: `<exec>`, `<java fork="true">` | Mỗi task có thể tạo tiến trình riêng | Mỗi tiến trình có heap, luồng, file handle và CPU riêng |
-| Công cụ bên trong tự chạy song song | Compiler, test runner, trình nén, script hoặc công cụ ngoài có thể tự mở worker | Cần tính cả mức song song bên trong chúng |
+| Mechanism | What runs concurrently? | Limit to watch |
+|---|---|---|
+| `<parallel>` | Nested Ant tasks within the same build | `threadCount` governs only the tasks orchestrated by that block |
+| Tasks spawning external processes: `<exec>`, `<java fork="true">` | Each task can launch its own OS process | Each process has its own heap, threads, file handles, and CPU usage |
+| Tools that parallelize internally | Compilers, test runners, archivers, scripts, or external tools may spawn workers | Must account for their internal concurrency as well |
 
-Ví dụ, đặt `threadCount="2"` cho hai tác vụ test, nhưng mỗi tác vụ test tự khởi chạy bốn JVM thì máy có thể phải phục vụ tám JVM test cùng lúc. Không thể xem con số hai là tổng ngân sách tài nguyên.
+For example, setting `threadCount="2"` for two test tasks when each test task spawns four JVMs can leave the machine running eight test JVMs simultaneously. You cannot treat the number two as the total resource budget.
 
-## 2. Hai câu hỏi phải trả lời trước khi bật song song
+## 2. Two Questions to Answer Before Enabling Concurrency
 
-**Công việc có thực sự độc lập?** Hai nhánh chỉ nên chạy đồng thời nếu nhánh này không cần kết quả đang được nhánh kia tạo ra, và chúng không ghi vào cùng đầu ra hay thay đổi chung một trạng thái.
+**Are the tasks genuinely independent?** Two branches should run concurrently only if neither requires outputs being produced by the other, and neither writes to the same output or mutates shared state.
 
-**Máy có đủ tài nguyên cho số nhánh dự kiến?** Ngay cả khi không có tranh chấp dữ liệu, hai tác vụ dùng gần hết RAM hoặc băng thông đĩa vẫn có thể làm tổng thời gian tăng lên.
+**Does the machine have enough resources for the planned branches?** Even without data races, two tasks saturating RAM or disk bandwidth can still increase total build time.
 
-Phân loại một build đơn giản:
+Classifying a simple build:
 
 ```mermaid
 flowchart TD
-    A["Chuẩn bị thư mục và dependency"] --> B["Bắt đầu phần việc độc lập"]
-    B --> C["Sinh tài liệu vào build/docs"]
-    B --> D["Sao chép asset vào build/assets"]
-    C --> E["Chờ tất cả nhánh xong"]
+    A["Prepare directories and dependencies"] --> B["Start independent work"]
+    B --> C["Generate docs into build/docs"]
+    B --> D["Copy assets into build/assets"]
+    C --> E["Wait for all branches to finish"]
     D --> E
-    E --> F["Đóng gói site.zip"]
+    E --> F["Package site.zip"]
 ```
 
-Hai nhánh ở giữa có thể chạy song song vì mỗi nhánh có thư mục đầu ra riêng. Bước đóng gói phải chạy sau **cả hai nhánh**, vì nó cần kết quả của cả hai.
+The two middle branches can run in parallel because each owns a separate output directory. Packaging must run after **both branches**, since it consumes outputs from both.
 
-Ngược lại, chuỗi `compile → test → package` thông thường có quan hệ phụ thuộc. Không được đặt ba bước ấy ngang hàng trong một khối `parallel` rồi hy vọng Ant chạy theo thứ tự hợp lý.
+By contrast, a typical `compile → test → package` sequence has strict dependencies. Never place those three steps side by side inside a `<parallel>` block expecting Ant to enforce the right order.
 
-## 3. Ngân sách CPU, RAM, I/O và tài nguyên bên ngoài
+## 3. CPU, RAM, I/O, and External Resource Budgets
 
-Không có một giá trị `threadCount` tối ưu cho mọi dự án. Số nhánh phải được chọn theo loại công việc và giới hạn thực tế của máy hoặc container.
+There is no single optimal `threadCount` across all projects. Branch count must reflect workload characteristics and actual machine or container limits.
 
-| Tài nguyên | Dấu hiệu vượt giới hạn | Cách xử lý |
-| --- | --- | --- |
-| CPU | CPU bão hòa liên tục, tăng luồng nhưng không giảm thời gian | Giảm nhánh chạy đồng thời; tính cả worker do tool con tạo |
-| RAM / heap | `OutOfMemoryError`, hệ điều hành swap, tiến trình bị OOM-kill | Giảm số tiến trình; đặt heap rõ ràng; để phần RAM dự phòng |
-| Ổ đĩa / IOPS | Nhiều job copy, giải nén hoặc compile cùng đọc/ghi làm I/O chậm | Hạn chế nhánh I/O nặng; dùng đầu ra riêng |
-| File handle / process handle | Lỗi “too many open files”, không mở được tệp hoặc tiến trình | Giảm concurrency; đóng tài nguyên đúng cách; xem giới hạn hệ thống |
-| Mạng / artifact repository | Tải dependency chậm, timeout, HTTP 429 | Dùng cache hợp lệ; giới hạn số request tải đồng thời |
-| Database / dịch vụ test | Tranh chấp bảng, connection pool cạn, cổng bị chiếm | Cô lập schema/instance/cổng hoặc chạy tuần tự |
-| CI runner / container | Máy host nhiều core nhưng container chỉ được cấp một phần | Tính theo quota và memory limit của job, không chỉ thông số host |
+| Resource | Signs of exceeding the limit | Mitigation |
+|---|---|---|
+| CPU | CPU constantly saturated, more threads fail to reduce runtime | Reduce concurrent branches; include workers spawned by child tools |
+| RAM / heap | `OutOfMemoryError`, OS swapping, processes OOM-killed | Reduce process count; set explicit heaps; reserve headroom |
+| Disk / IOPS | Multiple copy, unpack, or compile jobs bogging down I/O | Limit I/O-heavy branches; separate output locations |
+| File / process handles | "Too many open files" errors, inability to open files or spawn processes | Lower concurrency; close resources properly; check OS limits |
+| Network / artifact repository | Slow dependency downloads, timeouts, HTTP 429 | Use valid caching; cap concurrent download requests |
+| Databases / test services | Table locks, exhausted connection pools, port collisions | Isolate schemas/instances/ports or run sequentially |
+| CI runners / containers | Host has many cores but container is allotted only a fraction | Size against job quota and memory limits, not raw host specs |
 
-### Với công việc chủ yếu dùng CPU
+### For CPU-Bound Work
 
-Nếu mỗi nhánh dùng gần một CPU core liên tục, số nhánh có ích thường không nên vượt xa số core **thực tế được cấp** cho build. Có tám core trên host không có nghĩa container đang được cấp tám core.
+If each branch saturates roughly one CPU core continuously, useful concurrency generally should not far exceed the cores **actually allocated** to the build. Having eight host cores does not mean a container is granted eight cores.
 
-Ngược lại, nếu mỗi nhánh thường xuyên chờ mạng hoặc đĩa, có thể thử nhiều nhánh hơn số core, nhưng phải đo thời gian thực tế: request song song quá nhiều dễ khiến dịch vụ bên ngoài bị nghẽn.
+Conversely, if branches spend most of their time waiting on network or disk, you can test slightly higher concurrency than core count, but measure real times: too many parallel requests can easily overwhelm external services.
 
-### Với công việc chủ yếu dùng bộ nhớ
+### For Memory-Bound Work
 
-Ước lượng theo **bộ nhớ đỉnh** của các nhánh, không dùng mức RAM nhàn rỗi lúc khởi động.
+Estimate using the **peak memory** of concurrent branches, not idle startup RAM.
 
-Giả sử một CI runner được cấp:
+Suppose a CI runner is allocated:
 
-- Tổng RAM: **4 GiB**.
-- Bộ nhớ nền cho Ant, hệ điều hành và các công việc khác: **0,8 GiB**.
-- Khoảng dự phòng an toàn: **0,5 GiB**.
-- Mỗi worker test đã đo được lúc cao nhất dùng khoảng **1,1 GiB**.
+- Total RAM: **4 GiB**.
+- Baseline memory for Ant, the OS, and other background work: **0.8 GiB**.
+- Safety headroom: **0.5 GiB**.
+- Each test worker measured at peak uses roughly **1.1 GiB**.
 
-Khi đó:
+Then:
 
 \[
 N_{\text{RAM}} =
 \left\lfloor
-\frac{4 - 0{,}8 - 0{,}5}{1{,}1}
+\frac{4 - 0.8 - 0.5}{1.1}
 \right\rfloor
 = 2
 \]
 
-Nếu quota CPU cho phép tối đa bốn worker CPU nặng, số nhánh khởi đầu hợp lý theo cả CPU và RAM là:
+If CPU quota allows up to four CPU-heavy workers, a sensible initial branch count considering both CPU and RAM is:
 
 \[
-N_{\text{ban đầu}} = \min(N_{\text{CPU}}, N_{\text{RAM}}) = \min(4,2)=2
+N_{\text{initial}} = \min(N_{\text{CPU}}, N_{\text{RAM}}) = \min(4,2)=2
 \]
 
-Đây là **ước lượng để chọn cấu hình ban đầu**, không phải phép chứng minh rằng luôn có thể chạy hai worker. Cần tính cả bộ nhớ native, thread stack, JVM khác, cache, giai đoạn peak đồng thời và mức giới hạn của container. Sau đó đo lại bằng build thật.
+This is an **estimate for picking an initial setting**, not a proof that two workers can always run safely. Account for native memory, thread stacks, other JVMs, caches, simultaneous peaks, and container limits. Then validate with real builds.
 
-### Dùng cấu hình có thể điều chỉnh
+### Use Tunable Configuration
 
-Thay vì hard-code quá nhiều luồng trong nhiều nơi, khai báo một property với mặc định thận trọng:
+Instead of hardcoding thread counts in multiple places, declare a property with a conservative default:
 
 ```xml
 <property name="parallel.workers" value="2"/>
@@ -136,20 +136,20 @@ Thay vì hard-code quá nhiều luồng trong nhiều nơi, khai báo một prop
 </target>
 ```
 
-Người chạy có thể override:
+Callers can override it:
 
 ```bash
 ant -Dparallel.workers=1 run-independent-work
 ant -Dparallel.workers=2 run-independent-work
 ```
 
-Ant property do `-D` cung cấp được ưu tiên so với mặc định trong `build.xml`. Chỉ cấp số nguyên dương phù hợp với hạn mức máy. Không nên dùng ngay số luồng lớn nhất chỉ vì `Runtime.availableProcessors()` có thể nhìn thấy nhiều processor; CI có thể áp quota thấp hơn.
+Ant properties passed via `-D` take precedence over defaults in `build.xml`. Supply only positive integers compatible with machine limits. Do not blindly pick a high thread count simply because `Runtime.availableProcessors()` reports many processors; CI may enforce tighter quotas.
 
-## 4. Ví dụ build an toàn với hai nhánh độc lập
+## 4. Safe Build Example with Two Independent Branches
 
-Ví dụ sau sao chép tài nguyên tĩnh và tài liệu vào hai khu vực riêng, sau đó đóng gói kết quả. Thao tác sao chép ở đây là minh họa: trên dự án thực, hai nhánh có thể được thay bằng các công việc tốn thời gian hơn nhưng vẫn phải bảo toàn nguyên tắc **độc lập đầu vào và tách đầu ra**.
+The following example copies static assets and documentation into two separate directories, then packages the results. Copying is used for illustration: in real projects, the two branches can be replaced with heavier tasks while keeping **independent inputs and isolated outputs**.
 
-Cấu trúc tối thiểu:
+Minimal structure:
 
 ```text
 ant-parallel-demo/
@@ -159,7 +159,7 @@ ant-parallel-demo/
 │   │   └── logo.txt
 │   └── docs/
 │       └── guide.txt
-└── build/                # Ant tạo ra khi chạy
+└── build/                # Created by Ant during execution
 ```
 
 **`build.xml`:**
@@ -182,24 +182,24 @@ ant-parallel-demo/
     <target name="package" depends="prepare">
         <parallel threadCount="${parallel.workers}"
                   failonany="true">
-            <!-- Nhánh A chỉ ghi build/assets. -->
+            <!-- Branch A writes only to build/assets. -->
             <sequential>
                 <copy todir="${assets.out}">
                     <fileset dir="src/assets"/>
                 </copy>
-                <echo message="Assets đã sẵn sàng"/>
+                <echo message="Assets are ready"/>
             </sequential>
 
-            <!-- Nhánh B chỉ ghi build/docs. -->
+            <!-- Branch B writes only to build/docs. -->
             <sequential>
                 <copy todir="${docs.out}">
                     <fileset dir="src/docs"/>
                 </copy>
-                <echo message="Docs đã sẵn sàng"/>
+                <echo message="Docs are ready"/>
             </sequential>
         </parallel>
 
-        <!-- Chỉ chạy sau khi cả hai nhánh trong parallel kết thúc. -->
+        <!-- Runs only after both branches inside parallel complete. -->
         <zip destfile="${dist.dir}/site.zip"
              basedir="${build.dir}"
              includes="assets/**,docs/**"/>
@@ -211,13 +211,13 @@ ant-parallel-demo/
 </project>
 ```
 
-Đặt nội dung bất kỳ vào `src/assets/logo.txt` và `src/docs/guide.txt` rồi chạy:
+Put any content into `src/assets/logo.txt` and `src/docs/guide.txt`, then run:
 
 ```bash
 ant clean package
 ```
 
-Khi build thành công:
+When the build succeeds:
 
 ```text
 build/
@@ -229,52 +229,52 @@ build/
     └── site.zip
 ```
 
-Trong ví dụ này, `prepare` chạy trước để tạo các thư mục; mỗi nhánh `sequential` chỉ sao chép vào thư mục mình sở hữu; `zip` chạy sau khi `parallel` hoàn tất. Vì tập file đầu ra của hai nhánh không giao nhau, chúng không tranh chấp quyền ghi lên cùng một artifact.
+In this example, `prepare` runs first to create the directories; each `sequential` branch copies only into the directory it owns; `zip` runs after `parallel` finishes. Because the two branches' output file sets are disjoint, they do not contend over writing the same artifact.
 
-**Vì sao ví dụ không đặt `<zip>` trong khối `parallel`?** Vì `zip` cần tiêu thụ kết quả của **cả hai** nhánh. Đặt nó cạnh hai thao tác `copy` sẽ tạo race: có lần nén đọc đủ file, có lần nén đọc thiếu.
+**Why does this example keep `<zip>` outside `<parallel>`?** Because `zip` consumes the results of **both** branches. Placing it alongside the two `copy` steps creates a race condition: some runs would archive all files, while others would miss files.
 
-## 5. Nhận diện tranh chấp dữ liệu trước khi thực thi
+## 5. Detecting Data Contention Before Execution
 
-Với mỗi nhánh, liệt kê hai tập:
+For each branch, list two sets:
 
-- **Read set:** những file, thư mục, property, bảng dữ liệu và dịch vụ mà nhánh đọc.
-- **Write set:** những file, thư mục, trạng thái và tài nguyên mà nhánh có thể sửa.
+- **Read set:** files, directories, properties, database tables, and services read by the branch.
+- **Write set:** files, directories, state, and resources that the branch may modify.
 
-Hai nhánh A và B có nguy cơ xung đột khi:
+Two branches A and B risk conflicting whenever:
 
 \[
 W_A \cap W_B \neq \varnothing
 \]
 
-hoặc:
+or:
 
 \[
 W_A \cap R_B \neq \varnothing
-\quad\text{hay}\quad
+\quad\text{or}\quad
 W_B \cap R_A \neq \varnothing
 \]
 
-Trong đó `R` là tập tài nguyên đọc và `W` là tập tài nguyên ghi. Nếu một nhánh ghi đúng dữ liệu mà nhánh khác cần đọc, phải thêm quan hệ thứ tự hoặc tạo snapshot đầu vào ổn định trước khi hai nhánh cùng chạy. Hai nhánh chỉ đọc cùng một dữ liệu **bất biến** thường an toàn hơn.
+Here `R` denotes the read resource set and `W` denotes the write resource set. If one branch writes data that another branch reads, enforce ordering or create a stable input snapshot before running both concurrently. Two branches reading only **immutable** shared data are generally safe.
 
-Đây là mô hình phân tích, không phải tính năng Ant tự tính cho người dùng. Cần nhớ rằng write set bao gồm cả những thứ ít rõ ràng như file log, cache, temporary directory, cổng mạng, schema cơ sở dữ liệu, báo cáo kiểm thử và property của Ant.
+This is an analysis model, not an automatic check computed by Ant. Remember that the write set also includes less obvious items such as log files, caches, temporary directories, network ports, database schemas, test reports, and Ant properties.
 
-### Những xung đột phổ biến
+### Common Conflicts
 
-| Tranh chấp | Biểu hiện có thể gặp | Cách thiết kế lại |
-| --- | --- | --- |
-| Hai `<javac>` cùng ghi vào `build/classes` | File class bị ghi đè, kết quả phụ thuộc thời điểm | Dùng `build/classes/module-a` và `module-b`; gộp sau |
-| Hai `<jar>` cùng tạo `build/app.jar` | Artifact thay đổi tùy nhánh kết thúc sau | Mỗi nhánh tạo JAR riêng; một bước đóng gói cuối |
-| `<delete dir="build"/>` chạy cùng `<copy>` hoặc `<javac>` | File biến mất khi task còn dùng | Chạy `clean` trước toàn bộ phần việc |
-| Hai test suite cùng ghi `build/reports/result.xml` | Report bị ghi đè hoặc không đọc được | Mỗi suite dùng thư mục report riêng; gộp tuần tự |
-| Hai integration test cùng dùng port 8080 | “Address already in use” và test flaky | Cấp port riêng hoặc chạy nhóm test tuần tự |
-| Hai nhánh cùng sửa một database/schema | Dữ liệu bị xóa hoặc kết quả test thay đổi | Tách database/schema/container hoặc cô lập transaction phù hợp |
-| Hai nhánh cập nhật shared config/property | Nhánh đọc thấy giá trị phụ thuộc thời điểm | Đặt cấu hình trước khi chạy, chỉ đọc trong các nhánh |
-| Hai nhánh cùng ghi một thư mục temp cố định | Tệp tạm bị xóa/ghi đè | Cấp thư mục temp theo tên nhánh và dọn sau |
+| Conflict | Possible symptom | Redesign approach |
+|---|---|---|
+| Two `<javac>` tasks writing to `build/classes` | Class files overwritten; timing-dependent results | Use `build/classes/module-a` and `module-b`; merge afterward |
+| Two `<jar>` tasks writing `build/app.jar` | Artifact changes depending on which branch finishes last | Each branch produces its own JAR; a final step packages |
+| `<delete dir="build"/>` running alongside `<copy>` or `<javac>` | Files disappear while other tasks still use them | Run `clean` before all parallel work |
+| Two test suites writing `build/reports/result.xml` | Reports overwritten or unreadable | Give each suite its own report directory; merge sequentially |
+| Two integration tests binding port 8080 | "Address already in use" and flaky tests | Assign distinct ports or run the test group sequentially |
+| Two branches mutating the same database/schema | Data wiped or test outcomes corrupted | Isolate databases/schemas/containers or isolate transactions |
+| Two branches updating shared config/properties | Readers observe timing-dependent values | Set configuration upfront; treat as read-only in branches |
+| Two branches writing to a fixed temp directory | Temp files deleted or overwritten | Assign per-branch temp directories and clean afterward |
 
-### Mẫu không an toàn: các bước phụ thuộc bị chạy đồng thời
+### Unsafe Pattern: Dependent Steps Run Concurrently
 
 ```xml
-<!-- SAI: compile, package và clean tranh chấp build/. -->
+<!-- WRONG: compile, package, and clean contend over build/. -->
 <target name="unsafe">
     <parallel threadCount="3">
         <delete dir="build"/>
@@ -284,9 +284,9 @@ Trong đó `R` là tập tài nguyên đọc và `W` là tập tài nguyên ghi.
 </target>
 ```
 
-Ở đây `<jar>` có thể chạy trước khi `<javac>` sinh xong class; `<delete>` có thể xóa dữ liệu mà hai task còn lại đang dùng. Tăng hoặc giảm `threadCount` không sửa được quan hệ dependency sai.
+Here, `<jar>` can run before `<javac>` finishes generating classes; `<delete>` can remove data that the other two tasks are using. Increasing or decreasing `threadCount` cannot fix broken dependency order.
 
-Thiết kế đúng là:
+The right design is:
 
 ```xml
 <target name="clean">
@@ -305,11 +305,11 @@ Thiết kế đúng là:
 </target>
 ```
 
-Chạy `ant clean package` để thực hiện các giai đoạn theo thứ tự. Chỉ đặt **những nhánh độc lập bên trong cùng giai đoạn** vào `<parallel>`.
+Run `ant clean package` to execute stages in order. Place only **independent branches within the same stage** inside `<parallel>`.
 
-## 6. Tách đầu ra theo nhánh rồi gộp ở một điểm
+## 6. Isolating Outputs per Branch and Merging at a Single Join Point
 
-Một cách thiết kế dễ bảo trì là cấp cho từng nhánh một namespace trong thư mục build:
+A maintainable design assigns each branch its own namespace inside the build directory:
 
 ```text
 build/
@@ -326,86 +326,86 @@ build/
     └── final-artifact.jar
 ```
 
-Các nhánh song song chỉ sửa phần mình sở hữu. Một bước xử lý sau điểm chờ sẽ kiểm tra đủ kết quả, quyết định quy tắc gộp và tạo artifact cuối cùng. Nhờ đó khi xuất hiện file trùng tên, build có thể có quy tắc ưu tiên rõ ràng hoặc báo lỗi, thay vì phụ thuộc thứ tự ghi file trên hệ điều hành.
+Parallel branches modify only what they own. A post-join step verifies all expected outputs exist, applies explicit merge rules, and produces the final artifact. That way, if duplicate filenames occur, the build applies deterministic precedence or fails clearly instead of depending on OS write timing.
 
-Nếu hai phần việc cùng đọc một repository hoặc một thư viện cố định, việc đọc chung thường chấp nhận được. Tuy nhiên, nếu một nhánh đồng thời regenerate chính file mà nhánh kia đang đọc, đầu vào không còn ổn định. Cần hoàn thành việc generate trước rồi mới phân nhánh.
+If two tasks read from the same repository or fixed library set, shared reading is normally fine. However, if one branch concurrently regenerates a file that another branch reads, the input is no longer stable. Complete generation first before fanning out.
 
-### `<sequential>` không phải khóa đồng bộ
+### `<sequential>` Is Not a Synchronization Lock
 
-`<sequential>` chỉ bảo đảm **thứ tự giữa các task trong cùng một nhánh**. Nó không ngăn một nhánh khác đụng vào cùng file. Ví dụ hai `<sequential>` cùng có `<echo file="build/log.txt" append="true">` vẫn có thể ghi đan xen; nội dung log không có thứ tự xác định.
+`<sequential>` guarantees **ordering only among tasks within the same branch**. It does not stop another branch from touching the same file. For example, two `<sequential>` blocks both calling `<echo file="build/log.txt" append="true">` can still interleave writes; log output order remains non-deterministic.
 
-Khi thật sự cần một tài nguyên độc quyền, có ba lựa chọn:
+When exclusive access to a resource is truly required, there are three options:
 
-1. **Tách tài nguyên**: mỗi nhánh có output/schema/port riêng, thường là cách dễ dự đoán nhất.
-2. **Dời phần tranh chấp ra ngoài `parallel`**: cùng tạo các file độc lập rồi serial merge hoặc publish.
-3. **Dùng cơ chế khóa phù hợp với tài nguyên** nếu không thể tách, ví dụ khóa do dịch vụ hoặc hệ điều hành cung cấp; quy định timeout và cách xử lý khi khóa bị bỏ lại. Không coi `<mkdir>` hoặc `<sequential>` là mutex tổng quát giữa nhiều tiến trình.
+1. **Partition the resource:** give each branch its own output, schema, or port—usually the most predictable approach.
+2. **Move the contested step outside `parallel`:** produce independent files concurrently, then merge or publish serially.
+3. **Use resource-appropriate locking** if partitioning is impossible, such as OS-level or service-level locks, defining timeouts and stale-lock recovery. Never treat `<mkdir>` or `<sequential>` as a general inter-process mutex.
 
-## 7. Tranh chấp ở cấp JVM và task Ant
+## 7. Contention at the JVM and Ant Task Level
 
-Ngay cả khi đường dẫn output khác nhau, một số task có thể vẫn có trạng thái chia sẻ bên trong tiến trình Ant: project properties, references, classloader, system properties, thư viện hoặc biến môi trường được đọc qua JVM.
+Even when output paths are disjoint, tasks may still share mutable state inside Ant's process: project properties, references, classloaders, system properties, libraries, or JVM-wide environment settings.
 
-Các lưu ý quan trọng:
+Key cautions:
 
-- Không mặc định mọi task Ant hay task của bên thứ ba đều **thread-safe**. Task có mutable state toàn cục hoặc thay đổi Java system properties có thể xung đột khi chạy đồng thời.
-- Ant properties thường có ngữ nghĩa **đặt một lần**, không phải biến dùng để cộng dồn kết quả từ các luồng. Tránh cho nhiều nhánh cùng đặt một property rồi dùng property ấy để quyết định logic.
-- Hai task có thể dùng chung đường dẫn cache, file tạm hoặc reference id dù output chính tách nhau. Cần xem tất cả side effect.
-- Khi task của thư viện bên thứ ba không ghi rõ an toàn trong môi trường song song, nên chạy tuần tự hoặc cách ly thành các tiến trình riêng với đầu vào/đầu ra tách biệt.
-- Nếu một nhánh gặp lỗi, công việc ở nhánh khác có thể đã tạo một phần kết quả. Đừng xem build thất bại như một phép rollback tự động.
+- Do not assume all Ant core or third-party tasks are **thread-safe**. Tasks holding global mutable state or modifying Java system properties can collide under concurrent execution.
+- Ant properties generally have **write-once** semantics, not thread-safe accumulators across branches. Avoid having multiple branches set the same property and basing control flow on it.
+- Two tasks can still share caches, temp paths, or reference IDs even if their primary output directories differ. Audit all side effects.
+- When a third-party task does not document thread safety, run it sequentially or isolate it into separate processes with separate inputs and outputs.
+- If one branch fails, other branches may already have written partial results. Do not treat a failed build as an automatic rollback.
 
-**Cách ly bằng process** có thể giúp giảm tranh chấp trạng thái Java trong cùng Ant JVM, nhưng cũng tăng chi phí startup và RAM. Nó vẫn không loại bỏ xung đột file, port hoặc database; các tài nguyên ấy phải được tách riêng.
+**Process isolation** reduces Java-state contention inside Ant's JVM, at the cost of extra startup and RAM overhead. It still does not eliminate file, port, or database conflicts; those external resources must still be partitioned.
 
-## 8. Hiểu giới hạn của `threadCount` và song song lồng nhau
+## 8. Understanding Limits of `threadCount` and Nested Parallelism
 
-Giả sử script có hai tầng:
+Consider a two-level script:
 
 ```xml
 <parallel threadCount="2">
     <sequential>
         <parallel threadCount="4">
-            <!-- Bốn task độc lập thuộc nhóm A -->
+            <!-- Four independent tasks in group A -->
         </parallel>
     </sequential>
     <sequential>
         <parallel threadCount="4">
-            <!-- Bốn task độc lập thuộc nhóm B -->
+            <!-- Four independent tasks in group B -->
         </parallel>
     </sequential>
 </parallel>
 ```
 
-Giới hạn hai ở tầng ngoài chỉ điều phối **hai nhóm**. Mỗi nhóm lại có thể chạy tối đa bốn task bên trong, khiến số task đang hoạt động vượt hai. Nếu chúng tiếp tục fork JVM hoặc tự tạo thread pool, mức tài nguyên tiêu thụ còn tăng thêm.
+The outer limit of two governs only **two groups**. Each group can run up to four inner tasks, pushing active tasks well beyond two. If those tasks fork JVMs or create thread pools, total resource consumption multiplies further.
 
-Để tránh oversubscription:
+To prevent oversubscription:
 
-- Xác định **một nơi sở hữu ngân sách song song chính**: pipeline, Ant, test runner hay tool con.
-- Nếu Ant chạy nhiều nhánh, giới hạn worker của tool con tương ứng; nếu test runner đã chia nhiều worker, cân nhắc để Ant chạy ít test suite cùng lúc.
-- Tránh chồng nhiều tầng `<parallel>` mà không tính tổng số task/process cực đại.
-- Chia nhóm theo tính chất công việc: CPU-heavy, memory-heavy, I/O-heavy, integration tests dùng dịch vụ chia sẻ.
+- Designate **one primary owner of the concurrency budget**: the CI pipeline, Ant, the test runner, or a child tool.
+- If Ant runs multiple branches concurrently, cap child tools' internal workers; if a test runner already shards across workers, have Ant run fewer suites simultaneously.
+- Avoid nesting multiple `<parallel>` levels without calculating worst-case task and process counts.
+- Group workloads by profile: CPU-heavy, memory-heavy, I/O-heavy, and integration tests sharing external services.
 
-Một công thức tham khảo cho số công việc chạy đồng thời trên toàn pipeline:
+A reference formula for pipeline-wide concurrency:
 
 \[
-N_{\text{thực tế}}
+N_{\text{actual}}
 \approx
-N_{\text{job CI}}
-\times N_{\text{nhánh Ant mỗi job}}
-\times N_{\text{worker nội bộ mỗi nhánh}}
+N_{\text{CI jobs}}
+\times N_{\text{Ant branches per job}}
+\times N_{\text{internal workers per branch}}
 \]
 
-Đây là ước lượng trong trường hợp các cấp đều có thể đạt mức concurrency tối đa; không phải tất cả nhánh luôn tạo đủ worker. Dù vậy nó chỉ ra vì sao cài `threadCount="4"` ở Ant chưa chắc là “chỉ dùng bốn worker”.
+This estimates the case where every layer hits its concurrency cap simultaneously; not every branch always saturates all workers. Still, it shows why setting `threadCount="4"` in Ant rarely means "only four workers total."
 
-## 9. Giới hạn bộ nhớ của Ant và tiến trình con
+## 9. Memory Limits for Ant and Child Processes
 
-Giảm `threadCount` là một cách giới hạn áp lực bộ nhớ, nhưng cũng phải phân biệt **heap của Ant JVM** và **heap của JVM do task fork ra**.
+Lowering `threadCount` helps curb memory pressure, but you must also distinguish **Ant's JVM heap** from **heaps of JVMs forked by tasks**.
 
-Ví dụ trên shell Unix, người chạy có thể cấu hình heap cho tiến trình Ant bằng biến môi trường trước khi khởi chạy:
+For instance, on a Unix shell, callers can configure Ant's JVM heap via an environment variable prior to launch:
 
 ```bash
 export ANT_OPTS="-Xmx1g"
 ant -Dparallel.workers=2 package
 ```
 
-`ANT_OPTS` tác động đến JVM chạy Ant. Nó **không tự động biến `-Xmx1g` thành giới hạn chung cho tất cả JVM con**. Nếu task `<java fork="true">` hoặc công cụ test mở thêm JVM, các tiến trình đó có thể cần khai báo giới hạn riêng:
+`ANT_OPTS` configures the JVM running Ant. It **does not automatically impose `-Xmx1g` as a shared cap across all child JVMs**. When `<java fork="true">` or a test runner spawns child JVMs, those processes may need their own heap limits:
 
 ```xml
 <java classname="com.example.TestRunner"
@@ -418,148 +418,148 @@ ant -Dparallel.workers=2 package
 </java>
 ```
 
-Đoạn trên chỉ minh họa nơi gắn tham số heap, giả định class `com.example.TestRunner` có trong classpath. Trong thực tế, phải tính cả native memory và thread stack; tổng RAM một tiến trình có thể **lớn hơn `-Xmx`**. Ngoài heap, cơ chế giới hạn memory của container/job mới kiểm soát mức sử dụng cuối cùng, nhưng khi bị vượt giới hạn hệ điều hành có thể kill tiến trình đột ngột.
+This snippet illustrates only where to place heap arguments, assuming `com.example.TestRunner` is on the classpath. In practice, account for native memory and thread stacks; a process's total RSS can **exceed `-Xmx`**. Beyond heap settings, container/job memory limits enforce the final ceiling, and exceeding them can cause the OS to abruptly kill processes.
 
-Trên Windows hoặc CI, cấu hình biến môi trường theo cơ chế của hệ thống tương ứng. Không hard-code một mức heap cố định cho mọi runner nếu tài nguyên được cấp thay đổi; tài liệu của pipeline cần chỉ ra giá trị áp dụng.
+On Windows or in CI, configure environment variables using the platform's mechanisms. Do not hardcode a single heap size across all runners if allocated resources vary; document the applied limits in the pipeline configuration.
 
-## 10. Kiểm soát lỗi, timeout và kết quả dở dang
+## 10. Controlling Errors, Timeouts, and Partial Results
 
-Khi chạy tuần tự, một lỗi thường xuất hiện trong một chuỗi thực thi dễ theo dõi. Với `<parallel>`, nhiều nhánh có thể đã bắt đầu trước khi một nhánh báo lỗi, nên cần quy tắc xử lý rõ ràng.
+In sequential runs, a failure occurs in a straightforward execution trace. With `<parallel>`, multiple branches may already be underway when one fails, requiring explicit failure-handling rules.
 
-### `failonany` giúp báo lỗi sớm, không thay thế cơ chế hủy an toàn
+### `failonany` Fails Fast, Not as Safe Cancellation
 
 ```xml
 <parallel threadCount="2"
           failonany="true"
           timeout="300000">
     <sequential>
-        <!-- Công việc độc lập A -->
+        <!-- Independent task A -->
         <echo message="A"/>
     </sequential>
     <sequential>
-        <!-- Công việc độc lập B -->
+        <!-- Independent task B -->
         <echo message="B"/>
     </sequential>
 </parallel>
 ```
 
-Ở đây:
+Here:
 
-- `failonany="true"` yêu cầu khối song song phản ứng khi có task con thất bại, thay vì tiếp tục xem đó là một kết quả bình thường.
-- `timeout="300000"` là giới hạn thời gian **300.000 mili giây (5 phút)** đối với khối `parallel`, hữu ích khi một nhánh có nguy cơ treo.
-- Timeout hoặc lỗi không bảo đảm mọi task ngoài, child process hay thao tác I/O đều lập tức dừng sạch. Một số task có thể không đáp ứng tín hiệu ngắt; pipeline nên có timeout tổng và cơ chế dọn dẹp phù hợp.
-- Bước publish, ký hoặc phát hành artifact phải chỉ chạy sau khi tất cả đầu vào bắt buộc đã hoàn thành thành công.
+- `failonany="true"` instructs the parallel block to react as soon as any child fails, rather than treating it as normal completion.
+- `timeout="300000"` sets a **300,000 millisecond (5-minute)** limit on the `parallel` block, useful when a branch risks hanging.
+- Neither timeout nor failure guarantees that external tasks, child processes, or I/O operations terminate cleanly immediately. Some tasks ignore interrupts; pipelines should still enforce overall job timeouts and cleanup.
+- Publish, signing, or release steps must run only after all required inputs complete successfully.
 
-Không nên dùng `<parallel>` như hệ thống giao dịch: nếu một nhánh tạo file rồi nhánh khác thất bại, file đã tạo vẫn tồn tại. Với output quan trọng, có thể build vào thư mục staging theo lần chạy, chỉ chuyển kết quả cuối khi toàn bộ job thành công, và dọn staging ở lần build kế tiếp theo cơ chế đã quy định.
+Never treat `<parallel>` as a transaction: if one branch writes files and another fails, the written files remain on disk. For critical outputs, build into a per-run staging directory, promote final outputs only after full success, and clean staging on the next build using an explicit rule.
 
-### Tránh khiến test thất bại ngẫu nhiên
+### Avoiding Flaky Tests
 
-Integration test chạy đồng thời thường đụng vào tài nguyên chung mà test đơn vị không sử dụng:
+Integration tests run concurrently often collide over shared resources that unit tests never touch:
 
-- Port mặc định của HTTP server hoặc database.
-- Tên container và volume Docker.
-- Schema hoặc bảng trong một database dùng chung.
-- User/account test dùng chung và các tác vụ dọn dữ liệu.
-- Thư mục chứa snapshot, fixture hoặc báo cáo.
-- Hạn mức request của API ngoài.
+- Default HTTP server or database ports.
+- Docker container names and volumes.
+- Schemas or tables inside a shared database.
+- Shared test user/account credentials and cleanup routines.
+- Snapshot, fixture, or report directories.
+- External API rate limits.
 
-Trước khi tăng song song ở nhóm này, phải cấp **namespace riêng cho từng test worker** hoặc phân nhóm có thể chạy tuần tự. Một bài test “thỉnh thoảng đỏ” sau khi tăng `threadCount` là tín hiệu cần điều tra race, không phải lý do để tự động retry vô hạn.
+Before raising concurrency here, assign **isolated namespaces per test worker** or group incompatible suites to run sequentially. Tests that start failing intermittently after raising `threadCount` signal race conditions to diagnose—not a reason for endless automatic retries.
 
-## 11. Đo hiệu năng sau khi giới hạn
+## 11. Measuring Performance After Capping Concurrency
 
-Song song có ích khi **tổng thời gian hoàn thành** giảm và kết quả vẫn ổn định. Chỉ nhìn % CPU hoặc số luồng là chưa đủ.
+Concurrency helps only when **total completion time** drops and outputs remain stable. Checking CPU percentage or thread count alone is insufficient.
 
-Một quy trình đo thực tế:
+A practical measurement workflow:
 
-1. Chạy baseline với `-Dparallel.workers=1` trên cùng loại runner.
-2. Đo thời gian tổng, thời gian từng giai đoạn, RAM đỉnh, CPU, disk I/O và số tiến trình.
-3. Thử cấu hình `2`, sau đó `3` hoặc `4` nếu tài nguyên còn đủ; giữ nguyên source, toolchain, dữ liệu và kiểu runner khi so sánh.
-4. Quan sát các lỗi OOM, timeout, file contention, port conflict và report ghi đè, kể cả khi tổng thời gian trung bình có vẻ tốt.
-5. Chọn mức concurrency ổn định với **khoảng dự phòng** cho dao động tải, thay vì mức nhanh nhất trong một lần chạy may mắn.
+1. Run a baseline with `-Dparallel.workers=1` on the same runner type.
+2. Measure total time, per-stage times, peak RAM, CPU, disk I/O, and process count.
+3. Try `2`, then `3` or `4` if resource headroom remains; keep source, toolchain, data, and runner type constant.
+4. Watch for OOMs, timeouts, file contention, port conflicts, and overwritten reports—even if average duration looks good.
+5. Select a stable concurrency level with **headroom** for load variance, rather than the fastest single lucky run.
 
-Ví dụ kết quả **minh họa**, không phải benchmark chung của Ant:
+Illustrative results (**hypothetical**, not a general Ant benchmark):
 
-| `parallel.workers` | Thời gian build | RAM đỉnh | Nhận xét |
-| ---: | ---: | ---: | --- |
-| 1 | 12 phút | 1,4 GiB | Mốc đối chiếu |
-| 2 | 7 phút | 2,3 GiB | Cải thiện rõ |
-| 4 | 6 phút 30 giây | 3,8 GiB | Cải thiện ít; gần giới hạn 4 GiB |
-| 6 | Lỗi OOM | Vượt giới hạn | Không chấp nhận |
+| `parallel.workers` | Build time | Peak RAM | Observation |
+|---:|---:|---:|---|
+| 1 | 12 min | 1.4 GiB | Baseline reference |
+| 2 | 7 min | 2.3 GiB | Clear improvement |
+| 4 | 6 min 30 s | 3.8 GiB | Diminishing returns; near 4 GiB limit |
+| 6 | OOM failure | Exceeds limit | Unacceptable |
 
-Với môi trường giống ví dụ, cấu hình hai worker có thể hợp lý hơn bốn worker: thời gian chỉ chậm thêm một chút nhưng có dư RAM cho tải không dự đoán được.
+In an environment like this example, two workers can be wiser than four: runtime is only slightly slower while preserving RAM headroom for unpredictable spikes.
 
-Giới hạn lợi ích tăng tốc còn đến từ phần việc bắt buộc tuần tự. Nếu tỷ lệ thời gian có thể song song hóa là `p` và dùng `N` worker, công thức Amdahl mô tả giới hạn lý tưởng:
+Speedup is also bounded by inherently sequential portions. If the parallelizable fraction of time is `p` using `N` workers, Amdahl's Law defines the theoretical upper bound:
 
 \[
 S(N) \le \frac{1}{(1-p) + \frac{p}{N}}
 \]
 
-Ví dụ `p = 0,8` và `N = 4` thì mức tăng tốc lý tưởng tối đa chỉ là `1/(0,2+0,8/4) = 2,5` lần, ngay cả trước khi tính chi phí scheduling và tranh chấp tài nguyên. Vì vậy không nên kỳ vọng tăng luồng từ hai lên bốn luôn làm thời gian giảm một nửa.
+For instance, with `p = 0.8` and `N = 4`, the maximum theoretical speedup is `1/(0.2+0.8/4) = 2.5x`, even before scheduling overhead and resource contention. Never expect doubling threads from two to four to cut build time in half.
 
-### Phân biệt thứ tự log và độ ổn định artifact
+### Separating Log Ordering from Artifact Determinism
 
-Khi chạy đồng thời, thứ tự các dòng `echo` hoặc log có thể khác giữa hai lần build dù kết quả đúng. Trái lại, nếu nội dung JAR, report hoặc file được tạo khác nhau vì các nhánh ghi đè lẫn nhau, đó là vấn đề nghiêm trọng về race/determinism.
+During concurrent execution, the order of `echo` lines or logs may vary between builds even when outputs are valid. By contrast, if generated JARs, reports, or files vary because branches overwrite one another, that is a serious race/determinism bug.
 
-Muốn log dễ truy vết, đặt tiền tố tên nhánh và ghi log riêng cho từng phần việc; sau điểm chờ có thể gom log theo một thứ tự xác định nếu cần. Đừng dùng việc log có thứ tự ngẫu nhiên làm bằng chứng rằng task đang chạy sai.
+For readable logs, prefix branch names and write per-task logs; after the join point, aggregate logs in a deterministic order if desired. Do not cite shuffled log lines as proof that tasks ran incorrectly.
 
-## 12. Khi nào nên để tuần tự?
+## 12. When Should You Keep Execution Sequential?
 
-Song song không phải cấu hình mặc định tối ưu cho mọi target. Nên giữ tuần tự nếu:
+Parallelism is not the optimal default for every target. Keep execution sequential when:
 
-- Task sau cần sản phẩm mới tạo của task trước (như compile rồi package).
-- Nhiều task bắt buộc dùng cùng DB schema, chung port, chung thư mục hoặc công cụ không hỗ trợ chạy đồng thời.
-- Tác vụ đã chiếm gần hết tài nguyên máy khi chạy một mình.
-- Task bên thứ ba thay đổi trạng thái chung trong JVM và không có cam kết thread safety.
-- Một hoạt động xuất bản/phát hành cần tính độc quyền hoặc thứ tự rõ ràng.
-- Chi phí tạo thread, process hoặc điều phối lớn hơn thời gian công việc thực tế.
+- A later task needs newly generated output from an earlier task (e.g., compile then package).
+- Multiple tasks must share a DB schema, port, directory, or non-concurrent tool.
+- A single task already saturates nearly all machine resources on its own.
+- Third-party tasks mutate shared JVM state without guaranteed thread safety.
+- Publishing or release operations require exclusivity or strict ordering.
+- Thread/process creation and coordination overhead exceed actual task duration.
 
-Ví dụ, nếu hai task chỉ mất vài mili giây mỗi task, tạo cơ chế điều phối song song thường không tạo lợi ích đáng kể. Dành parallel cho công việc đủ lớn, độc lập và có thể kiểm soát tài nguyên.
+For example, if two tasks take only a few milliseconds each, parallel orchestration rarely pays off. Reserve `<parallel>` for substantial, independent workloads with controllable resource budgets.
 
-## 13. Mẫu vận hành trên CI
+## 13. CI Operational Pattern
 
-Một pipeline có thể chia thành ba giai đoạn:
+A pipeline can be structured into three phases:
 
 ```text
-1. Prepare (tuần tự)
-   - Checkout source, xác định JDK/Ant/dependency
-   - Clean output cũ, tạo thư mục staging
-   - Cấp cấu hình và giới hạn worker cho job
+1. Prepare (sequential)
+   - Check out source, resolve JDK/Ant/dependencies
+   - Clean old outputs, create staging directories
+   - Pass configuration and worker limits to the job
 
-2. Parallel work (có giới hạn)
-   - Mỗi nhánh sở hữu output, temp, report riêng
-   - Chỉ đọc input ổn định
-   - Theo dõi RAM/CPU/I/O, lỗi và timeout
+2. Parallel work (bounded)
+   - Each branch owns separate output, temp, and report dirs
+   - Read only stable inputs
+   - Monitor RAM/CPU/I/O, failures, and timeouts
 
-3. Join / Verify / Publish (tuần tự)
-   - Chờ và kiểm tra tất cả nhánh thành công
-   - Gộp report/artifact theo quy tắc rõ ràng
-   - Chỉ publish kết quả hoàn chỉnh
+3. Join / Verify / Publish (sequential)
+   - Wait for and verify all branches succeeded
+   - Merge reports/artifacts using explicit rules
+   - Publish only complete, verified results
 ```
 
-Khi CI có nhiều job chạy đồng thời trên cùng runner hoặc cùng dịch vụ ngoài, ngân sách không chỉ nằm bên trong một `build.xml`. Ví dụ bốn job Ant, mỗi job mở ba nhánh test có thể tạo mười hai nhóm test cạnh tranh trên một database nếu không có cơ chế phân vùng hoặc limit ở cấp CI.
+When CI runs multiple jobs concurrently on the same runner or against shared external services, the budget extends beyond a single `build.xml`. Four Ant jobs each running three test branches can hit a shared database with twelve concurrent test suites unless partitioned or capped at the CI level.
 
-Nếu cần giới hạn tài nguyên cứng, dùng quota CPU/memory, giới hạn concurrency và timeout của hệ điều hành/container/CI kết hợp với `threadCount` của Ant. Ant tự nó không phải bộ quản lý tài nguyên toàn hệ thống.
+To enforce hard resource limits, combine OS/container/CI CPU/memory quotas, concurrency caps, and timeouts with Ant's `threadCount`. Ant itself is not a system-wide resource manager.
 
-## 14. Các tình huống xử lý nhanh
+## 14. Quick Troubleshooting Scenarios
 
-**Tăng `threadCount` nhưng build chậm hơn.** Kiểm tra CPU saturation, swap, disk I/O và việc các nhánh có đang tải dependency hoặc tạo quá nhiều JVM cùng lúc. Giảm concurrency và đo lại từng giai đoạn, thay vì chỉ nhìn tổng số thread.
+**Raising `threadCount` made the build slower.** Check CPU saturation, swapping, disk I/O, and whether branches are downloading dependencies or launching too many JVMs simultaneously. Lower concurrency and re-measure per stage rather than looking only at thread counts.
 
-**Build lỗi ngẫu nhiên, chạy lại thì qua.** Kiểm tra file output trùng, shared test database, port, report, cache ghi chung và tool không thread-safe. Thử chạy `-Dparallel.workers=1` để cô lập tác động của concurrency, rồi tách tài nguyên trước khi tăng trở lại.
+**Build fails randomly, passes on retry.** Check for colliding output paths, shared test databases, ports, reports, shared writable caches, and non-thread-safe tools. Test `-Dparallel.workers=1` to isolate concurrency effects, then partition shared resources before raising concurrency again.
 
-**Có `threadCount="2"` nhưng máy vẫn có hàng chục thread.** Ant JVM và công cụ con tự tạo thread; `threadCount` giới hạn các task con do khối `parallel` điều phối. Hãy xem tổng số JVM, thread pool bên trong test runner và các khối parallel lồng nhau.
+**`threadCount="2"` is set, yet dozens of threads appear.** Ant's JVM and child tools spawn their own threads; `threadCount` caps only the direct child tasks orchestrated by that `parallel` block. Audit total JVMs, test-runner thread pools, and nested parallel blocks.
 
-**Một nhánh fail, nhánh khác vẫn để lại file.** Lỗi không rollback hệ thống file. Sử dụng staging/output riêng và chỉ tiến tới bước publish khi khối parallel thành công; đừng công bố artifact có thể đang dang dở.
+**One branch fails, leaving files from another branch.** Failures do not roll back the filesystem. Use isolated staging/output directories and proceed to publishing only after the parallel block succeeds; never publish potentially incomplete artifacts.
 
-**Chỉ một số integration test có thể chạy song song.** Tách nhóm test dựa trên tài nguyên chung: nhóm dùng server/DB độc quyền chạy tuần tự, nhóm có instance/port riêng chạy theo mức giới hạn đã đo được.
+**Only some integration tests can run in parallel.** Partition suites by shared resources: run suites needing exclusive server/DB access sequentially, and run suites with isolated instances/ports concurrently within measured limits.
 
-**Muốn chạy theo đúng thứ tự A rồi B dù đang dùng parallel.** Nếu B phụ thuộc A, hai bước phải đặt trong cùng `<sequential>` hoặc thành các target tuần tự. Parallel nên diễn tả những công việc **không cần thứ tự tương đối**.
+**Want step A strictly before step B inside `parallel`.** If B depends on A, place both inside the same `<sequential>` block or model them as sequential targets. `<parallel>` should represent work **with no relative ordering requirement**.
 
-## 15. Nguyên tắc thiết kế cuối cùng
+## 15. Final Design Principles
 
-Một cấu hình `<parallel>` tốt đáp ứng đồng thời ba điều kiện:
+A sound `<parallel>` configuration satisfies three conditions simultaneously:
 
-1. **Quan hệ dependency đúng:** task chỉ được chạy song song khi không cần kết quả chưa hoàn tất của task khác.
-2. **Tài nguyên có ngân sách:** số nhánh, JVM con và worker nội bộ được tính theo CPU, RAM, I/O và dịch vụ thực tế.
-3. **Không tranh chấp ghi:** mỗi nhánh có output và tài nguyên mutable riêng; bước gộp hoặc publish nằm sau điểm chờ và sau kiểm tra thành công.
+1. **Valid dependencies:** tasks run concurrently only when none depends on unfinished results of another.
+2. **Budgeted resources:** branch counts, child JVMs, and internal workers fit real CPU, RAM, I/O, and service capacity.
+3. **No write contention:** each branch owns isolated outputs and mutable resources; merging or publishing happens after the join barrier and success checks.
 
-Hãy xem `threadCount` như một **giới hạn điều phối**, không phải bảo đảm tuyệt đối về hiệu năng hoặc an toàn. Hiệu năng tốt đến từ việc chọn đúng phần việc độc lập, đo tải thực tế và kiểm soát mọi tài nguyên mà các nhánh có thể tranh chấp.
+Treat `threadCount` as an **orchestration cap**, not an automatic guarantee of speed or safety. Reliable performance comes from isolating genuinely independent work, measuring real load, and controlling every resource branches could contend over.

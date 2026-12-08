@@ -1,60 +1,60 @@
-# Mô hình hóa đường đi và chi phí trên mạng
+# Modeling Network Paths and Costs
 
-Trong các bài toán thuật toán, “mạng” có thể là hệ thống đường bộ, đường bay, viễn thông, chuyển hàng hoặc một lưới trạng thái. **Mô hình hóa đúng** nghĩa là chỉ ra đỉnh, cạnh, hướng, chi phí, trạng thái, điều kiện kết thúc và ràng buộc trước khi chọn thuật toán. Một lời giải Dijkstra cài đúng trên **đồ thị sai** vẫn trả lời sai bài toán thực tế.
+In algorithmic problems, a "network" can represent a road system, flight network, telecommunications, package delivery, or a state grid. **Proper modeling** means identifying vertices, edges, direction, costs, states, termination conditions, and constraints before choosing an algorithm. A correctly implemented Dijkstra running on the **wrong graph** still answers the real problem incorrectly.
 
-Bài **“Mô hình hóa đường đi và chi phí trên mạng”**, nhóm **Thực hành tổng hợp** của Computer Science Algorithms, trình bày quy trình chuyển mô tả thực tế sang đồ thị và chứng minh tính đúng của phép chuyển mô hình. Ví dụ trung tâm: mạng đường một chiều, mỗi cạnh có **chi phí đi lại** và **phí qua trạm**, người đi có thể dùng một phiếu miễn phí trạm ở tối đa một cạnh. Bài phân biệt ba chính sách: **không dùng phiếu, được dùng hoặc không, và bắt buộc dùng đúng một lần**; thiết kế đồ thị trạng thái hai lớp và giải bằng Dijkstra.
+This lesson, **"Modeling Network Paths and Costs"** in the **Integrated Practice** group of Computer Science Algorithms, presents a workflow for translating real-world descriptions into graphs and proving the correctness of the model transformation. Central example: a directed road network where each edge has a **travel cost** and a **toll**, and the traveler has a voucher waiving the toll on at most one edge. The lesson distinguishes three policies: **voucher forbidden, optional, and required exactly once**; designs a two-layer state graph; and solves it with Dijkstra.
 
-Mã Java 17+ độc lập đi kèm dùng `BigInteger` để không tràn số, khôi phục đường đi, kiểm tra từng cạnh và đối chiếu với oracle Bellman–Ford độc lập. Test đã chạy thành công trên **4.096 cấu hình mạng vét cạn**, **600 mạng có seed**, **mạng chuỗi 2.500 đỉnh** cùng các giá trị `Long.MAX_VALUE`.
+The accompanying standalone Java 17+ code uses `BigInteger` to prevent overflow, reconstructs the path, validates every edge, and cross-checks against an independent Bellman–Ford oracle. Tests pass on **4,096 exhaustive network configurations**, **600 seeded networks**, a **2,500-vertex chain network**, and `Long.MAX_VALUE` edge costs.
 
-## 1. Dịch một đề bài thành mô hình
+## 1. Translating a Problem Statement into a Model
 
-Giả sử đề cho n thành phố và các tuyến đường **một chiều**. Mỗi cạnh u→v có hai thuộc tính không âm: `travel` và `toll`. Tổng chi phí bình thường là `travel+toll`. Người đi có **một** phiếu có thể miễn `toll` của **một lần qua cạnh**, không miễn `travel`. Hỏi chi phí tối thiểu từ s tới t.
+Suppose there are n cities and **one-way** roads. Each edge u→v has two non-negative attributes: `travel` and `toll`. Normal cost is `travel+toll`. The traveler has **one** voucher that can waive `toll` for **a single edge traversal**, without waiving `travel`. Find the minimum cost from s to t.
 
-Trước khi lập trình cần xác định:
+Before coding, identify:
 
-- **Đỉnh V:** một thành phố, từ 0 tới n−1.
-- **Cạnh E:** tuyến đường hợp lệ từ `from` tới `to`, có hướng.
-- **Trọng số:** giá qua một cạnh bình thường là `travel+toll`.
-- **Hành động ưu đãi:** một lần đổi trọng số cạnh thành chỉ `travel`.
-- **Lịch sử quan trọng:** còn phiếu hay đã dùng phiếu.
-- **Đích hợp lệ:** phụ thuộc yêu cầu có bắt buộc dùng phiếu không.
+- **Vertices V:** one city, numbered 0 to n−1.
+- **Edges E:** valid directed roads from `from` to `to`.
+- **Weights:** normal traversal cost is `travel+toll`.
+- **Discount action:** once changing an edge's weight to `travel` only.
+- **Relevant history:** whether the voucher is still available or already used.
+- **Valid destination:** depends on whether using the voucher is mandatory.
 
-Nếu đề hỏi đường đi **ngắn nhất theo số chặng**, BFS có thể đủ. Nhưng ở đây chi phí cạnh khác nhau, và trạng thái sử dụng phiếu thay đổi lựa chọn tương lai, nên **BFS trên thành phố đơn thuần không đúng mô hình**.
+If the problem asked for the **shortest path by hop count**, BFS would suffice. Here, however, edge costs differ and voucher usage status changes future choices, so **plain BFS on cities is the wrong model**.
 
-## 2. Đỉnh nên biểu diễn điều gì?
+## 2. What Should a Vertex Represent?
 
-Một đỉnh không nhất thiết chỉ là địa điểm. Trong đường bộ, đó có thể là ngã tư. Trong mạng tàu, có thể là `(ga,tuyến)` để biểu diễn việc đổi tuyến. Trong bài có nhiên liệu, có thể là `(địa điểm,lượng_xăng_còn)`. Trong bài vé một lần, dùng `(thành_phố,đã_sử_dụng_vé)`.
+A vertex does not have to represent only a physical location. In road networks it might be an intersection. In transit networks it might be `(station,line)` to model line transfers. With fuel limits it might be `(location,remaining_fuel)`. For a single-use voucher, use `(city,voucher_used)`.
 
-Quy tắc thiết kế trạng thái: **hai lịch sử có cùng đỉnh chỉ được nhập làm một nếu chúng có các hành động hợp lệ và chi phí tương lai tương đương**. Nếu hai người cùng tới thành phố v nhưng một người đã dùng ưu đãi còn người kia chưa, họ không nhất thiết có cùng chi phí tốt nhất từ v tới t. Không thể chỉ lưu một `dist[v]` và vứt bỏ phần thông tin này.
+State design rule: **two histories arriving at the same vertex may be merged only if they share identical valid actions and equivalent future costs**. If two travelers reach city v, one having spent the voucher and the other still holding it, they do not necessarily have the same best remaining cost from v to t. You cannot store a single `dist[v]` and discard that information.
 
-## 3. Hướng, cạnh song song và self-loop
+## 3. Direction, Parallel Edges, and Self-Loops
 
-Một tuyến từ u sang v **không tự tạo** tuyến ngược v sang u. Với đường hai chiều, đề có thể yêu cầu thêm hai cạnh, đôi khi hai chiều có phí khác nhau.
+A road from u to v **does not imply** a reverse road from v to u. For two-way roads, the spec may require adding two directed edges, sometimes with different directional costs.
 
-Mạng cũng có thể có **cạnh song song** cùng u→v nhưng khác chi phí. Không được xóa cạnh chỉ vì “đã có tuyến giữa hai đỉnh”: tuyến nhanh nhưng toll cao có thể rất tốt sau khi dùng phiếu, còn tuyến chậm không toll tốt hơn khi chưa có phiếu.
+Networks can also contain **parallel edges** between the same u→v with different costs. Do not delete an edge just because "a road between those two vertices already exists": a fast road with a high toll may be ideal when using the voucher, whereas a slower toll-free road is better without it.
 
-**Self-loop** u→u có thể là chờ hoặc đi một vòng. Trong bài chi phí không âm và phiếu tùy chọn, đi vòng không cần thiết để giảm chi phí; nhưng nếu **bắt buộc dùng phiếu** và s=t, một chu trình có thể tạo đường đi hợp lệ có sử dụng phiếu. Do đó không nên loại self-loop nếu đề chưa cấm.
+A **self-loop** u→u could represent waiting or taking a loop. With non-negative costs and an optional voucher, taking a loop is unnecessary to lower cost; however, if **voucher use is required** and s=t, a cycle can form a valid path that spends the voucher. Therefore, do not reject self-loops unless forbidden by the specification.
 
-## 4. Tính cộng được của chi phí và đơn vị đo
+## 4. Additivity of Costs and Units of Measurement
 
-Một đường đi gồm các cạnh e1,e2,...,ek, có chi phí thông thường:
+A path consisting of edges e1,e2,...,ek has normal cost:
 
 ~~~text
 C(path) = sum_(i=1)^k cost(e_i).
 cost(e) = travel(e)+toll(e).
 ~~~
 
-Chỉ cộng trực tiếp khi `travel` và `toll` được đề cho **cùng đơn vị chi phí**, hoặc có tỷ lệ quy đổi nhất quán. Nếu travel là **phút** và toll là **đồng**, cộng trực tiếp chúng là sai thứ nguyên.
+Add them directly only when `travel` and `toll` are given in the **same cost unit**, or have a consistent conversion rate. If travel is in **minutes** and toll is in **dollars**, adding them raw is dimensionally invalid.
 
-Ví dụ muốn tối ưu **chi phí tổng hợp** có thể định nghĩa `cost = alpha*minutes + money`, trong đó alpha là mức định giá thời gian. Nếu đề muốn **tối thiểu thời gian nhưng phí ≤B**, đó là bài có ràng buộc tài nguyên, không đơn giản là một phép cộng với alpha tùy ý.
+For example, optimizing a **combined cost** might define `cost = alpha*minutes + money`, where alpha prices time. If the problem asks to **minimize time subject to toll ≤B**, that is a resource-constrained problem, not simply adding with an arbitrary alpha.
 
-Cũng cần phân biệt **chi phí mỗi lần đi qua cạnh** với **chi phí cố định mở tuyến** hoặc giá theo khối lượng. Đường đi ngắn nhất chuẩn chỉ cộng trọng số những cạnh được sử dụng.
+Also distinguish **per-traversal edge cost** from **fixed edge-opening cost** or flow-dependent pricing. Standard shortest path sums only the weights of traversed edges.
 
-## 5. Mạng năm thành phố làm ví dụ
+## 5. Five-City Example Network
 
-Cho mạng có hướng với nguồn s=0 và đích t=4:
+Given a directed network with source s=0 and target t=4:
 
-| Cạnh | Travel | Toll | Giá thường |
+| Edge | Travel | Toll | Normal cost |
 | --- | ---: | ---: | ---: |
 | 0→1 | 3 | 8 | 11 |
 | 1→4 | 4 | 1 | 5 |
@@ -64,7 +64,7 @@ Cho mạng có hướng với nguồn s=0 và đích t=4:
 | 0→4 | 20 | 0 | 20 |
 | 1→3 | 2 | 0 | 2 |
 
-Các tuyến không dùng phiếu:
+Routes without voucher:
 
 ~~~text
 0->1->4:       11+5 = 16.
@@ -73,51 +73,51 @@ Các tuyến không dùng phiếu:
 0->4:          20.
 ~~~
 
-Vì vậy giá thường tối ưu bằng **16** theo 0→1→4.
+Thus the optimal normal cost is **16** via 0→1→4.
 
-Khi dùng phiếu trên cạnh 0→1, giá còn 3+5=**8**. Khi dùng phiếu trên cạnh 2→3, tuyến 0→2→3→4 cũng có giá 2+2+4=**8**. Có nhiều tuyến đồng tối ưu; đáp án chi phí là 8, còn tuyến nào được phục hồi có thể phụ thuộc thứ tự cạnh và cách giải quyết hòa.
+Using the voucher on edge 0→1 gives cost 3+5=**8**. Using the voucher on edge 2→3 gives route 0→2→3→4 with cost 2+2+4=**8**. Multiple routes tie for optimal; the optimal cost is 8, while which route gets reconstructed depends on edge order and tie-breaking.
 
-## 6. Vì sao tham lam trên tuyến thường ngắn nhất có thể sai?
+## 6. Why Greedily Applying the Discount to the Normal Shortest Path Can Fail
 
-Chiến lược “tìm đường bình thường rẻ nhất rồi miễn toll lớn nhất trên đó” không luôn tìm ra tối ưu sau phiếu. Phản ví dụ:
+The strategy "find the cheapest normal path, then waive its largest toll" does not always find the post-voucher optimum. Counterexample:
 
 ~~~text
-Tuyến A: bình thường 10, toll lớn nhất 1.
-Sau giảm: 9.
+Route A: normal 10, max toll 1.
+After discount: 9.
 
-Tuyến B: bình thường 12, toll lớn nhất 9.
-Sau giảm: 3.
+Route B: normal 12, max toll 9.
+After discount: 3.
 ~~~
 
-A thắng khi không ưu đãi, nhưng B thắng khi có ưu đãi. Vì vậy phải **chọn đường và chọn cạnh dùng phiếu đồng thời**, hoặc biến việc sử dụng phiếu thành trạng thái để áp thuật toán đường đi ngắn nhất.
+A wins without a voucher, but B wins with a voucher. Therefore you must **choose the route and the discounted edge jointly**, or encode voucher usage into the state and run shortest path on the expanded graph.
 
-## 7. Đồ thị trạng thái hai lớp
+## 7. Two-Layer State Graph
 
-Với mỗi đỉnh v tạo hai đỉnh logic:
+For each vertex v create two logical vertices:
 
 ~~~text
-(v,0): chưa dùng phiếu.
-(v,1): đã dùng phiếu.
+(v,0): voucher not yet used.
+(v,1): voucher already used.
 ~~~
 
-Trên mỗi Road u→v, travel=a, toll=b, thêm chuyển tiếp:
+For each Road u→v with travel=a, toll=b, add transitions:
 
 ~~~text
-Không dùng phiếu:
+Without using voucher:
   (u,0) -> (v,0), cost=a+b.
   (u,1) -> (v,1), cost=a+b.
 
-Dùng phiếu:
+Using voucher:
   (u,0) -> (v,1), cost=a.
 ~~~
 
-Không tạo đường 1→0 vì đã dùng phiếu không thể lấy lại. Không có chuyển 1→1 giá a vì phiếu không thể dùng hai lần. Mỗi cạnh gốc tạo tối đa 3 cạnh trạng thái, nên số cạnh vẫn O(E), số đỉnh là **2V**.
+There is no 1→0 transition because a spent voucher cannot be reclaimed. There is no 1→1 transition of cost `a` because the voucher cannot be used twice. Each original edge generates at most 3 state edges, so edge count remains O(E) and vertex count is **2V**.
 
-Có thể mã hóa `state = 2*v+used`; lấy lại `v=state/2`, `used=state%2`. Code kiểm giới hạn số đỉnh để `2*n` không tràn chỉ số int.
+You can encode `state = 2*v+used`; recovering `v=state/2`, `used=state%2`. The code validates vertex count so `2*n` does not overflow `int` indexing.
 
-## 8. Chính sách kết thúc: FORBIDDEN, OPTIONAL, REQUIRED
+## 8. Termination Policies: FORBIDDEN, OPTIONAL, REQUIRED
 
-Chương trình khai báo:
+The program declares:
 
 ~~~java
 public enum CouponPolicy {
@@ -125,200 +125,200 @@ public enum CouponPolicy {
 }
 ~~~
 
-Xuất phát từ `(s,0)`.
+Starting from `(s,0)`:
 
-- `FORBIDDEN`: không có cạnh dùng phiếu; chỉ nhận đích `(t,0)`.
-- `OPTIONAL`: có thể dùng 0 hoặc 1 phiếu; chọn tối ưu trong `(t,0)` và `(t,1)`.
-- `REQUIRED`: phải dùng đúng một phiếu; chỉ nhận `(t,1)`.
+- `FORBIDDEN`: no voucher transitions; accept only target `(t,0)`.
+- `OPTIONAL`: may use 0 or 1 voucher; pick the better of `(t,0)` and `(t,1)`.
+- `REQUIRED`: must use exactly one voucher; accept only `(t,1)`.
 
-Đây là ba **bài toán khác nhau**, dù cùng mạng. Nếu s=t và không có cạnh, `OPTIONAL` trả đường rỗng giá 0, `REQUIRED` báo không có đường hợp lệ. Nếu có chu trình, `REQUIRED` đôi khi có thể đi vòng để dùng phiếu rồi quay lại.
+These are three **distinct problems** on the same network. If s=t and there are no edges, `OPTIONAL` returns an empty route of cost 0, whereas `REQUIRED` reports no valid route. If cycles exist, `REQUIRED` can sometimes traverse a loop to spend the voucher and return.
 
-## 9. Đường đi ngắn nhất trên đồ thị mở rộng
+## 9. Shortest Path on the Expanded Graph
 
-Các cạnh trạng thái đều **không âm** vì `travel>=0` và `toll>=0`. Ta có thể chạy **Dijkstra** trên 2V trạng thái:
+All state edges are **non-negative** because `travel>=0` and `toll>=0`. We can run **Dijkstra** on the 2V states:
 
 ~~~text
 dist[(s,0)] = 0.
-dist[các trạng thái khác] = chưa thể tới.
-PriorityQueue theo khoảng cách nhỏ nhất.
+dist[other states] = unreachable.
+PriorityQueue ordered by smallest distance.
 
-Khi lấy (u,used) với giá d:
-  Với mỗi Road u->v:
+When popping (u,used) with cost d:
+  For each Road u->v:
     relax((v,used), d+travel+toll).
-    Nếu used==0 và được dùng phiếu:
+    If used==0 and voucher allowed:
       relax((v,1), d+travel).
 ~~~
 
-Trong Java, heap lưu các cặp `(state,cost)`. Mỗi khi khoảng cách tốt hơn, thêm một entry mới; nếu một entry cũ được pop nhưng cost không còn bằng dist, bỏ qua. Đây là chiến lược **lazy deletion**, không cần hỗ trợ decrease-key trực tiếp.
+In Java, the heap stores `(state,cost)` entries. Whenever a better distance is found, push a new entry; when an older entry is popped whose cost no longer equals `dist`, ignore it. This is **lazy deletion**, avoiding explicit decrease-key.
 
-## 10. Bất biến chứng minh Dijkstra đúng
+## 10. Invariant Proving Dijkstra Correct
 
-Dijkstra dựa trên giả thiết mọi trọng số cạnh không âm: khi trạng thái u được pop với khoảng cách còn hợp lệ nhỏ nhất, không thể có một đường đi rẻ hơn tới u qua các trạng thái chưa được xử lý. Nếu có, tiền tố đầu tiên của đường đó đi vào vùng chưa xử lý sẽ có khoảng cách không lớn hơn chi phí tới u, mâu thuẫn với lựa chọn min-heap.
+Dijkstra relies on non-negative edge weights: when state u is popped with the smallest valid distance, no cheaper path to u can pass through unprocessed states. Otherwise, the first prefix of that path entering the unprocessed region would already have distance no greater than u's cost, contradicting the min-heap choice.
 
-Vì đồ thị mở rộng biểu diễn **tất cả và chỉ những** bước đi hợp lệ của mô hình có phiếu, khoảng cách Dijkstra tới `(t,used)` là chi phí thấp nhất trong các hành trình kết thúc với đúng trạng thái phiếu ấy.
+Because the expanded graph represents **all and only** valid transitions of the voucher model, Dijkstra's distance to `(t,used)` is the minimum cost among journeys ending in that exact voucher state.
 
-Nếu cạnh âm, kết luận trên không còn áp dụng: một cạnh có thể làm một trạng thái tưởng đã tối ưu trở nên rẻ hơn sau đó. Vì vậy phần cài đặt chính **từ chối travel/toll âm**; không lách validation để dùng Dijkstra cho mạng hoàn tiền âm.
+If negative edges exist, this conclusion breaks: a later negative edge can make an already-popped state cheaper. Hence the main implementation **rejects negative travel/toll**; never bypass validation to run Dijkstra on negative-cost networks.
 
-## 11. Chứng minh tương đương hai mô hình
+## 11. Proof of Equivalence Between the Two Models
 
-**Từ hành trình thực sang đường trạng thái:** bắt đầu `(s,0)`. Mỗi Road không dùng phiếu tạo bước `(u,used)->(v,used)` giá `travel+toll`. Lần duy nhất dùng phiếu tạo bước `(u,0)->(v,1)` giá `travel`. Không có lần dùng phiếu thứ hai. Mỗi hành trình hợp lệ ánh xạ thành một đường trong graph trạng thái **bảo toàn tổng chi phí**.
+**From real journey to state path:** start at `(s,0)`. Each unwaived Road gives step `(u,used)->(v,used)` of cost `travel+toll`. The single waived Road gives step `(u,0)->(v,1)` of cost `travel`. No second waiver is possible. Every valid journey maps to a state-graph path **preserving total cost**.
 
-**Từ đường trạng thái về hành trình thực:** từng cạnh trạng thái được tạo từ một Road có thật. Bỏ phần bit `used` ta có hành trình trong mạng gốc. Vì trạng thái không chuyển từ 1 về 0, nhiều nhất một cạnh có giá được miễn toll. Tổng trọng số đường trạng thái đúng bằng tổng chi phí người đi thực trả.
+**From state path to real journey:** every state edge originates from a real Road. Dropping the `used` bit yields a path in the original network. Because state never transitions from 1 to 0, at most one edge has its toll waived. Total state-path weight equals total cost paid by the traveler.
 
-Hai chiều tương ứng này bảo đảm việc tìm đường ngắn nhất đến đích trạng thái theo chính sách là **đúng bài toán gốc**, không chỉ đúng với một mô hình gần giống.
+This two-way correspondence guarantees that finding the shortest path to target states per policy solves the **exact original problem**, not an approximation.
 
-## 12. Truy vết lời giải và kiểm tra đường đi
+## 12. Path Reconstruction and Route Verification
 
-Không chỉ cần cost; nhiều đề yêu cầu in **lộ trình và vị trí dùng phiếu**. Khi relax tốt hơn, code lưu `Parent` gồm trạng thái trước, Road gốc và cờ `waived`. Sau khi chọn trạng thái đích, lần ngược Parent tới `(s,0)`, đảo danh sách để ra các `Leg`.
+Often cost alone is not enough; problems require printing the **route and where the voucher was used**. Whenever relaxation improves distance, the code records `Parent` storing previous state, original Road, and `waived` flag. After picking the target state, walk backward via `Parent` to `(s,0)` and reverse the list to produce `Leg` objects.
 
-Một `Route` chứa:
+A `Route` holds:
 
 ~~~text
 cost: BigInteger.
 couponUsed: true/false.
-legs: danh sách các đoạn từ source tới target.
+legs: list of legs from source to target.
 ~~~
 
-Kiểm thử của code xác minh tất cả leg liên tục, Road thực sự tồn tại, mỗi leg tính đúng travel/toll, phiếu xuất hiện tối đa một lần, điều kiện FORBIDDEN/REQUIRED được giữ, và tính lại tổng BigInteger bằng cost in ra.
+The code's test suite verifies all legs are contiguous, each Road actually exists, each leg computes travel/toll accurately, the voucher appears at most once, FORBIDDEN/REQUIRED constraints hold, and the recomputed `BigInteger` sum matches the reported cost.
 
-Một chi phí đúng không có nghĩa đường được in ra đúng. **Kiểm tra đường đi độc lập** là bước cần thiết khi lời giải yêu cầu truy vết.
+A correct cost does not guarantee the printed path is valid. **Independent route verification** is essential whenever path reconstruction is required.
 
-## 13. Cạnh song song, bằng chi phí và vòng 0
+## 13. Parallel Edges, Tied Costs, and Zero-Cost Cycles
 
-Có thể có nhiều Road cùng u,v. Cần giữ riêng vì toll và travel khác nhau; sau phiếu, thứ tự lựa chọn có thể đảo.
+Multiple Roads may share the same u,v. Keep them separate because their `toll` and `travel` differ; after applying a voucher, their relative ranking can flip.
 
-Cạnh giá 0 và chu trình giá 0 cũng hợp lệ. Code chỉ cập nhật parent khi ứng viên có giá **nhỏ hơn** dist hiện có, không cập nhật khi bằng nhau. Điều này tránh đảo parent liên tục trên các chu trình 0 và giúp kết quả truy vết ổn định.
+Zero-cost edges and zero-cost cycles are also valid. The code updates `parent` only when a candidate is **strictly less than** the current `dist`, not on equality. This prevents endless parent flipping around zero cycles and keeps reconstruction deterministic.
 
-Khi nhiều hành trình cùng rẻ nhất, đề thường chấp nhận bất kỳ tuyến nào. Nếu đề yêu cầu **ít cạnh nhất trong những tuyến đồng chi phí**, phải mở rộng tiêu chí so sánh (ví dụ cặp `(cost,edgeCount)`) và chứng minh thuật toán mới theo thứ tự lexicographic. Không thể mặc nhiên cho rằng Dijkstra hiện tại chọn ít cạnh nhất.
+When multiple journeys tie for cheapest, problems typically accept any one of them. If a problem asks for the **fewest edges among tied minimum-cost paths**, extend the comparison key (e.g., `(cost,edgeCount)`) and prove the algorithm under lexicographic order. Never assume plain Dijkstra picks the fewest edges.
 
-## 14. BigInteger và tràn số chi phí
+## 14. BigInteger and Cost Overflow
 
-Hai long không âm có thể cộng thành một số vượt Long.MAX_VALUE. Khi `travel=Long.MAX_VALUE`, `toll=Long.MAX_VALUE`, cộng long thô sẽ overflow; trong Dijkstra, một cost âm giả làm hỏng mọi giả thiết.
+Two non-negative `long` values can sum past `Long.MAX_VALUE`. With `travel=Long.MAX_VALUE` and `toll=Long.MAX_VALUE`, raw `long` addition overflows; in Dijkstra, a wrapped negative cost breaks all invariants.
 
-Bản Java chuyển từng thành phần sang **BigInteger trước khi cộng**. Khoảng cách là `BigInteger[]`, phần tử `null` nghĩa là chưa thể đến. Không sử dụng sentinel `INF=Long.MAX_VALUE` vì một đường đi có thể có **chi phí đúng bằng** giá trị đó.
+The Java implementation converts each component to **`BigInteger` before adding**. Distances are stored in `BigInteger[]`, where `null` means unreachable. It avoids sentinel `INF=Long.MAX_VALUE` because a valid path can have **exact cost** equal to that value.
 
 ~~~text
-Road duy nhất:
+Single Road:
 travel=9223372036854775807.
 toll=9223372036854775807.
 
-Giá không phiếu:
+Cost without voucher:
 18446744073709551614.
 
-Giá khi miễn toll:
+Cost with toll waived:
 9223372036854775807.
 ~~~
 
-Chương trình chạy và tính chính xác cả hai. Với mạng lớn, BigInteger có overhead về bit arithmetic/heap; nếu đề bảo đảm mọi phép cộng an toàn trong long, có thể dùng long với `Math.addExact` hoặc kiểm giới hạn nhưng phải công bố chính sách overflow.
+The program runs and computes both accurately. On massive graphs, `BigInteger` adds bit-arithmetic and heap allocation overhead; if the problem guarantees all sums fit in `long`, you can use `long` with `Math.addExact` or explicit overflow checks, provided you document the overflow policy.
 
-## 15. Không liên thông và nguồn bằng đích
+## 15. Unreachable Targets and Source Equals Target
 
-Một truy vấn **không tới được** trả `Optional.empty()`; không trả 0 vì 0 là một chi phí hợp lệ (đường rỗng hoặc đường giá 0). Trường hợp source=target, FORBIDDEN/OPTIONAL có đường rỗng giá 0, còn REQUIRED chỉ hợp lệ khi có một đường đi có dùng phiếu quay lại đích.
+An **unreachable** query returns `Optional.empty()`; do not return 0 because 0 is a valid cost (empty path or zero-cost edges). When source=target, FORBIDDEN and OPTIONAL have a zero-cost empty route, whereas REQUIRED is valid only if a route uses the voucher and loops back to the target.
 
-Bản test bao phủ mạng rỗng, đỉnh đơn, cạnh một chiều, self-loop, cạnh trùng và s=t. Đây là các trường hợp rất dễ làm lộ lỗi mô hình trạng thái hoặc điều kiện kết thúc.
+The test suite covers empty networks, single-vertex graphs, one-way edges, self-loops, parallel edges, and s=t. These cases reliably expose state-model or termination bugs.
 
-## 16. Bellman–Ford khi có trọng số âm
+## 16. Bellman–Ford When Negative Weights Exist
 
-Nếu network có cạnh âm, **Dijkstra tiêu chuẩn** không có bảo đảm đúng. Khi không có chu trình âm ảnh hưởng tới đích, Bellman–Ford có thể tìm shortest path bằng cách relax toàn bộ cạnh nhiều lượt.
+If a network has negative edges, **standard Dijkstra** has no correctness guarantee. When no reachable negative cycle affects the target, Bellman–Ford can find shortest paths by relaxing all edges over multiple passes.
 
-Nếu có V' đỉnh, thực hiện tối đa V'−1 lượt; một lượt tiếp theo phát hiện cạnh vẫn giảm được khoảng cách, báo có chu trình âm reachable. Nếu chu trình âm reachable từ nguồn **và có thể tới đích**, có thể lặp lại để làm giá đi xuống âm vô hạn theo mô hình được phép lặp cạnh, nên không tồn tại optimum hữu hạn.
+With V' vertices, perform up to V'−1 passes; an extra pass detecting further relaxation indicates a reachable negative cycle. If a negative cycle is reachable from the source **and can reach the target**, repeating it drives cost to negative infinity when repeated edges are allowed, so no finite optimum exists.
 
-Oracle trong Java dùng **Bellman–Ford độc lập** trên đồ thị hai lớp nhưng test vẫn giới hạn trọng số **không âm**. Oracle này là công cụ kiểm tính đúng của Dijkstra, không phải lời hứa hỗ trợ chi phí âm trong API chính.
+The Java oracle uses an **independent Bellman–Ford** on the two-layer graph, though tests restrict weights to be **non-negative**. This oracle verifies Dijkstra's correctness, not negative-cost support in the primary API.
 
-## 17. Phân biệt BFS, 0–1 BFS, Dijkstra và DAG
+## 17. Distinguishing BFS, 0–1 BFS, Dijkstra, and DAG
 
-| Điều kiện trọng số/cấu trúc | Thuật toán thường phù hợp |
+| Weight / structure condition | Typically suitable algorithm |
 | --- | --- |
-| Mỗi cạnh tính đúng 1 chặng | BFS |
-| Trọng số chỉ 0 hoặc 1 | 0–1 BFS |
-| Trọng số không âm | Dijkstra |
-| DAG, kể cả cạnh âm | Shortest path theo thứ tự topo |
-| Có cạnh âm, không có chu trình âm reachable ảnh hưởng đích | Bellman–Ford hoặc biến thể phù hợp |
-| Mạng có sức chứa và cần chuyển nhiều đơn vị hàng | Flow / min-cost flow, không phải shortest path đơn thuần |
+| Every edge counts as exactly 1 hop | BFS |
+| Edge weights are only 0 or 1 | 0–1 BFS |
+| Non-negative weights | Dijkstra |
+| DAG, even with negative edges | Shortest path via topological order |
+| Negative edges, no reachable negative cycle affecting target | Bellman–Ford or suitable variant |
+| Capacitated network moving multiple units | Flow / min-cost flow, not plain shortest path |
 
-Chọn thuật toán **sau khi đã xây mô hình**. Một bài về “mạng giao thông” có thể là shortest path, max flow, min-cost flow, định tuyến đa mục tiêu hoặc lập lịch, tùy câu hỏi chính xác.
+Choose the algorithm **after building the model**. A "transportation network" problem might be shortest path, max flow, min-cost flow, multi-objective routing, or scheduling depending on the exact question.
 
-## 18. Đường đi so với luồng mạng
+## 18. Paths vs. Network Flows
 
-Shortest path tìm **một hành trình**, chi phí cộng theo từng cạnh. Flow xem **lượng hàng/tín hiệu** đi qua các cạnh với capacity và bảo toàn lưu lượng tại đỉnh trung gian.
+Shortest path finds **a single route**, summing cost per edge. Flow models **quantities of goods/traffic** moving across capacitated edges while conserving flow at intermediate vertices.
 
-Ví dụ cạnh u→v có giá 2 đồng/kiện và sức chứa 5 kiện. Tìm tuyến tốt nhất cho một kiện có thể dùng trọng số 2. Nhưng gửi 100 kiện không thể chỉ nhân chi phí đường rẻ nhất với 100 khi một cạnh sức chứa 5; bài cần **min-cost flow**.
+For example, edge u→v costs 2 per parcel with capacity 5 parcels. Finding the best path for one parcel can use weight 2. Sending 100 parcels cannot simply multiply the cheapest path cost by 100 when an edge has capacity 5; that requires **min-cost flow**.
 
-Không nhầm `edge cost` với `capacity`, `flow` hay `fixed charge`. Bản Java chỉ mô hình hóa chi phí của một tuyến, không quản lý luồng hàng và giới hạn sức chứa.
+Never confuse `edge cost` with `capacity`, `flow`, or `fixed charge`. The Java code models only single-route costs, not commodity flow or capacity limits.
 
-## 19. Mạng đa tiêu chí và ngân sách
+## 19. Multi-Criteria Networks and Budgets
 
-Nếu đề nói “tối thiểu thời gian với phí không vượt B”, một trọng số duy nhất `time+toll` thường không giải được. Có thể mở rộng thành `(v,budgetUsed)`, duy trì nhiều nhãn Pareto `(time,cost)` hoặc dùng một thuật toán constrained shortest path riêng.
+If the problem says "minimize time with toll at most B", a single combined weight `time+toll` generally fails. You can expand state to `(v,budgetUsed)`, maintain Pareto labels `(time,cost)`, or use a dedicated constrained shortest-path algorithm.
 
-Nếu đề nói “ưu tiên ít thời gian nhất, nếu hòa thì ít phí nhất”, có thể tối ưu lexicographic `(time,toll)` với quy tắc cộng và so phù hợp. Nếu đề yêu cầu **không quá k chặng**, thêm số chặng vào trạng thái.
+If the problem says "minimize time first, break ties by lowest toll", optimize lexicographically over `(time,toll)` with matching addition and comparison rules. If the problem requires **at most k edges**, add hop count to the state.
 
-Cần phân biệt chính xác các từ “tối đa”, “ít nhất” và “đúng bằng”. Sai một dấu điều kiện thường khiến thuật toán giải sai ngay cả khi dist được tính hợp lý.
+Distinguish "at most", "at least", and "exactly" precisely. One wrong inequality sign breaks correctness even when distances look plausible.
 
-## 20. Mạng phụ thuộc thời gian
+## 20. Time-Dependent Networks
 
-Nhiều mạng thực tế có travel time phụ thuộc giờ xuất phát hoặc phải chờ chuyến:
+Many real networks have travel times depending on departure time or waiting for schedules:
 
 ~~~text
 arrival = departure + travelTime(edge,departure).
 ~~~
 
-Dijkstra với **trọng số tĩnh** không đủ cho dạng này. Cần mô hình time-expanded graph `(station,time)` hoặc time-dependent shortest path; giả thiết **FIFO** thường quan trọng để bảo đảm xuất phát muộn hơn trên một cạnh không đến sớm hơn nếu không có quyền chờ được tính khác.
+Dijkstra with **static weights** is insufficient here. You need a time-expanded graph `(station,time)` or time-dependent shortest paths; the **FIFO** property is often crucial so departing later on an edge never arrives earlier unless waiting rules are modeled differently.
 
-Ví dụ một chuyến tàu chạy lúc 09:00 và 10:00; người đến ga lúc 09:01 phải chờ gần một giờ, không thể dùng một cạnh luôn có cost=10 phút rồi coi kết quả đúng. Bản Java của bài chỉ xử lý mạng **tĩnh, không có thời gian chờ**.
+For instance, a train runs at 09:00 and 10:00; someone arriving at 09:01 must wait nearly an hour, rather than using a fixed 10-minute edge weight. This lesson's Java code handles **static networks with no waiting times** only.
 
-## 21. Mở rộng trạng thái cho ràng buộc khác
+## 21. Extending State for Other Constraints
 
-Tư duy `(vertex,couponUsed)` áp dụng cho:
+The `(vertex,couponUsed)` pattern generalizes to:
 
-- Được dùng tối đa k vé: `(v,usedCount)` có k+1 lớp.
-- Có tối đa k chìa khóa khác nhau: `(v,keyMask)` có thể tới 2^k trạng thái.
-- Phải ghé một số điểm: `(v,visitedMask)`.
-- Tàu có nhiều loại tuyến: `(station,line)`.
-- Nhiên liệu hữu hạn: `(v,fuelRemaining)`.
-- Đã hoàn thành một bước nhiệm vụ: `(v,phase)`.
+- Up to k vouchers: `(v,usedCount)` with k+1 layers.
+- Up to k distinct keys: `(v,keyMask)` up to 2^k states.
+- Required waypoints: `(v,visitedMask)`.
+- Multi-line transit: `(station,line)`.
+- Finite fuel: `(v,fuelRemaining)`.
+- Task phases completed: `(v,phase)`.
 
-Mỗi chiều trạng thái có chi phí thời gian/bộ nhớ. Trước khi thêm bitmask, cần ước lượng `V * 2^k`; nếu k lớn, phương án có thể bùng nổ. Cũng phải chứng minh các chuyển tiếp mô tả **đủ và chỉ** những hành động hợp lệ.
+Every state dimension adds time and memory cost. Before adding a bitmask, estimate `V * 2^k`; if k is large, the state space can explode. Also prove transitions capture **all and only** valid actions.
 
-## 22. Độ phức tạp của mô hình hai lớp
+## 22. Complexity of the Two-Layer Model
 
-Nếu mạng gốc có V đỉnh và E cạnh:
+If the original network has V vertices and E edges:
 
 ~~~text
 V' = 2V.
 E' <= 3E.
 
-Dijkstra với heap lazy:
+Dijkstra with lazy heap:
   O((V'+E') log(V'+E'+1))
-  phép so/cập nhật heap.
+  heap comparison/update operations.
 
-Gọn hơn:
+Simplified:
   O((V+E) log(V+E+1)).
 ~~~
 
-Bộ nhớ adjacency + dist/parent + heap là O(V+E) theo số object ở mô hình lý thuyết, chưa tính độ dài bit của BigInteger.
+Memory for adjacency + dist/parent + heap is O(V+E) in object count in the theoretical model, excluding `BigInteger` bit lengths.
 
-Oracle Bellman–Ford trên V'≈2V và E'≈3E thường O(V·E); chỉ dùng test nhỏ. Với BigInteger, chi phí thực tế mỗi phép cộng/so phụ thuộc độ dài bit, nhưng về số thao tác heap/relax vẫn như trên.
+The Bellman–Ford oracle on V'≈2V and E'≈3E is typically O(V·E); use it only on small tests. With `BigInteger`, actual cost per addition/comparison depends on bit length, while heap/relax operation counts remain as above.
 
-## 23. Chi tiết chương trình Java và hợp đồng API
+## 23. Java Program Details and API Contract
 
-Đây là một chương trình **Java 17+ tự chứa**:
+This is a **self-contained Java 17+** program:
 
-- `Road`: cạnh có hướng, travel/toll long không âm.
-- `Network`: adjacency list; từ chối đỉnh ngoài miền, travel/toll âm, số đỉnh không hợp lệ.
-- `CouponPolicy`: ba chế độ phiếu.
-- `StateCost`: entry heap theo BigInteger cost và state.
-- `Parent`, `Leg`: phục hồi đường và hành động waived.
-- `Route`: kết quả có `cost`, `couponUsed`, `legs`.
-- `cheapest`: Dijkstra trên 2V trạng thái; trả Optional.empty nếu không có hành trình đúng chính sách.
-- `oracle`: Bellman–Ford độc lập cho kiểm thử.
-- `verifyRoute`: đối chiếu từng leg với mạng gốc và tính lại tổng.
-- `verify`: các test exhaustive/random/stress/invalid.
+- `Road`: directed edge with non-negative `long` travel/toll.
+- `Network`: adjacency list; rejects out-of-range vertices, negative travel/toll, invalid vertex count.
+- `CouponPolicy`: three voucher modes.
+- `StateCost`: heap entry holding `BigInteger` cost and state.
+- `Parent`, `Leg`: reconstructs route and `waived` action.
+- `Route`: result with `cost`, `couponUsed`, `legs`.
+- `cheapest`: Dijkstra on 2V states; returns `Optional.empty` if no policy-compliant route exists.
+- `oracle`: independent Bellman–Ford for testing.
+- `verifyRoute`: checks each leg against the original network and recomputes total cost.
+- `verify`: exhaustive/random/stress/invalid tests.
 
-Đây là mã xử lý **đường đi có phiếu**, không phải một framework mọi loại mạng. Các chi phí tĩnh, phiếu miễn toll của một lần đi qua cạnh và mọi trọng số không âm là **giả thiết bắt buộc**.
+This code handles **paths with a single toll-waiver voucher**, not a universal framework for all network types. Static costs, single-edge toll waiver, and non-negative weights are **mandatory assumptions**.
 
-## 24. Java 17+ hoàn chỉnh
+## 24. Complete Java 17+ Code
 
-Lưu mã sau thành **NetworkPathCostModel.java**. Biên dịch/chạy không cần thư viện ngoài.
+Save the following code as **NetworkPathCostModel.java**. Compiles/runs with no external libraries.
 
 ~~~java
 import java.math.BigInteger;
@@ -716,14 +716,14 @@ public final class NetworkPathCostModel {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac NetworkPathCostModel.java
 java NetworkPathCostModel
 ~~~
 
-**Stdout chính xác quan sát được từ lần chạy Java:**
+**Exact stdout observed from running Java:**
 
 ~~~text
 Normal route cost: 16
@@ -740,146 +740,146 @@ Long chain n=2500: PASS
 Policies, paths, huge costs and invalid inputs: PASS
 ~~~
 
-Với ví dụ có nhiều tuyến đồng hạng, cùng một cost=8 vẫn có thể ứng với đường khác nếu thay đổi thứ tự các cạnh/cách phá hòa. Bản code này in `[0,1,4]`. Trong công cụ JShell kiểm thử xuất hiện diagnostic BOM khi khởi động shell, nhưng chương trình thực thi đã in đủ stdout và vượt qua mọi assertion.
+In examples with tied optimal routes, the same cost=8 could correspond to a different route if edge order or tie-breaking changes. This code prints `[0,1,4]`. In the JShell testing tool a BOM diagnostic appeared when starting the shell, but the executed program printed complete stdout and passed all assertions.
 
-## 25. Kiểm thử vét cạn 4.096 mạng
+## 25. Exhaustive Testing on 4,096 Networks
 
-Mạng ba đỉnh có 3×2=6 cặp cạnh có hướng giữa hai đỉnh phân biệt. Với mỗi cặp, chọn một trong bốn loại:
+A three-vertex network has 3×2=6 ordered pairs of distinct vertices. For each pair, choose one of four types:
 
 ~~~text
-0: vắng cạnh.
+0: absent edge.
 1: travel=0, toll=0.
 2: travel=1, toll=0.
 3: travel=1, toll=2.
 ~~~
 
-Tổng cộng `4^6 = 4096` cấu hình. Với từng cấu hình, kiểm mọi lựa chọn 3 nguồn ×3 đích ×3 chính sách:
+Total `4^6 = 4096` configurations. For each configuration, test all 3 sources × 3 targets × 3 policies:
 
 ~~~text
 4096 * 3 * 3 * 3 = 110592
-lần so sánh Dijkstra với oracle Bellman–Ford.
+comparisons of Dijkstra against the Bellman–Ford oracle.
 ~~~
 
-Oracle không dùng heap và mỗi kết quả còn được kiểm có đường đi hợp lệ. Kết quả: **4.096 mạng PASS**. Các trường hợp có cạnh 0, chu trình, không liên thông và nguồn trùng đích đều xuất hiện.
+The oracle does not use a heap, and every result is further checked for a valid reconstructed route. Result: **4,096 networks PASS**. Cases with zero-weight edges, cycles, disconnection, and source equal to target all appear.
 
-## 26. Kiểm thử 600 mạng ngẫu nhiên và chuỗi dài
+## 26. Testing 600 Random Networks and a Long Chain
 
-Bộ thứ hai dùng `Random(5552026L)`, sinh 600 mạng có 1..7 đỉnh và 0..20 cạnh, cho phép self-loop và cạnh song song. Giá travel/toll chọn từ:
+The second suite uses `Random(5552026L)`, generating 600 networks with 1..7 vertices and 0..20 edges, allowing self-loops and parallel edges. Travel/toll values are drawn from:
 
 ~~~text
 0, 1, 2, 17,
 9007199254740993, Long.MAX_VALUE.
 ~~~
 
-Mỗi mạng được kiểm ở ba cặp nguồn/đích ngẫu nhiên, đủ ba chính sách, đối chiếu BigInteger Bellman–Ford và kiểm route. Kết quả **600 mạng PASS**.
+Each network is tested on three random source/target pairs across all three policies, compared against `BigInteger` Bellman–Ford and verified for route validity. Result: **600 networks PASS**.
 
-Một mạng chuỗi dài **2.500 đỉnh**, mỗi cạnh từ i tới i+1 có travel=2,toll=7. Đường từ 0 tới 2499 cần 2499 leg:
-
-~~~text
-Không phiếu: 2499*9 = 22491.
-Một phiếu:   22491-7 = 22484.
-~~~
-
-Code kiểm FORBIDDEN 22491, OPTIONAL/REQUIRED 22484 và đủ 2499 leg; kết quả **PASS**. Cạnh chi phí cực đại được kiểm để bảo đảm không overflow và không nhầm unreachable.
-
-## 27. Vì sao oracle độc lập quan trọng?
-
-Chạy cùng một hàm Dijkstra hai lần không phải kiểm chứng độc lập. Bản Java dùng **Bellman–Ford** làm oracle, relax các chuyển tiếp trên hai lớp theo lượt, không dùng PriorityQueue hay Parent của Dijkstra.
-
-Với mỗi query:
+A **2,500-vertex chain network**, where each edge from i to i+1 has travel=2, toll=7. The path from 0 to 2499 takes 2499 legs:
 
 ~~~text
-Reachable/unreachable phải trùng.
-Nếu reachable, BigInteger total cost phải trùng.
-Đường đi phải liên tục, đủ Road thực tế.
-Số lần waived phải đúng chính sách.
-Tổng tính lại từ Leg phải bằng total cost.
+No voucher:  2499*9 = 22491.
+One voucher: 22491-7 = 22484.
 ~~~
 
-Bộ test dùng input nhỏ để oracle chậm vẫn chạy được. Bài không gọi oracle trên chuỗi 2.500 đỉnh để tránh O(V·E) không cần thiết; thay vào đó chuỗi có đáp án **tính tay bằng công thức**, độc lập với Dijkstra.
+The code checks FORBIDDEN 22491, OPTIONAL/REQUIRED 22484, and 2499 legs; result **PASS**. Maximum-cost edges are checked to ensure no overflow and no confusion with unreachable states.
 
-## 28. Lỗi thường gặp trong mô hình hóa
+## 27. Why an Independent Oracle Matters
 
-1. Tự coi đường một chiều là hai chiều.
-2. Dùng BFS khi các cạnh có trọng số không bằng nhau.
-3. Cộng đại lượng khác đơn vị mà không quy đổi.
-4. Miễn cả travel và toll dù phiếu chỉ miễn toll.
-5. Dùng ưu đãi nhiều hơn một lần.
-6. Chỉ giữ `dist[v]`, mất bit trạng thái.
-7. Tìm tuyến không phiếu tốt nhất rồi mới áp ưu đãi, bỏ lỡ tuyến khác.
-8. Nhầm OPTIONAL với REQUIRED khi chọn đích.
-9. Cho chuyển used=1 về used=0, phục hồi phiếu đã tiêu.
-10. Xóa cạnh song song có cùng hai đỉnh.
-11. Tự cấm self-loop khi đề không cấm.
-12. Dùng Dijkstra cho trọng số âm.
-13. Không xét ảnh hưởng của chu trình âm trong mạng hoàn tiền.
-14. Cộng long overflow rồi xem kết quả âm là chi phí hợp lệ.
-15. Dùng `INF` làm sentinel trùng chi phí hợp lệ.
-16. Dùng `Optional.empty` và giá 0 thay nhau.
-17. Quên s=t và hành trình rỗng.
-18. Chỉ so cost mà không kiểm đường đi.
-19. Cập nhật Parent khi chi phí bằng nhau trên chu trình giá 0.
-20. Khẳng định một tuyến duy nhất khi nhiều tuyến cùng tối ưu.
-21. Dùng comparator bằng phép trừ có thể overflow.
-22. Nhầm shortest path với min-cost flow có capacity.
-23. Coi chi phí theo thời gian là hằng số.
-24. Thêm bitmask trạng thái nhưng không ước lượng memory.
-25. Dùng Oracle cùng mã nguồn thuật toán chính, có thể cùng lỗi.
-26. Không test số đỉnh 1, mạng rỗng, cực trị long.
-27. Tự kết luận Dijkstra O(E log V) đủ mô tả bit-cost BigInteger.
-28. Trộn thứ tự phá hòa vào yêu cầu tối ưu mà đề không nói.
-29. Bỏ qua việc phí/travel có thể bằng 0.
-30. Không kiểm input âm/trạng thái phiếu null.
-31. Quên rằng “ít chặng nhất” khác “chi phí ít nhất”.
-32. Không tách việc **tìm đường** và **tìm lượng flow trên mạng**.
+Running the same Dijkstra function twice is not independent verification. The Java code uses **Bellman–Ford** as an oracle, relaxing two-layer transitions in passes without Dijkstra's `PriorityQueue` or `Parent`.
 
-## 29. Bài tập tự luyện
+For each query:
 
-**Bài 1:** Với mạng ví dụ, tính tay giá thường của 0→1→4, 0→1→3→4, 0→2→3→4 và 0→4.
+~~~text
+Reachable/unreachable must match.
+If reachable, BigInteger total cost must match.
+Route must be contiguous with real Roads.
+Waiver count must match policy.
+Recomputed sum over Legs must equal total cost.
+~~~
 
-**Bài 2:** Nếu được miễn toll đúng một lần, tuyến nào có giá 8? Vì sao có hai lời giải đồng tối ưu?
+The test suite uses small inputs so the slower oracle stays fast. It does not invoke the oracle on the 2,500-vertex chain to avoid unnecessary O(V·E) work; instead, the chain has a **closed-form hand-computed answer** independent of Dijkstra.
 
-**Bài 3:** Vẽ graph hai lớp cho hai đỉnh với một Road travel=3,toll=5. Liệt kê ba cạnh chuyển trạng thái.
+## 28. Common Modeling Mistakes
 
-**Bài 4:** Chứng minh hai chiều tương đương giữa hành trình có phiếu và đường trạng thái.
+1. Assuming one-way roads are two-way.
+2. Using BFS when edge weights are unequal.
+3. Adding quantities with different units without conversion.
+4. Waiving both travel and toll when the voucher waives only toll.
+5. Using the discount more than once.
+6. Keeping only `dist[v]`, losing the state bit.
+7. Finding the best no-voucher route first and applying the discount afterward, missing better routes.
+8. Confusing OPTIONAL and REQUIRED when selecting the destination state.
+9. Allowing transition from used=1 back to used=0, restoring a spent voucher.
+10. Deleting parallel edges between the same two vertices.
+11. Forbidding self-loops when the spec allows them.
+12. Running Dijkstra with negative weights.
+13. Ignoring reachable negative cycles in refunding networks.
+14. Overflowing `long` addition and treating negative results as valid costs.
+15. Using `INF` sentinel values that collide with valid path costs.
+16. Mixing up `Optional.empty` and cost 0.
+17. Forgetting s=t and empty routes.
+18. Comparing costs only without checking reconstructed routes.
+19. Updating `Parent` on equal costs around zero-cost cycles.
+20. Claiming a unique route when multiple routes tie for optimal.
+21. Writing comparators using subtraction that can overflow.
+22. Confusing shortest path with capacitated min-cost flow.
+23. Treating time-dependent costs as constants.
+24. Adding state bitmasks without estimating memory.
+25. Using an oracle sharing the primary algorithm's code, risking shared bugs.
+26. Skipping 1-vertex graphs, empty networks, and `long` extremes.
+27. Assuming O(E log V) covers `BigInteger` bit-level costs.
+28. Baking arbitrary tie-breaking into optimality claims not stated in the problem.
+29. Overlooking zero toll or zero travel costs.
+30. Failing to reject negative inputs or null policy.
+31. Forgetting that "fewest hops" differs from "lowest cost".
+32. Not separating **finding a path** from **routing flow over a network**.
 
-**Bài 5:** Xét s=t, mạng không có cạnh và policy REQUIRED. Tại sao không được trả đường rỗng giá 0?
+## 29. Practice Exercises
 
-**Bài 6:** Thêm self-loop phí 0, xem kết quả REQUIRED với s=t thay đổi thế nào.
+**Exercise 1:** On the example network, compute by hand the normal costs of 0→1→4, 0→1→3→4, 0→2→3→4, and 0→4.
 
-**Bài 7:** Tạo phản ví dụ chiến lược chọn phiếu trên đường thường tối ưu.
+**Exercise 2:** With one toll waiver allowed, which routes cost 8? Why are there two tied optimal solutions?
 
-**Bài 8:** Mô hình hóa hai loại phiếu dùng tối đa một lần bằng mask, đếm số trạng thái.
+**Exercise 3:** Draw the two-layer graph for two vertices with one Road travel=3, toll=5. List all three state-transition edges.
 
-**Bài 9:** Với `Long.MAX_VALUE` ở travel và toll, tính tổng BigInteger khi có/không có phiếu.
+**Exercise 4:** Prove the two-way equivalence between journeys with a voucher and paths in the state graph.
 
-**Bài 10:** Thử mạng có cạnh ngược không tồn tại và test reachability.
+**Exercise 5:** Consider s=t, an empty edge set, and policy REQUIRED. Why must it not return an empty route of cost 0?
 
-**Bài 11:** Dùng Bellman–Ford độc lập để so mọi cấu hình ba đỉnh và chính sách.
+**Exercise 6:** Add a zero-cost self-loop and observe how the REQUIRED result for s=t changes.
 
-**Bài 12:** Đề yêu cầu thời gian tối thiểu nhưng toll≤B: giải thích vì sao một trọng số tổng đơn thuần có thể sai.
+**Exercise 7:** Construct a counterexample against applying the voucher to the optimal normal route.
 
-**Bài 13:** Một đường có sức chứa 5 và phí 2/kiện. Vì sao gửi 100 kiện phải dùng mô hình flow?
+**Exercise 8:** Model two distinct single-use vouchers using a bitmask and count the states.
 
-**Bài 14:** Thiết kế time-expanded graph cho tuyến tàu chạy theo giờ và thời gian chờ.
+**Exercise 9:** With `Long.MAX_VALUE` for both travel and toll, compute `BigInteger` totals with and without the voucher.
 
-**Bài 15:** Thêm tiêu chí ít chặng nhất khi cost bằng nhau; đổi trạng thái/distance hoặc quy tắc so sánh phù hợp.
+**Exercise 10:** Test a network lacking reverse edges and check reachability.
 
-**Bài 16:** Xây 600 mạng random có seed, kiểm cost/path với một oracle khác Dijkstra.
+**Exercise 11:** Use independent Bellman–Ford to verify all 3-vertex configurations and policies.
 
-## 30. Checklist chọn mô hình và thuật toán
+**Exercise 12:** A problem asks for minimum time with toll≤B: explain why a single summed weight can fail.
 
-Trước khi code, tự hỏi:
+**Exercise 13:** A road has capacity 5 and fee 2/parcel. Why does sending 100 parcels require a flow model?
 
-- Đỉnh và cạnh biểu diễn đúng đối tượng nào?
-- Cạnh có hướng? Có song song/self-loop?
-- Chi phí cùng đơn vị và có tính cộng theo đường đi?
-- Có tài nguyên/vé/điều kiện đã thực hiện cần đưa vào state?
-- Trọng số của **đồ thị thực sự chạy thuật toán** có không âm?
-- Đích hợp lệ là lớp nào? “Tối đa” khác “đúng một lần”?
-- Cần đường hay chỉ cần cost? Đã kiểm predecessor và Road chưa?
-- Tổng chi phí có vượt long? Sentinel unreachable có an toàn?
-- Bài hỏi shortest path, constrained path, min-cost flow hay multi-objective?
-- Có test độc lập đối với không liên thông, chu trình 0, biên lớn và đường đồng hạng?
+**Exercise 14:** Design a time-expanded graph for scheduled trains and waiting times.
 
-**Kết luận:** Mô hình hóa đường đi và chi phí trên mạng là nghệ thuật đưa đúng **quyền lựa chọn, chi phí và ràng buộc** vào cấu trúc đồ thị. Với quyền miễn toll đúng một lần, đồ thị hai lớp tạo ra bài đường đi ngắn nhất không âm; Dijkstra giải nhanh, BigInteger bảo toàn chi phí lớn và một oracle Bellman–Ford độc lập giúp kiểm chứng cả nghiệm tối ưu lẫn lộ trình. Bài học có thể áp dụng cho vé, nhiên liệu, trạm bắt buộc, nhiều tuyến tàu và nhiều ràng buộc khác — miễn là chứng minh lại phép chuyển trạng thái cho đúng đề.
+**Exercise 15:** Add a fewest-hops tie-breaker on equal cost; adjust state/distance or comparison rules appropriately.
+
+**Exercise 16:** Generate 600 seeded random networks and verify costs/paths against a non-Dijkstra oracle.
+
+## 30. Checklist for Choosing Model and Algorithm
+
+Before coding, ask:
+
+- What exactly do vertices and edges represent?
+- Are edges directed? Are parallel edges or self-loops possible?
+- Do costs share units and add linearly along paths?
+- Are there resources, vouchers, or prior actions that must enter the state?
+- Are all weights on the **actual graph run by the algorithm** non-negative?
+- Which layer defines valid targets? Does "at most one" differ from "exactly one"?
+- Is the route required or only the cost? Have predecessors and Roads been checked?
+- Can total cost overflow `long`? Is the unreachable sentinel safe?
+- Is the problem asking for shortest path, constrained path, min-cost flow, or multi-objective optimization?
+- Are there independent tests for disconnected graphs, zero cycles, large bounds, and tied paths?
+
+**Conclusion:** Modeling network paths and costs is the art of encoding **choices, costs, and constraints** accurately into graph structure. With a single toll waiver, a two-layer graph yields a non-negative shortest-path problem; Dijkstra solves it efficiently, `BigInteger` preserves huge costs, and an independent Bellman–Ford oracle validates both optimal cost and reconstructed route. The same approach applies to tickets, fuel, mandatory stops, transit lines, and other constraints—provided you re-prove the state transition for the exact problem at hand.

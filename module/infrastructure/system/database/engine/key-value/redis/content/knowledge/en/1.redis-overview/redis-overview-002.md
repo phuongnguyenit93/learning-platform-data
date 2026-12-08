@@ -1,91 +1,91 @@
-# Mô hình khóa–giá trị và máy chủ cấu trúc dữ liệu trong Redis
+# The Key–Value Model and Data Structure Server in Redis
 
-Redis thường được giới thiệu là một cơ sở dữ liệu **khóa–giá trị (key–value)**. Cách gọi này đúng nhưng chưa đủ: Redis còn là **máy chủ cấu trúc dữ liệu (data structure server)**, nơi ứng dụng gửi lệnh để máy chủ thao tác trực tiếp trên String, Hash, List, Set, Sorted Set, Stream và các kiểu dữ liệu khác.
+Redis is commonly introduced as a **key–value** database. That description is accurate but incomplete: Redis is also a **data structure server**, where applications send commands for the server to operate directly on String, Hash, List, Set, Sorted Set, Stream, and other data types.
 
-Điểm cần nắm là: mỗi khóa định danh một giá trị có kiểu; kiểu đó quyết định các phép toán Redis có thể thực hiện **ngay trên máy chủ**. Nhờ vậy, ứng dụng không nhất thiết phải đọc toàn bộ giá trị về, sửa trong bộ nhớ của mình rồi ghi lại.
+The essential point to grasp is that each key identifies a typed value; that type determines the operations Redis can execute **directly on the server**. As a result, the application does not necessarily have to read the entire value, modify it in its own memory, and write it back.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mô hình `key → value` của Redis, phân biệt **tên khóa**, **kiểu của giá trị** và **nội dung giá trị**.
-- Mô tả vì sao Redis là máy chủ cấu trúc dữ liệu, không chỉ là nơi lưu chuỗi theo khóa.
-- Chọn String, Hash, List, Set, Sorted Set hoặc Stream cho một nhu cầu phổ biến.
-- Đọc và thực hành các lệnh Redis căn bản, nhận biết tình huống sai kiểu dữ liệu (`WRONGTYPE`).
-- Nêu được ảnh hưởng của TTL, cách xử lý lệnh nguyên tử, bộ nhớ, lưu bền và thiết kế khóa đến ứng dụng thực tế.
+- Explain Redis's `key → value` model and distinguish **key name**, **value type**, and **value content**.
+- Describe why Redis is a data structure server rather than just a store for strings by key.
+- Choose String, Hash, List, Set, Sorted Set, or Stream for a common requirement.
+- Read and practice basic Redis commands, and recognize data-type mismatch errors (`WRONGTYPE`).
+- State how TTL, atomic command handling, memory, persistence, and key design affect real-world applications.
 
-## 2. Redis lưu trữ dữ liệu như thế nào?
+## 2. How Does Redis Store Data?
 
-Có thể hình dung Redis đang quản lý một tập ánh xạ:
+You can picture Redis as managing a set of mappings:
 
 ```text
-key                            value (có một kiểu dữ liệu)
+key                            value (has one data type)
 ---------------------------------------------------------------
 session:token_A7              String  "user:42"
 user:42                       Hash    {name: "Linh", level: "gold"}
 users:online                  Set     {"42", "81"}
 leaderboard:weekly            Sorted Set {("user:42", 150), ...}
 queue:emails                  List    ["msg-1", "msg-2"]
-stream:orders                 Stream  các bản ghi có ID theo thứ tự
+stream:orders                 Stream  records with ordered IDs
 ```
 
-**Khóa (key)** là tên duy nhất trong một Redis database logic. Khóa là một chuỗi byte; trong thực hành thường dùng ký tự dễ đọc và dấu `:` để phân nhóm, ví dụ `user:42` hay `session:token_A7`. Dấu `:` chỉ là quy ước đặt tên, Redis không tự tạo quan hệ hay thư mục từ dấu này.
+A **key** is a unique name within a logical Redis database. A key is a sequence of bytes; in practice, human-readable characters and the `:` separator are commonly used for grouping, such as `user:42` or `session:token_A7`. The `:` character is only a naming convention; Redis does not automatically create relationships or directories from it.
 
-**Giá trị (value)** gắn với mỗi khóa có **một kiểu Redis xác định** ở thời điểm đó. Một giá trị Hash có thể chứa nhiều cặp field–value, một Set chứa nhiều phần tử, nhưng tất cả vẫn thuộc *một khóa*. Hai khóa khác nhau có thể mang hai kiểu dữ liệu khác nhau; Redis không yêu cầu mọi khóa tuân theo cùng một schema.
+The **value** attached to each key has **one specific Redis type** at a given time. A Hash value can contain many field–value pairs and a Set can contain many elements, yet everything still belongs to *one key*. Two different keys can hold two different data types; Redis does not require every key to follow the same schema.
 
-**Ví dụ:** `user:42` là một khóa có kiểu Hash. `name` và `level` là *field bên trong Hash*, không tự động là các khóa độc lập. Lệnh `HGET user:42 name` đọc một field; lệnh `GET user:42` lại không hợp lệ vì `GET` chỉ làm việc với giá trị String.
+**Example:** `user:42` is a key of type Hash. `name` and `level` are *fields inside the Hash*, not automatically independent keys. The command `HGET user:42 name` reads a single field; the command `GET user:42` is invalid because `GET` only works with String values.
 
-> Lưu ý thuật ngữ: String trong Redis là **chuỗi byte**, có thể chứa văn bản, số ở dạng biểu diễn chuỗi hoặc dữ liệu nhị phân. Không nên hiểu String chỉ dùng để lưu văn bản.
+> Terminology note: A String in Redis is a **byte sequence**, which can hold text, numbers in string representation, or binary data. String should not be understood as being used solely for storing text.
 
-## 3. Vì sao gọi Redis là “máy chủ cấu trúc dữ liệu”?
+## 3. Why Is Redis Called a "Data Structure Server"?
 
-Ứng dụng kết nối đến Redis qua giao thức của Redis (thường dùng TCP, với Redis Serialization Protocol — RESP). Ứng dụng gửi **lệnh** như `HSET`, `SADD`, `ZADD`, `INCR`; Redis kiểm tra kiểu dữ liệu, xử lý lệnh trên dữ liệu do máy chủ quản lý, rồi trả kết quả.
+Applications connect to Redis over its protocol (typically TCP, using the Redis Serialization Protocol — RESP). The application sends **commands** such as `HSET`, `SADD`, `ZADD`, or `INCR`; Redis checks the data type, executes the command on the server-managed data, and returns the result.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng / redis-cli"] -->|"Lệnh Redis qua mạng"| R["Redis server"]
+    A["Application / redis-cli"] -->|"Redis commands over network"| R["Redis server"]
     R --> K1["session:token_A7<br/>String"]
     R --> K2["user:42<br/>Hash"]
     R --> K3["users:online<br/>Set"]
     R --> K4["leaderboard:weekly<br/>Sorted Set"]
     R --> K5["stream:orders<br/>Stream"]
-    R -->|"Phản hồi"| A
+    R -->|"Response"| A
 ```
 
-Hãy so sánh hai cách tăng bộ đếm:
+Compare two ways of incrementing a counter:
 
-- Với một kho key–value chỉ hỗ trợ đọc/ghi cả giá trị, ứng dụng thường phải `GET`, tính `+1`, rồi `SET`. Hai ứng dụng cùng làm có thể ghi đè kết quả của nhau.
-- Với Redis, ứng dụng dùng `INCR page:views`. Máy chủ tự tăng số theo **một lệnh nguyên tử** và trả giá trị mới. Không cần chuyển cả giá trị về để tính và ghi lại.
+- With a key–value store that only supports reading/writing whole values, the application typically has to `GET`, compute `+1`, and then `SET`. Two applications doing this concurrently can overwrite each other's results.
+- With Redis, the application uses `INCR page:views`. The server increments the number in **a single atomic command** and returns the new value. There is no need to transfer the entire value back to compute and rewrite it.
 
-Sự khác biệt cũng thể hiện ở `SISMEMBER` (kiểm tra phần tử trong Set), `HINCRBY` (tăng field số của Hash) hay `ZRANGE` (lấy thành viên theo thứ hạng trong Sorted Set). Các phép toán được định nghĩa theo **cấu trúc dữ liệu** thay vì chỉ `GET` và `SET`.
+The difference is also evident in `SISMEMBER` (checking membership in a Set), `HINCRBY` (incrementing a numeric field in a Hash), or `ZRANGE` (retrieving members by rank in a Sorted Set). Operations are defined by **data structure** rather than just `GET` and `SET`.
 
-Redis xử lý phần lớn lệnh bằng vòng lặp sự kiện, và việc thực thi từng lệnh thông thường có tính nguyên tử trên máy chủ. Điều này **không** có nghĩa một chuỗi nhiều lệnh độc lập tự động trở thành một giao dịch, hoặc mọi lệnh có cùng chi phí xử lý.
+Redis processes most commands via an event loop, and the execution of individual regular commands is atomic on the server. This does **not** mean a sequence of multiple independent commands automatically becomes a transaction, nor that every command has the same processing cost.
 
-## 4. Các kiểu dữ liệu chính và cách chọn
+## 4. Core Data Types and How to Choose
 
-| Kiểu dữ liệu | Dữ liệu và tính chất | Lệnh tiêu biểu | Dùng khi |
+| Data Type | Data and Properties | Typical Commands | Use When |
 | --- | --- | --- | --- |
-| **String** | Một dãy byte; có thể biểu diễn số | `SET`, `GET`, `INCR`, `MGET` | Cache đơn giản, token phiên, cấu hình, bộ đếm |
-| **Hash** | Tập các cặp field–value bên trong một khóa | `HSET`, `HGET`, `HMGET`, `HINCRBY` | Hồ sơ người dùng, thuộc tính của một đối tượng |
-| **List** | Dãy có thứ tự, cho phép phần tử trùng lặp; thao tác ở hai đầu | `LPUSH`, `RPUSH`, `LPOP`, `LRANGE` | Hàng đợi đơn giản, danh sách tác vụ, lịch sử gần đây |
-| **Set** | Tập phần tử **không trùng lặp**, không đảm bảo thứ tự | `SADD`, `SISMEMBER`, `SREM`, `SINTER` | Nhóm thành viên, quyền, nhãn, quan hệ tập hợp |
-| **Sorted Set (ZSet)** | Mỗi member duy nhất có một **score**; sắp xếp theo score | `ZADD`, `ZSCORE`, `ZRANGE`, `ZINCRBY` | Bảng xếp hạng, danh sách ưu tiên, dữ liệu có điểm |
-| **Stream** | Chuỗi bản ghi có ID theo thứ tự; hỗ trợ đọc tiếp và consumer group | `XADD`, `XRANGE`, `XREAD`, `XREADGROUP` | Luồng sự kiện, nhật ký nghiệp vụ, xử lý bất đồng bộ |
+| **String** | A sequence of bytes; can represent numbers | `SET`, `GET`, `INCR`, `MGET` | Simple cache, session token, configuration, counters |
+| **Hash** | Collection of field–value pairs inside one key | `HSET`, `HGET`, `HMGET`, `HINCRBY` | User profile, attributes of a single object |
+| **List** | Ordered sequence, allows duplicate elements; operations at both ends | `LPUSH`, `RPUSH`, `LPOP`, `LRANGE` | Simple queue, task list, recent history |
+| **Set** | Collection of **unique** elements, order not guaranteed | `SADD`, `SISMEMBER`, `SREM`, `SINTER` | Member groups, permissions, tags, set relationships |
+| **Sorted Set (ZSet)** | Each unique member has a **score**; sorted by score | `ZADD`, `ZSCORE`, `ZRANGE`, `ZINCRBY` | Leaderboards, priority queues, scored data |
+| **Stream** | Sequence of records with ordered IDs; supports continuous reading and consumer groups | `XADD`, `XRANGE`, `XREAD`, `XREADGROUP` | Event streams, business logs, asynchronous processing |
 
-Các điểm dễ nhầm:
+Commonly confused points:
 
-- **List khác Set:** List có thứ tự vị trí và có thể lặp; Set bảo đảm mỗi phần tử chỉ xuất hiện một lần, nhưng thứ tự hiển thị không cố định.
-- **Set khác Sorted Set:** Set phù hợp để hỏi “có thuộc tập không?”; Sorted Set thêm score để hỏi “đứng thứ mấy?” hoặc “những ai có điểm cao nhất?”.
-- **Stream khác List:** List thuận tiện cho hàng đợi đơn giản; Stream có ID bản ghi và cơ chế đọc bằng consumer group. Stream không tự bảo đảm xử lý đúng một lần; ứng dụng cần thiết kế xác nhận và xử lý lặp phù hợp.
-- **Hash khác JSON dạng String:** Hash cho phép đọc/sửa từng field với `HGET`/`HSET`. Nếu lưu toàn bộ JSON bằng String thông thường, `GET`/`SET` sẽ thao tác trên cả chuỗi JSON; các lệnh riêng cho tài liệu JSON cần tính năng hoặc mô-đun tương ứng.
+- **List vs. Set:** List has positional order and allows duplicates; Set guarantees each element appears only once, but display order is not fixed.
+- **Set vs. Sorted Set:** Set fits questions like "is it in the set?"; Sorted Set adds a score to ask "what rank is it?" or "who has the highest scores?".
+- **Stream vs. List:** List is convenient for simple queues; Stream has record IDs and consumer group reading mechanisms. Stream does not automatically guarantee exactly-once processing; applications must design appropriate acknowledgment and duplicate-handling logic.
+- **Hash vs. JSON as a String:** Hash lets you read/edit individual fields with `HGET`/`HSET`. If you store whole JSON as a regular String, `GET`/`SET` operates on the entire JSON string; dedicated commands for JSON documents require the corresponding feature or module.
 
-Redis còn hỗ trợ các cách biểu diễn và lệnh chuyên biệt cho bitmap, HyperLogLog, dữ liệu địa lý và những cấu trúc khác. Trước tiên nên hiểu sáu kiểu trên vì chúng cho thấy rõ tư duy lựa chọn cấu trúc dữ liệu theo phép toán cần thực hiện.
+Redis also supports specialized representations and commands for bitmaps, HyperLogLog, geospatial data, and other structures. You should understand the six types above first because they clearly demonstrate the mindset of selecting a data structure based on the operations required.
 
-## 5. Thực hành với `redis-cli`
+## 5. Practice with `redis-cli`
 
-Giả sử đang xây dựng một ứng dụng bán hàng. Các ví dụ sau dùng `redis-cli` kết nối đến một Redis đã chạy và được cấu hình cho môi trường thực hành. Mỗi lệnh có thể chạy riêng; các tên khóa chỉ là ví dụ.
+Suppose we are building an e-commerce application. The following examples use `redis-cli` connected to a running Redis instance configured for a practice environment. Each command can be run individually; key names are only examples.
 
-### 5.1. String: phiên đăng nhập có thời hạn và bộ đếm
+### 5.1. String: Expiring Login Session and Counter
 
 ```bash
 redis-cli SET session:token_A7 "user:42" EX 900
@@ -98,11 +98,11 @@ redis-cli INCRBY stats:product:9:views 5
 redis-cli GET stats:product:9:views
 ```
 
-`SET ... EX 900` ghi giá trị và đặt thời gian sống **900 giây trong cùng một lệnh**. `TTL` trả số giây còn lại (thay đổi theo thời gian); `-1` nghĩa là khóa tồn tại nhưng không có thời hạn, `-2` nghĩa là khóa không tồn tại. Chuỗi phiên hết hạn sẽ không còn được đọc như một khóa hợp lệ.
+`SET ... EX 900` writes the value and sets a time to live of **900 seconds in the same command**. `TTL` returns the remaining seconds (changing over time); `-1` means the key exists without an expiration, and `-2` means the key does not exist. An expired session string can no longer be read as a valid key.
 
-Bộ đếm bắt đầu từ `0`, tăng lần lượt `1` và `5`, nên lần `GET` cuối trả `"6"`. `INCR` và `INCRBY` thao tác nguyên tử với số nguyên biểu diễn bằng String; nếu giá trị không phải số nguyên hợp lệ, lệnh sẽ báo lỗi.
+The counter starts at `0`, increases by `1` and then `5`, so the final `GET` returns `"6"`. `INCR` and `INCRBY` operate atomically on integers represented as Strings; if the value is not a valid integer, the command returns an error.
 
-### 5.2. Hash: lưu một đối tượng theo từng thuộc tính
+### 5.2. Hash: Storing an Object by Attribute
 
 ```bash
 redis-cli HSET user:42 name "Linh" level "gold" login_count 4
@@ -112,9 +112,9 @@ redis-cli HINCRBY user:42 login_count 1
 redis-cli HGETALL user:42
 ```
 
-`user:42` là **một khóa Hash**, với ba field `name`, `level`, `login_count`. `HINCRBY` chỉ tăng field số, không cần đọc rồi ghi lại cả đối tượng. `HGETALL` lấy toàn bộ field và giá trị; với Hash rất lớn, nên cân nhắc chi phí trả về nhiều dữ liệu.
+`user:42` is **one Hash key**, with three fields `name`, `level`, and `login_count`. `HINCRBY` increments only the numeric field without needing to read and rewrite the entire object. `HGETALL` retrieves all fields and values; for very large Hashes, consider the cost of returning large amounts of data.
 
-### 5.3. Set: lưu tập thành viên duy nhất
+### 5.3. Set: Storing a Unique Collection of Members
 
 ```bash
 redis-cli SADD users:online "42" "81" "42"
@@ -123,9 +123,9 @@ redis-cli SCARD users:online
 redis-cli SMEMBERS users:online
 ```
 
-Dù thêm `"42"` hai lần, Set vẫn chỉ chứa hai thành viên phân biệt; `SCARD` trả `2`. `SISMEMBER` trả `1` khi phần tử tồn tại, `0` khi không có. Kết quả của `SMEMBERS` không có thứ tự bảo đảm; không nên dựa vào thứ tự trả về để phân trang hoặc làm thứ hạng.
+Even though `"42"` is added twice, the Set still contains only two distinct members; `SCARD` returns `2`. `SISMEMBER` returns `1` if the element exists and `0` if not. The result of `SMEMBERS` has no guaranteed order; do not rely on the returned order for pagination or ranking.
 
-### 5.4. List: hàng đợi đơn giản
+### 5.4. List: Simple Queue
 
 ```bash
 redis-cli RPUSH queue:emails "msg-1" "msg-2"
@@ -133,9 +133,9 @@ redis-cli LRANGE queue:emails 0 -1
 redis-cli LPOP queue:emails
 ```
 
-`RPUSH` thêm vào cuối, `LPOP` lấy từ đầu, vì vậy phần tử đầu tiên lấy ra là `msg-1`. Nếu cần nhiều worker, retry, xác nhận hoàn tất hoặc lưu lịch sử sự kiện, cần thiết kế thêm cơ chế tin cậy; có thể cân nhắc Stream cho luồng xử lý có consumer group.
+`RPUSH` appends to the tail and `LPOP` pops from the head, so the first element popped is `msg-1`. If you need multiple workers, retries, completion acknowledgment, or event history storage, you must design additional reliability mechanisms; consider Stream for processing flows with consumer groups.
 
-### 5.5. Sorted Set: bảng xếp hạng
+### 5.5. Sorted Set: Leaderboard
 
 ```bash
 redis-cli ZADD leaderboard:weekly 150 "user:42" 170 "user:81"
@@ -143,9 +143,9 @@ redis-cli ZINCRBY leaderboard:weekly 30 "user:42"
 redis-cli ZRANGE leaderboard:weekly 0 9 REV WITHSCORES
 ```
 
-Mỗi member có **một score**. Sau khi tăng, `user:42` đạt `180`, đứng trên `user:81` có `170`. `REV` lấy theo thứ tự score giảm dần; `WITHSCORES` hiển thị cả điểm số. Nếu bằng điểm, Redis áp dụng quy tắc sắp xếp bổ sung theo member; ứng dụng cần hiểu điều này khi giải quyết đồng hạng.
+Each member has **one score**. After incrementing, `user:42` reaches `180`, ranking above `user:81` at `170`. `REV` retrieves in descending score order; `WITHSCORES` displays the scores as well. When scores are tied, Redis applies an additional sorting rule by member; applications need to understand this when handling ties.
 
-### 5.6. Stream: ghi sự kiện có ID
+### 5.6. Stream: Logging Events with IDs
 
 ```bash
 redis-cli XADD stream:orders '*' order_id "o1001" event "created"
@@ -153,9 +153,9 @@ redis-cli XADD stream:orders '*' order_id "o1001" event "paid"
 redis-cli XRANGE stream:orders - +
 ```
 
-`XADD` với `*` nhờ Redis sinh ID bản ghi. `XRANGE ... - +` đọc các bản ghi trong khoảng ID từ đầu đến cuối. Stream phù hợp khi cần theo dõi chuỗi sự kiện thay vì chỉ trạng thái cuối cùng của đối tượng. Với ứng dụng chạy lâu dài, cần chủ động quản lý kích thước Stream và chiến lược xác nhận/đọc lại của consumer group.
+`XADD` with `*` asks Redis to generate the record ID. `XRANGE ... - +` reads records in the ID range from start to end. Stream is appropriate when you need to track a sequence of events rather than only the final state of an object. For long-running applications, you must proactively manage Stream size and consumer group acknowledgment/replay strategies.
 
-### 5.7. Kiểm tra kiểu và lỗi thường gặp
+### 5.7. Type Checking and Common Errors
 
 ```bash
 redis-cli TYPE user:42
@@ -164,73 +164,73 @@ redis-cli GET user:42
 redis-cli EXISTS user:42
 ```
 
-`TYPE user:42` cho kết quả `hash`; `HGET` hợp lệ, còn `GET user:42` trả lỗi `WRONGTYPE` vì lệnh `GET` yêu cầu String. `EXISTS` trả `1` nếu khóa tồn tại. Điều này cho thấy tên khóa **không tự mang schema**: ứng dụng phải dùng đúng lệnh cho kiểu dữ liệu đã lưu.
+`TYPE user:42` returns `hash`; `HGET` is valid, while `GET user:42` returns a `WRONGTYPE` error because `GET` requires a String. `EXISTS` returns `1` if the key exists. This demonstrates that a key name **does not carry its own schema**: the application must use the right command for the stored data type.
 
-## 6. Mô hình hóa dữ liệu: chọn phép toán trước khi chọn khóa
+## 6. Data Modeling: Choose Operations Before Choosing Keys
 
-Redis không vận hành như bảng quan hệ với cột, khóa ngoại và lệnh `JOIN` tổng quát. Khi thiết kế, nên đặt câu hỏi: **ứng dụng cần truy vấn hay cập nhật theo cách nào?** Sau đó chọn cấu trúc và tên khóa phù hợp.
+Redis does not operate like relational tables with columns, foreign keys, and general `JOIN` commands. When designing, ask: **how does the application need to query or update the data?** Then choose the appropriate structure and key names.
 
-| Nhu cầu | Gợi ý tổ chức khóa | Vì sao |
+| Requirement | Suggested Key Organization | Why |
 | --- | --- | --- |
-| Lấy tên và cấp độ người dùng theo ID | `user:42` → Hash | Đọc/sửa từng field bằng `HGET`/`HSET` |
-| Tra phiên đăng nhập và tự hết hạn | `session:token_A7` → String + TTL | `GET` nhanh, `SET ... EX` đặt hạn ngay khi tạo |
-| Kiểm tra thành viên đang trực tuyến | `users:online` → Set | Tránh trùng và hỗ trợ `SISMEMBER` |
-| Lấy 10 người có điểm cao nhất tuần | `leaderboard:weekly` → Sorted Set | Truy vấn theo thứ tự score |
-| Đọc các sự kiện đơn hàng theo ID | `stream:orders` → Stream | Có thứ tự bản ghi và điểm tiếp tục đọc |
-| Tăng số lượt truy cập trang | `stats:page:home:views` → String | Dùng `INCR` nguyên tử |
+| Retrieve user name and level by ID | `user:42` → Hash | Read/edit individual fields with `HGET`/`HSET` |
+| Look up login session and auto-expire | `session:token_A7` → String + TTL | Fast `GET`, `SET ... EX` sets expiration on creation |
+| Check online members | `users:online` → Set | Prevents duplicates and supports `SISMEMBER` |
+| Get top 10 weekly scorers | `leaderboard:weekly` → Sorted Set | Queries ordered by score |
+| Read order events by ID | `stream:orders` → Stream | Has record ordering and resume point |
+| Increment page views | `stats:page:home:views` → String | Uses atomic `INCR` |
 
-Một cách đặt tên dễ quản lý là `<loại-thực-thể>:<định-danh>:<mục-đích>`, chẳng hạn `product:9:stock` hoặc `user:42:notifications`. Đây là quy ước từ phía ứng dụng; Redis không ép tên theo cấu trúc này. Các khóa cần vừa đủ ngắn để tiết kiệm bộ nhớ, vừa đủ rõ để vận hành và tránh đụng tên giữa các tính năng.
+A manageable naming pattern is `<entity-type>:<identifier>:<purpose>`, such as `product:9:stock` or `user:42:notifications`. This is an application-side convention; Redis does not enforce this naming structure. Keys should be short enough to save memory yet clear enough for operations and avoiding collisions across features.
 
-Nên phân biệt **một Hash chứa nhiều field** với **nhiều khóa String độc lập**. Ví dụ, một Hash `user:42` có thể gom các thuộc tính hay được đọc cùng nhau; còn `user:42:login_attempts` có thể là một bộ đếm String với chính sách TTL riêng. Việc chọn cách nào phụ thuộc phép toán, vòng đời dữ liệu, truy cập đồng thời và cách mở rộng của hệ thống.
+You should distinguish between **one Hash holding multiple fields** and **multiple independent String keys**. For example, a Hash `user:42` can group attributes frequently read together, whereas `user:42:login_attempts` can be a String counter with its own TTL policy. Which approach to choose depends on operations, data lifecycle, concurrent access, and how the system scales.
 
-Cần xem xét cả **độ lớn và số lượng phần tử**. Lấy toàn bộ Hash, Set hoặc List khổng lồ qua một lệnh có thể gây chậm và chiếm băng thông; khả năng thao tác trực tiếp trên cấu trúc dữ liệu không có nghĩa mọi lệnh đều có chi phí hằng số.
+You must also consider **size and element count**. Fetching an entire huge Hash, Set, or List in one command can cause slowdowns and consume bandwidth; the ability to operate directly on data structures does not mean every command has constant cost.
 
-## 7. Những đặc tính ảnh hưởng đến mô hình khóa–giá trị
+## 7. Characteristics Affecting the Key–Value Model
 
-### 7.1. TTL gắn với vòng đời dữ liệu
+### 7.1. TTL Tied to Data Lifecycle
 
-Khóa Redis có thể có hạn sử dụng, chẳng hạn phiên đăng nhập hoặc kết quả cache. Lệnh `EXPIRE session:token_A7 900` đặt thời hạn cho khóa có sẵn; `PERSIST` gỡ thời hạn. Các ví dụ cơ bản áp dụng TTL ở **cấp khóa**, vì vậy khi tách dữ liệu thành nhiều khóa, phải xác định vòng đời cho từng khóa tương ứng. Một số phiên bản Redis còn cung cấp cơ chế hết hạn riêng cho field của Hash; khả năng này phụ thuộc phiên bản đang sử dụng.
+Redis keys can have an expiration, such as login sessions or cached results. The command `EXPIRE session:token_A7 900` sets a timeout on an existing key; `PERSIST` removes the timeout. Basic examples apply TTL at the **key level**, so when splitting data across multiple keys, you must define the lifecycle for each corresponding key. Some Redis versions also provide per-field expiration for Hashes; this capability depends on the version in use.
 
-TTL là một **chính sách hết hạn dữ liệu**, không thay thế việc xác thực hay thu hồi phiên ở lớp ứng dụng. Đặt TTL phù hợp cũng giúp tránh dữ liệu tạm tồn tại mãi trong bộ nhớ.
+TTL is a **data expiration policy**, not a replacement for authentication or session revocation at the application layer. Setting an appropriate TTL also helps prevent temporary data from remaining in memory indefinitely.
 
-### 7.2. Nguyên tử ở cấp lệnh và cập nhật nhiều bước
+### 7.2. Command-Level Atomicity and Multi-Step Updates
 
-Một lệnh như `INCR`, `HINCRBY` hoặc `SADD` được Redis thực thi nguyên tử; các client khác không quan sát trạng thái sửa dở bên trong lệnh đó. Nhưng chuỗi `GET` rồi `SET` ở hai lệnh riêng có thể xảy ra tranh chấp khi nhiều client cùng cập nhật.
+A single command such as `INCR`, `HINCRBY`, or `SADD` is executed atomically by Redis; other clients do not observe partially modified state inside that command. However, a sequence of `GET` followed by `SET` in two separate commands can suffer race conditions when multiple clients update concurrently.
 
-Khi nghiệp vụ cần **nhiều thao tác liên quan**, hãy đánh giá `MULTI`/`EXEC`, `WATCH`, Lua script hoặc Redis Functions tùy yêu cầu. Tính nguyên tử của thao tác không đồng nghĩa với việc dữ liệu đã được ghi bền xuống đĩa.
+When business logic requires **multiple related operations**, evaluate `MULTI`/`EXEC`, `WATCH`, Lua scripts, or Redis Functions depending on requirements. Atomicity of an operation does not mean the data has been durably written to disk.
 
-### 7.3. Bộ nhớ, lưu bền và nhân bản
+### 7.3. Memory, Persistence, and Replication
 
-Redis thường lưu bộ dữ liệu đang hoạt động trong **RAM**, nên có độ trễ thấp nhưng cần kiểm soát dung lượng và kiểu truy vấn. Redis có thể dùng RDB snapshot và/hoặc AOF để phục hồi dữ liệu, tùy cấu hình. Replication giúp sao chép dữ liệu sang các node khác, còn Cluster giúp phân phối khóa giữa các shard.
+Redis typically keeps the active dataset in **RAM**, providing low latency while requiring control over capacity and query patterns. Redis can use RDB snapshots and/or AOF to recover data, depending on configuration. Replication copies data to other nodes, and Cluster distributes keys across shards.
 
-Ba khái niệm phải được tách rõ: **thao tác nhanh trong bộ nhớ**, **khả năng khôi phục sau sự cố** và **khả năng phục vụ khi node gặp lỗi**. Không nên suy ra rằng một lệnh trả thành công luôn đã tồn tại bền vững trên đĩa hoặc mọi bản sao đều đã nhận được dữ liệu.
+Three concepts must be kept distinct: **fast in-memory operations**, **ability to recover after a crash**, and **availability to serve when a node fails**. You must not infer that a command returning success is always durably stored on disk or that every replica has already received the data.
 
-Trong Redis Cluster, các thao tác nhiều khóa còn chịu ràng buộc vị trí hash slot. Thiết kế một tập khóa để dùng cùng nhau cần xét đến phân bố dữ liệu ngay từ đầu.
+In Redis Cluster, multi-key operations are also subject to hash-slot placement constraints. Designing a set of keys to be used together requires considering data distribution from the outset.
 
-## 8. Các lỗi thiết kế dễ gặp
+## 8. Common Design Mistakes
 
-1. **Dùng một String JSON lớn cho mọi nghiệp vụ.** Cập nhật một thuộc tính phải đọc/ghi lại toàn bộ giá trị, tăng lượng truyền tải và nguy cơ ghi đè. Hãy cân nhắc Hash khi thường sửa từng field; JSON dạng String vẫn hợp lý nếu ứng dụng chủ yếu đọc/ghi trọn tài liệu.
-2. **Cho rằng Set có thứ tự hoặc phần tử trùng lặp.** Khi cần thứ tự vị trí, chọn List; khi cần thứ hạng theo điểm, chọn Sorted Set.
-3. **Trộn kiểu dữ liệu trên cùng tên khóa.** Hai nơi cùng dùng `user:42`, một nơi gọi `SET` và nơi khác gọi `HSET`, sẽ gây lỗi `WRONGTYPE` hoặc phá vỡ giả định của ứng dụng. Thống nhất quy ước đặt tên và kiểu khóa.
-4. **Dùng `GET` + `SET` để tăng bộ đếm.** Trong truy cập đồng thời, dễ mất lượt cập nhật. Dùng `INCR`, `INCRBY` hoặc thao tác nguyên tử phù hợp.
-5. **Quên TTL hoặc không kiểm soát kích thước cấu trúc.** Session, cache, queue và Stream có thể tăng bộ nhớ liên tục. Thiết kế hạn sử dụng, giới hạn số phần tử, quy tắc xóa và quan sát mức sử dụng thực tế.
-6. **Liệt kê toàn bộ khóa bằng `KEYS *` trên hệ thống lớn.** `KEYS` có thể quét toàn bộ không gian khóa và ảnh hưởng độ trễ. Khi cần duyệt từng đợt trong vận hành, cân nhắc `SCAN`, đồng thời hiểu rằng nó không cung cấp ảnh chụp nhất quán của dữ liệu đang thay đổi.
+1. **Using one large JSON String for every use case.** Updating a single attribute requires reading/rewriting the entire value, increasing transfer volume and overwrite risk. Consider Hash when fields are frequently modified individually; JSON as a String remains reasonable if the application mostly reads/writes the whole document.
+2. **Assuming Set has order or duplicate elements.** When positional order is needed, choose List; when score-based ranking is needed, choose Sorted Set.
+3. **Mixing data types on the same key name.** Two places both using `user:42`, one calling `SET` and another calling `HSET`, will cause `WRONGTYPE` errors or break application assumptions. Standardize naming conventions and key types.
+4. **Using `GET` + `SET` to increment counters.** Under concurrent access, updates are easily lost. Use `INCR`, `INCRBY`, or an appropriate atomic operation.
+5. **Forgetting TTL or failing to bound structure size.** Sessions, caches, queues, and Streams can grow memory usage continuously. Design expirations, element limits, deletion rules, and monitor actual usage.
+6. **Listing all keys with `KEYS *` on large systems.** `KEYS` can scan the entire keyspace and impact latency. When needing to iterate in batches operationally, consider `SCAN`, while understanding that it does not provide a consistent snapshot of changing data.
 
-## 9. Tự kiểm tra hiểu biết
+## 9. Self-Check Scenarios
 
-**Tình huống A.** Cần kiểm tra một người dùng đã “thích” bài viết hay chưa, không cho phép trùng ID người dùng. Chọn `Set` (ví dụ `post:9:likes`), thêm bằng `SADD` và kiểm tra bằng `SISMEMBER`. Nếu cần đếm, dùng `SCARD`.
+**Scenario A.** Need to check whether a user has "liked" a post, disallowing duplicate user IDs. Choose `Set` (e.g., `post:9:likes`), add with `SADD`, and check with `SISMEMBER`. To count, use `SCARD`.
 
-**Tình huống B.** Cần xếp hạng người chơi theo số điểm thay đổi liên tục. Chọn `Sorted Set`; thành viên là ID người chơi, score là điểm. Dùng `ZINCRBY` để cập nhật và `ZRANGE ... REV` để đọc nhóm dẫn đầu.
+**Scenario B.** Need to rank players by continuously changing scores. Choose `Sorted Set`; members are player IDs and scores are points. Use `ZINCRBY` to update and `ZRANGE ... REV` to read the top group.
 
-**Tình huống C.** Cần lưu ba thuộc tính của người dùng và chỉ sửa `login_count`. Chọn `Hash`, lưu ở `user:42` và tăng bằng `HINCRBY`. Dùng `GET user:42` sẽ sai kiểu.
+**Scenario C.** Need to store three user attributes and update only `login_count`. Choose `Hash`, store at `user:42`, and increment with `HINCRBY`. Calling `GET user:42` would trigger a type error.
 
-**Tình huống D.** Hai client cùng đọc bộ đếm đang là `10`, sau đó mỗi client tự cộng `1` và ghi `SET`. Kết quả có thể chỉ là `11` vì một cập nhật ghi đè cập nhật kia. Hai lệnh `INCR` liên tiếp sẽ đưa bộ đếm lên `12` nếu cả hai đều thành công và không có thao tác khác xen vào làm đổi giá trị.
+**Scenario D.** Two clients both read a counter at `10`, then each adds `1` locally and writes `SET`. The result may end up as `11` because one update overwrites the other. Two consecutive `INCR` commands will bring the counter to `12` if both succeed and no other operation intervenes to change the value.
 
-## 10. Ghi nhớ trọng tâm
+## 10. Key Takeaways
 
-- Redis ánh xạ **key → typed value**. Key định danh dữ liệu; kiểu của value xác định tập lệnh được sử dụng.
-- Giá trị có thể là **cấu trúc phức hợp do máy chủ quản lý**, vì thế nhiều phép toán được thực hiện trực tiếp ở Redis, tránh chu trình đọc–sửa–ghi toàn bộ.
-- Chọn kiểu theo **truy vấn và cập nhật cần làm**: String cho giá trị/counter, Hash cho thuộc tính, List cho dãy, Set cho tính duy nhất, Sorted Set cho điểm/thứ hạng, Stream cho sự kiện có ID.
-- Để dùng Redis đúng trong hệ thống thực tế, thiết kế cấu trúc dữ liệu phải đi cùng **TTL, nguyên tử, dung lượng bộ nhớ, khả năng lưu bền và cách phân phối khóa**.
+- Redis maps **key → typed value**. The key identifies the data; the value's type defines the available set of commands.
+- Values can be **server-managed composite structures**, allowing many operations to run directly on Redis and avoiding full read–modify–write cycles.
+- Choose types based on **the queries and updates needed**: String for values/counters, Hash for attributes, List for sequences, Set for uniqueness, Sorted Set for scores/rankings, and Stream for events with IDs.
+- To use Redis properly in production systems, data structure design must go hand in hand with **TTL, atomicity, memory capacity, persistence capabilities, and key distribution**.
 
-Nắm chắc mô hình này là nền tảng để học tiếp cách thiết kế cache, giao dịch Redis, replication, clustering, Java client và chẩn đoán hiệu năng.
+Mastering this model lays the foundation for learning cache design, Redis transactions, replication, clustering, Java clients, and performance diagnostics.

@@ -1,15 +1,15 @@
-# Rate limit chỉ theo IP
+# Rate Limiting Only by IP
 
-## 1. Anti-pattern là gì?
+## 1. What is the anti-pattern?
 
-Rate limit chỉ theo IP là cách giới hạn số request bằng một counter gắn với địa chỉ IP nguồn, ví dụ mỗi IP được gọi tối đa 100 request/phút. Khi vượt ngưỡng, hệ thống trả 429 Too Many Requests.
+Rate limiting only by IP restricts request rates using a counter tied to the source IP address—for example, allowing each IP at most 100 requests/minute. When the threshold is exceeded, the system returns 429 Too Many Requests.
 
-IP là một tín hiệu hữu ích ở lớp mạng và edge, nhưng không phải danh tính ổn định của user, partner, application hay tenant. Một IP có thể đại diện cho hàng nghìn người dùng hợp lệ; một người dùng hoặc bot có thể thay đổi IP liên tục. Vì vậy, dùng IP làm khóa duy nhất cho mọi API rate limit tạo ra hai kết quả xấu:
+IP is a useful signal at the network and edge layers, but it is not a stable identity for a user, partner, application, or tenant. One IP can represent thousands of legitimate users; one user or bot can change IPs continuously. Consequently, using IP as the sole key for all API rate limits creates two bad outcomes:
 
-- **False positive:** nhiều người dùng hợp lệ dùng chung IP bị giới hạn như một người.
-- **False negative:** một attacker phân tán request qua nhiều IP để vượt giới hạn.
+- **False positives:** multiple legitimate users sharing an IP get throttled as if they were one person.
+- **False negatives:** an attacker distributes requests across many IPs to evade the limit.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~text
 Rate limit key = source IP
@@ -22,115 +22,115 @@ NAT gateway
   ├── Mobile app D
   └── Partner E
 
-Tất cả cùng bị tính vào một bucket IP.
+All are counted against a single IP bucket.
 ~~~
 
-Ở chiều ngược lại, bot có thể dùng nhiều proxy, mạng di động hoặc địa chỉ IPv6 khác nhau để nhận nhiều bucket mới. Nếu mỗi IP có 100 request/phút, 1.000 IP có thể tạo ra tổng lưu lượng lớn hơn rất nhiều giới hạn dự kiến.
+Conversely, a bot can use multiple proxies, cellular networks, or distinct IPv6 addresses to acquire fresh buckets. If each IP allows 100 requests/minute, 1,000 IPs can generate far greater total traffic than intended.
 
-Rate limit theo IP có thể là một lớp bảo vệ ở edge, nhất là trước authentication hoặc với endpoint public. Anti-pattern xuất hiện khi coi nó là cơ chế duy nhất để bảo vệ tài nguyên, account, tenant và business operation.
+IP-based rate limiting can serve as an edge protection layer, especially pre-authentication or on public endpoints. The anti-pattern arises when treating it as the sole mechanism to protect resources, accounts, tenants, and business operations.
 
-## 2. IP không phải user identity
+## 2. An IP is not a user identity
 
-Địa chỉ IP mô tả điểm mạng mà server quan sát được tại một thời điểm. Nó không chứng minh:
+An IP address describes a network point observed by the server at a given moment. It does not prove:
 
-- Ai đang đăng nhập.
-- Request thuộc account nào.
-- Client application hoặc partner nào đang gọi.
-- Tenant nào sở hữu dữ liệu.
-- User có quyền thực hiện operation hay không.
-- Các request từ cùng IP có cùng người điều khiển hay không.
+- Who is logged in.
+- Which account the request belongs to.
+- Which client application or partner is calling.
+- Which tenant owns the data.
+- Whether the user is authorized to perform the operation.
+- Whether requests from the same IP are controlled by the same person.
 
-Một IP public có thể là:
+A public IP can be:
 
-- NAT của văn phòng hoặc gia đình.
-- Carrier-grade NAT của nhà mạng di động.
-- Egress gateway của Kubernetes, cloud hoặc corporate proxy.
-- VPN gateway hoặc secure web gateway.
-- Proxy/CDN/WAF đứng trước API.
-- Địa chỉ của một máy chủ hoặc bot.
+- An office or home NAT.
+- A mobile carrier's Carrier-Grade NAT.
+- An egress gateway for Kubernetes, cloud, or corporate proxy.
+- A VPN gateway or secure web gateway.
+- A proxy/CDN/WAF sitting in front of the API.
+- The address of a server or bot.
 
-Ngược lại, một principal có thể xuất hiện từ nhiều IP do chuyển mạng Wi-Fi/4G/5G, VPN, roaming, IPv6 privacy address hoặc hạ tầng cloud thay đổi.
+Conversely, a single principal can appear from many IPs due to Wi-Fi/4G/5G switching, VPNs, roaming, IPv6 privacy addresses, or changing cloud infrastructure.
 
-Do đó, không dùng IP làm khóa duy nhất cho quota user, quota tenant, giới hạn thao tác nhạy cảm hoặc chính sách chống brute force.
+Therefore, never use IP as the sole key for user quotas, tenant quotas, sensitive operation limits, or anti-brute-force policies.
 
-## 3. False positive do NAT và mạng dùng chung
+## 3. False positives caused by NAT and shared networks
 
-NAT cho nhiều thiết bị chia sẻ một public IP. Nếu API đặt giới hạn 100 request/phút/IP, một văn phòng có 300 nhân viên có thể vượt ngưỡng dù từng người chỉ gọi API bình thường.
+NAT lets many devices share one public IP. If an API enforces a limit of 100 requests/minute/IP, an office with 300 employees can trip the limit even when each person uses the API normally.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Mobile carrier gom nhiều thuê bao qua một số địa chỉ egress.
-- Nhiều pod hoặc service trong cùng cluster đi ra qua một NAT gateway.
-- Nhiều người dùng của một doanh nghiệp dùng chung proxy.
-- Một trường học, thư viện hoặc điểm Wi-Fi có nhiều người truy cập.
-- Nhiều tenant của SaaS đi qua cùng một corporate egress.
+- Mobile carriers aggregating thousands of subscribers behind a handful of egress addresses.
+- Multiple pods or services in the same cluster exiting through one NAT gateway.
+- Multiple enterprise users sharing a single corporate proxy.
+- A school, library, or Wi-Fi hotspot with many concurrent visitors.
+- Multiple SaaS tenants traversing the same corporate egress.
 
-Hậu quả không chỉ là trải nghiệm kém. Một user có thể vô tình làm các user khác mất khả năng đăng nhập, tra cứu hoặc hoàn tất giao dịch. Đây là dạng noisy neighbor do chọn sai dimension của limiter.
+The impact goes beyond poor UX. One user can inadvertently block other users from logging in, looking up records, or completing transactions. This is a noisy-neighbor problem caused by choosing the wrong limiter dimension.
 
-IP bucket vẫn có ích để hạn chế burst từ một nguồn mạng, nhưng ngưỡng phải đủ phù hợp với traffic chia sẻ và cần các bucket khác để bảo vệ từng account/tenant.
+An IP bucket remains useful for capping bursts from a single network source, but thresholds must accommodate shared traffic and pair with other buckets protecting individual accounts/tenants.
 
-## 4. False negative do attacker thay đổi IP
+## 4. False negatives when attackers rotate IPs
 
-Nếu limiter chỉ có một bucket cho mỗi IP, attacker có thể tăng tổng tốc độ bằng cách phân tán request:
+If a limiter maintains only one bucket per IP, an attacker can raise total throughput by distributing requests:
 
-- Dùng botnet với nhiều thiết bị/địa chỉ.
-- Luân phiên proxy hoặc VPN exit.
-- Tạo request qua nhiều cloud egress.
-- Dùng nhiều mạng di động hoặc kết nối khác nhau.
-- Thay đổi IPv6 address trong cùng một prefix được cấp.
+- Using botnets across many devices/addresses.
+- Rotating proxies or VPN exits.
+- Generating requests from multiple cloud egresses.
+- Using multiple cellular networks or connections.
+- Rotating IPv6 addresses within an allocated prefix.
 
-Ví dụ, nếu một IP được phép 60 request/phút, 500 IP có thể tạo 30.000 request/phút mà mỗi bucket riêng lẻ vẫn nằm dưới ngưỡng.
+For instance, if one IP is allowed 60 requests/minute, 500 IPs can generate 30,000 requests/minute while every individual bucket stays under the cap.
 
-IP rotation không nhất thiết cần một attacker có hạ tầng lớn. Một script có thể gọi API từ nhiều môi trường hoặc người dùng thật có thể vô tình tạo ra nhiều nguồn IP khác nhau. Limiter cần quan sát identity và hành vi ở cấp account/client/tenant, đồng thời giữ một giới hạn tổng thể cho service.
+IP rotation does not even require an attacker with massive infrastructure. A script may call APIs from multiple environments, or legitimate users can naturally originate from diverse IPs. The limiter needs to track identity and behavior at the account/client/tenant level while maintaining an overall capacity limit for the service.
 
-## 5. IPv4, IPv6 và chuẩn hóa địa chỉ
+## 5. IPv4, IPv6, and address normalization
 
-Không nên giả định một user luôn có một địa chỉ IP cố định.
+Do not assume a user always keeps a fixed IP address.
 
-Với IPv4, NAT và proxy làm nhiều user chia sẻ địa chỉ. Với IPv6, client có thể dùng privacy address hoặc thay interface identifier trong cùng một network prefix. Nếu tạo bucket cho từng địa chỉ IPv6 đầy đủ, một client có thể nhận nhiều bucket bằng cách thay địa chỉ trong prefix được cấp.
+In IPv4, NAT and proxies cause multiple users to share addresses. In IPv6, clients may use privacy addresses or rotate interface identifiers within the same network prefix. Creating buckets per full IPv6 address lets a single client obtain many buckets by rotating addresses within its assigned prefix.
 
-Một số hệ thống gom IPv6 theo prefix, ví dụ /64, nhưng đây chỉ là heuristic. Mạng di động, ISP và enterprise có cách cấp prefix khác nhau; chọn prefix quá rộng có thể gom nhiều user hợp lệ vào một bucket. Hãy cấu hình prefix theo threat model và dữ liệu thực tế, không hard-code một giá trị cho mọi network.
+Some systems aggregate IPv6 by prefix, such as /64, though this is only a heuristic. Mobile networks, ISPs, and enterprises allocate prefixes differently; choosing too wide a prefix can lump many legitimate users into one bucket. Configure prefixes according to threat models and real traffic data rather than hardcoding one value for all networks.
 
-Chuẩn hóa IP trước khi dùng làm key:
+Normalize IPs before using them as keys:
 
-- Parse địa chỉ bằng thư viện IP đáng tin cậy, không xử lý bằng regex đơn giản.
-- Chuẩn hóa IPv4-mapped IPv6 theo chính sách nhất quán.
-- Xác định cách xử lý zone identifier của IPv6; không để chuỗi không hợp lệ tạo key tùy ý.
-- Nếu dùng prefix, tính prefix từ binary address sau khi parse.
-- Giới hạn key length và từ chối input không hợp lệ.
-- Không dùng chuỗi header thô làm IP key.
+- Parse addresses with a trusted IP library rather than simple regexes.
+- Normalize IPv4-mapped IPv6 consistently per policy.
+- Define handling for IPv6 zone identifiers; prevent invalid strings from creating arbitrary keys.
+- If using prefixes, compute the prefix from the parsed binary address.
+- Cap key length and reject invalid inputs.
+- Never use raw header strings as IP keys.
 
-Không dùng reverse DNS hoặc geolocation làm identity. Những dữ liệu đó có thể thay đổi, chậm, không chính xác và không phù hợp làm khóa bảo mật.
+Never use reverse DNS or geolocation as identity. Those values can change, are slow and inaccurate, and are unsuitable as security keys.
 
-## 6. Proxy header có thể làm sai IP key
+## 6. Proxy headers can corrupt IP keys
 
-Khi API đứng sau load balancer, CDN hoặc gateway, socket peer thường là proxy. Hệ thống có thể dùng Forwarded hoặc X-Forwarded-For để xác định client IP gốc.
+When an API sits behind a load balancer, CDN, or gateway, the socket peer is typically the proxy. Systems often read Forwarded or X-Forwarded-For to determine the original client IP.
 
-Các header này không tự động đáng tin. Client có thể tự gửi:
+These headers are not automatically trustworthy. A client can send:
 
 ~~~http
 X-Forwarded-For: 203.0.113.10
 Forwarded: for=203.0.113.10
 ~~~
 
-Nếu application lấy giá trị đầu tiên trong X-Forwarded-For mà không xác định trusted proxy, attacker có thể chọn IP key của mình hoặc của người khác. Điều này có thể gây bypass, chia nhỏ bucket hoặc làm nạn nhân bị rate limit.
+If the application grabs the first value in X-Forwarded-For without validating trusted proxies, an attacker can pick their own or someone else's IP key. This enables bypasses, bucket splitting, or rate-limiting victims.
 
-Quy tắc an toàn:
+Safety rules:
 
-1. Chỉ chấp nhận forwarding metadata từ proxy nằm trong trusted proxy configuration.
-2. Edge phải xóa header client tự gửi hoặc ghi đè bằng thông tin đã xác minh.
-3. Chỉ cho phép upstream nhận traffic từ proxy/gateway được chỉ định.
-4. Parse proxy chain theo cấu hình thực tế; không mặc định phần tử đầu tiên là client.
-5. Đi từ socket peer đáng tin cậy và xử lý chain theo đúng quy ước append/overwrite của proxy.
-6. Nếu không xác minh được client IP, dùng peer IP hoặc phân loại nguồn là unknown theo policy.
+1. Accept forwarding metadata only from proxies listed in trusted proxy configuration.
+2. Strip client-supplied headers at the edge or overwrite them with verified values.
+3. Allow upstream instances to accept traffic only from designated proxies/gateways.
+4. Parse the proxy chain according to actual topology; never assume the first element is the client.
+5. Walk backwards from the trusted socket peer following the proxy's append/overwrite conventions.
+6. If client IP cannot be verified, use the peer IP or classify the source as unknown per policy.
 
-Không cho client truy cập trực tiếp application port nếu application tin X-Forwarded-For do gateway tạo. Cần khóa đường direct access bằng network policy/firewall và kiểm tra ở application.
+Never allow clients to connect directly to the application port if the application trusts X-Forwarded-For set by the gateway. Lock down direct access via network policy/firewalls and verify in the application.
 
-## 7. Tại sao chỉ thêm X-API-Key hoặc User-Agent cũng chưa đủ?
+## 7. Why adding X-API-Key or User-Agent alone is still not enough
 
-Một số hệ thống thay IP bằng User-Agent, custom header hoặc device ID do client gửi. Các giá trị này dễ bị giả mạo và không chứng minh danh tính.
+Some systems swap IP for User-Agent, custom headers, or client-supplied device IDs. These values are easily spoofed and do not prove identity.
 
-Ví dụ không an toàn:
+Insecure examples:
 
 ~~~text
 rateLimitKey = request.header["X-User-ID"]
@@ -138,31 +138,31 @@ rateLimitKey = request.header["X-Device-ID"]
 rateLimitKey = request.header["User-Agent"]
 ~~~
 
-Attacker có thể đổi giá trị mỗi request hoặc dùng ID của người khác. API key chỉ hữu ích làm identity dimension khi key đã được xác thực, có trạng thái active/revoked và được ánh xạ tới client principal. Không dùng raw API key làm Redis key hoặc log; dùng ID nội bộ ổn định.
+Attackers can change values on every request or supply someone else's ID. An API key is only useful as an identity dimension when the key is authenticated, verified active/not revoked, and mapped to a client principal. Never use raw API keys as Redis keys or in logs; use a stable internal ID.
 
-User-Agent, device fingerprint và client-supplied version có thể hỗ trợ risk signal, nhưng không thay thế authenticated principal.
+User-Agent, device fingerprints, and client-supplied versions can assist as risk signals, but they do not replace an authenticated principal.
 
-## 8. Những dimension nên cân nhắc
+## 8. Dimensions to consider
 
-Rate limit hiệu quả cần chọn dimension theo mục tiêu bảo vệ:
+Effective rate limiting selects dimensions aligned with the assets being protected:
 
-| Dimension | Khóa gợi ý | Bảo vệ điều gì? | Hạn chế |
+| Dimension | Suggested key | What does it protect? | Limitations |
 |---|---|---|---|
-| Source IP | IP/prefix đã chuẩn hóa | Burst từ một nguồn mạng | NAT, proxy, IP rotation |
-| Authenticated subject | Principal ID ổn định | Một account/user | Một user có thể dùng nhiều account |
-| API client | Client ID/API key ID đã xác thực | Partner hoặc application | Credential bị chia sẻ/compromise |
-| Tenant | Tenant ID đã xác minh | Fairness và quota tổ chức | Tenant lớn có traffic hợp lệ lớn |
-| Route/operation | Route ID + method/action | Bảo vệ endpoint nhạy cảm | Không phân biệt caller nếu đứng riêng |
-| Global service | Service/route group | Bảo vệ tổng capacity | Có thể gây noisy neighbor |
-| Resource/object | Resource ID hoặc aggregate ID | Thao tác lặp trên một object | Cần kiểm soát cardinality và privacy |
-| Concurrency | Principal/tenant/route | Công việc đang chạy đồng thời | Cần lease/timeout và cleanup |
-| Cost/weight | Operation cost class | Tài nguyên tiêu thụ khác nhau | Cần ước lượng cost hợp lý |
+| Source IP | Normalized IP/prefix | Bursts from one network source | NAT, proxies, IP rotation |
+| Authenticated subject | Stable principal ID | A single account/user | One user can create multiple accounts |
+| API client | Verified client ID/API key ID | Partner or application | Shared/compromised credentials |
+| Tenant | Verified tenant ID | Organizational fairness and quotas | Large tenants have high legitimate traffic |
+| Route/operation | Route ID + method/action | Protecting sensitive endpoints | Does not distinguish callers alone |
+| Global service | Service/route group | Protecting total capacity | Can cause noisy neighbors |
+| Resource/object | Resource ID or aggregate ID | Repeated operations on one object | Requires cardinality and privacy control |
+| Concurrency | Principal/tenant/route | Simultaneously running work | Requires leases/timeouts and cleanup |
+| Cost/weight | Operation cost class | Varying resource consumption | Requires reasonable cost estimation |
 
-Không phải endpoint nào cũng cần tất cả dimension. Hãy chọn theo tài sản cần bảo vệ, mức xác thực, mức tiêu thụ tài nguyên và khả năng nhận diện principal.
+Not every endpoint needs every dimension. Select based on the asset to protect, authentication level, resource consumption, and principal visibility.
 
-## 9. Thiết kế nhiều lớp thay vì một IP bucket
+## 9. Multi-layered design instead of a single IP bucket
 
-Một request có thể chịu nhiều giới hạn đồng thời:
+A request can pass through multiple limits concurrently:
 
 ~~~text
 Incoming request
@@ -189,153 +189,153 @@ Global service capacity
 Business operation
 ~~~
 
-Ví dụ với API tạo báo cáo:
+Example for a report-generation API:
 
-- IP bucket: hạn chế burst từ một nguồn.
-- Client bucket: giới hạn partner integration.
-- Tenant bucket: bảo đảm một tổ chức không chiếm hết worker.
-- Subject bucket: giới hạn user tạo báo cáo.
-- Route bucket: bảo vệ endpoint export đắt tiền.
-- Global concurrency: bảo vệ database và report workers.
+- IP bucket: curbs bursts from a single network source.
+- Client bucket: caps a partner integration.
+- Tenant bucket: ensures one organization does not starve workers.
+- Subject bucket: limits how often a user can trigger reports.
+- Route bucket: protects the expensive export endpoint.
+- Global concurrency: protects the database and report workers.
 
-Request phải vượt qua mọi policy áp dụng. Các bucket nên có owner, limit, window, action khi vượt và cách override được audit.
+A request must pass all applicable policies. Each bucket should have an owner, limit, window, exceed action, and auditable override mechanism.
 
-Không dùng một composite key duy nhất kiểu IP + user + tenant cho mọi trường hợp. Nếu key là tổ hợp tất cả dimension, attacker đổi một dimension có thể tạo bucket mới và né giới hạn dimension còn lại. Dùng các bucket độc lập hoặc hierarchical limits để mỗi chiều vẫn có tác dụng.
+Never combine everything into one composite key like IP + user + tenant for all checks. If the key concatenates all dimensions, changing one dimension gives the attacker a fresh bucket and evades limits on the other dimensions. Use independent buckets or hierarchical limits so each dimension remains effective.
 
-## 10. Pre-authentication và post-authentication limit
+## 10. Pre-authentication and post-authentication limits
 
-Một số endpoint cần rate limit trước khi xác thực:
+Some endpoints require rate limiting before authentication:
 
-- Login, token issuance và password reset.
-- Endpoint public hoặc registration.
-- Webhook handshake chưa xác định được partner.
-- Endpoint tốn tài nguyên trước khi có principal.
+- Login, token issuance, and password reset.
+- Public endpoints or registration.
+- Webhook handshakes before partner identification.
+- Endpoints consuming resources before a principal exists.
 
-Ở giai đoạn pre-auth, có thể dùng source IP/prefix, network reputation, route và global capacity. Đây là lớp bảo vệ tạm thời, không phải danh tính người gọi.
+Pre-auth, you can use source IP/prefix, network reputation, route, and global capacity. This is an interim shield, not caller identity.
 
-Sau khi authentication thành công, áp dụng thêm limit theo:
+After authentication succeeds, layer additional limits by:
 
-- User/subject ID đã xác minh.
-- OAuth client ID hoặc partner ID.
-- API key ID đã ánh xạ.
-- Tenant context đã xác minh.
-- Route/operation và resource scope.
+- Verified user/subject ID.
+- OAuth client ID or partner ID.
+- Mapped API key ID.
+- Verified tenant context.
+- Route/operation and resource scope.
 
-Không cho request vượt qua authentication rồi bỏ toàn bộ IP/network control. Cũng không áp dụng IP limit quá chặt trước authentication đến mức một văn phòng hoặc mạng di động không thể đăng nhập.
+Do not drop all IP/network controls once a request passes authentication. Conversely, do not make pre-auth IP limits so tight that an entire office or cellular network cannot log in.
 
-## 11. Login và password reset cần nhiều dimension
+## 11. Login and password reset need multiple dimensions
 
-Rate limit login chỉ theo IP có hai lỗ hổng:
+Rate limiting login purely by IP has two flaws:
 
-1. Nhiều user sau NAT bị ảnh hưởng khi một user gửi nhiều lần.
-2. Attacker thử cùng một account từ nhiều IP để né IP bucket.
+1. Multiple users behind NAT are impacted when one user sends repeated attempts.
+2. An attacker probes the same account from many IPs to evade the IP bucket.
 
-Nên phối hợp:
+Combine:
 
-- Per-account hoặc per-subject attempt budget.
+- Per-account or per-subject attempt budget.
 - Per-source IP/prefix budget.
 - Global authentication capacity.
-- Risk signal như thiết bị, ASN hoặc reputation nếu có căn cứ.
-- Progressive delay hoặc challenge khi hành vi bất thường.
-- Credential stuffing detection theo nhiều account và nhiều nguồn.
+- Risk signals such as device, ASN, or reputation when justified.
+- Progressive delays or challenges on anomalous behavior.
+- Credential-stuffing detection across multiple accounts and sources.
 
-Với account chưa tồn tại, vẫn cần một cách tính budget chống enumeration và abuse mà không tiết lộ account có tồn tại. Có thể dùng key được HMAC từ normalized login identifier để tránh lưu email/username thô trong limiter.
+For nonexistent accounts, maintain a budget that prevents enumeration and abuse without revealing whether the account exists. You can use an HMAC of the normalized login identifier as the key to avoid storing raw emails/usernames in the limiter.
 
-Không khóa account vô thời hạn chỉ vì vượt attempt limit. Attacker có thể cố ý gửi sai password để khóa tài khoản của nạn nhân (account lockout DoS). Dùng delay, challenge, temporary throttling và luồng recovery có kiểm soát; giữ thông báo lỗi không tiết lộ account state.
+Never lock accounts indefinitely simply for exceeding attempt limits. Attackers can intentionally submit wrong passwords to lock out victims (account lockout DoS). Use delays, challenges, temporary throttling, and controlled recovery flows; keep error messages from leaking account state.
 
-Password reset, OTP, email verification và token resend nên có limit theo account/recipient, source và global provider quota. Nếu chỉ limit IP, attacker có thể gửi nhiều request từ nhiều IP để spam một email hoặc số điện thoại.
+Password reset, OTP, email verification, and token resends should be limited per account/recipient, source, and global provider quota. Limiting by IP alone lets attackers send requests across many IPs to spam an email address or phone number.
 
-## 12. API client và partner quota
+## 12. API clients and partner quotas
 
-Với machine-to-machine API, client ID đã xác thực thường là dimension quan trọng hơn IP. Partner có thể chạy nhiều region, NAT gateway hoặc worker pool; IP thay đổi không đồng nghĩa partner thay đổi.
+For machine-to-machine APIs, the verified client ID is usually a stronger dimension than IP. Partners may run across multiple regions, NAT gateways, or worker pools; IP changes do not mean the partner changed.
 
-Mỗi client nên có:
+Each client should have:
 
-- Client ID ổn định và owner.
+- A stable client ID and owner.
 - Allowed API/operation scopes.
-- Per-client rate và quota.
-- Per-route limit cho operation đắt tiền.
-- Burst allowance và concurrency cap.
+- Per-client rate limits and quotas.
+- Per-route limits for expensive operations.
+- Burst allowances and concurrency caps.
 - Credential rotation/revocation.
-- Audit và contact khi vượt quota.
+- Auditing and contact info when quotas are exceeded.
 
-Không dùng IP allowlist làm thay thế client authentication. IP allowlist có thể là lớp network defense bổ sung, nhưng partner vẫn phải chứng minh identity bằng mTLS, OAuth2 client credentials hoặc API key được quản lý.
+Never use IP allowlists as a replacement for client authentication. IP allowlists can serve as a supplemental network defense, but partners must still prove identity via mTLS, OAuth2 client credentials, or managed API keys.
 
-Nếu một client ID được nhiều ứng dụng hoặc nhiều tenant dùng chung, cần cân nhắc cấp client identity riêng hoặc thêm tenant bucket. Không để một integration dùng chung credential làm mọi khách hàng của partner bị tính vào cùng một quota mà không có chủ đích.
+If one client ID is shared by multiple applications or tenants, consider issuing separate client identities or adding tenant buckets. Do not let a shared-credential integration merge all of a partner's customers into one quota unintentionally.
 
-## 13. Tenant fairness và noisy neighbor
+## 13. Tenant fairness and noisy neighbors
 
-Trong SaaS multi-tenant, rate limit theo IP không thể đảm bảo công bằng giữa tenant. Nhiều tenant có thể dùng chung corporate egress; một tenant cũng có thể phát request từ nhiều IP.
+In multi-tenant SaaS, IP-based rate limiting cannot guarantee fairness across tenants. Multiple tenants may share a corporate egress; a single tenant may send requests from many IPs.
 
-Tenant bucket nên lấy từ context đã xác minh:
+Tenant buckets must derive from verified context:
 
-- Membership/delegated grant đã được kiểm tra.
-- Tenant của resource được tải trong đúng scope.
-- Client-to-tenant mapping đã đăng ký.
-- Workload identity được phép hành động cho tenant đó.
+- Checked membership/delegated grants.
+- Tenant of a resource loaded within proper scope.
+- Registered client-to-tenant mapping.
+- Workload identity authorized to act for that tenant.
 
-Không tin tenant ID từ header/body chỉ để chọn limiter key. Nếu attacker chọn tenant khác, họ có thể tiêu quota của nạn nhân hoặc tự tạo bucket mới.
+Never trust a tenant ID from headers/body just to pick a limiter key. If an attacker picks another tenant, they can exhaust the victim's quota or mint fresh buckets.
 
-Kết hợp:
+Combine:
 
 - Per-tenant request rate/quota.
 - Per-tenant concurrency.
-- Per-subject limit để ngăn một user chiếm quota tenant.
-- Global service limit để bảo vệ capacity.
-- Route cost để operation đắt bị giới hạn chặt hơn.
+- Per-subject limits to stop one user from consuming a tenant's entire quota.
+- Global service limits to protect capacity.
+- Route costs so expensive operations face tighter limits.
 
-Quota tenant cần được thiết kế cùng hợp đồng dịch vụ và billing. Rate limit ngắn hạn và quota theo ngày/tháng là hai khái niệm khác nhau; không nên gộp thành một counter không rõ semantics.
+Tenant quotas must align with service contracts and billing. Short-term rate limits and daily/monthly quotas are distinct concepts; do not collapse them into one ambiguous counter.
 
-## 14. Limit theo operation và chi phí
+## 14. Limiting by operation and cost
 
-Một request GET đơn giản và một request export một triệu bản ghi không tiêu thụ tài nguyên như nhau. Nếu mỗi request tính một đơn vị, attacker có thể dùng endpoint đắt để làm cạn CPU, database, memory hoặc downstream provider.
+A simple metadata GET and an export of one million records do not consume equal resources. Counting every request as one unit lets attackers use expensive endpoints to exhaust CPU, database, memory, or downstream providers.
 
-Gán cost class hoặc weight theo operation:
+Assign cost classes or weights per operation:
 
-| Operation | Chi phí tương đối | Biện pháp |
+| Operation | Relative cost | Controls |
 |---|---|---|
-| GET metadata | Thấp | Rate limit thông thường |
-| Search với filter/index | Trung bình | Page size cap, per-subject rate |
-| Generate report | Cao | Quota, concurrency và async job budget |
-| Bulk export | Rất cao | Permission riêng, row cap, tenant quota |
-| Password reset/email send | Có chi phí provider | Per-recipient, per-account và global provider cap |
-| Payment/refund | Chi phí nghiệp vụ cao | Function authorization, idempotency và operation-specific limit |
+| Metadata GET | Low | Standard rate limit |
+| Search with filters/indexes | Medium | Page size cap, per-subject rate |
+| Generate report | High | Quota, concurrency, and async job budget |
+| Bulk export | Very high | Dedicated permission, row cap, tenant quota |
+| Password reset/email send | Provider cost | Per-recipient, per-account, and global provider cap |
+| Payment/refund | High business impact | Function authorization, idempotency, and operation-specific limit |
 
-Cost không nên chỉ dựa vào số byte request vì payload nhỏ vẫn có thể kích hoạt query đắt. Dùng operation metadata, page size, số object, thời gian xử lý ước lượng hoặc cost model đã đo.
+Cost should not rely solely on request byte size, as tiny payloads can still trigger expensive queries. Use operation metadata, page size, object count, estimated processing time, or measured cost models.
 
-Rate limit không thay thế pagination, query timeout, maximum payload, concurrency control hoặc authorization. Nó là một lớp trong resource-consumption defense.
+Rate limiting does not replace pagination, query timeouts, max payload sizes, concurrency controls, or authorization. It is one layer in resource-consumption defense.
 
-## 15. Rate, quota và concurrency là ba giới hạn khác nhau
+## 15. Rate, quota, and concurrency are three distinct limits
 
-| Cơ chế | Giới hạn | Ví dụ |
+| Mechanism | What it bounds | Example |
 |---|---|---|
-| Rate limit | Tốc độ request trong cửa sổ thời gian | 30 request/giây |
-| Quota | Tổng mức sử dụng trong chu kỳ | 100.000 API units/tháng |
-| Concurrency limit | Số tác vụ đang chạy cùng lúc | Tối đa 3 report jobs/tenant |
+| Rate limit | Request velocity over a time window | 30 requests/second |
+| Quota | Total usage over a billing/usage cycle | 100,000 API units/month |
+| Concurrency limit | Number of simultaneously active tasks | Max 3 report jobs/tenant |
 
-Một user có thể gửi ít request nhưng mỗi request chạy 10 phút, làm cạn worker. Ngược lại, nhiều request nhẹ có thể tạo burst CPU/network dù không có job dài.
+A user can send few requests where each runs for 10 minutes, exhausting workers. Conversely, many lightweight requests can cause CPU/network bursts without long-running jobs.
 
-Endpoint bất đồng bộ cần limit cả job submission rate, số job pending, số job running, thời gian giữ tài nguyên và số lần retry. Khi job hoàn tất hoặc hết hạn, release concurrency lease an toàn.
+Async endpoints must limit job submission rate, pending job counts, running job counts, resource hold duration, and retry counts. Release concurrency leases safely when jobs complete or expire.
 
-## 16. Thuật toán và cách áp dụng bucket
+## 16. Algorithms and bucket application
 
-Các thuật toán phổ biến:
+Common algorithms:
 
-| Thuật toán | Đặc điểm | Khi phù hợp |
+| Algorithm | Characteristics | When appropriate |
 |---|---|---|
-| Fixed window | Đơn giản, reset theo cửa sổ | Policy cơ bản, chấp nhận burst ở biên |
-| Sliding log | Chính xác theo từng timestamp | Limit nhỏ, chi phí lưu cao hơn |
-| Sliding window counter | Ước lượng mượt giữa hai cửa sổ | Cân bằng chi phí và độ chính xác |
-| Token bucket | Cho phép burst có kiểm soát | API có traffic dao động |
-| Leaky bucket | Làm mượt tốc độ xử lý | Queue hoặc downstream cần throughput ổn định |
+| Fixed window | Simple, resets per window | Basic policies tolerating boundary bursts |
+| Sliding log | Exact per-timestamp tracking | Small limits, higher storage cost |
+| Sliding window counter | Smooth approximation across two windows | Balances cost and accuracy |
+| Token bucket | Allows controlled bursts | APIs with fluctuating traffic |
+| Leaky bucket | Smooths processing rate | Queues or downstreams needing steady throughput |
 
-Mỗi dimension có thể dùng thuật toán khác nhau. Ví dụ IP edge dùng token bucket, per-account login dùng progressive delay, tenant export dùng quota và concurrency.
+Different dimensions can use different algorithms. For instance, IP edge uses token bucket, per-account login uses progressive delay, and tenant export uses quotas and concurrency.
 
-Không chỉ đặt một fixed window cho toàn bộ API. Request có thể dồn vào ranh giới hai cửa sổ và tạo burst gần gấp đôi ngưỡng danh nghĩa. Chọn thuật toán theo cách hệ thống xử lý burst và mục tiêu bảo vệ.
+Do not rely solely on a fixed window across the entire API. Requests can cluster around window boundaries and produce bursts nearly double the nominal threshold. Choose algorithms based on how the system absorbs bursts and what it protects.
 
-## 17. Distributed rate limiter phải nhất quán giữa nhiều replica
+## 17. Distributed rate limiters must stay consistent across replicas
 
-Nếu mỗi application pod giữ counter trong memory, scale-out làm giới hạn bị nhân lên:
+If every application pod tracks counters in local memory, scaling out multiplies the effective limit:
 
 ~~~text
 Limit configured = 100 requests/minute
@@ -347,50 +347,50 @@ Pod C: allows 100
 Effective limit can approach 300 requests/minute.
 ~~~
 
-Với nhiều replica, cần limiter dùng state chung hoặc gateway/distributed service có semantics rõ. Redis, database atomic counter hoặc managed rate-limit service là các lựa chọn tùy yêu cầu.
+Across multiple replicas, use a limiter with shared state or a gateway/distributed service with clear semantics. Redis, atomic database counters, or managed rate-limiting services are options depending on requirements.
 
-Các điểm cần kiểm tra:
+Key checks:
 
-- Increment và kiểm tra limit phải atomic.
-- Nhiều dimension cần được kiểm tra nhất quán.
-- Đồng hồ giữa node không làm lệch cửa sổ đáng kể.
-- TTL tự xóa bucket sau khi hết window.
-- Key không tăng vô hạn theo input attacker.
-- Redis failover/replication và network partition có behavior được định nghĩa.
-- Limiter có capacity riêng để không trở thành điểm DoS.
+- Increments and limit checks must be atomic.
+- Multiple dimensions must be checked consistently.
+- Clock skew between nodes must not materially distort windows.
+- TTLs automatically evict expired buckets.
+- Keys cannot grow unboundedly from attacker input.
+- Redis failover/replication and network partitions have defined behavior.
+- The limiter itself has dedicated capacity so it does not become a DoS point.
 
-Với Redis, có thể dùng Lua script hoặc primitive atomic phù hợp để đọc counter, cập nhật token và quyết định allow/deny trong một thao tác. Nếu dùng Redis Cluster, thiết kế key/hash slot cho multi-key operation; không giả định mọi key ở mọi shard có thể được cập nhật nguyên tử bằng một script.
+With Redis, Lua scripts or appropriate atomic primitives can read counters, update tokens, and decide allow/deny in one operation. On Redis Cluster, design keys/hash slots for multi-key operations; never assume arbitrary keys across shards can be updated atomically in one script.
 
-## 18. Multi-dimensional check và tránh tiêu quota sai
+## 18. Multi-dimensional checks and avoiding improper quota consumption
 
-Khi một request phải qua IP, client, tenant và route bucket, thứ tự kiểm tra có thể ảnh hưởng việc tính usage:
+When a request passes IP, client, tenant, and route buckets, evaluation order can affect usage accounting:
 
-- Nếu consume IP bucket rồi tenant bucket từ chối, request có bị tính vào IP budget không?
-- Nếu consume nhiều bucket nhưng một bước lỗi, có rollback reservation không?
-- Hai request đồng thời có thể cùng thấy còn quota và vượt ngưỡng không?
-- Retry có bị tính hai lần không?
+- If the IP bucket is consumed and then the tenant bucket denies, should the request count against the IP budget?
+- If multiple buckets are consumed and one step fails, are reservations rolled back?
+- Can two concurrent requests both observe remaining quota and exceed the threshold?
+- Are retries double-counted?
 
-Với policy cần chính xác, dùng atomic multi-bucket decision hoặc reservation/commit model. Có thể kiểm tra các giới hạn rẻ trước, nhưng cần định nghĩa rõ bucket nào tính attempted traffic và bucket nào chỉ tính accepted operation.
+For policies requiring precision, use atomic multi-bucket decisions or a reservation/commit model. Cheaper checks can run first, provided you define clearly which buckets count attempted traffic and which count only accepted operations.
 
-Một cách thực tế là:
+A practical pattern:
 
-1. Edge IP bucket tính mọi attempt để chống flood.
-2. Authentication bucket tính các attempt login theo account/source.
-3. Authenticated operation bucket chỉ consume khi request đủ điều kiện vào operation.
-4. Quota/concurrency được reserve khi tạo job và settle/release theo lifecycle.
+1. Edge IP buckets count all attempts to absorb floods.
+2. Authentication buckets count login attempts per account/source.
+3. Authenticated operation buckets consume only when the request qualifies for the operation.
+4. Quotas/concurrency are reserved upon job creation and settled/released across lifecycle events.
 
-Không để request bị từ chối ở một bucket làm tăng vô hạn usage ở bucket khác ngoài mục đích đã định.
+Do not let requests rejected by one bucket inflate usage on unrelated buckets beyond intended policy.
 
-## 19. Key design, privacy và cardinality
+## 19. Key design, privacy, and cardinality
 
-Limiter key thường được lưu trong Redis hoặc metrics/log. Không đưa dữ liệu nhạy cảm thô vào key:
+Limiter keys are typically stored in Redis or metrics/logs. Never place raw sensitive data inside keys:
 
-- Không dùng access token, API key hoặc password.
-- Không dùng email/phone thô nếu có thể.
-- Không ghi full request URL có object ID.
-- Không dùng user-supplied header làm principal.
+- Never use access tokens, API keys, or passwords.
+- Avoid raw emails/phone numbers where possible.
+- Do not log full request URLs containing object IDs.
+- Never use user-supplied headers as principals.
 
-Nên dùng ID nội bộ ổn định hoặc HMAC của identifier đã chuẩn hóa:
+Use stable internal IDs or HMACs of normalized identifiers:
 
 ~~~text
 rl:ip:<normalized-ip-or-prefix>:<route-group>
@@ -400,15 +400,15 @@ rl:tenant:<verified-tenant-id>:<route-group>
 rl:global:<service>:<route-group>
 ~~~
 
-HMAC giúp tránh lộ identifier trong key store nhưng không thay thế access control. Secret dùng HMAC phải được quản lý và có kế hoạch rotation; khi đổi key cần tính tới bucket cũ trong thời gian overlap.
+HMAC avoids exposing identifiers in the key store, though it does not replace access control. Manage HMAC secrets with a rotation plan; account for old buckets during overlap when rotating keys.
 
-Đặt TTL cho bucket, giới hạn độ dài và số lượng dimension, validate identifier trước khi tạo key. Nếu attacker có thể tạo hàng triệu tenant ID hoặc device ID tùy ý, limiter store có thể bị memory exhaustion.
+Set TTLs on buckets, cap key lengths and dimension counts, and validate identifiers before constructing keys. If attackers can generate millions of arbitrary tenant IDs or device IDs, the limiter store can suffer memory exhaustion.
 
-Không dùng mỗi IP hoặc user ID làm label metric có cardinality không giới hạn. Metrics nên dùng route group, status class, policy ID và dimension category; chi tiết định danh đặt trong audit/log có kiểm soát.
+Never put every IP or user ID into unbounded-cardinality metric labels. Metrics should use route groups, status classes, policy IDs, and dimension categories; place identifying details in access-controlled audit/logs.
 
-## 20. Xử lý request khi vượt limit
+## 20. Handling exceeded limits
 
-Khi một policy thực sự bị vượt, API thường trả 429 Too Many Requests:
+When a policy is actually exceeded, APIs typically return 429 Too Many Requests:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -420,65 +420,65 @@ Cache-Control: no-store
 ~~~json
 {
   "code": "RATE_LIMITED",
-  "message": "Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
+  "message": "Too many requests. Please try again later.",
   "retryAfterSeconds": 30
 }
 ~~~
 
-Có thể dùng RateLimit fields theo RFC 9333 nếu API/gateway hỗ trợ và contract quy định. Chỉ trả limit/remaining/reset phù hợp với chính sách công khai; không tiết lộ ngưỡng nội bộ hoặc quota của tenant khác.
+You may use RateLimit fields per RFC 9333 if supported by the API/gateway and specified by contract. Expose only limit/remaining/reset details appropriate for public policy; never disclose internal thresholds or another tenant's quota.
 
-Retry-After nên phản ánh thời điểm retry hợp lý. Client cần exponential backoff với jitter và không retry vô hạn. Với POST tạo side effect, cần idempotency key để retry không tạo đơn, payment hoặc job trùng.
+Retry-After should reflect a sensible retry time. Clients should apply exponential backoff with jitter rather than retrying endlessly. For side-effecting POST requests, require idempotency keys so retries do not create duplicate orders, payments, or jobs.
 
-Không trả 429 cho mọi lỗi authentication:
+Do not return 429 for authentication failures:
 
-- Credential thiếu/sai thường là 401 theo contract.
-- Principal đã xác thực nhưng thiếu quyền thường là 403.
-- 429 dành cho request bị policy rate/quota thực sự từ chối.
-- 503 có thể phù hợp khi service/limiter dependency không sẵn sàng theo contract, nhưng không dùng để che mọi deny.
+- Missing/invalid credentials are normally 401 per contract.
+- Authenticated principals lacking permission are normally 403.
+- 429 is reserved for requests rejected by rate/quota policies.
+- 503 may apply when a service/limiter dependency is unavailable per contract, but must not mask ordinary denials.
 
-Không đưa IP, account hoặc tenant của người khác vào error message.
+Never expose another user's IP, account, or tenant in error messages.
 
-## 21. Fail-open hay fail-closed khi limiter lỗi?
+## 21. Fail-open or fail-closed when the limiter fails?
 
-Nếu Redis hoặc rate-limit service không khả dụng, API cần policy rõ:
+If Redis or the rate-limit service becomes unavailable, the API needs an explicit policy:
 
-| Endpoint/operation | Hướng xử lý có thể phù hợp |
+| Endpoint/operation | Potentially suitable handling |
 |---|---|
-| Public read nhẹ | Có thể dùng local emergency cap hoặc fail-open có giám sát |
-| Login/password reset | Giữ giới hạn bảo vệ bằng fallback; tránh mở flood hoàn toàn |
-| Payment/refund/secret rotation | Fail-closed hoặc yêu cầu kiểm tra thay thế an toàn |
-| Export/report đắt | Từ chối tạm hoặc queue có quota dự phòng |
-| Health check | Không phụ thuộc business limiter nếu probe cần hoạt động |
+| Lightweight public reads | Local emergency cap or monitored fail-open |
+| Login/password reset | Maintain protective limits via fallback; avoid opening to full floods |
+| Payment/refund/secret rotation | Fail-closed or require safe alternative check |
+| Expensive exports/reports | Reject temporarily or queue with backup quota |
+| Health checks | Do not depend on business limiters if probes must succeed |
 
-Không có một lựa chọn duy nhất cho mọi endpoint. Fail-open tăng availability nhưng có thể mở đường resource exhaustion; fail-closed bảo vệ tài nguyên nhưng có thể gây outage diện rộng nếu limiter là dependency dùng chung.
+There is no single choice for every endpoint. Fail-open favors availability at the risk of resource exhaustion; fail-closed protects resources but can cause wide outages if the limiter is a shared dependency.
 
-Thiết kế nên:
+The design should include:
 
-- Có local emergency limit giới hạn khi shared limiter down.
-- Có circuit breaker và timeout ngắn cho limiter call.
-- Không retry limiter vô hạn.
-- Phân loại endpoint theo criticality.
-- Alert khi fallback mode được kích hoạt.
-- Có kill switch/override được audit và expiry.
-- Kiểm thử behavior khi limiter timeout, partition hoặc trả dữ liệu sai.
+- Bounded local emergency limits when the shared limiter is down.
+- Circuit breakers and short timeouts for limiter calls.
+- No infinite retries to the limiter.
+- Endpoint classification by criticality.
+- Alerts whenever fallback mode activates.
+- Audited, time-bound kill switches/overrides.
+- Tests covering limiter timeouts, partitions, and corrupted responses.
 
-## 22. Không dùng rate limit thay authorization hoặc business control
+## 22. Do not use rate limits instead of authorization or business controls
 
-Rate limit không quyết định caller có quyền làm gì. Một user có permission users:delete vẫn cần object authorization; một user không có permission không được phép gọi function chỉ vì còn quota.
+Rate limiting does not determine what a caller is permitted to do. A user with users:delete permission still requires object authorization; a user without permission must not invoke a function simply because they have remaining quota.
 
-Tương tự:
+Likewise:
 
-- Quota còn không đồng nghĩa được truy cập tenant khác.
-- IP trong allowlist không chứng minh partner identity.
-- Client ID hợp lệ không tự cấp quyền export mọi dữ liệu.
-- Limit thấp không sửa được SSRF, injection hoặc BOLA.
-- 429 không thay thế kiểm tra authentication/authorization.
+- Remaining quota does not permit accessing another tenant.
+- An allowlisted IP does not prove partner identity.
+- A valid client ID does not automatically grant permission to export all data.
+- Low limits do not fix SSRF, injection, or BOLA.
+- 429 does not replace authentication/authorization checks.
 
-Thứ tự xử lý phải được cân nhắc để tránh lộ thông tin. Có thể áp dụng coarse IP/global limit ở edge trước authentication, sau đó xác thực và authorize, rồi áp dụng per-principal/per-tenant/resource limit trước side effect.
+Design evaluation order carefully to prevent information leakage. Coarse IP/global limits can run at the edge pre-auth, followed by authentication and authorization, then per-principal/per-tenant/resource limits prior to side effects.
 
-## 23. Ví dụ policy nhiều chiều
+## 23. Multi-dimensional policy example
 
-Một policy có thể mô tả các bucket theo operation:
+A policy can define buckets per operation:
 
 ~~~yaml
 policies:
@@ -507,11 +507,11 @@ policies:
         limit: 100
 ~~~
 
-Đây là policy minh họa, không phải cú pháp chuẩn của gateway hay limiter. Giá trị limit phải được xác định từ capacity, traffic baseline, SLA và business contract. Không copy nguyên các con số vào production.
+This is an illustrative policy, not standard syntax for any specific gateway or limiter. Determine limit values from capacity, traffic baselines, SLAs, and business contracts. Do not copy these numbers directly into production.
 
-## 24. Ví dụ luồng xử lý trong Java
+## 24. Java processing flow example
 
-Pseudo-code cho bước limiter sau khi caller đã được xác thực và context đã được resolve:
+Pseudocode for limiting after caller authentication and context resolution:
 
 ~~~java
 RateLimitDecision decision = limiter.checkAll(
@@ -531,9 +531,9 @@ objectPolicy.requireAccess(principal, resource);
 return operation.execute();
 ~~~
 
-Source IP không xuất hiện trong đoạn này vì coarse IP/global attempt limit đã được áp dụng ở edge trước authentication. Không thể dùng authenticatedClient, principal hoặc verifiedTenant trước khi chúng tồn tại và đã được xác minh. Authorization vẫn phải được enforce trước side effect. Với operation đắt, có thể áp dụng route-level limit trước query nặng, sau đó kiểm tra permission/object và reserve quota/concurrency trước khi thực thi.
+Source IP does not appear here because coarse IP/global attempt limits already ran at the edge before authentication. You cannot reference authenticatedClient, principal, or verifiedTenant until they exist and are verified. Authorization must still be enforced before side effects. For expensive operations, apply route-level limits before heavy queries, verify permissions/objects, and reserve quota/concurrency prior to execution.
 
-Một flow rõ hơn:
+A clearer overall flow:
 
 ~~~text
 1. Resolve trusted source IP and route
@@ -547,151 +547,151 @@ Một flow rõ hơn:
 9. Settle/release reservation and record usage
 ~~~
 
-Không tin IP từ raw header và không tin tenant từ request body. Mọi dimension phải lấy từ context đã được xác minh hoặc từ nguồn server-side.
+Never trust IPs from raw headers and never trust tenants from request bodies. Every dimension must come from verified context or server-side sources.
 
-## 25. Vị trí triển khai limiter
+## 25. Where to deploy limiters
 
-Rate limiting có thể được đặt ở nhiều lớp:
+Rate limiting can live across multiple layers:
 
-| Vị trí | Phù hợp | Giới hạn |
+| Layer | Best suited for | Limitations |
 |---|---|---|
-| CDN/WAF | Flood/burst ở public edge, source network | Thường không biết business principal/tenant |
-| API Gateway | Route, client credential, coarse quota | Có thể thiếu object/business context |
-| Application filter/interceptor | Principal, tenant, operation và cost | Phải bảo vệ mọi instance và đường direct access |
-| Service/domain layer | Business action, resource và workflow | Không thay thế edge flood defense |
-| Worker/queue | Job rate, concurrency, retry và provider quota | Cần quản lý job identity và lifecycle |
+| CDN/WAF | Floods/bursts at public edge, network sources | Usually lacks business principal/tenant context |
+| API Gateway | Routes, client credentials, coarse quotas | May lack object/business context |
+| Application filter/interceptor | Principal, tenant, operation, and cost | Must protect every instance and direct path |
+| Service/domain layer | Business actions, resources, and workflows | Does not replace edge flood defense |
+| Worker/queue | Job rates, concurrency, retries, and provider quotas | Requires job identity and lifecycle management |
 
-Một kiến trúc có thể dùng nhiều lớp. Gateway chặn burst trước khi request vào cluster; application áp dụng per-subject/tenant; domain layer kiểm tra action cost; worker giữ concurrency quota cho job.
+An architecture can use multiple layers. The gateway absorbs bursts before requests enter the cluster; the application enforces per-subject/tenant limits; the domain layer enforces action costs; workers hold concurrency quotas for jobs.
 
-Nếu limiter chỉ nằm ở gateway, direct upstream path có thể bypass. Nếu chỉ nằm trong application memory, scale-out có thể nhân limit. Nếu chỉ nằm ở domain service, flood có thể tiêu tốn tài nguyên trước khi tới đó.
+If limiters exist only at the gateway, direct upstream paths bypass them. If they live only in application memory, scaling out multiplies limits. If they live only in domain services, floods consume resources before reaching them.
 
-## 26. Quan sát, cảnh báo và điều tra
+## 26. Observability, alerting, and investigation
 
-Theo dõi theo policy dimension và operation:
+Track metrics by policy dimension and operation:
 
-- Request allowed/denied theo route group và limit policy.
-- Tỷ lệ 429 theo client, tenant và endpoint category.
-- IP bucket hit tăng đột biến.
-- Một subject/account bị thử từ nhiều IP.
-- Một IP tạo nhiều account hoặc client identity.
-- Tenant vượt quota/concurrency.
-- Limiter latency, timeout, Redis error và fallback mode.
-- Số key/bucket, memory và eviction.
-- Job pending/running, retry và provider usage.
+- Requests allowed/denied by route group and limit policy.
+- 429 rates by client, tenant, and endpoint category.
+- Sudden spikes in IP bucket hits.
+- One subject/account probed from many IPs.
+- One IP creating many accounts or client identities.
+- Tenants exceeding quotas/concurrency.
+- Limiter latency, timeouts, Redis errors, and fallback activations.
+- Key/bucket counts, memory usage, and evictions.
+- Pending/running jobs, retries, and provider usage.
 
-Không log token, password, raw account identifier hoặc payload để điều tra rate limit. Có thể dùng opaque ID/HMAC, request ID, route ID và reason code. Metric label phải có cardinality giới hạn; không đưa IP/user/tenant tùy ý thành label nếu số lượng lớn.
+Never log tokens, passwords, raw account identifiers, or payloads to investigate rate limits. Use opaque IDs/HMACs, request IDs, route IDs, and reason codes. Keep metric label cardinality bounded; do not make arbitrary IPs/users/tenants metric labels at scale.
 
-Alert nên phân biệt:
+Alerts should distinguish between:
 
-- Traffic burst nhưng chưa ảnh hưởng service.
-- Nhiều account bị thử từ nhiều nguồn.
-- Một tenant chiếm capacity bất thường.
-- Limiter dependency đang fail-open.
-- 429 tăng do ngưỡng cấu hình sai sau deploy.
-- Bucket/key cardinality tăng bất thường.
+- Traffic bursts not yet impacting service health.
+- Multiple accounts probed from distributed sources.
+- One tenant consuming abnormal capacity.
+- Limiter dependency failing open.
+- 429 spikes caused by misconfigured thresholds after deployment.
+- Unusual spikes in bucket/key cardinality.
 
-Không coi mọi spike 429 là tấn công. Có thể là client retry loop, SDK lỗi hoặc limit cấu hình thấp hơn traffic hợp lệ. Kết hợp deployment, client version, request pattern và owner để phân tích.
+Do not assume every 429 spike is an attack. It may be a client retry loop, buggy SDK, or limit set lower than legitimate traffic. Correlate deployments, client versions, request patterns, and owners during analysis.
 
-## 27. Kiểm thử rate limit nhiều chiều
+## 27. Testing multi-dimensional rate limits
 
-Test phải chứng minh limiter không chỉ hoạt động với một IP:
+Tests must prove the limiter works beyond a single IP:
 
-| Test | Cách thực hiện | Kết quả mong đợi |
+| Test | How to run | Expected result |
 |---|---|---|
-| Shared NAT | Nhiều principal hợp lệ cùng IP | Per-subject limit độc lập; IP cap không chặn quá sớm traffic hợp lệ |
-| IP rotation | Một principal gọi từ nhiều IP | Subject/client limit vẫn áp dụng |
-| Distributed source | Cùng một account bị gọi từ nhiều IP | Account/risk policy phát hiện tổng attempt |
-| IPv6 rotation | Thay địa chỉ trong cùng prefix | Prefix policy hoạt động theo cấu hình |
-| Proxy spoofing | Gửi X-Forwarded-For giả | Header bị strip/ignore nếu không đến từ trusted proxy |
-| Direct upstream | Bỏ qua gateway | Network hoặc application limiter vẫn bảo vệ |
-| Multi-pod | Gửi traffic qua nhiều replica | Tổng limit không bị nhân theo số pod |
-| Concurrency | Gửi nhiều job cùng lúc | Không vượt concurrency cap |
-| Multi-tenant | Nhiều tenant chung egress | Quota tenant tách biệt và global cap vẫn có hiệu lực |
-| Account enumeration | Login/reset với account tồn tại và không tồn tại | Response không tiết lộ account state |
-| Lockout DoS | Attacker cố ý nhập sai password cho nạn nhân | Không khóa account vô thời hạn |
-| Weighted cost | Gọi operation đắt với payload nhỏ | Cost/concurrency limit vẫn chặn |
-| Race condition | Nhiều request đồng thời ở gần ngưỡng | Atomic decision không vượt limit ngoài tolerance |
-| Retry | Retry POST sau 429/timeout | Idempotency ngăn side effect trùng |
-| Limiter outage | Redis timeout/partition | Fallback theo policy, có alert |
-| Recovery | Limiter trở lại sau outage | Không tạo burst không kiểm soát hoặc giữ deny state sai |
-| Key cardinality | Gửi nhiều identifier tùy ý | Store có TTL/limit và không tăng vô hạn |
-| Credential revoke | Revoke API key/client | Identity bucket không tiếp tục tin credential cũ |
+| Shared NAT | Multiple valid principals on same IP | Per-subject limits stay independent; IP cap does not prematurely block valid traffic |
+| IP rotation | One principal calling from multiple IPs | Subject/client limit still applies |
+| Distributed source | Same account targeted from many IPs | Account/risk policy catches cumulative attempts |
+| IPv6 rotation | Rotating addresses within the same prefix | Prefix policy works per configuration |
+| Proxy spoofing | Send forged X-Forwarded-For | Header stripped/ignored unless from trusted proxy |
+| Direct upstream | Bypass gateway | Network or application limiter still protects |
+| Multi-pod | Route traffic across multiple replicas | Total limit is not multiplied by pod count |
+| Concurrency | Submit many concurrent jobs | Concurrency cap is not exceeded |
+| Multi-tenant | Multiple tenants sharing egress | Tenant quotas stay isolated while global cap holds |
+| Account enumeration | Login/reset with existing vs nonexistent accounts | Responses do not reveal account state |
+| Lockout DoS | Attacker intentionally submits wrong passwords for victim | Account is not locked indefinitely |
+| Weighted cost | Call expensive operation with small payload | Cost/concurrency limit still blocks |
+| Race condition | Concurrent requests right at threshold | Atomic decisions do not exceed limit beyond tolerance |
+| Retry | Retry POST after 429/timeout | Idempotency prevents duplicate side effects |
+| Limiter outage | Redis timeout/partition | Policy fallback activates with alert |
+| Recovery | Limiter recovers after outage | No uncontrolled burst or stuck deny state |
+| Key cardinality | Submit arbitrary identifiers | Store enforces TTL/limits without unbounded growth |
+| Credential revocation | Revoke API key/client | Identity bucket stops trusting old credential |
 
-### 27.1 Test hiệu quả của dimension
+### 27.1 Testing dimension effectiveness
 
-Với mỗi endpoint, tạo ít nhất hai principal khác nhau từ cùng IP và một principal từ nhiều IP. So sánh kết quả để chứng minh bucket đúng chiều:
+For each endpoint, test at least two distinct principals from the same IP and one principal across multiple IPs. Compare outcomes to prove each dimension enforces independently:
 
-- Cùng IP, khác subject: subject bucket độc lập.
-- Khác IP, cùng subject: subject limit vẫn dùng chung.
-- Cùng tenant, nhiều subject: tenant quota vẫn cộng dồn.
-- Khác tenant, cùng IP: tenant quota tách biệt, IP cap vẫn bảo vệ edge.
+- Same IP, different subjects: subject buckets stay independent.
+- Different IPs, same subject: subject limit is shared.
+- Same tenant, multiple subjects: tenant quota aggregates across them.
+- Different tenants, same IP: tenant quotas stay isolated while IP cap still protects the edge.
 
-### 27.2 Test dưới tải và nhiều replica
+### 27.2 Testing under load and across multiple replicas
 
-Chạy concurrency test qua nhiều pod/instance, bao gồm request đồng thời ngay sát ngưỡng. Kiểm tra limiter atomicity, clock skew, failover và key expiration. Không chỉ test tuần tự trên một JVM rồi kết luận distributed limit đúng.
+Run concurrency tests across multiple pods/instances, including simultaneous requests right at the threshold. Check limiter atomicity, clock skew, failover, and key expiration. Never run sequential tests against a single JVM and conclude distributed limiting works.
 
-## 28. Các lỗi thiết kế thường gặp
+## 28. Common design mistakes
 
-1. **Một IP = một user:** gây false positive sau NAT/proxy.
-2. **Chỉ có IP bucket:** attacker phân tán request qua nhiều IP để né limit.
-3. **Tin X-Forwarded-For đầu tiên:** client có thể giả mạo IP key.
-4. **Dùng User-Agent/device ID làm identity:** attacker đổi giá trị dễ dàng.
-5. **Dùng tenant ID từ body:** attacker chọn bucket của tenant khác hoặc tạo bucket vô hạn.
-6. **Dùng mỗi account bucket:** attacker dùng nhiều account hoặc nhiều nguồn để gây abuse.
-7. **Dùng mỗi client ID:** một partner có thể tạo noisy neighbor giữa nhiều tenant.
-8. **Local counter trong mỗi pod:** scale-out làm limit bị nhân lên.
-9. **Fixed window không xem burst:** request dồn ở biên cửa sổ.
-10. **Một request bằng một cost unit:** endpoint đắt không được bảo vệ đúng.
-11. **Không có concurrency limit:** ít request dài vẫn làm cạn worker.
-12. **Khóa account vô hạn:** tạo account lockout DoS.
-13. **Trả 429 cho mọi auth failure:** sai semantics và che giấu lỗi credential.
-14. **Không có fallback policy:** limiter outage làm mở flood hoặc gây outage.
-15. **Key store không TTL/cardinality cap:** attacker gây memory exhaustion.
-16. **Log raw token/IP/account:** limiter telemetry trở thành nơi rò rỉ dữ liệu.
-17. **Không test direct upstream:** gateway limit bị bypass.
-18. **Retry không idempotent:** request bị thử lại tạo side effect trùng.
+1. **One IP = one user:** causes false positives behind NAT/proxies.
+2. **IP bucket only:** attackers distribute requests across IPs to evade limits.
+3. **Trusting the first X-Forwarded-For entry:** clients can spoof IP keys.
+4. **Using User-Agent/device ID as identity:** attackers change values effortlessly.
+5. **Using tenant ID from request body:** attackers pick victims' buckets or create infinite buckets.
+6. **Account bucket only:** attackers use multiple accounts or sources to abuse endpoints.
+7. **Client ID only:** one partner can create noisy-neighbor starvation across tenants.
+8. **Local counters per pod:** scaling out multiplies the limit.
+9. **Fixed windows ignoring bursts:** requests spike at window boundaries.
+10. **Every request equals one cost unit:** expensive endpoints remain unprotected.
+11. **Missing concurrency limits:** a few long-running requests exhaust workers.
+12. **Indefinite account lockouts:** enables account lockout DoS.
+13. **Returning 429 for all auth failures:** breaks HTTP semantics and obscures credential errors.
+14. **No fallback policy:** limiter outages either open floods or cause outages.
+15. **No TTL/cardinality caps on key store:** attackers cause memory exhaustion.
+16. **Logging raw tokens/IPs/accounts:** limiter telemetry leaks sensitive data.
+17. **Not testing direct upstream paths:** gateway limits get bypassed.
+18. **Non-idempotent retries:** retried requests cause duplicate side effects.
 
-## 29. Quy trình thay thế IP-only limiter
+## 29. Process for replacing an IP-only limiter
 
-Khi phát hiện API đang rate limit chỉ theo IP:
+When discovering an API rate limits strictly by IP:
 
-1. Xác định endpoint, operation, tài nguyên và abuse scenario cần ngăn chặn.
-2. Xác minh cách lấy source IP qua proxy chain; loại bỏ header client tự khai báo.
-3. Đo traffic baseline, NAT sharing, IPv4/IPv6 behavior và số replica.
-4. Xác định authentication state và principal/client/tenant context đáng tin.
-5. Chọn dimension phù hợp: IP, subject, client, tenant, route, resource, global và cost.
-6. Tách pre-auth attempt limit khỏi post-auth business limit.
-7. Đặt quota và concurrency riêng cho operation đắt hoặc async job.
-8. Chọn thuật toán và shared state có atomicity phù hợp.
-9. Định nghĩa 429, Retry-After, idempotency và client backoff.
-10. Chọn fail-open/fail-closed theo criticality và thêm emergency fallback.
-11. Giới hạn key cardinality, TTL và dữ liệu nhận dạng lưu trong limiter.
-12. Rollout quan sát/shadow trước khi enforce nếu có thể.
-13. Test NAT, IP rotation, spoofed proxy headers, multi-pod, tenant fairness và outage.
-14. Theo dõi 429, false positive, abuse và capacity sau deploy.
-15. Review ngưỡng cùng owner API/client và điều chỉnh theo dữ liệu.
+1. Identify endpoints, operations, resources, and abuse scenarios to prevent.
+2. Verify how source IP is derived across the proxy chain; discard client-asserted headers.
+3. Measure traffic baselines, NAT sharing, IPv4/IPv6 behavior, and replica counts.
+4. Determine authentication state and trusted principal/client/tenant context.
+5. Select appropriate dimensions: IP, subject, client, tenant, route, resource, global, and cost.
+6. Separate pre-auth attempt limits from post-auth business limits.
+7. Set dedicated quotas and concurrency caps for expensive operations or async jobs.
+8. Pick algorithms and shared state with appropriate atomicity.
+9. Define 429, Retry-After, idempotency, and client backoff contracts.
+10. Select fail-open/fail-closed behavior by criticality and add emergency fallbacks.
+11. Bound key cardinality, TTLs, and identifying data stored in the limiter.
+12. Roll out in observe/shadow mode prior to enforcement when possible.
+13. Test NAT, IP rotation, spoofed proxy headers, multi-pod, tenant fairness, and outages.
+14. Monitor 429s, false positives, abuse, and capacity post-deploy.
+15. Review thresholds with API/client owners and tune with real data.
 
-## 30. Checklist rà soát
+## 30. Review checklist
 
-- [ ] IP được xem là network signal, không phải user/client/tenant identity.
-- [ ] Có trusted proxy configuration và cách parse Forwarded/X-Forwarded-For rõ ràng.
-- [ ] Edge strip hoặc ghi đè forwarding header do client gửi.
-- [ ] Có xử lý NAT/shared egress để tránh chặn nhiều user hợp lệ.
-- [ ] Có xử lý IPv4/IPv6 normalization và prefix policy.
-- [ ] Có per-subject hoặc per-account limit sau authentication.
-- [ ] Có per-client/partner limit với client identity đã xác minh.
-- [ ] Có per-tenant limit từ tenant context server-side đã xác minh.
-- [ ] Có route/operation-specific limit và global service cap.
-- [ ] Endpoint đắt có cost/weighted limit, page cap hoặc concurrency control.
-- [ ] Login/reset có multi-dimensional throttling và chống account lockout DoS.
-- [ ] Distributed limiter atomic giữa nhiều replica.
-- [ ] Bucket có TTL, key length/cardinality cap và privacy protection.
-- [ ] 429/Retry-After và client backoff được tài liệu hóa.
-- [ ] Rate limit được phân biệt với 401/403, quota và concurrency.
-- [ ] Có fail-open/closed policy và emergency fallback theo endpoint.
-- [ ] Có metric/alert không làm lộ identifier hoặc tạo cardinality bùng nổ.
-- [ ] Test shared NAT, IP rotation, account từ nhiều IP và spoofed proxy header.
-- [ ] Test direct upstream, multi-pod, race, outage, retry và recovery.
-- [ ] Có owner, runbook và review ngưỡng định kỳ.
+- [ ] IP is treated as a network signal, not user/client/tenant identity.
+- [ ] Trusted proxy configuration and Forwarded/X-Forwarded-For parsing rules are explicit.
+- [ ] Edge strips or overwrites client-supplied forwarding headers.
+- [ ] NAT/shared egress is accounted for to avoid throttling legitimate users.
+- [ ] IPv4/IPv6 normalization and prefix policies are handled.
+- [ ] Per-subject or per-account limits run post-authentication.
+- [ ] Per-client/partner limits use verified client identities.
+- [ ] Per-tenant limits derive from verified server-side tenant context.
+- [ ] Route/operation-specific limits and global service caps exist.
+- [ ] Expensive endpoints enforce cost/weighted limits, page caps, or concurrency controls.
+- [ ] Login/reset enforces multi-dimensional throttling and prevents account lockout DoS.
+- [ ] Distributed limiter operations are atomic across replicas.
+- [ ] Buckets have TTLs, key length/cardinality caps, and privacy protections.
+- [ ] 429/Retry-After and client backoff are documented.
+- [ ] Rate limits are distinguished from 401/403, quotas, and concurrency.
+- [ ] Fail-open/closed policies and emergency fallbacks are defined per endpoint.
+- [ ] Metrics/alerts avoid exposing identifiers or causing cardinality explosions.
+- [ ] Tests cover shared NAT, IP rotation, single account across multiple IPs, and spoofed proxy headers.
+- [ ] Tests cover direct upstream, multi-pod, races, outages, retries, and recovery.
+- [ ] Owners, runbooks, and periodic threshold reviews are established.
 
-IP-only rate limiting là một lớp bảo vệ mạng hữu ích nhưng không đủ để kiểm soát việc sử dụng API. Thiết kế an toàn cần kết hợp nguồn mạng đã xác minh với principal, client, tenant, operation, cost và concurrency; mỗi dimension phải lấy từ context đáng tin cậy và được kiểm thử độc lập. Cách tiếp cận nhiều lớp giảm chặn nhầm người dùng sau NAT, hạn chế attacker phân tán request và bảo vệ đúng tài nguyên mà API thực sự tiêu thụ.
+IP-only rate limiting is a useful network defense layer, but it is insufficient to govern API usage. Secure designs combine verified network sources with principal, client, tenant, operation, cost, and concurrency dimensions; every dimension must derive from trusted context and be tested independently. This layered approach reduces false throttling of users behind NAT, curbs distributed request abuse, and protects the actual resources the API consumes.

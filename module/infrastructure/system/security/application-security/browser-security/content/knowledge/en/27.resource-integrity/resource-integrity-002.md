@@ -1,39 +1,39 @@
 # Integrity attribute
 
-> **Chương:** Resource integrity  
-> **Học phần:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
+> **Chapter:** Resource integrity  
+> **Module:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
 
-Trang web thường tải JavaScript và CSS từ CDN hoặc một origin khác để tận dụng cache, giảm tải cho server và dùng thư viện bên thứ ba. Nhưng khi ứng dụng tin một URL tài nguyên, nội dung tại URL đó vẫn có thể thay đổi do CDN bị xâm nhập, tài khoản phát hành bị chiếm, lỗi triển khai hoặc đường phân phối bị can thiệp.
+Web pages commonly load JavaScript and CSS from a CDN or another origin to leverage caching, reduce server load, and use third-party libraries. However, when an application trusts a resource URL, the content at that URL can still change due to CDN compromise, compromised publishing accounts, deployment errors, or tampering along the delivery path.
 
-**Subresource Integrity (SRI)** cho phép trang khai báo digest mong đợi của tài nguyên bằng thuộc tính HTML `integrity`. Browser tải tài nguyên, tính hash trên nội dung nhận được rồi so sánh với metadata. Nếu không có hash hợp lệ khớp, browser từ chối sử dụng tài nguyên đó. Cơ chế này giúp phát hiện nội dung JavaScript/CSS bị thay đổi so với phiên bản mà ứng dụng đã phê duyệt.
+**Subresource Integrity (SRI)** allows a page to declare the expected digest of a resource using the HTML `integrity` attribute. The browser downloads the resource, computes a hash over the received content, and compares it with the metadata. If no valid hash matches, the browser refuses to use that resource. This mechanism helps detect JavaScript/CSS content that has changed relative to the version approved by the application.
 
-SRI xác minh nội dung tài nguyên; nó không xác minh danh tính hay độ an toàn của nhà cung cấp. Nếu ứng dụng tự cập nhật cả file lẫn hash mà không review, hoặc attacker sửa được HTML chứa thuộc tính `integrity`, SRI không thể tự bảo vệ ứng dụng khỏi thay đổi đó. Cần kết hợp SRI với TLS, CSP, quản lý dependency, quy trình build/release và bảo vệ HTML.
+SRI verifies resource content; it does not verify the identity or trustworthiness of the provider. If the application updates both the file and the hash without review, or an attacker can modify the HTML containing the `integrity` attribute, SRI cannot protect the application from that change on its own. SRI must be combined with TLS, CSP, dependency management, build/release workflows, and HTML protection.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích SRI và cách browser xác minh nội dung tài nguyên.
-2. Sử dụng thuộc tính `integrity` trên script và stylesheet.
-3. Tạo digest SHA-256, SHA-384 hoặc SHA-512 ở dạng Base64.
-4. Hiểu vì sao một thay đổi byte nhỏ làm hash không còn khớp.
-5. Kết hợp SRI với `crossorigin` và CORS khi tải tài nguyên cross-origin.
-6. Phân biệt SRI với CSP hash source, CORS và CORP.
-7. Quản lý hash khi nâng cấp thư viện, thay đổi CDN hoặc build asset.
-8. Áp dụng SRI cho tài nguyên được tạo động theo đúng thứ tự.
-9. Kiểm thử lỗi integrity và xử lý sự cố trong browser.
+1. Explain SRI and how the browser verifies resource content.
+2. Use the `integrity` attribute on scripts and stylesheets.
+3. Generate Base64-encoded SHA-256, SHA-384, or SHA-512 digests.
+4. Understand why a minor byte change causes a hash mismatch.
+5. Combine SRI with `crossorigin` and CORS when loading cross-origin resources.
+6. Distinguish SRI from CSP hash sources, CORS, and CORP.
+7. Manage hashes when upgrading libraries, switching CDNs, or building assets.
+8. Apply SRI to dynamically created resources in the proper order.
+9. Test integrity failures and troubleshoot issues in the browser.
 
-## 2. SRI giải quyết vấn đề gì?
+## 2. What problem does SRI solve?
 
-Giả sử trang tải thư viện từ CDN:
+Suppose a page loads a library from a CDN:
 
 ```html
 <script src="https://cdn.example.net/library/4.2.1/library.min.js"></script>
 ```
 
-Ứng dụng tin rằng URL này luôn trả về đúng nội dung phiên bản `4.2.1`. Nhưng nếu file trên CDN bị thay thế, browser vẫn có thể thực thi nội dung mới vì URL và TLS của CDN vẫn hợp lệ. HTTPS bảo vệ đường truyền tới CDN; nó không chứng minh nội dung file đúng với bản mà ứng dụng đã review.
+The application assumes this URL always returns the exact content of version `4.2.1`. However, if the file on the CDN is replaced, the browser may still execute the new content because the CDN URL and TLS certificate remain valid. HTTPS protects the connection to the CDN; it does not prove that the file content matches the version the application reviewed.
 
-SRI bổ sung digest vào HTML:
+SRI adds a digest to the HTML:
 
 ```html
 <script
@@ -42,31 +42,31 @@ SRI bổ sung digest vào HTML:
   crossorigin="anonymous"></script>
 ```
 
-Browser so sánh nội dung tải được với digest. Nếu nội dung khác, script không được thực thi. Với stylesheet, browser không áp dụng stylesheet có integrity mismatch.
+The browser compares the downloaded content against the digest. If the content differs, the script is not executed. For stylesheets, the browser does not apply a stylesheet with an integrity mismatch.
 
-SRI đặc biệt hữu ích với asset tĩnh, có phiên bản rõ ràng và không thay đổi ngoài quy trình release. Nó tạo một liên kết giữa HTML đã phê duyệt và byte nội dung tài nguyên được sử dụng.
+SRI is particularly useful for static, clearly versioned assets that do not change outside the release process. It creates a binding between approved HTML and the exact bytes of the resource being used.
 
-## 3. Cách browser kiểm tra `integrity`
+## 3. How the browser checks `integrity`
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```mermaid
 flowchart TD
-    A["HTML khai báo URL và integrity"] --> B["Browser tạo request tài nguyên"]
-    B --> C["Nhận response; kiểm tra CORS nếu cần"]
-    C --> D["Tính digest trên nội dung tài nguyên"]
-    D --> E{"Digest có khớp metadata?"}
-    E -->|"Có"| F["Cho phép sử dụng tài nguyên"]
-    E -->|"Không"| G["Từ chối thực thi/áp dụng"]
+    A["HTML declares URL and integrity"] --> B["Browser creates resource request"]
+    B --> C["Receive response; check CORS if needed"]
+    C --> D["Compute digest over resource content"]
+    D --> E{"Does digest match metadata?"}
+    E -->|"Yes"| F["Allow resource usage"]
+    E -->|"No"| G["Reject execution/application"]
 ```
 
-Browser dùng thuật toán được nêu trong integrity metadata để tính digest và đối chiếu với nội dung thực tế. Với tài nguyên cross-origin, kiểm tra CORS cần thành công trước khi SRI có thể được sử dụng theo yêu cầu của trình duyệt.
+The browser uses the algorithm specified in the integrity metadata to compute the digest and compare it against the actual content. For cross-origin resources, the CORS check must succeed before SRI can be used as required by the browser.
 
-Nếu hash không khớp, request có thể vẫn xuất hiện trong Network với response tải về thành công, nhưng browser từ chối thực thi script hoặc áp dụng stylesheet. Vì vậy, HTTP status `200` không chứng minh SRI đã thành công; cần kiểm tra Console và trạng thái sử dụng tài nguyên.
+If the hash does not match, the request may still appear in Network with a successfully downloaded response, but the browser refuses to execute the script or apply the stylesheet. Therefore, HTTP status `200` does not prove SRI succeeded; you must inspect the Console and resource execution state.
 
-## 4. Cấu trúc integrity metadata
+## 4. Structure of integrity metadata
 
-Giá trị `integrity` gồm một hoặc nhiều hash expression, phân tách bằng khoảng trắng:
+The `integrity` value consists of one or more hash expressions, separated by whitespace:
 
 ```text
 sha256-BASE64_DIGEST
@@ -74,7 +74,7 @@ sha384-BASE64_DIGEST
 sha512-BASE64_DIGEST
 ```
 
-Ví dụ:
+Example:
 
 ```html
 <script
@@ -83,13 +83,13 @@ Ví dụ:
   crossorigin="anonymous"></script>
 ```
 
-Chuỗi trong ví dụ là placeholder, không phải digest thực. Digest phải được tạo từ đúng file mà browser sẽ tải. SRI dùng Base64 chuẩn cho digest, không dùng chuỗi hexadecimal hoặc Base64URL.
+The string in the example is a placeholder, not a real digest. The digest must be generated from the exact file the browser will download. SRI uses standard Base64 for digests, not hexadecimal strings or Base64URL.
 
-Các thuật toán được dùng trong SRI là SHA-256, SHA-384 và SHA-512. Không dùng MD5 hoặc SHA-1. SHA-384 thường là lựa chọn cân bằng giữa độ dài metadata và mức an toàn; SHA-512 cũng hợp lệ nếu pipeline và công cụ của bạn hỗ trợ.
+The algorithms used in SRI are SHA-256, SHA-384, and SHA-512. Do not use MD5 or SHA-1. SHA-384 is typically a balanced choice between metadata length and security strength; SHA-512 is also valid if supported by your pipeline and tooling.
 
-## 5. Tạo hash bằng Node.js
+## 5. Generating hashes with Node.js
 
-Hãy tạo digest từ byte của file cuối cùng, sau khi build/minify hoàn tất:
+Generate the digest from the bytes of the final file, after build and minification are complete:
 
 ```js
 const { createHash } = require("node:crypto");
@@ -103,35 +103,35 @@ const digest = createHash("sha384")
 console.log(`sha384-${digest}`);
 ```
 
-`readFileSync` trả về Buffer nên giữ nguyên byte. Không tự trim, normalize newline hoặc decode/encode lại file trước khi tính hash. Bất kỳ bước transform nào sau khi tạo hash đều có thể làm digest không khớp với tài nguyên phát hành.
+`readFileSync` returns a Buffer, preserving the raw bytes. Do not trim, normalize newlines, or decode/re-encode the file before computing the hash. Any transformation step after generating the hash can cause the digest not to match the released resource.
 
-Để dùng SHA-256 hoặc SHA-512, thay tên thuật toán trong `createHash` và prefix tương ứng. Prefix phải đúng với thuật toán đã dùng để tạo digest.
+To use SHA-256 or SHA-512, change the algorithm name in `createHash` and the prefix accordingly. The prefix must match the algorithm used to compute the digest.
 
-## 6. Tạo hash bằng OpenSSL
+## 6. Generating hashes with OpenSSL
 
-Với file đã build:
+For a built file:
 
 ```bash
 openssl dgst -sha384 -binary dist/library.min.js | openssl base64 -A
 ```
 
-Ghép kết quả vào metadata:
+Combine the result into metadata:
 
 ```text
-sha384-KET_QUA_BASE64
+sha384-BASE64_RESULT
 ```
 
-Ví dụ tạo SHA-256:
+Example generating SHA-256:
 
 ```bash
 openssl dgst -sha256 -binary dist/styles.min.css | openssl base64 -A
 ```
 
-Không lấy output dạng hex từ lệnh `openssl dgst -sha384 file` rồi dán trực tiếp vào `integrity`; browser cần digest Base64 theo định dạng SRI. Dùng `-binary` rồi chuyển sang Base64 như ví dụ.
+Do not take the hex output from `openssl dgst -sha384 file` and paste it directly into `integrity`; the browser requires a Base64 digest in SRI format. Use `-binary` and then convert to Base64 as shown in the example.
 
-## 7. Dùng SRI cho JavaScript bên ngoài
+## 7. Using SRI for external JavaScript
 
-Ví dụ script từ CDN:
+Example script from a CDN:
 
 ```html
 <script
@@ -140,21 +140,21 @@ Ví dụ script từ CDN:
   crossorigin="anonymous"></script>
 ```
 
-Khi browser tải script, nó kiểm tra digest trước khi thực thi. Nếu CDN trả nội dung khác file đã dùng để tạo hash, script bị từ chối.
+When the browser downloads the script, it checks the digest before execution. If the CDN returns content different from the file used to generate the hash, the script is rejected.
 
-Nên:
+Best practices:
 
-- Dùng URL có phiên bản cố định thay vì alias luôn trỏ tới bản mới nhất.
-- Tạo hash từ artifact đã review và phát hành.
-- Lưu nguồn gốc file, version, digest và quy trình tạo digest trong build manifest hoặc dependency record.
-- Cập nhật URL và hash cùng một thay đổi có review.
-- Kiểm tra CDN không biến đổi nội dung bằng minify hoặc rewrite sau khi hash được tạo.
+- Use fixed versioned URLs rather than aliases that always point to the latest release.
+- Generate hashes from reviewed and released artifacts.
+- Record file origin, version, digest, and generation steps in a build manifest or dependency record.
+- Update the URL and hash together in a single reviewed change.
+- Verify the CDN does not alter content via minification or rewriting after the hash is generated.
 
-SRI không biến một URL tùy ý thành đáng tin. Nếu `src` được lấy trực tiếp từ input người dùng, attacker vẫn có thể điều khiển request hoặc gây lỗi tải; hãy allowlist URL/host và dùng manifest tài nguyên do ứng dụng kiểm soát.
+SRI does not make an arbitrary URL trustworthy. If `src` is taken directly from user input, an attacker can still control the request or cause load failures; allowlist URLs/hosts and use an application-controlled resource manifest.
 
-## 8. Dùng SRI cho stylesheet
+## 8. Using SRI for stylesheets
 
-SRI cũng áp dụng cho stylesheet ngoài:
+SRI also applies to external stylesheets:
 
 ```html
 <link
@@ -164,13 +164,13 @@ SRI cũng áp dụng cho stylesheet ngoài:
   crossorigin="anonymous">
 ```
 
-Nếu CSS trên CDN bị thay đổi, browser không áp dụng stylesheet đó. Giao diện có thể thiếu style dù response tải về thành công.
+If the CSS on the CDN is modified, the browser does not apply that stylesheet. The UI may lack styling even though the response downloads successfully.
 
-Kiểm tra cả các dependency mà stylesheet tham chiếu. `integrity` trên file CSS xác minh byte của chính file CSS; nó không tự tạo một manifest hash cho mọi ảnh, font hoặc stylesheet được tham chiếu bằng `url(...)` hay `@import`. Từng tài nguyên cần được kiểm soát bằng cơ chế phù hợp của nó.
+Also review dependencies referenced by the stylesheet. `integrity` on a CSS file verifies the bytes of that CSS file itself; it does not automatically create a hash manifest for every image, font, or stylesheet referenced via `url(...)` or `@import`. Each resource must be controlled with its own appropriate mechanism.
 
-## 9. Cross-origin SRI cần CORS
+## 9. Cross-origin SRI requires CORS
 
-Khi script hoặc stylesheet nằm trên origin khác, SRI yêu cầu tài nguyên phải được tải theo CORS-enabled request và response phải vượt qua CORS check. Vì vậy, markup thường cần thuộc tính `crossorigin`:
+When a script or stylesheet resides on another origin, SRI requires the resource to be fetched via a CORS-enabled request and the response to pass the CORS check. Therefore, the markup typically needs the `crossorigin` attribute:
 
 ```html
 <script
@@ -179,31 +179,31 @@ Khi script hoặc stylesheet nằm trên origin khác, SRI yêu cầu tài nguy�
   crossorigin="anonymous"></script>
 ```
 
-CDN có thể trả:
+The CDN can return:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Với asset công khai không cần credential, `crossorigin="anonymous"` và `Access-Control-Allow-Origin: *` là cấu hình thường dùng. Server cũng có thể trả origin cụ thể, ví dụ:
+For public assets that do not need credentials, `crossorigin="anonymous"` and `Access-Control-Allow-Origin: *` is a common configuration. The server can also return a specific origin, for example:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Nếu server phản chiếu origin theo allowlist, `Vary: Origin` giúp cache phân biệt response theo request origin. Không phản chiếu mọi giá trị `Origin` một cách vô điều kiện.
+If the server reflects origins based on an allowlist, `Vary: Origin` helps caches distinguish responses by request origin. Never reflect arbitrary `Origin` values unconditionally.
 
-## 10. `crossorigin="anonymous"` và `use-credentials`
+## 10. `crossorigin="anonymous"` and `use-credentials`
 
-Thuộc tính `crossorigin` điều khiển CORS settings mode và cách gửi credential:
+The `crossorigin` attribute controls the CORS settings attribute and how credentials are sent:
 
-| Giá trị | Cách gửi credential | CORS response cần có |
+| Value | Credential sending behavior | Required CORS response |
 | --- | --- | --- |
-| `anonymous` | Không gửi credential cross-origin; request same-origin vẫn dùng credential theo quy tắc same-origin | `Access-Control-Allow-Origin: *` hoặc origin cụ thể phù hợp |
-| `use-credentials` | Cho phép gửi credential cả cross-origin | Origin cụ thể và `Access-Control-Allow-Credentials: true` |
+| `anonymous` | Does not send cross-origin credentials; same-origin requests still send credentials per same-origin rules | `Access-Control-Allow-Origin: *` or matching specific origin |
+| `use-credentials` | Allows sending credentials cross-origin as well | Specific origin and `Access-Control-Allow-Credentials: true` |
 
-Ví dụ credentialed response:
+Example credentialed response:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -211,34 +211,34 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không thể dùng `Access-Control-Allow-Origin: *` cho response CORS có credentials. Với thư viện JavaScript/CSS công khai, ưu tiên `anonymous`; hiếm khi cần tải asset tĩnh bằng cookie người dùng. Nếu phải dùng `use-credentials`, đánh giá kỹ vì CDN/resource server sẽ nhận credential theo request và cần cấu hình CORS chặt.
+`Access-Control-Allow-Origin: *` cannot be used for CORS responses with credentials. For public JavaScript/CSS libraries, prefer `anonymous`; static assets rarely need to be fetched with user cookies. If `use-credentials` must be used, evaluate it carefully because the CDN/resource server will receive credentials with the request and requires strict CORS configuration.
 
-## 11. CORS và SRI là hai bước kiểm tra khác nhau
+## 11. CORS and SRI are two distinct checks
 
-Với tài nguyên cross-origin, hai câu hỏi độc lập được đặt ra:
+For cross-origin resources, two independent questions are asked:
 
-1. **CORS:** Server có cho phép request từ origin của trang theo CORS mode không?
-2. **SRI:** Nội dung response có đúng digest mà trang đã khai báo không?
+1. **CORS:** Does the server allow requests from the page's origin in CORS mode?
+2. **SRI:** Does the response content match the digest declared by the page?
 
-| Trường hợp | Kết quả |
+| Case | Outcome |
 | --- | --- |
-| CORS thất bại | Browser không cho sử dụng tài nguyên theo yêu cầu cross-origin SRI |
-| CORS thành công, hash khớp | Tài nguyên có thể được sử dụng nếu các policy khác cũng cho phép |
-| CORS thành công, hash sai | Browser từ chối thực thi script/áp dụng stylesheet |
-| Hash đúng nhưng CSP chặn host | Tài nguyên vẫn bị CSP chặn |
+| CORS fails | The browser does not allow the resource to be used as required by cross-origin SRI |
+| CORS succeeds, hash matches | The resource can be used if other policies also permit |
+| CORS succeeds, hash fails | The browser refuses to execute the script / apply the stylesheet |
+| Hash matches but CSP blocks host | The resource is still blocked by CSP |
 
-SRI không thay thế CORS. CORS không xác minh nội dung có đúng phiên bản mong đợi. Một response được CORS cho phép đọc vẫn có thể chứa file bị thay đổi; SRI giúp phát hiện sự thay đổi đó.
+SRI does not replace CORS. CORS does not verify that content is the expected version. A response allowed to be read by CORS can still contain a modified file; SRI helps detect that modification.
 
-## 12. SRI và CSP phối hợp với nhau
+## 12. SRI and CSP work together
 
-CSP và SRI có vai trò bổ sung:
+CSP and SRI have complementary roles:
 
-- CSP `script-src`/`style-src` giới hạn nguồn tài nguyên mà trang được tải.
-- SRI `integrity` xác minh nội dung tài nguyên tải từ URL đó.
-- CORS cho phép request cross-origin đáp ứng điều kiện truy cập tương ứng.
-- TLS bảo vệ tính toàn vẹn và bí mật của kết nối tới server.
+- CSP `script-src`/`style-src` restricts which resource sources the page may load.
+- SRI `integrity` verifies the content of the resource loaded from that URL.
+- CORS permits cross-origin requests that meet access conditions.
+- TLS protects the integrity and confidentiality of the connection to the server.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.net; style-src 'self' https://cdn.example.net; object-src 'none'; base-uri 'self'
@@ -251,22 +251,22 @@ Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.examp
   crossorigin="anonymous"></script>
 ```
 
-CSP cho phép tải script từ CDN đã chỉ định; SRI kiểm tra nội dung cụ thể. Nếu CDN bị xâm nhập và trả file khác, SRI có thể chặn file đó. Nếu CSP không cho CDN, tài nguyên bị chặn dù hash đúng.
+CSP allows loading scripts from the specified CDN; SRI checks the specific content. If the CDN is compromised and returns a different file, SRI can block that file. If CSP does not allow the CDN, the resource is blocked even if the hash is right.
 
-Không nới `script-src` thành wildcard chỉ vì đã có SRI. URL và origin vẫn cần được giới hạn để giảm bề mặt request và tránh phụ thuộc không cần thiết.
+Do not relax `script-src` to a wildcard just because SRI is present. URLs and origins still need to be restricted to reduce request surface and avoid unnecessary dependencies.
 
-## 13. SRI khác CSP hash source
+## 13. How SRI differs from CSP hash sources
 
-Hai cơ chế đều dùng SHA digest nhưng áp dụng ở vị trí khác nhau:
+Both mechanisms use SHA digests, but they apply in different places:
 
-| Tiêu chí | SRI | CSP hash source |
+| Criterion | SRI | CSP hash source |
 | --- | --- | --- |
-| Nơi khai báo | Thuộc tính `integrity` trên element/API được hỗ trợ | CSP response header |
-| Trường hợp phổ biến | File script hoặc stylesheet ngoài | Inline `<script>`/`<style>` block; cũng có quy tắc cho external script khi kết hợp integrity metadata theo CSP |
-| Dữ liệu hash | Byte nội dung tài nguyên được tải | Nội dung inline block hoặc metadata liên quan theo quy tắc CSP |
-| Mục đích | Xác minh tài nguyên tải về có đúng nội dung mong đợi | Cho phép nội dung phù hợp với policy CSP |
+| Where declared | `integrity` attribute on supported elements/APIs | CSP response header |
+| Common use case | External script or stylesheet files | Inline `<script>`/`<style>` blocks; also rules for external scripts when combined with integrity metadata per CSP |
+| Hashed data | Bytes of the downloaded resource content | Inline block content or related metadata per CSP rules |
+| Purpose | Verify downloaded resource matches expected content | Allow content conforming to the CSP policy |
 
-Ví dụ inline script:
+Inline script example:
 
 ```html
 <script>
@@ -274,24 +274,24 @@ Ví dụ inline script:
 </script>
 ```
 
-Inline block không có URL tài nguyên ngoài để gắn SRI `integrity`. Nếu muốn cho phép inline script cụ thể, dùng CSP nonce hoặc hash source theo `script-src`/`script-src-elem`. Không nhầm hai loại hash chỉ vì cùng dùng SHA-384.
+An inline block has no external resource URL on which to attach SRI `integrity`. To permit a specific inline script, use a CSP nonce or hash source under `script-src`/`script-src-elem`. Do not confuse the two hash types just because both use SHA-384.
 
-## 14. SRI không tự bảo vệ toàn bộ dependency graph
+## 14. SRI does not automatically protect the entire dependency graph
 
-Một tài nguyên được bảo vệ bởi SRI có thể tải thêm tài nguyên khác. Ví dụ:
+A resource protected by SRI can load additional resources. For example:
 
-- CSS dùng `@import` hoặc `url(...)` để tải CSS/font/ảnh.
-- JavaScript tạo thêm thẻ `<script>`.
-- Một thư viện tải plugin hoặc worker theo URL.
-- Module import các module khác theo dependency graph.
+- CSS uses `@import` or `url(...)` to load CSS/fonts/images.
+- JavaScript creates additional `<script>` tags.
+- A library loads plugins or workers by URL.
+- A module imports other modules along a dependency graph.
 
-Hash của tài nguyên gốc chỉ xác minh nội dung của tài nguyên được gắn integrity. Không giả định một hash ở thẻ script ban đầu tự pin mọi tài nguyên mà code đó tải về. Với mỗi dependency quan trọng, hãy dùng version pinning, integrity metadata hoặc cơ chế phân phối phù hợp được browser hỗ trợ; đồng thời giới hạn nguồn bằng CSP.
+The root resource's hash only verifies the content of the resource carrying the integrity attribute. Do not assume one hash on an initial script tag pins every resource that code subsequently downloads. For every critical dependency, use version pinning, integrity metadata, or a browser-supported delivery mechanism; and restrict sources with CSP.
 
-Nếu một thư viện tải plugin từ URL do server trả về, cần kiểm tra tính toàn vẹn và tính tin cậy của cả manifest/response điều khiển việc tải plugin. SRI cho file gốc không làm cho dữ liệu cấu hình bên ngoài trở nên đáng tin.
+If a library loads plugins from URLs returned by a server, verify the integrity and trustworthiness of the manifest/response controlling plugin loading as well. SRI on the root file does not make external configuration data trustworthy.
 
-## 15. SRI cho tài nguyên được tạo động
+## 15. SRI for dynamically created resources
 
-Nếu ứng dụng phải tạo script element bằng JavaScript, gán `integrity` và `crossOrigin` **trước khi** gắn element vào DOM để browser dùng chúng cho request:
+If the application must create a script element via JavaScript, assign `integrity` and `crossOrigin` **before** appending the element to the DOM so the browser uses them for the request:
 
 ```js
 const script = document.createElement("script");
@@ -302,9 +302,9 @@ script.crossOrigin = "anonymous";
 document.head.append(script);
 ```
 
-Đừng append script rồi mới đặt `integrity`; request có thể đã bắt đầu. Không lấy cả URL lẫn hash từ cùng một input không tin cậy rồi cho rằng SRI đã giải quyết vấn đề. URL phải được chọn từ manifest/allowlist đáng tin, còn hash phải đến từ artifact đã review.
+Do not append the script and then set `integrity`; the request may already have started. Never take both the URL and the hash from the same untrusted input and assume SRI solves the problem. The URL must be chosen from a trusted manifest/allowlist, and the hash must come from a reviewed artifact.
 
-Với stylesheet động, có thể tạo `link` tương tự:
+For dynamic stylesheets, a `link` element can be created similarly:
 
 ```js
 const link = document.createElement("link");
@@ -316,11 +316,11 @@ link.crossOrigin = "anonymous";
 document.head.append(link);
 ```
 
-Hãy xử lý `load`/`error` event và trạng thái giao diện khi resource bị từ chối. Không tự động fallback sang cùng URL nhưng bỏ `integrity`, vì điều đó vô hiệu hóa chính sách bảo vệ.
+Handle `load`/`error` events and UI state when a resource is rejected. Never automatically fall back to the same URL without `integrity`, as that disables the protection policy.
 
-## 16. Nhiều hash trong cùng thuộc tính
+## 16. Multiple hashes in the same attribute
 
-`integrity` có thể chứa nhiều hash expression, ví dụ:
+`integrity` can contain multiple hash expressions, for example:
 
 ```html
 <script
@@ -329,171 +329,171 @@ Hãy xử lý `load`/`error` event và trạng thái giao diện khi resource b�
   crossorigin="anonymous"></script>
 ```
 
-Khi có nhiều thuật toán, browser ưu tiên nhóm hash dùng thuật toán mạnh nhất mà nó hỗ trợ. Tài nguyên phải khớp ít nhất một hash trong nhóm mạnh nhất đó. Vì vậy, nếu có SHA-512 nhưng digest SHA-512 sai, một SHA-384 đúng ở cùng thuộc tính không nhất thiết cứu được request: browser đang kiểm tra theo thuật toán mạnh hơn.
+When multiple algorithms are present, the browser prioritizes the group of hashes using the strongest algorithm it supports. The resource must match at least one hash in that strongest group. Thus, if SHA-512 is present and the SHA-512 digest is wrong, a valid SHA-384 in the same attribute will not necessarily save the request: the browser is verifying against the stronger algorithm.
 
-Thông thường chỉ cần một digest SHA-384 cho mỗi artifact. Nhiều digest chỉ hữu ích khi có lý do tương thích hoặc quy trình chuyển đổi rõ ràng. Không thêm hash cũ yếu hơn để hy vọng browser tự chọn giá trị dễ khớp.
+Usually only a single SHA-384 digest is needed per artifact. Multiple digests are only useful when there is a clear compatibility reason or migration workflow. Do not add older, weaker hashes hoping the browser will pick an easier match.
 
-## 17. Cập nhật dependency và tái tạo hash
+## 17. Updating dependencies and regenerating hashes
 
-Khi nâng cấp thư viện, nội dung file thường thay đổi và digest phải được tạo lại. Quy trình release nên:
+When upgrading a library, the file content usually changes and the digest must be regenerated. The release process should:
 
-1. Chọn phiên bản dependency cụ thể.
-2. Tải hoặc build artifact từ nguồn đã xác minh.
-3. Review thay đổi và kiểm tra nguồn phát hành.
-4. Tính hash từ byte của artifact cuối cùng.
-5. Cập nhật URL, version và `integrity` trong cùng một commit.
-6. Kiểm tra CDN response và CORS header.
-7. Chạy integration test để xác nhận browser chấp nhận đúng resource.
-8. Theo dõi lỗi integrity sau phát hành.
+1. Select a specific dependency version.
+2. Download or build the artifact from a verified source.
+3. Review changes and verify the publishing source.
+4. Compute the hash from the bytes of the final artifact.
+5. Update the URL, version, and `integrity` in the same commit.
+6. Verify the CDN response and CORS headers.
+7. Run integration tests to confirm the browser accepts the right resource.
+8. Monitor for integrity errors after release.
 
-Không cập nhật hash tự động từ một URL đang phục vụ mà không xác minh nội dung. Nếu attacker đã thay file trên CDN trước lúc pipeline tính hash, pipeline có thể hợp thức hóa nội dung độc hại. Digest phải được gắn với artifact đã kiểm tra từ quy trình build/release đáng tin cậy.
+Do not automatically update hashes from a live serving URL without verifying the content. If an attacker already replaced the file on the CDN before the pipeline computed the hash, the pipeline could legitimize malicious content. Digests must be bound to verified artifacts from a trusted build/release process.
 
-## 18. Cache, CDN và nội dung biến đổi
+## 18. Caching, CDNs, and changing content
 
-SRI phù hợp nhất với tài nguyên versioned và bất biến. Các URL như `/latest.js`, `/bundle.js` có nội dung thay đổi theo thời gian dễ gây mismatch khi HTML cũ vẫn cache hash cũ.
+SRI works best with versioned and immutable resources. URLs such as `/latest.js` or `/bundle.js` whose content changes over time easily cause mismatches when older HTML still caches an older hash.
 
-Các lỗi phổ biến:
+Common errors:
 
-- CDN minify hoặc rewrite JavaScript/CSS sau khi hash được tạo.
-- URL versioned bị ghi đè bằng nội dung mới.
-- HTML và asset được cache/invalidated không đồng bộ.
-- Một môi trường staging và production dùng artifact khác nhau nhưng chia sẻ hash.
-- CDN trả trang lỗi HTML thay vì file JavaScript/CSS.
-- Redirect dẫn tới tài nguyên cuối có byte khác dự kiến.
+- The CDN minifies or rewrites JavaScript/CSS after the hash is generated.
+- A versioned URL is overwritten with new content.
+- HTML and assets are cached/invalidated out of sync.
+- Staging and production environments use different artifacts while sharing a hash.
+- The CDN returns an HTML error page instead of the JavaScript/CSS file.
+- A redirect leads to a final resource with unexpected bytes.
 
-Giải pháp:
+Solutions:
 
-- Dùng URL versioned/content-addressed và cache immutable.
-- Không ghi đè file đã phát hành; phát hành URL mới khi nội dung đổi.
-- Tính hash sau mọi bước build/minify.
-- Phát hành HTML và manifest integrity cùng phiên bản.
-- Kiểm tra nội dung response cuối qua CDN, không chỉ file local.
-- Có cảnh báo khi browser ghi nhận integrity mismatch.
+- Use versioned/content-addressed URLs and immutable caching.
+- Never overwrite released files; publish a new URL when content changes.
+- Compute hashes after all build/minification steps.
+- Release HTML and the integrity manifest with the same version.
+- Check the final response content served through the CDN, not just local files.
+- Alert when browsers report integrity mismatches.
 
-## 19. CORP và SRI
+## 19. CORP and SRI
 
-Cross-Origin-Resource-Policy (CORP) và SRI cũng giải quyết hai câu hỏi khác nhau:
+Cross-Origin-Resource-Policy (CORP) and SRI also answer two different questions:
 
-- CORP cho biết resource server cho phép tài nguyên được nhúng từ site/origin nào trong một số request no-CORS.
-- SRI xác minh byte nội dung tài nguyên có khớp digest mà trang yêu cầu hay không.
+- CORP indicates which sites/origins a resource server allows to embed the resource in certain no-CORS requests.
+- SRI verifies whether the resource content bytes match the digest required by the page.
 
-CORP `cross-origin` không chứng minh file là đúng phiên bản. Ngược lại, hash SRI đúng không tự vượt qua COEP/CORP hoặc CORS check. Khi ứng dụng bật COEP, tài nguyên cross-origin phải đáp ứng yêu cầu embedder policy; SRI không thay thế opt-in đó.
+CORP `cross-origin` does not prove a file is the right version. Conversely, a valid SRI hash does not automatically pass COEP/CORP or CORS checks. When an application enables COEP, cross-origin resources must satisfy the embedder policy requirements; SRI does not replace that opt-in.
 
-## 20. Xử lý lỗi integrity
+## 20. Troubleshooting integrity errors
 
-Khi SRI thất bại, browser thường ghi lỗi trong Console và không thực thi script hoặc không áp dụng stylesheet. Nguyên nhân có thể gồm:
+When SRI fails, browsers typically log an error in the Console and refuse to execute the script or apply the stylesheet. Possible causes include:
 
-- Hash được tạo từ phiên bản file khác.
-- File bị thay đổi bởi CDN, minifier hoặc deploy process.
-- HTML chứa hash cũ nhưng asset đã được cập nhật.
-- URL redirect tới file khác.
-- CORS không thành công với tài nguyên cross-origin.
-- Response là trang lỗi hoặc nội dung không phải asset dự kiến.
-- Thuộc tính `integrity` sai cú pháp hoặc digest không phải Base64 hợp lệ.
+- The hash was generated from a different file version.
+- The file was altered by a CDN, minifier, or deployment process.
+- HTML contains an old hash while the asset was updated.
+- The URL redirects to a different file.
+- CORS failed for a cross-origin resource.
+- The response is an error page or content other than the expected asset.
+- The `integrity` attribute is malformed or the digest is not valid Base64.
 
-Quy trình điều tra:
+Investigation steps:
 
-1. Mở DevTools → Network, tìm request tài nguyên và kiểm tra URL cuối/redirect.
-2. Kiểm tra response status, content type và nội dung response.
-3. Xem Console để phân biệt integrity mismatch với CORS/CSP failure.
-4. Lấy artifact đúng phiên bản từ build manifest.
-5. Tính lại digest trên byte artifact và so sánh với HTML.
-6. Kiểm tra response từ CDN có giống artifact đã phát hành không.
-7. Kiểm tra `crossorigin` và `Access-Control-Allow-Origin` nếu resource cross-origin.
-8. Phát hành HTML/hash/asset đồng bộ sau khi xác định nguyên nhân.
+1. Open DevTools → Network, locate the resource request, and inspect the final URL/redirects.
+2. Check the response status, content type, and response body.
+3. Inspect the Console to distinguish integrity mismatches from CORS/CSP failures.
+4. Retrieve the exact versioned artifact from the build manifest.
+5. Recompute the digest over the artifact bytes and compare with the HTML.
+6. Check whether the response from the CDN matches the released artifact.
+7. Verify `crossorigin` and `Access-Control-Allow-Origin` if the resource is cross-origin.
+8. Release synchronized HTML/hash/assets once the root cause is identified.
 
-Không xử lý bằng cách xóa `integrity` ngay trên production. Nếu cần rollback, khôi phục một cặp HTML và asset đã được xác minh, cùng digest hợp lệ.
+Do not resolve the issue by immediately removing `integrity` in production. If a rollback is needed, restore a verified HTML-and-asset pair along with its valid digest.
 
-## 21. Các lỗi thường gặp
+## 21. Common mistakes
 
-| Lỗi | Vì sao có vấn đề | Cách xử lý |
+| Mistake | Why it is a problem | How to fix |
 | --- | --- | --- |
-| Copy hash từ phiên bản khác | Byte file không khớp | Tính hash từ đúng artifact phát hành |
-| Dùng SHA-1/MD5 | Thuật toán không phù hợp với SRI | Dùng SHA-256/384/512 |
-| Dán digest hex | Sai định dạng metadata | Dùng digest Base64 chuẩn |
-| Quên `crossorigin` cho CDN | CORS-enabled request không được thiết lập phù hợp | Dùng `crossorigin="anonymous"` và CORS header |
-| CDN không trả ACAO | Cross-origin SRI không vượt qua CORS | Cấu hình CORS ở resource server |
-| Dùng `use-credentials` với ACAO `*` | Credentialed CORS không cho phép wildcard | Dùng origin cụ thể và ACAC true, hoặc chuyển anonymous |
-| Dùng URL `latest` | Nội dung có thể thay đổi mà HTML không đổi | Pin version và phát hành URL bất biến |
-| Tính hash trước minify | Byte sau build khác byte đã hash | Tính từ artifact cuối cùng |
-| Chỉ gắn SRI cho file gốc rồi tin mọi dependency | Dependency con không tự động được pin bởi hash đó | Kiểm soát từng tài nguyên và nguồn bằng CSP |
-| Tạo script rồi mới gán integrity | Request có thể đã bắt đầu | Gán `src`, `integrity`, `crossOrigin` trước khi append |
-| Tự fallback bỏ integrity khi lỗi | Có thể tải và thực thi file chưa xác minh | Dừng tải, báo lỗi và rollback artifact đã xác minh |
-| Cho rằng SRI thay CSP/TLS | Mỗi cơ chế có mục tiêu riêng | Kết hợp CSP, TLS, CORS và SRI |
+| Copying a hash from another version | File bytes do not match | Compute the hash from the exact release artifact |
+| Using SHA-1/MD5 | Algorithms unsuitable for SRI | Use SHA-256/384/512 |
+| Pasting a hex digest | Invalid metadata format | Use a standard Base64 digest |
+| Forgetting `crossorigin` for a CDN | CORS-enabled request is not set up properly | Use `crossorigin="anonymous"` and CORS headers |
+| CDN does not return ACAO | Cross-origin SRI fails CORS | Configure CORS on the resource server |
+| Using `use-credentials` with ACAO `*` | Credentialed CORS forbids wildcard | Use specific origin and ACAC true, or switch to anonymous |
+| Using `latest` URLs | Content can change without HTML changing | Pin version and publish immutable URLs |
+| Hashing before minification | Post-build bytes differ from hashed bytes | Compute from the final artifact |
+| Pinning only the root file and trusting all dependencies | Child dependencies are not automatically pinned by that hash | Control individual resources and sources with CSP |
+| Creating script then assigning integrity | Request may have already started | Assign `src`, `integrity`, `crossOrigin` before appending |
+| Automatically falling back without integrity on error | May download and execute unverified files | Stop loading, log error, and roll back to a verified artifact |
+| Assuming SRI replaces CSP/TLS | Each mechanism has a distinct goal | Combine CSP, TLS, CORS, and SRI |
 
-## 22. Thực hành kiểm chứng trong môi trường lab
+## 22. Lab verification exercises
 
-Thực hiện trên trang local hoặc domain lab do bạn kiểm soát, dùng thư viện vô hại và file CSS thử nghiệm. Không thay đổi CDN hoặc website của bên thứ ba.
+Perform these on a local page or lab domain you control, using harmless libraries and test CSS files. Do not modify third-party CDNs or websites.
 
-### Bài thử A — Tạo và dùng hash cho script
+### Lab A — Generate and use a hash for a script
 
-1. Tạo file `hello.js` có nội dung vô hại, ví dụ `console.log("SRI lab");`.
-2. Tính SHA-384 bằng Node.js hoặc OpenSSL.
-3. Phục vụ file qua HTTPS lab và tạo thẻ `<script>` có `integrity` tương ứng.
-4. Tải trang và quan sát Console.
-5. Thay đổi một ký tự trong file nhưng giữ hash cũ.
+1. Create `hello.js` with harmless content, such as `console.log("SRI lab");`.
+2. Compute SHA-384 using Node.js or OpenSSL.
+3. Serve the file over lab HTTPS and create a `<script>` tag with the corresponding `integrity`.
+4. Load the page and observe the Console.
+5. Change one character in the file while keeping the old hash.
 
-**Kỳ vọng:** File đúng digest được thực thi; file đã thay đổi bị browser từ chối dù server vẫn trả response thành công.
+**Expected:** The file with the matching digest executes; the modified file is rejected by the browser even though the server still returns a successful response.
 
-### Bài thử B — SRI cho stylesheet
+### Lab B — SRI for stylesheets
 
-Tạo `theme.css`, tính SHA-384, gắn `integrity` vào `<link rel="stylesheet">`. Thay đổi một giá trị CSS nhưng giữ hash cũ.
+Create `theme.css`, compute SHA-384, and attach `integrity` to `<link rel="stylesheet">`. Change a CSS value while keeping the old hash.
 
-**Kỳ vọng:** Stylesheet khớp hash được áp dụng; stylesheet mismatch không được áp dụng. Quan sát Console và computed style.
+**Expected:** The matching stylesheet is applied; the mismatched stylesheet is not applied. Observe the Console and computed styles.
 
-### Bài thử C — Cross-origin CORS
+### Lab C — Cross-origin CORS
 
-1. Phục vụ asset từ origin lab thứ hai.
-2. Dùng `crossorigin="anonymous"` và `integrity` ở trang parent.
-3. Thử khi server asset không có `Access-Control-Allow-Origin`.
-4. Thêm ACAO `*` cho asset lab công khai và tải lại.
+1. Serve the asset from a second lab origin.
+2. Use `crossorigin="anonymous"` and `integrity` on the parent page.
+3. Test when the asset server lacks `Access-Control-Allow-Origin`.
+4. Add ACAO `*` for the public lab asset and reload.
 
-**Kỳ vọng:** Request cross-origin không vượt qua CORS thì SRI không thể hoàn tất; sau khi CORS hợp lệ, browser tiếp tục xác minh hash. Cố ý thay file để thấy integrity mismatch độc lập với CORS.
+**Expected:** A cross-origin request that fails CORS cannot complete SRI; once CORS is valid, the browser proceeds to verify the hash. Intentionally modify the file to observe an integrity mismatch independent of CORS.
 
-### Bài thử D — Hash không đồng bộ với build
+### Lab D — Hash out of sync with build
 
-Tính hash cho file trước khi minify, sau đó phục vụ bản minify. So sánh với hash tạo từ artifact sau minify.
+Compute a hash for a file before minification, then serve the minified version. Compare against the hash generated from the post-minification artifact.
 
-**Kỳ vọng:** Hash từ file trước transform không khớp output cuối; hash từ artifact đã phát hành khớp.
+**Expected:** The hash from the pre-transform file does not match the final output; the hash from the released artifact matches.
 
-### Bài thử E — SRI trên script được tạo động
+### Lab E — SRI on dynamically created scripts
 
-Tạo script element, gán `src`, `integrity` và `crossOrigin` trước khi append. Sau đó thử append trước rồi mới gán integrity trong một biến thể riêng.
+Create a script element, assigning `src`, `integrity`, and `crossOrigin` before appending. Then test appending first and assigning integrity afterward in a separate variant.
 
-**Kỳ vọng:** Cấu hình trước khi append cho browser metadata cần thiết ngay lúc request bắt đầu. Không dựa vào việc gán integrity sau khi request đã khởi chạy.
+**Expected:** Configuring before appending gives the browser the required metadata right when the request starts. Do not rely on setting integrity after the request has already launched.
 
-## 23. Checklist review `integrity`
+## 23. `integrity` review checklist
 
-- [ ] Tài nguyên là asset tĩnh/versioned có nguồn phát hành được kiểm soát.
-- [ ] Digest dùng SHA-256, SHA-384 hoặc SHA-512 và Base64 chuẩn.
-- [ ] Hash được tạo từ byte của artifact cuối cùng sau build/minify.
-- [ ] URL và hash được cập nhật cùng một thay đổi có review.
-- [ ] Không dùng alias thay đổi nội dung như `latest` cho asset cần pin.
-- [ ] Script/stylesheet cross-origin dùng CORS mode phù hợp và `crossorigin`.
-- [ ] Resource server trả `Access-Control-Allow-Origin` đúng; credentialed CORS không dùng wildcard.
-- [ ] CSP vẫn giới hạn host được tải, không mở wildcard chỉ vì đã có SRI.
-- [ ] Mỗi dependency quan trọng được đánh giá riêng; không giả định hash gốc pin toàn bộ graph.
-- [ ] Script động được gán `integrity`/`crossOrigin` trước khi append.
-- [ ] Không có fallback tự động bỏ integrity khi xác minh thất bại.
-- [ ] HTML, asset, manifest và CDN cache được phát hành đồng bộ.
-- [ ] Có test kiểm tra hash mismatch, CORS failure và CSP blocking.
-- [ ] Có quy trình rollback về artifact đã xác minh và hash tương ứng.
+- [ ] The resource is a static/versioned asset with a controlled release source.
+- [ ] The digest uses SHA-256, SHA-384, or SHA-512 in standard Base64.
+- [ ] The hash is generated from the bytes of the final artifact after build/minification.
+- [ ] The URL and hash are updated together in a single reviewed change.
+- [ ] Mutable aliases like `latest` are not used for assets that must be pinned.
+- [ ] Cross-origin scripts/stylesheets use the appropriate CORS mode and `crossorigin`.
+- [ ] The resource server returns the proper `Access-Control-Allow-Origin`; credentialed CORS does not use wildcard.
+- [ ] CSP still restricts allowed hosts rather than opening wildcards just because SRI is present.
+- [ ] Each critical dependency is evaluated individually; the root hash is not assumed to pin the entire graph.
+- [ ] Dynamic scripts have `integrity`/`crossOrigin` set before appending.
+- [ ] There is no automatic fallback that drops integrity when verification fails.
+- [ ] HTML, assets, manifest, and CDN caches are released in sync.
+- [ ] Tests cover hash mismatch, CORS failure, and CSP blocking.
+- [ ] A rollback procedure exists to restore a verified artifact and its matching hash.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-check questions
 
-1. SRI xác minh điều gì và browser xử lý tài nguyên khi hash không khớp ra sao?
-2. Vì sao HTTPS tới CDN chưa đủ chứng minh nội dung file đúng phiên bản đã review?
-3. Integrity metadata có cấu trúc như thế nào và thuật toán nào được hỗ trợ?
-4. Vì sao phải tính hash trên artifact sau bước build/minify cuối cùng?
-5. Vì sao tài nguyên cross-origin cần CORS khi sử dụng SRI?
-6. `crossorigin="anonymous"` khác `use-credentials` ra sao?
-7. CORS, CORP, CSP hash source và SRI giải quyết những vấn đề khác nhau nào?
-8. Vì sao hash trên file CSS không tự xác minh mọi font/ảnh được CSS tham chiếu?
-9. Khi có nhiều hash algorithm trong một thuộc tính, browser chọn nhóm nào để kiểm tra?
-10. Khi CDN trả HTTP 200 nhưng script không chạy, cần kiểm tra những nguyên nhân nào?
+1. What does SRI verify, and how does the browser handle a resource when the hash does not match?
+2. Why is HTTPS to a CDN insufficient to prove the file content matches the reviewed version?
+3. How is integrity metadata structured, and which algorithms are supported?
+4. Why must the hash be computed on the artifact after the final build/minification step?
+5. Why do cross-origin resources require CORS when using SRI?
+6. How does `crossorigin="anonymous"` differ from `use-credentials`?
+7. What different problems do CORS, CORP, CSP hash sources, and SRI solve?
+8. Why does a hash on a CSS file not automatically verify every font/image referenced by that CSS?
+9. When multiple hash algorithms appear in a single attribute, which group does the browser select to verify?
+10. When a CDN returns HTTP 200 but the script does not run, what causes should be checked?
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-Thuộc tính `integrity` dùng Subresource Integrity để browser xác minh byte của script hoặc stylesheet có khớp digest đã được ứng dụng phê duyệt hay không. Dùng SHA-256/384/512 với Base64 chuẩn và tạo hash từ artifact cuối cùng. Nếu nội dung thay đổi, browser từ chối thực thi script hoặc áp dụng stylesheet dù response có thể trả HTTP 200.
+The `integrity` attribute uses Subresource Integrity so the browser verifies whether the bytes of a script or stylesheet match a digest approved by the application. Use SHA-256/384/512 with standard Base64 and generate hashes from the final artifact. If content changes, the browser refuses to execute the script or apply the stylesheet even if the response returns HTTP 200.
 
-Với tài nguyên cross-origin, cần CORS-enabled request và response CORS phù hợp; `crossorigin="anonymous"` là lựa chọn phổ biến cho asset công khai. SRI khác CSP hash source, CORS và CORP; mỗi cơ chế có mục tiêu riêng. **Pin version, review artifact, sinh hash trong build pipeline, giới hạn nguồn bằng CSP và phát hành HTML/asset đồng bộ để SRI trở thành một phần đáng tin cậy của chuỗi cung ứng tài nguyên.**
+For cross-origin resources, a CORS-enabled request and matching CORS response are required; `crossorigin="anonymous"` is the common choice for public assets. SRI differs from CSP hash sources, CORS, and CORP; each mechanism has a distinct purpose. **Pin versions, review artifacts, generate hashes in the build pipeline, restrict sources with CSP, and release HTML/assets in sync so SRI becomes a reliable part of the resource supply chain.**

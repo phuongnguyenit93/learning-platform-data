@@ -1,104 +1,104 @@
 # Error message
 
-Error message là thông điệp mô tả một thao tác không thể hoàn tất. Trong ứng dụng web, thông điệp lỗi xuất hiện ở nhiều nơi: giao diện trình duyệt, phản hồi API, log phía máy chủ và hệ thống theo dõi sự cố. Cùng một lỗi có thể cần những cách diễn đạt khác nhau cho người dùng, nhà phát triển và đội vận hành.
+An error message describes an operation that could not be completed. In web applications, error messages appear in multiple places: browser UI, API responses, server-side logs, and incident tracking systems. The same error may require different phrasing for users, developers, and operations teams.
 
-Một thông điệp tốt giúp người dùng hiểu điều gì đã xảy ra và bước tiếp theo nên làm gì. Nó cũng giúp đội kỹ thuật tìm đúng sự cố. Tuy nhiên, thông điệp được gửi ra trình duyệt là dữ liệu công khai đối với người có thể truy cập trang. Nếu đưa stack trace, câu truy vấn, đường dẫn nội bộ, token hoặc chi tiết hạ tầng vào thông điệp, ứng dụng có thể vô tình tiết lộ thông tin hỗ trợ kẻ tấn công.
+A good message helps users understand what happened and what step to take next. It also helps engineering teams locate the right issue. However, messages sent to the browser are public data to anyone who can access the page. Putting stack traces, queries, internal paths, tokens, or infrastructure details into a message can unintentionally expose information that aids attackers.
 
-Trong bảo mật ứng dụng web, thiết kế error message cần cân bằng ba yêu cầu: dễ hiểu, đủ ổn định để chương trình xử lý và không tiết lộ thông tin nội bộ. Bài học này trình bày cách phân loại lỗi, định dạng phản hồi, hiển thị an toàn trong trình duyệt và lưu thông tin chẩn đoán ở đúng nơi.
+In web application security, error message design must balance three requirements: clarity, stability for programmatic handling, and not leaking internal information. This lesson covers classifying errors, formatting responses, displaying messages safely in the browser, and storing diagnostic information in the right place.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thông điệp dành cho người dùng, mã lỗi dành cho ứng dụng và chi tiết chẩn đoán dành cho đội kỹ thuật.
-- Chọn HTTP status phù hợp và thiết kế cấu trúc lỗi API ổn định.
-- Xử lý lỗi HTTP, lỗi mạng, timeout và hủy request trong JavaScript.
-- Hiển thị thông điệp an toàn, tránh XSS và tránh tiết lộ thông tin nhạy cảm.
-- Thiết kế lỗi xác thực, phân quyền và validation để hạn chế rò rỉ thông tin.
-- Kết nối thông điệp hiển thị với log phía máy chủ bằng mã tương quan.
+- Distinguish user-facing messages, application error codes, and diagnostic details for engineering teams.
+- Choose appropriate HTTP statuses and design a stable API error structure.
+- Handle HTTP errors, network errors, timeouts, and request cancellations in JavaScript.
+- Display messages safely, avoiding XSS and avoiding sensitive information disclosure.
+- Design authentication, authorization, and validation errors to minimize information leakage.
+- Link displayed messages to server-side logs using correlation IDs.
 
-## Error message trong luồng xử lý
+## Error messages in the processing flow
 
-Một lỗi thường đi qua nhiều lớp. Ví dụ, người dùng gửi biểu mẫu, trình duyệt gọi API, máy chủ xác thực dữ liệu, truy cập cơ sở dữ liệu rồi trả kết quả. Nếu một bước thất bại, ứng dụng cần quyết định thông tin nào được gửi tới người dùng và thông tin nào chỉ được lưu nội bộ.
+An error often passes through multiple layers. For example, a user submits a form, the browser calls an API, the server validates data, accesses the database, and returns a result. If a step fails, the application must decide what information is sent to the user and what information is stored only internally.
 
 ```mermaid
 flowchart TD
-    A[Thao tác của người dùng] --> B[Trình duyệt gửi request]
-    B --> C[Máy chủ xử lý]
-    C --> D{Kết quả}
-    D -->|Thành công| E[Trả dữ liệu]
-    D -->|Lỗi dự kiến| F[Phân loại và tạo mã lỗi]
-    D -->|Lỗi bất ngờ| G[Ẩn chi tiết nội bộ và tạo mã sự cố]
-    F --> H[Phản hồi an toàn]
-    G --> I[Log chẩn đoán có kiểm soát]
+    A[User action] --> B[Browser sends request]
+    B --> C[Server processes]
+    C --> D{Result}
+    D -->|Success| E[Return data]
+    D -->|Expected error| F[Classify and generate error code]
+    D -->|Unexpected error| G[Hide internal details and generate incident ID]
+    F --> H[Safe response]
+    G --> I[Controlled diagnostic log]
     I --> H
-    H --> J[Trình duyệt ánh xạ sang thông điệp phù hợp]
-    J --> K[Hiển thị bằng API DOM an toàn]
+    H --> J[Browser maps to appropriate message]
+    J --> K[Display using safe DOM API]
 ```
 
-Trong luồng này có ba loại thông tin cần tách biệt:
+In this flow, three types of information must be kept separate:
 
-| Loại thông tin | Người nhận | Ví dụ | Yêu cầu |
+| Information type | Audience | Example | Requirement |
 |---|---|---|---|
-| Thông điệp người dùng | Người đang sử dụng ứng dụng | “Phiên làm việc đã hết hạn. Hãy đăng nhập lại.” | Dễ hiểu, có hành động tiếp theo, không chứa bí mật |
-| Mã lỗi máy đọc được | Frontend hoặc client tích hợp API | `SESSION_EXPIRED` | Ổn định, có tài liệu, không phụ thuộc câu chữ đã dịch |
-| Chi tiết chẩn đoán | Log hoặc hệ thống theo dõi nội bộ | Loại exception, stack trace, dịch vụ liên quan | Có kiểm soát truy cập, lọc dữ liệu nhạy cảm và thời hạn lưu giữ |
+| User message | Person using the application | "Your session has expired. Please sign in again." | Clear, actionable, contains no secrets |
+| Machine-readable error code | Frontend or API integration client | `SESSION_EXPIRED` | Stable, documented, independent of translated wording |
+| Diagnostic details | Internal logs or monitoring systems | Exception type, stack trace, involved service | Access-controlled, sensitive data scrubbed, and subject to retention limits |
 
-Không dùng một chuỗi duy nhất cho cả ba mục đích. Câu chữ có thể thay đổi theo ngôn ngữ và trải nghiệm sản phẩm; mã lỗi nên ổn định để frontend có thể xử lý. Chi tiết nội bộ cần đủ để điều tra nhưng không nên xuất hiện trong phản hồi công khai.
+Do not use a single string for all three purposes. Wording may change by language and product experience; error codes should remain stable so the frontend can handle them. Internal details need to be sufficient for investigation but should not appear in public responses.
 
-## Phân loại lỗi trước khi tạo thông điệp
+## Classifying errors before generating messages
 
-Phân loại lỗi giúp chọn đúng cách xử lý. Một số lỗi là kết quả bình thường của quy tắc nghiệp vụ, một số đến từ trạng thái mạng hoặc dịch vụ phụ thuộc, và một số là lỗi bất ngờ cần điều tra.
+Classifying errors helps select the right handling approach. Some errors are normal outcomes of business rules, some come from network or dependency states, and some are unexpected errors requiring investigation.
 
-### Lỗi đầu vào và quy tắc nghiệp vụ
+### Input and business rule errors
 
-Lỗi validation xảy ra khi dữ liệu không đáp ứng định dạng hoặc quy tắc đã công bố, chẳng hạn email sai định dạng hoặc trường bắt buộc bị bỏ trống. Thông điệp nên chỉ rõ trường cần sửa và cách sửa. Không phản chiếu nguyên văn dữ liệu không đáng tin cậy vào HTML hoặc log.
+Validation errors occur when data does not meet published formats or rules, such as a malformed email or an empty required field. Messages should clearly indicate which field needs correction and how to fix it. Do not reflect untrusted input verbatim into HTML or logs.
 
-Lỗi nghiệp vụ có thể xảy ra khi trạng thái hiện tại không cho phép thao tác, ví dụ bản ghi đã được cập nhật bởi một phiên khác. Hãy giải thích trạng thái và hướng xử lý, chẳng hạn tải lại dữ liệu hoặc chọn một phương án khác.
+Business errors can occur when the current state does not allow the operation, for example a record was already updated by another session. Explain the state and next action, such as reloading data or choosing another option.
 
-### Lỗi xác thực và phân quyền
+### Authentication and authorization errors
 
-Lỗi xác thực cho biết ứng dụng không thể xác nhận danh tính hoặc phiên hiện tại. Lỗi phân quyền cho biết danh tính hiện tại không được phép thực hiện thao tác. Thông điệp cần tuân theo chính sách bảo mật của hệ thống, đặc biệt khi việc phân biệt hai trường hợp có thể làm lộ sự tồn tại của tài khoản hoặc tài nguyên.
+Authentication errors indicate the application cannot verify the current identity or session. Authorization errors indicate the current identity is not allowed to perform the operation. Messages must follow the system's security policy, especially when distinguishing the two cases could reveal the existence of an account or resource.
 
-Ví dụ, màn hình đăng nhập có thể dùng thông điệp chung “Thông tin đăng nhập không hợp lệ” cho cả tài khoản không tồn tại và mật khẩu sai. Cách này giảm khả năng dò tìm tài khoản. Với tài nguyên riêng tư, một số hệ thống cũng trả cùng phản hồi cho trường hợp không tồn tại và không được phép truy cập để tránh xác nhận tài nguyên có thật. Quyết định này phải nhất quán với mô hình quyền và yêu cầu sản phẩm.
+For example, a login screen can use a generic message "Invalid login credentials" for both a nonexistent account and a wrong password. This reduces account enumeration risk. For private resources, some systems also return the same response for nonexistent and unauthorized access to avoid confirming that a resource exists. This decision must be consistent with the permission model and product requirements.
 
-### Lỗi mạng và dịch vụ
+### Network and service errors
 
-Lỗi mạng có thể do mất kết nối, DNS, TLS, proxy, CORS hoặc máy chủ không phản hồi. Trình duyệt đôi khi chỉ cung cấp một lỗi tổng quát cho JavaScript, trong khi nguyên nhân cụ thể nằm ở Network hoặc Console.
+Network errors can be caused by lost connectivity, DNS, TLS, proxies, CORS, or an unresponsive server. Browsers sometimes provide only a generic error to JavaScript, while the specific cause appears in Network or Console.
 
-Lỗi dịch vụ có thể là timeout, giới hạn tốc độ, dịch vụ phụ thuộc tạm thời không sẵn sàng hoặc lỗi gateway. Thông điệp cho người dùng nên cho biết có thể thử lại hay cần liên hệ hỗ trợ. Không khẳng định thao tác thất bại hoàn toàn nếu kết quả thực tế chưa xác định, ví dụ request tạo đơn hàng bị ngắt kết nối sau khi máy chủ đã xử lý.
+Service errors can be timeouts, rate limits, temporarily unavailable dependencies, or gateway errors. User-facing messages should indicate whether to retry or contact support. Do not state that an operation completely failed if the actual outcome is undetermined—for example, an order creation request disconnected after the server already processed it.
 
-### Lỗi bất ngờ
+### Unexpected errors
 
-Lỗi bất ngờ gồm exception không được dự kiến, lỗi lập trình, lỗi cấu hình hoặc sự cố hạ tầng. Phản hồi công khai nên có nội dung tổng quát và mã sự cố để hỗ trợ tra cứu. Stack trace, câu truy vấn, đường dẫn file, tên máy chủ và dữ liệu request phải ở kênh chẩn đoán nội bộ có bảo vệ.
+Unexpected errors include unhandled exceptions, programming bugs, configuration errors, or infrastructure failures. Public responses should contain a generic message and an incident ID for lookup. Stack traces, queries, file paths, hostnames, and request data must stay in protected internal diagnostic channels.
 
-## Chọn HTTP status phù hợp
+## Choosing appropriate HTTP statuses
 
-HTTP status mô tả kết quả ở mức giao thức. Frontend và các client khác có thể dựa vào status để chọn hành vi, vì vậy không nên trả `200 OK` cho mọi trường hợp rồi nhét lỗi vào phần thân phản hồi.
+HTTP statuses describe results at the protocol level. Frontends and other clients can rely on statuses to choose behavior, so do not return `200 OK` for every case and bury errors in the response body.
 
-| Status | Ý nghĩa thường gặp | Ví dụ thông điệp hoặc hành vi |
+| Status | Common meaning | Example message or behavior |
 |---|---|---|
-| `400 Bad Request` | Request sai cú pháp hoặc không hợp lệ ở mức cơ bản | Yêu cầu không đúng định dạng |
-| `401 Unauthorized` | Thiếu hoặc không có thông tin xác thực hợp lệ | Yêu cầu đăng nhập lại |
-| `403 Forbidden` | Máy chủ hiểu request nhưng từ chối quyền thực hiện | Bạn không có quyền thực hiện thao tác này |
-| `404 Not Found` | Không tìm thấy tài nguyên hoặc hệ thống chủ động che giấu sự tồn tại của tài nguyên | Không tìm thấy nội dung được yêu cầu |
-| `409 Conflict` | Trạng thái hiện tại xung đột với thao tác | Dữ liệu đã thay đổi; hãy tải lại trước khi lưu |
-| `422 Unprocessable Content` | Nội dung có thể phân tích nhưng không thỏa quy tắc xử lý | Một hoặc nhiều trường cần được kiểm tra |
-| `429 Too Many Requests` | Client gửi quá nhiều request trong khoảng thời gian quy định | Bạn thao tác quá nhanh; hãy thử lại sau |
-| `500 Internal Server Error` | Lỗi bất ngờ khi xử lý phía máy chủ | Không thể hoàn tất yêu cầu lúc này |
-| `502 Bad Gateway` | Gateway nhận phản hồi không hợp lệ từ dịch vụ phía sau | Dịch vụ tạm thời gặp sự cố |
-| `503 Service Unavailable` | Dịch vụ hiện không thể xử lý request | Dịch vụ đang bận; hãy thử lại sau |
-| `504 Gateway Timeout` | Gateway không nhận được phản hồi kịp thời | Yêu cầu mất quá nhiều thời gian |
+| `400 Bad Request` | Malformed syntax or fundamentally invalid request | Invalid request format |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Prompt to sign in again |
+| `403 Forbidden` | Server understands request but refuses permission | You do not have permission to perform this action |
+| `404 Not Found` | Resource not found or system intentionally hides resource existence | Requested content not found |
+| `409 Conflict` | Current state conflicts with the operation | Data has changed; reload before saving |
+| `422 Unprocessable Content` | Content is parseable but violates processing rules | One or more fields need review |
+| `429 Too Many Requests` | Client sent too many requests within the allowed window | You are acting too quickly; try again later |
+| `500 Internal Server Error` | Unexpected error during server-side processing | Unable to complete request at this time |
+| `502 Bad Gateway` | Gateway received invalid response from upstream service | Service is temporarily experiencing issues |
+| `503 Service Unavailable` | Service cannot currently handle the request | Service is busy; try again later |
+| `504 Gateway Timeout` | Gateway did not receive a timely response | Request took too long |
 
-Status cụ thể phụ thuộc hợp đồng API và ngữ cảnh nghiệp vụ. Ví dụ, lỗi validation có thể dùng `400` hoặc `422` theo quy ước của API; điều quan trọng là dùng nhất quán và mô tả đúng kết quả. Với `429` hoặc `503`, có thể cung cấp header `Retry-After` nếu máy chủ biết thời điểm phù hợp để thử lại.
+The specific status depends on the API contract and business context. For instance, validation errors may use `400` or `422` per API convention; what matters is consistent usage and accurately describing the outcome. For `429` or `503`, a `Retry-After` header can be provided if the server knows an appropriate retry time.
 
-Không tự động thử lại mọi lỗi. Thử lại một thao tác đọc thường an toàn hơn thao tác tạo thanh toán hoặc tạo đơn hàng. Với thao tác có tác dụng phụ, cần thiết kế idempotency key hoặc cơ chế tra cứu kết quả để tránh thực hiện trùng khi client không biết request trước đã được xử lý hay chưa.
+Do not automatically retry every error. Retrying a read operation is generally safer than retrying payment or order creation. For operations with side effects, design idempotency keys or result lookup mechanisms to avoid duplicate execution when the client does not know if the previous request succeeded.
 
-## Thiết kế cấu trúc lỗi API
+## Designing API error structure
 
-Phản hồi lỗi nên có cấu trúc ổn định để client có thể xử lý mà không phải phân tích câu văn. Một lựa chọn tiêu chuẩn là **Problem Details for HTTP APIs**, được định nghĩa trong RFC 9457. Kiểu nội dung thường dùng là `application/problem+json`.
+Error responses should have a stable structure so clients can handle them without parsing prose. A standard option is **Problem Details for HTTP APIs**, defined in RFC 9457. The common media type is `application/problem+json`.
 
-Ví dụ phản hồi validation:
+Example validation response:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -123,17 +123,17 @@ Cache-Control: no-store
 }
 ```
 
-Các trường chuẩn có ý nghĩa:
+Standard fields have specific meanings:
 
-- `type`: URI định danh loại vấn đề. Client có thể dùng giá trị này để nhận biết loại lỗi.
-- `title`: tiêu đề ngắn, ổn định cho loại vấn đề.
-- `status`: HTTP status tương ứng. HTTP status thực tế của response vẫn là nguồn có thẩm quyền ở tầng giao thức.
-- `detail`: mô tả trường hợp cụ thể bằng ngôn ngữ dễ hiểu. Chỉ đưa nội dung đã được duyệt để công khai.
-- `instance`: định danh một lần xảy ra lỗi, nếu cần.
+- `type`: URI identifying the problem type. Clients can use this value to recognize the error kind.
+- `title`: short, stable title for the problem type.
+- `status`: corresponding HTTP status. The actual HTTP response status remains authoritative at the protocol layer.
+- `detail`: human-readable description of the specific occurrence. Include only content approved for public exposure.
+- `instance`: identifier for a specific error occurrence, if needed.
 
-`code` và `errors` trong ví dụ là các trường mở rộng do API định nghĩa. `code` nên nằm trong danh sách mã đã công bố, chẳng hạn `VALIDATION_FAILED`, `SESSION_EXPIRED` hoặc `RATE_LIMITED`. Trường `field` phải là tên trường thuộc schema API. Không đưa giá trị đầu vào nguyên bản vào phản hồi lỗi nếu không cần thiết.
+`code` and `errors` in the example are API-defined extension members. `code` should come from a published list, such as `VALIDATION_FAILED`, `SESSION_EXPIRED`, or `RATE_LIMITED`. `field` must be a field name belonging to the API schema. Do not include raw input values in error responses unless necessary.
 
-Một phản hồi lỗi `500` có thể ngắn hơn:
+A `500` error response can be shorter:
 
 ```json
 {
@@ -147,48 +147,48 @@ Một phản hồi lỗi `500` có thể ngắn hơn:
 }
 ```
 
-Phản hồi này không chứa tên exception, stack trace, câu SQL, đường dẫn file hoặc nội dung request. `requestId` là mã tra cứu để đội hỗ trợ tìm bản ghi nội bộ tương ứng. Mã này không phải token xác thực và không được dùng để cấp quyền truy cập log.
+This response contains no exception names, stack traces, SQL queries, file paths, or request data. `requestId` is a lookup code for support teams to find the corresponding internal record. This code is not an authentication token and must not be used to grant log access.
 
-### Quy tắc cho hợp đồng lỗi
+### Rules for error contracts
 
-- Giữ mã lỗi ổn định qua các lần thay đổi câu chữ hoặc bản dịch.
-- Định nghĩa rõ status, mã lỗi, trường mở rộng và hành vi retry.
-- Chỉ trả các trường đã được cho phép; tránh serialize trực tiếp object exception.
-- Không để dữ liệu bí mật trong URL, `detail`, `instance` hoặc header.
-- Dùng `Cache-Control: no-store` cho phản hồi có thể chứa thông tin theo phiên hoặc dữ liệu nhạy cảm.
-- Đảm bảo lỗi từ các dịch vụ khác nhau được ánh xạ về cùng hợp đồng công khai của ứng dụng.
+- Keep error codes stable across wording changes or translations.
+- Clearly define statuses, error codes, extension fields, and retry behavior.
+- Return only allowlisted fields; avoid serializing exception objects directly.
+- Do not place secrets in URLs, `detail`, `instance`, or headers.
+- Use `Cache-Control: no-store` for responses that may contain session-specific info or sensitive data.
+- Ensure errors from different services are mapped to the application's unified public contract.
 
-## Hiển thị lỗi an toàn trong trình duyệt
+## Displaying errors safely in the browser
 
-Frontend thường nhận lỗi từ API rồi hiển thị trên trang. Nội dung phản hồi phải được xem là dữ liệu không đáng tin cậy, kể cả khi đến từ máy chủ cùng hệ thống. Một endpoint có thể phản chiếu dữ liệu do người dùng gửi, proxy có thể trả trang lỗi, hoặc một dịch vụ phụ thuộc có thể trả nội dung không theo hợp đồng.
+Frontends typically receive errors from APIs and display them on the page. Response content must be treated as untrusted data, even when coming from a server in the same system. An endpoint might reflect user-submitted data, a proxy might return an error page, or a dependent service might return non-conforming content.
 
-### Không chèn thông điệp bằng HTML
+### Do not insert messages as HTML
 
-Không đưa trực tiếp thông điệp lỗi vào `innerHTML`:
+Do not put error messages directly into `innerHTML`:
 
 ```js
-// Không an toàn: message có thể chứa HTML hoặc script do nguồn không tin cậy cung cấp.
+// Unsafe: message may contain HTML or scripts from an untrusted source.
 errorBox.innerHTML = message;
 ```
 
-Hãy hiển thị văn bản bằng `textContent`:
+Display text using `textContent`:
 
 ```js
-errorBox.textContent = "Không thể lưu thay đổi. Hãy kiểm tra lại và thử lần nữa.";
+errorBox.textContent = "Unable to save changes. Please review and try again.";
 ```
 
-Nếu dùng framework giao diện, ưu tiên cơ chế binding văn bản mặc định đã escape. Tránh API chèn HTML thô như `dangerouslySetInnerHTML` với nội dung lỗi. Nếu sản phẩm thực sự cần nội dung rich text, phải dùng quy trình sanitize theo allowlist phù hợp với ngữ cảnh HTML; chỉ escape chuỗi bằng một hàm tự viết là chưa đủ cho mọi ngữ cảnh.
+When using a UI framework, prefer default auto-escaped text binding mechanisms. Avoid raw HTML insertion APIs like `dangerouslySetInnerHTML` for error content. If the product genuinely requires rich text, use an allowlist sanitization pipeline appropriate for the HTML context; simple custom string escaping is insufficient for all contexts.
 
-### Ánh xạ mã lỗi sang thông điệp giao diện
+### Mapping error codes to UI messages
 
-Frontend có thể dùng mã lỗi đã biết để chọn thông điệp được kiểm soát và dịch theo ngôn ngữ. Cách này tránh hiển thị trực tiếp `detail` không đáng tin cậy:
+The frontend can use known error codes to select controlled, localized messages. This avoids directly displaying untrusted `detail` strings:
 
 ```js
 const publicMessages = {
-  VALIDATION_FAILED: "Hãy kiểm tra lại các trường được đánh dấu.",
-  SESSION_EXPIRED: "Phiên làm việc đã hết hạn. Hãy đăng nhập lại.",
-  RATE_LIMITED: "Bạn thao tác quá nhanh. Hãy thử lại sau.",
-  INTERNAL_ERROR: "Không thể hoàn tất yêu cầu lúc này. Hãy thử lại sau."
+  VALIDATION_FAILED: "Please check the highlighted fields.",
+  SESSION_EXPIRED: "Your session has expired. Please sign in again.",
+  RATE_LIMITED: "You are making requests too quickly. Please try again later.",
+  INTERNAL_ERROR: "Unable to complete the request right now. Please try again later."
 };
 
 function messageForProblem(problem, status) {
@@ -199,26 +199,26 @@ function messageForProblem(problem, status) {
   }
 
   if (status === 401) {
-    return "Phiên làm việc không còn hợp lệ. Hãy đăng nhập lại.";
+    return "Your session is no longer valid. Please sign in again.";
   }
 
   if (status === 403) {
-    return "Bạn không có quyền thực hiện thao tác này.";
+    return "You do not have permission to perform this action.";
   }
 
   if (status >= 500) {
-    return "Dịch vụ đang gặp sự cố. Hãy thử lại sau.";
+    return "The service is experiencing issues. Please try again later.";
   }
 
-  return "Yêu cầu chưa thể hoàn tất. Hãy kiểm tra thông tin và thử lại.";
+  return "The request could not be completed. Please check your information and try again.";
 }
 ```
 
-Chỉ những mã nằm trong danh sách mới được ánh xạ trực tiếp. Không dùng `problem.detail`, `problem.title` hoặc chuỗi lỗi tùy ý làm HTML. Trong môi trường cần hỗ trợ nhiều phiên bản API, hãy xử lý mã chưa biết bằng thông điệp dự phòng.
+Only codes in the allowlist are mapped directly. Do not treat `problem.detail`, `problem.title`, or arbitrary error strings as HTML. In environments supporting multiple API versions, handle unknown codes with a fallback message.
 
-### Xử lý HTTP error, network error và abort
+### Handling HTTP errors, network errors, and aborts
 
-`fetch()` thường chỉ reject khi có lỗi ở tầng mạng hoặc request bị hủy. Response có status `400`, `404` hay `500` vẫn được resolve thành một đối tượng `Response`; ứng dụng phải kiểm tra `response.ok` hoặc `response.status`.
+`fetch()` generally only rejects on network-layer errors or aborted requests. Responses with status `400`, `404`, or `500` still resolve to a `Response` object; the application must check `response.ok` or `response.status`.
 
 ```js
 async function readProblem(response) {
@@ -255,81 +255,81 @@ async function saveSettings(settings) {
     }
 
     errorBox.textContent = "";
-    // Cập nhật giao diện sau khi lưu thành công.
+    // Update UI after saving successfully.
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      // Request bị hủy theo chủ đích; không hiển thị như một sự cố máy chủ.
+      // Request was intentionally aborted; do not display as a server outage.
       return;
     }
 
-    // Không ghi toàn bộ request, token hoặc dữ liệu biểu mẫu vào Console.
-    console.warn("[settings] Không nhận được phản hồi từ máy chủ");
-    errorBox.textContent = "Không thể kết nối tới dịch vụ. Hãy kiểm tra mạng và thử lại.";
+    // Do not log full requests, tokens, or form data to Console.
+    console.warn("[settings] No response received from server");
+    errorBox.textContent = "Unable to connect to the service. Please check your network and try again.";
   }
 }
 ```
 
-Ví dụ giả định trang có phần tử thông báo với `role="alert"`. Trong ứng dụng thực tế, cần kiểm tra phần tử có tồn tại, quản lý trạng thái loading và đảm bảo thông điệp được thông báo cho công nghệ hỗ trợ. Không nên dùng một `catch` chung để biến mọi lỗi thành lỗi mạng: lỗi lập trình, lỗi parse dữ liệu hoặc lỗi cấu hình có thể cần được xử lý và báo cáo riêng.
+This example assumes the page has an alert element with `role="alert"`. In real applications, verify the element exists, manage loading state, and ensure messages are announced to assistive technologies. Do not use a single broad `catch` to turn every error into a network error: programming bugs, parsing errors, or configuration errors may need separate handling and reporting.
 
-Lỗi CORS thường khiến JavaScript không đọc được response và chỉ nhận một lỗi tổng quát. Hãy kiểm tra cấu hình CORS và request trong DevTools Network; không thể suy ra status hay nội dung lỗi phía máy chủ chỉ từ thông điệp tổng quát của `fetch()`.
+CORS errors often prevent JavaScript from reading the response and yield only a generic error. Inspect CORS configuration and the request in DevTools Network; you cannot infer the server-side status or error body solely from a generic `fetch()` message.
 
-### Thông điệp dễ tiếp cận và có ích
+### Accessible and helpful messages
 
-Thông điệp nên xuất hiện gần vùng giao diện liên quan, có thể được đọc bởi trình đọc màn hình và không chỉ dựa vào màu sắc. Với lỗi biểu mẫu, gắn lỗi với trường tương ứng bằng `aria-describedby`, đánh dấu trạng thái không hợp lệ bằng `aria-invalid` khi phù hợp và đưa focus tới vùng lỗi tổng hợp nếu thao tác thất bại.
+Messages should appear near the relevant UI area, be readable by screen readers, and not rely solely on color. For form errors, associate errors with the corresponding field via `aria-describedby`, mark invalid state with `aria-invalid` where appropriate, and move focus to an error summary region if submission fails.
 
-Một thông điệp tốt thường trả lời ba câu hỏi: thao tác nào chưa hoàn tất, người dùng có thể làm gì tiếp theo, và có cần trợ giúp hay không. Không nên hiển thị mã exception hoặc yêu cầu người dùng tự phân tích stack trace.
+A good message typically answers three questions: which action did not complete, what the user can do next, and whether assistance is needed. Avoid showing exception codes or asking users to interpret stack traces.
 
-## Tránh rò rỉ thông tin qua thông điệp lỗi
+## Preventing information leakage through error messages
 
-Thông điệp lỗi có thể trở thành kênh dò tìm cấu trúc hệ thống. Kẻ tấn công có thể gửi nhiều request khác nhau rồi so sánh nội dung, status, thời gian phản hồi hoặc kích thước body để suy ra trạng thái nội bộ.
+Error messages can become a channel for probing system structure. Attackers can send varied requests and compare content, statuses, response times, or body sizes to infer internal state.
 
-### Không tiết lộ chi tiết triển khai
+### Do not disclose implementation details
 
-Không gửi các nội dung sau cho client khi không có nhu cầu công khai rõ ràng:
+Do not send the following to clients unless there is an explicit public need:
 
-- Stack trace, tên class exception, đường dẫn file hoặc số dòng mã nguồn.
-- Câu SQL, tên bảng, tên cột, truy vấn tìm kiếm hoặc chi tiết driver cơ sở dữ liệu.
-- Tên máy chủ nội bộ, địa chỉ IP riêng, cổng, tên dịch vụ, phiên bản framework và cấu hình triển khai.
-- Token, cookie, header xác thực, khóa API, secret hoặc nội dung session.
-- Toàn bộ request body, response body từ dịch vụ phụ thuộc hoặc dữ liệu cá nhân.
+- Stack traces, exception class names, file paths, or source line numbers.
+- SQL queries, table names, column names, search queries, or database driver details.
+- Internal hostnames, private IP addresses, ports, service names, framework versions, and deployment configuration.
+- Tokens, cookies, authentication headers, API keys, secrets, or session contents.
+- Full request bodies, response bodies from dependent services, or personal data.
 
-Thông điệp “Không thể hoàn tất yêu cầu” có thể phù hợp với người dùng; log nội bộ có thể lưu loại exception và stack trace để điều tra. Hai nội dung này phục vụ hai mục đích khác nhau.
+A message like "Unable to complete request" is suitable for users; internal logs can record the exception type and stack trace for investigation. These two outputs serve different purposes.
 
-### Hạn chế dò tìm tài khoản và tài nguyên
+### Limiting account and resource enumeration
 
-Nếu endpoint đăng nhập trả “không tìm thấy email” cho tài khoản không tồn tại nhưng trả “sai mật khẩu” cho tài khoản tồn tại, kẻ tấn công có thể thu thập danh sách tài khoản. Dùng thông điệp chung và kiểm soát tốc độ cho các trường hợp cần giữ kín.
+If a login endpoint returns "email not found" for nonexistent accounts but "wrong password" for existing ones, attackers can harvest account lists. Use generic messages and rate limiting for cases that must remain confidential.
 
-Với tài nguyên riêng tư, phản hồi `404` có thể được dùng để che giấu sự tồn tại của tài nguyên khi chính sách yêu cầu. Nếu dùng cách này, cần giữ hành vi nhất quán giữa status, body và thời gian xử lý ở mức hợp lý; thay đổi câu chữ nhưng vẫn để lộ khác biệt rõ ràng qua các kênh khác sẽ không giải quyết được vấn đề.
+For private resources, a `404` response can be used to conceal resource existence when required by policy. When doing so, keep behavior reasonably consistent across status, body, and processing time; changing wording while still leaking obvious differences through other channels does not solve the issue.
 
-Thông điệp chung không thay thế kiểm soát bảo mật. Máy chủ vẫn phải xác thực, kiểm tra quyền trên từng tài nguyên và áp dụng giới hạn tốc độ phù hợp.
+Generic messages do not replace security controls. The server must still authenticate, enforce per-resource authorization, and apply appropriate rate limits.
 
-### Ngăn XSS từ nội dung lỗi
+### Preventing XSS from error content
 
-Một thông điệp có thể chứa dữ liệu do người dùng kiểm soát, chẳng hạn tên file, tên trường hoặc giá trị tìm kiếm. Nếu nội dung đó được nối vào HTML, URL hoặc thuộc tính mà không xử lý đúng ngữ cảnh, lỗi hiển thị có thể trở thành XSS.
+A message might contain user-controlled data, such as a filename, field name, or search term. If that content is concatenated into HTML, URLs, or attributes without context-appropriate handling, displaying the error can become XSS.
 
-Ví dụ, nếu máy chủ phản chiếu tên file vào `detail`, không được đưa chuỗi đó vào `innerHTML`. Hãy dùng `textContent` hoặc cơ chế escape theo ngữ cảnh của framework. Với liên kết hỗ trợ, chỉ tạo URL từ route đã được kiểm soát; không dùng chuỗi URL tùy ý từ thông điệp lỗi làm `href`.
+For example, if the server reflects a filename in `detail`, never insert that string into `innerHTML`. Use `textContent` or framework context-aware escaping. For support links, construct URLs only from controlled routes; never use arbitrary URL strings from an error message as `href`.
 
-## Ghi log lỗi phía máy chủ
+## Logging errors server-side
 
-Thông điệp công khai cần tối thiểu và an toàn. Đội kỹ thuật vẫn cần đủ dữ liệu để điều tra. Hãy ghi chi tiết ở phía máy chủ bằng logger có cấu trúc, kiểm soát truy cập và chính sách lưu giữ.
+Public messages must be minimal and safe. Engineering teams still need sufficient data to investigate. Log details server-side using a structured logger, access controls, and retention policies.
 
-Một bản ghi chẩn đoán có thể gồm:
+A diagnostic record may include:
 
-- Mã request hoặc mã incident được tạo ở phía máy chủ.
-- Thời điểm, môi trường, route hoặc operation đã được chuẩn hóa.
-- HTTP status, mã lỗi nội bộ và loại exception.
-- Stack trace trong hệ thống log được bảo vệ, nếu cần.
-- Mã tương quan với trace hoặc request ở dịch vụ phụ thuộc.
+- Server-generated request ID or incident ID.
+- Timestamp, environment, normalized route, or operation.
+- HTTP status, internal error code, and exception type.
+- Stack trace in a protected logging system, if needed.
+- Correlation ID linking traces or requests in dependent services.
 
-Chỉ ghi các trường thực sự cần thiết. Tránh lưu access token, cookie, mật khẩu, toàn bộ body, thông tin thanh toán hoặc dữ liệu cá nhân. Nếu cần định danh người dùng để điều tra, dùng định danh nội bộ đã được phê duyệt và giới hạn quyền truy cập.
+Log only strictly necessary fields. Avoid storing access tokens, cookies, passwords, full bodies, payment details, or personal data. If a user identifier is needed for investigation, use an approved internal identifier and restrict access.
 
-Ví dụ logic xử lý lỗi ở mức khái niệm:
+Conceptual error handling logic example:
 
 ```js
 function handleUnexpectedError(error, request, response, logger) {
   const requestId = crypto.randomUUID();
 
-  // Hàm classifyError và các trường được ghi phải tuân theo schema log nội bộ.
+  // classifyError and logged fields must follow the internal log schema.
   logger.error({
     requestId,
     route: request.routeName,
@@ -351,72 +351,72 @@ function handleUnexpectedError(error, request, response, logger) {
 }
 ```
 
-Đây là ví dụ minh họa cho một handler theo phong cách Express; `classifyError`, `logger` và `request.routeName` cần được triển khai theo framework của ứng dụng. Trong triển khai thực tế, middleware cần kiểm tra response chưa được gửi, phân biệt lỗi đã biết với lỗi bất ngờ và không để lỗi phát sinh trong chính error handler làm lộ thông tin. Stack trace có thể được gửi tới hệ thống quan sát nội bộ qua bộ xử lý đã lọc dữ liệu, thay vì serialize trực tiếp object `error` vào response.
+This illustrates an Express-style handler; `classifyError`, `logger`, and `request.routeName` must be implemented according to the application's framework. In real implementations, middleware must check that headers have not already been sent, distinguish known errors from unexpected errors, and avoid letting errors thrown inside the error handler itself leak information. Stack traces can be sent to an internal observability system via a scrubbing pipeline rather than serializing the `error` object directly into the response.
 
-### Mã tương quan và hỗ trợ người dùng
+### Correlation IDs and user support
 
-Mã request giúp nối thông điệp công khai với log nội bộ. Người dùng có thể cung cấp mã này khi liên hệ hỗ trợ; nhân viên có quyền mới dùng nó để tìm sự cố.
+Request IDs link public messages to internal logs. Users can provide this code when contacting support; authorized staff use it to look up the incident.
 
-Máy chủ nên tạo mã ngẫu nhiên có độ dài phù hợp và gắn mã vào cả response lẫn log. Nếu nhận correlation ID từ client hoặc proxy, cần xác thực định dạng, giới hạn độ dài và quyết định rõ có tin cậy giá trị đó hay tạo mã nội bộ mới. Không dùng mã tương quan như bí mật hoặc cơ chế xác thực.
+The server should generate a random ID of sufficient length and attach it to both the response and logs. If accepting a correlation ID from a client or proxy, validate its format, enforce length limits, and explicitly decide whether to trust it or generate a new internal ID. Do not use correlation IDs as secrets or authentication mechanisms.
 
-Khi nhiều dịch vụ tham gia một request, có thể truyền trace context theo chuẩn quan sát phân tán. Cần lọc header được chấp nhận và không để dữ liệu tùy ý từ client làm thay đổi định tuyến, quyền truy cập hoặc thông tin định danh trong log.
+When multiple services participate in a request, distributed tracing context can be propagated according to observability standards. Filter accepted headers and prevent arbitrary client input from altering routing, access control, or identity fields in logs.
 
-## Xử lý lỗi ở các ranh giới bảo mật
+## Error handling at security boundaries
 
-Error message cần nhất quán với cơ chế bảo mật của ứng dụng:
+Error messages must remain consistent with the application's security controls:
 
-- **Xác thực:** thông điệp đăng nhập không nên giúp dò tài khoản; session hết hạn cần có hướng đăng nhập lại.
-- **Phân quyền:** mọi request phải được kiểm tra quyền ở máy chủ. Thông điệp bị từ chối không được làm lộ dữ liệu của tài nguyên mà người dùng không có quyền xem.
-- **CORS:** lỗi CORS ở trình duyệt không phải bằng chứng rằng API đã từ chối request. Kiểm tra cấu hình origin, preflight và response header ở Network.
-- **CSRF:** nếu token CSRF không hợp lệ, trả lỗi phù hợp và không phản chiếu token hoặc giá trị cookie vào body.
-- **CSP và Trusted Types:** lỗi vi phạm có thể được ghi nhận qua cơ chế báo cáo của trình duyệt; nội dung báo cáo cần được xem là dữ liệu đầu vào và lọc trước khi lưu hoặc hiển thị.
-- **Giới hạn tốc độ:** trả `429` khi phù hợp, cung cấp hướng thử lại và tránh tiết lộ ngưỡng nội bộ nếu điều đó tạo lợi thế cho hành vi lạm dụng.
+- **Authentication:** login messages should not aid account enumeration; expired sessions should guide re-authentication.
+- **Authorization:** every request must be authorized on the server. Denial messages must not leak data about resources the user is not permitted to view.
+- **CORS:** browser CORS errors do not prove the API rejected the request. Check origin configuration, preflight, and response headers in Network.
+- **CSRF:** if a CSRF token is invalid, return an appropriate error without reflecting the token or cookie value in the body.
+- **CSP and Trusted Types:** violations can be captured via browser reporting mechanisms; report payloads must be treated as untrusted input and sanitized before storage or display.
+- **Rate limiting:** return `429` when appropriate, provide retry guidance, and avoid exposing internal thresholds if doing so aids abuse.
 
-Không dựa vào thông điệp lỗi ở frontend để thực thi các quy tắc trên. Frontend chỉ giúp người dùng hiểu kết quả; quyết định bảo mật phải được thực thi ở phía máy chủ và các lớp kiểm soát tương ứng.
+Do not rely on frontend error messages to enforce these rules. The frontend only helps users understand results; security decisions must be enforced server-side and at corresponding control layers.
 
-## Kiểm thử chất lượng thông điệp lỗi
+## Testing error message quality
 
-Kiểm thử cần xác nhận cả nội dung công khai lẫn dữ liệu nội bộ. Có thể dùng các tình huống sau làm checklist cho API và giao diện:
+Testing should verify both public content and internal data. The following scenarios can serve as an API and UI checklist:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Gửi dữ liệu sai định dạng | Status và mã lỗi đúng hợp đồng; thông điệp chỉ rõ cách sửa |
-| Gửi request không có phiên | Phản hồi xác thực đúng chính sách; không lộ thông tin tài khoản |
-| Truy cập tài nguyên không có quyền | Máy chủ từ chối; response không chứa dữ liệu của tài nguyên |
-| Gây exception phía máy chủ trong môi trường thử nghiệm | Client nhận lỗi tổng quát và mã request; stack trace chỉ ở log được bảo vệ |
-| Gửi chuỗi như `<img src=x onerror=alert(1)>` vào trường có thể phản chiếu | Giao diện hiển thị chuỗi như văn bản; không tạo phần tử hoặc thực thi script |
-| API trả body không phải JSON hoặc JSON sai cú pháp | Frontend hiển thị thông điệp dự phòng và không crash |
-| Request bị timeout hoặc hủy | UI phân biệt mất kết nối với thao tác bị hủy có chủ đích |
-| Response có status `429` hoặc `503` | Hành vi thử lại tuân theo chính sách và `Retry-After` nếu có |
-| Log nhận dữ liệu chứa CR/LF hoặc chuỗi rất dài | Logger chuẩn hóa, giới hạn và giữ cấu trúc bản ghi |
+| Send malformed data | Status and error code match contract; message clearly explains how to fix |
+| Send unauthenticated request | Auth response matches policy; does not leak account info |
+| Access unauthorized resource | Server denies access; response contains no resource data |
+| Trigger server-side exception in test environment | Client receives generic error and request ID; stack trace appears only in protected logs |
+| Send string like `<img src=x onerror=alert(1)>` to reflectable field | UI renders string as plain text; no element created or script executed |
+| API returns non-JSON or malformed JSON body | Frontend displays fallback message without crashing |
+| Request times out or is aborted | UI distinguishes lost connection from intentional cancellation |
+| Response has status `429` or `503` | Retry behavior follows policy and `Retry-After` if present |
+| Logs receive data containing CR/LF or very long strings | Logger normalizes, truncates, and preserves record structure |
 
-Ngoài ra, kiểm tra rằng mã lỗi không thay đổi tùy tiện giữa các phiên bản, bản dịch không làm thay đổi logic xử lý và các thông điệp không được cache ngoài dự kiến. Thử nghiệm phải dùng dữ liệu giả lập, không dùng token hoặc hồ sơ thật.
+Additionally, verify that error codes do not change arbitrarily across versions, translations do not alter handling logic, and messages are not cached unexpectedly. Tests must use synthetic data, never real tokens or profiles.
 
-## Thực hành
+## Practice
 
-Hãy thiết kế hợp đồng lỗi cho một API cập nhật email tài khoản. API có thể trả về ba tình huống:
+Design an error contract for an account email update API. The API can return three scenarios:
 
-1. Email sai định dạng.
-2. Phiên đăng nhập đã hết hạn.
-3. Lỗi bất ngờ khi lưu dữ liệu.
+1. Malformed email address.
+2. Expired login session.
+3. Unexpected error while saving data.
 
-Với mỗi tình huống, xác định HTTP status, mã lỗi ổn định, thông điệp dành cho người dùng và trường nào được phép ghi vào log. Sau đó triển khai một hàm frontend ánh xạ mã lỗi đã biết sang câu chữ tiếng Việt và hiển thị bằng `textContent`.
+For each scenario, define the HTTP status, stable error code, user-facing message, and which fields are permitted in logs. Then implement a frontend function mapping known error codes to user-friendly wording and displaying it with `textContent`.
 
-Dùng chuỗi thử nghiệm sau làm dữ liệu đầu vào để kiểm tra khả năng chống XSS:
+Use the following test string as input to verify XSS resistance:
 
 ```text
 <img src=x onerror=alert(1)>
 ```
 
-Chuỗi phải xuất hiện như văn bản thông thường. Không được tạo thẻ `img` hoặc chạy JavaScript. Tiếp theo, mô phỏng một response `500` có chứa trường `stack` giả lập và xác nhận giao diện không hiển thị trường này. Ở phía máy chủ, chỉ lưu thông tin chẩn đoán đã được lọc trong log thử nghiệm.
+The string must appear as plain text. No `img` tag may be created and no JavaScript may execute. Next, simulate a `500` response containing a mock `stack` field and confirm the UI does not display that field. Server-side, store only scrubbed diagnostic info in test logs.
 
-## Ghi nhớ
+## Key takeaways
 
-- Tách thông điệp người dùng, mã lỗi máy đọc được và chi tiết chẩn đoán nội bộ.
-- Dùng HTTP status đúng ngữ nghĩa và một schema lỗi API ổn định.
-- Không trả stack trace, câu SQL, đường dẫn nội bộ, token hoặc dữ liệu cá nhân cho client.
-- `fetch()` không tự reject chỉ vì response có status `4xx` hoặc `5xx`; hãy kiểm tra `response.ok`.
-- Xem nội dung lỗi từ API là dữ liệu không đáng tin cậy; hiển thị bằng `textContent` hoặc binding văn bản an toàn.
-- Dùng thông điệp chung khi cần hạn chế dò tìm tài khoản hoặc tài nguyên.
-- Ghi chi tiết cần thiết ở máy chủ với quyền truy cập, lọc dữ liệu và thời hạn lưu giữ phù hợp.
-- Dùng mã request để hỗ trợ điều tra; mã này không thay thế xác thực hoặc phân quyền.
+- Separate user messages, machine-readable error codes, and internal diagnostic details.
+- Use semantically accurate HTTP statuses and a stable API error schema.
+- Do not return stack traces, SQL queries, internal paths, tokens, or personal data to clients.
+- `fetch()` does not reject solely because a response has status `4xx` or `5xx`; check `response.ok`.
+- Treat error content from APIs as untrusted data; render using `textContent` or safe text binding.
+- Use generic messages when account or resource enumeration must be mitigated.
+- Log necessary details server-side with proper access controls, scrubbing, and retention.
+- Use request IDs to aid investigation; they do not replace authentication or authorization.

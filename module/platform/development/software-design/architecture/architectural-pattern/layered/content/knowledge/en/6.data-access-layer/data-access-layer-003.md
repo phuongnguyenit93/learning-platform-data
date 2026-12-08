@@ -1,37 +1,37 @@
-# Thiết kế giao diện lưu trữ theo nhu cầu ca sử dụng
+# Designing Persistence Interfaces Based on Use Case Needs
 
-Tầng truy cập dữ liệu cung cấp cách đọc và ghi dữ liệu cho phần còn lại của ứng dụng. Khi thiết kế giao diện lưu trữ, điểm xuất phát nên là những gì ca sử dụng cần làm và những bảo đảm mà nghiệp vụ yêu cầu. Từ đó mới xác định các thao tác mà một repository hoặc storage port cần cung cấp.
+The data access layer provides ways to read and write data for the rest of the application. When designing a persistence interface, the starting point should be what the use case needs to do and what guarantees the business requires. From there, determine the operations a repository or storage port should provide.
 
-Một giao diện lưu trữ tốt diễn đạt ý định ở mức ứng dụng hoặc miền nghiệp vụ, chẳng hạn tìm đơn hàng cần xử lý, lưu thay đổi của đơn hàng hay lấy lịch sử giao dịch theo khoảng thời gian. Nó không nên buộc tầng Application phải biết tên bảng, câu SQL, kiểu entity của JPA hoặc cách một database cụ thể tổ chức dữ liệu.
+A good persistence interface expresses intent at the application or domain level, such as finding orders to process, saving changes to an order, or retrieving transaction history over a time range. It should not force the Application layer to know table names, SQL statements, JPA entity types, or how a specific database organizes data.
 
-Trong module **Học tổ chức phần mềm theo kiến trúc phân tầng**, thiết kế giao diện lưu trữ là cách giữ ranh giới giữa ca sử dụng và công nghệ lưu trữ. Giao diện cần đủ cụ thể để bảo vệ trách nhiệm và hợp đồng, đồng thời đủ gọn để không tạo thêm lớp trừu tượng chỉ nhằm che đi một lời gọi CRUD đơn giản.
+In the module **Learning Software Organization with Layered Architecture**, designing persistence interfaces is how you maintain the boundary between use cases and storage technologies. The interface must be specific enough to protect responsibilities and contracts, yet concise enough not to introduce extra abstraction layers just to wrap a simple CRUD call.
 
-## 1. Bắt đầu từ nhu cầu của ca sử dụng
+## 1. Starting from Use Case Needs
 
-Hãy xét một ứng dụng bán hàng có các ca sử dụng: đặt hàng, hủy đơn, xem chi tiết đơn và tra cứu lịch sử mua hàng. Mỗi ca sử dụng cần những khả năng lưu trữ khác nhau:
+Consider an e-commerce application with use cases: placing an order, cancelling an order, viewing order details, and looking up purchase history. Each use case requires different persistence capabilities:
 
-| Ca sử dụng | Nhu cầu dữ liệu | Thao tác lưu trữ có ý nghĩa |
+| Use case | Data needs | Meaningful persistence operations |
 |---|---|---|
-| Đặt hàng | Lấy thông tin sản phẩm, tạo đơn hàng | Tìm sản phẩm theo mã, lưu đơn hàng mới |
-| Hủy đơn | Đọc đơn hàng và kiểm tra trạng thái hiện tại | Tải đơn hàng cần hủy, lưu trạng thái sau khi hủy |
-| Xem chi tiết | Lấy thông tin hiển thị cho một đơn | Truy vấn chi tiết theo mã đơn |
-| Lịch sử mua hàng | Lấy danh sách theo khách hàng, sắp xếp và phân trang | Tìm đơn theo khách hàng với bộ lọc và phân trang |
+| Place order | Retrieve product information, create order | Find product by ID, save new order |
+| Cancel order | Read order and check current status | Load order to cancel, save status after cancellation |
+| View details | Retrieve display information for an order | Query details by order ID |
+| Purchase history | Retrieve list by customer, sorted and paginated | Find orders by customer with filters and pagination |
 
-Nếu chỉ nhìn vào cấu trúc bảng, nhóm có thể tạo một giao diện chung với các phương thức như insert, update, delete và findAll. Những phương thức đó mô tả cách thao tác dữ liệu ở mức thấp, nhưng không thể hiện tại sao một use case cần dữ liệu, nó cần dữ liệu nào và các điều kiện nào phải được giữ.
+If you look only at table structures, a team might create a generic interface with methods like insert, update, delete, and findAll. Those methods describe how to manipulate data at a low level, but they do not express why a use case needs the data, which data it needs, or what conditions must hold.
 
-Thay vào đó, hãy đọc luồng nghiệp vụ và ghi lại:
+Instead, read the business flow and note:
 
-- Đối tượng hoặc thông tin nào cần được tải?
-- Cần tìm theo định danh, trạng thái, chủ sở hữu hay điều kiện nào?
-- Use case có thay đổi trạng thái của một aggregate hay chỉ đọc dữ liệu để hiển thị?
-- Có yêu cầu nguyên tử, khóa hoặc phát hiện cập nhật đồng thời không?
-- Kết quả cần là một aggregate, một projection, một trang dữ liệu hay một giá trị tổng hợp?
+- Which objects or pieces of information need to be loaded?
+- What identifier, status, owner, or criteria should be searched?
+- Does the use case mutate an aggregate's state, or only read data for display?
+- Are atomicity, locking, or concurrent update detection required?
+- Does the result need to be an aggregate, a projection, a page of data, or an aggregated value?
 
-Những câu trả lời này hình thành hợp đồng lưu trữ. Cùng một bảng dữ liệu có thể phục vụ nhiều ca sử dụng với các giao diện khác nhau; ngược lại, một use case có thể cần phối hợp nhiều repository hoặc nguồn dữ liệu.
+These answers shape the persistence contract. The same database table can serve multiple use cases through different interfaces; conversely, a single use case may need to coordinate multiple repositories or data sources.
 
-## 2. Giao diện nên diễn đạt ý định, không phơi bày chi tiết database
+## 2. Interfaces Should Express Intent, Not Expose Database Details
 
-Một repository cho aggregate đơn hàng có thể cung cấp những thao tác ở mức nghiệp vụ:
+A repository for the order aggregate can provide business-level operations:
 
 ~~~java
 public interface OrderRepository {
@@ -41,9 +41,9 @@ public interface OrderRepository {
 }
 ~~~
 
-Application hoặc Domain có thể dùng hợp đồng này để tải một đơn hàng, thực hiện hành vi trên aggregate rồi lưu thay đổi. Tên phương thức cho biết đối tượng cần tìm hoặc lưu, không cho biết dữ liệu nằm trong bảng nào hay được truy vấn bằng công nghệ nào.
+Application or Domain can use this contract to load an order, execute behavior on the aggregate, and persist the changes. Method names state what object is being found or saved, without revealing which table stores the data or which query technology is used.
 
-Ngược lại, một giao diện như sau làm lộ mô hình lưu trữ và thiếu ngữ nghĩa:
+By contrast, an interface like the following exposes the storage model and lacks semantic meaning:
 
 ~~~java
 public interface GenericDao<T> {
@@ -54,17 +54,17 @@ public interface GenericDao<T> {
 }
 ~~~
 
-Người gọi phải biết tên bảng, cấu trúc cột và cú pháp điều kiện. Những chi tiết đó khiến tầng Application phụ thuộc vào database. Hơn nữa, giao diện không thể hiện quy tắc như “chỉ hủy được đơn đang chờ xử lý” hoặc “chỉ tải đơn thuộc khách hàng hiện tại”. Quy tắc nghiệp vụ vẫn phải được bảo vệ ở use case và Domain, nhưng hợp đồng lưu trữ cần hỗ trợ chúng bằng những thao tác rõ ràng.
+The caller must know table names, column structures, and condition syntax. Those details couple the Application layer to the database. Moreover, the interface cannot express rules such as "only pending orders can be cancelled" or "only load orders belonging to the current customer." Business rules must still be enforced in the use case and Domain, but the persistence contract should support them with clear operations.
 
-Cũng cần tránh giao diện quá chung như một repository chứa hàng chục phương thức cho mọi màn hình và mọi loại dữ liệu. Khi một interface có nhiều trách nhiệm không liên quan, thay đổi một nhu cầu đọc có thể ảnh hưởng tới các nơi chỉ cần thao tác ghi. Hãy nhóm phương thức theo khái niệm và khả năng mà chúng phục vụ.
+Also avoid overly broad interfaces such as a single repository containing dozens of methods for every screen and data type. When one interface holds many unrelated responsibilities, changing a read requirement can affect places that only need write operations. Group methods by the concepts and capabilities they serve.
 
-## 3. Không phải mỗi ca sử dụng đều cần một repository riêng
+## 3. Not Every Use Case Needs Its Own Repository
 
-Thiết kế theo nhu cầu ca sử dụng không có nghĩa là tạo một interface cho từng use case. Các ca sử dụng có thể chia sẻ một hợp đồng nếu chúng thao tác trên cùng một khái niệm và cần cùng những bảo đảm.
+Designing from use case needs does not mean creating one interface per use case. Use cases can share a contract if they operate on the same concept and require the same guarantees.
 
-Ví dụ, PlaceOrder và CancelOrder đều có thể dùng OrderRepository để tải và lưu aggregate Order. Không cần tạo PlaceOrderRepository và CancelOrderRepository chỉ để đổi tên cùng một phương thức findById.
+For example, PlaceOrder and CancelOrder can both use OrderRepository to load and save the Order aggregate. There is no need to create PlaceOrderRepository and CancelOrderRepository just to rename the same findById method.
 
-Tuy nhiên, nhu cầu truy vấn cho màn hình lịch sử đơn hàng có thể khác hẳn thao tác tải aggregate. Màn hình cần tên sản phẩm, tổng tiền, trạng thái và ngày tạo, có thể lấy từ nhiều bảng. Nó không cần khởi tạo toàn bộ aggregate Order cùng các quan hệ. Khi đó, một query port riêng là hợp lý:
+However, query requirements for an order history screen can differ significantly from loading an aggregate. The screen may need product names, total amounts, statuses, and creation dates, potentially gathered from multiple tables. It does not need to instantiate the full Order aggregate with all its relationships. In that case, a dedicated query port makes sense:
 
 ~~~java
 public record OrderHistoryFilter(
@@ -97,25 +97,25 @@ public interface SearchOrderHistory {
 }
 ~~~
 
-Port này phản ánh nhu cầu đọc của use case lịch sử mua hàng. Infrastructure có thể triển khai bằng JPQL projection, SQL hoặc một công cụ truy vấn khác. Use case không phải biết dữ liệu được join từ bao nhiêu bảng.
+This port reflects the read needs of the purchase history use case. Infrastructure can implement it via JPQL projections, SQL, or another query tool. The use case does not need to know how many tables are joined.
 
-Điểm cần phân biệt:
+Key distinction:
 
-- Repository của aggregate thường hỗ trợ tải và lưu đối tượng có quy tắc, trạng thái và vòng đời nghiệp vụ.
-- Query port thường trả về DTO hoặc read model tối ưu cho một truy vấn, báo cáo hoặc màn hình.
-- Cả hai đều là hợp đồng ở ranh giới ứng dụng, nhưng có mục đích và hình dạng dữ liệu khác nhau.
+- Aggregate repositories typically support loading and saving objects that have business rules, state, and lifecycles.
+- Query ports typically return DTOs or read models optimized for a query, report, or screen.
+- Both are contracts at the application boundary, but they have different purposes and data shapes.
 
-Không cần ép mọi truy vấn phải đi qua repository aggregate. Cũng không nên biến query port thành một nơi chứa quy tắc nghiệp vụ. Nó cung cấp dữ liệu theo tiêu chí đã yêu cầu; Application và Domain vẫn quyết định hành động nào hợp lệ.
+There is no need to force every query through an aggregate repository. Likewise, do not turn a query port into a place for business rules. It supplies data according to requested criteria; Application and Domain still decide which actions are valid.
 
-## 4. Đặt giao diện ở đâu và ai triển khai?
+## 4. Where Should Interfaces Live and Who Implements Them?
 
-Vị trí đặt interface phụ thuộc vào trách nhiệm mà hợp đồng phục vụ:
+Where an interface lives depends on the responsibility the contract serves:
 
-- Nếu hợp đồng mô tả cách truy xuất một aggregate của Domain, nó có thể nằm trong Domain.
-- Nếu hợp đồng là một cổng mà một ca sử dụng Application cần để thực hiện công việc, nó có thể nằm trong Application.
-- Lớp triển khai dùng JPA, JDBC, MongoDB hoặc API bên ngoài thuộc Infrastructure.
+- If the contract describes how to retrieve a Domain aggregate, it can reside in Domain.
+- If the contract is a port an Application use case needs to perform its work, it can reside in Application.
+- Implementation classes using JPA, JDBC, MongoDB, or external APIs belong in Infrastructure.
 
-Ví dụ cấu trúc module:
+Example module structure:
 
 ~~~text
 orders
@@ -134,7 +134,7 @@ orders
         └── OrderJpaEntity.java
 ~~~
 
-Luồng phụ thuộc khi biên dịch đi từ Application/Domain tới hợp đồng; Infrastructure phụ thuộc vào hợp đồng để cung cấp phần thực thi. Lúc chạy, Spring có thể tiêm adapter vào use case bằng dependency injection.
+At compile time, dependencies flow from Application/Domain toward the contracts; Infrastructure depends on the contracts to provide implementations. At runtime, Spring can inject adapters into use cases via dependency injection.
 
 ~~~mermaid
 flowchart LR
@@ -145,15 +145,15 @@ flowchart LR
     J --> DB[(Database)]
 ~~~
 
-Không có một quy tắc duy nhất buộc mọi repository phải đặt trong Domain. Nếu một query phục vụ riêng màn hình hoặc báo cáo, đặt query port trong Application thường diễn đạt đúng hơn vì nhu cầu đó thuộc ca sử dụng. Điều quan trọng là interface không kéo các kiểu phụ thuộc của Infrastructure vào tầng cao hơn.
+There is no single rule forcing every repository to live in Domain. If a query specifically serves a screen or report, placing the query port in Application often expresses intent better because that need belongs to the use case. What matters is that the interface does not pull Infrastructure dependency types into higher layers.
 
-## 5. Chọn chữ ký phương thức và kiểu kết quả có ý nghĩa
+## 5. Choosing Meaningful Method Signatures and Return Types
 
-Một giao diện lưu trữ là hợp đồng giữa hai phần của hệ thống. Chữ ký phương thức cần thể hiện rõ điều kiện đầu vào và khả năng xảy ra khi truy vấn.
+A persistence interface is a contract between two parts of the system. Method signatures should clearly convey input conditions and possible query outcomes.
 
-### Dùng định danh có ý nghĩa
+### Use Meaningful Identifiers
 
-Nếu hệ thống có nhiều loại ID, có thể dùng kiểu định danh riêng như OrderId thay cho việc truyền UUID hoặc String ở khắp nơi. Điều này giúp tránh truyền nhầm productId vào phương thức cần orderId.
+If the system has multiple ID types, dedicated identifier types such as OrderId can be used instead of passing UUID or String everywhere. This helps prevent accidentally passing a productId into a method expecting an orderId.
 
 ~~~java
 public record OrderId(UUID value) {}
@@ -164,37 +164,37 @@ public interface OrderRepository {
 }
 ~~~
 
-Với hệ thống đơn giản, dùng UUID trực tiếp vẫn có thể hợp lý. Kiểu định danh riêng có ích khi nó làm rõ mô hình và giảm lỗi, nhưng cũng có chi phí chuyển đổi và khai báo thêm.
+In simple systems, using UUID directly can still be reasonable. Dedicated identifier types are helpful when they clarify the model and reduce bugs, though they also add conversion and declaration overhead.
 
-### Thể hiện trường hợp không tìm thấy
+### Represent the Not-Found Case
 
-Nếu không tìm thấy là kết quả hợp lệ của thao tác truy vấn, Optional có thể biểu đạt điều đó:
+If not finding a record is a valid outcome of a query operation, Optional can express that:
 
 ~~~java
 Optional<Order> findById(OrderId id);
 ~~~
 
-Use case quyết định cách xử lý kết quả rỗng, ví dụ trả lỗi OrderNotFound hoặc hiển thị trang không tồn tại. Một số hệ thống chọn ném exception ngay trong repository; lựa chọn này cũng có thể hợp lý nếu được thống nhất, nhưng cần rõ ai chịu trách nhiệm chuyển lỗi thành kết quả ứng dụng.
+The use case decides how to handle an empty result, such as returning an OrderNotFound error or showing a not-found page. Some systems choose to throw an exception directly from the repository; that choice can also be reasonable if agreed upon consistently, but it must be clear who is responsible for turning the error into an application outcome.
 
-Không nên trả null vì buộc mọi nơi gọi phải tự nhớ kiểm tra và dễ phát sinh NullPointerException.
+Avoid returning null, as it forces every caller to remember to check and easily causes NullPointerException.
 
-### Phân biệt lưu mới và lưu thay đổi khi có ý nghĩa
+### Distinguish Creating New vs. Saving Changes When Meaningful
 
-Một phương thức save có thể xử lý cả insert và update nếu semantics của repository được định nghĩa rõ. Nếu hệ thống cần phân biệt tạo mới, cập nhật hoặc bảo đảm aggregate đã tồn tại, có thể dùng phương thức cụ thể hơn. Không nên phơi bày tên thao tác SQL chỉ vì adapter dùng SQL.
+A single save method can handle both insert and update if the repository's semantics are clearly defined. If the system needs to distinguish creating a new record, updating, or ensuring an aggregate already exists, more specific methods can be used. Do not expose SQL operation names merely because the adapter uses SQL.
 
-### Thiết kế phân trang và sắp xếp có giới hạn
+### Design Bounded Pagination and Sorting
 
-Với truy vấn danh sách lớn, hợp đồng nên nhận tiêu chí phân trang và trả thông tin trang. Không nên trả toàn bộ dữ liệu rồi để Application lọc hoặc sắp xếp trong bộ nhớ.
+For large list queries, the contract should accept pagination criteria and return page metadata. Do not return all records and let Application filter or sort in memory.
 
-Cần giới hạn pageSize, xác định thứ tự sắp xếp ổn định và tránh cho client truyền trực tiếp tên cột SQL tùy ý. Có thể định nghĩa enum cho các trường sắp xếp được hỗ trợ và kiểm tra hướng tăng/giảm. Với dữ liệu rất lớn hoặc liên tục thay đổi, cursor/keyset pagination có thể phù hợp hơn offset pagination.
+Limit pageSize, establish a deterministic sort order, and avoid letting clients pass arbitrary SQL column names directly. You can define an enum for supported sort fields and validate ascending/descending direction. For very large or continuously changing datasets, cursor/keyset pagination may be more appropriate than offset pagination.
 
-### Không trả kiểu của framework lưu trữ qua interface
+### Do Not Return Storage Framework Types Across the Interface
 
-Hãy cẩn thận với các kiểu như EntityManager, JpaRepository, Page<Entity> hoặc Specification của Spring Data trong hợp đồng mà Application phụ thuộc. Chúng gắn tầng Application vào framework. Có thể chuyển sang kiểu PageResult, filter hoặc sort model do ứng dụng định nghĩa, rồi để adapter ánh xạ sang kiểu cụ thể.
+Be cautious of types like EntityManager, JpaRepository, Spring Data's Page<Entity>, or Specification in contracts that Application depends on. They couple the Application layer to the framework. Convert them to application-defined PageResult, filter, or sort models, and let the adapter map to the framework-specific types.
 
-## 6. Ví dụ adapter Spring Data JPA
+## 6. Spring Data JPA Adapter Example
 
-Hợp đồng aggregate có thể được triển khai bằng adapter. Adapter chịu trách nhiệm chuyển giữa mô hình Domain và entity lưu trữ:
+An aggregate contract can be implemented with an adapter. The adapter is responsible for translating between the Domain model and persistence entities:
 
 ~~~java
 public interface OrderRepository {
@@ -203,7 +203,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Spring Data repository là chi tiết nội bộ của Infrastructure:
+The Spring Data repository is an internal detail of Infrastructure:
 
 ~~~java
 interface SpringDataOrderJpaRepository
@@ -211,7 +211,7 @@ interface SpringDataOrderJpaRepository
 }
 ~~~
 
-Adapter chuyển đổi qua mapper hoặc hàm chuyển đổi:
+The adapter converts using a mapper or conversion methods:
 
 ~~~java
 @Repository
@@ -237,9 +237,9 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ~~~
 
-Ví dụ đã lược bỏ chi tiết mapping và xử lý version để tập trung vào ranh giới. Trong dự án thực tế, adapter cần quyết định cách ánh xạ quan hệ, value object, trạng thái và khóa phiên bản. Nếu domain aggregate được tải một phần, adapter phải bảo đảm dữ liệu đủ để thực hiện các hành vi mà use case gọi.
+This example omits mapping details and version handling to focus on the boundary. In a real project, the adapter must decide how to map relationships, value objects, statuses, and version locks. If a domain aggregate is loaded partially, the adapter must ensure enough data is present to execute the behaviors invoked by the use case.
 
-Một query adapter có thể triển khai SearchOrderHistory bằng projection:
+A query adapter can implement SearchOrderHistory using a projection:
 
 ~~~java
 @Repository
@@ -286,13 +286,13 @@ public class JpaSearchOrderHistoryAdapter
 }
 ~~~
 
-Phương thức minh họa cần được bổ sung validation page/pageSize và truy vấn phù hợp trong Spring Data repository. Điểm quan trọng là kiểu Page của Spring Data được giữ bên trong adapter; Application nhận PageResult do ứng dụng định nghĩa.
+The illustrative method still needs page/pageSize validation and an appropriate query in the Spring Data repository. The key point is that Spring Data's Page type stays inside the adapter; Application receives the application-defined PageResult.
 
-## 7. Giao dịch và cập nhật đồng thời thuộc hợp đồng nào?
+## 7. Which Contract Owns Transactions and Concurrent Updates?
 
-Một giao diện lưu trữ không chỉ là danh sách phương thức. Nó còn tham gia vào các bảo đảm mà use case cần.
+A persistence interface is not just a list of methods. It also participates in the guarantees a use case needs.
 
-Thông thường, Application service xác định ranh giới giao dịch cho một ca sử dụng. Ví dụ, đặt hàng có thể cần kiểm tra sản phẩm, tạo Order và lưu đơn hàng trong cùng một transaction. Không nên để mỗi phương thức repository tự mở và commit một transaction độc lập nếu use case cần nhiều thao tác nguyên tử.
+Normally, the Application service defines the transaction boundary for a use case. For instance, placing an order may need to check products, create an Order, and save the order within the same transaction. Each repository method should not open and commit an independent transaction if the use case requires multiple atomic operations.
 
 ~~~java
 @Service
@@ -314,28 +314,28 @@ public class CancelOrderService {
 }
 ~~~
 
-Trong ví dụ này, quy tắc hủy nằm trong Order; use case điều phối và xác định transaction. Repository chỉ tải và lưu aggregate. Nếu có nhiều repository được gọi trong cùng use case, cấu hình transaction cần bao phủ chúng theo yêu cầu nhất quán.
+In this example, the cancellation rule lives in Order; the use case orchestrates and defines the transaction. The repository only loads and saves the aggregate. If multiple repositories are called in the same use case, the transaction configuration must cover them according to consistency requirements.
 
-Khi hai request đồng thời sửa cùng một aggregate, có thể xảy ra lost update. Adapter có thể dùng optimistic locking với trường version, ví dụ JPA @Version, để phát hiện một bản ghi đã bị thay đổi kể từ lúc được đọc. Ứng dụng cần quyết định cách phản hồi: thử lại khi phù hợp, báo xung đột hoặc yêu cầu người dùng làm mới dữ liệu.
+When two concurrent requests modify the same aggregate, a lost update can occur. The adapter can use optimistic locking with a version field, such as JPA @Version, to detect that a record has changed since it was read. The application must decide how to respond: retry when appropriate, report a conflict, or ask the user to refresh data.
 
-Nếu cơ chế cạnh tranh là một phần quan trọng của hợp đồng, hãy thể hiện rõ bằng exception hoặc kết quả có thể nhận diện, thay vì để tầng trên đoán một lỗi database chung. Không nên đưa annotation JPA hay LockModeType vào interface Application chỉ để điều khiển một adapter cụ thể.
+If concurrency handling is an important part of the contract, express it clearly via recognizable exceptions or result types rather than letting upper layers guess at generic database errors. Avoid putting JPA annotations or LockModeType on Application interfaces just to control a specific adapter.
 
-## 8. Tránh một số kiểu giao diện lưu trữ gây khó bảo trì
+## 8. Avoiding Persistence Interface Anti-Patterns
 
-| Thiết kế | Vấn đề | Hướng điều chỉnh |
+| Design | Problem | How to adjust |
 |---|---|---|
-| Generic DAO thao tác theo tên bảng và map cột | Tầng Application biết cấu trúc lưu trữ | Đặt tên phương thức theo đối tượng và nhu cầu nghiệp vụ |
-| Một repository khổng lồ cho mọi truy vấn | Nhiều trách nhiệm và phụ thuộc không liên quan | Chia theo aggregate hoặc nhóm truy vấn có mục đích |
-| Interface trả JpaRepository, EntityManager hoặc JPA entity | Framework và schema rò rỉ qua ranh giới | Dùng port và DTO do Application/Domain định nghĩa |
-| Tạo một repository cho từng use case dù phương thức giống nhau | Trùng lặp interface và adapter | Chia sẻ hợp đồng khi cùng ngữ nghĩa và bảo đảm |
-| Trả toàn bộ bản ghi rồi lọc trong Application | Tốn bộ nhớ và truyền dữ liệu dư thừa | Đưa filter, phân trang và projection vào query port |
-| Repository tự quyết định quy tắc nghiệp vụ | Ranh giới trách nhiệm bị đảo lộn | Repository cung cấp dữ liệu; Domain/Application quyết định hợp lệ |
+| Generic DAO operating on table names and column maps | Application layer knows storage structure | Name methods after business objects and needs |
+| One massive repository for all queries | Many unrelated responsibilities and dependencies | Split by aggregate or purposeful query group |
+| Interface returning JpaRepository, EntityManager, or JPA entities | Framework and schema leak across the boundary | Use ports and DTOs defined by Application/Domain |
+| Creating a repository per use case despite identical methods | Duplicated interfaces and adapters | Share contracts when semantics and guarantees match |
+| Returning all records and filtering in Application | Wastes memory and transfers excess data | Move filtering, pagination, and projections into query ports |
+| Repository deciding business rules itself | Responsibility boundaries inverted | Repository provides data; Domain/Application decides validity |
 
-Không cần loại bỏ mọi giao diện CRUD. Với một ứng dụng nhỏ, Spring Data repository có thể là lựa chọn đủ tốt nếu được giữ trong Infrastructure và không làm rò kiểu framework sang tầng Application. Mục tiêu không phải tạo thêm abstraction bằng mọi giá; mục tiêu là tạo một hợp đồng hữu ích ở nơi có ranh giới thay đổi hoặc cần bảo vệ phụ thuộc.
+You do not need to eliminate every CRUD interface. For a small application, a Spring Data repository can be a good enough choice if kept inside Infrastructure and prevented from leaking framework types to Application. The goal is not to add abstraction at all costs; the goal is to create a useful contract where change boundaries exist or dependencies need protection.
 
-## 9. Kiểm thử hợp đồng lưu trữ
+## 9. Testing Persistence Contracts
 
-Có thể kiểm thử use case bằng một implementation giả của interface để xác minh hành vi ứng dụng mà không cần database:
+A use case can be tested with a fake implementation of the interface to verify application behavior without a database:
 
 ~~~java
 class InMemoryOrderRepository implements OrderRepository {
@@ -353,29 +353,28 @@ class InMemoryOrderRepository implements OrderRepository {
 }
 ~~~
 
-Fake repository hữu ích cho unit test Application và Domain, nhưng không chứng minh adapter JPA hoạt động đúng. Cần có integration test cho adapter để xác minh mapping, truy vấn, transaction, optimistic locking và hành vi database.
+A fake repository is useful for Application and Domain unit tests, but it does not prove the JPA adapter works properly. Adapter integration tests are required to verify mappings, queries, transactions, optimistic locking, and database behavior.
 
-Có thể tổ chức kiểm thử theo ba lớp:
+Testing can be organized into three layers:
 
-- **Use case test:** dùng fake hoặc mock để kiểm tra luồng điều phối, trường hợp không tìm thấy và hành vi khi lưu.
-- **Adapter integration test:** chạy với database kiểm thử tương thích để xác minh câu truy vấn, mapping và semantics của repository.
-- **Contract test:** nếu có nhiều adapter triển khai cùng một port, chạy chung một bộ kiểm thử để bảo đảm chúng thực hiện cùng hợp đồng, bao gồm cách biểu diễn dữ liệu không tồn tại, phân trang và lỗi xung đột.
+- **Use case tests:** use fakes or mocks to verify orchestration flows, not-found cases, and save behavior.
+- **Adapter integration tests:** run against a compatible test database to verify queries, mappings, and repository semantics.
+- **Contract tests:** if multiple adapters implement the same port, run a shared test suite to ensure they uphold the same contract, including how missing data, pagination, and conflict errors are represented.
 
-Hợp đồng nên mô tả những điều caller có thể dựa vào: kết quả khi không tìm thấy, phạm vi dữ liệu được trả về, thứ tự và phân trang, khả năng lưu thay đổi, cùng loại lỗi có thể phát sinh. Tên phương thức dễ đọc là cần thiết nhưng chưa đủ nếu semantics của nó mơ hồ.
+A contract should specify what callers can rely on: what happens when not found, the scope of returned data, ordering and pagination, persistence behavior, and the kinds of errors that can arise. Readable method names are necessary, but insufficient if their semantics are ambiguous.
 
-## 10. Quy trình thiết kế một storage port
+## 10. Process for Designing a Storage Port
 
-Khi thêm một ca sử dụng mới, có thể đi theo quy trình sau:
+When adding a new use case, you can follow this process:
 
-1. Viết rõ mục tiêu và các bước nghiệp vụ của ca sử dụng.
-2. Xác định dữ liệu cần đọc, dữ liệu cần thay đổi và các bất biến phải bảo vệ.
-3. Chọn aggregate repository nếu use case cần tải và lưu một đối tượng miền có vòng đời; chọn query port nếu cần projection hoặc kết quả truy vấn chuyên biệt.
-4. Định nghĩa kiểu đầu vào và đầu ra theo ngôn ngữ của Application/Domain; tránh kiểu phụ thuộc framework hoặc database.
-5. Xác định semantics khi không tìm thấy, khi có dữ liệu lớn, khi cập nhật đồng thời và khi lưu thất bại.
-6. Viết use case dựa trên interface, rồi triển khai adapter trong Infrastructure.
-7. Kiểm thử use case bằng fake/mock và kiểm thử adapter với database thực tế hoặc database tương thích.
+1. Write down the goal and business steps of the use case clearly.
+2. Identify what data needs to be read, what data needs to be modified, and what invariants must be protected.
+3. Choose an aggregate repository if the use case loads and persists a domain object with a lifecycle; choose a query port if a projection or specialized query result is needed.
+4. Define input and output types in the language of Application/Domain; avoid framework- or database-dependent types.
+5. Define semantics for not-found cases, large datasets, concurrent updates, and persistence failures.
+6. Write the use case against the interface, then implement the adapter in Infrastructure.
+7. Test the use case with fakes/mocks and test the adapter against a real or compatible database.
 
-Không phải mỗi ca sử dụng đều cần interface mới. Hãy dùng chung hợp đồng khi các ca sử dụng cần cùng một khả năng với cùng ngữ nghĩa; tách hợp đồng khi nhu cầu, dữ liệu trả về hoặc bảo đảm khác nhau rõ rệt.
+Not every use case needs a new interface. Share contracts when use cases need the same capability with the same semantics; split contracts when requirements, return data, or guarantees differ noticeably.
 
-Thiết kế giao diện lưu trữ theo nhu cầu ca sử dụng giúp Application diễn đạt điều nó cần, Domain giữ các quy tắc và Infrastructure tự do lựa chọn công nghệ lưu trữ. Một hợp đồng vừa đủ cụ thể làm cho code dễ hiểu, dễ kiểm thử và ít bị ảnh hưởng khi schema hoặc công nghệ database thay đổi.
-
+Designing persistence interfaces around use case needs helps Application express what it requires, Domain hold the rules, and Infrastructure stay free to choose storage technologies. A well-scoped contract makes code easier to understand, easier to test, and less impacted when database schemas or technologies change.

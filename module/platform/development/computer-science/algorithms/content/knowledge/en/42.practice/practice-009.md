@@ -1,98 +1,98 @@
-# Xử lý bài toán số học với miền giá trị lớn
+# Handling Arithmetic Problems with Large Value Domains
 
-Nhiều thuật toán đúng về ý tưởng nhưng cho kết quả sai khi dữ liệu tiến gần giới hạn kiểu số. Tổng có thể vượt `int`, tích có thể tràn `long`, phép so sánh có thể đảo thứ tự vì phép trừ bị wrap, `Math.abs(Long.MIN_VALUE)` vẫn âm, và `double` không phân biệt được mọi số nguyên lớn. Những lỗi này thường chỉ xuất hiện ở **giá trị biên**, nên các test nhỏ có thể khiến lời giải trông hoàn toàn đúng.
+Many algorithms are conceptually sound yet produce wrong results when data approaches numeric type limits. Sums can overflow `int`, products can overflow `long`, comparisons can flip order because subtraction wraps, `Math.abs(Long.MIN_VALUE)` stays negative, and `double` cannot distinguish every large integer. These bugs often appear only at **boundary values**, so small tests can make a broken solution look completely right.
 
-Bài thuộc nhóm **Thực hành tổng hợp** của **Computer Science Algorithms**, với chủ đề **Xử lý bài toán số học với miền giá trị lớn**. Ta học cách chọn kiểu số từ constraints, tính giới hạn của intermediate values, phát hiện overflow, dùng `BigInteger`/`BigDecimal` khi cần, xử lý modulo và thiết kế test với oracle số học độc lập.
+This lesson belongs to **Integrated Practice** of **Computer Science Algorithms**, on **Handling Arithmetic Problems with Large Value Domains**. We learn how to choose numeric types from constraints, bound intermediate values, detect overflow, use `BigInteger`/`BigDecimal` when needed, handle modular arithmetic, and design tests with an independent arithmetic oracle.
 
-Nội dung đi từ kiểu số Java đến tổng/tích, prefix sum, khoảng cách đường đi, binary search, comparator, GCD/LCM, tổ hợp, số học modulo, decimal và floating point. Phần thực hành có chương trình **Java 17 chạy độc lập**, so sánh checked arithmetic với `BigInteger`, kiểm thử vét cạn các cặp số nhỏ và các giá trị sát biên `long`, kèm stdout xác định.
+The content covers Java numeric types, sums/products, prefix sums, path distances, binary search, comparators, GCD/LCM, combinations, modular arithmetic, decimals, and floating point. The practice section provides a **standalone Java 17 program** comparing checked arithmetic against `BigInteger`, exhaustively testing small pairs and values near `long` boundaries, with deterministic stdout.
 
-## 1. Bắt đầu từ constraints, không bắt đầu từ kiểu quen dùng
+## 1. Start from Constraints, Not Habitual Types
 
-Trước khi chọn `int`, `long` hay `BigInteger`, hãy xác định:
+Before choosing `int`, `long`, or `BigInteger`, identify:
 
-- Giá trị nhỏ nhất/lớn nhất của từng input;
-- Số lượng phần tử, số bước và số lần cập nhật tối đa;
-- Công thức có cộng, nhân, bình phương, lũy thừa hay tích nhiều thừa số;
-- **Giá trị trung gian lớn nhất**, không chỉ đáp án cuối;
-- Có số âm, decimal, modulo hay yêu cầu chính xác tuyệt đối không;
-- Giới hạn thời gian, bộ nhớ và số chữ số của kết quả.
+- Minimum/maximum values of each input;
+- Maximum element count, step count, and update count;
+- Whether formulas involve addition, multiplication, squaring, exponentiation, or multi-factor products;
+- **Maximum intermediate value**, not just the final answer;
+- Whether negatives, decimals, modulo, or exact precision are required;
+- Time, memory, and result digit-length limits.
 
-Ví dụ, có tối đa \(n=200.000\) phần tử, mỗi phần tử nằm trong \([-10^9,10^9]\). Khi đó:
+For instance, suppose there are at most \(n=200{,}000\) elements, each in \([-10^9,10^9]\). Then:
 
 \[
 \left|\sum_{i=1}^{n}a_i\right|
 \le n\cdot10^9=2\cdot10^{14}.
 \]
 
-`int` không đủ, nhưng `long` đủ cho tổng này. Nếu nhân hai giá trị cỡ \(10^{12}\), tích có thể cỡ \(10^{24}\), vượt `long`.
+`int` is insufficient, while `long` easily holds this sum. If multiplying two values around \(10^{12}\), the product is around \(10^{24}\), exceeding `long`.
 
-**Phải kiểm cả kiểu của toán hạng.** Đoạn sau sai:
+**Check operand types too.** The following snippet is wrong:
 
 ~~~java
 int a = 2_000_000_000;
 int b = 2_000_000_000;
-long product = a * b; // phep nhan da overflow trong int
+long product = a * b; // multiplication already overflowed in int
 ~~~
 
-Biến nhận là `long` không thể khôi phục các bit đã mất. Muốn nhân trong `long`:
+A `long` target variable cannot recover bits already lost. To multiply in `long`:
 
 ~~~java
 long product = (long) a * b;
 ~~~
 
-Muốn phát hiện overflow:
+To detect overflow:
 
 ~~~java
 long product = Math.multiplyExact((long) a, b);
 ~~~
 
-Quy tắc thực hành: tính bound bằng số học đủ rộng hoặc BigInteger; đừng để chính biểu thức tính bound overflow.
+Practical rule: compute bounds with sufficiently wide arithmetic or `BigInteger`; never let the bound computation itself overflow.
 
-## 2. Miền biểu diễn các kiểu số Java
+## 2. Value Ranges of Java Numeric Types
 
-| Kiểu | Kích thước | Miền giá trị |
+| Type | Size | Range |
 | --- | ---: | --- |
-| `byte` | 8 bit | −128 đến 127 |
-| `short` | 16 bit | −32.768 đến 32.767 |
-| `int` | 32 bit | −2³¹ đến 2³¹−1 |
-| `long` | 64 bit | −2⁶³ đến 2⁶³−1 |
-| `float` | 32 bit IEEE 754 | Số thực xấp xỉ |
-| `double` | 64 bit IEEE 754 | Số thực xấp xỉ, significand 53 bit |
-| `BigInteger` | Độ dài tùy dữ liệu | Số nguyên chính xác |
-| `BigDecimal` | Độ dài tùy dữ liệu | Số thập phân chính xác theo decimal/scale |
+| `byte` | 8-bit | −128 to 127 |
+| `short` | 16-bit | −32,768 to 32,767 |
+| `int` | 32-bit | −2³¹ to 2³¹−1 |
+| `long` | 64-bit | −2⁶³ to 2⁶³−1 |
+| `float` | 32-bit IEEE 754 | Approximate floating point |
+| `double` | 64-bit IEEE 754 | Approximate floating point, 53-bit significand |
+| `BigInteger` | Arbitrary precision | Exact integers |
+| `BigDecimal` | Arbitrary precision | Exact decimal with scale |
 
-Hai giới hạn quan trọng:
+Two critical limits:
 
 ~~~java
 Long.MIN_VALUE // -9223372036854775808
 Long.MAX_VALUE //  9223372036854775807
 ~~~
 
-`long` là số nguyên có dấu 64 bit. Nó không tự tăng kích thước khi phép tính vượt miền.
+`long` is a signed 64-bit integer. It does not automatically widen when operations exceed its range.
 
-### 2.1. Literal và ép kiểu
+### 2.1. Literals and Casting
 
-Dùng hậu tố `L` cho literal `long`:
+Use the `L` suffix for `long` literals:
 
 ~~~java
 long x = 9_000_000_000L;
 long y = 1L * 2_000_000_000 * 2_000_000_000;
 ~~~
 
-Dùng `L` viết hoa để tránh nhầm với số 1. Dấu gạch dưới chỉ giúp đọc literal dễ hơn.
+Use uppercase `L` to avoid confusion with digit `1`. Underscores merely improve readability.
 
-Ép kiểu không phải kiểm tra:
+Casting is not checking:
 
 ~~~java
-long x = (long) someInt; // mo rong int sang long
-int y = (int) someLong;  // co the mat bit
+long x = (long) someInt; // widens int to long
+int y = (int) someLong;  // can drop high bits
 ~~~
 
-Khi thu hẹp kiểu, hãy kiểm tra miền hoặc dùng `Math.toIntExact(longValue)`. Method này ném `ArithmeticException` nếu giá trị không vừa `int`.
+When narrowing, check bounds or use `Math.toIntExact(longValue)`. That method throws `ArithmeticException` if the value does not fit in `int`.
 
-## 3. Overflow: phép số nguyên thông thường không tự báo lỗi
+## 3. Overflow: Standard Integer Arithmetic Fails Silently
 
-Phép cộng, trừ và nhân `int`/`long` thông thường giữ lại các bit thấp. Nếu kết quả toán học vượt miền biểu diễn, giá trị **wrap theo bù hai**.
+Standard `int`/`long` addition, subtraction, and multiplication retain only the low bits. If the mathematical result exceeds the type's range, the value **wraps in two's complement**.
 
 ~~~java
 long x = Long.MAX_VALUE;
@@ -100,31 +100,31 @@ System.out.println(x + 1L);
 // -9223372036854775808
 ~~~
 
-Phép tính không ném exception. Giá trị sai vẫn là một số hợp lệ về mặt kiểu dữ liệu và có thể làm hỏng:
-- Điều kiện `sum > limit`;
-- Comparator và thứ tự trong priority queue;
-- Đường đi ngắn nhất;
-- Binary search và điều kiện dừng;
-- Kích thước buffer;
-- Prefix sum, DP và số cách.
+No exception is thrown. The corrupted value remains type-valid and can break:
+- Conditions like `sum > limit`;
+- Comparators and priority queue ordering;
+- Shortest paths;
+- Binary search and termination checks;
+- Buffer sizes;
+- Prefix sums, DP values, and combinatorics counts.
 
-Overflow có thể xảy ra **trước phép so sánh**. Đừng dựa vào mẹo `if (a+b<a)` cho mọi trường hợp signed; dùng checked arithmetic hoặc bound rõ ràng.
+Overflow can occur **before comparison**. Do not rely on tricks like `if (a+b<a)` for all signed cases; use checked arithmetic or explicit bounds.
 
-## 4. Checked arithmetic với `Math.*Exact`
+## 4. Checked Arithmetic with `Math.*Exact`
 
-Các hàm thường dùng:
+Common methods:
 
-| Hàm | Tác dụng |
+| Method | Effect |
 | --- | --- |
-| `Math.addExact(a,b)` | Cộng, báo overflow |
-| `Math.subtractExact(a,b)` | Trừ, báo overflow |
-| `Math.multiplyExact(a,b)` | Nhân, báo overflow |
-| `Math.incrementExact(a)` | Tăng 1, báo overflow |
-| `Math.decrementExact(a)` | Giảm 1, báo overflow |
-| `Math.negateExact(a)` | Đổi dấu, báo overflow |
-| `Math.toIntExact(a)` | Chuyển long sang int có kiểm tra |
+| `Math.addExact(a,b)` | Add, throw on overflow |
+| `Math.subtractExact(a,b)` | Subtract, throw on overflow |
+| `Math.multiplyExact(a,b)` | Multiply, throw on overflow |
+| `Math.incrementExact(a)` | Increment by 1, throw on overflow |
+| `Math.decrementExact(a)` | Decrement by 1, throw on overflow |
+| `Math.negateExact(a)` | Negate, throw on overflow |
+| `Math.toIntExact(a)` | Narrow `long` to `int` with check |
 
-Ví dụ:
+Example:
 
 ~~~java
 long total = 0;
@@ -133,15 +133,15 @@ for (long value : values) {
 }
 ~~~
 
-Nếu tổng vượt `long`, chương trình ném `ArithmeticException` thay vì âm thầm trả đáp án sai.
+If the sum exceeds `long`, the program throws `ArithmeticException` instead of silently returning a wrong answer.
 
-Checked arithmetic **không quyết định thay nghiệp vụ**. Khi overflow, ứng dụng phải chọn từ chối input, báo lỗi, chuyển sang BigInteger, hoặc dùng saturating arithmetic nếu đặc tả cho phép. Không bắt exception rồi gán 0 hay `Long.MAX_VALUE` tùy tiện.
+Checked arithmetic **does not make business decisions for you**. On overflow, the application must reject the input, report an error, switch to `BigInteger`, or use saturating arithmetic if permitted by the specification. Never catch the exception and arbitrarily substitute 0 or `Long.MAX_VALUE`.
 
-Nếu cần tự kiểm tra cộng trước khi tính, với b>0 overflow dương khi `a > Long.MAX_VALUE - b`; với b<0 overflow âm khi `a < Long.MIN_VALUE - b`. Phép nhân có nhiều trường hợp dấu hơn, vì vậy `Math.multiplyExact` thường dễ kiểm chứng hơn.
+If checking addition manually before computing: for b>0 positive overflow occurs when `a > Long.MAX_VALUE - b`; for b<0 negative overflow occurs when `a < Long.MIN_VALUE - b`. Multiplication has more sign cases, making `Math.multiplyExact` easier to verify.
 
-## 5. `BigInteger`: số nguyên lớn chính xác
+## 5. `BigInteger`: Exact Large Integers
 
-`BigInteger` biểu diễn số nguyên có độ dài tùy dữ liệu. Nó không bị giới hạn 64 bit nhưng vẫn bị giới hạn bởi bộ nhớ, thời gian và khả năng cấp phát của JVM.
+`BigInteger` represents arbitrary-precision integers. It is not capped at 64 bits, though still bounded by JVM memory, time, and allocation capacity.
 
 ~~~java
 import java.math.BigInteger;
@@ -152,13 +152,13 @@ BigInteger sum = a.add(b);
 BigInteger product = a.multiply(b);
 ~~~
 
-`BigInteger` immutable: `a.add(b)` trả object mới, không sửa `a`. Muốn cập nhật biến:
+`BigInteger` is immutable: `a.add(b)` returns a new object without mutating `a`. To update a variable:
 
 ~~~java
 a = a.add(b);
 ~~~
 
-Các method chính:
+Key methods:
 - `add`, `subtract`, `multiply`;
 - `divide`, `remainder`, `divideAndRemainder`;
 - `mod`, `modPow`, `modInverse`;
@@ -167,33 +167,33 @@ Các method chính:
 - `compareTo`, `min`, `max`;
 - `longValueExact`, `intValueExact`.
 
-Khởi tạo từ string khi số vượt `long`:
+Construct from a `String` when values exceed `long`:
 
 ~~~java
 BigInteger huge =
     new BigInteger("1234567890123456789012345678901234567890");
 ~~~
 
-### 5.1. Chuyển đổi ngược phải có kiểm tra
+### 5.1. Narrowing Conversions Must Be Checked
 
-`longValue()` và `intValue()` có thể cắt bit. Nếu cần giữ toàn bộ giá trị:
+`longValue()` and `intValue()` can truncate bits. To preserve exact values:
 
 ~~~java
 long exact = huge.longValueExact();
 int small = huge.intValueExact();
 ~~~
 
-Nếu không vừa miền, method ném `ArithmeticException`. Không dùng `==` để so sánh giá trị của hai BigInteger object; dùng `equals` hoặc `compareTo`.
+If out of range, these throw `ArithmeticException`. Never use `==` to compare values of two `BigInteger` objects; use `equals` or `compareTo`.
 
-## 6. Intermediate values: tích trước, chia sau
+## 6. Intermediate Values: Multiply First, Divide Later
 
-Công thức:
+The formula:
 
 \[
 \frac{a\cdot b}{2}
 \]
 
-có thể cho kết quả vừa `long`, trong khi `a*b` tràn trước khi chia. Với số nguyên, giảm thừa số chẵn trước khi nhân:
+can have a final result fitting in `long` while `a*b` overflows before division. With integers, divide out the even factor before multiplying:
 
 ~~~java
 static long triangular(long n) {
@@ -205,9 +205,9 @@ static long triangular(long n) {
 }
 ~~~
 
-Đây là \(n(n-1)/2\). Chia trước giúp giảm intermediate; `multiplyExact` vẫn cần vì kết quả cuối cũng có thể vượt long.
+This computes \(n(n-1)/2\). Dividing first reduces the intermediate value; `multiplyExact` is still required because the final result can also exceed `long`.
 
-Nếu công thức phức tạp hoặc phép chia không thể rút gọn an toàn, dùng BigInteger:
+If a formula is complex or divisions cannot be safely reduced, use `BigInteger`:
 
 ~~~java
 BigInteger result = BigInteger.valueOf(a)
@@ -215,62 +215,62 @@ BigInteger result = BigInteger.valueOf(a)
     .divide(BigInteger.TWO);
 ~~~
 
-Phép chia số nguyên bỏ phần dư. Nếu công thức yêu cầu chia hết, hãy chứng minh hoặc kiểm tra `divideAndRemainder`.
+Integer division discards remainders. If exact divisibility is required, prove it or inspect `divideAndRemainder`.
 
-### 6.1. Prefix sum và DP
+### 6.1. Prefix Sums and DP
 
-Nếu có n phần tử với trị tuyệt đối không quá M:
+Given n elements with absolute value at most M:
 
 \[
 |prefix[i]|\le iM\le nM.
 \]
 
-Chọn `long[]` chỉ khi đã chứng minh cả tổng dương và tổng âm đều nằm trong miền long. Nếu không, dùng BigInteger hoặc một cấu trúc phù hợp.
+Choose `long[]` only after proving both positive and negative partial sums fit in `long`. Otherwise, use `BigInteger` or an appropriate structure.
 
-Trong DP, bảng có ít ô vẫn có thể chứa số cách, tích trọng số hoặc tổng chi phí rất lớn. Kiểu của chỉ số không quyết định kiểu của giá trị trạng thái. Nếu đề chỉ cần kết quả modulo M, lưu residue có thể giảm bộ nhớ, nhưng phép cộng/nhân modulo vẫn phải tránh overflow.
+In DP, a small table can still hold enormous counts, products of weights, or total costs. Index types do not dictate state value types. If the problem asks only for answers modulo M, storing residues saves memory, though modular additions/multiplications must still guard against overflow.
 
-## 7. Bẫy của `Long.MIN_VALUE`
+## 7. The `Long.MIN_VALUE` Trap
 
-Miền long bất đối xứng:
+The `long` range is asymmetric:
 
 \[
 Long.MIN=-2^{63},\quad Long.MAX=2^{63}-1.
 \]
 
-Độ lớn của MIN lớn hơn MAX một đơn vị:
+The magnitude of MIN exceeds MAX by one:
 
 ~~~java
 Math.abs(Long.MIN_VALUE) == Long.MIN_VALUE // true
 Math.negateExact(Long.MIN_VALUE)            // ArithmeticException
 ~~~
 
-Muốn trị tuyệt đối chính xác:
+To obtain the exact absolute value:
 
 ~~~java
 BigInteger magnitude =
     BigInteger.valueOf(Long.MIN_VALUE).abs();
 ~~~
 
-Nếu API buộc trả long, phải từ chối trường hợp này hoặc công bố quy ước khác.
+If an API must return `long`, reject this case or document an explicit convention.
 
-Tương tự, không dùng `Math.abs(a-b)` khi phép trừ có thể tràn. Nếu chỉ cần thứ tự, dùng `Long.compare(a,b)`. Nếu cần hiệu chính xác:
+Similarly, never write `Math.abs(a-b)` when subtraction can overflow. If only ordering is needed, use `Long.compare(a,b)`. If exact distance is needed:
 
 ~~~java
 BigInteger distance = BigInteger.valueOf(a)
     .subtract(BigInteger.valueOf(b)).abs();
 ~~~
 
-## 8. Comparator không được dùng phép trừ
+## 8. Comparators Must Never Subtract
 
-Comparator sai phổ biến:
+Common broken comparator:
 
 ~~~java
 (a, b) -> (int) (a - b)
 ~~~
 
-Khi hai giá trị gần hai đầu miền long, phép trừ có thể overflow; ép kết quả sang int còn làm mất bit. Comparator có thể trả thứ tự ngược hoặc vi phạm tính bắc cầu.
+When two values lie near opposite ends of `long`, subtraction overflows; casting to `int` drops bits further. The comparator can reverse order or violate transitivity.
 
-Dùng:
+Use:
 
 ~~~java
 Long.compare(a, b)
@@ -278,38 +278,38 @@ Integer.compare(a, b)
 Comparator.comparingLong(Item::weight)
 ~~~
 
-Sort giảm dần:
+Sort descending:
 
 ~~~java
 Comparator<Long> descending =
     (a, b) -> Long.compare(b, a);
 ~~~
 
-Khi so nhiều trường, dùng `thenComparingLong`, không trừ các field. Comparator phải thỏa antisymmetry và transitivity; overflow có thể làm hỏng sort hoặc priority queue.
+When comparing multiple fields, chain `thenComparingLong` instead of subtracting fields. Comparators must satisfy antisymmetry and transitivity; overflow can corrupt sorting or priority queues.
 
-## 9. Binary search và midpoint an toàn
+## 9. Binary Search and Safe Midpoints
 
-Công thức `(left + right) / 2` có thể overflow. Với chỉ số mảng không âm:
+`(left + right) / 2` can overflow. For non-negative array indexes:
 
 ~~~java
 int mid = left + (right - left) / 2;
 ~~~
 
-Với miền long có điều kiện `0 <= lo <= hi <= Long.MAX_VALUE`, dùng:
+For `long` bounds satisfying `0 <= lo <= hi <= Long.MAX_VALUE`, use:
 
 ~~~java
 long mid = lo + (hi - lo) / 2;
 ~~~
 
-Nếu miền bao gồm toàn bộ signed long, `hi-lo` có thể vượt MAX. Khi `lo<=hi`, công thức sau dùng phép dịch phải không dấu:
+If the domain spans the entire signed `long` range, `hi-lo` can exceed MAX. Whenever `lo<=hi`, the following uses unsigned right shift:
 
 ~~~java
 long mid = lo + ((hi - lo) >>> 1);
 ~~~
 
-Hiệu toán học nằm trong [0,2⁶⁴−1]; biểu diễn long có thể mang bit dấu, nhưng `>>>1` chia giá trị unsigned đó cho 2. Trung điểm nằm giữa hai biên nên phép cộng cuối biểu diễn được.
+The mathematical difference lies in `[0,2⁶⁴−1]`; the `long` bit pattern may have the sign bit set, and `>>>1` divides that unsigned value by 2. The midpoint lies between the two bounds so the final addition fits cleanly.
 
-Cách rõ nghĩa hơn nhưng tốn chi phí BigInteger:
+A clearer but more expensive `BigInteger` approach:
 
 ~~~java
 long mid = BigInteger.valueOf(lo)
@@ -318,25 +318,25 @@ long mid = BigInteger.valueOf(lo)
     .longValueExact();
 ~~~
 
-Trong binary search trên answer, kiểm cả `mid+1`, `mid-1`, `hi-lo+1`; các biểu thức lân cận cũng có thể overflow.
+In binary search on the answer, also check `mid+1`, `mid-1`, and `hi-lo+1`; adjacent expressions can overflow too.
 
-## 10. GCD, LCM, lũy thừa và tổ hợp
+## 10. GCD, LCM, Exponentiation, and Combinations
 
-### 10.1. GCD và LCM
+### 10.1. GCD and LCM
 
-`BigInteger.gcd` trả GCD không âm:
+`BigInteger.gcd` returns a non-negative GCD:
 
 ~~~java
 BigInteger gcd = a.abs().gcd(b.abs());
 ~~~
 
-Với LCM:
+For LCM:
 
 \[
 lcm(a,b)=\frac{|a|}{gcd(a,b)}\cdot|b|.
 \]
 
-Chia GCD trước khi nhân để giảm intermediate:
+Divide by GCD before multiplying to reduce intermediate size:
 
 ~~~java
 static BigInteger lcm(BigInteger a, BigInteger b) {
@@ -346,17 +346,17 @@ static BigInteger lcm(BigInteger a, BigInteger b) {
 }
 ~~~
 
-Quy ước `lcm(0,b)=0`. Kết quả LCM vẫn có thể vượt long; dùng BigInteger hoặc `multiplyExact` sau khi giảm GCD.
+By convention `lcm(0,b)=0`. The LCM result can still exceed `long`; use `BigInteger` or `multiplyExact` after dividing out the GCD.
 
-### 10.2. Lũy thừa và tổ hợp
+### 10.2. Exponentiation and Combinations
 
-`Math.pow` trả double, không phù hợp cho số nguyên lớn cần chính xác:
+`Math.pow` returns `double`, unsuitable for exact large integers:
 
 ~~~java
 BigInteger exact = BigInteger.valueOf(2).pow(1000);
 ~~~
 
-Nếu chỉ cần modulo:
+If only the modulus is needed:
 
 ~~~java
 BigInteger mod = BigInteger.valueOf(1_000_000_007L);
@@ -364,7 +364,7 @@ BigInteger answer = BigInteger.TWO.modPow(
     BigInteger.valueOf(1_000_000_000L), mod);
 ~~~
 
-Tổ hợp \(C(n,k)=n!/(k!(n-k)!)\) có thể vượt long rất nhanh. Không tính factorial bằng long rồi mới chia; overflow đã xảy ra trước. Dùng BigInteger và nhân/chia từng bước:
+Combinations \(C(n,k)=n!/(k!(n-k)!)\) exceed `long` quickly. Never compute factorials in `long` and divide afterward; overflow occurs beforehand. Use `BigInteger` and multiply/divide step by step:
 
 ~~~java
 static BigInteger choose(int n, int k) {
@@ -381,17 +381,17 @@ static BigInteger choose(int n, int k) {
 }
 ~~~
 
-## 11. Số học modulo và phép nhân an toàn
+## 11. Modular Arithmetic and Safe Multiplication
 
-Đoạn sau có thể sai:
+The following can fail:
 
 ~~~java
 long next = (a * b) % mod;
 ~~~
 
-Tích `a*b` có thể overflow trước khi lấy phần dư. Modulo không sửa được giá trị đã wrap.
+The product `a*b` can overflow before taking the remainder. Modulo cannot fix an already-wrapped value.
 
-Cách đơn giản và chính xác khi toán hạng có thể lớn:
+A simple, exact method when operands can be large:
 
 ~~~java
 static long multiplyMod(long a, long b, long mod) {
@@ -403,13 +403,13 @@ static long multiplyMod(long a, long b, long mod) {
 }
 ~~~
 
-Nếu cần tốc độ cao cho nhiều phép nhân modulo long, có thể nghiên cứu add-and-double, Montgomery reduction hoặc wide multiplication, nhưng phải chứng minh invariant và kiểm thử riêng.
+If high throughput is required across many `long` modular multiplications, consider add-and-double, Montgomery reduction, or wide multiplication, with an invariant proof and dedicated tests.
 
-`%` và `Math.floorMod` khác nhau với số âm. `%` giữ dấu của toán hạng trái; `floorMod(x,m)` với m dương trả phần dư không âm. `BigInteger.mod(m)` yêu cầu m dương; `remainder(m)` có quy tắc dấu khác.
+`%` and `Math.floorMod` differ for negative numbers. `%` keeps the sign of the left operand; `floorMod(x,m)` with positive m returns a non-negative remainder. `BigInteger.mod(m)` requires positive m; `remainder(m)` follows different sign rules.
 
-## 12. Floating point và decimal chính xác
+## 12. Floating Point and Exact Decimals
 
-`double` có 53 bit precision cho significand. Các số nguyên liên tiếp được biểu diễn chính xác đến \(2^{53}\); từ đó trở lên có những số nguyên không phân biệt được:
+`double` has a 53-bit significand. Consecutive integers are represented exactly up to \(2^{53}\); beyond that, distinct integers become indistinguishable:
 
 ~~~java
 double a = 9_007_199_254_740_992d; // 2^53
@@ -417,11 +417,11 @@ double b = 9_007_199_254_740_993d;
 System.out.println(a == b); // true
 ~~~
 
-Không dùng double cho ID, số đếm hoặc integer cần chính xác.
+Never use `double` for IDs, counts, or exact integers.
 
 ### 12.1. BigDecimal
 
-Số thực nhị phân không biểu diễn chính xác nhiều phân số decimal. Khi cần tiền hoặc decimal chính xác, khởi tạo từ String:
+Binary floating point cannot represent many decimal fractions exactly. For money or exact decimals, construct from `String`:
 
 ~~~java
 BigDecimal a = new BigDecimal("0.10");
@@ -429,9 +429,9 @@ BigDecimal b = new BigDecimal("0.20");
 BigDecimal total = a.add(b); // 0.30
 ~~~
 
-`new BigDecimal(0.1)` đưa sai số binary của double vào decimal. `BigDecimal.valueOf(0.1)` dùng chuỗi canonical của double, thường tốt hơn, nhưng đầu vào vẫn đã đi qua double.
+`new BigDecimal(0.1)` imports the binary representation error of `double` into decimal. `BigDecimal.valueOf(0.1)` uses `double`'s canonical string, which is safer, yet the input still passed through `double`.
 
-`BigDecimal("0.10")` và `BigDecimal("0.1")` có cùng giá trị số học nhưng scale khác: `equals` trả false, `compareTo` trả 0. Khi chia số thập phân vô hạn, chỉ định scale và rounding mode:
+`BigDecimal("0.10")` and `BigDecimal("0.1")` have the same numerical value but different scales: `equals` returns false while `compareTo` returns 0. When dividing non-terminating decimals, specify scale and rounding mode:
 
 ~~~java
 new BigDecimal("1")
@@ -439,63 +439,63 @@ new BigDecimal("1")
 // 0.3333
 ~~~
 
-## 13. Chia số nguyên, khoảng cách và sentinel INF
+## 13. Integer Division, Distances, and Sentinel INF
 
-Phép `/` trên số nguyên Java cắt về 0:
+Java integer `/` truncates toward zero:
 
 ~~~java
 -7 / 3                // -2
 Math.floorDiv(-7, 3)  // -3
 ~~~
 
-Dùng `floorDiv` khi ngữ nghĩa yêu cầu floor. Chia cho 0 ném `ArithmeticException`.
+Use `floorDiv` when floor semantics are required. Division by 0 throws `ArithmeticException`.
 
-Một trường hợp đặc biệt: `Long.MIN_VALUE / -1` không ném exception mà wrap về `Long.MIN_VALUE`, vì kết quả toán học \(2^{63}\) không vừa long.
+A special edge case: `Long.MIN_VALUE / -1` does not throw; it wraps back to `Long.MIN_VALUE` because \(2^{63}\) does not fit in `long`.
 
-Trong Dijkstra, `dist[u] + weight` có thể overflow thành số âm. Với trọng số không âm, kiểm tra trước:
+In Dijkstra, `dist[u] + weight` can overflow to a negative number. With non-negative weights, check first:
 
 ~~~java
 if (dist[u] > Long.MAX_VALUE - weight) {
-    // distance khong bieu dien duoc bang long
+    // distance cannot be represented in long
 } else {
     long candidate = dist[u] + weight;
 }
 ~~~
 
-Không mặc định `Long.MAX_VALUE` luôn là INF an toàn: một đường đi hợp lệ có thể có chính giá trị đó. Dùng `boolean[] reached` riêng, hoặc chứng minh mọi giá trị hợp lệ nhỏ hơn sentinel. Nếu đỉnh unreachable, không cộng sentinel với weight.
+Never assume `Long.MAX_VALUE` is unconditionally safe as `INF`: a valid path may have that exact cost. Use a separate `boolean[] reached` array, or prove all valid costs are strictly smaller than the sentinel. When a vertex is unreachable, never add edge weights to the sentinel.
 
-## 14. Chọn chiến lược số học và chi phí
+## 14. Choosing Arithmetic Strategy and Costs
 
-| Nhu cầu | Lựa chọn | Ghi chú |
+| Need | Choice | Notes |
 | --- | --- | --- |
-| Chỉ số, kích thước mảng | `int` | Java array index dùng int |
-| Tổng/tích đã chứng minh nằm trong 64 bit | `long` | Kiểm intermediate |
-| Muốn phát hiện overflow | `Math.*Exact` | Xử lý exception theo contract |
-| Integer vượt 64 bit | `BigInteger` | Chính xác, tốn CPU/RAM hơn |
-| Decimal cần chính xác | `BigDecimal(String)` | Quy định scale/rounding |
-| Mô phỏng cần xấp xỉ | `double` | Xét sai số |
-| Số mũ lớn chỉ cần modulo | `BigInteger.modPow` | Hoặc thuật toán modulo đã chứng minh |
-| Giá trị có thể bằng INF | `reached[]` riêng | Tránh trùng sentinel |
+| Array indexes, sizes | `int` | Java array indexes use `int` |
+| Sums/products proved within 64 bits | `long` | Check intermediates |
+| Need overflow detection | `Math.*Exact` | Handle exceptions per contract |
+| Integers beyond 64 bits | `BigInteger` | Exact, higher CPU/RAM cost |
+| Exact decimals | `BigDecimal(String)` | Specify scale/rounding |
+| Simulations allowing approximation | `double` | Account for rounding error |
+| Large powers modulo M | `BigInteger.modPow` | Or proven modular exponentiation |
+| Values that could equal INF | Separate `reached[]` | Avoid sentinel collisions |
 
-Với primitive long, phép toán thường được xem là O(1) trong mô hình word cố định. BigInteger có chi phí phụ thuộc số bit:
-- Cộng/trừ tăng theo số word;
-- Nhân phụ thuộc thuật toán nội bộ và kích thước toán hạng;
-- Chia, GCD và modular exponentiation cũng phụ thuộc bit length;
-- Object immutable khiến các phép toán tạo intermediate objects.
+Primitive `long` operations are generally O(1) under a fixed-word model. `BigInteger` cost depends on bit length:
+- Addition/subtraction scales with word count;
+- Multiplication depends on internal algorithm and operand sizes;
+- Division, GCD, and modular exponentiation also scale with bit length;
+- Immutability means operations allocate intermediate objects.
 
-Không cần BigInteger ở mọi nơi. Nếu constraints chứng minh long an toàn, primitive thường gọn và nhanh hơn. Nếu cần số nguyên chính xác vượt 64 bit, BigInteger là lựa chọn đúng. Nếu đề chỉ cần modulo, giữ residue có thể tiết kiệm nhưng vẫn phải nhân modulo an toàn.
+`BigInteger` is not needed everywhere. When constraints prove `long` is safe, primitives are cleaner and faster. When exact integers exceed 64 bits, `BigInteger` is the right choice. When only a modulus is needed, keeping residues saves work while still requiring safe modular multiplication.
 
-## 15. Chương trình Java 17 kiểm tra số học miền lớn
+## 15. Java 17 Program Testing Large-Value Arithmetic
 
-File **LargeValueArithmeticDemo.java** minh họa:
-- Cộng/nhân checked với `Math.addExact` và `Math.multiplyExact`;
-- Oracle BigInteger kiểm tra primitive;
-- Vét cạn 40.401 cặp a,b trong [-100,100];
-- Kiểm tra 49 cặp tại `Long.MIN_VALUE`, `Long.MAX_VALUE`, −1, 0 và 1;
-- BigInteger sum/product, abs MIN, modular multiply/modPow, GCD/LCM;
-- Midpoint toàn miền signed long và comparator an toàn;
-- BigDecimal, double precision, chia số âm, prefix sum;
-- Kiểm tra overflow và conversion.
+File **LargeValueArithmeticDemo.java** demonstrates:
+- Checked addition/multiplication with `Math.addExact` and `Math.multiplyExact`;
+- `BigInteger` oracle checking primitives;
+- Exhaustive testing of 40,401 pairs `(a,b)` in `[-100,100]`;
+- Testing 49 pairs over `Long.MIN_VALUE`, `Long.MAX_VALUE`, −1, 0, and 1;
+- `BigInteger` sum/product, abs of MIN, modular multiply/modPow, GCD/LCM;
+- Full signed `long` range midpoint and safe comparator;
+- `BigDecimal`, `double` precision collision, negative division, prefix sums;
+- Overflow and conversion checks.
 
 ~~~java
 import java.math.BigDecimal;
@@ -862,16 +862,16 @@ public class LargeValueArithmeticDemo {
 }
 ~~~
 
-### 15.1. Biên dịch, chạy và stdout dự kiến
+### 15.1. Compile, Run, and Expected Stdout
 
-Lưu đúng tên **LargeValueArithmeticDemo.java** rồi chạy với JDK 17+:
+Save with exact name **LargeValueArithmeticDemo.java** and run with JDK 17+:
 
 ~~~bash
 javac LargeValueArithmeticDemo.java
 java LargeValueArithmeticDemo
 ~~~
 
-Stdout xác định:
+Deterministic stdout:
 
 ~~~text
 overflow.wrap=-9223372036854775808
@@ -907,230 +907,230 @@ verified.conversion=PASS
 verification=PASS
 ~~~
 
-Trong chương trình, `Math.abs(Long.MIN_VALUE)` được giải thích ở phần lý thuyết; output in giá trị `long.minValue` và magnitude BigInteger để thấy hai miền biểu diễn khác nhau.
+In the program, `Math.abs(Long.MIN_VALUE)` is explained in theory; output prints `long.minValue` and the `BigInteger` magnitude to contrast the two representation ranges.
 
-### 15.2. Cách đọc kiểm thử
+### 15.2. Reading the Tests
 
-`smallPairs=40401` là mọi cặp a,b trong [-100,100]. Mỗi cặp kiểm cả phép cộng và phép nhân. `boundaryPairs=49` là tích Descartes của bảy giá trị: MIN, MIN+1, −1, 0, 1, MAX−1, MAX.
+`smallPairs=40401` covers every pair `(a,b)` in `[-100,100]`. Every pair verifies both addition and multiplication. `boundaryPairs=49` is the Cartesian product of seven values: MIN, MIN+1, −1, 0, 1, MAX−1, MAX.
 
-Với từng phép toán, BigInteger là oracle:
-- Nếu kết quả toán học vừa long, `Math.*Exact` phải trả đúng giá trị.
-- Nếu kết quả không vừa long, checked primitive phải ném `ArithmeticException`.
+For every operation, `BigInteger` acts as the oracle:
+- If the mathematical result fits in `long`, `Math.*Exact` must return the exact value.
+- If the result does not fit in `long`, the checked primitive must throw `ArithmeticException`.
 
-Chương trình còn kiểm prefix sum overflow, modulo, midpoint trên toàn miền signed long, BigInteger conversion, decimal scale, GCD/LCM và các giá trị đầu ra cố định.
+The program also checks prefix sum overflow, modulo, midpoints across the full signed `long` range, `BigInteger` conversions, decimal scales, GCD/LCM, and fixed outputs.
 
-## 16. Lỗi thường gặp và cách sửa
+## 16. Common Mistakes and Fixes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it fails | Fix |
 | --- | --- | --- |
-| Gán `int*int` vào long | Phép nhân đã xảy ra trong int | Ép một toán hạng trước phép nhân |
-| Cộng tổng lớn trong int | Tổng vượt 2³¹−1 | Long hoặc BigInteger theo bound |
-| Tin long không tràn | 64 bit vẫn có giới hạn | Tính bound, dùng `Math.*Exact` |
-| `Math.abs(Long.MIN_VALUE)` | Độ lớn không vừa long | BigInteger abs hoặc từ chối |
-| Comparator dùng `(int)(a-b)` | Trừ tràn và ép mất bit | `Long.compare` |
-| Binary search `(lo+hi)/2` | Tổng biên tràn | Midpoint an toàn |
-| `a*b%mod` | Tích tràn trước modulo | BigInteger hoặc modular multiply đã chứng minh |
-| `Math.pow` cho integer lớn | Trả double xấp xỉ | `BigInteger.pow/modPow` |
-| Factorial rồi mới chia | Factorial tràn trước phép chia | BigInteger hoặc giảm thừa số |
-| Dùng double cho integer ID | Mất phân biệt trên 2⁵³ | Long/BigInteger |
-| `new BigDecimal(0.1)` | Mang sai số binary vào decimal | Constructor String |
-| So BigDecimal bằng equals | Scale khác nhau | `compareTo` nếu so giá trị |
-| Dùng MAX làm INF vô điều kiện | Có thể trùng giá trị hợp lệ | `reached[]` hoặc bound rõ |
-| Dùng `/` khi cần floor | Java cắt về 0 | `Math.floorDiv` |
-| Chuyển BigInteger bằng `longValue` | Cắt bit | `longValueExact` |
-| Bỏ qua MIN / −1 | Overflow đặc biệt | Kiểm trước hoặc BigInteger |
+| Assigning `int*int` to `long` | Multiplication already ran in `int` | Cast one operand before multiplying |
+| Summing large values in `int` | Sum exceeds 2³¹−1 | Use `long` or `BigInteger` per bound |
+| Trusting `long` never overflows | 64 bits still have a limit | Compute bounds, use `Math.*Exact` |
+| `Math.abs(Long.MIN_VALUE)` | Magnitude does not fit in `long` | `BigInteger.abs` or reject |
+| Comparator using `(int)(a-b)` | Subtraction overflows and cast loses bits | `Long.compare` |
+| Binary search `(lo+hi)/2` | Boundary sum overflows | Safe midpoint |
+| `a*b%mod` | Product overflows before modulo | `BigInteger` or proven modular multiply |
+| `Math.pow` for large integers | Returns approximate `double` | `BigInteger.pow/modPow` |
+| Factorial then divide | Factorial overflows before division | `BigInteger` or cancel factors |
+| Using `double` for integer IDs | Loses precision above 2⁵³ | `long`/`BigInteger` |
+| `new BigDecimal(0.1)` | Injects binary error into decimal | String constructor |
+| Comparing `BigDecimal` with `equals` | Scales differ | `compareTo` for numeric equality |
+| Using MAX as `INF` unconditionally | Can collide with valid values | `reached[]` or clear bound |
+| Using `/` when floor is needed | Java truncates toward 0 | `Math.floorDiv` |
+| Converting `BigInteger` via `longValue` | Truncates high bits | `longValueExact` |
+| Ignoring `MIN / -1` | Special overflow case | Check beforehand or `BigInteger` |
 
-## 17. Checklist xử lý miền giá trị lớn
+## 17. Checklist for Handling Large Value Domains
 
-1. Xác định min/max của input và số lượng phần tử.
-2. Tính bound cho **mọi intermediate expression**, không chỉ output.
-3. Nhớ phép nhân hai int xảy ra trong int trước khi gán long.
-4. Dùng hậu tố `L` cho literal cần là long.
-5. Dùng `Math.addExact`, `subtractExact`, `multiplyExact`, `toIntExact` khi cần bắt overflow.
-6. Dùng BigInteger nếu integer result có thể vượt 64 bit.
-7. Không dùng `longValue()`/cast khi cần giữ nguyên giá trị lớn.
-8. Tránh `Math.abs(Long.MIN_VALUE)` và `-Long.MIN_VALUE`.
-9. Không viết comparator bằng phép trừ.
-10. Chọn midpoint an toàn cho miền biên đã cho.
-11. Giảm GCD trước khi nhân LCM/tích phân số.
-12. Không giả định modulo cứu được phép nhân đã overflow.
-13. Dùng `modPow` cho lũy thừa modulo lớn.
-14. Chọn `floorDiv` khi cần floor với số âm.
-15. Dùng `BigDecimal(String)` cho decimal chính xác và nêu rounding mode.
-16. Không dùng double cho integer lớn cần chính xác.
-17. Kiểm sentinel INF có trùng một giá trị hợp lệ không.
-18. Xử lý tràn distance, prefix sum và DP có chủ đích.
-19. Tính chi phí bit length và object khi dùng BigInteger.
-20. Kiểm bằng oracle BigInteger trên miền nhỏ và các trường hợp sát biên.
-21. Kiểm overflow phải được phát hiện, không chỉ test giá trị thường.
-22. Test số âm, 0, MIN, MAX, divisor 0 và modulus không hợp lệ.
-23. Đo hiệu năng sau khi đã xác nhận correctness.
-24. Phân biệt kết quả nguyên chính xác, modulo và số thực xấp xỉ.
+1. Determine min/max of inputs and element count.
+2. Bound **every intermediate expression**, not only the output.
+3. Remember multiplying two `int`s runs in `int` before assigning to `long`.
+4. Use uppercase `L` suffix for `long` literals.
+5. Use `Math.addExact`, `subtractExact`, `multiplyExact`, `toIntExact` to catch overflow.
+6. Use `BigInteger` if integer results can exceed 64 bits.
+7. Never use `longValue()`/casts when exact large values must be preserved.
+8. Avoid `Math.abs(Long.MIN_VALUE)` and `-Long.MIN_VALUE`.
+9. Never write comparators via subtraction.
+10. Pick a safe midpoint formula for the actual boundary domain.
+11. Reduce by GCD before multiplying for LCM/fractions.
+12. Never assume modulo rescues an already-overflowed multiplication.
+13. Use `modPow` for large modular exponentiation.
+14. Use `floorDiv` when negative division needs floor semantics.
+15. Use `BigDecimal(String)` for exact decimals and specify rounding mode.
+16. Never use `double` for exact large integers.
+17. Check whether an `INF` sentinel can collide with valid values.
+18. Handle distance, prefix sum, and DP overflow explicitly.
+19. Account for bit-length and allocation cost when using `BigInteger`.
+20. Verify against a `BigInteger` oracle on small ranges and boundary cases.
+21. Verify overflow is actually detected, not just normal values.
+22. Test negatives, 0, MIN, MAX, zero divisor, and invalid modulus.
+23. Benchmark performance only after correctness is verified.
+24. Distinguish exact integers, modular residues, and approximate floating point.
 
-## 18. Bài tập có đáp án
+## 18. Exercises with Answers
 
-**Bài 1.** Vì sao `long x = a*b` có thể sai nếu a,b là int?
+**Exercise 1.** Why can `long x = a*b` fail when `a` and `b` are `int`?
 
-*Đáp án:* Phép nhân được thực hiện trong int trước rồi mới mở rộng kết quả đã overflow.
+*Answer:* The multiplication happens in `int` first before widening the already-overflowed result.
 
-**Bài 2.** Khi nào nên chọn long thay int?
+**Exercise 2.** When should `long` be chosen over `int`?
 
-*Đáp án:* Khi bound chứng minh giá trị hoặc intermediate có thể vượt int nhưng vẫn nằm trong long.
+*Answer:* When bounds show values or intermediates can exceed `int` yet fit within `long`.
 
-**Bài 3.** Java có tự ném exception khi long cộng tràn không?
+**Exercise 3.** Does Java automatically throw an exception on `long` addition overflow?
 
-*Đáp án:* Không. Phép cộng thông thường wrap; dùng `Math.addExact`.
+*Answer:* No. Standard addition wraps; use `Math.addExact`.
 
-**Bài 4.** `Math.multiplyExact` làm gì?
+**Exercise 4.** What does `Math.multiplyExact` do?
 
-*Đáp án:* Nhân và ném ArithmeticException nếu kết quả không biểu diễn được.
+*Answer:* Multiplies and throws `ArithmeticException` if the result cannot be represented.
 
-**Bài 5.** 200.000 phần tử, mỗi trị tuyệt đối ≤10⁹, tổng trị tuyệt đối tối đa cỡ bao nhiêu?
+**Exercise 5.** With 200,000 elements each of absolute value ≤10⁹, roughly how large can the absolute sum be?
 
-*Đáp án:* 2×10¹⁴, vừa long.
+*Answer:* 2×10¹⁴, fitting in `long`.
 
-**Bài 6.** Vì sao phải kiểm intermediate trong n(n−1)/2?
+**Exercise 6.** Why must intermediates be checked in `n(n−1)/2`?
 
-*Đáp án:* Tích có thể tràn dù kết quả sau chia vừa long.
+*Answer:* The product can overflow even when the post-division result fits in `long`.
 
-**Bài 7.** BigInteger có mutable không?
+**Exercise 7.** Is `BigInteger` mutable?
 
-*Đáp án:* Không, immutable; add/multiply trả object mới.
+*Answer:* No, it is immutable; `add`/`multiply` return new objects.
 
-**Bài 8.** `longValue()` và `longValueExact()` khác nhau?
+**Exercise 8.** How do `longValue()` and `longValueExact()` differ?
 
-*Đáp án:* `longValue` có thể cắt bit; `longValueExact` ném lỗi nếu không vừa long.
+*Answer:* `longValue` can truncate bits; `longValueExact` throws if the value does not fit in `long`.
 
-**Bài 9.** Vì sao `Math.abs(Long.MIN_VALUE)` vẫn âm?
+**Exercise 9.** Why is `Math.abs(Long.MIN_VALUE)` still negative?
 
-*Đáp án:* Độ lớn 2⁶³ lớn hơn Long.MAX_VALUE một đơn vị.
+*Answer:* Its magnitude 2⁶³ exceeds `Long.MAX_VALUE` by one.
 
-**Bài 10.** Cách lấy trị tuyệt đối chính xác của Long.MIN_VALUE?
+**Exercise 10.** How do you compute the exact absolute value of `Long.MIN_VALUE`?
 
-*Đáp án:* `BigInteger.valueOf(x).abs()`.
+*Answer:* `BigInteger.valueOf(x).abs()`.
 
-**Bài 11.** Comparator `(a,b)->(int)(a-b)` sai ở đâu?
+**Exercise 11.** What is wrong with comparator `(a,b)->(int)(a-b)`?
 
-*Đáp án:* Trừ có thể overflow long và ép int làm mất thông tin; dùng `Long.compare`.
+*Answer:* Subtraction can overflow `long`, and casting to `int` drops information; use `Long.compare`.
 
-**Bài 12.** Vì sao `(lo+hi)/2` có thể sai?
+**Exercise 12.** Why can `(lo+hi)/2` fail?
 
-*Đáp án:* Tổng hai biên có thể tràn trước phép chia.
+*Answer:* The sum of the two bounds can overflow before division.
 
-**Bài 13.** Midpoint an toàn cho toàn signed long khi lo≤hi?
+**Exercise 13.** Safe midpoint across the full signed `long` range when `lo<=hi`?
 
-*Đáp án:* `lo + ((hi-lo) >>> 1)` với phép dịch phải không dấu.
+*Answer:* `lo + ((hi-lo) >>> 1)` using unsigned right shift.
 
-**Bài 14.** Khi nào `lo+(hi-lo)/2` an toàn?
+**Exercise 14.** When is `lo+(hi-lo)/2` safe?
 
-*Đáp án:* Khi đã chứng minh `hi-lo` nằm trong miền long, ví dụ 0≤lo≤hi≤MAX.
+*Answer:* When `hi-lo` is proved within `long` range, e.g., `0 <= lo <= hi <= MAX`.
 
-**Bài 15.** Vì sao `a*b%mod` có thể sai dù mod nhỏ?
+**Exercise 15.** Why can `a*b%mod` fail even if `mod` is small?
 
-*Đáp án:* a*b tràn trước khi lấy phần dư.
+*Answer:* `a*b` overflows before taking the remainder.
 
-**Bài 16.** `BigInteger.mod` yêu cầu modulus thế nào?
+**Exercise 16.** What modulus does `BigInteger.mod` require?
 
-*Đáp án:* Modulus phải dương và kết quả không âm.
+*Answer:* A positive modulus, returning a non-negative result.
 
-**Bài 17.** `remainder` có luôn giống `mod` không?
+**Exercise 17.** Is `remainder` always identical to `mod`?
 
-*Đáp án:* Không. Với số âm, quy tắc dấu khác nhau.
+*Answer:* No. For negative numbers, sign rules differ.
 
-**Bài 18.** Tính lũy thừa lớn chỉ cần modulo nên dùng gì?
+**Exercise 18.** What should be used for large exponentiation needing only the modulus?
 
-*Đáp án:* `BigInteger.modPow` hoặc modular exponentiation đã kiểm chứng.
+*Answer:* `BigInteger.modPow` or verified modular exponentiation.
 
-**Bài 19.** GCD của 12345678901234567890 và 9876543210 trong ví dụ?
+**Exercise 19.** What is the GCD of 12345678901234567890 and 9876543210 in the example?
 
-*Đáp án:* 90.
+*Answer:* 90.
 
-**Bài 20.** Vì sao chia GCD trước khi nhân LCM?
+**Exercise 20.** Why divide by GCD before multiplying for LCM?
 
-*Đáp án:* Giảm kích thước intermediate và nguy cơ overflow.
+*Answer:* Reduces intermediate size and overflow risk.
 
-**Bài 21.** `Math.pow(2,1000)` có trả integer chính xác không?
+**Exercise 21.** Does `Math.pow(2,1000)` return an exact integer?
 
-*Đáp án:* Không, trả double xấp xỉ; dùng BigInteger.
+*Answer:* No, it returns an approximate `double`; use `BigInteger`.
 
-**Bài 22.** Vì sao factorial rồi chia có thể sai?
+**Exercise 22.** Why can computing factorial then dividing fail?
 
-*Đáp án:* Factorial có thể overflow trước khi chia.
+*Answer:* Factorial can overflow before division occurs.
 
-**Bài 23.** Double có biểu diễn chính xác mọi integer đến Long.MAX_VALUE không?
+**Exercise 23.** Does `double` represent every integer up to `Long.MAX_VALUE` exactly?
 
-*Đáp án:* Không. Độ chính xác significand là 53 bit; các integer liên tiếp không còn phân biệt sau 2⁵³.
+*Answer:* No. The significand has 53 bits; consecutive integers become indistinguishable above 2⁵³.
 
-**Bài 24.** Vì sao BigDecimal từ String tốt hơn từ double?
+**Exercise 24.** Why is `BigDecimal` from `String` better than from `double`?
 
-*Đáp án:* String giữ decimal đã chỉ định; double đã mang sai số nhị phân.
+*Answer:* `String` preserves the exact decimal specified; `double` already carries binary representation error.
 
-**Bài 25.** `BigDecimal("0.10").equals(BigDecimal("0.1"))` trả gì?
+**Exercise 25.** What does `BigDecimal("0.10").equals(BigDecimal("0.1"))` return?
 
-*Đáp án:* false do scale khác; `compareTo` trả 0.
+*Answer:* `false` due to different scales; `compareTo` returns `0`.
 
-**Bài 26.** Chia 1 cho 3 tới bốn chữ số decimal?
+**Exercise 26.** How do you divide 1 by 3 to four decimal places?
 
-*Đáp án:* `divide(...,4,RoundingMode.HALF_UP)` cho 0.3333.
+*Answer:* `divide(..., 4, RoundingMode.HALF_UP)` giving `0.3333`.
 
-**Bài 27.** `-7/3` và `Math.floorDiv(-7,3)` khác nhau thế nào?
+**Exercise 27.** How do `-7/3` and `Math.floorDiv(-7,3)` differ?
 
-*Đáp án:* `/` trả −2, `floorDiv` trả −3.
+*Answer:* `/` gives −2, while `floorDiv` gives −3.
 
-**Bài 28.** `Long.MIN_VALUE / -1` có ném ArithmeticException không?
+**Exercise 28.** Does `Long.MIN_VALUE / -1` throw `ArithmeticException`?
 
-*Đáp án:* Không; kết quả wrap thành Long.MIN_VALUE.
+*Answer:* No; the result wraps to `Long.MIN_VALUE`.
 
-**Bài 29.** Vì sao MAX có thể không phải sentinel INF an toàn?
+**Exercise 29.** Why can `MAX` fail as a safe `INF` sentinel?
 
-*Đáp án:* Một đường đi hợp lệ có thể có đúng giá trị đó.
+*Answer:* A valid path can have that exact cost.
 
-**Bài 30.** Khi nào dùng `boolean[] reached` cạnh `long[] dist`?
+**Exercise 30.** When should `boolean[] reached` accompany `long[] dist`?
 
-*Đáp án:* Khi cần phân biệt unreachable với mọi giá trị long hợp lệ.
+*Answer:* When distinguishing unreachable states from every valid `long` distance.
 
-**Bài 31.** Prefix sum của `[2,-1,4,3]` là gì?
+**Exercise 31.** What is the prefix sum array of `[2,-1,4,3]`?
 
-*Đáp án:* `[0,2,1,5,8]`.
+*Answer:* `[0,2,1,5,8]`.
 
-**Bài 32.** Tổng đoạn nửa mở [1,3) trong mảng trên?
+**Exercise 32.** Sum of half-open range [1,3) in that array?
 
-*Đáp án:* −1+4=3.
+*Answer:* −1+4=3.
 
-**Bài 33.** `Math.toIntExact(longValue)` làm gì?
+**Exercise 33.** What does `Math.toIntExact(longValue)` do?
 
-*Đáp án:* Chuyển sang int nếu vừa miền, nếu không ném ArithmeticException.
+*Answer:* Converts to `int` if in range, otherwise throws `ArithmeticException`.
 
-**Bài 34.** BigInteger có chi phí O(1) cho mọi kích thước không?
+**Exercise 34.** Are `BigInteger` operations O(1) for all sizes?
 
-*Đáp án:* Không. Chi phí phụ thuộc bit length và thuật toán cộng/nhân/chia.
+*Answer:* No. Cost scales with bit length and the addition/multiplication/division algorithm.
 
-**Bài 35.** Nếu đề chỉ yêu cầu số cách modulo 1e9+7, có luôn cần BigInteger đầy đủ không?
+**Exercise 35.** If a problem only asks for counts modulo 1e9+7, is full `BigInteger` always necessary?
 
-*Đáp án:* Không nhất thiết; có thể giữ residue nhưng phép nhân modulo vẫn phải an toàn.
+*Answer:* Not necessarily; you can keep residues, though modular multiplication still must avoid overflow.
 
-**Bài 36.** `Math.addExact` có phát hiện overflow đã xảy ra trong phép nhân int trước đó không?
+**Exercise 36.** Can `Math.addExact` detect overflow that already happened in a preceding `int` multiplication?
 
-*Đáp án:* Không. Phải mở rộng kiểu trước phép nhân.
+*Answer:* No. You must widen types before multiplying.
 
-**Bài 37.** Vì sao test 0, −1, MIN và MAX hữu ích?
+**Exercise 37.** Why are tests with 0, −1, MIN, and MAX helpful?
 
-*Đáp án:* Chúng phơi bày lỗi dấu, wrap, abs, comparator, chia và modulo.
+*Answer:* They expose sign, wrapping, `abs`, comparator, division, and modulo bugs.
 
-**Bài 38.** Nếu output cuối vừa long nhưng intermediate vượt long thì xử lý thế nào?
+**Exercise 38.** If final output fits in `long` but an intermediate exceeds `long`, how should you handle it?
 
-*Đáp án:* Biến đổi công thức để giảm thừa số nếu chứng minh được, hoặc dùng BigInteger cho intermediate.
+*Answer:* Algebraically cancel factors if provable, or use `BigInteger` for the intermediate.
 
-**Bài 39.** 40.401 cặp test trong demo được tạo thế nào?
+**Exercise 39.** How were the 40,401 test pairs generated in the demo?
 
-*Đáp án:* Mọi cặp a,b trong −100..100, tức 201×201 cặp; mỗi cặp kiểm cộng và nhân với oracle BigInteger.
+*Answer:* All pairs `(a,b)` in `−100..100`, i.e., 201×201 pairs; each verified addition and multiplication against a `BigInteger` oracle.
 
-**Bài 40.** Vì sao test nhỏ không thay thế test biên?
+**Exercise 40.** Why do small tests not replace boundary tests?
 
-*Đáp án:* Overflow thường chỉ xuất hiện gần giới hạn kiểu; test nhỏ xác nhận logic thường nhưng không bao phủ miền giá trị lớn.
+*Answer:* Overflow usually appears only near type limits; small tests check normal logic without covering large value domains.
 
-## Tổng kết
+## Summary
 
-**Miền giá trị là một phần của thuật toán.** Hãy tính bound cho input, output và mọi intermediate; dùng `int`/`long` khi đã chứng minh đủ miền, `Math.*Exact` khi cần phát hiện overflow, `BigInteger` cho integer vượt 64 bit và `BigDecimal(String)` khi cần decimal chính xác.
+**The value domain is part of the algorithm.** Bound inputs, outputs, and every intermediate value; use `int`/`long` when proved safe, `Math.*Exact` to detect overflow, `BigInteger` for integers past 64 bits, and `BigDecimal(String)` for exact decimals.
 
-Những lỗi nguy hiểm thường nằm ở chỗ tưởng như vô hại: nhân trước khi ép kiểu, comparator dùng phép trừ, `abs(Long.MIN_VALUE)`, midpoint, `a*b%mod`, sentinel INF, chia số âm và chuyển BigInteger bằng `longValue`. Kiểm thử với oracle BigInteger, các giá trị MIN/MAX, số âm, 0, modulo và intermediate giúp phát hiện lỗi trước khi chúng làm sai thuật toán. BigInteger chính xác nhưng tốn chi phí theo kích thước số; tối ưu sau khi đã xác nhận contract và tính đúng.
+Dangerous bugs often hide in innocent-looking places: multiplying before widening, subtraction comparators, `abs(Long.MIN_VALUE)`, midpoints, `a*b%mod`, `INF` sentinels, negative division, and narrowing `BigInteger` via `longValue`. Testing with a `BigInteger` oracle, MIN/MAX extremes, negatives, zero, modulo, and intermediates catches bugs before they break algorithms. `BigInteger` is exact yet scales with operand bit length; optimize only after confirming the contract and correctness.

@@ -1,10 +1,10 @@
-# Kiểm thử parser
+# Parser Testing
 
-Parser là thành phần biến chuỗi đầu vào của một ngôn ngữ thành cấu trúc có ý nghĩa để các bước tiếp theo có thể phân tích, kiểm tra hoặc thực thi. Trong một DSL (Domain-Specific Language), parser quyết định source nào được chấp nhận, cấu trúc nào được tạo ra và vị trí nào được báo lỗi khi cú pháp không hợp lệ. Một parser có thể biên dịch thành công phần lớn ví dụ thông thường nhưng vẫn có lỗi ở biểu thức lồng nhau, dấu phân cách, Unicode, thứ tự ưu tiên hoặc trường hợp input bị cắt giữa chừng.
+The parser is the component that transforms a language's input sequence into a meaningful structure so that subsequent stages can analyze, validate, or execute it. In a DSL (Domain-Specific Language), the parser determines which source is accepted, what structure is produced, and which location is reported when syntax is invalid. A parser may successfully compile most ordinary examples while still having bugs in nested expressions, delimiters, Unicode, operator precedence, or truncated inputs.
 
-**Kiểm thử parser (parser testing)** là hoạt động xác minh lexer và parser diễn giải source theo đúng grammar, tạo ra cấu trúc cú pháp đúng và xử lý input sai theo cách có kiểm soát. Kiểm thử parser cần bao phủ cả source hợp lệ, source không hợp lệ, trường hợp biên, error recovery, source location, tính ổn định và hiệu năng.
+**Parser testing** is the practice of verifying that the lexer and parser interpret source according to the grammar, produce the right syntactic structure, and handle invalid inputs in a controlled manner. Parser testing must cover valid sources, invalid sources, boundary cases, error recovery, source locations, determinism, and performance.
 
-Ví dụ một DSL cấu hình có khai báo:
+Example of a configuration DSL with declarations:
 
 ~~~text
 service "orders-api" {
@@ -13,9 +13,9 @@ service "orders-api" {
 }
 ~~~
 
-Parser cần nhận diện service là keyword, orders-api là string literal, dấu ngoặc nhọn tạo block, replicas và enabled là tên thuộc tính, còn 3 và true là literal có kiểu. Kết quả không chỉ là việc parser không báo lỗi; nó phải là một cây cú pháp thể hiện đúng quan hệ giữa khai báo, block và thuộc tính.
+The parser must recognize `service` as a keyword, `orders-api` as a string literal, curly braces as forming a block, `replicas` and `enabled` as attribute names, and `3` and `true` as typed literals. The outcome is not merely that the parser reports no errors; it must be a syntax tree accurately representing the relationship among the declaration, block, and attributes.
 
-Parser cũng phải xử lý source sai:
+The parser must also handle invalid sources:
 
 ~~~text
 service "orders-api" {
@@ -23,13 +23,13 @@ service "orders-api" {
     enabled = true
 ~~~
 
-Dấu ngoặc đóng bị thiếu. Parser nên đưa ra diagnostic gắn với vị trí hợp lý, không crash, không treo và không tạo AST giả vờ hoàn chỉnh mà các bước sau hiểu nhầm là source hợp lệ.
+The closing brace is missing. The parser should emit a diagnostic attached to a reasonable location, without crashing, hanging, or producing a fake complete AST that downstream stages mistake for valid source.
 
-Trong chương **Kiểm thử DSL**, parser testing là nền tảng cho độ tin cậy của toàn bộ toolchain. Nếu parser tạo sai cấu trúc, semantic analysis, type checking, code generation và diagnostics phía sau đều có thể sai theo.
+In the **DSL Testing** chapter, parser testing is the foundation for the reliability of the entire toolchain. If the parser constructs the wrong structure, downstream semantic analysis, type checking, code generation, and diagnostics can all fail accordingly.
 
-## 1. Parser trong kiến trúc DSL
+## 1. The Parser in DSL Architecture
 
-Một pipeline DSL thường gồm nhiều bước:
+A DSL pipeline typically consists of multiple stages:
 
 ~~~mermaid
 flowchart LR
@@ -41,42 +41,42 @@ flowchart LR
     F --> G[Code generation or evaluation]
 ~~~
 
-Lexer chuyển ký tự thành token. Parser nhận token và áp dụng grammar để tạo parse tree hoặc AST. Semantic analysis tiếp tục kiểm tra tên, kiểu, phạm vi và quy tắc domain.
+The lexer converts characters into tokens. The parser receives tokens and applies the grammar to build a parse tree or AST. Semantic analysis then checks names, types, scopes, and domain rules.
 
-### 1.1. Lexer và parser có trách nhiệm khác nhau
+### 1.1. Lexer and parser have distinct responsibilities
 
-Lexer thường xử lý:
+The lexer typically handles:
 
-- Identifier và keyword.
-- Number, string và boolean literal.
-- Operator và punctuation.
-- Whitespace và comment.
-- Escape sequence.
-- Vị trí dòng, cột và byte offset.
+- Identifiers and keywords.
+- Number, string, and boolean literals.
+- Operators and punctuation.
+- Whitespace and comments.
+- Escape sequences.
+- Line, column, and byte offset positions.
 
-Parser thường xử lý:
+The parser typically handles:
 
-- Khai báo và statement.
-- Expression và precedence.
-- Block và collection.
-- Quan hệ lồng nhau.
-- Thứ tự thành phần.
-- Cấu trúc grammar hợp lệ.
-- Error recovery và parse diagnostics.
+- Declarations and statements.
+- Expressions and precedence.
+- Blocks and collections.
+- Nesting relationships.
+- Component ordering.
+- Valid grammar structures.
+- Error recovery and parse diagnostics.
 
-Một số parser tích hợp lexer. Dù tổ chức thế nào, test nên phân biệt lỗi lexical với lỗi syntax để dễ xác định nguyên nhân.
+Some parsers integrate the lexer. Regardless of organization, tests should distinguish lexical errors from syntax errors to ease root-cause identification.
 
-### 1.2. Parse tree và AST
+### 1.2. Parse tree and AST
 
-Parse tree thường giữ nhiều chi tiết grammar, gồm cả punctuation và node trung gian. AST lược bỏ chi tiết cú pháp không cần cho các bước sau.
+A parse tree typically retains extensive grammar details, including punctuation and intermediate nodes. An AST strips away syntactic details unnecessary for downstream stages.
 
-Ví dụ expression:
+Example expression:
 
 ~~~text
 1 + 2 * 3
 ~~~
 
-AST mong đợi nếu phép nhân có precedence cao hơn phép cộng:
+Expected AST if multiplication has higher precedence than addition:
 
 ~~~text
 Add
@@ -86,11 +86,11 @@ Add
     Literal(3)
 ~~~
 
-Parser test cần xác nhận cấu trúc, không chỉ xác nhận expression được chấp nhận.
+Parser tests need to verify structure, not only that the expression is accepted.
 
-### 1.3. Parser đúng nhưng semantic analysis có thể thất bại
+### 1.3. Parser succeeds while semantic analysis may fail
 
-Ví dụ:
+Example:
 
 ~~~text
 service "api" {
@@ -98,52 +98,52 @@ service "api" {
 }
 ~~~
 
-Nếu grammar cho phép attribute nhận expression bất kỳ, parser có thể thành công. Type checker mới xác định replicas cần Integer nhưng nhận String. Parser test nên tập trung vào syntax và AST; test semantic là lớp riêng.
+If the grammar allows an attribute to take any expression, the parser may succeed. The type checker then determines that `replicas` requires an Integer but received a String. Parser tests should focus on syntax and AST; semantic testing is a separate layer.
 
-### 1.4. Parser là boundary nhận dữ liệu
+### 1.4. The parser is a data ingestion boundary
 
-Source DSL có thể đến từ repository, API, plugin, file upload hoặc module bên ngoài. Vì vậy parser phải được kiểm thử với input không đáng tin cậy, không chỉ ví dụ do tác giả ngôn ngữ viết.
+DSL source may come from a repository, API, plugin, uploaded file, or external module. Therefore, the parser must be tested against untrusted input, not just examples written by the language author.
 
-## 2. Mục tiêu của parser testing
+## 2. Goals of Parser Testing
 
-Một bộ parser test tốt cần xác minh:
+A good parser test suite needs to verify:
 
-1. Source hợp lệ được chấp nhận.
-2. Source được chuyển thành đúng cấu trúc.
-3. Source không hợp lệ bị từ chối hoặc phục hồi theo contract.
-4. Operator precedence và associativity chính xác.
-5. Lexer xử lý literal, escape và Unicode đúng.
-6. Source location và diagnostic range chính xác.
-7. Parser không crash, treo hoặc tiêu thụ tài nguyên không giới hạn.
-8. Cùng source tạo cùng parse result theo cùng phiên bản grammar.
-9. Grammar không vô tình chấp nhận cú pháp bị cấm.
-10. Thay đổi grammar không phá source cũ ngoài chính sách compatibility.
+1. Valid sources are accepted.
+2. Sources are transformed into the right structure.
+3. Invalid sources are rejected or recovered per contract.
+4. Operator precedence and associativity are accurate.
+5. The lexer handles literals, escapes, and Unicode properly.
+6. Source locations and diagnostic ranges are accurate.
+7. The parser does not crash, hang, or consume unbounded resources.
+8. The same source produces the same parse result under the same grammar version.
+9. The grammar does not accidentally accept forbidden syntax.
+10. Grammar changes do not break existing sources beyond compatibility policy.
 
 ### 2.1. Acceptance correctness
 
-Parser cần chấp nhận mọi source được grammar cho phép. Nếu parser từ chối một chương trình hợp lệ, người dùng không thể biểu đạt domain mà DSL hứa hỗ trợ.
+The parser must accept every source permitted by the grammar. If the parser rejects a valid program, users cannot express the domain the DSL promises to support.
 
 ### 2.2. Rejection correctness
 
-Parser cần từ chối source nằm ngoài grammar. Việc chấp nhận cú pháp sai có thể tạo ambiguity hoặc khiến các tool khác diễn giải khác nhau.
+The parser must reject sources outside the grammar. Accepting invalid syntax can introduce ambiguity or cause other tools to interpret it differently.
 
 ### 2.3. Structural correctness
 
-Parser có thể chấp nhận source nhưng tạo AST sai. Đây là lỗi nghiêm trọng vì downstream có thể thực thi semantics khác với điều người viết mong muốn.
+The parser may accept a source yet build an incorrect AST. This is a severe bug because downstream stages may execute semantics different from what the author intended.
 
 ### 2.4. Diagnostic correctness
 
-Khi source sai, parser cần chỉ ra lỗi có thể hiểu và định vị được. Diagnostic không nên chỉ ghi syntax error ở cuối file nếu parser có thể xác định token hoặc construct gây lỗi.
+When source is invalid, the parser must report understandable and locatable errors. Diagnostics should not merely report a syntax error at the end of the file if the parser can identify the offending token or construct.
 
 ### 2.5. Robustness
 
-Parser cần chịu được input ngẫu nhiên, bị cắt, rất sâu hoặc rất dài trong các giới hạn được công bố.
+The parser needs to withstand random, truncated, deeply nested, or very long inputs within published limits.
 
-## 3. Xác định grammar làm oracle cho test
+## 3. Defining the Grammar as a Test Oracle
 
-Parser test cần có một nguồn chuẩn để xác định source nào hợp lệ và AST nào được mong đợi. Nguồn đó thường là grammar chính thức hoặc specification của DSL.
+Parser tests need an authoritative source to determine which inputs are valid and which AST is expected. That source is usually the formal grammar or DSL specification.
 
-Ví dụ grammar EBNF đơn giản:
+Example of a simple EBNF grammar:
 
 ~~~text
 program       = { declaration } ;
@@ -158,33 +158,33 @@ multiplicative = primary , { ("*" | "/") , primary } ;
 primary       = number | string | identifier | "(" , expression , ")" ;
 ~~~
 
-Grammar này chỉ minh họa. Một DSL thực tế cần quy định comment, separator, newline, list, map, function call, reference và error behavior.
+This grammar is illustrative only. A real DSL needs to specify comments, separators, newlines, lists, maps, function calls, references, and error behavior.
 
-### 3.1. Grammar và implementation phải được kiểm tra độc lập
+### 3.1. Grammar and implementation must be verified independently
 
-Không nên dùng parser implementation làm oracle duy nhất cho chính parser đó. Nếu test sinh expected output bằng cùng code path, một bug có thể xuất hiện ở cả actual lẫn expected và không bị phát hiện.
+Do not use the parser implementation as the sole oracle for itself. If tests generate expected output via the same code path, a bug can appear in both actual and expected results and go undetected.
 
-Có thể dùng:
+You can use:
 
-- Grammar specification đã review.
-- Hand-authored expected AST.
-- Parser độc lập thứ hai nếu có.
-- Golden parse tree được review.
-- Các property ngôn ngữ đã định nghĩa.
+- A reviewed grammar specification.
+- Hand-authored expected ASTs.
+- A second independent parser, if available.
+- Reviewed golden parse trees.
+- Defined language properties.
 
 ### 3.2. Grammar ambiguity
 
-Nếu một chuỗi có nhiều cách parse, grammar cần giải quyết bằng precedence, associativity hoặc quy tắc disambiguation. Test phải bao phủ các trường hợp mơ hồ đã được xác định.
+If a string has multiple ways to parse, the grammar must resolve it via precedence, associativity, or disambiguation rules. Tests must cover identified ambiguous cases.
 
-### 3.3. Grammar version
+### 3.3. Grammar versions
 
-Nếu DSL có language version, test cần gắn source với version cụ thể. Cùng một cú pháp có thể hợp lệ ở version mới nhưng bị cấm ở version cũ.
+If the DSL has language versions, tests should bind sources to specific versions. The same syntax may be valid in a newer version yet forbidden in an older one.
 
-## 4. Unit test cho lexer
+## 4. Unit Tests for the Lexer
 
-Lexer test xác nhận chuỗi ký tự được chuyển thành token đúng loại, giá trị và source range.
+Lexer tests verify that character sequences are converted into tokens with the right type, value, and source range.
 
-Ví dụ input:
+Example input:
 
 ~~~text
 replicas = 12
@@ -192,9 +192,9 @@ enabled = true
 name = "orders"
 ~~~
 
-Token stream mong đợi:
+Expected token stream:
 
-| Token | Lexeme hoặc value |
+| Token | Lexeme or value |
 |---|---|
 | IDENTIFIER | replicas |
 | EQUAL | = |
@@ -206,9 +206,9 @@ Token stream mong đợi:
 | EQUAL | = |
 | STRING | orders |
 
-### 4.1. Keyword và identifier
+### 4.1. Keywords and identifiers
 
-Kiểm tra keyword được nhận diện đúng mà không biến identifier có cùng tiền tố thành keyword:
+Verify that keywords are recognized properly without turning prefix-matching identifiers into keywords:
 
 ~~~text
 service "api" {}
@@ -216,21 +216,21 @@ serviceName = "catalog"
 service2 = "worker"
 ~~~
 
-Nếu grammar cho phép identifier bắt đầu bằng keyword, lexer cần áp dụng quy tắc longest match hoặc keyword lookup chính xác.
+If the grammar allows identifiers starting with a keyword, the lexer must apply longest match or exact keyword lookup.
 
-### 4.2. Number literal
+### 4.2. Number literals
 
-Kiểm tra:
+Check:
 
-- Số nguyên.
-- Số thập phân.
-- Số âm nếu dấu âm là unary operator.
-- Exponent notation nếu hỗ trợ.
-- Dấu phân cách digit nếu có.
-- Số vượt range.
-- Literal thiếu chữ số.
+- Integers.
+- Decimals.
+- Negative numbers if the minus sign is a unary operator.
+- Exponent notation if supported.
+- Digit separators if present.
+- Out-of-range numbers.
+- Literals missing digits.
 
-Ví dụ:
+Example:
 
 ~~~text
 0
@@ -239,43 +239,43 @@ Ví dụ:
 1e6
 ~~~
 
-Lexer cần phân biệt tokenization với semantic range checking. Một numeric literal có thể tokenize thành công nhưng vượt kiểu số mà compiler hỗ trợ.
+The lexer should distinguish tokenization from semantic range checking. A numeric literal may tokenize successfully yet exceed the numeric type supported by the compiler.
 
-### 4.3. String literal
+### 4.3. String literals
 
-Kiểm tra:
+Check:
 
-- Chuỗi rỗng.
-- Chuỗi có dấu nháy được escape.
-- Backslash.
-- Newline escape.
-- Unicode escape.
-- Kết thúc file khi chuỗi chưa đóng.
-- Escape sequence không hợp lệ.
+- Empty strings.
+- Strings with escaped quotes.
+- Backslashes.
+- Newline escapes.
+- Unicode escapes.
+- End of file while string is unclosed.
+- Invalid escape sequences.
 
-### 4.4. Operator dài và ngắn
+### 4.4. Long and short operators
 
-Nếu DSL có cả = và ==, < và <=, ! và !=, lexer phải chọn token dài nhất theo grammar.
+If the DSL has both `=` and `==`, `<` and `<=`, `!` and `!=`, the lexer must pick the longest token according to the grammar.
 
-### 4.5. Comment và whitespace
+### 4.5. Comments and whitespace
 
-Kiểm tra comment dòng, comment block, tab, space, newline kiểu LF/CRLF và comment ở cuối file. Whitespace thường không ảnh hưởng semantics nhưng có thể ảnh hưởng source location.
+Check line comments, block comments, tabs, spaces, LF/CRLF newlines, and comments at the end of a file. Whitespace usually does not affect semantics but can affect source locations.
 
 ### 4.6. Unicode
 
-Kiểm tra identifier Unicode nếu grammar cho phép, string có emoji, combining character và ký tự ngoài BMP. Xác định source offset dùng byte, UTF-16 code unit hay Unicode code point.
+Test Unicode identifiers if allowed by the grammar, strings with emojis, combining characters, and characters outside the BMP. Specify whether source offsets use bytes, UTF-16 code units, or Unicode code points.
 
-## 5. Unit test cho parser
+## 5. Unit Tests for the Parser
 
-Parser test thường tạo token stream hoặc source rồi so sánh AST với cấu trúc mong đợi.
+Parser tests typically construct a token stream or source and compare the AST against an expected structure.
 
-Ví dụ source:
+Example source:
 
 ~~~text
 let replicas = 3
 ~~~
 
-AST mong đợi:
+Expected AST:
 
 ~~~text
 VariableDeclaration
@@ -284,16 +284,16 @@ VariableDeclaration
     IntegerLiteral(3)
 ~~~
 
-### 5.1. Test từng production rule
+### 5.1. Testing each production rule
 
-Mỗi production quan trọng nên có ít nhất:
+Each important production should have at least:
 
-- Một ví dụ hợp lệ cơ bản.
-- Một ví dụ hợp lệ có thành phần tùy chọn.
-- Một ví dụ ở biên.
-- Một ví dụ không hợp lệ gần nhất.
+- A basic valid example.
+- A valid example with optional components.
+- A boundary example.
+- A closest invalid example.
 
-### 5.2. Test block
+### 5.2. Testing blocks
 
 ~~~text
 service "api" {
@@ -301,23 +301,23 @@ service "api" {
 }
 ~~~
 
-Xác nhận:
+Verify:
 
-- Tên service đúng.
-- Block được gắn vào declaration.
-- Attribute nằm trong block.
-- Giá trị là IntegerLiteral.
-- Source range của declaration và attribute đúng.
+- Service name is correct.
+- Block is attached to the declaration.
+- Attribute is inside the block.
+- Value is an `IntegerLiteral`.
+- Source ranges of the declaration and attribute are accurate.
 
-### 5.3. Test list
+### 5.3. Testing lists
 
 ~~~text
 regions = ["asia", "europe", "us"]
 ~~~
 
-Kiểm tra số phần tử, thứ tự và literal value.
+Check element count, ordering, and literal values.
 
-### 5.4. Test map
+### 5.4. Testing maps
 
 ~~~text
 labels = {
@@ -326,35 +326,35 @@ labels = {
 }
 ~~~
 
-Kiểm tra key-value pairing, key duplicate và separator theo grammar.
+Check key-value pairing, duplicate keys, and separators per grammar.
 
-### 5.5. Test function call
+### 5.5. Testing function calls
 
 ~~~text
 region = chooseRegion("staging", fallback = "local")
 ~~~
 
-Kiểm tra tên function, positional argument, named argument và thứ tự nếu có ý nghĩa.
+Check function name, positional arguments, named arguments, and ordering if significant.
 
-### 5.6. Test reference
+### 5.6. Testing references
 
 ~~~text
 network = network.backend
 ~~~
 
-Parser cần tạo reference node đúng cấu trúc. Việc network.backend có tồn tại hay không thuộc name resolution.
+The parser must create a properly structured reference node. Whether `network.backend` exists belongs to name resolution.
 
-## 6. Kiểm thử expression precedence
+## 6. Testing Expression Precedence
 
-Precedence quyết định operator nào được nhóm trước khi tạo AST. Sai precedence có thể làm thay đổi kết quả thực thi mà source vẫn parse thành công.
+Precedence determines which operators are grouped first when building an AST. Wrong precedence can alter execution results while the source still parses cleanly.
 
-Ví dụ:
+Example:
 
 ~~~text
 1 + 2 * 3
 ~~~
 
-Nếu multiplication có precedence cao hơn addition, AST phải là:
+If multiplication has higher precedence than addition, the AST must be:
 
 ~~~text
 Add
@@ -364,42 +364,42 @@ Add
     3
 ~~~
 
-Kết quả theo semantics số học thông thường là 7, không phải 9.
+Under standard arithmetic semantics the result is 7, not 9.
 
-### 6.1. Test từng cặp operator
+### 6.1. Testing each operator pair
 
-Nếu DSL có nhiều nhóm operator, test các cặp có thể cạnh tranh:
+If the DSL has multiple operator groups, test potentially competing pairs:
 
-| Nhóm | Ví dụ |
+| Group | Example |
 |---|---|
-| Unary và multiplicative | -a * b |
-| Multiplicative và additive | a + b * c |
-| Comparison và equality | a < b == c |
-| Equality và logical AND | a == b && c |
-| Logical AND và OR | a && b || c |
+| Unary and multiplicative | -a * b |
+| Multiplicative and additive | a + b * c |
+| Comparison and equality | a < b == c |
+| Equality and logical AND | a == b && c |
+| Logical AND and OR | a && b || c |
 | Conditional | condition ? left : right |
 
-Grammar thực tế có thể dùng keyword thay vì ký hiệu. Điều quan trọng là xác minh cấu trúc AST theo bảng precedence.
+Actual grammars may use keywords instead of symbols. What matters is verifying the AST structure against the precedence table.
 
 ### 6.2. Parentheses
 
-Ngoặc phải thay đổi grouping theo ý định:
+Parentheses must change grouping as intended:
 
 ~~~text
 (1 + 2) * 3
 ~~~
 
-AST cần có Multiply ở root và Add ở child.
+The AST must have `Multiply` at the root and `Add` as a child.
 
 ### 6.3. Associativity
 
-Với phép trừ, left associativity thường có nghĩa:
+For subtraction, left associativity typically means:
 
 ~~~text
 a - b - c
 ~~~
 
-được parse thành:
+is parsed into:
 
 ~~~text
 Subtract
@@ -407,21 +407,21 @@ Subtract
   c
 ~~~
 
-Với assignment hoặc exponentiation, grammar có thể chọn right associativity. Cần test rõ thay vì suy ra từ một ví dụ đơn lẻ.
+For assignment or exponentiation, the grammar may choose right associativity. Test explicitly rather than inferring from a single example.
 
-### 6.4. Non-associative operator
+### 6.4. Non-associative operators
 
-Một số DSL không cho phép chain comparison như a < b < c. Parser nên từ chối nếu grammar không hỗ trợ, thay vì tự chọn grouping không được công bố.
+Some DSLs disallow chained comparisons like `a < b < c`. The parser should reject them if the grammar does not support them, rather than silently picking an undocumented grouping.
 
-### 6.5. Unary operator
+### 6.5. Unary operators
 
-Test chuỗi như -a, !enabled, --value nếu DSL có cú pháp tương ứng. Cần xác định dấu âm là unary node hay một phần numeric token.
+Test sequences like `-a`, `!enabled`, `--value` if the DSL has corresponding syntax. Specify whether the minus sign is a unary node or part of a numeric token.
 
-## 7. Kiểm thử grammar lồng nhau
+## 7. Testing Nested Grammar Constructs
 
-DSL thường cho phép block, expression, list hoặc function call lồng nhau. Đây là vùng dễ phát sinh lỗi parse.
+DSLs often allow nested blocks, expressions, lists, or function calls. This is an area prone to parse bugs.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "api" {
@@ -434,83 +434,83 @@ service "api" {
 }
 ~~~
 
-Test cần xác nhận mỗi dấu ngoặc mở được ghép với đúng dấu đóng và node con nằm trong đúng parent.
+Tests need to verify each opening delimiter matches its corresponding closing delimiter and child nodes belong to the right parent.
 
-### 7.1. Nested block
+### 7.1. Nested blocks
 
-Tạo nhiều cấp block và xác nhận cây AST phản ánh chính xác quan hệ cha-con.
+Create multiple block levels and verify the AST accurately reflects parent-child relationships.
 
-### 7.2. Nested collection
+### 7.2. Nested collections
 
-Test list chứa map, map chứa list và collection lồng nhau theo mức grammar cho phép.
+Test lists containing maps, maps containing lists, and nested collections up to the depth allowed by the grammar.
 
 ### 7.3. Delimiter matching
 
-Kiểm tra ngoặc nhọn, ngoặc tròn, ngoặc vuông và separator. Thiếu hoặc thừa delimiter cần tạo diagnostic rõ.
+Check curly braces, parentheses, square brackets, and separators. Missing or extra delimiters must produce clear diagnostics.
 
 ### 7.4. Separator rules
 
-Nếu DSL dùng comma, newline hoặc semicolon để phân cách phần tử, test các trường hợp:
+If the DSL uses commas, newlines, or semicolons to separate elements, test cases for:
 
-- Separator bắt buộc.
-- Trailing separator được phép hay không.
-- Hai separator liên tiếp.
-- Separator trước dấu đóng.
-- Newline giữa expression.
+- Required separators.
+- Whether trailing separators are allowed.
+- Two consecutive separators.
+- A separator before a closing delimiter.
+- Newlines inside expressions.
 
-### 7.5. Empty construct
+### 7.5. Empty constructs
 
-Kiểm tra block rỗng, list rỗng, argument list rỗng và map rỗng theo grammar.
+Check empty blocks, empty lists, empty argument lists, and empty maps according to the grammar.
 
-## 8. Kiểm thử source hợp lệ
+## 8. Testing Valid Sources
 
-Positive tests xác nhận parser chấp nhận những chương trình nằm trong grammar.
+Positive tests confirm the parser accepts programs within the grammar.
 
-Một bộ test nên bao gồm:
+A test suite should include:
 
 - Minimal valid program.
-- Mỗi loại declaration.
-- Mỗi loại expression.
-- Block lồng nhau.
-- Comment và whitespace.
-- Literal và escape.
-- Import/include.
-- Annotation hoặc metadata.
-- Tính năng theo language version.
+- Each kind of declaration.
+- Each kind of expression.
+- Nested blocks.
+- Comments and whitespace.
+- Literals and escapes.
+- Imports/includes.
+- Annotations or metadata.
+- Language-version-specific features.
 
 ### 8.1. Minimal examples
 
-Ví dụ nhỏ nhất giúp cô lập production rule và dễ xác định regression.
+Minimal examples isolate production rules and make regressions easy to identify.
 
 ### 8.2. Representative examples
 
-Ví dụ gần với source thực tế giúp xác nhận các thành phần phối hợp đúng. Tuy nhiên, test nhỏ vẫn cần thiết để khi thất bại có thể khoanh vùng nhanh.
+Examples close to real-world sources verify components work together properly. However, small tests remain essential for fast isolation when a failure occurs.
 
-### 8.3. Corpus của chương trình hợp lệ
+### 8.3. Corpus of valid programs
 
-Có thể duy trì một corpus gồm các file DSL thực tế đã được review và dùng làm regression suite. Mỗi file cần có version grammar và kỳ vọng parse status.
+Maintain a corpus of reviewed real-world DSL files as a regression suite. Each file should specify its grammar version and expected parse status.
 
 ### 8.4. Versioned examples
 
-Nếu parser hỗ trợ nhiều language version, mỗi fixture nên chỉ rõ version. Không để test phụ thuộc vào default version ngầm.
+If the parser supports multiple language versions, each fixture should state its version explicitly. Do not let tests rely on an implicit default version.
 
-## 9. Kiểm thử source không hợp lệ
+## 9. Testing Invalid Sources
 
-Negative tests xác nhận parser từ chối cú pháp sai và không tạo ra kết quả nguy hiểm.
+Negative tests confirm the parser rejects invalid syntax and does not produce dangerous outputs.
 
-Các loại input:
+Input categories:
 
-- Thiếu keyword.
-- Thừa token.
-- Thiếu dấu đóng.
-- String chưa đóng.
-- Expression thiếu operand.
-- Separator sai.
-- Token không được hỗ trợ.
-- Declaration sai vị trí.
-- Construct không hợp lệ trong language version.
+- Missing keyword.
+- Extra token.
+- Missing closing delimiter.
+- Unterminated string.
+- Expression missing operand.
+- Invalid separator.
+- Unsupported token.
+- Misplaced declaration.
+- Construct invalid in the language version.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "api" {
@@ -518,33 +518,33 @@ service "api" {
 }
 ~~~
 
-Parser nên báo thiếu expression sau dấu bằng.
+The parser should report a missing expression after the equals sign.
 
-### 9.1. Một lỗi tại một thời điểm
+### 9.1. One error at a time
 
-Test đơn lỗi giúp xác định diagnostic mong đợi. Sau đó bổ sung test nhiều lỗi để kiểm tra recovery.
+Single-error tests establish expected diagnostics. Then add multi-error tests to verify recovery.
 
-### 9.2. Invalid token
+### 9.2. Invalid tokens
 
-Ký tự không thuộc grammar cần được nhận diện rõ. Lexer không nên âm thầm bỏ qua ký tự không hợp lệ.
+Characters outside the grammar must be clearly identified. The lexer should not silently skip invalid characters.
 
 ### 9.3. Unexpected end of input
 
-File bị cắt giữa string, block hoặc expression cần báo lỗi EOF phù hợp. Không được truy cập token ngoài giới hạn hoặc treo chờ thêm input trong API parse file hoàn chỉnh.
+Files truncated mid-string, mid-block, or mid-expression must report an appropriate EOF error. It must not read tokens out of bounds or hang waiting for more input in a complete-file parse API.
 
 ### 9.4. Trailing garbage
 
-Nếu chương trình hợp lệ kết thúc rồi còn token thừa, parser cần báo lỗi. Không nên parse prefix thành công và bỏ qua phần còn lại trừ khi API được thiết kế rõ là parse fragment.
+If a valid program ends and extra tokens follow, the parser must report an error. Do not successfully parse the prefix and ignore the rest unless the API is explicitly designed to parse fragments.
 
-### 9.5. Error message ổn định ở mức cần thiết
+### 9.5. Reasonably stable error messages
 
-Machine-readable error code và source range nên ổn định. Message text có thể được cải thiện, vì vậy test nên tránh phụ thuộc quá chặt vào toàn bộ câu chữ trừ khi wording là public contract.
+Machine-readable error codes and source ranges should be stable. Message text may be improved over time, so tests should avoid brittle dependence on exact wording unless wording is part of the public contract.
 
-## 10. Kiểm thử error recovery
+## 10. Testing Error Recovery
 
-Parser IDE hoặc compiler thường cần tiếp tục phân tích sau lỗi để hiển thị nhiều diagnostic. Đây là error recovery.
+IDE or compiler parsers often need to continue parsing after an error to display multiple diagnostics. This is error recovery.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "api" {
@@ -554,71 +554,71 @@ service "api" {
 }
 ~~~
 
-Parser có thể báo lỗi ở replicas nhưng vẫn nhận diện enabled và port.
+The parser can report an error on `replicas` while still recognizing `enabled` and `port`.
 
-### 10.1. Synchronization point
+### 10.1. Synchronization points
 
-Parser có thể phục hồi tại token như newline, semicolon, dấu đóng block hoặc keyword declaration. Test cần xác nhận recovery không nuốt mất declaration kế tiếp.
+The parser may recover at tokens such as newlines, semicolons, block closing braces, or declaration keywords. Tests must confirm recovery does not swallow the next declaration.
 
-### 10.2. Không tạo cascade diagnostics quá mức
+### 10.2. Avoiding excessive cascading diagnostics
 
-Một lỗi gốc có thể khiến parser báo hàng trăm lỗi phụ. Test nên xác nhận số lượng và vị trí diagnostics hợp lý, có giới hạn.
+One root error can cause the parser to emit hundreds of secondary errors. Tests should confirm the count and positions of diagnostics are reasonable and bounded.
 
 ### 10.3. Partial AST
 
-Nếu parser tạo AST không hoàn chỉnh, node lỗi cần được đánh dấu rõ như ErrorNode hoặc MissingExpression. Downstream không được coi node này là expression hợp lệ.
+If the parser builds an incomplete AST, erroneous nodes must be clearly marked such as `ErrorNode` or `MissingExpression`. Downstream stages must not treat these nodes as valid expressions.
 
-### 10.4. Recovery không thay đổi source
+### 10.4. Recovery does not mutate source
 
-Parser không nên âm thầm sửa source hoặc ghi lại file. Nếu có automatic fix, nó cần là một action riêng với edit range được mô tả.
+The parser must not silently fix source or rewrite files. If an automatic fix exists, it must be a separate action with a documented edit range.
 
 ### 10.5. IDE incremental parse
 
-Trong editor, source có thể tạm thời không hợp lệ khi người dùng đang gõ. Parser cần giữ cấu trúc đủ để diagnostics và completion tiếp tục hoạt động, đồng thời cập nhật khi source thay đổi.
+In an editor, source may temporarily be invalid while the user types. The parser needs to retain enough structure for diagnostics and completion to keep working, and update as the source changes.
 
-## 11. Kiểm thử source location và diagnostics
+## 11. Testing Source Locations and Diagnostics
 
-Source location rất quan trọng cho IDE, compiler error và toolchain. Parser cần gắn source span chính xác vào node và diagnostic.
+Source locations are critical for IDEs, compiler errors, and toolchains. The parser must attach accurate source spans to nodes and diagnostics.
 
-Thông tin thường gồm:
+Typical fields include:
 
-- File hoặc source ID.
+- File or source ID.
 - Start offset.
 - End offset.
-- Start line và column.
-- End line và column.
-- Related location.
-- Severity và diagnostic code.
+- Start line and column.
+- End line and column.
+- Related locations.
+- Severity and diagnostic code.
 
-### 11.1. Token location
+### 11.1. Token locations
 
-Kiểm tra token bắt đầu và kết thúc đúng vị trí, đặc biệt với tab, CRLF, Unicode và escape sequence.
+Verify tokens start and end at the right positions, especially with tabs, CRLF, Unicode, and escape sequences.
 
-### 11.2. Node span
+### 11.2. Node spans
 
-Một declaration span có thể bao gồm keyword, identifier và block. Test cần xác định range có bao gồm dấu đóng hay không theo contract của AST.
+A declaration span may include the keyword, identifier, and block. Tests need to check whether the range includes the closing delimiter per the AST contract.
 
-### 11.3. Error span
+### 11.3. Error spans
 
-Diagnostic nên highlight token gây lỗi hoặc vị trí cần có token. Với missing token, range có thể là zero-width insertion point.
+Diagnostics should highlight the offending token or where a token was expected. For missing tokens, the range can be a zero-width insertion point.
 
-### 11.4. Unicode offset
+### 11.4. Unicode offsets
 
-Một số runtime đếm UTF-16 code unit, một số API dùng Unicode code point hoặc UTF-8 byte offset. Cần thống nhất cách biểu diễn và test ký tự ngoài BMP để tránh highlight sai.
+Some runtimes count UTF-16 code units, while some APIs use Unicode code points or UTF-8 byte offsets. Representation must be consistent and tested with characters outside the BMP to avoid misaligned highlights.
 
 ### 11.5. Multiple source files
 
-Nếu DSL hỗ trợ import, source range cần giữ source ID của file gốc. Diagnostic trong module được import không nên bị gán nhầm vào file gọi import.
+If the DSL supports imports, source ranges must retain the original file's source ID. Diagnostics in an imported module must not be misattributed to the importing file.
 
 ### 11.6. Related diagnostics
 
-Với duplicate declaration hoặc unmatched delimiter, parser có thể chỉ ra cả vị trí hiện tại và vị trí liên quan. Test xác nhận related location trỏ đúng source.
+For duplicate declarations or unmatched delimiters, the parser can point to both the current location and the related location. Tests verify related locations point to the right source.
 
-## 12. Golden tests cho parse tree và AST
+## 12. Golden Tests for Parse Trees and ASTs
 
-Golden test lưu output chuẩn để so sánh với kết quả parser mới.
+Golden tests store canonical outputs to compare against new parser results.
 
-Ví dụ fixture:
+Example fixture:
 
 ~~~text
 Input:
@@ -633,55 +633,55 @@ VariableDeclaration(name="count")
       IntegerLiteral(3)
 ~~~
 
-### 12.1. Ưu điểm
+### 12.1. Advantages
 
-- Dễ xem thay đổi cấu trúc.
-- Phù hợp với grammar lớn.
-- Phát hiện regression trong node type hoặc source span.
-- Hữu ích khi parser được sinh từ grammar.
+- Easy to inspect structural changes.
+- Well-suited for large grammars.
+- Catches regressions in node types or source spans.
+- Useful when the parser is generated from a grammar.
 
-### 12.2. Rủi ro
+### 12.2. Risks
 
-Golden file có thể quá nhạy với thay đổi không thuộc contract, như formatting hoặc internal node name. Cần serialize AST theo một representation ổn định dành riêng cho test.
+Golden files can be overly sensitive to non-contract changes such as formatting or internal node names. Serialize the AST using a stable representation dedicated to testing.
 
-### 12.3. Review golden diff
+### 12.3. Reviewing golden diffs
 
-Khi golden output thay đổi, reviewer cần xác định thay đổi là:
+When golden output changes, reviewers need to determine whether the change is:
 
-- Cải tiến parser có chủ đích.
-- Thay đổi grammar.
-- Thay đổi AST schema.
-- Regression.
-- Chỉ là khác biệt formatting.
+- An intentional parser improvement.
+- A grammar change.
+- An AST schema change.
+- A regression.
+- Merely a formatting difference.
 
-Không nên tự động cập nhật mọi golden file chỉ để làm CI xanh.
+Do not automatically update all golden files just to turn CI green.
 
-### 12.4. Golden diagnostic
+### 12.4. Golden diagnostics
 
-Có thể snapshot diagnostic code, severity, source range và related locations. Nên tránh snapshot stack trace hoặc message nội bộ không ổn định.
+Diagnostic codes, severities, source ranges, and related locations can be snapshotted. Avoid snapshotting stack traces or unstable internal messages.
 
-## 13. Property-based testing cho parser
+## 13. Property-Based Testing for Parsers
 
-Property-based testing tạo nhiều input theo generator và xác nhận các tính chất tổng quát thay vì chỉ kiểm tra một vài ví dụ cố định.
+Property-based testing generates many inputs via generators and verifies general properties rather than checking only a few fixed examples.
 
-Các property hữu ích:
+Useful properties:
 
-- Parse rồi pretty-print rồi parse lại giữ cùng AST semantics.
-- Mọi source hợp lệ được sinh bởi AST generator đều parse thành công.
-- Parser không crash với bất kỳ byte sequence nào trong giới hạn test.
-- Thêm comment hoặc whitespace ở vị trí được phép không đổi AST semantics.
-- Thay đổi tên identifier không làm đổi cấu trúc node.
-- Parse cùng source nhiều lần cho cùng kết quả.
+- Parse, pretty-print, then parse again preserves AST semantics.
+- Every valid source generated by an AST generator parses successfully.
+- The parser does not crash on any byte sequence within test limits.
+- Adding comments or whitespace at allowed locations does not change AST semantics.
+- Renaming an identifier does not change node structure.
+- Parsing the same source multiple times produces identical results.
 
-### 13.1. Generate AST rồi serialize
+### 13.1. Generating ASTs then serializing
 
-Một cách test mạnh:
+A strong test approach:
 
-1. Sinh AST hợp lệ theo model.
-2. Pretty-printer tạo source.
-3. Parser đọc source.
-4. Chuẩn hóa AST trước và sau.
-5. So sánh semantics.
+1. Generate a valid AST from a model.
+2. Pretty-print to create source.
+3. Parse the source.
+4. Normalize the AST before and after.
+5. Compare semantics.
 
 ~~~text
 AST generator
@@ -702,29 +702,29 @@ Parsed AST
 Semantic comparison
 ~~~
 
-Nếu thất bại, property framework có thể shrink input để tìm ví dụ nhỏ nhất tái hiện bug.
+If it fails, the property framework can shrink the input to find the smallest case reproducing the bug.
 
-### 13.2. Generate source từ grammar
+### 13.2. Generating source from the grammar
 
-Grammar-based generator tạo token và production hợp lệ. Nó giúp khám phá tổ hợp syntax mà developer ít nghĩ tới.
+A grammar-based generator produces valid tokens and productions. It helps explore syntax combinations developers rarely think of.
 
-### 13.3. Invalid mutation
+### 13.3. Invalid mutations
 
-Từ một source hợp lệ, thay đổi một token, xóa delimiter hoặc đổi separator để tạo source gần hợp lệ nhưng sai. Điều này rất hữu ích cho negative tests.
+Starting from a valid source, change a token, remove a delimiter, or alter a separator to create a near-valid but erroneous source. This is very useful for negative tests.
 
 ### 13.4. Shrinking
 
-Khi input lớn gây lỗi, shrinking loại bỏ declaration, expression hoặc token không cần thiết cho đến khi còn một trường hợp tối giản.
+When a large input fails, shrinking removes unnecessary declarations, expressions, or tokens until a minimal case remains.
 
-### 13.5. Seed và reproducibility
+### 13.5. Seeds and reproducibility
 
-Ghi seed và minimized input để tái hiện lỗi. Không dựa vào random test không có seed vì bug có thể khó tái hiện trong CI.
+Record the seed and minimized input to reproduce failures. Do not rely on unseeded random tests because bugs can be hard to reproduce in CI.
 
-## 14. Fuzz testing
+## 14. Fuzz Testing
 
-Fuzzing đưa lượng lớn input được tạo tự động vào parser để tìm crash, hang, memory exhaustion hoặc trạng thái nội bộ bất thường.
+Fuzzing feeds large volumes of automatically generated inputs to the parser to uncover crashes, hangs, memory exhaustion, or abnormal internal states.
 
-Các chiến lược:
+Strategies:
 
 - Byte-level fuzzing.
 - Token-level fuzzing.
@@ -734,187 +734,187 @@ Các chiến lược:
 
 ### 14.1. Byte-level fuzzing
 
-Sinh byte sequence ngẫu nhiên để kiểm tra lexer và parser không crash với encoding hoặc ký tự bất thường.
+Generate random byte sequences to verify the lexer and parser do not crash on unusual encodings or characters.
 
 ### 14.2. Grammar-based fuzzing
 
-Sinh source dựa trên grammar để tạo input có cấu trúc sâu và nhiều tổ hợp hợp lệ.
+Generate sources based on the grammar to produce deeply structured inputs and diverse valid combinations.
 
 ### 14.3. Mutation fuzzing
 
-Bắt đầu từ corpus source thật rồi thay đổi byte, token, delimiter, literal hoặc vị trí comment.
+Start from a real source corpus and mutate bytes, tokens, delimiters, literals, or comment positions.
 
 ### 14.4. Fuzz harness
 
-Harness nên gọi parser trong giới hạn thời gian và memory. Một input không được phép làm cả fuzzing worker treo vô hạn.
+The harness should invoke the parser under time and memory bounds. One input must not be allowed to hang a fuzzing worker indefinitely.
 
-### 14.5. Crash và hang
+### 14.5. Crashes and hangs
 
-Ghi nhận:
+Record:
 
-- Input gây lỗi.
+- Failing input.
 - Seed.
-- Stack trace hoặc crash signature nội bộ.
-- Thời gian chạy.
+- Stack trace or internal crash signature.
+- Execution duration.
 - Peak memory.
 - Parser version.
 
 ### 14.6. Corpus management
 
-Giữ các input đã tìm ra bug như regression corpus. Loại bỏ duplicate nhưng không xóa mẫu nhỏ có khả năng phát hiện một class lỗi riêng.
+Keep bug-triggering inputs as a regression corpus. Deduplicate without deleting small samples capable of detecting distinct bug classes.
 
-### 14.7. Security boundary
+### 14.7. Security boundaries
 
-Fuzzing parser không nên chạy với secret production hoặc filesystem/network capability rộng. Dùng process/container cô lập.
+Parser fuzzing should not run with production secrets or broad filesystem/network capabilities. Use isolated processes/containers.
 
-## 15. Differential testing
+## 15. Differential Testing
 
-Differential testing so sánh kết quả của hai implementation độc lập trên cùng input.
+Differential testing compares results of two independent implementations on the same input.
 
-Ví dụ:
+Examples:
 
-- Parser hand-written và parser generated từ grammar.
-- Parser phiên bản mới và phiên bản cũ.
-- Parser của compiler và parser trong editor.
-- Hai backend parser hỗ trợ cùng language version.
+- Hand-written parser and grammar-generated parser.
+- New parser version and old parser version.
+- Compiler parser and editor parser.
+- Two backend parsers supporting the same language version.
 
-Nếu kết quả khác nhau, cần xác định implementation nào phù hợp specification.
+If results differ, determine which implementation conforms to the specification.
 
-### 15.1. Normalize trước khi so sánh
+### 15.1. Normalizing before comparing
 
-Hai parser có thể tạo AST khác về node trung gian hoặc source metadata nhưng cùng semantics. Cần normalize hoặc so sánh một representation chung.
+Two parsers may produce ASTs that differ in intermediate nodes or source metadata while sharing the same semantics. Normalize or compare a common representation.
 
-### 15.2. Không dùng majority vote thay specification
+### 15.2. Do not use majority vote instead of specification
 
-Nếu hai parser đồng ý và một parser khác biệt, hai parser kia vẫn có thể cùng sai. Grammar và language contract mới là chuẩn cuối cùng.
+If two parsers agree and one differs, the two agreeing parsers can still both be wrong. The grammar and language contract remain the ultimate authority.
 
 ### 15.3. Version comparison
 
-Differential test giữa parser version cũ và mới hữu ích khi thay grammar. Các khác biệt cần được phân loại là thay đổi có chủ đích, bug fix hay breaking change.
+Differential testing between old and new parser versions is useful when modifying the grammar. Differences must be classified as intentional changes, bug fixes, or breaking changes.
 
-## 16. Metamorphic testing
+## 16. Metamorphic Testing
 
-Metamorphic testing xác định cách kết quả phải thay đổi khi input được biến đổi theo một quy tắc đã biết.
+Metamorphic testing defines how results must change when the input is transformed by a known rule.
 
-Ví dụ:
+Examples:
 
-- Thêm whitespace hợp lệ không đổi AST semantics.
-- Thêm comment không đổi AST semantics.
-- Thêm parentheses quanh expression không đổi grouping nếu parentheses không thay đổi precedence.
-- Đổi tên một identifier không đổi loại node.
-- Đổi newline LF sang CRLF không đổi semantics.
+- Adding valid whitespace does not change AST semantics.
+- Adding comments does not change AST semantics.
+- Adding parentheses around an expression does not change grouping if parentheses do not alter precedence.
+- Renaming an identifier does not change node kinds.
+- Changing LF newlines to CRLF does not change semantics.
 
-### 16.1. Whitespace transformation
+### 16.1. Whitespace transformations
 
-Tạo nhiều biến thể spacing và newline cho cùng source. Parse result sau khi bỏ source span cần tương đương.
+Generate multiple spacing and newline variants for the same source. Parse results after stripping source spans must be equivalent.
 
 ### 16.2. Comment insertion
 
-Chèn comment tại vị trí được grammar cho phép. Kiểm tra comment không bị đưa nhầm vào expression hoặc làm mất token lân cận.
+Insert comments at positions allowed by the grammar. Verify comments are not misparsed into expressions or cause adjacent tokens to be lost.
 
-### 16.3. Parentheses transformation
+### 16.3. Parentheses transformations
 
-Thêm ngoặc không cần thiết quanh một expression. Cần so sánh AST sau khi loại ParenthesizedExpression node nếu AST giữ node này.
+Add redundant parentheses around an expression. Compare ASTs after removing `ParenthesizedExpression` nodes if the AST retains them.
 
-### 16.4. Formatting transformation
+### 16.4. Formatting transformations
 
-Pretty-printer có thể thay đổi indentation và line break nhưng không được đổi semantics.
+A pretty-printer may change indentation and line breaks but must not change semantics.
 
-### 16.5. Metamorphic relation cần được chứng minh
+### 16.5. Metamorphic relations must be justified
 
-Không phải mọi biến đổi hình thức đều bảo toàn semantics. Ví dụ newline có thể kết thúc statement trong một số DSL. Chỉ dùng transformation được grammar xác nhận là tương đương.
+Not every syntactic transformation preserves semantics. For instance, newlines may terminate statements in some DSLs. Use only transformations confirmed as equivalent by the grammar.
 
-## 17. Kiểm thử parser generator và grammar changes
+## 17. Testing Parser Generators and Grammar Changes
 
-Một số DSL dùng parser generator như ANTLR, JavaCC, yacc/bison hoặc parser combinator. Khi grammar thay đổi, cần test cả generated parser và integration với AST builder.
+Some DSLs use parser generators such as ANTLR, JavaCC, yacc/bison, or parser combinators. When the grammar changes, test both the generated parser and integration with the AST builder.
 
-### 17.1. Grammar compile
+### 17.1. Grammar compilation
 
-CI cần xác nhận grammar file được parser generator xử lý thành công và không có conflict ngoài dự kiến.
+CI must verify the grammar file is processed successfully by the parser generator without unexpected conflicts.
 
-### 17.2. Ambiguity và conflict
+### 17.2. Ambiguities and conflicts
 
-Parser generator có thể báo shift/reduce hoặc reduce/reduce conflict. Nếu conflict được chấp nhận, cần hiểu precedence resolution và có test cho các trường hợp liên quan.
+The parser generator may report shift/reduce or reduce/reduce conflicts. If a conflict is accepted, understand the precedence resolution and write tests for the corresponding cases.
 
 ### 17.3. Generated parser consistency
 
-Generated source cần được cập nhật đúng với grammar version. Nếu generated code được commit, test cần phát hiện file sinh ra đã stale.
+Generated sources must stay up to date with the grammar version. If generated code is committed, tests must detect stale generated files.
 
-### 17.4. Semantic action
+### 17.4. Semantic actions
 
-Nếu grammar có embedded action, test cần xác nhận action không gây side effect bất ngờ và tạo AST đúng. Có thể tách grammar recognition khỏi AST construction để dễ test hơn.
+If the grammar has embedded actions, tests must confirm actions do not cause unexpected side effects and build the right AST. Decoupling grammar recognition from AST construction can make testing easier.
 
-### 17.5. Parser combinator
+### 17.5. Parser combinators
 
-Với parser combinator, test cần bao phủ backtracking, cut/commit behavior, error labeling và complexity của alternative. Một số combinator có thể thử lại nhiều nhánh và gây thời gian tăng mạnh.
+With parser combinators, tests need to cover backtracking, cut/commit behavior, error labeling, and alternative complexity. Some combinators may retry many branches and cause steep runtime growth.
 
-## 18. Kiểm thử ambiguity và disambiguation
+## 18. Testing Ambiguity and Disambiguation
 
-Grammar mơ hồ có thể khiến cùng source được hiểu theo nhiều cách hoặc phụ thuộc thứ tự rule.
+Ambiguous grammars can cause the same source to be interpreted in multiple ways or depend on rule ordering.
 
-Ví dụ:
+Example:
 
 ~~~text
 value = a + b * c
 ~~~
 
-Nếu grammar không định nghĩa precedence, parser generator hoặc implementation có thể chọn grouping không mong muốn.
+If the grammar does not define precedence, the parser generator or implementation may choose an unintended grouping.
 
 ### 18.1. Dangling else
 
-Ngôn ngữ có if lồng nhau cần quy định else gắn với if nào. Test phải xác nhận quy tắc đã chọn.
+Languages with nested `if` statements must specify which `if` an `else` binds to. Tests must verify the chosen rule.
 
-### 18.2. Identifier và keyword
+### 18.2. Identifiers and keywords
 
-Test tên giống hoặc chứa keyword để xác nhận tokenization. Ví dụ serviceName có được xem là identifier hay bị tách thành service và Name.
+Test names resembling or containing keywords to verify tokenization. For example, whether `serviceName` is treated as an identifier or split into `service` and `Name`.
 
-### 18.3. Generic và comparison
+### 18.3. Generics and comparisons
 
-Nếu DSL có generic syntax dùng dấu ngoặc nhọn và comparison dùng dấu nhỏ/lớn, cần test các trường hợp parser có thể nhầm.
+If the DSL uses angle brackets for generics and less-than/greater-than for comparisons, test cases where the parser might confuse them.
 
 ### 18.4. Newline sensitivity
 
-Nếu newline có ý nghĩa phân cách statement, grammar cần xác định khi nào newline được phép bên trong expression hoặc argument list.
+If newlines act as statement separators, the grammar must define when newlines are allowed inside expressions or argument lists.
 
 ### 18.5. Explicit disambiguation
 
-Có thể dùng parentheses, keyword hoặc separator để loại ambiguity. Test nên bảo vệ cả cú pháp hợp lệ và diagnostic khi thiếu disambiguation.
+Parentheses, keywords, or separators can eliminate ambiguity. Tests should protect both valid syntax and diagnostics when disambiguation is missing.
 
-## 19. Kiểm thử incremental parser
+## 19. Testing Incremental Parsers
 
-Editor thường không parse lại toàn bộ file sau mỗi ký tự. Incremental parser cập nhật parse tree khi source thay đổi.
+Editors typically do not re-parse the entire file on every keystroke. An incremental parser updates the parse tree when the source changes.
 
-### 19.1. Edit sequence
+### 19.1. Edit sequences
 
-Test có thể mô phỏng:
+Tests can simulate:
 
-1. Parse source ban đầu.
-2. Chèn một ký tự.
-3. Xóa delimiter.
-4. Hoàn thiện expression.
-5. So sánh incremental result với full parse result.
+1. Parse initial source.
+2. Insert a character.
+3. Delete a delimiter.
+4. Complete the expression.
+5. Compare incremental result with full parse result.
 
 ### 19.2. Tree reuse
 
-Incremental parser có thể tái sử dụng subtree không bị ảnh hưởng. Test cần xác nhận node reuse không làm giữ source range hoặc parent reference cũ.
+Incremental parsers may reuse unaffected subtrees. Tests must confirm node reuse does not retain stale source ranges or parent references.
 
-### 19.3. Invalid intermediate state
+### 19.3. Invalid intermediate states
 
-Trong lúc gõ, source có thể tạm thời thiếu dấu ngoặc hoặc expression. Parser cần trả partial tree và diagnostic, không crash.
+While typing, source may temporarily lack closing delimiters or expressions. The parser must return a partial tree and diagnostics without crashing.
 
-### 19.4. Equivalence với full parse
+### 19.4. Equivalence with full parse
 
-Sau một chuỗi edit, incremental parse tree cần tương đương full parse của source cuối cùng theo semantics và source locations.
+After a sequence of edits, the incremental parse tree must match a full parse of the final source in semantics and source locations.
 
 ### 19.5. Cancellation
 
-Editor có thể gửi request parse mới trước khi request cũ kết thúc. Parser cũ nên hỗ trợ cancellation để không tích lũy công việc lỗi thời.
+An editor may send a new parse request before the previous one finishes. The older parser invocation should support cancellation so stale work does not accumulate.
 
-## 20. Kiểm thử performance và resource behavior
+## 20. Testing Performance and Resource Behavior
 
-Parser cần được kiểm thử về hiệu năng vì input hợp lệ hoặc độc hại có thể tạo chi phí lớn.
+Parsers must be tested for performance because valid or malicious inputs can incur high costs.
 
-Các chỉ số:
+Metrics:
 
 - Throughput.
 - Parse latency.
@@ -924,80 +924,80 @@ Các chỉ số:
 - Allocation count.
 - Garbage collection time.
 - Error recovery cost.
-- Scaling theo source size.
+- Scaling with source size.
 
 ### 20.1. Linear scaling
 
-Với grammar và input class phù hợp, parse time thường nên tăng gần tuyến tính theo kích thước source. Không nên giả định mọi grammar có complexity tuyến tính; benchmark cần theo dõi các pattern có thể gây backtracking.
+For appropriate grammars and input classes, parse time should generally scale near linearly with source size. Do not assume every grammar has linear complexity; benchmarks should watch for backtracking-prone patterns.
 
-### 20.2. Worst-case input
+### 20.2. Worst-case inputs
 
-Test nesting sâu, nhiều alternative, identifier dài, string dài và nhiều lỗi liên tiếp.
+Test deep nesting, many alternatives, long identifiers, long strings, and many consecutive errors.
 
 ### 20.3. Backtracking
 
-Parser có backtracking cần test input khiến nhiều alternative thất bại gần cuối. Tránh grammar hoặc parser design có exponential behavior.
+Parsers with backtracking must be tested on inputs causing many alternatives to fail near the end. Avoid grammar or parser designs with exponential behavior.
 
 ### 20.4. Resource limits
 
-Kiểm tra max input bytes, token count, nesting depth, AST nodes và parse deadline. Khi vượt ngưỡng, parser phải dừng có kiểm soát.
+Test max input bytes, token count, nesting depth, AST nodes, and parse deadlines. When thresholds are exceeded, the parser must stop gracefully.
 
-### 20.5. Benchmark không phải correctness test
+### 20.5. Benchmarks are not correctness tests
 
-Benchmark đo xu hướng và regression hiệu năng; unit test xác nhận kết quả đúng. Không nên để test thời gian quá chặt trên shared CI vì scheduler và máy chạy có thể khác nhau.
+Benchmarks measure performance trends and regressions; unit tests verify correctness. Do not enforce overly tight timing assertions on shared CI because schedulers and runners vary.
 
-## 21. Kiểm thử Unicode, encoding và newline
+## 21. Testing Unicode, Encoding, and Newlines
 
-Source DSL thường được lưu UTF-8 nhưng toolchain có thể nhận nhiều encoding hoặc newline style.
+DSL source is usually saved as UTF-8, though toolchains may receive multiple encodings or newline styles.
 
-Các trường hợp:
+Cases:
 
-- UTF-8 có hoặc không có BOM.
-- LF và CRLF.
-- Tab và space.
+- UTF-8 with or without BOM.
+- LF and CRLF.
+- Tabs and spaces.
 - Unicode combining characters.
-- Ký tự ngoài BMP.
-- Invalid UTF-8 sequence.
-- Zero-width character.
-- Non-breaking space.
-- Bidirectional control character.
+- Characters outside the BMP.
+- Invalid UTF-8 sequences.
+- Zero-width characters.
+- Non-breaking spaces.
+- Bidirectional control characters.
 
 ### 21.1. Encoding contract
 
-Xác định parser chỉ nhận UTF-8 hay hỗ trợ encoding khác. Nếu input sai encoding, báo lỗi rõ thay vì thay ký tự im lặng.
+Specify whether the parser only accepts UTF-8 or supports other encodings. On malformed encoding, report a clear error instead of silently substituting characters.
 
 ### 21.2. Normalization
 
-Unicode có thể có nhiều chuỗi code point biểu diễn cùng ký tự nhìn thấy. Nếu identifier cần normalization, specification phải nêu rõ form và tác động đến name equality.
+Unicode may have multiple code point sequences representing the same visual character. If identifiers require normalization, the specification must state the form and its effect on name equality.
 
 ### 21.3. Confusable characters
 
-Ký tự trông giống nhau từ nhiều script có thể gây nhầm tên. Một số DSL có thể cảnh báo hoặc giới hạn identifier script. Đây là chính sách language/security riêng và cần test.
+Visually similar characters from different scripts can cause name confusion. Some DSLs warn or restrict identifier scripts. This is a distinct language/security policy and needs testing.
 
 ### 21.4. Bidirectional controls
 
-Control character có thể làm source hiển thị khác thứ tự đọc. Tooling có thể cảnh báo hoặc hiển thị escaped representation trong diagnostics.
+Control characters can cause source to display in a different reading order. Tooling can warn or show escaped representations in diagnostics.
 
-### 21.5. Source column
+### 21.5. Source columns
 
-Test location với tab, emoji và combining character để bảo đảm editor highlight đúng. Cần phân biệt visual column với code unit offset.
+Test locations with tabs, emojis, and combining characters to ensure accurate editor highlighting. Distinguish visual columns from code unit offsets.
 
-## 22. Kiểm thử comment, documentation và annotation
+## 22. Testing Comments, Documentation, and Annotations
 
-Comment thường bị bỏ qua trong AST semantics nhưng có thể ảnh hưởng formatter hoặc documentation generator.
+Comments are usually ignored in AST semantics but can affect formatters or documentation generators.
 
-Test:
+Tests:
 
-- Comment dòng.
-- Comment block.
-- Comment lồng nhau nếu hỗ trợ.
-- Comment chứa delimiter.
-- Documentation comment gắn declaration.
-- Annotation trước declaration.
-- Annotation sai vị trí.
-- Comment ở cuối file.
+- Line comments.
+- Block comments.
+- Nested comments if supported.
+- Comments containing delimiters.
+- Documentation comments attached to declarations.
+- Annotations before declarations.
+- Misplaced annotations.
+- Comments at EOF.
 
-Ví dụ:
+Example:
 
 ~~~text
 /// Service that processes orders.
@@ -1007,41 +1007,41 @@ service "orders-api" {
 }
 ~~~
 
-Nếu comment hoặc annotation được giữ trong AST, test cần xác nhận attachment đúng declaration.
+If comments or annotations are retained in the AST, tests must confirm attachment to the right declaration.
 
-## 23. Kiểm thử import, include và module syntax
+## 23. Testing Import, Include, and Module Syntax
 
-Parser có thể đọc cú pháp import:
+The parser may read import syntax:
 
 ~~~text
 import "modules/network.dsl"
 ~~~
 
-Parser chỉ xác nhận cấu trúc import. File có tồn tại và có được phép truy cập hay không thuộc module resolver hoặc loader.
+The parser only validates import syntax structure. Whether the file exists and is accessible belongs to the module resolver or loader.
 
 ### 23.1. Import syntax
 
-Kiểm tra string path, alias, version constraint và import modifier nếu grammar hỗ trợ.
+Check string paths, aliases, version constraints, and import modifiers if supported by the grammar.
 
 ### 23.2. Import placement
 
-Nếu import chỉ được phép ở đầu module, parser hoặc semantic checker cần xác định và test quy tắc đó.
+If imports are only allowed at the top of a module, the parser or semantic checker must enforce and test that rule.
 
-### 23.3. Duplicate import
+### 23.3. Duplicate imports
 
-Parser có thể tạo nhiều import declaration; resolver mới quyết định deduplicate hoặc báo lỗi theo semantics. Test phải phân biệt hai lớp.
+The parser may create multiple import declarations; the resolver decides whether to deduplicate or report an error per semantics. Tests must separate the two layers.
 
 ### 23.4. Source mapping
 
-Declaration đến từ imported file phải giữ source identity của file đó.
+Declarations coming from an imported file must keep that file's source identity.
 
-### 23.5. Không truy cập filesystem trong parser unit test
+### 23.5. Avoid filesystem access in parser unit tests
 
-Parser nên nhận token/source đã có. File loading là trách nhiệm riêng, giúp unit test parser deterministic và không phụ thuộc filesystem.
+The parser should receive pre-loaded tokens or source text. File loading is a separate responsibility, keeping parser unit tests deterministic and independent of the filesystem.
 
-## 24. Test architecture và tổ chức test suite
+## 24. Test Architecture and Suite Organization
 
-Một parser test suite có thể chia theo tầng:
+A parser test suite can be organized by layer:
 
 ~~~text
 parser-tests/
@@ -1076,31 +1076,31 @@ parser-tests/
         deep-nesting
 ~~~
 
-Đây là cách tổ chức minh họa. Có thể nhóm theo module hoặc grammar rule của dự án.
+This is an illustrative layout. You can group by project module or grammar rule.
 
-### 24.1. Test fixture nhỏ
+### 24.1. Small test fixtures
 
-Mỗi fixture nên tập trung vào một rule hoặc một behavior để dễ hiểu và debug.
+Each fixture should focus on one rule or behavior to stay readable and easy to debug.
 
-### 24.2. Shared assertion
+### 24.2. Shared assertions
 
-Tạo helper so sánh AST đã chuẩn hóa, diagnostic code và source range. Helper không nên che giấu khác biệt quan trọng.
+Create helpers to compare normalized ASTs, diagnostic codes, and source ranges. Helpers must not hide important differences.
 
-### 24.3. Corpus regression
+### 24.3. Regression corpus
 
-Lưu input từng gây bug. Mỗi bug parser được sửa nên có regression fixture nhỏ nhất có thể.
+Save inputs that previously caused bugs. Each fixed parser bug should have the smallest possible regression fixture.
 
 ### 24.4. Test naming
 
-Tên test nên nêu grammar construct và expected behavior, ví dụ parses_nested_map_value hoặc reports_missing_closing_brace.
+Test names should state the grammar construct and expected behavior, such as `parses_nested_map_value` or `reports_missing_closing_brace`.
 
-### 24.5. Deterministic test
+### 24.5. Deterministic tests
 
-Tránh test phụ thuộc thứ tự file, timezone, locale hoặc random seed không cố định. Parser output phải deterministic theo contract.
+Avoid tests depending on file order, timezone, locale, or unfixed random seeds. Parser output must be deterministic per contract.
 
-## 25. Ví dụ unit test parser
+## 25. Parser Unit Test Examples
 
-Ví dụ pseudocode theo phong cách Java:
+Java-style pseudocode example:
 
 ~~~java
 @Test
@@ -1118,9 +1118,9 @@ void parsesArithmeticWithMultiplicationPrecedence() {
 }
 ~~~
 
-Test này kiểm tra AST structure. Nếu chỉ assert parse success, lỗi precedence sẽ không bị phát hiện.
+This test verifies AST structure. If it only asserted parse success, precedence bugs would go undetected.
 
-### 25.1. Test invalid input
+### 25.1. Testing invalid input
 
 ~~~java
 @Test
@@ -1133,7 +1133,7 @@ void reportsMissingExpressionAfterAssignment() {
 }
 ~~~
 
-### 25.2. Test source range
+### 25.2. Testing source range
 
 ~~~java
 @Test
@@ -1149,9 +1149,9 @@ void pointsToUnexpectedToken() {
 }
 ~~~
 
-Offset trong ví dụ phụ thuộc quy ước của test harness và cách đếm ký tự. Test thực tế nên dùng source map helper để tránh nhầm byte với UTF-16 offset.
+The offset in this example depends on the test harness convention and character counting method. Real tests should use a source map helper to avoid confusing bytes with UTF-16 offsets.
 
-### 25.3. Test recovery
+### 25.3. Testing recovery
 
 ~~~java
 @Test
@@ -1168,11 +1168,11 @@ void continuesAfterMalformedAttribute() {
 }
 ~~~
 
-Đây là test cho parser hỗ trợ partial AST. Nếu contract của parser là fail-fast, expected behavior sẽ khác.
+This tests a parser that supports partial ASTs. If the parser contract is fail-fast, expected behavior differs.
 
-## 26. Ví dụ property test cho round-trip
+## 26. Round-Trip Property Test Example
 
-Một property test có thể kiểm tra pretty-printer và parser:
+A property test can verify the pretty-printer and parser together:
 
 ~~~text
 property "pretty printed AST parses back to equivalent AST":
@@ -1183,104 +1183,104 @@ property "pretty printed AST parses back to equivalent AST":
         assert normalize(parsed.ast) == normalize(ast)
 ~~~
 
-### 26.1. Normalize
+### 26.1. Normalization
 
-Normalization có thể loại bỏ:
+Normalization can strip:
 
-- Parentheses node không có semantics riêng.
-- Source location.
-- Trivia không được giữ trong AST.
-- Internal node ID.
+- Parentheses nodes without distinct semantics.
+- Source locations.
+- Trivia not retained in the AST.
+- Internal node IDs.
 
-Không loại bỏ thông tin có ảnh hưởng semantics như thứ tự list hoặc associativity.
+Do not strip information affecting semantics such as list order or associativity.
 
 ### 26.2. Generator constraints
 
-Generator phải tuân thủ grammar và giới hạn resource. Nếu sinh expression quá sâu, property test có thể chỉ kiểm tra limit behavior thay vì round-trip thông thường.
+The generator must obey the grammar and resource bounds. If generating expressions that are too deep, the property test may verify limit behavior rather than normal round-tripping.
 
 ### 26.3. Shrinking
 
-Khi property fail, framework nên rút gọn AST và source. Lưu minimized case vào regression corpus.
+When a property fails, the framework should shrink the AST and source. Save the minimized case into the regression corpus.
 
-## 27. Parser test trong CI
+## 27. Parser Tests in CI
 
-Parser test thường chạy ở mỗi pull request vì thời gian tương đối thấp và lỗi ảnh hưởng rộng.
+Parser tests typically run on every pull request because runtime is relatively low and failures have wide impact.
 
-Một pipeline có thể:
+A pipeline can:
 
-1. Compile parser và grammar.
-2. Chạy lexer unit tests.
-3. Chạy parser positive/negative tests.
-4. Chạy AST golden tests.
-5. Chạy diagnostic tests.
-6. Chạy property tests với seed cố định.
-7. Chạy fuzz smoke tests có thời lượng giới hạn.
-8. Chạy performance benchmark định kỳ hoặc trên thay đổi quan trọng.
+1. Compile the parser and grammar.
+2. Run lexer unit tests.
+3. Run positive/negative parser tests.
+4. Run AST golden tests.
+5. Run diagnostic tests.
+6. Run property tests with a fixed seed.
+7. Run time-bounded fuzz smoke tests.
+8. Run performance benchmarks periodically or on major changes.
 
-### 27.1. Pull request gate
+### 27.1. Pull request gates
 
-Các test deterministic và regression nên là required checks. Fuzzing dài và benchmark có thể chạy theo lịch hoặc trên dedicated runner.
+Deterministic and regression tests should be required checks. Long fuzzing runs and benchmarks can run on a schedule or on dedicated runners.
 
-### 27.2. Grammar change review
+### 27.2. Grammar change reviews
 
-Khi sửa grammar, pull request nên kèm:
+When modifying the grammar, a pull request should include:
 
-- Lý do thay đổi.
-- Source trước/sau.
-- AST difference.
+- Rationale for the change.
+- Before/after sources.
+- AST differences.
 - Compatibility impact.
 - Updated fixtures.
-- Parser generator conflict report nếu có.
+- Parser generator conflict report, if any.
 
 ### 27.3. Versioned test matrix
 
-Nếu hỗ trợ nhiều language version, CI có thể chạy corpus tương ứng cho từng version và xác nhận deprecation behavior.
+If supporting multiple language versions, CI can run the corresponding corpus for each version and verify deprecation behavior.
 
-### 27.4. Reproducible failure
+### 27.4. Reproducible failures
 
-Fuzz failure cần publish seed và minimized input để CI hoặc developer có thể chạy lại.
+Fuzz failures should publish the seed and minimized input so CI or developers can rerun them.
 
-## 28. Các lỗi thường gặp khi kiểm thử parser
+## 28. Common Mistakes in Parser Testing
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ kiểm tra parse success | Không phát hiện AST sai | So sánh cấu trúc AST |
-| Chỉ test source hợp lệ | Parser có thể crash với input sai | Bổ sung negative và fuzz tests |
-| Expected AST sinh bằng parser đang test | Bug có thể tự xác nhận | Dùng expected độc lập |
-| Không test precedence | Expression được nhóm sai | Test từng nhóm operator |
-| Không test associativity | AST sai khi chain operator | Dùng ví dụ nhiều toán hạng |
-| Snapshot toàn bộ output không chuẩn hóa | Test dễ vỡ vì thay đổi nội bộ | Stable AST representation |
-| Không test source range | IDE highlight sai | Kiểm tra offset và Unicode |
-| Recovery nuốt declaration sau lỗi | Mất diagnostics và code completion | Test synchronization point |
-| Fuzz không có timeout | Fuzzer có thể treo | Worker isolation và deadline |
-| Không lưu fuzz regression | Bug cũ tái xuất hiện | Giữ minimized corpus |
-| Parser unit test đọc file thật | Test chậm và không deterministic | Tách loader khỏi parser |
-| Bỏ qua language version | Source cũ thay đổi semantics | Versioned grammar fixtures |
-| Test performance trên runner nhiễu | Kết quả không ổn định | Benchmark riêng và theo dõi xu hướng |
-| Cập nhật golden tự động không review | Che giấu breaking change | Review semantic diff |
-| Chỉ test parser generator output | Không kiểm tra AST builder và integration | Test toàn pipeline parser-to-AST |
+| Checking only parse success | Wrong AST goes undetected | Compare AST structures |
+| Testing only valid sources | Parser may crash on invalid inputs | Add negative and fuzz tests |
+| Generating expected AST using the parser under test | Bugs can self-validate | Use independent expectations |
+| Not testing precedence | Expressions group wrongly | Test each operator group |
+| Not testing associativity | Wrong AST when chaining operators | Use multi-operand examples |
+| Snapshotting unnormalized full output | Tests break on internal changes | Use a stable AST representation |
+| Not testing source ranges | IDE highlighting is off | Check offsets and Unicode |
+| Recovery swallows declarations after errors | Diagnostics and completion break | Test synchronization points |
+| Fuzzing without timeouts | Fuzzer may hang | Worker isolation and deadlines |
+| Not saving fuzz regressions | Old bugs resurface | Keep a minimized corpus |
+| Parser unit tests read real files | Tests become slow and non-deterministic | Decouple loader from parser |
+| Ignoring language versions | Old sources silently change semantics | Use versioned grammar fixtures |
+| Running performance tests on noisy runners | Unstable results | Dedicated benchmarks and trend tracking |
+| Updating golden files blindly without review | Hides breaking changes | Review semantic diffs |
+| Testing only parser generator output | AST builder and integration remain untested | Test the full parser-to-AST pipeline |
 
-## 29. Quy trình xây dựng parser testing strategy
+## 29. Workflow for Building a Parser Testing Strategy
 
-Có thể thực hiện theo các bước:
+This can be carried out in the following steps:
 
-1. **Thu thập grammar:** xác định production rule, precedence và version.
-2. **Xác định parser contract:** parse tree/AST, error behavior, source span và recovery.
-3. **Tách lexer và parser tests:** kiểm tra tokenization độc lập với syntax.
-4. **Tạo positive corpus:** mỗi construct có ví dụ tối thiểu và ví dụ đại diện.
-5. **Tạo negative corpus:** missing token, unexpected token, delimiter và malformed literal.
-6. **Kiểm tra AST:** xác nhận parent-child, precedence, associativity và node type.
-7. **Kiểm tra diagnostics:** code, severity, source range và recovery.
-8. **Thêm property tests:** round-trip, whitespace và grammar-generated source.
-9. **Thêm fuzzing:** byte, token và grammar-based với sandbox.
-10. **Thêm regression corpus:** giữ mọi input đã từng gây lỗi.
-11. **Kiểm tra hiệu năng:** input lớn, nesting sâu và backtracking.
-12. **Tích hợp CI:** deterministic gate, fuzz smoke và benchmark định kỳ.
-13. **Quản lý language version:** test compatibility cho từng grammar version.
+1. **Gather the grammar:** identify production rules, precedence, and versions.
+2. **Define the parser contract:** parse tree/AST, error behavior, source spans, and recovery.
+3. **Separate lexer and parser tests:** verify tokenization independently from syntax.
+4. **Build a positive corpus:** each construct has a minimal example and a representative example.
+5. **Build a negative corpus:** missing tokens, unexpected tokens, delimiters, and malformed literals.
+6. **Verify the AST:** confirm parent-child links, precedence, associativity, and node types.
+7. **Verify diagnostics:** codes, severities, source ranges, and recovery.
+8. **Add property tests:** round-trips, whitespace, and grammar-generated sources.
+9. **Add fuzzing:** byte, token, and grammar-based with sandboxing.
+10. **Add a regression corpus:** retain every input that ever triggered a bug.
+11. **Test performance:** large inputs, deep nesting, and backtracking.
+12. **Integrate into CI:** deterministic gates, fuzz smoke runs, and periodic benchmarks.
+13. **Manage language versions:** test compatibility for each grammar version.
 
-## 30. Ví dụ tổng hợp: parser cho DSL cấu hình
+## 30. Comprehensive Example: Parser for a Configuration DSL
 
-Giả sử DSL hỗ trợ service declaration, attributes, nested blocks và arithmetic expression.
+Suppose the DSL supports service declarations, attributes, nested blocks, and arithmetic expressions.
 
 Source:
 
@@ -1299,11 +1299,11 @@ service "catalog" {
 
 ### 30.1. Lexer expectations
 
-Lexer tạo token cho keyword service, string literal, brace, identifier, assignment, number, arithmetic operator, string và boolean literal.
+The lexer creates tokens for the `service` keyword, string literal, braces, identifiers, assignment, numbers, arithmetic operators, strings, and boolean literals.
 
 ### 30.2. Parser expectations
 
-Parser tạo:
+The parser produces:
 
 ~~~text
 ServiceDeclaration
@@ -1326,46 +1326,46 @@ ServiceDeclaration
 
 ### 30.3. Negative variation
 
-Thay:
+Replace with:
 
 ~~~text
 replicas = 1 + * 3
 ~~~
 
-Parser cần báo expression sai tại operator không có toán hạng phù hợp, giữ được source range và không làm mất các declaration sau đó nếu recovery được hỗ trợ.
+The parser must report a malformed expression at the operator lacking a matching operand, retain accurate source ranges, and not drop subsequent declarations if recovery is supported.
 
 ### 30.4. Property variation
 
-Thêm whitespace hoặc comment tại vị trí hợp lệ không đổi AST semantics. Đổi newline style không đổi cấu trúc.
+Adding whitespace or comments at valid positions does not change AST semantics. Changing newline style does not change structure.
 
 ### 30.5. Boundary variation
 
-Tăng số nested block đến depth limit. Parser cần xử lý source ngay dưới giới hạn và từ chối source vượt giới hạn theo resource policy.
+Increase nested block count up to the depth limit. The parser must handle sources just below the limit and reject sources exceeding it per resource policy.
 
 ### 30.6. Regression
 
-Lưu source ban đầu, malformed variation và minimized fuzz case vào corpus. Khi grammar hoặc parser implementation thay đổi, CI chạy lại tất cả các trường hợp này.
+Save the original source, malformed variation, and minimized fuzz cases into the corpus. When the grammar or parser implementation changes, CI reruns all of these cases.
 
-## 31. Tiêu chí của một parser test suite tốt
+## 31. Criteria for a Strong Parser Test Suite
 
-Một parser test suite tốt xác minh cả việc chấp nhận, từ chối và diễn giải source. Nó có expected AST độc lập, test precedence và associativity, kiểm tra diagnostics cùng source range, và bao phủ input bất thường. Property testing, fuzzing và performance tests bổ sung các trường hợp mà người viết test thủ công khó dự đoán.
+A strong parser test suite verifies acceptance, rejection, and interpretation of source. It uses independent expected ASTs, tests precedence and associativity, verifies diagnostics with source ranges, and covers unusual inputs. Property testing, fuzzing, and performance tests add cases that manual test authors struggle to anticipate.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Grammar và language version nào là oracle?
-- Lexer có test riêng cho keyword, literal, operator, comment và Unicode không?
-- Parser có test từng production rule không?
-- AST test có xác nhận cấu trúc chứ không chỉ parse success không?
-- Precedence, associativity và parentheses đã được kiểm tra chưa?
-- Source hợp lệ, source sai và EOF bất thường đều có fixture chưa?
-- Error recovery có giữ declaration phía sau lỗi không?
-- Diagnostic code và source range có chính xác không?
-- Golden output có representation ổn định và được review không?
-- Property test có round-trip và metamorphic relation hợp lệ không?
-- Fuzzer có seed, timeout, sandbox và regression corpus không?
-- Incremental parser có tương đương full parse sau edit không?
-- Unicode, newline và source offset có được kiểm tra không?
-- Resource limit có được kiểm tra ở parser boundary không?
-- CI có chạy parser regression mỗi lần thay grammar không?
+- Which grammar and language version serve as the oracle?
+- Does the lexer have dedicated tests for keywords, literals, operators, comments, and Unicode?
+- Does the parser test every production rule?
+- Do AST tests verify structure rather than only parse success?
+- Are precedence, associativity, and parentheses tested?
+- Do valid sources, invalid sources, and unexpected EOF all have fixtures?
+- Does error recovery preserve declarations after errors?
+- Are diagnostic codes and source ranges accurate?
+- Do golden outputs use a stable representation and undergo review?
+- Do property tests use valid round-trip and metamorphic relations?
+- Does the fuzzer have seeds, timeouts, sandboxing, and a regression corpus?
+- Is the incremental parser equivalent to a full parse after edits?
+- Are Unicode, newlines, and source offsets tested?
+- Are resource limits tested at the parser boundary?
+- Does CI run parser regressions on every grammar change?
 
-Parser là cổng đầu tiên biến source DSL thành cấu trúc mà toàn bộ toolchain tin cậy. Khi parser testing bao phủ grammar, AST, precedence, diagnostics, recovery, Unicode, robustness và resource behavior, thay đổi ngôn ngữ có thể được thực hiện có kiểm soát. Bộ test tốt giúp người viết DSL nhận thông báo chính xác, giúp IDE hoạt động ổn định và giúp compiler tránh diễn giải source theo cách khác với ý định của người dùng.
+The parser is the first gateway turning DSL source into a structure trusted by the entire toolchain. When parser testing covers grammar, AST, precedence, diagnostics, recovery, Unicode, robustness, and resource behavior, language changes can be made in a controlled manner. A strong test suite helps DSL authors get accurate messages, keeps IDEs stable, and prevents compilers from interpreting source differently from user intent.

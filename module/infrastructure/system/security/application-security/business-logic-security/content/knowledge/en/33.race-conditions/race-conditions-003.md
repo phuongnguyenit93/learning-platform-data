@@ -1,28 +1,28 @@
-# Duplicate redemption race — ngăn đổi cùng một quyền lợi nhiều lần
+# Duplicate redemption race — Preventing the same benefit from being redeemed multiple times
 
-Một voucher chỉ được dùng một lần vẫn có thể giảm giá cho hai đơn hàng nếu hai request cùng đọc được trạng thái “chưa sử dụng” trước khi một request kịp đánh dấu đã dùng. Cả hai request có thể được xác thực đúng, thuộc cùng một khách hàng hợp lệ và đi qua mọi kiểm tra định dạng. Lỗ hổng nằm ở cách ứng dụng phối hợp quyết định và thay đổi trạng thái khi xử lý đồng thời.
+A single-use voucher can still discount two orders if two requests both read the "unused" state before either request marks it as used. Both requests may be properly authenticated, belong to the same valid customer, and pass every format check. The vulnerability lies in how the application coordinates decisions and state changes under concurrent processing.
 
-Trong chương **Race Conditions**, bài học này tập trung vào duplicate redemption race: cuộc đua khiến cùng một quyền lợi bị đổi hoặc sử dụng nhiều lần trái chính sách. Ví dụ dùng voucher giảm giá một lần, nhưng cách phân tích cũng áp dụng cho điểm thưởng, quà tặng, vé, mã nhận ưu đãi và quyền nhận thưởng.
+Within the **Race Conditions** chapter, this lesson focuses on the duplicate redemption race: a race that allows the same benefit to be redeemed or used multiple times against policy. The example uses a single-use discount voucher, though the same analysis applies to reward points, gifts, tickets, promo codes, and reward entitlements.
 
-Mục tiêu là bảo vệ invariant nghiệp vụ bằng state machine, quyền theo đối tượng, transaction, điều kiện cập nhật và idempotency. Hạn chế tốc độ request có thể hỗ trợ vận hành, nhưng không thay thế quy tắc “không được phát sinh quyền lợi thứ hai”.
+The goal is to protect business invariants with state machines, object-level permissions, transactions, conditional updates, and idempotency. Request rate limiting can assist operations, but does not replace the rule "a second benefit must never be generated".
 
-## 1. Xác định chính xác cái gì chỉ được đổi một lần
+## 1. Identify precisely what may only be redeemed once
 
-Không phải mọi mã khuyến mãi đều có cùng ý nghĩa. Trước khi chọn khóa hoặc ràng buộc duy nhất, phải xác định đơn vị quyền lợi.
+Not every promo code has the same semantics. Before choosing a key or unique constraint, identify the unit of benefit.
 
-| Mô hình | Đơn vị cần chống sử dụng trùng |
+| Model | Unit to protect against duplicate use |
 |---|---|
-| Voucher cá nhân dùng đúng một lần | Một `voucher_instance_id` đã cấp cho người nhận |
-| Mã chiến dịch dùng một lần cho mỗi khách hàng | Cặp chiến dịch và người hưởng theo phạm vi tenant |
-| Mã dùng tối đa N lần trên toàn chiến dịch | Bộ đếm hoặc ngân sách cấp quyền chung của chiến dịch |
-| Một quyền lợi cho mỗi đơn hàng | Đơn hàng và loại quyền lợi theo chính sách |
-| Mã dùng lại được nhưng mỗi lượt cấp là một quyền riêng | Từng entitlement hoặc lượt cấp có danh tính riêng |
+| Single-use personal voucher | A single `voucher_instance_id` issued to a recipient |
+| Campaign code usable once per customer | Campaign and beneficiary pair scoped to tenant |
+| Code usable at most N times across campaign | Shared campaign issuance counter or budget |
+| One benefit per order | Order and benefit type per policy |
+| Reusable code where each grant is a distinct right | Individual entitlement or grant with its own identity |
 
-Một chuỗi như `WELCOME` có thể được nhiều người sử dụng hợp lệ. Đặt unique toàn cục trên chuỗi đó sẽ làm sai nghiệp vụ. Ngược lại, chỉ đặt unique trên request ID không ngăn một voucher cá nhân bị dùng bằng hai request ID khác nhau.
+A string like `WELCOME` may validly be used by many people. Putting a global unique constraint on that string will break business logic. Conversely, putting a unique constraint only on request ID does not prevent a personal voucher from being spent via two different request IDs.
 
-### Mô hình dùng trong bài học
+### Model used in this lesson
 
-Giả sử hệ thống cấp cho Lan một voucher cá nhân trị giá tối đa 100.000 VND, dùng một lần cho đơn hàng đủ điều kiện. Mỗi đơn hàng trong ví dụ được dùng tối đa một voucher loại này.
+Suppose the system issues Lan a personal voucher worth up to 100,000 VND, usable once on an eligible order. Each order in the example may use at most one voucher of this type.
 
 ```text
 VoucherInstance
@@ -51,34 +51,34 @@ Redemption
   committed_at
 ```
 
-`beneficiary_id` là người hưởng quyền lợi; `actor_id` là người thực hiện lệnh. Hai giá trị có thể khác nhau nếu hệ thống cho phép thao tác thay mặt, nhưng việc đó phải được phân quyền rõ ràng. Máy chủ không chấp nhận một `beneficiary_id` tùy ý từ payload làm bằng chứng được sử dụng voucher.
+`beneficiary_id` is the benefit recipient; `actor_id` is the command executor. The two values may differ if the system allows acting on behalf of another, but that must be explicitly authorized. The server must not accept an arbitrary `beneficiary_id` from the payload as proof of permission to use the voucher.
 
-Chuỗi mã người dùng nhập cần được ánh xạ sang đúng quyền lợi có thẩm quyền trong tenant. Nếu hỗ trợ chuẩn hóa hoa thường hoặc khoảng trắng, dùng cùng quy tắc cho tra cứu, nhận diện quyền lợi và fingerprint của request. Không để hai biểu diễn của một mã trở thành hai quyền lợi khác nhau trong các lớp xử lý.
+A user-entered code string must be mapped to the authoritative benefit within the tenant. If case or whitespace normalization is supported, apply the same rule to lookup, benefit identification, and request fingerprinting. Never let two representations of one code become two different benefits across processing layers.
 
-## 2. Cuộc đua “kiểm tra rồi sử dụng”
+## 2. The "check-then-use" race
 
-Lan có hai đơn nháp O-101 và O-102. Hai request A và B cùng dùng voucher V-01, với hai khóa idempotency khác nhau.
+Lan has two draft orders, O-101 and O-102. Two requests A and B both use voucher V-01 with two different idempotency keys.
 
 ```text
-Ban đầu: V-01 = ISSUED
+Initially: V-01 = ISSUED
 
-A đọc V-01: chưa dùng
-B đọc V-01: chưa dùng
+A reads V-01: unused
+B reads V-01: unused
 
-A kiểm tra O-101 đủ điều kiện và giảm 100.000 VND
-B kiểm tra O-102 đủ điều kiện và giảm 100.000 VND
+A verifies O-101 is eligible and discounts 100,000 VND
+B verifies O-102 is eligible and discounts 100,000 VND
 
-A ghi V-01 = REDEEMED
-B ghi V-01 = REDEEMED
+A writes V-01 = REDEEMED
+B writes V-01 = REDEEMED
 
-Cuối cùng:
-  Voucher trông như đã dùng đúng một lần nếu chỉ nhìn trạng thái.
-  Hai đơn hàng lại cùng nhận quyền lợi tổng cộng 200.000 VND.
+Final state:
+  The voucher looks like it was used once if you only check its state.
+  Yet two orders received benefits totaling 200,000 VND.
 ```
 
-Việc cả hai lần ghi cuối cùng đều đặt cùng giá trị `REDEEMED` không làm cho kết quả an toàn. Trạng thái cuối của voucher che mất việc đã có hai tác dụng nghiệp vụ.
+Both final writes setting the same `REDEEMED` value does not make the outcome safe. The voucher's final state conceals that two business effects occurred.
 
-Mẫu xử lý dễ bị lỗi:
+Vulnerable processing pattern:
 
 ```java
 Voucher voucher = vouchers.find(tenantId, voucherId);
@@ -90,70 +90,70 @@ orders.applyDiscount(orderId, voucher.value());
 vouchers.markRedeemed(voucherId, orderId);
 ```
 
-Thêm transaction nhưng không có cơ chế điều phối phù hợp chưa chắc ngăn được cuộc đua. Hành vi còn phụ thuộc mức cô lập, câu đọc, câu ghi và ràng buộc dữ liệu thực tế. Không mặc định mọi cơ sở dữ liệu đều tự biến chuỗi “đọc rồi ghi” thành một quyết định độc quyền.
+Adding a transaction without an appropriate coordination mechanism does not necessarily prevent the race. Behavior depends on isolation level, read statements, write statements, and actual data constraints. Do not assume every database automatically turns a "read-then-write" sequence into an exclusive decision.
 
-Đổi thứ tự thành “đánh dấu dùng rồi giảm giá” cũng chưa đủ nếu hai thao tác commit riêng. Nếu thao tác giảm giá lỗi, voucher có thể bị tiêu thụ mà khách hàng chưa nhận được quyền lợi.
+Reversing the order to "mark used then apply discount" is also insufficient if the two operations commit separately. If applying the discount fails, the voucher may be consumed without the customer receiving the benefit.
 
-## 3. Invariants cần được kiểm chứng ở kết quả commit
+## 3. Invariants to verify on committed outcomes
 
-Với mô hình voucher một lần, có thể định nghĩa:
+For a single-use voucher model, we can define:
 
 ```text
-Số redemption đã commit cho một voucher_instance <= 1.
+Committed redemptions for a single voucher_instance <= 1.
 
-Mỗi redemption đã commit phải:
-  thuộc đúng tenant và người hưởng hợp lệ,
-  gắn với đúng đơn hàng và revision được chấp nhận,
-  có mức giảm được máy chủ tính đúng,
-  đi cùng thay đổi đơn hàng và trạng thái voucher trong cùng đơn vị commit.
+Each committed redemption must:
+  belong to the right tenant and valid beneficiary,
+  bind to the accepted order and revision,
+  have a server-computed valid discount amount,
+  accompany the order change and voucher state within the same commit unit.
 
-Một voucher REDEEMED không được trở lại ISSUED
-chỉ vì request hoặc callback được gửi lại.
+A REDEEMED voucher must never return to ISSUED
+merely because a request or callback is resent.
 ```
 
-Trong ví dụ còn có invariant mỗi đơn dùng tối đa một voucher loại này. Đây là ràng buộc độc lập với việc mỗi voucher chỉ dùng một lần.
+In this example there is also an invariant that each order uses at most one voucher of this type. That is an independent constraint from each voucher being usable only once.
 
-Kiểm tra tổng quyền lợi đã cấp quan trọng hơn chỉ kiểm tra số response thành công. Hai response thành công có thể cùng trả một kết quả cũ hợp lệ khi idempotency hoạt động. Điều phải tránh là có hai lần giảm giá hoặc hai redemption nghiệp vụ cho cùng một quyền lợi.
+Checking total granted benefits matters more than checking only the count of successful responses. Two success responses may validly return the same old result when idempotency works. What must be avoided is two discounts or two business redemptions for the same benefit.
 
-### Tách xem trước và tiêu thụ quyền lợi
+### Separate previewing from consuming a benefit
 
-Một màn hình kiểm tra mã hoặc tính giá dự kiến không nên được coi là đã redeem. Preview có thể cho biết voucher đang có khả năng áp dụng, nhưng không bảo đảm nó còn khả dụng lúc chốt đơn.
+A code-check or estimated-price screen should not be treated as already redeemed. Preview may indicate a voucher is currently eligible, without guaranteeing it remains available when placing the order.
 
-Lệnh chốt phải kiểm tra lại quyền, điều kiện đơn hàng, thời hạn và trạng thái voucher tại điểm quyết định có thẩm quyền. Nếu preview có giữ chỗ thật, phải mô hình hóa reservation rõ ràng thay vì âm thầm giữ quyền lợi bằng một cờ trong session.
+The checkout command must re-check permissions, order eligibility, expiration, and voucher state at the authoritative decision point. If preview actually holds a slot, model the reservation explicitly instead of silently holding the benefit via a session flag.
 
-## 4. State machine cho redemption trực tiếp
+## 4. State machine for direct redemption
 
-Nếu voucher, đơn hàng và redemption cùng nằm trong một cơ sở dữ liệu, có thể thực hiện trực tiếp trong một transaction:
+If the voucher, order, and redemption live in the same database, redemption can execute directly in one transaction:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> REDEEMED: Đổi quyền lợi và chốt thay đổi cùng giao dịch
-    ISSUED --> CANCELLED: Hủy theo quyền và chính sách
-    ISSUED --> EXPIRED: Hết hạn theo chính sách
+    ISSUED --> REDEEMED: Redeem benefit and finalize changes in same transaction
+    ISSUED --> CANCELLED: Cancel per permissions and policy
+    ISSUED --> EXPIRED: Expire per policy
     REDEEMED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Trong mô hình này, trạng thái `REDEEMED` được commit cùng redemption và thay đổi đơn hàng. Bên ngoài không được thấy một bước commit trung gian chỉ mới đánh dấu voucher mà chưa áp dụng quyền lợi.
+In this model, `REDEEMED` commits together with the redemption and order change. Outside observers must never see an intermediate committed state that marks the voucher without applying the benefit.
 
-### Quy tắc chuyển trạng thái
+### State transition rules
 
-| Chuyển tiếp | Điều kiện chính |
+| Transition | Key conditions |
 |---|---|
-| `ISSUED → REDEEMED` | Đúng actor, tenant, người hưởng, đơn hàng, thời hạn và chính sách; quyền lợi còn khả dụng |
-| `ISSUED → CANCELLED` | Người hoặc dịch vụ có quyền hủy; phối hợp với luồng redeem đồng thời |
-| `ISSUED → EXPIRED` | Đúng điều kiện thời gian và trạng thái nguồn |
-| `REDEEMED → ISSUED` | Không có trong mô hình mặc định của bài học |
+| `ISSUED → REDEEMED` | Valid actor, tenant, beneficiary, order, validity window, and policy; benefit still available |
+| `ISSUED → CANCELLED` | Principal or service authorized to cancel; coordinated with concurrent redeem flows |
+| `ISSUED → EXPIRED` | Valid time condition and source state |
+| `REDEEMED → ISSUED` | Not present in this lesson's default model |
 
-Nếu hoàn tiền hoặc hủy đơn cho phép cấp lại quyền lợi, hãy định nghĩa lệnh và lịch sử riêng. Có thể cấp một voucher thay thế mang danh tính mới. Không đơn giản đặt lại trạng thái cũ rồi xóa lịch sử redemption, vì callback cũ hoặc request đang retry có thể tác động đến một quyền lợi đã được tái sử dụng.
+If a refund or order cancellation permits re-issuing the benefit, define a separate command and history. A replacement voucher with a new identity may be issued. Do not simply reset the old state and delete redemption history, because old callbacks or retrying requests could affect a reused benefit.
 
-Job đánh dấu hết hạn không phải căn cứ duy nhất kiểm soát thời hạn. Voucher có thể vẫn mang trạng thái `ISSUED` vì job chưa chạy; lệnh redeem vẫn phải kiểm tra thời gian.
+An expiration batch job is not the sole source of expiration enforcement. A voucher may still carry `ISSUED` state because the job has not run yet; the redeem command must still check validity timestamps.
 
-## 5. Conditional update tạo một điểm tranh quyền rõ ràng
+## 5. Conditional updates create a clear contention point
 
-Một cách chống hai request cùng tiêu thụ voucher là chỉ cập nhật khi trạng thái nguồn và những điều kiện quan trọng vẫn khớp:
+One way to prevent two requests from consuming the voucher together is to update only when the source state and key conditions still match:
 
 ```sql
 UPDATE voucher_instance
@@ -169,95 +169,95 @@ WHERE tenant_id = :tenant_id
   AND expires_at > :decision_time;
 ```
 
-Các giá trị được truyền bằng tham số. Tenant, người hưởng và thời điểm quyết định được máy chủ xác định từ ngữ cảnh hợp lệ, không lấy nguyên trạng từ các trường khách tùy ý gửi.
+Values are passed via parameters. Tenant, beneficiary, and decision time are determined by the server from valid context, not taken verbatim from client-supplied fields.
 
-Với hai request cùng nhắm một voucher, chỉ request thỏa điều kiện tại điểm ghi được tiếp tục. Request còn lại không được bỏ điều kiện trạng thái hoặc phiên bản để thử lại bằng một UPDATE rộng hơn.
+With two requests targeting the same voucher, only the request satisfying conditions at the write point proceeds. The other request must not drop the state or version predicates to retry with a broader UPDATE.
 
-Ứng dụng phải xác nhận số hàng bị ảnh hưởng:
+The application must verify the affected row count:
 
-- Đúng 1 hàng: đã giành quyền chuyển tiếp trong giao dịch hiện tại.
-- 0 hàng: voucher không còn phù hợp mọi điều kiện; không áp dụng quyền lợi mới.
-- Nhiều hơn 1 hàng khi chỉ nhắm một voucher: lỗi truy vấn hoặc ràng buộc; rollback.
+- Exactly 1 row: won the transition right in the current transaction.
+- 0 rows: voucher no longer meets all conditions; do not apply a new benefit.
+- More than 1 row when targeting one voucher: query or constraint error; roll back.
 
-Một UPDATE thành công chưa đủ để báo thành công cho người dùng. Nếu bước ghi redemption hoặc đơn hàng sau đó lỗi, transaction phải rollback cả chuyển trạng thái voucher.
+A successful UPDATE alone is not enough to report success to the user. If inserting the redemption or updating the order fails afterward, the transaction must roll back the voucher transition too.
 
-### Thời điểm hết hạn cần có ngữ nghĩa cụ thể
+### Expiration timing needs concrete semantics
 
-Ví dụ trong bài chọn chính sách: voucher phải còn hiệu lực tại điểm ra quyết định redeem sau khi đã lấy các khóa cần thiết. Transaction có thể commit sau thời điểm đó một khoảng ngắn.
+The lesson example chooses the policy: the voucher must still be valid at the redeem decision point after acquiring necessary locks. The transaction may commit shortly after that point.
 
-Nếu request phải chờ khóa lâu, không dùng một timestamp cũ lấy trước khi chờ làm bằng chứng voucher còn hạn. Chọn nguồn thời gian có thẩm quyền và hiểu ngữ nghĩa của hàm thời gian trong engine đang dùng; không mặc định mọi hàm `now` đều trả thời gian mới của từng câu lệnh.
+If a request waited a long time for a lock, do not use a stale timestamp captured before waiting as proof the voucher is still valid. Choose an authoritative time source and understand the semantics of time functions in the database engine used; do not assume every `now` function returns fresh per-statement time.
 
-Request đến trước hạn nhưng chưa giành được quyền redeem không tự có quyền vượt hạn. Mốc hiệu lực phải được xác định theo hợp đồng sản phẩm, không theo timestamp do khách khai báo.
+A request arriving before expiration that fails to win the redeem right does not automatically earn grace past expiration. Validity windows must follow the product contract, not client-declared timestamps.
 
-## 6. Ràng buộc duy nhất bảo vệ danh tính quyền lợi
+## 6. Unique constraints protect benefit identity
 
-Trạng thái voucher và conditional update nên đi cùng ràng buộc dữ liệu thể hiện đúng invariant:
+Voucher state and conditional updates should pair with data constraints expressing the exact invariant:
 
 ```sql
 UNIQUE (tenant_id, voucher_instance_id)
 ```
 
-Đặt ràng buộc trên bảng redemption cho mô hình một voucher dùng một lần. Các cột khóa nghiệp vụ bắt buộc phải có giá trị; không để một nhánh ghi bỏ trống định danh quyền lợi rồi né ràng buộc.
+Place this constraint on the redemption table for a single-use voucher model. Business key columns must be non-null; never allow a write path to leave benefit identifiers null and bypass the constraint.
 
-Với chính sách một voucher loại này trên mỗi đơn trong ví dụ, có thêm:
+For this lesson's policy of one voucher of this type per order, also add:
 
 ```sql
 UNIQUE (tenant_id, order_id)
 ```
 
-Nếu sản phẩm hỗ trợ cộng dồn nhiều loại quyền lợi, phải thay khóa theo đúng phạm vi chính sách. Không giữ một ràng buộc ngăn cả các tổ hợp được phép chỉ vì nó dễ triển khai.
+If the product supports stacking multiple benefit types, change the key to match policy scope. Do not keep a constraint blocking allowed combinations merely because it is easy to implement.
 
-### Vì sao cần cả trạng thái và ledger?
+### Why both state and a ledger are needed
 
-- Trạng thái cho biết quyền lợi hiện có thể được dùng hay không.
-- Conditional update phối hợp các request tranh cùng chuyển tiếp.
-- Redemption là bằng chứng nghiệp vụ về lần đã đổi, gắn với người hưởng và đơn hàng.
-- Unique constraint ngăn một đường ghi khác vô tình tạo thêm redemption cho cùng quyền lợi.
+- State shows whether the benefit is currently usable.
+- Conditional update arbitrates requests competing for the same transition.
+- Redemption provides business evidence of the redemption, bound to beneficiary and order.
+- Unique constraint prevents another write path from accidentally creating an extra redemption for the same benefit.
 
-Không chỉ truy vấn `SELECT count(*)` để kiểm tra chưa có redemption rồi mới insert. Hai giao dịch có thể cùng thấy số 0. Việc chấp nhận bản ghi phải được bảo vệ tại điểm ghi bằng ràng buộc và transaction thích hợp.
+Do not merely run `SELECT count(*)` to check no redemption exists before inserting. Two transactions can both see zero. Accepting the record must be protected at the write point with appropriate constraints and transactions.
 
-Nếu gặp lỗi unique sau khi đã cập nhật voucher hoặc đơn hàng, phải rollback đơn vị giao dịch tương ứng. Không bỏ qua lỗi insert rồi vẫn commit các tác dụng đã thực hiện. Tương tự, `ON CONFLICT DO NOTHING` không tự biến toàn bộ quy trình thành an toàn nếu ứng dụng không kiểm tra kết quả và vẫn áp dụng giảm giá.
+If a unique violation occurs after updating the voucher or order, roll back the corresponding unit of work. Do not ignore the insert failure and still commit the earlier effects. Likewise, `ON CONFLICT DO NOTHING` does not make the whole workflow safe if the application fails to check the outcome and still applies the discount.
 
-## 7. Idempotency key không thay thế khóa nghiệp vụ
+## 7. Idempotency keys do not replace business locks
 
-Idempotency giúp nhận diện việc gửi lại **cùng một lệnh**. Ràng buộc redemption bảo vệ **cùng một quyền lợi** trước cả những lệnh khác nhau.
+Idempotency detects resends of **the same command**. Redemption constraints protect **the same benefit** even against different commands.
 
 ```text
 Request A: key = K-A, voucher = V-01, order = O-101
 Request B: key = K-B, voucher = V-01, order = O-102
 ```
 
-Hai request có khóa khác nhau nên cơ chế dedup theo request không coi chúng là bản sao. Tuy vậy, cả hai cùng tranh quyền lợi V-01 và chỉ một request được tiêu thụ nó.
+Because the two requests have different keys, request deduplication does not treat them as duplicates. Yet both compete for benefit V-01 and only one request may consume it.
 
-| Tình huống | Cơ chế cần có |
+| Scenario | Mechanism required |
 |---|---|
-| Gửi lại cùng lệnh vì mất response | Idempotency và receipt của lệnh |
-| Cùng voucher nhưng hai khóa idempotency khác nhau | State machine, conditional update hoặc khóa và unique nghiệp vụ |
-| Hai voucher khác nhau trên một đơn chỉ cho phép một voucher | Khóa hoặc phiên bản đơn và ràng buộc đúng phạm vi đơn |
-| Nhiều voucher cùng tranh ngân sách chiến dịch | Điều phối hạn mức chung trong giao dịch phù hợp |
-| Sự kiện cấp quyền lợi được giao lại | Idempotency tại bên thực hiện tác dụng phụ |
+| Resending same command due to lost response | Idempotency and command receipt |
+| Same voucher but two different idempotency keys | State machine, conditional update or locks, and business uniqueness |
+| Two different vouchers on an order allowing only one | Order lock or version and constraint at order scope |
+| Multiple vouchers competing for shared campaign budget | Shared quota coordination in an appropriate transaction |
+| Benefit issuance events redelivered | Idempotency at the side-effect executor |
 
-### Phạm vi receipt của request
+### Request receipt scope
 
-Một khóa duy nhất có thể có dạng:
+A unique key may take the form:
 
 ```text
 (tenant_id, actor_id, operation, idempotency_key)
 ```
 
-Receipt lưu fingerprint của payload và kết quả lệnh đã commit. Fingerprint cần phản ánh các đầu vào có ý nghĩa như voucher, đơn hàng, revision đơn mà khách chấp nhận và loại thao tác.
+The receipt stores a payload fingerprint and the committed command outcome. The fingerprint must reflect meaningful inputs such as voucher, order, client-accepted order revision, and operation type.
 
-Không đưa các giá trị hiện hành có thể đổi sau commit vào fingerprint thay cho đầu vào lệnh. Ví dụ, nếu fingerprint được tính từ revision đơn mới đọc ở mỗi lần retry, cùng request gốc có thể bị coi là payload khác chỉ vì lần đầu đã cập nhật đơn.
+Do not include current values that change after commit in the fingerprint in place of command inputs. For instance, if the fingerprint is computed from the newly read order revision on every retry, the exact original request may look like a different payload simply because the first attempt updated the order.
 
-Cùng khóa nhưng khác payload phải báo xung đột. Khóa của actor hoặc tenant khác không được dùng để đọc kết quả của họ.
+Same key with different payload must report a conflict. Another actor's or tenant's key must never be usable to read their outcome.
 
-Claim lệnh, cập nhật nghiệp vụ và lưu receipt thành công cần được phối hợp nguyên tử. Chỉ “kiểm tra chưa có key, làm việc, rồi lưu key” vẫn tạo một cuộc đua trên chính cơ chế idempotency.
+Claiming the command, updating business state, and saving the successful receipt must coordinate atomically. Merely "checking the key does not exist, doing the work, then saving the key" still creates a race on the idempotency mechanism itself.
 
-## 8. Ví dụ Java: redeem nguyên tử trong một cơ sở dữ liệu
+## 8. Java example: atomic redemption in one database
 
-Đoạn sau là mã minh họa kiến trúc, không phải chương trình độc lập. Transaction, repository và policy là abstraction của ứng dụng, không mô tả API của framework cụ thể.
+The snippet below is architectural illustration code, not a standalone program. Transactions, repositories, and policies are application abstractions, not APIs of a specific framework.
 
-Ví dụ khóa đơn hàng rồi khóa voucher theo một thứ tự thống nhất, lấy thời điểm quyết định sau khi có khóa, và dùng UPDATE có điều kiện như lớp bảo vệ tại điểm ghi. Tính đúng đắn yêu cầu mọi luồng liên quan tuân theo cùng giao thức.
+The example locks the order and then the voucher in a consistent order, captures decision time after acquiring locks, and uses a conditional UPDATE as the write-point defense. Correctness requires every related path to follow the same protocol.
 
 ```java
 RedeemResult redeem(AuthenticatedContext requestContext,
@@ -318,29 +318,29 @@ RedeemResult redeem(AuthenticatedContext requestContext,
 }
 ```
 
-### Hợp đồng bắt buộc phía sau ví dụ
+### Mandatory contracts behind the example
 
-- `requestContext` đến từ xác thực tin cậy. Tenant, actor và quyền thao tác thay mặt không được lấy tùy ý từ payload.
-- `claimOrReplay` điều phối cùng khóa request bằng ràng buộc và cơ chế giao dịch mà engine hỗ trợ. Không bắt một lỗi unique rồi tiếp tục trong transaction đã không còn hợp lệ.
-- Nhánh replay kiểm tra quyền xem kết quả hiện hành rồi trả receipt cũ. Nó không cố redeem lại, cũng không yêu cầu voucher vẫn ở trạng thái chưa dùng.
-- Các truy vấn khóa giới hạn tenant ngay tại nguồn và dùng dữ liệu có thẩm quyền. Mọi luồng redeem, hủy đơn, hủy voucher và cấp lại quyền lợi phải dùng thứ tự khóa tương thích.
-- `requireRedeemPermission` kiểm tra cả quyền trên voucher, người hưởng và đơn hàng. Được sửa đơn không tự cấp quyền dùng voucher của người khác.
-- Những dữ liệu tính điều kiện đơn và mức giảm phải thuộc revision được bảo vệ. Nếu dòng hàng được sửa độc lập mà không cập nhật revision hoặc không tham gia giao thức, khóa hàng cha chưa đủ.
-- `computeAllowedDiscount` tính từ dữ liệu máy chủ, kiểm tra loại tiền, mức tối thiểu và giới hạn chính sách; không tin số tiền giảm hoặc giá đơn do khách tự khai báo.
-- Mọi thay đổi trong ví dụ, gồm receipt thành công, audit và outbox, nằm trong cùng giao dịch cơ sở dữ liệu. Ngoại lệ phải rollback toàn bộ.
-- `loadCurrentUnderProtocol` phải đáp ứng hợp đồng hiệu lực quyền đã chọn. Phiên bản voucher không tự phát hiện thay đổi membership hoặc ACL ở nơi khác.
+- `requestContext` comes from trusted authentication. Tenant, actor, and act-on-behalf permissions must never be taken arbitrarily from the payload.
+- `claimOrReplay` arbitrates the same request key using constraints and transaction mechanisms supported by the engine. Never catch a unique error and continue in a transaction that is no longer valid.
+- The replay branch checks permission to read the current result and returns the old receipt. It does not try to redeem again, nor require the voucher to still be unused.
+- Locking queries filter by tenant at the source and use authoritative data. All redeem, order-cancel, voucher-cancel, and re-issuance flows must use compatible lock ordering.
+- `requireRedeemPermission` checks permissions on the voucher, beneficiary, and order. Being allowed to edit an order does not automatically grant permission to use someone else's voucher.
+- Data computing order eligibility and discount amount must belong to the protected revision. If line items are modified independently without updating the revision or participating in the protocol, locking only the parent row is insufficient.
+- `computeAllowedDiscount` calculates from server data, checking currency, minimums, and policy limits; never trust client-declared discount amounts or order prices.
+- All changes in the example, including successful receipt, audit, and outbox, live in the same database transaction. Exceptions must roll back everything.
+- `loadCurrentUnderProtocol` must satisfy the chosen authorization validity contract. Voucher version does not automatically detect membership or ACL changes elsewhere.
 
-Kết quả chỉ được trả thành công khi transaction đã commit. Một outbox đã ghi trong transaction chưa có nghĩa thông điệp đã được xử lý ở nơi khác.
+Results may only report success once the transaction has committed. An outbox record written inside the transaction does not yet mean the message has been processed elsewhere.
 
-Khóa và phiên bản được dùng cùng nhau trong ví dụ để làm rõ điểm quyết định và điều kiện ghi. Có thể chọn thiết kế khác ít khóa hơn nếu vẫn chứng minh được tất cả invariants, thời hạn và điều kiện liên quan; không chỉ xóa khóa để giảm thời gian chờ.
+Locks and versions are used together in the example to make the decision point and write conditions explicit. A design with fewer locks may be chosen if it still proves all relevant invariants, expiration windows, and conditions; never remove locks just to reduce wait times.
 
-## 9. Ngân sách và điều kiện chung cũng có thể bị tranh
+## 9. Budgets and shared conditions can also be raced
 
-Ngăn một voucher dùng hai lần chưa bảo vệ được toàn bộ chiến dịch. Hai voucher khác nhau có thể cùng tranh một suất cuối hoặc phần ngân sách còn lại.
+Preventing one voucher from being used twice does not protect the entire campaign. Two different vouchers can compete for the last slot or remaining budget.
 
-Ví dụ, chiến dịch chỉ còn 100.000 VND ngân sách, hai voucher khác nhau đều đủ điều kiện giảm 80.000 VND. Mỗi voucher chỉ được dùng một lần, nhưng tổng quyền lợi vẫn có thể vượt ngân sách nếu cả hai đọc cùng số dư cũ.
+For instance, a campaign has only 100,000 VND budget left, and two different vouchers are each eligible for an 80,000 VND discount. Each voucher is used only once, yet total benefits can still exceed budget if both read the same stale remaining amount.
 
-Một phương án là cấp phần ngân sách bằng cập nhật nguyên tử có điều kiện trên bản ghi điều phối chung, cùng transaction với redemption:
+One approach is allocating budget with a conditional atomic update on a shared coordination record in the same transaction as the redemption:
 
 ```sql
 UPDATE campaign_budget
@@ -351,25 +351,25 @@ WHERE tenant_id = :tenant_id
   AND remaining_amount >= :discount_amount;
 ```
 
-Số tiền phải hợp lệ, không âm, đúng loại tiền và đơn vị kế toán; câu lệnh cũng phải được kiểm tra số hàng ảnh hưởng. Nếu không đủ ngân sách, rollback cả việc tiêu thụ voucher và sửa đơn theo mô hình transaction đã chọn.
+Amounts must be valid, non-negative, matching currency and accounting units; the statement must also have its affected row count verified. If budget is insufficient, roll back both voucher consumption and order modification per the chosen transaction model.
 
-Nếu policy giới hạn một lượt cho mỗi khách trong chiến dịch, cần ràng buộc hoặc điểm điều phối theo người hưởng. Nếu giới hạn N lượt, một unique đơn giản có thể không diễn đạt đủ. Không dùng `COUNT` rồi quyết định ngoài giao thức đồng thời.
+If policy limits to one use per customer per campaign, you need a constraint or coordination point per beneficiary. If limited to N uses, a single unique constraint may not express it directly. Never run `COUNT` and decide outside the concurrency protocol.
 
-Khi phải khóa nhiều tài nguyên như đơn, voucher, ngân sách và hạn mức khách hàng, định nghĩa thứ tự thống nhất cho mọi đường đi. Retry deadlock phải bắt đầu lại đơn vị giao dịch với việc đọc và đánh giá mới.
+When multiple resources such as order, voucher, budget, and customer limit must be locked, define a consistent ordering for every path. Deadlock retries must restart the unit of work with fresh reads and evaluations.
 
-## 10. Khi redemption cần dịch vụ bên ngoài
+## 10. When redemption requires external services
 
-Transaction ở cơ sở dữ liệu không bao trùm một cổng phát quà hoặc hệ thống điểm thưởng độc lập. Không nên giữ transaction DB mở trong lúc chờ một cuộc gọi mạng rồi mặc định cả hai bên sẽ cùng rollback khi có lỗi.
+A database transaction does not span an independent gift gateway or external points system. You should not hold a DB transaction open during a network call and assume both sides will roll back together on failure.
 
-Có thể cần vòng đời có giữ chỗ:
+A lifecycle with reservations may be needed:
 
 ```text
 ISSUED -> RESERVED -> REDEEMED
               |
-              +-> ISSUED, chỉ khi đã xác minh có thể giải phóng an toàn
+              +-> ISSUED, only once verified safe to release
 ```
 
-Reservation cần có danh tính riêng:
+Reservations need their own identity:
 
 ```text
 reservation_id
@@ -382,148 +382,148 @@ expires_at
 external_operation_id
 ```
 
-`generation` là số thế hệ tăng để phân biệt lần giữ chỗ mới với lần cũ. Mọi confirm hoặc release phải khớp voucher, reservation, thế hệ, đơn hàng và trạng thái nguồn hiện hành. Một callback cũ không được hoàn tất hoặc giải phóng reservation mới.
+`generation` is a monotonically increasing generation number distinguishing a new reservation from an old one. Every confirm or release must match voucher, reservation, generation, order, and current source state. An old callback must not complete or release a new reservation.
 
-### TTL không đủ để kết luận được phép cấp lại
+### TTL is insufficient to conclude re-issuance is safe
 
-Xét tình huống:
-
-```text
-1. Reservation R1 gửi yêu cầu phát quyền lợi ra ngoài.
-2. Request timeout; không biết bên ngoài đã phát hay chưa.
-3. R1 hết TTL, hệ thống trả voucher về ISSUED.
-4. Request mới tạo R2 và đổi thành công.
-5. Bên ngoài xác nhận R1 thực ra cũng đã phát quyền lợi.
-```
-
-Kết quả là hai quyền lợi dù mọi cập nhật nội bộ có thể đã kiểm tra thế hệ đúng. Chặn callback cũ ở bước 5 không thu hồi được quà đã được phát ở bên ngoài.
-
-Chỉ giải phóng khi có căn cứ an toàn, chẳng hạn thao tác bên ngoài chắc chắn chưa thực hiện và không còn có thể thực hiện muộn, hoặc đã được hủy theo hợp đồng được bảo đảm. Nếu trạng thái chưa rõ, tiếp tục giữ quyền lợi và đối soát theo một trạng thái chờ xác minh.
-
-Token thế hệ chỉ ngăn tác dụng muộn ở nơi thực sự kiểm tra token đó. Nó không tự ràng buộc một nhà cung cấp không hiểu hoặc không thực thi cơ chế này.
-
-### Phối hợp bằng danh tính thao tác ổn định
-
-Nếu bên ngoài hỗ trợ idempotency, dùng định danh ổn định cho cùng một thao tác và có khả năng tra cứu kết quả. Không tạo operation ID mới ở mỗi lần retry rồi vô tình yêu cầu phát quà thêm lần nữa.
-
-Outbox giúp không mất ý định gửi sau commit, nhưng bên nhận vẫn có thể nhận cùng sự kiện nhiều lần. Cần ràng buộc chống lặp theo redemption hoặc effect ID ở nơi thực sự tạo điểm, quà hoặc quyền lợi.
-
-Nếu không có khả năng tra cứu, dedup hoặc hủy đáng tin ở bên ngoài, ứng dụng không thể chỉ dựa vào khóa nội bộ để khẳng định mọi tác dụng bên ngoài xảy ra đúng một lần. Cần chọn quy trình thận trọng như giữ reservation, đối soát hoặc xử lý thủ công theo chính sách.
-
-## 11. Retry, hủy đơn và các kết quả đến muộn
-
-| Điểm xảy ra lỗi | Cách xử lý theo mô hình |
-|---|---|
-| Lỗi trước khi transaction commit | Rollback voucher, đơn, redemption và receipt chưa hoàn tất; đánh giá lại khi retry |
-| Commit thành công nhưng mất response | Dùng cùng khóa request để trả kết quả cũ sau kiểm tra quyền |
-| Cùng voucher nhưng request mới khác khóa | Kiểm tra trạng thái và ràng buộc nghiệp vụ; không cấp thêm quyền lợi |
-| Lỗi unique hoặc cập nhật 0 hàng | Không tiếp tục áp dụng tác dụng khác trong transaction lỗi |
-| Outbox được gửi lại | Bên nhận chống lặp theo định danh tác dụng |
-| Dịch vụ ngoài timeout, chưa rõ kết quả | Giữ trạng thái chờ và đối soát; không tự giải phóng chỉ vì timeout |
-| Callback của reservation cũ | Không thay đổi reservation mới; đồng thời kiểm tra tác dụng bên ngoài đã xảy ra hay chưa |
-
-### Hủy đơn không được làm mất dấu redemption
-
-Hủy O-101 có thể cần hoàn một phần hoặc cấp lại quyền lợi theo chính sách. Không xóa redemption rồi coi voucher chưa từng được dùng.
-
-Lệnh hủy và lệnh redeem đồng thời phải có thứ tự hiệu lực rõ ràng. Nếu redeem thắng trước, hủy xử lý trạng thái đã redeem theo quy trình hoàn. Nếu hủy thắng trước, redeem thấy đơn không còn phù hợp và không được áp dụng giảm giá.
-
-Nếu tạo voucher thay thế, việc cấp lại cũng cần idempotency theo nguồn hủy hoặc redemption gốc. Hai callback hoàn tiền không được tạo hai voucher mới.
-
-### Chỉ retry khi ý nghĩa lệnh còn hợp lệ
-
-Một lệnh có thể ràng buộc vào revision đơn, giá hoặc điều kiện mà khách đã xác nhận. Không tự đọc revision mới rồi sửa lệnh để làm nó thành công sau xung đột. Hãy yêu cầu quy trình xác nhận lại nếu hợp đồng nghiệp vụ cần.
-
-Lỗi phân quyền, voucher hết hạn hoặc đơn không đủ điều kiện không phải lỗi tạm thời để retry vô hạn. Giới hạn thời gian, số lần và nhịp retry cho các xung đột thực sự có thể phục hồi.
-
-## 12. Phản hồi và audit phải phân biệt kết quả cũ với tác dụng mới
-
-Một request gửi lại cùng khóa có thể nhận thành công vì quyền lợi đã được áp dụng ở lần đầu. Điều đó khác với việc hệ thống vừa áp dụng thêm một lần.
-
-Phản hồi nên có redemption ID ổn định và liên kết với đơn hàng được phép xem. Không gửi toàn bộ thông tin người hưởng hoặc đơn hàng khác chỉ để giải thích voucher đã dùng ở đâu.
-
-Đối với voucher không thuộc phạm vi truy cập, lỗi nên tránh xác nhận ai sở hữu mã hoặc mã đã dùng cho đơn nào. Mã không tồn tại, hết hiệu lực hoặc không được phép dùng có thể được nhóm theo chính sách phản hồi an toàn.
-
-Audit phục vụ điều tra nên ghi:
-
-- Tenant, actor và người hưởng quyền lợi theo ngữ cảnh đã xác thực.
-- Voucher instance, chiến dịch, đơn hàng và revision liên quan.
-- Redemption ID, reservation ID hoặc external operation ID nếu có.
-- Trạng thái nguồn, trạng thái đích, thời điểm quyết định và kết quả commit.
-- Request receipt và fingerprint hoặc định danh đối chiếu phù hợp.
-- Lý do từ chối, xung đột, replay hoặc chờ đối soát.
-
-Không ghi mã voucher bí mật nguyên văn, token hoặc dữ liệu thanh toán không cần thiết vào log thường. Hạn chế quyền đọc log có khả năng nối người hưởng với lịch sử đơn hàng.
-
-Audit thành công có thể đi cùng transaction nghiệp vụ. Dấu vết lần thử bị từ chối cần đường lưu thích hợp nếu transaction đã rollback. Chỉ số nhiều request trên cùng voucher giúp phát hiện hành vi bất thường, nhưng cảnh báo và rate limit không phải căn cứ duy nhất ngăn sử dụng trùng.
-
-## 13. Kiểm thử cuộc đua bằng lịch thực thi có điều khiển
-
-Các bài kiểm thử phải xác nhận dữ liệu và tác dụng cuối cùng, không chỉ số mã HTTP thành công. Dùng các kết nối hoặc transaction độc lập, tránh để framework kiểm thử vô tình gói mọi thao tác trong một transaction chung.
-
-### Hai khóa khác nhau, cùng một voucher
+Consider the scenario:
 
 ```text
-Chuẩn bị:
-  V-01 đang ISSUED, thuộc người hưởng hợp lệ và còn hạn.
-  O-101, O-102 đều đủ điều kiện riêng lẻ.
-
-1. Chuẩn bị A dùng V-01 cho O-101 với K-A.
-2. Chuẩn bị B dùng V-01 cho O-102 với K-B.
-3. Đồng bộ trước điểm tranh tài nguyên, rồi cho cả hai tiếp tục.
-4. Chờ hai transaction kết thúc.
-
-Kỳ vọng:
-  Chỉ một redemption đã commit cho V-01.
-  Chỉ một đơn nhận mức giảm tương ứng.
-  Voucher liên kết đúng đơn thắng.
-  Không có sự kiện hoặc lợi ích thứ hai từ request thua.
+1. Reservation R1 sends a benefit issuance request externally.
+2. Request times out; unknown whether external party issued it.
+3. R1 expires its TTL; system reverts voucher to ISSUED.
+4. New request creates R2 and redeems successfully.
+5. External party confirms R1 actually issued the benefit too.
 ```
 
-Với thiết kế khóa bi quan, không đặt barrier yêu cầu cả hai request đều đã giữ cùng khóa độc quyền rồi mới cho đi tiếp: đó là lịch không thể xảy ra và có thể làm bài kiểm thử treo. Đặt điểm đồng bộ trước khóa hoặc điều khiển rõ một request giữ khóa trong khi request kia chờ.
+The result is two benefits even if all internal updates verified generations correctly. Blocking the old callback at step 5 does not claw back a gift already issued externally.
 
-### Cùng khóa và mất response
+Release only on safe grounds, such as certainty the external operation did not execute and cannot execute late, or was canceled under a guaranteed contract. If status is unknown, keep the benefit held and reconcile under a pending-verification state.
 
-Cho A commit thành công rồi mô phỏng mất response. Gửi lại đúng lệnh với cùng khóa. Kỳ vọng kết quả trỏ đến cùng redemption ID, không thêm dòng giảm giá và không trừ ngân sách lần hai. Thử thêm lần gọi sau thời hạn voucher để xác nhận hệ thống trả receipt cũ theo quyền, thay vì cố redeem mới.
+Generation tokens only block late effects where the token is actually checked. They do not automatically bind a provider that does not understand or enforce that mechanism.
 
-### Ma trận kiểm thử bổ sung
+### Coordinating via stable operation identity
 
-| Tình huống | Bằng chứng cần xác nhận |
+If the external party supports idempotency, use a stable identifier for the same operation and support result lookup. Do not generate a new operation ID on each retry and accidentally request a second gift issuance.
+
+Outbox ensures send intent is not lost after commit, yet the receiver can still receive the same event multiple times. Deduplication constraints keyed by redemption or effect ID are needed wherever points, gifts, or benefits are actually created.
+
+If reliable lookup, deduplication, or cancellation does not exist externally, the application cannot rely solely on internal locks to claim external effects happen once. Choose a conservative workflow such as keeping the reservation, reconciling, or handling manually per policy.
+
+## 11. Retries, order cancellations, and late outcomes
+
+| Failure point | Model handling |
 |---|---|
-| Cùng khóa, khác voucher hoặc đơn hàng | Xung đột payload; không áp dụng nội dung mới |
-| Hai voucher khác nhau cho một đơn chỉ cho phép một voucher | Không cộng dồn trái policy |
-| Voucher cùng chuỗi mã nhưng khác mô hình cấp quyền | Khóa nghiệp vụ phản ánh đúng entitlement, không trộn quyền |
-| Actor hợp lệ nhưng voucher thuộc tenant hoặc người hưởng khác | Không redeem và không tiết lộ thông tin ngoài quyền |
-| Hai voucher tranh ngân sách cuối | Tổng đã cấp không vượt ngân sách |
-| Voucher hết hạn khi request đang chờ khóa | Kết quả đúng mốc thời gian đã công bố, không dùng timestamp cũ để lách hạn |
-| Hủy đơn hoặc hủy voucher chạy cùng redeem | Chỉ tồn tại kết quả phù hợp thứ tự hiệu lực |
-| Cập nhật voucher thành công nhưng insert redemption lỗi | Không còn thay đổi đơn hoặc voucher sau rollback |
-| Bỏ qua lỗi unique hoặc số hàng ảnh hưởng bằng 0 | Kiểm thử phát hiện mọi tác dụng vẫn bị rollback |
-| Sự kiện outbox giao lại nhiều lần | Bên nhận chỉ tạo một tác dụng cho cùng effect ID |
-| Reservation hết hạn nhưng bên ngoài chưa rõ kết quả | Không giải phóng thành quyền lợi mới một cách thiếu căn cứ |
-| Callback confirm hoặc release của generation cũ | Không tác động reservation mới; có đối soát tác dụng bên ngoài |
-| Hai callback hoàn cùng redemption | Không cấp hai voucher thay thế |
-| Request retry sau khi quyền người dùng bị thu hồi | Không cấp quyền mới hoặc đọc lộ receipt ngoài phạm vi hiện hành |
+| Error before transaction commits | Roll back incomplete voucher, order, redemption, and receipt; re-evaluate on retry |
+| Commit succeeded but response lost | Use same request key to return old result after permission check |
+| Same voucher but new request with different key | Check state and business constraints; do not grant extra benefit |
+| Unique violation or 0 rows affected | Do not proceed with other effects in the failed transaction |
+| Outbox redelivered | Receiver deduplicates by effect identifier |
+| External service timed out, unknown outcome | Hold pending state and reconcile; do not auto-release just on timeout |
+| Callback for an old reservation | Do not alter new reservation; check whether external effect occurred |
 
-Các thuộc tính hữu ích để mở rộng kiểm thử:
+### Canceling an order must not erase redemption traces
 
-- Với mọi voucher một lần, có tối đa một redemption nghiệp vụ đã commit.
-- Không có giảm giá đã commit mà thiếu redemption tương ứng, và ngược lại trong mô hình transaction trực tiếp.
-- Tổng quyền lợi thực tế phải khớp những redemption được chấp nhận, không phụ thuộc số lần request hoặc sự kiện được giao.
-- Callback cũ không thể phục hồi hoặc tiêu thụ một thế hệ quyền lợi mới.
-- Mọi đường ghi, kể cả import, worker và công cụ quản trị, cùng duy trì các invariants này.
+Canceling O-101 may require a partial refund or re-issuing a benefit per policy. Do not delete the redemption and pretend the voucher was never used.
 
-## 14. Checklist thiết kế
+Concurrent cancel and redeem commands must have a clear effective ordering. If redeem wins first, cancel handles the redeemed state through the refund workflow. If cancel wins first, redeem sees the order is no longer eligible and must not apply the discount.
 
-- Đơn vị một lần là voucher cá nhân, chiến dịch–khách hàng, đơn hàng hay một lượt cấp có danh tính riêng?
-- Điểm nào thực sự quyết định một request được tiêu thụ quyền lợi?
-- Kiểm tra trạng thái, thời hạn và phiên bản có nằm trong giao thức ghi an toàn không?
-- Có unique nghiệp vụ độc lập với idempotency key không?
-- Voucher, redemption, đơn hàng và ngân sách có commit hoặc rollback nhất quán không?
-- Nhánh replay có trả kết quả cũ theo quyền mà không thực hiện lại không?
-- Preview có bị nhầm với tiêu thụ hoặc reservation thật không?
-- Timeout bên ngoài có dẫn đến giải phóng quyền lợi khi chưa biết kết quả không?
-- Confirm, release, hủy và cấp lại có gắn đúng reservation, thế hệ và nguồn nghiệp vụ không?
-- Kiểm thử có xác nhận số quyền lợi thực tế và lịch sử commit, thay vì chỉ nhìn trạng thái voucher không?
+If issuing a replacement voucher, re-issuance also needs idempotency keyed to the cancellation source or original redemption. Two refund callbacks must not create two new vouchers.
 
-Ngăn duplicate redemption race đòi hỏi đặt giới hạn một lần ngay vào nơi chấp nhận quyền lợi. Khi danh tính quyền lợi, trạng thái, ràng buộc duy nhất, transaction và idempotency cùng phản ánh đúng chính sách, nhiều request hợp lệ chạy song song vẫn chỉ tạo ra số quyền lợi được phép.
+### Retry only while command meaning remains valid
+
+A command may bind to an order revision, price, or condition the customer confirmed. Never read a newer revision silently and rewrite the command to make it succeed after a conflict. Require re-confirmation if the business contract demands it.
+
+Authorization failures, expired vouchers, or ineligible orders are not transient errors to retry endlessly. Bound duration, retry count, and backoff for genuinely recoverable conflicts.
+
+## 12. Responses and audits must distinguish old results from new effects
+
+A resent request with the same key may return success because the benefit was applied on the first attempt. That differs from the system applying it a second time.
+
+Responses should include a stable redemption ID and link to an order the caller is permitted to view. Do not leak full beneficiary details or another order just to explain where a voucher was used.
+
+For vouchers outside the caller's access scope, errors should avoid confirming who owns a code or which order used it. Non-existent, expired, or unauthorized codes can be grouped according to safe response policy.
+
+Audits supporting investigation should record:
+
+- Tenant, actor, and beneficiary from authenticated context.
+- Voucher instance, campaign, order, and relevant revision.
+- Redemption ID, reservation ID, or external operation ID if applicable.
+- Source state, target state, decision timestamp, and commit outcome.
+- Request receipt and appropriate fingerprint or correlation identifier.
+- Reason for denial, conflict, replay, or pending reconciliation.
+
+Do not write plaintext secret voucher codes, tokens, or unnecessary payment data into regular logs. Restrict read access to logs capable of linking beneficiaries to order histories.
+
+Success audits can ride in the business transaction. Denied attempts need an appropriate persistence path if the transaction rolled back. Metrics showing many requests on the same voucher help detect anomalies, yet alerts and rate limits are not the sole enforcement preventing duplicate use.
+
+## 13. Testing the race with controlled schedules
+
+Tests must verify stored data and final effects, not merely HTTP success status counts. Use independent connections or transactions, avoiding test frameworks accidentally wrapping all operations in one shared transaction.
+
+### Two different keys, same voucher
+
+```text
+Setup:
+  V-01 is ISSUED, belongs to valid beneficiary, and is valid.
+  O-101, O-102 are each individually eligible.
+
+1. Prepare A using V-01 on O-101 with K-A.
+2. Prepare B using V-01 on O-102 with K-B.
+3. Synchronize right before the resource contention point, then release both.
+4. Wait for both transactions to finish.
+
+Expectation:
+  Only one committed redemption for V-01.
+  Only one order receives the corresponding discount.
+  Voucher links to the winning order.
+  No second event or benefit from the losing request.
+```
+
+With pessimistic locking, do not place a barrier requiring both requests to hold the same exclusive lock before proceeding: that schedule cannot happen and can hang the test. Place the synchronization point before the lock or explicitly let one request hold the lock while the other waits.
+
+### Same key and lost response
+
+Let A commit successfully, then simulate a lost response. Resend the exact command with the same key. Expect the result to point to the same redemption ID, add no extra discount lines, and deduct no budget a second time. Test another call after the voucher expiration time to confirm the system returns the authorized old receipt instead of attempting a fresh redemption.
+
+### Additional test matrix
+
+| Scenario | Evidence to verify |
+|---|---|
+| Same key, different voucher or order | Payload conflict; new content not applied |
+| Two different vouchers on an order allowing one | No stacking against policy |
+| Vouchers with same code string but different grant models | Business key accurately reflects entitlement, does not mix permissions |
+| Valid actor, voucher belongs to another tenant or beneficiary | Does not redeem and does not leak unauthorized info |
+| Two vouchers racing for last budget | Total granted does not exceed budget |
+| Voucher expires while request waits for lock | Result matches published time cutoff, does not use stale timestamp to bypass expiry |
+| Order cancel or voucher cancel racing with redeem | Only outcome matching effective ordering exists |
+| Voucher update succeeds but redemption insert fails | Neither order nor voucher modified after rollback |
+| Unique error or 0 rows affected ignored | Test catches that all effects must still roll back |
+| Outbox event redelivered multiple times | Receiver creates only one effect per effect ID |
+| Reservation expires while external outcome unknown | Not unjustifiably released as a fresh benefit |
+| Confirm or release callback for stale generation | Does not affect new reservation; external effect reconciled |
+| Two callbacks refunding same redemption | Does not issue two replacement vouchers |
+| Request retried after user permissions revoked | Does not grant new benefit or leak receipt outside current scope |
+
+Useful properties to expand tests:
+
+- For every single-use voucher, at most one committed business redemption exists.
+- No committed discount exists without a matching redemption, and vice versa in the direct transaction model.
+- Total actual benefits match accepted redemptions, regardless of request retries or event redeliveries.
+- Stale callbacks cannot revive or consume a new benefit generation.
+- All write paths, including imports, workers, and admin tools, preserve these invariants together.
+
+## 14. Design checklist
+
+- Is the one-time unit an individual voucher, campaign–customer, order, or an individual grant with its own identity?
+- Which point actually decides that a request consumes the benefit?
+- Are state, expiration, and version checks inside a concurrency-safe write protocol?
+- Is there business uniqueness independent of the idempotency key?
+- Do voucher, redemption, order, and budget commit or roll back consistently?
+- Does the replay branch return authorized old results without re-executing?
+- Is previewing confused with actual consumption or reservation?
+- Can an external timeout release a benefit while its outcome is unknown?
+- Do confirm, release, cancel, and reissue bind to the exact reservation, generation, and business source?
+- Do tests verify actual benefit counts and committed history instead of just checking voucher state?
+
+Preventing a duplicate redemption race requires placing the one-time boundary right where the benefit is accepted. When benefit identity, state, unique constraints, transactions, and idempotency accurately mirror policy, parallel valid requests still produce only the permitted number of benefits.

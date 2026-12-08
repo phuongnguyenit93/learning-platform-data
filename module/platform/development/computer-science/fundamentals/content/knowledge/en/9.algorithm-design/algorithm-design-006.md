@@ -1,130 +1,130 @@
-# Ghi nhớ kết quả và lập bảng tính theo thứ tự phụ thuộc
+# Memoization and Tabulation in Dependency Order
 
-Giả sử cần tính số cách đi từ góc trên bên trái đến góc dưới bên phải của một lưới, mỗi bước chỉ được đi **sang phải** hoặc **xuống dưới**. Ta có thể thử tất cả đường đi rồi đếm, nhưng nhiều nhánh khác nhau sẽ đi tới cùng một ô và lại tính số cách đi tiếp từ ô ấy. Thay vì tính đi tính lại, ta có thể **lưu kết quả của từng bài toán con** và sử dụng kết quả đó ở những nơi cần thiết.
+Suppose you want to count paths from the top-left corner to the bottom-right corner of a grid, moving only **right** or **down**. You could enumerate every path and count them, yet many branches reach the exact same cell and recompute the number of paths from that cell onward. Instead of recomputing repeatedly, you can **store each subproblem's result** and reuse it wherever needed.
 
-Đây là tư tưởng trung tâm của **quy hoạch động** (*dynamic programming*, DP). Hai cách triển khai quan trọng là **ghi nhớ kết quả** (*memoization*, thường gọi *top-down*) và **lập bảng** (*tabulation*, thường gọi *bottom-up*). Chúng cùng khai thác quan hệ phụ thuộc giữa các bài toán con nhưng khác nhau ở **thời điểm tính**, **thứ tự duyệt** và **các trạng thái được lưu**.
+This is the core idea of **dynamic programming** (DP). Two major implementation styles are **memoization** (often called *top-down*) and **tabulation** (often called *bottom-up*). Both exploit the dependency structure among subproblems, differing in **when states are computed**, **traversal order**, and **which states are stored**.
 
-Trong nền tảng khoa học máy tính, chủ đề này kết nối trực tiếp với đệ quy, quy nạp toán học, đồ thị có hướng không chu trình, cấu trúc dữ liệu, độ phức tạp, quản lý bộ nhớ và những bài toán thực tế như lập lịch, định tuyến, tối ưu chi phí hoặc phân tích chuỗi.
+In computer science fundamentals, this topic connects directly to recursion, mathematical induction, directed acyclic graphs, data structures, complexity, memory management, and practical problems such as scheduling, routing, cost optimization, and sequence analysis.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận ra những bài toán con lặp lại và giải thích vì sao lưu kết quả có thể giảm số lần tính toán.
-2. Thiết kế **trạng thái**, **quan hệ truy hồi**, **điều kiện cơ sở** và **thứ tự phụ thuộc** cho một bài toán DP.
-3. Chuyển cùng một quan hệ truy hồi thành hai bản hiện thực: ghi nhớ kết quả từ trên xuống và lập bảng từ dưới lên.
-4. Lập bảng lần vết, vẽ đồ thị phụ thuộc và chứng minh một thứ tự tính là hợp lệ.
-5. Phân tích số trạng thái, số chuyển tiếp và bộ nhớ; áp dụng tối ưu bộ nhớ khi không phá vỡ quan hệ phụ thuộc.
-6. Phân biệt quy hoạch động với đệ quy thuần, chiến lược tham lam, cache hệ thống và cách duyệt toàn bộ tổ hợp.
+1. Spot repeated subproblems and explain how caching results reduces computation.
+2. Design **states**, **recurrence relations**, **base cases**, and **dependency orders** for a DP problem.
+3. Translate a recurrence into two implementations: top-down memoization and bottom-up tabulation.
+4. Build trace tables, draw dependency graphs, and prove an evaluation order valid.
+5. Analyze state counts, transitions, and memory; apply space optimization without breaking dependencies.
+6. Distinguish dynamic programming from plain recursion, greedy strategies, system caches, and full combinatorial search.
 
-## 1. Ý tưởng nền tảng: một kết quả con được dùng nhiều lần
+## 1. Foundational Idea: One Subproblem Result Reused Many Times
 
-Xét dãy Fibonacci được định nghĩa:
+Consider the Fibonacci sequence defined by:
 
 $$
 F(0)=0,\qquad F(1)=1,\qquad
 F(n)=F(n-1)+F(n-2)\quad(n\ge 2).
 $$
 
-Để tính `F(5)` theo công thức, ta cần `F(4)` và `F(3)`. Nhưng `F(4)` lại cần `F(3)` và `F(2)`. Nếu mỗi lần gọi là một phép tính mới, `F(3)` được tính nhiều lần:
+To compute `F(5)` directly, we need `F(4)` and `F(3)`. Yet `F(4)` also needs `F(3)` and `F(2)`. If every call performs fresh computation, `F(3)` is computed repeatedly:
 
 ```mermaid
 flowchart TD
     F5["F(5)"] --> F4["F(4)"]
     F5 --> F3a["F(3)"]
-    F4 --> F3b["F(3) tính lại"]
+    F4 --> F3b["F(3) recomputed"]
     F4 --> F2["F(2)"]
     F3a --> F2a["F(2)"]
-    F3b --> F2b["F(2) tính lại"]
+    F3b --> F2b["F(2) recomputed"]
 ```
 
-Sơ đồ chỉ minh họa một phần của cây lời gọi; những nhánh cơ sở khác được lược bỏ cho dễ nhìn. Điểm đáng chú ý là **cùng một trạng thái `F(k)` xuất hiện ở nhiều nhánh**.
+The diagram shows only part of the call tree; further base branches are omitted for clarity. Notice that **the same state `F(k)` appears across multiple branches**.
 
-Thay vì coi từng **lần gọi hàm** là một bài toán mới, ta coi mỗi giá trị `k` là **một bài toán con duy nhất**. Khi đã tính `F(k)`, ta lưu lại để lần sau chỉ cần tra cứu.
+Instead of treating each **function call** as a brand-new problem, treat each `k` as **one unique subproblem**. Once `F(k)` is computed, store it so future requests simply look it up.
 
-### Hai thuộc tính thường giúp nhận ra quy hoạch động
+### Two Properties That Often Signal Dynamic Programming
 
-- **Bài toán con chồng lặp (*overlapping subproblems*):** nhiều nhánh cần kết quả của cùng một trạng thái. Lưu kết quả tránh tính lại.
-- **Cấu trúc con phù hợp (*optimal substructure* trong bài toán tối ưu):** đáp án tối ưu của trạng thái lớn có thể được dựng từ đáp án tối ưu của những trạng thái nhỏ hơn theo quan hệ truy hồi đúng. Với bài toán đếm hay tính giá trị, khái niệm rộng hơn là **tính được từ các kết quả con đã định nghĩa**.
+- **Overlapping subproblems:** multiple branches need the answer to the same state. Storing results avoids recomputation.
+- **Suitable substructure (*optimal substructure* for optimization):** an optimal answer for a larger state can be built from optimal answers for smaller states via a sound recurrence. For counting or value evaluation, the broader concept is **computability from well-defined subproblem results**.
 
-Hai thuộc tính là dấu hiệu hữu ích, không phải giấy phép áp dụng DP một cách máy móc. Trước hết cần kiểm tra **trạng thái có giữ đủ thông tin** và **quan hệ truy hồi có thực sự đúng**. Nếu hai tình huống bị gộp vào cùng một khóa nhưng có đáp án khác nhau, ghi nhớ kết quả sẽ khiến lỗi lan ra mọi lần sử dụng.
+Both properties are helpful indicators, not a license to apply DP mechanically. First verify that **states capture sufficient information** and the **recurrence is genuinely valid**. If two distinct situations get mapped to the same key despite having different answers, caching spreads errors everywhere.
 
-### Đệ quy, ghi nhớ và lập bảng
+### Recursion, Memoization, and Tabulation
 
-| Cách làm | Cơ chế | Điều có thể xảy ra |
+| Approach | Mechanism | What Can Happen |
 | --- | --- | --- |
-| Đệ quy thuần | Gọi hàm con mỗi khi cần | Cùng trạng thái bị tính lại nhiều lần |
-| Đệ quy + ghi nhớ | Trước khi tính, kiểm tra trạng thái đã có kết quả chưa | Mỗi trạng thái cần thiết thường chỉ được giải một lần |
-| Lập bảng | Chọn một thứ tự sao cho kết quả con có trước, rồi điền bảng | Không cần tạo cây lời gọi đệ quy; có thể tính cả trạng thái không dùng tới |
+| Plain recursion | Calls subfunctions whenever needed | Same state gets recomputed many times |
+| Recursion + memoization | Checks whether state is already cached before computing | Each needed state is typically solved once |
+| Tabulation | Chooses an order where sub-results are ready first, then fills a table | Avoids recursive call frames; may compute unused states |
 
-**Điểm chung:** cả hai cách DP phải tuân thủ **cùng một mô hình phụ thuộc đúng**. Ghi nhớ kết quả không tự sửa được công thức truy hồi sai.
+**Common thread:** both DP approaches must obey **the exact same valid dependency model**. Adding memoization cannot fix a broken recurrence.
 
-## 2. Công thức thiết kế quy hoạch động
+## 2. Dynamic Programming Design Recipe
 
-Một quy trình thiết kế DP có thể theo sáu câu hỏi.
+A DP design workflow can follow six questions.
 
-### Bước 1 — Trạng thái đại diện cho điều gì?
+### Step 1 — What Does a State Represent?
 
-**Trạng thái** (*state*) là lượng thông tin vừa đủ để xác định đáp án của một bài toán con.
+A **state** is the minimal information sufficient to determine a subproblem's answer.
 
-Ví dụ `dp[i]` có thể là:
+For example, `dp[i]` might mean:
 
-- Số cách đạt tổng `i`.
-- Chi phí nhỏ nhất để đạt tổng `i`.
-- Giá trị Fibonacci ở chỉ số `i`.
+- Number of ways to reach sum `i`.
+- Minimum cost to reach sum `i`.
+- Fibonacci value at index `i`.
 
-Ba cách hiểu **không thể hoán đổi**, dù cùng dùng tên `dp[i]`. Phải viết định nghĩa bằng lời trước khi viết công thức.
+These three meanings are **not interchangeable**, even though all use the name `dp[i]`. Write the verbal definition before writing formulas.
 
-Với bài toán có nhiều yếu tố, trạng thái có thể có nhiều chiều: `dp[r][c]` là số đường đi tới ô hàng `r`, cột `c`; `dp[i][w]` là giá trị tối ưu khi xét một số món và giới hạn dung lượng `w`.
+For multi-factor problems, states have multiple dimensions: `dp[r][c]` as path count to row `r`, column `c`; `dp[i][w]` as optimal value using a prefix of items within capacity `w`.
 
-### Bước 2 — Kết quả của trạng thái phụ thuộc vào đâu?
+### Step 2 — What Does a State Depend On?
 
-Viết quan hệ truy hồi:
+Write the recurrence relation:
 
 $$
-dp[s] = \operatorname{Combine}\bigl(dp[p_1],dp[p_2],\ldots,\text{dữ liệu tại }s\bigr).
+dp[s] = \operatorname{Combine}\bigl(dp[p_1],dp[p_2],\ldots,\text{data at }s\bigr).
 $$
 
-Các trạng thái `p_1,p_2,\ldots` được gọi là **phụ thuộc** (*dependencies*) của `s`. Từng phụ thuộc phải đại diện cho một bài toán con nhỏ hơn hoặc đã được xác định trước theo một thứ tự hợp lệ.
+States `p_1,p_2,\ldots` are called **dependencies** of `s`. Every dependency must represent a smaller subproblem or a state resolved earlier in a valid order.
 
-### Bước 3 — Điều kiện cơ sở là gì?
+### Step 3 — What Are the Base Cases?
 
-Điều kiện cơ sở (*base cases*) là những trạng thái có kết quả biết sẵn, không cần giải tiếp bằng công thức chung. Chúng đóng vai trò **điểm bắt đầu cho việc tính bảng** hoặc **điểm dừng cho đệ quy**.
+**Base cases** are states whose answers are known directly without applying the general formula. They serve as the **starting points for table filling** or **stopping points for recursion**.
 
-Ví dụ `F(0)=0`, `F(1)=1`. Bỏ một trong hai điều kiện dễ gây tính sai hoặc đệ quy không dừng.
+For example, `F(0)=0`, `F(1)=1`. Omitting either can cause wrong results or infinite recursion.
 
-### Bước 4 — Tính theo thứ tự nào?
+### Step 4 — In What Order Should States Be Computed?
 
-Muốn tính `dp[s]`, các giá trị được tham chiếu trong công thức phải **đã có**. Trong cách ghi nhớ bằng đệ quy, lời gọi hàm tự lần đến các phụ thuộc trước khi trở lại trạng thái cha. Trong cách lập bảng, **người viết phải chọn thứ tự duyệt** phù hợp.
+To compute `dp[s]`, every value referenced by its formula must **already exist**. In memoized recursion, calls automatically walk down to dependencies before returning to the parent. In tabulation, **the programmer must pick a valid iteration order**.
 
-Đây chính là ý nghĩa của **«lập bảng tính theo thứ tự phụ thuộc»**. Không phải cứ tạo một mảng và chạy vòng lặp từ 0 đến `n` là đúng: thứ tự phải xuất phát từ **quan hệ truy hồi**.
+This is the meaning of **“tabulation in dependency order.”** Simply creating an array and looping from 0 to `n` is not always right: the loop order must follow from the **recurrence dependencies**.
 
-### Bước 5 — Lưu và biểu diễn trạng thái ra sao?
+### Step 5 — How Should States Be Stored and Represented?
 
-Tùy bài toán có thể dùng:
+Depending on the problem, use:
 
-- **Mảng/list** khi trạng thái là số nguyên liên tiếp trong một miền nhỏ.
-- **Bảng hai chiều** khi trạng thái gồm hai chỉ số.
-- **Từ điển/map** khi chỉ một phần trạng thái có thể xuất hiện hoặc trạng thái là tuple.
-- **Một vài biến** khi mỗi trạng thái chỉ cần một số lượng nhỏ kết quả ngay trước nó.
+- **Array / list** when states are consecutive integers in a compact range.
+- **2D table** when states have two indices.
+- **Dictionary / map** when only a sparse subset of states is reachable or states are tuples.
+- **A few variables** when each state depends only on a small fixed window of preceding states.
 
-### Bước 6 — Đọc đáp án và chứng minh như thế nào?
+### Step 6 — How Is the Answer Read and Proved?
 
-Đáp án có thể là `dp[n]`, `dp[R-1][C-1]`, `max(dp)` hoặc một giá trị kết hợp khác. Cần chỉ ra:
+The final answer may be `dp[n]`, `dp[R-1][C-1]`, `max(dp)`, or a combined expression. Show:
 
-1. Trạng thái đúng là gì.
-2. Công thức bao quát mọi trường hợp hợp lệ và không đếm/khai thác sai trạng thái.
-3. Điều kiện cơ sở đúng.
-4. Thứ tự tính không đọc giá trị chưa có.
-5. Kết quả cuối đúng với đề bài.
+1. What the state means accurately.
+2. That the recurrence covers all valid cases without double counting or invalid transitions.
+3. Base cases are accurate.
+4. Evaluation order never reads uninitialized values.
+5. The final value matches the problem statement.
 
-## 3. Ghi nhớ kết quả (memoization): giải khi cần
+## 3. Memoization: Solve On Demand
 
-**Memoization** thường bắt đầu từ trạng thái mục tiêu rồi giải các trạng thái phụ thuộc bằng đệ quy. Kết quả được lưu theo **khóa xác định trạng thái**.
+**Memoization** typically starts at the target state and solves dependent states recursively. Results are stored under a **key uniquely identifying the state**.
 
-### 3.1. Từ Fibonacci đệ quy thuần đến có nhớ
+### 3.1. From Plain Recursive Fibonacci to Memoized
 
-Bản đệ quy thuần:
+Plain recursion:
 
 ```python
 def fib_thuan(n: int) -> int:
@@ -133,9 +133,9 @@ def fib_thuan(n: int) -> int:
     return fib_thuan(n - 1) + fib_thuan(n - 2)
 ```
 
-Hàm minh họa trên **giả định** `n` là số nguyên không âm; dùng trực tiếp với đầu vào âm là không đúng hợp đồng. Các nhánh `fib_thuan(n-1)` và `fib_thuan(n-2)` tiếp tục tái tính nhiều trạng thái, nên số lời gọi tăng theo hàm mũ; thường nêu cận trên `O(2^n)` khi dùng mô hình chi phí hằng cho phép cộng.
+This illustrative function **assumes** `n` is a non-negative integer; calling it on negative inputs violates the contract. Branches `fib_thuan(n-1)` and `fib_thuan(n-2)` repeatedly recompute states, causing call counts to grow exponentially—commonly bounded by `O(2^n)` under constant-cost addition.
 
-Bản có ghi nhớ:
+Memoized version:
 
 ```python
 from functools import lru_cache
@@ -143,7 +143,7 @@ from functools import lru_cache
 
 def fib_ghi_nho(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     @lru_cache(maxsize=None)
     def f(k: int) -> int:
@@ -158,18 +158,18 @@ print(fib_ghi_nho(6))   # 8
 print(fib_ghi_nho(10))  # 55
 ```
 
-`lru_cache(maxsize=None)` lưu kết quả theo đối số `k` của hàm con. Khi `f(3)` đã tính xong, lời gọi `f(3)` tiếp theo lấy kết quả từ cache thay vì mở lại cây đệ quy của nó.
+`lru_cache(maxsize=None)` caches results keyed by inner argument `k`. Once `f(3)` finishes, later calls to `f(3)` read straight from cache instead of expanding its subtree again.
 
-Với mỗi `k` từ 0 tới `n` được tính tối đa một lần, thời gian là **`O(n)`** và cache dùng **`O(n)`** phần tử dưới mô hình phép cộng số nguyên là hằng số. Đệ quy còn tiêu thụ **`O(n)`** độ sâu ngăn xếp trong cách gọi tuần tự này, nên `n` lớn có thể gặp giới hạn đệ quy của Python. Nếu tính đúng chi phí trên số nguyên lớn, các phép cộng không còn tốn một đơn vị cố định; số bit của `F(n)` cũng tăng theo `n`.
+With each `k` from 0 to `n` computed at most once, runtime is **`O(n)`** and cache holds **`O(n)`** entries assuming constant-time integer addition. Recursion also uses **`O(n)`** stack depth along this chain, so large `n` can hit Python's recursion limit. Accounting accurately for big integers, addition is no longer unit-cost since `F(n)` grows in bit length with `n`.
 
-### 3.2. Ghi nhớ thủ công bằng từ điển
+### 3.2. Manual Memoization with a Dictionary
 
-Không nhất thiết phải dùng decorator. Cơ chế có thể viết tường minh:
+A decorator is not mandatory. You can write caching explicitly:
 
 ```python
 def fib_voi_dict(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     cache: dict[int, int] = {0: 0, 1: 1}
 
@@ -184,35 +184,35 @@ def fib_voi_dict(n: int) -> int:
     return tinh(n)
 ```
 
-Ở đây, `cache` **gắn với một lần gọi** `fib_voi_dict`, nên không lẫn kết quả giữa các bộ dữ liệu thay đổi ngữ cảnh. Trong những bài toán có nhiều tham số, **khóa cache phải chứa mọi yếu tố quyết định kết quả**. Ví dụ, `f(i, so_du)` phải lưu theo cặp `(i, so_du)` nếu cả hai ảnh hưởng đáp án; chỉ lưu `i` có thể tái sử dụng sai.
+Here, `cache` is **scoped to a single call** of `fib_voi_dict`, preventing stale cross-dataset reuse when context changes. For multi-parameter problems, the **cache key must include every factor determining the result**. For example, `f(i, so_du)` must key on `(i, so_du)` if both affect the answer; keying on `i` alone causes wrong reuse.
 
-### 3.3. Quy trình một lời gọi có memoization
+### 3.3. Flow of a Memoized Call
 
 ```mermaid
 flowchart TD
-    S["Yêu cầu tính state s"] --> C{"s đã có trong memo?"}
-    C -- "Có" --> R["Trả giá trị đã lưu"]
-    C -- "Chưa" --> B{"s là trạng thái cơ sở?"}
-    B -- "Có" --> V["Tính giá trị cơ sở"]
-    B -- "Không" --> D["Tính các phụ thuộc bằng cùng hàm có nhớ"]
-    D --> V2["Kết hợp các kết quả con"]
-    V --> M["Lưu memo[s]"]
+    S["Request to compute state s"] --> C{"Is s already in memo?"}
+    C -- "Yes" --> R["Return stored value"]
+    C -- "No" --> B{"Is s a base state?"}
+    B -- "Yes" --> V["Compute base value"]
+    B -- "No" --> D["Compute dependencies via same memoized function"]
+    D --> V2["Combine sub-results"]
+    V --> M["Store memo[s]"]
     V2 --> M
-    M --> O["Trả memo[s]"]
+    M --> O["Return memo[s]"]
 ```
 
-Hình trên giả định phụ thuộc không tạo vòng lặp đệ quy vô hạn và mỗi trạng thái có giá trị tính được từ các trạng thái đơn giản hơn. Khi có vòng phụ thuộc, cần phát hiện và xử lý bằng mô hình khác hoặc thuật toán giải hệ điều kiện tương ứng; **thêm cache đơn thuần không giải quyết được chu trình**.
+The diagram assumes dependencies do not form an infinite recursive cycle and every state resolves from simpler ones. If dependency cycles exist, detect and handle them with a suitable model or solver; **adding a cache alone cannot break a cycle**.
 
-## 4. Lập bảng (tabulation): tính từ phụ thuộc đến mục tiêu
+## 4. Tabulation: Computing from Dependencies to Target
 
-**Tabulation** chủ động sắp xếp các trạng thái theo một thứ tự hợp lệ, khởi tạo điều kiện cơ sở rồi điền bảng. Với Fibonacci, vì `F(i)` chỉ phụ thuộc `F(i-1)` và `F(i-2)`, thứ tự `0,1,2,\ldots,n` là hợp lệ.
+**Tabulation** orders states explicitly in a valid sequence, initializes base cases, and fills the table. For Fibonacci, since `F(i)` depends only on `F(i-1)` and `F(i-2)`, the order `0,1,2,\ldots,n` is valid.
 
-### 4.1. Cài đặt bottom-up
+### 4.1. Bottom-Up Implementation
 
 ```python
 def fib_lap_bang(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n <= 1:
         return n
 
@@ -229,30 +229,30 @@ def fib_lap_bang(n: int) -> int:
 print(fib_lap_bang(6))  # 8
 ```
 
-Ở mỗi bước `i`, hai ô cần đọc đều có chỉ số **nhỏ hơn `i`** và đã được điền. Đó là lý do vòng lặp tiến từ nhỏ đến lớn là đúng.
+At every step `i`, both indices read are **strictly smaller than `i`** and already filled. That is why iterating upward is correct.
 
-### 4.2. Bảng lần vết với `n = 6`
+### 4.2. Trace Table for `n = 6`
 
-| `i` | `dp[i-2]` | `dp[i-1]` | `dp[i]` | Giải thích |
+| `i` | `dp[i-2]` | `dp[i-1]` | `dp[i]` | Explanation |
 | ---: | ---: | ---: | ---: | --- |
-| 0 | — | — | 0 | Cơ sở `F(0)` |
-| 1 | — | — | 1 | Cơ sở `F(1)` |
+| 0 | — | — | 0 | Base `F(0)` |
+| 1 | — | — | 1 | Base `F(1)` |
 | 2 | 0 | 1 | 1 | `0+1` |
 | 3 | 1 | 1 | 2 | `1+1` |
 | 4 | 1 | 2 | 3 | `1+2` |
 | 5 | 2 | 3 | 5 | `2+3` |
 | 6 | 3 | 5 | 8 | `3+5` |
 
-Bảng không phụ thuộc thứ tự mà các lời gọi đệ quy được triển khai trong bộ nhớ thực; nó mô tả một **thứ tự tính chủ động** đã thỏa mọi cạnh phụ thuộc.
+The table does not rely on call frames in runtime memory; it executes an **explicit evaluation schedule** honoring every dependency edge.
 
-### 4.3. Chỉ giữ những giá trị còn cần: `O(1)` ô trạng thái
+### 4.3. Keeping Only Still-Needed Values: `O(1)` State Slots
 
-Với công thức Fibonacci, để tính `F(i)` ta chỉ cần hai giá trị ngay trước đó. Không cần giữ toàn bộ bảng nếu đầu ra chỉ là `F(n)`:
+With Fibonacci, computing `F(i)` needs only the two immediately preceding values. You do not need the full array if the output is solely `F(n)`:
 
 ```python
 def fib_hai_bien(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     truoc_hai, truoc_mot = 0, 1
     for _ in range(n):
@@ -265,15 +265,15 @@ print(fib_hai_bien(1))  # 1
 print(fib_hai_bien(6))  # 8
 ```
 
-Hàm dùng **`O(1)` biến giữ trạng thái** và `O(n)` lần cập nhật. Đây là `O(1)` **số ô/biến** theo mô hình chi phí từ máy cố định; không có nghĩa bộ nhớ tính bằng bit là hằng số với giá trị Fibonacci có độ lớn tăng. Khi giá trị kết quả có rất nhiều chữ số, bộ nhớ để lưu chính các số nguyên cũng tăng.
+This uses **`O(1)` state variables** and `O(n)` updates. That is `O(1)` **slots/variables** in the fixed-word machine model; it does not mean bit-level memory stays constant as Fibonacci values grow huge.
 
-Nếu bài toán yêu cầu **in ra tất cả giá trị `F(0),\ldots,F(n)`**, không thể chỉ giữ hai biến rồi giả định đã có nguyên cả bảng để truy cập ngẫu nhiên. Tối ưu bộ nhớ phải được kiểm tra theo **đầu ra thực sự cần cung cấp**.
+If the problem requires **printing all values `F(0),\ldots,F(n)`**, you cannot keep only two variables and pretend the entire table exists for random access. Space optimizations must match the **actual output requirements**.
 
-## 5. Đồ thị phụ thuộc: bản chất của thứ tự điền bảng
+## 5. Dependency Graph: The Essence of Table-Filling Order
 
-Mỗi trạng thái DP có thể xem như **một đỉnh** trong đồ thị. Nếu việc tính trạng thái `v` cần kết quả `u`, ta vẽ cạnh **`u → v`**, nghĩa là **`u` phải hoàn thành trước `v`**.
+Each DP state acts as **a vertex** in a graph. If computing state `v` needs the result of `u`, draw edge **`u → v`**, meaning **`u` must finish before `v`**.
 
-Đối với Fibonacci:
+For Fibonacci:
 
 ```mermaid
 flowchart LR
@@ -287,59 +287,59 @@ flowchart LR
     F4 --> F5
 ```
 
-Sơ đồ thể hiện các cạnh phụ thuộc của các trạng thái trong đoạn 0–5; điều kiện cơ sở `F(0)`, `F(1)` được biết trước. Vì tất cả cạnh đi từ chỉ số nhỏ tới lớn, thứ tự tăng dần chỉ số là hợp lệ.
+The diagram shows dependency edges across 0–5; base cases `F(0)` and `F(1)` are known upfront. Since every edge goes from a smaller index to a larger index, ascending index order is valid.
 
-### 5.1. Thứ tự tô-pô, không nhất thiết là thứ tự số
+### 5.1. Topological Order, Not Necessarily Numeric Order
 
-Trong một **đồ thị có hướng không chu trình** (*directed acyclic graph*, DAG), có thể tìm **thứ tự tô-pô** (*topological order*): với mỗi cạnh `u → v`, đỉnh `u` xuất hiện trước đỉnh `v`.
+In a **directed acyclic graph (DAG)**, there exists a **topological order**: for every edge `u → v`, vertex `u` appears before `v`.
 
-Ví dụ có các công việc:
+Suppose we have tasks:
 
 ```mermaid
 flowchart LR
-    A["A: 2 giờ"] --> C["C: 4 giờ"]
-    B["B: 3 giờ"] --> C
-    C --> D["D: 1 giờ"]
+    A["A: 2 hrs"] --> C["C: 4 hrs"]
+    B["B: 3 hrs"] --> C
+    C --> D["D: 1 hr"]
 ```
 
-`A` và `B` có thể hoàn thành độc lập; `C` chỉ bắt đầu sau cả hai; `D` phụ thuộc `C`. Cả `A,B,C,D` và `B,A,C,D` đều là thứ tự tô-pô hợp lệ.
+`A` and `B` can finish independently; `C` can start only after both; `D` depends on `C`. Both `A,B,C,D` and `B,A,C,D` are valid topological orders.
 
-Nếu không có giới hạn tài nguyên và mỗi công việc bắt đầu ngay khi đủ điều kiện, **thời điểm hoàn thành sớm nhất** `t(v)` thỏa:
+With unlimited resources where each task begins as soon as prerequisites finish, **earliest completion time** `t(v)` satisfies:
 
 $$
 t(v)=d(v)+\max_{u\in pred(v)}t(u),
 $$
 
-với quy ước `max∅ = 0` cho công việc không có tiền nhiệm; `d(v)` là thời lượng và `pred(v)` là các công việc phải xong trước `v`.
+with convention `max∅ = 0` for tasks without prerequisites; `d(v)` is duration and `pred(v)` are tasks required before `v`.
 
-| Công việc | Tiền nhiệm | Thời lượng | Hoàn thành sớm nhất |
+| Task | Prerequisites | Duration | Earliest Completion |
 | --- | --- | ---: | ---: |
-| `A` | Không có | 2 giờ | 2 giờ |
-| `B` | Không có | 3 giờ | 3 giờ |
-| `C` | `A, B` | 4 giờ | `4 + max(2,3) = 7` giờ |
-| `D` | `C` | 1 giờ | `1 + 7 = 8` giờ |
+| `A` | None | 2 hrs | 2 hrs |
+| `B` | None | 3 hrs | 3 hrs |
+| `C` | `A, B` | 4 hrs | `4 + max(2,3) = 7` hrs |
+| `D` | `C` | 1 hr | `1 + 7 = 8` hrs |
 
-Đây là một bài toán DP trên DAG. Nếu chọn tính `C` trước khi biết `t(A)` và `t(B)`, công thức không có đủ dữ liệu. **Thứ tự tô-pô** giải quyết đúng vấn đề ấy.
+This is DP on a DAG. Attempting to compute `C` before knowing `t(A)` and `t(B)` lacks required inputs. **Topological order** solves precisely that requirement.
 
-Nếu có chu trình tiền nhiệm như `A → B → A`, đồ thị không có thứ tự tô-pô. Với quy tắc «công việc phải hoàn thành trước khi công việc phụ thuộc bắt đầu», chu trình như vậy không tạo ra lịch thực hiện hợp lệ. Đối với **bài toán có trạng thái chu trình khác**, có thể cần mô hình hoặc thuật toán riêng thay vì tự giả định có thể lập bảng DP theo DAG.
+If a prerequisite cycle like `A → B → A` exists, no topological order exists. Under the rule “every prerequisite must finish before its dependent starts,” such a cycle yields no valid schedule. For **other problems with cyclic state graphs**, use dedicated models or algorithms rather than assuming DAG tabulation applies.
 
-### 5.2. Không phải mọi bảng đều điền từ trái sang phải
+### 5.2. Not Every Table Is Filled Left to Right
 
-Thứ tự phụ thuộc có thể là:
+Valid dependency orders can proceed by:
 
-- Tăng theo **chỉ số**: `dp[i]` phụ thuộc `dp[i-1]`.
-- Tăng theo **hàng/cột**: `dp[r][c]` phụ thuộc ô phía trên và bên trái.
-- Tăng theo **độ dài đoạn**: `dp[l][r]` phụ thuộc các đoạn ngắn hơn.
-- **Tô-pô trên đồ thị**: mỗi đỉnh phụ thuộc những đỉnh tiền nhiệm.
-- Theo **thời gian/trạng thái còn lại**: cần xác định hướng của quan hệ truy hồi trước khi chọn thứ tự duyệt.
+- Increasing **index**: `dp[i]` depends on `dp[i-1]`.
+- Increasing **row/column**: `dp[r][c]` depends on top and left neighbors.
+- Increasing **interval length**: `dp[l][r]` depends on shorter intervals.
+- **Topological graph order**: each vertex depends on its predecessors.
+- **Remaining time/capacity**: check recurrence direction before picking loop direction.
 
-Quy tắc cốt lõi: **tất cả trạng thái được tham chiếu trong công thức phải sẵn sàng khi một trạng thái được tính**.
+Core rule: **every state referenced by a transition formula must already be ready when the state is computed**.
 
-## 6. Ví dụ hai chiều: đếm đường đi trên lưới có ô bị chặn
+## 6. 2D Example: Counting Paths on a Grid with Blocked Cells
 
-Cho lưới `R` hàng, `C` cột. Ô có giá trị `0` là đi được, `1` là bị chặn. Bắt đầu tại ô `(0,0)`, cần đếm số đường đi đến `(R-1,C-1)`. Mỗi bước chỉ được đi **sang phải** hoặc **xuống dưới**.
+Given a grid of `R` rows and `C` columns. Cell `0` is passable, `1` is blocked. Starting at `(0,0)`, count valid paths to `(R-1,C-1)` moving only **right** or **down**.
 
-Ví dụ:
+Example:
 
 ```text
 S   .   .   .
@@ -347,42 +347,42 @@ S   .   .   .
 .   .   .   T
 ```
 
-Trong đó `S` là điểm bắt đầu, `T` là đích, `#` là ô bị chặn. Vì không đi ngược lên hay sang trái, mỗi đường đi vào ô `(r,c)` phải đến từ **ô phía trên** `(r-1,c)` hoặc **ô bên trái** `(r,c-1)`.
+Here `S` is start, `T` is target, and `#` is blocked. Since you cannot move up or left, every path entering `(r,c)` must come from the **cell above** `(r-1,c)` or the **cell to the left** `(r,c-1)`.
 
-### 6.1. Thiết kế trạng thái và công thức
+### 6.1. State and Formula Design
 
-Định nghĩa:
+Define:
 
-> `dp[r][c]` là **số đường đi hợp lệ từ ô bắt đầu đến ô `(r,c)`**.
+> `dp[r][c]` is the **number of valid paths from start to cell `(r,c)`**.
 
-Quan hệ truy hồi:
+Recurrence relation:
 
 $$
 dp[r][c]=
 \begin{cases}
-0,&\text{nếu ô }(r,c)\text{ bị chặn},\\
-1,&\text{nếu }(r,c)=(0,0)\text{ và ô bắt đầu đi được},\\
-dp[r-1][c]+dp[r][c-1],&\text{các trường hợp đi được còn lại}.
+0,&\text{if cell }(r,c)\text{ is blocked},\\
+1,&\text{if }(r,c)=(0,0)\text{ and start cell is passable},\\
+dp[r-1][c]+dp[r][c-1],&\text{remaining passable cells}.
 \end{cases}
 $$
 
-Các chỉ số ngoài lưới được **quy ước đóng góp 0**. Nếu ô bắt đầu hoặc ô đích bị chặn thì số đường tới đích bằng 0. Chúng ta đếm đường đi bằng số nguyên, không cần dùng biểu diễn tọa độ hình học chi tiết của từng ô.
+Out-of-bounds coordinates **contribute 0 by convention**. If either the start or target cell is blocked, the answer is 0. We count paths as integers without storing geometric coordinates for each path.
 
-### 6.2. Thứ tự điền bảng
+### 6.2. Filling Order
 
-Mỗi ô phụ thuộc **trên** và **trái**, nên có thể duyệt **hàng từ trên xuống dưới**, trong mỗi hàng duyệt **cột từ trái sang phải**.
+Each cell depends on **above** and **left**, so we can loop **rows top-to-bottom**, and within each row **columns left-to-right**.
 
-| Hàng/cột | Cột 0 | Cột 1 | Cột 2 | Cột 3 |
+| Row/Col | Col 0 | Col 1 | Col 2 | Col 3 |
 | --- | ---: | ---: | ---: | ---: |
-| Hàng 0 | 1 | 1 | 1 | 1 |
-| Hàng 1 | 1 | **0 (chặn)** | 1 | 2 |
-| Hàng 2 | 1 | 1 | 2 | **4 (đích)** |
+| Row 0 | 1 | 1 | 1 | 1 |
+| Row 1 | 1 | **0 (blocked)** | 1 | 2 |
+| Row 2 | 1 | 1 | 2 | **4 (target)** |
 
-Ví dụ: `dp[1][3] = dp[0][3] + dp[1][2] = 1 + 1 = 2` và `dp[2][3] = dp[1][3] + dp[2][2] = 2 + 2 = 4`.
+For example: `dp[1][3] = dp[0][3] + dp[1][2] = 1 + 1 = 2` and `dp[2][3] = dp[1][3] + dp[2][2] = 2 + 2 = 4`.
 
-Vậy số đường đi hợp lệ từ `S` tới `T` là **4**.
+Thus there are **4** valid paths from `S` to `T`.
 
-### 6.3. Python lập bảng hai chiều
+### 6.3. Python 2D Tabulation
 
 ```python
 def dem_duong_di(grid: list[list[int]]) -> int:
@@ -391,10 +391,10 @@ def dem_duong_di(grid: list[list[int]]) -> int:
 
     rows, cols = len(grid), len(grid[0])
     if any(len(row) != cols for row in grid):
-        raise ValueError("Lưới phải là ma trận chữ nhật")
+        raise ValueError("Grid must be rectangular")
     if any(type(cell) is not int or cell not in (0, 1)
            for row in grid for cell in row):
-        raise ValueError("Mỗi ô phải là số nguyên 0 hoặc 1")
+        raise ValueError("Each cell must be integer 0 or 1")
 
     dp = [[0] * cols for _ in range(rows)]
     for r in range(rows):
@@ -419,11 +419,11 @@ grid = [
 print(dem_duong_di(grid))  # 4
 ```
 
-**Độ phức tạp:** có `R×C` trạng thái; mỗi trạng thái dùng số phép toán hằng, nên thời gian `O(RC)`. Bảng `dp` có `RC` ô, nên bộ nhớ phụ `O(RC)`.
+**Complexity:** there are `R×C` states; each takes constant work, giving `O(RC)` time. The `dp` table holds `RC` entries, so auxiliary space is `O(RC)`.
 
-### 6.4. Tối ưu xuống một hàng
+### 6.4. Optimizing Down to One Row
 
-Vì trạng thái `dp[r][c]` chỉ cần **hàng trên cùng cột** và **hàng hiện tại cột trước**, ta có thể giữ một mảng `ways[c]`. Trước khi cập nhật ô `(r,c)`, `ways[c]` còn là giá trị **từ hàng trước**; `ways[c-1]` đã là giá trị **ở hàng hiện tại**.
+Because `dp[r][c]` needs only **the same column from the row above** and **the previous column in the current row**, we can keep one 1D array `ways[c]`. Before updating `(r,c)`, `ways[c]` holds the **previous row's** value, while `ways[c-1]` already holds the **current row's** value.
 
 ```python
 def dem_duong_di_mot_hang(grid: list[list[int]]) -> int:
@@ -432,10 +432,10 @@ def dem_duong_di_mot_hang(grid: list[list[int]]) -> int:
 
     cols = len(grid[0])
     if any(len(row) != cols for row in grid):
-        raise ValueError("Lưới phải là ma trận chữ nhật")
+        raise ValueError("Grid must be rectangular")
     if any(type(cell) is not int or cell not in (0, 1)
            for row in grid for cell in row):
-        raise ValueError("Mỗi ô phải là 0 hoặc 1")
+        raise ValueError("Each cell must be 0 or 1")
 
     ways = [0] * cols
     for r, row in enumerate(grid):
@@ -446,7 +446,7 @@ def dem_duong_di_mot_hang(grid: list[list[int]]) -> int:
                 ways[c] = 1
             elif c > 0:
                 ways[c] += ways[c - 1]
-            # Với c == 0, giữ giá trị từ hàng phía trên.
+            # For c == 0, keep the value from the row above.
 
     return ways[-1]
 
@@ -454,45 +454,45 @@ def dem_duong_di_mot_hang(grid: list[list[int]]) -> int:
 print(dem_duong_di_mot_hang(grid))  # 4
 ```
 
-Bản tối ưu vẫn tính `O(RC)` thời gian, nhưng chỉ dùng `O(C)` bộ nhớ phụ cho các trạng thái (không tính lưới đầu vào). Duyệt sai hướng có thể làm `ways[c-1]` chưa được cập nhật cho hàng hiện tại, hoặc ghi đè dữ liệu còn cần; bởi vậy **thứ tự cập nhật quyết định tính đúng đắn** khi tối ưu bộ nhớ.
+This optimization still takes `O(RC)` time, while cutting auxiliary state memory to `O(C)` (excluding the input grid). Wrong traversal order could leave `ways[c-1]` un-updated for the current row or overwrite values still needed; thus **update order determines correctness** under space optimization.
 
-**Giới hạn mô hình:** nếu cho phép đi lên và trái, đồ thị phụ thuộc của số đường đi không còn mặc nhiên là DAG; thậm chí có thể xuất hiện vô số đường đi nếu cho phép lặp vòng. Khi thay đổi quy tắc di chuyển, không thể giữ nguyên quan hệ truy hồi và giả định cũ.
+**Model limit:** if moving up and left is allowed, the dependency graph is no longer automatically a DAG, and infinitely many paths may exist if revisiting is permitted. When movement rules change, you cannot keep the old recurrence and assumptions intact.
 
-## 7. Ví dụ tối ưu: đổi tiền với số đồng ít nhất
+## 7. Optimization Example: Coin Change with Minimum Coins
 
-Cho các mệnh giá tiền xu dương, mỗi loại được dùng **không giới hạn**. Cần tạo đúng tổng `T` với **ít đồng nhất**, hoặc báo không thể tạo.
+Given positive coin denominations with **unlimited supply** of each type. Form exact total `T` with the **fewest coins**, or report impossible.
 
-Ví dụ mệnh giá `[1,3,4]`, tổng `T=6`:
+Example denominations `[1,3,4]`, total `T=6`:
 
-- Chọn tham lam đồng lớn nhất có thể: `4 + 1 + 1` dùng **3 đồng**.
-- Phương án tốt hơn: `3 + 3` dùng **2 đồng**.
+- Greedily taking the largest coin: `4 + 1 + 1` uses **3 coins**.
+- Better plan: `3 + 3` uses **2 coins**.
 
-Ví dụ này cho thấy việc cứ chọn lựa tốt nhất tại bước hiện tại **không bảo đảm tối ưu toàn cục** đối với bộ mệnh giá tùy ý.
+This shows that picking what looks best right now **does not guarantee global optimality** for arbitrary coin sets.
 
-### 7.1. Trạng thái, cơ sở và truy hồi
+### 7.1. State, Base Case, and Recurrence
 
-Định nghĩa:
+Define:
 
-> `dp[s]` là **số đồng ít nhất** để tạo chính xác tổng `s`; nếu chưa thể tạo thì xem là vô cực.
+> `dp[s]` is the **minimum number of coins** to form exact sum `s`; treated as infinity if unreachable.
 
-Điều kiện cơ sở: `dp[0]=0`, vì cần 0 đồng để tạo tổng 0.
+Base case: `dp[0]=0`, requiring 0 coins to make sum 0.
 
-Nếu đồng cuối cùng có mệnh giá `c`, trước đó phải tạo `s-c`. Do đó:
+If the last coin has denomination `c`, the remainder `s-c` must have been formed beforehand. Hence:
 
 $$
 dp[s]=1+\min_{\substack{c\in Coins\\c\le s}}dp[s-c],
 \qquad s>0,
 $$
 
-với quy ước `1+∞=∞` và `min∅=∞`. Đây là công thức cho phép dùng cùng loại đồng **nhiều lần**, vì trạng thái `dp[s-c]` không ghi nhớ rằng đồng `c` đã được sử dụng.
+with conventions `1+∞=∞` and `min∅=∞`. This formula allows using the same denomination **multiple times**, because `dp[s-c]` does not forbid reusing coin `c`.
 
-**Phụ thuộc:** mọi `s-c` nhỏ hơn `s` do `c>0`, nên duyệt tổng từ `1` đến `T` là hợp lệ.
+**Dependencies:** every `s-c` is strictly less than `s` since `c>0`, so scanning `s` from `1` up to `T` is valid.
 
-### 7.2. Bảng lần vết với `Coins=[1,3,4]`
+### 7.2. Trace Table for `Coins=[1,3,4]`
 
-| Tổng `s` | Một phương án tốt nhất | `dp[s]` |
+| Sum `s` | One Best Plan | `dp[s]` |
 | ---: | --- | ---: |
-| 0 | Không dùng đồng nào | 0 |
+| 0 | No coins | 0 |
 | 1 | `1` | 1 |
 | 2 | `1+1` | 2 |
 | 3 | `3` | 1 |
@@ -500,26 +500,26 @@ với quy ước `1+∞=∞` và `min∅=∞`. Đây là công thức cho phép 
 | 5 | `4+1` | 2 |
 | 6 | `3+3` | **2** |
 
-Tại tổng `6`, ta so sánh:
+At sum `6`, we compare:
 
 ```text
-Chọn đồng 1: dp[5] + 1 = 3
-Chọn đồng 3: dp[3] + 1 = 2
-Chọn đồng 4: dp[2] + 1 = 3
-Giá trị nhỏ nhất: 2
+Pick coin 1: dp[5] + 1 = 3
+Pick coin 3: dp[3] + 1 = 2
+Pick coin 4: dp[2] + 1 = 3
+Minimum: 2
 ```
 
-### 7.3. Python bottom-up có xử lý trường hợp không thể tạo
+### 7.3. Bottom-Up Python Handling Impossible Cases
 
 ```python
 def it_nhat_dong(coins: list[int], target: int) -> int | None:
     if type(target) is not int or target < 0:
-        raise ValueError("Tổng cần tạo phải là số nguyên không âm")
+        raise ValueError("Target sum must be a non-negative integer")
     if any(type(c) is not int or c <= 0 for c in coins):
-        raise ValueError("Mệnh giá phải là các số nguyên dương")
+        raise ValueError("Denominations must be positive integers")
 
     ds_coin = sorted(set(coins))
-    inf = target + 1  # Nếu có lời giải, cần không quá target đồng.
+    inf = target + 1  # If solvable, requires at most target coins.
     dp = [inf] * (target + 1)
     dp[0] = 0
 
@@ -538,29 +538,29 @@ print(it_nhat_dong([4, 6], 7))     # None
 print(it_nhat_dong([], 0))         # 0
 ```
 
-`inf = target + 1` là **giá trị canh gác** (*sentinel*) hợp lệ trong mô hình mệnh giá nguyên dương: mỗi đồng đóng góp ít nhất 1, nên một cách tạo tổng `target` (nếu tồn tại) dùng không quá `target` đồng. Nếu bỏ điều kiện mệnh giá dương, lập luận và thứ tự phụ thuộc này sẽ không còn đúng.
+`inf = target + 1` is a valid **sentinel** for positive integer coins: each coin contributes at least 1, so any way to make `target` uses at most `target` coins. Without positive denominations, both this bound and dependency order fail.
 
-Nếu có `k` mệnh giá khác nhau và tổng `T`, số trạng thái là `T+1`; mỗi trạng thái xét tối đa `k` lựa chọn. Thời gian **`O(Tk)`**, bộ nhớ phụ **`O(T)`** (không tính chi phí tạo/sắp xếp tập mệnh giá). Thuật toán có tính **giả đa thức** (*pseudo-polynomial*): `T` là **giá trị số** của đầu vào, trong khi một số nguyên `T` biểu diễn nhị phân chỉ cần khoảng `log₂(T+1)` bit.
+With `k` distinct denominations and target `T`, there are `T+1` states checking up to `k` options each. Time is **`O(Tk)`** and auxiliary memory is **`O(T)`** (excluding sorting/deduplicating coins). This is **pseudo-polynomial**: `T` is the **numeric value** of the input, whereas representing `T` in binary takes only ~`log₂(T+1)` bits.
 
-### 7.4. Nếu cần biết những đồng nào được chọn?
+### 7.4. What If We Need to Know Which Coins Were Chosen?
 
-Mảng `dp` chỉ lưu **chi phí tối ưu**, chưa lưu cách xây dựng phương án. Khi cần trả danh sách các đồng, ta có thể:
+The `dp` array stores only the **optimal cost**, not the coin sequence. To return the chosen coins, you can:
 
-- Lưu thêm `choice[s]`: một mệnh giá đã tạo ra giá trị tốt nhất của `dp[s]`.
-- Bắt đầu từ `s=T`, lấy `choice[s]` rồi chuyển tới `s-choice[s]` cho đến 0.
-- Nếu `dp[T]=∞` thì không có cách xây dựng, không được cố dựng phương án.
+- Also store `choice[s]`: a coin denomination that achieved the best `dp[s]`.
+- Start at `s=T`, collect `choice[s]`, and step to `s-choice[s]` down to 0.
+- If `dp[T]=∞`, no solution exists—never attempt to reconstruct one.
 
-Quá trình này gọi là **truy vết nghiệm** (*solution reconstruction*). Cần phân biệt **tính giá trị tối ưu** với **trả cấu hình tối ưu**; yêu cầu đầu ra ảnh hưởng lượng thông tin phải lưu.
+This is **solution reconstruction**. Distinguish **computing the optimal value** from **returning the optimal configuration**; output requirements determine what metadata to store.
 
-## 8. Phụ thuộc quyết định hướng duyệt: bài toán ba lô 0/1
+## 8. Dependencies Determine Loop Direction: 0/1 Knapsack
 
-Trong **bài toán ba lô 0/1** (*0/1 knapsack*), mỗi món đồ có trọng lượng `w_i` và giá trị `v_i`, mỗi món chỉ được chọn **0 hoặc 1 lần**, tổng trọng lượng không vượt `W`.
+In **0/1 knapsack**, each item has weight `w_i` and value `v_i`, can be chosen **0 or 1 time**, and total weight cannot exceed `W`.
 
-Định nghĩa:
+Define:
 
-> `dp[i][c]` là tổng giá trị lớn nhất khi chỉ xét **`i` món đầu tiên** và sức chứa tối đa `c`.
+> `dp[i][c]` is the maximum total value using only **the first `i` items** with capacity at most `c`.
 
-Quan hệ truy hồi:
+Recurrence relation:
 
 $$
 dp[i][c]=
@@ -570,22 +570,22 @@ dp[i-1][c],&w_i>c,\\
 \end{cases}
 $$
 
-Điều kiện cơ sở `dp[0][c]=0` với mọi `c`, giả định trọng lượng dương và giá trị không âm. Hai nhánh lựa chọn đều dùng **hàng `i-1`**, tức là **chưa xét món thứ `i`**. Đây là yếu tố bảo đảm không dùng một món nhiều lần.
+Base case `dp[0][c]=0` for all `c`, assuming positive weights and non-negative values. Both branches reference **row `i-1`**, before item `i` is considered. That prevents reusing an item multiple times.
 
-### 8.1. Tối ưu mảng một chiều phải duyệt sức chứa giảm dần
+### 8.1. 1D Array Optimization Must Iterate Capacity Downward
 
-Khi bỏ chiều `i`, ta phải bảo đảm dữ liệu `dp[c-w_i]` được đọc vẫn thuộc **hàng trước**. Nếu xử lý từng món rồi duyệt sức chứa **từ lớn xuống nhỏ**, giá trị ở `c-w_i` chưa bị cập nhật bởi món hiện tại.
+When dropping dimension `i`, ensure `dp[c-w_i]` still holds data from the **previous row**. Processing one item at a time while iterating capacity **from largest down to smallest** guarantees `c-w_i` has not yet been updated for the current item.
 
 ```python
 def balo_01(weights: list[int], values: list[int], capacity: int) -> int:
     if len(weights) != len(values):
-        raise ValueError("Hai danh sách phải cùng số phần tử")
+        raise ValueError("Both lists must have equal length")
     if type(capacity) is not int or capacity < 0:
-        raise ValueError("Sức chứa phải là số nguyên không âm")
+        raise ValueError("Capacity must be a non-negative integer")
     if any(type(w) is not int or w <= 0 for w in weights):
-        raise ValueError("Trọng lượng phải là số nguyên dương")
+        raise ValueError("Weights must be positive integers")
     if any(type(v) is not int or v < 0 for v in values):
-        raise ValueError("Giá trị phải là số nguyên không âm")
+        raise ValueError("Values must be non-negative integers")
 
     dp = [0] * (capacity + 1)
     for w, v in zip(weights, values):
@@ -594,151 +594,151 @@ def balo_01(weights: list[int], values: list[int], capacity: int) -> int:
     return dp[capacity]
 
 
-print(balo_01([2], [5], 4))  # 5, chỉ có một món
+print(balo_01([2], [5], 4))  # 5, only one item exists
 ```
 
-Nếu vô tình duyệt `c` từ nhỏ tới lớn với một món trọng lượng 2, giá trị 5 và sức chứa 4:
+If you accidentally iterate `c` upward with one item of weight 2, value 5, and capacity 4:
 
 ```text
-Ban đầu: dp[0..4] = [0,0,0,0,0]
+Initial: dp[0..4] = [0,0,0,0,0]
 
-Duyệt tăng (SAI cho 0/1):
+Upward (WRONG for 0/1):
 c=2 → dp[2] = 5
-c=4 → dp[4] = dp[2]+5 = 10  (dùng cùng món hai lần)
+c=4 → dp[4] = dp[2]+5 = 10  (uses same item twice)
 
-Duyệt giảm (ĐÚNG cho 0/1):
-c=4 → dp[4] = dp[2]+5 = 5  (dp[2] vẫn là hàng trước)
+Downward (CORRECT for 0/1):
+c=4 → dp[4] = dp[2]+5 = 5   (dp[2] still holds previous row)
 c=2 → dp[2] = 5
 ```
 
-**Bài học:** tối ưu bộ nhớ có thể thay đổi **thời điểm ghi và đọc** cùng một ô mảng, nên không được chọn hướng vòng lặp theo thói quen. Trong bài toán dùng một loại đồng **không giới hạn lần** với một dạng truy hồi khác, việc dùng giá trị vừa cập nhật có thể là chủ ý hợp lệ. Phải bắt đầu từ định nghĩa trạng thái và quan hệ phụ thuộc của **bài toán cụ thể**.
+**Lesson:** space optimization alters the **read/write timing** of array cells, so never pick loop direction out of habit. In unbounded problems where coins or items can be reused **unlimited times** under another recurrence, reading newly updated values can be intentional. Always start from the state definition and dependencies of the **specific problem**.
 
-Độ phức tạp bản ba lô một chiều này là `O(nW)` thời gian và `O(W)` bộ nhớ phụ với `n` món, `W` sức chứa nguyên; đây cũng là thuật toán giả đa thức theo giá trị `W`.
+Complexity of this 1D knapsack version is `O(nW)` time and `O(W)` auxiliary space for `n` items and integer capacity `W`; again pseudo-polynomial in `W`.
 
-## 9. Memoization và tabulation: chọn cách nào?
+## 9. Memoization vs. Tabulation: Which to Choose?
 
-| Tiêu chí | Top-down với memoization | Bottom-up với tabulation |
+| Criterion | Top-Down with Memoization | Bottom-Up with Tabulation |
 | --- | --- | --- |
-| Điểm bắt đầu | Gọi trực tiếp trạng thái mục tiêu | Khởi tạo cơ sở rồi duyệt trạng thái theo thứ tự |
-| Phụ thuộc | Đệ quy tìm tới trạng thái cần thiết | Phải chủ động xác định thứ tự điền bảng |
-| Trạng thái không cần tới | Thường không tính nếu không được gọi | Có thể bị tính nếu duyệt toàn bộ bảng |
-| Bộ nhớ | Cache và có thể có ngăn xếp đệ quy | Bảng; thường không cần ngăn xếp đệ quy |
-| Kiểm soát thứ tự và tối ưu | Tự nhiên khi công thức đệ quy rõ | Thuận tiện để tối ưu cuộn hàng hoặc chuyển tiếp có cấu trúc |
-| Giới hạn triển khai | Độ sâu đệ quy; cache và khóa trạng thái | Khó xác định thứ tự nếu quan hệ phụ thuộc phức tạp |
-| Truy vết | Lần theo cây lời gọi và cache hit/miss | Lập bảng lần vết theo thứ tự điền |
+| Entry point | Call target state directly | Initialize base cases, scan states in order |
+| Dependencies | Recursion walks down to needed states | Must explicitly choose filling order |
+| Unneeded states | Often skipped if never reached | May be computed when filling the whole table |
+| Memory | Cache and possibly recursion stack | Table; typically no recursion stack |
+| Order & optimization control | Natural when recursive formula is clear | Convenient for rolling rows or structured transitions |
+| Implementation limits | Recursion depth; cache keys | Hard to order if dependencies are intricate |
+| Tracing | Follow call tree and cache hits/misses | Build trace tables along loop order |
 
-**Không có quy tắc «bottom-up luôn nhanh hơn top-down».** Cả hai có thể có cùng bậc thời gian và bộ nhớ. Khác biệt thực tế phụ thuộc số trạng thái đạt được, chi phí gọi hàm, kiểu bảng, cách tổ chức bộ nhớ và môi trường chạy.
+**There is no rule that “bottom-up is always faster than top-down.”** Both can have identical asymptotic time and memory. Practical differences depend on reachable states, function-call cost, table representation, memory layout, and runtime environment.
 
-Chọn **top-down** khi công thức đệ quy tự nhiên, đồ thị trạng thái thưa hoặc chỉ cần một phần trạng thái; chọn **bottom-up** khi thứ tự phụ thuộc rõ, muốn kiểm soát vòng lặp, tránh đệ quy sâu hoặc tối ưu bộ nhớ theo hàng/cửa sổ.
+Choose **top-down** when the recursive formula is natural, the state space is sparse, or only a subset of states is needed; choose **bottom-up** when dependency order is straightforward, when avoiding deep recursion, or when optimizing memory with rolling rows/windows.
 
-## 10. Chứng minh tính đúng bằng thứ tự phụ thuộc
+## 10. Proving Correctness via Dependency Order
 
-### 10.1. Chứng minh bằng quy nạp trên các trạng thái
+### 10.1. Proof by Induction Over States
 
-Khi phụ thuộc của mỗi trạng thái đều nằm **trước** nó trong một thứ tự hợp lệ, có thể dùng quy nạp:
+Whenever every dependency of a state precedes it in a valid order, induction applies:
 
-1. **Cơ sở:** giá trị gán cho trạng thái cơ sở đúng theo định nghĩa.
-2. **Giả thiết quy nạp:** mọi trạng thái cần dùng trước `s` đã được tính đúng.
-3. **Bước quy nạp:** theo công thức truy hồi đã được chứng minh đúng, kết hợp các kết quả con đúng tạo đáp án đúng cho `s`.
-4. **Kết luận:** khi đến trạng thái mục tiêu, kết quả đã đúng.
+1. **Base case:** values assigned to base states match their definitions.
+2. **Inductive hypothesis:** all states needed before `s` have been computed accurately.
+3. **Inductive step:** by the proved recurrence, combining valid sub-results produces the exact answer for `s`.
+4. **Conclusion:** upon reaching the target state, the result is correct.
 
-Trong bảng đường đi, chứng minh rằng mọi đường hợp lệ vào ô đang xét đến từ **trên** hoặc **trái**, hai tập đường không trùng nhau, rồi cộng số đường từ hai ô tiền nhiệm. Trong bài đổi tiền, chứng minh rằng bất kỳ phương án có ít nhất một đồng đều có **một đồng cuối** `c`, và phần còn lại phải là cách tối ưu để tạo `s-c`; nếu không, có thể thay bằng cách tốt hơn và mâu thuẫn với tối ưu.
+In grid paths, show every valid path into a cell arrives from **above** or **left**, the two sets are disjoint, and summing them counts all paths. In coin change, show any non-empty plan has a **last coin** `c` and its remainder must be formed optimally for `s-c`; otherwise a better sub-plan would contradict optimality.
 
-### 10.2. Kết thúc và tránh chu trình
+### 10.2. Termination and Avoiding Cycles
 
-Chỉ viết lời gọi đệ quy không bảo đảm thuật toán dừng. Cần một **thước đo tiến triển** giảm hoặc tăng có giới hạn:
+Simply writing recursive calls does not guarantee termination. You need a bounded **progress measure**:
 
-- Fibonacci: chỉ số giảm về 0 hoặc 1 trong đệ quy.
-- Đổi tiền: tổng cần tạo giảm vì mệnh giá dương.
-- Đường đi lưới: khi tính ô `(r,c)`, các tiền nhiệm có tổng chỉ số `r+c` nhỏ hơn.
-- DP trên DAG: mọi cạnh phụ thuộc đi từ đỉnh xuất hiện sớm tới đỉnh xuất hiện muộn trong thứ tự tô-pô.
+- Fibonacci: index decreases toward 0 or 1.
+- Coin change: remaining sum decreases since denominations are positive.
+- Grid paths: when computing `(r,c)`, predecessors have strictly smaller coordinate sum `r+c`.
+- DAG DP: every dependency edge goes from an earlier vertex to a later vertex in topological order.
 
-Nếu tồn tại một chu trình phụ thuộc chưa được xử lý, có thể xảy ra đệ quy vô hạn hoặc đọc bảng chưa có giá trị. Một số bài toán có chu trình có thể giải bằng phương pháp khác (ví dụ thuật toán đường đi ngắn nhất dưới các điều kiện phù hợp), nhưng **không thể mặc nhiên dùng thứ tự bottom-up như với DAG**.
+If an unhandled dependency cycle exists, infinite recursion or reading uninitialized table entries can occur. Some problems with cycles can be solved via other methods (such as shortest-path algorithms under suitable assumptions), yet **you cannot blindly apply DAG bottom-up ordering**.
 
-## 11. Phân tích độ phức tạp từ số trạng thái và chuyển tiếp
+## 11. Analyzing Complexity from State Count and Transitions
 
-Thay vì đoán độ phức tạp từ số vòng lặp nhìn thấy, hãy đếm:
+Rather than guessing complexity from visible loops, count:
 
-1. Có tối đa **bao nhiêu trạng thái khác nhau**?
-2. Mỗi trạng thái xét **bao nhiêu lựa chọn/phụ thuộc**?
-3. Mỗi lần kết hợp kết quả con tốn **bao nhiêu công việc**?
-4. Bảng/cache và phần truy vết cần **bao nhiêu bộ nhớ**?
+1. At most **how many distinct states** exist?
+2. How many **choices / dependencies** does each state examine?
+3. How much **work** does each transition combination take?
+4. How much **memory** do the table/cache and trace metadata require?
 
-Trong mô hình thao tác cơ bản có chi phí hằng số, khi mọi trạng thái được tính đúng một lần:
+In a unit-cost basic-operation model where every state is computed once:
 
 $$
-T \approx O(\text{số trạng thái} \times
-\text{số chuyển tiếp tối đa/trạng thái}).
+T \approx O(\text{number of states} \times
+\text{max transitions per state}).
 $$
 
-Nếu số chuyển tiếp khác nhau, có thể viết chính xác hơn bằng **tổng số chuyển tiếp được xét**, cộng chi phí khởi tạo và xử lý mỗi trạng thái.
+When transition counts vary across states, write the tighter bound using the **sum of transitions examined**, plus initialization and per-state work.
 
-| Bài toán | Số trạng thái | Chuyển tiếp/trạng thái | Thời gian | Bộ nhớ phụ thường dùng |
+| Problem | States | Transitions/State | Time | Typical Auxiliary Memory |
 | --- | --- | --- | --- | --- |
-| Fibonacci đến `n` | `O(n)` | Tối đa 2 | `O(n)` | Bảng `O(n)`; hai biến `O(1)` ô |
-| Lưới `R×C`, sang phải/xuống | `RC` | Tối đa 2 | `O(RC)` | Bảng `O(RC)`; một hàng `O(C)` |
-| Đổi tiền tổng `T` với `k` mệnh giá | `T+1` | Tối đa `k` | `O(Tk)` | `O(T)` |
-| Ba lô 0/1 với `n` món, sức chứa `W` | `(n+1)(W+1)` | Tối đa 2 | `O(nW)` | Bảng `O(nW)`; một chiều `O(W)` |
-| DP trên DAG `V` đỉnh, `E` cạnh | `V` | Theo số cạnh vào | Thường `O(V+E)` | `O(V+E)` gồm đồ thị và giá trị |
+| Fibonacci up to `n` | `O(n)` | At most 2 | `O(n)` | Table `O(n)`; two vars `O(1)` slots |
+| `R×C` grid, right/down | `RC` | At most 2 | `O(RC)` | Table `O(RC)`; one row `O(C)` |
+| Coin change sum `T`, `k` coins | `T+1` | At most `k` | `O(Tk)` | `O(T)` |
+| 0/1 Knapsack, `n` items, cap `W` | `(n+1)(W+1)` | At most 2 | `O(nW)` | Table `O(nW)`; 1D `O(W)` |
+| DAG DP, `V` vertices, `E` edges | `V` | In-degree | Typically `O(V+E)` | `O(V+E)` including graph and values |
 
-Các con số trên dựa trên giả định các phép số học và tra cứu cơ bản được tính với chi phí thích hợp. Với số nguyên cực lớn hoặc phép so sánh cấu trúc phức tạp, chi phí của một chuyển tiếp có thể không còn hằng số.
+These bounds assume arithmetic and lookups take unit cost. For huge integers or complex structural comparisons, a single transition may exceed constant cost.
 
-### 11.1. Cần phân biệt giá trị số và độ dài biểu diễn
+### 11.1. Distinguish Numeric Value from Representation Length
 
-Một thuật toán `O(Tk)` theo **giá trị tổng `T`** có thể rất chậm nếu `T` lớn, mặc dù chuỗi nhị phân của `T` khá ngắn. Vì vậy, với bài toán tối ưu hóa dựa trên số tiền/sức chứa, gọi `O(Tk)` là «đa thức theo kích thước đầu vào» mà không nêu cách đo kích thước là không chính xác; thuật ngữ phù hợp thường là **giả đa thức**.
+An `O(Tk)` algorithm in **numeric sum `T`** becomes slow when `T` is huge, even though `T`'s binary encoding is short. Thus, for optimization problems parameterized by monetary amounts or capacities, calling `O(Tk)` “polynomial in input size” without stating how size is measured is inaccurate; the accurate term is **pseudo-polynomial**.
 
-### 11.2. Ghi nhớ chưa chắc luôn tốt hơn
+### 11.2. Memoization Is Not Always Better
 
-Nếu mỗi trạng thái chỉ được dùng đúng một lần, thêm cache có thể tạo chi phí quản lý mà không giảm số lần tính. Nếu số trạng thái khả dĩ quá lớn, việc lưu toàn bộ có thể vượt bộ nhớ. DP có lợi khi **truy hồi đúng**, **trạng thái đủ gọn** và **sự tái sử dụng kết quả** hoặc thứ tự tính giúp giảm công việc.
+If every state is queried at most once, caching adds overhead without reducing computations. If the reachable state space is too huge, storing all states exceeds memory. DP pays off when **the recurrence is sound**, **states are compact**, and **result reuse** or evaluation order cuts total work.
 
-## 12. Các lỗi thiết kế và triển khai thường gặp
+## 12. Common Design and Implementation Pitfalls
 
-| Lỗi | Hậu quả | Cách kiểm tra hoặc sửa |
+| Mistake | Consequence | How to Check or Fix |
 | --- | --- | --- |
-| Định nghĩa trạng thái quá ít thông tin | Hai bài toán con khác nhau dùng chung khóa cache | Liệt kê mọi biến quyết định đáp án |
-| Thiếu điều kiện cơ sở | Đệ quy vô hạn, bảng thiếu giá trị khởi tạo | Viết cơ sở trước công thức tổng quát |
-| Đọc trạng thái chưa tính | Kết quả phụ thuộc giá trị mặc định thay vì truy hồi | Vẽ cạnh phụ thuộc và chọn thứ tự tô-pô |
-| Dùng 0 làm dấu «chưa tính» khi đáp án có thể bằng 0 | Tính lại vô ích hoặc suy luận sai | Dùng `None`, cờ đã tính hoặc kiểm tra khóa trong dict |
-| Bỏ qua trường hợp không có lời giải | Gán kết quả giả như 0 thay vì bất khả | Dùng sentinel hoặc kiểu kết quả có trạng thái rõ |
-| Đảo hướng duyệt khi tối ưu 1D | Dùng giá trị của hàng hiện tại thay vì hàng trước | Phân tích thứ tự đọc/ghi từng ô |
-| Nhầm số cách với chi phí tối ưu | Cộng ở nơi phải lấy `min` hoặc `max` | Viết rõ ý nghĩa `dp[state]` và phép kết hợp |
-| Dùng cache với dữ liệu thay đổi nhưng khóa không đổi | Tái sử dụng kết quả cũ sai ngữ cảnh | Gắn phiên bản dữ liệu vào khóa hoặc làm mới cache |
-| Đếm đường đi trên đồ thị có chu trình như lưới đơn điệu | Đệ quy vòng hoặc đếm sai/vô hạn | Kiểm tra mô hình chuyển, phát hiện chu trình |
-| Chỉ kiểm tra ví dụ thành công | Sai ở trường hợp rỗng, chặn đích, không thể tạo tổng | Lập bảng trường hợp biên và phản ví dụ |
-| Dùng đệ quy quá sâu | Lỗi giới hạn ngăn xếp trên môi trường chạy | Chọn bottom-up hoặc thiết kế duyệt khác |
+| Under-specified state | Different subproblems share one cache key | List every variable affecting future answers |
+| Missing base cases | Infinite recursion, uninitialized table cells | Write base cases before general recurrence |
+| Reading uncomputed states | Result uses defaults instead of recurrence | Draw dependency edges and pick topological order |
+| Using 0 as “uncomputed” when 0 is valid | Redundant recomputation or logic bugs | Use `None`, a boolean flag, or dict membership |
+| Ignoring no-solution cases | Returns fake 0 instead of impossible | Use a sentinel or explicit optional return type |
+| Wrong loop direction in 1D optimization | Reads current row instead of prior row | Trace per-cell read/write ordering |
+| Confusing counts with optimal costs | Adds where `min` or `max` belongs | State exact meaning of `dp[state]` and combine op |
+| Caching across mutating data with fixed key | Reuses stale out-of-context answers | Include data version in key or scope cache per run |
+| Counting paths on cyclic graphs like grids | Cyclic recursion or infinite/wrong counts | Inspect transitions and detect cycles |
+| Testing only solvable examples | Fails on empty, blocked target, unreachable sums | Build edge-case and counterexample suites |
+| Excessively deep recursion | Runtime stack overflow | Switch to bottom-up or restructure traversal |
 
-### 12.1. Ghi nhớ kết quả DP khác cache của hệ thống
+### 12.1. DP Memoization Differs from System Caching
 
-Trong một hàm DP thuần, khóa trạng thái và kết quả có quan hệ xác định: **cùng trạng thái dưới cùng dữ liệu và quy tắc thì cùng đáp án**. Cache HTTP, cache cơ sở dữ liệu hoặc cache phân tán còn phải quan tâm **thời hạn, thay đổi nguồn dữ liệu, nhất quán, quyền truy cập và xóa dữ liệu cũ**.
+In pure DP, state keys map deterministically to answers: **the same state under the same data and rules always yields the same answer**. HTTP caches, database caches, and distributed caches must also handle **TTLs, upstream mutations, consistency, access control, and cache invalidation**.
 
-Ví dụ một hàm tính học phí có thể ghi nhớ kết quả theo `ma_khoa_hoc` **chỉ khi** các yếu tố khác như thời điểm, phiên bản bảng giá, loại học viên hoặc chính sách ưu đãi không làm thay đổi giá. Nếu chúng có ảnh hưởng mà không được đưa vào khóa/ngữ cảnh, cache trả đáp án **cũ hoặc sai**.
+For example, a tuition-calculation function can memoize by `ma_khoa_hoc` **only if** date, price-table version, student tier, and discount policies do not alter the price. If they affect the price without appearing in the key/context, the cache returns **stale or wrong** results.
 
-Tư tưởng **tái sử dụng kết quả đã tính** là chung, nhưng điều kiện an toàn khi tái sử dụng phụ thuộc hệ thống cụ thể.
+The idea of **reusing computed results** is shared, yet safety conditions for reuse depend on the specific system.
 
-## 13. DP và các chiến lược thuật toán lân cận
+## 13. DP and Neighboring Algorithm Strategies
 
-| Chiến lược | Câu hỏi hoặc hành động đặc trưng | So với DP |
+| Strategy | Characteristic Question or Action | Compared to DP |
 | --- | --- | --- |
-| **Chia để trị** (*divide and conquer*) | Chia thành các bài toán con rồi kết hợp | Các bài toán con thường không chồng lặp đáng kể; DP tập trung tái sử dụng trạng thái lặp |
-| **Tham lam** (*greedy*) | Chọn phương án tốt nhất ngay lúc này | Có thể đúng khi có tính chất tham lam được chứng minh; không đúng với mọi bài toán |
-| **Quay lui** (*backtracking*) | Thử các lựa chọn, loại nhánh vi phạm ràng buộc | Có thể phối hợp memoization khi nhiều nhánh đạt cùng trạng thái |
-| **Đệ quy thuần** | Gọi lại hàm con theo công thức | Chưa chắc tránh tính lại trạng thái |
-| **Memoization** | Tính trạng thái khi được yêu cầu rồi cache | DP dạng thường gặp từ trên xuống |
-| **Tabulation** | Điền bảng theo một thứ tự phụ thuộc hợp lệ | DP dạng thường gặp từ dưới lên |
+| **Divide and conquer** | Split into subproblems and combine | Subproblems typically do not overlap heavily; DP focuses on reusing repeated states |
+| **Greedy** | Pick what looks best right now | Works when a greedy-choice proof holds; fails on general problems |
+| **Backtracking** | Try choices, prune branches violating constraints | Can combine with memoization when branches reach identical states |
+| **Plain recursion** | Call subfunction per formula | May recompute states repeatedly |
+| **Memoization** | Compute states on demand and cache | Typical top-down DP style |
+| **Tabulation** | Fill table in valid dependency order | Typical bottom-up DP style |
 
-**Quy hoạch động không nhất thiết dùng mảng hai chiều**, không nhất thiết là đệ quy, và cũng không tự đảm bảo tối ưu. Trước khi chọn chiến lược, hãy chứng minh rằng việc lấy `min`, `max` hoặc phép cộng từ các trạng thái con thực sự mô tả đúng bài toán.
+**Dynamic programming does not require a 2D array**, does not require recursion, and does not automatically guarantee optimality. Before picking it, prove that combining sub-states via `min`, `max`, or addition accurately models your problem.
 
-## 14. Bài tập tự luyện có hướng dẫn
+## 14. Guided Self-Practice Exercises
 
-### Bài 1 — Truy hồi và bảng Fibonacci
+### Exercise 1 — Fibonacci Recurrence and Table
 
-Viết bảng `F(0)` đến `F(8)`. Nêu các điều kiện cơ sở và lý do duyệt `i` tăng dần là hợp lệ.
+Write out `F(0)` through `F(8)`. State base cases and why iterating `i` upward is valid.
 
-**Đáp án đối chiếu:** `0,1,1,2,3,5,8,13,21`. Các phụ thuộc `i-1` và `i-2` đều nhỏ hơn `i`, nên đã có trước khi tính `F(i)`.
+**Reference answer:** `0,1,1,2,3,5,8,13,21`. Dependencies `i-1` and `i-2` are both smaller than `i`, so both are ready before computing `F(i)`.
 
-### Bài 2 — Đếm đường đi bị chặn
+### Exercise 2 — Counting Blocked Grid Paths
 
-Cho lưới:
+Given the grid:
 
 ```text
 S . .
@@ -746,57 +746,57 @@ S . .
 . . T
 ```
 
-Chỉ được đi phải hoặc xuống. Hãy lập bảng `dp[r][c]` và tính số đường tới `T`.
+Only right or down moves allowed. Fill `dp[r][c]` and find the number of paths to `T`.
 
-**Đáp án:** bảng lần lượt là `[1,1,1]`, `[1,0,1]`, `[1,1,2]`. Có **2** đường hợp lệ. Ô bị chặn phải được đặt bằng 0, không cộng đường từ phía trên/trái vào đó.
+**Answer:** rows are `[1,1,1]`, `[1,0,1]`, `[1,1,2]`. There are **2** valid paths. Blocked cells must be set to 0, without adding paths from above/left into them.
 
-### Bài 3 — Khóa cache thiếu thông tin
+### Exercise 3 — Under-Specified Cache Key
 
-Một bài toán `f(i, remaining)` cho biết số cách dùng các phần tử từ chỉ số `i` trở đi để tạo đúng tổng `remaining`. Người triển khai chỉ lưu cache theo `i`. Hãy chỉ ra vì sao không đúng và đề xuất khóa phù hợp.
+A function `f(i, remaining)` counts ways to use elements from index `i` onward to reach exact sum `remaining`. An engineer caches only by `i`. Show why this fails and propose the right key.
 
-**Gợi ý:** cùng `i` nhưng `remaining` khác nhau có thể cho đáp án khác nhau. Khóa phải phân biệt ít nhất **cặp `(i, remaining)`**, và còn cần bảo đảm tập phần tử cùng quy tắc tính không thay đổi giữa các lần tra cache.
+**Hint:** the same `i` with different `remaining` gives different answers. The key must distinguish at least the **pair `(i, remaining)`**, and ensure the element list and rules stay unchanged across lookups.
 
-### Bài 4 — Đổi tiền và tham lam
+### Exercise 4 — Coin Change and Greedy
 
-Với mệnh giá `[1,3,4]`, hãy lập bảng `dp[0]` đến `dp[7]` cho bài toán ít đồng nhất. Hãy giải thích vì sao chọn đồng lớn nhất trước không luôn đúng.
+For coins `[1,3,4]`, build `dp[0]` through `dp[7]` for minimum coins. Explain why picking the largest coin first is not always optimal.
 
-**Đáp án:** `dp = [0,1,2,1,1,2,2,2]`; tại tổng `6`, tham lam chọn `4+1+1` (3 đồng) nhưng DP chọn `3+3` (2 đồng).
+**Answer:** `dp = [0,1,2,1,1,2,2,2]`; at sum `6`, greedy picks `4+1+1` (3 coins) while DP picks `3+3` (2 coins).
 
-### Bài 5 — Tối ưu bộ nhớ ba lô
+### Exercise 5 — Knapsack Space Optimization
 
-Chỉ có **một** món trọng lượng 2, giá trị 5, sức chứa 4. Hãy mô phỏng cập nhật mảng 1D theo hai hướng `c=2→4` và `c=4→2`. Hướng nào đúng cho ba lô 0/1?
+There is **one** item of weight 2, value 5, capacity 4. Simulate 1D array updates for `c=2→4` and `c=4→2`. Which direction is right for 0/1 knapsack?
 
-**Gợi ý:** phải duyệt **giảm dần** để không chọn món hai lần. Nếu duyệt tăng, giá trị `dp[2]` vừa được cập nhật sẽ bị sử dụng để cập nhật `dp[4]` và tạo giá trị 10 không hợp lệ.
+**Hint:** iterate **downward** to avoid picking the item twice. Iterating upward lets `dp[2]`, just updated with the item, update `dp[4]` to invalid value 10.
 
-### Bài 6 — Thứ tự tô-pô
+### Exercise 6 — Topological Order
 
-Ba việc `X`, `Y`, `Z` có phụ thuộc `X→Z` và `Y→Z`. Hãy nêu hai thứ tự tính hợp lệ. Nếu thêm phụ thuộc `Z→X` thì điều gì xảy ra?
+Three tasks `X`, `Y`, `Z` have dependencies `X→Z` and `Y→Z`. Give two valid evaluation orders. What happens if `Z→X` is added?
 
-**Đáp án:** `X,Y,Z` và `Y,X,Z` đều hợp lệ. Thêm `Z→X` tạo chu trình `X→Z→X`; không còn thứ tự tô-pô cho toàn đồ thị.
+**Answer:** `X,Y,Z` and `Y,X,Z` are both valid. Adding `Z→X` creates cycle `X→Z→X`; no topological order exists for the full graph.
 
-### Bài 7 — Bảng hay ghi nhớ?
+### Exercise 7 — Tabulation or Memoization?
 
-Một bài toán có tối đa một triệu trạng thái lý thuyết, nhưng chỉ khoảng vài nghìn trạng thái có thể đi đến từ đầu vào đang xét. Hãy phân tích ưu/nhược điểm của top-down và bottom-up.
+A problem has up to one million theoretical states, yet only a few thousand states are reachable from a given input. Analyze pros and cons of top-down vs. bottom-up.
 
-**Gợi ý:** top-down có thể tiết kiệm khi chỉ tính trạng thái được ghé; bottom-up có thể tránh đệ quy sâu và cho cách duyệt tuần tự dễ tối ưu. Cần tính cả chi phí tra cache, bộ nhớ của các miền đầu vào và độ phức tạp phụ thuộc chứ không kết luận chỉ từ hai con số.
+**Hint:** top-down can save work by computing only visited states; bottom-up avoids deep recursion and offers sequential cache-friendly loops. Account for cache lookup overhead, input domains, and dependency complexity rather than deciding from two numbers alone.
 
-### Bài 8 — Chứng minh truy hồi
+### Exercise 8 — Proving a Recurrence
 
-Với bài toán đếm đường đi trên lưới, hãy chứng minh công thức `dp[r][c]=dp[r-1][c]+dp[r][c-1]` cho ô đi được không phải điểm bắt đầu. Tại sao công thức sai nếu cho phép đi ngược trái/lên trong mọi trường hợp?
+For grid path counting, prove `dp[r][c]=dp[r-1][c]+dp[r][c-1]` for any unblocked non-start cell. Why does the formula fail if moving left/up freely is allowed?
 
-**Gợi ý:** mọi đường đến ô hiện tại đều có bước cuối từ **trên** hoặc **trái**, hai nhóm đường tách biệt. Khi cho phép đi ngược và lặp vòng, có thể có chu trình; việc chỉ dựa vào trên/trái không còn mô tả mọi đường, và số cách đi có thể không hữu hạn nếu được phép lặp.
+**Hint:** every path into the cell makes its final step from **above** or **left**, two disjoint groups. Allowing backward moves permits cycles; top/left alone no longer covers all paths, and path counts can become infinite if revisits are allowed.
 
-## 15. Bảng kiểm trước khi hiện thực quy hoạch động
+## 15. Checklist Before Implementing Dynamic Programming
 
-1. **Đề bài:** đầu vào, đầu ra, trường hợp không có lời giải và giới hạn dữ liệu đã rõ chưa?
-2. **Trạng thái:** `dp[state]` có ý nghĩa chính xác nào; có đủ biến để phân biệt mọi trường hợp không?
-3. **Truy hồi:** mỗi lựa chọn/phụ thuộc có hợp lệ, đầy đủ và không đếm lặp sai không?
-4. **Cơ sở:** có trạng thái dừng đúng và giá trị khởi tạo phù hợp không?
-5. **Phụ thuộc:** có chu trình không; thứ tự điền bảng có bảo đảm đọc các giá trị đã tính chưa?
-6. **Lưu trữ:** dùng mảng, bảng, map hay vài biến; giá trị «chưa tính» có phân biệt với đáp án hợp lệ không?
-7. **Tối ưu:** nếu cuộn bảng thành một chiều, thứ tự đọc/ghi có giữ nguyên ý nghĩa của từng trạng thái không?
-8. **Kết quả:** chỉ trả giá trị hay còn phải truy vết phương án; thông tin để dựng nghiệm có được giữ lại không?
-9. **Chi phí:** số trạng thái, số chuyển tiếp, bộ nhớ, độ sâu đệ quy và chi phí số học có phù hợp không?
-10. **Kiểm chứng:** có bảng lần vết, chứng minh quy nạp và các trường hợp biên như 0, rỗng, không thể đạt và dữ liệu bị chặn không?
+1. **Problem statement:** are inputs, outputs, impossible cases, and data limits clear?
+2. **State:** what exact meaning does `dp[state]` carry; are there enough variables to distinguish all cases?
+3. **Recurrence:** is every transition valid, complete, and free of double counting?
+4. **Base cases:** are stopping states and initial values properly set?
+5. **Dependencies:** are there cycles; does table order guarantee reading already-computed values?
+6. **Storage:** array, table, map, or rolling variables; is “uncomputed” distinct from valid answers?
+7. **Optimization:** if rolling down to 1D, does read/write order preserve state semantics?
+8. **Output:** return only the value or also reconstruct the solution; is reconstruction metadata kept?
+9. **Cost:** do state count, transitions, memory, recursion depth, and arithmetic fit resource budgets?
+10. **Verification:** do you have trace tables, an inductive proof, and edge tests like 0, empty, unreachable, and blocked inputs?
 
-**Ghi nhớ:** **ghi nhớ kết quả** và **lập bảng theo thứ tự phụ thuộc** là hai cách triển khai cùng một tư tưởng: xác định các bài toán con, lập quan hệ truy hồi đúng và **mỗi trạng thái cần thiết chỉ tính một lần**. Top-down đi từ mục tiêu tới phụ thuộc rồi lưu kết quả; bottom-up đi từ cơ sở tới mục tiêu theo một thứ tự hợp lệ. Sức mạnh của quy hoạch động đến từ **định nghĩa trạng thái và quan hệ phụ thuộc chính xác**, chứ không chỉ từ việc thêm cache hoặc tạo một mảng tên `dp`.
+**Key takeaway:** **memoization** and **tabulation in dependency order** are two implementations of one core idea: identify subproblems, establish a valid recurrence, and **compute each needed state once**. Top-down walks from target to dependencies while caching; bottom-up walks from base cases to target in a valid order. Dynamic programming's power comes from **exact state definitions and dependency structure**, not merely adding a cache or naming an array `dp`.

@@ -1,75 +1,75 @@
-# So sánh mảng tiền tố, bảng thưa, Fenwick và cây đoạn
+# Comparing Prefix Arrays, Sparse Tables, Fenwick Trees, and Segment Trees
 
-Không có một cấu trúc truy vấn đoạn tốt nhất cho mọi bài toán. **Mảng tiền tố** trả lời tổng đoạn tĩnh trong O(1), **bảng thưa** trả lời min/max đoạn tĩnh trong O(1), **Fenwick Tree** cân bằng cập nhật điểm với truy vấn tổng trong O(log n), còn **cây đoạn** hỗ trợ nhiều phép gộp và cập nhật linh hoạt trong O(log n). Muốn chọn đúng, trước hết phải xác định dữ liệu có thay đổi không, phép truy vấn có tính chất gì và thao tác nào xuất hiện thường xuyên.
+There is no single best range query structure for every problem. **Prefix arrays** answer static range sums in O(1), **sparse tables** answer static range min/max in O(1), **Fenwick Trees** balance point updates and sum queries in O(log n), and **segment trees** support diverse combine operations and flexible updates in O(log n). To choose properly, first determine whether the data changes, what properties the query operation has, and which operations occur most frequently.
 
-Bài thuộc chương **Truy vấn đoạn** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xây dựng bốn cấu trúc từ cùng một bài toán, so sánh chi phí xây dựng/truy vấn/cập nhật/bộ nhớ, giải thích vì sao bảng thưa dùng được hai khối chồng lấn cho phép toán idempotent, vì sao Fenwick phù hợp với tổng tiền tố và vì sao segment tree tổng quát hơn. Các ví dụ Python dùng khoảng nửa mở [left, right) và chỉ số mảng 0-based để tránh nhầm lẫn.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will construct all four structures from the same problem, compare build/query/update/memory costs, explain why sparse tables can use two overlapping blocks for idempotent operations, why Fenwick trees suit prefix sums, and why segment trees are more general. Python examples use half-open ranges [left, right) and 0-based array indexing to avoid confusion.
 
-## 1. Bài toán truy vấn đoạn
+## 1. The Range Query Problem
 
-Cho mảng:
+Given an array:
 
 ~~~text
 A = [4, 2, 7, 1, 3, 6, 5]
 index 0  1  2  3  4  5  6
 ~~~
 
-Một truy vấn đoạn hỏi kết quả gộp các phần tử từ left tới trước right. Ví dụ:
+A range query asks for the combined result of elements from left up to before right. For example:
 
-- Tổng đoạn [1, 5): 2 + 7 + 1 + 3 = 13.
-- Giá trị nhỏ nhất đoạn [1, 5): 1.
-- Giá trị lớn nhất đoạn [0, 3): 7.
-- GCD đoạn [2, 6): gcd(7, 1, 3, 6) = 1.
+- Sum of range [1, 5): 2 + 7 + 1 + 3 = 13.
+- Minimum value in range [1, 5): 1.
+- Maximum value in range [0, 3): 7.
+- GCD of range [2, 6): gcd(7, 1, 3, 6) = 1.
 
-Ngoài truy vấn, ứng dụng có thể cập nhật một phần tử:
+Besides queries, the application may update an element:
 
 ~~~text
 set(3, 9)
 
-A trước: [4, 2, 7, 1, 3, 6, 5]
-A sau:   [4, 2, 7, 9, 3, 6, 5]
+A before: [4, 2, 7, 1, 3, 6, 5]
+A after:  [4, 2, 7, 9, 3, 6, 5]
 ~~~
 
-Hoặc cập nhật cả một đoạn, chẳng hạn cộng 5 vào mọi phần tử trong [2, 6). Loại cập nhật này làm thay đổi đáng kể cấu trúc phù hợp.
+Or update an entire range, such as adding 5 to every element in [2, 6). This update pattern significantly alters which structure fits best.
 
-## 2. Bốn câu hỏi trước khi chọn cấu trúc
+## 2. Four Questions Before Choosing a Structure
 
-Hãy xác định bốn điều:
+Determine four things:
 
-1. **Dữ liệu có thay đổi không?** Nếu mảng bất biến sau khi tiền xử lý, cấu trúc tĩnh thường cho truy vấn nhanh hơn.
-2. **Phép gộp là gì?** Tổng, min, max, GCD, phép nối chuỗi, ma trận hay một phép toán kết hợp khác?
-3. **Cần cập nhật kiểu nào?** Không cập nhật, cập nhật một điểm, hay cập nhật cả đoạn?
-4. **Tần suất thao tác ra sao?** Một lần xây dựng rồi hàng triệu truy vấn khác với hàng triệu cập nhật xen kẽ truy vấn.
+1. **Does the data change?** If the array is immutable after preprocessing, static structures generally provide faster queries.
+2. **What is the combine operation?** Sum, min, max, GCD, string concatenation, matrix multiplication, or another associative operation?
+3. **What kind of updates are needed?** None, single-point updates, or whole-range updates?
+4. **What is the operation frequency?** One build followed by millions of queries differs from millions of updates interleaved with queries.
 
-Hai bài toán cùng gọi là range query có thể cần hai cấu trúc khác nhau. Ví dụ, min trên mảng tĩnh phù hợp với sparse table; tổng trên mảng thường xuyên cập nhật điểm phù hợp với Fenwick.
+Two problems both called range queries may need different structures. For example, min on a static array suits a sparse table; sum on an array with frequent point updates suits a Fenwick tree.
 
-## 3. Bảng so sánh tổng quan
+## 3. High-Level Comparison Table
 
-Giả sử mảng có n phần tử:
+Assume an array with n elements:
 
-| Cấu trúc | Xây dựng | Truy vấn đoạn | Cập nhật điểm | Bộ nhớ |
+| Structure | Build | Range query | Point update | Memory |
 | --- | --- | --- | --- | --- |
-| Mảng tiền tố (sum) | O(n) | O(1) | O(n) nếu cập nhật rồi dựng lại prefix | O(n) |
-| Sparse table (min/max/GCD) | O(n log n) | O(1) | O(n log n) nếu dựng lại toàn bộ | O(n log n) |
+| Prefix array (sum) | O(n) | O(1) | O(n) if updating and rebuilding prefixes | O(n) |
+| Sparse table (min/max/GCD) | O(n log n) | O(1) | O(n log n) if rebuilding everything | O(n log n) |
 | Fenwick (sum) | O(n) | O(log n) | O(log n) | O(n) |
 | Segment tree | O(n) | O(log n) | O(log n) | O(n) |
 
-Đây là chi phí cho các phiên bản cơ bản. Segment tree có lazy propagation có thể hỗ trợ một số cập nhật đoạn trong O(log n); sparse table biến thể như disjoint sparse table có thể mở rộng O(1) truy vấn cho phép toán kết hợp không idempotent.
+These are costs for the basic versions. A segment tree with lazy propagation can support certain range updates in O(log n); sparse table variants like a disjoint sparse table can extend O(1) queries to non-idempotent associative operations.
 
-## 4. Mảng tiền tố: truy vấn tổng tĩnh trong O(1)
+## 4. Prefix Arrays: Static Sum Queries in O(1)
 
-Với phép cộng, tạo mảng prefix có n + 1 phần tử:
+For addition, build a prefix array of n + 1 elements:
 
 \[
 prefix[0]=0,\qquad prefix[i+1]=prefix[i]+A[i].
 \]
 
-Khi đó:
+Then:
 
 \[
 sum(left,right)=prefix[right]-prefix[left].
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 A      = [4, 2, 7, 1, 3, 6, 5]
@@ -80,9 +80,9 @@ sum(1, 5) = prefix[5] - prefix[1]
           = 13
 ~~~
 
-Phần chung A[0:left] bị triệt tiêu khi lấy hiệu hai prefix, chỉ còn tổng đoạn cần hỏi.
+The shared prefix A[0:left] cancels when taking the difference of two prefixes, leaving only the requested range sum.
 
-## 5. Cài đặt mảng tiền tố
+## 5. Prefix Array Implementation
 
 ~~~python
 class PrefixSums:
@@ -97,12 +97,12 @@ class PrefixSums:
 
     def range_sum(self, left, right):
         if not 0 <= left <= right <= len(self.values):
-            raise IndexError("Cần 0 <= left <= right <= n")
+            raise IndexError("Require 0 <= left <= right <= n")
         return self.prefix[right] - self.prefix[left]
 
     def set(self, index, value):
         if not 0 <= index < len(self.values):
-            raise IndexError("Chỉ số nằm ngoài mảng")
+            raise IndexError("Index out of array bounds")
         self.values[index] = value
         self._rebuild()
 
@@ -116,19 +116,19 @@ prefix.set(3, 9)
 assert prefix.range_sum(1, 5) == 21
 ~~~
 
-Mỗi truy vấn chỉ đọc hai ô prefix, nên O(1). Nhưng set ở ví dụ phải dựng lại toàn bộ prefix, tốn O(n). Nếu cập nhật A[i] thêm delta mà không dựng lại, mọi prefix có chỉ số lớn hơn i đều cần cộng delta.
+Each query reads only two prefix cells, taking O(1). However, set in the example rebuilds the entire prefix array, costing O(n). If adding delta to A[i] without rebuilding, every prefix at indices greater than i must be incremented by delta.
 
-**Khi phù hợp:** dữ liệu tĩnh, truy vấn tổng rất nhiều, gần như không có cập nhật.
+**When suitable:** static data, very many sum queries, almost no updates.
 
-## 6. Bảng thưa (sparse table): truy vấn min/max tĩnh
+## 6. Sparse Tables: Static Min/Max Queries
 
-Sparse table tiền xử lý kết quả của các đoạn có độ dài là lũy thừa của 2:
+A sparse table preprocesses results for ranges whose lengths are powers of 2:
 
 \[
 st[k][i]=\min(A[i],A[i+1],\ldots,A[i+2^k-1]).
 \]
 
-Với min, hàng k lưu min của các đoạn dài 2^k. Hàng 0 chính là từng phần tử:
+For min, row k stores the min of segments of length 2^k. Row 0 holds individual elements:
 
 ~~~text
 A = [4, 2, 7, 1, 3, 6, 5]
@@ -138,55 +138,55 @@ st[1]: [2, 2, 1, 1, 3, 5]
 st[2]: [1, 1, 1, 1]
 ~~~
 
-Ví dụ st[1][2] là min của đoạn bắt đầu tại 2, dài 2: min(7,1) = 1.
+For example, st[1][2] is the min of the segment starting at 2 of length 2: min(7,1) = 1.
 
-Vì có O(log n) mức và tổng số ô O(n log n), sparse table cần O(n log n) thời gian xây dựng và O(n log n) bộ nhớ.
+With O(log n) levels and O(n log n) total cells, a sparse table requires O(n log n) build time and O(n log n) memory.
 
-## 7. Vì sao sparse table truy vấn min trong O(1)?
+## 7. Why Does a Sparse Table Query Min in O(1)?
 
-Với đoạn không rỗng [left,right), đặt:
+For a non-empty range [left,right), set:
 
 \[
 length=right-left,\qquad k=\lfloor\log_2(length)\rfloor.
 \]
 
-Ta lấy hai đoạn dài 2^k:
+Take two ranges of length 2^k:
 
-- Đoạn đầu bắt đầu tại left.
-- Đoạn cuối kết thúc tại right.
+- First segment starting at left.
+- Last segment ending at right.
 
-Kết quả min là:
+The min result is:
 
 \[
 min(st[k][left],\ st[k][right-2^k]).
 \]
 
-Hai đoạn có thể chồng lấn. Điều này vẫn đúng với phép min vì:
+The two segments may overlap. This remains correct for min because:
 
 \[
 \min(x,x)=x.
 \]
 
-Một phần tử nằm trong phần giao bị lấy min hai lần, nhưng phép min lặp cùng một giá trị không làm đổi kết quả. Tính chất này gọi là **idempotent**.
+An element in the overlap is evaluated twice by min, yet repeating the same value leaves the result unchanged. This property is called **idempotent**.
 
 ~~~text
-Truy vấn [2, 7), length = 5
+Query [2, 7), length = 5
 k = floor(log2(5)) = 2
 2^k = 4
 
-Đoạn đầu: [2, 6)
-Đoạn cuối: [3, 7)
+First segment: [2, 6)
+Last segment:  [3, 7)
 
        [2-----------6)
           [3-----------7)
-          ^ phần giao
+          ^ overlap
 
-min của hai đoạn = min của toàn bộ [2,7)
+min of the two segments = min of all of [2,7)
 ~~~
 
-Với max và GCD, lập luận chồng lấn tương tự cũng đúng. Với tổng, chồng lấn sẽ đếm phần tử giao hai lần, nên không thể dùng công thức hai khối này trực tiếp.
+For max and GCD, a similar overlapping argument holds. For sum, overlapping double-counts elements in the intersection, so this two-block formula cannot be used directly.
 
-## 8. Cài đặt sparse table cho truy vấn min
+## 8. Sparse Table Implementation for Min Queries
 
 ~~~python
 class SparseTableMin:
@@ -216,7 +216,7 @@ class SparseTableMin:
 
     def range_min(self, left, right):
         if not 0 <= left < right <= self.n:
-            raise IndexError("Min cần đoạn không rỗng [left, right)")
+            raise IndexError("Min requires a non-empty range [left, right)")
 
         length = right - left
         k = self.logs[length]
@@ -233,54 +233,54 @@ assert st.range_min(0, 3) == 2
 assert st.range_min(4, 7) == 3
 ~~~
 
-Mảng logs giúp tìm k trong O(1) sau tiền xử lý. Truy vấn chỉ đọc hai ô sparse table rồi gọi min, nên O(1). Phiên bản này không cung cấp cập nhật điểm; nếu giá trị mảng thay đổi, các ô sparse table liên quan có thể phải tính lại ở nhiều mức.
+The logs array finds k in O(1) after preprocessing. A query reads only two sparse table cells and calls min, taking O(1). This version provides no point update; if an array value changes, affected sparse table cells may need recomputing across multiple levels.
 
-## 9. Idempotent và associative: hai tính chất không giống nhau
+## 9. Idempotent vs. Associative: Two Distinct Properties
 
-Để hiểu giới hạn sparse table, cần phân biệt:
+To understand sparse table limits, distinguish:
 
-- **Associative (kết hợp):** op(op(a,b),c) = op(a,op(b,c)).
-- **Idempotent (lũy đẳng):** op(a,a) = a.
+- **Associative:** op(op(a,b),c) = op(a,op(b,c)).
+- **Idempotent:** op(a,a) = a.
 
-Ví dụ:
+Examples:
 
-| Phép toán | Kết hợp? | Idempotent? |
+| Operation | Associative? | Idempotent? |
 | --- | --- | --- |
-| min | Có | Có |
-| max | Có | Có |
-| gcd | Có | Có |
-| AND bit | Có | Có |
-| OR bit | Có | Có |
-| sum | Có | Không |
-| product | Có | Không (nói chung) |
-| nối chuỗi | Có | Không (nói chung) |
+| min | Yes | Yes |
+| max | Yes | Yes |
+| gcd | Yes | Yes |
+| Bitwise AND | Yes | Yes |
+| Bitwise OR | Yes | Yes |
+| sum | Yes | No |
+| product | Yes | No (in general) |
+| string concatenation | Yes | No (in general) |
 
-Sparse table chồng lấn hai khối để truy vấn O(1) dựa vào tính idempotent. Phép toán không cần giao hoán; tính kết hợp và idempotent là đủ cho công thức hai khối theo đúng thứ tự.
+An overlapping two-block sparse table achieving O(1) queries relies on idempotence. The operation does not need commutativity; associativity and idempotence suffice for the two-block formula in proper order.
 
-Với phép cộng, sparse table thông thường vẫn có thể trả lời bằng cách phân rã đoạn thành các khối rời nhau, nhưng có thể cần O(log n) khối. Nếu muốn O(1) cho phép toán kết hợp tổng quát trên mảng tĩnh, có thể dùng **disjoint sparse table**, một cấu trúc khác với sparse table chồng lấn chuẩn.
+For addition, a regular sparse table can still answer by decomposing a range into disjoint blocks, though that can require O(log n) blocks. If O(1) is wanted for general associative operations on static arrays, a **disjoint sparse table** can be used, which is a different structure from a standard overlapping sparse table.
 
-## 10. Fenwick Tree: cập nhật điểm và tổng đoạn
+## 10. Fenwick Trees: Point Updates and Range Sums
 
-Fenwick Tree (Binary Indexed Tree) chia mảng thành các khối theo bit thấp nhất:
+A Fenwick Tree (Binary Indexed Tree) partitions the array into blocks by lowest set bit:
 
 \[
 lowbit(i)=i\ \&\ (-i).
 \]
 
-Với chỉ số nội bộ 1-based, bit[i] lưu tổng của lowbit(i) phần tử kết thúc tại i. Truy vấn tiền tố đi xuống bằng i -= lowbit(i); cập nhật điểm đi lên bằng i += lowbit(i).
+With 1-based internal indexing, bit[i] stores the sum of lowbit(i) elements ending at i. Prefix queries step down via i -= lowbit(i); point updates step up via i += lowbit(i).
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Xây dựng tuyến tính | O(n) |
-| Cập nhật điểm bằng delta | O(log n) |
-| Gán điểm nếu giữ giá trị cũ | O(log n) |
-| Tổng tiền tố | O(log n) |
-| Tổng đoạn | O(log n) |
-| Bộ nhớ | O(n) |
+| Linear build | O(n) |
+| Point update via delta | O(log n) |
+| Point assignment if tracking old values | O(log n) |
+| Prefix sum | O(log n) |
+| Range sum | O(log n) |
+| Memory | O(n) |
 
-Fenwick rất phù hợp khi phép gộp là tổng (hoặc một phép toán có cấu trúc phù hợp), cập nhật điểm thường xuyên và truy vấn tiền tố/đoạn cần nhanh.
+Fenwick fits very well when the combine operation is sum (or an operation with matching structure), point updates are frequent, and prefix/range sum queries must be fast.
 
-## 11. Cài đặt Fenwick rút gọn
+## 11. Concise Fenwick Implementation
 
 ~~~python
 class FenwickTree:
@@ -289,7 +289,7 @@ class FenwickTree:
         self.n = len(self.values)
         self.bit = [0] + self.values.copy()
 
-        # Xây BIT trong O(n).
+        # Build BIT in O(n).
         for i in range(1, self.n + 1):
             parent = i + (i & -i)
             if parent <= self.n:
@@ -297,7 +297,7 @@ class FenwickTree:
 
     def add(self, index, delta):
         if not 0 <= index < self.n:
-            raise IndexError("Chỉ số nằm ngoài Fenwick Tree")
+            raise IndexError("Index out of Fenwick Tree bounds")
         self.values[index] += delta
         i = index + 1
         while i <= self.n:
@@ -306,12 +306,12 @@ class FenwickTree:
 
     def set(self, index, value):
         if not 0 <= index < self.n:
-            raise IndexError("Chỉ số nằm ngoài Fenwick Tree")
+            raise IndexError("Index out of Fenwick Tree bounds")
         self.add(index, value - self.values[index])
 
     def prefix_sum(self, end):
         if not 0 <= end <= self.n:
-            raise IndexError("end phải nằm trong [0, n]")
+            raise IndexError("end must be in [0, n]")
         total = 0
         i = end
         while i > 0:
@@ -321,7 +321,7 @@ class FenwickTree:
 
     def range_sum(self, left, right):
         if not 0 <= left <= right <= self.n:
-            raise IndexError("Cần 0 <= left <= right <= n")
+            raise IndexError("Require 0 <= left <= right <= n")
         return self.prefix_sum(right) - self.prefix_sum(left)
 
 
@@ -333,11 +333,11 @@ fenwick.set(0, 10)
 assert fenwick.prefix_sum(2) == 12
 ~~~
 
-Fenwick hỗ trợ tổng đoạn bằng hiệu hai prefix. Nó không thể dùng cùng công thức cho min/max vì không có phép trừ tương ứng để loại phần prefix chung.
+Fenwick supports range sums via the difference of two prefixes. It cannot use the same formula for min/max because there is no corresponding subtraction to cancel the shared prefix.
 
-## 12. Cây đoạn (segment tree): truy vấn và cập nhật tổng quát
+## 12. Segment Trees: General Queries and Updates
 
-**Segment tree** lưu kết quả gộp của các đoạn trong một cây nhị phân. Mỗi nút đại diện một đoạn; hai con đại diện hai nửa của đoạn đó. Nút lá lưu phần tử mảng, nút cha lưu kết quả gộp của hai con.
+A **segment tree** stores combined results of ranges in a binary tree. Each node represents a range; its two children represent the two halves of that range. Leaves store array elements, and parent nodes store the combined result of their two children.
 
 ~~~text
                  sum[0,8)
@@ -348,13 +348,13 @@ Fenwick hỗ trợ tổng đoạn bằng hiệu hai prefix. Nó không thể dù
          ...    ...      ...   ...
 ~~~
 
-Một truy vấn đoạn đi qua O(log n) nút biên và lấy nguyên kết quả ở các nút nằm trọn trong đoạn. Một cập nhật điểm đi từ lá lên root, cập nhật O(log n) tổ tiên.
+A range query visits O(log n) boundary nodes and takes whole results from nodes lying completely inside the range. A point update walks from leaf to root, updating O(log n) ancestors.
 
-Segment tree hỗ trợ mọi phép gộp **kết hợp** có phần tử đơn vị phù hợp (monoid), chẳng hạn sum, min, max, gcd, AND/OR hoặc nối ma trận/chuỗi theo thứ tự. Tính idempotent không bắt buộc.
+A segment tree supports any **associative** combine operation with an appropriate identity element (a monoid), such as sum, min, max, gcd, AND/OR, or ordered matrix/string concatenation. Idempotence is not required.
 
-## 13. Cài đặt segment tree lặp cho tổng
+## 13. Iterative Segment Tree Implementation for Sums
 
-Phiên bản dưới đây dùng mảng lặp, kích thước lá là lũy thừa hai gần nhất. Hàm truy vấn dùng hai bộ tích lũy để giữ đúng thứ tự phép gộp; với phép cộng, thứ tự không ảnh hưởng nhưng cách viết này cũng phù hợp với phép toán kết hợp không giao hoán.
+The version below uses an iterative array padded up to the nearest power of two for leaves. The query method uses two accumulators to preserve combine order; for addition, order has no effect, yet this pattern also handles non-commutative associative operations.
 
 ~~~python
 class SegmentTreeSum:
@@ -373,7 +373,7 @@ class SegmentTreeSum:
 
     def set(self, index, value):
         if not 0 <= index < self.n:
-            raise IndexError("Chỉ số nằm ngoài segment tree")
+            raise IndexError("Index out of segment tree bounds")
 
         pos = self.size + index
         self.tree[pos] = value
@@ -387,7 +387,7 @@ class SegmentTreeSum:
 
     def range_sum(self, left, right):
         if not 0 <= left <= right <= self.n:
-            raise IndexError("Cần 0 <= left <= right <= n")
+            raise IndexError("Require 0 <= left <= right <= n")
 
         left += self.size
         right += self.size
@@ -416,136 +416,136 @@ assert segment.range_sum(1, 5) == 21
 assert segment.range_sum(3, 3) == 0
 ~~~
 
-Với n phần tử, size là lũy thừa hai nhỏ nhất không nhỏ hơn n; do đó size < 2n khi n > 0. Mảng cây có 2·size ô, nên bộ nhớ O(n). Xây cây O(n), truy vấn đoạn và cập nhật điểm O(log n).
+For n elements, size is the smallest power of two not less than n; thus size < 2n when n > 0. The tree array has 2·size cells, so space is O(n). Build is O(n), and range queries and point updates are O(log n).
 
-## 14. Vì sao segment tree tổng quát hơn Fenwick?
+## 14. Why Is a Segment Tree More General Than a Fenwick Tree?
 
-Fenwick khai thác cấu trúc prefix và phép cộng delta để cập nhật một số khối. Segment tree lưu kết quả gộp cho các đoạn phân cấp, nên không cần phép toán có nghịch đảo như phép trừ hai prefix.
+A Fenwick tree exploits prefix structure and delta addition to update specific blocks. A segment tree stores combined results for hierarchical segments, so it does not require an inverse like subtracting two prefixes.
 
-Ví dụ:
+Examples:
 
-- Tổng đoạn: cả Fenwick và segment tree đều hỗ trợ O(log n).
-- Min đoạn với cập nhật điểm: segment tree hỗ trợ trực tiếp; Fenwick chuẩn không hỗ trợ min đoạn tùy ý bằng hiệu hai prefix.
-- GCD đoạn: segment tree hỗ trợ bằng phép gộp gcd; sparse table cũng hỗ trợ O(1) nếu dữ liệu tĩnh.
-- Nối ma trận theo thứ tự: segment tree hỗ trợ phép nhân ma trận kết hợp, trong khi Fenwick không phải lựa chọn tự nhiên.
+- Range sum: both Fenwick and segment tree support O(log n).
+- Range min with point updates: segment tree supports it directly; standard Fenwick does not support arbitrary range min via prefix differences.
+- Range GCD: segment tree supports it via gcd combine; sparse tables also support O(1) if data is static.
+- Ordered matrix multiplication: segment tree supports associative matrix multiplication, whereas Fenwick is not a natural choice.
 
-Fenwick thường ngắn và tiết kiệm hệ số bộ nhớ hơn cho tổng; segment tree linh hoạt hơn khi phép gộp hoặc kiểu cập nhật phức tạp.
+Fenwick is usually shorter and uses smaller constant memory for sums; segment trees are more flexible when combine operations or update types are complex.
 
-## 15. Cập nhật đoạn: khi nào cần lazy propagation?
+## 15. Range Updates: When Is Lazy Propagation Needed?
 
-Các cấu trúc cơ bản ở trên chủ yếu nói về cập nhật điểm. Nếu cần cộng một giá trị vào mọi phần tử của đoạn [l,r) rồi truy vấn tổng/min/max, cập nhật từng phần tử sẽ tốn O(r − l).
+The basic structures above focus mainly on point updates. If you need to add a value to every element in [l,r) and query sum/min/max, updating element by element takes O(r − l).
 
-**Lazy propagation** cho phép segment tree hoãn cập nhật xuống các nút con:
+**Lazy propagation** lets a segment tree defer updates to child nodes:
 
-1. Nếu đoạn nút nằm hoàn toàn trong đoạn cập nhật, cập nhật giá trị tổng hợp tại nút và ghi lazy tag.
-2. Khi truy vấn hoặc cập nhật đi sâu hơn, đẩy tag xuống hai con.
-3. Sau khi xử lý con, gộp kết quả trở lại cha.
+1. If a node's range lies completely inside the update range, update the node's aggregate and record a lazy tag.
+2. When a query or update descends further, push the tag down to both children.
+3. After handling children, merge results back up to the parent.
 
-Với range add + range sum, một segment tree có lazy propagation hỗ trợ cập nhật đoạn và truy vấn đoạn trong O(log n). Với các phép gộp/cập nhật khác, phải thiết kế cách biến đổi giá trị nút và cách kết hợp lazy tag tương ứng; không phải mọi phép toán đều có thể dùng chung một tag.
+For range add + range sum, a segment tree with lazy propagation supports both range updates and range queries in O(log n). For other combine/update pairs, design how updates transform node values and how lazy tags compose accordingly; not every operation shares the same tag rules.
 
-Fenwick cũng có biến thể hai BIT để hỗ trợ range add/range sum, nhưng đó là công thức chuyên biệt cho phép cộng. Nếu yêu cầu nhiều kiểu cập nhật đoạn hoặc min/max, lazy segment tree thường dễ mở rộng hơn.
+Fenwick also has a two-BIT variant supporting range add/range sum, though that is a specialized formula for addition. When multiple range update types or min/max are needed, a lazy segment tree is usually easier to extend.
 
-## 16. So sánh theo tính chất đại số
+## 16. Comparison by Algebraic Properties
 
-Tính chất của phép toán quyết định cấu trúc có thể khai thác những tối ưu nào:
+The operation's properties determine which optimizations a structure can exploit:
 
-| Phép gộp | Prefix sum | Sparse table chồng lấn O(1) | Fenwick chuẩn | Segment tree |
+| Combine operation | Prefix array | O(1) overlapping sparse table | Standard Fenwick | Segment tree |
 | --- | --- | --- | --- | --- |
-| Sum | Có, nhờ phép trừ | Không dùng hai khối chồng lấn; có thể O(log n) hoặc disjoint sparse table | Rất phù hợp | Rất phù hợp |
-| Min/Max | Không suy ra đoạn bằng hiệu | Rất phù hợp (idempotent) | Chỉ một số biến thể hạn chế | Rất phù hợp |
-| GCD | Không suy ra đoạn bằng hiệu | Rất phù hợp (idempotent) | Không tự nhiên cho đoạn tùy ý | Rất phù hợp |
-| AND/OR bit | Không suy ra đoạn bằng hiệu | Rất phù hợp (idempotent) | Hạn chế theo kiểu truy vấn/cập nhật | Rất phù hợp |
-| Phép kết hợp bất kỳ | Không nhất thiết | Disjoint sparse table có thể hỗ trợ tĩnh O(1) | Phụ thuộc cấu trúc phép toán | Rất phù hợp |
+| Sum | Yes, via subtraction | Cannot use two overlapping blocks; O(log n) or disjoint sparse table possible | Very suitable | Very suitable |
+| Min/Max | Cannot derive range via difference | Very suitable (idempotent) | Only limited variants | Very suitable |
+| GCD | Cannot derive range via difference | Very suitable (idempotent) | Not natural for arbitrary ranges | Very suitable |
+| Bitwise AND/OR | Cannot derive range via difference | Very suitable (idempotent) | Limited by query/update type | Very suitable |
+| Arbitrary associative operation | Not necessarily | Disjoint sparse table can support static O(1) | Depends on operation structure | Very suitable |
 
-Segment tree tổng quát thường cần phép gộp kết hợp và phần tử đơn vị (identity) để xử lý đoạn rỗng. Ví dụ sum dùng 0, min trên số nguyên có thể dùng +∞, max có thể dùng −∞.
+A general segment tree typically needs an associative combine operation and an identity element to handle empty ranges. For instance, sum uses 0, min on integers can use +∞, and max can use −∞.
 
-## 17. Cách chọn theo workload
+## 17. Choosing by Workload
 
-| Workload | Lựa chọn thường tốt |
+| Workload | Typically good choice |
 | --- | --- |
-| Mảng không đổi, hỏi tổng rất nhiều | Prefix sum |
-| Mảng không đổi, hỏi min/max/GCD rất nhiều | Sparse table |
-| Cập nhật điểm và hỏi tổng tiền tố/đoạn | Fenwick |
-| Cập nhật điểm và hỏi min/max/GCD/tổng | Segment tree |
-| Cập nhật đoạn và hỏi tổng đoạn | Lazy segment tree hoặc hai Fenwick chuyên biệt |
-| Phép gộp kết hợp tùy chỉnh | Segment tree |
-| Cần O(1) query tĩnh cho phép toán kết hợp không idempotent | Disjoint sparse table |
+| Immutable array, very many sum queries | Prefix array |
+| Immutable array, very many min/max/GCD queries | Sparse table |
+| Point updates and prefix/range sum queries | Fenwick |
+| Point updates and min/max/GCD/sum queries | Segment tree |
+| Range updates and range sum queries | Lazy segment tree or specialized two-BIT Fenwick |
+| Custom associative combine operation | Segment tree |
+| Need O(1) static queries for non-idempotent associative operation | Disjoint sparse table |
 
-Ví dụ:
+Examples:
 
-- Báo cáo tổng doanh thu lịch sử đã chốt: prefix sum.
-- Hỏi nhiệt độ thấp nhất trong từng khoảng của một bản ghi không thay đổi: sparse table.
-- Bảng tần suất thay đổi liên tục và cần đếm số phần tử đến trước một hạng: Fenwick.
-- Bảng điểm cập nhật và cần min/max trên mọi đoạn: segment tree.
+- Finalized historical revenue sum reports: prefix array.
+- Querying minimum temperature in intervals of an unchanging log: sparse table.
+- Frequency table changing continuously with counting before a rank: Fenwick.
+- Scoreboard with updates and min/max over arbitrary ranges: segment tree.
 
-## 18. Những chi phí thường bị bỏ sót
+## 18. Commonly Overlooked Costs
 
-Độ phức tạp Big-O chưa phải toàn bộ quyết định:
+Big-O complexity is not the whole decision:
 
-- **Tiền xử lý:** sparse table tốn O(n log n); nếu chỉ có vài truy vấn, chi phí dựng có thể không đáng.
-- **Bộ nhớ:** sparse table có O(n log n) ô; segment tree/Fenwick thường O(n).
-- **Hệ số hằng:** Fenwick thường có code và bộ nhớ gọn; segment tree có nhiều nút và nhánh hơn.
-- **Cache locality:** mảng phẳng của Fenwick/segment tree thường có locality tốt; object tree có thể tốn nhiều pointer.
-- **Tần suất cập nhật:** sparse table phù hợp dữ liệu tĩnh; cập nhật làm mất lợi thế vì phải dựng lại.
-- **Độ phức tạp triển khai:** prefix sum đơn giản nhất; sparse table cần hiểu tính idempotent; segment tree linh hoạt nhưng dễ sai ở biên và phép gộp.
+- **Preprocessing:** sparse tables cost O(n log n); with only a few queries, build cost may not pay off.
+- **Memory:** sparse tables have O(n log n) cells; segment trees/Fenwick are usually O(n).
+- **Constant factors:** Fenwick trees typically have leaner code and memory; segment trees have more nodes and branches.
+- **Cache locality:** flat arrays of Fenwick/segment trees usually have good locality; object-based trees can incur pointer overhead.
+- **Update frequency:** sparse tables suit static data; updates erase their advantage due to rebuilding.
+- **Implementation complexity:** prefix arrays are simplest; sparse tables require understanding idempotence; segment trees are flexible yet prone to boundary and combine bugs.
 
-Nếu n nhỏ, một vòng lặp trực tiếp O(n) đôi khi nhanh và dễ bảo trì hơn một cấu trúc phức tạp. Hãy chọn theo giới hạn dữ liệu và workload thực tế.
+If n is small, a direct O(n) loop can sometimes be faster and easier to maintain than a complex structure. Choose based on data limits and actual workloads.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and Verification
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Dùng prefix sum sau khi dữ liệu thay đổi mà không cập nhật prefix | Trả tổng cũ | Dựng lại hoặc dùng cấu trúc động |
-| Nhầm [l,r) với [l,r] | Thừa/thiếu phần tử ở biên | Dùng thống nhất khoảng nửa mở |
-| Dùng hai khối sparse table chồng lấn cho sum | Đếm phần giao hai lần | Chỉ dùng mẹo chồng lấn cho phép toán idempotent |
-| Dùng sparse table cho dữ liệu cập nhật liên tục | Phải sửa nhiều ô | Chọn Fenwick hoặc segment tree |
-| Cho rằng Fenwick hỗ trợ min đoạn như sum | Không có phép trừ hai prefix tương ứng | Dùng sparse table tĩnh hoặc segment tree |
-| Gán điểm trong Fenwick mà không tính delta | Cộng nhầm giá trị mới thay vì phần chênh | delta = new − old |
-| Gộp hai con segment tree sai thứ tự | Sai với phép toán không giao hoán | Giữ bộ tích lũy trái/phải đúng thứ tự |
-| Quên phần tử đơn vị của phép gộp | Sai khi đoạn rỗng hoặc một phía không có nút | Chọn identity phù hợp |
-| Dùng lazy tag không tương thích phép gộp | Cập nhật nút sai | Chứng minh cách tag biến đổi kết quả nút |
-| Chỉ nhìn O(log n) mà bỏ qua tiền xử lý/bộ nhớ | Chọn cấu trúc quá nặng | So sánh toàn bộ workload |
+| Using prefix array after data changes without updating prefixes | Returns stale sums | Rebuild or use a dynamic structure |
+| Confusing [l,r) with [l,r] | Extra or missing boundary elements | Consistently use half-open intervals |
+| Using two overlapping sparse table blocks for sum | Double-counts the intersection | Only use overlapping trick for idempotent operations |
+| Using sparse table for continuously updated data | Many cells need fixing | Choose Fenwick or segment tree |
+| Assuming Fenwick supports range min like sum | No corresponding prefix subtraction exists | Use static sparse table or segment tree |
+| Assigning a point in Fenwick without computing delta | Adds new value instead of difference | delta = new − old |
+| Combining segment tree children in wrong order | Fails on non-commutative operations | Keep left/right accumulators in order |
+| Forgetting combine operation's identity | Fails on empty ranges or missing side | Choose the right identity |
+| Using lazy tag incompatible with combine | Corrupts node updates | Prove how tag transforms node results |
+| Looking only at O(log n) while ignoring preprocessing/memory | Picks overly heavy structure | Compare total workload |
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-- Mảng rỗng và mảng một phần tử.
-- Truy vấn toàn mảng [0,n).
-- Truy vấn đoạn rỗng [i,i) (với min cần quy định riêng hoặc từ chối).
-- Cập nhật phần tử đầu và cuối.
-- Giá trị âm, số 0 và giá trị trùng nhau.
-- Nhiều cập nhật liên tiếp trước truy vấn.
-- Truy vấn chạm đúng ranh giới khối 2^k của sparse table/Fenwick.
+- Empty array and single-element array.
+- Full-array query [0,n).
+- Empty-range query [i,i) (for min, specify behavior or reject).
+- Updating first and last elements.
+- Negative values, zeros, and duplicate values.
+- Multiple consecutive updates before querying.
+- Queries hitting exact 2^k block boundaries of sparse tables/Fenwick.
 
-## 20. Quy trình chọn cấu trúc và câu hỏi tự kiểm tra
+## 20. Selection Workflow and Self-Check Questions
 
-Khi gặp bài toán truy vấn đoạn:
+When approaching a range query problem:
 
-1. **Liệt kê phép toán:** sum, min, max, GCD hay phép gộp tùy chỉnh?
-2. **Xác định tính chất:** phép toán có kết hợp không, có idempotent không, có phần tử đơn vị không?
-3. **Xác định cập nhật:** không đổi, cập nhật điểm hay cập nhật đoạn?
-4. **Ước lượng workload:** số lần build, query, update và kích thước n.
-5. **Chọn cấu trúc tĩnh:** prefix sum cho tổng; sparse table cho min/max/GCD tĩnh.
-6. **Chọn cấu trúc động:** Fenwick cho tổng với cập nhật điểm; segment tree cho phép gộp tổng quát và cập nhật linh hoạt.
-7. **Chốt quy ước biên:** API dùng [left,right), kiểm tra đoạn rỗng và chỉ số ngoài miền.
-8. **So sánh chi phí thực:** thời gian tiền xử lý, O(n) hay O(n log n) bộ nhớ, cache và độ phức tạp mã.
-9. **Kiểm thử sau cập nhật:** đối chiếu với cách duyệt mảng trực tiếp trên các đoạn ngẫu nhiên trong bộ kiểm thử của dự án.
+1. **List the operations:** sum, min, max, GCD, or custom combine?
+2. **Identify properties:** is the operation associative, idempotent, with an identity?
+3. **Identify updates:** none, point updates, or range updates?
+4. **Estimate workload:** number of builds, queries, updates, and size n.
+5. **Choose static structures:** prefix sums for sums; sparse tables for static min/max/GCD.
+6. **Choose dynamic structures:** Fenwick for sums with point updates; segment trees for general combines and flexible updates.
+7. **Lock down boundary conventions:** API uses [left,right), validating empty ranges and out-of-bounds indices.
+8. **Compare practical costs:** preprocessing time, O(n) vs. O(n log n) space, cache, and code complexity.
+9. **Test after updates:** compare against direct array scans over random intervals in the project's test suite.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao prefix sum trả tổng đoạn trong O(1)?
-2. Vì sao cập nhật một điểm làm prefix array tĩnh phải sửa O(n) giá trị?
-3. Sparse table lưu kết quả cho những độ dài đoạn nào?
-4. Vì sao sparse table có thể dùng hai khối chồng lấn để trả min trong O(1)?
-5. Idempotent khác associative ở điểm nào?
-6. Vì sao công thức sparse table hai khối chồng lấn không dùng trực tiếp cho sum?
-7. Fenwick dùng lowbit để chọn khối truy vấn và khối cập nhật như thế nào?
-8. Vì sao Fenwick phù hợp với tổng nhưng không tổng quát cho min đoạn?
-9. Segment tree cần tính chất nào của phép gộp?
-10. Vì sao truy vấn và cập nhật điểm của segment tree đều O(log n)?
-11. Lazy propagation giải quyết loại cập nhật nào?
-12. Khi nào disjoint sparse table hữu ích?
-13. Nếu dữ liệu tĩnh và chỉ hỏi min rất nhiều, nên chọn cấu trúc nào?
-14. Nếu dữ liệu thay đổi điểm và cần tổng đoạn, nên chọn cấu trúc nào?
-15. Nếu cần cập nhật đoạn và truy vấn min, vì sao lazy segment tree thường phù hợp?
+1. Why do prefix sums return range sums in O(1)?
+2. Why does a single-point update force a static prefix array to fix O(n) values?
+3. Which segment lengths does a sparse table store results for?
+4. Why can a sparse table use two overlapping blocks to return min in O(1)?
+5. How does idempotence differ from associativity?
+6. Why cannot the overlapping two-block sparse table formula be used directly for sum?
+7. How does Fenwick use lowbit to select query blocks and update blocks?
+8. Why does Fenwick fit sum well but not arbitrary range min?
+9. Which properties of the combine operation does a segment tree require?
+10. Why are both queries and point updates O(log n) in a segment tree?
+11. What kind of updates does lazy propagation solve?
+12. When is a disjoint sparse table useful?
+13. If data is static and only many min queries are asked, which structure should you choose?
+14. If data undergoes point updates and range sums are needed, which structure should you choose?
+15. If range updates and range min queries are needed, why is a lazy segment tree usually suitable?
 
-**Ghi nhớ:** chọn cấu trúc theo **phép toán + kiểu cập nhật + workload**. Prefix sum cho tổng tĩnh O(1); sparse table cho phép toán idempotent như min/max/GCD tĩnh O(1); Fenwick cho cập nhật điểm và tổng tiền tố/đoạn O(log n); segment tree cho phép gộp kết hợp tổng quát, cập nhật điểm O(log n) và có thể mở rộng cập nhật đoạn bằng lazy propagation. Đừng chỉ nhìn tốc độ truy vấn: hãy tính cả thời gian xây dựng, chi phí cập nhật, bộ nhớ và tính chất đại số của phép gộp.
+**Takeaway:** choose the structure by **operation + update pattern + workload**. Prefix arrays give O(1) static sums; sparse tables give O(1) static idempotent queries like min/max/GCD; Fenwick gives O(log n) point updates and prefix/range sums; segment trees support general associative combines, O(log n) point updates, and extend to range updates via lazy propagation. Do not look only at query speed: account for build time, update cost, memory, and algebraic properties of the combine operation.

@@ -1,63 +1,63 @@
-# Đo đạc và profiling
+# Measurement and Profiling
 
-Hiệu năng là một thuộc tính quan trọng của ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL). Một DSL có thể có cú pháp ngắn gọn và biểu đạt nghiệp vụ tốt, nhưng nếu phân tích chậm, biên dịch tốn nhiều tài nguyên hoặc runtime thực thi kém hiệu quả thì trải nghiệm người dùng và khả năng mở rộng của hệ thống đều bị ảnh hưởng.
+Performance is a core attribute of a Domain-Specific Language (DSL). A DSL may offer concise syntax and clean business expressiveness, yet if parsing is slow, compilation consumes excessive resources, or runtime execution lags, both user experience and system scalability suffer.
 
-**Đo đạc hiệu năng (performance measurement)** là quá trình thu thập các số liệu có thể định lượng về thời gian, tài nguyên và thông lượng của hệ thống. **Profiling** là kỹ thuật quan sát chi tiết hoạt động của chương trình trong lúc chạy để xác định hàm, đoạn mã, call path hoặc loại tài nguyên đang tiêu tốn chi phí. Hai hoạt động này bổ sung cho nhau: đo đạc cho biết vấn đề tồn tại ở đâu và nghiêm trọng đến mức nào; profiling giúp giải thích vì sao vấn đề xảy ra.
+**Performance measurement** is the process of collecting quantifiable metrics on time, resources, and system throughput. **Profiling** is the technique of observing detailed program execution to pinpoint which functions, code paths, call stacks, or resource types incur costs. The two complement each other: measurement reveals where problems exist and how severe they are; profiling explains why they occur.
 
-Với DSL, cần quan sát cả toolchain và chương trình được viết bằng DSL. Toolchain có thể gồm parser, symbol resolver, type checker, validator, optimizer, code generator, compiler và runtime. Một chương trình DSL có thể chạy chậm vì biểu thức phức tạp, truy vấn dữ liệu lớn, gọi dịch vụ bên ngoài, cấp phát object quá nhiều hoặc thực hiện một thuật toán không phù hợp. Nếu chỉ đo thời gian tổng thể, những nguyên nhân này dễ bị trộn lẫn.
+For a DSL, you must observe both the toolchain and programs written in the DSL. The toolchain may span parser, symbol resolver, type checker, validator, optimizer, code generator, compiler, and runtime. A DSL program can run slowly due to complex expressions, large data queries, external service calls, excessive object allocations, or unsuitable algorithms. Measuring only overall elapsed time mixes all these causes together.
 
-Một quy trình tối ưu hiệu năng đáng tin cậy cần bắt đầu từ workload đại diện, xác định chỉ số cần cải thiện, đo baseline, profiling để tìm bottleneck, thay đổi một nguyên nhân cụ thể và đo lại trong cùng điều kiện. Không nên tối ưu dựa trên cảm giác hoặc một lần chạy đơn lẻ. Cũng cần xác minh kết quả vẫn đúng ngữ nghĩa của DSL và chi phí instrumentation không làm sai lệch kết luận.
+A reliable optimization workflow starts with a representative workload, defines target metrics, captures a baseline, profiles to locate bottlenecks, changes a single specific cause, and re-measures under identical conditions. Never optimize on intuition or a single run. Also verify that results preserve DSL semantics and that instrumentation overhead does not skew conclusions.
 
-Bài học này trình bày các khái niệm đo đạc và profiling, mô hình hiệu năng của DSL, thiết kế benchmark, latency và throughput, profiling CPU và memory, allocation và garbage collection, profiling compiler phase, runtime và query, tracing, sampling, flame graph, công cụ JVM, phân tích bottleneck, tối ưu có kiểm chứng và cách xây dựng quy trình đo đạc lâu dài.
+This lesson covers measurement and profiling concepts, DSL performance models, benchmark design, latency and throughput, CPU and memory profiling, allocation and garbage collection, profiling compiler phases, runtimes and queries, tracing, sampling, flame graphs, JVM tools, bottleneck analysis, verified optimization, and establishing a long-term measurement workflow.
 
-## 1. Đo đạc hiệu năng và profiling
+## 1. Performance measurement and profiling
 
-Đo đạc và profiling đều quan sát hệ thống nhưng trả lời các câu hỏi khác nhau.
+Measurement and profiling both inspect the system, yet answer different questions.
 
 ### 1.1. Performance measurement
 
-Đo đạc hiệu năng thu thập các chỉ số như:
-- Thời gian hoàn thành.
-- Số thao tác mỗi giây.
-- Thời gian chờ.
+Performance measurement collects metrics such as:
+- Completion time.
+- Operations per second.
+- Wait times.
 - CPU time.
 - Memory usage.
 - Allocation rate.
 - Garbage collection time.
-- I/O và network latency.
-- Kích thước output.
-- Tỷ lệ lỗi và timeout.
+- I/O and network latency.
+- Output size.
+- Error and timeout rates.
 
-Ví dụ, một benchmark có thể cho biết compiler biên dịch 500 file DSL trong 2,4 giây và dùng tối đa 420 MB heap. Đây là số liệu tổng hợp để so sánh giữa các phiên bản.
+For example, a benchmark might report that the compiler compiles 500 DSL files in 2.4 seconds using up to 420 MB of heap. These are aggregate figures used to compare versions.
 
 ### 1.2. Profiling
 
-Profiling quan sát hoạt động nội bộ để xác định chi phí tập trung ở đâu. Một CPU profile có thể cho thấy 35% sample nằm trong type inference, 25% nằm trong AST traversal và 18% nằm trong string formatting.
+Profiling inspects internal activity to pinpoint where costs concentrate. A CPU profile might show 35% of samples in type inference, 25% in AST traversal, and 18% in string formatting.
 
-Một memory profile có thể chỉ ra một loại node AST chiếm phần lớn retained heap, hoặc một cache giữ lại nhiều workspace object hơn dự kiến.
+A memory profile may reveal one AST node class dominating retained heap, or a cache holding more workspace objects than expected.
 
 ### 1.3. Monitoring
 
-Monitoring theo dõi hệ thống liên tục trong môi trường thật. Nó thường sử dụng metric, log, trace và alert để phát hiện xu hướng hoặc sự cố.
+Monitoring observes live systems continuously in production using metrics, logs, traces, and alerts to detect trends and incidents.
 
-| Hoạt động | Phạm vi | Câu hỏi chính |
+| Activity | Scope | Primary Question |
 | --- | --- | --- |
-| Measurement | Một workload hoặc một khoảng đo | Nhanh đến mức nào? |
-| Profiling | Bên trong một lần chạy | Chi phí nằm ở đâu? |
-| Monitoring | Hệ thống đang vận hành | Hiệu năng hiện tại có bất thường không? |
-| Benchmarking | So sánh các phiên bản hoặc cấu hình | Thay đổi có cải thiện không? |
+| Measurement | A workload or measurement window | How fast is it? |
+| Profiling | Inside an execution run | Where is cost spent? |
+| Monitoring | Operating production systems | Is current performance abnormal? |
+| Benchmarking | Comparing versions or configurations | Did the change improve things? |
 
-### 1.4. Benchmark không thay profiling
+### 1.4. Benchmarks do not replace profiling
 
-Benchmark cho biết phiên bản B nhanh hơn phiên bản A bao nhiêu trong một workload cụ thể. Nó không tự giải thích nguyên nhân. Profiling giúp tìm nguyên nhân nhưng một profile riêng lẻ không thay thế phép đo so sánh có kiểm soát.
+Benchmarks reveal how much faster version B is than version A on a specific workload, without explaining why. Profiling locates causes, yet a single profile does not replace controlled comparative measurements.
 
-### 1.5. Tối ưu không có số liệu
+### 1.5. Optimizing without data
 
-Một thay đổi có vẻ đơn giản hơn có thể làm chương trình chậm hơn do allocation, cache miss hoặc algorithmic complexity. Vì vậy, mọi tuyên bố cải thiện hiệu năng cần có baseline và phép đo sau thay đổi.
+A seemingly simpler code change can actually slow execution through extra allocations, cache misses, or algorithmic complexity. Every performance claim requires a baseline and post-change measurements.
 
-## 2. Mô hình hiệu năng của một DSL
+## 2. DSL performance model
 
-Một DSL có nhiều giai đoạn. Cần xác định phạm vi đo trước khi so sánh.
+A DSL spans many stages. Clarify measurement boundaries before comparing runs.
 
 ~~~text
 Source Files
@@ -95,7 +95,7 @@ External Services and Data
 
 ### 2.1. Front end
 
-Front end thường gồm:
+The front end typically covers:
 - Lexing.
 - Parsing.
 - AST construction.
@@ -103,92 +103,92 @@ Front end thường gồm:
 - Type checking.
 - Semantic validation.
 
-Các giai đoạn này phụ thuộc kích thước source, số declaration, số symbol, độ sâu expression và độ phức tạp type.
+These stages depend on source size, declaration count, symbol count, expression depth, and type complexity.
 
 ### 2.2. Middle end
 
-Middle end có thể chuẩn hóa hoặc tối ưu intermediate representation (IR):
+The middle end normalizes or optimizes intermediate representation (IR):
 - Constant folding.
 - Dead code elimination.
 - Common subexpression elimination.
 - Control-flow simplification.
-- Query rewrite.
-- Inline hoặc specialization.
+- Query rewrites.
+- Inlining or specialization.
 
-Một optimizer có thể làm compile time tăng nhưng runtime giảm. Vì vậy cần đo cả hai phía.
+An optimizer may raise compile time while lowering runtime. Measure both sides.
 
 ### 2.3. Back end
 
-Back end tạo bytecode, source code, SQL, schema hoặc artifact khác. Chi phí phụ thuộc target, số node IR, template generation, serialization và output size.
+The back end emits bytecode, source code, SQL, schemas, or other artifacts. Costs depend on target, IR node count, template expansion, serialization, and output size.
 
 ### 2.4. Runtime
 
-Runtime có thể gồm:
-- Load artifact.
-- Resolve function.
-- Interpret hoặc execute bytecode.
-- Allocate object.
-- Call host API.
-- Query data.
-- Perform I/O.
-- Schedule workflow.
-- Persist result.
+Runtime work includes:
+- Loading artifacts.
+- Resolving functions.
+- Interpreting or executing bytecode.
+- Allocating objects.
+- Calling host APIs.
+- Querying data.
+- Performing I/O.
+- Scheduling workflows.
+- Persisting results.
 
-### 2.5. External dependency
+### 2.5. External dependencies
 
-Một chương trình DSL có thể nhanh ở phần tính toán nhưng chậm do database, API hoặc message broker. Cần tách thời gian xử lý nội bộ khỏi thời gian chờ bên ngoài.
+A DSL program may compute fast yet stall on databases, APIs, or message brokers. Separate internal processing time from external wait time.
 
-### 2.6. Cold path và warm path
+### 2.6. Cold paths vs. warm paths
 
-Cold path gồm khởi động runtime, load metadata, parse lần đầu hoặc tạo cache. Warm path tận dụng cache, JIT compilation hoặc prepared query.
+Cold paths include runtime startup, loading metadata, initial parsing, or populating caches. Warm paths leverage caches, JIT compilation, and prepared queries.
 
-Cần đo cả hai nếu sản phẩm có workload ngắn hạn và workload dài hạn. Không nên chỉ benchmark warm path nếu người dùng thường xuyên chạy một biểu thức một lần.
+Measure both if users run both short-lived and long-lived workloads. Never benchmark only warm paths when users routinely evaluate single-shot expressions.
 
-## 3. Xác định workload đại diện
+## 3. Defining representative workloads
 
-Kết quả đo chỉ có ý nghĩa khi workload gần với cách hệ thống được sử dụng.
+Measurements carry meaning only when workloads mirror actual usage.
 
-### 3.1. Workload theo kích thước
+### 3.1. Workloads by size
 
-Có thể chia:
-- Nhỏ: expression hoặc file đơn.
-- Vừa: module có nhiều declaration và dependency.
-- Lớn: workspace nhiều file, type và query.
-- Rất lớn: dự án nhiều module hoặc hàng triệu record runtime.
+Categorize sizes:
+- Small: single expression or single file.
+- Medium: module with many declarations and dependencies.
+- Large: workspace with many files, types, and queries.
+- Very large: multi-module project or millions of runtime records.
 
-Không nên dùng duy nhất một file nhỏ để đại diện cho toàn bộ hệ thống.
+Never let a single tiny file stand in for the whole system.
 
-### 3.2. Workload theo cấu trúc
+### 3.2. Workloads by structure
 
-Với DSL compiler, hãy tạo workload có:
-- AST nông và sâu.
-- Nhiều symbol và scope.
-- Type generic và union phức tạp.
-- Nhiều overload.
-- Nhiều dependency.
-- Expression dài.
-- Nhiều diagnostic.
-- Macro hoặc expansion nếu DSL hỗ trợ.
+For a DSL compiler, assemble workloads with:
+- Shallow and deep ASTs.
+- Many symbols and scopes.
+- Complex generics and union types.
+- Heavy overloading.
+- Dense dependencies.
+- Long expressions.
+- Many diagnostics.
+- Macros or expansions if supported.
 
-### 3.3. Workload runtime
+### 3.3. Runtime workloads
 
-Với runtime, cần có:
-- Input nhỏ và lớn.
-- Collection rỗng, trung bình và lớn.
-- Branch thường và hiếm.
-- Function call lặp.
-- Query có và không có index.
-- Host API nhanh và chậm.
-- Async operation.
-- Error và retry path.
+For runtimes, cover:
+- Small and large inputs.
+- Empty, medium, and large collections.
+- Common and rare branches.
+- Repeated function calls.
+- Indexed and unindexed queries.
+- Fast and slow host APIs.
+- Async operations.
+- Error and retry paths.
 
-### 3.4. Production workload
+### 3.4. Production workloads
 
-Nếu được phép, dùng dữ liệu đã ẩn danh hoặc workload tổng hợp dựa trên phân bố production. Không sao chép dữ liệu nhạy cảm vào benchmark. Giữ tỷ lệ kích thước, cấu trúc và tần suất tương tự thực tế.
+Where permitted, use anonymized data or synthetic workloads matching production distributions. Never copy sensitive data into benchmarks. Match real size, structure, and frequency proportions.
 
-### 3.5. Representative suite
+### 3.5. Representative suites
 
-Một benchmark suite nên gồm nhiều trường hợp có mục đích rõ:
+A benchmark suite should cover distinct goals:
 - Parser throughput.
 - Semantic analysis scaling.
 - Incremental compilation.
@@ -198,17 +198,17 @@ Một benchmark suite nên gồm nhiều trường hợp có mục đích rõ:
 - Memory footprint.
 - Startup latency.
 
-### 3.6. Tránh benchmark chỉ có happy path
+### 3.6. Avoid happy-path-only benchmarks
 
-Workload có nhiều lỗi có thể tốn chi phí khác do diagnostic construction và recovery. Workload có cache miss hoặc dependency unavailable cũng cần được xem xét nếu đó là tình huống vận hành thường gặp.
+Error-heavy inputs incur different costs from diagnostic creation and recovery. Cache misses and unavailable dependencies also matter when common in operations.
 
-## 4. Các chỉ số hiệu năng quan trọng
+## 4. Key performance metrics
 
-Không có một chỉ số duy nhất mô tả đầy đủ hiệu năng.
+No single metric tells the whole story.
 
 ### 4.1. Latency
 
-Latency là thời gian từ lúc một thao tác bắt đầu đến khi hoàn tất. Có thể đo:
+Latency is elapsed time from operation start to completion:
 - End-to-end latency.
 - Stage latency.
 - Queue wait.
@@ -216,84 +216,84 @@ Latency là thời gian từ lúc một thao tác bắt đầu đến khi hoàn 
 - Database latency.
 - Time to first result.
 
-Latency nên được báo cáo với phân bố, không chỉ trung bình.
+Report latency distributions rather than averages alone.
 
 ### 4.2. Throughput
 
-Throughput là số lượng công việc hoàn thành trong một đơn vị thời gian, ví dụ:
-- File DSL mỗi giây.
-- AST node mỗi giây.
-- Query mỗi giây.
-- Workflow transition mỗi giây.
-- Record được xử lý mỗi giây.
+Throughput measures completed work per unit time, such as:
+- DSL files per second.
+- AST nodes per second.
+- Queries per second.
+- Workflow transitions per second.
+- Records processed per second.
 
-Throughput phụ thuộc concurrency và mức độ tranh chấp tài nguyên.
+Throughput depends on concurrency and resource contention.
 
-### 4.3. CPU time và wall-clock time
+### 4.3. CPU time vs. wall-clock time
 
-Wall-clock time là thời gian thực tế trôi qua. CPU time là thời gian CPU được dùng bởi process hoặc thread.
+Wall-clock time is real elapsed time. CPU time is processor time consumed by a process or thread.
 
-Nếu wall-clock cao nhưng CPU time thấp, chương trình có thể đang chờ I/O, lock, queue hoặc scheduler. Nếu cả hai cao, có thể bottleneck là tính toán.
+High wall-clock time with low CPU time points to waiting on I/O, locks, queues, or schedulers. High values for both point to CPU-bound computation.
 
 ### 4.4. Memory footprint
 
-Memory footprint có thể gồm:
+Memory footprint includes:
 - Heap used.
 - Heap committed.
 - Resident set size (RSS).
 - Native memory.
-- Metaspace hoặc class metadata.
-- Direct buffer.
-- Memory của worker con.
+- Metaspace or class metadata.
+- Direct buffers.
+- Child worker memory.
 
-Không nên nhầm heap usage với toàn bộ memory của process.
+Do not mistake heap usage for total process memory.
 
 ### 4.5. Allocation rate
 
-Allocation rate đo lượng object được tạo trong một đơn vị thời gian. Allocation cao có thể làm garbage collection thường xuyên dù live heap không lớn.
+Allocation rate measures objects created per unit time. High allocation triggers frequent garbage collection even when live heap stays modest.
 
-### 4.6. GC pause và GC overhead
+### 4.6. GC pauses and overhead
 
-Theo dõi:
-- Tổng thời gian GC.
-- Số lần collection.
-- Pause duration.
+Monitor:
+- Total GC time.
+- Collection counts.
+- Pause durations.
 - Allocation pressure.
-- Promotion.
-- Heap after collection.
+- Promotion rates.
+- Post-collection heap occupancy.
 
-Một ứng dụng có throughput tốt nhưng pause dài có thể gây latency spike.
+High throughput paired with long pauses still causes latency spikes.
 
 ### 4.7. Scalability
 
-Scalability đo cách chi phí thay đổi khi workload tăng. Ví dụ, nếu số file tăng gấp đôi thì compile time có tăng gần gấp đôi hay tăng theo bình phương?
+Scalability measures how cost grows with workload size. For example, if file count doubles, does compile time roughly double or grow quadratically?
 
 ### 4.8. Resource efficiency
 
-Có thể đo số công việc hoàn thành trên một đơn vị CPU, memory hoặc chi phí hạ tầng. Hiệu năng tốt không chỉ là nhanh mà còn sử dụng tài nguyên hợp lý.
+Measure work completed per unit of CPU, memory, or infrastructure cost. Good performance means both speed and economical resource use.
 
-## 5. Latency distribution và percentile
+## 5. Latency distributions and percentiles
 
-Latency thường có phân bố lệch. Một số request chậm có thể bị che khuất nếu chỉ nhìn average.
+Latency distributions are typically skewed. Slow outlier requests disappear behind simple averages.
 
 ### 5.1. Mean
 
-Mean là trung bình số học. Nó hữu ích cho tổng chi phí nhưng nhạy với outlier.
+The arithmetic mean reflects total cost but is skewed by outliers.
 
-### 5.2. Median và percentile
+### 5.2. Median and percentiles
 
-- p50: một nửa thao tác hoàn tất trong thời gian này hoặc nhanh hơn.
-- p90: 90% thao tác hoàn tất trong thời gian này hoặc nhanh hơn.
-- p95: 95% thao tác hoàn tất trong thời gian này hoặc nhanh hơn.
-- p99: 99% thao tác hoàn tất trong thời gian này hoặc nhanh hơn.
+- p50: half of operations finish within this time or less.
+- p90: 90% of operations finish within this time or less.
+- p95: 95% of operations finish within this time or less.
+- p99: 99% of operations finish within this time or less.
 
-p95 và p99 giúp hiểu tail latency, đặc biệt với dịch vụ nhiều request.
+p95 and p99 illuminate tail latency, critical for multi-request services.
 
-### 5.3. Ví dụ
+### 5.3. Example
 
-Giả sử thời gian thực thi 1000 expression có phân bố:
+Suppose 1,000 expression evaluations yield:
 
-| Chỉ số | Thời gian |
+| Metric | Duration |
 | --- | ---: |
 | p50 | 4 ms |
 | p90 | 9 ms |
@@ -301,140 +301,140 @@ Giả sử thời gian thực thi 1000 expression có phân bố:
 | p99 | 75 ms |
 | Max | 210 ms |
 
-Median thấp nhưng một số expression rất chậm. Cần điều tra workload thuộc tail thay vì chỉ tối ưu trường hợp phổ biến.
+The median is low, yet a subset runs very slowly. Investigate tail inputs instead of optimizing only common cases.
 
-### 5.4. Percentile và sample size
+### 5.4. Percentiles and sample size
 
-Percentile cao cần đủ mẫu. p99 từ 20 lần chạy không đáng tin cậy. Ghi số lượng sample và cửa sổ thời gian cùng percentile.
+Upper percentiles need ample samples. Computing p99 from 20 runs is statistically meaningless. Record sample counts and time windows alongside percentiles.
 
 ### 5.5. Coordinated omission
 
-Nếu benchmark chỉ gửi request mới sau khi request trước hoàn tất, lúc hệ thống chậm nó sẽ tự giảm tải và bỏ qua một phần latency mà hệ thống sẽ gặp dưới tải cố định. Đây là coordinated omission.
+If a benchmark sends a new request only after the prior request finishes, slowdowns automatically throttle load and hide queueing latency that would occur under fixed arrival rates. This is coordinated omission.
 
-Dùng load generator có lịch phát request phù hợp với mục tiêu đo, đồng thời ghi nhận cả thời gian chờ trong generator.
+Use a load generator issuing requests on an independent schedule matching target traffic while including queue wait times.
 
-## 6. Thiết kế benchmark có kiểm soát
+## 6. Designing controlled benchmarks
 
-Benchmark là phép đo có thể lặp lại để so sánh thay đổi.
+Benchmarks are repeatable measurements comparing changes.
 
-### 6.1. Xác định giả thuyết
+### 6.1. Formulate a hypothesis
 
-Ví dụ: cache symbol resolution sẽ giảm thời gian semantic analysis khi nhiều file dùng chung declaration.
+For example: caching symbol resolution will reduce semantic analysis duration when many files share declarations.
 
-Giả thuyết cần chỉ ra:
-- Workload nào bị ảnh hưởng.
-- Chỉ số nào sẽ thay đổi.
-- Vì sao thay đổi có thể cải thiện.
-- Tác dụng phụ có thể xảy ra.
+Specify:
+- Affected workloads.
+- Expected metric changes.
+- Why the change should help.
+- Possible side effects.
 
-### 6.2. Baseline
+### 6.2. Baselines
 
-Chạy benchmark trước khi sửa. Lưu:
-- Commit hoặc revision.
+Run benchmarks before editing. Record:
+- Commit or revision.
 - Compiler version.
 - Runtime version.
 - Machine profile.
-- OS và JVM version.
+- OS and JVM version.
 - Workload version.
-- Cấu hình.
-- Kết quả raw.
+- Configuration.
+- Raw results.
 
-### 6.3. Controlled environment
+### 6.3. Controlled environments
 
-Giữ ổn định:
-- CPU model và frequency policy.
+Stabilize:
+- CPU model and frequency scaling policy.
 - Memory.
 - OS.
 - JVM flags.
 - Background load.
 - Disk cache state.
-- Network condition.
+- Network conditions.
 - Dataset.
 - Warmup.
 
-Nếu không thể giữ ổn định, ghi lại yếu tố khác biệt.
+Whenever any factor cannot be pinned, record differences explicitly.
 
 ### 6.4. Warmup
 
-Trên JVM, JIT compilation và class loading có thể làm các lần chạy đầu chậm hơn. Benchmark cần warmup đủ để đạt trạng thái đại diện, nhưng cũng cần đo cold startup riêng nếu startup quan trọng.
+On the JVM, JIT compilation and class loading slow initial runs. Warm up sufficiently for steady state, while measuring cold startup separately when startup matters.
 
 ### 6.5. Repetitions
 
-Chạy nhiều lần và báo median, percentile hoặc khoảng tin cậy. Tránh chọn một lần chạy đẹp nhất.
+Run multiple iterations and report medians, percentiles, or confidence intervals. Never cherry-pick the fastest single run.
 
-### 6.6. A/B comparison
+### 6.6. A/B comparisons
 
-So sánh phiên bản cũ và mới trên cùng máy và cùng input. Nếu có thể, chạy xen kẽ A-B-B-A để giảm ảnh hưởng nhiệt độ, tải hoặc thay đổi môi trường theo thời gian.
+Compare old and new builds on the same machine and inputs. Interleave runs (A-B-B-A) where feasible to cancel thermal drift, background noise, or temporal variance.
 
-### 6.7. Benchmark harness
+### 6.7. Benchmark harnesses
 
-Một harness nên:
-- Chuẩn bị input trước khi bắt đầu timer nếu không muốn đo setup.
-- Warmup theo cấu hình.
-- Đo nhiều iteration.
-- Ghi kết quả raw.
-- Kiểm tra output correctness.
-- Dọn state hoặc cache theo policy.
-- Báo environment metadata.
+A harness should:
+- Prepare inputs before starting timers when excluding setup.
+- Execute configured warmup.
+- Measure multiple iterations.
+- Persist raw measurements.
+- Assert output correctness.
+- Reset state or caches per policy.
+- Report environment metadata.
 
-### 6.8. Tránh dead-code elimination
+### 6.8. Avoiding dead-code elimination
 
-Với microbenchmark, compiler hoặc JIT có thể loại bỏ phép tính nếu kết quả không được sử dụng. Harness cần tiêu thụ kết quả hoặc dùng cơ chế benchmark framework để ngăn tối ưu sai lệch.
+In microbenchmarks, compilers or JITs strip computations whose outputs go unused. Consume outputs or use framework blackholes to prevent bogus measurements.
 
-## 7. Microbenchmark và macrobenchmark
+## 7. Microbenchmarks vs. macrobenchmarks
 
-Hai cấp benchmark trả lời những câu hỏi khác nhau.
+These two tiers answer different questions.
 
-### 7.1. Microbenchmark
+### 7.1. Microbenchmarks
 
-Microbenchmark đo một thao tác nhỏ:
-- Tokenize một đoạn source.
-- Lookup symbol.
-- Evaluate một arithmetic node.
-- Allocate một AST node.
-- Serialize một IR instruction.
+Microbenchmarks isolate tiny operations:
+- Tokenizing a source snippet.
+- Symbol lookup.
+- Evaluating an arithmetic node.
+- Allocating an AST node.
+- Serializing an IR instruction.
 
-Ưu điểm là dễ khoanh vùng. Nhược điểm là có thể không phản ánh tương tác của hệ thống thực tế.
+They isolate behavior cleanly, though they may miss real-system interactions.
 
-### 7.2. Macrobenchmark
+### 7.2. Macrobenchmarks
 
-Macrobenchmark đo một luồng gần thực tế:
-- Mở workspace.
-- Compile module.
-- Chạy query.
-- Deploy workflow.
-- Xử lý một batch event.
-- Tạo artifact từ source đến package.
+Macrobenchmarks measure realistic end-to-end flows:
+- Opening a workspace.
+- Compiling a module.
+- Running a query.
+- Deploying a workflow.
+- Processing an event batch.
+- Building artifacts from source to package.
 
-Macrobenchmark bao gồm nhiều thành phần và phù hợp đánh giá trải nghiệm tổng thể.
+Macrobenchmarks exercise component interactions and capture holistic user experience.
 
-### 7.3. Benchmark theo phase
+### 7.3. Phase-level benchmarks
 
-Một benchmark compiler nên tách:
+Compiler benchmarks should separate:
 - Parse only.
-- Resolve only trên AST đã có.
+- Resolve only over an existing AST.
 - Type check only.
 - Optimize only.
 - Generate only.
 - End-to-end compile.
 
-Việc tách phase giúp xác định stage gây regression.
+Phase separation pinpoints which stage regressed.
 
-### 7.4. Overhead của setup
+### 7.4. Setup overhead
 
-Nếu mục tiêu là đo parser, không tính thời gian đọc file từ disk trừ khi đó là một phần workload. Nếu mục tiêu là đo startup end-to-end, setup lại phải được tính.
+When measuring parsers, exclude disk reads unless I/O is part of the target workload. When measuring cold end-to-end startup, include setup.
 
-### 7.5. Khi nào dùng loại nào?
+### 7.5. When to use each
 
-Dùng microbenchmark để kiểm tra một giả thuyết hẹp. Dùng macrobenchmark để xác nhận cải thiện có giá trị với người dùng. Cả hai thường cần thiết trước khi chấp nhận một tối ưu lớn.
+Use microbenchmarks to test narrow hypotheses. Use macrobenchmarks to prove end-user impact. Both are typically needed before accepting major optimizations.
 
-## 8. Profiling CPU
+## 8. CPU profiling
 
-CPU profiling xác định nơi process hoặc thread tiêu thụ thời gian xử lý.
+CPU profiling identifies where processes or threads spend execution time.
 
 ### 8.1. Instrumentation profiling
 
-Instrumentation thêm bộ đếm hoặc timer quanh function hoặc block. Ví dụ:
+Instrumentation inserts counters or timers around functions or blocks:
 
 ~~~java
 long start = System.nanoTime();
@@ -445,43 +445,43 @@ try {
 }
 ~~~
 
-Ưu điểm là biết chính xác thời gian của operation được instrument. Nhược điểm là overhead, code noise và khả năng bỏ sót các call path chưa instrument.
+It reports exact timings for instrumented scopes, at the cost of overhead, code noise, and blind spots across uninstrumented call paths.
 
 ### 8.2. Sampling profiling
 
-Sampling profiler định kỳ lấy mẫu stack trace của thread đang chạy. Nếu một function xuất hiện nhiều trong sample, nó có thể đang chiếm nhiều CPU.
+Sampling profilers periodically capture stack traces of running threads. Functions appearing frequently in samples likely consume substantial CPU.
 
-Sampling thường có overhead thấp hơn instrumentation toàn diện và phù hợp với ứng dụng đang chạy lâu.
+Sampling incurs much lower overhead than pervasive instrumentation and suits long-running applications.
 
-### 8.3. Self time và total time
+### 8.3. Self time vs. total time
 
-- Self time: thời gian nằm trực tiếp trong function, không tính function con.
-- Total time: thời gian trong function và các function được gọi từ nó.
+- Self time: time spent directly inside the function, excluding callees.
+- Total time: time spent inside the function plus all callees it invokes.
 
-Một function có total time cao nhưng self time thấp có thể chỉ là điểm đi qua tới bottleneck nằm sâu hơn.
+High total time paired with low self time usually marks a pass-through function leading to a deeper bottleneck.
 
-### 8.4. Hot method
+### 8.4. Hot methods
 
-Hot method là method xuất hiện thường xuyên trong CPU profile. Nhưng một method có nhiều sample chưa chắc là nơi cần sửa; nó có thể là công việc thiết yếu hoặc nằm trên đường xử lý chính.
+A hot method appears frequently in CPU samples. High sample share alone does not imply wasted work—it may simply be essential primary logic.
 
-### 8.5. Call tree
+### 8.5. Call trees
 
-Call tree cho biết function nào gọi function nào và thời gian tích lũy qua từng nhánh. Đây là cách tốt để hiểu vì sao parser hoặc type checker gọi một routine quá nhiều lần.
+Call trees show caller-callee hierarchies and accumulated time per branch, revealing why a parser or type checker invokes a routine excessively.
 
-### 8.6. Thread state
+### 8.6. Thread states
 
-Ngoài RUNNABLE, cần xem thread có đang:
-- BLOCKED trên monitor.
-- WAITING.
-- TIMED_WAITING.
+Beyond `RUNNABLE`, inspect whether threads are:
+- `BLOCKED` on monitors.
+- `WAITING`.
+- `TIMED_WAITING`.
 - Parked.
-- Chờ I/O.
+- Waiting on I/O.
 
-CPU profile có thể không hiển thị bottleneck nếu thread chủ yếu chờ lock hoặc external call.
+Pure CPU profiles miss bottlenecks when threads sit waiting on locks or external calls.
 
-## 9. Flame graph
+## 9. Flame graphs
 
-Flame graph là cách trực quan hóa stack sample. Trục ngang biểu diễn số sample hoặc tỷ trọng; trục dọc biểu diễn độ sâu call stack.
+Flame graphs visualize sampled call stacks: horizontal width shows sample count or share; vertical height shows call stack depth.
 
 ~~~text
                  executeWorkflow
@@ -493,436 +493,436 @@ Flame graph là cách trực quan hóa stack sample. Trục ngang biểu diễn 
            resolveSymbol
 ~~~
 
-Sơ đồ trên chỉ minh họa quan hệ call stack, không phải flame graph được đo.
+This diagram illustrates call relationships rather than a measured flame graph.
 
-### 9.1. Đọc flame graph
+### 9.1. Reading flame graphs
 
-- Khối rộng biểu thị nhiều sample.
-- Khối cao biểu thị stack sâu.
-- Một nhánh rộng ở đáy thường là đường xử lý tiêu tốn nhiều CPU.
-- Một method rộng ở giữa hoặc trên có thể được gọi nhiều lần từ nhiều path.
+- Wide blocks represent high sample share.
+- Tall towers represent deep stacks.
+- Wide lower branches indicate CPU-heavy execution paths.
+- A wide block higher up may aggregate calls from multiple paths.
 
 ### 9.2. Inclusive width
 
-Độ rộng của frame thường bao gồm thời gian trong các function con. Không cộng tất cả chiều rộng của các frame theo chiều dọc vì sẽ đếm trùng.
+Frame widths include callee durations. Never sum widths vertically across stacked frames, as that double-counts time.
 
-### 9.3. Flame graph không phải timeline
+### 9.3. Flame graphs are not timelines
 
-Flame graph tổng hợp sample, không thể hiện chính xác thứ tự thời gian. Dùng trace hoặc timeline profiler để điều tra race, pause hoặc latency spike.
+Flame graphs aggregate samples without preserving chronological order. Use traces or timeline profilers to investigate races, pauses, or latency spikes.
 
-### 9.4. Differential flame graph
+### 9.4. Differential flame graphs
 
-So sánh profile trước và sau thay đổi có thể cho thấy stack nào giảm hoặc tăng. Cần cùng workload, cùng sampling settings và môi trường tương đương.
+Comparing before/after profiles highlights stacks that shrank or grew. Ensure matching workloads, sampling configs, and environments.
 
-### 9.5. On-CPU và off-CPU
+### 9.5. On-CPU vs. off-CPU
 
-On-CPU flame graph thể hiện thời gian thread đang chạy trên CPU. Off-CPU profiling giúp hiểu thời gian chờ lock, I/O hoặc scheduler. Một hệ thống chậm có thể không có CPU hotspot rõ ràng.
+On-CPU flame graphs show threads running on processors. Off-CPU profiling captures time spent blocked on locks, I/O, or schedulers. Slow systems can lack obvious CPU hotspots.
 
-## 10. Profiling memory và allocation
+## 10. Memory and allocation profiling
 
-Memory profiling tìm nguyên nhân sử dụng heap hoặc native memory quá cao.
+Memory profiling isolates causes of excessive heap or native memory consumption.
 
 ### 10.1. Heap usage
 
-Heap usage là phần bộ nhớ heap đang được sử dụng. Cần phân biệt:
+Distinguish:
 - Used heap.
 - Committed heap.
 - Maximum heap.
 
-Heap committed lớn không đồng nghĩa toàn bộ đang được object sử dụng.
+High committed heap does not automatically mean objects fill all of it.
 
-### 10.2. Allocation profile
+### 10.2. Allocation profiles
 
-Allocation profile cho biết loại object và call path tạo ra object. Với DSL compiler, các đối tượng thường gặp:
-- AST node.
-- Token.
-- Symbol.
-- Type object.
-- Diagnostic.
-- String.
-- Collection.
-- IR node.
+Allocation profiles identify object classes and allocation call sites. In DSL compilers, common culprits include:
+- AST nodes.
+- Tokens.
+- Symbols.
+- Type objects.
+- Diagnostics.
+- Strings.
+- Collections.
+- IR nodes.
 
-Nếu một loại object được tạo hàng triệu lần, có thể cần giảm số lần tạo hoặc tái sử dụng dữ liệu bất biến phù hợp.
+Classes allocated millions of times are candidates for reduction or safe immutable sharing.
 
 ### 10.3. Retained heap
 
-Retained heap ước lượng lượng bộ nhớ sẽ được giải phóng nếu một object và các object chỉ được nó giữ tham chiếu không còn reachable. Nó hữu ích để tìm cache hoặc workspace object bị giữ quá lâu.
+Retained heap estimates memory freed if an object and everything exclusively reachable through it became unreachable—vital for finding caches or workspaces pinned too long.
 
-### 10.4. Object graph
+### 10.4. Object graphs
 
-Heap dump cho phép xem object reference graph. Cần tìm:
-- Dominator.
-- Collection quá lớn.
-- Cache không có eviction.
-- Listener không unregister.
-- Static reference giữ workspace.
-- Classloader leak.
+Heap dumps allow inspecting reference paths for:
+- Dominators.
+- Oversized collections.
+- Unbounded caches.
+- Unregistered listeners.
+- Static references pinning workspaces.
+- Classloader leaks.
 
-### 10.5. Allocation rate và GC
+### 10.5. Allocation rate vs. GC
 
-Một ứng dụng có heap nhỏ nhưng allocation rate rất cao vẫn có thể chạy GC liên tục. Hãy so sánh allocation rate, GC time và latency.
+An app with modest live heap yet high allocation churn can spend heavy CPU in GC. Correlate allocation rate, GC duration, and latency.
 
 ### 10.6. Native memory
 
-Một số thư viện dùng direct buffer, JNI hoặc native allocation. Heap dump Java có thể không giải thích được toàn bộ RSS. Dùng native memory tracking hoặc OS-level tools khi cần.
+Libraries using direct buffers, JNI, or native allocations push RSS beyond Java heap dumps. Use native memory tracking or OS tools when needed.
 
-### 10.7. Memory leak và high allocation
+### 10.7. Memory leaks vs. high allocation
 
-Memory leak là object không còn cần nhưng vẫn reachable. High allocation là tạo nhiều object ngắn hạn. Hai vấn đề cần cách xử lý khác nhau.
+Memory leaks involve unneeded objects remaining reachable; high allocation involves rapid short-lived churn. The two demand different fixes.
 
-## 11. Garbage collection và latency
+## 11. Garbage collection and latency
 
-GC ảnh hưởng đến throughput và tail latency của ứng dụng JVM.
+GC impacts both throughput and tail latency in JVM applications.
 
 ### 11.1. Allocation pressure
 
-Khi tốc độ tạo object vượt khả năng thu gom hoặc heap quá nhỏ, GC chạy thường xuyên hơn.
+When object creation outpaces collection or heap is tight, GC runs continuously.
 
-### 11.2. Pause time
+### 11.2. Pause times
 
-Stop-the-world pause có thể làm mọi thread ứng dụng dừng tạm thời. Với interactive editor hoặc runtime phục vụ request, pause dài ảnh hưởng trực tiếp latency.
+Stop-the-world pauses freeze application threads temporarily. In interactive editors and request runtimes, long pauses directly spike latency.
 
 ### 11.3. GC logs
 
-GC log có thể cho biết:
-- Collection type.
-- Heap before/after.
-- Pause duration.
-- Allocation failure.
-- Promotion.
-- Concurrent phase.
-- Humongous allocation nếu collector có khái niệm đó.
+GC logs reveal:
+- Collection types.
+- Heap before/after sizes.
+- Pause durations.
+- Allocation failures.
+- Promotions.
+- Concurrent phases.
+- Humongous allocations where applicable.
 
-### 11.4. Tối ưu allocation trước khi đổi collector
+### 11.4. Cut allocations before tuning collectors
 
-Nếu DSL tạo quá nhiều object tạm, hãy xem xét:
-- Tránh tạo String trung gian.
-- Giảm boxing.
-- Dùng primitive representation khi hợp lý.
-- Tránh copy collection không cần thiết.
-- Dùng immutable shared metadata.
-- Giới hạn cache.
+When DSLs allocate too many temporaries, investigate:
+- Avoiding intermediate `String`s.
+- Cutting boxing.
+- Using primitive representations where sensible.
+- Avoiding redundant collection copies.
+- Sharing immutable metadata.
+- Bounding caches.
 
-Đổi GC không sửa được mọi nguyên nhân allocation.
+Switching GC algorithms alone will not cure excessive allocations.
 
 ### 11.5. GC tuning
 
-Chỉ điều chỉnh heap và collector sau khi có số liệu. Tăng heap có thể giảm tần suất GC nhưng tăng memory footprint hoặc pause. Chọn collector theo latency, throughput và memory budget thực tế.
+Tune heap sizes and collectors only after gathering data. Larger heaps cut GC frequency while raising memory footprint and potentially certain pauses. Pick collectors matching latency, throughput, and memory budgets.
 
-## 12. Profiling compiler của DSL
+## 12. Profiling a DSL compiler
 
-Compiler cần instrumentation theo phase để xác định chi phí từng bước.
+Instrument compilers by phase to attribute costs accurately.
 
 ### 12.1. Parse profiling
 
-Đo:
+Measure:
 - Tokenization time.
 - Parser time.
 - AST construction time.
-- Số token.
-- Số AST node.
+- Token counts.
+- AST node counts.
 - Peak memory.
 - Error recovery cost.
 
-Có thể đo riêng file nhỏ, file lớn và file có nhiều lỗi cú pháp.
+Test small files, large files, and files with syntax errors separately.
 
 ### 12.2. Name resolution profiling
 
-Đo:
-- Symbol lookup count.
-- Scope depth.
+Measure:
+- Symbol lookup counts.
+- Scope depths.
 - Import resolution.
-- Dependency traversal.
-- Cache hit/miss.
-- Số symbol được tạo.
+- Dependency traversals.
+- Cache hits/misses.
+- Created symbol counts.
 
-Nếu lookup tuyến tính trong scope lớn, hash map hoặc indexed symbol table có thể giúp giảm chi phí.
+Linear scans over large scopes point toward hash maps or indexed symbol tables.
 
 ### 12.3. Type checking profiling
 
-Đo:
-- Số expression được kiểm tra.
+Measure:
+- Expressions checked.
 - Constraint generation.
 - Constraint solving.
 - Overload resolution.
-- Generic instantiation.
-- Type substitution.
-- Type cache hit/miss.
+- Generic instantiations.
+- Type substitutions.
+- Type cache hits/misses.
 
-Type inference có thể tăng chi phí mạnh với biểu thức lồng hoặc nhiều overload. Profile giúp xác định algorithmic hotspot.
+Type inference can blow up on deeply nested expressions or dense overloads; profiling locates algorithmic hotspots.
 
 ### 12.4. Validation profiling
 
-Mỗi rule validator có thể ghi duration và số node đã kiểm tra. Một rule duyệt lại toàn bộ AST nhiều lần có thể gây chi phí lớn.
+Record duration and visited nodes per validation rule. Rules repeatedly scanning the whole AST accumulate large overhead.
 
 ### 12.5. Optimization profiling
 
-Đo thời gian và số node trước/sau mỗi optimization pass. Một pass có thể không đáng chạy cho chương trình nhỏ hoặc không làm giảm runtime cost đủ bù compile cost.
+Measure pass duration and node counts before/after each pass. Expensive passes may not pay off for small programs or may fail to recoup compile cost at runtime.
 
 ### 12.6. Code generation profiling
 
-Đo:
-- Số IR node.
-- Số output instruction.
+Measure:
+- IR node counts.
+- Output instruction counts.
 - String building.
 - Template expansion.
 - Serialization.
-- File writing.
+- File writes.
 - Source map generation.
 
-String concatenation lặp có thể gây copy lớn; builder hoặc streaming writer có thể phù hợp hơn.
+Repeated string concatenation copies buffers heavily; builders or streaming writers mitigate this.
 
 ### 12.7. Incremental compilation
 
-Đo:
-- Số file invalidated.
-- Số dependency bị đánh dấu dirty.
-- Số node được tái sử dụng.
+Measure:
+- Invalidated files.
+- Dirty dependencies.
+- Reused nodes.
 - Recompile duration.
-- Cache hit.
-- Dependency graph traversal.
+- Cache hits.
+- Dependency graph traversals.
 
-Incremental compiler cần tránh invalidating toàn bộ workspace khi chỉ một declaration nhỏ thay đổi.
+Ensure small edits do not invalidate the entire workspace.
 
-## 13. Profiling runtime DSL
+## 13. Profiling a DSL runtime
 
-Runtime profiling tập trung vào chi phí khi chương trình DSL thực thi.
+Runtime profiling targets costs during DSL execution.
 
-### 13.1. Interpreter
+### 13.1. Interpreters
 
-Đo:
+Measure:
 - AST dispatch.
 - Opcode dispatch.
-- Environment lookup.
+- Environment lookups.
 - Variable access.
-- Function call.
-- Type conversion.
-- Allocation.
-- Exception path.
+- Function calls.
+- Type conversions.
+- Allocations.
+- Exception paths.
 
-Nếu mỗi node AST dùng nhiều virtual call hoặc map lookup, interpreter có thể chịu overhead đáng kể.
+Virtual calls and map lookups per AST node impose heavy interpreter overhead.
 
-### 13.2. Bytecode hoặc generated code
+### 13.2. Bytecode and generated code
 
-Nếu DSL biên dịch thành bytecode hoặc host code, đo:
+When compiling to bytecode or host code, measure:
 - Class loading.
 - Linkage.
 - JIT compilation.
 - Deoptimization.
 - Generated method execution.
-- Code cache.
+- Code cache usage.
 - Compilation warmup.
 
 ### 13.3. Function call overhead
 
-Một DSL có thể gọi host function rất thường xuyên. Cần phân biệt chi phí dispatch với chi phí thực sự của function.
+DSLs calling host functions heavily must distinguish dispatch overhead from actual function work.
 
-### 13.4. Environment lookup
+### 13.4. Environment lookups
 
-Dynamic scope hoặc environment chain sâu có thể khiến lookup biến chậm. Có thể cân nhắc slot index hoặc lexical binding nếu semantics cho phép.
+Dynamic scopes or deep environment chains slow variable lookups. Use slot indices or lexical bindings when semantics allow.
 
 ### 13.5. Branch behavior
 
-Expression có nhiều nhánh hoặc pattern matching có thể có hiệu năng khác theo phân bố input. Benchmark nên dùng input có tỷ lệ nhánh đại diện.
+Branch-heavy expressions and pattern matching vary in speed by input distribution. Feed realistic branch distributions into benchmarks.
 
-### 13.6. Exception path
+### 13.6. Exception paths
 
-Exception thường đắt hơn nhánh điều khiển bình thường. Không dùng exception làm flow control cho trường hợp phổ biến nếu DSL có thể biểu diễn kết quả bằng value hoặc diagnostic.
+Throwing exceptions costs far more than normal control flow. Avoid using exceptions for routine control flow when values or diagnostics suffice.
 
-### 13.7. Runtime context
+### 13.7. Runtime contexts
 
-Tạo context, bind host capability và load metadata cũng có thể chiếm nhiều thời gian. Đo startup riêng với execution steady-state.
+Creating contexts, binding host capabilities, and loading metadata can dominate short runs. Measure setup separately from steady-state evaluation.
 
-## 14. Profiling query và data access
+## 14. Profiling queries and data access
 
-DSL truy vấn thường chịu chi phí ở query planner, database và truyền dữ liệu.
+Query DSLs often spend most of their time in query planners, databases, and data transport.
 
-### 14.1. Tách thời gian query
+### 14.1. Breaking down query time
 
-Đo riêng:
-- Parse query.
-- Validate query.
-- Build logical plan.
-- Optimize plan.
-- Generate SQL hoặc request.
+Measure separately:
+- Query parsing.
+- Query validation.
+- Logical planning.
+- Plan optimization.
+- SQL/request generation.
 - Queue wait.
 - Database execution.
-- Fetch result.
-- Map result.
-- Projection trong runtime.
+- Result fetching.
+- Result mapping.
+- Runtime projection.
 
-### 14.2. Query plan
+### 14.2. Query plans
 
-Query plan giúp xem scan, filter, join, sort, aggregate và projection. Đo thời gian và cardinality ở từng operator nếu engine hỗ trợ.
+Query plans expose scans, filters, joins, sorts, aggregates, and projections. Measure per-operator timing and row cardinality when supported.
 
-### 14.3. Cardinality estimate
+### 14.3. Cardinality estimates
 
-Sai estimate có thể dẫn đến join order hoặc algorithm không phù hợp. So sánh estimated rows với actual rows khi có thể.
+Bad estimates yield poor join orders or algorithms. Compare estimated rows to actual rows wherever possible.
 
-### 14.4. N+1 query
+### 14.4. N+1 queries
 
-Một projection gọi data access cho từng record có thể tạo N+1 query. Trace và query count giúp nhận ra pattern này.
+Projections triggering per-record queries generate N+1 patterns. Traces and query counters spot this quickly.
 
 ### 14.5. Over-fetching
 
-Nếu DSL lấy toàn bộ entity nhưng chỉ dùng hai field, băng thông và mapping cost tăng. Projection pushdown có thể giảm dữ liệu đọc.
+Fetching whole entities when using only two fields wastes bandwidth and mapping CPU. Projection pushdown trims fetched data.
 
-### 14.6. Cache
+### 14.6. Caching
 
-Đo cache hit, miss, lookup duration và invalidation. Cache có thể giảm latency nhưng tăng memory và tạo stale result nếu key hoặc invalidation sai.
+Track cache hits, misses, lookup times, and invalidations. Caches lower latency while adding memory cost and staleness risks if keys or invalidation break.
 
-### 14.7. Connection pool
+### 14.7. Connection pools
 
-Nếu query chờ connection, database execution time có thể thấp nhưng end-to-end latency cao. Theo dõi pool active, idle, pending và acquisition time.
+If queries queue for connections, database execution looks fast while end-to-end latency climbs. Track active, idle, pending connections, and acquisition times.
 
-## 15. Profiling I/O và network
+## 15. Profiling I/O and networking
 
-Một chương trình DSL có thể dành phần lớn thời gian chờ external system.
+DSL programs frequently spend most wall-clock time waiting on external systems.
 
 ### 15.1. I/O wait
 
-Đo thời gian đọc file, database, queue và remote service. Phân biệt wait time với CPU processing.
+Measure file, database, queue, and remote service latencies, separating wait time from CPU work.
 
 ### 15.2. Network latency
 
-Theo dõi DNS, connection setup, TLS handshake, request, response và retry nếu client hỗ trợ instrumentation.
+Track DNS, connection setup, TLS handshakes, requests, responses, and retries where clients support instrumentation.
 
-### 15.3. Payload size
+### 15.3. Payload sizes
 
-Request hoặc response lớn làm tăng serialization, network transfer và memory. Đo byte count cùng duration.
+Large payloads inflate serialization, transfer time, and memory. Log byte counts alongside durations.
 
 ### 15.4. Batching
 
-Nhiều lời gọi nhỏ có thể tốn round trip. Batching giúp giảm latency nhưng có thể tăng payload hoặc thời gian chờ gom batch.
+Many small calls incur round-trip penalties. Batching lowers latency at the cost of larger payloads or batching delays.
 
-### 15.5. Timeout và retry
+### 15.5. Timeouts and retries
 
-Retry có thể làm tăng throughput thành công nhưng cũng kéo dài tail latency và gây tải lên dependency. Đo attempt count và cumulative wait.
+Retries raise success rates while lengthening tail latency and amplifying load on struggling dependencies. Track attempt counts and cumulative wait time.
 
 ### 15.6. Async execution
 
-Async không tự làm công việc nhanh hơn. Nó giúp dùng thread hiệu quả khi chờ I/O. Cần đo queue delay, event loop lag và concurrency.
+Async does not make operations faster on its own; it uses threads efficiently during I/O waits. Monitor queue delays, event-loop lag, and concurrency.
 
-## 16. Profiling concurrency và contention
+## 16. Profiling concurrency and contention
 
-Khi nhiều thread hoặc workflow cùng chạy, lock và scheduling có thể trở thành bottleneck.
+When multiple threads or workflows run together, locks and scheduling become bottlenecks.
 
 ### 16.1. Lock contention
 
-Theo dõi:
+Track:
 - Monitor blocked time.
-- Lock wait.
-- Contended lock.
-- Number of waiters.
-- Hold duration.
+- Lock wait duration.
+- Contended locks.
+- Waiter counts.
+- Hold durations.
 
-Một lock toàn cục trong symbol cache có thể serialize nhiều compile task.
+A single global lock on a symbol cache can serialize parallel compile tasks.
 
 ### 16.2. Thread pool saturation
 
-Nếu task queue tăng trong khi worker đều bận, pool có thể thiếu capacity hoặc có task bị block lâu. Nếu tăng thread quá nhiều, context switching và memory stack cũng tăng.
+Growing task queues alongside busy workers point to insufficient pool capacity or blocking tasks. Adding too many threads raises context switches and stack memory.
 
 ### 16.3. False sharing
 
-Các thread cập nhật biến gần nhau trong memory có thể tranh chấp cache line. Đây là vấn đề cấp thấp, chỉ nên điều tra khi profile và hardware counter cho thấy dấu hiệu phù hợp.
+Threads updating adjacent memory variables fight over cache lines. Investigate this low-level issue only when profiles and hardware counters point to it.
 
 ### 16.4. Work stealing
 
-Một scheduler có thể phân phối task giữa worker. Đo queue imbalance, steal count và idle time để biết task có được phân phối hợp lý không.
+Track queue imbalance, steal counts, and idle time to confirm work-stealing schedulers distribute work evenly.
 
 ### 16.5. Parallelism overhead
 
-Chia một tác vụ nhỏ thành quá nhiều task có thể tốn scheduling và synchronization nhiều hơn phần công việc. Chọn kích thước task theo workload.
+Splitting tiny tasks into too many pieces spends more on scheduling and synchronization than real work. Tune task granularity to workloads.
 
-### 16.6. Deadlock và starvation
+### 16.6. Deadlocks and starvation
 
-Thread dump và trace có thể giúp phát hiện deadlock hoặc task không bao giờ được schedule. Starvation có thể xảy ra khi một nhóm task liên tục chiếm worker.
+Thread dumps and traces expose deadlocks or starved tasks. Starvation occurs when high-priority or continuous tasks monopolize workers.
 
-## 17. Profiling trong JVM
+## 17. Profiling on the JVM
 
-Nếu compiler hoặc runtime DSL chạy trên JVM, có nhiều công cụ hỗ trợ profiling.
+JVM-based DSL compilers and runtimes benefit from rich built-in and ecosystem profilers.
 
 ### 17.1. Java Flight Recorder
 
-Java Flight Recorder (JFR) thu thập sự kiện JVM như CPU samples, allocation, GC, thread park, monitor contention và class loading. JFR thường phù hợp để quan sát ứng dụng trong thời gian chạy với overhead có thể kiểm soát theo cấu hình.
+Java Flight Recorder (JFR) captures JVM events including CPU samples, allocations, GC, thread parking, monitor contention, and class loading with configurable overhead suited for live observation.
 
 ### 17.2. Java Mission Control
 
-Java Mission Control (JMC) giúp phân tích recording của JFR, xem event, thread, allocation và latency. Có thể dùng để xác định khoảng thời gian xảy ra vấn đề.
+Java Mission Control (JMC) inspects JFR recordings—events, threads, allocations, and latency windows—to pinpoint when anomalies happen.
 
 ### 17.3. async-profiler
 
-async-profiler có thể lấy CPU, allocation, lock và wall-clock profile trên JVM. Nó thường tạo flame graph và hỗ trợ phân tích native stack tùy môi trường.
+`async-profiler` captures CPU, allocation, lock, and wall-clock profiles on the JVM, generating flame graphs and supporting native frames depending on environment.
 
-### 17.4. JDK Mission Control và JFR events
+### 17.4. JFR event selection
 
-Các event như execution sample, allocation sample, monitor enter, thread park và GC pause giúp phân tích nhiều loại bottleneck. Cần chọn event phù hợp để tránh thu thập quá nhiều dữ liệu.
+Events like execution samples, allocation samples, monitor enters, thread parks, and GC pauses diagnose distinct bottlenecks. Enable only needed events to bound overhead.
 
 ### 17.5. JMH
 
-Java Microbenchmark Harness (JMH) phù hợp để viết microbenchmark JVM. Nó xử lý nhiều vấn đề như warmup, fork, measurement iteration và dead-code elimination.
+Java Microbenchmark Harness (JMH) handles JVM microbenchmarks properly—managing warmups, forks, measurement iterations, and dead-code elimination.
 
 ### 17.6. JFR command line
 
-Có thể bắt đầu recording bằng công cụ JDK:
+Start a recording via JDK tools:
 
 ~~~bash
 jcmd <pid> JFR.start name=dsl-profile settings=profile duration=60s filename=dsl-profile.jfr
 ~~~
 
-Lệnh minh họa cần điều chỉnh theo JDK, quyền truy cập và process thực tế.
+Adjust command options to match JDK version, permissions, and target process.
 
-### 17.7. Heap dump
+### 17.7. Heap dumps
 
-Khi cần điều tra retained heap, có thể tạo heap dump rồi phân tích bằng công cụ tương thích. Heap dump có thể chứa dữ liệu nhạy cảm trong memory, vì vậy cần bảo vệ file và xóa theo retention policy.
+Capture heap dumps to diagnose retained memory with compatible analyzers. Because dumps may hold sensitive data, secure files and enforce retention cleanup.
 
 ### 17.8. Native memory tracking
 
-Nếu RSS lớn hơn nhiều so với heap, native memory tracking hoặc OS-level profiler có thể giúp phân tích direct buffer, thread stack, code cache và native allocation.
+When RSS far exceeds heap size, Native Memory Tracking or OS profilers help inspect direct buffers, thread stacks, code cache, and native allocations.
 
-## 18. Công cụ profiling ở các tầng khác
+## 18. Profiling tools at other layers
 
-Không phải mọi bottleneck đều nằm trong JVM.
+Not every bottleneck resides inside the JVM.
 
 ### 18.1. OS tools
 
-Công cụ hệ điều hành có thể cho biết:
+OS utilities reveal:
 - CPU utilization.
-- Context switch.
-- Page fault.
+- Context switches.
+- Page faults.
 - Disk I/O.
 - Network I/O.
 - Process RSS.
-- Thread state.
+- Thread states.
 
 ### 18.2. Linux perf
 
-perf có thể thu thập hardware counter, CPU sample và call stack ở mức hệ điều hành. Nó hữu ích khi cần tìm cache miss, branch misprediction hoặc native hotspot.
+`perf` collects hardware counters, CPU samples, and OS call stacks—valuable for diagnosing cache misses, branch mispredictions, and native hotspots.
 
 ### 18.3. eBPF-based profiling
 
-Một số profiler dùng eBPF để quan sát process và kernel với overhead thấp trong nhiều tình huống. Cần kiểm tra kernel support, quyền và chính sách bảo mật.
+eBPF profilers observe processes and kernel behavior at low overhead in many environments. Verify kernel support, privileges, and security policies.
 
-### 18.4. Database profiler
+### 18.4. Database profilers
 
-Database execution plan, slow query log và wait statistics giúp xác định query nào gây tải. Cần liên kết query fingerprint với DSL query ID, tránh log literal nhạy cảm.
+Database execution plans, slow query logs, and wait stats identify costly queries. Correlate query fingerprints to DSL query IDs without logging sensitive literals.
 
-### 18.5. Distributed tracing backend
+### 18.5. Distributed tracing backends
 
-Trace viewer giúp so sánh các span và dependency latency. Có thể dùng trace để tìm service chậm trước khi mở CPU profile của service đó.
+Trace viewers compare spans and dependency latencies, locating slow services before diving into per-process CPU profiles.
 
 ### 18.6. Application metrics
 
-Metric trong compiler và runtime nên dùng tên, đơn vị và label thống nhất. Có thể export qua OpenTelemetry hoặc hệ thống metrics sẵn có.
+Standardize metric names, units, and labels across compiler and runtime, exporting via OpenTelemetry or existing metrics infrastructure.
 
-## 19. Instrumentation trong compiler và runtime
+## 19. Instrumentation in compilers and runtimes
 
-Instrumentation được đặt tại ranh giới có ý nghĩa và không nên làm thay đổi semantics.
+Place instrumentation at meaningful boundaries without altering semantics.
 
-### 19.1. Phase timer
+### 19.1. Phase timers
 
-Có thể tạo timer quanh từng compiler phase:
+Wrap compiler phases with timers:
 
 ~~~java
 try (var ignored = profiler.start("dsl.typeCheck")) {
@@ -930,289 +930,288 @@ try (var ignored = profiler.start("dsl.typeCheck")) {
 }
 ~~~
 
-Profiler có thể ghi elapsed time, count và outcome.
+Profilers record elapsed time, counts, and outcomes.
 
-### 19.2. Nested span
+### 19.2. Nested spans
 
-Một phase có thể tạo span con cho symbol resolution, constraint solving và overload resolution. Không cần tạo span cho mọi AST node trong production.
+Phases can emit child spans for symbol resolution, constraint solving, and overload resolution. Never emit per-AST-node spans in production.
 
 ### 19.3. Counters
 
-Đếm:
-- Số token.
-- Số AST node.
-- Số symbol lookup.
-- Số constraint.
-- Số generated instruction.
-- Số cache hit.
-- Số diagnostic.
+Count:
+- Tokens.
+- AST nodes.
+- Symbol lookups.
+- Constraints.
+- Generated instructions.
+- Cache hits.
+- Diagnostics.
 
-Các counter giúp giải thích vì sao workload lớn hơn hoặc algorithm thực hiện nhiều công việc hơn.
+Counters explain why workloads grow or algorithms perform extra work.
 
 ### 19.4. Histograms
 
-Histogram phù hợp với:
-- Parse duration.
-- Type-check duration.
-- Host-call latency.
-- Query duration.
-- Workflow execution time.
-- Allocation size nếu backend hỗ trợ.
+Histograms suit:
+- Parse durations.
+- Type-check durations.
+- Host-call latencies.
+- Query durations.
+- Workflow execution times.
+- Allocation sizes when supported.
 
 ### 19.5. Context propagation
 
-Giữ run ID, trace ID, project ID và artifact version qua các stage. Không đưa giá trị có cardinality cao vào metric label.
+Propagate run ID, trace ID, project ID, and artifact version across stages. Keep high-cardinality values out of metric labels.
 
-### 19.6. Sampling và overhead
+### 19.6. Sampling and overhead
 
-Instrumentation chi tiết có thể gây overhead. Có thể:
-- Tắt debug instrumentation mặc định.
-- Sampling một tỷ lệ execution.
-- Bật profile khi vượt ngưỡng.
-- Giới hạn số event.
-- Ghi summary thay vì mỗi operation.
+Heavy instrumentation skews timings. Manage overhead by:
+- Disabling debug instrumentation by default.
+- Sampling a percentage of executions.
+- Triggering detailed profiling above latency thresholds.
+- Capping event counts.
+- Emitting summaries rather than per-operation logs.
 
-### 19.7. Measurement boundary
+### 19.7. Measurement boundaries
 
-Dùng monotonic clock cho duration. Tránh tính elapsed time bằng wall clock vì đồng hồ có thể thay đổi.
+Use monotonic clocks for durations. Never compute elapsed durations from wall clocks, which can jump.
 
-## 20. Phân tích bottleneck
+## 20. Bottleneck analysis
 
-Một bottleneck là thành phần giới hạn hiệu năng của toàn hệ thống trong workload cụ thể.
+A bottleneck is the component limiting overall performance under a specific workload.
 
 ### 20.1. CPU-bound
 
-Dấu hiệu:
-- CPU utilization cao.
-- Thread chủ yếu RUNNABLE.
-- CPU profile có hotspot rõ.
-- Throughput tăng ít khi thêm I/O concurrency.
+Signals:
+- High CPU utilization.
+- Threads predominantly `RUNNABLE`.
+- Clear hotspots in CPU profiles.
+- Adding I/O concurrency barely improves throughput.
 
-Hướng điều tra: algorithmic complexity, allocation, repeated traversal, expensive conversion hoặc JIT behavior.
+Investigate algorithmic complexity, allocations, repeated traversals, expensive conversions, and JIT behavior.
 
 ### 20.2. I/O-bound
 
-Dấu hiệu:
-- CPU utilization thấp.
-- Wall-clock cao.
-- Trace có span chờ database hoặc API.
-- Thread ở WAITING hoặc socket read.
+Signals:
+- Low CPU utilization.
+- High wall-clock duration.
+- Traces showing database or API wait spans.
+- Threads in `WAITING` or socket reads.
 
-Hướng điều tra: batching, connection pool, network latency, query plan và timeout.
+Investigate batching, connection pools, network latency, query plans, and timeouts.
 
 ### 20.3. Memory-bound
 
-Dấu hiệu:
-- Allocation rate cao.
-- GC thường xuyên.
-- RSS hoặc heap gần giới hạn.
-- Latency spike trùng GC.
-- OOM hoặc swapping.
+Signals:
+- High allocation rate.
+- Frequent GC.
+- RSS or heap near limits.
+- Latency spikes aligned with GC pauses.
+- OOMs or swapping.
 
-Hướng điều tra: object churn, retained object, cache, collection size và heap configuration.
+Investigate object churn, retained objects, caches, collection sizes, and heap configuration.
 
 ### 20.4. Lock-bound
 
-Dấu hiệu:
-- Nhiều thread BLOCKED hoặc parked trên cùng lock.
-- CPU không cao nhưng throughput thấp.
-- Contention profile có monitor hotspot.
+Signals:
+- Threads `BLOCKED` or parked on the same lock.
+- Modest CPU alongside flat throughput.
+- Contention profiles highlighting hot monitors.
 
-Hướng điều tra: lock scope, shared mutable state, cache synchronization và parallelism.
+Investigate lock scope, shared mutable state, cache synchronization, and parallelism limits.
 
 ### 20.5. Queue-bound
 
-Dấu hiệu:
-- Queue depth tăng.
-- Worker bận hoặc thiếu.
-- Queue wait chiếm phần lớn latency.
-- Execution time của task không tăng tương ứng.
+Signals:
+- Growing queue depths.
+- Busy or insufficient workers.
+- Queue wait dominating latency while task service time stays flat.
 
-Hướng điều tra: worker capacity, scheduling, backpressure và tenant fairness.
+Investigate worker capacity, scheduling, backpressure, and tenant fairness.
 
-### 20.6. Algorithmic bottleneck
+### 20.6. Algorithmic bottlenecks
 
-Một thuật toán O(n²) có thể hoạt động tốt với input nhỏ nhưng chậm đột ngột khi kích thước tăng. Hãy benchmark nhiều kích thước để xem scaling curve.
+An O(n²) algorithm runs fine on tiny inputs and collapses on larger inputs. Benchmark across multiple sizes to plot scaling curves.
 
-### 20.7. Amdahl’s law
+### 20.7. Amdahl's law
 
-Amdahl’s law cho biết giới hạn tăng tốc khi chỉ tối ưu một phần chương trình. Nếu 20% thời gian là phần có thể tăng tốc vô hạn, tổng speedup tối đa chỉ là:
+Amdahl's law bounds total speedup when optimizing only a subset of execution. If 20% of runtime improves infinitely, overall speedup remains bounded:
 
 \[
 S = \frac{1}{(1 - P) + \frac{P}{N}}
 \]
 
-Trong đó P là tỷ lệ thời gian được cải thiện và N là hệ số tăng tốc của phần đó.
+Where `P` is the improved fraction and `N` is that fraction's speedup factor.
 
-Nếu chỉ tối ưu một đoạn chiếm 10% tổng thời gian, dù đoạn đó nhanh hơn 10 lần, cải thiện tổng thể vẫn bị giới hạn.
+Optimizing a stage taking 10% of total time even by 10x yields limited whole-system improvement.
 
-## 21. Tối ưu compiler và DSL runtime
+## 21. Optimizing compilers and DSL runtimes
 
-Sau khi xác định bottleneck, có thể chọn tối ưu phù hợp.
+Once bottlenecks are isolated, apply targeted optimizations.
 
-### 21.1. Giảm repeated traversal
+### 21.1. Cut repeated traversals
 
-Nếu nhiều phase duyệt toàn bộ AST để tìm cùng thông tin, có thể xây index hoặc annotation cache. Cần invalidation đúng khi AST thay đổi.
+When multiple phases traverse the whole AST for identical facts, build indices or annotation caches—invalidating accurately on AST edits.
 
-### 21.2. Symbol table
+### 21.2. Symbol tables
 
-Dùng cấu trúc dữ liệu phù hợp cho lookup. Hash map có average lookup tốt, nhưng cần cân nhắc memory, collision và thứ tự deterministic nếu semantics yêu cầu.
+Pick suitable lookup structures. Hash maps deliver strong average speed, while weighing memory, collisions, and deterministic iteration order if required.
 
-### 21.3. Type cache
+### 21.3. Type caches
 
-Cache kết quả type inference hoặc substitution có thể giảm công việc lặp. Cache key phải phản ánh type environment và version; cache sai có thể tạo lỗi correctness.
+Cache type inference or substitution results, ensuring keys cover type environments and versions to prevent correctness bugs.
 
 ### 21.4. Incremental compilation
 
-Chỉ compile lại phần bị ảnh hưởng bởi thay đổi. Dependency graph cần chính xác để tránh invalidating quá rộng hoặc giữ kết quả stale.
+Recompile only affected parts using accurate dependency graphs that avoid both over-invalidation and stale outputs.
 
 ### 21.5. IR optimization
 
-Chạy optimization pass có chọn lọc theo target và workload. Đo compile cost và runtime benefit riêng.
+Run selective optimization passes matched to target and workload, measuring compile cost against runtime savings separately.
 
 ### 21.6. Code generation
 
-Giảm string copy, dùng writer hoặc buffer phù hợp, tránh serialize cùng một metadata nhiều lần và cân nhắc streaming output cho artifact lớn.
+Cut string copies, use suitable writers/buffers, avoid re-serializing identical metadata, and stream large outputs.
 
 ### 21.7. Runtime dispatch
 
-Nếu interpreter dispatch node qua nhiều tầng virtual call, có thể cân nhắc opcode representation hoặc specialized evaluator. Cần đo trước và sau để tránh tăng độ phức tạp không có lợi.
+When interpreters dispatch through layers of virtual calls, evaluate opcode representations or specialized evaluators—comparing before and after so added complexity earns its keep.
 
 ### 21.8. Object layout
 
-Giảm object wrapper và boxing khi profile cho thấy allocation hotspot. Dùng primitive array hoặc compact representation nếu phù hợp với semantics và maintainability.
+Eliminate wrappers and boxing where allocation hotspots appear, adopting primitive arrays or compact layouts when semantics and maintainability permit.
 
-### 21.9. Cache
+### 21.9. Caching
 
-Cache immutable metadata hoặc compiled artifact khi có key ổn định. Cần eviction, size limit, invalidation và tenant scope.
+Cache immutable metadata or compiled artifacts with stable keys, eviction, size limits, invalidation, and tenant isolation.
 
 ### 21.10. Query optimization
 
-Push filter xuống nguồn, project đúng field, tránh N+1, batch request và dùng index phù hợp. Luôn xác minh query plan và semantics của null, ordering, collation.
+Push filters to sources, project only needed columns, eliminate N+1 queries, batch requests, and use proper indices—verifying query plans and null, ordering, and collation semantics.
 
-## 22. Tối ưu mà không làm sai ngữ nghĩa
+## 22. Optimizing without breaking semantics
 
-Một tối ưu chỉ có giá trị nếu giữ nguyên kết quả quan sát được theo contract của DSL.
+An optimization is valid only if observable behavior adheres to the DSL contract.
 
 ### 22.1. Correctness first
 
-Sau mỗi thay đổi, chạy test tương đương, regression test và workload đại diện. Với compiler, so sánh output hoặc semantic behavior.
+After every change, run equivalence tests, regression suites, and representative workloads, comparing compiler outputs and runtime behavior.
 
 ### 22.2. Floating-point
 
-Reordering phép cộng số thực có thể thay đổi rounding. Constant folding cần tuân theo numeric semantics của DSL.
+Reordering floating-point addition alters rounding. Constant folding must strictly match DSL numeric semantics.
 
 ### 22.3. Evaluation order
 
-Lazy evaluation, short-circuit và side effect có thể làm thay đổi kết quả nếu optimizer đổi thứ tự biểu thức.
+Lazy evaluation, short-circuiting, and side effects break if optimizers reorder expressions carelessly.
 
 ### 22.4. Exception behavior
 
-Loại bỏ expression hoặc đẩy predicate có thể làm thay đổi thời điểm exception xuất hiện. Cần đặc tả error semantics.
+Dropping expressions or pushing predicates alters when exceptions trigger. Document and respect error semantics.
 
 ### 22.5. Cache invalidation
 
-Cache phải gắn với source version, compiler version, dependency và relevant configuration. Nếu key thiếu một yếu tố, output stale có thể được tái sử dụng.
+Include source version, compiler version, dependencies, and configuration in cache keys to avoid serving stale outputs.
 
 ### 22.6. Concurrency
 
-Một tối ưu dùng shared cache hoặc parallel phase có thể tạo race. Kiểm thử thread safety và deterministic output.
+Shared caches and parallel passes can introduce races. Verify thread safety and deterministic results.
 
 ### 22.7. Resource limits
 
-Tối ưu có thể làm một workload tiêu thụ ít CPU hơn nhưng tăng memory. Đánh giá nhiều chỉ số thay vì chỉ một.
+An optimization may save CPU while increasing memory. Track multiple resource dimensions rather than optimizing one blindly.
 
-## 23. So sánh và diễn giải kết quả
+## 23. Comparing and interpreting results
 
-Kết quả benchmark cần được trình bày cùng bối cảnh.
+Present benchmark numbers with full context.
 
-### 23.1. Absolute và relative change
+### 23.1. Absolute vs. relative changes
 
-Nếu thời gian giảm từ 200 ms xuống 160 ms:
+If latency drops from 200 ms to 160 ms:
 - Absolute improvement: 40 ms.
 - Relative reduction: 20%.
-- Speedup: 1,25 lần.
+- Speedup: 1.25x.
 
-Nêu rõ đang dùng cách diễn đạt nào.
+State clearly which framing you report.
 
 ### 23.2. Noise
 
-Các yếu tố gây noise:
-- Background process.
+Common noise sources:
+- Background processes.
 - CPU frequency scaling.
 - JIT compilation.
 - GC timing.
-- File system cache.
+- Filesystem caching.
 - Network variance.
 - Thermal throttling.
-- Shared CI worker.
+- Shared CI workers.
 
-Lặp lại phép đo và dùng môi trường ổn định.
+Repeat measurements in stabilized environments.
 
 ### 23.3. Confidence
 
-Báo số lần chạy, độ phân tán hoặc confidence interval khi có thể. Không tuyên bố cải thiện 1% nếu noise của benchmark lớn hơn mức đó.
+Report run counts, variance, or confidence intervals where possible. Never claim a 1% gain when benchmark noise exceeds 1%.
 
-### 23.4. Regression budget
+### 23.4. Regression budgets
 
-Một thay đổi có thể làm compile time tăng nhẹ nhưng runtime giảm mạnh. Nhóm cần xác định trade-off chấp nhận được theo use case và SLO.
+A change may slightly raise compile time while slashing runtime. Agree on acceptable trade-offs based on use cases and SLOs.
 
-### 23.5. So sánh cùng workload
+### 23.5. Compare matching workloads
 
-Không so sánh hai kết quả có input size, cache state, toolchain hoặc machine khác nhau mà không hiệu chỉnh.
+Never compare runs with differing input sizes, cache states, toolchains, or hardware without controlling or normalizing differences.
 
-### 23.6. Kết quả không cải thiện
+### 23.6. Unsuccessful optimizations
 
-Nếu thay đổi không cải thiện, hãy ghi nhận và bỏ hoặc thiết kế lại. Không giữ tối ưu chỉ vì nó có vẻ tinh vi.
+If a change yields no measurable improvement, document it and revert or redesign. Never retain complex code just because it seems clever.
 
-## 24. Theo dõi performance regression
+## 24. Tracking performance regressions
 
-Performance regression là suy giảm hiệu năng sau một thay đổi source, dependency, cấu hình hoặc hạ tầng.
+Performance regressions occur when changes to source, dependencies, configuration, or infrastructure degrade performance.
 
-### 24.1. Benchmark trong CI
+### 24.1. CI benchmarks
 
-Có thể chạy một bộ benchmark nhỏ trong CI và một bộ đầy đủ theo lịch hoặc trước release. CI benchmark cần đủ ổn định để không tạo false alarm.
+Run a compact benchmark subset on CI and comprehensive suites periodically or pre-release. CI benchmarks must stay stable enough to avoid noisy false alarms.
 
-### 24.2. Threshold
+### 24.2. Thresholds
 
-Đặt threshold theo baseline và noise. Ví dụ, cảnh báo khi p95 tăng hơn một tỷ lệ nhất định qua nhiều lần chạy hoặc khi memory footprint vượt budget.
+Calibrate thresholds from baselines and noise—alerting when p95 climbs above tolerance across multiple runs or memory breaches budgets.
 
-### 24.3. Trend
+### 24.3. Trends
 
-Lưu kết quả theo commit và compiler version để nhìn xu hướng. Một regression nhỏ lặp lại qua nhiều commit có thể trở thành vấn đề lớn.
+Plot metrics across commits and compiler versions to catch gradual regressions accumulating across releases.
 
-### 24.4. Baseline update
+### 24.4. Baseline updates
 
-Chỉ cập nhật baseline khi đã hiểu thay đổi và chấp nhận trade-off. Không tự động chấp nhận mọi kết quả mới làm baseline.
+Update baselines only after understanding changes and accepting trade-offs—never auto-accept arbitrary new measurements as baselines.
 
 ### 24.5. Environment consistency
 
-CI benchmark nên dùng worker có cấu hình ổn định, hoặc ít nhất ghi machine metadata và phân nhóm kết quả theo loại máy.
+Run CI benchmarks on dedicated consistent workers, or tag machine metadata and group trends by runner class.
 
-### 24.6. Performance test failure
+### 24.6. Performance test failures
 
-Khi vượt threshold, lưu raw data, trace hoặc profile tương ứng nếu có thể. Một con số đỏ mà không có bằng chứng bổ sung sẽ khó điều tra.
+When thresholds fail, archive raw data, traces, or profiles alongside the failure; bare red metrics without diagnostic artifacts are difficult to investigate.
 
-## 25. Ví dụ: đo đạc parser DSL
+## 25. Example: measuring a DSL parser
 
-Giả sử parser có nhiệm vụ chuyển source thành AST.
+Suppose a parser converts source into ASTs.
 
-### 25.1. Câu hỏi đo
+### 25.1. Measurement questions
 
-- Parser xử lý bao nhiêu byte mỗi giây?
-- Thời gian tăng thế nào theo số token?
-- AST allocation chiếm bao nhiêu memory?
-- Error recovery làm chi phí tăng bao nhiêu?
-- Cache có cải thiện repeated parse không?
+- How many bytes per second does the parser process?
+- How does duration scale with token count?
+- How much memory do AST allocations consume?
+- How much extra cost does error recovery add?
+- Does caching accelerate repeated parses?
 
-### 25.2. Workload
+### 25.2. Workloads
 
-Tạo các file:
-- 1 KB với expression đơn giản.
-- 50 KB với nhiều declaration.
-- 500 KB với nhiều nested expression.
-- File lỗi cú pháp ở đầu, giữa và cuối.
-- Nhiều file import chung module.
+Create test files:
+- 1 KB with simple expressions.
+- 50 KB with many declarations.
+- 500 KB with deeply nested expressions.
+- Files with syntax errors at start, middle, and end.
+- Many files importing shared modules.
 
 ### 25.3. Instrumentation
 
@@ -1227,42 +1226,42 @@ metrics.recordAstNodeCount(result.nodeCount());
 metrics.recordDiagnosticCount(result.diagnostics().size());
 ~~~
 
-Trong production, instrumentation cần được thiết kế để không tạo object hoặc log quá nhiều cho mỗi node.
+In production, design instrumentation so it avoids per-node object allocations or log floods.
 
-### 25.4. Kết quả minh họa
+### 25.4. Illustrative results
 
 | Source size | Parse time | AST nodes | Peak heap delta |
 | ---: | ---: | ---: | ---: |
-| 1 KB | 0,8 ms | 120 | 0,2 MB |
-| 50 KB | 14 ms | 6.800 | 4,5 MB |
-| 500 KB | 210 ms | 72.000 | 41 MB |
+| 1 KB | 0.8 ms | 120 | 0.2 MB |
+| 50 KB | 14 ms | 6,800 | 4.5 MB |
+| 500 KB | 210 ms | 72,000 | 41 MB |
 
-Các số liệu chỉ minh họa. Nếu thời gian tăng nhanh hơn kích thước source, hãy profile tokenization, lookahead, backtracking, error recovery và AST allocation.
+Figures are illustrative. Superlinear growth relative to source size calls for profiling tokenization, lookahead, backtracking, error recovery, and AST allocations.
 
 ### 25.5. Profiling
 
-CPU profile có thể cho thấy parser dành nhiều thời gian ở lookahead hoặc string comparison. Allocation profile có thể cho thấy mỗi token tạo nhiều substring.
+CPU profiles may reveal time spent in lookahead or string comparisons; allocation profiles may show per-token substring allocations.
 
-### 25.6. Tối ưu và xác nhận
+### 25.6. Optimization and verification
 
-Sau khi thay đổi tokenizer hoặc AST representation, chạy lại cùng workload, xác minh AST tương đương và so sánh latency, allocation, memory và error recovery.
+After modifying tokenizers or AST representations, re-run identical workloads, verify AST equivalence, and compare latency, allocations, memory, and error recovery.
 
-## 26. Ví dụ: profiling type checker
+## 26. Example: profiling a type checker
 
-Type checker có thể chậm khi chương trình có generic, overload hoặc biểu thức lồng nhau.
+Type checkers can slow down on generics, overloads, and nested expressions.
 
-### 26.1. Chỉ số cần đo
+### 26.1. Metrics to collect
 
-- Số expression.
-- Số type constraint.
-- Số lần unify.
-- Số overload candidate.
-- Số substitution.
-- Cache hit/miss.
-- Thời gian resolve symbol.
-- Thời gian solve constraint.
+- Expression count.
+- Type constraint count.
+- Unification count.
+- Overload candidate count.
+- Substitution count.
+- Cache hits/misses.
+- Symbol resolution time.
+- Constraint solving time.
 
-### 26.2. Trace theo phase
+### 26.2. Phase trace
 
 ~~~text
 semantic.check
@@ -1275,29 +1274,29 @@ semantic.check
   validate.assignments
 ~~~
 
-### 26.3. Tìm hotspot
+### 26.3. Finding hotspots
 
-Nếu resolve.overload chiếm phần lớn CPU, hãy xem số candidate, cách lọc theo arity và type compatibility. Nếu collect.constraints tăng nhanh theo độ sâu, xem xét memoization hoặc representation.
+If `resolve.overload` dominates CPU, inspect candidate counts, arity filtering, and type compatibility checks. If `collect.constraints` grows sharply with depth, investigate memoization or representations.
 
-### 26.4. Scaling experiment
+### 26.4. Scaling experiments
 
-Tăng số declaration theo các mức 100, 500, 1000 và 5000. Ghi thời gian, memory và số constraint. Quan sát scaling curve để phát hiện algorithmic complexity.
+Scale declaration counts across 100, 500, 1,000, and 5,000, recording durations, memory, and constraint counts to plot algorithmic scaling curves.
 
-### 26.5. Cache experiment
+### 26.5. Cache experiments
 
-So sánh cold run và warm run, nhưng kiểm tra cache invalidation khi thay đổi type declaration. Không đánh đổi correctness để có cache hit cao.
+Compare cold vs. warm runs while testing cache invalidation on type declaration edits. Never trade correctness for higher cache hit ratios.
 
-## 27. Ví dụ: profiling DSL runtime
+## 27. Example: profiling a DSL runtime
 
-Giả sử một rule được chạy cho 100.000 record.
+Suppose a rule executes across 100,000 records.
 
 ### 27.1. End-to-end measurement
 
-Đo:
+Measure:
 - Input loading.
 - Rule loading.
 - Evaluation.
-- Host function.
+- Host functions.
 - Result serialization.
 - Total duration.
 
@@ -1307,147 +1306,146 @@ Giả sử một rule được chạy cho 100.000 record.
 throughput = completed_records / elapsed_seconds
 ~~~
 
-Ghi cả số record lỗi và record bị bỏ qua để throughput không che giấu kết quả thiếu.
+Report errored and skipped records separately so throughput never masks incomplete work.
 
 ### 27.3. CPU profile
 
-Nếu evaluator chiếm nhiều CPU, xem dispatch và environment lookup. Nếu host function chiếm phần lớn, kiểm tra database hoặc API.
+If the evaluator dominates CPU, inspect dispatch and environment lookups. If host functions dominate, inspect databases or APIs.
 
 ### 27.4. Allocation profile
 
-Nếu mỗi record tạo một map, list và wrapper object, allocation rate có thể cao. Xem có thể dùng record layout compact hoặc tái sử dụng immutable metadata không.
+If every record allocates maps, lists, and wrappers, examine compact record layouts or immutable metadata reuse.
 
 ### 27.5. Concurrency
 
-Chạy với 1, 2, 4 và 8 worker. Ghi throughput, p95 latency, CPU, memory và contention. Throughput không tăng tuyến tính có thể do lock, memory bandwidth hoặc dependency saturation.
+Benchmark across 1, 2, 4, and 8 workers, tracking throughput, p95 latency, CPU, memory, and contention. Sublinear scaling points toward locks, memory bandwidth, or saturated dependencies.
 
 ### 27.6. Correctness
 
-Sau mỗi tối ưu, so sánh output trên tập input cố định, bao gồm null, boundary value, error case và side effect policy.
+After every optimization, validate outputs across a fixed corpus covering nulls, boundary values, error cases, and side-effect policies.
 
-## 28. Quy trình profiling và tối ưu
+## 28. Profiling and optimization workflow
 
-Một quy trình có thể lặp lại:
+A repeatable process:
 
-1. Xác định triệu chứng và phạm vi.
-2. Chọn workload đại diện.
-3. Đặt giả thuyết và chỉ số.
-4. Đo baseline.
-5. Thu profile phù hợp.
-6. Tìm bottleneck lớn nhất có thể tác động.
-7. Thay đổi một yếu tố.
-8. Chạy test correctness.
-9. Đo lại trong cùng điều kiện.
-10. Ghi kết quả và quyết định giữ hoặc bỏ tối ưu.
+1. Identify symptom and scope.
+2. Select representative workload.
+3. State hypothesis and target metrics.
+4. Capture baseline.
+5. Collect appropriate profiles.
+6. Target the highest-impact addressable bottleneck.
+7. Make a single change.
+8. Run correctness tests.
+9. Re-measure under identical conditions.
+10. Document results and keep or revert the optimization.
 
-### 28.1. Chọn profiler theo triệu chứng
+### 28.1. Choosing profilers by symptom
 
-| Triệu chứng | Công cụ hoặc dữ liệu phù hợp |
+| Symptom | Suitable Tool or Data |
 | --- | --- |
-| CPU cao | CPU sampling, flame graph |
-| Heap tăng liên tục | Heap dump, retained heap |
-| GC nhiều | GC log, allocation profile |
-| Thread chờ lâu | Thread dump, lock profile, trace |
-| Query chậm | Query plan, database statistics |
-| Network latency | Distributed trace, network metrics |
-| Startup chậm | Startup trace, class loading profile |
-| RSS cao hơn heap | Native memory tracking, OS profiler |
+| High CPU | CPU sampling, flame graphs |
+| Steadily growing heap | Heap dumps, retained heap |
+| Frequent GC | GC logs, allocation profiles |
+| Threads waiting | Thread dumps, lock profiles, traces |
+| Slow queries | Query plans, database statistics |
+| Network latency | Distributed traces, network metrics |
+| Slow startup | Startup traces, class-loading profiles |
+| RSS exceeds heap | Native memory tracking, OS profilers |
 
-### 28.2. Tối ưu từng bottleneck
+### 28.2. Optimize one bottleneck at a time
 
-Ưu tiên bottleneck có tỷ trọng lớn, ảnh hưởng nhiều workload và có giải pháp rủi ro thấp. Tránh tối ưu code hiếm khi chạy chỉ vì nó dễ sửa.
+Prioritize high-share bottlenecks affecting key workloads with low-risk solutions. Avoid polishing rare code paths simply because they are easy to edit.
 
-### 28.3. Ghi lại kết quả
+### 28.3. Documenting results
 
-Mỗi tối ưu nên lưu:
-- Vấn đề ban đầu.
+Record for each optimization:
+- Initial problem.
 - Workload.
 - Baseline.
 - Profile evidence.
-- Thay đổi.
-- Kết quả sau thay đổi.
+- Change made.
+- Post-change measurements.
 - Correctness evidence.
-- Trade-off.
-- Machine và toolchain metadata.
+- Trade-offs.
+- Machine and toolchain metadata.
 
-## 29. Những lỗi thường gặp khi đo đạc và profiling
+## 29. Common mistakes in measurement and profiling
 
-**Chỉ đo thời gian tổng thể.** Không biết phase nào gây chậm. Hãy tách compiler, runtime, I/O và queue wait.
+**Measuring only total time.** Hides which stage lags. Separate compiler, runtime, I/O, and queue waits.
 
-**Chỉ dùng average.** Tail latency có thể rất xấu dù average thấp. Hãy báo median và percentile cùng sample count.
+**Relying solely on averages.** Tail latency can fail despite low averages. Report medians and percentiles with sample counts.
 
-**Benchmark không có warmup.** JIT và class loading làm kết quả JVM không ổn định. Hãy đo cold và warm path riêng.
+**Benchmarking without warmup.** JIT and class loading destabilize JVM numbers. Measure cold and warm paths separately.
 
-**Dùng workload quá nhỏ.** Overhead và algorithmic scaling không lộ ra. Hãy đo nhiều kích thước và cấu trúc.
+**Using tiny workloads.** Overhead and quadratic scaling stay hidden. Test across varied sizes and structures.
 
-**Profile với instrumentation quá nặng.** Công cụ có thể thay đổi hành vi cần đo. Hãy hiểu overhead và dùng sampling hoặc mức chi tiết phù hợp.
+**Profiling with heavy instrumentation.** Measurement perturbs behavior. Understand overhead and favor sampling or scoped detail.
 
-**Tối ưu theo một flame graph.** Profile chỉ phản ánh workload và thời điểm cụ thể. Hãy xác nhận bằng benchmark lặp lại.
+**Optimizing from one flame graph.** Profiles reflect one workload and moment. Validate across repeated benchmarks.
 
-**Nhầm wall-clock với CPU time.** Chờ I/O bị hiểu nhầm là tính toán chậm. Hãy xem thread state và trace.
+**Confusing wall-clock with CPU time.** I/O waits look like slow computation. Inspect thread states and traces.
 
-**Nhầm high allocation với memory leak.** Object churn và retained object cần cách xử lý khác nhau. Hãy dùng allocation profile và heap dump.
+**Confusing high allocation with memory leaks.** Object churn and retained objects require different tools and fixes.
 
-**Không kiểm tra correctness.** Tối ưu có thể đổi thứ tự evaluation hoặc null semantics. Hãy chạy regression test và so sánh output.
+**Skipping correctness checks.** Optimizations can alter evaluation order or null semantics. Run regression and equivalence tests.
 
-**Không lưu environment metadata.** Khó tái lập và so sánh. Hãy ghi machine, JVM, flags, source revision và workload version.
+**Omitting environment metadata.** Blocks reproducibility. Record hardware, JVM flags, revisions, and workload versions.
 
-**Chỉ tối ưu compile time.** Có thể làm runtime chậm hơn hoặc ngược lại. Hãy đo cả chi phí compile và execute.
+**Optimizing only compile time.** May slow runtime, or vice versa. Measure both compile and execution costs.
 
-**Bỏ qua external dependency.** Compiler hoặc runtime có thể chỉ đang chờ database hay service. Hãy tách dependency latency.
+**Ignoring external dependencies.** Compilers or runtimes may just be waiting on databases or services. Isolate dependency latency.
 
-**Không theo dõi regression.** Một cải thiện hôm nay có thể bị mất trong commit sau. Hãy duy trì benchmark suite và trend.
+**Failing to track regressions.** Gains erode in subsequent commits. Maintain benchmark suites and trend tracking.
 
-## 30. Xây dựng chiến lược performance engineering cho DSL
+## 30. Building a performance engineering strategy for a DSL
 
-Để đo đạc trở thành hoạt động liên tục, cần kết hợp benchmark, profiling, monitoring và ngân sách hiệu năng.
+Make measurement continuous by combining benchmarks, profiling, monitoring, and performance budgets.
 
-### 30.1. Định nghĩa performance budget
+### 30.1. Define performance budgets
 
-Có thể đặt budget cho:
-- Editor response khi validate.
-- Cold compile.
-- Incremental compile.
-- Runtime expression.
+Set budgets for:
+- Editor validation response time.
+- Cold compiles.
+- Incremental compiles.
+- Runtime expressions.
 - Query execution.
 - Memory per worker.
 - Startup.
-- Deployment pipeline.
+- Deployment pipelines.
 
-Budget cần dựa trên trải nghiệm và tải thực tế, không chỉ khả năng máy phát triển.
+Base budgets on user experience and production load, not developer laptops.
 
-### 30.2. Tạo benchmark suite ổn định
+### 30.2. Maintain stable benchmark suites
 
-Giữ workload version trong repository hoặc artifact riêng. Mỗi benchmark cần mô tả mục đích, input, setup, warmup và output correctness.
+Version workloads in repositories or artifact stores, documenting purpose, inputs, setup, warmup, and correctness assertions.
 
-### 30.3. Theo dõi production
+### 30.3. Monitor production
 
-Thu metric và trace với cardinality hợp lý. Chọn sampling để điều tra request chậm hoặc lỗi mà không tạo chi phí telemetry quá lớn.
+Collect metrics and traces with bounded label cardinality, using sampling to inspect slow or failed requests without excessive telemetry cost.
 
-### 30.4. Performance review
+### 30.4. Performance reviews
 
-Với thay đổi ảnh hưởng compiler hoặc runtime, xem xét:
-- Độ phức tạp thuật toán.
-- Allocation.
+For changes touching compilers or runtimes, review:
+- Algorithmic complexity.
+- Allocations.
 - Cache behavior.
 - Concurrency.
 - Compatibility.
 - Correctness.
-- Performance impact trên workload đại diện.
+- Performance impact on representative workloads.
 
 ### 30.5. Incident learning
 
-Sau sự cố hiệu năng, bổ sung benchmark tái hiện regression, metric hoặc trace còn thiếu và alert phù hợp. Không chỉ sửa một case mà bỏ qua cách phát hiện lần sau.
+After performance incidents, add regression benchmarks, missing metrics/traces, and alerts—never patch a symptom without improving detection.
 
-### 30.6. Không tối ưu quá sớm
+### 30.6. Avoid premature optimization
 
-Tối ưu nên dựa trên profile và yêu cầu. Code đơn giản, dễ hiểu thường là lựa chọn tốt cho đến khi số liệu chứng minh có bottleneck cần giải quyết.
+Optimize from profiles and requirements. Simple, clear code remains best until data proves a bottleneck needs attention.
 
-## 31. Kết luận
+## 31. Conclusion
 
-Đo đạc và profiling giúp hiểu hiệu năng của DSL từ parser, semantic analysis, optimizer và code generator đến runtime, query engine và dịch vụ bên ngoài. Measurement cho biết latency, throughput, CPU, memory và allocation; profiling chỉ ra call path và tài nguyên gây ra chi phí. Benchmark có kiểm soát cho phép so sánh các phiên bản, còn monitoring theo dõi hành vi trong môi trường vận hành.
+Measurement and profiling illuminate DSL performance from parsers, semantic analyzers, optimizers, and code generators through runtimes, query engines, and external services. Measurement captures latency, throughput, CPU, memory, and allocations; profiling uncovers costly call paths and resource consumers. Controlled benchmarks compare releases, while monitoring guards live systems.
 
-Một quy trình hiệu quả cần workload đại diện, baseline có thể tái lập, percentile và sample count phù hợp, profiler được chọn theo triệu chứng và kiểm tra correctness sau tối ưu. Với JVM, JFR, JMC, async-profiler và JMH là những công cụ hữu ích; OS profiler, database plan và distributed trace bổ sung góc nhìn khi bottleneck nằm ngoài Java code.
+An effective process pairs representative workloads, reproducible baselines, appropriate percentiles and sample counts, symptom-matched profilers, and post-change correctness verification. On the JVM, JFR, JMC, `async-profiler`, and JMH provide strong visibility, complemented by OS profilers, database plans, and distributed traces when bottlenecks lie outside Java code.
 
-Hãy đo trước khi tối ưu, dùng profile để tìm nguyên nhân, thay đổi có mục tiêu và đo lại trong cùng điều kiện. Khi benchmark và telemetry trở thành một phần của vòng đời phát triển DSL, nhóm có thể phát hiện regression sớm, sử dụng tài nguyên hiệu quả và cải thiện trải nghiệm mà vẫn giữ đúng semantics của ngôn ngữ.
-
+Measure before optimizing, profile to diagnose causes, apply focused changes, and re-measure under matching conditions. Making benchmarks and telemetry routine parts of the DSL lifecycle catches regressions early, improves efficiency, and preserves language semantics.

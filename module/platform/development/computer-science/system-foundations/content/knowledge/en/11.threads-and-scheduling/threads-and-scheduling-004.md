@@ -1,261 +1,261 @@
-# Lập lịch ưu tiên, có quyền ngắt và chuyển đổi luồng
+# Priority Scheduling, Preemption, and Thread Context Switching
 
-Một máy tính có thể có hàng trăm luồng đang tồn tại nhưng chỉ có một số lõi CPU hữu hạn. Tại mỗi thời điểm, hệ điều hành phải quyết định luồng nào được chạy, luồng nào phải chờ và khi nào cần chuyển CPU sang luồng khác. Quyết định này ảnh hưởng trực tiếp đến độ phản hồi của giao diện, thời gian hoàn thành tác vụ, mức công bằng giữa các ứng dụng và khả năng đáp ứng deadline.
+A computer may have hundreds of existing threads while having only a finite number of CPU cores. At every moment, the operating system must decide which thread gets to run, which threads must wait, and when to switch the CPU to another thread. These decisions directly affect UI responsiveness, task completion time, fairness among applications, and the ability to meet deadlines.
 
-**Lập lịch ưu tiên (priority scheduling)** chọn luồng dựa trên mức ưu tiên mà hệ điều hành gán cho nó. Trong hệ thống **có quyền ngắt (preemptive)**, scheduler có thể tạm dừng luồng đang chạy để cấp CPU cho luồng có ưu tiên cao hơn hoặc để thực hiện chính sách chia sẻ CPU. Khi chuyển từ luồng này sang luồng khác, kernel thực hiện **chuyển đổi ngữ cảnh (context switch)**: lưu trạng thái thực thi của luồng cũ và khôi phục trạng thái của luồng mới.
+**Priority scheduling** selects threads based on priority levels assigned by the operating system. In a **preemptive** system, the scheduler can pause a currently running thread to give the CPU to a higher-priority thread or to enforce a CPU-sharing policy. When switching from one thread to another, the kernel performs a **context switch**: saving the execution state of the old thread and restoring the state of the new thread.
 
-Ba khái niệm này gắn chặt với nhau nhưng không đồng nghĩa. Ưu tiên quyết định thứ tự cạnh tranh CPU; preemption quyết định scheduler có thể lấy CPU khỏi luồng đang chạy vào thời điểm nào; context switch là công việc kỹ thuật cần làm để CPU tiếp tục thực thi một luồng khác. Bài học đi từ hàng đợi sẵn sàng và thuật toán ưu tiên đến starvation, priority inversion, lập lịch thời gian thực và cách quan sát hành vi trên Linux.
+These three concepts are closely tied together yet not synonymous. Priority determines competition order for the CPU; preemption determines when the scheduler can take the CPU away from a running thread; context switching is the technical work required for the CPU to continue executing a different thread. This lesson progresses from ready queues and priority algorithms to starvation, priority inversion, real-time scheduling, and observing behavior on Linux.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vai trò của scheduler, dispatcher, ready queue và trạng thái luồng.
-2. Phân biệt lập lịch ưu tiên có quyền ngắt với không có quyền ngắt.
-3. Tính thứ tự chạy, thời gian chờ và turnaround time trong một ví dụ lập lịch ưu tiên.
-4. Mô tả các nguyên nhân dẫn đến preemption và phân biệt preemption với xử lý ngắt phần cứng.
-5. Giải thích context switch gồm những công việc nào và vì sao nó có chi phí.
-6. Nhận diện starvation, aging và priority inversion; mô tả priority inheritance.
-7. Phân biệt chính sách lập lịch thông thường với chính sách thời gian thực.
-8. Đọc các thông tin priority, policy và trạng thái luồng trên Linux.
-9. Giải thích vì sao đặt priority cao cho mọi luồng không làm toàn hệ thống nhanh hơn.
+1. Explain the roles of the scheduler, dispatcher, ready queue, and thread states.
+2. Distinguish preemptive from non-preemptive priority scheduling.
+3. Compute execution order, waiting time, and turnaround time in a priority scheduling example.
+4. Describe causes of preemption and distinguish preemption from hardware interrupt handling.
+5. Explain what a context switch entails and why it incurs overhead.
+6. Identify starvation, aging, and priority inversion; describe priority inheritance.
+7. Distinguish normal scheduling policies from real-time policies.
+8. Read priority, policy, and thread state information on Linux.
+9. Explain why setting high priority on every thread does not make the whole system faster.
 
-## 1. Vì sao cần lập lịch luồng?
+## 1. Why Is Thread Scheduling Needed?
 
-### 1.1. CPU là tài nguyên có giới hạn
+### 1.1. CPU Is a Limited Resource
 
-Một tiến trình có thể có nhiều luồng, nhưng số luồng runnable thường lớn hơn số lõi CPU. Scheduler cần chọn một luồng trên mỗi CPU logic để thực thi. Những luồng còn lại có thể chờ trong hàng đợi sẵn sàng, chờ I/O hoặc chờ một sự kiện đồng bộ.
+A process can have many threads, yet the number of runnable threads usually exceeds the number of CPU cores. The scheduler must select one thread per logical CPU to execute. The remaining threads may wait in a ready queue, wait on I/O, or wait for a synchronization event.
 
-Ví dụ một máy có bốn lõi CPU và hai mươi luồng runnable. Tại một thời điểm, tối đa bốn luồng có thể thực thi trên bốn CPU logic đó; các luồng khác phải chờ hoặc được scheduler phân phối ở các khoảng thời gian tiếp theo.
+For example, consider a machine with four CPU cores and twenty runnable threads. At any given moment, at most four threads can execute on those four logical CPUs; the others must wait or be scheduled by the scheduler in subsequent intervals.
 
-**Lập lịch (scheduling)** là quyết định luồng nào được chạy và trong bao lâu. **Dispatching** là quá trình chuyển CPU sang luồng đã được chọn. Trong thực tế, kernel thường kết hợp các bước này trong scheduler và mã chuyển ngữ cảnh.
+**Scheduling** is deciding which thread runs and for how long. **Dispatching** is the process of handing the CPU over to the chosen thread. In practice, kernels often combine these steps in the scheduler and context-switch code.
 
-### 1.2. Mục tiêu của scheduler
+### 1.2. Goals of the Scheduler
 
-Không có một chính sách lập lịch duy nhất tối ưu cho mọi hệ thống. Các mục tiêu thường gặp:
+No single scheduling policy is optimal for every system. Common goals include:
 
-- **Response time:** thời gian từ khi có yêu cầu đến khi luồng bắt đầu phản hồi.
-- **Turnaround time:** tổng thời gian từ khi tác vụ được đưa vào hệ thống đến khi hoàn thành.
-- **Waiting time:** tổng thời gian luồng ở trạng thái sẵn sàng nhưng chưa được chạy.
-- **Throughput:** số tác vụ hoàn thành trong một đơn vị thời gian.
-- **Fairness:** phân phối CPU hợp lý giữa các luồng cạnh tranh.
-- **Deadline:** hoàn thành công việc trước một mốc thời gian xác định.
-- **Predictability:** độ biến thiên thời gian phản hồi thấp và có thể dự đoán.
-- **CPU utilization:** giữ CPU bận với công việc hữu ích, hạn chế thời gian rỗi không cần thiết.
+- **Response time:** time from when a request arrives until the thread starts responding.
+- **Turnaround time:** total time from when a task enters the system until it completes.
+- **Waiting time:** total time a thread spends in the ready state without running.
+- **Throughput:** number of tasks completed per unit of time.
+- **Fairness:** appropriate CPU distribution among competing threads.
+- **Deadline:** completing work before a specified point in time.
+- **Predictability:** low variance and predictable response times.
+- **CPU utilization:** keeping the CPU busy with useful work and minimizing unnecessary idle time.
 
-Các mục tiêu có thể xung đột. Ưu tiên một luồng tương tác có thể cải thiện response time của giao diện nhưng làm luồng nền chờ lâu hơn. Chính sách thời gian thực có thể ưu tiên deadline thay vì fairness tổng thể.
+Goals can conflict. Prioritizing an interactive thread can improve UI response time while making background threads wait longer. A real-time policy may prioritize deadlines over overall fairness.
 
-### 1.3. Trạng thái của một luồng
+### 1.3. States of a Thread
 
-Một mô hình đơn giản:
+A simplified model:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> New
     New --> Ready
     Ready --> Running
-    Running --> Ready: bị preempt / hết quantum
-    Running --> Blocked: chờ I/O hoặc sự kiện
-    Blocked --> Ready: sự kiện hoàn tất
-    Running --> Terminated: kết thúc
+    Running --> Ready: preempted / quantum expired
+    Running --> Blocked: waiting for I/O or event
+    Blocked --> Ready: event completed
+    Running --> Terminated: finished
     Terminated --> [*]
 ~~~
 
-- **New:** luồng vừa được tạo, chưa sẵn sàng chạy.
-- **Ready:** có thể chạy nhưng đang chờ CPU.
-- **Running:** đang thực thi trên một CPU.
-- **Blocked/Waiting:** đang chờ I/O, khóa, timer hoặc sự kiện.
-- **Terminated:** đã kết thúc.
+- **New:** thread has just been created and is not yet ready to run.
+- **Ready:** able to run, waiting for a CPU.
+- **Running:** currently executing on a CPU.
+- **Blocked/Waiting:** waiting for I/O, a lock, a timer, or an event.
+- **Terminated:** finished execution.
 
-Tên trạng thái và chi tiết triển khai thay đổi theo hệ điều hành. Một luồng đang blocked không tranh CPU; khi sự kiện hoàn tất, nó chuyển về ready và có thể được scheduler chọn.
+State names and implementation details vary by operating system. A blocked thread does not compete for the CPU; when the event completes, it moves back to ready and can be selected by the scheduler.
 
-## 2. Priority scheduling là gì?
+## 2. What Is Priority Scheduling?
 
-### 2.1. Mức ưu tiên quyết định thứ tự cạnh tranh
+### 2.1. Priority Determines Competition Order
 
-Trong lập lịch ưu tiên, mỗi luồng có một mức ưu tiên. Khi CPU cần chọn luồng tiếp theo, scheduler xét các luồng runnable và thường chọn luồng có ưu tiên cao nhất theo chính sách hiện hành.
+In priority scheduling, each thread has a priority level. When a CPU needs to pick the next thread, the scheduler examines runnable threads and typically picks the highest-priority thread according to the active policy.
 
-Một số hệ thống dùng số nhỏ biểu thị ưu tiên cao; hệ thống khác dùng số lớn biểu thị ưu tiên cao. Vì vậy, khi đọc tài liệu hoặc công cụ, cần kiểm tra quy ước của hệ điều hành thay vì giả định con số càng lớn thì càng ưu tiên.
+Some systems use smaller numbers to denote higher priority; others use larger numbers for higher priority. Therefore, when reading documentation or tools, check the OS convention rather than assuming a larger number means higher priority.
 
-Ví dụ minh họa trong bài này quy ước:
+Illustrative examples in this lesson follow this convention:
 
-- Priority 1: cao nhất.
-- Priority 2: trung bình.
-- Priority 3: thấp hơn.
+- Priority 1: highest.
+- Priority 2: medium.
+- Priority 3: lower.
 
 ~~~text
-Ready queue theo mức ưu tiên (ví dụ minh họa)
+Ready queue by priority level (illustrative example)
 
-Ưu tiên cao     P1: [Thread H] [Thread K]
+High priority   P1: [Thread H] [Thread K]
                 P2: [Thread M]
-Ưu tiên thấp    P3: [Thread L] [Thread N]
+Low priority    P3: [Thread L] [Thread N]
 
-Nếu CPU rảnh, scheduler chọn một luồng ở mức ưu tiên cao nhất
-có thể chạy theo chính sách hiện hành.
+If a CPU is idle, the scheduler picks a runnable thread from the
+highest priority level according to the active policy.
 ~~~
 
-Một số scheduler có hàng đợi riêng cho từng mức ưu tiên; một số dùng cây, heap hoặc cấu trúc khác. Hình trên mô tả ý tưởng, không khẳng định cấu trúc dữ liệu nội bộ của một hệ điều hành cụ thể.
+Some schedulers maintain separate queues per priority level; others use trees, heaps, or other structures. The diagram above illustrates the idea and does not assert the internal data structure of a specific operating system.
 
-### 2.2. Ưu tiên tĩnh và ưu tiên động
+### 2.2. Static and Dynamic Priority
 
-- **Static priority:** mức ưu tiên được cấu hình hoặc gán khi tạo luồng và ít thay đổi trong lúc chạy.
-- **Dynamic priority:** scheduler có thể điều chỉnh mức ưu tiên hiệu dụng dựa trên hành vi, thời gian chờ, tương tác I/O, deadline hoặc chính sách hệ thống.
+- **Static priority:** priority configured or assigned at thread creation that rarely changes during execution.
+- **Dynamic priority:** the scheduler can adjust the effective priority based on behavior, wait time, I/O interaction, deadlines, or system policy.
 
-Ưu tiên động giúp hệ điều hành phản ứng với workload. Ví dụ, một luồng tương tác vừa thức dậy sau khi chờ I/O có thể được tăng cơ hội chạy để phản hồi nhanh. Một luồng dùng CPU liên tục có thể nhận cách phân phối khác tùy scheduler.
+Dynamic priority helps the OS adapt to workloads. For example, an interactive thread waking up after waiting on I/O may get an increased chance to run for quick responsiveness. A thread continuously consuming CPU may be allocated differently depending on the scheduler.
 
-Cần phân biệt **base priority** với **effective/current priority**. Một luồng có mức ưu tiên cơ sở thấp có thể tạm thời được nâng ưu tiên do priority inheritance khi đang giữ khóa mà luồng ưu tiên cao cần.
+Distinguish **base priority** from **effective/current priority**. A thread with a low base priority can temporarily have its priority elevated due to priority inheritance while holding a lock needed by a high-priority thread.
 
-### 2.3. Priority không phải mức sử dụng CPU
+### 2.3. Priority Is Not CPU Usage
 
-Ưu tiên cao không có nghĩa luồng luôn chạy hoặc được cấp CPU tuyệt đối. Luồng chỉ có thể chạy khi:
+High priority does not mean a thread always runs or gets exclusive CPU access. A thread can run only when:
 
-- Nó đang ở trạng thái runnable.
-- Có CPU phù hợp và không bị ràng buộc bởi affinity hoặc giới hạn tài nguyên.
-- Chính sách scheduler cho phép nó được chọn.
-- Các luồng ưu tiên cao hơn hoặc điều kiện deadline không chiếm CPU theo cách ngăn nó chạy.
+- It is in the runnable state.
+- An appropriate CPU is available and not restricted by affinity or resource limits.
+- Scheduler policy permits it to be selected.
+- Higher-priority threads or deadline conditions do not occupy the CPU in a way that prevents it from running.
 
-Một luồng ưu tiên cao đang blocked chờ mạng không thể sử dụng CPU. Ngược lại, một luồng ưu tiên thấp có thể chạy khi không có luồng ưu tiên cao nào sẵn sàng.
+A high-priority thread blocked waiting on the network cannot use the CPU. Conversely, a low-priority thread can run whenever no higher-priority threads are ready.
 
-## 3. Lập lịch có quyền ngắt và không có quyền ngắt
+## 3. Preemptive and Non-Preemptive Scheduling
 
-### 3.1. Non-preemptive scheduling
+### 3.1. Non-Preemptive Scheduling
 
-Trong chính sách **không có quyền ngắt (non-preemptive)**, khi một luồng được cấp CPU, nó tiếp tục chạy cho đến khi:
+In a **non-preemptive** policy, once a thread is given the CPU, it continues running until it:
 
-- Tự kết thúc.
-- Chủ động nhường CPU (yield).
-- Chuyển sang trạng thái blocked để chờ sự kiện.
-- Gặp một điểm mà chính sách cho phép scheduler chọn luồng khác.
+- Finishes on its own.
+- Voluntarily yields the CPU.
+- Transitions to the blocked state to wait for an event.
+- Reaches a point where policy allows the scheduler to pick another thread.
 
-Một luồng ưu tiên cao vừa trở nên runnable có thể phải chờ luồng hiện tại nhường CPU hoặc bị block. Điều này làm thời gian phản hồi khó dự đoán nếu luồng đang chạy dài.
+A newly runnable high-priority thread may have to wait for the current thread to yield or block. This makes response time hard to predict if the currently running thread is long.
 
 ~~~text
-Non-preemptive priority (minh họa)
+Non-preemptive priority (illustration)
 
-Thời gian:  0               6       9       11
+Time:       0               6       9       11
             |---------------|-------|-------->
 CPU:                A              B       C
-                    B và C đã đến nhưng phải đợi A kết thúc
+                    B and C have arrived but must wait for A to finish
 ~~~
 
-Ưu điểm là ít lần chuyển ngữ cảnh do ưu tiên mới xuất hiện; luồng đang chạy có thể hoàn thành đoạn công việc liên tục. Nhược điểm là một tác vụ dài có thể chặn tác vụ quan trọng vừa đến.
+The advantage is fewer context switches caused by newly arriving priorities; the running thread can finish a contiguous piece of work. The disadvantage is that a long task can block an important newly arrived task.
 
-### 3.2. Preemptive scheduling
+### 3.2. Preemptive Scheduling
 
-Trong chính sách **có quyền ngắt (preemptive)**, scheduler có thể tạm dừng luồng đang chạy để cấp CPU cho luồng khác. Một trường hợp phổ biến là luồng có ưu tiên cao hơn chuyển sang ready trong khi luồng ưu tiên thấp đang chạy.
+In a **preemptive** policy, the scheduler can pause a running thread to give the CPU to another thread. A common case is when a higher-priority thread becomes ready while a lower-priority thread is running.
 
 ~~~text
-Preemptive priority (minh họa)
+Preemptive priority (illustration)
 
-Thời gian:  0       2       5       7       11
+Time:       0       2       5       7       11
             |-------|-------|-------|-------->
 CPU:        A       B       C       A
                     ^       ^
                     |       |
-              B đến và   C đến; B vẫn
-              preempt A  có ưu tiên cao hơn
+              B arrives   C arrives; B still
+              preempts A  has higher priority
 ~~~
 
-Preemption có thể cải thiện response time cho tác vụ quan trọng. Đổi lại, nó tạo thêm context switch, có thể làm giảm cache locality và khiến luồng bị ngắt nhiều lần khó hoàn thành đoạn công việc.
+Preemption can improve response time for important tasks. In return, it creates additional context switches, can degrade cache locality, and makes it harder for frequently interrupted threads to finish a segment of work.
 
-### 3.3. Những sự kiện có thể dẫn đến preemption
+### 3.3. Events That Can Trigger Preemption
 
-Một luồng đang chạy có thể bị scheduler thay thế khi:
+A running thread can be replaced by the scheduler when:
 
-1. Một luồng có ưu tiên cao hơn chuyển sang trạng thái ready.
-2. Quantum/time slice của luồng hiện tại hết trong chính sách chia thời gian.
-3. Luồng hiện tại block vì chờ I/O, khóa hoặc sự kiện.
-4. Luồng chủ động gọi yield hoặc nhường CPU.
-5. Một sự kiện đánh thức luồng khác và scheduler quyết định reschedule.
-6. Scheduler cân bằng tải hoặc chuyển luồng sang CPU khác theo chính sách đa lõi.
+1. A higher-priority thread transitions to the ready state.
+2. The current thread's quantum/time slice expires in a time-sharing policy.
+3. The current thread blocks waiting for I/O, a lock, or an event.
+4. The thread explicitly calls yield or surrenders the CPU.
+5. An event wakes another thread and the scheduler decides to reschedule.
+6. The scheduler balances load or migrates the thread to another CPU under a multi-core policy.
 
-Không phải mọi sự kiện đều bắt buộc gây context switch ngay lập tức. Kernel có thể hoãn reschedule đến điểm an toàn hoặc thời điểm cho phép preemption, tùy trạng thái kernel và kiến trúc.
+Not every event forces an immediate context switch. The kernel may defer rescheduling until a safe point or a preemption-enabled window, depending on kernel state and architecture.
 
-### 3.4. Preemption khác interrupt
+### 3.4. Preemption vs. Interrupts
 
-**Interrupt (ngắt phần cứng)** là tín hiệu từ thiết bị hoặc bộ điều khiển khiến CPU chuyển sang xử lý một sự kiện bất đồng bộ. **Preemption** là quyết định lập lịch tạm dừng một luồng để chạy luồng khác.
+An **interrupt (hardware interrupt)** is a signal from a device or controller causing the CPU to jump to handling an asynchronous event. **Preemption** is a scheduling decision to pause one thread in order to run another.
 
-Một interrupt timer có thể làm kernel kiểm tra xem có cần reschedule hay không. Nhưng interrupt handler không đồng nghĩa với một context switch giữa hai luồng người dùng. Interrupt có thể được xử lý rồi CPU quay lại luồng cũ nếu không có lý do lập lịch khác.
+A timer interrupt may cause the kernel to check whether rescheduling is needed. However, an interrupt handler is not synonymous with a context switch between two user threads. An interrupt can be handled and the CPU can return to the same thread if there is no scheduling reason to switch.
 
-Trên hệ thống có interrupt, một số công việc được thực hiện trong interrupt context hoặc deferred work; scheduler quyết định luồng nào chạy sau đó. Không nên dùng hai từ interrupt và preemption thay thế cho nhau.
+On an interrupt-driven system, some work runs in interrupt context or as deferred work; the scheduler decides which thread runs afterward. Do not use the terms interrupt and preemption interchangeably.
 
-## 4. Time slice và Round Robin trong cùng mức ưu tiên
+## 4. Time Slice and Round Robin Within the Same Priority
 
-### 4.1. Quantum/time slice
+### 4.1. Quantum / Time Slice
 
-**Time slice (quantum)** là khoảng thời gian CPU được cấp cho một luồng trước khi scheduler có thể đánh giá lại việc phân phối CPU. Một số chính sách dùng quantum rõ ràng; một số scheduler hiện đại dùng thời gian chạy mục tiêu hoặc cơ chế chia sẻ có trọng số thay vì một quantum cố định đơn giản.
+A **time slice (quantum)** is the CPU duration allocated to a thread before the scheduler may re-evaluate CPU distribution. Some policies use an explicit quantum; some modern schedulers use target runtimes or weighted fair sharing instead of a simple fixed quantum.
 
-Quantum ngắn có thể:
+A short quantum can:
 
-- Cải thiện độ phản hồi khi nhiều luồng cùng mức ưu tiên.
-- Giúp các luồng có cơ hội chạy thường xuyên hơn.
-- Tăng số lần chuyển ngữ cảnh và overhead.
+- Improve responsiveness when many threads share the same priority.
+- Give threads more frequent opportunities to run.
+- Increase context switches and overhead.
 
-Quantum dài có thể:
+A long quantum can:
 
-- Giảm overhead chuyển đổi.
-- Tăng thời gian một luồng chạy liên tục.
-- Làm luồng khác phải chờ lâu hơn.
+- Reduce switching overhead.
+- Increase how long a thread runs uninterrupted.
+- Make other threads wait longer.
 
-Không có một giá trị quantum tối ưu cho mọi workload. Hệ điều hành thường tự điều chỉnh hoặc áp dụng chính sách theo loại scheduler.
+No single quantum value is optimal for every workload. Operating systems typically self-tune or apply policies per scheduler class.
 
 ### 4.2. Round Robin
 
-**Round Robin (RR)** chia CPU luân phiên giữa các luồng cùng mức ưu tiên. Khi một luồng dùng hết quantum mà vẫn runnable, nó được đưa về cuối hàng đợi của mức đó để luồng kế tiếp có cơ hội chạy.
+**Round Robin (RR)** rotates the CPU among threads of the same priority. When a thread uses up its quantum and remains runnable, it is moved to the back of that priority level's queue so the next thread gets a chance to run.
 
 ~~~text
-Cùng một mức ưu tiên, quantum = 4 ms
+Same priority level, quantum = 4 ms
 
 CPU: | Thread A | Thread B | Thread C | Thread A | ...
        0-4 ms     4-8 ms     8-12 ms    12-16 ms
 ~~~
 
-Round Robin giúp tránh một luồng cùng mức ưu tiên chiếm CPU vô hạn nếu các luồng đều runnable. Tuy nhiên, RR không tự giải quyết starvation giữa các mức ưu tiên khác nhau: một luồng mức thấp vẫn có thể không được chạy nếu mức cao liên tục có việc.
+Round Robin prevents a single thread at the same priority from monopolizing the CPU indefinitely if all are runnable. However, RR does not by itself solve starvation across different priority levels: a low-priority thread can still fail to run if higher levels constantly have work.
 
-### 4.3. Kết hợp priority và Round Robin
+### 4.3. Combining Priority and Round Robin
 
-Một chính sách có thể chọn mức ưu tiên cao nhất trước, sau đó dùng RR bên trong mức đó:
+A policy can pick the highest priority level first, then apply RR within that level:
 
-1. Tìm mức ưu tiên cao nhất đang có luồng ready.
-2. Chọn luồng đầu hàng đợi của mức đó.
-3. Cho chạy trong quantum hoặc đến khi block/yield/bị preempt.
-4. Nếu hết quantum mà vẫn runnable, chuyển luồng xuống cuối hàng đợi cùng mức.
-5. Lặp lại khi scheduler cần chọn luồng tiếp theo.
+1. Find the highest priority level that currently has ready threads.
+2. Select the thread at the head of that level's queue.
+3. Run it for a quantum or until it blocks, yields, or is preempted.
+4. If the quantum expires and it is still runnable, move the thread to the tail of the same-priority queue.
+5. Repeat when the scheduler needs to choose the next thread.
 
-Đây là mô hình dễ hiểu cho hệ thống priority-based RR. Scheduler thực tế có thể thêm fairness, boost, deadline và các quy tắc khác.
+This is an easy-to-understand model for a priority-based RR system. Real schedulers may add fairness, boosts, deadlines, and other rules.
 
-## 5. Ví dụ tính lịch ưu tiên có quyền ngắt
+## 5. Preemptive Priority Scheduling Calculation Example
 
-Giả sử ba luồng đến theo bảng dưới đây. Số priority nhỏ hơn biểu thị ưu tiên cao hơn trong ví dụ:
+Suppose three threads arrive as shown below. In this example, a smaller priority number denotes higher priority:
 
-| Luồng | Arrival time | CPU burst | Priority |
+| Thread | Arrival time | CPU burst | Priority |
 | --- | ---: | ---: | ---: |
 | A | 0 | 6 ms | 3 |
 | B | 2 | 3 ms | 1 |
 | C | 3 | 2 ms | 2 |
 
-Giả sử chỉ có một CPU, bỏ qua chi phí context switch và dùng preemptive priority scheduling.
+Assume a single CPU, ignore context-switch cost, and use preemptive priority scheduling.
 
-### 5.1. Xây dựng lịch chạy
+### 5.1. Constructing the Execution Schedule
 
-- Tại \(t=0\), chỉ A sẵn sàng nên A bắt đầu chạy.
-- Tại \(t=2\), B đến với priority 1 cao hơn A (priority 3), nên A bị preempt và B chạy.
-- Tại \(t=3\), C đến với priority 2. B vẫn có ưu tiên cao hơn C nên tiếp tục chạy.
-- Tại \(t=5\), B hoàn thành. C có ưu tiên cao hơn A nên chạy từ 5 đến 7.
-- Tại \(t=7\), C hoàn thành; A chạy phần CPU còn lại đến \(t=11\).
+- At \(t=0\), only A is ready, so A starts running.
+- At \(t=2\), B arrives with priority 1, higher than A (priority 3), so A is preempted and B runs.
+- At \(t=3\), C arrives with priority 2. B still has higher priority than C and continues running.
+- At \(t=5\), B finishes. C has higher priority than A, so C runs from 5 to 7.
+- At \(t=7\), C finishes; A runs its remaining CPU burst until \(t=11\).
 
 ~~~text
-Thời gian (ms)
+Time (ms)
 0       2           5       7           11
 |--- A ---|---- B ----|-- C --|---- A ----|
           ^           ^       ^
-       B đến        B xong   C xong
-       A bị ngắt    C chạy   A tiếp tục
+       B arrives    B done  C done
+       A preempted  C runs  A resumes
 ~~~
 
-### 5.2. Tính thời gian hoàn thành và chờ
+### 5.2. Computing Completion and Waiting Times
 
-Công thức:
+Formulas:
 
 \[
 Turnaround = Completion - Arrival
@@ -265,322 +265,322 @@ Turnaround = Completion - Arrival
 Waiting = Turnaround - CPU\ Burst
 \]
 
-| Luồng | Completion | Turnaround | CPU burst | Waiting |
+| Thread | Completion | Turnaround | CPU burst | Waiting |
 | --- | ---: | ---: | ---: | ---: |
 | A | 11 ms | \(11-0=11\) ms | 6 ms | \(11-6=5\) ms |
 | B | 5 ms | \(5-2=3\) ms | 3 ms | \(3-3=0\) ms |
 | C | 7 ms | \(7-3=4\) ms | 2 ms | \(4-2=2\) ms |
 
-Thời gian chờ trung bình:
+Average waiting time:
 
 \[
-\frac{5+0+2}{3}=\frac{7}{3}\approx 2{,}33\ \text{ms}
+\frac{5+0+2}{3}=\frac{7}{3}\approx 2.33\ \text{ms}
 \]
 
-B được phản hồi ngay khi đến vì có ưu tiên cao nhất. A phải chờ trong lúc B và C chạy. Đây là đánh đổi điển hình của lập lịch ưu tiên: cải thiện thời gian phản hồi của luồng quan trọng có thể làm tăng thời gian chờ của luồng ưu tiên thấp.
+B receives immediate response upon arrival because it has the highest priority. A must wait while B and C run. This is the classic trade-off of priority scheduling: improving response time for critical threads can increase waiting time for lower-priority threads.
 
-### 5.3. Nếu dùng non-preemptive priority
+### 5.3. With Non-Preemptive Priority
 
-Nếu A không bị preempt, nó chạy hết burst từ 0 đến 6. Sau đó B chạy từ 6 đến 9, rồi C từ 9 đến 11. B đến lúc 2 nhưng phải đợi A hoàn thành.
+If A is not preempted, it runs its entire burst from 0 to 6. Then B runs from 6 to 9, and C runs from 9 to 11. B arrives at 2 but must wait for A to finish.
 
 ~~~text
 Non-preemptive:
 0           6       9       11
 |----- A -----|-- B --|-- C --|
-              B và C chờ A kết thúc
+              B and C wait for A to finish
 ~~~
 
-B có priority cao nhất nhưng không thể giành CPU ngay. Ví dụ này cho thấy khác biệt cốt lõi giữa chính sách ưu tiên có quyền ngắt và không có quyền ngắt.
+B has the highest priority yet cannot claim the CPU immediately. This example illustrates the core difference between preemptive and non-preemptive priority policies.
 
-## 6. Chi phí chuyển đổi ngữ cảnh (context switch)
+## 6. Context Switch Overhead
 
-### 6.1. Kernel phải lưu và khôi phục những gì?
+### 6.1. What Must the Kernel Save and Restore?
 
-Khi CPU ngừng thực thi luồng A và chuyển sang luồng B, kernel cần bảo đảm A có thể tiếp tục đúng vị trí sau này và B tiếp tục từ trạng thái đã lưu.
+When the CPU stops executing thread A and switches to thread B, the kernel must ensure A can resume at the exact spot later and B resumes from its saved state.
 
-Thông tin thường liên quan:
+Information typically involved:
 
 - General-purpose registers.
-- Instruction pointer/program counter.
+- Instruction pointer / program counter.
 - Stack pointer.
-- Trạng thái flags và một số thanh ghi kiến trúc.
-- Trạng thái floating-point/SIMD khi cần.
-- Thông tin scheduling và trạng thái luồng.
-- Không gian địa chỉ hoặc thông tin bảo vệ bộ nhớ nếu chuyển sang tiến trình khác.
+- Flags state and certain architectural registers.
+- Floating-point / SIMD state when needed.
+- Scheduling information and thread state.
+- Address space or memory protection information if switching to a different process.
 
-Trình tự chính xác phụ thuộc kiến trúc CPU, ABI và kernel. Một số trạng thái được lưu bằng phần cứng khi vào kernel; một số do mã kernel quản lý.
+The exact sequence depends on CPU architecture, ABI, and kernel. Some state is saved by hardware upon entering the kernel; some is managed by kernel code.
 
-### 6.2. Chuyển luồng trong cùng tiến trình và khác tiến trình
+### 6.2. Switching Threads Within the Same Process vs. Different Processes
 
-Khi chuyển giữa hai luồng cùng tiến trình:
+When switching between two threads in the same process:
 
-- Hai luồng chia sẻ không gian địa chỉ, code, heap và nhiều tài nguyên tiến trình.
-- Mỗi luồng vẫn có register state và stack riêng.
-- Kernel cần đổi trạng thái thực thi nhưng thường không phải đổi sang một address space hoàn toàn khác.
+- Both threads share the address space, code, heap, and many process resources.
+- Each thread still has its own register state and private stack.
+- The kernel must switch execution state, though it typically does not need to switch to an entirely different address space.
 
-Khi chuyển giữa hai tiến trình:
+When switching between two different processes:
 
-- Không gian địa chỉ có thể thay đổi.
-- Kernel phải bảo đảm TLB và mapping tương ứng đúng tiến trình.
-- Có thể phát sinh chi phí liên quan đến page table, TLB và cache locality.
+- The address space may change.
+- The kernel must ensure the TLB and mappings match the new process.
+- Overhead related to page tables, TLB, and cache locality may arise.
 
-CPU hiện đại có ASID/PCID hoặc cơ chế tương tự để giảm việc xóa TLB không cần thiết, nhưng không loại bỏ mọi chi phí khi đổi tiến trình.
+Modern CPUs have ASID/PCID or similar mechanisms to avoid unnecessary TLB flushes, though they do not eliminate all overhead when switching processes.
 
-### 6.3. Vì sao context switch có overhead?
+### 6.3. Why Does Context Switching Have Overhead?
 
-Context switch không thực hiện công việc nghiệp vụ của ứng dụng nhưng cần CPU để lưu/khôi phục trạng thái và chạy kernel scheduler. Sau chuyển đổi, luồng mới có thể không có dữ liệu trong cache gần CPU; TLB hoặc cache line cần được nạp lại.
+Context switching performs no application business logic, yet requires CPU time to save/restore state and run the kernel scheduler. After switching, the new thread may not have its data in caches close to the CPU; TLB entries or cache lines may need to be reloaded.
 
-Chi phí có thể gồm:
+Costs can include:
 
-- Thời gian thực thi mã kernel.
-- Cache miss do working set khác nhau.
-- TLB miss hoặc invalidation liên quan.
-- Đồng bộ giữa các CPU.
-- Mất locality khi luồng chuyển sang CPU khác.
-- Chi phí lịch trình và wakeup.
+- Time spent executing kernel code.
+- Cache misses due to different working sets.
+- Related TLB misses or invalidations.
+- Synchronization between CPUs.
+- Loss of locality when a thread moves to another CPU.
+- Scheduling and wakeup overhead.
 
-Không có một con số context switch cố định áp dụng cho mọi máy. Chi phí phụ thuộc CPU, kernel, trạng thái cache/TLB, việc đổi address space, thiết bị và tải hệ thống.
+There is no single fixed context-switch duration that applies to every machine. Cost depends on CPU, kernel, cache/TLB state, address-space switching, devices, and system load.
 
-### 6.4. Context switch khác mode switch
+### 6.4. Context Switch vs. Mode Switch
 
-**Mode switch** là chuyển giữa user mode và kernel mode, ví dụ khi ứng dụng gọi system call. **Context switch** là chuyển thực thi từ một luồng sang luồng khác.
+A **mode switch** is transitioning between user mode and kernel mode, such as when an application makes a system call. A **context switch** is transferring execution from one thread to another.
 
-Một system call có thể vào kernel rồi quay lại cùng luồng mà không chuyển sang luồng khác. Ngược lại, một context switch thường cần vào kernel để scheduler chọn luồng mới. Hai khái niệm liên quan nhưng không giống nhau.
+A system call can enter the kernel and return to the same thread without switching to another thread. Conversely, a context switch usually requires entering the kernel so the scheduler can choose a new thread. The two concepts are related but not identical.
 
-## 7. Starvation và aging
+## 7. Starvation and Aging
 
-### 7.1. Starvation là gì?
+### 7.1. What Is Starvation?
 
-**Starvation (đói CPU)** xảy ra khi một luồng runnable phải chờ quá lâu hoặc không bao giờ được chạy vì các luồng khác liên tục được ưu tiên hơn.
+**Starvation** occurs when a runnable thread waits too long or never gets to run because other threads are continually prioritized ahead of it.
 
-Ví dụ, scheduler luôn chọn luồng priority 1 trước priority 2. Nếu luôn có ít nhất một luồng priority 1 runnable, luồng priority 2 có thể không bao giờ được cấp CPU. Luồng mức thấp vẫn tồn tại, không bị kết thúc, nhưng không có tiến triển.
+For example, suppose a scheduler always picks priority 1 threads before priority 2. If there is always at least one runnable priority 1 thread, a priority 2 thread might never be allocated CPU time. The lower-priority thread still exists and is not terminated, yet makes no progress.
 
-Starvation khác với deadlock:
+Starvation differs from deadlock:
 
-- Starvation: luồng có thể chạy nếu được scheduler cấp CPU nhưng liên tục bị bỏ qua.
-- Deadlock: các luồng chờ lẫn nhau hoặc chờ tài nguyên theo chu trình, không thể tự tiến triển.
+- Starvation: the thread could run if granted CPU by the scheduler, but is repeatedly bypassed.
+- Deadlock: threads wait on each other or on resources in a cycle and cannot progress on their own.
 
-### 7.2. Aging giảm starvation
+### 7.2. Aging Reduces Starvation
 
-**Aging** là kỹ thuật tăng dần ưu tiên hiệu dụng của luồng khi nó chờ lâu. Một luồng ưu tiên thấp sau khi chờ đủ lâu có thể được nâng lên để cuối cùng có cơ hội chạy.
+**Aging** is the technique of gradually increasing a thread's effective priority the longer it waits. A low-priority thread, after waiting long enough, can be elevated so it eventually gets a chance to run.
 
 ~~~text
-Ban đầu:
+Initially:
 Thread A: priority 1
-Thread B: priority 3, chờ lâu
+Thread B: priority 3, waiting a long time
 
-Sau một khoảng chờ:
-Thread B được aging lên priority 2
+After a wait interval:
+Thread B is aged up to priority 2
 
-Sau thời gian tiếp theo:
-Thread B có thể được nâng tiếp theo chính sách
+After further time:
+Thread B can be raised further according to policy
 ~~~
 
-Aging giúp cân bằng fairness và ưu tiên. Tuy nhiên, scheduler phải đặt giới hạn để aging không phá vỡ các bảo đảm thời gian thực hoặc khiến luồng quan trọng mất ưu tiên cần thiết.
+Aging helps balance fairness and priority. However, the scheduler must set limits so aging does not violate real-time guarantees or deprive critical threads of necessary priority.
 
-### 7.3. Những cách giảm starvation khác
+### 7.3. Other Ways to Reduce Starvation
 
-- Dùng Round Robin trong cùng mức ưu tiên.
-- Giới hạn thời gian CPU liên tục của một nhóm.
-- Điều chỉnh ưu tiên động theo thời gian chờ và mức sử dụng CPU.
-- Dùng quota hoặc nhóm điều khiển tài nguyên.
-- Thiết kế workload để tránh liên tục tạo luồng ưu tiên cao không giới hạn.
+- Use Round Robin within the same priority level.
+- Cap continuous CPU time for a group.
+- Dynamically adjust priority based on wait time and CPU usage.
+- Use quotas or resource control groups.
+- Design workloads to avoid continuously spawning unbounded high-priority threads.
 
-## 8. Priority inversion và priority inheritance
+## 8. Priority Inversion and Priority Inheritance
 
-### 8.1. Priority inversion là gì?
+### 8.1. What Is Priority Inversion?
 
-**Priority inversion (đảo ngược ưu tiên)** xảy ra khi một luồng ưu tiên cao bị chặn bởi luồng ưu tiên thấp đang giữ tài nguyên mà luồng cao cần. Trong thời gian đó, một luồng ưu tiên trung bình có thể chiếm CPU, khiến luồng thấp không chạy để nhả khóa. Kết quả là luồng ưu tiên cao bị trì hoãn bởi luồng có ưu tiên thấp hơn một cách gián tiếp.
+**Priority inversion** occurs when a high-priority thread is blocked by a low-priority thread holding a resource the high-priority thread needs. Meanwhile, a medium-priority thread can occupy the CPU, preventing the low-priority thread from running to release the lock. As a result, the high-priority thread is indirectly delayed by a lower-priority thread.
 
-Ví dụ ba luồng:
+Three-thread example:
 
-- **L:** ưu tiên thấp, đang giữ mutex M.
-- **H:** ưu tiên cao, cần mutex M nên bị block chờ L.
-- **M:** ưu tiên trung bình, không cần mutex M nhưng vẫn runnable.
+- **L:** low priority, currently holds mutex M.
+- **H:** high priority, needs mutex M and blocks waiting for L.
+- **M:** medium priority, does not need mutex M, remains runnable.
 
 ~~~text
-1. L chạy và khóa mutex M.
-2. H thức dậy, cần M, bị block chờ L nhả khóa.
-3. M trở thành runnable và preempt L.
-4. L không được CPU nên không thể nhả M.
-5. H tiếp tục phải chờ dù H có ưu tiên cao nhất.
+1. L runs and locks mutex M.
+2. H wakes up, needs M, and blocks waiting for L to release the lock.
+3. M becomes runnable and preempts L.
+4. L gets no CPU time and cannot release M.
+5. H continues waiting even though H has the highest priority.
 ~~~
 
-Đây là priority inversion: luồng trung bình làm trì hoãn luồng thấp đang giữ khóa, từ đó gián tiếp trì hoãn luồng cao.
+This is priority inversion: the medium-priority thread delays the low-priority thread holding the lock, thereby indirectly delaying the high-priority thread.
 
-### 8.2. Priority inheritance
+### 8.2. Priority Inheritance
 
-**Priority inheritance** cho phép luồng đang giữ mutex tạm thời kế thừa mức ưu tiên của luồng ưu tiên cao đang chờ mutex đó.
+**Priority inheritance** allows a thread holding a mutex to temporarily inherit the priority of a high-priority thread waiting on that mutex.
 
-Trong ví dụ trên:
+In the example above:
 
-1. L giữ mutex M.
-2. H cần M và bị block.
-3. Kernel/runtime nâng effective priority của L lên mức phù hợp với H.
-4. L được scheduler ưu tiên chạy, hoàn tất vùng tới hạn và nhả M.
-5. H nhận mutex và tiếp tục.
-6. Khi L nhả mutex, ưu tiên của L được khôi phục theo quy tắc hệ thống.
+1. L holds mutex M.
+2. H needs M and blocks.
+3. The kernel/runtime raises L's effective priority to match H.
+4. L is prioritized by the scheduler, finishes the critical section, and releases M.
+5. H acquires the mutex and proceeds.
+6. When L releases the mutex, L's priority is restored according to system rules.
 
-Priority inheritance giúp giảm thời gian đảo ngược ưu tiên. Nó không loại bỏ mọi loại chờ và phải được hỗ trợ bởi mutex/runtime hoặc kernel. Với mutex thông thường, không nên giả định priority inheritance tự động bật.
+Priority inheritance reduces the duration of priority inversion. It does not eliminate all waiting and must be supported by the mutex/runtime or kernel. With ordinary mutexes, do not assume priority inheritance is enabled automatically.
 
-### 8.3. Priority ceiling
+### 8.3. Priority Ceiling
 
-Một cơ chế khác là **priority ceiling protocol**. Mỗi mutex hoặc tài nguyên được gán một ceiling dựa trên mức ưu tiên cao nhất của các luồng có thể sử dụng nó. Khi luồng khóa tài nguyên, effective priority của nó có thể được nâng theo quy tắc ceiling.
+Another mechanism is the **priority ceiling protocol**. Each mutex or resource is assigned a ceiling based on the highest priority among threads that may use it. When a thread locks the resource, its effective priority can be raised according to the ceiling rules.
 
-Priority ceiling được dùng trong một số hệ thống thời gian thực để giới hạn blocking và giảm khả năng deadlock theo mô hình đã xác định. Cấu hình sai ceiling hoặc dùng sai giao thức vẫn có thể tạo lỗi.
+Priority ceiling is used in some real-time systems to bound blocking and reduce the possibility of deadlock under a defined model. Misconfiguring ceilings or misusing the protocol can still cause errors.
 
-### 8.4. Cách hạn chế priority inversion trong thiết kế
+### 8.4. How to Mitigate Priority Inversion in Design
 
-- Giữ vùng tới hạn ngắn; không thực hiện I/O hoặc chờ lâu khi đang giữ mutex.
-- Dùng mutex hỗ trợ priority inheritance khi yêu cầu hệ thống cần điều đó.
-- Thiết kế thứ tự khóa nhất quán để giảm deadlock.
-- Tránh giữ khóa qua callback hoặc lời gọi không kiểm soát thời gian.
-- Đo thời gian chờ khóa và thời gian giữ khóa.
-- Với hệ thống hard real-time, phân tích worst-case blocking thay vì chỉ đo trung bình.
+- Keep critical sections short; do not perform I/O or long waits while holding a mutex.
+- Use mutexes that support priority inheritance when system requirements call for it.
+- Design consistent lock ordering to reduce deadlock risk.
+- Avoid holding locks across callbacks or calls with unbounded duration.
+- Measure lock wait times and lock hold times.
+- For hard real-time systems, analyze worst-case blocking rather than measuring only averages.
 
-## 9. Lập lịch thời gian thực
+## 9. Real-Time Scheduling
 
-### 9.1. Ưu tiên cao không tự tạo ra bảo đảm deadline
+### 9.1. High Priority Alone Does Not Guarantee Deadlines
 
-Hệ thống thời gian thực quan tâm thời điểm hoàn thành, không chỉ tốc độ trung bình. Một tác vụ có thể hoàn thành rất nhanh trong đa số lần nhưng thỉnh thoảng trễ deadline; với hệ thống điều khiển, sự trễ hiếm hoi đó có thể nghiêm trọng.
+Real-time systems care about completion timing, not just average speed. A task might finish very quickly most of the time yet occasionally miss a deadline; for a control system, that rare delay can be severe.
 
-- **Soft real-time:** trễ deadline làm giảm chất lượng nhưng chưa chắc gây hỏng hệ thống.
-- **Hard real-time:** deadline là ràng buộc nghiêm ngặt; trễ deadline được xem là thất bại hệ thống theo yêu cầu thiết kế.
+- **Soft real-time:** missing a deadline degrades quality without necessarily causing system failure.
+- **Hard real-time:** deadlines are strict constraints; missing a deadline is considered a system failure under design requirements.
 
-Để bảo đảm deadline, cần phân tích worst-case execution time (WCET), blocking, interrupt latency, scheduling overhead và tải cạnh tranh. Chỉ đặt priority cao không đủ.
+To guarantee deadlines, one must analyze worst-case execution time (WCET), blocking, interrupt latency, scheduling overhead, and competing load. Simply setting a high priority is not enough.
 
-### 9.2. Fixed-priority scheduling
+### 9.2. Fixed-Priority Scheduling
 
-Trong lập lịch ưu tiên cố định, mỗi tác vụ được gán một mức ưu tiên không đổi hoặc gần như cố định. Scheduler chọn tác vụ runnable có ưu tiên cao nhất.
+In fixed-priority scheduling, each task is assigned a constant or near-constant priority. The scheduler selects the runnable task with the highest priority.
 
-Một thuật toán kinh điển là **Rate Monotonic Scheduling (RMS)**: tác vụ có chu kỳ ngắn hơn được gán ưu tiên cao hơn. RMS thường được phân tích cho tập tác vụ tuần hoàn với các giả định như deadline bằng period và chi phí thực thi bị chặn.
+A classic algorithm is **Rate Monotonic Scheduling (RMS)**: tasks with shorter periods are assigned higher priorities. RMS is typically analyzed for periodic task sets under assumptions such as deadline equal to period and bounded execution cost.
 
-RMS dễ triển khai và phân tích trong một số mô hình, nhưng cần kiểm tra điều kiện khả thi; không thể chỉ nhìn chu kỳ rồi kết luận mọi tác vụ sẽ đáp ứng deadline.
+RMS is straightforward to implement and analyze under certain models, but feasibility conditions must be verified; one cannot look only at periods and conclude every task will meet its deadline.
 
 ### 9.3. Earliest Deadline First (EDF)
 
-**EDF** chọn tác vụ có absolute deadline gần nhất trong số các tác vụ sẵn sàng. Ưu tiên hiệu dụng thay đổi theo deadline, nên đây là một chiến lược dynamic priority.
+**EDF** selects the ready task with the closest absolute deadline. Effective priority changes according to deadlines, making this a dynamic-priority strategy.
 
-Trong mô hình một CPU lý tưởng với giả định chuẩn về tác vụ độc lập và preemption, EDF có thể đạt mức sử dụng CPU tối đa cho tập tác vụ phù hợp. Trong hệ thống thực tế, overhead, blocking, tài nguyên chia sẻ, interrupt và đa lõi làm phân tích phức tạp hơn.
+In an ideal single-CPU model with standard assumptions of independent tasks and preemption, EDF can achieve full CPU utilization for feasible task sets. In real systems, overhead, blocking, shared resources, interrupts, and multiple cores complicate analysis.
 
-### 9.4. Deadline, period và runtime
+### 9.4. Deadline, Period, and Runtime
 
-Một tác vụ thời gian thực thường được mô tả bằng:
+A real-time task is commonly described by:
 
-- **Period (T):** khoảng thời gian giữa các lần phát hành tác vụ.
-- **Deadline (D):** thời điểm phải hoàn thành tính từ mốc phát hành hoặc theo lịch tuyệt đối.
-- **Execution time (C):** lượng CPU cần dùng trong một lần thực hiện.
-- **Release time:** thời điểm tác vụ trở nên sẵn sàng.
-- **Jitter:** biến thiên thời điểm phát hành hoặc thời gian phản hồi.
+- **Period (T):** time interval between task releases.
+- **Deadline (D):** point by which execution must finish, measured from release or in absolute time.
+- **Execution time (C):** amount of CPU time required per invocation.
+- **Release time:** time when the task becomes ready.
+- **Jitter:** variation in release times or response times.
 
-Một kiểm tra đơn giản là \(C \leq D\), nhưng điều này chưa đủ khi có nhiều tác vụ cạnh tranh. Cần tính tổng tải CPU, blocking, deadline tương đối và quy tắc lập lịch.
+A simple sanity check is \(C \leq D\), though this is insufficient when multiple tasks compete. One must account for total CPU load, blocking, relative deadlines, and scheduling rules.
 
-## 10. Chính sách lập lịch trên Linux
+## 10. Scheduling Policies on Linux
 
-Linux có nhiều scheduler class. Chính sách được chọn ảnh hưởng cách scheduler xử lý luồng và cách diễn giải priority.
+Linux has multiple scheduler classes. The selected policy affects how the scheduler handles a thread and how priorities are interpreted.
 
 ### 10.1. SCHED_OTHER
 
-SCHED_OTHER (còn gọi SCHED_NORMAL) là chính sách thông thường cho nhiều tiến trình/luồng người dùng. Nó hướng tới chia sẻ CPU công bằng, không phải một hàng đợi fixed-priority đơn giản.
+`SCHED_OTHER` (also called `SCHED_NORMAL`) is the standard policy for most user processes/threads. It aims for fair CPU sharing rather than a simple fixed-priority queue.
 
-Giá trị nice ảnh hưởng trọng số chia sẻ CPU giữa các luồng thuộc nhóm lập lịch thông thường:
+The `nice` value influences CPU-sharing weights among threads in the normal scheduling group:
 
-- Nice thường nằm trong khoảng -20 đến +19.
-- Giá trị thấp hơn thường có trọng số cao hơn.
-- Nice không giống realtime priority và không bảo đảm một luồng luôn preempt mọi luồng nice cao hơn.
+- Nice values typically range from -20 to +19.
+- Lower values generally carry higher weight.
+- Nice is not the same as real-time priority and does not guarantee a thread always preempts every thread with a higher nice value.
 
-Các kernel Linux hiện đại có thể dùng scheduler công bằng với thuật toán nội bộ thay đổi theo phiên bản; không nên suy ra toàn bộ hành vi từ một mô hình quantum cố định.
+Modern Linux kernels may use a fair scheduler whose internal algorithm evolves across kernel versions; one should not deduce full behavior from a simple fixed-quantum model.
 
 ### 10.2. SCHED_FIFO
 
-SCHED_FIFO thuộc nhóm real-time fixed priority:
+`SCHED_FIFO` belongs to the real-time fixed-priority group:
 
-- Luồng runnable có RT priority cao hơn được chọn trước luồng RT priority thấp hơn.
-- Luồng đang chạy thường tiếp tục cho đến khi block, yield, kết thúc hoặc bị luồng RT priority cao hơn preempt.
-- Các luồng cùng priority FIFO được xử lý theo hàng đợi; luồng không tự bị đưa xuống cuối chỉ vì đã chạy một khoảng thời gian như RR.
+- A runnable thread with a higher RT priority is chosen before one with a lower RT priority.
+- A running thread typically continues until it blocks, yields, exits, or is preempted by a higher RT-priority thread.
+- Threads of the same FIFO priority are queued; a thread is not automatically moved to the back just for running for some duration as in RR.
 
-Một luồng SCHED_FIFO chạy vòng lặp không block/yield có thể chiếm CPU và làm các luồng thông thường không tiến triển. Vì vậy, dùng chính sách này cần thiết kế cẩn thận.
+A `SCHED_FIFO` thread running a loop without blocking or yielding can monopolize the CPU and prevent normal threads from progressing. Using this policy therefore requires careful design.
 
 ### 10.3. SCHED_RR
 
-SCHED_RR tương tự SCHED_FIFO nhưng các luồng cùng RT priority được chia time quantum. Khi hết quantum, luồng runnable được đưa về cuối hàng đợi cùng mức ưu tiên.
+`SCHED_RR` is similar to `SCHED_FIFO`, except threads at the same RT priority share a time quantum. When the quantum expires, a runnable thread is moved to the tail of the queue at the same priority level.
 
-SCHED_RR giúp chia CPU giữa các luồng realtime có cùng priority; luồng RT priority cao hơn vẫn có thể preempt luồng priority thấp hơn.
+`SCHED_RR` helps share the CPU among real-time threads of equal priority; higher RT-priority threads can still preempt lower-priority ones.
 
 ### 10.4. SCHED_DEADLINE
 
-SCHED_DEADLINE cho phép khai báo các tham số như runtime, deadline và period theo mô hình deadline scheduling của Linux. Scheduler dùng cơ chế dựa trên deadline và admission control để kiểm tra khả năng nhận tác vụ theo giới hạn hệ thống.
+`SCHED_DEADLINE` allows declaring parameters such as runtime, deadline, and period under Linux's deadline scheduling model. The scheduler uses a deadline-based mechanism and admission control to check whether the task can be accepted within system limits.
 
-Không nên cấu hình tùy tiện runtime/deadline/period. Tham số sai có thể làm hệ thống không đáp ứng yêu cầu hoặc khiến thao tác đặt policy thất bại. Cần đọc tài liệu kernel phù hợp phiên bản và phân tích tải.
+Do not configure runtime/deadline/period arbitrarily. Incorrect parameters can cause the system to miss requirements or cause policy-setting calls to fail. Consult kernel documentation for the target version and analyze the load.
 
-### 10.5. So sánh khái quát
+### 10.5. High-Level Comparison
 
-| Policy Linux | Cách phân phối | Phù hợp với |
+| Linux Policy | Allocation Style | Suitable For |
 | --- | --- | --- |
-| SCHED_OTHER | Chia sẻ CPU công bằng theo trọng số | Ứng dụng thông thường |
-| SCHED_BATCH | Hành vi hướng batch, ít nhạy với tương tác | Tác vụ nền thiên về CPU |
-| SCHED_IDLE | Ưu tiên rất thấp | Công việc nền có thể trì hoãn |
-| SCHED_FIFO | Fixed RT priority, không quantum RR trong cùng mức | Tác vụ thời gian thực đã phân tích |
-| SCHED_RR | Fixed RT priority, RR giữa luồng cùng mức | Tác vụ RT cần chia sẻ CPU cùng priority |
-| SCHED_DEADLINE | Dựa trên runtime/deadline/period | Workload có deadline được mô hình hóa |
+| SCHED_OTHER | Weighted fair CPU sharing | General-purpose applications |
+| SCHED_BATCH | Batch-oriented behavior, less interactive sensitivity | CPU-heavy background tasks |
+| SCHED_IDLE | Very low priority | Deferrable background work |
+| SCHED_FIFO | Fixed RT priority, no RR quantum within same level | Analyzed real-time tasks |
+| SCHED_RR | Fixed RT priority, RR among threads at same level | RT tasks needing CPU sharing at equal priority |
+| SCHED_DEADLINE | Based on runtime/deadline/period | Workloads with modeled deadlines |
 
-Chi tiết policy, giới hạn và hành vi phụ thuộc kernel, cấu hình và quyền của tiến trình. Các policy realtime có thể cần quyền như CAP_SYS_NICE hoặc giới hạn RLIMIT_RTPRIO phù hợp.
+Policy details, limits, and behavior depend on the kernel, configuration, and process privileges. Real-time policies may require capabilities such as `CAP_SYS_NICE` or appropriate `RLIMIT_RTPRIO` limits.
 
-## 11. Priority trên Windows và khác biệt giữa hệ điều hành
+## 11. Priority on Windows and OS Differences
 
-Windows dùng các process priority class và thread priority level để xác định base priority của luồng. Scheduler có thể áp dụng dynamic boost cho một số luồng để cải thiện responsiveness, ví dụ sau khi chờ I/O hoặc sự kiện tương tác.
+Windows uses process priority classes and thread priority levels to determine a thread's base priority. The scheduler can apply dynamic boosts to certain threads to improve responsiveness, such as after waiting on I/O or interactive events.
 
-Một số khái niệm Windows:
+Some Windows concepts:
 
-- Process priority class: nhóm ưu tiên của tiến trình.
-- Thread priority: mức ưu tiên tương đối của luồng trong tiến trình.
-- Base priority: ưu tiên cơ sở được tính từ process class và thread priority.
-- Dynamic boost: điều chỉnh tạm thời theo chính sách scheduler.
-- Realtime priority class: nhóm ưu tiên rất cao, cần thận trọng vì có thể ảnh hưởng hệ thống.
+- Process priority class: the priority group of the process.
+- Thread priority: relative priority level of a thread within its process.
+- Base priority: baseline priority computed from the process class and thread priority.
+- Dynamic boost: temporary adjustment according to scheduler policy.
+- Realtime priority class: very high priority group requiring caution because it can affect system responsiveness.
 
-Windows và Linux không dùng cùng thang số hoặc cùng semantics. Không thể lấy giá trị nice của Linux rồi quy đổi trực tiếp sang priority level Windows. Cần dùng API và tài liệu của đúng hệ điều hành.
+Windows and Linux do not use the same numeric scales or semantics. You cannot take a Linux `nice` value and convert it directly into a Windows priority level. Always use the API and documentation of the target OS.
 
-## 12. Lập lịch trên hệ thống đa lõi
+## 12. Scheduling on Multi-Core Systems
 
-### 12.1. Một luồng chạy trên một CPU tại một thời điểm
+### 12.1. One Thread Runs on One CPU at a Time
 
-Một luồng phần mềm thông thường không chạy đồng thời trên hai lõi CPU. Trên hệ thống nhiều lõi, nhiều luồng có thể chạy song song, mỗi luồng trên một CPU logic. Scheduler quyết định vị trí chạy và có thể chuyển luồng giữa các CPU.
+A normal software thread does not execute simultaneously on two CPU cores. On a multi-core system, multiple threads can run in parallel, each on one logical CPU. The scheduler decides where each runs and can move threads between CPUs.
 
-### 12.2. CPU affinity
+### 12.2. CPU Affinity
 
-**CPU affinity** giới hạn tập CPU mà một luồng được phép chạy. Affinity có thể giúp:
+**CPU affinity** restricts the set of CPUs on which a thread is allowed to run. Affinity can help:
 
-- Giữ locality của cache.
-- Hạn chế luồng chạy trên CPU không phù hợp.
-- Phân vùng workload.
-- Hỗ trợ phân tích hiệu năng hoặc yêu cầu thiết bị.
+- Preserve cache locality.
+- Prevent a thread from running on unsuitable CPUs.
+- Partition workloads.
+- Support performance analysis or device requirements.
 
-Nhưng affinity quá chặt có thể gây mất cân bằng: một CPU bận trong khi CPU khác rảnh nhưng luồng không được phép chạy ở đó.
+However, overly strict affinity can cause imbalance: one CPU becomes busy while another sits idle because the thread is not permitted to run there.
 
-### 12.3. Load balancing và migration
+### 12.3. Load Balancing and Migration
 
-Scheduler có thể di chuyển luồng runnable giữa các CPU để cân bằng tải. Việc di chuyển giúp tận dụng lõi rảnh nhưng có thể làm mất cache locality và khiến luồng phải nạp lại dữ liệu.
+The scheduler can migrate runnable threads across CPUs to balance load. Migration helps utilize idle cores, though it can disrupt cache locality and force the thread to reload data.
 
-Trên hệ thống NUMA, vị trí CPU và vị trí RAM cũng quan trọng. Một luồng bị chuyển sang socket khác có thể phải truy cập dữ liệu remote, làm tăng độ trễ và tải interconnect.
+On NUMA systems, CPU location and RAM location also matter. A thread moved to another socket may have to access remote memory, increasing latency and interconnect traffic.
 
-### 12.4. Ưu tiên trên nhiều lõi phức tạp hơn
+### 12.4. Priority Across Multiple Cores Is More Complex
 
-Trên một CPU đơn, có thể hình dung một hàng đợi toàn cục. Trên nhiều CPU, scheduler còn cần xử lý:
+On a single CPU, one can picture a single global queue. Across multiple CPUs, the scheduler must also handle:
 
-- Run queue riêng theo CPU hoặc cấu trúc phân phối khác.
-- Cân bằng tải và migration.
-- Affinity và CPU isolation.
-- Đồng bộ khi luồng được đánh thức trên CPU khác.
-- Cạnh tranh cache, bộ nhớ và thiết bị.
-- Khác biệt hiệu năng giữa các lõi trên kiến trúc heterogeneous.
+- Per-CPU run queues or other distributed structures.
+- Load balancing and migration.
+- Affinity and CPU isolation.
+- Synchronization when a thread is woken on another CPU.
+- Contention over caches, memory, and devices.
+- Performance differences among cores on heterogeneous architectures.
 
-Vì thế, ưu tiên cao không bảo đảm luồng chạy trên lõi nhanh nhất hoặc nhận toàn bộ tài nguyên hệ thống.
+Therefore, high priority does not guarantee a thread runs on the fastest core or receives all system resources.
 
-## 13. Ví dụ C: đặt policy và priority cho pthread
+## 13. C Example: Setting Policy and Priority for a Pthread
 
-POSIX threads cho phép ứng dụng yêu cầu policy và priority khi tạo luồng. Ví dụ sau minh họa tạo một luồng với SCHED_RR. Trên Linux, việc tạo luồng realtime thường cần quyền hoặc giới hạn phù hợp; nếu không, pthread_create có thể trả EPERM.
+POSIX threads allow applications to request a scheduling policy and priority when creating a thread. The following example illustrates creating a thread with `SCHED_RR`. On Linux, creating real-time threads typically requires appropriate privileges or limits; otherwise, `pthread_create` may return `EPERM`.
 
-Lưu thành rr_thread.c:
+Save as `rr_thread.c`:
 
 ~~~c
 #include <pthread.h>
@@ -653,211 +653,211 @@ int main(void) {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~sh
 gcc -Wall -Wextra -pthread rr_thread.c -o rr_thread
 ~~~
 
-Chương trình chọn priority thấp nhất hợp lệ của SCHED_RR để minh họa API, không phải khuyến nghị cấu hình cho ứng dụng thực tế. Nếu tạo luồng thất bại với EPERM, hãy kiểm tra quyền và giới hạn realtime của môi trường. Không nên chạy chương trình với quyền root chỉ để bỏ qua lỗi mà chưa hiểu tác động của realtime scheduling.
+The program chooses the lowest valid `SCHED_RR` priority to illustrate the API, not as a configuration recommendation for production applications. If thread creation fails with `EPERM`, check the environment's permissions and real-time limits. Do not run the program as root merely to bypass the error without understanding the impact of real-time scheduling.
 
-Các hàm pthread trả mã lỗi trực tiếp; vì vậy ví dụ dùng strerror(rc) để hiển thị lỗi. Điều này khác nhiều hàm POSIX trả -1 và đặt errno.
+`pthread` functions return error codes directly; hence the example uses `strerror(rc)` to print errors. This differs from many POSIX functions that return `-1` and set `errno`.
 
-## 14. Quan sát priority và trạng thái luồng trên Linux
+## 14. Observing Thread Priority and State on Linux
 
-Một số công cụ hữu ích:
+Some useful tools:
 
 ~~~sh
-# Xem thread, policy class, realtime priority, nice và trạng thái
+# View threads, policy class, realtime priority, nice, and state
 ps -eLo pid,tid,cls,rtprio,pri,ni,stat,comm
 
-# Xem các luồng của một tiến trình
+# View threads of a specific process
 ps -L -p 1234 -o pid,tid,psr,cls,rtprio,pri,ni,stat,comm
 
-# Xem policy và priority hiện tại của một PID
+# View current policy and priority of a PID
 chrt -p 1234
 
-# Xem các luồng theo dạng cây trong top
+# View threads in top
 top -H -p 1234
 ~~~
 
-Thay PID mẫu bằng PID thật.
+Replace the sample PID with a real PID.
 
-Một số trường thường gặp:
+Common fields:
 
-- **PID:** định danh tiến trình.
-- **TID:** định danh luồng trên Linux.
-- **CLS:** lớp lập lịch.
-- **RTPRIO:** realtime priority nếu áp dụng.
-- **PRI:** mức ưu tiên hiển thị theo quy ước của công cụ.
-- **NI:** giá trị nice.
-- **STAT:** trạng thái luồng.
-- **PSR:** CPU logic mà luồng đang hoặc gần đây được chạy trên đó.
+- **PID:** process ID.
+- **TID:** thread ID on Linux.
+- **CLS:** scheduling class.
+- **RTPRIO:** real-time priority if applicable.
+- **PRI:** displayed priority according to tool conventions.
+- **NI:** nice value.
+- **STAT:** thread state.
+- **PSR:** logical CPU on which the thread is currently or was recently running.
 
-Các công cụ có cách trình bày và quy ước riêng; không nên so trực tiếp cột PRI giữa các hệ điều hành hoặc giữa các công cụ mà không đọc tài liệu. chrt -p ở dạng truy vấn giúp xem policy/priority; các tùy chọn khác của chrt có thể thay đổi chính sách và cần thận trọng.
+Tools have their own display formats and conventions; do not compare the `PRI` column directly across operating systems or tools without reading their documentation. `chrt -p` in query form inspects policy/priority; other `chrt` options modify policy and require caution.
 
-Để phân tích sâu hơn, có thể dùng perf sched nếu kernel và công cụ hỗ trợ:
+For deeper analysis, `perf sched` can be used if the kernel and tools support it:
 
 ~~~sh
 perf sched record -- ./program
 perf sched timehist
 ~~~
 
-Các lệnh này giúp quan sát lịch chạy, thời gian chờ và chuyển đổi luồng. Kết quả cần được diễn giải cùng workload, CPU affinity và trạng thái I/O; một luồng chờ lâu không nhất thiết do priority thấp, có thể nó đang blocked trên khóa hoặc thiết bị.
+These commands help observe execution schedules, wait times, and thread switches. Results must be interpreted alongside workload, CPU affinity, and I/O state; a thread waiting a long time is not necessarily low priority—it may be blocked on a lock or device.
 
-## 15. Thiết kế ứng dụng có nhiều mức ưu tiên
+## 15. Designing Applications with Multiple Priority Levels
 
-### 15.1. Không đặt mọi luồng ở mức cao nhất
+### 15.1. Do Not Put Every Thread at the Highest Level
 
-Nếu mọi luồng đều có priority cao, scheduler mất khả năng phân biệt công việc quan trọng. Một luồng nền có thể chiếm CPU và làm luồng xử lý sự kiện hoặc tác vụ thời gian thực chờ.
+If every thread has high priority, the scheduler loses the ability to distinguish critical work. A background thread can occupy the CPU and keep event-handling threads or real-time tasks waiting.
 
-Nên phân loại công việc theo nhu cầu:
+Classify work by need:
 
-- Luồng tương tác cần phản hồi nhanh nhưng thường không cần realtime cứng.
-- Luồng xử lý nền có thể chờ khi hệ thống bận.
-- Luồng I/O có thể block và thức dậy theo sự kiện.
-- Luồng realtime cần deadline và worst-case latency được phân tích.
+- Interactive threads needing fast response, though usually not hard real-time.
+- Background processing threads that can wait when the system is busy.
+- I/O threads that block and wake on events.
+- Real-time threads requiring analyzed deadlines and worst-case latency.
 
-### 15.2. Giữ công việc ưu tiên cao ngắn và có thể dự đoán
+### 15.2. Keep High-Priority Work Short and Predictable
 
-Luồng ưu tiên cao nên:
+High-priority threads should:
 
-- Tránh vòng lặp CPU không giới hạn.
-- Hạn chế cấp phát động hoặc thao tác có thời gian không dự đoán được trong đoạn nhạy thời gian.
-- Giữ mutex trong thời gian ngắn.
-- Không thực hiện I/O đồng bộ kéo dài trong khi giữ tài nguyên.
-- Có cơ chế timeout, watchdog hoặc giới hạn công việc.
-- Nhường CPU khi không còn công việc cần xử lý.
+- Avoid unbounded CPU loops.
+- Limit dynamic allocations or operations with unpredictable duration in time-sensitive paths.
+- Hold mutexes for short durations.
+- Avoid long synchronous I/O while holding resources.
+- Have timeout, watchdog, or work-bounding mechanisms.
+- Yield the CPU when there is no more work to process.
 
-### 15.3. Đừng dùng priority để thay thế đồng bộ
+### 15.3. Do Not Use Priority as a Substitute for Synchronization
 
-Ưu tiên chỉ quyết định ai được chạy khi tranh CPU. Nó không bảo vệ dữ liệu dùng chung và không ngăn race condition. Nếu hai luồng cùng cập nhật một biến, vẫn cần mutex, atomic hoặc một thiết kế ownership phù hợp.
+Priority only decides who runs when competing for the CPU. It does not protect shared data and does not prevent race conditions. If two threads update the same variable, you still need mutexes, atomics, or an appropriate ownership design.
 
-Tương tự, nâng priority của một luồng đang chờ I/O không làm thiết bị hoàn tất nhanh hơn. Khi luồng blocked, nút thắt có thể nằm ở ổ đĩa, mạng, khóa hoặc dịch vụ khác.
+Similarly, raising the priority of a thread waiting on I/O does not make the device finish faster. When a thread is blocked, the bottleneck may lie in disk, network, locks, or another service.
 
-### 15.4. Đo response time và thời gian chờ
+### 15.4. Measure Response Time and Waiting Time
 
-Khi tối ưu, nên ghi nhận:
+When optimizing, record:
 
-- Thời điểm luồng được đánh thức.
-- Thời điểm luồng thực sự bắt đầu chạy.
-- Thời gian CPU thực dùng.
-- Thời gian blocked và nguyên nhân chờ.
-- Số lần preempt/context switch.
+- Time when the thread is woken up.
+- Time when the thread actually starts running.
+- Actual CPU time consumed.
+- Blocked time and wait reason.
+- Preemption / context-switch counts.
 - p50, p95, p99 response time.
-- Thời gian giữ khóa và chờ khóa.
+- Lock hold time and lock wait time.
 
-Một mức priority mới chỉ hữu ích nếu cải thiện chỉ số mục tiêu mà không làm các luồng khác suy giảm ngoài giới hạn cho phép.
+A new priority level is only beneficial if it improves target metrics without degrading other threads beyond acceptable limits.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Mọi luồng đều ưu tiên cao | Luồng nền có thể chiếm CPU, giảm khả năng phân biệt công việc | Phân loại theo deadline và yêu cầu phản hồi |
-| Dùng realtime policy cho vòng lặp không block | Có thể làm luồng thông thường bị bỏ đói | Giới hạn thời gian chạy, block/yield đúng cách |
-| Nhầm interrupt với preemption | Chẩn đoán sai đường đi của CPU | Phân biệt interrupt handler và quyết định scheduler |
-| Giữ mutex lâu ở luồng thấp | Priority inversion, luồng cao bị chặn | Rút ngắn critical section, dùng priority inheritance khi cần |
-| Dùng quantum quá nhỏ | Tăng context switch và overhead | Đo workload, chọn policy phù hợp |
-| Pin mọi luồng vào một CPU | Mất cân bằng tải, lõi khác rảnh | Dùng affinity có mục tiêu và đo locality |
-| Tăng priority để chữa I/O chậm | Không giải quyết nút thắt thiết bị | Đo queue, I/O latency và trạng thái blocked |
-| Bỏ qua starvation | Luồng mức thấp không tiến triển | Aging, quota hoặc chính sách fairness |
-| So sánh số priority giữa OS | Hiểu sai quy ước và semantics | Đọc API/tài liệu đúng nền tảng |
-| Chỉ đo average latency | Bỏ sót tail latency và deadline miss | Theo dõi p95/p99 và worst-case phù hợp |
+| Every thread set to high priority | Background threads can hog CPU, reducing ability to differentiate work | Classify by deadlines and responsiveness requirements |
+| Using real-time policy for non-blocking loops | Can starve normal threads | Bound runtime, block/yield properly |
+| Confusing interrupt with preemption | Misdiagnosing CPU execution path | Distinguish interrupt handlers from scheduler decisions |
+| Holding mutex long in a low-priority thread | Priority inversion, high-priority thread blocked | Shorten critical sections, use priority inheritance when needed |
+| Using too small a quantum | Increased context switches and overhead | Measure workload, choose appropriate policy |
+| Pinning all threads to one CPU | Load imbalance, other cores idle | Use targeted affinity and measure locality |
+| Raising priority to fix slow I/O | Does not resolve device bottleneck | Measure queues, I/O latency, and blocked state |
+| Ignoring starvation | Low-priority threads fail to progress | Aging, quotas, or fairness policies |
+| Comparing priority numbers across OSes | Misinterpreting conventions and semantics | Read API/documentation for the right platform |
+| Measuring only average latency | Missing tail latency and deadline misses | Track p95/p99 and appropriate worst-case metrics |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1: preemptive hay non-preemptive?
+### Exercise 1: Preemptive or Non-Preemptive?
 
-Một luồng priority thấp đang chạy. Luồng priority cao chuyển sang ready. Scheduler lập tức chuyển CPU sang luồng ưu tiên cao. Đây là loại lập lịch nào?
+A low-priority thread is running. A high-priority thread becomes ready. The scheduler immediately switches the CPU to the high-priority thread. What type of scheduling is this?
 
-**Gợi ý:** Preemptive priority scheduling. Luồng đang chạy bị tạm dừng để nhường CPU cho luồng có ưu tiên cao hơn.
+**Hint:** Preemptive priority scheduling. The running thread is paused to give the CPU to the higher-priority thread.
 
-### Bài 2: tính thời gian chờ
+### Exercise 2: Computing Waiting Time
 
-Một luồng đến lúc 4 ms, bắt đầu chạy lần đầu lúc 9 ms và hoàn thành lúc 15 ms. CPU burst tổng cộng 4 ms. Waiting time là bao nhiêu nếu không tính thời gian blocked?
+A thread arrives at 4 ms, first starts running at 9 ms, and completes at 15 ms. Total CPU burst is 4 ms. What is the waiting time if blocked time is excluded?
 
-**Gợi ý:** Turnaround = 15 - 4 = 11 ms. Waiting = 11 - 4 = 7 ms. Response time = 9 - 4 = 5 ms.
+**Hint:** Turnaround = 15 - 4 = 11 ms. Waiting = 11 - 4 = 7 ms. Response time = 9 - 4 = 5 ms.
 
-### Bài 3: priority và RR
+### Exercise 3: Priority and RR
 
-Ba luồng A, B, C cùng mức ưu tiên và đều runnable. Dùng Round Robin với quantum 5 ms. Sau khi A dùng hết quantum nhưng chưa hoàn thành, luồng nào được chọn tiếp?
+Three threads A, B, and C have the same priority and are all runnable. Round Robin is used with a 5 ms quantum. After A uses up its quantum without finishing, which thread is selected next?
 
-**Gợi ý:** B được chọn nếu đang ở đầu hàng đợi; A được đưa xuống cuối hàng đợi cùng mức ưu tiên.
+**Hint:** B is selected if it is at the head of the queue; A is moved to the tail of the same-priority queue.
 
-### Bài 4: starvation
+### Exercise 4: Starvation
 
-Một luồng priority thấp không được chạy vì luôn có luồng priority cao hơn runnable. Hiện tượng gì xảy ra và có thể giảm bằng cách nào?
+A low-priority thread never gets to run because higher-priority threads are always runnable. What phenomenon is occurring and how can it be mitigated?
 
-**Gợi ý:** Starvation. Có thể dùng aging, fairness, quota hoặc điều chỉnh ưu tiên động để luồng chờ lâu có cơ hội chạy.
+**Hint:** Starvation. Aging, fairness, quotas, or dynamic priority adjustment can give long-waiting threads a chance to run.
 
-### Bài 5: priority inversion
+### Exercise 5: Priority Inversion
 
-Luồng L giữ mutex; H ưu tiên cao cần mutex đó và bị block; M ưu tiên trung bình chạy liên tục. Vì sao H bị trì hoãn? Cơ chế nào giúp giảm vấn đề?
+Thread L holds a mutex; high-priority H needs that mutex and blocks; medium-priority M runs continuously. Why is H delayed? What mechanism helps mitigate the issue?
 
-**Gợi ý:** M preempt L, khiến L không thể nhả mutex cho H. Priority inheritance tạm nâng effective priority của L để L chạy và nhả khóa.
+**Hint:** M preempts L, preventing L from releasing the mutex for H. Priority inheritance temporarily elevates L's effective priority so L can run and release the lock.
 
-### Bài 6: context switch và mode switch
+### Exercise 6: Context Switch and Mode Switch
 
-Ứng dụng gọi system call rồi quay lại chính luồng đó. Có nhất thiết xảy ra context switch không?
+An application makes a system call and returns to the same thread. Does a context switch necessarily occur?
 
-**Gợi ý:** Không. Có mode switch từ user mode sang kernel mode rồi trở lại, nhưng nếu scheduler không đổi luồng thì không có context switch giữa hai luồng.
+**Hint:** No. A mode switch occurs from user mode to kernel mode and back, but if the scheduler does not switch threads, there is no context switch between two threads.
 
-### Bài 7: tính lịch preemptive priority
+### Exercise 7: Calculating a Preemptive Priority Schedule
 
-Có ba luồng với quy ước priority nhỏ hơn là cao hơn:
+Three threads follow the convention where a smaller priority number is higher priority:
 
-| Luồng | Arrival | Burst | Priority |
+| Thread | Arrival | Burst | Priority |
 | --- | ---: | ---: | ---: |
 | A | 0 | 5 | 3 |
 | B | 1 | 2 | 1 |
 | C | 2 | 3 | 2 |
 
-Vẽ Gantt chart và tính thời gian hoàn thành từng luồng, bỏ qua context-switch overhead.
+Draw the Gantt chart and compute completion time for each thread, ignoring context-switch overhead.
 
-**Gợi ý:** A chạy từ 0 đến 1; B preempt A và chạy 1 đến 3; C chạy 3 đến 6; A chạy 6 đến 10. Completion lần lượt A=10, B=3, C=6.
+**Hint:** A runs from 0 to 1; B preempts A and runs 1 to 3; C runs 3 to 6; A runs 6 to 10. Completions are A=10, B=3, C=6.
 
-### Bài 8: Linux nice và realtime priority
+### Exercise 8: Linux Nice and Real-Time Priority
 
-Một luồng có nice -10 có đồng nghĩa nó thuộc SCHED_FIFO không?
+Does a thread with nice -10 mean it belongs to `SCHED_FIFO`?
 
-**Gợi ý:** Không. Nice ảnh hưởng trọng số của scheduler thông thường như SCHED_OTHER; SCHED_FIFO là policy realtime riêng với RT priority và quy tắc khác.
+**Hint:** No. Nice affects weights in the normal scheduler such as `SCHED_OTHER`; `SCHED_FIFO` is a separate real-time policy with RT priority and different rules.
 
-### Bài 9: chọn chính sách
+### Exercise 9: Choosing a Policy
 
-Một tác vụ nền có thể hoàn thành bất kỳ lúc nào khi CPU rảnh; một luồng điều khiển cần phản hồi trong giới hạn thời gian đã phân tích. Có nên đặt cả hai thành SCHED_FIFO priority cao nhất không?
+A background task can complete anytime the CPU is idle; a control thread must respond within an analyzed time bound. Should both be placed in `SCHED_FIFO` at the highest priority?
 
-**Gợi ý:** Không. Tác vụ nền nên dùng chính sách thông thường hoặc mức ưu tiên thấp phù hợp. Luồng điều khiển cần policy và priority được phân tích theo deadline, WCET, blocking và khả năng hệ thống; không dùng realtime chỉ bằng cảm tính.
+**Hint:** No. The background task should use a normal policy or an appropriate low priority. The control thread needs a policy and priority analyzed for its deadline, WCET, blocking, and system capacity; do not use real-time policies based on guesswork.
 
-### Bài 10: đa lõi và affinity
+### Exercise 10: Multi-Core and Affinity
 
-Một luồng bị giới hạn chạy trên CPU 0, nơi có nhiều luồng khác đang tranh CPU, trong khi CPU 1 rảnh. Điều gì có thể xảy ra?
+A thread is restricted to running on CPU 0, where many other threads are competing for the CPU, while CPU 1 is idle. What can happen?
 
-**Gợi ý:** Luồng vẫn phải chờ trên CPU 0 dù CPU 1 rảnh vì affinity cấm nó chạy trên CPU 1. Nới affinity hoặc điều chỉnh phân vùng có thể cải thiện cân bằng, nhưng cần xem locality và yêu cầu thiết bị.
+**Hint:** The thread must still wait on CPU 0 even though CPU 1 is idle because affinity forbids it from running on CPU 1. Relaxing affinity or adjusting partitioning may improve balance, though locality and device requirements must be considered.
 
-## 18. Thuật ngữ cốt lõi
+## 18. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Scheduler** | Thành phần chọn luồng được chạy trên CPU |
-| **Dispatcher** | Thành phần chuyển CPU sang luồng đã chọn |
-| **Ready queue** | Hàng đợi các luồng sẵn sàng nhưng chưa được cấp CPU |
-| **Priority scheduling** | Lập lịch dựa trên mức ưu tiên của luồng |
-| **Static / dynamic priority** | Ưu tiên ít thay đổi / ưu tiên được điều chỉnh theo trạng thái |
-| **Preemption** | Tạm dừng luồng đang chạy để cấp CPU cho luồng khác |
-| **Non-preemptive scheduling** | Luồng thường tiếp tục đến khi block, yield hoặc kết thúc |
-| **Time slice / quantum** | Khoảng CPU được cấp trong một lượt theo chính sách |
-| **Round Robin** | Luân phiên CPU giữa các luồng cùng mức ưu tiên |
-| **Context switch** | Lưu trạng thái luồng cũ và khôi phục trạng thái luồng mới |
-| **Mode switch** | Chuyển giữa user mode và kernel mode |
-| **Starvation** | Luồng runnable chờ quá lâu vì liên tục bị luồng khác ưu tiên |
-| **Aging** | Tăng ưu tiên hiệu dụng khi luồng chờ lâu |
-| **Priority inversion** | Luồng ưu tiên cao bị trì hoãn gián tiếp bởi luồng ưu tiên thấp giữ tài nguyên |
-| **Priority inheritance** | Tạm nâng ưu tiên luồng giữ khóa để giảm priority inversion |
-| **Priority ceiling** | Giao thức nâng ưu tiên theo mức ceiling của tài nguyên |
-| **WCET** | Thời gian thực thi tệ nhất được phân tích |
-| **RMS / EDF** | Thuật toán lập lịch thời gian thực ưu tiên cố định / deadline sớm nhất |
-| **SCHED_FIFO / SCHED_RR** | Policy realtime FIFO / Round Robin trên Linux |
-| **CPU affinity** | Tập CPU mà luồng được phép chạy |
-| **Load balancing** | Phân phối luồng giữa các CPU để cân bằng tải |
+| **Scheduler** | Component that chooses which thread runs on a CPU |
+| **Dispatcher** | Component that transfers the CPU to the selected thread |
+| **Ready queue** | Queue of threads ready to run but waiting for a CPU |
+| **Priority scheduling** | Scheduling based on thread priority levels |
+| **Static / dynamic priority** | Rarely changing priority / priority adjusted according to state |
+| **Preemption** | Pausing a running thread to give the CPU to another thread |
+| **Non-preemptive scheduling** | A thread generally continues until it blocks, yields, or terminates |
+| **Time slice / quantum** | CPU interval granted in one turn under a policy |
+| **Round Robin** | Rotating the CPU among threads of the same priority |
+| **Context switch** | Saving the old thread's state and restoring the new thread's state |
+| **Mode switch** | Transitioning between user mode and kernel mode |
+| **Starvation** | A runnable thread waiting too long because other threads are continually prioritized |
+| **Aging** | Increasing effective priority when a thread waits for a long time |
+| **Priority inversion** | High-priority thread indirectly delayed by a low-priority thread holding a resource |
+| **Priority inheritance** | Temporarily elevating a lock-holding thread's priority to reduce priority inversion |
+| **Priority ceiling** | Protocol raising priority according to a resource's ceiling level |
+| **WCET** | Analyzed worst-case execution time |
+| **RMS / EDF** | Fixed-priority / earliest-deadline real-time scheduling algorithms |
+| **SCHED_FIFO / SCHED_RR** | FIFO / Round Robin real-time policies on Linux |
+| **CPU affinity** | Set of CPUs on which a thread is permitted to run |
+| **Load balancing** | Distributing threads across CPUs to balance load |
 
-Lập lịch ưu tiên giúp hệ điều hành phân biệt mức quan trọng giữa các luồng, còn preemption cho phép phản hồi nhanh khi công việc ưu tiên cao xuất hiện. Đổi lại, việc ngắt và chuyển luồng tạo overhead; ưu tiên không hợp lý có thể gây starvation hoặc priority inversion. Khi thiết kế ứng dụng, hãy xác định mục tiêu phản hồi/deadline, giữ vùng tới hạn ngắn, chọn policy đúng với hệ điều hành và đo cả thời gian chạy lẫn thời gian chờ. **Một scheduler tốt phải cân bằng mức ưu tiên, fairness, khả năng dự đoán và chi phí chuyển đổi trong workload thực tế.**
+Priority scheduling lets the operating system distinguish importance among threads, while preemption enables rapid response when high-priority work appears. In return, interrupting and switching threads creates overhead; poorly chosen priorities can cause starvation or priority inversion. When designing applications, define responsiveness/deadline goals, keep critical sections short, pick the right policy for the OS, and measure both execution time and waiting time. **A good scheduler must balance priority, fairness, predictability, and switching overhead under realistic workloads.**

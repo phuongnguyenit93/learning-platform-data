@@ -1,27 +1,27 @@
-# Luồng cập nhật với kiểm soát xung đột
+# Update Flow with Conflict Control
 
-Trong ứng dụng quản lý sách, hai thủ thư có thể cùng mở trang chỉnh sửa một cuốn sách. Người thứ nhất cập nhật tên sách và lưu thành công. Một lúc sau, người thứ hai lưu biểu mẫu đã mở từ trước với dữ liệu cũ. Nếu hệ thống cứ ghi bản gửi đến sau cùng, thay đổi của người thứ nhất có thể bị ghi đè mà không ai nhận ra.
+In a book management application, two librarians might open the edit page for the same book at the same time. The first updates the book title and saves successfully. Moments later, the second submits the form opened earlier containing stale data. If the system simply persists whichever write arrives last, the first librarian's changes can be overwritten without anyone noticing.
 
-Đây là **xung đột cập nhật đồng thời** (concurrent update conflict). Ứng dụng MVC cần phát hiện trường hợp dữ liệu người dùng đang sửa đã thay đổi kể từ lúc họ tải biểu mẫu, sau đó phản hồi rõ ràng để người dùng quyết định tải lại hoặc kết hợp thay đổi.
+This is a **concurrent update conflict**. An MVC application needs to detect when the data a user is editing has changed since the form was loaded, and respond clearly so the user can decide whether to reload or merge changes.
 
-Bài học xây dựng luồng cập nhật sách bằng Spring MVC và Spring Data JPA. Ta dùng optimistic locking với trường `@Version`, đưa phiên bản vào form như một concurrency token, kiểm tra dữ liệu cũ trước khi cập nhật và xử lý cả cuộc đua xảy ra ngay trước lúc transaction commit.
+This lesson builds the book update flow using Spring MVC and Spring Data JPA. We use optimistic locking with a `@Version` field, pass the version into the form as a concurrency token, check for stale data before updating, and handle races occurring right before transaction commit.
 
-## 1. Tình huống: hai người cùng sửa một cuốn sách
+## 1. Scenario: Two People Editing the Same Book
 
-Giả sử bản ghi sách có ID `42` và phiên bản hiện tại là `7`.
+Suppose a book record has ID `42` and current version `7`.
 
-1. Thủ thư An mở `/books/42/edit`, nhận dữ liệu sách ở version `7`.
-2. Thủ thư Bình cũng mở cùng trang, nhận version `7`.
-3. An đổi tiêu đề rồi lưu. Database ghi thay đổi và tăng version lên `8`.
-4. Bình vẫn đang giữ form version `7`, đổi tên tác giả rồi lưu.
-5. Nếu server không kiểm tra phiên bản, dữ liệu của Bình có thể ghi đè dữ liệu An vừa cập nhật.
+1. Librarian An opens `/books/42/edit` and receives book data at version `7`.
+2. Librarian Binh also opens the same page and receives version `7`.
+3. An changes the title and saves. The database writes the change and increments version to `8`.
+4. Binh, still holding the version `7` form, edits the author name and saves.
+5. If the server does not check the version, Binh's data can overwrite what An just updated.
 
-Ứng dụng cần nhận ra rằng form của Bình dựa trên một bản dữ liệu cũ. Server nên từ chối cập nhật cũ và hiển thị trạng thái mới nhất để Bình xem lại.
+The application must recognize that Binh's form is based on stale data. The server should reject the stale update and display the latest state for Binh to review.
 
 ```mermaid
 sequenceDiagram
     actor An
-    actor Binh as Bình
+    actor Binh as Binh
     participant MVC as Spring MVC
     participant S as BookApplicationService
     participant DB as Database
@@ -53,26 +53,26 @@ sequenceDiagram
     MVC-->>Binh: HTTP 409 with latest data
 ```
 
-Đây là luồng điển hình. Ngoài tình huống server đọc thấy phiên bản đã cũ, còn một cuộc đua nhỏ hơn: hai request cùng đọc version `7`, cùng vượt qua bước so sánh ở Service, rồi mới cập nhật. Cơ chế optimistic locking của database/JPA sẽ xử lý cuộc đua thứ hai.
+This is the typical flow. Beyond the case where the server reads a version that is already stale, there is a narrower race: two requests both read version `7`, both pass the Service comparison step, and then attempt to update. The database/JPA optimistic locking mechanism handles that second race.
 
-## 2. Phân biệt ghi đè dữ liệu và kiểm soát xung đột
+## 2. Distinguishing Data Overwrites from Conflict Control
 
-Một hệ thống dùng chiến lược *last write wins* chấp nhận lần ghi sau cùng ghi đè dữ liệu trước đó. Cách này đơn giản, nhưng chỉ phù hợp khi ghi đè là hành vi được chấp nhận và dữ liệu không cần bảo toàn các thay đổi đồng thời.
+A system using a *last write wins* strategy allows the latest write to overwrite earlier data. This is simple, but suitable only when overwriting is acceptable and concurrent edits do not need preservation.
 
-Với thông tin thư mục sách như tiêu đề, tác giả, ISBN, năm xuất bản hoặc ghi chú biên mục, việc mất thay đổi âm thầm thường không phù hợp. Kiểm soát xung đột giúp ứng dụng:
+For bibliographic details such as title, author, ISBN, publication year, or cataloging notes, silently losing changes is usually unacceptable. Conflict control helps the application:
 
-- Phát hiện form dựa trên dữ liệu cũ.
-- Bảo toàn cập nhật đã commit trước đó.
-- Cho người dùng biết dữ liệu đã thay đổi.
-- Cho phép người dùng tải lại, so sánh hoặc kết hợp thay đổi một cách có chủ đích.
+- Detect forms based on stale data.
+- Preserve previously committed updates.
+- Inform the user that the data has changed.
+- Allow the user to reload, compare, or deliberately merge changes.
 
-Kiểm soát xung đột không có nghĩa tự động hợp nhất mọi trường. Server không thể tự biết thay đổi nào quan trọng với người dùng. Với một số trường độc lập có thể xây dựng quy tắc merge, nhưng mặc định an toàn là báo xung đột và để người dùng quyết định.
+Conflict control does not mean automatically merging every field. The server cannot know on its own which change matters most to the user. For independent fields, merge policies can be built, but the safe default is reporting a conflict and letting the user decide.
 
-## 3. Optimistic locking với `@Version`
+## 3. Optimistic Locking with `@Version`
 
-Optimistic locking giả định xung đột không xảy ra thường xuyên. Hệ thống không khóa bản ghi trong suốt thời gian người dùng mở form. Thay vào đó, mỗi lần cập nhật sẽ kiểm tra phiên bản mà request đang dựa vào.
+Optimistic locking assumes conflicts are infrequent. The system does not lock records for the entire duration a user has a form open. Instead, each update checks the version on which the request was based.
 
-Với JPA, có thể khai báo trường phiên bản trong entity:
+With JPA, a version field can be declared in the entity:
 
 ```java
 @Entity
@@ -111,9 +111,9 @@ public class Book {
 }
 ```
 
-`@Version` báo cho JPA rằng trường `version` được dùng để phát hiện cập nhật đồng thời. Ứng dụng không tự tăng trường này khi sửa entity; provider sẽ quản lý phiên bản khi ghi thành công.
+`@Version` tells JPA that the `version` field is used to detect concurrent updates. The application does not increment this field manually when editing the entity; the provider manages the version upon successful writes.
 
-Một câu lệnh cập nhật có thể có dạng tương đương:
+An update statement has an equivalent form:
 
 ```sql
 UPDATE books
@@ -121,44 +121,44 @@ SET title = ?, author = ?, isbn = ?, version = 8
 WHERE id = 42 AND version = 7;
 ```
 
-Nếu không có request nào thay đổi bản ghi kể từ lúc entity được đọc, điều kiện `version = 7` khớp và một hàng được cập nhật. Nếu một transaction khác đã tăng version lên `8`, câu lệnh cập nhật theo version `7` không tác động hàng nào. JPA báo lỗi optimistic locking thay vì âm thầm ghi đè.
+If no request modified the record since the entity was read, the `version = 7` predicate matches and one row is updated. If another transaction already bumped the version to `8`, the update targeting version `7` affects zero rows. JPA raises an optimistic locking failure instead of silently overwriting.
 
-Database schema cần có cột version tương ứng. Với ứng dụng dùng migration, hãy thêm cột qua migration và đặt giá trị mặc định ban đầu phù hợp cho các bản ghi hiện có. Không chỉ thêm annotation vào entity rồi giả định schema production đã tự thay đổi.
+The database schema must have the corresponding version column. In applications using migrations, add the column via migration and set an appropriate initial default for existing rows. Do not merely add the annotation to the entity and assume the production schema updates itself.
 
-Ví dụ migration SQL cho bảng đã có dữ liệu:
+Example SQL migration for an existing table:
 
 ```sql
 ALTER TABLE books
     ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 ```
 
-Tên kiểu dữ liệu và cú pháp migration cần điều chỉnh theo hệ quản trị database và công cụ migration của dự án.
+Data type names and migration syntax must be adjusted for your DBMS and migration tool.
 
-## 4. Vì sao chỉ có `@Version` là chưa đủ cho form MVC?
+## 4. Why `@Version` Alone Is Insufficient for MVC Forms
 
-Đây là điểm quan trọng của luồng chỉnh sửa qua trình duyệt.
+This is a critical point for browser-based editing flows.
 
-Giả sử request của Bình gửi form version `7`, nhưng trước khi request đến server, An đã cập nhật bản ghi lên version `8`. Service tải entity hiện tại từ database sẽ nhận được entity version `8`. Nếu Service chỉ sửa entity mới tải bằng dữ liệu cũ trong form rồi lưu, JPA có thể dùng version `8` làm điều kiện cập nhật. Việc ghi sẽ thành công và dữ liệu của An vẫn bị ghi đè.
+Suppose Binh's request submits a form with version `7`, but before the request reaches the server, An updates the record to version `8`. The Service loading the current entity from the database receives an entity at version `8`. If the Service simply mutates that freshly loaded entity with the stale form data and saves it, JPA uses version `8` in its update predicate. The write succeeds, and An's changes are overwritten anyway.
 
-Vì vậy, luồng MVC cần so sánh hai giá trị:
+Therefore, the MVC flow must compare two values:
 
-- `submittedVersion`: version mà trình duyệt nhận khi mở form.
-- `currentVersion`: version hiện tại của entity khi Service tải dữ liệu.
+- `submittedVersion`: the version the browser received when opening the form.
+- `currentVersion`: the entity's current version when the Service loads the record.
 
-Nếu hai giá trị khác nhau, từ chối cập nhật ngay. Sau bước so sánh đó, `@Version` tiếp tục bảo vệ khoảng thời gian từ lúc đọc entity đến lúc transaction ghi/commit.
+If the two values differ, reject the update immediately. After that comparison, `@Version` continues protecting the window between loading the entity and flushing/committing the write transaction.
 
-Hai lớp bảo vệ giải quyết hai tình huống khác nhau:
+The two protection layers address two distinct scenarios:
 
-| Cơ chế | Phát hiện trường hợp nào? |
+| Mechanism | Scenario Detected |
 |---|---|
-| So sánh version trong Service | Form đã cũ trước khi request cập nhật bắt đầu |
-| JPA `@Version` khi flush/commit | Một transaction khác cập nhật sau lần đọc hiện tại nhưng trước khi transaction này ghi thành công |
+| Version comparison in Service | The form was already stale before the update request started |
+| JPA `@Version` at flush/commit | Another transaction updated after the current read but before this transaction succeeded |
 
-Nếu bỏ bước so sánh version được gửi từ form, ứng dụng vẫn có thể gặp lost update dù entity đã khai báo `@Version`.
+If you omit comparing the version submitted from the form, the application can still suffer lost updates even with `@Version` declared on the entity.
 
-## 5. Form object và command cho thao tác cập nhật
+## 5. Form Object and Command for Update Operations
 
-Không bind request trực tiếp vào entity `Book`. Entity có thể chứa trường nội bộ, trạng thái nghiệp vụ hoặc thuộc tính mà người dùng không được quyền thay đổi. Dùng form object cho dữ liệu giao diện và command cho ý định nghiệp vụ.
+Do not bind requests directly into the `Book` entity. Entities may hold internal fields, business states, or attributes users have no right to modify. Use a form object for UI data and a command for business intent.
 
 Form object:
 
@@ -168,16 +168,16 @@ public class UpdateBookForm {
     @Min(0)
     private Long version;
 
-    @NotBlank(message = "Tên sách không được để trống.")
-    @Size(max = 200, message = "Tên sách tối đa 200 ký tự.")
+    @NotBlank(message = "Book title must not be blank.")
+    @Size(max = 200, message = "Book title must be at most 200 characters.")
     private String title;
 
-    @NotBlank(message = "Tác giả không được để trống.")
-    @Size(max = 160, message = "Tên tác giả tối đa 160 ký tự.")
+    @NotBlank(message = "Author must not be blank.")
+    @Size(max = 160, message = "Author name must be at most 160 characters.")
     private String author;
 
-    @NotBlank(message = "ISBN không được để trống.")
-    @Size(max = 20, message = "ISBN tối đa 20 ký tự.")
+    @NotBlank(message = "ISBN must not be blank.")
+    @Size(max = 20, message = "ISBN must be at most 20 characters.")
     private String isbn;
 
     public Long getVersion() { return version; }
@@ -202,22 +202,22 @@ public record UpdateBookCommand(
 }
 ```
 
-Trong form object, `version` dùng kiểu `Long` kèm `@NotNull`. Nếu dùng `long` nguyên thủy, một request thiếu trường version có thể bị bind thành `0`; với bản ghi đang ở version `0`, token bị thiếu có thể vô tình vượt qua bước so sánh. Kiểu nullable giúp validation phát hiện request không gửi token.
+In the form object, `version` uses `Long` with `@NotNull`. If primitive `long` were used, a request missing the version field could bind as `0`; for a record still at version `0`, a missing token could accidentally pass comparison. The nullable type lets validation catch requests that omit the token.
 
-Form object phục vụ binding và validation ở ranh giới web. Command diễn đạt dữ liệu mà use case cập nhật sách cần nhận. `version` trong command là concurrency token để kiểm tra bản dữ liệu mà người dùng đã sửa.
+The form object handles web-boundary binding and validation. The command expresses the data the update-book use case needs. `version` in the command is the concurrency token verifying which snapshot the user edited.
 
-Giá trị version do client gửi không phải dữ liệu đáng tin cậy để cấp quyền. Người dùng có thể sửa trường hidden, nên concurrency token này không phải chữ ký số hay cơ chế chống giả mạo. Nó chủ yếu phát hiện form cũ trong luồng sử dụng bình thường; nó không ngăn một client cố ý thay version thành giá trị mới nhất để ghi đè. Server vẫn phải xác thực người dùng, kiểm tra quyền sửa đúng cuốn sách và chỉ cho phép cập nhật các trường nằm trong hợp đồng. Nếu nghiệp vụ cần chứng minh token đúng là phiên bản server đã phát cho một form cụ thể, có thể ký token bằng HMAC hoặc lưu trạng thái form phía server; vẫn phải giữ kiểm tra quyền độc lập. Biết version hiện tại không có nghĩa là được phép cập nhật.
+A client-submitted version value is not trusted input for authorization. Users can edit hidden fields, so this concurrency token is neither a digital signature nor an anti-tampering mechanism. It primarily detects stale forms during normal usage; it does not stop a malicious client from forging the latest version to overwrite. The server must still authenticate the user, verify permission to edit that exact book, and restrict updates to fields in the contract. If the business needs proof that a token matches the exact version issued for a specific form, sign the token with HMAC or store form state server-side; independent permission checks are still required. Knowing the current version does not imply permission to update.
 
-## 6. Repository và truy vấn lấy dữ liệu chỉnh sửa
+## 6. Repository and Query to Fetch Edit Data
 
-Repository có thể dùng Spring Data JPA:
+The repository can use Spring Data JPA:
 
 ```java
 public interface BookRepository extends JpaRepository<Book, Long> {
 }
 ```
 
-Service trả form dữ liệu từ entity:
+The Service populates form data from the entity:
 
 ```java
 @Service
@@ -232,7 +232,7 @@ public class BookApplicationService {
         this.accessPolicy = accessPolicy;
     }
 
-    // Phương thức update ở phần tiếp theo thuộc cùng service này.
+    // The update method in the next section belongs to this same service.
 
     @Transactional(readOnly = true)
     public UpdateBookForm getEditForm(long bookId, long actorId) {
@@ -250,11 +250,11 @@ public class BookApplicationService {
 }
 ```
 
-Trong ứng dụng lớn, có thể dùng một `BookEditView` immutable thay vì tái sử dụng form class cho dữ liệu GET. Ví dụ dùng cùng `UpdateBookForm` để tập trung vào luồng. Dù chọn kiểu nào, chỉ đưa các trường cần hiển thị và token phiên bản vào Model.
+In a large application, an immutable `BookEditView` can be used instead of reusing the form class for GET data. This example reuses `UpdateBookForm` to keep focus on the flow. Whichever type you choose, put only displayable fields and the version token into the Model.
 
-## 7. Service kiểm tra bản gửi lên và cập nhật entity
+## 7. Service Verifies Submitted Version and Updates Entity
 
-Service tải entity trong transaction, kiểm tra quyền, so sánh version được gửi từ form rồi mới áp dụng thay đổi:
+The Service loads the entity inside a transaction, checks permissions, compares the version submitted from the form, and then applies changes:
 
 ```java
 @Transactional
@@ -275,7 +275,7 @@ public void update(long bookId, long actorId, UpdateBookCommand command) {
 }
 ```
 
-Exception miền có thể được định nghĩa đơn giản:
+The domain exception can be defined simply:
 
 ```java
 public class BookConflictException extends RuntimeException {
@@ -285,15 +285,15 @@ public class BookConflictException extends RuntimeException {
 }
 ```
 
-Đoạn mã là một phương thức trong `BookApplicationService` ở phần trước. Entity được quản lý trong persistence context, nên JPA dirty checking sẽ phát hiện thay đổi. Khi transaction flush/commit, `@Version` bảo vệ trường hợp có request khác cập nhật sau bước so sánh.
+This snippet is a method in `BookApplicationService` from the previous section. The entity is managed in the persistence context, so JPA dirty checking detects changes. When the transaction flushes/commits, `@Version` guards against another request updating after the comparison step.
 
-Nếu ứng dụng dùng repository không có dirty checking, Service cần gọi thao tác lưu tương ứng. Nếu dùng bulk update JPQL hoặc SQL trực tiếp, phải tự đưa version vào điều kiện `WHERE`, tăng version và kiểm tra số hàng bị cập nhật; bulk update thường bỏ qua cơ chế quản lý version tự động của entity.
+If the application uses a repository without dirty checking, the Service must invoke the corresponding save operation. If using JPQL bulk updates or direct SQL, you must include the version in the `WHERE` clause, increment the version, and check the updated row count yourself; bulk updates typically bypass automatic entity version management.
 
-Không gọi API ngoài hoặc gửi email trực tiếp trong transaction cập nhật chỉ vì muốn hoàn thành tất cả trong một phương thức. Nếu cần phát thông báo sau cập nhật, có thể ghi outbox event trong cùng transaction rồi xử lý riêng sau commit.
+Do not call external APIs or send emails directly inside the update transaction just to finish everything in one method. If notifications are needed after an update, write an outbox event in the same transaction and process it separately after commit.
 
-## 8. Controller điều phối GET form và POST update
+## 8. Controller Coordinating GET Form and POST Update
 
-Controller giữ trách nhiệm HTTP: lấy actor, bind form, kiểm tra validation, gọi use case và chọn trang hoặc redirect.
+The Controller holds HTTP responsibilities: retrieve the actor, bind the form, check validation, invoke the use case, and choose the page or redirect.
 
 ```java
 @Controller
@@ -353,7 +353,7 @@ public class BookController {
 }
 ```
 
-Các import quan trọng trong ví dụ:
+Important imports in the example:
 
 ```java
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -364,26 +364,26 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.ModelAndView;
 ```
 
-`BindingResult` được đặt ngay sau tham số form để Spring gắn lỗi binding/validation vào đúng object. Khi validation thất bại, Controller trả lại form cùng dữ liệu người dùng vừa nhập. Khi xung đột xảy ra, trang riêng nhận cả dữ liệu đã gửi và dữ liệu mới nhất để người dùng so sánh.
+`BindingResult` is placed right after the form parameter so Spring attaches binding/validation errors to the right object. When validation fails, the Controller returns the form with the user's entered data. When a conflict occurs, a dedicated page receives both the submitted data and the latest data so the user can compare.
 
-Trong Spring, lỗi optimistic locking có thể được ném khi flush hoặc commit transaction, tức là sau khi thân phương thức Service đã chạy xong. Vì lời gọi qua Spring transaction proxy chỉ trả về sau khi transaction interceptor hoàn tất commit, Controller có thể bắt exception phát sinh ở ranh giới lời gọi này. Nếu có transaction bao ngoài Controller hoặc một tầng gọi khác, cần đặt xử lý xung đột ở nơi thực sự nhận exception commit.
+In Spring, optimistic locking errors can be thrown at transaction flush or commit—that is, after the Service method body finishes running. Because calls through a Spring transaction proxy return only after the transaction interceptor finishes committing, the Controller can catch exceptions raised at this call boundary. If an outer transaction wraps the Controller or another caller layer, place conflict handling where the commit exception actually surfaces.
 
-`ObjectOptimisticLockingFailureException` là loại exception Spring thường dùng khi dịch lỗi optimistic locking từ persistence provider. Tùy cấu hình và loại thao tác, ứng dụng cũng có thể cần ánh xạ các exception optimistic locking khác về cùng một lỗi miền `409 Conflict`.
+`ObjectOptimisticLockingFailureException` is the exception Spring commonly uses to translate optimistic locking failures from the persistence provider. Depending on configuration and operation types, the application may also need to map other optimistic locking exceptions to the same `409 Conflict` domain error.
 
-## 9. Template gửi version về server
+## 9. Template Sending Version Back to the Server
 
-Template `templates/books/edit.html` dùng `th:object` và `th:field` để binding form. Trường version là hidden input:
+The `templates/books/edit.html` template uses `th:object` and `th:field` for form binding. The version field is a hidden input:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Chỉnh sửa sách</title>
+    <title>Edit Book</title>
 </head>
 <body>
 <main>
-    <h1>Chỉnh sửa sách</h1>
+    <h1>Edit Book</h1>
 
     <form th:action="@{/books/{id}(id=${bookId})}"
           th:object="${form}"
@@ -391,11 +391,11 @@ Template `templates/books/edit.html` dùng `th:object` và `th:field` để bind
 
         <input type="hidden" th:field="*{version}">
 
-        <label for="title">Tên sách</label>
+        <label for="title">Book Title</label>
         <input id="title" type="text" th:field="*{title}">
         <p th:if="${#fields.hasErrors('title')}" th:errors="*{title}"></p>
 
-        <label for="author">Tác giả</label>
+        <label for="author">Author</label>
         <input id="author" type="text" th:field="*{author}">
         <p th:if="${#fields.hasErrors('author')}" th:errors="*{author}"></p>
 
@@ -403,89 +403,89 @@ Template `templates/books/edit.html` dùng `th:object` và `th:field` để bind
         <input id="isbn" type="text" th:field="*{isbn}">
         <p th:if="${#fields.hasErrors('isbn')}" th:errors="*{isbn}"></p>
 
-        <button type="submit">Lưu thay đổi</button>
+        <button type="submit">Save Changes</button>
     </form>
 </main>
 </body>
 </html>
 ```
 
-Hidden field không hiển thị cho người dùng nhưng được gửi trong POST. Nó không phải bí mật và không có tác dụng chống giả mạo. Vai trò của nó chỉ là mang version mà form đã đọc đến server.
+The hidden field is not visible to the user, yet it is submitted in the POST. It is not a secret and provides no anti-tampering protection. Its sole role is carrying the version the form read back to the server.
 
-Nếu Spring Security bật CSRF, form POST cũng phải gửi CSRF token. Thymeleaf/Spring Security có thể tự thêm token trong một số cấu hình tích hợp; nếu không, thêm hidden field `_csrf` theo cấu hình ứng dụng. Không dùng version token thay cho CSRF token: hai token giải quyết hai vấn đề khác nhau.
+If Spring Security enables CSRF, the POST form must also submit a CSRF token. Thymeleaf/Spring Security may add the token automatically in some integrated setups; otherwise, add a hidden `_csrf` field per application configuration. Never use the version token in place of a CSRF token: the two tokens solve two different problems.
 
-## 10. Trang phản hồi khi có xung đột
+## 10. Conflict Response Page
 
-Trang `templates/books/edit-conflict.html` cần nói rõ điều gì đã xảy ra và đưa ra lựa chọn an toàn. Ví dụ:
+The `templates/books/edit-conflict.html` page should clearly explain what happened and offer safe choices. For example:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Dữ liệu sách đã thay đổi</title>
+    <title>Book Data Changed</title>
 </head>
 <body>
 <main>
-    <h1>Không thể lưu thay đổi</h1>
+    <h1>Unable to Save Changes</h1>
     <p>
-        Một người dùng khác đã cập nhật cuốn sách sau khi bạn mở biểu mẫu.
-        Thay đổi vừa gửi chưa được lưu.
+        Another user updated this book after you opened the form.
+        Your submitted changes were not saved.
     </p>
 
     <section>
-        <h2>Dữ liệu bạn vừa gửi</h2>
+        <h2>Data You Submitted</h2>
         <dl>
-            <dt>Tên sách</dt>
-            <dd th:text="${submitted.title}">Tên sách đã nhập</dd>
-            <dt>Tác giả</dt>
-            <dd th:text="${submitted.author}">Tác giả đã nhập</dd>
+            <dt>Book Title</dt>
+            <dd th:text="${submitted.title}">Submitted title</dd>
+            <dt>Author</dt>
+            <dd th:text="${submitted.author}">Submitted author</dd>
             <dt>ISBN</dt>
-            <dd th:text="${submitted.isbn}">ISBN đã nhập</dd>
+            <dd th:text="${submitted.isbn}">Submitted ISBN</dd>
         </dl>
     </section>
 
     <section>
-        <h2>Dữ liệu mới nhất</h2>
+        <h2>Latest Data</h2>
         <dl>
-            <dt>Tên sách</dt>
-            <dd th:text="${latest.title}">Tên sách hiện tại</dd>
-            <dt>Tác giả</dt>
-            <dd th:text="${latest.author}">Tác giả hiện tại</dd>
+            <dt>Book Title</dt>
+            <dd th:text="${latest.title}">Current title</dd>
+            <dt>Author</dt>
+            <dd th:text="${latest.author}">Current author</dd>
             <dt>ISBN</dt>
-            <dd th:text="${latest.isbn}">ISBN hiện tại</dd>
+            <dd th:text="${latest.isbn}">Current ISBN</dd>
         </dl>
     </section>
 
-    <a th:href="@{/books/{id}/edit(id=${bookId})}">Tải lại biểu mẫu mới nhất</a>
-    <a th:href="@{/books/{id}(id=${bookId})}">Quay lại chi tiết sách</a>
+    <a th:href="@{/books/{id}/edit(id=${bookId})}">Reload latest form</a>
+    <a th:href="@{/books/{id}(id=${bookId})}">Back to book details</a>
 </main>
 </body>
 </html>
 ```
 
-Trang xung đột có thể cho người dùng xem phần đã gửi và bản mới nhất. Với dữ liệu phức tạp, giao diện có thể hiển thị so sánh từng trường và cho phép sao chép thủ công các thay đổi cần giữ. Nếu người dùng chọn tải lại form, server phải cấp version mới nhất.
+The conflict page can let users view both what they submitted and the latest version. For complex data, the UI can display field-by-field diffs and allow manually copying changes to keep. When the user chooses to reload the form, the server must issue the latest version.
 
-Không nên tự động đổi hidden version cũ thành version mới rồi gửi lại toàn bộ dữ liệu cũ. Làm như vậy sẽ bỏ qua kiểm soát xung đột và quay lại hành vi ghi đè âm thầm.
+Do not automatically replace the old hidden version with the new version and re-submit all stale data. Doing so bypasses conflict control and reverts to silent overwriting.
 
-## 11. Vì sao phải xử lý cả lỗi ở thời điểm commit?
+## 11. Why Must Commit-Time Errors Also Be Handled?
 
-Kiểm tra `book.getVersion() == command.version()` bảo vệ trường hợp dữ liệu đã cũ trước khi Service tải entity. Nhưng có thể xảy ra lịch trình sau:
+Checking `book.getVersion() == command.version()` protects against data that became stale before the Service loaded the entity. However, the following schedule can still occur:
 
-1. Request A tải version `7`.
-2. Request B tải version `7`.
-3. Cả A và B đều so sánh form version `7` với entity version `7`, nên đều vượt qua.
-4. A flush và commit, database tăng version thành `8`.
-5. B flush với điều kiện version `7`; database không cập nhật hàng nào.
-6. JPA ném optimistic locking exception; transaction B rollback.
+1. Request A loads version `7`.
+2. Request B loads version `7`.
+3. Both A and B compare form version `7` against entity version `7`, so both pass.
+4. A flushes and commits; the database increments version to `8`.
+5. B flushes with predicate version `7`; the database updates zero rows.
+6. JPA throws an optimistic locking exception; transaction B rolls back.
 
-Đó là lý do cần cả kiểm tra version đầu vào lẫn `@Version` của JPA. Chỉ kiểm tra ở Service mà không dùng version locking trong persistence vẫn có race condition giữa bước đọc và ghi.
+That is why both the input version check and JPA `@Version` are needed. Checking only in the Service without version locking in persistence still leaves a race condition between reading and writing.
 
-Trong môi trường có transaction lồng nhau, cần xem xét nơi exception thực sự xuất hiện. Nếu Service được gọi bên trong transaction lớn hơn, commit có thể diễn ra ở caller chứ không phải tại ranh giới Service. Xử lý lỗi nên đặt ở ranh giới hoàn tất transaction hoặc dùng exception handler thống nhất cho toàn ứng dụng.
+In environments with nested transactions, consider where the exception actually arises. If the Service is called inside a larger transaction, commit may happen at the caller rather than at the Service boundary. Error handling should sit at the transaction completion boundary or use a unified application-wide exception handler.
 
-## 12. API cũng cần phản hồi xung đột rõ ràng
+## 12. APIs Also Need Clear Conflict Responses
 
-Nếu cùng use case được cung cấp qua REST API, server có thể trả `409 Conflict` cùng mã lỗi ổn định. Ví dụ:
+If the same use case is exposed through a REST API, the server can return `409 Conflict` with a stable error code. For example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -493,18 +493,18 @@ Content-Type: application/problem+json
 
 {
   "type": "https://example.com/problems/book-version-conflict",
-  "title": "Dữ liệu sách đã thay đổi",
+  "title": "Book data has changed",
   "status": 409,
   "code": "BOOK_VERSION_CONFLICT",
-  "detail": "Hãy tải lại dữ liệu trước khi lưu thay đổi."
+  "detail": "Please reload the data before saving changes."
 }
 ```
 
-Client có thể hiển thị thông báo, tải lại representation mới nhất hoặc mở giao diện so sánh. Không nên trả `200 OK` cho một cập nhật đã bị từ chối vì xung đột; client cần biết thao tác chưa thành công.
+The client can show a message, reload the latest representation, or open a comparison UI. Do not return `200 OK` for an update rejected due to conflict; the client needs to know the operation did not succeed.
 
-Với REST, một lựa chọn khác là dùng HTTP conditional request: server trả `ETag` đại diện cho version và client gửi `If-Match` khi cập nhật. Nếu representation đã thay đổi, server trả `412 Precondition Failed`. Cách này đưa concurrency token vào HTTP protocol thay vì body JSON.
+With REST, another option is HTTP conditional requests: the server returns an `ETag` representing the version and the client sends `If-Match` when updating. If the representation has changed, the server returns `412 Precondition Failed`. This puts the concurrency token in the HTTP protocol rather than the JSON body.
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/books/42
@@ -516,7 +516,7 @@ ETag: "book-42-v7"
 Content-Type: application/json
 ```
 
-Client gửi điều kiện khi cập nhật:
+The client sends the condition when updating:
 
 ```http
 PUT /api/books/42
@@ -524,19 +524,19 @@ If-Match: "book-42-v7"
 Content-Type: application/json
 
 {
-  "title": "Thiết kế phần mềm",
-  "author": "Nguyễn An",
+  "title": "Software Design",
+  "author": "Nguyen An",
   "isbn": "9780000000000"
 }
 ```
 
-Nếu ETag không còn khớp, server trả `412 Precondition Failed`. `409 Conflict` thường phù hợp với xung đột nghiệp vụ tổng quát; `412` phù hợp khi điều kiện HTTP như `If-Match` không được đáp ứng. Hãy chọn một hợp đồng nhất quán và mô tả rõ cho client.
+If the ETag no longer matches, the server returns `412 Precondition Failed`. `409 Conflict` generally fits broader business conflicts; `412` fits when HTTP preconditions like `If-Match` are unmet. Choose one consistent contract and document it clearly for clients.
 
-## 13. Optimistic locking hay pessimistic locking?
+## 13. Optimistic Locking vs. Pessimistic Locking
 
-Optimistic locking không giữ khóa ghi trong toàn bộ thời gian người dùng mở form. Nó phù hợp khi xung đột ít xảy ra và muốn nhiều người đọc/sửa song song.
+Optimistic locking does not hold write locks for the entire time a user keeps a form open. It fits when conflicts are rare and many users read/edit concurrently.
 
-Pessimistic locking yêu cầu database khóa bản ghi trong một transaction để ngăn transaction khác cập nhật đồng thời. Ví dụ với Spring Data JPA:
+Pessimistic locking asks the database to lock the record within a transaction to block other transactions from updating concurrently. Example with Spring Data JPA:
 
 ```java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -544,43 +544,43 @@ Pessimistic locking yêu cầu database khóa bản ghi trong một transaction 
 Optional<Book> findForUpdate(@Param("id") long id);
 ```
 
-Đây là phương thức bổ sung vào `BookRepository` đã khai báo ở phần trước; cần gọi nó bên trong transaction đang hoạt động.
+This is an additional method on `BookRepository` declared earlier; it must be called inside an active transaction.
 
-Pessimistic lock có thể phù hợp khi xung đột thường xuyên, thao tác ngắn và cần tuần tự hóa cập nhật. Nhưng không nên giữ khóa trong suốt thời gian người dùng suy nghĩ hoặc nhập form. Giữ transaction mở qua nhiều phút sẽ làm tăng thời gian khóa, nguy cơ deadlock và giảm khả năng phục vụ request khác.
+Pessimistic locking can fit when conflicts are frequent, operations are short, and updates must be serialized. However, do not hold locks while users think or fill out forms. Keeping transactions open for minutes increases lock duration, deadlock risk, and degrades throughput for other requests.
 
-| Tiêu chí | Optimistic locking | Pessimistic locking |
+| Criterion | Optimistic locking | Pessimistic locking |
 |---|---|---|
-| Cách phát hiện/xử lý | So sánh version lúc ghi | Khóa bản ghi trong transaction |
-| Phù hợp | Xung đột hiếm, nhiều lượt đọc | Tranh chấp cao, thao tác ngắn |
-| Khi xung đột | Một transaction thất bại và cần xử lý lại | Transaction khác phải chờ hoặc bị timeout |
-| Chi phí | Ít khóa, cần xử lý lỗi optimistic | Có thể chặn request, cần quản lý lock timeout/deadlock |
-| Form mở lâu | Phù hợp vì không giữ khóa khi người dùng nhập | Không phù hợp để khóa từ lúc mở form |
+| Detection/handling | Compare version at write time | Lock record during transaction |
+| Best suited for | Rare conflicts, read-heavy workloads | High contention, short operations |
+| On conflict | One transaction fails and must be handled | Other transactions wait or time out |
+| Cost | Minimal locking, requires optimistic error handling | Can block requests, requires lock timeout/deadlock handling |
+| Long-lived forms | Suitable since no locks held during editing | Unsuitable to lock from form open |
 
-Với màn hình quản lý sách, optimistic locking thường là lựa chọn tự nhiên: người dùng có thể mở form trong thời gian dài và chỉ cần kiểm tra version khi lưu.
+For book management screens, optimistic locking is usually the natural choice: users may keep forms open for long periods and only need version verification upon saving.
 
-## 14. Không tự động retry một cập nhật đã lỗi version
+## 14. Do Not Automatically Retry a Version-Failed Update
 
-Khi optimistic locking thất bại, một số thao tác backend có thể được retry nếu có thể tải lại trạng thái và tính toán lại kết quả an toàn. Nhưng với biểu mẫu do người dùng nhập, retry tự động bằng dữ liệu cũ thường không đúng.
+When optimistic locking fails, some backend operations can be retried if state can be reloaded and results safely recomputed. For user-submitted forms, automatically retrying with stale data is usually wrong.
 
-Ví dụ, Bình gửi tiêu đề và tác giả dựa trên version `7`. Nếu server tự tải version `8`, thay version trong command rồi ghi lại các trường cũ, nó đã bỏ qua ý định của An và ghi đè dữ liệu mới.
+For example, Binh submitted a title and author based on version `7`. If the server automatically loads version `8`, swaps the version in the command, and writes the stale fields, it ignores An's intent and overwrites the newer data.
 
-Thay vào đó:
+Instead:
 
-- Trả xung đột cho người dùng.
-- Hiển thị bản gửi lên và bản mới nhất.
-- Cho phép người dùng chọn tải lại hoặc hợp nhất thủ công.
-- Nếu có quy tắc merge tự động, chỉ áp dụng cho trường độc lập và có chính sách rõ ràng.
-- Ghi nhận hành động cuối cùng bằng một request mới với version mới nhất.
+- Return the conflict to the user.
+- Display both the submitted version and the latest version.
+- Allow the user to reload or merge manually.
+- If automatic merge rules exist, apply them only to independent fields with an explicit policy.
+- Record the final action as a new request using the latest version.
 
-Không nhầm retry với idempotency. Idempotency bảo vệ việc gửi lặp cùng một yêu cầu; optimistic locking bảo vệ khỏi cập nhật dựa trên trạng thái cũ. Hai vấn đề có thể cùng xuất hiện trong một API.
+Do not confuse retry with idempotency. Idempotency protects against duplicate submissions of the same request; optimistic locking protects against updates based on stale state. Both concerns can coexist in the same API.
 
-## 15. Kiểm thử luồng cập nhật và xung đột
+## 15. Testing the Update and Conflict Flow
 
-Một bộ test tốt cần kiểm tra cả trường hợp cập nhật bình thường, form đã cũ trước khi gửi và cuộc đua xảy ra trong lúc hai transaction cùng cập nhật.
+A solid test suite must cover normal updates, forms already stale before submission, and races occurring while two transactions update concurrently.
 
-### Unit test cho kiểm tra version cũ
+### Unit Test for Stale Version Check
 
-Có thể kiểm tra Service từ chối command có version không khớp:
+Verify that the Service rejects commands with a mismatched version:
 
 ```java
 @Test
@@ -589,42 +589,42 @@ void rejectsCommandBasedOnOldVersion() {
     given(bookRepository.findById(42L)).willReturn(Optional.of(book));
 
     UpdateBookCommand staleCommand = new UpdateBookCommand(
-            7L, "Tên mới", "Tác giả mới", "9780000000000");
+            7L, "New Title", "New Author", "9780000000000");
 
     assertThatThrownBy(() -> service.update(42L, 10L, staleCommand))
             .isInstanceOf(BookConflictException.class);
 
-    assertThat(book.getTitle()).isNotEqualTo("Tên mới");
+    assertThat(book.getTitle()).isNotEqualTo("New Title");
     then(bookRepository).should().findById(42L);
 }
 ```
 
-`bookWithVersion` là fixture tạo entity có version được kiểm soát trong test. Trong JPA thực tế, trường version do provider quản lý; test unit có thể dùng fixture hoặc factory chuyên dụng, còn test tích hợp phải xác nhận version thật trong database.
+`bookWithVersion` is a fixture creating an entity with a controlled version in tests. In real JPA, version fields are provider-managed; unit tests can use specialized fixtures or factories, while integration tests must verify real database versions.
 
-### MVC test cho response xung đột
+### MVC Test for Conflict Response
 
-Mock Service ném `BookConflictException` để kiểm tra Controller trả trang xung đột và status `409`:
+Mock the Service to throw `BookConflictException` to verify the Controller returns the conflict page and status `409`:
 
 ```java
 mockMvc.perform(post("/books/{id}", 42L)
         .with(user("librarian"))
         .with(csrf())
         .param("version", "7")
-        .param("title", "Tên sách đã sửa")
-        .param("author", "Tác giả")
+        .param("title", "Edited Book Title")
+        .param("author", "Author")
         .param("isbn", "9780000000000"))
     .andExpect(status().isConflict())
     .andExpect(view().name("books/edit-conflict"))
     .andExpect(model().attributeExists("submitted", "latest"));
 ```
 
-Test cần cấu hình principal phù hợp với `AppUserPrincipal` của ứng dụng. `.with(user("librarian"))` chỉ phù hợp nếu Controller dùng principal mặc định hoặc cấu hình test đã chuyển đổi đúng kiểu. Trong ứng dụng thực tế có thể dùng `@WithUserDetails` hoặc custom security test support. CSRF token được gửi vì đây là POST dùng session/cookie security.
+Tests must configure a principal compatible with the application's `AppUserPrincipal`. `.with(user("librarian"))` works only if the Controller uses a default principal or test setup maps to the expected type. In real applications, use `@WithUserDetails` or custom security test support. The CSRF token is included because this is a POST using session/cookie security.
 
-### Integration test cho optimistic locking thật
+### Integration Test for Real Optimistic Locking
 
-Unit test không chứng minh JPA tạo câu lệnh có version predicate. Hãy có integration test dùng database tương thích production và hai bản entity được tải trong hai persistence context/transaction độc lập.
+Unit tests do not prove JPA generates statements with a version predicate. Include integration tests using a production-compatible database and two entity copies loaded in two independent persistence contexts/transactions.
 
-Ví dụ khung với `TransactionTemplate`:
+Skeleton example with `TransactionTemplate`:
 
 ```java
 Book firstCopy = transactionTemplate.execute(status ->
@@ -634,61 +634,61 @@ Book secondCopy = transactionTemplate.execute(status ->
         bookRepository.findById(bookId).orElseThrow());
 
 transactionTemplate.executeWithoutResult(status -> {
-    firstCopy.updateDetails("Tên do An sửa", "Tác giả", "9780000000000");
+    firstCopy.updateDetails("Title edited by An", "Author", "9780000000000");
     bookRepository.save(firstCopy);
     bookRepository.flush();
 });
 
 assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-    secondCopy.updateDetails("Tên do Bình sửa", "Tác giả", "9780000000000");
+    secondCopy.updateDetails("Title edited by Binh", "Author", "9780000000000");
     bookRepository.save(secondCopy);
     bookRepository.flush();
 })).isInstanceOf(OptimisticLockingFailureException.class);
 ```
 
-Đây là khung kiểm thử; cần cấu hình `TransactionTemplate` dùng transaction manager của test và bảo đảm test không bị bao bởi một transaction ngoài làm hai lần đọc dùng chung persistence context. Sau khi lần ghi thứ nhất commit, lần ghi thứ hai dùng version cũ phải thất bại. Kiểm tra database cuối cùng vẫn chứa thay đổi của An.
+This is a test skeleton; configure `TransactionTemplate` with the test transaction manager and ensure the test is not wrapped in an outer transaction causing both reads to share the same persistence context. After the first write commits, the second write using the stale version must fail. Verify that the database still retains An's changes.
 
-### Các trường hợp nên có trong bộ test
+### Cases to Include in the Test Suite
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Result to Verify |
 |---|---|
-| Form version hiện tại | Cập nhật thành công, version tăng |
-| Form version cũ trước khi POST | Service từ chối, không đổi dữ liệu |
-| Hai transaction cùng đọc một version | Chỉ một transaction commit thành công |
-| Form thiếu tiêu đề | Validation trả form, không cập nhật |
-| Người dùng không có quyền sửa | Request bị từ chối, không lộ dữ liệu ngoài phạm vi |
-| Sách đã bị xóa | Trả `404` hoặc kết quả theo hợp đồng ứng dụng |
-| Request gửi version giả | Không vượt qua kiểm tra quyền hoặc kiểm tra version |
-| Cập nhật thành công rồi refresh browser | PRG tránh gửi lại POST ngoài ý muốn |
+| Form with current version | Update succeeds, version increments |
+| Form stale before POST | Service rejects, data unchanged |
+| Two transactions read same version | Only one transaction commits successfully |
+| Form missing title | Validation returns form, no update |
+| User lacks edit permission | Request rejected, no out-of-scope data leaked |
+| Book deleted | Returns `404` or result per application contract |
+| Request sends forged version | Does not bypass permission or version checks |
+| Browser refresh after successful update | PRG prevents accidental POST resubmission |
 
-## 16. Những lỗi thường gặp khi kiểm soát cập nhật đồng thời
+## 16. Common Mistakes in Concurrent Update Control
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ khai báo `@Version`, không gửi/so sánh version của form | Dữ liệu form cũ có thể ghi đè entity vừa được tải ở version mới | Gửi concurrency token và so sánh với entity hiện tại |
-| Tự tăng version trong Controller hoặc Service | Xung đột với cơ chế quản lý version của JPA | Để persistence provider quản lý `@Version` |
-| Bind request trực tiếp vào entity | Mass assignment và thay đổi trường ngoài ý muốn | Dùng Form/DTO/Command có allowlist trường |
-| Bắt lỗi optimistic locking nhưng trả `200 OK` | Client tưởng cập nhật đã thành công | Trả trang xung đột hoặc status `409`/`412` theo hợp đồng |
-| Tự động đổi version cũ thành version mới rồi lưu lại | Vô hiệu hóa kiểm soát xung đột | Yêu cầu người dùng xem lại và gửi request mới |
-| Chỉ test bằng mock repository | Không kiểm tra version predicate thực tế | Bổ sung integration test với JPA và database |
-| Dùng pessimistic lock khi người dùng mở form | Giữ khóa lâu, gây chặn và deadlock | Dùng optimistic locking cho form mở lâu |
-| Dùng `@Version` nhưng bulk update không cập nhật version | Bỏ qua cơ chế kiểm soát của entity | Tự thêm version predicate, tăng version và kiểm tra row count |
-| Coi version là bằng chứng phân quyền | Người dùng có thể giả mạo version | Kiểm tra authentication và authorization độc lập |
+| Declaring `@Version` only, without sending/comparing form version | Stale form data can overwrite a newly loaded entity version | Send concurrency token and compare with current entity |
+| Manually incrementing version in Controller or Service | Conflicts with JPA version management | Let the persistence provider manage `@Version` |
+| Binding request directly to entity | Mass assignment and unintended field changes | Use allowlisted Form/DTO/Command |
+| Catching optimistic locking error but returning `200 OK` | Client thinks update succeeded | Return conflict page or `409`/`412` status per contract |
+| Automatically swapping stale version for latest version and saving | Defeats conflict control | Ask user to review and submit a new request |
+| Testing only with mocked repositories | Does not verify real version predicates | Add integration tests with JPA and database |
+| Using pessimistic locks while users keep forms open | Holds locks long, causing blocking and deadlocks | Use optimistic locking for long-lived forms |
+| Using `@Version` while bulk updates skip version updates | Bypasses entity concurrency checks | Add version predicate, increment version, and check row count manually |
+| Treating version as authorization proof | Users can forge versions | Check authentication and authorization independently |
 
-## 17. Quy trình triển khai luồng cập nhật có kiểm soát xung đột
+## 17. Process for Implementing an Update Flow with Conflict Control
 
-Khi xây dựng màn hình chỉnh sửa một cuốn sách, có thể làm theo thứ tự:
+When building a book edit screen, follow this order:
 
-1. Xác định các trường người dùng được phép sửa và các quy tắc validation.
-2. Thêm trường `@Version` vào entity và migration database.
-3. Tạo form object/command có concurrency token, không bind trực tiếp vào entity.
-4. Khi GET form, tải dữ liệu và version hiện tại rồi đưa vào Model.
-5. Template gửi version bằng hidden field cùng các trường được phép cập nhật.
-6. Controller lấy actor từ security context, kiểm tra validation và chuyển thành command.
-7. Service tải entity trong transaction, kiểm tra quyền và so sánh version được gửi.
-8. Cập nhật entity; để JPA kiểm tra version lần nữa khi flush/commit.
-9. Ánh xạ stale version hoặc optimistic locking exception thành phản hồi xung đột.
-10. Hiển thị bản gửi lên và bản mới nhất; cho phép tải lại hoặc hợp nhất có chủ đích.
-11. Kiểm thử stale form và hai transaction cạnh tranh bằng database thật.
+1. Identify fields users are allowed to edit and validation rules.
+2. Add the `@Version` field to the entity and database migration.
+3. Create form object/command with a concurrency token; do not bind directly to entity.
+4. On GET form, load current data and version and place them in the Model.
+5. Template submits version via a hidden field alongside editable fields.
+6. Controller retrieves actor from security context, validates, and builds the command.
+7. Service loads entity in a transaction, checks permissions, and compares the submitted version.
+8. Update entity; let JPA re-check version on flush/commit.
+9. Map stale version or optimistic locking exceptions into a conflict response.
+10. Display submitted and latest data; allow reloading or deliberate merging.
+11. Test stale forms and competing transactions against a real database.
 
-Kiểm soát xung đột là một phần của hợp đồng cập nhật, không chỉ là chi tiết của ORM. MVC chuyển concurrency token từ lúc hiển thị form đến request POST; Service xác minh người dùng đang sửa phiên bản nào; `@Version` bảo vệ khoảng thời gian giữa đọc và ghi; Controller trả phản hồi để người dùng xử lý thay đổi đồng thời. Khi cả các bước này được thiết kế rõ, ứng dụng quản lý sách có thể ngăn mất cập nhật mà không cần khóa bản ghi trong suốt thời gian người dùng chỉnh sửa.
+Conflict control is part of the update contract, not merely an ORM detail. MVC carries the concurrency token from form rendering to the POST request; the Service verifies which version the user edited; `@Version` protects the window between read and write; and the Controller returns feedback so users can resolve concurrent changes. When all of these steps are clearly designed, a book management application can prevent lost updates without locking records for the entire time users are editing.

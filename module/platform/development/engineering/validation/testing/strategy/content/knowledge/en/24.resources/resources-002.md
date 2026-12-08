@@ -1,390 +1,389 @@
-# Ước lượng theo kinh nghiệm, công việc tương tự và tham vấn nhóm
+# Estimation Using Experience, Analogous Work, and Team Consultation
 
-Ước lượng nguồn lực kiểm thử là quá trình dự đoán công sức, thời gian, kỹ năng và điều kiện cần để hoàn thành một phạm vi công việc với mức chất lượng đã thống nhất. Ước lượng giúp nhóm lập kế hoạch, cân đối năng lực, xác định phụ thuộc và trao đổi kỳ vọng với các bên liên quan. Nó không phải lời hứa chắc chắn về ngày hoàn thành, bởi kết quả còn phụ thuộc độ rõ của yêu cầu, mức phức tạp, môi trường, dữ liệu, sự cố và những điều chưa biết.
+Testing resource estimation is the process of predicting the effort, duration, skills, and conditions needed to complete a scope of work at an agreed level of quality. Estimation helps a team plan, balance capacity, identify dependencies, and align expectations with stakeholders. It is not a guaranteed promise of a completion date, because outcomes also depend on requirement clarity, complexity, environments, data, incidents, and unknowns.
 
-Khi chưa có đủ dữ liệu để tính toán chi tiết, nhóm có thể kết hợp ba nguồn tri thức: kinh nghiệm từ công việc đã thực hiện, dữ liệu của những công việc tương tự và tham vấn những người sẽ trực tiếp tham gia. Mỗi nguồn có điểm mạnh và giới hạn. Kinh nghiệm giúp nhận diện phần việc thường bị bỏ sót; công việc tương tự cung cấp mốc so sánh thực tế; tham vấn nhóm giúp kiểm tra giả định và phát hiện khác biệt về hiểu biết. Kết hợp có phương pháp sẽ tạo ra ước lượng đáng tin hơn một con số do một người tự đưa ra.
+When detailed calculation data is lacking, a team can combine three sources of knowledge: experience from past work, data from analogous work, and consultation with the people directly involved. Each source has strengths and limitations. Experience helps surface commonly overlooked tasks; analogous work provides realistic benchmarks; team consultation tests assumptions and uncovers differences in understanding. Combining them methodically yields a more reliable estimate than a single number picked by one person.
 
-## 1. Xác định đúng đối tượng cần ước lượng
+## 1. Identify the Exact Object Being Estimated
 
-Trước khi hỏi “mất bao lâu?”, cần xác định chính xác điều gì sẽ được thực hiện. Một kế hoạch kiểm thử có thể bao gồm nhiều loại công việc:
+Before asking "how long will it take?", clarify exactly what will be performed. A test plan can include many types of work:
 
-- Làm rõ yêu cầu, tiêu chí chấp nhận và rủi ro.
-- Thiết kế chiến lược, test case, charter và dữ liệu kiểm thử.
-- Chuẩn bị môi trường, tài khoản, công cụ và quyền truy cập.
-- Viết hoặc cập nhật kiểm thử tự động.
-- Thực hiện kiểm thử thủ công, thăm dò và kiểm tra chuyên sâu.
-- Phân tích kết quả, tái hiện lỗi và thu thập bằng chứng.
-- Báo cáo, triage và phối hợp xử lý phát hiện.
-- Chạy lại sau sửa lỗi và kiểm tra hồi quy.
-- Hoàn thiện tài liệu, bàn giao và hỗ trợ phát hành.
+- Clarifying requirements, acceptance criteria, and risks.
+- Designing strategies, test cases, charters, and test data.
+- Preparing environments, accounts, tools, and access permissions.
+- Writing or updating automated tests.
+- Executing manual, exploratory, and specialized checks.
+- Analyzing results, reproducing defects, and gathering evidence.
+- Reporting, triaging, and coordinating resolution of findings.
+- Retesting after bug fixes and running regression checks.
+- Completing documentation, handoff, and release support.
 
-Nếu chỉ ước lượng thời gian chạy test mà bỏ qua chuẩn bị dữ liệu, điều tra lỗi và kiểm tra lại, kế hoạch sẽ thiếu công sức thực tế. Ngược lại, nếu cộng toàn bộ thời gian chờ vào công sức thực hiện mà không phân biệt, nhóm có thể đánh giá sai nhu cầu nhân lực.
+If you estimate only test run time while omitting data preparation, defect investigation, and retesting, the plan will lack real effort. Conversely, if you add all wait time into execution effort without distinguishing them, the team may misjudge staffing needs.
 
-Cần thống nhất đơn vị ước lượng. **Effort** thường được biểu diễn bằng giờ hoặc ngày công của người thực hiện; **duration** là khoảng thời gian lịch từ bắt đầu đến hoàn thành; **capacity** là năng lực thực tế có thể dành cho công việc trong một giai đoạn. Một hoạt động cần 4 ngày công có thể kéo dài 8 ngày lịch nếu người thực hiện chỉ dành một nửa thời gian hoặc phải chờ môi trường.
+Agree on estimation units. **Effort** is usually expressed in person-hours or person-days; **duration** is the calendar time from start to finish; **capacity** is the actual availability that can be dedicated to the work in a period. An activity needing 4 person-days may span 8 calendar days if the assignee devotes only half their time or has to wait for an environment.
 
-## 2. Phân rã công việc trước khi ước lượng
+## 2. Break Down Work Before Estimating
 
-Ước lượng một hạng mục lớn bằng trực giác thường bỏ sót công việc và làm tăng sai số. Hãy phân rã phạm vi thành các phần có đầu ra và điều kiện hoàn thành rõ ràng.
+Estimating a large item by intuition often misses tasks and increases error. Break the scope into parts with clear outputs and completion criteria.
 
-Ví dụ, thay vì ước lượng chung “kiểm thử chức năng thanh toán”, có thể tách thành:
+For example, instead of estimating "test payment feature" broadly, split it into:
 
-| Công việc | Đầu ra |
+| Work Item | Output |
 |---|---|
-| Làm rõ luồng và rủi ro thanh toán | Danh sách quy tắc, luồng chính và ngoại lệ |
-| Chuẩn bị dữ liệu và sandbox | Tài khoản, giao dịch thử và trạng thái ban đầu |
-| Thiết kế test | Test case cho thành công, từ chối, timeout và callback lặp |
-| Kiểm thử API và contract | Kết quả xác minh request/response và hợp đồng |
-| Kiểm thử tích hợp | Bằng chứng tương tác giữa đơn hàng và nhà cung cấp |
-| Kiểm thử hồi quy tự động | Bộ test được cập nhật và chạy trên CI |
-| Điều tra và kiểm tra lại | Lỗi được tái hiện, xác minh sửa lỗi và báo cáo |
-| Tổng hợp nghiệm thu | Trạng thái tiêu chí và rủi ro còn lại |
+| Clarify payment flows and risks | List of rules, happy paths, and exceptions |
+| Prepare data and sandbox | Accounts, test transactions, and initial state |
+| Test design | Test cases for success, decline, timeout, and duplicate callbacks |
+| API and contract testing | Verification results for requests/responses and contracts |
+| Integration testing | Evidence of interaction between orders and providers |
+| Automated regression testing | Updated suite running on CI |
+| Investigation and retesting | Reproduced defects, verified fixes, and reports |
+| Acceptance summary | Criteria status and residual risks |
 
-Mức phân rã nên đủ nhỏ để người có chuyên môn hiểu cách thực hiện và ước lượng. Không cần chia mọi công việc thành từng thao tác vài phút. Một hạng mục quá nhỏ làm tăng chi phí quản lý; một hạng mục quá lớn che giấu phụ thuộc và độ bất định.
+The breakdown should be fine-grained enough that domain experts understand how to execute and estimate it. Do not split every task into few-minute operations. Too-small items raise management overhead; too-large items hide dependencies and uncertainty.
 
-Với mỗi phần việc, ghi rõ phạm vi bao gồm, phần loại trừ, đầu vào, đầu ra, người phụ trách và điều kiện hoàn tất. Nếu còn phần chưa rõ, ghi thành giả định hoặc việc cần làm rõ thay vì âm thầm cộng một khoảng thời gian không giải thích được.
+For each item, document included scope, exclusions, inputs, outputs, owner, and definition of done. If parts remain unclear, log them as assumptions or items needing clarification rather than silently adding an unexplained time cushion.
 
-## 3. Dùng kinh nghiệm một cách có căn cứ
+## 3. Use Experience Evidence-Based
 
-Kinh nghiệm cá nhân là nguồn thông tin hữu ích khi người ước lượng từng thực hiện loại công việc tương tự. Người có kinh nghiệm có thể nhận ra các bước thường bị bỏ quên như cấu hình môi trường, chờ quyền truy cập, xử lý dữ liệu sai, điều tra flaky test hoặc phối hợp với nhóm phụ thuộc.
+Personal experience is a valuable source when the estimator has previously performed similar work. Experienced engineers notice commonly forgotten steps such as environment configuration, waiting for access permissions, handling bad data, investigating flaky tests, or coordinating with dependent teams.
 
-Tuy nhiên, kinh nghiệm dễ bị ảnh hưởng bởi trí nhớ chọn lọc. Một lần hoàn thành rất nhanh hoặc một sự cố bất thường có thể khiến người ước lượng đánh giá quá thấp hoặc quá cao công việc tiếp theo. Để dùng kinh nghiệm tốt hơn:
+However, experience is vulnerable to selective memory. One unusually fast completion or one abnormal incident can lead an estimator to underestimate or overestimate the next task. To use experience better:
 
-- Nhắc lại một số lần thực hiện gần nhất, không chỉ lần thành công nổi bật.
-- Tách thời gian thực hiện thực tế khỏi thời gian chờ.
-- Ghi nhận phần việc phát sinh và nguyên nhân.
-- So sánh điều kiện cũ với phạm vi mới.
-- Xem xét kỹ năng của người sẽ thực hiện và mức độ quen thuộc với hệ thống.
-- Nêu rõ yếu tố nào trong ước lượng dựa trên kinh nghiệm cá nhân.
+- Recall several recent executions, not just the standout success.
+- Separate actual execution time from wait time.
+- Note emergent work and its root causes.
+- Compare past conditions against the new scope.
+- Consider the skills of the actual assignee and their system familiarity.
+- Explicitly state which factors in the estimate rely on personal experience.
 
-Ví dụ, một kỹ sư từng viết test API cho dịch vụ đơn giản có thể ước lượng nhanh phần kiểm tra endpoint. Nhưng nếu công việc mới có xác thực nhiều vai trò, dữ liệu đa tenant, callback bất đồng bộ và sandbox không ổn định, kinh nghiệm cũ chỉ hỗ trợ một phần. Cần bổ sung người hiểu nghiệp vụ, bảo mật và tích hợp để kiểm tra giả định.
+For instance, an engineer who has written API tests for simple services can quickly estimate endpoint checks. However, if the new work involves multi-role authentication, multi-tenant data, asynchronous callbacks, and an unstable sandbox, past experience only partially applies. Involve people who understand the business domain, security, and integration to challenge assumptions.
 
-Kinh nghiệm không nên trở thành lý do để bác bỏ ý kiến của thành viên ít thâm niên. Người mới có thể nhận ra yêu cầu chưa rõ hoặc cách làm phức tạp mà người quen hệ thống đã mặc định là bình thường.
+Experience should never be used to dismiss input from less senior members. Newcomers often spot unclear requirements or convoluted workflows that veterans assume are normal.
 
-## 4. Tìm công việc tương tự làm mốc tham chiếu
+## 4. Find Analogous Work as a Reference Benchmark
 
-Ước lượng tương tự (analogous estimation) sử dụng dữ liệu từ công việc đã hoàn thành để dự đoán công việc mới. Cách này đặc biệt hữu ích ở giai đoạn đầu, khi chưa thể phân rã đầy đủ hoặc chưa biết chính xác mọi điều kiện.
+Analogous estimation uses data from completed work to predict new work. This approach is especially helpful in early stages when full breakdown is not yet possible or not all conditions are known.
 
-Một công việc tham chiếu tốt có:
+A good reference task has:
 
-- Mục tiêu và loại kiểm thử gần giống.
-- Mức độ phức tạp tương đương.
-- Số lượng luồng, API, vai trò hoặc cấu hình gần nhau.
-- Mức ổn định của yêu cầu và kiến trúc tương tự.
-- Điều kiện môi trường, dữ liệu và phụ thuộc có thể so sánh.
-- Thành phần nhóm và năng lực thực hiện tương đương.
-- Dữ liệu thực tế về effort, duration và phần việc phát sinh.
+- Similar testing objectives and types.
+- Comparable complexity.
+- Similar numbers of flows, APIs, roles, or configurations.
+- Similar stability of requirements and architecture.
+- Comparable environment, data, and dependency conditions.
+- Equivalent team composition and execution capability.
+- Actual recorded data for effort, duration, and emergent work.
 
-Không nên chọn công việc tương tự chỉ vì tên hoặc số lượng test giống nhau. Hai tính năng đều có 20 test case nhưng một tính năng có dữ liệu độc lập, còn tính năng kia cần nhiều vai trò, giao dịch bất đồng bộ và đối soát; công sức có thể khác đáng kể.
+Do not pick an analogous task just because its name or test case count matches. Two features may both have 20 test cases, yet one uses isolated data while the other requires multiple roles, asynchronous transactions, and reconciliation; effort can differ dramatically.
 
-Khi dùng mốc tham chiếu, hãy ghi:
+When using a reference benchmark, record:
 
-1. Công việc lịch sử nào được chọn.
-2. Những điểm giống nhau.
-3. Những khác biệt có ảnh hưởng.
-4. Điều chỉnh tăng hoặc giảm và lý do.
-5. Mức tin cậy của phép so sánh.
+1. Which historical task was selected.
+2. What similarities exist.
+3. Which differences have an impact.
+4. Upward or downward adjustments and why.
+5. Confidence level of the comparison.
 
-Ví dụ, một đợt kiểm thử API trước đây cần 5 ngày công cho 12 endpoint với một vai trò và dữ liệu ổn định. Công việc mới có 10 endpoint nhưng thêm ba vai trò, callback và dữ liệu đa tenant. Không nên giảm ước lượng theo tỷ lệ số endpoint; cần điều chỉnh theo độ phức tạp về quyền, tích hợp và chuẩn bị dữ liệu.
+For example, a previous API test cycle needed 5 person-days for 12 endpoints with one role and stable data. The new task has 10 endpoints but adds three roles, callbacks, and multi-tenant data. Do not scale the estimate down proportionally by endpoint count; adjust for authorization, integration, and data preparation complexity.
 
-## 5. Điều chỉnh công việc tương tự theo độ phức tạp
+## 5. Adjust Analogous Work for Complexity
 
-Có thể dùng bảng yếu tố điều chỉnh để tránh so sánh máy móc.
+An adjustment factors table helps avoid mechanical comparisons.
 
-| Yếu tố | Làm tăng công sức khi | Làm giảm công sức khi |
+| Factor | Increases Effort When | Decreases Effort When |
 |---|---|---|
-| Yêu cầu | Nhiều điểm chưa rõ hoặc thay đổi thường xuyên | Tiêu chí đã được xác nhận và ổn định |
-| Kiến trúc | Nhiều dịch vụ, phụ thuộc hoặc luồng bất đồng bộ | Ranh giới đơn giản, giao diện ổn định |
-| Dữ liệu | Cần tạo dữ liệu lớn, nhạy cảm hoặc nhiều quan hệ | Có fixture đáng tin và công cụ tạo dữ liệu |
-| Môi trường | Cần cấp phát, phê duyệt hoặc cấu hình chuyên biệt | Môi trường sẵn sàng và có thể tạo lại |
-| Bảo mật | Nhiều vai trò, tenant, tài sản nhạy cảm hoặc kiểm tra chuyên sâu | Phạm vi rủi ro thấp và có kiểm soát sẵn |
-| Tự động hóa | Framework mới, test khó ổn định hoặc cần tích hợp CI | Có thư viện, pattern và pipeline dùng lại |
-| Năng lực nhóm | Thiếu kỹ năng hoặc cần học công nghệ mới | Nhóm đã quen hệ thống và công cụ |
-| Phụ thuộc ngoài | Sandbox, nhà cung cấp hoặc nhóm khác khó phối hợp | Có stub, contract và lịch phối hợp rõ |
-| Phạm vi hồi quy | Nhiều consumer hoặc luồng bị ảnh hưởng | Tác động cục bộ và đồ thị phụ thuộc rõ |
+| Requirements | Many ambiguities or frequent changes | Criteria are confirmed and stable |
+| Architecture | Multiple services, dependencies, or async flows | Simple boundaries, stable interfaces |
+| Data | Requires large, sensitive, or heavily relational data | Reliable fixtures and data generators exist |
+| Environment | Needs provisioning, approvals, or specialized setup | Environment is ready and reproducible |
+| Security | Multiple roles, tenants, sensitive assets, or deep checks | Low-risk scope with existing controls |
+| Automation | New framework, hard-to-stabilize tests, or CI setup needed | Reusable libraries, patterns, and pipelines exist |
+| Team capability | Missing skills or need to learn new tech | Team is already familiar with system and tools |
+| External dependencies | Sandboxes, vendors, or other teams are hard to coordinate | Stubs, contracts, and clear schedules exist |
+| Regression scope | Many consumers or affected flows | Localized impact and clear dependency graph |
 
-Không cần chuyển mọi yếu tố thành hệ số số học. Có thể ghi điều chỉnh định tính như “cao hơn công việc tham chiếu vì cần xác minh phân quyền đa tenant” và nêu phần effort bổ sung dự kiến. Nếu dùng hệ số, cần hiệu chỉnh bằng dữ liệu lịch sử để tránh tạo cảm giác chính xác giả tạo.
+You do not need to convert every factor into a numerical multiplier. Qualitative adjustments like "higher than the reference task because multi-tenant authorization must be verified" paired with expected extra effort are sufficient. If multipliers are used, calibrate them with historical data to avoid creating false precision.
 
-## 6. Tham vấn nhóm để kiểm tra giả định
+## 6. Consult the Team to Validate Assumptions
 
-Tham vấn nhóm (team consultation) giúp tập hợp hiểu biết từ những người nhìn công việc ở các góc độ khác nhau. Một người có thể hiểu logic nghiệp vụ, người khác biết hạ tầng, người khác nắm quy trình phát hành hoặc lịch sử lỗi.
+Team consultation gathers insights from people viewing the work from different angles. One person understands business logic, another knows infrastructure, and another understands release processes or defect history.
 
-Nên mời những vai trò thực sự liên quan:
+Invite the roles actually involved:
 
-- QA hoặc test lead hiểu phạm vi và phương pháp kiểm thử.
-- Developer hiểu cấu trúc mã, thay đổi và phụ thuộc.
-- Product owner hoặc chuyên gia nghiệp vụ xác nhận quy tắc và ưu tiên.
-- DevOps, platform hoặc SRE hiểu môi trường và triển khai.
-- Security specialist đánh giá rủi ro và kiểm tra bảo mật.
-- DBA hoặc data engineer hỗ trợ dữ liệu và migration.
-- Người phụ trách tích hợp hoặc nhà cung cấp khi có phụ thuộc ngoài.
+- QA or test lead who understands test scope and methodology.
+- Developers who understand code structure, changes, and dependencies.
+- Product owner or domain expert to confirm rules and priorities.
+- DevOps, platform, or SRE who understands environments and deployment.
+- Security specialist to assess risks and security checks.
+- DBA or data engineer to support data and migrations.
+- Integration or vendor owner when external dependencies exist.
 
-Tham vấn không có nghĩa mọi người đều phải tham gia mọi buổi ước lượng. Chọn người theo câu hỏi cần trả lời để tránh cuộc họp quá đông và mất thời gian. Nếu thiếu một chuyên môn quan trọng, ghi rõ phần ước lượng còn bất định và cách bổ sung ý kiến sau đó.
+Consultation does not mean everyone must attend every estimation meeting. Select participants based on the questions needing answers to avoid oversized, time-wasting meetings. If key expertise is missing, note the remaining uncertainty in the estimate and plan how to gather input later.
 
-## 7. Tổ chức buổi ước lượng có cấu trúc
+## 7. Run Structured Estimation Sessions
 
-Một buổi ước lượng hiệu quả cần chuẩn bị trước để thời gian trao đổi tập trung vào giả định và khác biệt.
+An effective estimation session requires advance preparation so discussion focuses on assumptions and differences.
 
-### Trước buổi trao đổi
+### Before the Session
 
-- Gửi mục tiêu, phạm vi và tài liệu liên quan.
-- Chia công việc thành các hạng mục có đầu ra.
-- Cung cấp dữ liệu công việc tương tự nếu có.
-- Nêu các ràng buộc về thời gian, môi trường và kỹ năng.
-- Đánh dấu câu hỏi chưa được giải đáp.
+- Share objectives, scope, and relevant documents.
+- Break work into deliverable items.
+- Provide analogous task data if available.
+- State time, environment, and skill constraints.
+- Highlight unanswered questions.
 
-### Trong buổi trao đổi
+### During the Session
 
-1. Xác nhận mọi người hiểu cùng một phạm vi.
-2. Làm rõ điều kiện hoàn thành và phần loại trừ.
-3. Xem xét từng hạng mục và phụ thuộc.
-4. Ước lượng độc lập trước khi thảo luận nếu có nguy cơ bị ảnh hưởng bởi ý kiến đầu tiên.
-5. Yêu cầu người đưa ra giá trị cao hoặc thấp giải thích giả định.
-6. Ghi nhận phần việc chưa rõ và rủi ro.
-7. Thống nhất khoảng ước lượng hoặc cách xử lý bất đồng.
+1. Confirm everyone understands the same scope.
+2. Clarify completion criteria and exclusions.
+3. Review each item and its dependencies.
+4. Estimate independently before discussion if anchoring bias from the first opinion is a risk.
+5. Ask those with the highest and lowest numbers to explain their assumptions.
+6. Record unclear items and risks.
+7. Agree on an estimate range or how to resolve disagreements.
 
-### Sau buổi trao đổi
+### After the Session
 
-- Ghi kết quả, giả định, người tham gia và ngày ước lượng.
-- Giao người xác minh các câu hỏi còn mở.
-- Cập nhật khi phạm vi hoặc điều kiện thay đổi.
-- Giữ lịch sử ước lượng ban đầu để so sánh và học hỏi.
+- Record results, assumptions, participants, and estimation date.
+- Assign owners to verify open questions.
+- Update estimates when scope or conditions change.
+- Preserve initial estimate history for comparison and learning.
 
-Buổi ước lượng không nên biến thành cuộc tranh luận nhằm tìm một con số khiến tất cả hài lòng. Mục tiêu là làm rõ cơ sở và mức không chắc chắn để nhóm có thể lập kế hoạch có trách nhiệm.
+An estimation session should not turn into a debate to find one number that pleases everyone. The goal is to clarify the basis and uncertainty so the team can plan responsibly.
 
-## 8. Dùng ước lượng độc lập và kỹ thuật Planning Poker
+## 8. Use Independent Estimation and Planning Poker
 
-Khi một người nói con số đầu tiên, những người khác có thể vô thức điều chỉnh theo. Ước lượng độc lập giúp bộc lộ sự khác nhau trong cách hiểu.
+When one person speaks the first number, others may subconsciously anchor to it. Independent estimation surfaces differences in understanding.
 
-Planning Poker là một kỹ thuật tham vấn thường dùng trong nhóm Agile:
+Planning Poker is a consultation technique commonly used in Agile teams:
 
-1. Người điều phối trình bày hạng mục và tiêu chí hoàn thành.
-2. Các thành viên đặt câu hỏi để làm rõ.
-3. Mỗi người chọn giá trị ước lượng độc lập, thường dùng dãy số tăng dần như Fibonacci hoặc thang điểm của nhóm.
-4. Mọi người công bố lựa chọn cùng lúc.
-5. Người chọn mức thấp nhất và cao nhất giải thích giả định.
-6. Nhóm thảo luận khác biệt, làm rõ phạm vi và ước lượng lại nếu cần.
-7. Ghi kết quả cùng các rủi ro hoặc giả định còn mở.
+1. The facilitator presents the item and completion criteria.
+2. Team members ask clarifying questions.
+3. Each member selects an estimate independently, often using an increasing sequence like Fibonacci or a team scale.
+4. Everyone reveals their selection simultaneously.
+5. The highest and lowest estimators explain their assumptions.
+6. The team discusses differences, clarifies scope, and re-estimates if needed.
+7. Record results alongside open risks or assumptions.
 
-Planning Poker không tự tạo ra độ chính xác. Điểm tương đối không phải ngày công và không nên chuyển trực tiếp thành cam kết lịch nếu nhóm chưa có dữ liệu hiệu chỉnh. Kỹ thuật này hữu ích để phát hiện khác biệt trong hiểu biết, đặc biệt khi công việc có nhiều phụ thuộc hoặc cách tiếp cận khác nhau.
+Planning Poker does not create precision by itself. Relative points are not person-days and should not be converted directly into schedule commitments unless the team has calibrated data. This technique helps expose gaps in understanding, especially when work involves many dependencies or differing approaches.
 
-Nếu hạng mục quá lớn hoặc chưa đủ thông tin, hãy tách nhỏ hoặc thực hiện một hoạt động khám phá ngắn thay vì ép nhóm chọn một con số.
+If an item is too large or lacks information, split it or run a short discovery spike rather than forcing the team to pick a number.
 
-## 9. Dùng ước lượng ba điểm để thể hiện bất định
+## 9. Use Three-Point Estimation to Express Uncertainty
 
-Một con số đơn lẻ thường che giấu mức không chắc chắn. Ước lượng ba điểm ghi nhận ba tình huống:
+A single number often hides uncertainty. Three-point estimation captures three scenarios:
 
-- **Optimistic (O):** công việc diễn ra thuận lợi trong các điều kiện hợp lý.
-- **Most likely (M):** kịch bản có khả năng xảy ra nhất.
-- **Pessimistic (P):** công việc gặp các khó khăn có cơ sở, nhưng chưa phải tình huống thảm họa.
+- **Optimistic (O):** work proceeds smoothly under reasonable favorable conditions.
+- **Most likely (M):** the most probable outcome under stated conditions.
+- **Pessimistic (P):** work encounters justifiable difficulties, though still short of catastrophic scenarios.
 
-Có thể dùng công thức PERT để tính giá trị kỳ vọng:
+The PERT formula can compute the expected value:
 
 \[
 E = \frac{O + 4M + P}{6}
 \]
 
-Ví dụ, nhóm ước lượng một hạng mục kiểm thử là O = 2 ngày công, M = 4 ngày công, P = 8 ngày công:
+For example, a team estimates a testing item as O = 2 person-days, M = 4 person-days, P = 8 person-days:
 
 \[
-E = \frac{2 + 4(4) + 8}{6} = 4{,}33 \text{ ngày công}
+E = \frac{2 + 4(4) + 8}{6} = 4.33 \text{ person-days}
 \]
 
-Giá trị này là một ước lượng có trọng số, không phải lời hứa rằng công việc chắc chắn hoàn thành trong 4,33 ngày. Khoảng từ 2 đến 8 ngày vẫn thể hiện bất định đáng kể. Nếu P lớn vì phụ thuộc chưa được xác nhận, cần tìm cách giảm bất định thay vì chỉ cộng thêm một hệ số.
+This value is a weighted estimate, not a guarantee that the work will certainly finish in 4.33 days. The range from 2 to 8 days still reflects substantial uncertainty. If P is large due to an unconfirmed dependency, look for ways to reduce uncertainty rather than simply adding a multiplier.
 
-Ba điểm cần dựa trên giả định và dữ liệu. Không nên chọn O quá lạc quan hoặc P như một thảm họa không liên quan. Ghi rõ sự kiện nào khiến kịch bản xấu có thể xảy ra.
+All three points must rest on assumptions and data. Do not pick an overly rosy O or treat P as an unrelated disaster. Record which events would push the work toward P.
 
-## 10. Phân biệt effort, duration và capacity khi lập kế hoạch
+## 10. Distinguish Effort, Duration, and Capacity When Planning
 
-Ước lượng công sức không trực tiếp quyết định ngày hoàn thành. Hãy chuyển effort thành lịch dựa trên năng lực có thể dành cho công việc và các phụ thuộc.
+Effort estimates do not directly dictate completion dates. Convert effort into a schedule based on available capacity and dependencies.
 
-Ví dụ:
+Example:
 
-- Tổng effort ước lượng: 12 ngày công.
-- Hai người có thể tham gia, mỗi người dành trung bình 50% thời gian.
-- Capacity lý thuyết mỗi ngày: 1 ngày công.
-- Duration lý thuyết tối thiểu: khoảng 12 ngày làm việc, chưa tính phụ thuộc và chờ đợi.
+- Total estimated effort: 12 person-days.
+- Two people can participate, each dedicating an average of 50% of their time.
+- Theoretical daily capacity: 1 person-day.
+- Minimum theoretical duration: roughly 12 working days, excluding dependencies and wait times.
 
-Không phải lúc nào tăng số người cũng giảm duration theo tỷ lệ. Một số công việc có thứ tự bắt buộc; người mới cần thời gian làm quen; nhiều người cùng sửa một tài nguyên có thể tạo xung đột. Hãy xem xét:
+Adding more people does not always reduce duration proportionally. Some tasks have mandatory sequences; newcomers need ramp-up time; multiple people editing a single resource can cause conflicts. Consider:
 
-- Người có kỹ năng cần thiết có thực sự sẵn sàng không?
-- Có thể chia công việc độc lập không?
-- Các hạng mục có phụ thuộc tuần tự không?
-- Môi trường hoặc thiết bị có giới hạn số người dùng đồng thời không?
-- Có thời gian review, bàn giao và phối hợp không?
-- Người tham gia còn nhiệm vụ vận hành hoặc hỗ trợ khác không?
+- Are people with the required skills actually available?
+- Can the work be split independently?
+- Do items have sequential dependencies?
+- Do environments or devices limit concurrent users?
+- Is time allocated for review, handoff, and coordination?
+- Do participants have other operational or support duties?
 
-Capacity nên dựa trên thời gian làm việc thực tế sau khi trừ nghỉ phép, họp, hỗ trợ và công việc thường xuyên. Không lập kế hoạch với giả định mọi người dành 100% thời gian cho một dự án nếu điều đó không đúng.
+Capacity should reflect actual working time after subtracting leave, meetings, support, and routine tasks. Never plan assuming 100% dedication to one project if that is untrue.
 
-## 11. Đưa phụ thuộc và thời gian chờ vào ước lượng
+## 11. Factor Dependencies and Wait Time Into Estimates
 
-Một số công việc kiểm thử không thể bắt đầu ngay khi người thực hiện sẵn sàng. Chúng phụ thuộc vào:
+Some testing tasks cannot begin as soon as an executor is free. They depend on:
 
-- Yêu cầu hoặc thiết kế được phê duyệt.
-- Build hoặc API từ nhóm phát triển.
-- Môi trường, tài khoản và quyền truy cập.
-- Dataset hoặc bản sao dữ liệu.
-- Sandbox và lịch của nhà cung cấp.
-- Thiết bị, giấy phép hoặc chuyên gia dùng chung.
-- Kết quả sửa lỗi và bản dựng mới.
-- Quyết định về phạm vi hoặc ngoại lệ.
+- Approved requirements or designs.
+- Builds or APIs from the development team.
+- Environments, accounts, and access permissions.
+- Datasets or data copies.
+- Sandboxes and vendor schedules.
+- Shared devices, licenses, or specialists.
+- Bug fixes and new builds.
+- Scope or exception decisions.
 
-Cần phân biệt **effort xử lý phụ thuộc** với **thời gian chờ phụ thuộc**. Ví dụ, chuẩn bị tài khoản có thể cần 2 giờ công nhưng quy trình phê duyệt kéo dài 3 ngày lịch. Nếu chỉ ghi 2 giờ, lịch sẽ không phản ánh thời điểm có thể bắt đầu kiểm thử.
+Distinguish **effort to handle a dependency** from **dependency wait time**. For example, setting up an account may take 2 hours of effort, while the approval workflow takes 3 calendar days. Recording only 2 hours fails to reflect when testing can actually start.
 
-Với phụ thuộc có độ bất định cao, ghi người sở hữu, ngày cần, trạng thái và phương án thay thế. Nếu một sandbox chưa sẵn sàng, có thể dùng fake để kiểm tra logic trước, nhưng phải giữ lại bước xác minh với sandbox thật nếu đó là mục tiêu bắt buộc.
+For high-uncertainty dependencies, note the owner, needed-by date, status, and fallback option. If a sandbox is not ready, fakes can verify logic early, but real sandbox verification must remain if it is a mandatory objective.
 
-## 12. Tính đến công việc phát sinh, điều tra và kiểm tra lại
+## 12. Account for Emergent Work, Investigation, and Retesting
 
-Kiểm thử không chỉ là chạy test lần đầu. Khi phát hiện lỗi, nhóm cần tái hiện, thu thập bằng chứng, phân tích, phối hợp sửa và xác minh lại.
+Testing is not just running tests the first time. When defects appear, the team must reproduce them, gather evidence, analyze them, coordinate fixes, and re-verify.
 
-Ước lượng nên xét:
+Estimates should consider:
 
-- Số vòng kiểm thử dự kiến.
-- Khả năng xuất hiện lỗi và thời gian triage.
-- Mức phức tạp khi tái hiện.
-- Thời gian chờ bản dựng sửa lỗi.
-- Phạm vi hồi quy sau khi sửa.
-- Khả năng phát sinh lỗi liên quan.
-- Thời gian cập nhật test, dữ liệu và tài liệu.
-- Nhu cầu kiểm tra lại trên nhiều môi trường hoặc cấu hình.
+- Expected number of test rounds.
+- Likelihood of defects and triage time.
+- Complexity of reproduction.
+- Wait time for fix builds.
+- Regression scope after fixes.
+- Likelihood of related defects emerging.
+- Time to update tests, data, and documentation.
+- Need to retest across multiple environments or configurations.
 
-Không nên cộng một tỷ lệ dự phòng tùy tiện cho mọi dự án. Hãy xem lịch sử các công việc tương tự để hiểu phần effort phát sinh thường đến từ đâu. Nếu chưa có dữ liệu, ghi rõ giả định và xem xét một khoảng dự phòng phù hợp với mức bất định.
+Do not add an arbitrary buffer percentage across every project. Examine historical data from similar tasks to see where extra effort typically comes from. When data is lacking, document assumptions and use a buffer matching the uncertainty level.
 
-Cũng cần tránh tính trùng. Nếu ước lượng một hạng mục đã bao gồm một vòng sửa và retest, không cộng lại cùng phần việc trong mục tổng hợp khác.
+Also avoid double counting. If an item's estimate already includes one round of fixes and retesting, do not add the same work again in a summary section.
 
-## 13. Quản lý bất định, giả định và khoảng dự phòng
+## 13. Manage Uncertainty, Assumptions, and Contingency Ranges
 
-Bất định là phần chưa thể xác định chính xác tại thời điểm ước lượng. Một số nguồn phổ biến:
+Uncertainty is whatever cannot be pinned down accurately at estimation time. Common sources include:
 
-- Yêu cầu chưa được xác nhận.
-- Thiết kế hoặc API đang thay đổi.
-- Công nghệ hoặc công cụ mới.
-- Dữ liệu và môi trường chưa sẵn sàng.
-- Phụ thuộc bên ngoài khó dự đoán.
-- Chưa rõ phạm vi hồi quy.
-- Thiếu dữ liệu lịch sử hoặc chuyên gia.
+- Unconfirmed requirements.
+- Evolving designs or APIs.
+- New technologies or tools.
+- Unready data and environments.
+- Unpredictable external dependencies.
+- Unclear regression scope.
+- Lack of historical data or specialists.
 
-Hãy ghi mỗi bất định cùng ảnh hưởng và cách giảm:
+Document each uncertainty alongside its impact and mitigation:
 
-| Bất định | Ảnh hưởng có thể có | Hành động giảm bất định |
+| Uncertainty | Potential Impact | Action to Reduce Uncertainty |
 |---|---|---|
-| Chưa rõ quy tắc hoàn tiền | Test case và dữ liệu có thể phải thiết kế lại | Workshop với chủ sở hữu nghiệp vụ |
-| Sandbox nhà cung cấp chưa ổn định | Tăng thời gian chờ và điều tra | Xác nhận lịch, quota và chuẩn bị fake |
-| Chưa biết phạm vi consumer API | Có thể thiếu contract test | Lập danh sách consumer và rà soát phụ thuộc |
-| Nhóm chưa quen framework | Tăng thời gian thiết lập và sửa test | Spike ngắn, ghép cặp hoặc đào tạo |
-| Dataset lớn chưa sẵn sàng | Không thể đánh giá hiệu năng đại diện | Chuẩn bị dữ liệu tổng hợp hoặc bản sao phù hợp |
+| Unclear refund rules | Test cases and data may need redesign | Workshop with business owner |
+| Unstable vendor sandbox | Longer wait and investigation time | Confirm schedule, quota, and prepare fakes |
+| Unknown API consumer scope | Missing contract tests | List consumers and review dependencies |
+| Team unfamiliar with framework | Higher setup and test maintenance time | Short spike, pairing, or training |
+| Large dataset not ready | Cannot evaluate representative performance | Prepare synthetic data or suitable copy |
 
-Dự phòng nên gắn với rủi ro cụ thể, không phải phần thời gian “để cho chắc” không có căn cứ. Với rủi ro có thể loại bỏ bằng một hoạt động khám phá ngắn, hãy thực hiện hoạt động đó trước khi chốt kế hoạch. Với bất định không thể loại bỏ, dùng khoảng ước lượng và theo dõi khi có thông tin mới.
+Contingency should tie to specific risks, not unsubstantiated "just-in-case" padding. For risks removable via a brief discovery spike, execute that spike before locking the plan. For irreducible uncertainty, use range estimates and track as new information arrives.
 
-## 14. Ghi lại ước lượng, mức tin cậy và cơ sở
+## 14. Record Estimates, Confidence Levels, and Rationale
 
-Một ước lượng có thể sử dụng được cần giải thích cách hình thành. Hồ sơ có thể gồm:
+A usable estimate must explain how it was derived. Records can include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Hạng mục | Công việc cần ước lượng và đầu ra |
-| Phạm vi | Bao gồm, loại trừ và tiêu chí hoàn thành |
-| Effort | Khoảng công sức hoặc giá trị ước lượng |
-| Duration | Khoảng thời gian lịch dự kiến |
-| Capacity | Người và tỷ lệ thời gian có thể tham gia |
-| Cơ sở tham chiếu | Công việc tương tự, dữ liệu lịch sử hoặc chuyên gia |
-| Giả định | Điều kiện cần đúng để ước lượng có hiệu lực |
-| Phụ thuộc | Môi trường, nhóm, dữ liệu, quyền và nhà cung cấp |
-| Rủi ro | Sự kiện có thể làm tăng effort hoặc duration |
-| Mức tin cậy | Cao, trung bình hoặc thấp cùng lý do |
-| Chủ sở hữu | Người cập nhật và theo dõi |
-| Ngày rà soát | Thời điểm xem lại khi có thông tin mới |
+| Item | Work to be estimated and its output |
+| Scope | Inclusions, exclusions, and completion criteria |
+| Effort | Effort range or estimated value |
+| Duration | Expected calendar timeframe |
+| Capacity | People and percentage of time available |
+| Reference basis | Analogous work, historical data, or specialists |
+| Assumptions | Conditions that must hold for the estimate to remain valid |
+| Dependencies | Environments, teams, data, permissions, and vendors |
+| Risks | Events that could increase effort or duration |
+| Confidence level | High, medium, or low with rationale |
+| Owner | Person updating and tracking |
+| Review date | When to revisit as new information arrives |
 
-Mức tin cậy không nên là nhãn cảm tính. Ví dụ, “trung bình” có thể có nghĩa phạm vi đã rõ và có công việc tham chiếu, nhưng môi trường tích hợp chưa được xác nhận. Ghi lý do giúp người đọc hiểu cần làm gì để tăng độ tin cậy.
+Confidence level should not be a gut-feel label. For example, "medium" may mean scope is clear and reference work exists, yet the integration environment is unconfirmed. Stating reasons helps readers know what is needed to raise confidence.
 
-## 15. Theo dõi sai lệch giữa ước lượng và thực tế
+## 15. Track Variance Between Estimates and Actuals
 
-Sau khi hoàn thành, so sánh effort và duration thực tế với ước lượng ban đầu. Mục tiêu là học cách ước lượng tốt hơn, không phải đánh giá cá nhân dựa trên việc có hoàn thành đúng con số hay không.
+After completion, compare actual effort and duration against initial estimates. The goal is to learn how to estimate better, not to judge individuals based on hitting a target number.
 
-Hãy phân tích:
+Analyze:
 
-- Phần nào hoàn thành nhanh hoặc chậm hơn dự kiến?
-- Công việc nào bị bỏ sót?
-- Giả định nào đúng hoặc sai?
-- Phụ thuộc nào gây chờ đợi?
-- Có thay đổi phạm vi không?
-- Có lỗi môi trường, dữ liệu hoặc công cụ không?
-- Kỹ năng và số người tham gia có khác kế hoạch không?
-- Phần effort phát sinh có lặp lại ở các dự án khác không?
+- Which parts finished faster or slower than expected?
+- Which tasks were missed?
+- Which assumptions held or failed?
+- Which dependencies caused waiting?
+- Did scope change?
+- Were there environment, data, or tool issues?
+- Did actual skills and staffing differ from the plan?
+- Did emergent effort recur across other projects?
 
-Phân biệt sai lệch do ước lượng với sai lệch do thay đổi phạm vi. Nếu yêu cầu tăng thêm sau khi bắt đầu, cần ghi thay đổi và ước lượng lại phần bổ sung thay vì coi toàn bộ sai lệch là lỗi dự báo ban đầu.
+Separate estimation variance from scope-change variance. If requirements grew after work started, log the change and re-estimate the addition instead of treating the entire gap as an initial forecasting error.
 
-Dùng dữ liệu tổng hợp qua nhiều công việc để hiệu chỉnh cách ước lượng. Không nên lấy một trường hợp bất thường làm hệ số chung. Có thể phân nhóm theo loại kiểm thử, công nghệ, mức độ phức tạp và kinh nghiệm nhóm để so sánh công bằng hơn.
+Use aggregated data across multiple tasks to calibrate estimation practices. Do not turn one outlier into a universal multiplier. Group by test type, technology, complexity, and team experience for fairer comparisons.
 
-## 16. Ví dụ: ước lượng kiểm thử một tính năng hoàn tiền
+## 16. Example: Estimating Testing for a Refund Feature
 
-Một nhóm cần kiểm thử tính năng hoàn tiền cho đơn hàng. Phạm vi gồm API, phân quyền, tích hợp nhà cung cấp thanh toán, xử lý callback và cập nhật trạng thái đơn hàng.
+A team needs to test an order refund feature. Scope includes APIs, authorization, payment provider integration, callback handling, and order status updates.
 
-Nhóm phân rã công việc và dùng một tính năng thanh toán trước đó làm mốc tham chiếu:
+The team breaks down the work and uses a previous payment feature as a reference benchmark:
 
-| Hạng mục | Cơ sở ước lượng | Effort dự kiến |
+| Item | Estimation Basis | Expected Effort |
 |---|---|---:|
-| Làm rõ quy tắc và tiêu chí | Tham vấn product và nghiệp vụ | 1–2 ngày công |
-| Thiết kế test và rủi ro | Kinh nghiệm kiểm thử giao dịch | 1–2 ngày công |
-| Chuẩn bị dữ liệu, vai trò và sandbox | Công việc tích hợp tương tự | 1–3 ngày công |
-| API, contract và phân quyền | Số endpoint, vai trò và ma trận quyền | 2–3 ngày công |
-| Callback, retry và idempotency | Độ phức tạp bất đồng bộ | 2–4 ngày công |
-| Hồi quy và tự động hóa | Mức dùng lại framework hiện tại | 2–4 ngày công |
-| Triage, retest và báo cáo | Lịch sử lỗi của luồng thanh toán | 2–4 ngày công |
+| Clarify rules and criteria | Consult product and business | 1–2 person-days |
+| Test design and risks | Experience testing transactions | 1–2 person-days |
+| Prepare data, roles, and sandbox | Analogous integration work | 1–3 person-days |
+| API, contract, and authorization | Endpoint count, roles, and permission matrix | 2–3 person-days |
+| Callbacks, retries, and idempotency | Asynchronous complexity | 2–4 person-days |
+| Regression and automation | Reuse level of current framework | 2–4 person-days |
+| Triage, retest, and reporting | Defect history of payment flows | 2–4 person-days |
 
-Các khoảng trên chỉ minh họa cách phân tích, không phải chuẩn định mức áp dụng cho mọi dự án. Nhóm cần thay bằng dữ liệu và năng lực thực tế.
+These ranges merely illustrate the analysis approach, not standard norms for all projects. Teams must substitute real data and capacity.
 
-Trong buổi tham vấn, developer lưu ý callback có thể đến trước khi hệ thống cập nhật trạng thái đơn hàng; DBA xác nhận cần thêm dữ liệu đối soát; QA phát hiện sandbox không hỗ trợ một số mã lỗi; product xác nhận chính sách hoàn một phần. Những thông tin này làm thay đổi phạm vi so với tính năng tham chiếu.
+During consultation, developers note that callbacks may arrive before the system updates order status; the DBA confirms reconciliation data is needed; QA discovers the sandbox lacks support for some error codes; product confirms a partial refund policy. These insights alter the scope compared to the reference feature.
 
-Nhóm ghi nhận các giả định: sandbox được cấp trong tuần đầu, API contract được chốt trước khi viết test và môi trường có thể tạo giao dịch giả lập. Nếu các giả định không đạt, effort và duration cần được xem xét lại. Nhóm cũng tách effort thực hiện khỏi thời gian chờ phê duyệt sandbox.
+The team documents assumptions: the sandbox is granted in week one, API contracts are frozen before test authoring, and the environment can generate simulated transactions. If assumptions fail, effort and duration must be revisited. The team also separates execution effort from sandbox approval wait time.
 
-Sau khi hoàn thành, nhóm so sánh số ngày công thực tế, thời gian chờ và số vòng retest với ước lượng. Nếu phần lớn phát sinh do sandbox, lần sau cần đưa thời gian phụ thuộc nhà cung cấp vào lịch sớm hơn; nếu do thiếu quy tắc hoàn một phần, cần cải thiện refinement trước khi bắt đầu kiểm thử.
+After completion, the team compares actual person-days, wait time, and retest rounds against the estimate. If most variance stemmed from the sandbox, vendor dependency lead time should be scheduled earlier next time; if from missing partial-refund rules, improve refinement before starting testing.
 
-## 17. Quy trình ước lượng kết hợp ba nguồn tri thức
+## 17. Process Combining Three Knowledge Sources
 
-Có thể áp dụng quy trình sau:
+The following workflow can be applied:
 
-1. **Làm rõ phạm vi:** xác định đầu ra, điều kiện hoàn thành và phần loại trừ.
-2. **Phân rã công việc:** chia thành hạng mục đủ nhỏ để ước lượng.
-3. **Thu thập kinh nghiệm:** hỏi người đã thực hiện công việc tương tự và xem lại các lần gần nhất.
-4. **Chọn mốc tham chiếu:** tìm công việc lịch sử có phạm vi và điều kiện gần nhất.
-5. **Điều chỉnh khác biệt:** xem xét độ phức tạp, dữ liệu, môi trường, kỹ năng và phụ thuộc.
-6. **Tham vấn nhóm:** ước lượng độc lập, giải thích chênh lệch và thống nhất giả định.
-7. **Thể hiện bất định:** dùng khoảng hoặc ba điểm khi cần, ghi rủi ro và mức tin cậy.
-8. **Chuyển sang kế hoạch:** phân biệt effort, duration và capacity; lập lịch theo phụ thuộc.
-9. **Theo dõi và cập nhật:** điều chỉnh khi phạm vi hoặc giả định thay đổi.
-10. **Học từ thực tế:** so sánh với kết quả, tìm sai lệch có tính hệ thống và cải thiện dữ liệu tham chiếu.
+1. **Clarify scope:** define outputs, completion criteria, and exclusions.
+2. **Break down work:** split into items small enough to estimate.
+3. **Gather experience:** ask people who did similar work and review recent runs.
+4. **Select reference benchmark:** find historical work with the closest scope and conditions.
+5. **Adjust for differences:** evaluate complexity, data, environments, skills, and dependencies.
+6. **Consult the team:** estimate independently, explain variances, and align on assumptions.
+7. **Express uncertainty:** use ranges or three-point estimates where needed, noting risks and confidence.
+8. **Convert to a plan:** distinguish effort, duration, and capacity; schedule around dependencies.
+9. **Track and update:** adjust when scope or assumptions change.
+10. **Learn from actuals:** compare against results, spot systematic biases, and update reference data.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu và phạm vi kiểm thử"] --> B["Phân rã thành công việc"]
-    B --> C["Thu thập kinh nghiệm và dữ liệu lịch sử"]
-    C --> D["Chọn công việc tương tự"]
-    D --> E["Điều chỉnh theo khác biệt và phụ thuộc"]
-    E --> F["Tham vấn, ước lượng độc lập trong nhóm"]
-    F --> G["Thống nhất khoảng, giả định và mức tin cậy"]
-    G --> H["Lập kế hoạch theo effort, duration và capacity"]
-    H --> I["Thực hiện và ghi nhận thực tế"]
-    I --> J["So sánh, rút kinh nghiệm và cập nhật dữ liệu"]
+    A["Testing requirements and scope"] --> B["Break down into work items"]
+    B --> C["Gather experience and historical data"]
+    C --> D["Select analogous work"]
+    D --> E["Adjust for differences and dependencies"]
+    E --> F["Consult and estimate independently as a team"]
+    F --> G["Agree on ranges, assumptions, and confidence"]
+    G --> H["Plan by effort, duration, and capacity"]
+    H --> I["Execute and record actuals"]
+    I --> J["Compare, learn lessons, and update data"]
     J --> C
 ~~~
 
-## 18. Checklist ước lượng nguồn lực
+## 18. Resource Estimation Checklist
 
-Trước khi chốt kế hoạch, hãy kiểm tra:
+Before finalizing the plan, verify:
 
-- Phạm vi, đầu ra và tiêu chí hoàn thành đã rõ chưa?
-- Công việc đã được phân rã đủ để nhận diện phần việc bị bỏ sót chưa?
-- Ước lượng có tính thiết kế, dữ liệu, môi trường, thực thi, triage, retest và báo cáo không?
-- Có dữ liệu thực tế từ công việc tương tự không?
-- Những khác biệt về độ phức tạp và phụ thuộc đã được điều chỉnh chưa?
-- Người có chuyên môn liên quan đã tham vấn chưa?
-- Các thành viên có cơ hội ước lượng độc lập và giải thích chênh lệch không?
-- Effort, duration và capacity đã được phân biệt chưa?
-- Thời gian chờ môi trường, quyền và nhóm phụ thuộc đã được thể hiện chưa?
-- Giả định, rủi ro và mức tin cậy có được ghi lại không?
-- Khoảng dự phòng có gắn với rủi ro cụ thể và tránh tính trùng không?
-- Có điều kiện làm phát sinh việc ước lượng lại không?
-- Thực tế sau hoàn thành có được ghi nhận để hiệu chỉnh lần sau không?
+- Are scope, outputs, and completion criteria clear?
+- Is work broken down sufficiently to spot omitted tasks?
+- Does the estimate include design, data, environments, execution, triage, retest, and reporting?
+- Is actual data from analogous work available?
+- Have differences in complexity and dependencies been adjusted for?
+- Have people with relevant expertise been consulted?
+- Did team members have a chance to estimate independently and explain differences?
+- Are effort, duration, and capacity distinguished?
+- Are wait times for environments, permissions, and dependent teams reflected?
+- Are assumptions, risks, and confidence levels documented?
+- Are contingency buffers tied to specific risks and free of double counting?
+- Are triggers defined for re-estimation?
+- Will post-completion actuals be recorded to calibrate future estimates?
 
-Ước lượng theo kinh nghiệm, công việc tương tự và tham vấn nhóm giúp biến dự đoán thành một quá trình có thể giải thích và cải thiện. Kinh nghiệm chỉ ra những phần việc thường bị bỏ sót; dữ liệu tương tự cung cấp mốc thực tế; tham vấn giúp kiểm tra giả định và phát hiện khác biệt trong cách hiểu. Khi nhóm ghi rõ phạm vi, phụ thuộc, mức bất định và so sánh với kết quả thực tế, ước lượng trở thành công cụ lập kế hoạch và học hỏi thay vì một con số cam kết thiếu cơ sở.
-
+Estimating via experience, analogous work, and team consultation turns forecasting into an explainable, improvable process. Experience flags commonly missed work; analogous data provides realistic benchmarks; consultation validates assumptions and exposes differing understandings. When a team documents scope, dependencies, uncertainty, and compares against actual results, estimation becomes a tool for planning and learning rather than an unsupported commitment number.

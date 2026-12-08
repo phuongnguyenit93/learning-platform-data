@@ -1,74 +1,74 @@
-# Tính chất lát cắt và cạnh an toàn
+# Cut Property and Safe Edges
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Tính chất lát cắt** (*cut property*) là nền tảng để chứng minh nhiều thuật toán tìm **cây khung nhỏ nhất** (*minimum spanning tree — MST*) là đúng. Nó trả lời một câu hỏi rất quan trọng:
+The **cut property** is the foundation for proving the correctness of many algorithms that find a **minimum spanning tree (MST)**. It answers a crucial question:
 
-> Khi đã chọn một số cạnh mà vẫn muốn hoàn thành một cây khung có tổng trọng số nhỏ nhất, **cạnh nào có thể thêm vào mà không làm mất khả năng tối ưu**?
+> When some edges have already been chosen and we still want to complete a spanning tree with minimum total weight, **which edge can be added without losing the ability to reach an optimal solution**?
 
-Câu trả lời không đơn giản là “luôn lấy cạnh nhẹ nhất chưa chọn”. Phải xác định **một lát cắt không cắt qua các cạnh đã chọn**, rồi chọn **cạnh nhẹ nhất đi qua lát cắt ấy**. Khi những điều kiện của định lý được thỏa, cạnh được chọn là **cạnh an toàn** (*safe edge*): có ít nhất một MST chứa cả tập cạnh đã chọn và cạnh mới.
+The answer is not simply "always take the lightest unchosen edge." We must identify **a cut that does not slice through already-chosen edges**, and then pick **a lightest edge crossing that cut**. When the theorem's hypotheses are met, the chosen edge is a **safe edge**: there exists at least one MST containing both the already-chosen edge set and the new edge.
 
-Trong bài này, bạn sẽ:
+In this lesson, you will:
 
-1. Nắm vững đồ thị vô hướng có trọng số, cây khung, MST và **rừng khung nhỏ nhất** khi đồ thị không liên thông.
-2. Định nghĩa chính xác **lát cắt `(S,V\setminus S)`**, cạnh **băng qua lát cắt**, **cạnh nhẹ (light edge)** và **lát cắt tôn trọng tập A (respects A)**.
-3. Phân biệt **“cạnh an toàn đối với A”** với “cạnh thuộc mọi MST” và “cạnh nhẹ nhất toàn đồ thị”.
-4. Chứng minh định lý lát cắt bằng kỹ thuật **thêm cạnh — tạo chu trình — bỏ cạnh** (*exchange argument*).
-5. Thực hiện từng bước **Kruskal** bằng DSU/Union–Find và **Prim** bằng hàng đợi ưu tiên.
-6. Hiểu vì sao thuật toán vẫn đúng với **trọng số bằng nhau, trọng số 0 và trọng số âm**, nhưng không áp dụng trực tiếp cho đồ thị có hướng.
-7. Biết khi nào một cạnh **không an toàn**, kể cả khi nó nối hai thành phần khác nhau hoặc là cạnh nhẹ nhất của một lát cắt **không tôn trọng A**.
-8. Phân biệt định lý lát cắt với **tính chất chu trình (cycle property)**, kết luận về tính duy nhất khi có hòa và cạnh cầu.
-9. Chạy chương trình **Java 17+** độc lập gồm Kruskal, Prim, kiểm tra tính liên thông và in đầu ra chính xác.
-10. Phân tích độ phức tạp, chứng minh tính đúng và tự kiểm thử bằng những đồ thị biên.
+1. Master weighted undirected graphs, spanning trees, MSTs, and **minimum spanning forests** when a graph is disconnected.
+2. Define precisely a **cut `(S,V\setminus S)`**, an edge **crossing the cut**, a **light edge**, and **a cut respecting set `A`**.
+3. Distinguish **"an edge safe for `A`"** from "an edge in every MST" and "the lightest edge in the entire graph."
+4. Prove the cut theorem using the **add edge — create cycle — remove edge** (**exchange argument**) technique.
+5. Trace **Kruskal** step by step with DSU/Union–Find and **Prim** with a priority queue.
+6. Understand why the algorithms remain valid with **equal weights, zero weights, and negative weights**, but do not apply directly to directed graphs.
+7. Recognize when an edge is **not safe**, even if it connects two different components or is a light edge of a cut that **does not respect `A`**.
+8. Contrast the cut property with the **cycle property**, and deduce uniqueness under ties and bridges.
+9. Run a standalone **Java 17+** program implementing Kruskal, Prim, connectivity checks, and exact output.
+10. Analyze complexity, prove correctness, and self-test with edge-case graphs.
 
 ---
 
-## 1. Từ cây khung đến tối ưu hóa tổng trọng số
+## 1. From Spanning Trees to Total Weight Optimization
 
-Xét đồ thị vô hướng:
+Consider an undirected graph:
 
 \[
 G=(V,E,w)
 \]
 
-trong đó V là tập đỉnh, E là tập cạnh, và `w(e)` là trọng số của cạnh e. Trọng số có thể biểu thị **chi phí nối cáp**, chiều dài đường, phí xây dựng, lượng vật liệu hoặc một tiêu chí cộng được.
+where `V` is the vertex set, `E` is the edge set, and `w(e)` is the weight of edge `e`. Weights can represent **cable connection cost**, road length, construction fee, material amount, or any additive criterion.
 
-### 1.1. Cây là gì?
+### 1.1. What Is a Tree?
 
-Một đồ thị vô hướng là **cây** khi nó:
+An undirected graph is a **tree** when it is:
 
-- **Liên thông**: giữa hai đỉnh bất kỳ có một đường đi.
-- **Không có chu trình**.
+- **Connected**: there is a path between any two vertices.
+- **Acyclic** (contains no cycles).
 
-Với n đỉnh (n≥1), cây có đúng `n-1` cạnh. Một cách tương đương: trong cây có đúng **một đường đi đơn** giữa mọi cặp đỉnh.
+With `n` vertices (`n≥1`), a tree has exactly `n-1` edges. Equivalently, in a tree there is a **unique simple path** between every pair of vertices.
 
-### 1.2. Cây khung là gì?
+### 1.2. What Is a Spanning Tree?
 
-Một **cây khung** của đồ thị vô hướng liên thông G là một tập cạnh `T⊆E` sao cho:
+A **spanning tree** of a connected undirected graph `G` is an edge set `T⊆E` such that:
 
-1. T kết nối **tất cả đỉnh** của G.
-2. T không tạo chu trình.
-3. Vì vậy `|T|=|V|-1`.
+1. `T` connects **all vertices** of `G`.
+2. `T` forms no cycles.
+3. Therefore `|T|=|V|-1`.
 
-Đồ thị có thể có rất nhiều cây khung khác nhau. Mục tiêu của MST là tìm cây khung có **tổng trọng số nhỏ nhất**:
+A graph can have very many different spanning trees. The goal of an MST is to find a spanning tree with the **minimum total weight**:
 
 \[
 \operatorname{MST}(G)
-=\arg\min_{T\text{ là cây khung}}\sum_{e\in T}w(e).
+=\arg\min_{T\text{ is a spanning tree}}\sum_{e\in T}w(e).
 \]
 
-Ký hiệu trên nói đến một **tập cạnh** tối ưu; khi có nhiều MST cùng tổng trọng số, ta chỉ cần trả một cây nếu đề không yêu cầu tất cả.
+The notation above refers to an optimal **edge set**; when multiple MSTs share the same minimum total weight, returning one tree suffices unless the problem asks for all of them.
 
-### 1.3. Cây khung khác đường đi ngắn nhất
+### 1.3. Spanning Tree vs. Shortest Paths
 
-Hai bài toán khác nhau:
+These are two different problems:
 
-- **MST:** chọn n−1 cạnh nối mọi đỉnh sao cho **tổng trọng số các cạnh được chọn** nhỏ nhất.
-- **Shortest-path tree từ s:** với mỗi đỉnh v, đường đi từ s tới v trên cây phải là một đường ngắn nhất trong graph gốc.
+- **MST:** select `n−1` edges connecting all vertices such that the **total weight of selected edges** is minimized.
+- **Shortest-path tree from `s`:** for every vertex `v`, the path from `s` to `v` on the tree must be a shortest path in the original graph.
 
-Một MST **không bảo đảm** các đường từ một nguồn tới mọi đỉnh là ngắn nhất. Một cây đường đi ngắn nhất cũng **không nhất thiết** có tổng trọng số các cạnh nhỏ nhất.
+An MST **does not guarantee** that paths from a source to all vertices are shortest. Nor does a shortest-path tree **necessarily** have the minimum total edge weight.
 
-Ví dụ tam giác:
+Triangle example:
 
 ```text
 A --1-- B
@@ -78,50 +78,50 @@ A --1-- B
      C
 ```
 
-Nếu nguồn là A, đường trực tiếp A→C có chi phí 2, bằng đường A→B→C có chi phí 2; nhưng trong đồ thị khác với trọng số khác, đường ngắn nhất có thể không nằm trên MST. Không dùng kết quả Prim/Kruskal để trả khoảng cách đường đi nếu đề hỏi Dijkstra.
+If the source is `A`, the direct path `A→C` costs 2, equal to `A→B→C` of cost 2; however, in another graph with different weights, the shortest path might not lie on the MST. Do not use Prim/Kruskal results to answer path-distance queries if the problem asks for Dijkstra.
 
-### 1.4. Đồ thị không liên thông
+### 1.4. Disconnected Graphs
 
-Nếu đồ thị không liên thông, **không tồn tại một cây khung nối tất cả V**. Ta có thể tìm **rừng khung nhỏ nhất** (*minimum spanning forest — MSF*): mỗi thành phần liên thông nhận một MST riêng.
+If a graph is disconnected, **no single spanning tree connects all of `V`**. Instead, we can find a **minimum spanning forest (MSF)**: each connected component receives its own MST.
 
-Ví dụ:
+Example:
 
 ```text
-A --(-2)-- B     C --5-- D     E (cô lập)
+A --(-2)-- B     C --5-- D     E (isolated)
 ```
 
-Rừng có ba cây/thành phần: `{A,B}`, `{C,D}` và `{E}`; tổng trọng số các cạnh là `-2+5=3`. Không được gọi toàn bộ rừng này là “một MST của đồ thị năm đỉnh” vì đồ thị không liên thông.
+The forest has three trees/components: `{A,B}`, `{C,D}`, and `{E}`; the total edge weight is `-2+5=3`. You must not call this entire forest "an MST of the five-vertex graph" because the graph is disconnected.
 
 ---
 
-## 2. Lát cắt (cut) là gì?
+## 2. What Is a Cut?
 
-Chọn một tập đỉnh S là **tập con thực sự, không rỗng** của V:
+Choose a vertex subset `S` that is a **non-empty proper subset** of `V`:
 
 \[
 \varnothing\ne S\subsetneq V.
 \]
 
-Lát cắt `(S,V\setminus S)` chia tập đỉnh thành **hai phía**:
+The cut `(S,V\setminus S)` partitions the vertices into **two sides**:
 
-- Phía 1: S.
-- Phía 2: các đỉnh còn lại `V\setminus S`.
+- Side 1: `S`.
+- Side 2: the remaining vertices `V\setminus S`.
 
-Một cạnh vô hướng `e=\{u,v\}` **băng qua lát cắt** (*crosses the cut*) nếu một đầu ở S và đầu kia ở ngoài S:
+An undirected edge `e=\{u,v\}` **crosses the cut** if one endpoint is in `S` and the other is outside `S`:
 
 \[
 u\in S,\quad v\notin S
-\quad\text{hoặc ngược lại}.
+\quad\text{or vice versa}.
 \]
 
-Tập những cạnh băng qua lát cắt thường ký hiệu `\delta(S)`:
+The set of edges crossing the cut is commonly denoted `\delta(S)`:
 
 \[
 \delta(S)
 =\{\{u,v\}\in E:\;u\in S,\ v\notin S\}.
 \]
 
-### 2.1. Ví dụ đơn giản
+### 2.1. Simple Example
 
 Graph:
 
@@ -133,214 +133,214 @@ A --4-- B
 C --4-- D
 ```
 
-Chọn `S=\{A,C\}`. Cạnh AB có một đầu A ở S, B bên ngoài → băng qua lát cắt. Cạnh CD cũng băng qua. Cạnh AC nằm hoàn toàn trong S, còn cạnh BD nằm hoàn toàn bên ngoài S; hai cạnh ấy **không băng qua**.
+Choose `S=\{A,C\}`. Edge `AB` has one endpoint `A` in `S` and `B` outside → crosses the cut. Edge `CD` also crosses. Edge `AC` lies wholly inside `S`, while edge `BD` lies wholly outside `S`; those two edges **do not cross**.
 
-**Lát cắt là cách chia các đỉnh, không phải cách “cắt đồ thị ra thành hai thành phần có sẵn”.** Ta có thể chọn nhiều tập S khác nhau; các cạnh băng qua S vẫn có thể nối hai phía trong graph gốc.
+**A cut is a partition of vertices, not a way of "splitting the graph into pre-existing components."** Many different sets `S` can be chosen; edges crossing `S` still connect the two sides in the original graph.
 
-### 2.2. Cạnh nhẹ của một lát cắt
+### 2.2. Light Edge of a Cut
 
-Một cạnh e là **cạnh nhẹ** (*light edge*) qua lát cắt S nếu:
+An edge `e` is a **light edge** crossing cut `S` if:
 
 \[
 e\in\delta(S),\qquad
 w(e)=\min_{f\in\delta(S)}w(f).
 \]
 
-Nói cách khác: **e có trọng số nhỏ nhất trong tất cả cạnh băng qua lát cắt ấy**.
+In other words: **`e` has the smallest weight among all edges crossing that cut**.
 
-Có thể có nhiều cạnh cùng đạt giá trị nhỏ nhất. Khi đó **mỗi cạnh đồng hạng đều là light edge**; thuật toán cần quy tắc phá hòa nếu muốn đầu ra xác định, nhưng định lý vẫn đúng.
+Multiple edges may tie for this minimum value. In that case, **each tied edge is a light edge**; an algorithm needs a tie-breaking rule for deterministic output, yet the theorem remains true.
 
-Ví dụ cạnh băng qua S có trọng số 3, 3, 8. Có **hai** light edge trọng số 3. Cạnh 8 không phải light edge dù có thể là cạnh hợp lệ nối hai phía.
+For example, edges crossing `S` have weights `3, 3, 8`. There are **two** light edges of weight 3. The edge of weight 8 is not a light edge even though it is a valid edge connecting the two sides.
 
-### 2.3. Phải có cạnh băng qua
+### 2.3. There Must Be a Crossing Edge
 
-Trên đồ thị liên thông, mọi lát cắt hợp lệ đều có ít nhất một cạnh băng qua; nếu không, hai phía không thể kết nối với nhau.
+On a connected graph, every valid cut has at least one crossing edge; otherwise, the two sides cannot be connected.
 
-Trên đồ thị không liên thông, có thể chọn S là một hoặc nhiều thành phần liên thông trọn vẹn, khi đó `\delta(S)=\varnothing`. **Không thể lấy minimum trên tập rỗng** hoặc nói “cạnh nhẹ nhất của lát cắt” nếu không có cạnh nào băng qua.
+On a disconnected graph, one could choose `S` to be one or more complete connected components, in which case `\delta(S)=\varnothing`. **You cannot take a minimum over an empty set** or speak of "the lightest edge of the cut" when no edges cross it.
 
-Trong MSF, áp dụng lập luận theo **từng thành phần liên thông** có đủ các cạnh để xây cây bên trong thành phần đó.
+In an MSF, the argument is applied **per connected component**, where enough edges exist to build a tree inside that component.
 
 ---
 
-## 3. Tập cạnh A và điều kiện “lát cắt tôn trọng A”
+## 3. Edge Set `A` and the "Cut Respects `A`" Condition
 
-Khi đang xây MST, gọi **A** là tập cạnh đã chọn. Thuật toán muốn duy trì bất biến:
+While building an MST, let **A** be the set of edges already chosen. The algorithm wants to maintain the invariant:
 
 \[
-\boxed{\text{Có ít nhất một MST chứa toàn bộ các cạnh của A.}}
+\boxed{\text{There exists at least one MST containing all edges of }A.}
 \]
 
-A **không nhất thiết** đã nối hết các đỉnh. Thông thường A là một **rừng** — chưa có chu trình — vì nó là tập con của một cây.
+`A` does **not necessarily** connect all vertices yet. Typically `A` is a **forest** — acyclic — since it is a subset of a tree.
 
-Một lát cắt `(S,V\setminus S)` được gọi là **tôn trọng A** (*respects A*) nếu **không có cạnh nào trong A băng qua lát cắt**:
+A cut `(S,V\setminus S)` is said to **respect `A`** if **no edge in `A` crosses the cut**:
 
 \[
 A\cap\delta(S)=\varnothing.
 \]
 
-### 3.1. Trực giác “không cắt đôi cây đã dựng”
+### 3.1. Intuition: "Do Not Split an Already-Built Tree"
 
-Nếu A đã chứa cạnh `B–C`, một lát cắt để B và C ở **hai phía khác nhau** sẽ băng qua một cạnh thuộc A. Lát cắt ấy **không tôn trọng A**.
+If `A` already contains edge `B–C`, a cut placing `B` and `C` on **opposite sides** crosses an edge belonging to `A`. That cut **does not respect `A`**.
 
-Nếu A chứa những cây nhỏ, một lát cắt tôn trọng A phải đặt **mỗi thành phần của rừng A hoàn toàn ở một phía**; không được tách đôi một thành phần đã nối bởi A.
+If `A` contains small trees, a cut respecting `A` must place **each component of forest `A` wholly on one side**; it must not split a component already connected by `A`.
 
-### 3.2. Điều kiện này quan trọng vì sao?
+### 3.2. Why Does This Condition Matter?
 
-Trong chứng minh bằng hoán đổi cạnh, ta sẽ tìm một cạnh f thuộc MST ban đầu để **loại bỏ** sau khi thêm cạnh e. Nếu lát cắt tôn trọng A, mọi cạnh băng qua lát cắt đều **không thuộc A**. Vì thế cạnh f bị loại chắc chắn **không phải** cạnh đã chốt trong A; ta bảo toàn tất cả lựa chọn trước đó.
+In the exchange-argument proof, we will find an edge `f` belonging to an original MST to **remove** after adding edge `e`. If the cut respects `A`, every edge crossing the cut is **not in `A`**. Therefore the removed edge `f` is guaranteed **not** to be an edge already committed in `A`; we preserve all previous choices.
 
-Nếu lát cắt **không tôn trọng A**, lý lẽ ấy không còn bảo đảm. Một cạnh e có thể là light edge của lát cắt nhưng **không an toàn đối với A** vì thêm nó vào A tạo chu trình hoặc buộc phải bỏ một cạnh đã cam kết giữ.
+If the cut **does not respect `A`**, that guarantee disappears. An edge `e` may be a light edge of a cut yet **not be safe for `A`** because adding it to `A` creates a cycle or forces removing an edge already committed.
 
-### 3.3. Mệnh đề “A là rừng” chưa đủ
+### 3.3. "A Is a Forest" Is Not Enough
 
-Nếu A chỉ là một rừng bất kỳ nhưng không nằm trong **bất kỳ MST nào**, không có cách thêm các cạnh để biến nó thành MST; định lý an toàn không thể cứu một lựa chọn sai từ trước.
+If `A` is merely an arbitrary forest that does not lie inside **any MST**, no additions of edges can turn it into an MST; the safety theorem cannot rescue a bad earlier choice.
 
-Điều kiện đầu vào của định lý mạnh hơn:
+The theorem's hypothesis is stronger:
 
 \[
-\exists T\text{ là MST sao cho }A\subseteq T.
+\exists T\text{ that is an MST such that }A\subseteq T.
 \]
 
-Một rừng không có chu trình mới là **cần**, nhưng chưa **đủ** để A còn có thể hoàn tất thành MST.
+Being an acyclic forest is **necessary**, but not **sufficient**, for `A` to still be completable into an MST.
 
 ---
 
-## 4. Cạnh an toàn (safe edge) là gì?
+## 4. What Is a Safe Edge?
 
-Cho A là tập cạnh đang chọn. Cạnh e được gọi là **an toàn đối với A** nếu:
+Let `A` be the current chosen edge set. An edge `e` is called **safe for `A`** if:
 
 \[
 \boxed{
-\exists T'\text{ là MST của }G:
+\exists T'\text{ that is an MST of }G:
 A\cup\{e\}\subseteq T'.
 }
 \]
 
-Cách hiểu:
+Interpretation:
 
-- Thêm e vẫn **giữ được cơ hội hoàn thành một MST**.
-- Cạnh e không nhất thiết thuộc **mọi** MST.
-- Tập `A\cup\{e\}` có thể chưa phải một MST hoàn chỉnh; nó chỉ là **lựa chọn một phần** có thể mở rộng thành MST.
-- “An toàn” là tính chất **tương đối với A**, không phải nhãn cố định của cạnh ở mọi thời điểm.
+- Adding `e` still **preserves the possibility of completing an MST**.
+- Edge `e` need not belong to **every** MST.
+- Set `A\cup\{e\}` might not yet be a complete MST; it is just a **partial selection** extensible to an MST.
+- "Safe" is a property **relative to `A`**, not a permanent label on an edge at all times.
 
-### 4.1. So sánh các khái niệm
+### 4.1. Comparing Concepts
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Cạnh nhẹ qua S | Trọng số nhỏ nhất trong `\delta(S)` |
-| Lát cắt tôn trọng A | Không có cạnh của A băng qua S |
-| Cạnh an toàn đối với A | Có ít nhất một MST chứa `A\cup\{e\}` |
-| Cạnh thuộc một MST | Có ít nhất một MST chứa cạnh ấy |
-| Cạnh thuộc mọi MST | Mọi MST đều chứa cạnh ấy |
-| Cạnh nối hai thành phần của A | Hai đầu nằm ở hai cây khác nhau trong rừng A; thêm cạnh không tạo chu trình trong A |
+| Light edge across `S` | Smallest weight in `\delta(S)` |
+| Cut respects `A` | No edge of `A` crosses `S` |
+| Safe edge for `A` | At least one MST contains `A\cup\{e\}` |
+| Edge in an MST | At least one MST contains that edge |
+| Edge in every MST | Every MST contains that edge |
+| Edge joining two components of `A` | Endpoints lie in two different trees of forest `A`; adding it creates no cycle in `A` |
 
-**Nối hai thành phần A** không có nghĩa cạnh ấy **an toàn**: có thể vẫn chọn sai một cạnh quá nặng.
+**Joining two components of `A`** does not imply the edge is **safe**: one could still pick an overly heavy wrong edge.
 
-### 4.2. Định lý lát cắt — phát biểu chính xác
+### 4.2. Cut Theorem — Exact Statement
 
-Giả sử:
+Suppose:
 
-1. G là **đồ thị vô hướng liên thông, có trọng số**.
-2. A là tập con của **một MST nào đó**.
-3. Lát cắt `(S,V\setminus S)` **tôn trọng A**.
-4. e là **một cạnh nhẹ** băng qua lát cắt này.
+1. `G` is a **connected, weighted undirected graph**.
+2. `A` is a subset of **some MST**.
+3. Cut `(S,V\setminus S)` **respects `A`**.
+4. `e` is a **light edge** crossing this cut.
 
-Khi đó:
-
-\[
-\boxed{e\text{ là cạnh an toàn đối với }A.}
-\]
-
-Tức:
+Then:
 
 \[
-\exists T'\text{ là MST}:A\cup\{e\}\subseteq T'.
+\boxed{e\text{ is a safe edge for }A.}
 \]
 
-**Điểm quan trọng:** định lý không đòi trọng số **dương**, **phân biệt**, hay graph là đơn đồ thị. Nó vẫn đúng với cạnh trọng số **âm hoặc bằng 0** và cả khi có nhiều cạnh cùng trọng số nhỏ nhất, miễn đang giải MST **vô hướng**.
+That is:
+
+\[
+\exists T'\text{ that is an MST}:A\cup\{e\}\subseteq T'.
+\]
+
+**Key point:** the theorem does not require weights to be **positive**, **distinct**, or the graph to be simple. It remains true for **negative or zero** edge weights and when multiple edges tie for lightest, as long as we are solving **undirected** MST.
 
 ---
 
-## 5. Chứng minh định lý bằng hoán đổi cạnh (exchange argument)
+## 5. Proof of the Theorem by Exchange Argument
 
-Đây là chứng minh trung tâm của bài.
+This is the central proof of the lesson.
 
-### 5.1. Chọn một MST T đang chứa A
+### 5.1. Pick an MST `T` Containing `A`
 
-Vì giả thiết có ít nhất một MST chứa A, lấy một MST như vậy, gọi là T:
+Since by assumption at least one MST contains `A`, pick one such MST and call it `T`:
 
 \[
 A\subseteq T.
 \]
 
-Nếu e đã nằm trong T, ta xong ngay: T chứa `A\cup\{e\}`. Trường hợp đáng phân tích là **e chưa nằm trong T**.
+If `e` is already in `T`, we are done immediately: `T` contains `A\cup\{e\}`. The case to analyze is **when `e` is not yet in `T`**.
 
-### 5.2. Thêm e vào T tạo đúng một chu trình
+### 5.2. Adding `e` to `T` Creates Exactly One Cycle
 
-Vì T là cây, hai đầu của e đã có **một đường đi duy nhất trong T**. Thêm e tạo **một chu trình duy nhất** C.
+Because `T` is a tree, the two endpoints of `e` already have **a unique path in `T`**. Adding `e` creates **a unique cycle** `C`.
 
-Do e băng qua lát cắt S, đường đi trong T nối hai đầu của e cũng phải **đi từ phía S sang phía còn lại ít nhất một lần**. Vì vậy trên đường đi ấy tồn tại một cạnh **f cũng băng qua lát cắt S**.
+Since `e` crosses cut `S`, the path in `T` connecting the endpoints of `e` must also **cross from side `S` to the other side at least once**. Thus on that path there exists an edge **`f` that also crosses cut `S`**.
 
-Đồng thời:
+At the same time:
 
-- e là light edge ⇒ `w(e)\le w(f)`.
-- Lát cắt tôn trọng A ⇒ không cạnh nào của A băng qua ⇒ **`f\notin A`**.
+- `e` is a light edge ⇒ `w(e)\le w(f)`.
+- The cut respects `A` ⇒ no edge of `A` crosses ⇒ **`f\notin A`**.
 
-### 5.3. Bỏ f để lại một cây khung
+### 5.3. Removing `f` Leaves a Spanning Tree
 
-Đặt:
+Let:
 
 \[
 T'=T\cup\{e\}\setminus\{f\}.
 \]
 
-T' vẫn nối mọi đỉnh và không có chu trình:
+`T'` still connects all vertices and has no cycles:
 
-- Thêm e tạo đúng một chu trình.
-- Bỏ f trên chu trình ấy phá chu trình nhưng không làm mất liên thông.
+- Adding `e` creates exactly one cycle.
+- Removing `f` from that cycle breaks the cycle without disconnecting the tree.
 
-Vì f **không thuộc A**, ta không xóa cạnh nào của A. Do vậy:
+Because `f` is **not in `A`**, we do not delete any edge of `A`. Therefore:
 
 \[
 A\cup\{e\}\subseteq T'.
 \]
 
-### 5.4. Tổng trọng số không tăng
+### 5.4. Total Weight Does Not Increase
 
-Tính tổng:
+Compute the sum:
 
 \[
 w(T')=w(T)+w(e)-w(f)\le w(T).
 \]
 
-Nhưng T vốn là **cây khung nhỏ nhất**, nên không cây khung nào được có trọng số **nhỏ hơn** T. Suy ra thực tế:
+However, `T` is already a **minimum spanning tree**, so no spanning tree can weigh **less** than `T`. It follows that in fact:
 
 \[
 w(T')=w(T),
 \]
 
-và T' cũng là một **MST**.
+and `T'` is also an **MST**.
 
-Đã dựng được MST T' chứa `A\cup\{e\}`; do đó **e an toàn đối với A**. Hết chứng minh.
+We have constructed an MST `T'` containing `A\cup\{e\}`; hence **`e` is safe for `A`**. Q.E.D.
 
-### 5.5. Điều gì xảy ra khi hai cạnh bằng nhau?
+### 5.5. What Happens When Two Edges Have Equal Weight?
 
-Nếu `w(e)=w(f)`, hoán đổi không đổi tổng trọng số. T' là một MST khác hoặc cùng một cấu trúc cạnh theo trường hợp. Định lý vẫn đúng.
+If `w(e)=w(f)`, the exchange does not change the total weight. `T'` is a different MST (or same edge structure depending on the case). The theorem remains true.
 
-**Không được suy ra** “một light edge luôn có trong mọi MST”. Khi có nhiều cạnh đồng hạng qua lát cắt, ta chỉ được bảo đảm rằng chọn **một** light edge cụ thể có thể dẫn tới **ít nhất một** MST phù hợp với A.
+**Do not infer** that "a light edge is always in every MST." When multiple edges tie across a cut, we are only guaranteed that picking **one** specific light edge can lead to **at least one** MST compatible with `A`.
 
-### 5.6. Nếu e là light edge duy nhất của một lát cắt?
+### 5.6. What If `e` Is the Unique Light Edge of a Cut?
 
-Nếu e **nhẹ hơn nghiêm ngặt tất cả cạnh khác băng qua cùng lát cắt**, e nằm trong **mọi MST**. Nếu có một MST T không chứa e, ta áp dụng hoán đổi như trên và chọn f băng qua lát cắt trên đường T. Vì `w(e)<w(f)`, T' có tổng nhỏ hơn T, mâu thuẫn.
+If `e` is **strictly lighter than all other edges crossing the same cut**, `e` lies in **every MST**. If an MST `T` omitted `e`, we apply the exchange above and pick `f` crossing the cut along `T`'s path. Since `w(e)<w(f)`, `T'` has smaller total weight than `T`, a contradiction.
 
-Đây là kết luận **mạnh hơn** và cần điều kiện **duy nhất/nhẹ hơn nghiêm ngặt** trên lát cắt ấy.
+This is a **stronger** conclusion and requires the **unique / strictly lighter** condition on that cut.
 
 ---
 
-## 6. Ví dụ đồ thị sáu đỉnh: chọn cạnh an toàn từng bước
+## 6. Six-Vertex Graph Example: Choosing Safe Edges Step by Step
 
-Xét graph vô hướng với các đỉnh `A,B,C,D,E,F`:
+Consider the undirected graph with vertices `A,B,C,D,E,F`:
 
-| Cạnh | Trọng số |
+| Edge | Weight |
 | --- | ---: |
 | A–B | 4 |
 | A–C | 3 |
@@ -354,37 +354,37 @@ Xét graph vô hướng với các đỉnh `A,B,C,D,E,F`:
 | B–E | 4 |
 | A–F | 9 |
 
-Đồ thị liên thông, có 6 đỉnh. Bất kỳ cây khung nào đều có đúng `6-1=5` cạnh.
+The graph is connected with 6 vertices. Any spanning tree has exactly `6-1=5` edges.
 
-### 6.1. Một chuỗi các lát cắt tôn trọng A
+### 6.1. A Sequence of Cuts Respecting `A`
 
-Bắt đầu `A_{\mathrm{selected}}=\varnothing`. Tạm gọi tập đỉnh phía đã nối là S, không nhầm ký hiệu **đỉnh A** với **tập cạnh đã chọn**.
+Start with `A_{\mathrm{selected}}=\varnothing`. Let `S` denote the connected vertex set on the chosen side, not confusing **vertex `A`** with the **selected edge set**.
 
-**Lượt 1 — S={A}:**
+**Step 1 — `S={A}`:**
 
-Các cạnh băng qua S là A–C(3), A–B(4), A–F(9). Light edge là **A–C(3)**. Lát cắt tôn trọng tập đã chọn rỗng, nên A–C an toàn.
+Edges crossing `S` are `A–C(3)`, `A–B(4)`, `A–F(9)`. The light edge is **`A–C(3)`**. The cut respects the empty chosen set, so `A–C` is safe.
 
-Tập cạnh đã chọn: `\{A-C\}`; tập đỉnh đã nối S={A,C}.
+Chosen edges: `\{A-C\}`; connected vertex set `S={A,C}`.
 
-**Lượt 2 — S={A,C}:**
+**Step 2 — `S={A,C}`:**
 
-Cạnh băng qua gồm B–C(1), A–B(4), C–D(4), C–E(5), A–F(9). Nhẹ nhất là **B–C(1)**.
+Crossing edges include `B–C(1)`, `A–B(4)`, `C–D(4)`, `C–E(5)`, `A–F(9)`. Lightest is **`B–C(1)`**.
 
-Cạnh đã chọn A–C nằm **hoàn toàn trong S**, nên lát cắt **tôn trọng** A_selected. Thêm B–C là an toàn.
+The chosen edge `A–C` lies **wholly inside `S`**, so the cut **respects** `A_selected`. Adding `B–C` is safe.
 
-**Lượt 3 — S={A,B,C}:**
+**Step 3 — `S={A,B,C}`:**
 
-Các cạnh băng qua gồm B–D(2), B–E(4), C–D(4), C–E(5), A–F(9). Nhẹ nhất là **B–D(2)** → an toàn.
+Crossing edges include `B–D(2)`, `B–E(4)`, `C–D(4)`, `C–E(5)`, `A–F(9)`. Lightest is **`B–D(2)`** → safe.
 
-**Lượt 4 — S={A,B,C,D}:**
+**Step 4 — `S={A,B,C,D}`:**
 
-Cạnh băng qua gồm D–E(2), B–E(4), C–E(5), D–F(6), A–F(9). Nhẹ nhất là **D–E(2)** → an toàn.
+Crossing edges include `D–E(2)`, `B–E(4)`, `C–E(5)`, `D–F(6)`, `A–F(9)`. Lightest is **`D–E(2)`** → safe.
 
-**Lượt 5 — S={A,B,C,D,E}:**
+**Step 5 — `S={A,B,C,D,E}`:**
 
-Các cạnh băng qua gồm E–F(3), D–F(6), A–F(9). Nhẹ nhất là **E–F(3)** → an toàn.
+Crossing edges include `E–F(3)`, `D–F(6)`, `A–F(9)`. Lightest is **`E–F(3)`** → safe.
 
-Kết quả:
+Result:
 
 ```text
 A-C (3)
@@ -394,75 +394,75 @@ D-E (2)
 E-F (3)
 ```
 
-Tổng:
+Total:
 
 \[
 3+1+2+2+3=\boxed{11}.
 \]
 
-Có đúng 5 cạnh, nối cả 6 đỉnh, không tạo chu trình; mọi bước chọn theo định lý lát cắt ⇒ đây là **MST**.
+There are exactly 5 edges, connecting all 6 vertices, with no cycles; every step picked via the cut theorem ⇒ this is an **MST**.
 
-### 6.2. Một chi tiết đáng chú ý
+### 6.2. A Notable Detail
 
-Thứ tự trọng số được chọn ở chuỗi trên là:
+The sequence of chosen edge weights above is:
 
 ```text
 3, 1, 2, 2, 3
 ```
 
-Nó **không tăng đều**. Điều này không mâu thuẫn với tính đúng: ở lượt 1, B–C(1) **không băng qua lát cắt S={A}**, nên không phải ứng viên của lượt đó.
+It is **not monotonically increasing**. This does not contradict correctness: at step 1, `B–C(1)` **did not cross the cut `S={A}`**, so it was not a candidate in that step.
 
-Đây cũng là điểm khác biệt về cách chọn cạnh của **Prim** so với **Kruskal**: Prim chọn cạnh nhẹ nhất **băng qua lát cắt của cây hiện tại**, chứ không chọn cạnh nhẹ nhất chưa dùng của toàn graph.
+This also highlights how **Prim** differs in edge selection from **Kruskal**: Prim picks a lightest edge **crossing the cut of the current tree**, rather than the lightest unused edge in the whole graph.
 
-### 6.3. Tổng trọng số không đủ để kiểm tra một kết quả
+### 6.3. Total Weight Alone Does Not Validate a Result
 
-Một danh sách cạnh có tổng 11 chưa chắc là MST: có thể không nối mọi đỉnh hoặc chứa chu trình. Muốn xác minh đầu ra, cần đồng thời kiểm tra:
+An edge list summing to 11 is not necessarily an MST: it might fail to connect all vertices or contain a cycle. To verify an output, you must simultaneously check:
 
-1. Các cạnh đều có thật trong graph.
-2. Chọn đúng `V-1` cạnh khi graph liên thông.
-3. Các cạnh được chọn không tạo chu trình.
-4. Các cạnh được chọn nối được mọi đỉnh.
-5. Có chứng minh hoặc oracle rằng tổng trọng số là tối thiểu.
+1. All edges actually exist in the graph.
+2. Exactly `V-1` edges are chosen when the graph is connected.
+3. The chosen edges form no cycles.
+4. The chosen edges connect all vertices.
+5. There is a proof or oracle showing the total weight is minimum.
 
-Số cạnh và tổng trọng số **không thay thế** cho việc kiểm tra tính hợp lệ cấu trúc.
+Edge count and total weight **do not replace** structural validity checks.
 
 ---
 
-## 7. Kruskal: lấy cạnh nhẹ theo thứ tự toàn cục
+## 7. Kruskal: Taking Light Edges in Global Order
 
-**Kruskal** bắt đầu với V đỉnh riêng lẻ và A_selected rỗng. Nó:
+**Kruskal** starts with `V` isolated vertices and an empty `A_selected`. It:
 
-1. Sắp **toàn bộ các cạnh** theo trọng số tăng dần.
-2. Xét từng cạnh theo thứ tự ấy.
-3. Nếu hai đầu đang thuộc **hai thành phần khác nhau** của rừng A_selected, **chấp nhận cạnh**.
-4. Nếu hai đầu đã trong cùng thành phần, bỏ cạnh vì thêm vào sẽ tạo chu trình.
-5. Khi đồ thị liên thông và đã chọn V−1 cạnh, dừng; nếu hết cạnh trước đó thì kết quả là **MSF**.
+1. Sorts **all edges** in non-decreasing order of weight.
+2. Examines each edge in that order.
+3. If the two endpoints belong to **two different components** of forest `A_selected`, **accept the edge**.
+4. If both endpoints are already in the same component, discard the edge because adding it creates a cycle.
+5. When the graph is connected and `V−1` edges are chosen, stop; if edges run out earlier, the result is an **MSF**.
 
-### 7.1. DSU / Union–Find quản lý thành phần
+### 7.1. DSU / Union–Find Manages Components
 
-Để biết hai đỉnh đã nối bởi các cạnh được chọn hay chưa, dùng **Disjoint Set Union (DSU)**:
+To know whether two vertices are already connected by chosen edges, use **Disjoint Set Union (DSU)**:
 
-- `find(v)` trả đại diện thành phần chứa v.
-- `union(u,v)` gộp hai thành phần nếu khác nhau, trả về có gộp thật hay không.
-- Dùng **path compression** và **union by size/rank** để thao tác gần hằng số thời gian khấu hao, chính xác là `O(\alpha(V))`.
+- `find(v)` returns the representative of the component containing `v`.
+- `union(u,v)` merges the two components if distinct, returning whether a merge occurred.
+- Uses **path compression** and **union by size/rank** for nearly constant amortized time per operation, specifically `O(\alpha(V))`.
 
-Nếu `find(u)==find(v)`, thêm cạnh u–v tạo một chu trình trong rừng đang chọn → bỏ qua.
+If `find(u)==find(v)`, adding edge `u–v` creates a cycle in the chosen forest → skip.
 
-### 7.2. Tại sao cạnh Kruskal chọn là an toàn?
+### 7.2. Why Is an Edge Chosen by Kruskal Safe?
 
-Giả sử Kruskal đang định chọn cạnh e=(u,v), với u và v nằm ở **hai thành phần DSU khác nhau**.
+Suppose Kruskal is about to accept edge `e=(u,v)`, with `u` and `v` in **two different DSU components**.
 
-Lấy S là **toàn bộ các đỉnh trong thành phần DSU của u**. Mỗi cạnh đã chọn A_selected nằm **trọn trong một thành phần DSU**, nên **không cạnh nào của A_selected băng qua S**. Lát cắt tôn trọng A_selected.
+Take `S` to be **all vertices in the DSU component of `u`**. Every already-chosen edge in `A_selected` lies **wholly within one DSU component**, so **no edge of `A_selected` crosses `S`**. The cut respects `A_selected`.
 
-Vì Kruskal xét cạnh theo trọng số tăng dần, e là một **cạnh nhẹ** băng qua lát cắt này. Nếu từng có cạnh nhẹ hơn băng qua S mà đã được xét trước, cạnh ấy không thể bị bỏ do tạo chu trình ở thời điểm đó: một cặp đỉnh đã nối trước thì vẫn nối về sau, trái với việc hiện giờ chúng thuộc hai thành phần khác nhau.
+Because Kruskal inspects edges in non-decreasing weight order, `e` is a **light edge** crossing this cut. If any strictly lighter edge crossing `S` had been inspected earlier, it could not have been skipped due to forming a cycle back then: two vertices connected earlier remain connected later, contradicting that they are currently in two different components.
 
-Vậy e là light edge của một cut tôn trọng A_selected ⇒ **e an toàn**.
+Thus `e` is a light edge of a cut respecting `A_selected` ⇒ **`e` is safe**.
 
-Lập luận này vẫn đúng khi trọng số hòa: một trong các cạnh nhẹ được chọn trước theo quy tắc phá hòa vẫn an toàn.
+This argument still holds when weights tie: whichever light edge is selected first under tie-breaking remains safe.
 
-### 7.3. Kruskal trên đồ thị sáu đỉnh
+### 7.3. Kruskal on the Six-Vertex Graph
 
-Sắp theo trọng số (và nếu hòa, theo thứ tự tên hai đầu để có kết quả xác định):
+Sort by weight (and on ties, by endpoint names for deterministic output):
 
 ```text
 B-C 1
@@ -478,7 +478,7 @@ D-F 6
 A-F 9
 ```
 
-Các cạnh đầu tiên được nhận:
+The first five accepted edges:
 
 ```text
 B-C (1)
@@ -488,116 +488,67 @@ A-C (3)
 E-F (3)
 ```
 
-Sau khi nhận cạnh thứ năm, 6 đỉnh đã nối và không có chu trình, nên dừng. Tổng `1+2+2+3+3=11`.
+After accepting the fifth edge, all 6 vertices are connected with no cycles, so stop. Total `1+2+2+3+3=11`.
 
-Điểm khác với Prim: Kruskal chọn B–C(1) **trước** A–C(3), vì nó xét thứ tự toàn cục chứ không phát triển cây từ một gốc cụ thể.
+Difference from Prim: Kruskal picks `B–C(1)` **before** `A–C(3)` because it follows global order rather than growing from a specific root.
 
 ---
 
-## 8. Prim: chọn cạnh nhẹ băng qua cây đang phát triển
+## 8. Prim: Choosing a Light Edge Crossing the Growing Tree
 
-**Prim** bắt đầu ở một đỉnh s bất kỳ. Nó duy trì:
+**Prim** starts at an arbitrary vertex `s`. It maintains:
 
-- Tập S các đỉnh đã nằm trong cây đang phát triển.
-- Tập cạnh A_selected nối các đỉnh trong S thành một cây.
-- Các cạnh băng qua lát cắt `(S,V\setminus S)`.
+- Set `S` of vertices already inside the growing tree.
+- Edge set `A_selected` connecting vertices in `S` into a tree.
+- Edges crossing the cut `(S,V\setminus S)`.
 
-Mỗi lượt Prim chọn **cạnh có trọng số nhỏ nhất với một đầu trong S và đầu còn lại ở ngoài S**, thêm cạnh và mở rộng S.
+Each step, Prim picks **an edge of minimum weight with one endpoint in `S` and the other outside `S`**, adds the edge, and expands `S`.
 
-### 8.1. Lát cắt tự nhiên của Prim
+### 8.1. Prim's Natural Cut
 
-Vì mọi cạnh đã chọn nằm trọn trong S, lát cắt `(S,V\setminus S)` **tự động tôn trọng A_selected**.
+Because all chosen edges lie wholly inside `S`, the cut `(S,V\setminus S)` **automatically respects `A_selected`**.
 
-Cạnh được chọn là **light edge của lát cắt**, do đó an toàn theo định lý đã chứng minh.
+The chosen edge is a **light edge of the cut**, hence safe by the theorem proved above.
 
-Lặp cho tới khi `S=V` (nếu graph liên thông), Prim thu được một MST.
+Repeating until `S=V` (if the graph is connected), Prim obtains an MST.
 
-### 8.2. Prim dùng min-heap
+### 8.2. Prim Using a Min-Heap
 
-Có thể lưu trong hàng đợi ưu tiên những cạnh nối từ tập đã ghé S tới các đỉnh chưa ghé. Mỗi bước:
+A priority queue can store edges connecting the visited set `S` to unvisited vertices. Each step:
 
-1. Poll cạnh nhỏ nhất.
-2. Nếu đỉnh đích đã ghé, bỏ mục cũ.
-3. Nếu đỉnh đích chưa ghé, chọn cạnh, đánh dấu đích và đưa các cạnh mới của đích vào heap.
+1. Poll the smallest edge.
+2. If the destination vertex is already visited, discard the stale entry.
+3. If the destination vertex is unvisited, accept the edge, mark the destination visited, and push the destination's new edges into the heap.
 
-Không được đánh dấu một đỉnh **ngay khi cạnh tới nó được push**: có thể còn một cạnh khác rẻ hơn được khám phá trước khi đỉnh ấy được chọn. Đánh dấu khi cạnh được **poll và chấp nhận**.
+Never mark a vertex **immediately when an edge to it is pushed**: a cheaper edge may be discovered before that vertex is selected. Mark visited only when the edge is **polled and accepted**.
 
-### 8.3. Prim trên đồ thị sáu đỉnh, bắt đầu A
+### 8.3. Prim on the Six-Vertex Graph, Starting at `A`
 
 ```text
-Chọn A-C (3)
-Chọn C-B (1)
-Chọn B-D (2)
-Chọn D-E (2)
-Chọn E-F (3)
+Pick A-C (3)
+Pick C-B (1)
+Pick B-D (2)
+Pick D-E (2)
+Pick E-F (3)
 ```
 
-Tổng cũng là `11`. Hai thuật toán có thể khác **thứ tự** và thậm chí khác **tập cạnh** nếu có nhiều MST bằng nhau, nhưng đều phải đạt tổng nhỏ nhất.
+The total is also `11`. The two algorithms may differ in **order** and even in **edge set** when multiple MSTs tie, yet both must reach the minimum total.
 
-### 8.4. Đồ thị không liên thông
+### 8.4. Disconnected Graphs
 
-Nếu heap hết cạnh mà còn đỉnh chưa ghé, điều đó chỉ ra cây đang phát triển không thể tới được các đỉnh còn lại. Để tìm **rừng khung nhỏ nhất**, bắt đầu một cây Prim mới tại một đỉnh chưa ghé và lặp lại.
+If the heap becomes empty while unvisited vertices remain, that indicates the growing tree cannot reach the remaining vertices. To find a **minimum spanning forest**, start a new Prim tree at an unvisited vertex and repeat.
 
-Mỗi lần bắt đầu gốc mới làm tăng **số thành phần** của rừng; không được tự nối hai thành phần bằng một cạnh không có thật.
+Each new root increments the **component count** of the forest; never artificially connect two components with a nonexistent edge.
 
 ---
 
-## 9. Trọng số hòa, tính duy nhất và “cạnh thuộc mọi MST”
+## 9. Tied Weights, Uniqueness, and "Edges in Every MST"
 
-### 9.1. Nhiều light edge: chọn bất kỳ cạnh nào?
+### 9.1. Multiple Light Edges: Can Any One Be Chosen?
 
-Định lý cho phép chọn **bất kỳ light edge** qua một cut **tôn trọng A**, miễn A đang nằm trong ít nhất một MST.
+The theorem allows picking **any light edge** across a cut **respecting `A`**, provided `A` lies in at least one MST.
 
-Ví dụ tam giác:
-
-```text
-A--1--B
- \    /
-  1  1
-   \/
-    C
-```
-
-Mỗi cây gồm hai trong ba cạnh có tổng bằng 2, nên có **ba MST khác nhau**. Cạnh A–B là light edge của cut `\{A\}` và an toàn với A_selected rỗng, nhưng **không nằm trong mọi MST** (cây A–C, B–C cũng có tổng 2).
-
-**An toàn** nghĩa là tồn tại **ít nhất một** MST chứa cạnh, không phải tất cả MST đều phải chứa cạnh ấy.
-
-### 9.2. Khi nào cạnh bắt buộc xuất hiện trong mọi MST?
-
-Nếu một cạnh e là **cạnh nhẹ nhất duy nhất** băng qua **một lát cắt**, thì e thuộc **mọi MST** của graph liên thông.
-
-Chứng minh hoán đổi: nếu một MST bỏ e, thêm e tạo chu trình, bỏ một cạnh f cũng băng qua cut. Vì e nhỏ hơn f **nghiêm ngặt**, cây mới rẻ hơn, mâu thuẫn tính tối ưu.
-
-### 9.3. Trọng số phân biệt và tính duy nhất
-
-Nếu **mọi cạnh toàn graph có trọng số khác nhau**, MST là **duy nhất**. Có thể chứng minh bằng cách so hai MST khác nhau, chọn cạnh nhẹ nhất thuộc đối xứng sai khác và dùng tính chất lát cắt/hoán đổi.
-
-Nhưng chiều ngược **không đúng**: graph có **một số cạnh bằng trọng số** vẫn có thể có MST duy nhất, nếu những cạnh bằng nhau không tạo ra lựa chọn thay thế giữ nguyên tổng.
-
-Không được kết luận “có hai cạnh cùng trọng số ⇒ có nhiều MST”.
-
-### 9.4. Cạnh cầu
-
-Trong graph vô hướng liên thông, một **cạnh cầu (bridge)** là cạnh mà bỏ nó sẽ làm graph mất liên thông. Mọi cây khung phải chứa nó, nên mọi MST cũng chứa nó, **không phụ thuộc trọng số của cạnh**.
-
-Đây là kết luận cấu trúc, không yêu cầu cạnh cầu có trọng số nhỏ toàn cục. Xét cut được tạo bởi hai thành phần khi bỏ cầu: cầu là **cạnh duy nhất băng qua**.
-
-### 9.5. Các cạnh đồng hạng có thể cho cây khác nhau
-
-Một chương trình có quy tắc phá hòa bằng id đỉnh sẽ cho một MST xác định. Một chương trình khác giữ thứ tự nhập có thể cho MST khác. Khi kiểm thử, nếu graph có nhiều MST, nên so:
-
-- Đủ V−1 cạnh, không chu trình, liên thông.
-- Tổng trọng số tối ưu.
-
-Không ép chương trình trả cùng thứ tự hay cùng tập cạnh với một bản tham chiếu nếu đề không chỉ định điều đó.
-
----
-
-## 10. Phản ví dụ: cạnh nhẹ nhưng lát cắt không tôn trọng A
-
-Đây là điểm cần nhớ để không áp dụng định lý quá rộng.
-
-Dùng tam giác có ba cạnh trọng số 1:
+Triangle example:
 
 ```text
 A--1--B
@@ -607,30 +558,79 @@ A--1--B
     C
 ```
 
-Giả sử tập cạnh đã chọn là:
+Every tree of two of the three edges sums to 2, so there are **three distinct MSTs**. Edge `A–B` is a light edge of cut `\{A\}` and safe for empty `A_selected`, yet **does not belong to every MST** (tree `A–C`, `B–C` also sums to 2).
+
+**Safe** means there exists **at least one** MST containing the edge, not that all MSTs must contain it.
+
+### 9.2. When Must an Edge Appear in Every MST?
+
+If an edge `e` is the **unique lightest edge** crossing **some cut**, then `e` belongs to **every MST** of the connected graph.
+
+Exchange proof: if an MST omits `e`, adding `e` creates a cycle, and removing an edge `f` also crossing the cut leaves a tree. Since `e` is **strictly** lighter than `f`, the new tree is cheaper, contradicting optimality.
+
+### 9.3. Distinct Weights and Uniqueness
+
+If **all edges in the entire graph have distinct weights**, the MST is **unique**. This can be proved by comparing two distinct MSTs, taking the lightest edge in their symmetric difference, and applying the cut/exchange property.
+
+The converse, however, is **false**: a graph with **some equal-weight edges** can still have a unique MST if those equal weights create no alternative choice preserving the sum.
+
+Never conclude "two edges have the same weight ⇒ multiple MSTs exist."
+
+### 9.4. Bridges
+
+In a connected undirected graph, a **bridge** is an edge whose removal disconnects the graph. Every spanning tree must contain it, so every MST contains it too, **regardless of the edge's weight**.
+
+This is a structural conclusion, not requiring the bridge to have a globally small weight. Consider the cut formed by the two components when the bridge is removed: the bridge is the **sole crossing edge**.
+
+### 9.5. Tied Edges Can Yield Different Trees
+
+A program breaking ties by vertex ID gives one deterministic MST. Another program preserving input order may give a different MST. In testing, when a graph has multiple MSTs, check:
+
+- `V−1` edges, acyclic, connected.
+- Optimal total weight.
+
+Do not force a program to return the exact same order or edge set as a reference unless the specification mandates it.
+
+---
+
+## 10. Counterexample: A Light Edge Whose Cut Does Not Respect `A`
+
+This point is essential to avoid over-applying the theorem.
+
+Use the triangle with three weight-1 edges:
+
+```text
+A--1--B
+ \    /
+  1  1
+   \/
+    C
+```
+
+Suppose the already-chosen edge set is:
 
 \[
 A_{\mathrm{selected}}=\{A-B,A-C\}.
 \]
 
-Tập này **đã là một MST**. Chọn lát cắt `S=\{A,B\}`, phía còn lại `\{C\}`. Các cạnh băng qua cut:
+This set is **already an MST**. Choose the cut `S=\{A,B\}`, with the other side `\{C\}`. Edges crossing the cut:
 
-- A–C(1), **đang thuộc A_selected**.
-- B–C(1), **chưa thuộc A_selected**.
+- `A–C(1)`, **already in `A_selected`**.
+- `B–C(1)`, **not yet in `A_selected`**.
 
-Cả hai là light edge. Nếu nhầm “light edge của mọi cut đều an toàn” rồi chọn B–C, tập mới:
+Both are light edges. If one mistakenly believes "a light edge of any cut is safe" and adds `B–C`, the new set:
 
 ```text
 A-B, A-C, B-C
 ```
 
-tạo **chu trình tam giác**. Nó không thể là tập con của bất kỳ cây khung ba đỉnh nào vì một cây chỉ có hai cạnh.
+forms a **triangle cycle**. It cannot be a subset of any 3-vertex spanning tree because a tree has only two edges.
 
-**Vấn đề:** lát cắt S **không tôn trọng A_selected**, vì A–C đã chọn lại băng qua S. Định lý lát cắt **không được áp dụng** cho chọn B–C trong tình huống này.
+**The issue:** cut `S` **does not respect `A_selected`**, because the already-chosen edge `A–C` crosses `S`. The cut theorem **cannot be applied** to choose `B–C` in this situation.
 
-### 10.1. Tương tự: cạnh nối thành phần chưa chắc an toàn
+### 10.1. Similarly: Connecting Two Components Is Not Necessarily Safe
 
-Xét tam giác:
+Consider the triangle:
 
 ```text
 A-B : 1
@@ -638,108 +638,108 @@ A-C : 2
 B-C : 3
 ```
 
-Tập A_selected rỗng, nên ba đỉnh thuộc ba thành phần khác nhau. Cạnh B–C trọng số 3 **nối hai thành phần khác nhau**, không tạo chu trình nếu thêm vào lúc này.
+`A_selected` is empty, so the three vertices are in three separate components. Edge `B–C` of weight 3 **connects two different components**, creating no cycle if added right now.
 
-Nhưng MST duy nhất là `\{A-B,A-C\}` tổng 3; bất kỳ cây có B–C đều nặng hơn. Vì vậy B–C **không an toàn** đối với A_selected rỗng.
+Yet the unique MST is `\{A-B,A-C\}` with sum 3; any tree containing `B–C` is heavier. Therefore `B–C` is **not safe** for empty `A_selected`.
 
-Lấy cut `S=\{C\}`: cạnh băng qua là A–C(2) và B–C(3). Cạnh nhẹ là **A–C(2)**, không phải B–C(3).
+Take cut `S=\{C\}`: crossing edges are `A–C(2)` and `B–C(3)`. The light edge is **`A–C(2)`**, not `B–C(3)`.
 
-**Kết luận:** “không tạo chu trình” là điều kiện quan trọng để xây cây, nhưng **chưa đủ để bảo đảm tối ưu**. Kruskal kết hợp điều kiện này với **xếp cạnh tăng dần**; Prim kết hợp với **cạnh nhẹ qua cut của cây hiện tại**.
+**Conclusion:** "creating no cycle" is necessary for building a tree, but **not sufficient to guarantee optimality**. Kruskal pairs this condition with **sorting edges ascending**; Prim pairs it with **lightest edge across the current tree's cut**.
 
 ---
 
-## 11. Tính chất chu trình (cycle property) và quan hệ với lát cắt
+## 11. Cycle Property and Relationship to Cuts
 
-Định lý lát cắt giúp **chọn** cạnh an toàn. Một định lý đối ngẫu giúp **loại** cạnh chắc chắn không cần thiết.
+The cut theorem helps **select** safe edges. A dual theorem helps **discard** edges that are definitely unnecessary.
 
-### 11.1. Phát biểu quan trọng
+### 11.1. Key Statement
 
-Nếu một cạnh e có trọng số **lớn hơn nghiêm ngặt mọi cạnh khác** trên **một chu trình** của graph vô hướng, thì:
+If an edge `e` has weight **strictly greater than every other edge** on **some cycle** of an undirected graph, then:
 
 \[
-\boxed{e\text{ không thuộc bất kỳ MST nào}.}
+\boxed{e\text{ belongs to no MST}.}
 \]
 
-Cạnh e là **cạnh nặng nhất duy nhất** trên chu trình đó.
+Edge `e` is the **unique heaviest edge** on that cycle.
 
-### 11.2. Chứng minh bằng hoán đổi ngược
+### 11.2. Proof by Reverse Exchange
 
-Giả sử có một MST T chứa e. Bỏ e khỏi T tạo hai thành phần S và `V\setminus S`.
+Suppose an MST `T` contains `e`. Removing `e` from `T` creates two components `S` and `V\setminus S`.
 
-Chu trình chứa e còn một đường đi giữa hai đầu e **không dùng e**. Trên đường này có ít nhất một cạnh f băng qua cut giữa hai thành phần. Vì e là cạnh nặng nhất **nghiêm ngặt** trên chu trình:
+The cycle containing `e` still provides a path between the endpoints of `e` **not using `e`**. On this path there is at least one edge `f` crossing the cut between the two components. Since `e` is **strictly** the heaviest edge on the cycle:
 
 \[
 w(f)<w(e).
 \]
 
-Thêm f vào `T\setminus\{e\}` tạo cây khung mới rẻ hơn T. Mâu thuẫn. Vậy không MST nào chứa e.
+Adding `f` to `T\setminus\{e\}` creates a new spanning tree cheaper than `T`. Contradiction. Hence no MST contains `e`.
 
-### 11.3. Nếu cạnh nặng nhất bị hòa?
+### 11.3. What If the Heaviest Edge Is Tied?
 
-Một cạnh đồng hạng nặng nhất trên chu trình **có thể vẫn thuộc một MST**. Ví dụ tam giác mọi cạnh 1: mỗi cạnh có trọng số lớn nhất (cũng là nhỏ nhất) trên chu trình, nhưng mỗi cạnh thuộc hai trong ba MST.
+An edge tied for heaviest on a cycle **can still belong to an MST**. For example, a triangle with all edges weight 1: each edge has maximum (and minimum) weight on the cycle, yet each edge belongs to two of the three MSTs.
 
-Không được dùng điều kiện “≥ tất cả cạnh khác” để loại **mọi cạnh đồng hạng lớn nhất** một cách độc lập.
+Do not use "`≥` all other edges" to discard **all tied heaviest edges** independently.
 
-### 11.4. Khi nào dùng tính chất nào?
+### 11.4. Which Property Applies When?
 
-| Tình huống | Công cụ | Kết luận |
+| Situation | Tool | Conclusion |
 | --- | --- | --- |
-| Có cut tôn trọng A, một cạnh nhẹ nhất qua cut | **Cut property** | Cạnh đó an toàn đối với A |
-| Có cut với light edge duy nhất | **Cut property mạnh** | Cạnh đó thuộc mọi MST |
-| Có cycle với cạnh nặng nhất duy nhất | **Cycle property** | Cạnh đó không thuộc bất kỳ MST nào |
-| Một cạnh không tạo chu trình với A | Chỉ kiểm tra cấu trúc rừng | Chưa đủ chứng minh an toàn |
-| Một cạnh nhẹ qua cut **không** tôn trọng A | Không đủ giả thiết | Không được suy ra an toàn đối với A |
+| Cut respecting `A`, a lightest crossing edge | **Cut property** | That edge is safe for `A` |
+| Cut with a unique light edge | **Strong cut property** | That edge belongs to every MST |
+| Cycle with a unique heaviest edge | **Cycle property** | That edge belongs to no MST |
+| Edge creates no cycle with `A` | Structural forest check only | Not sufficient to prove safety |
+| Light edge across a cut that does **not** respect `A` | Insufficient hypotheses | Cannot infer safety for `A` |
 
 ---
 
-## 12. Trọng số âm và sự khác biệt với Dijkstra
+## 12. Negative Weights and Difference from Dijkstra
 
-Một số bạn nhầm quy tắc “trọng số không âm” của **Dijkstra** sang **Prim/Kruskal**.
+Some learners mistakenly transfer Dijkstra's "non-negative weights" rule to **Prim/Kruskal**.
 
-**MST không yêu cầu trọng số không âm.** Tính chất lát cắt chỉ so sánh trọng số tương đối giữa các cạnh băng qua cut, không dựa trên việc một đoạn đường nối thêm phải làm tổng chi phí tăng.
+**MST does not require non-negative weights.** The cut property only compares relative weights among edges crossing a cut, rather than relying on an added segment increasing total path cost.
 
-Ví dụ:
+Example:
 
 ```text
-A --(-2)-- B     C --5-- D     E cô lập
+A --(-2)-- B     C --5-- D     E isolated
 ```
 
-Kruskal chọn A–B(-2) và C–D(5), cho MSF tổng 3. Prim chạy theo từng thành phần cũng chọn đúng hai cạnh ấy.
+Kruskal picks `A–B(-2)` and `C–D(5)`, giving an MSF of total 3. Prim running per component picks the exact same two edges.
 
-### 12.1. Vì sao cạnh âm không gây vấn đề như đường đi?
+### 12.1. Why Do Negative Edges Not Cause Path-Style Issues?
 
-MST chỉ chọn một **tập cạnh không chu trình** nối tất cả đỉnh. Không có chuyện “đi vòng chu trình âm vô hạn lần” vì một cây không chứa chu trình và mỗi cạnh chỉ được chọn hoặc không chọn.
+An MST selects only an **acyclic edge set** connecting all vertices. There is no notion of "looping around a negative cycle infinitely," because a tree has no cycles and each edge is either chosen once or not chosen.
 
-Đối với bài **đường đi ngắn nhất** trên graph có trọng số âm, thêm đoạn đường có thể giảm tổng chi phí, khiến lựa chọn tham lam chốt nhãn của Dijkstra sai. Hai định lý sử dụng **bất biến khác nhau**:
+For **shortest paths** on graphs with negative weights, adding a segment can lower total path cost, breaking Dijkstra's greedy vertex-finalization choice. The two theorems rely on **different invariants**:
 
-- **Dijkstra:** tối ưu độ dài từ một nguồn; giả thiết `w\ge0` bảo đảm nhãn đã chốt không thể giảm.
-- **Prim/Kruskal:** tối ưu tổng trọng số của cây; exchange argument cho **cut property** đúng cả với trọng số âm.
+- **Dijkstra:** optimizes path length from a source; `w\ge0` ensures finalized labels cannot decrease.
+- **Prim/Kruskal:** optimizes total tree edge weight; the exchange argument for the **cut property** holds even with negative weights.
 
-### 12.2. Đồ thị có hướng thì sao?
+### 12.2. What About Directed Graphs?
 
-Cây khung tối thiểu theo định nghĩa ở đây là của **đồ thị vô hướng**. Nếu đề yêu cầu một **arborescence** gốc r trên đồ thị có hướng, đó là bài toán khác (directed MST / minimum arborescence), thường dùng thuật toán Chu–Liu/Edmonds.
+The minimum spanning tree defined here is for **undirected graphs**. If a problem asks for an **arborescence** rooted at `r` on a directed graph, that is a different problem (directed MST / minimum arborescence), typically solved with Chu–Liu/Edmonds.
 
-Không tự bỏ hướng của các cạnh rồi chạy Kruskal/Prim và gọi kết quả là arborescence tối ưu; các điều kiện đường đi từ gốc và indegree không được bảo toàn bằng thao tác ấy.
+Never drop edge directions, run Kruskal/Prim, and call the result an optimal arborescence; root reachability and in-degree constraints are not preserved by doing so.
 
 ---
 
-## 13. Java 17+: Kruskal và Prim cho MST / MSF
+## 13. Java 17+: Kruskal and Prim for MST / MSF
 
-Chương trình dưới đây cài cả **Kruskal** và **Prim** cho đồ thị vô hướng.
+The program below implements both **Kruskal** and **Prim** for undirected graphs.
 
-Đặc điểm:
+Features:
 
-- Cạnh được biểu diễn bằng `Edge(u,v,weight)`; mỗi cạnh vô hướng chỉ cần khai báo **một lần** trong danh sách input.
-- Kruskal dùng **DSU path compression + union by size**.
-- Prim dựng danh sách kề hai chiều rồi dùng `PriorityQueue` của các ứng viên `(from,to,weight)`.
-- Khi graph không liên thông, cả hai trả **rừng khung nhỏ nhất** và **số thành phần**.
-- Trọng số là `long`, tổng dùng `Math.addExact` để **báo lỗi khi tràn** thay vì tạo tổng sai.
-- Comparator dùng `comparingLong`, không trừ hai trọng số có thể tràn.
-- Các cạnh có cùng trọng số được phá hòa theo id các đỉnh cho đầu ra minh họa xác định.
-- Self-loop được phép trong input nhưng không được đưa vào cây; cạnh song song vẫn được xét đúng.
-- Không tự sửa dữ liệu input.
+- Edges are represented by `Edge(u,v,weight)`; each undirected edge needs to be listed **once** in the input list.
+- Kruskal uses **DSU with path compression + union by size**.
+- Prim builds a bidirectional adjacency list and uses a `PriorityQueue` of `(from,to,weight)` candidates.
+- When the graph is disconnected, both return the **minimum spanning forest** and **component count**.
+- Weights are `long`, and sums use `Math.addExact` to **throw on overflow** instead of producing wrong totals.
+- Comparators use `comparingLong`, avoiding subtraction of two weights that might overflow.
+- Equal-weight edges break ties by vertex ID for deterministic demonstration output.
+- Self-loops are allowed in the input but excluded from the tree; parallel edges are handled properly.
+- Input data is never mutated.
 
-Lưu tệp **`MstCutPropertyDemo.java`**:
+Save as **`MstCutPropertyDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -1018,14 +1018,14 @@ public class MstCutPropertyDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ```bash
 javac MstCutPropertyDemo.java
 java MstCutPropertyDemo
 ```
 
-**Đầu ra chuẩn chính xác:**
+**Exact standard output:**
 
 ```text
 Kruskal edges: [B-C(1), B-D(2), D-E(2), A-C(3), E-F(3)]
@@ -1040,40 +1040,40 @@ Prim forest agrees: true
 Empty graph components: 0
 ```
 
-### 13.1. Giải thích kết quả
+### 13.1. Explaining the Output
 
-- **Kruskal** xét cạnh tăng dần, nhận B–C(1), B–D(2), D–E(2), A–C(3), E–F(3).
-- **Prim** bắt đầu tại đỉnh A (id 0) và mở rộng cây lần lượt A–C(3), C–B(1), B–D(2), D–E(2), E–F(3).
-- Cả hai cây có 5 cạnh và tổng **11**.
-- Tam giác ba cạnh 1 có ba MST; code Kruskal phá hòa theo id nên chọn A–B và A–C, tổng 2.
-- Đồ thị năm đỉnh không liên thông có các thành phần `{A,B}`, `{C,D}`, `{E}` nên `components=3`, tổng rừng `-2+5=3`.
-- Đồ thị rỗng (V=0) được biểu diễn bằng rừng rỗng với số thành phần **0**. Điều này không có nghĩa một cây khung có thể có nguồn/đỉnh trong đồ thị rỗng.
+- **Kruskal** inspects edges in ascending order, accepting `B–C(1)`, `B–D(2)`, `D–E(2)`, `A–C(3)`, `E–F(3)`.
+- **Prim** starts at vertex `A` (id 0) and grows the tree through `A–C(3)`, `C–B(1)`, `B–D(2)`, `D–E(2)`, `E–F(3)`.
+- Both trees have 5 edges and total **11**.
+- The triangle with three weight-1 edges has three MSTs; Kruskal breaks ties by ID, picking `A–B` and `A–C`, total 2.
+- The disconnected five-vertex graph has components `{A,B}`, `{C,D}`, `{E}`, giving `components=3` and forest sum `-2+5=3`.
+- The empty graph (`V=0`) is represented by an empty forest with **0** components. This does not imply a spanning tree can have a root/vertex in an empty graph.
 
-### 13.2. Vì sao dùng record Java 17?
+### 13.2. Why Use Java 17 Records?
 
-`Edge`, `Candidate`, `Neighbor` và `ForestResult` dùng cú pháp `record` của Java 17, cung cấp các hàm accessor như `weight()`, `u()` và `edges()`.
+`Edge`, `Candidate`, `Neighbor`, and `ForestResult` use Java 17's `record` syntax, providing accessors such as `weight()`, `u()`, and `edges()`.
 
-`ForestResult` trả:
+`ForestResult` returns:
 
-- `totalWeight`: tổng trọng số các cạnh được chọn.
-- `edges`: danh sách cạnh đã chọn, được sao chép vào `List.copyOf`.
-- `components`: số thành phần rừng thu được.
+- `totalWeight`: total weight of selected edges.
+- `edges`: list of selected edges, copied via `List.copyOf`.
+- `components`: number of resulting forest components.
 
-Nếu `components==1` (với n≥1), result là một **MST**. Nếu `components>1`, đây là **MSF**, không phải một MST duy nhất của toàn graph.
+If `components==1` (with `n≥1`), the result is an **MST**. If `components>1`, it is an **MSF**, not a single MST of the whole graph.
 
-### 13.3. Vì sao Kruskal dùng DSU?
+### 13.3. Why Does Kruskal Use DSU?
 
-`DSU.union(u,v)` trả `true` khi hai đầu thuộc hai thành phần khác nhau. Khi đó thêm cạnh vào rừng không tạo chu trình, và số thành phần giảm một.
+`DSU.union(u,v)` returns `true` when the two endpoints belong to different components. Adding the edge to the forest creates no cycle, and the component count decreases by one.
 
-Nếu `union` trả false, hai đầu đã nối qua một đường đi trong rừng; thêm cạnh sẽ tạo chu trình, nên bỏ cạnh ấy.
+If `union` returns false, the two endpoints are already connected by a path in the forest; adding the edge would form a cycle, so it is discarded.
 
-**Path compression** rút ngắn chuỗi cha của DSU sau mỗi `find`. **Union by size** luôn nối cây DSU nhỏ vào cây lớn, giúp thao tác có chi phí `O(\alpha(V))` khấu hao.
+**Path compression** shortens DSU parent chains on each `find`. **Union by size** always attaches the smaller DSU tree to the larger one, yielding amortized `O(\alpha(V))` cost per operation.
 
-### 13.4. Vì sao Prim không dùng settled khi push?
+### 13.4. Why Does Prim Not Mark Settled on Push?
 
-Trong Prim, cùng một đỉnh v có thể nhận nhiều cạnh ứng viên từ các đỉnh đã ghé. Nếu đánh dấu v **lúc push ứng viên đầu tiên**, thuật toán có thể bị buộc nhận một cạnh nặng trước khi cạnh nhẹ hơn được đưa vào heap.
+In Prim, the same vertex `v` can receive multiple candidate edges from visited vertices. If `v` were marked **when the first candidate is pushed**, the algorithm could be forced to accept a heavy edge before a lighter one enters the heap.
 
-Trong code:
+In the code:
 
 ```java
 Candidate e = pq.poll();
@@ -1083,406 +1083,406 @@ if (visited[e.to()]) {
 visited[e.to()] = true;
 ```
 
-Đỉnh được đánh dấu **chỉ khi cạnh nhẹ nhất còn hiệu lực được poll và chấp nhận**. Đây là một dạng lazy heap để xử lý những cạnh ứng viên cũ.
+A vertex is marked **only when the lightest still-valid edge is polled and accepted**. This is a lazy-heap approach for handling stale candidates.
 
-### 13.5. Trọng số âm và kiểm soát tràn số
+### 13.5. Negative Weights and Overflow Control
 
-Không có điều kiện `weight>=0` trong `validate` vì MST **cho phép trọng số âm**.
+There is no `weight>=0` check in `validate` because MST **allows negative weights**.
 
-Tổng dùng:
+The sum uses:
 
 ```java
 total = Math.addExact(total, e.weight());
 ```
 
-Nếu tổng vượt miền `long`, Java ném `ArithmeticException` thay vì âm thầm tràn thành một số sai. Trong hệ thống cần hỗ trợ trọng số hoặc tổng vượt 64 bit, có thể dùng `BigInteger`.
+If the sum overflows `long`, Java throws `ArithmeticException` instead of silently wrapping to a wrong number. In systems that must support weights or totals exceeding 64 bits, `BigInteger` can be used.
 
-Comparator:
+The comparator:
 
 ```java
 Comparator.comparingLong(Edge::weight)
 ```
 
-không lấy hiệu hai trọng số rồi ép kiểu `int`, tránh lỗi thứ tự do overflow.
+avoids subtracting two weights and casting to `int`, preventing ordering bugs caused by overflow.
 
-### 13.6. Biểu diễn cạnh vô hướng và self-loop
+### 13.6. Undirected Edge Representation and Self-Loops
 
-Input ghi mỗi cạnh vô hướng **một lần** dưới dạng `Edge(u,v,w)`. Kruskal dùng danh sách ấy trực tiếp; Prim tự thêm **hai hướng kề**.
+The input lists each undirected edge **once** as `Edge(u,v,w)`. Kruskal uses that list directly; Prim inserts **both adjacency directions**.
 
-Self-loop `u==v` không thể nối hai thành phần khác nhau và không thể là cạnh cây: Kruskal loại qua DSU, Prim bỏ khi dựng danh sách kề. Đa cạnh được chấp nhận; việc chọn cạnh nhẹ hơn trong những cạnh nối cùng cặp đỉnh diễn ra bình thường.
+A self-loop `u==v` cannot connect two distinct components and cannot be a tree edge: Kruskal rejects it via DSU, and Prim skips it when building adjacency lists. Multi-edges are accepted; selecting the lighter edge among those connecting the same pair works normally.
 
 ---
 
-## 14. Độ phức tạp thời gian và bộ nhớ
+## 14. Time and Space Complexity
 
-Đặt `V=|V|`, `E=|E|`.
+Let `V=|V|`, `E=|E|`.
 
 ### 14.1. Kruskal
 
-- Sắp E cạnh: `O(E\log(E+1))`.
-- Tối đa E thao tác `find/union`, khấu hao `O(\alpha(V))` mỗi thao tác với path compression và union by size.
-- Duyệt các cạnh và ghi nhận rừng: `O(E+V)`.
+- Sorting `E` edges: `O(E\log(E+1))`.
+- Up to `E` `find/union` operations, amortized `O(\alpha(V))` each with path compression and union by size.
+- Iterating edges and recording the forest: `O(E+V)`.
 
-Vì thế:
+Hence:
 
 \[
 T_{\mathrm{Kruskal}}
 =O(V+E\log(E+1)+E\alpha(V)).
 \]
 
-Thường viết gọn là `O(E\log E)` cho các trường hợp E đủ lớn. Trên đồ thị đơn liên thông, `E\le O(V^2)` nên có thể diễn đạt tương đương gần `O(E\log V)`, nhưng trong đa đồ thị có rất nhiều cạnh song song, `\log E` phản ánh đúng chi phí sort hơn.
+This is often written concisely as `O(E\log E)` when `E` is large enough. On connected simple graphs, `E\le O(V^2)` so it can be expressed equivalently near `O(E\log V)`, whereas in multigraphs with many parallel edges, `\log E` reflects the sorting cost more accurately.
 
-Bộ nhớ phụ:
+Auxiliary space:
 
 - DSU: `O(V)`.
-- Bản sao danh sách cạnh để sort: `O(E)`.
-- Kết quả tối đa V−1 cạnh khi connected, hoặc `V-c` cạnh với c thành phần: `O(V)`.
+- Copy of edge list for sorting: `O(E)`.
+- Output of at most `V−1` edges when connected, or `V-c` edges with `c` components: `O(V)`.
 
-Tổng `O(V+E)` bộ nhớ phụ trong cách cài minh họa.
+Total auxiliary space is `O(V+E)` in the demo implementation.
 
-### 14.2. Prim với heap ứng viên cạnh
+### 14.2. Prim with an Edge-Candidate Heap
 
-- Dựng danh sách kề hai chiều: `O(V+E)` thời gian, `O(V+E)` bộ nhớ.
-- Mỗi cạnh vô hướng có thể sinh ứng viên khi đầu tiên một đầu được đưa vào cây; số offer là `O(E)`.
-- Heap có thể lưu `O(E)` ứng viên, mỗi push/pop `O(\log(E+1))`.
+- Building bidirectional adjacency lists: `O(V+E)` time, `O(V+E)` space.
+- Each undirected edge can generate a candidate when one endpoint first enters the tree; total offers are `O(E)`.
+- The heap can hold `O(E)` candidates, each push/pop `O(\log(E+1))`.
 
-Một cận trên:
+An upper bound:
 
 \[
 T_{\mathrm{Prim,edge\ heap}}
 =O(V+E+E\log(E+1)).
 \]
 
-Bộ nhớ phụ `O(V+E)` do visited, danh sách kề, heap và kết quả.
+Auxiliary space is `O(V+E)` for `visited`, adjacency lists, heap, and output.
 
-Một phiên bản **Prim với heap khóa tốt nhất theo từng đỉnh** và decrease-key có thể giữ heap `O(V)` và đạt `O((V+E)\log V)` bằng binary heap thích hợp.
+A variant of **Prim with a per-vertex best-key heap** and decrease-key can keep the heap at `O(V)` and achieve `O((V+E)\log V)` with an appropriate binary heap.
 
-### 14.3. Prim dùng ma trận kề
+### 14.3. Prim Using an Adjacency Matrix
 
-Với graph dày, có thể chọn đỉnh chưa trong cây có **khóa nối rẻ nhất** bằng cách quét mảng `O(V)` mỗi lượt, tổng `O(V^2)`. Đây là một lựa chọn khác, không tự mang độ phức tạp `O(E\log E)` như code heap ở trên.
+For dense graphs, selecting the out-of-tree vertex with the **cheapest connecting key** by scanning an array in `O(V)` per step takes `O(V^2)` overall. This is a different trade-off and does not carry the `O(E\log E)` complexity of the heap code above.
 
-### 14.4. Tổng quát và sai lệch do cấu trúc dữ liệu
+### 14.4. Summary and Differences Due to Data Structures
 
-Cùng một nguyên lý lát cắt nhưng thời gian thực thi khác nhau theo:
+The same cut principle yields different runtimes depending on:
 
-- Số đỉnh và cạnh.
-- Graph thưa hay dày.
-- Dùng DSU, min-heap, indexed heap hay quét mảng.
-- Cách biểu diễn cạnh vô hướng (mỗi cạnh một mục hay hai mục).
-- Cách xử lý đa cạnh, self-loop, kiểm tra đầu vào.
-- Kiểu số `int/long/BigInteger`.
+- Number of vertices and edges.
+- Whether the graph is sparse or dense.
+- Using DSU, min-heap, indexed heap, or array scan.
+- How undirected edges are represented (one entry or two per edge).
+- Handling of multi-edges, self-loops, and input validation.
+- Numeric types `int/long/BigInteger`.
 
-Không suy ra “MST luôn `O(V+E)`” chỉ vì kết quả có V−1 cạnh. Phần tìm **cạnh nhẹ hợp lệ** mới quyết định phần lớn chi phí.
+Do not conclude "MST is always `O(V+E)`" merely because the output has `V−1` edges. Finding the **valid light edges** dominates most of the cost.
 
 ---
 
-## 15. Chứng minh tính đúng của Kruskal và Prim bằng bất biến cạnh an toàn
+## 15. Proving Kruskal and Prim via the Safe-Edge Invariant
 
-### 15.1. Bất biến chung
+### 15.1. Common Invariant
 
-Gọi A_k là tập cạnh đã chấp nhận sau k bước. Bất biến:
+Let `A_k` be the edge set accepted after `k` steps. Invariant:
 
 \[
-\exists T_k\text{ là một MST}:A_k\subseteq T_k.
+\exists T_k\text{ that is an MST}:A_k\subseteq T_k.
 \]
 
-**Cơ sở:** `A_0=\varnothing`, là tập con của bất kỳ MST nào.
+**Base case:** `A_0=\varnothing`, which is a subset of any MST.
 
-**Bước quy nạp:** giả sử A_k nằm trong một MST. Thuật toán chọn một light edge e băng qua **một cut tôn trọng A_k**. Theo định lý lát cắt, e **an toàn**; do đó A_{k+1}=A_k∪{e} vẫn nằm trong một MST.
+**Inductive step:** assume `A_k` lies inside some MST. The algorithm picks a light edge `e` crossing **a cut respecting `A_k`**. By the cut theorem, `e` is **safe**; thus `A_{k+1}=A_k∪{e}` still lies inside an MST.
 
-Khi A có `V-1` cạnh, nối mọi đỉnh và không có chu trình, nó đã là một cây khung. Vì A nằm trong một MST có cũng V−1 cạnh, hai tập cạnh phải bằng nhau. Do đó A chính là **MST**.
+When `A` has `V-1` edges, connects all vertices, and has no cycles, it is already a spanning tree. Since `A` is a subset of an MST that also has `V−1` edges, the two edge sets must be equal. Therefore `A` is an **MST**.
 
-### 15.2. Áp dụng cho Kruskal
+### 15.2. Applying to Kruskal
 
-Khi xét cạnh theo thứ tự trọng số tăng, nếu hai đầu thuộc hai thành phần khác nhau của rừng đã chọn, cắt giữa một thành phần ấy và phần còn lại:
+When inspecting edges in increasing weight order, if the two endpoints belong to different components of the chosen forest, the cut between one of those components and the rest:
 
-- Tôn trọng A vì mọi cạnh A nằm trong các thành phần.
-- Cạnh được chấp nhận là một light edge qua cut nhờ thứ tự sort.
+- Respects `A` because all edges of `A` lie inside the components.
+- Has the accepted edge as a light edge across the cut due to sorted order.
 
-Vì vậy từng cạnh Kruskal nhận đều an toàn. Các cạnh bị bỏ do cùng thành phần tạo chu trình, không cần thiết để nối thêm thành phần.
+Hence every edge Kruskal accepts is safe. Edges rejected due to being in the same component form cycles and are unneeded for further merging.
 
-### 15.3. Áp dụng cho Prim
+### 15.3. Applying to Prim
 
-Ở mỗi bước cây Prim bao phủ tập đỉnh S:
+At each step, Prim's tree covers vertex set `S`:
 
-- Các cạnh A đã chọn nằm hoàn toàn trong S.
-- Cut `(S,V\setminus S)` tôn trọng A.
-- Min-heap chọn light edge đi từ S ra ngoài.
-- Cạnh ấy an toàn; thêm đỉnh mới mà không tạo chu trình.
+- Chosen edges `A` lie wholly inside `S`.
+- Cut `(S,V\setminus S)` respects `A`.
+- The min-heap picks a light edge leaving `S`.
+- That edge is safe; it adds a new vertex without creating a cycle.
 
-Nếu graph liên thông, quá trình có thể mở rộng tới toàn bộ V. Kết thúc ở V−1 cạnh tạo MST.
+If the graph is connected, the process expands to all of `V`. Ending with `V−1` edges produces an MST.
 
-### 15.4. Chứng minh MSF khi graph không liên thông
+### 15.4. Proving MSF for Disconnected Graphs
 
-Mỗi thành phần liên thông có thể xét như một đồ thị con liên thông riêng. Không có cạnh giữa các thành phần, nên một rừng khung bất kỳ phải có một cây ở mỗi thành phần. Tối ưu tổng trọng số đạt được khi **mỗi cây của từng thành phần** là MST riêng của thành phần ấy.
+Each connected component can be viewed as its own connected subgraph. No edges exist between components, so any spanning forest must have one tree per component. Minimum total weight is achieved when **each component's tree** is an MST of that component.
 
-Kruskal và Prim forest của code chỉ thêm cạnh **bên trong thành phần có thật** và duy trì tính tối ưu trong từng thành phần, nên trả **MSF**.
-
----
-
-## 16. Cách kiểm tra một cạnh có an toàn không
-
-Có nhiều bài lý thuyết không yêu cầu chạy nguyên Prim/Kruskal mà chỉ hỏi “cạnh e có an toàn không?”
-
-### 16.1. Checklist cho định lý lát cắt
-
-1. Graph có **vô hướng** và đang xét một thành phần liên thông phù hợp không?
-2. Tập A đã chọn có phải **tập con của ít nhất một MST** không?
-3. Đã chọn một cut `(S,V\setminus S)` cụ thể chưa?
-4. Cut có **tôn trọng A** — không cạnh A nào băng qua — không?
-5. Cạnh e có **băng qua cut** ấy không?
-6. e có là **cạnh nhẹ nhất** trong tất cả cạnh băng qua cut không?
-7. Nếu đúng, kết luận e **an toàn đối với A**.
-
-Nếu không chứng minh được 2, 4 hoặc 6 thì **không được lấy định lý này làm bằng chứng**. Điều đó không nhất thiết nghĩa e chắc chắn không an toàn; chỉ có nghĩa phép chứng minh bằng cut đã chọn **chưa đủ**.
-
-### 16.2. Một cạnh có thể an toàn dù không nhẹ ở cut đang xem
-
-“Tồn tại một cut tôn trọng A mà e là light edge” là **điều kiện đủ** cho an toàn. Nếu e không nhẹ ở **một** cut nào đó bạn thử, điều ấy **không tự chứng minh e không an toàn**; có thể tìm một cut khác hoặc dùng lập luận khác.
-
-Đừng nhầm một **tiêu chuẩn chứng minh đủ** với một phép kiểm tra phủ định hoàn chỉnh.
-
-### 16.3. Điều kiện mạnh để loại cạnh
-
-Nếu tìm được một chu trình mà e là **cạnh nặng nhất duy nhất**, ta chứng minh được e **không thuộc bất kỳ MST** nào bằng cycle property. Đây là một bằng chứng loại cạnh, khác với việc “e không nhẹ ở cut tôi vừa chọn”.
+The Kruskal and Prim forest implementations in the code only add edges **within real components** and maintain optimality per component, thus returning an **MSF**.
 
 ---
 
-## 17. Kiểm thử Kruskal/Prim và oracle vét cạn
+## 16. How to Check Whether an Edge Is Safe
 
-### 17.1. Các bộ test nên có
+Many theory problems do not ask to run full Prim/Kruskal, but simply ask "is edge `e` safe?"
 
-| Graph | Kỳ vọng |
+### 16.1. Checklist for the Cut Theorem
+
+1. Is the graph **undirected**, and are we considering a valid connected component?
+2. Is the already-chosen set `A` **a subset of at least one MST**?
+3. Has a specific cut `(S,V\setminus S)` been chosen?
+4. Does the cut **respect `A`** — no edge of `A` crosses it?
+5. Does edge `e` **cross** that cut?
+6. Is `e` a **lightest edge** among all edges crossing the cut?
+7. If yes, conclude `e` is **safe for `A`**.
+
+If you cannot verify 2, 4, or 6, **you cannot use this theorem as proof**. That does not automatically mean `e` is unsafe; it only means the proof via the chosen cut is **insufficient**.
+
+### 16.2. An Edge Can Be Safe Even If Not Light Across the Cut Being Viewed
+
+"There exists a cut respecting `A` for which `e` is a light edge" is a **sufficient condition** for safety. If `e` is not light across **one** particular cut you try, that **does not prove `e` is unsafe**; there may be another cut or another argument.
+
+Do not confuse a **sufficient proof criterion** with a complete negative test.
+
+### 16.3. A Strong Condition to Exclude an Edge
+
+If you find a cycle where `e` is the **unique heaviest edge**, you prove by the cycle property that `e` **belongs to no MST**. That is an exclusion proof, unlike merely observing "`e` is not light across the cut I just picked."
+
+---
+
+## 17. Testing Kruskal/Prim and Brute-Force Oracle
+
+### 17.1. Recommended Test Cases
+
+| Graph | Expected |
 | --- | --- |
-| 6 đỉnh ở mục 6 | MST có tổng **11**, 5 cạnh |
-| Tam giác ba cạnh trọng số 1 | Tổng **2**, nhiều MST |
-| Chuỗi `A-B(2),B-C(4),C-D(6)` | Tất cả ba cạnh là cầu, tổng 12 |
-| Một đỉnh không cạnh | Một cây 0 cạnh, tổng 0, components=1 |
-| Đồ thị rỗng n=0 | Forest rỗng, components=0 |
-| Hai thành phần và một đỉnh cô lập | MSF, không tạo cạnh giữa các phần |
-| Cạnh âm `A-B(-2)` | MST/MSF được phép chọn cạnh âm |
-| Cạnh trọng số 0 | Không được bỏ cạnh vì trọng số 0 |
-| Cạnh song song `A-B(2),A-B(5)` | Chọn cạnh 2 nếu cần nối A và B |
-| Self-loop `A-A(-100)` | Không chọn self-loop dù rất âm |
-| Đỉnh ngoài `[0,n)` | Báo input không hợp lệ |
-| Trọng số rất lớn | Math.addExact báo lỗi nếu tổng overflow |
+| 6 vertices from Section 6 | MST of total **11**, 5 edges |
+| Triangle with three weight-1 edges | Total **2**, multiple MSTs |
+| Path `A-B(2),B-C(4),C-D(6)` | All three edges are bridges, total 12 |
+| One vertex, no edges | One 0-edge tree, total 0, `components=1` |
+| Empty graph `n=0` | Empty forest, `components=0` |
+| Two components and one isolated vertex | MSF, no cross-component edges |
+| Negative edge `A-B(-2)` | MST/MSF is allowed to pick negative edges |
+| Zero-weight edge | Must not be skipped for having weight 0 |
+| Parallel edges `A-B(2),A-B(5)` | Picks weight-2 edge if connecting `A` and `B` |
+| Self-loop `A-A(-100)` | Never picks self-loop despite very negative weight |
+| Vertex outside `[0,n)` | Reports invalid input |
+| Very large weights | `Math.addExact` throws if total overflows |
 
-### 17.2. Thuộc tính của kết quả khi graph liên thông
+### 17.2. Result Properties for Connected Graphs
 
-1. Có đúng `n-1` cạnh với n≥1.
-2. Các cạnh đều là **cạnh input thật**.
-3. Không tạo chu trình.
-4. Tất cả n đỉnh thuộc cùng một thành phần khi xét riêng các cạnh được chọn.
-5. Tổng các trọng số cạnh đã chọn bằng `totalWeight`.
+1. Exactly `n-1` edges for `n≥1`.
+2. All edges are **real input edges**.
+3. No cycles are created.
+4. All `n` vertices lie in one component when considering only the chosen edges.
+5. The sum of chosen edge weights equals `totalWeight`.
 6. `components=1`.
-7. Tổng nhỏ nhất trong mọi cây khung (chứng minh bằng định lý hoặc oracle).
+7. Minimum sum among all spanning trees (proved by theorem or oracle).
 
-Nếu graph có c thành phần liên thông, MSF có:
+If the graph has `c` connected components, the MSF has:
 
 \[
 |A|=n-c.
 \]
 
-Trên kết quả chương trình, có thể kiểm tra:
+On program output, check:
 
 ```text
 chosenEdges.size() == n - result.components()
 ```
 
-và mỗi thành phần input đều được nối đầy đủ trong rừng.
+and every input component is fully spanned in the forest.
 
-### 17.3. Vét cạn cho graph nhỏ
+### 17.3. Brute Force for Small Graphs
 
-Với n≤7 và số cạnh m nhỏ, tạo mọi tập con cạnh có kích thước n−1:
+For `n≤7` and small `m`, generate all edge subsets of size `n−1`:
 
 ```text
 BRUTE_MST(n, edges):
     best = +INF
 
-    for mỗi tập con T của edges với |T| = n-1:
-        if T không có chu trình
-           và T nối được mọi đỉnh:
+    for each subset T of edges with |T| = n-1:
+        if T is acyclic
+           and T connects all vertices:
             best = min(best, sum(weight(e) for e in T))
 
-    return best nếu tìm được
-    return "không có MST" nếu graph không liên thông
+    return best if found
+    return "no MST" if graph is disconnected
 ```
 
-Sau đó so tổng `best` với kết quả Kruskal và Prim. Nếu graph không liên thông, có thể chạy oracle **trên từng thành phần liên thông** và cộng các giá trị để kiểm tra MSF.
+Then compare `best` with Kruskal and Prim results. If the graph is disconnected, run the oracle **on each connected component** and sum the values to check the MSF.
 
-Với dữ liệu nhỏ, oracle độc lập là cách rất tốt để tìm các lỗi mà test ví dụ không thấy, đặc biệt **hòa trọng số, cạnh âm, self-loop và đa cạnh**.
+On small inputs, an independent oracle is great for catching bugs missed by sample tests, especially **tied weights, negative weights, self-loops, and multi-edges**.
 
-### 17.4. Kiểm thử theo bất biến cut
+### 17.4. Testing via the Cut Invariant
 
-Sau mỗi lần chọn cạnh e trong Kruskal/Prim, trên một graph nhỏ có thể:
+After each edge `e` is chosen in Kruskal/Prim on a small graph, you can:
 
-1. Lưu lại A trước khi thêm e.
-2. Xác định cut dùng để chứng minh an toàn.
-3. Kiểm tra không có cạnh A nào băng qua cut.
-4. Liệt kê các cạnh băng qua cut, xác định trọng số nhỏ nhất.
-5. Xác nhận e có trọng số đúng bằng min đó.
-6. Thêm e vào A, xác nhận vẫn không có chu trình.
+1. Save `A` before adding `e`.
+2. Identify the cut used to justify safety.
+3. Verify no edge of `A` crosses the cut.
+4. List all edges crossing the cut and find the minimum weight.
+5. Confirm `e`'s weight equals that minimum.
+6. Add `e` to `A` and confirm no cycle is formed.
 
-Kiểm tra này không thay thế chứng minh tổng quát, nhưng giúp phát hiện nhanh lỗi **chọn sai cut, comparator hoặc quản lý visited/DSU**.
+This check does not replace a general proof, yet quickly catches bugs in **cut selection, comparators, or visited/DSU management**.
 
-### 17.5. Không bắt buộc hai thuật toán trả cùng cạnh
+### 17.5. Two Algorithms Need Not Return the Same Edges
 
-Nếu input có nhiều MST, Kruskal và Prim có thể trả tập cạnh khác nhau dù cùng tổng. Kiểm thử đúng nên kiểm tra **tính hợp lệ + tối ưu**, không cố so `List<Edge>` bằng nhau trừ khi đề quy định thứ tự phá hòa chi tiết.
-
----
-
-## 18. Lỗi thường gặp
-
-1. **Nhầm MST với đường đi ngắn nhất**, dùng cây Prim/Kruskal để trả dist từ nguồn.
-2. **Áp dụng cut property cho đồ thị có hướng** mà không có định lý tương ứng với bài arborescence.
-3. **Quên điều kiện A nằm trong một MST**, rồi cố dùng cut property để sửa một rừng đã chọn sai.
-4. **Chọn cut không tôn trọng A**, vẫn khẳng định một light edge mới an toàn.
-5. **Chỉ kiểm tra cạnh không tạo chu trình** rồi kết luận nó an toàn; điều kiện này chưa đảm bảo tổng tối thiểu.
-6. **Chọn cạnh có trọng số thấp nhất toàn graph** ở mọi lượt Prim, dù cạnh ấy không băng qua cut của cây hiện tại.
-7. **Dùng cạnh nhẹ nhất đi ra từ một đỉnh đơn lẻ** thay vì light edge qua cả tập S của Prim.
-8. **Không xét toàn bộ cạnh băng qua cut**, bỏ sót một cạnh nhẹ hơn.
-9. **Cho rằng mọi light edge phải thuộc mọi MST**, sai khi có cạnh hòa.
-10. **Cho rằng có hai cạnh cùng trọng số thì MST không duy nhất**, trong khi vẫn có graph MST duy nhất.
-11. **Loại tất cả cạnh hòa nặng nhất trên một cycle** bằng điều kiện không nghiêm ngặt, có thể loại mất MST.
-12. **Chấp nhận cạnh tạo chu trình** trong Kruskal vì quên kiểm tra DSU.
-13. **Union sai** hoặc không nén đường DSU, làm bộ kiểm tra thành phần bị lệch.
-14. **Đánh dấu Prim visited lúc push** thay vì lúc cạnh được chấp nhận, có thể giữ một cạnh nặng.
-15. **Không bỏ ứng viên Prim có đầu đích đã visited**, dẫn đến chọn cạnh thừa/chu trình.
-16. **Quên thêm cả hai hướng kề** khi cài Prim trên đồ thị vô hướng.
-17. **Gán hai chiều cạnh ngay ở input rồi lại nhân đôi khi dựng adjacency**, làm khó kiểm tra đếm cạnh, dù có thể không đổi tổng.
-18. **Coi đồ thị không liên thông vẫn có một MST toàn graph**, tự thêm cạnh ảo để nối.
-19. **Cắt bỏ cạnh có trọng số âm** vì nhầm giả thiết của Dijkstra với MST.
-20. **Dùng phép trừ weight trong comparator** khi là long lớn, có nguy cơ overflow.
-21. **Cộng trọng số bằng int** khi tổng có thể vượt miền 32 bit.
-22. **Không kiểm tra n, id đỉnh hoặc null edge**, dẫn đến lỗi runtime khó truy nguyên.
-23. **Suy ra tính tối ưu chỉ từ n−1 cạnh và không chu trình**, trong khi đó mới là điều kiện cấu trúc.
-24. **Ép kết quả Kruskal và Prim giống thứ tự/tập cạnh** khi graph có nhiều MST đồng trọng số.
-25. **Dùng `O(V+E)` làm độ phức tạp tổng Kruskal** mà bỏ qua việc sort cạnh.
-26. **Tưởng rằng một cut được chọn bất kỳ luôn có cạnh băng qua** trên graph không liên thông; cut giữa hai thành phần có thể rỗng.
-27. **Bỏ qua self-loop rất âm**, cho rằng cạnh nhẹ tự động hợp lệ trong cây; self-loop không thể băng qua lát cắt hai phía.
-28. **Không dùng kiểm thử đồ thị nhỏ có nhiều nghiệm tối ưu**, khiến lỗi về dấu bằng không xuất hiện.
+If the input has multiple MSTs, Kruskal and Prim may return different edge sets with the same total. Proper testing checks **validity + optimality**, rather than expecting equal `List<Edge>` unless detailed tie-breaking is specified.
 
 ---
 
-## 19. Bài tập tự kiểm tra
+## 18. Common Mistakes
 
-### Bài 1 — Định nghĩa cut
-
-Cho `V=\{A,B,C,D\}` và S={A,C}. Cạnh A–B, B–D, C–D, A–C: những cạnh nào băng qua cut `(S,V\setminus S)`?
-
-### Bài 2 — Cạnh nhẹ
-
-Một cut có bốn cạnh băng qua với trọng số `[3,7,3,9]`. Có bao nhiêu light edge? Nếu A_selected rỗng và graph liên thông, ta có thể chọn một cạnh trọng số 3 làm cạnh an toàn không?
-
-### Bài 3 — Cut tôn trọng A
-
-Giả sử `A_selected=\{A-B,C-D\}`. Cut S={A,B} tôn trọng A không? Cut S={A,C} thì sao? Giải thích.
-
-### Bài 4 — Phát biểu định lý
-
-Hãy viết đầy đủ bốn điều kiện để từ một cạnh e có thể kết luận “e an toàn đối với A” bằng định lý lát cắt.
-
-### Bài 5 — Chứng minh hoán đổi
-
-Trong một MST T chứa A, thêm một light edge e qua cut tôn trọng A và chưa nằm trong T. Vì sao có thể tìm một cạnh f khác trên chu trình vừa tạo sao cho f băng qua cut và f không thuộc A?
-
-### Bài 6 — Tổng trọng số sau hoán đổi
-
-Nếu `w(e)=5`, `w(f)=7` và T đã là một MST, điều gì mâu thuẫn? Vì sao tình huống thực tế không thể xảy ra khi e light qua cut tôn trọng A và T là MST chứa A?
-
-### Bài 7 — Prim trên graph sáu đỉnh
-
-Bắt đầu từ A, lần lượt chọn light edge qua cut của cây hiện tại trên graph mục 6. Ghi thứ tự cạnh, S sau từng lượt và tổng cuối.
-
-### Bài 8 — Kruskal trên graph sáu đỉnh
-
-Sắp cạnh theo trọng số tăng và ghi năm cạnh đầu tiên được chấp nhận. Tổng có bằng Prim không?
-
-### Bài 9 — Light edge nhưng không an toàn
-
-Trên tam giác ba cạnh trọng số 1, A_selected={A–B,A–C}. Lấy cut S={A,B}. Tại sao B–C dù là light edge vẫn không an toàn đối với A_selected?
-
-### Bài 10 — Nối hai thành phần chưa đủ
-
-Trên tam giác A–B(1), A–C(2), B–C(3), cạnh B–C có nối hai thành phần của tập chọn rỗng không? Nó có an toàn không? Chứng minh.
-
-### Bài 11 — Trọng số hòa
-
-Trong tam giác ba cạnh 1, có bao nhiêu MST? Cạnh A–B có thuộc mọi MST không?
-
-### Bài 12 — Light edge duy nhất
-
-Nếu một cạnh e có trọng số **nhỏ hơn nghiêm ngặt** mọi cạnh khác băng qua một cut, e có xuất hiện trong mọi MST không? Giải thích bằng hoán đổi.
-
-### Bài 13 — Cycle property
-
-Trên chu trình có trọng số các cạnh `[1,2,5,3]`, cạnh trọng số 5 có thể thuộc MST của graph chứa chu trình ấy không, nếu nó là cạnh nặng nhất duy nhất của chu trình?
-
-### Bài 14 — Trọng số âm
-
-Kruskal/Prim có đúng với cạnh trọng số âm không? Phân biệt với Dijkstra.
-
-### Bài 15 — Rừng khung
-
-Graph có 7 đỉnh chia thành ba thành phần liên thông. MSF có bao nhiêu cạnh? Có một MST nối cả 7 đỉnh không?
-
-### Bài 16 — Cạnh cầu
-
-Một cạnh cầu có trọng số 100, trong khi nhiều cạnh khác trọng số 1. Cạnh cầu có buộc thuộc MST không? Vì sao?
-
-### Bài 17 — DSU
-
-Trong Kruskal, nếu `find(u)==find(v)`, tại sao phải bỏ cạnh u–v dù nó có trọng số 0 hay âm?
-
-### Bài 18 — Prim và visited
-
-Vì sao không được đánh dấu v là visited ngay khi push một ứng viên cạnh tới v vào min-heap? Thời điểm nào mới hợp lệ?
-
-### Bài 19 — Phân tích
-
-Độ phức tạp của Kruskal với sort + DSU là gì? Prim với min-heap cạnh là gì? Khi nào quét mảng `O(V²)` hợp lý?
-
-### Bài 20 — Oracle
-
-Hãy mô tả cách vét cạn các tập cạnh kích thước n−1 trên graph nhỏ để tìm MST và đối chiếu với Kruskal/Prim. Nếu graph không liên thông, cần sửa oracle thế nào?
-
-### Bài 21 — Phát biểu sai
-
-“Một cạnh e không phải light edge của cut S đang xét thì chắc chắn e không thuộc bất kỳ MST.” Phát biểu này đúng không? Nếu sai, chỉ rõ lỗi lập luận.
-
-### Bài 22 — Tính duy nhất
-
-“Graph có hai cạnh cùng trọng số nên chắc chắn có ít nhất hai MST.” Phát biểu đúng không? Hãy nêu yếu tố thực sự quyết định có đường hoán đổi đồng trọng số hay không.
-
-### Đáp án gợi ý
-
-1. A–B và C–D băng qua cut. B–D nằm trọn phía `\{B,D\}`; A–C nằm trọn S.
-2. Có hai light edge trọng số 3; với A rỗng, chọn bất kỳ cạnh 3 nào qua cut là an toàn theo định lý.
-3. S={A,B} không cắt A–B nhưng **cắt C–D** vì C và D cùng nằm ngoài S? Không: C,D đều ngoài S, nên không cắt C–D. Do đó cut S={A,B} **tôn trọng** A. Cut S={A,C} cắt cả A–B và C–D, nên **không tôn trọng**.
-4. G vô hướng liên thông; A nằm trong ít nhất một MST; cut tôn trọng A; e là light edge qua cut. Khi đó tồn tại một MST chứa `A\cup\{e\}`.
-5. Đường đi duy nhất trong T giữa hai đầu e phải băng qua cut ít nhất một lần, nên có f trên đường ấy băng qua cut. Vì cut tôn trọng A nên f không thuộc A.
-6. Hoán đổi cho cây T' có trọng số nhỏ hơn T là `w(T')=w(T)+5-7`, mâu thuẫn T là MST. Vì thế trong các giả thiết định lý đúng, không thể đồng thời có một f qua cut nặng hơn e trên T mà vẫn giữ T tối ưu; thực chất khi T là MST, hoán đổi phải có trọng số bằng nhau.
-7. Thứ tự A–C(3), C–B(1), B–D(2), D–E(2), E–F(3); S mở rộng lần lượt `\{A,C\}`, `\{A,B,C\}`, `\{A,B,C,D\}`, `\{A,B,C,D,E\}`, `V`. Tổng 11.
-8. Kruskal: B–C(1), B–D(2), D–E(2), A–C(3), E–F(3). Tổng 11, bằng Prim.
-9. Cut S={A,B} cắt cạnh A–C vốn thuộc A_selected nên **không tôn trọng A**. Thêm B–C sẽ tạo chu trình tam giác, không thể là tập con của MST.
-10. B–C nối hai đỉnh khác thành phần khi A rỗng, nhưng không an toàn: MST duy nhất A–B(1), A–C(2) tổng 3; cây dùng B–C(3) phải có tổng lớn hơn.
-11. Có ba MST, mỗi cây chọn hai trong ba cạnh. A–B không thuộc mọi MST.
-12. Có. Nếu một MST bỏ e, hoán đổi cạnh băng qua cut khác bằng e sẽ làm cây rẻ hơn, mâu thuẫn.
-13. Không. Đây là cạnh nặng nhất **duy nhất** trên chu trình; cycle property loại nó khỏi mọi MST.
-14. Có, MST dựa trên cut/exchange và không yêu cầu w≥0. Dijkstra tìm đường ngắn nhất với lựa chọn tham lam chốt nhãn cần trọng số không âm.
-15. MSF có `7-3=4` cạnh; không tồn tại một MST nối cả graph vì không liên thông.
-16. Có. Bỏ cầu làm graph không liên thông, nên mọi cây khung đều phải chứa nó, bất kể trọng số.
-17. Hai đầu đã có đường đi qua A_selected; thêm cạnh tạo chu trình, bất kể trọng số.
-18. Vì cạnh ứng viên đầu tiên tới v chưa chắc rẻ nhất; chỉ đánh dấu khi cạnh min hợp lệ được pop và được chọn để mở rộng cây.
-19. Kruskal `O(V+E\log(E+1)+E\alpha(V))`; Prim heap cạnh `O(V+E+E\log(E+1))`. Với V nhỏ hoặc graph dày, Prim quét mảng `O(V²)` có thể thực tế thuận lợi.
-20. Vét cạn các tập gồm n−1 cạnh, chỉ giữ tập liên thông, không chu trình, lấy tổng nhỏ nhất. Với graph không liên thông, giải trên từng thành phần rồi cộng.
-21. Sai. Không nhẹ ở một cut đang xét chỉ nói rằng **cut đó không chứng minh** e an toàn; e có thể thuộc MST do một cut khác hoặc lý do khác.
-22. Sai. Hai trọng số bằng nhau chưa đủ tạo phương án trao đổi bảo toàn tối ưu. Cần xét cấu trúc cycle/cut và khả năng tạo MST thay thế đồng tổng.
+1. **Confusing MST with shortest paths**, using Prim/Kruskal trees to return distances from a source.
+2. **Applying the cut property to directed graphs** without the corresponding theorem for arborescences.
+3. **Forgetting the condition that `A` lies in an MST**, and trying to use the cut property to repair a poorly chosen forest.
+4. **Choosing a cut that does not respect `A`**, yet claiming a new light edge is safe.
+5. **Checking only that an edge creates no cycle** and concluding it is safe; acyclicity alone does not ensure minimum total weight.
+6. **Picking the globally lightest edge in the graph** at every Prim step, even if it does not cross the current tree's cut.
+7. **Using the lightest edge out of a single vertex** instead of a light edge across the entire set `S` in Prim.
+8. **Failing to examine all edges crossing the cut**, missing a lighter edge.
+9. **Assuming every light edge must belong to every MST**, which fails under ties.
+10. **Assuming equal-weight edges guarantee the MST is non-unique**, when a graph can still have a unique MST.
+11. **Eliminating all tied heaviest edges on a cycle** using a non-strict condition, potentially eliminating valid MSTs.
+12. **Accepting cycle-forming edges** in Kruskal due to missing DSU checks.
+13. **Broken union** or missing path compression in DSU, skewing component checks.
+14. **Marking Prim `visited` upon push** instead of upon acceptance, risking keeping a heavier edge.
+15. **Not skipping Prim candidates whose destination is already visited**, leading to redundant/cycle edges.
+16. **Forgetting to add both adjacency directions** when implementing Prim on undirected graphs.
+17. **Putting both directions in the input AND doubling them again during adjacency construction**, complicating edge-count checks even if total weight stays unchanged.
+18. **Assuming a disconnected graph still has a graph-wide MST**, inventing virtual connecting edges.
+19. **Filtering out negative-weight edges** by confusing Dijkstra's assumption with MST.
+20. **Subtracting weights in a comparator** for large `long` values, risking overflow.
+21. **Summing weights in `int`** when totals can exceed 32-bit range.
+22. **Failing to validate `n`, vertex IDs, or null edges**, causing hard-to-trace runtime errors.
+23. **Inferring optimality solely from `n−1` edges and acyclicity**, which are only structural conditions.
+24. **Forcing Kruskal and Prim to match in edge order/set** when a graph has multiple equal-weight MSTs.
+25. **Stating `O(V+E)` as Kruskal's overall complexity** while ignoring edge sorting.
+26. **Assuming any chosen cut always has crossing edges** on disconnected graphs; a cut separating components can be empty.
+27. **Mishandling very negative self-loops**, thinking light edges are automatically valid in a tree; a self-loop cannot cross a two-sided cut.
+28. **Not testing small graphs with multiple optimal solutions**, allowing equality-handling bugs to go unnoticed.
 
 ---
 
-## Ghi nhớ
+## 19. Self-Check Exercises
 
-**Tính chất lát cắt:** nếu A nằm trong ít nhất một MST và cut `(S,V\setminus S)` **tôn trọng A**, thì **mỗi cạnh nhẹ nhất băng qua cut là một cạnh an toàn đối với A**. Chứng minh bằng cách lấy một MST chứa A, thêm cạnh e tạo chu trình, bỏ cạnh f khác cũng băng qua cut (nên f không thuộc A), và so `w(e)\le w(f)`. Kết quả còn là MST và chứa A cùng e.
+### Exercise 1 — Cut Definition
 
-**Kruskal** vận dụng điều đó bằng cách chọn cạnh tăng dần nối **hai thành phần DSU khác nhau**. **Prim** vận dụng bằng cách chọn cạnh nhẹ nhất đi **từ cây đang phát triển sang bên ngoài**. Cả hai tạo MST khi graph vô hướng liên thông, hoặc MSF khi graph không liên thông; cả hai vẫn đúng khi **trọng số bằng nhau, bằng 0 hoặc âm**. “Light edge” không đồng nghĩa với “thuộc mọi MST”, và “không tạo chu trình” chưa đủ để chứng minh tối ưu nếu thiếu điều kiện cạnh an toàn.
+Let `V=\{A,B,C,D\}` and `S={A,C}`. Given edges `A–B`, `B–D`, `C–D`, `A–C`: which edges cross the cut `(S,V\setminus S)`?
+
+### Exercise 2 — Light Edge
+
+A cut has four crossing edges with weights `[3,7,3,9]`. How many light edges exist? If `A_selected` is empty and the graph is connected, can we safely choose a weight-3 edge?
+
+### Exercise 3 — Cut Respecting `A`
+
+Suppose `A_selected=\{A-B,C-D\}`. Does cut `S={A,B}` respect `A`? What about cut `S={A,C}`? Explain.
+
+### Exercise 4 — Stating the Theorem
+
+Write out all four hypotheses needed to conclude from the cut theorem that an edge `e` is "safe for `A`."
+
+### Exercise 5 — Exchange Proof
+
+In an MST `T` containing `A`, add a light edge `e` crossing a cut respecting `A` where `e` is not in `T`. Why can we find another edge `f` on the resulting cycle such that `f` crosses the cut and `f` is not in `A`?
+
+### Exercise 6 — Total Weight After Exchange
+
+If `w(e)=5`, `w(f)=7`, and `T` is already an MST, what contradiction arises? Why can this not actually happen when `e` is light across a cut respecting `A` and `T` is an MST containing `A`?
+
+### Exercise 7 — Prim on the Six-Vertex Graph
+
+Starting from `A`, repeatedly pick a light edge across the current tree's cut on the graph from Section 6. Record the edge order, `S` after each step, and the final total.
+
+### Exercise 8 — Kruskal on the Six-Vertex Graph
+
+Sort edges in ascending weight order and record the first five accepted edges. Does the sum match Prim?
+
+### Exercise 9 — Light Edge Yet Unsafe
+
+On a triangle with three weight-1 edges, `A_selected={A–B,A–C}`. Take cut `S={A,B}`. Why is `B–C`, despite being a light edge, not safe for `A_selected`?
+
+### Exercise 10 — Joining Two Components Is Not Enough
+
+On triangle `A–B(1)`, `A–C(2)`, `B–C(3)`, does edge `B–C` join two components of the empty chosen set? Is it safe? Prove your answer.
+
+### Exercise 11 — Tied Weights
+
+In a triangle with three weight-1 edges, how many MSTs exist? Does edge `A–B` belong to every MST?
+
+### Exercise 12 — Unique Light Edge
+
+If an edge `e` has weight **strictly less** than all other edges crossing a cut, does `e` appear in every MST? Explain via exchange.
+
+### Exercise 13 — Cycle Property
+
+On a cycle with edge weights `[1,2,5,3]`, can the weight-5 edge belong to an MST of a graph containing that cycle, given that it is the unique heaviest edge of the cycle?
+
+### Exercise 14 — Negative Weights
+
+Do Kruskal/Prim work with negative-weight edges? Contrast with Dijkstra.
+
+### Exercise 15 — Spanning Forest
+
+A graph with 7 vertices splits into three connected components. How many edges does an MSF have? Is there an MST connecting all 7 vertices?
+
+### Exercise 16 — Bridge
+
+A bridge has weight 100, while many other edges have weight 1. Must the bridge belong to the MST? Why?
+
+### Exercise 17 — DSU
+
+In Kruskal, if `find(u)==find(v)`, why must edge `u–v` be discarded even if its weight is 0 or negative?
+
+### Exercise 18 — Prim and `visited`
+
+Why must `v` not be marked `visited` as soon as a candidate edge to `v` is pushed into the min-heap? When is marking valid?
+
+### Exercise 19 — Complexity Analysis
+
+What is the complexity of Kruskal with sorting + DSU? What is Prim with an edge min-heap? When is an `O(V²)` array scan reasonable?
+
+### Exercise 20 — Oracle
+
+Describe how to brute-force edge subsets of size `n−1` on small graphs to find an MST and cross-check Kruskal/Prim. If the graph is disconnected, how should the oracle be adjusted?
+
+### Exercise 21 — False Statement
+
+"If an edge `e` is not a light edge of the cut `S` being inspected, then `e` definitely belongs to no MST." Is this true? If false, identify the flaw in reasoning.
+
+### Exercise 22 — Uniqueness
+
+"A graph has two equal-weight edges, so it definitely has at least two MSTs." Is this true? Identify what actually determines whether equal-weight exchanges exist.
+
+### Suggested Answers
+
+1. `A–B` and `C–D` cross the cut. `B–D` lies wholly on side `\{B,D\}`; `A–C` lies wholly in `S`.
+2. There are two light edges of weight 3; with `A` empty, picking either weight-3 crossing edge is safe by the theorem.
+3. `S={A,B}` does not cut `A–B`, and since `C,D` are both outside `S`, it does not cut `C–D` either. Therefore cut `S={A,B}` **respects** `A`. Cut `S={A,C}` cuts both `A–B` and `C–D`, so it **does not respect** `A`.
+4. `G` undirected and connected; `A` lies in at least one MST; the cut respects `A`; `e` is a light edge across the cut. Then there exists an MST containing `A\cup\{e\}`.
+5. The unique path in `T` between the endpoints of `e` must cross the cut at least once, so some `f` on that path crosses the cut. Because the cut respects `A`, `f` is not in `A`.
+6. Exchanging gives a tree `T'` with smaller weight than `T`, `w(T')=w(T)+5-7`, contradicting that `T` is an MST. Hence under valid theorem hypotheses, there cannot simultaneously be a crossing edge `f` heavier than `e` in `T` while `T` remains optimal; in fact when `T` is an MST, the exchange must preserve weight.
+7. Order: `A–C(3)`, `C–B(1)`, `B–D(2)`, `D–E(2)`, `E–F(3)`; `S` expands through `\{A,C\}`, `\{A,B,C\}`, `\{A,B,C,D\}`, `\{A,B,C,D,E\}`, `V`. Total 11.
+8. Kruskal: `B–C(1)`, `B–D(2)`, `D–E(2)`, `A–C(3)`, `E–F(3)`. Total 11, matching Prim.
+9. Cut `S={A,B}` cuts edge `A–C`, which is in `A_selected`, so it **does not respect `A`**. Adding `B–C` would form a triangle cycle, which cannot be a subset of an MST.
+10. `B–C` connects two vertices in different components when `A` is empty, yet it is unsafe: the unique MST is `A–B(1), A–C(2)` of total 3; any tree using `B–C(3)` must have a larger sum.
+11. There are three MSTs, each picking two of the three edges. `A–B` does not belong to every MST.
+12. Yes. If an MST omitted `e`, exchanging another edge crossing the cut for `e` would make the tree cheaper, a contradiction.
+13. No. It is the **unique** heaviest edge on the cycle; the cycle property excludes it from every MST.
+14. Yes, MST relies on cut/exchange and does not require `w≥0`. Dijkstra finds shortest paths using a greedy label-finalizing rule that requires non-negative weights.
+15. The MSF has `7-3=4` edges; no single MST connects the entire graph because it is disconnected.
+16. Yes. Removing a bridge disconnects the graph, so every spanning tree must contain it, regardless of weight.
+17. Both endpoints already have a path through `A_selected`; adding the edge creates a cycle, regardless of weight.
+18. Because the first candidate edge to `v` is not necessarily the cheapest; mark visited only when the minimum valid edge is popped and chosen to expand the tree.
+19. Kruskal `O(V+E\log(E+1)+E\alpha(V))`; edge-heap Prim `O(V+E+E\log(E+1))`. For small `V` or dense graphs, `O(V²)` array-scan Prim can be advantageous in practice.
+20. Brute-force subsets of `n−1` edges, keep only connected acyclic subsets, and take the minimum sum. For disconnected graphs, solve per component and sum.
+21. False. Not being light across one cut only shows **that cut does not prove** `e` is safe; `e` may still belong to an MST via another cut or reason.
+22. False. Having two equal weights is insufficient to create a cost-preserving exchange. One must examine cycle/cut structure and whether an equal-sum alternative MST exists.
+
+---
+
+## Key Takeaways
+
+**Cut property:** if `A` lies in at least one MST and cut `(S,V\setminus S)` **respects `A`**, then **every lightest edge crossing the cut is a safe edge for `A`**. Proved by taking an MST containing `A`, adding `e` to form a cycle, removing another crossing edge `f` (so `f` is not in `A`), and comparing `w(e)\le w(f)`. The resulting tree is still an MST and contains `A` together with `e`.
+
+**Kruskal** applies this by choosing edges in ascending order that connect **two distinct DSU components**. **Prim** applies it by choosing a lightest edge going **from the growing tree to the outside**. Both produce an MST when the undirected graph is connected, or an MSF when disconnected; both remain correct when **weights are tied, zero, or negative**. Being a "light edge" does not mean "in every MST," and "creating no cycle" is not enough to prove optimality without the safe-edge condition.

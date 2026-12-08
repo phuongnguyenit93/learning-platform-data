@@ -1,41 +1,41 @@
-# Tách luồng phân tích và nền tảng dữ liệu khỏi cơ sở dữ liệu giao dịch
+# Separating Analytics and Data Platforms from Transactional Databases
 
-## 1. Mục tiêu
+## 1. Objective
 
-Một ứng dụng thương mại điện tử sử dụng cơ sở dữ liệu giao dịch để tạo đơn hàng, cập nhật tồn kho, thanh toán và truy vấn trạng thái hiện tại. Đồng thời, doanh nghiệp muốn lập báo cáo doanh thu theo năm, phân tích hành vi mua hàng, so sánh chiến dịch marketing và huấn luyện mô hình dự báo.
+An e-commerce application uses a transactional database to create orders, update inventory, process payments, and query current state. At the same time, the business wants annual revenue reports, purchase behavior analysis, marketing campaign comparisons, and predictive model training.
 
-Nếu cả truy vấn giao dịch lẫn truy vấn phân tích đều chạy trên cùng database production, hệ thống rất dễ gặp xung đột tài nguyên: truy vấn tổng hợp quét hàng triệu dòng có thể làm tăng I/O, CPU, bộ nhớ, thời gian giữ transaction và độ trễ của những request quan trọng đối với người dùng.
+If both transactional queries and analytical queries run against the same production database, the system easily hits resource contention: aggregate queries scanning millions of rows drive up I/O, CPU, memory, transaction hold times, and latency for user-critical requests.
 
-**Tách luồng phân tích và nền tảng dữ liệu khỏi cơ sở dữ liệu giao dịch** là thiết kế duy trì một hệ thống **OLTP** phục vụ giao dịch, sau đó chuyển dữ liệu cần thiết sang các thành phần **OLAP** để phân tích mà không bắt truy vấn phân tích nặng cạnh tranh trực tiếp với giao dịch.
+**Separating analytics and data platforms from transactional databases** is the architectural pattern of keeping an **OLTP** system dedicated to transactions while moving necessary data to **OLAP** components for analysis, without forcing heavy analytical queries to compete directly with transactions.
 
-Mục tiêu không chỉ là tăng tốc báo cáo. Kiến trúc đúng phải bảo vệ **tính toàn vẹn dữ liệu, quyền sở hữu nghiệp vụ, độ tin cậy của giao dịch, độ mới dữ liệu, bảo mật và khả năng vận hành**.
+The goal is not merely speeding up reports. A proper architecture must protect **data integrity, business ownership, transaction reliability, data freshness, security, and operability**.
 
-Sau bài này, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt yêu cầu OLTP và OLAP về truy vấn, dữ liệu, độ trễ, consistency và workload.
-- Giải thích vì sao chạy báo cáo nặng trực tiếp trên transactional database gây nguy cơ.
-- So sánh read replica, ETL theo lô, CDC, transactional outbox và event streaming.
-- Thiết kế pipeline đưa dữ liệu từ hệ thống giao dịch đến warehouse/lakehouse/analytics serving.
-- Hiểu delivery semantics: at-least-once, deduplication, idempotency, ordering, snapshot và replay.
-- Lựa chọn freshness, data quality SLI/SLO và reconciliation thay vì giả định luôn nhất quán tức thời.
-- Thiết kế data contracts, schema evolution, lineage, access control và chính sách dữ liệu cá nhân.
-- Đặt ranh giới service ownership để không biến kho phân tích thành đường truy cập tắt vào logic nghiệp vụ.
-- Xây dựng quy trình kiểm thử, theo dõi, khôi phục và backfill an toàn.
+- Distinguish OLTP and OLAP requirements across queries, data models, latency, consistency, and workloads.
+- Explain why running heavy reports directly on transactional databases introduces risk.
+- Compare read replicas, batch ETL, CDC, transactional outboxes, and event streaming.
+- Design pipelines moving data from transactional systems to warehouses, lakehouses, and analytics serving layers.
+- Understand delivery semantics: at-least-once delivery, deduplication, idempotency, ordering, snapshots, and replay.
+- Choose freshness, data quality SLIs/SLOs, and reconciliation instead of assuming instant consistency.
+- Design data contracts, schema evolution, lineage, access controls, and personal data policies.
+- Set service ownership boundaries so analytical stores never become shortcuts bypassing business logic.
+- Build safe testing, monitoring, recovery, and backfill procedures.
 
-## 2. Ví dụ: Checkout bị chậm vì báo cáo doanh thu
+## 2. Example: Checkout Slows Down Because of Revenue Reports
 
-Giả sử hệ thống có các bảng orders, order_items, payments, refunds và inventory trong PostgreSQL phục vụ ứng dụng Checkout.
+Suppose a system stores `orders`, `order_items`, `payments`, `refunds`, and `inventory` tables in PostgreSQL powering the Checkout application.
 
-Ban ngày các request:
+Daytime requests:
 
 ~~~text
 POST /orders               -> INSERT orders, order_items
 POST /payments/authorize   -> UPDATE payment state
-GET /orders/{id}           -> SELECT theo khóa và tenant
-POST /inventory/reserve    -> UPDATE tồn kho trong transaction
+GET /orders/{id}           -> SELECT by key and tenant
+POST /inventory/reserve    -> UPDATE inventory inside transaction
 ~~~
 
-Một báo cáo phân tích chạy cùng lúc:
+An analytical report running concurrently:
 
 ~~~sql
 SELECT date_trunc('month', o.created_at) AS month,
@@ -47,18 +47,18 @@ GROUP BY date_trunc('month', o.created_at)
 ORDER BY month;
 ~~~
 
-Khi dữ liệu lớn, báo cáo có thể quét nhiều trang dữ liệu, tiêu tốn CPU, memory, I/O và cache của database. Nó còn có thể cạnh tranh với các transaction quan trọng, đặc biệt nếu có thêm joins, temp files, lock hoặc các truy vấn dài.
+As data grows, the report scans many data pages, consuming database CPU, memory, I/O, and buffer cache. It can also contend with critical transactions, especially when adding joins, temp files, locks, or long-running queries.
 
-Tác động không phải lúc nào cũng là SQL báo cáo khóa trực tiếp INSERT. Dù một MVCC database cho phép nhiều SELECT và WRITE cùng tồn tại, **cạnh tranh tài nguyên** vẫn có thể làm p95/p99 checkout tăng; transaction dài cũng có thể ảnh hưởng cơ chế vacuum/cleanup hoặc replication lag tùy hệ quản trị.
+The impact is not always a reporting SQL statement directly locking an INSERT. Even when an MVCC database allows many SELECTs and WRITEs to coexist, **resource contention** can still spike checkout p95/p99; long transactions can also disrupt vacuum/cleanup mechanisms or replication lag depending on the DBMS.
 
-Giải pháp khái quát:
+High-level solution:
 
 ~~~text
 Checkout / Payment / Inventory
           |
           v
 Transactional Database (OLTP) -----> Change stream / ETL
-         nguồn sự thật                        |
+         source of truth                      |
                                               v
                                      Data platform (OLAP)
                                               |
@@ -67,58 +67,58 @@ Transactional Database (OLTP) -----> Change stream / ETL
                                Dashboard    BI/SQL    ML/Forecast
 ~~~
 
-Báo cáo không còn quét database giao dịch trực tiếp. Dữ liệu phân tích có thể trễ vài giây/phút theo hợp đồng đã công bố; hành động cần kết quả tài chính tức thời vẫn sử dụng nguồn sự thật có quyền sở hữu phù hợp.
+Reports no longer scan the transactional database directly. Analytical data may lag by seconds or minutes under published contracts; actions requiring immediate financial accuracy still read from the appropriately owned source of truth.
 
-## 3. Phân biệt OLTP và OLAP
+## 3. Distinguishing OLTP and OLAP
 
-| Thuộc tính | OLTP — giao dịch | OLAP — phân tích |
+| Attribute | OLTP — Transactional | OLAP — Analytical |
 |---|---|---|
-| Mục đích | Ghi/đọc trạng thái nghiệp vụ hiện tại | Tìm xu hướng, tổng hợp, lịch sử |
-| Đơn vị truy vấn | Một order, một payment, một user | Hàng triệu event/order theo khoảng thời gian |
-| Kiểu thao tác | CRUD ngắn, transaction ACID | Scan, join, aggregation, window function |
-| Độ trễ mong muốn | Thường mili giây đến thấp giây | Tùy BI, giây đến phút hoặc batch |
-| Consistency | Quy tắc nghiệp vụ cần chính xác | Có thể chấp nhận eventual consistency có kiểm soát |
-| Tối ưu lưu trữ | Index phục vụ lookup/update | Columnar, partition, aggregate, lịch sử |
-| Thay đổi schema | Gắn với contract của service | Gắn với data model và backward compatibility |
-| Quyền sở hữu | Service sở hữu dữ liệu và hành vi | Data platform quản lý bản sao phục vụ phân tích |
+| Purpose | Read/write current business state | Discover trends, aggregates, history |
+| Query unit | One order, one payment, one user | Millions of events/orders over a time range |
+| Operation style | Short CRUD, ACID transactions | Scans, joins, aggregations, window functions |
+| Target latency | Typically milliseconds to low seconds | Depends on BI; seconds to minutes or batch |
+| Consistency | Business rules require accuracy | Controlled eventual consistency is acceptable |
+| Storage optimization | Indexes for point lookups/updates | Columnar, partitioning, aggregates, history |
+| Schema changes | Tied to service contracts | Tied to data models and backward compatibility |
+| Ownership | Service owns data and behavior | Data platform manages copies for analysis |
 | Failure handling | Transaction commit/rollback | Replay, dedup, backfill, reconciliation |
-| Tải | Request tương tác, số lượng lớn, ngắn | Truy vấn ad hoc, đọc rộng, tài nguyên lớn |
+| Load profile | Interactive, high-volume, short requests | Ad hoc queries, wide reads, heavy resources |
 
-Không có quy tắc "OLTP không bao giờ được aggregate" hay "OLAP không bao giờ cập nhật". Vấn đề là **tách các workload có đặc tính và SLO khác nhau**, để chúng không làm hỏng nhau.
+There is no rule saying "OLTP may never aggregate" or "OLAP may never update." The core issue is **isolating workloads with different characteristics and SLOs** so they do not degrade one another.
 
-Một số dữ liệu tổng hợp nhỏ, yêu cầu nhất quán tức thì, vẫn có thể được duy trì trong service giao dịch bằng materialized counter hoặc một read model riêng có hợp đồng rõ ràng. Không nhất thiết đưa mọi câu hỏi nghiệp vụ qua warehouse.
+Small aggregations requiring immediate consistency can still live inside the transactional service via materialized counters or a dedicated read model with an explicit contract. Not every business question needs to pass through the warehouse.
 
-## 4. Ranh giới quan trọng: nguồn sự thật và bản sao phân tích
+## 4. Critical Boundary: Source of Truth vs. Analytical Copies
 
-Một thiết kế cần chỉ rõ **system of record** cho từng thực thể nghiệp vụ:
+A design must clearly identify the **system of record** for every business entity:
 
-- Order Service sở hữu vòng đời đơn hàng.
-- Payment Service sở hữu trạng thái thanh toán.
-- Inventory Service sở hữu logic giữ và trừ tồn kho.
-- Customer Service sở hữu hồ sơ khách hàng và các quy tắc truy cập.
-- Analytics Platform tạo bản sao/diễn giải phục vụ câu hỏi phân tích.
+- Order Service owns the order lifecycle.
+- Payment Service owns payment status.
+- Inventory Service owns stock reservation and deduction logic.
+- Customer Service owns customer profiles and access rules.
+- Analytics Platform builds copies/interpretations serving analytical questions.
 
-Các bản sao phân tích **không được coi là nguồn ra quyết định nghiệp vụ có tính ràng buộc mạnh** nếu chưa có contract cho phép. Ví dụ một Payment Service không nên hỏi warehouse "đơn hàng đã thanh toán chưa?" khi đang quyết định hoàn tiền theo thời gian thực. Dữ liệu warehouse có thể đang trễ, bị lọc hoặc đang backfill.
+Analytical copies **must not be treated as authoritative sources for strongly constrained business decisions** without an explicit authorizing contract. For example, Payment Service should not ask the warehouse "was this order paid?" when deciding real-time refunds. Warehouse data may be delayed, filtered, or mid-backfill.
 
-Điều này tạo một ranh giới kiến trúc:
+This establishes an architectural boundary:
 
 ~~~text
-Command: "Hủy đơn hàng 123" 
+Command: "Cancel order 123" 
     -> Order Service API/command
-    -> Kiểm tra trạng thái, quyền, invariant
-    -> Transactional DB của Order Service
+    -> Validate state, permissions, invariants
+    -> Order Service's transactional DB
 
-Query: "Doanh thu tháng này theo khu vực?"
+Query: "This month's revenue by region?"
     -> Analytics API / BI dataset
     -> Warehouse/lakehouse
-    -> Báo cáo có data freshness rõ ràng
+    -> Reports with explicit data freshness
 ~~~
 
-Trong một số hệ thống CQRS, read model dùng cho ứng dụng cũng có thể được xây từ event stream. Nhưng **command side** vẫn cần kiểm tra các invariant quan trọng theo mô hình consistency đã thiết kế, không dựa bừa trên một projection trễ.
+In some CQRS systems, application read models may also be built from event streams. Still, the **command side** must validate critical invariants according to the designed consistency model rather than blindly relying on a lagging projection.
 
-## 5. Sơ đồ kiến trúc mục tiêu
+## 5. Target Architecture Diagram
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ~~~text
        +-------------------------+
@@ -170,39 +170,39 @@ Một kiến trúc điển hình:
       BI Reports     Analytics API      ML/Forecast
 ~~~
 
-Không phải hệ thống nào cũng cần đủ mọi thành phần. Một dự án nhỏ có thể bắt đầu bằng batch ETL sang warehouse. Một hệ thống cần near-real-time analytics và nhiều consumers có thể cần CDC + broker + streaming processor.
+Not every system needs every box. A small project can start with batch ETL to a warehouse. A system needing near-real-time analytics and multiple consumers may require CDC + broker + stream processing.
 
-Quan trọng là **cách dữ liệu rời OLTP không đe dọa giao dịch**, và cách bản sao được kiểm chứng/khôi phục phải rõ ràng.
+What matters is that **the way data leaves OLTP does not endanger transactions**, and how copies are verified and recovered is clear.
 
-## 6. Lựa chọn cách lấy dữ liệu ra khỏi OLTP
+## 6. Choosing How to Extract Data from OLTP
 
-Có nhiều cách; không có công thức duy nhất.
+There are multiple mechanisms; no single formula fits all.
 
-| Cách tiếp cận | Độ mới điển hình | Ưu điểm | Hạn chế/rủi ro |
+| Approach | Typical Freshness | Pros | Limitations / Risks |
 |---|---|---|---|
-| Query trực tiếp OLTP | Gần thời gian thực | Đơn giản lúc đầu | Cạnh tranh tải và coupling |
-| Read replica | Trễ replication | Cô lập phần read | Lag, cùng schema, truy vấn OLAP vẫn có thể nặng |
-| Batch ETL/ELT | Phút/giờ/ngày | Dễ kiểm soát và phục hồi | Tính mới thấp, query trích xuất có thể nặng |
-| CDC từ transaction log | Giây tới phút tùy pipeline | Bắt thay đổi ít cần polling bảng | Quản lý snapshot, WAL/binlog, schema, retention |
-| Transactional outbox + relay | Giây tới phút tùy relay | Gắn sự kiện nghiệp vụ với transaction | Outbox cleanup, retry, idempotency |
-| Domain event trực tiếp | Tùy thiết kế | Nhiều consumers, semantics rõ | Dual-write nếu không phối hợp transaction |
-| Streaming + materialized views | Gần thời gian thực có kiểm soát | Tổng hợp nhanh, incremental | Vận hành state, ordering, reprocessing |
+| Direct OLTP query | Near real-time | Simple initially | Load contention and coupling |
+| Read replica | Replication lag | Isolates read load | Lag, same OLTP schema, OLAP queries can still be heavy |
+| Batch ETL/ELT | Minutes/hours/days | Easier to control and recover | Lower freshness, extract queries can still be heavy |
+| CDC from transaction log | Seconds to minutes depending on pipeline | Captures changes with little table polling | Managing snapshots, WAL/binlog, schemas, retention |
+| Transactional outbox + relay | Seconds to minutes depending on relay | Ties business events to transactions | Outbox cleanup, retries, idempotency |
+| Direct domain events | Design-dependent | Multiple consumers, clear semantics | Dual-write hazards without transaction coordination |
+| Streaming + materialized views | Controlled near real-time | Fast aggregations, incremental | Operating state, ordering, reprocessing |
 
-Trễ nói trên chỉ là phạm vi thường gặp, **không phải cam kết**. CDC cũng có thể trễ hàng giờ khi broker/connector nghẽn hoặc snapshot lớn; batch có thể chạy nhiều lần mỗi phút nếu chi phí cho phép.
+The latencies above are typical ranges, **not guarantees**. CDC can lag for hours if a broker/connector stalls or during a large snapshot; batches can run multiple times per minute if budgets allow.
 
-### 6.1. Bắt đầu từ SLO, không bắt đầu từ công cụ
+### 6.1. Start from SLOs, not from tools
 
-Câu hỏi "báo cáo phải cập nhật sau bao lâu?" quyết định khá nhiều kiến trúc:
+The question "how fresh must the report be?" drives much of the architecture:
 
-- Báo cáo tài chính chốt theo ngày: batch có thể đủ.
-- Dashboard vận hành doanh số cập nhật trong 5 phút: micro-batch hoặc CDC phù hợp.
-- Phát hiện gian lận trong vài trăm mili giây: cần pipeline/decision system chuyên biệt; không nên giả định warehouse đáp ứng đúng latency/consistency.
-- Tìm kiếm sản phẩm với indexing trễ vài giây: projection/search index từ event có thể phù hợp.
-- Kiểm tra số dư hay tồn kho khi commit giao dịch: nên hỏi service nguồn theo hợp đồng consistency, không dùng BI store.
+- Daily closed financial reports: batch may suffice.
+- Operational sales dashboard updating within 5 minutes: micro-batch or CDC fits well.
+- Fraud detection within a few hundred milliseconds: needs a dedicated pipeline/decision system; never assume a warehouse meets that latency/consistency.
+- Product search with multi-second indexing lag: event-driven projections/search indexes fit well.
+- Checking balance or stock when committing a transaction: query the source service under its consistency contract, never a BI store.
 
-## 7. Read replica: giải pháp hữu ích nhưng chưa phải nền tảng phân tích
+## 7. Read Replicas: Helpful, Yet Not an Analytics Platform
 
-Read replica sao chép dữ liệu từ primary database đến một instance khác để phục vụ truy vấn đọc.
+A read replica copies data from the primary database to another instance to serve read queries.
 
 ~~~text
 OLTP Primary (writes)
@@ -212,57 +212,57 @@ OLTP Primary (writes)
        +----> Replica B (report queries)
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Tách một phần CPU/I/O của SELECT khỏi primary.
-- Có thể giảm tác động của reporting workload lên request ghi.
-- Ít thay đổi application data model lúc đầu.
-- Đôi khi là giai đoạn trung gian trước khi xây data platform.
+- Offloads some SELECT CPU/I/O from the primary.
+- Can reduce reporting workload impact on write requests.
+- Minimal initial changes to the application data model.
+- Sometimes serves as an interim stage before building a data platform.
 
-Giới hạn:
+Limitations:
 
-- Replica vẫn dùng cấu trúc bảng giao dịch, chưa tối ưu cho scans/aggregates.
-- Replication lag khiến dữ liệu không nhất quán tức thời.
-- Long-running queries có thể cạnh tranh trên replica hoặc gây tác động tùy replication mechanism.
-- Replication/network/storage vẫn tiêu tài nguyên và chi phí.
-- Một số truy vấn report yêu cầu reshape nhiều bảng, cần data model phân tích.
-- Sự cố cấu hình, failover hoặc replica catch-up có thể khiến báo cáo mất ổn định.
-- Nếu report dùng chung replica với critical application reads, xung đột workload vẫn tồn tại.
+- Replicas keep the transactional table layout, unoptimized for wide scans/aggregates.
+- Replication lag means data is not instantaneously consistent.
+- Long-running queries contend on the replica or impact the primary depending on the replication mechanism.
+- Replication, networking, and storage still consume resources and cost.
+- Many reporting queries require reshaping multiple tables, calling for an analytical data model.
+- Config glitches, failovers, or replica catch-up can destabilize reports.
+- Sharing a replica between critical application reads and reports keeps workload contention alive.
 
-Nếu dùng replica làm nguồn extraction, cần kiểm tra cách đọc snapshot nhất quán, replication delay, retention và tác động lên primary. **Read replica phù hợp để giảm tải đọc trong phạm vi nhất định, nhưng không tự thay thế warehouse/lakehouse và quản trị dữ liệu.**
+If using a replica for extraction, verify consistent snapshot reads, replication delay, retention, and primary impact. **Read replicas reduce read load within limits, but do not substitute for a warehouse/lakehouse and data governance.**
 
-## 8. ETL và ELT theo lô
+## 8. Batch ETL and ELT
 
 ### 8.1. ETL
 
-Extract dữ liệu từ nguồn, Transform trước khi nạp, Load vào kho đích.
+Extract data from source, Transform before loading, Load into destination store.
 
 ~~~text
 OLTP -> Extract -> Clean/Transform -> Warehouse
 ~~~
 
-Phù hợp khi:
+Suitable when:
 
-- Batch chạy theo giờ/ngày được chấp nhận.
-- Có yêu cầu làm sạch và kiểm tra trước khi dữ liệu xuất hiện trong đích.
-- Khối lượng và nguồn dữ liệu có thể kiểm soát.
-- Không cần sự kiện từng thay đổi gần thời gian thực.
+- Hourly/daily batch runs are acceptable.
+- Cleansing and validation are required before data appears in the target.
+- Data volume and source count are manageable.
+- Near-real-time change events are not required.
 
 ### 8.2. ELT
 
-Extract, Load dữ liệu thô có quản trị vào nền tảng phân tích, rồi Transform tại đó.
+Extract and Load governed raw data into the analytics platform, then Transform there.
 
 ~~~text
 OLTP -> Extract -> Raw/Staging -> Transform in Warehouse
 ~~~
 
-Lợi ích là giữ raw records phục vụ replay, nhiều kiểu phân tích và sử dụng engine OLAP cho phép biến đổi dữ liệu. Nhưng raw zone phải kiểm soát phân quyền, PII, retention và lineage; "đưa tất cả dữ liệu thô vào data lake" không mặc định an toàn.
+Benefits include retaining raw records for replay, supporting diverse analyses, and leveraging OLAP engines for transformations. However, the raw zone must enforce access controls, PII governance, retention, and lineage; "dumping all raw data into a data lake" is not inherently safe.
 
 ### 8.3. Incremental batch extraction
 
-Tránh quét toàn bảng mỗi đêm nếu chỉ có một phần dữ liệu thay đổi. Một cách đơn giản là incremental theo updated_at hoặc ID.
+Avoid full-table scans every night when only a fraction of data changed. A simple pattern extracts incrementally by `updated_at` or ID.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, customer_id, status, total_amount, updated_at
@@ -271,27 +271,27 @@ WHERE updated_at >= :last_watermark
   AND updated_at < :this_watermark;
 ~~~
 
-Cần biết rủi ro:
+Know the risks:
 
-- updated_at phải được cập nhật chính xác với mọi thay đổi có ý nghĩa.
-- Hai transaction có cùng timestamp, lệch đồng hồ hoặc commit trễ có thể khiến watermark bỏ sót.
-- Deletes không hiện trong truy vấn trừ khi có soft delete hoặc cơ chế riêng.
-- Late-arriving changes cần overlap window và dedup.
-- Query trích xuất vẫn có thể làm tăng tải OLTP nếu thiếu index hoặc chạy quá thường xuyên.
+- `updated_at` must update reliably on every meaningful change.
+- Concurrent transactions sharing timestamps, clock skew, or late commits can cause watermarks to skip rows.
+- Deletes do not appear in queries unless soft deletes or a separate tracking mechanism exist.
+- Late-arriving changes require overlap windows and deduplication.
+- Extract queries can still load OLTP if indexes are missing or polling is too frequent.
 
-Khi cần độ chính xác và khả năng replay cao, CDC thường đáng cân nhắc hơn polling updated_at.
+When high accuracy and replayability matter, CDC is usually worth considering over polling `updated_at`.
 
-### 8.4. Snapshot nhất quán
+### 8.4. Consistent snapshots
 
-Nếu extract orders và order_items trong hai query độc lập ở hai thời điểm khác nhau, dữ liệu có thể mô tả một trạng thái chưa từng tồn tại. Ví dụ đơn đã được thêm nhưng order_items chưa được đọc hoặc bị cập nhật trong lúc batch chạy.
+If you extract `orders` and `order_items` in two separate queries at different times, the dataset can capture a state that never existed—for example, a newly inserted order whose `order_items` were not read or were updated mid-batch.
 
-Có thể dùng transaction isolation/snapshot phù hợp, export snapshot được hỗ trợ hoặc pipeline incremental hợp nhất tại một mốc nhất quán. Không giữ transaction snapshot quá lâu trên OLTP nếu cơ chế đó gây ảnh hưởng tới cleanup hoặc tài nguyên.
+Use appropriate transaction isolation/snapshots, supported snapshot exports, or incremental pipelines reconciled at a consistent boundary. Never hold transaction snapshots open too long on OLTP if doing so impairs vacuum/cleanup or resources.
 
 ## 9. Change Data Capture (CDC)
 
-**CDC** là kỹ thuật thu nhận các thay đổi INSERT/UPDATE/DELETE từ nguồn, thường bằng database transaction log như WAL hoặc binlog, thay vì liên tục SELECT toàn bảng.
+**CDC** captures INSERT/UPDATE/DELETE changes from a source, typically reading database transaction logs like WAL or binlog rather than repeatedly running full-table SELECTs.
 
-Một luồng khái niệm:
+Conceptual flow:
 
 ~~~text
 Order Service transaction
@@ -309,9 +309,9 @@ CDC connector
 Change records -> Broker -> Consumers -> Analytics
 ~~~
 
-Bản ghi change có thể gồm operation type, before/after fields, source table, transaction metadata và vị trí log tùy công cụ.
+Change records typically contain operation type, before/after fields, source table, transaction metadata, and log position depending on tooling.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -330,33 +330,33 @@ Ví dụ minh họa:
 }
 ~~~
 
-Các trường trên là dữ liệu mẫu, không phải một schema CDC chuẩn áp dụng cho mọi connector. Một số hệ thống không cung cấp đầy đủ before image hoặc timestamp; cần đọc hợp đồng connector đang dùng.
+The fields above are sample data, not a universal CDC schema across all connectors. Some systems omit full before-images or timestamps; inspect the contract of your chosen connector.
 
-### 9.1. Điểm mạnh
+### 9.1. Strengths
 
-- Theo dõi thay đổi có tính incremental.
-- Tránh phải liên tục quét bảng lớn.
-- Bắt deletes và updates tốt hơn một số mô hình polling.
-- Có thể cấp dữ liệu cho nhiều consumers.
-- Dữ liệu raw có thể lưu để replay/backfill hoặc auditing phù hợp.
+- Tracks changes incrementally.
+- Avoids repeatedly scanning large tables.
+- Captures deletes and updates more reliably than many polling patterns.
+- Can feed multiple consumers.
+- Raw change records can be stored for replay/backfill or appropriate auditing.
 
-### 9.2. Rủi ro vận hành
+### 9.2. Operational risks
 
-- Connector bị dừng lâu có thể mất vị trí đọc nếu transaction log đã bị xóa.
-- Giữ WAL/binlog quá lâu có thể làm đầy storage primary.
-- Schema changes có thể làm connector/sink lỗi.
-- Snapshot ban đầu và stream tiếp theo phải ghép đúng để không mất/trùng record.
-- Transaction có nhiều table changes cần hiểu ordering và commit boundaries.
-- Thay đổi physical schema không tự mang nghĩa nghiệp vụ.
-- Delete events và dữ liệu cá nhân cần được xử lý tại sinks.
+- A connector paused too long can lose its read position if transaction logs expire.
+- Retaining WAL/binlogs too long can fill primary storage.
+- Schema changes can break connectors or sinks.
+- Initial snapshots and subsequent streams must stitch cleanly to prevent gaps or duplicates.
+- Multi-table transactions require understanding ordering and commit boundaries.
+- Physical schema changes do not automatically convey business semantics.
+- Delete events and personal data must be propagated properly at sinks.
 
-Đo connector lag, log retention, queue backlog, số records processed/dropped và tốc độ recover, không chỉ xem trạng thái process "RUNNING".
+Measure connector lag, log retention, queue backlogs, processed/dropped record counts, and recovery speed—not just whether a process status reads `RUNNING`.
 
-## 10. CDC không đồng nghĩa domain events
+## 10. CDC Does Not Equal Domain Events
 
-Một database change cho biết cột orders.status đổi từ CREATED sang PAID. Nó không nhất thiết cho biết **vì sao** đổi, hợp đồng nghiệp vụ nào vừa hoàn tất, đã có idempotency hay transaction nào liên quan.
+A database change tells you `orders.status` changed from `CREATED` to `PAID`. It does not automatically tell you **why** it changed, which business contract completed, whether idempotency applied, or which higher-level transaction was involved.
 
-So sánh:
+Compare:
 
 ~~~text
 CDC row change:
@@ -372,18 +372,18 @@ Domain event:
   schemaVersion=2
 ~~~
 
-Domain event có ngữ nghĩa nghiệp vụ được service sở hữu công bố, thuận lợi để consumers lập mô hình. Nhưng phát event trực tiếp cùng một transaction tạo bài toán **dual-write**.
+Domain events carry business semantics published by the owning service, making them easier for consumers to model. However, publishing events directly alongside a database transaction introduces the **dual-write** problem.
 
-Nếu service commit DB thành công rồi publish event thất bại, warehouse có thể không bao giờ nhận thay đổi. Nếu publish trước commit rồi transaction rollback, consumer nhận sự kiện không tương ứng với trạng thái đã commit.
+If a service commits the DB and then fails to publish the event, the warehouse may never learn of the change. If it publishes before commit and the transaction rolls back, consumers receive an event contradicting committed state.
 
-Đây là lý do cần phân biệt hai việc:
+This is why you should distinguish two activities:
 
-- Thu data changes từ CDC theo schema vật lý.
-- Công bố business events một cách đáng tin cậy, thường thông qua outbox hoặc một cơ chế phối hợp tương đương.
+- Capturing physical schema data changes via CDC.
+- Reliably publishing business events, typically via an outbox or equivalent coordination mechanism.
 
-## 11. Transactional Outbox: tránh dual-write
+## 11. Transactional Outbox: Avoiding Dual-Write
 
-**Transactional outbox** lưu business state và event cần phát trong **cùng một database transaction**.
+**Transactional outbox** persists both business state and the event to publish inside **the same database transaction**.
 
 ~~~text
 Order Service
@@ -405,11 +405,11 @@ Broker topic
 Analytics consumer
 ~~~
 
-Khi transaction commit, cả order state và outbox event cùng tồn tại. Nếu rollback, cả hai cùng rollback. Relay có thể đọc outbox bằng CDC hoặc polling và phát event ra broker.
+When the transaction commits, both order state and outbox event persist together; if it rolls back, both roll back. A relay reads the outbox via CDC or polling and emits events to the broker.
 
-Điều này giải quyết vấn đề **mất event do hai lần ghi không nguyên tử** ở phía producer. Tuy nhiên nó **không tự bảo đảm exactly-once end-to-end**: relay có thể phát event rồi crash trước khi ghi nhận đã phát, khiến event được gửi lại. Consumer vẫn phải idempotent.
+This solves **lost events caused by non-atomic dual writes** on the producer side. However, it **does not automatically guarantee end-to-end exactly-once delivery**: the relay can publish an event and crash before recording publication, causing redelivery. Consumers still must be idempotent.
 
-### 11.1. Ví dụ schema outbox
+### 11.1. Outbox schema example
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -427,11 +427,11 @@ CREATE INDEX idx_outbox_aggregate
     ON outbox_events (aggregate_type, aggregate_id, occurred_at);
 ~~~
 
-DDL trên là ví dụ PostgreSQL. Trong production, cần tính chiến lược retention/cleanup, indexing, partitioning, PII, kích thước payload, rate và schema của relay. Không tạo index trên mọi cột chỉ để tiện truy vấn; outbox table có thể phát sinh write volume cao.
+The DDL above is a PostgreSQL example. In production, account for retention/cleanup strategy, indexing, partitioning, PII, payload size, throughput, and relay schemas. Do not index every column merely for query convenience; outbox tables can incur heavy write volume.
 
-### 11.2. Ghi business state và event cùng transaction
+### 11.2. Writing business state and event in the same transaction
 
-Pseudocode Java/Spring:
+Java/Spring pseudocode:
 
 ~~~java
 @Service
@@ -465,46 +465,46 @@ public class OrderApplicationService {
 }
 ~~~
 
-Các type và method trong ví dụ là domain-specific placeholders, cần được implement đúng theo Spring/JPA đang dùng. Điều quan trọng là **hai thao tác database được thực hiện trong cùng transaction**. Relay không nằm trong transaction HTTP này: nó sẽ phát sau commit.
+Types and methods in this example are domain-specific placeholders that must be implemented appropriately for your Spring/JPA setup. The key point is that **both database operations execute inside the same transaction**. The relay sits outside this HTTP transaction and publishes after commit.
 
-Nếu payment có trạng thái phức tạp, method markPaid phải xử lý idempotency và invariant theo domain; không chỉ dựa vào outbox để ngăn thanh toán trùng.
+If payments involve complex states, `markPaid` must enforce domain idempotency and invariants; do not rely solely on the outbox to prevent duplicate payments.
 
-### 11.3. Polling relay và CDC relay
+### 11.3. Polling relays vs. CDC relays
 
-**Polling relay** thường SELECT event chưa gửi theo batch, lock/claim row, publish rồi đánh dấu trạng thái. Cần xử lý crash, multiple workers, retry và tránh giữ DB transaction mở trong lúc đợi network quá lâu.
+**Polling relays** typically SELECT unsent events in batches, lock/claim rows, publish, and mark status. Handle crashes, multiple workers, retries, and avoid holding DB transactions open across slow network calls.
 
-**CDC relay** đọc INSERT outbox từ transaction log rồi phát ra broker. Nó giảm nhu cầu polling bảng nhưng đòi hỏi vận hành CDC connector và log retention.
+**CDC relays** read outbox INSERTs from the transaction log and emit to the broker. This eliminates table polling at the cost of operating CDC connectors and log retention.
 
-Dù chọn cách nào, event_id phải ổn định qua retry để consumer nhận biết duplicate. Cleanup outbox chỉ diễn ra khi xác định dữ liệu đã được bảo toàn/retained theo chính sách pipeline, không xóa mù ngay sau một lần publish thành công.
+Whichever option you choose, `event_id` must remain stable across retries so consumers recognize duplicates. Clean up outbox rows only once data is safely retained per pipeline policy—never delete blindly right after one successful publish.
 
-## 12. At-least-once, duplicate và idempotency
+## 12. At-Least-Once Delivery, Duplicates, and Idempotency
 
-Trong pipeline phân tán, consumer có thể thấy cùng một event nhiều lần:
+In distributed pipelines, consumers can see the same event more than once:
 
 ~~~text
-Consumer nhận event E1
+Consumer receives event E1
     |
     v
-Ghi analytics table thành công
+Write to analytics table succeeds
     |
     v
-Crash trước khi commit offset/ack
+Crash before committing offset/ack
     |
     v
-Broker gửi lại E1
+Broker redelivers E1
 ~~~
 
-Nếu consumer thực hiện INSERT cộng doanh thu mỗi lần, một đơn hàng có thể bị tính hai lần.
+If the consumer simply runs an INSERT adding revenue on every delivery, a single order gets counted twice.
 
-**At-least-once** là mô hình thực tế phổ biến: event không bị bỏ qua khi retry phù hợp, nhưng có thể bị giao lặp. Vì thế cần một trong các chiến lược:
+**At-least-once** is the prevailing practical model: events are not dropped under proper retries, yet duplicates can occur. Choose one of these strategies:
 
-- Upsert theo business primary key và source version.
-- Dedupe theo event_id đã ghi nhận.
-- Merge theo CDC log position hoặc sequence number.
-- Tính aggregate từ trạng thái bảng đã hợp nhất, không cộng một event tuỳ tiện.
-- Checkpoint/commit offset phối hợp với transactional sink nếu nền tảng hỗ trợ.
+- Upsert keyed on business primary key and source version.
+- Deduplicate on recorded `event_id`.
+- Merge using CDC log position or sequence number.
+- Compute aggregates from merged table state rather than blindly summing raw events.
+- Coordinate offset checkpoints with transactional sinks where supported by the platform.
 
-### 12.1. Ví dụ bảng đã xử lý event
+### 12.1. Processed events table example
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -515,13 +515,13 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Một consumer ghi marker và kết quả trong cùng transaction của database đích có thể kiểm tra trùng trước khi áp side effect. Nếu sink là warehouse không hỗ trợ transaction theo cùng nghĩa, dùng MERGE/append+dedup hoặc khả năng exactly-once/sink transactions đã được xác minh của platform.
+A consumer recording the marker and result inside the same target database transaction can detect duplicates before applying side effects. If the sink is a warehouse without multi-statement transactions in the same sense, use MERGE/append+dedup or platform-verified sink transaction semantics.
 
-**Không tuyên bố exactly-once end-to-end** chỉ vì broker hoặc stream processor quảng bá exactly-once processing. Cần xem cả source, broker, state store, sink, external calls và semantics reprocessing.
+**Never claim end-to-end exactly-once** merely because a broker or stream processor advertises "exactly-once processing." Account for source, broker, state store, sink, external calls, and reprocessing semantics.
 
 ### 12.2. Idempotent upsert
 
-Ví dụ trong bảng analytics_current_orders, mỗi order có một source version tăng đơn điệu. Consumer chỉ cập nhật khi event đến có version mới hơn:
+Suppose `analytics_current_orders` tracks a monotonically increasing source version per order. The consumer updates only when the incoming event has a newer version:
 
 ~~~sql
 INSERT INTO analytics_current_orders
@@ -537,111 +537,111 @@ WHERE analytics_current_orders.source_version
     < EXCLUDED.source_version;
 ~~~
 
-Cú pháp minh họa cho PostgreSQL làm read model; mỗi warehouse có cú pháp MERGE/upsert khác. Dùng source version có tính **đơn điệu trên từng aggregate** và được quản lý đúng. Một timestamp đồng hồ không luôn thay thế được sequence/version do event có thể đến muộn hoặc clock lệch.
+This syntax illustrates PostgreSQL serving as a read model; warehouses vary in MERGE/upsert syntax. Use a source version that is **monotonic per aggregate** and properly managed. Wall-clock timestamps cannot always substitute for sequences/versions due to late arrivals and clock skew.
 
-## 13. Ordering, partition và sự kiện đến muộn
+## 13. Ordering, Partitions, and Late-Arriving Events
 
-Một đơn hàng có thể phát các event:
+An order can emit events:
 
 ~~~text
 OrderCreated  -> OrderPaid -> OrderCancelled -> RefundIssued
        v1            v2            v3              v4
 ~~~
 
-Nếu các event tới consumer theo thứ tự v1, v3, v2, v4, áp dụng trạng thái theo thứ tự nhận có thể đưa order trở lại PAID sau khi đã CANCELLED.
+If events reach the consumer in order v1, v3, v2, v4, applying states strictly in arrival order can revert an order back to `PAID` after it was `CANCELLED`.
 
-Cách xử lý:
+Mitigations:
 
-- Dùng aggregate_id làm partition key để giữ thứ tự trong phạm vi một partition khi broker/producer semantics cho phép.
-- Gắn source version hoặc sequence number cho từng aggregate.
-- Chỉ chấp nhận event mới hơn version hiện tại.
-- Có cơ chế xử lý gap (nhận v4 khi thiếu v3) nếu invariant cần đủ chuỗi.
-- Tách event-time và processing-time cho analytical windows.
-- Cho phép late arrival/retractions ở các phép tính thống kê.
-- Thiết kế backfill/replay không phá dữ liệu đã cập nhật.
+- Use `aggregate_id` as the partition key to preserve per-key order within a partition when broker/producer semantics allow.
+- Attach a source version or sequence number per aggregate.
+- Apply events only if newer than the currently stored version.
+- Handle gaps (receiving v4 before v3) when invariants require full sequences.
+- Separate event-time from processing-time in analytical windows.
+- Support late arrivals and retractions in statistical computations.
+- Design backfills/replays so they never overwrite newer state.
 
-Thứ tự trong cùng một Kafka partition không tự tạo thứ tự toàn cục giữa nhiều partition, database hay service. Nếu một báo cáo phụ thuộc vào thứ tự giữa Payment và Order từ hai service, cần mô hình join/correlation và semantics rõ, không dựa vào timestamp đơn thuần.
+Ordering within a single Kafka partition does not create global ordering across partitions, databases, or services. If a report depends on ordering between Payment and Order from two services, design explicit join/correlation models and clear semantics rather than relying purely on timestamps.
 
-## 14. Initial snapshot và chuyển sang CDC liên tục
+## 14. Initial Snapshots and Transitioning to Continuous CDC
 
-Khi lần đầu xây data warehouse, cần chuyển dữ liệu lịch sử hàng triệu record rồi tiếp tục nhận thay đổi mới. Đây là chỗ dễ tạo khoảng trống hoặc trùng:
+When initially building a data warehouse, you must load millions of historical rows and seamlessly continue ingesting live changes. Gaps and duplicates easily arise here:
 
 ~~~text
-T0: bắt đầu snapshot 100 triệu orders
-T1: user cập nhật order A
-T2: snapshot đọc order A
-T3: CDC stream phát thay đổi của order A
+T0: start snapshot of 100M orders
+T1: user updates order A
+T2: snapshot reads order A
+T3: CDC stream emits change for order A
 ~~~
 
-Nếu không có thuật toán phối hợp snapshot với log position, sink có thể áp bản cũ sau bản mới, tính trùng hoặc bỏ sót cập nhật.
+Without an algorithm coordinating snapshots with log positions, sinks can overwrite newer changes with stale versions, double-count, or drop updates.
 
-Một quy trình có kiểm soát:
+A controlled process:
 
-1. Xác định snapshot consistent point hoặc low/high watermark theo connector.
-2. Ghi lại log position/tokens cần thiết để tiếp tục stream.
-3. Copy dữ liệu ban đầu theo batch có giới hạn tải.
-4. Duy trì capture changes trong lúc snapshot.
-5. Merge snapshot và CDC events bằng primary key/version/position.
-6. Kiểm tra counts, checksums và một số invariant.
-7. Chỉ chuyển báo cáo chính thức sang pipeline mới khi reconciliation đạt tiêu chí.
-8. Theo dõi freshness và gaps sau cutover.
+1. Establish a consistent snapshot point or connector low/high watermarks.
+2. Record log positions/tokens required to resume the stream.
+3. Copy initial data in load-throttled batches.
+4. Keep capturing changes while the snapshot runs.
+5. Merge snapshot and CDC events by primary key/version/position.
+6. Verify counts, checksums, and key invariants.
+7. Cut official reports over to the new pipeline only after reconciliation passes criteria.
+8. Monitor freshness and gaps post-cutover.
 
-Thứ tự thực hiện phụ thuộc CDC tool và database; nhiều connector đã cung cấp initial snapshot semantics. Không tự viết một thuật toán snapshot đơn giản dựa vào updated_at rồi mặc định không mất dữ liệu.
+Exact steps depend on the CDC tool and database; many connectors implement consistent initial snapshot semantics natively. Never hand-roll a naive snapshot algorithm based on `updated_at` and assume zero data loss.
 
-## 15. Backfill và replay an toàn
+## 15. Safe Backfills and Replays
 
-**Backfill** lấp dữ liệu lịch sử chưa có hoặc tính lại một dataset sau khi sửa logic.
+**Backfill** populates missing historical data or recomputes a dataset after fixing logic.
 
-**Replay** chạy lại chuỗi change/events từ một vị trí hoặc một khoảng thời gian.
+**Replay** reprocesses a sequence of changes/events from an earlier position or time range.
 
-Cả hai đều quan trọng trong data platform. Khi sửa quy tắc tính doanh thu, chỉ sửa pipeline từ hôm nay trở đi sẽ khiến dữ liệu năm trước mang định nghĩa cũ.
+Both are vital in data platforms. When fixing a revenue calculation rule, updating only from today onward leaves last year's numbers computed under the old definition.
 
-Một kế hoạch backfill tốt cần:
+A solid backfill plan specifies:
 
-- Chỉ rõ phạm vi thời gian, bảng, key và business semantics.
-- Dữ liệu nguồn có còn đầy đủ theo retention không?
-- Có partition đích riêng hoặc dataset tạm để tính lại?
-- Có version của transformation logic và schema đích?
-- Có giới hạn tài nguyên/cost và khả năng pause/resume?
-- Dedupe/idempotency khi chạy lại?
-- So sánh số dòng, tổng tiền, sample records và invariants trước cutover?
-- Có kế hoạch rollback của **data projection**, khác với rollback service code?
-- Có cách gắn nhãn dataset "đang backfill" để tránh người dùng hiểu sai?
-- Có audit về ai khởi chạy, khi nào, logic nào và bằng chứng hoàn tất?
+- Exact time range, tables, keys, and business semantics.
+- Whether source data still exists within retention windows.
+- Dedicated target partitions or staging datasets for recomputation.
+- Versioned transformation logic and target schemas.
+- Resource/cost caps and pause/resume controls.
+- Deduplication/idempotency across reruns.
+- Comparing row counts, monetary totals, sample records, and invariants before cutover.
+- A rollback plan for the **data projection** (distinct from rolling back service code).
+- Dataset labeling ("backfill in progress") to avoid misleading users.
+- Auditing who triggered it, when, with which logic, and completion evidence.
 
-Đừng xóa bảng analytics production rồi tính lại toàn bộ ngay tại chỗ nếu dashboard đang dùng nó. Có thể xây dataset phiên bản mới, kiểm thử rồi **atomic swap/alias switch** nếu engine hỗ trợ và cách làm an toàn.
+Never drop a production analytics table and recompute in place while dashboards query it. Build the new dataset version, validate it, and perform an **atomic swap / alias switch** if the engine supports doing so safely.
 
-## 16. Chọn nền tảng đích: warehouse, lake, lakehouse và specialized stores
+## 16. Selecting Target Platforms: Warehouse, Lake, Lakehouse, and Specialized Stores
 
 ### 16.1. Data warehouse
 
-Thường tối ưu cho SQL analytical queries, reporting, aggregates và BI. Có thể có lưu trữ dạng cột, engine thực thi song song và quản lý workload/query isolation.
+Typically optimized for SQL analytical queries, reporting, aggregations, and BI. Often provides columnar storage, parallel execution engines, and workload/query isolation.
 
-Phù hợp cho: doanh thu theo tháng, cohort analysis, funnel, tài chính, dashboard và data marts. Cần tính query cost, partition/clustering, schema/data model và quyền truy cập.
+Well suited for monthly revenue, cohort analysis, funnels, finance, dashboards, and data marts. Account for query cost, partitioning/clustering, data modeling, and access controls.
 
 ### 16.2. Data lake
 
-Lưu dữ liệu thô hoặc bán cấu trúc trên object storage, thuận tiện giữ lịch sử, nhiều định dạng và nhiều nhóm processing. Nhưng "một bucket lưu JSON" chưa tự thành data platform quản trị tốt. Cần catalog, schema, partitioning, access policy, retention, chất lượng và khả năng quản lý versions.
+Stores raw or semi-structured data in object storage, convenient for preserving history, diverse formats, and multiple processing engines. However, "a bucket of JSON files" is not a well-governed data platform. You still need catalogs, schemas, partitioning, access policies, retention, quality checks, and version management.
 
 ### 16.3. Lakehouse
 
-Kết hợp object storage với table format/metadata layer hỗ trợ các thao tác bảng có quản trị, thường gồm snapshot, schema evolution hoặc transaction semantics tùy platform. Hữu ích khi vừa cần phân tích SQL vừa cần dữ liệu cho ML/data science.
+Combines object storage with a table format/metadata layer supporting governed table operations—typically including snapshots, schema evolution, or transaction semantics depending on the platform. Useful when serving both SQL analytics and ML/data science workloads.
 
 ### 16.4. Columnar/real-time OLAP stores
 
-Các hệ thống chuyên cho truy vấn tổng hợp nhanh trên luồng dữ liệu mới có thể phù hợp dashboard gần thời gian thực. Chi phí đổi lại là vận hành ingestion, indexing, aggregation rollup và giới hạn truy vấn tùy engine.
+Systems specialized for fast aggregations over fresh streams suit near-real-time dashboards. The trade-off is operating ingestion, indexing, aggregation rollups, and engine-specific query constraints.
 
-### 16.5. Search index là mục tiêu khác
+### 16.5. Search indexes serve a different goal
 
-Một search engine có thể nhận projection để full-text search hoặc filtering phục vụ sản phẩm, nhưng không tự phù hợp cho phân tích tài chính đa chiều/phức tạp. Search index thường là **read model** và có freshness/rebuild semantics riêng.
+Search engines ingest projections for product full-text search or filtering, and are generally ill-suited for multi-dimensional/complex financial analytics. Search indexes are typically **read models** with their own freshness and rebuild semantics.
 
-Một tổ chức có thể dùng nhiều đích, nhưng cần tránh gửi mỗi service tới 10 storage engines mà không có ownership, lineage và contract rõ.
+An organization can use multiple targets, yet avoid wiring every service into ten storage engines without clear ownership, lineage, and contracts.
 
-## 17. Data modeling cho phân tích
+## 17. Data Modeling for Analytics
 
-Schema giao dịch thường chuẩn hóa để tránh bất nhất khi cập nhật, ví dụ orders, order_items, payments, refunds tách bảng. Schema phân tích có thể thiết kế thành **facts và dimensions** để phục vụ truy vấn.
+Transactional schemas are typically normalized to prevent update anomalies—separating `orders`, `order_items`, `payments`, and `refunds`. Analytical schemas are often modeled as **facts and dimensions** optimized for analytical queries.
 
-Ví dụ star schema:
+Star schema example:
 
 ~~~text
              dim_customer
@@ -653,43 +653,43 @@ dim_date ---- fact_order_items ---- dim_product
              dim_channel
 ~~~
 
-**Fact** giữ các số đo và foreign keys như quantity, unit_price, discount, net_amount. **Dimension** cung cấp thuộc tính mô tả như sản phẩm, kênh, thời gian, nhóm khách hàng.
+**Facts** hold measurements and foreign keys such as `quantity`, `unit_price`, `discount`, `net_amount`. **Dimensions** provide descriptive attributes such as product, channel, date, and customer segment.
 
-Điều cốt lõi là xác định **grain**: một dòng fact biểu diễn cái gì?
+The key decision is defining the **grain**: what does one fact row represent?
 
-- Một đơn hàng?
-- Một dòng hàng trong đơn?
-- Một payment attempt?
-- Một sự kiện refund?
-- Một lần xem sản phẩm?
+- One order?
+- One line item in an order?
+- One payment attempt?
+- One refund event?
+- One product view?
 
-Nếu fact_order_items có grain là từng dòng hàng, cộng SUM(order_total) được join từ order có thể nhân doanh thu theo số item. Phải đo tại đúng grain và có business definition nhất quán.
+If `fact_order_items` has line-item grain, summing `SUM(order_total)` joined from the order multiplies revenue by item count. Measure at the exact grain with consistent business definitions.
 
-### 17.1. Doanh thu không chỉ là tổng order.total
+### 17.1. Revenue is not just `SUM(order.total)`
 
-Có nhiều khái niệm:
+Multiple distinct concepts exist:
 
-- Gross merchandise value.
-- Net sales sau discount/refund.
-- Revenue recognized theo chính sách kế toán.
-- Payment captured và settlement.
-- Tax, shipping fee và currency conversion.
-- Order created, paid, fulfilled, cancelled.
-- Phân bổ doanh thu theo thời gian event hay ngày hạch toán.
+- Gross merchandise value (GMV).
+- Net sales after discounts and refunds.
+- Recognized revenue per accounting policy.
+- Payment captured vs. settlement.
+- Taxes, shipping fees, and currency conversion.
+- Order created, paid, fulfilled, or cancelled.
+- Attributing revenue by event timestamp vs. accounting posting date.
 
-Một bảng analytics có truy vấn chạy rất nhanh nhưng dùng sai định nghĩa doanh thu vẫn là hệ thống dữ liệu kém chất lượng. Data contracts cần định nghĩa metric và owner chịu trách nhiệm.
+An analytics table that runs queries blazingly fast yet uses the wrong revenue definition is still poor-quality data. Data contracts must define metrics and accountable owners.
 
 ### 17.2. Slowly Changing Dimensions (SCD)
 
-Nếu khách hàng chuyển vùng hoặc sản phẩm đổi danh mục, báo cáo lịch sử cần biết dùng thuộc tính **hiện tại** hay thuộc tính **tại thời điểm giao dịch**.
+If a customer moves regions or a product changes categories, historical reports need to know whether to use **current** attributes or attributes **at transaction time**.
 
-SCD Type 1 thường ghi đè giá trị mới; Type 2 lưu lịch sử các phiên bản dimension với valid_from/valid_to và surrogate key. Chọn model dựa trên câu hỏi nghiệp vụ, không phải mặc định Type 2 cho mọi cột.
+SCD Type 1 overwrites with the new value; Type 2 preserves version history with `valid_from`/`valid_to` and surrogate keys. Pick the model driven by business questions rather than defaulting every column to Type 2.
 
-## 18. Quản trị dữ liệu theo ownership của Microservices
+## 18. Data Governance Aligned with Microservices Ownership
 
-Trong microservice architecture, data ownership tránh việc các service cùng ghi một database hoặc tự đọc bảng nội bộ của nhau. Nền tảng phân tích là bên **nhận dữ liệu có hợp đồng**, không phải một service có quyền ghi ngược vào transaction của đơn hàng.
+In microservices, data ownership prevents services from sharing writes to one DB or reading each other's internal tables directly. The analytics platform is a **contracted data consumer**, never a service authorized to write back into order transactions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Service owns:
@@ -706,29 +706,29 @@ Analytics owns:
   data lineage, data quality rules, marts
 ~~~
 
-Có thể thu dữ liệu qua CDC từ database nội bộ, nhưng nếu schema vật lý thường xuyên đổi, data platform bị coupled rất chặt với service. Lúc đó cân nhắc domain events hoặc versioned CDC contracts để định nghĩa rõ dữ liệu nào được phép xuất.
+You can capture data via CDC from internal databases, yet frequent physical schema changes tightly couple the data platform to services. In such cases, prefer domain events or versioned CDC contracts defining exactly what data is exported.
 
-**Không cấp direct write access vào OLTP cho analytics job.** Mọi thay đổi nghiệp vụ phải đi qua service owner hoặc một cơ chế quản lý được thiết kế rõ.
+**Never grant analytics jobs direct write access to OLTP.** Every business mutation must flow through the owning service or an explicitly designed governance workflow.
 
-### 18.1. Data product và data contract
+### 18.1. Data products and data contracts
 
-Một nguồn dữ liệu có thể được xem như data product với:
+A data source can be managed as a data product specifying:
 
-- Tên, domain, owner và contact.
-- Schema, version và compatibility rules.
-- Semantics của từng field, key và unit.
-- Grain, primary key, event type và dedup key.
-- Dữ liệu có thể null, late hoặc delete.
-- Freshness/availability/quality SLO.
-- Tần suất update và backfill/replay behavior.
-- PII classification, permissions, retention và usage restrictions.
-- Changelog và deprecation policy.
+- Name, domain, owner, and contact.
+- Schema, version, and compatibility rules.
+- Field, key, and unit semantics.
+- Grain, primary key, event types, and dedup keys.
+- Nullability, late arrivals, and delete handling.
+- Freshness, availability, and quality SLOs.
+- Update cadence and backfill/replay behavior.
+- PII classification, permissions, retention, and usage restrictions.
+- Changelog and deprecation policy.
 
-Thay đổi nhỏ trong physical database có thể phá pipeline dù ứng dụng vẫn chạy tốt. Data contracts giúp service producer và data consumers phối hợp trước deploy.
+Minor changes in a physical database can break downstream pipelines even when the application runs fine. Data contracts coordinate service producers and data consumers prior to deployment.
 
-## 19. Schema evolution mà không làm hỏng consumers
+## 19. Schema Evolution Without Breaking Consumers
 
-Ví dụ event version 1:
+Event version 1 example:
 
 ~~~json
 {
@@ -740,7 +740,7 @@ Ví dụ event version 1:
 }
 ~~~
 
-Version 2 thêm một field optional:
+Version 2 adds an optional field:
 
 ~~~json
 {
@@ -753,187 +753,187 @@ Version 2 thêm một field optional:
 }
 ~~~
 
-Nếu consumer cũ chấp nhận field thêm và có default hợp lệ, thay đổi có thể backward-compatible. Nhưng đổi amount từ đơn vị đồng sang đơn vị xu hoặc đổi ý nghĩa event là breaking change ngay cả khi type vẫn numeric.
+If older consumers ignore added fields and apply sensible defaults, the change can be backward-compatible. However, changing `amount` from VND to cents or altering event meaning is a breaking change even if the numeric type stays identical.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Version schemas và cập nhật changelog.
-2. Thêm field optional trước khi consumer cần nó.
-3. Không xóa/đổi nghĩa field khi consumer cũ còn chạy.
-4. Tách event mới nếu semantics thay đổi đáng kể.
-5. Contract-test producer và consumers.
-6. Theo dõi schema compatibility trong pipeline.
-7. Xác định cách đọc lịch sử khi backfill qua nhiều versions.
-8. Tránh phụ thuộc vào thứ tự field hoặc raw SQL column positions.
+1. Version schemas and maintain changelogs.
+2. Add optional fields before consumers depend on them.
+3. Never delete or repurpose fields while older consumers run.
+4. Emit a distinct event type if semantics shift significantly.
+5. Contract-test producers and consumers.
+6. Monitor schema compatibility inside pipelines.
+7. Specify how historical backfills read across multiple versions.
+8. Avoid relying on field order or raw SQL positional columns.
 
-Schema registry có thể giúp kiểm tra một số dạng compatibility, nhưng **không tự phát hiện lỗi semantics** như đổi currency scale hay ý nghĩa trạng thái.
+Schema registries enforce syntactic compatibility rules, yet **cannot automatically detect semantic breaks** like changing currency scales or state definitions.
 
-## 20. Freshness: dữ liệu có trễ bao lâu?
+## 20. Freshness: How Delayed Is the Data?
 
-Một bản phân tích có thể hợp lệ nhưng không mới như người xem nghĩ. Phải công bố độ trễ:
+An analytical dataset can be accurate yet staler than viewers assume. Publish latency explicitly:
 
 ~~~text
-T0: Order được commit ở OLTP
-T1: CDC đọc transaction log
-T2: Event tới broker
-T3: Transformation hoàn tất
-T4: Warehouse table được cập nhật
-T5: Dashboard refresh
+T0: Order committed in OLTP
+T1: CDC reads transaction log
+T2: Event reaches broker
+T3: Transformation completes
+T4: Warehouse table updated
+T5: Dashboard refreshes
 ~~~
 
-Các thành phần trễ:
+Latency components:
 
 - Source capture delay = T1 - T0.
 - Transport/queue delay = T2 - T1.
 - Processing delay = T3 - T2.
 - Load/commit delay = T4 - T3.
 - Presentation delay = T5 - T4.
-- End-to-end freshness = T5 - T0 theo định nghĩa dữ liệu hiển thị.
+- End-to-end freshness = T5 - T0 per displayed data definition.
 
-Không nhầm **event time**, **commit time**, **ingestion time**, **processing time** và **dashboard refresh time**. Các loại timestamp này có semantics khác nhau; lệch đồng hồ có thể làm timestamp chênh bất hợp lý.
+Never confuse **event time**, **commit time**, **ingestion time**, **processing time**, and **dashboard refresh time**. Each timestamp carries distinct semantics; clock skew can produce misleading deltas.
 
 ### 20.1. Freshness SLO
 
-Ví dụ SLO tham khảo:
+Illustrative SLO:
 
 ~~~text
-99% OrderPaid events xuất hiện trong dataset analytics
-trong vòng 5 phút sau commit, đo trên cửa sổ 7 ngày.
+99% of OrderPaid events appear in the analytics dataset
+within 5 minutes of commit, measured over a 7-day window.
 ~~~
 
-Một SLO phù hợp cần định nghĩa:
+A proper SLO specifies:
 
-- Tập events hợp lệ.
-- Thời điểm nguồn để tính.
-- Sink nào và thời điểm xem là "đã xuất hiện".
-- Cách xử lý duplicate, late arrival và replay.
-- Cách đo khi mất telemetry/source event.
-- Error budget hoặc số lượng events quá hạn.
+- The eligible event set.
+- The source timestamp used as start time.
+- Which sink and point counts as "visible."
+- How duplicates, late arrivals, and replays are counted.
+- How measurements handle missing telemetry/source events.
+- Error budgets or allowed overdue event counts.
 
-Một dashboard đặt nhãn "Realtime" nhưng thực tế dữ liệu cập nhật mỗi 30 phút là gây hiểu nhầm. Nên hiển thị **last successful sync**, **data as-of time** và trạng thái pipeline.
+A dashboard labeled "Realtime" when data actually refreshes every 30 minutes misleads users. Display **last successful sync**, **data as-of time**, and pipeline health.
 
-### 20.2. Tươi nhưng chưa đủ
+### 20.2. Fresh is not enough
 
-Một stream có thể cập nhật nhanh nhưng bỏ sót deletes hoặc duplicates. Freshness phải đi cùng completeness và correctness. Dữ liệu cập nhật trong 10 giây nhưng thiếu 5% order không đáng tin hơn dữ liệu cập nhật trong 5 phút nhưng đầy đủ, nếu bài toán yêu cầu số liệu tài chính chính xác.
+A stream can update quickly while silently dropping deletes or double-counting duplicates. Freshness must accompany completeness and correctness. Data arriving in 10 seconds while missing 5% of orders is less trustworthy than complete data arriving in 5 minutes when accurate financial numbers are required.
 
-## 21. Data quality: kiểm tra bằng bất biến và đối soát
+## 21. Data Quality: Enforcing Invariants and Reconciliation
 
-**Data quality** cần có các chiều:
+**Data quality** covers multiple dimensions:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| Completeness | Đã nhận đủ records/events trong phạm vi định nghĩa? |
-| Uniqueness | Có order hoặc event được tính trùng? |
-| Validity | Status, currency, amount có hợp lệ? |
-| Consistency | Order/payment/refund có khớp logic nghiệp vụ? |
-| Timeliness | Độ mới có đạt SLO? |
-| Referential integrity | Fact có dimension/key liên quan? |
-| Accuracy | Kết quả phản ánh sự thật nghiệp vụ? |
-| Lineage | Có biết dữ liệu đến từ đâu và transform nào? |
+| Completeness | Did all records/events within scope arrive? |
+| Uniqueness | Were any orders or events counted twice? |
+| Validity | Are statuses, currencies, and amounts valid? |
+| Consistency | Do orders, payments, and refunds align with business logic? |
+| Timeliness | Does freshness meet the SLO? |
+| Referential integrity | Do facts link to valid dimensions/keys? |
+| Accuracy | Do outputs reflect business truth? |
+| Lineage | Can data be traced to its source and transforms? |
 
-Ví dụ các kiểm tra:
+Sample checks:
 
 ~~~sql
--- Kiểm tra event_id có bị lặp trong staging
+-- Check for duplicate event_id in staging
 SELECT event_id, COUNT(*) AS cnt
 FROM staging_order_events
 GROUP BY event_id
 HAVING COUNT(*) > 1;
 
--- Kiểm tra số tiền âm ngoài trạng thái được phép
+-- Check for negative amounts outside allowed states
 SELECT order_id, total_amount
 FROM analytics_current_orders
 WHERE total_amount < 0;
 
--- Kiểm tra fact trùng business key nếu grain là một dòng/order item
+-- Check for duplicate business keys if grain is one row per order item
 SELECT order_id, item_id, COUNT(*) AS cnt
 FROM fact_order_items
 GROUP BY order_id, item_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Đây là các truy vấn minh họa; với refund/credit, số âm có thể hợp lệ nếu data model định nghĩa như vậy. Không biến một quy tắc chung thành cảnh báo sai cho mọi domain.
+These queries are illustrative; for refunds or credits, negative numbers may be valid if defined in the data model. Never turn generic checks into false alerts across every domain.
 
-### 21.1. Reconciliation với nguồn giao dịch
+### 21.1. Reconciling against the transactional source
 
-Đối soát có thể dùng:
+Reconciliation techniques:
 
-- Count theo khoảng commit time.
-- Tổng tiền theo currency và trạng thái.
-- Checksums theo partition.
-- Số record theo primary key và version.
-- Các bất biến nghiệp vụ qua Order/Payment/Refund.
-- Sampling các record, cả trường hợp null/late/delete.
-- Chênh lệch trong tolerance đã được phê duyệt.
+- Row counts grouped by commit time windows.
+- Monetary totals grouped by currency and status.
+- Partition checksums.
+- Record counts by primary key and version.
+- Cross-entity invariants across Order/Payment/Refund.
+- Record sampling, explicitly checking nulls, late events, and deletes.
+- Deltas within approved tolerance thresholds.
 
-Ví dụ: nếu analytics dùng eventual consistency tối đa 5 phút, so sánh hai bên tại thời điểm hiện tại có thể báo sai lệch bình thường. Phải chọn **watermark/cutoff thống nhất** và chỉ đối chiếu dữ liệu đã qua hạn freshness.
+For example, if analytics runs with up to 5 minutes of eventual consistency, comparing both sides at `NOW()` normally yields false mismatches. Pick a **consistent watermark/cutoff** and reconcile only data past the freshness window.
 
-Đừng tự động sửa dữ liệu OLTP từ warehouse khi thấy mismatch. Điều tra source of truth và pipeline, rồi xử lý bằng quy trình có quyền thích hợp.
+Never automatically overwrite OLTP data from the warehouse when spotting a mismatch. Investigate the source of truth and pipeline, then remediate through properly authorized workflows.
 
-## 22. Deletes, corrections và quyền xóa dữ liệu
+## 22. Deletes, Corrections, and Erasure Rights
 
-Các pipeline phân tích thường rất giỏi thêm dữ liệu, nhưng dễ quên việc **xóa hoặc sửa** dữ liệu gốc.
+Analytical pipelines excel at appending data yet frequently forget **deleting or correcting** source records.
 
-Các trường hợp:
+Common cases:
 
-- Order bị cancel hoặc refund sau nhiều ngày.
-- Giá trị bị sửa theo quy trình correction.
-- Customer thay đổi thông tin.
-- Data retention hết hạn.
-- Yêu cầu xóa dữ liệu cá nhân theo chính sách/pháp luật áp dụng.
-- Dữ liệu trước đây được lưu sai cần được redaction.
+- Orders cancelled or refunded days later.
+- Values adjusted via formal correction workflows.
+- Customers updating profile details.
+- Data retention expiring.
+- Personal data erasure requests under applicable policy/law.
+- Erroneously stored data requiring redaction.
 
-Nếu dùng append-only raw events, việc xóa một row trong OLTP không có nghĩa tất cả raw files, downstream tables, caches, extracts và backups tự xóa. Cần quản lý deletion propagation hoặc một cơ chế kiểm soát truy cập/phục hồi phù hợp theo chính sách dữ liệu.
+With append-only raw events, deleting a row in OLTP does not automatically purge raw files, downstream tables, caches, extracts, and backups. Manage deletion propagation or policy-aligned access/recovery controls.
 
-Một giải pháp có thể dùng tombstone/delete event, deletion ledger, processing jobs và verification records. Cần xem cả backups, immutable retention và nghĩa vụ pháp lý trước khi hứa xóa tuyệt đối trong một khoảng thời gian.
+Solutions combine tombstones/delete events, deletion ledgers, processing jobs, and verification records. Account for backups, immutable retention, and legal mandates before promising total erasure within a short timeframe.
 
-### 22.1. Auditability và data correction
+### 22.1. Auditability and data correction
 
-Khi dữ liệu tài chính bị điều chỉnh, nhiều hệ thống không nên ghi đè lịch sử tùy tiện. Có thể giữ correction/adjustment events và xây metric theo định nghĩa kế toán. Những gì hiển thị trong báo cáo phải có khả năng truy ngược tới giao dịch nguồn và quy tắc biến đổi.
+When adjusting financial figures, systems generally should not silently overwrite history. Preserve correction/adjustment events and compute metrics per accounting rules. Reported numbers must trace back to source transactions and transformation logic.
 
-## 23. Data security và quyền truy cập
+## 23. Data Security and Access Control
 
-Tách OLAP khỏi OLTP **không tự làm dữ liệu an toàn hơn**. Warehouse có thể tập trung nhiều dữ liệu nhạy cảm của nhiều service, làm tăng blast radius nếu lộ quyền.
+Separating OLAP from OLTP **does not automatically make data safer**. Warehouses aggregate sensitive data from many services, increasing blast radius if compromised.
 
-Các lớp kiểm soát cần xem xét:
+Controls to consider:
 
-- Least-privilege service accounts cho CDC, ETL, brokers và sinks.
-- Encryption in transit và at rest theo nền tảng.
-- Network segmentation, private connectivity và secret management.
-- Row/column-level security hoặc phân quyền theo dataset/tenant.
-- Tách quyền người phân tích, BI, ML và vận hành pipeline.
-- Masking/tokenization/pseudonymization dữ liệu nhạy cảm khi phù hợp.
-- Không sao chép mật khẩu, access tokens hoặc full payment card data sang analytics.
-- Data classification, retention và quyền xóa.
-- Audit quyền đọc/export dữ liệu.
-- Kiểm soát dữ liệu khách hàng khi dùng notebooks và exports.
-- Quản lý quyền của external data sharing/BI dashboards.
-- Chính sách đưa dữ liệu qua biên giới/region nếu áp dụng.
+- Least-privilege service accounts for CDC, ETL, brokers, and sinks.
+- Platform-level encryption in transit and at rest.
+- Network segmentation, private connectivity, and secret management.
+- Row/column-level security or dataset/tenant access scoping.
+- Separating permissions across analysts, BI users, ML workflows, and pipeline operators.
+- Masking/tokenization/pseudonymization of sensitive fields where appropriate.
+- Never copying passwords, access tokens, or full payment card numbers into analytics.
+- Data classification, retention, and deletion enforcement.
+- Auditing data reads and exports.
+- Governing customer data inside notebooks and ad hoc exports.
+- Controlling permissions on external data shares and BI dashboards.
+- Enforcing cross-border / regional data residency policies where applicable.
 
 ### 23.1. Multi-tenant analytics
 
-Nếu warehouse chứa dữ liệu của nhiều tenant, cần có tenant scoping có thể kiểm chứng tại ingestion, transformation và query/API. Không chỉ tin vào client gửi tenant_id.
+If a warehouse holds multiple tenants' data, enforce verifiable tenant scoping during ingestion, transformation, and querying/APIs. Never trust client-supplied `tenant_id` blindly.
 
-Với BI nội bộ, row-level policies có thể thực thi ranh giới truy cập. Với analytics API cho khách hàng, phải có authorization tại service sở hữu hành vi và kiểm thử BOLA/tenant isolation, không dùng tên bảng hoặc SQL query parameter làm lớp bảo vệ duy nhất.
+For internal BI, row-level policies enforce access boundaries. For customer-facing analytics APIs, enforce authorization in the owning service and test for BOLA/tenant isolation—never rely solely on table names or SQL query parameters as the sole barrier.
 
-### 23.2. Không chuyển dữ liệu thừa
+### 23.2. Do not ship unnecessary data
 
-Phần lớn báo cáo không cần ngày sinh, địa chỉ nhà đầy đủ, token hay toàn bộ lịch sử thay đổi nhạy cảm. Thu dữ liệu tối thiểu theo mục tiêu được phép, thiết kế contract cho những field cần, và tránh đưa cột PII vào raw zone chỉ vì "sau này biết đâu cần".
+Most reports do not need birthdates, full street addresses, tokens, or full sensitive change histories. Collect minimum data for approved purposes, contract only required fields, and avoid dumping PII columns into raw zones "just in case we need them later."
 
-## 24. Data lineage, catalog và khả năng kiểm toán
+## 24. Data Lineage, Catalogs, and Auditability
 
-Khi dashboard "doanh thu thuần" thay đổi bất thường, cần trả lời:
+When a "net revenue" dashboard shifts unexpectedly, you must answer:
 
-- Dữ liệu từ những service/table/event nào?
-- CDC connector nào đã capture?
-- Topic/queue và pipeline nào vận chuyển?
-- Transformation version nào tạo bảng fact?
-- Data quality tests nào đã chạy?
-- Dashboard hiện xem partition nào và as-of timestamp nào?
-- Schema nào đã đổi trước khi số liệu biến động?
-- Có backfill/replay làm thay đổi lịch sử không?
+- Which services, tables, and events fed the data?
+- Which CDC connector captured it?
+- Which topics/queues and pipelines transported it?
+- Which transformation version built the fact table?
+- Which data quality tests ran?
+- Which partition and as-of timestamp is the dashboard displaying?
+- Which schemas changed prior to the shift?
+- Did any backfill/replay rewrite history?
 
-Một lineage graph:
+Lineage graph:
 
 ~~~text
 Payment DB / PaymentCaptured
@@ -954,38 +954,38 @@ fact_payments ---------> mart_daily_revenue
                         BI Revenue Dashboard
 ~~~
 
-Lineage giúp xác định phạm vi tác động của lỗi nguồn hoặc biến đổi: nếu field payment.currency đổi nghĩa, có thể liệt kê datasets/reports downstream cần kiểm tra.
+Lineage reveals the blast radius of source bugs or transform changes: if `payment.currency` changes semantics, you can immediately list affected downstream datasets and reports.
 
-Catalog nên ghi owner, description, schema, sample queries, classification, freshness, SLO và documentation links. Không cần triển khai hệ thống data catalog khổng lồ ngay từ đầu; điều quan trọng là metadata có thể tìm và duy trì.
+Catalogs should record owners, descriptions, schemas, sample queries, classifications, freshness, SLOs, and doc links. You do not need a massive catalog tool on day one; what matters is discoverable, maintained metadata.
 
-## 25. Cô lập workload và resource governance
+## 25. Workload Isolation and Resource Governance
 
-Ngay cả trong warehouse, dashboard quan trọng và một truy vấn ad hoc không giới hạn cũng có thể cạnh tranh tài nguyên.
+Even inside a warehouse, critical dashboards and unbounded ad hoc queries can contend for resources.
 
-Các biện pháp:
+Safeguards:
 
-- Tách compute/workload groups khi platform hỗ trợ.
-- Query timeout, concurrency limit và admission control.
-- Query quotas/cost budgets cho từng nhóm.
-- Partition pruning, clustering, materialized aggregates.
-- Caching phù hợp với freshness yêu cầu.
-- Tách dataset production và thử nghiệm.
-- Cấp quyền tạo bảng và chạy truy vấn nặng theo vai trò.
-- Monitoring top expensive queries và scan volume.
-- Schedule backfill ở khung giờ phù hợp.
-- Thực thi schema/quality checks trước khi cho BI dùng dataset mới.
+- Separate compute/workload groups where supported by the platform.
+- Query timeouts, concurrency caps, and admission control.
+- Query quotas and cost budgets per team.
+- Partition pruning, clustering, and materialized aggregates.
+- Caching aligned with freshness requirements.
+- Separate production and experimental datasets.
+- Role-based privileges for creating tables and running heavy queries.
+- Monitoring top expensive queries and bytes scanned.
+- Scheduling backfills during appropriate windows.
+- Running schema/quality checks before exposing new datasets to BI.
 
-Mục tiêu là **cô lập cả transactional workload khỏi analytics và analytical workloads khỏi nhau**. Tách database không có nghĩa bỏ qua capacity planning và governance.
+The objective is **isolating transactional workloads from analytics AND isolating analytical workloads from each other**. Separating databases does not eliminate capacity planning and governance.
 
-### 25.1. Partition và clustering
+### 25.1. Partitioning and clustering
 
-Bảng event lớn có thể partition theo event_date hoặc commit_date; chọn theo các query phổ biến và độ phân bố dữ liệu. Nếu query thường lọc tenant_id, order_id, region hoặc event time, clustering/indexing có thể giúp engine bỏ qua phần dữ liệu không liên quan.
+Large event tables can be partitioned by `event_date` or `commit_date`, guided by common queries and data skew. When queries frequently filter by `tenant_id`, `order_id`, `region`, or event time, clustering/indexing lets engines skip irrelevant data.
 
-Nhưng partition quá nhỏ hoặc quá nhiều partition cũng tạo overhead metadata và quản lý. Tối ưu theo query profile thực, không tự đặt partition theo mọi cột.
+However, overly small or excessive partitions create metadata and management overhead. Tune for actual query profiles rather than partitioning on every column.
 
-## 26. Dữ liệu streaming và tính toán cửa sổ
+## 26. Streaming Data and Windowed Aggregations
 
-Một dashboard cần cập nhật doanh số mỗi phút có thể dùng stream processing:
+A dashboard updating sales every minute can use stream processing:
 
 ~~~text
 OrderPaid events
@@ -994,143 +994,143 @@ OrderPaid events
 Validate + dedupe
        |
        v
-Window aggregate (1 phút / 5 phút)
+Window aggregate (1 min / 5 min)
        |
        v
 Realtime OLAP / dashboard
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-- **Event time:** thời điểm nghiệp vụ thật sự xảy ra.
-- **Processing time:** lúc processor nhận/xử lý event.
-- **Watermark:** tín hiệu giới hạn mức độ dữ liệu đến muộn được chờ theo cơ chế engine.
-- **Late events:** event đến sau cửa sổ kỳ vọng.
-- **Retractions/updates:** điều chỉnh aggregate khi dữ liệu mới/correction xuất hiện.
-- **Window type:** tumbling, sliding, session.
+- **Event time:** when the business event actually happened.
+- **Processing time:** when the stream processor handled the event.
+- **Watermark:** signal bounding how long the engine waits for late data per its semantics.
+- **Late events:** events arriving after the expected window closes.
+- **Retractions/updates:** adjusting aggregates when late data or corrections arrive.
+- **Window types:** tumbling, sliding, session.
 
-Nếu một payment bị hoàn tiền hôm sau, doanh số ngày hôm trước có thể cần điều chỉnh theo business definition. Stream aggregate không tự giải quyết revenue recognition hay cách phân bổ refund.
+If a payment is refunded the next day, prior-day sales may need adjustment per business definitions. Stream aggregations alone do not resolve revenue recognition or refund attribution rules.
 
-Với workload lớn, state size, checkpoint duration, backpressure và processing lag là chỉ số vận hành bắt buộc.
+At high scale, state size, checkpoint duration, backpressure, and processing lag are mandatory operational metrics.
 
-## 27. Data pipeline observability
+## 27. Data Pipeline Observability
 
-Một pipeline chỉ có trạng thái process "RUNNING" chưa đủ để biết dữ liệu đáng tin.
+A pipeline process simply showing `RUNNING` does not prove data is trustworthy.
 
-Các metrics quan trọng:
+Key metrics:
 
-| Nhóm | Chỉ số |
+| Group | Indicators |
 |---|---|
-| Source | CDC source position, log/WAL lag, snapshot progress |
+| Source | CDC source position, WAL/log lag, snapshot progress |
 | Transport | Broker throughput, queue depth, consumer lag, retries |
-| Processing | Records/sec, duration, exceptions, restart, checkpoint |
+| Processing | Records/sec, duration, exceptions, restarts, checkpoints |
 | Sink | Batch write latency, failed writes, insert/merge counts |
-| Freshness | Source commit to sink visible lag, data as-of time |
+| Freshness | Source-commit-to-sink visibility lag, data as-of time |
 | Quality | Duplicate keys, missing required fields, mismatched sums |
-| Completeness | Expected/received record counts by watermark |
+| Completeness | Expected vs. received record counts by watermark |
 | Schema | Deserialization failures, incompatible schema events |
 | Recovery | Replay duration, backlog drain rate, DLQ age |
 | Resource | CPU/memory, I/O, storage, cost per TB/partition |
 | Security | Access violations, unexpected exports, PII scan failures |
 
-### 27.1. Alert theo người sử dụng dữ liệu
+### 27.1. User-facing alerts
 
-Ví dụ:
+Examples:
 
 ~~~text
 Critical:
-  99% OrderPaid events phải xuất hiện trong dataset
-  trong 5 phút; SLI đang vi phạm nhiều cửa sổ.
+  99% of OrderPaid events must appear in dataset
+  within 5 minutes; SLI breached across multiple windows.
 
 Warning:
-  CDC connector lag > 2 phút trong 10 phút.
-  Broker consumer lag đang tăng.
+  CDC connector lag > 2 minutes for 10 minutes.
+  Broker consumer lag increasing.
 
 Data quality:
-  Reconciliation giữa Order DB và fact_orders
-  tại cutoff đã ổn định lệch quá tolerance.
+  Reconciliation between Order DB and fact_orders
+  at closed cutoff diverged beyond tolerance.
 ~~~
 
-Ngưỡng cụ thể phải dựa trên SLO, đặc tính pipeline và số liệu nền. Một connector lag 2 phút chưa chắc là sự cố với báo cáo hằng ngày, nhưng là nghiêm trọng với dashboard yêu cầu 1 phút.
+Concrete thresholds depend on SLOs, pipeline behavior, and baselines. A 2-minute connector lag is benign for daily reports, yet critical for a 1-minute dashboard.
 
-### 27.2. Tracing xuyên pipeline
+### 27.2. Cross-pipeline tracing
 
-Có thể truyền correlation ID từ source event qua processing stages, lưu event_id và source position trong logs, dùng trace/span links khi xử lý batch. Không nên giữ một root span mở nhiều ngày cho pipeline batch; có thể dùng traces ngắn theo stage và liên kết qua job ID, run ID và lineage.
+Propagate correlation IDs from source events across processing stages, log `event_id` and source positions, and link spans/traces during batch runs. Avoid keeping a single root span open for days across batch jobs; emit short stage-scoped traces linked via job ID, run ID, and lineage.
 
-## 28. Failure mode: khi tách dữ liệu nhưng hệ thống vẫn lỗi
+## 28. Failure Modes: Separated Data Can Still Break
 
-### 28.1. CDC connector ngừng đọc
+### 28.1. CDC connector stops reading
 
-Hệ quả: warehouse stale, WAL/binlog retention có nguy cơ tăng, eventual log truncation khiến cần resnapshot.
+Impact: stale warehouse, growing WAL/binlog retention, eventual log truncation forcing a full resnapshot.
 
-Ứng phó: alert lag/storage, khôi phục connector theo vị trí đã lưu nếu còn hợp lệ, không tự xóa replication slot hoặc reset offset mù, đối soát sau phục hồi.
+Response: alert on lag and disk usage, resume from saved position if still valid, never drop replication slots or reset offsets blindly, and reconcile post-recovery.
 
-### 28.2. Broker có backlog lớn
+### 28.2. Large broker backlog
 
-Hệ quả: thời gian từ commit tới báo cáo tăng; consumers có thể tụt xa retention.
+Impact: commit-to-report latency climbs; consumers risk falling past topic retention.
 
-Ứng phó: xem arrival/processing rate, partition skew, consumer saturation, hot keys và sink throughput. Không tăng consumer vượt partition/quota một cách mù quáng.
+Response: inspect arrival vs. processing rates, partition skew, consumer saturation, hot keys, and sink throughput. Never scale consumers blindly beyond partition counts or downstream quotas.
 
-### 28.3. Schema thay đổi không tương thích
+### 28.3. Incompatible schema change
 
-Hệ quả: records vào DLQ, transformation fail, một số partitions ngừng cập nhật.
+Impact: records pile into DLQ, transforms fail, partitions stop updating.
 
-Ứng phó: tạm dừng rollout, phân loại version, khôi phục contract compatibility hoặc hotfix processor; replay từ vị trí phù hợp sau khi test.
+Response: halt rollout, triage versions, restore contract compatibility or hotfix processors, and replay from an appropriate checkpoint after testing.
 
-### 28.4. Duplicate events làm doanh thu tăng 2 lần
+### 28.4. Duplicate events double revenue
 
-Hệ quả: dashboard sai dù pipeline không báo lỗi kỹ thuật.
+Impact: dashboards show wrong numbers with zero technical pipeline errors.
 
-Ứng phó: xác định grain/key, replay logic idempotent, xây dataset correction ở staging, kiểm tra reconciliation rồi publish. Không cộng trừ thủ công trên báo cáo production khi chưa hiểu nguyên nhân.
+Response: fix grain/key definitions, make replay logic idempotent, build corrected datasets in staging, reconcile, and swap. Never manually add/subtract production report numbers without addressing root causes.
 
-### 28.5. Late refunds không được áp vào dữ liệu lịch sử
+### 28.5. Late refunds omitted from historical data
 
-Hệ quả: doanh thu tháng cũ sai sau khi refund phát sinh.
+Impact: prior month revenue stays wrong after refunds occur.
 
-Ứng phó: sửa model event-time và correction semantics, xác định window/retention, backfill có kiểm thử và versioned metrics.
+Response: align event-time modeling and correction semantics, define windows/retention, run tested backfills, and version metrics.
 
-### 28.6. Data warehouse bị outage
+### 28.6. Data warehouse outage
 
-Nếu ứng dụng giao dịch không phụ thuộc đồng bộ vào warehouse, Checkout vẫn có thể hoạt động. Đây là lợi ích quan trọng của kiến trúc tách biệt. Pipeline có thể backlog/retry trong giới hạn retention, còn dashboard hiển thị dữ liệu cũ và thông báo sự cố.
+If transactional apps do not synchronously depend on the warehouse, Checkout keeps operating—a primary benefit of decoupling. Pipelines buffer/retry within retention bounds while dashboards display stale notices and outage banners.
 
-Nếu Checkout vẫn gọi warehouse để tính tồn kho tức thời, kiến trúc đã vô tình tạo phụ thuộc đồng bộ và đánh mất tính cô lập.
+If Checkout calls the warehouse for real-time stock checks, the architecture inadvertently introduced a synchronous dependency and lost isolation.
 
-### 28.7. Backfill làm cạn chi phí hoặc tài nguyên
+### 28.7. Backfills exhaust budget or compute
 
-Một truy vấn backfill quét toàn bộ dataset trong giờ cao điểm có thể làm BI dashboard chậm hoặc vượt ngân sách. Cần resource quotas, concurrency, checkpoint, cost estimation và khả năng pause.
+A peak-hour backfill scanning full datasets can starve BI dashboards or blow budgets. Enforce resource quotas, concurrency caps, checkpoints, cost estimates, and pause capabilities.
 
-### 28.8. Dữ liệu nhạy cảm bị đưa vào raw zone
+### 28.8. Sensitive data enters the raw zone
 
-Sự cố privacy không thể giải quyết bằng cách chỉ sửa dashboard. Cần xác định mọi downstream copies, dừng ingest field, điều tra truy cập, kiểm soát retention/deletion và phối hợp nhóm bảo mật/pháp lý theo quy trình.
+Privacy incidents cannot be fixed merely by hiding dashboard columns. Identify all downstream copies, halt ingestion of the field, audit access, enforce retention/deletion, and coordinate with security/legal workflows.
 
-## 29. Kết nối pipeline với quản lý incident và SLO
+## 29. Connecting Pipelines to Incident Management and SLOs
 
-Khi báo cáo analytics sai hoặc stale, cần incident process tương tự ứng dụng:
+When analytical reports are wrong or stale, follow an incident process comparable to application outages:
 
-1. Xác định ảnh hưởng người dùng dữ liệu: báo cáo nào, quyết định nào, khu vực nào.
-2. Khoanh vùng nguồn, connector, stream, transformation và sink.
-3. Tìm timestamp bắt đầu lệch freshness/completeness.
-4. So deployment/config/schema/backfill events.
-5. Chọn giảm tác động: dừng publish dataset sai, hiển thị stale banner hoặc chuyển sang dataset ổn định.
-6. Khôi phục pipeline theo checkpoint/offset hợp lệ.
-7. Đối soát dữ liệu và xác minh freshness/quality.
-8. Reprocess lịch sử nếu necessary, lưu evidence và timeline.
-9. Thực hiện postmortem và corrective actions nếu sự cố đáng kể.
+1. Assess data-consumer impact: which reports, decisions, and regions.
+2. Isolate source, connector, stream, transformation, or sink.
+3. Find the timestamp when freshness/completeness first diverged.
+4. Correlate with deployments, config edits, schema updates, or backfills.
+5. Mitigate impact: pause publishing broken datasets, show stale banners, or fail over to stable snapshots.
+6. Recover pipelines from valid checkpoints/offsets.
+7. Reconcile data and verify freshness/quality.
+8. Reprocess history if necessary, preserving evidence and timelines.
+9. Run a postmortem and corrective actions for significant incidents.
 
-Không "đánh dấu xanh" pipeline chỉ vì consumer đã chạy lại. Phải xác minh tất cả các partitions cần thiết đã catch up và số liệu đã đúng. **Data SLO là phần của độ tin cậy sản phẩm**, đặc biệt với báo cáo dùng để ra quyết định.
+Never mark a pipeline "green" just because the consumer restarted. Verify all required partitions caught up and numbers reconcile. **Data SLOs are part of product reliability**, especially for decision-making reports.
 
-## 30. Ví dụ end-to-end: Order Service sang Revenue Dashboard
+## 30. End-to-End Example: Order Service to Revenue Dashboard
 
-Một yêu cầu thực tế:
+Practical requirements:
 
-- Checkout phải tiếp tục ghi Order trong khoảng thời gian SLO của API.
-- Dashboard doanh thu có dữ liệu mới trong 5 phút.
-- Doanh thu không được nhân đôi khi event được gửi lại.
-- Cancellation/refund phải được phản ánh theo business rule đã thống nhất.
-- Phân tích không được tạo thêm tải nặng lên primary DB.
-- Team Analytics không có quyền sửa orders transaction data.
+- Checkout continues writing Orders within API SLOs.
+- Revenue dashboard reflects new data within 5 minutes.
+- Revenue never double-counts when events redeliver.
+- Cancellations/refunds reflect agreed business rules.
+- Analytics adds no heavy query load onto the primary DB.
+- Analytics team has no write privileges on `orders` transactional data.
 
-### 30.1. Thiết kế luồng
+### 30.1. Flow design
 
 ~~~text
 Client -> Checkout -> Order Service
@@ -1161,7 +1161,7 @@ Client -> Checkout -> Order Service
 
 ### 30.2. Event contract
 
-Ví dụ event OrderPaid:
+`OrderPaid` event example:
 
 ~~~json
 {
@@ -1181,237 +1181,237 @@ Ví dụ event OrderPaid:
 }
 ~~~
 
-Đây là dữ liệu minh họa; amount representation phải có hợp đồng rõ về minor units/currency, không đoán rằng mọi currency có cùng số chữ số thập phân. Data contracts cần nêu event được phát khi nào và có nghĩa "authorized", "captured" hay "settled".
+This data is illustrative; amount representation requires an explicit contract on minor units and currencies rather than assuming all currencies share decimal places. Data contracts must state when events emit and whether they signify "authorized," "captured," or "settled."
 
-### 30.3. Xử lý dedup và state
+### 30.3. Deduplication and state handling
 
 Consumer:
 
-1. Nhận event có eventId và aggregateVersion.
-2. Kiểm tra schema và authorization/nguồn phát.
-3. Dedupe eventId trong phạm vi consumer.
-4. Đảm bảo không áp version cũ hơn trạng thái đã biết.
-5. Ghi raw event theo chính sách, tránh lộ PII.
-6. Cập nhật staged state hoặc fact bằng MERGE/upsert.
-7. Ghi checkpoint/ack sau khi sink ghi thành công theo semantics.
-8. Cập nhật freshness/completeness metrics.
-9. Khi event lỗi không phục hồi được, gửi DLQ hoặc quarantine và alert.
+1. Receives event with `eventId` and `aggregateVersion`.
+2. Validates schema and source authorization.
+3. Deduplicates `eventId` within consumer scope.
+4. Prevents applying older versions over newer known state.
+5. Persists raw events per policy without leaking PII.
+6. Updates staged state or fact tables via MERGE/upsert.
+7. Commits checkpoint/ack after durable sink write per semantics.
+8. Emits freshness/completeness metrics.
+9. Routes unrecoverable events to DLQ/quarantine and alerts.
 
-### 30.4. Xây doanh thu
+### 30.4. Computing revenue
 
-Không đơn giản cộng mọi OrderPaid vào revenue nếu refund/cancellation và quy định ghi nhận có thể thay đổi số tiền. Xây một mô hình fact có events hoặc trạng thái payment/settlement/refund, định nghĩa metric nhất quán với chủ sở hữu tài chính.
+Do not blindly sum every `OrderPaid` into revenue when refunds, cancellations, or recognition rules alter totals. Build a fact model incorporating payment/settlement/refund states or events, aligning metric definitions with finance owners.
 
-Ví dụ dashboard có thể trình bày:
+Dashboard presentation example:
 
 ~~~text
 Dataset: mart_net_sales_daily
 Business definition: captured_amount - refunded_amount
-Currency handling: per currency; conversion theo policy riêng
-Timezone: báo cáo theo Asia/Ho_Chi_Minh
+Currency handling: per currency; conversion per separate policy
+Timezone: reported in Asia/Ho_Chi_Minh
 Data as of: 2026-11-12 14:15 ICT
-Freshness SLO: 99% source events visible trong 5 phút
+Freshness SLO: 99% of source events visible within 5 minutes
 Quality status: last reconciliation PASS
 ~~~
 
-Timezone và ngày trên chỉ minh họa cách truyền đạt. Việc đổi từ UTC sang timezone báo cáo phải được thực hiện nhất quán, nhất là gần ranh giới ngày/tháng và khi giao dịch có nhiều múi giờ.
+Timezone and dates above illustrate communication clarity. Converting UTC to reporting timezones must remain consistent, particularly around day/month boundaries and multi-timezone transactions.
 
-### 30.5. Xác minh sau cutover
+### 30.5. Post-cutover verification
 
-- Chạy song song query OLTP tổng hợp trong một khoảng hẹp và warehouse query tại cùng cutoff, có giới hạn tải an toàn.
-- Đối chiếu counts và totals theo currency/status.
-- Thử tạo/cancel/refund trong môi trường test.
-- Thử relay phát trùng, consumer restart và events đến đảo thứ tự.
-- Thử warehouse outage rồi khôi phục/catch-up.
-- Xác nhận Checkout không tăng p95 trong lúc backfill.
-- Xác nhận dashboard hiển thị freshness và không trả số liệu âm thầm sai.
-- Sau khi đạt tiêu chí, chuyển BI sang dataset mới và ngừng báo cáo nặng trên OLTP.
+- Run parallel OLTP aggregate queries over a narrow window against warehouse queries at the same cutoff, with safe load limits.
+- Reconcile counts and totals by currency/status.
+- Test creation, cancellation, and refunds in staging.
+- Test duplicate relay delivery, consumer restarts, and out-of-order arrivals.
+- Test warehouse outage followed by recovery/catch-up.
+- Confirm Checkout p95 does not spike during backfills.
+- Confirm dashboards display freshness and never silently return stale numbers.
+- Once criteria pass, switch BI to the new dataset and retire heavy reports on OLTP.
 
-## 31. Kế hoạch chuyển đổi từng giai đoạn
+## 31. Phased Migration Plan
 
-Không nhất thiết "big bang" chuyển mọi báo cáo trong một lần. Có thể đi theo các giai đoạn:
+You do not need a "big bang" cutover for every report at once. Move in phases:
 
-### Giai đoạn 0 — Khảo sát
+### Phase 0 — Discovery
 
-- Lập danh sách báo cáo/query chạy trực tiếp trên OLTP.
-- Đo top resource-heavy queries và ảnh hưởng p95/p99 của giao dịch.
-- Xác định business definition, owner, freshness và data classification.
-- Ưu tiên workload có tác động lớn nhưng dễ tách.
-- Chọn đường dữ liệu theo yêu cầu thực, không khóa vào công cụ trước.
+- Inventory reports and queries hitting OLTP directly.
+- Measure top resource-heavy queries and impact on transaction p95/p99.
+- Document business definitions, owners, freshness needs, and classifications.
+- Prioritize high-impact yet cleanly separable workloads.
+- Choose data paths driven by real needs rather than locking into tools first.
 
-### Giai đoạn 1 — Chọn một luồng nhỏ có thể đo
+### Phase 1 — Pick one small, measurable slice
 
-Ví dụ doanh thu theo ngày từ OrderPaid/RefundIssued, với SLO 15 phút và reconciliation theo ngày. Thiết kế source contract, raw/staging, transform, mart, monitoring.
+For example, daily revenue from `OrderPaid`/`RefundIssued`, with a 15-minute SLO and daily reconciliation. Design source contracts, raw/staging layers, transforms, marts, and monitoring.
 
-### Giai đoạn 2 — Dựng pipeline và backfill
+### Phase 2 — Build pipeline and backfill
 
-- Cấp quyền source tối thiểu.
-- Chọn CDC/outbox/batch.
-- Snapshot dữ liệu có cutoff.
-- Xây idempotent transformation.
-- Thiết lập quality tests và lineage.
-- Ghi markers và dashboards.
+- Grant minimal source permissions.
+- Select CDC/outbox/batch.
+- Take a cutoff-aligned initial snapshot.
+- Implement idempotent transformations.
+- Add quality tests and lineage.
+- Record watermarks and build dashboards.
 
-### Giai đoạn 3 — Shadow run
+### Phase 3 — Shadow run
 
-Chạy báo cáo OLTP cũ và pipeline mới song song có kiểm soát. Đối soát theo cutoff, đánh giá latency/chi phí/freshness. Không cắt ngay khi số lượng row trùng một lần.
+Run legacy OLTP reports and the new pipeline in parallel under controlled conditions. Reconcile at cutoffs and evaluate latency, cost, and freshness. Never cut over based on a single matching row count.
 
-### Giai đoạn 4 — Cutover BI
+### Phase 4 — BI cutover
 
-Đổi dataset hoặc analytics API sang nền tảng mới; gắn data as-of và phương án quay về trong giới hạn an toàn. Loại bỏ read access/reporting jobs trực tiếp trên primary theo kế hoạch.
+Point datasets or analytics APIs to the new platform; expose data-as-of markers and safe fallback options. Remove direct reporting access/jobs from the primary DB per plan.
 
-### Giai đoạn 5 — Mở rộng theo domain
+### Phase 5 — Expand by domain
 
-Thêm Payment, Inventory, Customer, Product từng phần theo data contracts, không lấy raw schemas của mọi service mà thiếu ownership. Chuẩn hóa replay, alert, data catalog và governance.
+Onboard Payment, Inventory, Customer, and Product incrementally under data contracts rather than ingesting raw schemas across services without ownership. Standardize replays, alerts, catalogs, and governance.
 
-### Giai đoạn 6 — Kiểm soát chi phí và vòng đời
+### Phase 6 — Cost and lifecycle governance
 
-Xem query profile, retention, cold storage, partition, materialization, resource quotas và cleanup. Tránh biến một data lake thành nơi lưu mọi dữ liệu không giới hạn.
+Review query profiles, retention, cold storage, partitioning, materializations, resource quotas, and cleanup. Prevent data lakes from turning into unbounded dumping grounds.
 
-## 32. Những câu hỏi kiến trúc trước khi chọn công cụ
+## 32. Architectural Questions Before Picking Tools
 
-- Báo cáo nào cần latency bao nhiêu và chịu stale bao lâu?
-- Giao dịch nào không được ảnh hưởng bởi workload analytics?
-- Source of truth và data owner là ai?
-- Dữ liệu có cần before image, delete và historical corrections?
-- Khối lượng dữ liệu/giây, số tables và schema churn bao nhiêu?
-- Có transaction log/CDC connector ổn định với database hiện tại không?
-- Cần domain event semantics hay row-level CDC đã đủ?
-- Có thể lưu outbox trong cùng transaction với nghiệp vụ không?
-- Tần suất replay/backfill và retention cần bao lâu?
-- Warehouse/lakehouse cần SQL, ML, realtime hay archive?
-- Có thể kiểm thử at-least-once, idempotency, ordering và missing events không?
-- Business definitions của doanh thu/đơn hàng/refund đã rõ chưa?
-- Cần cross-region/data residency hoặc row-level security?
-- Có cách đo freshness, completeness và data correctness không?
-- Nếu warehouse hỏng, giao dịch còn hoạt động không?
-- Team nào trực pipeline, nhận alert, xử lý schema change và on-call?
-- Chi phí compute, storage, egress và backfill được kiểm soát ra sao?
+- What latency does each report need, and how much staleness is tolerable?
+- Which transactions must remain completely isolated from analytics loads?
+- Who is the source of truth and data owner?
+- Does analytics need before-images, deletes, and historical corrections?
+- What are the events/sec volume, table counts, and schema churn?
+- Are stable transaction-log/CDC connectors available for current databases?
+- Are domain event semantics needed, or is row-level CDC sufficient?
+- Can an outbox be stored inside the same transaction as business writes?
+- How frequent are replays/backfills, and how long is retention?
+- Does the warehouse/lakehouse need SQL, ML, real-time, or archival support?
+- Can at-least-once delivery, idempotency, ordering, and missing events be tested?
+- Are business definitions of revenue/orders/refunds unambiguous?
+- Are cross-region/data residency or row-level security controls required?
+- How will freshness, completeness, and correctness be measured?
+- If the warehouse fails, do core transactions keep working?
+- Which team owns pipeline on-call, alerts, and schema changes?
+- How are compute, storage, egress, and backfill costs controlled?
 
-Không có câu trả lời cho những câu hỏi này, một sơ đồ dùng nhiều công nghệ mới vẫn có thể trở thành nguồn phát sinh sự cố.
+Without answers to these questions, a diagram filled with shiny tools can still become a source of recurring incidents.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài 1 — Đề xuất kiến trúc tối thiểu
+### Exercise 1 — Propose a minimal architecture
 
-Một ứng dụng có 50.000 orders/ngày, BI cần dashboard theo giờ và báo cáo tổng kết ngày. Báo cáo đang chạy JOIN trên primary khiến checkout p95 tăng.
+An app processes 50,000 orders/day; BI needs hourly dashboards and daily summary reports. Reports running JOINs on the primary DB are raising checkout p95.
 
-**Câu hỏi:** Có nhất thiết phải triển khai Kafka, CDC, stream processing và lakehouse ngay không?
+**Question:** Must you immediately deploy Kafka, CDC, stream processing, and a lakehouse?
 
-**Gợi ý:** Không. Có thể bắt đầu bằng batch ETL incremental/replica phù hợp sang warehouse, giới hạn tải source, dữ liệu đủ mới theo SLO và reconciliation. Chỉ tăng kiến trúc khi yêu cầu near-real-time, khối lượng hoặc consumers thực sự cần.
+**Hint:** No. Start with incremental batch ETL or an appropriately isolated replica feeding a warehouse, throttling source load while meeting SLO freshness and reconciliation. Add streaming complexity only when near-real-time needs, scale, or consumer fan-out demand it.
 
-### Bài 2 — Dual-write failure
+### Exercise 2 — Dual-write failure
 
-Order Service commit orders nhưng request publish OrderPaid tới broker timeout. Một thiết kế publish event trực tiếp sau commit sẽ ra sao?
+Order Service commits orders, then its request to publish `OrderPaid` to the broker times out. What happens in a design that publishes directly post-commit?
 
-**Đáp án:** Dữ liệu giao dịch đã có nhưng event có thể mất hoặc trạng thái publish không biết chắc; báo cáo có nguy cơ thiếu order. Transactional outbox đưa order state và outbox event vào cùng DB transaction, relay phát lại sau commit; consumer cần idempotency vì duplicate vẫn có thể xảy ra.
+**Answer:** Transactional data persisted while the event may be lost or uncertain; reports risk missing the order. A transactional outbox writes order state and the outbox event in one DB transaction; a relay publishes post-commit, and consumers handle duplicates idempotently.
 
-### Bài 3 — Duplicate events
+### Exercise 3 — Duplicate events
 
-Một OrderPaid eventId E100 được consumer xử lý, nhưng consumer crash trước ack nên broker phát lại E100. Nếu mỗi lần nhận đều cộng thêm 250.000 VND vào revenue, điều gì xảy ra?
+An `OrderPaid` event with `eventId=E100` is processed by a consumer, which crashes before acking so the broker redelivers `E100`. If every delivery adds 250,000 VND to revenue, what happens?
 
-**Đáp án:** Doanh thu bị tính trùng 250.000 VND. Cần dedupe/idempotent update, ví dụ ghi event_id và kết quả atomically khi sink hỗ trợ hoặc xây aggregate từ bảng order/payment state đã MERGE.
+**Answer:** Revenue is double-counted by 250,000 VND. Use deduplication/idempotent updates—for example, atomically recording `event_id` with results where supported, or computing aggregates over MERGEd order/payment state tables.
 
-### Bài 4 — Out-of-order events
+### Exercise 4 — Out-of-order events
 
-Consumer nhận OrderCancelled version=5 trước OrderPaid version=4. Nếu cứ áp event cuối cùng nhận được, trạng thái sẽ ra sao?
+A consumer receives `OrderCancelled` version=5 before `OrderPaid` version=4. If it blindly applies whichever arrives last, what state results?
 
-**Đáp án:** Có thể bị đưa về PAID sai. Cần aggregate version/ordering và policy xử lý late hoặc missing event theo business invariant.
+**Answer:** The order can erroneously revert to `PAID`. Enforce aggregate versions/ordering and policies for late or missing events aligned with business invariants.
 
-### Bài 5 — Freshness
+### Exercise 5 — Freshness
 
-Order commit lúc 14:00, CDC đọc 14:01, broker nhận 14:02, transformation xong 14:03, warehouse commit 14:05, dashboard refresh 14:10.
+An order commits at 14:00, CDC reads at 14:01, broker receives at 14:02, transform finishes at 14:03, warehouse commits at 14:05, dashboard refreshes at 14:10.
 
-**Câu hỏi:** Freshness từ commit tới dữ liệu hiển thị là bao lâu?
+**Question:** What is the end-to-end freshness from commit to visible data?
 
-**Đáp án:** 10 phút; nếu chỉ tính tới warehouse visible thì 5 phút. Phải định nghĩa rõ SLO đang đo tại sink hay UI.
+**Answer:** 10 minutes (or 5 minutes if measured to warehouse visibility). Clearly define whether SLOs measure to the sink or to the UI.
 
-### Bài 6 — Reconciliation
+### Exercise 6 — Reconciliation
 
-Warehouse count orders ngày hôm qua thấp hơn OLTP 200 dòng. Có nên ngay lập tức nạp lại cả bảng orders không?
+Yesterday's warehouse order count is 200 rows lower than OLTP. Should you immediately reload the entire `orders` table?
 
-**Đáp án:** Chưa. Kiểm tra cutoff/watermark, timezone, status filter, late commits, soft deletes, CDC lag, duplicates, schema errors và mức sai khác đã chấp nhận. Xác minh nguyên nhân rồi backfill đúng phạm vi với idempotency.
+**Answer:** Not yet. Check cutoffs/watermarks, timezones, status filters, late commits, soft deletes, CDC lag, duplicates, schema errors, and acceptable tolerance. Identify root cause first, then backfill the scoped gap idempotently.
 
-### Bài 7 — Privacy
+### Exercise 7 — Privacy
 
-Data team cần phân tích conversion theo region, nhưng source customer table chứa email, số điện thoại, địa chỉ nhà và ngày sinh.
+The data team wants regional conversion analysis, while the source customer table contains emails, phone numbers, home addresses, and birthdates.
 
-**Câu hỏi:** Có nên dump toàn bộ bảng vào raw zone vì tiện không?
+**Question:** Should you dump the entire table into the raw zone for convenience?
 
-**Đáp án:** Không mặc định. Cần data minimization, classification và kiểm soát quyền; chỉ xuất các field thật sự cần, hoặc dùng pseudonymous IDs và dimension phù hợp. Nếu giữ PII vì mục đích hợp lệ, phải có retention/deletion/access policies rõ.
+**Answer:** Not by default. Apply data minimization, classification, and access control; export only needed fields, or use pseudonymous IDs and appropriate dimensions. Any PII retained for valid purposes needs explicit retention, deletion, and access policies.
 
-### Bài 8 — Kho phân tích bị outage
+### Exercise 8 — Analytical store outage
 
-Warehouse không nhận dữ liệu trong 2 giờ, nhưng Checkout vẫn khỏe. Đây có phải kết quả kiến trúc tốt không?
+The warehouse stops ingesting for 2 hours while Checkout stays healthy. Is this a good architectural outcome?
 
-**Đáp án:** Việc Checkout không bị kéo xuống là ưu điểm của isolation; tuy nhiên data freshness SLO có thể bị vi phạm, dashboard phải báo stale, pipeline cần catch-up và reconciliation. Cần quản lý backlog, log retention và thời gian recovery.
+**Answer:** Checkout staying unaffected demonstrates proper isolation; however, data freshness SLOs may breach, requiring stale banners on dashboards plus pipeline catch-up and reconciliation. Manage backlogs, log retention, and recovery times.
 
-## 34. Checklist triển khai production
+## 34. Production Implementation Checklist
 
-### Nguồn và hợp đồng
+### Sources and contracts
 
-- [ ] Mỗi dữ liệu nghiệp vụ có service owner/system of record rõ.
-- [ ] Analytics không được ghi ngược vào OLTP ngoài API/contract cho phép.
-- [ ] Truy vấn phân tích nặng không chạy trực tiếp trên primary critical path.
-- [ ] Đã định nghĩa freshness SLO theo từng data product.
-- [ ] Đã chọn batch/CDC/outbox theo nhu cầu và khả năng vận hành.
-- [ ] Event/data contract có schema, version, semantics, keys và owner.
-- [ ] Có chiến lược xử lý updates, deletes, corrections và late events.
-- [ ] Có quy tắc compatibility khi schema nguồn thay đổi.
+- [ ] Every business dataset has a clear service owner / system of record.
+- [ ] Analytics never writes back into OLTP outside authorized APIs/contracts.
+- [ ] Heavy analytical queries never run directly on the primary critical path.
+- [ ] Freshness SLOs are defined per data product.
+- [ ] Batch/CDC/outbox choices fit actual requirements and operational capacity.
+- [ ] Event/data contracts specify schema, version, semantics, keys, and owners.
+- [ ] Strategies exist for updates, deletes, corrections, and late arrivals.
+- [ ] Compatibility rules govern source schema evolution.
 
-### Độ tin cậy dữ liệu
+### Data reliability
 
-- [ ] Initial snapshot và CDC stream có phối hợp log position/cutoff.
-- [ ] Consumers có dedup/idempotency và xử lý ordering.
-- [ ] Có replay/backfill plan và test trên dataset tạm.
-- [ ] Có retention đủ cho recovery của CDC/broker/raw events.
-- [ ] Có DLQ/quarantine và quy trình sửa lỗi event.
-- [ ] Có data quality tests: completeness, uniqueness, validity, consistency.
-- [ ] Có reconciliation với source tại cutoff phù hợp.
-- [ ] Có dòng lineage từ source tới báo cáo.
-- [ ] Có cảnh báo dữ liệu stale và hiển thị last successful refresh.
+- [ ] Initial snapshots and CDC streams coordinate log positions/cutoffs.
+- [ ] Consumers implement deduplication/idempotency and ordering rules.
+- [ ] Replay/backfill plans exist and are tested on staging datasets.
+- [ ] Retention covers recovery windows for CDC, brokers, and raw events.
+- [ ] DLQ/quarantine and event-repair workflows exist.
+- [ ] Data quality tests cover completeness, uniqueness, validity, and consistency.
+- [ ] Reconciliation checks against sources at appropriate cutoffs.
+- [ ] Lineage traces from sources to reports.
+- [ ] Staleness alerts fire and dashboards display last successful refresh.
 
-### Bảo mật và vận hành
+### Security and operations
 
-- [ ] CDC/ETL chỉ có quyền tối thiểu cần thiết.
-- [ ] PII/secret không bị xuất thừa, dữ liệu được phân loại.
-- [ ] Có encryption, row/column access controls và audit.
-- [ ] Có deletion/retention propagation theo quy định áp dụng.
-- [ ] Query và backfill có limits/cost controls.
-- [ ] Pipeline metrics theo dõi lag, errors, retries, throughput, storage.
-- [ ] Có người trực và runbook cho source/broker/sink outage.
-- [ ] Warehouse outage không kéo hỏng giao dịch production.
-- [ ] Đã thử connector restart, duplicate, schema change, late events, backlog.
-- [ ] Đã đo ảnh hưởng tới p95/p99 OLTP sau khi tách workload.
+- [ ] CDC/ETL accounts hold least-privilege permissions.
+- [ ] PII/secrets are not over-exported; data is classified.
+- [ ] Encryption, row/column access controls, and audits are enforced.
+- [ ] Deletion/retention propagation complies with applicable policies.
+- [ ] Queries and backfills enforce resource limits and cost controls.
+- [ ] Pipeline metrics track lag, errors, retries, throughput, and storage.
+- [ ] On-call owners and runbooks exist for source/broker/sink outages.
+- [ ] Warehouse outages do not degrade production transactions.
+- [ ] Tested connector restarts, duplicates, schema changes, late events, and backlogs.
+- [ ] Measured OLTP p95/p99 impact after workload separation.
 
-## 35. Sai lầm phổ biến
+## 35. Common Mistakes
 
-1. **Dùng OLTP production làm data warehouse:** báo cáo cạnh tranh CPU/I/O và có thể ảnh hưởng người dùng.
-2. **Cho rằng read replica giải quyết mọi nhu cầu OLAP:** replica vẫn gắn schema OLTP và có lag.
-3. **Dual-write DB và broker không có cơ chế bảo đảm:** event có thể mất hoặc thừa.
-4. **Nhầm CDC record với business event:** thiếu semantics và contract nghiệp vụ.
-5. **Không xử lý duplicate:** doanh thu hoặc số đơn bị nhân đôi khi replay.
-6. **Không xử lý out-of-order:** trạng thái cũ ghi đè trạng thái mới.
-7. **Không phối hợp snapshot và log stream:** dữ liệu thiếu hoặc sai sau initial load.
-8. **Không thiết kế backfill:** logic mới chỉ đúng cho dữ liệu phát sinh từ hôm nay.
-9. **Xem timestamp là ordering tuyệt đối:** clock skew và commit timing có thể phá giả định.
-10. **Không có freshness SLO:** dashboard dữ liệu cũ nhưng người dùng tưởng realtime.
-11. **Chỉ đo pipeline RUNNING:** bỏ sót missing records và sai dữ liệu.
-12. **Không đối soát dữ liệu nguồn:** lỗi âm thầm tồn tại nhiều tháng.
-13. **Schema change không có contract:** downstream fail sau một deploy bình thường.
-14. **Khai thác raw PII không kiểm soát:** tăng rủi ro privacy và compliance.
-15. **Không có data catalog/lineage:** không biết báo cáo sai do field hoặc job nào.
-16. **Model fact sai grain:** JOIN làm tính doanh thu nhiều lần.
-17. **Bỏ qua refund/cancellation:** báo cáo doanh số đúng tại ngày tạo đơn nhưng sai sau đó.
-18. **Warehouse outage kéo hỏng Checkout:** hệ thống vẫn còn phụ thuộc đồng bộ không cần thiết.
-19. **Không có resource governance ở OLAP:** một truy vấn ad hoc làm chậm mọi dashboard.
-20. **Chọn công cụ trước khi có SLO và owner:** kiến trúc phức tạp mà không giải quyết nhu cầu thật.
+1. **Using production OLTP as a data warehouse:** reports compete for CPU/I/O and degrade user transactions.
+2. **Assuming read replicas solve all OLAP needs:** replicas retain OLTP schemas and suffer lag.
+3. **Dual-writing DB and broker without safeguards:** events can be lost or duplicated.
+4. **Confusing CDC records with business events:** lacks business semantics and contracts.
+5. **Ignoring duplicate handling:** revenue or order counts double during replays.
+6. **Ignoring out-of-order events:** stale states overwrite newer ones.
+7. **Not coordinating snapshots with log streams:** leaves gaps or corruption after initial load.
+8. **Skipping backfill design:** new business logic only works on data created from today onward.
+9. **Treating timestamps as absolute ordering:** clock skew and commit timing break assumptions.
+10. **Omitting freshness SLOs:** dashboards show stale data while users assume real-time.
+11. **Monitoring only whether pipelines are `RUNNING`:** misses dropped records and silent corruption.
+12. **Skipping source reconciliation:** silent divergence persists for months.
+13. **Schema changes without contracts:** downstream pipelines crash on routine deploys.
+14. **Ingesting raw PII uncontrollably:** expands privacy and compliance risk.
+15. **Lacking a data catalog/lineage:** nobody knows which field or job broke a report.
+16. **Modeling facts at the wrong grain:** JOINs multiply revenue counts.
+17. **Omitting refunds/cancellations:** sales look accurate on order creation day but drift later.
+18. **Warehouse outages crashing Checkout:** hidden synchronous coupling breaks isolation.
+19. **No OLAP resource governance:** one ad hoc query slows every dashboard.
+20. **Picking tools before SLOs and owners:** complex stacks fail to solve real needs.
 
-## 36. Ghi nhớ
+## 36. Key Takeaways
 
-**OLTP** là nơi thực hiện giao dịch, bảo vệ invariant và trạng thái nghiệp vụ do từng service sở hữu. **OLAP** là môi trường phục vụ scans, aggregates, báo cáo, lịch sử, BI và các phân tích phức tạp. Tách hai workload giúp bảo vệ độ trễ và độ tin cậy của ứng dụng, đồng thời cho phép nền tảng phân tích tối ưu độc lập.
+**OLTP** handles transactions, enforces invariants, and manages business state owned by each service. **OLAP** serves scans, aggregates, reports, history, BI, and complex analyses. Separating the two protects application latency and reliability while letting analytics optimize independently.
 
-Cách chuyển dữ liệu có thể từ batch ETL/ELT, read replica, CDC hoặc transactional outbox kết hợp broker/stream processing. Lựa chọn theo freshness, consistency, dữ liệu thay đổi, chi phí, vận hành và business semantics. CDC không tự tạo domain events; outbox giúp tránh dual-write nhưng consumers vẫn phải chịu được duplicate và replay.
+Data movement options include batch ETL/ELT, read replicas, CDC, or transactional outboxes paired with brokers and stream processing. Choose based on freshness, consistency, change rates, cost, operability, and business semantics. CDC does not automatically create domain events; outboxes prevent producer dual-write losses, yet consumers must still tolerate duplicates and replays.
 
-Dữ liệu phân tích thường có eventual consistency. Vì vậy phải có **freshness SLO, data quality checks, reconciliation, dedup/idempotency, schema contracts, lineage, bảo mật và backfill**. Một dashboard nhanh nhưng thiếu order hoặc tính trùng doanh thu không phải thành công.
+Analytical data typically operates under eventual consistency. Therefore, enforce **freshness SLOs, data quality checks, reconciliation, dedup/idempotency, schema contracts, lineage, security, and backfills**. A fast dashboard that drops orders or double-counts revenue is not a success.
 
-**Nguyên tắc cốt lõi: giữ cơ sở dữ liệu giao dịch tập trung phục vụ nghiệp vụ và tính đúng đắn; xuất dữ liệu ra một luồng có hợp đồng và khả năng khôi phục; để phân tích chạy trên nền tảng riêng; đo rõ độ mới, đầy đủ, chính xác và tác động lên hệ thống nguồn.**
+**Core principle: keep transactional databases focused on business execution and correctness; stream data out through contracted, recoverable paths; run analytics on dedicated platforms; and continuously measure freshness, completeness, accuracy, and source impact.**

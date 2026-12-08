@@ -1,86 +1,86 @@
-# Câu hỏi phản biện theo các yêu cầu thay đổi
+# Challenge Questions for Change Requests
 
-Đánh giá thiết kế MVC không chỉ là kiểm tra Controller có ngắn hay View có ít logic hay không. Một thiết kế cần được xem xét trong bối cảnh yêu cầu mới: thay đổi này làm thay đổi hành vi nào, đi qua những ranh giới nào, tác động đến dữ liệu và quyền truy cập ra sao, có phá vỡ hợp đồng hiện tại không và nhóm sẽ chứng minh tính đúng đắn bằng cách nào?
+Evaluating an MVC design is not just checking whether the Controller is short or the View has minimal logic. A design must be examined in the context of a new change request: which behaviors does this change alter, which boundaries does it cross, how does it affect data and access control, does it break existing contracts, and how will the team prove correctness?
 
-Một yêu cầu thay đổi có thể rất nhỏ ở giao diện nhưng ảnh hưởng sâu đến domain. Ví dụ, thêm nút “Đặt trước” vào trang sách có thể kéo theo trạng thái đặt trước, hàng đợi công bằng, thời hạn nhận sách, thông báo, khóa đồng thời và quyền của nhân viên thư viện. Nếu chỉ sửa View và Controller, hệ thống có thể hiển thị nút đúng nhưng xử lý sai khi hai độc giả cùng đặt một đầu sách.
+A change request can look tiny in the UI yet cut deeply into the domain. For example, adding a "Reserve" button to a book page can bring in reservation states, fair queues, pickup deadlines, notifications, concurrency locks, and staff permissions. If you edit only the View and Controller, the UI may display the button properly while failing when two readers reserve the same title concurrently.
 
-Bài này cung cấp bộ câu hỏi phản biện để review các thay đổi trong ứng dụng **Model–View–Controller**. Người review lần theo request từ route đến Controller, Application Service, Domain Model, persistence và View; xem xét hợp đồng dữ liệu, form, lỗi, bảo mật, hiệu năng, kiểm thử và vận hành. Mục tiêu là tìm ra giả định chưa được xác nhận, rủi ro bị bỏ sót và bằng chứng cần có trước khi chấp nhận thiết kế.
+This lesson provides a set of challenge questions for reviewing changes in **Model–View–Controller** applications. The reviewer traces requests from the route through Controller, Application Service, Domain Model, persistence, and View; examining data contracts, forms, errors, security, performance, testing, and operations. The goal is to uncover unverified assumptions, overlooked risks, and required evidence before approving a design.
 
-## 1. Đánh giá thiết kế đang trả lời câu hỏi nào?
+## 1. What questions does a design review answer?
 
-Một design review tốt trả lời bốn câu hỏi:
+A good design review answers four questions:
 
-1. **Đúng yêu cầu:** Thiết kế có thực hiện đầy đủ hành vi mong muốn và các trường hợp biên không?
-2. **Đúng ranh giới:** Trách nhiệm được đặt ở tầng có đủ thông tin và thẩm quyền để thực hiện không?
-3. **An toàn khi thay đổi:** Hợp đồng, dữ liệu cũ, quyền truy cập và các luồng hiện tại có bị ảnh hưởng không?
-4. **Có thể kiểm chứng và vận hành:** Nhóm có test, log, metric, migration và phương án triển khai phù hợp không?
+1. **Correctness:** Does the design fulfill all desired behaviors and edge cases?
+2. **Proper boundaries:** Are responsibilities placed at the layer with sufficient context and authority?
+3. **Safety under change:** Are existing contracts, legacy data, access controls, and current flows protected?
+4. **Verifiability and operability:** Does the team have suitable tests, logs, metrics, migrations, and rollout plans?
 
-MVC là cách tổ chức phần tiếp nhận tương tác, xử lý trạng thái/nghiệp vụ và trình bày. Một ứng dụng thực tế thường có thêm application service, repository, DTO, policy và hạ tầng. Review không nên ép mọi dự án dùng cùng số lớp; cần xác định trách nhiệm và dependency có rõ ràng hay không.
+MVC is a way of organizing interaction handling, state/business logic, and presentation. Real applications commonly add application services, repositories, DTOs, policies, and infrastructure. Reviews should not force every project to use the exact same layer count; focus on whether responsibilities and dependencies are clear.
 
-| Thành phần | Câu hỏi về trách nhiệm |
+| Component | Responsibility questions |
 |---|---|
-| Route/Router | URL và HTTP method có ánh xạ đúng đến thao tác không? |
-| Controller | Có chuyển đổi HTTP input, gọi use case và chọn response không? |
-| Form/Input Model | Chỉ nhận những trường client được phép gửi không? |
-| Application Service | Có điều phối use case, transaction và các dependency cần thiết không? |
-| Domain Model | Có bảo vệ trạng thái và bất biến nghiệp vụ không? |
-| Repository/Infrastructure | Có truy vấn, lưu trữ, khóa và ánh xạ persistence đúng không? |
-| Presentation Model/ViewModel | Có cung cấp dữ liệu đã chuẩn bị cho View không? |
-| View/Template | Có tập trung trình bày và gửi tương tác theo hợp đồng không? |
+| Route/Router | Do URL and HTTP method map cleanly to the operation? |
+| Controller | Does it convert HTTP input, call the use case, and pick the response? |
+| Form/Input Model | Does it accept only fields the client is allowed to send? |
+| Application Service | Does it orchestrate the use case, transaction, and needed dependencies? |
+| Domain Model | Does it protect business state and invariants? |
+| Repository/Infrastructure | Does it handle queries, storage, locks, and persistence mappings properly? |
+| Presentation Model/ViewModel | Does it supply prepared data for the View? |
+| View/Template | Does it focus on presentation and submitting interactions per contract? |
 
-Không phải mọi thao tác đều cần một service class, presenter hay repository riêng. Câu hỏi review là abstraction đó có bảo vệ một ranh giới có ý nghĩa hay chỉ chuyển tiếp lời gọi.
+Not every operation needs a dedicated service class, presenter, or repository. The review question is whether an abstraction guards a meaningful boundary or merely forwards calls.
 
-## 2. Bắt đầu bằng cách làm rõ yêu cầu thay đổi
+## 2. Start by clarifying the change request
 
-Trước khi đọc code, hãy chuyển yêu cầu thành hành vi có thể kiểm chứng. Một câu như “thêm chức năng đặt trước sách” còn thiếu nhiều quyết định.
+Before reading code, translate the request into verifiable behaviors. A statement like "add book reservation" leaves many decisions open.
 
-Hãy hỏi:
+Ask:
 
-- Ai là actor: độc giả, thủ thư, quản trị viên hay hệ thống nền?
-- Actor bắt đầu thao tác ở đâu: trang HTML, API, batch job hay message consumer?
-- Điều kiện trước khi thao tác là gì?
-- Kết quả thành công và thất bại được nhìn thấy như thế nào?
-- Có trạng thái mới, chuyển trạng thái mới hoặc dữ liệu mới không?
-- Có quy tắc về thời gian, thứ tự, giới hạn hoặc tính duy nhất không?
-- Hành vi hiện tại nào phải tiếp tục hoạt động?
-- Yêu cầu có ảnh hưởng đến dữ liệu lịch sử hoặc client đang dùng không?
-- Khối lượng, độ trễ, tính sẵn sàng và mức nhất quán cần đạt là gì?
-- Những giả định nào cần product owner hoặc domain expert xác nhận?
+- Who are the actors: reader, librarian, admin, or background system?
+- Where do actors initiate the action: HTML page, API, batch job, or message consumer?
+- What are the preconditions before the operation?
+- How are success and failure outcomes observed?
+- Are there new states, state transitions, or data fields?
+- Are there rules around timing, ordering, limits, or uniqueness?
+- Which existing behaviors must keep working?
+- Does the change affect historical data or active clients?
+- What are the target volume, latency, availability, and consistency levels?
+- Which assumptions require confirmation from a product owner or domain expert?
 
-### 2.1. Tách yêu cầu thành tiêu chí chấp nhận
+### 2.1. Breaking requirements into acceptance criteria
 
-Ví dụ yêu cầu: “Độc giả có thể đặt trước đầu sách khi không còn bản sao sẵn sàng.”
+Example requirement: "Readers can reserve a title when no copies are available."
 
-Có thể chuyển thành các tiêu chí:
+This can be broken down into criteria:
 
-- Độc giả đã đăng nhập và đang hoạt động mới được đặt trước.
-- Chỉ đặt trước đầu sách được phép lưu hành.
-- Một độc giả không có hai yêu cầu đặt trước đang chờ cho cùng một đầu sách.
-- Khi bản sao được trả, hệ thống phân bổ theo thứ tự hàng đợi.
-- Yêu cầu được phân bổ có thời hạn nhận sách.
-- Độc giả có thể hủy yêu cầu khi còn ở trạng thái phù hợp.
-- Thông báo không được gửi nếu transaction phân bổ thất bại.
-- Hai request đồng thời không được phân bổ cùng một bản sao.
+- Only logged-in, active readers may place a reservation.
+- Only titles permitted for circulation can be reserved.
+- A reader cannot hold two pending reservations for the same title.
+- When a copy is returned, the system allocates it in queue order.
+- Allocated reservations have a pickup deadline.
+- Readers can cancel a reservation while in an eligible state.
+- Notifications must not be sent if the allocation transaction fails.
+- Two concurrent requests must never allocate the same copy twice.
 
-Tiêu chí cần chỉ rõ điều kiện biên. “Thời hạn nhận sách 48 giờ” tính từ lúc bản sao được phân bổ, lúc gửi thông báo hay cuối ngày làm việc? Nếu hết hạn đúng thời điểm request đến, hệ thống xử lý theo múi giờ nào? Câu hỏi như vậy giúp tránh việc mỗi tầng diễn giải quy tắc theo một cách.
+Criteria must specify boundary conditions. Does a "48-hour pickup deadline" start when the copy is allocated, when the notification is sent, or at end of business day? If it expires right as a request arrives, which timezone governs? Questions like these prevent each layer from interpreting rules differently.
 
-### 2.2. Phân biệt yêu cầu chức năng và yêu cầu chất lượng
+### 2.2. Distinguishing functional from quality requirements
 
-| Nhóm | Ví dụ câu hỏi |
+| Category | Example questions |
 |---|---|
-| Chức năng | Ai được đặt trước, hủy hoặc nhận sách? |
-| Tính nhất quán | Hai request cùng tranh một bản sao thì kết quả nào hợp lệ? |
-| Hiệu năng | Trang danh sách phải tải trong bao lâu với hàng đợi lớn? |
-| Bảo mật | Người dùng có thể xem hoặc hủy yêu cầu của người khác không? |
-| Khả năng tương thích | API/client cũ có tiếp tục hoạt động không? |
-| Khả năng vận hành | Có thể theo dõi hàng đợi bị kẹt hoặc thông báo thất bại không? |
-| Khả năng phục hồi | Nếu worker dừng sau khi phân bổ nhưng trước khi gửi thông báo thì sao? |
+| Functional | Who can reserve, cancel, or pick up books? |
+| Consistency | If two requests contend for one copy, which outcome is valid? |
+| Performance | How fast must the list page load with a large queue? |
+| Security | Can users view or cancel someone else's reservation? |
+| Compatibility | Do existing APIs/clients continue working? |
+| Operability | Can stuck queues or failed notifications be monitored? |
+| Resilience | What if a worker crashes after allocating but before notifying? |
 
-Không nên để các yêu cầu chất lượng xuất hiện lần đầu trong giai đoạn production. Chúng có thể quyết định lựa chọn transaction, index, queue hoặc hợp đồng API ngay từ đầu.
+Do not let quality requirements surface for the first time in production. They shape transactions, indexes, queues, and API contracts from the start.
 
-## 3. Lần theo đường đi của thay đổi trong MVC
+## 3. Tracing the change's path through MVC
 
-Với mỗi yêu cầu, hãy vẽ đường đi từ điểm vào đến kết quả. Một luồng web điển hình:
+For each requirement, trace the path from entry point to outcome. A typical web flow:
 
 ~~~mermaid
 flowchart TD
@@ -97,476 +97,476 @@ flowchart TD
     K --> L["HTML / JSON / redirect"]
 ~~~
 
-Ở từng bước, đặt câu hỏi:
+At each step, ask:
 
-- Request mới đi vào route nào? HTTP method có phù hợp với hành vi không?
-- Authentication và authorization diễn ra ở đâu?
-- Dữ liệu được binding vào type nào?
-- Validation nào chạy trước use case, validation nào thuộc nghiệp vụ?
-- Controller gọi trực tiếp repository hay gọi application boundary?
-- Quy tắc trạng thái được bảo vệ ở đâu?
-- Transaction bắt đầu và kết thúc tại đâu?
-- Kết quả được chuyển thành ViewModel hoặc Response DTO như thế nào?
-- Lỗi đi theo đường nào để đến người dùng và log?
+- Which route does the new request hit? Does the HTTP method fit the action?
+- Where do authentication and authorization occur?
+- Which type is input bound into?
+- Which validations run before the use case, and which belong to business rules?
+- Does the Controller call a repository directly or an application boundary?
+- Where are state invariants protected?
+- Where do transactions start and end?
+- How is the result transformed into a ViewModel or Response DTO?
+- How do errors travel to the user and logs?
 
-Sơ đồ thể hiện việc xác thực và policy ở cấp endpoint trước khi action chạy. Quyền trên một tài nguyên cụ thể thường cần được kiểm tra sau khi ứng dụng đã biết resource ID và ngữ cảnh use case; review phải xác minh bước kiểm tra đó tồn tại trong application/domain boundary phù hợp.
+The diagram shows endpoint-level authentication and policy before the action executes. Permissions on a specific resource often must be verified once the application knows the resource ID and use-case context; reviews must verify that check exists in the appropriate application/domain boundary.
 
-### 3.1. Dấu hiệu thay đổi đang đặt sai tầng
+### 3.1. Signs a change is placed in the wrong layer
 
-| Dấu hiệu | Câu hỏi phản biện |
+| Sign | Challenge question |
 |---|---|
-| Controller thêm nhiều nhánh điều kiện nghiệp vụ | Các nhánh này có phải quy tắc use case/domain cần dùng chung không? |
-| Template tự quyết định trạng thái được phép | Server có kiểm tra lại khi request được gửi trực tiếp không? |
-| Entity được bind từ form | Client có thể gửi thêm thuộc tính nội bộ không? |
-| Model gọi HTTP hoặc đọc request context | Domain có đang phụ thuộc vào giao thức web không? |
-| Repository gửi email hoặc notification | Tác dụng phụ có gắn với transaction và retry đúng cách không? |
-| Nhiều Controller lặp cùng quy tắc | Có một use case hoặc policy dùng chung không? |
-| ViewModel được lưu như domain state | Dữ liệu trình bày có bị nhầm với dữ liệu nguồn không? |
+| Controller adds multiple business conditional branches | Are these shared use-case/domain rules needed across callers? |
+| Template decides permitted state transitions | Does the server re-verify when requests are sent directly? |
+| Entity is bound directly from a form | Can clients submit extra internal properties? |
+| Model calls HTTP or reads request context | Is the domain becoming coupled to web protocols? |
+| Repository sends emails or notifications | Are side effects properly tied to transactions and retries? |
+| Multiple Controllers duplicate the same rule | Should there be a shared use case or policy? |
+| ViewModel is persisted as domain state | Is presentation data being mistaken for source-of-truth data? |
 
-Một dấu hiệu không tự động chứng minh thiết kế sai. Hãy kiểm tra tần suất, độ phức tạp, khả năng tái sử dụng và chi phí bảo trì trước khi yêu cầu tách lớp.
+A single sign does not automatically prove a bad design. Check frequency, complexity, reusability, and maintenance cost before demanding extra layers.
 
-## 4. Bộ câu hỏi về trách nhiệm và ranh giới
+## 4. Questions on responsibilities and boundaries
 
-### 4.1. Controller và application boundary
+### 4.1. Controller and application boundaries
 
-- Controller có đang điều phối HTTP hay đang quyết định quy tắc nghiệp vụ?
-- Có nhiều endpoint cùng thực hiện một use case không?
-- Cùng một thao tác có được gọi từ web, API, job hoặc message handler không?
-- Nếu có nhiều điểm gọi, logic chung nằm ở đâu?
-- Controller có biết chi tiết ORM hoặc transaction không cần thiết không?
-- Có thể test use case mà không dựng MVC context không?
-- Controller có xử lý đúng redirect, status code và response type không?
+- Is the Controller coordinating HTTP or deciding business rules?
+- Do multiple endpoints invoke the same use case?
+- Is the same operation invoked from web, API, jobs, or message handlers?
+- If multiple callers exist, where does shared logic live?
+- Does the Controller know unnecessary ORM or transaction details?
+- Can the use case be tested without starting an MVC context?
+- Does the Controller handle redirects, status codes, and response types properly?
 
-Ví dụ, nếu cả trang HTML và REST API đều cho phép mượn sách, hai Controller có thể có hai Form/Request DTO riêng nhưng nên gọi cùng use case. Nếu quy tắc mượn chỉ nằm trong một Controller, endpoint API mới có thể vô tình bỏ qua giới hạn số sách.
+For example, if both HTML pages and a REST API allow borrowing books, two Controllers can keep separate Form/Request DTOs while calling the same use case. If borrowing rules live in one Controller, the new API endpoint could accidentally skip book-limit checks.
 
-### 4.2. Domain Model và quy tắc nghiệp vụ
+### 4.2. Domain Model and business rules
 
-- Yêu cầu có thêm trạng thái hoặc chuyển trạng thái mới không?
-- Có bất biến nào phải luôn đúng sau mọi thao tác?
-- Quy tắc có cần áp dụng khi dữ liệu được thay đổi từ job hoặc API khác không?
-- Domain object có đủ thông tin để bảo vệ quy tắc không?
-- Quy tắc phụ thuộc thời gian, tiền tệ, lịch hoặc timezone nào?
-- Có cần policy/domain service để biểu diễn quy tắc không?
-- Có đang đưa logic hiển thị, HTTP hoặc persistence detail vào domain không?
+- Does the change introduce new states or state transitions?
+- Which invariants must always hold after every operation?
+- Must the rule apply when data changes via a job or another API?
+- Does the domain object hold enough information to enforce the rule?
+- What time, currency, calendar, or timezone rules apply?
+- Is a policy/domain service needed to express the rule?
+- Are display logic, HTTP, or persistence details creeping into the domain?
 
-Không phải mọi điều kiện đều cần nằm trong entity. Một quy tắc liên quan nhiều aggregate có thể thuộc domain service hoặc application service. Review cần xác định nơi có thẩm quyền thực thi quy tắc, không áp đặt một mẫu class duy nhất.
+Not every condition belongs inside an entity. Rules spanning multiple aggregates can belong in a domain service or application service. Reviews must locate the authoritative enforcement point rather than forcing a single class layout.
 
-### 4.3. View và Presentation Model
+### 4.3. View and Presentation Model
 
-- View có nhận đúng dữ liệu cần render không?
-- Có logic format, phân quyền hiển thị hoặc truy vấn bị đặt trong template không?
-- ViewModel có chứa dữ liệu nhạy cảm hoặc field không cần công khai không?
-- Trạng thái hiển thị có được suy ra từ dữ liệu nguồn hay đang được lưu trùng lặp?
-- Các nhãn, ngày tháng và số liệu có phụ thuộc locale/timezone không?
-- Nếu giao diện đổi bố cục, có phải thay domain entity hoặc request contract không?
-- Trạng thái lỗi và empty state có được biểu diễn rõ ràng không?
+- Does the View receive the exact data needed for rendering?
+- Is formatting logic, display-permission logic, or querying placed in templates?
+- Does the ViewModel contain sensitive data or fields not meant for disclosure?
+- Is display state derived from source data or stored redundantly?
+- Do labels, dates, and numbers depend on locale/timezone?
+- If UI layout changes, do domain entities or request contracts have to change?
+- Are error and empty states represented clearly?
 
-Ẩn nút trong View chỉ cải thiện trải nghiệm. Nó không thay thế authorization ở server.
+Hiding buttons in the View improves UX only. It never replaces server-side authorization.
 
-## 5. Bộ câu hỏi về hợp đồng dữ liệu
+## 5. Questions on data contracts
 
-Mỗi chiều dữ liệu có mục đích và vòng đời riêng. Khi review, cần xác định rõ Form/Input DTO, Command, Domain Model, Query DTO, Presentation Model và API Response DTO có đang bị dùng lẫn nhau không.
+Each data direction has its own purpose and lifecycle. During review, verify whether Form/Input DTOs, Commands, Domain Models, Query DTOs, Presentation Models, and API Response DTOs are being conflated.
 
-### 5.1. Hợp đồng đầu vào
+### 5.1. Input contracts
 
-- Client được phép gửi chính xác những trường nào?
-- Có đang bind trực tiếp vào JPA/ORM entity không?
-- Trường nào phải do server xác định như ownerId, role, tenantId hoặc createdAt?
-- Có trường nào optional, nullable hoặc có default cần phân biệt không?
-- Kiểu ngày/giờ có timezone rõ ràng không?
-- Giá trị enum lạ hoặc field chưa biết được xử lý thế nào?
-- Validation có giới hạn độ dài, range, format và kích thước payload không?
-- Có nguy cơ mass assignment/overposting không?
+- Exactly which fields is the client allowed to send?
+- Is input bound directly onto a JPA/ORM entity?
+- Which fields must be server-determined, such as ownerId, role, tenantId, or createdAt?
+- Are optional, nullable, and defaulted fields distinguished?
+- Do date/time fields have clear timezone semantics?
+- How are unknown enum values or extra fields handled?
+- Does validation cap length, range, format, and payload size?
+- Is there any mass-assignment/overposting risk?
 
-Input Model nên biểu diễn quyền ghi của một thao tác. Không thêm trường vào form chỉ vì entity có thuộc tính đó.
+Input Models should express write permissions for an operation. Never add a field to a form merely because the entity has that attribute.
 
-### 5.2. Hợp đồng đầu ra
+### 5.2. Output contracts
 
-- Response có trả entity trực tiếp không?
-- ViewModel/DTO có chứa mọi trường cần thiết và chỉ những trường được phép công khai không?
-- Thay đổi field có phá vỡ client cũ không?
-- Có phân biệt giá trị không có, giá trị rỗng và giá trị mặc định không?
-- Có phân trang, sorting và filter ổn định không?
-- API có cần versioning hoặc một giai đoạn tương thích không?
-- Lỗi có mã ổn định để client xử lý không?
+- Does the response return entities directly?
+- Does the ViewModel/DTO include every needed field and only fields permitted for disclosure?
+- Will field changes break older clients?
+- Are absent values, empty values, and defaults distinguished?
+- Are pagination, sorting, and filtering deterministic?
+- Does the API need versioning or a compatibility window?
+- Do errors carry stable codes for client handling?
 
-### 5.3. Hợp đồng giữa các tầng
+### 5.3. Contracts across layers
 
-Ví dụ thay đổi thêm ngày nhận sách vào phiếu mượn:
+Example change adding a pickup date to a loan:
 
-| Hợp đồng | Câu hỏi |
+| Contract | Question |
 |---|---|
-| Form Model | Người dùng có được nhập ngày nhận hay server tự đặt? |
-| Application Command | Có cần truyền actor, branch hoặc policy context không? |
-| Domain Model | Ngày nhận có làm thay đổi trạng thái không? |
-| Persistence | Cột mới nullable hay cần backfill dữ liệu cũ? |
-| Query DTO | Trang lịch sử có cần ngày nhận không? |
-| ViewModel | Ngày hiển thị theo locale/timezone nào? |
-| API Response | Client cũ có bỏ qua field mới an toàn không? |
+| Form Model | Does the user enter the pickup date or does the server set it? |
+| Application Command | Must actor, branch, or policy context be passed? |
+| Domain Model | Does pickup date affect state transitions? |
+| Persistence | Is the new column nullable or does old data need backfilling? |
+| Query DTO | Does the history page need the pickup date? |
+| ViewModel | Which locale/timezone formats the date? |
+| API Response | Can legacy clients safely ignore the new field? |
 
-Một thay đổi không nhất thiết phải tạo class mới cho mọi tầng. Hãy tách khi hợp đồng, quyền sở hữu, vòng đời hoặc cách sử dụng khác nhau.
+A change does not necessarily require creating new classes at every layer. Split only when contracts, ownership, lifecycles, or usage differ.
 
-## 6. Bộ câu hỏi về trạng thái và vòng đời
+## 6. Questions on state and lifecycles
 
-Yêu cầu mới thường thêm một trạng thái, một hành động hoặc một ngoại lệ vào quy trình hiện tại. Trước khi sửa enum hay thêm boolean, hãy mô tả state machine.
+New requirements frequently add a state, action, or exception to an existing workflow. Before editing an enum or adding a boolean, map out the state machine.
 
-Hãy hỏi:
+Ask:
 
-- Các trạng thái hiện có là gì?
-- Trạng thái mới có ý nghĩa nghiệp vụ độc lập không?
-- Từ trạng thái nào được chuyển sang trạng thái nào?
-- Actor nào được phép thực hiện mỗi chuyển tiếp?
-- Điều kiện trước và sau chuyển tiếp là gì?
-- Có trạng thái kết thúc hay trạng thái có thể quay lại không?
-- Có timeout, expiration hoặc scheduled transition không?
-- Khi một tác vụ bị retry, chuyển tiếp có idempotent không?
-- Có dữ liệu lịch sử để giải thích ai đã thay đổi trạng thái và khi nào không?
-- Những luồng cũ có giả định chỉ tồn tại các trạng thái cũ không?
+- What are the existing states?
+- Does the new state carry independent business meaning?
+- Which transitions are valid from and to which states?
+- Which actor may perform each transition?
+- What are pre- and post-conditions for transitions?
+- Are there terminal states or reversible states?
+- Are there timeouts, expirations, or scheduled transitions?
+- If a task retries, is the transition idempotent?
+- Is history recorded to explain who changed state and when?
+- Do existing flows assume only the old states exist?
 
-Ví dụ một phiếu mượn có thể chuyển:
+Example loan state flow:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> RETURNED: Trả sách
-    ACTIVE --> OVERDUE: Quá hạn
-    OVERDUE --> RETURNED: Trả sách
+    ACTIVE --> RETURNED: Return book
+    ACTIVE --> OVERDUE: Overdue
+    OVERDUE --> RETURNED: Return book
     RETURNED --> [*]
 ~~~
 
-Nếu thêm trạng thái LOST, cần hỏi phiếu mượn chuyển sang LOST hay bản sao chuyển sang LOST? Đây là hai khái niệm khác nhau. Trạng thái cần được đặt trên đúng đối tượng có vòng đời tương ứng.
+If adding a LOST status, ask whether the loan becomes LOST or the book copy becomes LOST. Those are two different concepts. Place state on the object whose lifecycle it belongs to.
 
-Tránh lưu nhiều cờ boolean độc lập nếu chúng tạo ra tổ hợp không hợp lệ. Ví dụ isBorrowed=true và isLost=true có ý nghĩa gì? Một enum hoặc state machine thường diễn đạt rõ hơn khi các trạng thái loại trừ lẫn nhau.
+Avoid independent boolean flags if they permit invalid combinations. For example, what would isBorrowed=true and isLost=true mean? An enum or state machine usually expresses mutually exclusive states much more clearly.
 
-## 7. Bộ câu hỏi về bảo mật và quyền truy cập
+## 7. Questions on security and access control
 
-Mỗi yêu cầu mới cần được xem xét theo danh tính, quyền và phạm vi dữ liệu.
+Every new requirement must be examined for identity, permissions, and data scope.
 
-- Ai được phép gọi endpoint?
-- Người dùng có quyền với chính tài nguyên được gửi ID không?
-- Có kiểm tra quyền ở từng use case hay chỉ ẩn nút?
-- ID từ URL, form hoặc query có thể bị thay để đọc dữ liệu người khác không?
-- Có tenant/branch/owner boundary cần áp dụng trong query không?
-- Role mới có làm thay đổi quyền của các actor hiện có không?
-- Có dữ liệu nhạy cảm nào xuất hiện trong ViewModel, JSON, error message hoặc log không?
-- Form dựa trên session cookie có CSRF protection không?
-- Nội dung người dùng nhập có được output-encode khi render không?
-- Có giới hạn tốc độ, kích thước upload hoặc số lần thử không?
-- Audit log có ghi actor, target, action và kết quả mà không lộ bí mật không?
+- Who is allowed to call the endpoint?
+- Does the user have permission on the specific resource ID submitted?
+- Are permissions enforced per use case or only by hiding buttons?
+- Can URL, form, or query IDs be swapped to read others' data?
+- Are tenant/branch/owner boundaries enforced in queries?
+- Does a new role alter permissions of existing actors?
+- Does sensitive data appear in ViewModels, JSON, error messages, or logs?
+- Do session-cookie forms have CSRF protection?
+- Is user-entered content output-encoded when rendered?
+- Are rate limits, upload sizes, or attempt limits enforced?
+- Do audit logs capture actor, target, action, and outcome without leaking secrets?
 
-### 7.1. Phân biệt authentication và authorization
+### 7.1. Distinguishing authentication and authorization
 
-Authentication xác định ai đang gọi. Authorization xác định người đó có được phép thực hiện hành động trên tài nguyên cụ thể hay không.
+Authentication identifies who is calling. Authorization decides whether that caller may act on a specific resource.
 
-Ví dụ, thủ thư có thể được quyền tạo phiếu mượn cho độc giả tại chi nhánh của mình. Chỉ kiểm tra role LIBRARIAN có thể chưa đủ; cần kiểm tra chi nhánh, trạng thái độc giả và phạm vi bản sao. Quyền truy cập phải được xác minh ở server trong từng thao tác.
+For instance, a librarian may create loans for readers at their own branch. Checking only the LIBRARIAN role may be insufficient; branch scope, reader status, and copy availability also matter. Access permissions must be verified on the server for each operation.
 
-### 7.2. Những rủi ro thường bị bỏ qua
+### 7.2. Commonly overlooked risks
 
-| Rủi ro | Câu hỏi review |
+| Risk | Review question |
 |---|---|
-| IDOR | Đổi loanId trong URL có thể xem phiếu mượn người khác không? |
-| Mass assignment | Gửi thêm ownerId hoặc status có ghi đè được dữ liệu không? |
-| CSRF | POST có bị bảo vệ khi dùng session cookie không? |
-| XSS | Tên sách hoặc ghi chú do người dùng nhập có được encode không? |
-| Privilege escalation | Role mới có quyền rộng hơn yêu cầu không? |
-| Tenant leakage | Query có lọc đúng tenant/branch không? |
-| Log exposure | Token, cookie hoặc dữ liệu cá nhân có bị ghi không? |
+| IDOR | Does changing loanId in the URL reveal another user's loan? |
+| Mass assignment | Does sending extra ownerId or status overwrite data? |
+| CSRF | Are POSTs protected when using session cookies? |
+| XSS | Are user-entered book titles or notes output-encoded? |
+| Privilege escalation | Does a new role grant broader access than intended? |
+| Tenant leakage | Do queries filter properly by tenant/branch? |
+| Log exposure | Are tokens, cookies, or personal data written to logs? |
 
-## 8. Bộ câu hỏi về dữ liệu, transaction và migration
+## 8. Questions on data, transactions, and migrations
 
-Một yêu cầu thay đổi có thể tác động đến schema, dữ liệu cũ, truy vấn và tính nhất quán.
+A change can impact schemas, legacy data, queries, and consistency.
 
-- Có bảng/cột/quan hệ mới không?
-- Có thay đổi kiểu, nullability, enum hoặc constraint không?
-- Dữ liệu cũ được chuyển đổi hoặc backfill như thế nào?
-- Có thể triển khai phiên bản ứng dụng cũ và mới cùng lúc không?
-- Migration có khóa bảng lớn hoặc kéo dài không?
-- Có index cho query mới không?
-- Có N+1 query hoặc full table scan không?
-- Transaction bao quanh những thay đổi nào?
-- Nếu bước cuối thất bại, dữ liệu nào phải rollback?
-- Có tác dụng phụ bên ngoài transaction như email, SMS hoặc message broker không?
-- Có cần outbox, idempotency key hoặc retry policy không?
-- Có chiến lược backup/restore và rollback schema không?
+- Are there new tables, columns, or relationships?
+- Are types, nullability, enums, or constraints changing?
+- How is existing data migrated or backfilled?
+- Can old and new application versions run concurrently during rollout?
+- Will migrations lock large tables or run slowly?
+- Are indexes present for new queries?
+- Are there N+1 queries or full table scans?
+- Which changes are wrapped in a transaction?
+- If the final step fails, what must roll back?
+- Are there external side effects outside the transaction such as email, SMS, or brokers?
+- Are outbox, idempotency keys, or retry policies needed?
+- Are there backup/restore and schema rollback plans?
 
-### 8.1. Expand/contract cho thay đổi schema
+### 8.1. Expand/contract for schema changes
 
-Khi nhiều phiên bản ứng dụng cùng chạy trong quá trình deploy, migration phá vỡ tương thích có thể làm phiên bản cũ lỗi.
+When multiple application versions run simultaneously during deployment, breaking migrations can crash the older version.
 
-Một chiến lược thường dùng:
+A common strategy:
 
-1. **Expand:** thêm cột hoặc bảng mới theo cách tương thích; chưa xóa cấu trúc cũ.
-2. **Deploy:** triển khai code có thể đọc/ghi theo cách tương thích với schema cũ và mới.
-3. **Backfill:** chuyển dữ liệu cũ theo batch có thể retry.
-4. **Switch:** chuyển dần đọc sang trường mới và xác minh.
-5. **Contract:** chỉ xóa trường/cấu trúc cũ sau khi không còn phiên bản hoặc consumer sử dụng.
+1. **Expand:** add new columns or tables compatibly; do not drop old structures yet.
+2. **Deploy:** ship code reading/writing compatibly with both old and new schemas.
+3. **Backfill:** migrate old data in retryable batches.
+4. **Switch:** shift reads to new fields and verify.
+5. **Contract:** drop old fields/structures only after old versions and consumers are gone.
 
-Không phải mọi migration cần đủ năm giai đoạn. Với thay đổi nhỏ và ứng dụng có downtime được kiểm soát, có thể đơn giản hơn. Review cần căn cứ vào chiến lược deploy thực tế.
+Not every migration needs all five phases. Small changes with controlled downtime can be simpler. Base reviews on the real deployment strategy.
 
-### 8.2. Transaction và tác dụng phụ
+### 8.2. Transactions and side effects
 
-Nếu một use case cập nhật database rồi gửi email ngay trong transaction, email có thể đã được gửi dù transaction rollback. Nếu gửi email trước commit, người nhận có thể được thông báo về một thao tác chưa tồn tại.
+If a use case updates the database and immediately sends an email mid-transaction, the email may go out even if the transaction rolls back. If sent before commit, recipients can be notified of an operation that never persisted.
 
-Hãy hỏi:
+Ask:
 
-- Thông báo có bắt buộc được gửi đúng một lần hay ít nhất một lần?
-- Có thể gửi sau commit không?
-- Nếu worker retry, có gửi trùng không?
-- Có cần transactional outbox để lưu sự kiện cùng transaction không?
-- Consumer có idempotent không?
-- Có dead-letter queue và cơ chế replay không?
+- Must notifications be delivered exactly-once or at-least-once?
+- Can they be sent after commit?
+- If a worker retries, will it send duplicates?
+- Is a transactional outbox needed to save events in the same transaction?
+- Are consumers idempotent?
+- Are there dead-letter queues and replay mechanisms?
 
-Transactional outbox là một lựa chọn khi cần đồng bộ ghi database với ý định phát sự kiện. Nó không tự bảo đảm consumer chỉ xử lý một lần; consumer vẫn cần xử lý trùng lặp an toàn.
+A transactional outbox is an option when database writes must stay atomic with intent to publish events. It does not automatically guarantee once-only consumer processing; consumers still need safe deduplication.
 
-## 9. Bộ câu hỏi về lỗi và hợp đồng HTTP
+## 9. Questions on errors and HTTP contracts
 
-Thay đổi mới thường thêm nhánh lỗi. Cần xem lỗi được phát hiện ở đâu và biểu diễn thế nào.
+New changes usually introduce new failure paths. Check where errors are caught and how they are surfaced.
 
-| Loại lỗi | Ví dụ | Câu hỏi review |
+| Error type | Example | Review question |
 |---|---|---|
-| Binding | UUID sai định dạng | Có chỉ rõ lỗi trường và giữ input phù hợp không? |
-| Input validation | Tiêu đề rỗng | Form/API trả lỗi theo hợp đồng nào? |
-| Business rule | Bản sao không khả dụng | Có mã lỗi và thông báo phù hợp không? |
-| Authorization | Không có quyền trên phiếu mượn | Có trả response an toàn, không tiết lộ dữ liệu không? |
-| Not found | Sách không tồn tại | Có nhất quán với chính sách che giấu tài nguyên không? |
-| Conflict | Trạng thái đã thay đổi | Có dùng status phù hợp và hướng dẫn retry không? |
-| Infrastructure | Database timeout | Có log/trace nội bộ và response an toàn không? |
+| Binding | Malformed UUID | Are field errors pinpointed and safe input preserved? |
+| Input validation | Blank title | Which error contract do form/API follow? |
+| Business rule | Copy unavailable | Are error codes and messages appropriate? |
+| Authorization | No permission on loan | Does the response stay safe without leaking existence? |
+| Not found | Book does not exist | Is it consistent with resource-hiding policy? |
+| Conflict | State already changed | Are status codes and retry guidance clear? |
+| Infrastructure | Database timeout | Are internal logs/traces captured and responses safe? |
 
-Hãy hỏi thêm:
+Ask further:
 
-- HTML form nên render lại hay redirect?
-- Có dùng Post/Redirect/Get để tránh submit lại khi refresh không?
-- Validation error có giữ lại giá trị người dùng nhập không?
-- Dữ liệu phụ của trang có được nạp lại khi render lỗi không?
-- API error có schema ổn định như Problem Details hoặc error DTO không?
-- Retry có thể tạo thao tác trùng không?
-- Exception nào được xem là nghiệp vụ dự kiến, exception nào là lỗi hệ thống?
-- Stack trace và SQL có bị đưa ra response không?
+- Should HTML forms re-render or redirect?
+- Is Post/Redirect/Get used to prevent duplicate submits on refresh?
+- Do validation errors retain user-entered values?
+- Is auxiliary page data reloaded when rendering errors?
+- Do API errors follow a stable schema such as Problem Details or error DTOs?
+- Can retries cause duplicate operations?
+- Which exceptions count as expected business errors vs. system faults?
+- Are stack traces and SQL kept out of responses?
 
-Không nên bắt mọi exception thành cùng một response. Lỗi nghiệp vụ đã biết cần được ánh xạ rõ; lỗi không dự kiến cần được log và xử lý ở error boundary chung.
+Do not catch all exceptions into a single generic response. Known business errors should be mapped explicitly; unexpected errors should be logged and handled at a shared error boundary.
 
-## 10. Bộ câu hỏi về hiệu năng và khả năng mở rộng
+## 10. Questions on performance and scalability
 
-Một thay đổi có thể làm một trang chậm đi dù số dòng code tăng rất ít.
+A change can degrade page latency even with very few added lines of code.
 
-- Query mới có cần index không?
-- Controller hoặc View có gây N+1 query không?
-- Có tải toàn bộ danh sách thay vì phân trang không?
-- Filter/sort có được thực thi ở database hay trong bộ nhớ?
-- Kích thước Page Model/Response DTO có tăng đáng kể không?
-- Có thể cache dữ liệu nào và invalidation dựa trên sự kiện gì?
-- Cache có phân tách theo người dùng/tenant không?
-- Có cần rate limit cho endpoint đắt tiền?
-- Công việc dài có nên chuyển sang background job không?
-- Lock có giữ quá lâu trong transaction không?
-- Có metric để phát hiện lock wait, timeout và queue backlog không?
+- Do new queries need indexes?
+- Do Controllers or Views introduce N+1 queries?
+- Are full lists loaded instead of paginated?
+- Are filtering/sorting executed in the database or in memory?
+- Does Page Model/Response DTO size grow significantly?
+- What data can be cached and which events invalidate it?
+- Are caches partitioned by user/tenant?
+- Do expensive endpoints need rate limits?
+- Should long-running tasks move to background jobs?
+- Are locks held too long inside transactions?
+- Are metrics in place to detect lock waits, timeouts, and queue backlogs?
 
-Nếu thêm tìm kiếm sách theo nhiều tiêu chí, hãy kiểm tra query plan với dữ liệu có quy mô thực tế. Một truy vấn đúng trên vài chục bản ghi có thể rất chậm khi có hàng triệu bản ghi.
+When adding multi-criteria book search, inspect query plans against realistically sized data. A query that feels instant on dozens of rows can crawl on millions.
 
-Nếu chuyển thao tác sang bất đồng bộ, hãy làm rõ response trả về ngay, trạng thái job, polling/callback, retry và cách người dùng biết thao tác hoàn tất hay thất bại.
+If shifting work to async, clarify immediate responses, job states, polling/callbacks, retries, and how users learn whether jobs succeeded or failed.
 
-## 11. Bộ câu hỏi về kiểm thử và bằng chứng
+## 11. Questions on testing and evidence
 
-Một design review không nên dừng ở “đã có test”. Cần hỏi test nào chứng minh ranh giới nào.
+A design review should not stop at "tests exist." Ask which tests prove which boundaries.
 
-| Phạm vi | Bằng chứng cần xem |
+| Scope | Evidence to inspect |
 |---|---|
-| Domain unit test | Bất biến và chuyển trạng thái hợp lệ/không hợp lệ |
-| Application test | Điều phối use case, transaction boundary và nhánh lỗi |
-| Controller/MVC test | Routing, binding, validation, principal, redirect/response |
-| View test | Dữ liệu và trạng thái hiển thị quan trọng |
-| Repository integration test | Query, mapping, constraint và lock trên database phù hợp |
-| Security test | Không truy cập chéo người dùng/tenant; CSRF và role |
-| Concurrency test | Các request tranh chấp vẫn giữ bất biến |
-| Contract test | Client và API tương thích |
-| Migration test | Schema mới và backfill dữ liệu cũ |
-| End-to-end test | Luồng quan trọng từ request đến kết quả quan sát được |
+| Domain unit tests | Invariants and valid/invalid state transitions |
+| Application tests | Use-case orchestration, transaction boundaries, and error paths |
+| Controller/MVC tests | Routing, binding, validation, principals, redirects/responses |
+| View tests | Key rendered data and UI states |
+| Repository integration tests | Queries, mappings, constraints, and locks against real database |
+| Security tests | No cross-user/cross-tenant access; CSRF and roles |
+| Concurrency tests | Contending requests preserve invariants |
+| Contract tests | Client and API compatibility |
+| Migration tests | New schema and legacy data backfill |
+| End-to-end tests | Critical paths from request to observable outcome |
 
-Hãy hỏi:
+Ask:
 
-- Test có kiểm tra hành vi hay chỉ kiểm tra lời gọi mock?
-- Có test trường hợp dữ liệu cũ không?
-- Có test actor không có quyền không?
-- Có test retry và request trùng không?
-- Test transaction có vô tình chạy trong transaction bao ngoài không?
-- Concurrency test có chạy trên database gần production không?
-- Có test migration từ phiên bản schema đang được triển khai không?
-- Có test regression cho endpoint và View hiện có bị ảnh hưởng không?
+- Do tests verify behavior or only mock invocations?
+- Are legacy data cases tested?
+- Are unauthorized actors tested?
+- Are retries and duplicate requests tested?
+- Do transaction tests accidentally run inside an outer test transaction?
+- Do concurrency tests run on a production-like database?
+- Are migrations tested from the currently deployed schema version?
+- Are regression tests run for affected existing endpoints and Views?
 
-Không cần test mọi chi tiết nội bộ. Ưu tiên hành vi công khai, bất biến, hợp đồng và các ranh giới có rủi ro.
+Not every internal detail needs testing. Prioritize public behavior, invariants, contracts, and risky boundaries.
 
-## 12. Bộ câu hỏi về triển khai và vận hành
+## 12. Questions on deployment and operations
 
-Thiết kế chưa hoàn chỉnh nếu nhóm không biết triển khai, theo dõi và khôi phục khi có sự cố.
+A design is incomplete if the team does not know how to deploy, monitor, and recover from incidents.
 
-- Thay đổi có cần feature flag không?
-- Có thể deploy code trước schema hoặc ngược lại không?
-- Có cần rollout theo tenant, branch hoặc nhóm người dùng không?
-- Metric nào cho biết tính năng đang hoạt động đúng?
-- Log có correlation ID để truy vết không?
-- Có cảnh báo cho lỗi hoặc backlog quan trọng không?
-- Có thể tắt tính năng mà không làm hỏng dữ liệu đã tạo không?
-- Nếu rollback ứng dụng, schema có còn tương thích không?
-- Dữ liệu đã được ghi theo format mới có đọc được bằng phiên bản cũ không?
-- Có runbook xử lý lỗi migration, queue hoặc transaction không?
+- Does the change need a feature flag?
+- Can code deploy before schema or vice versa?
+- Is gradual rollout by tenant, branch, or user group needed?
+- Which metrics show the feature is healthy?
+- Do logs carry correlation IDs for tracing?
+- Are alerts configured for critical errors or backlogs?
+- Can the feature be turned off without corrupting created data?
+- If the application rolls back, does the schema remain compatible?
+- Can older app versions read data written in the new format?
+- Are runbooks ready for migration, queue, or transaction failures?
 
-Feature flag có ích khi cần bật dần hoặc tắt nhanh một chức năng. Nhưng flag không thay thế migration tương thích và không nên tồn tại vô thời hạn mà không có owner và kế hoạch loại bỏ.
+Feature flags help with progressive rollouts or quick shutoffs. However, flags do not replace compatible migrations and should not live forever without an owner and cleanup plan.
 
-## 13. Tình huống review mẫu: thêm hàng đợi đặt trước sách
+## 13. Sample review scenario: adding a book reservation queue
 
-Xét yêu cầu:
+Consider this requirement:
 
-> Khi tất cả bản sao của một đầu sách đang được mượn, độc giả có thể đặt trước. Khi có bản sao được trả, hệ thống phân bổ cho người đứng đầu hàng đợi. Người nhận có 48 giờ để đến lấy.
+> When all copies of a title are on loan, readers may place a reservation. When a copy is returned, the system allocates it to the reader at the head of the queue. The recipient has 48 hours to pick it up.
 
-Một review cần đi xa hơn việc thêm nút và một bảng Reservation.
+A review must look beyond adding a button and a Reservation table.
 
-### 13.1. Câu hỏi làm rõ trước khi thiết kế
+### 13.1. Clarifying questions before designing
 
-- Hàng đợi được tạo theo đầu sách, từng ấn bản, từng chi nhánh hay từng bản sao?
-- Độc giả có thể đặt trước nếu vẫn còn một bản sao ở chi nhánh khác không?
-- Có giới hạn số đặt trước đang chờ trên mỗi độc giả không?
-- Độc giả có thể có nhiều yêu cầu cho cùng một đầu sách không?
-- Nhân viên có thể đặt trước thay độc giả không?
-- Người đứng đầu hàng đợi được xác định theo thời điểm tạo hay có ưu tiên theo loại độc giả?
-- Thời hạn 48 giờ bắt đầu từ lúc phân bổ hay lúc thông báo được gửi thành công?
-- Nếu người đứng đầu không đến lấy, hệ thống chuyển cho người tiếp theo như thế nào?
-- Độc giả có thể hủy khi đã được phân bổ không?
-- Ngày nghỉ hoặc giờ đóng cửa có làm thay đổi thời hạn không?
+- Is the queue per title, per edition, per branch, or per copy?
+- Can readers reserve if a copy is still available at another branch?
+- Is there a limit on pending reservations per reader?
+- Can a reader hold multiple requests for the same title?
+- Can staff place reservations on behalf of readers?
+- Is queue order strictly FIFO by creation time or prioritized by reader tier?
+- Does the 48-hour window start at allocation or when the notification succeeds?
+- If the head reader misses pickup, how does allocation advance to the next person?
+- Can readers cancel after a copy has been allocated?
+- Do holidays or closed days adjust deadlines?
 
-Nếu chưa trả lời các câu hỏi này, việc chọn schema và state machine còn dựa trên giả định.
+Until these are answered, schemas and state machines rest on guesswork.
 
-### 13.2. Câu hỏi về domain và state machine
+### 13.2. Questions on domain and state machine
 
-Một Reservation có thể có các trạng thái:
+A Reservation might have these states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> WAITING
-    WAITING --> READY_FOR_PICKUP: Được phân bổ bản sao
-    WAITING --> CANCELLED: Độc giả hủy
-    READY_FOR_PICKUP --> FULFILLED: Nhận sách
-    READY_FOR_PICKUP --> EXPIRED: Hết hạn
-    READY_FOR_PICKUP --> CANCELLED: Hủy theo chính sách
+    WAITING --> READY_FOR_PICKUP: Copy allocated
+    WAITING --> CANCELLED: Reader cancels
+    READY_FOR_PICKUP --> FULFILLED: Book picked up
+    READY_FOR_PICKUP --> EXPIRED: Deadline expired
+    READY_FOR_PICKUP --> CANCELLED: Cancelled per policy
     FULFILLED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Các câu hỏi:
+Questions:
 
-- READY_FOR_PICKUP có giữ copyId cụ thể không?
-- Khi phân bổ, BookCopy chuyển sang trạng thái nào?
-- Reservation và Loan có được tạo cùng lúc hay Loan chỉ tạo khi độc giả nhận sách?
-- Khi hết hạn, bản sao được trả lại hàng đợi ra sao?
-- Có cần lưu thời điểm vào hàng đợi, phân bổ, thông báo và hết hạn không?
-- Một reservation có thể được phân bổ lại không, hay cần tạo record mới?
-- Có audit history để giải thích thứ tự hàng đợi không?
+- Does READY_FOR_PICKUP hold a specific copyId?
+- When allocated, what state does BookCopy transition to?
+- Are Reservation and Loan created together, or is Loan created only on pickup?
+- Upon expiration, how is the copy released back to the queue?
+- Must timestamps be recorded for enqueue, allocation, notification, and expiration?
+- Can a reservation be re-allocated, or must a new record be created?
+- Is there audit history to explain queue ordering?
 
-Không nên để View tự suy ra trạng thái từ việc copyId có null hay không. Trạng thái cần có ý nghĩa nghiệp vụ rõ và được bảo vệ trong use case/domain.
+Do not let the View infer status from whether copyId is null. States need clear business meaning enforced in use cases/domain.
 
-### 13.3. Câu hỏi về transaction và concurrency
+### 13.3. Questions on transactions and concurrency
 
-- Hai bản sao được trả gần như cùng lúc thì hàng đợi được cập nhật ra sao?
-- Hai worker có thể cùng phân bổ một bản sao cho hai reservation không?
-- Hai request có thể tạo hai reservation đang chờ cho cùng một member và book không?
-- Lock được lấy theo thứ tự nào?
-- Có unique constraint bảo vệ điều kiện “một reservation đang chờ cho một member và book” không?
-- Nếu notification thất bại sau khi phân bổ, reservation có còn READY_FOR_PICKUP không?
-- Worker hết hạn có thể chạy lặp lại an toàn không?
-- Có cần optimistic version hoặc pessimistic lock trên hàng đợi không?
+- If two copies return nearly simultaneously, how is the queue updated?
+- Can two workers allocate the same copy to two reservations?
+- Can two requests create two pending reservations for the same member and book?
+- In what order are locks acquired?
+- Is there a unique constraint enforcing "one active reservation per member and book"?
+- If notification fails after allocation, does the reservation stay READY_FOR_PICKUP?
+- Can expiration workers rerun idempotently?
+- Is optimistic versioning or pessimistic locking needed on the queue?
 
-Một transaction phân bổ có thể cần khóa bản sao, chọn reservation đầu tiên hợp lệ, chuyển reservation sang READY_FOR_PICKUP và gắn copyId. Notification được phát sau commit qua outbox hoặc cơ chế tương đương. Cần xác định database isolation và constraint thực tế; chỉ kiểm tra danh sách trong bộ nhớ không bảo vệ được hai worker đồng thời.
+An allocation transaction may need to lock the copy, pick the first eligible reservation, transition it to READY_FOR_PICKUP, and bind copyId. Notifications emit post-commit via an outbox or equivalent mechanism. Verify real database isolation and constraints; in-memory list checks cannot protect concurrent workers.
 
-### 13.4. Câu hỏi về MVC và hợp đồng
+### 13.4. Questions on MVC and contracts
 
-- Form chỉ cần bookId hay người dùng được chọn chi nhánh?
-- MemberId lấy từ principal hay được nhân viên truyền theo use case riêng?
-- Trang sách hiển thị số người đang chờ hay vị trí chính xác của độc giả?
-- Có lộ thông tin cá nhân của người khác trong hàng đợi không?
-- API có trả trạng thái WAITING và READY_FOR_PICKUP không?
-- Client cũ xử lý enum mới như thế nào?
-- Validation error và business conflict được hiển thị ra sao?
-- Có trang quản lý reservation cho nhân viên hay chỉ có thao tác phía độc giả?
+- Does the form take only bookId or let users choose a branch?
+- Does memberId come from the principal, or can staff pass it via a separate use case?
+- Does the book page show total waiters or the reader's exact queue position?
+- Is other people's personal info leaked via the queue?
+- Does the API expose WAITING and READY_FOR_PICKUP statuses?
+- How do existing clients handle new enum values?
+- How are validation errors and business conflicts displayed?
+- Is there a staff management page for reservations or only reader actions?
 
-### 13.5. Bằng chứng cần có trước khi duyệt
+### 13.5. Required evidence before approval
 
-- State transition test cho Reservation.
-- Test quyền đặt trước và hủy.
-- Test không tạo reservation trùng.
-- Integration test cho phân bổ và hết hạn.
-- Concurrency test cho hai worker cùng xử lý một bản sao.
-- Test notification chỉ được phát sau commit và consumer xử lý trùng an toàn.
-- Migration/backfill test nếu thêm bảng hoặc trạng thái.
-- MVC test cho form, principal, lỗi và ViewModel.
-- Metric cho số reservation chờ, số reservation hết hạn và thời gian chờ.
+- State transition tests for Reservation.
+- Permission tests for reserving and cancelling.
+- Tests preventing duplicate reservations.
+- Integration tests for allocation and expiration.
+- Concurrency tests for two workers handling one copy simultaneously.
+- Tests proving notifications emit only post-commit and consumers deduplicate safely.
+- Migration/backfill tests if adding tables or statuses.
+- MVC tests for forms, principals, errors, and ViewModels.
+- Metrics for waiting counts, expired reservations, and wait times.
 
-Từ một yêu cầu giao diện, review đã phát hiện các quyết định domain, dữ liệu, transaction, bảo mật và vận hành cần thống nhất.
+From one UI request, the review uncovered domain, data, transaction, security, and operational decisions requiring alignment.
 
-## 14. Một số tình huống thay đổi khác và câu hỏi trọng tâm
+## 14. Other change scenarios and focus questions
 
-| Yêu cầu thay đổi | Câu hỏi trọng tâm |
+| Change request | Focus questions |
 |---|---|
-| Thêm trường ISBN vào form sách | Trường này là input hay dữ liệu chỉ đọc? Có unique constraint và backfill không? |
-| Thêm role thủ thư | Quyền được áp dụng trên mọi endpoint và tài nguyên hay chỉ ẩn nút? |
-| Thêm trạng thái LOST | Đặt trạng thái trên BookCopy hay Loan? Chuyển tiếp nào hợp lệ? |
-| Thêm bộ lọc tìm kiếm | Query có index, phân trang và sort ổn định không? |
-| Mở REST API cho use case hiện tại | API có gọi cùng application use case và có contract riêng không? |
-| Gửi email sau khi mượn | Email gửi sau commit thế nào, retry và chống gửi trùng ra sao? |
-| Hỗ trợ nhiều chi nhánh | Tenant/branch được lấy từ đâu và query có giới hạn phạm vi không? |
-| Chuyển báo cáo sang background job | Trạng thái job, retry, timeout và quyền tải file được quản lý thế nào? |
-| Đổi cách tính hạn trả | Timezone, ngày nghỉ, dữ liệu lịch sử và policy version được xử lý ra sao? |
-| Xóa đầu sách | Có bản sao/phiếu mượn tham chiếu không? Xóa mềm hay archive? |
+| Add ISBN field to book form | Is it editable input or read-only? Are unique constraints and backfill needed? |
+| Add librarian role | Are permissions enforced across all endpoints and resources, or only hidden buttons? |
+| Add LOST status | Does status live on BookCopy or Loan? Which transitions are valid? |
+| Add search filters | Do queries have indexes, pagination, and deterministic sorting? |
+| Expose REST API for existing use case | Does the API invoke the same application use case with its own contract? |
+| Send email after borrowing | How are post-commit delivery, retries, and deduplication handled? |
+| Support multiple branches | Where does tenant/branch come from, and do queries scope by it? |
+| Move report to background job | How are job status, retries, timeouts, and download permissions managed? |
+| Change due-date calculation | How are timezones, holidays, historical loans, and policy versions handled? |
+| Delete book title | Are copies/loans referencing it? Soft delete or archive? |
 
-Bảng này là điểm bắt đầu. Với mỗi thay đổi, cần hỏi thêm về actor, trạng thái, hợp đồng, dữ liệu cũ, lỗi và bằng chứng kiểm thử.
+This table is a starting point. For each change, probe actors, states, contracts, legacy data, errors, and test evidence.
 
-## 15. So sánh các phương án thiết kế trước khi quyết định
+## 15. Comparing design alternatives before deciding
 
-Không phải mọi yêu cầu đều có một giải pháp duy nhất. Review nên làm rõ trade-off và lý do chọn.
+Not every request has a single right solution. Reviews should clarify trade-offs and selection rationale.
 
-| Phương án | Khi có thể phù hợp | Rủi ro cần hỏi |
+| Option | When it may fit | Risks to ask about |
 |---|---|---|
-| Thêm nhánh vào Controller hiện tại | Một biến thể HTTP nhỏ, không thêm quy tắc dùng chung | Controller có phình và lặp logic không? |
-| Tách Application Service | Use case có transaction hoặc được nhiều adapter gọi | Service có thực sự sở hữu một hành vi hay chỉ chuyển tiếp? |
-| Dùng Form DTO riêng | Input có quyền ghi khác entity hoặc có validation riêng | Mapping có rõ và được test không? |
-| Dùng ViewModel riêng | View cần dữ liệu format/derived state | Có tạo mapping dư thừa hoặc state trùng lặp không? |
-| Dùng optimistic locking | Xung đột ít, có thể xử lý retry/conflict | Client có nhận biết dữ liệu đã thay đổi không? |
-| Dùng pessimistic locking | Tranh chấp cao hoặc cần tuần tự hóa thao tác | Lock wait, deadlock và thời gian transaction ra sao? |
-| Gửi message bất đồng bộ | Tác vụ không cần hoàn thành trong request | Retry, idempotency và quan sát backlog thế nào? |
-| Thực hiện đồng bộ | Tác vụ nhanh và cần kết quả ngay | Request latency và rollback khi downstream lỗi ra sao? |
+| Add branch to existing Controller | Minor HTTP variation, no new shared rules | Is Controller bloating or duplicating logic? |
+| Extract Application Service | Use case has transactions or multiple adapters | Does the service own behavior or just forward calls? |
+| Separate Form DTO | Input write scope differs from entity or has distinct validation | Is mapping clear and tested? |
+| Separate ViewModel | View needs formatted/derived state | Does it create redundant mapping or duplicate state? |
+| Optimistic locking | Low contention, conflicts/retries manageable | Does the client recognize stale data? |
+| Pessimistic locking | High contention or strict serialization needed | What are lock waits, deadlocks, and transaction times? |
+| Asynchronous messaging | Work does not need to finish inside the request | How are retries, idempotency, and backlogs observed? |
+| Synchronous execution | Fast work needing immediate results | How are latency and rollback handled on downstream failure? |
 
-Một quyết định tốt ghi rõ vì sao phương án được chọn phù hợp với tải, độ phức tạp và yêu cầu vận hành hiện tại. Tránh chọn pattern chỉ vì nó phổ biến.
+A good decision explains why the chosen option fits current load, complexity, and operational needs. Avoid choosing patterns solely out of popularity.
 
-## 16. Cách phân loại phát hiện trong design review
+## 16. Classifying findings in design reviews
 
-Để review có thể hành động, hãy phân loại phát hiện:
+To make reviews actionable, classify findings:
 
-- **Blocker:** Thiết kế vi phạm bất biến, quyền truy cập, tính toàn vẹn dữ liệu hoặc không đáp ứng tiêu chí bắt buộc.
-- **High risk:** Có khả năng gây lỗi production đáng kể, mất dữ liệu, downtime hoặc phá vỡ client.
-- **Follow-up:** Có thể triển khai an toàn nhưng cần ghi nhận việc cải thiện hoặc đo lường.
-- **Suggestion:** Cải thiện readability, naming hoặc cấu trúc mà không chặn thay đổi.
+- **Blocker:** Design violates invariants, access controls, data integrity, or fails mandatory criteria.
+- **High risk:** Likely to cause significant production bugs, data loss, downtime, or client breakage.
+- **Follow-up:** Safe to ship, but tracks needed improvements or measurements.
+- **Suggestion:** Improves readability, naming, or structure without blocking the change.
 
-Ví dụ:
+Examples:
 
-| Phát hiện | Mức | Lý do |
+| Finding | Level | Reason |
 |---|---|---|
-| Controller nhận memberId tùy ý từ form và không kiểm tra quyền | Blocker | Có thể thao tác dưới danh tính người khác |
-| Hai worker có thể phân bổ cùng một bản sao | Blocker | Vi phạm bất biến tồn kho |
-| Migration xóa cột cũ cùng lúc code mới deploy | High risk | Phiên bản cũ có thể lỗi khi rollout |
-| Query trang lịch sử chưa có index nhưng tải hiện tại nhỏ | Follow-up | Cần đo với dữ liệu thực tế |
-| Tên method chưa thể hiện rõ nghiệp vụ | Suggestion | Khó đọc nhưng không làm sai hành vi |
+| Controller accepts arbitrary memberId from form without permission check | Blocker | Enables acting under someone else's identity |
+| Two workers can allocate the same copy | Blocker | Violates inventory invariant |
+| Migration drops old column simultaneously with deploying new code | High risk | Older instances can fail during rollout |
+| History query lacks an index, though current load is tiny | Follow-up | Needs measurement with realistic data |
+| Method name does not clearly convey business intent | Suggestion | Harder to read, though behavior stays correct |
 
-Mức độ cần dựa trên tác động, khả năng xảy ra và phạm vi ảnh hưởng. Không biến mọi sở thích về code style thành blocker.
+Severity must reflect impact, likelihood, and blast radius. Do not turn personal code-style preferences into blockers.
 
-## 17. Mẫu ghi nhận một quyết định review
+## 17. Template for recording review decisions
 
-Có thể dùng mẫu ngắn sau trong pull request hoặc tài liệu thiết kế:
+You can use this brief template in pull requests or design docs:
 
 ~~~text
 Change request:
-- Mã/tên:
-- Actor và hành vi mới:
-- Tiêu chí chấp nhận:
-- Hành vi hiện tại phải giữ:
+- ID/name:
+- Actor and new behavior:
+- Acceptance criteria:
+- Existing behaviors to preserve:
 
 Affected flow:
 - Route/Controller:
@@ -601,61 +601,61 @@ Risks and evidence:
 - Owner and follow-up date:
 ~~~
 
-Mẫu này giúp người viết và reviewer nói về cùng một phạm vi. Không cần điền mọi dòng nếu thay đổi nhỏ; hãy đánh dấu “không áp dụng” khi đã xem xét và có lý do.
+This template keeps authors and reviewers aligned on scope. Skip filling every line for tiny changes; mark "not applicable" with rationale where evaluated.
 
-## 18. Checklist ngắn trước khi chấp nhận thay đổi
+## 18. Short pre-approval checklist
 
-### Yêu cầu và phạm vi
-- [ ] Actor, hành vi và tiêu chí chấp nhận đã rõ.
-- [ ] Trường hợp biên, lỗi và yêu cầu chất lượng đã được xác định.
-- [ ] Giả định chưa được xác nhận đã có owner.
+### Requirements and scope
+- [ ] Actors, behaviors, and acceptance criteria are clear.
+- [ ] Edge cases, errors, and quality requirements are defined.
+- [ ] Unconfirmed assumptions have owners.
 
-### Kiến trúc MVC
-- [ ] Route và HTTP method phù hợp.
-- [ ] Controller giữ trách nhiệm HTTP.
-- [ ] Application/domain bảo vệ use case và bất biến.
-- [ ] View nhận dữ liệu trình bày phù hợp.
-- [ ] Không có dependency ngược từ domain sang HTTP/View.
+### MVC architecture
+- [ ] Routes and HTTP methods are appropriate.
+- [ ] Controller keeps HTTP responsibilities.
+- [ ] Application/domain enforce use cases and invariants.
+- [ ] View receives appropriate presentation data.
+- [ ] No reverse dependencies from domain to HTTP/View.
 
-### Hợp đồng và dữ liệu
-- [ ] Input chỉ chứa trường client được phép gửi.
-- [ ] Response không lộ entity hoặc dữ liệu nội bộ.
-- [ ] Tương thích client/API đã được xem xét.
-- [ ] Migration, backfill, index và constraint đã được đánh giá.
-- [ ] Transaction và concurrency có chiến lược rõ.
+### Contracts and data
+- [ ] Inputs contain only client-permitted fields.
+- [ ] Responses do not expose entities or internal data.
+- [ ] Client/API compatibility has been evaluated.
+- [ ] Migrations, backfills, indexes, and constraints have been assessed.
+- [ ] Transactions and concurrency have clear strategies.
 
-### Bảo mật và lỗi
-- [ ] Authentication và authorization được kiểm tra ở server.
-- [ ] CSRF/XSS/IDOR/mass assignment đã được xem xét.
-- [ ] Lỗi validation, business và infrastructure có response phù hợp.
-- [ ] Log không chứa bí mật hoặc dữ liệu không cần thiết.
+### Security and errors
+- [ ] Authentication and authorization are checked on the server.
+- [ ] CSRF/XSS/IDOR/mass assignment have been reviewed.
+- [ ] Validation, business, and infrastructure errors have proper responses.
+- [ ] Logs exclude secrets and unnecessary data.
 
-### Kiểm thử và vận hành
-- [ ] Có test cho bất biến và use case.
-- [ ] Có MVC/security test cho endpoint thay đổi.
-- [ ] Có integration/concurrency test khi dữ liệu tranh chấp.
-- [ ] Có migration và regression test phù hợp.
-- [ ] Có metric/log/trace và phương án rollout/rollback cần thiết.
+### Testing and operations
+- [ ] Tests cover invariants and use cases.
+- [ ] MVC/security tests cover modified endpoints.
+- [ ] Integration/concurrency tests cover contended data.
+- [ ] Migration and regression tests are in place.
+- [ ] Needed metrics/logs/traces and rollout/rollback plans exist.
 
-Checklist không phải thủ tục ký duyệt máy móc. Mỗi mục cần một kết luận dựa trên rủi ro thực tế của thay đổi.
+Checklists are not rubber-stamp formalities. Each item needs a conclusion grounded in the change's actual risk.
 
-## 19. Những phản biện không hữu ích
+## 19. Unhelpful challenges
 
-Một số nhận xét nghe có vẻ nghiêm khắc nhưng không giúp cải thiện thiết kế:
+Some comments sound strict yet do not improve the design:
 
-- “Controller phải dưới 20 dòng.” Độ dài không chứng minh trách nhiệm đã đúng.
-- “Mọi entity phải có Repository.” Abstraction cần xuất phát từ nhu cầu truy cập dữ liệu và ranh giới.
-- “Phải dùng CQRS cho mọi màn hình.” Read/write separation có chi phí; chỉ dùng khi khác biệt đủ lớn.
-- “Không được có logic trong Model.” Domain behavior thường cần nằm gần trạng thái mà nó bảo vệ.
-- “Chỉ cần unit test.” Các vấn đề SQL, transaction, security filter và concurrency cần test đúng môi trường.
-- “Đã ẩn nút nên người dùng không thể gọi.” Client có thể gửi HTTP request trực tiếp.
-- “Migration chạy được trên máy tôi.” Cần xét dữ liệu lớn, khóa, phiên bản đang chạy và rollback.
-- “Mock repository trả đúng kết quả nên query đúng.” Mock không chạy SQL, constraint hoặc lock.
+- "Controllers must stay under 20 lines." Line count does not prove sound responsibility.
+- "Every entity needs a Repository." Abstractions should stem from data access needs and boundaries.
+- "Every screen must use CQRS." Read/write separation carries cost; use it when divergence warrants it.
+- "No logic allowed in Models." Domain behavior often belongs right next to the state it protects.
+- "Unit tests are enough." SQL, transactions, security filters, and concurrency need environment-accurate tests.
+- "The button is hidden so users can't call it." Clients can issue direct HTTP requests.
+- "Migration ran on my machine." Consider large data, locks, concurrent versions, and rollbacks.
+- "Mock repository returned right results so the query works." Mocks do not run SQL, constraints, or locks.
 
-Phản biện tốt phải chỉ ra tình huống có thể thất bại, tầng chịu trách nhiệm, tác động và bằng chứng để xác minh.
+Good challenges pinpoint failure scenarios, responsible layers, impacts, and verification evidence.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Câu hỏi phản biện trong design review cần bắt đầu từ yêu cầu thay đổi và lần theo toàn bộ luồng MVC. Hãy làm rõ actor, tiêu chí chấp nhận và yêu cầu chất lượng; xác định route, Controller, hợp đồng input/output, application use case, domain state, repository và ViewModel bị ảnh hưởng; sau đó xem xét quyền truy cập, transaction, migration, lỗi, hiệu năng, kiểm thử và vận hành.
+Challenge questions in design reviews must begin with the change request and trace the full MVC flow. Clarify actors, acceptance criteria, and quality requirements; map affected routes, Controllers, input/output contracts, application use cases, domain states, repositories, and ViewModels; then inspect access controls, transactions, migrations, errors, performance, testing, and operations.
 
-Một review có giá trị không chỉ nói “thiết kế này chưa tốt”. Nó chỉ ra giả định nào chưa rõ, bất biến nào có thể bị phá vỡ, client hoặc dữ liệu nào bị ảnh hưởng, và bằng chứng nào cần có để chấp nhận thay đổi. Khi quyết định được ghi rõ cùng rủi ro và người chịu trách nhiệm, nhóm có thể thay đổi ứng dụng MVC một cách có kiểm soát mà không biến mỗi yêu cầu mới thành một lần viết lại kiến trúc.
+A valuable review does not merely say "this design isn't good." It pinpoints unverified assumptions, invariants at risk of breaking, affected clients or data, and evidence needed to approve the change. When decisions, risks, and owners are documented clearly, teams can evolve MVC applications under control without turning every new requirement into an architectural rewrite.

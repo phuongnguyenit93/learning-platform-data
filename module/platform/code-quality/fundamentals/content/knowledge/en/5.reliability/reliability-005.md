@@ -1,90 +1,90 @@
-# Vòng đời tài nguyên và dọn dẹp trên mọi đường đi
+# Resource Lifecycles and Cleanup on Every Execution Path
 
-Một chương trình có thể chạy đúng hàng nghìn lần nhưng dần chậm đi rồi ngừng phục vụ vì mỗi yêu cầu để sót một kết nối cơ sở dữ liệu, một tệp đang mở hoặc một giấy phép của semaphore. Ngược lại, đóng tài nguyên quá sớm có thể khiến công việc bất đồng bộ thất bại dù luồng gọi ban đầu đã trả về bình thường. Để xây dựng mã nguồn đáng tin cậy, cần quản lý **toàn bộ vòng đời tài nguyên**, từ lúc tạo hoặc mượn cho tới khi giải phóng đúng cách.
+A program can run properly thousands of times and then gradually slow down and stop serving because every request leaks one database connection, one open file, or one semaphore permit. Conversely, closing a resource too early can cause asynchronous work to fail even though the original calling thread returned normally. To build reliable code, you must manage the **entire resource lifecycle**, from acquisition or borrowing through proper release.
 
-Trong chương **Độ tin cậy** của module **CODE_QUALITY_FUNDAMENTALS**, chủ đề này giúp hiểu những thuộc tính làm cho mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Trọng tâm là bảo đảm tài nguyên được dọn dẹp trên mọi đường đi: thành công, trả về sớm, ngoại lệ, hủy tác vụ và lỗi khi khởi tạo một phần.
+In the **Reliability** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this topic helps clarify the properties that make source code **reliable, understandable, and easy to change**. The focus is ensuring resources are cleaned up on every path: success, early return, exceptions, task cancellation, and partial initialization failures.
 
-## 1. Tài nguyên và vòng đời tài nguyên
+## 1. Resources and Resource Lifecycles
 
-**Tài nguyên** (*resource*) là đối tượng hoặc năng lực hữu hạn mà chương trình phải quản lý trong quá trình hoạt động. Nhiều tài nguyên cần thao tác giải phóng rõ ràng, vì việc một đối tượng Java không còn được tham chiếu không đồng nghĩa tài nguyên bên ngoài được trả lại ngay lập tức.
+A **resource** is a finite object or capability that a program must manage during execution. Many resources require explicit release operations, because a Java object becoming unreferenced does not mean the underlying external resource is immediately returned.
 
-| Loại tài nguyên | Khi được sử dụng | Cách giải phóng thường gặp | Hậu quả nếu giữ quá lâu |
+| Resource type | When used | Typical release method | Consequence if held too long |
 | --- | --- | --- | --- |
-| Tệp, stream | Đọc/ghi dữ liệu | Đóng stream hoặc reader/writer | Cạn file descriptor, dữ liệu ghi chưa được flush |
-| Kết nối cơ sở dữ liệu | Truy vấn, giao dịch | Đóng kết nối hoặc trả về pool theo hợp đồng | Cạn connection pool, yêu cầu sau phải chờ |
-| Socket, kết nối mạng | Giao tiếp qua mạng | Đóng socket/stream theo giao thức | Rò rỉ socket, giữ bộ đệm và kết nối |
-| Khóa (*lock*) | Bảo vệ vùng dữ liệu chung | Mở khóa tương ứng | Deadlock hoặc các luồng khác chờ mãi |
-| Giấy phép semaphore | Giới hạn số công việc đồng thời | Trả giấy phép đã lấy | Công việc mới không thể được phép chạy |
-| Executor hoặc thread pool do thành phần sở hữu | Thực thi công việc nền | Dừng nhận việc và kết thúc các tác vụ theo chính sách | Giữ thread hoạt động, tiến trình khó dừng |
-| Tệp tạm | Lưu dữ liệu trung gian | Xóa sau khi sử dụng hoặc theo chính sách lưu giữ | Đầy đĩa, để lại dữ liệu nhạy cảm |
-| Ngữ cảnh gắn với thread | Truyền thông tin trong một tác vụ | Xóa hoặc khôi phục ngữ cảnh | Dữ liệu của yêu cầu cũ ảnh hưởng yêu cầu mới |
+| Files, streams | Reading/writing data | Close stream or reader/writer | File descriptor exhaustion, unwritten data not flushed |
+| Database connections | Queries, transactions | Close connection or return to pool per contract | Connection pool exhaustion, subsequent requests wait |
+| Sockets, network connections | Network communication | Close socket/stream per protocol | Socket leaks, held buffers and connections |
+| Locks | Protecting shared data regions | Corresponding unlock | Deadlocks or other threads waiting indefinitely |
+| Semaphore permits | Limiting concurrent work | Release acquired permit | New work cannot get permission to run |
+| Component-owned executor or thread pool | Executing background work | Stop accepting work and finish tasks per policy | Keeps threads alive, process fails to shut down cleanly |
+| Temporary files | Storing intermediate data | Delete after use or per retention policy | Disk full, sensitive data left behind |
+| Thread-bound context | Passing information within a task | Clear or restore context | Data from an old request leaks into a new request |
 
-Cần phân biệt **đối tượng Java** với **tài nguyên hữu hạn bên dưới**. Garbage collector chủ yếu quản lý bộ nhớ của các đối tượng có thể thu hồi; không nên dựa vào thời điểm GC hoặc finalizer để bảo đảm đóng tệp, trả kết nối hay mở khóa. Những hoạt động này cần ranh giới vòng đời rõ ràng.
+Distinguish the **Java object** from the **underlying finite resource**. The garbage collector primarily manages memory for collectible objects; never rely on GC timing or finalizers to ensure files are closed, connections returned, or locks released. These operations need explicit lifecycle boundaries.
 
-### 1.1. Bốn giai đoạn
+### 1.1. Four stages
 
 ~~~text
-Chưa sở hữu
+Unowned
      |
      | acquire / open
      v
-Đã sở hữu và đang sử dụng
+Owned and in use
      |
-     | hoàn tất, lỗi, return sớm, bị hủy
+     | completion, error, early return, cancellation
      v
-Đang dọn dẹp
+Cleaning up
      |
      | close / release / delete
      v
-Đã giải phóng
+Released
 ~~~
 
-Khi thực hiện **acquire**, chương trình phải biết ai có trách nhiệm **release**. Ranh giới đó quyết định tài nguyên có được giải phóng đúng thời điểm và đúng một lần theo hợp đồng hay không.
+When calling **acquire**, the program must know who is responsible for **release**. That boundary determines whether the resource is released at the right time and exactly once per contract.
 
-Ba lỗi điển hình là:
+Three classic mistakes:
 
-- **Rò rỉ:** đã cấp phát nhưng không giải phóng trên một đường thực thi.
-- **Giải phóng quá sớm:** tài nguyên bị đóng trước khi người dùng cuối cùng hoàn tất công việc.
-- **Sử dụng sau giải phóng hoặc giải phóng sai chủ sở hữu:** mã tiếp tục đọc stream đã đóng, trả giấy phép chưa lấy hoặc một hàm phụ đóng đối tượng dùng chung.
+- **Leaks:** allocated but never released on some execution path.
+- **Premature release:** the resource is closed before its last consumer finishes work.
+- **Use-after-release or wrong-owner release:** code continues reading a closed stream, releases an unacquired permit, or a helper function closes a shared object.
 
-## 2. “Mọi đường đi” bao gồm những gì?
+## 2. What Does "Every Path" Include?
 
-Đường đi bình thường chỉ là một phần của chương trình. Ví dụ:
+The happy path is only one part of a program. Example:
 
 ~~~java
 InputStream input = Files.newInputStream(path);
 String header = readHeader(input);
 
 if (header.isBlank()) {
-    return; // input chưa được đóng.
+    return; // input was never closed.
 }
 
-process(input); // Có thể ném IOException.
+process(input); // May throw IOException.
 input.close();
 ~~~
 
-Đoạn mã có thể rò rỉ tài nguyên khi **return** sớm hoặc khi **readHeader/process** ném ngoại lệ. Ngoài ra, việc mở stream có thể thành công nhưng một bước khởi tạo tiếp theo thất bại; không được quên đóng những tài nguyên đã mở trước đó.
+This snippet can leak the resource on early **return** or when **readHeader/process** throws an exception. Furthermore, opening one stream may succeed while a subsequent initialization step fails; you must not forget to close resources opened earlier.
 
-Khi review mã quản lý tài nguyên, cần xét những đường đi sau:
+When reviewing resource-management code, inspect these paths:
 
-| Tình huống | Câu hỏi |
+| Scenario | Question |
 | --- | --- |
-| Hoàn thành bình thường | Tài nguyên có được đóng sau lần sử dụng cuối cùng? |
-| Return sớm | Có nhánh nào bỏ qua dọn dẹp? |
-| Ngoại lệ trong xử lý | Có cơ chế dọn dẹp ngay cả khi không đi tới dòng cuối? |
-| Ngoại lệ trong lúc đóng | Lỗi xử lý gốc có được bảo toàn? |
-| Mở nhiều tài nguyên | Nếu mở tài nguyên thứ hai thất bại, tài nguyên thứ nhất có được đóng? |
-| Hủy hoặc ngắt tác vụ | Có đóng tài nguyên và xử lý tín hiệu ngắt đúng chính sách? |
-| Công việc bất đồng bộ | Có đóng trước khi tác vụ thực sự hoàn thành không? |
-| Tài nguyên dùng chung | Có thành phần nào đóng nhầm tài nguyên mà nó không sở hữu? |
+| Normal completion | Is the resource closed after its last use? |
+| Early return | Does any branch bypass cleanup? |
+| Exception during processing | Is there cleanup even if execution never reaches the last line? |
+| Exception during close | Is the original processing error preserved? |
+| Opening multiple resources | If opening the second resource fails, is the first already-opened resource closed? |
+| Task cancellation or interruption | Are resources closed and interrupt signals handled per policy? |
+| Asynchronous work | Is the resource closed before the async task actually completes? |
+| Shared resources | Does any component mistakenly close a resource it does not own? |
 
-Không thể bảo đảm mọi tình huống như tiến trình bị hệ điều hành buộc dừng bằng một khối **finally** trong Java. Khi cần phục hồi sau crash, phải kết hợp cơ chế của hệ điều hành, lưu trữ bền vững, giao dịch hoặc quy trình dọn dẹp khi khởi động lại.
+Not every situation—such as the OS force-killing the process—can be guaranteed by a Java **finally** block. When crash recovery is required, combine OS mechanisms, durable storage, transactions, or startup cleanup routines.
 
-## 3. Try-with-resources: cách chuẩn với AutoCloseable
+## 3. Try-with-Resources: The Standard Approach for AutoCloseable
 
-Java cung cấp cú pháp **try-with-resources** cho đối tượng triển khai **AutoCloseable** hoặc **Closeable**. Tài nguyên được đóng tự động khi thoát khỏi khối try, kể cả khi có return sớm hoặc ngoại lệ.
+Java provides **try-with-resources** syntax for objects implementing **AutoCloseable** or **Closeable**. Resources are closed automatically upon exiting the try block, including on early return or exceptions.
 
-### 3.1. Ví dụ đọc tệp an toàn
+### 3.1. Safe file-reading example
 
 ~~~java
 import java.io.BufferedReader;
@@ -112,11 +112,11 @@ public final class LineCounter {
 }
 ~~~
 
-Khi chạy hết tệp, phương thức trả về số dòng không rỗng; **reader.close()** vẫn được thực hiện. Nếu **readLine()** ném **IOException**, Java cũng cố gắng đóng reader trước khi ngoại lệ được truyền cho bên gọi.
+After reading the entire file, the method returns the non-empty line count; **reader.close()** still runs. If **readLine()** throws an **IOException**, Java also attempts to close the reader before propagating the exception to the caller.
 
-Đặt tài nguyên ngay trong phần khai báo của try làm **vòng đời của nó hiển thị rõ cho người đọc**: tài nguyên thuộc phạm vi khối này và sẽ được giải phóng khi ra khỏi khối.
+Declaring the resource directly in the try header makes **its lifecycle visible to readers**: the resource belongs to this block's scope and will be released upon exit.
 
-### 3.2. Nhiều tài nguyên được đóng theo thứ tự ngược
+### 3.2. Multiple resources are closed in reverse order
 
 ~~~java
 try (InputStream input = Files.newInputStream(source);
@@ -125,18 +125,18 @@ try (InputStream input = Files.newInputStream(source);
 }
 ~~~
 
-Trong ví dụ trên:
+In this example:
 
-1. **input** được mở trước.
-2. **output** được mở sau.
-3. Khi thoát khối, Java đóng **output** trước, sau đó đóng **input**.
-4. Nếu mở **output** thất bại, **input** đã mở vẫn được Java đóng.
+1. **input** is opened first.
+2. **output** is opened second.
+3. Upon exiting the block, Java closes **output** first, then closes **input**.
+4. If opening **output** fails, the already-opened **input** is still closed by Java.
 
-Đây là lợi thế lớn so với nhiều lệnh đóng thủ công ở cuối phương thức. Lưu ý: đối với ghi tệp, **close()** có thể phát hiện lỗi flush/ghi muộn. Không nên báo thành công cho một thao tác lưu quan trọng trước khi việc đóng và kiểm tra lỗi hoàn tất.
+This is a major advantage over manual close statements scattered at the end of a method. Note: when writing files, **close()** can surface delayed flush/write errors. Never report success for a critical save operation before closing and error checks finish.
 
-### 3.3. Ngoại lệ chính và ngoại lệ khi đóng
+### 3.3. Primary exceptions and exceptions during close
 
-Giả sử xử lý tệp ném **IOException A**, rồi quá trình đóng tệp cũng ném **IOException B**. Với try-with-resources, **A** được giữ làm ngoại lệ chính, còn **B** thường được gắn vào danh sách **suppressed exceptions** của A.
+Suppose processing a file throws **IOException A**, and then closing the file also throws **IOException B**. With try-with-resources, **A** is preserved as the primary exception, while **B** is attached to A's **suppressed exceptions** list.
 
 ~~~java
 try (AutoCloseable resource = openResource()) {
@@ -150,15 +150,15 @@ try (AutoCloseable resource = openResource()) {
 }
 ~~~
 
-**openResource**, **process** và **log** ở đây là các hàm minh họa. Điểm cần nhớ là **error.getSuppressed()** giúp chẩn đoán cả lỗi làm tác vụ thất bại lẫn lỗi phát sinh khi dọn dẹp; đây không phải danh sách nguyên nhân từ **getCause()**.
+**openResource**, **process**, and **log** here are illustrative helpers. The key point is that **error.getSuppressed()** helps diagnose both the error that failed the task and errors arising during cleanup; this is distinct from the cause chain from **getCause()**.
 
-Nếu không có ngoại lệ nào trong thân try nhưng **close()** thất bại, ngoại lệ từ close trở thành lỗi cần xử lý. Vì vậy “đã đi hết thân try” chưa đủ để tuyên bố thao tác thành công.
+If no exception occurs inside the try body yet **close()** fails, the close exception becomes the error to handle. Therefore, "reaching the end of the try body" is not enough to declare success.
 
-## 4. Finally: dành cho tài nguyên không dùng AutoCloseable
+## 4. Finally: For Resources That Do Not Use AutoCloseable
 
-Không phải tài nguyên nào cũng có phương thức close. Với một số tài nguyên như **Lock** hoặc **Semaphore**, cần cặp **acquire/release** rõ ràng. **finally** là công cụ phù hợp vì nó chạy khi khối try thoát bình thường hoặc bằng ngoại lệ trong điều kiện JVM vẫn tiếp tục thực thi.
+Not every resource has a `close` method. For some resources such as **Lock** or **Semaphore**, an explicit **acquire/release** pair is needed. **finally** is suitable because it executes whether the try block exits normally or via an exception, provided the JVM continues executing.
 
-### 4.1. Khóa phải được mở trên mọi đường đi
+### 4.1. Locks must be released on every path
 
 ~~~java
 import java.util.concurrent.locks.Lock;
@@ -179,11 +179,11 @@ public final class Counter {
 }
 ~~~
 
-Nếu **Math.addExact** phát hiện tràn số và ném ngoại lệ, khóa vẫn được mở. Nếu chỉ gọi **unlock()** sau thân try, đường đi ngoại lệ sẽ làm các luồng khác có thể bị chặn vô hạn.
+If **Math.addExact** detects overflow and throws an exception, the lock is still unlocked. If **unlock()** were only called after the try body, the exception path would leave other threads blocked indefinitely.
 
-Thứ tự chính xác là **chiếm khóa thành công rồi mới vào try/finally**. Với **lockInterruptibly()**, ngoại lệ **InterruptedException** có thể xảy ra trước khi chiếm khóa; nếu đặt lời gọi này bên trong khối mà finally luôn mở khóa, chương trình có thể mở một khóa mà nó chưa nắm giữ.
+The right order is **acquire the lock successfully, then enter try/finally**. With **lockInterruptibly()**, **InterruptedException** can occur before acquiring the lock; placing that call inside a block whose finally unconditionally unlocks could attempt to unlock a lock it never held.
 
-### 4.2. Chỉ trả giấy phép semaphore đã lấy được
+### 4.2. Only release semaphore permits actually acquired
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -192,7 +192,7 @@ public final class LimitedOperation {
     private final Semaphore permits = new Semaphore(5);
 
     public void execute() throws InterruptedException {
-        permits.acquire(); // Có thể bị ngắt trước khi lấy giấy phép.
+        permits.acquire(); // May be interrupted before acquiring a permit.
         try {
             performWork();
         } finally {
@@ -201,46 +201,46 @@ public final class LimitedOperation {
     }
 
     private void performWork() {
-        // Công việc cần giới hạn số lần thực hiện đồng thời.
+        // Work requiring a concurrency limit.
     }
 }
 ~~~
 
-Nếu **acquire()** ném **InterruptedException**, khối try chưa bắt đầu và không có lời gọi **release()**. Nếu đã lấy giấy phép, dù **performWork()** ném lỗi thì giấy phép vẫn được trả. Trả giấy phép khi chưa lấy có thể vô tình tăng giới hạn đồng thời vượt mức thiết kế.
+If **acquire()** throws **InterruptedException**, the try block never starts and **release()** is never called. Once a permit is acquired, even if **performWork()** throws, the permit is returned. Releasing a permit never acquired can accidentally raise the concurrency limit above design capacity.
 
-Với các lời gọi như **tryAcquire()** có thể trả về **false**, phải kiểm tra kết quả và chỉ giải phóng khi việc chiếm giữ thành công.
+For calls like **tryAcquire()** that can return **false**, check the return value and release only when acquisition succeeded.
 
-### 4.3. Tránh return hoặc ném lỗi từ finally
+### 4.3. Avoid returning or throwing from finally
 
 ~~~java
 public int dangerousExample() {
     try {
         throw new IllegalStateException("Processing failed");
     } finally {
-        return 0; // Che mất ngoại lệ gốc: cách viết nên tránh.
+        return 0; // Masks the original exception: an anti-pattern to avoid.
     }
 }
 ~~~
 
-Trả về trong finally có thể làm bên gọi không nhận được lỗi thực sự. Ngoài ra, nếu **finally** ném ngoại lệ mới, ngoại lệ đó có thể che lỗi đang truyền ra. Đây là lý do nên ưu tiên try-with-resources khi có thể, và xử lý rõ ràng lỗi phát sinh trong quá trình dọn dẹp.
+Returning inside `finally` prevents callers from seeing the real failure. Likewise, if **finally** throws a new exception, it can suppress the exception propagating out. This is why try-with-resources should be preferred wherever possible, and cleanup errors handled explicitly.
 
-## 5. Quyền sở hữu quyết định ai được đóng
+## 5. Ownership Determines Who May Close
 
-Nguyên tắc thực dụng: **thành phần tạo hoặc mượn tài nguyên để sử dụng riêng thường chịu trách nhiệm kết thúc lần sử dụng đó, trừ khi hợp đồng quy định rõ việc chuyển quyền sở hữu**.
+Practical rule: **the component that creates or borrows a resource for its own use is usually responsible for ending that usage, unless the contract explicitly transfers ownership**.
 
-Tuy nhiên, “ai gọi phương thức tạo” chưa phải quy tắc tuyệt đối: một factory có thể trả đối tượng dùng chung, một thư viện có thể quản lý tài nguyên thay người gọi, hoặc một API có thể chuyển hẳn quyền sở hữu cho bên nhận. Luôn đọc hợp đồng thực tế.
+However, "whoever calls the creation method" is not an absolute rule: a factory might return a shared object, a library might manage resources on the caller's behalf, or an API might transfer ownership outright to the recipient. Always read the actual contract.
 
-### 5.1. Sở hữu, mượn và chuyển giao
+### 5.1. Ownership, borrowing, and transfer
 
-| Quan hệ | Ví dụ | Trách nhiệm |
+| Relationship | Example | Responsibility |
 | --- | --- | --- |
-| **Sở hữu trong một phạm vi** | Hàm mở tệp để đọc | Hàm đóng reader/stream trước khi trả kết quả |
-| **Mượn theo hợp đồng** | Lấy Connection từ DataSource pool | Đóng Connection để trả về pool; không tự đóng cả pool |
-| **Chia sẻ ở cấp ứng dụng** | ExecutorService dùng cho nhiều request | Thành phần quản lý vòng đời ứng dụng chịu trách nhiệm shutdown |
-| **Bên gọi sở hữu** | Hàm nhận InputStream từ tham số và chỉ đọc | Không tự đóng nếu API không chuyển quyền sở hữu |
-| **Chuyển giao sở hữu** | Hàm tạo và trả về một InputStream mới | Tài liệu API phải nói rõ bên nhận cần đóng |
+| **Scoped ownership** | Function opens a file to read | Function closes the reader/stream before returning |
+| **Contractual borrowing** | Obtaining a Connection from a DataSource pool | Close the Connection to return it to the pool; never close the pool itself |
+| **Application-level sharing** | ExecutorService shared across requests | Application lifecycle manager is responsible for shutdown |
+| **Caller-owned** | Function receives an InputStream parameter and only reads | Do not close it unless the API transfers ownership |
+| **Ownership transfer** | Function creates and returns a new InputStream | API documentation must state the recipient must close it |
 
-Ví dụ **không nên** đóng stream do bên gọi sở hữu nếu hợp đồng không cho phép:
+Example of **not** closing a caller-owned stream unless permitted by contract:
 
 ~~~java
 public long countBytes(InputStream borrowedInput) throws IOException {
@@ -250,23 +250,23 @@ public long countBytes(InputStream borrowedInput) throws IOException {
     while ((read = borrowedInput.read(buffer)) != -1) {
         count += read;
     }
-    return count; // Không đóng borrowedInput ở đây.
+    return count; // Do not close borrowedInput here.
 }
 ~~~
 
-Ở đây, phương thức đọc từ một stream được truyền vào và giả định **bên gọi vẫn sở hữu** nó. Nếu phương thức tự ý đóng stream, bên gọi có thể không sử dụng lại được. Ngược lại, nếu phương thức **tự mở** stream, hãy đóng tài nguyên tại phạm vi đó hoặc ghi rõ rằng quyền sở hữu được chuyển cho bên nhận.
+Here, the method reads from a passed-in stream and assumes **the caller retains ownership**. If the method closes the stream unilaterally, the caller can no longer reuse it. Conversely, if a method **opens** the stream itself, close the resource within that scope or document clearly that ownership transfers to the recipient.
 
-### 5.2. Vòng đời tài nguyên có thể dài hơn một lời gọi
+### 5.2. A resource lifecycle may outlive a single call
 
-Một **Connection** lấy từ pool thường chỉ thuộc một lần xử lý và được trả sớm sau khi xong. Trong khi đó, **DataSource** hoặc **ExecutorService** dùng chung có thể sống suốt vòng đời ứng dụng.
+A **Connection** borrowed from a pool typically belongs to one operation and is returned promptly afterward. Meanwhile, a shared **DataSource** or **ExecutorService** can live for the entire application lifecycle.
 
-Đóng tài nguyên dùng chung ở cuối mỗi request có thể gây lỗi cho các request khác. Nhưng không bao giờ dừng resource dùng chung khi ứng dụng kết thúc cũng có thể giữ luồng và kết nối ngoài ý muốn. Tìm đúng **ranh giới sở hữu** là điều kiện để dọn dẹp đúng.
+Closing a shared resource at the end of every request breaks other requests. Conversely, never stopping shared resources on application shutdown leaves threads and connections dangling unexpectedly. Finding the right **ownership boundary** is essential for proper cleanup.
 
-## 6. Tài nguyên gắn với giao dịch: JDBC
+## 6. Transaction-Bound Resources: JDBC
 
-Tài nguyên JDBC thường gồm **Connection**, **PreparedStatement** và **ResultSet**. Mỗi tài nguyên có vòng đời riêng. Khi dùng connection pool, **Connection.close()** thường trả kết nối về pool theo hợp đồng của pool thay vì đóng socket vật lý ngay lập tức; vẫn phải gọi close khi xong lần mượn.
+JDBC resources typically include **Connection**, **PreparedStatement**, and **ResultSet**. Each has its own lifecycle. With a connection pool, **Connection.close()** generally returns the connection to the pool per pool contract rather than closing the physical socket immediately; you must still call close when done borrowing.
 
-### 6.1. Đọc dữ liệu với ba tầng tài nguyên
+### 6.1. Reading data across three resource layers
 
 ~~~java
 import java.sql.Connection;
@@ -299,11 +299,11 @@ public final class UserRepository {
 }
 ~~~
 
-Dù tìm thấy dữ liệu và **return** sớm, không tìm thấy hàng nào, hoặc **executeQuery()** ném lỗi, các tài nguyên đã mở đều được đóng theo phạm vi. Việc đóng **ResultSet**, **PreparedStatement** và **Connection** không nên phụ thuộc vào người gọi phải nhớ dọn dẹp các đối tượng nội bộ.
+Whether data is found and **returned** early, no rows match, or **executeQuery()** throws, all opened resources are closed by scope. Closing **ResultSet**, **PreparedStatement**, and **Connection** should never rely on callers remembering to clean up internal objects.
 
-### 6.2. Đóng kết nối không thay thế quyết định commit/rollback
+### 6.2. Closing a connection does not replace commit/rollback decisions
 
-Nếu tắt **auto-commit** để thực hiện nhiều câu lệnh trong một giao dịch, phải quyết định **commit** khi thành công hoặc **rollback** khi thất bại. Không nên chỉ trông chờ vào **Connection.close()** để xử lý trạng thái giao dịch: hành vi khi đóng kết nối còn giao dịch chưa hoàn thành phụ thuộc hệ quản trị và cấu hình.
+If you disable **auto-commit** to run multiple statements in one transaction, you must explicitly decide to **commit** on success or **rollback** on failure. Never rely solely on **Connection.close()** to resolve transaction state: behavior when closing a connection with an open transaction depends on the DBMS and configuration.
 
 ~~~java
 import java.sql.Connection;
@@ -351,13 +351,13 @@ public final class BatchFlagUpdater {
 }
 ~~~
 
-Ví dụ giả định **firstId** và **secondId** khác nhau, hai bản ghi tồn tại trong cùng cơ sở dữ liệu hỗ trợ giao dịch, và phạm vi gọi quản lý kết nối theo hợp đồng của DataSource. Nếu ghi bản ghi thứ hai thất bại, chương trình **thử rollback**, ghi nhận lỗi rollback nếu có, rồi try-with-resources **đóng/hoàn trả connection**. Đoạn mã minh họa không giải quyết mọi tình huống như mất kết nối trong lúc commit khiến kết quả cam kết chưa xác định; những trường hợp đó cần cơ chế đối soát ở cấp nghiệp vụ.
+This example assumes **firstId** and **secondId** are distinct, both rows exist in the same transactional database, and the caller manages connections per the DataSource contract. If updating the second row fails, the program **attempts rollback**, records any rollback error, and then try-with-resources **closes/returns the connection**. This snippet does not solve every case, such as losing connection during `commit()` leaving the outcome undetermined; those cases need business-level reconciliation.
 
-Việc dọn dẹp tài nguyên và việc giữ **tính nhất quán dữ liệu** là hai trách nhiệm liên quan nhưng khác nhau. Đóng kết nối không tự bảo đảm logic giao dịch đúng.
+Resource cleanup and maintaining **data consistency** are two related yet distinct responsibilities. Closing a connection does not automatically guarantee correct transaction logic.
 
-## 7. Tệp tạm, stream lười và các tài nguyên khó nhìn thấy
+## 7. Temporary Files, Lazy Streams, and Less Visible Resources
 
-### 7.1. Tệp tạm không tự biến mất chỉ vì chương trình xong việc
+### 7.1. Temporary files do not vanish just because a method finishes
 
 ~~~java
 import java.io.IOException;
@@ -377,13 +377,13 @@ public final class TemporaryReport {
 }
 ~~~
 
-Trong ví dụ này, tệp sẽ được **thử xóa** dù có return hoặc IOException. Nếu việc xóa cũng thất bại, lỗi xóa có thể che lỗi xử lý trước đó vì mã dùng finally trực tiếp. Với dữ liệu quan trọng, cần chính sách ghi nhận cả hai lỗi (chẳng hạn gắn lỗi dọn dẹp dưới dạng suppressed), có cơ chế dọn dẹp lại và bảo đảm các tệp cũ không tồn tại vô thời hạn.
+In this example, the file is **attempted to be deleted** despite returns or IOExceptions. If deletion also fails, the deletion error can mask an earlier processing error because the code uses `finally` directly. For critical data, define a policy to record both errors (e.g., attaching cleanup errors as suppressed), provide retry cleanup, and ensure stale files do not linger indefinitely.
 
-Khi tệp phải được giữ lại để người dùng tải về hoặc phục vụ tác vụ khác, không được xóa ngay trong phạm vi tạo tệp. Hãy chuyển giao quyền sở hữu hoặc quản lý theo thời hạn lưu giữ đã định.
+When a file must remain for user download or another task, never delete it inside the creating scope. Transfer ownership or manage it under a defined retention period.
 
-### 7.2. Một số Stream có tài nguyên nền
+### 7.2. Some Streams hold underlying resources
 
-Không phải mọi **Stream** của Java đều cần đóng. Stream từ danh sách trong bộ nhớ thường không giữ tài nguyên bên ngoài, nhưng Stream do **Files.lines()** mở có thể giữ kênh đọc tệp.
+Not every Java **Stream** needs closing. Streams backed by in-memory collections generally hold no external resources, whereas a Stream opened by **Files.lines()** can hold a file channel.
 
 ~~~java
 import java.io.IOException;
@@ -400,11 +400,11 @@ public long countWarnings(Path logFile) throws IOException {
 }
 ~~~
 
-Lời gọi terminal **count()** thực hiện xử lý Stream, nhưng không thay cho **close()** của Stream có tài nguyên nền. Cần đặt Stream trong try-with-resources khi API cung cấp hợp đồng yêu cầu đóng.
+Terminal operations like **count()** execute Stream processing, yet do not replace **close()** on Streams backed by external resources. Wrap Streams in try-with-resources whenever the API contract requires closing.
 
-### 7.3. Ngữ cảnh ThreadLocal trong thread pool
+### 7.3. ThreadLocal context in thread pools
 
-Thread pool tái sử dụng thread giữa các yêu cầu. Nếu một yêu cầu gán **ThreadLocal** rồi quên xóa, dữ liệu có thể tồn tại khi cùng thread xử lý yêu cầu khác.
+Thread pools reuse threads across requests. If one request sets a **ThreadLocal** and forgets to clear it, stale data can persist when the same thread handles another request.
 
 ~~~java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -419,15 +419,15 @@ public void handle(String requestId) {
 }
 ~~~
 
-Đây là ví dụ về vòng đời **ngữ cảnh gắn với thread**, không phải đóng một file descriptor. Nếu mã là thành phần tạm thời ghi đè ngữ cảnh do bên khác sở hữu, thay vì xóa vô điều kiện phải khôi phục giá trị trước đó theo hợp đồng. Cũng cần nhớ **ThreadLocal không tự lan truyền chính xác qua mọi cơ chế bất đồng bộ**.
+This illustrates the lifecycle of **thread-bound context**, not closing a file descriptor. If code temporarily overrides a context owned by another layer, restore the previous value per contract instead of unconditionally removing it. Also remember **ThreadLocal does not automatically propagate cleanly across all asynchronous mechanisms**.
 
-## 8. Bất đồng bộ: đóng tài nguyên khi công việc thật sự kết thúc
+## 8. Asynchronous Work: Close Resources When Work Truly Finishes
 
-Xét trường hợp mở InputStream ở thread nhận yêu cầu, gửi công việc sử dụng nó sang thread khác, rồi thoát khỏi try-with-resources. Khi thread xử lý bắt đầu đọc, stream có thể **đã bị đóng**.
+Consider opening an InputStream on the request thread, submitting work using it to another thread, and exiting try-with-resources. By the time the worker thread begins reading, the stream may **already be closed**.
 
-**Nguyên tắc:** tài nguyên cần tồn tại cho tới khi **tác vụ cuối cùng dùng nó đã hoàn thành**. Ranh giới thực thi của tác vụ bất đồng bộ có thể khác ranh giới phương thức gọi.
+**Principle:** a resource must remain alive until **the last task using it has completed**. An async task's execution boundary can differ from the calling method's boundary.
 
-### 8.1. Đặt việc mở và đóng bên trong tác vụ
+### 8.1. Keep opening and closing inside the task
 
 ~~~java
 import java.io.IOException;
@@ -449,11 +449,11 @@ public CompletableFuture<byte[]> loadSmallFile(
 }
 ~~~
 
-Đoạn mã minh họa dùng cho **tệp nhỏ** có thể đọc toàn bộ vào bộ nhớ; tệp lớn cần thiết kế xử lý theo luồng. Bằng cách mở stream **bên trong tác vụ**, quyền sở hữu và việc đóng stream cùng nằm trên một đường thực thi. Nếu tác vụ không được gửi đi hoặc bị hủy trước khi bắt đầu, không có stream nào được mở để rồi bị bỏ quên.
+This snippet targets **small files** that fit in memory; large files need streaming designs. By opening the stream **inside the task**, ownership and closing stay on the same execution path. If the task is never submitted or is canceled before starting, no stream is opened and abandoned.
 
-Việc gọi **CompletableFuture.cancel()** không mặc nhiên bảo đảm tác vụ đang chạy bị ngắt và tài nguyên được đóng ngay. Cơ chế hủy, timeout và dừng executor phải được thiết kế cho dạng công việc thực tế.
+Calling **CompletableFuture.cancel()** does not by default guarantee running tasks are interrupted and resources closed immediately. Cancellation, timeouts, and executor shutdown must be designed for the actual workload.
 
-### 8.2. Kết thúc executor do mình sở hữu
+### 8.2. Shutting down an owned executor
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -473,15 +473,15 @@ public void runOwnedExecutor() throws InterruptedException {
 }
 ~~~
 
-Ví dụ giả định phương thức **sở hữu executor**, các tác vụ có chính sách dừng phù hợp và bên gọi chấp nhận ngoại lệ ngắt. **shutdown()** ngừng nhận việc mới nhưng không bảo đảm các tác vụ đang chạy đã hoàn tất; **awaitTermination()** đợi trong giới hạn; **shutdownNow()** chỉ yêu cầu dừng, không thể ép mọi tác vụ tự kết thúc.
+This example assumes the method **owns the executor**, tasks have appropriate stop policies, and the caller accepts interruption exceptions. **shutdown()** stops accepting new work without guaranteeing running tasks have finished; **awaitTermination()** waits up to a limit; **shutdownNow()** only requests cancellation and cannot force non-cooperative tasks to terminate.
 
-Trong ứng dụng thực tế, nếu **awaitTermination()** bị ngắt, cần thực hiện chính sách hủy phù hợp và thường khôi phục trạng thái ngắt khi bắt và xử lý **InterruptedException**. Với executor dùng chung của toàn ứng dụng, phương thức xử lý một request **không được tự shutdown**.
+In production code, if **awaitTermination()** is interrupted, follow an appropriate cancellation policy and usually restore the interrupt flag when catching **InterruptedException**. For an application-wide shared executor, a per-request method **must never call shutdown**.
 
-## 9. Cách kiểm thử dọn dẹp trên các đường lỗi
+## 9. How to Test Cleanup on Failure Paths
 
-Kiểm thử nghiệp vụ chỉ kiểm tra giá trị trả về có thể bỏ sót rò rỉ tài nguyên. Cần chủ động kiểm tra tài nguyên được đóng khi xử lý bình thường và khi có lỗi.
+Business tests checking only return values can miss resource leaks. Actively verify resources are closed during normal execution and on errors.
 
-### 9.1. Đối tượng giả theo dõi lần đóng
+### 9.1. Fake resource tracking close calls
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -517,92 +517,92 @@ class ResourceCleanupTest {
 }
 ~~~
 
-Ví dụ kiểm tra rằng lỗi đọc **không bỏ qua close()**. Có thể mở rộng đối tượng giả để đếm số lần đóng, chủ động ném ngoại lệ trong close và xác minh **suppressed exceptions**.
+This example verifies that a read failure **does not skip close()**. You can extend the test double to count close calls, throw exceptions inside `close`, and verify **suppressed exceptions**.
 
-Tuy nhiên, kiểm thử với đối tượng giả chỉ chứng minh điều khiển luồng trong phạm vi kiểm thử. Rò rỉ kết nối thật, lỗi shutdown thread hoặc việc giải phóng khóa trong hệ thống đồng thời còn cần kiểm thử tích hợp, kiểm thử tải và các quan sát thực tế.
+However, tests with fakes only prove control flow within test scope. Real connection leaks, thread shutdown failures, or lock releases in concurrent systems still require integration tests, load tests, and runtime observability.
 
-### 9.2. Ma trận đường đi và trách nhiệm dọn dẹp
+### 9.2. Path and cleanup responsibility matrix
 
-| Điểm thất bại | Cần xác minh |
+| Failure point | What to verify |
 | --- | --- |
-| Thao tác mở tài nguyên đầu tiên thất bại | Không gọi close lên một tài nguyên chưa cấp phát |
-| Mở tài nguyên thứ hai thất bại | Tài nguyên thứ nhất đã mở được đóng |
-| Xử lý ném ngoại lệ | Tài nguyên sở hữu được đóng; ngoại lệ gốc không bị che |
-| Đóng tài nguyên ném ngoại lệ | Lỗi được truyền hoặc ghi nhận theo hợp đồng |
-| Có return trong lúc xử lý | Đường return vẫn thực hiện dọn dẹp |
-| Lấy khóa hoặc giấy phép bị ngắt | Không unlock/release nếu chưa lấy được |
-| Giao dịch SQL thất bại | Thử rollback và đóng statement/connection |
-| Tác vụ bất đồng bộ chưa hoàn tất | Tài nguyên không bị đóng trước khi tác vụ dùng xong |
-| Có timeout hoặc hủy | Có chính sách dừng và thu hồi tài nguyên |
+| Opening the first resource fails | `close` is not called on an unallocated resource |
+| Opening the second resource fails | The first already-opened resource is closed |
+| Processing throws an exception | Owned resources are closed; original exception is preserved |
+| Closing the resource throws an exception | Error is propagated or recorded per contract |
+| Early return during processing | Return path still executes cleanup |
+| Acquiring lock or permit is interrupted | Never unlock/release if not acquired |
+| SQL transaction fails | Rollback is attempted and statement/connection closed |
+| Asynchronous task has not finished | Resource is not closed before task finishes using it |
+| Timeout or cancellation occurs | Stop policy and resource reclamation are enforced |
 
-### 9.3. Những tín hiệu vận hành có thể theo dõi
+### 9.3. Operational signals to monitor
 
-- Số kết nối đang dùng, thời gian chờ connection pool và số lần yêu cầu chờ quá hạn.
-- Số file descriptor, socket và tệp tạm tăng liên tục theo thời gian.
-- Số thread hoạt động sau khi hủy hoặc kết thúc một nhóm công việc.
-- Số giấy phép semaphore hoặc khóa được giữ bất thường.
-- Các lỗi **close**, **rollback**, **shutdown** và **suppressed exceptions** trong log và trace.
+- Active connection count, connection pool wait times, and pool-wait timeouts.
+- File descriptors, sockets, and temp files climbing steadily over time.
+- Active threads remaining after canceling or finishing a batch of work.
+- Semaphore permits or locks held abnormally long.
+- **close**, **rollback**, **shutdown**, and **suppressed exception** errors in logs and traces.
 
-Một phép đo không đủ để kết luận có rò rỉ. Hãy quan sát xu hướng qua nhiều chu kỳ tải, đối chiếu số tác vụ còn hoạt động và xem lại quyền sở hữu tài nguyên ở những đường xử lý liên quan.
+A single measurement is not enough to diagnose a leak. Watch trends across load cycles, correlate with active task counts, and review resource ownership on the relevant execution paths.
 
-## 10. Những hiểu nhầm dễ dẫn tới lỗi
+## 10. Misconceptions That Lead to Bugs
 
-**“GC sẽ đóng tài nguyên giúp tôi.”** GC không bảo đảm thời điểm đóng tài nguyên bên ngoài. Hãy đóng hoặc trả tài nguyên theo hợp đồng ngay khi hết sử dụng.
+**"GC will close resources for me."** GC provides no guarantee on when external resources close. Close or return resources per contract as soon as you finish using them.
 
-**“Chỉ cần gọi close ở dòng cuối phương thức.”** Return sớm và ngoại lệ có thể bỏ qua dòng đó. Dùng try-with-resources hoặc finally đúng chỗ.
+**"Just call close on the last line of the method."** Early returns and exceptions skip that line. Use try-with-resources or `finally` appropriately.
 
-**“Đóng càng sớm càng tốt.”** Đóng trước khi tác vụ bất đồng bộ sử dụng xong có thể khiến công việc thất bại. Thời điểm đóng phải dựa trên lần sử dụng cuối và quyền sở hữu.
+**"Close as early as possible."** Closing before an async task finishes using a resource breaks the task. Close timing must follow the last use and ownership.
 
-**“Tôi không tạo DataSource nên không cần đóng Connection.”** Khi mượn kết nối từ pool, thường phải đóng **Connection** để hoàn trả lượt mượn, dù không sở hữu toàn bộ pool.
+**"I didn't create the DataSource, so I don't need to close the Connection."** When borrowing a connection from a pool, you usually must close the **Connection** to return the borrowed lease, even without owning the whole pool.
 
-**“finally luôn chạy trong mọi tình huống.”** Mất điện, tiến trình bị dừng đột ngột hoặc JVM kết thúc bất thường có thể ngăn Java thực hiện khối dọn dẹp. Những tài nguyên bền vững cần cơ chế thu hồi hoặc phục hồi phù hợp.
+**"`finally` always runs in every situation."** Power loss, sudden process termination, or abnormal JVM exit prevents Java cleanup blocks. Durable resources need reclamation or recovery mechanisms.
 
-**“close() không thể thất bại.”** Close hoặc flush có thể ném lỗi; phải quyết định cách báo lỗi và bảo toàn lỗi gốc.
+**"`close()` cannot fail."** Closing or flushing can throw errors; decide how to report them and preserve the original failure.
 
-**“Rollback là đủ, không cần close.”** Rollback xử lý thay đổi giao dịch; close xử lý quyền sử dụng tài nguyên. Cần quan tâm cả hai.
+**"Rollback is enough, no need to close."** Rollback handles transactional changes; close handles resource leases. Both require attention.
 
-## 11. Quy trình review vòng đời tài nguyên
+## 11. Resource Lifecycle Review Checklist
 
-1. **Liệt kê tài nguyên:** Tệp, stream, connection, statement, lock, permit, executor, tệp tạm và ngữ cảnh có vòng đời.
-2. **Chỉ ra chủ sở hữu:** Ai tạo/mượn, ai được dùng và ai chịu trách nhiệm đóng hoặc trả?
-3. **Xác định phạm vi sống:** Tài nguyên cần tồn tại tới thời điểm nào, nhất là khi có xử lý bất đồng bộ?
-4. **Liệt kê mọi điểm thoát:** Thành công, return sớm, ngoại lệ khi khởi tạo, lỗi xử lý, ngắt/hủy và lỗi khi dọn dẹp.
-5. **Chọn cơ chế giải phóng:** Try-with-resources với AutoCloseable; finally với lock/permit; cơ chế lifecycle riêng cho executor và tài nguyên sống lâu.
-6. **Bảo toàn thông tin lỗi:** Không che ngoại lệ gốc, ghi nhận lỗi close/rollback và suppressed exceptions.
-7. **Kiểm tra tác động nghiệp vụ:** Đóng kết nối không thay thế commit/rollback; xóa tệp tạm không được làm mất dữ liệu người khác đang sử dụng.
-8. **Kiểm chứng:** Bổ sung kiểm thử đường lỗi, kiểm thử tích hợp và theo dõi chỉ số tài nguyên khi vận hành.
+1. **List resources:** Files, streams, connections, statements, locks, permits, executors, temp files, and scoped contexts.
+2. **Identify the owner:** Who creates/borrows, who uses, and who is responsible for closing or returning?
+3. **Determine lifetime scope:** How long must the resource live, especially with async work?
+4. **Enumerate all exit points:** Success, early return, initialization exception, processing error, interrupt/cancel, and cleanup failure.
+5. **Choose release mechanism:** Try-with-resources for AutoCloseable; `finally` for locks/permits; explicit lifecycle hooks for executors and long-lived resources.
+6. **Preserve error details:** Never mask the original exception; record close/rollback errors and suppressed exceptions.
+7. **Check business impact:** Closing connections does not replace commit/rollback; deleting temp files must not break consumers still reading them.
+8. **Verify:** Add failure-path tests, integration tests, and runtime resource metrics.
 
-Mục đích là biến trách nhiệm dọn dẹp thành **cấu trúc rõ ràng ngay trong mã**, để một thay đổi về luồng xử lý không vô tình thêm đường rò rỉ mới.
+The goal is to make cleanup responsibility **structurally explicit in the code**, so future control-flow edits cannot silently introduce new leaks.
 
-## 12. Tình huống luyện tập
+## 12. Practice Scenario
 
-Một dịch vụ tạo báo cáo làm các bước sau:
+A report-generation service performs these steps:
 
 ~~~text
-1. Mượn Connection từ pool
-2. Tạo tệp PDF tạm
-3. Truy vấn dữ liệu và ghi nội dung tệp
-4. Gửi tác vụ upload tệp sang executor dùng chung
-5. Đóng Connection và xóa tệp tạm
-6. Trả HTTP 202
+1. Borrow Connection from pool
+2. Create temporary PDF file
+3. Query data and write file contents
+4. Submit file-upload task to shared executor
+5. Close Connection and delete temporary file
+6. Return HTTP 202
 ~~~
 
-Một số lần, tác vụ upload báo **file not found**. Trong vài tuần sau, hệ thống đồng thời bắt đầu báo hết kết nối DB khi truy vấn bị lỗi.
+Occasionally, the upload task reports **file not found**. Over the following weeks, the system also starts reporting exhausted DB connections whenever queries fail.
 
-Hãy trả lời:
+Answer these questions:
 
-1. Vì sao tác vụ upload đôi khi không tìm thấy tệp dù phương thức tạo báo cáo đã chạy thành công?
-2. Vòng đời tệp tạm nên thuộc về bước nào để phù hợp với xử lý bất đồng bộ?
-3. Cần đặt try-with-resources ở đâu để Connection được trả về pool trên cả đường truy vấn lỗi?
-4. Nếu việc đóng tệp thất bại đồng thời thao tác ghi tệp cũng lỗi, phải giữ thông tin lỗi như thế nào?
-5. Đâu là khác biệt giữa dừng một executor do thành phần tạo riêng và một executor được dùng chung cho cả ứng dụng?
+1. Why does the upload task sometimes fail to find the file even though report creation succeeded?
+2. Which step should own the temporary file lifecycle to fit asynchronous processing?
+3. Where should try-with-resources be placed so the Connection returns to the pool even on query-error paths?
+4. If closing the file fails while writing the file also failed, how should error information be preserved?
+5. What is the difference between stopping a component-owned executor versus an application-wide shared executor?
 
-**Gợi ý đối chiếu:** Tệp tạm đã bị xóa trước khi công việc upload hoàn tất. Nên chuyển giao quyền sở hữu tệp cho tác vụ upload, chỉ dọn dẹp sau khi upload hoàn thành hoặc được xác định thất bại, và có chính sách thu hồi tệp còn sót. Kết nối DB cần nằm trong try-with-resources ở phạm vi truy vấn, được đóng cả khi đọc/ghi phát sinh ngoại lệ. Lỗi xử lý chính nên được bảo toàn cùng với lỗi đóng tài nguyên, chẳng hạn thông qua suppressed exceptions. Executor dùng chung chỉ nên được dừng bởi thành phần quản lý vòng đời của nó.
+**Reference notes:** The temp file was deleted before the upload task finished. Transfer file ownership to the upload task, delete only after upload finishes or is confirmed failed, and add cleanup for orphaned files. The DB connection needs try-with-resources around the query scope so it closes even when reading/writing throws. The primary processing error should be preserved alongside close errors, such as via suppressed exceptions. A shared executor should only be stopped by its owning lifecycle manager.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Mỗi tài nguyên cần chủ sở hữu và ranh giới vòng đời rõ ràng**: mở hoặc mượn, sử dụng, đóng hoặc trả.
-- **Mọi đường đi** gồm thành công, return sớm, ngoại lệ, lỗi khởi tạo một phần, hủy và lỗi trong quá trình dọn dẹp.
-- Ưu tiên **try-with-resources** với AutoCloseable; dùng **finally** với khóa, giấy phép và tài nguyên có cơ chế release riêng.
-- **Đóng đúng thời điểm** quan trọng ngang với việc có đóng: tránh rò rỉ, đóng quá sớm và đóng tài nguyên thuộc sở hữu của thành phần khác.
-- **Rollback, close, shutdown và xóa tệp tạm** giải quyết những trách nhiệm khác nhau; cần thiết kế theo hợp đồng và kiểm thử cả đường lỗi.
+- **Every resource needs a clear owner and lifecycle boundary**: open or borrow, use, close or return.
+- **Every path** includes success, early return, exceptions, partial initialization failure, cancellation, and cleanup errors.
+- Prefer **try-with-resources** for AutoCloseable; use **finally** for locks, permits, and resources with custom release APIs.
+- **Closing at the right time** matters as much as closing at all: avoid leaks, premature closes, and closing resources owned by other components.
+- **Rollback, close, shutdown, and temp-file deletion** address distinct responsibilities; design them per contract and test failure paths.

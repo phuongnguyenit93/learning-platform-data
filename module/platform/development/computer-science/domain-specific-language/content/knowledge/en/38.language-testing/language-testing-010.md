@@ -1,12 +1,12 @@
-# Kiểm thử tương thích
+# Compatibility Testing
 
-## Kiểm thử tương thích trong DSL là gì?
+## What Is Compatibility Testing in DSLs?
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) thường được sử dụng lâu dài trong nhiều ứng dụng, project và môi trường khác nhau. Theo thời gian, grammar có thể mở rộng, type system được cải tiến, compiler thay đổi, host API được cập nhật, plugin được nâng cấp và backend thực thi có thể thay đổi. Những thay đổi này có thể làm source DSL cũ không còn parse được, thay đổi kết quả hoặc tạo hành vi khác giữa các phiên bản.
+A Domain-Specific Language (DSL) is often used long-term across diverse applications, projects, and environments. Over time, grammars expand, type systems improve, compilers evolve, host APIs update, plugins upgrade, and execution backends shift. These changes can break parsing of legacy DSL sources, alter outputs, or create behavioral differences across versions.
 
-**Kiểm thử tương thích (compatibility testing)** là hoạt động xác nhận các thành phần của hệ sinh thái DSL tiếp tục phối hợp đúng khi phiên bản, môi trường, schema, runtime hoặc dependency thay đổi. Mục tiêu không chỉ là xác nhận chương trình vẫn chạy, mà còn bảo đảm các cam kết đã công bố về cú pháp, semantics, kiểu dữ liệu, API, artifact, dữ liệu lưu trữ và hành vi runtime được duy trì.
+**Compatibility testing** verifies that components of the DSL ecosystem continue collaborating properly when versions, environments, schemas, runtimes, or dependencies change. The goal is not merely confirming programs still run, but ensuring published guarantees across syntax, semantics, data types, APIs, artifacts, persisted data, and runtime behavior are upheld.
 
-Ví dụ, một ứng dụng dùng DSL để mô tả rule:
+For instance, an application uses a DSL to express rules:
 
 ~~~text
 RULE discount {
@@ -15,97 +15,97 @@ RULE discount {
 }
 ~~~
 
-Khi nâng runtime từ version 1 lên version 2, cần xác định:
+When upgrading the runtime from version 1 to version 2, you must determine:
 
-- Source cũ có parse được không?
-- Equality và null semantics có giữ nguyên không?
-- Kiểu Decimal có còn giữ precision như trước không?
-- Host function customer.level có còn signature tương thích không?
-- Compiled artifact tạo từ version 1 có được version 2 nạp không?
-- Plugin cũ có hoạt động với runtime mới không?
-- Kết quả rule có thay đổi với cùng input không?
-- Nếu có thay đổi có chủ đích, migration hoặc version declaration nào cần thiết?
+- Does legacy source still parse?
+- Do equality and null semantics stay intact?
+- Does `Decimal` retain the same precision?
+- Does the host function `customer.level` keep a compatible signature?
+- Can compiled artifacts built on version 1 load in version 2?
+- Do legacy plugins work with the new runtime?
+- Do rule outcomes change for identical inputs?
+- If intentional changes occur, what migrations or version declarations are needed?
 
-Một test đơn lẻ trên phiên bản mới không đủ trả lời các câu hỏi này. Compatibility testing cần kiểm tra các cặp hoặc ma trận phiên bản, các dạng artifact và các contract giữa DSL với host application.
+A single test on the new version cannot answer these questions. Compatibility testing must inspect version pairs or matrices, artifact formats, and contracts between the DSL and host application.
 
-Trong hệ sinh thái DSL, kiểm thử tương thích thường bao gồm:
-- Source compatibility: source cũ có tiếp tục hợp lệ không.
-- Syntax compatibility: grammar và parsing behavior có ổn định không.
-- Semantic compatibility: cùng source và input có giữ cùng ý nghĩa không.
-- API compatibility: host binding, plugin và extension có còn tương thích không.
-- Binary/artifact compatibility: AST, bytecode hoặc compiled module có thể được nạp không.
-- Data compatibility: dữ liệu và schema cũ có được đọc đúng không.
-- Runtime compatibility: behavior, performance contract và resource semantics có giữ được không.
-- Environment compatibility: DSL chạy được trên runtime, OS, database hoặc backend được hỗ trợ không.
+In a DSL ecosystem, compatibility testing typically encompasses:
+- Source compatibility: whether legacy source remains valid.
+- Syntax compatibility: whether grammar and parsing behavior remain stable.
+- Semantic compatibility: whether identical source and inputs preserve meaning.
+- API compatibility: whether host bindings, plugins, and extensions remain compatible.
+- Binary/artifact compatibility: whether ASTs, bytecode, or compiled modules load cleanly.
+- Data compatibility: whether legacy data and schemas read accurately.
+- Runtime compatibility: whether behavior, performance contracts, and resource semantics hold.
+- Environment compatibility: whether the DSL runs across supported runtimes, OSes, databases, or backends.
 
-## Vì sao DSL cần kiểm thử tương thích?
+## Why Do DSLs Need Compatibility Testing?
 
-DSL thường là một phần của dữ liệu và cấu hình sản phẩm. Source DSL có thể được lưu trong database, repository, workflow history hoặc do khách hàng tự quản lý. Một thay đổi runtime có thể ảnh hưởng đến hàng nghìn rule hoặc process instance đã tồn tại.
+DSLs often form part of product data and configuration. DSL sources may live in databases, repositories, workflow histories, or customer-managed storage. A runtime change can impact thousands of existing rules or running process instances.
 
-### Bảo vệ source đã được viết
+### Protecting existing source code
 
-Người dùng kỳ vọng một rule hợp lệ hôm nay vẫn có thể được nạp sau khi nâng cấp, trừ khi có thay đổi breaking được công bố. Compatibility test phát hiện việc thêm keyword, đổi precedence hoặc thay đổi type inference làm source cũ bị lỗi.
+Users expect a valid rule written today to load cleanly after an upgrade unless an explicit breaking change is announced. Compatibility tests catch newly added keywords, altered precedence, or type inference shifts that break existing sources.
 
-### Bảo vệ semantics nghiệp vụ
+### Protecting business semantics
 
-Một thay đổi nhỏ trong null handling, numeric conversion, timezone hoặc operator precedence có thể làm quyết định nghiệp vụ thay đổi. Source vẫn parse và chạy thành công nhưng kết quả có thể sai. Semantic compatibility cần được kiểm tra bằng input/output contract.
+A subtle change in null handling, numeric conversion, timezones, or operator precedence can alter business decisions. Source still parses and executes without errors yet yields wrong results. Semantic compatibility must be verified via input/output contracts.
 
-### Hỗ trợ nâng cấp runtime
+### Supporting runtime upgrades
 
-Host application có thể nâng compiler hoặc interpreter độc lập với DSL source. Compatibility test giúp xác định phiên bản nào có thể nâng trực tiếp, phiên bản nào cần migration và artifact nào phải rebuild.
+Host applications may upgrade the compiler or interpreter independently of DSL sources. Compatibility tests clarify which versions upgrade directly, which require migrations, and which artifacts must be rebuilt.
 
-### Bảo vệ extension ecosystem
+### Protecting the extension ecosystem
 
-Plugin, custom function, connector và host binding thường có vòng đời phát hành riêng. Compatibility test giúp phát hiện API signature, lifecycle hook hoặc capability thay đổi làm plugin không hoạt động.
+Plugins, custom functions, connectors, and host bindings often follow independent release lifecycles. Compatibility tests catch API signature, lifecycle hook, or capability shifts that break plugins.
 
-### Bảo vệ dữ liệu và workflow đang chạy
+### Protecting persisted data and running workflows
 
-Một workflow dài có thể được tạo từ definition version cũ và tiếp tục chạy sau khi hệ thống deploy version mới. Runtime cần biết cách đọc state, event và serialized data cũ; có thể cần pin definition version hoặc migrate có kiểm soát.
+Long-running workflows created under older definition versions continue executing after newer system versions deploy. The runtime must read legacy state, events, and serialized data—either by pinning definition versions or running controlled migrations.
 
-### Giảm rủi ro phát hành
+### Reducing release risk
 
-Compatibility regression có thể không xuất hiện trong unit test của phiên bản mới vì test chỉ dùng source mới. Bộ test với fixture từ phiên bản cũ cung cấp bằng chứng trước khi phát hành.
+Compatibility regressions often stay hidden in new-version unit tests because those tests use new syntax. Running test suites against historical fixtures provides confidence prior to release.
 
-## Các chiều tương thích cần kiểm tra
+## Compatibility Dimensions to Test
 
-Compatibility không phải một thuộc tính duy nhất. Một DSL có thể tương thích về cú pháp nhưng không tương thích về semantics, hoặc source tương thích nhưng plugin không tương thích.
+Compatibility is not a single property. A DSL may be syntactically compatible yet semantically incompatible, or source-compatible yet plugin-incompatible.
 
-| Chiều tương thích | Nội dung cần bảo đảm | Ví dụ regression |
+| Compatibility dimension | Guarantee to preserve | Example regression |
 |---|---|---|
-| Source | Source cũ vẫn được chấp nhận | Keyword mới làm identifier cũ không parse |
-| Syntax | Grammar và precedence ổn định | Biểu thức có thứ tự parse khác |
-| Semantic | Kết quả và side effect giữ contract | NULL comparison đổi kết quả |
-| Type | Kiểu, coercion và overload ổn định | Decimal bị chuyển thành floating point |
-| API | Host function/plugin interface ổn định | Tham số đổi kiểu hoặc bị xóa |
-| Artifact | Bytecode/AST/plan có thể nạp | Serialized AST không tương thích |
-| Data | Schema và persisted state được đọc đúng | Field cũ bị hiểu sai |
-| Runtime | Lifecycle, errors và resource behavior ổn định | Cancellation không còn được truyền |
-| Backend | Cùng DSL chạy đúng trên backend hỗ trợ | SQL dialect khác semantics |
-| Environment | Runtime và platform được hỗ trợ | Một JDK hoặc OS không còn hoạt động |
+| Source | Legacy source remains accepted | New keyword breaks old identifier parsing |
+| Syntax | Grammar and precedence remain stable | Expressions parse in a different grouping |
+| Semantic | Results and side effects obey contract | `NULL` comparisons change outcomes |
+| Type | Types, coercions, and overloads stay stable | `Decimal` gets lowered to floating point |
+| API | Host function/plugin interfaces stay stable | Parameter type changes or gets dropped |
+| Artifact | Bytecode/ASTs/plans load cleanly | Serialized AST becomes unreadable |
+| Data | Schemas and persisted states read properly | Legacy fields get misinterpreted |
+| Runtime | Lifecycle, errors, and resource behavior stay stable | Cancellation stops propagating |
+| Backend | Identical DSL runs cleanly across supported backends | SQL dialect differs in semantics |
+| Environment | Supported runtimes and platforms work | A JDK or OS stops functioning |
 
 ### Source compatibility
 
-Source compatibility thường là cam kết quan trọng nhất với tác giả DSL. Cần xác định phạm vi: source cũ có phải chạy nguyên vẹn, hay chỉ cần có thể migrate tự động?
+Source compatibility is usually the foremost commitment to DSL authors. Clarify scope: must legacy source run untouched, or can it rely on automated migration?
 
 ### Behavioral compatibility
 
-Hai phiên bản có thể cùng parse source nhưng khác hành vi. Cần so sánh kết quả, exception, diagnostics, event, transaction và side effect theo contract.
+Two versions may parse identical source yet behave differently. Compare results, exceptions, diagnostics, events, transactions, and side effects against the contract.
 
-### Compatibility theo chiều ngược và chiều xuôi
+### Backward and forward compatibility
 
-- Backward compatibility: phiên bản mới đọc hoặc chạy được input/artifact tạo bởi phiên bản cũ.
-- Forward compatibility: phiên bản cũ xử lý được input/artifact từ phiên bản mới trong phạm vi đã định nghĩa.
-- Cross-version compatibility: các thành phần ở phiên bản khác nhau có thể giao tiếp hoặc phối hợp.
+- Backward compatibility: newer versions read or run inputs/artifacts created by older versions.
+- Forward compatibility: older versions handle inputs/artifacts from newer versions within defined bounds.
+- Cross-version compatibility: components at different versions communicate or cooperate.
 
-Forward compatibility thường có giới hạn. Ví dụ, parser cũ có thể bỏ qua field metadata mới trong một format mở, nhưng không thể hiểu một syntax operator mới mà grammar cũ không biết.
+Forward compatibility typically has limits. For instance, an older parser might ignore new metadata fields in an extensible format, yet cannot understand new syntax operators absent from the old grammar.
 
-## Versioning của DSL và các thành phần liên quan
+## Versioning the DSL and Related Components
 
-Một hệ thống cần version rõ ràng cho source language và các artifact liên quan.
+A system needs explicit versioning for the source language and related artifacts.
 
 ### Language version
 
-Language version xác định grammar và semantics mà source được viết theo. Có thể khai báo trong file:
+The language version specifies the grammar and semantics a source targets. It can be declared directly in files:
 
 ~~~text
 LANGUAGE_VERSION "2.1"
@@ -115,94 +115,94 @@ RULE discount {
 }
 ~~~
 
-Hoặc metadata có thể nằm trong module manifest. Không nên suy luận language version chỉ từ ngày file được tạo hoặc version của host application.
+Or metadata may live in a module manifest. Never infer language version solely from file creation dates or host application versions.
 
 ### Runtime version
 
-Runtime version xác định implementation cụ thể của parser, evaluator, compiler, host adapter và các thành phần hỗ trợ. Một runtime mới có thể hỗ trợ nhiều language version cũ.
+The runtime version identifies the concrete implementation of the parser, evaluator, compiler, host adapters, and supporting libraries. One newer runtime can support multiple older language versions.
 
 ### Grammar version
 
-Grammar version hoặc fingerprint giúp cache, parser và tooling nhận diện cấu trúc cú pháp tương thích. Hai runtime cùng khai báo language version nhưng grammar implementation khác nhau vẫn có thể có bug hoặc behavior khác.
+Grammar versions or fingerprints help caches, parsers, and tooling identify compatible syntactic structures. Two runtimes declaring the same language version with different grammar implementations can still differ in bugs or behavior.
 
 ### Schema version
 
-DSL có thể tham chiếu domain schema, type catalog hoặc host API schema. Schema version cần được quản lý riêng vì source syntax có thể ổn định trong khi field hoặc type của host thay đổi.
+The DSL may reference domain schemas, type catalogs, or host API schemas. Schema versions must be tracked separately because source syntax may stay fixed while host fields or types evolve.
 
 ### Artifact format version
 
-AST serialized, bytecode, compiled module hoặc execution plan cần format version. Không nên coi format artifact tự động giống language version.
+Serialized ASTs, bytecode, compiled modules, or execution plans require format versions. Never assume artifact format versions automatically match language versions.
 
 ### Plugin/API version
 
-Extension API có thể có version độc lập. Plugin manifest nên khai báo khoảng runtime/API tương thích.
+Extension APIs may version independently. Plugin manifests should declare compatible runtime/API ranges.
 
 ### Compatibility matrix
 
-Một bảng hỗ trợ có thể mô tả:
+A support table can document:
 
-| DSL language | Runtime | Host API | Plugin API | Trạng thái |
+| DSL language | Runtime | Host API | Plugin API | Status |
 |---|---|---|---|---|
 | 1.x | Runtime 2.x | Host API 1.x | Plugin API 1.x | Supported |
 | 2.x | Runtime 2.x | Host API 2.x | Plugin API 2.x | Supported |
 | 1.x | Runtime 3.x | Host API 2.x | Plugin API 1.x | Legacy support |
 | 2.x | Runtime 1.x | Host API 1.x | Plugin API 2.x | Unsupported |
 
-Các giá trị chỉ minh họa. Ma trận thực tế cần được công bố, kiểm thử và cập nhật theo release policy.
+Values above are illustrative. Real matrices must be published, tested, and updated per release policy.
 
-## Semantic versioning và compatibility policy
+## Semantic Versioning and Compatibility Policies
 
-Semantic Versioning (SemVer) thường dùng dạng MAJOR.MINOR.PATCH:
+Semantic Versioning (SemVer) normally uses `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích theo contract đã công bố.
-- MINOR: bổ sung chức năng tương thích ngược.
-- PATCH: sửa lỗi tương thích với behavior đã công bố.
+- `MAJOR`: incompatible changes under published contracts.
+- `MINOR`: backward-compatible feature additions.
+- `PATCH`: bug fixes compatible with published behavior.
 
-Với DSL, cần xác định version nào đang được áp dụng: language, runtime, host API, plugin API hay artifact format.
+For DSLs, clarify which component each version applies to: language, runtime, host API, plugin API, or artifact format.
 
-### Khi nào là breaking change?
+### When is a change breaking?
 
-Ví dụ:
-- Xóa operator hoặc keyword đã được hỗ trợ.
-- Đổi precedence làm biểu thức cũ có kết quả khác.
-- Thay null semantics.
-- Thay kiểu trả về của host function.
-- Đổi cách tính numeric precision.
-- Bỏ một serialized artifact format.
-- Thay đổi event schema theo cách consumer cũ không đọc được.
-- Siết validation khiến source hợp lệ trước đây bị từ chối.
+Examples:
+- Removing a supported operator or keyword.
+- Changing precedence so existing expressions yield different results.
+- Changing null semantics.
+- Changing return types of host functions.
+- Changing numeric precision rules.
+- Dropping a serialized artifact format.
+- Altering event schemas so legacy consumers fail to read them.
+- Tightening validation so previously valid source is rejected.
 
-Không phải mọi thay đổi implementation đều là breaking change. Tối ưu parser nhưng giữ grammar và semantics có thể là patch/minor tùy policy.
+Not every implementation edit is a breaking change. Optimizing the parser while preserving grammar and semantics can be a patch or minor change per policy.
 
-### Bug fix và behavioral compatibility
+### Bug fixes vs. behavioral compatibility
 
-Một số phiên bản cũ có bug khiến kết quả thực tế khác với đặc tả. Sửa bug có thể làm behavior thay đổi đối với người dùng đang phụ thuộc vào bug đó.
+Older versions may have bugs where actual results diverged from specifications. Fixing a bug can alter behavior for users relying on that buggy behavior.
 
-Release notes nên phân biệt:
-- Behavior được đặc tả và giữ tương thích.
-- Behavior cũ là bug và được sửa.
-- Thay đổi cần migration.
-- Thay đổi chỉ áp dụng khi bật language feature mới.
+Release notes should distinguish:
+- Specified behavior kept compatible.
+- Legacy buggy behavior now fixed.
+- Changes requiring migration.
+- Changes enabled only via new language feature flags.
 
 ### Deprecation policy
 
-Một API hoặc syntax có thể được đánh dấu deprecated trước khi bị loại bỏ. Policy nên quy định:
-- Phiên bản bắt đầu cảnh báo.
-- Thời gian hỗ trợ.
-- Tool migration.
-- Version sớm nhất được phép xóa.
-- Cách xử lý source cũ.
-- Diagnostics và telemetry để đánh giá mức sử dụng.
+An API or syntax may be marked deprecated before removal. Policies should define:
+- Version where warnings begin.
+- Support duration.
+- Migration tooling.
+- Earliest version eligible for removal.
+- Handling of legacy source.
+- Diagnostics and telemetry to gauge usage.
 
-Deprecation cần có lộ trình rõ để người dùng không bị bất ngờ.
+Deprecations need clear roadmaps so users are never caught off guard.
 
-## Kiểm thử backward compatibility của source
+## Testing Backward Source Compatibility
 
-Backward source compatibility xác nhận source hợp lệ từ phiên bản trước vẫn được parser/compiler mới chấp nhận theo cam kết.
+Backward source compatibility verifies that valid sources from previous versions remain accepted by newer parsers/compilers per commitments.
 
 ### Golden source corpus
 
-Có thể duy trì một tập source DSL đại diện cho các version đã phát hành:
+Maintain a representative DSL source corpus covering released versions:
 
 ~~~text
 compatibility/
@@ -216,51 +216,51 @@ compatibility/
     new-patterns.dsl
 ~~~
 
-Mỗi fixture cần có metadata language version và mục tiêu kiểm tra. Corpus nên bao gồm:
-- Syntax cơ bản.
-- Biểu thức lồng nhau.
-- Module/import.
-- Function overload.
-- Generic hoặc collection.
+Each fixture needs language version metadata and a testing objective. The corpus should cover:
+- Basic syntax.
+- Nested expressions.
+- Modules/imports.
+- Function overloading.
+- Generics or collections.
 - Error recovery.
-- Comment và encoding.
-- Boundary cases của grammar.
-- Construct deprecated.
-- Construct có feature flag.
+- Comments and encodings.
+- Grammar boundary cases.
+- Deprecated constructs.
+- Feature-flagged constructs.
 
-### Parse với runtime mới
+### Parsing with the new runtime
 
-Chạy parser của runtime mới trên source cũ theo language version được khai báo. Xác nhận:
-- Parse success hoặc diagnostics đúng theo contract.
-- AST shape phù hợp.
-- Source span không bị lệch.
-- Identifier cũ không bị diễn giải thành keyword mới ngoài policy.
-- Import và module resolution vẫn đúng.
+Run the new runtime's parser over legacy sources under their declared language versions. Verify:
+- Parse success or diagnostics matching contract.
+- Appropriate AST shapes.
+- Undrifted source spans.
+- Legacy identifiers are not misparsed as new keywords outside policy.
+- Imports and module resolution still work.
 
-### Snapshot AST
+### AST snapshots
 
-Có thể serialize một representation ổn định của AST hoặc canonical tree để so sánh. Snapshot cần bỏ các field không ổn định như memory address hoặc internal ID ngẫu nhiên.
+Serialize a stable representation of the AST or canonical tree for comparison. Strip unstable fields such as memory addresses or random internal IDs.
 
-AST snapshot hữu ích để phát hiện grammar drift, nhưng không thay thế behavioral test. Hai AST khác cấu trúc vẫn có thể có semantics tương đương nếu implementation thay representation có chủ đích.
+AST snapshots detect grammar drift well, though they do not replace behavioral tests. Two differently structured ASTs can still share identical semantics when representations change intentionally.
 
-### Parser differential test
+### Parser differential tests
 
-Chạy cùng source trên parser cũ và parser mới, sau đó so sánh:
-- Parse outcome.
+Run identical sources through old and new parsers, comparing:
+- Parse outcomes.
 - Diagnostics.
-- Canonical AST.
-- Source mapping.
+- Canonical ASTs.
+- Source mappings.
 - Language feature flags.
 
-Nếu khác biệt được dự kiến, test cần có expectation và migration note tương ứng.
+When differences are expected, document matching expectations and migration notes.
 
-## Kiểm thử semantic compatibility
+## Testing Semantic Compatibility
 
-Semantic compatibility kiểm tra cùng source và cùng input có tạo kết quả tương đương theo contract hay không.
+Semantic compatibility tests whether identical source and inputs produce equivalent results under contract.
 
 ### Reference behavior
 
-Có thể lưu bộ input/output chuẩn cho các DSL construct quan trọng:
+Save canonical input/output sets for critical DSL constructs:
 
 ~~~text
 Input:
@@ -274,50 +274,50 @@ Expected:
   discount = Decimal("150.00")
 ~~~
 
-Khi nâng runtime, chạy lại fixture và so sánh output. Cần định nghĩa equality theo type system: Decimal precision, timestamp zone, collection ordering và duplicate semantics.
+When upgrading the runtime, rerun fixtures and compare outputs. Define equality per the type system: `Decimal` precision, timestamp zones, collection ordering, and duplicate semantics.
 
-### Side effect contract
+### Side-effect contracts
 
-Với DSL có action, kiểm tra:
-- Số lần gọi host function.
-- Event được phát.
-- Database mutation.
-- Transaction commit/rollback.
-- Retry và idempotency.
-- Authorization decision.
+For DSLs with actions, verify:
+- Host function call counts.
+- Emitted events.
+- Database mutations.
+- Transaction commits/rollbacks.
+- Retries and idempotency.
+- Authorization decisions.
 - Compensation.
 
-Chỉ so sánh final return value có thể bỏ sót side effect thay đổi.
+Comparing only final return values misses altered side effects.
 
 ### Error compatibility
 
-Một phiên bản mới có thể thay đổi exception type hoặc diagnostic code. Cần xác định contract có cam kết error code, category, source location hay message.
+New versions might alter exception types or diagnostic codes. Determine whether the contract guarantees error codes, categories, source locations, or message text.
 
-Thông thường, error code và category ổn định hơn message text. Test nên ưu tiên những field thuộc public contract.
+Usually, error codes and categories stay more stable than message wording. Tests should prioritize fields belonging to public contracts.
 
-### Null, numeric và time semantics
+### Null, numeric, and temporal semantics
 
-Các trường hợp thường gây regression:
-- NULL trong comparison, IN và NOT.
-- Decimal scale và rounding.
+Frequent regression areas:
+- `NULL` in comparisons, `IN`, and `NOT`.
+- `Decimal` scale and rounding.
 - Integer overflow.
 - Floating-point associativity.
 - String collation.
 - Unicode normalization.
-- Timezone và daylight saving.
-- Date boundary.
-- Empty collection.
-- Missing field và default.
+- Timezones and daylight saving.
+- Date boundaries.
+- Empty collections.
+- Missing fields and defaults.
 
-Cần có fixture chuyên biệt cho từng nhóm semantics.
+Maintain dedicated fixtures for each semantic area.
 
-## Kiểm thử API compatibility giữa DSL và host
+## Testing API Compatibility Between DSL and Host
 
-DSL thường gọi function, action hoặc service do host đăng ký. Thay đổi host API có thể phá source DSL hoặc làm runtime binding sai.
+DSLs commonly invoke functions, actions, or services registered by the host. Host API changes can break DSL sources or corrupt runtime bindings.
 
-### Function signature
+### Function signatures
 
-Một function contract có thể gồm:
+A function contract may specify:
 
 ~~~text
 FunctionContract
@@ -333,53 +333,53 @@ FunctionContract
   errorContract
 ~~~
 
-Thay đổi tên tham số, overload resolution, return type hoặc nullability có thể là breaking change tùy cách DSL resolve function.
+Changing parameter names, overload resolution, return types, or nullability can be breaking depending on how the DSL resolves calls.
 
-### Additive change
+### Additive changes
 
-Thêm function mới thường tương thích nếu không gây overload ambiguity hoặc chiếm identifier đã được người dùng dùng theo cách khác. Thêm overload có thể làm call cũ resolve sang signature khác, nên vẫn cần compatibility test.
+Adding new functions is usually compatible unless it creates overload ambiguity or shadows identifiers already used differently. Adding overloads can redirect legacy calls to different signatures, still warranting compatibility tests.
 
 ### Removing or changing a function
 
-Nếu function bị xóa hoặc đổi signature:
-- Compiler cần báo diagnostics rõ.
-- Có thể giữ deprecated overload trong thời gian chuyển đổi.
-- Migration tool có thể rewrite call.
-- Runtime mới cần xác định có hỗ trợ source version cũ không.
+When a function is removed or changes signature:
+- The compiler must emit clear diagnostics.
+- Deprecated overloads may remain during transition windows.
+- Migration tools can rewrite calls.
+- The new runtime must clarify whether legacy source versions remain supported.
 
 ### Host binding behavior
 
-Không chỉ signature mà behavior cũng là contract:
+Both signatures and behavior form the contract:
 - Error mapping.
 - Transaction participation.
-- Timeout.
+- Timeouts.
 - Cancellation.
 - Idempotency.
 - Authorization.
-- Side effect.
+- Side effects.
 - Determinism.
 - Thread safety.
 
-Một function giữ nguyên tên và kiểu nhưng đổi từ pure sang side-effecting có thể phá optimizer hoặc cache semantics.
+Keeping a function's name and types while flipping it from pure to side-effecting can break optimizer or caching semantics.
 
-### Contract test
+### Contract tests
 
-Host adapter có thể có bộ contract test dùng chung để xác nhận implementation tuân thủ:
+Host adapters can share a contract test suite confirming implementations comply with:
 - Input validation.
-- Output schema.
-- Error category.
+- Output schemas.
+- Error categories.
 - Null handling.
 - Permission enforcement.
 - Transaction propagation.
 - Retry semantics.
 
-## Kiểm thử plugin và extension compatibility
+## Testing Plugin and Extension Compatibility
 
-Plugin có thể được phát triển và phát hành độc lập với DSL runtime. Cần kiểm tra cả binary compatibility và behavior.
+Plugins may be developed and released independently of the DSL runtime. Verify both binary compatibility and behavior.
 
-### Plugin manifest
+### Plugin manifests
 
-Manifest có thể khai báo:
+Manifests may declare:
 
 ~~~text
 PLUGIN inventory-connector {
@@ -393,45 +393,45 @@ PLUGIN inventory-connector {
 }
 ~~~
 
-Runtime cần kiểm tra version range trước khi load plugin. Không nên chỉ dựa vào package name hoặc file tồn tại.
+The runtime must check version ranges before loading plugins rather than trusting package names or file presence.
 
 ### Extension API compatibility
 
-Thay đổi có thể ảnh hưởng:
-- Interface method.
-- Constructor hoặc factory.
-- Lifecycle callback.
-- Event type.
-- Context object.
+Changes can impact:
+- Interface methods.
+- Constructors or factories.
+- Lifecycle callbacks.
+- Event types.
+- Context objects.
 - Classloader behavior.
-- Threading model.
-- Permission manifest.
-- Serialization contract.
+- Threading models.
+- Permission manifests.
+- Serialization contracts.
 
 ### Binary compatibility
 
-Nếu plugin được biên dịch thành bytecode hoặc binary artifact, cần kiểm tra ABI/API compatibility theo runtime và compiler target. Một plugin compile thành công nhưng load thất bại do method signature hoặc dependency version không tương thích vẫn là lỗi.
+When plugins compile to bytecode or binary artifacts, verify ABI/API compatibility across runtime and compiler targets. A plugin that compiles yet fails to load due to mismatched method signatures or dependency versions is still a bug.
 
 ### Plugin compatibility matrix
 
-Có thể chạy plugin test với:
-- Runtime version tối thiểu được hỗ trợ.
-- Runtime version mới nhất.
-- Host API version thấp nhất và cao nhất.
-- Các dependency version được công bố.
-- Platform hoặc architecture cần hỗ trợ.
+Run plugin tests against:
+- Minimum supported runtime version.
+- Latest runtime version.
+- Lowest and highest host API versions.
+- Published dependency versions.
+- Required platforms or architectures.
 
-### Unknown extension node
+### Unknown extension nodes
 
-Nếu AST hoặc serialized artifact chứa node do plugin định nghĩa, runtime không có plugin tương ứng phải báo lỗi rõ hoặc dùng compatibility fallback đã đặc tả. Không nên bỏ qua node một cách âm thầm nếu nó ảnh hưởng semantics.
+If an AST or serialized artifact contains plugin-defined nodes, a runtime lacking that plugin must report a clear error or apply specified compatibility fallbacks. Never silently skip nodes that affect semantics.
 
-## Kiểm thử binary và compiled artifact compatibility
+## Testing Binary and Compiled Artifact Compatibility
 
-Nhiều DSL không chỉ lưu source mà còn lưu AST, bytecode, query plan, workflow definition hoặc compiled artifact để giảm startup cost.
+Many DSLs store not just source, but ASTs, bytecode, query plans, workflow definitions, or compiled artifacts to cut startup costs.
 
 ### Artifact metadata
 
-Một artifact có thể chứa:
+Artifacts may carry:
 - Language version.
 - Runtime/compiler version.
 - Artifact format version.
@@ -442,156 +442,156 @@ Một artifact có thể chứa:
 - Content digest.
 - Build metadata.
 
-Khi nạp artifact, runtime cần kiểm tra compatibility trước khi deserialize hoặc execute.
+When loading artifacts, the runtime must validate compatibility prior to deserializing or executing.
 
 ### Producer-consumer matrix
 
-Cần kiểm tra các cặp:
-- Artifact tạo bởi compiler cũ, runtime mới.
-- Artifact tạo bởi compiler mới, runtime cũ.
-- Artifact tạo trên platform A, chạy trên platform B nếu được hỗ trợ.
-- Artifact có dependency plugin khác version.
-- Artifact được tạo với feature flag khác.
-- Artifact bị truncate hoặc corrupt.
+Test combinations:
+- Artifact built by old compiler, loaded on new runtime.
+- Artifact built by new compiler, loaded on old runtime.
+- Artifact built on platform A, run on platform B if supported.
+- Artifact referencing differing plugin versions.
+- Artifact built under differing feature flags.
+- Truncated or corrupted artifacts.
 
-### Rebuild và migration
+### Rebuilds and migrations
 
-Nếu artifact format không tương thích, có thể:
-- Rebuild từ source.
-- Migrate serialized representation.
-- Chạy compatibility adapter.
-- Từ chối load với diagnostic và yêu cầu redeploy.
+When artifact formats are incompatible, options include:
+- Rebuilding from source.
+- Migrating serialized representations.
+- Running compatibility adapters.
+- Rejecting loads with diagnostics requiring redeployment.
 
-Không nên deserialize một artifact không tương thích rồi tiếp tục thực thi với assumption rằng field thiếu sẽ tự có default đúng.
+Never deserialize an incompatible artifact and continue executing under the assumption that missing fields will pick up valid defaults.
 
 ### Cache compatibility
 
-Parse cache, AST cache và compiled plan cache cần version namespace riêng. Khi parser hoặc compiler thay đổi, cache cũ có thể cần invalidation. Cache là dữ liệu có thể tái tạo, không phải nguồn chính thức của chương trình.
+Parse caches, AST caches, and compiled plan caches need distinct version namespaces. When the parser or compiler changes, stale caches may need invalidation. Caches are regenerable data, never the authoritative source of programs.
 
-## Kiểm thử data và schema compatibility
+## Testing Data and Schema Compatibility
 
-DSL có thể lưu persisted data, workflow state, query schema hoặc serialized object. Schema evolution cần được kiểm tra độc lập với source compatibility.
+DSLs may store persisted data, workflow states, query schemas, or serialized objects. Schema evolution must be tested independently of source compatibility.
 
-### Additive schema change
+### Additive schema changes
 
-Thêm field optional có thể tương thích nếu reader cũ bỏ qua unknown field và writer mới cung cấp default phù hợp. Nhưng điều này phụ thuộc serialization format và contract.
+Adding optional fields can be compatible if older readers ignore unknown fields and newer writers supply appropriate defaults. However, this depends on the serialization format and contract.
 
 ### Removing or renaming fields
 
-Xóa hoặc đổi tên field có thể làm source cũ, stored workflow hoặc plugin không resolve được property. Cần alias, migration hoặc versioned schema.
+Deleting or renaming fields can break resolution in legacy source, stored workflows, or plugins. Provide aliases, migrations, or versioned schemas.
 
 ### Type evolution
 
-Đổi Integer sang Decimal hoặc String sang Enum có thể ảnh hưởng conversion, validation và query. Không nên giả định mọi type widening đều tương thích; semantics và serialization cần được kiểm tra.
+Changing `Integer` to `Decimal` or `String` to `Enum` affects conversions, validation, and queries. Never assume type widening is automatically compatible; verify semantics and serialization.
 
 ### Unknown fields
 
-Reader có thể:
+Readers may:
 - Reject unknown fields.
 - Ignore unknown fields.
-- Preserve unknown fields khi round-trip.
-- Lưu chúng trong extension map.
+- Preserve unknown fields across round-trips.
+- Store them in an extension map.
 
-Chính sách cần rõ. Ignore field có thể làm mất dữ liệu khi một component cũ đọc rồi ghi lại object mới.
+Policies must be explicit. Ignoring fields can drop data when an older component reads and rewrites newer objects.
 
 ### Persisted workflow state
 
-Workflow instance có thể lưu state name, variable schema, pending timer, task ID và event history. Version mới cần đọc được state cũ hoặc có migration script. Test cần tạo instance bằng version trước, lưu, rồi load bằng version mới.
+Workflow instances store state names, variable schemas, pending timers, task IDs, and event histories. Newer versions must read legacy state or run migration scripts. Tests should create and persist instances on older versions, then load them on newer versions.
 
-### Migration test
+### Migration tests
 
-Chạy migration trên bản sao fixture từ release cũ và xác nhận:
-- Data không bị mất.
-- Invariant vẫn đúng.
-- Reference được cập nhật.
-- Rollback migration hoặc recovery plan được xác định.
-- Process đang chạy có thể tiếp tục.
+Run migrations on copies of fixtures from earlier releases and verify:
+- No data loss.
+- Invariants hold.
+- References update properly.
+- Rollback migrations or recovery plans are defined.
+- In-flight processes resume cleanly.
 
-## Kiểm thử runtime và môi trường
+## Testing Runtime and Environment Compatibility
 
-DSL có thể phụ thuộc runtime host, operating system, architecture, database, timezone, locale và backend.
+DSLs may depend on host runtimes, operating systems, architectures, databases, timezones, locales, and backends.
 
 ### Runtime compatibility
 
-Kiểm tra các runtime version được hỗ trợ:
-- JDK hoặc CLR version.
-- Garbage collector behavior nếu ảnh hưởng resource contract.
-- Reflection hoặc classloading.
-- Threading và async runtime.
-- Serialization library.
-- Native dependency.
+Test supported runtime versions:
+- JDK or CLR versions.
+- Garbage collector behavior if impacting resource contracts.
+- Reflection or classloading.
+- Threading and async runtimes.
+- Serialization libraries.
+- Native dependencies.
 
-### Operating system và architecture
+### Operating systems and architectures
 
-Một DSL có host action gọi executable hoặc file API có thể hoạt động khác trên Windows, Linux và macOS. Kiểm tra path separator, case sensitivity, file permissions, line endings, process handling và native library.
+DSLs with host actions invoking executables or file APIs may behave differently across Windows, Linux, and macOS. Test path separators, case sensitivity, file permissions, line endings, process handling, and native libraries.
 
-### Database và backend
+### Databases and backends
 
-Nếu DSL query được compile sang SQL hoặc backend-specific operation, cần kiểm tra:
-- SQL dialect.
-- Type mapping.
-- Collation.
-- NULL behavior.
+If DSL queries compile to SQL or backend-specific operations, verify:
+- SQL dialects.
+- Type mappings.
+- Collations.
+- `NULL` behavior.
 - Transaction isolation.
 - Date/time functions.
 - JSON/array support.
-- Index capability.
-- Error mapping.
+- Index capabilities.
+- Error mappings.
 
-### Locale và timezone
+### Locales and timezones
 
-Không nên để semantics của DSL phụ thuộc locale của máy một cách ngầm định. Nếu DSL có format/parse date hoặc string comparison, test cần chạy với locale/timezone được hỗ trợ và xác nhận behavior.
+Never let DSL semantics implicitly depend on host machine locale. If the DSL formats/parses dates or compares strings, test across supported locales and timezones to confirm behavior.
 
-### Container và deployment environment
+### Containers and deployment environments
 
-Nếu DSL chạy trong container, kiểm tra runtime image, permissions, filesystem mount, environment variables, network policy và resource limits. Một image mới có thể thay đổi JDK, locale hoặc shared library mà không thay đổi source DSL.
+If the DSL runs inside containers, inspect runtime images, permissions, filesystem mounts, environment variables, network policies, and resource limits. A base image update can alter the JDK, locale, or shared libraries without touching DSL source.
 
-## Kiểm thử tương thích giữa nhiều phiên bản cùng lúc
+## Testing Concurrent Multi-Version Compatibility
 
-Trong quá trình rollout, producer và consumer có thể chạy version khác nhau. Ví dụ host service mới gửi event mà worker cũ vẫn đang xử lý.
+During rollouts, producers and consumers may run different versions simultaneously. For example, a newer host service emits events processed by older workers.
 
-### Rolling upgrade
+### Rolling upgrades
 
-Một deployment thường không thay tất cả instance cùng một lúc. Cần kiểm tra:
-- Runtime cũ và mới cùng đọc source hoặc message schema.
-- Event được gửi trong thời gian rollout.
-- Cache namespace không trộn artifact.
-- Persisted state được đọc bởi cả version cần hỗ trợ.
-- Rollback về version cũ có thể thực hiện không.
+Deployments rarely replace every instance instantaneously. Test:
+- Old and new runtimes reading shared sources or message schemas.
+- Events emitted mid-rollout.
+- Cache namespaces never mixing artifacts.
+- Persisted states readable by all coexisting supported versions.
+- Clean rollbacks to previous versions.
 
-### N-1 và N-2 compatibility
+### N-1 and N-2 compatibility
 
-Một policy phổ biến là runtime mới hỗ trợ source hoặc artifact của một số major/minor version gần trước đó. Phạm vi N-1/N-2 phải được công bố rõ.
+A common policy supports sources or artifacts from the preceding one or two major/minor versions. The exact `N-1`/`N-2` window must be published clearly.
 
-### Mixed-version host
+### Mixed-version hosts
 
-Nếu host application và DSL runtime được nâng độc lập, cần kiểm tra ma trận host/runtime:
-- Host mới với runtime cũ.
-- Host cũ với runtime mới.
-- Plugin cũ với host mới.
-- Worker mới với event từ producer cũ.
-- Worker cũ với event từ producer mới.
+If host applications and DSL runtimes upgrade independently, test host/runtime combinations:
+- New host with old runtime.
+- Old host with new runtime.
+- Old plugin with new host.
+- New worker consuming events from old producer.
+- Old worker consuming events from new producer.
 
-Không phải mọi tổ hợp đều phải được hỗ trợ. Unsupported combination cần bị phát hiện sớm bằng startup validation hoặc deployment gate.
+Not every combination must be supported. Unsupported combinations must be rejected early via startup validation or deployment gates.
 
 ### Rollback compatibility
 
-Nâng cấp thành công nhưng rollback thất bại là rủi ro thường bị bỏ qua. Nếu version mới ghi format dữ liệu mà version cũ không đọc được, rollback application có thể không phục hồi service.
+Successful upgrades coupled with failed rollbacks are a frequently overlooked risk. If a new version writes data unreadable by the old version, rolling back the application fails to restore service.
 
-Có thể dùng expand-and-contract migration:
-1. Mở rộng schema để cả version cũ và mới đọc được.
-2. Deploy version mới.
-3. Chuyển traffic và migrate data.
-4. Chỉ xóa field cũ sau khi version cũ không còn chạy và rollback window đã kết thúc.
+Use expand-and-contract migrations:
+1. Expand the schema so both old and new versions read it.
+2. Deploy the new version.
+3. Shift traffic and migrate data.
+4. Remove legacy fields only after old versions cease running and the rollback window closes.
 
-## Conformance suite và reference implementation
+## Conformance Suites and Reference Implementations
 
-Một cách mạnh để kiểm tra tương thích là duy trì conformance suite mô tả behavior bắt buộc của DSL.
+A strong way to verify compatibility is maintaining a conformance suite specifying mandatory DSL behavior.
 
 ### Language conformance tests
 
-Mỗi test có thể gồm:
-- Source DSL.
+Each test can include:
+- DSL source.
 - Language version.
 - Expected parse result.
 - Expected diagnostics.
@@ -600,196 +600,196 @@ Mỗi test có thể gồm:
 - Feature flags.
 - Runtime requirements.
 
-Các implementation hoặc runtime version phải chạy cùng suite để xác nhận tuân thủ.
+Implementations or runtime versions run the same suite to prove compliance.
 
-### Reference interpreter
+### Reference interpreters
 
-Một reference interpreter đơn giản có thể đóng vai trò oracle cho semantics. Optimized runtime hoặc backend-specific compiler chạy cùng input và so sánh kết quả.
+A simple reference interpreter can act as the semantic oracle. Optimized runtimes or backend-specific compilers execute the same inputs and compare outputs.
 
-Reference implementation nên ưu tiên tính rõ ràng và đúng semantics, không nhất thiết tối ưu hiệu năng.
+Reference implementations should prioritize clarity and semantic accuracy rather than runtime speed.
 
-### Test vector
+### Test vectors
 
-Test vector có thể bao phủ:
+Test vectors can cover:
 - Operator precedence.
-- Numeric boundary.
+- Numeric boundaries.
 - Null semantics.
 - Type coercion.
-- Function overload.
+- Function overloading.
 - Collection behavior.
 - Date/time.
 - Error handling.
-- Side effect contract.
+- Side-effect contracts.
 - Serialization.
 
-### Conformance report
+### Conformance reports
 
-Report cần ghi:
+Reports should record:
 - Implementation/version.
 - Test suite version.
 - Supported language features.
-- Passed/failed/skipped.
+- Passed/failed/skipped counts.
 - Known deviations.
 - Platform.
 - Host API version.
 
-Không nên chỉ ghi một nhãn compliant nếu còn feature chưa được kiểm tra.
+Never apply a blanket "compliant" label while features remain untested.
 
-## Differential testing và cross-version testing
+## Differential Testing and Cross-Version Testing
 
-Differential testing chạy cùng chương trình trên nhiều implementation hoặc version rồi so sánh kết quả.
+Differential testing runs identical programs across multiple implementations or versions and compares outcomes.
 
 ### Cross-version execution
 
-Với source và input cố định:
-1. Chạy trên runtime cũ.
-2. Chạy trên runtime mới.
-3. Thu result, diagnostics và side effect.
-4. Chuẩn hóa các giá trị không ổn định.
-5. So sánh theo contract.
-6. Phân loại khác biệt.
+Given fixed source and inputs:
+1. Execute on the old runtime.
+2. Execute on the new runtime.
+3. Collect results, diagnostics, and side effects.
+4. Normalize unstable fields.
+5. Compare per contract.
+6. Classify differences.
 
-Không nên so sánh raw serialized output nếu thứ tự map hoặc internal IDs không được bảo đảm.
+Avoid comparing raw serialized output when map ordering or internal IDs are unguaranteed.
 
-### Differential testing giữa backend
+### Cross-backend differential testing
 
-Một DSL có thể chạy trên in-memory interpreter và SQL backend. Chạy cùng query trên hai backend với cùng dataset giúp phát hiện khác biệt về null, collation, numeric precision và ordering.
+A DSL may run on both an in-memory interpreter and an SQL backend. Running identical queries over matching datasets exposes discrepancies in nulls, collations, numeric precision, and ordering.
 
 ### Metamorphic testing
 
-Khi không có expected output dễ viết, có thể kiểm tra quan hệ phải giữ:
-- Parse rồi pretty-print rồi parse lại cho canonical AST tương đương.
-- Chạy cùng pure expression nhiều lần với context giống nhau cho cùng result.
-- Migration giữ invariant.
-- Source không đổi với cùng parser config tạo cùng canonical AST.
-- Hai backend trả cùng kết quả theo semantics DSL.
+When expected outputs are hard to specify directly, check invariants that must hold:
+- Parse, pretty-print, then reparse yields equivalent canonical ASTs.
+- Running the same pure expression repeatedly with identical context yields identical results.
+- Migrations preserve invariants.
+- Unchanged source under identical parser config yields identical canonical ASTs.
+- Two backends return matching results per DSL semantics.
 
-### Fuzzing grammar và serialization
+### Fuzzing grammars and serialization
 
-Fuzzing source DSL hoặc serialized artifact có thể phát hiện parser crash, deserialization bug và behavior không ổn định. Fuzz input cần chạy trong sandbox, giới hạn resource và lưu seed để tái hiện lỗi.
+Fuzzing DSL sources or serialized artifacts uncovers parser crashes, deserialization bugs, and unstable behavior. Fuzz inputs must run sandboxed under resource bounds with saved seeds for reproduction.
 
-## Kiểm thử deprecation và migration
+## Testing Deprecation and Migration
 
-Thay đổi không tương thích cần có quy trình chuyển đổi.
+Incompatible changes need structured transition paths.
 
-### Deprecation warning
+### Deprecation warnings
 
-Compiler hoặc language server có thể phát warning khi source dùng syntax/API sắp bị loại bỏ. Warning nên có:
-- Mã ổn định.
-- Version bắt đầu deprecated.
-- Version dự kiến removal nếu đã công bố.
-- Replacement được đề xuất.
+Compilers or language servers can emit warnings when source uses syntax/APIs scheduled for removal. Warnings should include:
+- Stable diagnostic code.
+- Version when deprecated.
+- Planned removal version, if announced.
+- Suggested replacement.
 - Source span.
 
-### Migration tool
+### Migration tools
 
-Migration tool có thể chuyển:
-- Keyword cũ sang keyword mới.
-- Function call cũ sang API mới.
-- Type alias sang type chuẩn.
-- Field cũ sang schema mới.
-- Configuration option cũ sang option mới.
+Migration tools can rewrite:
+- Old keywords to new keywords.
+- Old function calls to new APIs.
+- Type aliases to canonical types.
+- Old fields to new schemas.
+- Old configuration options to new options.
 
-Migration cần idempotent hoặc có version marker để tránh áp dụng nhiều lần làm hỏng source.
+Migrations should be idempotent or version-marked so repeated runs do not corrupt source.
 
 ### Migration correctness
 
-Test nên xác nhận:
-- Source cũ được transform.
-- Source mới parse được.
-- Semantics tương đương trong phạm vi đã cam kết.
-- Comment và formatting được giữ nếu tool yêu cầu.
-- Diagnostic chỉ ra construct không thể tự động migrate.
-- File không bị ghi một phần khi migration thất bại.
+Tests must confirm:
+- Legacy source transforms cleanly.
+- Migrated source parses cleanly.
+- Semantics remain equivalent within documented bounds.
+- Comments and formatting are preserved if required by the tool.
+- Diagnostics pinpoint constructs requiring manual migration.
+- Failed migrations never leave partially written files.
 
-### Dual support window
+### Dual support windows
 
-Có thể hỗ trợ cả syntax cũ và mới trong một khoảng thời gian. Cần quy định syntax cũ được parse, warning hay bị reject trong từng language version.
+Both old and new syntax may coexist temporarily. Specify whether old syntax parses cleanly, warns, or fails in each language version.
 
-### Removal test
+### Removal tests
 
-Khi bỏ feature, test version mới phải xác nhận:
-- Source version cũ được xử lý theo policy.
-- Diagnostics đúng.
-- Migration path hoạt động.
-- Không còn implicit fallback làm behavior khó đoán.
+When removing a feature, tests on the new version must verify:
+- Legacy source versions follow policy.
+- Diagnostics are accurate.
+- Migration paths work.
+- No implicit fallbacks create unpredictable behavior.
 
-## Golden tests, snapshot và contract fixtures
+## Golden Tests, Snapshots, and Contract Fixtures
 
-Golden test lưu kết quả kỳ vọng để phát hiện thay đổi giữa phiên bản.
+Golden tests save expected results to detect changes across versions.
 
-### Golden source và AST
+### Golden sources and ASTs
 
-Có thể lưu source, canonical AST và diagnostics. Snapshot cần loại bỏ thông tin không ổn định như timestamp hoặc random node ID.
+Save sources, canonical ASTs, and diagnostics. Strip unstable data such as timestamps or random node IDs from snapshots.
 
-### Golden execution result
+### Golden execution results
 
-Lưu input, result, error category và side effect record. Với dữ liệu thời gian hoặc random, inject clock/random source để test xác định.
+Save inputs, outputs, error categories, and side-effect records. For temporal or random data, inject deterministic clocks/random sources.
 
-### Golden plan
+### Golden plans
 
-Với DSL query hoặc workflow, có thể lưu logical/physical plan hoặc state graph. Snapshot nên tập trung vào contract quan trọng thay vì mọi internal detail, nếu không một refactor implementation vô hại sẽ tạo quá nhiều thay đổi.
+For query or workflow DSLs, store logical/physical plans or state graphs. Snapshot contract-critical structures rather than internal details so harmless implementation refactors do not create churn.
 
-### Snapshot update review
+### Snapshot update reviews
 
-Khi golden file thay đổi, reviewer cần biết thay đổi là:
-- Cải thiện representation không đổi semantics.
-- Thay đổi behavior có chủ đích.
-- Regression.
-- Test fixture được cập nhật sai.
+When golden files change, reviewers must distinguish:
+- Non-semantic representation improvements.
+- Intentional behavioral changes.
+- Regressions.
+- Wrongly updated test fixtures.
 
-Không nên tự động chấp nhận mọi snapshot mới chỉ để làm test pass.
+Never auto-accept every new snapshot just to pass tests.
 
-## Kiểm thử performance compatibility
+## Testing Performance Compatibility
 
-Compatibility cũng có thể bao gồm performance contract, nhất là DSL chạy trong request path hoặc xử lý workload lớn.
+Compatibility also encompasses performance contracts, particularly for DSLs on request paths or high-volume workloads.
 
-### Performance regression
+### Performance regressions
 
-Một runtime mới có thể giữ đúng result nhưng parse chậm hơn nhiều, tăng memory hoặc tạo nhiều query hơn.
+A new runtime may preserve results while parsing far slower, consuming more memory, or issuing extra queries.
 
-Có thể theo dõi:
+Track:
 - Parse/compile latency.
 - Evaluation latency.
-- Allocation và retained heap.
-- Cache hit ratio.
-- Query count.
-- Number of host calls.
-- Workflow step duration.
-- Throughput và tail latency.
+- Allocations and retained heap.
+- Cache hit ratios.
+- Query counts.
+- Host call counts.
+- Workflow step durations.
+- Throughput and tail latency.
 
-### Benchmark corpus
+### Benchmark corpora
 
-Dùng corpus đại diện:
-- Source nhỏ và lớn.
-- Module có nhiều import.
-- Expression sâu.
-- Query nhiều join.
-- Workflow nhiều transition.
-- Plugin nhiều extension.
-- Concurrent execution.
-- Cold cache và warm cache.
+Use representative corpora:
+- Small and large sources.
+- Multi-import modules.
+- Deep expressions.
+- Multi-join queries.
+- High-transition workflows.
+- Multi-extension plugins.
+- Concurrent executions.
+- Cold and warm caches.
 
-### Không dùng ngưỡng quá nhạy
+### Avoid overly sensitive thresholds
 
-Benchmark CI có thể dao động theo máy và tải. Nên chạy trên môi trường kiểm soát, dùng nhiều lần đo và so sánh phân phối. Smoke test có thể kiểm tra giới hạn rộng, còn benchmark chuyên sâu chạy riêng.
+CI benchmarks fluctuate with hardware and load. Run in controlled environments across multiple samples and compare distributions. Smoke tests can check generous bounds while deep benchmarks run separately.
 
 ### Resource compatibility
 
-Nếu version mới dùng memory hoặc thread nhiều hơn, nó có thể không phù hợp với môi trường host cũ. Cần kiểm tra CPU, memory, file handles, network calls và cancellation behavior.
+If a new version consumes more memory or threads, it may break older host environments. Monitor CPU, memory, file handles, network calls, and cancellation behavior.
 
-## Compatibility testing cho DSL có Language Server
+## Compatibility Testing for DSLs with Language Servers
 
-Language server cung cấp parser, diagnostics, completion, hover, navigation và refactoring cho editor. Nó cần tương thích với cả language version lẫn LSP client.
+Language servers provide parsing, diagnostics, completion, hover, navigation, and refactoring for editors. They must stay compatible with both language versions and LSP clients.
 
-### Editor và protocol version
+### Editor and protocol versions
 
-Kiểm tra:
+Verify:
 - Client capability negotiation.
-- LSP protocol version được hỗ trợ.
-- didOpen/didChange document version.
-- Completion item capability.
-- Diagnostic format.
+- Supported LSP protocol versions.
+- `didOpen`/`didChange` document versions.
+- Completion item capabilities.
+- Diagnostic formats.
 - Semantic tokens.
 - Cancellation.
 - Workspace folder handling.
@@ -797,25 +797,25 @@ Kiểm tra:
 
 ### Language version awareness
 
-Language server cần parse source theo language version khai báo trong project hoặc file. Nếu server mới tự động dùng grammar mới cho source cũ, diagnostics có thể khác compiler thực thi.
+The language server must parse sources under the language version declared in the project or file. If a newer server silently uses a newer grammar on legacy sources, editor diagnostics diverge from runtime compiler behavior.
 
 ### Shared parser behavior
 
-Nếu compiler và language server dùng parser khác nhau hoặc config khác nhau, source có thể được editor chấp nhận nhưng runtime từ chối. Compatibility suite nên dùng chung corpus cho cả hai.
+If the compiler and language server use separate parsers or configurations, editors may accept source that the runtime rejects. Compatibility suites should run a shared corpus across both.
 
-### Cache và index version
+### Cache and index versions
 
-AST cache, symbol index và compiled artifact cần version namespace. Khi language server update, cache cũ phải được invalidation hoặc migrate.
+AST caches, symbol indexes, and compiled artifacts need versioned namespaces. When the language server upgrades, stale caches must invalidate or migrate.
 
 ### Editor compatibility matrix
 
-Có thể kiểm tra một số client và version được hỗ trợ, nhưng cần phân biệt protocol conformance với UI behavior riêng của editor.
+Test key supported clients and versions while separating protocol conformance from editor-specific UI behavior.
 
-## Compatibility testing trong CI/CD và release process
+## Compatibility Testing in CI/CD and Release Processes
 
-Compatibility suite cần được chạy như một phần của release gate.
+Compatibility suites should run as part of release gates.
 
-Một pipeline minh họa:
+Illustrative pipeline:
 
 ~~~text
 Build candidate runtime
@@ -847,45 +847,45 @@ Release approval
 
 ### Version matrix automation
 
-CI có thể build nhiều runtime hoặc host version và chạy cùng fixtures. Cần pin toolchain, dependency và container image để kết quả tái lập.
+CI can build multiple runtime or host versions and run shared fixtures. Pin toolchains, dependencies, and container images for reproducible results.
 
-### Compatibility gate
+### Compatibility gates
 
-Release gate có thể yêu cầu:
-- Không có unexpected source parse regression.
-- Không có semantic difference ngoài allowlist.
-- Plugin API contract pass.
-- Artifact migration pass.
-- Supported runtime matrix pass.
-- Performance regression nằm trong giới hạn.
-- Deprecation warning và migration guide đã cập nhật.
+Release gates may require:
+- Zero unexpected source parse regressions.
+- Zero semantic differences outside allowlists.
+- Passing plugin API contracts.
+- Passing artifact migrations.
+- Passing supported runtime matrices.
+- Performance regressions within limits.
+- Updated deprecation warnings and migration guides.
 
-### Release candidate
+### Release candidates
 
-Chạy suite trên release candidate trước khi publish. Có thể dùng canary hoặc shadow execution để so sánh behavior trên workload không tạo side effect.
+Run suites against release candidates before publishing. Canary or shadow execution can compare behavior on non-side-effecting workloads.
 
 ### Shadow execution
 
-Cùng input có thể được đánh giá trên runtime cũ và mới trong chế độ không commit side effect. So sánh kết quả giúp phát hiện behavior drift. Cần đảm bảo shadow runtime không gọi external action thật hoặc làm lộ dữ liệu.
+Identical inputs evaluate on old and new runtimes in a non-committing mode. Comparing results detects behavioral drift. Ensure shadow runtimes never trigger real external actions or leak data.
 
-### Rollout và rollback
+### Rollouts and rollbacks
 
-Theo dõi metrics sau rollout:
-- Parse failure.
-- Runtime exception.
+Monitor post-rollout metrics:
+- Parse failures.
+- Runtime exceptions.
 - Semantic decision drift.
-- Plugin load failure.
-- Artifact load failure.
-- Latency và memory.
-- Migration error.
+- Plugin load failures.
+- Artifact load failures.
+- Latency and memory.
+- Migration errors.
 
-Rollback plan cần tính đến data format và persisted state đã được version mới ghi.
+Rollback plans must account for data formats and persisted states written by the newer version.
 
-## Quản lý compatibility contract và tài liệu
+## Managing Compatibility Contracts and Documentation
 
-Compatibility chỉ kiểm thử được khi contract được mô tả.
+Compatibility can only be tested when contracts are documented.
 
-Một compatibility contract có thể ghi:
+A compatibility contract may state:
 - Language version.
 - Runtime version range.
 - Host API version range.
@@ -896,101 +896,101 @@ Một compatibility contract có thể ghi:
 - Breaking changes.
 - Migration requirements.
 - Error/diagnostic guarantees.
-- Performance expectations nếu có.
+- Performance expectations, if any.
 
-### Public và internal API
+### Public vs. internal APIs
 
-Không phải mọi internal class hoặc AST node đều là public contract. Nếu người dùng plugin được phép truy cập một type, nó có thể trở thành API cần versioning. Cần phân loại rõ public, experimental và internal.
+Not every internal class or AST node is part of the public contract. If plugin authors are allowed to access a type, it effectively becomes a versioned API. Clearly separate public, experimental, and internal APIs.
 
-### Experimental feature
+### Experimental features
 
-Feature thử nghiệm có thể thay đổi nhanh hơn nhưng phải được đánh dấu và có policy. Không nên vô tình để feature experimental được xem là cam kết ổn định.
+Experimental features can evolve faster yet must be clearly flagged with explicit policies. Never let experimental features implicitly turn into stability commitments.
 
 ### Compatibility notes
 
-Release notes nên mô tả:
-- Những gì vẫn tương thích.
-- Những gì deprecated.
-- Những gì thay đổi behavior.
-- Những gì cần rebuild/migrate.
-- Các tổ hợp version không còn hỗ trợ.
-- Cách chạy compatibility checker.
+Release notes should document:
+- What remains compatible.
+- What is deprecated.
+- What behavior changed.
+- What requires rebuilding/migrating.
+- Unsupported version combinations.
+- How to run the compatibility checker.
 
-### Support window
+### Support windows
 
-Nêu rõ thời gian hỗ trợ version cũ và chính sách security update. Không nên để người dùng suy đoán một runtime cũ được hỗ trợ vô thời hạn.
+State support durations for older versions and security update policies clearly. Do not leave users guessing whether legacy runtimes remain supported indefinitely.
 
-## Những lỗi thường gặp khi kiểm thử tương thích
+## Common Mistakes in Compatibility Testing
 
-### Chỉ kiểm tra compile success
+### Checking only compile success
 
-Source có thể compile nhưng runtime behavior thay đổi. Cần semantic fixtures và side effect contract.
+Source may compile while runtime behavior silently shifts. Maintain semantic fixtures and side-effect contracts.
 
-### Chỉ dùng source mới
+### Testing only new syntax
 
-Test chỉ viết theo grammar mới không phát hiện source cũ bị phá. Cần corpus từ các release trước.
+Tests written purely in newer grammar miss broken legacy sources. Maintain corpora from prior releases.
 
-### So sánh output không chuẩn hóa
+### Comparing unnormalized outputs
 
-Timestamp, map order hoặc generated ID có thể khác dù semantics tương đương. Chuẩn hóa các phần không thuộc contract trước khi so sánh.
+Timestamps, map order, or generated IDs may differ despite equivalent semantics. Normalize non-contract fields prior to comparison.
 
-### Không kiểm tra plugin/API
+### Neglecting plugin/API checks
 
-Host binding và extension có thể là nơi dễ bị breaking change. Cần contract suite và version matrix.
+Host bindings and extensions frequently break silently. Maintain contract suites and version matrices.
 
-### Bỏ qua persisted artifact và state
+### Ignoring persisted artifacts and states
 
-Source compatibility không đảm bảo serialized AST, bytecode hoặc workflow instance cũ có thể được nạp. Cần test artifact và data migration.
+Source compatibility does not guarantee legacy serialized ASTs, bytecode, or workflow instances load. Test artifact and data migrations.
 
-### Không test mixed-version deployment
+### Neglecting mixed-version deployments
 
-Rolling upgrade tạo thời gian các producer/consumer khác version cùng hoạt động. Cần test compatibility trong thời gian chuyển đổi.
+Rolling upgrades create windows where differing producer/consumer versions coexist. Test transition compatibility.
 
-### Chấp nhận mọi golden snapshot mới
+### Accepting all new golden snapshots
 
-Snapshot mới có thể chứa regression. Cần review khác biệt và xác định semantics có thay đổi có chủ đích không.
+New snapshots might conceal regressions. Review diffs and confirm whether semantic changes were intentional.
 
-### Không kiểm tra rollback
+### Neglecting rollback testing
 
-Runtime mới có thể ghi data mà runtime cũ không đọc được. Migration cần hỗ trợ rollback window hoặc kế hoạch phục hồi.
+New runtimes may write data unreadable by older runtimes. Migrations must support rollback windows or recovery plans.
 
-### Không version cache
+### Failing to version caches
 
-AST hoặc compiled cache từ parser/compiler cũ có thể bị dùng sai. Cache key cần bao gồm format và toolchain fingerprint.
+AST or compiled caches from older parsers/compilers can be misread. Include format and toolchain fingerprints in cache keys.
 
-### Không định nghĩa deprecation window
+### Omitting deprecation windows
 
-Người dùng không có thời gian chuyển đổi và feature bị xóa đột ngột. Cần warning, migration tool và lịch removal rõ.
+Removing features abruptly leaves users no migration path. Provide warnings, migration tools, and clear removal schedules.
 
-### Chỉ test một môi trường
+### Testing only one environment
 
-Khác biệt OS, runtime, database và locale có thể làm behavior thay đổi. Cần matrix phù hợp với support policy.
+Differences across OSes, runtimes, databases, and locales alter behavior. Maintain matrices matching support policies.
 
-## Quy trình xây dựng bộ kiểm thử tương thích cho DSL
+## Workflow for Building a DSL Compatibility Test Suite
 
-Một quy trình có thể đi theo các bước:
+A practical workflow:
 
-1. **Lập compatibility contract:** xác định cam kết về source, syntax, semantics, API, artifact, data và runtime.
-2. **Version hóa các thành phần:** language, grammar, runtime, host API, plugin API và artifact format.
-3. **Thu thập fixture lịch sử:** source, input/output, diagnostics, plugin và persisted data từ các release được hỗ trợ.
-4. **Xây conformance suite:** test syntax, type, null, numeric, error, side effect và host binding.
-5. **Kiểm tra backward compatibility:** chạy source/artifact cũ trên candidate runtime.
-6. **Kiểm tra forward và mixed-version:** chỉ trong các tổ hợp được công bố.
-7. **Kiểm tra API/plugin:** signature, behavior, lifecycle và permission contract.
-8. **Kiểm tra schema và migration:** data cũ, workflow state, serialized artifact và rollback.
-9. **Chạy differential test:** so sánh runtime cũ/mới và backend khác nhau.
-10. **Chạy performance compatibility:** benchmark parse, evaluation, memory và throughput.
-11. **Tự động hóa matrix CI:** pin environment và tạo compatibility report.
-12. **Quản lý deprecation:** warning, migration tool, support window và removal test.
-13. **Kiểm soát release:** gate, canary, shadow execution và rollback plan.
-14. **Duy trì contract:** cập nhật tài liệu, fixtures và version matrix sau mỗi release.
+1. **Draft compatibility contracts:** define commitments for source, syntax, semantics, APIs, artifacts, data, and runtime.
+2. **Version all components:** language, grammar, runtime, host API, plugin API, and artifact formats.
+3. **Collect historical fixtures:** sources, inputs/outputs, diagnostics, plugins, and persisted data from supported releases.
+4. **Build conformance suites:** test syntax, types, nulls, numerics, errors, side effects, and host bindings.
+5. **Test backward compatibility:** run legacy sources/artifacts on candidate runtimes.
+6. **Test forward and mixed-version compatibility:** strictly across published combinations.
+7. **Test APIs/plugins:** signatures, behavior, lifecycles, and permission contracts.
+8. **Test schemas and migrations:** legacy data, workflow states, serialized artifacts, and rollbacks.
+9. **Run differential tests:** compare old/new runtimes and distinct backends.
+10. **Run performance compatibility:** benchmark parsing, evaluation, memory, and throughput.
+11. **Automate CI matrices:** pin environments and publish compatibility reports.
+12. **Manage deprecations:** warnings, migration tools, support windows, and removal tests.
+13. **Control releases:** gates, canaries, shadow execution, and rollback plans.
+14. **Maintain contracts:** update documentation, fixtures, and version matrices after every release.
 
-Mỗi compatibility test nên ghi rõ cặp version đang được kiểm tra, contract nào được xác nhận, dữ liệu đầu vào và lý do khác biệt được chấp nhận. Điều đó giúp test suite trở thành bằng chứng có thể đọc và tái lập, thay vì chỉ là một tập lệnh chạy qua CI.
+Each compatibility test should explicitly document the version pair under test, the verified contract, input data, and justification for any accepted differences. That makes the test suite readable, reproducible evidence rather than an opaque CI script.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử tương thích bảo đảm DSL tiếp tục hoạt động theo các contract đã công bố khi language, runtime, host API, plugin, artifact, schema hoặc môi trường thay đổi. Nó cần kiểm tra nhiều chiều: source và syntax, semantics và type, API và extension, serialized artifact và persisted data, runtime và backend, cũng như các deployment có nhiều version cùng tồn tại.
+Compatibility testing ensures a DSL continues honoring published contracts as the language, runtime, host APIs, plugins, artifacts, schemas, or environments evolve. It must span multiple dimensions: source and syntax, semantics and types, APIs and extensions, serialized artifacts and persisted data, runtimes and backends, as well as multi-version deployments.
 
-Một bộ kiểm thử có giá trị kết hợp source corpus lịch sử, conformance suite, semantic fixtures, API contract tests, artifact migration tests, differential testing và performance regression tests. Versioning, deprecation, migration và compatibility matrix cần được xác định trước để người dùng biết tổ hợp nào được hỗ trợ và thay đổi nào cần hành động.
+A high-value test suite combines a historical source corpus, conformance suite, semantic fixtures, API contract tests, artifact migration tests, differential testing, and performance regression tests. Versioning, deprecation, migration, and compatibility matrices must be established upfront so users know which combinations are supported and which changes require action.
 
-Compatibility testing nên chạy tự động trong CI và được dùng làm release gate. Khi kết hợp kiểm tra mixed-version deployment, shadow execution, canary và rollback planning, nhóm phát triển có thể nâng cấp DSL có kiểm soát mà vẫn bảo vệ source, dữ liệu và hành vi nghiệp vụ đang được sử dụng.
+Compatibility testing should run automatically in CI and act as a release gate. Combined with mixed-version deployment tests, shadow execution, canaries, and rollback planning, teams can upgrade DSLs safely while protecting existing sources, data, and business behavior.

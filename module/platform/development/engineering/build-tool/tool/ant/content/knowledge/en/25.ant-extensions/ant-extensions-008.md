@@ -1,29 +1,29 @@
-# Truy cập `Project`, property, reference và vị trí lỗi trong custom task
+# Accessing `Project`, Properties, References, and Error Locations in Custom Tasks
 
-Khi viết custom task cho Apache Ant, lớp Java của task không hoạt động độc lập. Ant tạo đối tượng task, gắn nó với build project hiện tại, truyền các thuộc tính được khai báo trong XML rồi gọi phương thức thực thi. Nhờ ngữ cảnh này, custom task có thể đọc cấu hình chung, lấy các datatype đã khai báo trong build file và báo lỗi đúng vị trí nơi task được gọi.
+When writing a custom task for Apache Ant, the task's Java class does not operate in isolation. Ant instantiates the task object, attaches it to the current build project, passes the attributes declared in XML, and then invokes the execute method. Through this context, a custom task can read shared configuration, retrieve data types already declared in the build file, and report errors at the exact location where the task was called.
 
-Các API quan trọng nằm quanh ba khái niệm:
+The core APIs center on three concepts:
 
-- **`Project`:** đại diện cho build project đang chạy, cung cấp property, reference, logging và thông tin cấu hình.
-- **Property và reference:** property lưu giá trị cấu hình dạng chuỗi; reference trỏ đến đối tượng Ant như `Path`, `FileSet` hoặc datatype khác.
-- **`Location`:** lưu vị trí trong build file để thông báo lỗi chỉ ra dòng XML có vấn đề.
+- **`Project`:** represents the running build project, providing properties, references, logging, and configuration details.
+- **Properties and references:** properties store string configuration values; references point to Ant objects such as `Path`, `FileSet`, or other data types.
+- **`Location`:** stores the position in the build file so error messages point to the problematic XML line.
 
-Custom task thường kế thừa `org.apache.tools.ant.Task`. Lớp `Task` kế thừa `ProjectComponent`, vì vậy task có thể gọi `getProject()`, `getLocation()` và `log(...)` mà không cần tự tạo một project mới.
+Custom tasks typically extend `org.apache.tools.ant.Task`. The `Task` class extends `ProjectComponent`, so a task can call `getProject()`, `getLocation()`, and `log(...)` without creating a new project itself.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu cách Ant gắn `Project` và `Location` vào custom task.
-- Đọc property bằng `Project.getProperty()` và xử lý giá trị chưa được khai báo.
-- Tạo property mới bằng `Project.setNewProperty()`.
-- Đọc reference bằng `Project.getReference()` và kiểm tra kiểu đối tượng.
-- Làm việc với `Path` và các reference được khai báo trong build file.
-- Ghi log theo cấp độ phù hợp.
-- Ném `BuildException` có kèm vị trí task để thông báo lỗi hữu ích.
-- Tổ chức custom task có thể tái sử dụng và dễ kiểm thử.
+- Understand how Ant attaches `Project` and `Location` to a custom task.
+- Read properties via `Project.getProperty()` and handle undefined values.
+- Create new properties via `Project.setNewProperty()`.
+- Read references via `Project.getReference()` and verify object types.
+- Work with `Path` and references declared in a build file.
+- Log messages at appropriate levels.
+- Throw `BuildException` with a task location for useful error reporting.
+- Organize custom tasks to be reusable and easy to test.
 
-## 1. Ngữ cảnh thực thi của custom task
+## 1. Execution Context of a Custom Task
 
-Một custom task là một lớp Java mà Ant có thể khởi tạo từ build file. Ví dụ, build file gọi:
+A custom task is a Java class that Ant can instantiate from a build file. For example, a build file calls:
 
 ```xml
 <project name="custom-task-demo" default="run">
@@ -37,20 +37,20 @@ Một custom task là một lớp Java mà Ant có thể khởi tạo từ build
 </project>
 ```
 
-Khi Ant xử lý phần tử `<helloTask>`, nó thực hiện các bước khái quát:
+When Ant processes the `<helloTask>` element, it follows these general steps:
 
-1. Tìm định nghĩa task đã đăng ký bằng `taskdef`.
-2. Tạo một đối tượng `HelloTask`.
-3. Gắn project hiện tại và thông tin vị trí XML vào đối tượng task.
-4. Đọc các thuộc tính XML và gọi các setter tương ứng trên task.
-5. Cấu hình các phần tử lồng nhau nếu task có khai báo.
-6. Gọi `execute()` khi target được thực thi.
+1. Look up the task definition registered via `taskdef`.
+2. Instantiate a `HelloTask` object.
+3. Attach the current project and XML position information to the task object.
+4. Read XML attributes and invoke the corresponding setters on the task.
+5. Configure nested elements if declared by the task.
+6. Call `execute()` when the target runs.
 
-Vì Ant đã gắn ngữ cảnh trước khi gọi `execute()`, task có thể lấy project hiện tại bằng `getProject()` và vị trí trong build file bằng `getLocation()`.
+Because Ant attaches the context before calling `execute()`, the task can obtain the current project with `getProject()` and its build file position with `getLocation()`.
 
-### 1.1. Kế thừa `Task`
+### 1.1. Extending `Task`
 
-Lớp custom task cơ bản thường có dạng:
+A basic custom task class typically looks like:
 
 ```java
 package com.example.ant;
@@ -66,36 +66,36 @@ public class HelloTask extends Task {
 }
 ```
 
-`Task` cung cấp các chức năng cơ bản:
+`Task` provides core capabilities:
 
-- Liên kết với `Project` đang chạy.
-- Lấy `Location` của phần tử task trong build file.
-- Ghi log theo cấp độ Ant.
-- Truy cập thông tin như tên task và target sở hữu task.
-- Cung cấp vòng đời thực thi mà Ant gọi.
+- Binding to the running `Project`.
+- Retrieving the `Location` of the task element in the build file.
+- Logging at Ant log levels.
+- Accessing metadata such as task name and owning target.
+- Providing the execution lifecycle invoked by Ant.
 
-Không cần tự tạo `new Project()` trong custom task thông thường. Làm như vậy sẽ tạo một project tách rời, không chứa property, reference và cấu hình mà người dùng đã khai báo trong build file hiện tại.
+There is no need to create `new Project()` in a normal custom task. Doing so creates a detached project that lacks the properties, references, and configuration declared by the user in the active build file.
 
-### 1.2. `ProjectComponent` và `Task`
+### 1.2. `ProjectComponent` and `Task`
 
-`Task` kế thừa `ProjectComponent`. Các phương thức ngữ cảnh phổ biến được định nghĩa ở lớp cơ sở này hoặc được task kế thừa:
+`Task` extends `ProjectComponent`. Common context methods are defined on this base class or inherited by tasks:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `getProject()` | Lấy `Project` mà Ant đã gắn cho task. |
-| `getLocation()` | Lấy vị trí task trong build file. |
-| `log(String)` | Ghi thông báo ở mức thông tin mặc định. |
-| `log(String, int)` | Ghi thông báo với cấp độ log chỉ định. |
-| `getTaskName()` | Lấy tên task được khai báo hoặc đăng ký trong Ant. |
-| `getOwningTarget()` | Lấy target chứa task. |
+| `getProject()` | Retrieve the `Project` attached by Ant to the task. |
+| `getLocation()` | Retrieve the task's position in the build file. |
+| `log(String)` | Log a message at the default info level. |
+| `log(String, int)` | Log a message at the specified log level. |
+| `getTaskName()` | Retrieve the task name declared or registered in Ant. |
+| `getOwningTarget()` | Retrieve the target that owns the task. |
 
-Các API này giúp custom task hoạt động theo ngữ cảnh build hiện tại thay vì phải nhận mọi thông tin qua thuộc tính XML.
+These APIs allow a custom task to operate within the active build context instead of having to receive every piece of information via XML attributes.
 
-## 2. Truy cập `Project` bằng `getProject()`
+## 2. Accessing `Project` with `getProject()`
 
-`getProject()` trả về đối tượng `org.apache.tools.ant.Project` gắn với task. `Project` là trung tâm quản lý trạng thái của một lần build, bao gồm property, reference, target, listener, base directory và một số dịch vụ khác.
+`getProject()` returns the `org.apache.tools.ant.Project` object bound to the task. `Project` is the central manager of a build's state, including properties, references, targets, listeners, base directory, and various services.
 
-Ví dụ đọc tên project và thư mục cơ sở:
+Example reading the project name and base directory:
 
 ```java
 package com.example.ant;
@@ -122,48 +122,48 @@ public class ProjectInfoTask extends Task {
 }
 ```
 
-Khi task được Ant gọi trong build file, `getProject()` thông thường đã có giá trị. Kiểm tra `null` vẫn hữu ích nếu lớp được tạo trực tiếp trong một chương trình Java hoặc trong unit test mà chưa được gắn vào project.
+When a task is invoked by Ant from a build file, `getProject()` is normally populated. Checking for `null` is still helpful if the class is instantiated directly in a Java program or in a unit test without being attached to a project.
 
-### 2.1. Những thông tin thường lấy từ `Project`
+### 2.1. Information Commonly Retrieved from `Project`
 
-Một số phương thức hữu ích:
+Useful methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getName()` | Tên project được khai báo trong phần tử `<project>`. |
-| `getBaseDir()` | Thư mục cơ sở của project. |
-| `getProperty(name)` | Đọc giá trị property theo tên. |
-| `getUserProperty(name)` | Đọc user property, thường được truyền từ dòng lệnh hoặc cấu hình cấp cao. |
-| `getReference(id)` | Lấy đối tượng được đăng ký bằng reference ID. |
-| `addReference(id, value)` | Đăng ký một đối tượng dưới một reference ID. |
-| `replaceProperties(text)` | Thay các biểu thức property `${...}` có thể phân giải trong chuỗi. |
-| `resolveFile(path)` | Phân giải đường dẫn theo thư mục cơ sở của project. |
+| `getName()` | Project name declared on the `<project>` element. |
+| `getBaseDir()` | Project base directory. |
+| `getProperty(name)` | Read a property value by name. |
+| `getUserProperty(name)` | Read a user property, typically passed from the command line or high-level configuration. |
+| `getReference(id)` | Retrieve an object registered under a reference ID. |
+| `addReference(id, value)` | Register an object under a reference ID. |
+| `replaceProperties(text)` | Expand resolvable `${...}` property expressions in a string. |
+| `resolveFile(path)` | Resolve a path relative to the project's base directory. |
 
-Không nên lấy toàn bộ trạng thái project nếu task chỉ cần một giá trị. Truy cập theo tên property hoặc reference ID giúp task có hợp đồng rõ ràng và dễ kiểm thử.
+Do not pull the entire project state if a task only needs a single value. Accessing by property name or reference ID keeps the task's contract clear and easy to test.
 
-### 2.2. Không tự tạo project khác để đọc cấu hình
+### 2.2. Do Not Create Another Project to Read Configuration
 
-Đoạn code sau thường là sai ý định:
+The following code is usually not what was intended:
 
 ```java
 Project project = new Project();
 String version = project.getProperty("release.version");
 ```
 
-Project mới không tự nhận các property đã khai báo trong build file đang chạy, vì vậy `version` có thể là `null`.
+A newly constructed `Project` does not automatically inherit properties declared in the running build file, so `version` may be `null`.
 
-Trong custom task, hãy dùng:
+In a custom task, use:
 
 ```java
 Project project = getProject();
 String version = project.getProperty("release.version");
 ```
 
-Đây là project mà Ant đã cấu hình cho task.
+This is the project Ant configured for the task.
 
-## 3. Đọc property trong custom task
+## 3. Reading Properties in a Custom Task
 
-Property của Ant thường được dùng để lưu cấu hình dạng chuỗi như version, đường dẫn, tên môi trường hoặc cờ bật/tắt một chức năng.
+Ant properties are commonly used to store string configuration such as versions, paths, environment names, or feature flags.
 
 Build file:
 
@@ -178,7 +178,7 @@ Build file:
 </project>
 ```
 
-Custom task có thể nhận tên property qua setter rồi đọc giá trị trong `execute()`:
+A custom task can accept a property name via a setter and read its value in `execute()`:
 
 ```java
 package com.example.ant;
@@ -217,19 +217,19 @@ public class ProjectInfoTask extends Task {
 }
 ```
 
-Ant ánh xạ thuộc tính XML `propertyName` tới phương thức `setPropertyName(...)`. Setter chỉ lưu tên property; việc đọc giá trị được thực hiện khi task chạy.
+Ant maps the XML attribute `propertyName` to `setPropertyName(...)`. The setter only stores the property name; reading the value happens when the task runs.
 
-### 3.1. `getProperty()` trả về gì?
+### 3.1. What Does `getProperty()` Return?
 
 ```java
 String value = getProject().getProperty("release.version");
 ```
 
-- Nếu property tồn tại, phương thức trả về giá trị dạng `String`.
-- Nếu property chưa được khai báo, phương thức trả về `null`.
-- Giá trị property không tự chuyển thành kiểu Java khác. Nếu cần số hoặc boolean, task phải kiểm tra và phân tích chuỗi.
+- If the property exists, the method returns its value as a `String`.
+- If the property has not been declared, the method returns `null`.
+- Property values are not automatically converted to other Java types. If a number or boolean is needed, the task must validate and parse the string.
 
-Ví dụ đọc số:
+Example reading a number:
 
 ```java
 String raw = getProject().getProperty("retry.count");
@@ -250,17 +250,17 @@ try {
 }
 ```
 
-Không nên dùng `Integer.parseInt()` trực tiếp trên giá trị có thể `null` hoặc không hợp lệ mà không xử lý lỗi. Custom task nên báo rõ tên property và giá trị không chấp nhận được.
+Do not call `Integer.parseInt()` directly on a value that could be `null` or invalid without error handling. Custom tasks should clearly report the property name and the rejected value.
 
-### 3.2. Phân biệt property thường và user property
+### 3.2. Distinguishing Regular Properties and User Properties
 
-Ant có nhiều nguồn property. Ví dụ:
+Ant supports multiple property sources. For example:
 
 ```bash
 ant -Drelease.version=2.4.0 package
 ```
 
-Giá trị truyền bằng `-D` là user property. Trong custom task:
+A value passed with `-D` is a user property. Inside a custom task:
 
 ```java
 Project project = getProject();
@@ -269,44 +269,44 @@ String version = project.getProperty("release.version");
 String userVersion = project.getUserProperty("release.version");
 ```
 
-`getProperty()` đọc giá trị property hiệu lực. `getUserProperty()` chỉ trả về giá trị nếu tên đó được đặt dưới dạng user property. Nếu property được khai báo trong build file mà không phải user property, `getUserProperty()` có thể trả về `null` trong khi `getProperty()` vẫn có giá trị.
+`getProperty()` reads the effective property value. `getUserProperty()` only returns a value if that name was set as a user property. If a property was declared in the build file rather than as a user property, `getUserProperty()` may return `null` while `getProperty()` still has a value.
 
-Trong đa số custom task, `getProperty()` là API phù hợp để lấy giá trị cấu hình đang có hiệu lực. Chỉ dùng `getUserProperty()` khi task cần phân biệt rõ giá trị được người gọi truyền từ bên ngoài với giá trị mặc định trong build file.
+In most custom tasks, `getProperty()` is the appropriate API to obtain the active configuration value. Only use `getUserProperty()` when the task specifically needs to distinguish externally supplied values from defaults in the build file.
 
-### 3.3. Property của Ant có tính bất biến
+### 3.3. Ant Properties Are Immutable
 
-Task `<property>` và API `Project.setNewProperty()` tuân theo quy tắc property thông thường của Ant: một property đã được đặt sẽ không bị ghi đè bởi lần đặt sau.
+The `<property>` task and the `Project.setNewProperty()` API follow Ant's standard property rule: once a property is set, subsequent attempts do not overwrite it.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="release.version" value="1.0.0" />
 <property name="release.version" value="2.0.0" />
 ```
 
-Giá trị đầu tiên vẫn có hiệu lực. Đây là đặc điểm giúp build nhận cấu hình từ dòng lệnh rồi giữ nguyên cấu hình đó trong suốt lần chạy.
+The first value remains in effect. This lets a build receive configuration from the command line and preserve that configuration throughout the run.
 
-Vì vậy, custom task không nên dùng property như một biến có thể thay đổi liên tục. Nếu cần lưu trạng thái có thể cập nhật trong lúc build, hãy dùng reference hoặc trạng thái nội bộ của task. Nếu cần xuất một kết quả build thành property mới, dùng `setNewProperty()` và chọn tên chưa được sử dụng.
+Therefore, custom tasks should not use properties like mutable variables that change repeatedly. If you need to store state that updates during the build, use a reference or internal task state. If you need to export a build result as a new property, use `setNewProperty()` and choose an unused name.
 
-## 4. Tạo property mới bằng `setNewProperty()`
+## 4. Creating New Properties with `setNewProperty()`
 
-Custom task có thể công bố kết quả cho các task tiếp theo bằng cách đặt property mới trên project:
+A custom task can publish results for subsequent tasks by setting a new property on the project:
 
 ```java
 Project project = getProject();
 project.setNewProperty("build.summary", "module=core;status=ready");
 ```
 
-Sau đó build file có thể dùng:
+Afterward, the build file can use:
 
 ```xml
 <inspectBuild />
 <echo message="${build.summary}" />
 ```
 
-`setNewProperty(name, value)` chỉ đặt property nếu tên đó chưa có giá trị. Nếu property đã được đặt từ dòng lệnh hoặc một task trước đó, giá trị cũ vẫn được giữ.
+`setNewProperty(name, value)` only sets the property if that name does not already have a value. If the property was already set from the command line or an earlier task, the old value is preserved.
 
-### 4.1. Ví dụ task đọc rồi xuất property
+### 4.1. Example Task Reading and Exporting a Property
 
 ```java
 package com.example.ant;
@@ -365,31 +365,31 @@ Build file:
 </target>
 ```
 
-Kết quả log:
+Log output:
 
 ```text
 Build: 2.3.0
 ```
 
-Nếu `build.label` đã được đặt trước khi task chạy, `setNewProperty()` không thay thế giá trị đó. Nếu task cần báo rằng kết quả không được ghi vì property đã tồn tại, có thể đọc giá trị trước bằng `getProperty()` và xử lý theo chính sách của task.
+If `build.label` was already set before the task ran, `setNewProperty()` will not replace it. If the task needs to report that the result was not written because the property already existed, it can read the value first with `getProperty()` and handle it according to task policy.
 
-### 4.2. Khi nào không nên xuất property?
+### 4.2. When Not to Export Properties?
 
-Không nên đưa mọi kết quả trung gian vào property. Property phù hợp với chuỗi cấu hình hoặc kết quả nhỏ cần dùng lại ở các task sau. Với dữ liệu lớn, danh sách phần tử phức tạp hoặc trạng thái cần thay đổi, hãy dùng file, datatype hoặc reference.
+Do not push every intermediate result into properties. Properties are suited for configuration strings or small results needed by subsequent tasks. For large datasets, complex element lists, or mutable state, use files, data types, or references.
 
-Property cũng không nên chứa mật khẩu, token bí mật hoặc nội dung nhạy cảm nếu chúng có thể bị in ra log hoặc được mở rộng trong thông báo lỗi.
+Properties should also not hold passwords, secret tokens, or sensitive content if they might be printed to logs or expanded in error messages.
 
-## 5. Mở rộng property bằng `replaceProperties()`
+## 5. Expanding Properties with `replaceProperties()`
 
-Trong build file, Ant thường thay `${property.name}` trước khi gọi setter của custom task. Ví dụ:
+In a build file, Ant typically substitutes `${property.name}` before calling a custom task's setter. For example:
 
 ```xml
 <echo message="Version: ${release.version}" />
 ```
 
-Custom task nhận giá trị đã được mở rộng nếu thuộc tính XML được Ant cấu hình theo quy trình thông thường.
+A custom task receives the already-expanded value when XML attributes are configured through the standard mechanism.
 
-Đôi khi task nhận một chuỗi được tạo trong lúc chạy và cần mở rộng property sau đó. Khi ấy có thể gọi:
+Sometimes a task receives a string constructed at runtime and needs to expand properties afterward. In that case, it can call:
 
 ```java
 String expanded = getProject().replaceProperties(
@@ -397,9 +397,9 @@ String expanded = getProject().replaceProperties(
 );
 ```
 
-Nếu project có hai property tương ứng, kết quả sẽ chứa các giá trị đã phân giải.
+If the project has those two properties defined, the result contains the resolved values.
 
-Ví dụ setter nhận template:
+Example setter receiving a template:
 
 ```java
 private String message;
@@ -422,15 +422,15 @@ Build file:
 <showMessage message="Preparing release ${release.version}" />
 ```
 
-Trong trường hợp này, Ant thường đã mở rộng giá trị trước khi gọi setter. `replaceProperties()` vẫn hữu ích nếu chuỗi được task tạo hoặc nhận từ nguồn khác sau giai đoạn cấu hình.
+In this case, Ant has usually already expanded the value before calling the setter. `replaceProperties()` remains useful when a string is constructed by the task or obtained from another source after the configuration phase.
 
-Không nên mở rộng một chuỗi nếu cú pháp `${...}` cần được giữ nguyên cho một công cụ khác, ví dụ template cấu hình runtime. Việc thay placeholder phải phù hợp với mục tiêu của task.
+Do not expand a string if `${...}` syntax needs to be preserved for another tool, such as a runtime configuration template. Placeholder substitution must align with the task's goal.
 
-## 6. Truy cập reference bằng `Project.getReference()`
+## 6. Accessing References with `Project.getReference()`
 
-Property chứa giá trị dạng chuỗi. Reference lưu một đối tượng Ant có thể được nhiều task dùng chung. Ví dụ thường gặp là `Path`, `FileSet`, `Mapper` hoặc một datatype do custom task tạo ra.
+Properties hold string values. References store an Ant object that can be shared across multiple tasks. Common examples include `Path`, `FileSet`, `Mapper`, or a data type created by a custom task.
 
-Build file khai báo path:
+Build file declaring a path:
 
 ```xml
 <path id="compile.classpath">
@@ -439,15 +439,15 @@ Build file khai báo path:
 </path>
 ```
 
-Custom task lấy reference theo ID:
+Custom task retrieving the reference by ID:
 
 ```java
 Object value = getProject().getReference("compile.classpath");
 ```
 
-Phương thức trả về `Object`, vì reference có thể trỏ đến nhiều loại datatype khác nhau. Task phải kiểm tra `null` và kiểu thực tế trước khi ép kiểu.
+The method returns `Object` because a reference can point to many different data type classes. The task must check for `null` and check the actual type before casting.
 
-### 6.1. Kiểm tra reference trước khi ép kiểu
+### 6.1. Validating a Reference Before Casting
 
 ```java
 Object value = getProject().getReference("compile.classpath");
@@ -472,11 +472,11 @@ org.apache.tools.ant.types.Path classpath =
 log("Compile classpath: " + classpath.toString());
 ```
 
-Kiểm tra kiểu giúp lỗi cấu hình được báo bằng thông điệp rõ ràng. Nếu ép kiểu trực tiếp mà reference thực tế không phải `Path`, task có thể ném `ClassCastException`, khiến thông báo khó hiểu hơn.
+Type checking ensures configuration errors are reported with clear messages. Casting directly when the actual reference is not a `Path` throws a `ClassCastException`, producing a less helpful message.
 
-### 6.2. Truyền reference ID vào custom task
+### 6.2. Passing Reference IDs into a Custom Task
 
-Không nên cố định tên reference trong Java nếu task có thể tái sử dụng với nhiều path. Hãy nhận ID qua thuộc tính XML:
+Do not hardcode reference names in Java if the task can be reused with different paths. Accept the ID via an XML attribute:
 
 ```java
 private String pathRef;
@@ -486,7 +486,7 @@ public void setPathRef(String pathRef) {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 Object value = getProject().getReference(pathRef);
@@ -502,13 +502,13 @@ Build file:
 <inspectPath pathRef="compile.classpath" />
 ```
 
-Ant ánh xạ `pathRef` tới setter `setPathRef(...)`. Task có thể sử dụng nhiều reference khác nhau mà không cần sửa mã Java.
+Ant maps `pathRef` to `setPathRef(...)`. The task can operate on different references without modifying Java code.
 
-## 7. Làm việc với `Path` reference
+## 7. Working with `Path` References
 
-`org.apache.tools.ant.types.Path` là datatype biểu diễn một classpath hoặc danh sách đường dẫn theo cách Ant hiểu. Path có thể chứa file, thư mục, path element khác hoặc reference tới path đã khai báo.
+`org.apache.tools.ant.types.Path` is the data type representing a classpath or list of paths as Ant understands it. A `Path` can contain files, directories, other path elements, or references to previously declared paths.
 
-Ví dụ build file:
+Example build file:
 
 ```xml
 <path id="compile.classpath">
@@ -556,22 +556,22 @@ public class InspectPathTask extends Task {
 }
 ```
 
-`Path.toString()` cung cấp biểu diễn đường dẫn mà Ant đang quản lý. Nếu cần duyệt từng phần tử, `Path` còn cung cấp API liệt kê các phần tử đường dẫn; hãy dùng API của `Path` thay vì tự phân tách chuỗi theo dấu `:` hoặc `;`, vì dấu phân cách phụ thuộc hệ điều hành.
+`Path.toString()` provides the path representation managed by Ant. If you need to iterate through individual entries, `Path` also provides APIs to list path elements; use `Path`'s APIs instead of manually splitting the string by `:` or `;`, since path separators depend on the operating system.
 
-### 7.1. Không giả định mọi reference là `Path`
+### 7.1. Do Not Assume Every Reference Is a `Path`
 
-Reference ID là tên do build file hoặc task đặt. Cùng một cơ chế `getReference()` có thể trả về `FileSet`, `FileList`, `Mapper`, `Path` hoặc một object tùy chỉnh. Vì vậy:
+A reference ID is simply a name assigned by the build file or a task. The same `getReference()` mechanism can return a `FileSet`, `FileList`, `Mapper`, `Path`, or custom object. Therefore:
 
-- Tài liệu task cần nêu rõ kiểu reference mà nó yêu cầu.
-- Mã task phải kiểm tra kiểu trước khi dùng.
-- Thông báo lỗi nên ghi ID và kiểu mong đợi.
-- Không ép mọi reference thành chuỗi rồi xử lý thủ công.
+- Task documentation must clearly state which reference type it expects.
+- Task code must verify the type before using it.
+- Error messages should state the ID and the expected type.
+- Do not coerce every reference to a string and parse it manually.
 
-## 8. Đăng ký reference từ custom task
+## 8. Registering References from a Custom Task
 
-Custom task cũng có thể tạo một đối tượng rồi đăng ký nó vào project để task sau tham chiếu.
+A custom task can also create an object and register it with the project for later tasks to reference.
 
-Ví dụ, task tạo một `Path` và đăng ký dưới ID được người dùng chỉ định:
+For example, a task creating a `Path` and registering it under a user-specified ID:
 
 ```java
 package com.example.ant;
@@ -619,7 +619,7 @@ public class CreatePathTask extends Task {
 }
 ```
 
-Build file có thể dùng reference sau khi task đã chạy:
+A build file can use the reference after the task runs:
 
 ```xml
 <target name="prepare-path">
@@ -631,24 +631,24 @@ Build file có thể dùng reference sau khi task đã chạy:
 </target>
 ```
 
-Reference phải được tạo trước khi task khác sử dụng. Vì target được thực thi theo thứ tự, hãy khai báo `depends` hoặc gọi task tạo reference trước task tiêu thụ nó.
+The reference must be created before another task uses it. Because targets execute in order, declare `depends` or invoke the reference-creating task before the consuming task.
 
-### 8.1. Không ghi đè reference không thuộc quyền sở hữu của task
+### 8.1. Do Not Overwrite References Not Owned by the Task
 
-Reference ID là một phần giao tiếp giữa các task. Nếu custom task ghi đè reference đã tồn tại, task khác có thể nhận một object khác với dự kiến.
+Reference IDs are part of the interface between tasks. If a custom task overwrites an existing reference, another task might receive a different object than expected.
 
-Nên:
+Best practices:
 
-- Dùng namespace hoặc tiền tố riêng cho reference do task tạo.
-- Kiểm tra ID đã tồn tại trước khi đăng ký.
-- Ghi rõ kiểu object được lưu dưới reference.
-- Tránh thay đổi object dùng chung nếu không có hợp đồng rõ ràng.
+- Use a dedicated namespace or prefix for references created by the task.
+- Check whether the ID already exists before registering.
+- Document the object type stored under the reference.
+- Avoid mutating shared objects unless there is an explicit contract.
 
-## 9. Vị trí lỗi bằng `getLocation()`
+## 9. Error Locations with `getLocation()`
 
-Khi custom task phát hiện cấu hình không hợp lệ, thông báo lỗi nên chỉ ra phần tử XML đã tạo ra task. Ant cung cấp thông tin đó qua `getLocation()`.
+When a custom task detects invalid configuration, the error message should identify the XML element that produced the task. Ant supplies this information via `getLocation()`.
 
-Ví dụ:
+Example:
 
 ```java
 if (propertyName == null) {
@@ -659,17 +659,17 @@ if (propertyName == null) {
 }
 ```
 
-Nếu task được gọi ở dòng 18 của `build.xml`, Ant có thể hiển thị lỗi gắn với file và dòng tương ứng, thay vì chỉ in một thông báo chung.
+If the task was invoked on line 18 of `build.xml`, Ant can display the error linked to the corresponding file and line, rather than printing only a generic message.
 
-### 9.1. `BuildException` có location
+### 9.1. `BuildException` with Location
 
-`BuildException` là loại exception Ant dùng để biểu diễn lỗi build. Có thể truyền message và location:
+`BuildException` is the exception class Ant uses to represent build failures. You can pass a message and location:
 
 ```java
 throw new BuildException("Invalid deployment environment", getLocation());
 ```
 
-Nếu lỗi gốc là một exception khác, hãy giữ nguyên cause:
+If the underlying failure was another exception, preserve the cause:
 
 ```java
 try {
@@ -683,42 +683,42 @@ try {
 }
 ```
 
-Việc giữ cause giúp người dùng biết lỗi chuyển đổi thực tế, còn location chỉ ra vị trí task được cấu hình.
+Preserving the cause shows users the underlying conversion error, while the location points to where the task was configured.
 
-### 9.2. Vì sao không nên chỉ ném `IllegalArgumentException`?
+### 9.2. Why Not Just Throw `IllegalArgumentException`?
 
-Đoạn code sau có thể hoạt động như exception Java thông thường:
+The following code works as a regular Java exception:
 
 ```java
 throw new IllegalArgumentException("Missing property");
 ```
 
-Nhưng nó không thể hiện rõ đây là lỗi cấu hình build và không tự gắn vị trí XML của task. Với lỗi do người dùng cấu hình custom task, nên dùng `BuildException` và truyền `getLocation()`.
+However, it does not clearly represent a build configuration error and does not automatically attach the task's XML location. For errors caused by how the user configured a custom task, use `BuildException` and pass `getLocation()`.
 
-`IllegalArgumentException` vẫn có thể được dùng nội bộ trong các lớp Java độc lập. Khi exception thoát ra khỏi `execute()`, hãy chuyển thành `BuildException` có thông điệp và location phù hợp.
+`IllegalArgumentException` can still be used internally within standalone Java classes. When an exception leaves `execute()`, convert it into a `BuildException` with a clear message and location.
 
-### 9.3. `getLocation()` khác stack trace như thế nào?
+### 9.3. How Does `getLocation()` Differ from a Stack Trace?
 
-- `getLocation()` chỉ vị trí trong build file nơi task được khai báo hoặc cấu hình.
-- Stack trace chỉ các lời gọi phương thức Java dẫn đến lỗi.
+- `getLocation()` identifies the position in the build file where the task was declared or configured.
+- A stack trace identifies the Java method calls leading to the error.
 
-Hai thông tin bổ sung cho nhau. Với lỗi cấu hình, location giúp người dùng mở đúng dòng XML. Với lỗi lập trình hoặc lỗi thư viện, stack trace giúp lập trình viên xác định vị trí trong mã Java.
+The two complement each other. For configuration errors, the location lets the user open the exact XML line. For programming or library errors, the stack trace helps developers locate the position in Java code.
 
-## 10. Ghi log đúng cấp độ
+## 10. Logging at the Appropriate Level
 
-Custom task nên dùng cơ chế log của Ant thay vì `System.out.println()` hoặc `System.err.println()`.
+Custom tasks should use Ant's logging mechanism instead of `System.out.println()` or `System.err.println()`.
 
-Các cấp độ log phổ biến:
+Common log levels:
 
-| Cấp độ | Hằng số | Khi dùng |
+| Level | Constant | When to Use |
 |---|---|---|
-| Error | `Project.MSG_ERR` | Thông tin lỗi nghiêm trọng. |
-| Warning | `Project.MSG_WARN` | Cấu hình đáng ngờ hoặc điều kiện có thể gây vấn đề. |
-| Info | `Project.MSG_INFO` | Thông tin vận hành bình thường. |
-| Verbose | `Project.MSG_VERBOSE` | Chi tiết bổ sung khi người dùng yêu cầu log nhiều hơn. |
-| Debug | `Project.MSG_DEBUG` | Thông tin phục vụ điều tra sâu. |
+| Error | `Project.MSG_ERR` | Critical error information. |
+| Warning | `Project.MSG_WARN` | Suspicious configuration or a condition that could cause issues. |
+| Info | `Project.MSG_INFO` | Normal operational information. |
+| Verbose | `Project.MSG_VERBOSE` | Extra details when the user requests more output. |
+| Debug | `Project.MSG_DEBUG` | Information for deep troubleshooting. |
 
-Ví dụ:
+Example:
 
 ```java
 log("Starting custom task", Project.MSG_INFO);
@@ -726,23 +726,23 @@ log("Optional property is not set", Project.MSG_WARN);
 log("Resolved path: " + path, Project.MSG_VERBOSE);
 ```
 
-Ant có thể lọc thông báo theo mức log được người dùng chọn. Nếu dùng `System.out`, task bỏ qua cơ chế này và có thể làm log CI khó đọc.
+Ant can filter messages based on the log level chosen by the user. Using `System.out` bypasses this mechanism and can make CI logs harder to read.
 
-Không nên log giá trị nhạy cảm như password, access token hoặc secret property. Nếu cần xác nhận một secret đã được cấu hình, chỉ log trạng thái có/không mà không in giá trị.
+Do not log sensitive values such as passwords, access tokens, or secret properties. If you need to confirm a secret is configured, log only its presence/absence without printing the value.
 
-## 11. Ví dụ hoàn chỉnh: đọc property, reference và báo lỗi có location
+## 11. Complete Example: Reading Properties, References, and Reporting Errors with Location
 
-Ví dụ này kết hợp các API vừa học. Custom task `InspectBuildContext`:
+This example brings together the APIs covered so far. The custom task `InspectBuildContext`:
 
-- Nhận tên property cần đọc.
-- Nhận ID của một `Path` reference.
-- Ghi thông tin project, property và path.
-- Có thể tạo một property kết quả.
-- Báo lỗi bằng `BuildException` gắn `getLocation()`.
+- Accepts the name of a property to read.
+- Accepts the ID of a `Path` reference.
+- Logs the project, property, and path details.
+- Optionally creates a result property.
+- Reports errors using `BuildException` attached to `getLocation()`.
 
-### 11.1. Mã Java
+### 11.1. Java Code
 
-Tạo tệp `src/custom/java/com/example/ant/InspectBuildContext.java`:
+Create `src/custom/java/com/example/ant/InspectBuildContext.java`:
 
 ```java
 package com.example.ant;
@@ -832,7 +832,7 @@ public class InspectBuildContext extends Task {
 }
 ```
 
-### 11.2. Build file
+### 11.2. Build File
 
 ```xml
 <project name="inspect-context-demo" default="run" basedir=".">
@@ -858,13 +858,13 @@ public class InspectBuildContext extends Task {
 </project>
 ```
 
-Khi target `run` được thực thi, Ant truyền project hiện tại cho task. Task đọc `release.version`, lấy `compile.classpath` theo reference ID, kiểm tra đó là một `Path`, ghi log và xuất `build.context.summary` để task `<echo>` sử dụng.
+When target `run` executes, Ant passes the current project to the task. The task reads `release.version`, retrieves `compile.classpath` by reference ID, verifies it is a `Path`, writes logs, and exports `build.context.summary` for the `<echo>` task to use.
 
-### 11.3. Biên dịch và đóng gói custom task
+### 11.3. Compiling and Packaging the Custom Task
 
-Custom task cần được biên dịch với `ant.jar` trên classpath vì lớp sử dụng `Task`, `Project`, `BuildException` và `Path`.
+The custom task must be compiled with `ant.jar` on the classpath because the class uses `Task`, `Project`, `BuildException`, and `Path`.
 
-Ví dụ lệnh trên môi trường Unix-like, giả sử `ANT_HOME` đã được đặt:
+Example commands on a Unix-like environment, assuming `ANT_HOME` is set:
 
 ```bash
 mkdir -p build/custom-classes
@@ -874,25 +874,25 @@ javac -cp "$ANT_HOME/lib/ant.jar" \
 jar cf build/custom-tasks.jar -C build/custom-classes .
 ```
 
-Trên Windows, dùng đường dẫn `ant.jar` tương ứng trong thư mục cài Ant, ví dụ `%ANT_HOME%\lib\ant.jar`, và cú pháp lệnh phù hợp với Command Prompt hoặc PowerShell.
+On Windows, use the corresponding `ant.jar` path in the Ant installation directory, such as `%ANT_HOME%\lib\ant.jar`, and command syntax suitable for Command Prompt or PowerShell.
 
-Khi chạy build file, Ant đã có các lớp lõi của chính nó trên classpath. JAR custom task chỉ cần được cung cấp qua `taskdef` cùng các dependency bổ sung mà task thực sự sử dụng.
+When running the build file, Ant already has its own core classes on the classpath. The custom task JAR only needs to be provided via `taskdef` along with any additional dependencies the task actually uses.
 
-## 12. Cách xử lý lỗi trong custom task
+## 12. Error Handling in Custom Tasks
 
-Custom task nên phân biệt lỗi cấu hình, lỗi dữ liệu đầu vào và lỗi hệ thống.
+Custom tasks should distinguish configuration errors, input data errors, and system errors.
 
-### 12.1. Lỗi cấu hình build file
+### 12.1. Build File Configuration Errors
 
-Ví dụ:
+Examples:
 
-- Thiếu thuộc tính bắt buộc.
-- Property được yêu cầu chưa được khai báo.
-- Reference ID không tồn tại.
-- Reference có kiểu không đúng.
-- Giá trị số hoặc boolean không hợp lệ.
+- Missing required attribute.
+- Required property not declared.
+- Reference ID does not exist.
+- Reference has the wrong type.
+- Invalid numeric or boolean value.
 
-Với những lỗi này, dùng `BuildException` và `getLocation()` để người dùng biết lỗi đến từ phần tử task nào.
+For these errors, use `BuildException` and `getLocation()` so the user knows which task element caused the error.
 
 ```java
 if (pathRef == null) {
@@ -900,13 +900,13 @@ if (pathRef == null) {
 }
 ```
 
-### 12.2. Lỗi I/O hoặc lỗi thư viện
+### 12.2. I/O or Library Errors
 
-Nếu custom task đọc file hoặc gọi API có thể ném exception, hãy giữ nguyên nguyên nhân:
+If a custom task reads files or calls an API that can throw an exception, preserve the original cause:
 
 ```java
 try {
-    // Thực hiện thao tác I/O.
+    // Perform I/O operation.
 } catch (java.io.IOException ex) {
     throw new BuildException(
         "Unable to read the configured input file",
@@ -916,11 +916,11 @@ try {
 }
 ```
 
-Không nên bắt `Exception` rồi chỉ log một dòng và tiếp tục như thể task thành công. Điều đó có thể khiến các target sau dùng đầu ra chưa hoàn chỉnh.
+Do not catch `Exception`, log a single line, and continue as if the task succeeded. That can cause downstream targets to operate on incomplete output.
 
-### 12.3. Cảnh báo không làm build thất bại
+### 12.3. Non-Failing Warnings
 
-Nếu một điều kiện không bắt buộc, có thể ghi warning:
+If a condition is optional, you can log a warning:
 
 ```java
 if (optionalValue == null) {
@@ -929,29 +929,29 @@ if (optionalValue == null) {
 }
 ```
 
-Chỉ dùng warning khi task thực sự có cách tiếp tục hợp lệ. Nếu thiếu cấu hình khiến kết quả không thể đúng, hãy ném `BuildException`.
+Only use warnings when the task genuinely has a valid way to proceed. If missing configuration prevents a correct result, throw `BuildException`.
 
-## 13. Những lưu ý về vòng đời và khả năng tái sử dụng task
+## 13. Notes on Task Lifecycle and Reusability
 
-Ant cấu hình một đối tượng task rồi gọi `execute()`. Trong một số tình huống, cùng một instance có thể được tái sử dụng hoặc cấu hình lại theo cách mà task không nên giả định trạng thái luôn mới.
+Ant configures a task object and then calls `execute()`. In some situations, the same instance can be reused or reconfigured in ways where a task should not assume its state is always fresh.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Lưu giá trị setter vào field đơn giản; kiểm tra chúng trong `execute()`.
-- Không giữ `Project` của một lần build trong biến static.
-- Không chia sẻ trạng thái mutable giữa các task không liên quan.
-- Khởi tạo lại dữ liệu tạm ở thời điểm phù hợp.
-- Không thực hiện công việc nặng trong setter; setter nên chủ yếu lưu cấu hình.
-- Không phụ thuộc vào thứ tự setter được Ant gọi.
-- Báo lỗi bằng thông điệp rõ ràng và location.
+- Store setter values in simple fields; validate them inside `execute()`.
+- Do not retain a `Project` from one build run in a static variable.
+- Do not share mutable state between unrelated tasks.
+- Reinitialize temporary data at the appropriate moment.
+- Do not perform heavy work inside setters; setters should primarily store configuration.
+- Do not depend on the order in which Ant calls setters.
+- Report errors with clear messages and locations.
 
-Nếu task cần hỗ trợ nhiều lần cấu hình trên cùng một instance hoặc có nested element phức tạp, hãy xem xét các hook vòng đời phù hợp như `init()` hoặc `execute()` và cách Ant tạo/cấu hình task. Với custom task đơn giản, đặt xử lý chính trong `execute()` thường dễ hiểu nhất.
+If a task needs to support repeated configuration on the same instance or complex nested elements, review appropriate lifecycle hooks such as `init()` or `execute()` and how Ant creates/configures tasks. For simple custom tasks, placing primary processing in `execute()` is usually clearest.
 
-## 14. Kiểm thử custom task
+## 14. Testing Custom Tasks
 
-Vì custom task phụ thuộc `Project`, test đơn vị có thể tạo một project Ant, gắn project vào task rồi gọi `execute()`.
+Because custom tasks depend on `Project`, unit tests can create an Ant project, attach it to the task, and call `execute()`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import org.apache.tools.ant.Project;
@@ -978,52 +978,52 @@ class BuildLabelTaskTest {
 }
 ```
 
-Trong test, `setProject(project)` mô phỏng bước Ant gắn ngữ cảnh project. Nếu task cần location cụ thể, có thể cấu hình location bằng API tương ứng trong test hoặc kiểm tra thông điệp lỗi theo cách phù hợp.
+In the test, `setProject(project)` simulates Ant attaching the project context. If the task requires a specific location, you can configure a location via the corresponding API in tests or verify error messages appropriately.
 
-Nên kiểm tra ít nhất các tình huống:
+At a minimum, test these scenarios:
 
-- Property tồn tại và có giá trị hợp lệ.
-- Property chưa được khai báo.
-- Reference tồn tại và đúng kiểu.
-- Reference không tồn tại.
-- Reference tồn tại nhưng sai kiểu.
-- Thuộc tính bắt buộc bị bỏ trống.
-- Property kết quả đã tồn tại trước khi task chạy.
+- Property exists and has a valid value.
+- Property is not declared.
+- Reference exists and has the right type.
+- Reference does not exist.
+- Reference exists but has the wrong type.
+- Required attribute is left blank.
+- Result property already exists before the task runs.
 
-Ngoài unit test, nên có một build file mẫu chạy task qua Ant thật để kiểm tra việc `taskdef`, setter mapping, property expansion và location hoạt động trong ngữ cảnh thực tế.
+In addition to unit tests, have a sample build file run the task via real Ant to verify that `taskdef`, setter mapping, property expansion, and locations work in an actual execution context.
 
-## 15. Các lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `getProject()` trả về `null` | Task được tạo trực tiếp trong Java mà chưa gọi `setProject()`. | Chạy task qua Ant hoặc gắn một `Project` trong test. |
-| `getProperty()` trả về `null` | Tên sai hoặc property chưa được khai báo trước khi task chạy. | Kiểm tra tên property và thứ tự target/task. |
-| Giá trị property không thay đổi sau `setNewProperty()` | Property đã được đặt trước đó; Ant property có tính bất biến. | Dùng tên property mới hoặc chọn cơ chế lưu trạng thái khác. |
-| `getUserProperty()` trả về `null` nhưng `getProperty()` có giá trị | Property được đặt trong build file, không phải user property. | Dùng `getProperty()` nếu chỉ cần giá trị hiệu lực. |
-| `getReference()` trả về `null` | ID chưa được khai báo hoặc task chạy trước bước tạo reference. | Kiểm tra `id`, `refid` và dependency giữa các target. |
-| `ClassCastException` khi đọc reference | Reference thực tế không phải kiểu task giả định. | Kiểm tra `instanceof` và báo kiểu mong đợi bằng `BuildException`. |
-| Task không tìm thấy property trong build con | Project con có ngữ cảnh riêng hoặc property không được truyền xuống. | Truyền property qua nested `<property>` hoặc cấu hình kế thừa phù hợp. |
-| Lỗi không chỉ ra dòng build file | Ném exception không kèm `getLocation()`. | Dùng constructor `BuildException` có location. |
-| Log không theo mức Ant | Dùng `System.out.println()` hoặc `System.err.println()`. | Dùng `log(message, Project.MSG_...)`. |
-| Property `${...}` vẫn còn nguyên | Property không tồn tại hoặc chuỗi chưa được mở rộng ở giai đoạn phù hợp. | Kiểm tra tên và dùng `replaceProperties()` khi cần mở rộng động. |
-| Custom task ghi đè reference của task khác | Dùng ID chung hoặc không kiểm tra reference đã tồn tại. | Dùng ID có namespace và kiểm tra trước `addReference()`. |
+| `getProject()` returns `null` | Task was instantiated directly in Java without calling `setProject()`. | Run the task via Ant or attach a `Project` in tests. |
+| `getProperty()` returns `null` | Wrong name or property was not declared before the task ran. | Check property spelling and target/task execution order. |
+| Property value unchanged after `setNewProperty()` | Property was already set earlier; Ant properties are immutable. | Use a new property name or choose a different state storage mechanism. |
+| `getUserProperty()` returns `null` while `getProperty()` has a value | Property was set in the build file, not as a user property. | Use `getProperty()` if you only need the effective value. |
+| `getReference()` returns `null` | ID not yet declared or task ran before the reference-creating step. | Check `id`, `refid`, and dependencies between targets. |
+| `ClassCastException` when reading a reference | Actual reference is not the type the task assumed. | Check `instanceof` and report the expected type via `BuildException`. |
+| Task cannot find property in a sub-build | Sub-project has a separate context or property was not passed down. | Pass the property via nested `<property>` or appropriate inheritance settings. |
+| Error does not indicate build file line | Exception thrown without `getLocation()`. | Use a `BuildException` constructor taking a location. |
+| Logs do not respect Ant log levels | Used `System.out.println()` or `System.err.println()`. | Use `log(message, Project.MSG_...)`. |
+| `${...}` property placeholder remains unexpanded | Property does not exist or string was not expanded at the appropriate stage. | Verify the name and use `replaceProperties()` when dynamic expansion is needed. |
+| Custom task overwrites another task's reference | Shared ID or failed to check whether reference already existed. | Use namespaced IDs and check before calling `addReference()`. |
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Tạo một custom task có tên `InspectBuildContext` với các yêu cầu:
+Create a custom task named `InspectBuildContext` with the following requirements:
 
-1. Kế thừa `org.apache.tools.ant.Task`.
-2. Nhận thuộc tính `propertyName` để xác định property cần đọc.
-3. Nhận thuộc tính `pathRef` để xác định reference cần lấy.
-4. Nhận thuộc tính tùy chọn `resultProperty` để xuất một chuỗi tóm tắt.
-5. Dùng `getProject()` để lấy project hiện tại.
-6. Đọc property bằng `Project.getProperty()` và báo lỗi nếu property bắt buộc không tồn tại.
-7. Đọc reference bằng `Project.getReference()` và xác nhận object là `Path`.
-8. Ghi tên project, giá trị property và path bằng `log()`.
-9. Nếu có `resultProperty`, gọi `setNewProperty()` để xuất kết quả.
-10. Mọi lỗi cấu hình phải dùng `BuildException` kèm `getLocation()`.
+1. Extend `org.apache.tools.ant.Task`.
+2. Accept a `propertyName` attribute specifying which property to read.
+3. Accept a `pathRef` attribute specifying which reference to retrieve.
+4. Accept an optional `resultProperty` attribute to output a summary string.
+5. Use `getProject()` to retrieve the current project.
+6. Read the property with `Project.getProperty()` and report an error if the required property does not exist.
+7. Read the reference with `Project.getReference()` and confirm the object is a `Path`.
+8. Log the project name, property value, and path using `log()`.
+9. If `resultProperty` is set, call `setNewProperty()` to output the result.
+10. All configuration errors must use `BuildException` with `getLocation()`.
 
-Build file thử nghiệm:
+Test build file:
 
 ```xml
 <project name="custom-task-lab" default="run" basedir=".">
@@ -1046,41 +1046,41 @@ Build file thử nghiệm:
 </project>
 ```
 
-Sau khi chạy thành công, thử các tình huống:
+After a successful run, test these cases:
 
-- Đổi `propertyName` thành một tên chưa khai báo.
-- Đổi `pathRef` thành một ID không tồn tại.
-- Tham chiếu một object không phải `Path`.
-- Bỏ `propertyName` hoặc `pathRef`.
-- Khai báo `context.summary` trước khi task chạy và quan sát quy tắc bất biến của property.
-- Chạy task từ một target khác và xem location trong thông báo lỗi.
+- Change `propertyName` to an undeclared name.
+- Change `pathRef` to a nonexistent ID.
+- Reference an object that is not a `Path`.
+- Omit `propertyName` or `pathRef`.
+- Declare `context.summary` before the task runs and observe property immutability.
+- Invoke the task from another target and check the location in the error message.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao custom task thường kế thừa `Task`?
-2. `getProject()` trả về đối tượng nào?
-3. `Project.getProperty()` trả về gì khi property chưa được khai báo?
-4. Khác biệt giữa `getProperty()` và `getUserProperty()` là gì?
-5. Vì sao `setNewProperty()` không ghi đè giá trị đã tồn tại?
-6. `Project.getReference()` trả về kiểu dữ liệu nào?
-7. Vì sao cần kiểm tra `instanceof` trước khi ép reference thành `Path`?
-8. `getLocation()` cung cấp thông tin gì?
-9. Vì sao nên ném `BuildException` thay vì chỉ ném `IllegalArgumentException` cho lỗi cấu hình task?
-10. Vì sao custom task nên dùng `log()` thay cho `System.out.println()`?
+1. Why do custom tasks typically extend `Task`?
+2. What object does `getProject()` return?
+3. What does `Project.getProperty()` return when a property has not been declared?
+4. What is the difference between `getProperty()` and `getUserProperty()`?
+5. Why does `setNewProperty()` not overwrite an existing value?
+6. What return type does `Project.getReference()` have?
+7. Why is an `instanceof` check needed before casting a reference to `Path`?
+8. What information does `getLocation()` provide?
+9. Why throw `BuildException` instead of just `IllegalArgumentException` for task configuration errors?
+10. Why should a custom task use `log()` instead of `System.out.println()`?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- `Task` cung cấp vòng đời thực thi và ngữ cảnh Ant như project, location và logging.
-- Project mà Ant đã gắn cho task đang chạy.
+- `Task` provides the execution lifecycle and Ant context such as project, location, and logging.
+- The `Project` attached by Ant to the running task.
 - `null`.
-- `getProperty()` lấy giá trị property hiệu lực; `getUserProperty()` chỉ lấy giá trị được đặt như user property.
-- Ant property thông thường bất biến sau khi đã đặt; `setNewProperty()` chỉ đặt khi tên chưa có giá trị.
-- `Object`, vì reference có thể chứa nhiều loại datatype.
-- Để tránh `ClassCastException` và báo lỗi cấu hình rõ ràng.
-- Vị trí phần tử task trong build file, thường gồm tên file và số dòng.
-- `BuildException` thể hiện lỗi build và có thể gắn location của task.
-- `log()` tuân theo mức log và cơ chế logging của Ant, phù hợp với terminal và CI.
+- `getProperty()` retrieves the effective property value; `getUserProperty()` only retrieves values set as user properties.
+- Standard Ant properties are immutable once set; `setNewProperty()` sets a value only if the name has no value yet.
+- `Object`, because references can hold many kinds of data types.
+- To prevent `ClassCastException` and report a clear configuration error.
+- The position of the task element in the build file, usually including filename and line number.
+- `BuildException` represents a build failure and can carry the task's location.
+- `log()` respects Ant's log levels and logging framework, making it suitable for terminals and CI.
 
-## Kết luận
+## Conclusion
 
-Custom task có thể dùng `getProject()` để truy cập project hiện tại, đọc property bằng `getProperty()`, tạo kết quả mới bằng `setNewProperty()` và lấy datatype dùng chung bằng `getReference()`. Vì reference trả về `Object`, task cần kiểm tra kiểu trước khi sử dụng. Khi cấu hình không hợp lệ, hãy ném `BuildException` có kèm `getLocation()` để Ant chỉ đúng dòng build file. Kết hợp các API này với `log()` giúp custom task hòa nhập vào hệ thống Ant, tái sử dụng được giữa nhiều dự án và dễ điều tra khi build thất bại.
+Custom tasks can use `getProject()` to access the current project, read properties with `getProperty()`, create new outputs with `setNewProperty()`, and retrieve shared data types with `getReference()`. Because references return `Object`, tasks must validate types before using them. When configuration is invalid, throw `BuildException` with `getLocation()` so Ant points to the exact build file line. Combining these APIs with `log()` allows custom tasks to integrate seamlessly with Ant, be reused across projects, and simplify diagnostics when builds fail.

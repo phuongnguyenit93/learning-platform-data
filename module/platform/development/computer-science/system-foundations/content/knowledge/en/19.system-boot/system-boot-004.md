@@ -1,68 +1,68 @@
-# Tiến trình đầu tiên và trình quản lý dịch vụ
+# The First Process and the Service Manager
 
-Sau khi firmware và bootloader hoàn tất công việc ban đầu, kernel được nạp vào bộ nhớ và bắt đầu khởi tạo CPU, bộ nhớ, driver cùng các cấu trúc của hệ điều hành. Nhưng một kernel đã khởi tạo chưa đủ để người dùng đăng nhập hoặc ứng dụng hoạt động. Hệ thống còn cần một tiến trình đầu tiên để tiếp tục khởi động không gian người dùng, gắn các hệ thống tệp cần thiết và khởi chạy những dịch vụ nền.
+After firmware and the bootloader complete their initial tasks, the kernel is loaded into memory and begins initializing the CPU, memory, drivers, and operating system structures. Yet an initialized kernel is not enough for users to log in or for applications to run. The system still needs a first process to continue initializing user space, mount required filesystems, and start background services.
 
-Trên Linux, tiến trình đầu tiên trong không gian người dùng thường có PID 1 và thường là một **init system** như systemd. Tiến trình này có vai trò đặc biệt: tiếp nhận các tiến trình mồ côi cần được nhận nuôi, thu hồi trạng thái tiến trình con đã kết thúc và phối hợp vòng đời các dịch vụ. Một **service manager** hiện đại còn quản lý phụ thuộc, thứ tự khởi động, giám sát tiến trình, khởi động lại khi lỗi, socket, timer và quá trình shutdown.
+On Linux, the first process in user space usually has PID 1 and is typically an **init system** such as systemd. This process has special responsibilities: adopting orphaned processes that need reparenting, reaping the status of terminated child processes, and coordinating service lifecycles. A modern **service manager** also manages dependencies, startup ordering, process supervision, restart on failure, sockets, timers, and the shutdown process.
 
-## 1. Từ kernel tới tiến trình đầu tiên
+## 1. From the kernel to the first process
 
-Chuỗi khởi động Linux có thể khái quát như sau:
+The Linux boot chain can be summarized as follows:
 
-1. Firmware BIOS/UEFI khởi tạo phần cứng cơ bản và chọn thiết bị khởi động.
-2. Bootloader nạp kernel cùng các tham số khởi động; thường nạp thêm initramfs/initrd nếu hệ thống cần.
-3. Kernel giải nén (nếu cần), khởi tạo bộ nhớ, scheduler, driver và các subsystem quan trọng.
-4. Kernel gắn initramfs làm root filesystem tạm thời nếu được cung cấp, rồi chạy chương trình `/init` trong initramfs; hoặc trực tiếp tìm và chạy chương trình init trên root filesystem thật.
-5. Tiến trình init thiết lập môi trường không gian người dùng, tìm root filesystem thật, chuyển sang root đó nếu cần và khởi chạy init system chính.
-6. Init system khởi động các dịch vụ cần thiết để đưa máy tới trạng thái vận hành mong muốn.
+1. BIOS/UEFI firmware initializes basic hardware and selects the boot device.
+2. The bootloader loads the kernel along with boot parameters; it usually also loads initramfs/initrd if the system requires it.
+3. The kernel decompresses (if needed) and initializes memory, scheduler, drivers, and critical subsystems.
+4. The kernel mounts initramfs as a temporary root filesystem if provided and runs the `/init` program inside initramfs; or it directly locates and runs the init program on the real root filesystem.
+5. The init process sets up the user-space environment, locates the real root filesystem, switches to that root if needed, and starts the main init system.
+6. The init system starts required services to bring the machine to the desired operational state.
 
 ```mermaid
 flowchart TD
     A[BIOS / UEFI] --> B[Bootloader]
-    B --> C[Kernel + tham số boot]
-    C --> D[Khởi tạo kernel và driver]
-    D --> E{Có initramfs?}
-    E -->|Có| F[Chạy /init trong initramfs]
-    F --> G[Phát hiện và mount root filesystem thật]
-    G --> H[switch_root / pivot_root và chạy init chính]
-    E -->|Không| H
-    H --> I[Init system, thường là PID 1]
-    I --> J[Mount, device, network và dịch vụ]
-    J --> K[Login, desktop hoặc workload máy chủ]
+    B --> C[Kernel + boot parameters]
+    C --> D[Kernel and driver initialization]
+    D --> E{Has initramfs?}
+    E -->|Yes| F[Run /init in initramfs]
+    F --> G[Discover and mount real root filesystem]
+    G --> H[switch_root / pivot_root and run main init]
+    E -->|No| H
+    H --> I[Init system, typically PID 1]
+    I --> J[Mounts, devices, network, and services]
+    J --> K[Login, desktop, or server workload]
 ```
 
-Đây là mô hình phổ biến, không phải mọi bản phân phối hoặc thiết bị đều có initramfs. Một số hệ thống nhúng dùng root filesystem đã có sẵn và kernel có thể chạy init trực tiếp. Chi tiết chuyển root cũng phụ thuộc cách đóng gói initramfs và công cụ userspace.
+This is a common model; not every distribution or device uses initramfs. Some embedded systems use an already-available root filesystem and the kernel can run init directly. Root-switching details also depend on how initramfs is packaged and which user-space tools are used.
 
-### Initramfs và init chính
+### Initramfs and the main init
 
-**initramfs** là một filesystem ban đầu được đưa vào RAM để cung cấp những công cụ cần thiết trước khi root filesystem thật sẵn sàng. Nó có thể chứa driver, module, công cụ mở khóa ổ đĩa mã hóa, logic RAID/LVM hoặc chương trình tìm root filesystem trên mạng.
+**initramfs** is an initial filesystem placed in RAM to provide required tools before the real root filesystem is ready. It can contain drivers, modules, tools to unlock encrypted drives, RAID/LVM logic, or programs to locate a root filesystem over the network.
 
-Nếu kernel chạy `/init` trong initramfs, chương trình đó trở thành tiến trình đầu tiên trong môi trường userspace ban đầu. Sau khi tìm và mount root filesystem thật, initramfs có thể dùng `switch_root` hoặc `pivot_root` theo cách triển khai để chuyển sang root mới và chạy init system chính. PID 1 tiếp tục tồn tại qua quá trình chuyển này nếu chương trình chuyển tiếp bằng `exec`; không nhất thiết tạo một tiến trình PID 1 hoàn toàn mới.
+If the kernel runs `/init` in initramfs, that program becomes the first process in the early user-space environment. After finding and mounting the real root filesystem, initramfs can use `switch_root` or `pivot_root` depending on the implementation to switch to the new root and run the main init system. PID 1 persists across this transition if the program transitions via `exec`; an entirely new PID 1 process does not necessarily get created.
 
-Nếu không dùng initramfs, kernel tìm chương trình init theo tham số `init=` hoặc các đường dẫn mặc định tùy kernel và cấu hình. Nếu không tìm thấy chương trình init hợp lệ, quá trình boot thường dừng với lỗi không thể khởi chạy init.
+If initramfs is not used, the kernel looks for an init program via the `init=` parameter or default paths depending on the kernel and configuration. If no valid init program is found, the boot process typically halts with an error indicating it could not execute init.
 
-## 2. PID 1 là gì?
+## 2. What is PID 1?
 
-Trong Linux, **PID (process identifier)** là số định danh tiến trình trong một PID namespace. Tiến trình đầu tiên của hệ thống ban đầu có PID 1. Khi tạo một PID namespace mới, tiến trình đầu tiên bên trong namespace đó cũng nhìn thấy PID 1 trong namespace của nó.
+In Linux, a **PID (process identifier)** is a numeric identifier for a process within a PID namespace. The first process of the initial system has PID 1. When a new PID namespace is created, the first process inside that namespace also sees itself as PID 1 within its namespace.
 
-Trên máy Linux thông thường, PID 1 là init system, ví dụ systemd, SysV init hoặc một init tối giản. PID 1 không phải một tiến trình ứng dụng bình thường vì kernel và quy tắc quản lý tiến trình dành cho nó một số hành vi đặc biệt.
+On typical Linux machines, PID 1 is an init system such as systemd, SysV init, or a minimal init. PID 1 is not an ordinary application process because the kernel and process management rules assign it special behaviors.
 
-Các trách nhiệm thường gặp:
+Common responsibilities include:
 
-- Khởi chạy và quản lý các tiến trình/dịch vụ nền.
-- Nhận nuôi tiến trình mồ côi theo quy tắc reparenting.
-- Thu hồi trạng thái của tiến trình con đã kết thúc bằng cách gọi `wait()` hoặc API tương đương.
-- Điều phối shutdown và yêu cầu các dịch vụ dừng theo thứ tự phù hợp.
-- Duy trì trạng thái hệ thống và cung cấp công cụ quản trị dịch vụ.
+- Launching and managing background processes/services.
+- Adopting orphaned processes under reparenting rules.
+- Reaping the exit status of terminated child processes by calling `wait()` or an equivalent API.
+- Coordinating shutdown and requesting services to stop in an appropriate order.
+- Maintaining system state and providing service administration tools.
 
-Không phải PID 1 nào cũng cung cấp toàn bộ chức năng của một service manager lớn. Trong container hoặc hệ thống nhúng, PID 1 có thể chỉ là một chương trình nhỏ với nhiệm vụ khởi chạy một ứng dụng và thu hồi tiến trình con.
+Not every PID 1 provides the full feature set of a large service manager. Inside containers or embedded systems, PID 1 may simply be a small program tasked with launching a single application and reaping child processes.
 
-## 3. Vì sao PID 1 phải thu hồi tiến trình con?
+## 3. Why must PID 1 reap child processes?
 
-Khi một tiến trình kết thúc, kernel giải phóng phần lớn tài nguyên của nó nhưng vẫn giữ một bản ghi trạng thái tối thiểu để tiến trình cha có thể biết tiến trình con đã kết thúc như thế nào. Bản ghi này được giữ cho tới khi cha gọi `wait()`, `waitpid()` hoặc một API tương đương. Trong thời gian đó, tiến trình được gọi là **zombie**.
+When a process terminates, the kernel releases most of its resources but retains a minimal status record so the parent process can learn how the child exited. This record is kept until the parent calls `wait()`, `waitpid()`, or an equivalent API. During that time, the process is called a **zombie**.
 
-Zombie không còn chạy và không tiếp tục tiêu thụ CPU như một tiến trình hoạt động, nhưng vẫn chiếm một mục trong bảng tiến trình. Nếu cha không thu hồi con đã kết thúc, các zombie có thể tích tụ và làm cạn số PID hoặc giới hạn tiến trình.
+A zombie is no longer running and does not continue consuming CPU like an active process, yet it still occupies an entry in the process table. If the parent fails to reap terminated children, zombies can accumulate and exhaust available PIDs or process limits.
 
-Ví dụ C đơn giản:
+Simple C example:
 
 ```c
 #include <sys/types.h>
@@ -74,78 +74,78 @@ int main(void)
     pid_t pid = fork();
 
     if (pid == 0) {
-        _exit(0);              /* tiến trình con kết thúc */
+        _exit(0);              /* child process exits */
     }
 
     if (pid > 0) {
-        waitpid(pid, NULL, 0); /* cha thu hồi trạng thái con */
+        waitpid(pid, NULL, 0); /* parent reaps child status */
     }
 
     return 0;
 }
 ```
 
-Nếu tiến trình cha kết thúc trước con, tiến trình con trở thành **orphan process** (tiến trình mồ côi). Trên Linux, tiến trình mồ côi được chuyển cho một tiến trình phù hợp để nhận nuôi: thông thường là init của PID namespace đang quản lý nó, hoặc một tiến trình đã đăng ký làm child subreaper gần nhất.
+If a parent process exits before its child, the child becomes an **orphan process**. On Linux, an orphan process is transferred to an appropriate process for adoption: normally the init of the PID namespace managing it, or the nearest process registered as a child subreaper.
 
-Khi tiến trình mồ côi sau đó kết thúc, tiến trình nhận nuôi phải thu hồi trạng thái của nó. Đây là lý do init system cần thực hiện vòng lặp `wait()`/`waitpid()` hoặc cơ chế tương đương để xử lý các tiến trình con đã kết thúc.
+When the orphan process later exits, its adopting process must reap its exit status. This is why an init system must run a `wait()`/`waitpid()` loop or equivalent mechanism to handle terminated child processes.
 
-### Phân biệt zombie và orphan
+### Distinguishing zombie and orphan
 
-| Trạng thái | Ý nghĩa | Cần xử lý gì? |
+| State | Meaning | What handling is needed? |
 | --- | --- | --- |
-| Orphan | Tiến trình còn chạy nhưng tiến trình cha ban đầu đã kết thúc | Kernel chuyển nó cho init hoặc subreaper phù hợp. |
-| Zombie | Tiến trình đã kết thúc nhưng trạng thái chưa được cha thu hồi | Tiến trình cha cần gọi `wait()` để thu hồi. |
+| Orphan | A process is still running, but its original parent process has exited | The kernel reparents it to init or an appropriate subreaper. |
+| Zombie | A process has exited, but its status has not been reaped by its parent | The parent process must call `wait()` to reap it. |
 
-Orphan không đồng nghĩa với zombie. Một tiến trình mồ côi có thể chạy bình thường; nó chỉ trở thành zombie sau khi kết thúc và trước khi tiến trình nhận nuôi thu hồi trạng thái.
+Orphan does not mean zombie. An orphan process can continue running normally; it only becomes a zombie after it exits and before its adopting process reaps its status.
 
-## 4. PID 1 có hành vi tín hiệu đặc biệt
+## 4. PID 1 has special signal behavior
 
-Trong Linux, tiến trình init của một PID namespace có vai trò đặc biệt đối với việc quản lý namespace. Một số tín hiệu mà hành động mặc định là kết thúc tiến trình sẽ không thể kết thúc PID 1 theo cách thông thường; PID 1 vẫn có thể xử lý tín hiệu nếu cài đặt handler phù hợp và có quyền gửi tín hiệu. Quy tắc này giúp tránh việc vô tình làm namespace mất tiến trình quản lý duy nhất.
+In Linux, the init process of a PID namespace plays a special role in managing that namespace. Certain signals whose default action is to terminate a process will not kill PID 1 in the usual way; PID 1 can still handle signals if it installs an appropriate handler and the sender has permission to send the signal. This rule helps prevent accidentally depriving a namespace of its sole managing process.
 
-Điều đó có nghĩa lệnh `kill -9 1` không phải cách shutdown thông thường đáng tin cậy cho hệ thống. Với init system thật, cần dùng giao diện quản trị của nó để yêu cầu dừng hoặc reboot. Trong container, PID 1 nên được thiết kế để xử lý tín hiệu dừng, chuyển yêu cầu tới tiến trình ứng dụng và thu hồi các tiến trình con.
+This means `kill -9 1` is not a reliable standard way to shut down a system. With a real init system, use its administrative interface to request a halt or reboot. In containers, PID 1 should be designed to handle termination signals, forward the request to the application process, and reap child processes.
 
-Một chương trình đơn giản chạy làm PID 1 trong container có thể không xử lý tín hiệu và zombie đúng như mong đợi. Vì vậy, image container thường dùng init nhỏ như `tini` hoặc chạy ứng dụng có khả năng xử lý PID 1 đúng cách; lựa chọn phụ thuộc workload và runtime.
+A simple program running as PID 1 in a container may not handle signals and zombies as expected. Therefore, container images often use a lightweight init such as `tini` or run an application capable of handling the PID 1 role properly; the choice depends on the workload and runtime.
 
-## 5. Init system và service manager
+## 5. Init system and service manager
 
-**Init system** là thành phần userspace khởi động sau kernel và duy trì các tiến trình hệ thống. **Service manager** là phần quản lý vòng đời các dịch vụ: khởi chạy, theo dõi, dừng, khởi động lại và quản lý phụ thuộc.
+The **init system** is the user-space component that starts after the kernel and maintains system processes. The **service manager** is the part that manages service lifecycles: starting, monitoring, stopping, restarting, and managing dependencies.
 
-Hai thuật ngữ thường được dùng gần như đồng nghĩa trong Linux hiện đại vì systemd vừa là PID 1 vừa là service manager. Tuy nhiên, một số thiết kế tách init tối giản khỏi supervisor hoặc service manager khác.
+The two terms are often used almost synonymously in modern Linux because systemd serves as both PID 1 and the service manager. However, some designs separate a minimal init from another supervisor or service manager.
 
-Các ví dụ phổ biến:
+Common examples:
 
-| Hệ thống | Cách tổ chức điển hình |
+| System | Typical Organization |
 | --- | --- |
-| systemd | Init system và service manager tích hợp, quản lý unit, dependency graph, socket, timer, mount và nhiều tài nguyên khác. |
-| SysV init | Khởi động các script dịch vụ theo runlevel và thứ tự được cấu hình. |
-| OpenRC | Quản lý dịch vụ và dependency, thường dùng với các init system khác nhau tùy bản phân phối. |
-| BusyBox init | Init nhỏ gọn, thường dùng trong hệ thống nhúng; cấu hình đơn giản qua `/etc/inittab`. |
+| systemd | Integrated init system and service manager managing units, dependency graphs, sockets, timers, mounts, and many other resources. |
+| SysV init | Runs service scripts according to runlevels and configured ordering. |
+| OpenRC | Service and dependency manager, often used alongside different init systems depending on distribution. |
+| BusyBox init | Compact init commonly used in embedded systems; simple configuration via `/etc/inittab`. |
 
-Không phải Linux distribution nào cũng dùng systemd. Khi quản trị máy, trước tiên cần xác định init system đang chạy rồi mới dùng đúng công cụ như `systemctl`, `service`, `rc-service` hoặc công cụ của nền tảng.
+Not every Linux distribution uses systemd. When administering a machine, first identify which init system is running and then use the corresponding tool such as `systemctl`, `service`, `rc-service`, or the platform's own tool.
 
-Các hệ điều hành khác có mô hình riêng. macOS dùng `launchd` để quản lý daemon và agent; Windows dùng Service Control Manager (SCM) để quản lý Windows services. Các khái niệm phụ thuộc, giám sát và vòng đời dịch vụ vẫn tương tự ở mức ý tưởng, nhưng API và cấu hình không giống Linux.
+Other operating systems have their own models. macOS uses `launchd` to manage daemons and agents; Windows uses the Service Control Manager (SCM) to manage Windows services. Concepts of dependencies, supervision, and service lifecycles remain conceptually similar, though APIs and configurations differ from Linux.
 
-## 6. Service manager quản lý dịch vụ như thế nào?
+## 6. How does a service manager manage services?
 
-Một dịch vụ (service) thường là tiến trình nền cung cấp chức năng cho hệ thống hoặc ứng dụng khác, ví dụ máy chủ SSH, đồng bộ thời gian, logging, mạng hoặc cơ sở dữ liệu.
+A service is typically a background process providing functionality to the system or other applications, such as an SSH server, time synchronization, logging, networking, or a database.
 
-Service manager thường thực hiện các công việc:
+A service manager commonly performs these tasks:
 
-1. Đọc cấu hình dịch vụ và xác định lệnh khởi chạy.
-2. Chuẩn bị môi trường như biến môi trường, thư mục làm việc, quyền người dùng và giới hạn tài nguyên.
-3. Khởi chạy tiến trình và theo dõi PID hoặc cgroup chứa dịch vụ.
-4. Xác định dịch vụ đã khởi động thành công theo tiêu chí phù hợp.
-5. Thu thập trạng thái thoát, log và thông tin lỗi.
-6. Khởi động lại khi chính sách cho phép hoặc dừng các dịch vụ phụ thuộc.
-7. Gửi tín hiệu dừng và chờ dịch vụ kết thúc khi shutdown.
+1. Reading service configuration and determining the launch command.
+2. Preparing the environment such as environment variables, working directory, user permissions, and resource limits.
+3. Launching the process and tracking the PID or cgroup containing the service.
+4. Determining whether the service started successfully according to suitable criteria.
+5. Collecting exit status, logs, and error information.
+6. Restarting when policy permits or stopping dependent services.
+7. Sending termination signals and waiting for the service to exit during shutdown.
 
-Quản lý theo nhóm tiến trình giúp service manager kiểm soát cả tiến trình con do dịch vụ tạo ra, thay vì chỉ theo dõi một PID ban đầu. systemd dùng cgroup để nhóm và quản lý tài nguyên của các tiến trình thuộc một unit.
+Managing by process group helps the service manager control child processes spawned by a service rather than tracking only an initial PID. systemd uses cgroups to group and manage the resources of processes belonging to a unit.
 
-## 7. Dependency graph và thứ tự khởi động
+## 7. Dependency graphs and startup ordering
 
-Các dịch vụ thường phụ thuộc vào tài nguyên hoặc dịch vụ khác. Ví dụ, một ứng dụng có thể cần filesystem đã mount, network đã cấu hình và cơ sở dữ liệu đã sẵn sàng.
+Services often depend on other resources or services. For example, an application may require filesystems to be mounted, networking configured, and a database ready.
 
-Service manager biểu diễn các quan hệ đó thành một **dependency graph**. Các node là dịch vụ hoặc mục tiêu hệ thống; cạnh thể hiện quan hệ phụ thuộc hoặc thứ tự.
+A service manager represents those relationships as a **dependency graph**. Nodes are services or system targets; edges represent dependency or ordering relationships.
 
 ```mermaid
 flowchart TD
@@ -157,42 +157,42 @@ flowchart TD
     F --> D
 ```
 
-Nếu các dependency độc lập, service manager có thể khởi động song song để rút ngắn thời gian boot. Nếu có chu trình phụ thuộc hoặc cấu hình thứ tự mâu thuẫn, dịch vụ có thể không được khởi động như mong đợi.
+If dependencies are independent, the service manager can start them in parallel to shorten boot time. If there is a dependency cycle or conflicting ordering configuration, services may fail to start as expected.
 
-### Phụ thuộc và thứ tự là hai việc khác nhau trong systemd
+### Dependency and ordering are two separate things in systemd
 
-Trong systemd, một số directive quan trọng:
+In systemd, several important directives exist:
 
-- `Wants=`: kéo unit được liệt kê vào cùng transaction theo quan hệ phụ thuộc yếu; nếu unit được kéo vào thất bại, unit hiện tại không nhất thiết thất bại theo.
-- `Requires=`: tạo quan hệ phụ thuộc mạnh hơn; nếu unit được yêu cầu không thể kích hoạt, unit hiện tại thường không thể kích hoạt thành công theo transaction đó.
-- `After=`: quy định thứ tự khởi động sau unit được nêu nếu cả hai cùng được đưa vào transaction; bản thân nó không kéo unit kia vào.
-- `Before=`: quy định thứ tự trước unit được nêu; cũng không tự tạo dependency.
+- `Wants=`: pulls listed units into the same transaction as weak dependencies; if a pulled-in unit fails, the current unit does not necessarily fail as well.
+- `Requires=`: creates a stronger dependency; if the required unit fails to activate, the current unit generally cannot activate successfully within that transaction.
+- `After=`: specifies startup ordering after the listed unit if both are included in the transaction; by itself it does not pull the other unit in.
+- `Before=`: specifies ordering before the listed unit; also does not create a dependency by itself.
 
-Ví dụ, `After=network.target` không có nghĩa systemd tự khởi động dịch vụ mạng. Nó chỉ sắp xếp thứ tự nếu `network.target` đã được đưa vào transaction. Đối với ứng dụng cần mạng thực sự hoạt động, cần hiểu target phù hợp của bản phân phối và cơ chế network manager đang dùng; `network-online.target` có ngữ nghĩa khác với việc chỉ có `network.target`.
+For example, `After=network.target` does not mean systemd automatically starts the network service. It only orders startup if `network.target` is already part of the transaction. For applications that need the network to actually be operational, understand the distribution's target and the active network manager; `network-online.target` has different semantics than merely `network.target`.
 
-Không nên dùng `After=` như một phép kiểm tra ứng dụng đã sẵn sàng. Một database service có thể đã được khởi chạy nhưng chưa hoàn tất khôi phục dữ liệu hoặc chưa nhận kết nối. Ứng dụng cần cơ chế readiness, retry có giới hạn hoặc health check phù hợp.
+Do not treat `After=` as a check that an application is ready. A database service may have started without finishing data recovery or accepting connections yet. Applications still need appropriate readiness checks, bounded retries, or health checks.
 
-## 8. systemd unit và các loại unit
+## 8. systemd units and unit types
 
-systemd mô tả tài nguyên được quản lý bằng các **unit**. Unit được cấu hình trong file có phần mở rộng tương ứng:
+systemd describes managed resources using **units**. Units are configured in files with corresponding extensions:
 
-| Loại unit | Mục đích |
+| Unit Type | Purpose |
 | --- | --- |
-| `.service` | Quản lý một dịch vụ hoặc tiến trình. |
-| `.target` | Gom nhóm unit và biểu diễn một trạng thái/mốc hệ thống. |
-| `.socket` | Mở socket và có thể kích hoạt service khi có kết nối hoặc dữ liệu đến. |
-| `.timer` | Kích hoạt unit theo lịch hoặc sau một khoảng thời gian. |
-| `.mount` | Quản lý điểm mount của filesystem. |
-| `.automount` | Kích hoạt mount khi đường dẫn được truy cập. |
-| `.path` | Theo dõi thay đổi tại một đường dẫn để kích hoạt unit. |
-| `.device` | Đại diện cho thiết bị được systemd nhận diện. |
-| `.slice` | Tổ chức nhóm unit theo phân cấp cgroup và giới hạn tài nguyên. |
+| `.service` | Manages a service or process. |
+| `.target` | Groups units and represents a system state/milestone. |
+| `.socket` | Opens a socket and can activate a service when connections or data arrive. |
+| `.timer` | Triggers a unit on a schedule or after a time interval. |
+| `.mount` | Manages a filesystem mount point. |
+| `.automount` | Triggers mounting when a path is accessed. |
+| `.path` | Watches changes at a path to activate a unit. |
+| `.device` | Represents a device recognized by systemd. |
+| `.slice` | Organizes unit groups in a cgroup hierarchy and applies resource limits. |
 
-Unit có thể phụ thuộc lẫn nhau. Một target như `multi-user.target` thường kéo các dịch vụ máy chủ cần thiết vào transaction boot. Target không nhất thiết tương ứng với một tiến trình riêng; nó là một nhóm/mốc điều phối.
+Units can depend on one another. A target such as `multi-user.target` typically pulls required server services into the boot transaction. A target does not necessarily correspond to a dedicated process; it is an organizational group/milestone.
 
-## 9. Ví dụ cấu hình một systemd service
+## 9. Example systemd service configuration
 
-Giả sử có ứng dụng web nằm tại `/opt/example/bin/server`. Một unit service đơn giản có thể là:
+Suppose a web application is located at `/opt/example/bin/server`. A simple service unit might be:
 
 ```ini
 [Unit]
@@ -214,25 +214,25 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 ```
 
-Ý nghĩa các phần:
+Meaning of each section:
 
-- `[Unit]` mô tả dịch vụ và quan hệ với unit khác.
-- `Description=` cung cấp tên dễ đọc.
-- `Wants=` kéo `network-online.target` vào transaction dưới dạng phụ thuộc yếu.
-- `After=` yêu cầu dịch vụ được sắp thứ tự sau target đó nếu cả hai cùng khởi động.
-- `[Service]` định nghĩa cách chạy tiến trình.
-- `Type=simple` phù hợp với chương trình chạy foreground; systemd theo dõi tiến trình chính.
-- `User=` và `Group=` chạy dịch vụ bằng tài khoản riêng thay vì quyền root.
-- `ExecStart=` là lệnh khởi chạy.
-- `Restart=on-failure` yêu cầu systemd thử khởi động lại khi dịch vụ kết thúc bất thường theo quy tắc của loại service.
-- `RestartSec=` đặt thời gian chờ trước khi thử lại.
-- `NoNewPrivileges=true` ngăn tiến trình nhận thêm đặc quyền qua một số cơ chế thực thi.
-- `[Install]` xác định liên kết được tạo khi enable unit.
-- `WantedBy=multi-user.target` cho biết target nào kéo dịch vụ vào khi enable theo cơ chế install.
+- `[Unit]` describes the service and relationships with other units.
+- `Description=` provides a human-readable name.
+- `Wants=` pulls `network-online.target` into the transaction as a weak dependency.
+- `After=` orders this service after that target if both are starting.
+- `[Service]` defines how to run the process.
+- `Type=simple` suits a program running in the foreground; systemd tracks the main process.
+- `User=` and `Group=` run the service under a dedicated account instead of root privileges.
+- `ExecStart=` is the startup command.
+- `Restart=on-failure` instructs systemd to attempt restarting when the service exits abnormally according to the service type's rules.
+- `RestartSec=` sets the wait duration before retrying.
+- `NoNewPrivileges=true` prevents the process from gaining additional privileges through certain execution mechanisms.
+- `[Install]` specifies links created when enabling the unit.
+- `WantedBy=multi-user.target` indicates which target pulls the service in when enabled via the install mechanism.
 
-Ví dụ giả định ứng dụng hỗ trợ chạy foreground và có thể được khởi động bằng lệnh trên. Cấu hình thực tế cần điều chỉnh đường dẫn, tài khoản, quyền tệp, readiness, giới hạn tài nguyên và chính sách bảo mật.
+The example assumes the application supports running in the foreground and can be launched with that command. Real configurations must adjust paths, accounts, file permissions, readiness, resource limits, and security policies.
 
-### Start, enable và restart khác nhau
+### Differences between start, enable, and restart
 
 ```bash
 sudo systemctl daemon-reload
@@ -243,72 +243,72 @@ sudo systemctl restart example.service
 sudo systemctl stop example.service
 ```
 
-- `daemon-reload` yêu cầu systemd đọc lại unit file sau khi cấu hình thay đổi.
-- `start` khởi động dịch vụ ngay lúc đó.
-- `enable` cấu hình liên kết để dịch vụ được kéo vào ở lần boot phù hợp; bản thân lệnh này không nhất thiết khởi động dịch vụ ngay.
-- `enable --now` vừa enable vừa start.
-- `restart` dừng rồi khởi động lại dịch vụ.
-- `stop` yêu cầu dịch vụ dừng.
+- `daemon-reload` instructs systemd to reload unit files after configuration changes.
+- `start` starts the service immediately.
+- `enable` configures symlinks so the service is pulled in at the appropriate boot target; this command itself does not necessarily start the service immediately.
+- `enable --now` both enables and starts.
+- `restart` stops and starts the service again.
+- `stop` requests the service to stop.
 
-`disable` gỡ liên kết enable nhưng không nhất thiết dừng dịch vụ đang chạy. Muốn dừng ngay, dùng `stop` hoặc lệnh kết hợp phù hợp.
+`disable` removes the enable symlinks without necessarily stopping a running service. To stop immediately, use `stop` or an appropriate combined command.
 
-## 10. Các kiểu service trong systemd
+## 10. Service types in systemd
 
-Directive `Type=` cho systemd biết cách xác định trạng thái khởi động của dịch vụ. Một số kiểu thường gặp:
+The `Type=` directive tells systemd how to determine a service's startup state. Common types include:
 
-- **`simple`:** systemd xem dịch vụ bắt đầu khi tiến trình được tạo; tiến trình chạy foreground và được theo dõi.
-- **`exec`:** tương tự simple nhưng xác nhận việc thực thi binary thành công trước khi xem lệnh start hoàn tất; hỗ trợ phụ thuộc phiên bản systemd.
-- **`forking`:** dành cho daemon tự fork và đưa tiến trình cha ban đầu thoát; thường cần `PIDFile=` để nhận diện tiến trình chính một cách rõ ràng.
-- **`oneshot`:** chạy một lệnh ngắn để thực hiện tác vụ rồi kết thúc; có thể dùng `RemainAfterExit=yes` để unit được xem là active sau khi lệnh hoàn tất.
-- **`notify`:** ứng dụng gửi thông báo readiness qua giao thức notify, thường bằng `sd_notify()`, để báo khi đã sẵn sàng phục vụ.
-- **`idle`:** trì hoãn việc thực thi lệnh tới khi các job khác hoàn tất; ít dùng cho service thông thường.
+- **`simple`:** systemd considers the service started as soon as the process is created; the process runs in the foreground and is tracked.
+- **`exec`:** similar to simple, but verifies that executing the binary succeeded before considering the start command complete; support depends on systemd version.
+- **`forking`:** intended for daemons that fork themselves and exit the initial parent process; often requires `PIDFile=` to clearly identify the main process.
+- **`oneshot`:** runs a short command to perform a task and then exits; can use `RemainAfterExit=yes` so the unit remains considered active after the command finishes.
+- **`notify`:** the application sends a readiness notification over the notify protocol, typically using `sd_notify()`, to report when it is ready to serve.
+- **`idle`:** delays executing the command until other jobs finish; rarely used for ordinary services.
 
-Với ứng dụng mới, nên ưu tiên chạy foreground và để service manager quản lý vòng đời. Tự fork thành daemon có thể làm việc theo dõi PID và trạng thái phức tạp hơn nếu không có cấu hình đúng.
+For new applications, prefer running in the foreground and letting the service manager handle the lifecycle. Forking into a daemon yourself can complicate PID and status tracking if not configured carefully.
 
-## 11. Giám sát tiến trình và chính sách khởi động lại
+## 11. Process monitoring and restart policies
 
-Service manager có thể phát hiện tiến trình chính kết thúc, ghi nhận exit status và áp dụng chính sách restart. Với systemd, một số lựa chọn của `Restart=` gồm:
+The service manager can detect when the main process exits, record the exit status, and apply a restart policy. In systemd, common options for `Restart=` include:
 
-- `no`: không tự khởi động lại.
-- `on-success`: khởi động lại khi tiến trình kết thúc thành công.
-- `on-failure`: khởi động lại khi thoát lỗi, bị tín hiệu bất thường hoặc timeout theo định nghĩa của systemd.
-- `always`: luôn khởi động lại khi tiến trình kết thúc, ngoại trừ một số trường hợp dừng có chủ đích theo quy tắc systemd.
+- `no`: do not restart automatically.
+- `on-success`: restart when the process exits cleanly.
+- `on-failure`: restart on error exit, abnormal signal, or timeout as defined by systemd.
+- `always`: always restart when the process exits, except for certain intentional stop cases per systemd rules.
 
-Restart tự động hữu ích khi lỗi tạm thời, nhưng có thể tạo vòng lặp khởi động liên tục nếu cấu hình sai hoặc lỗi không thể phục hồi. systemd có cơ chế giới hạn tốc độ restart như `StartLimitIntervalSec=` và `StartLimitBurst=` để tránh một dịch vụ lỗi chiếm tài nguyên bằng cách khởi động lại quá dày.
+Automatic restarts help with transient errors, but can create continuous restart loops if configuration is wrong or an error is unrecoverable. systemd provides restart rate-limiting mechanisms such as `StartLimitIntervalSec=` and `StartLimitBurst=` to prevent a failing service from consuming resources by restarting too frequently.
 
-Khởi động lại tiến trình không thay thế việc sửa nguyên nhân gốc. Dịch vụ cần log đủ rõ, xử lý shutdown đúng cách và có khả năng khởi tạo lại trạng thái an toàn. Nếu dịch vụ thực hiện giao dịch hoặc cập nhật dữ liệu, phải thiết kế để xử lý trường hợp bị dừng giữa chừng.
+Restarting a process does not replace fixing the root cause. Services need clear logging, proper shutdown handling, and safe state re-initialization. If a service performs transactions or updates data, it must be designed to handle being stopped mid-operation.
 
-## 12. Socket activation và timer activation
+## 12. Socket activation and timer activation
 
-Service manager có thể kích hoạt dịch vụ khi có nhu cầu thay vì chạy liên tục từ lúc boot.
+A service manager can activate services on demand rather than running them continuously from boot.
 
 ### Socket activation
 
-Với systemd, một `.socket` unit có thể mở socket và giữ nó sẵn sàng. Khi có kết nối hoặc dữ liệu đến, systemd kích hoạt `.service` tương ứng và chuyển socket đã mở cho dịch vụ. Cách này giúp:
+With systemd, a `.socket` unit can open a socket and hold it ready. When a connection or data arrives, systemd activates the corresponding `.service` and passes the open socket to the service. This helps:
 
-- Trì hoãn khởi chạy dịch vụ tới khi có yêu cầu.
-- Giữ cổng/socket ổn định trong lúc dịch vụ được restart.
-- Tách việc sở hữu socket khỏi tiến trình phục vụ.
+- Delay launching the service until there is demand.
+- Keep the port/socket stable while the service restarts.
+- Separate socket ownership from the serving process.
 
-Socket activation cần ứng dụng hỗ trợ nhận file descriptor được truyền vào hoặc dùng thư viện tương thích. Không phải ứng dụng nào cũng tự động hoạt động với socket activation.
+Socket activation requires the application to support receiving passed-in file descriptors or using a compatible library. Not every application works automatically with socket activation.
 
 ### Timer activation
 
-`.timer` unit có thể kích hoạt một service theo thời điểm lịch, tương tự cron nhưng tích hợp với dependency và trạng thái của systemd. Timer có thể dùng thời điểm monotonic (tính từ một sự kiện hệ thống) hoặc realtime (theo đồng hồ lịch), tùy nhu cầu.
+A `.timer` unit can activate a service on a schedule, similar to cron but integrated with systemd dependencies and state. Timers can use monotonic time (relative to a system event) or realtime (wall-clock calendar), depending on need.
 
-Timer phù hợp với tác vụ định kỳ như dọn dẹp tệp tạm, đồng bộ dữ liệu hoặc tạo báo cáo. Nếu máy tắt tại thời điểm lịch, tùy chọn như `Persistent=true` có thể giúp chạy bù một lần khi timer được kích hoạt lại, tùy loại timer và cấu hình.
+Timers suit periodic tasks such as cleaning temporary files, syncing data, or generating reports. If the machine is powered off at the scheduled time, an option such as `Persistent=true` can trigger a catch-up run when the timer is reactivated, depending on timer type and configuration.
 
-## 13. Target và các trạng thái boot
+## 13. Targets and boot states
 
-Trong systemd, **target** là unit nhóm những unit khác thành một trạng thái vận hành. Một số target phổ biến trên Linux:
+In systemd, a **target** is a unit that groups other units into an operational state. Common targets on Linux include:
 
-- `basic.target`: mốc hệ thống cơ bản sau khi các thành phần nền tảng cần thiết đã sẵn sàng.
-- `multi-user.target`: môi trường nhiều người dùng với dịch vụ hệ thống, thường không tự mở giao diện đồ họa.
-- `graphical.target`: môi trường có giao diện đồ họa, thường kéo `multi-user.target` vào trước.
-- `rescue.target`: môi trường cứu hộ với tập dịch vụ hạn chế.
-- `emergency.target`: môi trường tối thiểu để xử lý sự cố nghiêm trọng.
+- `basic.target`: basic system milestone after essential foundational components are ready.
+- `multi-user.target`: multi-user environment with system services, typically without automatically starting a graphical interface.
+- `graphical.target`: environment with a graphical interface, typically pulling in `multi-user.target` first.
+- `rescue.target`: rescue environment with a restricted set of services.
+- `emergency.target`: minimal environment for handling severe failures.
 
-Target mặc định có thể được kiểm tra và thay đổi bằng các lệnh như:
+The default target can be checked and changed with commands such as:
 
 ```bash
 systemctl get-default
@@ -316,26 +316,26 @@ sudo systemctl set-default multi-user.target
 systemctl list-dependencies multi-user.target
 ```
 
-Tên target và cách chúng được cấu hình có thể khác giữa bản phân phối. Không nên giả định mọi máy Linux đều dùng cùng target hoặc cùng tập dịch vụ.
+Target names and how they are configured can vary across distributions. Do not assume every Linux machine uses the same targets or the same set of services.
 
-## 14. Shutdown: dừng dịch vụ theo thứ tự
+## 14. Shutdown: stopping services in order
 
-Khởi động là đưa tài nguyên và dịch vụ vào trạng thái sẵn sàng; shutdown là quá trình đi ngược lại một cách có kiểm soát.
+Booting brings resources and services into a ready state; shutdown is the reverse process carried out in a controlled manner.
 
-Khi nhận yêu cầu shutdown hoặc reboot, init system/service manager thường:
+Upon receiving a shutdown or reboot request, the init system/service manager typically:
 
-1. Ngăn hoặc hạn chế khởi chạy thêm công việc mới.
-2. Dừng các dịch vụ theo thứ tự phù hợp với quan hệ phụ thuộc.
-3. Gửi tín hiệu yêu cầu tiến trình kết thúc, thường bắt đầu bằng `SIGTERM`.
-4. Chờ trong khoảng thời gian cấu hình để dịch vụ đóng kết nối, ghi dữ liệu và giải phóng tài nguyên.
-5. Nếu tiến trình không dừng, có thể gửi `SIGKILL` theo chính sách timeout.
-6. Unmount filesystem, đồng bộ dữ liệu và thực hiện hành động poweroff/reboot.
+1. Prevents or restricts starting new jobs.
+2. Stops services in an order respecting dependency relationships.
+3. Sends termination request signals to processes, typically starting with `SIGTERM`.
+4. Waits for a configured period so services can close connections, flush data, and release resources.
+5. If a process does not stop, may send `SIGKILL` according to timeout policy.
+6. Unmounts filesystems, syncs data, and executes the poweroff/reboot action.
 
-Ứng dụng nên xử lý tín hiệu kết thúc, ngừng nhận yêu cầu mới, hoàn tất hoặc hủy công việc đang chạy theo chính sách, flush dữ liệu và thoát trong thời gian cho phép. Nếu bỏ qua tín hiệu hoặc shutdown quá chậm, service manager có thể buộc kết thúc tiến trình.
+Applications should handle termination signals, stop accepting new requests, complete or cancel in-flight work per policy, flush data, and exit within the allotted time. If signals are ignored or shutdown is too slow, the service manager may forcibly terminate the process.
 
-## 15. Chẩn đoán dịch vụ không khởi động
+## 15. Diagnosing a service that fails to start
 
-Khi một dịch vụ không hoạt động, nên kiểm tra trạng thái và log thay vì khởi động lại liên tục.
+When a service is not working, inspect its status and logs rather than restarting it repeatedly.
 
 ```bash
 systemctl status example.service
@@ -345,62 +345,62 @@ systemctl cat example.service
 systemctl list-dependencies example.service
 ```
 
-Các câu hỏi cần kiểm tra:
+Questions to check:
 
-- Unit file có cú pháp hợp lệ và systemd đã `daemon-reload` sau khi sửa chưa?
-- Binary trong `ExecStart=` có tồn tại và có quyền thực thi không?
-- `User=`, `Group=`, quyền thư mục và quyền đọc cấu hình có đúng không?
-- Dịch vụ có thể bind cổng, mở tệp hoặc truy cập thiết bị cần thiết không?
-- Có dependency bắt buộc nào thất bại hoặc thứ tự khởi động chưa phù hợp không?
-- Tiến trình có thoát ngay sau khi chạy, fork sai cách hoặc báo lỗi cấu hình không?
-- Restart limit có bị chạm do dịch vụ liên tục thất bại không?
+- Is the unit file syntax valid and did systemd run `daemon-reload` after edits?
+- Does the binary in `ExecStart=` exist and have execute permissions?
+- Are `User=`, `Group=`, directory permissions, and configuration read permissions correct?
+- Can the service bind to the required port, open files, or access needed devices?
+- Has a required dependency failed or is the startup ordering inappropriate?
+- Does the process exit immediately upon launch, fork improperly, or report a configuration error?
+- Was the restart limit hit because the service repeatedly failed?
 
-Trên hệ thống không dùng systemd, dùng công cụ tương ứng của init system, chẳng hạn `service`, `rc-service` hoặc log theo cấu hình của bản phân phối.
+On systems not using systemd, use the corresponding init system tools, such as `service`, `rc-service`, or logs according to the distribution's configuration.
 
-## 16. PID 1 trong container
+## 16. PID 1 in containers
 
-Container thường có PID namespace riêng. Tiến trình đầu tiên bên trong namespace có PID 1 và chịu trách nhiệm quản lý tiến trình trong namespace đó. Nếu container chỉ chạy một ứng dụng, ứng dụng đó có thể trở thành PID 1.
+Containers usually have their own PID namespace. The first process inside the namespace has PID 1 and is responsible for managing processes within that namespace. If a container runs only one application, that application may become PID 1.
 
-Điều này tạo ra hai yêu cầu quan trọng:
+This creates two important requirements:
 
-- Ứng dụng PID 1 cần xử lý tín hiệu dừng từ container runtime để thoát đúng cách.
-- Nếu ứng dụng tạo tiến trình con hoặc có tiến trình mồ côi, PID 1 cần thu hồi trạng thái zombie hoặc dùng init nhỏ làm tiến trình nhận nuôi.
+- The PID 1 application must handle stop signals from the container runtime to exit properly.
+- If the application spawns child processes or creates orphans, PID 1 must reap zombie states or use a lightweight init as the adopting process.
 
-Ví dụ, một container chạy shell script làm PID 1 rồi khởi chạy server ở background có thể không chuyển tiếp tín hiệu đúng cách hoặc không thu hồi tiến trình con. Dùng `exec` trong script để thay shell bằng tiến trình server, hoặc dùng một init nhỏ chuyên dụng nếu cần quản lý nhiều tiến trình.
+For example, a container running a shell script as PID 1 that launches a server in the background may fail to forward signals properly or fail to reap child processes. Use `exec` in the script to replace the shell with the server process, or use a dedicated minimal init if multiple processes must be managed.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ```dockerfile
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/app/server"]
 ```
 
-`tini` làm PID 1 trong container, chuyển tiếp tín hiệu và thu hồi tiến trình con mồ côi theo thiết kế của nó. Nếu image hoặc runtime đã cung cấp init phù hợp, không cần thêm một lớp init khác.
+`tini` acts as PID 1 inside the container, forwarding signals and reaping orphaned child processes by design. If the image or runtime already provides a suitable init, there is no need to add another init layer.
 
-## 17. Ví dụ tổng hợp: một máy chủ khởi động dịch vụ API
+## 17. Combined example: a server starting an API service
 
-Giả sử một máy chủ Linux cần cung cấp API phụ thuộc vào filesystem dữ liệu, mạng và database:
+Suppose a Linux server needs to provide an API that depends on a data filesystem, networking, and a database:
 
-1. Firmware và bootloader khởi chạy kernel.
-2. Kernel khởi tạo thiết bị và chạy initramfs để tìm root filesystem.
-3. Initramfs mount root thật và chuyển sang init system chính.
-4. systemd (PID 1) khởi tạo target nền tảng và các unit cần thiết.
-5. Các filesystem được mount; thiết bị và network manager được khởi động.
-6. Database service được khởi chạy và báo trạng thái sẵn sàng theo cơ chế của nó.
-7. API service được kích hoạt theo dependency; tiến trình chạy dưới tài khoản riêng và được systemd theo dõi.
-8. Nếu API kết thúc bất thường, chính sách restart có thể khởi chạy lại; log được lưu để chẩn đoán.
-9. Khi shutdown, API dừng trước database nếu API còn phụ thuộc database; sau đó các dịch vụ và filesystem được dừng theo thứ tự phù hợp.
+1. Firmware and bootloader launch the kernel.
+2. The kernel initializes devices and runs initramfs to find the root filesystem.
+3. Initramfs mounts the real root and transitions to the main init system.
+4. systemd (PID 1) initializes foundational targets and required units.
+5. Filesystems are mounted; devices and the network manager are started.
+6. The database service is started and reports readiness via its mechanism.
+7. The API service is activated according to its dependencies; the process runs under a dedicated account and is supervised by systemd.
+8. If the API exits abnormally, its restart policy may relaunch it; logs are preserved for diagnosis.
+9. On shutdown, the API stops before the database if the API still depends on the database; afterward, remaining services and filesystems are stopped in the proper order.
 
-Điều quan trọng là dependency graph mô tả cả việc kéo unit vào transaction lẫn thứ tự khởi động. Để biết database thật sự nhận truy vấn được hay chưa, API vẫn nên dùng health check hoặc retry có giới hạn thay vì chỉ dựa vào thứ tự unit.
+Crucially, the dependency graph describes both pulling units into a transaction and startup ordering. To know whether the database is truly ready to accept queries, the API should still use health checks or bounded retries instead of relying solely on unit ordering.
 
-## Ghi nhớ
+## Takeaways
 
-- Sau kernel, init system là thành phần userspace tiếp tục khởi động dịch vụ; trên Linux thông thường nó là PID 1.
-- Initramfs có thể chạy `/init` tạm thời để tìm root filesystem thật rồi chuyển sang init chính.
-- PID 1 nhận nuôi tiến trình mồ côi và thu hồi trạng thái tiến trình con đã kết thúc; orphan và zombie là hai trạng thái khác nhau.
-- Service manager quản lý vòng đời dịch vụ, phụ thuộc, thứ tự khởi động, restart, log và shutdown.
-- Trong systemd, `Wants=`/`Requires=` mô tả dependency; `After=`/`Before=` chỉ mô tả thứ tự và không tự kéo unit khác vào.
-- Unit systemd gồm service, target, socket, timer, mount, path, device và các loại khác.
-- `start` khởi chạy ngay, `enable` cấu hình tự khởi động ở lần boot phù hợp; `enable --now` làm cả hai.
-- Hardening, tài khoản dịch vụ riêng, restart limit và readiness giúp dịch vụ an toàn, dễ giám sát hơn.
-- PID 1 trong container cũng cần chuyển tiếp tín hiệu và thu hồi tiến trình con; không nên giả định ứng dụng nào cũng xử lý đúng vai trò này.
+- After the kernel, the init system is the user-space component that continues starting services; on standard Linux, it is PID 1.
+- Initramfs can run a temporary `/init` to locate the real root filesystem and then transition to the main init.
+- PID 1 adopts orphaned processes and reaps the exit status of terminated child processes; orphan and zombie are two different states.
+- The service manager handles service lifecycles, dependencies, startup ordering, restarts, logs, and shutdown.
+- In systemd, `Wants=`/`Requires=` describe dependencies; `After=`/`Before=` only describe ordering and do not automatically pull in other units.
+- systemd units include service, target, socket, timer, mount, path, device, and other types.
+- `start` runs immediately, `enable` configures automatic startup at the appropriate boot target; `enable --now` does both.
+- Hardening, dedicated service accounts, restart limits, and readiness make services safer and easier to monitor.
+- PID 1 inside containers also needs to forward signals and reap child processes; do not assume every application handles this role properly by default.

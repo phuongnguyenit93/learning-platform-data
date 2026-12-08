@@ -1,14 +1,14 @@
-# Phụ thuộc trực tiếp và phụ thuộc bắc cầu
+# Direct Dependencies and Transitive Dependencies
 
-Một ứng dụng Java thường khai báo một số thư viện để sử dụng trực tiếp, chẳng hạn thư viện logging, JSON hoặc một framework. Tuy nhiên, mỗi thư viện đó có thể cần thêm các thư viện khác để hoạt động. Build tool phải giải quyết toàn bộ mạng lưới này để tạo classpath phù hợp cho biên dịch, kiểm thử và chạy ứng dụng.
+A Java application typically declares a number of libraries for direct use, such as logging libraries, JSON libraries, or a framework. However, each of those libraries may require additional libraries in order to work. The build tool must resolve this entire network to construct an appropriate classpath for compiling, testing, and running the application.
 
-Hai khái niệm quan trọng khi đọc dependency graph là **phụ thuộc trực tiếp (direct dependency)** và **phụ thuộc bắc cầu (transitive dependency)**. Phân biệt chúng giúp ta biết thư viện nào do project chủ động yêu cầu, thư viện nào được kéo vào thông qua một thư viện khác, vì sao một phiên bản xuất hiện và nên khai báo hoặc loại trừ dependency ở đâu.
+Two important concepts when reading a dependency graph are **direct dependencies** and **transitive dependencies**. Distinguishing between them helps us know which libraries the project actively requests, which libraries are pulled in through another library, why a particular version appears, and where a dependency should be declared or excluded.
 
-## 1. Phụ thuộc trực tiếp là gì?
+## 1. What Is a Direct Dependency?
 
-Phụ thuộc trực tiếp là một thành phần được project khai báo rõ ràng trong cấu hình build. Project cần thành phần đó để sử dụng API, thực hiện một công việc hoặc chạy một chức năng.
+A direct dependency is a component explicitly declared by the project in its build configuration. The project needs that component to use its API, perform a task, or run a feature.
 
-Ví dụ, một ứng dụng sử dụng SLF4J để ghi log và Jackson để đọc JSON. Với Gradle Groovy DSL:
+For example, an application uses SLF4J for logging and Jackson for reading JSON. With the Gradle Groovy DSL:
 
 ```groovy
 plugins {
@@ -25,91 +25,91 @@ dependencies {
 }
 ```
 
-Hai dòng trong khối `dependencies` là hai dependency trực tiếp của project. Chúng được nhận diện bằng tọa độ `group:artifact:version`:
+The two lines in the `dependencies` block are two direct dependencies of the project. They are identified by `group:artifact:version` coordinates:
 
-- `org.slf4j` là group, `slf4j-api` là artifact, `2.0.13` là version.
-- `com.fasterxml.jackson.core` là group, `jackson-databind` là artifact, `2.17.2` là version.
+- `org.slf4j` is the group, `slf4j-api` is the artifact, `2.0.13` is the version.
+- `com.fasterxml.jackson.core` is the group, `jackson-databind` is the artifact, `2.17.2` is the version.
 
-Project trực tiếp sử dụng API của hai thư viện này, vì vậy nó chủ động khai báo chúng. Build tool dùng khai báo đó để tìm artifact trong repository và giải quyết các thành phần cần thiết khác.
+The project directly uses the APIs of these two libraries, so it actively declares them. The build tool uses that declaration to locate the artifacts in the repository and resolve other required components.
 
-Phụ thuộc trực tiếp có thể là thư viện Maven/Ivy, một project khác trong cùng Gradle build, một platform/BOM, file dependency hoặc thành phần được cung cấp bởi plugin. Trong bài này, ví dụ chủ yếu dùng thư viện bên ngoài được phân phối qua repository.
+A direct dependency can be a Maven/Ivy library, another project in the same Gradle build, a platform/BOM, a file dependency, or a component provided by a plugin. In this lesson, the examples primarily use external libraries distributed through repositories.
 
-## 2. Phụ thuộc bắc cầu là gì?
+## 2. What Is a Transitive Dependency?
 
-Một thư viện có thể cần các thư viện khác để thực hiện chức năng của nó. Khi metadata của thư viện khai báo những thành phần đó, build tool có thể tiếp tục phân giải chúng. Các dependency được đưa vào graph thông qua dependency khác được gọi là **phụ thuộc bắc cầu (transitive dependency)**.
+A library may require other libraries to perform its functionality. When the library's metadata declares those components, the build tool can continue resolving them. Dependencies brought into the graph through another dependency are called **transitive dependencies**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Ứng dụng
-├── Jackson Databind                 (trực tiếp)
-│   ├── Jackson Core                  (bắc cầu)
-│   └── Jackson Annotations           (bắc cầu)
-└── Spring Web                       (trực tiếp)
-    ├── Spring Core                  (bắc cầu)
-    ├── Spring Beans                  (bắc cầu)
-    └── Logging API                   (bắc cầu)
+Application
+├── Jackson Databind                 (direct)
+│   ├── Jackson Core                  (transitive)
+│   └── Jackson Annotations           (transitive)
+└── Spring Web                       (direct)
+    ├── Spring Core                  (transitive)
+    ├── Spring Beans                  (transitive)
+    └── Logging API                   (transitive)
 ```
 
-Ứng dụng chỉ khai báo `jackson-databind` và `spring-web`, nhưng dependency graph sau khi phân giải có thể bao gồm thêm các module mà hai thư viện đó cần. Project không phải tự liệt kê lại mọi dependency bắc cầu chỉ để build tool tải được chúng.
+The application only declares `jackson-databind` and `spring-web`, but the resolved dependency graph can include additional modules that those two libraries need. The project does not have to list every transitive dependency itself just so the build tool can download them.
 
-Sơ đồ trên chỉ minh họa quan hệ. Dependency graph thực tế phụ thuộc phiên bản, metadata được phát hành, configuration đang xét và các quy tắc resolution. Một dependency bắc cầu có thể bị loại trừ, bị thay phiên bản hoặc không xuất hiện trong một classpath nhất định.
+The diagram above only illustrates relationships. The actual dependency graph depends on versions, published metadata, the configuration being evaluated, and resolution rules. A transitive dependency may be excluded, have its version replaced, or not appear in a given classpath.
 
-### 2.1. Vì sao dependency bắc cầu hữu ích?
+### 2.1. Why Are Transitive Dependencies Useful?
 
-Nếu không có dependency bắc cầu, người dùng một thư viện sẽ phải biết toàn bộ thư viện nền tảng mà nó cần và khai báo từng thành phần. Điều này tạo ra một số vấn đề:
+Without transitive dependencies, a consumer of a library would have to know all the underlying libraries it needs and declare each component individually. This creates several problems:
 
-- Người dùng phải hiểu chi tiết triển khai nội bộ của thư viện.
-- Khi thư viện thêm hoặc thay đổi dependency nền tảng, mọi project sử dụng nó có thể phải cập nhật khai báo.
-- Các project có thể khai báo thiếu hoặc sai phiên bản của thành phần mà thư viện cần.
-- Build script trở nên dài và lặp lại nhiều khai báo không thuộc trách nhiệm trực tiếp của ứng dụng.
+- Consumers would have to understand the internal implementation details of the library.
+- Whenever a library adds or changes an underlying dependency, every project using it might have to update its declarations.
+- Projects could miss a declaration or declare the wrong version of a component the library needs.
+- Build scripts would become long and repeat many declarations that are not the direct responsibility of the application.
 
-Metadata dependency cho phép tác giả thư viện công bố những thành phần cần thiết. Build tool đọc metadata và xây dựng graph phù hợp cho từng configuration.
+Dependency metadata allows library authors to publish the required components. The build tool reads the metadata and builds the appropriate graph for each configuration.
 
-### 2.2. Dependency graph là mạng lưới, không chỉ là một danh sách
+### 2.2. A Dependency Graph Is a Network, Not Just a List
 
-Một thư viện có thể được nhiều dependency trực tiếp yêu cầu. Ví dụ:
+A library can be requested by multiple direct dependencies. For example:
 
 ```text
-Ứng dụng
+Application
 ├── Library A
 │   └── Common X 1.2
 └── Library B
     └── Common X 1.5
 ```
 
-Ở đây, `Common X` được yêu cầu qua hai đường dẫn và hai phiên bản khác nhau. Build tool cần giải quyết xung đột để xác định phiên bản cuối cùng trong configuration đang phân giải.
+Here, `Common X` is requested through two paths and with two different versions. The build tool needs to resolve the conflict to determine the final version in the configuration being resolved.
 
-Do đó, khi nhìn vào dependency graph, cần phân biệt:
+Therefore, when looking at a dependency graph, you should distinguish between:
 
-- **Dependency declaration:** những gì project hoặc plugin khai báo trực tiếp.
-- **Dependency graph đã phân giải:** toàn bộ thành phần và phiên bản được chọn sau khi áp dụng metadata, constraints, exclusions và quy tắc resolution.
+- **Dependency declaration:** what the project or plugin declares directly.
+- **Resolved dependency graph:** all components and versions selected after applying metadata, constraints, exclusions, and resolution rules.
 
-Hai tập hợp này không nhất thiết giống nhau. Một dependency được khai báo có thể không xuất hiện trong graph cuối nếu bị loại trừ hoặc bị thay thế theo quy tắc cấu hình. Một thư viện không được project khai báo trực tiếp vẫn có thể xuất hiện vì một dependency khác yêu cầu nó.
+These two sets are not necessarily identical. A declared dependency might not appear in the final graph if it is excluded or substituted according to configuration rules. A library not directly declared by the project may still appear because another dependency requires it.
 
-## 3. Cách Gradle quản lý dependency trực tiếp và bắc cầu
+## 3. How Gradle Manages Direct and Transitive Dependencies
 
-### 3.1. Khai báo dependency trực tiếp
+### 3.1. Declaring Direct Dependencies
 
-Trong Gradle, dependency được khai báo trong khối `dependencies`. Configuration xác định dependency thuộc phạm vi nào.
+In Gradle, dependencies are declared in the `dependencies` block. The configuration determines which scope a dependency belongs to.
 
 ```groovy
 dependencies {
-    // Dùng trong mã nguồn chính và runtime của ứng dụng
+    // Used in the application's main source code and runtime
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
 
-    // Chỉ cần cho biên dịch và chạy test
+    // Needed only for compiling and running tests
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.3'
 }
 ```
 
-`implementation` và `testImplementation` là hai configuration do Java plugin cung cấp. Khi một task cần compile classpath hoặc runtime classpath tương ứng, Gradle phân giải dependency graph cho configuration đó.
+`implementation` and `testImplementation` are two configurations provided by the Java plugin. When a task needs the corresponding compile classpath or runtime classpath, Gradle resolves the dependency graph for that configuration.
 
-Không nên coi dependency graph là một graph duy nhất áp dụng cho mọi hoạt động. Project có các configuration khác nhau như `compileClasspath`, `runtimeClasspath`, `testCompileClasspath` và `testRuntimeClasspath`. Một thư viện có thể xuất hiện trong runtime classpath nhưng không xuất hiện trong compile classpath, hoặc chỉ có trong classpath của test.
+You should not treat the dependency graph as a single graph that applies to every activity. A project has different configurations such as `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, and `testRuntimeClasspath`. A library may appear in the runtime classpath without appearing in the compile classpath, or only exist in the test classpath.
 
-### 3.2. Dependency trực tiếp của module khác trong cùng build
+### 3.2. Direct Dependencies on Another Module in the Same Build
 
-Trong build nhiều module, project có thể khai báo một project dependency:
+In a multi-module build, a project can declare a project dependency:
 
 ```groovy
 dependencies {
@@ -117,13 +117,13 @@ dependencies {
 }
 ```
 
-Đây là dependency trực tiếp của module đang khai báo. Gradle sử dụng metadata của project `:domain` và các dependency mà project đó công bố để giải quyết graph. Quan hệ project dependency cũng giúp Gradle sắp xếp task sao cho đầu ra cần thiết của project được phụ thuộc sẵn sàng.
+This is a direct dependency of the declaring module. Gradle uses the metadata of the `:domain` project and the dependencies that project exposes to resolve the graph. The project dependency relationship also helps Gradle order tasks so that the required outputs of the depended-on project are ready.
 
-### 3.3. Dependency bắc cầu trong Gradle
+### 3.3. Transitive Dependencies in Gradle
 
-Gradle mặc định cho phép dependency bắc cầu. Khi phân giải một configuration, Gradle đọc metadata của các module để tìm những dependency khác mà chúng yêu cầu.
+Gradle enables transitive dependencies by default. When resolving a configuration, Gradle reads module metadata to find other dependencies that those modules require.
 
-Ví dụ:
+For example:
 
 ```groovy
 dependencies {
@@ -131,11 +131,11 @@ dependencies {
 }
 ```
 
-`jackson-databind` có thể đưa các module Jackson liên quan vào graph. Tập module cụ thể phụ thuộc metadata của version được chọn. Không cần thêm các module đó vào `dependencies` nếu mã nguồn ứng dụng không trực tiếp sử dụng API của chúng và không có yêu cầu cấu hình đặc biệt.
+`jackson-databind` can bring related Jackson modules into the graph. The exact set of modules depends on the metadata of the selected version. You do not need to add those modules to `dependencies` if the application source code does not directly use their APIs and has no special configuration requirements.
 
-### 3.4. `api` và `implementation` trong thư viện Gradle
+### 3.4. `api` and `implementation` in Gradle Libraries
 
-Với plugin `java-library`, hai configuration `api` và `implementation` có ý nghĩa quan trọng khi project được dùng như một thư viện:
+With the `java-library` plugin, the two configurations `api` and `implementation` carry important meaning when a project is used as a library:
 
 ```groovy
 plugins {
@@ -148,20 +148,20 @@ dependencies {
 }
 ```
 
-- `api`: dependency là một phần của API công khai mà consumer cần nhìn thấy trên compile classpath khi sử dụng thư viện.
-- `implementation`: dependency phục vụ nội bộ implementation của thư viện; consumer vẫn có thể cần nó ở runtime theo metadata, nhưng không nhất thiết phải nhìn thấy nó trên compile classpath.
+- `api`: the dependency is part of the public API that consumers need to see on their compile classpath when using the library.
+- `implementation`: the dependency serves the internal implementation of the library; consumers may still need it at runtime according to metadata, but do not necessarily need to see it on their compile classpath.
 
-Ví dụ, nếu một public method của thư viện nhận hoặc trả về kiểu `ImmutableList` của Guava, consumer cần nhìn thấy Guava để biên dịch mã sử dụng API đó. Khi đó `api` có thể phù hợp. Nếu SLF4J chỉ được dùng bên trong class của thư viện, `implementation` thường phù hợp hơn.
+For example, if a public method of the library accepts or returns Guava's `ImmutableList` type, consumers need to see Guava to compile code using that API. In that case, `api` may be appropriate. If SLF4J is only used inside the library's classes, `implementation` is usually more suitable.
 
-Việc chọn `api` hay `implementation` ảnh hưởng cách dependency được công bố cho project tiêu thụ. Dùng `api` quá rộng làm lộ chi tiết nội bộ và có thể khiến consumer nhận compile dependency không cần thiết. Dùng `implementation` cho kiểu xuất hiện trong API công khai có thể khiến consumer không biên dịch được.
+Choosing `api` or `implementation` affects how dependencies are exposed to consuming projects. Using `api` too broadly exposes internal details and can cause consumers to receive unnecessary compile dependencies. Using `implementation` for types that appear in the public API can prevent consumers from compiling.
 
-`api` không phải configuration mặc định của plugin `java`; nó được cung cấp bởi `java-library`. Với một ứng dụng Java thông thường, `implementation` thường là lựa chọn trực tiếp.
+`api` is not a default configuration of the `java` plugin; it is provided by `java-library`. For a typical Java application, `implementation` is usually the direct choice.
 
-## 4. Cách Maven quản lý dependency trực tiếp và bắc cầu
+## 4. How Maven Manages Direct and Transitive Dependencies
 
-### 4.1. Khai báo dependency trực tiếp trong POM
+### 4.1. Declaring Direct Dependencies in the POM
 
-Maven khai báo dependency trong phần `<dependencies>` của `pom.xml`:
+Maven declares dependencies in the `<dependencies>` section of `pom.xml`:
 
 ```xml
 <dependencies>
@@ -173,22 +173,22 @@ Maven khai báo dependency trong phần `<dependencies>` của `pom.xml`:
 </dependencies>
 ```
 
-Đây là dependency trực tiếp của project. Maven đọc metadata của artifact để tìm dependency bắc cầu và áp dụng scope cùng các quy tắc quản lý version.
+This is a direct dependency of the project. Maven reads the artifact's metadata to find transitive dependencies and applies scope and version management rules.
 
-### 4.2. Scope ảnh hưởng đến khả năng truyền dependency
+### 4.2. Scope Affects Dependency Transitivity
 
-Maven dùng scope để xác định dependency được sử dụng ở giai đoạn nào và có truyền tiếp cho project tiêu thụ hay không.
+Maven uses scope to determine at which stage a dependency is used and whether it is propagated to consuming projects.
 
-| Scope | Mục đích chính | Tính bắc cầu tiêu biểu |
+| Scope | Primary purpose | Typical transitivity |
 |---|---|---|
-| `compile` | Biên dịch và chạy; là scope mặc định nếu không khai báo | Có thể truyền tiếp cho consumer |
-| `runtime` | Cần khi chạy, không cần cho compile classpath chính | Có thể truyền tiếp ở runtime |
-| `provided` | Môi trường chạy dự kiến cung cấp dependency, ví dụ servlet API trong container | Không truyền tiếp theo cách thông thường |
-| `test` | Chỉ dùng để biên dịch và chạy test của project hiện tại | Không truyền tiếp cho consumer |
-| `system` | Dùng JAR tại một đường dẫn cục bộ cụ thể | Không truyền tiếp; không khuyến khích vì phụ thuộc máy |
-| `import` | Nhập dependency management từ BOM trong `dependencyManagement` | Dùng để quản lý version, không phải dependency classpath thông thường |
+| `compile` | Compilation and runtime; default scope if omitted | Can propagate to consumers |
+| `runtime` | Needed at runtime, not needed on the main compile classpath | Can propagate at runtime |
+| `provided` | Runtime environment is expected to provide the dependency, e.g., Servlet API in a container | Not propagated in the usual way |
+| `test` | Used only to compile and run tests of the current project | Not propagated to consumers |
+| `system` | Uses a JAR at a specific local path | Not propagated; discouraged because it is machine-dependent |
+| `import` | Imports dependency management from a BOM inside `dependencyManagement` | Used for version management, not a normal classpath dependency |
 
-Ví dụ dependency test:
+Example test dependency:
 
 ```xml
 <dependency>
@@ -199,11 +199,11 @@ Ví dụ dependency test:
 </dependency>
 ```
 
-JUnit được dùng để biên dịch và chạy test của project, không trở thành dependency runtime thông thường của ứng dụng khi project được consumer sử dụng.
+JUnit is used to compile and run the project's tests and does not become a regular runtime dependency of the application when the project is used by consumers.
 
-### 4.3. Dependency bắc cầu trong Maven
+### 4.3. Transitive Dependencies in Maven
 
-Với dependency có scope phù hợp như `compile` hoặc `runtime`, Maven có thể đưa dependency bắc cầu vào classpath theo quy tắc scope propagation. Ví dụ, nếu project A phụ thuộc B, và B phụ thuộc C với scope compile, C có thể được truyền đến A.
+For dependencies with an appropriate scope such as `compile` or `runtime`, Maven can bring transitive dependencies onto the classpath according to scope propagation rules. For example, if project A depends on B, and B depends on C with compile scope, C can be propagated to A.
 
 ```text
 Project A
@@ -211,11 +211,11 @@ Project A
     └── C (compile)
 ```
 
-Tuy nhiên, không phải scope nào cũng truyền tiếp. Dependency `test` và `provided` của B không được truyền cho A như dependency compile thông thường. Vì vậy, khi một dependency xuất hiện hoặc không xuất hiện trong classpath Maven, cần xét cả đường đi và scope của từng cạnh trong graph.
+However, not every scope propagates. `test` and `provided` dependencies of B are not propagated to A as regular compile dependencies. Therefore, when a dependency does or does not appear on a Maven classpath, you must examine both the path and the scope of each edge in the graph.
 
-## 5. Vì sao không nên dựa vào dependency bắc cầu cho API mình sử dụng trực tiếp?
+## 5. Why You Should Not Rely on Transitive Dependencies for APIs You Use Directly
 
-Giả sử mã nguồn ứng dụng gọi trực tiếp một class từ thư viện `jackson-core`, nhưng build script chỉ khai báo `jackson-databind` vì thư viện này hiện đang kéo `jackson-core` vào graph.
+Suppose the application source code directly calls a class from the `jackson-core` library, but the build script only declares `jackson-databind` because that library currently pulls `jackson-core` into the graph.
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -227,41 +227,41 @@ public class JsonReaderFactory {
 }
 ```
 
-Nếu project trực tiếp sử dụng API `JsonFactory`, nên khai báo dependency cung cấp API đó một cách trực tiếp. Nếu chỉ dựa vào dependency bắc cầu, một phiên bản khác của `jackson-databind` có thể thay đổi metadata hoặc không còn kéo `jackson-core` theo cách cũ. Khi đó mã nguồn ứng dụng có thể không biên dịch được dù ứng dụng vẫn đang trực tiếp sử dụng API của thư viện.
+If the project directly uses the `JsonFactory` API, it should declare the dependency providing that API directly. If it relies only on the transitive dependency, another version of `jackson-databind` could change its metadata or stop pulling in `jackson-core` in the same way. When that happens, the application source code may fail to compile even though the application still directly uses the library's API.
 
-Khai báo trực tiếp giúp:
+Direct declaration helps:
 
-- Thể hiện rõ project phụ thuộc vào API nào.
-- Làm cho build script phản ánh đúng nhu cầu của mã nguồn.
-- Giảm phụ thuộc ngầm vào cách một thư viện khác đóng gói metadata.
-- Giúp công cụ phân tích dependency và người bảo trì hiểu ý định của project.
-- Cho phép quản lý version và cập nhật thư viện trực tiếp một cách có chủ đích.
+- Make explicit which APIs the project depends on.
+- Make the build script accurately reflect the needs of the source code.
+- Reduce implicit reliance on how another library packages its metadata.
+- Help dependency analysis tools and maintainers understand the project's intent.
+- Enable deliberate version management and direct library upgrades.
 
-Quy tắc thực tế là: **nếu mã nguồn hoặc build logic của project trực tiếp sử dụng một thư viện, hãy khai báo thư viện đó trực tiếp trong cấu hình phù hợp.** Không cần khai báo lại mọi dependency bắc cầu mà project không trực tiếp sử dụng.
+The practical rule is: **if the project's source code or build logic directly uses a library, declare that library directly in the appropriate configuration.** You do not need to redeclare every transitive dependency that the project does not directly use.
 
-## 6. Xung đột phiên bản trong dependency graph
+## 6. Version Conflicts in the Dependency Graph
 
-### 6.1. Vì sao xung đột xảy ra?
+### 6.1. Why Do Conflicts Occur?
 
-Hai dependency trực tiếp có thể yêu cầu hai phiên bản khác nhau của cùng một module:
+Two direct dependencies may require two different versions of the same module:
 
 ```text
-Ứng dụng
+Application
 ├── Library A
 │   └── Common X 1.4
 └── Library B
     └── Common X 2.1
 ```
 
-Project cũng có thể khai báo trực tiếp `Common X 1.8`, trong khi một dependency bắc cầu yêu cầu `Common X 2.1`. Build tool cần chọn một phiên bản hoặc báo lỗi tùy quy tắc resolution được cấu hình.
+A project might also directly declare `Common X 1.8`, while a transitive dependency requires `Common X 2.1`. The build tool needs to pick one version or report an error depending on the configured resolution rules.
 
-Một phiên bản được chọn không tự động có nghĩa mọi thư viện đều tương thích với nó. Nếu A chỉ hoạt động với API của X 1.x nhưng graph chọn X 2.x có breaking change, ứng dụng có thể lỗi lúc chạy dù dependency resolution thành công.
+The selected version does not automatically mean every library is compatible with it. If A only works with X 1.x's API but the graph selects X 2.x which has breaking changes, the application may fail at runtime even though dependency resolution succeeded.
 
-### 6.2. Quy tắc mặc định của Gradle
+### 6.2. Gradle's Default Rule
 
-Trong trường hợp thông thường, Gradle giải quyết xung đột version của cùng một module bằng cách chọn version cao hơn theo quy tắc version ordering của Gradle. Đây là hành vi mặc định, nhưng resolution strategy, version constraints, platforms, rich versions hoặc dependency substitution có thể làm thay đổi kết quả.
+In typical cases, Gradle resolves version conflicts for the same module by selecting the higher version according to Gradle's version ordering rules. This is the default behavior, though resolution strategies, version constraints, platforms, rich versions, or dependency substitutions can alter the outcome.
 
-Có thể dùng dependency constraint để ảnh hưởng đến phiên bản được chọn mà không trực tiếp thêm một dependency vào graph:
+You can use a dependency constraint to influence the selected version without directly adding a dependency to the graph:
 
 ```groovy
 dependencies {
@@ -275,9 +275,9 @@ dependencies {
 }
 ```
 
-Constraint góp phần quản lý version khi module được yêu cầu trong graph; bản thân constraint không nhất thiết làm module xuất hiện nếu không có dependency nào yêu cầu nó.
+A constraint helps manage the version when the module is requested in the graph; the constraint itself does not necessarily cause the module to appear if no dependency requests it.
 
-Với dự án cần đồng bộ nhiều version, có thể dùng platform/BOM. Có thể bật chế độ báo lỗi khi gặp xung đột để buộc nhóm xử lý rõ ràng:
+For projects that need to align multiple versions, you can use a platform/BOM. You can enable failing on conflicts to force the team to address them explicitly:
 
 ```groovy
 configurations.configureEach {
@@ -285,30 +285,30 @@ configurations.configureEach {
 }
 ```
 
-Không nên thêm quy tắc này một cách máy móc cho mọi build cũ vì graph hiện tại có thể chứa những xung đột đã được nhóm chấp nhận. Hãy hiểu graph và đặt chính sách resolution phù hợp với dự án.
+You should not mechanically add this rule to every legacy build because the existing graph may contain conflicts the team has already accepted. Understand the graph first and set a resolution policy appropriate for the project.
 
-### 6.3. Quy tắc mặc định của Maven
+### 6.3. Maven's Default Rule
 
-Maven thường dùng quy tắc **nearest definition**: dependency nằm ở độ sâu ít hơn tính từ project hiện tại thường được chọn. Nếu hai version ở cùng độ sâu, dependency được khai báo trước có thể được ưu tiên theo thứ tự trong POM.
+Maven typically uses the **nearest definition** rule: the dependency at the shallower depth from the current project is usually selected. If two versions are at the same depth, the dependency declared earlier may take precedence according to the order in the POM.
 
-Ví dụ:
+For example:
 
 ```text
 Project
 ├── A
-│   └── Common X 1.4       (độ sâu 2)
+│   └── Common X 1.4       (depth 2)
 └── B
-    └── Common X 2.1       (độ sâu 2)
+    └── Common X 2.1       (depth 2)
 ```
 
-Hai version ở cùng độ sâu. Thứ tự khai báo dependency trực tiếp có thể quyết định version nào thắng. Nếu project khai báo trực tiếp `Common X 2.0`, dependency đó ở độ sâu 1 và thường thắng các yêu cầu bắc cầu ở độ sâu 2.
+Two versions are at the same depth. The declaration order of the direct dependencies can determine which version wins. If the project directly declares `Common X 2.0`, that dependency is at depth 1 and usually wins over transitive requests at depth 2.
 
-Maven cho phép dùng `dependencyManagement` để quản lý version của dependency khi nó xuất hiện trong graph. Cần phân biệt `dependencyManagement` với `dependencies`:
+Maven allows using `dependencyManagement` to manage the version of a dependency when it appears in the graph. It is important to distinguish `dependencyManagement` from `dependencies`:
 
-- `<dependencies>` khai báo dependency thực sự của project.
-- `<dependencyManagement>` quản lý version, scope hoặc cấu hình mặc định cho dependency khi được khai báo hoặc được kế thừa trong phạm vi phù hợp; nó không tự thêm tất cả dependency vào classpath.
+- `<dependencies>` declares the actual dependencies of the project.
+- `<dependencyManagement>` manages the default version, scope, or configuration for a dependency when it is declared or inherited within the appropriate scope; it does not automatically add all dependencies to the classpath.
 
-Ví dụ:
+For example:
 
 ```xml
 <dependencyManagement>
@@ -322,15 +322,15 @@ Ví dụ:
 </dependencyManagement>
 ```
 
-Khi một dependency trực tiếp hoặc bắc cầu yêu cầu `com.example:common-x` mà không có version được quyết định ở nơi ưu tiên cao hơn, dependency management có thể cung cấp version đã quản lý.
+When a direct or transitive dependency requests `com.example:common-x` without a version decided at a higher-priority location, dependency management can supply the managed version.
 
-## 7. Platform và BOM để quản lý nhiều dependency liên quan
+## 7. Platforms and BOMs for Managing Multiple Related Dependencies
 
-Một framework thường phát hành nhiều module cần tương thích phiên bản với nhau. Nếu từng module được khai báo version độc lập, project có thể vô tình trộn những version không tương thích.
+A framework often releases multiple modules that need to be version-compatible with each other. If each module's version is declared independently, a project may accidentally mix incompatible versions.
 
-### 7.1. BOM trong Maven
+### 7.1. BOM in Maven
 
-BOM (Bill of Materials) là một POM tập trung quản lý version của một nhóm dependency. Project có thể import BOM vào `dependencyManagement`:
+A BOM (Bill of Materials) is a POM that centrally manages the versions of a group of dependencies. A project can import a BOM into `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -353,11 +353,11 @@ BOM (Bill of Materials) là một POM tập trung quản lý version của một
 </dependencies>
 ```
 
-BOM cung cấp version được quản lý cho starter và các dependency liên quan. Project vẫn phải khai báo starter trong `<dependencies>` để sử dụng nó. Import BOM không tự đưa toàn bộ module trong BOM vào classpath.
+The BOM supplies managed versions for the starter and related dependencies. The project still must declare the starter in `<dependencies>` to use it. Importing a BOM does not automatically put every module in the BOM onto the classpath.
 
-### 7.2. Platform trong Gradle
+### 7.2. Platforms in Gradle
 
-Gradle có thể sử dụng Maven BOM qua platform:
+Gradle can consume a Maven BOM via a platform:
 
 ```groovy
 dependencies {
@@ -366,17 +366,17 @@ dependencies {
 }
 ```
 
-Platform đưa các dependency constraints từ BOM vào resolution. `platform(...)` là cơ chế quản lý version; starter vẫn là dependency thực sự được project yêu cầu.
+The platform brings the dependency constraints from the BOM into resolution. `platform(...)` is a version management mechanism; the starter is still the actual dependency requested by the project.
 
-Gradle còn hỗ trợ `enforcedPlatform`, có mức ràng buộc mạnh hơn và có thể áp đặt version lên các dependency tiêu thụ. Chỉ nên dùng khi hiểu tác động đến consumer và toàn graph, vì enforced version có thể ghi đè lựa chọn mà project tiêu thụ mong muốn.
+Gradle also supports `enforcedPlatform`, which applies stronger constraints and can force versions onto consumed dependencies. It should only be used when you understand the impact on consumers and the entire graph, because an enforced version can override choices that a consuming project wants.
 
-## 8. Loại trừ dependency bắc cầu
+## 8. Excluding Transitive Dependencies
 
-Đôi khi một dependency bắc cầu không cần thiết, gây xung đột hoặc bị thay bằng implementation khác. Gradle và Maven đều hỗ trợ exclusion, nhưng cần dùng cẩn thận.
+Sometimes a transitive dependency is unnecessary, causes a conflict, or needs to be replaced by another implementation. Both Gradle and Maven support exclusions, but they must be used carefully.
 
-### 8.1. Exclude trong Gradle
+### 8.1. Exclude in Gradle
 
-Có thể loại trừ module theo một dependency path:
+You can exclude a module along a specific dependency path:
 
 ```groovy
 dependencies {
@@ -386,13 +386,13 @@ dependencies {
 }
 ```
 
-Khai báo này loại trừ `commons-logging` khỏi graph đi qua dependency `legacy-client`. Nếu một dependency path khác vẫn yêu cầu cùng module, module đó vẫn có thể xuất hiện trong graph.
+This declaration excludes `commons-logging` from the graph passing through the `legacy-client` dependency. If another dependency path still requests the same module, that module can still appear in the graph.
 
-Có thể dùng exclusion ở configuration rộng hơn, nhưng phạm vi rộng làm tăng nguy cơ loại bỏ thư viện mà một thành phần khác cần. Nên giới hạn exclusion ở dependency path gây ra vấn đề khi có thể.
+You can use exclusions on a broader configuration, but a broad scope increases the risk of removing a library needed by another component. Limit the exclusion to the problematic dependency path whenever possible.
 
-### 8.2. Exclude trong Maven
+### 8.2. Exclude in Maven
 
-Maven khai báo exclusion bên trong dependency:
+Maven declares exclusions inside a dependency:
 
 ```xml
 <dependency>
@@ -408,29 +408,29 @@ Maven khai báo exclusion bên trong dependency:
 </dependency>
 ```
 
-Exclusion áp dụng cho nhánh dependency được khai báo. Nếu một nhánh khác vẫn đưa cùng artifact vào graph, artifact vẫn có thể được phân giải qua nhánh đó.
+The exclusion applies to the dependency branch where it is declared. If another branch still brings the same artifact into the graph, the artifact can still be resolved through that branch.
 
-### 8.3. Trước khi exclude, cần hiểu ai đang cần thư viện
+### 8.3. Before Excluding, Understand Who Needs the Library
 
-Không nên loại trừ dependency chỉ vì thấy nó không được import trực tiếp trong mã nguồn. Một thư viện có thể cần dependency đó khi chạy, thông qua reflection, service loader hoặc cấu hình runtime.
+Do not exclude a dependency merely because you see it is not imported directly in the source code. A library might need that dependency at runtime through reflection, a service loader, or runtime configuration.
 
-Trước khi exclude, hãy xác định:
+Before excluding, determine:
 
-- Dependency nào đưa module vào graph.
-- Module đó được dùng ở compile, runtime hay test.
-- Thư viện cha có thật sự hỗ trợ chạy mà không cần dependency bị loại trừ không.
-- Có implementation thay thế hoặc dependency version tương thích không.
-- Các test tích hợp và đường chạy runtime có còn hoạt động không.
+- Which dependency brings the module into the graph.
+- Whether the module is used at compile, runtime, or test time.
+- Whether the parent library actually supports running without the excluded dependency.
+- Whether there is an alternative implementation or a compatible dependency version.
+- Whether integration tests and runtime execution paths still work.
 
-Exclusion chỉ thay đổi graph; nó không tự sửa mã nguồn hoặc cấu hình runtime đang cần lớp bị loại bỏ.
+An exclusion only changes the graph; it does not automatically fix source code or runtime configuration that requires the removed class.
 
-## 9. Dependency optional và dependency không truyền tiếp
+## 9. Optional and Non-Transitive Dependencies
 
-Một thư viện có thể hỗ trợ tính năng tùy chọn cần thư viện khác. Tác giả thư viện có thể đánh dấu dependency là optional trong metadata Maven để consumer không tự động nhận nó qua dependency bắc cầu.
+A library may support optional features that require other libraries. The library author can mark a dependency as optional in Maven metadata so that consumers do not automatically receive it as a transitive dependency.
 
-Ví dụ một thư viện hỗ trợ tích hợp với nhiều database nhưng ứng dụng chỉ sử dụng một loại. Tác giả có thể công bố driver hoặc integration module như dependency optional, yêu cầu ứng dụng chọn và khai báo phần cần dùng.
+For example, a library supports integration with multiple databases, but an application only uses one type. The author can publish drivers or integration modules as optional dependencies, requiring the application to choose and declare the ones it needs.
 
-Trong Maven, dependency có thể khai báo:
+In Maven, a dependency can be declared as:
 
 ```xml
 <dependency>
@@ -441,34 +441,34 @@ Trong Maven, dependency có thể khai báo:
 </dependency>
 ```
 
-Dependency optional vẫn là dependency của project phát hành nó, nhưng không được truyền tự động đến consumer như dependency bắc cầu thông thường. Consumer cần tính năng đó phải khai báo trực tiếp.
+An optional dependency is still a dependency of the project that publishes it, but it is not automatically propagated to consumers as a regular transitive dependency. A consumer that needs that feature must declare it directly.
 
-Gradle không có một cờ `optional` tương đương được sử dụng theo cùng cách trong mọi trường hợp. Khi công bố thư viện, cần thiết kế các configuration/variant và metadata phù hợp để thể hiện dependency nào thuộc API, runtime hoặc tính năng tùy chọn. Không nên dịch máy móc metadata optional của Maven thành một exclusion toàn cục.
+Gradle does not have an equivalent `optional` flag used in the same way across all cases. When publishing a library, you should design appropriate configurations/variants and metadata to express which dependencies belong to the API, runtime, or optional features. You should not mechanically translate Maven optional metadata into a global exclusion.
 
-## 10. Cách xem dependency graph và tìm nguồn dependency
+## 10. How to Inspect the Dependency Graph and Find Dependency Sources
 
-Đọc dependency graph là kỹ năng quan trọng khi build có nhiều thư viện. Thay vì thêm hoặc xóa dependency theo cảm tính, hãy truy tìm đường đi đã đưa module vào graph.
+Reading the dependency graph is an essential skill when a build involves many libraries. Instead of adding or removing dependencies by guesswork, trace the path that brought the module into the graph.
 
 ### 10.1. Gradle: dependencies
 
-Lệnh sau hiển thị dependency graph của project:
+The following command displays the project's dependency graph:
 
 ```bash
 ./gradlew dependencies
 ```
 
-Có thể chỉ định configuration:
+You can specify a configuration:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Ký hiệu trong output giúp nhận biết dependency bắc cầu, version được chọn hoặc nhánh đã bị loại bỏ/được thay thế. Định dạng chính xác có thể khác giữa phiên bản Gradle.
+Symbols in the output help identify transitive dependencies, selected versions, or branches that were omitted or substituted. The exact format may differ between Gradle versions.
 
 ### 10.2. Gradle: dependencyInsight
 
-Khi muốn biết vì sao một module xuất hiện và version nào được chọn:
+When you want to know why a module appears and which version was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -476,56 +476,56 @@ Khi muốn biết vì sao một module xuất hiện và version nào được c
     --configuration runtimeClasspath
 ```
 
-`dependencyInsight` giúp xem các yêu cầu version, các đường dẫn dependency và lý do một version được chọn trong configuration đó. Đây thường là lệnh hữu ích hơn việc chỉ nhìn một danh sách artifact khi đang điều tra xung đột.
+`dependencyInsight` helps inspect version requests, dependency paths, and the reasons a version was chosen in that configuration. This is often a more useful command than just looking at an artifact list when investigating conflicts.
 
 ### 10.3. Maven: dependency:tree
 
-Maven Dependency Plugin cung cấp goal `tree`:
+The Maven Dependency Plugin provides the `tree` goal:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Có thể lọc theo artifact:
+You can filter by artifact:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-core
 ```
 
-Dependency tree cho thấy dependency trực tiếp và các nhánh bắc cầu. Output cũng thể hiện scope và các node bị omitted do conflict hoặc quy tắc resolution.
+The dependency tree shows direct dependencies and transitive branches. The output also displays scopes and nodes omitted due to conflicts or resolution rules.
 
-## 11. Giữ dependency graph ổn định
+## 11. Keeping the Dependency Graph Stable
 
-Một dependency graph có thể thay đổi khi metadata, version hoặc repository thay đổi. Với build cần tái lập, nhóm nên quản lý version và xác minh graph có chủ đích.
+A dependency graph can change when metadata, versions, or repositories change. For builds that need reproducibility, the team should manage versions and verify the graph intentionally.
 
-### 11.1. Khai báo version rõ ràng
+### 11.1. Declare Explicit Versions
 
-Dependency trực tiếp nên có version rõ ràng hoặc được quản lý qua platform/BOM, version catalog hay dependency management. Tránh dùng version động nếu build cần cho ra cùng một tập artifact trong các lần chạy.
+Direct dependencies should have explicit versions or be managed through a platform/BOM, version catalog, or dependency management. Avoid dynamic versions if the build needs to produce the same set of artifacts across runs.
 
-### 11.2. Dùng dependency locking khi phù hợp
+### 11.2. Use Dependency Locking When Appropriate
 
-Gradle dependency locking ghi nhận các version đã được phân giải cho configuration được khóa. Điều này giúp các lần build sau sử dụng cùng version thay vì thay đổi theo metadata mới xuất hiện trong repository.
+Gradle dependency locking records the resolved versions for locked configurations. This helps subsequent builds use the same versions instead of changing when new metadata appears in a repository.
 
-Dependency locking không thay thế khai báo dependency hoặc platform. Nó ghi nhận kết quả resolution để tăng tính tái lập. Khi chủ động nâng version, cần cập nhật lock state theo quy trình của dự án và review thay đổi.
+Dependency locking does not replace dependency declarations or platforms. It records resolution results to increase reproducibility. When intentionally upgrading versions, you need to update the lock state following the project's process and review the changes.
 
-### 11.3. Xác minh artifact
+### 11.3. Verify Artifacts
 
-Gradle dependency verification có thể kiểm tra checksum hoặc chữ ký artifact đã tải. Cơ chế này giúp phát hiện artifact bị thay đổi ngoài dự kiến hoặc không đúng với dữ liệu đã được tin cậy.
+Gradle dependency verification can check checksums or signatures of downloaded artifacts. This mechanism helps detect artifacts that were unexpectedly altered or do not match trusted data.
 
-Locking và verification giải quyết hai vấn đề khác nhau:
+Locking and verification solve two different problems:
 
-- Locking kiểm soát version được chọn.
-- Verification kiểm tra tính toàn vẹn/xác thực của artifact được tải.
+- Locking controls which versions are selected.
+- Verification checks the integrity/authenticity of downloaded artifacts.
 
-### 11.4. Không khai báo dependency chỉ vì nó tình cờ có mặt
+### 11.4. Do Not Declare a Dependency Just Because It Happens to Be Present
 
-Nếu mã nguồn trực tiếp sử dụng API của một thư viện, hãy khai báo thư viện đó trực tiếp. Nếu project không sử dụng API và dependency chỉ cần thiết vì thư viện khác yêu cầu, hãy để metadata của thư viện mô tả quan hệ bắc cầu.
+If the source code directly uses a library's API, declare that library directly. If the project does not use the API and the dependency is only needed because another library requires it, let that library's metadata describe the transitive relationship.
 
-Điều này làm dependency declaration phản ánh đúng trách nhiệm của project và giảm nguy cơ build hỏng khi thư viện trung gian thay đổi.
+This makes dependency declarations accurately reflect the project's responsibilities and reduces the risk of build breakage when an intermediate library changes.
 
-## 12. Ví dụ thực tế: tìm dependency bắc cầu gây xung đột
+## 12. Practical Example: Finding a Conflicting Transitive Dependency
 
-Giả sử ứng dụng có cấu hình Gradle:
+Suppose an application has the following Gradle configuration:
 
 ```groovy
 plugins {
@@ -542,35 +542,35 @@ dependencies {
 }
 ```
 
-Giả sử hai client cùng yêu cầu các version khác nhau của một module `com.example:common-json`. Build thành công nhưng khi chạy, ứng dụng lỗi do một API không tương thích.
+Suppose both clients request different versions of a module `com.example:common-json`. The build succeeds, but at runtime the application fails due to an incompatible API.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Xác định configuration bị lỗi, ví dụ `runtimeClasspath`.
-2. Chạy `./gradlew dependencies --configuration runtimeClasspath` để xem graph.
-3. Chạy `dependencyInsight` với `common-json` để xem đường đi và version request.
-4. Kiểm tra release notes hoặc compatibility của hai client với version `common-json` được chọn.
-5. Chọn cách xử lý: nâng một client, dùng platform/constraint, thay thư viện, hoặc exclude một nhánh nếu dependency đó thực sự không cần.
-6. Chạy lại test và kiểm tra đường chạy runtime có sử dụng các API liên quan.
+1. Identify the failing configuration, such as `runtimeClasspath`.
+2. Run `./gradlew dependencies --configuration runtimeClasspath` to inspect the graph.
+3. Run `dependencyInsight` on `common-json` to inspect paths and version requests.
+4. Check the release notes or compatibility of both clients with the selected `common-json` version.
+5. Choose a fix: upgrade one client, use a platform/constraint, replace a library, or exclude a branch if that dependency is genuinely not needed.
+6. Re-run tests and verify runtime execution paths that use the relevant APIs.
 
-Không nên lập tức exclude `common-json` chỉ để build qua. Nếu một client cần module đó, loại bỏ nó có thể khiến lỗi chuyển từ dependency resolution sang `ClassNotFoundException` hoặc `NoClassDefFoundError` khi chạy.
+You should not immediately exclude `common-json` just to make the build pass. If one client needs that module, removing it can shift the error from dependency resolution to `ClassNotFoundException` or `NoClassDefFoundError` at runtime.
 
-## 13. Nguyên tắc lựa chọn direct và transitive dependency
+## 13. Principles for Choosing Direct and Transitive Dependencies
 
-- **Khai báo trực tiếp API mà project sử dụng.** Đừng dựa vào việc một thư viện khác tình cờ kéo API đó vào graph.
-- **Không lặp lại mọi dependency bắc cầu.** Hãy để metadata của thư viện mô tả các dependency mà nó cần.
-- **Chọn configuration hoặc scope đúng.** Compile, runtime và test có classpath khác nhau.
-- **Dùng `api` có chủ đích với thư viện công bố API.** Với `java-library`, chỉ công bố dependency mà consumer thực sự cần nhìn thấy khi biên dịch API.
-- **Xem graph trước khi xử lý xung đột.** Xác định module, version và đường dẫn đưa nó vào graph.
-- **Dùng BOM/platform hoặc constraints để quản lý version liên quan.** Đừng sửa từng dependency bắc cầu một cách rời rạc khi chúng thuộc cùng một bộ version.
-- **Exclude ở phạm vi hẹp.** Xác nhận thư viện bị loại bỏ không còn cần cho compile/runtime/test.
-- **Hiểu optional dependency.** Không giả định mọi dependency của thư viện đều tự động được truyền đến consumer.
-- **Khóa và xác minh dependency khi cần build tái lập.** Review thay đổi graph khi cập nhật lock state hoặc version.
-- **Kiểm tra runtime, không chỉ compile.** Dependency bắc cầu có thể chỉ cần khi ứng dụng chạy.
+- **Directly declare APIs the project uses.** Do not rely on another library happening to pull that API into the graph.
+- **Do not repeat every transitive dependency.** Let library metadata describe the dependencies it requires.
+- **Choose the right configuration or scope.** Compile, runtime, and test have different classpaths.
+- **Use `api` intentionally for libraries exposing APIs.** With `java-library`, only expose dependencies that consumers genuinely need to see when compiling against the API.
+- **Inspect the graph before resolving conflicts.** Identify the module, versions, and paths bringing it into the graph.
+- **Use a BOM/platform or constraints to manage related versions.** Do not patch individual transitive dependencies in isolation when they belong to the same version set.
+- **Exclude narrowly.** Confirm the removed library is no longer needed for compile, runtime, or test.
+- **Understand optional dependencies.** Do not assume every dependency of a library is automatically propagated to consumers.
+- **Lock and verify dependencies when reproducible builds are needed.** Review graph changes when updating lock state or versions.
+- **Test runtime, not just compile.** A transitive dependency may only be needed when the application runs.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một project khai báo trực tiếp `library-a` và `library-b`. Dependency graph hiển thị:
+A project directly declares `library-a` and `library-b`. The dependency graph shows:
 
 ```text
 Application
@@ -582,17 +582,17 @@ Application
     └── http-client:4.1
 ```
 
-Hãy phân tích:
+Analyze the following:
 
-1. Những dependency nào là trực tiếp của Application?
-2. Những dependency nào là bắc cầu?
-3. Vì sao `common-util` có hai yêu cầu version?
-4. Build tool cần làm gì để tạo một runtime classpath có một version được chọn cho `common-util`?
-5. Nếu mã nguồn Application trực tiếp import một class từ `http-client`, có nên khai báo `http-client` trực tiếp không? Vì sao?
-6. Nếu muốn loại trừ `json-core`, cần xác minh điều gì trước khi thêm exclusion?
-7. Trong Gradle, dùng lệnh nào để xem version `common-util` được chọn và lý do chọn?
-8. Trong Maven, dùng goal nào để xem dependency tree?
+1. Which dependencies are direct dependencies of Application?
+2. Which dependencies are transitive?
+3. Why does `common-util` have two version requests?
+4. What does the build tool need to do to produce a runtime classpath with one selected version for `common-util`?
+5. If Application's source code directly imports a class from `http-client`, should `http-client` be declared directly? Why?
+6. If you want to exclude `json-core`, what do you need to verify before adding the exclusion?
+7. In Gradle, which command shows the selected version of `common-util` and the reason for selection?
+8. In Maven, which goal shows the dependency tree?
 
-Có thể tự kiểm chứng bằng cách tạo một project nhỏ với hai thư viện có dependency chung, sau đó chạy `./gradlew dependencies` và `./gradlew dependencyInsight`. Với Maven, dùng `./mvnw dependency:tree`. Quan sát cách graph thể hiện các đường đi, version request, scope và version cuối cùng.
+You can verify this yourself by creating a small project with two libraries sharing a common dependency, then running `./gradlew dependencies` and `./gradlew dependencyInsight`. With Maven, use `./mvnw dependency:tree`. Observe how the graph displays paths, version requests, scopes, and the final version.
 
-Khi đọc một dependency graph, hãy luôn xác định project trực tiếp yêu cầu những module nào, các module nào được kéo vào qua metadata, và configuration hiện tại cần những thành phần nào. Sự phân biệt này giúp build script thể hiện đúng nhu cầu của ứng dụng, xử lý version conflict có căn cứ và tránh phụ thuộc ngầm vào implementation của thư viện khác.
+When reading a dependency graph, always determine which modules the project directly requests, which modules are pulled in through metadata, and which components the current configuration requires. This distinction helps build scripts accurately express the application's needs, resolve version conflicts with evidence, and avoid implicit reliance on the implementation of other libraries.

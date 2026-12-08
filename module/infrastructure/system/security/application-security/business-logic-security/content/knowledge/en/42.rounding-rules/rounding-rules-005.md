@@ -1,57 +1,57 @@
-# Discount rounding: làm tròn giảm giá nhất quán và chống lạm dụng
+# Discount rounding: consistent discount rounding and abuse prevention
 
-## 1. Làm tròn giảm giá là một quy tắc nghiệp vụ
+## 1. Discount rounding is a business rule
 
-Giả sử một giỏ có ba dòng hàng, mỗi dòng 3,35 đơn vị tiền, được giảm 10%. Nếu làm tròn giảm giá từng dòng đến hai chữ số thập phân, mỗi dòng giảm 0,34 và tổng giảm là 1,02. Nếu tính trên tổng giỏ 10,05 rồi làm tròn, tổng giảm là 1,01.
+Suppose a cart has three line items, each priced at 3.35 currency units, with a 10% discount. If the discount is rounded per line to two decimal places, each line receives a 0.34 discount for a total discount of 1.02. If computed on the cart total of 10.05 and then rounded, the total discount is 1.01.
 
-Hai cách đều có thể thực hiện bằng số thập phân chính xác, nhưng cho kết quả khác nhau vì phạm vi làm tròn khác nhau. Nếu backend, màn hình thanh toán và chức năng hoàn tiền chọn các cách khác nhau, hệ thống không còn một số tiền thống nhất để kiểm tra và ghi nhận.
+Both approaches can be implemented with exact decimals, yet they produce different results because their rounding scopes differ. If the backend, checkout screen, and refund service pick different approaches, the system no longer has a single consistent amount to validate and record.
 
-Kẻ tấn công có thể lợi dụng điều này bằng cách tách dòng, tách đơn, thay số lượng hoặc hoàn từng phần nhiều lần. Sai lệch một đơn vị nhỏ nhất có thể trở thành lợi ích có hệ thống khi thao tác được lặp lại.
+Attackers can exploit this by splitting lines, splitting orders, altering quantities, or issuing repeated partial refunds. A single smallest-unit discrepancy can become systematic gain when operations are repeated.
 
-*Discount rounding* là quy tắc lượng tử hóa khoản giảm giá về đơn vị tiền được hỗ trợ, tại một bước và phạm vi nghiệp vụ xác định. Để bảo vệ logic nghiệp vụ, cần kiểm soát đồng thời số tiền đủ điều kiện, tỷ lệ, trần giảm, thứ tự áp dụng, phân bổ phần dư và cách hoàn lại.
+*Discount rounding* is the rule for quantizing a discount amount to supported currency units at a defined business step and scope. To protect business logic, you must simultaneously control eligible amounts, rates, discount caps, application order, remainder allocation, and refund handling.
 
-Mục tiêu của bài là thiết kế một luồng trong đó số giảm đã tính, số giảm được duyệt, số tiền phải trả và số được hoàn có thể đối chiếu với nhau. Việc làm tròn không thay thế kiểm tra quyền sử dụng mã, giới hạn lượt dùng, transaction hay idempotency.
+The goal of this lesson is to design a flow in which the calculated discount, approved discount, payable amount, and refunded amount reconcile cleanly. Rounding does not replace coupon eligibility checks, usage limits, transactions, or idempotency.
 
-## 2. Viết rõ chính sách trước khi viết hàm làm tròn
+## 2. Specify the policy clearly before writing a rounding function
 
-Một cấu hình chỉ có `discount_percent = 10` chưa đủ. Chính sách cần trả lời các câu hỏi sau:
+A configuration containing only `discount_percent = 10` is insufficient. Policy must answer the following questions:
 
-| Thành phần | Cần xác định |
+| Component | Must specify |
 |---|---|
-| Cơ sở tính | Giá gốc, giá sau giảm trước đó, tổng hàng đủ điều kiện hay tổng cả đơn? |
-| Phạm vi | Từng sản phẩm, từng dòng, từng đơn hay tổng theo kỳ? |
-| Đơn vị | Tiền tệ, đơn vị nhỏ nhất, bước tiền nếu có |
-| Làm tròn | Chế độ, thời điểm và số lần làm tròn |
-| Giới hạn | Giảm tối đa, giá trị đơn tối thiểu, ngân sách, lượt dùng |
-| Cộng dồn | Mã nào được kết hợp, thứ tự áp dụng và cơ sở tính tiếp theo |
-| Phân bổ | Khoản giảm tổng đơn được gán về các dòng thế nào? |
-| Hoàn hàng | Hoàn theo phân bổ gốc hay có tính lại điều kiện, theo chính sách nào? |
-| Phiên bản | Báo giá và đơn hàng gắn với bản chính sách nào? |
+| Calculation base | Original price, price after prior discounts, eligible item total, or entire order total? |
+| Scope | Per item, per line, per order, or periodic total? |
+| Unit | Currency, smallest unit, and payment step if applicable |
+| Rounding | Mode, timing, and number of rounding points |
+| Limits | Maximum discount, minimum order value, budget, usage counts |
+| Stacking | Which codes can combine, application order, and subsequent calculation base |
+| Allocation | How is an order-level total discount assigned back to lines? |
+| Returns | Refunded per original allocation or recalculated conditions, under which policy? |
+| Versioning | Which policy version do quotes and orders bind to? |
 
-Ví dụ chính sách dùng xuyên suốt phần tính toán chính của bài:
+Illustrative policy used throughout this lesson's core calculations:
 
-- Một đơn chỉ có một tiền tệ, được cấu hình hai chữ số thập phân.
-- Giá trị các dòng đủ điều kiện được biểu diễn bằng số nguyên đơn vị nhỏ nhất.
-- Khoản giảm phần trăm tính trên tổng hàng đủ điều kiện sau các điều chỉnh trước đó đã được xác định.
-- Phí vận chuyển và thuế không nằm trong cơ sở tính của ví dụ.
-- Tổng giảm được làm tròn một lần bằng `HALF_UP` về số nguyên đơn vị nhỏ nhất.
-- Áp dụng trần giảm theo đơn; số giảm không vượt cơ sở đủ điều kiện.
-- Phân bổ khoản giảm cuối cùng về dòng bằng phần nguyên và phần dư lớn nhất.
-- Hoàn hàng tham chiếu phân bổ đã lưu của đơn gốc.
+- Each order has a single currency, configured with two decimal places.
+- Eligible line values are represented as integer minor units.
+- Percentage discount is computed on the sum of eligible lines after any prior defined adjustments.
+- Shipping fees and taxes are excluded from the calculation base in this example.
+- Total discount is rounded once using `HALF_UP` to integer minor units.
+- Apply an order-level discount cap; discount cannot exceed the eligible base.
+- Allocate the final discount back to lines via integer floor and largest remainder.
+- Returns reference the original order's persisted allocations.
 
-Đây là lựa chọn minh họa, không phải chính sách bắt buộc cho mọi sản phẩm. Nếu có thuế, phí hoặc quy định của chương trình khác, phải xác định thứ tự và cơ sở tương ứng; không tự suy ra từ ví dụ này.
+This is an illustrative choice, not a mandatory policy for all products. When taxes, fees, or other program rules exist, define the corresponding order and bases; do not infer them automatically from this example.
 
-## 3. Các invariant cần giữ
+## 3. Invariants to maintain
 
-Gọi:
+Let:
 
-- `b_i`: giá trị đủ điều kiện của dòng `i`, theo đơn vị nhỏ nhất.
-- `B = Σ b_i`: tổng cơ sở tính giảm.
-- `D`: tổng giảm cuối cùng.
-- `d_i`: khoản giảm phân bổ cho dòng `i`.
-- `p_i = b_i - d_i`: phần còn phải trả của cơ sở đó.
+- `b_i`: eligible value of line `i`, in smallest units.
+- `B = Σ b_i`: total discountable base.
+- `D`: final total discount.
+- `d_i`: discount allocated to line `i`.
+- `p_i = b_i - d_i`: remaining payable portion of that base.
 
-Các invariant tối thiểu là:
+Minimum invariants are:
 
 ```text
 0 <= D <= B
@@ -62,27 +62,27 @@ Các invariant tối thiểu là:
 
 Σ p_i = B - D
 
-Mọi b_i, D, d_i, p_i đều dùng cùng tiền tệ và đơn vị.
+All b_i, D, d_i, p_i share the same currency and unit.
 ```
 
-Nếu đơn có dòng không đủ điều kiện, phí hoặc thuế, tổng phải trả đầy đủ còn bao gồm các thành phần đó theo chính sách. Không nhầm `B - D` trong ví dụ với tổng cuối của mọi loại đơn hàng.
+If an order has ineligible lines, fees, or taxes, the full payable total also includes those components per policy. Do not confuse `B - D` in this example with the final total of every order type.
 
-Các invariant bảo mật bổ sung:
+Additional security invariants:
 
-- Cơ sở tính và chính sách đến từ dữ liệu backend có thẩm quyền.
-- Người gọi được sử dụng mã giảm giá cho đơn và tài khoản đang thao tác.
-- Đơn đã chốt không bị tính lại âm thầm bằng phiên bản chính sách khác.
-- Một lượt áp dụng mã và hiệu lực tiền không được ghi lặp do retry.
-- Tổng hoàn hoặc giữ hạn mức hoàn không vượt khoản được phép hoàn.
-- Các thay đổi số lượng, loại hàng hoặc người mua làm mất điều kiện phải được xử lý theo state machine đã định.
+- Calculation bases and policies come from authoritative backend data.
+- The caller is authorized to apply the coupon to the target order and account.
+- Finalized orders are never silently recalculated under a different policy version.
+- Coupon redemptions and monetary effects are never duplicated on retry.
+- Total refunded or reserved refund limit never exceeds the refundable allowance.
+- Changes in quantity, item type, or buyer that invalidate conditions are handled per a defined state machine.
 
-Ràng buộc số học đúng không chứng minh quyền dùng mã đúng. Một mã dành riêng cho khách hàng khác vẫn có thể tạo ra phép tính hoàn toàn cân bằng.
+Arithmetic correctness does not prove coupon authorization. A coupon reserved for another customer can still yield completely balanced arithmetic.
 
-## 4. Tính tổng giảm tại đúng phạm vi
+## 4. Computing total discount at the right scope
 
-### 4.1. Tỷ lệ dạng nguyên giúp tránh đầu vào mơ hồ
+### 4.1. Integer rates avoid ambiguous inputs
 
-Trong ví dụ, tỷ lệ được lưu bằng basis point, viết tắt là bps:
+In this example, rates are stored in basis points (bps):
 
 ```text
 10000 bps = 100%
@@ -90,13 +90,13 @@ Trong ví dụ, tỷ lệ được lưu bằng basis point, viết tắt là bps
   125 bps = 1.25%
 ```
 
-Đây là độ phân giải tỷ lệ của sản phẩm minh họa. Nếu chương trình cần tỷ lệ nhỏ hơn 0,01%, phải chọn biểu diễn khác có hợp đồng rõ ràng; không tự làm tròn tỷ lệ khi nhập cấu hình.
+This is the rate resolution of the illustrative product. If a program requires rates finer than 0.01%, choose another representation with an explicit contract; never round rates silently upon config entry.
 
-Không lấy `rate`, `cap`, giá gốc hoặc cờ đủ điều kiện trực tiếp từ payload client để tính số giảm. Backend phải tải chính sách được phép áp dụng và xác định cơ sở từ dữ liệu đơn hàng đã xác minh.
+Never take `rate`, `cap`, original prices, or eligibility flags directly from client payloads to compute discounts. The backend must load authorized policy and determine bases from verified order data.
 
-### 4.2. Công thức của chính sách minh họa
+### 4.2. Formula for the illustrative policy
 
-Gọi `r` là số basis point và `C` là trần giảm theo đơn, đều đã được xác minh:
+Let `r` be basis points and `C` be the order-level discount cap, both verified:
 
 ```text
 raw_discount = B × r / 10000
@@ -106,13 +106,13 @@ rounded_discount = round_to_integer_minor_unit(raw_discount, HALF_UP)
 D = min(B, C, rounded_discount)
 ```
 
-Ở đây `C` là số nguyên theo cùng đơn vị với `B`. Nếu có trần ngân sách theo chiến dịch hoặc theo người dùng, đó còn là một giới hạn dùng chung cần kiểm soát đồng thời, không chỉ là một phép `min` trên dữ liệu vừa đọc.
+Here `C` is an integer in the same unit as `B`. If campaign-wide or per-user budget caps exist, those are also shared limits requiring concurrency control rather than a simple `min` over just-read data.
 
-Giá trị âm của cơ sở, tỷ lệ hoặc trần phải bị từ chối theo miền của thao tác. Không dùng `abs()` hay tự ép về 0 để che một cấu hình sai.
+Negative values for base, rate, or cap must be rejected according to operation domain. Never use `abs()` or coerce to 0 to mask invalid configuration.
 
-### 4.3. Ví dụ ba dòng hàng
+### 4.3. Three-line example
 
-Mỗi dòng có cơ sở 335 đơn vị nhỏ nhất, tổng là 1005. Giảm 1000 bps, tức 10%, và giả sử trần không làm giảm kết quả:
+Each line has a base of 335 minor units, totaling 1005. Discount is 1000 bps (10%), assuming the cap does not reduce the result:
 
 ```text
 B = 335 + 335 + 335 = 1005
@@ -121,64 +121,64 @@ raw_discount = 1005 × 1000 / 10000 = 100.5
 
 D = HALF_UP(100.5) = 101
 
-Tổng còn phải trả trên cơ sở này = 1005 - 101 = 904
+Remaining payable on this base = 1005 - 101 = 904
 ```
 
-Nếu tự làm tròn từng dòng, khoản giảm là `34 + 34 + 34 = 102`. Kết quả đó không tuân theo chính sách giảm trên tổng đơn đã chọn.
+Rounding each line independently yields `34 + 34 + 34 = 102`. That outcome violates the chosen order-total discount policy.
 
-Muốn hiển thị giảm giá theo dòng, cần phân bổ `D = 101` về các dòng. Không tính thêm ba khoản giảm độc lập rồi hy vọng tổng sẽ khớp.
+To display per-line discounts, allocate `D = 101` across the lines. Do not calculate three independent discounts and hope the sum matches.
 
-### 4.4. Không làm tròn cả giảm giá và số còn lại độc lập
+### 4.4. Do not round discount and remaining payable independently
 
-Với cơ sở 1 đơn vị nhỏ nhất và tỷ lệ 50%:
+With a base of 1 minor unit and a 50% rate:
 
 ```text
-Giảm thô = 0.5 -> HALF_UP -> 1
-Còn lại thô = 0.5 -> HALF_UP -> 1
+Raw discount  = 0.5 -> HALF_UP -> 1
+Raw remaining = 0.5 -> HALF_UP -> 1
 
-Nếu giữ cả hai kết quả: giảm 1 + phải trả 1 = 2, khác cơ sở 1.
+If both results are kept: discount 1 + payable 1 = 2, differing from base 1.
 ```
 
-Theo chính sách làm tròn khoản giảm, phải tính `D = 1`, sau đó lấy phần còn lại bằng phép trừ chính xác `1 - 1 = 0`.
+Under a policy that rounds the discount, compute `D = 1` and obtain the remainder via exact subtraction `1 - 1 = 0`.
 
-Một chính sách khác có thể chọn làm tròn số phải trả trước rồi suy ra giảm giá. Điều quan trọng là xác định một đại lượng làm tròn có thẩm quyền và tính đại lượng bù từ nó để giữ invariant.
+Another policy may choose to round the payable amount first and derive the discount. What matters is naming one authoritative rounded quantity and deriving the complementary quantity from it to preserve invariants.
 
-## 5. Phân bổ phần dư mà không tạo thêm tiền giảm
+## 5. Allocating remainders without creating extra discount
 
-### 5.1. Phân bổ theo tỷ trọng của cơ sở
+### 5.1. Proportional allocation by base weight
 
-Khi `B > 0`, hạn mức lý tưởng cho dòng `i` là:
+When `B > 0`, the ideal share for line `i` is:
 
 ```text
 ideal_i = D × b_i / B
 
-floor_i = phần nguyên không âm của ideal_i
+floor_i = non-negative integer part of ideal_i
 
 remaining = D - Σ floor_i
 ```
 
-Sau đó phân phối từng đơn vị còn lại cho những dòng có phần dư lớn nhất. Nếu phần dư bằng nhau, dùng một thứ tự khóa ổn định do backend xác định.
+Then distribute one unit at a time to the lines with the largest remainders. On tied remainders, use a stable backend-determined key order.
 
-Không dùng thứ tự mảng do client gửi để quyết định dòng được hưởng thêm phần giảm. Các khóa cũng cần ổn định trong bản chụp đơn; sinh khóa ngẫu nhiên mỗi lần tính có thể làm kết quả phân bổ thay đổi giữa các lần xem lại.
+Never use the array order submitted by the client to decide which line receives extra discount. Keys must also remain stable within the order snapshot; generating random keys on each calculation can change allocations across views.
 
-### 5.2. Tiếp tục ví dụ tổng giảm 101
+### 5.2. Continuing the total discount 101 example
 
-Ba dòng cùng có cơ sở 335, nên tỷ trọng bằng nhau:
+All three lines have base 335, so their weights are equal:
 
-| Dòng | Cơ sở | Hạn mức lý tưởng | Phần nguyên | Phân bổ cuối | Còn phải trả |
+| Line | Base | Ideal share | Integer part | Final allocation | Remaining payable |
 |---|---:|---:|---:|---:|---:|
-| L1 | 335 | 33,666... | 33 | 34 | 301 |
-| L2 | 335 | 33,666... | 33 | 34 | 301 |
-| L3 | 335 | 33,666... | 33 | 33 | 302 |
-| Tổng | 1005 | 101 | 99 | 101 | 904 |
+| L1 | 335 | 33.666... | 33 | 34 | 301 |
+| L2 | 335 | 33.666... | 33 | 34 | 301 |
+| L3 | 335 | 33.666... | 33 | 33 | 302 |
+| Total | 1005 | 101 | 99 | 101 | 904 |
 
-Hai đơn vị dư được cấp cho L1 và L2 theo thứ tự khóa ổn định đã chọn. Dòng L3 không nhận đúng kết quả làm tròn riêng 10% của nó; điều này phù hợp vì chính sách giảm và làm tròn ở tổng đơn, rồi phân bổ.
+Two remainder units go to L1 and L2 under the chosen stable key order. Line L3 does not receive its exact standalone 10% rounded discount; this is expected because the policy applies and rounds at order total, then allocates.
 
-Nếu trần giảm làm `D` nhỏ hơn số giảm phần trăm ban đầu, cần phân bổ `D` cuối cùng. Không phân bổ số chưa áp trần rồi chỉ sửa trường tổng trên đơn.
+If a cap reduces `D` below the initial percentage discount, allocate the final capped `D`. Do not allocate the uncapped amount and merely patch the order's summary field.
 
-### 5.3. Tránh sai số khi so phần dư
+### 5.3. Avoid precision errors when comparing remainders
 
-Không tính `ideal_i` bằng `double` rồi sắp xếp phần lẻ gần bằng nhau. Với cơ sở và tổng giảm nguyên, có thể tính chính xác:
+Do not compute `ideal_i` with `double` and sort nearly equal fractions. With integer bases and total discount, compute exactly:
 
 ```text
 numerator_i = D × b_i
@@ -187,13 +187,13 @@ floor_i     = numerator_i DIV B
 remainder_i = numerator_i MOD B
 ```
 
-Mọi dòng dùng cùng mẫu số `B`, nên chỉ cần so `remainder_i` để xếp phần dư. Phép nhân `D × b_i` có thể vượt miền `long` dù kết quả cuối hợp lệ; cần số nguyên lớn hoặc phép toán có kiểm tra phù hợp.
+All lines share the same denominator `B`, so comparing `remainder_i` suffices to rank remainders. Multiplying `D × b_i` can overflow `long` even when final results fit; use arbitrary-precision integers or checked arithmetic.
 
-## 6. Ví dụ Java tính và phân bổ chính xác
+## 6. Java example for exact calculation and allocation
 
-Đoạn code dùng Java 17 trở lên. Nó giả định các dòng đã thuộc cùng tiền tệ, cơ sở đã được backend xác minh và `lineId` là khóa ổn định do backend quản lý. Giới hạn 1000 dòng và định dạng ID là lựa chọn của ví dụ.
+This code targets Java 17 or higher. It assumes lines share the same currency, bases are backend-verified, and `lineId` is a backend-managed stable key. The 1000-line limit and ID format are choices of this example.
 
-`discountMinor` là kết quả từ chính sách có thẩm quyền, không phải tổng giảm do client yêu cầu. Đoạn code xử lý số học và phân bổ; kiểm tra quyền, lượt dùng mã và transaction được thực hiện ở luồng nghiệp vụ bên ngoài.
+`discountMinor` comes from authoritative policy, not a client-requested total. This code handles arithmetic and allocation; permission checks, coupon usage limits, and transactions belong to the surrounding business workflow.
 
 ```java
 import java.math.BigDecimal;
@@ -304,191 +304,191 @@ public final class DiscountRounding {
 }
 ```
 
-Những điểm cần giữ khi tích hợp:
+Key properties to preserve during integration:
 
-- Phép tính tỷ lệ dùng decimal chính xác, chỉ làm tròn về số nguyên ở bước cuối đã chọn.
-- Phép cộng cơ sở dùng `Math.addExact`; lỗi tràn phải được xử lý, không tiếp tục với tổng sai.
-- Phép nhân để phân bổ dùng `BigInteger`, tránh tràn ở tích trung gian.
-- Dòng có khóa trùng bị từ chối; không cho hai dòng che lấp nhau khi lưu kết quả theo khóa.
-- Thứ tự phân bổ dựa trên phần dư rồi `lineId`, không dựa trên thứ tự đầu vào.
-- Cơ sở tổng bằng 0 chỉ cho tổng giảm bằng 0, không thực hiện phép chia.
+- Percentage calculation uses exact decimal arithmetic, rounding to integer only at the chosen final step.
+- Base summation uses `Math.addExact`; overflows must be handled rather than continuing with a corrupted total.
+- Allocation multiplication uses `BigInteger`, avoiding intermediate product overflow.
+- Duplicate line keys are rejected; two lines must never overwrite each other when keyed by ID.
+- Allocation ranking uses remainder then `lineId`, never input list order.
+- A zero total base yields a zero total discount without dividing by zero.
 
-Với `0 <= D <= B` và các cơ sở không âm, số đơn vị dư nhỏ hơn số dòng; phương pháp cấp thêm tối đa một đơn vị cho các phần dư lớn nhất giữ được tổng và không làm giảm vượt cơ sở dòng. Các giả định này phải tiếp tục đúng khi thay đổi thuật toán.
+With `0 <= D <= B` and non-negative bases, the number of remaining units is strictly less than the number of lines; awarding at most one extra unit to the largest remainders preserves the sum and never discounts past any line's base. These assumptions must remain true if the algorithm is modified.
 
-## 7. Những kiểu lạm dụng làm tròn cần dự liệu
+## 7. Rounding abuse patterns to anticipate
 
-### 7.1. Tách dòng để tăng tổng giảm
+### 7.1. Splitting lines to inflate total discount
 
-Giả sử có 10 đơn vị hàng, mỗi đơn vị giá 5 đơn vị nhỏ nhất, giảm 10%:
+Suppose there are 10 item units, each priced at 5 minor units, with a 10% discount:
 
 ```text
-Tính trên tổng:
+Computed on total:
   B = 10 × 5 = 50
   D = HALF_UP(50 × 10%) = 5
 
-Tính riêng mỗi đơn vị:
+Computed per unit:
   D_i = HALF_UP(5 × 10%) = 1
-  Tổng giảm = 10 × 1 = 10
+  Total discount = 10 × 1 = 10
 ```
 
-Nếu một API tính theo số dòng client gửi, kẻ tấn công có thể biến một dòng số lượng 10 thành 10 dòng số lượng 1 để tăng khoản giảm gấp đôi trong ví dụ.
+If an API computes per line submitted by the client, an attacker can turn one line of quantity 10 into 10 lines of quantity 1 to double the discount in this example.
 
-Nếu chính sách ở tổng đơn, tổng cơ sở của các hàng tương đương phải được tính từ dữ liệu chuẩn; cách biểu diễn dòng không được thay đổi tổng giảm. Có thể cần hợp nhất hoặc nhận diện các dòng tương đương theo quy tắc backend.
+If policy applies at order total, the total base of equivalent items must be computed from canonical data; line representation must not alter total discount. Merging or identifying equivalent lines per backend rules may be required.
 
-Tính trên tổng đơn không tự ngăn việc tách thành nhiều đơn khác nhau. Nếu chương trình giới hạn theo người dùng, kỳ hoặc nhóm giao dịch, phải có quy tắc tổng hợp và lượt dùng tương ứng.
+Order-total calculation does not by itself stop splitting across multiple separate orders. If a program limits per user, period, or transaction group, enforce corresponding aggregation rules and usage limits.
 
-### 7.2. Tách đơn để dùng lại trần hoặc ngân sách
+### 7.2. Splitting orders to reuse caps or budgets
 
-Trần “giảm tối đa 100” có thể là theo đơn, theo mã, theo khách hàng hoặc toàn chiến dịch. Ghi nhãn không rõ khiến client dùng lại trần ở mỗi request.
+A "maximum discount of 100" cap can be per order, per code, per customer, or campaign-wide. Ambiguous scoping lets clients reuse the cap on every request.
 
-Nếu trần theo người dùng trong ngày, việc tính `min(raw, 100)` độc lập cho mọi đơn không bảo vệ được giới hạn đó. Cần theo dõi phần đã dùng và phần đang giữ theo đúng phạm vi, cập nhật an toàn khi có nhiều request đồng thời.
+If the cap is per user per day, independently evaluating `min(raw, 100)` per order fails to enforce that limit. Track consumed and reserved usage within the proper scope, updating safely under concurrent requests.
 
-Audit số giảm không thay thế constraint hoặc thao tác cập nhật có điều kiện để chặn vượt ngân sách ngay khi ghi.
+Auditing discount amounts does not replace database constraints or conditional updates that prevent budget overruns at write time.
 
-### 7.3. Khoản giảm làm tròn về 0 vẫn gây tác dụng phụ
+### 7.3. Discounts rounding to zero still triggering side effects
 
-Một mã phần trăm có thể cho kết quả cuối bằng 0 trên đơn rất nhỏ. Cần xác định mã có được xem là đã sử dụng, có tiêu hao lượt, có mở quyền miễn phí khác hoặc có tính vào điều kiện chiến dịch hay không.
+A percentage code can yield 0 on a very small order. Explicitly define whether the code counts as used, consumes a redemption quota, unlocks free perks, or qualifies for campaign rules.
 
-Không suy ra “được miễn phí vận chuyển” chỉ từ cờ `coupon_applied = true` nếu quyền đó yêu cầu mức giảm hoặc điều kiện riêng. Các hiệu lực phụ phải dựa trên quy tắc rõ ràng, không dựa vào một cờ giao diện.
+Never infer "free shipping unlocked" solely from a `coupon_applied = true` flag if that perk requires a minimum discount amount or separate conditions. Side effects must rely on explicit rules rather than a UI flag.
 
-### 7.4. Giảm 100% không bỏ qua kiểm tra bảo mật
+### 7.4. A 100% discount must not bypass security checks
 
-Đơn có số phải trả bằng 0 có thể hợp lệ sau giảm giá. Nó vẫn cần kiểm tra quyền dùng mã, tồn kho, giới hạn lượt, trạng thái và idempotency khi xác nhận.
+An order with a payable total of 0 can be legitimate after a discount. It still requires coupon authorization checks, inventory checks, redemption limits, state transitions, and idempotency upon confirmation.
 
-Không gọi cổng thanh toán với số tiền 0 nếu hợp đồng không hỗ trợ. Cần luồng hoàn tất đơn miễn thanh toán được kiểm soát; không để việc bỏ bước thanh toán đồng thời bỏ luôn xác thực hoặc phê duyệt cần thiết.
+Do not call a payment gateway with `amount = 0` if the contract does not support it. Provide a controlled zero-payment checkout completion flow; never let skipping the payment step also skip required authentication or approvals.
 
-## 8. Ngưỡng áp dụng và cộng dồn mã phải có thứ tự
+## 8. Minimum thresholds and coupon stacking must be ordered
 
-### 8.1. Không tạo vòng lặp điều kiện tối thiểu
+### 8.1. Avoid minimum-threshold oscillation loops
 
-Giả sử mã yêu cầu cơ sở đủ điều kiện tối thiểu 1000 đơn vị nhỏ nhất. Một giỏ có cơ sở 1005 được giảm 101, còn phải trả 904.
+Suppose a code requires a minimum eligible base of 1000 minor units. A cart with base 1005 gets a 101 discount, leaving 904 payable.
 
-Nếu chính sách xét ngưỡng trước giảm, đơn vẫn đủ điều kiện. Không dùng số còn phải trả 904 để hủy mã, rồi vì hủy mã mà cơ sở lại lên 1005 và áp mã trở lại.
+If policy evaluates the threshold before discount, the order remains eligible. Do not use the 904 post-discount payable to revoke the code, which raises the base back to 1005 and triggers re-applying the code.
 
-Cần ghi rõ ngưỡng xét trên thành phần nào và tại bước nào. Phí vận chuyển, hàng không đủ điều kiện hoặc thuế không được tự cộng vào ngưỡng nếu chương trình loại trừ chúng.
+Clearly document which component and step each threshold evaluates. Shipping, ineligible items, or taxes must not be automatically included in the threshold if the program excludes them.
 
-### 8.2. Hai mã 10% không mặc định thành 20%
+### 8.2. Two 10% codes do not default to 20%
 
-Nếu hai mã áp tuần tự lên phần còn lại:
+If two codes apply sequentially to the remaining amount:
 
 ```text
-Cơ sở đầu:          1000
-Mã 1 giảm 10%:       100 -> còn 900
-Mã 2 giảm 10%:        90 -> còn 810
+Initial base:            1000
+Code 1 discounts 10%:     100 -> 900 remaining
+Code 2 discounts 10%:      90 -> 810 remaining
 
-Tổng giảm:           190
+Total discount:           190
 ```
 
-Gộp tỷ lệ thành 20% sẽ giảm 200, là chính sách khác. Khi có trần và làm tròn, thứ tự mã còn có thể ảnh hưởng kết quả nhiều hơn.
+Combining rates into 20% gives a 200 discount, which is a different policy. When caps and rounding are present, code application order affects results even more.
 
-Luồng tính cần xác định:
+The calculation pipeline must specify:
 
-1. Mã nào được phép cộng dồn.
-2. Thứ tự do backend quyết định.
-3. Cơ sở của từng mã sau các bước trước.
-4. Trần riêng từng mã và trần chung nếu có.
-5. Cách lưu phân bổ của từng khoản giảm về các dòng.
+1. Which codes are allowed to stack.
+2. Backend-determined application order.
+3. Each code's base after preceding steps.
+4. Per-code caps and combined caps if any.
+5. How allocations for each discount are persisted per line.
 
-Không cho client đổi thứ tự mã để tự chọn kết quả có lợi nếu chương trình đã quy định thứ tự. Nếu sản phẩm cho chọn tổ hợp tốt nhất, đó phải là chức năng có quy tắc và giới hạn rõ ràng.
+Do not let clients reorder codes to cherry-pick a more favorable result when the program defines an order. If the product lets users pick the best combination, implement that as a bounded, rule-governed feature.
 
-### 8.3. Chốt phiên bản chính sách
+### 8.3. Pinning policy versions
 
-Báo giá cần gắn với nội dung giỏ, phiên bản giá, chính sách giảm và thời hạn theo thiết kế. Khi xác nhận đơn, backend phải kiểm tra báo giá còn hợp lệ hoặc tính lại và yêu cầu người dùng chấp nhận kết quả mới theo luồng sản phẩm.
+Quotes must bind to cart contents, price versions, discount policies, and expiration windows per design. At order confirmation, the backend must verify the quote is still valid or recalculate and require user acceptance of the new outcome per product workflow.
 
-Không duyệt một khoản giảm theo phiên bản cũ rồi thực thi bằng cách làm tròn, trần hoặc cơ sở khác. Với đơn đã chốt, giữ snapshot đủ để giải thích số tiền đã thu.
+Never approve a discount under an old version and then execute with a different rounding rule, cap, or base. For finalized orders, keep snapshots sufficient to explain collected amounts.
 
-## 9. Hoàn hàng phải tôn trọng phần giảm đã ghi nhận
+## 9. Returns must respect recorded discounts
 
-### 9.1. Vì sao tính lại từ phần trăm có thể hoàn vượt?
+### 9.1. Why recalculating from percentage can over-refund
 
-Ở ví dụ ba dòng, tổng thực trả trên cơ sở là 904, được phân bổ thành `301, 301, 302`.
+In the three-line example, the net payable total on the base is 904, allocated as `301, 301, 302`.
 
-Nếu khi hoàn từng dòng, hệ thống tự tính lại `335 × 90% = 301,5` và làm tròn thành 302, ba lần hoàn sẽ trả `302 × 3 = 906`. Khách hàng nhận nhiều hơn 2 đơn vị so với khoản thực trả trong ví dụ.
+If on per-line returns the system recalculates `335 × 90% = 301.5` and rounds to 302, three returns will refund `302 × 3 = 906`. The customer receives 2 units more than they actually paid in the example.
 
-Nếu chính sách hoàn theo khoản đã trả, cần dùng số phải trả sau phân bổ đã lưu của từng dòng. Không suy ngược từ tỷ lệ giảm rồi làm tròn lại độc lập.
+If policy refunds according to amounts paid, use each line's persisted post-allocation payable amount. Never work backward from the discount rate and re-round independently.
 
-### 9.2. Hoàn một phần số lượng cần phân bổ ở cấp phù hợp
+### 9.2. Partial quantity returns require allocation at the right granularity
 
-Một dòng có nhiều đơn vị hàng có thể cần hoàn một phần. Không được lấy giá trị dòng sau giảm chia số lượng rồi làm tròn lên ở mỗi lần hoàn mà không theo dõi phần còn lại.
+A line with multiple item units may need a partial return. Never divide post-discount line value by quantity and round up on every refund without tracking remaining refundable balances.
 
-Có thể lưu phân bổ đến từng đơn vị logic hoặc dùng cơ chế tính hoàn có trạng thái và phân bổ phần dư xác định được. Cần giữ:
+Store allocations down to logical units or use stateful cumulative refund calculation with deterministic remainder distribution. Maintain:
 
 ```text
-Tổng hoàn thành công
-+ số tiền đang giữ hạn mức cho yêu cầu còn có thể thành công
-<= số tiền được phép hoàn của phần hàng đó
+Successful refunds
++ amounts reserved for in-flight requests that could still succeed
+<= refundable amount for that item portion
 ```
 
-Với hàng hoặc dịch vụ không có đơn vị vật lý rõ ràng, chọn phạm vi phân bổ phù hợp. Các khoản phí, thuế và điều chỉnh khác phải có quy tắc hoàn riêng; không mặc định chúng giống tiền hàng sau giảm.
+For goods or services lacking discrete physical units, choose an appropriate allocation scope. Fees, taxes, and other adjustments must have dedicated refund rules; never assume they mirror discounted item prices.
 
-### 9.3. Trường hợp mất điều kiện sau hoàn
+### 9.3. Losing eligibility after a return
 
-Một chương trình có thể quy định thu hồi một phần ưu đãi khi hoàn hàng làm đơn không còn đủ ngưỡng. Nếu có quy tắc này, phải mô hình hóa rõ phép tính, giới hạn khoản thu hồi và cách trình bày cho người dùng.
+A program may specify clawing back part of a promotion when a return drops the order below a threshold. If this rule exists, explicitly model the calculation, clawback limits, and presentation to the user.
 
-Không lặng lẽ thay toàn bộ lịch sử đơn bằng cách chạy lại chính sách hiện tại. Giữ bản gốc và ghi khoản điều chỉnh có liên kết, phiên bản và lý do. Nếu chính sách không thu hồi ưu đãi, không tự áp thêm việc tính lại đó.
+Never silently rewrite order history by re-running current policy. Preserve the original record and book a linked, versioned, reasoned adjustment entry. If policy does not claw back discounts, do not inject that recalculation.
 
-### 9.4. Retry và đồng thời
+### 9.4. Retries and concurrency
 
-Hai yêu cầu hoàn có thể cùng nhìn thấy một phần tiền chưa hoàn. Kiểm tra tổng bằng truy vấn đọc rồi ghi ở transaction khác sẽ không đủ.
+Two refund requests can concurrently observe the same unrefunded balance. Checking totals with a read query followed by a write in another transaction is insufficient.
 
-Cần phối hợp kiểm tra và giữ hạn mức trong transaction hoặc phép cập nhật có điều kiện, cùng khóa duy nhất cho hiệu lực hoàn. Idempotency key giúp nhận ra retry của cùng hành động; giới hạn hoàn vẫn phải chặn các yêu cầu khác key cố nhận cùng một phần tiền.
+Coordinate checking and reserving limits inside a transaction or conditional update, paired with a unique constraint for each refund effect. Idempotency keys identify retries of the same action; refund limits must still block requests with different keys trying to claim the same money.
 
-Yêu cầu hoàn bị timeout ở nhà cung cấp có thể vẫn thành công. Không giải phóng hạn mức chỉ vì chưa nhận phản hồi; cần trạng thái chưa rõ và quy trình xác minh kết quả.
+A refund request timing out at a provider might still have succeeded. Never release the limit merely because no response arrived; use an unknown state and an outcome verification workflow.
 
-## 10. Đưa phép tính vào luồng backend đáng tin cậy
+## 10. Integrating calculations into a trustworthy backend flow
 
-### 10.1. Client gửi lựa chọn, backend quyết định số tiền
+### 10.1. Client sends selections; backend decides amounts
 
-Payload có thể chứa mã ưu đãi và số lượng mong muốn. Các trường như `discount_total`, `line_discount`, `final_price`, `rate` hoặc `rounding_mode` không được dùng làm nguồn có thẩm quyền chỉ vì đã qua kiểm tra kiểu dữ liệu.
+Payloads can contain promo codes and desired quantities. Fields such as `discount_total`, `line_discount`, `final_price`, `rate`, or `rounding_mode` must never be treated as authoritative merely because they passed type validation.
 
-Backend cần xác minh:
+The backend must verify:
 
-- Đơn và các dòng thuộc quyền của actor trong tenant hiện tại.
-- Giá, loại sản phẩm, số lượng và điều kiện hàng được giảm.
-- Mã còn hiệu lực, đúng đối tượng và không vượt lượt hoặc ngân sách.
-- Nội dung tính khớp bước phê duyệt hoặc báo giá đã chấp nhận.
+- The order and lines belong to the actor within the current tenant.
+- Prices, product categories, quantities, and discount eligibility.
+- Coupon validity, target eligibility, and usage or budget limits.
+- Calculation contents match the accepted approval or quote.
 
-UUID khó đoán không thay thế kiểm tra quyền đối với coupon, đơn và tài khoản.
+Unpredictable UUIDs do not replace authorization checks on coupons, orders, and accounts.
 
-### 10.2. Transaction bảo vệ trạng thái và quota
+### 10.2. Transactions protect state and quotas
 
-Một luồng xác nhận đơn có thể tổ chức như sau; đây là mô hình điều khiển, không phải SQL chạy trực tiếp:
+An order confirmation flow can be structured as follows; this is a control model, not executable SQL:
 
 ```text
 BEGIN
-  Nhận diện yêu cầu theo khóa idempotency và nội dung nghiệp vụ.
-  Khóa hoặc kiểm soát phiên bản giỏ và các tài nguyên cần thiết.
-  Xác minh quyền, trạng thái và điều kiện mã từ dữ liệu backend.
-  Tính cơ sở, tổng giảm, trần và phân bổ theo chính sách đã chọn.
-  Giữ hoặc tiêu hao quota trong cùng cơ chế nhất quán.
-  Lưu đơn cùng snapshot tiền và phân bổ cuối.
-  Ghi audit, bản ghi sử dụng mã và outbox nếu cần.
+  Identify request by idempotency key and business payload.
+  Lock or version-check the cart and required resources.
+  Verify permissions, state, and coupon eligibility from backend data.
+  Compute base, total discount, caps, and allocation under chosen policy.
+  Reserve or consume quota under the same consistency mechanism.
+  Persist order with monetary snapshot and final allocations.
+  Write audit, coupon redemption record, and outbox if needed.
 COMMIT
 ```
 
-Tài nguyên dùng chung như lượt theo khách hàng và ngân sách chiến dịch phải được cập nhật an toàn khi có cạnh tranh. Cần thứ tự khóa ổn định hoặc cơ chế cập nhật có điều kiện; một phép tính làm tròn đúng không tự ngăn hai đơn cùng tiêu khoản ngân sách còn lại.
+Shared resources such as per-customer redemptions and campaign budgets must be updated safely under contention. Use consistent lock ordering or conditional updates; accurate rounding alone does not stop two concurrent orders from spending the same remaining budget.
 
-Nếu thanh toán nằm ở dịch vụ ngoài, transaction nội bộ không bao trùm cuộc gọi đó. Cần định nghĩa giữ chỗ, xác nhận, hủy và giải phóng ưu đãi khi biết kết quả, tránh hai lần áp mã do retry hoặc giải phóng quá sớm.
+When payment runs on an external service, local transactions do not span that call. Define reservation, confirmation, cancellation, and promo release upon known outcomes to prevent double coupon application on retry or premature release.
 
-### 10.3. Dữ liệu cần lưu để không tính lại sai
+### 10.3. Data to persist so recalculation never goes wrong
 
-Một snapshot có thể bao gồm:
+A snapshot can include:
 
-| Cấp dữ liệu | Trường quan trọng |
+| Data level | Key fields |
 |---|---|
-| Đơn hoặc lần tính | Tiền tệ, đơn vị, tổng cơ sở đủ điều kiện, tổng giảm, số phải trả liên quan |
-| Chính sách | Mã/chiến dịch, phiên bản, tỷ lệ, trần, ngưỡng và thứ tự |
-| Làm tròn | Phạm vi, chế độ, bước tiền và phiên bản thuật toán phân bổ |
-| Dòng | Khóa ổn định, cơ sở, khoản giảm phân bổ, phần phải trả và số lượng |
-| Quyền và hiệu lực | Người yêu cầu, phê duyệt nếu có, lượt dùng, movement và idempotency liên quan |
+| Order or calculation | Currency, unit, total eligible base, total discount, related payable |
+| Policy | Code/campaign, version, rate, cap, threshold, and order |
+| Rounding | Scope, mode, currency step, and allocation algorithm version |
+| Line | Stable key, base, allocated discount, payable portion, and quantity |
+| Permissions and effects | Requester, approval if any, redemption count, movement, and related idempotency |
 
-Không chỉ lưu chuỗi “giảm 10%” hoặc một tham chiếu đến chính sách có thể bị sửa. Cần đủ bằng chứng để tái dựng kết quả tại thời điểm chốt đơn.
+Do not store only a string like "10% off" or a reference to a mutable policy. Keep enough evidence to reconstruct results at order finalization time.
 
-## 11. Cơ sở dữ liệu và audit hỗ trợ invariant
+## 11. Database and audits supporting invariants
 
-### 11.1. Ràng buộc cục bộ và ràng buộc tổng
+### 11.1. Local constraints and aggregate constraints
 
-Với số nguyên đơn vị nhỏ nhất, có thể bảo vệ các điều kiện cục bộ như:
+With integer minor units, enforce local invariants such as:
 
 ```text
 eligible_minor >= 0
@@ -497,99 +497,99 @@ discount_minor <= eligible_minor
 payable_minor = eligible_minor - discount_minor
 ```
 
-Các điều kiện tổng như `Σ line_discount = order_discount` không được bảo vệ chỉ bằng `CHECK` thông thường trên một dòng riêng lẻ. Cần luồng ghi được giới hạn, kiểm tra trong transaction hoặc cơ chế database phù hợp với mô hình dữ liệu.
+Aggregate constraints like `Σ line_discount = order_discount` are not enforced by simple per-row `CHECK` constraints alone. Use constrained write paths, in-transaction validation, or database mechanisms suited to the data model.
 
-Constraint duy nhất cho lượt áp dụng hoặc hiệu lực tiền phải có đúng phạm vi tenant, chương trình và đối tượng nghiệp vụ. Không chỉ kiểm tra “chưa có” trong Java trước một lệnh `INSERT` không có chống trùng tại nơi lưu.
+Unique constraints for coupon redemptions or monetary effects must scope accurately to tenant, program, and business object. Never merely check "not exists" in Java prior to an `INSERT` lacking storage-level uniqueness.
 
-Kiểu decimal có scale cố định có thể làm tròn đầu vào trước khi lưu tùy hệ quản trị. Không để database tự sửa giá trị không hợp lệ rồi dùng dữ liệu đã sửa làm bằng chứng rằng request ban đầu hợp lệ.
+Fixed-scale decimal columns may round inputs upon insertion depending on the database engine. Never let the database quietly fix invalid inputs and then treat stored data as proof the original request was valid.
 
-### 11.2. Audit giải thích được chênh lệch
+### 11.2. Audits that explain discrepancies
 
-Audit nên cho biết cơ sở nào được giảm, số thô hoặc bằng chứng phép tính, tổng cuối, trần, cách phân bổ và phiên bản chính sách. Khi có chênh một đơn vị giữa hai dòng, có thể giải thích đó là phân bổ phần dư theo quy tắc, thay vì nghi ngờ mất tiền.
+Audits should reveal which base was discounted, raw figures or calculation evidence, final total, caps, allocation method, and policy version. When two lines differ by one unit, audits explain it as rule-based remainder allocation rather than suspecting lost money.
 
-Ghi audit bắt buộc cùng transaction với việc chốt số tiền và sử dụng mã trong phạm vi database. Nếu phát thông điệp sau commit, dùng cơ chế như outbox cùng consumer chống trùng phù hợp.
+Write mandatory audits in the same database transaction as finalizing amounts and redeeming codes. When publishing messages post-commit, use patterns like an outbox with proper deduplicating consumers.
 
-Không đưa bí mật của mã nội bộ, token thanh toán hoặc dữ liệu cá nhân không cần thiết vào log. Mã có quyền lợi cao cần được bảo vệ về truy cập; biết mã không tự chứng minh quyền sử dụng.
+Do not log internal promo secrets, payment tokens, or unnecessary personal data. High-value codes require access controls; knowing a code does not prove entitlement to use it.
 
-### 11.3. Đối soát số tiền đã lưu
+### 11.3. Reconciling stored amounts
 
-Các kiểm tra định kỳ có thể tìm:
+Periodic checks can look for:
 
-- Tổng giảm theo dòng không khớp tổng giảm đơn.
-- Khoản giảm vượt cơ sở hoặc trần đã lưu.
-- Số phải trả không khớp các thành phần theo chính sách.
-- Nhiều bản ghi tiêu lượt cho cùng một hiệu lực được phép duy nhất.
-- Tổng hoàn vượt phần thực trả hoặc hạn mức chính sách.
-- Đơn dùng phân bổ không tương ứng với phiên bản thuật toán được lưu.
+- Line discount sums mismatching order discount totals.
+- Discounts exceeding persisted bases or caps.
+- Payable amounts mismatching policy-defined components.
+- Multiple redemption records for a single allowed effect.
+- Total refunds exceeding net paid amounts or policy limits.
+- Orders using allocations inconsistent with the stored algorithm version.
 
-Đối soát giúp phát hiện dữ liệu lịch sử và đường ghi bỏ sót, nhưng không thay thế kiểm soát ngăn vi phạm ở thời điểm xác nhận.
+Reconciliation catches historical data issues and bypassed write paths, but never replaces preventive controls at confirmation time.
 
-## 12. Kiểm thử các tình huống tấn công logic
+## 12. Testing logic attack scenarios
 
-### 12.1. Ma trận số học và chính sách
+### 12.1. Arithmetic and policy matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Ba dòng 335, giảm 10% theo tổng | Tổng giảm 101; phân bổ giữ đúng tổng |
-| Khoản giảm thô ngay dưới, đúng và trên nửa đơn vị | Kết quả theo đúng chế độ, không theo mặc định thư viện |
-| Một cơ sở rất nhỏ, giảm 50% hoặc 100% | Không làm tròn hai đại lượng bù độc lập; không tạo số âm |
-| Tổng giảm vượt trần | Dùng tổng sau trần để phân bổ |
-| Tỷ lệ âm hoặc trên miền cho phép | Từ chối cấu hình hoặc yêu cầu sai |
-| Dòng không đủ điều kiện | Không được đưa vào cơ sở hoặc nhận phân bổ trái chính sách |
-| Cơ sở bằng 0, danh sách rỗng hoặc dòng bằng 0 | Không chia cho 0 và không tạo giảm từ cơ sở rỗng |
-| Tích trung gian rất lớn | Không tràn số hoặc mất chính xác |
-| Đổi thứ tự dòng nhưng giữ khóa và nội dung | Cùng phân bổ theo khóa ổn định |
-| Khóa dòng trùng | Bị từ chối thay vì ghi đè phân bổ |
-| Cộng dồn hai mã | Đúng thứ tự, cơ sở và trần từng bước |
-| Đơn sát ngưỡng tối thiểu | Xét đúng thành phần và thời điểm quy định |
+| Three 335 lines, 10% order-total discount | Total discount 101; allocation preserves exact total |
+| Raw discount just below, at, and just above half a unit | Outcome matches exact mode, not library defaults |
+| Very small base, 50% or 100% discount | Complementary quantities never rounded independently; no negatives |
+| Total discount exceeds cap | Capped total used for allocation |
+| Negative rate or rate above allowed domain | Faulty configuration or request rejected |
+| Ineligible line | Excluded from base and receives no unauthorized allocation |
+| Zero base, empty list, or zero-value line | No division by zero and no discount generated from empty base |
+| Very large intermediate product | No overflow or precision loss |
+| Reorder lines while preserving keys and content | Identical allocation by stable key |
+| Duplicate line key | Rejected rather than overwriting allocation |
+| Stacking two codes | Exact order, base, and cap at each step |
+| Order near minimum threshold | Evaluates exact specified component and timing |
 
-### 12.2. Ma trận lạm dụng và đồng thời
+### 12.2. Abuse and concurrency matrix
 
-| Cách thao tác | Invariant cần giữ |
+| Manipulation | Invariant to preserve |
 |---|---|
-| Tách một dòng số lượng lớn thành nhiều dòng nhỏ | Tổng giảm không đổi nếu các hàng tương đương theo chính sách tổng đơn |
-| Tách thành nhiều đơn | Trần hoặc lượt dùng theo người/kỳ vẫn được kiểm soát nếu chính sách có giới hạn đó |
-| Sửa tỷ lệ, trần hoặc `final_price` trong JSON | Backend không dùng dữ liệu client làm giá trị có thẩm quyền |
-| Dùng mã của người khác hoặc tenant khác | Bị kiểm tra quyền và phạm vi |
-| Đổi giỏ sau bước duyệt | Không thực thi bản tính không còn khớp nội dung đã duyệt |
-| Retry sau commit nhưng trước phản hồi | Không tiêu lượt hoặc áp hiệu lực tiền lần hai |
-| Hai đơn đồng thời dùng lượt cuối | Không cùng vượt giới hạn lượt |
-| Hai yêu cầu hoàn cùng phần tiền | Không hoàn quá khoản được phép |
-| Hoàn từng dòng nhiều lần | Tổng hoàn theo phân bổ gốc, không cộng thêm phần dư |
-| Timeout khi thanh toán hoặc hoàn | Không giải phóng quyền lợi hoặc hạn mức khi kết quả còn có thể thành công |
+| Split one high-quantity line into many small lines | Total discount unchanged if items are equivalent under order-total policy |
+| Split into multiple orders | Per-user/period caps or redemption counts still enforced if policy defines them |
+| Modify rate, cap, or `final_price` in JSON | Backend never uses client fields as authoritative |
+| Use another person's or another tenant's code | Blocked by permission and scope checks |
+| Modify cart after approval step | Calculation no longer matching approved content never executes |
+| Retry after commit before response | Never consumes quota or applies monetary effect twice |
+| Two concurrent orders claiming the last redemption | Both cannot exceed redemption limit |
+| Two refund requests targeting the same money | Never refunds more than allowed |
+| Multiple per-line refunds | Total refunded follows original allocation without adding extra remainders |
+| Timeout during payment or refund | Entitlement or limit not released while outcome could still succeed |
 
-Với cuộc đua, dùng hai kết nối và điểm đồng bộ rõ ràng để điều khiển thứ tự đọc, giữ chỗ và commit. Chỉ kiểm thử tuần tự không phát hiện được lỗi cùng đọc một ngân sách còn lại.
+For race conditions, use two connections and explicit synchronization points to control read, reservation, and commit order. Sequential testing alone cannot uncover shared-budget read races.
 
-### 12.3. Các thuộc tính nên kiểm tra trên nhiều đầu vào
+### 12.3. Properties to test across diverse inputs
 
 ```text
-0 <= tổng giảm <= tổng cơ sở
+0 <= total discount <= total base
 
-Tổng phân bổ = tổng giảm
+Sum of allocations = total discount
 
-Mỗi phân bổ nằm trong cơ sở tương ứng
+Each allocation stays within its line base
 
-Tổng còn phải trả = tổng cơ sở - tổng giảm
+Total remaining payable = total base - total discount
 
-Cùng snapshot và cùng chính sách -> cùng kết quả
+Same snapshot and same policy -> same outcome
 
-Đổi thứ tự đầu vào nhưng giữ khóa -> cùng kết quả theo khóa
+Reordered inputs with preserved keys -> same outcome per key
 
-Retry cùng hành động -> cùng hiệu lực nghiệp vụ
+Retrying the same action -> same business effect
 ```
 
-Không khẳng định mọi dòng luôn được giảm đúng tỷ lệ sau làm tròn: chính sách tổng đơn và phân bổ phần dư có thể làm các dòng lệch một đơn vị. Cũng không khẳng định tách thành các đơn độc lập luôn cho tổng giống một đơn nếu chương trình cố ý áp trần riêng theo đơn.
+Do not assert that every line always gets the exact percentage discount after rounding: order-total policies and remainder allocation can make lines differ by one unit. Likewise, do not assert that splitting into independent orders always produces the same total as one order if the program intentionally applies per-order caps.
 
-Sau kiểm thử, kiểm tra đơn, dòng, lượt dùng, audit, số đã thu và số đã hoàn. Phản hồi HTTP hoặc tổng hiển thị khớp chưa chứng minh mọi hiệu lực bên dưới nhất quán.
+After tests run, inspect orders, lines, redemption counts, audits, collected amounts, and refunded amounts. Matching HTTP responses or displayed totals alone do not prove underlying side effects are consistent.
 
-## 13. Những quyết định cần chốt khi triển khai
+## 13. Decisions to finalize upon implementation
 
-- Giảm trên cơ sở nào và làm tròn tại phạm vi nào?
-- Đại lượng có thẩm quyền là tổng giảm hay tổng phải trả, và đại lượng còn lại được suy ra thế nào?
-- Trần, lượt dùng và ngân sách thuộc đơn, người dùng hay chiến dịch?
-- Phân bổ phần dư dựa trên khóa ổn định nào, có bị client thao túng không?
-- Thứ tự cộng dồn, ngưỡng tối thiểu và phiên bản chính sách được giữ ra sao?
-- Hoàn từng phần có dùng phân bổ gốc và giới hạn còn lại an toàn khi chạy đồng thời không?
-- Backend, database, audit và nhà cung cấp có cùng hiểu tiền tệ và đơn vị không?
+- On which base is the discount calculated, and at which scope is it rounded?
+- Is the authoritative rounded quantity total discount or total payable, and how is the other derived?
+- Do caps, redemption limits, and budgets belong to the order, user, or campaign?
+- Which stable key drives remainder allocation, and can clients manipulate it?
+- How are stacking order, minimum thresholds, and policy versions preserved?
+- Do partial refunds use original allocations and concurrency-safe remaining limits?
+- Do backend, database, audits, and providers agree on currencies and units?
 
-Một quy tắc giảm giá an toàn cần cho ra số tiền xác định được, giữ đúng tổng và chống được thay đổi cách biểu diễn giao dịch để nhận thêm lợi ích. Khi số giảm, phân bổ, quyền sử dụng và hiệu lực hoàn cùng được bảo vệ, làm tròn trở thành phần có thể kiểm chứng của logic nghiệp vụ.
+A secure discount rule must yield deterministic amounts, preserve totals, and resist changing transaction representation for extra gain. When discounts, allocations, redemption authority, and refund effects are all protected together, rounding becomes a verifiable part of business logic.

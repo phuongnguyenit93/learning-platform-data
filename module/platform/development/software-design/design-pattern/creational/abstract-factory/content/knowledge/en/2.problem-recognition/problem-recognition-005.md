@@ -1,78 +1,78 @@
-# Xác định các chiều biến thiên và phần hành vi cần giữ ổn định
+# Identifying Axes of Variation and Behavior That Must Remain Stable
 
-## 1. Vì sao cần xác định đúng chiều biến thiên trước khi chọn Abstract Factory?
+## 1. Why must axes of variation be identified accurately before choosing Abstract Factory?
 
-Một vấn đề phổ biến trong thiết kế phần mềm là nhiều đoạn mã cùng thay đổi khi xuất hiện một biến thể mới. Ví dụ, một ứng dụng có màn hình hồ sơ chạy theo hai kiểu giao diện:
+A common problem in software design is multiple code locations changing together whenever a new variant appears. For example, an application has a profile screen that runs under two UI modes:
 
-- **Desktop:** nút bấm và ô nhập liệu tối ưu cho chuột, bàn phím.
-- **Touch:** nút bấm và ô nhập liệu phù hợp với màn hình cảm ứng.
+- **Desktop:** buttons and text fields optimized for mouse and keyboard.
+- **Touch:** buttons and text fields suited for touchscreens.
 
-Màn hình cần hai vai trò sản phẩm: `Button` và `TextField`. Nếu ở nhiều nơi client tự viết `if (device == DESKTOP)` để tạo từng widget, việc thêm một kiểu giao diện mới có thể buộc sửa các đoạn điều kiện lặp lại và tạo nguy cơ ghép nhầm các widget thuộc những kiểu khác nhau.
+The screen needs two product roles: `Button` and `TextField`. If clients write `if (device == DESKTOP)` in multiple places to create each widget, adding a new UI mode can force editing duplicated conditionals and create the risk of pairing widgets from different modes.
 
-Mẫu thiết kế **Abstract Factory** giải quyết tốt vấn đề này khi những sản phẩm có liên quan phải được **chọn theo cùng một họ**. Tuy nhiên, không phải sự thay đổi nào cũng cần trở thành một concrete factory mới. Nội dung nhập, nhãn nút, ngôn ngữ hiển thị hay một giá trị cấu hình có thể thay đổi độc lập với họ widget.
+The **Abstract Factory** design pattern solves this well when related products must be **selected from the same family**. However, not every change needs to become a new concrete factory. Input text, button labels, display language, or a configuration value can vary independently of the widget family.
 
-Để nhận diện đúng bài toán, hãy trả lời hai câu hỏi:
+To recognize the problem accurately, answer two questions:
 
-1. **Phần nào thay đổi cùng nhau?** Đó là các *chiều biến thiên* (axes of variation) và những quyết định cấu hình liên quan.
-2. **Phần nào nên tiếp tục hoạt động theo cùng một hợp đồng dù biến thể thay đổi?** Đó là *hành vi ổn định* mà client nên phụ thuộc vào.
+1. **What changes together?** Those are the *axes of variation* and related configuration decisions.
+2. **What should keep working under the same contract even when variants change?** That is the *stable behavior* clients should depend on.
 
-Không tìm được ranh giới này sẽ dẫn tới hai cực đoan: client gắn chặt với các lớp cụ thể, hoặc hệ thống tạo quá nhiều interface và factory cho những khác biệt vốn chỉ cần truyền tham số.
+Failing to find this boundary leads to two extremes: clients tightly coupled to concrete classes, or a system creating too many interfaces and factories for differences that only needed parameters.
 
-## 2. Phân biệt vai trò sản phẩm, họ sản phẩm và chiều biến thiên
+## 2. Distinguishing product roles, product families, and axes of variation
 
-### 2.1. Vai trò sản phẩm là *loại năng lực* client cần
+### 2.1. A product role is the *type of capability* the client needs
 
-Trong màn hình hồ sơ, client cần:
+In the profile screen, the client needs:
 
-- `Button`: biểu diễn hành động lưu.
-- `TextField`: biểu diễn ô nhập tên.
+- `Button`: represents the save action.
+- `TextField`: represents the name input field.
 
-Hai vai trò này có thể được công bố qua các interface Java. Chúng mô tả *client cần làm gì với sản phẩm*, chưa quyết định sản phẩm đó trông ra sao hoặc được xây dựng bằng lớp nào.
+These two roles can be exposed via Java interfaces. They describe *what the client needs to do with the product*, without deciding how the product looks or which class builds it.
 
-### 2.2. Họ sản phẩm là *một bộ triển khai cùng biến thể*
+### 2.2. A product family is *a set of implementations of the same variant*
 
-Mỗi họ có triển khai tương ứng cho các vai trò:
+Each family has corresponding implementations for the roles:
 
-| Họ giao diện | `Button` | `TextField` |
+| UI family | `Button` | `TextField` |
 | --- | --- | --- |
 | Desktop | `DesktopButton` | `DesktopTextField` |
 | Touch | `TouchButton` | `TouchTextField` |
 
-Đọc bảng theo **hàng**: một hàng là **một họ sản phẩm** có các thành phần được thiết kế để phối hợp. Đọc theo **cột**: một cột là **một vai trò sản phẩm** mà mỗi họ phải cung cấp.
+Reading the table by **row**: one row is **a product family** whose components are designed to work together. Reading by **column**: one column is **a product role** that every family must provide.
 
-Như vậy, thêm **họ Kiosk** thường cần thêm `KioskButton`, `KioskTextField` và `KioskFactory`; còn thêm **vai trò Checkbox** đòi thay đổi hợp đồng factory và tất cả họ hiện có. Hai kiểu thay đổi này không giống nhau.
+Thus, adding the **Kiosk family** typically requires adding `KioskButton`, `KioskTextField`, and `KioskFactory`; whereas adding the **Checkbox role** requires changing the factory contract and all existing families. These two kinds of changes are not the same.
 
-### 2.3. Một hệ thống còn có nhiều chiều biến thiên khác
+### 2.3. A system also has other axes of variation
 
-| Chiều biến thiên | Ví dụ | Có nhất thiết là một họ Abstract Factory? |
+| Axis of variation | Example | Must it be an Abstract Factory family? |
 | --- | --- | --- |
-| **Kiểu môi trường giao diện** | Desktop, Touch | **Có thể**, khi nhiều vai trò widget phải chuyển đồng bộ |
-| **Vai trò sản phẩm** | Button, TextField, Checkbox | Đây là *tập năng lực cần được factory cung cấp*, không phải mỗi vai trò là một họ |
-| **Ngôn ngữ hiển thị** | Tiếng Việt, tiếng Anh | Thường là dữ liệu bản địa hóa; không cần tạo lại cả họ widget |
-| **Nội dung màn hình** | Tên, mô tả, nhãn nút | Thường chỉ là dữ liệu truyền cho sản phẩm |
-| **Giao diện màu sắc** | Sáng, tối | Có thể là cấu hình dùng chung; chỉ tách thành họ nếu sự khác biệt đòi bộ triển khai tương thích riêng |
-| **Chính sách nghiệp vụ** | Quy tắc kiểm tra tên, quyền sửa hồ sơ | Thường thuộc service/strategy nghiệp vụ, độc lập với lựa chọn widget |
-| **Vòng đời tài nguyên** | Tạo mới, thuê từ pool, dùng chung | Là chính sách tạo và sở hữu tài nguyên; cần định nghĩa riêng theo ngữ cảnh |
+| **UI environment mode** | Desktop, Touch | **Possibly**, when multiple widget roles must switch together |
+| **Product role** | Button, TextField, Checkbox | This is the *set of capabilities the factory provides*, not one family per role |
+| **Display language** | Vietnamese, English | Usually localization data; no need to recreate the whole widget family |
+| **Screen content** | Name, description, button label | Usually just data passed to products |
+| **Color scheme** | Light, dark | Can be shared configuration; split into families only if differences demand separate compatible implementations |
+| **Business policy** | Name validation rules, profile edit permissions | Usually belongs to domain service/strategy, independent of widget choice |
+| **Resource lifecycle** | Create new, borrow from pool, shared instance | A resource creation and ownership policy; define separately by context |
 
-Không nên gom mọi chiều biến thiên vào cùng một enum như `DESKTOP_VI_DARK`, `DESKTOP_EN_DARK`, `TOUCH_VI_LIGHT` nếu các chiều này có thể phối hợp độc lập. Làm vậy dễ dẫn tới số lượng concrete factory tăng theo tích các lựa chọn.
+Do not collapse every axis of variation into a single enum like `DESKTOP_VI_DARK`, `DESKTOP_EN_DARK`, `TOUCH_VI_LIGHT` when those axes can combine independently. Doing so easily causes the number of concrete factories to grow as the product of the options.
 
-Ví dụ có 2 môi trường, 2 ngôn ngữ và 2 chế độ màu sẽ có **8 tổ hợp**, nhưng chưa chắc cần 8 factory. Nếu chỉ môi trường quyết định họ widget, có thể giữ **2 concrete factory**, đồng thời truyền ngôn ngữ và màu qua cơ chế cấu hình thích hợp.
+For example, 2 environments, 2 languages, and 2 color modes produce **8 combinations**, yet 8 factories are rarely needed. If only the environment determines the widget family, you can keep **2 concrete factories** while passing language and color through an appropriate configuration mechanism.
 
-## 3. Hành vi nào cần giữ ổn định?
+## 3. Which behaviors need to remain stable?
 
-“Ổn định” **không có nghĩa mã nguồn không bao giờ thay đổi**. Nó có nghĩa những hành vi client dựa vào có thể được mô tả bằng **hợp đồng chung**, để thay một họ sản phẩm không buộc phải viết lại quy trình sử dụng.
+"Stable" **does not mean source code never changes**. It means the behaviors clients rely on can be expressed as **a shared contract**, so swapping a product family does not force rewriting usage workflows.
 
-Đối với màn hình hồ sơ, ví dụ:
+For the profile screen, for example:
 
-| Phần cần ổn định | Phần được phép biến thiên |
+| Part that must stay stable | Part allowed to vary |
 | --- | --- |
-| Màn hình cần tạo ô nhập tên và nút lưu | Concrete class của ô nhập và nút |
-| Màn hình yêu cầu vẽ ô nhập với placeholder | Hình dáng, kích thước hoặc quy tắc hiển thị phù hợp nền tảng |
-| Màn hình yêu cầu vẽ nút với nhãn đã cho | Cách widget thể hiện nhãn và điều khiển tương tác |
-| Luồng nghiệp vụ: nhập dữ liệu → kiểm tra → lưu | Kiểu hiển thị Desktop/Touch của các thành phần |
-| Các thành phần trong cùng màn hình phải phù hợp với một biến thể giao diện | Factory được chọn khi mở màn hình |
+| The screen needs to create a name field and a save button | Concrete classes of the input field and button |
+| The screen asks to render an input field with a placeholder | Shape, size, or platform-appropriate rendering rules |
+| The screen asks to render a button with a given label | How the widget displays the label and handles interaction |
+| Business flow: enter data → validate → save | Desktop/Touch rendering style of the components |
+| Components on the same screen must match one UI variant | The factory selected when opening the screen |
 
-Một hợp đồng giao diện có thể khai báo:
+A UI contract can be declared as:
 
 ```java
 interface Button {
@@ -89,15 +89,15 @@ interface UIFactory {
 }
 ```
 
-`Button` và `TextField` quy định *hành vi sử dụng sau khi tạo*; `UIFactory` quy định *những vai trò client có thể yêu cầu*. `DesktopFactory` và `TouchFactory` khác nhau ở cách cung cấp concrete product, trong khi client vẫn gọi cùng các phương thức.
+`Button` and `TextField` specify *usage behavior after creation*; `UIFactory` specifies *which roles clients can request*. `DesktopFactory` and `TouchFactory` differ in how they supply concrete products, while the client keeps calling the same methods.
 
-**Cần phân biệt ổn định về kiểu với ổn định về ý nghĩa.** Hai widget đều triển khai `render(String)` mới chỉ cho thấy chúng thỏa mãn chữ ký phương thức. Nếu một implementation bỏ qua nhãn, trả sai nội dung, cần quyền khác thường hoặc không tương thích với widget còn lại, hợp đồng hành vi vẫn có thể bị vi phạm. Tính nhất quán phải được xác nhận qua đặc tả và kiểm thử, không tự xuất hiện chỉ vì có interface.
+**Distinguish type stability from semantic stability.** Two widgets implementing `render(String)` only shows they satisfy the method signature. If one implementation ignores the label, returns incorrect content, requires unusual permissions, or is incompatible with the other widget, the behavioral contract can still be broken. Consistency must be verified through specifications and tests; it does not appear automatically just because interfaces exist.
 
-## 4. Dùng dấu hiệu thay đổi thực tế để tìm chiều biến thiên
+## 4. Using real change signals to find axes of variation
 
-Một cách hữu ích là phân tích những yêu cầu thay đổi gần giống nhau và hỏi **“khi yêu cầu này đến, những vị trí nào thường phải sửa cùng lúc?”**
+A useful technique is analyzing similar change requests and asking **"when this request arrives, which places usually have to change together?"**
 
-### Dấu hiệu 1: các nhánh điều kiện lặp lại cho nhiều vai trò
+### Signal 1: repeated conditional branches across multiple roles
 
 ```java
 Button button = isTouch
@@ -109,98 +109,98 @@ TextField field = isTouch
         : new DesktopTextField();
 ```
 
-Khi `isTouch` phải được xét ở nhiều nơi cho các vai trò có liên quan, “kiểu môi trường” là ứng viên rõ ràng cho **chiều lựa chọn họ**. Nếu thêm `Kiosk`, mọi nhánh loại này có thể phải mở rộng.
+When `isTouch` must be checked in many places for related roles, "environment mode" is an obvious candidate for **the family selection axis**. If `Kiosk` is added, every branch like this may have to expand.
 
-### Dấu hiệu 2: những sản phẩm được tạo có ràng buộc cùng biến thể
+### Signal 2: created products share a same-variant constraint
 
-Nếu `TouchButton` chỉ được thiết kế để phối hợp với `TouchTextField`, việc tạo chúng qua các nguồn độc lập có thể dẫn đến trộn họ. Một concrete factory cho mỗi môi trường tập trung quyết định lựa chọn sản phẩm và làm giảm đường khởi tạo sai.
+If `TouchButton` is designed only to work with `TouchTextField`, creating them from independent sources can lead to mixing families. A concrete factory per environment centralizes product selection decisions and reduces incorrect instantiation paths.
 
-Tuy nhiên, **cùng một factory không tự chứng minh các sản phẩm tương thích**. Concrete factory phải triển khai đúng ánh xạ, đồng thời client phải dùng một lựa chọn họ ổn định cho bộ sản phẩm cần kết hợp.
+However, **using the same factory does not automatically prove products are compatible**. The concrete factory must implement the mapping properly, and the client must use a single stable family choice for the product group being combined.
 
-### Dấu hiệu 3: hành vi client gần như không đổi giữa các biến thể
+### Signal 3: client behavior is nearly identical across variants
 
-Nếu cả Desktop và Touch đều cần hiển thị tên trường rồi nút lưu, thuật toán của màn hình không cần phụ thuộc vào từng concrete product. Đây là tín hiệu nên **giữ quy trình trong client và đẩy phần tạo widget sang factory**.
+If both Desktop and Touch need to display the name field and then the save button, the screen's algorithm does not need to depend on individual concrete products. This is a sign to **keep the workflow in the client and push widget creation into the factory**.
 
-Ngược lại, nếu hai chế độ có workflow nghiệp vụ hoàn toàn khác nhau, chỉ dùng Abstract Factory cho widget không loại bỏ được sự khác nhau của workflow. Có thể còn cần Strategy hoặc các application service riêng.
+Conversely, if two modes have completely different business workflows, using Abstract Factory only for widgets does not eliminate workflow differences. Strategy or separate application services may also be needed.
 
-### Dấu hiệu 4: thông tin thay đổi chỉ là giá trị đầu vào
+### Signal 4: changing information is only an input value
 
-Việc đổi `"Lưu"` thành `"Save"` không đòi tạo `EnglishButton` và `VietnameseButton` nếu cách hiển thị nút không đổi về mặt hợp đồng. Khi đó, giải pháp thường chỉ cần truyền chuỗi được bản địa hóa:
+Changing `"Save"` to `"Lưu"` does not require creating `EnglishButton` and `VietnameseButton` if the button's rendering contract does not change. In that case, passing the localized string usually suffices:
 
 ```java
 button.render(labels.save);
 ```
 
-**Câu hỏi chẩn đoán:** Sự khác biệt có làm thay *loại triển khai và tập sản phẩm cần phối hợp*, hay chỉ thay *giá trị mà cùng một triển khai xử lý*?
+**Diagnostic question:** Does the difference change *the implementation type and set of coordinated products*, or only *the data processed by the same implementation*?
 
-## 5. Quy trình xác định ranh giới biến thiên và ổn định
+## 5. Process for defining variation and stability boundaries
 
-### Bước 1 — Mô tả công việc của client mà không nhắc lớp cụ thể
+### Step 1 — Describe the client's job without mentioning concrete classes
 
-Ví dụ: “Màn hình hồ sơ hiển thị tiêu đề, ô nhập tên và nút lưu theo môi trường đang chọn”. Tránh bắt đầu bằng câu “Màn hình phải dùng `DesktopButton`”; đó đã là quyết định triển khai.
+For example: "The profile screen displays a title, a name input field, and a save button for the active environment." Avoid starting with "The screen must use `DesktopButton`"; that is already an implementation decision.
 
-### Bước 2 — Liệt kê các vai trò sản phẩm thực sự cần
+### Step 2 — List the product roles actually needed
 
-Xác định `Button`, `TextField` và các hành vi mà client sử dụng. Đừng thêm vai trò chỉ vì một thư viện đang có nhiều lớp; phạm vi hợp đồng nên xuất phát từ nhu cầu client.
+Identify `Button`, `TextField`, and the behaviors the client uses. Do not add roles just because a library happens to have many classes; contract scope should come from client needs.
 
-### Bước 3 — Lập ma trận vai trò × họ
+### Step 3 — Build the role × family matrix
 
-Đặt từng vai trò ở cột và mỗi biến thể ở một hàng. Kiểm tra:
+Place each role in a column and each variant in a row. Check:
 
-- Mỗi họ có cung cấp đủ các vai trò bắt buộc không?
-- Các sản phẩm trong cùng một hàng có được thiết kế dùng cùng nhau không?
-- Một vai trò có phải trả về `null` hoặc ném `UnsupportedOperationException` cho một họ không? Nếu có, có thể các họ không chia sẻ cùng một hợp đồng thật sự.
+- Does each family supply all required roles?
+- Are products in the same row designed to be used together?
+- Does any role have to return `null` or throw `UnsupportedOperationException` for a family? If so, the families may not genuinely share the same contract.
 
-### Bước 4 — Tách những chiều độc lập
+### Step 4 — Separate independent axes
 
-Đánh dấu các giá trị có thể đổi mà không cần thay cả họ sản phẩm: ngôn ngữ, nội dung, màu nhấn, dữ liệu người dùng, quy tắc validation. Chọn cách truyền hoặc quản lý chúng riêng, trừ khi có bằng chứng chúng chi phối cả bộ concrete product.
+Mark values that can change without swapping the entire product family: language, text content, accent color, user data, validation rules. Choose to pass or manage them separately unless there is evidence they govern the entire set of concrete products.
 
-### Bước 5 — Xác định các bất biến cần giữ
+### Step 5 — Define the invariants to preserve
 
-Ví dụ:
+For example:
 
-- Client luôn gọi qua `Button`/`TextField`, không phụ thuộc vào constructor cụ thể.
-- Tất cả widget của một màn hình được tạo theo cùng lựa chọn họ.
-- Các giá trị nhãn/placeholder được chuyển đúng ý nghĩa đến widget.
-- Việc thay họ giao diện không làm thay logic kiểm tra và lưu hồ sơ.
-- Các sản phẩm đáp ứng hợp đồng tương tác, vòng đời và khả năng phối hợp đã định.
+- The client always calls through `Button`/`TextField`, without depending on concrete constructors.
+- All widgets on one screen are created from the same family selection.
+- Label/placeholder values are passed meaningfully to widgets.
+- Changing the UI family does not change profile validation and persistence logic.
+- Products satisfy defined interaction, lifecycle, and interoperability contracts.
 
-### Bước 6 — Đặt điểm lựa chọn factory
+### Step 6 — Place the factory selection point
 
-Mã khởi động hoặc composition root chọn `DesktopFactory` hay `TouchFactory` và cung cấp cho màn hình qua `UIFactory`. Màn hình giữ factory đã chọn cho toàn bộ nhóm widget cần tạo.
+Startup code or the composition root picks `DesktopFactory` or `TouchFactory` and supplies it to the screen as `UIFactory`. The screen retains the chosen factory for the whole group of widgets it needs to create.
 
-### Bước 7 — Thử các kịch bản thay đổi
+### Step 7 — Test change scenarios
 
-Hãy mô phỏng: thêm họ `Kiosk`, thêm vai trò `Checkbox`, đổi tiếng Việt sang tiếng Anh, thêm chủ đề tối. Nếu mỗi thay đổi làm đúng nhóm lớp dự kiến thay đổi, ranh giới thiết kế có cơ sở. Nếu đổi ngôn ngữ buộc tạo lại toàn bộ factory, rất có thể các chiều đã bị trộn.
+Simulate: adding a `Kiosk` family, adding a `Checkbox` role, switching from Vietnamese to English, adding a dark theme. If each change touches only the expected group of classes, the design boundaries are sound. If changing language forces creating an entire new set of factories, axes were likely conflated.
 
-## 6. Sơ đồ phân định trách nhiệm
+## 6. Responsibility boundary diagram
 
 ```mermaid
 flowchart TD
-    C["Cấu hình môi trường: Desktop / Touch"] --> S["Chọn một UIFactory"]
-    S --> FD["DesktopFactory hoặc TouchFactory"]
+    C["Environment config: Desktop / Touch"] --> S["Select one UIFactory"]
+    S --> FD["DesktopFactory or TouchFactory"]
     FD --> B["createButton()"]
     FD --> T["createTextField()"]
-    B --> P["Màn hình hồ sơ"]
+    B --> P["Profile screen"]
     T --> P
-    L["Nội dung / ngôn ngữ hiển thị"] --> P
-    V["Quy tắc kiểm tra và lưu dữ liệu"] --> P
-    P --> O["Quy trình client ổn định"]
+    L["Display content / language"] --> P
+    V["Validation and persistence rules"] --> P
+    P --> O["Stable client workflow"]
 ```
 
-Trong sơ đồ, **kiểu môi trường** quyết định factory; **ngôn ngữ và nội dung** được cấp cho client như dữ liệu; **quy tắc nghiệp vụ** giữ vai trò riêng. Một trục biến thiên chỉ nên trở thành trục chọn họ khi các sản phẩm cần được thay đồng bộ.
+In the diagram, **environment mode** determines the factory; **language and content** are supplied to the client as data; **business rules** keep their own role. A variation axis should become a family-selection axis only when products must be swapped together.
 
-Nếu màu sắc thay đổi hoàn toàn cách hiện thực nhiều widget và có ràng buộc không thể tách khỏi nền tảng, có thể thiết kế một biến thể họ khác. Nhưng trước hết nên đánh giá liệu đưa màu qua một cấu hình bất biến dùng chung có đủ hay không.
+If color completely changes how multiple widgets are implemented and cannot be separated from the platform, a separate family variant might be designed. First, however, assess whether passing color via a shared immutable configuration is sufficient.
 
-## 7. Ví dụ Java: một trục họ sản phẩm và một trục nội dung độc lập
+## 7. Java example: one product-family axis and one independent content axis
 
-Ví dụ dưới đây sử dụng hai họ `Desktop` và `Touch`. `Texts` chứa nhãn hiển thị theo ngôn ngữ nên không nằm trong `UIFactory`. `ProfileScreen` giữ quy trình xây màn hình giống nhau với mọi họ.
+The example below uses two families, `Desktop` and `Touch`. `Texts` holds localized display labels, so it does not belong inside `UIFactory`. `ProfileScreen` keeps the same screen-building workflow across all families.
 
 ```java
-// Lưu thành VariationAxesDemo.java
+// Save as VariationAxesDemo.java
 public class VariationAxesDemo {
 
-    // Dữ liệu hiển thị có thể thay đổi độc lập với họ widget.
+    // Display data that can vary independently of the widget family.
     static final class Texts {
         final String title;
         final String placeholder;
@@ -213,7 +213,7 @@ public class VariationAxesDemo {
         }
     }
 
-    // AbstractProduct: hành vi mà client cần.
+    // AbstractProduct: behavior the client needs.
     interface Button {
         String render(String label);
     }
@@ -222,13 +222,13 @@ public class VariationAxesDemo {
         String render(String placeholder);
     }
 
-    // AbstractFactory: những vai trò sản phẩm bắt buộc.
+    // AbstractFactory: required product roles.
     interface UIFactory {
         Button createButton();
         TextField createTextField();
     }
 
-    // Hai sản phẩm thuộc họ Desktop.
+    // Two products belonging to the Desktop family.
     static final class DesktopButton implements Button {
         @Override
         public String render(String label) {
@@ -243,7 +243,7 @@ public class VariationAxesDemo {
         }
     }
 
-    // Hai sản phẩm thuộc họ Touch.
+    // Two products belonging to the Touch family.
     static final class TouchButton implements Button {
         @Override
         public String render(String label) {
@@ -258,7 +258,7 @@ public class VariationAxesDemo {
         }
     }
 
-    // ConcreteFactory chọn các sản phẩm thuộc cùng một họ.
+    // ConcreteFactory selects products belonging to the same family.
     static final class DesktopFactory implements UIFactory {
         @Override
         public Button createButton() {
@@ -283,7 +283,7 @@ public class VariationAxesDemo {
         }
     }
 
-    // Client chỉ biết factory và hai vai trò sản phẩm.
+    // Client knows only the factory and the two product roles.
     static final class ProfileScreen {
         private final UIFactory factory;
 
@@ -322,14 +322,14 @@ public class VariationAxesDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac VariationAxesDemo.java
 java VariationAxesDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 === Desktop / VI ===
@@ -346,46 +346,46 @@ Profile
   Desktop button: Save
 ```
 
-### Nhận diện các chiều trong ví dụ
+### Identifying the axes in the example
 
-| Khi thay đổi... | Thành phần thay đổi | Thành phần giữ nguyên |
+| When changing... | What changes | What stays unchanged |
 | --- | --- | --- |
-| Desktop → Touch | Chọn `TouchFactory`, các concrete product được tạo | `ProfileScreen.render()`, `Texts`, các interface |
-| Tiếng Việt → tiếng Anh | Giá trị trong `Texts` | Factory và tập concrete product |
-| Thay placeholder | Trường `Texts.placeholder` | Họ sản phẩm và cách tổ chức client |
-| Thêm họ Kiosk | Thêm các product/factory Kiosk và điểm lựa chọn factory | Phương thức `render()` của client nếu hợp đồng không đổi |
-| Thêm vai trò `Checkbox` bắt buộc | Thêm `Checkbox`, `createCheckbox()` vào hợp đồng và các concrete factory | Mục tiêu chung: client vẫn phụ thuộc vào các trừu tượng |
+| Desktop → Touch | Selected `TouchFactory`, concrete products created | `ProfileScreen.render()`, `Texts`, interfaces |
+| Vietnamese → English | Values inside `Texts` | Factory and set of concrete products |
+| Change placeholder | `Texts.placeholder` field | Product family and client structure |
+| Add Kiosk family | Add Kiosk products/factory and factory selection site | Client's `render()` method if the contract stays unchanged |
+| Add required `Checkbox` role | Add `Checkbox`, `createCheckbox()` to contract and concrete factories | Overall goal: client still depends on abstractions |
 
-Ví dụ trả về chuỗi để minh họa cấu trúc; không phải một UI toolkit thực. Các widget Desktop/Touch ở đây chỉ khác cách mô tả, giúp quan sát dễ dàng trục **họ sản phẩm** và trục **ngôn ngữ** có thể thay đổi độc lập.
+The example returns strings to illustrate structure; it is not a real UI toolkit. The Desktop/Touch widgets here differ only in how they describe themselves, making it easy to observe that the **product family** axis and the **language** axis can vary independently.
 
-Đặc biệt, `desktop.render(vi)` rồi `desktop.render(en)` minh họa cùng một factory có thể phục vụ nhiều ngôn ngữ. Nếu ban đầu thiết kế `VietnameseDesktopFactory` và `EnglishDesktopFactory` chỉ để đổi nhãn, ta đã làm phức tạp hóa việc lựa chọn họ.
+In particular, `desktop.render(vi)` followed by `desktop.render(en)` illustrates that the same factory can serve multiple languages. Had we initially designed `VietnameseDesktopFactory` and `EnglishDesktopFactory` just to swap labels, we would have overcomplicated family selection.
 
-## 8. Kiểm tra bằng ma trận tình huống thay đổi
+## 8. Verifying with a change-scenario matrix
 
-Một ma trận hữu ích là ghép các chiều **thực sự độc lập**, rồi hỏi liệu mỗi tổ hợp có vận hành đúng không:
+A useful matrix pairs axes that are **genuinely independent**, then checks whether each combination behaves properly:
 
-| Họ | Ngôn ngữ | Kỳ vọng |
+| Family | Language | Expectation |
 | --- | --- | --- |
-| Desktop | VI | DesktopButton + DesktopTextField, nhãn tiếng Việt |
-| Desktop | EN | DesktopButton + DesktopTextField, nhãn tiếng Anh |
-| Touch | VI | TouchButton + TouchTextField, nhãn tiếng Việt |
-| Touch | EN | TouchButton + TouchTextField, nhãn tiếng Anh |
+| Desktop | VI | DesktopButton + DesktopTextField, Vietnamese labels |
+| Desktop | EN | DesktopButton + DesktopTextField, English labels |
+| Touch | VI | TouchButton + TouchTextField, Vietnamese labels |
+| Touch | EN | TouchButton + TouchTextField, English labels |
 
-Nếu cả bốn tổ hợp có thể tạo mà không viết `if (language)` trong các concrete factory, các trục được tách tương đối tốt.
+If all four combinations can be produced without writing `if (language)` inside concrete factories, the axes are fairly well separated.
 
-Ngoài việc chạy đúng, cần kiểm tra các **bất biến thiết kế**:
+Beyond running correctly, verify the **design invariants**:
 
-1. Mỗi factory cung cấp đủ các vai trò sản phẩm cần thiết.
-2. Một client dùng một họ tại một thời điểm, tránh ghép widget từ hai nguồn chọn họ khác nhau.
-3. Widget thực hiện cùng ý nghĩa hành vi qua interface, kể cả những trường hợp lỗi, trạng thái và vòng đời quan trọng.
-4. Dữ liệu đầu vào thay đổi không buộc đổi concrete factory một cách không cần thiết.
-5. Thêm một họ mới không yêu cầu sửa luồng nghiệp vụ của client; nếu phải sửa, tìm xem lớp cụ thể có đang bị rò rỉ vào client không.
+1. Every factory supplies all required product roles.
+2. One client uses one family at a time, avoiding pairing widgets from two different family-selection sources.
+3. Widgets uphold the same behavioral semantics through their interfaces, including error cases, states, and important lifecycle behavior.
+4. Changing input data does not unnecessarily force swapping the concrete factory.
+5. Adding a new family does not require editing the client's business flow; if it does, check whether concrete classes are leaking into the client.
 
-**Không phải mọi tổ hợp đều hợp lệ trong mọi miền nghiệp vụ.** Ví dụ, có thể có một widget chuyên biệt chỉ được hỗ trợ ở môi trường nhất định. Nếu một vai trò bắt buộc không thể được mọi họ cung cấp, cần xem lại phạm vi trừu tượng hoặc cách biểu diễn năng lực tùy chọn thay vì ép factory trả `null`.
+**Not every combination is valid in every business domain.** For example, a specialized widget might only be supported in a specific environment. If a required role cannot be provided by every family, revisit the abstraction scope or how optional capabilities are modeled instead of forcing a factory to return `null`.
 
-## 9. Những dấu hiệu thiết kế lệch ranh giới
+## 9. Signs of blurred design boundaries
 
-### 9.1. Một enum khổng lồ gộp mọi trục
+### 9.1. A giant enum merging every axis
 
 ```java
 enum UiVariant {
@@ -396,9 +396,9 @@ enum UiVariant {
 }
 ```
 
-Nếu ngôn ngữ và màu có thể độc lập với loại widget, enum này khiến mỗi lần thêm ngôn ngữ phải xét lại tất cả biến thể giao diện. Hãy ưu tiên mô hình hóa từng chiều bằng đối tượng cấu hình hoặc nguồn dữ liệu riêng; chỉ kết hợp khi có ràng buộc thật.
+If language and color can vary independently of widget type, this enum forces reviewing every UI variant each time a language is added. Prefer modeling each axis with separate configuration objects or data sources; combine them only when a real constraint exists.
 
-### 9.2. Client biết nhiều lớp concrete product
+### 9.2. Clients know multiple concrete product classes
 
 ```java
 if (touch) {
@@ -410,57 +410,57 @@ if (touch) {
 }
 ```
 
-Một nhánh đơn lẻ chưa hẳn là vấn đề lớn. Nhưng khi ánh xạ tương tự xuất hiện lặp lại trong nhiều client và phải giữ đồng bộ, đây là dấu hiệu nên tập trung quyết định họ vào concrete factory.
+A single branch is not necessarily a major issue. Yet when a similar mapping repeats across multiple clients and must stay synchronized, that is a sign to centralize the family decision into concrete factories.
 
-### 9.3. Factory phải biết các quy tắc không thuộc tạo sản phẩm
+### 9.3. Factories have to know rules outside product creation
 
-Nếu `DesktopFactory` bắt đầu xác thực thông tin hồ sơ, lưu dữ liệu người dùng, phân quyền hoặc dịch mọi chuỗi giao diện, factory đang gánh trách nhiệm vượt khỏi việc cung cấp họ widget. Những chức năng đó cần hợp đồng và thành phần phù hợp riêng để có thể thay đổi độc lập.
+If `DesktopFactory` starts validating profile info, saving user data, checking permissions, or translating all UI strings, the factory is taking on responsibilities beyond providing a widget family. Those capabilities need their own contracts and components so they can change independently.
 
-### 9.4. Coi mọi khác biệt nhỏ là một họ mới
+### 9.4. Treating every small difference as a new family
 
-Thay màu nút từ xanh sang tím thường chỉ cần tham số hoặc theme configuration, không nhất thiết tạo `PurpleButtonFactory`. Ngược lại, nếu hai bộ theme có cơ chế vẽ và tài nguyên khác biệt đáng kể, một mô hình factory theo theme có thể hợp lý. Quyết định phải dựa trên **mức độ thay đổi đồng bộ của các product role**, không dựa vào tên gọi của biến thể.
+Changing a button color from blue to purple usually only needs a parameter or theme configuration, not a `PurpleButtonFactory`. Conversely, if two themes have substantially different rendering mechanisms and assets, a theme-based factory model can make sense. Base the decision on **the degree of synchronized change across product roles**, not on variant names.
 
-### 9.5. Tưởng interface bảo đảm tính tương thích hoàn toàn
+### 9.5. Assuming interfaces guarantee full compatibility
 
-Hai concrete product vẫn có thể cùng triển khai interface nhưng khác giao thức, định dạng dữ liệu hoặc quy tắc vòng đời. Abstract Factory giúp gom việc chọn các lớp vào cùng nơi; nó **không tự động kiểm chứng** toàn bộ hợp đồng tương thích. Cần kiểm thử các họ sản phẩm khi tích hợp.
+Two concrete products can implement the same interface yet differ in protocol, data format, or lifecycle rules. Abstract Factory groups class selection into one place; it **does not automatically verify** the entire compatibility contract. Product families must be tested in integration.
 
-## 10. Khi nào Abstract Factory là lựa chọn phù hợp?
+## 10. When is Abstract Factory the right choice?
 
-| Dấu hiệu trong bài toán | Gợi ý quyết định |
+| Signal in the problem | Suggested decision |
 | --- | --- |
-| Nhiều loại sản phẩm cùng phải thay khi đổi môi trường | **Cân nhắc Abstract Factory** |
-| Mỗi môi trường cần một bộ sản phẩm riêng, không nên trộn | **Cân nhắc Abstract Factory** và kiểm thử tính tương thích |
-| Chỉ một thuật toán cần đổi theo cấu hình | **Cân nhắc Strategy** hoặc đa hình đơn giản |
-| Chỉ tạo một loại đối tượng qua một phương thức có thể tùy biến | Có thể phù hợp với **Factory Method** hoặc một factory method thông thường |
-| Một đối tượng có nhiều bước hoặc nhiều tham số tùy chọn | **Cân nhắc Builder** |
-| Chỉ có dữ liệu hoặc nhãn hiển thị thay đổi | Thường truyền **dữ liệu/cấu hình**, chưa cần họ factory |
-| Mỗi họ chỉ hỗ trợ một phần interface, phải ném `UnsupportedOperationException` | Xem lại **ranh giới product role và các họ** |
+| Multiple product types must change together when the environment changes | **Consider Abstract Factory** |
+| Each environment needs its own set of products that should not be mixed | **Consider Abstract Factory** and test compatibility |
+| Only one algorithm needs to swap by configuration | **Consider Strategy** or simple polymorphism |
+| Only one object type is created through an overridable method | May fit **Factory Method** or a regular factory method |
+| One object has many steps or many optional parameters | **Consider Builder** |
+| Only data or display labels change | Usually pass **data/configuration**; a factory family is not needed yet |
+| Each family supports only part of the interface and must throw `UnsupportedOperationException` | Revisit **product role and family boundaries** |
 
-Không cần ép mọi thay đổi vào một mẫu thiết kế. Việc dùng Abstract Factory có lợi khi bạn tìm thấy một **trục lựa chọn họ rõ ràng**, có **nhiều vai trò sản phẩm liên quan** và có **luồng sử dụng ổn định** mà client nên giữ.
+There is no need to force every change into a design pattern. Using Abstract Factory pays off when you find a **clear family-selection axis**, **multiple related product roles**, and a **stable usage workflow** that the client should preserve.
 
-## 11. Bài tập nhận diện ranh giới
+## 11. Boundary recognition exercises
 
-**Tình huống A — Bộ xuất báo cáo**
+**Scenario A — Report exporter suite**
 
-Ứng dụng tạo báo cáo bằng HTML hoặc PDF. Mỗi định dạng cần `HeaderRenderer`, `BodyRenderer` và `FooterRenderer` phù hợp với định dạng đó. Báo cáo có tiêu đề, tên người tạo và thời gian xuất.
+An application generates reports in HTML or PDF. Each format needs a `HeaderRenderer`, `BodyRenderer`, and `FooterRenderer` matching that format. A report has a title, author name, and export timestamp.
 
-Hãy thử tách:
+Try separating:
 
-- **Chiều lựa chọn họ:** HTML/PDF, vì cả ba renderer phải thay cùng nhau.
-- **Product role:** header, body, footer renderer.
-- **Phần hành vi ổn định:** quy trình tạo báo cáo, lấy nội dung, yêu cầu mỗi renderer xử lý phần tương ứng và ghép kết quả.
-- **Dữ liệu biến thiên độc lập:** tiêu đề, tên tác giả, thời gian xuất.
+- **Family selection axis:** HTML/PDF, because all three renderers must switch together.
+- **Product roles:** header, body, and footer renderer.
+- **Stable behavior:** report generation workflow, fetching content, asking each renderer to process its part, and assembling the result.
+- **Independently varying data:** title, author name, export timestamp.
 
-Nếu một renderer định dạng PDF không thể ghép với renderer HTML, cần chọn một factory theo định dạng cho cả báo cáo. Lưu ý: thao tác ghép tài liệu và kiểu dữ liệu trả về phải được thiết kế phù hợp với cả hai định dạng; không thể giả định việc nối chuỗi đơn giản là đủ để tạo file PDF hợp lệ.
+If a PDF renderer cannot be combined with an HTML renderer, select one factory per format for the entire report. Note: document assembly and the return type must be designed to fit both formats; you cannot assume simple string concatenation suffices to produce a valid PDF file.
 
-**Tình huống B — Một thuật toán tính giá vận chuyển**
+**Scenario B — A shipping cost calculation algorithm**
 
-Ứng dụng có ba cách tính cước: cố định, theo trọng lượng và theo quãng đường. Mỗi lần tính chỉ cần một thuật toán, không có bộ sản phẩm liên quan phải thay đồng bộ. Đây thường là vấn đề **Strategy** hoặc lựa chọn một implementation của interface tính cước. Không nên dùng Abstract Factory chỉ vì có nhiều cách thực thi.
+An application has three shipping fee calculations: flat rate, weight-based, and distance-based. Each calculation needs only one algorithm, with no set of related products that must change together. This is typically a **Strategy** problem or selecting one implementation of a pricing interface. Do not use Abstract Factory merely because there are multiple implementations.
 
-**Tình huống C — Form nhiều tùy chọn**
+**Scenario C — Multi-option form**
 
-Ứng dụng chỉ có một loại form nhưng người dùng chọn nhiều mục, thứ tự trường và quy tắc hiển thị. Nếu vấn đề chính là **lắp ráp một đối tượng phức tạp**, Builder có thể phù hợp hơn. Nếu form còn phải chọn một bộ widget Desktop/Touch, Builder có thể nhận `UIFactory` để kết hợp hai trách nhiệm mà không trộn lẫn.
+An application has only one kind of form, yet the user configures many sections, field ordering, and visibility rules. If the primary challenge is **assembling a complex object**, Builder may fit better. If the form also needs to choose a Desktop/Touch widget set, Builder can accept a `UIFactory` to combine both responsibilities without mixing them.
 
-## Ghi nhớ
+## Takeaway
 
-Khi nhận diện bài toán Abstract Factory, hãy **tách các vai trò sản phẩm, trục lựa chọn họ và những chiều dữ liệu/cấu hình độc lập**. Tìm phần hành vi client cần giữ ổn định: quy trình sử dụng và hợp đồng của các product role. Nếu nhiều sản phẩm phải thay **cùng một họ** trong khi client vẫn làm việc theo một quy trình chung, Abstract Factory là một lựa chọn phù hợp. Ranh giới tốt cho phép đổi họ mà không sửa luồng nghiệp vụ và đổi dữ liệu/ngôn ngữ mà không phải tạo thêm một hệ factory mới.
+When recognizing an Abstract Factory problem, **separate product roles, the family selection axis, and independent data/configuration axes**. Identify what client behavior must remain stable: the usage workflow and product role contracts. When multiple products must switch **for the same family** while clients follow a shared workflow, Abstract Factory is a fitting choice. Clean boundaries let you swap families without editing business flows and change data/language without creating a whole new factory hierarchy.

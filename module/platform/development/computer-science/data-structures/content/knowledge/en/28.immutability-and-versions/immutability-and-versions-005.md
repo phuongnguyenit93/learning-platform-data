@@ -1,19 +1,19 @@
-# Danh sách bất biến và dùng chung phần đuôi
+# Immutable Lists and Tail Sharing
 
-Danh sách liên kết bất biến là danh sách mà các nút đã được tạo không bị sửa giá trị hoặc thay đổi liên kết next. Khi cần cập nhật, chương trình tạo các nút mới cho phần thay đổi và có thể dùng lại những nút cũ không đổi. Nhờ vậy, nhiều phiên bản danh sách có thể cùng trỏ tới một phần đuôi mà vẫn giữ trạng thái độc lập.
+An immutable linked list is a list whose already-created nodes never have their values modified or their `next` links altered. When an update is needed, the program creates new nodes for the changed portion and can reuse unchanged old nodes. Thus, multiple versions of a list can point to the same tail while maintaining independent states.
 
-Kỹ thuật này đặc biệt hiệu quả với danh sách liên kết đơn khi thao tác thường gặp là thêm hoặc bỏ phần tử ở đầu. Thêm đầu chỉ cần tạo một nút mới trỏ tới đầu cũ, tốn O(1) thời gian và O(1) bộ nhớ mới. Các phiên bản trước vẫn giữ nguyên vì nút cũ không bị sửa.
+This technique is especially effective for singly linked lists when common operations are adding or removing an element at the head. Prepending requires creating just one new node pointing to the old head, costing O(1) time and O(1) new memory. Previous versions remain intact because old nodes are never modified.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để chọn cấu trúc phù hợp. Danh sách bất biến là ví dụ trực quan về cách kết hợp danh sách liên kết với tính bất biến và chia sẻ cấu trúc để quản lý nhiều trạng thái.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training you to read invariants and evaluate time and memory complexity to select suitable structures. Immutable lists are a clear example of combining linked lists with immutability and structural sharing to manage multiple states.
 
-## 1. Cấu tạo của danh sách liên kết bất biến
+## 1. Structure of an Immutable Linked List
 
-Một nút của danh sách liên kết đơn có hai trường:
+A node in a singly linked list has two fields:
 
-- **value:** giá trị của phần tử.
-- **next:** tham chiếu tới nút tiếp theo hoặc null nếu đây là nút cuối.
+- **value:** the element's value.
+- **next:** reference to the next node or `null` if this is the last node.
 
-Trong danh sách bất biến, hai trường này được thiết lập khi tạo nút và không thay đổi sau đó. Một danh sách được biểu diễn bằng tham chiếu tới nút đầu, thường gọi là head.
+In an immutable list, these two fields are set when the node is created and never change afterward. A list is represented by a reference to the first node, commonly called `head`.
 
 ~~~text
 Node(value, next)
@@ -24,34 +24,34 @@ head
 [10 | *] -> [20 | *] -> [30 | null]
 ~~~
 
-Danh sách rỗng có head = null. Danh sách có một phần tử có một nút mà next = null. Vì các nút không đổi, tham chiếu tới head đủ để xác định toàn bộ nội dung và thứ tự của danh sách.
+An empty list has `head = null`. A single-element list has one node with `next = null`. Because nodes do not change, a reference to `head` suffices to determine the entire content and order of the list.
 
-### 1.1. Bất biến của nút
+### 1.1. Node Invariants
 
-Sau khi một nút được tạo:
+After a node is created:
 
-1. Giá trị của nút không bị gán lại.
-2. Tham chiếu next không bị thay đổi.
-3. Mọi nút có thể đi tới từ head đều tuân theo cùng quy tắc.
-4. Danh sách là một chuỗi hữu hạn kết thúc bằng null, không có liên kết vòng nếu cấu trúc được định nghĩa là danh sách đơn thông thường.
+1. The node's value is not reassigned.
+2. The `next` reference is not altered.
+3. Every node reachable from `head` follows the same rules.
+4. The list is a finite chain ending in `null`, with no cycles if the structure is defined as a standard singly linked list.
 
-Một thao tác cập nhật phải trả về một head mới. Nó không được thay đổi các nút đã được dùng bởi danh sách hiện có.
+An update operation must return a new `head`. It must not mutate nodes already used by an existing list.
 
-### 1.2. Bất biến của cấu trúc khác với bất biến của giá trị được lưu
+### 1.2. Structural Immutability vs. Stored Value Immutability
 
-Nếu value là số nguyên hoặc chuỗi bất biến, việc giữ nguyên trường value thường đủ để phiên bản cũ giữ nguyên nội dung. Nhưng nếu value là tham chiếu tới một đối tượng mutable, nút bất biến vẫn có thể trỏ tới một đối tượng bị thay đổi từ bên ngoài.
+If `value` is an integer or an immutable string, keeping the `value` field unchanged is usually enough for old versions to retain their original contents. However, if `value` is a reference to a mutable object, an immutable node can still point to an object modified externally.
 
-Ví dụ, hai phiên bản cùng chứa tham chiếu tới một đối tượng User. Nếu một nơi khác sửa User.name, cả hai phiên bản khi đọc tên đều thấy giá trị mới. Muốn snapshot giữ nguyên cả dữ liệu lồng bên trong, cần dùng giá trị bất biến, sao chép đối tượng, hoặc áp dụng chính sách quản lý trạng thái lồng phù hợp. Bất biến nông của nút không tự động làm toàn bộ đồ thị đối tượng bất biến.
+For example, two versions both hold a reference to a `User` object. If another place modifies `User.name`, both versions see the new name when reading it. If a snapshot must preserve nested data as well, you must use immutable values, copy objects, or apply an appropriate nested state management policy. Shallow immutability of nodes does not automatically make the entire object graph immutable.
 
-## 2. Chia sẻ phần đuôi giữa nhiều phiên bản
+## 2. Tail Sharing Across Multiple Versions
 
-Giả sử phiên bản V0 là:
+Suppose version V0 is:
 
 ~~~text
 V0 -> [10] -> [20] -> [30] -> null
 ~~~
 
-Thêm 5 vào đầu bằng cách tạo một nút mới:
+Prepend 5 by creating one new node:
 
 ~~~text
 V1 -> [5] ----+
@@ -63,9 +63,9 @@ V1 -> [5] ----+
 V0 -----------+
 ~~~
 
-V0 và V1 cùng trỏ tới nút chứa 10, rồi cùng đi qua các nút 20 và 30. Phần đuôi [10] -> [20] -> [30] chỉ được lưu một lần trong bộ nhớ. V1 có thêm một nút mới ở đầu.
+V0 and V1 both point to the node containing 10, and then both traverse nodes 20 and 30. The tail `[10] -> [20] -> [30]` is stored only once in memory. V1 adds just one new node at the front.
 
-Ta có thể tạo một nhánh khác từ V0:
+We can create another branch from V0:
 
 ~~~text
 V2 -> [7] ----+
@@ -77,26 +77,26 @@ V2 -> [7] ----+
 V0 -----------+
 ~~~
 
-Ba phiên bản V0, V1 và V2 cùng dùng chung phần đuôi. Việc tạo V2 không phụ thuộc vào V1 và cũng không thay đổi V0.
+All three versions V0, V1, and V2 share the same tail. Creating V2 does not depend on V1 and does not modify V0.
 
-### 2.1. Vì sao việc chia sẻ an toàn?
+### 2.1. Why Is Sharing Safe?
 
-Chia sẻ chỉ an toàn khi mọi bên đều coi các nút dùng chung là chỉ đọc. Nếu V1 sửa next của nút 10 để nối sang một nút khác, V0 cũng nhìn thấy liên kết mới vì cả hai đang tham chiếu cùng một đối tượng. Điều đó phá vỡ tính độc lập của phiên bản.
+Sharing is safe only when all parties treat shared nodes as read-only. If V1 modified the `next` of node 10 to link to another node, V0 would also see the new link because both reference the same object. That would break version independence.
 
-Vì vậy, quy tắc quan trọng là: **không sửa nút đã được chia sẻ; tạo nút mới và nối nó vào phiên bản mới**. Các phiên bản có thể chia sẻ tham chiếu, nhưng không chia sẻ quyền sửa đổi.
+Therefore, the critical rule is: **never modify shared nodes; create new nodes and link them into the new version**. Versions can share references, but they do not share write permissions.
 
-## 3. Các thao tác cơ bản
+## 3. Basic Operations
 
-### 3.1. Thêm phần tử vào đầu
+### 3.1. Prepending an Element to the Head
 
-Thêm đầu (cons hoặc push-front) tạo nút mới có next trỏ tới đầu hiện tại:
+Prepending (`cons` or `push-front`) creates a new node whose `next` points to the current head:
 
 ~~~text
 push_front(head, value):
     return Node(value, head)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 old = [20] -> [30] -> null
@@ -106,17 +106,17 @@ old: [20] -> [30] -> null
 new: [10] -> [20] -> [30] -> null
 ~~~
 
-Thao tác tạo một nút và không duyệt danh sách:
+The operation creates one node and does not traverse the list:
 
-- Thời gian: O(1).
-- Bộ nhớ mới: O(1) nút.
-- Phiên bản cũ: giữ nguyên.
+- Time: O(1).
+- New memory: O(1) nodes.
+- Old version: preserved.
 
-Đây là lý do danh sách bất biến thường được dùng để cài đặt stack bất biến: push thêm đầu, pop trả về phần đuôi.
+This is why immutable lists are commonly used to implement immutable stacks: `push` prepends to the head, `pop` returns the tail.
 
-### 3.2. Bỏ phần tử đầu
+### 3.2. Removing the Head Element
 
-Nếu danh sách không rỗng, bỏ đầu chỉ trả về head.next:
+If the list is non-empty, removing the head simply returns `head.next`:
 
 ~~~text
 pop_front(head):
@@ -125,13 +125,13 @@ pop_front(head):
     return (head.value, head.next)
 ~~~
 
-Không cần xóa nút cũ ngay. Phiên bản mới bỏ qua nút đầu, còn phiên bản cũ vẫn tham chiếu nút đó. Khi không còn phiên bản nào sử dụng nút, bộ quản lý bộ nhớ mới có thể thu hồi nó.
+The old node does not need to be deleted immediately. The new version skips the first node, while the old version still references that node. Only when no version uses the node anymore can the memory manager reclaim it.
 
-Thao tác bỏ đầu tốn O(1) thời gian và không cần tạo nút mới. Nếu cần trả về cả giá trị đầu và danh sách còn lại, kết quả là cặp (head.value, head.next).
+Removing the head takes O(1) time and requires creating no new nodes. If both the head value and remaining list are needed, the result is the pair `(head.value, head.next)`.
 
-### 3.3. Đọc phần tử ở vị trí i
+### 3.3. Reading the Element at Index i
 
-Danh sách liên kết không có truy cập chỉ số trực tiếp. Để đọc phần tử ở vị trí i, cần đi qua i liên kết:
+Linked lists do not have direct indexed access. To read the element at index i, you must follow i links:
 
 ~~~text
 get(head, i):
@@ -146,25 +146,25 @@ get(head, i):
     return node.value
 ~~~
 
-Chi phí thời gian là O(i), tối đa O(n) nếu đọc phần tử cuối trong danh sách n nút. Chia sẻ phần đuôi không biến danh sách liên kết thành mảng; truy cập theo chỉ số vẫn cần duyệt.
+Time cost is O(i), at most O(n) if reading the last element of an n-node list. Tail sharing does not turn a linked list into an array; indexed access still requires traversal.
 
-## 4. Cập nhật phần tử ở giữa danh sách
+## 4. Updating an Element in the Middle of the List
 
-Giả sử cần thay giá trị ở vị trí i bằng newValue. Các nút trước i phải được tạo lại để liên kết của phiên bản mới dẫn tới nút được cập nhật. Phần đuôi sau vị trí i có thể được chia sẻ.
+Suppose we need to replace the value at index i with `newValue`. The nodes before i must be recreated so the new version's links lead to the updated node. The tail after index i can be shared.
 
-Ví dụ:
+Example:
 
 ~~~text
 V0: [10] -> [20] -> [30] -> [40] -> null
                          ^
-                    cập nhật vị trí 2
+                    update index 2
 
 V1: [10'] -> [20'] -> [99] -> [40] -> null
                          ^
-                    đuôi [40] được chia sẻ
+                    tail [40] is shared
 ~~~
 
-Một thuật toán tạo phiên bản mới:
+An algorithm to create a new version:
 
 ~~~text
 set(head, i, newValue):
@@ -184,18 +184,18 @@ set(head, i, newValue):
     return Node(head.value, newNext)
 ~~~
 
-Mỗi khung đệ quy tạo lại một nút trên tiền tố; khi tới vị trí i, tạo nút mang giá trị mới và trỏ tới phần đuôi cũ. Với chỉ số hợp lệ i:
+Each recursive frame recreates one node on the prefix; upon reaching index i, it creates a node carrying the new value and pointing to the old tail. For a valid index i:
 
-- Thời gian: O(i + 1).
-- Bộ nhớ mới: O(i + 1) nút.
-- Phần đuôi sau vị trí i: được chia sẻ.
-- Phiên bản cũ: không thay đổi.
+- Time: O(i + 1).
+- New memory: O(i + 1) nodes.
+- Tail after index i: shared.
+- Old version: unchanged.
 
-Triển khai lặp có thể dùng một bộ đệm tạm lưu các giá trị của tiền tố, sau đó dựng lại tiền tố theo thứ tự ngược. Cách này tránh giới hạn độ sâu đệ quy nhưng vẫn cần O(i) bộ nhớ tạm hoặc O(i) nút mới.
+An iterative implementation can use a temporary buffer to store prefix values, then rebuild the prefix in reverse order. This avoids recursion depth limits but still needs O(i) temporary memory or O(i) new nodes.
 
-## 5. Nối hai danh sách và giới hạn của chia sẻ
+## 5. Concatenating Two Lists and Limits of Sharing
 
-Giả sử cần nối danh sách A vào trước danh sách B:
+Suppose we need to concatenate list A before list B:
 
 ~~~text
 A: [1] -> [2] -> null
@@ -204,7 +204,7 @@ B: [8] -> [9] -> null
 result: [1] -> [2] -> [8] -> [9] -> null
 ~~~
 
-Vì nút cuối của A bất biến, ta không thể sửa next của nó để trỏ sang B. Cách làm persistent là sao chép các nút của A và cho nút cuối mới trỏ tới đầu B:
+Because the last node of A is immutable, we cannot modify its `next` to point to B. The persistent approach is to copy the nodes of A and have the new last node point to the head of B:
 
 ~~~text
 concat(A, B):
@@ -215,13 +215,13 @@ concat(A, B):
     return rebuild prefix with its last node pointing to B
 ~~~
 
-Nếu A có p phần tử, nối theo cách này tốn O(p) thời gian và O(p) nút mới. Toàn bộ B được chia sẻ. A và B ban đầu đều không đổi.
+If A has p elements, concatenating this way takes O(p) time and O(p) new nodes. All of B is shared. Original A and B both remain unchanged.
 
-Điều này cho thấy hướng chia sẻ có ý nghĩa: ta có thể chia sẻ phần đuôi, nhưng không thể nối thêm vào cuối một chuỗi đã bất biến mà không tạo lại đường dẫn từ đầu tới điểm nối. Nếu ứng dụng thường xuyên nối hai đầu hoặc thêm cuối, một cấu trúc khác như finger tree, rope, vector phân nhánh hoặc danh sách có đuôi mutable được quản lý riêng có thể phù hợp hơn.
+This shows that the direction of sharing matters: we can share a tail, but we cannot append to the end of an immutable chain without recreating the path from the head to the attachment point. If an application frequently appends to both ends or to the back, another structure such as a finger tree, rope, branching vector, or a list with a separately managed mutable tail may be more suitable.
 
-### 5.1. Đảo ngược danh sách
+### 5.1. Reversing a List
 
-Đảo ngược một danh sách bất biến bằng cách thêm lần lượt các phần tử vào đầu một danh sách mới:
+Reversing an immutable list works by prepending elements one by one to a new list:
 
 ~~~text
 reverse(head):
@@ -233,31 +233,31 @@ reverse(head):
     return result
 ~~~
 
-Thao tác tạo n nút mới và tốn O(n) thời gian, O(n) bộ nhớ mới. Không thể đảo ngược bằng cách đổi các liên kết next của nút cũ vì những nút đó có thể đang được nhiều phiên bản dùng chung.
+This operation creates n new nodes and takes O(n) time and O(n) new memory. It cannot reverse by flipping the `next` links of old nodes because those nodes may be shared by multiple versions.
 
-## 6. Chia sẻ đuôi và các thao tác biến đổi
+## 6. Tail Sharing Across Transformative Operations
 
-Không phải mọi thao tác trên danh sách đều có cùng mức chia sẻ:
+Not every list operation achieves the same level of sharing:
 
-| Thao tác | Cách tạo phiên bản mới | Phần được chia sẻ | Chi phí điển hình |
+| Operation | How the new version is created | Shared portion | Typical cost |
 |---|---|---|---|
-| Thêm đầu | Tạo một nút mới trỏ tới head cũ | Toàn bộ danh sách cũ | O(1) thời gian, O(1) nút |
-| Bỏ đầu | Trả về head.next | Toàn bộ phần đuôi | O(1), không tạo nút |
-| Cập nhật vị trí i | Tạo lại tiền tố và nút thay thế | Phần sau i | O(i) thời gian và nút mới |
-| Nối A trước B | Sao chép A, cho đuôi mới trỏ tới B | Toàn bộ B | O(length(A)) |
-| Đảo ngược | Dựng danh sách mới theo thứ tự ngược | Thường không chia sẻ nút | O(n) |
-| Duyệt | Đọc lần lượt từ head | Không tạo phiên bản | O(n) |
+| Prepend | Create one new node pointing to old head | Entire old list | O(1) time, O(1) nodes |
+| Pop head | Return `head.next` | Entire tail | O(1), no new nodes |
+| Update index i | Recreate prefix and replacement node | Portion after i | O(i) time and new nodes |
+| Concatenate A before B | Copy A, point new tail to B | All of B | O(length(A)) |
+| Reverse | Build new list in reverse order | Usually shares no nodes | O(n) |
+| Traverse | Read sequentially from head | Creates no version | O(n) |
 
-Với một thao tác lọc, chương trình chỉ cần tạo nút cho các phần tử được giữ lại. Một triển khai có thể tối ưu để dùng lại một hậu tố nếu phát hiện từ một điểm nào đó trở đi toàn bộ phần còn lại được giữ nguyên theo đúng thứ tự. Tuy nhiên, nếu điều kiện lọc có thể loại phần tử ở bất kỳ vị trí nào, không thể mặc định rằng toàn bộ hậu tố sẽ được chia sẻ.
+With a filter operation, the program only needs to create nodes for retained elements. An implementation may optimize to reuse a suffix if it detects that from some point onward the entire remainder is kept in the same order. However, if the filter condition can drop elements at any position, it cannot be assumed that any suffix will be shared.
 
-## 7. Danh sách bất biến như một stack persistent
+## 7. Immutable List as a Persistent Stack
 
-Stack có hai thao tác chính:
+A stack has two primary operations:
 
-- push(x): thêm x vào đỉnh.
-- pop(): lấy phần tử ở đỉnh và chuyển sang stack còn lại.
+- `push(x)`: add x to the top.
+- `pop()`: take the top element and transition to the remaining stack.
 
-Danh sách liên kết bất biến cài đặt trực tiếp các thao tác này:
+An immutable linked list implements these operations directly:
 
 ~~~text
 push(stack, x):
@@ -269,7 +269,7 @@ pop(stack):
     return (stack.value, stack.next)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 S0 = empty
@@ -278,7 +278,7 @@ S2 = push(S1, "B")   // B -> A
 S3 = push(S1, "C")   // C -> A
 ~~~
 
-S2 và S3 đều được tạo từ S1 nhưng là hai nhánh độc lập:
+S2 and S3 are both created from S1 yet are two independent branches:
 
 ~~~text
           S2: [B] --+
@@ -289,104 +289,104 @@ S1: [A] <----------+
           S3: [C] --+
 ~~~
 
-Thực tế, S2 và S3 cùng trỏ tới nút A. Thêm phần tử vào một nhánh không ảnh hưởng nhánh còn lại. push O(1), pop O(1), và mỗi thao tác push chỉ tạo một nút.
+Physically, S2 and S3 both point to node A. Adding an element to one branch does not affect the other branch. `push` is O(1), `pop` is O(1), and each `push` creates only one node.
 
-## 8. Chi phí bộ nhớ và vòng đời nút
+## 8. Memory Cost and Node Lifecycle
 
-Giả sử một danh sách gốc có n nút. Ta tạo u phiên bản mới, mỗi phiên bản thêm một phần tử vào đầu. Nếu mọi phiên bản còn được giữ, tổng số nút là:
+Suppose an original list has n nodes. We create u new versions, each prepending one element. If all versions remain retained, the total number of nodes is:
 
 ~~~text
 total_nodes = n + u
 ~~~
 
-Không cần có u bản sao đầy đủ của n phần tử. Phần đuôi gốc chỉ tồn tại một lần và được nhiều phiên bản tham chiếu.
+There is no need for u full copies of n elements. The original tail exists only once and is referenced by many versions.
 
-Nếu mỗi phiên bản cập nhật một vị trí i, mỗi cập nhật tạo khoảng i + 1 nút mới. Tổng số nút phụ thuộc tổng chiều dài các tiền tố bị sao chép:
+If each version updates an index i, each update creates roughly `i + 1` new nodes. The total number of nodes depends on the total length of copied prefixes:
 
 ~~~text
 O(n + sum(i_j + 1))
 ~~~
 
-trong đó i_j là chỉ số cập nhật ở lần j. Với các cập nhật gần cuối danh sách, lượng nút mới có thể lớn. Vì thế, chia sẻ cấu trúc tiết kiệm đáng kể nhất khi thao tác thay đổi phần đầu hoặc một phần nhỏ của cấu trúc.
+where `i_j` is the updated index on step j. For updates near the end of the list, the number of new nodes can be large. Therefore, structural sharing saves the most when operations modify the head or a small portion of the structure.
 
-### 8.1. Khi nào nút có thể được thu hồi?
+### 8.1. When Can a Node Be Reclaimed?
 
-Một nút dùng chung chỉ được thu hồi khi không còn phiên bản hoặc nút khác tham chiếu tới nó. Cách quản lý phụ thuộc ngôn ngữ và môi trường:
+A shared node is only reclaimed when no version or other node still references it. Management depends on the language and environment:
 
-- **Garbage collector:** lần theo các gốc còn sống và thu hồi nút không thể truy cập.
-- **Reference counting:** giải phóng nút khi số tham chiếu về 0.
-- **Arena:** giải phóng cả nhóm nút khi mọi phiên bản trong nhóm hết vòng đời.
+- **Garbage collector:** traces live roots and reclaims unreachable nodes.
+- **Reference counting:** frees a node when its reference count drops to 0.
+- **Arena:** frees a whole group of nodes when all versions in the group reach the end of their lifetime.
 
-Danh sách đơn bất biến không có chu trình nếu tuân theo cấu trúc chuẩn, nên reference counting có thể quản lý đơn giản hơn đồ thị đối tượng có chu trình. Tuy vậy, bộ đếm tham chiếu vẫn cần cập nhật an toàn trong môi trường nhiều luồng.
+Standard immutable singly linked lists have no cycles, so reference counting can manage them more simply than cyclic object graphs. Even so, reference counts still need thread-safe updates in multi-threaded environments.
 
-### 8.2. Giữ một phiên bản cũ có thể giữ cả phần đuôi lớn
+### 8.2. Keeping an Old Version Can Keep a Large Tail Alive
 
-Giả sử một phiên bản cũ chỉ còn một nút đầu nhưng nút đó trỏ tới một đuôi dài một triệu phần tử. Chừng nào phiên bản cũ còn được tham chiếu, toàn bộ đuôi vẫn có thể còn sống. Do đó, giữ lịch sử phiên bản có chi phí bộ nhớ gián tiếp; cần xác định phiên bản nào phải được giữ và khi nào có thể bỏ tham chiếu.
+Suppose an old version has just one head node, but that node points to a tail of one million elements. As long as the old version remains referenced, the entire tail may stay alive. Therefore, retaining version history carries an indirect memory cost; you must decide which versions must be kept and when references can be dropped.
 
-## 9. Dùng chung danh sách trong môi trường nhiều luồng
+## 9. Sharing Lists in Multi-Threaded Environments
 
-Vì các nút bất biến, nhiều luồng có thể duyệt cùng một danh sách mà không cần khóa để bảo vệ từng trường value hoặc next. Một luồng có thể tạo phiên bản mới bằng cách cấp phát các nút riêng, trong khi các luồng khác tiếp tục đọc phiên bản cũ.
+Because nodes are immutable, multiple threads can traverse the same list without locks protecting individual `value` or `next` fields. One thread can create a new version by allocating its own nodes, while other threads continue reading the old version.
 
-Tuy nhiên, việc công bố tham chiếu tới phiên bản mới vẫn cần cơ chế đồng bộ. Một mẫu phổ biến:
+However, publishing the reference to the new version still requires synchronization. A common pattern:
 
-1. Luồng ghi tạo danh sách mới mà không sửa các nút cũ.
-2. Sau khi dựng xong, luồng ghi công bố head mới bằng thao tác nguyên tử hoặc dưới khóa.
-3. Luồng đọc lấy một head ổn định rồi duyệt các nút bất biến.
-4. Bộ quản lý bộ nhớ chỉ thu hồi các nút cũ khi chắc chắn không còn luồng nào sử dụng.
+1. The writer thread builds the new list without mutating old nodes.
+2. Once built, the writer publishes the new `head` using an atomic operation or under a lock.
+3. Reader threads grab a stable `head` and traverse the immutable nodes.
+4. The memory manager reclaims old nodes only when it is certain no thread is still using them.
 
-Bất biến giúp giảm tranh chấp khi đọc, nhưng không tự giải quyết mọi vấn đề đồng thời. Vẫn phải quản lý an toàn tham chiếu gốc, vòng đời nút và thứ tự công bố.
+Immutability reduces read contention, but does not automatically solve all concurrency issues. Root references, node lifetimes, and publication ordering must still be managed safely.
 
-## 10. So sánh danh sách bất biến với danh sách mutable
+## 10. Comparing Immutable Lists with Mutable Lists
 
-| Tiêu chí | Danh sách bất biến | Danh sách mutable |
+| Criterion | Immutable list | Mutable list |
 |---|---|---|
-| Thêm đầu | O(1), tạo một nút | O(1), sửa head và liên kết |
-| Bỏ đầu | O(1), trả về đuôi | O(1), cập nhật head |
-| Cập nhật giữa | Sao chép tiền tố tới vị trí thay đổi | Sửa nút tại chỗ nếu có tham chiếu |
-| Giữ phiên bản cũ | Tự nhiên nhờ các nút không đổi | Cần snapshot, log hoặc sao chép |
-| Chia sẻ giữa phiên bản | An toàn nếu không sửa nút dùng chung | Dễ gây thay đổi ngoài ý muốn nếu alias |
-| Bộ nhớ | Có thể chia sẻ, nhưng tăng theo số nút mới và phiên bản còn sống | Thường chỉ lưu một chuỗi nút hiện tại |
-| Đọc đồng thời | Nút bất biến thuận tiện cho nhiều người đọc | Cần đồng bộ nếu có cập nhật đồng thời |
-| Thêm cuối | Thường phải sao chép tiền tố | O(1) nếu có tail pointer |
+| Prepend | O(1), creates one node | O(1), mutates head and links |
+| Pop head | O(1), returns tail | O(1), updates head |
+| Middle update | Copies prefix up to change position | Mutates node in place if reference held |
+| Retaining old versions | Natural via unchanged nodes | Needs snapshots, logs, or copies |
+| Sharing across versions | Safe if shared nodes are untouched | Risks unintended changes via aliases |
+| Memory | Can share, yet grows with new nodes and live versions | Usually stores only one current node chain |
+| Concurrent reads | Immutable nodes convenient for multiple readers | Needs synchronization under concurrent updates |
+| Append | Usually must copy prefix | O(1) if a tail pointer exists |
 
-Danh sách mutable phù hợp khi một trạng thái hiện tại được cập nhật thường xuyên và không cần lịch sử. Danh sách bất biến phù hợp khi cần nhiều phiên bản, chia nhánh trạng thái hoặc chia sẻ dữ liệu giữa các tác vụ đọc.
+Mutable lists fit when a single current state is updated frequently and history is unnecessary. Immutable lists fit when multiple versions, state branching, or data sharing across read tasks are needed.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-### Sửa liên kết của nút dùng chung
+### Mutating Links of a Shared Node
 
-Nếu hai phiên bản cùng tham chiếu nút 20 và một phiên bản sửa next của nút đó, phiên bản kia cũng thay đổi. Hãy tạo nút thay thế cho đường dẫn bị ảnh hưởng và giữ nguyên nút cũ.
+If two versions both reference node 20 and one version mutates the `next` of that node, the other version changes too. Create replacement nodes for the affected path and leave old nodes untouched.
 
-### Nhầm bất biến nông với bất biến sâu
+### Confusing Shallow Immutability with Deep Immutability
 
-Nút không đổi không có nghĩa đối tượng mà nó trỏ tới cũng không đổi. Nếu cần snapshot sâu, phải quản lý cả giá trị lồng bên trong.
+Unchanging nodes do not mean the objects they point to cannot change. If a deep snapshot is needed, nested values must also be managed.
 
-### Cho rằng mọi cập nhật đều O(1)
+### Assuming All Updates Are O(1)
 
-Thêm đầu và bỏ đầu là O(1), nhưng cập nhật vị trí i cần duyệt và sao chép tiền tố, còn nối hai danh sách phải tạo lại phần bên trái. Hãy phân tích theo vị trí thay đổi và phần được chia sẻ.
+Prepending and popping the head are O(1), but updating index i requires traversing and copying the prefix, and concatenating two lists requires recreating the left part. Analyze according to the change position and shared portion.
 
-### Giữ phiên bản không cần thiết
+### Retaining Unnecessary Versions
 
-Một gốc cũ có thể giữ sống một đuôi rất dài. Hãy bỏ tham chiếu tới phiên bản khi không còn cần truy vấn lịch sử và theo dõi lượng bộ nhớ do các phiên bản còn sống giữ lại.
+An old root can keep a very long tail alive. Drop references to versions when historical queries are no longer needed and monitor memory retained by live versions.
 
-### Dùng danh sách cho truy cập chỉ số dày đặc
+### Using Lists for Dense Indexed Access
 
-Nếu ứng dụng liên tục đọc hoặc cập nhật phần tử theo chỉ số, danh sách liên kết có chi phí duyệt O(n). Mảng hoặc persistent vector có thể phù hợp hơn tùy nhu cầu giữ phiên bản.
+If the application constantly reads or updates elements by index, a linked list has O(n) traversal cost. An array or persistent vector may be better suited depending on versioning needs.
 
-## 12. Khi nào nên chọn danh sách bất biến?
+## 12. When Should You Choose Immutable Lists?
 
-Danh sách bất biến là lựa chọn phù hợp khi:
+An immutable list is a good choice when:
 
-- Thao tác thêm hoặc bỏ đầu diễn ra thường xuyên.
-- Cần giữ lại các trạng thái trước để undo, redo hoặc tạo nhánh.
-- Nhiều phiên bản có chung phần đuôi và có thể tiết kiệm bộ nhớ nhờ chia sẻ.
-- Cần cấu trúc stack đơn giản, an toàn cho nhiều người đọc.
-- Giá trị trong nút là bất biến hoặc có chính sách quản lý riêng.
+- Adding or removing at the head occurs frequently.
+- Previous states need to be kept for undo, redo, or branching.
+- Many versions share a common tail and can save memory through sharing.
+- A simple stack structure safe for multiple readers is needed.
+- Values inside nodes are immutable or have a dedicated management policy.
 
-Nên cân nhắc cấu trúc khác khi thao tác chính là thêm cuối, truy cập theo chỉ số, cập nhật nhiều vị trí rải rác hoặc cần duyệt ngẫu nhiên. Persistent vector, cây phân nhánh hoặc rope có thể cung cấp cách chia sẻ phù hợp hơn cho những mẫu thao tác đó.
+Consider another structure when primary operations are appending to the end, indexed access, scattered multi-position updates, or random traversal. Persistent vectors, branching trees, or ropes can provide better-suited sharing for those access patterns.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Danh sách bất biến không sửa các nút đã tạo. Khi thêm đầu, nó tạo một nút mới trỏ tới head cũ; khi cập nhật ở giữa, nó tạo lại tiền tố bị ảnh hưởng và có thể chia sẻ phần đuôi không đổi. Nhờ vậy, nhiều phiên bản có thể cùng sử dụng một phần đuôi mà vẫn giữ trạng thái riêng.
+Immutable lists never mutate already-created nodes. When prepending, they create one new node pointing to the old head; when updating in the middle, they recreate the affected prefix and can share the unchanged tail. Thus, multiple versions can share a tail while retaining independent states.
 
-Thêm đầu và bỏ đầu có chi phí O(1); cập nhật vị trí i và nối một danh sách trước danh sách khác thường cần O(i) hoặc O(length(prefix)) nút mới; đảo ngược cần dựng danh sách mới O(n). Hãy bảo vệ bất biến của nút, hiểu giới hạn của chia sẻ, quản lý vòng đời các gốc phiên bản và chọn danh sách bất biến khi mẫu cập nhật thực sự phù hợp.
+Prepending and popping the head cost O(1); updating index i and concatenating a list before another typically require O(i) or O(length(prefix)) new nodes; reversing requires building a new O(n) list. Protect node immutability, understand sharing limits, manage version root lifetimes, and choose immutable lists when the update pattern truly fits.

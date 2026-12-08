@@ -1,33 +1,33 @@
-# Nhánh song song trong DSL quy trình
+# Parallel Branches in Process DSLs
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích nhánh song song (parallel branch) trong DSL quy trình và phân biệt nó với nhánh điều kiện tuần tự.
-- Mô tả cách một workflow tạo nhiều nhánh từ một điểm fork và đồng bộ tại điểm join.
-- Phân biệt AND-split, AND-join, XOR, OR và các chính sách join như all, any, quorum.
-- Thiết kế dữ liệu đầu vào, biến cục bộ, kết quả và trạng thái dùng chung giữa các nhánh.
-- Kiểm soát race condition, ghi đè dữ liệu, thứ tự hoàn thành và giới hạn concurrency.
-- Xử lý lỗi, timeout, retry, cancellation và compensation khi một nhánh thất bại.
-- Xây dựng nhánh song song lồng nhau và tránh deadlock hoặc cạn kiệt worker.
-- Lưu checkpoint, khôi phục và tiếp tục workflow có nhiều nhánh đang chạy.
-- Theo dõi, giải thích và kiểm thử hành vi song song trong môi trường bất đồng bộ hoặc phân tán.
+- Explain parallel branches in a process DSL and distinguish them from sequential conditional branches.
+- Describe how a workflow spawns multiple branches from a fork point and synchronizes at a join point.
+- Distinguish AND-split, AND-join, XOR, OR, and join policies such as all, any, and quorum.
+- Design input data, local variables, outputs, and shared state across branches.
+- Control race conditions, data overwrites, completion ordering, and concurrency limits.
+- Handle errors, timeouts, retries, cancellations, and compensation when one branch fails.
+- Build nested parallel branches and avoid deadlocks or worker exhaustion.
+- Persist checkpoints, recover, and resume workflows with multiple active branches.
+- Monitor, explain, and test parallel behavior in asynchronous or distributed environments.
 
-## 1. Nhánh song song là gì?
+## 1. What is a parallel branch?
 
-Nhánh song song (parallel branch) là một luồng thực thi được tạo ra khi một quy trình chia công việc thành nhiều phần có thể tiến hành độc lập. Các nhánh bắt đầu từ cùng một điểm trong workflow, có thể chạy đồng thời và thường gặp nhau tại một điểm đồng bộ trước khi quy trình tiếp tục.
+A parallel branch is an execution flow created when a process splits work into multiple parts that can proceed independently. Branches start from the same point in a workflow, can run concurrently, and typically meet at a synchronization point before the process continues.
 
-Ví dụ, khi xử lý một đơn hàng, hệ thống có thể đồng thời:
+For example, when processing an order, the system can concurrently:
 
-- Kiểm tra tồn kho.
-- Xác thực thanh toán.
-- Kiểm tra rủi ro gian lận.
-- Tính phí vận chuyển.
+- Check inventory.
+- Authorize payment.
+- Evaluate fraud risk.
+- Calculate shipping fees.
 
-Các công việc này có thể được thực hiện độc lập vì chúng đọc dữ liệu khác nhau hoặc gọi các dịch vụ riêng. Khi kết quả cần thiết đã sẵn sàng, workflow mới quyết định có tiếp tục tạo đơn hay phải từ chối.
+These tasks can execute independently because they read different data or call separate services. Once the required results are ready, the workflow decides whether to proceed with creating the order or reject it.
 
-Một DSL quy trình có thể biểu diễn:
+A process DSL can express this as:
 
 ~~~text
 workflow "process_order" {
@@ -46,48 +46,48 @@ workflow "process_order" {
 }
 ~~~
 
-Cú pháp trên chỉ minh họa ý tưởng. Mỗi DSL có thể chọn từ khóa khác nhau, nhưng cần thể hiện rõ điểm bắt đầu nhánh, nội dung từng nhánh và quy tắc đồng bộ.
+The syntax above merely illustrates the idea. Each DSL may choose different keywords, yet must clearly express the branch start point, branch body, and synchronization rules.
 
-Nhánh song song giúp giảm thời gian chờ khi các công việc độc lập, tăng khả năng tận dụng dịch vụ hoặc worker và thể hiện đúng bản chất của quy trình. Tuy nhiên, nó cũng đưa vào các vấn đề về đồng bộ, chia sẻ dữ liệu, lỗi một phần, timeout và thứ tự hoàn thành.
+Parallel branches reduce wait time when tasks are independent, improve utilization of services or workers, and model the natural structure of the process. However, they also introduce synchronization, data sharing, partial failures, timeouts, and completion-order challenges.
 
-## 2. Song song, đồng thời và tuần tự
+## 2. Parallel, concurrent, and sequential
 
-Ba khái niệm thường bị dùng lẫn nhau:
+Three concepts are often conflated:
 
-- **Tuần tự (sequential):** công việc sau chỉ bắt đầu khi công việc trước kết thúc.
-- **Đồng thời (concurrent):** nhiều công việc có thể cùng tồn tại và tiến triển trong các khoảng thời gian chồng lấn.
-- **Song song (parallel):** nhiều công việc thực sự được thực thi cùng một thời điểm, thường trên nhiều CPU core hoặc worker.
+- **Sequential:** subsequent work starts only after preceding work finishes.
+- **Concurrent:** multiple tasks can coexist and make progress over overlapping time intervals.
+- **Parallel:** multiple tasks literally execute at the exact same instant, typically across multiple CPU cores or workers.
 
-Một workflow có thể chạy đồng thời mà không chạy song song trên nhiều CPU. Ví dụ, một runtime bất đồng bộ có thể luân phiên xử lý nhiều tác vụ I/O trên một thread.
+A workflow can run concurrently without running in parallel across multiple CPUs. For example, an asynchronous runtime can interleave multiple I/O tasks on a single thread.
 
-Với người thiết kế DSL, điều quan trọng là semantics của workflow: những nhánh nào được phép tiến triển độc lập, khi nào chúng đồng bộ và dữ liệu nào được chia sẻ. Runtime quyết định dùng thread, coroutine, event loop hay worker phân tán để thực hiện.
+For a DSL designer, what matters is workflow semantics: which branches are permitted to progress independently, when they synchronize, and which data is shared. The runtime decides whether to use threads, coroutines, event loops, or distributed workers.
 
-### 2.1. Trường hợp nên dùng nhánh song song
+### 2.1. When to use parallel branches
 
-- Các kiểm tra độc lập có thể chạy cùng lúc.
-- Một quy trình cần chờ nhiều bên phê duyệt.
-- Nhiều nguồn dữ liệu cần được truy vấn đồng thời.
-- Các tác vụ chuẩn bị có thể thực hiện trước khi một quyết định chung được đưa ra.
-- Một workflow cần gửi công việc đến nhiều worker hoặc dịch vụ.
+- Independent checks that can run at the same time.
+- A process waiting on approvals from multiple parties.
+- Multiple data sources that need to be queried concurrently.
+- Preparatory tasks that can run before a joint decision is made.
+- A workflow dispatching work to multiple workers or services.
 
-### 2.2. Trường hợp không nên tách nhánh
+### 2.2. When not to split branches
 
-Nếu bước B cần kết quả của bước A, hai bước đó có quan hệ phụ thuộc và phải được nối tuần tự hoặc dùng một cơ chế truyền dữ liệu rõ ràng.
+If step B requires the result of step A, those two steps have a dependency and must be chained sequentially or connected via an explicit data-passing mechanism.
 
-Ví dụ, không thể tính thuế cuối cùng trước khi biết giá trị hàng hóa nếu phép tính thuế phụ thuộc trực tiếp vào tổng tiền. Có thể chạy song song các phép tính không phụ thuộc nhau, nhưng phải đồng bộ trước khi tổng hợp.
+For example, final tax cannot be computed before knowing the goods total if tax calculation directly depends on the subtotal. Independent calculations can run in parallel, but must synchronize before aggregation.
 
-### 2.3. Song song không tự động làm quy trình nhanh hơn
+### 2.3. Parallelism does not automatically make processes faster
 
-Nếu các nhánh cùng tranh chấp một database lock, một API có giới hạn tốc độ hoặc một worker pool nhỏ, việc tạo nhiều nhánh có thể làm thời gian xử lý tăng. Cần đo thời gian thực tế và xác định tài nguyên giới hạn.
+If branches contend on the same database lock, a rate-limited API, or a small worker pool, spawning many branches can increase processing time. Measure actual timings and identify bottleneck resources.
 
-## 3. Fork và Join
+## 3. Fork and Join
 
-Hai cấu trúc nền tảng của nhánh song song là fork và join.
+The two foundational constructs of parallel branches are fork and join.
 
-- **Fork:** tạo nhiều nhánh từ một điểm trong workflow.
-- **Join:** đồng bộ các nhánh và quyết định khi nào luồng chính được tiếp tục.
+- **Fork:** creates multiple branches from a single point in a workflow.
+- **Join:** synchronizes branches and decides when the main flow may continue.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
               Start
@@ -106,21 +106,21 @@ Sơ đồ:
 
 ### 3.1. Fork
 
-Khi workflow đến fork, runtime tạo một execution path cho mỗi nhánh. Mỗi path có thể có branch ID riêng nhưng vẫn liên kết với cùng workflow instance và fork instance.
+When a workflow reaches a fork, the runtime creates an execution path for each branch. Each path can have its own branch ID while remaining linked to the same workflow instance and fork instance.
 
-Fork cần xác định có bao nhiêu nhánh được tạo, các nhánh có bắt đầu ngay hay được đưa vào hàng đợi, dữ liệu nào được truyền cho từng nhánh, mỗi nhánh có deadline riêng không và có giới hạn số nhánh hoạt động đồng thời không.
+A fork needs to determine how many branches are created, whether branches start immediately or get queued, what data is passed to each branch, whether each branch has its own deadline, and whether there is a concurrency cap on active branches.
 
 ### 3.2. Join
 
-Join nhận thông tin hoàn tất từ các nhánh và áp dụng chính sách đồng bộ. Nó có thể chờ tất cả nhánh, chỉ cần một nhánh, một số lượng tối thiểu hoặc một điều kiện tùy chỉnh.
+A join receives completion signals from branches and applies a synchronization policy. It can wait for all branches, only one branch, a minimum count, or a custom condition.
 
-Join cần biết những nhánh nào thực sự được kích hoạt. Điều này đặc biệt quan trọng với nhánh điều kiện hoặc nhánh được tạo động.
+The join needs to know which branches were actually activated. This is especially important for conditional branches or dynamically generated branches.
 
-### 3.3. Fork ID và branch ID
+### 3.3. Fork ID and branch ID
 
-Một workflow có thể có nhiều fork, kể cả fork lồng nhau. Vì vậy, mỗi lần fork cần có định danh riêng. Branch ID xác định một nhánh thuộc fork nào.
+A workflow can contain multiple forks, including nested forks. Therefore, each fork invocation needs a unique identifier. A branch ID identifies a branch belonging to a specific fork.
 
-Một cấu trúc trạng thái minh họa:
+Illustrative state structure:
 
 ~~~text
 ForkInstance {
@@ -133,19 +133,19 @@ ForkInstance {
 }
 ~~~
 
-Không nên chỉ dùng tên nhánh để phân biệt nếu cùng một nhánh có thể chạy nhiều lần trong vòng lặp hoặc trong các instance khác nhau.
+Do not rely solely on branch names to distinguish them if the same branch can run multiple times inside loops or across different instances.
 
 ### 3.4. Completion signal
 
-Khi nhánh kết thúc, runtime phát completion signal chứa branch ID, trạng thái, kết quả và metadata. Join dùng signal để cập nhật trạng thái tổng hợp.
+When a branch ends, the runtime emits a completion signal containing the branch ID, status, result, and metadata. The join uses these signals to update aggregated state.
 
-Một nhánh hoàn tất không đồng nghĩa nhánh thành công. Cần phân biệt SUCCEEDED, FAILED, CANCELLED, TIMED_OUT hoặc trạng thái tương đương.
+A branch completing does not equate to the branch succeeding. Distinguish `SUCCEEDED`, `FAILED`, `CANCELLED`, `TIMED_OUT`, or equivalent states.
 
-## 4. AND-split và AND-join
+## 4. AND-split and AND-join
 
-AND-split kích hoạt tất cả nhánh đầu ra. AND-join chờ tất cả nhánh được yêu cầu hoàn thành.
+An AND-split activates all outgoing branches. An AND-join waits for all required branches to finish.
 
-Ví dụ:
+Example:
 
 ~~~text
 parallel {
@@ -160,38 +160,38 @@ parallel {
 } join all
 ~~~
 
-Workflow chỉ tiếp tục khi cả ba nhánh hoàn tất theo chính sách all.
+The workflow continues only when all three branches complete under the `all` policy.
 
-### 4.1. Điều kiện đồng bộ
+### 4.1. Synchronization condition
 
-Với AND-join, một điều kiện đơn giản là:
+For an AND-join, a simple condition is:
 
 ~~~text
 completedCount == expectedCount
 ~~~
 
-Nhưng trong workflow thực tế, expectedCount phải phản ánh đúng các nhánh được kích hoạt. Nếu một nhánh bị bỏ qua có chủ đích mà join vẫn chờ nó, workflow sẽ treo.
+However, in real workflows, `expectedCount` must accurately reflect activated branches. If a branch was intentionally skipped while the join still waits for it, the workflow hangs.
 
-### 4.2. Hoàn tất thành công hay hoàn tất bất kỳ trạng thái nào?
+### 4.2. Completed successfully vs. completed in any state?
 
-Một join all có thể có nghĩa:
-- Chờ mọi nhánh kết thúc, kể cả thành công hoặc thất bại, rồi đánh giá kết quả.
-- Chỉ tiếp tục nếu mọi nhánh thành công.
-- Hủy các nhánh còn lại ngay khi một nhánh thất bại.
+A `join all` can mean:
+- Wait for all branches to finish, whether succeeded or failed, and then evaluate outcomes.
+- Proceed only if all branches succeeded.
+- Cancel remaining branches immediately when one branch fails.
 
-Đây là các chính sách khác nhau. DSL cần phân biệt join all completed với join all succeeded hoặc cung cấp failure policy riêng.
+These are distinct policies. The DSL needs to distinguish `join all completed` from `join all succeeded` or provide a separate failure policy.
 
-### 4.3. AND-join trong sơ đồ quy trình
+### 4.3. AND-join in process graphs
 
-Trong workflow có nhiều đường đi, AND-join không nên đếm mọi đường có thể tồn tại trong sơ đồ. Nó cần biết những nhánh nào đã được kích hoạt trong lần chạy hiện tại. Nếu không, nhánh điều kiện không được chọn có thể khiến join đợi mãi.
+In workflows with multiple paths, an AND-join should not statically count every possible incoming edge in the diagram. It needs to know which branches were activated in the current run. Otherwise, unselected conditional branches could cause the join to wait forever.
 
-## 5. XOR, OR và các kiểu phân nhánh khác
+## 5. XOR, OR, and other branching types
 
-Không phải mọi điểm chia nhánh đều tạo nhiều công việc song song.
+Not every branch point spawns parallel work.
 
 ### 5.1. XOR-split
 
-Exclusive OR (XOR) chọn đúng một nhánh theo điều kiện:
+Exclusive OR (XOR) selects exactly one branch based on conditions:
 
 ~~~text
 choose {
@@ -203,11 +203,11 @@ choose {
 }
 ~~~
 
-Chỉ một đường được chọn, vì vậy đây là lựa chọn thay thế chứ không phải fan-out song song.
+Only one path is chosen, so this is an alternative choice rather than parallel fan-out.
 
 ### 5.2. OR-split
 
-Inclusive OR (OR) có thể kích hoạt một hoặc nhiều nhánh tùy điều kiện:
+Inclusive OR (OR) can activate one or more branches depending on conditions:
 
 ~~~text
 parallel choose {
@@ -225,32 +225,32 @@ parallel choose {
 } join activated all
 ~~~
 
-Có thể không nhánh nào được kích hoạt nếu không có điều kiện đúng, trừ khi DSL quy định default branch.
+Zero branches might be activated if no condition matches, unless the DSL requires a default branch.
 
 ### 5.3. OR-join
 
-OR-join cần chờ tất cả nhánh đã được kích hoạt, không phải mọi nhánh có thể có trong định nghĩa workflow. Đây là lý do runtime phải theo dõi activation set.
+An OR-join must wait for all branches that were activated, not all branches defined in the workflow. This is why the runtime must track the activation set.
 
-### 5.4. Phân biệt bằng bảng
+### 5.4. Comparison table
 
-| Kiểu | Số nhánh được kích hoạt | Điều kiện tiếp tục |
+| Type | Branches activated | Continuation condition |
 |---|---:|---|
-| XOR-split | Chính xác một | Nhánh được chọn hoàn tất |
-| AND-split | Tất cả nhánh | Theo chính sách join all |
-| OR-split | Một hoặc nhiều | Join chờ tất cả nhánh đã kích hoạt |
-| Dynamic fan-out | Số lượng phụ thuộc dữ liệu | Join chờ tập nhánh được tạo hoặc theo policy |
+| XOR-split | Exactly one | Selected branch completes |
+| AND-split | All branches | Per `join all` policy |
+| OR-split | One or more | Join waits for all activated branches |
+| Dynamic fan-out | Count depends on data | Join waits for spawned branch set or per policy |
 
-### 5.5. Không dùng tên OR mơ hồ
+### 5.5. Avoid ambiguous "OR" naming
 
-Một DSL nên dùng tên policy rõ ràng như join activated all, join any success hoặc join quorum 3. Từ join any một mình có thể không nói rõ các nhánh còn lại bị hủy hay tiếp tục chạy.
+A DSL should use explicit policy names like `join activated all`, `join any success`, or `join quorum 3`. The phrase `join any` alone may leave unclear whether remaining branches are canceled or keep running.
 
-## 6. Các chính sách Join
+## 6. Join policies
 
-Join quyết định khi nào workflow được phép tiếp tục sau fork.
+A join decides when the workflow is permitted to continue after a fork.
 
 ### 6.1. Join all
 
-Chờ mọi nhánh được kích hoạt hoàn tất:
+Waits for all activated branches to finish:
 
 ~~~text
 parallel {
@@ -260,23 +260,23 @@ parallel {
 } join all
 ~~~
 
-Phù hợp khi mọi kết quả đều cần thiết.
+Suitable when every result is needed.
 
 ### 6.2. Join all succeeded
 
-Chỉ tiếp tục thành công nếu tất cả nhánh đều thành công. Khi có lỗi, workflow chuyển sang error path hoặc thực hiện compensation.
+Proceeds successfully only if all branches succeed. On error, the workflow moves to an error path or executes compensation.
 
 ### 6.3. Join any completed
 
-Tiếp tục khi có nhánh đầu tiên kết thúc, bất kể thành công hay thất bại. Cần xác định điều gì xảy ra với các nhánh còn lại.
+Continues as soon as the first branch finishes, regardless of success or failure. What happens to remaining branches must be specified.
 
 ### 6.4. Join first success
 
-Tiếp tục khi có nhánh đầu tiên thành công. Nếu một nhánh thất bại, engine có thể chờ nhánh khác. Nếu tất cả thất bại, join chuyển sang lỗi.
+Continues when the first branch succeeds. If one branch fails, the engine can wait for others. If all fail, the join enters an error state.
 
-### 6.5. Join quorum hoặc N-of-M
+### 6.5. Join quorum or N-of-M
 
-Chờ tối thiểu N nhánh thành công:
+Waits for at least N branches to succeed:
 
 ~~~text
 parallel {
@@ -286,44 +286,44 @@ parallel {
 } join quorum 2
 ~~~
 
-Phù hợp với một số quy trình lấy ý kiến hoặc đọc dữ liệu từ nhiều replica. Quorum cần xác định rõ đếm thành công hay đếm mọi kết quả hoàn tất.
+Suitable for voting processes or reading data from multiple replicas. Quorum must clarify whether it counts successes or all completed outcomes.
 
 ### 6.6. Join condition
 
-DSL có thể cho phép biểu thức quyết định:
+A DSL can permit a decision expression:
 
 ~~~text
 join when successfulBranches >= 2
 ~~~
 
-Điều kiện phải được đánh giá mỗi khi có completion signal. Nên giới hạn biểu thức để không gây tác dụng phụ hoặc truy cập trạng thái không được phép.
+The condition must be evaluated on every completion signal. Restrict expressions to avoid side effects or unauthorized state access.
 
 ### 6.7. Join timeout
 
-Một join có thể có thời hạn:
+A join can have a time limit:
 
 ~~~text
 join all timeout 30 minutes
 ~~~
 
-Khi hết hạn, engine cần chính sách: fail, tiếp tục với kết quả một phần, bỏ nhánh chậm hoặc chuyển sang manual review.
+Upon expiration, the engine needs a policy: fail, continue with partial results, drop slow branches, or escalate to manual review.
 
-### 6.8. Bảng lựa chọn
+### 6.8. Selection table
 
-| Nhu cầu | Policy gợi ý |
+| Need | Suggested policy |
 |---|---|
-| Cần đủ mọi kết quả | all succeeded |
-| Chỉ cần một nguồn trả lời | first success |
-| Cần phản hồi đầu tiên, bất kể trạng thái | any completed |
-| Cần đa số hoặc số phiếu tối thiểu | quorum N |
-| Chờ nhánh được kích hoạt theo điều kiện | activated all |
-| Có deadline và chấp nhận kết quả thiếu | join condition kết hợp timeout |
+| All results required | all succeeded |
+| Only one response needed | first success |
+| First response regardless of status | any completed |
+| Majority or minimum vote count | quorum N |
+| Wait for conditionally activated branches | activated all |
+| Deadline with partial results acceptable | join condition combined with timeout |
 
-## 7. Nhánh song song động (dynamic fan-out)
+## 7. Dynamic parallel branches (dynamic fan-out)
 
-Một số workflow không biết trước số nhánh. Số nhánh có thể phụ thuộc số phần tử trong collection hoặc số người cần phê duyệt.
+Some workflows do not know the branch count ahead of time. Branch count can depend on the number of items in a collection or the number of required reviewers.
 
-Ví dụ:
+Example:
 
 ~~~text
 parallel for reviewer in request.reviewers {
@@ -332,19 +332,19 @@ parallel for reviewer in request.reviewers {
 } join all
 ~~~
 
-Nếu request có năm reviewer, runtime tạo năm branch instance.
+If the request has five reviewers, the runtime creates five branch instances.
 
-### 7.1. Xác định tập nhánh
+### 7.1. Determining the branch set
 
-Dynamic fan-out cần xác định tập phần tử tại thời điểm fork. Có thể dùng snapshot của collection để tránh việc collection thay đổi giữa lúc tạo nhánh.
+Dynamic fan-out must snapshot the item set at fork time. A collection snapshot prevents the collection from mutating mid-fork.
 
-### 7.2. Nhánh không có phần tử
+### 7.2. Empty branch set
 
-Nếu collection rỗng, join all có thể hoàn tất ngay vì không có nhánh nào cần chờ. Tuy nhiên, một số quy trình yêu cầu ít nhất một reviewer. Điều kiện đó nên được kiểm tra riêng.
+If the collection is empty, `join all` can complete immediately since there are no branches to wait for. However, some processes require at least one reviewer. That constraint should be validated separately.
 
-### 7.3. Giới hạn concurrency
+### 7.3. Concurrency limits
 
-Nếu có hàng nghìn phần tử, tạo hàng nghìn task cùng lúc có thể làm cạn tài nguyên. Dùng giới hạn:
+If there are thousands of items, launching thousands of tasks at once can exhaust resources. Enforce a limit:
 
 ~~~text
 parallel for item in items
@@ -354,23 +354,23 @@ parallel for item in items
 } join all
 ~~~
 
-Runtime có thể giữ toàn bộ nhánh logic nhưng chỉ chạy tối đa 20 nhánh tại một thời điểm.
+The runtime can track all logical branches while executing at most 20 branches at a time.
 
-### 7.4. Kết quả theo phần tử
+### 7.4. Per-item results
 
-Mỗi nhánh nên trả kết quả gắn với key ổn định, chẳng hạn reviewer ID hoặc item ID. Không nên phụ thuộc thứ tự hoàn thành để ghép kết quả vào đúng phần tử đầu vào.
+Each branch should return results keyed by a stable identifier such as reviewer ID or item ID. Never rely on completion order to match results back to input elements.
 
 ### 7.5. Partial fan-out
 
-Một số workflow có thể dừng tạo nhánh khi đạt một điều kiện, ví dụ đã có đủ số người phê duyệt. Khi đó, runtime cần lưu tập nhánh đã tạo và lý do không tạo các nhánh còn lại.
+Some workflows can stop spawning branches once a condition is reached, such as having enough approvals. In that case, the runtime needs to record the created branch set and why remaining branches were not spawned.
 
-## 8. Phạm vi dữ liệu của nhánh
+## 8. Branch data scope
 
-Khi fork, dữ liệu workflow được chia sẻ hoặc truyền vào các nhánh. Thiết kế phạm vi (scope) quyết định mỗi nhánh có thể đọc và ghi những giá trị nào.
+At a fork, workflow data is shared or passed into branches. Scope design dictates what values each branch can read and write.
 
-### 8.1. Dữ liệu đầu vào dùng chung
+### 8.1. Shared input data
 
-Các nhánh thường cần đọc cùng một snapshot:
+Branches often read the same snapshot:
 
 ~~~text
 parallel {
@@ -382,11 +382,11 @@ parallel {
 }
 ~~~
 
-Nếu orderSnapshot bất biến, các nhánh có thể đọc an toàn mà không tranh chấp cập nhật.
+If `orderSnapshot` is immutable, branches can read safely without update contention.
 
-### 8.2. Biến cục bộ của nhánh
+### 8.2. Branch-local variables
 
-Mỗi nhánh nên có local scope riêng:
+Each branch should have its own local scope:
 
 ~~~text
 parallel {
@@ -398,11 +398,11 @@ parallel {
 }
 ~~~
 
-paymentResult không tự động tồn tại trong scope của inventory. Các kết quả cần được xuất qua output hoặc merge contract.
+`paymentResult` does not automatically exist in the `inventory` scope. Results must be exported via an output or merge contract.
 
-### 8.3. Output của nhánh
+### 8.3. Branch outputs
 
-Một nhánh có thể khai báo output:
+A branch can declare an output:
 
 ~~~text
 branch "payment" {
@@ -410,7 +410,7 @@ branch "payment" {
 }
 ~~~
 
-Join nhận các output theo branch ID và tạo một cấu trúc kết quả:
+The join collects outputs by branch ID and produces a result structure:
 
 ~~~text
 ParallelResult {
@@ -420,21 +420,21 @@ ParallelResult {
 }
 ~~~
 
-### 8.4. Tránh biến toàn cục mutable
+### 8.4. Avoid mutable global variables
 
-Nếu mọi nhánh cùng ghi một biến global, kết quả có thể phụ thuộc thứ tự chạy. Thay vào đó, mỗi nhánh trả kết quả riêng rồi join thực hiện bước tổng hợp.
+If every branch writes to a shared global variable, outcomes can depend on execution timing. Instead, have each branch return its own output and perform aggregation at the join.
 
-### 8.5. Snapshot và version
+### 8.5. Snapshots and versions
 
-Fork có thể chụp snapshot của dữ liệu tại version V. Các nhánh đọc cùng snapshot giúp kết quả nhất quán. Nếu cần đọc dữ liệu mới nhất, phải quy định rõ và cân nhắc rằng mỗi nhánh có thể nhìn thấy phiên bản khác nhau.
+A fork can capture a data snapshot at version `V`. Having branches read the same snapshot keeps results consistent. If reading live latest data is required, specify it explicitly and account for branches seeing different versions.
 
-## 9. Gộp kết quả và xử lý ghi đồng thời
+## 9. Merging results and handling concurrent writes
 
-Sau khi các nhánh hoàn tất, workflow có thể cần kết hợp output.
+Once branches finish, the workflow may need to combine outputs.
 
-### 9.1. Merge theo trường
+### 9.1. Field-level merging
 
-Nếu mỗi nhánh cập nhật một trường riêng, có thể gộp kết quả:
+If each branch updates a separate field, results can be merged cleanly:
 
 ~~~text
 merge {
@@ -446,44 +446,44 @@ merge {
 
 ### 9.2. Merge strategy
 
-Nếu nhiều nhánh ghi cùng một key, DSL cần chiến lược rõ:
+If multiple branches write to the same key, the DSL needs an explicit strategy:
 
-- **Reject conflict:** báo lỗi nếu có nhiều giá trị ghi cùng key.
-- **First writer wins:** giữ giá trị ghi đầu tiên.
-- **Last writer wins:** giữ giá trị ghi cuối theo một thứ tự được xác định.
-- **Priority wins:** chọn kết quả từ nhánh có mức ưu tiên cao.
-- **Reducer:** kết hợp các giá trị bằng phép gộp như sum, min, max hoặc custom reducer.
-- **Manual resolution:** chuyển sang bước xử lý xung đột.
+- **Reject conflict:** raise an error if multiple values write the same key.
+- **First writer wins:** retain the first written value.
+- **Last writer wins:** retain the last written value under a defined order.
+- **Priority wins:** choose the result from the higher-priority branch.
+- **Reducer:** combine values using operations like sum, min, max, or a custom reducer.
+- **Manual resolution:** route to a conflict-resolution step.
 
-Last writer wins không nên dựa vào thời điểm thread thực sự ghi nếu cần kết quả tái hiện được. Nếu dùng thứ tự hoàn thành, kết quả có thể thay đổi giữa các lần chạy.
+Last-writer-wins should not rely on raw thread-write timing if reproducible results are needed. Relying on completion order can change outcomes across runs.
 
 ### 9.3. Reducer
 
-Ví dụ cộng tổng kết quả:
+Example summing outputs:
 
 ~~~text
 merge totalCost using sum(branch.totalCost)
 ~~~
 
-Reducer nên có tính xác định và tốt nhất là kết hợp được (associative) nếu engine có thể gộp theo nhiều thứ tự.
+Reducers should be deterministic and ideally associative if the engine can combine results in arbitrary order.
 
 ### 9.4. Conflict detection
 
-Một engine có thể ghi lại write set của từng nhánh. Khi join, nó phát hiện hai nhánh cùng sửa một key và áp dụng merge policy.
+An engine can track each branch's write set. At join time, it detects two branches modifying the same key and applies the merge policy.
 
 ### 9.5. Optimistic concurrency
 
-Nếu các nhánh cập nhật một record chung trong database, có thể dùng version check hoặc compare-and-set. Nhánh đọc version 4 chỉ commit nếu version vẫn là 4. Nếu một nhánh khác đã ghi version 5, cập nhật phải retry hoặc báo conflict.
+If branches update a shared database record, version checks or compare-and-set can be used. A branch reading version 4 only commits if version is still 4. If another branch wrote version 5, the update must retry or report a conflict.
 
-### 9.6. Không có merge ngầm
+### 9.6. No silent implicit merges
 
-Nếu hai nhánh cùng ghi một trường và DSL không quy định merge, runtime nên báo lỗi thay vì âm thầm chọn một giá trị không ổn định.
+If two branches write the same field and the DSL defines no merge rule, the runtime should raise an error rather than silently picking an unstable value.
 
-## 10. Đồng bộ và Barrier
+## 10. Synchronization and barriers
 
-Barrier là điểm mà các nhánh phải gặp nhau trước khi tiếp tục.
+A barrier is a point where branches must meet before proceeding.
 
-### 10.1. Barrier cơ bản
+### 10.1. Basic barrier
 
 ~~~text
 parallel {
@@ -495,33 +495,33 @@ barrier
 continueWorkflow()
 ~~~
 
-Barrier chỉ mở khi điều kiện đồng bộ được thỏa.
+The barrier opens only when the synchronization condition is met.
 
 ### 10.2. Countdown barrier
 
-Runtime có thể khởi tạo bộ đếm bằng số nhánh cần chờ. Mỗi completion signal giảm bộ đếm một lần. Khi về 0, barrier mở.
+The runtime can initialize a counter equal to the number of expected branches. Each completion signal decrements the counter once. When it reaches 0, the barrier opens.
 
-Phải chống việc một completion signal bị xử lý lặp làm bộ đếm giảm hai lần. Có thể lưu trạng thái hoàn tất theo branch ID và dùng cập nhật nguyên tử.
+You must prevent a duplicate completion signal from decrementing the counter twice. Track completion per branch ID using atomic updates.
 
-### 10.3. Barrier lặp
+### 10.3. Repeated barriers
 
-Một số workflow lặp qua nhiều vòng, mỗi vòng có barrier riêng. Cần gắn barrier với iteration ID để tín hiệu của vòng trước không mở nhầm barrier vòng sau.
+Some workflows loop through multiple rounds, each with its own barrier. Bind barriers to iteration IDs so signals from an earlier round cannot accidentally open a later barrier.
 
-### 10.4. Barrier và timeout
+### 10.4. Barriers and timeouts
 
-Barrier cần deadline hoặc chính sách timeout nếu một nhánh có thể bị treo. Nếu không, workflow có thể chờ vô hạn.
+Barriers need deadlines or timeout policies if a branch can hang. Otherwise, the workflow could wait indefinitely.
 
-### 10.5. Join khác barrier ở mức trừu tượng
+### 10.5. Join vs. barrier level of abstraction
 
-Barrier thường mô tả cơ chế đồng bộ các tác vụ đang chạy. Join trong workflow còn có thể áp dụng policy nghiệp vụ như quorum, first success, cancellation hoặc xử lý kết quả một phần.
+A barrier typically describes a low-level synchronization mechanism for running tasks. A workflow join can additionally enforce business policies like quorum, first success, cancellation, or partial result handling.
 
-## 11. Lỗi trong nhánh song song
+## 11. Errors in parallel branches
 
-Một nhánh có thể thất bại trong khi các nhánh khác vẫn đang chạy. Workflow phải quy định hành vi của cả fork.
+One branch can fail while other branches are still running. The workflow must define behavior for the entire fork.
 
 ### 11.1. Fail-fast
 
-Khi một nhánh lỗi, engine đánh dấu fork thất bại và yêu cầu hủy các nhánh còn lại nếu có thể:
+When a branch errors, the engine marks the fork failed and requests cancellation of remaining branches if possible:
 
 ~~~text
 parallel {
@@ -530,15 +530,15 @@ parallel {
 } join all failure failFast
 ~~~
 
-Fail-fast giảm thời gian chờ nhưng không bảo đảm các tác vụ khác đã dừng ngay lập tức.
+Fail-fast reduces waiting time, though it does not guarantee other tasks stop instantaneously.
 
 ### 11.2. Wait-all then fail
 
-Engine chờ tất cả nhánh kết thúc rồi tổng hợp lỗi. Cách này hữu ích khi cần thu thập mọi lỗi hoặc thực hiện cleanup trên từng nhánh.
+The engine waits for all branches to finish and then aggregates errors. This helps when collecting all failures or performing per-branch cleanup.
 
 ### 11.3. Partial success
 
-Workflow có thể chấp nhận kết quả một phần:
+A workflow can accept partial results:
 
 ~~~text
 join quorum 2
@@ -546,11 +546,11 @@ on insufficientResults:
     route "manual_review"
 ~~~
 
-Cần định nghĩa kết quả nào được xem là đủ và các nhánh còn lại được xử lý ra sao.
+Define which results count as sufficient and how remaining branches are handled.
 
 ### 11.4. Branch-level error handler
 
-Mỗi nhánh có thể có handler riêng:
+Each branch can have its own handler:
 
 ~~~text
 branch "shipping_quote" {
@@ -561,21 +561,21 @@ branch "shipping_quote" {
 }
 ~~~
 
-Handler cục bộ có thể biến lỗi thành fallback result. Cần phân biệt fallback hợp lệ với việc che giấu lỗi nghiêm trọng.
+Local handlers can turn errors into fallback results. Distinguish legitimate fallbacks from hiding critical errors.
 
 ### 11.5. Fork-level error handler
 
-Một handler ở cấp fork có thể nhận danh sách lỗi, kết quả thành công và trạng thái từng nhánh. Nó quyết định retry, compensation, manual review hoặc fail workflow.
+A fork-level handler can receive the list of errors, succeeded outputs, and each branch's status. It decides on retries, compensation, manual review, or failing the workflow.
 
-### 11.6. Tổng hợp lỗi
+### 11.6. Error aggregation
 
-Khi nhiều nhánh lỗi, engine có thể tạo ParallelFailure gồm fork ID, danh sách branch ID, error code và message, thời điểm lỗi, retry count, các nhánh thành công và kết quả một phần.
+When multiple branches fail, the engine can construct a `ParallelFailure` containing fork ID, list of branch IDs, error codes and messages, failure timestamps, retry counts, succeeded branches, and partial outputs.
 
-Không nên chỉ giữ lỗi cuối cùng nếu cần điều tra nguyên nhân.
+Avoid keeping only the last error if root-cause investigation is needed.
 
-## 12. Timeout và deadline
+## 12. Timeouts and deadlines
 
-Timeout giới hạn thời gian chờ của một nhánh hoặc toàn bộ fork.
+Timeouts limit the waiting duration for an individual branch or the entire fork.
 
 ### 12.1. Branch timeout
 
@@ -586,7 +586,7 @@ branch "credit_check" {
 }
 ~~~
 
-Nếu nhánh không hoàn tất trong thời gian cho phép, nó chuyển sang trạng thái timeout.
+If the branch fails to finish within the allowed time, it moves to a timed-out state.
 
 ### 12.2. Fork deadline
 
@@ -597,47 +597,47 @@ parallel {
 } join all timeout 2 minutes
 ~~~
 
-Deadline cấp fork giới hạn tổng thời gian chờ. Nhánh có timeout riêng có thể kết thúc trước deadline chung.
+A fork-level deadline bounds total waiting time. A branch with its own timeout can finish (or time out) before the overall deadline.
 
-### 12.3. Timeout không đồng nghĩa với dừng tác vụ
+### 12.3. Timeout does not mean stopping the task
 
-Một timeout có thể chỉ có nghĩa runtime ngừng chờ kết quả. Service bên ngoài vẫn có thể tiếp tục xử lý request. Vì vậy, cancellation cần được gửi riêng và hệ thống đích cần hỗ trợ nếu muốn dừng thực sự.
+A timeout may only mean the runtime stopped waiting for the result. An external service can continue processing the request. Therefore, cancellation must be dispatched separately and the target system must support it to actually halt work.
 
 ### 12.4. Deadline propagation
 
-Khi nhánh gọi dịch vụ con, deadline còn lại có thể được truyền xuống để tránh tác vụ con chạy lâu hơn workflow cha.
+When a branch calls downstream services, remaining deadlines should be propagated downward so child tasks do not outlive the parent workflow.
 
-### 12.5. Clock và thời gian
+### 12.5. Clocks and time
 
-Nên dùng clock abstraction để kiểm thử timeout. Với workflow phân tán, thời điểm giữa các máy có thể lệch; cần xác định deadline dựa trên nguồn thời gian đáng tin cậy và xử lý clock skew.
+Use a clock abstraction for testing timeouts. In distributed workflows, clocks across machines can drift; compute deadlines against reliable time sources and account for clock skew.
 
-## 13. Cancellation và dừng các nhánh còn lại
+## 13. Cancellation and stopping remaining branches
 
-Cancellation là yêu cầu chấm dứt công việc đang chạy.
+Cancellation is a request to terminate running work.
 
 ### 13.1. Cooperative cancellation
 
-Một nhánh kiểm tra cancellation token tại các điểm an toàn. Khi token được đánh dấu, nhánh dừng và thực hiện cleanup cần thiết.
+A branch checks a cancellation token at safe points. Once marked, the branch stops and runs necessary cleanup.
 
 ### 13.2. Cancellation propagation
 
-Nếu workflow cha bị hủy, cancellation có thể truyền đến các nhánh con và các tác vụ chúng khởi chạy.
+If a parent workflow is canceled, cancellation can propagate down to child branches and any tasks they started.
 
-### 13.3. Cancellation không phải rollback
+### 13.3. Cancellation is not rollback
 
-Dừng một task không tự động đảo ngược database update, email đã gửi hoặc request đã tới hệ thống ngoài. Những tác dụng phụ đó cần transaction hoặc compensating action.
+Stopping a task does not automatically reverse database updates, sent emails, or requests that already reached external systems. Those side effects require transactions or compensating actions.
 
 ### 13.4. Grace period
 
-Một runtime có thể cho nhánh một khoảng grace period để cleanup trước khi đánh dấu cancelled. Nếu quá thời hạn, nhánh có thể chuyển sang trạng thái cần can thiệp.
+A runtime can give branches a short grace period to clean up before marking them canceled. If the grace period expires, branches can move to an intervention-needed state.
 
 ### 13.5. Cancellation race
 
-Một nhánh có thể hoàn tất đúng lúc cancellation đến. Runtime cần quy định trạng thái cuối được quyết định theo thứ tự event, commit result hay cancellation acknowledgement. Cập nhật trạng thái phải nguyên tử để tránh hai trạng thái cuối cùng cùng được ghi.
+A branch may finish right as a cancellation arrives. The runtime needs a rule specifying whether final state is decided by event order, result commit, or cancellation acknowledgement. State updates must be atomic so two terminal states are never written simultaneously.
 
-## 14. Retry và idempotency trong nhánh song song
+## 14. Retry and idempotency in parallel branches
 
-Một nhánh có thể retry độc lập với các nhánh khác.
+One branch can retry independently of other branches.
 
 ### 14.1. Branch-level retry
 
@@ -652,38 +652,38 @@ branch "payment" {
 }
 ~~~
 
-Retry policy cần xác định lỗi nào được retry, số lần tối đa, khoảng chờ và thời điểm kết thúc.
+Retry policies must define retryable errors, maximum attempts, backoff delays, and termination criteria.
 
 ### 14.2. Idempotency key
 
-Nếu payment request bị timeout, runtime có thể không biết giao dịch đã được xử lý hay chưa. Gửi lại cùng idempotency key giúp dịch vụ đích nhận ra đây là cùng một thao tác logic nếu nó hỗ trợ cơ chế đó.
+If a payment request times out, the runtime may not know whether the transaction succeeded. Resending with the same idempotency key lets the target service recognize it as the same logical operation if supported.
 
-### 14.3. Retry toàn fork
+### 14.3. Retrying the entire fork
 
-Retry toàn fork có thể chạy lại cả nhánh đã thành công. Điều này nguy hiểm nếu các nhánh tạo tác dụng phụ. Chỉ dùng khi mọi nhánh idempotent hoặc runtime lưu và tái sử dụng kết quả nhánh đã hoàn tất.
+Retrying an entire fork can re-run already-succeeded branches. This is hazardous when branches create side effects. Use this only if every branch is idempotent or the runtime caches and reuses results of completed branches.
 
-### 14.4. Retry riêng nhánh lỗi
+### 14.4. Retrying only failed branches
 
-Một cách thường phù hợp hơn là chỉ retry nhánh lỗi, giữ kết quả đã commit của nhánh thành công. Cần lưu branch state và version để tiếp tục đúng.
+A safer approach is retrying only failed branches while keeping committed results of succeeded branches. Branch states and versions must be persisted to resume accurately.
 
-### 14.5. Backoff và jitter
+### 14.5. Backoff and jitter
 
-Nhiều nhánh cùng retry sau một lỗi hạ tầng có thể tạo tải đột biến. Exponential backoff và jitter giúp phân tán thời điểm retry.
+Many branches retrying together after an infrastructure fault can cause traffic spikes. Exponential backoff and jitter spread retry attempts out.
 
-## 15. Compensation và Saga
+## 15. Compensation and sagas
 
-Khi nhiều nhánh thực hiện tác dụng phụ trên các hệ thống khác nhau, không thể giả định một database transaction có thể rollback tất cả.
+When multiple branches perform side effects across different systems, a single database transaction cannot roll everything back.
 
-Ví dụ:
-- Nhánh payment giữ tiền.
-- Nhánh inventory giữ hàng.
-- Nhánh loyalty cộng điểm.
+Example:
+- The payment branch authorizes funds.
+- The inventory branch reserves stock.
+- The loyalty branch awards points.
 
-Nếu inventory thất bại sau khi payment đã giữ tiền, workflow cần hành động bù để giải phóng khoản giữ.
+If inventory fails after payment authorized funds, the workflow needs a compensating action to release the authorization hold.
 
 ### 15.1. Compensating action
 
-Mỗi action có thể có một hành động bù:
+Each action can declare a compensation:
 
 ~~~text
 reserveInventory(order)
@@ -691,29 +691,29 @@ compensate:
     releaseInventory(order)
 ~~~
 
-Hành động bù là một thao tác nghiệp vụ mới, không phải xóa lịch sử hoặc rollback vật lý mọi hệ thống.
+Compensating actions are new business operations, not history deletion or physical rollback across every system.
 
 ### 15.2. Saga
 
-Saga chia quy trình thành các giao dịch cục bộ. Khi một bước thất bại, hệ thống chạy các compensation tương ứng theo policy.
+A saga splits a process into local transactions. When a step fails, the system executes corresponding compensations per policy.
 
-### 15.3. Compensation theo nhánh
+### 15.3. Per-branch compensation
 
-Mỗi nhánh thành công có thể đăng ký compensation. Nếu fork thất bại, runtime xác định những nhánh nào đã tạo tác dụng phụ và chạy bù cho chúng.
+Each succeeded branch can register a compensation. If the fork fails, the runtime determines which branches produced side effects and runs compensation for them.
 
-### 15.4. Thứ tự compensation
+### 15.4. Compensation ordering
 
-Một policy có thể chạy compensation theo thứ tự ngược với thứ tự commit hoặc theo dependency graph. Nếu các nhánh độc lập, compensation có thể chạy song song, nhưng vẫn cần kiểm soát tài nguyên và phụ thuộc.
+A policy can execute compensations in reverse commit order or by dependency graph. If branches are independent, compensations can run in parallel while still respecting resource limits and dependencies.
 
-### 15.5. Compensation cũng có thể thất bại
+### 15.5. Compensation can also fail
 
-Nếu hành động bù lỗi, workflow cần lưu trạng thái COMPENSATION_REQUIRED hoặc tương đương, retry và cung cấp đường manual intervention. Không được đánh dấu toàn bộ quy trình đã rollback thành công khi compensation chưa hoàn tất.
+If a compensating action errors, the workflow must persist `COMPENSATION_REQUIRED` or an equivalent state, retry, and provide a manual intervention path. Never mark the entire process as successfully rolled back while compensation remains incomplete.
 
-## 16. Structured concurrency và vòng đời nhánh
+## 16. Structured concurrency and branch lifecycle
 
-Structured concurrency là nguyên tắc tổ chức tác vụ con trong một phạm vi cha rõ ràng. Các nhánh được tạo trong một block có vòng đời gắn với block đó.
+Structured concurrency is the principle of organizing child tasks within a clear parent scope. Branches created inside a block have lifecycles bound to that block.
 
-Một mô hình:
+A model:
 
 ~~~text
 parallel {
@@ -722,27 +722,27 @@ parallel {
 } join all
 ~~~
 
-Block chỉ hoàn tất khi policy join được thỏa và các nhánh thuộc phạm vi đã được xử lý theo quy tắc.
+The block completes only when the join policy is satisfied and all scoped branches have been resolved according to rules.
 
-### 16.1. Không để task mồ côi
+### 16.1. Avoiding orphaned tasks
 
-Nếu một nhánh tạo task con nhưng kết thúc mà không theo dõi task đó, công việc có thể tiếp tục sau khi workflow cha đã hoàn tất. Runtime nên yêu cầu task con thuộc một scope hoặc được detach một cách tường minh.
+If a branch spawns child tasks and terminates without tracking them, background work may continue after the parent workflow ends. The runtime should require child tasks to belong to a scope or be explicitly detached.
 
 ### 16.2. Parent-child cancellation
 
-Hủy workflow cha thường cần truyền xuống các nhánh con. Ngược lại, một nhánh con thất bại không nhất thiết hủy cha; điều đó phụ thuộc failure policy.
+Canceling a parent workflow normally propagates down to child branches. Conversely, one failing child branch does not automatically cancel the parent; that depends on the failure policy.
 
 ### 16.3. Resource cleanup
 
-Scope cần bảo đảm giải phóng lock, connection, temporary file hoặc lease khi nhánh kết thúc, bị hủy hoặc timeout.
+Scopes must guarantee release of locks, connections, temporary files, or leases when a branch finishes, is canceled, or times out.
 
-### 16.4. Scope lồng nhau
+### 16.4. Nested scopes
 
-Một nhánh có thể tạo fork con. Fork con phải được join hoặc detach theo semantics rõ ràng trước khi nhánh cha kết thúc.
+A branch can spawn nested forks. Child forks must be joined or detached under explicit semantics before the parent branch completes.
 
-## 17. Giới hạn concurrency và điều phối tài nguyên
+## 17. Concurrency limits and resource orchestration
 
-Tạo quá nhiều nhánh có thể gây quá tải hệ thống.
+Spawning too many branches can overload the system.
 
 ### 17.1. Max concurrency
 
@@ -754,99 +754,99 @@ parallel for item in items
 }
 ~~~
 
-Tại một thời điểm tối đa mười nhánh được thực thi. Các nhánh còn lại chờ trong queue.
+At most ten branches execute at once. Remaining branches wait in a queue.
 
 ### 17.2. Semaphore
 
-Semaphore giới hạn số tác vụ cùng sử dụng một tài nguyên. Ví dụ, chỉ cho phép tối đa năm request đồng thời tới dịch vụ thanh toán.
+Semaphores cap how many tasks access a shared resource concurrently. For instance, allow at most five simultaneous requests to the payment service.
 
-### 17.3. Worker pool
+### 17.3. Worker pools
 
-Runtime có thể dùng worker pool để xử lý nhánh. Kích thước pool và queue capacity cần được cấu hình theo workload.
+The runtime can use worker pools to process branches. Pool sizes and queue capacities must be tuned to workload profiles.
 
 ### 17.4. Backpressure
 
-Nếu nhánh được tạo nhanh hơn khả năng xử lý, runtime cần backpressure hoặc giới hạn fan-out. Nếu không, queue và bộ nhớ có thể tăng không giới hạn.
+If branches are spawned faster than they can be processed, the runtime needs backpressure or fan-out limits. Otherwise, queues and memory can grow unboundedly.
 
 ### 17.5. Resource isolation
 
-Một nhánh chạy truy vấn nặng không nên chiếm toàn bộ tài nguyên khiến các nhánh khác bị đói. Có thể dùng quota CPU, memory, connection hoặc execution slots.
+One branch running heavy queries should not monopolize resources and starve other branches. CPU, memory, connection, or execution slot quotas can be enforced.
 
-### 17.6. Công bằng
+### 17.6. Fairness
 
-Nếu một workflow liên tục tạo nhiều nhánh, nó có thể chiếm worker của workflow khác. Scheduler có thể dùng fair queueing, tenant quota hoặc weighted scheduling.
+If one workflow continuously spawns many branches, it can starve workers from other workflows. Schedulers can use fair queuing, tenant quotas, or weighted scheduling.
 
-## 18. Deadlock và dependency giữa các nhánh
+## 18. Deadlocks and inter-branch dependencies
 
-Deadlock xảy ra khi các nhánh chờ lẫn nhau hoặc chờ tài nguyên mà không nhánh nào có thể giải phóng.
+Deadlocks occur when branches wait on each other or on resources that neither can release.
 
-### 18.1. Chờ vòng tròn
+### 18.1. Circular waits
 
-Ví dụ:
-- Nhánh A giữ lock X và chờ lock Y.
-- Nhánh B giữ lock Y và chờ lock X.
+Example:
+- Branch A holds lock X and waits for lock Y.
+- Branch B holds lock Y and waits for lock X.
 
-Cả hai không thể tiến triển.
+Neither can make progress.
 
-### 18.2. Join lồng sai
+### 18.2. Improper nested joins
 
-Một nhánh chờ fork con hoàn tất, nhưng fork con lại chờ một tín hiệu chỉ nhánh cha có thể phát sau khi join. Đây là dependency cycle.
+A branch waits for a child fork to finish, while the child fork waits for a signal that only the parent branch can emit after the join. This forms a dependency cycle.
 
-### 18.3. Exhausted worker pool
+### 18.3. Exhausted worker pools
 
-Nếu mọi worker đều đang chờ một task con được xếp hàng nhưng không còn worker rảnh để chạy task con, hệ thống có thể bị starvation hoặc deadlock tùy runtime.
+If all workers are blocked waiting on queued child tasks while no free workers remain to execute those child tasks, the system can suffer starvation or deadlock depending on the runtime.
 
-### 18.4. Biện pháp phòng tránh
+### 18.4. Prevention measures
 
-- Xác định dependency graph trước khi chạy.
-- Quy định thứ tự lấy lock.
-- Không giữ lock khi chờ dịch vụ hoặc human task lâu.
-- Dùng async wait thay vì block worker.
-- Giới hạn độ sâu fork.
-- Dùng timeout và deadlock detection khi phù hợp.
-- Tránh vòng phụ thuộc giữa các branch output.
+- Validate dependency graphs before running.
+- Enforce consistent lock acquisition ordering.
+- Never hold locks while waiting on slow services or human tasks.
+- Use async waits instead of blocking workers.
+- Cap fork nesting depth.
+- Use timeouts and deadlock detection where appropriate.
+- Avoid circular dependencies across branch outputs.
 
-### 18.5. Phân biệt deadlock và tác vụ chậm
+### 18.5. Distinguishing deadlocks from slow tasks
 
-Một nhánh chậm nhưng vẫn tiến triển không phải deadlock. Monitoring cần quan sát trạng thái chờ, dependency và thời gian không có tiến triển để phân biệt.
+A slow branch that is still making progress is not deadlocked. Monitoring should inspect wait states, dependencies, and idle durations without progress to tell them apart.
 
-## 19. Thứ tự hoàn thành và tính xác định
+## 19. Completion order and determinism
 
-Các nhánh song song có thể hoàn tất theo thứ tự khác với thứ tự khai báo.
+Parallel branches can finish in a different order than declared.
 
-Ví dụ, nhánh B chạy 100 ms còn nhánh A chạy 2 giây. B có thể hoàn tất trước A dù A được viết trước.
+For instance, branch B runs in 100 ms while branch A takes 2 seconds. B will likely finish before A even though A was written first.
 
 ### 19.1. Completion order
 
-Completion order là thứ tự nhánh thực sự hoàn tất. Nó phụ thuộc tài nguyên, network, scheduling và dữ liệu.
+Completion order is the order in which branches actually finish. It depends on resources, networks, scheduling, and data.
 
 ### 19.2. Declaration order
 
-Declaration order là thứ tự nhánh trong DSL. Nó có thể được dùng để hiển thị kết quả hoặc tie-break nhưng không đồng nghĩa với completion order.
+Declaration order is the order branches appear in the DSL. It can be used for displaying results or breaking ties, yet does not match completion order.
 
-### 19.3. Kết quả ổn định
+### 19.3. Stable results
 
-Nếu kết quả được ghép thành list, nên sắp xếp theo branch key hoặc input order nếu muốn đầu ra xác định. Không nên mặc định kết quả theo thời điểm hoàn tất.
+If results are collected into a list, sort by branch key or input order if deterministic output is desired. Never default output order to completion timing.
 
-### 19.4. Deterministic merge
+### 19.4. Deterministic merging
 
-Reducer nên có kết quả ổn định. Với phép cộng số thực, thứ tự cộng có thể ảnh hưởng sai số làm tròn. Nếu cần kết quả chính xác, dùng Decimal hoặc một cách tổng hợp có semantics xác định.
+Reducers should produce deterministic results. With floating-point addition, addition order can affect rounding errors. When exactness is required, use `Decimal` or a deterministic aggregation scheme.
 
 ### 19.5. Event ordering
 
-Các event phát từ nhánh khác nhau có thể đến join theo thứ tự bất kỳ. Nếu thứ tự event có ý nghĩa, cần sequence number, causal metadata hoặc một bước sắp xếp dựa trên quy tắc rõ ràng.
+Events emitted by different branches can reach the join in any order. If event ordering matters, use sequence numbers, causal metadata, or an explicit sorting rule.
 
-## 20. Persistence, checkpoint và resume
+## 20. Persistence, checkpoints, and resume
 
-Workflow dài hạn có thể bị dừng hoặc runtime restart trong khi một số nhánh đang chờ.
+Long-running workflows may pause or experience runtime restarts while some branches are waiting.
 
-### 20.1. Trạng thái fork bền vững
+### 20.1. Durable fork state
 
-Runtime cần lưu workflow instance ID, fork ID, branch ID và trạng thái từng nhánh, join policy, kết quả đã hoàn tất, retry count và deadline, cancellation state, cùng version của workflow definition.
+The runtime needs to persist workflow instance ID, fork ID, branch IDs and individual branch statuses, join policy, completed outputs, retry counts and deadlines, cancellation state, and workflow definition version.
 
-### 20.2. Checkpoint
+### 20.2. Checkpoints
 
-Checkpoint ghi trạng thái đủ để khôi phục fork:
+Checkpoints capture enough state to recover a fork:
 
 ~~~text
 ParallelCheckpoint {
@@ -862,29 +862,29 @@ ParallelCheckpoint {
 
 ### 20.3. Resume
 
-Khi runtime khởi động lại:
-1. Đọc checkpoint.
-2. Xác định nhánh đã thành công, thất bại hoặc đang chạy.
-3. Đối chiếu các action đang chờ với outbox hoặc hệ thống ngoài.
-4. Khôi phục deadline và retry policy.
-5. Tiếp tục các nhánh chưa hoàn tất.
-6. Đánh giá lại điều kiện join.
+When the runtime restarts:
+1. Read the checkpoint.
+2. Identify branches that succeeded, failed, or were running.
+3. Reconcile in-flight actions against the outbox or external systems.
+4. Restore deadlines and retry policies.
+5. Resume incomplete branches.
+6. Re-evaluate the join condition.
 
-### 20.4. Không chạy trùng nhánh đã commit
+### 20.4. Do not re-run already-committed branches
 
-Nếu runtime crash sau khi nhánh gọi dịch vụ ngoài thành công nhưng trước khi lưu kết quả, resume có thể chạy lại action. Idempotency key hoặc deduplication cần được dùng để tránh tác dụng phụ trùng.
+If the runtime crashes after a branch called an external service successfully but before saving the result, resume might re-run the action. Idempotency keys or deduplication are needed to prevent duplicate side effects.
 
-### 20.5. Workflow version
+### 20.5. Workflow versioning
 
-Nếu định nghĩa workflow thay đổi trong khi fork đang chạy, cần xác định instance tiếp tục dùng version cũ hay được migrate. Migration phải xử lý cả branch state, join policy và output schema.
+If the workflow definition changes while a fork is active, specify whether running instances keep the old version or migrate. Migration must handle branch states, join policies, and output schemas.
 
-## 21. Bảo mật và ranh giới tin cậy
+## 21. Security and trust boundaries
 
-Các nhánh có thể chạy trên worker hoặc service khác nhau. Không nên mặc định mọi nhánh đều có quyền giống nhau.
+Branches can execute on different workers or services. Never assume every branch holds identical permissions.
 
-### 21.1. Capability theo nhánh
+### 21.1. Per-branch capabilities
 
-Có thể cấp quyền riêng:
+Permissions can be scoped individually:
 
 ~~~text
 branch "read_profile" {
@@ -900,58 +900,58 @@ branch "charge_payment" {
 
 ### 21.2. Least privilege
 
-Mỗi nhánh chỉ nhận quyền cần thiết cho công việc. Nhánh đọc hồ sơ không cần quyền thu tiền.
+Each branch receives only the permissions required for its work. The profile-reading branch does not need payment-charging permissions.
 
 ### 21.3. Tenant context
 
-Tenant ID hoặc security context cần được truyền và xác thực ở runtime. Không dựa vào biến do nhánh tự đặt.
+Tenant ID or security context must be propagated and verified by the runtime. Never rely on variables self-assigned by a branch.
 
 ### 21.4. Secret propagation
 
-Không đưa secret vào mọi branch context nếu chỉ một nhánh cần. Dùng secret reference hoặc capability truy cập an toàn.
+Do not inject secrets into every branch context if only one branch needs them. Use secret references or scoped access capabilities.
 
-### 21.5. Log và dữ liệu nhạy cảm
+### 21.5. Logs and sensitive data
 
-Trace nên ghi branch ID, trạng thái và mã lỗi cần thiết nhưng tránh ghi token, thông tin thanh toán hoặc dữ liệu cá nhân không cần thiết.
+Traces should record branch ID, status, and necessary error codes, while avoiding logging tokens, payment details, or unnecessary personal data.
 
-## 22. Quan sát và vận hành nhánh song song
+## 22. Observing and operating parallel branches
 
-Khi nhiều nhánh chạy đồng thời, người vận hành cần thấy tiến độ của từng nhánh và quan hệ giữa chúng.
+When many branches run concurrently, operators need visibility into each branch's progress and their relationships.
 
 ### 22.1. Fork dashboard
 
-Một dashboard có thể hiển thị workflow instance và fork ID, join policy, danh sách branch ID, trạng thái hiện tại, thời gian bắt đầu và kết thúc, retry count, deadline, kết quả hoặc lỗi gần nhất.
+A dashboard can show workflow instance and fork ID, join policy, list of branch IDs, current statuses, start and end times, retry counts, deadlines, and latest outputs or errors.
 
 ### 22.2. Distributed tracing
 
-Dùng trace ID chung cho workflow, span riêng cho fork và mỗi branch. Parent-child span giúp xác định nhánh nào đang chậm.
+Share a trace ID for the workflow, with child spans for the fork and each branch. Parent-child spans reveal which branch is slow.
 
 ### 22.3. Metrics
 
-Một số metric hữu ích:
-- Số fork đang mở.
-- Số branch đang chạy hoặc chờ.
-- Thời gian fork đến join.
-- Branch duration theo loại.
-- Timeout và failure rate.
-- Số lần retry.
+Useful metrics:
+- Open forks count.
+- Running or waiting branches count.
+- Fork-to-join duration.
+- Branch duration by type.
+- Timeout and failure rates.
+- Retry counts.
 - Queue depth.
-- Mức sử dụng worker.
-- Tỷ lệ join hoàn tất với kết quả một phần.
+- Worker utilization.
+- Rate of joins completing with partial results.
 
-### 22.4. Correlation ID
+### 22.4. Correlation IDs
 
-Mọi log của nhánh nên mang workflow ID, fork ID và branch ID. Nếu gọi dịch vụ ngoài, truyền correlation ID để liên kết log giữa các hệ thống.
+Every branch log should carry workflow ID, fork ID, and branch ID. When calling external services, propagate correlation IDs to connect logs across systems.
 
 ### 22.5. Manual intervention
 
-Một fork có thể bị treo do một nhánh bên ngoài không phản hồi. Người vận hành cần biết có thể retry, bỏ nhánh, cung cấp kết quả thay thế hay hủy workflow theo policy nào. Mọi thao tác can thiệp cần được audit.
+A fork can hang because an external branch stops responding. Operators need clear policies on whether to retry, skip the branch, supply a substitute result, or cancel the workflow. Every manual intervention must be audited.
 
-## 23. Thiết kế cú pháp DSL cho nhánh song song
+## 23. Designing DSL syntax for parallel branches
 
-Cú pháp cần diễn đạt được fork, branch, join và lỗi một cách rõ ràng.
+Syntax needs to express fork, branch, join, and error handling clearly.
 
-### 23.1. Block song song tường minh
+### 23.1. Explicit parallel blocks
 
 ~~~text
 parallel {
@@ -963,7 +963,7 @@ parallel {
 } join all
 ~~~
 
-Ưu điểm là dễ đọc, dễ gắn metadata và dễ mở rộng.
+Advantage: readable, easy to attach metadata, and easy to extend.
 
 ### 23.2. Parallel map
 
@@ -975,9 +975,9 @@ parallel for item in items
 } join all
 ~~~
 
-Phù hợp với fan-out theo collection.
+Suits collection-driven fan-out.
 
-### 23.3. Join policy tường minh
+### 23.3. Explicit join policies
 
 ~~~text
 } join quorum 3
@@ -985,7 +985,7 @@ Phù hợp với fan-out theo collection.
   onFailure compensate
 ~~~
 
-Các thuộc tính có thể được đặt trong một block policy riêng nếu cú pháp dài.
+Properties can live in a separate policy block if syntax gets lengthy.
 
 ### 23.4. Output mapping
 
@@ -996,128 +996,128 @@ let payment = results["payment"]
 let inventory = results["inventory"]
 ~~~
 
-DSL cần quy định kiểu của results và hành vi khi một nhánh thất bại.
+The DSL must define the type of `results` and behavior when a branch fails.
 
 ### 23.5. Type checking
 
-Parser có thể nhận diện cú pháp; type checker cần xác nhận nhánh có output tương thích không, join policy có hợp lệ với số nhánh không, quorum có lớn hơn số nhánh tối đa không, output key có duy nhất không, reducer nhận đúng kiểu không và branch có dùng biến ngoài scope không.
+Parsers recognize syntax; type checkers must verify compatible branch outputs, valid join policies for the branch count, that quorum does not exceed max branches, unique output keys, correctly typed reducers, and no unauthorized writes to out-of-scope variables.
 
 ### 23.6. Static analysis
 
-Workbench có thể cảnh báo:
-- Fork có nhánh không bao giờ hoàn tất.
-- Join chờ nhánh không thể được kích hoạt.
-- Hai nhánh cùng ghi một biến.
-- Không có timeout cho một lời gọi có thể chờ vô hạn.
-- Có dependency cycle giữa các nhánh.
+Workbenches can warn about:
+- Forks with branches that never terminate.
+- Joins waiting on unreachable branches.
+- Two branches writing the same variable.
+- Missing timeouts on potentially unbounded waits.
+- Dependency cycles among branches.
 
-## 24. Kiểm thử nhánh song song
+## 24. Testing parallel branches
 
-Kiểm thử concurrency khó hơn kiểm thử tuần tự vì thứ tự hoàn thành có thể thay đổi. Nên kiểm tra semantics thay vì giả định một lịch chạy duy nhất.
+Testing concurrency is harder than testing sequential code because completion orders vary. Test semantics rather than assuming a single execution schedule.
 
-### 24.1. Kiểm thử fork cơ bản
+### 24.1. Basic fork tests
 
-Xác nhận tất cả nhánh được tạo, mỗi nhánh có branch ID đúng và input được truyền đúng.
+Confirm all branches are created, each gets the right branch ID, and inputs are passed accurately.
 
-### 24.2. Kiểm thử join all
+### 24.2. Join-all tests
 
-Cho các nhánh hoàn tất theo nhiều thứ tự. Join chỉ mở khi tất cả nhánh được yêu cầu đã kết thúc.
+Have branches complete in varying orders. The join opens only after all required branches conclude.
 
-### 24.3. Kiểm thử join any và quorum
+### 24.3. Join-any and quorum tests
 
-Kiểm tra nhánh đầu tiên thành công, nhánh đầu tiên thất bại, đủ quorum, không thể đạt quorum và các nhánh còn lại được hủy hay tiếp tục theo policy.
+Test first branch succeeding, first branch failing, reaching quorum, failing to reach quorum, and whether remaining branches are canceled or continue per policy.
 
-### 24.4. Kiểm thử dynamic fan-out
+### 24.4. Dynamic fan-out tests
 
-Dùng collection rỗng, một phần tử, nhiều phần tử và collection thay đổi trong lúc fork. Xác nhận expected branch set được chụp đúng.
+Test empty collections, single elements, many elements, and collections mutating during fork. Verify the expected branch set is snapshotted properly.
 
-### 24.5. Kiểm thử merge conflict
+### 24.5. Merge conflict tests
 
-Cho hai nhánh ghi cùng key. Xác nhận conflict được báo hoặc merge policy cho kết quả xác định.
+Have two branches write the same key. Verify conflicts are reported or merge policies yield deterministic results.
 
-### 24.6. Kiểm thử lỗi và timeout
+### 24.6. Error and timeout tests
 
-Kiểm tra một nhánh lỗi, nhiều nhánh lỗi, timeout, cancellation đến đúng lúc nhánh hoàn tất và compensation thất bại.
+Test single-branch failure, multi-branch failure, timeouts, cancellation racing with branch completion, and compensation failures.
 
-### 24.7. Kiểm thử retry và crash recovery
+### 24.7. Retry and crash recovery tests
 
-Giả lập crash trước khi action bắt đầu, sau khi action ngoài thành công nhưng trước khi lưu kết quả, sau khi một số nhánh commit và trong khi join đang cập nhật trạng thái. Xác nhận resume không làm mất hoặc lặp tác dụng phụ ngoài ý muốn.
+Simulate crashes before an action starts, after an external action succeeds but before saving the result, after some branches commit, and while the join updates state. Verify resume neither drops nor duplicates side effects.
 
-### 24.8. Kiểm thử deadlock và giới hạn tài nguyên
+### 24.8. Deadlock and resource limit tests
 
-Tạo dependency cycle có kiểm soát, queue đầy, worker pool nhỏ và fork lồng nhau. Xác nhận timeout, backpressure hoặc deadlock detection hoạt động.
+Create controlled dependency cycles, full queues, small worker pools, and nested forks. Verify timeouts, backpressure, or deadlock detection trigger properly.
 
-### 24.9. Kiểm thử xác định
+### 24.9. Determinism tests
 
-Dùng scheduler giả hoặc điều khiển thứ tự hoàn tất để chạy cùng input với nhiều interleaving. Kết quả cuối cần tuân theo semantics đã công bố.
+Use a mock scheduler or control completion orders to run identical inputs across multiple interleavings. Final outcomes must obey published semantics.
 
-### 24.10. Kiểm thử tải
+### 24.10. Load tests
 
-Đo throughput, latency, memory, queue depth và branch duration khi có nhiều workflow cùng fan-out. Kiểm tra fairness giữa tenant hoặc workflow.
+Measure throughput, latency, memory, queue depth, and branch durations when many workflows fan out concurrently. Check fairness across tenants or workflows.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common design mistakes
 
-### 25.1. Nhầm song song với lựa chọn điều kiện
+### 25.1. Confusing parallel with conditional choice
 
-XOR chọn một nhánh; AND-split kích hoạt nhiều nhánh. Dùng sai cấu trúc có thể làm bỏ sót công việc hoặc chạy trùng.
+XOR selects one branch; AND-split activates multiple branches. Using the wrong construct can skip required work or duplicate execution.
 
-### 25.2. Join chờ nhánh chưa từng được kích hoạt
+### 25.2. Joins waiting on unactivated branches
 
-Join phải dựa trên tập nhánh thực tế được tạo, đặc biệt với OR-split và dynamic fan-out.
+Joins must depend on the actual spawned branch set, especially with OR-splits and dynamic fan-outs.
 
-### 25.3. Chia sẻ biến mutable giữa các nhánh
+### 25.3. Sharing mutable variables across branches
 
-Các nhánh có thể ghi đè nhau. Hãy dùng local output và merge policy.
+Branches can overwrite one another. Use local outputs and merge policies.
 
-### 25.4. Dựa vào completion order để gộp kết quả
+### 25.4. Relying on completion order to merge results
 
-Thứ tự hoàn thành không ổn định. Dùng branch key hoặc reducer xác định.
+Completion order is unstable. Use branch keys or deterministic reducers.
 
-### 25.5. Hủy task nhưng nghĩ rằng đã rollback
+### 25.5. Canceling tasks and assuming rollback happened
 
-Cancellation không đảo ngược tác dụng phụ đã xảy ra. Cần transaction hoặc compensation.
+Cancellation does not undo side effects that already happened. Transactions or compensation are required.
 
-### 25.6. Retry toàn bộ fork không kiểm soát
+### 25.6. Uncontrolled retries of the whole fork
 
-Nhánh đã thành công có thể chạy lại và tạo tác dụng phụ trùng. Lưu kết quả và retry riêng nhánh lỗi khi phù hợp.
+Already-succeeded branches may re-run and duplicate side effects. Persist results and retry only failed branches where appropriate.
 
-### 25.7. Không giới hạn fan-out
+### 25.7. Unbounded fan-out
 
-Một collection lớn có thể tạo quá nhiều nhánh. Dùng maxConcurrency, queue limit và backpressure.
+Large collections can spawn excessive branches. Use `maxConcurrency`, queue limits, and backpressure.
 
-### 25.8. Giữ lock khi chờ join lâu
+### 25.8. Holding locks while waiting on long joins
 
-Lock có thể ngăn nhánh khác tiến triển và gây deadlock. Không giữ transaction hoặc lock trong khi chờ dịch vụ hoặc người phê duyệt.
+Locks can block other branches from progressing and cause deadlocks. Never hold transactions or locks while waiting on services or human approvers.
 
-### 25.9. Không lưu branch state
+### 25.9. Not persisting branch state
 
-Sau restart, engine không biết nhánh nào đã chạy hoặc đã commit. Cần checkpoint và idempotency.
+After restarts, the engine loses track of which branches ran or committed. Checkpoints and idempotency are required.
 
-### 25.10. Không theo dõi fork và branch ID
+### 25.10. Not tracking fork and branch IDs
 
-Log thiếu correlation làm việc điều tra rất khó. Mỗi event cần liên kết với workflow, fork và branch.
+Logs lacking correlation make investigation very hard. Every event must link to workflow, fork, and branch.
 
-## 26. Quy trình thiết kế nhánh song song
+## 26. Process for designing parallel branches
 
-Một quy trình có thể thực hiện như sau:
+A design process can proceed as follows:
 
-1. Xác định những công việc thực sự độc lập và có thể chạy đồng thời.
-2. Vẽ dependency graph để biết điểm fork và join.
-3. Chọn kiểu split: AND, XOR, OR hoặc dynamic fan-out.
-4. Chọn join policy: all, all succeeded, first success, quorum hoặc condition.
-5. Xác định input snapshot, branch scope và output schema.
-6. Chọn merge strategy và xử lý ghi xung đột.
-7. Quy định failure policy, timeout, cancellation, retry và compensation.
-8. Đặt maxConcurrency, quota và backpressure.
-9. Kiểm tra nested fork, lock ordering và dependency cycle.
-10. Thiết kế checkpoint, resume, branch identity và idempotency.
-11. Bổ sung trace, metric, audit và manual intervention.
-12. Viết kiểm thử với nhiều thứ tự hoàn tất, lỗi, timeout và crash.
-13. Đo hiệu năng trên workload có quy mô gần thực tế.
+1. Identify tasks that are truly independent and can run concurrently.
+2. Draw a dependency graph to locate fork and join points.
+3. Choose the split type: AND, XOR, OR, or dynamic fan-out.
+4. Choose the join policy: all, all succeeded, first success, quorum, or condition.
+5. Define input snapshots, branch scopes, and output schemas.
+6. Choose a merge strategy and handle write conflicts.
+7. Specify failure policies, timeouts, cancellation, retries, and compensation.
+8. Set `maxConcurrency`, quotas, and backpressure.
+9. Check nested forks, lock ordering, and dependency cycles.
+10. Design checkpoints, resume, branch identity, and idempotency.
+11. Add tracing, metrics, auditing, and manual intervention.
+12. Write tests covering varied completion orders, errors, timeouts, and crashes.
+13. Benchmark performance under realistic workload scales.
 
-## 27. Ví dụ tổng hợp: xử lý đơn hàng với ba nhánh
+## 27. Comprehensive example: order processing with three branches
 
-Một đơn hàng cần kiểm tra tồn kho, thanh toán và rủi ro trước khi được xác nhận.
+An order requires inventory reservation, payment authorization, and fraud risk assessment before confirmation.
 
 ~~~text
 workflow "confirm_order" {
@@ -1165,78 +1165,78 @@ workflow "confirm_order" {
 }
 ~~~
 
-Cú pháp trên minh họa một policy trong đó cả ba nhánh phải thành công trước khi workflow đánh giá kết quả chung.
+The syntax illustrates a policy in which all three branches must succeed before the workflow evaluates the combined result.
 
 ### 27.1. Fork
 
-Khi đến block parallel, runtime tạo ba branch instance với cùng workflow ID và fork ID riêng. Mỗi nhánh nhận dữ liệu cần thiết từ orderSnapshot.
+Upon reaching the `parallel` block, the runtime spawns three branch instances sharing the workflow ID and a dedicated fork ID. Each branch receives needed data from `orderSnapshot`.
 
-### 27.2. Thực thi độc lập
+### 27.2. Independent execution
 
-Nhánh inventory gọi dịch vụ kho. Nhánh payment gọi cổng thanh toán. Nhánh risk tính điểm rủi ro. Chúng có thể hoàn tất theo thứ tự bất kỳ.
+The `inventory` branch calls the warehouse service. The `payment` branch calls the payment gateway. The `risk` branch scores fraud risk. They can finish in any order.
 
 ### 27.3. Join
 
-Join all succeeded chờ cả ba nhánh thành công. Nếu một nhánh lỗi hoặc timeout, workflow áp dụng onFailure policy.
+`join all succeeded` waits for all three branches to succeed. If any branch fails or times out, the workflow applies the `onFailure` policy.
 
 ### 27.4. Compensation
 
-Nếu payment đã authorize nhưng inventory thất bại, runtime có thể gọi voidPayment. Nếu inventory đã reserve, runtime có thể releaseInventory. Compensation cần biết nhánh nào đã thực hiện tác dụng phụ và kết quả nào đã được commit.
+If payment authorized funds while inventory failed, the runtime can call `voidPayment`. If inventory reserved stock, the runtime can call `releaseInventory`. Compensation must know which branches produced side effects and which outcomes committed.
 
-### 27.5. Kết quả và quyết định
+### 27.5. Outcomes and decision
 
-Sau join, workflow sử dụng output có tên để kiểm tra điều kiện. Việc dùng branch key giúp không phụ thuộc thứ tự hoàn thành.
+After the join, the workflow inspects named outputs to evaluate conditions. Referencing by branch key removes dependence on completion order.
 
 ### 27.6. Recovery
 
-Nếu runtime restart sau khi payment authorize nhưng trước khi lưu kết quả, idempotency key giúp request retry không tạo authorization trùng nếu cổng thanh toán hỗ trợ. Checkpoint cho biết nhánh nào đã hoàn tất và nhánh nào cần tiếp tục.
+If the runtime restarts after payment authorization succeeded but before saving the output, the idempotency key prevents retried requests from creating duplicate authorizations if the gateway supports it. Checkpoints track which branches finished and which must continue.
 
-### 27.7. Quan sát
+### 27.7. Observability
 
-Dashboard có thể hiển thị ba nhánh, thời gian mỗi nhánh, trạng thái, retry count và lý do fork chưa join. Trace liên kết các request đến kho, thanh toán và dịch vụ rủi ro.
+Dashboards can show all three branches, per-branch durations, statuses, retry counts, and why a fork has not yet joined. Traces link calls across inventory, payment, and risk services.
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-check exercises
 
-### Bài 1: Fork và Join
+### Exercise 1: Fork and Join
 
-Một workflow cần kiểm tra hồ sơ, kiểm tra tín dụng và xác minh địa chỉ đồng thời. Hãy xác định điểm fork, số nhánh, dữ liệu đầu vào và join policy.
+A workflow needs to check records, run a credit check, and verify an address concurrently. Identify the fork point, branch count, inputs, and join policy.
 
-### Bài 2: AND và XOR
+### Exercise 2: AND and XOR
 
-Giải thích sự khác nhau giữa AND-split và XOR-split. Đưa ra một tình huống nghiệp vụ phù hợp cho từng loại.
+Explain the difference between AND-split and XOR-split. Give a business scenario fitting each type.
 
-### Bài 3: Join policy
+### Exercise 3: Join policy
 
-Một quy trình lấy xác nhận từ năm dịch vụ và chỉ cần ba dịch vụ thành công. Hãy chọn join policy và xác định cách xử lý nếu chỉ có hai dịch vụ thành công trước deadline.
+A process gathers confirmations from five services and requires only three to succeed. Choose a join policy and define handling if only two succeed before the deadline.
 
-### Bài 4: Dynamic fan-out
+### Exercise 4: Dynamic fan-out
 
-Một yêu cầu cần gửi đến danh sách reviewer có kích thước thay đổi. Hãy thiết kế parallel-for, maxConcurrency, branch ID và output mapping.
+A request must go to a variable-length list of reviewers. Design `parallel-for`, `maxConcurrency`, branch IDs, and output mapping.
 
-### Bài 5: Shared state
+### Exercise 5: Shared state
 
-Hai nhánh cùng ghi trường decision. Hãy giải thích race condition và đề xuất local output, reducer hoặc conflict policy.
+Two branches both write a `decision` field. Explain the race condition and propose local outputs, a reducer, or a conflict policy.
 
-### Bài 6: Timeout và cancellation
+### Exercise 6: Timeout and cancellation
 
-Một nhánh thanh toán timeout trong khi nhánh kho đã giữ hàng. Hãy mô tả khác biệt giữa timeout, cancellation và compensation.
+A payment branch times out while the inventory branch already reserved stock. Describe the differences between timeout, cancellation, and compensation.
 
-### Bài 7: Retry và idempotency
+### Exercise 7: Retry and idempotency
 
-Một request bên ngoài có thể đã được xử lý dù client nhận timeout. Hãy thiết kế idempotency key và cách resume nhánh an toàn.
+An external request may have been processed even though the client received a timeout. Design an idempotency key and safe branch resumption.
 
-### Bài 8: Deadlock
+### Exercise 8: Deadlock
 
-Một fork lồng nhau có các nhánh chờ kết quả của nhau. Hãy vẽ dependency cycle và đề xuất cách tái cấu trúc.
+A nested fork has branches waiting for each other's outputs. Sketch the dependency cycle and propose how to restructure it.
 
-### Bài 9: Deterministic merge
+### Exercise 9: Deterministic merge
 
-Ba nhánh trả về các giá trị số theo thứ tự hoàn thành ngẫu nhiên. Hãy thiết kế reducer và kiểu số để kết quả ổn định.
+Three branches return numeric values in random completion order. Design a reducer and numeric type for stable results.
 
-### Bài 10: Kiểm thử
+### Exercise 10: Testing
 
-Lập kế hoạch kiểm thử cho một workflow có dynamic fan-out, quorum join, timeout, compensation và crash recovery. Nêu các interleaving quan trọng cần mô phỏng.
+Create a test plan for a workflow with dynamic fan-out, quorum join, timeouts, compensation, and crash recovery. List key interleavings to simulate.
 
-## Kết luận
+## Conclusion
 
-Nhánh song song cho phép DSL quy trình mô tả các công việc độc lập được khởi chạy từ một điểm fork và đồng bộ tại join. Thiết kế cần phân biệt AND, XOR, OR và dynamic fan-out; xác định rõ join policy; đồng thời quản lý scope, output và cách gộp dữ liệu. Vì các nhánh có thể hoàn tất theo thứ tự bất kỳ, runtime cần kiểm soát ghi đồng thời, lỗi, timeout, cancellation, retry và compensation. Với workflow dài hạn, fork và branch state phải được lưu để checkpoint và resume an toàn. Giới hạn concurrency, backpressure, structured lifecycle, trace và kiểm thử nhiều interleaving giúp hệ thống duy trì tính nhất quán khi nhiều nhánh chạy đồng thời hoặc khi một phần quy trình gặp sự cố.
+Parallel branches allow process DSLs to model independent work launched from a fork and synchronized at a join. Designs must distinguish AND, XOR, OR, and dynamic fan-out; specify clear join policies; and manage scopes, outputs, and data merging. Because branches can finish in any order, the runtime must control concurrent writes, errors, timeouts, cancellations, retries, and compensation. For long-running workflows, fork and branch states must be persisted for safe checkpointing and resumption. Concurrency limits, backpressure, structured lifecycles, tracing, and multi-interleaving tests keep systems consistent when many branches execute concurrently or when part of a process fails.

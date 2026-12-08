@@ -1,57 +1,57 @@
-# Tách kiểm thử đơn vị và kiểm thử tích hợp trong đồ thị target
+# Separating Unit Tests and Integration Tests in the Target Graph
 
-Trong Apache Ant, các bước build được tổ chức thành những `target` có quan hệ phụ thuộc. Với một dự án Java, kiểm thử đơn vị (*unit test*) và kiểm thử tích hợp (*integration test*) thường dùng chung mã nguồn ứng dụng đã biên dịch nhưng có mục đích, dữ liệu, dependency và môi trường chạy khác nhau. Nếu gom tất cả vào một target duy nhất, mỗi lần kiểm tra nhanh cũng có thể phải khởi tạo dịch vụ ngoài, kết nối database hoặc chạy một tập kiểm thử dài.
+In Apache Ant, build steps are organized into `target`s with dependency relationships. In a Java project, unit tests and integration tests typically share compiled application source code, but have different purposes, data, dependencies, and execution environments. Putting everything into a single target means even a quick check might have to spin up external services, connect to a database, or run a lengthy suite.
 
-Tách hai loại kiểm thử thành các target riêng giúp kiểm soát chính xác đồ thị thực thi: target unit test chỉ phụ thuộc vào mã ứng dụng và thư viện kiểm thử cần thiết; target integration test có thêm bước chuẩn bị môi trường và dependency tích hợp. Một target tổng hợp có thể gọi cả hai khi cần chạy toàn bộ bộ kiểm thử.
+Separating the two types of tests into distinct targets gives precise control over the execution graph: the unit test target depends only on application code and required test libraries; the integration test target adds environment preparation and integration dependencies. An aggregate target can call both when the entire test suite needs to run.
 
-## 1. Phân biệt unit test và integration test
+## 1. Distinguishing unit tests and integration tests
 
-Unit test kiểm tra một đơn vị nhỏ của chương trình, thường là một lớp hoặc một thành phần, với các dependency được thay thế bằng stub, fake hoặc mock khi phù hợp. Mục tiêu là kiểm tra logic nhanh, ổn định và ít phụ thuộc vào môi trường bên ngoài.
+Unit tests verify a small unit of a program, usually a class or component, with dependencies replaced by stubs, fakes, or mocks where appropriate. The goal is fast, deterministic logic checks with minimal reliance on external environments.
 
-Integration test kiểm tra sự phối hợp giữa nhiều thành phần hoặc giữa ứng dụng với hệ thống bên ngoài, chẳng hạn database, message broker, filesystem, HTTP service hoặc một module khác. Các kiểm thử này có thể cần cấu hình, dữ liệu mẫu, credentials, container hoặc dịch vụ đang chạy.
+Integration tests verify coordination among multiple components or between the application and external systems, such as a database, message broker, filesystem, HTTP service, or another module. These tests may require configuration, sample data, credentials, containers, or running services.
 
-| Tiêu chí | Unit test | Integration test |
+| Criterion | Unit test | Integration test |
 |---|---|---|
-| Phạm vi | Một đơn vị hoặc một lớp | Nhiều thành phần phối hợp |
-| Dependency | Thường được thay thế hoặc cô lập | Thường dùng dependency thật hoặc môi trường gần thực tế |
-| Thời gian chạy | Thường ngắn | Thường dài hơn |
-| Môi trường | Có thể chạy ngay trên máy phát triển hoặc CI | Có thể cần database, service hoặc cấu hình riêng |
-| Dữ liệu | Nhỏ, độc lập, dễ tạo lại | Có thể cần fixture, schema hoặc dữ liệu tích hợp |
-| Tần suất | Có thể chạy sau mỗi thay đổi nhỏ | Thường chạy ở bước kiểm tra sâu hơn hoặc theo lịch |
+| Scope | One unit or one class | Multiple coordinating components |
+| Dependencies | Usually substituted or isolated | Usually real dependencies or near-realistic environments |
+| Execution time | Usually short | Usually longer |
+| Environment | Can run directly on developer machine or CI | May require database, services, or specific configuration |
+| Data | Small, independent, easy to recreate | May require fixtures, schemas, or integration data |
+| Frequency | Can run after every small change | Usually run in deeper verification stages or on a schedule |
 
-Hai loại kiểm thử bổ sung cho nhau. Unit test giúp phát hiện lỗi logic gần vị trí gây lỗi; integration test phát hiện vấn đề về giao tiếp, cấu hình, schema, serialization hoặc cách các thành phần kết hợp.
+The two types of tests complement each other. Unit tests help pinpoint logic defects close to the fault site; integration tests uncover issues in communication, configuration, schemas, serialization, or how components combine.
 
-## 2. Đặt source root và output riêng cho từng loại test
+## 2. Setting separate source roots and outputs for each test type
 
-Một cách tổ chức rõ ràng là tách mã ứng dụng, unit test và integration test thành các source root riêng:
+A clean way to organize is separating application code, unit tests, and integration tests into distinct source roots:
 
 ```text
 project/
 ├── build.xml
 ├── src/
-│   ├── main/java/             # Mã ứng dụng
+│   ├── main/java/             # Application code
 │   └── test/
-│       ├── unit/java/         # Unit test
-│       └── integration/java/  # Integration test
+│       ├── unit/java/         # Unit tests
+│       └── integration/java/  # Integration tests
 ├── lib/
-│   ├── test/                  # JUnit và thư viện test
-│   └── integration/           # Driver hoặc client tích hợp
+│   ├── test/                  # JUnit and test libraries
+│   └── integration/           # Integration drivers or clients
 └── build/
-    ├── classes/main/          # Bytecode ứng dụng
-    ├── classes/unit/          # Bytecode unit test
-    ├── classes/integration/   # Bytecode integration test
+    ├── classes/main/          # Application bytecode
+    ├── classes/unit/          # Unit test bytecode
+    ├── classes/integration/   # Integration test bytecode
     └── reports/
         ├── unit/
         └── integration/
 ```
 
-Tách thư mục nguồn giúp Ant chọn đúng lớp cho từng loại kiểm thử. Tách thư mục class output còn giúp tránh trường hợp một target vô tình chạy các lớp test thuộc nhóm khác.
+Separating source directories helps Ant pick the right classes for each type of testing. Separating class output directories also prevents a target from accidentally running test classes belonging to the other group.
 
-Ví dụ, `src/test/unit/java/com/example/PriceCalculatorTest.java` thuộc unit test, còn `src/test/integration/java/com/example/OrderRepositoryIT.java` thuộc integration test. Hai lớp có thể cùng kiểm tra package `com.example`, nhưng được biên dịch vào hai output root khác nhau.
+For example, `src/test/unit/java/com/example/PriceCalculatorTest.java` belongs to unit tests, whereas `src/test/integration/java/com/example/OrderRepositoryIT.java` belongs to integration tests. Both classes may test package `com.example`, yet they are compiled into two different output roots.
 
-## 3. Đồ thị target cho hai loại kiểm thử
+## 3. Target graph for the two test types
 
-Một đồ thị điển hình có thể được tổ chức như sau:
+A typical graph can be organized as follows:
 
 ```text
                     compile-main
@@ -71,23 +71,23 @@ Một đồ thị điển hình có thể được tổ chức như sau:
                        test-all
 ```
 
-Trong buildfile thực tế, target `run-unit` phụ thuộc `compile-unit`; target `run-integration` phụ thuộc cả `compile-integration` và `prepare-integration`. `test-unit` và `test-integration` là các điểm gọi rõ ràng cho từng nhóm; `test-all` tổng hợp cả hai.
+In an actual buildfile, `run-unit` depends on `compile-unit`; `run-integration` depends on both `compile-integration` and `prepare-integration`. `test-unit` and `test-integration` are explicit entry points for each group; `test-all` aggregates both.
 
-Các nguyên tắc tổ chức quan trọng:
+Key organizational principles:
 
-- Cả hai nhóm kiểm thử có thể dùng chung target `compile-main` để biên dịch mã ứng dụng.
-- Unit test không phụ thuộc target chuẩn bị database hoặc dịch vụ tích hợp.
-- Integration test phụ thuộc bước chuẩn bị môi trường mà nó cần.
-- Target tổng hợp chỉ được gọi khi người dùng muốn chạy cả hai nhóm.
-- Một target nên có trách nhiệm rõ ràng: biên dịch, chuẩn bị môi trường hoặc chạy một nhóm test.
+- Both test groups can share the `compile-main` target to compile application code.
+- Unit tests do not depend on targets that prepare databases or integration services.
+- Integration tests depend on the environment preparation steps they require.
+- The aggregate target is invoked only when the user wants to run both groups.
+- Each target should have a clear responsibility: compiling, preparing the environment, or running one test group.
 
-Ant xử lý các target trong `depends` trước target hiện tại. Một target dependency được gọi nhiều lần trong cùng một lần chạy build chỉ thực thi một lần. Vì vậy, nếu unit và integration test cùng phụ thuộc `compile-main`, Ant không cần biên dịch mã ứng dụng hai lần trong cùng invocation.
+Ant processes targets in `depends` before the current target. A dependency target referenced multiple times within the same build run executes only once. Therefore, if both unit and integration tests depend on `compile-main`, Ant does not compile application code twice in the same invocation.
 
-## 4. Tạo classpath riêng cho từng nhóm test
+## 4. Creating separate classpaths for each test group
 
-Mã kiểm thử thường cần các lớp ứng dụng đã biên dịch và thư viện JUnit. Integration test có thể cần thêm driver database hoặc client của dịch vụ ngoài.
+Test code typically needs compiled application classes and JUnit libraries. Integration tests may additionally need database drivers or external service clients.
 
-Ví dụ khai báo các Path:
+Example Path declarations:
 
 ```xml
 <path id="main.compile.classpath">
@@ -116,13 +116,13 @@ Ví dụ khai báo các Path:
 </path>
 ```
 
-`main.compile.classpath` cung cấp dependency để biên dịch ứng dụng. `unit.test.classpath` chứa mã ứng dụng, mã unit test và thư viện kiểm thử. `integration.test.classpath` bổ sung thư viện cần để kết nối hệ thống ngoài.
+`main.compile.classpath` provides dependencies to compile the application. `unit.test.classpath` contains application code, unit test code, and testing libraries. `integration.test.classpath` adds libraries needed to connect to external systems.
 
-Trong dự án thực tế, nên khai báo dependency chính xác theo từng nhóm thay vì đưa tất cả JAR trong repository vào mọi classpath. Classpath quá rộng có thể gây xung đột phiên bản và khiến unit test vô tình phụ thuộc vào thư viện chỉ dành cho integration test.
+In real projects, declare exact dependencies per group rather than putting every JAR in the repository on every classpath. An overly broad classpath can cause version conflicts and allow unit tests to accidentally depend on libraries meant only for integration tests.
 
-## 5. Tách target biên dịch
+## 5. Separating compilation targets
 
-Target `compile-main` biên dịch mã ứng dụng vào output root dùng chung:
+The `compile-main` target compiles application code into the shared output root:
 
 ```xml
 <target name="compile-main">
@@ -137,7 +137,7 @@ Target `compile-main` biên dịch mã ứng dụng vào output root dùng chung
 </target>
 ```
 
-Unit test biên dịch vào output riêng và nhìn thấy class của ứng dụng:
+Unit tests compile into a separate output and see application classes:
 
 ```xml
 <target name="compile-unit" depends="compile-main">
@@ -152,7 +152,7 @@ Unit test biên dịch vào output riêng và nhìn thấy class của ứng d�
 </target>
 ```
 
-Integration test cũng có target biên dịch riêng:
+Integration tests also have a separate compilation target:
 
 ```xml
 <target name="compile-integration" depends="compile-main">
@@ -167,13 +167,13 @@ Integration test cũng có target biên dịch riêng:
 </target>
 ```
 
-Hai target biên dịch test cùng phụ thuộc `compile-main`, nhưng mỗi target chỉ lấy nguồn từ thư mục tương ứng. Nhờ đó, việc chạy unit test không cần biên dịch lớp integration test và ngược lại.
+Both test compilation targets depend on `compile-main`, but each pulls sources only from its corresponding directory. Consequently, running unit tests does not require compiling integration test classes, and vice versa.
 
-## 6. Chạy unit test độc lập
+## 6. Running unit tests independently
 
-Ant cung cấp task `junit` thông qua phần tích hợp JUnit. Cần bảo đảm phiên bản Ant có task JUnit tương ứng và thư viện JUnit cùng dependency của nó nằm trên classpath phù hợp.
+Ant provides the `junit` task through its JUnit integration. Ensure the Ant version has the corresponding JUnit task and that the JUnit library and its dependencies are on the appropriate classpath.
 
-Ví dụ target chạy unit test:
+Example target running unit tests:
 
 ```xml
 <target name="run-unit" depends="compile-unit">
@@ -198,21 +198,21 @@ Ví dụ target chạy unit test:
 <target name="test-unit" depends="run-unit" />
 ```
 
-`batchtest` tìm các lớp test theo mẫu trong source root. Classpath của JUnit phải chứa class ứng dụng, class unit test và thư viện test cần thiết. `fork="true"` chạy bộ test trong JVM riêng, giúp giảm tác động của trạng thái JVM test tới tiến trình Ant. `haltonfailure="true"` làm build thất bại nếu có test thất bại.
+`batchtest` finds test classes matching the pattern in the source root. JUnit's classpath must contain application classes, unit test classes, and required test libraries. `fork="true"` runs the test suite in a separate JVM, reducing the impact of test JVM state on the Ant process. `haltonfailure="true"` fails the build if any test fails.
 
-Khi chạy:
+When running:
 
 ```shell
 ant test-unit
 ```
 
-Ant biên dịch mã ứng dụng, biên dịch unit test rồi chỉ chạy các lớp khớp `**/*Test.java`. Target này không phụ thuộc vào bước chuẩn bị integration environment.
+Ant compiles application code, compiles unit tests, and then runs only classes matching `**/*Test.java`. This target does not depend on integration environment preparation steps.
 
-## 7. Chuẩn bị môi trường cho integration test
+## 7. Preparing the environment for integration tests
 
-Integration test có thể cần một database, một dịch vụ HTTP, một broker hoặc dữ liệu fixture. Các điều kiện này nên được biểu diễn bằng target riêng để dependency của integration test thể hiện rõ.
+Integration tests may require a database, HTTP service, broker, or fixture data. These prerequisites should be represented as separate targets so integration test dependencies are clearly expressed.
 
-Ví dụ, trước khi chạy test, kiểm tra file cấu hình môi trường đã tồn tại:
+For example, before running tests, check that the environment configuration file exists:
 
 ```xml
 <property name="integration.config" value="config/integration.properties" />
@@ -230,13 +230,13 @@ Ví dụ, trước khi chạy test, kiểm tra file cấu hình môi trường �
 </target>
 ```
 
-Target này xác nhận cấu hình đã có và chuẩn bị thư mục báo cáo. Trong dự án thực tế, có thể mở rộng nó để tạo schema, nạp fixture hoặc gọi script khởi động môi trường test. Nếu database hoặc service được cung cấp bởi CI, target có thể kiểm tra endpoint hoặc cấu hình kết nối thay vì tự khởi động dịch vụ.
+This target verifies the configuration is present and prepares the report directory. In an actual project, it can be extended to create schemas, load fixtures, or call scripts that start a test environment. If the database or service is provisioned by CI, the target can verify endpoints or connection configuration rather than starting services itself.
 
-Không nên đặt bước chuẩn bị tích hợp trong `compile-main` hoặc `compile-unit`. Làm như vậy khiến những target biên dịch và unit test phải phụ thuộc môi trường ngoài dù chúng không cần đến môi trường đó.
+Do not place integration preparation steps inside `compile-main` or `compile-unit`. Doing so forces compilation and unit test targets to depend on external environments even though they do not need them.
 
-## 8. Chạy integration test độc lập
+## 8. Running integration tests independently
 
-Target chạy integration test phụ thuộc cả bước biên dịch và chuẩn bị môi trường:
+The integration test execution target depends on both compilation and environment preparation:
 
 ```xml
 <target name="run-integration"
@@ -264,9 +264,9 @@ Target chạy integration test phụ thuộc cả bước biên dịch và chu�
 <target name="test-integration" depends="run-integration" />
 ```
 
-Các lớp có hậu tố `IT` được chọn riêng bằng mẫu `**/*IT.java`. System property `integration.config` được truyền vào JVM chạy test để mã kiểm thử biết file cấu hình kết nối.
+Classes with the `IT` suffix are selected separately via the `**/*IT.java` pattern. The `integration.config` system property is passed to the test JVM so test code knows the connection configuration file.
 
-Ví dụ đọc cấu hình trong test:
+Example reading configuration in a test:
 
 ```java
 public class OrderRepositoryIT {
@@ -277,87 +277,87 @@ public class OrderRepositoryIT {
             throw new IllegalStateException("Missing integration.config");
         }
 
-        // Đọc cấu hình kết nối và kiểm tra tương tác với repository.
+        // Read connection configuration and verify repository interaction.
     }
 }
 ```
 
-Đoạn mã chỉ minh họa cách nhận cấu hình. Test thực tế cần khởi tạo và đóng kết nối, chuẩn bị dữ liệu và làm sạch fixture theo vòng đời của framework kiểm thử.
+The snippet only illustrates receiving configuration. Real tests need to initialize and close connections, prepare data, and clean up fixtures according to the testing framework's lifecycle.
 
-Khi chạy:
+When running:
 
 ```shell
 ant test-integration
 ```
 
-Ant biên dịch mã ứng dụng, biên dịch integration test, kiểm tra cấu hình và chạy các lớp `*IT`. Nếu bước chuẩn bị thất bại, target chạy test không được thực thi.
+Ant compiles application code, compiles integration tests, verifies configuration, and runs `*IT` classes. If the preparation step fails, the test execution target is not run.
 
-## 9. Tạo target tổng hợp mà không làm unit test phụ thuộc integration test
+## 9. Creating an aggregate target without making unit tests depend on integration tests
 
-Có thể tạo target chạy từng nhóm hoặc chạy tất cả:
+Targets can be created to run each group or run all:
 
 ```xml
 <target name="test-all" depends="test-unit,test-integration" />
 ```
 
-Các lệnh gọi có ý nghĩa khác nhau:
+Invocation commands have distinct meanings:
 
 ```shell
-# Chạy nhanh unit test
+# Quickly run unit tests
 ant test-unit
 
-# Chạy riêng integration test
+# Run only integration tests
 ant test-integration
 
-# Chạy cả hai nhóm
+# Run both groups
 ant test-all
 ```
 
-Không nên đặt `test-integration` làm dependency của `test-unit` nếu mục tiêu là giữ unit test nhanh và độc lập. Tương tự, target `compile-main` không nên phụ thuộc vào target chuẩn bị database.
+Do not set `test-integration` as a dependency of `test-unit` if the goal is to keep unit tests fast and independent. Similarly, the `compile-main` target should not depend on a database preparation target.
 
-Trong một dự án, target mặc định có thể là `test-unit` hoặc `compile`, tùy quy trình của nhóm. Integration test vẫn có thể được gọi trực tiếp hoặc được đưa vào pipeline CI ở giai đoạn kiểm tra sâu hơn.
+In a project, the default target might be `test-unit` or `compile`, depending on the team's workflow. Integration tests can still be invoked directly or placed in a CI pipeline at a deeper verification stage.
 
-## 10. Hiểu thứ tự dependency và hành vi khi lỗi
+## 10. Understanding dependency order and failure behavior
 
-Ant xử lý các target trong thuộc tính `depends` trước khi thực thi phần thân target hiện tại. Danh sách dependency được xử lý theo thứ tự khai báo; target đã chạy trong cùng invocation sẽ không chạy lại.
+Ant processes targets in the `depends` attribute before executing the current target's body. The dependency list is processed in declared order; a target that has already run in the same invocation will not run again.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="test-integration"
         depends="compile-integration,prepare-integration,run-integration" />
 ```
 
-Khi gọi `ant test-integration`, Ant xử lý `compile-integration`, sau đó `prepare-integration`, rồi `run-integration`. Nếu `prepare-integration` thất bại, các bước phía sau không được chạy.
+When invoking `ant test-integration`, Ant processes `compile-integration`, then `prepare-integration`, then `run-integration`. If `prepare-integration` fails, subsequent steps are not executed.
 
-Điều kiện `if` và `unless` trên một target chỉ điều khiển phần thân của target đó. Các dependency vẫn được xử lý trước khi Ant xét điều kiện. Vì vậy, nếu gắn `unless="skip.integration"` lên target tổng hợp mà các dependency của nó cần được bỏ qua, các dependency vẫn có thể chạy. Với unit test và integration test, việc tạo hai target gọi tường minh thường dễ hiểu hơn việc dựa vào một cờ điều kiện đặt trên target cha.
+The `if` and `unless` conditions on a target control only that target's body. Dependencies are still processed before Ant evaluates the condition. Therefore, if `unless="skip.integration"` is placed on a parent aggregate target whose dependencies are meant to be skipped, those dependencies may still run. With unit tests and integration tests, creating two explicit entry targets is usually clearer than relying on a conditional flag on a parent target.
 
-Một điểm khác cần lưu ý là target dependency không phải khối `finally`. Nếu integration test thất bại, target teardown được đặt sau nó trong danh sách dependency có thể không chạy. Với dịch vụ cần dừng chắc chắn sau test, hãy dùng cơ chế teardown của framework kiểm thử, script điều phối có xử lý finally, hoặc pipeline CI có bước cleanup luôn được thực hiện. Không nên giả định Ant tự chạy mọi dependency còn lại sau khi một target thất bại.
+Another point to note is that target dependencies are not a `finally` block. If integration tests fail, a teardown target placed after it in the dependency list may not execute. For services that must reliably stop after tests, use the testing framework's teardown mechanism, a wrapper script with finally handling, or a CI pipeline with an always-executed cleanup step. Do not assume Ant automatically runs remaining dependencies after a target fails.
 
-## 11. Dữ liệu kiểm thử và tính độc lập giữa hai nhóm
+## 11. Test data and independence between the two groups
 
-Unit test và integration test nên có dữ liệu riêng phù hợp với phạm vi của chúng.
+Unit tests and integration tests should have their own data suited to their scope.
 
-Với unit test:
+For unit tests:
 
-- Tạo dữ liệu nhỏ ngay trong test hoặc dùng fixture đơn giản.
-- Tránh phụ thuộc vào database đang chạy trên máy phát triển.
-- Dùng mock/fake cho hệ thống ngoài khi mục tiêu là kiểm tra logic của một lớp.
-- Bảo đảm mỗi test có thể chạy độc lập và theo thứ tự bất kỳ.
+- Create small data directly inside tests or use simple fixtures.
+- Avoid depending on a database running on a developer's machine.
+- Use mocks/fakes for external systems when the goal is to verify a single class's logic.
+- Ensure each test can run independently and in any order.
 
-Với integration test:
+For integration tests:
 
-- Dùng database/schema hoặc namespace test riêng.
-- Khởi tạo dữ liệu trước khi kiểm tra và dọn dữ liệu sau đó.
-- Đưa endpoint, credentials và cấu hình môi trường vào property hoặc file cấu hình, không hardcode trong mã nguồn.
-- Đảm bảo nhiều lần chạy test không phụ thuộc vào dữ liệu còn sót lại từ lần trước.
-- Đặt timeout hợp lý cho thao tác mạng hoặc dịch vụ có thể treo.
+- Use a dedicated test database/schema or namespace.
+- Initialize data before checking and clean up data afterward.
+- Put endpoints, credentials, and environment configuration into properties or configuration files, not hardcoded in source code.
+- Ensure repeated test runs do not depend on data left over from previous runs.
+- Set reasonable timeouts for network operations or services that might hang.
 
-Nếu một lớp tiện ích được dùng chung bởi cả hai nhóm, có thể đặt nó trong source root test chung rồi đưa output của source root đó vào cả hai classpath. Tuy nhiên, cần giữ rõ ranh giới: unit test không nên vô tình kéo theo dependency tích hợp chỉ vì một lớp tiện ích dùng chung import chúng.
+If a utility class is shared by both groups, it can be placed in a shared test source root and that source root's output added to both classpaths. However, keep the boundary clear: unit tests should not accidentally pull in integration dependencies just because a shared utility class imports them.
 
-## 12. Ví dụ buildfile hoàn chỉnh
+## 12. Complete buildfile example
 
-Buildfile dưới đây minh họa cấu trúc target tách biệt. Giả sử JUnit và các dependency test đã được đặt trong `lib/test`, còn driver tích hợp nằm trong `lib/integration`.
+The buildfile below illustrates a separated target structure. Assume JUnit and test dependencies are placed in `lib/test`, while integration drivers reside in `lib/integration`.
 
 ```xml
 <project name="separated-tests" default="test-unit">
@@ -471,54 +471,54 @@ Buildfile dưới đây minh họa cấu trúc target tách biệt. Giả sử J
 </project>
 ```
 
-Một số lệnh sử dụng:
+Some usage commands:
 
 ```shell
-# Chạy mặc định: chỉ unit test
+# Run default: unit tests only
 ant
 
-# Chỉ chạy unit test
+# Run unit tests only
 ant test-unit
 
-# Chỉ chạy integration test (cần môi trường và file cấu hình)
+# Run integration tests only (requires environment and config file)
 ant test-integration
 
-# Chạy cả hai nhóm
+# Run both groups
 ant test-all
 
-# Xóa output và báo cáo cũ
+# Delete old outputs and reports
 ant clean
 ```
 
-Ví dụ dùng `junit` giả định phần tích hợp JUnit của Ant đã sẵn sàng và các JAR JUnit cần thiết có trong thư mục được tham chiếu. Tùy phiên bản Ant/JUnit, cần cài đặt đúng task adapter và phiên bản JUnit tương thích. Mã kiểm thử tích hợp cũng cần một database hoặc service đã được cung cấp; target kiểm tra file cấu hình không tự khởi động những dịch vụ đó.
+The example using `junit` assumes Ant's JUnit integration is ready and required JUnit JARs are in the referenced directories. Depending on the Ant/JUnit version, install the right task adapter and compatible JUnit version. Integration test code also needs an already-provisioned database or service; the target checking the configuration file does not start those services automatically.
 
-## 13. Lỗi thường gặp khi tổ chức đồ thị test
+## 13. Common errors when organizing the test graph
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Chạy unit test nhưng Ant vẫn chuẩn bị database | Unit target phụ thuộc vào target integration hoặc target tổng hợp sai | Bỏ dependency tích hợp khỏi nhánh unit |
-| Unit test chạy cả lớp integration test | Hai nhóm dùng chung thư mục nguồn và mẫu chọn quá rộng | Tách source root hoặc dùng include riêng như `*Test.java` và `*IT.java` |
-| Integration test không tìm thấy driver hoặc client | Thiếu JAR trong classpath tích hợp | Bổ sung dependency vào `integration.test.classpath` |
-| Test compile không tìm thấy lớp ứng dụng | Classpath thiếu output của `compile-main` | Thêm `${main.classes}` vào classpath test |
-| Test chạy nhưng không tìm thấy cấu hình | Chưa chuẩn bị file hoặc chưa truyền property vào JVM test | Đưa kiểm tra vào `prepare-integration` và truyền `<sysproperty>` |
-| Chạy `test-all` nhưng compile-main bị lặp | Các target có cách gọi hoặc cấu hình build không cùng invocation | Đưa các nhánh về cùng dependency `compile-main`; Ant chỉ chạy target một lần mỗi invocation |
-| Dữ liệu còn lại làm lần test sau thất bại | Fixture không được dọn hoặc test dùng chung schema | Tạo dữ liệu cô lập và cleanup trong framework/CI |
-| Dịch vụ vẫn chạy sau khi integration test lỗi | Cleanup được mô hình hóa như dependency đứng sau test | Dùng finally/teardown của framework hoặc cleanup bảo đảm trong CI |
-| Đặt `unless` trên target cha nhưng dependency vẫn chạy | Ant xử lý dependency trước khi xét điều kiện của target cha | Dùng target riêng để gọi rõ từng nhóm hoặc đặt điều kiện ở đúng các bước cần điều khiển |
+| Running unit tests still makes Ant prepare the database | Unit target depends on integration target or wrong aggregate target | Remove integration dependencies from the unit branch |
+| Unit tests also run integration test classes | Both groups share a source directory and selection pattern is too broad | Separate source roots or use distinct includes like `*Test.java` and `*IT.java` |
+| Integration tests cannot find drivers or clients | Missing JARs on integration classpath | Add dependencies to `integration.test.classpath` |
+| Test compilation cannot find application classes | Classpath missing `compile-main` output | Add `${main.classes}` to test classpath |
+| Tests run but cannot find configuration | File not prepared or property not passed to test JVM | Put verification in `prepare-integration` and pass `<sysproperty>` |
+| Running `test-all` repeats compile-main | Targets use invocations or build configs not in the same invocation | Wire branches to the same `compile-main` dependency; Ant runs each target once per invocation |
+| Leftover data makes the next test run fail | Fixtures not cleaned or tests share schema | Create isolated data and clean up in framework/CI |
+| Service stays running after integration test failure | Cleanup modeled as a dependency placed after tests | Use framework finally/teardown or guaranteed cleanup in CI |
+| Setting `unless` on parent target still runs dependencies | Ant processes dependencies before evaluating the parent target's condition | Use separate targets for explicit group calls or put conditions on the exact steps to control |
 
-Khi debug, hãy xem target nào đã được gọi và lần theo cạnh `depends` từ target được yêu cầu. Sau đó xác định source root, output root, classpath và điều kiện môi trường của nhóm test tương ứng. Đồ thị rõ ràng giúp tìm ra vì sao một bước không mong muốn lại được thực thi.
+When debugging, inspect which target was invoked and trace `depends` edges from the requested target. Then check the source root, output root, classpath, and environment prerequisites of the corresponding test group. A clear graph helps pinpoint why an unintended step executed.
 
-## 14. Quy trình thiết kế đồ thị kiểm thử
+## 14. Process for designing a test graph
 
-Khi tách unit test và integration test trong Ant, có thể tiến hành theo trình tự sau:
+When separating unit tests and integration tests in Ant, you can proceed in the following sequence:
 
-1. Phân loại các lớp kiểm thử theo dependency và môi trường cần thiết.
-2. Tạo source root và class output riêng cho unit test và integration test.
-3. Xây dựng target `compile-main` dùng chung để biên dịch ứng dụng.
-4. Tạo các target compile và run riêng cho từng nhóm, với classpath tối thiểu cần thiết.
-5. Đưa bước kiểm tra hoặc chuẩn bị môi trường vào nhánh integration test.
-6. Tạo các target gọi riêng `test-unit`, `test-integration` và một target tổng hợp `test-all`.
-7. Chọn target mặc định phù hợp với vòng lặp phát triển; để integration test được gọi tường minh khi môi trường đã sẵn sàng.
-8. Quy định cách tạo fixture và cleanup để test có thể chạy lặp lại.
+1. Classify test classes by required dependencies and environment.
+2. Create separate source roots and class outputs for unit tests and integration tests.
+3. Build a shared `compile-main` target to compile the application.
+4. Create separate compile and run targets for each group, with the minimal required classpath.
+5. Put environment verification or preparation steps on the integration test branch.
+6. Create explicit entry targets `test-unit`, `test-integration`, and an aggregate target `test-all`.
+7. Pick a default target suitable for the development loop; leave integration tests to be invoked explicitly when the environment is ready.
+8. Establish rules for fixture creation and cleanup so tests can run repeatedly.
 
-Đồ thị target nên phản ánh đúng chi phí và dependency thực tế của từng loại kiểm thử. Unit test chỉ cần mã ứng dụng cùng thư viện test; integration test có thêm bước chuẩn bị và dependency ngoài. Khi tách đúng hai nhánh và kết hợp chúng bằng target tổng hợp, Ant có thể chạy kiểm thử nhanh hằng ngày mà vẫn hỗ trợ một lượt kiểm tra tích hợp đầy đủ khi cần.
+The target graph should accurately reflect the real cost and dependencies of each type of testing. Unit tests only need application code plus test libraries; integration tests have additional preparation steps and external dependencies. When the two branches are properly separated and combined via an aggregate target, Ant can run fast tests daily while still supporting a full integration check when needed.

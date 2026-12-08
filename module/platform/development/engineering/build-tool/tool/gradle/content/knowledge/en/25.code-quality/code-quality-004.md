@@ -1,27 +1,27 @@
-# Định dạng tự động và tách task kiểm tra với task sửa mã trong Gradle
+# Automatic Formatting and Separating Check Tasks from Fix Tasks in Gradle
 
-## 1. Tổng quan: kiểm tra mã không đồng nghĩa sửa mã
+## 1. Overview: checking code is not the same as modifying code
 
-Trong một dự án Java, cả nhóm thường thống nhất cách đặt dấu cách, indentation, sắp xếp imports, xuống dòng, dấu ngoặc, newline cuối file và license headers. Có hai nhu cầu khác nhau:
+In a Java project, the team usually agrees on spacing, indentation, import ordering, line breaks, braces, trailing newlines, and license headers. There are two distinct needs:
 
-- **Kiểm tra định dạng (format check):** tính dạng chuẩn của file rồi so với nội dung hiện tại. Khi có sai khác, task báo lỗi và danh sách file/đoạn cần sửa, nhưng **không ghi đè source**.
-- **Tự động định dạng (format apply/fix):** chủ động sửa bytes của các source files thuộc phạm vi cấu hình để tuân theo formatter.
-- **Kiểm thử/biên dịch:** xác nhận mã hợp lệ và hành vi đúng. Một file có thể biên dịch được nhưng format sai; một file đẹp có thể chứa bug.
-- **Static analysis/lint:** kiểm tra những rules chất lượng riêng, không phải mọi lỗi đều có auto-fix.
+- **Format check:** computes the canonical form of a file and compares it against the current content. On mismatch, the task fails and lists the files/diffs needing fixes, **without overwriting sources**.
+- **Auto-formatting (format apply/fix):** actively rewrites bytes of configured source files to match the formatter.
+- **Testing/compilation:** confirms valid code and expected behavior. A file can compile yet be poorly formatted; a nicely formatted file can still contain bugs.
+- **Static analysis/lint:** checks specific quality rules, not all of which have auto-fixes.
 
-Với Gradle, plugin **Spotless** tạo hai task có ý nghĩa minh bạch:
+In Gradle, the **Spotless** plugin creates two tasks with transparent semantics:
 
 ~~~bash
 ./gradlew spotlessCheck
 ./gradlew spotlessApply
 ~~~
 
-`spotlessCheck` là **verification**. `spotlessApply` là **mutation**. Trong luồng làm việc an toàn, CI chạy `spotlessCheck` để xác minh **chính commit được gửi lên**, còn developer chủ động chạy `spotlessApply` rồi review và commit thay đổi.
+`spotlessCheck` is **verification**. `spotlessApply` is **mutation**. In a safe workflow, CI runs `spotlessCheck` to verify the **exact commit submitted**, while developers explicitly run `spotlessApply`, review, and commit the changes.
 
 ~~~text
 Developer local                       CI / Pull request
 ---------------------                 ----------------------
-sửa Java source                      checkout đúng commit
+edit Java source                     checkout exact commit
        |                                     |
        v                                     v
 ./gradlew spotlessApply             ./gradlew spotlessCheck
@@ -30,37 +30,37 @@ sửa Java source                      checkout đúng commit
 git diff / review                     |             |
        |                            PASS           FAIL
        v                              |             |
-commit source                        build/test    Reject, không sửa source
+commit source                        build/test    Reject, do not modify source
        |
        v
 ./gradlew spotlessCheck
 ~~~
 
-Nếu CI chạy `spotlessApply` trước `spotlessCheck`, commit ban đầu có thể chưa đúng style nhưng CI vẫn PASS vì code đã bị **sửa trong workspace của runner**. Đó không còn là verification read-only về commit gốc.
+If CI runs `spotlessApply` before `spotlessCheck`, the original commit might violate formatting yet CI still passes because the code was **modified inside the runner's workspace**. That is no longer a read-only verification of the original commit.
 
-**Kết quả học tập:** bạn cài được Spotless trong Gradle Groovy DSL, hiểu `check`/`build`/`spotlessCheck`/`spotlessApply`, tự chạy ví dụ Java 17 với kết quả stdout xác định, biết thiết lập targets/exclusions và CI, tránh sửa generated code, sử dụng formatter versions ổn định, phân biệt Checkstyle và viết kiểm tra/sửa mã thành hai task độc lập khi cần.
+**Learning outcomes:** you can install Spotless in Gradle Groovy DSL, understand `check`/`build`/`spotlessCheck`/`spotlessApply`, run a Java 17 example with deterministic stdout, configure targets/exclusions and CI, avoid modifying generated code, pin stable formatter versions, distinguish Checkstyle, and split checking and fixing into two independent tasks when needed.
 
-Bài sử dụng `build.gradle`/`settings.gradle` (Groovy DSL), Java 17 và Gradle Wrapper. Lệnh Linux/macOS là `./gradlew`; Windows PowerShell dùng `.\gradlew.bat`. Các plugin/formatter versions trong ví dụ **được pin để học**, không có nghĩa mọi repository bắt buộc dùng đúng những phiên bản ấy.
+This lesson uses `build.gradle`/`settings.gradle` (Groovy DSL), Java 17, and the Gradle Wrapper. Linux/macOS commands use `./gradlew`; Windows PowerShell uses `.\gradlew.bat`. Plugin/formatter versions in the examples are **pinned for learning** and do not imply every repository must use those exact versions.
 
-## 2. Hợp đồng của task check và task apply
+## 2. Contract of a check task versus an apply task
 
-| Khía cạnh | Check | Apply |
+| Aspect | Check | Apply |
 | --- | --- | --- |
-| Câu hỏi | Source hiện tại đã đúng format chưa? | Hãy sửa source cho đúng |
-| Đọc source | Có | Có |
-| Ghi tracked source | **Không** | **Có** |
-| Khi vi phạm | Fail với báo cáo/diff | Ghi file được format |
-| Trên CI | Nên dùng | Không nên tự chạy trước check |
-| Trước commit | Dùng để xác minh | Developer chủ động dùng |
-| Tích hợp vào `check` | Có | Không |
-| Ảnh hưởng `git diff` | Không tạo source diff | Có thể tạo source diff |
+| Question | Are current sources properly formatted? | Format the sources properly |
+| Reads sources | Yes | Yes |
+| Writes tracked sources | **No** | **Yes** |
+| On violation | Fails with report/diff | Writes formatted files |
+| On CI | Recommended | Should not run automatically before check |
+| Before commit | Used to verify | Explicitly run by developer |
+| Wired into `check` | Yes | No |
+| Impact on `git diff` | Produces no source diff | May produce source diff |
 | Spotless task | `spotlessCheck` | `spotlessApply` |
 
-Từ “read-only” ở đây nghĩa là **không sửa mã nguồn**. Một verification build vẫn có thể tạo báo cáo và Gradle metadata/cache ở `build/` hoặc Gradle User Home. Không nên áp một yêu cầu “tuyệt đối không ghi byte nào trên đĩa” cho mọi task `check`.
+Here "read-only" means **does not modify source code**. A verification build may still write reports and Gradle metadata/cache under `build/` or Gradle User Home. Do not enforce an "absolutely zero bytes written to disk" requirement on every `check` task.
 
-### 2.1. Anti-pattern: build sửa mã rồi mới kiểm tra
+### 2.1. Anti-pattern: build modifies code before checking it
 
-**Không nên** viết trong project có Spotless:
+**Do not** write this in a Spotless-enabled project:
 
 ~~~groovy
 tasks.named('check') {
@@ -68,7 +68,7 @@ tasks.named('check') {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~groovy
 tasks.named('compileJava') {
@@ -76,14 +76,14 @@ tasks.named('compileJava') {
 }
 ~~~
 
-Nếu task verification/compile tự sửa tracked files:
-1. Build có side effects không được chờ đợi.
-2. CI không kiểm tra đúng trạng thái commit.
-3. IDE có thể thấy file thay đổi trong lúc build.
-4. Các task khác có thể quan sát source trước/sau format khác nhau.
-5. Người review khó tách formatting diff khỏi feature changes.
+When a verification/compile task modifies tracked files:
+1. The build has unexpected side effects.
+2. CI no longer verifies the actual commit state.
+3. The IDE may see files changing mid-build.
+4. Other tasks may observe different source before and after formatting.
+5. Reviewers struggle to separate formatting diffs from feature changes.
 
-**Hướng đúng:**
+**Proper approach:**
 
 ~~~groovy
 tasks.named('check') {
@@ -91,26 +91,26 @@ tasks.named('check') {
 }
 ~~~
 
-Đây là **snippet minh họa** mối quan hệ đúng, không bắt buộc thêm khi dùng Spotless. Spotless Gradle plugin hiện hành thường **tự nối `spotlessCheck` vào `check`** theo mặc định. Nếu tự viết plugin formatter riêng, hãy giữ nguyên nguyên tắc chỉ nối checker vào lifecycle verification.
+This is an **illustrative snippet** of the right relationship and is not required when using Spotless. Modern Spotless Gradle plugin versions usually **wire `spotlessCheck` into `check` automatically** by default. If writing a custom formatter plugin, preserve the rule of wiring only the checker into lifecycle verification.
 
-### 2.2. Idempotence: format hai lần không tạo thêm đổi khác
+### 2.2. Idempotence: formatting twice produces no further changes
 
-Một formatter nhất quán thỏa:
+A consistent formatter satisfies:
 
 ~~~text
 format(format(source)) == format(source)
 ~~~
 
-Ví dụ:
-- Lần đầu `spotlessApply` có thể thay indentation và import order.
-- Lần hai với cùng input/rules/formatter version **không nên tạo thay đổi bytes mới**.
-- `spotlessCheck` sau đó PASS.
+For example:
+- The first `spotlessApply` may adjust indentation and import order.
+- A second run with the same inputs/rules/formatter version **should produce zero new byte changes**.
+- `spotlessCheck` then passes.
 
-Nếu apply liên tục tạo diff mới, nghi ngờ có hai formatter xung đột, formatter version khác nhau giữa IDE và Gradle, newline rules không thống nhất, hoặc step không deterministic. Đừng chấp nhận việc formatter liên tục đổi mã là chuyện bình thường.
+If repeated apply runs keep generating new diffs, suspect two conflicting formatters, mismatched formatter versions between IDE and Gradle, inconsistent newline rules, or a non-deterministic step. Never accept a constantly mutating formatter as normal.
 
-## 3. `check`, `build` và các task Spotless trong Gradle
+## 3. `check`, `build`, and Spotless tasks in Gradle
 
-Với Java plugin, lifecycle tasks có quan hệ đại ý:
+With the Java plugin, lifecycle tasks relate roughly as:
 
 ~~~text
 build
@@ -118,56 +118,56 @@ build
 |   +-- jar / artifacts
 +-- check
     |-- test
-    |-- spotlessCheck          (khi Spotless được áp)
-    +-- checkstyleMain/Test    (khi Checkstyle được áp)
+    |-- spotlessCheck          (when Spotless is applied)
+    +-- checkstyleMain/Test    (when Checkstyle is applied)
 ~~~
 
-Đây là **sơ đồ khái niệm**; graph thực phụ thuộc plugin, Gradle version và source sets.
+This is a **conceptual diagram**; the actual graph depends on plugins, Gradle version, and source sets.
 
-- `assemble` nhóm việc tạo outputs.
-- `check` nhóm các verification tasks, ví dụ unit tests, style checks, static analysis.
-- `build` thường phụ thuộc `assemble` và `check`.
-- `spotlessCheck` kiểm tra tất cả format groups.
-- `spotlessApply` áp dụng format cho tất cả format groups.
-- `spotlessJavaCheck` / `spotlessJavaApply` chỉ áp cho Java format group.
-- Với custom group `gradleFiles` còn có `spotlessGradleFilesCheck` và `spotlessGradleFilesApply`.
+- `assemble` groups artifact creation.
+- `check` groups verification tasks such as unit tests, style checks, and static analysis.
+- `build` typically depends on `assemble` and `check`.
+- `spotlessCheck` checks all format groups.
+- `spotlessApply` applies formatting across all format groups.
+- `spotlessJavaCheck` / `spotlessJavaApply` apply only to the Java format group.
+- A custom group `gradleFiles` also gets `spotlessGradleFilesCheck` and `spotlessGradleFilesApply`.
 
-Không phải mọi Gradle project đều có Spotless tasks. `id 'java'` **không tự cài Spotless**; phải khai plugin ngoài `com.diffplug.spotless`.
+Not every Gradle project has Spotless tasks. `id 'java'` **does not install Spotless automatically**; the external plugin `com.diffplug.spotless` must be declared.
 
-### 3.1. Tại sao `build` nên FAIL khi sai format?
+### 3.1. Why should `build` FAIL on bad formatting?
 
-Khi `check` phụ thuộc `spotlessCheck`, chạy `./gradlew build` có thể fail với style violations dù source Java vẫn compile được. Đây là hành vi mong muốn: build không chỉ tạo JAR mà còn kiểm tra chính sách chất lượng.
+When `check` depends on `spotlessCheck`, running `./gradlew build` can fail on style violations even though the Java source compiles. This is the intended behavior: the build not only produces a JAR but also enforces quality policy.
 
-Điều **không** mong muốn là `build` tự format để làm mất vi phạm. Developer phải sửa và commit trước khi verification PASS.
+What is **unintended** is `build` auto-formatting the violation away. Developers must fix and commit before verification passes.
 
-### 3.2. Khi cần fail-fast
+### 3.2. When fail-fast is needed
 
-Trên CI, có thể chạy riêng:
+On CI, you can run separately:
 
 ~~~bash
 ./gradlew spotlessCheck
 ./gradlew check
 ~~~
 
-Lệnh đầu giúp thông báo style nhanh trước những unit tests tốn thời gian. Trong một build đã nối Spotless vào `check`, lần sau có thể chỉ `UP-TO-DATE`; đó là Gradle task optimization bình thường. Chạy hai lệnh không bắt buộc nếu bạn chỉ cần `./gradlew check`.
+The first command reports style issues quickly before slow unit tests run. In a build where Spotless is wired into `check`, the second invocation may simply show `UP-TO-DATE`; that is normal Gradle task optimization. Running two commands is optional if `./gradlew check` alone meets your needs.
 
-## 4. Công cụ: Spotless, Checkstyle, lint, IDE
+## 4. Tools: Spotless, Checkstyle, lint, IDE
 
-### 4.1. Spotless làm gì?
+### 4.1. What does Spotless do?
 
-Spotless Gradle plugin cấu hình các **format groups**. Mỗi nhóm gồm:
-- **Target files**, chọn bằng `target`, `targetExclude`.
-- **Formatter steps**, ví dụ `googleJavaFormat`, `removeUnusedImports`, `trimTrailingWhitespace`, `endWithNewline`.
-- Các task kiểm tra và apply theo từng nhóm.
-- Aggregate tasks `spotlessCheck` và `spotlessApply`.
+The Spotless Gradle plugin configures **format groups**. Each group contains:
+- **Target files**, selected via `target` and `targetExclude`.
+- **Formatter steps**, such as `googleJavaFormat`, `removeUnusedImports`, `trimTrailingWhitespace`, and `endWithNewline`.
+- Per-group check and apply tasks.
+- Aggregate tasks `spotlessCheck` and `spotlessApply`.
 
-Với Java có thể chọn google-java-format, Eclipse formatter hoặc Palantir Java Format theo policy của nhóm. Các steps được áp theo thứ tự; đừng cùng áp nhiều formatter Java mâu thuẫn lên cùng file một cách tùy tiện.
+For Java, you can choose google-java-format, the Eclipse formatter, or Palantir Java Format per team policy. Steps execute in order; do not casually stack conflicting Java formatters on the same files.
 
-### 4.2. Checkstyle khác Spotless
+### 4.2. Checkstyle differs from Spotless
 
-Gradle **Checkstyle plugin** kiểm tra source Java theo rule configuration, tạo các task như `checkstyleMain`/`checkstyleTest` và nối vào `check`. Checkstyle **không phải autoformatter** mặc định.
+The Gradle **Checkstyle plugin** validates Java sources against rule configurations, creating tasks like `checkstyleMain`/`checkstyleTest` and wiring them into `check`. Checkstyle **is not an autoformatter** by default.
 
-**Snippet trong Java project:**
+**Snippet in a Java project:**
 
 ~~~groovy
 plugins {
@@ -180,25 +180,25 @@ checkstyle {
 }
 ~~~
 
-Để chạy thật, cần file `config/checkstyle/checkstyle.xml` chứa rules hợp lệ. Version trên là một giá trị ví dụ, không có nghĩa mới nhất. Khi Checkstyle version thay đổi, runtime JDK requirements của tool cũng có thể thay đổi.
+To run properly, a `config/checkstyle/checkstyle.xml` file containing valid rules is required. The version above is an example value, not necessarily the latest. When the Checkstyle version changes, the tool's runtime JDK requirements may also change.
 
-Có thể dùng Checkstyle cùng Spotless, nhưng rules phải **tương thích**: nếu Spotless đẩy imports theo một thứ tự và Checkstyle cấm thứ tự ấy, cả hai tools sẽ làm developers sửa mã liên tục.
+Checkstyle and Spotless can be used together, but their rules must be **compatible**: if Spotless sorts imports one way and Checkstyle forbids that order, both tools will force developers to fight formatting endlessly.
 
-### 4.3. Lint không phải luôn auto-fix được
+### 4.3. Lint is not always auto-fixable
 
-Spotless 7+ còn có một số lint functionality. Một lint violation có thể yêu cầu **con người sửa hoặc suppress** có căn cứ. `spotlessApply` không tự chữa được mọi static analysis issue. `spotlessCheck` FAIL sau khi apply không nhất thiết là plugin bị lỗi; đọc kỹ error message phân biệt formatting diff với lint error.
+Spotless 7+ also includes some lint functionality. A lint violation may require **a human fix or a justified suppression**. `spotlessApply` cannot automatically cure every static analysis issue. `spotlessCheck` failing after `apply` does not necessarily mean the plugin is broken; read the error message carefully to distinguish a formatting diff from a lint error.
 
 ### 4.4. IDE format-on-save
 
-IDE có thể tự format khi lưu, nhưng IntelliJ/Eclipse/VS Code có engine hoặc profile khác nhau. Nếu CI dùng Google Java Format mà IDE dùng một rule set khác, mọi lần save có thể chống lại `spotlessApply`.
+An IDE can format on save, yet IntelliJ, Eclipse, and VS Code use different engines or profiles. If CI uses Google Java Format while the IDE uses a different rule set, every save can fight `spotlessApply`.
 
-Nên chọn **formatter authority** trong repository/Gradle và đồng bộ IDE nếu có integration. Không phải ép mọi developer dùng cùng một IDE.
+Establish a **formatter authority** in the repository/Gradle and align the IDE where integrations exist, without forcing every developer to use the same IDE.
 
-## 5. Bài thực hành hoàn chỉnh: Java 17, Spotless check và apply
+## 5. Complete hands-on lab: Java 17, Spotless check and apply
 
-Bài này sử dụng plugin `com.diffplug.spotless` version `8.11.0` và pin formatter `googleJavaFormat('1.28.0')`, với Java source cố tình chưa format. Phiên bản thực tế của plugin đã được công bố trên Gradle Plugin Portal. Nếu dùng Gradle Wrapper/JVM không tương thích, cần điều chỉnh phiên bản theo release notes trước khi chạy.
+This lab uses plugin `com.diffplug.spotless` version `8.11.0` and pins formatter `googleJavaFormat('1.28.0')`, with an intentionally unformatted Java source file. That plugin version has been published on the Gradle Plugin Portal. If using an incompatible Gradle Wrapper/JVM, adjust versions per release notes before running.
 
-### 5.1. Thư mục
+### 5.1. Directory layout
 
 ~~~text
 format-lab/
@@ -213,7 +213,7 @@ format-lab/
     +-- gradle-wrapper.properties
 ~~~
 
-Điều kiện: Gradle Wrapper chạy được trên JDK 17, Spotless 8.11.0 và google-java-format 1.28.0 có thể được resolve từ plugin/artifact repositories hoặc đã nằm trong cache. Không cần thư viện ứng dụng bên ngoài. Nếu chưa có Wrapper, dùng Gradle đã cài để chạy `gradle wrapper` một lần rồi lưu các file Wrapper trong repository.
+Prerequisites: a Gradle Wrapper running on JDK 17, with Spotless 8.11.0 and google-java-format 1.28.0 resolvable from plugin/artifact repositories or already cached. No external application libraries are needed. If no Wrapper exists yet, use an installed Gradle once to run `gradle wrapper` and commit the Wrapper files to the repository.
 
 ### 5.2. `settings.gradle`
 
@@ -221,9 +221,9 @@ format-lab/
 rootProject.name = 'format-lab'
 ~~~
 
-Plugin resolution có thể yêu cầu truy cập Gradle Plugin Portal. Nếu tổ chức dùng mirror, cấu hình `pluginManagement.repositories` phù hợp ở settings; đừng nhầm nó với repositories của Java dependencies.
+Plugin resolution may require access to the Gradle Plugin Portal. If your organization uses a mirror, configure `pluginManagement.repositories` appropriately in settings; do not confuse it with repositories for Java dependencies.
 
-### 5.3. `build.gradle` — toàn bộ
+### 5.3. `build.gradle` — complete
 
 ~~~groovy
 plugins {
@@ -243,13 +243,13 @@ application {
 
 spotless {
     java {
-        // Nguồn Java do nhóm sở hữu trong main/test source sets.
+        // Team-owned Java sources in main/test source sets.
         target 'src/*/java/**/*.java'
 
-        // Bảo vệ generated Java nếu nằm trong source tree.
+        // Protect generated Java if located inside the source tree.
         targetExclude 'src/*/java/**/generated/**'
 
-        // Pin engine version, không chỉ pin plugin version.
+        // Pin engine version, not only the plugin version.
         googleJavaFormat('1.28.0')
         removeUnusedImports()
         trimTrailingWhitespace()
@@ -264,17 +264,17 @@ spotless {
 }
 ~~~
 
-**Giải thích:**
-- `application` áp dụng Java plugin và tạo `run` task.
-- `com.diffplug.spotless` là plugin ngoài, phải resolve theo cơ chế plugin DSL.
-- `java.toolchain` yêu cầu Java 17 cho Java tasks.
-- `target` chỉ định source Java cần format, tránh quét toàn bộ project outputs.
-- `targetExclude` là ví dụ bảo vệ mã do generator tạo trong source tree; thông thường generated sources nên nằm ở `build/generated`.
-- `googleJavaFormat('1.28.0')` cố định **formatter engine** tách biệt khỏi `Spotless 8.11.0`.
-- `removeUnusedImports` có thể sửa import declarations, không chỉ spaces; nên chạy compile/tests sau apply.
-- `trimTrailingWhitespace` và `endWithNewline` xử lý text whitespace.
-- Custom group `gradleFiles` định dạng Gradle scripts bằng các steps nhẹ, không ép Java formatter lên Groovy code.
-- `spotlessCheck` được plugin nối vào `check` theo mặc định; **không thêm `spotlessApply` vào check**.
+**Explanation:**
+- `application` applies the Java plugin and creates the `run` task.
+- `com.diffplug.spotless` is an external plugin and must resolve via the plugins DSL.
+- `java.toolchain` requires Java 17 for Java tasks.
+- `target` specifies Java sources to format, avoiding scanning build outputs.
+- `targetExclude` illustrates protecting generator outputs inside the source tree; normally generated sources belong in `build/generated`.
+- `googleJavaFormat('1.28.0')` pins the **formatter engine** separately from `Spotless 8.11.0`.
+- `removeUnusedImports` can modify import declarations, not just whitespace; run compilation/tests after applying.
+- `trimTrailingWhitespace` and `endWithNewline` handle text whitespace.
+- Custom group `gradleFiles` formats Gradle scripts with lightweight steps instead of forcing a Java formatter onto Groovy code.
+- `spotlessCheck` is wired into `check` by default by the plugin; **do not add `spotlessApply` to `check`**.
 
 ### 5.4. `.editorconfig`
 
@@ -291,35 +291,35 @@ indent_style = space
 indent_size = 2
 ~~~
 
-File này giúp IDE hỗ trợ UTF-8/LF. Google Java Format có rules riêng, không tự đọc mọi key của EditorConfig.
+This file helps IDEs align on UTF-8/LF. Google Java Format enforces its own rules and does not read every EditorConfig key.
 
-### 5.5. `src/main/java/demo/Main.java` — file chưa định dạng
+### 5.5. `src/main/java/demo/Main.java` — unformatted file
 
-Lưu nguyên một dòng Java UTF-8:
+Save as a single UTF-8 Java line:
 
 ~~~java
 package demo;public class Main{public static void main(String[] args){System.out.println("Spotless check/apply: OK");}}
 ~~~
 
-Đây là Java hợp lệ, nhưng không đạt Google Java Format. Nó có `package demo`, public class `Main` và `main(String[])` chính xác.
+This is valid Java, yet fails Google Java Format. It has `package demo`, public class `Main`, and exact `main(String[])`.
 
-### 5.6. Chạy checker lần đầu
+### 5.6. Running the checker for the first time
 
 ~~~bash
 ./gradlew spotlessCheck
 ~~~
 
-**Kỳ vọng:** task `spotlessJavaCheck` báo style violation và fail, thường kèm filename/diff và hướng dẫn `spotlessApply`. Log chính xác thay đổi tùy Gradle/Spotless versions và OS nên không giả tạo một stdout đầy đủ.
+**Expected:** task `spotlessJavaCheck` reports a style violation and fails, usually showing filename/diff and suggesting `spotlessApply`. Exact log output varies across Gradle/Spotless versions and OSes, so do not fabricate a full stdout transcript.
 
-**Quan trọng:** File `Main.java` vẫn giữ nguyên một dòng. Checker không làm code pass bằng cách tự sửa nó.
+**Important:** `Main.java` remains a single line. The checker does not make code pass by modifying it.
 
-### 5.7. Chạy fixer
+### 5.7. Running the fixer
 
 ~~~bash
 ./gradlew spotlessApply
 ~~~
 
-Spotless ghi lại `Main.java` theo style tương đương:
+Spotless rewrites `Main.java` in a style equivalent to:
 
 ~~~java
 package demo;
@@ -331,9 +331,9 @@ public class Main {
 }
 ~~~
 
-Hình thức trên là kết quả dự kiến của formatter version đã pin; với dự án thật nên review actual output/diff thay vì xem code mẫu là tài liệu mô tả 100% tất cả formatter algorithms.
+This layout is the expected output of the pinned formatter version; in real projects, review the actual output/diff rather than treating sample code as a 100% specification of every formatter algorithm.
 
-Chạy tiếp:
+Run next:
 
 ~~~bash
 ./gradlew spotlessCheck
@@ -341,17 +341,17 @@ Chạy tiếp:
 ./gradlew run --quiet
 ~~~
 
-**Stdout chính xác của Java chương trình, không tính log Gradle:**
+**Exact stdout of the Java program, excluding Gradle logs:**
 
 ~~~text
 Spotless check/apply: OK
 ~~~
 
-`./gradlew check` có thể hiển thị `test NO-SOURCE` vì lab không có test source; nó vẫn thực hiện verification tasks. `spotlessCheck` phải PASS sau apply nếu không còn vi phạm khác.
+`./gradlew check` may display `test NO-SOURCE` because the lab has no test sources; it still runs verification tasks. `spotlessCheck` must PASS after `apply` if no other violations exist.
 
-### 5.8. Biên dịch/chạy Java không qua Gradle
+### 5.8. Compiling/running Java without Gradle
 
-Với JDK 17 trong PATH:
+With JDK 17 on `PATH`:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out src/main/java/demo/Main.java
@@ -364,9 +364,9 @@ Stdout:
 Spotless check/apply: OK
 ~~~
 
-Hai lệnh này chỉ xác nhận **cú pháp Java/behavior**, không kiểm tra formatting. `javac` không phải Spotless.
+These two commands only verify **Java syntax/behavior** and do not check formatting. `javac` is not Spotless.
 
-### 5.9. Kiểm chứng apply lần hai
+### 5.9. Verifying a second apply run
 
 ~~~bash
 ./gradlew spotlessApply
@@ -377,13 +377,13 @@ git diff -- src/main/java/demo/Main.java
 git diff --stat
 ~~~
 
-Nếu không thay sources/config/versions giữa hai lần apply thì lần hai **không nên tạo thêm thay đổi mới**. Tuy nhiên `git diff` có thể vẫn hiển thị diff từ lần apply đầu chưa commit. Muốn chứng minh chính xác, so sánh **hash/bytes trước và sau lần hai**, hoặc dùng một checkpoint an toàn.
+If sources, config, and versions did not change between the two apply runs, the second run **should introduce no new changes**. However, `git diff` may still show the uncommitted diff from the first apply. To prove idempotence rigorously, compare **hashes/bytes before and after the second run**, or use a clean checkpoint.
 
-**Không dùng `git reset --hard` để xóa định dạng khi đang có source changes chưa lưu**, vì có thể làm mất code.
+**Do not use `git reset --hard` to discard formatting while holding unsaved source changes**, as that can lose code.
 
-## 6. Chạy check/apply cho từng nhóm file
+## 6. Running check/apply per file group
 
-Spotless cho phép giới hạn phạm vi task:
+Spotless allows scoping tasks:
 
 ~~~bash
 ./gradlew spotlessCheck
@@ -391,22 +391,22 @@ Spotless cho phép giới hạn phạm vi task:
 ./gradlew spotlessGradleFilesCheck
 ~~~
 
-- `spotlessCheck`: toàn bộ Java và Gradle scripts đã định nghĩa trong lab.
-- `spotlessJavaCheck`: chỉ Java files.
-- `spotlessGradleFilesCheck`: chỉ nhóm `gradleFiles`.
+- `spotlessCheck`: all Java and Gradle scripts defined in the lab.
+- `spotlessJavaCheck`: Java files only.
+- `spotlessGradleFilesCheck`: only the `gradleFiles` group.
 
-Khi muốn sửa từng nhóm:
+When fixing a specific group:
 
 ~~~bash
 ./gradlew spotlessJavaApply
 ./gradlew spotlessGradleFilesApply
 ~~~
 
-Không cần autoformat toàn bộ repo mỗi lần chỉ muốn sửa một file Java. Kiểm tra danh sách tasks thật bằng `./gradlew tasks --all` vì task names tùy groups được cấu hình.
+There is no need to auto-format the entire repo when you only want to fix a single Java file. Check the actual task list with `./gradlew tasks --all`, since task names depend on configured groups.
 
-### 6.1. Mục tiêu hẹp tốt hơn glob quá rộng
+### 6.1. Narrow targets are better than overly broad globs
 
-**Sai dễ gây tác dụng phụ:**
+**Mistake prone to side effects:**
 
 ~~~groovy
 spotless {
@@ -417,9 +417,9 @@ spotless {
 }
 ~~~
 
-Nó có thể quét `build/generated`, mã sinh của OpenAPI/protobuf/annotation processor, thậm chí build logic của công cụ khác. Formatter áp lên **output do task khác sở hữu** có thể phá incremental build hoặc khiến mỗi lần generate lại tạo style diff.
+This can scan `build/generated`, OpenAPI/protobuf/annotation processor outputs, or even another tool's build logic. A formatter writing to **outputs owned by another task** can break incremental builds or produce style diffs on every regeneration.
 
-**Nên:**
+**Recommended:**
 
 ~~~groovy
 spotless {
@@ -431,11 +431,11 @@ spotless {
 }
 ~~~
 
-Đây là **snippet thay thế** cấu hình Java của lab, không áp hai blocks trùng phạm vi cùng lúc. Bổ sung `src/integrationTest/java` khi thật sự có source set ấy.
+This is a **replacement snippet** for the lab's Java configuration; do not apply two overlapping blocks simultaneously. Add `src/integrationTest/java` when that source set actually exists.
 
-### 6.2. Xử lý generated sources
+### 6.2. Handling generated sources
 
-Những nguồn điển hình:
+Typical locations:
 
 ~~~text
 build/generated/sources/annotationProcessor/java/main/
@@ -443,14 +443,14 @@ build/generated/sources/openapi/java/
 build/generated/sources/protobuf/java/main/
 ~~~
 
-Đây là các path ví dụ; plugin có thể dùng tên khác. Quy tắc:
-- Không để `spotlessApply` tùy ý sửa các outputs đó.
-- Nếu muốn generated code đúng style, sửa generator templates/options hoặc tích hợp formatter như **một bước của generator pipeline** có owner rõ.
-- Không cho hai tasks cùng ghi một output directory.
-- Nếu generated code được commit, phải ghi rõ nó do ai sở hữu, lúc nào regenerate, có apply format không.
-- Không bỏ source paths vào `target` theo kiểu quét cả `build/` chỉ vì một file sinh chưa khớp.
+These are example paths; plugins may use different names. Rules:
+- Do not let `spotlessApply` arbitrarily modify those outputs.
+- If generated code must match style, adjust generator templates/options or integrate formatting as **a step inside the generator pipeline** with clear ownership.
+- Never allow two tasks to write into the same output directory.
+- If generated code is committed, document who owns it, when it is regenerated, and whether formatting is applied.
+- Do not widen `target` to scan `build/` merely because one generated file wasn't matched.
 
-### 6.3. Format text files khác
+### 6.3. Formatting other text files
 
 ~~~groovy
 spotless {
@@ -462,11 +462,11 @@ spotless {
 }
 ~~~
 
-Snippet này chỉ xử lý text, không thay thế parser-specific Java formatter. Đừng cấu hình text steps với `target '**/*'` rồi vô tình làm hỏng PNG/JAR/ZIP.
+This snippet handles plain text only and does not replace a parser-specific Java formatter. Never configure text steps with `target '**/*'` and accidentally corrupt PNG/JAR/ZIP binaries.
 
-## 7. CI chỉ check, không apply
+## 7. CI checks only, never applies
 
-Một workflow kiểm tra mã đáng tin:
+A trustworthy verification workflow:
 
 ~~~text
 checkout commit
@@ -477,15 +477,15 @@ JDK / Gradle Wrapper setup
     v
 spotlessCheck
     |
-    +-- FAIL -> báo lỗi, reject PR, không thay tracked source
+    +-- FAIL -> report error, reject PR, do not modify tracked source
     |
     +-- PASS -> check / tests / build
                   |
                   v
-                publish artifacts nếu policy cho phép
+                publish artifacts if policy allows
 ~~~
 
-### 7.1. Ví dụ GitHub Actions
+### 7.1. GitHub Actions example
 
 ~~~yaml
 name: Gradle verification
@@ -506,61 +506,61 @@ jobs:
         run: ./gradlew check
 ~~~
 
-Đây là snippet CI, không phải bắt buộc dùng GitHub. Các actions, plugin binaries và repositories cần được review/pin theo security policy. Mặc dù `check` có thể đã bao gồm Spotless, bước check riêng đầu là cách **fail-fast**.
+This is a CI snippet; GitHub is not mandatory. Actions, plugin binaries, and repositories must be reviewed/pinned per security policy. Even though `check` may already include Spotless, running `spotlessCheck` first is a **fail-fast** pattern.
 
-**Sai về ý nghĩa verification:**
+**Semantically flawed verification:**
 
 ~~~yaml
 - name: Auto-fix before verifying
   run: ./gradlew spotlessApply spotlessCheck
 ~~~
 
-Lệnh này xác nhận **trạng thái sau sửa**, không còn bảo đảm commit do người đóng góp gửi lên ban đầu đạt style. Muốn bot auto-fix, hãy tạo workflow riêng mở PR/báo diff với quyền ghi và review thích hợp.
+This command verifies the **post-fix state**, no longer ensuring the contributor's original commit satisfied style rules. If you want a bot to auto-fix, build a separate workflow that opens a PR or posts a diff with proper write permissions and review.
 
-### 7.2. Vì sao `--dry-run` không thay `spotlessCheck`?
+### 7.2. Why `--dry-run` does not replace `spotlessCheck`
 
 ~~~bash
 ./gradlew spotlessApply --dry-run
 ~~~
 
-Gradle sẽ mô tả những tasks **sẽ được chạy** chứ không thực thi formatter logic, nên không sửa **và cũng không kiểm tra style**. Muốn checker read-only, dùng `./gradlew spotlessCheck`.
+Gradle lists the tasks that **would execute** without running formatter logic, so it neither fixes **nor checks style**. For read-only checking, use `./gradlew spotlessCheck`.
 
-`./gradlew check --dry-run` hữu ích **để xem wiring/task graph**, không phải bằng chứng verification PASS.
+`./gradlew check --dry-run` is useful **for inspecting wiring/task graphs**, not as proof that verification passed.
 
-### 7.3. Kiểm tra working tree
+### 7.3. Checking the working tree
 
 ~~~bash
 git diff --exit-code
 git status --short
 ~~~
 
-`git diff --exit-code` phát hiện tracked file modifications chưa stage, không tự phát hiện mọi untracked files. `git status --short` cho biết thay đổi và untracked files theo Git ignore policy. Gradle có thể tạo outputs bên trong `build/` đã được Git ignore; đó không trái với nguyên tắc checker không sửa tracked sources.
+`git diff --exit-code` detects unstaged modifications to tracked files, though not all untracked files. `git status --short` shows modifications and untracked files per Git ignore rules. Gradle may write outputs inside Git-ignored `build/`; that does not violate the rule that checkers leave tracked sources untouched.
 
-## 8. Java formatting không thay thế Checkstyle/test
+## 8. Java formatting does not replace Checkstyle or tests
 
-| Công cụ | Chức năng | Ghi source? |
+| Tool | Function | Modifies Sources? |
 | --- | --- | --- |
-| `spotlessCheck` | Formatting verification | Không |
-| `spotlessApply` | Autoformat source | Có |
-| `checkstyleMain` | Java style/static rules | Không theo mặc định |
-| PMD/SpotBugs tasks | Static analysis theo plugin | Không theo mặc định |
-| `compileJava` | Compile Java | Không nên |
-| `test` | Test chương trình | Không nên |
-| IDE format-on-save | Editor formatting | Có khi được bật |
+| `spotlessCheck` | Formatting verification | No |
+| `spotlessApply` | Autoformats sources | Yes |
+| `checkstyleMain` | Java style/static rules | No by default |
+| PMD/SpotBugs tasks | Static analysis per plugin | No by default |
+| `compileJava` | Compiles Java | Should not |
+| `test` | Tests program behavior | Should not |
+| IDE format-on-save | Editor formatting | Yes when enabled |
 
-Một class Java có thể format hoàn hảo mà vẫn có security bug, race condition hoặc sai nghiệp vụ. Do đó:
-- `spotlessCheck PASS` không phải `build PASS`.
-- `build PASS` không đảm bảo mọi bug đã được loại.
-- Sau apply chạy compile/tests và review diff.
-- Chọn Checkstyle/Spotless rules không mâu thuẫn.
+A Java class can be formatted flawlessly yet still harbor a security bug, race condition, or business logic error. Therefore:
+- `spotlessCheck PASS` is not `build PASS`.
+- `build PASS` does not guarantee all bugs are eliminated.
+- After `apply`, run compilation/tests and review the diff.
+- Choose Checkstyle and Spotless rules that do not conflict.
 
-### 8.1. Checkstyle và Spotless conflict
+### 8.1. Checkstyle and Spotless conflicts
 
-Ví dụ Spotless format imports theo Google Java Format, Checkstyle yêu cầu import order khác. Dev chạy apply thì Checkstyle fail, sửa theo Checkstyle thì Spotless fail. Đây là **hai policies không nhất quán**. Giải pháp là sửa cấu hình style, không nối một fixer thứ hai vào `check` rồi tự ghi mã qua lại.
+For example, Spotless formats imports per Google Java Format while Checkstyle requires a different import order. A developer runs `apply` and Checkstyle fails; they fix for Checkstyle and Spotless fails. That indicates **two inconsistent policies**. The solution is to align the style configuration, not wire a second fixer into `check` that rewrites code back and forth.
 
 ## 9. Multi-project Gradle
 
-Giả sử build gồm `:app` và `:library`:
+Assume a build with `:app` and `:library`:
 
 ~~~text
 root/
@@ -572,7 +572,7 @@ root/
 +-- library/src/main/java/...
 ~~~
 
-### 9.1. Pin plugin version một chỗ
+### 9.1. Pinning the plugin version in one place
 
 **Root `build.gradle`:**
 
@@ -582,7 +582,7 @@ plugins {
 }
 ~~~
 
-**`app/build.gradle` hoặc `library/build.gradle`:**
+**`app/build.gradle` or `library/build.gradle`:**
 
 ~~~groovy
 plugins {
@@ -600,7 +600,7 @@ spotless {
 }
 ~~~
 
-Đây là snippets multi-project, chưa phải project chạy độc lập; cần `settings.gradle` include projects và source code thực tế. Root `apply false` **không tự áp plugin vào subprojects**. Mỗi module cần apply Spotless hoặc một convention plugin làm điều đó.
+These are multi-project snippets, not a standalone runnable project; `settings.gradle` must include the projects and real source code must exist. Root `apply false` **does not automatically apply the plugin to subprojects**. Each module must apply Spotless or use a convention plugin that does so.
 
 ### 9.2. Task paths
 
@@ -610,29 +610,29 @@ spotless {
 ./gradlew :app:spotlessApply
 ~~~
 
-Lệnh thứ ba sửa code **của app**, không phải library. Nếu muốn root task kiểm tra cả hai modules:
+The third command modifies **only `:app`'s code**, not `:library`. To add a root task checking both modules:
 
 ~~~groovy
 tasks.register('formatCheckAll') {
     group = 'verification'
-    description = 'Kiểm tra formatting hai modules'
+    description = 'Check formatting across both modules'
     dependsOn ':app:spotlessCheck', ':library:spotlessCheck'
 }
 ~~~
 
-Đây là snippet trong root và phụ thuộc project/task paths thực sự tồn tại.
+This snippet lives in root and requires those project/task paths to exist.
 
-### 9.3. Khi nào dùng convention plugin?
+### 9.3. When to use a convention plugin
 
-Nếu có nhiều projects, nên dùng một **convention plugin** để:
-- Áp Spotless có điều kiện theo loại module.
-- Pin formatter engines và setup targets/exclusions.
-- Không lặp nguyên block vào 20 subprojects.
-- Đặt đúng plugin classpath/version khi dùng precompiled script plugins.
-- Kiểm thử rằng `spotlessCheck` fail mà không thay source và `spotlessApply` sửa rồi check PASS.
-- Tránh cross-project configuration rộng khi không cần.
+With many projects, use a **convention plugin** to:
+- Apply Spotless conditionally by module type.
+- Pin formatter engines and configure targets/exclusions.
+- Avoid repeating the same block across 20 subprojects.
+- Place plugins cleanly on the classpath/versions when using precompiled script plugins.
+- Verify that `spotlessCheck` fails without altering sources and `spotlessApply` fixes them so `check` passes.
+- Avoid broad cross-project configuration when unnecessary.
 
-## 10. Plugin version và engine version là hai cấp khác nhau
+## 10. Plugin version and engine version are two separate levels
 
 ~~~groovy
 plugins {
@@ -646,42 +646,42 @@ spotless {
 }
 ~~~
 
-- **Spotless 8.11.0:** Gradle plugin integration/task behavior.
-- **google-java-format 1.28.0:** thuật toán format Java source.
-- **Gradle Wrapper:** APIs/tool execution compatibility.
-- **JDK:** khả năng chạy Gradle/formatter/compiler.
+- **Spotless 8.11.0:** Gradle plugin integration and task behavior.
+- **google-java-format 1.28.0:** Java source formatting algorithm.
+- **Gradle Wrapper:** APIs and tool execution compatibility.
+- **JDK:** capability to run Gradle, formatter, and compiler.
 
-Nếu bỏ version ở `googleJavaFormat()`, formatter default có thể đổi khi nâng Spotless plugin và gây hàng nghìn dòng diff. Pin engine riêng để nâng theo kế hoạch.
+If you omit the version in `googleJavaFormat()`, the default formatter can change when upgrading the Spotless plugin, producing thousands of diff lines. Pin the engine separately so upgrades happen on schedule.
 
-### 10.1. Chuyển formatter engine cần PR riêng
+### 10.1. Changing formatter engines requires a dedicated PR
 
-Khi đổi Eclipse JDT → Google Java Format hoặc nâng major formatter:
-1. Xem release notes/compatibility.
-2. Tạo branch/PR chuyên migration style.
+When switching from Eclipse JDT to Google Java Format or upgrading a major formatter:
+1. Review release notes and compatibility.
+2. Create a branch/PR dedicated to the style migration.
 3. Pin versions.
-4. Chạy `spotlessApply`.
-5. Review `git diff --stat` và thay đổi thực tế.
-6. Chạy `spotlessCheck`, `compileJava`, `test`.
-7. Đồng bộ IDE/convention plugin.
-8. Merge có kế hoạch để giảm conflict với feature PR đang mở.
+4. Run `spotlessApply`.
+5. Inspect `git diff --stat` and actual changes.
+6. Run `spotlessCheck`, `compileJava`, and `test`.
+7. Sync IDE/convention plugins.
+8. Merge on a planned schedule to minimize conflicts with open feature PRs.
 
-Không nâng formatter trong một PR sửa logic nhỏ mà không báo rõ tác động.
+Do not upgrade the formatter inside a small logic-fix PR without clearly calling out the impact.
 
-### 10.2. Idempotence khác Gradle `UP-TO-DATE`
+### 10.2. Idempotence differs from Gradle `UP-TO-DATE`
 
-`UP-TO-DATE` là trạng thái up-to-date của task theo Gradle, không phải bảo đảm formatter chạy hai lần cho bytes giống nhau trên mọi máy. Để xác minh formatting reproducibility, so sánh files/hashes trước và sau lần apply thứ hai khi inputs/rules không đổi. Nếu lệch, kiểm tra formatter steps và OS/line-ending differences.
+`UP-TO-DATE` is Gradle's task up-to-date state, not a guarantee that running the formatter twice produces identical bytes on every machine. To verify formatting reproducibility, compare files/hashes before and after a second apply run when inputs/rules have not changed. If they diverge, inspect formatter steps and OS/line-ending differences.
 
-## 11. Newline, encoding và Git
+## 11. Newlines, encoding, and Git
 
-Source files có thể bị đổi diff liên tục vì:
-- Windows CRLF vs Linux LF.
-- Tab/spaces khác style.
-- Thiếu newline cuối file.
+Source files can accumulate noisy diffs due to:
+- Windows CRLF vs. Linux LF.
+- Tabs vs. spaces mismatches.
+- Missing final newline.
 - Trailing whitespace.
-- Editor và Gradle formatter khác nhau.
-- UTF-8 BOM hoặc legacy encoding.
+- Differing editor and Gradle formatters.
+- UTF-8 BOM or legacy encodings.
 
-### 11.1. Policy bằng EditorConfig + Git attributes
+### 11.1. Policy via EditorConfig + Git attributes
 
 **`.editorconfig`:**
 
@@ -707,11 +707,11 @@ indent_size = 2
 *.properties text eol=lf
 ~~~
 
-EditorConfig hướng IDE có hỗ trợ; Git attributes kiểm soát normalization/checkout cho text. Chúng bổ sung cho Spotless nhưng không thay parser-based Java formatting. Khi áp quy tắc mới vào repo cũ, nên có PR renormalization riêng.
+EditorConfig guides supporting IDEs; Git attributes control text normalization/checkout. They complement Spotless without replacing parser-based Java formatting. When introducing new rules to an existing repo, perform a separate renormalization PR.
 
-### 11.2. Đừng format binary
+### 11.2. Do not format binaries
 
-**Sai:**
+**Wrong:**
 
 ~~~groovy
 spotless {
@@ -723,11 +723,11 @@ spotless {
 }
 ~~~
 
-Pattern này có thể chạm PNG, JAR, ZIP hoặc generated outputs. Chỉ định text files/globs rõ ràng. Nếu có binary file không bị phát hiện đúng, những transformations text có thể làm hỏng bytes.
+This pattern can touch PNG, JAR, ZIP, or generated outputs. Specify explicit text files/globs. If a binary file is misdetected, text transformations can corrupt its bytes.
 
 ## 12. Local developer workflow
 
-Một chu trình hợp lý:
+A sensible cycle:
 
 ~~~bash
 ./gradlew spotlessApply
@@ -738,37 +738,37 @@ git diff
 ./gradlew test
 ~~~
 
-Giải thích:
-- Apply có thể thay tracked source.
-- `git diff --check` phát hiện một số whitespace errors ở diff.
-- `git diff --stat` cho biết phạm vi thay đổi.
-- `git diff` giúp review từng hunk.
-- SpotlessCheck xác nhận định dạng đạt rules.
-- Test xác nhận mã không bị ảnh hưởng ngoài ý muốn.
+Explanation:
+- `Apply` may modify tracked sources.
+- `git diff --check` catches certain whitespace errors in the diff.
+- `git diff --stat` shows the scope of changes.
+- `git diff` lets you review each hunk.
+- `spotlessCheck` confirms formatting complies with rules.
+- `test` confirms code behavior was not unintentionally broken.
 
-Developer chủ động stage/commit các file đã review. Nếu formatter đổi quá nhiều file ngoài dự kiến, kiểm tra `target`/formatter version trước khi commit.
+The developer explicitly stages and commits reviewed files. If the formatter touches far more files than expected, inspect `target`/formatter version before committing.
 
 ### 12.1. Git hooks
 
-Có thể cài pre-commit/pre-push hook chạy `spotlessCheck`. Dù Spotless có hỗ trợ một số hook tasks, không mặc định mọi developer clone đã có hook. CI vẫn cần checker để ngăn bypass.
+Pre-commit/pre-push hooks can run `spotlessCheck`. Even though Spotless supports certain hook tasks, never assume every developer clone has hooks installed. CI still needs the checker to prevent bypasses.
 
-Một workflow rõ ràng là hook kiểm tra và fail với hướng dẫn apply; dev chạy apply, review diff, stage lại, rồi commit/push. Tránh hook auto-edit rồi auto-commit khi chưa review.
+A clean workflow has the hook check and fail with instructions to run `apply`; the developer runs `apply`, reviews the diff, re-stages, and commits/pushes. Avoid hooks that auto-edit and auto-commit unreviewed changes.
 
 ### 12.2. IDE format-on-save
 
-Nếu IDE formatter khác Gradle engine, việc autoformat mỗi lần save có thể gây xung đột. Dùng integration formatter phù hợp hoặc coi Gradle `spotlessApply` là phương tiện sửa chuẩn, `spotlessCheck` là nguồn verification cuối. Không cần buộc tất cả developers dùng một IDE cụ thể.
+If the IDE formatter differs from the Gradle engine, auto-formatting on every save causes friction. Use a matching formatter integration or treat Gradle `spotlessApply` as the canonical fixer and `spotlessCheck` as the final verification authority. There is no need to force every developer onto one specific IDE.
 
-## 13. Khi cần tự viết task check/fix
+## 13. When writing custom check/fix tasks
 
-Một organization có thể có quy tắc text riêng không thuộc formatter hiện có. Hãy vẫn tách:
-- `verifyX`: chỉ đọc source, fail khi sai.
-- `fixX`: chủ động sửa file, không nối vào `check`.
-- Báo cáo sinh ra dưới `build/` nếu cần, có output rõ.
-- Không để tasks mutate cùng file đồng thời mà không có owner/order.
+An organization may have custom text rules outside existing formatters. Keep them separated:
+- `verifyX`: reads sources only, fails on mismatch.
+- `fixX`: actively modifies files, never wired into `check`.
+- Reports written under `build/` if needed, with clear output.
+- Never let multiple tasks mutate the same file concurrently without clear ownership/ordering.
 
-### 13.1. Ví dụ kiểm tra newline cuối một file
+### 13.1. Example checking a file's trailing newline
 
-**Snippet `build.gradle` trong project đã có Java plugin, đồng thời file `docs/config.txt` tồn tại:**
+**`build.gradle` snippet in a project with the Java plugin, where `docs/config.txt` exists:**
 
 ~~~groovy
 def docFile = layout.projectDirectory.file('docs/config.txt')
@@ -781,7 +781,7 @@ tasks.register('verifyDocFinalNewline') {
         byte[] bytes = docFile.asFile.bytes
         if (bytes.length == 0 || bytes[bytes.length - 1] != (byte) 10) {
             throw new GradleException(
-                'docs/config.txt phải kết thúc bằng LF'
+                'docs/config.txt must end with LF'
             )
         }
     }
@@ -799,20 +799,20 @@ tasks.register('fixDocFinalNewline') {
     }
 }
 
-// CHỈ verify là dependency của check.
+// ONLY verify is a dependency of check.
 tasks.named('check') {
     dependsOn tasks.named('verifyDocFinalNewline')
 }
 ~~~
 
-Đây là **ví dụ học tập**, không phải formatter production:
-- File phải có sẵn, nếu chưa có cần error/creation policy riêng.
-- Checker chỉ kiểm tra byte cuối LF, không chuẩn hóa toàn bộ CRLF thành LF.
-- Fixer mutate file nhưng không được tự cache như task tạo outputs trong `build/`.
-- `tasks.named('check')` cần lifecycle check task từ Java/verification plugin; Base plugin đơn thuần có thể không tạo task `check`.
-- Nếu cần rules phức tạp, dùng Spotless hoặc formatter chuyên dụng thay vì nhiều Groovy file mutations ad hoc.
+This is a **learning example**, not a production formatter:
+- The file must already exist; missing files require separate error/creation policy.
+- The checker only verifies the final byte is LF and does not normalize CRLF throughout the file.
+- The fixer mutates the file and is not cached like a task producing outputs in `build/`.
+- `tasks.named('check')` requires the `check` lifecycle task from the Java/verification plugin; the Base plugin alone might not provide `check`.
+- For complex rules, use Spotless or a dedicated formatter instead of ad hoc Groovy file mutations.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew verifyDocFinalNewline
@@ -820,48 +820,48 @@ Chạy:
 ./gradlew verifyDocFinalNewline
 ~~~
 
-Kỳ vọng: nếu file thiếu newline, verify ban đầu FAIL; fix bổ sung newline; verify sau PASS. Không có stdout ứng dụng cố định ngoài thông báo Gradle vì đây là tasks minh họa.
+Expected: if the file lacks a trailing newline, the initial verify fails; `fix` appends the newline; the subsequent verify passes. There is no fixed application stdout beyond Gradle messages since these are illustrative tasks.
 
-### 13.2. Tránh một task có tên mơ hồ vừa check vừa sửa
+### 13.2. Avoid a single ambiguous task that both checks and fixes
 
-**Không nên:**
+**Avoid:**
 
 ~~~groovy
 tasks.register('format') {
     doLast {
         if (project.hasProperty('fix')) {
-            // Ghi source
+            // Write sources
         } else {
-            // Chỉ kiểm tra source
+            // Only check sources
         }
     }
 }
 ~~~
 
-Task này đổi semantics theo flag `-Pfix`, dễ làm CI vô tình mutate file, khó khai input/output và khó audit. Chia thành hai task tên rõ ràng.
+This task changes semantics based on a `-Pfix` flag, making it easy for CI to mutate files accidentally, hard to declare inputs/outputs, and hard to audit. Split it into two clearly named tasks.
 
-## 14. Lỗi thường gặp
+## 14. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `Task spotlessCheck not found` | Spotless chưa apply vào project | Kiểm tra plugin ID/target module |
-| `spotlessJavaCheck FAILED` | Source chưa đúng formatter | Chạy `spotlessJavaApply` local rồi review |
-| `spotlessApply` xong check vẫn fail | Lint không fix hoặc formatter conflict | Đọc error và sửa/suppress có căn cứ |
-| CI pass dù code sai | CI apply trước check | Bỏ apply khỏi verification |
-| `--dry-run` không báo violations | Gradle không chạy task actions | Dùng `spotlessCheck` |
-| Checkstyle fail sau apply | Rules mâu thuẫn | Đồng bộ rules/formatter engine |
-| Java file không được quét | `target` hoặc `targetExclude` không khớp | Điều chỉnh source globs |
-| Generated sources bị sửa | Target quét `build/generated` | Exclude output, sửa generator templates |
-| Windows và Linux sửa whitespace liên tục | Git/EditorConfig/IDE khác nhau | Thống nhất LF/UTF-8/style policy |
-| Nâng plugin tạo nhiều diffs | Default engine đổi | Pin engine và migration PR |
-| Java compile fail nhưng Spotless PASS | Formatter không phải compiler | Chạy `compileJava`/`test` |
-| Root `apply false` mà app thiếu tasks | Chưa áp plugin tại app | Apply tại module hoặc convention plugin |
-| Plugin không resolve | Plugin ID/version/repository/JDK | Kiểm tra Wrapper, Java runtime, mirrors |
-| `git diff` còn sau lần apply hai | Diff từ lần đầu chưa commit | So sánh hashes trước/sau |
-| `check` tự sửa source | Sai wiring `dependsOn spotlessApply` | Chỉ nối verification task |
-| Static analysis fail nhưng apply không giúp | Lint/bug không auto-fix được | Sửa code/rule thay vì ép apply |
+| `Task spotlessCheck not found` | Spotless not applied to project | Check plugin ID/target module |
+| `spotlessJavaCheck FAILED` | Sources do not match formatter | Run `spotlessJavaApply` locally and review |
+| `check` still fails after `spotlessApply` | Non-auto-fixable lint or formatter conflict | Read error and fix/suppress with justification |
+| CI passes despite bad code | CI ran `apply` before `check` | Remove `apply` from verification |
+| `--dry-run` reports no violations | Gradle skipped task actions | Use `spotlessCheck` |
+| Checkstyle fails after `apply` | Conflicting rules | Align rules and formatter engine |
+| Java files not scanned | `target` or `targetExclude` mismatch | Adjust source globs |
+| Generated sources get modified | `target` scans `build/generated` | Exclude generated outputs; fix generator templates |
+| Windows and Linux flip whitespace | Git/EditorConfig/IDE mismatch | Standardize LF/UTF-8/style policy |
+| Plugin upgrade causes huge diffs | Default engine changed | Pin engine and use a migration PR |
+| Java compile fails yet Spotless passes | Formatter is not a compiler | Run `compileJava`/`test` |
+| Root `apply false`, app lacks tasks | Plugin not applied to app | Apply at module or via convention plugin |
+| Plugin fails to resolve | Plugin ID/version/repository/JDK | Check Wrapper, Java runtime, mirrors |
+| `git diff` still shows changes after 2nd apply | Uncommitted diff from 1st apply | Compare hashes before/after 2nd run |
+| `check` modifies sources | Wrong `dependsOn spotlessApply` wiring | Wire only the verification task |
+| Static analysis fails and `apply` doesn't help | Lint/bug cannot be auto-fixed | Fix code/rule instead of forcing `apply` |
 
-### 14.1. Bộ lệnh chẩn đoán
+### 14.1. Diagnostic command suite
 
 ~~~bash
 ./gradlew tasks --all
@@ -876,16 +876,16 @@ git diff --stat
 git status --short
 ~~~
 
-- `tasks --all`: tên task thực tế.
-- `spotlessCheck`: format verification thật.
+- `tasks --all`: actual task names.
+- `spotlessCheck`: real format verification.
 - `spotlessApply`: source mutation.
-- `check --dry-run`: chỉ quan sát task graph, không thực thi checks.
-- `compileJava`/`test`: chức năng Java.
-- Git commands: trạng thái working tree.
+- `check --dry-run`: inspects task graph only, does not execute checks.
+- `compileJava`/`test`: Java functionality.
+- Git commands: working tree status.
 
-### 14.2. Khi `check` không chạy Spotless
+### 14.2. When `check` does not run Spotless
 
-Spotless mặc định nối `spotlessCheck` vào `check`. Có thể tắt:
+Spotless wires `spotlessCheck` into `check` by default. It can be disabled:
 
 ~~~groovy
 spotless {
@@ -893,128 +893,128 @@ spotless {
 }
 ~~~
 
-Đây là một **snippet thay đổi behavior**. Nó không nên là default vì bỏ quality gate khỏi lifecycle. Nếu tổ chức có lý do để tắt, hãy gọi `spotlessCheck` rõ ràng trên CI hoặc wire lại task check theo policy. **Đừng** thay bằng `spotlessApply`.
+This is a **behavior-changing snippet**. It should not be the default because it removes a quality gate from the lifecycle. If an organization has a reason to disable it, invoke `spotlessCheck` explicitly in CI or re-wire the check task per policy. **Never** substitute `spotlessApply`.
 
-### 14.3. Lỗi plugin/JDK compatibility
+### 14.3. Plugin/JDK compatibility errors
 
-Nếu không load được Spotless hoặc google-java-format:
-1. Xem `./gradlew --version` và JVM chạy Gradle.
-2. Kiểm tra plugin/engine versions có hỗ trợ Gradle Wrapper/JDK đó không.
-3. Kiểm tra plugin repositories/proxy/offline cache.
-4. Nếu formatter dùng syntax Java mới, xem engine compatibility.
-5. Không sửa source compatibility bừa bãi khi nguyên nhân là plugin runtime.
+If Spotless or google-java-format fails to load:
+1. Check `./gradlew --version` and the JVM running Gradle.
+2. Verify plugin/engine versions support that Gradle Wrapper/JDK.
+3. Check plugin repositories, proxies, and offline caches.
+4. If code uses newer Java syntax, check formatter engine compatibility.
+5. Do not arbitrarily downgrade source compatibility when the root cause is the plugin runtime.
 
-## 15. Bài tập kèm đáp án
+## 15. Exercises with answers
 
-### Bài 1 — CI nên chạy gì?
+### Exercise 1 — What should CI run?
 
-**Câu hỏi:** CI chỉ được phát hiện style violations trên commit, không sửa mã. Chạy gì?
+**Question:** CI must only detect style violations on a commit without modifying code. What should it run?
 
-**Đáp án:** `./gradlew spotlessCheck` hoặc `check` đã nối Spotless. Không chạy `spotlessApply` trước.
+**Answer:** `./gradlew spotlessCheck` or `check` with Spotless wired in. Never run `spotlessApply` beforehand.
 
-### Bài 2 — Sửa riêng Java
+### Exercise 2 — Fixing only Java
 
-**Câu hỏi:** Dev muốn format Java files mà không đổi Gradle scripts.
+**Question:** A developer wants to format Java files without touching Gradle scripts.
 
-**Đáp án:** `./gradlew spotlessJavaApply`. Sau đó xem `git diff` và chạy `spotlessJavaCheck`.
+**Answer:** `./gradlew spotlessJavaApply`. Then inspect `git diff` and run `spotlessJavaCheck`.
 
-### Bài 3 — Một dòng Java
+### Exercise 3 — One-line Java file
 
-**Câu hỏi:** `Main.java` một dòng ở lab compile được nhưng `spotlessCheck` fail được không?
+**Question:** Can the one-line `Main.java` in the lab compile while failing `spotlessCheck`?
 
-**Đáp án:** Có. Java compiler và formatter xác minh hai đặc tính khác nhau.
+**Answer:** Yes. The Java compiler and formatter verify two different properties.
 
-### Bài 4 — Wrong wiring
+### Exercise 4 — Wrong wiring
 
-**Câu hỏi:** `check.dependsOn spotlessApply` sai vì sao?
+**Question:** Why is `check.dependsOn spotlessApply` wrong?
 
-**Đáp án:** Nó biến verification thành mutation, CI có thể PASS trên files đã bị sửa.
+**Answer:** It turns verification into mutation, allowing CI to pass on modified files rather than the submitted commit.
 
-### Bài 5 — Idempotence
+### Exercise 5 — Idempotence
 
-**Câu hỏi:** Sau apply lần thứ hai `git diff` vẫn có, chứng minh lần thứ hai tạo diff mới chưa?
+**Question:** After a second `apply`, `git diff` is non-empty. Does that prove the second run produced a new diff?
 
-**Đáp án:** Chưa. Diff có thể từ lần đầu chưa commit. Phải so sánh bytes/hashes trước/sau lần hai.
+**Answer:** No. The diff may remain from the uncommitted first run. Compare bytes/hashes before and after the second run.
 
-### Bài 6 — Checkstyle
+### Exercise 6 — Checkstyle
 
-**Câu hỏi:** `checkstyleMain` có autoformat như `spotlessJavaApply` không?
+**Question:** Does `checkstyleMain` auto-format like `spotlessJavaApply`?
 
-**Đáp án:** Không theo mặc định; Checkstyle kiểm tra và báo violations.
+**Answer:** Not by default; Checkstyle checks and reports violations.
 
-### Bài 7 — Generated files
+### Exercise 7 — Generated files
 
-**Câu hỏi:** Code generator tạo `build/generated`, Spotless chạy `target '**/*.java'` rồi sửa output. Nên làm gì?
+**Question:** A code generator writes to `build/generated`, and Spotless with `target '**/*.java'` modifies those outputs. What should be done?
 
-**Đáp án:** Exclude generated outputs, dùng globs hẹp, sửa generator/template nếu yêu cầu style.
+**Answer:** Exclude generated outputs, use narrow globs, and fix generator/templates if formatting is required there.
 
-### Bài 8 — Version drift
+### Exercise 8 — Version drift
 
-**Câu hỏi:** Vì sao nâng Spotless có thể tạo nhiều Java diffs nếu không đổi config?
+**Question:** Why can upgrading Spotless produce many Java diffs without changing config?
 
-**Đáp án:** Formatter default/behavior có thể đổi. Pin engine version riêng với plugin version và review migration.
+**Answer:** The default formatter/behavior can change. Pin the engine version separately from the plugin version and review migrations.
 
-### Bài 9 — Dry-run
+### Exercise 9 — Dry-run
 
-**Câu hỏi:** `spotlessApply --dry-run` có thay `spotlessCheck` không?
+**Question:** Does `spotlessApply --dry-run` replace `spotlessCheck`?
 
-**Đáp án:** Không, vì nó không thực thi formatter actions.
+**Answer:** No, because it does not execute formatter actions.
 
-### Bài 10 — Multi-project
+### Exercise 10 — Multi-project
 
-**Câu hỏi:** Root `apply false` có tự áp Spotless cho `:app` không?
+**Question:** Does root `apply false` automatically apply Spotless to `:app`?
 
-**Đáp án:** Không. App cần apply plugin hoặc convention plugin.
+**Answer:** No. `:app` must apply the plugin or a convention plugin.
 
-### Bài 11 — CI tự sửa
+### Exercise 11 — Self-modifying CI
 
-**Câu hỏi:** CI chạy apply rồi check và PASS. Điều này có chứng minh commit gốc đúng style không?
+**Question:** CI runs `apply` then `check` and passes. Does this prove the original commit had valid style?
 
-**Đáp án:** Không, chỉ trạng thái đã sửa. CI phải fail nếu code gốc sai.
+**Answer:** No, only the modified state. CI must fail if the original code is misformatted.
 
-### Bài 12 — Thực hành
+### Exercise 12 — Hands-on practice
 
-1. Tạo project `format-lab` theo phần 5 với `Main.java` một dòng.
-2. Chạy `spotlessCheck`: thấy fail và file không bị sửa.
-3. Chạy `spotlessApply` rồi review diff.
-4. Chạy `spotlessJavaCheck` và `check`: kỳ vọng PASS.
-5. Chạy `run --quiet` và so stdout.
-6. Chạy apply lần hai, kiểm tra không có bytes thay đổi mới.
-7. Thử thêm Java test file chưa format và xác nhận glob nhận được.
-8. Thử tạo `build/generated` file, xác nhận không bị format.
-9. Thiết lập CI chỉ chạy checker và xác minh commit chưa format bị từ chối.
-10. Nếu thêm Checkstyle, so sánh formatter vs lint violations.
+1. Create the `format-lab` project per section 5 with a one-line `Main.java`.
+2. Run `spotlessCheck`: observe failure and confirm the file is untouched.
+3. Run `spotlessApply` and review the diff.
+4. Run `spotlessJavaCheck` and `check`: expect PASS.
+5. Run `run --quiet` and check stdout.
+6. Run `apply` a second time and verify no new bytes changed.
+7. Try adding an unformatted Java test file and confirm the glob picks it up.
+8. Try creating a file in `build/generated` and confirm it is not formatted.
+9. Configure CI to run only the checker and verify an unformatted commit is rejected.
+10. If adding Checkstyle, compare formatter vs. lint violations.
 
-**Tiêu chí hoàn thành:** Bạn biết task nào đọc/kiểm tra và task nào sửa source, hiểu Gradle `check`/`build` lifecycle, chạy được lab Java 17, pin formatter versions, chọn globs đúng và xây CI không tự viết lại mã.
+**Completion criteria:** You know which task reads/checks and which mutates sources, understand the Gradle `check`/`build` lifecycle, can run the Java 17 lab, pin formatter versions, pick proper globs, and build CI that never rewrites code.
 
-## 16. Checklist đưa vào repository
+## 16. Repository adoption checklist
 
-- [ ] Thống nhất một formatter authority cho Java.
-- [ ] Pin Spotless plugin và formatter engine versions.
-- [ ] Giữ `spotlessCheck` và `spotlessApply` riêng biệt.
-- [ ] `check` chỉ phụ thuộc formatter checker, không phụ thuộc apply.
-- [ ] Java source targets bao gồm main/test/source sets cần quản lý.
-- [ ] Exclude generated sources và binary files.
-- [ ] Có policy UTF-8/LF/Git attributes/EditorConfig.
-- [ ] CI fail trên code chưa format, không tự apply.
-- [ ] Dev chạy apply rồi review Git diff trước commit.
-- [ ] Sau apply chạy compile/tests.
-- [ ] Các lint rules không auto-fix được có cách sửa/suppress có lý do.
-- [ ] Checkstyle và Spotless rules không xung đột.
-- [ ] Multi-project dùng convention plugin thống nhất khi cần.
-- [ ] Nâng formatter engine bằng PR có kế hoạch.
-- [ ] Kiểm chứng idempotence của formatter.
-- [ ] Không dùng destructive Git cleanup như phương pháp format.
-- [ ] Kiểm soát Gradle Wrapper/JDK/plugin repositories/security.
+- [ ] Agree on one formatter authority for Java.
+- [ ] Pin Spotless plugin and formatter engine versions.
+- [ ] Keep `spotlessCheck` and `spotlessApply` separate.
+- [ ] Have `check` depend only on the formatter checker, never on `apply`.
+- [ ] Java source targets cover main/test/managed source sets.
+- [ ] Exclude generated sources and binary files.
+- [ ] Maintain UTF-8/LF/Git attributes/EditorConfig policies.
+- [ ] CI fails on unformatted code without auto-applying.
+- [ ] Developers run `apply` and review Git diffs before committing.
+- [ ] Run compilation/tests after applying formatting.
+- [ ] Non-auto-fixable lint rules have clear fixes or justified suppressions.
+- [ ] Checkstyle and Spotless rules do not conflict.
+- [ ] Multi-project builds use a unified convention plugin when needed.
+- [ ] Upgrade formatter engines in planned PRs.
+- [ ] Verify formatter idempotence.
+- [ ] Do not use destructive Git resets as a formatting workflow.
+- [ ] Control Gradle Wrapper, JDK, plugin repositories, and security.
 
-## 17. Tài liệu chính thức và tham khảo
+## 17. Official documentation and references
 
-- [Spotless Gradle plugin](https://github.com/diffplug/spotless/blob/main/plugin-gradle/README.md): format groups, `spotlessCheck`, `spotlessApply`, Java formatter steps, `enforceCheck` và target/exclusions.
-- [Spotless repository](https://github.com/diffplug/spotless): output minh họa và phương pháp khắc phục formatting violations.
-- [Gradle Plugin Portal — com.diffplug.spotless](https://plugins.gradle.org/plugin/com.diffplug.spotless): plugin ID, versions và cách khai trong plugins DSL.
-- [Gradle — Checkstyle Plugin](https://docs.gradle.org/current/userguide/checkstyle_plugin.html): `checkstyleMain`/`checkstyleTest`, tích hợp `check`.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `compileJava`, `test`, `check` và `build`.
-- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): lifecycle `assemble`/`check`/`build`.
+- [Spotless Gradle plugin](https://github.com/diffplug/spotless/blob/main/plugin-gradle/README.md): format groups, `spotlessCheck`, `spotlessApply`, Java formatter steps, `enforceCheck`, and targets/exclusions.
+- [Spotless repository](https://github.com/diffplug/spotless): illustrative output and methods for resolving formatting violations.
+- [Gradle Plugin Portal — com.diffplug.spotless](https://plugins.gradle.org/plugin/com.diffplug.spotless): plugin ID, versions, and plugins DSL declaration.
+- [Gradle — Checkstyle Plugin](https://docs.gradle.org/current/userguide/checkstyle_plugin.html): `checkstyleMain`/`checkstyleTest`, `check` integration.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `compileJava`, `test`, `check`, and `build`.
+- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): `assemble`/`check`/`build` lifecycle.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`/`named`/`configureEach`.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): input/output tracking và reproducibility.
-- [EditorConfig specification](https://editorconfig.org/): charset, indentation và line endings.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): input/output tracking and reproducibility.
+- [EditorConfig specification](https://editorconfig.org/): charset, indentation, and line endings.

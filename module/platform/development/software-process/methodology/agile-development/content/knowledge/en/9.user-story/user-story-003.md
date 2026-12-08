@@ -1,473 +1,473 @@
-# Thẻ ghi, trao đổi và xác nhận trong mô hình 3C
+# Card, Conversation, and Confirmation in the 3C Model
 
-## 1. Mô hình 3C giải quyết vấn đề gì?
+## 1. What Problem Does the 3C Model Solve?
 
-Trong phát triển phần mềm Agile, **user story** là cách ngắn gọn để diễn đạt một nhu cầu có ý nghĩa của người sử dụng hoặc một bên hưởng lợi từ sản phẩm. User story giúp nhóm thảo luận về **ai cần điều gì, vì sao điều đó có giá trị**, rồi cùng tìm cách cung cấp một phần sản phẩm có thể kiểm chứng.
+In Agile software development, a **user story** is a concise way to express a meaningful need of a user or product beneficiary. User stories help teams discuss **who needs what and why it is valuable**, then collaborate to deliver a verifiable slice of the product.
 
-Một câu user story viết tốt **không tự động trở thành yêu cầu đã được hiểu đầy đủ**. Cùng một câu “người học muốn lưu khóa học yêu thích” có thể dẫn đến những cách hiểu rất khác nhau: lưu trên một thiết bị hay nhiều thiết bị, có cần đăng nhập không, có được lưu trùng không, người khác có thấy danh sách không, có cần thông báo xác nhận không?
+A well-written user story sentence **does not automatically become a fully understood requirement**. The exact same line—"a learner wants to save favorite courses"—can lead to very different interpretations: saved on one device or across devices, login required or not, duplicates allowed or not, visible to others or private, confirmation message needed or not?
 
-Mô hình **3C** giúp nhóm xử lý khoảng cách giữa **ý tưởng ban đầu** và **hiểu biết chung đủ để triển khai, kiểm tra**:
+The **3C** model helps teams bridge the gap between an **initial idea** and **shared understanding sufficient for implementation and verification**:
 
-1. **Card — Thẻ ghi:** Ghi ngắn gọn nhu cầu và giá trị, đủ để gợi mở cuộc trao đổi.
-2. **Conversation — Trao đổi:** Những người liên quan cùng khám phá bối cảnh, quy tắc, lựa chọn, ví dụ và các điểm chưa rõ.
-3. **Confirmation — Xác nhận:** Thống nhất những điều kiện và ví dụ có thể kiểm chứng để biết giải pháp đáp ứng nhu cầu đến mức cần thiết.
+1. **Card:** Concisely captures the need and value, enough to prompt conversation.
+2. **Conversation:** Relevant people explore context, rules, options, examples, and open questions together.
+3. **Confirmation:** Agrees on verifiable conditions and examples to know whether the solution satisfies the need adequately.
 
-Ba chữ C là **ba khía cạnh hỗ trợ nhau**, không phải một quy trình cứng bắt buộc xong Card mới được Conversation, rồi hoàn tất Confirmation một lần duy nhất. Cuộc trao đổi có thể khiến thẻ được viết lại; khi tạo ví dụ xác nhận, nhóm có thể phát hiện câu hỏi mới và quay lại thảo luận.
+The Three Cs are **three mutually supporting aspects**, not a rigid sequence forcing you to finish the Card before any Conversation, and then finalize Confirmation only once. Conversation may cause the card to be rewritten; creating confirmation examples may surface new questions and send the team back into discussion.
 
-Trong module **AGILE_DEVELOPMENT**, 3C giúp nối các giá trị Agile như cộng tác, phản hồi sớm và thích ứng với thực hành **user story, product backlog, Scrum, Kanban, XP**. Mục đích cuối cùng không phải điền đủ mẫu, mà là giảm hiểu nhầm, giao phần tăng dần có giá trị và tiếp tục học từ sử dụng thực tế.
+In the **AGILE_DEVELOPMENT** module, 3C connects Agile values like collaboration, early feedback, and adaptation with practices such as **user stories, the product backlog, Scrum, Kanban, and XP**. The ultimate aim is not filling out templates, but reducing misunderstandings, delivering valuable increments, and continuing to learn from real usage.
 
-## 2. Nhìn tổng thể ba chữ C
+## 2. Overview of the Three Cs
 
-| Thành phần | Câu hỏi trọng tâm | Dấu vết điển hình | Rủi ro khi thiếu |
+| Element | Core Question | Typical Artifact / Trace | Risk When Missing |
 | --- | --- | --- | --- |
-| **Card — Thẻ ghi** | Ai cần gì và vì sao? | Một câu user story, tiêu đề, bối cảnh và liên kết cần thiết | Không có điểm tham chiếu chung cho nhu cầu |
-| **Conversation — Trao đổi** | Tình huống thực tế, ngoại lệ và cách giải quyết là gì? | Cuộc trao đổi, câu hỏi và quyết định được ghi lại | Mỗi người tự suy đoán yêu cầu |
-| **Confirmation — Xác nhận** | Dấu hiệu nào chứng minh story đáp ứng điều đã thống nhất? | Tiêu chí chấp nhận, ví dụ cụ thể, kiểm thử chấp nhận | Không rõ khi nào hành vi đúng, dễ nghiệm thu theo cảm tính |
+| **Card** | Who needs what and why? | One user story sentence, title, context, and needed links | No shared reference point for the need |
+| **Conversation** | What are the real scenarios, exceptions, and solution options? | Discussions, questions, and recorded decisions | Everyone guesses the requirements independently |
+| **Confirmation** | What signs prove the story satisfies what was agreed? | Acceptance criteria, concrete examples, acceptance tests | Unclear when behavior is right; subjective sign-off |
 
 ~~~mermaid
 flowchart LR
-    A["Card: Nhu cầu và giá trị"] --> B["Conversation: Khám phá và hiểu chung"]
-    B --> C["Confirmation: Ví dụ và tiêu chí kiểm chứng"]
-    C --> D["Triển khai, kiểm thử và nhận phản hồi"]
-    C -->|"Phát hiện tình huống chưa rõ"| B
-    B -->|"Cần làm rõ hoặc chia nhỏ"| A
-    D -->|"Học được điều mới"| A
+    A["Card: Need and value"] --> B["Conversation: Explore and align"]
+    B --> C["Confirmation: Examples and verifiable criteria"]
+    C --> D["Implement, test, and gather feedback"]
+    C -->|"Unclear scenario discovered"| B
+    B -->|"Needs clarifying or splitting"| A
+    D -->|"New learning"| A
 ~~~
 
-Sơ đồ cho thấy thông tin có thể quay lại bất kỳ khía cạnh nào. **Card thường ngắn, Conversation thường phong phú, Confirmation thường cụ thể.** Một thẻ dài vài trang vẫn không thể thay thế hoàn toàn cuộc trao đổi; một cuộc họp sôi nổi cũng chưa bảo đảm hai bên có cùng cách kiểm chứng kết quả.
+The diagram shows that information can flow back to any aspect. **Cards are usually short, Conversations are rich, and Confirmations are concrete.** A multi-page card still cannot replace conversation; a lively meeting does not guarantee both sides share the same way to verify the outcome.
 
-## 3. C thứ nhất: Card — thẻ ghi nhu cầu
+## 3. First C: Card — Recording the Need
 
-### 3.1. Thẻ ghi là lời nhắc trao đổi
+### 3.1. The Card Is a Reminder for Conversation
 
-Thẻ user story thường được viết theo dạng:
+A user story card is often written as:
 
-> **Là** [vai trò/người hưởng lợi], **tôi muốn** [khả năng hoặc kết quả], **để** [mục đích/giá trị].
+> **As a** [role/beneficiary], **I want** [capability or outcome], **so that** [purpose/value].
 
-Ví dụ cho nền tảng học trực tuyến:
+Example for an online learning platform:
 
-> **Là** người học đã đăng nhập, **tôi muốn** lưu một khóa học vào danh sách yêu thích, **để** dễ tìm lại khóa đó khi quyết định đăng ký.
+> **As a** logged-in learner, **I want to** save a course to a favorites list, **so that** I can easily find it again when deciding to enroll.
 
-Cấu trúc này giúp làm rõ **người dùng — nhu cầu — lý do**, nhưng **không phải cú pháp bắt buộc**. Nếu một cách viết ngắn khác truyền đạt rõ giá trị hơn, nhóm có thể sử dụng. Cũng không phải tất cả hạng mục backlog đều nhất thiết phải được viết như user story; lỗi kỹ thuật, công việc giảm rủi ro hay nghiên cứu có thể cần mô tả phù hợp mục đích riêng.
+This structure highlights **user – need – reason**, yet **is not mandatory syntax**. If another brief phrasing communicates value more clearly, the team can use it. Likewise, not all backlog items have to be written as user stories; technical bugs, risk-reduction tasks, or research spikes may need formats tailored to their purpose.
 
-Card nên **đủ ngắn để được đọc**, nhưng **đủ thông tin để cả nhóm biết cần thảo luận chuyện gì**. Có thể đính kèm liên kết đến thiết kế, nghiên cứu người dùng, quyết định cũ hoặc dữ liệu sử dụng; không cần nhét toàn bộ nội dung đó vào một câu.
+A card should be **short enough to be read**, yet **informative enough for the team to know what to discuss**. You can attach links to designs, user research, past decisions, or usage data without stuffing all of it into one sentence.
 
-### 3.2. Phân biệt nhu cầu người dùng với giải pháp kỹ thuật
+### 3.2. Separating User Need from Technical Solution
 
-| Cách ghi chưa phù hợp | Vấn đề | Cách hướng đến nhu cầu |
+| Poor Phrasing | Issue | Need-Oriented Phrasing |
 | --- | --- | --- |
-| “Tạo bảng favorite_courses và API POST /favorites.” | Mô tả công việc kỹ thuật, chưa nói ai được lợi và vì sao | “Người học muốn lưu khóa để xem lại khi cần.” |
-| “Thêm icon trái tim màu đỏ ở góc trên.” | Ấn định thiết kế khi chưa hiểu bối cảnh | “Người học muốn nhận ra cách lưu và trạng thái đã lưu của khóa.” |
-| “Làm module bookmark hoàn chỉnh.” | Phạm vi mơ hồ, có thể quá lớn | “Người học đã đăng nhập lưu và tìm lại một khóa quan tâm.” |
-| “Cải thiện trải nghiệm người học.” | Quá rộng, khó biết điều gì hoàn thành | “Người học mới phân biệt được trình độ khóa trước khi đăng ký.” |
+| "Create a `favorite_courses` table and `POST /favorites` API." | Describes technical tasks without stating who benefits and why | "Learners want to save a course to revisit later." |
+| "Add a red heart icon in the top-right corner." | Dictates design before understanding context | "Learners want to recognize how to save a course and see its saved state." |
+| "Build a complete bookmark module." | Vague scope, likely too large | "Logged-in learners save and revisit a course of interest." |
+| "Improve learner experience." | Too broad; hard to know what Done looks like | "New learners can distinguish course levels before enrolling." |
 
-Điều này không có nghĩa phải cấm nhắc đến giải pháp. Nếu một ràng buộc công nghệ đã được xác nhận hoặc nhóm đang làm công việc hạ tầng, có thể ghi rõ. Nhưng **đối với user story, hãy bắt đầu bằng giá trị và tình huống sử dụng** để không khóa phương án quá sớm.
+This does not mean banning mention of solutions. If a technical constraint is already confirmed or the team is doing infrastructure work, state it plainly. However, **for user stories, start from value and usage context** so options are not locked down prematurely.
 
-### 3.3. Những điều nên biết khi đọc Card
+### 3.3. What Helps When Reading a Card
 
-Một thẻ có thể có thêm:
+A card might include:
 
-- **Tên ngắn:** “Lưu khóa học yêu thích”.
-- **Câu story:** Vai trò, khả năng, giá trị.
-- **Bối cảnh:** Phản hồi cho thấy người học thường phải tìm lại khóa đã xem.
-- **Giới hạn ban đầu:** Chỉ xem xét người học đã đăng nhập, chưa quyết định cách xử lý người dùng khách.
-- **Mối liên hệ:** Mục tiêu sản phẩm và hạng mục backlog liên quan.
-- **Câu hỏi mở:** Danh sách phải lưu qua các phiên đăng nhập không? Có thể xóa khỏi danh sách không?
+- **Short title:** "Save favorite course."
+- **Story sentence:** Role, capability, value.
+- **Context:** Feedback shows learners often have to search again for courses they previously viewed.
+- **Initial boundaries:** Consider logged-in learners only for now; guest handling undecided.
+- **Links:** Related product goal and backlog items.
+- **Open questions:** Must the list persist across login sessions? Can items be removed from the list?
 
-Không nên coi mọi thông tin ghi trên thẻ là sự thật đã được xác nhận. Hãy ghi rõ đâu là **giả thuyết**, đâu là **quy tắc đã thống nhất**. Ví dụ “Người học muốn đồng bộ danh sách giữa điện thoại và máy tính” là giả thuyết cần kiểm chứng nếu nhóm chưa có bằng chứng.
+Do not treat everything written on a card as verified fact. Clearly distinguish **hypotheses** from **agreed rules**. For example, "Learners want the list synced across phone and desktop" is a hypothesis to verify if the team has no evidence yet.
 
-### 3.4. Kiểm tra nhanh bằng INVEST
+### 3.4. Quick Check with INVEST
 
-INVEST là gợi ý để đánh giá chất lượng user story, đặc biệt khi cần chọn hạng mục đủ nhỏ cho một đợt thực hiện:
+INVEST provides guidelines to assess user story quality, especially when picking items small enough for a delivery cycle:
 
-| Chữ | Ý nghĩa | Câu hỏi đối với thẻ “Lưu khóa học” |
+| Letter | Meaning | Question for "Save Favorite Course" |
 | --- | --- | --- |
-| **I — Independent** | Tương đối độc lập | Có thể giao giá trị mà không phải hoàn thành nhiều khả năng không liên quan trước không? |
-| **N — Negotiable** | Có thể trao đổi, thương lượng | Nhóm còn không gian chọn giải pháp và phạm vi phù hợp không? |
-| **V — Valuable** | Có giá trị | Người học được lợi gì khi lưu khóa? |
-| **E — Estimable** | Có thể ước lượng ở mức hợp lý | Đã hiểu đủ tình huống chính và phụ thuộc để trao đổi độ phức tạp chưa? |
-| **S — Small** | Đủ nhỏ | Có thể tách khả năng cơ bản khỏi thông báo hay sắp xếp danh sách nâng cao không? |
-| **T — Testable** | Có thể kiểm chứng | Có thể cho thấy một khóa được lưu và tìm lại thành công không? |
+| **I — Independent** | Relatively independent | Can we deliver value without completing many unrelated capabilities first? |
+| **N — Negotiable** | Open to negotiation | Does the team still have room to choose fitting solutions and scope? |
+| **V — Valuable** | Valuable | How does the learner benefit from saving a course? |
+| **E — Estimable** | Roughly estimable | Do we understand main scenarios and dependencies enough to discuss complexity? |
+| **S — Small** | Small enough | Can basic saving be separated from notifications or advanced list sorting? |
+| **T — Testable** | Verifiable | Can we demonstrate a course being saved and retrieved successfully? |
 
-INVEST là công cụ tư duy, không phải danh sách “đạt/không đạt” cứng nhắc. Story có thể có phụ thuộc thực tế; điều quan trọng là **nhìn thấy phụ thuộc và giảm chúng khi khả thi**. Đừng dành quá nhiều thời gian chấm điểm một tấm thẻ mà quên trao đổi về nhu cầu thật.
+INVEST is a thinking aid, not a rigid pass/fail checklist. Stories may carry real dependencies; what matters is **seeing dependencies and reducing them where practical**. Do not spend excessive time scoring a card while neglecting real conversations about the need.
 
-## 4. C thứ hai: Conversation — cùng khám phá để hiểu đúng
+## 4. Second C: Conversation — Exploring Together to Understand Properly
 
-Card tạo điểm bắt đầu; **Conversation mới hình thành hiểu biết chung**. Trao đổi có thể xảy ra khi làm rõ backlog, trước khi bắt đầu thực hiện, trong khi phát triển, lúc kiểm thử hoặc khi xem phản hồi người dùng.
+The Card provides a starting point; **Conversation builds shared understanding**. Discussions can happen during backlog refinement, before implementation begins, during development, during testing, or when reviewing user feedback.
 
-Những người tham gia tùy bối cảnh:
+Participants depend on context:
 
-- **Product Owner hoặc đại diện có trách nhiệm về sản phẩm:** Làm rõ giá trị, thứ tự ưu tiên và quy tắc nghiệp vụ hoặc kết nối người có thể trả lời.
-- **Người phát triển:** Đặt câu hỏi về luồng chính, ngoại lệ, dữ liệu, tích hợp, tính khả thi và các đánh đổi.
-- **Người kiểm thử/chuyên gia chất lượng:** Gợi mở ví dụ phản chứng, điều kiện lỗi, cách quan sát kết quả và rủi ro.
-- **Người dùng, đại diện vận hành, thiết kế hoặc chuyên gia lĩnh vực:** Bổ sung bối cảnh, hành vi thực tế và những giới hạn cần tuân thủ.
+- **Product Owner or product representative:** Clarifies value, priority, and business rules, or connects with someone who can answer.
+- **Developers:** Ask about main flows, exceptions, data, integrations, feasibility, and trade-offs.
+- **Testers / quality specialists:** Surface counterexamples, failure conditions, observability, and risks.
+- **Users, operations, design, or domain experts:** Add context, real behaviors, and mandatory constraints.
 
-Một cuộc trao đổi ngắn giữa **nghiệp vụ, phát triển và kiểm thử** thường được gọi là cách cộng tác “Three Amigos”. Không phải lúc nào cũng cần đúng ba người hoặc đúng ba chức danh; cốt lõi là có các góc nhìn cần thiết. Nếu không ai trong nhóm biết quy định liên quan đến dữ liệu cá nhân, cần tìm đúng người có thẩm quyền thay vì tự bịa quy tắc.
+A short discussion among **business, development, and testing** is often called "Three Amigos" collaboration. It does not always require exactly three people or three titles; the essence is having the needed perspectives. If nobody in the room knows a personal-data regulation, find someone with authority rather than inventing rules.
 
-### 4.1. Từ một câu story đến những câu hỏi cần giải đáp
+### 4.1. From One Story Sentence to Questions to Answer
 
-Với story “Lưu khóa học yêu thích”, có thể hỏi:
+For "Save favorite course," the team might ask:
 
-| Nhóm câu hỏi | Câu hỏi minh họa | Ý nghĩa |
+| Question Category | Sample Question | Purpose |
 | --- | --- | --- |
-| **Người dùng** | Có bắt buộc đăng nhập trước khi lưu không? | Xác định người được phép và điều kiện bắt đầu |
-| **Hành vi chính** | Sau khi bấm Lưu, người học thấy trạng thái nào? | Kiểm chứng cách người dùng biết thao tác đã thành công |
-| **Lưu trữ** | Đăng nhập lại hoặc dùng thiết bị khác có thấy khóa đã lưu không? | Làm rõ độ bền và phạm vi dữ liệu |
-| **Trùng lặp** | Bấm Lưu nhiều lần có tạo nhiều mục giống nhau không? | Làm rõ tính nhất quán hành vi |
-| **Quyền riêng tư** | Người học A có thể thấy danh sách của người học B không? | Xác định giới hạn truy cập |
-| **Ngoại lệ** | Nếu mất kết nối hoặc dịch vụ lưu thất bại, giao diện phải làm gì? | Tránh báo thành công sai |
-| **Phạm vi** | Xóa khỏi danh sách, sắp xếp, chia sẻ thuộc story này hay story khác? | Giữ phần giao đủ nhỏ để kiểm chứng |
-| **Kết quả cần đạt** | Làm sao biết việc lưu giúp người học quay lại khóa dễ hơn? | Nối hành vi với giá trị sản phẩm |
+| **User** | Must the user log in before saving? | Defines allowed actors and preconditions |
+| **Core behavior** | After clicking Save, what state does the learner see? | Verifies how users know the action succeeded |
+| **Persistence** | After logging back in or switching devices, is the saved course still there? | Clarifies durability and data scope |
+| **Duplicates** | Does clicking Save multiple times create duplicate entries? | Clarifies behavioral consistency |
+| **Privacy** | Can Learner A see Learner B's list? | Defines access boundaries |
+| **Exceptions** | If network drops or saving fails, what must the UI do? | Prevents false success messages |
+| **Scope** | Are removing, sorting, and sharing in this story or another? | Keeps the deliverable slice small enough to verify |
+| **Desired outcome** | How will we know saving helps learners return to courses more easily? | Connects behavior to product value |
 
-Thảo luận nên đi từ **tình huống người dùng** đến **quy tắc**, rồi mới đến **chi tiết kỹ thuật**. Một câu hỏi có thể dẫn tới lựa chọn khác nhau tùy mục tiêu sản phẩm. Chẳng hạn, lưu tạm trên trình duyệt không đáp ứng nhu cầu truy cập đa thiết bị; nhưng nếu sản phẩm chỉ chạy cục bộ và không yêu cầu đồng bộ, quy tắc có thể khác.
+Discussion should flow from **user scenarios** to **rules**, and only then to **technical details**. One question can lead to different choices depending on product goals. For instance, browser-only local storage will not meet cross-device needs; yet if a product runs purely locally with no sync requirement, the rule changes.
 
-### 4.2. Minh họa đoạn Conversation
+### 4.2. Sample Conversation Dialogue
 
-> **Product Owner:** “Nhiều người học xem khóa rồi chưa đăng ký ngay. Họ muốn trở lại khóa đã quan tâm mà không phải tìm lại.”  
-> **Developer:** “Người học cần đăng nhập để lưu không? Hay cho khách lưu cục bộ?”  
-> **Product Owner:** “Đợt đầu chỉ phục vụ người đã đăng nhập. Trường hợp khách sẽ xem xét sau.”  
-> **Tester:** “Nếu người học lưu hai lần, danh sách có hai mục không?”  
-> **Product Owner:** “Không. Một khóa chỉ xuất hiện một lần trong danh sách của cùng người học.”  
-> **Developer:** “Danh sách được giữ khi người học đăng nhập lại trên thiết bị khác chứ?”  
-> **Product Owner:** “Có, đó là mục đích chính. Danh sách gắn với tài khoản.”  
-> **Tester:** “Nếu lưu thất bại vì mất mạng, giao diện có đổi sang ‘Đã lưu’ không?”  
-> **Product Owner:** “Không. Cần thông báo thất bại và cho phép thử lại.”  
-> **Developer:** “Xóa khỏi yêu thích có nằm trong phần giao đầu tiên không?”  
-> **Product Owner:** “Có, người học cần bỏ những khóa không còn quan tâm. Nhưng chia sẻ danh sách và sắp xếp tùy chọn để sau.”  
+> **Product Owner:** "Many learners browse courses without enrolling right away. They want to return to courses they liked without searching all over again."  
+> **Developer:** "Do learners need to log in to save, or should guests save locally?"  
+> **Product Owner:** "First slice covers logged-in users only. We'll look at guest users later."  
+> **Tester:** "If a learner saves the same course twice, does the list show two entries?"  
+> **Product Owner:** "No. A course appears at most once in a learner's list."  
+> **Developer:** "Should the list stay intact when the learner logs in on another device?"  
+> **Product Owner:** "Yes, that's the main point. The list belongs to the account."  
+> **Tester:** "If saving fails due to a dropped connection, should the UI switch to 'Saved'?"  
+> **Product Owner:** "No. Show a failure notice and let them retry."  
+> **Developer:** "Is removing a course from favorites in the first slice?"  
+> **Product Owner:** "Yes, learners need to remove courses they no longer want. Sharing lists and custom sorting can wait."
 
-Cuộc trao đổi đã giúp **xác định phạm vi, quy tắc dữ liệu và tình huống lỗi**. Quan trọng hơn, cả nhóm hiểu tại sao phải giữ danh sách qua phiên đăng nhập: đó là một phần giá trị người học cần nhận, không phải chi tiết kỹ thuật tùy chọn.
+This conversation **clarified scope, data rules, and failure scenarios**. More importantly, the whole team understood *why* the list must persist across logins: it is core learner value, not an optional technical detail.
 
-### 4.3. Ghi lại quyết định có ích sau trao đổi
+### 4.3. Recording Useful Decisions After Conversation
 
-Không cần lưu nguyên văn mọi cuộc họp. Nên ghi những quyết định ảnh hưởng đến hành vi, phạm vi hoặc kiểm thử:
+You do not need verbatim transcripts of every meeting. Record decisions affecting behavior, scope, or testing:
 
-| Nội dung | Kết luận ví dụ |
+| Aspect | Example Decision |
 | --- | --- |
-| Đối tượng | Người học đã xác thực |
-| Giá trị | Lưu để xem lại trước khi đăng ký |
-| Hành vi chính | Lưu và mở danh sách yêu thích của mình |
-| Hành vi điều chỉnh | Có thể bỏ lưu; cùng khóa không xuất hiện nhiều lần |
-| Tính bền | Dữ liệu theo tài khoản và còn sau khi đăng nhập lại |
-| Quyền truy cập | Người học chỉ thao tác trên danh sách của bản thân |
-| Lỗi lưu | Không báo thành công nếu hệ thống chưa xác nhận; có cách thử lại |
-| Ngoài phạm vi | Chia sẻ, gắn thẻ hoặc sắp xếp tùy chỉnh |
-| Cần xác minh thêm | Cách đo việc người học quay lại khóa đã lưu |
+| Target user | Authenticated learner |
+| Value | Save to revisit before enrolling |
+| Main behavior | Save and open one's own favorites list |
+| Adjustment behavior | Can unsave; same course cannot appear multiple times |
+| Persistence | Tied to account and preserved across re-logins |
+| Access control | Learners act only on their own list |
+| Save failure | Never report success until confirmed; offer retry |
+| Out of scope | Sharing, tagging, custom sorting |
+| To verify further | How to measure learners returning to saved courses |
 
-Đây là **quyết định ví dụ trong bài học**, không phải quy tắc chung cho mọi sản phẩm. Nếu bối cảnh khác, các kết luận cần thay đổi theo trao đổi thật.
+These are **lesson-example decisions**, not universal rules for all products. In a different context, conclusions should reflect the real conversation.
 
-### 4.4. Kỹ thuật làm Conversation hiệu quả
+### 4.4. Techniques for Effective Conversations
 
-1. **Dùng ví dụ cụ thể:** “Nếu lưu một khóa hai lần thì sao?” rõ hơn “Hệ thống phải ổn định”.
-2. **Hỏi về trường hợp khác biệt:** Người mới, người quay lại, dữ liệu rỗng, mất mạng, thao tác lặp, không đủ quyền.
-3. **Tách nhu cầu khỏi đề xuất giải pháp:** “Muốn tìm lại nhanh” khác với “Phải dùng biểu tượng trái tim”.
-4. **Hỏi điều không làm:** Chia sẻ danh sách có cần trong đợt này không?
-5. **Nêu rủi ro và đánh đổi:** Có cần đồng bộ đa thiết bị ngay hay giao giá trị nhỏ hơn trước?
-6. **Ghi lại điều đã quyết và còn mở:** Tránh mỗi thành viên mang về một cách hiểu khác nhau.
-7. **Quay lại người dùng khi cần:** Những giả thuyết về hành vi nên được kiểm tra bằng quan sát, phản hồi hoặc dữ liệu thực tế.
+1. **Use concrete examples:** "What if they save the same course twice?" is clearer than "The system must be reliable."
+2. **Ask about edge cases:** First-time users, returning users, empty state, offline, repeated clicks, unauthorized access.
+3. **Separate need from solution proposals:** "Want to find it again quickly" differs from "Must use a heart icon."
+4. **Ask what we are NOT doing:** Is list sharing needed in this slice?
+5. **Surface risks and trade-offs:** Do we need cross-device sync now, or can we deliver a smaller valuable slice first?
+6. **Record decisions and open items:** Avoid each person leaving with a different interpretation.
+7. **Revisit users when needed:** Behavioral assumptions should be checked through observation, feedback, or real usage data.
 
-Cuộc trao đổi tốt tạo ra **hiểu biết có thể hành động**, không nhất thiết phải kéo dài. Đừng xem story “đã nói qua trong họp” là đủ nếu những quy tắc quan trọng vẫn đang được suy đoán.
+A good conversation produces **actionable shared understanding**, and does not need to be long. Do not treat "we mentioned it in a meeting" as sufficient if critical rules are still being guessed.
 
-## 5. C thứ ba: Confirmation — xác nhận bằng tiêu chí và ví dụ
+## 5. Third C: Confirmation — Confirming Through Criteria and Examples
 
-**Confirmation** thể hiện sự thống nhất về cách nhận biết kết quả đúng. Nó thường gồm **acceptance criteria (tiêu chí chấp nhận)** và **ví dụ chấp nhận** để nhóm cùng triển khai, kiểm thử và kiểm tra hành vi sản phẩm.
+**Confirmation** expresses agreement on how to tell whether the outcome is right. It typically consists of **acceptance criteria** and **acceptance examples** that guide implementation, testing, and product behavior checks.
 
-Confirmation **không chỉ là chữ ký nghiệm thu cuối dự án**. Những tiêu chí được thảo luận sớm giúp tránh xây sai và làm rõ yêu cầu trong khi còn dễ thay đổi. Confirmation cũng không đồng nghĩa với việc khách hàng chỉ cần nói “trông ổn” sau buổi demo.
+Confirmation **is not just a final sign-off signature at project end**. Discussing criteria early prevents building the wrong thing and clarifies requirements while changes are still cheap. Confirmation also does not mean a customer simply saying "looks good" after a demo.
 
-### 5.1. Tiêu chí chấp nhận cần cụ thể tới mức nào?
+### 5.1. How Specific Should Acceptance Criteria Be?
 
-Một tiêu chí tốt nên:
+Good criteria should:
 
-- Gắn với **hành vi có thể quan sát** hoặc quy tắc nghiệp vụ có thể kiểm tra.
-- Nêu rõ **điều kiện**, **hành động** và **kết quả** khi có ý nghĩa.
-- Có thể cho kết quả đạt/chưa đạt trong một bối cảnh xác định.
-- Bao quát luồng chính và những trường hợp lỗi quan trọng đã xác định.
-- Không ràng buộc quá mức chi tiết triển khai nội bộ nếu người dùng không cần đến.
-- Giữ đủ ngắn để đọc, nhưng bổ sung ví dụ khi câu chữ dễ gây hiểu nhầm.
+- Tie to **observable behavior** or testable business rules.
+- Clearly state **condition**, **action**, and **result** where meaningful.
+- Yield a clear pass/fail assessment in a defined context.
+- Cover the main flow and identified important failure cases.
+- Avoid over-constraining internal implementation details unless users genuinely require them.
+- Stay concise to read, adding examples when wording could be misinterpreted.
 
-Ví dụ tiêu chí mơ hồ:
+Example of vague criteria:
 
-> “Hệ thống lưu yêu thích nhanh, dễ dùng, hoạt động đúng.”
+> "The system saves favorites fast, is easy to use, and works correctly."
 
-Ví dụ rõ hơn:
+Clearer example:
 
-> “Khi người học đã đăng nhập lưu một khóa hợp lệ, hệ thống xác nhận kết quả và khóa đó xuất hiện một lần trong danh sách yêu thích của tài khoản; danh sách vẫn có khóa này sau khi đăng xuất và đăng nhập lại.”
+> "When a logged-in learner saves a valid course, the system confirms the result and the course appears once in the account's favorites list; the course remains in the list after logging out and logging back in."
 
-Nếu tốc độ phản hồi là yêu cầu quan trọng, cần làm rõ **ngưỡng, điều kiện đo và ai phê duyệt**. Không tự đặt một ngưỡng “dưới 1 giây” rồi coi đó là yêu cầu sản phẩm nếu chưa có bối cảnh hoặc thỏa thuận.
+If response speed is a critical requirement, clarify the **threshold, measurement conditions, and who approves it**. Do not arbitrarily invent a "under 1 second" threshold and treat it as a product requirement without context or agreement.
 
-### 5.2. Bộ tiêu chí chấp nhận cho story xuyên suốt
+### 5.2. Acceptance Criteria Set for the Running Story
 
-Sau Conversation ở trên, nhóm có thể thống nhất:
+Following the Conversation above, the team can agree on:
 
-| Mã | Tiêu chí | Kết quả cần kiểm chứng |
+| ID | Criterion | Expected Verification Result |
 | --- | --- | --- |
-| **AC-01** | Lưu thành công | Người học đã đăng nhập lưu khóa hợp lệ; nhận trạng thái thành công và thấy khóa trong danh sách của mình |
-| **AC-02** | Không trùng | Thực hiện lưu nhiều lần cùng khóa không tạo nhiều bản ghi hiển thị cho cùng tài khoản |
-| **AC-03** | Giữ qua phiên | Sau khi đăng xuất rồi đăng nhập lại, khóa đã lưu vẫn có trong danh sách tài khoản |
-| **AC-04** | Quyền truy cập | Người học khác không xem hoặc sửa được danh sách riêng của chủ tài khoản |
-| **AC-05** | Thao tác bỏ lưu | Bỏ lưu một khóa thành công khiến khóa không còn trong danh sách của tài khoản |
-| **AC-06** | Xử lý lỗi | Khi hệ thống không lưu được, không hiển thị trạng thái thành công giả và người học được thông báo để thử lại |
+| **AC-01** | Save succeeds | Logged-in learner saves a valid course, gets confirmation, and sees the course in their list |
+| **AC-02** | No duplicates | Saving the same course multiple times does not create multiple visible entries for that account |
+| **AC-03** | Persists across sessions | After logging out and back in, the saved course remains in the account's list |
+| **AC-04** | Access control | Other learners cannot view or modify the account owner's private list |
+| **AC-05** | Unsave action | Successfully unsaving a course removes it from the account's list |
+| **AC-06** | Error handling | When saving fails, no fake success state is shown and the learner is notified to retry |
 
-Đây là bộ tiêu chí minh họa; sản phẩm thật có thể cần bổ sung điều kiện về khóa đã bị xóa, quyền truy cập vào nội dung khóa, thiết bị mục tiêu, khả năng tiếp cận hoặc các yêu cầu vận hành. Những yêu cầu đó nên được trao đổi và xử lý theo rủi ro, tránh đưa mọi tình huống có thể tưởng tượng vào một story khiến nó quá lớn.
+This is an illustrative set; a real product might need conditions for deleted courses, course-content permissions, target devices, accessibility, or operational needs. Those requirements should be discussed and prioritized by risk rather than stuffing every imaginable edge case into one story until it becomes oversized.
 
 ### 5.3. Gherkin: Given – When – Then
 
-Một cách diễn đạt ví dụ chấp nhận là cấu trúc **Given – When – Then**:
+One way to express acceptance examples is the **Given – When – Then** structure:
 
-- **Given (Cho trước):** Bối cảnh hoặc trạng thái ban đầu.
-- **When (Khi):** Hành động hoặc sự kiện.
-- **Then (Thì):** Kết quả quan sát được.
+- **Given:** Initial context or precondition.
+- **When:** Action or triggering event.
+- **Then:** Observable outcome.
 
-Ví dụ các tình huống xác nhận cho **AC-01, AC-02, AC-03, AC-06**:
-
-~~~gherkin
-Tính năng: Lưu khóa học yêu thích
-
-  Tình huống: Lưu một khóa học thành công
-    Cho trước người học An đã đăng nhập
-    Và khóa "Java cơ bản" đang có thể xem
-    Và An chưa lưu khóa này
-    Khi An chọn lưu khóa "Java cơ bản"
-    Thì hệ thống xác nhận lưu thành công
-    Và danh sách yêu thích của An có khóa "Java cơ bản"
-
-  Tình huống: Lưu lặp lại không tạo mục trùng
-    Cho trước An đã đăng nhập
-    Và An đã lưu khóa "Java cơ bản"
-    Khi yêu cầu lưu khóa "Java cơ bản" được gửi thêm một lần
-    Thì danh sách yêu thích của An chỉ có một mục cho khóa đó
-
-  Tình huống: Khóa đã lưu còn sau khi đăng nhập lại
-    Cho trước An đã lưu khóa "Java cơ bản" trong tài khoản
-    Khi An đăng xuất rồi đăng nhập lại tài khoản của mình
-    Thì An vẫn tìm thấy khóa "Java cơ bản" trong danh sách yêu thích
-
-  Tình huống: Không báo lưu thành công khi lưu thất bại
-    Cho trước An đã đăng nhập
-    Và yêu cầu lưu hiện không thể hoàn thành do lỗi dịch vụ
-    Khi An chọn lưu khóa "Java cơ bản"
-    Thì giao diện thông báo rằng chưa thể lưu
-    Và không xác nhận khóa đã được lưu thành công
-~~~
-
-Trong dự án thực tế, nhóm có thể viết bằng tiếng Việt, tiếng Anh hoặc công cụ khác, miễn ví dụ nhất quán và dễ trao đổi. Gherkin hữu ích để thống nhất hành vi; **viết theo cú pháp Given–When–Then không tự động biến văn bản thành kiểm thử chạy được**. Muốn tự động hóa cần có phần triển khai kiểm thử, dữ liệu, môi trường và cơ chế xác minh phù hợp.
-
-### 5.4. Kiểm tra trường hợp không được phép
-
-Để xác nhận **AC-04**, cần kiểm tra hành vi bảo vệ quyền truy cập chứ không chỉ ẩn nút khỏi giao diện:
+Sample confirmation scenarios for **AC-01, AC-02, AC-03, AC-06**:
 
 ~~~gherkin
-Tình huống: Người học khác không truy cập được danh sách riêng
-  Cho trước An và Bình là hai tài khoản khác nhau
-  Và An đã lưu khóa "Java cơ bản" vào danh sách riêng
-  Khi Bình cố truy cập dữ liệu yêu thích thuộc tài khoản An
-  Thì hệ thống từ chối truy cập theo cơ chế phân quyền đã thống nhất
-  Và không tiết lộ danh sách riêng của An
+Feature: Save favorite course
+
+  Scenario: Save a course successfully
+    Given learner An is logged in
+    And the course "Java Basics" is viewable
+    And An has not saved this course yet
+    When An chooses to save "Java Basics"
+    Then the system confirms the save succeeded
+    And An's favorites list contains "Java Basics"
+
+  Scenario: Repeated save does not create duplicate entry
+    Given An is logged in
+    And An has already saved "Java Basics"
+    When a request to save "Java Basics" is sent again
+    Then An's favorites list has only one entry for that course
+
+  Scenario: Saved course persists after logging back in
+    Given An has saved "Java Basics" to their account
+    When An logs out and logs back into their account
+    Then An still finds "Java Basics" in their favorites list
+
+  Scenario: Do not report save success when saving fails
+    Given An is logged in
+    And saving is currently unable to complete due to a service error
+    When An chooses to save "Java Basics"
+    Then the UI reports that saving could not be completed
+    And does not confirm the course as saved
 ~~~
 
-Tình huống này cần được kiểm tra cả ở nơi thực thi quyền trên máy chủ hoặc tầng dịch vụ liên quan, không chỉ ở việc giao diện có hiển thị nút hay không. Chi tiết phản hồi HTTP, nội dung thông báo và cách ghi log phụ thuộc tiêu chuẩn bảo mật của hệ thống.
+In real projects, teams may write in Vietnamese, English, or another tool, provided examples are consistent and easy to discuss. Gherkin is helpful for aligning on behavior; **writing in Given–When–Then syntax does not automatically turn text into executable tests**. Automation requires test implementation, data fixtures, environments, and proper verification mechanisms.
 
-### 5.5. Confirmation khác Definition of Done như thế nào?
+### 5.4. Checking Unauthorized Access
 
-| Nội dung | Acceptance criteria / Confirmation | Definition of Done (DoD) |
+To confirm **AC-04**, verify access-control enforcement rather than merely hiding a button in the UI:
+
+~~~gherkin
+Scenario: Another learner cannot access a private list
+  Given An and Binh are two distinct accounts
+  And An has saved "Java Basics" to their private list
+  When Binh attempts to access favorite data belonging to An's account
+  Then the system denies access per the agreed authorization mechanism
+  And does not disclose An's private list
+~~~
+
+This scenario must be checked where authorization is enforced on the server or relevant service layer, not only whether the UI renders a button. Exact HTTP status codes, messages, and logging depend on the system's security standards.
+
+### 5.5. How Confirmation Differs from Definition of Done
+
+| Aspect | Acceptance Criteria / Confirmation | Definition of Done (DoD) |
 | --- | --- | --- |
-| **Mục tiêu** | Xác nhận hành vi riêng của một story đáp ứng nhu cầu | Xác định chuẩn chất lượng chung để công việc trở thành Increment hoàn tất |
-| **Phạm vi** | Quy tắc, ví dụ và kết quả đặc thù của story | Chuẩn áp dụng cho các hạng mục/Increment thuộc phạm vi DoD |
-| **Ví dụ** | Lưu yêu thích không trùng, chỉ chủ tài khoản truy cập | Kiểm thử cần thiết chạy thành công, tích hợp, đáp ứng chuẩn chất lượng liên quan |
-| **Ai tham gia** | Cùng trao đổi giữa người hiểu nghiệp vụ và người xây/kiểm thử | Được xác lập, áp dụng và duy trì theo trách nhiệm của nhóm và tổ chức |
-| **Kết quả** | Biết story thể hiện đúng điều đã thống nhất không | Biết công việc có đáp ứng tiêu chuẩn hoàn tất để nằm trong Increment không |
+| **Goal** | Confirm a specific story's behavior meets the need | Define shared quality standards for work to become a finished Increment |
+| **Scope** | Rules, examples, and outcomes specific to the story | Standards applied across items/Increments covered by the DoD |
+| **Example** | No duplicate favorites; only account owner can access | Required tests pass, integrated, meets relevant quality standards |
+| **Who participates** | Discussed jointly between business-savvy roles and builders/testers | Established, applied, and maintained per team and organizational accountability |
+| **Outcome** | Know whether the story behaves as agreed | Know whether the work meets completion standards to belong in an Increment |
 
-Một story có thể **đạt toàn bộ acceptance criteria nhưng vẫn chưa Done** nếu kiểm thử hồi quy bắt buộc thất bại hoặc chưa tích hợp theo DoD. Ngược lại, không nên tuyên bố story đáp ứng nhu cầu chỉ vì pipeline kỹ thuật xanh trong khi hành vi nghiệp vụ chưa được xác nhận.
+A story may **pass all acceptance criteria yet still not be Done** if mandatory regression tests fail or it is not integrated per DoD. Conversely, do not claim a story meets the user need simply because technical pipelines are green while business behavior remains unconfirmed.
 
-Tùy mô hình hợp đồng, còn có hoạt động nghiệm thu thương mại hoặc phê duyệt phát hành với thẩm quyền riêng. Confirmation trong 3C **không mặc định thay thế** các thủ tục đó.
+Depending on contract models, commercial acceptance or release approval with separate authority may also exist. Confirmation in 3C **does not automatically replace** those procedures.
 
-## 6. 3C được vận dụng trong vòng đời một user story ra sao?
+## 6. How 3C Operates Across a User Story's Lifecycle
 
-3C có thể diễn ra nhiều lần khi nhóm học thêm thông tin:
+3C can repeat as the team learns more:
 
-| Thời điểm | Card | Conversation | Confirmation |
+| Stage | Card | Conversation | Confirmation |
 | --- | --- | --- | --- |
-| **Khám phá nhu cầu** | Viết ý tưởng và giá trị ban đầu | Trao đổi với người dùng, bên nghiệp vụ về vấn đề | Phác thảo tín hiệu thành công và ví dụ ban đầu |
-| **Làm rõ backlog** | Điều chỉnh, chia nhỏ hoặc nối các story | Xác định phạm vi, ngoại lệ, rủi ro, phụ thuộc | Chốt tiêu chí quan trọng đủ để trao đổi độ lớn và ưu tiên |
-| **Trước và trong thực hiện** | Giữ story và liên kết liên quan dễ tìm | Hỏi ngay khi gặp tình huống chưa rõ, làm rõ đánh đổi | Bổ sung ví dụ và kiểm thử theo quyết định đã thống nhất |
-| **Khi kiểm tra và hoàn tất** | Đối chiếu mục đích ban đầu | Làm rõ sai khác giữa kết quả thực tế và kỳ vọng | Chạy ví dụ kiểm thử, xác nhận tiêu chí và DoD |
-| **Sau khi đưa vào sử dụng** | Tạo hoặc cập nhật hạng mục nếu có nhu cầu mới | Cùng xem phản hồi người dùng và kết quả vận hành | Xác nhận mục tiêu sử dụng có đạt không, tạo giả thuyết mới nếu cần |
+| **Need discovery** | Capture initial idea and value | Discuss problem with users and business | Sketch success signals and initial examples |
+| **Backlog refinement** | Adjust, split, or link stories | Clarify scope, exceptions, risks, dependencies | Agree on key criteria sufficient to discuss size and priority |
+| **Before and during implementation** | Keep story and related links accessible | Ask immediately on ambiguities, clarify trade-offs | Add examples and tests matching agreed decisions |
+| **During verification and completion** | Check against original intent | Clarify gaps between actual results and expectations | Run verification examples, check criteria and DoD |
+| **After release into use** | Create or update items if new needs emerge | Review user feedback and operational data together | Check if usage goals were met; form new hypotheses if needed |
 
-Ví dụ: Sau khi giao khả năng lưu yêu thích, dữ liệu cho thấy người học vẫn khó tìm lại khóa đã lưu. Nhóm cần trao đổi xem danh sách có khó thấy hay người học chưa biết tính năng tồn tại. Kết quả có thể là **một story cải thiện điều hướng**, thay vì cố thêm vô số acceptance criteria vào story đã hoàn tất.
+Example: After shipping the save-favorites capability, data shows learners still struggle to find saved courses. The team needs to discuss whether the list is hard to notice or learners do not know the feature exists. The result might be **a navigation improvement story**, rather than cramming endless acceptance criteria into the already finished story.
 
-### 6.1. Xử lý story quá lớn qua Conversation
+### 6.1. Handling Oversized Stories Through Conversation
 
-Một thẻ ban đầu có thể là:
+An initial card might read:
 
-> “Là người học, tôi muốn quản lý danh sách yêu thích để có thể lưu, tìm kiếm, sắp xếp, chia sẻ, nhận thông báo và đăng ký các khóa quan tâm.”
+> "As a learner, I want to manage a favorites list so I can save, search, sort, share, receive notifications, and enroll in courses of interest."
 
-Story này gộp nhiều mục tiêu và dễ kéo dài. Sau trao đổi, có thể tách:
+This story bundles multiple goals and easily drags out. After conversation, it can be split:
 
-1. **Lưu và xem lại khóa yêu thích** cho người học đã đăng nhập.
-2. **Bỏ lưu khóa** nếu cần tách để giữ phần đầu đủ nhỏ, theo quyết định sản phẩm.
-3. **Lọc hoặc sắp xếp danh sách** khi số khóa lưu lớn.
-4. **Chia sẻ danh sách** với điều kiện quyền riêng tư được xác định.
-5. **Nhận thông báo thay đổi của khóa đã lưu**, khi đã có bằng chứng về nhu cầu.
+1. **Save and revisit favorite courses** for logged-in learners.
+2. **Unsave courses** if splitting is needed to keep the first slice small enough, per product decision.
+3. **Filter or sort the list** once saved counts grow large.
+4. **Share the list** once privacy rules are defined.
+5. **Receive notifications on changes to saved courses**, once evidence supports the need.
 
-Cách tách phụ thuộc **lát cắt giá trị sử dụng**, không đơn thuần tách giao diện, API và cơ sở dữ liệu. Mỗi phần tăng dần nên được tích hợp, kiểm chứng và mang lại hành vi có ích trong phạm vi phù hợp. Những phụ thuộc bắt buộc cần được làm rõ, không thể loại bỏ bằng cách đổi tên story.
+Splitting depends on **usable value slices**, not merely separating UI, API, and database. Each incremental piece should be integrated, verified, and deliver useful behavior within an appropriate scope. Mandatory dependencies must be clarified rather than hidden by renaming stories.
 
-### 6.2. 3C và backlog không phải là bộ hồ sơ bất biến
+### 6.2. 3C and the Backlog Are Not Static Documents
 
-Product backlog phát triển theo điều nhóm học được. Khi có phản hồi mới, nhóm có thể:
+The Product Backlog evolves as the team learns. When new feedback arrives, the team can:
 
-- Viết lại Card để phản ánh đúng nhu cầu đã hiểu.
-- Tiếp tục Conversation với người liên quan về rủi ro và khả năng thực hiện.
-- Cập nhật Confirmation để phản ánh quyết định hợp lệ.
-- Chia, gộp hoặc đổi thứ tự các hạng mục theo giá trị sản phẩm.
-- Ghi điều chưa xác định làm giả thuyết hoặc công việc khám phá riêng.
+- Rewrite the Card to accurately reflect the understood need.
+- Continue the Conversation with stakeholders about risks and feasibility.
+- Update Confirmation to reflect valid decisions.
+- Split, merge, or reorder items by product value.
+- Capture unknowns as hypotheses or separate discovery work.
 
-Tuy vậy, nếu thay đổi một tiêu chí khi mã đã được viết, nhóm cần **minh bạch ảnh hưởng tới thời gian, chất lượng và các cam kết hiện hành**. “Agile cho phép thay đổi” không đồng nghĩa với thay đổi âm thầm hoặc hạ chuẩn khi kiểm thử chưa đạt.
+However, if a criterion changes after code has been written, the team must **be transparent about the impact on time, quality, and current commitments**. "Agile welcomes change" does not mean silent scope creep or lowering standards when tests fail.
 
-## 7. Tổ chức một buổi 3C ngắn và có kết quả
+## 7. Running a Short, Productive 3C Session
 
-Một cuộc trao đổi 3C có thể diễn ra khi làm rõ Product Backlog Item hoặc ngay trước khi nhóm bắt đầu triển khai. Tùy story, thời lượng có thể từ vài phút đến lâu hơn; đừng áp đặt một định mức cho tất cả.
+A 3C discussion can happen during Product Backlog refinement or right before the team begins implementation. Depending on the story, duration may range from a few minutes to longer; avoid imposing one fixed duration on all stories.
 
-**Mẫu buổi trao đổi 25 phút cho một story tương đối nhỏ:**
+**Sample 25-minute session for a relatively small story:**
 
-| Phần | Thời lượng gợi ý | Câu hỏi | Kết quả mong muốn |
+| Part | Suggested Time | Questions | Desired Output |
 | --- | ---: | --- | --- |
-| **Card** | 3 phút | Người dùng nào, kết quả gì, vì sao quan trọng? | Cùng hiểu mục tiêu |
-| **Bối cảnh và luồng chính** | 7 phút | Người dùng bắt đầu từ đâu, làm gì, mong chờ gì? | Phác họa ví dụ thành công |
-| **Ngoại lệ và ràng buộc** | 7 phút | Dữ liệu rỗng, lỗi, quyền, trùng, hủy, thiết bị? | Phát hiện giả định và điểm chưa rõ |
-| **Confirmation** | 6 phút | Ví dụ nào chứng minh đúng, ví dụ nào chứng minh sai? | Tiêu chí và ví dụ có thể kiểm tra |
-| **Kết luận** | 2 phút | Còn câu hỏi mở? Có đủ nhỏ để làm? Ai quyết định? | Ghi rõ hành động tiếp theo |
+| **Card** | 3 min | Which user, what outcome, why does it matter? | Shared understanding of goal |
+| **Context and main flow** | 7 min | Where does the user start, what do they do, what do they expect? | Sketched success example |
+| **Exceptions and constraints** | 7 min | Empty data, errors, permissions, duplicates, cancellation, devices? | Surfaced assumptions and ambiguities |
+| **Confirmation** | 6 min | Which examples prove it right, which prove it wrong? | Testable criteria and examples |
+| **Wrap-up** | 2 min | Open questions left? Small enough to build? Who decides? | Recorded clear next actions |
 
-Đây là ví dụ, không phải Scrum event chính thức hoặc nghĩa vụ họp 25 phút. Với story đơn giản, trao đổi trực tiếp ngắn có thể đủ; với story nhiều rủi ro, nhóm có thể chuẩn bị trước ví dụ, bản mẫu và dữ liệu rồi chia thành nhiều lượt.
+This is an example, not an official Scrum event or a mandatory 25-minute meeting. For a simple story, a quick direct chat suffices; for a high-risk story, the team can prepare examples, prototypes, and data beforehand and spread discussion across multiple rounds.
 
-### Những câu hỏi hữu ích để dẫn dắt
+### Helpful Guiding Questions
 
-- **Card:** “Nếu bỏ chức năng này, ai thực sự bị ảnh hưởng và công việc nào khó hơn?”
-- **Conversation:** “Có trường hợp nào chúng ta đang hiểu khác nhau không?”
-- **Conversation:** “Điều gì xảy ra khi người dùng thực hiện thao tác hai lần hoặc mất kết nối?”
-- **Conversation:** “Quy tắc nào là bắt buộc, quy tắc nào mới là giả thuyết?”
-- **Confirmation:** “Hãy nêu một ví dụ đầu vào và kết quả đúng.”
-- **Confirmation:** “Làm sao nhận ra hành vi sai dù giao diện trông có vẻ đúng?”
-- **Kết thúc:** “Điều gì thuộc phần giao này, điều gì để sau, và cần hỏi ai trước khi bắt đầu?”
+- **Card:** "If we removed this feature, who would actually be impacted and what job would get harder?"
+- **Conversation:** "Are there any scenarios we are currently interpreting differently?"
+- **Conversation:** "What happens if the user triggers the action twice or loses connection?"
+- **Conversation:** "Which rules are mandatory, and which are still hypotheses?"
+- **Confirmation:** "Give one concrete example of inputs and expected output."
+- **Confirmation:** "How would we spot wrong behavior even if the UI looks fine?"
+- **Wrap-up:** "What is in this delivery, what is deferred, and whom do we ask before starting?"
 
-Sau buổi trao đổi, nhóm chỉ cần ghi lại thông tin **đủ để người tham gia và người vắng mặt cùng hiểu quyết định**, như Card đã sửa, các quy tắc chính, ví dụ chấp nhận, câu hỏi mở và người phụ trách giải đáp. Tránh ghi chép quá mức khiến tài liệu ít ai đọc.
+After the discussion, capture **just enough for participants and absentees to understand the decisions**, such as the revised Card, key rules, acceptance examples, open questions, and owners. Avoid excessive documentation nobody reads.
 
-## 8. 3C kết hợp thế nào với Scrum, Kanban và XP?
+## 8. How 3C Fits with Scrum, Kanban, and XP
 
-### 8.1. Trong Scrum
+### 8.1. In Scrum
 
-Scrum không quy định mọi Product Backlog Item phải có mẫu user story hoặc mô hình 3C. Tuy nhiên, 3C là cách thực hành hữu ích để làm rõ hạng mục.
+Scrum does not require every Product Backlog Item to follow the user story template or 3C model. Still, 3C is a practical way to clarify items.
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog; cộng tác với các bên liên quan để làm rõ nhu cầu và ưu tiên.
-- **Developers** cần hiểu công việc đủ để tạo Increment đáp ứng Definition of Done; họ cùng trao đổi về phạm vi, cách làm, rủi ro và việc chia nhỏ.
-- **Product Backlog refinement** là hoạt động liên tục để làm rõ và chia nhỏ các hạng mục; 3C có thể được dùng tại đây.
-- **Sprint Planning** giúp chọn công việc và tạo kế hoạch hướng tới Sprint Goal; Conversation có thể tiếp tục nếu cần làm rõ.
-- **Sprint Review** là cơ hội kiểm tra kết quả với các bên liên quan và thích ứng Product Backlog; phản hồi có thể dẫn đến story mới hoặc điều chỉnh các hạng mục.
+- **Product Owner** is accountable for maximizing product value and managing the Product Backlog effectively, collaborating with stakeholders to clarify needs and priorities.
+- **Developers** need to understand the work well enough to build an Increment meeting the Definition of Done; they discuss scope, approach, risks, and splitting together.
+- **Product Backlog refinement** is an ongoing activity to clarify and break down items; 3C fits naturally here.
+- **Sprint Planning** selects work and builds a plan toward the Sprint Goal; Conversation can continue if clarification is needed.
+- **Sprint Review** inspects results with stakeholders and adapts the Product Backlog; feedback can lead to new stories or adjustments.
 
-**Confirmation không phải lời hứa rằng mọi kỳ vọng của khách hàng được hoàn thành chỉ vì Sprint kết thúc.** Tiêu chí riêng của hạng mục và Definition of Done đều cần được xem xét; quyết định phát hành và nghiệm thu thương mại có thể thuộc quy trình khác.
+**Confirmation is not a promise that all customer expectations are fulfilled merely because a Sprint ends.** Both item-specific criteria and Definition of Done must be checked; release decisions and commercial acceptance may follow separate processes.
 
-### 8.2. Trong Kanban
+### 8.2. In Kanban
 
-Kanban chú trọng minh bạch luồng công việc, quản lý WIP và cải tiến dòng chảy. Nhóm có thể dùng 3C trước khi kéo hạng mục vào thực hiện, trong lúc xử lý câu hỏi bị chặn và trước khi kết luận hạng mục hoàn tất.
+Kanban focuses on workflow transparency, managing WIP, and improving flow. Teams can apply 3C before pulling an item into work, while resolving blocked questions, and before marking an item complete.
 
-Ví dụ, một công việc “lưu khóa yêu thích” bị chặn ở cột “Phát triển” vì chưa xác định lưu qua nhiều thiết bị hay không. Conversation ngắn với người chịu trách nhiệm sản phẩm và các vai trò liên quan giúp thống nhất quy tắc; Confirmation cập nhật ví dụ kiểm chứng, rồi công việc tiếp tục. Nhóm có thể theo dõi thời gian bị chặn để cải thiện chính sách làm rõ hạng mục.
+For example, a "save favorite course" item gets blocked in "Development" because cross-device persistence was never decided. A quick Conversation among the product lead and relevant roles agrees on the rule; Confirmation adds a verification example, and work resumes. The team can track blocked time to improve item-readiness policies.
 
-Không cần chờ đến ngày cuối Sprint vì Kanban không bắt buộc tổ chức Sprint.
+There is no need to wait for the end of a Sprint since Kanban does not require Sprints.
 
-### 8.3. Trong Extreme Programming (XP)
+### 8.3. In Extreme Programming (XP)
 
-XP khuyến khích phản hồi nhanh, các phần giao nhỏ và chất lượng kỹ thuật cao. User story có thể giúp nhóm hiểu giá trị, việc trao đổi thường xuyên với đại diện khách hàng giúp giải quyết câu hỏi nghiệp vụ, còn ví dụ chấp nhận có thể dẫn tới các **acceptance tests**.
+XP encourages rapid feedback, small deliveries, and high technical quality. User stories help the team understand value, frequent conversations with customer representatives resolve business questions, and acceptance examples can drive **acceptance tests**.
 
-Các thực hành như test-driven development, tích hợp liên tục và tái cấu trúc mã giúp duy trì khả năng đổi hướng khi học thêm. Tuy nhiên, **kiểm thử đơn vị không thay thế xác nhận nhu cầu**; kỹ thuật tốt chỉ phát huy giá trị khi nhóm triển khai đúng hành vi người dùng cần.
+Practices like test-driven development, continuous integration, and refactoring preserve the ability to change direction as the team learns. Still, **unit tests do not replace need confirmation**; great engineering only delivers value when the team implements the right user behavior.
 
-## 9. Các lỗi thường gặp khi áp dụng 3C
+## 9. Common Mistakes When Applying 3C
 
-| Sai lầm | Điều dễ xảy ra | Cách cải thiện |
+| Mistake | Likely Consequence | Improvement |
 | --- | --- | --- |
-| **Chỉ viết câu “Là... tôi muốn... để...”** | Nhiều trường hợp bị suy đoán, kết quả không đúng kỳ vọng | Đặt câu hỏi, bàn ví dụ và ghi Confirmation |
-| **Biến Card thành tài liệu đặc tả dài bất biến** | Mất tính thương lượng, khó theo kịp phản hồi | Giữ nội dung trọng tâm; chi tiết hóa qua cuộc trao đổi và tài liệu liên kết |
-| **Conversation chỉ do một vai trò độc thoại** | Bỏ sót góc nhìn kỹ thuật, kiểm thử hoặc người dùng | Mời đủ góc nhìn cần thiết, tạo cơ hội nêu câu hỏi |
-| **Chỉ hỏi “khách hàng muốn gì?”** | Chấp nhận giải pháp đề xuất mà chưa hiểu vấn đề | Làm rõ mục tiêu, bối cảnh và giá trị cần đạt |
-| **Chỉ xác nhận luồng thành công** | Quên quyền truy cập, trùng dữ liệu, lỗi mạng, dữ liệu rỗng | Bàn thêm trường hợp biên và rủi ro ưu tiên cao |
-| **Tiêu chí mơ hồ** | Khó xác định đạt/chưa đạt | Dùng ví dụ đầu vào, hành động, kết quả |
-| **Nhầm Confirmation với DoD** | Nghiệp vụ đúng nhưng chất lượng chung chưa đạt | Kiểm tra cả tiêu chí story và Definition of Done |
-| **Xem Gherkin là đủ để tự động hóa** | Tài liệu đẹp nhưng thiếu kiểm thử thực thi hoặc không đáng tin | Tạo kiểm thử phù hợp, bảo trì dữ liệu và môi trường |
-| **Cố đưa mọi tính năng vào một story** | Phạm vi lớn, khó ước lượng, giao trễ | Chia lát cắt giá trị và làm rõ điều để sau |
-| **Không cập nhật khi trao đổi thay đổi quyết định** | Các thành viên dựa vào quy tắc cũ | Ghi lại kết luận và tác động trong backlog item |
-| **Hoàn tất story nhưng không kiểm tra giá trị sử dụng** | Có chức năng nhưng không giải quyết vấn đề người dùng | Quan sát phản hồi sau khi giao, tạo hạng mục cải thiện |
+| **Only writing "As a... I want... so that..."** | Many cases are guessed, results miss expectations | Ask questions, discuss examples, and record Confirmation |
+| **Turning the Card into a long static spec** | Loses negotiability, hard to keep up with feedback | Keep focus concise; elaborate via conversation and linked artifacts |
+| **Conversation is a monologue by one role** | Misses technical, testing, or user perspectives | Invite needed viewpoints and make room for questions |
+| **Only asking "what does the customer want?"** | Accepts proposed solution without understanding the problem | Clarify goal, context, and desired value |
+| **Confirming only the happy path** | Overlooks permissions, duplicates, network errors, empty states | Discuss boundary cases and high-priority risks |
+| **Vague criteria** | Hard to judge pass/fail | Use examples with inputs, actions, and outcomes |
+| **Confusing Confirmation with DoD** | Business behavior works, yet overall quality falls short | Check both story criteria and Definition of Done |
+| **Treating Gherkin as sufficient for automation** | Pretty docs without executable or reliable tests | Build proper tests, maintain fixtures and environments |
+| **Cramming every feature into one story** | Huge scope, hard to estimate, delayed delivery | Split into valuable slices and state what is deferred |
+| **Not updating after decisions change** | Team members rely on outdated rules | Record conclusions and impact on the backlog item |
+| **Finishing stories without checking usage value** | Feature exists but fails to solve the user's problem | Observe post-delivery feedback and create improvement items |
 
-Không nhất thiết mọi story phải có cùng số tiêu chí hoặc số buổi trao đổi. Nhóm nên tăng độ chi tiết với story có **rủi ro cao, dữ liệu quan trọng, nhiều ngoại lệ hoặc nhiều bên liên quan**, thay vì máy móc áp dụng một mẫu cho mọi việc.
+Not every story requires the same number of criteria or conversations. Teams should increase detail on stories with **high risk, sensitive data, many exceptions, or multiple stakeholders**, rather than mechanically applying one template to everything.
 
-## 10. Bài tập thực hành: hoàn thiện 3C từ một thẻ mơ hồ
+## 10. Practice Exercise: Completing 3C from a Vague Card
 
-Một nhóm phát triển nền tảng học trực tuyến nhận được thẻ:
+An online learning platform team receives the card:
 
-> “Người học muốn lọc khóa học tốt hơn.”
+> "Learners want better course filtering."
 
-Trong buổi quan sát, người học mới thường chọn nhầm khóa nâng cao vì không nhận ra điều kiện tiên quyết. Nhóm có Product Owner, Developers và người kiểm thử, nhưng hiện chưa có tiêu chí chấp nhận.
+During observation, new learners often enroll in advanced courses by mistake because they miss prerequisites. The team includes a Product Owner, Developers, and a tester, but has no acceptance criteria yet.
 
-### Yêu cầu
+### Tasks
 
-1. Viết lại **Card** để chỉ rõ vai trò, nhu cầu và giá trị.
-2. Nêu ít nhất **sáu câu hỏi Conversation**, trong đó có luồng chính, dữ liệu chưa rõ và ngoại lệ.
-3. Viết **ba acceptance criteria** có thể kiểm chứng.
-4. Viết một ví dụ **Given–When–Then** cho trường hợp có khóa phù hợp và một ví dụ cho trường hợp không có kết quả.
-5. Chỉ ra điều gì nên để ở một story khác và đâu là giả thuyết phải kiểm tra bằng phản hồi người học.
+1. Rewrite the **Card** to specify role, need, and value.
+2. List at least **six Conversation questions**, covering the main flow, unclear data, and exceptions.
+3. Write **three verifiable acceptance criteria**.
+4. Write one **Given–When–Then** example for matching courses and one for no matching results.
+5. Point out what belongs in a separate story and what remains a hypothesis to check with learner feedback.
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-**Card có thể là:**
+**A possible Card:**
 
-> **Là** người mới học lập trình, **tôi muốn** lọc khóa học theo trình độ và điều kiện đầu vào, **để** nhận biết những khóa có thể bắt đầu với kiến thức hiện tại.
+> **As a** programming beginner, **I want to** filter courses by skill level and entry prerequisites, **so that** I can identify courses I can start with my current knowledge.
 
-**Conversation có thể hỏi:**
+**Conversation might ask:**
 
-- Trình độ gồm những mức nào và ai chịu trách nhiệm chuẩn hóa?
-- Một khóa thiếu thông tin trình độ sẽ được hiển thị hoặc xử lý thế nào?
-- Người học có thể chọn nhiều mức một lúc không?
-- Bộ lọc áp dụng cùng với từ khóa tìm kiếm như thế nào?
-- Nếu không có khóa phù hợp, giao diện thông báo và gợi ý bước tiếp theo ra sao?
-- Khi chuyển trang hoặc quay lại kết quả, bộ lọc có cần giữ nguyên không?
-- Nhãn trình độ có đủ nghĩa với người mới không, hay cần mô tả điều kiện tiên quyết?
-- Người dùng bàn phím hoặc công nghệ hỗ trợ có thao tác được bộ lọc không?
+- What skill levels exist and who is responsible for standardizing them?
+- How is a course missing level metadata displayed or handled?
+- Can learners select multiple levels at once?
+- How do filters combine with search keywords?
+- When no courses match, what message and next steps does the UI offer?
+- When paging or returning to results, should filters remain selected?
+- Are level labels meaningful to beginners, or do they need prerequisite descriptions?
+- Can keyboard or assistive-tech users operate the filter controls?
 
-**Confirmation có thể gồm:**
+**Confirmation might include:**
 
-| Mã | Tiêu chí chấp nhận minh họa |
+| ID | Illustrative Acceptance Criterion |
 | --- | --- |
-| **AC-01** | Khi chọn mức “Cơ bản”, danh sách chỉ hiển thị các khóa được đánh dấu phù hợp mức đó theo quy tắc phân loại đã thống nhất |
-| **AC-02** | Khi không có khóa phù hợp, giao diện cho biết không có kết quả và cung cấp cách bỏ hoặc thay bộ lọc |
-| **AC-03** | Bộ lọc đã áp dụng được thể hiện rõ, có thể thay đổi hoặc xóa bằng thao tác trên các thiết bị và phương thức nhập liệu mục tiêu |
+| **AC-01** | When selecting "Beginner," results only show courses tagged for that level per agreed classification rules |
+| **AC-02** | When no courses match, the UI states no results were found and provides a way to clear or change filters |
+| **AC-03** | Active filters are clearly indicated and can be changed or cleared on target devices and input methods |
 
 ~~~gherkin
-Tính năng: Lọc khóa học theo trình độ
+Feature: Filter courses by skill level
 
-  Tình huống: Có khóa phù hợp mức cơ bản
-    Cho trước danh mục có khóa "Java nhập môn" thuộc mức Cơ bản
-    Và có khóa "Java nâng cao" thuộc mức Nâng cao
-    Khi người học chọn bộ lọc trình độ "Cơ bản"
-    Thì kết quả có khóa "Java nhập môn"
-    Và không có khóa "Java nâng cao"
+  Scenario: Courses match beginner level
+    Given the catalog contains "Intro to Java" at Beginner level
+    And contains "Advanced Java" at Advanced level
+    When the learner selects the "Beginner" level filter
+    Then results include "Intro to Java"
+    And exclude "Advanced Java"
 
-  Tình huống: Không có khóa phù hợp
-    Cho trước danh mục hiện không có khóa thuộc mức "Nâng cao"
-    Khi người học chọn bộ lọc trình độ "Nâng cao"
-    Thì hệ thống hiển thị trạng thái không có kết quả phù hợp
-    Và cung cấp cách bỏ hoặc thay đổi bộ lọc
+  Scenario: No matching courses
+    Given the catalog currently has no courses at "Advanced" level
+    When the learner selects the "Advanced" level filter
+    Then the system displays a no-matching-results state
+    And offers a way to clear or adjust the filter
 ~~~
 
-**Điều cần để sau hoặc tiếp tục xác minh:** Gợi ý khóa cá nhân hóa bằng AI, lưu nhiều bộ lọc yêu thích, khuyến nghị lộ trình học có thể là các ý tưởng riêng. Giả thuyết “lọc theo trình độ sẽ giúp người học chọn đúng khóa hơn” cần được kiểm tra qua usability testing, dữ liệu hành trình và phản hồi sử dụng; chỉ đáp ứng AC không tự chứng minh tác động dài hạn.
+**What to defer or keep validating:** AI-personalized course recommendations, saving multiple favorite filter presets, and learning-path suggestions can be separate ideas. The hypothesis "filtering by level helps learners pick the right course" must be checked via usability testing, journey data, and usage feedback; passing AC alone does not prove long-term impact.
 
-## 11. Danh sách kiểm tra trước khi đưa story vào thực hiện
+## 11. Pre-Implementation Checklist for a Story
 
-Hãy dùng các câu hỏi sau để đánh giá **mức sẵn sàng tương đối** của một story; đây là gợi ý cộng tác, **không phải Definition of Ready bắt buộc trong Scrum**:
+Use these questions to gauge a story's **relative readiness**; these are collaboration prompts, **not a mandatory Definition of Ready in Scrum**:
 
-1. **Card:** Vai trò hoặc người hưởng lợi và giá trị đã được mô tả đủ rõ chưa?
-2. **Conversation:** Những người cần thiết đã cùng thảo luận bối cảnh và luồng chính chưa?
-3. **Conversation:** Các giả định quan trọng có được ghi rõ thay vì ngầm cho là đúng không?
-4. **Conversation:** Nhóm đã trao đổi ngoại lệ, phân quyền, lỗi và trường hợp dữ liệu đáng chú ý chưa?
-5. **Phạm vi:** Story có đủ nhỏ để tạo một kết quả sử dụng được, hay cần chia thành các lát cắt?
-6. **Confirmation:** Có ví dụ hoặc tiêu chí đủ cụ thể để kiểm tra hành vi chính và rủi ro ưu tiên cao không?
-7. **Confirmation và DoD:** Cả yêu cầu đặc thù và tiêu chuẩn chất lượng chung đã được hiểu chưa?
-8. **Quyết định:** Ai có thẩm quyền trả lời các câu hỏi còn mở và ai chịu trách nhiệm ưu tiên backlog?
-9. **Phản hồi:** Sau khi giao, nhóm sẽ học gì từ người dùng và kiểm tra giá trị bằng cách nào?
+1. **Card:** Are the role/beneficiary and value described clearly enough?
+2. **Conversation:** Have the right people discussed context and main flow together?
+3. **Conversation:** Are key assumptions explicitly noted rather than silently taken as fact?
+4. **Conversation:** Has the team discussed exceptions, permissions, errors, and notable data cases?
+5. **Scope:** Is the story small enough to produce a usable outcome, or should it be split into slices?
+6. **Confirmation:** Are there examples or criteria concrete enough to verify core behavior and high-priority risks?
+7. **Confirmation and DoD:** Are both item-specific expectations and shared quality standards understood?
+8. **Decisions:** Is it clear who has authority to answer open questions and who owns backlog prioritization?
+9. **Feedback:** After delivery, what will the team learn from users and how will value be checked?
 
-**Ghi nhớ:** **Card** giữ câu chuyện ngắn gọn và hướng tới giá trị; **Conversation** tạo hiểu biết chung, khám phá lựa chọn và ngoại lệ; **Confirmation** biến sự hiểu biết đó thành các ví dụ có thể kiểm chứng. Ba chữ C hoạt động như một vòng trao đổi liên tục, giúp nhóm Agile xây đúng phần mềm, kiểm tra đúng hành vi và thích ứng khi có phản hồi mới.
+**Key takeaway:** **Card** keeps the story concise and value-focused; **Conversation** builds shared understanding and explores options and exceptions; **Confirmation** turns that understanding into verifiable examples. The Three Cs work as a continuous conversation loop, helping Agile teams build the right software, check the right behavior, and adapt when new feedback arrives.

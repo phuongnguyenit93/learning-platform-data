@@ -1,53 +1,53 @@
-# Biểu diễn và xử lý số nguyên vượt độ rộng máy
+# Representing and Processing Integers Beyond Machine Word Width
 
-Một kiểu số nguyên có **độ rộng cố định** (ví dụ Java int 32-bit hoặc long 64-bit) chỉ biểu diễn được các giá trị trong một miền hữu hạn. Trong khi đó, các bài toán số học có thể yêu cầu cộng hai số dài hàng nghìn chữ số, nhân những số vượt xa Long.MAX_VALUE, tính lũy thừa chính xác hoặc xử lý dữ liệu định danh gồm nhiều chữ số mà **không được mất một đơn vị nào**.
+A **fixed-width** integer type (such as Java's 32-bit `int` or 64-bit `long`) can only represent values in a finite range. Meanwhile, arithmetic problems often require adding thousand-digit integers, multiplying values far beyond `Long.MAX_VALUE`, computing exact powers, or handling long numeric identifiers **without losing a single digit**.
 
-Đó là lý do cần **số nguyên độ chính xác tùy ý (arbitrary-precision integer)**, thường gọi là **big integer**. Thay vì nhét cả số vào một từ máy, ta lưu nó bằng **nhiều chữ số hoặc nhiều khối (limbs)**, xử lý phép toán theo quy tắc nhớ khi cộng, mượn khi trừ và tích từng cặp khối khi nhân.
+That is why we need **arbitrary-precision integers**, commonly called **big integers**. Instead of squeezing the whole number into one machine word, we store it as **multiple digits or chunks (limbs)**, performing arithmetic via carry on addition, borrow on subtraction, and pairwise limb products on multiplication.
 
-Bài thuộc **Thuật toán số học**, tập trung vào:
+This lesson belongs to **Number-Theoretic Algorithms**, focusing on:
 
-- Khi nào số nguyên vượt miền int/long và vì sao overflow nguy hiểm.
-- Cách biểu diễn **dấu + độ lớn** theo những khối cơ số 10^9 đặt theo thứ tự **little-endian**.
-- Chuẩn hóa số 0, bỏ số 0 đầu, phân tích/định dạng chuỗi số thập phân.
-- So sánh trị tuyệt đối, cộng có nhớ, trừ có mượn, cộng/trừ số có dấu.
-- Nhân theo thuật toán **schoolbook O(nm)** và chia cho số nguyên dương nhỏ bằng phép chia dài.
-- Trường hợp phép chia/trả phần dư của số âm, modulo, ký hiệu cơ số, byte có dấu.
-- Sử dụng **java.math.BigInteger** trong Java 17+, phân biệt với BigDecimal, double và long.
-- Chứng minh tính đúng, phân tích độ phức tạp, ca biên, chương trình độc lập và chiến lược kiểm thử.
+- When integers exceed `int/long` bounds and why overflow is dangerous.
+- **Sign + magnitude** representation using base-`10^9` limbs in **little-endian** order.
+- Normalizing zero, stripping leading zeros, and parsing/formatting decimal strings.
+- Magnitude comparison, addition with carry, subtraction with borrow, and signed add/subtract.
+- **Schoolbook `O(nm)`** multiplication and long division by a small positive integer.
+- Division/remainder signs for negatives, modulo, base conversion, and signed bytes.
+- Using **`java.math.BigInteger`** in Java 17+, distinguishing it from `BigDecimal`, `double`, and `long`.
+- Correctness proofs, complexity analysis, edge cases, a standalone program, and testing strategies.
 
-**Thông điệp:** độ chính xác tùy ý không có nghĩa vô hạn tài nguyên. Số được tạo từ nhiều khối vẫn cần RAM, thời gian xử lý và kiểm soát thuật toán tương ứng với số khối.
+**Key message:** arbitrary precision does not mean infinite resources. Multi-limb integers still consume RAM, CPU time, and algorithmic overhead proportional to the number of limbs.
 
-## 1. Giới hạn của số nguyên có độ rộng cố định
+## 1. Limits of Fixed-Width Integers
 
-Trong Java:
+In Java:
 
-| Kiểu | Số bit | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type | Bits | Minimum value | Maximum value |
 | --- | ---: | ---: | ---: |
-| byte | 8 | −128 | 127 |
-| short | 16 | −32768 | 32767 |
-| int | 32 | −2147483648 | 2147483647 |
-| long | 64 | −9223372036854775808 | 9223372036854775807 |
+| `byte` | 8 | `−128` | `127` |
+| `short` | 16 | `−32768` | `32767` |
+| `int` | 32 | `−2147483648` | `2147483647` |
+| `long` | 64 | `−9223372036854775808` | `9223372036854775807` |
 
-Đây là **số nguyên có dấu** theo biểu diễn two's complement. Miền long không đối xứng: có một giá trị âm hơn về trị tuyệt đối so với giá trị dương lớn nhất.
+These are **signed integers** in two's complement. The `long` range is asymmetric: its most negative value has magnitude one larger than its maximum positive value.
 
-Ví dụ, số:
+For example, the number:
 
-**9223372036854775808 = Long.MAX_VALUE + 1**
+**`9223372036854775808 = Long.MAX_VALUE + 1`**
 
-không biểu diễn được bằng long.
+cannot be represented as a `long`.
 
-Nếu dùng phép cộng long thông thường:
+With ordinary `long` addition:
 
 ~~~java
 long x = Long.MAX_VALUE;
 long y = x + 1L;
 ~~~
 
-y sẽ **wrap around** thành Long.MIN_VALUE, không báo lỗi tự động. Các phép nhân cũng có thể wrap như vậy.
+`y` silently **wraps around** to `Long.MIN_VALUE` without throwing an error. Multiplication can wrap the same way.
 
-### BigInteger khắc phục gì?
+### What Does `BigInteger` Fix?
 
-Java **BigInteger** lưu độ lớn bằng nhiều word và lưu thêm dấu, nên có thể biểu diễn số lớn hơn long hàng tỷ lần, miễn còn tài nguyên.
+Java **`BigInteger`** stores magnitude across multiple machine words alongside a sign, allowing numbers billions of times larger than `long`, bounded by available memory/resources.
 
 ~~~java
 BigInteger x = new BigInteger("9223372036854775807");
@@ -55,18 +55,18 @@ BigInteger y = x.add(BigInteger.ONE);
 System.out.println(y); // 9223372036854775808
 ~~~
 
-### BigInteger không tự động làm long an toàn
+### `BigInteger` Does Not Automatically Make `long` Safe
 
-Nếu phép tính đã được thực hiện **bằng long và overflow trước khi chuyển kiểu**, BigInteger chỉ nhận kết quả long **đã sai**.
+If an operation already ran **in `long` and overflowed before conversion**, `BigInteger` receives an **already corrupted** `long`.
 
-Sai:
+Wrong:
 
 ~~~java
 long a = Long.MAX_VALUE;
 BigInteger wrong = BigInteger.valueOf(a + 1);
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 BigInteger correct =
@@ -74,125 +74,125 @@ BigInteger correct =
                   .add(BigInteger.ONE);
 ~~~
 
-Muốn tính chính xác, cần **chuyển sang BigInteger trước khi thực hiện phép toán** vượt miền máy.
+To stay exact, **convert to `BigInteger` before performing any operation** that could exceed machine bounds.
 
-## 2. Mất chính xác khác overflow
+## 2. Precision Loss vs. Overflow
 
-Một số được biểu diễn sai có thể do nhiều nguyên nhân:
+Wrong integer values arise from several distinct causes:
 
-1. **Overflow kiểu nguyên**: vượt miền int/long khi cộng/nhân/dịch bit.
-2. **Mất chính xác khi dùng floating point**: double không biểu diễn được mọi số nguyên lớn.
-3. **Parse sai**: đọc giá trị lớn vào Long.parseLong gây NumberFormatException.
-4. **Truyền dữ liệu bằng JSON/JavaScript Number**: một số nguyên có nhiều chữ số bị làm tròn trong quá trình trung gian.
-5. **Cắt bỏ số 0 đầu**: đôi khi đây là điều đúng cho giá trị số, nhưng là sai với mã định danh cần giữ định dạng.
+1. **Integer overflow**: exceeding `int/long` bounds during addition, multiplication, or bit shifts.
+2. **Floating-point precision loss**: `double` cannot represent every large integer exactly.
+3. **Parsing errors**: passing large values to `Long.parseLong` throws `NumberFormatException`.
+4. **JSON / JavaScript `Number` transport**: multi-digit integers get rounded silently in intermediate layers.
+5. **Stripping leading zeros**: valid for numeric values, wrong for formatted identifiers.
 
-### Giới hạn độ chính xác của double và JavaScript Number
+### Precision Limits of `double` and JavaScript `Number`
 
-double dùng 53 bit độ chính xác significand. Nó biểu diễn chính xác **mọi số nguyên trong khoảng −(2^53) đến 2^53**, nhưng không biểu diễn được tất cả các số nguyên ngoài khoảng đó.
+`double` has 53 bits of significand precision. It represents **every integer from `−(2^53)` to `2^53`** exactly, yet loses integers outside that interval.
 
-Ví dụ:
+For example:
 
-**9007199254740993 = 2^53+1**
+**`9007199254740993 = 2^53+1`**
 
-không thể được lưu chính xác dưới dạng JavaScript Number thông thường.
+cannot be stored accurately as a standard JavaScript `Number`.
 
-Nếu dữ liệu là số nguyên toán học, JavaScript dùng **BigInt** hoặc truyền giá trị dưới dạng **chuỗi thập phân** và xử lý bằng thư viện phù hợp. Đừng cho một hệ thống trung gian chuyển thành double rồi mong khôi phục đủ các chữ số.
+For mathematical integers, JavaScript uses **`BigInt`** or passes values as **decimal strings** handled by a big-integer library. Never let an intermediate pipeline convert large integers to `double` and expect exact digits back.
 
-### Giá trị số khác định danh
+### Numeric Values vs. Identifiers
 
-Giá trị số "000123" và "123" đều bằng 123. Nhưng mã tài khoản hoặc mã giao dịch có thể quy định phải giữ đủ ký tự "000123".
+Numerically, `"000123"` and `"123"` both equal `123`. Yet an account number or transaction ID may require preserving `"000123"`.
 
-**BigInteger lưu giá trị, không lưu định dạng gốc.** Nếu cần bảo toàn số 0 đầu hay dấu cộng ban đầu, hãy lưu một **String riêng**.
+**`BigInteger` stores numeric value, not original formatting.** If leading zeros or a leading `+` sign matter, keep a separate **`String`**.
 
-## 3. Mô hình biểu diễn bằng dấu và độ lớn
+## 3. Sign–Magnitude Representation Model
 
-Ta cần hai thành phần:
+We need two components:
 
-- **sign**: −1 cho số âm, 0 cho số 0, +1 cho số dương.
-- **magnitude**: một dãy các khối không âm biểu diễn trị tuyệt đối.
+- **`sign`**: `−1` for negative, `0` for zero, `+1` for positive.
+- **`magnitude`**: a sequence of nonnegative chunks representing the absolute value.
 
-Chọn cơ số nội bộ:
+Choose an internal base:
 
-**BASE = 10^9 = 1_000_000_000**.
+**`BASE = 10^9 = 1_000_000_000`**.
 
-Mỗi khối (limb) có giá trị từ **0 đến BASE−1**.
+Each chunk (limb) lies in **`0` to `BASE−1`**.
 
-Dùng mảng **little-endian**, nghĩa là **khối có trọng số thấp nhất nằm ở chỉ số 0**:
+Using a **little-endian** array means **the least significant limb sits at index `0`**:
 
-**|x| = limb[0] + limb[1]·BASE + limb[2]·BASE² + ...**.
+**`|x| = limb[0] + limb[1]·BASE + limb[2]·BASE² + ...`**.
 
-Ví dụ:
+Example:
 
 ~~~text
 x = 1234567890123456789012345678901234567890
 
-Nhom tu phai sang trai (moi nhom 9 chu so):
+Group from right to left (9 digits per group):
 1234 | 567890123 | 456789012 | 345678901 | 234567890
 
-limbs little-endian:
+little-endian limbs:
 [234567890, 345678901, 456789012, 567890123, 1234]
 ~~~
 
-Số 0 sẽ có:
+Zero is represented by:
 
-**sign=0**, **limbs=[]**.
+**`sign=0`**, **`limbs=[]`**.
 
-Đây là biểu diễn **duy nhất, chuẩn hóa** của 0 trong chương trình.
+This is the **unique, canonical** representation of `0` in the program.
 
-### Vì sao đặt khối thấp trước?
+### Why Place the Lowest Limb First?
 
-Cộng/trừ/nhân kiểu giấy bút xử lý từ hàng đơn vị lên các hàng cao. Little-endian giúp:
+Paper-and-pencil addition, subtraction, and multiplication proceed from ones upward to higher digits. Little-endian order lets us:
 
-- Bắt đầu từ chỉ số 0.
-- Truyền carry/borrow sang chỉ số i+1.
-- Không phải dịch cả mảng khi có nhớ.
-- Nhân schoolbook dễ cập nhật vị trí i+j.
+- Start at index `0`.
+- Propagate carry/borrow to index `i+1`.
+- Avoid shifting the entire array when a carry extends the length.
+- Update position `i+j` directly in schoolbook multiplication.
 
-Khi in ra thập phân, ta đi từ **limb cao nhất xuống thấp nhất** và bổ sung số 0 đầu cho từng khối sau khối cao nhất.
+When formatting back to decimal, walk from the **highest limb down to the lowest** and zero-pad every limb after the leading one.
 
-## 4. Chọn cơ số 10, 10^9 hay 2^32?
+## 4. Choosing Base `10`, `10^9`, or `2^32`?
 
-### Một chữ số thập phân trên mỗi phần tử
+### One Decimal Digit per Element
 
-Cách dễ hiểu nhất là mỗi phần tử chứa 0..9. Ví dụ 12345 lưu [5,4,3,2,1]. Dễ tính bằng tay nhưng cần nhiều phần tử và nhiều vòng lặp.
+Storing `0..9` per element (e.g., `12345` as `[5,4,3,2,1]`) is easy to trace by hand, yet requires many array elements and loop iterations.
 
-### Một khối cơ số 10^9
+### Base-`10^9` Limbs
 
-Mỗi int chứa tối đa chín chữ số, giúp giảm số phần tử khoảng 9 lần so với một chữ số mỗi phần tử.
+Each `int` packs up to nine decimal digits, cutting array length roughly 9× compared to single digits.
 
-Với hai limb <10^9, tích của chúng <10^18, vừa trong **long có dấu**. Điều này tạo ra một miền an toàn để nhân hai khối sau khi ép sang long.
+For two limbs `<10^9`, their product is `<10^18`, fitting comfortably inside **signed `long`**. This gives an overflow-safe zone for multiplying two limbs once cast to `long`.
 
-Trong code:
+In code:
 
 ~~~java
 long product = (long) a[i] * b[j];
 ~~~
 
-Điều kiện quan trọng là phải **ép sang long trước phép nhân**. Nếu viết a[i]*b[j] với cả hai đều int, phép nhân sẽ xảy ra ở int và overflow trước khi gán cho long.
+Crucially, you must **cast to `long` before multiplying**. Writing `a[i]*b[j]` with two `int`s multiplies in `int` and overflows before widening to `long`.
 
-### Cơ số 2^32 hoặc 2^64
+### Base `2^32` or `2^64`
 
-Một thư viện BigInteger tối ưu thường dùng các word theo cơ số lũy thừa của 2, thuận tiện cho thao tác bit, nhân word và xử lý byte.
+High-performance `BigInteger` libraries use power-of-2 word bases for fast bit shifts, word multiplication, and byte serialization.
 
-Nhưng khi xử lý unsigned word bằng kiểu primitive có dấu, cần chú ý phép dịch, carry và biểu diễn; cơ số 2^32 không có cùng cận tích đơn giản nếu tất cả trung gian đều là long có dấu.
+However, handling unsigned words in signed primitive types requires careful masking, shifts, and carry logic; base `2^32` lacks the simple signed-`long` product margin for accumulated terms.
 
-Bài chọn **10^9** để minh họa và để chuyển đổi thập phân thuận tiện, không khẳng định đây là cơ số tối ưu của mọi thư viện.
+This lesson picks **`10^9`** for clarity and clean decimal conversion, without claiming it is the fastest base for every library.
 
-## 5. Bất biến biểu diễn và chuẩn hóa
+## 5. Representation Invariants and Normalization
 
-Một số BigDec hợp lệ cần thỏa:
+A valid `BigDec` satisfies:
 
-1. Mọi limb nằm trong **[0,BASE−1]**.
-2. Không có limb cao nhất bằng 0 nếu magnitude không rỗng.
-3. Nếu magnitude rỗng thì sign=0.
-4. Nếu magnitude không rỗng thì sign chỉ có thể −1 hoặc +1.
-5. Không có hai biểu diễn khác nhau cho cùng giá trị 0 (ví dụ +0, −0, [0,0]).
+1. Every limb lies in **`[0,BASE−1]`**.
+2. No trailing zero limb (highest-order limb is nonzero) when magnitude is non-empty.
+3. If magnitude is empty, `sign=0`.
+4. If magnitude is non-empty, `sign` is only `−1` or `+1`.
+5. No duplicate representations for zero (such as `+0`, `−0`, `[0,0]`).
 
-### Trim số 0 ở phía cao
+### Trimming Leading High-Order Zeros
 
-Sau phép trừ hoặc nhân, mảng kết quả có thể có limb 0 ở cuối. Ví dụ [5,0,0] vẫn chỉ biểu diễn 5.
+After subtraction or multiplication, the array may have zero limbs at the high end. For instance, `[5,0,0]` still represents `5`.
 
-Ta giảm độ dài hiệu dụng:
+Shrink the effective length:
 
 ~~~java
 int used = digits.length;
@@ -202,144 +202,144 @@ while (used > 0 && digits[used - 1] == 0) {
 digits = Arrays.copyOf(digits, used);
 ~~~
 
-Nếu used=0, dấu phải đổi thành 0.
+If `used=0`, `sign` must become `0`.
 
-### Vì sao chuẩn hóa có ích?
+### Why Normalization Helps
 
-- So sánh hai độ lớn có thể bắt đầu từ **số limb**.
-- In ra chuỗi không sinh số 0 đầu không cần thiết.
-- Kiểm tra zero đơn giản.
-- Trừ hai số bằng nhau trả đúng một zero chuẩn.
-- Các phép toán không cần xử lý âm 0 như một trường hợp riêng.
+- Magnitude comparison can start immediately from **limb count**.
+- String output never emits spurious leading zeros.
+- Zero checks are trivial.
+- Subtracting two equal numbers yields canonical zero.
+- Operations never need special cases for `-0`.
 
-Việc chuẩn hóa là một **invariant của kiểu dữ liệu**, không chỉ công đoạn làm đẹp output.
+Normalization is a **data-type invariant**, not merely output formatting.
 
-## 6. Parse chuỗi thập phân rất dài
+## 6. Parsing Very Long Decimal Strings
 
-Với chuỗi số s, ta cần đọc mà **không dùng Long.parseLong cho toàn chuỗi**.
+Given string `s`, we must parse it **without passing the entire string to `Long.parseLong`**.
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra s không rỗng và khác null.
-2. Đọc dấu '-' hoặc '+' ở đầu nếu có.
-3. Kiểm tra các ký tự còn lại đều là chữ số ASCII '0'..'9'.
-4. Bỏ các số 0 đầu về mặt **giá trị**.
-5. Nếu không còn chữ số nào, trả zero chuẩn.
-6. Từ phải sang trái, cắt mỗi nhóm tối đa **9 chữ số**.
-7. Phân tích từng nhóm nhỏ bằng Integer.parseInt, an toàn vì nhóm <10^9.
-8. Đặt các nhóm vào mảng little-endian.
+1. Verify `s` is non-null and non-empty.
+2. Read an optional leading `'-'` or `'+'`.
+3. Verify all remaining characters are ASCII digits `'0'..'9'`.
+4. Skip leading `'0'` digits semantically.
+5. If no digits remain, return canonical zero.
+6. Working right to left, slice chunks of at most **9 digits**.
+7. Parse each small chunk safely with `Integer.parseInt` (always `<10^9`).
+8. Place chunks into the little-endian limb array.
 
-Ví dụ:
+Example:
 
 ~~~text
 input = -0001234567890123
 
-Bo dau tru va so 0 dau:
+Strip sign and leading zeros:
 1234567890123
 
-Nhom 9 chu so tu phai:
+9-digit groups from right:
 1234 | 567890123
 
 sign  = -1
 limbs = [567890123, 1234]
 ~~~
 
-### Không tự trim khoảng trắng nếu API không cho phép
+### Do Not Silently Trim Whitespace Unless Specified
 
-Chương trình từ chối chuỗi chứa khoảng trắng, dấu phẩy, dấu gạch dưới hoặc chữ cái. Đây là hợp đồng parse **chuỗi thập phân thuần**.
+The program rejects strings with spaces, commas, underscores, or letters. This is a strict **pure decimal string** parsing contract.
 
-Nếu input có dấu phân cách hàng nghìn hoặc định dạng locale, cần xử lý chúng ở một lớp riêng trước khi gọi parse, không âm thầm chấp nhận mọi ký tự.
+If inputs include thousands separators or locale formatting, strip them in a separate preprocessing layer rather than quietly accepting arbitrary characters.
 
-### Độ phức tạp parse
+### Parse Complexity
 
-Với D chữ số thập phân, mỗi ký tự được kiểm tra một lần và các nhóm có kích thước ≤9 được đọc một lần:
+For `D` decimal digits, each character is checked once and each `≤9`-digit chunk is parsed once:
 
-**O(D) thời gian**, khoảng **O(D/9) limb**.
+**`O(D)` time**, producing **`O(D/9)` limbs**.
 
-## 7. Chuyển từ mảng limb thành chuỗi
+## 7. Converting a Limb Array to a String
 
-Để xuất số:
+To format the number:
 
-1. Nếu sign=0, trả **"0"**.
-2. Nếu sign<0, thêm dấu '-'.
-3. In limb cao nhất như số thập phân bình thường, không thêm số 0 đầu.
-4. Với mỗi limb còn lại theo thứ tự giảm dần, in **đúng 9 chữ số**, bổ sung '0' phía trước nếu cần.
+1. If `sign=0`, return **`"0"`**.
+2. If `sign<0`, append `'-'`.
+3. Print the highest limb as a regular decimal integer with no leading zeros.
+4. For each remaining limb in descending order, print **exactly 9 digits**, padding with leading `'0'`s as needed.
 
-Ví dụ:
+Example:
 
 ~~~text
 limbs = [5, 3, 12]
 BASE  = 10^9
 
-Khối cao nhất: "12"
-Khối tiếp:      "000000003"
-Khối thấp nhất: "000000005"
+Highest limb: "12"
+Next limb:    "000000003"
+Lowest limb:  "000000005"
 
 Output:
 12000000003000000005
 ~~~
 
-Nếu không bổ sung 0 đủ 9 chữ số, cùng một mảng có thể in ra sai độ lớn. Ví dụ limb [5,3] đại diện cho:
+Without 9-digit zero-padding, the same array would print the wrong magnitude. For example, limbs `[5,3]` represent:
 
-**3·10^9+5=3000000005**, không phải "35".
+**`3·10^9+5=3000000005`**, not `"35"`.
 
-Định dạng output có độ phức tạp **O(D)** theo số chữ số in.
+Formatting runs in **`O(D)`** time in the number of output digits.
 
-## 8. So sánh trị tuyệt đối và số có dấu
+## 8. Comparing Magnitudes and Signed Integers
 
-Giả sử hai độ lớn A và B đều chuẩn hóa.
+Assume two magnitudes `A` and `B` are normalized.
 
-Để so sánh |A| và |B|:
+To compare `|A|` and `|B|`:
 
-1. Nếu số limb khác nhau, số có **nhiều limb hơn** có độ lớn lớn hơn.
-2. Nếu cùng số limb, so từ **limb cao nhất** xuống thấp nhất.
-3. Ở limb đầu tiên khác nhau, giá trị limb lớn hơn quyết định độ lớn.
-4. Nếu mọi limb bằng nhau, hai độ lớn bằng nhau.
+1. If limb counts differ, the number with **more limbs** has greater magnitude.
+2. If limb counts match, compare from the **highest limb** downward.
+3. At the first differing limb, the larger limb wins.
+4. If all limbs match, the magnitudes are equal.
 
-Với số có dấu:
+For signed numbers:
 
-- Số âm luôn nhỏ hơn 0 và số dương.
-- 0 nhỏ hơn số dương, lớn hơn số âm.
-- Hai số dương: dùng compareMagnitude.
-- Hai số âm: **đảo chiều** kết quả compareMagnitude.
+- Negatives are always smaller than `0` and positives.
+- `0` is smaller than positives and larger than negatives.
+- Two positives: use `compareMagnitude`.
+- Two negatives: **invert** the result of `compareMagnitude`.
 
-Ví dụ:
+Examples:
 
 ~~~text
 Compare(+123, +45) -> +1
 Compare(-123, -45) -> -1
-Compare(-0, 0)    ->  0  (zero chuan)
+Compare(-0, 0)    ->  0  (canonical zero)
 ~~~
 
-So sánh cần **O(max(L_A,L_B))** trong trường hợp xấu, với L là số limb.
+Comparison runs in **`O(max(L_A,L_B))`** worst-case time, where `L` is limb count.
 
-### equals và hashCode
+### `equals` and `hashCode`
 
-Nếu tự xây một kiểu số bất biến dùng làm key trong HashMap/HashSet, nên triển khai **equals() và hashCode()** dựa trên dấu và mảng limb đã chuẩn hóa. Không thể dùng toán tử **==** để so nội dung hai object Java.
+When building an immutable numeric type used as keys in `HashMap/HashSet`, implement **`equals()` and `hashCode()`** based on normalized `sign` and `limbs`. Never use **`==`** to compare the values of two Java objects.
 
-Trong code Java, mảng limb được sao chép khi tạo object, trường dữ liệu là final và không bị chỉnh sửa bên ngoài; vì thế kiểu số được trình bày là **immutable**.
+In the Java code, the limb array is copied on construction, fields are `final`, and no external mutation is exposed; hence the type is **immutable**.
 
-## 9. Cộng độ lớn: carry theo từng khối
+## 9. Adding Magnitudes: Per-Limb Carry
 
-Cho hai độ lớn A,B không âm với các limb little-endian.
+Given two nonnegative magnitudes `A,B` with little-endian limbs:
 
-Ở vị trí i, tính:
+At position `i`, compute:
 
-**sum = a[i] + b[i] + carry**,
+**`sum = a[i] + b[i] + carry`**,
 
-với limb không tồn tại được xem là 0.
+treating out-of-bounds limbs as `0`.
 
-Sau đó:
+Then:
 
-**result[i] = sum mod BASE**.
+**`result[i] = sum mod BASE`**.
 
-**carry = floor(sum/BASE)**.
+**`carry = floor(sum/BASE)`**.
 
-Cuối cùng, nếu carry>0, thêm limb mới.
+Finally, if `carry>0`, append a new limb.
 
-### Ví dụ
+### Example
 
-Dùng BASE=100 để dễ nhìn (khác BASE=10^9 trong code), hai số:
+Using `BASE=100` for readability (instead of `BASE=10^9` in code):
 
 ~~~text
 A = 9999  -> limbs [99,99]
@@ -347,44 +347,44 @@ B = 1     -> limbs [1]
 
 i=0: 99+1 = 100 -> digit 0, carry 1
 i=1: 99+0+1 =100 -> digit 0, carry 1
-Cuoi: carry 1
+End: carry 1
 
 result limbs [0,0,1]
 result = 10000
 ~~~
 
-### Cận trung gian
+### Intermediate Bounds
 
-Vì mỗi limb ≤BASE−1 và carry≤1:
+Since every limb is `≤BASE−1` and `carry≤1`:
 
-**sum≤2·BASE−1**.
+**`sum≤2·BASE−1`**.
 
-Với BASE=10^9, sum<2·10^9, vừa trong long; bản demo dùng long để nhất quán và tránh bẫy toán tử int.
+With `BASE=10^9`, `sum<2·10^9`, fitting easily in `long` (and `int`); the demo uses `long` for consistency and to avoid `int` arithmetic pitfalls.
 
-Độ phức tạp cộng: **O(max(L_A,L_B))**.
+Addition complexity: **`O(max(L_A,L_B))`**.
 
-## 10. Trừ độ lớn: borrow theo từng khối
+## 10. Subtracting Magnitudes: Per-Limb Borrow
 
-Giả sử đã xác định **A≥B≥0**.
+Assume **`A≥B≥0`** has already been established.
 
-Tại vị trí i:
+At position `i`:
 
-**difference = a[i] − b[i] − borrow**.
+**`difference = a[i] − b[i] − borrow`**.
 
-Nếu difference<0:
+If `difference<0`:
 
-- Cộng BASE vào difference.
-- Đặt borrow=1.
+- Add `BASE` to `difference`.
+- Set `borrow=1`.
 
-Nếu difference≥0:
+If `difference≥0`:
 
-- borrow=0.
+- `borrow=0`.
 
-Lưu difference vào result[i].
+Store `difference` in `result[i]`.
 
-### Ví dụ
+### Example
 
-Với BASE=100:
+With `BASE=100`:
 
 ~~~text
 A = 10000 -> limbs [0,0,1]
@@ -398,23 +398,23 @@ result [99,99,0], trim -> [99,99]
 result = 9999
 ~~~
 
-Hàm trừ độ lớn chỉ được gọi khi **A≥B**. Nếu gọi ngược, borrow cuối có thể không bằng 0 và kết quả không hợp lệ. Với hai số có dấu, trước tiên cần dùng phép so trị tuyệt đối để xác định hướng trừ.
+Magnitude subtraction must only be called when **`A≥B`**. Calling it reversed leaves a nonzero final borrow and garbage output. For signed numbers, always compare magnitudes first to pick the subtraction direction.
 
-Độ phức tạp trừ: **O(L_A)** khi A≥B.
+Subtraction complexity: **`O(L_A)`** when `A≥B`.
 
-## 11. Cộng và trừ hai số có dấu
+## 11. Signed Addition and Subtraction
 
-Cho A=s_A·|A| và B=s_B·|B|.
+Let `A=s_A·|A|` and `B=s_B·|B|`.
 
-### Cộng
+### Addition
 
-- Nếu A=0, trả B.
-- Nếu B=0, trả A.
-- Nếu hai dấu bằng nhau, **cộng trị tuyệt đối** rồi giữ dấu chung.
-- Nếu khác dấu, **trừ trị tuyệt đối nhỏ khỏi lớn** và lấy dấu của số có trị tuyệt đối lớn hơn.
-- Nếu hai trị tuyệt đối bằng nhau và dấu trái nhau, kết quả là zero chuẩn.
+- If `A=0`, return `B`.
+- If `B=0`, return `A`.
+- If signs match, **add magnitudes** and keep the common sign.
+- If signs differ, **subtract the smaller magnitude from the larger** and take the sign of the larger magnitude.
+- If magnitudes are equal and signs differ, return canonical zero.
 
-Ví dụ:
+Examples:
 
 ~~~text
 (+700) + (+80) = +780
@@ -424,63 +424,63 @@ Ví dụ:
 (+700) + (-700) = 0
 ~~~
 
-### Trừ
+### Subtraction
 
-**A−B=A+(-B)**.
+**`A−B=A+(-B)`**.
 
-Để triển khai, viết negate() thay đổi dấu (trừ zero) rồi dùng phép add đã chứng minh đúng.
+Implement `negate()` flipping the sign (except zero), then reuse the proven `add` logic.
 
-### Các trường hợp cần thử
+### Cases to Test
 
-- A+B với A,B rất lớn.
-- A+(-A)=0, không tạo âm 0.
-- A−A=0.
-- A−B khi B>A.
-- A+B khi A âm, B dương và |A|<|B|.
-- A+B khi A âm, B dương và |A|>|B|.
+- `A+B` with huge `A,B`.
+- `A+(-A)=0`, never producing `-0`.
+- `A−A=0`.
+- `A−B` when `B>A`.
+- `A+B` when `A` is negative, `B` is positive, and `|A|<|B|`.
+- `A+B` when `A` is negative, `B` is positive, and `|A|>|B|`.
 
-Không được xử lý cộng trừ có dấu bằng cách chỉ cộng/trừ mảng limb mà bỏ qua dấu.
+Never implement signed add/subtract by operating solely on limb arrays while ignoring signs.
 
-## 12. Nhân schoolbook trên các khối
+## 12. Schoolbook Multiplication on Limbs
 
-Với:
+With:
 
-**A=Σ a[i]·BASE^i**, **B=Σ b[j]·BASE^j**,
+**`A=Σ a[i]·BASE^i`**, **`B=Σ b[j]·BASE^j`**,
 
-ta có:
+we have:
 
-**A·B=ΣᵢΣⱼ a[i]·b[j]·BASE^(i+j)**.
+**`A·B=ΣᵢΣⱼ a[i]·b[j]·BASE^(i+j)`**.
 
-Do đó tích của hai limb i,j đóng góp vào vị trí **i+j** của mảng kết quả.
+Thus the product of limbs `i` and `j` contributes to position **`i+j`** in the output array.
 
-Quy trình:
+Procedure:
 
-1. Tạo mảng result có **L_A+L_B** limb bằng 0.
-2. Với mỗi limb a[i], nhân lần lượt với mọi limb b[j].
-3. Tại vị trí i+j, cộng tích đó với giá trị result đã có và carry.
-4. Lưu **cur mod BASE** tại result[i+j], carry=cur/BASE.
-5. Sau vòng j, truyền carry sang vị trí i+L_B, có thể lan tiếp nếu cần.
-6. Chuẩn hóa số 0 cao và gắn dấu s_A·s_B.
+1. Allocate `result` of **`L_A+L_B`** zeroed limbs.
+2. For each `a[i]`, multiply by each `b[j]`.
+3. At `i+j`, sum that product, the existing `result[i+j]`, and `carry`.
+4. Store **`cur mod BASE`** into `result[i+j]`, `carry=cur/BASE`.
+5. After the `j` loop, propagate `carry` into `i+L_B` (continuing if needed).
+6. Trim high zeros and attach sign `s_A·s_B`.
 
-### Cận an toàn trên long
+### Safety Bound in `long`
 
-Trong vòng nhân, mỗi thành phần thỏa:
+Inside the inner loop:
 
-- 0≤result[i+j]≤BASE−1.
-- 0≤a[i],b[j]≤BASE−1.
-- 0≤carry≤BASE−1.
+- `0≤result[i+j]≤BASE−1`.
+- `0≤a[i],b[j]≤BASE−1`.
+- `0≤carry≤BASE−1`.
 
-Vì vậy:
+Hence:
 
-**cur≤(BASE−1)²+(BASE−1)+(BASE−1)=BASE²−1**.
+**`cur≤(BASE−1)²+(BASE−1)+(BASE−1)=BASE²−1`**.
 
-Với BASE=10^9:
+With `BASE=10^9`:
 
-**cur≤10^18−1 < Long.MAX_VALUE**.
+**`cur≤10^18−1 < Long.MAX_VALUE`**.
 
-Như vậy phép nhân và cộng trong **long** an toàn khi dùng đúng cận. Nếu chuyển BASE lên 10^10 mà vẫn dùng long có dấu, chứng minh này không còn đúng.
+Thus `long` multiplication and accumulation remain safe under these exact bounds. Raising `BASE` to `10^10` in signed `long` would invalidate this proof.
 
-### Ví dụ nhân số âm
+### Negative Multiplication Examples
 
 ~~~text
 (-123) * 45 = -5535
@@ -488,88 +488,88 @@ Như vậy phép nhân và cộng trong **long** an toàn khi dùng đúng cận
 0 * 12345678901234567890 = 0
 ~~~
 
-Dấu được quyết định **sau khi tính tích trị tuyệt đối**. Không phải nhân từng limb âm; các limb luôn không âm.
+The sign is applied **after multiplying magnitudes**. Individual limbs are never negative.
 
-### Độ phức tạp
+### Complexity
 
-Nếu A có L_A limb và B có L_B limb, thuật toán schoolbook cần:
+If `A` has `L_A` limbs and `B` has `L_B` limbs, schoolbook multiplication performs:
 
-**O(L_A·L_B)** phép nhân limb.
+**`O(L_A·L_B)`** limb multiplications.
 
-Với hai số có cùng L limb: **O(L²)**.
+For two `L`-limb numbers: **`O(L²)`**.
 
-Các thư viện big integer hiệu năng cao có thể dùng Karatsuba, Toom–Cook hoặc FFT/NTT khi số đủ lớn, nhưng **schoolbook** đơn giản, dễ xác minh và phù hợp để học nguyên lý.
+High-performance big-integer libraries switch to Karatsuba, Toom–Cook, or FFT/NTT for large sizes, whereas **schoolbook** is simple, easy to verify, and great for learning the fundamentals.
 
-## 13. Chia dài cho số nguyên dương nhỏ
+## 13. Long Division by a Small Positive Integer
 
-Phép chia **số lớn cho số nguyên dương nhỏ** là bước quan trọng để tính thương và phần dư hoặc chuyển đổi cơ số.
+Dividing **a big integer by a small positive integer** is essential for computing quotients, remainders, and base conversions.
 
-Giả sử số bị chia A có limbs little-endian và số chia d>0 nằm trong int. Ta duyệt **từ limb cao nhất xuống thấp nhất**, giữ phần dư rem của phần đã xử lý:
+Given dividend `A` with little-endian limbs and positive `int` divisor `d>0`, iterate **from highest limb down to lowest**, carrying remainder `rem`:
 
-**cur = rem·BASE + a[i]**.
+**`cur = rem·BASE + a[i]`**.
 
-Sau đó:
+Then:
 
-**quotient[i] = floor(cur/d)**.
+**`quotient[i] = floor(cur/d)`**.
 
-**rem = cur mod d**.
+**`rem = cur mod d`**.
 
-Bất biến: sau khi đã xử lý prefix ở những khối cao, phần giá trị prefix bằng:
+Invariant: after processing the high-limb prefix, the prefix value equals:
 
-**d·prefixQuotient + rem**, với 0≤rem<d.
+**`d·prefixQuotient + rem`**, with `0≤rem<d`.
 
-### Vì sao cur vừa long?
+### Why Does `cur` Fit in `long`?
 
-Với d là int dương:
+For positive `int` `d`:
 
-**0≤rem<d≤2^31−1** và **a[i]<BASE**.
+**`0≤rem<d≤2^31−1`** and **`a[i]<BASE`**.
 
-Do đó:
+Therefore:
 
-**cur<d·BASE≤(2^31−1)·10^9 < Long.MAX_VALUE**.
+**`cur<d·BASE≤(2^31−1)·10^9 < Long.MAX_VALUE`**.
 
-Phép tính trong long an toàn với BASE=10^9.
+`long` arithmetic is completely safe for `BASE=10^9`.
 
-### Vì sao quotient limb nhỏ hơn BASE?
+### Why Is Each Quotient Limb `< BASE`?
 
-Từ cur<d·BASE, suy ra:
+From `cur<d·BASE`, it follows that:
 
-**floor(cur/d)<BASE**.
+**`floor(cur/d)<BASE`**.
 
-Vậy quotient[i] vẫn là một limb hợp lệ.
+So `quotient[i]` is always a valid limb.
 
-### Quy tắc dấu của thương và phần dư
+### Sign Rules for Quotient and Remainder
 
-Bài dùng quy tắc **chia nguyên cắt về 0**, tương thích với Java BigInteger.divideAndRemainder cho số chia dương:
+This lesson uses **truncation-toward-zero division**, matching Java's `BigInteger.divideAndRemainder` for positive divisors:
 
-- quotient có dấu của số bị chia (nếu khác 0).
-- remainder có dấu của số bị chia (nếu khác 0).
-- **A=d·quotient+remainder**.
-- **|remainder|<d**.
+- `quotient` takes the dividend's sign (if nonzero).
+- `remainder` takes the dividend's sign (if nonzero).
+- **`A=d·quotient+remainder`**.
+- **`|remainder|<d`**.
 
-Ví dụ:
+Example:
 
 ~~~text
 -100 / 7 -> quotient = -14, remainder = -2
 -100 = 7*(-14) + (-2)
 ~~~
 
-Đây **không phải** phép modulo chuẩn luôn trả dư không âm. Với modulo d>0, phần dư chuẩn của -100 là 5; với phép chia remainder như trên là -2.
+This is **not** canonical nonnegative modulo. Modulo `d>0`, the canonical remainder of `-100` is `5`, whereas truncation remainder is `-2`.
 
-Nếu bài yêu cầu **mod không âm**, ta có thể chuẩn hóa remainder bằng công thức toán học phù hợp.
+If **nonnegative `mod`** is required, normalize the remainder using the standard modulo rule.
 
-## 14. So sánh một ví dụ nhiều chữ số
+## 14. Multi-Digit Worked Example Comparison
 
-Cho:
+Let:
 
 ~~~text
 A = 1234567890123456789012345678901234567890
 B = 987654321098765432109876543210
 ~~~
 
-Hai số đều vượt giới hạn long rất xa.
+Both far exceed `long`.
 
-Kết quả:
+Results:
 
 ~~~text
 A+B =
@@ -591,7 +591,7 @@ A/97 remainder =
 28
 ~~~
 
-Thử phép chia ngược dấu:
+Testing negative division:
 
 ~~~text
 (-A)/97 quotient =
@@ -601,31 +601,31 @@ Thử phép chia ngược dấu:
 -28
 ~~~
 
-Kiểm chứng độc lập:
+Independent verification:
 
-**A = 97·quotient + 28**.
+**`A = 97·quotient + 28`**.
 
-Với -A:
+For `-A`:
 
-**-A = 97·(−quotient) − 28**.
+**`-A = 97·(−quotient) − 28`**.
 
-### Vì sao ví dụ này có ích?
+### Why Is This Example Helpful?
 
-Các kết quả gồm:
+These outputs exercise:
 
-- Cộng tạo nhớ qua nhiều khối.
-- Trừ với nhiều lần mượn.
-- Nhân tích hai số khác độ dài.
-- Thương và phần dư có dấu theo quy tắc Java.
-- Nhiều chữ số vượt giới hạn của int, long và double chính xác.
+- Multi-limb carry propagation in addition.
+- Multi-limb borrow in subtraction.
+- Multiplication of operands of different lengths.
+- Signed quotient and remainder following Java semantics.
+- Digit counts far beyond `int`, `long`, and exact `double`.
 
-Nên sử dụng **BigInteger** làm oracle độc lập cho cách cài mảng limb, thay vì tự kiểm chứng bằng chính thuật toán mảng limb đó.
+Use **`BigInteger`** as an independent oracle for custom limb arrays rather than testing limb code only against itself.
 
-## 15. BigInteger trong Java 17+
+## 15. `BigInteger` in Java 17+
 
-Lớp **java.math.BigInteger** đã triển khai số nguyên độ chính xác tùy ý và nhiều thuật toán số học được tối ưu. Hầu hết bài thực tế trên Java nên dùng thư viện thay vì tự viết big integer, trừ khi đề yêu cầu cài đặt cơ chế hoặc ngôn ngữ bị hạn chế.
+**`java.math.BigInteger`** provides arbitrary-precision integers and well-optimized arithmetic. Most real Java applications should use the standard library rather than rolling custom big integers, unless implementing the internals is the task itself or a language lacks them.
 
-### Tạo từ chuỗi và giá trị nguyên
+### Constructing from Strings and Primitives
 
 ~~~java
 BigInteger a =
@@ -633,89 +633,89 @@ BigInteger a =
 BigInteger b = BigInteger.valueOf(97L);
 ~~~
 
-Không cần nối qua Long.parseLong. Nếu string vượt miền long, **new BigInteger(String)** vẫn đọc được.
+Do not route through `Long.parseLong`. When a string exceeds `long`, **`new BigInteger(String)`** parses it directly.
 
-Các phương thức phổ biến:
+Common methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| add(b) | Cộng |
-| subtract(b) | Trừ |
-| multiply(b) | Nhân |
-| divide(b) | Chia lấy thương cắt về 0 |
-| remainder(b) | Phần dư theo phép chia có dấu |
-| divideAndRemainder(b) | Cả thương và dư |
-| mod(m) | Phần dư không âm, yêu cầu m>0 |
-| gcd(b) | Ước chung lớn nhất không âm |
-| pow(int n) | Lũy thừa nguyên, n không âm và kiểu int |
-| modPow(e,m) | Lũy thừa modulo |
-| modInverse(m) | Nghịch đảo modulo khi tồn tại |
-| shiftLeft(k), shiftRight(k) | Dịch bit theo số học BigInteger |
-| bitLength() | Độ dài bit của biểu diễn tối thiểu theo hợp đồng API |
-| toString(radix) | Xuất cơ số 2..36 |
-| compareTo(b), equals(b) | So thứ tự hoặc bằng nhau theo giá trị |
+| `add(b)` | Addition |
+| `subtract(b)` | Subtraction |
+| `multiply(b)` | Multiplication |
+| `divide(b)` | Quotient truncated toward `0` |
+| `remainder(b)` | Signed remainder |
+| `divideAndRemainder(b)` | Both quotient and remainder |
+| `mod(m)` | Nonnegative remainder, requires `m>0` |
+| `gcd(b)` | Nonnegative greatest common divisor |
+| `pow(int n)` | Exact power, nonnegative `int` `n` |
+| `modPow(e,m)` | Modular exponentiation |
+| `modInverse(m)` | Modular inverse when it exists |
+| `shiftLeft(k), shiftRight(k)` | Bit shifts in `BigInteger` semantics |
+| `bitLength()` | Bit length of minimal representation per API contract |
+| `toString(radix)` | Format in base `2..36` |
+| `compareTo(b), equals(b)` | Value ordering or equality |
 
-### BigInteger bất biến
+### `BigInteger` Is Immutable
 
-BigInteger là **immutable**:
+`BigInteger` is **immutable**:
 
 ~~~java
 BigInteger x = BigInteger.TEN;
-x.add(BigInteger.ONE);      // X van la 10.
-x = x.add(BigInteger.ONE);  // X moi thanh 11.
+x.add(BigInteger.ONE);      // x is still 10.
+x = x.add(BigInteger.ONE);  // x becomes 11.
 ~~~
 
-Các method tạo **kết quả mới**, không sửa object hiện tại.
+Methods return **new objects** without mutating the receiver.
 
-**Không dùng == để so giá trị BigInteger.** Dùng equals hoặc compareTo:
+**Never use `==` to compare `BigInteger` values.** Use `equals` or `compareTo`:
 
 ~~~java
 if (x.equals(y)) { /* equal values */ }
 if (x.compareTo(y) > 0) { /* x greater */ }
 ~~~
 
-### Những phép tính dễ bị giới hạn bởi API
+### Common API Traps
 
-- BigInteger.pow nhận **int exponent**, không nhận số mũ BigInteger tùy ý.
-- BigInteger.modPow nhận BigInteger exponent/modulus nhưng phải thỏa điều kiện API tương ứng.
-- BigInteger.intValue() và longValue() có thể **cắt bỏ bit cao** nếu kết quả không vừa primitive.
-- Dùng **intValueExact()** hoặc **longValueExact()** nếu muốn ném lỗi khi mất thông tin.
+- `BigInteger.pow` takes an **`int` exponent**, not an arbitrary `BigInteger`.
+- `BigInteger.modPow` takes `BigInteger` exponent and modulus subject to API preconditions.
+- `BigInteger.intValue()` and `longValue()` silently **drop high bits** if the value does not fit.
+- Use **`intValueExact()`** or **`longValueExact()`** to throw on truncation.
 
-## 16. Phân biệt BigInteger và BigDecimal
+## 16. Distinguishing `BigInteger` and `BigDecimal`
 
-**BigInteger** biểu diễn **số nguyên**, không lưu phần thập phân.
+**`BigInteger`** represents **integers** with no fractional part.
 
-**BigDecimal** biểu diễn số thập phân chính xác với **unscaled value** và **scale**, phù hợp khi cần giữ số chữ số thập phân theo hợp đồng, ví dụ tiền tệ.
+**`BigDecimal`** represents exact decimal numbers via an **unscaled value** and **scale**, ideal when preserving exact decimal places (such as currency).
 
-Ví dụ:
+Examples:
 
 ~~~text
 BigInteger("10000000000000000000")
--> So nguyen 10^19.
+-> Integer 10^19.
 
 BigDecimal("123.4500")
--> Gia tri so thap phan, co scale=4.
+-> Decimal value with scale=4.
 ~~~
 
-Không dùng BigInteger cho số tiền có phần xu nếu không tự biểu diễn bằng số **đơn vị nhỏ nhất** (ví dụ đồng xu) và quản lý scale bên ngoài.
+Do not use `BigInteger` for fractional currency amounts unless explicitly storing **smallest integer units** (e.g., cents) and managing scale externally.
 
-Không dùng double làm nguồn dữ liệu cho BigDecimal nếu mục tiêu là bảo toàn một chuỗi thập phân cụ thể. Nên dùng:
+Never pass `double` to `BigDecimal` if preserving an exact decimal literal is the goal. Use:
 
 ~~~java
 new BigDecimal("0.1")
 ~~~
 
-thay vì cố suy ra chính xác giá trị thập phân gốc từ kết quả một phép floating-point đã làm tròn.
+instead of trying to recover an exact decimal from a rounded floating-point value.
 
-### Phép chia không tròn của BigInteger
+### Non-Fractional Division in `BigInteger`
 
-**BigInteger.divide()** thực hiện chia nguyên lấy thương, không trả kết quả phân số. Nếu cần giá trị hữu tỉ chính xác như 1/3, dùng cặp **tử số/mẫu số BigInteger** đã rút gọn.
+**`BigInteger.divide()`** performs integer division, not fractional division. If exact rational values like `1/3` are required, store a reduced **`BigInteger` numerator/denominator** pair.
 
-Nếu chỉ cần decimal có giới hạn chữ số, dùng BigDecimal.divide với scale và RoundingMode phù hợp, không mặc định phép chia nào cũng có biểu diễn thập phân hữu hạn.
+If bounded-precision decimals are needed, use `BigDecimal.divide` with an explicit scale and `RoundingMode`, never assuming every quotient has a finite decimal expansion.
 
-## 17. Cơ số 2,16,36 và chuyển đổi qua chuỗi
+## 17. Bases 2, 16, 36 and String Conversions
 
-Một số nguyên là **giá trị**, có thể có nhiều biểu diễn:
+An integer is an abstract **value** with many string representations:
 
 ~~~text
 Decimal: 255
@@ -723,7 +723,7 @@ Binary : 11111111
 Hex    : ff
 ~~~
 
-BigInteger hỗ trợ:
+`BigInteger` supports:
 
 ~~~java
 BigInteger x = new BigInteger("FF", 16); // 255
@@ -731,80 +731,80 @@ String binary = x.toString(2);          // "11111111"
 String hex = x.toString(16);            // "ff"
 ~~~
 
-Lớp BigDec trong bài chỉ nhận chuỗi thập phân vì ưu tiên minh họa xử lý base 10^9. Nếu cần parse hexadecimal hoặc binary bằng tay, có thể xử lý từng chữ số:
+The `BigDec` class in this lesson accepts only decimal strings to keep focus on base-`10^9` limbs. To parse hex or binary manually, accumulate digit by digit:
 
-**value = value·radix + digit**.
+**`value = value·radix + digit`**.
 
-Để xuất cơ số radix, có thể chia dài lặp lại cho radix và lấy các phần dư theo thứ tự ngược.
+To format in any `radix`, repeatedly divide by `radix` and collect remainders in reverse.
 
-### Decimal digits và bit length
+### Decimal Digits and Bit Length
 
-Một số nguyên có D chữ số thập phân thường cần xấp xỉ:
+An integer with `D` decimal digits typically requires roughly:
 
-**D·log₂(10) ≈ 3.322D bit**.
+**`D·log₂(10) ≈ 3.322D` bits**.
 
-Ví dụ A có 40 chữ số thập phân, bit length chính xác là **130**.
+For instance, `A` has `40` decimal digits and exact `bitLength` **`130`**.
 
-Số 2^128 có **129 bit** trong biểu diễn dương vì có một bit 1 ở vị trí chỉ số 128, rồi 128 bit 0.
+`2^128` has **`129` bits** in its positive representation: one `1` bit at index `128` followed by `128` zero bits.
 
 ### Endianness
 
-Trong mã BigDec, little-endian là **thứ tự limb trong mảng Java**, không phải endianness của CPU hoặc thứ tự byte truyền qua mạng.
+In `BigDec`, little-endian refers to **limb order in the Java array**, not CPU endianness or network byte order.
 
-Nếu serialize sang byte, phải quyết định rõ **thứ tự byte**, dấu, độ rộng và padding. Không nên trộn lẫn mảng limb nội bộ với giao thức truyền dữ liệu mà không có quy định.
+When serializing to bytes, explicitly specify **byte order**, sign encoding, width, and padding. Never mix internal limb arrays into wire protocols without a formal specification.
 
-## 18. Byte, dấu và biểu diễn two's complement
+## 18. Bytes, Sign, and Two's Complement Representation
 
-Java BigInteger lưu và xuất byte theo hợp đồng API:
+Java `BigInteger` reads and emits bytes per its API contract:
 
-**toByteArray() trả biểu diễn two's-complement, big-endian** có độ dài cần thiết.
+**`toByteArray()` returns a big-endian, two's-complement representation** of minimal length.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Số dương mà bit cao nhất của byte đầu tiên là 1 có thể cần **một byte 0 ở đầu** để tránh bị hiểu là số âm.
-2. Số âm sử dụng two's complement, không phải một byte dấu riêng và các byte độ lớn không âm.
+1. A positive number whose top bit of the first byte is `1` gets **a leading `0` byte** so it is not read as negative.
+2. Negative numbers use two's complement, not a separate sign byte plus unsigned magnitude bytes.
 
-Để đọc một byte[] thành **số dương theo unsigned magnitude**, Java có constructor:
+To parse a `byte[]` as a **positive unsigned magnitude**, Java provides:
 
 ~~~java
 BigInteger positive = new BigInteger(1, bytes);
 ~~~
 
-Còn:
+Whereas:
 
 ~~~java
 BigInteger signed = new BigInteger(bytes);
 ~~~
 
-diễn giải các byte theo two's complement có dấu.
+interprets the bytes as signed two's complement.
 
-### Vì sao quan trọng?
+### Why This Matters
 
-Một hash, ID nhị phân, khóa công khai hay giá trị từ giao thức mạng có thể được biểu diễn dưới dạng byte[] không dấu. Nếu đưa các byte đó trực tiếp vào new BigInteger(bytes), kết quả có thể bị diễn giải thành số **âm**.
+A hash, binary ID, public key, or network field is often an unsigned `byte[]`. Passing those bytes directly to `new BigInteger(bytes)` can silently turn them into **negative** integers.
 
-Với dữ liệu cần giữ nguyên số byte hoặc số 0 đầu, **BigInteger.toByteArray() không bảo đảm giữ đúng số byte ban đầu**. Muốn encode theo độ rộng cố định, phải padding hoặc cắt byte dấu có kiểm tra, không tự giả định round-trip byte-for-byte.
+When fixed byte counts or leading zero bytes matter, **`BigInteger.toByteArray()` does not preserve the original byte count**. Fixed-width encoding requires explicit zero-padding or checked stripping of leading sign bytes.
 
-### Lưu ý về mật mã
+### Note on Cryptography
 
-BigInteger là một công cụ số học, không phải bằng chứng rằng mọi thuật toán dựa trên nó đều an toàn. Một triển khai ký số, mã hóa hoặc xử lý khóa còn cần thuật toán và thư viện mật mã chuẩn, random phù hợp và kiểm soát side channel.
+`BigInteger` is an arithmetic building block, not a guarantee that algorithms built on it are cryptographically secure. Digital signatures, encryption, and key handling require vetted cryptographic algorithms/libraries, secure RNGs, and side-channel protections.
 
-Không tự viết mật mã bằng cộng/trừ/nhân BigInteger rồi coi là an toàn chỉ vì có số rất lớn.
+Never roll custom cryptography with `BigInteger` arithmetic and assume it is secure simply because the numbers are huge.
 
-## 19. Java 17+ hoàn chỉnh: tự biểu diễn và đối chiếu BigInteger
+## 19. Complete Java 17+: Custom Representation vs. `BigInteger`
 
-Chương trình dưới đây dùng **BigDec** là một kiểu số nguyên có dấu và trị tuyệt đối biểu diễn bằng **int[] limbs little-endian, BASE=10^9**.
+The program below defines **`BigDec`** as a signed integer type whose magnitude is stored in **`int[] limbs` (little-endian, `BASE=10^9`)**.
 
-Nó triển khai:
+It implements:
 
-- **parse** và **toString** cho chuỗi thập phân dài, dấu +/- và số 0 đầu.
-- **compareTo**, **equals**, **hashCode**, **negate**.
-- **add** và **subtract**, xử lý dấu, carry, borrow.
-- **multiply** theo schoolbook O(nm).
-- **divideByPositiveInt** trả thương và phần dư có dấu theo kiểu chia cắt về 0.
-- Ví dụ dữ liệu dài, chuẩn hóa âm 0, cộng/nhân số âm.
-- Các phép toán BigInteger: cộng vượt long, lũy thừa 2^100, modPow, gcd, remainder/mod, bitLength, đổi cơ số và byte sign round-trip.
+- **`parse`** and **`toString`** for long decimal strings, `+/-` signs, and leading zeros.
+- **`compareTo`**, **`equals`**, **`hashCode`**, **`negate`**.
+- **`add`** and **`subtract`**, handling signs, carries, and borrows.
+- **`multiply`** via `O(nm)` schoolbook multiplication.
+- **`divideByPositiveInt`** returning quotient and signed remainder (truncated toward `0`).
+- Long-input examples, `-0` normalization, negative addition/multiplication.
+- `BigInteger` showcases: addition beyond `long`, `2^100`, `modPow`, `gcd`, `remainder/mod`, `bitLength`, radix conversion, and byte-sign round-trip.
 
-**Tệp:** HugeIntegerRepresentationDemo.java
+**File:** `HugeIntegerRepresentationDemo.java`
 
 ~~~java
 import java.math.BigInteger;
@@ -1168,14 +1168,14 @@ public class HugeIntegerRepresentationDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 HugeIntegerRepresentationDemo.java
 java HugeIntegerRepresentationDemo
 ~~~
 
-**Đầu ra chính xác của ví dụ:**
+**Exact program output:**
 
 ~~~text
 a: 1234567890123456789012345678901234567890
@@ -1202,86 +1202,86 @@ uint64 max hex: ffffffffffffffff
 byte sign round-trip: true
 ~~~
 
-### Những chi tiết quan trọng trong mã
+### Important Code Details
 
-**BigDec bất biến:** các trường là final, constructor sao chép mảng. Không có hàm cho phép caller sửa mảng sau khi tạo số, nên phép cộng và nhân không làm thay đổi các toán hạng.
+**Immutable `BigDec`:** fields are `final`, and the constructor copies the array. Callers cannot mutate the array afterward, so addition and multiplication never alter operands.
 
-**ZERO:** chỉ có một biểu diễn zero chuẩn trong mỗi kết quả; parse("-000") trả ZERO, negate(ZERO) vẫn là ZERO.
+**`ZERO`:** there is only one canonical zero in every result; `parse("-000")` returns `ZERO`, and `negate(ZERO)` stays `ZERO`.
 
-**add/subtract:** xử lý dấu riêng; subtract gọi add với negate, giảm logic trùng lặp.
+**`add/subtract`:** handles signs explicitly; `subtract` delegates to `add` with `negate`, eliminating duplicate logic.
 
-**multiply:** mỗi phép nhân limb được ép long trước; giá trị trung gian nhỏ hơn BASE² và trong giới hạn long.
+**`multiply`:** each limb multiplication casts to `long` first; intermediate values stay below `BASE²` and inside `long`.
 
-**divideByPositiveInt:** đi từ limb cao xuống thấp, dùng rem long, trả remainder có dấu tương thích BigInteger.divideAndRemainder.
+**`divideByPositiveInt`:** scans from highest limb down to lowest using `long` `rem`, returning a signed remainder matching `BigInteger.divideAndRemainder`.
 
-**toString:** limb cao nhất không padding, các limb còn lại phải có đủ 9 chữ số.
+**`toString`:** the highest limb is unpadded, while every lower limb is padded to exactly 9 digits.
 
-**check:** ba phép toán lớn và phép chia được so với BigInteger ngay trong main. Đây là kiểm tra minh họa, không thay thế property-based testing trên nhiều đầu vào.
+**`check`:** compares the three big operations and division against `BigInteger` in `main`. This is a smoke check in the demo, not a replacement for property-based testing across many inputs.
 
-**Object equality:** BigDec triển khai equals và hashCode nên có thể dùng theo giá trị trong collection, không cần dựa vào object identity.
+**Object equality:** `BigDec` implements `equals` and `hashCode`, enabling value-based storage in collections without relying on object identity.
 
-### Phạm vi của demo
+### Demo Scope
 
-Chương trình **chưa triển khai chia một số BigDec cho một BigDec bất kỳ**. Nó chỉ chia cho **một số nguyên int dương**. Nếu bài yêu cầu chia cho số lớn, dùng BigInteger hoặc triển khai một thuật toán long division tổng quát có chuẩn hóa.
+The program **does not implement dividing a `BigDec` by an arbitrary `BigDec`**. It only divides by **a positive `int`**. When full big-integer division is needed, use `BigInteger` or implement normalized long division.
 
-Chương trình cũng chưa triển khai Karatsuba/FFT, biểu diễn binary packed hay các thao tác bit tổng quát. Đây là ví dụ dễ kiểm tra để hiểu **nền tảng biểu diễn nhiều khối và số học có dấu**.
+The program also omits Karatsuba/FFT, binary-packed representations, and general bit operations. It is an inspectable example designed to teach **multi-limb representation and signed arithmetic**.
 
-## 20. Độ phức tạp khi số có nhiều chữ số
+## 20. Complexity for Multi-Digit Numbers
 
-Gọi L_A và L_B là số limb của hai số, BASE=10^9.
+Let `L_A` and `L_B` be the limb counts of the two numbers, with `BASE=10^9`.
 
-| Phép toán | Thời gian của bản schoolbook | Bộ nhớ kết quả/phụ |
+| Operation | Schoolbook time | Output / auxiliary space |
 | --- | --- | --- |
-| Parse D chữ số thập phân | O(D) | O(ceil(D/9)) |
-| Xuất chuỗi D chữ số | O(D) | O(D) ký tự đầu ra |
-| So sánh | O(max(L_A,L_B)) trường hợp xấu | O(1) phụ |
-| Cộng | O(max(L_A,L_B)) | O(max(L_A,L_B)) |
-| Trừ | O(L_A) sau khi biết |A|≥|B| | O(L_A) |
-| Nhân | O(L_A·L_B) | O(L_A+L_B) |
-| Chia cho int dương | O(L_A) | O(L_A) |
-| GCD, chia hai số lớn | Phụ thuộc thuật toán | Phụ thuộc kích thước/triển khai |
+| Parse `D` decimal digits | `O(D)` | `O(ceil(D/9))` |
+| Format `D` digits | `O(D)` | `O(D)` output characters |
+| Comparison | `O(max(L_A,L_B))` worst case | `O(1)` auxiliary |
+| Addition | `O(max(L_A,L_B))` | `O(max(L_A,L_B))` |
+| Subtraction | `O(L_A)` once `\|A\|≥\|B\|` | `O(L_A)` |
+| Multiplication | `O(L_A·L_B)` | `O(L_A+L_B)` |
+| Division by positive `int` | `O(L_A)` | `O(L_A)` |
+| GCD, dividing two big integers | Algorithm-dependent | Size/implementation-dependent |
 
-### Phân biệt word operations và bit complexity
+### Word Operations vs. Bit Complexity
 
-Trong bảng, mỗi phép cộng/nhân limb được coi như O(1) trên kiểu long an toàn. Đây là mô hình **word-RAM** cho số khối kích thước cố định.
+In the table, each limb addition/multiplication is treated as `O(1)` in safe `long`. This is the **word-RAM** model for fixed-width limbs.
 
-Khi phân tích tối ưu thuật toán số lớn rất dài, phải xét chi phí nhân, chia và truy cập bộ nhớ chi tiết hơn; không nên tuyên bố BigInteger có cộng/nhân O(1).
+When optimizing algorithms for giant integers, analyze multiplication, division, and memory access costs more finely; never claim `BigInteger` addition or multiplication is `O(1)`.
 
-### Vì sao nhân schoolbook có bộ nhớ O(L_A+L_B)?
+### Why Does Schoolbook Multiplication Use `O(L_A+L_B)` Space?
 
-Mảng chứa tích của hai số có tối đa L_A+L_B limb (tích của số có L_A và L_B limb không vượt BASE^(L_A+L_B) về độ lớn). Vòng lặp chỉ dùng một số biến carry và cur.
+The product array has at most `L_A+L_B` limbs (the product of `L_A`-limb and `L_B`-limb numbers never reaches `BASE^(L_A+L_B)`). The loop uses only a few scalar `carry` and `cur` variables.
 
-### Những thuật toán nhân nhanh hơn
+### Faster Multiplication Algorithms
 
-Karatsuba giảm độ phức tạp từ O(L²) xuống khoảng **O(L^1.585)** cho số cân đối đủ lớn. Toom–Cook và các phương pháp dùng biến đổi (FFT/NTT hoặc thuật toán nhân số lớn khác) có thể nhanh hơn nữa ở kích thước rất lớn.
+Karatsuba lowers complexity from `O(L²)` to roughly **`O(L^1.585)`** for balanced large inputs. Toom–Cook and transform-based methods (FFT/NTT or other big-integer multipliers) scale even better at massive sizes.
 
-Ngưỡng chuyển thuật toán tùy môi trường, kích thước operand, memory và thư viện. Không nên tự dự đoán ngưỡng cụ thể của mọi phiên bản JDK.
+Crossover thresholds depend on runtime, operand size, memory, and library internals. Do not hardcode assumptions about exact JDK thresholds across versions.
 
-## 21. Chia cho số lớn, Euclid và lũy thừa lớn
+## 21. Big-Integer Division, Euclid, and Large Powers
 
-### Chia hai số rất lớn
+### Dividing Two Very Large Integers
 
-Chia BigDec cho một BigDec bất kỳ đòi:
+Dividing `BigDec` by an arbitrary `BigDec` requires:
 
-- So sánh độ lớn.
-- Tìm thương từng chữ số/limb hoặc dùng phép ước lượng.
-- Trừ bội phù hợp của số chia.
-- Quản lý borrow, chuẩn hóa và dấu.
-- Đảm bảo **A=B·Q+R** và quy ước về |R|<|B|.
+- Magnitude comparison.
+- Quotient digit/limb estimation.
+- Subtracting appropriate multiples of the divisor.
+- Borrow management, normalization, and sign handling.
+- Enforcing **`A=B·Q+R`** and `|R|<|B|`.
 
-Một thuật toán chia dài tổng quát thường phức tạp hơn cộng/trừ/nhân schoolbook; nên học rõ quy tắc dấu và chuẩn hóa trước khi cài.
+General long division is substantially trickier than schoolbook add/subtract/multiply; study sign and normalization rules carefully before implementing it.
 
-Java BigInteger cung cấp **divide, remainder, divideAndRemainder** đã kiểm thử tốt. Khi không bắt buộc tự triển khai, đây là lựa chọn an toàn hơn.
+Java `BigInteger` supplies battle-tested **`divide`, `remainder`, and `divideAndRemainder`**. Prefer them unless custom implementation is required.
 
-### Euclid trên BigInteger
+### Euclid on `BigInteger`
 
-Ước chung lớn nhất có thể tính với:
+Greatest common divisor is computed via:
 
-**gcd(a,b)=gcd(b,a mod b)**,
+**`gcd(a,b)=gcd(b,a mod b)`**,
 
-lặp đến khi b=0.
+repeating until `b=0`.
 
-Ví dụ:
+Example:
 
 ~~~text
 gcd(48,18)
@@ -1291,31 +1291,31 @@ gcd(48,18)
 = 6
 ~~~
 
-BigInteger.gcd() trả gcd không âm và hỗ trợ các số vượt long.
+`BigInteger.gcd()` returns the nonnegative GCD and handles inputs well beyond `long`.
 
-### Lũy thừa nhanh và modulo
+### Fast Exponentiation and Modulo
 
-Đối với a^n chính xác, BigInteger.pow(int) có thể dùng khi n là int không âm.
+For exact `a^n`, `BigInteger.pow(int)` works when `n` is a nonnegative `int`.
 
-Đối với a^n mod m, **BigInteger.modPow(exponent,modulus)** tính phần dư mà không phải tạo số a^n khổng lồ.
+For `a^n mod m`, **`BigInteger.modPow(exponent,modulus)`** computes the remainder without building the giant integer `a^n`.
 
-Ví dụ:
+Example:
 
-**2^1000 mod 1000000007 = 688423210**.
+**`2^1000 mod 1000000007 = 688423210`**.
 
-Khi số mũ là BigInteger cực lớn, modPow tiện hơn phép nâng lũy thừa nguyên toàn phần.
+When the exponent itself is a giant `BigInteger`, `modPow` avoids constructing full integer powers.
 
-### Số mũ âm
+### Negative Exponents
 
-Nếu tính a^(-n) như số hữu tỉ, kết quả thường không phải số nguyên. Với modulo dương, số mũ âm chỉ có ý nghĩa khi a có nghịch đảo modular. Không tự ý biến số mũ âm thành số dương mà bỏ điều kiện tồn tại nghịch đảo.
+Computing `a^(-n)` as a rational number rarely yields an integer. Under a positive modulus, negative exponents are defined only when `a` has a modular inverse. Never flip a negative exponent to positive while omitting the inverse existence check.
 
-## 22. Lưu trữ, truyền dữ liệu và rủi ro làm tròn
+## 22. Storage, Transport, and Rounding Hazards
 
-### Chuỗi thập phân là định dạng trao đổi phổ biến
+### Decimal Strings as a Safe Interchange Format
 
-Khi hai hệ thống dùng kiểu số khác nhau, truyền số nguyên rất lớn dưới dạng **String thập phân** giúp tránh việc một bên parse sang float/double và làm tròn.
+When two systems use different numeric types, sending large integers as **decimal `String`s** prevents an intermediary from parsing them as `float/double` and rounding.
 
-Ví dụ trong một JSON API:
+Example JSON payload:
 
 ~~~json
 {
@@ -1323,7 +1323,7 @@ Ví dụ trong một JSON API:
 }
 ~~~
 
-Với hệ thống trung gian không hỗ trợ arbitrary-precision integer nguyên gốc, đây là lựa chọn an toàn hơn so với:
+When consumers may lack native arbitrary-precision integer support, this is far safer than:
 
 ~~~json
 {
@@ -1331,204 +1331,204 @@ Với hệ thống trung gian không hỗ trợ arbitrary-precision integer nguy
 }
 ~~~
 
-trong trường hợp consumer có thể đọc JSON number thành IEEE-754 double.
+where a consumer might decode JSON numbers into IEEE-754 `double`.
 
-### Tách value và formatting
+### Separating Value from Formatting
 
-Nếu người dùng nhập "+0000123", kiểu BigInteger hoặc BigDec sẽ chuẩn hóa thành **123**. Nếu dữ liệu thực ra là mã định danh mà số 0 đầu có ý nghĩa, phải giữ cả **rawText**.
+If a user enters `"+0000123"`, `BigInteger` or `BigDec` normalizes it to **`123`**. If the input is an identifier whose leading zeros carry meaning, store **`rawText`** alongside it.
 
-### Serialization của số âm
+### Serializing Negative Values
 
-Nếu truyền byte:
+If transmitting bytes:
 
-- Định nghĩa rõ signed/unsigned.
-- Định nghĩa rõ big-endian/little-endian.
-- Xác định số byte cố định hay biến độ dài.
-- Kiểm tra dấu, byte 0 đầu và canonical encoding.
+- Specify signed vs. unsigned.
+- Specify big-endian vs. little-endian.
+- Specify fixed width vs. variable length.
+- Verify signs, leading zero bytes, and canonical encoding.
 
-Nếu gửi chuỗi thập phân:
+If transmitting decimal strings:
 
-- Quy định có cho phép dấu '+' không.
-- Quy định số 0 đầu.
-- Quy định số âm 0 có được chuẩn hóa không.
-- Chặn đầu vào quá lớn nếu cần bảo vệ tài nguyên.
+- Specify whether `'+'` is allowed.
+- Specify leading-zero handling.
+- Specify `-0` normalization.
+- Cap maximum input size to protect resources.
 
-### Giới hạn tài nguyên
+### Resource Limits
 
-Một đầu vào 100 triệu chữ số có thể làm tiêu tốn RAM và CPU đáng kể, ngay cả khi thư viện có thể biểu diễn về mặt lý thuyết. Hệ thống thực tế nên đặt giới hạn độ dài đầu vào, kích thước output và thời gian tính phù hợp với yêu cầu dịch vụ.
+A 100-million-digit input can consume massive RAM and CPU, even if the type theoretically supports arbitrary precision. Production systems should enforce input length, output size, and execution time limits aligned with service SLAs.
 
-## 23. Những lỗi phổ biến khi xử lý số nguyên rất lớn
+## 23. Common Pitfalls with Huge Integers
 
-1. **Đọc một số lớn bằng Long.parseLong** dù dữ liệu vượt long.
-2. **Cộng/nhân long trước rồi mới chuyển sang BigInteger**, nên đã overflow.
-3. **Dùng double cho số nguyên cần chính xác**, đánh mất bit thấp.
-4. **Coi JSON number luôn được giữ nguyên từng chữ số** ở mọi ngôn ngữ consumer.
-5. **Không phân biệt giá trị số với mã định danh có số 0 đầu**.
-6. **Lưu limb theo little-endian nhưng in trực tiếp từ chỉ số 0**, đảo thứ tự khối.
-7. **Không padding đủ 9 chữ số cho những limb thấp khi toString**, mất độ lớn.
-8. **Cho phép limb≥BASE hoặc limb âm**, phá bất biến.
-9. **Không trim limb 0 cao nhất**, tạo nhiều biểu diễn cho cùng số.
-10. **Không chuẩn hóa -0 thành 0**, làm compare/equals sai.
-11. **Không kiểm tra ký tự parse**, vô tình nhận chữ hoặc khoảng trắng.
-12. **Dùng Integer.parseInt cho toàn bộ số lớn**, vượt phạm vi int.
-13. **Nhân hai int rồi mới gán vào long**, overflow trước ép kiểu.
-14. **Không truyền carry cuối khi cộng**, mất một limb.
-15. **Không truyền borrow đúng khi trừ**, sai hàng cao.
-16. **Gọi trừ trị tuyệt đối khi |A|<|B|**, kết quả không hợp lệ.
-17. **Quên đổi dấu khi cộng hai số trái dấu và |B|>|A|**, trả kết quả sai dấu.
-18. **Quên xử lý A+(-A)=0**, để lại âm 0.
-19. **Đặt tích limb tại i+j+1 thay vì i+j**, nhân sai trọng số.
-20. **Không cộng giá trị out[i+j] hiện có khi nhân**, làm mất đóng góp từ cặp khác.
-21. **Quên lan carry sau vòng j**, mất phần cao của tích.
-22. **Chia theo limb thấp tới cao**, sai phương pháp chia dài.
-23. **Dùng int cho rem·BASE trong phép chia**, overflow.
-24. **Quên điều kiện divisor>0 trong hàm chia cho int**, sai hợp đồng.
-25. **Coi BigInteger.remainder và BigInteger.mod là cùng quy ước trên số âm**, trả dư sai.
-26. **Dùng == để so hai BigInteger object**, so identity thay vì giá trị.
-27. **Gọi add/multiply BigInteger nhưng bỏ kết quả**, quên immutable.
-28. **Dùng longValue() khi số không vừa long nhưng không kiểm tra**, mất bit.
-29. **Nhầm BigInteger với BigDecimal khi có phần thập phân**, làm mất scale.
-30. **Dùng BigInteger.toByteArray như chuỗi byte unsigned không dấu**, sai sign bit.
-31. **Mất một byte 0 đầu khi round-trip BigInteger**, dù giao thức yêu cầu fixed width.
-32. **Cho rằng BigInteger không thể hết RAM**, bỏ qua giới hạn tài nguyên.
-33. **Cho rằng phép nhân big integer luôn O(L)**, quên schoolbook O(L²).
-34. **Tự viết thuật toán nhân/chi cho dữ liệu sản xuất mà không kiểm thử độc lập**, rủi ro carry/borrow và ca biên.
-35. **Không kiểm tra input null, rỗng hoặc chỉ có dấu**, gây lỗi khó hiểu.
-36. **Không dùng bất biến A=B·Q+R để kiểm tra phép chia**, dễ bỏ sót lỗi remainder.
-37. **Dùng Math.abs(Long.MIN_VALUE)** mà không hiểu phép lấy trị tuyệt đối overflow trên long.
-38. **Đếm byte theo số ký tự thập phân**, nhầm độ dài chuỗi với độ dài biểu diễn nhị phân.
+1. **Parsing a huge number with `Long.parseLong`** when input can exceed `long`.
+2. **Adding/multiplying in `long` before converting to `BigInteger`**, losing data to overflow.
+3. **Using `double` for exact integers**, dropping low bits.
+4. **Assuming JSON numbers preserve every digit** across all consumer languages.
+5. **Conflating numeric values with zero-padded identifiers**.
+6. **Storing limbs little-endian yet printing from index `0`**, reversing digit chunks.
+7. **Forgetting to zero-pad lower limbs to 9 digits in `toString`**, corrupting magnitude.
+8. **Allowing `limb≥BASE` or negative limbs**, breaking representation invariants.
+9. **Not trimming high-order zero limbs**, creating duplicate representations.
+10. **Not normalizing `-0` to `0`**, breaking `compareTo/equals`.
+11. **Skipping character validation in `parse`**, accepting spaces or letters.
+12. **Calling `Integer.parseInt` on the entire large number**, overflowing `int`.
+13. **Multiplying two `int`s before assigning to `long`**, overflowing before widening.
+14. **Dropping the final `carry` in addition**, losing the top limb.
+15. **Propagating `borrow` incorrectly in subtraction**, corrupting high digits.
+16. **Calling magnitude subtraction when `|A|<|B|`**, producing invalid output.
+17. **Forgetting to flip the sign when adding opposite-sign numbers with `|B|>|A|`**, returning the wrong sign.
+18. **Not handling `A+(-A)=0`**, leaving `-0`.
+19. **Placing limb products at `i+j+1` instead of `i+j`**, shifting scale.
+20. **Overwriting `out[i+j]` instead of adding to it during multiplication**, dropping prior partial products.
+21. **Forgetting to propagate `carry` after the `j` loop**, truncating high limbs of the product.
+22. **Dividing from low limb to high limb**, violating long-division order.
+23. **Using `int` for `rem·BASE` in division**, causing overflow.
+24. **Forgetting `divisor>0` in `divideByPositiveInt`**, violating preconditions.
+25. **Assuming `BigInteger.remainder` and `BigInteger.mod` behave identically on negatives**, getting wrong remainders.
+26. **Comparing `BigInteger` objects with `==`**, testing reference identity instead of value.
+27. **Calling `BigInteger.add/multiply` and discarding the return value**, forgetting immutability.
+28. **Calling `longValue()` on values larger than `long` without checking**, silently truncating bits.
+29. **Using `BigInteger` instead of `BigDecimal` for fractional decimals**, losing scale.
+30. **Treating `BigInteger.toByteArray()` as unsigned bytes**, hitting sign-bit bugs.
+31. **Dropping a leading zero byte in `BigInteger` round-trips** when a protocol requires fixed width.
+32. **Assuming `BigInteger` cannot run out of RAM**, ignoring resource bounds.
+33. **Assuming big-integer multiplication is always `O(L)`**, forgetting schoolbook `O(L²)`.
+34. **Rolling custom multiplication/division for production without independent tests**, risking carry/borrow edge bugs.
+35. **Not checking for `null`, empty, or sign-only inputs**, causing confusing failures.
+36. **Skipping the `A=B·Q+R` invariant check in division**, missing remainder bugs.
+37. **Using `Math.abs(Long.MIN_VALUE)`** without realizing negation overflows on `long`.
+38. **Estimating byte size from decimal character count**, confusing string length with binary bit length.
 
-## 24. Kiểm thử độc lập và property-based testing
+## 24. Independent Verification and Property-Based Testing
 
-Khi tự cài BigDec, cách QA tốt nhất là dùng **java.math.BigInteger** làm oracle vì hai triển khai dùng các cách biểu diễn khác nhau.
+When implementing `BigDec`, the best QA oracle is **`java.math.BigInteger`** because both use independent internal representations.
 
-Với mỗi cặp chuỗi thập phân A,B ngẫu nhiên có dấu:
+For each random signed decimal pair `A,B`:
 
-1. Parse bằng BigDec và bằng BigInteger.
-2. Đối chiếu BigDec.toString() với BigInteger.toString() về giá trị, kể cả số 0 đầu.
-3. Đối chiếu **compareTo**.
-4. Đối chiếu **A+B**.
-5. Đối chiếu **A−B**.
-6. Đối chiếu **A·B**.
-7. Chọn divisor int d>0 và đối chiếu **A/d**, **A%d** theo BigInteger.divideAndRemainder.
-8. Xác minh **A=d·Q+R** và **|R|<d**.
-9. Kiểm tra **A+(-A)=0**.
-10. Kiểm tra **A·0=0**, **A·1=A**, **A−A=0**.
-11. Kiểm tra **commutativity** của cộng và nhân.
-12. Kiểm tra hai object cùng giá trị có **equals/hashCode** giống nhau, nhưng không cần cùng identity.
+1. Parse with both `BigDec` and `BigInteger`.
+2. Compare `BigDec.toString()` with `BigInteger.toString()`, including leading-zero inputs.
+3. Compare **`compareTo`**.
+4. Compare **`A+B`**.
+5. Compare **`A−B`**.
+6. Compare **`A·B`**.
+7. Pick positive `int` divisor `d>0` and compare **`A/d`**, **`A%d`** against `BigInteger.divideAndRemainder`.
+8. Assert **`A=d·Q+R`** and **`|R|<d`**.
+9. Check **`A+(-A)=0`**.
+10. Check **`A·0=0`**, **`A·1=A`**, **`A−A=0`**.
+11. Check **commutativity** of addition and multiplication.
+12. Check that two equal-valued objects have identical **`equals/hashCode`**, without requiring reference equality.
 
-### Những họ test đặc biệt quan trọng
+### Crucial Test Families
 
-| Dữ liệu | Mục tiêu |
+| Input | Purpose |
 | --- | --- |
-| "0", "-0", "+0000" | Zero chuẩn hóa |
-| "1", "-1" | Dấu và đơn vị |
-| "999999999", "1" | Carry qua ranh giới BASE |
-| "1000000000", "1" | Borrow qua ranh giới BASE |
-| "999999999999999999" | Nhân nhiều limb gần BASE |
-| 40–100 chữ số khác độ dài | Cộng, trừ, nhân lệch độ dài |
-| A và -A | Phép cộng cho 0 |
-| A=B | Trừ cho 0 |
-| A<B | Dấu phép trừ |
-| A âm, d>0 | Thương và remainder có dấu |
-| d=1, d gần Integer.MAX_VALUE | Biên phép chia nhỏ |
-| số có nhiều limb 0 ở giữa | Đúng khi padding output |
-| chuỗi chỉ "+" hoặc "-" | Parse phải từ chối |
-| chuỗi có dấu cách/dấu phẩy | Parse phải từ chối |
-| 2^1000 mod1000000007 | BigInteger.modPow |
+| `"0"`, `"-0"`, `"+0000"` | Canonical zero |
+| `"1"`, `"-1"` | Sign and identity |
+| `"999999999"`, `"1"` | Carry across `BASE` boundary |
+| `"1000000000"`, `"1"` | Borrow across `BASE` boundary |
+| `"999999999999999999"` | Multi-limb product near `BASE` |
+| 40–100 digits of unequal lengths | Asymmetric-length add/sub/mul |
+| `A` and `-A` | Addition canceling to `0` |
+| `A=B` | Subtraction canceling to `0` |
+| `A<B` | Subtraction sign handling |
+| Negative `A`, `d>0` | Signed quotient and remainder |
+| `d=1`, `d` near `Integer.MAX_VALUE` | Small-divisor boundaries |
+| Numbers with internal zero limbs | Output zero-padding correctness |
+| `"+"` or `"-"` alone | Parser must reject |
+| Strings with spaces/commas | Parser must reject |
+| `2^1000 mod 1000000007` | `BigInteger.modPow` |
 
-### Oracle của multiplication
+### Oracle for Multiplication
 
-Đừng tự kiểm tra schoolbook bằng một hàm schoolbook khác dùng cùng công thức/cách carry, vì cả hai có thể cùng sai. BigInteger.multiply giúp phát hiện lỗi độc lập ở toàn bộ giá trị kết quả.
+Never test a schoolbook multiplier against another schoolbook multiplier using the same carry loop, as both can share the same bug. `BigInteger.multiply` validates the entire output independently.
 
-### Kiểm tra chia có dấu
+### Verifying Signed Division
 
-Với A âm, phần dư BigInteger.remainder có thể âm. Vì vậy cần so cùng **quy tắc chia cắt về 0**, không dùng modulo dương làm oracle khi code đang triển khai remainder.
+For negative `A`, `BigInteger.remainder` can be negative. Compare against **truncation-toward-zero semantics**, never using positive `mod` as an oracle for `remainder`.
 
-### Kiểm tra tính bất biến
+### Verifying Immutability
 
-Lưu bản chuỗi của A,B trước phép cộng/nhân/chia; thực hiện phép toán, rồi xác minh A,B không đổi. Nếu mảng limb bị chia sẻ và sửa trực tiếp, một lỗi aliasing có thể làm toán hạng bị thay đổi mà output đầu tiên vẫn có vẻ đúng.
+Save string copies of `A,B` before add/multiply/divide; run the operation, then verify `A,B` stayed unchanged. If a limb array were shared and mutated in place, aliasing bugs could corrupt operands even if the first output looked right.
 
-## 25. Câu hỏi và bài tập tự luyện
+## 25. Self-Study Questions and Exercises
 
-**Câu 1.** Tại sao Long.MAX_VALUE+1 không lưu được trong long?  
-**Đáp án:** Vượt giới hạn 64-bit có dấu; dùng BigInteger để giữ giá trị chính xác.
+**Question 1.** Why can't `Long.MAX_VALUE+1` fit in `long`?  
+**Answer:** It exceeds the 64-bit signed maximum; use `BigInteger` for exact values.
 
-**Câu 2.** BASE=10^9; mảng [5,3] little-endian biểu diễn số nào?  
-**Đáp án:** 3·10^9+5=3000000005.
+**Question 2.** `BASE=10^9`; what integer does little-endian `[5,3]` represent?  
+**Answer:** `3·10^9+5=3000000005`.
 
-**Câu 3.** Vì sao cần padding mỗi limb thấp đủ 9 chữ số khi xuất?  
-**Đáp án:** Mỗi limb mang trọng số BASE^i; không padding sẽ làm mất các chữ số 0 nằm giữa các khối.
+**Question 3.** Why must lower limbs be zero-padded to 9 digits when formatting?  
+**Answer:** Each limb carries weight `BASE^i`; skipping padding drops intermediate zero digits between chunks.
 
-**Câu 4.** Cộng hai limb cần xử lý gì?  
-**Đáp án:** Carry theo BASE, lấy kết quả mod BASE và chuyển carry sang limb cao hơn.
+**Question 4.** What must be handled when adding two limbs?  
+**Answer:** Carry modulo `BASE`, storing `sum mod BASE` and propagating `carry` to the next limb.
 
-**Câu 5.** Trừ trị tuyệt đối khi A<B có an toàn không?  
-**Đáp án:** Không; phải đổi hướng trừ và quyết định dấu kết quả.
+**Question 5.** Is magnitude subtraction safe when `A<B`?  
+**Answer:** No; reverse the subtraction direction and adjust the result's sign.
 
-**Câu 6.** Nhân schoolbook đặt tích a[i]·b[j] ở vị trí nào?  
-**Đáp án:** Limb i+j, cộng với giá trị đang có và carry.
+**Question 6.** At which position does schoolbook multiplication accumulate `a[i]·b[j]`?  
+**Answer:** Limb `i+j`, adding to the existing value and carry.
 
-**Câu 7.** Với BASE=10^9, vì sao tích hai limb có thể tính bằng long?  
-**Đáp án:** Tích nhỏ hơn 10^18, còn Long.MAX_VALUE xấp xỉ 9.22×10^18.
+**Question 7.** With `BASE=10^9`, why can two limbs be multiplied safely in `long`?  
+**Answer:** Their product is under `10^18`, whereas `Long.MAX_VALUE` is roughly `9.22×10^18`.
 
-**Câu 8.** Chia dài phải duyệt limb từ phía nào?  
-**Đáp án:** Từ limb cao nhất xuống thấp nhất để đưa remainder sang vị trí kế tiếp.
+**Question 8.** From which end does long division traverse limbs?  
+**Answer:** From highest limb down to lowest, carrying the remainder down to the next position.
 
-**Câu 9.** -100/7 theo chia cắt về 0 cho quotient và remainder nào?  
-**Đáp án:** Q=-14, R=-2.
+**Question 9.** What quotient and remainder does `-100/7` give under truncation toward zero?  
+**Answer:** `Q=-14`, `R=-2`.
 
-**Câu 10.** -100 mod7 chuẩn không âm bằng bao nhiêu?  
-**Đáp án:** 5.
+**Question 10.** What is the canonical nonnegative `-100 mod 7`?  
+**Answer:** `5`.
 
-**Câu 11.** BigInteger có bất biến không?  
-**Đáp án:** Có; add/multiply tạo giá trị mới, không sửa object cũ.
+**Question 11.** Is `BigInteger` immutable?  
+**Answer:** Yes; `add/multiply` return new objects without modifying the original.
 
-**Câu 12.** Vì sao new BigInteger(bytes) có thể trả số âm?  
-**Đáp án:** Constructor mặc định diễn giải byte[] theo two's complement có dấu.
+**Question 12.** Why can `new BigInteger(bytes)` return a negative number?  
+**Answer:** The default constructor interprets `byte[]` as signed two's complement.
 
-**Câu 13.** Muốn đọc unsigned magnitude từ byte[], dùng constructor nào?  
-**Đáp án:** new BigInteger(1, bytes) với bytes chứa độ lớn big-endian.
+**Question 13.** Which constructor reads unsigned magnitude from `byte[]`?  
+**Answer:** `new BigInteger(1, bytes)` with big-endian magnitude bytes.
 
-**Câu 14.** BigInteger.toByteArray() có giữ độ rộng byte cố định của input không?  
-**Đáp án:** Không; nó trả biểu diễn two's-complement theo độ dài cần thiết.
+**Question 14.** Does `BigInteger.toByteArray()` preserve a fixed input byte width?  
+**Answer:** No; it emits minimal-length two's-complement bytes.
 
-**Câu 15.** Phân biệt BigInteger với BigDecimal?  
-**Đáp án:** BigInteger chỉ số nguyên; BigDecimal có unscaled value và scale để biểu diễn decimal.
+**Question 15.** Distinguish `BigInteger` from `BigDecimal`?  
+**Answer:** `BigInteger` holds integers only; `BigDecimal` pairs an unscaled integer with a scale for exact decimals.
 
-**Câu 16.** Nếu đang tính 2^1000 mod1000000007, dùng API nào?  
-**Đáp án:** BigInteger.modPow.
+**Question 16.** When computing `2^1000 mod 1000000007`, which API should you use?  
+**Answer:** `BigInteger.modPow`.
 
-**Câu 17.** Tại sao không dùng Number JavaScript cho mọi ID 64-bit?  
-**Đáp án:** IEEE-754 double không giữ chính xác tất cả số nguyên ngoài miền 53-bit significand.
+**Question 17.** Why avoid JavaScript `Number` for arbitrary 64-bit IDs?  
+**Answer:** IEEE-754 `double` cannot represent all integers beyond its 53-bit significand accurately.
 
-**Câu 18.** A có 40 chữ số, vì sao không dùng Long.parseLong(A)?  
-**Đáp án:** Long chỉ tới khoảng 19 chữ số dương; dùng BigInteger hoặc parse từng khối.
+**Question 18.** `A` has 40 digits; why not call `Long.parseLong(A)`?  
+**Answer:** `long` holds at most 19 decimal digits positively; use `BigInteger` or chunked parsing.
 
-**Câu 19.** Với BigDec immutable, vì sao constructor phải sao chép int[]?  
-**Đáp án:** Tránh caller giữ reference rồi sửa mảng và thay đổi giá trị object.
+**Question 19.** Why must an immutable `BigDec` constructor copy `int[]`?  
+**Answer:** To stop callers holding the original reference from mutating the array and corrupting the object.
 
-**Câu 20.** Nếu cần chia hai BigDec bất kỳ, hàm divideByPositiveInt đủ chưa?  
-**Đáp án:** Chưa; nó chỉ hỗ trợ divisor int dương, cần long division tổng quát hoặc BigInteger.
+**Question 20.** Is `divideByPositiveInt` sufficient to divide two arbitrary `BigDec`s?  
+**Answer:** No; it only supports a positive `int` divisor; general long division or `BigInteger` is needed.
 
-## 26. Tổng kết và checklist ứng dụng
+## 26. Summary and Application Checklist
 
-Khi bài toán yêu cầu **số nguyên vượt độ rộng máy**, hãy làm theo trình tự:
+When a problem involves **integers exceeding machine word width**, follow these steps:
 
-1. **Đọc đúng kiểu dữ liệu:** số nguyên chính xác, số thập phân có scale, hay chuỗi định danh?
-2. Nếu Java cho dùng thư viện, ưu tiên **BigInteger** cho số nguyên rất lớn.
-3. Chuyển sang BigInteger **trước khi cộng/nhân có thể overflow**.
-4. Nếu phải tự cài, chọn cơ số limb với cận tích đủ an toàn trong kiểu trung gian (ví dụ BASE=10^9 với long).
-5. Duy trì bất biến **dấu ∈{-1,0,+1}**, các limb thuộc [0,BASE−1], không có zero limb cao nhất.
-6. Cộng từ limb thấp lên cao với carry; trừ với borrow và điều kiện trị tuyệt đối.
-7. Nhân schoolbook theo vị trí i+j; không bỏ qua giá trị đang có và carry.
-8. Chia cho int dương từ limb cao xuống thấp; kiểm tra **A=dQ+R**.
-9. Quy định rõ quy tắc **remainder có dấu** và **mod không âm**.
-10. Khi parse/serialize, nêu rõ cơ số, dấu, leading zeros, UTF-8/byte order và độ rộng dữ liệu.
-11. Dùng **equals/compareTo**, không so giá trị hai object bằng ==.
-12. Với số từ giao thức byte unsigned, tránh nhầm two's complement.
-13. Phân tích complexity theo **số limb**, không giả định BigInteger arithmetic là O(1).
-14. Đặt giới hạn tài nguyên phù hợp nếu đầu vào có thể cực lớn.
-15. Kiểm thử với **BigInteger làm oracle** trên hàng trăm hoặc hàng nghìn số ngẫu nhiên và đủ ca biên.
+1. **Identify the data semantics:** exact integer, scaled decimal, or formatted identifier string?
+2. When Java allows standard library classes, prefer **`BigInteger`** for very large integers.
+3. Convert to `BigInteger` **before any addition/multiplication that could overflow**.
+4. When implementing manually, pick a limb base whose accumulated products fit safely in the intermediate type (e.g., `BASE=10^9` with `long`).
+5. Maintain invariants: **`sign ∈ {-1,0,+1}`**, limbs in `[0,BASE−1]`, no trailing high zero limbs.
+6. Add from lowest limb upward with carry; subtract with borrow after ordering magnitudes.
+7. Multiply schoolbook at `i+j`, keeping existing `out[i+j]` and `carry`.
+8. Divide by a positive `int` from highest limb downward; verify **`A=dQ+R`**.
+9. Distinguish **signed `remainder`** from **nonnegative `mod`**.
+10. For parsing/serialization, specify radix, signs, leading zeros, UTF-8/byte order, and field widths.
+11. Use **`equals/compareTo`**, never `==` on big-integer objects.
+12. For unsigned byte protocols, guard against two's-complement sign interpretation.
+13. Analyze complexity in terms of **limb count**, never assuming `BigInteger` arithmetic is `O(1)`.
+14. Enforce resource limits if user inputs can grow arbitrarily huge.
+15. Test using **`BigInteger` as an independent oracle** across hundreds or thousands of random cases and edge cases.
 
-**Kết luận:** số nguyên vượt độ rộng máy không phải một khái niệm huyền bí; nó là việc **thay một từ máy bằng nhiều khối**, thực hiện đúng quy tắc số học và duy trì chuẩn hóa. Hiểu biểu diễn theo limb giúp thấy được cách các thư viện BigInteger hoạt động, lựa chọn API an toàn và tránh các lỗi precision/overflow khó phát hiện.
+**Conclusion:** integers beyond machine word width are not mysterious; they simply **replace one machine word with multiple limbs**, follow exact arithmetic rules, and enforce canonical invariants. Understanding limb representations illuminates how `BigInteger` libraries work, guides safe API usage, and prevents subtle precision and overflow bugs.

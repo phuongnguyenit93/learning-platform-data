@@ -1,18 +1,18 @@
-# Bất biến BST trên toàn bộ cây con trái và phải
+# BST Invariant Across the Entire Left and Right Subtrees
 
-Một cây nhị phân có thể có nút gốc 40, con trái 20 và con phải 60. Nhưng chỉ nhìn hai con trực tiếp nhỏ hơn/lớn hơn gốc **chưa đủ** để kết luận đó là cây tìm kiếm nhị phân (*binary search tree – BST*). Một nút mang khóa 50 vẫn có thể bị đặt sâu trong cây con trái của 40, dù nó lớn hơn 40. BST yêu cầu **mọi khóa trong toàn bộ cây con trái nhỏ hơn khóa nút**, và **mọi khóa trong toàn bộ cây con phải lớn hơn khóa nút** theo cùng một quy tắc so sánh.
+A binary tree can have root node 40, left child 20, and right child 60. However, only checking that the two direct children are smaller/larger than the root is **not enough** to conclude that it is a *binary search tree (BST)*. A node with key 50 could still be placed deep in the left subtree of 40, even though it is greater than 40. A BST requires that **every key in the entire left subtree be smaller than the node's key**, and **every key in the entire right subtree be greater than the node's key** under the same comparison rule.
 
-Bài thuộc chương **Cây tìm kiếm nhị phân** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, chú trọng **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Trọng tâm ở đây là hiểu và bảo vệ bất biến BST ở **mọi mức của cây**, không chỉ ở các cạnh trực tiếp; biết vì sao bất biến đó cho phép tìm kiếm theo một nhánh, cách xác minh bằng cận min/max, và cách chèn/xóa mà không phá thứ tự.
+This lesson belongs to the **Binary Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, focusing on **invariants, operations, and time/space complexity**. The focus here is understanding and preserving the BST invariant at **every level of the tree**, not only on direct edges; knowing why that invariant enables single-branch search, how to verify it using min/max bounds, and how to insert/delete without breaking the order.
 
-## 1. BST là cây nhị phân có bất biến thứ tự toàn cục
+## 1. A BST Is a Binary Tree with a Global Ordering Invariant
 
-Một BST là cây nhị phân trong đó mỗi nút có khóa và thỏa một quy tắc thứ tự. Với quy ước **khóa duy nhất**, comparator thông thường và nút có khóa k:
+A BST is a binary tree in which each node has a key and satisfies an ordering rule. Under the **unique-key** convention, a standard comparator, and a node with key k:
 
-- Mọi khóa trong **toàn bộ cây con trái** đều nhỏ hơn k.
-- Mọi khóa trong **toàn bộ cây con phải** đều lớn hơn k.
-- Cây con trái và cây con phải, nếu không rỗng, cũng phải tự thỏa bất biến BST.
+- Every key in the **entire left subtree** is smaller than k.
+- Every key in the **entire right subtree** is greater than k.
+- The left subtree and right subtree, if non-empty, must also satisfy the BST invariant themselves.
 
-Viết theo ký hiệu:
+Written in notation:
 
 \[
 \forall x\in leftSubtree(v): key(x)<key(v),
@@ -21,9 +21,9 @@ Viết theo ký hiệu:
 \forall y\in rightSubtree(v): key(y)>key(v).
 \]
 
-Đây là ràng buộc trên **tất cả hậu duệ** trong từng cây con, không chỉ hai nút con trực tiếp.
+This is a constraint on **all descendants** in each subtree, not just the two direct children.
 
-Ví dụ BST hợp lệ:
+Example of a valid BST:
 
 ~~~text
                   40
@@ -33,11 +33,11 @@ Ví dụ BST hợp lệ:
            10   30  50   70
 ~~~
 
-Với nút 40, toàn bộ tập khóa bên trái là {10, 20, 30}, tất cả đều nhỏ hơn 40; bên phải là {50, 60, 70}, tất cả đều lớn hơn 40. Tương tự, với nút 20, cây con trái {10} nhỏ hơn 20 và cây con phải {30} lớn hơn 20.
+For node 40, the entire set of keys on the left is {10, 20, 30}, all smaller than 40; on the right is {50, 60, 70}, all greater than 40. Similarly, for node 20, the left subtree {10} is smaller than 20 and the right subtree {30} is greater than 20.
 
-### 1.1. Phản ví dụ: hai con trực tiếp đúng nhưng cây vẫn sai
+### 1.1. Counterexample: Direct Children Are Valid, but the Tree Is Still Invalid
 
-Xét cấu trúc:
+Consider the structure:
 
 ~~~text
               40
@@ -47,14 +47,14 @@ Xét cấu trúc:
               50
 ~~~
 
-Tại gốc 40:
+At root 40:
 
-- Con trái trực tiếp 20 nhỏ hơn 40.
-- Con phải trực tiếp 60 lớn hơn 40.
+- Direct left child 20 is smaller than 40.
+- Direct right child 60 is greater than 40.
 
-Nếu chỉ kiểm tra hai quan hệ này, ta có thể kết luận nhầm là hợp lệ. Nhưng 50 nằm trong **toàn bộ cây con trái của 40**, trong khi 50 lớn hơn 40. Bất biến toàn cục bị vi phạm.
+If we only check these two relationships, we might mistakenly conclude that the tree is valid. However, 50 lies in the **entire left subtree of 40**, while 50 is greater than 40. The global invariant is violated.
 
-Một phản ví dụ khác:
+Another example:
 
 ~~~text
               40
@@ -66,71 +66,71 @@ Một phản ví dụ khác:
            35
 ~~~
 
-Nút 35 là con phải của 10 nên lớn hơn 10; nó cũng nhỏ hơn 40 nên vẫn có thể thuộc cây con trái của 40. Ví dụ này **hợp lệ**. Nó cho thấy kiểm tra toàn cục không có nghĩa mọi nút trong cây con trái phải nhỏ hơn nút cha trực tiếp gần nhất theo mọi chiều; điều kiện cần xét theo **tất cả tổ tiên có ràng buộc**.
+Node 35 is the right child of 10, so it is greater than 10; it is also smaller than 40, so it can still belong to the left subtree of 40. This example is **valid**. It shows that global checking does not mean every node in the left subtree must be smaller than its nearest direct parent in every direction; the condition must be evaluated against **all constraining ancestors**.
 
-Ngược lại, nếu đặt 45 làm hậu duệ của 10 ở cây con trái của 40 thì sai, dù 45 có thể lớn hơn cha trực tiếp 10. Mỗi nút chịu đồng thời nhiều cận từ các tổ tiên.
+Conversely, placing 45 as a descendant of 10 in the left subtree of 40 is invalid, even though 45 may be greater than its direct parent 10. Each node is simultaneously subject to multiple bounds from its ancestors.
 
-### 1.2. Ràng buộc truyền từ tổ tiên xuống hậu duệ
+### 1.2. Constraints Propagated from Ancestors to Descendants
 
-Khi đi từ gốc xuống:
+When descending from the root:
 
-- Đi sang trái tại nút k làm **cận trên** của nhánh mới nhỏ hơn k.
-- Đi sang phải tại nút k làm **cận dưới** của nhánh mới lớn hơn k.
-- Cận từ các tổ tiên vẫn còn hiệu lực khi đi sâu hơn.
+- Going left at node k sets the **upper bound** of the new branch to be less than k.
+- Going right at node k sets the **lower bound** of the new branch to be greater than k.
+- Bounds from earlier ancestors remain in effect as we go deeper.
 
-Ví dụ ở gốc 40, ta đi trái nên mọi nút trong nhánh đó phải nhỏ hơn 40. Sau đó tại 20 đi phải, nút mới phải lớn hơn 20 **đồng thời** nhỏ hơn 40. Vì thế vị trí đó có khoảng hợp lệ:
+For example, at root 40 we go left, so every node in that branch must be smaller than 40. Then at 20 we go right, so the new node must be greater than 20 **and at the same time** smaller than 40. Therefore, that position has the valid range:
 
 \[
 20 < key < 40.
 \]
 
-Nút 30 hợp lệ; nút 50 không hợp lệ.
+Node 30 is valid; node 50 is invalid.
 
-## 2. Cận min/max: cách mô tả bất biến một cách chính xác
+## 2. Min/Max Bounds: How to Describe the Invariant Precisely
 
-Cách kiểm tra dễ hiểu là truyền xuống mỗi cây con một **cận dưới** và **cận trên**:
+An easy-to-understand way to check the invariant is to pass down a **lower bound** and an **upper bound** to each subtree:
 
-- Cận dưới cho biết khóa phải lớn hơn (hoặc lớn hơn hay bằng, tùy chính sách trùng).
-- Cận trên cho biết khóa phải nhỏ hơn (hoặc nhỏ hơn hay bằng).
-- Mỗi lần rẽ trái/phải, cập nhật một cận, đồng thời giữ nguyên cận còn lại.
+- The lower bound states what the key must be greater than (or greater than or equal to, depending on the duplicate policy).
+- The upper bound states what the key must be smaller than (or smaller than or equal to).
+- At each left/right turn, update one bound while keeping the other bound unchanged.
 
-Với khóa duy nhất và so sánh nghiêm ngặt:
+With unique keys and strict comparison:
 
 ~~~text
 validate(node, lower, upper):
-    nếu node rỗng:
+    if node is empty:
         return true
 
-    nếu lower tồn tại và node.key <= lower:
+    if lower exists and node.key <= lower:
         return false
 
-    nếu upper tồn tại và node.key >= upper:
+    if upper exists and node.key >= upper:
         return false
 
     return validate(node.left, lower, node.key)
-       và validate(node.right, node.key, upper)
+       and validate(node.right, node.key, upper)
 ~~~
 
-Gốc ban đầu không bị giới hạn:
+The root starts unbounded:
 
 \[
 validate(root,-\infty,+\infty).
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Gốc 40:      (-∞, +∞)
-Đi trái 20:  (-∞, 40)
-Đi phải 30: (20, 40)
-Đi phải 35: (30, 40)
+Root 40:      (-∞, +∞)
+Go left 20:   (-∞, 40)
+Go right 30:  (20, 40)
+Go right 35:  (30, 40)
 ~~~
 
-Mỗi bước làm khoảng hợp lệ hẹp lại. Một nút vi phạm bất kỳ cận nào từ tổ tiên đều bị phát hiện.
+Each step narrows the valid interval. Any node that violates a bound from any ancestor is detected.
 
-### 2.1. Vì sao chỉ so sánh với cha trực tiếp là sai?
+### 2.1. Why Is Comparing Only with the Direct Parent Wrong?
 
-Một kiểm tra sai thường có dạng:
+An incorrect check often looks like this:
 
 ~~~python
 def bad_validate(node):
@@ -145,13 +145,13 @@ def bad_validate(node):
     return bad_validate(node.left) and bad_validate(node.right)
 ~~~
 
-Hàm này chỉ kiểm tra từng cạnh cha–con. Nó sẽ chấp nhận một nút 50 ở sâu trong cây con trái của 40 nếu cha trực tiếp của 50 là 20. Trong khi BST yêu cầu 50 phải nhỏ hơn **cả 20 theo nhánh đó lẫn 40 theo tổ tiên**; thực tế 50 vi phạm cận trên 40.
+This function only checks individual parent–child edges. It will accept a node 50 deep inside the left subtree of 40 if 50's direct parent is 20. Meanwhile, a BST requires 50 to be smaller than **both 20 along that branch and 40 from the ancestor**; in fact, 50 violates the upper bound 40.
 
-Bài học: **tính đúng cục bộ không đảm bảo tính đúng toàn cục**. Bất biến BST là một điều kiện đệ quy có mang theo giới hạn từ tổ tiên.
+Takeaway: **local correctness does not guarantee global correctness**. The BST invariant is a recursive condition that carries bounds from ancestors.
 
-### 2.2. Cách kiểm tra bằng inorder
+### 2.2. Checking via Inorder Traversal
 
-Một cách khác là duyệt inorder (trái → nút → phải) và kiểm tra dãy khóa có **tăng nghiêm ngặt** hay không, nếu dùng chính sách khóa duy nhất.
+Another approach is to perform an inorder traversal (left → node → right) and check whether the sequence of keys is **strictly increasing**, if using a unique-key policy.
 
 ~~~python
 def is_bst_inorder(root):
@@ -178,51 +178,51 @@ def is_bst_inorder(root):
     return visit(root)
 ~~~
 
-Một BST hợp lệ có inorder tăng nghiêm ngặt. Ngược lại, nếu inorder tăng nghiêm ngặt, cấu trúc thỏa thứ tự BST với khóa phân biệt và comparator nhất quán.
+A valid BST has a strictly increasing inorder sequence. Conversely, if the inorder sequence is strictly increasing, the structure satisfies the BST ordering with distinct keys and a consistent comparator.
 
-Cách này cần duyệt tối đa n nút, thời gian **O(n)** và call stack **O(h)**. Cách truyền cận min/max cũng **O(n)** nhưng có thể dừng ngay khi gặp nút sai. Hai cách đều hữu ích cho validator; truyền cận thường biểu đạt trực tiếp điều kiện tổ tiên.
+This approach visits at most n nodes, taking **O(n)** time and **O(h)** call stack space. Passing min/max bounds is also **O(n)**, but can stop immediately upon encountering an invalid node. Both approaches are useful for a validator; passing bounds directly expresses the ancestor constraints.
 
-## 3. Comparator và quy tắc khóa trùng
+## 3. Comparator and Duplicate-Key Rules
 
-Bất biến BST không chỉ phụ thuộc toán tử nhỏ hơn. Nó phụ thuộc **quy tắc so sánh được dùng nhất quán** trong mọi thao tác.
+The BST invariant does not depend solely on the less-than operator. It depends on a **comparison rule applied consistently** across all operations.
 
-### 3.1. Thứ tự phải nhất quán
+### 3.1. Ordering Must Be Consistent
 
-Với khóa số nguyên, ta có thể dùng thứ tự số học. Với chuỗi, ta cần biết đang dùng thứ tự từ điển, thứ tự không phân biệt hoa/thường, hay một collation riêng. Với đối tượng, comparator phải xác định cách so sánh các trường.
+For integer keys, numeric order can be used. For strings, we need to know whether we are using lexicographical order, case-insensitive order, or a custom collation. For objects, the comparator must specify how fields are compared.
 
-Một comparator phù hợp cho BST cần có thứ tự nhất quán (thường là **strict weak ordering** trong C++ hoặc một thứ tự toàn phần phù hợp với API). Nếu comparator thay đổi kết quả theo thời gian hoặc không nhất quán, đường tìm kiếm có thể bỏ qua khóa đã lưu.
+A comparator suitable for a BST needs a consistent ordering (typically a **strict weak ordering** in C++ or a total order matching the API). If the comparator changes results over time or is inconsistent, the search path may miss stored keys.
 
-Ví dụ, nếu lúc chèn so sánh chuỗi có phân biệt hoa/thường nhưng lúc tìm lại không phân biệt, hai thao tác có thể đi các nhánh khác nhau.
+For example, if insertion compares strings case-sensitively while lookup compares case-insensitively, the two operations can follow different branches.
 
-### 3.2. Khóa trùng không có một chính sách mặc định chung
+### 3.2. Duplicate Keys Have No Universal Default Policy
 
-Các lựa chọn phổ biến:
+Common choices:
 
-1. **Không cho phép khóa trùng:** nếu khóa đã tồn tại, cập nhật value hoặc từ chối thêm.
-2. **Gom nhiều value tại một nút:** khóa chỉ xuất hiện một lần, value là danh sách các bản ghi trùng.
-3. **Dùng khóa tổng hợp:** ví dụ (score, submissionId), để các điểm bằng nhau vẫn có thứ tự phân biệt.
-4. **Cho khóa bằng nhau đi cố định một phía:** cần định nghĩa rõ và bảo đảm mọi thao tác tìm/chèn/xóa hiểu cùng quy tắc; cân bằng cây và xử lý bản sao cần cẩn thận.
+1. **Disallow duplicate keys:** if the key already exists, update the value or reject the insertion.
+2. **Group multiple values at one node:** the key appears only once, and the value is a list of duplicate records.
+3. **Use a composite key:** for example, (score, submissionId), so equal scores still have a distinct order.
+4. **Route equal keys consistently to one side:** this must be clearly defined so that find/insert/delete all follow the same rule; tree balancing and duplicate handling require care.
 
-Trong phần cài đặt Python của bài này, ta chọn chính sách **mỗi khóa chỉ có một nút**. Chèn khóa đã có sẽ cập nhật value; validator yêu cầu thứ tự tăng nghiêm ngặt.
+In the Python implementation of this lesson, we choose the **one node per key** policy. Inserting an existing key updates its value; the validator requires strictly increasing order.
 
-### 3.3. Cận bao gồm và cận loại trừ
+### 3.3. Inclusive and Exclusive Bounds
 
-Nếu dùng khóa trùng và cho phép bằng nhau ở một phía, validator cần phân biệt:
+If duplicate keys are used and equality is allowed on one side, the validator must distinguish:
 
-- Cận dưới nghiêm ngặt: key > lower.
-- Cận dưới bao gồm: key >= lower.
-- Cận trên nghiêm ngặt: key < upper.
-- Cận trên bao gồm: key <= upper.
+- Strict lower bound: key > lower.
+- Inclusive lower bound: key >= lower.
+- Strict upper bound: key < upper.
+- Inclusive upper bound: key <= upper.
 
-Không thể chỉ đổi một dấu so sánh tùy tiện. Ví dụ, nếu quy ước khóa bằng nhau luôn nằm trong cây con phải, thì cây con phải có cận dưới **bao gồm** nút cha, nhưng toàn bộ cây con đó vẫn phải tuân thủ cận từ tổ tiên. Với nhiều khóa trùng, thường dễ hiểu và dễ kiểm thử hơn nếu lưu chúng trong một bucket/list tại một nút khóa duy nhất hoặc tạo khóa tổng hợp có tie-breaker.
+You cannot arbitrarily flip a single comparison sign. For example, if the convention is that equal keys always go in the right subtree, then the right subtree has an **inclusive** lower bound from the parent node, while the entire subtree must still obey bounds from ancestors. With many duplicate keys, it is often clearer and easier to test if they are stored in a bucket/list at a single key node or if a composite key with a tie-breaker is created.
 
-## 4. BST hỗ trợ tìm kiếm vì sao?
+## 4. Why Does a BST Support Search?
 
-Giả sử cây hợp lệ và ta cần tìm khóa q tại nút có khóa k:
+Suppose the tree is valid and we need to search for key q at a node with key k:
 
-- Nếu q = k: tìm thấy.
-- Nếu q < k: theo bất biến, mọi khóa trong cây con phải đều lớn hơn k, nên không thể chứa q; chỉ cần tìm cây con trái.
-- Nếu q > k: mọi khóa trong cây con trái đều nhỏ hơn k, nên chỉ cần tìm cây con phải.
+- If q = k: found.
+- If q < k: by the invariant, every key in the right subtree is greater than k, so it cannot contain q; we only need to search the left subtree.
+- If q > k: every key in the left subtree is smaller than k, so we only need to search the right subtree.
 
 ~~~text
 search(node, q):
@@ -236,9 +236,9 @@ search(node, q):
     return NOT_FOUND
 ~~~
 
-Mỗi phép so sánh loại bỏ một cây con hoàn chỉnh. Đây là **lý do cốt lõi** BST có thể tìm nhanh khi cây đủ thấp.
+Each comparison eliminates an entire subtree. This is the **core reason** a BST can search quickly when the tree is shallow enough.
 
-### 4.1. Ví dụ tìm khóa 50
+### 4.1. Example: Searching for Key 50
 
 ~~~text
                   40
@@ -247,51 +247,51 @@ Mỗi phép so sánh loại bỏ một cây con hoàn chỉnh. Đây là **lý d
              /  \    /  \
            10   30  50   70
 
-Tìm 50:
-50 > 40  → đi phải
-50 < 60  → đi trái
-50 = 50  → tìm thấy
+Search 50:
+50 > 40  → go right
+50 < 60  → go left
+50 = 50  → found
 ~~~
 
-Ta chỉ thăm 3 nút thay vì duyệt cả 7 nút.
+We only visit 3 nodes instead of traversing all 7 nodes.
 
-### 4.2. Tìm khóa không tồn tại
+### 4.2. Searching for a Non-Existent Key
 
-Tìm 55:
+Search for 55:
 
 ~~~text
-55 > 40 → phải tới 60
-55 < 60 → trái tới 50
-55 > 50 → phải, nhưng nhánh phải rỗng
+55 > 40 → right to 60
+55 < 60 → left to 50
+55 > 50 → right, but the right branch is empty
 → NOT_FOUND
 ~~~
 
-Nếu cây hợp lệ, khi đi tới một liên kết rỗng, ta biết khóa không tồn tại. Không cần kiểm tra các nhánh đã bị loại bỏ.
+If the tree is valid, reaching an empty link tells us the key does not exist. There is no need to inspect the eliminated branches.
 
-## 5. Chèn khóa mới mà không phá bất biến
+## 5. Inserting a New Key Without Breaking the Invariant
 
-Chèn một khóa mới bắt đầu như tìm kiếm. Ta đi theo cùng quy tắc so sánh cho tới khi gặp liên kết rỗng. Nút mới được gắn đúng vào vị trí đó.
+Inserting a new key starts just like searching. We follow the same comparison rule until we hit an empty link. The new node is attached at that exact position.
 
 ~~~text
 insert(node, key, value):
-    nếu node rỗng:
+    if node is empty:
         return Node(key, value)
 
-    nếu key < node.key:
+    if key < node.key:
         node.left = insert(node.left, key, value)
-    ngược lại nếu key > node.key:
+    else if key > node.key:
         node.right = insert(node.right, key, value)
-    ngược lại:
-        node.value = value       # chính sách cập nhật khóa trùng
+    else:
+        node.value = value       # duplicate-key update policy
 
     return node
 ~~~
 
-Vì vị trí chèn được chọn từ các cận mà đường đi đã áp đặt, nút mới nằm trong khoảng hợp lệ của tất cả tổ tiên. Các cây con khác không thay đổi, nên bất biến được giữ.
+Because the insertion position is determined by the bounds imposed along the path, the new node lies within the valid range of all ancestors. Other subtrees remain unchanged, so the invariant is preserved.
 
-### 5.1. Ví dụ chèn 25
+### 5.1. Example: Inserting 25
 
-Bắt đầu với BST:
+Start with the BST:
 
 ~~~text
                   40
@@ -301,13 +301,13 @@ Bắt đầu với BST:
            10   30  50   70
 ~~~
 
-Đường tìm vị trí:
+Path to find the position:
 
-1. 25 < 40: sang trái.
-2. 25 > 20: sang phải.
-3. 25 < 30: sang trái, vị trí rỗng.
+1. 25 < 40: go left.
+2. 25 > 20: go right.
+3. 25 < 30: go left, empty position.
 
-Sau khi chèn:
+After insertion:
 
 ~~~text
                   40
@@ -319,34 +319,34 @@ Sau khi chèn:
               25
 ~~~
 
-Nút 25 thỏa 20 < 25 < 30 và đồng thời 25 < 40. Những cận từ tổ tiên vẫn được bảo toàn.
+Node 25 satisfies 20 < 25 < 30 and also 25 < 40. The bounds from ancestors are preserved.
 
-### 5.2. Vì sao không thể gắn nút vào một vị trí bất kỳ?
+### 5.2. Why Can't a Node Be Attached at an Arbitrary Position?
 
-Nếu gắn 55 vào cây con trái của 40 chỉ vì tìm thấy một liên kết rỗng ở đó, ta có thể tạo một cấu trúc không còn BST. Mỗi vị trí rỗng đều có **một khoảng khóa hợp lệ** được xác định bởi toàn bộ đường từ gốc. Chèn đúng phải đi theo so sánh, hoặc phải kiểm tra khoảng hợp lệ tương đương.
+If we attach 55 into the left subtree of 40 just because an empty link was found there, we may create a structure that is no longer a BST. Every empty position has a **valid key interval** determined by the entire path from the root. Proper insertion must follow the comparisons, or verify the equivalent valid interval.
 
-## 6. Xóa nút và bảo toàn thứ tự toàn cục
+## 6. Deleting a Node and Preserving Global Order
 
-Xóa khó hơn tìm và chèn vì phải nối lại cây con mà vẫn giữ mọi cận tổ tiên.
+Deletion is harder than search and insertion because subtrees must be reconnected while preserving all ancestor bounds.
 
-### 6.1. Nút lá: không có con
+### 6.1. Leaf Node: No Children
 
-Nếu nút cần xóa là lá, chỉ cần bỏ liên kết từ cha tới nó. Không có cây con nào cần chuyển, nên các bất biến còn lại vẫn đúng.
+If the node to delete is a leaf, we simply remove the link from its parent to it. No subtree needs to be moved, so the remaining invariants still hold.
 
 ~~~text
-Trước:              Sau khi xóa 10:
+Before:             After deleting 10:
 
       20                    20
      /  \                    \
    10   30                   30
 ~~~
 
-### 6.2. Nút có một con
+### 6.2. Node with One Child
 
-Nếu nút có đúng một con, nối cha của nút trực tiếp tới cây con duy nhất. Mọi khóa trong cây con đó đã nằm trong khoảng hợp lệ của nút bị xóa, nên khi thay nút bằng cây con, cận từ tổ tiên vẫn được giữ.
+If the node has exactly one child, connect the node's parent directly to that sole subtree. Every key in that subtree was already within the valid interval of the deleted node, so replacing the node with its subtree preserves the ancestor bounds.
 
 ~~~text
-Trước:                 Sau khi xóa 20:
+Before:                After deleting 20:
 
        40                     40
       /                      /
@@ -355,24 +355,24 @@ Trước:                 Sau khi xóa 20:
        30
 ~~~
 
-Trong ví dụ, 30 là cây con phải của 20 và cũng nhỏ hơn 40; thay 20 bằng 30 vẫn đúng.
+In the example, 30 is the right subtree of 20 and is also smaller than 40; replacing 20 with 30 remains valid.
 
-### 6.3. Nút có hai con
+### 6.3. Node with Two Children
 
-Nếu nút có hai con, không thể chỉ nối một con tùy ý lên thay. Một cách chuẩn là tìm **inorder successor**: nút nhỏ nhất trong cây con phải. Sau đó:
+If the node has two children, we cannot arbitrarily link one child up to replace it. A standard method is to find the **inorder successor**: the smallest node in the right subtree. Then:
 
-1. Lưu khóa/value của successor.
-2. Thay dữ liệu nút cần xóa bằng dữ liệu successor (hoặc di chuyển chính nút successor tùy cách quản lý node).
-3. Xóa successor ở vị trí cũ. Successor không có con trái; nó có thể không có con hoặc có một con phải.
-4. Nối lại cây con phải của successor nếu có.
+1. Save the successor's key/value.
+2. Replace the data of the node to delete with the successor's data (or move the successor node itself depending on how nodes are managed).
+3. Delete the successor from its old position. The successor has no left child; it may have no children or one right child.
+4. Reconnect the successor's right subtree, if any.
 
-Tại sao hợp lệ? Successor là **nhỏ nhất trong toàn bộ cây con phải**, nên nó lớn hơn khóa trong cây con trái của nút bị xóa, và không lớn hơn các khóa còn lại trong cây con phải. Sau khi thay thế, ranh giới thứ tự vẫn đúng.
+Why is this valid? The successor is the **smallest key in the entire right subtree**, so it is greater than every key in the deleted node's left subtree and smaller than the remaining keys in the right subtree. After replacement, the ordering boundaries remain correct.
 
-Có thể dùng **inorder predecessor** (lớn nhất trong cây con trái) theo lập luận đối xứng.
+Alternatively, the **inorder predecessor** (the largest key in the left subtree) can be used by a symmetric argument.
 
-## 7. Cài đặt Python: BST khóa duy nhất
+## 7. Python Implementation: Unique-Key BST
 
-Ví dụ dưới đây cài các thao tác cơ bản với khóa số nguyên. Chính sách khóa trùng là **cập nhật value**. Cây không tự cân bằng, nên độ phức tạp phụ thuộc chiều cao h.
+The example below implements the basic operations with integer keys. The duplicate-key policy is **update value**. The tree is not self-balancing, so complexity depends on height h.
 
 ~~~python
 class Node:
@@ -443,7 +443,7 @@ class BST:
             node.right, deleted, old_value = self._delete(node.right, key)
             return (node, deleted, old_value)
 
-        # Tìm thấy nút cần xóa.
+        # Found the node to delete.
         old_value = node.value
 
         if node.left is None:
@@ -452,7 +452,7 @@ class BST:
         if node.right is None:
             return (node.left, True, old_value)
 
-        # Hai con: lấy inorder successor ở cây con phải.
+        # Two children: take the inorder successor in the right subtree.
         successor = self.min_node(node.right)
         node.key = successor.key
         node.value = successor.value
@@ -482,9 +482,9 @@ class BST:
         return result
 ~~~
 
-### 7.1. Validator truyền cận toàn cục
+### 7.1. Global Bound-Passing Validator
 
-Validator dưới đây kiểm tra mỗi nút có nằm trong khoảng hợp lệ do tổ tiên truyền xuống hay không. Nó dùng khóa duy nhất và so sánh số học nghiêm ngặt.
+The validator below checks whether each node lies within the valid interval passed down by its ancestors. It assumes unique keys and strict numeric comparison.
 
 ~~~python
 def validate_bst(root):
@@ -505,9 +505,9 @@ def validate_bst(root):
     return check(root, None, None)
 ~~~
 
-Ở đây dùng None làm dấu “không có cận” vì ví dụ giới hạn khóa là số nguyên; nếu khóa có thể là None, nên dùng sentinel riêng hoặc kiểu cận tường minh. Với comparator tùy chỉnh, validator cũng phải dùng đúng comparator như thao tác tìm/chèn/xóa.
+Here `None` is used to indicate "unbounded" because the example restricts keys to integers; if `None` can be a valid key, a dedicated sentinel or explicit bound type should be used. With a custom comparator, the validator must also use the exact same comparator as find/insert/delete.
 
-### 7.2. Kiểm thử thao tác
+### 7.2. Testing Operations
 
 ~~~python
 tree = BST()
@@ -524,102 +524,102 @@ assert tree.inorder() == [
 assert tree.find(25) == (True, "25")
 assert tree.find(99) == (False, None)
 
-# Khóa trùng chỉ cập nhật value, không tăng size.
+# Duplicate key only updates value, does not increase size.
 old_size = tree.size
 assert tree.put(25, "updated") is False
 assert tree.size == old_size
 assert tree.find(25) == (True, "updated")
 
-# Xóa nút lá.
+# Delete a leaf node.
 assert tree.delete(10) == (True, "10")
 assert validate_bst(tree.root)
 
-# Xóa nút có một con.
+# Delete a node with one child.
 assert tree.delete(30) == (True, "30")
 assert validate_bst(tree.root)
 
-# Xóa nút có hai con.
+# Delete a node with two children.
 assert tree.delete(40) == (True, "40")
 assert validate_bst(tree.root)
 
-# Xóa khóa không tồn tại không đổi size.
+# Deleting a non-existent key does not change size.
 old_size = tree.size
 assert tree.delete(999) == (False, None)
 assert tree.size == old_size
 assert validate_bst(tree.root)
 ~~~
 
-Đoạn kiểm thử dùng validator sau từng thay đổi để bắt lỗi phá vỡ **cận từ tổ tiên**. Việc kiểm tra inorder cũng xác nhận dãy khóa tăng nghiêm ngặt.
+The test snippet runs the validator after each modification to catch bugs that break **ancestor bounds**. Checking inorder also confirms that the key sequence is strictly increasing.
 
-## 8. Chứng minh bất biến được bảo toàn
+## 8. Proof That the Invariant Is Preserved
 
-Ta có thể lập luận theo quy nạp trên chuỗi thao tác.
+We can argue by induction over the sequence of operations.
 
-### 8.1. Cơ sở
+### 8.1. Base Case
 
-Cây rỗng là BST hợp lệ vì không có nút nào vi phạm. Khi tạo một nút gốc duy nhất, cây có một khóa và không có cây con trái/phải; bất biến đúng một cách hiển nhiên.
+An empty tree is a valid BST because no node violates the invariant. When creating a single root node, the tree has one key and no left/right subtrees; the invariant holds trivially.
 
-### 8.2. Tìm kiếm không thay đổi cây
+### 8.2. Search Does Not Modify the Tree
 
-Find chỉ đọc liên kết và khóa, không sửa node. Vì thế nếu cây hợp lệ trước khi tìm, nó vẫn hợp lệ sau khi tìm.
+Find only reads links and keys without modifying nodes. Therefore, if the tree was valid before searching, it remains valid afterward.
 
-### 8.3. Chèn giữ các cận của đường đi
+### 8.3. Insertion Preserves Path Bounds
 
-Giả sử trước chèn, mọi nút thỏa cận từ tổ tiên. Thuật toán bắt đầu ở gốc, mỗi lần so sánh quyết định đi trái hay phải. Vị trí rỗng cuối cùng nằm trong giao của mọi cận trên đường đi. Khóa mới chỉ được gắn vào khi nó thỏa tất cả các so sánh đã đi qua; các nút khác không thay đổi. Do đó BST vẫn hợp lệ.
+Assume before insertion every node satisfies its ancestor bounds. The algorithm starts at the root, and each comparison decides whether to go left or right. The final empty slot lies in the intersection of all bounds along the path. The new key is attached only when it satisfies all comparisons traversed; other nodes are unchanged. Thus, the BST remains valid.
 
-Nếu khóa đã có, cập nhật value mà không đổi key hoặc liên kết nên bất biến thứ tự không đổi.
+If the key already exists, updating the value without changing keys or links leaves the ordering invariant unchanged.
 
-### 8.4. Xóa giữ thứ tự
+### 8.4. Deletion Preserves Order
 
-- Xóa lá không để lại cây con cần đặt lại.
-- Xóa nút một con thay nút bằng cây con duy nhất; mọi khóa trong cây con vốn nằm trong khoảng của nút cũ nên vẫn thỏa cận tổ tiên.
-- Xóa nút hai con bằng successor: successor là khóa nhỏ nhất của cây con phải, nên lớn hơn mọi khóa ở cây con trái và nhỏ hơn mọi khóa còn lại trong cây con phải. Xóa successor tại vị trí cũ là trường hợp nút không có con trái, do đó việc nối lại không phá thứ tự.
+- Deleting a leaf leaves no subtree to reposition.
+- Deleting a one-child node replaces the node with its sole subtree; every key in that subtree already lay within the old node's interval, so it still satisfies ancestor bounds.
+- Deleting a two-child node using the successor: the successor is the minimum key of the right subtree, so it is greater than every key in the left subtree and smaller than every remaining key in the right subtree. Removing the successor from its old position is the no-left-child case, so reconnecting does not break the order.
 
-Như vậy, các thao tác trên giữ bất biến BST nếu comparator ổn định và chính sách khóa trùng được thực hiện nhất quán.
+Thus, the operations above preserve the BST invariant provided the comparator is stable and the duplicate-key policy is applied consistently.
 
-## 9. Độ phức tạp phụ thuộc chiều cao, không chỉ số nút
+## 9. Complexity Depends on Height, Not Just Node Count
 
-Gọi n là số nút và h là chiều cao tính theo số cạnh. Find, put và delete đi theo một đường từ gốc xuống tối đa h mức, nên:
+Let n be the number of nodes and h be the height measured in edges. Find, put, and delete follow a single path from the root down through at most h levels, so:
 
 \[
 T(n)=O(h+1).
 \]
 
-Với cây cân bằng, h = O(log n), nên các thao tác chính có O(log n). Với cây lệch thành một chuỗi, h = n-1, nên chúng có O(n).
+For a balanced tree, h = O(log n), so the main operations take O(log n). For a tree skewed into a chain, h = n-1, so they take O(n).
 
-| Thao tác | BST thường | BST cân bằng |
+| Operation | Plain BST | Balanced BST |
 | --- | --- | --- |
 | Find | O(h), worst-case O(n) | O(log n) |
 | Insert | O(h), worst-case O(n) | O(log n) |
 | Delete | O(h), worst-case O(n) | O(log n) |
-| Min/max | O(h), worst-case O(n) | O(log n), hoặc O(1) nếu lưu pointer biên |
+| Min/max | O(h), worst-case O(n) | O(log n), or O(1) if boundary pointers are cached |
 | Inorder traversal | O(n) | O(n) |
-| Validate bằng cận | O(n) | O(n) |
-| Bộ nhớ nút | O(n) | O(n) |
-| Stack đệ quy validator | O(h) | O(log n) |
+| Bound-based validation | O(n) | O(n) |
+| Node memory | O(n) | O(n) |
+| Validator recursion stack | O(h) | O(log n) |
 
-Một BST cơ bản **không tự cân bằng**. Nếu dữ liệu đến theo thứ tự tăng dần, nó có thể lệch phải; theo thứ tự giảm dần, có thể lệch trái. AVL và red-black tree bổ sung quy tắc cân bằng để bảo đảm chiều cao logarit.
+A basic BST is **not self-balancing**. If data arrives in ascending order, it can skew right; in descending order, it can skew left. AVL and red-black trees add balancing rules to guarantee logarithmic height.
 
-### 9.1. Tại sao chiều cao ảnh hưởng tìm kiếm?
+### 9.1. Why Does Height Affect Search?
 
-BST chỉ loại được một cây con mỗi lần so sánh. Số lần loại nhánh chính là số mức đã đi qua. Nếu cây có chiều cao 3, một đường tìm kiếm thăm tối đa khoảng 4 nút. Nếu cây có chiều cao 999, đường tìm kiếm xấu nhất có thể thăm 1000 nút.
+A BST eliminates only one subtree per comparison. The number of branch eliminations equals the number of levels traversed. If the tree has height 3, a search path visits at most around 4 nodes. If the tree has height 999, the worst-case search path can visit 1000 nodes.
 
-Không nên nói “BST luôn tìm kiếm O(log n)” nếu không nêu **giả thiết cây cân bằng**.
+You should never say "a BST always searches in O(log n)" without stating the **balanced-tree assumption**.
 
-## 10. Truy vấn thứ tự từ bất biến BST
+## 10. Order Queries Enabled by the BST Invariant
 
-Do inorder của BST cho khóa tăng dần, ta có thể làm các truy vấn theo thứ tự:
+Because the inorder traversal of a BST yields keys in ascending order, we can support order-based queries:
 
-- Min: đi liên tục sang trái.
-- Max: đi liên tục sang phải.
-- Lower bound: khóa nhỏ nhất lớn hơn hoặc bằng q.
-- Predecessor: khóa lớn nhất nhỏ hơn q.
-- Successor: khóa nhỏ nhất lớn hơn q.
-- Range: bắt đầu tại lower bound rồi duyệt successor/inorder tới khi vượt cận trên.
+- Min: repeatedly go left.
+- Max: repeatedly go right.
+- Lower bound: smallest key greater than or equal to q.
+- Predecessor: largest key smaller than q.
+- Successor: smallest key greater than q.
+- Range: start at the lower bound and advance via successor/inorder until exceeding the upper bound.
 
-### 10.1. Lower bound bằng đường đi
+### 10.1. Path-Based Lower Bound
 
-Giữ một ứng viên best:
+Maintain a candidate `best`:
 
 ~~~text
 lower_bound(node, q):
@@ -635,23 +635,23 @@ lower_bound(node, q):
     return best
 ~~~
 
-Khi node.key >= q, nút hiện tại có thể là đáp án, nhưng còn có thể có khóa nhỏ hơn mà vẫn >= q ở cây con trái. Ta lưu node làm ứng viên rồi đi trái. Khi node.key < q, toàn bộ cây con trái nhỏ hơn node.key nên không thể đạt q; ta đi phải.
+When node.key >= q, the current node could be the answer, but there might still be a smaller key that is >= q in the left subtree. We save `node` as a candidate and go left. When node.key < q, the entire left subtree is smaller than node.key and cannot reach q; we go right.
 
-Thời gian O(h).
+Time complexity is O(h).
 
-### 10.2. Range query
+### 10.2. Range Query
 
-Với khoảng [low, high], có thể dùng lower bound để tới khóa đầu tiên >= low, sau đó duyệt inorder tiếp theo cho tới khi key > high. Nếu có k kết quả, thời gian:
+For the interval [low, high], we can use lower bound to reach the first key >= low, then continue inorder traversal until key > high. If there are k results, the time is:
 
 \[
 O(h+k).
 \]
 
-Với BST cân bằng, đó là O(log n + k). Nếu cây lệch, h có thể O(n).
+With a balanced BST, that is O(log n + k). If the tree is skewed, h can be O(n).
 
-### 10.3. Inorder không phải cách duy nhất nhưng là cách dễ chứng minh
+### 10.3. Inorder Is Not the Only Way, but It Is Easy to Prove
 
-Duyệt inorder bằng stack tường minh:
+Iterative inorder traversal with an explicit stack:
 
 ~~~python
 def inorder_keys(root):
@@ -671,29 +671,29 @@ def inorder_keys(root):
     return result
 ~~~
 
-Mỗi nút được đẩy và lấy khỏi stack một lần, nên O(n) thời gian và O(h) bộ nhớ phụ (stack tối đa theo chiều cao trong cách duyệt này).
+Each node is pushed onto and popped from the stack once, giving O(n) time and O(h) auxiliary space (maximum stack size matches tree height in this traversal).
 
-## 11. Các lỗi thường gặp khi kiểm tra BST
+## 11. Common Mistakes When Validating a BST
 
-1. **Chỉ kiểm tra con trái < cha và con phải > cha.** Sai vì bỏ qua cận từ các tổ tiên.
-2. **Kiểm tra min/max cục bộ nhưng không truyền cận xuống.** Một hậu duệ sâu vẫn có thể vi phạm nút gốc.
-3. **Dùng comparator khác nhau giữa insert và find.** Có thể đặt và tìm cùng khóa ở hai nhánh khác nhau.
-4. **Không định nghĩa chính sách khóa trùng.** Validator tăng nghiêm ngặt có thể từ chối cây mà insert lại cho phép trùng.
-5. **Cho rằng BST cân bằng chỉ vì có bất biến thứ tự.** BST có thể lệch hoàn toàn.
-6. **Dùng None vừa làm khóa hợp lệ vừa làm dấu cận không tồn tại.** Cần sentinel riêng hoặc kiểu biểu diễn cận.
-7. **Xóa nút hai con bằng cách thay bằng con trái tùy ý.** Có thể phá cận giữa cây con trái/phải.
-8. **Sau khi xóa successor, quên nối lại con phải của successor.** Có thể làm mất một cây con.
-9. **Chỉ kiểm tra một số tìm kiếm mẫu.** Một BST sai vẫn có thể trả đúng vài truy vấn; validator toàn cục cần kiểm tra mọi nút.
-10. **Dùng đệ quy sâu trên cây lệch.** Có thể vượt giới hạn call stack; cân nhắc phiên bản lặp hoặc cây tự cân bằng.
-11. **Sửa trực tiếp khóa của một nút đang nằm trong cây.** Có thể làm sai thứ tự mà không thay liên kết.
-12. **Nhầm cây nhị phân với BST.** Tối đa hai con không tự sinh ra thứ tự khóa.
+1. **Checking only left child < parent and right child > parent.** Wrong because it ignores bounds from ancestors.
+2. **Checking local min/max without propagating bounds downward.** A deep descendant can still violate the root node.
+3. **Using different comparators between insert and find.** The same key can be placed and searched along different branches.
+4. **Failing to define a duplicate-key policy.** A strictly increasing validator will reject a tree whose insert allows duplicates.
+5. **Assuming a BST is balanced merely because it has the ordering invariant.** A BST can be completely skewed.
+6. **Using None both as a valid key and as a missing-bound marker.** A dedicated sentinel or explicit bound representation is required.
+7. **Deleting a two-child node by replacing it with an arbitrary left child.** This can break bounds between the left and right subtrees.
+8. **Forgetting to reconnect the successor's right child after deleting the successor.** This can drop an entire subtree.
+9. **Testing only a few sample searches.** An invalid BST may still answer several queries correctly; a global validator must inspect every node.
+10. **Using deep recursion on skewed trees.** This can exceed the call stack limit; consider an iterative version or a self-balancing tree.
+11. **Mutating a node's key directly while it is inside the tree.** This can break the ordering without updating links.
+12. **Confusing a binary tree with a BST.** Having at most two children does not automatically produce key ordering.
 
-## 12. Kiểm thử theo phản ví dụ và các ca biên
+## 12. Testing with Counterexamples and Edge Cases
 
-Một bộ kiểm thử cần có cây hợp lệ, cây sai chỉ ở một hậu duệ sâu, cây rỗng, một nút, khóa trùng và các hình dạng lệch.
+A test suite should include valid trees, trees invalid only at a deep descendant, an empty tree, a single node, duplicate keys, and skewed shapes.
 
 ~~~python
-# BST hợp lệ
+# Valid BST
 valid = Node(40)
 valid.left = Node(20)
 valid.right = Node(60)
@@ -701,96 +701,96 @@ valid.left.left = Node(10)
 valid.left.right = Node(30)
 assert validate_bst(valid)
 
-# Con trực tiếp đúng nhưng hậu duệ vi phạm cận trên của gốc.
+# Direct children are valid, but a descendant violates the root's upper bound.
 invalid = Node(40)
 invalid.left = Node(20)
 invalid.right = Node(60)
 invalid.left.right = Node(50)
 assert not validate_bst(invalid)
 
-# Cây con trái có nút nằm trong khoảng hợp lệ của nhiều tổ tiên.
+# Left subtree contains a node within the valid interval of multiple ancestors.
 valid_deep = Node(40)
 valid_deep.left = Node(20)
 valid_deep.left.right = Node(35)
 valid_deep.left.right.right = Node(37)
 assert validate_bst(valid_deep)
 
-# Cây rỗng và cây một nút.
+# Empty tree and single-node tree.
 assert validate_bst(None)
 assert validate_bst(Node(5))
 
-# Khóa trùng bị từ chối bởi chính sách nghiêm ngặt.
+# Duplicate keys rejected by strict policy.
 duplicate = Node(10)
 duplicate.left = Node(10)
 assert not validate_bst(duplicate)
 ~~~
 
-Các trường hợp đáng kiểm tra thêm:
+Additional cases worth testing:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Mọi khóa tăng dần khi chèn | BST thường lệch phải nhưng validator vẫn true |
-| Mọi khóa giảm dần khi chèn | BST thường lệch trái nhưng validator vẫn true |
-| Khóa trùng | Kết quả theo chính sách đã công bố |
-| Nút vi phạm cận từ gốc | Validator false |
-| Nút vi phạm cận từ tổ tiên sâu | Validator false |
-| Cập nhật value của khóa cũ | Cấu trúc và size không đổi |
-| Xóa khóa không tồn tại | Cấu trúc không đổi |
-| Xóa nút có 0, 1, 2 con | Inorder vẫn tăng nghiêm ngặt |
-| Khóa đặc biệt hoặc comparator tùy chỉnh | Mọi API và validator dùng cùng quy tắc |
+| All keys inserted in ascending order | Plain BST skews right, but validator still returns true |
+| All keys inserted in descending order | Plain BST skews left, but validator still returns true |
+| Duplicate keys | Behavior matches the documented policy |
+| Node violating root bound | Validator returns false |
+| Node violating deep ancestor bound | Validator returns false |
+| Updating value of an existing key | Structure and size remain unchanged |
+| Deleting a non-existent key | Structure remains unchanged |
+| Deleting nodes with 0, 1, 2 children | Inorder remains strictly increasing |
+| Special keys or custom comparator | Every API and validator uses the same rule |
 
-## 13. Bài tập tự luyện và gợi ý
+## 13. Practice Exercises and Hints
 
-**Bài 1.** Xét gốc 50, cây con trái có gốc 30, con phải của 30 là 45, và con trái của 45 là 42. Cây có hợp lệ không?
+**Exercise 1.** Consider root 50, left subtree rooted at 30, right child of 30 is 45, and left child of 45 is 42. Is the tree valid?
 
-*Gợi ý:* Có. Các khóa trong cây con trái của 50 đều nhỏ hơn 50; 45 > 30 và 42 nằm trong khoảng 30 < 42 < 45.
+*Hint:* Yes. All keys in the left subtree of 50 are smaller than 50; 45 > 30 and 42 lies in 30 < 42 < 45.
 
-**Bài 2.** Gốc 50, cây con trái có gốc 30, con phải của 30 là 60. Vì sao kiểm tra cha–con trực tiếp có thể không phát hiện lỗi ở một validator quá đơn giản?
+**Exercise 2.** Root is 50, left subtree rooted at 30, right child of 30 is 60. Why might a naive parent–child check fail to catch the error?
 
-*Gợi ý:* 60 > 30 đúng ở cạnh cha–con, nhưng 60 nằm trong cây con trái của 50 và phải nhỏ hơn 50. Validator cần truyền cận trên 50.
+*Hint:* 60 > 30 holds on the parent–child edge, but 60 is in the left subtree of 50 and must be smaller than 50. The validator must pass down the upper bound 50.
 
-**Bài 3.** Viết các cận hợp lệ khi đi từ gốc 50, sang phải 80, rồi sang trái 65, rồi sang phải 70.
+**Exercise 3.** Write the valid bounds when descending from root 50, right to 80, then left to 65, then right to 70.
 
-*Gợi ý:* Gốc không cận; ở 80 có (50, +∞); ở 65 có (50,80); ở 70 có (65,80).
+*Hint:* Root is unbounded; at 80 it is (50, +∞); at 65 it is (50,80); at 70 it is (65,80).
 
-**Bài 4.** Vì sao inorder tăng nghiêm ngặt là điều kiện tương đương BST khi khóa duy nhất và comparator nhất quán?
+**Exercise 4.** Why is strictly increasing inorder an equivalent condition for a BST when keys are unique and the comparator is consistent?
 
-*Gợi ý:* Inorder của BST luôn liệt kê toàn bộ cây con trái trước nút rồi cây con phải. Ngược lại, nếu dãy inorder tăng nghiêm ngặt, mọi nút ở đoạn cây con trái đứng trước và nhỏ hơn nút; mọi nút ở đoạn cây con phải đứng sau và lớn hơn nút.
+*Hint:* Inorder of a BST always lists the entire left subtree before the node and then the right subtree. Conversely, if the inorder sequence is strictly increasing, every node in the left subtree segment precedes and is smaller than the node; every node in the right subtree segment follows and is greater than the node.
 
-**Bài 5.** Chèn 25 vào BST gốc 40, có trái 20 và phải 60; 20 có phải 10 và phải 30. Nút mới nằm ở đâu? Các cận từ tổ tiên là gì?
+**Exercise 5.** Insert 25 into a BST with root 40, left 20, and right 60; 20 has left 10 and right 30. Where does the new node go? What are the ancestor bounds?
 
-*Gợi ý:* 25 < 40, 25 > 20, 25 < 30; gắn làm con trái của 30, trong khoảng (20,40) và đồng thời <30.
+*Hint:* 25 < 40, 25 > 20, 25 < 30; attach as left child of 30, within (20,40) and also <30.
 
-**Bài 6.** Xóa nút 40 có hai con trong cây ví dụ. Nếu dùng inorder successor, nút nào thay thế? Vì sao bất biến giữ được?
+**Exercise 6.** Delete node 40 (which has two children) in the example tree. If using the inorder successor, which node replaces it? Why is the invariant preserved?
 
-*Gợi ý:* Successor là 50, nhỏ nhất cây con phải. Nó lớn hơn mọi khóa bên trái và nhỏ hơn các khóa còn lại ở cây con phải.
+*Hint:* The successor is 50, the smallest in the right subtree. It is greater than every key on the left and smaller than the remaining keys in the right subtree.
 
-**Bài 7.** Một BST có 1000 nút và chiều cao 999. Tìm kiếm xấu nhất có thể cần bao nhiêu nút được thăm? Điều này nói gì về lời hứa O(log n)?
+**Exercise 7.** A BST has 1000 nodes and height 999. How many nodes might a worst-case search visit? What does this say about the O(log n) promise?
 
-*Gợi ý:* Có thể thăm 1000 nút. BST không tự cân bằng không bảo đảm O(log n); cần AVL, red-black hoặc cấu trúc cân bằng khác.
+*Hint:* It can visit 1000 nodes. A non-self-balancing BST does not guarantee O(log n); AVL, red-black, or another balanced structure is needed.
 
-**Bài 8.** Comparator coi "An" và "an" là bằng nhau. Nếu insert dùng comparator không phân biệt hoa/thường nhưng find dùng so sánh chuỗi phân biệt hoa/thường, vấn đề gì xảy ra?
+**Exercise 8.** A comparator treats "An" and "an" as equal. If insert uses the case-insensitive comparator while find uses case-sensitive string comparison, what problem arises?
 
-*Gợi ý:* Cùng một khóa logic có thể được đặt hoặc tìm theo đường khác nhau. Tất cả thao tác phải dùng cùng equality/order semantics.
+*Hint:* The same logical key can be placed or searched along different paths. All operations must use the exact same equality/order semantics.
 
-**Bài 9.** Nếu muốn cho phép nhiều bài nộp có cùng điểm, nên lưu trực tiếp các điểm trùng thành nhiều nút bằng nhau hay dùng khóa tổng hợp (score, submissionId)? Nêu một ưu điểm của mỗi cách.
+**Exercise 9.** If we want to allow multiple submissions with the same score, should we store duplicate scores directly as multiple equal-key nodes or use a composite key (score, submissionId)? State one advantage of each approach.
 
-*Gợi ý:* Một node với danh sách value gọn nếu thường truy vấn theo score; khóa tổng hợp cho thứ tự phân biệt và dễ định vị từng submission, nhưng comparator phức tạp hơn.
+*Hint:* One node with a list of values is compact when querying by score; a composite key gives a distinct total order and makes locating individual submissions easy, though the comparator is slightly more complex.
 
-**Bài 10.** Hãy mở rộng validator để hỗ trợ chính sách khóa trùng “bằng nhau luôn đi sang phải”. Những cận nào phải bao gồm và cận nào phải loại trừ?
+**Exercise 10.** Extend the validator to support the duplicate-key policy "equal keys always go right". Which bounds must be inclusive and which must be exclusive?
 
-*Gợi ý:* Cây con trái vẫn có cận trên nghiêm ngặt; cây con phải có cận dưới bao gồm. Cần mang theo cận inclusive/exclusive riêng biệt, không chỉ dùng hai giá trị min/max.
+*Hint:* The left subtree still has a strict upper bound; the right subtree has an inclusive lower bound. Separate inclusive/exclusive flags must be propagated rather than just two min/max values.
 
-## 14. Ghi nhớ trọng tâm
+## 14. Key Takeaways
 
-- **BST là bất biến thứ tự toàn cục:** mọi khóa trong toàn bộ cây con trái nhỏ hơn nút; mọi khóa trong toàn bộ cây con phải lớn hơn nút theo cùng comparator và chính sách khóa trùng.
-- Kiểm tra hai con trực tiếp là **không đủ**; mọi hậu duệ phải thỏa cận của tất cả tổ tiên trên đường từ gốc.
-- **Truyền cận min/max** xuống cây con hoặc kiểm tra inorder tăng nghiêm ngặt là hai cách xác minh BST.
-- Tìm kiếm loại bỏ một cây con ở mỗi bước vì bất biến thứ tự; chèn đi tới vị trí rỗng theo cùng quy tắc.
-- Xóa nút hai con thường dùng **inorder successor/predecessor** để giữ ranh giới thứ tự.
-- Find/insert/delete có chi phí **O(h)**; chỉ khi cây cân bằng mới bảo đảm **O(log n)**. BST thường có thể lệch và mất ưu thế.
-- Comparator và chính sách khóa trùng phải được dùng nhất quán ở mọi thao tác và validator.
-- Inorder của BST khóa duy nhất tạo dãy tăng nghiêm ngặt; tính chất này không áp dụng cho mọi cây nhị phân.
-- Khi cài đặt, hãy kiểm thử phản ví dụ có hậu duệ vi phạm cận gốc, không chỉ các lỗi ở con trực tiếp.
+- **A BST is a global ordering invariant:** every key in the entire left subtree is smaller than the node; every key in the entire right subtree is greater than the node under the same comparator and duplicate-key policy.
+- Checking only the two direct children is **not enough**; every descendant must satisfy the bounds of all ancestors along the path from the root.
+- **Passing min/max bounds** down to subtrees or checking strictly increasing inorder are two ways to verify a BST.
+- Search eliminates one subtree at each step because of the ordering invariant; insertion follows the same rule to an empty slot.
+- Deleting a node with two children typically uses the **inorder successor/predecessor** to preserve ordering boundaries.
+- Find/insert/delete cost **O(h)**; **O(log n)** is guaranteed only when the tree is balanced. Plain BSTs can skew and lose their advantage.
+- The comparator and duplicate-key policy must be applied consistently across all operations and the validator.
+- Inorder traversal of a unique-key BST yields a strictly increasing sequence; this property does not hold for arbitrary binary trees.
+- When implementing, test counterexamples where a descendant violates the root bound, not only errors at direct children.
 
-Một BST đúng không phải chỉ là cây có các con trông có vẻ nằm đúng phía. **Mỗi nút phải nằm trong khoảng khóa được xác định bởi toàn bộ đường đi từ gốc tới nó.** Khi duy trì và kiểm tra được khoảng đó, các thao tác tìm, chèn, xóa và duyệt theo thứ tự mới có cơ sở để hoạt động chính xác.
+A valid BST is not merely a tree whose children look like they are on the right side. **Every node must lie within the key interval determined by the entire path from the root to it.** Only when that interval is maintained and verified do search, insertion, deletion, and ordered traversal have a sound basis to operate correctly.

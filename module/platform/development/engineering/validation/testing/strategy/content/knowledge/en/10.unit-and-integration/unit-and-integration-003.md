@@ -1,114 +1,114 @@
-# Lựa chọn kiểm chứng trạng thái hoặc tương tác theo rủi ro
+# Choosing State or Interaction Verification Based on Risk
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), một ca kiểm thử đơn vị hoặc tích hợp cần chứng minh hành vi có ý nghĩa của hệ thống. Có hai cách tiếp cận thường gặp: **kiểm chứng trạng thái (state verification)** và **kiểm chứng tương tác (interaction verification)**. Cách thứ nhất quan sát kết quả hoặc trạng thái sau khi thực thi; cách thứ hai xác minh thành phần đã giao tiếp với phụ thuộc theo cách được yêu cầu.
+In the validation testing strategy (**VALIDATION_TESTING_STRATEGY**), a unit or integration test case needs to prove meaningful system behavior. There are two common approaches: **state verification** and **interaction verification**. The first observes the result or state after execution; the second verifies that a component communicated with its dependencies in the required manner.
 
-Không có cách nào luôn đúng cho mọi trường hợp. Nếu mục tiêu là tính đúng đắn của kết quả, kiểm chứng trạng thái thường tạo bằng chứng trực tiếp và ít phụ thuộc vào cấu trúc nội bộ. Nếu mục tiêu là một tương tác có ý nghĩa độc lập, chẳng hạn gửi thông điệp đúng một lần, gọi cổng thanh toán với khóa idempotency hoặc không gọi dịch vụ khi dữ liệu đầu vào không hợp lệ, kiểm chứng tương tác có thể phù hợp hơn.
+Neither approach is always right for every situation. When the goal is correctness of an outcome, state verification usually yields direct evidence that is less coupled to internal structure. When the goal is an independently meaningful interaction—such as sending a message exactly once, calling a payment gateway with an idempotency key, or not calling a service when input data is invalid—interaction verification may be more appropriate.
 
-Bài học này giải thích hai cách tiếp cận, cách chọn theo rủi ro, cách sử dụng mock và test double, cùng ví dụ thực tế để thiết kế bộ kiểm thử rõ ràng và ổn định.
+This lesson explains both approaches, how to choose based on risk, how to use mocks and test doubles, and practical examples for designing clear and stable test suites.
 
-## 1. Kiểm chứng trạng thái và kiểm chứng tương tác là gì?
+## 1. What Are State Verification and Interaction Verification?
 
-### 1.1. Kiểm chứng trạng thái
+### 1.1. State Verification
 
-Kiểm chứng trạng thái tập trung vào điều có thể quan sát sau khi hành động được thực hiện. Ca kiểm thử thiết lập trạng thái ban đầu, gọi hành vi cần kiểm tra và xác nhận trạng thái kết quả.
+State verification focuses on what can be observed after an action is performed. The test case sets up initial state, invokes the behavior under test, and asserts the resulting state.
 
-Trạng thái được quan sát có thể là:
+Observed state can be:
 
-- Giá trị trả về từ một hàm hoặc API.
-- Thuộc tính của đối tượng sau khi xử lý.
-- Bản ghi được lưu trong cơ sở dữ liệu.
-- Trạng thái nghiệp vụ như đơn hàng chuyển từ PENDING sang PAID.
-- Sự kiện hoặc thông điệp xuất hiện trong một hàng đợi kiểm thử.
-- Nội dung hiển thị hoặc kết quả mà người dùng có thể quan sát.
+- The return value from a function or API.
+- Properties of an object after processing.
+- A record saved in a database.
+- A business state such as an order transitioning from PENDING to PAID.
+- An event or message appearing in a test queue.
+- Displayed content or outcomes observable by a user.
 
-Ví dụ, khi kiểm tra chức năng áp dụng mã giảm giá, mục tiêu là xác nhận tổng tiền mới bằng giá trị mong đợi và trạng thái mã giảm giá được cập nhật đúng. Ca kiểm thử không nhất thiết phải biết dịch vụ nội bộ gọi các lớp nào để tính kết quả.
+For example, when testing discount code application, the goal is to confirm that the new total equals the expected value and the discount code state is updated properly. The test case does not necessarily need to know which internal classes the service calls to compute the result.
 
-### 1.2. Kiểm chứng tương tác
+### 1.2. Interaction Verification
 
-Kiểm chứng tương tác tập trung vào cách một thành phần phối hợp với các phụ thuộc của nó. Ca kiểm thử xác minh một lời gọi đã xảy ra, không xảy ra, xảy ra đúng số lần, với tham số phù hợp hoặc theo thứ tự được yêu cầu.
+Interaction verification focuses on how a component collaborates with its dependencies. The test case verifies that a call occurred, did not occur, occurred the expected number of times, with the right arguments, or in the required order.
 
-Các đặc điểm có thể kiểm tra gồm:
+Checkable characteristics include:
 
-- Một phương thức phụ thuộc đã được gọi với đối số đúng.
-- Một thao tác chỉ được thực hiện một lần dù yêu cầu bị gửi lặp.
-- Một thông điệp được phát sau khi giao dịch thành công.
-- Một dịch vụ thanh toán không được gọi khi dữ liệu đầu vào không hợp lệ.
-- Một hành động hoàn tác được gọi khi bước xử lý tiếp theo thất bại.
-- Các bước giao tiếp diễn ra theo thứ tự bắt buộc.
+- A dependency method was called with the right arguments.
+- An operation was executed only once even when the request was retried.
+- A message was published after a transaction succeeded.
+- A payment service was not called when input data was invalid.
+- A compensating action was called when a subsequent step failed.
+- Communication steps occurred in a mandatory order.
 
-Ví dụ, khi người dùng thanh toán đơn hàng, nhóm có thể cần xác minh payment gateway nhận đúng số tiền, đơn vị tiền tệ và khóa idempotency. Những tham số này là một phần của hợp đồng giao tiếp; chỉ kiểm tra trạng thái đơn hàng cuối cùng có thể chưa chứng minh chúng được gửi đúng.
+For example, when a user pays for an order, the team may need to verify that the payment gateway receives the exact amount, currency, and idempotency key. These parameters are part of the communication contract; checking only the final order status may not prove they were sent accurately.
 
-### 1.3. So sánh hai cách tiếp cận
+### 1.3. Comparing the Two Approaches
 
-| Khía cạnh | Kiểm chứng trạng thái | Kiểm chứng tương tác |
+| Aspect | State Verification | Interaction Verification |
 |---|---|---|
-| Câu hỏi chính | Sau hành động, kết quả hoặc trạng thái có đúng không? | Thành phần đã phối hợp với phụ thuộc theo yêu cầu chưa? |
-| Bằng chứng | Giá trị trả về, đối tượng, bản ghi, trạng thái nghiệp vụ hoặc đầu ra quan sát được. | Lời gọi, đối số, số lần gọi, thứ tự hoặc việc không gọi. |
-| Phù hợp khi | Kết quả là điều quan trọng nhất và có thể quan sát trực tiếp. | Hành vi giao tiếp hoặc tác dụng phụ là một phần của yêu cầu. |
-| Điểm mạnh | Thường ít phụ thuộc cấu trúc nội bộ và dễ phản ánh hành vi bên ngoài. | Kiểm tra rõ hợp đồng giữa thành phần và phụ thuộc. |
-| Rủi ro | Có thể bỏ sót việc phối hợp sai nếu trạng thái cuối tình cờ vẫn đúng. | Có thể gắn chặt test với cách triển khai và thất bại khi refactor dù hành vi vẫn đúng. |
-| Ví dụ | Đơn hàng được lưu ở trạng thái PAID. | Payment gateway được gọi đúng một lần với số tiền và idempotency key chính xác. |
+| Core question | After the action, is the outcome or state correct? | Did the component collaborate with its dependencies as required? |
+| Evidence | Return values, objects, records, business states, or observable outputs. | Calls, arguments, call counts, order, or absence of calls. |
+| Appropriate when | The outcome is what matters most and can be observed directly. | Communication behavior or side effects are part of the requirements. |
+| Strengths | Usually less coupled to internal structure and better reflects external behavior. | Explicitly verifies contracts between a component and its dependencies. |
+| Risks | May miss improper collaboration if the final state happens to be right by coincidence. | Can tightly couple tests to implementation and fail on refactoring even when behavior remains right. |
+| Example | The order is persisted in the PAID state. | The payment gateway is called exactly once with the exact amount and idempotency key. |
 
-Hai cách tiếp cận có thể được kết hợp trong cùng một ca kiểm thử nếu mỗi assertion trả lời một câu hỏi có ý nghĩa riêng. Không nên thêm assertion tương tác chỉ để kiểm tra mọi lời gọi nội bộ.
+Both approaches can be combined in the same test case if each assertion answers a distinct meaningful question. Avoid adding interaction assertions just to verify every internal call.
 
-## 2. Chọn cách kiểm chứng theo mục tiêu và rủi ro
+## 2. Choosing Verification Style by Goal and Risk
 
-Quyết định nên bắt đầu từ điều cần bảo đảm và hậu quả nếu hành vi sai. Đừng bắt đầu bằng câu hỏi “nên dùng mock hay không?”; trước hết hãy xác định điều gì cần được chứng minh.
+The decision should start from what needs to be guaranteed and the consequences if the behavior is wrong. Do not start with "should we use a mock?"; first define what needs to be proven.
 
-### 2.1. Khi nên ưu tiên kiểm chứng trạng thái
+### 2.1. When to Prefer State Verification
 
-Kiểm chứng trạng thái thường là lựa chọn tốt khi:
+State verification is usually the better choice when:
 
-- Kết quả nghiệp vụ có thể quan sát trực tiếp.
-- Có thể xác nhận kết quả qua giá trị trả về hoặc dữ liệu đã lưu.
-- Cấu trúc nội bộ có thể thay đổi mà không làm thay đổi hợp đồng bên ngoài.
-- Mục tiêu là xác minh phép tính, quy tắc, chuyển trạng thái hoặc tính nhất quán dữ liệu.
-- Không có yêu cầu quan trọng nào về số lần gọi hoặc thứ tự giao tiếp.
+- Business outcomes can be observed directly.
+- Outcomes can be confirmed via return values or persisted data.
+- Internal structure can change without changing the external contract.
+- The goal is verifying calculations, rules, state transitions, or data consistency.
+- There are no critical requirements on call counts or communication ordering.
 
-Ví dụ, với hàm tính phí vận chuyển, nhóm cần xác nhận phí trả về theo trọng lượng, khu vực và phương thức giao hàng. Kiểm tra rằng một service cụ thể được gọi ba lần sẽ không chứng minh công thức đúng và có thể khiến test phụ thuộc vào cách tổ chức mã.
+For example, with a shipping fee calculation function, the team needs to verify the fee returned for weight, region, and delivery method. Checking that a specific service was called three times does not prove the formula is right and can couple the test to code organization.
 
-### 2.2. Khi nên ưu tiên kiểm chứng tương tác
+### 2.2. When to Prefer Interaction Verification
 
-Kiểm chứng tương tác có giá trị khi bản thân việc giao tiếp là một phần của hành vi được yêu cầu:
+Interaction verification is valuable when the communication itself is part of the required behavior:
 
-- Gửi thông báo hoặc sự kiện sau khi một giao dịch được xác nhận.
-- Không gửi yêu cầu thanh toán nếu kiểm tra dữ liệu thất bại.
-- Gọi một dịch vụ đúng một lần để tránh giao dịch trùng.
-- Truyền đúng định danh, quyền, số tiền hoặc khóa idempotency cho phụ thuộc.
-- Thực hiện thao tác bù trừ khi một bước trong quy trình phân tán thất bại.
-- Tuân thủ thứ tự bắt buộc giữa các thao tác có tác dụng phụ.
-- Không truy cập phụ thuộc nhạy cảm trong trường hợp bị từ chối quyền.
+- Sending notifications or events after a transaction is confirmed.
+- Not sending a payment request if data validation fails.
+- Calling a service exactly once to avoid duplicate transactions.
+- Passing the right identifier, permissions, amount, or idempotency key to a dependency.
+- Executing a compensating action when a step in a distributed workflow fails.
+- Enforcing mandatory ordering among operations with side effects.
+- Not accessing a sensitive dependency when authorization is denied.
 
-Ví dụ, một dịch vụ gửi email có thể trả về trạng thái thành công ngay cả khi nó gửi nhầm người nhận. Kiểm chứng tương tác giúp xác nhận địa chỉ người nhận và nội dung được truyền chính xác đến cổng gửi email.
+For example, an email service might return success even if it sends to the wrong recipient. Interaction verification helps confirm that the recipient address and content are passed accurately to the email gateway.
 
-### 2.3. Dùng mức rủi ro để quyết định độ sâu
+### 2.3. Using Risk Levels to Decide Depth
 
-Có thể đánh giá một mục tiêu theo các câu hỏi:
+You can evaluate a goal using these questions:
 
-1. Nếu sai, hậu quả với người dùng, dữ liệu hoặc hoạt động kinh doanh nghiêm trọng đến đâu?
-2. Có thể quan sát trực tiếp kết quả cuối cùng không?
-3. Tương tác với phụ thuộc có phải một phần của hợp đồng hay ràng buộc nghiệp vụ không?
-4. Có nguy cơ lỗi do gọi thiếu, gọi thừa, sai tham số hoặc sai thứ tự không?
-5. Có thể kiểm tra tương tác bằng môi trường tích hợp thật hay cần test double?
-6. Assertion có ổn định qua các thay đổi triển khai hợp lý không?
+1. If wrong, how severe are the consequences for users, data, or business operations?
+2. Can the final outcome be observed directly?
+3. Is the interaction with the dependency part of a contract or business constraint?
+4. Is there risk of bugs from missing calls, extra calls, wrong arguments, or wrong ordering?
+5. Can the interaction be checked in a real integration environment, or are test doubles needed?
+6. Will the assertion remain stable across reasonable implementation changes?
 
-Một quy tắc ít rủi ro, có đầu ra rõ ràng thường chỉ cần kiểm chứng trạng thái. Một thao tác thanh toán, ghi dữ liệu hoặc phát sự kiện có hậu quả cao có thể cần kiểm chứng trạng thái cùng một số tương tác quan trọng.
+A low-risk rule with clear outputs usually needs only state verification. A high-consequence payment, write, or event-publishing operation may need state verification plus a few critical interaction checks.
 
-Không cần nhân đôi mọi kiểm tra khi mức rủi ro tăng. Hãy bổ sung đúng bằng chứng còn thiếu: chẳng hạn kiểm tra trạng thái dữ liệu và xác minh một lần gọi đến nhà cung cấp với tham số có ý nghĩa.
+You do not need to duplicate every check as risk increases. Add specifically the missing evidence: for example, verify data state and assert one call to the provider with meaningful arguments.
 
-## 3. Kiểm chứng trạng thái trong unit test và integration test
+## 3. State Verification in Unit Tests and Integration Tests
 
-### 3.1. Unit test: xác minh kết quả của quy tắc cục bộ
+### 3.1. Unit Tests: Verifying Local Rule Outcomes
 
-Unit test thường phù hợp để kiểm tra:
+Unit tests are generally suited for checking:
 
-- Giá trị trả về của phép tính.
-- Trạng thái đối tượng sau khi gọi phương thức.
-- Quy tắc xác thực dữ liệu.
-- Chuyển trạng thái theo điều kiện.
-- Kết quả xử lý trường hợp biên hoặc lỗi.
+- Return values of calculations.
+- Object state after calling a method.
+- Data validation rules.
+- Conditional state transitions.
+- Edge-case or error handling results.
 
-Ví dụ sau kiểm tra trạng thái của đơn hàng sau khi áp dụng giảm giá:
+The following example checks order state after applying a discount:
 
 ~~~java
 @Test
@@ -123,37 +123,37 @@ void appliesValidDiscountToOrderTotal() {
 }
 ~~~
 
-Mục tiêu của ca kiểm thử là xác minh tổng tiền và mã giảm giá được áp dụng đúng. Test không cần biết đối tượng Order gọi helper nội bộ nào.
+The goal of this test case is to verify that the total and discount code are applied accurately. The test does not need to know which internal helpers the Order object calls.
 
-### 3.2. Integration test: xác minh trạng thái được duy trì qua ranh giới
+### 3.2. Integration Tests: Verifying State Persisted Across Boundaries
 
-Khi một thao tác tương tác với cơ sở dữ liệu hoặc thành phần thật, integration test có thể kiểm tra trạng thái sau khi giao dịch hoàn tất.
+When an operation interacts with a database or real component, integration tests can check state after the transaction completes.
 
-Ví dụ, khi tạo đơn hàng, nhóm có thể xác minh:
+For example, when creating an order, the team can verify:
 
-- Bản ghi đơn hàng được lưu với đúng tổng tiền.
-- Các dòng đơn hàng liên kết đúng với đơn.
-- Trạng thái giao dịch được lưu nhất quán.
-- Transaction rollback khi một thao tác bắt buộc thất bại.
-- Dữ liệu có thể được đọc lại qua repository hoặc API.
+- The order record is saved with the right total.
+- Order lines link properly to the order.
+- Transaction status is persisted consistently.
+- The transaction rolls back when a mandatory operation fails.
+- Data can be read back through the repository or API.
 
-Một test chỉ kiểm tra phương thức repository trả về một đối tượng đã mock không chứng minh câu lệnh SQL, mapping hoặc ràng buộc cơ sở dữ liệu hoạt động đúng. Nếu rủi ro nằm ở persistence, hãy dùng cơ sở dữ liệu thử nghiệm hoặc môi trường tích hợp phù hợp.
+A test that only checks that a repository method returns a mocked object does not prove that SQL statements, mappings, or database constraints work properly. If the risk lies in persistence, use a test database or suitable integration environment.
 
-### 3.3. Xác minh trạng thái cuối không có nghĩa là bỏ qua trạng thái trung gian
+### 3.3. Verifying Final State Does Not Mean Ignoring Intermediate States
 
-Một quy trình có thể đạt trạng thái cuối đúng nhưng đã trải qua một chuyển trạng thái không hợp lệ. Với hệ thống có yêu cầu về kiểm toán, quyền hoặc tính toàn vẹn, cần kiểm tra các trạng thái trung gian có ý nghĩa.
+A workflow can reach a valid final state while passing through an invalid transition. For systems with auditing, permission, or integrity requirements, meaningful intermediate states must be checked.
 
-Ví dụ, một giao dịch thanh toán có thể chuyển qua AUTHORIZED, CAPTURED và SETTLED. Nếu quy tắc yêu cầu không được chuyển trực tiếp từ FAILED sang SETTLED, ca kiểm thử cần xác minh ràng buộc chuyển trạng thái đó. Có thể kiểm tra bằng unit test cho state machine và integration test cho dữ liệu lưu trữ.
+For example, a payment transaction may transition through AUTHORIZED, CAPTURED, and SETTLED. If rules forbid transitioning directly from FAILED to SETTLED, test cases must verify that transition constraint. This can be tested with unit tests for the state machine and integration tests for persisted data.
 
-Chọn các trạng thái trung gian dựa trên rủi ro. Không cần kiểm tra mọi bước nội bộ nếu chúng không tạo ra khác biệt về hành vi hoặc hậu quả.
+Select intermediate states based on risk. There is no need to verify every internal step if it makes no difference in behavior or consequences.
 
-## 4. Kiểm chứng tương tác trong unit test và integration test
+## 4. Interaction Verification in Unit Tests and Integration Tests
 
-### 4.1. Unit test: thay thế phụ thuộc để kiểm tra hợp đồng cộng tác
+### 4.1. Unit Tests: Replacing Dependencies to Verify Collaboration Contracts
 
-Trong unit test, mock hoặc fake có thể giúp cô lập thành phần đang kiểm tra. Khi mục tiêu là xác minh lời gọi đến phụ thuộc, mock cho phép quan sát tham số và số lần gọi.
+In unit tests, mocks or fakes can help isolate the component under test. When the goal is verifying calls to a dependency, mocks allow observing arguments and call counts.
 
-Ví dụ, dịch vụ thông báo cần gửi email xác nhận sau khi đơn hàng được tạo:
+For example, a notification service must send a confirmation email after an order is created:
 
 ~~~java
 @Test
@@ -171,15 +171,15 @@ void sendsConfirmationToTheOrderCustomer() {
 }
 ~~~
 
-Ca kiểm thử này có mục tiêu cụ thể: xác minh dịch vụ gửi thông báo đến đúng người nhận với nội dung có mã đơn hàng. Nếu chỉ kiểm tra rằng phương thức confirm trả về thành công, nhóm chưa chứng minh người nhận đúng.
+This test case has a specific goal: verify that the service sends the notification to the right recipient with content containing the order ID. Checking only that the confirm method returns success does not prove the recipient is right.
 
-Tuy nhiên, test này chưa chứng minh email thực sự được nhà cung cấp gửi đi. Nó chỉ chứng minh OrderService đã gọi cổng email theo hợp đồng mà test đang quan sát.
+However, this test does not yet prove that the email is actually delivered by the provider. It only proves that OrderService called the email gateway according to the contract the test observes.
 
-### 4.2. Kiểm tra việc không gọi cũng có thể quan trọng
+### 4.2. Verifying Non-Invocation Can Also Be Important
 
-Một số yêu cầu xác định rõ phụ thuộc không được gọi trong điều kiện nhất định.
+Some requirements explicitly specify that a dependency must not be called under certain conditions.
 
-Ví dụ, khi mã giảm giá không hợp lệ, hệ thống không được gọi payment gateway:
+For example, when a discount code is invalid, the system must not call the payment gateway:
 
 ~~~java
 @Test
@@ -194,138 +194,138 @@ void doesNotChargeWhenOrderValidationFails() {
 }
 ~~~
 
-Ở đây có hai bằng chứng khác nhau:
+Here there are two distinct pieces of evidence:
 
-- Trạng thái kết quả cho biết yêu cầu bị từ chối.
-- Assertion tương tác xác nhận không có yêu cầu thanh toán nào được gửi đi.
+- The result state indicates the request was rejected.
+- The interaction assertion confirms no payment request was sent.
 
-Nếu chỉ kiểm tra kết quả từ chối, lỗi gọi gateway trước khi kiểm tra dữ liệu có thể không bị phát hiện.
+If only the rejection result were checked, a bug that calls the gateway before validating data could go undetected.
 
-### 4.3. Kiểm tra số lần gọi và thứ tự khi có ràng buộc thực sự
+### 4.3. Verifying Call Counts and Ordering When Real Constraints Exist
 
-Số lần gọi hoặc thứ tự chỉ nên được xác minh khi nó ảnh hưởng đến tính đúng đắn, an toàn hoặc chi phí.
+Call counts or ordering should only be verified when they affect correctness, safety, or cost.
 
-Ví dụ, với thanh toán, việc gửi lại cùng yêu cầu có thể dẫn đến giao dịch trùng. Nhóm có thể kiểm tra payment gateway chỉ nhận một yêu cầu với cùng idempotency key. Với một workflow có thao tác bù trừ, nhóm có thể kiểm tra hành động hoàn tác được kích hoạt khi bước tiếp theo thất bại.
+For example, with payments, retrying the same request can lead to duplicate transactions. The team can verify that the payment gateway receives only one request with the same idempotency key. For a workflow with compensating actions, the team can verify that the undo action is triggered when the next step fails.
 
-Không nên kiểm tra thứ tự mọi lời gọi nội bộ. Nếu hai lời gọi độc lập có thể đổi thứ tự mà không ảnh hưởng hành vi, assertion về thứ tự sẽ làm test dễ vỡ khi refactor.
+Do not verify the order of every internal call. If two independent calls can swap order without affecting behavior, an ordering assertion makes the test brittle during refactoring.
 
-### 4.4. Integration test: xác minh tương tác với phụ thuộc thật
+### 4.4. Integration Tests: Verifying Interactions with Real Dependencies
 
-Khi rủi ro nằm ở giao tiếp thực tế, integration test nên dùng thành phần thật hoặc môi trường tương thích thay vì chỉ xác minh mock được gọi.
+When risk lies in real communication, integration tests should use real components or a compatible environment instead of merely verifying a mock was called.
 
-Ví dụ:
+For example:
 
-- Gửi truy vấn đến cơ sở dữ liệu thử nghiệm và xác minh dữ liệu được ghi.
-- Phát thông điệp vào message broker thử nghiệm và xác minh consumer xử lý.
-- Gọi API của dịch vụ nội bộ trong môi trường tích hợp.
-- Kiểm tra serialization/deserialization giữa producer và consumer.
-- Xác minh transaction rollback khi một bước ghi dữ liệu thất bại.
+- Send queries to a test database and verify the written data.
+- Publish messages to a test message broker and verify consumer processing.
+- Call APIs of internal services in an integration environment.
+- Test serialization/deserialization between producer and consumer.
+- Verify transaction rollback when a write step fails.
 
-Mock có thể chứng minh thành phần gọi đúng interface, nhưng không chứng minh cấu hình mạng, schema thực, quyền truy cập, transaction hoặc khả năng tương thích của dịch vụ thật.
+Mocks can prove that a component calls the right interface, but cannot prove network configuration, real schemas, permissions, transactions, or real service compatibility.
 
-## 5. Tránh lạm dụng mock và assertion tương tác
+## 5. Avoiding Overuse of Mocks and Interaction Assertions
 
-Kiểm chứng tương tác có thể rất hữu ích, nhưng việc mock quá nhiều sẽ làm test kiểm tra cách viết mã thay vì hành vi cần bảo đảm.
+Interaction verification can be very useful, but over-mocking makes tests verify how code was written rather than the behavior to guarantee.
 
-### 5.1. Dấu hiệu test đang phụ thuộc quá mức vào triển khai
+### 5.1. Signs a Test Is Overly Coupled to Implementation
 
-Một ca kiểm thử có thể quá mong manh khi:
+A test case may be too brittle when it:
 
-- Xác minh mọi lời gọi nội bộ dù không có yêu cầu về chúng.
-- Kiểm tra thứ tự các lời gọi không có phụ thuộc nghiệp vụ.
-- Mock nhiều lớp đến mức không còn hành vi thực nào được thực thi.
-- Thất bại khi đổi tên hoặc tách một lớp dù hành vi bên ngoài không đổi.
-- Dùng verify số lần gọi để thay cho xác minh kết quả thực tế.
-- Lặp lại chi tiết implementation trong test setup và assertion.
+- Verifies every internal call even without requirements about them.
+- Checks ordering of calls that have no business dependency.
+- Mocks so many layers that no real behavior is executed.
+- Fails when renaming or splitting a class even though external behavior is unchanged.
+- Uses call-count verification instead of checking real outcomes.
+- Duplicates implementation details in test setup and assertions.
 
-Ví dụ, nếu một phương thức tính phí được tái cấu trúc từ hai lời gọi helper thành một lời gọi, test chỉ nên thất bại nếu quy tắc tính phí hoặc hợp đồng giao tiếp bị thay đổi. Nếu test thất bại chỉ vì số lần gọi helper thay đổi, assertion đó có thể đang kiểm tra chi tiết nội bộ.
+For example, if a fee calculation method is refactored from two helper calls into one, the test should fail only if the pricing rule or communication contract changed. If the test fails solely because the helper call count changed, that assertion may be checking internal details.
 
-### 5.2. Dùng đúng loại test double
+### 5.2. Using the Right Type of Test Double
 
-| Test double | Công dụng | Khi phù hợp |
+| Test Double | Purpose | When Appropriate |
 |---|---|---|
-| Dummy | Được truyền vào nhưng không tham gia hành vi đang kiểm tra. | Cần đáp ứng chữ ký phương thức nhưng giá trị không được sử dụng. |
-| Stub | Trả về dữ liệu định trước. | Cần kiểm soát phản hồi của phụ thuộc để kiểm tra kết quả thành phần. |
-| Fake | Triển khai đơn giản nhưng có hành vi thực tế giới hạn. | Cần một phụ thuộc nhẹ, chẳng hạn repository in-memory. |
-| Mock | Cho phép xác minh lời gọi, tham số và số lần gọi. | Tương tác là một phần của yêu cầu hoặc ràng buộc quan trọng. |
-| Spy | Bao bọc đối tượng thật và ghi nhận một phần tương tác. | Cần quan sát lời gọi nhưng vẫn muốn chạy hành vi thật có chọn lọc. |
+| Dummy | Passed in but does not participate in the behavior under test. | Needed to satisfy a method signature while the value is unused. |
+| Stub | Returns predefined data. | Need to control dependency responses to test component outcomes. |
+| Fake | Simple implementation with limited real behavior. | Need a lightweight dependency, such as an in-memory repository. |
+| Mock | Allows verifying calls, arguments, and call counts. | Interaction is part of a critical requirement or constraint. |
+| Spy | Wraps a real object and records selected interactions. | Need to observe calls while still running real behavior selectively. |
 
-Không chọn mock chỉ vì framework hỗ trợ. Hãy chọn test double dựa trên câu hỏi cần trả lời. Nếu mục tiêu là kiểm tra kết quả tính toán, một input trực tiếp thường đủ. Nếu mục tiêu là phản ứng trước timeout của dịch vụ thanh toán, stub có thể mô phỏng lỗi; nếu mục tiêu là xác minh cổng thanh toán được gọi đúng một lần, mock có thể phù hợp.
+Do not choose a mock just because a framework supports it. Choose a test double based on the question to answer. If the goal is checking a calculation outcome, direct inputs usually suffice. If the goal is reacting to a payment service timeout, a stub can simulate the error; if the goal is verifying the payment gateway is called once, a mock may fit.
 
-### 5.3. Tránh mock chính đối tượng đang kiểm tra
+### 5.3. Avoid Mocking the Object Under Test
 
-Mock đối tượng đang kiểm tra có thể khiến test chỉ xác minh cấu hình mock, không thực thi logic cần xác minh. Hãy tạo đối tượng thật của đơn vị đang kiểm tra và thay thế các phụ thuộc bên ngoài bằng test double khi cần.
+Mocking the object under test can cause a test to verify only mock configuration without executing the logic to verify. Instantiate a real object of the unit under test and replace external dependencies with test doubles when needed.
 
-Ví dụ, khi kiểm tra CheckoutService, hãy tạo CheckoutService thật với PaymentGateway được mock. Khi đó, logic điều phối của CheckoutService vẫn chạy và test có thể quan sát hợp đồng tương tác.
+For example, when testing CheckoutService, create a real CheckoutService with a mocked PaymentGateway. Then CheckoutService's orchestration logic actually runs, and the test can observe the interaction contract.
 
-### 5.4. Không dùng assertion tương tác thay cho bằng chứng tích hợp
+### 5.4. Do Not Use Interaction Assertions as a Substitute for Integration Evidence
 
-Nếu mục tiêu là bảo đảm dữ liệu được lưu bền vững, xác minh repository.save được gọi chưa đủ. Cần kiểm tra dữ liệu thực sự tồn tại sau thao tác. Nếu mục tiêu là bảo đảm message consumer xử lý sự kiện, xác minh publisher được gọi chưa chứng minh consumer nhận và xử lý thông điệp.
+If the goal is ensuring data is durably persisted, verifying that repository.save was called is insufficient. You must verify that the data actually exists after the operation. If the goal is ensuring a message consumer processes an event, verifying that the publisher was called does not prove the consumer received and processed the message.
 
-Hãy đặt assertion ở ranh giới có thể chứng minh rủi ro: state assertion cho dữ liệu được lưu; integration test cho giao tiếp; contract test cho schema; end-to-end test cho hành trình người dùng.
+Place assertions at the boundary that proves the risk: state assertions for persisted data; integration tests for communication; contract tests for schemas; end-to-end tests for user journeys.
 
-## 6. Quy trình chọn cách kiểm chứng
+## 6. Workflow for Choosing Verification Style
 
-Có thể áp dụng quy trình sau cho mỗi mục tiêu kiểm thử.
+You can apply the following workflow for each testing goal.
 
-### Bước 1: Viết mục tiêu dưới dạng hành vi cần bảo đảm
+### Step 1: Write the Goal as Behavior to Guarantee
 
-Ví dụ: “Khi thanh toán được xác nhận, đơn hàng chuyển sang PAID và hệ thống phát một sự kiện PaymentCompleted.”
+Example: "When payment is confirmed, the order transitions to PAID and the system emits a PaymentCompleted event."
 
-Mục tiêu này chứa cả kết quả trạng thái và một tác dụng phụ giao tiếp.
+This goal contains both a state outcome and a communication side effect.
 
-### Bước 2: Xác định bằng chứng quan sát được
+### Step 2: Identify Observable Evidence
 
-Liệt kê điều cần kiểm tra:
+List what needs to be checked:
 
-- Trạng thái đơn hàng sau thao tác.
-- Thông tin giao dịch được lưu.
-- Sự kiện được phát với đúng order ID và transaction ID.
-- Sự kiện không được phát nếu giao dịch thất bại.
+- Order status after the operation.
+- Stored transaction details.
+- Event emitted with the right order ID and transaction ID.
+- Event not emitted if the transaction fails.
 
-### Bước 3: Đánh giá rủi ro nếu hành vi sai
+### Step 3: Assess Risk If Behavior Is Wrong
 
-Nếu trạng thái đơn hàng sai, người dùng có thể không nhận hàng hoặc bị tính tiền sai. Nếu sự kiện bị phát hai lần, downstream có thể gửi thông báo hoặc xử lý đơn trùng. Đây là các rủi ro có hậu quả khác nhau và có thể cần assertion khác nhau.
+If order status is wrong, users may not receive goods or may be overcharged. If an event is emitted twice, downstream services may send duplicate notifications or process the order twice. These are risks with different consequences and may require different assertions.
 
-### Bước 4: Chọn tầng và cách kiểm chứng chính
+### Step 4: Choose Primary Level and Verification Style
 
-- Unit test xác minh state transition và logic quyết định phát sự kiện.
-- Unit test với mock xác minh sự kiện được phát đúng một lần khi đó là hợp đồng của thành phần.
-- Integration test xác minh trạng thái được lưu và sự kiện đi qua cơ chế messaging thật.
-- End-to-end test đại diện xác minh người dùng thấy đơn hàng đã thanh toán.
+- Unit tests verify state transitions and event-emission decision logic.
+- Unit tests with mocks verify the event is emitted once when that is the component's contract.
+- Integration tests verify state is saved and events flow through real messaging mechanisms.
+- Representative end-to-end tests verify the user sees the paid order.
 
-### Bước 5: Kiểm tra tính ổn định và khả năng chẩn đoán
+### Step 5: Check Stability and Diagnosability
 
-Assertion có phụ thuộc chi tiết nội bộ không? Khi thất bại, nhóm có xác định được nguyên nhân không? Có thể kiểm tra trực tiếp trạng thái thay vì theo dõi nhiều lời gọi không? Có cần một integration test để xác minh hành vi của phụ thuộc thật không?
+Do assertions depend on internal details? When they fail, can the team pinpoint the root cause? Can state be checked directly instead of tracking many calls? Is an integration test needed to verify real dependency behavior?
 
-### Bước 6: Ghi lý do cho assertion quan trọng
+### Step 6: Document the Rationale for Key Assertions
 
-Với các kiểm tra tương tác về số lần gọi, thứ tự hoặc việc không gọi, hãy ghi ngắn gọn ràng buộc hoặc rủi ro mà assertion bảo vệ. Điều này giúp người bảo trì hiểu vì sao kiểm tra cần tồn tại.
+For interaction checks regarding call counts, ordering, or non-invocation, briefly document the constraint or risk the assertion protects. This helps maintainers understand why the check must exist.
 
-## 7. Ví dụ tổng hợp: xử lý đơn hàng và thanh toán
+## 7. Combined Example: Order Processing and Payment
 
-Giả sử CheckoutService thực hiện các bước:
+Suppose CheckoutService performs these steps:
 
-1. Xác thực giỏ hàng và quyền mua.
-2. Tính tổng tiền.
-3. Gửi yêu cầu thanh toán đến PaymentGateway.
-4. Lưu kết quả giao dịch.
-5. Chuyển đơn hàng sang trạng thái phù hợp.
-6. Phát sự kiện cho các dịch vụ downstream.
+1. Validate cart and purchase eligibility.
+2. Calculate total amount.
+3. Send payment request to PaymentGateway.
+4. Save transaction result.
+5. Transition order to appropriate status.
+6. Emit event for downstream services.
 
-Không nên dùng một kiểu assertion duy nhất cho mọi hành vi. Ma trận sau minh họa cách lựa chọn:
+You should not use a single assertion style for every behavior. The following matrix illustrates how to choose:
 
-| Mục tiêu | Cách kiểm chứng phù hợp | Lý do |
+| Goal | Appropriate Verification Style | Reason |
 |---|---|---|
-| Tổng tiền đúng theo quy tắc giảm giá | State verification trong unit test | Kết quả tính toán có thể quan sát trực tiếp. |
-| Đơn không hợp lệ không bị tính tiền | State assertion và interaction verification | Cần xác nhận kết quả từ chối và bảo đảm gateway không được gọi. |
-| Gateway nhận đúng số tiền và idempotency key | Interaction verification trong unit test | Tham số giao tiếp là một phần của hợp đồng. |
-| Giao dịch và đơn hàng được lưu nhất quán | State verification trong integration test | Cần bằng chứng từ cơ sở dữ liệu và transaction thực. |
-| Callback lặp không tạo thanh toán lặp | State verification cùng kiểm tra tương tác có chọn lọc | Cần xác nhận trạng thái cuối và ràng buộc xử lý trùng. |
-| Sự kiện PaymentCompleted được phát sau thành công | Interaction verification ở unit test; integration test cho messaging | Việc phát sự kiện là tác dụng phụ quan trọng và cần kiểm tra đường truyền thật. |
-| Người dùng nhìn thấy trạng thái thanh toán chính xác | End-to-end state verification | Đây là kết quả cuối mà người dùng trải nghiệm. |
+| Total matches discount rules | State verification in unit tests | Calculation result is directly observable. |
+| Invalid orders are not charged | State assertion and interaction verification | Must confirm rejection outcome and ensure gateway is not called. |
+| Gateway receives right amount and idempotency key | Interaction verification in unit tests | Communication parameters are part of the contract. |
+| Transaction and order are persisted consistently | State verification in integration tests | Requires evidence from real database and transactions. |
+| Duplicate callbacks do not create duplicate payments | State verification with selective interaction checks | Must confirm final state and duplicate-handling constraint. |
+| PaymentCompleted event is emitted after success | Interaction verification in unit tests; integration tests for messaging | Event emission is a critical side effect and requires testing the real delivery pipeline. |
+| User sees accurate payment status | End-to-end state verification | This is the final outcome the user experiences. |
 
-Một test unit có thể trông như sau:
+A unit test might look like this:
 
 ~~~java
 @Test
@@ -351,48 +351,48 @@ void chargesOnceAndPublishesPaymentEventAfterSuccessfulValidation() {
 }
 ~~~
 
-Đây là ví dụ minh họa cách kết hợp assertion trạng thái và tương tác trong một ca có mục tiêu rõ. Trong hệ thống thực, việc xác minh trạng thái được lưu bền vững và thông điệp được chuyển đến consumer vẫn cần integration test phù hợp.
+This example illustrates combining state and interaction assertions in a single case with a clear goal. In a real system, verifying durable state persistence and message delivery to consumers still requires appropriate integration tests.
 
-## 8. Ma trận quyết định nhanh
+## 8. Quick Decision Matrix
 
-| Tình huống | Ưu tiên | Có thể bổ sung |
+| Situation | Primary Choice | Can Be Supplemented By |
 |---|---|---|
-| Hàm tính toán thuần | Trạng thái/giá trị trả về | Kiểm tra tương tác chỉ khi có hợp đồng gọi phụ thuộc. |
-| Quy tắc chuyển trạng thái | Trạng thái đối tượng | Kiểm tra lời gọi phát sự kiện nếu sự kiện là yêu cầu. |
-| Ghi dữ liệu | Trạng thái được đọc lại từ kho dữ liệu | Xác minh lời gọi transaction hoặc repository khi cần chẩn đoán. |
-| Gọi dịch vụ thanh toán | Tương tác và tham số gửi đi | Trạng thái giao dịch được lưu qua integration test. |
-| Gửi thông báo | Tương tác về người nhận và nội dung | Trạng thái yêu cầu gửi hoặc kết quả từ adapter nếu có. |
-| Từ chối đầu vào không hợp lệ | Kết quả lỗi | Xác minh không có tác dụng phụ nguy hiểm. |
-| Giao tiếp message broker | Tương tác ở unit test; trạng thái xử lý ở integration test | Contract test cho schema và tương thích. |
-| Hành trình người dùng | Trạng thái hoặc kết quả hiển thị | Một số kiểm tra tương tác ở ranh giới có rủi ro cao. |
+| Pure calculation function | State / return value | Interaction check only when a dependency call contract exists. |
+| State transition rule | Object state | Event-emission call check if events are required. |
+| Data persistence | State read back from data store | Transaction or repository call checks when needed for diagnostics. |
+| Calling payment service | Interaction and outgoing arguments | Saved transaction state via integration tests. |
+| Sending notifications | Interaction on recipient and content | Send request status or adapter result if applicable. |
+| Rejecting invalid inputs | Error outcome | Verifying no dangerous side effects occurred. |
+| Message broker communication | Interaction in unit tests; processing state in integration tests | Contract tests for schemas and compatibility. |
+| User journey | Displayed state or outcome | Selected interaction checks at high-risk boundaries. |
 
-Ma trận là hướng dẫn, không phải quy tắc bắt buộc. Một tình huống có thể cần cả hai cách kiểm chứng nếu chúng bảo vệ hai khía cạnh khác nhau.
+This matrix is a guide, not a mandatory rule. One situation may require both verification styles if they protect two different aspects.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Chỉ kiểm tra trạng thái cuối:** có thể bỏ sót việc một dịch vụ nhạy cảm đã bị gọi sai hoặc tác dụng phụ không mong muốn đã xảy ra.
-- **Chỉ kiểm tra lời gọi mock:** chứng minh lời gọi được thực hiện nhưng không chứng minh kết quả nghiệp vụ hoặc dữ liệu được lưu đúng.
-- **Mock mọi phụ thuộc:** test trở nên cô lập quá mức và không còn kiểm tra ranh giới tích hợp quan trọng.
-- **Xác minh mọi lời gọi nội bộ:** test phụ thuộc cấu trúc triển khai và dễ hỏng khi refactor.
-- **Kiểm tra thứ tự không cần thiết:** làm giảm tính linh hoạt dù thứ tự không ảnh hưởng kết quả.
-- **Không kiểm tra việc không gọi:** có thể bỏ sót tác dụng phụ nguy hiểm khi đầu vào không hợp lệ hoặc quyền bị từ chối.
-- **Nhầm lẫn mock với tích hợp thật:** mock không xác minh mạng, cấu hình, schema thực hoặc hành vi của nhà cung cấp.
-- **Dùng cùng một kiểu assertion cho mọi rủi ro:** mỗi mục tiêu cần bằng chứng phù hợp với hậu quả nếu sai.
+- **Checking only final state:** can miss that a sensitive service was called wrongly or an unwanted side effect occurred.
+- **Checking only mock calls:** proves calls were made but does not prove business outcomes or accurate data persistence.
+- **Mocking every dependency:** tests become overly isolated and stop testing critical integration boundaries.
+- **Verifying every internal call:** tests depend on implementation structure and break easily on refactoring.
+- **Checking unnecessary call ordering:** reduces flexibility even when ordering does not affect outcomes.
+- **Failing to verify non-invocation:** can miss dangerous side effects when inputs are invalid or access is denied.
+- **Confusing mocks with real integration:** mocks do not verify networking, configuration, real schemas, or provider behavior.
+- **Using the same assertion style for every risk:** each goal needs evidence suited to the consequences of failure.
 
-## 10. Danh sách rà soát trước khi hoàn tất bộ kiểm thử
+## 10. Pre-Completion Review Checklist
 
-- [ ] Mục tiêu kiểm thử được mô tả thành hành vi hoặc ràng buộc cụ thể.
-- [ ] Nhóm xác định được trạng thái hoặc kết quả có thể quan sát.
-- [ ] Các tương tác quan trọng được nhận diện theo hợp đồng và rủi ro.
-- [ ] Assertion trạng thái được ưu tiên khi kết quả là bằng chứng trực tiếp.
-- [ ] Assertion tương tác chỉ kiểm tra lời gọi, tham số, số lần hoặc thứ tự có ý nghĩa.
-- [ ] Trường hợp cần thiết đã xác minh phụ thuộc không được gọi.
-- [ ] Mock, stub, fake và spy được chọn đúng mục đích.
-- [ ] Integration test xác minh các ranh giới mà unit test không thể chứng minh.
-- [ ] Không mock quá mức hoặc kiểm tra chi tiết triển khai không thuộc hợp đồng.
-- [ ] Mỗi assertion quan trọng có lý do gắn với yêu cầu hoặc rủi ro.
-- [ ] Test ổn định, có khả năng chẩn đoán và không lặp bằng chứng không cần thiết.
+- [ ] Test goal is stated as a specific behavior or constraint.
+- [ ] The team has identified observable state or outcomes.
+- [ ] Critical interactions are identified based on contracts and risks.
+- [ ] State assertions are preferred when outcomes provide direct evidence.
+- [ ] Interaction assertions check only meaningful calls, arguments, counts, or ordering.
+- [ ] Necessary cases verify that dependencies are not called.
+- [ ] Mocks, stubs, fakes, and spies are chosen for the right purpose.
+- [ ] Integration tests verify boundaries that unit tests cannot prove.
+- [ ] No over-mocking or checking implementation details outside the contract.
+- [ ] Each critical assertion has a rationale tied to a requirement or risk.
+- [ ] Tests are stable, diagnosable, and avoid redundant evidence.
 
-## Kết luận
+## Conclusion
 
-Kiểm chứng trạng thái trả lời kết quả sau hành động có đúng không; kiểm chứng tương tác trả lời thành phần có phối hợp với phụ thuộc theo đúng hợp đồng không. Hãy ưu tiên trạng thái khi kết quả có thể quan sát trực tiếp, và dùng kiểm chứng tương tác khi lời gọi, tham số, số lần, thứ tự hoặc việc không gọi có ý nghĩa đối với rủi ro. Khi kết hợp hai cách có chủ đích giữa unit test và integration test, nhóm có thể tạo bằng chứng đủ mạnh mà vẫn giữ bộ kiểm thử ổn định, dễ bảo trì và tập trung vào hành vi thực sự quan trọng.
+State verification answers whether the outcome after an action is correct; interaction verification answers whether a component collaborated with its dependencies according to contract. Prefer state when outcomes can be observed directly, and use interaction verification when calls, arguments, counts, ordering, or non-invocation matter for risk. When combining both approaches deliberately across unit and integration tests, the team can produce strong evidence while keeping test suites stable, maintainable, and focused on behaviors that truly matter.

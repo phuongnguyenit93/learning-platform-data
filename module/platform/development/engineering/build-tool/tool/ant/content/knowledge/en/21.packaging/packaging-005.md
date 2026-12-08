@@ -1,21 +1,21 @@
-# JAR thực thi với thư viện bên ngoài và giới hạn đường dẫn manifest
+# Executable JARs with External Libraries and Manifest Path Limitations
 
-Một JAR thực thi (executable JAR) là gói Java có thể khởi chạy bằng lệnh `java -jar`. JAR này thường chứa lớp ứng dụng và tài nguyên của dự án. Nếu ứng dụng dùng thư viện bên ngoài, có thể phân phối các JAR dependency trong một thư mục `lib` cạnh JAR chính và khai báo chúng trong thuộc tính `Class-Path` của manifest.
+An executable JAR is a Java package that can be launched with the `java -jar` command. This JAR typically contains the project's application classes and resources. If the application uses external libraries, the dependent JARs can be distributed in a `lib` directory alongside the main JAR and declared in the manifest's `Class-Path` attribute.
 
-Apache Ant hỗ trợ tạo JAR bằng task `<jar>`, ghi thuộc tính `Main-Class` và `Class-Path` vào manifest, đồng thời có task `<manifestclasspath>` để tính đường dẫn tương đối tới các thư viện. Cách đóng gói này giữ dependency thành các tệp riêng, dễ cập nhật và tránh phải giải nén JAR lồng bên trong JAR khi chạy.
+Apache Ant supports creating JARs via the `<jar>` task, writing `Main-Class` and `Class-Path` attributes into the manifest, and also provides the `<manifestclasspath>` task to compute relative paths to libraries. This packaging model keeps dependencies as separate files, making them easy to update and avoiding nested-JAR extraction at runtime.
 
-## 1. JAR thực thi cần những gì?
+## 1. What Does an Executable JAR Need?
 
-Một JAR thông thường chỉ là archive chứa class và resource. Để chạy bằng `java -jar`, manifest của JAR cần khai báo lớp có phương thức `main` thông qua thuộc tính `Main-Class`.
+A regular JAR is simply an archive containing classes and resources. To run with `java -jar`, the JAR's manifest must declare the class containing the `main` method via the `Main-Class` attribute.
 
-Ví dụ manifest tối thiểu:
+Minimal manifest example:
 
 ```text
 Manifest-Version: 1.0
 Main-Class: com.example.inventory.Main
 ```
 
-`Main-Class` là tên lớp đầy đủ, có package, không có phần mở rộng `.class`. Lớp được chỉ định cần có phương thức entry point phù hợp, thường là:
+`Main-Class` is the fully qualified class name, including the package, without the `.class` extension. The specified class must have an appropriate entry-point method, typically:
 
 ```java
 package com.example.inventory;
@@ -27,11 +27,11 @@ public class Main {
 }
 ```
 
-Nếu manifest không có `Main-Class`, lệnh `java -jar application.jar` sẽ báo không có main manifest attribute. Nếu khai báo sai tên lớp hoặc thiếu lớp đó trong JAR, JVM không thể khởi chạy ứng dụng.
+If the manifest lacks `Main-Class`, running `java -jar application.jar` reports no main manifest attribute. If the class name is wrong or missing from the JAR, the JVM cannot launch the application.
 
-## 2. Vì sao cần khai báo `Class-Path`?
+## 2. Why Declare `Class-Path`?
 
-Giả sử ứng dụng dùng thư viện JSON và logging. Các lớp của ứng dụng nằm trong `inventory-app.jar`, còn thư viện được phân phối riêng:
+Suppose the application uses JSON and logging libraries. Application classes reside in `inventory-app.jar`, while libraries are distributed separately:
 
 ```text
 dist/
@@ -43,9 +43,9 @@ dist/
     └── slf4j-api-2.0.16.jar
 ```
 
-Nếu manifest chỉ có `Main-Class`, JVM biết lớp bắt đầu nhưng không tự động tìm mọi JAR trong thư mục `lib`. Ứng dụng có thể khởi động rồi gặp `ClassNotFoundException` hoặc `NoClassDefFoundError` khi cần lớp thuộc dependency.
+If the manifest only specifies `Main-Class`, the JVM knows the starting class but does not automatically scan every JAR in `lib`. The application may start and then encounter `ClassNotFoundException` or `NoClassDefFoundError` when accessing dependency classes.
 
-Thêm thuộc tính `Class-Path` vào manifest:
+Add the `Class-Path` attribute to the manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -53,50 +53,50 @@ Main-Class: com.example.inventory.Main
 Class-Path: lib/jackson-core-2.17.2.jar lib/jackson-databind-2.17.2.jar lib/jackson-annotations-2.17.2.jar lib/slf4j-api-2.0.16.jar
 ```
 
-Khi chạy:
+When running:
 
 ```sh
 java -jar inventory-app.jar
 ```
 
-JVM sử dụng JAR chính và các URL được liệt kê trong manifest để tìm lớp và resource. Các JAR bên ngoài vẫn là những tệp riêng trong `dist/lib`; chúng không được nhúng vào JAR chính.
+The JVM uses the main JAR and the URLs listed in the manifest to locate classes and resources. External JARs remain separate files inside `dist/lib`; they are not embedded inside the main JAR.
 
-## 3. Quy tắc của manifest `Class-Path`
+## 3. Rules of Manifest `Class-Path`
 
-`Class-Path` trong manifest có quy tắc khác với tham số `-cp` của dòng lệnh:
+`Class-Path` in a manifest follows different rules than the command-line `-cp` argument:
 
-- Giá trị là danh sách URL, mỗi entry được phân cách bằng một hoặc nhiều dấu cách.
-- Entry tương đối được phân giải tương đối với URL của JAR chứa manifest.
-- Entry tới JAR thường là URL tới tệp JAR; entry tới thư mục cần kết thúc bằng dấu `/`.
-- Đây không phải chuỗi classpath theo cú pháp hệ điều hành. Không dùng dấu `;` trên Windows hoặc dấu `:` trên Linux/macOS để phân cách các entry manifest.
-- Các entry phải xác định được vị trí của thư viện khi ứng dụng được triển khai.
-- Manifest `Class-Path` không hỗ trợ wildcard theo kiểu `lib/*`; cần liệt kê từng JAR cụ thể.
+- The value is a list of URLs, each entry separated by one or more spaces.
+- Relative entries are resolved relative to the URL of the JAR containing the manifest.
+- An entry pointing to a JAR is normally a URL to the JAR file; an entry pointing to a directory must end with `/`.
+- This is not an OS-specific classpath string. Do not use `;` on Windows or `:` on Linux/macOS to separate manifest entries.
+- Entries must locate the libraries when the application is deployed.
+- Manifest `Class-Path` does not support wildcards like `lib/*`; each JAR must be listed explicitly.
 
-Ví dụ, với JAR chính ở `dist/inventory-app.jar`, entry:
+For example, with the main JAR at `dist/inventory-app.jar`, the entry:
 
 ```text
 Class-Path: lib/jackson-core-2.17.2.jar lib/slf4j-api-2.0.16.jar
 ```
 
-được phân giải thành các vị trí bên dưới `dist/lib`. Nếu di chuyển JAR chính sang một thư mục khác mà không di chuyển thư mục `lib` theo cùng cấu trúc tương đối, các dependency sẽ không còn ở vị trí được khai báo.
+resolves to locations under `dist/lib`. If you move the main JAR to another directory without moving `lib` in the same relative layout, dependencies will no longer be at the declared locations.
 
-Một entry URL tuyệt đối cũng có thể được biểu diễn theo quy tắc URL, nhưng hard-code đường dẫn của một máy như `C:\Users\...` hoặc `/home/alice/...` khiến gói không di động. Với ứng dụng phân phối cho nhiều máy, hãy ưu tiên layout tương đối nằm trong cùng thư mục phát hành.
+An absolute URL entry can also be expressed per URL rules, but hardcoding machine-specific paths like `C:\Users\...` or `/home/alice/...` makes the bundle non-portable. For applications distributed across machines, prefer a relative layout inside the same release directory.
 
-## 4. Phân biệt `Class-Path` trong manifest với `-cp` và `-jar`
+## 4. Distinguishing Manifest `Class-Path` from `-cp` and `-jar`
 
-| Cách chạy | Nguồn classpath của ứng dụng | Cách chọn lớp main |
+| Launch Method | Application Classpath Source | Main Class Selection |
 |---|---|---|
-| `java -cp "app.jar;lib/*" com.example.Main` trên Windows | Classpath được truyền bằng `-cp` | Tên lớp được ghi rõ trên dòng lệnh |
-| `java -cp "app.jar:lib/*" com.example.Main` trên Linux/macOS | Classpath được truyền bằng `-cp` | Tên lớp được ghi rõ trên dòng lệnh |
-| `java -jar app.jar` | JAR chính và các entry trong manifest `Class-Path` | Manifest `Main-Class` |
+| `java -cp "app.jar;lib/*" com.example.Main` on Windows | Classpath passed via `-cp` | Class name explicitly stated on command line |
+| `java -cp "app.jar:lib/*" com.example.Main` on Linux/macOS | Classpath passed via `-cp` | Class name explicitly stated on command line |
+| `java -jar app.jar` | Main JAR and entries in manifest `Class-Path` | Manifest `Main-Class` |
 
-Khi dùng `-jar`, các thiết lập classpath khác trên dòng lệnh bị bỏ qua đối với user classpath; manifest của executable JAR là nơi khai báo dependency đi kèm. Vì vậy, không nên kỳ vọng `java -jar app.jar -cp lib/*` sẽ bổ sung classpath như khi dùng chế độ gọi lớp trực tiếp.
+When using `-jar`, other classpath settings on the command line are ignored for the user classpath; the executable JAR's manifest is where accompanying dependencies are declared. Therefore, do not expect `java -jar app.jar -cp lib/*` to append to the classpath as when launching a class directly.
 
-Wildcard như `lib/*` được hỗ trợ trong classpath dòng lệnh theo quy tắc Java, nhưng không phải cú pháp hợp lệ để thay thế danh sách URL trong manifest `Class-Path`. Nếu dùng manifest, hãy ghi rõ từng dependency.
+Wildcards such as `lib/*` are supported in command-line classpaths under Java rules, but are not valid syntax for replacing a URL list in manifest `Class-Path`. When using the manifest, list each dependency explicitly.
 
-## 5. Đóng gói bằng Ant task `<jar>`
+## 5. Packaging with Ant's `<jar>` Task
 
-Ant có thể tạo JAR từ thư mục bytecode và ghi manifest bằng nested element `<manifest>`:
+Ant can create a JAR from a bytecode directory and write the manifest using the nested `<manifest>` element:
 
 ```xml
 <jar destfile="dist/inventory-app.jar" basedir="build/classes">
@@ -106,9 +106,9 @@ Ant có thể tạo JAR từ thư mục bytecode và ghi manifest bằng nested 
 </jar>
 ```
 
-`basedir` chỉ định thư mục có nội dung đưa vào JAR. Ant giữ cấu trúc thư mục bên dưới `build/classes`, vì vậy lớp `com.example.inventory.Main` được lưu tại `com/example/inventory/Main.class` trong archive.
+`basedir` specifies the directory whose contents are placed into the JAR. Ant preserves the directory structure under `build/classes`, so `com.example.inventory.Main` is stored at `com/example/inventory/Main.class` in the archive.
 
-Nếu ứng dụng cần tài nguyên như tệp `.properties`, có thể đưa thêm bằng `fileset`:
+If the application needs resources such as `.properties` files, you can add them with `fileset`:
 
 ```xml
 <jar destfile="dist/inventory-app.jar" basedir="build/classes">
@@ -119,11 +119,11 @@ Nếu ứng dụng cần tài nguyên như tệp `.properties`, có thể đưa 
 </jar>
 ```
 
-Hãy bảo đảm các tài nguyên không ghi đè nhầm class hoặc resource khác trong archive. Có thể giới hạn fileset bằng `includes` và `excludes` nếu thư mục nguồn có nhiều loại tệp không cần đóng gói.
+Ensure resources do not accidentally overwrite classes or other resources in the archive. You can restrict the fileset with `includes` and `excludes` if the source directory holds files that should not be packaged.
 
-## 6. Thêm thư viện bên ngoài vào thư mục phát hành
+## 6. Adding External Libraries to the Distribution Directory
 
-Trước khi tạo manifest, cần sao chép các JAR dependency tới vị trí sẽ có trong gói phát hành. Ví dụ:
+Before generating the manifest, copy dependent JARs to the positions they will occupy in the release package. Example:
 
 ```xml
 <property name="dist.dir" location="dist"/>
@@ -142,13 +142,13 @@ Trước khi tạo manifest, cần sao chép các JAR dependency tới vị trí
 </target>
 ```
 
-Nếu dự án quản lý JAR trong các nhóm compile/runtime riêng, chỉ sao chép những dependency cần cho runtime vào gói phát hành. Không nên sao chép JUnit, compiler plugin hoặc công cụ build vào runtime nếu ứng dụng không cần chúng.
+If the project manages JARs in separate compile/runtime groups, copy only dependencies required at runtime into the release package. Do not copy JUnit, compiler plugins, or build tools into runtime if the application does not need them.
 
-## 7. Tự tính đường dẫn manifest bằng `<manifestclasspath>`
+## 7. Computing Manifest Paths Automatically with `<manifestclasspath>`
 
-Viết thủ công một danh sách `Class-Path` dài dễ sai khi thay đổi thư viện hoặc di chuyển thư mục. Ant cung cấp task `<manifestclasspath>` để chuyển một `Path` thành danh sách URL tương đối với vị trí JAR.
+Writing a long `Class-Path` list manually is error-prone when libraries change or directories move. Ant provides the `<manifestclasspath>` task to convert a `Path` into a list of URLs relative to the JAR's location.
 
-Ví dụ, sau khi copy dependency vào `dist/lib`, tạo path từ đúng vị trí triển khai:
+For example, after copying dependencies into `dist/lib`, build a path from the actual deployment location:
 
 ```xml
 <path id="runtime.dependencies">
@@ -161,7 +161,7 @@ Ví dụ, sau khi copy dependency vào `dist/lib`, tạo path từ đúng vị t
 </manifestclasspath>
 ```
 
-Property `manifest.classpath` chứa danh sách entry được tính tương đối từ `dist/inventory-app.jar` tới các JAR trong `dist/lib`. Dùng property này khi tạo manifest:
+The `manifest.classpath` property contains the list of entries computed relative from `dist/inventory-app.jar` to the JARs in `dist/lib`. Use this property when generating the manifest:
 
 ```xml
 <jar destfile="dist/inventory-app.jar" basedir="build/classes">
@@ -172,13 +172,13 @@ Property `manifest.classpath` chứa danh sách entry được tính tương đ�
 </jar>
 ```
 
-Điểm quan trọng là path đầu vào của `<manifestclasspath>` phải mô tả vị trí cuối cùng của các thư viện trong gói. Nếu tính path dựa trên `lib/` ở thư mục dự án nhưng khi phát hành lại copy chúng sang `dist/lib`, đường dẫn tương đối có thể không trỏ đúng vị trí sau khi triển khai.
+The key point is that the input path to `<manifestclasspath>` must describe the final location of the libraries in the bundle. If the path is computed from `lib/` in the project root while releasing copies them to `dist/lib`, the relative paths may fail to point to the right location after deployment.
 
-`<manifestclasspath>` cũng giúp xử lý việc tạo URL tương đối và các chi tiết path thay vì tự nối chuỗi. Nếu dependency nằm quá xa bên ngoài thư mục phát hành hoặc ở ổ đĩa khác, task có thể không tạo được một đường dẫn tương đối phù hợp theo cấu hình giới hạn cấp thư mục. Nên tổ chức gói để JAR chính và dependency nằm trong một cây thư mục ổn định.
+`<manifestclasspath>` also handles generating relative URLs and path details instead of manual string concatenation. If dependencies sit too far outside the release directory or on a different drive, the task may be unable to produce a valid relative path under directory-depth limits. Organize the bundle so the main JAR and dependencies reside within a stable directory tree.
 
-## 8. Buildfile hoàn chỉnh: JAR chính và thư mục `lib`
+## 8. Complete Buildfile: Main JAR and `lib` Directory
 
-Ví dụ sau biên dịch ứng dụng, copy dependency runtime, tính `Class-Path` và tạo executable JAR:
+The following example compiles the application, copies runtime dependencies, computes `Class-Path`, and builds an executable JAR:
 
 ```xml
 <project name="inventory-app" default="package" basedir=".">
@@ -241,13 +241,13 @@ Ví dụ sau biên dịch ứng dụng, copy dependency runtime, tính `Class-Pa
 </project>
 ```
 
-Chạy build:
+Run the build:
 
 ```sh
 ant clean package
 ```
 
-Sau khi build, cấu trúc phát hành dự kiến:
+After building, the expected release layout:
 
 ```text
 dist/
@@ -259,64 +259,64 @@ dist/
     └── slf4j-api-2.0.16.jar
 ```
 
-Chạy từ thư mục `dist`:
+Run from inside `dist`:
 
 ```sh
 java -jar inventory-app.jar
 ```
 
-Hoặc từ thư mục gốc dự án:
+Or from the project root directory:
 
 ```sh
 java -jar dist/inventory-app.jar
 ```
 
-JVM đọc manifest trong JAR và phân giải các entry tương đối từ vị trí của `inventory-app.jar`, nên thư mục `lib` phải nằm cạnh JAR theo layout đã đóng gói.
+The JVM reads the manifest in the JAR and resolves entries relative to the location of `inventory-app.jar`, so `lib` must sit next to the JAR according to the packaged layout.
 
-Ví dụ trên dùng tất cả JAR trong thư mục `lib`. Nếu thư mục có dependency chỉ dành cho test hoặc build, hãy thu hẹp FileSet để chỉ copy các JAR runtime.
+The example above uses all JARs in `lib`. If the directory contains test- or build-only dependencies, narrow the FileSet to copy only runtime JARs.
 
-## 9. Giới hạn độ dài dòng trong manifest
+## 9. Line Length Limits in the Manifest
 
-Manifest JAR có quy tắc định dạng riêng: mỗi dòng vật lý được giới hạn tối đa 72 byte. Nếu giá trị của một thuộc tính dài hơn, dòng cần được gấp (fold) thành nhiều dòng. Dòng tiếp nối bắt đầu bằng một dấu cách ở đầu dòng.
+JAR manifests have specific formatting rules: each physical line is limited to a maximum of 72 bytes. If an attribute value is longer, the line must be folded across multiple lines. Each continuation line starts with a single leading space.
 
-Ví dụ minh họa cách gấp dòng:
+Example illustrating line folding:
 
 ```text
 Class-Path: lib/very-long-library-name-1.0.0.jar lib/another-library-2.0.
  0.jar lib/third-library-3.1.4.jar
 ```
 
-Dấu cách ở đầu dòng thứ hai là ký hiệu continuation. Khi đọc manifest, parser nối dòng tiếp nối vào giá trị của thuộc tính. Dấu cách đó không phải một phần của tên file theo cách thông thường.
+The leading space on the second line is the continuation marker. When parsing the manifest, the parser joins continuation lines onto the attribute value. That space is not part of the filename itself.
 
-Giới hạn 72 byte áp dụng cho dòng vật lý, không phải giới hạn tổng chiều dài của toàn bộ thuộc tính `Class-Path`. Một classpath có nhiều dependency vẫn có thể biểu diễn bằng nhiều dòng tiếp nối hợp lệ.
+The 72-byte limit applies to physical lines, not the total length of the `Class-Path` attribute. A classpath with many dependencies can still be expressed using multiple valid continuation lines.
 
-Không nên tự cắt chuỗi `Class-Path` ở một vị trí bất kỳ hoặc xuống dòng mà không thêm dấu cách continuation. Cách làm đó có thể khiến manifest sai cú pháp hoặc tên JAR bị tách không đúng.
+Do not manually split the `Class-Path` string at an arbitrary position or insert newlines without adding the continuation space. Doing so can produce invalid manifest syntax or split a JAR name incorrectly.
 
-Khi dùng nested `<manifest>` trong Ant, task `<jar>` tạo manifest và xử lý việc gấp dòng theo định dạng manifest. Khi cần tự tạo manifest file, hãy tuân theo đặc tả manifest và kiểm tra kết quả bằng cách giải nén `META-INF/MANIFEST.MF` từ JAR.
+When using nested `<manifest>` in Ant, the `<jar>` task creates the manifest and handles line folding per the manifest specification. When generating a manifest file manually, follow the manifest specification and verify the result by extracting `META-INF/MANIFEST.MF` from the JAR.
 
-## 10. Giới hạn của URL và tên đường dẫn
+## 10. Limitations of URLs and Path Names
 
-Manifest `Class-Path` chứa URL, không phải chuỗi đường dẫn tùy ý. Một số lưu ý quan trọng:
+Manifest `Class-Path` contains URLs, not arbitrary path strings. Important notes:
 
-- Dùng dấu `/` trong URL path, kể cả khi gói được tạo trên Windows.
-- Khoảng trắng trong URL cần được mã hóa thành `%20`; không để khoảng trắng thô làm tách entry.
-- Ký tự đặc biệt trong URL cần được percent-encode theo quy tắc URL.
-- Entry thư mục phải kết thúc bằng `/` để biểu thị URL tới thư mục.
-- Entry JAR cần trỏ tới đúng file và đúng vị trí tương đối.
-- Tránh đường dẫn tuyệt đối gắn với máy phát triển.
-- Tránh `../` vượt ra ngoài cấu trúc gói phát hành nếu có thể tổ chức dependency bên dưới `dist/lib`.
+- Use `/` in URL paths, even when the bundle is built on Windows.
+- Spaces in URLs must be encoded as `%20`; do not leave raw spaces that break entry separation.
+- Special characters in URLs must be percent-encoded according to URL rules.
+- Directory entries must end with `/` to indicate a directory URL.
+- JAR entries must point to the exact file and relative location.
+- Avoid absolute paths tied to the development machine.
+- Avoid `../` reaching outside the release bundle structure if dependencies can be placed under `dist/lib`.
 
-Ví dụ nếu JAR được đặt tại `dist/inventory-app.jar`, URL `lib/logging%20api.jar` trỏ tới tệp `dist/lib/logging api.jar`. Nếu tự tạo manifest, hãy kiểm tra cách mã hóa đường dẫn và tên file; `<manifestclasspath>` giúp giảm nguy cơ tạo URL sai.
+For example, if the JAR is located at `dist/inventory-app.jar`, the URL `lib/logging%20api.jar` points to `dist/lib/logging api.jar`. If constructing a manifest manually, verify path encoding and filenames; `<manifestclasspath>` reduces the risk of generating malformed URLs.
 
-Một đường dẫn tương đối chỉ hoạt động khi cấu trúc triển khai được giữ nguyên. Vì thế, nên xem JAR chính và thư mục dependency như một đơn vị phát hành: copy hoặc giải nén cả cây `dist`, không chỉ lấy riêng file JAR.
+A relative path only works when the deployment structure is preserved. Therefore, treat the main JAR and dependency directory as a single release unit: copy or extract the entire `dist` tree, not just the JAR file alone.
 
-## 11. Manifest `Class-Path` không nhúng JAR bên trong JAR
+## 11. Manifest `Class-Path` Does Not Embed JARs Inside a JAR
 
-Một nhầm lẫn phổ biến là nghĩ rằng chỉ cần copy dependency vào thư mục `lib` rồi đặt thư mục đó bên trong `inventory-app.jar` là JVM tự tìm được các JAR con.
+A common misconception is thinking that copying dependencies into a `lib` folder and placing that folder inside `inventory-app.jar` enables the JVM to find the nested JARs automatically.
 
-Manifest `Class-Path` tham chiếu tới URL của tài nguyên bên ngoài theo vị trí được khai báo. Nó không tự mở một JAR bên trong archive khác để nạp những JAR lồng đó.
+Manifest `Class-Path` references URLs of external resources at declared locations. It does not open a JAR inside another archive to load nested JARs.
 
-Ví dụ cấu trúc không đủ để chạy dependency:
+Example structure insufficient for loading dependencies:
 
 ```text
 inventory-app.jar
@@ -324,100 +324,100 @@ inventory-app.jar
     └── jackson-databind.jar
 ```
 
-JVM không tự coi `lib/jackson-databind.jar` bên trong archive là một classpath entry độc lập. Nếu muốn phân phối dependency bên ngoài, hãy giữ chúng thành file thật trong `dist/lib`. Nếu muốn tạo một fat JAR (JAR gộp class/resource của dependency), cần một quy trình đóng gói riêng để hợp nhất nội dung và xử lý metadata, service descriptors, license, chữ ký và các file trùng tên.
+The JVM does not treat `lib/jackson-databind.jar` inside the archive as an independent classpath entry. To distribute dependencies externally, keep them as real files in `dist/lib`. To create a fat JAR (a JAR merging dependency classes/resources), you need a dedicated packaging workflow that merges contents and handles metadata, service descriptors, licenses, signatures, and duplicate filenames.
 
-## 12. `java -jar` và các tham số classpath khác
+## 12. `java -jar` and Other Classpath Arguments
 
-Khi khởi chạy executable JAR:
+When launching an executable JAR:
 
 ```sh
 java -jar dist/inventory-app.jar
 ```
 
-JVM dùng `Main-Class` để tìm entry point và manifest `Class-Path` để bổ sung các URL dependency. Không thể dùng đồng thời `-jar` và kỳ vọng `-cp` hoặc biến môi trường `CLASSPATH` ghi đè danh sách đó cho user classpath.
+The JVM uses `Main-Class` to locate the entry point and manifest `Class-Path` to add dependency URLs. You cannot simultaneously pass `-jar` and expect `-cp` or the `CLASSPATH` environment variable to override that list for the user classpath.
 
-Nếu muốn tự chỉ định classpath từ dòng lệnh, hãy gọi tên lớp trực tiếp:
+If you want to specify the classpath directly from the command line, invoke the class name directly:
 
 ```sh
 java -cp "dist/inventory-app.jar;dist/lib/*" com.example.inventory.Main
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```sh
 java -cp "dist/inventory-app.jar:dist/lib/*" com.example.inventory.Main
 ```
 
-Đây là một cách chạy khác với `java -jar`. Nó hữu ích khi cần dùng wildcard hoặc điều khiển classpath từ script, nhưng người chạy phải biết tên lớp main và cú pháp path của hệ điều hành.
+This is a different execution mode than `java -jar`. It is useful when wildcards or script-controlled classpaths are needed, though the caller must know the main class name and the OS path separator syntax.
 
-## 13. Manifest và modulepath
+## 13. Manifest and Modulepath
 
-Manifest `Class-Path` phục vụ cơ chế classpath truyền thống. Nó không thay thế `--module-path` và không khai báo quan hệ `requires`, `exports` hoặc `opens` của JPMS.
+Manifest `Class-Path` serves the traditional classpath mechanism. It does not replace `--module-path` and does not declare JPMS `requires`, `exports`, or `opens` relationships.
 
-Nếu ứng dụng là module Java có `module-info.class`, cần phân biệt cách chạy module bằng `java -m`/`--module-path` với cách chạy executable JAR trên classpath. Không nên kỳ vọng `Class-Path` giải quyết các module dependency hoặc ranh giới truy cập của module system.
+If the application is a Java module with `module-info.class`, distinguish between launching modules via `java -m`/`--module-path` and running an executable JAR on the classpath. Do not expect `Class-Path` to resolve module dependencies or module-system encapsulation boundaries.
 
-Khi đóng gói ứng dụng modular, hãy chọn chiến lược phát hành phù hợp: module path với module descriptor, runtime image bằng `jlink` nếu cần, hoặc một dạng đóng gói classpath truyền thống nếu ứng dụng được thiết kế theo cách đó.
+When packaging modular applications, choose a suitable release strategy: module path with module descriptors, a runtime image via `jlink` if needed, or traditional classpath packaging if the application is designed that way.
 
-## 14. Kiểm tra manifest và cấu trúc gói
+## 14. Inspecting the Manifest and Package Structure
 
-Sau khi tạo JAR, có thể kiểm tra nội dung archive:
+After creating the JAR, inspect the archive contents:
 
 ```sh
 jar tf dist/inventory-app.jar
 ```
 
-Để xem manifest, có thể dùng:
+To view the manifest, run:
 
 ```sh
 jar xf dist/inventory-app.jar META-INF/MANIFEST.MF
 ```
 
-Lệnh này giải nén riêng manifest vào thư mục làm việc hiện tại. Mở `META-INF/MANIFEST.MF` và xác nhận:
+This command extracts only the manifest into the current working directory. Open `META-INF/MANIFEST.MF` and verify:
 
-- Có `Main-Class` đúng tên lớp.
-- Có `Class-Path` nếu ứng dụng dùng dependency bên ngoài.
-- Các entry trong `Class-Path` dùng dấu cách phân cách, không dùng dấu phân cách hệ điều hành.
-- Các dòng dài được gấp đúng định dạng continuation.
-- Mỗi entry trỏ tới một file hoặc thư mục thực sự tồn tại trong gói phát hành.
+- `Main-Class` has the exact class name.
+- `Class-Path` is present if the application uses external dependencies.
+- Entries in `Class-Path` are separated by spaces, not OS path separators.
+- Long lines are folded properly with continuation spaces.
+- Every entry points to an existing file or directory in the distribution bundle.
 
-Kiểm tra trực tiếp bằng cách chạy:
+Verify directly by running:
 
 ```sh
 java -jar dist/inventory-app.jar
 ```
 
-Nên thử sau khi copy toàn bộ thư mục `dist` sang một vị trí khác hoặc máy sạch. Nếu chỉ chạy trong workspace của developer, ứng dụng có thể vô tình tìm thấy thư viện từ classpath hoặc thư mục khác ngoài gói phát hành.
+Test after copying the entire `dist` directory to another location or a clean machine. Running only inside the developer workspace might allow the application to accidentally pick up libraries from another classpath or directory outside the release package.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `no main manifest attribute` | Manifest thiếu `Main-Class` | Thêm `Main-Class` trong nested `<manifest>` của task `<jar>` |
-| Không tìm thấy lớp main | Tên lớp sai hoặc lớp không được đưa vào JAR | Kiểm tra fully qualified class name và nội dung archive |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Dependency chưa có trong `Class-Path` hoặc JAR không nằm đúng vị trí | Kiểm tra manifest và layout `dist/lib` |
-| Chạy bằng `java -cp` được nhưng `java -jar` lỗi | Classpath dòng lệnh có thêm dependency mà manifest chưa khai báo | Bổ sung entry tương ứng vào manifest hoặc dùng `<manifestclasspath>` |
-| Dependency không được tìm thấy sau khi di chuyển gói | Entry tương đối được tính từ vị trí JAR nhưng layout đã thay đổi | Phân phối nguyên cây thư mục và giữ `lib` cạnh JAR |
-| Manifest có nhiều dependency nhưng chỉ một số được nạp | Entry sai URL, file thiếu hoặc tên có khoảng trắng chưa được mã hóa | Kiểm tra từng URL, percent-encode ký tự đặc biệt và xác minh file tồn tại |
-| Manifest bị lỗi khi classpath dài | Tự xuống dòng hoặc tạo dòng vượt quy tắc manifest | Dùng Ant `<manifest>`/`<manifestclasspath>` để tạo và gấp dòng đúng định dạng |
-| Wildcard `lib/*` không hoạt động trong manifest | Manifest `Class-Path` không dùng wildcard classpath của Java launcher | Liệt kê từng JAR bằng `<manifestclasspath>` hoặc tạo danh sách cụ thể |
-| JAR trong `lib` đã được nhúng vào JAR chính nhưng JVM vẫn không tìm thấy | JVM không tự nạp JAR lồng bên trong archive | Giữ dependency thành file ngoài hoặc dùng quy trình tạo fat JAR phù hợp |
-| Đường dẫn hoạt động trên máy build nhưng không hoạt động ở máy khác | Manifest chứa đường dẫn tuyệt đối hoặc dependency ngoài cây phát hành | Dùng layout tương đối và kiểm thử gói trên máy sạch |
+| `no main manifest attribute` | Manifest lacks `Main-Class` | Add `Main-Class` in `<jar>`'s nested `<manifest>` |
+| Main class not found | Wrong class name or class missing from JAR | Check fully qualified class name and archive contents |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Dependency missing from `Class-Path` or JAR not at expected location | Inspect manifest and `dist/lib` layout |
+| Works with `java -cp` but fails with `java -jar` | Command-line classpath adds dependencies omitted from manifest | Add corresponding entries to manifest or use `<manifestclasspath>` |
+| Dependencies not found after moving bundle | Relative entries are computed from JAR location, and layout changed | Distribute the entire directory tree and keep `lib` beside the JAR |
+| Manifest lists many dependencies, only some load | Wrong entry URL, missing file, or unencoded spaces in name | Verify each URL, percent-encode special characters, and confirm files exist |
+| Manifest corrupted with long classpath | Manual line breaks or lines exceeding manifest rules | Use Ant `<manifest>`/`<manifestclasspath>` to generate and fold lines properly |
+| Wildcard `lib/*` fails in manifest | Manifest `Class-Path` does not support Java launcher classpath wildcards | List each JAR via `<manifestclasspath>` or generate an explicit list |
+| JARs in `lib` embedded inside main JAR yet JVM cannot find them | JVM does not automatically load nested JARs inside an archive | Keep dependencies as external files or use a proper fat JAR workflow |
+| Paths work on build machine but fail elsewhere | Manifest contains absolute paths or dependencies outside release tree | Use a relative layout and test the bundle on a clean machine |
 
-## 16. Checklist tạo executable JAR có dependency ngoài
+## 16. Checklist for Building an Executable JAR with External Dependencies
 
-- [ ] Lớp main tồn tại và có phương thức `public static void main(String[] args)`.
-- [ ] Manifest khai báo `Main-Class` bằng tên đầy đủ của lớp.
-- [ ] Các dependency runtime được copy vào thư mục phát hành, ví dụ `dist/lib`.
-- [ ] Manifest `Class-Path` liệt kê từng JAR bên ngoài bằng URL hợp lệ.
-- [ ] Các đường dẫn được tính tương đối từ vị trí của JAR chính.
-- [ ] Không dùng wildcard `lib/*` trong manifest.
-- [ ] Không nhầm classpath manifest với dấu phân cách path của hệ điều hành.
-- [ ] Các đường dẫn có khoảng trắng và ký tự đặc biệt được mã hóa đúng.
-- [ ] Dòng manifest dài được gấp đúng quy tắc 72 byte và continuation.
-- [ ] JAR chính không được kỳ vọng tự nạp JAR lồng bên trong.
-- [ ] Đã kiểm tra `META-INF/MANIFEST.MF` và chạy thử bằng `java -jar`.
-- [ ] Đã kiểm thử toàn bộ cây phát hành sau khi di chuyển sang vị trí hoặc máy khác.
+- [ ] The main class exists and defines `public static void main(String[] args)`.
+- [ ] The manifest declares `Main-Class` using the fully qualified class name.
+- [ ] Runtime dependencies are copied into the release directory, e.g., `dist/lib`.
+- [ ] Manifest `Class-Path` lists each external JAR using valid URLs.
+- [ ] Paths are calculated relative to the location of the main JAR.
+- [ ] No `lib/*` wildcard is used in the manifest.
+- [ ] Manifest classpath is not confused with OS path separators.
+- [ ] Paths with spaces or special characters are encoded properly.
+- [ ] Long manifest lines are folded properly per 72-byte and continuation rules.
+- [ ] The main JAR is not expected to load nested JARs automatically.
+- [ ] `META-INF/MANIFEST.MF` has been inspected and tested with `java -jar`.
+- [ ] The entire distribution tree has been tested after moving to a different location or machine.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Một executable JAR có thể chạy cùng các thư viện bên ngoài bằng cách khai báo `Main-Class` và `Class-Path` trong manifest. Ant task `<jar>` tạo archive và manifest; `<manifestclasspath>` tính danh sách URL tương đối tới dependency. Để gói phát hành hoạt động ổn định, hãy đặt JAR chính và thư mục `lib` trong một cấu trúc cố định, liệt kê từng dependency, tuân thủ định dạng URL và giới hạn dòng manifest, rồi kiểm tra bằng chính lệnh `java -jar` trên gói đã triển khai.
+An executable JAR can run with external libraries by declaring `Main-Class` and `Class-Path` in its manifest. Ant's `<jar>` task creates the archive and manifest; `<manifestclasspath>` computes the list of relative URLs to dependencies. For a reliable release package, keep the main JAR and `lib` directory in a fixed layout, list each dependency explicitly, adhere to URL formatting and manifest line-length rules, and verify with `java -jar` on the deployed bundle.

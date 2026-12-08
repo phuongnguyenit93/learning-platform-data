@@ -1,117 +1,117 @@
-# Ba lô 0/1 và lựa chọn lấy hoặc bỏ
+# 0/1 Knapsack and the Take-or-Skip Choice
 
-**Bài toán ba lô 0/1 (0/1 Knapsack)** là một ví dụ nền tảng của **quy hoạch động theo tài nguyên**. Có nhiều vật, mỗi vật mang một **trọng lượng** và một **giá trị**. Với sức chứa giới hạn, ta muốn chọn một tập vật có tổng trọng lượng không vượt quá sức chứa và **tổng giá trị lớn nhất**. Mỗi vật chỉ được chọn **đúng một lần hoặc không chọn lần nào**: đó chính là ý nghĩa của hai lựa chọn **lấy/bỏ** và ký hiệu *0/1*.
+**The 0/1 Knapsack problem** is a foundational example of **resource-based dynamic programming**. There are several items, each having a **weight** and a **value**. Given a limited capacity, we want to select a subset of items whose total weight does not exceed the capacity and whose **total value is maximized**. Each item can be chosen **at most once—either taken once or not taken at all**: that is the meaning of the **take/skip** choice and the *0/1* notation.
 
-Bài toán giúp luyện ba kỹ năng cốt lõi: định nghĩa bài toán con đủ thông tin, chứng minh công thức chuyển trạng thái bằng cách phân chia mọi phương án theo **lấy hay bỏ vật cuối**, và nén bộ nhớ từ bảng hai chiều xuống một chiều mà **không dùng lại cùng vật**. Chi tiết cuối đặc biệt quan trọng: quét sức chứa sai chiều có thể khiến một chương trình trông hợp lý giải nhầm thành bài **ba lô không giới hạn số lượng**.
+This problem helps train three core skills: defining a subproblem state with sufficient information, proving the state transition recurrence by partitioning all solutions according to **taking or skipping the last item**, and compressing memory from a two-dimensional table to one dimension without **reusing the same item**. The last detail is especially important: scanning capacity in the wrong direction can make a seemingly plausible program mistakenly solve the **unbounded knapsack** problem instead.
 
-## 1. Đặc tả và các giả thiết phải nói rõ
+## 1. Specification and Assumptions to State Clearly
 
-Cho `n` vật được đánh số từ 0 đến n−1. Vật `i` có:
+Given `n` items indexed from 0 to n−1. Item `i` has:
 
-- Trọng lượng nguyên dương `w[i] > 0`.
-- Giá trị nguyên không âm `v[i] >= 0`.
+- A positive integer weight `w[i] > 0`.
+- A nonnegative integer value `v[i] >= 0`.
 
-Có một ba lô sức chứa nguyên không âm `W >= 0`. Cần tìm các biến quyết định `x[i]` thỏa:
+There is a knapsack with a nonnegative integer capacity `W >= 0`. We need to find decision variables `x[i]` satisfying:
 
 \[
 x_i \in \{0,1\}, \qquad
 \sum_{i=0}^{n-1} w_i x_i \le W,
 \]
 
-và **tối đa hóa**:
+and **maximize**:
 
 \[
 \sum_{i=0}^{n-1} v_i x_i.
 \]
 
-Trong đó `x[i]=1` nghĩa là **lấy vật i**, còn `x[i]=0` là **bỏ vật i**. Ràng buộc trọng lượng là **không vượt quá W**, không phải bắt buộc bằng W. Nếu tất cả vật đều quá nặng hoặc W=0, ta được phép **không lấy vật nào**, giá trị tối ưu bằng 0.
+Here `x[i]=1` means **taking item i**, and `x[i]=0` means **skipping item i**. The weight constraint is **at most W**, not strictly equal to W. If all items are too heavy or W=0, we are allowed to **take no items**, giving an optimal value of 0.
 
-Trong phạm vi chương trình Java 17 của bài:
-- Trọng lượng của mọi vật **lớn hơn 0**, giá trị **không âm**, sức chứa **không âm**.
-- Mỗi vật là một bản ghi riêng, cho dù hai vật có cùng trọng lượng và giá trị. Hai bản ghi giống nhau vẫn có thể là **hai vật khác nhau**, nhưng mỗi bản ghi chỉ được chọn tối đa một lần.
-- Mục tiêu chính là **giá trị tối ưu**; khi cần, ta còn khôi phục **một tập vật đạt tối ưu**.
-- Không có giới hạn phụ như tối đa k vật, phụ thuộc giữa các vật, thể tích thứ hai hoặc thứ tự chọn. Nếu đề có những ràng buộc này, trạng thái cần được thiết kế lại.
-- Chấp nhận tập rỗng: không bắt buộc chọn ít nhất một vật.
+Within the scope of the Java 17 program in this lesson:
+- Every item's weight is **greater than 0**, value is **nonnegative**, and capacity is **nonnegative**.
+- Each item is a distinct record, even if two items have the same weight and value. Two identical records can still be **two separate items**, but each record can be chosen at most once.
+- The primary goal is the **optimal value**; when needed, we also reconstruct **one optimal subset of items**.
+- There are no extra constraints such as at most k items, dependencies between items, a second volume dimension, or selection order. If a problem has such constraints, the state must be redesigned.
+- The empty set is allowed: it is not mandatory to pick at least one item.
 
-Nếu đề yêu cầu **đúng W** thay vì **không quá W**, hoặc cho phép chọn mỗi loại vật **nhiều lần**, công thức và khởi tạo phải được xem xét lại. Không được áp một lời giải 0/1 cho bài toán khác chỉ vì đều có tên “ba lô”.
+If a problem requires **exactly W** instead of **at most W**, or allows picking each item type **multiple times**, the recurrence and initialization must be reconsidered. Do not apply a 0/1 solution to another problem just because both are named "knapsack".
 
-### Ví dụ cụ thể
+### Concrete Example
 
-| Vật | Trọng lượng | Giá trị | Tỷ lệ giá trị / trọng lượng |
+| Item | Weight | Value | Value / Weight Ratio |
 | --- | ---: | ---: | ---: |
-| A | 2 | 3 | 1,5 |
-| B | 3 | 4 | 1,33… |
-| C | 4 | 5 | 1,25 |
-| D | 5 | 8 | 1,6 |
+| A | 2 | 3 | 1.5 |
+| B | 3 | 4 | 1.33… |
+| C | 4 | 5 | 1.25 |
+| D | 5 | 8 | 1.6 |
 
-Nếu `W=5`, chọn D (trọng lượng 5, giá trị 8) tốt hơn chọn A+B (trọng lượng 5, giá trị 7). Đáp án tối ưu là **8**, chọn **[D]**.
+If `W=5`, choosing D (weight 5, value 8) is better than choosing A+B (weight 5, value 7). The optimal answer is **8**, selecting **[D]**.
 
-Nếu `W=7`, chọn **A+D** có tổng trọng lượng 7 và tổng giá trị 11. Các lựa chọn khác như B+C cho giá trị 9, A+C cho 8 hay A+B cho 7 đều không tốt bằng. Đáp án tối ưu là **11**, với một tập vật đạt tối ưu là **[A,D]**.
+If `W=7`, choosing **A+D** has total weight 7 and total value 11. Other options such as B+C (value 9), A+C (value 8), or A+B (value 7) are all inferior. The optimal answer is **11**, with an optimal item set **[A,D]**.
 
-Để tránh nhầm lẫn, các ví dụ tiếp theo sử dụng **đánh số vật từ 0**, còn chỉ số hàng DP `i` là **số vật đầu tiên đã được xét**, chạy từ 0 đến n.
+To avoid confusion, the following examples use **0-based item indexing**, while the DP row index `i` represents the **number of first items considered**, running from 0 to n.
 
-## 2. Vì sao thử tất cả tập con rất tốn thời gian?
+## 2. Why Is Trying All Subsets So Expensive?
 
-Mỗi vật có đúng hai quyết định: lấy hoặc bỏ. Với n vật, có **2^n** tập con tiềm năng. Cách brute force duyệt mọi bitmask, tính tổng trọng lượng và tổng giá trị, bỏ tập quá sức chứa rồi chọn giá trị lớn nhất.
+Each item has exactly two decisions: take or skip. With n items, there are **2^n** potential subsets. A brute-force approach iterates over every bitmask, computes the total weight and total value, discards subsets exceeding the capacity, and picks the maximum value.
 
-Cách này đúng về mặt ngữ nghĩa vì xét toàn bộ phương án khả thi, nhưng với n lớn thì rất tốn thời gian. Nếu mỗi tập con được tính lại tổng trong O(n), tổng thời gian là **O(n·2^n)**; có các cách cập nhật hiệu quả hơn, nhưng số tập con vẫn tăng theo cấp số mũ trong cách duyệt cơ bản.
+This approach is semantically correct because it examines every feasible solution, but for large n it is very slow. If each subset's sums are recomputed in O(n), the total time is **O(n·2^n)**; there are more efficient ways to maintain sums, yet the number of subsets still grows exponentially in basic enumeration.
 
-Quy hoạch động tận dụng thực tế rằng **rất nhiều chuỗi quyết định khác nhau dẫn đến cùng một bài toán con**. Chẳng hạn nếu đã xét cùng i vật và còn cùng sức chứa cho các vật tiếp theo, ta không cần giải lại bài toán tối ưu phần còn lại cho từng lịch sử đã đi qua.
+Dynamic programming exploits the fact that **many different decision sequences lead to the exact same subproblem**. For instance, once we have considered the same i items and have the same remaining capacity for subsequent items, we do not need to re-solve the remaining optimization problem separately for each prior history.
 
-Tư duy cốt lõi không phải “thử mọi cách bằng đệ quy”, mà là **định nghĩa trạng thái gom các lịch sử tương đương một cách an toàn** và dùng các kết quả đã biết để loại bỏ tính toán trùng.
+The core mindset is not "try everything recursively", but rather **define a state that safely merges equivalent histories** and reuse known results to eliminate redundant computation.
 
-## 3. Định nghĩa trạng thái DP hai chiều
+## 3. Two-Dimensional DP State Definition
 
-Ta dùng:
+We define:
 
 \[
 dp[i][c] =
-\text{giá trị lớn nhất chọn được từ i vật đầu tiên, với sức chứa tối đa c}.
+\text{maximum value selectable from the first i items, with capacity at most c}.
 \]
 
-Phạm vi:
-- `0 <= i <= n`: số vật đầu tiên được phép xét.
-- `0 <= c <= W`: sức chứa có thể dùng.
+Range:
+- `0 <= i <= n`: number of first items allowed to be considered.
+- `0 <= c <= W`: available capacity.
 
-**Cách hiểu quan trọng:** `dp[i][c]` là giá trị tối ưu khi **chỉ được chọn trong các vật 0..i−1** và **tổng trọng lượng không vượt c**. `c` không nhất thiết là trọng lượng đã dùng, cũng không yêu cầu phải lấp đầy chính xác c.
+**Key interpretation:** `dp[i][c]` is the optimal value when **selecting only from items 0..i−1** with **total weight not exceeding c**. `c` is not necessarily the used weight, nor is it required to fill capacity c exactly.
 
-### Trạng thái cơ sở
+### Base Cases
 
-Nếu không có vật nào, giá trị tối đa là 0 với mọi sức chứa:
+With no items available, the maximum value is 0 for every capacity:
 
 \[
 dp[0][c] = 0 \qquad (0 \le c \le W).
 \]
 
-Nếu `c=0` và mọi trọng lượng đều dương, không thể chọn vật nào:
+If `c=0` and all weights are positive, no item can be selected:
 
 \[
 dp[i][0] = 0 \qquad (0 \le i \le n).
 \]
 
-Các giá trị cơ sở này phù hợp vì **được chọn tập rỗng** và **không bắt buộc dùng hết sức chứa**. Trong Java, một mảng `long[][]` mới được khởi tạo với tất cả ô bằng 0, nên ta có thể dùng chính đặc điểm ấy cho bài toán đã định nghĩa.
+These base values hold because **the empty set is allowed** and **using the full capacity is not required**. In Java, a newly allocated `long[][]` array is zero-initialized, so we can rely directly on that behavior for the problem as defined.
 
-**Không sử dụng khởi tạo toàn 0 một cách máy móc** nếu bài toán yêu cầu tổng trọng lượng **đúng bằng c**, hoặc có ràng buộc phải chọn ít nhất một vật. Khi đó phải phân biệt trạng thái **không thể đạt** với trạng thái có giá trị 0, chẳng hạn dùng giá trị `-INF` cho các sức chứa không thể đạt đúng.
+**Do not blindly use all-zero initialization** if the problem requires total weight **exactly equal to c**, or requires picking at least one item. In those cases, **unreachable** states must be distinguished from states with value 0, for example by using `-INF` for capacities that cannot be achieved exactly.
 
-## 4. Công thức chuyển trạng thái: “bỏ” hoặc “lấy”
+## 4. State Transition Recurrence: "Skip" or "Take"
 
-Xét trạng thái `dp[i][c]` với `i >= 1`, tức đã có quyền chọn trong i vật đầu tiên. Đặt vật cuối đang xét là vật `i−1`, có trọng lượng `wi` và giá trị `vi`.
+Consider state `dp[i][c]` with `i >= 1`, meaning we can choose from the first i items. Let the last item under consideration be item `i−1`, with weight `wi` and value `vi`.
 
-Mọi lời giải khả thi cho trạng thái này rơi vào **đúng một trong hai trường hợp**:
+Every feasible solution for this state falls into **exactly one of two cases**:
 
-**Trường hợp 1 — bỏ vật i−1.** Ta chỉ chọn trong i−1 vật trước, nên giá trị tốt nhất là:
+**Case 1 — skip item i−1.** We only choose from the previous i−1 items, so the best value is:
 
 \[
 skip = dp[i-1][c].
 \]
 
-**Trường hợp 2 — lấy vật i−1.** Chỉ hợp lệ khi `wi <= c`. Sau khi dùng `wi` sức chứa và nhận `vi` giá trị, các vật còn lại được chọn từ **i−1 vật trước**, với sức chứa `c−wi`:
+**Case 2 — take item i−1.** Valid only when `wi <= c`. After spending `wi` capacity and gaining `vi` value, the remaining items are chosen from the **previous i−1 items**, with capacity `c−wi`:
 
 \[
 take = dp[i-1][c-w_i] + v_i.
 \]
 
-Vì mọi phương án hoặc lấy hoặc bỏ vật cuối, công thức tối ưu là:
+Since every solution either takes or skips the last item, the optimal recurrence is:
 
 \[
 dp[i][c] =
@@ -121,33 +121,33 @@ dp[i-1][c], & w_i > c,\\[3pt]
 \end{cases}
 \]
 
-**Điểm mấu chốt:** cả hai nhánh đều đọc **hàng i−1**. Nhánh lấy vật không được quay lại `dp[i][c−wi]` của cùng hàng, vì như thế có thể tái sử dụng chính vật i−1 nhiều lần. Chỉ số i là phần thông tin ngăn một vật được chọn lại.
+**Crucial point:** both branches read **row i−1**. The take branch must not read `dp[i][c−wi]` from the same row, because doing so would allow reusing item i−1 multiple times. The index i is the information that prevents an item from being chosen again.
 
-### Giả mã bottom-up
+### Bottom-up Pseudocode
 
 ~~~text
-dp[0][c] = 0, với mọi c từ 0 đến W
+dp[0][c] = 0, for all c from 0 to W
 
 for i = 1 .. n:
     wi = weight[i-1]
     vi = value[i-1]
 
     for c = 0 .. W:
-        dp[i][c] = dp[i-1][c]           // bỏ vật
+        dp[i][c] = dp[i-1][c]           // skip item
         if wi <= c:
             dp[i][c] = max(
                 dp[i][c],
-                dp[i-1][c-wi] + vi       // lấy vật đúng một lần
+                dp[i-1][c-wi] + vi       // take item exactly once
             )
 
 answer = dp[n][W]
 ~~~
 
-Với mỗi trạng thái, ta chỉ cần xét hai lựa chọn hợp lệ và lấy giá trị lớn hơn. Kết quả chỉ là **giá trị tối ưu**; phần khôi phục vật được chọn sẽ xét riêng.
+For each state, we only examine the two valid choices and take the larger value. The result is only the **optimal value**; reconstructing the chosen items will be handled separately.
 
-## 5. Lập bảng bằng tay cho bộ dữ liệu A, B, C, D
+## 5. Filling the Table by Hand for A, B, C, D
 
-Ta xây bảng với các vật:
+We build the table with items:
 
 ~~~text
 A: weight=2, value=3
@@ -156,89 +156,89 @@ C: weight=4, value=5
 D: weight=5, value=8
 ~~~
 
-Trước hết, xét `W=5`. Mỗi hàng là giá trị tối đa dùng **tối đa** c đơn vị sức chứa sau khi được phép chọn thêm vật ở tên hàng.
+First, consider `W=5`. Each row shows the maximum value using **at most** c capacity units after allowing the item named in that row.
 
-| Đã xét | c=0 | c=1 | c=2 | c=3 | c=4 | c=5 |
+| Considered | c=0 | c=1 | c=2 | c=3 | c=4 | c=5 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Không có vật | 0 | 0 | 0 | 0 | 0 | 0 |
+| No items | 0 | 0 | 0 | 0 | 0 | 0 |
 | A | 0 | 0 | 3 | 3 | 3 | 3 |
 | A,B | 0 | 0 | 3 | 4 | 4 | 7 |
 | A,B,C | 0 | 0 | 3 | 4 | 5 | 7 |
 | A,B,C,D | 0 | 0 | 3 | 4 | 5 | **8** |
 
-Diễn giải một số ô:
+Interpretation of several cells:
 
-- `dp[1][2]=3`: lấy A có trọng lượng 2, giá trị 3.
-- `dp[2][5]=7`: so **bỏ B** nhận 3 với **lấy B** nhận `dp[1][2]+4 = 3+4=7`, chọn lấy.
-- `dp[3][4]=5`: vật C trọng lượng 4, giá trị 5 tốt hơn phương án bỏ C giá trị 4.
-- `dp[3][5]=7`: vật C không cải thiện phương án A+B (7); nếu lấy C chỉ còn c=1, được 5.
-- `dp[4][5]=8`: so bỏ D `dp[3][5]=7` với lấy D `dp[3][0]+8=8`; chọn D.
+- `dp[1][2]=3`: take A with weight 2, value 3.
+- `dp[2][5]=7`: compare **skipping B** (3) with **taking B** (`dp[1][2]+4 = 3+4=7`); choose take.
+- `dp[3][4]=5`: item C with weight 4, value 5 is better than skipping C (value 4).
+- `dp[3][5]=7`: item C does not improve upon A+B (7); taking C leaves c=1, yielding 5.
+- `dp[4][5]=8`: compare skipping D (`dp[3][5]=7`) with taking D (`dp[3][0]+8=8`); choose D.
 
-Vậy kết quả `dp[4][5]=8`, tương ứng **lấy D**. Không thể lấy D và một vật khác trong W=5 vì D đã dùng hết sức chứa.
+Thus `dp[4][5]=8`, corresponding to **taking D**. It is impossible to take D and another item within W=5 because D consumes the entire capacity.
 
-### Khi sức chứa tăng lên W=7
+### When Capacity Increases to W=7
 
-Lúc này ta thêm hai cột c=6 và c=7. Bảng đầy đủ:
+Now we add two columns c=6 and c=7. Full table:
 
-| Đã xét | c=0 | c=1 | c=2 | c=3 | c=4 | c=5 | c=6 | c=7 |
+| Considered | c=0 | c=1 | c=2 | c=3 | c=4 | c=5 | c=6 | c=7 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Không có vật | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| No items | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | A | 0 | 0 | 3 | 3 | 3 | 3 | 3 | 3 |
 | A,B | 0 | 0 | 3 | 4 | 4 | 7 | 7 | 7 |
 | A,B,C | 0 | 0 | 3 | 4 | 5 | 7 | 8 | 9 |
 | A,B,C,D | 0 | 0 | 3 | 4 | 5 | 8 | 8 | **11** |
 
-Ở ô cuối:
-- **Bỏ D:** `dp[3][7]=9` (có thể chọn B+C).
-- **Lấy D:** `dp[3][7−5]+8 = dp[3][2]+8 = 3+8=11` (chọn A+D).
+At the final cell:
+- **Skip D:** `dp[3][7]=9` (can pick B+C).
+- **Take D:** `dp[3][7−5]+8 = dp[3][2]+8 = 3+8=11` (pick A+D).
 
-Suy ra `dp[4][7]=11`, với một nghiệm là **[A,D]**. Đây là ví dụ rõ ràng rằng DP cần xét **toàn bộ phương án lấy/bỏ**, không chỉ chọn vật có trọng lượng nhỏ nhất hay tỷ lệ giá trị/trọng lượng lớn nhất ở mỗi bước.
+Hence `dp[4][7]=11`, with an optimal solution **[A,D]**. This clearly illustrates that DP must consider **all take/skip options**, rather than greedily picking the smallest weight or highest value-to-weight ratio at each step.
 
-## 6. Chứng minh tính đúng đắn bằng quy nạp
+## 6. Proof of Correctness by Induction
 
-Đặt mệnh đề `P(i)`: với mọi sức chứa c từ 0 đến W, `dp[i][c]` là giá trị lớn nhất của mọi tập con gồm các vật trong **i vật đầu**, có tổng trọng lượng không quá c.
+Let predicate `P(i)` state: for every capacity c from 0 to W, `dp[i][c]` is the maximum value over all subsets of the **first i items** with total weight at most c.
 
-**Khởi tạo `i=0`:** không có vật để lấy, chỉ có tập rỗng, tổng trọng lượng 0 và giá trị 0. Vì c≥0, `dp[0][c]=0` đúng với mọi c.
+**Base case `i=0`:** there are no items to take, leaving only the empty set with total weight 0 and value 0. Since c≥0, `dp[0][c]=0` holds for all c.
 
-**Giả thiết quy nạp:** giả sử `dp[i−1][c]` đúng với mọi c.
+**Inductive hypothesis:** assume `dp[i−1][c]` is correct for all c.
 
-**Bước quy nạp:** xét một tập vật tối ưu của i vật đầu tại sức chứa c. Nó hoặc **không chứa vật i−1**, hoặc **có chứa vật i−1**. Nếu không chứa, giá trị không vượt `dp[i−1][c]` theo giả thiết quy nạp. Nếu chứa, phải có `wi≤c` và phần còn lại là tập con của i−1 vật đầu với sức chứa c−wi, nên giá trị không vượt `dp[i−1][c−wi]+vi`. Ngược lại, mỗi nhánh của công thức đều xây được một tập hợp lệ bằng cách giữ nghiệm tối ưu của i−1 vật và (nếu cần) thêm vật mới. Lấy max hai nhánh do đó đúng bằng giá trị tối ưu.
+**Inductive step:** consider an optimal subset of the first i items at capacity c. It either **does not contain item i−1** or **contains item i−1**. If it does not contain it, its value cannot exceed `dp[i−1][c]` by the inductive hypothesis. If it contains it, we must have `wi≤c` and the remainder is a subset of the first i−1 items with capacity c−wi, so its value cannot exceed `dp[i−1][c−wi]+vi`. Conversely, each branch of the recurrence constructs a valid subset by keeping an optimal solution for i−1 items and (if applicable) adding the new item. Taking the maximum of the two branches therefore equals the optimal value.
 
-**Kết luận:** `dp[n][W]` là giá trị tối ưu cho toàn bộ n vật và sức chứa W.
+**Conclusion:** `dp[n][W]` is the optimal value for all n items and capacity W.
 
-Cần kiểm tra cả **hai chiều** của lập luận: mọi nghiệm hợp lệ thuộc một nhánh (không bị bỏ sót), và mỗi phương án tạo bởi một nhánh đều hợp lệ (không dùng vật hai lần). Đó là nền tảng của tính đúng đắn; việc chạy đúng vài bảng dữ liệu chỉ đóng vai trò kiểm thử.
+Both **directions** of the argument must be verified: every valid solution belongs to one of the branches (nothing is missed), and every candidate built by a branch is valid (no item is used twice). That is the foundation of correctness; running a few tables correctly only serves as testing.
 
-## 7. Khôi phục một danh sách vật đã lấy
+## 7. Reconstructing a List of Taken Items
 
-Bảng DP hai chiều cho phép **lần ngược** lựa chọn từ `(i=n,c=W)` về trạng thái cơ sở.
+The two-dimensional DP table allows **backtracking** choices from `(i=n,c=W)` back to the base state.
 
-Quy tắc khi các giá trị đều không âm, trọng lượng dương:
-1. Nếu `dp[i][c] == dp[i−1][c]`, có một phương án tối ưu **bỏ vật i−1**. Ta có thể chọn **bỏ** trong trường hợp hòa để kết quả xác định.
-2. Nếu `dp[i][c] > dp[i−1][c]`, nhánh lấy vật i−1 là nhánh đã cải thiện kết quả. Thêm vật ấy vào danh sách, giảm c đi `w[i−1]`.
-3. Giảm i và tiếp tục tới i=0.
-4. Danh sách thu được theo thứ tự ngược, nên đảo lại nếu muốn xuất theo thứ tự đầu vào.
+Rule when all values are nonnegative and weights are positive:
+1. If `dp[i][c] == dp[i−1][c]`, there is an optimal plan that **skips item i−1**. We can choose to **skip** on ties to make the output deterministic.
+2. If `dp[i][c] > dp[i−1][c]`, the branch taking item i−1 strictly improved the result. Add that item to the list and decrease c by `w[i−1]`.
+3. Decrement i and continue until i=0.
+4. The resulting list is in reverse order, so reverse it to output in input order.
 
-Đối với W=7:
-- `dp[4][7]=11 > dp[3][7]=9`: lấy D, còn c=2.
-- `dp[3][2]=3 == dp[2][2]=3`: bỏ C.
-- `dp[2][2]=3 == dp[1][2]=3`: bỏ B.
-- `dp[1][2]=3 > dp[0][2]=0`: lấy A.
-- Đảo danh sách đã chọn `[D,A]` thành **[A,D]**.
+For W=7:
+- `dp[4][7]=11 > dp[3][7]=9`: take D, remaining c=2.
+- `dp[3][2]=3 == dp[2][2]=3`: skip C.
+- `dp[2][2]=3 == dp[1][2]=3`: skip B.
+- `dp[1][2]=3 > dp[0][2]=0`: take A.
+- Reverse the chosen list `[D,A]` to obtain **[A,D]**.
 
-### Có nhiều nghiệm tối ưu thì sao?
+### What If There Are Multiple Optimal Solutions?
 
-Nếu `dp[i][c]==dp[i−1][c]`, có thể **cả nhánh lấy và nhánh bỏ đều tối ưu**; quy tắc trên ưu tiên bỏ. Đây là một **chính sách phá hòa** nhằm trả về *một* nghiệm, không khẳng định nghiệm là duy nhất hoặc có ít vật nhất.
+If `dp[i][c]==dp[i−1][c]`, it is possible that **both the take and skip branches are optimal**; the rule above prefers skipping. This is a **tie-breaking policy** to return *one* solution, and it does not claim the solution is unique or uses the fewest items.
 
-Nếu đề yêu cầu **tất cả nghiệm tối ưu**, **số nghiệm tối ưu**, hoặc **ít vật nhất trong các nghiệm có cùng giá trị**, phải bổ sung dữ liệu và/hoặc quy tắc so sánh phụ. Đếm nghiệm có thể rất lớn, không thể suy ra bằng cách chỉ đếm số lần hai nhánh hòa.
+If a problem asks for **all optimal solutions**, the **number of optimal solutions**, or the **fewest items among solutions with equal value**, additional data and/or secondary comparison rules must be added. Counting solutions can grow very large and cannot be inferred merely by counting how many times two branches tie.
 
-Nếu chỉ dùng một mảng DP một chiều rồi ghi đè theo vật, **không thể áp dụng trực tiếp** phép so sánh giữa hai hàng `dp[i]` và `dp[i−1]`, vì các hàng cũ không còn lưu. Muốn truy vết từ 1D cần thêm dữ liệu ghi nhận quyết định có bảo đảm đúng, hoặc lưu bảng 2D/bảng bit quyết định theo từng giai đoạn.
+If only a one-dimensional DP array is used and overwritten per item, comparing `dp[i]` and `dp[i−1]` **cannot be applied directly**, since earlier rows are no longer stored. To reconstruct from 1D, you must either store additional decision metadata guaranteed to be correct, or keep the 2D table / per-stage decision bitsets.
 
-## 8. Nén bộ nhớ thành một chiều O(W)
+## 8. Compressing Memory to One Dimension O(W)
 
-Để tính **chỉ giá trị tối ưu**, không cần giữ tất cả hàng của bảng. Mỗi `dp[i][c]` chỉ dùng hàng `i−1`. Ta có thể dùng mảng `best[c]` và xử lý vật lần lượt:
+To compute **only the optimal value**, there is no need to keep all rows of the table. Each `dp[i][c]` only depends on row `i−1`. We can use a single array `best[c]` and process items one by one:
 
 ~~~text
-best[c] = 0 cho mọi c từ 0 đến W
+best[c] = 0 for all c from 0 to W
 
 for each item (weight=wi, value=vi):
     for c from W down to wi:
@@ -247,45 +247,45 @@ for each item (weight=wi, value=vi):
 answer = best[W]
 ~~~
 
-**Tại sao phải duyệt c giảm dần?** Vì `wi>0` nên `c−wi<c`. Khi ta duyệt từ W xuống wi, ô có chỉ số nhỏ hơn `c−wi` **chưa được cập nhật bởi vật hiện tại**, nên nó vẫn là kết quả của **giai đoạn trước**. Nhánh lấy vì vậy chỉ sử dụng các vật đã xử lý trước đó, còn vật hiện tại được thêm đúng một lần.
+**Why must c be traversed in descending order?** Since `wi>0`, we have `c−wi<c`. When iterating from W down to wi, indices smaller than `c−wi` **have not yet been updated by the current item**, so `best[c−wi]` still holds the result from the **previous stage**. The take branch therefore only uses previously processed items, and the current item is added at most once.
 
-Dù không còn viết chỉ số `i` trên mảng, **vòng ngoài theo từng vật vẫn mang ý nghĩa giai đoạn i**. Nén 2D → 1D là một tối ưu **lưu trữ**, không xóa ràng buộc 0/1 khỏi mô hình.
+Even though index `i` is no longer written on the array, the **outer loop over items still carries the stage-i semantics**. Compressing 2D → 1D is a **storage** optimization; it does not remove the 0/1 constraint from the model.
 
-### Phản ví dụ nếu duyệt sai chiều
+### Counterexample When Scanning in the Wrong Direction
 
-Chỉ có **một** vật A với trọng lượng 2, giá trị 3, sức chứa W=4. Đáp án 0/1 đúng là **3**: không thể lấy A hai lần.
+Suppose there is **only one** item A with weight 2, value 3, and capacity W=4. The true 0/1 answer is **3**: A cannot be taken twice.
 
-Nếu cập nhật **tăng** c từ 2 đến 4:
-1. Tại c=2, `best[2]` trở thành 3.
-2. Tại c=4, phép tính `best[4]=max(best[4],best[2]+3)` đọc **best[2] đã được cập nhật trong cùng lượt**.
-3. Kết quả sai `best[4]=6`, tương đương lấy A hai lần.
+If c is updated in **ascending** order from 2 to 4:
+1. At c=2, `best[2]` becomes 3.
+2. At c=4, computing `best[4]=max(best[4],best[2]+3)` reads **`best[2]` already updated in the same pass**.
+3. The wrong result `best[4]=6` is produced, equivalent to taking A twice.
 
-Khi cập nhật **giảm** từ 4 xuống 2:
-1. Tại c=4, `best[2]` của giai đoạn trước vẫn bằng 0, nên `best[4]` chỉ thành 3.
-2. Sau đó mới cập nhật `best[2]=3`.
-3. `best[4]` giữ đúng giá trị tối ưu 3.
+When updating in **descending** order from 4 down to 2:
+1. At c=4, `best[2]` from the previous stage is still 0, so `best[4]` becomes 3.
+2. Only afterward is `best[2]=3` updated.
+3. `best[4]` preserves the correct optimal value 3.
 
-| Cách duyệt sức chứa cho một vật A(2,3), W=4 | best[4] | Ý nghĩa |
+| Capacity scan order for one item A(2,3), W=4 | best[4] | Meaning |
 | --- | ---: | --- |
-| Giảm từ 4 xuống 2 | **3** | 0/1: A chỉ dùng một lần |
-| Tăng từ 2 lên 4 | **6** | Đã vô tình cho phép A hai lần |
+| Descending from 4 down to 2 | **3** | 0/1: A is used only once |
+| Ascending from 2 up to 4 | **6** | Accidentally allows A twice |
 
-**Đừng chỉ học thuộc “giảm là 0/1, tăng là unbounded”.** Hãy nêu lý do sâu hơn: phép đọc phải lấy từ **giai đoạn trước** hay được phép lấy từ **giai đoạn hiện tại**? Chính định nghĩa bài toán quyết định chiều cập nhật.
+**Do not merely memorize "descending is 0/1, ascending is unbounded".** State the deeper reason: should the read fetch from the **previous stage** or is it allowed to fetch from the **current stage**? The problem definition itself dictates the update direction.
 
-### So sánh với ba lô không giới hạn
+### Comparison with Unbounded Knapsack
 
-Trong **unbounded knapsack**, mỗi loại vật có thể lấy nhiều lần. Khi chọn vật có trọng lượng wi, ta được phép cộng giá trị của trạng thái **đã dùng chính vật ấy** trong cùng giai đoạn. Với trọng lượng dương, vòng c **tăng dần** hiện thực hóa việc tái sử dụng ấy.
+In **unbounded knapsack**, each item type can be taken multiple times. When choosing an item of weight wi, we are allowed to add the value of a state that has **already used that very item** in the same stage. With positive weights, an **ascending** loop over c implements that reuse.
 
-Với **0/1 knapsack**, việc đọc cập nhật cùng giai đoạn làm sai ràng buộc dùng tối đa một lần. Nếu chọn duyệt tăng, phải dùng hai mảng `previous[]` và `current[]` tách biệt, thay vì đọc và ghi cùng một mảng.
+For **0/1 knapsack**, reading same-stage updates violates the at-most-once constraint. If you choose an ascending loop, you must use two separate arrays `previous[]` and `current[]` instead of reading and writing the same array.
 
-## 9. Java 17 hoàn chỉnh: bảng 2D, nén 1D và kiểm thử
+## 9. Complete Java 17 Program: 2D Table, 1D Compression, and Testing
 
-Chương trình dưới đây được thiết kế tự chứa:
-- `Item` lưu ID, trọng lượng và giá trị; trong ví dụ cho phép **trọng lượng nguyên dương** và **giá trị không âm**.
-- `solve2D` trả về **giá trị tối ưu** và **một danh sách ID được chọn**, theo quy tắc bỏ khi hòa.
-- `solve1D` chỉ tính giá trị tối ưu và quét sức chứa **giảm** để bảo toàn 0/1.
-- `brute` là oracle xét mọi tập con trên mẫu nhỏ.
-- `verifySmall` kiểm tra **15.080 trường hợp** để phát hiện sai khác giữa DP 2D, DP 1D và brute force.
+The program below is designed to be self-contained:
+- `Item` stores an ID, weight, and value; the example enforces **positive integer weights** and **nonnegative values**.
+- `solve2D` returns the **optimal value** and **a list of chosen IDs**, breaking ties by skipping.
+- `solve1D` computes only the optimal value and scans capacity in **descending** order to preserve 0/1 semantics.
+- `brute` is an oracle checking every subset on small inputs.
+- `verifySmall` tests **15,080 cases** to detect discrepancies between 2D DP, 1D DP, and brute force.
 
 ~~~java
 import java.util.ArrayList;
@@ -316,7 +316,7 @@ public class ZeroOneKnapsackDemo {
         }
     }
 
-    // O(nW) thời gian, O(nW) bộ nhớ; hỗ trợ truy vết.
+    // O(nW) time, O(nW) memory; supports reconstruction.
     static Solution solve2D(Item[] items, int capacity) {
         checkInput(items, capacity);
         int n = items.length;
@@ -328,7 +328,7 @@ public class ZeroOneKnapsackDemo {
             long value = item.value();
 
             for (int c = 0; c <= capacity; c++) {
-                long best = dp[i - 1][c]; // bỏ vật
+                long best = dp[i - 1][c]; // skip item
                 if (weight <= c) {
                     long take = Math.addExact(
                             dp[i - 1][c - weight], value);
@@ -343,7 +343,7 @@ public class ZeroOneKnapsackDemo {
         for (int i = n; i >= 1; i--) {
             Item item = items[i - 1];
 
-            // Khi hòa giá trị tối ưu, ưu tiên bỏ vật.
+            // On optimal value ties, prefer skipping the item.
             if (dp[i][remaining] > dp[i - 1][remaining]) {
                 reversed.add(item.id());
                 remaining -= item.weight();
@@ -353,7 +353,7 @@ public class ZeroOneKnapsackDemo {
         return new Solution(dp[n][capacity], reversed);
     }
 
-    // O(nW) thời gian, O(W) bộ nhớ; chỉ trả giá trị.
+    // O(nW) time, O(W) memory; returns value only.
     static long solve1D(Item[] items, int capacity) {
         checkInput(items, capacity);
         long[] best = new long[capacity + 1];
@@ -368,7 +368,7 @@ public class ZeroOneKnapsackDemo {
         return best[capacity];
     }
 
-    // Oracle vét cạn, chỉ dùng cho mẫu n rất nhỏ.
+    // Exhaustive oracle, used only for very small n.
     static long brute(Item[] items, int capacity) {
         int n = items.length;
         if (n > 20) {
@@ -395,8 +395,8 @@ public class ZeroOneKnapsackDemo {
     static int verifySmall() {
         int checked = 0;
 
-        // Mỗi vật có 12 cấu hình:
-        // weight thuộc {1,2,3}, value thuộc {0,1,2,3}.
+        // Each item has 12 configurations:
+        // weight in {1,2,3}, value in {0,1,2,3}.
         for (int n = 0; n <= 3; n++) {
             int patterns = 1;
             for (int i = 0; i < n; i++) {
@@ -457,14 +457,14 @@ public class ZeroOneKnapsackDemo {
 }
 ~~~
 
-Lưu thành tệp **ZeroOneKnapsackDemo.java**; với **JDK 17 trở lên**, chạy:
+Save as **ZeroOneKnapsackDemo.java**; with **JDK 17 or higher**, run:
 
 ~~~bash
 javac ZeroOneKnapsackDemo.java
 java ZeroOneKnapsackDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 capacity5=8 picks=[D]
@@ -474,210 +474,210 @@ dp1D7=11
 verified=15080
 ~~~
 
-### Tại sao ví dụ Java dùng long cho giá trị?
+### Why Does the Java Example Use `long` for Values?
 
-Tổng giá trị có thể vượt miền 32-bit `int` khi có nhiều vật, dù từng vật có giá trị nhỏ. Mảng `long[][]` và `long[]` làm tăng miền biểu diễn, còn `Math.addExact` sẽ báo lỗi nếu kết quả vẫn vượt `long`, tránh tràn im lặng trong bước chuyển. Điều này không có nghĩa Java có thể chứa mọi giá trị vô hạn: với số liệu cực lớn phải dùng kiểu số hoặc ràng buộc phù hợp.
+The total value can exceed the 32-bit `int` range when there are many items, even if individual item values are small. `long[][]` and `long[]` arrays widen the representable range, and `Math.addExact` throws an error if the sum still overflows `long`, preventing silent overflow during transitions. This does not mean Java can hold arbitrarily large values: for extreme inputs, an appropriate numeric type or constraint must be used.
 
-`capacity` và trọng lượng vẫn là `int`, vì dùng làm chỉ số mảng theo tài nguyên nguyên. Chương trình từ chối `Integer.MAX_VALUE` để tránh phép `capacity+1` tràn int, nhưng ngay cả W nhỏ hơn giới hạn ấy vẫn có thể **quá lớn để cấp mảng**. Cần kiểm tra giới hạn bộ nhớ của bài và môi trường chạy thực tế.
+`capacity` and weights remain `int` because they serve as array indices along an integer resource axis. The program rejects `Integer.MAX_VALUE` to prevent `capacity+1` from overflowing `int`, yet even a W smaller than that limit can still be **too large to allocate an array**. You must check the problem's memory limits and the actual runtime environment.
 
-### Vì sao kiểm thử đúng 15.080 trường hợp?
+### Why Does Verification Run Exactly 15,080 Cases?
 
-Mỗi vật được sinh từ 3 lựa chọn trọng lượng và 4 lựa chọn giá trị, nên có **12 cấu hình**. Với n từ 0 đến 3, số dãy cấu hình là:
+Each item is generated from 3 weight choices and 4 value choices, giving **12 configurations**. For n from 0 to 3, the number of configuration sequences is:
 
 \[
 12^0+12^1+12^2+12^3=1+12+144+1728=1885.
 \]
 
-Mỗi dãy được thử với sức chứa từ 0 đến 7, tức **8** giá trị. Tổng số phép đối chiếu là **1885 × 8 = 15.080**. Với mỗi ca, `brute` thử mọi tập con, còn hai lời giải DP trả giá trị; nếu khác nhau sẽ ném `AssertionError`.
+Each sequence is tested against capacities from 0 to 7, which is **8** values. The total number of comparisons is **1885 × 8 = 15,080**. For each case, `brute` evaluates every subset while both DP solvers return their values; any mismatch throws an `AssertionError`.
 
-Các ca này bao phủ tập rỗng, một vài vật, giá trị bằng 0, vật quá nặng, nhiều vật cùng trọng lượng/giá trị và các trường hợp chính xác ở biên sức chứa. Kiểm thử vét cạn trên miền nhỏ là công cụ QA mạnh, **không thay thế chứng minh quy nạp** cho mọi n và W hợp lệ.
+These cases cover the empty set, small item counts, zero values, overweight items, duplicate weights/values, and exact capacity boundaries. Exhaustive testing on a small domain is a strong QA tool, but **it does not replace an inductive proof** for all valid n and W.
 
-### Tập vật khôi phục có đúng thứ tự không?
+### Are Reconstructed Items in the Correct Order?
 
-`solve2D` duyệt ngược từ vật cuối và ghi ID của những vật thực sự được lấy, rồi gọi `Collections.reverse`. Vì vậy danh sách `chosenIds` có thứ tự như danh sách vật đầu vào. Ví dụ capacity7 được khôi phục là `[A,D]`, không phải `[D,A]`.
+`solve2D` iterates backward from the last item, records the IDs of items actually taken, and then calls `Collections.reverse`. Therefore `chosenIds` matches the input item order. For example, capacity7 is reconstructed as `[A,D]`, not `[D,A]`.
 
-Nếu các vật có **ID trùng nhau**, danh sách ID có thể không phân biệt được từng vật; giá trị tối ưu vẫn đúng vì thuật toán dùng **chỉ số mảng**. Nếu cần audit chính xác từng vật trong hệ thống thực, hãy dùng một định danh duy nhất hoặc trả chỉ số ban đầu.
+If items have **duplicate IDs**, the ID list may not distinguish individual items; the optimal value remains correct because the algorithm operates on **array indices**. If exact per-item auditing is required in a real system, use a unique identifier or return the original indices.
 
-## 10. Phân tích thời gian và bộ nhớ: O(nW) là giả đa thức
+## 10. Time and Space Analysis: O(nW) Is Pseudo-Polynomial
 
-Với n vật và sức chứa nguyên W:
-- Có **(n+1)(W+1)** ô DP 2D. Mỗi ô xét tối đa hai phương án trong O(1), nên thời gian **O(nW)** nếu n,W đủ lớn.
-- Bộ nhớ bảng 2D **O(nW)**; thêm tối đa O(n) ID được chọn trong kết quả.
-- Mảng nén 1D có **W+1** ô, dùng **O(W)** bộ nhớ phụ và vẫn **O(nW)** thời gian.
-- Brute force duyệt 2^n tập con và xét n vật mỗi lần, nên bản minh họa có **O(n2^n)** thời gian.
+With n items and integer capacity W:
+- There are **(n+1)(W+1)** 2D DP cells. Each cell evaluates at most two options in O(1), yielding **O(nW)** time for sufficiently large n and W.
+- The 2D table uses **O(nW)** space, plus at most O(n) chosen IDs in the output.
+- The compressed 1D array has **W+1** cells, using **O(W)** auxiliary space and still **O(nW)** time.
+- Brute force iterates over 2^n subsets and scans n items each time, so the demonstration implementation takes **O(n2^n)** time.
 
-Dù trông như một đa thức theo n và W, **O(nW) được gọi là giả đa thức** (*pseudo-polynomial*). Lý do: nếu W được nhập dạng nhị phân, số chữ số cần để biểu diễn W chỉ là O(log W). Khi W rất lớn, duyệt mọi sức chứa 0..W có thể tốn thời gian/memory khổng lồ so với kích thước đầu vào đo bằng số bit.
+Although it looks like a polynomial in n and W, **O(nW) is called pseudo-polynomial**. The reason: if W is given in binary, the number of digits needed to represent W is only O(log W). When W is huge, iterating over all capacities 0..W can consume enormous time and memory relative to the bit-length of the input.
 
-Ví dụ, n=100 nhưng W=10^9 làm bảng một chiều cần khoảng một tỷ ô, không khả thi với nhiều giới hạn bộ nhớ thông thường. Khi W lớn nhưng **tổng giá trị nhỏ**, đôi khi có thể đổi chiều DP: lưu **trọng lượng nhỏ nhất để đạt một tổng giá trị**. Khi n nhỏ, có thể cân nhắc phương pháp chia đôi tập (*meet-in-the-middle*); khi bài cho phép xấp xỉ, có các kỹ thuật điều chỉnh/thu nhỏ giá trị. Mỗi hướng cần chứng minh và đánh đổi riêng, không phải chỉ thay tên biến rồi áp dụng nguyên mọi công thức.
+For example, n=100 with W=10^9 requires roughly one billion cells in a 1D array, infeasible under typical memory limits. When W is large but the **sum of values is small**, one can sometimes swap the DP axis: store the **minimum weight required to reach a given total value**. When n is small, **meet-in-the-middle** can be considered; when approximation is allowed, value scaling/rounding techniques exist. Each direction requires its own proof and trade-off analysis, not just renaming variables and reusing every formula verbatim.
 
-### Đếm thao tác cần chú ý
+### Operation Counting Details
 
-Nếu w[i]>W, vật i không thể được lấy trong bất kỳ sức chứa nào tới W. Bản 1D không vào vòng cập nhật của vật đó; bản 2D vẫn sao chép giá trị hàng trước. Các tối ưu bỏ qua vật quá nặng có thể cải thiện hằng số, nhưng không thay đổi cận tổng quát O(nW).
+If w[i]>W, item i cannot be taken at any capacity up to W. The 1D version skips the update loop for that item; the 2D version still copies the previous row's values. Skipping overweight items can improve constant factors, though it does not change the general O(nW) bound.
 
-Nếu chỉ cần giá trị tối ưu, 1D thường tiết kiệm nhiều RAM. Nếu cần khôi phục tập vật, bảng 2D đơn giản để giải thích và tin cậy hơn; không nên cố lấy lại vật chỉ từ mảng `best[c]` cuối cùng khi không lưu dữ liệu đủ cho từng giai đoạn.
+If only the optimal value is needed, 1D typically saves substantial RAM. If item reconstruction is needed, the 2D table is simpler to explain and more reliable; do not try to recover items solely from the final `best[c]` array without storing sufficient per-stage data.
 
-## 11. Vì sao không thể dùng greedy chung cho 0/1 knapsack?
+## 11. Why Can't Greedy Be Used in General for 0/1 Knapsack?
 
-Một chiến lược trực giác là **ưu tiên vật có tỷ lệ giá trị/trọng lượng cao nhất**. Đây là quy tắc tối ưu cho **fractional knapsack** với giá trị tuyến tính và **được phép lấy một phần vật**, nhưng nói chung **không tối ưu cho 0/1** vì vật không chia nhỏ được.
+An intuitive strategy is to **prioritize items with the highest value-to-weight ratio**. This rule is optimal for **fractional knapsack** with linear values where **taking a fraction of an item is allowed**, but in general it is **not optimal for 0/1** because items cannot be split.
 
-Phản ví dụ:
+Counterexample:
 
-| Vật | Trọng lượng | Giá trị | Mật độ |
+| Item | Weight | Value | Density |
 | --- | ---: | ---: | ---: |
 | P | 10 | 60 | 6 |
 | Q | 20 | 100 | 5 |
 | R | 30 | 120 | 4 |
 
-Với W=50, greedy theo mật độ chọn P rồi Q, dùng 30 đơn vị sức chứa, tổng giá trị **160**. Không còn chỗ để lấy R nguyên vật (trọng lượng 30). Nhưng lựa chọn **Q+R** dùng đúng 50, có giá trị **220**, tốt hơn.
+With W=50, greedy by density picks P then Q, using 30 units of capacity for a total value of **160**. There is no room left to take R whole (weight 30). Yet picking **Q+R** uses exactly 50 capacity and yields **220**, which is better.
 
-Vì mỗi vật chỉ có hai lựa chọn 0/1, không thể “đổi một phần P thành một phần R” như trong chứng minh tối ưu của fractional knapsack. Các chiến lược ưu tiên **giá trị lớn nhất**, **trọng lượng nhẹ nhất** hoặc **mật độ tốt nhất** đều không có bảo đảm tối ưu chung cho mọi dữ liệu 0/1.
+Because each item only has a 0/1 choice, you cannot "trade part of P for part of R" as in the optimality proof of fractional knapsack. Strategies prioritizing **largest value**, **smallest weight**, or **best density** all lack a general optimality guarantee for arbitrary 0/1 inputs.
 
-Quy hoạch động không khẳng định mọi tập vật đều cần xét tường minh. Nó dùng nguyên lý **tối ưu của bài toán con** để ghép hai phương án lấy/bỏ và tránh giải lặp cùng trạng thái (i,c). Đây là lý do 0/1 knapsack là một bài mẫu điển hình của DP theo tài nguyên.
+Dynamic programming does not claim that every item subset must be examined explicitly. It uses **optimal substructure** to combine the take and skip choices and avoid re-solving the same state (i,c). That is why 0/1 knapsack is a canonical problem in resource-based DP.
 
-## 12. Phân biệt 0/1, unbounded, bounded và fractional
+## 12. Distinguishing 0/1, Unbounded, Bounded, and Fractional
 
-| Biến thể | Mỗi vật/loại có thể lấy | Phương pháp đặc trưng | Điều cần chú ý |
+| Variant | Each item/type can be taken | Typical method | Key watchouts |
 | --- | --- | --- | --- |
-| **0/1 knapsack** | Vật i: 0 hoặc 1 lần | DP `dp[i][c]` với lấy/bỏ; 1D quét c giảm | Không được dùng lại vật |
-| **Unbounded knapsack** | Mỗi loại: không giới hạn số lần | DP có thể đọc cùng giai đoạn; 1D quét c tăng | Giá trị/weight phải đủ điều kiện để bài toán có nghĩa |
-| **Bounded knapsack** | Mỗi loại có số lượng giới hạn | DP theo số lượng; có thể tách nhị phân số lượng | Phải mã hóa giới hạn riêng từng loại |
-| **Fractional knapsack** | Lấy phần tỷ lệ từ 0 đến 1 | Greedy theo mật độ giá trị/weight | Giá trị thay đổi tuyến tính theo lượng lấy |
+| **0/1 knapsack** | Item i: 0 or 1 time | DP `dp[i][c]` with take/skip; 1D descending c | Must not reuse an item |
+| **Unbounded knapsack** | Each type: unlimited times | DP may read same stage; 1D ascending c | Values/weights must keep the problem well-defined |
+| **Bounded knapsack** | Each type has a limited quantity | Quantity DP; binary splitting of counts | Must encode each type's specific limit |
+| **Fractional knapsack** | Take fraction from 0 to 1 | Greedy by value/weight density | Value scales linearly with taken fraction |
 
-Trong bài **bounded**, nếu một loại có 5 bản sao, đó không phải tự động giống một vật 0/1 có trọng lượng w và giá trị v; ta có thể tạo các bản sao riêng hoặc biểu diễn số lượng bằng nhóm 1,2,2 rồi giải 0/1 trên nhóm, nhưng cách chia nhóm phải **bảo toàn mọi số lượng cho phép**.
+In the **bounded** problem, if a type has 5 copies, it is not automatically equivalent to a single 0/1 item of weight w and value v; one can create individual copies or represent the count via groups 1,2,2 and solve 0/1 on the groups, provided the grouping **preserves every allowed count**.
 
-Trong bài **unbounded**, nếu có vật trọng lượng 0 và giá trị dương, mục tiêu có thể **không bị chặn trên**, vì có thể lấy vô hạn lần mà không dùng thêm sức chứa. Với bài 0/1, vật có trọng lượng 0 và giá trị dương vẫn chỉ được lấy một lần; thuật toán có thể mở rộng để xử lý nhưng chương trình này chủ động **yêu cầu weight>0** để giữ công thức và các vòng lặp dễ kiểm soát.
+In the **unbounded** problem, if an item has weight 0 and positive value, the objective can be **unbounded above**, because infinitely many copies can be taken at zero capacity cost. In 0/1, an item of weight 0 and positive value can still only be taken once; the algorithm can be extended to handle it, though this program intentionally **requires weight>0** to keep the recurrence and loops easy to verify.
 
-## 13. Trường hợp “đúng sức chứa” và trạng thái không thể đạt
+## 13. The "Exact Capacity" Variant and Unreachable States
 
-Điều kiện của bài chính là `sum(weight) <= W`. Nhưng một số đề yêu cầu `sum(weight) == W`, thường là **exact-fill knapsack**. Khi ấy, `dp[i][c]` có thể được định nghĩa là giá trị lớn nhất để đạt **chính xác** tổng trọng lượng c.
+The main problem's condition is `sum(weight) <= W`. However, some problems require `sum(weight) == W`, often called **exact-fill knapsack**. In that case, `dp[i][c]` can be defined as the maximum value achievable at **exactly** total weight c.
 
-Điểm khác biệt nằm ở khởi tạo:
+The difference lies in the initialization:
 
 ~~~text
 dpExact[0][0] = 0
-dpExact[0][c > 0] = -INF   // chưa có cách đạt chính xác c
+dpExact[0][c > 0] = -INF   // no way yet to reach exactly c
 ~~~
 
-Khi chuyển, phải kiểm tra trạng thái nguồn không phải `-INF` trước khi cộng giá trị, nếu không có thể tạo nghiệm giả hoặc làm tràn số. Trong bài này, vì cho phép **không dùng hết sức chứa**, mọi `dp[i][c]` đều có ít nhất nghiệm tập rỗng nên cơ sở toàn 0 là đúng.
+During transitions, you must check that the source state is not `-INF` before adding an item's value; otherwise you could produce spurious solutions or overflow. In our main problem, because **leaving capacity unused** is allowed, every `dp[i][c]` has at least the empty-set solution, so an all-zero base is valid.
 
-Ví dụ với chỉ một vật trọng lượng 3, W=5:
-- **At-most capacity:** giá trị tối ưu bằng giá trị của vật 3 vì tổng trọng lượng 3 ≤5.
-- **Exact fill:** không có cách dùng các vật để đạt đúng trọng lượng 5, nên trạng thái là không thể đạt.
+Example with a single item of weight 3 and W=5:
+- **At-most capacity:** the optimal value equals the value of item 3 since total weight 3 ≤ 5.
+- **Exact fill:** there is no way to use the items to reach exact weight 5, so the state is unreachable.
 
-Không được dùng một công thức/khởi tạo chỉ vì cùng có chữ “knapsack” mà bỏ qua sự khác biệt `<=` với `==`.
+Never reuse a recurrence/initialization merely because the problem name includes "knapsack" while ignoring the difference between `<=` and `==`.
 
-## 14. Các trường hợp biên cần kiểm tra
+## 14. Edge Cases to Check
 
-| Đầu vào / tình huống | Kết quả hoặc chính sách đúng |
+| Input / Scenario | Correct Result or Policy |
 | --- | --- |
-| n=0, W≥0 | Chọn tập rỗng, giá trị 0 |
-| W=0, mọi weight>0 | Không thể lấy vật nào, giá trị 0 |
-| Một vật nhẹ hơn W | Có thể lấy vật đó nếu đem lại giá trị tốt |
-| Một vật weight>W | Vật không thể được lấy |
-| Hai vật cùng weight và value | Vẫn là hai vật khác nhau; có thể lấy cả hai nếu vừa túi |
-| Vật có value=0 | Thường không cần lấy; quy tắc phá hòa của ví dụ ưu tiên bỏ |
-| Vật có weight=0 | Ngoài hợp đồng ví dụ; cần xử lý có chủ đích nếu cho phép |
-| W âm hoặc weight âm | Không hợp lệ theo định nghĩa hiện tại |
-| Một vật có value rất lớn | Dùng long và kiểm tra tràn tổng |
-| Nhiều nghiệm cùng giá trị tối ưu | Trả một nghiệm theo chính sách hòa đã định nghĩa |
-| Chỉ có một vật A(2,3), W=4 | Giá trị đúng 3, không được lấy A hai lần |
-| W lớn tới hàng tỷ | DP theo W có thể không phù hợp bộ nhớ/thời gian |
+| n=0, W≥0 | Choose empty set, value 0 |
+| W=0, all weights>0 | Cannot take any item, value 0 |
+| One item lighter than W | Can take it if it yields good value |
+| One item with weight>W | Item cannot be taken |
+| Two items with identical weight and value | Still two separate items; both can be taken if they fit |
+| Item with value=0 | Usually unnecessary to take; example's tie-breaker prefers skipping |
+| Item with weight=0 | Outside example contract; handle deliberately if allowed |
+| Negative W or negative weight | Invalid under current definition |
+| One item with very large value | Use `long` and check sum overflow |
+| Multiple solutions with same optimal value | Return one solution per defined tie-breaking policy |
+| Single item A(2,3), W=4 | Exact value 3, must not take A twice |
+| W in the billions | DP over W may be infeasible in memory/time |
 
-### Những lỗi cài đặt phổ biến
+### Common Implementation Mistakes
 
-**1. Nhầm i với chỉ số vật.** Hàng `dp[i]` biểu diễn **i vật đầu tiên**, nên vật mới có chỉ số `i−1`. Truy cập `items[i]` khi i=n sẽ vượt mảng.
+**1. Confusing i with item index.** Row `dp[i]` represents the **first i items**, so the newest item has index `i−1`. Accessing `items[i]` when i=n goes out of bounds.
 
-**2. Dùng cùng hàng trong nhánh lấy.** Viết `dp[i][c-w]+v` thay vì `dp[i-1][c-w]+v` có thể dùng cùng vật nhiều lần, giải thành một biến thể khác.
+**2. Using the same row in the take branch.** Writing `dp[i][c-w]+v` instead of `dp[i-1][c-w]+v` can reuse the same item multiple times, solving a different variant.
 
-**3. Nén 1D rồi quét c tăng.** Với vật A(2,3), W=4, thuật toán sai trả 6 thay vì 3. Phải quét giảm để đọc các giá trị của giai đoạn trước.
+**3. Compressing to 1D and scanning c ascending.** With item A(2,3) and W=4, the buggy algorithm returns 6 instead of 3. Scan descending to read values from the previous stage.
 
-**4. Khởi tạo 0 cho bài yêu cầu exact fill.** Từ trạng thái trọng lượng c không thể đạt, 0 có thể bị hiểu sai thành một nghiệm hợp lệ. Dùng đánh dấu không thể đạt và kiểm tra trước phép cộng.
+**4. Initializing with 0 for an exact-fill problem.** From an unreachable weight c, 0 can be misinterpreted as a valid solution. Use an unreachable marker and check it before adding.
 
-**5. Quên trường hợp không lấy vật.** Nếu vật hiện tại quá nặng hoặc không có lợi, đáp án có thể giữ `dp[i-1][c]`. Không được luôn cộng giá trị vật đang xét.
+**5. Forgetting the skip-item case.** If the current item is too heavy or unhelpful, the answer may remain `dp[i-1][c]`. Never unconditionally add the current item's value.
 
-**6. Greedy theo tỷ lệ rồi khẳng định tối ưu.** Phản ví dụ P,Q,R với W=50 bác bỏ mệnh đề cho ba lô 0/1.
+**6. Using greedy by ratio and claiming optimality.** The P,Q,R counterexample with W=50 refutes this claim for 0/1 knapsack.
 
-**7. Dùng kiểu int cho tổng giá trị lớn.** Tổng có thể tràn; dùng long, `Math.addExact` hoặc chính sách số học phù hợp.
+**7. Using `int` for large total values.** Totals can overflow; use `long`, `Math.addExact`, or an appropriate arithmetic policy.
 
-**8. Truy vết từ DP 1D cuối cùng như thể còn các hàng trước.** Dữ liệu lịch sử đã bị ghi đè; muốn khôi phục cần lưu quyết định hoặc trạng thái theo từng giai đoạn.
+**8. Backtracking from the final 1D DP array as if previous rows remained.** Historical data has been overwritten; reconstruction requires saving per-stage decisions or states.
 
-**9. Cho rằng `dp[c]` luôn là giá trị của túi dùng đúng c.** Trong bài at-most, `dp[c]` là tối ưu với sức chứa **tối đa c**; trọng lượng thực có thể nhỏ hơn.
+**9. Assuming `dp[c]` is always the value of a knapsack using weight exactly c.** In the at-most variant, `dp[c]` is optimal for capacity **at most c**; actual used weight may be smaller.
 
-**10. Suy diễn O(nW) là đa thức theo số bit đầu vào.** Đây là chi phí giả đa thức, W quá lớn vẫn không thể cấp mảng.
+**10. Concluding O(nW) is polynomial in input bit-length.** This is pseudo-polynomial cost; overly large W still cannot be allocated.
 
-**11. Quên bản ghi/ID gốc.** Nếu kết quả cần tên hoặc vị trí vật, phải lưu metadata khi định nghĩa vật; danh sách chỉ các giá trị tối ưu không đủ để tái tạo bản ghi nếu không có thông tin phù hợp.
+**11. Losing original records/IDs.** If results require item names or positions, metadata must be kept when defining items; an array of optimal values alone cannot reconstruct records without proper tracking.
 
-**12. Đếm mọi tập vật tối ưu chỉ bằng một đường truy vết.** Một đường chỉ trả một phương án; đếm tất cả nghiệm tối ưu là bài toán bổ sung và có thể yêu cầu cỡ số lớn.
+**12. Trying to count all optimal subsets from a single traceback path.** One path yields one solution; counting all optimal solutions is a separate problem and may require large integer types.
 
-## 15. Tự kiểm toán công thức và cách kiểm thử
+## 15. Self-Audit for Recurrence and Testing
 
-Một cách kiểm toán chất lượng cho bài knapsack:
-1. Viết chính xác **`dp[i][c]` nghĩa là gì**, và điều kiện `<=c` hay `==c`.
-2. Chứng minh mọi tập vật thuộc **một trong hai nhánh** lấy/bỏ vật i−1.
-3. Chỉ cho phép nhánh lấy khi `wi<=c`.
-4. Kiểm tra nhánh lấy dùng **i−1 vật trước**, không dùng lại i.
-5. Liệt kê các trạng thái cơ sở và miền c hợp lệ.
-6. Nếu nén mảng, kiểm tra **chiều duyệt c**; nếu quét tăng cho 0/1, thử ngay vật A(2,3), W=4.
-7. Chạy brute force trên n nhỏ để đối chiếu giá trị tối ưu, đặc biệt với vật trùng, value=0, capacity=0, vật quá nặng và nhiều phương án hòa.
-8. Nếu khôi phục vật, xác nhận **tổng trọng lượng ≤W**, tổng giá trị đúng `dp[n][W]`, và không lặp chỉ số vật.
-9. Kiểm tra kiểu số và bộ nhớ khi W lớn; tránh kết luận từ một dữ liệu mẫu.
-10. Ghi rõ mục tiêu tối ưu, phạm vi input và chính sách hòa.
+A quality audit checklist for knapsack problems:
+1. State precisely **what `dp[i][c]` means**, and whether the constraint is `<=c` or `==c`.
+2. Prove every subset belongs to **one of the two branches** (take or skip item i−1).
+3. Allow the take branch only when `wi<=c`.
+4. Verify the take branch uses the **previous i−1 items**, never reusing i.
+5. List base cases and the valid domain of c.
+6. If compressing the array, check the **scan direction of c**; if scanning ascending for 0/1, immediately test with item A(2,3), W=4.
+7. Run brute force on small n to cross-check optimal values, especially with duplicate items, value=0, capacity=0, overweight items, and tied solutions.
+8. When reconstructing items, verify **total weight ≤W**, total value equals `dp[n][W]`, and no item index is repeated.
+9. Check numeric types and memory when W is large; avoid generalizing from a single sample input.
+10. Document the optimization objective, input domain, and tie-breaking policy.
 
-### Kiểm thử brute force độc lập
+### Independent Brute-Force Testing
 
-Với n≤20, ta có thể liệt kê mọi `mask` từ 0 tới `2^n−1`; bit i bằng 1 nghĩa là lấy vật i. Với từng mask:
-- Tính `sumWeight` và `sumValue`.
-- Chỉ xét nếu `sumWeight<=W`.
-- Cập nhật giá trị lớn nhất của những mask hợp lệ.
+For n≤20, we can enumerate every `mask` from 0 to `2^n−1`; bit i equal to 1 means taking item i. For each mask:
+- Compute `sumWeight` and `sumValue`.
+- Consider it only if `sumWeight<=W`.
+- Update the maximum value among valid masks.
 
-Oracle này không dùng công thức DP, nên hữu ích để phát hiện lỗi ở DP 2D hoặc ở thứ tự cập nhật 1D. Chương trình Java đã dùng chính cách đối chiếu ấy cho 15.080 bộ kiểm thử nhỏ. Bên cạnh kiểm thử, chứng minh quy nạp bảo đảm tính đúng về mặt thuật toán trên mọi đầu vào hợp lệ trong mô hình số học thích hợp.
+This oracle does not use the DP recurrence, making it effective at catching bugs in 2D DP or 1D update order. The Java program used this exact cross-check across 15,080 small test cases. Alongside testing, an inductive proof guarantees algorithmic correctness on all valid inputs under an appropriate arithmetic model.
 
-## 16. Bài tập tự luyện và đáp án định hướng
+## 16. Practice Exercises with Guided Answers
 
-**Bài 1 — tính bằng tay.** Các vật A(2,3), B(3,4), C(4,5), D(5,8), sức chứa 5. Tính `dp[4][5]` và nêu các vật được chọn.
+**Exercise 1 — hand calculation.** Items A(2,3), B(3,4), C(4,5), D(5,8), capacity 5. Compute `dp[4][5]` and list the chosen items.
 
-*Đáp án:* `dp[4][5]=max(dp[3][5],dp[3][0]+8)=max(7,8)=8`; lấy D.
+*Answer:* `dp[4][5]=max(dp[3][5],dp[3][0]+8)=max(7,8)=8`; take D.
 
-**Bài 2 — tăng sức chứa.** Cùng dữ liệu, sức chứa 7. Phương án nào tối ưu?
+**Exercise 2 — larger capacity.** Same data, capacity 7. Which plan is optimal?
 
-*Đáp án:* Chọn A+D có trọng lượng 2+5=7 và giá trị 3+8=11. Tập B+C có giá trị 9 nên kém hơn.
+*Answer:* Take A+D with weight 2+5=7 and value 3+8=11. Subset B+C has value 9, which is inferior.
 
-**Bài 3 — chỉ rõ hai nhánh.** Trạng thái `dp[i][c]` của 0/1 knapsack dựa vào những trạng thái nào? Tại sao không được dùng `dp[i][c-wi]` khi lấy vật?
+**Exercise 3 — identify the two branches.** Which states does `dp[i][c]` in 0/1 knapsack depend on? Why can't we use `dp[i][c-wi]` when taking the item?
 
-*Đáp án:* Bỏ dùng `dp[i−1][c]`; lấy (nếu wi≤c) dùng `dp[i−1][c−wi]+vi`. Nếu dùng cùng hàng i, vật i có thể tiếp tục được tính thêm nhiều lần.
+*Answer:* Skipping uses `dp[i−1][c]`; taking (if wi≤c) uses `dp[i−1][c−wi]+vi`. Using the same row i would allow item i to be counted multiple times.
 
-**Bài 4 — phản ví dụ nén 1D sai.** Một vật có weight=2, value=3 và W=4. Tại sao duyệt c tăng cho kết quả 6 là sai?
+**Exercise 4 — faulty 1D compression counterexample.** One item has weight=2, value=3, and W=4. Why is returning 6 from an ascending c loop wrong?
 
-*Đáp án:* Nó đọc `best[2]=3` vừa cập nhật từ chính vật ấy để tạo `best[4]=6`, tức lấy cùng vật hai lần; 0/1 chỉ cho lấy một lần nên đáp án đúng là 3.
+*Answer:* It reads `best[2]=3` just updated by that very item to produce `best[4]=6`, taking the same item twice; 0/1 allows at most once, so the right answer is 3.
 
-**Bài 5 — kiểm tra độ phức tạp.** Với n=100 và W=10^6, bảng 2D và 1D có cỡ bao nhiêu phần tử?
+**Exercise 5 — complexity check.** With n=100 and W=10^6, how many cells do the 2D and 1D tables have?
 
-*Đáp án:* Bảng 2D có `(100+1)(1,000,000+1)` ô, xấp xỉ 101 triệu; bảng 1D có `1,000,001` ô. Cả hai vẫn cần khoảng O(nW) thao tác, nhưng bộ nhớ rất khác.
+*Answer:* The 2D table has `(100+1)(1,000,000+1)` cells, roughly 101 million; the 1D table has `1,000,001` cells. Both still take about O(nW) operations, though memory differs greatly.
 
-**Bài 6 — đổi điều kiện mục tiêu.** Bài bắt buộc tổng trọng lượng **chính xác** bằng W, chỉ có một vật trọng lượng 3 và W=5. Khởi tạo tất cả trạng thái bằng 0 có đúng không?
+**Exercise 6 — changing the target condition.** A problem requires total weight **exactly** equal to W, with only one item of weight 3 and W=5. Is initializing all states to 0 correct?
 
-*Đáp án:* Sai. Trạng thái exact-fill 5 không thể đạt phải mang dấu **không thể đạt**, không phải 0; cơ sở chỉ có `dp[0][0]=0`, các sức chứa dương không đạt.
+*Answer:* No. The unreachable exact-fill state 5 must carry an **unreachable** marker, not 0; only `dp[0][0]=0` is valid in the base row, while positive capacities are unreachable.
 
-**Bài 7 — so với greedy.** Có W=50, các vật P(10,60), Q(20,100), R(30,120). Greedy theo giá trị/trọng lượng trả giá trị bao nhiêu, còn tối ưu 0/1 là bao nhiêu?
+**Exercise 7 — greedy comparison.** Given W=50 and items P(10,60), Q(20,100), R(30,120). What value does greedy by value/weight return, and what is the 0/1 optimum?
 
-*Đáp án:* Greedy lấy P+Q được 160; Q+R được 220 và là tối ưu trên ba vật này.
+*Answer:* Greedy takes P+Q for 160; Q+R yields 220 and is optimal for these three items.
 
-**Bài 8 — nhiều nghiệm tối ưu.** Có A(2,3), B(2,3), W=2. Giá trị tối ưu bằng bao nhiêu? Có bao nhiêu tập vật chỉ số khác nhau đạt tối ưu?
+**Exercise 8 — multiple optimal solutions.** Given A(2,3), B(2,3), W=2. What is the optimal value? How many distinct index subsets achieve the optimum?
 
-*Đáp án:* Giá trị tối ưu là 3. Hai tập khác nhau `{A}` và `{B}` đều tối ưu; hàm khôi phục trong ví dụ chỉ chọn một theo chính sách hòa. Nếu đề cần **đếm** nghiệm tối ưu, phải giải thêm bài đếm.
+*Answer:* The optimal value is 3. Two distinct subsets `{A}` and `{B}` are both optimal; the example's reconstruction picks one according to its tie-breaking policy. If the problem asks to **count** optimal solutions, a counting DP must also be solved.
 
-**Bài 9 — nén hay giữ bảng.** Khi nào 1D tốt hơn 2D, và khi nào giữ 2D thuận tiện hơn?
+**Exercise 9 — compress or keep the table.** When is 1D better than 2D, and when is keeping 2D more convenient?
 
-*Định hướng:* Chỉ cần giá trị và W tương đối lớn → 1D tiết kiệm bộ nhớ. Cần khôi phục vật hoặc kiểm tra từng giai đoạn → 2D dễ chứng minh và truy vết. Không dùng 1D để khôi phục tùy tiện khi thiếu lịch sử.
+*Guidance:* When only the value is needed and W is fairly large → 1D saves memory. When item reconstruction or per-stage inspection is needed → 2D is easier to prove and trace. Never use 1D to reconstruct arbitrarily without historical state.
 
-## Ghi nhớ
+## Takeaways
 
-- **Ba lô 0/1:** mỗi vật chỉ được **lấy hoặc bỏ**, tối đa một lần; mục tiêu là tối đa tổng giá trị với tổng trọng lượng **không vượt quá W**.
-- **Trạng thái:** `dp[i][c]` là giá trị tối ưu dùng **i vật đầu** và sức chứa tối đa c.
-- **Chuyển:** bỏ vật `dp[i−1][c]`, hoặc lấy vật `dp[i−1][c−wi]+vi` nếu đủ sức chứa; chọn `max`.
-- **Chứng minh:** mọi nghiệm thuộc một trong hai nhánh lấy/bỏ và các nhánh bảo toàn tính khả thi; quy nạp trên số vật.
-- **Khôi phục:** so giá trị giữa hàng i và i−1 để biết có lấy vật hay không; phá hòa theo quy tắc đã nêu.
-- **Nén 1D:** duyệt c **giảm dần**, nhờ vậy `best[c−wi]` còn là giá trị trước khi xử lý vật hiện tại. Duyệt tăng có thể biến thành unbounded knapsack.
-- **Độ phức tạp:** O(nW) thời gian, O(nW) bộ nhớ khi giữ bảng hoặc O(W) khi nén. Đây là **giả đa thức** theo W.
-- **Không dùng greedy chung:** 0/1 không cho chia nhỏ vật; cần chứng minh chứ không áp quy tắc mật độ của fractional knapsack.
-- **Luôn kiểm tra đặc tả:** sức chứa “không vượt” khác “đúng bằng”, mỗi vật một lần khác mỗi loại vô hạn, và ID vật khác với chỉ số cột bảng.
+- **0/1 Knapsack:** each item can only be **taken or skipped**, at most once; the goal is maximizing total value with total weight **at most W**.
+- **State:** `dp[i][c]` is the optimal value using the **first i items** and capacity at most c.
+- **Transition:** skip item `dp[i−1][c]`, or take item `dp[i−1][c−wi]+vi` if it fits; take `max`.
+- **Proof:** every solution belongs to either the take or skip branch, and both branches preserve feasibility; proof by induction on the item count.
+- **Reconstruction:** compare values between rows i and i−1 to determine whether an item was taken; break ties according to a stated rule.
+- **1D Compression:** scan c in **descending order**, so `best[c−wi]` still holds the value before processing the current item. Scanning ascending turns it into unbounded knapsack.
+- **Complexity:** O(nW) time, O(nW) space when keeping the table or O(W) when compressed. This is **pseudo-polynomial** in W.
+- **No general greedy:** 0/1 does not allow splitting items; always prove rather than applying fractional knapsack's density rule.
+- **Always check the specification:** "at most" capacity differs from "exact fill", one copy per item differs from unlimited types, and item IDs differ from table column indices.

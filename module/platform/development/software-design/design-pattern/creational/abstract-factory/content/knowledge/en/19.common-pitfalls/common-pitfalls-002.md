@@ -1,41 +1,41 @@
-# Client tự new sản phẩm hoặc trộn sản phẩm từ nhiều factory
+# Client Instantiating Products Directly with `new` or Mixing Products from Multiple Factories
 
-**Chương:** Lỗi thường gặp  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Common Pitfalls  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning About Abstract Factory in Design Patterns.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện hai lỗi thiết kế phổ biến khi dùng **Abstract Factory**: client tự khởi tạo sản phẩm cụ thể bằng `new` và client vô tình trộn các sản phẩm của nhiều họ.
-- Giải thích vì sao mã có thể **biên dịch và chạy được** nhưng vẫn phá vỡ tính nhất quán của họ sản phẩm.
-- Sửa thiết kế bằng cách chọn **một factory phù hợp cho một phạm vi sử dụng** và yêu cầu các sản phẩm thông qua factory đó.
-- Phân biệt nơi được phép tạo implementation cụ thể với lớp client chỉ nên biết interface.
-- Xây dựng các bước kiểm tra để phát hiện lỗi khi thêm họ giao diện hoặc thay cấu hình lúc chạy.
+- Identify two common design mistakes when using **Abstract Factory**: the client instantiating concrete products directly with `new`, and the client inadvertently mixing products from different families.
+- Explain why code can **compile and run** while still breaking product-family consistency.
+- Fix the design by selecting **one appropriate factory for a usage scope** and requesting products through that factory.
+- Distinguish where creating concrete implementations is permitted from client classes that should know only interfaces.
+- Build verification steps to catch errors when adding UI families or changing configuration at runtime.
 
-## 1. Bối cảnh: một màn hình phải dùng một họ sản phẩm nhất quán
+## 1. Context: One Screen Must Use One Consistent Product Family
 
-Giả sử ứng dụng Java có màn hình thiết lập (`PreferencesPage`) gồm nút lưu (`Button`) và ô chọn nhận thông báo (`Checkbox`). Ứng dụng hỗ trợ hai họ giao diện: `Light` và `Dark`.
+Suppose a Java application has a preferences screen (`PreferencesPage`) containing a save button (`Button`) and a notification opt-in checkbox (`Checkbox`). The application supports two UI families: `Light` and `Dark`.
 
-| Họ giao diện | Nút (`Button`) | Ô chọn (`Checkbox`) | Factory |
+| UI Family | Button (`Button`) | Checkbox (`Checkbox`) | Factory |
 | --- | --- | --- | --- |
 | Light | `LightButton` | `LightCheckbox` | `LightUiFactory` |
 | Dark | `DarkButton` | `DarkCheckbox` | `DarkUiFactory` |
 
-**Loại sản phẩm** là cột của bảng: `Button`, `Checkbox`. **Họ sản phẩm** là hàng: `Light`, `Dark`. Một factory cụ thể tạo ra một bộ sản phẩm thuộc cùng hàng. Nếu sau này có thêm `HighContrast`, ta bổ sung sản phẩm và factory tương ứng cho họ mới.
+**Product types** are the columns of the table: `Button`, `Checkbox`. **Product families** are the rows: `Light`, `Dark`. A concrete factory creates a set of products belonging to the same row. If `HighContrast` is added later, we add the corresponding products and factory for the new family.
 
-Trong thiết kế đúng, một màn hình được cấu hình theo `Dark` sẽ nhận cả `DarkButton` **và** `DarkCheckbox`. Nếu nhận `LightButton` và `DarkCheckbox` cùng lúc, các thành phần có thể khác quy tắc màu, đường viền, biểu tượng chọn, trạng thái focus và cách biểu đạt tương tác.
+In a proper design, a screen configured for `Dark` receives both `DarkButton` **and** `DarkCheckbox`. If it receives `LightButton` and `DarkCheckbox` together, components may differ in color rules, borders, check icons, focus states, and interaction styling.
 
-Abstract Factory giúp đặt việc tạo bộ sản phẩm vào một đầu mối; tuy nhiên, pattern **không tự ngăn** lập trình viên gọi trực tiếp constructor hoặc lấy sản phẩm từ nhiều factory khác họ. Hai lỗi đó cần được nhận diện và phòng tránh ở thiết kế client.
+Abstract Factory centralizes product-set creation behind a single entry point; however, the pattern **does not automatically prevent** developers from calling constructors directly or pulling products from multiple factories of different families. Those two mistakes must be recognized and prevented in client design.
 
-## 2. Lỗi thứ nhất: client tự `new` sản phẩm cụ thể
+## 2. First Pitfall: Client Instantiates Concrete Products with `new`
 
-### Đoạn mã có vấn đề
+### Problematic Code
 
-Xét mã Java sau, giả sử các interface `Button`, `Checkbox` và các lớp sản phẩm đã tồn tại:
+Consider the following Java code, assuming the `Button`, `Checkbox` interfaces and product classes already exist:
 
 ```java
-// Phản ví dụ: màn hình biết quá nhiều lớp triển khai.
+// Counterexample: the screen knows too many implementation classes.
 final class PreferencesPage {
     private final Button saveButton = new LightButton();
     private final Checkbox alertsCheckbox = new LightCheckbox();
@@ -47,18 +47,18 @@ final class PreferencesPage {
 }
 ```
 
-Điểm nguy hiểm không nằm ở từ khóa `new` nói chung, mà ở **việc client trực tiếp chọn và tạo các sản phẩm thuộc một họ cụ thể**. Khi yêu cầu thay đổi sang Dark hoặc HighContrast:
+The danger lies not in the `new` keyword in general, but in **the client directly choosing and creating products belonging to a specific family**. When requirements change to Dark or HighContrast:
 
-1. `PreferencesPage` phải sửa code để biết thêm các lớp `DarkButton`, `DarkCheckbox` hoặc viết các nhánh điều kiện theo `theme`.
-2. Nếu nhiều màn hình có cùng cách làm, logic chọn họ bị lặp trên toàn hệ thống.
-3. Một lần chỉnh sửa thiếu đồng bộ có thể khiến nút dùng Dark nhưng ô chọn vẫn dùng Light.
-4. Bài kiểm thử `PreferencesPage` phụ thuộc trực tiếp vào sản phẩm thật, khó thay bằng bản giả lập (`fake`) để kiểm thử riêng logic màn hình.
+1. `PreferencesPage` must modify its code to know about `DarkButton` and `DarkCheckbox` or introduce `theme`-based conditional branches.
+2. If multiple screens follow this approach, family-selection logic is duplicated across the system.
+3. An out-of-sync edit can cause the button to use Dark while the checkbox remains Light.
+4. Testing `PreferencesPage` depends directly on real products, making it harder to substitute fakes (`fake`) to test screen logic in isolation.
 
-Mẫu thiết kế dần mất lợi ích **đảo ngược phụ thuộc**: client sử dụng sản phẩm bị buộc chặt vào lớp triển khai cụ thể thay vì các giao diện trừu tượng.
+The design gradually loses the benefit of **dependency inversion**: the product-consuming client becomes tightly bound to concrete implementation classes instead of abstract interfaces.
 
-### Cách sửa: inject một `UiFactory`
+### Fix: Inject a `UiFactory`
 
-Để màn hình nhận abstract factory qua constructor, rồi yêu cầu factory tạo đủ sản phẩm:
+Have the screen receive an abstract factory via its constructor, and then ask the factory to create all required products:
 
 ```java
 final class PreferencesPage {
@@ -77,16 +77,16 @@ final class PreferencesPage {
 }
 ```
 
-Mã này vẫn có hành động **tạo sản phẩm**, nhưng client gọi **phương thức trừu tượng** của factory mà không gọi `new LightButton()` hoặc `new DarkCheckbox()`. Khi thay họ, ta chỉ thay instance `UiFactory` được truyền vào, không thay logic của `PreferencesPage`.
+This code still performs **product creation**, but the client invokes **abstract methods** on the factory without calling `new LightButton()` or `new DarkCheckbox()`. When swapping families, we only swap the `UiFactory` instance passed in, without changing `PreferencesPage` logic.
 
-Không nên hiểu thành quy tắc “mọi `new` đều sai”. Những câu lệnh như `new LightButton()` **đúng chỗ** trong `LightUiFactory`; `new DarkUiFactory()` **đúng chỗ** tại điểm cấu hình/lắp ráp ứng dụng (composition root). Client vẫn có thể `new` các đối tượng thuộc trách nhiệm riêng của nó, chẳng hạn giá trị nội bộ không phụ thuộc việc chọn họ sản phẩm.
+Do not interpret this as a rule that “every `new` is wrong.” Statements like `new LightButton()` are **in the right place** inside `LightUiFactory`; `new DarkUiFactory()` is **in the right place** at the application configuration/assembly point (composition root). The client can still `new` objects belonging to its own responsibilities, such as internal value objects independent of product-family selection.
 
-## 3. Lỗi thứ hai: trộn sản phẩm lấy từ nhiều factory
+## 3. Second Pitfall: Mixing Products Obtained from Multiple Factories
 
-Ngay cả khi client không trực tiếp `new LightButton()`, việc dùng factory vẫn có thể sai:
+Even when the client does not directly call `new LightButton()`, factory usage can still go wrong:
 
 ```java
-// Phản ví dụ: hai factory thuộc hai họ khác nhau.
+// Counterexample: two factories belonging to two different families.
 UiFactory lightFactory = new LightUiFactory();
 UiFactory darkFactory = new DarkUiFactory();
 
@@ -97,18 +97,18 @@ System.out.println(saveButton.render());
 System.out.println(alertsCheckbox.render(true));
 ```
 
-Ví dụ trên chỉ cần các interface trả về đúng kiểu `Button` và `Checkbox` là **được Java chấp nhận**. Trình biên dịch không biết rằng nút và ô chọn phải cùng một theme. Kết quả có thể là:
+As long as the interfaces return the expected `Button` and `Checkbox` types, the snippet above is **accepted by Java**. The compiler does not know that the button and checkbox must share the same theme. The output can be:
 
 ```text
-[Light] Button: Lưu, nền sáng
-[Dark] Checkbox: Nhận thông báo [x], nền tối
+[Light] Button: Save, light background
+[Dark] Checkbox: Receive alerts [x], dark background
 ```
 
-Đây là lỗi **nhất quán họ sản phẩm**: từng đối tượng tự hoạt động đúng nhưng toàn bộ màn hình sai quy ước giao diện. Lỗi dễ bị bỏ sót vì nó không nhất thiết gây exception; chỉ xuất hiện qua hành vi, giao diện hoặc test nghiệp vụ.
+This is a **product-family consistency** error: each object works properly on its own, but the overall screen violates UI conventions. The bug is easy to miss because it does not necessarily throw an exception; it surfaces only through behavior, UI appearance, or business tests.
 
-### Tại sao interface không bắt được lỗi này?
+### Why Doesn't the Interface Catch This Error?
 
-`UiFactory` thường khai báo:
+`UiFactory` is typically declared as:
 
 ```java
 interface UiFactory {
@@ -117,9 +117,9 @@ interface UiFactory {
 }
 ```
 
-Hai factory cụ thể đều trả về các kiểu này. Hệ kiểu Java chỉ kiểm tra **đối tượng có thỏa hợp đồng `Button`/`Checkbox` hay không**, không mặc nhiên kiểm tra hai kết quả có thuộc cùng một họ về mặt thiết kế. Nếu cần bảo đảm mạnh hơn, dự án có thể bổ sung cơ chế kiểm thử hợp đồng, cấu trúc package, hoặc biểu diễn họ bằng kiểu/generic phù hợp; song lựa chọn đó có thêm chi phí phức tạp. Với ví dụ cơ bản, cách hiệu quả nhất là **chọn đúng một factory cho màn hình** và chỉ lấy các sản phẩm trong màn hình qua factory đó.
+Both concrete factories return these types. Java's type system checks only **whether an object satisfies the `Button`/`Checkbox` contract**, not whether two results belong to the same family by design. If stronger guarantees are needed, a project can add contract tests, package structure boundaries, or model families using appropriate types/generics; however, those options add complexity. For the basic case, the most effective approach is to **pick exactly one factory for the screen** and obtain all products in that screen solely through that factory.
 
-### Cách sửa: truyền một factory duy nhất vào client
+### Fix: Pass a Single Factory into the Client
 
 ```java
 UiFactory selectedFactory = new DarkUiFactory();
@@ -128,15 +128,15 @@ PreferencesPage page = new PreferencesPage(selectedFactory);
 System.out.println(page.render());
 ```
 
-Giờ `PreferencesPage` gọi `selectedFactory.createButton()` và `selectedFactory.createCheckbox()` từ **cùng một factory**. Nếu chọn Light, cặp sản phẩm đều thuộc Light; nếu chọn Dark, cặp sản phẩm đều thuộc Dark.
+Now `PreferencesPage` calls `selectedFactory.createButton()` and `selectedFactory.createCheckbox()` from **the same factory**. If Light is chosen, both products are Light; if Dark is chosen, both products are Dark.
 
-“Một factory” ở đây nghĩa là **một họ được chọn nhất quán trong phạm vi phải đồng bộ**, chẳng hạn màn hình, request hoặc phiên người dùng. Không bắt buộc cả ứng dụng phải giữ đúng một factory toàn cục hay dùng Singleton. Hai màn hình độc lập có thể dùng hai họ khác nhau nếu đó là yêu cầu có chủ đích.
+“One factory” here means **one family consistently selected within the scope that must stay synchronized**, such as a screen, request, or user session. It does not require the entire application to keep a single global factory or use a Singleton. Two independent screens may use two different families if that is an intentional requirement.
 
-## 4. Ví dụ Java chạy được: từ cấu hình đến màn hình
+## 4. Runnable Java Example: From Configuration to Screen
 
-Ví dụ sau tập trung vào luồng đúng: điểm khởi động lựa chọn một `UiFactory`, `PreferencesPage` chỉ nhận factory qua constructor và tạo cả hai sản phẩm từ cùng nguồn. Hàm `render()` trả về chuỗi để quan sát trên console; đây là mô phỏng thành phần giao diện, không phụ thuộc thư viện UI.
+The following example focuses on the right flow: the startup point selects one `UiFactory`, and `PreferencesPage` receives only the factory via its constructor and creates both products from the same source. `render()` returns a string for console observation; this simulates UI components without depending on a UI library.
 
-Lưu toàn bộ mã vào một file **`AbstractFactoryPitfallsDemo.java`** (Java 8 trở lên).
+Save the entire code in a single file **`AbstractFactoryPitfallsDemo.java`** (Java 8 or later).
 
 ```java
 import java.util.Locale;
@@ -151,25 +151,25 @@ interface Checkbox {
     String render(boolean checked);
 }
 
-// Abstract factory: hợp đồng của mọi họ sản phẩm.
+// Abstract factory: contract for all product families.
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Các sản phẩm thuộc họ Light
+// Products belonging to the Light family
 final class LightButton implements Button {
     @Override
     public String render() {
-        return "[Light] Button: Lưu, nền sáng";
+        return "[Light] Button: Save, light background";
     }
 }
 
 final class LightCheckbox implements Checkbox {
     @Override
     public String render(boolean checked) {
-        return "[Light] Checkbox: Nhận thông báo "
-             + (checked ? "[x]" : "[ ]") + ", nền sáng";
+        return "[Light] Checkbox: Receive alerts "
+             + (checked ? "[x]" : "[ ]") + ", light background";
     }
 }
 
@@ -185,19 +185,19 @@ final class LightUiFactory implements UiFactory {
     }
 }
 
-// Các sản phẩm thuộc họ Dark
+// Products belonging to the Dark family
 final class DarkButton implements Button {
     @Override
     public String render() {
-        return "[Dark] Button: Lưu, nền tối";
+        return "[Dark] Button: Save, dark background";
     }
 }
 
 final class DarkCheckbox implements Checkbox {
     @Override
     public String render(boolean checked) {
-        return "[Dark] Checkbox: Nhận thông báo "
-             + (checked ? "[x]" : "[ ]") + ", nền tối";
+        return "[Dark] Checkbox: Receive alerts "
+             + (checked ? "[x]" : "[ ]") + ", dark background";
     }
 }
 
@@ -213,14 +213,14 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// Client không biết LightButton, DarkCheckbox hay tên theme.
+// Client does not know LightButton, DarkCheckbox, or theme names.
 final class PreferencesPage {
     private final Button saveButton;
     private final Checkbox alertsCheckbox;
 
     PreferencesPage(UiFactory factory) {
         Objects.requireNonNull(factory, "factory");
-        // Cả hai sản phẩm luôn được yêu cầu từ cùng một factory.
+        // Both products are always requested from the same factory.
         this.saveButton = Objects.requireNonNull(
             factory.createButton(), "saveButton");
         this.alertsCheckbox = Objects.requireNonNull(
@@ -233,7 +233,7 @@ final class PreferencesPage {
     }
 }
 
-// Composition root: nơi chọn triển khai theo cấu hình đầu vào.
+// Composition root: chooses the implementation based on input configuration.
 public final class AbstractFactoryPitfallsDemo {
     private static UiFactory chooseFactory(String theme) {
         String normalized = Objects.requireNonNull(theme, "theme")
@@ -246,7 +246,7 @@ public final class AbstractFactoryPitfallsDemo {
                 return new DarkUiFactory();
             default:
                 throw new IllegalArgumentException(
-                    "Theme không hỗ trợ: " + theme);
+                    "Unsupported theme: " + theme);
         }
     }
 
@@ -259,7 +259,7 @@ public final class AbstractFactoryPitfallsDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
 ```bash
 javac -encoding UTF-8 AbstractFactoryPitfallsDemo.java
@@ -267,23 +267,23 @@ java AbstractFactoryPitfallsDemo light
 java AbstractFactoryPitfallsDemo dark
 ```
 
-Chạy với `light`:
+Running with `light`:
 
 ```text
-[Light] Button: Lưu, nền sáng
-[Light] Checkbox: Nhận thông báo [x], nền sáng
+[Light] Button: Save, light background
+[Light] Checkbox: Receive alerts [x], light background
 ```
 
-Chạy với `dark`:
+Running with `dark`:
 
 ```text
-[Dark] Button: Lưu, nền tối
-[Dark] Checkbox: Nhận thông báo [x], nền tối
+[Dark] Button: Save, dark background
+[Dark] Checkbox: Receive alerts [x], dark background
 ```
 
-Truyền `blue` sẽ nhận `IllegalArgumentException` vì chưa có họ tương ứng. Việc báo lỗi rõ ràng giúp phát hiện cấu hình sai thay vì âm thầm trộn hoặc chọn một họ bất ngờ.
+Passing `blue` throws `IllegalArgumentException` because no corresponding family exists. Failing loudly helps detect misconfiguration instead of silently mixing or picking an unexpected family.
 
-**Dòng quan trọng nhất** trong client không phải nhánh `switch` mà là:
+**The most important lines** in the client are not the `switch` branch, but:
 
 ```java
 PreferencesPage(UiFactory factory) {
@@ -292,91 +292,91 @@ PreferencesPage(UiFactory factory) {
 }
 ```
 
-`PreferencesPage` không chọn theme; nó chỉ yêu cầu hai sản phẩm theo một hợp đồng. Việc chọn `LightUiFactory` hay `DarkUiFactory` diễn ra trong `chooseFactory()` tại ranh giới khởi động.
+`PreferencesPage` does not choose the theme; it simply requests two products according to a contract. Choosing `LightUiFactory` or `DarkUiFactory` takes place in `chooseFactory()` at the startup boundary.
 
-## 5. Quy tắc sở hữu trách nhiệm tạo đối tượng
+## 5. Rules for Object-Creation Ownership
 
-Một điểm hay gây hiểu nhầm: có phải khi dùng Abstract Factory, cả ứng dụng đều không được viết `new`?
+A common point of confusion: when using Abstract Factory, is the entire application forbidden from writing `new`?
 
-**Không.** Cần phân biệt **tạo đối tượng nói chung** với **client tự chọn lớp sản phẩm cụ thể**:
+**No.** We must distinguish **object creation in general** from **the client choosing concrete product classes itself**:
 
-| Vị trí trong chương trình | Ví dụ | Nhận xét |
+| Location in program | Example | Assessment |
 | --- | --- | --- |
-| Concrete factory | `new DarkButton()` trong `DarkUiFactory.createButton()` | Đúng trách nhiệm của factory. |
-| Composition root | `new DarkUiFactory()` sau khi đọc cấu hình | Đúng chỗ chọn implementation cho ứng dụng. |
-| Client của họ giao diện | `factory.createButton()` | Đúng: chỉ phụ thuộc abstraction. |
-| Client của họ giao diện | `new DarkButton()` bên trong màn hình | Dấu hiệu phụ thuộc sai chỗ, làm mất khả năng đổi họ. |
-| Client tạo dữ liệu nội bộ | `new ArrayList<>()` để lưu trạng thái không phụ thuộc theme | Không phải lỗi Abstract Factory. |
+| Concrete factory | `new DarkButton()` inside `DarkUiFactory.createButton()` | Proper responsibility of the factory. |
+| Composition root | `new DarkUiFactory()` after reading config | Proper place to pick the application implementation. |
+| Client of UI family | `factory.createButton()` | Correct: depends only on abstraction. |
+| Client of UI family | `new DarkButton()` inside the screen | Sign of misplaced coupling, losing the ability to swap families. |
+| Client creating internal data | `new ArrayList<>()` to store theme-independent state | Not an Abstract Factory pitfall. |
 
-Trong dự án thực tế, có thể để **composition root tạo sẵn sản phẩm** rồi inject `Button` và `Checkbox` vào client; cũng có thể inject `UiFactory` nếu client cần tạo sản phẩm theo thời điểm hoặc nhiều lần. Điều quan trọng là **việc chọn họ vẫn thuộc về composition root hoặc cơ chế cấu hình tập trung**, còn việc tạo các sản phẩm cùng họ đi qua một factory phù hợp.
+In real projects, the **composition root may pre-create products** and inject `Button` and `Checkbox` into the client; or it may inject `UiFactory` if the client needs to create products on demand or multiple times. What matters is that **family selection still belongs to the composition root or centralized configuration mechanism**, while creating same-family products goes through a single appropriate factory.
 
-Nếu client chỉ nhận hai sản phẩm đã tạo sẵn, nơi lắp ráp phải đảm bảo hai đối tượng lấy từ cùng họ:
+If the client receives two pre-created products, the assembly site must ensure both objects come from the same family:
 
 ```java
 UiFactory factory = chooseFactory(theme);
 Button button = factory.createButton();
 Checkbox checkbox = factory.createCheckbox();
-// Truyền cả hai vào constructor của client nhận sản phẩm.
+// Pass both into the constructor of the product-receiving client.
 ```
 
-Không nên inject hai factory độc lập chỉ để mỗi thành phần tự chọn một họ; cách đó đẩy nguy cơ phối trộn trở lại client.
+Avoid injecting two independent factories only for each component to pick its own family; that pushes the risk of mixing back onto the client.
 
-## 6. Bốn tình huống dễ tái diễn lỗi
+## 6. Four Scenarios Where the Pitfall Easily Recurs
 
-### 6.1. Thêm họ sản phẩm mới nhưng quên sửa nơi khởi tạo
+### 6.1. Adding a New Product Family While Forgetting to Update Instantiation Sites
 
-Giả sử thêm `HighContrastButton`, `HighContrastCheckbox` và `HighContrastUiFactory`. Nếu một số màn hình còn gọi `new DarkButton()`, chúng không chuyển sang họ mới dù cấu hình hệ thống đã chọn `high-contrast`.
+Suppose `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastUiFactory` are added. If some screens still call `new DarkButton()`, they will not switch to the new family even when system configuration selects `high-contrast`.
 
-**Cách phòng tránh:** tìm các nơi sử dụng concrete product trong tầng client, loại bỏ việc tự lựa chọn, và đưa lựa chọn factory vào vùng khởi tạo. Khi thêm họ mới, factory mới phải tạo đầy đủ các loại sản phẩm được khai báo trong `UiFactory`.
+**Prevention:** locate concrete product usages in the client layer, eliminate self-selection, and move factory selection into the startup area. When adding a new family, the new factory must create all product types declared in `UiFactory`.
 
-### 6.2. Trộn sản phẩm khi lắp ráp màn hình
+### 6.2. Mixing Products When Assembling a Screen
 
-Một composition root viết vội có thể tạo:
+A hastily written composition root might write:
 
 ```java
 UiFactory primary = new DarkUiFactory();
 UiFactory fallback = new LightUiFactory();
 
 Button button = primary.createButton();
-Checkbox checkbox = fallback.createCheckbox(); // Lệch họ
+Checkbox checkbox = fallback.createCheckbox(); // Family mismatch
 ```
 
-Ngay cả khi lỗi nằm trong **composition root** thay vì lớp màn hình, kết quả vẫn bị trộn. Vì vậy, tập trung mã khởi tạo **giảm nơi có thể sai** nhưng không thay thế nhu cầu kiểm tra tính nhất quán của họ sản phẩm.
+Even though the mistake sits in the **composition root** rather than the screen class, the result is still mixed. Thus, centralizing instantiation code **reduces the number of places where errors can happen**, but does not eliminate the need to verify product-family consistency.
 
-### 6.3. Đổi theme giữa vòng đời màn hình
+### 6.3. Switching Themes Mid-Lifecycle of a Screen
 
-Ví dụ, `Button` được tạo trước khi theme chuyển từ Light sang Dark nhưng `Checkbox` được tạo sau khi chuyển. Nếu mỗi lần gọi factory lại tra cứu một “theme hiện tại” có thể thay đổi, một màn hình vẫn có nguy cơ trộn họ.
+For instance, `Button` is created before the theme switches from Light to Dark, while `Checkbox` is created after the switch. If each factory call looks up a mutable “current theme,” a single screen still risks mixing families.
 
-**Cách phòng tránh:** quy định rõ thời điểm chọn theme cho phạm vi màn hình/request. Khi đổi theme lúc chạy, cập nhật hoặc tạo lại **toàn bộ nhóm thành phần liên quan** theo một chính sách nhất quán, thay vì thay lần lượt một vài sản phẩm mà không đồng bộ trạng thái.
+**Prevention:** define clearly when the theme is chosen for a screen/request scope. When switching themes at runtime, update or recreate **the entire related group of components** under a consistent policy, rather than replacing a few products piecemeal without synchronizing state.
 
-### 6.4. Dùng factory khác họ cho các phần cùng một trải nghiệm
+### 6.4. Using Different-Family Factories for Parts of the Same Experience
 
-Một màn hình có thể được chia thành nhiều panel. Nếu từng panel tự lấy factory từ một biến global hoặc tự đọc cấu hình, chúng có thể chọn khác họ trong cùng một lần render.
+A screen may be divided into multiple panels. If each panel fetches a factory from a global variable or reads configuration on its own, they might end up picking different families during the same render pass.
 
-**Cách phòng tránh:** root chọn một factory cho phạm vi cần đồng bộ, sau đó truyền cùng lựa chọn xuống các panel. Việc dùng hai họ trong cùng ứng dụng vẫn hợp lệ nếu các phạm vi độc lập và yêu cầu thiết kế cho phép.
+**Prevention:** the root selects one factory for the synchronized scope and passes that same choice down to the panels. Using two families in the same application remains valid if their scopes are independent and design requirements allow it.
 
-## 7. Kiểm tra sau khi sửa
+## 7. Verification After Fixing
 
-Có thể dùng bảng kiểm tra nhỏ sau để đảm bảo mỗi họ tạo đúng bộ sản phẩm:
+You can use the following small test matrix to ensure each family produces the right set of products:
 
-| Cấu hình đầu vào | Factory được chọn | `Button` kỳ vọng | `Checkbox` kỳ vọng |
+| Input config | Selected factory | Expected `Button` | Expected `Checkbox` |
 | --- | --- | --- | --- |
 | `light` | `LightUiFactory` | `LightButton` | `LightCheckbox` |
 | `dark` | `DarkUiFactory` | `DarkButton` | `DarkCheckbox` |
-| `high-contrast` (nếu đã hỗ trợ) | `HighContrastUiFactory` | `HighContrastButton` | `HighContrastCheckbox` |
-| Giá trị không hợp lệ | Không khởi tạo màn hình | Không có | Không có |
+| `high-contrast` (if supported) | `HighContrastUiFactory` | `HighContrastButton` | `HighContrastCheckbox` |
+| Invalid value | Screen not instantiated | None | None |
 
-Khi kiểm thử ở mức factory, có thể kiểm tra loại sản phẩm trả về (ví dụ `factory.createButton() instanceof DarkButton` và `factory.createCheckbox() instanceof DarkCheckbox` cho `DarkUiFactory`). Ở mức giao diện, cần kiểm tra **thuộc tính hiển thị và tương tác thực tế** vì đúng class vẫn có thể có màu sắc, trạng thái focus hoặc hành vi không nhất quán.
+When testing at the factory level, check the returned product types (for example, `factory.createButton() instanceof DarkButton` and `factory.createCheckbox() instanceof DarkCheckbox` for `DarkUiFactory`). At the UI level, verify **actual display properties and interactions**, because even the right class can have inconsistent colors, focus states, or behaviors.
 
-Nếu viết test cho client, truyền vào một `UiFactory` giả để xác nhận client gọi đủ `createButton()` và `createCheckbox()`, không tự tạo sản phẩm cụ thể. Các kiểm tra này tương ứng với ba loại lỗi khác nhau:
+When writing tests for the client, pass in a fake `UiFactory` to verify that the client calls both `createButton()` and `createCheckbox()` without creating concrete products itself. These checks correspond to three distinct failure modes:
 
-1. **Chọn sai họ:** root trả về factory không đúng cấu hình.
-2. **Trả về sai thành viên của họ:** concrete factory trả về một sản phẩm thuộc họ khác; Java có thể vẫn chấp nhận kiểu trả về.
-3. **Client bỏ qua factory:** màn hình tự `new` hoặc lấy sản phẩm bổ sung từ nguồn khác.
+1. **Wrong family chosen:** the root returns a factory that does not match configuration.
+2. **Wrong family member returned:** a concrete factory returns a product from another family; Java may still accept the return type.
+3. **Client bypasses the factory:** the screen calls `new` itself or fetches additional products from another source.
 
-## 8. Bài tự kiểm tra
+## 8. Self-Check Exercises
 
-**Câu 1.** Đoạn mã dưới đây có vấn đề gì?
+**Question 1.** What is wrong with the snippet below?
 
 ```java
 final class Toolbar {
@@ -384,29 +384,29 @@ final class Toolbar {
 }
 ```
 
-**Gợi ý đáp án:** `Toolbar` phụ thuộc trực tiếp vào sản phẩm `DarkButton`. Nếu toolbar phải đổi theo theme, hãy inject `Button` đã được tạo từ factory hoặc inject một `UiFactory` được chọn bên ngoài.
+**Suggested answer:** `Toolbar` depends directly on the `DarkButton` product. If the toolbar must vary by theme, inject a `Button` created from a factory or inject an externally selected `UiFactory`.
 
-**Câu 2.** Vì sao đoạn mã dưới đây có thể biên dịch mà vẫn sai?
+**Question 2.** Why does the snippet below compile while still being wrong?
 
 ```java
 Button button = new LightUiFactory().createButton();
 Checkbox checkbox = new DarkUiFactory().createCheckbox();
 ```
 
-**Gợi ý đáp án:** Mỗi biến có kiểu hợp lệ (`Button`/`Checkbox`), nhưng hai đối tượng thuộc hai họ khác nhau. Đây là ràng buộc **ngữ nghĩa** của màn hình, không được bảo đảm tự động bằng các interface cơ bản.
+**Suggested answer:** Each variable has a valid type (`Button`/`Checkbox`), but the two objects belong to two different families. This is a **semantic** constraint of the screen, not automatically enforced by the basic interfaces.
 
-**Câu 3.** Nếu hai factory đều là `LightUiFactory` nhưng khác instance, liệu luôn sai không?
+**Question 3.** If two factories are both `LightUiFactory` but are different instances, is that always wrong?
 
-**Gợi ý đáp án:** Không nhất thiết. Vấn đề là **trộn họ không tương thích**, không phải số lượng instance factory. Tuy vậy, dùng một lựa chọn factory trong phạm vi màn hình làm quan hệ phụ thuộc rõ hơn và tránh sai sót cấu hình.
+**Suggested answer:** Not necessarily. The issue is **mixing incompatible families**, not the number of factory instances. Still, using a single factory selection within the screen's scope makes dependencies clearer and prevents configuration mistakes.
 
-**Câu 4.** Khi thêm họ `HighContrast`, bạn cần sửa `PreferencesPage` trong ví dụ hoàn chỉnh không?
+**Question 4.** When adding the `HighContrast` family, do you need to modify `PreferencesPage` in the complete example?
 
-**Gợi ý đáp án:** Không. Tạo `HighContrastButton`, `HighContrastCheckbox` và `HighContrastUiFactory`; thêm lựa chọn `high-contrast` ở điểm khởi động. `PreferencesPage` tiếp tục nhận `UiFactory`.
+**Suggested answer:** No. Create `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastUiFactory`; add the `high-contrast` branch at the startup site. `PreferencesPage` continues to accept `UiFactory`.
 
-**Câu 5.** Nếu muốn chọn theme khác cho từng người dùng đồng thời, có nhất thiết đưa `UiFactory` vào biến `static` toàn cục không?
+**Question 5.** If you want to select different themes for concurrent users, do you have to put `UiFactory` in a global `static` variable?
 
-**Gợi ý đáp án:** Không. Có thể chọn factory theo request/session rồi truyền vào object graph của người dùng tương ứng. Một singleton global có thể khiến cấu hình giữa các người dùng ảnh hưởng lẫn nhau.
+**Suggested answer:** No. You can select a factory per request/session and pass it into that user's object graph. A global singleton can cause configurations across users to interfere with one another.
 
-## Kết luận
+## Conclusion
 
-Hai lỗi **client tự `new` sản phẩm cụ thể** và **trộn sản phẩm từ nhiều factory thuộc các họ khác nhau** đều phá vỡ mục đích sử dụng Abstract Factory. Lỗi đầu làm client phụ thuộc implementation và rải logic chọn họ khắp chương trình; lỗi sau khiến một nhóm thành phần không còn nhất quán dù code vẫn đúng kiểu và chạy được. Hướng thiết kế an toàn là chọn factory ở ranh giới khởi tạo, truyền một lựa chọn factory phù hợp vào phạm vi cần đồng bộ, và để các sản phẩm được tạo qua hợp đồng `UiFactory`. Cần kiểm tra cả hợp đồng kiểu dữ liệu lẫn tính nhất quán thực tế của sản phẩm trong cùng một họ.
+Both pitfalls — **the client instantiating concrete products with `new`** and **mixing products from multiple factories of different families** — defeat the purpose of Abstract Factory. The first couples the client to implementations and scatters family-selection logic across the codebase; the second leaves a component group inconsistent even though the code type-checks and runs. The safe design direction is to choose the factory at the initialization boundary, pass a single appropriate factory selection into the scope requiring consistency, and let products be created via the `UiFactory` contract. Verify both the type contract and the actual consistency of products within the same family.

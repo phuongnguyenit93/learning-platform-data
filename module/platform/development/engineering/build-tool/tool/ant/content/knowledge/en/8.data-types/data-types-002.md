@@ -1,33 +1,33 @@
-# Đối tượng tham chiếu, phạm vi id và tái sử dụng refid
+# Reference Objects, id Scope, and Reusing refid
 
-Trong Apache Ant, nhiều task cần dùng chung một cấu hình dữ liệu. Ví dụ, task javac và task java có thể cùng cần một classpath; nhiều task sao chép hoặc đóng gói có thể cùng cần một tập hợp tệp; nhiều thư mục nguồn có thể dùng chung quy tắc include và exclude. Nếu khai báo lặp lại toàn bộ cấu hình ở từng nơi, build file sẽ dài, dễ sai khác và khó bảo trì.
+In Apache Ant, many tasks need to share a common data configuration. For example, the javac task and the java task may both need the same classpath; multiple copy or packaging tasks may need the same set of files; multiple source directories may share include and exclude rules. Repeating the entire configuration in every place makes the build file long, prone to divergence, and hard to maintain.
 
-Ant cho phép đặt tên cho một số đối tượng dữ liệu bằng thuộc tính id, sau đó tham chiếu lại đối tượng đó bằng refid. Cơ chế này giúp tái sử dụng cấu hình trong cùng một Ant project, đồng thời tách phần định nghĩa dữ liệu khỏi các task sử dụng dữ liệu.
+Ant allows naming certain data objects using the id attribute, and later referencing that object using refid. This mechanism enables configuration reuse within the same Ant project while separating data definitions from the tasks that consume the data.
 
-Bài học tập trung vào ba vấn đề: đối tượng nào có thể được tham chiếu, phạm vi mà một id có hiệu lực, và cách sử dụng refid để chia sẻ hoặc kết hợp dữ liệu.
+This lesson focuses on three issues: which objects can be referenced, the scope in which an id is valid, and how to use refid to share or combine data.
 
-## 1. Phân biệt id, refid và property
+## 1. Distinguishing id, refid, and property
 
-### 1.1. id đặt tên cho đối tượng dữ liệu
+### 1.1. id names a data object
 
-Một data type hỗ trợ thuộc tính id có thể đăng ký đối tượng của nó vào bảng tham chiếu của Ant project. Ví dụ:
+A data type that supports the id attribute can register its object in the Ant project's reference table. For example:
 
     <path id="compile.classpath">
         <pathelement location="lib/api.jar" />
         <pathelement location="lib/runtime.jar" />
     </path>
 
-Trong ví dụ này:
+In this example:
 
-- path tạo một đối tượng biểu diễn đường dẫn classpath.
-- id="compile.classpath" đặt tên tham chiếu cho đối tượng đó.
-- Các phần tử pathelement xác định những mục thuộc classpath.
+- path creates an object representing a classpath.
+- id="compile.classpath" assigns a reference name to that object.
+- The pathelement elements specify the entries belonging to the classpath.
 
-Sau khi đối tượng được đăng ký, các task khác có thể sử dụng tên đó mà không cần khai báo lại từng JAR.
+Once the object is registered, other tasks can use that name without redeclaring each JAR.
 
-### 1.2. refid lấy lại đối tượng đã được định nghĩa
+### 1.2. refid retrieves a previously defined object
 
-Khi một task hoặc data type hỗ trợ tham chiếu, ta dùng refid để trỏ tới đối tượng đã đăng ký:
+When a task or data type supports references, we use refid to point to the registered object:
 
     <javac srcdir="src/main/java"
            destdir="build/classes"
@@ -35,48 +35,48 @@ Khi một task hoặc data type hỗ trợ tham chiếu, ta dùng refid để tr
         <classpath refid="compile.classpath" />
     </javac>
 
-refid="compile.classpath" cho biết classpath của task javac lấy từ đối tượng đã định nghĩa trước đó. Tên tham chiếu phải khớp chính xác với giá trị id.
+refid="compile.classpath" indicates that the classpath of the javac task is taken from the previously defined object. The reference name must match the id value exactly.
 
-### 1.3. id/refid khác property
+### 1.3. id/refid differs from property
 
-Property và reference đều giúp tránh lặp cấu hình, nhưng chúng đại diện cho những thứ khác nhau.
+Properties and references both help avoid repeating configuration, but they represent different things.
 
-| Cơ chế | Lưu trữ | Cách sử dụng | Ví dụ |
+| Mechanism | Stores | How to use | Example |
 |---|---|---|---|
-| property | Một giá trị như chuỗi, số hoặc đường dẫn đã biểu diễn thành chuỗi | Nội suy bằng ${property.name} | property name="lib.dir" |
-| id | Một đối tượng data type được đăng ký trong project | Được lấy lại bằng refid ở nơi hỗ trợ tham chiếu | path id="compile.classpath" |
-| refid | Không tạo đối tượng mới; nó chỉ ra đối tượng đã có | Gắn vào thuộc tính hoặc phần tử con hỗ trợ reference | classpath refid="compile.classpath" |
+| property | A value such as a string, number, or path represented as a string | Interpolated with ${property.name} | property name="lib.dir" |
+| id | A data type object registered in the project | Retrieved with refid where references are supported | path id="compile.classpath" |
+| refid | Does not create a new object; points to an existing object | Attached to an attribute or nested element that supports references | classpath refid="compile.classpath" |
 
-Ví dụ, lib.dir là một giá trị đường dẫn và có thể dùng trong thuộc tính dir:
+For example, lib.dir is a path value and can be used in the dir attribute:
 
     <property name="lib.dir" location="lib" />
     <fileset dir="${lib.dir}" includes="*.jar" />
 
-Trong khi đó, compile.classpath là một đối tượng path đã được xây dựng từ nhiều thành phần. Không thể thay refid bằng cú pháp nội suy property như ${compile.classpath} rồi mong Ant tự chuyển đối tượng thành classpath.
+Meanwhile, compile.classpath is a path object constructed from multiple components. You cannot replace refid with property interpolation syntax like ${compile.classpath} and expect Ant to automatically convert the object into a classpath.
 
-Một property có thể chứa chuỗi tên tham chiếu, nhưng bản thân chuỗi đó vẫn không phải đối tượng được đăng ký bằng id. Hãy dùng đúng cơ chế theo loại dữ liệu cần truyền.
+A property can hold the string name of a reference, but that string itself is still not an object registered with id. Use the right mechanism according to the kind of data being passed.
 
-## 2. Những data type thường được tái sử dụng
+## 2. Commonly reused data types
 
-Không phải mọi phần tử XML trong Ant đều là data type và không phải mọi data type đều hỗ trợ id hoặc refid. Hãy kiểm tra tài liệu của từng loại trước khi dùng. Một số kiểu dữ liệu thường gặp có khả năng tham chiếu gồm:
+Not every XML element in Ant is a data type, and not every data type supports id or refid. Check the documentation for each type before using it. Some common referenceable data types include:
 
-| Data type | Công dụng | Ví dụ sử dụng |
+| Data type | Purpose | Usage example |
 |---|---|---|
-| path | Tập hợp đường dẫn, thường dùng làm classpath hoặc source path | classpath refid="..." |
-| fileset | Tập hợp tệp được chọn theo thư mục và mẫu include/exclude | fileset refid="..." |
-| patternset | Tập hợp quy tắc chọn hoặc loại trừ đường dẫn tương đối | patternset refid="..." |
-| filterset | Tập hợp các phép thay thế token khi lọc nội dung tệp | filterset refid="..." |
-| mapper | Quy tắc ánh xạ tên đường dẫn nguồn sang tên đích | mapper refid="..." |
+| path | Collection of paths, commonly used as a classpath or source path | classpath refid="..." |
+| fileset | Collection of files selected by directory and include/exclude patterns | fileset refid="..." |
+| patternset | Collection of rules to select or exclude relative paths | patternset refid="..." |
+| filterset | Collection of token replacements when filtering file content | filterset refid="..." |
+| mapper | Rules for mapping source path names to destination names | mapper refid="..." |
 
-Các task cụ thể quyết định vị trí có thể đặt reference. Ví dụ, task javac có phần tử con classpath; task copy và zip có thể nhận fileset; task copy có thể dùng filterset hoặc mapper trong các trường hợp tương ứng.
+Specific tasks determine where references can be placed. For example, the javac task has a classpath child element; the copy and zip tasks can accept fileset; the copy task can use filterset or mapper in their respective cases.
 
-Không nên giả định rằng chỉ cần một phần tử có tên giống data type là nó có thể nhận refid. Thuộc tính này phải được phần tử hoặc task hỗ trợ.
+Do not assume that simply because an element has the same name as a data type it can accept refid. This attribute must be supported by the element or task.
 
-## 3. Tái sử dụng path cho classpath
+## 3. Reusing path for classpaths
 
-### 3.1. Định nghĩa classpath một lần
+### 3.1. Defining a classpath once
 
-Classpath thường được dùng ở nhiều bước: biên dịch mã nguồn, chạy ứng dụng, chạy công cụ hoặc thực thi test. Ta có thể gom các thư viện vào một path:
+A classpath is often used across multiple steps: compiling source code, running the application, running tools, or executing tests. We can group the libraries into a single path:
 
     <path id="application.classpath">
         <pathelement location="lib/api.jar" />
@@ -84,11 +84,11 @@ Classpath thường được dùng ở nhiều bước: biên dịch mã nguồn
         <fileset dir="lib/optional" includes="*.jar" />
     </path>
 
-Đối tượng application.classpath chứa hai JAR được chỉ định trực tiếp và tất cả JAR khớp mẫu trong lib/optional.
+The application.classpath object contains two directly specified JARs and all JARs matching the pattern in lib/optional.
 
-### 3.2. Dùng cùng classpath ở nhiều task
+### 3.2. Using the same classpath in multiple tasks
 
-Task biên dịch có thể tham chiếu path đó:
+The compilation task can reference that path:
 
     <target name="compile">
         <mkdir dir="build/classes" />
@@ -101,7 +101,7 @@ Task biên dịch có thể tham chiếu path đó:
         </javac>
     </target>
 
-Task chạy ứng dụng cũng có thể sử dụng cùng đối tượng:
+The application execution task can also use the same object:
 
     <target name="run" depends="compile">
         <java classname="com.example.Main" fork="true">
@@ -112,13 +112,13 @@ Task chạy ứng dụng cũng có thể sử dụng cùng đối tượng:
         </java>
     </target>
 
-Trong target run, classpath gồm thư mục chứa lớp đã biên dịch và các thành phần của application.classpath. Phần tử path refid được đặt bên trong một path mới để kết hợp nhiều mục.
+In the run target, the classpath consists of the compiled classes directory and the entries from application.classpath. The path refid element is placed inside a new path to combine multiple entries.
 
-Cách tổ chức này giúp khi thêm hoặc thay một thư viện dùng chung, ta chỉ cần cập nhật định nghĩa application.classpath. Các task tham chiếu nó sẽ nhận cấu hình đã cập nhật khi build được chạy.
+This organization ensures that when adding or replacing a shared library, you only need to update the application.classpath definition. Tasks referencing it will receive the updated configuration when the build runs.
 
-### 3.3. Mở rộng một path đã có
+### 3.3. Extending an existing path
 
-Đôi khi test cần tất cả thư viện của ứng dụng cộng thêm thư viện kiểm thử. Không cần sao chép lại các mục của classpath nền:
+Sometimes tests need all application libraries plus testing libraries. There is no need to copy the base classpath entries:
 
     <path id="application.classpath">
         <fileset dir="lib/application" includes="*.jar" />
@@ -130,7 +130,7 @@ Cách tổ chức này giúp khi thêm hoặc thay một thư viện dùng chung
         <pathelement location="lib/test/hamcrest.jar" />
     </path>
 
-Sau đó task biên dịch test có thể dùng:
+Then the test compilation task can use:
 
     <javac srcdir="src/test/java"
            destdir="build/test-classes"
@@ -141,24 +141,24 @@ Sau đó task biên dịch test có thể dùng:
         </classpath>
     </javac>
 
-Ở đây, test.classpath kết hợp classpath ứng dụng với các thư viện test. Việc tham chiếu một path bên trong một path khác giúp tạo cấu hình theo tầng: path nền chứa dependency chung, path chuyên biệt bổ sung phần cần riêng.
+Here, test.classpath combines the application classpath with the test libraries. Referencing one path inside another enables layered configurations: the base path contains shared dependencies, and specialized paths add what is needed separately.
 
-## 4. Tái sử dụng fileset
+## 4. Reusing fileset
 
-### 4.1. Định nghĩa tập hợp tệp bằng id
+### 4.1. Defining a file set with id
 
-Một fileset chọn tệp dựa trên thư mục gốc và các mẫu include/exclude. Ví dụ:
+A fileset selects files based on a base directory and include/exclude patterns. For example:
 
     <fileset id="documentation.files" dir="docs">
         <include name="**/*.md" />
         <exclude name="drafts/**" />
     </fileset>
 
-Đối tượng documentation.files đại diện cho các tệp Markdown trong thư mục docs, trừ nội dung nằm dưới docs/drafts.
+The documentation.files object represents Markdown files in the docs directory, excluding content under docs/drafts.
 
-### 4.2. Dùng lại trong nhiều task
+### 4.2. Reusing across multiple tasks
 
-Có thể dùng cùng tập hợp tệp cho thao tác sao chép và đóng gói:
+The same file set can be used for copying and packaging operations:
 
     <target name="copy-documentation">
         <copy todir="build/docs">
@@ -172,15 +172,15 @@ Có thể dùng cùng tập hợp tệp cho thao tác sao chép và đóng gói:
         </zip>
     </target>
 
-Cả hai task dùng cùng quy tắc chọn tệp. Nếu cần loại thêm một loại tệp khỏi tài liệu phát hành, sửa định nghĩa fileset tại một nơi thay vì tìm từng task để sửa.
+Both tasks use the same file-selection rules. If you need to exclude an additional file type from release documentation, modify the fileset definition in one place instead of hunting down each task to edit.
 
-Một fileset được định nghĩa bằng id vẫn giữ thư mục gốc và các bộ lọc của nó. Khi tham chiếu lại bằng refid, không nên giả định có thể tùy ý thay dir hoặc thêm cấu hình khác ngay trên reference. Nếu cần một tập hợp khác, hãy tạo fileset mới hoặc xây dựng một data type bao ngoài phù hợp.
+A fileset defined with id retains its base directory and filters. When referencing it with refid, do not assume you can arbitrarily change dir or add other configuration directly on the reference. If you need a different set, create a new fileset or construct an appropriate enclosing data type.
 
-## 5. Tái sử dụng patternset
+## 5. Reusing patternset
 
-Patternset lưu các mẫu chọn và loại trừ, thường được dùng bên trong fileset. Điểm hữu ích là cùng một bộ quy tắc có thể áp dụng cho nhiều thư mục gốc khác nhau.
+Patternset stores inclusion and exclusion patterns, commonly used inside a fileset. Its usefulness is that the same set of rules can be applied to multiple different base directories.
 
-Ví dụ định nghĩa:
+Definition example:
 
     <patternset id="java.source.patterns">
         <include name="**/*.java" />
@@ -188,67 +188,67 @@ Ví dụ định nghĩa:
         <exclude name="**/legacy/**" />
     </patternset>
 
-Áp dụng cho mã nguồn chính:
+Applying to main source code:
 
     <fileset dir="src/main/java">
         <patternset refid="java.source.patterns" />
     </fileset>
 
-Áp dụng cho mã nguồn test:
+Applying to test source code:
 
     <fileset dir="src/test/java">
         <patternset refid="java.source.patterns" />
     </fileset>
 
-Cả hai fileset đều chọn tệp Java và loại trừ các đường dẫn tương đối khớp quy tắc. Vì thư mục gốc khác nhau, tập hợp tệp thực tế vẫn khác nhau.
+Both filesets select Java files and exclude relative paths matching the rules. Because the base directories differ, the resulting file sets are still different.
 
-Patternset đặc biệt hữu ích khi một quy ước lọc cần được dùng nhất quán ở nhiều target, ví dụ bỏ qua thư mục sinh tự động, tệp tạm hoặc mã nguồn cũ trong nhiều thao tác đóng gói.
+Patternset is especially useful when a filtering convention must be applied consistently across multiple targets, such as ignoring auto-generated directories, temporary files, or legacy source code across multiple packaging operations.
 
-## 6. Tái sử dụng filterset và mapper
+## 6. Reusing filterset and mapper
 
-### 6.1. Filterset cho thay thế token
+### 6.1. Filterset for token replacement
 
-Khi cần thay token trong tệp văn bản trong lúc sao chép, có thể khai báo một filterset dùng chung:
+When tokens in text files need to be replaced during copying, you can declare a shared filterset:
 
     <filterset id="application.filters">
         <filter token="APP_VERSION" value="1.2.0" />
         <filter token="APP_ENV" value="staging" />
     </filterset>
 
-Sau đó dùng trong task copy:
+Then use it in the copy task:
 
     <copy todir="build/config">
         <fileset dir="config/templates" includes="*.properties" />
         <filterset refid="application.filters" />
     </copy>
 
-Nếu tệp nguồn chứa token dạng @APP_VERSION@ hoặc @APP_ENV@ theo cấu hình delimiters mặc định của filterset, Ant thay chúng bằng giá trị tương ứng khi copy. Hãy lưu ý rằng filtering có thể làm thay đổi nội dung tệp; chỉ áp dụng cho tệp văn bản có token được thiết kế rõ ràng. Không bật filtering trên ảnh, JAR, PDF hoặc tệp nhị phân.
+If source files contain tokens in the form @APP_VERSION@ or @APP_ENV@ under the default filterset delimiters configuration, Ant replaces them with the corresponding values during the copy. Note that filtering modifies file content; apply it only to text files with explicitly designed tokens. Do not enable filtering on images, JARs, PDFs, or binary files.
 
-### 6.2. Mapper cho quy tắc đổi tên
+### 6.2. Mapper for renaming rules
 
-Mapper mô tả cách chuyển tên nguồn thành tên đích. Ví dụ, mapper có thể đổi phần mở rộng:
+Mapper describes how to transform source names into destination names. For example, a mapper can change extensions:
 
     <mapper id="java-to-class"
             type="glob"
             from="*.java"
             to="*.class" />
 
-Ở vị trí hỗ trợ mapper, có thể tham chiếu nó:
+Where a mapper is supported, it can be referenced:
 
     <copy todir="build/mapped">
         <fileset dir="generated-source" includes="*.java" />
         <mapper refid="java-to-class" />
     </copy>
 
-Ví dụ chỉ minh họa cơ chế tái sử dụng mapper. Việc đổi tên tệp Java thành .class không biên dịch mã nguồn; task javac mới là công cụ biên dịch Java. Trong build thực tế, mapper thường hữu ích khi copy, move hoặc đồng bộ các tệp có quy tắc đổi tên cụ thể.
+This example only illustrates the mapper reuse mechanism. Renaming a Java file to .class does not compile source code; the javac task is the tool for compiling Java. In real builds, mappers are typically useful when copying, moving, or synchronizing files with specific renaming rules.
 
-## 7. Phạm vi của id và thời điểm đối tượng được tạo
+## 7. Scope of id and when objects are created
 
-### 7.1. id thuộc phạm vi của Ant project
+### 7.1. id belongs to the Ant project scope
 
-Một id được đăng ký trong bảng tham chiếu của Ant project. Vì vậy, các target trong cùng project có thể dùng lại đối tượng đã đăng ký, miễn là đối tượng đã được tạo trước khi target sử dụng nó được thực thi.
+An id is registered in the Ant project's reference table. Therefore, targets within the same project can reuse registered objects, provided the object has been created before the target using it executes.
 
-Ví dụ, khai báo path ở cấp project:
+For example, declaring a path at the project level:
 
     <project name="sample" default="run">
 
@@ -268,11 +268,11 @@ Ví dụ, khai báo path ở cấp project:
 
     </project>
 
-Ở đây, tool.classpath được khai báo ở cấp project nên các target trong project có thể tham chiếu nó. id không phải biến cục bộ chỉ nhìn thấy trong một target.
+Here, tool.classpath is declared at the project level so targets in the project can reference it. An id is not a local variable visible only inside a single target.
 
-### 7.2. Đối tượng được định nghĩa bên trong target
+### 7.2. Objects defined inside a target
 
-Data type cũng có thể được tạo trong một target. Khi đó, target tạo đối tượng cần được thực thi trước target sử dụng reference.
+Data types can also be created inside a target. In that case, the target that creates the object must run before the target that uses the reference.
 
     <target name="define-runtime-path">
         <path id="runtime.classpath">
@@ -287,13 +287,13 @@ Data type cũng có thể được tạo trong một target. Khi đó, target t�
         </java>
     </target>
 
-Dependency depends="define-runtime-path" bảo đảm target định nghĩa path được chạy trước target run-app. Nếu bỏ dependency và target sử dụng được gọi trước, reference có thể chưa tồn tại tại thời điểm task cần nó.
+The dependency depends="define-runtime-path" ensures the path-defining target runs before the run-app target. If you omit the dependency and the consuming target is invoked first, the reference may not yet exist when the task needs it.
 
-Vì vậy, khi đặt data type bên trong target, hãy thể hiện thứ tự tạo và sử dụng bằng dependency. Nếu dữ liệu là cấu hình chung, không phụ thuộc vào một bước xử lý cụ thể, khai báo ở cấp project thường dễ theo dõi hơn.
+Therefore, when placing a data type inside a target, express the order of creation and usage through dependencies. If the data is general configuration that does not depend on a specific processing step, declaring it at the project level is usually easier to follow.
 
-### 7.3. id phải duy nhất trong project
+### 7.3. id must be unique within a project
 
-Không dùng cùng một id để đăng ký hai đối tượng khác nhau trong cùng project. Ví dụ sau là cấu hình không hợp lệ về mặt thiết kế:
+Do not use the same id to register two different objects in the same project. The following example is invalid by design:
 
     <path id="shared.classpath">
         <pathelement location="lib/a.jar" />
@@ -303,7 +303,7 @@ Không dùng cùng một id để đăng ký hai đối tượng khác nhau tron
         <pathelement location="lib/b.jar" />
     </path>
 
-Hãy đặt tên khác nhau cho từng đối tượng:
+Give each object a distinct name:
 
     <path id="main.classpath">
         <pathelement location="lib/main.jar" />
@@ -313,15 +313,15 @@ Hãy đặt tên khác nhau cho từng đối tượng:
         <pathelement location="lib/test.jar" />
     </path>
 
-Tên ID nên mô tả vai trò và loại dữ liệu để dễ tìm nơi định nghĩa và nơi sử dụng. Các tên như main.classpath, test.classpath, source.files thường rõ ràng hơn tên chung như data1 hoặc shared.
+ID names should describe the role and data type so definitions and usages are easy to find. Names such as main.classpath, test.classpath, and source.files are usually clearer than generic names like data1 or shared.
 
-## 8. Phạm vi khi chia build thành nhiều file hoặc project
+## 8. Scope when splitting a build across multiple files or projects
 
-### 8.1. Các file được import
+### 8.1. Imported files
 
-Khi dùng import, build file được import tham gia vào cùng Ant project. Vì thế, các target và data type được khai báo trong các file import có thể phối hợp với các phần khác của project thông qua các cơ chế của Ant, trong đó có reference ID.
+When using import, the imported build file participates in the same Ant project. Consequently, targets and data types declared in imported files can work with other parts of the project through Ant's mechanisms, including reference IDs.
 
-Ví dụ, build file chính định nghĩa path:
+For example, the main build file defines a path:
 
     <path id="shared.classpath">
         <fileset dir="lib" includes="*.jar" />
@@ -329,7 +329,7 @@ Ví dụ, build file chính định nghĩa path:
 
     <import file="tasks/compile.xml" />
 
-File tasks/compile.xml có thể sử dụng reference này trong task phù hợp:
+The file tasks/compile.xml can use this reference in an appropriate task:
 
     <project name="compile-tasks">
         <target name="compile">
@@ -341,76 +341,76 @@ File tasks/compile.xml có thể sử dụng reference này trong task phù hợ
         </target>
     </project>
 
-Các file import vẫn là một phần của cùng project được nạp bởi build file chính. Do đó, cần tránh trùng ID giữa các file để không gây xung đột trong cùng bảng tham chiếu.
+Imported files remain part of the same project loaded by the main build file. Therefore, avoid duplicate IDs across files to prevent conflicts in the shared reference table.
 
-### 8.2. Build file chạy như một project Ant khác
+### 8.2. Build files run as a separate Ant project
 
-Cần phân biệt import với task ant. Khi task ant gọi một build file khác, Ant tạo hoặc chạy một project con với ngữ cảnh riêng. Không nên giả định mọi reference ID trong project cha tự động có mặt trong project con.
+Distinguish import from the ant task. When the ant task invokes another build file, Ant creates or runs a subproject with its own context. Do not assume that every reference ID in the parent project is automatically present in the child project.
 
-Task ant có cơ chế cấu hình việc kế thừa reference, nhưng việc truyền reference phải được chủ động thiết lập và đối tượng phải phù hợp với project đích. Trong nhiều trường hợp, cách đơn giản và rõ ràng hơn là khai báo lại data type cần thiết trong build file con hoặc truyền dữ liệu qua property/file cấu hình phù hợp.
+The ant task has mechanisms to configure reference inheritance, but passing references must be explicitly configured and the objects must be suitable for the target project. In many cases, a simpler and clearer approach is to redeclare the needed data types in the child build file or pass data via appropriate properties/configuration files.
 
-Điểm cần nhớ là: reference ID không phải tên toàn cục của máy. Nó thuộc một project Ant cụ thể và không tồn tại xuyên suốt các lần chạy Ant độc lập.
+The point to remember is: a reference ID is not a machine-wide global name. It belongs to a specific Ant project and does not persist across independent Ant runs.
 
-## 9. Quy tắc khi dùng refid
+## 9. Rules when using refid
 
-Khi tham chiếu đối tượng, hãy lưu ý:
+When referencing objects, keep in mind:
 
-1. ID phải được định nghĩa bằng một data type hỗ trợ thuộc tính id.
-2. Reference phải được sử dụng ở vị trí hỗ trợ loại dữ liệu tương ứng.
-3. Tên refid phải khớp chính xác với ID đã đăng ký.
-4. Đối tượng phải tồn tại trước khi task sử dụng nó được thực thi.
-5. Một ID chỉ nên đại diện cho một đối tượng trong cùng project.
-6. Không nhầm reference ID với property hoặc tên target.
-7. Khi cần kết hợp thêm dữ liệu, tạo data type mới và đặt reference cũ bên trong nó nếu loại dữ liệu hỗ trợ cách kết hợp đó.
-8. Không giả định mọi data type đều hỗ trợ id hoặc mọi task đều nhận refid; kiểm tra tài liệu Ant của phần tử cụ thể.
+1. The ID must be defined by a data type that supports the id attribute.
+2. The reference must be used in a position that supports the corresponding data type.
+3. The refid name must match the registered ID exactly.
+4. The object must exist before the task using it executes.
+5. One ID should represent only one object within the same project.
+6. Do not confuse reference IDs with properties or target names.
+7. When you need to combine additional data, create a new data type and place the old reference inside it if the data type supports that form of composition.
+8. Do not assume every data type supports id or every task accepts refid; check the Ant documentation for the specific element.
 
-Với các phần tử sử dụng trực tiếp refid, thường nên coi reference là cấu hình đã định nghĩa hoàn chỉnh. Nếu cần thay đổi thư mục, include hoặc thành phần classpath, hãy tạo đối tượng mới hoặc xây dựng đối tượng tổng hợp. Cách này tránh làm cho một reference dùng chung có hành vi khác nhau tùy nơi sử dụng.
+For elements that use refid directly, it is generally best to treat the reference as a fully defined configuration. If you need to change directories, includes, or classpath entries, create a new object or build a composite object. This avoids making a shared reference behave differently depending on where it is used.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common errors and how to handle them
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ant báo không tìm thấy reference | ID chưa được khai báo hoặc target định nghĩa đối tượng chưa chạy | Kiểm tra spelling và dependency giữa target tạo với target dùng |
-| Reference trỏ sai loại đối tượng | Dùng ID của fileset ở vị trí yêu cầu path hoặc ngược lại | Đối chiếu kiểu dữ liệu mà phần tử nhận yêu cầu |
-| Build báo trùng ID | Nhiều data type trong cùng project đăng ký cùng một ID | Đặt tên duy nhất và tìm các định nghĩa ID trùng |
-| Thay đổi một nơi nhưng nhiều task cùng thay đổi kết quả | Nhiều task đang dùng chung một reference | Kiểm tra các nơi dùng refid và tách đối tượng nếu cần cấu hình riêng |
-| Task không nhận refid | Phần tử đó không hỗ trợ reference hoặc cú pháp đặt sai cấp | Kiểm tra tài liệu task và đặt reference ở đúng phần tử con |
-| Muốn thêm phần tử nhưng reference không cho phép | Đang dùng reference như thể nó là khai báo mới | Tạo path/fileset mới và tham chiếu đối tượng cũ bên trong nếu được hỗ trợ |
-| Reference có trong file cha nhưng không có trong build con | Hai build file thuộc hai project Ant khác nhau | Khai báo lại hoặc cấu hình cơ chế kế thừa reference có chủ đích |
-| Kết quả chọn tệp khác dự kiến | Pattern tương đối được áp dụng trên thư mục gốc khác nhau | Kiểm tra dir của fileset và các include/exclude trong patternset |
+| Ant reports reference not found | ID has not been declared or the target defining the object has not run | Check spelling and dependencies between the defining target and the consuming target |
+| Reference points to the wrong object type | Using a fileset ID where a path is required, or vice versa | Check the data type required by the receiving element |
+| Build reports duplicate ID | Multiple data types in the same project register the same ID | Use unique names and locate duplicate ID definitions |
+| Changing one place changes results in multiple tasks | Multiple tasks share the same reference | Inspect all refid usages and separate objects if separate configuration is needed |
+| Task does not accept refid | That element does not support references or the syntax is at the wrong nesting level | Check the task documentation and place the reference on the right child element |
+| Wanting to add entries but the reference does not allow it | Using the reference as if it were a new declaration | Create a new path/fileset and reference the old object inside it if supported |
+| Reference exists in parent file but not in child build | The two build files belong to two different Ant projects | Redeclare or intentionally configure the reference inheritance mechanism |
+| File selection result differs from expectation | Relative patterns are applied against different base directories | Check the fileset's dir and the include/exclude rules in patternset |
 
-Khi điều tra, hãy tìm cả nơi định nghĩa ID lẫn nơi sử dụng refid. Chỉ đọc task đang lỗi có thể chưa đủ vì nguyên nhân có thể nằm ở target khác tạo đối tượng hoặc ở build file được import.
+When investigating, look at both the ID definition site and the refid usage site. Reading only the failing task may not be enough because the cause may lie in another target that creates the object or in an imported build file.
 
-Có thể dùng lệnh sau để xem các target và thông tin thực thi chi tiết hơn:
+You can use the following command to view targets and more detailed execution information:
 
     ant -verbose compile
 
-Mức verbose hỗ trợ theo dõi quá trình build, nhưng để xác định chính xác ID được tạo ở đâu, hãy tìm các khai báo id="..." và các vị trí refid="..." trong các build file liên quan.
+The verbose level helps trace the build process, but to pinpoint exactly where an ID is created, search for id="..." declarations and refid="..." locations across the relevant build files.
 
-## 11. Ví dụ tổng hợp: tái sử dụng dữ liệu trong build file
+## 11. Combined example: reusing data in a build file
 
-Ví dụ sau kết hợp property, path, patternset và fileset trong một project:
+The following example combines property, path, patternset, and fileset in one project:
 
     <project name="reference-example" default="package">
 
-        <!-- Property là giá trị cấu hình dạng chuỗi/đường dẫn. -->
+        <!-- Properties are configuration values in string/path form. -->
         <property name="lib.dir" location="lib" />
         <property name="main.src" location="src/main/java" />
         <property name="test.src" location="src/test/java" />
         <property name="build.dir" location="build" />
 
-        <!-- Path là đối tượng classpath có thể được tham chiếu. -->
+        <!-- Path is a classpath object that can be referenced. -->
         <path id="main.classpath">
             <fileset dir="${lib.dir}/main" includes="*.jar" />
         </path>
 
-        <!-- Patternset là bộ quy tắc có thể dùng cho nhiều fileset. -->
+        <!-- Patternset is a set of rules usable across multiple filesets. -->
         <patternset id="java.patterns">
             <include name="**/*.java" />
             <exclude name="**/generated/**" />
         </patternset>
 
-        <!-- Fileset nguồn dùng lại cùng quy tắc pattern. -->
+        <!-- Source fileset reuses the same pattern rules. -->
         <fileset id="main.java.files" dir="${main.src}">
             <patternset refid="java.patterns" />
         </fileset>
@@ -440,26 +440,25 @@ Ví dụ sau kết hợp property, path, patternset và fileset trong một proj
 
     </project>
 
-Trong ví dụ:
+In the example:
 
-- Property giữ các đường dẫn gốc để tránh lặp chuỗi.
-- Path main.classpath gom các JAR dùng khi biên dịch.
-- Patternset java.patterns định nghĩa quy tắc chọn mã nguồn.
-- Fileset main.java.files dùng lại patternset và có thể được nhiều task tham chiếu.
-- Các target dùng reference ở đúng vị trí mà task hỗ trợ.
+- Properties hold base paths to avoid repeating strings.
+- Path main.classpath groups JARs used during compilation.
+- Patternset java.patterns defines source selection rules.
+- Fileset main.java.files reuses the patternset and can be referenced by multiple tasks.
+- Targets use references in the exact positions supported by the tasks.
 
-Ví dụ này minh họa cách tổ chức dữ liệu; trong dự án thực tế, cần bảo đảm các thư mục và JAR được chỉ định tồn tại. Target copy-source-list sao chép tệp nguồn vào thư mục staging riêng chỉ để minh họa việc dùng lại fileset; không nên đưa mã nguồn vào artifact phát hành nếu yêu cầu sản phẩm không cho phép.
+This example illustrates how to organize data; in a real project, ensure the specified directories and JARs exist. The copy-source-list target copies source files to a separate staging directory solely to illustrate fileset reuse; source code should not be included in release artifacts unless product requirements permit it.
 
-## 12. Nguyên tắc tổ chức reference dễ bảo trì
+## 12. Principles for organizing maintainable references
 
-- Đặt ID theo vai trò cụ thể, chẳng hạn compile.classpath, test.classpath, source.files hoặc release.filters.
-- Định nghĩa dữ liệu dùng chung ở vị trí dễ tìm, thường gần đầu build file hoặc trong file cấu hình được import.
-- Chỉ chia sẻ đối tượng khi các nơi sử dụng thực sự cần cùng một cấu hình.
-- Tách reference khi hai nhóm task cần quy tắc khác nhau, dù chúng có vẻ giống nhau ban đầu.
-- Với dữ liệu được tạo bên trong target, khai báo dependency để bảo đảm target tạo chạy trước target dùng.
-- Kiểm tra ID trùng khi chia build thành nhiều file import.
-- Phân biệt rõ reference trong cùng project với dữ liệu truyền sang project con.
-- Ghi chú mục đích của reference có nhiều thành phần hoặc được nhiều target sử dụng.
+- Name IDs according to their specific role, such as compile.classpath, test.classpath, source.files, or release.filters.
+- Define shared data in an easy-to-find location, typically near the top of the build file or in an imported configuration file.
+- Share objects only when consumers genuinely need the exact same configuration.
+- Split references when two groups of tasks need different rules, even if they look similar at first.
+- For data created inside a target, declare dependencies to ensure the creating target runs before the consuming target.
+- Check for duplicate IDs when splitting a build across multiple imported files.
+- Clearly distinguish references within the same project from data passed to a child project.
+- Document the purpose of references that have many components or are used by multiple targets.
 
-Khi dùng id và refid đúng cách, build file có thể tái sử dụng cấu hình path, tập hợp tệp, bộ lọc và mapper mà không phải lặp lại từng chi tiết. Việc hiểu rõ phạm vi project và thời điểm đối tượng được tạo giúp tránh lỗi reference không tồn tại, trùng ID hoặc dùng nhầm kiểu dữ liệu.
-
+When id and refid are used properly, build files can reuse path configurations, file sets, filters, and mappers without repeating every detail. Understanding project scope and object creation timing helps avoid missing references, duplicate IDs, or using the wrong data type.

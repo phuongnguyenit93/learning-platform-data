@@ -1,56 +1,56 @@
-# Span query và Intervals query cho quan hệ vị trí từ
+# Span queries and Intervals queries for positional word relationships
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Truy vấn kết hợp** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, đôi khi chỉ tìm thấy tất cả từ khóa trong một document là chưa đủ. Người dùng có thể yêu cầu các từ xuất hiện gần nhau, theo đúng thứ tự, nằm trong phần đầu văn bản, hoặc không bị ngăn cách bởi một thuật ngữ cụ thể. Những yêu cầu này cần thông tin **vị trí token** được lưu trong chỉ mục.
+In the **Compound Queries** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, merely finding all keywords anywhere in a document is sometimes not enough. Users may require words to appear close together, in exact order, near the beginning of the text, or without a specific term intervening. These requirements rely on **token position** information stored in the index.
 
-Elasticsearch cung cấp hai nhóm truy vấn chuyên cho quan hệ vị trí:
+Elasticsearch provides two query families dedicated to positional relationships:
 
-- **Span queries** là nhóm truy vấn mức thấp, kết hợp các term/span để diễn đạt vị trí, khoảng cách và quan hệ bao chứa.
-- **Intervals query** là cách mô tả quy tắc vị trí ở mức cao hơn, có thể kết hợp các điều kiện match, thứ tự, khoảng cách, lựa chọn và bộ lọc quan hệ.
+- **Span queries** are low-level queries that combine terms/spans to express position, distance, and containment relationships.
+- **Intervals query** is a higher-level way to describe positional rules, combining match conditions, ordering, distance, alternatives, and relational filters.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Span và Intervals cần field có thông tin vị trí (*positions*).
-2. Phân biệt tìm thấy nhiều term với tìm thấy các term trong một quan hệ vị trí cụ thể.
-3. Sử dụng `span_term`, `span_near`, `span_first`, `span_not`, `span_or` và `span_multi`.
-4. Dùng `intervals.match`, `all_of`, `any_of` và các filter quan hệ để diễn đạt truy vấn dễ đọc.
-5. Phân biệt `slop` của Span Near với `max_gaps` của Intervals.
-6. Kiểm chứng vị trí token bằng `_analyze`, kiểm tra mapping và so sánh kết quả trên tập dữ liệu đối chứng.
-7. Chọn đúng công cụ cho tìm kiếm cụm từ, proximity search, thuật ngữ có thứ tự và các điều kiện ngôn ngữ trong ứng dụng Java/Spring Data Elasticsearch.
+1. Explain why Span and Intervals queries require fields with position data (*positions*).
+2. Distinguish finding multiple terms from finding terms in a specific positional relationship.
+3. Use `span_term`, `span_near`, `span_first`, `span_not`, `span_or`, and `span_multi`.
+4. Use `intervals.match`, `all_of`, `any_of`, and relational filters to express readable positional queries.
+5. Distinguish `slop` in Span Near from `max_gaps` in Intervals.
+6. Verify token positions using `_analyze`, inspect mappings, and compare results against a reference dataset.
+7. Choose the right tool for phrase search, proximity search, ordered terms, and linguistic constraints in Java/Spring Data Elasticsearch applications.
 
-Bài sử dụng REST API trong Kibana Dev Tools. Cú pháp chi tiết và những khả năng rewrite có thể khác theo phiên bản; hãy chạy ví dụ trên index lab có mapping được kiểm soát.
+This lesson uses the REST API in Kibana Dev Tools. Exact syntax and rewrite capabilities may vary by version; run examples on a lab index with controlled mappings.
 
-## 1. Tại sao vị trí từ quan trọng?
+## 1. Why do word positions matter?
 
-Giả sử người dùng tìm hai từ `quick` và `fox`. Có nhiều document chứa cả hai từ:
+Suppose a user searches for the two words `quick` and `fox`. Many documents contain both words:
 
 - `quick brown fox jumps`
 - `fox quick brown jumps`
 - `quick brown agile fox`
 - `quick brown dog and fox`
 
-Nếu chỉ dùng hai điều kiện term kết hợp bằng bool, tất cả document có cả hai term đều có thể khớp, dù các từ cách nhau xa hoặc xuất hiện ngược thứ tự.
+If you only combine two term conditions with `bool`, every document containing both terms can match, even if the words sit far apart or appear in reverse order.
 
-Nhưng yêu cầu tìm kiếm có thể cụ thể hơn:
+Search requirements can be more specific:
 
-- “quick” phải đứng trước “fox”.
-- Hai từ chỉ được cách nhau tối đa một token.
-- “quick” phải xuất hiện trong vài vị trí đầu.
-- Cụm “quick fox” phải không có từ “red” xen giữa.
-- “quick” hoặc từ đồng nghĩa “fast” phải đứng gần “fox”.
+- "quick" must precede "fox".
+- The two words can be separated by at most one token.
+- "quick" must appear within the first few positions.
+- The phrase "quick fox" must not have the word "red" in between.
+- "quick" or its synonym "fast" must appear near "fox".
 
-Những yêu cầu này không chỉ nói về **sự hiện diện của term**, mà còn về **vị trí tương đối giữa các term**.
+These requirements describe not just **term presence**, but **relative positions between terms**.
 
-### 1.1. Từ được lập chỉ mục cùng với vị trí
+### 1.1. Words are indexed along with positions
 
-Với analyzer chuẩn, chuỗi:
+With the standard analyzer, the string:
 
 ```text
 quick brown fox jumps
 ```
 
-có thể tạo token stream khái niệm:
+conceptually produces the token stream:
 
 | Token | Position |
 |---|---:|
@@ -59,15 +59,15 @@ có thể tạo token stream khái niệm:
 | `fox` | 2 |
 | `jumps` | 3 |
 
-Vị trí thường bắt đầu từ 0 trong ví dụ đơn giản. Token filter có thể làm thay đổi position increment, tạo khoảng trống vị trí hoặc nhiều nhánh token; do đó luôn kiểm tra bằng `_analyze` khi analyzer phức tạp.
+Positions typically start at 0 in simple examples. Token filters can alter position increments, introduce position gaps, or generate branching tokens; therefore, always verify with `_analyze` when using complex analyzers.
 
-Một document khác:
+Another document:
 
 ```text
 fox quick brown jumps
 ```
 
-có vị trí:
+has positions:
 
 | Token | Position |
 |---|---:|
@@ -76,20 +76,20 @@ có vị trí:
 | `brown` | 2 |
 | `jumps` | 3 |
 
-Hai document đều chứa `quick` và `fox`, nhưng quan hệ thứ tự khác nhau. Span/Intervals query có thể biểu diễn sự khác biệt đó.
+Both documents contain `quick` and `fox`, yet their ordering differs. Span/Intervals queries can capture that difference.
 
-### 1.2. Positions khác offsets
+### 1.2. Positions differ from offsets
 
-- **Position** biểu diễn vị trí logic của token trong chuỗi token, dùng cho phrase/proximity query.
-- **Offset** biểu diễn khoảng ký tự trong văn bản nguồn, hữu ích cho highlighting và một số thao tác xử lý văn bản.
+- **Position** represents the logical index of a token in the token sequence, used for phrase/proximity queries.
+- **Offset** represents character start/end positions in the source text, useful for highlighting and certain text-processing operations.
 
-Span và Intervals chủ yếu dựa trên **positions**. Chỉ bật offsets hoặc lưu term vector offsets không thay thế việc field phải có vị trí trong postings.
+Span and Intervals rely primarily on **positions**. Enabling offsets or storing term vector offsets alone does not replace having positions indexed in postings.
 
-## 2. Điều kiện mapping: field phải lưu positions
+## 2. Mapping prerequisite: the field must store positions
 
-### 2.1. Text field mặc định có positions
+### 2.1. Text fields store positions by default
 
-Với field `text` thông thường, Elasticsearch mặc định lập chỉ mục thông tin vị trí cần cho phrase/proximity query. Mapping có thể khai báo:
+For regular `text` fields, Elasticsearch indexes the position information needed for phrase/proximity queries by default. A mapping can be declared as:
 
 ```json
 {
@@ -102,22 +102,22 @@ Với field `text` thông thường, Elasticsearch mặc định lập chỉ m�
 }
 ```
 
-Field `body` có thể dùng Span và Intervals query.
+The `body` field supports Span and Intervals queries.
 
-### 2.2. `index_options` ảnh hưởng khả năng truy vấn vị trí
+### 2.2. `index_options` controls positional query capability
 
-Thuộc tính `index_options` điều khiển thông tin được lưu trong postings. Với text field, các mức thường gặp gồm:
+The `index_options` property controls what information is stored in postings. For `text` fields, common levels include:
 
-| Giá trị | Thông tin chính | Dùng Span/Intervals theo vị trí? |
+| Value | Primary information stored | Supports positional Span/Intervals? |
 |---|---|---|
-| `docs` | Chỉ document ID có term | Không có positions |
-| `freqs` | Document ID và tần suất term | Không có positions |
-| `positions` | Document ID, tần suất và vị trí term | **Có** |
-| `offsets` | Có thêm offset ký tự | Có positions và offsets |
+| `docs` | Only document IDs containing the term | No positions |
+| `freqs` | Document IDs and term frequencies | No positions |
+| `positions` | Document IDs, frequencies, and term positions | **Yes** |
+| `offsets` | Adds character offsets as well | Has both positions and offsets |
 
-Nếu mapping cố ý đặt `index_options: docs` hoặc `freqs`, query cần positions có thể báo lỗi vì field không lưu thông tin đó. Với text field thông thường, giữ mặc định `positions` trừ khi có lý do tối ưu lưu trữ được đo kiểm.
+If a mapping deliberately sets `index_options: docs` or `freqs`, queries requiring positions may fail with an error because the field lacks position data. For standard `text` fields, keep the default `positions` unless storage optimization is benchmarked and justified.
 
-Ví dụ mapping không phù hợp với Span/Intervals:
+Example mapping unsuitable for Span/Intervals:
 
 ```json
 {
@@ -130,13 +130,13 @@ Ví dụ mapping không phù hợp với Span/Intervals:
 }
 ```
 
-Không dùng field này cho proximity query. Việc đổi `index_options` của field đã được lập chỉ mục thường cần tạo index mới và reindex để xây lại postings với thông tin vị trí.
+Do not use this field for proximity queries. Changing `index_options` on an already indexed field generally requires creating a new index and reindexing to rebuild postings with position information.
 
-### 2.3. Keyword field không phải lựa chọn mặc định cho proximity
+### 2.3. Keyword fields are not a default choice for proximity
 
-Field `keyword` thường phù hợp với exact match, sort và aggregation. Nó không lưu chuỗi thành các token có vị trí như một text field phân tích; vì vậy không nên chọn `keyword` cho Span/Intervals query trên từng từ.
+A `keyword` field is typically suited for exact matching, sorting, and aggregations. It does not tokenize strings into positional tokens like an analyzed `text` field; therefore, do not choose `keyword` for word-level Span/Intervals queries.
 
-Nếu ứng dụng cần cả tìm toàn văn và exact match, dùng multi-field:
+If an application needs both full-text search and exact match, use a multi-field:
 
 ```json
 {
@@ -151,54 +151,54 @@ Nếu ứng dụng cần cả tìm toàn văn và exact match, dùng multi-field
 }
 ```
 
-Dùng `title` cho query vị trí; dùng `title.keyword` cho exact value, sort hoặc aggregation. Không chạy Span query trên subfield keyword rồi mong nó hiểu các từ trong câu.
+Use `title` for positional queries; use `title.keyword` for exact values, sorting, or aggregations. Do not run Span queries on the `keyword` subfield expecting it to understand individual words in a sentence.
 
-## 3. Hai nhóm truy vấn: Span và Intervals
+## 3. Two query families: Span and Intervals
 
 ### 3.1. Span queries
 
-Span query là nhóm truy vấn mức thấp, xây dựng từ các span clause. Mỗi span mô tả một term hoặc một vùng vị trí. Những query khác kết hợp các span đó để thể hiện quan hệ:
+Span queries are a low-level family built from span clauses. Each span represents a term or a positional range. Other queries combine these spans to express relationships:
 
-- `span_term`: một term cụ thể.
-- `span_near`: nhiều span ở gần nhau, có thể yêu cầu thứ tự.
-- `span_first`: span phải nằm ở phần đầu theo giới hạn position.
-- `span_not`: loại span có quan hệ vị trí với một span bị cấm.
-- `span_or`: một trong nhiều span có thể khớp.
-- `span_multi`: bọc một multi-term query như prefix/wildcard/regexp thành span.
-- `span_containing` và `span_within`: biểu diễn quan hệ bao chứa giữa các span.
+- `span_term`: a specific term.
+- `span_near`: multiple spans close to each other, optionally requiring order.
+- `span_first`: a span that must occur near the beginning within a position limit.
+- `span_not`: excludes spans having a positional relationship with a forbidden span.
+- `span_or`: one of multiple spans can match.
+- `span_multi`: wraps a multi-term query such as prefix/wildcard/regexp as a span.
+- `span_containing` and `span_within`: express containment relationships between spans.
 
-Span queries cho phép kiểm soát chi tiết nhưng DSL có thể dài và đòi hỏi người viết hiểu rõ term/position.
+Span queries offer fine-grained control, though the DSL can be verbose and requires understanding exact terms and positions.
 
 ### 3.2. Intervals query
 
-Intervals query mô tả các quy tắc vị trí theo cấu trúc dễ đọc hơn:
+Intervals queries describe positional rules in a more readable structure:
 
-- `match`: khớp chuỗi đã được phân tích, có thể giới hạn khoảng cách và thứ tự.
-- `all_of`: tất cả interval con phải xuất hiện theo quy tắc vị trí.
-- `any_of`: một trong các interval con có thể khớp.
-- `prefix`, `wildcard` hoặc `fuzzy`: tạo interval từ những kiểu term query được hỗ trợ.
-- `filter`: giới hạn interval bằng quan hệ như trước/sau, chứa/nằm trong hoặc chồng lấn.
+- `match`: matches an analyzed string with optional distance and ordering constraints.
+- `all_of`: all child intervals must appear following positional rules.
+- `any_of`: any one of the child intervals can match.
+- `prefix`, `wildcard`, or `fuzzy`: creates intervals from supported term-expansion rules.
+- `filter`: constrains intervals using relations such as before/after, containing/contained_by, or overlapping.
 
-Intervals phù hợp khi quy tắc có nhiều thành phần và cần đọc như một mô tả nghiệp vụ. Nó cũng hỗ trợ biểu diễn token nhiều từ và quan hệ phức tạp mà không phải tự lắp quá nhiều span clause.
+Intervals fit when rules have many components and should read like business specifications. It also handles multi-word tokens and complex relations without assembling excessive span clauses manually.
 
-### 3.3. So sánh nhanh
+### 3.3. Quick comparison
 
-| Tiêu chí | Span queries | Intervals query |
+| Criterion | Span queries | Intervals query |
 |---|---|---|
-| Mức trừu tượng | Thấp, kết hợp các span clause | Cao hơn, mô tả interval rules |
-| Term input | Thường chỉ định term đã được lập chỉ mục | `match` có thể phân tích chuỗi theo analyzer |
-| Khoảng cách | `span_near.slop` | `match.max_gaps` hoặc `all_of.max_gaps` |
-| Thứ tự | `in_order` | `ordered` |
-| Kết hợp lựa chọn | `span_or` | `any_of` |
-| Cụm nhiều từ | Lắp các span clause và kiểm soát positions | `match`/`all_of` có thể mô tả trực tiếp |
-| Quan hệ không gian | `span_not`, `span_containing`, `span_within` | `filter` với containing/contained_by/before/after/overlapping |
-| Khi phù hợp | Cần điều khiển mức term/span chi tiết | Cần DSL vị trí dễ đọc và dễ ghép quy tắc |
+| Abstraction level | Low-level, composes span clauses | Higher-level, describes interval rules |
+| Term input | Usually specifies already-indexed terms | `match` can analyze strings via an analyzer |
+| Distance | `span_near.slop` | `match.max_gaps` or `all_of.max_gaps` |
+| Order | `in_order` | `ordered` |
+| Combining alternatives | `span_or` | `any_of` |
+| Multi-word phrases | Assemble span clauses and manage positions | `match`/`all_of` can express directly |
+| Spatial/positional relations | `span_not`, `span_containing`, `span_within` | `filter` with `containing`/`contained_by`/`before`/`after`/`overlapping` |
+| When suitable | Need granular term/span-level control | Need readable positional DSL and composable rules |
 
-Hai nhóm có thể giải quyết một số bài toán giống nhau nhưng **không phải mọi cấu hình slop/max_gaps hay graph token đều tương đương tuyệt đối**. Hãy xác minh trên dataset thật, đặc biệt khi analyzer có synonym, stopword hoặc token graph.
+Both families can solve some of the same problems, yet **not every `slop`/`max_gaps` configuration or token graph behaves identically**. Verify against a real dataset, especially when analyzers involve synonyms, stopwords, or token graphs.
 
-## 4. Span Term: tìm một term ở cấp vị trí
+## 4. Span Term: matching a single term at the positional level
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ```http
 GET /articles/_search
@@ -211,13 +211,13 @@ GET /articles/_search
 }
 ```
 
-`span_term` tìm term đã được lập chỉ mục trong field. Nó là query mức term, không chạy analyzer trên chuỗi query giống `match`.
+`span_term` looks up an already-indexed term in the field. It is a term-level query and does not run the analyzer on the query string like `match` does.
 
-Nếu analyzer đã chuyển `"Quick"` thành term `"quick"`, giá trị span term cần dùng là `quick`. Nếu analyzer folding dấu hoặc stemming, phải dùng term tương ứng sau phân tích.
+If the analyzer lowercased `"Quick"` into `"quick"`, the `span_term` value must be `quick`. If the analyzer performs accent folding or stemming, you must supply the post-analysis term.
 
-### 4.2. Kiểm tra term trước khi viết span query
+### 4.2. Verify terms before writing span queries
 
-Dùng Analyze API:
+Use the Analyze API:
 
 ```http
 POST /articles/_analyze
@@ -227,15 +227,15 @@ POST /articles/_analyze
 }
 ```
 
-Quan sát `tokens[].token` và `tokens[].position`. Nếu term không như dự kiến, hãy điều chỉnh giá trị trong span query hoặc analyzer/mapping.
+Inspect `tokens[].token` and `tokens[].position`. If tokens differ from expectations, adjust the span query values or the analyzer/mapping.
 
-### 4.3. Span Term là building block
+### 4.3. Span Term is a building block
 
-`span_term` tự nó chỉ xác định một term. Nó chưa biểu diễn quan hệ giữa nhiều từ. Để diễn đạt “quick gần fox”, ta cần kết hợp hai span term bằng `span_near`.
+By itself, `span_term` only identifies a single term. It does not express relationships across multiple words. To express "quick near fox", combine two `span_term` clauses using `span_near`.
 
-## 5. Span Near: các term ở gần nhau
+## 5. Span Near: terms close to each other
 
-### 5.1. Cú pháp
+### 5.1. Syntax
 
 ```http
 GET /articles/_search
@@ -253,34 +253,34 @@ GET /articles/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `clauses`: các span cần kết hợp.
-- `slop`: khoảng cách vị trí tối đa được phép giữa các span theo semantics của Span Near.
-- `in_order: true`: các span phải xuất hiện theo đúng thứ tự khai báo.
-- `in_order: false`: không bắt buộc thứ tự, nhưng vẫn giới hạn khoảng cách theo `slop`.
+- `clauses`: spans to combine.
+- `slop`: maximum positional distance allowed between spans according to Span Near semantics.
+- `in_order: true`: spans must appear in the exact declared order.
+- `in_order: false`: order is not enforced, though distance is still constrained by `slop`.
 
-Với hai term `quick` và `fox`, `slop: 1` cho phép có một vị trí token không khớp nằm giữa chúng trong ví dụ đơn giản.
+For the two terms `quick` and `fox`, `slop: 1` allows one unmatched token position between them in simple cases.
 
-### 5.2. So sánh thứ tự
+### 5.2. Comparing order
 
-Văn bản:
+Text:
 
 ```text
 quick brown fox
 fox quick brown
 ```
 
-Với query `quick` rồi `fox`:
+With query `quick` then `fox`:
 
-- `in_order: true` khớp trường hợp quick đứng trước fox.
-- `in_order: false` cho phép cả trường hợp fox đứng trước quick nếu khoảng cách đáp ứng slop.
+- `in_order: true` matches when `quick` precedes `fox`.
+- `in_order: false` also allows `fox` before `quick` if the distance satisfies `slop`.
 
-Đây là khác biệt giữa tìm cụm theo thứ tự và tìm các thuật ngữ gần nhau bất kể thứ tự.
+This is the difference between ordered phrase proximity and unordered co-occurrence within a window.
 
-### 5.3. Khoảng cách 0 và khoảng cách 1
+### 5.3. Distance 0 and distance 1
 
-Với văn bản:
+Given text:
 
 ```text
 quick fox
@@ -288,15 +288,15 @@ quick brown fox
 quick brown agile fox
 ```
 
-- `slop: 0` yêu cầu hai span kề nhau trong ví dụ hai term.
-- `slop: 1` cho phép một vị trí không khớp giữa chúng.
-- `slop: 2` cho phép khoảng cách rộng hơn.
+- `slop: 0` requires the two spans to be adjacent in the two-term example.
+- `slop: 1` allows one unmatched position between them.
+- `slop: 2` allows a wider gap.
 
-Với nhiều span clause, slop áp dụng cho quan hệ tổng thể giữa các span; không nên cộng khoảng cách theo cách suy đoán khi có nhiều term, đảo thứ tự hoặc token graph. Hãy tạo ví dụ nhỏ và chạy query để xác minh chính xác.
+With multiple span clauses, `slop` applies to the overall positional relationship among spans; do not estimate gaps by naive addition when there are many terms, reversed orders, or token graphs. Build a small test fixture and run the query to confirm exact behavior.
 
-### 5.4. Span Near so với Match Phrase
+### 5.4. Span Near vs. Match Phrase
 
-`match_phrase` thường dễ dùng hơn khi muốn tìm một cụm từ được analyzer phân tích:
+`match_phrase` is usually simpler when searching for a phrase analyzed by an analyzer:
 
 ```http
 GET /articles/_search
@@ -312,13 +312,13 @@ GET /articles/_search
 }
 ```
 
-`span_near` phù hợp khi bạn muốn tự xác định từng span term và kết hợp chúng theo quy tắc vị trí. `match_phrase` phù hợp khi đầu vào là một chuỗi văn bản cần được phân tích theo analyzer.
+`span_near` fits when you want to specify individual span terms explicitly and compose them with positional rules. `match_phrase` fits when the input is a text string to be tokenized by an analyzer.
 
-Không mặc định hai query cho cùng kết quả trong mọi trường hợp; analyzer, synonym graph, stopword và position increment có thể tạo khác biệt.
+Do not assume the two queries yield identical results in every case; analyzers, synonym graphs, stopwords, and position increments can cause differences.
 
-## 6. Span First: giới hạn vị trí ở phần đầu
+## 6. Span First: restricting position to the start
 
-`span_first` yêu cầu span khớp nằm trước một vị trí kết thúc được chỉ định.
+`span_first` requires the matching span to end before a specified position limit.
 
 ```http
 GET /articles/_search
@@ -336,23 +336,23 @@ GET /articles/_search
 }
 ```
 
-Ví dụ này tìm span `quick` trong vùng đầu field, trước giới hạn position `3` theo quy tắc của Span First.
+This example finds the span `quick` at the beginning of the field, before position limit `3` per Span First rules.
 
-Ứng dụng có thể dùng ý tưởng này khi cần:
+Applications can use this idea when:
 
-- Từ khóa phải xuất hiện sớm trong tiêu đề hoặc phần mở đầu.
-- Một thuật ngữ phải xuất hiện trong phần đầu của trường văn bản.
-- Giới hạn một span query vào đoạn đầu được mô hình hóa theo token positions.
+- A keyword must appear early in a title or introduction.
+- A term must appear in the opening section of a text field.
+- A span query must be confined to an opening segment modeled by token positions.
 
-**Giới hạn là position, không phải số ký tự.** `end: 3` không có nghĩa ba ký tự đầu hoặc ba từ hiển thị sau khi loại mọi dấu câu. Analyzer quyết định token và position thực tế.
+**The limit is a token position, not a character count.** `end: 3` does not mean the first three characters or the first three visible words after punctuation stripping. The analyzer determines actual tokens and positions.
 
-Nếu cần kiểm soát vị trí theo cấu trúc đoạn/field riêng biệt, cân nhắc tách nội dung thành field riêng (ví dụ `title`, `summary`, `body`) thay vì dựa vào một ngưỡng position khó bảo trì.
+If positional control corresponds to structural sections, consider splitting content into separate fields (e.g., `title`, `summary`, `body`) rather than relying on a fragile position threshold.
 
-## 7. Span Not: loại span theo quan hệ vị trí
+## 7. Span Not: excluding spans by positional relationship
 
-`span_not` kết hợp một span được phép (`include`) và một span loại trừ (`exclude`). Nó bỏ những include span có quan hệ chồng lấn hoặc nằm trong vùng trước/sau được cấu hình quanh exclude span theo `pre` và `post`.
+`span_not` combines an allowed span (`include`) and an exclusion span (`exclude`). It drops `include` spans that overlap with or fall within the configured `pre`/`post` window around an `exclude` span.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -381,15 +381,15 @@ GET /articles/_search
 }
 ```
 
-Ý tưởng: tìm span quick–fox gần nhau theo thứ tự, đồng thời loại những span có term red chồng lấn với vùng được xét. Trong dữ liệu `quick red fox`, term red nằm giữa hai term nên span tương ứng bị loại.
+Idea: find ordered `quick`–`fox` spans close together, while excluding spans where the term `red` overlaps the evaluated range. In `quick red fox`, `red` sits between the two terms, so that span is excluded.
 
-`pre` và `post` mở rộng vùng loại trừ theo số vị trí trước/sau. Ví dụ, tăng `post` cho phép loại include span có exclude term xuất hiện ở vùng phía sau theo khoảng được chỉ định. Hãy thử từng giá trị nhỏ với dữ liệu có position rõ ràng; đừng suy luận chỉ từ thứ tự từ trong câu.
+`pre` and `post` expand the exclusion zone by a number of positions before/after the exclude span. For instance, increasing `post` excludes `include` spans where the `exclude` term appears within that trailing range. Test small values against fixtures with known positions; do not guess solely from surface word order.
 
-**Phân biệt với `bool.must_not`:** bool must_not loại document nếu query con khớp ở cấp document; span_not loại span theo quan hệ vị trí bên trong field. Hai cơ chế giải quyết phạm vi khác nhau.
+**Distinction from `bool.must_not`:** `bool.must_not` excludes an entire document if the sub-query matches anywhere in the document; `span_not` excludes spans by positional overlap inside the field. The two mechanisms operate at different scopes.
 
-## 8. Span Or: một trong nhiều span có thể khớp
+## 8. Span Or: any one of multiple spans can match
 
-`span_or` kết hợp nhiều span clause theo logic OR:
+`span_or` combines multiple span clauses with OR logic:
 
 ```http
 GET /articles/_search
@@ -405,15 +405,15 @@ GET /articles/_search
 }
 ```
 
-Query này tìm document có span `quick` hoặc `fast`. Nó có thể hữu ích khi cần kết hợp những term đã biết và vẫn muốn dùng chúng như span clause cho một query vị trí lớn hơn.
+This query finds documents containing either `quick` or `fast`. It is useful when combining known terms that need to participate as a span clause inside a larger positional query.
 
-Nếu mục tiêu chỉ là tìm một trong nhiều term và không cần quan hệ vị trí, `terms` hoặc `bool.should` có thể đơn giản hơn. Chỉ dùng `span_or` khi kết quả cần tham gia tiếp vào cấu trúc Span query.
+If the goal is simply matching one of multiple terms without positional constraints, `terms` or `bool.should` can be simpler. Use `span_or` when the result must feed further into a Span query structure.
 
-## 9. Span Multi: đưa prefix/wildcard vào Span query
+## 9. Span Multi: bringing prefix/wildcard into Span queries
 
-`span_multi` bọc một multi-term query để dùng kết quả của nó như một span.
+`span_multi` wraps a multi-term query so its matches can act as a span.
 
-Ví dụ prefix:
+Prefix example:
 
 ```http
 GET /articles/_search
@@ -430,9 +430,9 @@ GET /articles/_search
 }
 ```
 
-Query có thể khớp term bắt đầu bằng `qui`, chẳng hạn `quick`. Sau khi được bọc, span đó có thể tham gia `span_near` hoặc những span query khác.
+The query can match terms starting with `qui`, such as `quick`. Once wrapped, that span can participate in `span_near` or other span queries.
 
-Ví dụ kết hợp prefix với fox:
+Example combining prefix with `fox`:
 
 ```http
 GET /articles/_search
@@ -462,16 +462,16 @@ GET /articles/_search
 }
 ```
 
-Một số multi-term query có thể mở rộng thành rất nhiều term. Prefix/wildcard rộng có thể làm query nặng; tránh prefix quá ngắn và đo hiệu năng. Khả năng rewrite của từng multi-term query có thể bị giới hạn bởi loại query và phiên bản.
+Some multi-term queries can expand into a huge number of terms. Broad prefixes/wildcards make queries heavy; avoid very short prefixes and benchmark performance. Rewrite behavior for individual multi-term queries may be constrained by query type and version.
 
-## 10. Quan hệ bao chứa: Span Containing và Span Within
+## 10. Containment relations: Span Containing and Span Within
 
-Ngoài proximity, Span query còn có thể diễn đạt quan hệ một span nằm trong span khác.
+Beyond proximity, Span queries can express one span lying inside another span.
 
-- `span_containing` tìm span lớn chứa một span nhỏ.
-- `span_within` tìm span nhỏ nằm trong một span lớn.
+- `span_containing` finds a larger span that contains a smaller span.
+- `span_within` finds a smaller span contained inside a larger span.
 
-Cấu trúc khái niệm:
+Conceptual structure:
 
 ```json
 {
@@ -495,15 +495,15 @@ Cấu trúc khái niệm:
 }
 ```
 
-Ý nghĩa: tìm một span lớn quick–fox có chứa span term brown. Query này hữu ích khi cần xác nhận một thuật ngữ xuất hiện bên trong một vùng vị trí được xác định bởi các term khác.
+Meaning: find a large `quick`–`fox` span containing the span term `brown`. This query is helpful when confirming a term occurs within a positional window bounded by other terms.
 
-Tên `big` và `little` là vai trò của hai span trong quan hệ, không phải field name. Khi xây query phức tạp, hãy vẽ span positions của một câu mẫu trước khi viết DSL.
+The keys `big` and `little` denote the roles of the two spans in the relation, not field names. When building complex queries, sketch the span positions of a sample sentence before writing the DSL.
 
-## 11. Intervals Query: mô tả quan hệ vị trí ở mức cao hơn
+## 11. Intervals Query: higher-level positional rule descriptions
 
 ### 11.1. Match rule
 
-Intervals `match` nhận chuỗi query và có thể đặt giới hạn khoảng cách, thứ tự:
+Intervals `match` takes a query string and can specify distance and ordering limits:
 
 ```http
 GET /articles/_search
@@ -522,18 +522,18 @@ GET /articles/_search
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `body` là field cần tìm.
-- `query` là chuỗi được phân tích theo analyzer phù hợp của field, trừ khi chỉ định analyzer khác.
-- `max_gaps` giới hạn số vị trí không khớp được phép giữa các term trong interval.
-- `ordered: true` yêu cầu các term xuất hiện theo thứ tự truy vấn.
+- `body` is the target field.
+- `query` is the string analyzed by the field's appropriate analyzer unless another analyzer is specified.
+- `max_gaps` limits how many unmatched positions are allowed between terms in the interval.
+- `ordered: true` requires terms to appear in query order.
 
-Với dữ liệu đơn giản trong bài, query tìm quick đứng trước fox và cho phép tối đa một token ở giữa. `max_gaps: 0` dùng khi muốn các term liền nhau theo vị trí.
+With simple data in this lesson, the query finds `quick` before `fox` allowing at most one token in between. `max_gaps: 0` is used when terms must be adjacent in position.
 
-### 11.2. Chỉ định analyzer
+### 11.2. Specifying an analyzer
 
-Có thể chỉ định analyzer trong match rule khi cần phân tích query khác với analyzer mặc định của field:
+You can specify an analyzer in the `match` rule when the query needs analysis different from the field's default search analyzer:
 
 ```json
 {
@@ -550,11 +550,11 @@ Có thể chỉ định analyzer trong match rule khi cần phân tích query kh
 }
 ```
 
-Analyzer phải tồn tại và tương thích với cách term đã được lập chỉ mục. Nếu query analyzer tạo term khác với index analyzer, truy vấn có thể không khớp dù chuỗi nhìn giống nhau.
+The analyzer must exist and be compatible with how terms were indexed. If the query analyzer emits tokens differing from the index analyzer, the query may fail to match even when text looks identical.
 
-### 11.3. All Of: mọi interval con đều phải xuất hiện
+### 11.3. All Of: every child interval must appear
 
-`all_of` yêu cầu tất cả interval con khớp và cho phép điều khiển khoảng cách/thứ tự:
+`all_of` requires all child intervals to match and lets you control gaps and ordering:
 
 ```http
 GET /articles/_search
@@ -576,13 +576,13 @@ GET /articles/_search
 }
 ```
 
-Nó diễn đạt “quick và fox đều phải xuất hiện, quick trước fox, cách nhau tối đa một vị trí không khớp” trong ví dụ hai term đơn giản.
+It expresses "both `quick` and `fox` must appear, `quick` before `fox`, separated by at most one unmatched position" in this simple two-term example.
 
-Khác biệt với bool filter: bool yêu cầu document có cả hai term nhưng không giữ quan hệ vị trí; `all_of` xét chúng như interval và áp dụng quy tắc thứ tự/khoảng cách.
+Difference from a bool filter: `bool` requires a document to have both terms without preserving positional relationships; `all_of` treats them as intervals and enforces order/gap rules.
 
-### 11.4. Any Of: một trong các interval con
+### 11.4. Any Of: one of the child intervals
 
-`any_of` cho phép một trong các quy tắc con khớp:
+`any_of` allows any one of its child rules to match:
 
 ```http
 GET /articles/_search
@@ -602,13 +602,13 @@ GET /articles/_search
 }
 ```
 
-Query tìm quick gần fox hoặc fast gần fox theo thứ tự. Cách này hữu ích khi muốn biểu diễn biến thể từ ngữ trong một cấu trúc vị trí duy nhất.
+The query finds `quick` near `fox` or `fast` near `fox` in order. This is useful for expressing wording variants inside a single positional query structure.
 
-Nếu danh sách biến thể lớn hoặc mang nghĩa đồng nghĩa, có thể cân nhắc synonym analyzer phù hợp. Nhưng khi thứ tự và khoảng cách là yêu cầu cốt lõi, hãy kiểm thử token graph và Intervals query thực tế.
+If the list of variants is large or represents synonyms, consider an appropriate synonym analyzer. However, when ordering and distance are core requirements, test token graphs and real Intervals queries carefully.
 
-### 11.5. Filter theo quan hệ interval
+### 11.5. Filtering by interval relationships
 
-Intervals query có thể lọc một interval theo quan hệ với interval khác. Ví dụ tìm interval `fox` chỉ khi nó nằm bên trong một interval lớn khớp `quick brown fox jumps`:
+Intervals queries can filter an interval based on its relation to another interval. For example, match interval `fox` only when it sits inside a larger interval matching `quick brown fox jumps`:
 
 ```http
 GET /articles/_search
@@ -634,23 +634,23 @@ GET /articles/_search
 }
 ```
 
-Một số quan hệ filter có thể dùng gồm:
+Supported filter relations include:
 
-| Quan hệ | Ý nghĩa khái niệm |
+| Relation | Conceptual meaning |
 |---|---|
-| `before` | Interval được lọc nằm trước interval tham chiếu |
-| `after` | Interval được lọc nằm sau interval tham chiếu |
-| `containing` | Interval được lọc chứa interval tham chiếu |
-| `contained_by` | Interval được lọc nằm trong interval tham chiếu |
-| `overlapping` | Hai interval có vùng vị trí giao nhau |
-| `not_overlapping` | Hai interval không giao nhau |
-| `not_containing` / `not_contained_by` | Quan hệ phủ định tương ứng |
+| `before` | Filtered interval occurs before reference interval |
+| `after` | Filtered interval occurs after reference interval |
+| `containing` | Filtered interval contains reference interval |
+| `contained_by` | Filtered interval is contained within reference interval |
+| `overlapping` | The two intervals share overlapping positions |
+| `not_overlapping` | The two intervals do not overlap |
+| `not_containing` / `not_contained_by` | Corresponding negated relations |
 
-Các quan hệ phải đặt trong cấu trúc `filter` theo đúng cú pháp Intervals của phiên bản. Khi dùng filter phức tạp, kiểm tra request bằng Validate API và chạy trên câu mẫu có positions được biết rõ.
+Relations must be placed inside a `filter` structure matching your version's Intervals syntax. When using complex filters, check requests with the Validate API and run against sample sentences with known positions.
 
-### 11.6. Prefix, wildcard và fuzzy interval
+### 11.6. Prefix, wildcard, and fuzzy intervals
 
-Intervals hỗ trợ một số rule để tạo interval từ biến thể term, ví dụ prefix:
+Intervals supports rules to generate intervals from term variations, such as `prefix`:
 
 ```json
 {
@@ -664,7 +664,7 @@ Intervals hỗ trợ một số rule để tạo interval từ biến thể term
 }
 ```
 
-Hoặc wildcard:
+Or `wildcard`:
 
 ```json
 {
@@ -678,34 +678,34 @@ Hoặc wildcard:
 }
 ```
 
-Các rule này mở rộng khả năng khớp term nhưng cũng có thể tăng số term phải xét. Với pattern rộng như `*ing` hoặc prefix rất ngắn, cần giới hạn và benchmark. Không nhầm wildcard interval với tìm chuỗi con trong toàn bộ văn bản nguồn.
+These rules broaden term matching at the expense of evaluating more terms. For broad patterns like `*ing` or very short prefixes, constrain inputs and benchmark. Do not confuse wildcard intervals with substring searches across raw source text.
 
-## 12. So sánh `slop` và `max_gaps`
+## 12. Comparing `slop` and `max_gaps`
 
-Hai tham số đều điều khiển khoảng cách nhưng thuộc hai mô hình truy vấn khác nhau:
+Both parameters govern distance, yet they belong to two different query models:
 
-| Nội dung | Span Near | Intervals Match/All Of |
+| Aspect | Span Near | Intervals Match/All Of |
 |---|---|---|
-| Tham số | `slop` | `max_gaps` |
-| Thứ tự | `in_order` | `ordered` |
-| Đầu vào | Các span clause | Interval rules, có thể phân tích query text |
-| Mô tả | Khoảng cách tối đa giữa các span theo semantics Span Near | Số vị trí không khớp được phép giữa các interval |
-| Dùng nhiều term | Lắp span clause theo ý muốn | Dùng match/all_of để mô tả chuỗi hoặc nhóm interval |
-| Cách kiểm chứng | Span query với positions đã biết | Intervals query với cùng fixture và expected IDs |
+| Parameter | `slop` | `max_gaps` |
+| Order | `in_order` | `ordered` |
+| Input | Span clauses | Interval rules; can analyze query text |
+| Description | Maximum positional distance across spans per Span Near semantics | Maximum unmatched positions allowed between intervals |
+| Multiple terms | Assemble span clauses as needed | Use `match`/`all_of` to describe sequences or groups |
+| Verification | Span query on known positions | Intervals query with same fixture and expected IDs |
 
-Với hai term đơn giản và analyzer không tạo token graph, có thể xây hai truy vấn có mục tiêu gần nhau. Nhưng không nên khẳng định `slop: 1` luôn tương đương `max_gaps: 1` cho mọi trường hợp phức tạp.
+For two simple terms with an analyzer that does not emit token graphs, you can construct two queries targeting similar goals. However, do not claim `slop: 1` is always identical to `max_gaps: 1` in all complex situations.
 
-Đặc biệt, khi có nhiều clause, đảo thứ tự, stopword, synonym nhiều token hoặc position increment, semantics của hai nhóm query có thể khác. Hãy dùng tập test để quyết định cấu hình đúng.
+In particular, with multiple clauses, reversed order, stopwords, multi-token synonyms, or position increments, the semantics of the two query families can diverge. Use test suites to verify the right configuration.
 
-## 13. Thực hành: xây dựng dataset để kiểm thử quan hệ vị trí
+## 13. Hands-on lab: building a dataset to test positional relationships
 
-Bài lab dùng Kibana Dev Tools Console. Index riêng: `es-lab-positional-007`. Kiểm tra trước khi tạo:
+This lab uses the Kibana Dev Tools Console. Dedicated index: `es-lab-positional-007`. Check before creating:
 
 ```http
 HEAD /es-lab-positional-007
 ```
 
-Nếu index đã tồn tại, chọn tên khác chưa dùng và thay nhất quán trong các request. Không xóa dữ liệu ngoài lab.
+If the index exists, pick another unused name and update it consistently across all requests. Do not delete external data.
 
 ### 13.1. Mapping
 
@@ -734,9 +734,9 @@ PUT /es-lab-positional-007
 }
 ```
 
-Field `body` dùng analyzer standard và mặc định lưu positions. `body_no_positions` cố ý tắt positions để minh họa field không phù hợp với Span/Intervals.
+The `body` field uses the `standard` analyzer and stores positions by default. `body_no_positions` deliberately disables positions to demonstrate a field unsuitable for Span/Intervals.
 
-### 13.2. Nạp chín document đối chứng
+### 13.2. Ingest nine reference documents
 
 ```http
 POST /es-lab-positional-007/_bulk
@@ -761,18 +761,18 @@ POST /es-lab-positional-007/_bulk
 
 ```
 
-Bulk API dùng NDJSON: mỗi action đi cùng một dòng document và payload kết thúc bằng newline. Kiểm tra `errors: false` và từng item trong `items`; HTTP 200 không bảo đảm tất cả chín thao tác thành công.
+The Bulk API uses NDJSON: each action line pairs with a document line, and the payload ends with a newline. Check `errors: false` and each item in `items`; HTTP 200 does not guarantee all nine operations succeeded.
 
-Refresh để Search nhìn thấy fixture:
+Refresh so Search sees the fixtures:
 
 ```http
 POST /es-lab-positional-007/_refresh
 GET /es-lab-positional-007/_count
 ```
 
-Kỳ vọng `count: 9`. Nếu số lượng khác, xử lý lỗi ingest trước khi so sánh kết quả.
+Expect `count: 9`. If the count differs, resolve ingest errors before comparing results.
 
-### 13.3. Kiểm tra vị trí bằng Analyze API
+### 13.3. Inspect positions with the Analyze API
 
 ```http
 POST /es-lab-positional-007/_analyze
@@ -782,7 +782,7 @@ POST /es-lab-positional-007/_analyze
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 | Token | Position |
 |---|---:|
@@ -791,7 +791,7 @@ Kết quả dự kiến:
 | `fox` | 2 |
 | `jumps` | 3 |
 
-Kiểm tra câu đảo thứ tự:
+Check the reversed sentence:
 
 ```http
 POST /es-lab-positional-007/_analyze
@@ -801,9 +801,9 @@ POST /es-lab-positional-007/_analyze
 }
 ```
 
-`fox` ở position 0, `quick` ở position 1. Đây là fixture để xác minh `in_order` và `ordered`.
+`fox` is at position 0, `quick` at position 1. This fixture verifies `in_order` and `ordered`.
 
-### 13.4. T01 — Span Near: quick trước fox, tối đa một gap
+### 13.4. T01 — Span Near: quick before fox, at most one gap
 
 ```http
 POST /es-lab-positional-007/_search
@@ -828,19 +828,19 @@ POST /es-lab-positional-007/_search
 
 Expected IDs: **`d01`, `d02`, `d05`, `d07`, `d09`**.
 
-Giải thích:
+Explanation:
 
-- `d01`: quick 0, fox 2, một token ở giữa.
-- `d02`: quick 0, fox 2, một token ở giữa.
-- `d05`: quick 1, fox 3, một token ở giữa.
-- `d07`: quick 0, fox 2, một token ở giữa.
-- `d09`: quick 0, fox 1, hai term liền nhau.
-- `d03` bị loại vì fox đứng trước quick.
-- `d04` bị loại vì có hai token giữa quick và fox.
-- `d06` bị loại vì hai term cách xa hơn giới hạn.
-- `d08` không có quick.
+- `d01`: `quick` 0, `fox` 2, one token between them.
+- `d02`: `quick` 0, `fox` 2, one token between them.
+- `d05`: `quick` 1, `fox` 3, one token between them.
+- `d07`: `quick` 0, `fox` 2, one token between them.
+- `d09`: `quick` 0, `fox` 1, adjacent terms.
+- `d03` is excluded because `fox` precedes `quick`.
+- `d04` is excluded because two tokens sit between `quick` and `fox`.
+- `d06` is excluded because the two terms are farther apart than the limit.
+- `d08` does not contain `quick`.
 
-### 13.5. T02 — Span Near không yêu cầu thứ tự
+### 13.5. T02 — Span Near without ordering requirement
 
 ```http
 POST /es-lab-positional-007/_search
@@ -863,9 +863,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Expected IDs: **`d01`, `d02`, `d03`, `d05`, `d07`, `d09`**. So với T01, `d03` được thêm vì hai term ở gần nhau nhưng xuất hiện ngược thứ tự.
+Expected IDs: **`d01`, `d02`, `d03`, `d05`, `d07`, `d09`**. Compared to T01, `d03` is added because the two terms are close together even though they appear in reversed order.
 
-### 13.6. T03 — Span Near với slop 0
+### 13.6. T03 — Span Near with slop 0
 
 ```http
 POST /es-lab-positional-007/_search
@@ -888,9 +888,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Expected IDs: **`d09`** — chỉ document có hai term liền nhau theo đúng thứ tự trong fixture.
+Expected IDs: **`d09`** — the only document in the fixture with the two terms adjacent in exact order.
 
-### 13.7. T04 — Intervals Match tương đương mục tiêu T01
+### 13.7. T04 — Intervals Match matching T01's goal
 
 ```http
 POST /es-lab-positional-007/_search
@@ -914,9 +914,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Expected IDs trong fixture đơn giản: **`d01`, `d02`, `d05`, `d07`, `d09`**. Đây là bài kiểm tra so sánh mục tiêu vị trí tương tự T01; nếu phiên bản/analyzer cho kết quả khác, xem token positions và semantics interval thực tế trước khi kết luận.
+Expected IDs in this simple fixture: **`d01`, `d02`, `d05`, `d07`, `d09`**. This tests an equivalent positional goal to T01; if another version/analyzer produces different results, inspect actual token positions and interval semantics before drawing conclusions.
 
-### 13.8. T05 — Intervals Match không yêu cầu thứ tự
+### 13.8. T05 — Intervals Match without ordering requirement
 
 ```http
 POST /es-lab-positional-007/_search
@@ -940,9 +940,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Expected IDs trong fixture đơn giản: **`d01`, `d02`, `d03`, `d05`, `d07`, `d09`**. `d03` được thêm vì query cho phép đảo thứ tự.
+Expected IDs in this simple fixture: **`d01`, `d02`, `d03`, `d05`, `d07`, `d09`**. `d03` is included because the query allows reversed order.
 
-### 13.9. T06 — Intervals Any Of: quick hoặc fast gần fox
+### 13.9. T06 — Intervals Any Of: quick or fast near fox
 
 ```http
 POST /es-lab-positional-007/_search
@@ -979,9 +979,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Expected IDs: **`d01`, `d02`, `d05`, `d07`, `d08`, `d09`**. `d08` được thêm nhờ nhánh `fast fox`; các document chỉ có một trong hai term hoặc có khoảng cách/thứ tự không phù hợp không được trả về.
+Expected IDs: **`d01`, `d02`, `d05`, `d07`, `d08`, `d09`**. `d08` is added via the `fast fox` branch; documents having only one of the two terms or violating gap/order rules are not returned.
 
-### 13.10. T07 — Span Or: quick hoặc fast
+### 13.10. T07 — Span Or: quick or fast
 
 ```http
 POST /es-lab-positional-007/_search
@@ -1002,9 +1002,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Expected IDs: **`d01` đến `d09`** — mọi document đều có quick hoặc fast. Khác với T06, query này không yêu cầu term còn lại `fox` phải ở gần; nó chỉ kiểm tra một trong hai span term xuất hiện.
+Expected IDs: **`d01` through `d09`** — every document has either `quick` or `fast`. Unlike T06, this query does not require `fox` to be nearby; it only checks whether one of the two span terms appears.
 
-### 13.11. T08 — Span First: term ở phần đầu
+### 13.11. T08 — Span First: term near the beginning
 
 ```http
 POST /es-lab-positional-007/_search
@@ -1027,9 +1027,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Query này giới hạn span `quick` vào vùng position đầu theo `end: 2`. Khi kiểm tra, đối chiếu vị trí `quick` trong từng document bằng Analyze API. Không diễn giải `end` thành số ký tự; nếu ranh giới position là một phần quan trọng của ứng dụng, hãy giữ ca kiểm thử riêng cho position 0, 1 và đúng ranh giới end.
+This query restricts the span `quick` to the opening positions based on `end: 2`. When checking, cross-reference the position of `quick` in each document using the Analyze API. Do not interpret `end` as character count; if position boundaries are critical in an application, keep explicit tests for position 0, position 1, and right on the `end` boundary.
 
-### 13.12. T09 — Span Not: loại cụm có term red xen giữa
+### 13.12. T09 — Span Not: excluding spans with intervening term red
 
 ```http
 POST /es-lab-positional-007/_search
@@ -1063,11 +1063,11 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Ý nghĩa: tìm span quick–fox theo thứ tự trong khoảng cách cho phép, rồi loại span bị chồng lấn với term red. Trong fixture, `d02` có red nằm giữa quick và fox nên là trường hợp cần bị loại. Các document còn lại được xét theo điều kiện include và khoảng cách.
+Meaning: find ordered `quick`–`fox` spans within the allowed distance, then drop spans overlapping with the term `red`. In the fixture, `d02` has `red` between `quick` and `fox`, so it must be excluded. Remaining documents are evaluated by the `include` condition and distance.
 
-Đối với `span_not` phức tạp, hãy xác minh output của phiên bản cluster với một fixture tối thiểu có/không có term loại trừ; không suy rộng từ một câu duy nhất sang mọi tổ hợp position.
+For complex `span_not` queries, verify your cluster version's output with minimal fixtures containing and omitting the excluded term; do not extrapolate from a single sentence to all position combinations.
 
-### 13.13. T10 — Span Multi với prefix
+### 13.13. T10 — Span Multi with prefix
 
 ```http
 POST /es-lab-positional-007/_search
@@ -1102,9 +1102,9 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Query này dùng prefix `qui` làm span term đầu tiên, sau đó yêu cầu fox theo sau trong phạm vi slop. Với dữ liệu lab, mục tiêu kết quả tương tự T01 vì `quick` là term duy nhất bắt đầu bằng `qui` trong fixture.
+This query uses prefix `qui` as the first span term, then requires `fox` to follow within `slop`. On the lab dataset, the target result matches T01 because `quick` is the only term starting with `qui` in the fixture.
 
-### 13.14. T11 — Xác nhận field không lưu positions
+### 13.14. T11 — Verify field without positions
 
 ```http
 POST /es-lab-positional-007/_search
@@ -1122,11 +1122,11 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Field `body_no_positions` được mapping `index_options: docs`. Query cần positions có thể thất bại với lỗi cho biết field được index mà không có position data. Đây là ca âm để chứng minh mapping là điều kiện tiên quyết.
+The `body_no_positions` field is mapped with `index_options: docs`. Queries requiring positions may fail with an error indicating the field was indexed without position data. This is a negative test proving that mapping is a prerequisite.
 
-Nếu request trả lỗi, đó là kết quả kỳ vọng của bài kiểm thử âm. Không dùng field này cho query production; tạo index mới với `index_options: positions` hoặc mặc định text mapping và reindex dữ liệu.
+If the request returns an error, that is the expected outcome of this negative test. Do not use this field for production queries; create a new index with `index_options: positions` or default text mapping and reindex the data.
 
-## 14. Bảng kết quả đối chứng
+## 14. Reference results table
 
 | Test | Query | Expected IDs |
 |---|---|---|
@@ -1135,20 +1135,20 @@ Nếu request trả lỗi, đó là kết quả kỳ vọng của bài kiểm th
 | T03 | Span Near, ordered, slop 0 | `d09` |
 | T04 | Intervals match, ordered, max_gaps 1 | `d01, d02, d05, d07, d09` |
 | T05 | Intervals match, unordered, max_gaps 1 | `d01, d02, d03, d05, d07, d09` |
-| T06 | Intervals any_of quick/fast gần fox | `d01, d02, d05, d07, d08, d09` |
-| T07 | Span Or quick hoặc fast | `d01–d09` |
-| T08 | Span First quick trước end position 2 | Kiểm tra theo positions thực tế |
-| T09 | Span Not loại span chứa red | `d02` phải bị loại khỏi tập include |
-| T10 | Span Multi prefix qui gần fox | Mục tiêu tương tự T01 |
-| T11 | Span Near trên field không positions | Kỳ vọng lỗi mapping/query |
+| T06 | Intervals any_of quick/fast near fox | `d01, d02, d05, d07, d08, d09` |
+| T07 | Span Or quick or fast | `d01–d09` |
+| T08 | Span First quick before end position 2 | Verify against actual positions |
+| T09 | Span Not excluding spans containing red | `d02` must be excluded from the include set |
+| T10 | Span Multi prefix qui near fox | Target matches T01 |
+| T11 | Span Near on field without positions | Expect mapping/query error |
 
-Bảng phân biệt những ca có expected ID cố định và những ca cần quan sát theo position semantics hoặc lỗi có chủ đích. Với T08/T09/T11, lưu response thực tế và đối chiếu với phiên bản Elasticsearch đang dùng.
+The table distinguishes cases with fixed expected IDs from cases requiring observation of position semantics or intentional errors. For T08/T09/T11, record actual responses and cross-check against your Elasticsearch version.
 
-## 15. Validate, Explain và Profile
+## 15. Validate, Explain, and Profile
 
 ### 15.1. Validate API
 
-Có thể xác minh query có hợp lệ theo mapping:
+Verify whether a query is valid for the mapping:
 
 ```http
 POST /es-lab-positional-007/_validate/query?explain=true&rewrite=true
@@ -1166,7 +1166,7 @@ POST /es-lab-positional-007/_validate/query?explain=true&rewrite=true
 }
 ```
 
-Validate API không trả expected IDs. Nó chỉ kiểm tra query có thể được phân tích/rewrite trong ngữ cảnh index hay không. Sau đó phải chạy Search API trên fixture.
+The Validate API does not return expected IDs. It only checks whether the query can be parsed/rewritten within the index context. Follow up by running the Search API on fixtures.
 
 ### 15.2. Search Explain
 
@@ -1188,7 +1188,7 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Explain giúp điều tra vì sao một hit có score cụ thể. Với bài toán vị trí, hãy ưu tiên kiểm tra positions và tập ID; score không thay thế assertion đúng/sai của quan hệ từ.
+Explain helps investigate why a hit received a specific score. For positional problems, prioritize verifying positions and the ID set; scores do not replace true/false assertions on word relationships.
 
 ### 15.3. Profile API
 
@@ -1210,140 +1210,140 @@ POST /es-lab-positional-007/_search
 }
 ```
 
-Profile cung cấp thông tin thực thi trên shard và có overhead. Dùng khi điều tra query chậm, đặc biệt với prefix/wildcard hoặc quy tắc intervals phức tạp; không bật mặc định cho mọi request production.
+Profile provides shard-level execution details and carries overhead. Use it when investigating slow queries, especially with prefix/wildcard or complex intervals rules; do not enable it by default on every production request.
 
-## 16. Hiệu năng và lưu ý thiết kế
+## 16. Performance and design notes
 
-### 16.1. Positions làm tăng thông tin chỉ mục
+### 16.1. Positions increase index storage
 
-Lưu positions tạo thêm dữ liệu trong postings so với chỉ lưu document IDs. Với text field thông thường, đây là đánh đổi cần thiết cho phrase/proximity query.
+Storing positions adds data to postings compared to storing only document IDs. For regular `text` fields, this is a necessary trade-off for phrase and proximity queries.
 
-Không tắt positions để tiết kiệm dung lượng nếu use case cần Span/Intervals. Nếu một field không bao giờ dùng proximity, có thể đánh giá mapping tối ưu khác, nhưng phải kiểm tra các tính năng query còn lại.
+Do not disable positions to save disk space if the use case requires Span or Intervals. If a field never needs proximity search, you can evaluate leaner mappings, provided other query features are checked.
 
-### 16.2. Khoảng cách càng rộng, phạm vi khớp có thể càng lớn
+### 16.2. Wider distances can match far more combinations
 
-`slop` hoặc `max_gaps` lớn hơn thường làm nhiều cặp term có khả năng khớp hơn. Điều này có thể:
+Larger `slop` or `max_gaps` values generally allow more term pairs to match. This can:
 
-- Tăng số document match.
-- Làm kết quả kém chính xác về ý nghĩa.
-- Tăng công việc xử lý query.
-- Làm thứ hạng thay đổi nếu query đóng góp score.
+- Increase the number of matching documents.
+- Reduce semantic precision of results.
+- Increase query processing work.
+- Shift rankings if the query contributes to score.
 
-Chọn ngưỡng dựa trên ngôn ngữ, corpus và ý định tìm kiếm. Không đặt slop rất lớn để “tránh bỏ sót” nếu chưa có tập test precision/recall.
+Select thresholds based on language, corpus, and search intent. Do not set a huge `slop` "to avoid missing anything" without precision/recall test datasets.
 
-### 16.3. Prefix và wildcard có thể mở rộng thành nhiều term
+### 16.3. Prefixes and wildcards can expand into many terms
 
-`span_multi` và Intervals prefix/wildcard có thể phải xét nhiều term. Prefix quá ngắn hoặc pattern rộng làm tăng chi phí rewrite và thực thi.
+`span_multi` and Intervals prefix/wildcard rules may have to examine many terms. Very short prefixes or broad patterns increase rewrite and execution costs.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng prefix đủ dài theo dữ liệu thực.
-- Giới hạn pattern wildcard.
-- Đánh giá số term được mở rộng và latency p95/p99.
-- Dùng Profile API khi có dấu hiệu chậm.
-- Không kết hợp nhiều prefix/wildcard rộng trong một query proximity mà không benchmark.
+- Use sufficiently long prefixes grounded in real data.
+- Constrain wildcard patterns.
+- Evaluate expanded term counts and p95/p99 latency.
+- Use the Profile API when latency degrades.
+- Avoid combining multiple broad prefixes/wildcards in one proximity query without benchmarking.
 
-### 16.4. Analyzer quyết định positions
+### 16.4. Analyzers dictate positions
 
-Stopword filter có thể loại token và tạo khoảng trống position; synonym graph có thể tạo nhiều đường token; stemming thay đổi term. Các điều này ảnh hưởng Span/Intervals.
+Stopword filters can strip tokens and leave position gaps; synonym graphs can create multiple token paths; stemming alters terms. All of these affect Span and Intervals.
 
-Khi query không trả kết quả như mong đợi:
+When a query fails to return expected results:
 
-1. Chạy `_analyze` trên văn bản nguồn.
-2. Chạy `_analyze` trên chuỗi query.
-3. So sánh token và position.
-4. Kiểm tra `index_options` của field.
-5. Xác minh query bằng Validate API.
-6. Chạy Search trên fixture có expected IDs.
+1. Run `_analyze` on the source text.
+2. Run `_analyze` on the query string.
+3. Compare tokens and positions.
+4. Check `index_options` on the field.
+5. Verify the query with the Validate API.
+6. Run Search against fixtures with expected IDs.
 
-### 16.5. Không nhầm proximity với semantic similarity
+### 16.5. Do not confuse proximity with semantic similarity
 
-Span/Intervals chỉ xét term và quan hệ vị trí theo analyzer. Chúng không hiểu hai câu có ý nghĩa gần nhau nếu dùng từ hoàn toàn khác nhau.
+Span and Intervals only examine analyzed terms and positional relationships. They do not understand that two sentences share similar meaning if they use completely different words.
 
-Ví dụ `"học máy"` và `"machine learning"` có thể tương đương về ngữ nghĩa nhưng không tự khớp nhờ proximity. Muốn mở rộng từ đồng nghĩa, dùng analyzer/synonym phù hợp; muốn tìm nội dung gần nghĩa sâu hơn, có thể đánh giá vector/hybrid search. Các kỹ thuật đó giải quyết bài toán khác nhau.
+For example, `"học máy"` and `"machine learning"` may be semantically equivalent without matching via proximity. To expand synonyms, use suitable analyzers/synonyms; to find deeper semantic similarity, evaluate vector or hybrid search. Those techniques solve different problems.
 
-## 17. Lỗi thường gặp và cách chẩn đoán
+## 17. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Span query báo field không có positions | `index_options` là docs/freqs hoặc field không lưu positions | Kiểm tra mapping; tạo index mới với positions và reindex |
-| `span_term` không khớp từ viết hoa | Span term không được analyzer hóa như match | Dùng term đúng như token đã index; kiểm tra `_analyze` |
-| Bool có cả hai term nhưng Span Near không khớp | Hai term không nằm trong khoảng cách/thứ tự yêu cầu | Kiểm tra positions và tăng slop có kiểm soát |
-| `in_order: true` bỏ document có từ đảo vị trí | Query yêu cầu đúng thứ tự | Dùng false nếu nghiệp vụ cho phép đảo |
-| `slop: 0` không tìm thấy cụm có từ xen giữa | Slop 0 yêu cầu adjacency trong ví dụ đơn giản | Chọn slop/max_gaps phù hợp |
-| `span_first` trả ít hit hơn mong đợi | Ngưỡng end là position, không phải ký tự | Xem position của term bằng Analyze API |
-| `span_not` loại quá nhiều/ít document | Quan hệ overlap và pre/post chưa hiểu đúng | Tạo fixture nhỏ, kiểm tra span include/exclude |
-| `span_multi` hoặc wildcard query chậm | Prefix/pattern mở rộng quá nhiều term | Giới hạn pattern, profile và benchmark |
-| Intervals và Span trả kết quả khác nhau | Semantics slop/max_gaps, analyzer hoặc token graph khác nhau | Kiểm tra token positions và test riêng từng query |
-| Query Intervals không parse | Cấu trúc rule sai hoặc tính năng khác phiên bản | Validate API, đọc lỗi và tài liệu đúng phiên bản |
-| Phrase query khớp nhưng span_term không khớp | Analyzer tạo term khác với giá trị span term | Chạy _analyze, dùng term sau chuẩn hóa |
-| Kết quả đúng term nhưng sai khoảng cách | Stopword/position increment tạo khoảng trống | Kiểm tra positions, không chỉ đếm từ nhìn thấy |
-| Dùng keyword field cho proximity | Field không có token positions mong muốn | Dùng text field hoặc multi-field text |
+| Span query reports field lacks positions | `index_options` is `docs`/`freqs` or field does not store positions | Check mapping; create a new index with positions and reindex |
+| `span_term` does not match capitalized words | `span_term` is not analyzed like `match` | Use the exact indexed token; inspect via `_analyze` |
+| Bool finds both terms, but Span Near does not match | The two terms violate distance or order requirements | Inspect positions and adjust `slop` carefully |
+| `in_order: true` skips documents with reversed words | Query enforces strict order | Set `false` if business logic permits reversed order |
+| `slop: 0` fails on phrases with an intervening word | Slop 0 requires adjacency in simple cases | Choose an appropriate `slop`/`max_gaps` |
+| `span_first` returns fewer hits than expected | `end` threshold is a position, not character count | Check term positions with the Analyze API |
+| `span_not` excludes too many or too few documents | Overlap and `pre`/`post` semantics misunderstood | Build a minimal fixture and inspect include/exclude spans |
+| `span_multi` or wildcard query is slow | Prefix/pattern expands to too many terms | Restrict patterns, profile, and benchmark |
+| Intervals and Span return different results | `slop`/`max_gaps`, analyzer, or token graph semantics differ | Inspect token positions and test each query separately |
+| Intervals query fails to parse | Invalid rule structure or version differences | Run Validate API, read errors and version-specific docs |
+| Phrase query matches, but `span_term` does not | Analyzer produces a different token than supplied to `span_term` | Run `_analyze` and use the normalized token |
+| Right terms match, wrong gap distance | Stopwords/position increments introduced gaps | Inspect positions instead of counting visible surface words |
+| Using a `keyword` field for proximity | Field lacks word-level token positions | Use a `text` field or `text` multi-field |
 
-## 18. Tích hợp Java / Spring Data Elasticsearch
+## 18. Java / Spring Data Elasticsearch integration
 
-Khi ứng dụng Java cần tìm cụm từ hoặc thuật ngữ ở gần nhau, cần xác định API client/framework hỗ trợ query tương ứng và bảo đảm mapping lưu positions.
+When a Java application needs phrase or proximity search, ensure the client/framework API supports the corresponding query and the mapping stores positions.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng `match_phrase` khi chỉ cần tìm cụm từ đã được analyzer xử lý và cấu hình đơn giản.
-- Dùng Span queries khi cần kết hợp term-level spans, giới hạn thứ tự, khoảng cách hoặc loại trừ span cụ thể.
-- Dùng Intervals khi cần mô tả các quy tắc vị trí phức tạp theo cấu trúc dễ đọc.
-- Không xây Span/Intervals query trên field `keyword` hoặc field text đã tắt positions.
-- Giữ analyzer và mapping được version hóa; thay đổi index-time analyzer/positions có thể cần reindex.
-- Tạo integration test với câu có term đúng thứ tự, đảo thứ tự, kề nhau, có một/nhiều token xen giữa và term loại trừ.
-- Dùng expected IDs và negative cases; không chỉ kiểm tra query trả về ít nhất một hit.
+- Use `match_phrase` when you only need analyzed phrase matching with simple configuration.
+- Use Span queries when composing term-level spans with order, distance, or specific span exclusions.
+- Use Intervals when expressing complex positional rules in a readable structure.
+- Never build Span/Intervals queries against `keyword` fields or `text` fields with positions disabled.
+- Version analyzers and mappings; changing index-time analyzers or positions typically requires reindexing.
+- Write integration tests covering ordered terms, reversed terms, adjacent terms, single/multiple token gaps, and excluded terms.
+- Assert against expected IDs and negative cases; do not merely assert that at least one hit was returned.
 
-Tên class/builder và hỗ trợ từng query phụ thuộc phiên bản Elasticsearch Java API Client/Spring Data Elasticsearch. Có thể tạo request bằng native Query DSL nếu abstraction cấp cao không diễn đạt đủ Span/Intervals. Hãy kiểm tra dependency thực tế trước khi chọn API.
+Class names, builders, and support for specific queries depend on your Elasticsearch Java API Client or Spring Data Elasticsearch version. Fall back to native Query DSL if higher-level abstractions cannot express Span/Intervals adequately. Check your actual dependencies before selecting an API.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Vì sao Span và Intervals query cần thông tin positions?
-2. Position khác offset như thế nào?
-3. Vì sao field text mặc định phù hợp hơn field keyword cho proximity query?
-4. `index_options: docs` có đủ dữ liệu cho Span Near không?
-5. `span_term` có phân tích chuỗi query như `match` không?
-6. `span_near` dùng `slop` và `in_order` để kiểm soát điều gì?
-7. Sự khác biệt giữa `in_order: true` và `false` là gì?
-8. `span_first` giới hạn theo ký tự hay token position?
-9. `span_not` khác `bool.must_not` ở phạm vi xử lý nào?
-10. Khi nào `span_or` hữu ích hơn `bool.should`?
-11. `span_multi` dùng để làm gì?
-12. `span_containing` và `span_within` diễn đạt quan hệ gì?
-13. Intervals `match` khác `all_of` và `any_of` thế nào?
-14. `max_gaps` và `slop` có luôn tương đương không?
-15. Vì sao cần kiểm tra token positions bằng `_analyze`?
-16. Nếu một query proximity trả sai kết quả sau khi thêm stopword filter, cần điều tra gì?
-17. Vì sao prefix/wildcard trong proximity query có thể ảnh hưởng hiệu năng?
-18. Khi nào nên dùng `match_phrase` thay vì Span/Intervals?
-19. Span/Intervals có tự hiểu hai cụm từ đồng nghĩa về mặt ngữ nghĩa không?
-20. Trong Java/Spring Data Elasticsearch, cần những ca integration test nào cho proximity search?
+1. Why do Span and Intervals queries require position information?
+2. How does a position differ from an offset?
+3. Why is a default `text` field better suited than a `keyword` field for proximity queries?
+4. Does `index_options: docs` store enough data for Span Near?
+5. Does `span_term` analyze the query string like `match`?
+6. What do `slop` and `in_order` control in `span_near`?
+7. What is the difference between `in_order: true` and `false`?
+8. Does `span_first` limit by character count or token position?
+9. How does `span_not` differ from `bool.must_not` in processing scope?
+10. When is `span_or` more useful than `bool.should`?
+11. What is `span_multi` used for?
+12. What relationships do `span_containing` and `span_within` express?
+13. How does Intervals `match` differ from `all_of` and `any_of`?
+14. Are `max_gaps` and `slop` always equivalent?
+15. Why is it important to check token positions with `_analyze`?
+16. If a proximity query returns wrong results after adding a stopword filter, what should you investigate?
+17. Why can prefixes/wildcards inside proximity queries degrade performance?
+18. When should `match_phrase` be preferred over Span/Intervals?
+19. Do Span/Intervals automatically understand semantically synonymous phrases?
+20. In Java/Spring Data Elasticsearch, what integration test cases are needed for proximity search?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. Vì query phải so sánh vị trí tương đối của token trong field.
-2. Position là vị trí logic của token; offset là khoảng ký tự trong chuỗi nguồn.
-3. Text field được phân tích thành token và lưu positions; keyword thường là một giá trị exact.
-4. Không; docs chỉ lưu document IDs, không lưu positions.
-5. Không; span_term tìm term đã index.
-6. Slop giới hạn khoảng cách; in_order quyết định thứ tự clause.
-7. True bắt buộc thứ tự clause; false cho phép đảo thứ tự trong giới hạn khoảng cách.
+1. Because the query must compare relative token positions inside the field.
+2. Position is the logical token index; offset is the character span in the source string.
+3. Text fields are tokenized and store positions; keyword fields usually store a single exact value.
+4. No; `docs` stores only document IDs, without positions.
+5. No; `span_term` searches for an already-indexed term.
+6. `slop` caps distance; `in_order` governs clause ordering.
+7. `true` enforces clause order; `false` permits reversed order within the distance limit.
 8. Token position.
-9. Span Not loại vùng vị trí; bool must_not loại document.
-10. Khi các lựa chọn cần tiếp tục tham gia cấu trúc Span query.
-11. Bọc multi-term query như prefix/wildcard để dùng như span.
-12. Một span chứa span khác hoặc span nhỏ nằm trong span lớn.
-13. Match phân tích một query string; all_of yêu cầu mọi interval con; any_of cho phép một interval con.
-14. Không; chúng thuộc hai mô hình và semantics có thể khác ở trường hợp phức tạp.
-15. Vì analyzer quyết định term và vị trí thực tế.
-16. Token bị loại, position increment, khoảng trống và query analyzer.
-17. Chúng có thể mở rộng thành nhiều term, làm query tốn tài nguyên.
-18. Khi chỉ cần tìm phrase đã phân tích và không cần lắp span clause chi tiết.
-19. Không; cần synonym analyzer hoặc kỹ thuật semantic khác.
-20. Cụm liền nhau, một gap, nhiều gap, đảo thứ tự, term loại trừ, prefix, field không positions và expected IDs.
+9. Span Not excludes positional ranges; `bool.must_not` excludes documents.
+10. When the alternatives must continue participating inside a Span query structure.
+11. Wrapping multi-term queries such as prefix/wildcard so they act as a span.
+12. One span containing another span, or a smaller span lying inside a larger span.
+13. `match` analyzes a query string; `all_of` requires all child intervals; `any_of` allows any one child interval.
+14. No; they belong to different models and semantics can differ in complex cases.
+15. Because the analyzer determines the actual tokens and positions.
+16. Stripped tokens, position increments, gaps, and the query analyzer.
+17. They can expand into many terms, making queries resource-intensive.
+18. When you only need analyzed phrase matching without assembling fine-grained span clauses.
+19. No; synonym analyzers or semantic techniques are required.
+20. Adjacent phrases, one gap, multiple gaps, reversed order, excluded terms, prefixes, fields without positions, and expected IDs.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**Span và Intervals query tìm kiếm dựa trên vị trí token, không chỉ sự hiện diện của từ.** Span cung cấp các building block mức thấp như `span_term`, `span_near`, `span_first`, `span_not`, `span_or` và `span_multi`. Intervals cung cấp cách mô tả quy tắc vị trí ở mức cao hơn qua `match`, `all_of`, `any_of` và filter quan hệ.
+**Span and Intervals queries search based on token positions, not merely word presence.** Span provides low-level building blocks such as `span_term`, `span_near`, `span_first`, `span_not`, `span_or`, and `span_multi`. Intervals provides higher-level positional rule descriptions via `match`, `all_of`, `any_of`, and relational filters.
 
-Trước khi dùng, hãy xác nhận field lưu positions, kiểm tra analyzer bằng `_analyze`, viết câu đối chứng có đúng thứ tự và khoảng cách mong đợi, rồi so sánh expected IDs với Search API. Chọn `match_phrase` cho nhu cầu cụm từ đơn giản, Span khi cần điều khiển span chi tiết, và Intervals khi muốn diễn đạt các quy tắc vị trí có cấu trúc. Những kỹ thuật này bổ sung cho Query DSL, analyzer, synonym, relevance scoring và các ứng dụng Java/Spring Data Elasticsearch trong những trường hợp tìm kiếm mà quan hệ giữa các từ quan trọng hơn việc chúng chỉ cùng xuất hiện trong một document.
+Before using them, confirm the field stores positions, inspect the analyzer with `_analyze`, write reference sentences with expected ordering and gaps, and compare expected IDs via the Search API. Choose `match_phrase` for straightforward phrase needs, Span when granular span control is required, and Intervals for readable structured positional rules. These techniques complement Query DSL, analyzers, synonyms, relevance scoring, and Java/Spring Data Elasticsearch applications in search scenarios where relationships between words matter more than mere co-occurrence in a document.

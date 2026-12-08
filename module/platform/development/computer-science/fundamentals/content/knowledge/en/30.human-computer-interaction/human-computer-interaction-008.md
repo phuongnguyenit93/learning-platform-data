@@ -1,286 +1,286 @@
-# Phân biệt giao diện dễ nhìn với giao diện giúp hoàn thành công việc
+# Distinguishing an Attractive Interface From One That Gets the Job Done
 
-Một ứng dụng có thể có màu sắc hài hòa, ảnh minh họa đẹp, chuyển động mượt và nút bấm tinh tế nhưng vẫn khiến người dùng mất nhiều thời gian để làm xong việc. Ngược lại, một giao diện ít trang trí có thể giúp họ tìm đúng chức năng, nhập thông tin không nhầm lẫn và hoàn thành tác vụ nhanh chóng.
+An application can feature harmonious colors, beautiful illustrations, smooth animations, and refined buttons while still forcing users to spend far too long getting anything done. Conversely, a minimally decorated interface can help them find the right feature, enter data without confusion, and finish tasks swiftly.
 
-Trong **tương tác người – máy (Human–Computer Interaction, HCI)**, vẻ ngoài là một thành phần quan trọng của thiết kế, nhưng chưa đủ để đánh giá một hệ thống. Mục tiêu là hiểu **con người muốn đạt kết quả gì, tương tác với chương trình như thế nào và giao diện có hỗ trợ họ đạt kết quả đó trong bối cảnh thực tế hay không**.
+In **Human–Computer Interaction (HCI)**, appearance is an important part of design, yet insufficient by itself to judge a system. The goal is to understand **what outcome humans want to achieve, how they interact with the program, and whether the interface helps them reach that outcome in real-world contexts**.
 
-Ví dụ: người dùng mở ứng dụng ngân hàng để chuyển tiền. Màn hình có đẹp đến đâu cũng không giải quyết được vấn đề nếu họ không tìm thấy nút chuyển khoản, không biết giao dịch đã gửi hay chưa, hoặc phát hiện sai người nhận sau khi xác nhận.
+For example, a user opens a banking app to transfer money. No matter how attractive the screen looks, it fails if they cannot locate the transfer button, do not know whether the transaction went through, or discover they picked the wrong recipient after confirming.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt tính thẩm mỹ thị giác, tính hữu dụng, tính khả dụng và trải nghiệm người dùng.
-- Phân tích một giao diện từ mục tiêu, tác vụ, ngữ cảnh và trạng thái tương tác.
-- Nhận diện thiết kế gây khó khăn dù có hình thức hấp dẫn.
-- Đề xuất cải tiến dựa trên nguyên tắc HCI, khả năng tiếp cận và phòng tránh lỗi.
-- Thiết kế một phép kiểm thử khả dụng nhỏ, chọn chỉ số đo và giải thích kết quả đúng phạm vi.
+- Distinguish visual aesthetics, utility, usability, and user experience.
+- Analyze an interface starting from goals, tasks, context, and interaction states.
+- Identify designs that cause friction despite an appealing look.
+- Propose improvements grounded in HCI principles, accessibility, and error prevention.
+- Design a small usability test, choose metrics, and interpret results within proper bounds.
 
-## 1. “Dễ nhìn” và “giúp hoàn thành công việc” là hai câu hỏi khác nhau
+## 1. "Easy on the Eyes" vs. "Helps Get Work Done" Are Different Questions
 
-**Giao diện dễ nhìn** thường được đánh giá qua bố cục, màu sắc, kiểu chữ, độ cân đối, khoảng trắng, tính nhất quán thị giác và mức độ dễ đọc. Những yếu tố này giúp người dùng cảm thấy giao diện rõ ràng, tin cậy hoặc dễ chịu khi tiếp xúc.
+**An attractive interface** is typically judged by layout, color palette, typography, balance, whitespace, visual consistency, and legibility. These qualities help users feel the interface is clear, trustworthy, or pleasant to look at.
 
-**Giao diện giúp hoàn thành công việc** cần đi xa hơn: người dùng phải tìm được chức năng phù hợp, hiểu bước cần thực hiện, nhập hoặc chọn đúng dữ liệu, nhận phản hồi từ hệ thống và kiểm tra được kết quả cuối cùng.
+**An interface that gets the job done** must go further: users must find the right feature, understand required steps, enter or pick valid data, receive system feedback, and verify the final outcome.
 
-Hãy phân biệt một số khái niệm gần nhau:
+Distinguish these closely related concepts:
 
-| Khái niệm | Câu hỏi cốt lõi | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Thẩm mỹ thị giác** (visual aesthetics) | Giao diện có đẹp, cân đối, hài hòa và dễ quan sát không? | Màu sắc nhất quán, chữ rõ, bố cục thoáng |
-| **Tính hữu dụng** (utility) | Hệ thống có chức năng người dùng thực sự cần không? | Ứng dụng học tập có chức năng xem tiến độ bài học |
-| **Tính khả dụng** (usability) | Với chức năng đã có, người dùng có đạt mục tiêu hiệu quả, ít tốn công và dễ hiểu không? | Người học tìm bài cần học và mở được trong vài bước rõ ràng |
-| **Khả năng tiếp cận** (accessibility) | Người có khả năng, thiết bị và cách tương tác khác nhau có dùng được không? | Biểu mẫu hỗ trợ bàn phím và trình đọc màn hình |
-| **Trải nghiệm người dùng** (UX) | Trước, trong và sau khi sử dụng, toàn bộ trải nghiệm có đáp ứng kỳ vọng, nhu cầu và cảm nhận không? | Người học hiểu kết quả, tin tưởng dữ liệu tiến độ và muốn tiếp tục |
+| **Visual aesthetics** | Is the interface attractive, balanced, harmonious, and clear? | Consistent colors, crisp type, breathable layout |
+| **Utility** | Does the system offer the functions users actually need? | A learning app includes lesson progress tracking |
+| **Usability** | Given those functions, can users achieve goals effectively, efficiently, and clearly? | Learners locate and open the needed lesson in a few clear steps |
+| **Accessibility** | Can people with varying abilities, devices, and modalities use it? | Forms support keyboards and screen readers |
+| **User experience (UX)** | Before, during, and after use, does the overall experience meet expectations, needs, and perceptions? | Learners understand results, trust progress data, and want to continue |
 
-Các khái niệm có liên quan nhưng không đồng nhất. Một giao diện dễ đọc có thể giúp tăng tính khả dụng; một thao tác hiệu quả có thể tạo cảm nhận tốt về trải nghiệm. Tuy vậy, không thể chỉ nhìn ảnh chụp màn hình rồi kết luận hệ thống “dễ sử dụng”.
+These concepts relate closely without being identical. Legible visuals can aid usability; efficient interaction can lift overall experience. Still, you cannot look at a static screenshot alone and declare a system "easy to use".
 
-Trong một bối cảnh sử dụng cụ thể, tính khả dụng thường được xem xét theo ba khía cạnh:
+Within a specific context of use, usability is commonly assessed along three dimensions:
 
-1. **Hiệu quả đạt mục tiêu (effectiveness):** người dùng có làm xong việc và làm đúng không?
-2. **Hiệu suất thực hiện (efficiency):** họ mất bao nhiêu thời gian, thao tác và công sức để đạt kết quả?
-3. **Mức độ hài lòng (satisfaction):** quá trình sử dụng có gây khó chịu, căng thẳng, thiếu tin tưởng hay không?
+1. **Effectiveness:** do users finish the job and get it right?
+2. **Efficiency:** how much time, actions, and effort do they spend?
+3. **Satisfaction:** does the process cause frustration, stress, or distrust?
 
-Ví dụ, một người đặt vé thành công nhưng phải thử sai sáu lần mới tìm được nút thanh toán: tác vụ **đã hoàn thành** nhưng hiệu suất và trải nghiệm vẫn cần cải thiện.
+For example, someone successfully buys a ticket after six wrong tries hunting for the checkout button: the task **completed**, yet efficiency and experience still need improvement.
 
-## 2. Đánh giá từ mục tiêu của con người, không chỉ từ màn hình
+## 2. Evaluate From Human Goals, Not Just Screens
 
-Trong khoa học máy tính, chương trình nhận dữ liệu đầu vào, thay đổi trạng thái và tạo đầu ra. Giao diện là một phần của con đường kết nối hành động của người dùng với các thay đổi đó. Nếu màn hình không cho biết người dùng đang ở bước nào hoặc tác vụ đã thành công chưa, họ phải tự đoán trạng thái của hệ thống.
+In computer science, a program takes input, updates state, and produces output. The interface forms part of the path connecting user actions to those state changes. If the screen fails to show which step the user is on or whether the task succeeded, users have to guess system state.
 
-Trước khi xem giao diện đẹp hay xấu, hãy hỏi:
+Before judging whether a UI looks nice or ugly, ask:
 
-- **Ai đang sử dụng?** Người mới, người đã thành thạo, người cao tuổi, người dùng bàn phím hoặc công nghệ hỗ trợ có thể cần những cách tương tác khác nhau.
-- **Họ muốn hoàn thành việc gì?** Chẳng hạn nộp bài tập, đặt lịch khám, tìm hóa đơn, xuất báo cáo.
-- **Bối cảnh sử dụng là gì?** Điện thoại màn hình nhỏ, mạng chập chờn, nơi đông người, ánh sáng mạnh, công việc cần thao tác lặp lại?
-- **Khi nào được coi là thành công?** Không chỉ bấm nút “Gửi”, mà phải biết bài đã nộp, thông tin đã được lưu hoặc giao dịch đã xử lý.
-- **Những điều gì có thể sai?** Nhập sai, mất mạng, hết phiên đăng nhập, không có quyền, dữ liệu không tồn tại, nhấn nút hai lần.
+- **Who is using it?** Beginners, power users, older adults, keyboard users, or assistive-tech users may need different interaction patterns.
+- **What are they trying to accomplish?** E.g., submit homework, book an appointment, find an invoice, export a report.
+- **What is the context of use?** Small phone screen, flaky network, crowded space, bright sunlight, repetitive daily work?
+- **What counts as success?** Not merely clicking "Submit", but knowing the homework was submitted, info was saved, or the transaction processed.
+- **What can go wrong?** Invalid input, network drop, expired session, missing permissions, missing data, double-clicking a button.
 
-### 2.1. Từ mục tiêu đến luồng tác vụ
+### 2.1. From Goal to Task Flow
 
-Ví dụ một người học muốn **nộp bài tập trước hạn**. Chuỗi hành động có thể là:
+Suppose a learner wants to **submit an assignment before the deadline**. The action sequence might be:
 
 ~~~text
-Mục tiêu: Nộp bài tập thành công
+Goal: Submit assignment successfully
     ↓
-Tìm đúng môn học
+Locate the right course
     ↓
-Mở đúng bài tập
+Open the right assignment
     ↓
-Đọc yêu cầu và hạn nộp
+Read instructions and deadline
     ↓
-Chọn tệp cần nộp
+Select file to submit
     ↓
-Kiểm tra tên tệp / định dạng
+Check filename / format
     ↓
-Xác nhận nộp
+Confirm submission
     ↓
-Nhìn thấy trạng thái "Đã nộp" và thời điểm ghi nhận
+See "Submitted" status and timestamp recorded
 ~~~
 
-Từng bước có thể tạo ra rào cản. Nếu nút “Nộp bài” đẹp nhưng ẩn dưới một menu khó hiểu, người học vẫn có thể không đạt mục tiêu. Nếu nút “Nộp” hoạt động nhưng không có xác nhận, người học khó biết liệu cần thực hiện lại hay không.
+Every step can introduce friction. If a polished "Submit" button hides under a confusing menu, the learner may fail to reach the goal. If the "Submit" button works without confirmation, the learner cannot tell whether they need to try again.
 
-### 2.2. Phân biệt hành động và kết quả
+### 2.2. Distinguish Action From Outcome
 
-Có ba mức cần kiểm tra:
+Check three levels:
 
-| Mức độ | Câu hỏi | Ví dụ nộp bài |
+| Level | Question | Homework Submission Example |
 | --- | --- | --- |
-| **Tìm thấy** | Người dùng có biết phải làm gì và làm ở đâu không? | Tìm được bài tập và chức năng nộp |
-| **Thực hiện đúng** | Người dùng có thao tác chính xác không? | Chọn đúng tệp, nhận thông báo nếu sai định dạng |
-| **Xác minh kết quả** | Người dùng có bằng chứng rằng mục tiêu đã đạt không? | Nhìn thấy trạng thái đã nộp và có thể xem tệp |
+| **Discover** | Do users know what to do and where to do it? | Locate the assignment and submission control |
+| **Execute properly** | Do users act accurately? | Pick the right file, get warned on wrong format |
+| **Verify outcome** | Do users have proof the goal was met? | See submitted status and preview submitted file |
 
-Một giao diện hoàn thành tốt việc **tìm thấy nút** nhưng không cung cấp **xác nhận kết quả** vẫn có lỗ hổng trong trải nghiệm tác vụ.
+An interface that makes **finding the button** easy while omitting **outcome verification** still leaves a gap in task experience.
 
-## 3. Vì sao giao diện trông đẹp vẫn có thể khó dùng?
+## 3. Why Can a Good-Looking Interface Still Be Hard to Use?
 
-Người dùng đôi khi đánh giá giao diện hấp dẫn là dễ sử dụng ngay từ cái nhìn đầu tiên. Ấn tượng ban đầu có giá trị, nhưng cần được kiểm chứng bằng hành vi thực tế. Một số tình huống điển hình:
+Users often perceive attractive interfaces as easier to use at first glance. First impressions matter, yet must be verified against real behavior. Typical pitfalls include:
 
-### 3.1. Tối giản quá mức
+### 3.1. Over-Minimalism
 
-Một thanh công cụ chỉ hiển thị các biểu tượng không có nhãn:
+A toolbar showing only unlabeled icons:
 
 ~~~text
 [ ☆ ]   [ ⇧ ]   [ ⧉ ]   [ ⋮ ]
 ~~~
 
-Người đã quen ứng dụng có thể hiểu, nhưng người mới phải thử từng biểu tượng. Dùng nhãn hoặc tooltip phù hợp giúp tăng khả năng nhận biết. Với chức năng quan trọng, chữ “Lưu bản nháp” rõ nghĩa hơn một biểu tượng có thể bị hiểu theo nhiều cách.
+Veteran users may recognize them, while newcomers must guess and test each icon. Adding labels or appropriate tooltips improves recognition. For critical actions, the text "Save draft" communicates far more reliably than an icon open to multiple interpretations.
 
-### 3.2. Tương phản yếu và chữ nhỏ
+### 3.2. Low Contrast and Tiny Text
 
-Màu chữ nhạt trên nền gần cùng tông có thể tạo vẻ “tinh tế” trên ảnh mẫu nhưng khó đọc khi dùng ngoài trời, trên màn hình kém chất lượng hoặc với người có thị lực hạn chế. Khoảng trắng không bù đắp được sự thiếu rõ ràng của thông tin bắt buộc.
+Pale gray type on an off-white background can look "refined" in a mockup yet become unreadable outdoors, on low-end screens, or for users with reduced vision. Generous whitespace never compensates for illegible required information.
 
-### 3.3. Chuyển động bắt mắt nhưng ngắt quãng công việc
+### 3.3. Flashy Motion That Interrupts Work
 
-Một hiệu ứng xuất hiện kéo dài khi đổi trang có thể tạo ấn tượng tốt trong bản trình diễn. Nếu người dùng phải mở hàng chục mục mỗi ngày, hiệu ứng có thể gây chậm trễ hoặc mất tập trung. Chuyển động chỉ nên giúp người dùng hiểu thay đổi trạng thái, mối quan hệ giữa các phần giao diện hoặc phản hồi thao tác.
+An elaborate transition animation when switching pages can impress in a demo. For someone opening dozens of items daily, slow animations cause delays and distraction. Motion should primarily clarify state changes, spatial relationships between UI parts, or direct action feedback.
 
-### 3.4. “Một màn hình thật sạch” bằng cách giấu chức năng
+### 3.4. "Clean Screens" Achieved by Hiding Controls
 
-Ẩn mọi thao tác dưới các menu phụ giúp trang chính thoáng hơn nhưng có thể khiến người dùng mất dấu chức năng hay dùng. Sự đơn giản nhìn thấy được đôi khi chuyển gánh nặng sang trí nhớ và số bước phải đi.
+Burying every action inside overflow menus leaves the main screen airy while making common controls vanish. Visual simplicity often shifts the burden onto human memory and extra clicks.
 
-### 3.5. Nút hành động nổi bật nhưng không rõ hệ quả
+### 3.5. Prominent Buttons With Unclear Consequences
 
-Nút “Tiếp tục” rất đẹp nhưng không cho biết tiếp tục đến bước kiểm tra, thanh toán hay đăng ký dịch vụ sẽ khiến người dùng lo lắng. Với hành động có hệ quả quan trọng, nhãn cần nói rõ tác dụng.
+A sleek "Continue" button that leaves unclear whether clicking moves to a review screen, triggers payment, or subscribes to a service creates anxiety. For high-impact actions, labels must state the exact effect.
 
-**Kết luận của phần này:** thẩm mỹ có thể hỗ trợ sự tập trung, khả năng đọc và niềm tin, nhưng phải được đánh giá trong luồng công việc chứ không chỉ ở một màn hình tĩnh.
+**Section takeaway:** aesthetics can aid focus, readability, and trust, yet must be evaluated inside real workflows rather than on a single static screen.
 
-## 4. Các nguyên tắc giúp giao diện thực sự hỗ trợ tác vụ
+## 4. Principles That Help Interfaces Truly Support Tasks
 
-### 4.1. Hiển thị trạng thái của hệ thống
+### 4.1. Make System State Visible
 
-Khi người dùng thao tác, hệ thống cần phản hồi kịp thời, dễ hiểu và đúng sự thật.
+When users act, the system must respond promptly, clearly, and truthfully.
 
-| Tình huống | Phản hồi nên có |
+| Situation | Expected Feedback |
 | --- | --- |
-| Đang tải dữ liệu | Trạng thái tải hoặc vùng nội dung tạm thời |
-| Đã lưu thành công | Xác nhận “Đã lưu” và thông tin liên quan |
-| Mạng mất kết nối | Thông báo kết nối gián đoạn và hướng xử lý |
-| Không có dữ liệu | Giải thích “Chưa có bài học” thay vì trang trắng |
-| Hành động thất bại | Nói rõ lỗi, giữ dữ liệu đã nhập khi có thể, cho phép thử lại an toàn |
+| Loading data | Loading indicator or temporary placeholder region |
+| Saved successfully | "Saved" confirmation with relevant details |
+| Network disconnected | Connection interruption notice and recovery steps |
+| Empty data | Clear explanation such as "No lessons yet" instead of a blank screen |
+| Action failed | State specific error, keep entered data when possible, offer safe retry |
 
-Một nút “Gửi” chuyển màu sau khi nhấn chưa đủ chứng minh hệ thống đã nhận dữ liệu. Với thao tác gửi dữ liệu quan trọng, nên hiển thị trạng thái gửi và xác nhận khi máy chủ đã xử lý thành công.
+A "Submit" button changing color on click does not prove the server received the data. For important submissions, display sending state and confirm once the server succeeds.
 
-### 4.2. Dùng ngôn ngữ quen thuộc với người dùng
+### 4.2. Speak the User's Language
 
-Tên chức năng nên mô tả công việc người dùng đang nghĩ đến. Người học tìm “Nộp bài” dễ hơn một nút chỉ ghi “Submit payload”; người mua hàng hiểu “Phí vận chuyển” hơn “Logistics surcharge”. Thuật ngữ kỹ thuật vẫn có chỗ trong công cụ chuyên môn, nhưng phải phù hợp nhóm người dùng.
+Feature names should mirror the work users have in mind. Learners spot "Submit assignment" faster than "Submit payload"; shoppers understand "Shipping fee" better than "Logistics surcharge". Technical terms fit specialized developer tools, provided they match the target audience.
 
-### 4.3. Giúp nhận ra thay vì bắt nhớ
+### 4.3. Favor Recognition Over Recall
 
-Người dùng không nên phải nhớ tên mã lệnh, trạng thái ở màn trước hoặc vị trí một chức năng ẩn. Gợi ý, tên trường rõ ràng, menu dễ dự đoán, ví dụ định dạng và lịch sử gần đây có thể giảm gánh nặng ghi nhớ.
+Users should not have to memorize command codes, previous-screen values, or hidden menu locations. Clear hints, explicit field labels, predictable menus, format examples, and recent history reduce memory load.
 
-### 4.4. Tổ chức thông tin theo ưu tiên
+### 4.4. Organize Information by Priority
 
-Thông tin quan trọng và hành động chính phải dễ nhận thấy. Bố cục có thể theo thứ tự:
+Critical information and primary actions must stand out. Layout can follow this sequence:
 
-1. Người dùng đang làm gì?
-2. Thông tin nào phải đọc trước khi quyết định?
-3. Hành động chính là gì?
-4. Có lựa chọn phụ hoặc đường quay lại nào?
+1. What is the user doing right now?
+2. What details must they read before deciding?
+3. What is the primary action?
+4. What secondary options or back paths exist?
 
-Cỡ chữ, độ tương phản, khoảng cách và nhóm thông tin nên tạo **thứ bậc thị giác** phù hợp với thứ tự công việc. Không nên dùng màu nổi cho quảng cáo hoặc chức năng phụ làm lu mờ hành động chính.
+Type size, contrast, spacing, and grouping should create a **visual hierarchy** aligned with task order. Do not let bright promotional banners or secondary widgets overshadow the main action.
 
-### 4.5. Nhất quán giữa các màn hình
+### 4.5. Maintain Cross-Screen Consistency
 
-Nếu nút “Lưu” thường nằm ở góc phải phía dưới, việc đột ngột chuyển sang góc khác ở một màn tương tự dễ gây nhầm. Cùng tên gọi nên chỉ cùng khái niệm; cùng kiểu nút nên dẫn tới hành vi nhất quán. Điều này giúp người dùng áp dụng điều đã học ở màn trước.
+If "Save" sits in the bottom-right corner everywhere else, suddenly moving it elsewhere on a similar screen causes mistakes. Identical terms should refer to identical concepts; identical button styles should behave predictably. Users carry forward what they learned on earlier screens.
 
-### 4.6. Ngăn lỗi trước khi phải sửa lỗi
+### 4.6. Prevent Errors Before Needing Fixes
 
-Ví dụ, với biểu mẫu đặt lịch:
+For example, in a scheduling form:
 
-- Chỉ hiển thị ngày và khung giờ hợp lệ nếu đã biết.
-- Ghi rõ định dạng thông tin cần nhập.
-- Phát hiện dữ liệu thiếu hoặc bất thường trước khi gửi.
-- Đưa thông báo lỗi cạnh trường liên quan, diễn đạt cách sửa.
-- Cho phép sửa mà không mất dữ liệu đã nhập.
+- Show only valid dates and time slots if known upfront.
+- Specify required input formats clearly.
+- Catch missing or out-of-bounds entries before submitting.
+- Place error messages beside the relevant field with fix instructions.
+- Allow edits without wiping entered inputs.
 
-Đừng buộc người dùng đi hết quy trình rồi chỉ nhận được thông báo “Có lỗi xảy ra” không có chỉ dẫn.
+Never force users through an entire flow only to hit an unhelpful "An error occurred" dead end.
 
-### 4.7. Có thể phục hồi và kiểm soát hành động
+### 4.7. Support Recovery and User Control
 
-Cho phép “Quay lại”, “Sửa”, “Hủy”, “Hoàn tác” trong những tình huống thích hợp. Nhưng không phải thao tác nào cũng có thể hoàn tác: chuyển tiền, xóa dữ liệu vĩnh viễn hoặc công bố thông tin có thể cần xác nhận bổ sung và cơ chế bảo vệ từ hệ thống.
+Provide "Back", "Edit", "Cancel", and "Undo" where appropriate. Yet not every operation is undoable: money transfers, permanent deletions, or public publishing may require explicit confirmation and server-side safeguards.
 
-### 4.8. Hỗ trợ nhiều cách tiếp cận
+### 4.8. Support Multiple Access Modalities
 
-Người dùng có thể thao tác bằng chuột, bàn phím, màn hình cảm ứng, đọc màn hình hoặc phóng to giao diện. Thiết kế cần duy trì khả năng nhận biết và điều khiển ở các cách sử dụng đó, thay vì giả định tất cả đều nhìn và chạm vào cùng một vị trí.
+Users operate via mouse, keyboard, touchscreen, screen readers, or screen zoom. Designs must preserve visibility and control across these modes instead of assuming everyone sees and taps the exact same spot.
 
-## 5. Tình huống so sánh: hai giao diện chuyển khoản
+## 5. Comparison Case: Two Money-Transfer Interfaces
 
-Xét tác vụ: **chuyển một khoản tiền tới đúng người nhận và biết chắc giao dịch đã được xử lý**. Hai giao diện sau là ví dụ giả định để phân tích, không mô tả sản phẩm cụ thể.
+Consider the task: **transfer money to the right recipient and know for sure the transaction processed**. Both interfaces below are hypothetical analysis examples, not real products.
 
-### Phương án A: ấn tượng về hình thức
+### Option A: Visually Impressive
 
-- Trang chính có ảnh nền lớn và nhiều hiệu ứng.
-- Chức năng chuyển khoản nằm sau biểu tượng ba chấm không có tên.
-- Trường nhập số tiền không cho thấy rõ đơn vị.
-- Nút cuối ghi “Tiếp tục” mà không rõ khi nào tiền sẽ được gửi.
-- Khi nhấn nút, chỉ có vòng quay rồi ứng dụng trở về trang chính.
-- Nếu mạng chập chờn, không có thông tin giao dịch đã được ghi nhận hay chưa.
+- Home screen features a large hero photo and rich animations.
+- Transfer function hides behind an unlabeled three-dots icon.
+- Amount input gives no clear currency unit.
+- Final button reads "Continue" without clarifying when funds move.
+- Clicking shows a brief spinner and returns straight to home.
+- On flaky connectivity, gives no indication whether the transfer went through.
 
-### Phương án B: thiết kế theo tác vụ
+### Option B: Task-Centered Design
 
-- Chức năng “Chuyển tiền” được đặt ở vị trí dễ tìm.
-- Màn hình có các trường rõ nhãn “Người nhận”, “Số tài khoản”, “Số tiền (VND)”, “Nội dung”.
-- Hệ thống kiểm tra dữ liệu trước khi thực hiện; các trường lỗi có thông báo cụ thể.
-- Có bước xem lại người nhận, số tiền và phí trước khi xác nhận giao dịch.
-- Trong lúc xử lý, trạng thái được hiển thị và ngăn gửi trùng khi phù hợp.
-- Sau khi máy chủ xác nhận, giao diện cung cấp trạng thái và mã giao dịch/biên nhận; khi kết quả chưa rõ, giao diện hướng dẫn kiểm tra lịch sử trước khi thử lại.
+- "Transfer money" sits in an easy-to-find location.
+- Screen clearly labels "Recipient", "Account number", "Amount (VND)", and "Note".
+- System validates entries beforehand; invalid fields show specific messages.
+- Includes a review step verifying recipient, amount, and fees before final confirmation.
+- During processing, displays status and prevents accidental duplicate sends where suitable.
+- Upon server confirmation, shows status and transaction reference/receipt; when outcome is uncertain, guides users to check history before retrying.
 
-| Tiêu chí | Phương án A | Phương án B |
+| Criterion | Option A | Option B |
 | --- | --- | --- |
-| Tìm chức năng | Phải khám phá menu ẩn | Có nhãn công việc rõ ràng |
-| Hiểu dữ liệu | Thiếu đơn vị và hướng dẫn | Trường có nhãn, đơn vị và kiểm tra |
-| Biết hệ quả thao tác | Nút không rõ nghĩa | Có bước xem lại và xác nhận |
-| Xử lý lỗi | Thông báo chung hoặc không phản hồi | Nêu lỗi và cách xử lý |
-| Xác nhận hoàn tất | Không biết đã chuyển hay chưa | Có trạng thái, tham chiếu và biên nhận |
-| Hình thức | Có thể hấp dẫn | Vẫn có thể đẹp và nhất quán |
+| Finding the feature | Must hunt inside hidden menu | Clear task-oriented label |
+| Understanding inputs | Missing units and guidance | Labeled fields, units, and validation |
+| Knowing action impact | Ambiguous button copy | Explicit review and confirmation step |
+| Error handling | Generic message or silent failure | Explains error and how to resolve |
+| Outcome verification | Unsure whether transfer occurred | Clear status, reference ID, and receipt |
+| Appearance | Potentially eye-catching | Can still look polished and consistent |
 
-Phương án B có khả năng giúp hoàn thành công việc tốt hơn **theo các đặc điểm đã mô tả**, nhưng vẫn phải được kiểm thử trên người dùng thật. Đặc biệt, với chuyển khoản, không thể chỉ tối ưu số lần nhấn mà bỏ qua bước xác minh thông tin quan trọng.
+Option B is positioned to support task completion far better **given these traits**, though real users must still test it. Especially for money transfers, minimizing clicks must never sacrifice critical verification steps.
 
-### 5.1. Giao diện thể hiện máy trạng thái của tác vụ
+### 5.1. The Interface Reflects the Task State Machine
 
-Có thể hình dung quy trình chuyển tiền bằng sơ đồ trạng thái:
+A transfer flow can be modeled as a state diagram:
 
 ~~~text
-[Nhập thông tin]
+[Enter details]
        |
        v
-[Kiểm tra dữ liệu] ---- không hợp lệ ---> [Sửa trường lỗi]
-       |                                       |
-    hợp lệ <-----------------------------------+
+[Validate data] -------- invalid --------> [Fix error fields]
+       |                                           |
+     valid <---------------------------------------+
        |
        v
-[Xem lại giao dịch]
+[Review transaction]
        |
        v
-[Xác nhận] --> [Đang xử lý] --> [Thành công]
-                    |
-                    +----------> [Thất bại, có thể sửa/thử lại]
-                    |
-                    +----------> [Chưa xác định, cần tra cứu trạng thái]
+[Confirm] --> [Processing] --> [Succeeded]
+                   |
+                   +----------> [Failed, editable/retryable]
+                   |
+                   +----------> [Unknown, requires status lookup]
 ~~~
 
-Trong thiết kế giao diện, mỗi trạng thái phải có nội dung và hành động phù hợp. “Chưa xác định” khác với “Thất bại”; hướng dẫn bấm gửi lại ngay có thể làm phát sinh giao dịch trùng trong một số hệ thống. Cơ chế giao dịch an toàn cần được xử lý cả ở tầng ứng dụng và máy chủ.
+In UI design, each state needs matching copy and controls. "Unknown" differs from "Failed"; advising users to resend immediately can trigger duplicate transfers in some systems. Safe transaction handling must operate across both application and server layers.
 
-Đây là điểm kết nối HCI với nền tảng khoa học máy tính: **một quy trình giao diện cũng là chuỗi trạng thái, điều kiện chuyển trạng thái, dữ liệu đầu vào và kết quả đầu ra**. Lỗi trải nghiệm đôi khi bắt nguồn từ việc mô hình hóa hoặc thể hiện trạng thái không chính xác, chứ không chỉ từ chọn màu và căn lề.
+This bridges HCI and computer science fundamentals: **a UI workflow is also a sequence of states, transition conditions, inputs, and outputs**. Poor UX often stems from inaccurate state modeling or presentation rather than just colors and margins.
 
-## 6. Trường hợp khác: nền tảng học tập
+## 6. Another Case: A Learning Platform
 
-Một người học muốn tìm bài “Cấu trúc dữ liệu hàng đợi” và tiếp tục học từ vị trí trước đó.
+A learner wants to locate the lesson "Queue Data Structure" and resume from where they left off.
 
-**Thiết kế dễ nhìn nhưng cản trở tác vụ:**
+**Attractive design that hinders the task:**
 
-- Các thẻ bài học có hình minh họa lớn nhưng tiêu đề bị cắt quá sớm.
-- Không có tìm kiếm hoặc bộ lọc theo chủ đề.
-- Nhấp vào thẻ luôn mở bài đầu tiên của chương.
-- Tiến độ hiển thị bằng vòng tròn màu nhưng không có phần trăm hoặc tên trạng thái.
-- Bài đã học, bài đang học và bài chưa học có màu gần giống nhau.
+- Lesson cards feature large artwork that truncates titles too early.
+- No search bar or topic filters exist.
+- Clicking a card always opens the first lesson of the chapter.
+- Progress shows only colored rings without percentages or status text.
+- Completed, in-progress, and unstarted lessons look nearly identical in hue.
 
-**Thiết kế hỗ trợ tác vụ:**
+**Task-supporting design:**
 
-- Có tìm kiếm theo tên bài và đường dẫn chương/mục rõ ràng.
-- Tiêu đề đầy đủ hoặc có cách xem khi bị rút gọn.
-- Nút “Tiếp tục học” đưa người dùng đến đúng vị trí đã lưu.
-- Tiến độ có thông tin dạng chữ như “Đã hoàn thành 6/10 bài”.
-- Nếu tải bài thất bại, giao diện thông báo và cho phép thử lại.
-- Trên màn hình nhỏ, tìm kiếm và thao tác chính vẫn truy cập được.
+- Search by lesson title plus clear chapter/section breadcrumbs.
+- Full titles visible or cleanly expandable when truncated.
+- A "Resume learning" button takes the learner straight to their saved spot.
+- Progress includes readable text like "Completed 6/10 lessons".
+- If loading fails, the UI informs the user and offers retry.
+- On narrow screens, search and primary controls remain accessible.
 
-Ở đây, công nghệ tìm kiếm, lưu tiến độ và truy xuất dữ liệu quyết định khả năng hỗ trợ công việc. Thiết kế giao diện phải dựa trên những trạng thái và chức năng thực sự mà hệ thống có.
+Here, search indexing, progress persistence, and data retrieval underpin task effectiveness. Interface design must reflect the actual states and capabilities the system supports.
 
-## 7. Khả năng tiếp cận là một phần của khả năng hoàn thành công việc
+## 7. Accessibility Is Part of Getting the Job Done
 
-Không thể kết luận giao diện giúp hoàn thành tác vụ nếu chỉ kiểm tra bằng chuột trên một màn hình lớn. Một số kiểm tra quan trọng gồm:
+You cannot conclude an interface helps complete tasks by testing solely with a mouse on a large monitor. Important checks include:
 
-| Tình huống | Vấn đề có thể gặp | Cách thiết kế |
+| Situation | Potential Barrier | Design Approach |
 | --- | --- | --- |
-| Người dùng chỉ dùng bàn phím | Không thể mở menu hoặc kích hoạt nút | Mọi điều khiển thiết yếu có thể lấy focus và thao tác bằng bàn phím |
-| Người dùng dùng trình đọc màn hình | Nút chỉ có biểu tượng, trường thiếu nhãn | Tên điều khiển và nhãn trường có thể được công nghệ hỗ trợ đọc |
-| Người dùng khó phân biệt màu | Lỗi chỉ được đánh dấu bằng viền đỏ | Kèm thông báo lỗi bằng chữ và dấu hiệu khác ngoài màu sắc |
-| Người dùng phóng to nội dung | Trường/nút bị che hoặc tràn màn hình | Bố cục thích ứng, nội dung không mất khi phóng to |
-| Người dùng màn hình cảm ứng | Vùng chạm quá nhỏ, nút quá sát nhau | Kích thước và khoảng cách vùng chạm hợp lý |
-| Người dùng mạng chậm | Chỉ thấy màn hình trắng và tưởng ứng dụng hỏng | Hiển thị trạng thái tải, lỗi và cách phục hồi |
+| Keyboard-only users | Cannot open menus or activate controls | Every essential control is focusable and keyboard-operable |
+| Screen reader users | Icon-only buttons, unlabeled inputs | Controls and labels have programmatically readable names |
+| Color-vision deficiency | Errors marked only by red borders | Pair with text messages and non-color cues |
+| Content magnification / zoom | Fields/buttons clipped or overflowing | Responsive layout retaining all content under zoom |
+| Touch-screen users | Tiny hit targets, crowded buttons | Adequately sized targets and spacing |
+| Slow network users | Blank white screen looking broken | Show loading states, errors, and recovery options |
 
-### 7.1. Ví dụ trường nhập có nhãn và lỗi rõ ràng
+### 7.1. Example of an Input With Clear Label and Error
 
-Đoạn HTML minh họa nguyên tắc liên kết nhãn, gợi ý và thông báo lỗi:
+HTML snippet illustrating associating label, hint, and error message:
 
 ~~~html
-<label for="email">Email nhận thông báo</label>
+<label for="email">Notification email</label>
 <input
   id="email"
   name="email"
@@ -289,184 +289,184 @@ Không thể kết luận giao diện giúp hoàn thành tác vụ nếu chỉ k
   aria-describedby="email-hint email-error"
   aria-invalid="true"
 >
-<p id="email-hint">Nhập địa chỉ bạn có thể truy cập.</p>
-<p id="email-error">Email chưa đúng định dạng. Hãy kiểm tra lại.</p>
+<p id="email-hint">Enter an address you can access.</p>
+<p id="email-error">Invalid email format. Please check again.</p>
 ~~~
 
-Trong ví dụ này, `aria-invalid="true"` thể hiện **trạng thái hiện đang có lỗi**. Khi dữ liệu hợp lệ, ứng dụng phải cập nhật trạng thái và ẩn/xóa thông báo lỗi tương ứng. Mã minh họa cấu trúc, chưa phải một biểu mẫu hoàn chỉnh với xử lý submit, focus và thông báo động. Việc đặt `<label>` đúng chỗ giúp người dùng nhấp vào chữ để chọn trường và hỗ trợ công nghệ đọc màn hình.
+Here, `aria-invalid="true"` reflects **a currently invalid state**. Once valid, the app must update the attribute and hide/clear the error message. This snippet shows markup structure rather than a complete form handling submission, focus, and live announcements. Proper `<label>` markup lets users click the text to focus the field and supports screen readers.
 
-Khả năng tiếp cận không chỉ là thêm thuộc tính vào mã HTML. Cần **thử thao tác thực tế**: di chuyển bằng phím Tab, kích hoạt bằng Enter/Space khi thích hợp, kiểm tra thứ tự focus, phóng to và dùng trình đọc màn hình nếu có điều kiện.
+Accessibility goes beyond adding HTML attributes. **Test actual interaction**: navigate via Tab, activate with Enter/Space where appropriate, verify focus order, zoom in, and test with a screen reader when available.
 
-## 8. Đo giao diện bằng kết quả tác vụ
+## 8. Measuring Interfaces by Task Outcomes
 
-Hỏi “Bạn thấy giao diện có đẹp không?” chỉ đo cảm nhận về hình thức. Để đánh giá khả năng giúp hoàn thành việc, hãy thiết kế **tác vụ có mục tiêu và tiêu chí thành công quan sát được**.
+Asking "Do you find the interface attractive?" measures only visual impression. To measure task support, design **goal-driven tasks with observable success criteria**.
 
-Ví dụ kiểm thử: “Bạn vừa học xong chương về thuật toán. Hãy tìm bài kiểm tra của chương và gửi câu trả lời. Cho biết bằng chứng nào cho thấy bài đã được nộp.”
+Test prompt example: "You just finished the algorithms chapter. Find the chapter quiz and submit your answer. Point out what proves your submission went through."
 
-### 8.1. Những chỉ số hữu ích
+### 8.1. Useful Metrics
 
-**Tỷ lệ hoàn thành tác vụ (task completion rate):**
+**Task completion rate:**
 
 ~~~text
-Tỷ lệ hoàn thành = Số lượt hoàn thành đúng / Tổng số lượt thực hiện × 100%
+Completion rate = Accurate completions / Total attempts × 100%
 ~~~
 
-Phải định nghĩa “hoàn thành đúng” trước khi đo. Một người chỉ bấm “Nộp” nhưng chưa có xác nhận lưu bài có thể chưa đáp ứng tiêu chí thành công.
+Define "accurate completion" beforehand. Someone who clicks "Submit" without receiving save confirmation may not satisfy the success criterion.
 
-**Thời gian hoàn thành (time on task):** tính từ khi bắt đầu một tác vụ đến khi đạt tiêu chí hoàn thành. Cần quy định rõ cách xử lý lượt thất bại; thời gian trung bình của người thành công không tự phản ánh khó khăn của người không làm xong.
+**Time on task:** measured from task start until reaching the completion criterion. Specify how failed runs are handled; averaging only successful runs masks the struggles of users who failed.
 
-**Số lỗi hoặc lượt thử sai:** đếm việc chọn nhầm chức năng, gửi sai dữ liệu, phải quay lại hoặc phải xin trợ giúp. Phân biệt lỗi của người dùng với lỗi máy chủ.
+**Errors or wrong attempts:** count wrong feature picks, bad inputs, backtracks, or help requests. Separate user slips from server errors.
 
-**Mức độ hài lòng:** có thể dùng câu hỏi sau tác vụ, ví dụ đánh giá từ 1 đến 5 mức độ dễ thực hiện. Đây là **dữ liệu tự báo cáo**, nên đối chiếu với quan sát thực tế.
+**Satisfaction:** use post-task questions, such as rating ease from 1 to 5. This is **self-reported data** and should be cross-checked against observed behavior.
 
-**Khả năng học:** so sánh tác vụ ở lần đầu và các lần sau. Công cụ chuyên nghiệp có thể mất thời gian làm quen nhưng lại rất hiệu quả khi sử dụng thường xuyên.
+**Learnability:** compare first-time task performance against repeat attempts. Specialized professional tools may have a learning curve yet become highly efficient with regular use.
 
-### 8.2. Bảng số liệu minh họa
+### 8.2. Illustrative Data Table
 
-Giả sử hai bản giao diện được thử trong một bài tập minh họa với mỗi bản có 12 lượt tác vụ. Các số liệu dưới đây **được đặt ra để luyện cách đọc kết quả**, không phải kết quả nghiên cứu thực tế.
+Suppose two UI versions are tested in an exercise with 12 task runs each. The figures below are **fabricated to practice interpreting results**, not real study data.
 
-| Chỉ số | Giao diện A | Giao diện B |
+| Metric | Interface A | Interface B |
 | --- | ---: | ---: |
-| Lượt hoàn thành đúng | 8/12 | 11/12 |
-| Tỷ lệ hoàn thành | 66,7% | 91,7% |
-| Thời gian trung vị của lượt hoàn thành | 240 giây | 150 giây |
-| Lượt có ít nhất một lần chọn sai | 5/12 | 2/12 |
-| Điểm dễ sử dụng tự báo cáo (trung bình, thang 1–5) | 2,8 | 4,1 |
+| Accurate completions | 8/12 | 11/12 |
+| Completion rate | 66.7% | 91.7% |
+| Median time of completed runs | 240 sec | 150 sec |
+| Runs with at least one wrong pick | 5/12 | 2/12 |
+| Self-reported ease (mean, 1–5 scale) | 2.8 | 4.1 |
 
-**Cách diễn giải hợp lý:** trong ví dụ này, giao diện B có kết quả tốt hơn ở những chỉ số đã đo. Tuy nhiên, với số lượt thử nhỏ, không nên khẳng định B chắc chắn tốt hơn cho mọi nhóm người dùng. Cần biết ai đã thử, mức độ quen thuộc, thứ tự thử hai bản, thiết bị và độ khó tác vụ có tương đương hay không. Nếu cùng một người dùng thử cả hai bản, hiệu ứng học từ lần thử đầu cũng có thể làm sai lệch kết quả.
+**Sound interpretation:** in this example, Interface B scored better on the measured metrics. However, with small sample counts, do not claim B is guaranteed superior for all user groups. Check who tested, prior familiarity, testing order, devices, and whether task difficulty matched. If the same testers tried both versions, learning carry-over from the first version can skew results.
 
-**Không nên chỉ nhìn một chỉ số.** Một giao diện rút ngắn thời gian 20% nhưng khiến người dùng xác nhận nhầm giao dịch nhiều hơn có thể là một thay đổi tệ đối với tác vụ có rủi ro cao.
+**Never rely on a single metric.** A UI that trims 20% off task time while causing more mistaken transaction confirmations can be a dangerous regression for high-risk tasks.
 
-## 9. Quy trình kiểm thử khả dụng đơn giản
+## 9. A Lightweight Usability Testing Process
 
-Có thể thực hiện một vòng kiểm thử nhỏ trước khi đầu tư hoàn thiện giao diện. Mục đích là **phát hiện vấn đề để sửa**, không phải chứng minh một sản phẩm tốt bằng mọi giá.
+A small test round can run before investing in final polish. The aim is **finding issues to fix**, not proving a design great at all costs.
 
-### Bước 1. Chọn tác vụ đại diện
+### Step 1. Pick Representative Tasks
 
-Ưu tiên công việc quan trọng, được sử dụng thường xuyên hoặc dễ gây hậu quả khi sai. Ví dụ: đăng nhập, tìm bài, gửi bài, thanh toán, đổi mật khẩu hoặc tải báo cáo.
+Prioritize frequent, critical, or error-consequential workflows: login, search, submission, checkout, password change, or report export.
 
-### Bước 2. Xác định người dùng và ngữ cảnh
+### Step 2. Define Users and Context
 
-Mời người phù hợp với nhóm mục tiêu, chẳng hạn người học lần đầu dùng nền tảng hoặc giảng viên cần chấm bài. Ghi nhận thiết bị, độ quen thuộc và cách tương tác có ảnh hưởng đến kết quả.
+Invite people matching target audiences, such as first-time learners or instructors grading work. Note devices, familiarity, and input modes affecting performance.
 
-### Bước 3. Viết kịch bản không chỉ đường
+### Step 3. Write Non-Leading Scenarios
 
-Nên giao nhiệm vụ theo mục tiêu:
+Frame tasks around goals:
 
-> “Bạn cần gửi bài tập của chương này trước hạn. Hãy thực hiện và cho biết khi nào bạn chắc chắn bài đã được nộp.”
+> "You need to submit this chapter's assignment before the deadline. Complete it and tell us when you are sure it was submitted."
 
-Không nên viết:
+Avoid writing:
 
-> “Bấm menu ở góc phải, chọn ‘Bài tập’, rồi bấm nút màu xanh.”
+> "Click the menu at the top right, pick 'Assignments', and press the green button."
 
-Kịch bản thứ hai chỉ kiểm tra khả năng làm theo chỉ dẫn; nó che giấu khó khăn trong việc tự tìm đường.
+The second script only tests obedience to step-by-step directions, hiding discovery hurdles.
 
-### Bước 4. Quan sát mà không hướng dẫn quá sớm
+### Step 4. Observe Without Guiding Too Early
 
-Ghi lại người tham gia tìm chức năng ra sao, dừng lại ở đâu, hiểu sai chỗ nào, thao tác vòng lại hay thử nhiều lần. Có thể đề nghị họ nói điều đang nghĩ, nhưng không ép hoặc gợi ý đáp án. Khi cần can thiệp để tiếp tục thử nghiệm, đánh dấu rõ mức trợ giúp đã cung cấp.
+Track how participants search for features, where they pause, what they misread, where they loop back, or repeat actions. Invite thinking aloud without pressuring or hinting answers. If stepping in becomes necessary to continue, mark the level of help given.
 
-### Bước 5. Ghi kết quả nhất quán
+### Step 5. Log Results Consistently
 
-Một bảng ghi đơn giản:
+A simple logging table:
 
-| Người tham gia | Hoàn thành đúng? | Thời gian | Lỗi/điểm vướng | Có cần trợ giúp? |
+| Participant | Accurate Completion? | Time | Errors / Friction | Needed Help? |
 | --- | --- | --- | --- | --- |
-| P01 | Có | 2 phút 10 giây | Không thấy trạng thái bài đã lưu | Không |
-| P02 | Không | — | Không tìm được chức năng nộp | Có |
-| P03 | Có | 3 phút 05 giây | Chọn nhầm tệp rồi sửa lại | Không |
+| P01 | Yes | 2 min 10 sec | Missed saved-status indicator | No |
+| P02 | No | — | Could not locate submit feature | Yes |
+| P03 | Yes | 3 min 05 sec | Picked wrong file then fixed it | No |
 
-Các dòng này chỉ minh họa **cách ghi biên bản**; khi triển khai thực tế phải ghi số liệu thu được. Cần giải thích cho người tham gia mục đích kiểm thử và xử lý dữ liệu quan sát một cách phù hợp.
+These rows illustrate **note-taking structure**; real tests record observed measurements. Explain test purpose to participants and handle observation data responsibly.
 
-### Bước 6. Xác định nguyên nhân và sửa theo ưu tiên
+### Step 6. Identify Root Causes and Prioritize Fixes
 
-Ví dụ, nếu nhiều người không nhìn thấy nút “Nộp bài”, hãy xem thứ bậc thị giác, nhãn, vị trí và điểm xuất hiện của nút trong luồng tác vụ. Nếu nhiều người gửi nhầm tệp, cần xem cơ chế xem lại, tên tệp và xác nhận. Ưu tiên lỗi ngăn hoàn thành tác vụ, lỗi gây mất dữ liệu và lỗi có hậu quả lớn.
+For instance, if multiple people miss the "Submit" button, inspect visual hierarchy, wording, placement, and timing in the flow. If multiple people upload the wrong file, examine review steps, filename display, and confirmation. Prioritize blockers, data-loss bugs, and high-consequence mistakes.
 
-### Bước 7. Kiểm thử lại
+### Step 7. Re-Test
 
-Sau khi sửa, cho người dùng phù hợp thử lại bằng cùng mục tiêu và tiêu chí thành công. So sánh hành vi và kết quả; không kết luận chỉ từ cảm giác rằng màn hình mới “gọn hơn”.
+After fixing, have suitable users re-test using the same goals and criteria. Compare behavior and outcomes rather than assuming a "cleaner" screen automatically improved usability.
 
-## 10. Đánh giá nhanh khi chưa có điều kiện thử với người dùng
+## 10. Quick Reviews When User Testing Is Not Yet Feasible
 
-**Rà soát theo nguyên tắc HCI (heuristic evaluation)** là cách nhóm thiết kế/đánh giá chủ động kiểm tra giao diện dựa trên những nguyên tắc như: trạng thái rõ ràng, thuật ngữ dễ hiểu, tính nhất quán, ngăn ngừa lỗi, cho phép phục hồi, giảm gánh nặng ghi nhớ và hỗ trợ nhiều cách tương tác.
+**Heuristic evaluation** is when designers/evaluators proactively inspect an interface against principles such as clear status, familiar terms, consistency, error prevention, recoverability, low memory burden, and multi-modality support.
 
-Có thể sử dụng câu hỏi rà soát sau cho một tác vụ cụ thể:
+Review questions for a given task:
 
-| Tiêu chí | Câu hỏi kiểm tra |
+| Criterion | Inspection Question |
 | --- | --- |
-| Định hướng | Người mới có hiểu mình đang ở đâu và bước tiếp theo không? |
-| Khám phá | Hành động chính có dễ tìm và được gọi đúng tên không? |
-| Dữ liệu | Nhãn trường, đơn vị, yêu cầu và ví dụ có rõ không? |
-| Phản hồi | Sau mỗi hành động, có biết hệ thống đang làm gì không? |
-| Lỗi | Khi nhập sai hoặc gặp sự cố, có biết cách sửa hoặc thử lại an toàn không? |
-| Kết quả | Có bằng chứng rõ ràng rằng mục tiêu đã hoàn thành không? |
-| Tiếp cận | Có thể thực hiện bằng bàn phím, phóng to và công nghệ hỗ trợ không? |
-| Hiệu suất | Có bước lặp lại hoặc quyết định không cần thiết không? |
+| Orientation | Do newcomers know where they are and what comes next? |
+| Discoverability | Are primary actions easy to spot and clearly named? |
+| Data | Are labels, units, rules, and examples clear? |
+| Feedback | After each action, do users know what the system is doing? |
+| Errors | When mistyping or hitting failures, do users know how to fix or safely retry? |
+| Outcome | Is there clear proof the goal succeeded? |
+| Accessibility | Can the task work with keyboard, zoom, and assistive tech? |
+| Efficiency | Are there redundant steps or unnecessary decisions? |
 
-Đánh giá chuyên gia giúp tìm nhanh nhiều vấn đề, nhưng không thay thế hoàn toàn kiểm thử với người dùng thực vì người đánh giá có thể đã quá quen cấu trúc sản phẩm.
+Expert inspection catches issues rapidly, yet cannot replace testing with real users because reviewers already know the product too well.
 
-### 10.1. Ưu tiên sửa lỗi theo mức ảnh hưởng
+### 10.1. Prioritize Fixes by Impact
 
-Có thể phân loại vấn đề thành ba nhóm để quyết định thứ tự xử lý:
+Issues can be grouped into three tiers:
 
-1. **Nghiêm trọng:** ngăn hoàn thành công việc, gây nhầm giao dịch, mất dữ liệu hoặc có nguy cơ hậu quả lớn. Cần xử lý trước.
-2. **Đáng kể:** khiến nhiều người mất thời gian, phải thử sai, cần trợ giúp hoặc khó truy cập chức năng quan trọng.
-3. **Nhỏ:** chưa chặn tác vụ, nhưng làm giảm sự nhất quán, dễ đọc hoặc thoải mái.
+1. **Critical:** blocks task completion, causes wrong transactions, loses data, or risks major harm. Fix first.
+2. **Major:** wastes time, forces trial-and-error, requires help, or hides key features.
+3. **Minor:** does not block tasks, yet reduces consistency, legibility, or comfort.
 
-Cần xem xét **tần suất, nhóm người bị ảnh hưởng và hậu quả khi lỗi xảy ra**. Một lỗi hiếm nhưng gây mất dữ liệu vẫn có thể cần ưu tiên cao hơn một khó chịu thị giác xảy ra thường xuyên.
+Weigh **frequency, affected audience, and consequence**. A rare bug that wipes data outranks a frequent minor visual annoyance.
 
-## 11. Khi nào nên ưu tiên đẹp và khi nào ưu tiên tốc độ?
+## 11. When to Prioritize Looks vs. Speed?
 
-Đây không phải lựa chọn “chỉ một trong hai”. Thiết kế tốt tìm cách kết hợp **thứ bậc thị giác rõ ràng, cảm nhận đáng tin cậy và luồng thao tác hiệu quả**. Tuy nhiên, mức độ ưu tiên có thể khác nhau theo bối cảnh:
+This is rarely an "either/or" choice. Strong design blends **clear visual hierarchy, trustworthy feel, and efficient task flows**. Priorities do shift by context:
 
-- **Trang giới thiệu thương hiệu:** ấn tượng thị giác đóng vai trò lớn, nhưng thông điệp và hành động cần thực hiện vẫn phải rõ.
-- **Biểu mẫu khai báo hoặc thanh toán:** chính xác, phản hồi, ngăn lỗi và xác minh kết quả là ưu tiên cao.
-- **Công cụ dùng hàng trăm lần mỗi ngày:** giảm thao tác lặp lại, hỗ trợ phím tắt, giữ tính nhất quán và tối ưu hiệu suất.
-- **Ứng dụng dành cho người mới:** dễ khám phá, tên chức năng rõ và hướng dẫn theo ngữ cảnh thường quan trọng hơn biểu tượng tối giản khó hiểu.
-- **Hệ thống có rủi ro cao:** thêm bước xác nhận có thể làm chậm tác vụ một chút nhưng giảm khả năng mắc lỗi nguy hiểm.
+- **Brand showcase pages:** visual impression carries heavy weight, while core message and call to action must stay clear.
+- **Data-entry or payment forms:** accuracy, feedback, error prevention, and verification take top priority.
+- **Tools used hundreds of times daily:** trim repetitive steps, support keyboard shortcuts, keep strict consistency, and optimize throughput.
+- **Apps for first-time users:** discoverability, explicit feature names, and contextual guidance usually beat cryptic minimal icons.
+- **High-risk systems:** adding a deliberate confirmation step may slow the flow slightly while preventing costly mistakes.
 
-Lấy ví dụ nút xác nhận xóa tài khoản. Thiết kế nhanh nhất có thể là một lần bấm duy nhất. Nhưng trong trường hợp này, một bước yêu cầu người dùng đọc rõ hệ quả và xác nhận chủ ý có thể phù hợp hơn. **Ít lần nhấn không luôn đồng nghĩa với khả dụng tốt hơn**.
+Take an account-deletion button. Fastest might be a single click. Yet here, requiring users to read the impact and confirm intent is far wiser. **Fewer clicks do not automatically mean higher usability**.
 
-Cũng không nên cố tình gây khó hoặc che giấu lựa chọn để ép người dùng đi theo mục tiêu của hệ thống, chẳng hạn làm nút hủy đăng ký cực khó tìm. Thiết kế cần tôn trọng mục tiêu và quyền quyết định của người sử dụng.
+Never deliberately add friction or hide choices to steer users toward business goals—such as burying an unsubscribe button. Design must respect user goals and autonomy.
 
-## 12. Bài tập phân tích một giao diện
+## 12. Interface Analysis Exercises
 
-Hãy chọn một chức năng quen thuộc như đăng ký học phần, tìm kiếm tài liệu, đặt món, nộp bài tập hoặc xuất báo cáo. Có thể dùng bản phác thảo trên giấy, ảnh thiết kế hoặc phiên bản thử nghiệm.
+Pick a familiar feature such as course enrollment, document search, food ordering, homework submission, or report export. Use paper sketches, mockups, or a test build.
 
-### Nhiệm vụ A: phát hiện điểm vướng
+### Task A: Spot Friction Points
 
-Ghi lại những nội dung sau:
+Document:
 
-1. **Người dùng:** ai thực hiện, mức độ quen thuộc ra sao?
-2. **Mục tiêu:** kết quả nào được coi là thành công?
-3. **Các bước:** từ điểm bắt đầu đến lúc xác minh kết quả.
-4. **Trở ngại:** nhãn mơ hồ, thông tin thiếu, thao tác khó tìm, mất phản hồi, không thể sửa lỗi.
-5. **Cải tiến:** thay đổi cụ thể nào giúp giải quyết từng trở ngại?
+1. **Users:** who performs the task, and what is their familiarity?
+2. **Goal:** what outcome counts as success?
+3. **Steps:** from start to outcome verification.
+4. **Obstacles:** vague labels, missing details, hidden actions, absent feedback, unrecoverable errors.
+5. **Improvements:** specific changes addressing each obstacle.
 
-### Nhiệm vụ B: so sánh hai phương án
+### Task B: Compare Two Approaches
 
-Giả sử màn hình nộp bài có hai bản:
+Suppose a homework submission screen has two versions:
 
-- **Bản A:** trình bày rất đẹp, biểu tượng tải lên không có nhãn, sau khi gửi chỉ đóng hộp thoại.
-- **Bản B:** có nút “Chọn tệp”, hiển thị tên và kích thước tệp, nút “Nộp bài”, trạng thái “Đã nộp lúc…” và đường dẫn xem bài đã nộp.
+- **Version A:** sleek visuals, unlabeled upload icon, closes dialog immediately after submit.
+- **Version B:** explicit "Choose file" button, displays filename and size, "Submit assignment" button, "Submitted at..." status, and link to view the submission.
 
-Hãy trả lời:
+Answer:
 
-1. Những điểm nào của B có liên hệ trực tiếp đến việc hoàn thành tác vụ?
-2. Những điểm nào của A vẫn đáng giữ lại khi cải tiến B?
-3. Nếu muốn đo bản nào tốt hơn, bạn sẽ giao tác vụ gì và đo tối thiểu hai chỉ số nào?
-4. Điều gì xảy ra nếu mất mạng ngay sau khi nhấn “Nộp bài”? Giao diện nên thông báo và cho thao tác như thế nào?
-5. Làm sao kiểm tra tác vụ vẫn thực hiện được khi chỉ dùng bàn phím?
+1. Which aspects of B directly support task completion?
+2. Which aspects of A are worth keeping when refining B?
+3. To measure which performs better, what task would you assign and which two minimum metrics would you track?
+4. What happens if network drops right after clicking "Submit assignment"? How should the UI inform and guide the user?
+5. How do you verify the task still works using only a keyboard?
 
-**Gợi ý:** B giúp người dùng nhận biết đầu vào, thực hiện và xác minh kết quả; A có thể có ưu điểm về màu sắc, khoảng cách và nhịp điệu thị giác. Kết hợp ưu điểm thị giác với thông tin, phản hồi và trạng thái rõ ràng thường là hướng cải tiến tốt.
+**Hint:** B helps users recognize inputs, act, and verify outcomes; A may shine in palette, spacing, and visual rhythm. Combining visual polish with explicit info, feedback, and clear state is usually the best direction.
 
-## 13. Tổng kết
+## 13. Summary
 
-Khi đánh giá một giao diện, đừng dừng ở câu hỏi “Nó có đẹp không?”. Hãy đặt các câu hỏi gắn với mục tiêu: **Người dùng có tìm được việc cần làm, thực hiện đúng, hiểu phản hồi, xử lý khi gặp lỗi và xác minh được kết quả hay không?**
+When judging an interface, do not stop at "Does it look good?". Ask goal-centered questions: **Can users find what they need to do, execute accurately, understand feedback, recover from errors, and verify the final result?**
 
-Những nguyên tắc đáng ghi nhớ:
+Principles worth remembering:
 
-- **Dễ nhìn** là một thành phần của thiết kế; **giúp hoàn thành công việc** đòi hỏi cả chức năng đúng nhu cầu, luồng thao tác, phản hồi và khả năng phục hồi.
-- Một màn hình tĩnh không thể đại diện cho toàn bộ trải nghiệm; cần xem hành trình của người dùng từ mục tiêu tới kết quả.
-- Hiệu quả, thời gian, sai sót và cảm nhận của người dùng phải được đo trong bối cảnh tác vụ cụ thể.
-- Khả năng tiếp cận, ngăn ngừa lỗi và tính minh bạch của trạng thái hệ thống là điều kiện thiết yếu để nhiều người có thể hoàn thành việc.
-- Thiết kế tốt kết hợp thẩm mỹ với tính khả dụng, rồi **kiểm chứng qua hành vi thực tế và cải tiến liên tục**.
+- **Visual appeal** is one component of design; **getting work done** requires useful features, clear flows, truthful feedback, and recoverability.
+- A static screenshot cannot represent the whole experience; inspect the user's journey from goal to verified outcome.
+- Effectiveness, time, errors, and perception must be measured within concrete task contexts.
+- Accessibility, error prevention, and transparent system state are essential so diverse users can succeed.
+- Great design unites aesthetics with usability, then **verifies through real behavior and iterates continuously**.

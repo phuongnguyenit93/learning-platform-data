@@ -1,100 +1,100 @@
-# Heap, cấp phát động và thời gian sống vượt khỏi lời gọi hàm
+# Heap, Dynamic Allocation, and Lifetimes Beyond a Function Call
 
-Một hàm tạo ra danh sách học viên rồi trả danh sách đó cho hàm gọi. Sau khi hàm tạo kết thúc, **danh sách có còn tồn tại không?** Nếu có, nó đang được lưu ở đâu, ai chịu trách nhiệm giải phóng bộ nhớ, và điều gì xảy ra khi nhiều nơi cùng tham chiếu danh sách? Câu hỏi tưởng đơn giản này dẫn tới ba chủ đề cốt lõi: **cấp phát động**, **vùng nhớ heap** và **thời gian sống của đối tượng**.
+A function creates a list of students and returns that list to its caller. After the creator function finishes, **does the list still exist?** If so, where is it stored, who is responsible for freeing its memory, and what happens when multiple places reference the list? This seemingly simple question leads to three core topics: **dynamic allocation**, **the heap memory region**, and **object lifetime**.
 
-Trong C, trả về con trỏ tới một biến cục bộ tự động có thể khiến chương trình đọc vùng nhớ đã hết thời gian sống; nhưng trả về con trỏ tới bộ nhớ được `malloc` thành công có thể hợp lệ nếu bên gọi chịu trách nhiệm `free`. Trong Python, một hàm có thể trả về `list` hoặc tạo **closure** giữ trạng thái sau khi lời gọi kết thúc. Trong C++ và Rust, các cơ chế RAII và ownership giúp mô tả rõ ai quản lý tài nguyên. Sự khác biệt không phải chỉ là “ngôn ngữ nào dùng heap”, mà là **ngôn ngữ, runtime và chương trình xác định vòng đời dữ liệu như thế nào**.
+In C, returning a pointer to an automatic local variable can cause the program to read memory whose lifetime has ended; yet returning a pointer to memory successfully allocated by `malloc` can be valid if the caller is responsible for `free`ing it. In Python, a function can return a `list` or create a **closure** holding state after the call finishes. In C++ and Rust, RAII and ownership mechanisms help specify clearly who manages resources. The difference is not merely "which language uses the heap," but **how the language, runtime, and program determine data lifecycles**.
 
-Bài học thuộc chương **Chương trình và bộ nhớ** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối biểu diễn thông tin, tư duy thuật toán, cấu trúc dữ liệu, độ phức tạp và tính đúng với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các ứng dụng thực tế.
+This lesson belongs to the **Programs and Memory** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Its content connects information representation, algorithmic thinking, data structures, complexity, and correctness with how programs operate on operating systems, networks, databases, and real-world applications.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **stack gọi hàm**, **vùng cấp phát động (heap)**, **vùng lưu trữ tĩnh** và những đối tượng có thời gian sống khác nhau.
-2. Giải thích vì sao **phạm vi nhìn thấy của tên** (*scope*) không đồng nghĩa **thời gian sống của đối tượng** (*lifetime*).
-3. Xác định khi nào dữ liệu **có thể tồn tại sau khi hàm tạo ra nó trả về** và điều kiện để tiếp tục truy cập dữ liệu an toàn.
-4. Đọc sơ đồ tham chiếu/con trỏ, nhận biết **owner**, **alias**, **reachable**, **dangling reference** và **memory leak**.
-5. Viết mã C với `malloc`/`calloc`/`realloc`/`free` có kiểm tra lỗi và tránh trả con trỏ tới đối tượng đã hết thời gian sống.
-6. So sánh quản lý bộ nhớ thủ công, **RAII**, smart pointer, ownership/borrowing, đếm tham chiếu và garbage collection.
-7. Giải thích closure, đối tượng được trả về, đối tượng lưu trong container và tác dụng của nhiều tham chiếu.
-8. Phân tích chi phí cấp phát, giải phóng, cache, phân mảnh, giới hạn bộ nhớ và ảnh hưởng tới hiệu năng/độ ổn định.
-9. Nhận diện các lỗi **use-after-free**, **double-free**, **memory leak**, **dangling pointer**, **out-of-memory** và giữ tài nguyên quá lâu.
-10. Lựa chọn chiến lược vòng đời phù hợp cho dữ liệu trong một hàm, cache ứng dụng, yêu cầu mạng hay dịch vụ chạy dài.
+1. Distinguish the **call stack**, **dynamic allocation region (heap)**, **static storage region**, and objects with different lifetimes.
+2. Explain why **name visibility** (*scope*) does not equate to **object lifetime** (*lifetime*).
+3. Determine when data **can continue existing after the function that created it returns** and the conditions for safe continued access.
+4. Read reference/pointer diagrams and identify **owner**, **alias**, **reachable**, **dangling reference**, and **memory leak**.
+5. Write C code with `malloc`/`calloc`/`realloc`/`free` including error checks and avoiding returning pointers to expired objects.
+6. Compare manual memory management, **RAII**, smart pointers, ownership/borrowing, reference counting, and garbage collection.
+7. Explain closures, returned objects, objects stored in containers, and the effects of multiple references.
+8. Analyze costs of allocation, deallocation, caches, fragmentation, memory limits, and impacts on performance/stability.
+9. Identify **use-after-free**, **double-free**, **memory leak**, **dangling pointer**, **out-of-memory**, and retaining resources too long.
+10. Choose appropriate lifecycle strategies for data inside a function, application cache, network request, or long-running service.
 
-## 1. Trước hết: “heap” là hai khái niệm khác nhau
+## 1. First: "heap" refers to two different concepts
 
-Từ *heap* được dùng trong ít nhất hai ngữ cảnh của khoa học máy tính:
+The word *heap* is used in at least two contexts in computer science:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Examples |
 | --- | --- | --- |
-| **Memory heap** / vùng cấp phát động | Khu vực/cơ chế quản lý bộ nhớ được cấp phát theo nhu cầu, với vòng đời không nhất thiết gắn với một lời gọi hàm | `malloc` trong C, đối tượng do runtime quản lý |
-| **Binary heap** / cấu trúc dữ liệu heap | Cây nhị phân gần hoàn chỉnh được biểu diễn thường bằng mảng, thỏa quan hệ thứ tự ưu tiên cha–con | `heapq`, priority queue |
+| **Memory heap** / dynamic allocation region | Region/mechanism managing memory allocated on demand, with lifetimes not necessarily tied to a single function call | `malloc` in C, runtime-managed objects |
+| **Binary heap** / heap data structure | Nearly complete binary tree typically represented as an array, satisfying parent–child priority order | `heapq`, priority queue |
 
-Hai khái niệm **không tương đương**. Một **binary heap** có thể được lưu trong một mảng đặt trên stack, trong vùng tĩnh hoặc vùng cấp phát động; ngược lại một khối bộ nhớ lấy từ **memory heap** không tự có tính chất của priority queue.
+The two concepts are **not equivalent**. A **binary heap** can be stored in an array placed on the stack, in static storage, or in dynamic allocation; conversely, a memory block obtained from the **memory heap** does not automatically have priority-queue properties.
 
-Trong phần còn lại, **heap** chủ yếu mang nghĩa *memory heap* — vùng hoặc cơ chế **cấp phát động**.
+In the remainder of this lesson, **heap** primarily means *memory heap* — the region or mechanism for **dynamic allocation**.
 
-## 2. Cần một mô hình bộ nhớ, nhưng không được xem nó là sơ đồ vật lý bắt buộc
+## 2. We need a memory model, but must not treat it as a mandatory physical map
 
-Một tiến trình thường có nhiều loại lưu trữ. Sơ đồ dưới đây là **mô hình giáo dục** cho một tiến trình điển hình, không phải bản đồ địa chỉ chuẩn cho mọi hệ điều hành hoặc mọi runtime.
+A process typically has multiple kinds of storage. The diagram below is a **pedagogical model** for a typical process, not a standard address map for every OS or every runtime.
 
 ~~~mermaid
 flowchart TB
-    P["Tiến trình"] --> C["Mã lệnh / vùng thực thi"]
-    P --> S["Dữ liệu tĩnh: global, static"]
-    P --> H["Bộ cấp phát động: heap/allocator"]
-    P --> T["Call stack: frame của lời gọi"]
-    P --> O["Ánh xạ bộ nhớ, thư viện và các vùng khác"]
-    T -. "Có thể giữ con trỏ" .-> H
-    S -. "Có thể giữ con trỏ" .-> H
+    P["Process"] --> C["Machine code / execution region"]
+    P --> S["Static data: global, static"]
+    P --> H["Dynamic allocator: heap/allocator"]
+    P --> T["Call stack: call frames"]
+    P --> O["Memory mappings, libraries, and other regions"]
+    T -. "May hold pointers" .-> H
+    S -. "May hold pointers" .-> H
 ~~~
 
-Các vai trò thường gặp:
+Common roles:
 
-- **Call stack** hỗ trợ lời gọi hàm: địa chỉ trả về, thông tin quản lý và một phần dữ liệu cục bộ, tùy ABI, trình biên dịch và tối ưu.
-- **Bộ cấp phát động (heap/allocator)** cấp phát các khối có vòng đời được quản lý tách khỏi riêng một lần gọi.
-- **Vùng có thời gian lưu trữ tĩnh** chứa những đối tượng tồn tại trong suốt thời gian chạy chương trình theo quy tắc ngôn ngữ, chẳng hạn nhiều biến toàn cục và `static` trong C.
-- **Vùng ánh xạ bộ nhớ** có thể dùng cho tệp, thư viện, bộ nhớ chia sẻ và nhiều mục đích khác.
+- **Call stack** supports function calls: return addresses, bookkeeping info, and some local data, depending on ABI, compiler, and optimizations.
+- **Dynamic allocator (heap/allocator)** allocates blocks whose lifecycles are managed independently of a single call.
+- **Regions with static storage duration** hold objects existing throughout program execution per language rules, such as many global and `static` variables in C.
+- **Memory-mapped regions** can be used for files, libraries, shared memory, and other purposes.
 
-Trên hệ điều hành hiện đại, địa chỉ mà chương trình thấy thường thuộc **không gian địa chỉ ảo**; việc ánh xạ tới RAM vật lý, trang bộ nhớ hoặc swap do hệ điều hành quản lý. Vì thế một hình vẽ “stack ở trên, heap ở dưới” chỉ có tính minh họa.
+On modern operating systems, addresses seen by a program typically belong to a **virtual address space**; mapping to physical RAM, memory pages, or swap is managed by the OS. Therefore a drawing with "stack on top, heap on bottom" is illustrative only.
 
-### 2.1. Đừng đồng nhất biến cục bộ với stack
+### 2.1. Do not equate local variables with the stack
 
-Trong một bản biên dịch, biến cục bộ có thể nằm trong stack frame; trong bản khác nó có thể chỉ nằm trong **thanh ghi**, bị loại bỏ do tối ưu hoặc được chuyển sang một cấu trúc khác. Các ngôn ngữ như Python quản lý frame và đối tượng theo cơ chế runtime riêng.
+In one compiled build, a local variable may live in a stack frame; in another it may live only in a **register**, be eliminated by optimization, or be moved to another structure. Languages like Python manage frames and objects via their own runtime mechanisms.
 
-Phát biểu an toàn hơn là:
+A safer statement is:
 
-> “Đối tượng có **thời gian lưu trữ tự động** trong C thông thường hết thời gian sống khi ra khỏi block tương ứng; chương trình không được tiếp tục dùng con trỏ tới đối tượng ấy sau đó.”
+> "Objects with **automatic storage duration** in C normally end their lifetime upon leaving their corresponding block; the program must not continue using pointers to such objects afterward."
 
-Phát biểu này tập trung vào **quy tắc vòng đời**, thay vì giả định một địa chỉ vật lý cố định.
+This statement focuses on **lifecycle rules**, rather than assuming a fixed physical address.
 
-## 3. Scope, lifetime, storage duration và ownership khác nhau
+## 3. Scope, lifetime, storage duration, and ownership differ
 
-Các từ thường bị dùng thay thế cho nhau nhưng mô tả những điều khác nhau.
+These terms are often used interchangeably yet describe different things.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Scope (phạm vi tên)** | Tên `x` có thể được viết/tra cứu ở đâu trong mã? | `x` là tên cục bộ của hàm |
-| **Lifetime (thời gian sống)** | Đối tượng/giá trị còn có thể được sử dụng hợp lệ tới khi nào? | Khối `malloc` còn hợp lệ tới khi được `free` |
-| **Storage duration** | Theo quy tắc ngôn ngữ, bộ nhớ cho đối tượng được duy trì trong thời gian nào? | Automatic, static, allocated trong C |
-| **Ownership** | Ai chịu trách nhiệm cuối cùng giải phóng/quản lý tài nguyên? | Caller nhận con trỏ và phải `free` |
-| **Reachability** | Có đường tham chiếu từ những gốc đang tồn tại tới đối tượng không? | Một list nằm trong dictionary toàn cục |
+| **Scope** | Where in code can the name `x` be written/looked up? | `x` is a function's local name |
+| **Lifetime** | Until when can the object/value still be validly used? | A `malloc` block remains valid until `free`d |
+| **Storage duration** | Under language rules, for what duration is storage maintained for the object? | Automatic, static, allocated in C |
+| **Ownership** | Who bears ultimate responsibility for freeing/managing the resource? | Caller receives pointer and must `free` it |
+| **Reachability** | Is there a reference path from live roots to the object? | A list stored in a global dictionary |
 
-**Scope không quyết định trực tiếp lifetime.** Một con trỏ khai báo trong hàm có scope chỉ trong hàm, nhưng khối bộ nhớ mà con trỏ trỏ tới có thể tiếp tục tồn tại sau khi hàm trả về. Ngược lại, một biến toàn cục chứa con trỏ không làm khối đó sống mãi nếu chương trình đã giải phóng nó.
+**Scope does not directly dictate lifetime.** A pointer declared inside a function has scope only inside the function, yet the memory block it points to can continue existing after the function returns. Conversely, a global variable holding a pointer does not keep that block alive forever if the program has already freed it.
 
-### 3.1. Ba câu hỏi riêng biệt
+### 3.1. Three separate questions
 
-Với mỗi phần tử dữ liệu, hãy hỏi lần lượt:
+For each data item, ask in order:
 
-1. **Nó được tạo và giữ ở đâu?**
-2. **Khi nào sự tồn tại hợp lệ của nó kết thúc?**
-3. **Ai có trách nhiệm hoặc cơ chế đảm bảo kết thúc ấy an toàn?**
+1. **Where is it created and held?**
+2. **When does its valid existence end?**
+3. **Who or what mechanism guarantees that ending safely?**
 
-Một số mô hình dùng `free`, một số dùng destructor, ownership hoặc garbage collector. Không có một lệnh chung áp dụng cho mọi ngôn ngữ.
+Some models use `free`, some use destructors, ownership, or a garbage collector. There is no single command that applies to every language.
 
-## 4. Ví dụ đầu tiên: trả giá trị sau khi hàm kết thúc
+## 4. First example: returning a value after a function finishes
 
-Trong Python:
+In Python:
 
 ~~~python
 def build_student_ids() -> list[str]:
@@ -108,17 +108,17 @@ students.append("SV004")
 assert len(students) == 4
 ~~~
 
-Tên cục bộ `ids` không còn được truy cập bằng tên ấy từ phía caller sau khi lời gọi hoàn tất. Nhưng **đối tượng list** vẫn có thể được dùng thông qua tên `students`, vì giá trị trả về tạo đường tham chiếu hợp lệ đến đối tượng.
+The local name `ids` can no longer be accessed by that name from the caller after the call completes. However, **the list object** remains usable through the name `students`, because the return value establishes a valid reference path to the object.
 
-Đây là một ví dụ điển hình về **dữ liệu còn tồn tại sau lời gọi hàm tạo ra nó**.
+This is a classic example of **data continuing to exist after the function call that created it**.
 
-### 4.1. Đừng mô tả là “trả nguyên stack frame”
+### 4.1. Do not describe this as "returning the whole stack frame"
 
-Hàm không cần giữ toàn bộ frame gọi hàm chỉ để người gọi dùng danh sách. Một runtime có thể quản lý frame và list bằng các cơ chế khác nhau. Điều người học cần nhận ra là **thời gian sống của đối tượng list không bị buộc phải kết thúc cùng tên cục bộ `ids`**.
+A function does not need to keep the entire call frame just so the caller can use the list. A runtime may manage frames and lists via separate mechanisms. What learners need to recognize is that **the list object's lifetime is not forced to end with the local name `ids`**.
 
-### 4.2. Tại sao cùng câu hỏi trong C lại khác?
+### 4.2. Why is the same question different in C?
 
-Trong C, nếu trả **một giá trị số nguyên**:
+In C, if returning **an integer value**:
 
 ~~~c
 int square(int x) {
@@ -126,43 +126,43 @@ int square(int x) {
 }
 ~~~
 
-Caller nhận **giá trị kết quả**. Nhưng nếu trả một **địa chỉ**, phải biết địa chỉ đó trỏ tới đối tượng nào và đối tượng còn sống không. Chính ranh giới này tạo ra nhiều lỗi bộ nhớ nghiêm trọng.
+The caller receives **the resulting value**. However, if returning an **address**, you must know which object it points to and whether that object is still alive. This boundary is what produces many severe memory bugs.
 
-## 5. C: sai lầm trả con trỏ tới biến cục bộ tự động
+## 5. C: the mistake of returning a pointer to an automatic local variable
 
-Ví dụ **không được dùng**:
+Example **not to use**:
 
 ~~~c
-/* SAI: chỉ để phân tích, không phải mã để chạy. */
+/* WRONG: for analysis only, not runnable code. */
 int *bad_counter(void) {
     int value = 42;
-    return &value; /* Trả địa chỉ của đối tượng tự động. */
+    return &value; /* Returns address of an automatic object. */
 }
 
 /* int *p = bad_counter();
-   printf("%d\n", *p);  // Không được truy cập như vậy. */
+   printf("%d\n", *p);  // Must not access like this. */
 ~~~
 
-`value` có **thời gian lưu trữ tự động**. Khi hàm kết thúc, thời gian sống của `value` kết thúc; địa chỉ được trả về không còn cho phép caller truy cập đối tượng cũ.
+`value` has **automatic storage duration**. When the function ends, `value`'s lifetime ends; the returned address no longer allows the caller to access the old object.
 
-Ngay cả khi chương trình thử nghiệm vô tình in được 42, kết quả đó **không chứng minh đoạn mã hợp lệ**. Tối ưu trình biên dịch, lời gọi tiếp theo hoặc layout bộ nhớ có thể làm lỗi biểu hiện khác.
+Even if a test program accidentally prints 42, that output **does not prove the code is valid**. Compiler optimizations, subsequent calls, or memory layout can make the bug manifest differently.
 
-### 5.1. Phân biệt con trỏ với đối tượng được trỏ tới
+### 5.1. Distinguishing a pointer from the pointed-to object
 
-Trong `int *p`, biến `p` mang **giá trị con trỏ** (một cách nhận diện địa chỉ). Con trỏ **không tự sở hữu** bộ nhớ. Khi phân tích an toàn, đừng chỉ hỏi “p còn tồn tại không?” mà cần hỏi “**đối tượng p trỏ tới có còn thời gian sống hợp lệ không?**”.
+In `int *p`, variable `p` carries a **pointer value** (a way of identifying an address). A pointer **does not itself own** memory. When analyzing safety, do not only ask "does `p` still exist?" — ask "**does the object `p` points to still have a valid lifetime?**"
 
-Một con trỏ có thể:
+A pointer can:
 
-- Trỏ tới đối tượng đang tồn tại.
-- Bằng `NULL`.
-- Trỏ một-past-the-end theo quy tắc cho phép của C (nhưng không được dereference).
-- Trở thành con trỏ treo khi đối tượng đích hết thời gian sống.
+- Point to an existing live object.
+- Equal `NULL`.
+- Point one-past-the-end under C's permitted rules (but must not be dereferenced).
+- Become a dangling pointer when the target object's lifetime ends.
 
-Không được suy rằng mọi giá trị địa chỉ trông có vẻ hợp lý đều được phép dereference.
+Do not assume every address value that looks plausible is permitted to be dereferenced.
 
-## 6. C: cấp phát động cho đối tượng có thể sống qua lời gọi
+## 6. C: dynamic allocation for objects that can outlive a call
 
-Một cách để tạo giá trị số nguyên còn hợp lệ sau khi hàm trả về là **cấp phát động** bằng `malloc`:
+One way to create an integer value that remains valid after a function returns is **dynamic allocation** with `malloc`:
 
 ~~~c
 #include <stdio.h>
@@ -194,57 +194,57 @@ int main(void) {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Biến cục bộ `result` tồn tại trong lời gọi `make_counter`.
-2. `malloc(sizeof *result)` yêu cầu vùng lưu trữ cấp phát động đủ cho một `int`.
-3. Nếu cấp phát thất bại, hàm trả `NULL`; chương trình **không được dereference** `NULL`.
-4. Nếu thành công, `*result = initial` khởi tạo giá trị trong vùng vừa cấp phát.
-5. Hàm trả **giá trị con trỏ**, không trả stack frame.
-6. Caller tiếp tục dùng đối tượng `int` thông qua `count`.
-7. Khi không còn cần, caller gọi `free(count)` **đúng một lần**.
+1. Local variable `result` exists during the `make_counter` call.
+2. `malloc(sizeof *result)` requests dynamically allocated storage enough for one `int`.
+3. If allocation fails, the function returns `NULL`; the program **must not dereference** `NULL`.
+4. If successful, `*result = initial` initializes the value in the newly allocated region.
+5. The function returns the **pointer value**, not the stack frame.
+6. The caller continues using the `int` object via `count`.
+7. When no longer needed, the caller calls `free(count)` **exactly once**.
 
-### 6.1. Sơ đồ vòng đời
+### 6.1. Lifecycle diagram
 
 ~~~mermaid
 flowchart LR
-    A["make_counter: tên result"] --> B["malloc: đối tượng int"]
-    B --> C["return: caller nhận count"]
-    C --> D["Caller đọc/ghi *count"]
-    D --> E["free(count): hết thời gian sống"]
-    E --> F["Không dereference alias cũ"]
+    A["make_counter: name result"] --> B["malloc: int object"]
+    B --> C["return: caller receives count"]
+    C --> D["Caller reads/writes *count"]
+    D --> E["free(count): lifetime ends"]
+    E --> F["Do not dereference old aliases"]
 ~~~
 
-Điểm mấu chốt là **khối cấp phát động có thời gian sống không tự kết thúc khi `make_counter` trả về**. Trong C, nếu không có cơ chế đặc biệt ở tầng ứng dụng, bên sở hữu phải gọi `free` để kết thúc vòng đời cấp phát ấy.
+The key point is that **a dynamically allocated block has a lifetime that does not automatically end when `make_counter` returns**. In C, absent special application-level mechanisms, the owning party must call `free` to end that allocation's lifecycle.
 
-### 6.2. Cấp phát và giải phóng phải đúng cặp
+### 6.2. Allocation and deallocation must match properly
 
-Với bộ cấp phát chuẩn của C:
+For the standard C allocator:
 
-- `malloc`, `calloc`, `realloc` tạo hoặc điều chỉnh vùng lưu trữ được quản lý bởi họ allocator C.
-- `free` giải phóng vùng đã được cấp phát phù hợp và chưa bị giải phóng.
-- `free(NULL)` hợp lệ và không làm gì.
+- `malloc`, `calloc`, `realloc` create or adjust storage managed by the C allocator family.
+- `free` deallocates a region properly allocated and not yet freed.
+- `free(NULL)` is valid and does nothing.
 
-Không nên truyền cho `free` địa chỉ của biến tự động, địa chỉ đã bị giải phóng hay một địa chỉ nằm giữa khối đã cấp phát. Các trường hợp sai có thể tạo **undefined behavior**.
+Never pass `free` the address of an automatic variable, an already freed address, or an address in the middle of an allocated block. Erroneous cases can produce **undefined behavior**.
 
-## 7. Cấp phát động: `malloc`, `calloc`, `realloc`, `free`
+## 7. Dynamic allocation: `malloc`, `calloc`, `realloc`, `free`
 
-| Hàm C | Vai trò thường gặp | Lưu ý quan trọng |
+| C function | Typical role | Important notes |
 | --- | --- | --- |
-| `malloc(size)` | Yêu cầu vùng lưu trữ `size` byte | Nội dung ban đầu chưa được khởi tạo thành giá trị có nghĩa; phải kiểm tra kết quả |
-| `calloc(count, size)` | Yêu cầu vùng cho nhiều phần tử; byte ban đầu bằng 0 | Không được giả định “mọi bit 0” tương đương giá trị khởi tạo hợp lệ của mọi kiểu tùy ý |
-| `realloc(ptr, new_size)` | Thử đổi kích thước vùng đã cấp phát | Có thể đổi địa chỉ; con trỏ cũ không được dùng sau lần realloc thành công |
-| `free(ptr)` | Kết thúc vùng cấp phát phù hợp | Không dùng lại đối tượng hay alias cũ |
+| `malloc(size)` | Request storage of `size` bytes | Initial contents are not initialized to meaningful values; must check return |
+| `calloc(count, size)` | Request storage for multiple elements; initial bytes are 0 | Do not assume "all-bits-zero" equals a valid initial value for every arbitrary type |
+| `realloc(ptr, new_size)` | Attempt to resize an allocated region | May change address; old pointer must not be used after a successful realloc |
+| `free(ptr)` | End an appropriate allocated region | Do not reuse the old object or aliases |
 
-### 7.1. Kích thước số phần tử và số byte
+### 7.1. Element count and byte count
 
-Muốn cấp phát một mảng n số nguyên:
+To allocate an array of `n` integers:
 
 \[
 B=n\cdot\operatorname{sizeof}(\texttt{int}).
 \]
 
-Nhưng phép nhân với kiểu `size_t` cũng có thể bị **tràn số** nếu n quá lớn. Do đó cần kiểm tra trước khi nhân:
+However, multiplying in type `size_t` can **overflow** if `n` is too large. Therefore check before multiplying:
 
 ~~~c
 #include <stdint.h>
@@ -256,13 +256,13 @@ int *allocate_ints(size_t n) {
         return NULL;
     }
     int *values = malloc(n * sizeof *values);
-    return values; /* Caller phải free nếu khác NULL. */
+    return values; /* Caller must free if non-NULL. */
 }
 ~~~
 
-Trong ví dụ, ta **chủ động từ chối n = 0** để có hợp đồng đơn giản. Chuẩn C cho phép hành vi phụ thuộc triển khai đối với một số lời gọi cấp phát kích thước 0; không nên coi `malloc(0)` luôn trả `NULL` hoặc luôn trả con trỏ có thể dereference.
+In this example, we **deliberately reject `n = 0`** for a simple contract. The C standard permits implementation-defined behavior for some zero-sized allocation calls; do not assume `malloc(0)` always returns `NULL` or always returns a dereferenceable pointer.
 
-### 7.2. `malloc` không khởi tạo các phần tử thành 0
+### 7.2. `malloc` does not initialize elements to 0
 
 ~~~c
 int *values = malloc(3 * sizeof *values);
@@ -270,14 +270,14 @@ if (values != NULL) {
     values[0] = 10;
     values[1] = 20;
     values[2] = 30;
-    /* Bây giờ mới có ba giá trị int đã được gán rõ. */
+    /* Only now are three int values explicitly assigned. */
     free(values);
 }
 ~~~
 
-Đọc các phần tử trước khi chúng được khởi tạo phù hợp là không an toàn. Nếu muốn mảng byte ban đầu bằng 0, có thể xét `calloc`, nhưng vẫn cần hiểu kiểu phần tử và hợp đồng dữ liệu.
+Reading elements before they are properly initialized is unsafe. If you want an array of initially zeroed bytes, consider `calloc`, while still understanding element types and data contracts.
 
-### 7.3. Mẫu `realloc` tránh mất con trỏ khi thất bại
+### 7.3. `realloc` pattern that avoids losing the pointer on failure
 
 ~~~c
 #include <stdint.h>
@@ -291,45 +291,45 @@ int grow_int_array(int **data, size_t new_count) {
 
     int *tmp = realloc(*data, new_count * sizeof **data);
     if (tmp == NULL) {
-        /* Vùng cũ vẫn thuộc quyền sở hữu của caller. */
+        /* Old region remains owned by the caller. */
         return 0;
     }
 
     *data = tmp;
-    /* Các phần tử mới tăng thêm chưa được gán giá trị. */
+    /* Newly added elements do not yet have assigned values. */
     return 1;
 }
 ~~~
 
-Đây là mã minh họa, giả định `*data` là `NULL` hoặc con trỏ hợp lệ từ họ allocator C chưa bị giải phóng; caller phải lưu kích thước cũ/mới và chỉ đọc các phần tử đã khởi tạo.
+This is illustrative code assuming `*data` is `NULL` or a valid unfreed pointer from the C allocator family; the caller must track old/new sizes and read only initialized elements.
 
-**Đừng viết trực tiếp `p = realloc(p, ...)` rồi coi `p == NULL` là vùng cũ đã biến mất.** Khi `realloc` thất bại theo yêu cầu kích thước dương, vùng cũ vẫn còn hợp lệ; gán đè mất con trỏ cũ có thể dẫn tới **memory leak**.
+**Never write `p = realloc(p, ...)` directly and treat `p == NULL` as meaning the old region disappeared.** When `realloc` fails on a positive size request, the old region remains valid; overwriting the old pointer can cause a **memory leak**.
 
-## 8. Vòng đời của bộ nhớ cấp phát động trong C
+## 8. Lifecycle of dynamically allocated memory in C
 
-Đối với một lần `malloc` thành công:
+For a successful `malloc`:
 
 ~~~text
-Yêu cầu cấp phát
+Allocation request
       |
       v
-malloc thành công → vùng tồn tại, caller sở hữu
+malloc succeeds -> region exists, caller owns it
       |
-      +--> khởi tạo giá trị
+      +--> initialize values
       |       |
       |       v
-      |    đọc/ghi hợp lệ trong phạm vi khối
+      |    valid read/write within block bounds
       |
-      +--> chuyển quyền sở hữu nếu hợp đồng cho phép
-      |
-      v
-free đúng khối, đúng một lần
+      +--> transfer ownership if contract permits
       |
       v
-không con trỏ/alias nào được dùng để truy cập khối cũ
+free the exact block, exactly once
+      |
+      v
+no pointer/alias used to access old block
 ~~~
 
-### 8.1. “Con trỏ mất đi” không có nghĩa bộ nhớ đã được giải phóng
+### 8.1. "The pointer vanished" does not mean memory was freed
 
 ~~~c
 void leak_example(void) {
@@ -338,13 +338,13 @@ void leak_example(void) {
         return;
     }
     *p = 42;
-    /* Không gọi free; p ra khỏi phạm vi sau dấu }. */
+    /* Did not call free; p leaves scope after }. */
 }
 ~~~
 
-Khi hàm trả về, biến cục bộ `p` không còn dùng được theo tên đó, nhưng **khối cấp phát chưa được `free`**. Nếu không còn cách nào lấy lại địa chỉ, chương trình không thể giải phóng khối thông qua con trỏ đã mất: đó là một **rò rỉ bộ nhớ** theo mô hình quản lý thủ công.
+When the function returns, local variable `p` is no longer accessible by that name, yet **the allocated block has not been `free`d**. With no way left to retrieve the address, the program cannot free the block via the lost pointer: that is a **memory leak** in the manual management model.
 
-### 8.2. “Con trỏ vẫn tồn tại” không có nghĩa dữ liệu còn sống
+### 8.2. "The pointer still exists" does not mean data is still alive
 
 ~~~c
 int *p = malloc(sizeof *p);
@@ -354,42 +354,42 @@ if (p != NULL) {
     free(p);
     p = NULL;
 
-    /* SAI: alias vẫn giữ giá trị con trỏ tới khối đã free. */
+    /* WRONG: alias still holds a pointer value to the freed block. */
     /* printf("%d\n", *alias); */
 }
 ~~~
 
-Gán `p = NULL` chỉ thay đổi **một biến con trỏ**. Nó không tự đặt `alias` thành `NULL` và không “hồi sinh” vùng bộ nhớ đã giải phóng.
+Assigning `p = NULL` changes only **one pointer variable**. It does not automatically set `alias` to `NULL` and does not "resurrect" freed memory.
 
-**Hai bài toán độc lập:** rò rỉ khi **không giải phóng**, và con trỏ treo khi **tiếp tục truy cập sau giải phóng**.
+**Two independent problems:** leaking by **not freeing**, and dangling pointers by **continuing to access after freeing**.
 
-## 9. Tại sao dữ liệu có thể sống lâu hơn lời gọi hàm?
+## 9. Why can data live longer than a function call?
 
-Có ba trường hợp phổ biến:
+Three common cases:
 
-1. Hàm tạo **đối tượng được cấp phát động** rồi chuyển khả năng truy cập/quyền sở hữu cho caller.
-2. Hàm **đưa đối tượng vào cấu trúc có vòng đời dài hơn**, ví dụ map/cache hoặc một đối tượng khác.
-3. Hàm tạo **closure** hoặc callback giữ tham chiếu tới trạng thái mà nó cần sử dụng trong tương lai.
+1. A function creates a **dynamically allocated object** and transfers access/ownership to the caller.
+2. A function **places an object into a longer-lived structure**, such as a map/cache or another object.
+3. A function creates a **closure** or callback holding references to state it will need in the future.
 
-Thời gian sống của **tên cục bộ** thường kết thúc khi rời phạm vi nhưng thời gian sống của **đối tượng được tham chiếu** có thể kéo dài theo những quy tắc sở hữu hoặc reachability của ngôn ngữ.
+The lifetime of a **local name** typically ends on exiting scope, whereas the lifetime of the **referenced object** can extend according to the language's ownership or reachability rules.
 
-### 9.1. Vòng đời theo đường tham chiếu
+### 9.1. Lifecycle along reference paths
 
 ~~~mermaid
 flowchart LR
-    F["Hàm tạo object"] --> O["Đối tượng dữ liệu"]
-    F --> C["Trả tham chiếu cho caller"]
+    F["Function creates object"] --> O["Data object"]
+    F --> C["Returns reference to caller"]
     C --> O
-    C --> K["Đưa tham chiếu vào cache"]
+    C --> K["Stores reference in cache"]
     K --> O
-    F -. "Kết thúc lời gọi" .-> X["Tên cục bộ hết scope"]
+    F -. "Call ends" .-> X["Local name leaves scope"]
 ~~~
 
-Đối tượng chưa trở thành vô dụng chỉ vì một tên cục bộ mất đi; nó có thể tiếp tục được truy cập thông qua caller và cache. Nhưng khi cache giữ dữ liệu quá lâu, **bộ nhớ sống lâu hơn nhu cầu thực tế** cũng là một loại vấn đề vận hành.
+An object does not become useless just because one local name disappears; it can remain accessible via the caller and cache. Yet when a cache keeps data too long, **memory living longer than actually needed** is also an operational issue.
 
-## 10. Python: tham chiếu, đối tượng và thời gian sống
+## 10. Python: references, objects, and lifetime
 
-Python quản lý đối tượng bằng runtime; người dùng thường không gọi `malloc`/`free` trực tiếp cho list, dict hoặc string.
+Python manages objects via the runtime; users do not normally call `malloc`/`free` directly for lists, dicts, or strings.
 
 ~~~python
 def create_roster():
@@ -405,9 +405,9 @@ assert first == ["An", "Bình", "Chi"]
 assert first is second
 ~~~
 
-`first` và `second` tham chiếu **cùng list**. Gán `second = first` không sao chép list; thêm phần tử thông qua một tên làm đối tượng thay đổi và được quan sát từ tên còn lại.
+`first` and `second` reference **the same list**. Assigning `second = first` does not copy the list; appending an element through one name mutates the object and is observed from the other name.
 
-### 10.1. Thay tham chiếu không nhất thiết xóa đối tượng
+### 10.1. Changing a reference does not necessarily delete the object
 
 ~~~python
 left = {"count": 1}
@@ -417,17 +417,17 @@ left = None
 assert right["count"] == 1
 ~~~
 
-Sau `left = None`, `right` vẫn giữ tham chiếu tới dictionary. Không thể suy rằng từ việc **một tên được gán lại**, đối tượng ngay lập tức không còn sống.
+After `left = None`, `right` still holds a reference to the dictionary. You cannot infer from **one name being rebound** that the object immediately ceases to live.
 
-### 10.2. Thời điểm thu hồi là chi tiết runtime
+### 10.2. Reclamation timing is a runtime detail
 
-CPython truyền thống thường dùng **reference counting** kết hợp garbage collector cho những chu trình tham chiếu có thể được thu gom; các triển khai Python khác có thể dùng chiến lược khác. Vì vậy:
+Traditional CPython uses **reference counting** combined with a garbage collector for collectible reference cycles; other Python implementations may use different strategies. Therefore:
 
-- Không nên viết ứng dụng dựa vào việc destructor được gọi **đúng ngay khi** một tên ra khỏi scope.
-- Với tệp, socket và kết nối DB, dùng **context manager** (`with`) hoặc cơ chế đóng tài nguyên tường minh thay vì chờ GC.
-- Việc ngôn ngữ quản lý bộ nhớ không đồng nghĩa chương trình không thể tiêu thụ RAM quá mức.
+- Do not write applications relying on destructors being called **immediately when** a name leaves scope.
+- For files, sockets, and DB connections, use **context managers** (`with`) or explicit closing instead of waiting for GC.
+- A language managing memory does not mean a program cannot consume excessive RAM.
 
-### 10.3. Rò rỉ logic trong ngôn ngữ có GC
+### 10.3. Logical leaks in GC languages
 
 ~~~python
 cache = {}
@@ -436,13 +436,13 @@ def keep_every_report(report_id: str, payload: bytes) -> None:
     cache[report_id] = payload
 ~~~
 
-Nếu `cache` cứ tăng và không có chính sách loại bỏ, các đối tượng vẫn **reachable** nên GC không có lý do để thu hồi. Đây là một dạng **giữ bộ nhớ ngoài ý muốn** trong thiết kế ứng dụng, dù không phải kiểu mất con trỏ của C.
+If `cache` keeps growing with no eviction policy, objects remain **reachable**, so GC has no reason to reclaim them. This is a form of **unintended memory retention** in application design, even though it is not C's lost-pointer leak.
 
-**Bài học:** GC xử lý những đối tượng **không còn reachable theo mô hình của collector**; nó không thể tự đoán dữ liệu nào không còn cần về mặt nghiệp vụ.
+**Lesson:** GC handles objects that are **no longer reachable under the collector's model**; it cannot guess which data is no longer needed for business logic.
 
-## 11. Closure: trạng thái vẫn được truy cập sau khi hàm tạo kết thúc
+## 11. Closures: state remains accessible after the creator function finishes
 
-Một closure là hàm đi kèm quyền truy cập tới các ràng buộc từ môi trường định nghĩa của nó.
+A closure is a function bundled with access to bindings from its defining environment.
 
 ~~~python
 def make_counter():
@@ -465,15 +465,15 @@ assert counter_b() == 1
 assert counter_a() == 3
 ~~~
 
-Hai lời gọi `make_counter` tạo hai trạng thái độc lập. Sau khi `make_counter` trả về, `increment` vẫn có thể truy cập `count` tương ứng vì **closure giữ môi trường cần thiết**.
+Two calls to `make_counter` create two independent states. After `make_counter` returns, `increment` can still access its respective `count` because **the closure retains the required environment**.
 
-### 11.1. Điều này có nghĩa cả call stack bị giữ lại không?
+### 11.1. Does this mean the entire call stack is kept?
 
-Không nhất thiết. Runtime có thể biến các biến bị capture thành **cell/environment object**, lưu hoặc quản lý chúng ngoài frame gọi hàm thông thường. Cơ chế vật lý phụ thuộc ngôn ngữ và trình biên dịch.
+Not necessarily. The runtime can turn captured variables into **cell/environment objects**, storing or managing them outside ordinary call frames. The physical mechanism depends on language and compiler.
 
-Nguyên tắc ngữ nghĩa là: **biến được capture còn có thể được sử dụng theo hợp đồng của closure**, ngay cả khi lời gọi tạo closure đã kết thúc.
+The semantic rule is: **captured variables remain usable under the closure's contract**, even after the call creating the closure has finished.
 
-### 11.2. Closure cũng có thể giữ dữ liệu quá lâu
+### 11.2. Closures can also retain data too long
 
 ~~~python
 def make_lookup(large_data: dict[str, str]):
@@ -486,13 +486,13 @@ lookup_fn = make_lookup({"A": "alpha", "B": "beta"})
 assert lookup_fn("A") == "alpha"
 ~~~
 
-Trong trường hợp này, closure giữ tham chiếu tới `large_data`. Nếu dữ liệu rất lớn và `lookup_fn` được giữ trong cache toàn cục, toàn bộ dictionary có thể tiếp tục sống lâu hơn dự kiến.
+In this case, the closure retains a reference to `large_data`. If the data is huge and `lookup_fn` is stored in a global cache, the entire dictionary can live longer than expected.
 
-**Sử dụng closure có ý thức về vòng đời và kích thước của những đối tượng bị capture.**
+**Use closures consciously regarding the lifetimes and sizes of captured objects.**
 
-## 12. JavaScript: closure và đối tượng được giữ bởi callback
+## 12. JavaScript: closures and objects retained by callbacks
 
-Nguyên lý tương tự có thể gặp trong JavaScript:
+The same principle applies in JavaScript:
 
 ~~~javascript
 function makeCounter() {
@@ -508,11 +508,11 @@ console.assert(counter() === 1);
 console.assert(counter() === 2);
 ~~~
 
-Hàm được trả về còn sử dụng được binding `count` sau khi `makeCounter()` kết thúc.
+The returned function can still use the `count` binding after `makeCounter()` ends.
 
-### 12.1. Event listener và callback kéo dài vòng đời
+### 12.1. Event listeners and callbacks extend lifetimes
 
-Khi một callback được đăng ký với hệ thống sự kiện, timer hoặc một bộ quản lý subscription, nơi đăng ký có thể tiếp tục giữ tham chiếu đến callback và những đối tượng mà callback capture.
+When a callback is registered with an event system, timer, or subscription manager, the registry can continue holding references to the callback and the objects the callback captures.
 
 ~~~javascript
 function subscribeButton(button, largeModel) {
@@ -521,22 +521,22 @@ function subscribeButton(button, largeModel) {
   };
   button.addEventListener("click", onClick);
 
-  // Trả một hàm tháo đăng ký; nơi gọi phải dùng khi không còn cần.
+  // Return an unsubscribe function; caller must use it when no longer needed.
   return () => button.removeEventListener("click", onClick);
 }
 ~~~
 
-Ví dụ tập trung vào **quyền sở hữu subscription**. Nếu callback còn được giữ theo mô hình reachability của runtime, `largeModel` có thể còn được giữ vì closure tham chiếu tới nó. Nhưng collector cũng có thể thu hồi cả **chu trình không thể truy cập từ root**; không phải mọi vòng tham chiếu đều là memory leak trong hệ GC.
+This example focuses on **subscription ownership**. While the callback remains retained under the runtime's reachability model, `largeModel` can remain retained because the closure references it. However, a collector can also reclaim **cycles unreachable from roots**; not every reference cycle is a memory leak in a GC system.
 
-### 12.2. Callback không phải cam kết thực thi mãi mãi
+### 12.2. A callback is not a promise to execute forever
 
-Thời gian sống của callback còn phụ thuộc đối tượng chủ đăng ký, việc tháo listener, hủy timer, đóng component và ràng buộc của runtime. Không suy rằng “đã đăng ký event” thì callback chắc chắn sẽ chạy hoặc giữ được đối tượng bất kể môi trường.
+Callback lifetime also depends on the registering host object, listener removal, timer cancellation, component teardown, and runtime constraints. Do not assume "registered an event" guarantees the callback will definitely run or retain objects regardless of environment.
 
-## 13. C++: RAII gắn tài nguyên với thời gian sống đối tượng
+## 13. C++: RAII ties resources to object lifetime
 
-C++ dùng cơ chế **RAII** (*Resource Acquisition Is Initialization*): tài nguyên được gắn với thời gian sống của đối tượng quản lý, và destructor chịu trách nhiệm dọn dẹp khi vòng đời đối tượng quản lý kết thúc.
+C++ uses **RAII** (*Resource Acquisition Is Initialization*): resources are bound to the lifetime of a managing object, and the destructor is responsible for cleanup when that managing object's lifetime ends.
 
-Ví dụ `std::vector`:
+`std::vector` example:
 
 ~~~cpp
 #include <vector>
@@ -553,11 +553,11 @@ int main() {
 }
 ~~~
 
-`std::vector` thường quản lý vùng lưu trữ động cho phần tử. Việc trả vector theo giá trị là **hợp lệ**: C++ có cơ chế move/copy và các tối ưu như copy elision tùy trường hợp, không yêu cầu caller giữ tham chiếu tới đối tượng cục bộ đã chết.
+`std::vector` typically manages dynamic storage for its elements. Returning a vector by value is **valid**: C++ has move/copy mechanisms and optimizations like copy elision as applicable, without requiring the caller to hold a reference to a dead local object.
 
-Khi đối tượng vector còn sở hữu dữ liệu kết thúc thời gian sống, destructor của nó thu hồi tài nguyên theo quy tắc thư viện. Không cần viết `delete` cho vùng nhớ mà vector tự quản lý.
+When the vector owning the data ends its lifetime, its destructor reclaims resources per library rules. There is no need to write `delete` for memory managed by the vector itself.
 
-### 13.1. `unique_ptr` mô tả một owner duy nhất
+### 13.1. `unique_ptr` expresses a single owner
 
 ~~~cpp
 #include <memory>
@@ -573,28 +573,28 @@ int main() {
 }
 ~~~
 
-`std::unique_ptr` giữ **quyền sở hữu độc nhất** đối với đối tượng mà nó quản lý. Khi smart pointer được hủy hoặc reset, tài nguyên được giải phóng theo deleter. Quyền sở hữu có thể chuyển qua **move**; không được sao chép tùy ý thành hai owner cùng `delete` một đối tượng.
+`std::unique_ptr` holds **exclusive ownership** of the object it manages. When the smart pointer is destroyed or reset, the resource is freed via its deleter. Ownership can be transferred via **move**; it cannot arbitrarily be copied into two owners both calling `delete` on one object.
 
-### 13.2. `shared_ptr` và `weak_ptr`
+### 13.2. `shared_ptr` and `weak_ptr`
 
-Nếu nhiều owner thực sự cần chia sẻ vòng đời, C++ có `std::shared_ptr` (đếm owner) và `std::weak_ptr` (quan sát không giữ quyền sở hữu).
+If multiple owners genuinely need to share a lifecycle, C++ provides `std::shared_ptr` (counts owners) and `std::weak_ptr` (observes without owning).
 
 ~~~cpp
 #include <memory>
 
 struct Node {
     std::shared_ptr<Node> next;
-    std::weak_ptr<Node> parent; // Không giữ owner đối với parent.
+    std::weak_ptr<Node> parent; // Does not retain ownership of parent.
 };
 ~~~
 
-Hai đối tượng chỉ giữ `shared_ptr` tới nhau theo một chu trình có thể khiến bộ đếm owner không về 0; đây là dạng **chu trình sở hữu** cần được phá bằng `weak_ptr` hoặc thiết kế khác.
+Two objects holding `shared_ptr`s to each other in a cycle can prevent owner counts from reaching 0; this is an **ownership cycle** that must be broken with `weak_ptr` or a different design.
 
-**Không nên dùng `shared_ptr` cho mọi con trỏ chỉ để “an toàn”.** Nó có chi phí đếm tham chiếu và làm mô hình sở hữu phức tạp nếu dùng tùy tiện.
+**Do not use `shared_ptr` for every pointer just to "be safe."** It carries reference-counting cost and complicates the ownership model if used indiscriminately.
 
-## 14. Rust: ownership và borrowing giúp kiểm soát vòng đời
+## 14. Rust: ownership and borrowing control lifetimes
 
-Rust sử dụng hệ thống **ownership** và **borrowing** để kiểm tra nhiều quy tắc vòng đời lúc biên dịch trong phần mã an toàn. Mỗi giá trị thường có owner; khi owner kết thúc phạm vi và không chuyển ownership đi, cơ chế `Drop` giải phóng tài nguyên tương ứng.
+Rust uses **ownership** and **borrowing** to check many lifetime rules at compile time in safe code. Each value normally has an owner; when the owner leaves scope without transferring ownership, `Drop` releases the corresponding resource.
 
 ~~~rust
 fn make_numbers() -> Vec<i32> {
@@ -609,9 +609,9 @@ fn main() {
 }
 ~~~
 
-`Vec<i32>` thường quản lý một buffer cấp phát động. Giá trị `Vec` được **chuyển quyền sở hữu** ra khỏi hàm. Không có việc caller phải dùng tham chiếu treo tới biến cục bộ đã bị drop.
+`Vec<i32>` typically manages a dynamically allocated buffer. The `Vec` value **transfers ownership** out of the function. The caller does not use a dangling reference to a dropped local variable.
 
-### 14.1. `Box<T>` tạo ownership đối với dữ liệu cấp phát động
+### 14.1. `Box<T>` creates ownership for dynamically allocated data
 
 ~~~rust
 fn make_counter(initial: i32) -> Box<i32> {
@@ -625,48 +625,48 @@ fn main() {
 }
 ~~~
 
-`Box<T>` là một cách biểu diễn **ownership của một giá trị cấp phát động**. Khi `counter` bị drop sau khi còn ownership, vùng được quản lý được giải phóng theo cơ chế của Rust.
+`Box<T>` represents **ownership of a dynamically allocated value**. When `counter` is dropped while still holding ownership, the managed region is freed per Rust's mechanism.
 
-### 14.2. Vì sao không trả tham chiếu tới biến cục bộ?
+### 14.2. Why not return a reference to a local variable?
 
 ~~~rust
-// SAI: không biên dịch theo cách viết này.
+// WRONG: does not compile as written.
 // fn bad_counter() -> &'static i32 {
 //     let x = 42;
 //     &x
 // }
 ~~~
 
-Tham chiếu tới biến tự động `x` không thể hợp lệ như một tham chiếu sống `'static`. Bộ kiểm tra mượn (*borrow checker*) ngăn nhiều trường hợp sử dụng tham chiếu vượt quá thời gian sống của đối tượng.
+A reference to automatic variable `x` cannot be valid as a `'static` reference. The borrow checker prevents many cases of using references past the object's lifetime.
 
-Nhưng Rust không bảo đảm loại bỏ tất cả lỗi chương trình: `unsafe`, FFI, deadlock, lỗi logic, tràn tải và các vấn đề ứng dụng vẫn cần được đánh giá.
+Yet Rust does not eliminate all program bugs: `unsafe`, FFI, deadlocks, logic bugs, overload, and application-level issues still require evaluation.
 
-## 15. Scope kết thúc nhưng dữ liệu được chuyển ownership: một phép so sánh
+## 15. Scope ends while data transfers ownership: a comparison
 
-| Ngôn ngữ/cơ chế | Giá trị được trả sau hàm | Điều gì giữ dữ liệu hợp lệ? | Ai thu hồi? |
+| Language/mechanism | Returned value after function | What keeps data valid? | Who reclaims it? |
 | --- | --- | --- | --- |
-| C: trả `int` theo giá trị | Bản sao giá trị logic | Kết quả không phụ thuộc đối tượng cục bộ | Không có allocation cần giải phóng cho `int` này |
-| C: `malloc` rồi trả `int *` | Con trỏ tới allocation còn sống | Chưa gọi `free`, caller tuân thủ ownership | Bên nhận trách nhiệm `free` theo hợp đồng |
-| C: trả `&local` | Con trỏ tới đối tượng tự động đã hết thời gian sống | **Không hợp lệ** | Không được dùng con trỏ ấy |
-| Python: trả `list` | Tham chiếu tới list | Còn được giữ qua đường tham chiếu hợp lệ | Runtime quản lý đối tượng |
-| JavaScript: trả closure | Hàm và môi trường capture | Runtime giữ môi trường khi còn reachable | GC của runtime theo điều kiện riêng |
-| C++: trả `std::vector` | Giá trị vector có ownership hợp lệ | Move/copy/elision theo quy tắc ngôn ngữ | Destructor của vector |
-| C++: trả `unique_ptr<T>` | Chuyển quyền sở hữu của pointer | Owner được chuyển sang caller | Deleter khi owner kết thúc |
-| Rust: trả `Vec<T>`/`Box<T>` | Chuyển ownership | Borrow/ownership rules | `Drop` khi owner kết thúc |
+| C: return `int` by value | Copy of logical value | Result does not depend on local object | No allocation to free for this `int` |
+| C: `malloc` then return `int *` | Pointer to live allocation | Not yet `free`d, caller obeys ownership | Receiver is responsible for `free` per contract |
+| C: return `&local` | Pointer to expired automatic object | **Invalid** | Must not use that pointer |
+| Python: return `list` | Reference to list | Kept alive along valid reference paths | Runtime manages object |
+| JavaScript: return closure | Function and captured environment | Runtime keeps environment while reachable | Runtime GC under its conditions |
+| C++: return `std::vector` | Vector value with valid ownership | Move/copy/elision per language rules | Vector's destructor |
+| C++: return `unique_ptr<T>` | Transfers pointer ownership | Owner moved to caller | Deleter when owner ends |
+| Rust: return `Vec<T>`/`Box<T>` | Transfers ownership | Borrow/ownership rules | `Drop` when owner ends |
 
-Bảng so sánh **ngữ nghĩa dùng được của dữ liệu**, không khẳng định vị trí vật lý cố định của mọi đối tượng trên stack/heap.
+The table compares **usable semantics of data**, without claiming fixed physical stack/heap locations for all objects.
 
-## 16. Những lỗi nguy hiểm: dangling, use-after-free và double-free
+## 16. Dangerous bugs: dangling, use-after-free, and double-free
 
-**Dangling pointer/reference** là con trỏ hoặc tham chiếu không còn trỏ tới một đối tượng đang sống hợp lệ. Hai cách dẫn tới vấn đề:
+A **dangling pointer/reference** is a pointer or reference that no longer points to a validly live object. Two ways this happens:
 
-- Trả địa chỉ của đối tượng **tự động đã hết thời gian sống**.
-- `free` một vùng đã cấp phát nhưng vẫn giữ **alias** cho phép chương trình cố truy cập vùng cũ.
+- Returning the address of an **expired automatic object**.
+- `free`ing an allocated region while keeping an **alias** through which the program tries to access the old region.
 
 ### 16.1. Use-after-free
 
 ~~~c
-/* SAI: minh họa hành vi không được thực hiện. */
+/* WRONG: illustrates behavior that must not be executed. */
 #include <stdlib.h>
 
 void bad_use(void) {
@@ -680,21 +680,21 @@ void bad_use(void) {
 }
 ~~~
 
-Sau `free(p)`, chương trình **không còn quyền truy cập đối tượng cũ**. Bộ cấp phát có thể tái sử dụng vùng đó cho đối tượng khác hoặc phát hiện lỗi; việc thấy dữ liệu cũ trong một lần chạy không làm truy cập trở nên hợp lệ.
+After `free(p)`, the program **no longer has permission to access the old object**. The allocator may reuse that region for another object or detect the error; seeing old data on one run does not make the access valid.
 
 ### 16.2. Double-free
 
 ~~~c
-/* SAI: minh họa hai owner giả định giải phóng cùng một khối. */
+/* WRONG: illustrates two assumed owners freeing the same block. */
 void bad_double_free(int *p) {
     free(p);
-    /* free(p); */ /* Không được giải phóng lại khối cũ. */
+    /* free(p); */ /* Must not free the same block again. */
 }
 ~~~
 
-Double-free có thể làm hỏng trạng thái bộ cấp phát. Gán con trỏ thành `NULL` sau `free` có thể phòng **một lần dùng nhầm qua đúng biến ấy**, nhưng không xử lý các alias khác.
+Double-free can corrupt allocator state. Setting a pointer to `NULL` after `free` can guard against **one accidental reuse through that exact variable**, yet does not handle other aliases.
 
-### 16.3. Buffer overflow và out-of-bounds
+### 16.3. Buffer overflow and out-of-bounds
 
 ~~~c
 #include <stdlib.h>
@@ -708,70 +708,70 @@ void safe_bounds_example(void) {
     for (size_t i = 0; i < count; ++i) {
         a[i] = (int)i;
     }
-    /* a[3] = 99; */ /* SAI: chỉ số hợp lệ là 0,1,2. */
+    /* a[3] = 99; */ /* WRONG: valid indices are 0,1,2. */
     free(a);
 }
 ~~~
 
-Một lỗi truy cập quá giới hạn **không nhất thiết cần đối tượng đã bị free**. Chương trình có thể ghi ra ngoài khối trong khi khối còn sống; lỗi này thuộc **kiểm soát biên và an toàn bộ nhớ**.
+An out-of-bounds access **does not require the object to have been freed**. A program can write outside a block while the block is still alive; this belongs to **bounds checking and memory safety**.
 
-### 16.4. Khi nào ba lỗi này không tương đương?
+### 16.4. When are these bugs not equivalent?
 
-| Lỗi | Đối tượng có còn sống không? | Vấn đề chính |
+| Bug | Is the object still alive? | Core issue |
 | --- | --- | --- |
-| Use-after-free | Đã kết thúc thời gian sống | Vẫn truy cập qua con trỏ cũ |
-| Double-free | Đã được giải phóng trước đó | Cố giải phóng lại |
-| Out-of-bounds | Có thể vẫn sống | Truy cập địa chỉ ngoài phạm vi cho phép |
-| Memory leak | Có thể vẫn được allocator giữ | Không có đường hoặc cơ chế giải phóng đúng lúc |
+| Use-after-free | Lifetime has ended | Still accessing via old pointer |
+| Double-free | Previously freed | Attempting to free again |
+| Out-of-bounds | May still be alive | Accessing addresses outside permitted range |
+| Memory leak | May still be held by allocator | No path or mechanism to free on time |
 
-Trong mã C/C++ có hành vi không xác định, không được dự đoán “chắc chắn sẽ crash”. Lỗi có thể **ẩn**, biểu hiện muộn hoặc bị tối ưu hóa làm thay đổi cách quan sát.
+In C/C++ code with undefined behavior, never predict "it will definitely crash." Bugs can **hide**, surface late, or have their observable behavior altered by optimization.
 
-## 17. Garbage collection: reachability và vòng đời quan sát được
+## 17. Garbage collection: reachability and observable lifetime
 
-**Garbage collection (GC)** là nhóm kỹ thuật quản lý bộ nhớ tự động. Một mô hình thông dụng là bắt đầu từ các **root** mà runtime biết, xác định đối tượng nào còn có thể truy cập và thu hồi đối tượng không còn reachable.
+**Garbage collection (GC)** is a family of automatic memory management techniques. A common model starts from **roots** known to the runtime, determines which objects remain reachable, and reclaims objects that are no longer reachable.
 
 ~~~mermaid
 flowchart TD
-    R["GC roots"] --> A["Đối tượng A"]
-    A --> B["Đối tượng B"]
-    A --> C["Đối tượng C"]
-    X["Đối tượng X"] --> Y["Đối tượng Y"]
+    R["GC roots"] --> A["Object A"]
+    A --> B["Object B"]
+    A --> C["Object C"]
+    X["Object X"] --> Y["Object Y"]
     Y --> X
-    note["X và Y không có đường từ root: có thể được thu gom"]
+    note["X and Y have no path from roots: eligible for collection"]
     note -.-> X
 ~~~
 
-**Chu trình tham chiếu** tự nó không có nghĩa rò rỉ trong một collector có khả năng truy vết. X và Y có thể chỉ trỏ tới nhau nhưng không được truy cập từ root, nên có thể được thu hồi.
+**Reference cycles** by themselves do not mean a leak in a tracing collector. X and Y may point to each other yet be unreachable from roots, so they can be reclaimed.
 
 ### 17.1. Reference counting
 
-**Đếm tham chiếu** ghi nhận số tham chiếu thuộc diện đếm tới đối tượng. Khi số đếm về 0, runtime có thể thu hồi đối tượng theo cơ chế của nó.
+**Reference counting** tracks the number of counted references to an object. When the count drops to 0, the runtime can reclaim the object per its mechanism.
 
-Ưu điểm thường gặp:
+Common strengths:
 
-- Nhiều đối tượng có thể được xử lý sớm khi không còn tham chiếu.
-- Mô hình sở hữu tham chiếu tương đối trực quan trong một số thư viện/runtime.
+- Many objects can be handled promptly when references disappear.
+- The reference ownership model is relatively intuitive in some libraries/runtimes.
 
-Giới hạn:
+Limitations:
 
-- Thay đổi tham chiếu có chi phí duy trì bộ đếm.
-- Chu trình owner có thể khiến số đếm không tự về 0.
-- Thời điểm callback/hủy đối tượng còn chịu quy tắc ngôn ngữ và runtime.
+- Updating references incurs counter maintenance cost.
+- Owner cycles can keep counts from reaching 0 automatically.
+- Callback/object destruction timing remains subject to language and runtime rules.
 
-Python trong CPython kết hợp reference counting với cơ chế thu gom chu trình; C++ `shared_ptr` thường quản lý vòng đời bằng reference counting của ownership. Đây là **hai hệ sinh thái khác nhau** và không nên đồng nhất toàn bộ hành vi.
+Python in CPython combines reference counting with a cycle collector; C++ `shared_ptr` typically manages lifetimes by ownership reference counting. These are **two distinct ecosystems** and their behaviors must not be completely equated.
 
-### 17.2. Tracing GC và những biến thể
+### 17.2. Tracing GC and its variants
 
-Một collector có thể dùng các ý tưởng:
+A collector may use ideas such as:
 
-- **Mark–sweep**: đánh dấu đối tượng reachable rồi thu hồi đối tượng không được đánh dấu.
-- **Copying/compacting**: chuyển/thu gọn các đối tượng sống để quản lý không gian hiệu quả hơn trong cấu hình phù hợp.
-- **Generational GC**: tổ chức đối tượng theo nhóm tuổi với giả thuyết nhiều đối tượng sống ngắn.
-- **Incremental/concurrent collection**: phân tán hoặc thực hiện một phần công việc thu gom song song với chương trình.
+- **Mark–sweep**: mark reachable objects, then reclaim unmarked ones.
+- **Copying/compacting**: move/compact live objects to manage space more efficiently in suitable configurations.
+- **Generational GC**: group objects by age under the hypothesis that many objects are short-lived.
+- **Incremental/concurrent collection**: spread out or perform parts of collection alongside program execution.
 
-Không có nghĩa mọi runtime đều dùng tất cả kỹ thuật này. **Cần xem phiên bản và cấu hình GC cụ thể** khi cần phân tích latency, throughput hoặc giới hạn RAM.
+Not every runtime uses all of these techniques. **Check the specific GC version and configuration** when analyzing latency, throughput, or RAM limits.
 
-### 17.3. Reachable không đồng nghĩa còn hữu ích
+### 17.3. Reachable does not mean still useful
 
 ~~~python
 all_results = []
@@ -780,31 +780,31 @@ def remember_result(result: bytes) -> None:
     all_results.append(result)
 ~~~
 
-Nếu ứng dụng chạy liên tục và `all_results` không được giới hạn, các `bytes` cũ vẫn reachable. GC không biết điều kiện nghiệp vụ “chỉ cần kết quả trong 30 phút”.
+If the application runs continuously and `all_results` is unbounded, old `bytes` remain reachable. GC does not know the business rule "only keep results for 30 minutes."
 
-Một **cache có giới hạn kích thước/thời gian sống** và chính sách loại bỏ thường quan trọng hơn cố ép collector chạy liên tục.
+A **size/TTL-bounded cache** and eviction policy usually matter more than trying to force the collector to run repeatedly.
 
-### 17.4. Không trông chờ GC để đóng tài nguyên ngoài RAM
+### 17.4. Do not wait on GC to close non-RAM resources
 
-Đối tượng Python giữ file descriptor hoặc socket có thể được collector xử lý ở một thời điểm không xác định với ứng dụng; nhưng hệ điều hành lại có **giới hạn số handle**, kết nối và tài nguyên tương tự. Việc chờ bộ nhớ hết reachable không thay thế **đóng kết nối khi không cần**.
+A Python object holding a file descriptor or socket may be processed by the collector at a time unspecified to the application; meanwhile, the operating system has **limits on open handles**, connections, and similar resources. Waiting for memory to become unreachable does not replace **closing connections when no longer needed**.
 
-## 18. Giải phóng bộ nhớ khác giải phóng tài nguyên hệ điều hành
+## 18. Freeing memory differs from releasing OS resources
 
-Một tiến trình sử dụng nhiều loại tài nguyên:
+A process uses multiple kinds of resources:
 
-| Tài nguyên | Ví dụ | Kết thúc vòng đời thế nào? |
+| Resource | Examples | How does its lifecycle end? |
 | --- | --- | --- |
-| Bộ nhớ động | Khối cấp phát, buffer | `free`, destructor, `Drop` hoặc GC theo mô hình |
-| Tệp đang mở | File descriptor/handle | `close` hoặc cơ chế RAII/context manager |
-| Socket mạng | TCP connection | `close`, shutdown, xử lý timeout |
-| Kết nối DB | Connection/transaction | Trả về pool, commit/rollback, close |
-| Khóa đồng bộ | Mutex/lock | Unlock theo đúng hợp đồng |
-| Subscription | Event listener, callback | Hủy đăng ký khi không còn cần |
-| GPU buffer | VRAM | API giải phóng của thiết bị/thư viện |
+| Dynamic memory | Allocated blocks, buffers | `free`, destructor, `Drop`, or GC per model |
+| Open files | File descriptors/handles | `close` or RAII/context manager |
+| Network sockets | TCP connections | `close`, shutdown, timeout handling |
+| DB connections | Connections/transactions | Return to pool, commit/rollback, close |
+| Sync locks | Mutex/lock | Unlock per contract |
+| Subscriptions | Event listeners, callbacks | Unsubscribe when no longer needed |
+| GPU buffers | VRAM | Device/library release API |
 
-Các tài nguyên này **có thể được mô tả bằng đối tượng trong heap**, nhưng bản thân tài nguyên không nhất thiết chỉ là vài byte RAM của đối tượng ấy.
+These resources **can be represented by heap objects**, yet the resource itself is not merely a few bytes of RAM in that object.
 
-### 18.1. Context manager trong Python
+### 18.1. Context managers in Python
 
 ~~~python
 from pathlib import Path
@@ -814,9 +814,9 @@ def first_line(path: Path) -> str:
         return file.readline().rstrip("\n")
 ~~~
 
-`with` giúp **đóng file** khi rời context, kể cả khi code trong block ném ngoại lệ theo cơ chế context manager. Dữ liệu chuỗi được trả về vẫn hợp lệ sau khi file đã đóng.
+`with` **closes the file** when leaving context, even if code in the block throws an exception under the context manager mechanism. The returned string data remains valid after the file has closed.
 
-### 18.2. RAII trong C++
+### 18.2. RAII in C++
 
 ~~~cpp
 #include <fstream>
@@ -830,39 +830,39 @@ std::string read_first_line(const std::string& path) {
 }
 ~~~
 
-Đối tượng `std::ifstream` quản lý file. Khi đối tượng hết thời gian sống, destructor giải phóng tài nguyên file theo ngữ nghĩa thư viện. Việc **trả chuỗi** không cần giữ file mở.
+The `std::ifstream` object manages the file. When its lifetime ends, the destructor releases the file resource under library semantics. **Returning the string** does not require keeping the file open.
 
-Đây là khác biệt quan trọng: **dữ liệu kết quả** có thể sống lâu hơn hàm, còn **tài nguyên tạm thời dùng để tính kết quả** nên được giải phóng ngay khi không còn cần.
+This is an important distinction: **result data** can outlive the function, whereas **temporary resources used to compute the result** should be released as soon as they are no longer needed.
 
-## 19. Ownership và aliasing: ai được phép giải phóng?
+## 19. Ownership and aliasing: who is allowed to free?
 
-Khi nhiều con trỏ hoặc tham chiếu cùng chỉ tới một đối tượng, cần xác định **bên nào sở hữu**, bên nào chỉ **mượn để sử dụng**.
+When multiple pointers or references point to the same object, we must identify **who owns it** and who merely **borrows it for use**.
 
-### 19.1. Ba kiểu hợp đồng thường gặp
+### 19.1. Three common contract patterns
 
-| Hợp đồng | Caller được làm gì? | Trách nhiệm |
+| Contract | What can the caller do? | Responsibility |
 | --- | --- | --- |
-| **Owned result** | Giữ kết quả qua lời gọi, chuyển quyền sở hữu nếu cho phép | Giải phóng qua đúng API |
-| **Borrowed view/reference** | Đọc/ghi trong phạm vi và điều kiện đã công bố | Không tự giải phóng đối tượng |
-| **Shared ownership** | Nhiều owner cùng giữ đối tượng | Quản lý đếm ownership hoặc cơ chế tương ứng |
+| **Owned result** | Keep result beyond call, transfer ownership if allowed | Free via the proper API |
+| **Borrowed view/reference** | Read/write within published scope and conditions | Must not free the object |
+| **Shared ownership** | Multiple owners retain the object together | Manage ownership counts or corresponding mechanism |
 
-Trong C, kiểu `int *` **không tự cho biết** đây là owned hay borrowed pointer. Phải dựa vào tài liệu API, convention hoặc wrapper.
+In C, the type `int *` **does not by itself state** whether it is an owned or borrowed pointer. You must rely on API docs, conventions, or wrappers.
 
-### 19.2. Một API C dễ hiểu hơn khi ghi rõ ownership
+### 19.2. A C API is clearer when ownership is explicit
 
 ~~~c
-/* API ví dụ:
- * create_buffer(count): trả owned pointer; NULL báo lỗi hoặc count=0
- * consume_buffer(data, count): chỉ mượn, không free
- * destroy_buffer(data): giải phóng pointer do create_buffer cấp phát
+/* Example API:
+ * create_buffer(count): returns owned pointer; NULL on error or count=0
+ * consume_buffer(data, count): borrows only, does not free
+ * destroy_buffer(data): frees pointer allocated by create_buffer
  */
 ~~~
 
-Với hợp đồng như trên, cần phân biệt rõ `NULL` khi **count=0 thành công** và `NULL` do **cấp phát thất bại**. Một API tốt có thể trả **mã trạng thái** riêng và đưa kết quả qua out-parameter.
+With such a contract, clearly distinguish `NULL` on **successful `count=0`** from `NULL` on **allocation failure**. A good API can return a separate **status code** and pass the result via an out-parameter.
 
-### 19.3. Shallow copy và deep copy
+### 19.3. Shallow copy and deep copy
 
-Trong Python:
+In Python:
 
 ~~~python
 original = [[1], [2]]
@@ -874,13 +874,13 @@ assert shallow is not original
 assert shallow[0] is original[0]
 ~~~
 
-`original.copy()` tạo **list ngoài mới**, nhưng những list con vẫn được chia sẻ. Nếu hợp đồng đòi **bản sao độc lập toàn bộ cấu trúc**, phải cân nhắc deep copy với các loại đối tượng và liên kết phù hợp.
+`original.copy()` creates a **new outer list**, yet the sublists remain shared. If the contract demands a **completely independent copy of the whole structure**, consider deep copying for suitable object types and links.
 
-**Deep copy không luôn mong muốn:** đối với kết nối DB, file descriptor, khóa hoặc đối tượng quản lý tài nguyên, sao chép mù quáng có thể vô nghĩa hoặc nguy hiểm.
+**Deep copy is not always desirable:** for DB connections, file descriptors, locks, or resource-managing objects, blind copying can be meaningless or dangerous.
 
-## 20. Sơ đồ đối tượng: một owner, nhiều view và thời điểm kết thúc
+## 20. Object diagram: one owner, multiple views, and termination time
 
-Giả sử trong C++ một đối tượng `std::vector` sở hữu vùng dữ liệu và code khác chỉ giữ một view hoặc con trỏ:
+Suppose in C++ a `std::vector` owns a data region while other code holds only a view or pointer:
 
 ~~~text
 owner: std::vector<int>
@@ -890,16 +890,16 @@ owner: std::vector<int>
                             |           |
                       borrowed view   pointer
 
-Sau khi owner giải phóng buffer:
-  - view và pointer cũ không còn được dùng để truy cập dữ liệu.
+After owner frees buffer:
+  - old views and pointers must no longer be used to access data.
 ~~~
 
-View **không giữ đối tượng sống** nếu hợp đồng của nó là non-owning. Ví dụ `std::span`, `std::string_view` và những con trỏ C++ thô có thể trở thành dangling nếu owner kết thúc hoặc chuyển vùng lưu trữ.
+A view **does not keep an object alive** if its contract is non-owning. For example, `std::span`, `std::string_view`, and raw C++ pointers can become dangling if the owner finishes or moves storage.
 
-### 20.1. C++: trả `string_view` tới chuỗi cục bộ là lỗi
+### 20.1. C++: returning a `string_view` to a local string is a bug
 
 ~~~cpp
-// SAI: chỉ để phân tích.
+// WRONG: for analysis only.
 #include <string>
 #include <string_view>
 
@@ -909,11 +909,11 @@ std::string_view bad_title() {
 }
 ~~~
 
-`std::string_view` không sở hữu chuỗi. Khi `title` hết thời gian sống, view trả về không còn tham chiếu tới một chuỗi sống hợp lệ.
+`std::string_view` does not own the string. When `title`'s lifetime ends, the returned view no longer references a live string.
 
-Thay bằng một **`std::string` trả theo giá trị** nếu caller cần sở hữu nội dung, hoặc trả view tới dữ liệu có vòng đời dài hơn **đã được hợp đồng bảo đảm**.
+Replace with a **`std::string` returned by value** if the caller needs to own the contents, or return a view to data with a longer **contractually guaranteed** lifetime.
 
-### 20.2. Con trỏ vào vector có thể mất hiệu lực sau khi resize
+### 20.2. Pointers into a vector can be invalidated after resize
 
 ~~~cpp
 #include <vector>
@@ -922,17 +922,17 @@ void invalidation_example() {
     std::vector<int> data{1, 2};
     int *old = data.data();
     data.push_back(3);
-    // Không được mặc định dùng old: push_back có thể reallocate.
+    // Do not assume old is usable: push_back may reallocate.
 }
 ~~~
 
-Ngay cả khi owner `data` còn sống, việc **thay đổi cấu trúc lưu trữ** có thể làm con trỏ/view cũ mất hiệu lực. Vì thế lifetime cần xét **cả phép biến đổi dữ liệu**, không chỉ lúc đối tượng quản lý bị hủy.
+Even while owner `data` remains alive, **changing storage layout** can invalidate old pointers/views. Thus lifetime analysis must account for **mutating operations**, not only when the managing object is destroyed.
 
-## 21. Escape analysis và quyết định đặt dữ liệu ở đâu
+## 21. Escape analysis and deciding where to place data
 
-Một số trình biên dịch/runtime có thể thực hiện **escape analysis**: phân tích xem tham chiếu/đối tượng có thể được sử dụng ngoài phạm vi hiện tại hay không, từ đó chọn cách lưu và tối ưu hóa.
+Some compilers/runtimes perform **escape analysis**: analyzing whether a reference/object can be used outside its current scope, and choosing storage and optimizations accordingly.
 
-### 21.1. Ví dụ Go
+### 21.1. Go example
 
 ~~~go
 package main
@@ -950,147 +950,147 @@ func main() {
 }
 ~~~
 
-Ví dụ Go là **hợp lệ về mặt ngôn ngữ**: trình biên dịch/runtime phải bảo đảm đối tượng còn sống khi caller dùng con trỏ hợp lệ. Compiler có thể quyết định đưa `x` lên heap nếu cần, nhưng **địa điểm cấp phát thực tế là quyết định tối ưu và phân tích của compiler**, không phải một luật đơn giản rằng mọi `&x` luôn đặt trên heap.
+The Go example is **valid in the language**: the compiler/runtime must ensure the object remains alive while the caller uses the valid pointer. The compiler may choose to place `x` on the heap if needed, yet **actual allocation placement is a compiler analysis and optimization decision**, not a simplistic rule that every `&x` always goes on the heap.
 
-So sánh với C ở phần 5: `return &local` trong C tạo con trỏ tới đối tượng tự động đã kết thúc vòng đời; không thể sao chép kinh nghiệm từ Go sang C mà bỏ qua **ngữ nghĩa ngôn ngữ**.
+Compare with C in Section 5: `return &local` in C creates a pointer to an automatic object whose lifetime has ended; you cannot copy habits from Go to C while ignoring **language semantics**.
 
-### 21.2. Không phải đối tượng nào “có dạng object” cũng bắt buộc vào heap
+### 21.2. Not every "object-like" entity must go on the heap
 
-Compiler tối ưu có thể:
+An optimizing compiler can:
 
-- Giữ dữ liệu trong thanh ghi.
-- Loại bỏ hoàn toàn allocation nếu không cần đối tượng vật lý.
-- Đặt dữ liệu trong vùng có vòng đời phù hợp khi chứng minh được tính an toàn.
-- Dùng stack allocation hay scalar replacement trong những tình huống runtime hỗ trợ.
+- Keep data in registers.
+- Eliminate the allocation entirely if no physical object is needed.
+- Place data in a suitably scoped region when safety is proven.
+- Use stack allocation or scalar replacement where supported by the runtime.
 
-Với JVM và những hệ JIT khác, một số allocation có thể được tối ưu hóa dựa trên escape analysis. **Không suy từ dòng mã `new` rằng luôn có một khối heap vật lý tồn tại đúng như hình dung ban đầu** trong mọi lần chạy.
+In the JVM and other JIT systems, certain allocations can be optimized away via escape analysis. **Do not infer from a `new` statement that a physical heap block always exists as initially pictured** on every run.
 
-### 21.3. Phân biệt bảo đảm ngôn ngữ và cách hiện thực
+### 21.3. Distinguishing language guarantees from implementation details
 
-| Phát biểu | Thuộc về |
+| Statement | Belongs to |
 | --- | --- |
-| “Caller có thể dùng kết quả trả về hợp lệ” | Ngữ nghĩa/hợp đồng ngôn ngữ và API |
-| “Object nằm ở địa chỉ X thuộc heap” | Chi tiết runtime, allocator, tối ưu và môi trường |
-| “Đối tượng được thu hồi đúng khi dòng code Y chạy” | Chỉ đúng nếu ngôn ngữ/API có bảo đảm tương ứng |
-| “Compiler chắc chắn chuyển biến local lên heap” | Cần kiểm chứng theo compiler, phiên bản và mã cụ thể |
+| "The caller can validly use the returned result" | Language/API semantics and contract |
+| "The object sits at heap address X" | Runtime, allocator, optimization, and environment details |
+| "The object is reclaimed right when line Y executes" | Only true if the language/API gives that guarantee |
+| "The compiler definitely moves this local variable to the heap" | Must be verified per compiler, version, and specific code |
 
-**Kết luận:** chọn thiết kế dựa trên **bảo đảm về vòng đời**, dùng profiler và tài liệu runtime khi muốn biết **cấp phát vật lý**.
+**Conclusion:** base design on **lifetime guarantees**, and use profilers and runtime docs when you need to know **physical allocation**.
 
-## 22. Hệ điều hành cấp bộ nhớ và allocator quản lý các khối ra sao?
+## 22. How does the OS supply memory and the allocator manage blocks?
 
-Trong một tiến trình, `malloc` thường làm việc thông qua **allocator trong thư viện runtime**. Allocator có thể tái sử dụng các khối đã có và khi cần thì yêu cầu thêm vùng địa chỉ/bộ nhớ từ hệ điều hành theo cơ chế tương ứng.
+Inside a process, `malloc` typically works through an **allocator in the runtime library**. The allocator can reuse existing blocks and, when needed, request additional address regions/memory from the OS via the appropriate mechanisms.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng: malloc/new/object allocation"] --> B["Allocator của runtime"]
-    B --> C["Khối đang cấp phát và khối có thể tái sử dụng"]
-    B --> D["API hệ điều hành / ánh xạ trang"]
-    D --> E["Không gian địa chỉ ảo của tiến trình"]
-    E --> F["Trang vật lý/swap theo chính sách OS"]
+    A["Application: malloc/new/object allocation"] --> B["Runtime allocator"]
+    B --> C["Allocated blocks and reusable blocks"]
+    B --> D["OS API / page mapping"]
+    D --> E["Process virtual address space"]
+    E --> F["Physical pages/swap per OS policy"]
 ~~~
 
-**Không nên kết luận** mỗi lần `malloc(32)` tương ứng một lần gọi hệ điều hành hoặc một trang RAM mới. Allocator thường giữ cấu trúc quản lý để đáp ứng nhiều yêu cầu nhỏ mà không gọi OS cho từng khối.
+**Do not conclude** that every `malloc(32)` corresponds to one OS call or a new RAM page. Allocators normally maintain management structures to serve many small requests without calling the OS for each block.
 
-### 22.1. Địa chỉ ảo khác RAM vật lý
+### 22.1. Virtual addresses differ from physical RAM
 
-- **Không gian địa chỉ ảo** là các địa chỉ mà tiến trình có thể dùng theo ánh xạ.
-- **RAM vật lý** là tài nguyên thật trên máy.
-- **Page table**, bộ nhớ ảo và cơ chế phân trang điều phối ánh xạ.
-- Trong một số cấu hình, vùng địa chỉ đã được cấp phát chưa chắc đã có đủ trang vật lý được chạm tới và sẵn sàng.
+- **Virtual address space** comprises addresses a process can use via mappings.
+- **Physical RAM** is real hardware resource on the machine.
+- **Page tables**, virtual memory, and paging mechanisms coordinate mappings.
+- In some configurations, an allocated address region may not yet have enough physical pages touched and backed ready.
 
-Vì thế “đã `malloc` thành công” không phải lời bảo đảm tuyệt đối rằng mọi thao tác ghi sau đó chắc chắn không gặp lỗi tài nguyên trên mọi hệ điều hành/cấu hình. Cần hiểu **overcommit**, giới hạn cgroup/container, quota và chính sách OOM phù hợp môi trường.
+Hence "malloc succeeded" is not an absolute guarantee that all subsequent writes will never hit resource errors on every OS/configuration. You must understand **overcommit**, cgroup/container limits, quotas, and OOM policies suited to the environment.
 
-### 22.2. Không phải `free` là RAM lập tức trả về OS
+### 22.2. Calling `free` does not immediately return RAM to the OS
 
-Khi `free`, allocator có thể **giữ lại khối** để tái sử dụng trong tiến trình; nó không nhất thiết lập tức trả trang về hệ điều hành. Vì vậy số đo RSS của tiến trình không luôn giảm ngay sau một lần `free`.
+When `free` is called, the allocator may **keep the block** for reuse inside the process; it does not necessarily return pages to the OS right away. Consequently, a process's RSS measurement does not always drop immediately after a `free`.
 
-**Liveness đối tượng**, **dung lượng allocator đã quản lý** và **bộ nhớ vật lý đo được** là các khái niệm liên quan nhưng khác nhau.
+**Object liveness**, **allocator-managed capacity**, and **measured physical memory** are related yet distinct concepts.
 
-## 23. Phân mảnh bộ nhớ và locality
+## 23. Memory fragmentation and locality
 
-Cấp phát/xóa nhiều khối kích thước khác nhau có thể tạo **fragmentation**, làm không gian khó sử dụng hiệu quả.
+Allocating and freeing many differently sized blocks can create **fragmentation**, making space hard to use efficiently.
 
-### 23.1. Hai ý nghĩa phân mảnh
+### 23.1. Two meanings of fragmentation
 
-- **External fragmentation**: vùng trống bị chia nhỏ, khó đáp ứng một yêu cầu khối lớn liên tục trong ngữ cảnh allocator cần sự liên tục.
-- **Internal fragmentation**: allocator cấp phát khối lớn hơn nhu cầu thực tế do lớp kích thước, canh hàng hoặc metadata.
+- **External fragmentation**: free space is split into small pieces, making it hard to satisfy a large contiguous block request in an allocator requiring contiguity.
+- **Internal fragmentation**: the allocator gives a larger block than actually requested due to size classes, alignment, or metadata.
 
-Khi mô tả phân mảnh phải nói rõ bộ cấp phát và cách quản lý địa chỉ. Bộ nhớ ảo và allocator hiện đại có nhiều cách giảm tác động; không nên xem hình minh họa đơn giản là trạng thái bắt buộc của mọi heap.
+When describing fragmentation, specify the allocator and address-management scheme. Virtual memory and modern allocators have many ways to mitigate impact; do not treat a simplified diagram as mandatory state for every heap.
 
-### 23.2. Cache locality và bố trí dữ liệu
+### 23.2. Cache locality and data layout
 
-Một `vector` hoặc mảng dữ liệu liên tục có thể thuận lợi cho CPU cache khi duyệt tuần tự. Một linked list gồm nhiều nút cấp phát rời rạc có thể cần theo con trỏ qua các vị trí khác nhau, gây nhiều cache miss.
+A `vector` or contiguous data array can be friendly to CPU caches during sequential traversal. A linked list made of many scattered allocated nodes may have to chase pointers across distant locations, causing many cache misses.
 
-Đây là lý do hai cách hiện thực cùng có độ phức tạp O(n) khi duyệt vẫn có thể khác **hằng số thời gian và hành vi bộ nhớ** đáng kể.
+This is why two implementations both having O(n) traversal complexity can still differ significantly in **constant factors and memory behavior**.
 
-### 23.3. Pool, arena và bump allocator
+### 23.3. Pools, arenas, and bump allocators
 
-Khi ứng dụng tạo nhiều đối tượng cùng kiểu hoặc có cùng ranh giới vòng đời, có thể cân nhắc:
+When an application creates many objects of the same type or sharing a lifecycle boundary, you can consider:
 
-- **Object pool**: tái sử dụng các đối tượng/khối theo chính sách.
-- **Arena/region allocator**: cấp phát nhiều đối tượng trong một vùng và giải phóng cả vùng ở một mốc.
-- **Bump allocator**: cấp phát bằng cách tiến con trỏ trong một vùng đã chuẩn bị.
+- **Object pool**: reuse objects/blocks according to policy.
+- **Arena/region allocator**: allocate many objects in one region and free the whole region at one milestone.
+- **Bump allocator**: allocate by advancing a pointer within a prepared region.
 
-Các kỹ thuật này có thể giảm chi phí cấp phát và phân mảnh trong đúng workload, nhưng **thay đổi mô hình ownership**. Nếu một đối tượng trong arena cần sống sau khi arena bị giải phóng, tham chiếu tới nó sẽ trở thành vô hiệu. Không dùng arena chỉ vì “nhanh” mà không chứng minh vòng đời phù hợp.
+These techniques can cut allocation cost and fragmentation in the right workload, yet **change the ownership model**. If an object in an arena must outlive the arena's deallocation, references to it become invalid. Do not use an arena merely for "speed" without proving lifetimes align.
 
-## 24. Chi phí cấp phát và Big-O
+## 24. Allocation cost and Big-O
 
-Ta thường phân tích thuật toán bằng thời gian O(n), O(log n) và bộ nhớ phụ. Với cấp phát động, cần làm rõ **đã tính những chi phí nào**.
+We often analyze algorithms via O(n), O(log n) time and auxiliary space. With dynamic allocation, clarify **which costs are counted**.
 
-### 24.1. Một đối tượng không chỉ có phần payload
+### 24.1. An object is more than its payload
 
-Giả sử muốn lưu n số nguyên:
+Suppose we want to store `n` integers:
 
 \[
 B_{\text{payload}}=n\cdot \operatorname{sizeof}(\texttt{int}).
 \]
 
-Bộ nhớ thực còn có thể chứa:
+Actual memory may also include:
 
-- Metadata của allocator, alignment và lớp kích thước.
-- Overhead của container, con trỏ và capacity dự trữ.
-- Đối tượng runtime, header, thông tin kiểu hoặc GC.
-- Bộ nhớ cache, stack, tài nguyên từ thư viện khác.
+- Allocator metadata, alignment, and size classes.
+- Container overhead, pointers, and reserved capacity.
+- Runtime objects, headers, type info, or GC metadata.
+- Caches, stacks, and resources from other libraries.
 
-Do đó **n × kích thước giá trị** chỉ là một phần của bộ nhớ đỉnh.
+Therefore **`n × value size`** is only part of peak memory.
 
-### 24.2. Mảng động: thêm cuối O(1) khấu hao
+### 24.2. Dynamic arrays: amortized O(1) append
 
-Một mảng động có thể tăng capacity theo cấp số nhân khi đầy. Khi phải tăng từ c lên khoảng 2c, có thể cần sao chép c phần tử, khiến **một lần append** tốn O(c).
+A dynamic array can grow capacity geometrically when full. When growing from `c` to roughly `2c`, copying `c` elements may be required, making **a single append** cost O(c).
 
-Nhưng tổng số phần tử được sao chép qua một chuỗi n lần append có thể được chặn bởi cấp số nhân:
+However, total elements copied over a sequence of `n` appends can be bounded by a geometric series:
 
 \[
 1+2+4+\cdots+2^k < 2^{k+1}=O(n).
 \]
 
-Vì vậy **append có O(1) khấu hao** trong mô hình tăng capacity phù hợp, không phải O(1) xấu nhất cho từng lần. Chi phí thực còn phụ thuộc allocator, kiểu phần tử và ngôn ngữ.
+Thus **append is amortized O(1)** under a suitable capacity growth model, not worst-case O(1) for every individual append. Actual cost also depends on allocator, element type, and language.
 
-### 24.3. Tạo n đối tượng riêng lẻ và một mảng không giống nhau
+### 24.3. Creating `n` individual objects vs. one array is not the same
 
-Hai thiết kế có thể có cùng O(n) tổng dung lượng payload nhưng khác:
+Two designs can have the same O(n) total payload size yet differ in:
 
-- Số lần allocator được gọi.
-- Số header và con trỏ.
-- Độ cục bộ dữ liệu.
-- Chi phí GC/destructor.
-- Số lượng trang nhớ cần chạm tới.
+- Number of allocator calls.
+- Number of headers and pointers.
+- Data locality.
+- GC/destructor cost.
+- Number of memory pages touched.
 
-Khi **n lớn**, số allocation và bố trí dữ liệu có thể quan trọng. Một mảng cấu trúc liên tục, struct-of-arrays hoặc buffer nhị phân có thể phù hợp hơn hàng triệu object nhỏ, nếu bài toán và ngôn ngữ cho phép.
+When **`n` is large**, allocation count and data layout can matter greatly. A contiguous struct array, struct-of-arrays, or binary buffer can outperform millions of small objects if the problem and language permit.
 
-### 24.4. Không có định lý “malloc luôn O(1)”
+### 24.4. There is no theorem that "`malloc` is always O(1)"
 
-Thời gian của `malloc`/`free` tùy allocator, độ lớn yêu cầu, contention, phân mảnh, trang nhớ và chính sách runtime. Không nên ghi “`malloc` O(1) xấu nhất” nếu chưa có mô hình và bảo đảm tương ứng.
+The time of `malloc`/`free` depends on allocator, request size, contention, fragmentation, memory pages, and runtime policy. Do not write "`malloc` is worst-case O(1)" without a corresponding model and guarantee.
 
-## 25. Một ví dụ C đầy đủ: tạo mảng trong hàm, dùng ở caller, rồi free
+## 25. A complete C example: create an array in a function, use in caller, then free
 
-Hợp đồng của ví dụ:
+Contract of the example:
 
-- `build_ids(count, out)` tạo mảng `count` số nguyên không âm từ 0 đến `count - 1`.
-- Với `count=0`, trả **thành công**, `*out=NULL`, caller không có phần tử để truy cập.
-- Với `count>0`, thành công trả **con trỏ thuộc quyền sở hữu caller** qua `*out`.
-- Nếu không đủ bộ nhớ hoặc kích thước không hợp lệ, trả 0 và giữ `*out=NULL`.
-- Caller chịu trách nhiệm `free(*out)` đúng một lần khi xong.
+- `build_ids(count, out)` creates an array of `count` non-negative integers from `0` to `count - 1`.
+- For `count=0`, returns **success**, `*out=NULL`, caller has no elements to access.
+- For `count>0`, success returns a **caller-owned pointer** via `*out`.
+- If out of memory or invalid size, returns 0 and keeps `*out=NULL`.
+- The caller is responsible for calling `free(*out)` exactly once when finished.
 
 ~~~c
 #include <limits.h>
@@ -1099,8 +1099,8 @@ Hợp đồng của ví dụ:
 #include <stdio.h>
 #include <stdlib.h>
 
-/* Trả 1 nếu thành công, 0 nếu thất bại.
-   Caller sở hữu *out khi trả 1 với count > 0. */
+/* Returns 1 on success, 0 on failure.
+   Caller owns *out when returning 1 with count > 0. */
 int build_ids(size_t count, int **out) {
     if (out == NULL) {
         return 0;
@@ -1121,7 +1121,7 @@ int build_ids(size_t count, int **out) {
     }
 
     for (size_t i = 0; i < count; ++i) {
-        buffer[i] = (int)i; /* i nhỏ hơn INT_MAX. */
+        buffer[i] = (int)i; /* i is less than INT_MAX. */
     }
 
     *out = buffer;
@@ -1147,27 +1147,27 @@ int main(void) {
 }
 ~~~
 
-**Lý do đoạn mã an toàn theo hợp đồng đã chọn:**
+**Why this code is safe under the chosen contract:**
 
-1. Kiểm tra `out` trước khi ghi.
-2. Gán `*out=NULL` để caller có trạng thái rõ khi thất bại.
-3. Kiểm tra **overflow kích thước byte** và giới hạn giá trị `int`.
-4. Xử lý `count=0` mà không phải phụ thuộc hành vi `malloc(0)`.
-5. Kiểm tra kết quả cấp phát trước khi ghi.
-6. Chỉ ghi phần tử trong miền chỉ số `0 <= i < count`.
-7. Chuyển quyền sở hữu rõ bằng out-parameter.
-8. Caller đọc theo đúng độ dài và **`free` một lần**.
+1. Checks `out` before writing.
+2. Sets `*out=NULL` so caller has a clear state on failure.
+3. Checks **byte-size overflow** and `int` value limits.
+4. Handles `count=0` without relying on `malloc(0)` behavior.
+5. Checks allocation result before writing.
+6. Writes only elements in the index range `0 <= i < count`.
+7. Explicitly transfers ownership via out-parameter.
+8. Caller reads up to the exact length and calls **`free` once**.
 
-Mã này dành để **người học biên dịch/thử nghiệm độc lập**. Không có khẳng định rằng bài học đã chạy chương trình hoặc đã qua công cụ phân tích lỗi bộ nhớ. Với ứng dụng thật, phải bổ sung kiểm thử, giới hạn kích thước nghiệp vụ và xử lý nhiều nhánh lỗi.
+This code is meant for **learners to compile/test independently**. There is no claim that this lesson has executed the program or passed memory analysis tools. In real applications, you must add tests, business size limits, and handling for multiple error branches.
 
-### 25.1. Nếu caller quên free?
+### 25.1. What if the caller forgets `free`?
 
-Khối cấp phát có thể tồn tại tới khi tiến trình kết thúc hoặc runtime thu hồi tài nguyên theo môi trường, nhưng **đó không thay thế việc quản lý vòng đời đúng trong chương trình đang chạy**. Một server chạy nhiều ngày và lặp lại việc cấp phát mà không free có thể tiêu thụ RAM ngày càng nhiều.
+The allocated block may persist until the process terminates or the environment reclaims resources, yet **that does not replace proper lifecycle management in a running program**. A server running for days and repeatedly allocating without freeing can consume more and more RAM.
 
-### 25.2. Nếu caller free ngay rồi trả con trỏ?
+### 25.2. What if the function frees immediately and returns the pointer?
 
 ~~~c
-/* SAI: không được trả pointer tới khối đã free. */
+/* WRONG: must not return a pointer to a freed block. */
 int *bad_build(void) {
     int *data = malloc(sizeof *data);
     if (data == NULL) {
@@ -1179,129 +1179,129 @@ int *bad_build(void) {
 }
 ~~~
 
-Con trỏ trả về không còn tham chiếu tới một đối tượng sống hợp lệ. Quy tắc cốt lõi **không phụ thuộc vị trí kết thúc của hàm**: sau `free`, khối không thể được dùng nữa.
+The returned pointer no longer references a live valid object. The core rule **does not depend on where the function ends**: after `free`, the block cannot be used anymore.
 
-## 26. Trong dịch vụ thực: vòng đời vượt qua nhiều request
+## 26. In a real service: lifetimes spanning multiple requests
 
-Một server có thể có những dữ liệu với thời gian sống khác nhau:
+A server can hold data with different lifetimes:
 
-| Dữ liệu | Vòng đời mong muốn | Chiến lược phù hợp |
+| Data | Desired lifetime | Appropriate strategy |
 | --- | --- | --- |
-| Buffer parse JSON của một request | Tới khi xử lý request xong | Giải phóng khi request kết thúc |
-| Đối tượng lệnh đã validate | Trong thời gian xử lý nghiệp vụ | Sở hữu bởi request/task hoặc chuyển tiếp có hợp đồng |
-| Kết nối DB trong pool | Tồn tại theo vòng đời pool, nhưng mỗi request chỉ **mượn** tạm | Trả kết nối về pool đúng lúc |
-| Cache khóa bài học | Vượt nhiều request, có giới hạn | TTL/LRU hoặc eviction có kiểm soát |
-| Hàng đợi trong RAM | Trong vòng đời tiến trình | Đánh giá nhu cầu bền vững và backpressure |
-| Dữ liệu cần lưu nhiều năm | Vượt vòng đời tiến trình | Ghi DB/file/object storage |
-| Kết quả API | Tồn tại đủ để serialize và gửi | Không xuất con trỏ nội bộ thay payload |
+| JSON parse buffer of one request | Until request processing finishes | Free when request finishes |
+| Validated command object | During business processing | Owned by request/task or transferred with contract |
+| DB connection in a pool | Lives for pool lifetime, yet each request **borrows** briefly | Return connection to pool promptly |
+| Lesson-key cache | Spans multiple requests, bounded | TTL/LRU or controlled eviction |
+| In-RAM queue | Within process lifetime | Evaluate durability needs and backpressure |
+| Data needed for years | Exceeds process lifetime | Write to DB/file/object storage |
+| API result | Lives long enough to serialize and send | Do not expose internal pointers instead of payload |
 
-### 26.1. Dữ liệu trên đĩa không giống đối tượng trong heap
+### 26.1. Data on disk is not the same as heap objects
 
-Khi một tiến trình dừng, đối tượng heap của nó không còn là đối tượng sống cho chương trình mới truy cập trực tiếp. Nếu muốn dữ liệu tồn tại qua việc khởi động lại, phải **tuần tự hóa** thông tin cần giữ vào bộ lưu trữ bền vững.
+When a process stops, its heap objects are no longer live objects for a new program to access directly. If data must survive restarts, you must **serialize** the information to durable storage.
 
-Việc serialize JSON hoặc Protobuf chuyển giá trị thành một biểu diễn có thể lưu/truyền. **Địa chỉ con trỏ** trong tiến trình không phải khóa nhận diện ổn định của đối tượng sau khi restart hoặc ở tiến trình khác.
+Serializing to JSON or Protobuf turns values into a storable/transmittable representation. **Pointer addresses** in a process are not stable identifiers across restarts or across different processes.
 
-### 26.2. Không gửi địa chỉ heap qua mạng để chia sẻ đối tượng
+### 26.2. Do not send heap addresses over the network to share objects
 
-Giả sử tiến trình A có `0x1234` là địa chỉ của một vùng nhớ. Tiến trình B không thể đơn giản dùng cùng số địa chỉ đó để đọc đối tượng của A: chúng có không gian địa chỉ và quyền truy cập khác. Muốn chia sẻ dữ liệu cần:
+Suppose process A has `0x1234` as the address of a memory region. Process B cannot simply use that same address number to read A's object: they have different address spaces and access permissions. Sharing data requires:
 
-- Giao thức truyền byte có schema.
-- Cơ chế IPC hoặc vùng nhớ chia sẻ được thiết lập hợp lệ.
-- Quản lý quyền, đồng bộ và thời gian sống của vùng chung.
+- A byte-transfer protocol with a schema.
+- An IPC mechanism or properly configured shared memory.
+- Management of permissions, synchronization, and lifetime of the shared region.
 
-**Giá trị dữ liệu** mới là đối tượng cần trao đổi, không phải địa chỉ con trỏ nội bộ tùy ý.
+**Data values** are what must be exchanged, not arbitrary internal pointer addresses.
 
-### 26.3. Async task có thể giữ dữ liệu sau request
+### 26.3. Async tasks can retain data after a request
 
-Nếu một request tạo task nền và task còn giữ payload hoặc closure lớn, bộ nhớ có thể tồn tại lâu hơn khoảng thời gian handler trả response. Cần định nghĩa:
+If a request spawns a background task and the task retains a large payload or closure, memory can live longer than the time it takes the handler to return a response. Define:
 
-1. Task có được phép tiếp tục sau request không?
-2. Ai sở hữu dữ liệu và có thể hủy task?
-3. Có phải sao chép dữ liệu trước khi tách task không?
-4. Nếu server dừng, nhiệm vụ có được lưu bền vững không?
-5. Có giới hạn số task và byte đang chờ không?
+1. Is the task allowed to continue after the request?
+2. Who owns the data and can cancel the task?
+3. Must data be copied before detaching the task?
+4. If the server stops, is the job durably persisted?
+5. Are there limits on queued task counts and bytes?
 
-Vòng đời dữ liệu là **một phần của kiến trúc xử lý đồng thời**, không chỉ là một chi tiết nhỏ của allocator.
+Data lifecycle is **part of concurrency architecture**, not merely a minor allocator detail.
 
-## 27. Đồng thời: một đối tượng còn sống vẫn có thể bị truy cập sai
+## 27. Concurrency: a live object can still be accessed improperly
 
-Tính hợp lệ của lifetime **không tự bảo đảm an toàn đồng thời**.
+Lifetime validity **does not guarantee concurrency safety**.
 
-Ví dụ hai thread cùng cập nhật một biến chia sẻ mà không đồng bộ:
+For example, two threads updating a shared variable without synchronization:
 
 ~~~text
-Giá trị ban đầu: 10
-Thread A: đọc 10
-Thread B: đọc 10
-Thread A: tính 11
-Thread B: tính 11
-Thread A: ghi 11
-Thread B: ghi 11
-Kết quả có thể: 11 (mất một lần tăng)
+Initial value: 10
+Thread A: reads 10
+Thread B: reads 10
+Thread A: computes 11
+Thread B: computes 11
+Thread A: writes 11
+Thread B: writes 11
+Possible result: 11 (one increment lost)
 ~~~
 
-Không có con trỏ nào nhất thiết đã hết thời gian sống, nhưng hệ thống vẫn **sai logic**. Trong C/C++, data race trên những truy cập không nguyên tử có thể tạo **undefined behavior** theo mô hình bộ nhớ ngôn ngữ.
+No pointer necessarily expired, yet the system is still **logically wrong**. In C/C++, data races on non-atomic accesses can create **undefined behavior** under the language memory model.
 
-### 27.1. Vòng đời và đồng bộ phải thiết kế cùng nhau
+### 27.1. Lifetime and synchronization must be designed together
 
-Nếu một thread giải phóng đối tượng trong lúc thread khác còn truy cập, có thể xảy ra use-after-free. Cần cơ chế phù hợp như:
+If one thread frees an object while another thread still accesses it, use-after-free can occur. Appropriate mechanisms include:
 
-- Ownership rõ ràng, không cho thread khác dùng sau mốc giải phóng.
-- Mutex, atomic, message passing hoặc cấu trúc đồng bộ.
-- Reference counting đồng bộ khi hợp đồng thực sự yêu cầu shared ownership.
-- Truyền dữ liệu bất biến hoặc chuyển ownership để giảm chia sẻ.
+- Clear ownership, forbidding other threads from using after the release point.
+- Mutexes, atomics, message passing, or synchronization primitives.
+- Synchronized reference counting when the contract genuinely calls for shared ownership.
+- Passing immutable data or transferring ownership to reduce sharing.
 
-**Atomic reference count** giúp quản lý một phần vòng đời nhưng **không tự bảo vệ mọi phép sửa dữ liệu bên trong đối tượng**. Đó là hai vấn đề khác nhau.
+**Atomic reference counting** helps manage part of the lifetime, yet **does not automatically protect all mutations to data inside the object**. Those are two distinct issues.
 
-### 27.2. Không dùng con trỏ tới buffer bị thay đổi mà không có hợp đồng
+### 27.2. Do not use pointers to a mutated buffer without a contract
 
-Một reader có thể có con trỏ/view tới buffer do writer quản lý. Nếu writer `realloc`, clear hoặc thay dữ liệu trong khi reader dùng, có thể xuất hiện lỗi lifetime hoặc data race. Cần quy tắc “ai được thay buffer, khi nào và dưới đồng bộ nào”.
+A reader may hold a pointer/view into a buffer managed by a writer. If the writer `realloc`s, clears, or mutates data while the reader uses it, lifetime bugs or data races can occur. You need rules for "who may modify the buffer, when, and under what synchronization."
 
-## 28. Đo, phát hiện và phân loại sự cố bộ nhớ
+## 28. Measuring, detecting, and classifying memory incidents
 
-Khi nghi có lỗi memory, hãy phân biệt:
+When suspecting a memory bug, distinguish:
 
-- **Allocation failure/OOM**: không đủ khả năng cấp thêm bộ nhớ.
-- **Memory leak thật**: vùng cấp phát không còn đường quản lý/giải phóng phù hợp.
-- **Giữ dữ liệu quá lâu**: vẫn reachable nhưng không cần nữa (cache, closure, queue).
-- **Fragmentation/allocator retention**: vùng nhớ đã giải phóng ở mức object nhưng chưa trả cho OS.
-- **Use-after-free/out-of-bounds**: truy cập sai vùng nhớ, không thể sửa bằng cách chỉ tăng RAM.
-- **Stack overflow**: vượt giới hạn stack, thường do đệ quy sâu hoặc đối tượng tự động lớn theo môi trường.
+- **Allocation failure/OOM**: inability to allocate additional memory.
+- **True memory leak**: allocated region with no remaining path to manage/free it properly.
+- **Retaining data too long**: still reachable yet no longer needed (caches, closures, queues).
+- **Fragmentation/allocator retention**: freed at the object level yet not returned to the OS.
+- **Use-after-free/out-of-bounds**: invalid memory region access, cannot be fixed simply by adding RAM.
+- **Stack overflow**: exceeding stack limits, often from deep recursion or large automatic objects depending on environment.
 
-### 28.1. Công cụ kiểm tra phù hợp từng ngữ cảnh
+### 28.1. Inspection tools suited to each context
 
-| Môi trường | Nhóm công cụ có thể cân nhắc | Để điều tra |
+| Environment | Tool groups to consider | To investigate |
 | --- | --- | --- |
-| C/C++ | AddressSanitizer (ASan) | Use-after-free, out-of-bounds và một số lỗi bộ nhớ |
-| C/C++ | LeakSanitizer, Valgrind/Memcheck tùy nền tảng | Rò rỉ, truy cập không hợp lệ theo khả năng công cụ |
-| C/C++ | UndefinedBehaviorSanitizer (UBSan) | Một số hành vi không xác định có thể kiểm tra lúc chạy |
-| Python | `tracemalloc`, memory profiler, GC diagnostics | Nguồn allocation Python và giữ object |
-| Java/JVM | Heap dump, profiler, GC logs | Object graph, retained size, GC pause |
-| JavaScript | Heap snapshot, profiler của engine | Retaining path, listener/cache giữ object |
-| Rust | Compiler/borrow checker, profiler, sanitizer theo toolchain hỗ trợ | Vòng đời và lỗi runtime nằm ngoài bảo đảm tĩnh |
-| Hệ điều hành/container | RSS, page faults, cgroup metrics, OOM logs | Mức sử dụng tài nguyên thực tế |
+| C/C++ | AddressSanitizer (ASan) | Use-after-free, out-of-bounds, and certain memory errors |
+| C/C++ | LeakSanitizer, Valgrind/Memcheck depending on platform | Leaks, invalid accesses within tool capabilities |
+| C/C++ | UndefinedBehaviorSanitizer (UBSan) | Certain runtime-checkable undefined behaviors |
+| Python | `tracemalloc`, memory profilers, GC diagnostics | Sources of Python allocations and object retention |
+| Java/JVM | Heap dumps, profilers, GC logs | Object graphs, retained size, GC pauses |
+| JavaScript | Heap snapshots, engine profilers | Retaining paths, listeners/caches holding objects |
+| Rust | Compiler/borrow checker, profilers, toolchain sanitizers | Lifetimes and runtime bugs outside static guarantees |
+| OS/container | RSS, page faults, cgroup metrics, OOM logs | Actual resource usage |
 
-**Giới hạn:** công cụ nào cũng chỉ phát hiện một tập lỗi trong những điều kiện nó quan sát được. ASan không chứng minh chương trình không còn lỗi; memory snapshot không tự xác định dữ liệu nào hữu ích về nghiệp vụ; một lần benchmark không chứng minh worst-case.
+**Limitations:** every tool detects only a subset of bugs under the conditions it observes. ASan does not prove a program is bug-free; memory snapshots do not identify which data is useful to business logic; a single benchmark does not prove worst-case behavior.
 
-### 28.2. Truy vết một lần tăng RAM
+### 28.2. Tracing a RAM increase
 
-Quy trình điều tra:
+Investigation steps:
 
-1. Ghi lại **workload** và thời điểm RAM bắt đầu tăng.
-2. Phân biệt **số object sống**, **dung lượng allocator** và **RSS**.
-3. Tìm **đường giữ tham chiếu** tới đối tượng lớn: cache, closure, queue, subscription.
-4. Kiểm tra có giới hạn **TTL/max entries/max bytes** không.
-5. Đối với mã unmanaged, kiểm tra mọi nhánh lỗi đã giải phóng đúng chưa.
-6. Với dữ liệu không còn cần, thử xóa tham chiếu/đóng tài nguyên theo hợp đồng.
-7. Đo lại trên workload tương đương và quan sát thời gian đủ dài.
+1. Record the **workload** and when RAM started growing.
+2. Distinguish **live object count**, **allocator capacity**, and **RSS**.
+3. Find **retaining reference paths** to large objects: caches, closures, queues, subscriptions.
+4. Check whether **TTL/max entries/max bytes** limits exist.
+5. For unmanaged code, check whether every error branch frees properly.
+6. For data no longer needed, try clearing references/closing resources per contract.
+7. Re-measure under a comparable workload and observe long enough.
 
-Không nên gọi `gc.collect()` liên tục như một “cách sửa leak” nếu object vẫn reachable; cần sửa **nguyên nhân retention**.
+Do not call `gc.collect()` repeatedly as a "leak fix" while objects remain reachable; fix **the cause of retention**.
 
-## 29. Các bài học thiết kế từ một hệ thống giữ dữ liệu lâu
+## 29. Design lessons from a system retaining data long-term
 
-Giả sử một dịch vụ báo cáo cần lưu các kết quả phân tích học tập.
+Suppose a reporting service needs to store learning-analytics results.
 
-### 29.1. Thiết kế A — Giữ mọi kết quả trong bộ nhớ
+### 29.1. Design A — Keep all results in memory
 
 ~~~python
 reports: dict[str, bytes] = {}
@@ -1310,95 +1310,95 @@ def save_report_in_memory(report_id: str, content: bytes) -> None:
     reports[report_id] = content
 ~~~
 
-Ưu điểm: tra cứu trực tiếp thuận tiện khi tiến trình còn sống.
+Advantage: convenient direct lookup while the process lives.
 
-Rủi ro: số report và tổng byte có thể tăng mãi, không bền vững sau restart, có thể bị cạnh tranh đồng thời hoặc giới hạn RAM.
+Risks: report count and total bytes can grow forever, lost on restart, vulnerable to concurrent contention or RAM limits.
 
-### 29.2. Thiết kế B — Lưu bền vững và giới hạn cache
+### 29.2. Design B — Durable storage and bounded cache
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-API nhận yêu cầu
-  -> Xác thực và kiểm tra
-  -> Ghi report vào kho lưu trữ bền vững
-  -> Lưu metadata/chỉ mục
-  -> Có thể cache các report được truy cập gần đây
-  -> Evict theo TTL/max bytes
-  -> Khi request xong: giải phóng buffer tạm và trả connection về pool
+API receives request
+  -> Authenticate and validate
+  -> Write report to durable storage
+  -> Store metadata/index
+  -> Optionally cache recently accessed reports
+  -> Evict by TTL/max bytes
+  -> When request finishes: free temporary buffers and return connection to pool
 ~~~
 
-Thiết kế B thêm chi phí I/O/triển khai, nhưng giải quyết yêu cầu **bền vững dữ liệu** và **giới hạn bộ nhớ** rõ hơn. Lựa chọn cụ thể cần xét giao dịch, tính nhất quán và độ trễ mà sản phẩm yêu cầu.
+Design B adds I/O and implementation cost, yet addresses **data durability** and **memory bounding** much more clearly. Specific choices must weigh transactions, consistency, and product latency requirements.
 
-### 29.3. Ownership của dữ liệu khi tạo kết quả bất đồng bộ
+### 29.3. Data ownership when producing asynchronous results
 
-Giả sử task nền cần `content` sau khi request kết thúc. Có thể:
+Suppose a background task needs `content` after a request finishes. Options:
 
-- Chuyển ownership của một buffer độc lập cho task.
-- Serialize dữ liệu vào hàng đợi bền vững trước khi request kết thúc.
-- Giữ tham chiếu tới object theo cơ chế managed runtime nhưng **giới hạn số task**.
+- Transfer ownership of an independent buffer to the task.
+- Serialize data into a durable queue before the request finishes.
+- Keep a reference to the object under managed runtime mechanisms while **bounding the task count**.
 
-Không được chỉ giữ con trỏ tới **buffer tạm thời thuộc request** nếu buffer bị giải phóng khi request hoàn tất.
+Never hold only a pointer to a **request-scoped temporary buffer** if the buffer is freed when the request completes.
 
-## 30. Sai lầm thường gặp về heap và thời gian sống
+## 30. Common mistakes about heap and lifetime
 
-| Sai lầm | Hậu quả/điểm sai | Cách sửa |
+| Mistake | Consequence/flaw | Fix |
 | --- | --- | --- |
-| “Heap bộ nhớ chính là binary heap” | Nhầm vùng lưu trữ với cấu trúc ưu tiên | Phân biệt thuật ngữ ngay từ đầu |
-| “Biến cục bộ chắc chắn luôn nằm trên stack” | Bỏ qua compiler/runtime và tối ưu | Phân biệt scope, lifetime và nơi lưu vật lý |
-| “Ra khỏi hàm thì mọi object được tạo đều chết” | Không hiểu kết quả trả về, closure, cache | Theo dõi owner/reference |
-| “Con trỏ còn địa chỉ thì đối tượng còn sống” | Dangling pointer/use-after-free | Dùng quy tắc lifetime, không dựa vào số địa chỉ |
-| “Trả `&local` trong C giống Go” | Sai ngữ nghĩa ngôn ngữ | Xét storage duration/escape rules |
-| “`malloc` trả bộ nhớ đã là 0” | Đọc dữ liệu chưa khởi tạo | Gán rõ giá trị hoặc dùng API khởi tạo phù hợp |
-| “`malloc(0)` luôn trả NULL” | Phụ thuộc triển khai | Xác định hợp đồng riêng cho kích thước 0 |
-| “`realloc` thất bại thì vùng cũ mất” | Dễ mất con trỏ gây leak | Dùng con trỏ tạm, giữ vùng cũ khi thất bại |
-| “`free(p)` đặt mọi alias thành NULL” | Alias vẫn trỏ vùng cũ | Thiết kế ownership và tránh alias nguy hiểm |
-| “Cứ free hai lần cho chắc” | Double-free | Mỗi allocation có một trách nhiệm giải phóng hợp lệ |
-| “Có GC thì chắc chắn không leak” | Cache/closure/listener vẫn giữ object | Giới hạn retention, tháo subscription |
-| “GC sẽ đóng file đúng lúc” | Hết file descriptor/socket | `with`, RAII hoặc close tường minh |
-| “Mọi shared_ptr đều tốt” | Chu trình ownership, overhead, khó quản lý | Dùng unique ownership khi có thể, weak reference đúng nơi |
-| “`string_view` giữ dữ liệu sống” | View có thể dangling | Đảm bảo owner sống lâu hơn view |
-| “`malloc` luôn O(1)” | Không có bảo đảm tổng quát | Xét allocator và workload |
-| “Gọi free thì RSS phải giảm ngay” | Allocator có thể giữ trang | Phân biệt live objects, allocator và OS memory |
-| “Con trỏ hợp lệ thì thao tác đa luồng an toàn” | Data race vẫn có thể xảy ra | Đồng bộ/ownership cho cả truy cập lẫn lifetime |
-| “Địa chỉ heap dùng được ở tiến trình khác” | Không gian địa chỉ khác nhau | Serialize hoặc dùng IPC/shared memory có hợp đồng |
-| “Để dữ liệu trong RAM thì restart vẫn còn” | Mất trạng thái khi tiến trình kết thúc | Lưu bền vững theo thiết kế |
+| "The memory heap is the binary heap" | Confuses storage region with priority structure | Distinguish the terms from the start |
+| "Local variables definitely always live on the stack" | Ignores compiler/runtime and optimizations | Distinguish scope, lifetime, and physical storage |
+| "Leaving a function kills every created object" | Misses returned values, closures, caches | Track owners/references |
+| "If a pointer still holds an address, the object is alive" | Dangling pointer/use-after-free | Use lifetime rules, not address numbers |
+| "Returning `&local` in C is like Go" | Wrong language semantics | Check storage duration/escape rules |
+| "`malloc` returns zeroed memory" | Reading uninitialized data | Assign explicit values or use suitable initialization API |
+| "`malloc(0)` always returns NULL" | Implementation-defined | Define an explicit contract for size 0 |
+| "If `realloc` fails, the old region is lost" | Easy to drop pointer and leak | Use a temporary pointer; preserve old region on failure |
+| "`free(p)` sets all aliases to NULL" | Aliases still point to old region | Design ownership and avoid dangerous aliases |
+| "Free twice just to be sure" | Double-free | Each allocation has one valid deallocation responsibility |
+| "With GC, leaks are impossible" | Caches/closures/listeners retain objects | Bound retention, remove subscriptions |
+| "GC will close files on time" | Runs out of file descriptors/sockets | Use `with`, RAII, or explicit close |
+| "All `shared_ptr`s are good" | Ownership cycles, overhead, hard to reason about | Use unique ownership where possible, weak references properly |
+| "`string_view` keeps data alive" | View can dangle | Ensure owner outlives view |
+| "`malloc` is always O(1)" | No universal guarantee | Consider allocator and workload |
+| "Calling `free` makes RSS drop immediately" | Allocator can retain pages | Distinguish live objects, allocator, and OS memory |
+| "A valid pointer is safe across threads" | Data races can still occur | Synchronize/manage ownership for both access and lifetime |
+| "A heap address works in another process" | Address spaces differ | Serialize or use IPC/shared memory with a contract |
+| "Putting data in RAM survives restarts" | State is lost when the process ends | Persist durably by design |
 
-## 31. Bài tập tự luyện
+## 31. Self-practice exercises
 
-### Bài 1 — Heap nào?
+### Exercise 1 — Which heap?
 
-Hãy phân biệt: (a) vùng nhớ được `malloc` cấp phát; (b) min-heap dùng để xử lý công việc ưu tiên. Một min-heap có thể được lưu bằng mảng cấp phát động không? Hai khái niệm có đồng nghĩa không?
+Distinguish: (a) memory allocated by `malloc`; (b) a min-heap used to process priority tasks. Can a min-heap be stored in a dynamically allocated array? Are the two concepts synonymous?
 
-### Bài 2 — Scope và lifetime
+### Exercise 2 — Scope and lifetime
 
-Cho hàm C `int *f(){ int x=42; return &x; }`. Hãy giải thích tên `x` có scope ở đâu, đối tượng `x` có thời gian sống đến khi nào, và vì sao caller không được dereference kết quả.
+Given C function `int *f(){ int x=42; return &x; }`. Explain where name `x` has scope, how long object `x` lives, and why the caller must not dereference the result.
 
-### Bài 3 — Caller sở hữu kết quả
+### Exercise 3 — Caller owns the result
 
-Hãy viết hàm C tạo một `int` động với giá trị do caller cung cấp, trả `NULL` khi không thể cấp phát, và đoạn mã caller kiểm tra lỗi, sử dụng, giải phóng đúng một lần.
+Write a C function that dynamically creates an `int` with a caller-supplied value, returns `NULL` on allocation failure, plus caller code that checks for error, uses it, and frees it exactly once.
 
-### Bài 4 — Hai lỗi khác nhau
+### Exercise 4 — Two distinct bugs
 
-Với một `int *p` trả về từ `malloc`, phân biệt:
+Given an `int *p` returned by `malloc`, distinguish:
 
-1. Không bao giờ gọi `free(p)` và mất mọi tham chiếu.
-2. Gọi `free(p)` rồi dereference `*p`.
-3. Gọi `free(p)` hai lần.
+1. Never calling `free(p)` and losing all references.
+2. Calling `free(p)` then dereferencing `*p`.
+3. Calling `free(p)` twice.
 
-Hãy gọi tên và giải thích rủi ro của từng trường hợp.
+Name and explain the risk of each case.
 
-### Bài 5 — `realloc` an toàn
+### Exercise 5 — Safe `realloc`
 
-Vì sao nên dùng `tmp = realloc(p, size)` rồi kiểm tra trước khi thay `p`? Nếu `realloc` trả `NULL` cho kích thước dương, vùng cũ có còn thuộc caller không? Nếu thành công, caller có còn được dùng alias cũ không?
+Why use `tmp = realloc(p, size)` and check before replacing `p`? If `realloc` returns `NULL` for a positive size, does the old region still belong to the caller? If it succeeds, may the caller keep using old aliases?
 
-### Bài 6 — Overflow kích thước
+### Exercise 6 — Size overflow
 
-Viết kiểm tra trước khi cấp phát `n * sizeof(double)`. Vì sao biểu thức `n > SIZE_MAX / sizeof(double)` phải được xét **trước** phép nhân? Đầu vào n = 0 được quy định thế nào trong API của bạn?
+Write the check before allocating `n * sizeof(double)`. Why must `n > SIZE_MAX / sizeof(double)` be checked **before** multiplying? How is `n = 0` specified in your API?
 
-### Bài 7 — Closure Python
+### Exercise 7 — Python closures
 
-Hãy dự đoán kết quả:
+Predict the output:
 
 ~~~python
 counter_1 = make_counter()
@@ -1406,102 +1406,101 @@ counter_2 = make_counter()
 print(counter_1(), counter_1(), counter_2(), counter_1())
 ~~~
 
-Đáp án: `1 2 1 3`. Giải thích vì sao hai closure giữ hai trạng thái độc lập dù những lời gọi tạo đã kết thúc.
+Answer: `1 2 1 3`. Explain why the two closures maintain two independent states even though the creating calls ended.
 
-### Bài 8 — Aliasing
+### Exercise 8 — Aliasing
 
-Cho `a=[1,2]`, `b=a`, `c=a.copy()`. Sau `b.append(3)`, giá trị của a, b, c ra sao? Nếu a chứa **list con**, shallow copy có đủ tạo bản sao độc lập không?
+Given `a=[1,2]`, `b=a`, `c=a.copy()`. After `b.append(3)`, what are the values of `a`, `b`, `c`? If `a` contains **sublists**, is shallow copy enough to create an independent copy?
 
-### Bài 9 — Reference counting và chu trình
+### Exercise 9 — Reference counting and cycles
 
-Vì sao hai đối tượng C++ cùng giữ `shared_ptr` tới nhau có thể không được hủy khi các owner bên ngoài biến mất? `weak_ptr` có vai trò gì? Một tracing GC có thể xử lý chu trình không reachable theo cách khác thế nào?
+Why might two C++ objects holding `shared_ptr`s to each other fail to be destroyed when external owners disappear? What role does `weak_ptr` play? How can a tracing GC handle unreachable cycles differently?
 
-### Bài 10 — Rust và Go
+### Exercise 10 — Rust and Go
 
-Trong Rust, vì sao trả `&x` tới biến cục bộ tự động không hợp lệ trong ví dụ? `Box<i32>` giúp thay đổi mô hình ownership thế nào? Trong Go, vì sao `return &x` có thể hợp lệ, và tại sao không nên kết luận mọi `x` như vậy chắc chắn được cấp phát vật lý trên heap?
+In Rust, why is returning `&x` to an automatic local variable invalid in the example? How does `Box<i32>` change the ownership model? In Go, why can `return &x` be valid, and why should you not conclude every such `x` is definitely physically allocated on the heap?
 
-### Bài 11 — Vector và view
+### Exercise 11 — Vector and view
 
-Một hàm C++ trả `std::string_view` tới một `std::string` được tạo cục bộ. Hãy tìm lỗi. Nếu trả `std::string` theo giá trị, điều gì thay đổi? Khi vector `push_back`, những con trỏ nào có thể bị vô hiệu?
+A C++ function returns `std::string_view` to a locally created `std::string`. Find the bug. If it returns `std::string` by value, what changes? When a vector `push_back`s, which pointers can be invalidated?
 
-### Bài 12 — Chi phí bộ nhớ
+### Exercise 12 — Memory cost
 
-Một chương trình tạo 10 triệu đối tượng nhỏ. Vì sao “mỗi đối tượng có payload 16 byte” không có nghĩa RAM chính xác bằng 160 MB? Liệt kê những overhead và điều kiện có thể khiến chênh lệch lớn.
+A program creates 10 million small objects. Why does "each object has a 16-byte payload" not mean RAM is exactly 160 MB? List overheads and conditions that can cause a large discrepancy.
 
-### Bài 13 — Đo bộ nhớ
+### Exercise 13 — Measuring memory
 
-Sau khi gọi `free` nhiều khối, RSS chưa giảm. Đây có chắc là memory leak không? Hãy mô tả cách phân biệt **object còn sống**, **allocator retention** và **dữ liệu không còn được dùng nhưng vẫn reachable**.
+After `free`ing many blocks, RSS has not dropped. Is this definitely a memory leak? Describe how to distinguish **live objects**, **allocator retention**, and **unused yet reachable data**.
 
-### Bài 14 — Tài nguyên ngoài RAM
+### Exercise 14 — Non-RAM resources
 
-Một hàm mở file, đọc một dòng rồi trả chuỗi. Hãy giải thích vì sao chuỗi có thể còn được dùng khi file đã đóng. Viết lại bằng `with` trong Python hoặc RAII trong C++.
+A function opens a file, reads one line, and returns the string. Explain why the string can still be used once the file is closed. Rewrite using `with` in Python or RAII in C++.
 
-### Bài 15 — Dữ liệu qua mạng
+### Exercise 15 — Network data
 
-Vì sao không thể gửi `0x1234` — địa chỉ con trỏ của tiến trình A — rồi dùng trực tiếp làm địa chỉ dữ liệu trong tiến trình B? Hãy đề xuất phương án trao đổi bằng JSON, Protobuf hoặc shared memory có hợp đồng rõ.
+Why can't you send `0x1234` — a pointer address from process A — and use it directly as a data address in process B? Propose an exchange approach using JSON, Protobuf, or shared memory with an explicit contract.
 
-### Bài 16 — Cache và GC
+### Exercise 16 — Cache and GC
 
-Một cache Python luôn thêm `report_id -> payload` nhưng không xóa. Vì sao gọi `gc.collect()` không nhất thiết giảm RAM? Đề xuất TTL, giới hạn byte hoặc chính sách loại bỏ.
+A Python cache always inserts `report_id -> payload` without removing entries. Why does calling `gc.collect()` not necessarily reduce RAM? Propose TTL, byte limits, or eviction policies.
 
-### Bài 17 — Đồng thời
+### Exercise 17 — Concurrency
 
-Một thread đang đọc buffer, thread khác giải phóng buffer ấy. Hãy giải thích rủi ro lifetime. Nếu không có giải phóng mà cả hai thread cùng sửa bộ đếm, có thể vẫn sai vì lý do nào?
+One thread is reading a buffer while another thread frees that buffer. Explain the lifetime risk. Even with no freeing, if both threads modify a counter together, why can it still fail?
 
-### Bài 18 — Arena allocator
+### Exercise 18 — Arena allocator
 
-Giả sử một request tạo 100.000 đối tượng tạm trong arena. Việc giải phóng cả arena khi request kết thúc có lợi gì? Nếu một task nền giữ con trỏ tới một đối tượng trong arena, rủi ro là gì?
+Suppose a request creates 100,000 temporary objects in an arena. What is the benefit of freeing the entire arena when the request finishes? If a background task keeps a pointer to an object in the arena, what is the risk?
 
-### Bài 19 — Kiểm tra hàm `build_ids`
+### Exercise 19 — Checking `build_ids`
 
-Hãy theo dõi kết quả khi `count=0`, `count=5`, kích thước quá lớn và allocator trả `NULL`. Với mỗi trường hợp, caller có thể dùng `*out` ra sao, khi nào cần `free`?
+Trace outcomes when `count=0`, `count=5`, oversized count, and allocator returning `NULL`. In each case, how can the caller use `*out`, and when must it `free`?
 
-### Bài 20 — Thiết kế service
+### Exercise 20 — Service design
 
-Một dịch vụ API giữ buffer parse request, kết nối DB, một cache bài học và task nền để tổng hợp báo cáo. Hãy lập bảng **owner, vòng đời mong muốn, cơ chế cleanup và rủi ro giữ quá lâu** cho cả bốn loại tài nguyên.
+An API service holds a request-parse buffer, DB connection, lesson cache, and background task for aggregating reports. Build a table of **owner, desired lifetime, cleanup mechanism, and retention risk** for all four resource types.
 
-### Bài 21 — Lựa chọn cấu trúc dữ liệu
+### Exercise 21 — Choosing a data structure
 
-Một chương trình cần duyệt 5 triệu bản ghi theo thứ tự. So sánh việc lưu dữ liệu trong một mảng liên tục và trong 5 triệu nút linked list về cấp phát, overhead và locality. Phân tích Big-O có đủ để kết luận tốc độ thực tế không?
+A program needs to scan 5 million records sequentially. Compare storing data in a contiguous array versus 5 million linked-list nodes in terms of allocation, overhead, and locality. Is Big-O analysis enough to conclude actual speed?
 
-### Bài 22 — Đọc báo cáo lỗi
+### Exercise 22 — Reading a bug report
 
-Giả sử profiler cho thấy số object sống không tăng nhưng RSS tăng từng đợt; hoặc số object sống tăng cùng số entry trong cache. Hãy nêu hướng điều tra thích hợp và tránh kết luận thiếu căn cứ.
+Suppose a profiler shows live object count stays flat while RSS climbs in steps; or live object count grows alongside cache entries. Outline an appropriate investigation path and avoid unsupported conclusions.
 
-## 32. Checklist khi thiết kế và đánh giá vòng đời bộ nhớ
+## 32. Checklist when designing and reviewing memory lifecycles
 
-1. **Đang nói về heap nào?** Vùng cấp phát động hay cấu trúc binary heap?
-2. **Đối tượng nào có thời gian sống gì?** Automatic, static, dynamically allocated hay managed object?
-3. **Tên biến có scope ở đâu?** Có đang nhầm scope với lifetime không?
-4. **Ai sở hữu đối tượng?** Một owner, shared ownership hay chỉ borrowed view?
-5. **Đối tượng cần sống qua lời gọi hàm không?** Nếu có, cơ chế chuyển ownership/tham chiếu hợp lệ là gì?
-6. **Có trả con trỏ/view tới đối tượng tự động sắp hết thời gian sống không?**
-7. **Có kiểm tra lỗi cấp phát, overflow kích thước và n=0 không?**
-8. **Mỗi allocation có đường giải phóng đúng một lần không?** Có lỗi trên nhánh early return/exception không?
-9. **Có alias tiếp tục dùng sau khi owner free/reallocate/destroy không?**
-10. **Managed runtime có giữ dữ liệu quá lâu không?** Cache, listener, closure, queue, task nền?
-11. **Đã tách bộ nhớ và tài nguyên OS chưa?** File, socket, transaction, lock có cleanup tường minh không?
-12. **Đồng thời có an toàn không?** Ai được sửa, ai được giải phóng, có data race không?
-13. **Có giới hạn tổng RAM và peak memory không?** Đã tính overhead, allocator, stack, output chưa?
-14. **Đã xét phân mảnh và locality chưa?** Nhiều object nhỏ hay buffer liên tục?
-15. **Dữ liệu phải tồn tại sau restart không?** Nếu có, cần lưu bền vững, không phải giữ heap lâu hơn.
-16. **Dữ liệu đi qua process/network thế nào?** Truyền giá trị bằng schema, không truyền con trỏ trần.
-17. **Có kiểm thử với dữ liệu lớn và lỗi tài nguyên không?** Có thử allocation fail và huỷ task?
-18. **Có công cụ phát hiện lỗi phù hợp không?** Sanitizer, heap profiler, runtime logs, OS metrics?
-19. **Kết luận có dựa vào ngữ nghĩa ngôn ngữ không?** Tránh suy từ một lần chạy hoặc một sơ đồ bộ nhớ.
-20. **Có ghi rõ những giả định chưa kiểm chứng?** Runtime, compiler, allocator, nền tảng, phiên bản?
+1. **Which heap are we talking about?** Dynamic allocation region or binary heap structure?
+2. **Which lifetime does each object have?** Automatic, static, dynamically allocated, or managed object?
+3. **Where is the variable name scoped?** Are we confusing scope with lifetime?
+4. **Who owns the object?** Single owner, shared ownership, or borrowed view only?
+5. **Must the object outlive the function call?** If so, what is the valid ownership/reference transfer mechanism?
+6. **Are we returning a pointer/view to an expiring automatic object?**
+7. **Have allocation failures, size overflows, and `n=0` been checked?**
+8. **Does every allocation have a single valid deallocation path?** Are there bugs on early return/exception branches?
+9. **Are any aliases used after the owner frees/reallocates/destroys?**
+10. **Is a managed runtime retaining data too long?** Caches, listeners, closures, queues, background tasks?
+11. **Have memory and OS resources been separated?** Do files, sockets, transactions, and locks have explicit cleanup?
+12. **Is concurrency safe?** Who may mutate, who may free, are there data races?
+13. **Are total RAM and peak memory bounded?** Were overhead, allocator, stack, and outputs accounted for?
+14. **Have fragmentation and locality been considered?** Many small objects vs. contiguous buffers?
+15. **Must data persist across restarts?** If so, use durable storage, not longer-lived heap memory.
+16. **How does data cross process/network boundaries?** Pass values by schema, not raw pointers.
+17. **Have large inputs and resource errors been tested?** Were allocation failures and task cancellations tested?
+18. **Are appropriate diagnostic tools in place?** Sanitizers, heap profilers, runtime logs, OS metrics?
+19. **Are conclusions grounded in language semantics?** Avoid generalizing from one run or a memory diagram.
+20. **Are unverified assumptions noted?** Runtime, compiler, allocator, platform, version?
 
-## Ghi nhớ
+## Key takeaways
 
-- **Memory heap không phải binary heap.** Một bên là cơ chế/vùng cấp phát động; bên kia là cấu trúc dữ liệu ưu tiên.
-- **Scope của tên** và **lifetime của đối tượng** khác nhau. Tên cục bộ kết thúc không đồng nghĩa đối tượng được trả về hoặc được capture bị hủy.
-- Với **C**, `malloc` tạo vùng cấp phát có vòng đời độc lập với lời gọi hàm; caller phải kiểm tra lỗi và giải phóng theo hợp đồng. Trả `&local` tới đối tượng tự động rồi dereference sau khi hàm kết thúc là sai.
-- **Ownership và alias** quyết định ai quản lý vòng đời và ai chỉ mượn dữ liệu. Sau `free`, destructor hoặc reallocation làm đối tượng/view mất hiệu lực, không được dùng lại con trỏ cũ.
-- **Python/JavaScript** có đối tượng và closure tồn tại qua lời gọi nhờ tham chiếu/môi trường được runtime quản lý. GC không thể tự biết cache hay listener nào không còn cần về nghiệp vụ.
-- **C++ RAII/smart pointer** và **Rust ownership/borrowing** giúp biểu đạt quản lý vòng đời; mỗi cơ chế có điều kiện, chi phí và giới hạn.
-- **Bộ nhớ động** còn liên quan allocator, địa chỉ ảo, fragmentation, cache, peak RAM và giới hạn tài nguyên. Không đánh đồng `free` với RSS giảm ngay.
-- **Đúng lifetime chưa đủ đúng hệ thống**: còn cần đồng bộ, an toàn truy cập, dọn tệp/socket/DB, tính bền vững dữ liệu và bảo mật.
-- Luôn phân biệt **bảo đảm của ngôn ngữ** với **chi tiết tối ưu của compiler/runtime**. Khi cần kết luận về memory thực tế, hãy dùng phép đo và công cụ phù hợp.
+- **The memory heap is not a binary heap.** One is a dynamic allocation mechanism/region; the other is a priority data structure.
+- **Name scope** and **object lifetime** differ. A local name ending does not mean a returned or captured object is destroyed.
+- In **C**, `malloc` creates an allocated region with a lifetime independent of the function call; the caller must check for errors and free per contract. Returning `&local` to an automatic object and dereferencing after the function ends is wrong.
+- **Ownership and aliasing** determine who manages lifetime and who merely borrows data. After `free`, destructors, or reallocation invalidates an object/view, old pointers must not be reused.
+- **Python/JavaScript** have objects and closures persisting across calls via runtime-managed references/environments. GC cannot know which caches or listeners are no longer needed by business logic.
+- **C++ RAII/smart pointers** and **Rust ownership/borrowing** help express and manage lifecycles; each mechanism has conditions, costs, and limits.
+- **Dynamic memory** also involves allocators, virtual addresses, fragmentation, caches, peak RAM, and resource limits. Do not equate `free` with RSS dropping immediately.
+- **Correct lifetimes are not enough for a correct system**: you also need synchronization, access safety, file/socket/DB cleanup, data durability, and security.
+- Always distinguish **language guarantees** from **compiler/runtime optimization details**. When concluding about actual memory usage, use appropriate measurements and tools.
 
-**Câu hỏi tự kiểm tra:** Một hàm tạo buffer trong RAM, trả một tham chiếu cho caller, đồng thời đăng ký callback dùng buffer và gửi một task nền giữ lại buffer ấy. Khi nào buffer còn hợp lệ? Ai chịu trách nhiệm đóng các tài nguyên liên quan? Những alias nào có thể trở thành treo nếu bộ nhớ được giải phóng hoặc di chuyển? Bạn cần hợp đồng ownership, giới hạn retention và phép kiểm thử nào để chứng minh chương trình an toàn trên runtime cụ thể?
-
+**Self-check question:** A function creates a buffer in RAM, returns a reference to the caller, simultaneously registers a callback using the buffer, and spawns a background task holding onto that buffer. When is the buffer still valid? Who is responsible for closing related resources? Which aliases could dangle if memory is freed or moved? What ownership contracts, retention limits, and tests do you need to prove the program safe on a specific runtime?

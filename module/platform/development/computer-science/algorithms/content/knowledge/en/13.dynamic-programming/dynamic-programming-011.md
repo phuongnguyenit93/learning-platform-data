@@ -1,73 +1,73 @@
-# Rút gọn chiều lưu trữ và điều kiện giữ đúng dữ liệu
+# Dimension Reduction in Storage and Conditions for Preserving Data
 
-**Rút gọn chiều lưu trữ trong quy hoạch động (dynamic programming space optimization)** là kỹ thuật thay một bảng trạng thái nhiều hàng/lớp bằng một hoặc vài hàng/lớp được tái sử dụng. Ví dụ, thay bảng `dp[i][c]` biểu diễn lời giải sau khi xét `i` phần tử ở dung lượng `c` bằng mảng một chiều `dp[c]`.
+**Dynamic programming space optimization** (dimension reduction) is the technique of replacing a multi-row or multi-layer state table with one or a few reused rows/layers. For example, replacing a 2D table `dp[i][c]` representing the solution after considering `i` items at capacity `c` with a 1D array `dp[c]`.
 
-Ý tưởng này thường giảm **bộ nhớ phụ từ O(n·C) xuống O(C)**, nhưng **không phải lúc nào cũng hợp lệ**. Khi ghi kết quả mới vào một ô, ta có thể vô tình **ghi đè giá trị của lớp trước** mà một trạng thái khác vẫn cần đọc. Vì vậy, thứ tự cập nhật — **tăng dần, giảm dần hay dùng biến tạm** — là một phần của chứng minh tính đúng đắn, không chỉ là mẹo tối ưu.
+This idea often lowers **auxiliary space from `O(n·C)` to `O(C)`**, yet **it is not always valid**. When writing a new value into a cell, you can accidentally **overwrite a previous-layer value** that another state still needs to read. Hence update order—**ascending, descending, or using temporary variables**—is part of the correctness proof, not merely an optimization trick.
 
-Bài học thuộc chủ đề **Quy hoạch động** và tập trung vào bốn ví dụ nền tảng: **ba lô 0/1**, **ba lô không giới hạn**, **đếm đường đi lưới** và **xâu con chung không liên tiếp dài nhất (LCS)**. Mỗi ví dụ chỉ ra trạng thái phụ thuộc vào **hàng trước**, **hàng hiện tại** hay **ô chéo trước**, từ đó xác định phương án lưu và hướng quét an toàn.
+This lesson belongs to the **Dynamic Programming** topic and focuses on four foundational examples: **0/1 knapsack**, **unbounded knapsack**, **grid path counting**, and **longest common subsequence (LCS)**. Each example reveals whether a state depends on the **previous row**, **current row**, or **previous diagonal**, determining safe storage and scan direction.
 
-## 1. Bản chất của một bảng quy hoạch động
+## 1. Nature of a Dynamic Programming Table
 
-Quy hoạch động lưu lời giải cho các **bài toán con** để tránh giải lặp. Khi có hai tham số, ta thường viết `F(i,j)`, ví dụ:
+Dynamic programming stores solutions to **subproblems** to avoid recomputing them. With two parameters, we often write `F(i,j)`, where:
 
-- `i`: số phần tử hoặc ký tự đã xét, hoặc hàng hiện tại.
-- `j`: dung lượng, tổng tiền, cột lưới hoặc số ký tự tiền tố của chuỗi thứ hai.
-- `F(i,j)`: kết quả tối ưu/số cách/tính khả thi ứng với hai tham số đó.
+- `i`: items or characters considered, or current row.
+- `j`: capacity, sum, grid column, or prefix length of the second string.
+- `F(i,j)`: optimal value, way count, or feasibility for those two parameters.
 
-Một cài đặt trực tiếp cấp bảng:
+A direct implementation allocates:
 
 ```text
 dp[0..n][0..C]
 ```
 
-và lưu toàn bộ các hàng. Nhưng nếu công thức tính `F(i,j)` **chỉ đọc hàng i-1**, thì sau khi kết thúc hàng `i`, nhiều hàng cũ không còn cần thiết để **tính giá trị cuối**. Khi ấy có thể dùng:
+storing every row. Yet if `F(i,j)` **reads only row `i-1`**, then once row `i` finishes, older rows are no longer needed to **compute the final scalar value**. We can then use:
 
-- **Hai hàng (rolling rows):** `previous[j]`, `current[j]`; sau mỗi hàng đổi vai trò.
-- **Một hàng (in-place rolling array):** cùng một mảng `dp[j]` chứa phần giá trị mới và phần giá trị cũ, được cập nhật theo thứ tự để không đọc nhầm.
+- **Two rows (rolling rows):** `previous[j]`, `current[j]`, swapping roles after each row.
+- **One row (in-place rolling array):** one array `dp[j]` holding both new and old values, updated in an order that prevents misreads.
 
-**Câu hỏi quyết định không phải “có thể bỏ chiều i không?” mà là: sau khi cập nhật ô `dp[j]`, các bước tiếp theo cần giá trị cũ của ô đó hay không?**
+**The decisive question is not "can I drop dimension `i`?", but rather: after updating `dp[j]`, will subsequent steps still need the old value of that cell?**
 
-### Sơ đồ phụ thuộc
+### Dependency Diagrams
 
-Ví dụ công thức chỉ đọc hàng trước:
+Consider a recurrence reading only the previous row:
 
 ```text
 F(i,j) <- F(i-1,j) and F(i-1,j-w)
 ```
 
-Nếu cập nhật `j` **từ lớn xuống nhỏ** và `w>0`, thì `j-w<j`, ô `dp[j-w]` **chưa được ghi trong lượt i**; nó vẫn là `F(i-1,j-w)`. Ngược lại, nếu quét từ nhỏ lên lớn, ô `dp[j-w]` có thể đã thuộc hàng mới, thay đổi ý nghĩa công thức.
+If we update `j` **from large to small** with `w>0`, then `j-w<j`, so `dp[j-w]` **has not yet been written in pass `i`**; it still holds `F(i-1,j-w)`. Scanning small to large lets `dp[j-w]` belong to the new row, altering the formula's meaning.
 
-Một công thức khác:
+Another recurrence:
 
 ```text
 F(i,j) <- F(i-1,j) and F(i,j-w)
 ```
 
-lại **cần ô cùng hàng đã được cập nhật**. Với `w>0`, quét `j` **từ nhỏ lên lớn** mới tạo đúng `F(i,j-w)`.
+instead **needs the already-updated cell from the same row**. With `w>0`, scanning `j` **from small to large** supplies the true `F(i,j-w)`.
 
-Vì thế, hai công thức trông rất giống nhau nhưng yêu cầu hướng duyệt **ngược nhau**.
+Thus two visually similar recurrences demand **opposite** scan directions.
 
-## 2. Điều kiện cần trước khi rút gọn bộ nhớ
+## 2. Preconditions Before Reducing Memory
 
-Một phép nén trạng thái phải trả lời đầy đủ các điểm sau:
+Any space-compressed design must fully answer:
 
-1. **Định nghĩa trạng thái:** `dp[i][j]` mang ý nghĩa gì? Khi nén, `dp[j]` biểu diễn giá trị của lớp nào ở **từng thời điểm**?
-2. **Quan hệ phụ thuộc:** công thức dùng `dp[i-1][j]`, `dp[i][j-1]`, `dp[i-1][j-1]`, nhiều lớp trước đó hay một miền rộng hơn?
-3. **Hướng ghi:** sau khi cập nhật `dp[j]`, những ô chưa tính tiếp theo có còn cần **giá trị cũ** của `dp[j]` không?
-4. **Biên/khởi tạo:** hàng `i=0`, dung lượng `j=0`, tổng bằng 0, xâu rỗng hoặc ô bị cấm có được khởi tạo đúng?
-5. **Ý nghĩa dùng một lần hay nhiều lần:** cập nhật trạng thái có cho phép **dùng lại phần tử ở cùng lượt** hay không?
-6. **Kết quả cần trả:** chỉ cần **giá trị tối ưu** hay còn phải **phục dựng các lựa chọn**? Có thể cần giữ bảng hoặc thông tin phụ để truy vết.
-7. **Thời gian và số học:** số phép tính có giữ nguyên không, kiểu dữ liệu có đủ tránh tràn hay không?
+1. **State definition:** what does `dp[i][j]` mean? After compression, which layer does `dp[j]` hold at **each moment**?
+2. **Dependencies:** does the formula read `dp[i-1][j]`, `dp[i][j-1]`, `dp[i-1][j-1]`, multiple prior layers, or a wider range?
+3. **Write direction:** after updating `dp[j]`, do remaining uncomputed cells still need the **old value** of `dp[j]`?
+4. **Boundaries/initialization:** are row `i=0`, capacity `j=0`, sum `0`, empty strings, or blocked cells initialized accurately?
+5. **Single-use vs. multi-use semantics:** should updates allow **reusing an element within the same pass**?
+6. **Required output:** is only the **optimal value** needed, or must **chosen decisions be reconstructed**? Retaining a table or auxiliary metadata for traceback may be necessary.
+7. **Time and arithmetic:** does operation count stay intact, and do data types prevent overflow?
 
-Nếu một trạng thái phụ thuộc vào `i-2` thay vì chỉ `i-1`, một hàng có thể không đủ; đôi khi cần **hai hoặc ba lớp**. Nếu cần nhiều trạng thái không có thứ tự cập nhật an toàn, phải dùng thêm bộ đệm hoặc thiết kế lại thuật toán. Nén bộ nhớ **không phải** lúc nào cũng chuyển mọi DP hai chiều thành một chiều được.
+If a state depends on `i-2` in addition to `i-1`, one row may not suffice; **two or three layers** may be required. If dependencies lack a safe in-place update order, retain extra buffers or redesign. Space compression **cannot** blindly turn every 2D DP into 1D.
 
-## 3. Ba lô 0/1: bắt buộc quét dung lượng giảm dần
+## 3. 0/1 Knapsack: Mandatory Descending Capacity Scan
 
-**Bài toán:** có `n` món hàng, mỗi món `i` có trọng lượng nguyên dương `w_i` và giá trị không âm `v_i`. Mỗi món được chọn **tối đa một lần**. Với sức chứa nguyên không âm `C`, tìm tổng giá trị lớn nhất mà tổng trọng lượng không vượt `C`.
+**Problem:** given `n` items, each item `i` having positive integer weight `w_i` and nonnegative value `v_i`. Each item can be selected **at most once**. With nonnegative integer capacity `C`, find the maximum total value whose total weight does not exceed `C`.
 
-Định nghĩa `F(i,c)` là giá trị tối ưu khi chỉ được chọn trong **i món đầu**, sức chứa `c`. Khi không xét món nào hoặc dung lượng bằng 0 (trọng lượng các món đều dương), giá trị là 0.
+Define `F(i,c)` as the optimal value using only **the first `i` items** with capacity `c`. With zero items or capacity `0` (all item weights positive), value is `0`.
 
-Công thức:
+Recurrence:
 
 ```text
 F(0,c) = 0                 for all c in [0,C]
@@ -80,11 +80,11 @@ F(i,c) =
     )                       if w_i <= c
 ```
 
-Hai khả năng là **không chọn món i** hoặc **chọn món i đúng một lần**. Cả hai đều phụ thuộc vào hàng `i-1`; đặc biệt khi chọn món i, phần dung lượng còn lại phải được giải bằng **những món trước i**, không được tiếp tục dùng chính món i.
+The two options are **skipping item `i`** or **taking item `i` exactly once**. Both depend on row `i-1`; specifically when taking item `i`, remaining capacity must be solved using **items before `i`**, never reusing item `i` itself.
 
-### Nén từ bảng hai chiều sang một chiều
+### Compressing 2D to 1D
 
-Khởi tạo `dp[0..C]=0`. Với từng món `(w_i,v_i)`, quét **`c=C,C-1,...,w_i`**:
+Initialize `dp[0..C]=0`. For each item `(w_i,v_i)`, scan **`c=C,C-1,...,w_i`**:
 
 ```text
 ALGORITHM ZERO_ONE_KNAPSACK_1D(items, C)
@@ -100,21 +100,21 @@ ALGORITHM ZERO_ONE_KNAPSACK_1D(items, C)
 END ALGORITHM
 ```
 
-**Bất biến quan trọng:** trước khi xử lý món `i`, `dp[c]=F(i-1,c)` với mọi `c`. Trong vòng quét giảm dần, tại lúc cập nhật `dp[c]`:
+**Key invariant:** before processing item `i`, `dp[c]=F(i-1,c)` for all `c`. During the descending scan, when updating `dp[c]`:
 
-- `dp[c]` vẫn là `F(i-1,c)`, vì chỉ các chỉ số **lớn hơn c** mới được cập nhật.
-- `dp[c-w_i]` vẫn là `F(i-1,c-w_i)`, vì `w_i>0` và `c-w_i<c`, tức ô này **chưa đến lượt cập nhật**.
-- Gán `dp[c]=max(...)` vì thế đúng bằng `F(i,c)`.
+- `dp[c]` is still `F(i-1,c)`, because only indices **greater than `c`** have been updated.
+- `dp[c-w_i]` is still `F(i-1,c-w_i)`, because `w_i>0` gives `c-w_i<c`, meaning that cell **has not yet been updated**.
+- Setting `dp[c]=max(...)` therefore equals `F(i,c)`.
 
-Sau khi quét xong tất cả c, mảng chứa `F(i,c)`. Quy nạp theo i chứng minh mảng cuối cùng đúng. Không cần giữ toàn bộ bảng.
+Once all `c` finish, the array holds `F(i,c)`. Induction on `i` proves the final array correct without retaining the entire table.
 
-### Phản ví dụ nếu quét tăng dần
+### Counterexample for Ascending Scan
 
-Chỉ có **một món** `(weight=3,value=5)`, sức chứa `C=6`.
+Suppose there is **one item** `(weight=3,value=5)` and capacity `C=6`.
 
-Với 0/1 knapsack, món này chỉ có thể lấy một lần, nên tối ưu là **5**, không phải 10.
+In 0/1 knapsack, this item can be taken once, so the optimum is **5**, not 10.
 
-Nếu quét **tăng dần**:
+Scanning **upward**:
 
 ```text
 initial: dp[0..6] = [0,0,0,0,0,0,0]
@@ -122,59 +122,59 @@ initial: dp[0..6] = [0,0,0,0,0,0,0]
 c=3: dp[3] = max(0, 5 + dp[0]) = 5
 c=4: dp[4] = 5
 c=5: dp[5] = 5
-c=6: dp[6] = max(0, 5 + dp[3]) = 10   // SAI 0/1!
+c=6: dp[6] = max(0, 5 + dp[3]) = 10   // WRONG FOR 0/1!
 ```
 
-Ở c=6, `dp[3]` đã được cập nhật trong **chính lượt của món đang xét**, nên phép tính đã dùng món đó **lần thứ hai**. Quét tăng dần đã vô tình chuyển ngữ nghĩa thành cho phép **lặp lại cùng một món**.
+At `c=6`, `dp[3]` was already updated during **the current item's pass**, using the item a **second time**. Scanning upward accidentally alters the semantics to allow **repeating the same item**.
 
-**Hướng đúng cho 0/1: giảm dần.** Đây là ràng buộc ngữ nghĩa, không phải mẹo tăng tốc.
+**Right direction for 0/1: descending.** This is a semantic constraint, not a speed hack.
 
-## 4. Mô phỏng ba lô 0/1 với nhiều món
+## 4. Tracing 0/1 Knapsack with Multiple Items
 
-Cho ba món:
+Three items:
 
-| Món | Trọng lượng | Giá trị |
+| Item | Weight | Value |
 | --- | ---: | ---: |
 | A | 2 | 4 |
 | B | 3 | 5 |
 | C | 4 | 7 |
 
-Sức chứa `C=6`. Bảng một chiều `dp[c]` cho c từ 0 đến 6:
+Capacity `C=6`. 1D array `dp[c]` for `c` from 0 to 6:
 
 ```text
-Ban đầu:         [0,0,0,0,0,0,0]
-Sau món A (2,4): [0,0,4,4,4,4,4]
-Sau món B (3,5): [0,0,4,5,5,9,9]
-Sau món C (4,7): [0,0,4,5,7,9,11]
+Initial:          [0,0,0,0,0,0,0]
+After item A(2,4):[0,0,4,4,4,4,4]
+After item B(3,5):[0,0,4,5,5,9,9]
+After item C(4,7):[0,0,4,5,7,9,11]
 ```
 
-Đáp án `dp[6]=11`, tương ứng với chọn A và C: tổng trọng lượng `2+4=6`, tổng giá trị `4+7=11`.
+Answer `dp[6]=11`, choosing A and C: total weight `2+4=6`, total value `4+7=11`.
 
-Không thể chọn hai món A trong 0/1 knapsack, dù trọng lượng của chúng có thể vẫn vừa sức chứa. Đây là ví dụ giúp phát hiện hướng quét sai: nếu cài đặt trả 12 (ba lần chọn A), thuật toán đã cho phép tái sử dụng món và **không còn giải bài 0/1**.
+Two copies of A cannot be picked in 0/1 knapsack even though their weights fit. This test catches wrong scan direction: if code returns 12 (three copies of A), it allows item reuse and **is no longer solving 0/1**.
 
-### Độ phức tạp và giới hạn
+### Complexity and Limits
 
-- Bảng hai chiều: **O(n·C)** thời gian và **O(n·C)** bộ nhớ.
-- Bảng một chiều: **O(n·C)** thời gian và **O(C)** bộ nhớ.
-- Nén bộ nhớ không làm giảm số trạng thái `(i,c)` được tính theo mô hình này; nó chỉ tránh lưu những hàng không còn cần thiết.
-- Đây cũng là thuật toán **giả đa thức**, vì C là **giá trị số** chứ không phải số bit biểu diễn C.
+- 2D table: **`O(n·C)`** time and **`O(n·C)`** space.
+- 1D array: **`O(n·C)`** time and **`O(C)`** space.
+- Compression does not reduce the number of logical `(i,c)` states evaluated; it only avoids storing obsolete rows.
+- This remains **pseudo-polynomial**, because `C` is a **numeric value**, not the bit length encoding `C`.
 
-Nếu mỗi trọng lượng `w_i>0` nhưng giá trị `v_i=0`, phép cập nhật vẫn đúng. Nếu có trọng lượng bằng 0 hoặc âm, cần xem lại đặc tả và vòng lặp; chương trình minh họa **từ chối trọng lượng không dương** để giữ bất biến và tránh các trường hợp đặc biệt.
+If `w_i>0` and `v_i=0`, the update remains right. Zero or negative weights require revisiting the spec and loop bounds; the sample program **rejects non-positive weights** to preserve invariants and avoid edge anomalies.
 
-## 5. Ba lô không giới hạn: quét dung lượng tăng dần
+## 5. Unbounded Knapsack: Ascending Capacity Scan
 
-**Unbounded knapsack** cũng có trọng lượng và giá trị, nhưng **mỗi loại món có thể chọn nhiều lần**. Định nghĩa `U(i,c)` là tối ưu với i loại món đầu, sức chứa c.
+**Unbounded knapsack** also has weights and values, yet **each item type can be picked any number of times**. Define `U(i,c)` as the optimum using the first `i` item types with capacity `c`.
 
-Công thức khi `w_i<=c`:
+Recurrence when `w_i<=c`:
 
 ```text
 U(i,c) = max(
-    U(i-1,c),                // Không chọn loại i
-    v_i + U(i,c-w_i)         // Chọn loại i, có thể chọn tiếp i
+    U(i-1,c),                // Skip type i
+    v_i + U(i,c-w_i)         // Pick type i, may pick type i again
 )
 ```
 
-Khác biệt quan trọng: phần trạng thái sau khi chọn món `i` là **`U(i,c-w_i)` của chính hàng i**, không phải hàng trước! Vì vậy, ở bảng một chiều, khi xử lý loại món `i` phải quét **`c=w_i,w_i+1,...,C` tăng dần**:
+Critical difference: the substate after taking item `i` is **`U(i,c-w_i)` in row `i` itself**, not the prior row! Hence in 1D, when processing item type `i`, scan **`c=w_i,w_i+1,...,C` upward**:
 
 ```text
 ALGORITHM UNBOUNDED_KNAPSACK_1D(items, C)
@@ -190,31 +190,31 @@ ALGORITHM UNBOUNDED_KNAPSACK_1D(items, C)
 END ALGORITHM
 ```
 
-**Bất biến:** ngay trước lượt loại i, `dp[c]=U(i-1,c)`. Khi quét tăng dần, `dp[c]` vẫn là giá trị **hàng trước**, còn `dp[c-weight]` đã là **hàng hiện tại** vì `weight>0`. Nhờ vậy, phép cập nhật tương ứng chính xác với công thức unbounded.
+**Invariant:** just before pass `i`, `dp[c]=U(i-1,c)`. When scanning upward, `dp[c]` still holds the **previous row**, while `dp[c-weight]` already holds the **current row** since `weight>0`. Thus the update matches the unbounded recurrence exactly.
 
-Nếu dùng vòng giảm dần như 0/1, thuật toán sẽ **không cho loại i tự dùng lại trong cùng lượt**, có thể trả đáp án sai.
+Using a descending loop as in 0/1 **blocks type `i` from reusing itself in the same pass**, returning wrong answers.
 
-Với ba loại A, B, C ở mục 4 và `C=6`, unbounded knapsack có thể chọn **ba món A**:
+For types A, B, C from Section 4 with `C=6`, unbounded knapsack can take **three copies of A**:
 
-`2+2+2=6`, tổng giá trị `4+4+4=12`.
+`2+2+2=6`, total value `4+4+4=12`.
 
-Vì vậy kết quả **12**, cao hơn kết quả 0/1 là **11**. Chỉ thay đổi **thứ tự quét** đã thay đổi **định nghĩa bài toán được giải**.
+Hence the answer is **12**, higher than 0/1's **11**. Changing only **the scan order** changes **the problem being solved**.
 
-| Thuộc tính | 0/1 knapsack | Unbounded knapsack |
+| Property | 0/1 Knapsack | Unbounded Knapsack |
 | --- | --- | --- |
-| Mỗi món/loại | Chọn tối đa một lần | Chọn không giới hạn lần |
-| Nguồn khi chọn món i | `F(i-1,c-w_i)` | `U(i,c-w_i)` |
-| Quét c ở bảng 1D | **Giảm dần** | **Tăng dần** |
-| Kết quả với A=(2,4), B=(3,5), C=(4,7), C=6 | 11 | 12 |
-| Thời gian/bộ nhớ | O(nC) / O(C) | O(nC) / O(C) |
+| Per item/type | Chosen at most once | Chosen unlimited times |
+| Source when picking item `i` | `F(i-1,c-w_i)` | `U(i,c-w_i)` |
+| 1D `c` scan | **Descending** | **Ascending** |
+| Result for `A=(2,4), B=(3,5), C=(4,7), C=6` | 11 | 12 |
+| Time / Space | `O(nC)` / `O(C)` | `O(nC)` / `O(C)` |
 
-**Lưu ý:** ở đây `C` trong dòng mô tả là **sức chứa**, còn A/B/C trong tên món là các nhãn ví dụ. Không nhầm hai ý nghĩa khác nhau của ký tự C.
+**Note:** `C` in the complexity line denotes **capacity**, whereas A/B/C are item labels. Do not confuse the two meanings of `C`.
 
-## 6. Bài toán tổng con 0/1: cùng nguyên tắc giảm dần
+## 6. 0/1 Subset Sum: The Same Descending Principle
 
-Bài toán **subset sum** hỏi có chọn được **một tập con**, mỗi phần tử dùng nhiều nhất một lần, để tổng đúng `target` hay không.
+The **subset sum** problem asks whether **a subset** exists, each element used at most once, summing to exact `target`.
 
-Với dãy số nguyên **dương**, định nghĩa `possible[i][s]`: có dùng một số trong i phần tử đầu để tạo đúng tổng s không? Công thức:
+For **positive** integers, define `possible[i][s]`: can some elements among the first `i` sum to exact `s`? Formula:
 
 ```text
 possible[i][s] =
@@ -222,9 +222,9 @@ possible[i][s] =
     OR (s >= x_i AND possible[i-1][s-x_i])
 ```
 
-Dòng gốc `possible[0][0]=true`, các s>0 là false.
+Base row `possible[0][0]=true`, with `s>0` set to `false`.
 
-Nén thành `boolean[] dp`, ta cũng phải quét **s từ target về x_i**:
+Compressed to `boolean[] dp`, we must scan **`s` from `target` down to `x_i`**:
 
 ```text
 ALGORITHM SUBSET_SUM_01(numbers, target)
@@ -241,26 +241,26 @@ ALGORITHM SUBSET_SUM_01(numbers, target)
 END ALGORITHM
 ```
 
-**Phản ví dụ quét tăng:** dãy `[3,5]`, mục tiêu 6. Không có tập con nào bằng 6: `0,3,5,8` là các tổng khả dĩ. Nhưng nếu quét **tăng dần** với phần tử 3, `dp[3]` trở thành true rồi `dp[6]` cũng trở thành true từ chính `dp[3]`: thuật toán đã **dùng số 3 hai lần**. Hướng giảm dần trả **false** đúng.
+**Counterexample for ascending scan:** array `[3,5]`, target `6`. No subset sums to `6`: achievable sums are `0,3,5,8`. Yet scanning **upward** on `3` sets `dp[3]=true` and then sets `dp[6]=true` from `dp[3]`: the algorithm **used 3 twice**. Descending scan returns **`false`** accurately.
 
-Ngược lại, với mục tiêu 8, `3+5=8` là hợp lệ; DP giảm dần trả **true**. Với `target=0`, tập con rỗng là lời giải và kết quả true.
+Conversely, for target `8`, `3+5=8` is valid; descending DP returns **`true`**. For `target=0`, the empty subset is a solution, returning `true`.
 
-Không áp dụng nguyên xi cách duyệt `0..target` này cho các số **âm**: miền tổng có thể âm, cần một thiết kế trạng thái khác (offset, tập các tổng đạt được hoặc cấu trúc phù hợp).
+Do not apply this `0..target` scan unchanged to **negative** numbers: achievable sums can go negative, requiring shifted indices, reachable-sum sets, or another structure.
 
-## 7. Đếm đường đi trên lưới: vì sao cần quét từ trái sang phải?
+## 7. Grid Path Counting: Why Scan Left-to-Right?
 
-Xét lưới có `R` hàng, `C` cột, tất cả ô đều đi được. Bắt đầu từ ô trên trái `(0,0)`, đi **xuống** hoặc **sang phải** mỗi bước, cần đếm số đường đến ô dưới phải `(R-1,C-1)`.
+Consider an `R`-row, `C`-column grid with all cells open. Starting at top-left `(0,0)` and moving **down** or **right** each step, count paths to bottom-right `(R-1,C-1)`.
 
-Đặt `G(r,c)` là số cách tới ô `(r,c)`. Công thức:
+Let `G(r,c)` be the number of ways to reach `(r,c)`. Formula:
 
 ```text
 G(0,0) = 1
 
 G(r,c) = G(r-1,c) + G(r,c-1)
-         (cộng 0 cho các hướng vượt biên)
+         (contribute 0 for out-of-bounds directions)
 ```
 
-Bảng đầy đủ có O(RC) ô. Khi xử lý hàng r, ta chỉ cần **ô trên** `G(r-1,c)` và **ô bên trái của hàng hiện tại** `G(r,c-1)`. Do đó có thể lưu một hàng:
+The full table takes `O(RC)` cells. While processing row `r`, we need only **the cell above** `G(r-1,c)` and **the cell to the left in the current row** `G(r,c-1)`. Thus one row suffices:
 
 ```text
 ways[0..C-1] <- 0
@@ -275,39 +275,39 @@ END FOR
 RETURN ways[C-1]
 ```
 
-Trong phép cập nhật **từ trái sang phải**:
+Updating **left-to-right**:
 
-- `ways[c]` chưa sửa trong hàng r nên là **giá trị phía trên** `G(r-1,c)`.
-- `ways[c-1]` đã được sửa trong hàng r nên là **giá trị bên trái** `G(r,c-1)`.
+- `ways[c]` is unmodified in row `r`, holding **the value above** `G(r-1,c)`.
+- `ways[c-1]` was already updated in row `r`, holding **the value to the left** `G(r,c-1)`.
 
-Điều này thực hiện đúng công thức. Nếu quét từ phải sang trái, `ways[c-1]` có thể vẫn thuộc hàng **trước**, khiến kết quả sai.
+This executes the recurrence accurately. Scanning right-to-left leaves `ways[c-1]` in the **previous** row, producing wrong results.
 
-Ví dụ lưới **3×4**:
+Example **`3×4`** grid:
 
 ```text
-Khởi tạo:      [1,0,0,0]
-Sau hàng 0:    [1,1,1,1]
-Sau hàng 1:    [1,2,3,4]
-Sau hàng 2:    [1,3,6,10]
+Initial:      [1,0,0,0]
+After row 0:  [1,1,1,1]
+After row 1:  [1,2,3,4]
+After row 2:  [1,3,6,10]
 
-Số đường: 10
+Paths: 10
 ```
 
-Đếm đường đi dạng này tốn **O(R·C)** thời gian, **O(C)** bộ nhớ thay vì O(R·C) nếu giữ cả bảng. Với R hoặc C bằng 0, bài toán không có ô bắt đầu/đích; trong chương trình minh họa trả **0**. Với lưới chỉ một hàng hoặc một cột không có vật cản, chỉ có **1 đường**.
+Counting paths this way takes **`O(R·C)`** time and **`O(C)`** space instead of `O(R·C)`. When `R` or `C` equals `0`, there is no valid start/destination; the sample returns **`0`**. An obstacle-free grid with one row or one column has **`1` path**.
 
-**Lưu ý số học:** số đường có thể tăng rất nhanh. Chương trình Java dùng `long` và `Math.addExact` để phát hiện tràn khi giá trị vượt miền `long`; nếu bài yêu cầu đếm chính xác cho lưới lớn, dùng `BigInteger` hoặc phép chia dư theo modulo được đề bài chỉ định.
+**Arithmetic note:** path counts grow fast. The Java program uses `long` and `Math.addExact` to catch overflow past `long`; when exact counts for large grids are required, use `BigInteger` or modular arithmetic per specification.
 
-### Nếu lưới có vật cản?
+### What If the Grid Has Obstacles?
 
-Khi ô `(r,c)` bị chặn, cần gán `ways[c]=0` **ngay tại hàng hiện tại** trước khi tính các ô tiếp theo. Nếu không, giá trị đường đi từ hàng trước còn lưu trong ô bị chặn có thể bị dùng sai. Hướng quét trái sang phải vẫn đúng cho các ô còn lại, nhưng phải khởi tạo ô đầu và xử lý vật cản đầu/cuối nhất quán.
+When `(r,c)` is blocked, set `ways[c]=0` **immediately during the current row** before computing later cells. Otherwise old path counts from the previous row in that cell could leak past the obstacle. Left-to-right scanning still works for remaining cells, provided start/end blocks and row-start initialization are handled consistently.
 
-Đây là ví dụ khác của điều kiện **“đọc đúng lớp, ghi đúng thời điểm”**: không chỉ chọn chiều duyệt mà còn phải xử lý các trạng thái đặc biệt trước khi giá trị cũ bị dùng lại.
+This illustrates **"read the right layer, write at the right time"**: besides scan direction, special states must be cleared before stale values get reused.
 
-## 8. LCS: một hàng chưa đủ nếu không giữ ô chéo cũ
+## 8. LCS: One Row Is Not Enough Without Saving the Old Diagonal
 
-**LCS (longest common subsequence)** của hai chuỗi là dãy ký tự dài nhất xuất hiện theo đúng thứ tự tương đối trong cả hai chuỗi, nhưng **không cần liên tiếp**. LCS khác **longest common substring**, vốn yêu cầu ký tự liên tiếp.
+The **LCS (longest common subsequence)** of two strings is the longest sequence of characters appearing in the same relative order in both strings, **not necessarily contiguous**. LCS differs from **longest common substring**, which requires contiguous characters.
 
-Cho chuỗi `a` dài `m` và `b` dài `n`. Định nghĩa `L(i,j)` là độ dài LCS giữa **i ký tự đầu của a** và **j ký tự đầu của b**:
+Given string `a` of length `m` and `b` of length `n`. Define `L(i,j)` as the LCS length between **the first `i` chars of `a`** and **the first `j` chars of `b`**:
 
 ```text
 L(0,j) = 0
@@ -319,21 +319,21 @@ Else:
     L(i,j) = max(L(i-1,j), L(i,j-1))
 ```
 
-Mỗi ô có thể cần **ba phụ thuộc**:
+Each cell may need **three dependencies**:
 
-| Phụ thuộc | Ý nghĩa |
+| Dependency | Meaning |
 | --- | --- |
-| `L(i-1,j)` | Ô **trên**, thuộc hàng trước. |
-| `L(i,j-1)` | Ô **trái**, thuộc hàng hiện tại. |
-| `L(i-1,j-1)` | Ô **chéo trên trái**, thuộc hàng trước. |
+| `L(i-1,j)` | Cell **above**, from the previous row. |
+| `L(i,j-1)` | Cell **to the left**, from the current row. |
+| `L(i-1,j-1)` | **Top-left diagonal**, from the previous row. |
 
-Nếu cập nhật `dp[j]` từ trái sang phải, trước khi ghi `dp[j]`:
+When updating `dp[j]` left-to-right, right before writing `dp[j]`:
 
-- `dp[j]` vẫn chứa **ô trên** `L(i-1,j)`.
-- `dp[j-1]` đã chứa **ô trái** `L(i,j-1)`.
-- Nhưng **`dp[j-1]` cũ**, tức ô chéo `L(i-1,j-1)`, đã bị ghi đè.
+- `dp[j]` still holds **top** `L(i-1,j)`.
+- `dp[j-1]` already holds **left** `L(i,j-1)`.
+- Yet **the old `dp[j-1]`**, i.e. diagonal `L(i-1,j-1)`, has already been overwritten.
 
-Vì vậy, phải dùng biến tạm `diagonal` để giữ ô chéo cũ; biến `oldUp` lưu `dp[j]` trước khi nó bị cập nhật để trở thành diagonal cho vòng kế tiếp.
+Hence we keep a temporary variable `diagonal` holding the old diagonal value; `oldUp` saves `dp[j]` before it gets overwritten so it becomes `diagonal` for the next column.
 
 ```text
 ALGORITHM LCS_LENGTH_ONE_ROW(a, b)
@@ -351,7 +351,7 @@ ALGORITHM LCS_LENGTH_ONE_ROW(a, b)
                 dp[j] <- MAX(dp[j], dp[j-1])
             END IF
 
-            diagonal <- oldUp     // L(i-1,j) cho cột j+1
+            diagonal <- oldUp     // L(i-1,j) becomes diagonal for column j+1
         END FOR
     END FOR
 
@@ -359,44 +359,44 @@ ALGORITHM LCS_LENGTH_ONE_ROW(a, b)
 END ALGORITHM
 ```
 
-**Bất biến vòng trong:** ngay trước khi xử lý cột j của hàng i, `dp[j]` là ô trên, `dp[j-1]` là ô trái mới và `diagonal` là ô chéo cũ. Nhờ vậy ta tính được `L(i,j)` đúng, rồi chuyển `oldUp` thành đường chéo của cột tiếp theo.
+**Inner-loop invariant:** right before processing column `j` of row `i`, `dp[j]` is top, `dp[j-1]` is new left, and `diagonal` is old diagonal. This computes `L(i,j)` accurately, then promotes `oldUp` to the diagonal for the next column.
 
-Ví dụ `a="ABCBDAB"`, `b="BDCABA"`, độ dài LCS là **4**; một LCS hợp lệ là `"BCBA"` hoặc `"BDAB"`. Chương trình ở mục 10 trả **4**, không nhất thiết phục dựng một chuỗi LCS cụ thể.
+Example `a="ABCBDAB"`, `b="BDCABA"`: LCS length is **4**; valid LCSs include `"BCBA"` and `"BDAB"`. The program in Section 10 returns **4**, without reconstructing an explicit LCS string.
 
-**Chi phí:** O(m·n) thời gian, O(n) bộ nhớ nếu dùng mảng theo chiều của b. Nếu mục tiêu chỉ là **độ dài**, có thể chọn chuỗi **ngắn hơn** làm trục cột để dùng O(min(m,n)) bộ nhớ; nếu cần phục dựng **chính chuỗi LCS**, cần lưu thêm thông tin hoặc dùng phương pháp phục dựng ít bộ nhớ phức tạp hơn.
+**Cost:** `O(m·n)` time, `O(n)` space along `b`'s length. When only **length** is needed, choosing the **shorter** string as the column axis achieves `O(min(m,n))` space; if **the LCS string itself** must be reconstructed, store extra info or use a more complex low-memory reconstruction method.
 
-**Giới hạn ví dụ Java:** `String.charAt` làm việc theo **đơn vị UTF-16**, nên mã dưới đây tính LCS trên các đơn vị `char`. Điều này phù hợp với chuỗi ASCII trong ví dụ. Nếu bài toán định nghĩa phần tử là Unicode **code point** hay **ký tự hiển thị (grapheme cluster)**, cần xác định lại đơn vị so sánh trước khi áp dụng nguyên xi mã.
+**Java example limitation:** `String.charAt` works on **UTF-16 units**, so the code below computes LCS over `char` units. This suits the ASCII strings in the example. If elements are defined as Unicode **code points** or **grapheme clusters**, redefine the unit of comparison before applying this code as-is.
 
-## 9. Khác biệt giữa giá trị cuối và đường đi lời giải
+## 9. Final Value vs. Solution Path
 
-Rút gọn từ `dp[i][j]` xuống `dp[j]` thường giữ đủ thông tin để tính **giá trị tối ưu cuối cùng**. Nhưng bảng đầy đủ còn hỗ trợ **truy vết đường đi**:
+Compressing `dp[i][j]` down to `dp[j]` typically preserves enough info for the **final optimal value**. Yet a full table also supports **solution traceback**:
 
-- Với **0/1 knapsack**, muốn liệt kê chính xác những món được chọn, cách phổ biến là xem `F(i,c)` có khác `F(i-1,c)` hay không, rồi lùi i và c. Nếu đã xóa mọi hàng trước, việc truy vết trực tiếp không còn đơn giản.
-- Với **LCS**, muốn xây dựng chuỗi con chung, việc truy dấu thường cần so sánh các ô trên/trái/chéo của nhiều hàng.
-- Với **đếm đường đi**, nếu chỉ cần số cách tới đích thì một hàng đủ; nếu muốn liệt kê mọi đường hoặc phục dựng một đường có ràng buộc riêng, cần thêm cơ chế lưu lựa chọn.
+- In **0/1 knapsack**, listing exact chosen items commonly checks whether `F(i,c)` differs from `F(i-1,c)`, stepping backward in `i` and `c`. Once older rows are overwritten, direct traceback is no longer simple.
+- In **LCS**, building the common subsequence normally compares top/left/diagonal cells across many rows.
+- In **grid path counting**, one row suffices for the count; listing all paths or reconstructing a constrained path requires extra choice storage.
 
-**Không nên lưu một mảng `parent[c]` đơn giản rồi mặc nhiên tin nó luôn phục dựng đúng nghiệm 0/1.** Một giá trị `dp[c]` có thể đã được tính ở một lượt trước, trong khi `parent[c-w]` sau đó bị cập nhật ở lượt khác; chuỗi parent có thể trộn các lớp và mô tả việc dùng một món quá một lần. Muốn truy vết đúng cần quản lý **thời điểm/lớp của predecessor** hoặc dùng bảng quyết định/chiến lược tính lại phù hợp.
+**Do not naively store a single `parent[c]` array assuming it reconstructs 0/1 solutions.** A `dp[c]` entry may have been set in an earlier pass while `parent[c-w]` gets overwritten in a later pass; following `parent` can mix layers and reuse an item twice. Proper traceback requires tracking **the pass/layer of each predecessor** or using a decision table/recomputation strategy.
 
-Một số lựa chọn:
+Several options:
 
-1. **Giữ bảng đầy đủ** khi cần truy vết và dung lượng bộ nhớ cho phép.
-2. **Lưu quyết định** bằng cấu trúc phụ có chứng minh đúng, có thể ít bộ nhớ hơn bảng đầy đủ tùy bài.
-3. **Tính lại các đoạn DP khi phục dựng** để đổi bộ nhớ lấy thời gian.
-4. Với LCS, **Hirschberg** là ví dụ về chia để trị kết hợp DP theo hàng giúp phục dựng LCS với bộ nhớ tuyến tính theo chiều ngắn hơn, nhưng cần tổ chức thuật toán khác so với chỉ trả độ dài.
+1. **Retain the full table** when traceback is needed and RAM allows.
+2. **Store decisions** in a proven auxiliary structure, which may use less memory than the full table depending on the problem.
+3. **Recompute DP segments during reconstruction**, trading time for space.
+4. For LCS, **Hirschberg's algorithm** combines divide-and-conquer with row-wise DP to reconstruct an LCS in linear space along the shorter dimension, though with a different structure than returning length alone.
 
-Rút gọn bộ nhớ không được làm thay đổi **yêu cầu đầu ra** của bài toán. Nếu đề bắt buộc xuất đường đi/lựa chọn, không thể chỉ trả giá trị rồi gọi là đã giải xong.
+Memory reduction must never violate the problem's **output requirements**. If the prompt mandates printing chosen items or paths, returning only the optimal scalar leaves the task incomplete.
 
-## 10. Chương trình Java 17+ hoàn chỉnh
+## 10. Complete Java 17+ Program
 
-Tệp `RollingDpDemo.java` cài đặt các ví dụ:
+`RollingDpDemo.java` implements:
 
-- Bảng **2D** và mảng **1D** cho 0/1 knapsack, dùng để kiểm tra cùng kết quả.
-- Bản **1D quét tăng** cho unbounded knapsack.
-- Subset sum 0/1 với mảng boolean **quét giảm**.
-- Đếm đường đi lưới với mảng một chiều **quét trái sang phải**.
-- LCS dùng một hàng và biến `diagonal` giữ ô chéo cũ.
+- **2D** and **1D** 0/1 knapsack, verifying identical outputs.
+- **1D ascending** unbounded knapsack.
+- **0/1 subset sum** with a **descending** boolean array.
+- **Grid path counting** with a 1D array scanned **left-to-right**.
+- **LCS** using one row and a `diagonal` variable for the old diagonal.
 
-Mã dùng `long` cho giá trị ba lô và số đường đi; giá trị vật phẩm phải không âm, trọng lượng phải dương. Các ví dụ nhỏ có kết quả không gây tràn; đếm đường đi sử dụng `Math.addExact` để báo tràn nếu có.
+Code uses `long` for knapsack values and grid path counts; item values must be nonnegative and weights positive. Small sample cases do not overflow; grid path counting uses `Math.addExact` to signal overflow if encountered.
 
 ```java
 import java.util.Objects;
@@ -450,7 +450,7 @@ public class RollingDpDemo {
             int weight = weights[i];
             int value = values[i];
 
-            // 0/1: giảm dần để không dùng lại món hiện tại.
+            // 0/1: descending scan avoids reusing current item.
             for (int c = capacity; c >= weight; c--) {
                 dp[c] = Math.max(dp[c], value + dp[c - weight]);
             }
@@ -467,7 +467,7 @@ public class RollingDpDemo {
             int weight = weights[i];
             int value = values[i];
 
-            // Không giới hạn: tăng dần để cho phép dùng tiếp loại i.
+            // Unbounded: ascending scan allows reusing type i.
             for (int c = weight; c <= capacity; c++) {
                 dp[c] = Math.max(dp[c], value + dp[c - weight]);
             }
@@ -510,7 +510,7 @@ public class RollingDpDemo {
         ways[0] = 1;
 
         for (int row = 0; row < rows; row++) {
-            // Giá trị cũ ở cột c là số đường từ ô phía trên.
+            // Old value at column c is the path count from the cell above.
             for (int col = 1; col < cols; col++) {
                 ways[col] = Math.addExact(ways[col], ways[col - 1]);
             }
@@ -574,14 +574,14 @@ public class RollingDpDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac RollingDpDemo.java
 java RollingDpDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 knapsack2D=11
@@ -600,85 +600,85 @@ lcsRepeat=2
 lcsEmpty=0
 ```
 
-**Cách đối chiếu:**
+**Cross-check notes:**
 
-- `knapsack2D` và `knapsack1D` cùng trả **11**, xác nhận hướng quét giảm của bản 1D bảo toàn ngữ nghĩa 0/1 với dữ liệu thử.
-- `unbounded=12` vì có thể lấy ba lần món `(2,4)`; không được xem 12 là kết quả hợp lệ của 0/1 knapsack.
-- `emptyItems` và `zeroCapacity` đều 0 vì không có món được chọn hợp lệ trong hai tình huống đã nêu.
-- `subset6=false`, bởi `3+3` là tái sử dụng sai một phần tử; `subset8=true` vì `3+5` hợp lệ. `subset0=true` vì tập con rỗng có tổng 0.
-- `grid3x4=10` đúng theo ba hàng cộng dồn; lưới một hàng có 1 cách, còn lưới không có hàng có 0 cách.
-- LCS của `"ABCBDAB"` và `"BDCABA"` dài 4; hai chuỗi `"AAAA"`, `"AA"` có LCS dài 2; nếu một chuỗi rỗng thì LCS dài 0.
+- `knapsack2D` and `knapsack1D` both return **11**, confirming the 1D descending scan preserves 0/1 semantics on the test data.
+- `unbounded=12` because `(2,4)` can be taken three times; 12 must not be considered valid for 0/1 knapsack.
+- `emptyItems` and `zeroCapacity` are both 0 because no valid item can be picked in either case.
+- `subset6=false` because `3+3` would wrongly reuse an element; `subset8=true` via `3+5`. `subset0=true` because the empty subset sums to 0.
+- `grid3x4=10` matches three rows of prefix sums; a single-row grid has 1 way, while a zero-row grid has 0 ways.
+- LCS of `"ABCBDAB"` and `"BDCABA"` has length 4; `"AAAA"` and `"AA"` have LCS length 2; an empty string yields LCS length 0.
 
-Bốn phương pháp 1D không sửa các mảng đầu vào. Việc dùng một hàng là thuộc tính của **trạng thái trung gian**, không phải vì đề bài chỉ có một chiều.
+None of the 1D methods mutate input arrays. Using a single row is a property of **intermediate states**, not because the problem itself is 1-dimensional.
 
-## 11. Bảng nhận diện hướng quét an toàn
+## 11. Quick-Reference Table for Safe Scan Directions
 
-| Bài toán | Phụ thuộc cần giữ | Hướng quét 1D | Lý do |
+| Problem | Dependencies to Preserve | 1D Scan Direction | Why |
 | --- | --- | --- | --- |
-| Ba lô **0/1** | `F(i-1,c)`, `F(i-1,c-w)` | **c giảm dần** | `dp[c-w]` vẫn là hàng trước, không dùng lại món i. |
-| **Subset sum 0/1** | `P(i-1,s)`, `P(i-1,s-x)` | **s giảm dần** | Không dùng lại số x trong cùng lượt. |
-| Ba lô **không giới hạn** | `U(i-1,c)`, `U(i,c-w)` | **c tăng dần** | `dp[c-w]` đã thuộc hàng hiện tại, cho phép lấy lại món i. |
-| **Đếm đường đi lưới** | `G(r-1,c)`, `G(r,c-1)` | **c tăng dần** | Đọc ô trên cũ và ô trái mới. |
-| **LCS** | Ô trên, trái và chéo cũ | **j tăng dần**, giữ `diagonal` | Ô chéo từ hàng trước đã bị ghi đè nếu không lưu riêng. |
+| **0/1** knapsack | `F(i-1,c)`, `F(i-1,c-w)` | **`c` descending** | `dp[c-w]` remains on previous row, never reusing item `i`. |
+| **0/1 subset sum** | `P(i-1,s)`, `P(i-1,s-x)` | **`s` descending** | Prevents reusing number `x` in the same pass. |
+| **Unbounded** knapsack | `U(i-1,c)`, `U(i,c-w)` | **`c` ascending** | `dp[c-w]` is already on current row, permitting reuse of type `i`. |
+| **Grid path counting** | `G(r-1,c)`, `G(r,c-1)` | **`c` ascending** | Reads old top cell and updated left cell. |
+| **LCS** | Old top, new left, old diagonal | **`j` ascending**, saving `diagonal` | Old diagonal from previous row is overwritten unless saved separately. |
 
-Bảng này áp dụng với **các công thức và miền dữ liệu đã nêu**. Nếu bài toán thay đổi thành “có thể lấy tối đa K món mỗi loại”, “di chuyển theo nhiều hướng” hoặc “phụ thuộc hai hàng trước”, hướng quét phải được thiết kế lại từ đồ thị phụ thuộc, không sao chép máy móc.
+This table applies **to the stated recurrences and input domains**. If a problem changes to "at most `K` copies per item," "multi-directional moves," or "depends on two prior rows," re-derive scan direction from the dependency graph rather than copying blindly.
 
-## 12. Các lỗi phổ biến
+## 12. Common Pitfalls
 
-1. **Duyệt 0/1 knapsack từ nhỏ lên lớn** rồi vô tình lấy một món nhiều lần.
-2. **Duyệt unbounded knapsack từ lớn xuống nhỏ** khiến bản 1D không thể dùng lại loại món trong lượt hiện tại.
-3. **Không viết rõ ý nghĩa `dp[c]` theo thời điểm.** Một ô có thể là hàng cũ hoặc hàng mới giữa vòng quét; không được dùng lẫn.
-4. **Không kiểm tra điều kiện `weight>0`.** Chỉ số `c-weight` và chứng minh tiến triển dựa trên giả thiết này trong các ví dụ.
-5. **Quên `dp[0]=true` ở subset sum.** Tập con rỗng tạo tổng 0 là cơ sở cho mọi lựa chọn.
-6. **Dùng số âm trong subset sum dạng mảng `0..target`** mà không đổi miền chỉ số.
-7. **Quét đường đi lưới từ phải sang trái** khiến ô `ways[c-1]` không phải giá trị của hàng hiện tại.
-8. **Không đặt ô lưới bị chặn về 0 ngay đúng hàng** và vô tình đưa số đường cũ qua vật cản.
-9. **Ở LCS, dùng `dp[j-1]` cho ô chéo cũ** sau khi nó đã được cập nhật, cho kết quả sai.
-10. **Quên cập nhật `diagonal=oldUp` sau mỗi cột** khiến ô chéo ở vòng kế tiếp không đúng.
-11. **Chỉ quan tâm giá trị tối ưu nhưng đề bài cần xuất danh sách món/đường đi.** Một hàng có thể không đủ để phục dựng nghiệm.
-12. **Gọi O(C) là O(1) bộ nhớ.** C là tham số đầu vào; nén từ O(nC) xuống O(C) vẫn là bộ nhớ tăng theo C.
-13. **Bỏ qua tràn số.** Số đường đi hoặc tổng giá trị có thể vượt `int`, thậm chí vượt `long`.
-14. **Chuyển trạng thái sang “một hàng” khi còn phụ thuộc từ hàng i-2.** Có thể cần giữ nhiều lớp hoặc thiết kế lại.
-15. **Nhầm LCS với common substring.** LCS cho phép các ký tự không liền nhau và dùng công thức khác.
-16. **Cho rằng nén bộ nhớ luôn làm thuật toán nhanh hơn.** Số trạng thái tính thường không đổi; lợi ích chính là giảm lưu trữ, đôi khi còn ảnh hưởng khả năng truy vết.
+1. **Scanning 0/1 knapsack upward** and accidentally taking an item multiple times.
+2. **Scanning unbounded knapsack downward**, blocking reuse of the item type in the current pass.
+3. **Not specifying what `dp[c]` means at each moment.** A cell can represent the old or new row mid-loop; never mix them.
+4. **Skipping the `weight>0` check.** The `c-weight` index and progress proofs in these examples rely on this assumption.
+5. **Forgetting `dp[0]=true` in subset sum.** The empty subset summing to 0 anchors every choice.
+6. **Passing negative numbers to a `0..target` array subset sum** without shifting/adapting the index domain.
+7. **Scanning grid paths right-to-left**, leaving `ways[c-1]` in the prior row.
+8. **Not zeroing blocked grid cells in the current row**, letting old path counts leak past obstacles.
+9. **Using `dp[j-1]` as the old diagonal in LCS** after it was already updated, giving wrong results.
+10. **Forgetting `diagonal=oldUp` after each column**, corrupting the diagonal in the next iteration.
+11. **Focusing only on optimal value when item lists/paths are required.** A single row may not suffice for reconstruction.
+12. **Calling `O(C)` `O(1)` space.** `C` is an input parameter; reducing `O(nC)` to `O(C)` still scales with `C`.
+13. **Ignoring numeric overflow.** Path counts or total values can exceed `int` or even `long`.
+14. **Compressing to "one row" when dependencies reach `i-2`.** May require retaining multiple layers or redesigning.
+15. **Confusing LCS with longest common substring.** LCS allows non-contiguous characters and uses a different recurrence.
+16. **Assuming space compression always makes code faster.** Computed state count usually stays unchanged; the main gain is lower memory, sometimes at the expense of traceback.
 
-## 13. Bài tập tự kiểm tra có lời giải
+## 13. Self-Check Exercises with Answers
 
-**Câu 1.** Một món trọng lượng 3, giá trị 5, ba lô 0/1 dung lượng 6. Nếu bảng 1D trả 10 thì lỗi là gì? **Đáp án:** đã dùng món hai lần, thường do quét dung lượng tăng dần. Kết quả đúng là 5.
+**Question 1.** One item has weight 3, value 5, 0/1 knapsack capacity 6. If 1D DP returns 10, what is the bug? **Answer:** the item was used twice, typically due to an ascending capacity scan. The right answer is 5.
 
-**Câu 2.** Với các món `(2,4),(3,5),(4,7)` và dung lượng 6, 0/1 và unbounded trả bao nhiêu? **Đáp án:** 0/1 là 11 (chọn 2 và 4); unbounded là 12 (ba lần loại trọng lượng 2).
+**Question 2.** Given items `(2,4),(3,5),(4,7)` and capacity 6, what do 0/1 and unbounded return? **Answer:** 0/1 returns 11 (picking 2 and 4); unbounded returns 12 (three copies of weight 2).
 
-**Câu 3.** Vì sao quét giảm giúp bảo toàn `F(i-1,c-w)` ở ba lô 0/1? **Đáp án:** với w>0, `c-w<c`. Khi đang duyệt giảm, mọi chỉ số nhỏ hơn c **chưa bị ghi trong lượt i**, nên vẫn giữ hàng trước.
+**Question 3.** Why does descending scan preserve `F(i-1,c-w)` in 0/1 knapsack? **Answer:** for `w>0`, `c-w<c`. While scanning downward, every index below `c` **has not yet been written in pass `i`**, still holding the previous row.
 
-**Câu 4.** Với dãy `[3,5]`, target 6, subset sum 0/1 là true hay false? **Đáp án:** false; không được lấy số 3 hai lần. Quét tăng dần sẽ tạo false positive.
+**Question 4.** Given `[3,5]` and `target=6`, is 0/1 subset sum true or false? **Answer:** false; 3 cannot be taken twice. Ascending scan produces a false positive.
 
-**Câu 5.** Với lưới 3 hàng và 4 cột, tại sao cách nén một hàng trả 10? **Đáp án:** các hàng giá trị lần lượt `[1,1,1,1]`, `[1,2,3,4]`, `[1,3,6,10]`, ô cuối có 10 cách.
+**Question 5.** For a 3-row, 4-column grid, why does 1D compression return 10? **Answer:** successive rows hold `[1,1,1,1]`, `[1,2,3,4]`, `[1,3,6,10]`, giving 10 ways at the last cell.
 
-**Câu 6.** Trong LCS, vì sao chỉ dùng `dp[j]` và `dp[j-1]` mà không lưu `diagonal` chưa đủ? **Đáp án:** `dp[j-1]` đã là ô trái **hàng mới**, trong khi nhánh hai ký tự bằng nhau cần **ô chéo của hàng cũ**.
+**Question 6.** In LCS, why are `dp[j]` and `dp[j-1]` without `diagonal` insufficient? **Answer:** `dp[j-1]` already holds the **new row's** left cell, whereas the matching-characters branch needs the **old row's diagonal cell**.
 
-**Câu 7.** Nếu DP hai chiều có trạng thái `F(i,j)` đọc `F(i-2,j)`, có thể dùng một hàng như 0/1 knapsack ngay không? **Đáp án:** không thể kết luận như vậy. Cần giữ đủ các lớp trước hoặc tìm cách chứng minh/thiết kế cập nhật khác mà không mất giá trị cần đọc.
+**Question 7.** If a 2D DP state `F(i,j)` reads `F(i-2,j)`, can we immediately use one row like 0/1 knapsack? **Answer:** not automatically. You must retain enough prior layers or prove/design another update scheme that never loses needed values.
 
-**Câu 8.** Một bài 0/1 knapsack không chỉ yêu cầu giá trị tối ưu, mà còn phải trả tên các món đã chọn. Có thể chỉ giữ mảng `dp[c]` rồi tự nối `parent[c]` không? **Đáp án:** không mặc nhiên đúng. Parent có thể trộn trạng thái từ các lượt khác nhau; cần bảng truy vết hoặc cách quản lý predecessor với lớp/thời điểm hợp lệ.
+**Question 8.** A 0/1 knapsack task requires not only optimal value but also the names of chosen items. Can you keep just `dp[c]` and naively link `parent[c]`? **Answer:** not safely. `parent` can mix states from different item passes; use a traceback table or track predecessors with explicit layer/pass info.
 
-**Câu 9.** Độ phức tạp của 0/1 knapsack 1D với n món, dung lượng C là gì? **Đáp án:** O(nC) thời gian, O(C) bộ nhớ, thay vì O(nC) bộ nhớ của bản 2D.
+**Question 9.** What is the complexity of 1D 0/1 knapsack with `n` items and capacity `C`? **Answer:** `O(nC)` time, `O(C)` space, instead of `O(nC)` space for 2D.
 
-**Câu 10.** Tại sao `target=0` trong subset sum có kết quả true, kể cả khi dãy rỗng? **Đáp án:** chọn **không phần tử nào** tạo tổng 0; đây là trạng thái gốc.
+**Question 10.** Why is `target=0` in subset sum `true`, even for an empty array? **Answer:** picking **zero elements** sums to 0; that is the base state.
 
-**Câu 11.** Nếu lưới không có vật cản nhưng số hàng bằng 0, cách diễn giải phù hợp là gì? **Đáp án:** không có ô bắt đầu/đích, nên chương trình minh họa trả 0; không cấp mảng cột khi biết lưới rỗng.
+**Question 11.** If a grid has no obstacles yet has 0 rows, what is the sensible interpretation? **Answer:** there is no start or destination cell, so the sample returns 0 without allocating column arrays.
 
-**Câu 12.** Một bài đếm cách đi lưới cần số lượng chính xác nhưng kết quả vượt `long`. Nén bộ nhớ có sửa được lỗi này không? **Đáp án:** không. Đây là vấn đề **miền giá trị số học**, cần `BigInteger` hoặc một cách biểu diễn chính xác khác; việc nén hàng chỉ giải quyết bộ nhớ.
+**Question 12.** A grid path-counting task needs exact counts that exceed `long`. Can space compression fix this? **Answer:** no. That is a **numeric range** issue requiring `BigInteger` or another exact representation; row compression only addresses memory layout.
 
-## 14. Checklist áp dụng vào một bài DP mới
+## 14. Checklist for Applying Compression to a New DP Problem
 
-1. Viết rõ **định nghĩa trạng thái**, tham số hàng/lớp và thứ tự xử lý.
-2. Ghi lại **mọi phụ thuộc** của `dp[i][j]`: từ hàng trước, cùng hàng, ô chéo, hay nhiều lớp.
-3. Nếu nén `dp[i][j]` thành `dp[j]`, kiểm tra **ô nào còn giá trị hàng trước** tại thời điểm đọc.
-4. Chọn **hướng quét**: 0/1 thường giảm; dùng lại phần tử/cùng hàng thường tăng — nhưng phải dựa vào công thức cụ thể.
-5. Nếu cần cả **ô chéo cũ**, lưu bằng biến tạm trước khi ghi đè (ví dụ LCS).
-6. Xử lý **khởi tạo và biên**: dung lượng 0, tập rỗng, lưới rỗng, chuỗi rỗng, trạng thái không thể đạt.
-7. Nếu cần **phục dựng nghiệm**, lên kế hoạch bộ nhớ/thời gian riêng cho thông tin lựa chọn.
-8. Thử một phản ví dụ rất nhỏ để phát hiện **tái sử dụng sai** một phần tử hoặc đọc nhầm lớp.
-9. Đối chiếu bản 1D với bản 2D hoặc brute force trên dữ liệu nhỏ để kiểm tra mọi trạng thái.
-10. Phân tích riêng **thời gian O(số trạng thái)** và **bộ nhớ O(số lớp cần giữ × độ rộng hàng)**; không gọi O(C) là hằng số.
+1. Clearly write the **state definition**, row/layer parameters, and processing order.
+2. List **every dependency** of `dp[i][j]`: previous row, same row, diagonal, or multiple layers.
+3. When compressing `dp[i][j]` to `dp[j]`, verify **which cells still hold previous-row values** when read.
+4. Pick **scan direction**: 0/1 usually descends; element reuse / same-row reads usually ascend—always derived from the exact formula.
+5. If an **old diagonal** is also needed, save it in a temporary variable before overwriting (e.g., LCS).
+6. Handle **initialization and boundaries**: capacity 0, empty set, empty grid, empty string, unreachable states.
+7. If **solution reconstruction** is needed, plan separate time/space for choice metadata.
+8. Test a tiny counterexample to catch **illegal item reuse** or reading the wrong layer.
+9. Cross-check the 1D version against 2D or brute force on small inputs across all states.
+10. Analyze **time `O(states)`** and **space `O(retained layers × row width)`** separately; never call `O(C)` constant.
 
-**Ghi nhớ:** rút gọn chiều DP không phải chỉ “xóa chỉ số i” khỏi bảng. Mỗi phép đọc phải lấy đúng **phiên bản trạng thái** mà công thức yêu cầu. Chứng minh rằng thứ tự cập nhật không phá giá trị còn cần dùng mới là điều kiện giữ đúng dữ liệu.
+**Key takeaway:** DP dimension reduction is not merely "deleting index `i`" from the table. Every read must access the exact **state version** required by the recurrence. Proving that update order never destroys values still needed is what keeps compressed data correct.

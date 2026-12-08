@@ -1,32 +1,32 @@
-# Khởi động, chia sẻ và dừng EventLoopGroup
+# Starting, Sharing, and Shutting Down EventLoopGroups
 
-> **Chương:** EventLoop  
-> **Phạm vi module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server bất đồng bộ bằng Netty, quản lý EventLoop, Channel và pipeline handler cho TCP/UDP; tránh chặn EventLoop, xử lý ByteBuf/reference counting, backpressure, TLS và kiểm thử EmbeddedChannel.
+> **Chapter:** EventLoop  
+> **Module scope:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous clients and servers with Netty, managing EventLoops, Channels, and pipeline handlers for TCP/UDP; avoiding blocking EventLoops, handling ByteBuf/reference counting, backpressure, TLS, and testing with EmbeddedChannel.
 
-`EventLoopGroup` là tài nguyên nền tảng của một ứng dụng Netty. Nó quản lý các `EventLoop` dùng để đăng ký Channel, thực thi thao tác I/O, gọi các handler và chạy những tác vụ ngắn được lên lịch. Cách **khởi tạo**, **chia sẻ** và **dừng** group quyết định số luồng của ứng dụng, mức độ cách ly tải, thời gian triển khai lại dịch vụ và khả năng giải phóng tài nguyên sau khi dừng.
+`EventLoopGroup` is a foundational resource of any Netty application. It manages the `EventLoop`s used to register Channels, execute I/O operations, invoke handlers, and run short scheduled tasks. How you **create**, **share**, and **shut down** groups determines the application's thread count, degree of load isolation, service redeployment time, and ability to release resources cleanly on exit.
 
-Ba lỗi thường gặp đều đến từ việc hiểu nhầm vòng đời group: tạo một `EventLoopGroup` cho mỗi client khiến số thread tăng không kiểm soát; một thành phần gọi `shutdownGracefully()` trên group đang được thành phần khác dùng khiến kết nối đang hoạt động bị ảnh hưởng; và chỉ đóng listening socket nhưng quên chấm dứt group khiến JVM tiếp tục chạy. Bài này xây dựng quy trình quản lý vòng đời từ khi tạo group đến khi mọi Channel, tác vụ và thread được thu hồi.
+Three common mistakes stem from misunderstanding group lifecycles: creating an `EventLoopGroup` per client so thread counts grow out of control; one component calling `shutdownGracefully()` on a group still used by another component, disrupting active connections; and closing only the listening socket while forgetting to terminate the group, leaving the JVM running. This lesson establishes lifecycle management from group creation until all Channels, tasks, and threads are reclaimed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `EventLoopGroup`, `EventLoop`, `Channel` và `EventExecutorGroup`, biết mỗi thành phần chịu trách nhiệm gì.
-2. Tạo group cho TCP server/client hoặc UDP bằng API khởi tạo phù hợp của Netty 4.2 và nhận biết mẫu Netty 4.1.
-3. Giải thích hai vai trò **boss** và **worker**; lựa chọn số EventLoop theo tải và giới hạn tài nguyên.
-4. Chia sẻ hợp lý một group giữa nhiều Channel, nhiều server/client hoặc nhiều thành phần cùng ứng dụng.
-5. Thiết lập **quyền sở hữu tài nguyên**: đối tượng nào được tạo, dùng và gọi shutdown trên group.
-6. Thực hiện dừng theo thứ tự **ngừng nhận việc → xử lý/đóng kết nối → dừng EventLoopGroup → chờ termination**.
-7. Dùng `shutdownGracefully(quietPeriod, timeout, unit)`, `terminationFuture()` và `ChannelFuture` đúng cách, không chặn EventLoop.
-8. Xác định cách kiểm tra thread leak, task bị bỏ quên và các lỗi shutdown dưới tải thực tế.
+1. Distinguish `EventLoopGroup`, `EventLoop`, `Channel`, and `EventExecutorGroup`, knowing what each is responsible for.
+2. Create groups for TCP servers/clients or UDP using the appropriate Netty 4.2 initialization APIs and recognize Netty 4.1 patterns.
+3. Explain the **boss** and **worker** roles; choose EventLoop counts based on load and resource limits.
+4. Share a group sensibly across multiple Channels, servers/clients, or components in the same application.
+5. Establish **resource ownership**: which object creates, borrows, and shuts down a group.
+6. Perform ordered shutdown: **stop accepting work → process/close connections → shut down EventLoopGroups → await termination**.
+7. Use `shutdownGracefully(quietPeriod, timeout, unit)`, `terminationFuture()`, and `ChannelFuture` properly without blocking EventLoops.
+8. Identify how to test for thread leaks, forgotten tasks, and shutdown failures under real load.
 
-## 2. Mô hình tài nguyên: group, loop, channel
+## 2. Resource Model: Groups, Loops, and Channels
 
-Một group thường chứa nhiều EventLoop. Trong cấu hình thông dụng, mỗi EventLoop có một luồng chuyên trách; một EventLoop có thể phục vụ **nhiều Channel**. Sau khi Channel được đăng ký, các callback I/O của Channel thường được xử lý tuần tự trên EventLoop đã chọn, giúp giảm nhu cầu khóa trong handler có trạng thái theo Channel.
+A group typically contains multiple EventLoops. In standard configurations, each EventLoop has one dedicated thread; one EventLoop can serve **many Channels**. Once a Channel is registered, its I/O callbacks are normally processed sequentially on the chosen EventLoop, reducing the need for locks in handlers holding per-Channel state.
 
 ~~~mermaid
 flowchart TB
-    A["Ứng dụng / Lifecycle owner"] --> G["EventLoopGroup"]
+    A["Application / Lifecycle owner"] --> G["EventLoopGroup"]
     G --> E1["EventLoop 1<br/>I/O + tasks"]
     G --> E2["EventLoop 2<br/>I/O + tasks"]
     G --> E3["EventLoop N<br/>I/O + tasks"]
@@ -37,44 +37,44 @@ flowchart TB
     E3 --> C5["Channel E<br/>Pipeline"]
 ~~~
 
-| Đối tượng | Vai trò | Vòng đời và phạm vi |
+| Object | Role | Lifecycle and scope |
 | --- | --- | --- |
-| `EventLoopGroup` | Tập hợp/điều phối các EventLoop; có `next()`, `register(...)`, `shutdownGracefully(...)`. | Thường sống bằng **vòng đời ứng dụng hoặc một subsystem**. |
-| `EventLoop` | Thực thi các sự kiện I/O và tác vụ gắn với những Channel đã đăng ký. | Thuộc một group; Channel thường gắn ổn định với một EventLoop trong suốt vòng đời đăng ký. |
-| `Channel` | TCP client connection, listening socket, UDP socket hoặc transport khác. | Có thể đóng từng Channel mà **không dừng** EventLoopGroup. |
-| `ChannelPipeline` | Chuỗi codec, TLS, handler và logic nghiệp vụ của một Channel. | Gắn với Channel; có thể tiêu thụ `ByteBuf`, phát outbound write bất đồng bộ. |
-| `EventExecutorGroup` | Giao diện quản lý nhiều executor và vòng đời của chúng. | `EventLoopGroup` là một loại chuyên dùng cho I/O Channel. |
-| `DefaultEventExecutorGroup` | Nhóm executor có thể dùng để xử lý handler không phụ thuộc I/O transport. | Nếu do ứng dụng tạo, cần được dừng **riêng**; không thay thế `EventLoopGroup` dùng cho Channel. |
+| `EventLoopGroup` | Collection/coordinator of EventLoops; provides `next()`, `register(...)`, `shutdownGracefully(...)`. | Typically lives for the **lifetime of the application or a subsystem**. |
+| `EventLoop` | Executes I/O events and tasks bound to registered Channels. | Belongs to a group; a Channel normally stays bound to one EventLoop for its registration lifetime. |
+| `Channel` | TCP client connection, listening socket, UDP socket, or other transport. | Individual Channels can close **without stopping** the EventLoopGroup. |
+| `ChannelPipeline` | Chain of codecs, TLS, handlers, and business logic for one Channel. | Bound to a Channel; may consume `ByteBuf` and issue async outbound writes. |
+| `EventExecutorGroup` | Interface managing multiple executors and their lifecycles. | `EventLoopGroup` is a specialized subtype for Channel I/O. |
+| `DefaultEventExecutorGroup` | Executor group usable for handlers not tied to transport I/O. | If created by the app, must be shut down **separately**; does not replace `EventLoopGroup` for Channels. |
 
-**Một Channel không tương ứng một thread.** Mô hình thông dụng là *N Channel chia sẻ M EventLoop*, với `M` thường nhỏ hơn `N` rất nhiều. Vì vậy, tạo một group mới cho mỗi request/kết nối đi ngược lại mục tiêu sử dụng mạng bất đồng bộ.
+**One Channel does not correspond to one thread.** The standard model is *N Channels sharing M EventLoops*, with `M` typically far smaller than `N`. Creating a new group per request or connection defeats the purpose of asynchronous networking.
 
-## 3. Trạng thái vòng đời cần phân biệt
+## 3. Lifecycle States to Distinguish
 
 ~~~mermaid
 flowchart LR
-    A["CREATED<br/>đã khởi tạo"] --> B["RUNNING<br/>đăng ký Channel / nhận task"]
-    B --> C["DRAINING<br/>ứng dụng ngừng nhận việc"]
+    A["CREATED<br/>initialized"] --> B["RUNNING<br/>register Channels / accept tasks"]
+    B --> C["DRAINING<br/>app stops accepting work"]
     C --> D["SHUTTING_DOWN<br/>shutdownGracefully()"]
-    D --> E["TERMINATED<br/>terminationFuture hoàn tất"]
+    D --> E["TERMINATED<br/>terminationFuture completes"]
 ~~~
 
-Đây là **state machine do ứng dụng tổ chức**, không phải tên toàn bộ trạng thái nội bộ Netty. `DRAINING` là bước bạn phải xây dựng: dừng nhận kết nối mới, ngừng tạo tác vụ mới, chờ request hiện có hoặc đóng connection theo chính sách. Chỉ gọi `shutdownGracefully()` không tự hiểu thế nào là một request nghiệp vụ đã xử lý xong.
+This is an **application-organized state machine**, not the exact names of all internal Netty states. `DRAINING` is a phase you must implement yourself: stop accepting new connections, stop generating new tasks, wait for existing requests or close connections per policy. Calling `shutdownGracefully()` alone does not understand what constitutes a completed business request.
 
-Các tín hiệu cần tách biệt:
+Signals to keep separate:
 
-| Kiểm tra | Điều nó thực sự nói | Điều nó không bảo đảm |
+| Check | What it actually says | What it does not guarantee |
 | --- | --- | --- |
-| `Channel.isActive()` | Trạng thái hoạt động hiện tại của Channel. | Ứng dụng đã xử lý xong toàn bộ request hoặc peer đã nhận phản hồi. |
-| `Channel.closeFuture()` | Future hoàn tất khi Channel đóng. | Các Channel khác và EventLoopGroup đã dừng. |
-| `EventLoopGroup.isShuttingDown()` | Group đang trong quá trình shutdown hoặc đã shutdown. | Tất cả thread đã kết thúc ngay. |
-| `EventLoopGroup.isShutdown()` | Group đã ở trạng thái shutdown theo hợp đồng executor. | Mọi thao tác nghiệp vụ đã được xác nhận bởi client. |
-| `EventLoopGroup.isTerminated()` / `terminationFuture()` | Các executor do group quản lý đã chấm dứt. | Executor khác, scheduler riêng, JDBC pool, HTTP client khác cũng đã đóng. |
+| `Channel.isActive()` | Current active state of the Channel. | That the app finished all requests or the peer received responses. |
+| `Channel.closeFuture()` | Future completing when the Channel closes. | That other Channels and the EventLoopGroup have stopped. |
+| `EventLoopGroup.isShuttingDown()` | The group is shutting down or already shut down. | That all threads have exited immediately. |
+| `EventLoopGroup.isShutdown()` | The group is in shutdown state per executor contract. | That every business operation was acknowledged by clients. |
+| `EventLoopGroup.isTerminated()` / `terminationFuture()` | Executors managed by the group have terminated. | That other executors, custom schedulers, JDBC pools, or HTTP clients also closed. |
 
-Một điểm quan trọng: phần lớn I/O và task chỉ bắt đầu chạy khi EventLoop thực thi. Hàm khởi tạo group là bước tạo cấu trúc quản lý; việc thread được tạo/khởi động cụ thể có thể phụ thuộc implementation và thời điểm có Channel/task. Không dùng `Thread.activeCount()` ngay sau constructor để kết luận Netty đã thiếu thread.
+An important detail: most I/O and task execution starts only when EventLoops run. Constructing a group builds management structures; exact thread creation/startup timing can depend on implementation and when Channels/tasks appear. Do not inspect `Thread.activeCount()` right after the constructor to claim Netty lacks threads.
 
-## 4. Khởi tạo group: Netty 4.2 so với Netty 4.1
+## 4. Creating Groups: Netty 4.2 vs. Netty 4.1
 
-Trong **Netty 4.2**, cách được khuyến nghị là khởi tạo `MultiThreadIoEventLoopGroup` với `IoHandlerFactory` tương ứng transport:
+In **Netty 4.2**, the recommended way is constructing `MultiThreadIoEventLoopGroup` with the transport's `IoHandlerFactory`:
 
 ~~~java
 import io.netty.channel.EventLoopGroup;
@@ -87,53 +87,53 @@ EventLoopGroup workerGroup =
     new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
 ~~~
 
-Constructor có `int nThreads` nhận số EventLoop mong muốn; bỏ tham số này để Netty chọn **mặc định của implementation**. Nhiều bản Netty còn cho phép cung cấp `ThreadFactory`, `Executor` hoặc chiến lược chọn EventLoop, nhưng không nên thay cấu hình mặc định trước khi có số liệu.
+The constructor taking `int nThreads` specifies the desired EventLoop count; omitting it lets Netty choose the **implementation default**. Many Netty releases also let you supply a `ThreadFactory`, `Executor`, or EventLoop chooser strategy, though you should not alter defaults before gathering metrics.
 
-Nếu triển khai trên transport khác, cần dùng đúng cặp factory và Channel class:
+When deploying on other transports, pair the factory and Channel class properly:
 
-| Transport | IoHandlerFactory trong Netty 4.2 | TCP server Channel | Nền tảng |
+| Transport | IoHandlerFactory in Netty 4.2 | TCP server Channel | Platform |
 | --- | --- | --- | --- |
-| Java NIO | `NioIoHandler.newFactory()` | `NioServerSocketChannel.class` | Java/JVM đa nền tảng. |
-| Linux epoll | `EpollIoHandler.newFactory()` | `EpollServerSocketChannel.class` | Linux, native library và classifier phù hợp. |
-| macOS/BSD kqueue | `KQueueIoHandler.newFactory()` | `KQueueServerSocketChannel.class` | Hệ điều hành và native binary phù hợp. |
-| Linux io_uring | `IoUringIoHandler.newFactory()` | `IoUringServerSocketChannel.class` | Netty 4.2, Java 9+ và kernel/native hỗ trợ. |
+| Java NIO | `NioIoHandler.newFactory()` | `NioServerSocketChannel.class` | Cross-platform Java/JVM. |
+| Linux epoll | `EpollIoHandler.newFactory()` | `EpollServerSocketChannel.class` | Linux, matching native library and classifier. |
+| macOS/BSD kqueue | `KQueueIoHandler.newFactory()` | `KQueueServerSocketChannel.class` | Supported OS and native binary. |
+| Linux io_uring | `IoUringIoHandler.newFactory()` | `IoUringServerSocketChannel.class` | Netty 4.2, Java 9+, and kernel/native support. |
 
-**Không trộn transport**: EventLoopGroup với `NioIoHandler` phải đi cùng các Channel NIO tương thích; không tạo `EpollSocketChannel` rồi cố đăng ký vào NIO group. Trước khi dùng native, kiểm tra `Epoll.isAvailable()`, `KQueue.isAvailable()` hoặc `IoUring.isAvailable()` và nguyên nhân không khả dụng trên máy đích.
+**Do not mix transports**: an EventLoopGroup with `NioIoHandler` must be paired with compatible NIO Channels; never create an `EpollSocketChannel` and try registering it with an NIO group. Before using native transports, check `Epoll.isAvailable()`, `KQueue.isAvailable()`, or `IoUring.isAvailable()` and inspect unavailability causes on the target host.
 
-Trong nhiều ví dụ **Netty 4.1** bạn sẽ gặp:
+In many **Netty 4.1** examples you will see:
 
 ~~~java
-// Phổ biến trong Netty 4.1:
+// Common in Netty 4.1:
 EventLoopGroup workerGroup = new NioEventLoopGroup();
 
-// Netty 4.2 khuyến nghị chuyển sang:
+// Netty 4.2 recommends migrating to:
 EventLoopGroup workerGroup42 =
     new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
 ~~~
 
-`NioEventLoopGroup` và các group chuyên transport kiểu cũ đã bị **deprecated trong Netty 4.2**. Khi học từ nhiều nguồn, luôn kiểm tra phiên bản dependencies thực tế; nội dung bài này dùng API **Netty 4.2** trong các ví dụ mới.
+`NioEventLoopGroup` and legacy transport-specific groups are **deprecated in Netty 4.2**. When learning from various sources, always check your actual dependency versions; the new examples in this lesson use the **Netty 4.2** API.
 
-## 5. TCP server: boss group và worker group
+## 5. TCP Servers: Boss Group and Worker Group
 
-TCP server thường có hai công đoạn:
+A TCP server typically has two stages:
 
-- **Boss group** quản lý listening `ServerSocketChannel`, tiếp nhận các sự kiện accept.
-- **Worker group** nhận các Channel đã accept, quản lý đọc, ghi và callback trong pipeline của từng kết nối.
+- **Boss group** manages the listening `ServerSocketChannel` and handles accept events.
+- **Worker group** receives accepted Channels and handles reads, writes, and pipeline callbacks per connection.
 
 ~~~mermaid
 flowchart TB
-    X["Client 1...N"] --> L["Listening Channel :9000"]
-    B["Boss EventLoopGroup<br/>thường 1 EventLoop cho ví dụ đơn giản"] -->|OP_ACCEPT| L
+    X["Clients 1...N"] --> L["Listening Channel :9000"]
+    B["Boss EventLoopGroup<br/>typically 1 EventLoop for simple examples"] -->|OP_ACCEPT| L
     L -->|accepted Channel| W["Worker EventLoopGroup"]
     W --> W1["EventLoop A → TCP Channels"]
     W --> W2["EventLoop B → TCP Channels"]
     W --> W3["EventLoop C → TCP Channels"]
-    W1 --> P["ChannelPipeline: frame / TLS / handler"]
+    W1 --> P["ChannelPipeline: frame / TLS / handlers"]
     W2 --> P
     W3 --> P
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 ServerBootstrap server = new ServerBootstrap()
@@ -149,24 +149,24 @@ ServerBootstrap server = new ServerBootstrap()
 ChannelFuture bindFuture = server.bind(9000);
 bindFuture.addListener(future -> {
     if (future.isSuccess()) {
-        System.out.println("Server đã bind thành công");
+        System.out.println("Server bound successfully");
     } else {
-        System.err.println("Không bind được: " + future.cause());
+        System.err.println("Bind failed: " + future.cause());
     }
 });
 ~~~
 
-Đây là cấu hình minh họa: các import và `MyInboundHandler` cần được ứng dụng cung cấp. `bind(...)` trả về future vì bind có thể bất đồng bộ. Không xem group đã khởi tạo là **server đã sẵn sàng nhận request**; readiness của service chỉ nên được công bố sau khi listening Channel đã bind thành công và các thành phần bắt buộc khác đã khởi động.
+This is an illustrative setup: imports and `MyInboundHandler` must be supplied by the application. `bind(...)` returns a future because binding can complete asynchronously. Do not equate creating the group with **the server being ready to take requests**; service readiness should only be announced after the listening Channel binds successfully and required dependencies have started.
 
-### Khi nào có thể dùng cùng một group cho cả boss và worker?
+### When Can One Group Serve Both Boss and Worker?
 
-`ServerBootstrap.group(group)` cho phép một EventLoopGroup phục vụ cả hai vai trò. Cấu hình đó phù hợp với demo, một dịch vụ đơn giản hoặc workload nhỏ. Nhưng boss và worker khi đó **chia sẻ cùng ngân sách thread**; một handler xử lý chậm có thể ảnh hưởng đến tốc độ accept. Với dịch vụ production có tải đáng kể, hai group có vai trò riêng thường dễ đo và cách ly hơn.
+`ServerBootstrap.group(group)` lets a single EventLoopGroup serve both roles. That fits demos, simple services, or small workloads. However, boss and workers then **share the same thread budget**; a slow handler can affect accept throughput. For production services with notable load, two separate groups are easier to measure and isolate.
 
-Không phải server nào cũng cần số boss thread bằng số CPU: với ít listening sockets, **một boss EventLoop** có thể đủ, trong khi worker group xử lý nhiều kết nối và nhu cầu thực tế phải được benchmark.
+Not every server needs boss threads equal to CPU count: with few listening sockets, **one boss EventLoop** can suffice, while the worker group handles many connections and its sizing should be benchmarked.
 
-## 6. TCP client và UDP dùng EventLoopGroup thế nào?
+## 6. How Do TCP Clients and UDP Use EventLoopGroups?
 
-TCP client không có bước accept inbound. `Bootstrap.group(workerGroup)` chỉ cần group phục vụ Channel do client tạo:
+TCP clients have no inbound accept step. `Bootstrap.group(workerGroup)` needs only a group serving client-created Channels:
 
 ~~~java
 Bootstrap client = new Bootstrap()
@@ -187,31 +187,31 @@ connectFuture.addListener(future -> {
 });
 ~~~
 
-Một group có thể quản lý **nhiều TCP client Channel**; không cần tạo mới mỗi lần `connect()`. Khi Channel đóng, group vẫn có thể phục vụ các client tiếp theo.
+A single group can manage **many TCP client Channels**; there is no need to create a new group on every `connect()`. When Channels close, the group remains usable for subsequent clients.
 
-Với UDP, dùng `Bootstrap.group(...)` cùng `NioDatagramChannel` (hoặc DatagramChannel của native transport phù hợp). UDP socket gắn với EventLoop xử lý datagram đến và gửi ra; không có child Channel mới sau mỗi datagram. Mỗi datagram nhận qua pipeline có địa chỉ người gửi, và ứng dụng vẫn cần kiểm soát kích thước gói, `ByteBuf` reference counting và lưu lượng xử lý.
+For UDP, use `Bootstrap.group(...)` with `NioDatagramChannel` (or the matching native transport's DatagramChannel). The UDP socket binds to an EventLoop handling incoming and outgoing datagrams; no new child Channel is created per datagram. Each datagram received through the pipeline carries a sender address, and the application must still manage packet sizes, `ByteBuf` reference counting, and processing rates.
 
-## 7. Chia sẻ EventLoopGroup: lợi ích và giới hạn
+## 7. Sharing an `EventLoopGroup`: Benefits and Limits
 
-**Chia sẻ group** có nghĩa nhiều Bootstrap/ServerBootstrap/Channel dùng **cùng một đối tượng EventLoopGroup**. Các nhóm Channel không phải chia sẻ nội dung pipeline; chúng chia sẻ bộ executor, tài nguyên thread và năng lực xử lý I/O.
+**Sharing a group** means multiple `Bootstrap`/`ServerBootstrap`/Channel instances use **the same EventLoopGroup object**. Those Channels do not share pipeline contents; they share executors, threads, and I/O processing capacity.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Cách chia sẻ | Khi nào hợp lý | Lưu ý |
+| Sharing pattern | When appropriate | Caveats |
 | --- | --- | --- |
-| Nhiều TCP Channel của cùng một client pool | Cùng transport, vòng đời chung. | Không tạo nhóm thread cho từng kết nối; quản lý reconnect, timeout và outbound queue riêng từng Channel. |
-| Hai TCP server listener với cùng worker group | Cùng ứng dụng, sử dụng chung ngân sách thread I/O. | Có thể chung cả boss; nếu cần cách ly tải, tách worker group. |
-| Server và outbound TCP client cùng worker group | Gateway/proxy làm cả inbound và outbound trên cùng transport. | Tải downstream chậm có thể tác động lên upstream; cần backpressure và quan sát. |
-| TCP + UDP cùng NIO group | Các loại Channel đều tương thích với NIO IoHandler và chính sách vòng đời. | Theo dõi tính công bằng khi một luồng UDP datagram burst cạnh tranh với TCP. |
-| Một group chia sẻ giữa nhiều component/library | Có **lifecycle owner** cấp ứng dụng và hợp đồng sử dụng rõ ràng. | Component chỉ được mượn group; không tự shutdown nó. |
-| NIO và epoll/io_uring | **Không dùng chung** một IoHandlerGroup cho các Channel khác transport. | Dùng nhóm tương ứng từng transport; native có yêu cầu OS/kernel/JAR riêng. |
+| Many TCP Channels in one client pool | Same transport, shared lifecycle. | Never create thread groups per connection; manage reconnects, timeouts, and outbound queues per Channel. |
+| Two TCP server listeners sharing one worker group | Same application, shared I/O thread budget. | Can also share boss; split worker groups if load isolation is needed. |
+| Server and outbound TCP client sharing worker group | Gateways/proxies doing inbound and outbound on the same transport. | Slow downstream load can affect upstream; requires backpressure and monitoring. |
+| TCP + UDP sharing one NIO group | All Channel types compatible with NIO IoHandler and lifecycle policy. | Watch fairness if bursty UDP datagrams contend with TCP. |
+| One group shared across components/libraries | Clear app-level **lifecycle owner** and usage contract. | Components only borrow the group; they must never shut it down themselves. |
+| NIO mixed with epoll/io_uring | **Never share** an IoHandlerGroup across different-transport Channels. | Use separate groups per transport; natives have separate OS/kernel/JAR requirements. |
 
-Chia sẻ tiết kiệm thread, memory và overhead khởi tạo; đồng thời tạo **miền ảnh hưởng chung**: một callback chặn EventLoop có thể làm trễ các kết nối khác trong group. Vì vậy, không tối ưu số group bằng mọi giá; hãy cân bằng sharing với isolation, QoS và khả năng quan sát.
+Sharing saves threads, memory, and startup overhead, while creating a **shared blast radius**: a callback blocking an EventLoop can delay unrelated connections in the group. Therefore do not minimize group counts at all costs; balance sharing against isolation, QoS, and observability.
 
-### Ví dụ cùng một worker group phục vụ hai dịch vụ
+### Example: One Worker Group Serving Two Services
 
 ~~~java
-// bossGroup và workerGroup chỉ được khởi tạo MỘT lần.
+// bossGroup and workerGroup are created ONCE.
 ServerBootstrap apiServer = new ServerBootstrap()
     .group(bossGroup, workerGroup)
     .channel(NioServerSocketChannel.class)
@@ -226,11 +226,11 @@ Channel apiListener = apiServer.bind(9000).sync().channel();
 Channel adminListener = adminServer.bind(9001).sync().channel();
 ~~~
 
-`ApiChannelInitializer` và `AdminChannelInitializer` là ví dụ các class cần tự cài; pipeline vẫn riêng cho từng accepted Channel. `bossGroup` và `workerGroup` trong cả hai Bootstrap là **cùng tham chiếu**. Khi admin server ngừng hoạt động, chỉ gọi `adminListener.close()`; việc gọi `workerGroup.shutdownGracefully()` tại đây sẽ ảnh hưởng tới API server còn sử dụng group.
+`ApiChannelInitializer` and `AdminChannelInitializer` are example classes you must implement; pipelines remain separate per accepted Channel. `bossGroup` and `workerGroup` in both Bootstraps are **the exact same references**. When stopping the admin server, call only `adminListener.close()`; calling `workerGroup.shutdownGracefully()` there would disrupt the API server still using the group.
 
-## 8. Quy tắc sở hữu: ai tạo thì ai dừng?
+## 8. Ownership Rules: Who Creates It, Shuts It Down
 
-Một kiến trúc dễ quản lý đặt việc tạo và dừng EventLoopGroup ở **composition root** (hàm `main`, một lifecycle bean hoặc đối tượng quản lý runtime của ứng dụng). Các thành phần khác nhận group qua constructor hoặc dependency injection:
+A clean architecture places EventLoopGroup creation and shutdown at the **composition root** (`main`, a lifecycle bean, or an application runtime manager). Other components receive the group via constructors or dependency injection:
 
 ~~~mermaid
 flowchart LR
@@ -244,28 +244,28 @@ flowchart LR
     D --> CD["UDP Channel"]
 ~~~
 
-Phân định trách nhiệm:
+Responsibility split:
 
-- **Owner** tạo group, chọn transport, số thread, tên thread, chiến lược monitoring và thời điểm shutdown. Owner cần biết mọi component đang mượn group.
-- **Consumer** nhận group, đăng ký Channel và quản lý Channel do chính mình sở hữu; không shutdown group được truyền từ ngoài.
-- **Shared service** đóng Channel/listener của nó khi dừng, nhưng group chỉ được owner dừng sau khi **tất cả** consumer đã hoàn thành hoặc bị rút quyền nhận công việc mới.
-- Nếu một component **tự tạo group nội bộ** và không chia sẻ, component đó phải cung cấp `close()/stop()` để dừng group ở cuối vòng đời.
+- **Owner** creates the group, chooses transport, thread count, thread naming, monitoring strategy, and shutdown timing. The owner tracks every component borrowing the group.
+- **Consumer** receives the group, registers Channels, and manages only the Channels it owns; it never shuts down an externally supplied group.
+- **Shared service** closes its own Channels/listeners when stopping, while the owner shuts down the group only after **all** consumers have finished or stopped accepting new work.
+- If a component **creates an internal group** without sharing it, that component must expose `close()/stop()` to shut down the group at the end of its lifecycle.
 
-Không thể dựa vào `finalize()` hoặc Garbage Collector để thu hồi thread Netty. Với Spring Boot hoặc framework DI khác, cần cấu hình lifecycle/destroy hook đúng thứ tự; trong đơn vị test phải gọi cleanup rõ ràng.
+Never rely on `finalize()` or the Garbage Collector to reclaim Netty threads. With Spring Boot or other DI frameworks, configure lifecycle/destroy hooks in proper order; in unit tests, always perform explicit cleanup.
 
-## 9. Chọn số lượng EventLoop và ThreadFactory
+## 9. Choosing EventLoop Counts and `ThreadFactory`
 
-`new MultiThreadIoEventLoopGroup(1, factory)` có một EventLoop; `new MultiThreadIoEventLoopGroup(4, factory)` yêu cầu bốn. Constructor không có `nThreads` dùng mặc định của Netty, phụ thuộc runtime và các thiết lập liên quan. Chọn số thread là bài toán đo tải, **không thể chỉ lấy số socket nhân với một hằng số**.
+`new MultiThreadIoEventLoopGroup(1, factory)` requests one EventLoop; `new MultiThreadIoEventLoopGroup(4, factory)` requests four. Omitting `nThreads` uses Netty's default, depending on runtime and relevant settings. Choosing thread counts is a load-measurement problem; **you cannot simply multiply socket count by a constant**.
 
-| Tải | Gợi ý ban đầu | Cần đo lại |
+| Workload | Initial hint | What to re-measure |
 | --- | --- | --- |
-| Một TCP listener, vài kết nối thử nghiệm | Boss 1, worker ít thread. | Không dành nhiều thread hơn nhu cầu thực. |
-| Nhiều kết nối giữ lâu, callback I/O ngắn | Worker theo năng lực CPU, đo p95/p99 và I/O throughput. | Tăng thread không tự cải thiện tốc độ mạng. |
-| UDP nhận burst lớn | Kiểm soát tốc độ xử lý và quota mỗi EventLoop. | Datagram drops, CPU saturation và queue depth. |
-| Proxy/gateway vừa server vừa client | Chia sẻ group nếu cùng vòng đời và đáp ứng isolation. | Độ trễ lan truyền giữa inbound/outbound, backpressure. |
-| Nhiều dịch vụ có QoS độc lập | Có thể tách group để cách ly tài nguyên. | Đổi lại tăng thread, context switching và bộ nhớ. |
+| Single TCP listener, a few test connections | Boss 1, few worker threads. | Do not allocate more threads than actually needed. |
+| Many long-lived connections, short I/O callbacks | Workers sized to CPU capacity; measure p95/p99 and I/O throughput. | Adding threads does not automatically speed up the network. |
+| High-burst UDP receiver | Control processing rate and per-EventLoop quotas. | Datagram drops, CPU saturation, and queue depths. |
+| Proxy/gateway acting as both server and client | Share group if lifecycle matches and isolation suffices. | Cross-direction latency propagation, backpressure. |
+| Multiple services with independent QoS | Consider separate groups for resource isolation. | Trade-off of extra threads, context switching, and memory. |
 
-Có thể đặt tên thread để quan sát dễ hơn:
+Name threads for easier observability:
 
 ~~~java
 import io.netty.channel.EventLoopGroup;
@@ -280,155 +280,155 @@ EventLoopGroup workerGroup = new MultiThreadIoEventLoopGroup(
 );
 ~~~
 
-Tên thread xuất hiện trong thread dump và log; nó không quyết định hành vi scheduling hoặc mức ưu tiên I/O. Trước khi tuning, đo CPU usage, latency, số channel active, thời gian xử lý callback, task queue và GC/direct memory.
+Thread names appear in thread dumps and logs; they do not affect scheduling behavior or I/O priority. Before tuning, measure CPU usage, latency, active channel counts, callback durations, task queues, and GC/direct memory.
 
-## 10. Lên lịch tác vụ qua đúng EventLoop
+## 10. Scheduling Tasks on the Right EventLoop
 
-`EventLoop` có thể chạy những công việc ngắn, ví dụ cập nhật trạng thái của Channel, kích hoạt phản hồi hoặc lên lịch timeout. Mỗi Channel cung cấp `channel.eventLoop()`. Trong một handler, `ctx.executor()` là executor gắn với vị trí handler; thông thường chính là EventLoop, nhưng có thể khác khi handler được gán `EventExecutorGroup` riêng.
+An `EventLoop` can run short tasks such as updating Channel state, triggering replies, or scheduling timeouts. Every Channel exposes `channel.eventLoop()`. Inside a handler, `ctx.executor()` is the executor bound to that handler's position; normally it is the EventLoop, though it can differ if the handler was assigned a custom `EventExecutorGroup`.
 
 ~~~java
 @Override
 public void channelActive(ChannelHandlerContext ctx) {
     ctx.executor().execute(() -> {
         if (ctx.channel().isActive()) {
-            System.out.println("Sẵn sàng xử lý Channel " + ctx.channel().id());
+            System.out.println("Ready to handle Channel " + ctx.channel().id());
         }
     });
     ctx.fireChannelActive();
 }
 ~~~
 
-Gửi tác vụ qua `ctx.executor()` giúp cập nhật state của handler đúng ngữ cảnh, tránh dùng `synchronized` tràn lan. Tuy nhiên, nếu callback đã chạy trên executor đó, việc đặt thêm task sẽ thay đổi **thời điểm thực thi** (task vào queue), vì vậy không được giả định task chạy ngay trong cùng lời gọi.
+Submitting tasks via `ctx.executor()` updates handler state in the right context without sprawling `synchronized` blocks. Note that even if the callback is already running on that executor, calling `execute` alters **execution timing** (it enters the queue), so never assume the task runs synchronously inside the call.
 
-### Lên lịch timeout và hủy đúng vòng đời
+### Scheduling Timeouts and Cancelling with Lifecycle
 
 ~~~java
 import io.netty.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-// Trong handler khi bắt đầu một bước xử lý:
+// Inside handler when starting a processing step:
 ScheduledFuture<?> timeoutTask = ctx.executor().schedule(() -> {
     if (ctx.channel().isActive()) {
         ctx.close();
     }
 }, 30, TimeUnit.SECONDS);
 
-// Khi thao tác hoàn thành sớm hơn timeout:
+// When the operation completes before the timeout:
 timeoutTask.cancel(false);
 ~~~
 
-Đoạn này minh họa một timeout đơn giản; trong ứng dụng thật hãy lưu future trong state theo Channel và hủy khi xử lý xong, channelInactive hoặc handlerRemoved. Không tạo scheduler thread riêng cho từng connection khi EventLoop đã cung cấp scheduled tasks. Khi group shutdown, task mới có thể bị từ chối và task đang chờ có thể không còn ý nghĩa; cần có nhánh xử lý cancellation và lỗi phù hợp.
+This illustrates a simple timeout; in real apps, store the future in per-Channel state and cancel it on completion, `channelInactive`, or `handlerRemoved`. Do not spawn separate scheduler threads per connection when EventLoop already provides scheduled tasks. During group shutdown, new tasks may be rejected and pending tasks may become moot; handle cancellation and errors cleanly.
 
-### Tránh chặn EventLoop
+### Avoiding Blocking the EventLoop
 
-Các công việc sau có thể làm nhiều Channel bị trễ:
+The following operations can delay many Channels:
 
 ~~~java
-// Không thực hiện trong channelRead()/handler callback của EventLoop:
+// Never execute inside channelRead()/EventLoop handler callbacks:
 Thread.sleep(1_000);
 someBlockingHttpClient.execute(request);
 someJdbcQuery();
-channelFuture.sync();       // Chờ đồng bộ ngay trên EventLoop.
+channelFuture.sync();       // Synchronous wait directly on EventLoop.
 channelFuture.await();
 ~~~
 
-Nên dùng API bất đồng bộ và listener; với công việc blocking thật sự, chuyển sang một executor thích hợp có **giới hạn concurrency/queue** rồi phản hồi lại qua EventLoop hoặc `ctx.executor()`. `DefaultEventExecutorGroup` và thread pool ứng dụng là tài nguyên **riêng**; owner phải shutdown chúng sau khi dừng các tác vụ liên quan.
+Use async APIs and listeners; for genuinely blocking work, offload to a suitable executor with **bounded concurrency/queues**, then post replies back via the EventLoop or `ctx.executor()`. `DefaultEventExecutorGroup` and application thread pools are **separate** resources; the owner must shut them down after stopping related tasks.
 
-## 11. Graceful shutdown hoạt động như thế nào?
+## 11. How Does Graceful Shutdown Work?
 
-Hai API chính:
+Two main APIs:
 
 ~~~java
-// Yêu cầu Netty ngừng group theo chính sách mặc định:
+// Ask Netty to stop the group with default policy:
 io.netty.util.concurrent.Future<?> finished =
     workerGroup.shutdownGracefully();
 
-// Cấu hình chi tiết:
+// Explicit configuration:
 io.netty.util.concurrent.Future<?> controlled =
     workerGroup.shutdownGracefully(2, 15, TimeUnit.SECONDS);
 ~~~
 
-`shutdownGracefully(...)` **khởi động quá trình dừng và trả về future**, không đồng nghĩa mọi thread đã kết thúc trước khi phương thức trả về. Future trả về chính là kết quả theo dõi kết thúc group; cũng có thể quan sát qua `terminationFuture()`.
+`shutdownGracefully(...)` **initiates shutdown and returns a future**; it does not mean all threads have stopped before the call returns. The returned future tracks group termination; you can also observe `terminationFuture()`.
 
-Ý nghĩa tham số:
+Parameter meanings:
 
-| Tham số | Diễn giải | Lưu ý |
+| Parameter | Explanation | Notes |
 | --- | --- | --- |
-| `quietPeriod` | Khoảng thời gian group cần **yên lặng, không có task mới** trước khi đi tới kết thúc graceful. | Nếu có task đến trong quiet period và được chấp nhận, khoảng yên lặng bắt đầu lại. |
-| `timeout` | Giới hạn thời gian Netty chờ graceful shutdown theo cơ chế của executor, dù còn task phát sinh trong quiet period. | **Không phải lệnh cưỡng chế ngắt tức thì** một tác vụ Java đang block mãi. |
-| `unit` | Đơn vị thời gian của cả quietPeriod và timeout. | Chọn giá trị có ý nghĩa với thời gian xử lý/độ trễ trong ứng dụng. |
+| `quietPeriod` | Duration the group must stay **quiet with no new tasks** before proceeding to graceful exit. | If a task arrives and is accepted during the quiet period, the quiet period restarts. |
+| `timeout` | Upper bound Netty waits for graceful shutdown per executor mechanics even if tasks keep arriving during quiet period. | **Not an instant hard kill** of a Java task blocked forever. |
+| `unit` | Time unit for both `quietPeriod` and `timeout`. | Choose values aligned with app processing times and latency. |
 
-Hai tham số phải hợp lệ; quy tắc thực tế là `0 <= quietPeriod <= timeout`. Không chọn timeout nhỏ hơn quietPeriod hoặc nghĩ rằng timeout đảm bảo các luồng bị kill cưỡng bức nếu một callback cố tình chặn vô hạn.
+Both parameters must be valid; the practical rule is `0 <= quietPeriod <= timeout`. Never set timeout smaller than quietPeriod or assume timeout guarantees threads are forcibly killed if a callback deliberately blocks forever.
 
-Nếu background code tiếp tục nộp task trong giai đoạn shutdown, quiet period có thể được reset liên tục cho đến khi giới hạn timeout có hiệu lực. Điều này cho thấy **application drain phải ngăn nguồn task mới trước khi dừng group**.
+If background code keeps submitting tasks during shutdown, the quiet period keeps resetting until the timeout limit triggers. This shows why **application draining must stop new task sources before shutting down the group**.
 
-### Chờ termination: đúng và sai
+### Waiting for Termination: Right and Wrong
 
 ~~~java
-// Đúng khi ở main thread / lifecycle thread (ngoài EventLoop):
+// Right when on main thread / lifecycle thread (outside EventLoop):
 io.netty.util.concurrent.Future<?> done =
     workerGroup.shutdownGracefully(2, 15, TimeUnit.SECONDS);
 done.syncUninterruptibly();
-System.out.println("Worker group đã dừng");
+System.out.println("Worker group stopped");
 ~~~
 
 ~~~java
-// Sai khi chạy trong một handler của chính group đang được shutdown:
+// Wrong when running inside a handler of the same group being shut down:
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    // Không được chờ chính EventLoop này dừng trong callback của nó.
+    // Never wait for this EventLoop to stop inside its own callback.
     ctx.executor().shutdownGracefully().syncUninterruptibly();
 }
 ~~~
 
-Đoạn "sai" chỉ minh họa anti-pattern, **không sử dụng** làm ứng dụng thật. Chờ một future phụ thuộc vào tiến trình của chính EventLoop đang chạy có thể gây deadlock hoặc lỗi do Netty ngăn chờ trong EventLoop. Tương tự, đừng gọi `closeFuture().sync()` hoặc `writeAndFlush(...).sync()` bên trong handler của cùng Channel.
+The "wrong" snippet illustrates an anti-pattern—**never use** it in a real app. Waiting on a future that depends on the currently running EventLoop progressing can deadlock or fail due to Netty's EventLoop blocking guards. Likewise, never call `closeFuture().sync()` or `writeAndFlush(...).sync()` inside a handler of that same Channel.
 
-Nếu muốn nhận tín hiệu **không chặn**, có thể đăng ký listener:
+To get a **non-blocking** signal, attach a listener:
 
 ~~~java
 workerGroup.terminationFuture().addListener(future -> {
     if (future.isSuccess()) {
-        System.out.println("Netty worker group đã terminated");
+        System.out.println("Netty worker group terminated");
     } else {
-        System.err.println("Shutdown thất bại: " + future.cause());
+        System.err.println("Shutdown failed: " + future.cause());
     }
 });
 workerGroup.shutdownGracefully();
 ~~~
 
-Listener cho phép quan sát bất đồng bộ; không nên chứa thao tác blocking hoặc cleanup kéo dài trong thread gọi listener. Thành phần cần chờ tổng thể thường là main/lifecycle thread, không phải một handler.
+Listeners support asynchronous observation; avoid putting blocking operations or long cleanup inside the thread invoking the listener. The component awaiting overall exit is usually the main/lifecycle thread, not a handler.
 
-## 12. Thứ tự dừng an toàn cho TCP/UDP
+## 12. Safe Shutdown Order for TCP/UDP
 
 ~~~mermaid
 flowchart TD
-    S["Nhận tín hiệu stop / chuẩn bị deploy"] --> G["Chặn việc mới: readiness off, stop producer"]
-    G --> L["Close listening Channel(s)<br/>ngừng accept mới"]
-    L --> D{"Đang còn request / outbound?"}
-    D -->|Có, còn ngân sách| Q["Drain request; flush phản hồi; timeout có giới hạn"]
+    S["Stop signal received / deploy prep"] --> G["Stop new work: readiness off, stop producers"]
+    G --> L["Close listening Channel(s)<br/>stop accepting new connections"]
+    L --> D{"Pending requests / outbound left?"}
+    D -->|Yes, budget left| Q["Drain requests; flush replies; bounded timeout"]
     Q --> D
-    D -->|Không hoặc quá deadline| C["Close/cleanup TCP + UDP Channel"]
+    D -->|No or deadline hit| C["Close/clean up TCP + UDP Channels"]
     C --> W["shutdownGracefully worker I/O groups"]
     C --> B["shutdownGracefully boss I/O groups"]
-    W --> T["Chờ terminationFuture của tất cả groups"]
+    W --> T["Await terminationFuture of all groups"]
     B --> T
-    T --> O["Dừng executor khác / hoàn tất lifecycle"]
+    T --> O["Stop other executors / finish lifecycle"]
 ~~~
 
-Thứ tự này là **chiến lược vận hành ở tầng ứng dụng**, không phải một lời gọi Netty tự thực hiện tất cả:
+This sequence is an **application-level operational strategy**, not a single Netty call that handles everything automatically:
 
-1. **Dừng phát sinh việc mới.** Đánh dấu ứng dụng đang draining, gỡ khỏi load balancer/readiness endpoint, ngừng scheduler hoặc reconnect loop không còn cần thiết. Nếu không, các luồng nghiệp vụ tiếp tục tạo task và Channel mới.
-2. **Đóng các listening Channel.** Việc gọi `serverChannel.close()` ngừng chấp nhận kết nối mới trên listener đó; các child Channel đã accept thường vẫn là Channel riêng. Đợi future đóng listener nếu cần bảo đảm cổng đã ngừng nghe.
-3. **Drain lưu lượng đang xử lý.** Cho các request đã nhận có thời gian kết thúc, ngừng đọc thêm request khi phù hợp, gửi phản hồi cuối và theo dõi write future. Với TLS, tuân thủ đóng kết nối và `close_notify` theo yêu cầu giao thức; không mặc định đóng socket ngay là bảo toàn mọi dữ liệu cuối.
-4. **Đóng kết nối còn lại.** Dùng `ChannelGroup` để quản lý Channel thuộc dịch vụ và đóng chúng khi hết thời gian drain, đảm bảo các handler xử lý `channelInactive` và giải phóng tài nguyên.
-5. **Dừng mọi EventLoopGroup do ứng dụng sở hữu.** Có thể phát tín hiệu shutdown cho boss và worker gần nhau, sau đó chờ kết thúc tất cả. Nếu có nhiều service dùng chung worker group, phải bảo đảm chúng đều đã hoàn tất trước khi shutdown.
-6. **Dừng các executor và tài nguyên khác.** Ví dụ `DefaultEventExecutorGroup`, thread pool ứng dụng, timer do ứng dụng tạo, client/DB pool và pipeline telemetry; thứ tự tùy phụ thuộc của các tác vụ cuối. Không dừng một dependency khi task đang drain còn cần nó.
+1. **Stop generating new work.** Mark the app draining, remove from load balancers/readiness endpoints, and stop unneeded schedulers or reconnect loops. Otherwise, business threads keep creating new tasks and Channels.
+2. **Close listening Channels.** Calling `serverChannel.close()` stops accepting new connections on that listener; already-accepted child Channels remain separate Channels. Wait on the listener's close future if you need assurance the port stopped listening.
+3. **Drain in-flight traffic.** Give received requests time to finish, stop reading new requests where appropriate, send final responses, and monitor write futures. With TLS, follow protocol close and `close_notify` requirements; never assume closing a socket immediately preserves all trailing bytes.
+4. **Close remaining connections.** Use a `ChannelGroup` to track service Channels and close them when the drain budget expires, ensuring handlers run `channelInactive` and release resources.
+5. **Shut down all application-owned EventLoopGroups.** You can initiate shutdown for boss and workers close together, then await termination of all of them. If multiple services share a worker group, verify all have finished before shutting it down.
+6. **Stop remaining executors and resources.** Such as `DefaultEventExecutorGroup`, application thread pools, custom timers, client/DB pools, and telemetry pipelines; order depends on what draining tasks still need. Never shut down a dependency while draining tasks still need it.
 
-**Quan trọng:** `Channel.closeFuture()` chỉ xác nhận Channel đã đóng; `writeFuture` chỉ xác nhận kết quả thao tác ghi ở Netty, **không chứng minh peer đã xử lý thành công**. Giao thức cần bảo đảm xử lý phải có ACK hoặc trạng thái nghiệp vụ riêng.
+**Important:** `Channel.closeFuture()` only confirms the Channel closed; `writeFuture` only confirms Netty's write outcome, **not that the peer processed it successfully**. Protocols needing processing guarantees must use ACKs or business state checks.
 
-## 13. Ví dụ chạy được: hai TCP listener cùng chia sẻ group, dừng rõ ràng
+## 13. Runnable Example: Two TCP Listeners Sharing Groups with Explicit Shutdown
 
-Ví dụ dưới đây sử dụng **Java 17 + Netty 4.2 + NIO**. Hai cổng TCP cùng sử dụng một boss group và một worker group. `ChannelGroup` theo dõi các accepted Channel, giúp đóng các kết nối đang hoạt động lúc dừng. Phần demo **đóng các client hiện có khi dừng**, không triển khai request drain có deadline; phần đó cần bổ sung theo yêu cầu giao thức.
+The following example uses **Java 17 + Netty 4.2 + NIO**. Two TCP ports share one boss group and one worker group. `ChannelGroup` tracks accepted Channels so active connections are closed at shutdown. The demo **closes existing clients on stop** without implementing a deadline-based request drain; add that according to protocol requirements.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -456,7 +456,7 @@ public final class SharedGroupsDemo {
         EventLoopGroup workers = new MultiThreadIoEventLoopGroup(
             4, NioIoHandler.newFactory());
 
-        // DefaultChannelGroup tự gỡ Channel khỏi group khi Channel đóng.
+        // DefaultChannelGroup automatically removes Channels when they close.
         ChannelGroup clients = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
         Channel listenerA = null;
         Channel listenerB = null;
@@ -474,8 +474,8 @@ public final class SharedGroupsDemo {
                                 @Override
                                 protected void channelRead0(
                                     ChannelHandlerContext ctx, ByteBuf msg) {
-                                    // Inbound auto-release khi callback kết thúc.
-                                    // Outbound phải giữ reference của msg.
+                                    // Inbound auto-releases when callback ends.
+                                    // Outbound must hold its own reference to msg.
                                     ctx.writeAndFlush(msg.retain());
                                 }
 
@@ -490,16 +490,16 @@ public final class SharedGroupsDemo {
                     }
                 });
 
-            // Hai listener tạo từ MỘT ServerBootstrap, MỘT bộ group.
+            // Two listeners created from ONE ServerBootstrap, ONE pair of groups.
             listenerA = server.bind(9000).syncUninterruptibly().channel();
             listenerB = server.bind(9001).syncUninterruptibly().channel();
-            System.out.println("Echo TCP :9000 và :9001. Nhấn Enter để dừng.");
+            System.out.println("Echo TCP :9000 and :9001. Press Enter to stop.");
 
-            // Chỉ luồng main chờ input; không chặn các EventLoop.
+            // Only main thread waits for input; never block EventLoops.
             System.in.read();
         } finally {
             try {
-                // 1. Ngừng accept thêm kết nối.
+                // 1. Stop accepting additional connections.
                 if (listenerA != null) {
                     listenerA.close().syncUninterruptibly();
                 }
@@ -507,16 +507,16 @@ public final class SharedGroupsDemo {
                     listenerB.close().syncUninterruptibly();
                 }
 
-                // 2. Đóng các accepted Channel; chờ chúng đóng.
+                // 2. Close accepted Channels; wait for them to close.
                 clients.close().awaitUninterruptibly();
             } finally {
-                // 3. Dù bước close có lỗi, vẫn yêu cầu dừng cả hai group.
+                // 3. Even if close failed, request shutdown of both groups.
                 io.netty.util.concurrent.Future<?> workerDone =
                     workers.shutdownGracefully(2, 15, TimeUnit.SECONDS);
                 io.netty.util.concurrent.Future<?> bossDone =
                     boss.shutdownGracefully(2, 15, TimeUnit.SECONDS);
 
-                // 4. Chờ ở main thread, kể cả khi một future thất bại.
+                // 4. Wait on main thread, even if one future fails.
                 try {
                     workerDone.syncUninterruptibly();
                 } finally {
@@ -528,142 +528,142 @@ public final class SharedGroupsDemo {
 }
 ~~~
 
-**Thử nghiệm:** biên dịch với Netty BOM/artifact phù hợp, chạy `SharedGroupsDemo`; từ hai terminal khác dùng `nc 127.0.0.1 9000` và `nc 127.0.0.1 9001`. Gửi byte ở cả hai kết nối và quan sát phản hồi; nhấn Enter trong terminal server để đóng listener, child Channel rồi shutdown cả boss/worker. Phần I/O của demo là TCP **byte stream**; chưa có framing nên không suy rằng mỗi `channelRead0` là một message ứng dụng.
+**Testing:** compile with appropriate Netty BOM/artifacts and run `SharedGroupsDemo`; from two other terminals run `nc 127.0.0.1 9000` and `nc 127.0.0.1 9001`. Send bytes on both connections and observe echoes; press Enter in the server terminal to close listeners, child Channels, and then shut down boss/workers. The demo's I/O is a TCP **byte stream** without framing, so do not infer that each `channelRead0` is one application message.
 
-**Những điểm quan trọng của ví dụ:**
+**Key takeaways from the example:**
 
-- `ServerBootstrap.bind(...)` có thể dùng lại cùng cấu hình để tạo nhiều listener. Hai listener có Channel riêng nhưng **mượn cùng các group**.
-- `clients.add(ch)` chỉ quản lý accepted Channel; listener được giữ riêng để ngừng accept trước khi đóng kết nối hiện tại.
-- `SimpleChannelInboundHandler<ByteBuf>` tự release inbound sau callback; `msg.retain()` tăng reference count trước khi đưa chính buffer đó sang outbound. Đóng group không thay thế hợp đồng release của ứng dụng.
-- Nếu bind cổng thứ hai thất bại, `finally` vẫn đóng listener đã bind, đóng client và yêu cầu dừng group. Đừng bỏ cleanup chỉ vì khởi động mới hoàn thành một nửa.
-- Bất kỳ code nào phát sinh **request mới** khi demo đang dừng cũng cần được chặn trong ứng dụng thật; demo không có load balancer, readiness probe hoặc request drain.
-- Khi áp dụng với TLS, thêm `SslHandler` trong pipeline và xử lý close handshake/timeout. `shutdownGracefully` không tự chứng minh TLS `close_notify` đã đến peer.
+- `ServerBootstrap.bind(...)` can reuse the same configuration to create multiple listeners. The two listeners have separate Channels while **borrowing the same groups**.
+- `clients.add(ch)` tracks only accepted Channels; listeners are held separately to stop accepting before closing active connections.
+- `SimpleChannelInboundHandler<ByteBuf>` auto-releases inbound after the callback; `msg.retain()` increments the reference count before handing that buffer to outbound. Shutting down groups does not replace the application's release contract.
+- If binding the second port fails, `finally` still closes the already-bound listener, closes clients, and shuts down groups. Never skip cleanup simply because startup only half-succeeded.
+- Any code generating **new requests** while the demo stops must be halted in real applications; the demo omits load balancers, readiness probes, and request draining.
+- When applying TLS, add `SslHandler` to the pipeline and handle close handshakes/timeouts. `shutdownGracefully` does not prove TLS `close_notify` reached the peer.
 
-## 14. Khi muốn chia sẻ worker group với outbound client
+## 14. Sharing a Worker Group with an Outbound Client
 
-Một gateway TCP vừa nhận kết nối client vừa tạo kết nối TCP ra backend có thể dùng:
+A TCP gateway both accepting client connections and opening TCP connections to backends can use:
 
 ~~~java
-// workers là EventLoopGroup NIO do application owner tạo.
+// workers is the NIO EventLoopGroup created by the application owner.
 ServerBootstrap inboundServer = new ServerBootstrap()
     .group(boss, workers)
     .channel(NioServerSocketChannel.class)
     .childHandler(new FrontendInitializer());
 
 Bootstrap outboundClient = new Bootstrap()
-    .group(workers) // Mượn đúng group, không tự tạo một nhóm mới.
+    .group(workers) // Borrow the exact same group; do not create a new one.
     .channel(NioSocketChannel.class)
     .handler(new BackendInitializer());
 ~~~
 
-Với thiết kế này, **một worker group** quản lý Channel của frontend và backend. `FrontendInitializer` và `BackendInitializer` là các thành phần ứng dụng. Mỗi connection có pipeline, timeout và outbound buffer riêng; các Channel được chia sẻ nhóm thread chứ không chia sẻ nội dung request/response.
+With this design, **one worker group** manages both frontend and backend Channels. `FrontendInitializer` and `BackendInitializer` are application components. Each connection keeps its own pipeline, timeouts, and outbound buffers; Channels share the thread pool rather than sharing request/response contents.
 
-Nếu một backend chậm, request của frontend có thể tạo outbound queue lớn. Cần quan sát `Channel.isWritable()`, `channelWritabilityChanged()` và áp dụng backpressure giữa hai hướng thay vì chỉ tăng số EventLoop. Thông thường group xử lý tác vụ ngắn; nếu bridge handler gọi API blocking hoặc xử lý codec rất nặng, toàn bộ miền chia sẻ sẽ bị ảnh hưởng.
+If a backend slows down, frontend requests can build large outbound queues. Monitor `Channel.isWritable()`, `channelWritabilityChanged()`, and apply backpressure in both directions rather than simply raising EventLoop counts. Normally the group handles short tasks; if bridge handlers call blocking APIs or run heavy codecs, the entire shared domain is impacted.
 
-**Quyền sở hữu:** component outbound chỉ đóng **những Channel nó tạo ra**. Khi nó được disable hoặc reload, **không** gọi `workers.shutdownGracefully()` vì frontend server vẫn phụ thuộc vào workers. Owner của ứng dụng shutdown group sau khi frontend, outbound và các component khác đã hoàn tất.
+**Ownership:** the outbound component closes only **the Channels it created**. When disabled or reloaded, it must **not** call `workers.shutdownGracefully()`, because the frontend server still depends on `workers`. The application owner shuts down the group only after frontend, outbound, and all other components have stopped.
 
-## 15. Lỗi vòng đời và anti-pattern cần tránh
+## 15. Lifecycle Bugs and Anti-Patterns to Avoid
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| JVM không thoát sau khi dừng server | Chỉ đóng listener, còn worker/boss group hoặc executor khác đang chạy. | Owner gọi `shutdownGracefully()` cho mọi group, theo dõi `terminationFuture()`. |
-| Số thread tăng theo số client | Tạo `new EventLoopGroup()` trong mỗi lần kết nối/request. | Tạo group theo vòng đời ứng dụng/subsystem và tái sử dụng giữa nhiều Channel. |
-| API server bỗng ngừng xử lý khi tắt admin server | Admin server gọi shutdown trên group dùng chung. | Consumer chỉ đóng Channel của mình, owner ứng dụng mới shutdown group. |
-| Đã gọi shutdown nhưng thread vẫn chưa dừng | `shutdownGracefully()` là bất đồng bộ, quiet period đang được reset bởi task mới, callback chặn hoặc có resource khác. | Chặn nguồn task mới, ghi nhận future và chờ từ lifecycle thread; điều tra callback blocking. |
-| `RejectedExecutionException` khi reconnect/deploy | Code nộp task hoặc tạo Channel sau khi group đang shutdown. | Dùng trạng thái lifecycle để ngừng producer/reconnect trước shutdown, không reuse group đã terminated. |
-| `BlockingOperationException` hoặc treo khi dừng | Gọi `sync()/await()` trên future phụ thuộc chính EventLoop đang chờ. | Dùng listener; chờ blocking chỉ ở thread quản lý ngoài EventLoop. |
-| Mất dữ liệu cuối phiên | Đóng Channel ngay khi còn outbound pending hoặc không chờ giao thức ACK. | Drain request, flush/await write future bằng callback, đóng theo timeout và giao thức. |
-| ByteBuf leak tăng trong lúc dừng | Handler giữ buffer hoặc task offload bị bỏ dở mà không release. | Quy định ownership, xử lý `finally`/cancel, dùng leak detector trong test. |
-| epoll Channel đăng ký vào NIO group bị lỗi | IoHandler và Channel class không cùng transport. | Chọn đúng bộ group/factory/channel/native dependency. |
-| Ngắt một service khiến service khác tăng latency | Các service chia sẻ EventLoopGroup, một callback làm việc quá lâu. | Quan sát per-loop latency, offload blocking work hoặc tách group để cách ly tải. |
-| Shutdown lâu dù không có kết nối | Scheduled task/reconnect loop tiếp tục nộp công việc trong quiet period. | Hủy hoặc dừng scheduler/producer trước khi gọi shutdown. |
-| Test chạy riêng lẻ tốt nhưng cả suite bị treo | Mỗi test tạo group riêng và bỏ quên cleanup sau exception. | Dùng `try/finally` hoặc lifecycle fixture, đợi termination ngoài EventLoop. |
+| JVM does not exit after stopping server | Closed only the listener while worker/boss groups or other executors remained running. | Owner calls `shutdownGracefully()` on all groups and awaits `terminationFuture()`. |
+| Thread count grows with client count | Calling `new EventLoopGroup()` per connection or request. | Create groups per application/subsystem lifecycle and reuse across Channels. |
+| API server suddenly stops working when admin server shuts down | Admin server shut down a shared group. | Consumers close only their own Channels; the app owner shuts down the group. |
+| Shutdown called yet threads stay alive | `shutdownGracefully()` is async, quiet period keeps resetting on new tasks, callbacks block, or other resources remain. | Stop new task sources, track the future and await from lifecycle thread; investigate blocking callbacks. |
+| `RejectedExecutionException` on reconnect/deploy | Code submits tasks or creates Channels after the group started shutting down. | Use lifecycle state to stop producers/reconnects before shutdown; never reuse a terminated group. |
+| `BlockingOperationException` or hang on stop | Calling `sync()/await()` on a future depending on the same waiting EventLoop. | Use listeners; perform blocking waits only on management threads outside EventLoops. |
+| Trailing session data lost | Closing Channels immediately with pending outbound writes or without waiting for protocol ACKs. | Drain requests, flush/await write futures via callbacks, close per timeout and protocol. |
+| `ByteBuf` leaks spike during shutdown | Handlers keep buffers or offloaded tasks abort without releasing. | Define ownership, handle `finally`/cancellations, run leak detectors in tests. |
+| Epoll Channel fails to register on NIO group | IoHandler and Channel class belong to different transports. | Match group/factory/channel/native dependencies properly. |
+| Stopping/loading one service raises latency for another | Services share an EventLoopGroup and one callback runs too long. | Monitor per-loop latency, offload blocking work, or split groups for isolation. |
+| Slow shutdown even with zero connections | Scheduled tasks/reconnect loops keep submitting work during the quiet period. | Cancel or stop schedulers/producers before calling shutdown. |
+| Individual tests pass yet test suite hangs | Each test creates its own group and skips cleanup on exception. | Use `try/finally` or lifecycle fixtures; await termination outside EventLoops. |
 
-**Lưu ý về tính đúng đắn:** tăng số worker thread hoặc giảm quietPeriod xuống 0 có thể rút ngắn thời gian dừng trong một kịch bản, nhưng không sửa nguyên nhân backlog, callback blocking hoặc thiếu chính sách drain. Tùy chỉnh cần dựa trên điều kiện vận hành và phép đo thực tế.
+**Correctness note:** increasing worker threads or setting quietPeriod to 0 may shorten shutdown time in one scenario, yet fails to fix backlogs, blocking callbacks, or missing drain policies. Tuning must rest on operational conditions and real measurements.
 
-## 16. Kiểm thử vòng đời và khả năng dừng
+## 16. Testing Lifecycles and Shutdown Behavior
 
-`EmbeddedChannel` hữu ích để kiểm tra thứ tự handler, framing/codec, sự kiện channelInactive và ByteBuf reference counting mà không mở socket. Tuy vậy, nó **không chứng minh** một nhóm thread I/O thật đã shutdown, hoặc một `ServerBootstrap` đã dừng accept.
+`EmbeddedChannel` is useful for testing handler order, framing/codecs, `channelInactive` events, and `ByteBuf` reference counting without opening sockets. However, it **does not prove** a real I/O thread group shut down or a `ServerBootstrap` stopped accepting.
 
-Bộ kiểm thử tích hợp tối thiểu nên gồm:
+A minimal integration test suite should cover:
 
-1. **Start:** bind một hoặc nhiều cổng (ưu tiên port do OS tự chọn trong test), kiểm tra bind future thành công và client kết nối thật được.
-2. **Sharing:** tạo hai server dùng cùng worker group, ngừng server A rồi xác nhận server B vẫn phục vụ request.
-3. **Stop under load:** đang có client truyền dữ liệu thì bật draining, ngừng accept, chờ phản hồi có deadline, đóng child Channel và shutdown group.
-4. **Failure halfway:** cố bind một cổng đang dùng, kiểm tra listener đã bind trước đó và mọi group thuộc owner vẫn được cleanup.
-5. **No new work after stop:** đảm bảo không có reconnect/scheduled task nào tiếp tục tạo kết nối trên group đang shutdown.
-6. **Termination:** kiểm tra `terminationFuture()` của boss, worker và các executor khác đã kết thúc; so thread dump trước/sau một số vòng start-stop để phát hiện thread leak.
+1. **Start:** bind one or more ports (prefer OS-assigned ephemeral ports in tests), assert the bind future succeeds, and verify real clients connect.
+2. **Sharing:** launch two servers sharing a worker group, stop server A, and verify server B continues serving requests.
+3. **Stop under load:** while clients stream data, enable draining, stop accepting, wait for replies within a deadline, close child Channels, and shut down groups.
+4. **Failure halfway:** attempt to bind an already-occupied port, verify the previously bound listener and all owner groups still clean up.
+5. **No new work after stop:** confirm no reconnects or scheduled tasks continue opening connections on a shutting-down group.
+6. **Termination:** verify `terminationFuture()` completes for boss, workers, and other executors; compare thread dumps before and after start-stop cycles to catch thread leaks.
 
-Ví dụ kiểm tra hoàn tất shutdown ngoài EventLoop:
+Example checking shutdown completion outside the EventLoop:
 
 ~~~java
-// Mã kiểm thử/lifecycle thread:
+// Test/lifecycle thread code:
 io.netty.util.concurrent.Future<?> done =
     group.shutdownGracefully(1, 10, TimeUnit.SECONDS);
 boolean terminated = done.awaitUninterruptibly(20, TimeUnit.SECONDS);
 if (!terminated || !group.isTerminated()) {
-    throw new AssertionError("EventLoopGroup chưa kết thúc đúng hạn");
+    throw new AssertionError("EventLoopGroup did not terminate in time");
 }
 if (!done.isSuccess()) {
-    throw new AssertionError("EventLoopGroup shutdown thất bại", done.cause());
+    throw new AssertionError("EventLoopGroup shutdown failed", done.cause());
 }
 ~~~
 
-Thời gian chờ ở đây là giới hạn của **kiểm thử**; `timeout` của Netty và thời gian thực mà JVM cần kết thúc là các khái niệm khác nhau. Nếu test thất bại, thu thập thread dump, trạng thái Channel, task queue và handler đang chạy trước khi kết luận Netty bị leak.
+Wait times here are **test** bounds; Netty's `timeout` and real JVM exit time are separate concepts. If the test fails, capture thread dumps, Channel states, task queues, and active handlers before concluding Netty leaked.
 
-### Quan sát trong môi trường vận hành
+### Runtime Observability
 
-| Tín hiệu | Tại sao hữu ích |
+| Signal | Why it helps |
 | --- | --- |
-| Thời gian `bind()` / `connect()` | Xác nhận thời gian khởi động và khả năng I/O thực tế. |
-| Số Channel đang active, số listener | Biết đã ngừng accept và đã drain hết kết nối hay chưa. |
-| p95/p99 thời gian xử lý handler | Phát hiện một handler giữ EventLoop quá lâu. |
-| EventLoop pending tasks / scheduled tasks | Tìm queue tích tụ, reconnect loop và nguyên nhân shutdown bị kéo dài. |
-| `Channel.isWritable()`, pending outbound bytes | Nhận diện backpressure và dữ liệu đang chờ gửi khi draining. |
-| `isShuttingDown()` và `terminationFuture()` | Phân biệt đã yêu cầu stop với đã dừng xong. |
-| Số thread có tên Netty còn sống | Giúp phát hiện ứng dụng quên dừng một group hoặc executor riêng. |
+| `bind()` / `connect()` durations | Confirms startup latency and real I/O capability. |
+| Active Channel count, listener count | Shows whether accepting stopped and connections drained. |
+| p95/p99 handler execution duration | Detects handlers holding the EventLoop too long. |
+| EventLoop pending tasks / scheduled tasks | Spots queue buildup, reconnect loops, and slow-shutdown causes. |
+| `Channel.isWritable()`, pending outbound bytes | Identifies backpressure and queued data during draining. |
+| `isShuttingDown()` and `terminationFuture()` | Distinguishes stop requested from shutdown completed. |
+| Living Netty-named thread count | Helps detect forgotten groups or custom executors. |
 
-Không dựa vào một chỉ số riêng lẻ. Ví dụ, số Channel đang active về 0 vẫn chưa bảo đảm toàn bộ task của group đã chạy xong; ngược lại, group terminated cũng không tự xác nhận một message đã được peer xử lý ở tầng nghiệp vụ.
+Never rely on a single metric alone. For example, active Channel count hitting 0 does not guarantee all group tasks have finished running; conversely, group termination does not confirm a peer processed a message at the business layer.
 
-## 17. Tình huống thực tế và câu hỏi tự kiểm tra
+## 17. Real-World Scenarios and Self-Check Questions
 
-**Tình huống A — HTTP/TCP gateway có API và admin listener.** Hai server chạy cùng tiến trình, cùng transport NIO. Chọn một boss group và một worker group dùng chung nếu mức tải phù hợp. Khi admin listener cần restart, chỉ đóng/rebind Channel của admin; không shutdown worker group vốn đang xử lý request của API server.
+**Scenario A — HTTP/TCP gateway with API and admin listeners.** Both servers run in the same process over the NIO transport. Share one boss group and one worker group if load allows. When the admin listener needs a restart, close/rebind only the admin Channel; never shut down the worker group still serving API server requests.
 
-**Tình huống B — ứng dụng có 20.000 TCP connection giữ lâu.** Không tạo 20.000 thread hoặc 20.000 group. Sử dụng một hoặc vài worker group với số EventLoop được đo theo CPU/network, giữ callback ngắn, theo dõi số byte pending và latency theo Channel. Nếu có nhiệm vụ nặng, offload có giới hạn.
+**Scenario B — Application with 20,000 long-lived TCP connections.** Do not spawn 20,000 threads or 20,000 groups. Use one or a few worker groups with EventLoop counts measured against CPU/network, keep callbacks short, and monitor pending bytes and per-Channel latency. If heavy work exists, offload with bounds.
 
-**Tình huống C — container nhận SIGTERM và có 30 giây để dừng.** Ngừng readiness, đóng listener, drain request với thời hạn ngắn hơn deadline của container, đóng kết nối còn lại, sau đó `shutdownGracefully` từng group và chờ termination. Không đặt quiet period/timeout sao cho cộng dồn vượt ngân sách shutdown của tiến trình; luôn có kế hoạch dừng khi drain quá hạn.
+**Scenario C — Container receives SIGTERM with 30 seconds to stop.** Turn off readiness, close listeners, drain requests with a deadline shorter than the container's grace period, close remaining connections, then `shutdownGracefully` each group and await termination. Never set quiet periods/timeouts whose sum exceeds the process shutdown budget; always plan for forced termination if drain expires.
 
-**Tình huống D — client library tự tạo group nhưng cũng nhận group từ host.** Nếu host truyền group vào, library chỉ **mượn**, không shutdown group trong `client.close()`. Nếu library tự tạo vì host không cung cấp, library là **owner** và phải dừng group khi client được đóng. Chính sách này cần thể hiện rõ trong API và tài liệu.
+**Scenario D — Client library that can create its own group or accept one from the host.** If the host passes in a group, the library only **borrows** it and must not shut it down in `client.close()`. If the library creates its own because the host omitted one, the library is the **owner** and must shut it down when closed. Make this policy explicit in APIs and docs.
 
-**Bài tập thực hành:**
+**Hands-on exercises:**
 
-1. Từ `SharedGroupsDemo`, đổi hai TCP server sang hai port do OS chọn, in `localAddress()` và kiểm tra đóng listener A vẫn cho phép client gửi/nhận qua listener B.
-2. Thêm một TCP client dùng `Bootstrap.group(workers)` để chia sẻ worker group với server. Thử đóng client rồi kiểm tra server vẫn hoạt động; sau đó dùng runtime owner dừng toàn bộ.
-3. Thêm một `ScheduledFuture` timeout theo Channel, hủy khi Channel đóng và quan sát thời gian `shutdownGracefully` trước/sau khi hủy.
-4. Chủ động gây lỗi `bind()` ở listener thứ hai, bảo đảm `finally` đóng listener thứ nhất và tất cả group được dừng.
-5. Dùng client đọc chậm để tạo outbound pending; triển khai deadline drain, theo dõi write future và hạn chế tạo dữ liệu mới khi shutdown.
-6. So sánh hai cấu hình: một group chung cho hai listener và hai group tách biệt. Đo thread count, latency và hành vi khi handler ở một listener cố tình chặn (chỉ thực hiện trong môi trường test).
+1. Starting from `SharedGroupsDemo`, switch both TCP servers to OS-selected ports, print `localAddress()`, and verify closing listener A still allows clients to send/receive via listener B.
+2. Add a TCP client using `Bootstrap.group(workers)` to share the worker group with the server. Close the client and verify the server still runs; then let the runtime owner shut down everything.
+3. Add a per-Channel `ScheduledFuture` timeout, cancel it on Channel close, and observe `shutdownGracefully` duration before vs. after adding cancellation.
+4. Intentionally trigger a `bind()` failure on the second listener and ensure `finally` still closes the first listener and shuts down all groups.
+5. Use a slow-reading client to create pending outbound bytes; implement a drain deadline, track write futures, and prevent new data generation during shutdown.
+6. Compare two setups: one shared group for two listeners vs. two separate groups. Measure thread counts, latency, and behavior when a handler on one listener intentionally blocks (only in a test environment).
 
-**Câu hỏi kiểm tra nhanh:**
+**Quick check questions:**
 
-1. **EventLoopGroup có một thread cho mỗi Channel không?** Không. Một EventLoop thường xử lý nhiều Channel.
-2. **Đóng `Channel` có tự shutdown `EventLoopGroup` không?** Không; nhóm có thể tiếp tục phục vụ các Channel khác.
-3. **Có nên tạo group mới mỗi lần `Bootstrap.connect()`?** Không, trừ khi thật sự cần vòng đời/cách ly riêng và chủ động quản lý shutdown.
-4. **Nếu hai dịch vụ cùng mượn group, dịch vụ nào được shutdown group?** Owner cấp ứng dụng, sau khi mọi consumer đã dừng.
-5. **`shutdownGracefully()` trả về nghĩa là đã dừng xong chưa?** Chưa; cần theo dõi future/`terminationFuture()`.
-6. **Quiet period để làm gì?** Chờ một khoảng không có task mới trước khi group đi tới kết thúc graceful, trong giới hạn timeout.
-7. **Có thể gọi `shutdownGracefully().sync()` từ `channelRead(...)` của cùng group không?** Không; việc chờ blocking có thể deadlock hoặc khiến EventLoop không xử lý được tác vụ cần thiết.
-8. **Dừng group có bảo đảm peer đã nhận mọi ByteBuf không?** Không; phải xử lý write future, application ACK và quyền sở hữu buffer theo giao thức.
+1. **Does an EventLoopGroup have one thread per Channel?** No. One EventLoop typically handles many Channels.
+2. **Does closing a `Channel` automatically shut down its `EventLoopGroup`?** No; the group can keep serving other Channels.
+3. **Should you create a new group on every `Bootstrap.connect()`?** No, unless dedicated lifecycle/isolation is genuinely required and shutdown is explicitly managed.
+4. **If two services borrow the same group, which one shuts it down?** The application-level owner, after all consumers have stopped.
+5. **Does `shutdownGracefully()` returning mean shutdown is complete?** No; track the returned future/`terminationFuture()`.
+6. **What is the quiet period for?** Waiting for an interval with no new tasks before proceeding to graceful exit, bounded by the timeout.
+7. **Can you call `shutdownGracefully().sync()` from `channelRead(...)` of the same group?** No; blocking waits can deadlock or prevent the EventLoop from processing needed work.
+8. **Does stopping the group guarantee the peer received every `ByteBuf`?** No; handle write futures, application ACKs, and buffer ownership per protocol.
 
-**Tiêu chí hoàn thành:** Bạn có thể xác định owner của mỗi group, chọn đúng cặp transport–IoHandler–Channel, chạy được hai listener chia sẻ group, dừng một listener mà không làm ảnh hưởng listener còn lại, và thực hiện shutdown từ lifecycle thread với readback `terminationFuture()`/`isTerminated()`.
+**Completion criteria:** You can identify the owner of each group, pair transport–IoHandler–Channel classes correctly, run two listeners sharing groups, stop one listener without impacting the other, and execute shutdown from a lifecycle thread while checking `terminationFuture()`/`isTerminated()`.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Netty 4.2 — `EventLoopGroup`](https://netty.io/4.2/api/io/netty/channel/EventLoopGroup.html) và [`EventLoop`](https://netty.io/4.2/api/io/netty/channel/EventLoop.html): cách đăng ký Channel, chọn EventLoop và phạm vi của chúng.
-- [Netty 4.2 — `MultiThreadIoEventLoopGroup`](https://netty.io/4.2/api/io/netty/channel/MultiThreadIoEventLoopGroup.html): constructor, số EventLoop và IoHandlerFactory theo transport.
-- [Netty 4.2 — `EventExecutorGroup`](https://netty.io/4.2/api/io/netty/util/concurrent/EventExecutorGroup.html): `shutdownGracefully`, quiet period, timeout và termination future.
-- [Netty 4.2 — `Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html), [`ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html), [`ChannelGroup`](https://netty.io/4.2/api/io/netty/channel/group/ChannelGroup.html): đóng Channel, theo dõi future và quản lý nhiều kết nối.
-- [Netty 4.2 Migration Guide](https://netty.io/wiki/netty-4.2-migration-guide.html): API `MultiThreadIoEventLoopGroup` thay cho các group theo transport bị deprecated trong 4.2.
-- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): `ServerBootstrap`, `Bootstrap`, EventLoopGroup và trình tự shutdown trong ví dụ server/client.
+- [Netty 4.2 — `EventLoopGroup`](https://netty.io/4.2/api/io/netty/channel/EventLoopGroup.html) and [`EventLoop`](https://netty.io/4.2/api/io/netty/channel/EventLoop.html): Channel registration, EventLoop selection, and scopes.
+- [Netty 4.2 — `MultiThreadIoEventLoopGroup`](https://netty.io/4.2/api/io/netty/channel/MultiThreadIoEventLoopGroup.html): constructors, EventLoop counts, and transport `IoHandlerFactory`.
+- [Netty 4.2 — `EventExecutorGroup`](https://netty.io/4.2/api/io/netty/util/concurrent/EventExecutorGroup.html): `shutdownGracefully`, quiet period, timeout, and termination future.
+- [Netty 4.2 — `Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html), [`ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html), [`ChannelGroup`](https://netty.io/4.2/api/io/netty/channel/group/ChannelGroup.html): closing Channels, tracking futures, and managing multiple connections.
+- [Netty 4.2 Migration Guide](https://netty.io/wiki/netty-4.2-migration-guide.html): `MultiThreadIoEventLoopGroup` API replacing transport-specific groups deprecated in 4.2.
+- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): `ServerBootstrap`, `Bootstrap`, EventLoopGroup, and shutdown sequence in server/client examples.
 
-> **Nguyên tắc ghi nhớ:** EventLoopGroup là tài nguyên **có chủ sở hữu và vòng đời**, không phải tiện ích tạo tùy ý cho từng Channel. Khởi tạo theo transport, chia sẻ có kiểm soát, dừng nguồn công việc trước, đóng Channel đúng giao thức và chỉ xác nhận shutdown khi các future kết thúc.
+> **Guiding rule:** An `EventLoopGroup` is a resource **with an owner and a lifecycle**, not a utility to spin up arbitrarily per Channel. Construct per transport, share with control, stop work sources first, close Channels per protocol, and confirm shutdown only when termination futures finish.

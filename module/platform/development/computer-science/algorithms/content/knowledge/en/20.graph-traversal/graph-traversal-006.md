@@ -1,59 +1,59 @@
-# Cây duyệt, đỉnh cha và khôi phục đường đi
+# Traversal Trees, Parents, and Path Reconstruction
 
-Khi **BFS** (*Breadth-First Search*) hoặc **DFS** (*Depth-First Search*) khám phá các đỉnh của đồ thị, ta không chỉ biết đỉnh nào đã được thăm. Nếu ghi lại **đỉnh cha** (*parent / predecessor*) tại **lần đầu** khám phá mỗi đỉnh, những cạnh cha–con tạo thành một **cây duyệt** (*traversal tree / search tree*). Dựa trên cây này, có thể **khôi phục một đường đi có thật** từ đỉnh xuất phát tới một đỉnh đích bằng cách lần theo các con trỏ cha ngược về gốc.
+When **BFS** (*Breadth-First Search*) or **DFS** (*Depth-First Search*) explores a graph's vertices, we learn more than just which vertices were visited. If we record the **parent / predecessor** at the **first** discovery of each vertex, those parent–child edges form a **traversal tree** (*search tree*). Using this tree, we can **reconstruct a real path** from the starting vertex to a target vertex by following parent pointers backward to the root.
 
-Đây là ý tưởng nền tảng trong nhiều bài thuật toán đồ thị: tìm đường trong mê cung, truy vết một chuỗi trạng thái, xác định cách đi tới một đỉnh, xuất chứng cứ về reachability, hoặc khôi phục lời giải sau một quá trình duyệt. Tuy nhiên phải phân biệt rất rõ:
+This is a foundational idea across graph algorithms: maze pathfinding, tracing a sequence of states, determining how to reach a vertex, outputting a certificate of reachability, or reconstructing a solution after traversal. However, several distinctions must be crystal clear:
 
-- **Cây duyệt là một tập cạnh được thuật toán chọn khi khám phá đỉnh lần đầu, không nhất thiết là toàn bộ đồ thị.**
-- **DFS** cung cấp một đường đi theo cây khám phá; nó **không bảo đảm ít cạnh nhất**.
-- **BFS** trên đồ thị **không trọng số / mỗi cạnh có cùng chi phí** tạo cây đường đi ngắn nhất **theo số cạnh** từ nguồn.
-- **Một đồ thị không liên thông có thể tạo rừng duyệt** khi khởi động nhiều lượt BFS/DFS; riêng với đồ thị có hướng, rừng duyệt không mặc nhiên là phân hoạch thành phần liên thông mạnh.
-- **Đỉnh nguồn** và **đỉnh chưa tới được** có thể đều có `parent=-1`, nhưng mang ý nghĩa khác nhau. Phải có `visited` hoặc `distance/depth` để phân biệt.
+- **A traversal tree is the subset of edges chosen when first discovering vertices, not necessarily the whole graph.**
+- **DFS** provides one path along its exploration tree; it **does not guarantee minimum edges**.
+- **BFS** on an **unweighted / equal-cost graph** yields a shortest-path tree **by edge count** from the source.
+- **A disconnected graph can produce a traversal forest** when starting multiple BFS/DFS runs; specifically in directed graphs, a traversal forest is not by default a strongly connected component partition.
+- Both the **source vertex** and **unreachable vertices** may have `parent=-1`, yet carry completely different meanings. You need `visited` or `distance/depth` to tell them apart.
 
-Bài học xây từ định nghĩa đến bất biến, chứng minh tính đúng, mã giả, chương trình Java 17+ chạy được, bảng kiểm thử và các lỗi thường gặp. Mục tiêu là không chỉ “in ra đường đi”, mà hiểu **vì sao đường đi được khôi phục là hợp lệ** và **khi nào nó tối ưu**.
+This lesson builds from definitions to invariants, correctness proofs, pseudocode, a runnable Java 17+ program, test cases, and common pitfalls. The goal is not merely to "print a path," but to understand **why the reconstructed path is valid** and **when it is optimal**.
 
-## 1. Những khái niệm cần tách biệt
+## 1. Concepts to Keep Separate
 
-Cho đồ thị \(G=(V,E)\) với các đỉnh được đánh số từ 0 đến \(V-1\).
+Given a graph \(G=(V,E)\) with vertices numbered 0 through \(V-1\).
 
-**Đường đi (path)** từ s tới t là dãy đỉnh:
+A **path** from s to t is a sequence of vertices:
 
 \[
 s=v_0,v_1,\ldots,v_k=t,
 \]
 
-trong đó mỗi cặp liên tiếp \(v_{i-1}\to v_i\) là một cạnh hợp lệ theo **chiều** của đồ thị. Số cạnh trên đường đi này là **k**, còn số đỉnh trong dãy là **k+1**.
+where each consecutive pair \(v_{i-1}\to v_i\) is a valid edge respecting the graph's **direction**. The number of edges on this path is **k**, while the number of vertices in the sequence is **k+1**.
 
-Trong **đồ thị vô hướng**, cạnh \(\{u,v\}\) có thể đi theo cả hai chiều. Trong **đồ thị có hướng**, cạnh \(u\to v\) không tự động cho phép đi từ v về u.
+In an **undirected graph**, an edge \(\{u,v\}\) allows moving in both directions. In a **directed graph**, an edge \(u\to v\) does not automatically allow moving from v back to u.
 
-**Cây duyệt từ nguồn s** là tập các cạnh dùng để **lần đầu khám phá** những đỉnh có thể tới từ s. Đỉnh s là **gốc**, không có cha; mỗi đỉnh khác s được khám phá có **đúng một cha**, là đỉnh mà từ đó thuật toán lần đầu đi tới nó.
+A **traversal tree from source s** is the set of edges used to **first discover** vertices reachable from s. Vertex s is the **root** and has no parent; every discovered vertex other than s has **exactly one parent**, the vertex from which the algorithm first reached it.
 
-**Rừng duyệt (traversal forest)** là tập nhiều cây duyệt khi thuật toán bắt đầu một lượt mới tại những đỉnh chưa được thăm của toàn đồ thị.
+A **traversal forest** is the collection of multiple traversal trees created when the algorithm starts fresh passes at remaining unvisited vertices across the whole graph.
 
-**Cây duyệt không nhất thiết chứa mọi cạnh của đồ thị.** Ví dụ nếu có cạnh tạo chu trình hoặc cạnh nối hai đỉnh đã được thăm, cạnh đó vẫn thuộc đồ thị gốc nhưng không trở thành cạnh cha–con trong cây duyệt.
+**A traversal tree does not necessarily contain all graph edges.** For instance, edges closing cycles or connecting two already-visited vertices still belong to the original graph, yet do not become parent–child edges in the traversal tree.
 
-### Quy ước đường đi độ dài 0
+### Zero-Length Path Convention
 
-Đường đi từ s tới chính s có **0 cạnh**, biểu diễn bằng danh sách **`[s]`**. Khi `source==target`, một hàm khôi phục đường đi đúng có thể trả ngay `[source]` nếu nguồn hợp lệ. **Danh sách rỗng `[]`** sẽ được dùng để báo **không tồn tại đường đi** từ nguồn đến đích.
+A path from s to s itself has **0 edges**, represented by the list **`[s]`**. When `source==target`, a proper path-reconstruction function returns `[source]` immediately provided the source is valid. The **empty list `[]`** is reserved to indicate **no path exists** from source to target.
 
-Cần thống nhất quy ước này trước khi viết mã, vì nhiều lỗi kiểm thử phát sinh từ việc nhầm **0 cạnh** với **không có đường đi**.
+Agree on this convention before writing code, because many test bugs come from confusing **0 edges** with **no path**.
 
-## 2. Biểu diễn đồ thị: danh sách kề và hướng cạnh
+## 2. Graph Representation: Adjacency Lists and Edge Direction
 
-Ví dụ đồ thị **có hướng** gồm 8 đỉnh `0..7`, với các cạnh **theo đúng thứ tự bổ sung**:
+Consider a **directed** graph of 8 vertices `0..7`, with edges **in exact insertion order**:
 
-| Cạnh | Ý nghĩa |
+| Edge | Meaning |
 |---|---|
-| 0 → 1 | Một lựa chọn đầu từ nguồn 0 |
-| 0 → 4 | Cạnh trực tiếp tới 4 |
-| 1 → 2 | Nhánh sâu đi từ 1 |
-| 1 → 5 | Nhánh khác từ 1 |
-| 2 → 3 | Tiếp tục nhánh sâu |
-| 3 → 4 | Đến 4 bằng đường vòng |
-| 5 → 6 | Đi tới 6 |
-| Đỉnh 7 | Cô lập, không cạnh vào/ra |
+| 0 → 1 | First choice from source 0 |
+| 0 → 4 | Direct edge to 4 |
+| 1 → 2 | Deep branch from 1 |
+| 1 → 5 | Another branch from 1 |
+| 2 → 3 | Continuing the deep branch |
+| 3 → 4 | Reaching 4 via a detour |
+| 5 → 6 | Leading to 6 |
+| Vertex 7 | Isolated, no incoming/outgoing edges |
 
-Danh sách kề:
+Adjacency list:
 
 ~~~text
 adj[0] = [1, 4]
@@ -66,26 +66,26 @@ adj[6] = []
 adj[7] = []
 ~~~
 
-Có hai đường đi đáng chú ý từ 0 tới 4:
+Two notable paths from 0 to 4 exist:
 
 ~~~text
-0 -> 4                   (1 cạnh)
-0 -> 1 -> 2 -> 3 -> 4     (4 cạnh)
+0 -> 4                   (1 edge)
+0 -> 1 -> 2 -> 3 -> 4     (4 edges)
 ~~~
 
-Cả hai đều hợp lệ. Nhưng nếu cần đường **ít cạnh nhất**, chỉ đường trực tiếp là tối ưu. Nếu cần **một đường bất kỳ**, thuật toán có thể trả một trong hai.
+Both are valid. Yet if a **minimum-edge** path is needed, only the direct edge is optimal. If **any valid path** suffices, the algorithm may return either.
 
-**Đỉnh 7** xuất hiện trong tập V dù không nằm trong bất kỳ cạnh nào. Nếu xây đồ thị chỉ từ các đầu mút xuất hiện trong danh sách cạnh mà quên số lượng đỉnh V, ta có thể bỏ sót đỉnh cô lập, làm sai kết quả duyệt toàn đồ thị.
+**Vertex 7** is in V even though it appears in no edges. Building a graph solely from endpoints present in the edge list while forgetting total vertex count V drops isolated vertices and breaks full-graph traversal.
 
-## 3. Đỉnh cha: ghi khi khám phá, không ghi mỗi khi gặp cạnh
+## 3. Parent Vertex: Record on Discovery, Not on Every Edge Encounter
 
-Dùng mảng:
+Use the array:
 
 ~~~text
-parent[v] = đỉnh đã lần đầu dẫn thuật toán tới v
+parent[v] = the vertex that first led the algorithm to v
 ~~~
 
-Quy tắc khởi tạo thường dùng:
+Common initialization rule:
 
 ~~~text
 parent[*] = -1
@@ -95,30 +95,30 @@ visited[source] = true
 parent[source] = -1
 ~~~
 
-Khi xem cạnh \(u\to v\):
+When inspecting edge \(u\to v\):
 
 ~~~text
 if not visited[v]:
     visited[v] = true
     parent[v] = u
-    đưa v vào lịch duyệt BFS/DFS
+    schedule v in BFS/DFS
 ~~~
 
-**Điểm mấu chốt là chỉ gán `parent[v]` khi v được khám phá lần đầu.** Nếu liên tục ghi lại cha của một đỉnh đã thăm, cây cha có thể không còn phản ánh đường duyệt ban đầu; nghiêm trọng hơn, các con trỏ cha có thể tạo chu trình và khiến việc truy vết không kết thúc.
+**The key rule is assigning `parent[v]` only when v is first discovered.** Repeatedly overwriting the parent of an already-visited vertex corrupts the original search tree; worse, parent pointers can form cycles and make path reconstruction loop infinitely.
 
-Với ví dụ có cạnh `0→4` và `3→4`, nếu DFS đi qua `0→1→2→3→4` trước, nó đặt `parent[4]=3`. Sau đó quay về đỉnh 0 và xem cạnh `0→4`, v=4 đã thăm, nên **không** đổi cha thành 0. Kết quả khôi phục theo cây DFS vẫn là đường vòng.
+In the example with `0→4` and `3→4`, if DFS goes through `0→1→2→3→4` first, it sets `parent[4]=3`. Later, when backtracking to 0 and checking `0→4`, v=4 is already visited, so it **does not** change the parent to 0. Reconstruction from the DFS tree still yields the detour path.
 
-Trong khi đó BFS khám phá đỉnh 4 **ngay khi xử lý các cạnh đi ra từ 0** và đặt `parent[4]=0`. Khi thấy `3→4` sau đó, nó cũng không đổi cha.
+Meanwhile, BFS discovers vertex 4 **immediately while processing outgoing edges of 0** and sets `parent[4]=0`. When seeing `3→4` later, it leaves `parent[4]` unchanged as well.
 
-### Vì sao không được đổi cha tùy tiện?
+### Why Must Parents Not Be Changed Arbitrarily?
 
-Mỗi liên kết \(parent[v]=u\) được tạo ở thời điểm u đã thuộc cây và v vừa được thêm vào cây. Do đó các cạnh cha luôn nối một đỉnh mới vào một cấu trúc đã có. Một đỉnh không thể trở thành tổ tiên của chính nó theo chuỗi parent được xây theo nguyên tắc **first discovery** này.
+Every link \(parent[v]=u\) is created at the moment u is already in the tree and v is freshly added to the tree. Thus parent edges always attach a new vertex to an existing structure. A vertex can never become its own ancestor along parent chains built under this **first discovery** rule.
 
-Nếu đổi cha sau khám phá mà không có một thuật toán cập nhật tính chất rõ ràng, ta mất bất biến ấy. Các thuật toán đường ngắn nhất có trọng số như Dijkstra hoặc Bellman–Ford **có thể cập nhật predecessor khi tìm được khoảng cách tốt hơn**, nhưng phải tuân theo bất biến của thuật toán tương ứng; đó là chuyện khác với cây BFS/DFS chỉ gán cha một lần.
+Changing parents after discovery without an algorithm that updates a well-defined invariant breaks that property. Weighted shortest-path algorithms like Dijkstra or Bellman–Ford **can update predecessors when a better distance is found**, but they follow their own algorithm invariants; that is distinct from BFS/DFS trees that assign each parent once.
 
-## 4. Mảng độ sâu và trạng thái không tới được
+## 4. Depth Array and Unreachable State
 
-Để mô tả đường đi theo cây, có thể lưu:
+To describe tree paths, we can store:
 
 \[
 depth[source]=0,
@@ -126,40 +126,40 @@ depth[source]=0,
 
 \[
 depth[v]=depth[u]+1
-\quad\text{khi v được khám phá lần đầu từ u}.
+\quad\text{when v is first discovered from u}.
 \]
 
-Với các đỉnh chưa tới được, dùng:
+For unreachable vertices, use:
 
 \[
 depth[v]=-1.
 \]
 
-Khi đó:
+Then:
 
-- `depth[v]>=0` nghĩa là đã khám phá v và có đường trong cây từ nguồn tới v.
-- `depth[source]=0`, `parent[source]=-1` nghĩa là nguồn hợp lệ, đường đi có 0 cạnh.
-- `depth[v]=-1`, `parent[v]=-1` nghĩa là chưa tới được từ nguồn trong lượt duyệt này.
-- Với v khác nguồn đã khám phá: `parent[v]>=0` và `depth[parent[v]]=depth[v]-1`.
+- `depth[v]>=0` means v was discovered and has a tree path from the source to v.
+- `depth[source]=0`, `parent[source]=-1` means a valid source with a 0-edge path.
+- `depth[v]=-1`, `parent[v]=-1` means unreachable from the source in this traversal.
+- For discovered v other than source: `parent[v]>=0` and `depth[parent[v]]=depth[v]-1`.
 
-**Chỉ nhìn `parent[v]==-1` là chưa đủ** để kết luận không tới được: nguồn cũng không có cha. Vì thế ví dụ Java dùng `depth=-1` để biểu thị chưa khám phá; mảng `parent` chỉ làm nhiệm vụ truy vết.
+**Checking `parent[v]==-1` alone is insufficient** to conclude unreachable: the source also has no parent. Therefore, the Java example uses `depth=-1` to represent undiscovered; `parent` is strictly for tracing paths.
 
-Đừng nhầm **độ sâu trong cây DFS** với **khoảng cách ngắn nhất của đồ thị**. Với DFS, `depth[4]=4` trong ví dụ, mặc dù đồ thị có cạnh 0→4 nên khoảng cách ít cạnh nhất chỉ là 1. Với BFS trên đồ thị không trọng số, `depth` mới đúng là khoảng cách ngắn nhất theo số cạnh.
+Do not confuse **depth in a DFS tree** with **graph shortest distance**. In DFS, `depth[4]=4` in our example, even though edge 0→4 exists so the minimum-edge distance is 1. Only in BFS on unweighted graphs does `depth` equal the minimum-edge shortest distance.
 
-## 5. Cây duyệt BFS và tính chất đường đi ít cạnh nhất
+## 5. BFS Traversal Tree and Minimum-Edge Property
 
-**BFS** dùng hàng đợi FIFO, khám phá các đỉnh theo từng lớp số cạnh tính từ nguồn.
+**BFS** uses a FIFO queue, exploring vertices by edge-count layers from the source.
 
 ~~~text
 BFS(source):
-    for mọi v:
+    for every v:
         parent[v] = -1
         distance[v] = -1
 
     distance[source] = 0
     queue.addLast(source)
 
-    while queue không rỗng:
+    while queue not empty:
         u = queue.removeFirst()
         for v in adj[u]:
             if distance[v] != -1:
@@ -169,32 +169,32 @@ BFS(source):
             queue.addLast(v)
 ~~~
 
-**Đánh dấu ngay khi đưa v vào hàng đợi**, không đợi tới khi lấy v ra. Nếu một v có nhiều cạnh đi vào, thao tác đánh dấu sớm bảo đảm v chỉ được enqueue một lần, và `parent[v]` không bị đổi bởi những cạnh khác.
+**Mark immediately when adding v to the queue**, without waiting until v is popped. If v has multiple incoming edges, early marking ensures v is enqueued once and `parent[v]` is not overwritten by other edges.
 
-### Mô phỏng BFS trên đồ thị ví dụ
+### Tracing BFS on the Example Graph
 
-Bắt đầu tại 0:
+Starting at 0:
 
-| Lượt lấy khỏi queue | Đỉnh u | Đỉnh mới khám phá | Queue sau khi xử lý |
+| Dequeue Step | Vertex u | Newly Discovered Vertices | Queue After Processing |
 |---:|---:|---|---|
-| Khởi tạo | — | 0 | `[0]` |
+| Init | — | 0 | `[0]` |
 | 1 | 0 | 1, 4 | `[1,4]` |
 | 2 | 1 | 2, 5 | `[4,2,5]` |
-| 3 | 4 | Không | `[2,5]` |
+| 3 | 4 | None | `[2,5]` |
 | 4 | 2 | 3 | `[5,3]` |
 | 5 | 5 | 6 | `[3,6]` |
-| 6 | 3 | Không; 4 đã thăm | `[6]` |
-| 7 | 6 | Không | `[]` |
+| 6 | 3 | None; 4 already visited | `[6]` |
+| 7 | 6 | None | `[]` |
 
-Thứ tự khám phá là:
+Discovery order:
 
 ~~~text
 [0, 1, 4, 2, 5, 3, 6]
 ~~~
 
-Bảng kết quả:
+Result table:
 
-| v | parent BFS | distance BFS từ 0 | Đường khôi phục |
+| v | BFS parent | BFS distance from 0 | Reconstructed Path |
 |---:|---:|---:|---|
 | 0 | -1 | 0 | `[0]` |
 | 1 | 0 | 1 | `[0,1]` |
@@ -205,7 +205,7 @@ Bảng kết quả:
 | 6 | 5 | 3 | `[0,1,5,6]` |
 | 7 | -1 | -1 | `[]` |
 
-Cây BFS (chỉ các cạnh cha):
+BFS tree (parent edges only):
 
 ~~~text
          0
@@ -216,22 +216,22 @@ Cây BFS (chỉ các cạnh cha):
      |   |
      3   6
 
-7 không thuộc cây từ nguồn 0
+7 is not in the tree from source 0
 ~~~
 
-Cạnh gốc `3→4` không xuất hiện trong cây BFS vì 4 đã được khám phá từ 0 trước khi xử lý 3.
+Original edge `3→4` does not appear in the BFS tree because 4 was already discovered from 0 before 3 was processed.
 
-### Vì sao BFS cho ít cạnh nhất?
+### Why Does BFS Give Minimum Edges?
 
-BFS đưa các đỉnh vào queue theo lớp: nguồn có khoảng cách 0; khi xử lý u ở lớp d, các đỉnh mới khám phá qua cạnh u→v nhận lớp d+1. Do queue FIFO, **mọi đỉnh ở lớp d được xử lý trước đỉnh lớp d+1**. Lần đầu gặp v không thể có đường ít hơn `distance[v]` cạnh chưa được xử lý, vì nếu tồn tại đường ngắn hơn, tiền nhiệm ở lớp thấp hơn đã được xử lý trước và đã khám phá v.
+BFS pushes vertices into the queue by layers: source has distance 0; when processing u at layer d, newly discovered vertices via edge u→v receive layer d+1. Because the queue is FIFO, **all vertices at layer d are processed before vertices at layer d+1**. When first meeting v, there cannot exist an unprocessed path shorter than `distance[v]` edges, because if a shorter path existed, its predecessor in an earlier layer would have been processed earlier and already discovered v.
 
-Theo quy nạp trên các lớp, `distance[v]` là **số cạnh ít nhất** từ nguồn tới v. Vì `parent[v]` được gán từ một đỉnh có khoảng cách nhỏ hơn đúng một, lần theo parent cho một đường đi có đúng `distance[v]` cạnh.
+By induction on layers, `distance[v]` is the **minimum number of edges** from source to v. Since `parent[v]` is assigned from a vertex at distance one less, tracing parents yields a path of exactly `distance[v]` edges.
 
-**Điều kiện áp dụng:** các cạnh không trọng số hoặc **đồng nhất một chi phí**; mục tiêu là **ít cạnh nhất**, không phải tổng trọng số nhỏ nhất với các cạnh có chi phí khác nhau. Nếu có trọng số thay đổi, BFS thường không giải đúng bài đường đi trọng số tối ưu.
+**Applicability condition:** edges are unweighted or have **uniform single-step cost**; the goal is **fewest edges**, not minimum total weight with varying edge costs. When weights vary, plain BFS generally fails weighted shortest-path problems.
 
-## 6. Cây duyệt DFS và khác biệt với BFS
+## 6. DFS Traversal Tree and Differences from BFS
 
-**DFS** đi sâu theo neighbor đầu tiên chưa thăm, quay lui khi một nhánh không thể đi tiếp.
+**DFS** descends along the first unvisited neighbor and backtracks when a branch cannot go further.
 
 ~~~text
 DFS(u):
@@ -245,21 +245,21 @@ DFS(u):
             DFS(v)
 ~~~
 
-Với danh sách kề của ví dụ, bắt đầu 0:
+With the example's adjacency list starting at 0:
 
 ~~~text
 0 -> 1 -> 2 -> 3 -> 4
-          quay về 1 -> 5 -> 6
-quay về 0: cạnh 0 -> 4 đã được thăm
+          backtrack to 1 -> 5 -> 6
+backtrack to 0: edge 0 -> 4 already visited
 ~~~
 
-Thứ tự DFS:
+DFS order:
 
 ~~~text
 [0, 1, 2, 3, 4, 5, 6]
 ~~~
 
-Cây DFS:
+DFS tree:
 
 ~~~text
 0
@@ -273,9 +273,9 @@ Cây DFS:
 4
 ~~~
 
-Bảng parent DFS cho các đỉnh đã khám phá:
+DFS parent table for discovered vertices:
 
-| v | parent DFS | depth DFS |
+| v | DFS parent | DFS depth |
 |---:|---:|---:|
 | 0 | -1 | 0 |
 | 1 | 0 | 1 |
@@ -286,48 +286,48 @@ Bảng parent DFS cho các đỉnh đã khám phá:
 | 6 | 5 | 3 |
 | 7 | -1 | -1 |
 
-DFS trả một đường đi tới 4 là:
+DFS returns the path to 4 as:
 
 ~~~text
-[0,1,2,3,4]   (4 cạnh)
+[0,1,2,3,4]   (4 edges)
 ~~~
 
-BFS trả:
+BFS returns:
 
 ~~~text
-[0,4]         (1 cạnh)
+[0,4]         (1 edge)
 ~~~
 
-**Cả hai đường đều tồn tại trong đồ thị**, nhưng chỉ cây BFS chứng minh đường ít cạnh nhất trong trường hợp không trọng số này. Một bài chỉ yêu cầu **tìm bất kỳ đường đi** có thể dùng BFS hoặc DFS; nếu bài yêu cầu **đường ngắn nhất theo số cạnh**, chọn BFS.
+**Both paths exist in the graph**, yet only the BFS tree certifies minimum edges in this unweighted setting. A problem asking only to **find any path** may use BFS or DFS; if it asks for the **shortest path by edge count**, choose BFS.
 
-### Thứ tự neighbor có ảnh hưởng tới parent không?
+### Does Neighbor Order Affect `parent`?
 
-Có. Nếu `adj[0]` liệt kê đỉnh 4 trước đỉnh 1, ngay DFS cũng có thể khám phá 4 từ 0 và đặt `parent[4]=0`. Trong một đồ thị có nhiều đường đi, **cây DFS và cây BFS không nhất thiết duy nhất**. Điều được bảo đảm là:
+Yes. If `adj[0]` listed vertex 4 before vertex 1, even DFS would discover 4 directly from 0 and set `parent[4]=0`. In graphs with multiple paths, **DFS and BFS trees are not necessarily unique**. What is guaranteed is:
 
-- Cây DFS/BFS có cạnh đúng hướng và không có chu trình cha.
-- BFS bảo toàn **độ dài đường ngắn nhất theo số cạnh**, dù đường cụ thể có thể khác khi có nhiều đường ngắn nhất.
-- DFS không bảo toàn độ dài ngắn nhất; thứ tự neighbor có thể ảnh hưởng mạnh tới đường tìm thấy.
+- DFS/BFS trees have properly directed edges and no parent cycles.
+- BFS preserves **minimum-edge shortest path length**, even though the specific tie-broken path may differ when multiple shortest paths exist.
+- DFS does not preserve minimum length; neighbor ordering can heavily alter the path found.
 
-Nếu cần kết quả tái lập, hãy xác định thứ tự neighbor, ví dụ theo thứ tự input hoặc theo ID tăng dần.
+For reproducible results, specify neighbor ordering, such as input order or ascending ID order.
 
-## 7. Thuật toán khôi phục đường đi từ mảng cha
+## 7. Path Reconstruction Algorithm from the Parent Array
 
-Giả sử đã chạy BFS/DFS từ một nguồn `source` và có `parent[]`, `visited[]` hoặc `depth[]`.
+Suppose BFS/DFS has run from `source`, producing `parent[]` and `visited[]` or `depth[]`.
 
-Cách truy vết:
+Tracing procedure:
 
-1. Kiểm tra `target` có thuộc miền đỉnh hợp lệ.
-2. Nếu `target` **chưa được khám phá**, trả **`[]`** (không có đường đi từ nguồn).
-3. Nếu tới được, bắt đầu từ target và đi ngược theo `parent[target]`, `parent[parent[target]]`,... cho đến khi gặp `source`.
-4. Danh sách thu được đang theo thứ tự **đích → nguồn**, nên phải **đảo ngược**.
-5. Trả danh sách **nguồn → đích**, gồm cả hai đầu mút.
+1. Check that `target` is within the valid vertex range.
+2. If `target` is **undiscovered**, return **`[]`** (no path from source).
+3. If reachable, start from `target` and step backward via `parent[target]`, `parent[parent[target]]`, ... until reaching `source`.
+4. The collected list is in **target → source** order, so **reverse** it.
+5. Return the **source → target** list including both endpoints.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 restorePath(source, target, parent, depth):
-    if target ngoài miền:
-        báo lỗi
+    if target out of range:
+        error
 
     if depth[target] == -1:
         return []            // unreachable
@@ -342,13 +342,13 @@ restorePath(source, target, parent, depth):
         v = parent[v]
 
     if backwards.last != source:
-        báo dữ liệu cây cha không hợp lệ
+        report invalid parent tree data
 
     reverse(backwards)
     return backwards
 ~~~
 
-Ví dụ với cây DFS:
+Example with the DFS tree:
 
 ~~~text
 target = 4
@@ -362,72 +362,72 @@ backwards = [4,3,2,1,0]
 reverse    = [0,1,2,3,4]
 ~~~
 
-### Ba trường hợp trả về cần phân biệt
+### Three Return Cases to Distinguish
 
-| Tình huống | Giá trị hợp lệ | Lý do |
+| Situation | Valid Return Value | Reason |
 |---|---|---|
-| `source == target` | `[source]` | Một đường đi có 0 cạnh |
-| Đích tới được, khác nguồn | Dãy ít nhất 2 đỉnh | Mỗi bước parent tương ứng một cạnh khám phá |
-| Đích không tới được | `[]` | Không có đường trong lượt duyệt từ nguồn |
+| `source == target` | `[source]` | A 0-edge path |
+| Target reachable, different from source | Sequence of at least 2 vertices | Each parent step corresponds to a discovery edge |
+| Target unreachable | `[]` | No path in the traversal from source |
 
-Hàm nên nêu rõ nó nhận **cây tìm kiếm từ một nguồn xác định**. Nếu lấy `parent` của lượt BFS từ nguồn 0 rồi cố khôi phục đường từ nguồn 5, ta không có quyền coi các con trỏ cha ấy là cây gốc 5. Muốn truy vấn từ nguồn mới, cần chạy lượt duyệt mới hoặc dùng một cấu trúc phù hợp cho nhiều truy vấn.
+Functions should clarify they accept a **search tree from a specific source**. Taking `parent` from a BFS rooted at 0 and trying to reconstruct a path from source 5 is invalid—those parent pointers are not a tree rooted at 5. To query from a new source, run a new traversal or use a multi-query data structure.
 
-### Cách tránh vòng lặp khi dữ liệu cha bị hỏng
+### Avoiding Loops When Parent Data Is Corrupted
 
-Với cây cha hợp lệ do BFS/DFS tạo, mỗi bước về cha giảm `depth` đúng một, nên vòng lặp **chắc chắn kết thúc** ở nguồn. Nếu mảng cha bị sửa sai, có thể xuất hiện vòng `parent[2]=3, parent[3]=2`. Mã sử dụng cho dữ liệu ngoài không đáng tin nên có kiểm tra điều kiện và giới hạn số bước tối đa V để tránh lặp vô hạn.
+In a valid parent tree built by BFS/DFS, each step up to `parent` decreases `depth` by exactly one, so the loop **must terminate** at the source. If the parent array is tampered with, cycles like `parent[2]=3, parent[3]=2` can occur. Code handling untrusted external data should validate conditions and cap steps at V to avoid infinite loops.
 
-Trong ví dụ Java, `SearchTree` chỉ được dựng từ BFS/DFS nội bộ; `restorePath` còn kiểm tra số bước và xác nhận chuỗi parent kết thúc ở nguồn để phát hiện trạng thái không hợp lệ.
+In the Java example, `SearchTree` is constructed solely by internal BFS/DFS; `restorePath` still bounds the step count and verifies the parent chain ends at `source` to catch invalid states.
 
-## 8. Chứng minh cây duyệt là cây và đường khôi phục hợp lệ
+## 8. Proof That the Traversal Tree Is a Tree and Reconstructed Paths Are Valid
 
-Giả sử BFS/DFS từ nguồn s khám phá được tập đỉnh \(R\).
+Suppose BFS/DFS from source s discovers vertex set \(R\).
 
-### 8.1. Mỗi đỉnh khác gốc có đúng một cha
+### 8.1. Every Non-Root Vertex Has Exactly One Parent
 
-Nguồn s được đánh dấu trước khi duyệt, có `parent[s]=-1`. Khi một đỉnh v khác s **lần đầu được khám phá**, nó được thêm qua một cạnh \(u\to v\) có thật của đồ thị; ta đặt `parent[v]=u`. Do `visited[v]` từ đó không trở lại false trong cùng lượt, `parent[v]` **không được gán lần thứ hai**.
+Source s is marked before traversal with `parent[s]=-1`. When a vertex v other than s is **first discovered**, it is added across an actual graph edge \(u\to v\); we set `parent[v]=u`. Since `visited[v]` never reverts to false during the same pass, `parent[v]` is **never assigned a second time**.
 
-Vì vậy mọi đỉnh trong \(R\setminus\{s\}\) có **đúng một cha**; s không có cha.
+Thus every vertex in \(R\setminus\{s\}\) has **exactly one parent**; s has no parent.
 
-### 8.2. Không có chu trình trong quan hệ cha
+### 8.2. No Cycles in the Parent Relation
 
-Tại thời điểm gán `parent[v]=u`, u **đã được khám phá**, còn v **chưa**. Mỗi cạnh cha vì thế nối một đỉnh mới vào tập đỉnh đã khám phá. Không thể tạo chu trình bằng cách nối một đỉnh hoàn toàn mới làm con của một đỉnh cũ.
+At the instant `parent[v]=u` is assigned, u is **already discovered**, whereas v was **not**. Each parent edge therefore connects a new vertex to the already-discovered set. You cannot create a cycle by attaching a completely new vertex as a child of an old vertex.
 
-Tương đương, `depth[v]=depth[u]+1`. Nếu lần ngược từ v qua cha, depth giảm đúng một mỗi bước, không thể quay lại v vì độ sâu không thể giảm rồi trở về giá trị ban đầu theo cạnh cha.
+Equivalently, `depth[v]=depth[u]+1`. Stepping backward from v through parents decreases `depth` by one per step, so it can never return to v since depth cannot decrease and return to its starting value along parent edges.
 
-### 8.3. Liên thông về gốc theo cạnh cha
+### 8.3. Connectivity Back to the Root Along Parent Edges
 
-Nguồn s có đường đi độ dài 0 tới chính nó. Mỗi đỉnh v khác s được khám phá từ một u đã thuộc cây, nên đường theo cha từ s tới u nối thêm cạnh \(u\to v\) tạo đường hợp lệ tới v. Quy nạp theo thời điểm khám phá cho thấy mọi đỉnh trong R nối được về s.
+Source s has a 0-length path to itself. Each non-source vertex v was discovered from some u already in the tree, so the parent path from s to u followed by edge \(u\to v\) forms a valid path to v. By induction on discovery time, every vertex in R connects back to s.
 
-Tập cạnh cha có đúng \(|R|-1\) cạnh, không có chu trình và nối mọi đỉnh R về một gốc; vì vậy nó tạo thành một **cây duyệt gốc s**. Trong đồ thị có hướng, các cạnh cha hướng ra từ s; có thể gọi cấu trúc này là một **out-arborescence** trên tập đỉnh tới được.
+The parent-edge set has exactly \(|R|-1\) edges, is acyclic, and connects every vertex in R to one root; hence it forms a **traversal tree rooted at s**. In directed graphs, parent edges point away from s; this structure is called an **out-arborescence** on the reachable set.
 
-### 8.4. Vì sao đảo chuỗi cha là một đường đi hợp lệ?
+### 8.4. Why Reversing the Parent Chain Yields a Valid Path
 
-Tại mọi bước truy vết từ v lên u=parent[v], cạnh \(u\to v\) chắc chắn từng được dùng để khám phá v. Đảo chuỗi cha cho dãy đi **từ nguồn theo đúng các cạnh đã lưu** tới đích. Vì các cha không tạo chu trình và luôn tiến dần về nguồn, đường đi là một đường hợp lệ, không lặp đỉnh.
+At every step backtracking from v to `u=parent[v]`, edge \(u\to v\) was definitely used to discover v. Reversing the parent chain yields a sequence going **from source along stored edges** to target. Because parents form no cycles and always step toward the source, the path is valid and repeats no vertices.
 
-**Chú ý phạm vi kết luận:** chứng minh này bảo đảm **tồn tại và hợp lệ** của đường khôi phục. Tính chất **ít cạnh nhất** cần thêm lập luận lớp BFS ở phần 5; không suy ra từ riêng việc `parent` tạo thành cây.
+**Scope note:** this proof guarantees **existence and validity** of the reconstructed path. The **minimum-edge** property requires the additional BFS layer argument from Section 5; it does not follow merely from `parent` forming a tree.
 
-## 9. Rừng duyệt và nhiều thành phần
+## 9. Traversal Forests and Multiple Components
 
-Khi cần phân tích **mọi đỉnh**, thuật toán duyệt thường có vòng lặp ngoài:
+When analyzing **all vertices**, traversal algorithms typically use an outer loop:
 
 ~~~text
 visited[*] = false
 for s = 0 .. V-1:
     if not visited[s]:
-        bắt đầu một cây duyệt mới gốc s
+        start a new traversal tree rooted at s
 ~~~
 
-Đỉnh chưa thăm trở thành gốc của cây mới, có `parent[s]=-1`. Nếu có nhiều gốc, cấu trúc kết quả không còn là một cây duy nhất mà là **rừng duyệt**.
+Each unvisited vertex becomes the root of a new tree with `parent[s]=-1`. With multiple roots, the resulting structure is no longer a single tree, but a **traversal forest**.
 
-### Ví dụ đồ thị vô hướng
+### Undirected Graph Example
 
-Cho 7 đỉnh với các cạnh:
+Given 7 vertices with edges:
 
 ~~~text
 0 -- 2 -- 3      1 -- 4 -- 5      6
 ~~~
 
-Các thành phần liên thông:
+Connected components:
 
 ~~~text
 [0,2,3]
@@ -435,54 +435,54 @@ Các thành phần liên thông:
 [6]
 ~~~
 
-Nếu duyệt các đỉnh theo thứ tự `0..6`, BFS tạo rừng gồm ba cây gốc:
+Traversing vertices in order `0..6`, BFS creates a forest of three trees rooted at:
 
 ~~~text
 roots = [0,1,6]
 
-Cây 0: 0 -> 2 -> 3
-Cây 1: 1 -> 4 -> 5
-Cây 6: chỉ đỉnh 6
+Tree 0: 0 -> 2 -> 3
+Tree 1: 1 -> 4 -> 5
+Tree 6: vertex 6 only
 ~~~
 
-Với đồ thị vô hướng, mỗi lần khởi động BFS/DFS ở một đỉnh chưa thăm, thuật toán đi được tới **toàn bộ thành phần liên thông** của đỉnh ấy; do đó số cây trong rừng bằng số thành phần liên thông vô hướng.
+In an undirected graph, each time BFS/DFS starts at an unvisited vertex, it reaches the **entire connected component** of that vertex; hence the number of trees in the forest equals the number of undirected connected components.
 
-### Tại sao rừng duyệt có hướng không phải SCC?
+### Why a Directed Traversal Forest Is Not SCCs
 
-Đồ thị có hướng chỉ chứa cạnh `0→1`:
+Consider a directed graph with only edge `0→1`:
 
-- Từ 0 có thể tới 1.
-- Từ 1 **không** có đường tới 0.
+- From 0 you can reach 1.
+- From 1 there is **no** path to 0.
 
-Nếu vòng lặp toàn đồ thị bắt đầu từ 0, DFS có thể tạo **một cây chứa 0 và 1**. Nhưng hai đỉnh đó **không thuộc cùng thành phần liên thông mạnh (SCC)**, vì không có đường 1→0.
+If the full-graph loop starts at 0, DFS creates **one tree containing 0 and 1**. Yet those two vertices **do not belong to the same strongly connected component (SCC)**, because there is no path 1→0.
 
-Vì vậy không được gọi số cây của một rừng duyệt **đồ thị có hướng** là “số thành phần liên thông mạnh”. SCC yêu cầu thuật toán như **Tarjan** hoặc **Kosaraju**, không chỉ duyệt và gom theo gốc tùy ý. Trong đồ thị có hướng, một rừng duyệt vẫn đúng như **rừng của các cạnh khám phá**, nhưng các cây phụ thuộc thứ tự khởi động và không phải phân hoạch SCC.
+Therefore, never call the tree count of a **directed** traversal forest "the number of strongly connected components." SCCs require algorithms like **Tarjan** or **Kosaraju**, not simply traversing and grouping by arbitrary roots. In a directed graph, a traversal forest is still valid as a **forest of discovery edges**, though its trees depend on start order and are not an SCC partition.
 
-### Cha của nhiều gốc
+### Parents Across Multiple Roots
 
-Nếu dùng một mảng `parent[]` cho toàn rừng, **mỗi gốc cây** có `parent=-1`. Muốn biết đỉnh v thuộc cây nào, nên lưu thêm `rootOf[v]` hoặc `componentId[v]`. Với rừng vô hướng từ ví dụ, `componentId` có thể là:
+If using one `parent[]` array for the entire forest, **every tree root** has `parent=-1`. To know which tree vertex v belongs to, also store `rootOf[v]` or `componentId[v]`. For the undirected forest above, `componentId` could be:
 
 ~~~text
 v:             0  1  2  3  4  5  6
 componentId:   0  1  0  0  1  1  2
 ~~~
 
-Chỉ mảng parent không nhất thiết đủ tiện dụng để trả nhanh nhiều truy vấn “hai đỉnh có cùng cây không?”. Có thể lần cha để tìm gốc (O(chiều sâu)) hoặc lưu thông tin gốc/thành phần trong lúc duyệt.
+`parent` alone is inconvenient for answering many "are two vertices in the same tree?" queries quickly. You could walk parents to the root (O(depth)) or store root/component metadata during traversal.
 
-## 10. Java 17+: BFS, DFS, truy vết và rừng duyệt
+## 10. Java 17+: BFS, DFS, Path Reconstruction, and Traversal Forest
 
-Chương trình độc lập dưới đây giải thích cùng một đồ thị bằng cả **BFS** và **DFS**, để thấy parent khác nhau. Nó còn dựng rừng duyệt cho đồ thị **vô hướng**, minh họa đỉnh cô lập, hướng cạnh và đồ thị có chu trình.
+The standalone program below analyzes the same graph with both **BFS** and **DFS** to highlight differing parents. It also builds a traversal forest for an **undirected** graph, demonstrating isolated vertices, edge direction, and cyclic graphs.
 
-**Quy ước chương trình:**
+**Program conventions:**
 
-- Đỉnh là số nguyên `0..vertices-1`.
-- Cạnh được duyệt theo **thứ tự cung cấp**, không tự sắp.
-- `depth[v]=-1` nghĩa là chưa tới được từ nguồn.
-- `parent[source]=-1` nghĩa là nguồn không có cha.
-- `restorePath` trả `[]` nếu không tới được, `[source]` nếu nguồn bằng đích, hoặc một danh sách từ nguồn tới đích.
-- BFS/DFS tìm đường theo hướng cạnh; riêng `undirectedForest` chỉ có hợp đồng ý nghĩa thành phần liên thông khi **đầu vào được xây vô hướng**.
+- Vertices are integers `0..vertices-1`.
+- Edges are traversed in **insertion order**, without automatic sorting.
+- `depth[v]=-1` means unreachable from the source.
+- `parent[source]=-1` means the source has no parent.
+- `restorePath` returns `[]` if unreachable, `[source]` if source equals target, or a list from source to target.
+- BFS/DFS finds paths following edge direction; specifically `undirectedForest` only carries the connected-component contract when the **input was built undirected**.
 
-Lưu tệp **TraversalTreeDemo.java**:
+Save as **TraversalTreeDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -725,14 +725,14 @@ public class TraversalTreeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac TraversalTreeDemo.java
 java TraversalTreeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact Stdout:**
 
 ~~~text
 BFS order: [0, 1, 4, 2, 5, 3, 6]
@@ -752,204 +752,204 @@ Cyclic graph BFS: [0, 1, 2]
 Cyclic graph path 0 to 2: [0, 1, 2]
 ~~~
 
-### Những lựa chọn quan trọng trong mã
+### Key Design Choices in the Code
 
-**Tính nhất quán của parent và depth:** cả BFS/DFS khởi tạo mọi `parent=-1` và `depth=-1`. Đỉnh nguồn có depth 0. Đỉnh được khám phá qua cạnh u→v nhận cha u và độ sâu của u cộng một. Không có bước thay cha sau lần khám phá đầu tiên.
+**Consistency of `parent` and `depth`:** both BFS and DFS initialize all `parent=-1` and `depth=-1`. The source has depth 0. A vertex discovered via edge u→v gets parent u and depth u's depth plus one. Parents are never altered after first discovery.
 
-**BFS dùng queue FIFO:** xử lý các đỉnh theo lớp và đánh dấu ngay lúc enqueue. Vì vậy parent BFS bảo toàn đường ít cạnh nhất trong đồ thị không trọng số.
+**BFS uses a FIFO queue:** processes vertices layer by layer and marks immediately on enqueue. Hence BFS parents preserve minimum-edge paths in unweighted graphs.
 
-**DFS dùng đệ quy:** với thứ tự neighbor đầu vào, đi sâu 0→1→2→3→4 trước khi xét 0→4, nên parent DFS của 4 là 3. Đây là bằng chứng trực quan rằng DFS không tự tạo đường tối ưu về số cạnh.
+**DFS uses recursion:** with input neighbor order, it descends 0→1→2→3→4 before checking 0→4, so DFS's parent of 4 is 3. This visually demonstrates that DFS does not automatically yield edge-optimal paths.
 
-**Kết quả SearchTree chứa mảng:** `record` trong Java tạo các accessor `parent()`, `depth()` nhưng **không tự sao chép phòng vệ** các mảng. Ví dụ chỉ đọc chúng sau khi giải. Nếu dùng làm API công cộng và có nguy cơ người gọi sửa mảng, nên phòng vệ bằng bản sao khi xây/trả hoặc một thiết kế bất biến khác, để không làm hỏng parent chain.
+**`SearchTree` holds arrays:** Java `record` generates `parent()` and `depth()` accessors but **does not defensively copy** arrays. The example only reads them after solving. If exposed as a public API where callers might mutate arrays, copy defensively on construction/access or use an immutable design so parent chains cannot be corrupted.
 
-**Truy vết có kiểm tra:** `restorePath` không đọc parent của đỉnh chưa tới được. Với đích đã thăm, nó lần ngược tối đa V bước và xác nhận kết thúc ở source; sai lệch cha sẽ báo lỗi thay vì tạo một đường vô hạn. Nó trả danh sách từ nguồn tới đích đã sao chép, không cung cấp danh sách mutable nội bộ.
+**Validated path reconstruction:** `restorePath` never reads `parent` for an unreachable target. For visited targets, it walks backward at most V steps and confirms ending at `source`; inconsistent parents trigger an exception rather than an infinite loop. It returns a copied source-to-target list, not an internal mutable list.
 
-**Rừng vô hướng:** `undirectedForest` khởi động từ mọi đỉnh chưa thuộc thành phần nào, và giữ đồng thời `componentId`, `parent`, các nhóm đỉnh và gốc. Đỉnh 6 cô lập vẫn được tính; mỗi gốc có parent=-1.
+**Undirected forest:** `undirectedForest` starts from every vertex not yet assigned a component, storing `componentId`, `parent`, vertex groups, and roots simultaneously. Isolated vertex 6 is included; every root has `parent=-1`.
 
-**Đồ thị có hướng một chiều:** hàm duyệt từ 1 trên `0→1` trả `[]` cho đích 0; thuật toán không tự tạo cạnh 1→0.
+**One-way directed graph:** traversing from 1 on `0→1` returns `[]` for target 0; the algorithm never invents edge 1→0.
 
-**Chu trình trong đồ thị gốc:** `0→1→2→0` là một chu trình, nhưng BFS đánh dấu mỗi đỉnh đúng một lần và cây cha chỉ có hai cạnh 0→1, 1→2; **cây duyệt không có chu trình**. Chu trình gốc không làm thuật toán truy vết parent bị lặp vô hạn nếu parent được gán đúng.
+**Cycles in the original graph:** `0→1→2→0` is a cycle, yet BFS marks each vertex once and the parent tree contains only edges `0→1, 1→2`; **the traversal tree is acyclic**. Cycles in the original graph do not make parent reconstruction loop infinitely when parents are assigned properly.
 
-### Giới hạn cần công bố
+### Limitations to State Clearly
 
-- `dfs` đệ quy có thể gặp `StackOverflowError` trên đường rất dài; với V lớn, nên dùng DFS stack tường minh có frame lưu neighbor tiếp theo, hoặc BFS nếu phù hợp mục tiêu.
-- Các hàm duyệt giả sử danh sách kề được xây hợp lệ. `buildGraph` kiểm tra các cạnh từ input; nếu truyền vào một danh sách kề bên ngoài bị sửa hỏng, cần thêm kiểm tra hợp lệ theo yêu cầu ứng dụng.
-- `undirectedForest` **không tự kiểm tra tính đối xứng** của danh sách kề, nên người gọi phải truyền biểu diễn đồ thị vô hướng khi muốn các nhóm là thành phần liên thông vô hướng.
-- Các danh sách `SearchTree.order()` và `Forest.components()` là bản sao bất biến theo `List.copyOf`; còn mảng parent/depth/componentId vẫn có thể sửa qua accessor như đã nói.
-- Chỉ số đỉnh là `int` liên tiếp 0..V-1. Nếu dữ liệu là nhãn như tên thành phố hoặc UUID, phải ánh xạ tới ID số hoặc dùng cấu trúc `Map` tương ứng.
-- Các cạnh có thể trùng; BFS/DFS vẫn đánh dấu mỗi đỉnh lần đầu, nên không tạo nhiều cha cho cùng một đỉnh.
+- Recursive `dfs` can hit `StackOverflowError` on very long paths; for large V, use explicit-stack DFS storing next-neighbor frames, or BFS if suitable.
+- Traversal functions assume a validly built adjacency list. `buildGraph` validates input edges; if an external mutated adjacency list is passed, add validation as required.
+- `undirectedForest` **does not validate symmetry** of adjacency lists, so callers must pass an undirected graph representation when expecting groups to be undirected connected components.
+- `SearchTree.order()` and `Forest.components()` are immutable copies via `List.copyOf`; `parent/depth/componentId` arrays remain mutable via accessors as noted.
+- Vertex indices are contiguous `int` values `0..V-1`. If data uses labels such as city names or UUIDs, map them to numeric IDs or use a corresponding `Map` structure.
+- Duplicate edges are allowed; BFS/DFS still marks each vertex on first discovery, never creating multiple parents for one vertex.
 
-## 11. Một nguồn hay nhiều truy vấn nguồn–đích?
+## 11. Single Source vs. Multiple Source–Target Queries?
 
-Có ba tình huống cần phân biệt.
+Three scenarios must be distinguished.
 
-### 11.1. Một nguồn cố định, nhiều đích
+### 11.1. One Fixed Source, Multiple Targets
 
-Nếu nhiều truy vấn hỏi đường từ **cùng s** tới các t khác nhau, chạy **một BFS(s)** rồi giữ `parent[]`, `depth[]`. Mỗi truy vấn chỉ cần lần cha để khôi phục đường, tốn thời gian tỷ lệ độ dài đường:
+If multiple queries ask for paths from the **same s** to various targets t, run **one BFS(s)** and keep `parent[]`, `depth[]`. Each query only walks parents to reconstruct the path, taking time proportional to path length:
 
 \[
 O(L),
 \]
 
-trong đó L là số đỉnh được xuất ra (có thể tới V). Đầu tư ban đầu cho BFS là **O(V+E)**; không cần chạy lại BFS cho từng đích khi graph và nguồn không đổi.
+where L is the number of output vertices (up to V). The upfront investment for BFS is **O(V+E)**; there is no need to rerun BFS per target when graph and source do not change.
 
-### 11.2. Nhiều nguồn khác nhau
+### 11.2. Multiple Different Sources
 
-Mảng cha sinh từ nguồn s không tự áp dụng cho một nguồn s' khác. Có thể:
+A parent array generated from source s does not automatically apply to a different source s'. You can:
 
-- Chạy lại BFS/DFS cho từng nguồn khi số nguồn ít.
-- Tiền tính từ nhiều nguồn nếu số truy vấn đủ lớn và chi phí bộ nhớ cho phép.
-- Với đồ thị có tính chất đặc biệt (cây vô hướng, DAG, nhiều truy vấn trên cây), dùng thuật toán/tiền xử lý chuyên biệt.
+- Rerun BFS/DFS for each source when the number of sources is small.
+- Precompute from multiple sources if query volume is large enough and memory permits.
+- On graphs with special structure (undirected trees, DAGs, heavy tree querying), use specialized algorithms/preprocessing.
 
-Không thể đơn giản sửa trường `source` của `SearchTree` cũ rồi mong `parent` tương ứng với nguồn mới.
+You cannot simply edit the `source` field of an old `SearchTree` and expect `parent` to correspond to the new source.
 
-### 11.3. Tìm từ một tập nhiều nguồn
+### 11.3. Finding Paths from a Set of Multiple Sources
 
-Nếu câu hỏi là **đường gần nhất tới bất kỳ nguồn nào** trong tập `S`, BFS **đa nguồn** có thể đưa tất cả nguồn vào queue từ đầu với `distance=0`, `parent=-1`. Mỗi đỉnh v được gắn với nguồn đã khám phá nó đầu tiên; nên lưu thêm `rootOf[v]` để biết đường được khôi phục bắt đầu ở nguồn nào.
+If the question asks for the **nearest path from any source** in set `S`, **multi-source** BFS can seed all sources into the queue initially with `distance=0`, `parent=-1`. Each vertex v is associated with the source that discovered it first; store `rootOf[v]` as well so you know which source the reconstructed path starts from.
 
-Trong đa nguồn, không nên giả định chỉ có một gốc cho tất cả các chuỗi parent. Nghiệm trả về là một đường bắt đầu từ **một nguồn của S**, thường là nguồn gần nhất theo số cạnh nếu mọi cạnh không trọng số.
+In multi-source BFS, do not assume a single root for all parent chains. Returned paths start from **one source in S**, typically a nearest source by edge count when edges are unweighted.
 
-## 12. Cây duyệt không đồng nghĩa cây khung tối ưu
+## 12. Traversal Trees Are Not Minimum Spanning Trees
 
-Một **cây duyệt** chỉ giữ các cạnh dùng để khám phá đỉnh. Có những cấu trúc cũng là cây nhưng tối ưu theo mục tiêu khác:
+A **traversal tree** keeps only the edges used to discover vertices. Other structures are also trees yet optimize different objectives:
 
-| Cấu trúc | Mục tiêu / bất biến |
+| Structure | Objective / Invariant |
 |---|---|
-| **Cây DFS** | Giữ quan hệ cha do đi sâu trước; đường từ gốc tới v có thật nhưng không ngắn nhất nói chung |
-| **Cây BFS** | Mọi đường từ nguồn đến đỉnh tới được có **ít cạnh nhất** trên graph không trọng số |
-| **Cây đường đi ngắn nhất có trọng số** | Mỗi đường gốc→v có **tổng trọng số nhỏ nhất** theo điều kiện của thuật toán (ví dụ Dijkstra) |
-| **Cây khung nhỏ nhất (MST)** | Trên đồ thị vô hướng có trọng số, giảm **tổng trọng số các cạnh của cả cây**, không nhằm làm từng đường từ gốc ngắn nhất |
-| **Rừng duyệt** | Tập các cây do duyệt toàn đồ thị; ở graph vô hướng, mỗi cây ứng với một thành phần liên thông |
+| **DFS tree** | Captures parent relation from depth-first descent; root-to-v paths are valid but not shortest in general |
+| **BFS tree** | Every path from source to a reachable vertex has **minimum edges** on unweighted graphs |
+| **Weighted shortest-path tree** | Each root→v path has **minimum total weight** under algorithm preconditions (e.g., Dijkstra) |
+| **Minimum Spanning Tree (MST)** | On weighted undirected graphs, minimizes **total edge weight of the entire tree**, not individual root-to-v path costs |
+| **Traversal forest** | Set of trees from full-graph traversal; in undirected graphs, each tree corresponds to a connected component |
 
-Không được thay thuật toán chỉ vì cả hai đầu ra đều là “một cây”. Ví dụ cây khung nhỏ nhất và cây đường ngắn nhất khác mục tiêu: **tổng trọng số cạnh của cây nhỏ** không bảo đảm đường gốc→v là ngắn nhất cho từng v.
+Do not swap algorithms just because both output "a tree." For example, MST and shortest-path tree have different objectives: **small total tree edge weight** does not guarantee each root→v path is shortest.
 
-Cây BFS trên đồ thị có hướng vẫn có cạnh đi ra theo chiều khám phá từ nguồn và tối ưu số cạnh tới các đỉnh có thể tới, nhưng nó **không** phải một cây khung vô hướng của toàn bộ đồ thị nếu có đỉnh không tới được.
+A BFS tree on a directed graph still has edges directed outward along discovery from the source and optimizes edge count to reachable vertices, yet it is **not** an undirected spanning tree of the entire graph if vertices are unreachable.
 
-## 13. Độ phức tạp thời gian và bộ nhớ
+## 13. Time and Space Complexity
 
-Giả sử danh sách kề được dùng với V đỉnh và E cạnh.
+Assume adjacency lists are used with V vertices and E edges.
 
-| Công đoạn | Thời gian | Bộ nhớ phụ |
+| Step | Time | Auxiliary Space |
 |---|---:|---:|
-| Xây adjacency list | **O(V+E)** | **O(V+E)** lưu đồ thị |
-| BFS từ một nguồn | **O(V+E)** cận trên | O(V) queue, parent, depth, order |
-| DFS đệ quy từ một nguồn | **O(V+E)** cận trên | O(V) parent, depth, order + call stack O(V) |
-| Duyệt rừng cho toàn graph vô hướng | **O(V+E)** | O(V) visited/componentId, queue, parent, kết quả |
-| Khôi phục đường đi tới một đích | **O(L)** | O(L) danh sách đường, với L≤V |
-| Nhiều đích, một nguồn BFS đã tính | O(L) mỗi truy vấn | O(L) output mỗi truy vấn |
+| Build adjacency list | **O(V+E)** | **O(V+E)** to store graph |
+| Single-source BFS | **O(V+E)** upper bound | O(V) queue, parent, depth, order |
+| Single-source recursive DFS | **O(V+E)** upper bound | O(V) parent, depth, order + O(V) call stack |
+| Full-graph undirected forest traversal | **O(V+E)** | O(V) visited/componentId, queue, parent, output |
+| Reconstruct path to one target | **O(L)** | O(L) path list, with L≤V |
+| Multiple targets, single precomputed BFS | O(L) per query | O(L) output per query |
 
-**Lý do:** mỗi đỉnh được khám phá tối đa một lần và được xử lý hàng xóm tối đa một lần; tổng kích thước mọi danh sách kề là E với graph có hướng và 2E với graph vô hướng, vẫn là O(E). Queue hoặc call stack chứa tối đa O(V) đỉnh; mỗi đỉnh có đúng một ô parent và depth.
+**Reason:** each vertex is discovered at most once and has its neighbors scanned at most once; total adjacency list size is E for directed graphs and 2E for undirected graphs, both O(E). The queue or call stack holds at most O(V) vertices; each vertex has one `parent` and one `depth` slot.
 
-Ở trường hợp chỉ những đỉnh thuộc tập R tới được từ nguồn được duyệt, công việc duyệt sau khi khởi tạo có thể mô tả là **O(|R| + số cạnh đi ra từ R)**. Tuy nhiên mã Java tạo mảng parent/depth kích thước V, nên tổng thời gian còn có **O(V)** cho khởi tạo, và cận O(V+E) luôn đúng.
+When only vertices in reachable set R are traversed, post-initialization work can be stated as **O(|R| + edges leaving R)**. However, the Java code allocates `parent/depth` arrays of size V, so total time includes **O(V)** initialization, and the O(V+E) bound always holds.
 
-**Truy vết:** nếu đường trả có k cạnh, cần ghi k+1 đỉnh và đảo danh sách, nên thời gian và bộ nhớ **O(k+1)**. Không thể xuất đầy đủ một đường dài mà tốn o(k) thời gian; độ dài đầu ra đã là một giới hạn dưới thực tế.
+**Reconstruction:** if a returned path has k edges, it writes k+1 vertices and reverses the list, taking **O(k+1)** time and space. You cannot output a full long path in o(k) time; output length is a practical lower bound.
 
-**Ma trận kề:** nếu dùng ma trận V×V, mỗi lần xét neighbor có thể quét V cột. Duyệt toàn đồ thị thường tốn **O(V²)**; vì vậy khi nói O(V+E), phải hiểu đó là phân tích với **danh sách kề**.
+**Adjacency matrix:** with a V×V matrix, each neighbor check may scan V columns. Full-graph traversal typically takes **O(V²)**; thus whenever stating O(V+E), assume **adjacency lists**.
 
-**Đệ quy Java:** độ sâu của cây DFS có thể tới V, gây `StackOverflowError` trong JVM. Cây BFS dùng queue rõ ràng, không có lời gọi đệ quy sâu; khi cần duyệt sâu bằng DFS, có thể triển khai stack frame tường minh.
+**Java recursion:** DFS tree depth can reach V, causing `StackOverflowError` in the JVM. BFS uses an explicit queue without deep recursion; when deep DFS traversal is needed, use an explicit frame stack.
 
-## 14. Những tình huống biên dễ nhầm
+## 14. Easily Confused Edge Cases
 
-| Tình huống | Xử lý đúng |
+| Case | Correct Handling |
 |---|---|
-| `source==target` | Trả **`[source]`**, đường 0 cạnh |
-| Target chưa thăm | Trả `[]`, không lần theo parent |
-| Đỉnh nguồn có parent=-1 | **Bình thường**; dùng depth=0 để phân biệt không tới được |
-| Đỉnh cô lập không phải nguồn | Không tới được; có thể là gốc cây riêng khi duyệt toàn graph |
-| Đồ thị có chu trình | BFS/DFS dùng visited nên chỉ khám phá mỗi đỉnh một lần; cây cha vẫn không có chu trình |
-| Đồ thị có nhiều đường đi cùng độ dài | BFS có thể chọn **một** đường ngắn nhất dựa vào thứ tự neighbor |
-| Có cạnh trực tiếp source→target nhưng DFS đi đường khác trước | DFS có thể trả đường dài hơn; không được gắn nhãn shortest |
-| Chỉ có cạnh u→v | Không mặc nhiên có đường từ v tới u |
-| Có nhiều cạnh song song u→v | Không sinh nhiều cha; parent chỉ đặt lần đầu |
-| Đồ thị vô hướng có self-loop | Visited ngăn self-loop thành cạnh cha mới của chính đỉnh |
-| Graph không đỉnh | Không có nguồn hợp lệ; `buildGraph(0,...)` có thể tạo danh sách kề rỗng |
-| Target vượt miền chỉ số | Báo lỗi chỉ số thay vì dựng đường giả |
-| Nhiều nguồn, cùng đích | Cần cây theo từng nguồn hoặc giải pháp đa nguồn thích hợp |
-| Parent do bên ngoài sửa hỏng | Phải kiểm tra vòng lặp/đích nguồn hoặc dùng API bất biến |
-| DFS quá sâu | Dùng stack tường minh nếu có nguy cơ tràn call stack Java |
+| `source==target` | Return **`[source]`**, 0-edge path |
+| Unvisited target | Return `[]`, do not trace `parent` |
+| Source has `parent=-1` | **Normal**; use `depth=0` to distinguish from unreachable |
+| Non-source isolated vertex | Unreachable; becomes its own tree root in full-graph traversal |
+| Graph with cycles | BFS/DFS uses `visited`, discovering each vertex once; parent tree stays acyclic |
+| Graph with multiple equal-length paths | BFS picks **one** shortest path based on neighbor order |
+| Direct edge `source→target` exists, DFS goes another way first | DFS may return a longer path; do not label it shortest |
+| Only edge `u→v` exists | Does not imply path from v to u |
+| Parallel edges `u→v` | Do not produce multiple parents; `parent` is set only on first discovery |
+| Undirected graph with self-loop | `visited` prevents self-loop from becoming a self-parent edge |
+| Zero-vertex graph | No valid source exists; `buildGraph(0,...)` creates an empty adjacency list |
+| Out-of-bounds target | Throw index error rather than building a bogus path |
+| Multiple sources, same target | Needs per-source trees or a proper multi-source solution |
+| Externally corrupted `parent` | Check loop bounds / source termination or use immutable API |
+| Very deep DFS | Use explicit stack if Java call stack overflow is a risk |
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Gán parent trước khi biết v mới được thăm**, làm thay cha của đỉnh đã khám phá.
-2. **Chỉ đọc parent=-1 để kết luận “không có đường”**, nhầm nguồn với đỉnh không tới được.
-3. **Không đánh dấu lúc enqueue/push**, khiến một đỉnh có thể được thêm nhiều lần và ghi cha nhiều lần.
-4. **Không dùng visited/depth**, dễ lặp vô hạn trên đồ thị có chu trình.
-5. **Quên đảo danh sách truy vết**, in đường `target→source` thay vì `source→target`.
-6. **Bỏ nguồn hoặc bỏ đích** trong đường xuất ra, làm số đỉnh không khớp số cạnh.
-7. **Cho rằng `depth` DFS là khoảng cách ít cạnh nhất**, sai với các cạnh tắt trong graph.
-8. **Dùng BFS không trọng số để tối ưu tổng trọng số bất kỳ**, sai khi cạnh khác chi phí.
-9. **Khôi phục đường từ nguồn khác cây đã lưu**, parent không còn mang ý nghĩa cho truy vấn đó.
-10. **Không kiểm tra target đã tới được** trước khi lần parent từ một giá trị mặc định.
-11. **Đặt parent[source]=source rồi viết vòng `while(parent[v]!=-1)`**, có thể lặp vô hạn nếu không có điều kiện dừng riêng.
-12. **Không lưu thứ tự neighbor nhưng yêu cầu stdout cố định**, khiến parent và đường khôi phục khác kỳ vọng.
-13. **Duyệt chỉ từ 0 rồi quên đỉnh cô lập** trong bài yêu cầu rừng/toàn đồ thị.
-14. **Dùng forest của đồ thị có hướng như SCC**, sai vì reachability một chiều không phải liên thông mạnh.
-15. **Xem cây duyệt chứa tất cả cạnh đồ thị**, nhầm cạnh khám phá với cạnh chéo/ngược.
-16. **Không xử lý đồ thị có hướng đúng chiều cạnh**, vô tình thêm cạnh ngược khi dữ liệu không cho phép.
-17. **Trộn khoảng cách trong BFS với độ sâu DFS** trong một mảng chung giữa hai lượt độc lập.
-18. **Giữ visited của lượt gọi trước** khi đổi nguồn, làm các đỉnh “đã thăm” không đúng trạng thái truy vấn mới.
-19. **Không phòng vệ các mảng parent/depth khi chia sẻ qua API**, người gọi có thể sửa làm hỏng invariant.
-20. **Giả định một cây khung tối thiểu cũng cho đường ngắn nhất từ nguồn**, nhầm hai mục tiêu khác nhau.
-21. **Không cân nhắc StackOverflowError của DFS đệ quy** khi đồ thị có đường cực sâu.
-22. **Báo O(V+E) cho ma trận kề mà không đếm chi phí quét hàng**, sai phân tích theo biểu diễn.
+1. **Assigning `parent` before checking whether v is newly visited**, overwriting parents of already-discovered vertices.
+2. **Reading only `parent=-1` to conclude "no path"**, confusing the source with unreachable vertices.
+3. **Not marking on enqueue/push**, letting a vertex be added multiple times and given multiple parents.
+4. **Omitting `visited/depth`**, risking infinite loops on cyclic graphs.
+5. **Forgetting to reverse the traced list**, printing `target→source` instead of `source→target`.
+6. **Dropping source or target** from the output path, mismatching vertex count with edge count.
+7. **Assuming DFS `depth` is minimum-edge distance**, failing when shortcut edges exist.
+8. **Using unweighted BFS to minimize arbitrary total weights**, failing when edge costs differ.
+9. **Reconstructing paths from a source different from the stored tree's source**, where parents no longer pertain to that query.
+10. **Not checking reachability of target** before walking parents from a default value.
+11. **Setting `parent[source]=source` and writing `while(parent[v]!=-1)`**, causing an infinite loop without a separate stop check.
+12. **Not preserving neighbor order while expecting deterministic stdout**, producing unexpected parents and paths.
+13. **Traversing only from 0 and missing isolated vertices** when a forest / full graph is required.
+14. **Treating a directed graph's forest as SCCs**, wrong because one-way reachability is not strong connectivity.
+15. **Thinking a traversal tree contains all graph edges**, confusing discovery edges with cross/back edges.
+16. **Not respecting directed edge orientation**, accidentally adding reverse edges when input forbids them.
+17. **Mixing BFS distances with DFS depths** in a shared array across two independent passes.
+18. **Keeping `visited` from a previous call** when changing sources, leaving vertices falsely marked "visited" for the new query.
+19. **Not defensively protecting `parent/depth` arrays exposed via an API**, allowing callers to break invariants.
+20. **Assuming a minimum spanning tree also gives shortest paths from the root**, conflating two distinct goals.
+21. **Ignoring `StackOverflowError` risk in recursive DFS** on graphs with extremely deep paths.
+22. **Reporting O(V+E) for an adjacency matrix without counting row scan cost**, wrong for that representation.
 
-## 16. Quy trình giải một bài cần xuất đường đi
+## 16. Workflow for Path-Output Problems
 
-1. **Chốt graph:** có hướng hay vô hướng, có trọng số hay không, số đỉnh có bao gồm đỉnh cô lập không?
-2. **Chốt mục tiêu:** chỉ cần **một đường hợp lệ**, hay cần **đường ít cạnh nhất**, hay **tổng trọng số tối ưu**?
-3. **Chọn thuật toán:** DFS/BFS cho reachability; BFS cho ít cạnh nhất không trọng số; thuật toán khác cho trọng số.
-4. **Khởi tạo mảng trạng thái:** `parent=-1`, `visited=false` hoặc `depth=-1`; đánh dấu nguồn.
-5. **Chỉ gán parent khi khám phá lần đầu:** với mỗi cạnh u→v, kiểm tra v trước khi đưa vào lịch xử lý.
-6. **Không đổi cha sau đó** trừ khi đang dùng thuật toán thư giãn khoảng cách có bất biến riêng.
-7. **Sau duyệt, kiểm tra target có tới được không.**
-8. **Truy vết target→source và đảo lại**; với target==source trả [source].
-9. **Kiểm tra tính hợp lệ:** mọi cặp liên tiếp của đường trả có cạnh đúng hướng trong graph.
-10. **Kiểm tra độ dài:** nếu là BFS, số cạnh trên đường trả bằng depth[target] và là tối thiểu theo lớp.
-11. **Nếu nhiều truy vấn cùng nguồn:** giữ cây tìm kiếm để trả nhiều đích; nếu đổi nguồn thì tính lại hoặc dùng tiền xử lý phù hợp.
-12. **Nếu yêu cầu toàn bộ graph:** duyệt rừng; lưu componentId/rootOf khi cần phân biệt các cây.
+1. **Confirm graph properties:** directed or undirected, weighted or unweighted, does vertex count include isolated vertices?
+2. **Confirm objective:** need **any valid path**, **minimum-edge path**, or **minimum total weight**?
+3. **Choose algorithm:** DFS/BFS for reachability; BFS for minimum edges unweighted; another algorithm for weights.
+4. **Initialize state arrays:** `parent=-1`, `visited=false` or `depth=-1`; mark source.
+5. **Assign `parent` only on first discovery:** for each edge `u→v`, check v before scheduling.
+6. **Do not change `parent` afterward** unless using a distance-relaxation algorithm with its own invariant.
+7. **After traversal, check whether `target` was reached.**
+8. **Trace `target→source` and reverse**; for `target==source` return `[source]`.
+9. **Verify validity:** every consecutive pair in the returned path is a properly directed edge in the graph.
+10. **Verify length:** for BFS, the path edge count equals `depth[target]` and is layer-minimal.
+11. **If multiple queries share a source:** reuse the search tree for all targets; if source changes, recompute or use suitable preprocessing.
+12. **If full graph is needed:** traverse a forest; store `componentId/rootOf` to distinguish trees.
 
-Một cách kiểm thử cơ bản là với mỗi đỉnh v đã thăm và v khác nguồn, xác nhận `parent[v]` là một đỉnh hợp lệ, có cạnh `parent[v]→v`, và `depth[v]=depth[parent[v]]+1`. Sau đó khôi phục từng đường và kiểm tra số cạnh bằng depth. Với BFS, so sánh thêm với một phép đo khoảng cách độc lập trên đồ thị nhỏ.
+A basic validation check is: for every visited non-source vertex v, verify `parent[v]` is a valid vertex, edge `parent[v]→v` exists, and `depth[v]=depth[parent[v]]+1`. Then reconstruct each path and confirm its edge count equals `depth`. For BFS, cross-check on small graphs against an independent distance solver.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Khác biệt BFS/DFS.** Trên đồ thị phần 2 có cạnh trực tiếp `0→4`. Vì sao DFS có thể trả `[0,1,2,3,4]`, trong khi BFS trả `[0,4]`?
+**Exercise 1 — BFS vs. DFS Difference.** In Section 2's graph there is a direct edge `0→4`. Why can DFS return `[0,1,2,3,4]`, while BFS returns `[0,4]`?
 
-*Đáp án:* DFS đi sâu theo neighbor 1 trước rồi mới xét cạnh trực tiếp, vì vậy khám phá 4 qua 3. BFS khám phá các neighbor của 0 ở lớp 1, gồm 4, nên tìm được đường ít cạnh nhất.
+*Answer:* DFS descends into neighbor 1 first before checking the direct edge, discovering 4 via 3. BFS explores 0's neighbors at layer 1, including 4, finding the minimum-edge path.
 
-**Bài 2 — Nguồn hay không tới được?** Cả `parent[0]` và `parent[7]` đều bằng -1 trong ví dụ. Làm sao phân biệt?
+**Exercise 2 — Source or Unreachable?** Both `parent[0]` and `parent[7]` equal -1 in the example. How do we tell them apart?
 
-*Đáp án:* `depth[0]=0` vì 0 là nguồn; `depth[7]=-1` vì 7 không tới được. Không được suy luận chỉ từ `parent=-1`.
+*Answer:* `depth[0]=0` because 0 is the source; `depth[7]=-1` because 7 is unreachable. Never infer reachability from `parent=-1` alone.
 
-**Bài 3 — Truy vết.** Nếu `parent[6]=5`, `parent[5]=1`, `parent[1]=0`, `parent[0]=-1`, đường từ 0 tới 6 là gì?
+**Exercise 3 — Path Tracing.** If `parent[6]=5`, `parent[5]=1`, `parent[1]=0`, `parent[0]=-1`, what is the path from 0 to 6?
 
-*Đáp án:* Lần ngược được `[6,5,1,0]`, đảo lại thành **`[0,1,5,6]`**.
+*Answer:* Backtracking gives `[6,5,1,0]`, reversed to **`[0,1,5,6]`**.
 
-**Bài 4 — Khởi tạo.** Khi đổi nguồn từ 0 sang 5, có thể giữ nguyên `parent[]` và `depth[]` của BFS từ 0 không?
+**Exercise 4 — Initialization.** When changing the source from 0 to 5, can we keep `parent[]` and `depth[]` from the BFS starting at 0?
 
-*Đáp án:* **Không**. Cây cha đã được tính theo nguồn 0. Muốn đường từ nguồn 5, phải chạy lại truy vấn hoặc có một cấu trúc/thuật toán khác đáp ứng nhiều nguồn.
+*Answer:* **No**. The parent tree was computed relative to source 0. To get paths from source 5, re-run the query or use a structure/algorithm supporting multiple sources.
 
-**Bài 5 — Cạnh chéo.** Nếu BFS đã có `parent[4]=0`, rồi gặp cạnh `3→4`, có đổi `parent[4]=3` không?
+**Exercise 5 — Cross Edge.** If BFS already set `parent[4]=0`, then encounters edge `3→4`, should it update `parent[4]=3`?
 
-*Đáp án:* **Không**. Đỉnh 4 đã khám phá; parent chỉ gán lúc khám phá lần đầu. Đổi cha sẽ phá bất biến cây BFS và có thể làm đường dài hơn.
+*Answer:* **No**. Vertex 4 is already discovered; `parent` is assigned only on first discovery. Changing it breaks the BFS tree invariant and can make the path longer.
 
-**Bài 6 — Thành phần vô hướng.** Với các cạnh `0—2`, `2—3`, `1—4`, `4—5` và đỉnh 6 cô lập, rừng duyệt có mấy cây nếu duyệt mọi đỉnh?
+**Exercise 6 — Undirected Components.** Given edges `0—2`, `2—3`, `1—4`, `4—5` and isolated vertex 6, how many trees are in the traversal forest if traversing all vertices?
 
-*Đáp án:* **3** cây ứng với các thành phần `{0,2,3}`, `{1,4,5}`, `{6}`. Với thứ tự khởi động tăng dần, gốc là 0, 1, 6.
+*Answer:* **3** trees corresponding to components `{0,2,3}`, `{1,4,5}`, `{6}`. With ascending start order, the roots are 0, 1, 6.
 
-**Bài 7 — Đồ thị có hướng.** Với cạnh `0→1` duy nhất, DFS từ 0 thăm cả hai đỉnh. Hai đỉnh có chắc cùng SCC không?
+**Exercise 7 — Directed Graph.** With a single edge `0→1`, DFS from 0 visits both vertices. Are they guaranteed to be in the same SCC?
 
-*Đáp án:* **Không**; không có đường có hướng từ 1 tới 0. Rừng DFS không phải thuật toán SCC.
+*Answer:* **No**; there is no directed path from 1 to 0. A DFS forest is not an SCC algorithm.
 
-**Bài 8 — Chu trình gốc.** Đồ thị có chu trình `0→1→2→0` nhưng parent của BFS từ 0 là `parent[1]=0`, `parent[2]=1`. Có chu trình trong cây cha không?
+**Exercise 8 — Original Cycle.** A graph has cycle `0→1→2→0`, yet BFS parents from 0 are `parent[1]=0`, `parent[2]=1`. Is there a cycle in the parent tree?
 
-*Đáp án:* **Không**. Cạnh `2→0` không trở thành cạnh cha vì 0 đã thăm; chuỗi cha vẫn kết thúc ở nguồn.
+*Answer:* **No**. Edge `2→0` does not become a parent edge because 0 is already visited; the parent chain still ends at the source.
 
-**Bài 9 — Tính đúng.** Vì sao mỗi cạnh cha `parent[v]→v` chắc chắn tồn tại thật trong graph?
+**Exercise 9 — Correctness.** Why is every parent edge `parent[v]→v` guaranteed to actually exist in the graph?
 
-*Đáp án:* Vì parent[v] chỉ được gán từ u khi thuật toán đang xét **cạnh thật u→v** ở thời điểm khám phá v.
+*Answer:* Because `parent[v]` is assigned from u only while the algorithm is inspecting the **actual edge `u→v`** at the moment v is discovered.
 
-**Bài 10 — Độ phức tạp.** Nếu cần một đường đi từ cùng nguồn tới 100 đích, nên chạy BFS 100 lần không?
+**Exercise 10 — Complexity.** If paths from the same source to 100 targets are needed, should BFS be run 100 times?
 
-*Đáp án:* **Không cần** khi graph và nguồn giữ nguyên. Chạy BFS một lần O(V+E) để có parent, depth; mỗi đích truy vết trong O(độ dài đường xuất ra).
+*Answer:* **No**, when graph and source stay fixed. Run BFS once in O(V+E) to get `parent` and `depth`; each target takes O(output path length) to reconstruct.
 
-**Tổng kết:** **Cây duyệt** gồm những cạnh phát hiện một đỉnh **lần đầu**, mỗi đỉnh tới được khác nguồn có một **parent** và mọi chuỗi parent đều quay về gốc. **Khôi phục đường đi** bằng cách đi ngược parent từ đích rồi đảo danh sách; phải kiểm tra **reachability** và phân biệt nguồn với đỉnh chưa tới được. **BFS** cho đường ít cạnh nhất trên đồ thị không trọng số, còn **DFS** cho một đường hợp lệ không nhất thiết ngắn nhất. Duyệt từ nhiều gốc tạo **rừng duyệt**; ở đồ thị vô hướng nó mô tả các thành phần liên thông, còn ở đồ thị có hướng không tự thay thế thuật toán SCC.
+**Summary:** A **traversal tree** consists of edges that **first** discover each vertex; every reachable non-source vertex has one **parent**, and every parent chain leads back to the root. **Path reconstruction** walks parents backward from the target and reverses the sequence; you must verify **reachability** and distinguish the source from unreachable vertices. **BFS** yields minimum-edge paths on unweighted graphs, whereas **DFS** yields a valid path not necessarily shortest. Traversing from multiple roots produces a **traversal forest**; in undirected graphs it captures connected components, whereas in directed graphs it does not replace SCC algorithms.

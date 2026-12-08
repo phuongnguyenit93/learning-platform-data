@@ -1,22 +1,22 @@
-# Đánh giá chi phí bảo trì khi các họ sản phẩm phát triển không đồng đều
+# Evaluating Maintenance Costs When Product Families Evolve Unevenly
 
-**Abstract Factory** giúp mã khách hàng tạo và sử dụng **một họ sản phẩm tương thích** thông qua các interface chung. Lợi ích rõ nhất xuất hiện khi những biến thể khác nhau cùng cần một tập loại sản phẩm tương đối ổn định: muốn bổ sung họ mới, ta tạo một `ConcreteFactory` mới và các implementation tương ứng.
+**Abstract Factory** helps client code create and use **a compatible product family** through shared interfaces. The clearest benefit appears when different variants all require a relatively stable set of product types: to add a new family, you create a new `ConcreteFactory` and its corresponding implementations.
 
-Tuy nhiên, trong dự án thực tế, các **họ sản phẩm không nhất thiết phát triển cùng tốc độ hoặc cùng nhu cầu**. Một giao diện Windows có thể cần biểu tượng ở khay hệ thống, trong khi giao diện Web không có khái niệm đó. Một nhà cung cấp thanh toán có tính năng hoàn tiền từng phần, nhà cung cấp khác chỉ hoàn toàn bộ. Nếu liên tục mở rộng cùng một `AbstractFactory` để chứa mọi khả năng riêng của từng họ, chi phí bảo trì có thể vượt quá lợi ích ban đầu.
+However, in real-world projects, **product families do not necessarily evolve at the same pace or with the same requirements**. A Windows UI may need a system tray icon, whereas a Web UI has no such concept. One payment provider supports partial refunds, while another supports only full refunds. If you continually expand the same `AbstractFactory` to accommodate every capability specific to individual families, maintenance costs can outweigh the initial benefits.
 
-Bài học thuộc chương **Chi phí và đánh đổi** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`, trong lộ trình **Học về abstract factory trong design pattern**. Trọng tâm là **đánh giá chi phí bảo trì khi các họ sản phẩm tiến hóa không đồng đều**, từ thay đổi source code, kiểm thử, phối hợp phát hành đến các phương án chia tách hợp đồng. Mục tiêu là quyết định dựa trên tính chất thay đổi thật sự, thay vì mặc định phải mở rộng một interface chung.
+This lesson belongs to the **Costs and Trade-offs** chapter of the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module, in the **Learning Abstract Factory in Design Patterns** track. The focus is on **evaluating maintenance costs when product families evolve unevenly**, ranging from source code changes, testing, and release coordination to approaches for splitting contracts. The goal is to make decisions based on actual change characteristics rather than defaulting to expanding a single shared interface.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc **thêm họ sản phẩm** với việc **thêm loại sản phẩm** và **thêm khả năng chỉ một số họ hỗ trợ**.
-- Nhận diện chi phí phát sinh khi một thay đổi cục bộ buộc tất cả `ConcreteFactory` phải cập nhật.
-- Ước lượng phạm vi sửa mã, số lượng kiểm thử và chi phí phối hợp khi các họ có nhịp phát triển khác nhau.
-- Đề xuất cách giữ hợp đồng chung ổn định, tách khả năng tùy chọn hoặc tổ chức factory theo từng nhóm khả năng.
-- Giải thích đánh đổi của mỗi phương án bằng ví dụ Java, không chỉ bằng khẩu hiệu thiết kế.
+- Distinguish **adding a product family** from **adding a product type** and **adding a capability supported by only some families**.
+- Recognize the costs incurred when a localized change forces all `ConcreteFactory` implementations to update.
+- Estimate code-modification scope, test counts, and coordination overhead when families evolve at different paces.
+- Propose ways to keep shared contracts stable, separate optional capabilities, or organize factories by capability groups.
+- Explain the trade-offs of each option using Java examples, not merely design slogans.
 
-## 1. Hai trục phát triển của Abstract Factory
+## 1. Two evolution axes of Abstract Factory
 
-Xét một hệ thống giao diện có ba biến thể: **Windows**, **Web** và **thiết bị nhúng**. Ban đầu, cả ba đều cần hai loại sản phẩm chung:
+Consider a UI system with three variants: **Windows**, **Web**, and **embedded devices**. Initially, all three require two shared product types:
 
 ~~~java
 interface GUIFactory {
@@ -25,59 +25,59 @@ interface GUIFactory {
 }
 ~~~
 
-Mỗi factory tạo các sản phẩm thích hợp với môi trường tương ứng:
+Each factory creates products suited to its corresponding environment:
 
-| Họ sản phẩm | `Button` | `Checkbox` |
+| Product family | `Button` | `Checkbox` |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | Web | `WebButton` | `WebCheckbox` |
 | Embedded | `EmbeddedButton` | `EmbeddedCheckbox` |
 
-Ở giai đoạn này, `GUIFactory` là một hợp đồng **tương đối đồng nhất**: mọi họ đều đáp ứng hai loại sản phẩm mà mã khách hàng thực sự cần.
+At this stage, `GUIFactory` is a **relatively uniform** contract: every family provides the two product types that client code actually needs.
 
-Sau vài đợt phát triển, yêu cầu bắt đầu khác nhau:
+After several development cycles, requirements start to diverge:
 
-| Loại sản phẩm/khả năng | Windows | Web | Embedded |
+| Product type / capability | Windows | Web | Embedded |
 | --- | --- | --- | --- |
-| Nút bấm | Có | Có | Có |
-| Ô chọn | Có | Có | Có |
-| Biểu tượng khay hệ thống của OS | Có | Không có khái niệm tương đương | Không có khái niệm tương đương |
-| Tích hợp thông báo của trình duyệt | Không | Có | Không |
-| Phản hồi nút bấm phần cứng | Không | Không | Có |
+| Button | Yes | Yes | Yes |
+| Checkbox | Yes | Yes | Yes |
+| OS system tray icon | Yes | No equivalent concept | No equivalent concept |
+| Browser notification integration | No | Yes | No |
+| Hardware button feedback | No | No | Yes |
 
-Ma trận này cho thấy sự khác biệt giữa:
+This matrix highlights the distinction between:
 
-1. **Loại sản phẩm chung**: mọi họ đều có `Button` và `Checkbox`; một `GUIFactory` chung có ý nghĩa.
-2. **Khả năng riêng của từng họ**: tray icon, browser notification hoặc hardware feedback không nhất thiết là những sản phẩm mà **mọi** factory phải tạo.
+1. **Shared product types**: every family has `Button` and `Checkbox`; a shared `GUIFactory` makes sense.
+2. **Family-specific capabilities**: tray icons, browser notifications, or hardware feedback are not necessarily products that **every** factory must create.
 
-Lưu ý: từ **“họ sản phẩm”** nói đến *biến thể* như Windows/Web/Embedded; từ **“loại sản phẩm”** nói đến *vai trò trừu tượng* như `Button` hoặc `Checkbox`. Nhầm hai trục này dễ dẫn đến kết luận sai về khả năng mở rộng của Abstract Factory.
+Note: the term **"product family"** refers to *variants* such as Windows/Web/Embedded; the term **"product type"** refers to *abstract roles* such as `Button` or `Checkbox`. Confusing these two axes easily leads to wrong conclusions about the extensibility of Abstract Factory.
 
-### Vì sao gọi là phát triển không đồng đều?
+### Why is it called uneven evolution?
 
-Sự không đồng đều có thể xuất hiện theo nhiều cách:
+Unevenness can emerge in several ways:
 
-- **Khác tính năng:** chỉ một số họ có sản phẩm hoặc năng lực mới.
-- **Khác nhịp phát hành:** Windows đã hỗ trợ API mới, nhưng bản Embedded phải duy trì giao thức cũ nhiều tháng.
-- **Khác mức độ sử dụng:** ứng dụng Web thay đổi giao diện thường xuyên, trong khi bản Embedded được cập nhật rất ít.
-- **Khác giới hạn môi trường:** khả năng có ý nghĩa trên nền tảng này nhưng không tồn tại trên nền tảng khác.
-- **Khác yêu cầu tương thích:** một họ có thể thay đổi constructor hoặc SDK nền tảng mà các họ còn lại không đổi.
+- **Feature differences:** only some families gain new products or capabilities.
+- **Release-cadence differences:** Windows already supports a new API, while Embedded must maintain an older protocol for months.
+- **Usage-frequency differences:** the Web application changes UI frequently, whereas Embedded is updated rarely.
+- **Environmental constraints:** a capability makes sense on one platform but does not exist on another.
+- **Compatibility requirements:** one family may change its constructors or platform SDK while other families remain unchanged.
 
-Không phải mọi khác biệt đều cần sửa Abstract Factory. Nếu Windows chỉ thay cách vẽ `WindowsButton` nhưng vẫn tuân theo `Button`, `GUIFactory` có thể hoàn toàn ổn định. Chi phí lớn xuất hiện khi **sự khác biệt bị đẩy lên hợp đồng chung**.
+Not every difference requires modifying Abstract Factory. If Windows only changes how `WindowsButton` is drawn while still adhering to `Button`, `GUIFactory` can remain completely stable. Major costs arise when **differences are pushed up into the shared contract**.
 
-## 2. Chi phí lan truyền khi thêm phương thức vào interface chung
+## 2. Propagation cost when adding a method to the shared interface
 
-Giả sử nhóm Windows cần thêm biểu tượng khay hệ thống. Một cách viết vội vàng là bổ sung:
+Suppose the Windows team needs to add a system tray icon. A hasty approach is to add:
 
 ~~~java
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
 
-    TrayIcon createTrayIcon(); // Chỉ Windows thực sự cần
+    TrayIcon createTrayIcon(); // Only Windows actually needs this
 }
 ~~~
 
-Ngay lập tức phát sinh câu hỏi: `WebFactory` và `EmbeddedFactory` sẽ hiện thực `createTrayIcon()` như thế nào?
+Immediately a question arises: how will `WebFactory` and `EmbeddedFactory` implement `createTrayIcon()`?
 
 ~~~java
 final class WebFactory implements GUIFactory {
@@ -99,63 +99,63 @@ final class WebFactory implements GUIFactory {
 }
 ~~~
 
-*Đoạn trên là ví dụ phản diện:* `TrayIcon` và các sản phẩm Web được giả định đã khai báo; nó minh họa việc thêm một phương thức **không thuộc hợp đồng chung thật sự**. Lớp vẫn có thể biên dịch, nhưng lời gọi `createTrayIcon()` có thể thất bại lúc chạy. Nếu Java client chỉ nhìn kiểu `GUIFactory`, client không biết mọi factory có hỗ trợ phương thức này hay không.
+*The snippet above is an anti-pattern example:* `TrayIcon` and the Web products are assumed to be declared; it illustrates adding a method that **does not belong to a genuinely shared contract**. The class still compiles, yet calling `createTrayIcon()` can fail at runtime. If a Java client only sees the `GUIFactory` type, it cannot tell whether every factory supports this method.
 
-Hai phương án chữa cháy thường thấy cũng có vấn đề:
+Two common workarounds also carry problems:
 
-- Trả về `null`: mọi caller phải nhớ kiểm tra, dễ gặp `NullPointerException` và làm yếu hợp đồng trả về.
-- Trả một `NoOpTrayIcon`: có thể che giấu một tính năng thực sự không được hỗ trợ, khiến người dùng nghĩ biểu tượng đã hiển thị. Null Object chỉ hợp lý nếu hành vi “không làm gì” **được xác định là một kết quả hợp lệ** của nghiệp vụ.
+- Returning `null`: every caller must remember to check, inviting `NullPointerException` and weakening the return contract.
+- Returning a `NoOpTrayIcon`: can silently mask an actually unsupported feature, leading users to believe the icon was displayed. Null Object is only reasonable if "doing nothing" is **defined as a valid business outcome**.
 
-Nếu thêm một phương thức abstract vào Java interface, các lớp triển khai phải được cập nhật để **biên dịch lại từ source**. Với các module đã biên dịch riêng, sự khác biệt phiên bản có thể bộc lộ khi runtime gọi phương thức mới trên implementation cũ; thay đổi API vì vậy còn kéo theo quản lý tương thích và phát hành.
+If an abstract method is added to a Java interface, implementing classes must be updated to **recompile from source**. For separately compiled modules, version mismatches may surface at runtime when calling the new method on an older implementation; API changes therefore also bring compatibility and release management overhead.
 
-**Chi phí thật sự** không nằm ở ba dòng khai báo mới, mà ở các lớp, test, tài liệu, dependency và người bảo trì bị kéo vào thay đổi không thuộc nhu cầu của họ.
+**The real cost** does not lie in three lines of new declaration, but in the classes, tests, documentation, dependencies, and maintainers pulled into a change that is irrelevant to their needs.
 
-## 3. Nhận diện những nhóm chi phí bảo trì
+## 3. Identifying maintenance cost categories
 
-Khi đánh giá một thay đổi của `AbstractFactory`, không nên chỉ đếm số dòng code mới. Có ít nhất sáu nhóm chi phí cần xem xét:
+When evaluating a change to `AbstractFactory`, you should not just count new lines of code. There are at least six cost categories to consider:
 
-| Nhóm chi phí | Câu hỏi đánh giá | Dấu hiệu dễ quan sát |
+| Cost category | Evaluation question | Observable signs |
 | --- | --- | --- |
-| **Thay đổi source** | Bao nhiêu factory/client/interface phải sửa? | Một tính năng của Windows làm thay đổi cả Web và Embedded |
-| **Tương thích API** | Có thay đổi chữ ký mà plugin hoặc module cũ đang implement không? | Build bị hỏng, adapter cũ không triển khai phương thức mới |
-| **Kiểm thử hồi quy** | Những họ nào phải chạy thêm test hoặc mock mới? | Test double của mọi họ phải thêm method dù không dùng |
-| **Điều kiện đặc biệt** | Có bao nhiêu nhánh “không hỗ trợ”? | `null`, `UnsupportedOperationException`, `instanceof`, cờ tính năng |
-| **Phối hợp phát hành** | Bao nhiêu nhóm/nhà cung cấp cần cập nhật đồng thời? | Một nhóm trì hoãn release vì nhóm khác chưa sửa factory |
-| **Độ khó nhận thức** | Người sửa một họ có phải hiểu các họ không liên quan? | Interface lớn, nhiều phương thức chỉ một nền tảng sử dụng |
+| **Source changes** | How many factories/clients/interfaces must be edited? | A Windows feature forces changes in Web and Embedded |
+| **API compatibility** | Does it change signatures implemented by older plugins or modules? | Broken builds, older adapters failing to implement the new method |
+| **Regression testing** | Which families must run extra tests or update mocks? | Test doubles for every family must add an unused method |
+| **Special-case branches** | How many "unsupported" branches exist? | `null`, `UnsupportedOperationException`, `instanceof`, feature flags |
+| **Release coordination** | How many teams/providers must update simultaneously? | One team delays a release because another has not updated its factory |
+| **Cognitive difficulty** | Must someone editing one family understand unrelated families? | Bloated interfaces, many methods used by only one platform |
 
-Một factory lớn không nhất thiết sai: nếu mọi biến thể đều phải cung cấp tất cả sản phẩm và có quy tắc tương thích chặt chẽ, hợp đồng chung vẫn tạo nhiều giá trị. **Vấn đề là mức độ đồng nhất thực tế**, không phải số phương thức tuyệt đối.
+A large factory is not necessarily wrong: if every variant must supply all products and has strict compatibility rules, a shared contract still provides significant value. **The issue is the actual degree of uniformity**, not the absolute method count.
 
-### Chi phí thay đổi lan theo kiểu nào?
+### How do change costs propagate?
 
 ~~~mermaid
 flowchart TD
-    A["Windows cần TrayIcon"] --> B{"Thêm vào GUIFactory chung?"}
-    B -->|Có| C["Đổi interface chung"]
-    C --> D["Sửa WebFactory / EmbeddedFactory"]
-    C --> E["Sửa test doubles / adapters"]
-    D --> F["Thêm null, no-op hoặc throw?"]
-    E --> G["Kiểm thử và phát hành phối hợp"]
-    B -->|Không, tách capability| H["Định nghĩa TrayIconFactory riêng"]
-    H --> I["Windows cung cấp capability"]
-    I --> J["Cập nhật nơi dùng tray"]
+    A["Windows needs TrayIcon"] --> B{"Add to shared GUIFactory?"}
+    B -->|Yes| C["Change shared interface"]
+    C --> D["Edit WebFactory / EmbeddedFactory"]
+    C --> E["Edit test doubles / adapters"]
+    D --> F["Add null, no-op, or throw?"]
+    E --> G["Coordinated testing and release"]
+    B -->|No, split capability| H["Define separate TrayIconFactory"]
+    H --> I["Windows provides capability"]
+    I --> J["Update tray usage sites"]
 ~~~
 
-Sơ đồ chỉ mô tả các **khả năng xảy ra**, không khẳng định phương án tách capability luôn rẻ hơn. Nó cũng có chi phí: thêm abstraction, thêm cấu hình và phải định nghĩa nơi sử dụng khả năng tùy chọn.
+The diagram only illustrates **possible outcomes**; it does not claim splitting capabilities is always cheaper. It also has costs: additional abstractions, additional configuration, and defining where optional capabilities are consumed.
 
-## 4. Ước lượng chi phí thay đổi thay vì tranh luận cảm tính
+## 4. Estimating change costs instead of debating by gut feel
 
-Có thể dùng một bảng kiểm kê theo **thay đổi cụ thể**. Giả sử hệ thống có ba factory Windows/Web/Embedded; chỉ Windows yêu cầu sản phẩm TrayIcon.
+You can use an inventory table based on a **concrete change**. Suppose the system has three factories—Windows, Web, and Embedded—and only Windows requires the TrayIcon product.
 
-| Hoạt động | Mở rộng `GUIFactory` chung | Tách `TrayIconFactory` riêng |
+| Activity | Extending shared `GUIFactory` | Splitting separate `TrayIconFactory` |
 | --- | --- | --- |
-| Interface mới hoặc sửa interface cũ | Sửa `GUIFactory` | Thêm interface khả năng nhỏ |
-| Factory cần triển khai phương thức mới | Cả 3 factory | Factory liên quan đến Windows |
-| Test double/adapter của interface chung | Có thể phải sửa tất cả | Thường giữ nguyên test double của `GUIFactory` |
-| Client dùng chức năng tray | Phải kiểm tra có hỗ trợ hay không | Chỉ nhận `TrayIconFactory` ở luồng desktop |
-| Rủi ro thay đổi API chung | Cao hơn | Thấp hơn đối với `GUIFactory` |
-| Chi phí bổ sung abstraction | Thấp lúc đầu | Thêm một interface và đường cấp dependency |
+| New interface or modifying existing one | Modify `GUIFactory` | Add a small capability interface |
+| Factories needing to implement the new method | All 3 factories | Factories related to Windows |
+| Test doubles/adapters for the shared interface | May have to update all | Usually leaves `GUIFactory` test doubles untouched |
+| Client using tray functionality | Must check whether supported | Accepts `TrayIconFactory` only in desktop flow |
+| Risk of changing shared API | Higher | Lower for `GUIFactory` |
+| Cost of extra abstraction | Low initially | Adds one interface and dependency wiring path |
 
-Một mô hình ước lượng **đơn giản**, dùng để suy nghĩ chứ không phải công thức chuẩn:
+A **simple estimation model**, meant for reasoning rather than as a rigid formula:
 
 \[
 C_{\text{change}}
@@ -163,33 +163,33 @@ C_{\text{change}}
 + C_{\text{tests}} + C_{\text{integration}} + C_{\text{coordination}}
 \]
 
-Trong đó:
+Where:
 
-- \(N\) là số factory **thực sự bị ảnh hưởng**, không mặc định bằng số họ trong hệ thống.
-- \(C_{\text{factory},i}\) gồm sửa implementation, kiểm tra hành vi và xử lý tương thích của factory thứ \(i\).
-- \(C_{\text{tests}}\) gồm test hợp đồng, test theo biến thể và cập nhật test doubles.
-- \(C_{\text{integration}}\) gồm dây nối dependency, cấu hình, thử nghiệm tương thích và triển khai.
-- \(C_{\text{coordination}}\) gồm việc thống nhất thay đổi giữa các nhóm và lịch phát hành.
+- \(N\) is the number of factories **actually affected**, not automatically the total number of families in the system.
+- \(C_{\text{factory},i}\) includes updating the implementation, checking behavior, and handling compatibility for the \(i\)-th factory.
+- \(C_{\text{tests}}\) includes contract tests, per-variant tests, and updating test doubles.
+- \(C_{\text{integration}}\) includes dependency wiring, configuration, compatibility checks, and deployment.
+- \(C_{\text{coordination}}\) includes aligning changes across teams and release schedules.
 
-**Ví dụ số hoàn toàn giả định** để minh họa cách tính công sức:
+**Purely hypothetical numbers** to illustrate how effort is summed:
 
-| Khoản việc | Mở rộng interface chung | Tách khả năng riêng |
+| Work item | Extending shared interface | Splitting separate capability |
 | --- | ---: | ---: |
-| Thiết kế, sửa hợp đồng | 1 giờ | 2 giờ |
-| Viết implementation Windows | 3 giờ | 3 giờ |
-| Sửa Web và Embedded | 2 giờ | 0 giờ |
-| Điều chỉnh tests/doubles | 3 giờ | 1 giờ |
-| Kết nối client và kiểm tra tích hợp | 2 giờ | 3 giờ |
-| Phối hợp phát hành | 2 giờ | 1 giờ |
-| **Tổng ước lượng minh họa** | **13 giờ** | **10 giờ** |
+| Design, contract updates | 1 hour | 2 hours |
+| Windows implementation | 3 hours | 3 hours |
+| Updating Web and Embedded | 2 hours | 0 hours |
+| Adjusting tests/doubles | 3 hours | 1 hour |
+| Wiring client and integration checks | 2 hours | 3 hours |
+| Release coordination | 2 hours | 1 hour |
+| **Illustrative total estimate** | **13 hours** | **10 hours** |
 
-Các số **chỉ là giả định**, không phải dữ liệu thực nghiệm. Với một ứng dụng nhỏ, chi phí thêm interface có thể khiến phương án tách capability đắt hơn. Nhưng nếu có **nhiều họ** và thay đổi chỉ diễn ra ở một vài họ, phần chi phí sửa các implementation không liên quan có thể tăng liên tục theo thời gian.
+These numbers are **purely illustrative**, not empirical data. In a small application, the cost of adding an interface might make splitting capabilities more expensive. However, if there are **many families** and changes happen in only a few of them, the cost of editing unrelated implementations can accumulate steadily over time.
 
-Để đánh giá đúng trong dự án, hãy thay các con số trên bằng thông tin từ các lần thay đổi gần đây: số file phải sửa, số test thất bại, thời gian sửa build, thời gian review, số nhóm bị phụ thuộc và số lỗi hồi quy. Đừng suy ra “ít dòng code hơn” là “ít chi phí bảo trì hơn” khi chưa tính vòng đời của hợp đồng.
+To evaluate accurately in a real project, replace the numbers above with data from recent changes: files edited, failing tests, build-fix time, review time, dependent teams, and regression bugs. Do not infer "fewer lines of code" means "lower maintenance cost" without accounting for the contract's lifecycle.
 
-## 5. Giữ phần chung nhỏ, tách khả năng chỉ một số họ hỗ trợ
+## 5. Keep the shared core small; split capabilities supported by only some families
 
-Với ví dụ GUI, giải pháp thường phù hợp là giữ `GUIFactory` cho những sản phẩm **mọi họ thực sự cung cấp**, và tách phần riêng thành một abstraction khác.
+For the GUI example, an often suitable solution is keeping `GUIFactory` for products that **every family actually provides**, and splitting the specific part into another abstraction.
 
 ~~~java
 interface GUIFactory {
@@ -202,7 +202,7 @@ interface TrayIconFactory {
 }
 ~~~
 
-`WindowsFactory` có thể implement cả hai interface:
+`WindowsFactory` can implement both interfaces:
 
 ~~~java
 final class WindowsFactory implements GUIFactory, TrayIconFactory {
@@ -223,7 +223,7 @@ final class WindowsFactory implements GUIFactory, TrayIconFactory {
 }
 ~~~
 
-Trong khi đó, `WebFactory` chỉ implement `GUIFactory`:
+Meanwhile, `WebFactory` implements only `GUIFactory`:
 
 ~~~java
 final class WebFactory implements GUIFactory {
@@ -239,18 +239,18 @@ final class WebFactory implements GUIFactory {
 }
 ~~~
 
-Kết quả:
+Result:
 
-- Luồng chung dùng `GUIFactory`, không bị ảnh hưởng bởi nhu cầu tray của Windows.
-- Luồng riêng cho desktop nhận `TrayIconFactory`, có thể yêu cầu khả năng đó ngay trong chữ ký constructor.
-- Web không phải cung cấp một `createTrayIcon()` giả hoặc ném ngoại lệ.
-- Khi một họ desktop khác hỗ trợ tray, nó có thể implement `TrayIconFactory` mà không sửa `GUIFactory`.
+- The common flow uses `GUIFactory`, unaffected by Windows's tray needs.
+- The desktop-specific flow takes `TrayIconFactory`, requiring that capability right in its constructor signature.
+- Web does not have to supply a dummy `createTrayIcon()` or throw an exception.
+- When another desktop family supports tray icons, it can implement `TrayIconFactory` without modifying `GUIFactory`.
 
-Đây là cách áp dụng **Interface Segregation Principle**: client chỉ phụ thuộc các phương thức nó cần. Tuy nhiên, **tách hợp đồng không miễn phí**: cần thêm type, wiring và xác định nơi nào có thể yêu cầu capability. Nếu có hàng chục interface một phương thức mà không có nhu cầu tách độc lập, kiến trúc có thể khó hiểu hơn.
+This applies the **Interface Segregation Principle**: clients depend only on the methods they need. However, **splitting contracts is not free**: it requires additional types, wiring, and deciding where capabilities may be requested. Having dozens of single-method interfaces without an independent splitting need can make the architecture harder to understand.
 
-## 6. Ví dụ Java tự chứa: phần dùng chung và phần chỉ dành cho Windows
+## 6. Self-contained Java example: shared core and Windows-only part
 
-Ví dụ dưới đây mô phỏng `Button`, `Checkbox` và `TrayIcon` bằng chuỗi để tập trung vào **ranh giới dependency**. Toàn bộ mã có thể đặt trong một file `Demo.java` và biên dịch bằng Java 8 trở lên. Chỉ lớp `Demo` là `public`; các kiểu còn lại ở mức package-private.
+The example below simulates `Button`, `Checkbox`, and `TrayIcon` with strings to focus on **dependency boundaries**. All code can be placed in a single `Demo.java` file and compiled with Java 8 or newer. Only the `Demo` class is `public`; the remaining types are package-private.
 
 ~~~java
 interface Button {
@@ -265,13 +265,13 @@ interface TrayIcon {
     String description();
 }
 
-// Hợp đồng chung cho mọi họ GUI trong ứng dụng.
+// Shared contract for all GUI families in the application.
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Hợp đồng riêng khi một nền tảng có khay hệ thống.
+// Separate contract when a platform has a system tray.
 interface TrayIconFactory {
     TrayIcon createTrayIcon();
 }
@@ -340,7 +340,7 @@ final class WebFactory implements GUIFactory {
     }
 }
 
-// Client chung chỉ biết các sản phẩm mà mọi họ hỗ trợ.
+// Common client knows only the products supported by all families.
 final class Screen {
     private final GUIFactory factory;
 
@@ -354,7 +354,7 @@ final class Screen {
     }
 }
 
-// Client chuyên biệt chỉ hoạt động khi có tray capability.
+// Specialized client operates only when tray capability is available.
 final class DesktopTrayService {
     private final TrayIconFactory trayFactory;
 
@@ -395,7 +395,7 @@ public final class Demo {
 }
 ~~~
 
-Với `Platform.WINDOWS`, đầu ra mô phỏng:
+With `Platform.WINDOWS`, simulated output:
 
 ~~~text
 Windows button
@@ -403,28 +403,28 @@ Windows checkbox
 Windows tray icon
 ~~~
 
-Với `Platform.WEB`, đầu ra:
+With `Platform.WEB`, output:
 
 ~~~text
 Web button
 Web checkbox
 ~~~
 
-Mã `Screen` dùng chung không cần `if (platform == WINDOWS)`, không phụ thuộc `TrayIconFactory` và không phải xử lý sản phẩm không tồn tại. Phần chọn nền tảng nằm ở `Demo.main()`, tức **composition root**; chỉ luồng Windows mới tạo `DesktopTrayService`.
+The shared `Screen` code needs no `if (platform == WINDOWS)`, does not depend on `TrayIconFactory`, and does not handle nonexistent products. Platform selection lives in `Demo.main()`, the **composition root**; only the Windows flow creates `DesktopTrayService`.
 
-Đổi lại, `Demo.main()` có thêm phần lắp ráp khác nhau theo nền tảng. Đó là **chi phí có chủ đích ở ranh giới khởi tạo**, giúp tránh đặt nhiều điều kiện đặc biệt trong từng màn hình. Nếu số nền tảng lớn, có thể tách composition root hoặc dùng DI/configuration; không cần vội tạo một lớp điều phối chung khổng lồ.
+In return, `Demo.main()` has platform-specific wiring code. That is an **intentional cost at the initialization boundary**, avoiding special-case conditionals inside every screen. If the number of platforms grows large, you can split the composition root or use DI/configuration; there is no rush to create a giant monolithic coordinator class.
 
-## 7. Nếu không thể tách interface ngay thì sao?
+## 7. What if the interface cannot be split immediately?
 
-Trong dự án đã công bố API lâu dài, thay đổi hợp đồng cần tính đến phiên bản và khách hàng cũ. Một số hướng chuyển tiếp:
+In projects with long-lived published APIs, contract changes must account for versioning and existing clients. Several transition approaches exist:
 
-### 7.1. Adapter cho phiên bản cũ
+### 7.1. Adapter for legacy versions
 
-Nếu có một `LegacyGUIFactory` đang được nhiều module sử dụng, có thể giữ giao diện cũ rồi tạo adapter sang phần hợp đồng mới. Chỉ đổi client đã sẵn sàng; chưa cần bắt mọi plugin cập nhật cùng lúc. Chi phí là có thêm lớp trung gian và cần test mapping giữa hai hợp đồng.
+If a `LegacyGUIFactory` is widely used across modules, you can keep the old interface and create an adapter to the new contract. Update only the clients that are ready, without forcing every plugin to update at once. The cost is an extra intermediate class and testing the mapping between the two contracts.
 
-### 7.2. Interface mở rộng có chọn lọc
+### 7.2. Selective interface extension
 
-Nếu **mọi factory desktop** thực sự phải có tray icon, nhưng Web không có, có thể khai báo:
+If **every desktop factory** must genuinely have a tray icon while Web does not, you can declare:
 
 ~~~java
 interface GUIFactory {
@@ -437,15 +437,15 @@ interface DesktopGUIFactory extends GUIFactory {
 }
 ~~~
 
-Khi đó, client desktop nhận `DesktopGUIFactory`; client chung nhận `GUIFactory`. Cách kế thừa interface này phù hợp nếu **hệ phân loại “desktop” ổn định** và mọi thành viên đều thực hiện đầy đủ hợp đồng mở rộng. Nếu có desktop không hỗ trợ tray, nên dùng khả năng tách rời như `TrayIconFactory` ở phần trước, thay vì buộc mọi desktop giả hỗ trợ.
+Desktop clients accept `DesktopGUIFactory`; general clients accept `GUIFactory`. This interface-inheritance approach fits when the **"desktop" taxonomy is stable** and every member fully implements the extended contract. If some desktops do not support tray icons, use a separate capability like `TrayIconFactory` from the previous section instead of forcing every desktop to fake support.
 
-### 7.3. Khả năng tùy chọn hoặc tra cứu tính năng
+### 7.3. Optional capabilities or feature lookup
 
-Một số hệ thống plugin cần phát hiện khả năng tại runtime. Chúng có thể cung cấp cơ chế như `supportsFeature(...)` hoặc registry capability riêng. Cách này hữu ích khi các plugin được cài và nâng cấp độc lập, nhưng đưa thêm quy tắc đàm phán phiên bản, xử lý thiếu khả năng và kiểm thử tương thích. Không nên biến mỗi lời gọi nghiệp vụ thành chuỗi `if (supports...)` nếu có thể đưa lựa chọn đến ranh giới điều phối.
+Some plugin systems require runtime capability discovery. They may provide mechanisms like `supportsFeature(...)` or a separate capability registry. This helps when plugins are installed and upgraded independently, yet introduces version-negotiation rules, missing-capability handling, and compatibility testing. Avoid turning every business call into a chain of `if (supports...)` when selection can be placed at the orchestration boundary.
 
-### 7.4. Giá trị mặc định và `default method`
+### 7.4. Default values and `default` methods
 
-Java cho phép interface có `default method`, có thể giảm thay đổi bắt buộc tại compile-time trong một số trường hợp. Tuy nhiên:
+Java allows interfaces to have `default` methods, which can reduce mandatory compile-time changes in some cases. However:
 
 ~~~java
 interface GUIFactory {
@@ -458,29 +458,29 @@ interface GUIFactory {
 }
 ~~~
 
-Đây chỉ là cách **cung cấp implementation mặc định**; nó **không biến tray thành khả năng chung** và vẫn để lại nguy cơ lỗi ở runtime. Nên dùng mặc định khi hành vi mặc định thật sự hợp lệ và hữu ích cho tất cả những implementation chưa ghi đè, không dùng nó để che giấu khác biệt thiết kế.
+This merely **provides a default implementation**; it **does not turn tray support into a shared capability** and still leaves runtime error risk. Use defaults when the default behavior is genuinely valid and useful for all non-overriding implementations, not to mask design differences.
 
-## 8. Thay đổi không đồng đều: không phải trường hợp nào cũng cần tách factory
+## 8. Uneven changes: not every case requires splitting factories
 
-| Diễn biến | Chi phí với Abstract Factory hiện tại | Cách cân nhắc |
+| Evolution | Cost with current Abstract Factory | Consideration |
 | --- | --- | --- |
-| Windows đổi hình thức hiển thị `Button` nhưng interface `Button` không đổi | Chủ yếu sửa implementation Windows và test liên quan | **Giữ GUIFactory chung** |
-| Thêm một họ mới, ví dụ macOS, cũng có `Button` và `Checkbox` | Thêm các sản phẩm và `MacFactory` | **Abstract Factory phù hợp** |
-| Chỉ Windows cần `TrayIcon` | Thêm vào factory chung tạo nhiều phương thức giả | **Tách capability hoặc factory chuyên biệt** |
-| Web thêm API animation cho `WebButton` mà các client chung không cần | Không nhất thiết tác động `GUIFactory` | Giữ API riêng hoặc abstraction nhỏ tại nơi dùng |
-| Mọi họ đều cần thêm `TextField` | Phải cập nhật mọi concrete factory và contract test | **Mở rộng GUIFactory có thể hợp lý** |
-| Một plugin cũ chưa nâng cấp lên giao thức mới | Cần cân nhắc tương thích và triển khai | Adapter, versioned contract hoặc capability negotiation |
-| Hai họ ngày càng ít dùng chung loại sản phẩm | Hợp đồng chung mất ý nghĩa, nhiều nhánh xử lý ngoại lệ | Xem xét **chia lại ranh giới họ** |
+| Windows changes how `Button` renders, but the `Button` interface stays unchanged | Mostly editing the Windows implementation and related tests | **Keep shared GUIFactory** |
+| Adding a new family, e.g. macOS, which also has `Button` and `Checkbox` | Add products and `MacFactory` | **Abstract Factory fits** |
+| Only Windows needs `TrayIcon` | Adding to shared factory creates dummy methods | **Split capability or specialized factory** |
+| Web adds an animation API to `WebButton` not needed by common clients | Does not necessarily affect `GUIFactory` | Keep separate API or small abstraction at the usage site |
+| All families need to add `TextField` | Must update every concrete factory and contract test | **Extending GUIFactory may be reasonable** |
+| An old plugin has not upgraded to the new protocol | Must consider compatibility and deployment | Adapter, versioned contract, or capability negotiation |
+| Two families share fewer and fewer product types | Shared contract loses meaning; many exception-handling branches | Consider **re-partitioning family boundaries** |
 
-Điểm quyết định là **độ ổn định của tập loại sản phẩm chung**. Một họ mới có thể dễ thêm vào Abstract Factory; nhưng một sản phẩm mới chỉ một họ sử dụng lại là dạng thay đổi khác hoàn toàn.
+The decision point is the **stability of the shared set of product types**. A new family can be easy to add to Abstract Factory; a new product used by only one family is an entirely different kind of change.
 
-## 9. Kiểm thử cần thay đổi như thế nào khi khả năng bị phân tách?
+## 9. How should testing change when capabilities are split?
 
-Một bộ test hợp đồng cho phần chung nên chạy với **tất cả factory thực hiện `GUIFactory`**:
+A contract test suite for the shared core should run against **all factories implementing `GUIFactory`**:
 
 ~~~java
-// Đoạn minh họa sử dụng JUnit Jupiter 5;
-// giả định các kiểu ở ví dụ Demo.java có thể truy cập từ test.
+// Illustrative snippet using JUnit Jupiter 5;
+// assumes types from the Demo.java example are accessible from the test.
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -508,92 +508,92 @@ class FactoryContractTest {
 }
 ~~~
 
-Trong codebase thực, test hợp đồng còn nên kiểm tra **hành vi** (nút và ô chọn render đúng tiêu chí của họ tương ứng), tài nguyên và quy tắc tương thích. Các assertion `assertNotNull` ở trên chỉ minh họa cách **phân chia phạm vi test**:
+In a real codebase, contract tests should also verify **behavior** (buttons and checkboxes render according to their family's criteria), resources, and compatibility rules. The `assertNotNull` assertions above merely illustrate how to **partition test scope**:
 
-- Test **chung** áp dụng cho mọi `GUIFactory`.
-- Test **tray** chỉ áp dụng cho các implementation của `TrayIconFactory`.
-- Khi có một capability mới dành riêng cho Web, thêm test capability đó mà không buộc Windows/Embedded giả triển khai nó.
+- **Shared** tests apply to every `GUIFactory`.
+- **Tray** tests apply only to implementations of `TrayIconFactory`.
+- When a new Web-only capability arrives, add tests for that capability without forcing Windows/Embedded to fake-implement it.
 
-Nếu có nhiều concrete factory, có thể dùng JUnit parameterized test hoặc test contract kế thừa để tránh sao chép. Dù tổ chức thế nào, một factory được thêm vào hệ thống vẫn phải được **đăng ký và chạy test hợp đồng chung**; không thể chỉ dựa vào việc lớp implement interface để suy ra sản phẩm đúng cùng họ.
+If there are many concrete factories, you can use JUnit parameterized tests or contract test inheritance to avoid duplication. Regardless of organization, every factory added to the system must still be **registered and run against the shared contract tests**; you cannot rely solely on a class implementing an interface to infer that its products belong to the right family.
 
-## 10. Quy trình đánh giá chi phí bảo trì trong một thay đổi thật
+## 10. Process for evaluating maintenance cost on a real change
 
-Khi nhận yêu cầu bổ sung tính năng cho một biến thể, có thể làm theo quy trình sau:
+When receiving a request to add a feature for one variant, you can follow this process:
 
-1. **Vẽ ma trận capability:** liệt kê các loại sản phẩm/khả năng theo từng họ; ghi rõ bắt buộc, tùy chọn hoặc không áp dụng.
-2. **Đánh dấu phạm vi tính năng mới:** thay đổi thực sự cần bao nhiêu họ; đây là sản phẩm mới hay chỉ là thay đổi bên trong một implementation cũ?
-3. **Truy vết hợp đồng công khai:** liệt kê các interface, concrete factory, adapter, plugin, dependency injection binding và client bị tác động bởi từng phương án.
-4. **Đếm số nhánh ngoại lệ:** tìm những chỗ sẽ phải trả `null`, ném ngoại lệ, ghi đè mặc định hoặc kiểm tra platform chỉ để đáp ứng interface chung.
-5. **Ước lượng công sức kiểm thử/phát hành:** test chung, test riêng, mock, khả năng tương thích với module được deploy độc lập và nhóm sở hữu các module đó.
-6. **So sánh ít nhất hai phương án:** mở rộng interface chung với tách capability; nếu chỉ có một product type, cân nhắc factory đơn giản hoặc DI.
-7. **Ghi rõ giả định và rủi ro:** chẳng hạn “tray sẽ chỉ tồn tại ở desktop”, “Web dự kiến bổ sung notification khác tray”, “module Embedded mỗi quý mới được release”.
-8. **Chọn phương án có chi phí thay đổi tổng thể hợp lý:** cân bằng công sức hiện tại với khả năng mở rộng trong tương lai; không tối ưu theo số lớp ít nhất.
+1. **Draw the capability matrix:** list product types/capabilities per family; mark each as mandatory, optional, or not applicable.
+2. **Mark the scope of the new feature:** how many families actually need the change; is this a new product or just an internal change to an existing implementation?
+3. **Trace public contracts:** list the interfaces, concrete factories, adapters, plugins, dependency injection bindings, and clients affected by each option.
+4. **Count exception branches:** locate places that would have to return `null`, throw exceptions, provide default overrides, or check platforms solely to satisfy the shared interface.
+5. **Estimate testing/release effort:** shared tests, specialized tests, mocks, compatibility with independently deployed modules, and the teams owning those modules.
+6. **Compare at least two options:** extending the shared interface vs. splitting capabilities; if there is only one product type, consider a simple factory or DI.
+7. **State assumptions and risks explicitly:** for example, "tray will exist only on desktop", "Web is expected to add non-tray notifications", "the Embedded module is released only quarterly".
+8. **Choose the option with a reasonable overall change cost:** balance immediate effort with future extensibility; do not optimize for the fewest classes.
 
-Nên theo dõi một vài chỉ số **qua nhiều lần thay đổi**, thay vì dùng một phép đo đơn lẻ:
+Track a few metrics **across multiple changes** rather than relying on a single measurement:
 
-| Chỉ số | Cách thu thập | Ý nghĩa |
+| Metric | How to collect | Meaning |
 | --- | --- | --- |
-| Số concrete factory phải sửa cho mỗi tính năng | So sánh diff của những change request tương tự | Mức lan truyền thay đổi |
-| Tỷ lệ phương thức factory không được họ hỗ trợ | Đếm method trả `null`/throw/no-op | Dấu hiệu interface mất tính đồng nhất |
-| Số test doubles cần sửa theo interface | Diff trong thư mục test hoặc thống kê build | Chi phí duy trì hợp đồng chung |
-| Số nhánh theo platform/provider trong client | Code review, tìm kiếm có ngữ cảnh | Mức rò rỉ lựa chọn biến thể |
-| Số lần triển khai phối hợp bắt buộc | Thông tin release/module dependency | Rủi ro đồng bộ giữa các nhóm |
-| Lỗi hồi quy do sai họ sản phẩm | Test failures/issue tracking | Chất lượng bảo toàn quy tắc tương thích |
+| Concrete factories modified per feature | Compare diffs of similar change requests | Change propagation breadth |
+| Ratio of factory methods unsupported by a family | Count methods returning `null`/throwing/no-op | Sign that the interface is losing uniformity |
+| Test doubles modified alongside the interface | Diff in test directories or build stats | Cost of maintaining the shared contract |
+| Platform/provider branches in clients | Code review, contextual search | Degree of variant-selection leakage |
+| Mandatory coordinated deployments | Release/module dependency records | Cross-team synchronization risk |
+| Regressions caused by wrong product family | Test failures/issue tracking | Quality of preserving compatibility rules |
 
-Những số liệu này là **công cụ hỗ trợ quyết định**, không phải ngưỡng quy định cho tất cả dự án. Một dự án có ba nhà cung cấp và release tập trung sẽ khác nhiều với hệ sinh thái hàng chục plugin được nâng cấp độc lập.
+These metrics are **decision-support tools**, not universal thresholds for all projects. A project with three providers and centralized releases differs greatly from an ecosystem of dozens of independently upgraded plugins.
 
-## 11. Các đánh đổi cần nói rõ khi chọn kiến trúc
+## 11. Trade-offs to state explicitly when choosing an architecture
 
-**Giữ một Abstract Factory lớn** có ưu điểm là client nhìn thấy một điểm tạo sản phẩm thống nhất và các nhóm có thể đọc cùng một hợp đồng. Nó hữu ích khi tất cả họ cùng hỗ trợ đầy đủ sản phẩm và có yêu cầu tương thích mạnh. Chi phí tăng khi nhiều phương thức chỉ dành cho một vài họ.
+**Keeping one large Abstract Factory** has the advantage that clients see a single unified creation point and teams read the same contract. It works well when all families fully support all products and have strong compatibility requirements. Costs rise when many methods belong to only a few families.
 
-**Tách nhiều factory theo khả năng** giảm việc buộc các họ không liên quan phải cập nhật. Đổi lại, số interface và cấu hình tăng; đội ngũ phải quản lý mối quan hệ giữa capability, cách cung cấp dependency và vị trí cần ghép chúng.
+**Splitting multiple capability-based factories** avoids forcing unrelated families to update. In return, the number of interfaces and configuration points increases; the team must manage relationships among capabilities, how dependencies are supplied, and where they are wired.
 
-**Dùng một factory đơn giản hoặc DI** có thể tiết kiệm công sức nếu ứng dụng không thật sự có nhiều loại sản phẩm phải đi cùng nhau. Khi những đối tượng chỉ liên quan lỏng lẻo, ghép chúng vào một Abstract Factory tạo ràng buộc nhân tạo.
+**Using a simple factory or DI** can save effort if the application does not truly have multiple product types that must go together. When objects are only loosely related, bundling them into an Abstract Factory creates artificial coupling.
 
-**Chấp nhận một lớp chọn biến thể tập trung** thường vẫn hợp lý. Tránh lý tưởng “không có `if` ở đâu cả”: mục tiêu là giữ mã nghiệp vụ tránh phải biết mọi biến thể, còn ranh giới cấu hình có quyền quyết định dùng concrete factory nào.
+**Accepting a centralized variant-selection layer** is usually still reasonable. Avoid the ideal of "zero `if` statements anywhere": the goal is keeping business code from knowing every variant, while the configuration boundary is allowed to decide which concrete factory to use.
 
-Khi họ sản phẩm phát triển quá lệch, có lúc **cần thay đổi chính cách phân chia họ**. Ví dụ “Desktop” không phải một họ đồng nhất nếu một số desktop không có system tray; lúc ấy khả năng tray có thể trở thành một dependency độc lập.
+When product families diverge too far, sometimes **the family partitioning itself must change**. For example, "Desktop" is not a homogeneous family if some desktops lack a system tray; at that point, tray capability can become an independent dependency.
 
-## 12. Bài tập phân tích
+## 12. Analysis exercises
 
-### Bài tập A — Một tính năng chỉ tồn tại ở một họ
+### Exercise A — A feature existing in only one family
 
-`GUIFactory` hiện có `createButton()` và `createCheckbox()` cho Windows/Web. Nhóm Web cần thêm `createBrowserNotification()` nhưng Windows không hỗ trợ khái niệm này.
+`GUIFactory` currently has `createButton()` and `createCheckbox()` for Windows/Web. The Web team needs to add `createBrowserNotification()`, yet Windows has no concept of this.
 
-Hãy chỉ ra:
+Identify:
 
-1. Nếu thêm vào `GUIFactory`, lớp nào phải thay đổi dù không sử dụng sản phẩm mới?
-2. Việc trả `null` trong `WindowsFactory` sẽ ảnh hưởng gì đến hợp đồng?
-3. Một `BrowserNotificationFactory` riêng có lợi ích gì, và chi phí cấu hình mới nằm ở đâu?
+1. If added to `GUIFactory`, which classes must change even though they do not use the new product?
+2. How would returning `null` in `WindowsFactory` affect the contract?
+3. What benefits does a separate `BrowserNotificationFactory` provide, and where does the new configuration cost reside?
 
-### Bài tập B — Tính năng mới cần cho tất cả họ
+### Exercise B — A new feature needed by all families
 
-Cả Windows, Web và Embedded đều phải hỗ trợ một loại `TextField` chung. Phân tích vì sao lúc này thêm `createTextField()` vào `GUIFactory` có thể đúng, dù cả ba concrete factory phải sửa. Hãy liệt kê các test cần bổ sung để kiểm tra sản phẩm từ mọi họ.
+Windows, Web, and Embedded must all support a shared `TextField` type. Analyze why adding `createTextField()` to `GUIFactory` may be right in this case, even though all three concrete factories must be modified. List the tests to add to verify products from every family.
 
-### Bài tập C — Mô hình ước lượng
+### Exercise C — Estimation model
 
-Một hệ thống có sáu concrete factory. Một thay đổi chỉ cần ở hai họ. Giả sử mỗi factory phải sửa tốn trung bình 1,5 giờ và hai phương án có chi phí cố định (thiết kế + integration) lần lượt là 2 giờ cho interface chung và 7 giờ cho capability riêng. **Chỉ tính các khoản này**:
+A system has six concrete factories. A change is needed in only two families. Suppose each factory modified takes an average of 1.5 hours, and the two options have fixed costs (design + integration) of 2 hours for the shared interface and 7 hours for the separate capability, respectively. **Counting only these items**:
 
-- Phương án sửa cả sáu factory: `2 + 6 × 1,5 = 11 giờ`.
-- Phương án sửa hai factory liên quan: `7 + 2 × 1,5 = 10 giờ`.
+- Option editing all six factories: `2 + 6 × 1.5 = 11 hours`.
+- Option editing the two affected factories: `7 + 2 × 1.5 = 10 hours`.
 
-Theo các giả định đó, phương án hai thấp hơn 1 giờ. Hãy bổ sung chi phí test, phát hành và rủi ro tương thích để xem lựa chọn có thay đổi không. Bài toán không có “đáp án chung” ngoài việc dùng dữ liệu thực tế.
+Under these assumptions, the second option is 1 hour lower. Add testing, release, and compatibility-risk costs to see whether the choice changes. The exercise has no "universal answer" outside using real project data.
 
-### Bài tập D — Dấu hiệu tách quá mức
+### Exercise D — Signs of over-splitting
 
-Một nhóm tạo bảy interface factory khác nhau, mỗi interface có một phương thức, dù tất cả họ đều hỗ trợ đầy đủ các sản phẩm và luôn được tạo/triển khai cùng nhau. Hãy giải thích chi phí mới của việc tách và khi nào nên cân nhắc gom lại thành một hợp đồng tạo họ sản phẩm nhất quán.
+A team creates seven different factory interfaces, each with one method, even though all families fully support all products and they are always created/deployed together. Explain the new costs introduced by splitting and when to consider consolidating back into a single contract creating consistent product families.
 
-## 13. Checklist quyết định cho kiến trúc sư và người bảo trì
+## 13. Decision checklist for architects and maintainers
 
-- [ ] Đã phân biệt **họ sản phẩm** và **loại sản phẩm** khi nói về mở rộng.
-- [ ] Đã có ma trận các khả năng chung và riêng theo từng họ.
-- [ ] Đã xác định nhu cầu mới thực sự liên quan đến tất cả họ hay chỉ một tập con.
-- [ ] Không thêm một phương thức vào interface chung nếu phần lớn implementation chỉ có thể trả `null`, throw hoặc no-op không có ý nghĩa.
-- [ ] Đã tính chi phí sửa source, tương thích API, test, mock, release và phối hợp nhóm.
-- [ ] Đã so sánh phương án giữ interface chung với tách capability / interface mở rộng / adapter phù hợp.
-- [ ] Các client chung chỉ phụ thuộc vào sản phẩm mà mọi họ cam kết cung cấp.
-- [ ] Các client chuyên biệt nhận dependency mô tả đúng capability chúng cần.
-- [ ] Mỗi factory có test hợp đồng chung; capability riêng có test riêng.
-- [ ] Đã ghi rõ giả định về nhịp phát hành, khả năng tương thích và nhu cầu tương lai.
+- [ ] Distinguished **product family** from **product type** when discussing extensibility.
+- [ ] Built a matrix of shared and specialized capabilities per family.
+- [ ] Determined whether the new requirement truly involves all families or only a subset.
+- [ ] Avoided adding a method to the shared interface if most implementations can only return `null`, throw, or provide a meaningless no-op.
+- [ ] Accounted for source-editing, API-compatibility, testing, mocking, release, and team-coordination costs.
+- [ ] Compared keeping the shared interface against splitting capabilities / extended interfaces / suitable adapters.
+- [ ] Common clients depend only on products that every family commits to providing.
+- [ ] Specialized clients receive dependencies describing the exact capabilities they need.
+- [ ] Each factory has shared contract tests; specialized capabilities have dedicated tests.
+- [ ] Documented assumptions regarding release cadence, compatibility, and future needs.
 
-**Điểm cốt lõi:** Abstract Factory tiết kiệm chi phí bảo trì khi **hợp đồng về các loại sản phẩm chung đủ ổn định** và ứng dụng cần chuyển đổi giữa các họ tương thích. Khi các họ phát triển không đồng đều, hãy đánh giá **chi phí thay đổi lan sang những implementation không liên quan**. Giữ phần chung đúng nghĩa chung, tách khả năng riêng khi có lý do và đo phạm vi tác động của từng lựa chọn trước khi mở rộng thiết kế.
+**Core point:** Abstract Factory saves maintenance costs when **the contract for shared product types is sufficiently stable** and the application needs to switch between compatible families. When families evolve unevenly, evaluate **the cost of changes propagating to unrelated implementations**. Keep the shared core genuinely shared, split specialized capabilities when justified, and measure the impact scope of each option before expanding the design.

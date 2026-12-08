@@ -1,33 +1,33 @@
-# Cấu hình hệ điều hành, đồng bộ thời gian và bản vá trên Alibaba Cloud ECS
+# Operating System Configuration, Time Synchronization, and Patching on Alibaba Cloud ECS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt trách nhiệm của Alibaba Cloud và người quản trị đối với guest operating system trên Elastic Compute Service (ECS).
-2. Chọn Linux/Windows image còn được hỗ trợ và khởi tạo cấu hình qua cloud-init, Vminit, User Data.
-3. Kiểm tra hostname, tài khoản, SSH/RDP, firewall, network, disk và dịch vụ vận hành.
-4. Phân biệt system clock, RTC, timezone và NTP; cấu hình chrony trên Linux và Windows Time (W32Time) trên Windows Server.
-5. Quản lý bản vá theo baseline, lịch bảo trì, snapshot/backup, canary, reboot và rollback.
-6. Dùng Cloud Assistant và CloudOps Orchestration Service (OOS) Patch Management để quản lý nhiều ECS an toàn, giám sát và kiểm soát chi phí.
+1. Distinguish Alibaba Cloud's responsibilities from the administrator's responsibilities for the guest operating system on Elastic Compute Service (ECS).
+2. Choose supported Linux/Windows images and initialize configurations via cloud-init, Vminit, and User Data.
+3. Inspect hostnames, accounts, SSH/RDP, firewalls, networking, disks, and operational services.
+4. Distinguish system clock, RTC, timezone, and NTP; configure chrony on Linux and Windows Time (W32Time) on Windows Server.
+5. Manage patches using baselines, maintenance windows, snapshots/backups, canaries, reboots, and rollbacks.
+6. Use Cloud Assistant and CloudOps Orchestration Service (OOS) Patch Management to manage multiple ECS instances safely, monitor, and control costs.
 
-## 1. ECS Running chưa đồng nghĩa sẵn sàng cho production
+## 1. ECS Running Does Not Equal Production-Ready
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, một API Spring Boot có thể chạy trên ECS, kết nối ApsaraDB RDS, lưu tệp vào OSS và nhận request qua ALB. Alibaba Cloud cung cấp máy ảo và hạ tầng nền, nhưng người vận hành vẫn chịu trách nhiệm chọn image, bảo vệ guest OS, cập nhật package và kiểm tra hoạt động ứng dụng.
+In the **CLOUD_PROVIDERS_ALIBABA** module, a Spring Boot API may run on ECS, connect to ApsaraDB RDS, store files in OSS, and receive requests through an ALB. Alibaba Cloud provides the virtual machine and underlying infrastructure, while the operator remains responsible for choosing images, hardening the guest OS, updating packages, and verifying application behavior.
 
-Ví dụ ECS có trạng thái Running nhưng có thể vẫn chứa:
+For example, an ECS in the Running state may still contain:
 
-- Kernel hoặc OpenSSL chưa được vá lỗ hổng bảo mật.
-- Clock skew khiến JWT, TLS certificate và STS token không hợp lệ.
-- SSH/RDP public với quyền quản trị quá rộng.
-- Service ứng dụng không tự khởi động sau reboot.
-- Thiếu snapshot, monitoring, rollback plan và lịch cập nhật.
+- An unpatched kernel or OpenSSL with security vulnerabilities.
+- Clock skew breaking JWTs, TLS certificates, and STS tokens.
+- Public SSH/RDP with overly broad administrative permissions.
+- Application services failing to auto-start after a reboot.
+- Missing snapshots, monitoring, rollback plans, and update schedules.
 
-**Mô hình trách nhiệm chung:** Alibaba Cloud vận hành hạ tầng vật lý, hypervisor và dịch vụ ECS trong phạm vi cam kết. Khách hàng quản trị guest OS, package, user, cấu hình firewall, quyền truy cập, ứng dụng, dữ liệu và chiến lược phục hồi. Tự động hóa không loại bỏ trách nhiệm đánh giá và phê duyệt bản vá.
+**Shared responsibility model:** Alibaba Cloud operates physical infrastructure, hypervisors, and the ECS service within committed SLAs. Customers manage the guest OS, packages, users, firewall rules, access permissions, applications, data, and recovery strategies. Automation does not remove the responsibility to review and approve patches.
 
 ~~~mermaid
 flowchart TB
-    A["ECS instance / VPC / disk / image"] --> B["Guest OS Linux hoặc Windows"]
+    A["ECS instance / VPC / disk / image"] --> B["Guest OS Linux or Windows"]
     B --> C["Initialization: cloud-init / Vminit / User Data"]
     C --> D["Accounts, SSH/RDP, OS firewall, services"]
     D --> E["NTP: chrony / W32Time"]
@@ -36,49 +36,49 @@ flowchart TB
     G --> H["Logs, snapshots, monitoring, rollback"]
 ~~~
 
-| Công cụ | Dùng để | Không phải |
+| Tool | Used For | Not For |
 | --- | --- | --- |
-| **Public/custom image** | Cung cấp hệ điều hành ban đầu | Hệ thống cập nhật OS tự động theo thời gian |
-| **cloud-init** | Khởi tạo Linux từ metadata/User Data | Patch manager định kỳ |
-| **Vminit** | Khởi tạo Windows theo plugin | Windows Update |
-| **Cloud Assistant** | Chạy Shell/PowerShell/Bat command qua ECS console/API | Bảo đảm mọi command đều an toàn |
-| **OOS Patch Management** | Scan, phê duyệt/cài patch theo baseline và lịch | Bảo đảm ứng dụng không lỗi sau cập nhật |
-| **Security Center** | Phát hiện lỗ hổng/rủi ro | Tự sửa mọi lỗi bảo mật |
-| **CloudMonitor/SLS/ActionTrail** | Metric, log, audit | Backup dữ liệu nghiệp vụ |
+| **Public/custom image** | Providing the initial operating system | Automatic ongoing OS updates over time |
+| **cloud-init** | Initializing Linux from metadata/User Data | Periodic patch management |
+| **Vminit** | Initializing Windows via plugins | Windows Update |
+| **Cloud Assistant** | Running Shell/PowerShell/Bat commands via ECS console/API | Guaranteeing every command is safe |
+| **OOS Patch Management** | Scanning, approving/installing patches by baseline and schedule | Guaranteeing applications won't break post-update |
+| **Security Center** | Detecting vulnerabilities and risks | Automatically fixing all security flaws |
+| **CloudMonitor/SLS/ActionTrail** | Metrics, logs, auditing | Backing up business data |
 
-## 2. Chọn image và phiên bản hệ điều hành
+## 2. Selecting an Image and Operating System Version
 
-Alibaba Cloud ECS có các dòng image theo khả năng hỗ trợ của Region/instance type: Alibaba Cloud Linux, Ubuntu, Debian, RHEL, Anolis OS, Rocky/AlmaLinux, SUSE, Windows Server và custom image. Trước khi tạo ECS, hãy kiểm tra:
+Alibaba Cloud ECS provides image families depending on Region/instance type support: Alibaba Cloud Linux, Ubuntu, Debian, RHEL, Anolis OS, Rocky/AlmaLinux, SUSE, Windows Server, and custom images. Before creating an ECS, verify:
 
-1. OS còn được vendor hỗ trợ security patches, repository cập nhật hoạt động.
-2. Kiến trúc CPU, disk/network drivers, instance family tương thích.
-3. Java/JDK, thư viện native, agent Security Center, Cloud Assistant, backup được hỗ trợ.
-4. cloud-init hoặc Vminit có sẵn và phù hợp với image.
-5. License và chi phí của Windows/commercial OS.
-6. Chính sách golden image: owner, ngày build, version, patch state và cách tạo lại.
+1. The OS still receives vendor security patches and has working update repositories.
+2. CPU architecture, disk/network drivers, and instance family compatibility match.
+3. Java/JDK, native libraries, Security Center agents, Cloud Assistant, and backup agents are supported.
+4. cloud-init or Vminit is present and compatible with the image.
+5. Licensing and costs for Windows/commercial OSes.
+6. Golden image governance: owner, build date, version, patch state, and rebuild process.
 
-**Image cũ không tự cập nhật bản vá mới.** Dùng Linux EOL trên workload mới có thể khiến hệ thống không còn nhận security update. Nếu OS đã hết hỗ trợ, phải lập kế hoạch chuyển sang release/distro phù hợp thay vì chỉ chạy một lệnh update.
+**Old images do not update themselves with new patches.** Running an EOL Linux on new workloads may leave the system without security updates. If an OS reaches end of support, plan a migration to a supported release/distro instead of merely running a single update command.
 
-### 2.1. Patch khác nâng cấp hệ điều hành
+### 2.1. Patching vs. Upgrading the Operating System
 
-| Hình thức | Ví dụ | Ảnh hưởng cần chú ý |
+| Type | Examples | Impacts to Watch |
 | --- | --- | --- |
-| Security patch | CVE của OpenSSL/OpenSSH | Restart service, tương thích |
-| Package upgrade | Gói phần mềm trong release hiện tại | Dependency |
-| Kernel upgrade | Kernel mới và boot vào kernel mới | Driver/bootloader, reboot |
-| Windows cumulative update | Bản vá Windows Server | Dịch vụ, thời gian cài/restart |
-| Major OS migration | Ubuntu LTS cũ sang LTS mới | Application test/migration |
-| Replace OS/system disk | Chọn image OS mới trên ECS hiện hữu | Có thể mất dữ liệu trên system disk |
+| Security patch | OpenSSL/OpenSSH CVEs | Service restarts, compatibility |
+| Package upgrade | Software packages within current release | Dependencies |
+| Kernel upgrade | New kernel and booting into it | Drivers/bootloader, reboot |
+| Windows cumulative update | Windows Server patches | Services, install/restart duration |
+| Major OS migration | Old Ubuntu LTS to newer LTS | Application testing/migration |
+| Replace OS/system disk | Choosing a new OS image on an existing ECS | Risk of losing data on the system disk |
 
-**Không dùng Replace Operating System như thao tác patch thông thường.** Tài liệu ECS mô tả thay OS qua thay system disk, có yêu cầu dừng/reboot và rủi ro dữ liệu cần đánh giá.
+**Do not use Replace Operating System as a routine patching operation.** ECS documentation describes replacing the OS by replacing the system disk, which requires stopping/rebooting and carries data risks that must be evaluated.
 
-## 3. Khởi tạo và kiểm tra cấu hình hệ điều hành
+## 3. Initializing and Verifying Operating System Configuration
 
-### 3.1. Linux: cloud-init và User Data
+### 3.1. Linux: cloud-init and User Data
 
-Public Linux images của Alibaba Cloud có cloud-init mặc định. Nó đọc instance metadata/User Data để đặt hostname, cấu hình mạng, user, package hoặc chạy script theo tần suất của từng module. Với custom image di chuyển từ on-premises, phải xác minh datasource và cloud-init tương thích trước khi tự động tạo nhiều ECS.
+Alibaba Cloud public Linux images include cloud-init by default. It reads instance metadata/User Data to set hostnames, configure networking, create users, install packages, or run scripts per each module's execution frequency. For custom images migrated from on-premises, verify datasource and cloud-init compatibility before provisioning many ECS instances automatically.
 
-Các lệnh chỉ đọc:
+Read-only inspection commands:
 
 ~~~bash
 cat /etc/os-release
@@ -89,7 +89,7 @@ cloud-init status --long
 systemctl status cloud-init --no-pager
 ~~~
 
-Ví dụ cloud-config dành cho một **Ubuntu ECS lab**:
+Example cloud-config for an **Ubuntu ECS lab**:
 
 ~~~yaml
 #cloud-config
@@ -103,15 +103,15 @@ runcmd:
   - [ sh, -c, "echo 'initialized=yes' > /var/tmp/bootstrap-status" ]
 ~~~
 
-- cloud-init có module chạy khi instance khởi tạo, một lần mỗi instance hoặc mỗi lần boot; không cho rằng mọi User Data chạy mỗi reboot.
-- Không ghi AccessKey, mật khẩu database, SSH private key hoặc token vào User Data hay image dùng chung.
-- Nên viết script idempotent, có log và kiểm tra trên image mục tiêu.
-- Không tự chạy nâng cấp toàn bộ OS mỗi boot production: khó kiểm soát phiên bản và thời gian khởi động.
-- Một số cấu hình hostname/network được cloud-init quản lý, có thể ghi đè thay đổi thủ công.
+- cloud-init has modules that run at instance initialization, once per instance, or on every boot; never assume all User Data runs on every reboot.
+- Never write AccessKeys, database passwords, SSH private keys, or tokens into User Data or shared images.
+- Write idempotent scripts with logging and verify on the target image.
+- Do not automatically run full OS upgrades on every production boot: version control and boot times become unpredictable.
+- Some hostname/network settings are managed by cloud-init and may overwrite manual edits.
 
-### 3.2. Windows: Vminit và Group Policy
+### 3.2. Windows: Vminit and Group Policy
 
-Windows ECS dùng Vminit cho quá trình khởi tạo, bao gồm các plugin cấu hình hệ thống theo image. Nếu máy gia nhập Active Directory, chính sách domain có thể điều khiển user, firewall, NTP và Windows Update. Không gỡ Vminit hoặc tự ghi đè GPO nếu chưa xác minh tác động.
+Windows ECS uses Vminit for initialization, including image-specific system configuration plugins. If joined to Active Directory, domain policies may govern users, firewalls, NTP, and Windows Update. Do not remove Vminit or override GPOs without assessing impact.
 
 ~~~powershell
 Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber
@@ -121,27 +121,27 @@ Get-NetRoute -AddressFamily IPv4
 Get-Service W32Time, wuauserv
 ~~~
 
-### 3.3. Checklist sau khi ECS boot
+### 3.3. Post-Boot ECS Verification Checklist
 
-| Cần xem | Linux | Windows |
+| Area | Linux | Windows |
 | --- | --- | --- |
-| OS/kernel/build | /etc/os-release, uname -r | Get-ComputerInfo |
-| Hostname | hostnamectl | hostname/ComputerInfo |
-| Đồng hồ | timedatectl, chronyc | w32tm, Get-TimeZone |
-| Accounts | ecs-user, sudo, SSH key | Administrator, AD/RDP |
-| Network | ip addr/route, DNS | Get-NetIPAddress, NetRoute |
-| Disk | lsblk, df, blkid | Get-Disk, Get-Volume |
-| Services | systemctl, journalctl | Get-Service, Event Viewer |
-| Agent | cloud-init, Cloud Assistant | Vminit, Cloud Assistant |
-| Backup | System/data disk snapshot | System/data disk snapshot |
+| OS/kernel/build | `/etc/os-release`, `uname -r` | `Get-ComputerInfo` |
+| Hostname | `hostnamectl` | `hostname`/`ComputerInfo` |
+| Clock | `timedatectl`, `chronyc` | `w32tm`, `Get-TimeZone` |
+| Accounts | `ecs-user`, `sudo`, SSH keys | `Administrator`, AD/RDP |
+| Network | `ip addr`/`route`, DNS | `Get-NetIPAddress`, `NetRoute` |
+| Disk | `lsblk`, `df`, `blkid` | `Get-Disk`, `Get-Volume` |
+| Services | `systemctl`, `journalctl` | `Get-Service`, Event Viewer |
+| Agents | `cloud-init`, Cloud Assistant | `Vminit`, Cloud Assistant |
+| Backup | System/data disk snapshots | System/data disk snapshots |
 
-### 3.4. Tài khoản và bảo vệ truy cập
+### 3.4. Accounts and Access Protection
 
-Với Linux, ưu tiên SSH key và tài khoản thường như ecs-user nếu image hỗ trợ; dùng sudo khi cần quản trị. Chỉ mở TCP/22 cho VPN/Bastionhost/IP tin cậy, không bật root/password login đại trà. Trước khi sửa sshd, giữ một kết nối hợp lệ, chạy **sshd -t**, thử kết nối mới rồi mới đóng phiên cũ.
+On Linux, prefer SSH keys and standard accounts such as `ecs-user` when supported by the image; use `sudo` for administrative tasks. Allow TCP/22 only from VPN/Bastionhost/trusted IPs, and avoid enabling widespread root/password logins. Before modifying `sshd`, keep an active session open, run **`sshd -t`**, test a new connection, and only then close the old session.
 
-Với Windows, dùng mật khẩu mạnh, quản trị nhóm đặc quyền và chỉ cho RDP/TCP 3389 từ nguồn tin cậy. Không tắt Windows Firewall để chữa lỗi. Với truy cập API Alibaba Cloud từ ECS, ưu tiên **instance RAM role** và credential tạm thời thay vì AccessKey hardcode.
+On Windows, enforce strong passwords, manage privileged groups, and allow RDP/TCP 3389 only from trusted sources. Never disable Windows Firewall to troubleshoot errors. For calling Alibaba Cloud APIs from ECS, prefer an **instance RAM role** and temporary credentials instead of hardcoded AccessKeys.
 
-**Security group** ở lớp ECS/VPC và **OS firewall** là hai lớp khác nhau; một cổng được SG cho phép chưa chắc ứng dụng đang lắng nghe. Kiểm tra:
+**Security groups** at the ECS/VPC layer and **OS firewalls** are separate layers; a port allowed by an SG does not guarantee an application is listening. Verify:
 
 ~~~bash
 ss -lntup
@@ -152,36 +152,36 @@ sudo systemctl --failed
 sudo journalctl -p err -b --no-pager
 ~~~
 
-### 3.5. UTC và timezone không phải đồng bộ thời gian
+### 3.5. UTC and Timezone Are Not Time Synchronization
 
-Nên lưu timestamp log và dữ liệu giao dịch theo UTC trên hệ thống đa Region. Nếu tổ chức cần hiển thị giờ Việt Nam:
+Store log timestamps and transaction data in UTC across multi-Region systems. If an organization needs to display Vietnam local time:
 
 ~~~bash
 timedatectl status
 timedatectl list-timezones | grep Ho_Chi_Minh
 
-# Chỉ thay theo policy, sau khi kiểm tra lịch tác vụ:
+# Change only per policy, after checking scheduled tasks:
 # sudo timedatectl set-timezone Asia/Ho_Chi_Minh
 ~~~
 
-Thay timezone chỉ thay biểu diễn local time, **không sửa clock skew**. Cron, systemd timer, Windows Task Scheduler và Java jobs phụ thuộc giờ local có thể thay lịch chạy sau khi đổi.
+Changing the timezone only changes how local time is displayed; **it does not fix clock skew**. Cron jobs, systemd timers, Windows Task Scheduler, and Java jobs relying on local time may shift execution schedules after a change.
 
-## 4. Đồng bộ thời gian cho ECS
+## 4. Time Synchronization for ECS
 
-Hệ điều hành có RTC (real-time clock), system clock do kernel duy trì và timezone dùng biểu diễn giờ. **NTP (Network Time Protocol)** điều chỉnh độ lệch so với nguồn thời gian chuẩn. Trong ứng dụng cần đo timeout, nên dùng **monotonic clock** thay vì lấy hiệu hai wall-clock timestamp khi đồng hồ có thể nhảy.
+Operating systems maintain an RTC (real-time clock), a kernel-maintained system clock, and a timezone for displaying time. **NTP (Network Time Protocol)** corrects drift against a reference time source. When measuring durations/timeouts in code, use a **monotonic clock** rather than subtracting two wall-clock timestamps, since wall clocks can jump.
 
-Clock skew gây hậu quả:
+Consequences of clock skew:
 
-- TLS certificate có thể bị coi là chưa hiệu lực hoặc đã hết hạn.
-- JWT/OAuth/STS temporary credentials thất bại vì các mốc nbf/exp.
-- Timestamp ở ECS/ALB/RDS/OSS/SLS khó tương quan để điều tra.
-- Cron, backup, job phân tán và lịch vá lỗi có thể chạy sai thời điểm.
+- TLS certificates may appear not yet valid or prematurely expired.
+- JWT/OAuth/STS temporary credentials fail validation on `nbf`/`exp` claims.
+- Timestamps across ECS/ALB/RDS/OSS/SLS become hard to correlate during investigations.
+- Cron jobs, backups, distributed jobs, and patch schedules run at the wrong times.
 
-NTP giúp giảm lệch giờ nhưng không bảo đảm thứ tự sự kiện tuyệt đối trong hệ phân tán; khi cần hãy dùng transaction ID, sequence number hoặc cơ chế ordering ở tầng ứng dụng.
+NTP reduces clock drift, though it does not guarantee absolute event ordering in distributed systems; use transaction IDs, sequence numbers, or application-level ordering when required.
 
-### 4.1. NTP endpoint của Alibaba Cloud
+### 4.1. Alibaba Cloud NTP Endpoints
 
-Theo tài liệu ECS cập nhật **15/05/2026**, các domain nội bộ VPC IPv4 gồm:
+Per ECS documentation updated **May 15, 2026**, internal VPC IPv4 domains include:
 
 ~~~text
 ntp.cloud.aliyuncs.com
@@ -193,11 +193,11 @@ ntp11.cloud.aliyuncs.com
 ntp12.cloud.aliyuncs.com
 ~~~
 
-Máy ở ngoài Alibaba Cloud có thể dùng các public endpoint như **ntp.aliyun.com**, **ntp1.aliyun.com** đến **ntp7.aliyun.com**. ECS trong VPC nên ưu tiên các domain nội bộ, cấu hình **nhiều nguồn** để dự phòng. NTP thường dùng UDP/123; kiểm tra DNS, outbound ACL/firewall, route nếu không đồng bộ được. Dịch vụ NTP của Alibaba Cloud được mô tả là miễn phí, public images thường có cấu hình sẵn nhưng vẫn phải xác minh.
+Machines outside Alibaba Cloud can use public endpoints such as **ntp.aliyun.com** and **ntp1.aliyun.com** through **ntp7.aliyun.com**. ECS instances inside a VPC should prefer internal domains and configure **multiple sources** for redundancy. NTP typically uses UDP/123; check DNS, outbound ACLs/firewalls, and routes if synchronization fails. Alibaba Cloud's NTP service is documented as free of charge, and public images usually preconfigure it, yet verification is still mandatory.
 
-### 4.2. Linux: chrony, ntpd và cách đọc trạng thái
+### 4.2. Linux: chrony, ntpd, and Checking Status
 
-Public Linux images mới thường dùng **chrony**, image cũ có thể dùng **ntpd**. Chỉ nên chạy một daemon điều khiển đồng hồ:
+Modern public Linux images typically use **chrony**, while older images may use **ntpd**. Run only one clock-management daemon:
 
 ~~~bash
 ps -C chronyd,ntpd -o comm=
@@ -211,24 +211,24 @@ chronyc sources -v
 chronyc sourcestats -v
 ~~~
 
-| Trường chronyc | Ý nghĩa |
+| `chronyc` Field | Meaning |
 | --- | --- |
-| Reference ID/Ref time | Nguồn giờ và thời điểm tham chiếu |
-| System time | Offset hiện tại so với NTP |
-| Last offset/RMS offset | Sai lệch gần đây |
-| Root delay/dispersion | Độ trễ và sai số tham chiếu |
-| Leap status | Normal là tín hiệu đồng bộ thường thấy |
+| Reference ID/Ref time | Time source and last reference timestamp |
+| System time | Current offset relative to NTP |
+| Last offset/RMS offset | Recent measured drift |
+| Root delay/dispersion | Network delay and reference error bound |
+| Leap status | `Normal` indicates healthy synchronization |
 
-**Daemon active chưa chứng minh clock synchronized.** Cần nguồn có khả năng liên lạc, được chọn và offset nằm trong ngưỡng ứng dụng. Nếu đang dùng ntpd, kiểm tra bằng **ntpq -p** thay vì chỉ chronyc.
+**An active daemon does not prove the clock is synchronized.** Sources must be reachable, selected, and the offset within application tolerances. If using `ntpd`, inspect with **`ntpq -p`** instead of only `chronyc`.
 
-### 4.3. Linux: cấu hình chrony
+### 4.3. Linux: Configuring chrony
 
-| OS | File cấu hình | Service thường gặp |
+| OS | Config File | Common Service Name |
 | --- | --- | --- |
-| Alibaba Cloud Linux, RHEL, CentOS, Anolis | /etc/chrony.conf | chronyd |
-| Ubuntu, Debian | /etc/chrony/chrony.conf | chrony |
+| Alibaba Cloud Linux, RHEL, CentOS, Anolis | `/etc/chrony.conf` | `chronyd` |
+| Ubuntu, Debian | `/etc/chrony/chrony.conf` | `chrony` |
 
-Các dòng server minh họa:
+Illustrative server lines:
 
 ~~~text
 server ntp.cloud.aliyuncs.com minpoll 4 maxpoll 10 iburst
@@ -237,12 +237,12 @@ server ntp11.cloud.aliyuncs.com minpoll 4 maxpoll 10 iburst
 server ntp12.cloud.aliyuncs.com minpoll 4 maxpoll 10 iburst
 ~~~
 
-**Quy trình:** sao lưu file, kiểm tra endpoint/UDP 123, thêm source đúng định dạng, giữ cấu hình driftfile/makestep theo OS, restart **đúng service**, đợi đồng bộ rồi đọc tracking/sources. Đừng thay toàn file chỉ bằng bốn dòng server.
+**Procedure:** back up the config file, verify endpoints/UDP 123, add properly formatted sources, preserve OS defaults like `driftfile`/`makestep`, restart the **correct service**, wait for sync, and verify tracking/sources. Never overwrite the entire file with only four server lines.
 
 ~~~bash
 ls -l /etc/chrony.conf /etc/chrony/chrony.conf 2>/dev/null
 
-# Sau khi sửa đúng file trên máy lab, chọn MỘT lệnh:
+# After editing the right file on a lab host, run ONE command:
 # sudo systemctl restart chronyd     # Alibaba Cloud Linux/RHEL
 # sudo systemctl restart chrony      # Ubuntu/Debian
 
@@ -250,7 +250,7 @@ chronyc tracking
 chronyc sources -v
 ~~~
 
-Không điều chỉnh system clock nhảy nhiều phút/giờ trên production bằng date -s hoặc chronyc makestep khi chưa đánh giá tác động. Bước nhảy thời gian có thể ảnh hưởng token, scheduler, log và giao dịch; cần maintenance window và runbook.
+Never force large multi-minute or multi-hour clock jumps in production with `date -s` or `chronyc makestep` without assessing impact. Time jumps can disrupt tokens, schedulers, logs, and transactions; use a maintenance window and runbook.
 
 ### 4.4. Windows Server: W32Time
 
@@ -262,7 +262,7 @@ w32tm /query /peers
 Get-TimeZone
 ~~~
 
-Nếu Source là **Local CMOS Clock** hoặc đồng bộ thất bại, kiểm tra GPO, DNS/network và NTP. Ví dụ cho **Windows Server standalone** không thuộc AD domain, thực hiện khi được phép:
+If the source is **Local CMOS Clock** or synchronization fails, check GPOs, DNS/network, and NTP. Example for a **standalone Windows Server** not joined to an AD domain, run when authorized:
 
 ~~~powershell
 w32tm /config /manualpeerlist:"ntp.cloud.aliyuncs.com ntp7.cloud.aliyuncs.com ntp8.cloud.aliyuncs.com ntp11.cloud.aliyuncs.com" /syncfromflags:manual /update
@@ -272,87 +272,87 @@ w32tm /query /status
 w32tm /query /source
 ~~~
 
-Máy **domain-joined** thường theo hierarchy giờ của Active Directory, không được tự ghi đè manualpeerlist/GPO. Thay time source của Domain Controller có thể ảnh hưởng Kerberos; cần quy trình AD riêng.
+**Domain-joined** machines normally follow the Active Directory time hierarchy and must not have `manualpeerlist`/GPOs manually overridden. Changing a Domain Controller's time source can impact Kerberos; follow dedicated AD procedures.
 
-### 4.5. PTP là tùy chọn độ chính xác cao
+### 4.5. PTP as a High-Precision Option
 
-Alibaba Cloud có **Precision Time Protocol (PTP)** trên instance type/image/Region hỗ trợ, dành cho workload cần độ chính xác cao hơn NTP phần mềm. PTP phải được bật trong ECS và cấu hình driver/chrony bên trong guest OS; đôi khi cần restart instance để chuyển sang hạ tầng hỗ trợ. Ứng dụng web thông thường không cần bật PTP để đổi timezone.
+Alibaba Cloud supports **Precision Time Protocol (PTP)** on eligible instance types, images, and Regions for workloads requiring higher precision than software NTP. PTP must be enabled at the ECS layer and configured with drivers/`chrony` inside the guest OS; sometimes an instance restart is needed to migrate onto supporting hardware. Ordinary web applications do not need PTP just to manage timezones.
 
-## 5. Quản lý bản vá: kiểm soát rủi ro thay vì cập nhật mù quáng
+## 5. Patch Management: Controlling Risk Instead of Blindly Updating
 
-**Patch management** bao gồm inventory, phát hiện bản vá thiếu, đánh giá mức độ ưu tiên, chọn baseline, triển khai, xác minh và xử lý lỗi. Mục tiêu là giảm thời gian phơi nhiễm lỗ hổng trong khi bảo đảm tính liên tục của dịch vụ.
+**Patch management** encompasses inventorying, detecting missing patches, prioritizing risk, selecting baselines, deploying, verifying, and handling errors. The goal is minimizing vulnerability exposure windows while preserving service continuity.
 
 ~~~mermaid
 flowchart LR
-    A["Inventory OS, packages"] --> B["Scan CVE / missing patches"]
+    A["Inventory OS, packages"] --> B["Scan CVEs / missing patches"]
     B --> C["Risk review + patch baseline"]
     C --> D["Backup + canary"]
-    D --> E["Install + reboot nếu cần"]
+    D --> E["Install + reboot if needed"]
     E --> F{"OS/app/NTP OK?"}
-    F -- "Có" --> G["Triển khai từng batch"]
-    F -- "Không" --> H["Dừng, điều tra và rollback"]
+    F -- "Yes" --> G["Roll out in batches"]
+    F -- "No" --> H["Stop, investigate, and roll back"]
     G --> A
     H --> C
 ~~~
 
-### 5.1. Các loại bản vá và mức ưu tiên
+### 5.1. Patch Types and Prioritization
 
-| Loại cập nhật | Ví dụ | Điều cần đánh giá |
+| Update Type | Examples | What to Evaluate |
 | --- | --- | --- |
-| **Security/CVE** | OpenSSL, OpenSSH, Windows component | Có khai thác thực tế không, Internet exposure |
-| **Kernel** | Sửa privilege escalation, crash, driver | Tương thích kernel module và reboot |
-| **Runtime/library** | Java/JDK, Nginx, thư viện hệ thống | Test API, dependencies và service restart |
-| **Windows cumulative update** | Lỗi Windows Server | Ảnh hưởng IIS/.NET, pending reboot |
-| **OS major upgrade** | Đổi distro/release chính | Migration riêng, không xem là patch tuần |
+| **Security/CVE** | OpenSSL, OpenSSH, Windows components | Active exploitation in the wild, Internet exposure |
+| **Kernel** | Privilege escalation fixes, crashes, drivers | Kernel module compatibility and reboot |
+| **Runtime/library** | Java/JDK, Nginx, system libraries | API testing, dependencies, and service restarts |
+| **Windows cumulative update** | Windows Server fixes | Impact on IIS/.NET, pending reboot |
+| **OS major upgrade** | Switching distros/major releases | Separate migration project, not a weekly patch |
 
-Không quyết định chỉ bằng CVSS: một CVE đang bị khai thác trên ECS có public IP thường cần xử lý sớm hơn lỗ hổng không có đường tấn công trong cấu hình. Các nhóm production, development, staging và bastion host có thể có lịch khác nhau, nhưng đều cần owner và deadline.
+Do not prioritize by CVSS score alone: an actively exploited CVE on a public-IP ECS usually takes priority over a flaw unreachable in your configuration. Production, development, staging, and bastion hosts may follow different cadences, yet all need clear owners and SLAs.
 
-### 5.2. Patch baseline là gì?
+### 5.2. What Is a Patch Baseline?
 
-**Patch baseline** quy định các bản vá được chấp thuận theo hệ điều hành, loại bản vá, mức độ severity và thời gian phê duyệt. Alibaba Cloud OOS Patch Management hỗ trợ default và custom baseline. **Compliant theo baseline không đảm bảo không còn lỗ hổng**, nhất là nếu OS EOL, repository không phát hành advisory hoặc bản vá mới chưa được đưa vào baseline.
+A **patch baseline** defines approved patches by OS, classification, severity, and approval delay. Alibaba Cloud OOS Patch Management supports default and custom baselines. **Being baseline-compliant does not guarantee zero vulnerabilities**, especially if the OS is EOL, repositories lack advisories, or newly disclosed patches aren't in the baseline yet.
 
-| Nhóm máy | Quy ước mẫu | Cách vận hành |
+| Machine Group | Sample Convention | Operational Approach |
 | --- | --- | --- |
-| **dev** | Áp dụng security updates sớm | Phát hiện lỗi ứng dụng và library |
-| **staging** | Gần giống baseline production | Canary, regression và reboot test |
-| **prod** | Chỉ bản vá đã đánh giá | Maintenance window, rolling theo AZ |
-| **bastion** | CVE nghiêm trọng được ưu tiên | Emergency change theo rủi ro |
-| **lab tạm** | Image mới, bản vá phù hợp | Thu hồi tài nguyên khi hết nhu cầu |
+| **dev** | Apply security updates early | Catch application and library regressions |
+| **staging** | Mirrors production baseline | Canary, regression, and reboot testing |
+| **prod** | Only vetted patches | Maintenance windows, rolling by AZ |
+| **bastion** | Critical CVEs prioritized | Risk-driven emergency changes |
+| **ephemeral lab** | Fresh image, current patches | Release resources when no longer needed |
 
-Đây là **quy ước tổ chức**, không phải SLA mặc định của Alibaba Cloud. Với zero-day bị khai thác, có thể cần quy trình emergency patch thay cho lịch cố định.
+These are **organizational conventions**, not default Alibaba Cloud SLAs. Actively exploited zero-days may require emergency patching outside fixed schedules.
 
-## 6. Cập nhật Linux theo đúng package manager
+## 6. Updating Linux with the Proper Package Manager
 
-### 6.1. Nhận diện distro và repository
+### 6.1. Identifying the Distro and Repositories
 
-| Distro | Công cụ thường dùng | Lưu ý |
+| Distro | Common Tool | Notes |
 | --- | --- | --- |
-| Ubuntu / Debian | **APT** | Cần xem dependency, reboot-required |
-| Alibaba Cloud Linux 3/4, RHEL 8+, Anolis OS 8, Rocky/AlmaLinux 8+ | **DNF** | Metadata bảo mật phụ thuộc repository |
-| Alibaba Cloud Linux 2, RHEL 7, CentOS 7 | **YUM** | Phiên bản cũ có thể EOL |
-| SUSE/openSUSE | **Zypper** | Dùng patch source phù hợp |
+| Ubuntu / Debian | **APT** | Check dependencies and `reboot-required` |
+| Alibaba Cloud Linux 3/4, RHEL 8+, Anolis OS 8, Rocky/AlmaLinux 8+ | **DNF** | Security metadata depends on repositories |
+| Alibaba Cloud Linux 2, RHEL 7, CentOS 7 | **YUM** | Older releases may be EOL |
+| SUSE/openSUSE | **Zypper** | Use appropriate patch sources |
 
-Không chạy DNF trên máy Ubuntu hoặc APT trên image Alibaba Cloud Linux chỉ vì thấy chúng ở ví dụ khác. Luôn kiểm tra **/etc/os-release**, source package, chính sách repository và network trước khi cập nhật.
+Never run DNF on Ubuntu or APT on Alibaba Cloud Linux just because you saw them in another example. Always verify **/etc/os-release**, package sources, repository policies, and networking before updating.
 
-### 6.2. Ubuntu/Debian: scan và chuẩn bị
+### 6.2. Ubuntu/Debian: Scanning and Preparation
 
-Ví dụ các lệnh kiểm tra trên máy lab được phép:
+Example inspection commands on an authorized lab machine:
 
 ~~~bash
 cat /etc/os-release
 uname -r
 dpkg -l | grep -E 'linux-image|openssl|openssh-server' | head
 
-# Làm mới metadata repository, chưa nâng tất cả package:
+# Refresh repository metadata without upgrading all packages yet:
 sudo apt update
 
-# Liệt kê package có bản mới:
+# List upgradable packages:
 apt list --upgradable
 ~~~
 
-Sau khi đã review package, dependency và backup, có thể dùng **sudo apt upgrade** theo maintenance plan. **sudo apt full-upgrade** có thể thay hoặc bỏ package để giải quyết dependency và cần kiểm tra kỹ. **do-release-upgrade** là nâng release hệ điều hành, không phải lệnh patch định kỳ.
+After reviewing packages, dependencies, and backups, run **sudo apt upgrade** per your maintenance plan. **sudo apt full-upgrade** can install or remove packages to resolve dependencies and must be reviewed carefully. **do-release-upgrade** performs a major OS release upgrade, not routine patching.
 
-Sau đợt update:
+After updating:
 
 ~~~bash
 if [ -f /var/run/reboot-required ]; then
@@ -362,7 +362,7 @@ uname -r
 systemctl --failed
 ~~~
 
-File **/var/run/reboot-required** thường có trên Ubuntu/Debian-based systems; không phải cơ chế universal cho mọi Linux.
+The file **/var/run/reboot-required** is standard on Ubuntu/Debian systems; it is not universal across all Linux distributions.
 
 ### 6.3. Alibaba Cloud Linux/RHEL: DNF/YUM
 
@@ -374,38 +374,38 @@ sudo dnf updateinfo list security
 sudo dnf updateinfo info --security
 ~~~
 
-Lưu ý: **dnf check-update có thể trả exit code 100 khi có cập nhật**, không nhất thiết là lỗi. Các lệnh security advisory chỉ đủ thông tin khi repository cung cấp metadata. Sau khi review và xác nhận baseline, có thể cân nhắc **sudo dnf upgrade --security** hoặc **sudo dnf upgrade** theo yêu cầu ứng dụng. Với hệ thống YUM, sử dụng lệnh tương ứng theo version.
+Note: **`dnf check-update` can return exit code 100 when updates are available**, which is not an error. Security advisory commands only provide full data when repositories include advisory metadata. After reviewing against your baseline, consider **sudo dnf upgrade --security** or **sudo dnf upgrade** per application requirements. On YUM-based systems, use the equivalent version-matched commands.
 
 ~~~bash
-# Sau khi cài và reboot theo kế hoạch:
+# After installing and rebooting per plan:
 uname -r
 rpm -q openssl openssh-server
 systemctl --failed
 journalctl -b -p err --no-pager
 ~~~
 
-Tránh dùng auto-confirm trên toàn bộ production khi chưa biết danh sách package hoặc có snapshot/rollback.
+Avoid running auto-confirm (`-y`) blindly across production without reviewing the package list or preparing snapshots/rollbacks.
 
-### 6.4. Kernel mới chưa chắc đang chạy
+### 6.4. A New Kernel Isn't Necessarily Running Yet
 
-Khi cập nhật package kernel, file kernel mới đã được đặt trên disk nhưng kernel đang chạy có thể vẫn là phiên bản trước. **uname -r** cho biết kernel hiện hành; thông thường cần reboot mới sử dụng phiên bản mới. Khi boot lỗi, cần khôi phục từ snapshot hoặc phương án kernel rollback được distro hỗ trợ.
+When a kernel package is updated, the new kernel files are written to disk while the running kernel remains the previous version. **`uname -r`** shows the active kernel; a reboot is normally required to boot into the new version. If booting fails, recover from a snapshot or a distro-supported kernel rollback option.
 
-**Kernel Live Patching (KLP)** của Alibaba Cloud Linux giúp áp dụng **một số** security fix kernel quan trọng mà không reboot, nhưng không bao phủ mọi CVE. Đây là biện pháp giảm gián đoạn tạm thời, **không thay thế kernel upgrade và reboot định kỳ**. Cần kiểm tra tính tương thích với kernel đang dùng và trạng thái patch.
+Alibaba Cloud Linux **Kernel Live Patching (KLP)** applies **certain** critical kernel security fixes without a reboot, though it does not cover every CVE. It is a temporary disruption-reduction measure, **not a substitute for periodic kernel upgrades and reboots**. Verify compatibility with your active kernel and patch state.
 
-## 7. Windows Server: Windows Update, WSUS và reboot
+## 7. Windows Server: Windows Update, WSUS, and Reboots
 
-Theo tài liệu ECS cập nhật **24/06/2026**, Windows public images của Alibaba Cloud có thể dùng **Alibaba Cloud Windows Server Update Services (WSUS)** làm nguồn cập nhật mặc định. Với Windows ECS trong VPC, ví dụ endpoint:
+Per ECS documentation updated **June 24, 2026**, Alibaba Cloud Windows public images may use **Alibaba Cloud Windows Server Update Services (WSUS)** as the default update source. For Windows ECS inside a VPC, example endpoints are:
 
 ~~~text
 Update server:      http://update.cloud.aliyuncs.com
 Statistics server:  http://update.cloud.aliyuncs.com
 ~~~
 
-Đây là **server cập nhật Windows**, không phải NTP. Để kiểm tra chính sách, mở:
+This is the **Windows update server**, not NTP. To inspect policies, open:
 
 **Computer Configuration → Administrative Templates → Windows Components → Windows Update**
 
-và xem các mục **Configure Automatic Updates**, **Specify intranet Microsoft Update service location**, hành vi install và reboot. Một số cấu hình mặc định **thông báo cho admin tải/cài**, không tự áp dụng mọi bản vá. Với máy thuộc AD, chính sách domain có thể ưu tiên hơn cấu hình local.
+and review **Configure Automatic Updates**, **Specify intranet Microsoft Update service location**, install behavior, and reboot behavior. Some defaults **notify admins to download/install** rather than auto-applying every patch. On AD-joined servers, domain policies may override local settings.
 
 ~~~powershell
 Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber
@@ -415,24 +415,24 @@ gpresult /r
 w32tm /query /status
 ~~~
 
-**Get-HotFix không liệt kê mọi loại update/driver**; đối chiếu Windows Update history, Event Viewer, build number và kết quả quét từ OOS.
+**`Get-HotFix` does not list all update or driver types**; cross-check Windows Update history, Event Viewer, build numbers, and OOS scan results.
 
-Quy trình: Scan → review Windows cumulative/security updates → snapshot/backup → đặt maintenance window → drain backend khỏi ALB nếu có → install → reboot khi cần → kiểm tra Windows Services/IIS/.NET/application → đưa backend trở lại. Không reboot đồng loạt mọi Windows ECS serving production traffic.
+Workflow: Scan → review Windows cumulative/security updates → snapshot/backup → schedule maintenance window → drain backend from ALB if present → install → reboot if needed → verify Windows Services/IIS/.NET/application → restore backend to pool. Never reboot all production Windows ECS instances simultaneously.
 
-## 8. Cloud Assistant và OOS Patch Management
+## 8. Cloud Assistant and OOS Patch Management
 
-### 8.1. Cloud Assistant là gì?
+### 8.1. What Is Cloud Assistant?
 
-**Cloud Assistant** chạy lệnh Shell, PowerShell, Bat và một số tác vụ vận hành trên ECS từ console/API, không cần đăng nhập trực tiếp qua SSH/RDP từng máy. Theo tài liệu cập nhật **21/09/2026**, công cụ hỗ trợ batch operations, command templates, gửi file, kiểm tra trạng thái tiến trình, cài đặt phần mềm và patch.
+**Cloud Assistant** executes Shell, PowerShell, and Bat commands and operational tasks on ECS from the console/API without logging into each machine over SSH/RDP. Per documentation updated **September 21, 2026**, it supports batch operations, command templates, file transfers, process checks, software installation, and patching.
 
-Điều kiện:
+Prerequisites:
 
-1. **Cloud Assistant agent** đang chạy, online và tương thích OS. Public images thường được cài sẵn, custom image phải xác minh.
-2. Người chạy có quyền RAM thực hiện đúng action trên instance/Region/resource group phù hợp.
-3. Script được review vì có thể chạy với đặc quyền cao và thay đổi OS.
-4. Batch size và concurrency được giới hạn; xem **kết quả từng ECS** thay vì suy từ một execution chung.
+1. **Cloud Assistant agent** is running, online, and OS-compatible. Public images usually preinstall it; custom images must verify it.
+2. The operator holds RAM permissions for the specific action on the target instance/Region/resource group.
+3. Scripts are peer-reviewed because they often run with elevated privileges and modify the OS.
+4. Batch sizes and concurrency are bounded; inspect **per-ECS execution results** rather than assuming success from an aggregate status.
 
-Ví dụ kiểm kê không thay đổi OS:
+Read-only inventory examples:
 
 ~~~bash
 # Cloud Assistant Linux command
@@ -451,175 +451,175 @@ Get-Service W32Time, wuauserv
 
 ### 8.2. OOS Patch Management: Scan, Install, Scheduled Fix
 
-**CloudOps Orchestration Service (OOS) Patch Management** hỗ trợ default/custom patch baseline để scan/cài bản vá trên các dòng Linux/Windows được hỗ trợ. Kiểm tra danh sách OS version/Region mới nhất trước khi bật chính sách.
+**CloudOps Orchestration Service (OOS) Patch Management** supports default and custom patch baselines to scan/install patches on supported Linux/Windows distributions. Check the latest supported OS versions and Regions before enabling policies.
 
-| Chế độ | Tác dụng | Rủi ro/cần xác minh |
+| Mode | Effect | Risks / Things to Verify |
 | --- | --- | --- |
-| **Scan** | Liệt kê missing patches, compliance | Repository và baseline có đầy đủ không? |
-| **Install without reboot** | Cài patch, không tự reboot | Kernel/service có cần restart sau đó? |
-| **Install and reboot if needed** | Tự reboot khi bản vá yêu cầu | Maintenance window và số backend còn Healthy? |
-| **Fix Now** | Thực hiện ngay trên target | Emergency change hoặc lab đã chuẩn bị |
-| **Scheduled Fix / Quick Setup** | Tác vụ theo lịch, có thể định kỳ | Cron/timezone, đối tượng và batch scope |
+| **Scan** | Lists missing patches and compliance | Are repositories and baselines complete? |
+| **Install without reboot** | Installs patches without auto-rebooting | Do the kernel or services still need a restart afterward? |
+| **Install and reboot if needed** | Automatically reboots when patches require it | Maintenance window and remaining Healthy backends? |
+| **Fix Now** | Executes immediately on targets | Emergency changes or prepared labs |
+| **Scheduled Fix / Quick Setup** | Scheduled, optionally recurring execution | Cron/timezone, targets, and batch scope |
 
-**Cảnh báo:** Trong hướng dẫn OOS, chọn **RebootIfNeed** có thể khiến instance tự reboot nếu patch yêu cầu. Tùy chọn tạo **system disk snapshot** trong một số luồng Quick Setup có thể **tắt mặc định**. Phải chủ động chọn chính sách backup thay vì mặc định hệ thống tự chụp snapshot.
+**Warning:** In OOS guides, choosing **RebootIfNeed** can automatically reboot instances when patches require it. Creating a **system disk snapshot** in some Quick Setup flows may be **disabled by default**. Explicitly enable backup policies rather than assuming snapshots are taken automatically.
 
-### 8.3. Quy trình OOS triển khai có kiểm soát
+### 8.3. Controlled OOS Deployment Process
 
-1. Vào OOS console: **Server Management → Patch Management** hoặc **Quick Setup → Patch Management**.
-2. Chọn account, Region, Resource Group/tag và ECS target; kiểm tra Cloud Assistant online.
-3. Chọn baseline phù hợp với distro và chính sách bảo mật.
-4. Chạy **Scan-only**, đọc báo cáo và phân loại patch theo rủi ro/khả năng khai thác.
-5. Chọn canary/staging, chạy regression test ứng dụng và khả năng reboot.
-6. Tạo snapshot/backup và kiểm tra khả năng khôi phục.
-7. Lên lịch ngoài giờ cao điểm; phân nhóm theo AZ/ứng dụng để không mất toàn bộ backend.
-8. Chọn reboot policy rõ ràng, giới hạn concurrent patching.
-9. Theo dõi execution output từng máy, xử lý failed instances.
-10. Kiểm tra lại OS/kernel/build, NTP, app, network, ALB health và compliance; ghi exception.
+1. Open the OOS console: **Server Management → Patch Management** or **Quick Setup → Patch Management**.
+2. Select account, Region, Resource Group/tags, and ECS targets; verify Cloud Assistant is online.
+3. Choose a baseline matching the distro and security policy.
+4. Run **Scan-only**, inspect the report, and classify patches by risk/exploitability.
+5. Select canary/staging servers and run application regression and reboot tests.
+6. Create snapshots/backups and verify restore capability.
+7. Schedule outside peak hours; group batches by AZ/application so not all backends go down together.
+8. Set an explicit reboot policy and limit concurrent patching.
+9. Monitor per-instance execution output and handle failed instances.
+10. Re-verify OS/kernel/build, NTP, app, networking, ALB health, and compliance; document exceptions.
 
-**Tự động hóa không loại bỏ trách nhiệm kỹ thuật.** Patch vẫn có thể làm xung đột driver/kernel, repository có thể tạm lỗi, snapshot có thể không chứa dữ liệu giao dịch chưa ghi xuống disk, và hàng trăm máy reboot cùng lúc có thể gây outage.
+**Automation does not remove engineering responsibility.** Patches can still cause driver/kernel conflicts, repositories can fail transiently, snapshots might omit unflushed transactions, and rebooting hundreds of servers at once can cause an outage.
 
-## 9. Snapshot, backup và rollback an toàn
+## 9. Snapshots, Backups, and Safe Rollback
 
-Alibaba Cloud ECS hỗ trợ snapshot system disk/data disk. Theo tài liệu cập nhật **29/10/2026**, snapshot mặc định thường **crash-consistent**: phản ánh dữ liệu đã ghi xuống disk tại thời điểm tạo, không bảo đảm state trong memory hoặc toàn bộ transaction ứng dụng đã đồng bộ.
+Alibaba Cloud ECS supports system disk and data disk snapshots. Per documentation updated **October 29, 2026**, default snapshots are typically **crash-consistent**: they capture data already flushed to disk at snapshot creation time, without guaranteeing in-memory state or in-flight application transactions are synchronized.
 
-| Cơ chế | Phạm vi bảo vệ | Không nên giả định |
+| Mechanism | Protection Scope | Do Not Assume |
 | --- | --- | --- |
-| **System disk snapshot** | OS và dữ liệu trên system disk | Không tự sao lưu data disk hoặc RDS |
-| **Data disk snapshot** | Dữ liệu đã ghi trên data disk | Không mặc nhiên transaction-consistent |
-| **Application-consistent backup** | Dữ liệu đã flush/quiesce theo ứng dụng | Cần phối hợp workload và kiểm thử restore |
-| **RDS backup** | Database theo khả năng và chính sách RDS | Không thay snapshot OS |
-| **Golden image** | OS/package baseline để tạo ECS mới | Không backup dữ liệu đang phát sinh |
-| **IaC/configuration repo** | Có thể tái lập cấu hình | Không chứa dữ liệu giao dịch nếu không có backup riêng |
+| **System disk snapshot** | OS and data on the system disk | Does not back up data disks or RDS |
+| **Data disk snapshot** | Flushed data on the data disk | Not inherently transaction-consistent |
+| **Application-consistent backup** | Data flushed/quiesced by the app | Requires workload coordination and restore testing |
+| **RDS backup** | Database per RDS features and policies | Does not replace OS snapshots |
+| **Golden image** | OS/package baseline for launching new ECS | Does not back up continuously generated data |
+| **IaC/configuration repo** | Recreates infrastructure/configs | Contains no transactional data without separate backups |
 
-### 9.1. Trước thay đổi quan trọng
+### 9.1. Before Major Changes
 
-- Xác nhận backup/snapshot hoàn thành; system disk và data disk/RDS được bảo vệ đúng phạm vi.
-- Ghi lại instance ID, image, OS version/kernel/build, package list, release ID ứng dụng, NTP source, service config.
-- Kiểm thử khả năng restore, quyền truy cập console/serial console và thời gian phục hồi mong đợi.
-- Định nghĩa tiêu chí dừng rollout: backend không boot, 5xx tăng, health check lỗi, network/time sync bất thường.
-- Chuẩn bị rollback application **riêng** với rollback kernel/system disk và kế hoạch bảo vệ dữ liệu mới.
+- Confirm backups/snapshots completed; verify system disks, data disks, and RDS are all covered within scope.
+- Record instance ID, image, OS version/kernel/build, package list, app release ID, NTP source, and service configs.
+- Test restore capability, console/serial console access, and expected recovery time.
+- Define stop-rollout criteria: backend fails to boot, 5xx spikes, health checks fail, or network/time sync anomalies.
+- Keep application rollback **separate** from kernel/system disk rollback and protect newly written data.
 
-### 9.2. Khi patch thất bại
+### 9.2. When Patching Fails
 
-1. Dừng patch các instance tiếp theo.
-2. Xác định lỗi ở application, package, kernel, network, agent hay hệ thống dữ liệu.
-3. Nếu lỗi package/app, cân nhắc rollback version hoặc config theo quy trình.
-4. Nếu instance không boot, dùng công cụ phục hồi/snapshot/OS rollback theo hỗ trợ của ECS.
-5. Trước khi rollback disk, đánh giá dữ liệu phát sinh sau thời điểm snapshot: **khôi phục snapshot cũ có thể làm mất các thay đổi đó**.
-6. Sau rollback, xác minh OS, NTP, agent, network, mount, ALB health và trạng thái dữ liệu.
+1. Halt patching on subsequent instances.
+2. Isolate whether the fault lies in the application, package, kernel, network, agent, or data layer.
+3. If an application/package bug, consider rolling back the package version or configuration per procedure.
+4. If the instance fails to boot, use ECS recovery tools/snapshots/OS rollback as supported.
+5. Before rolling back a disk, evaluate data written after the snapshot: **restoring an older snapshot will discard subsequent changes**.
+6. Post-rollback, verify OS, NTP, agents, networking, mounts, ALB health, and data integrity.
 
-Đừng tự động rollback disk chứa dữ liệu nghiệp vụ đang ghi khi chưa thống nhất với owner dữ liệu. Snapshot và backup có chi phí lưu trữ; đặt retention và kiểm tra restore định kỳ.
+Never automatically roll back a disk storing actively written business data without aligning with the data owner. Snapshots and backups incur storage costs; set retention limits and periodically test restores.
 
-## 10. Tình huống thực tế: rolling patch hai ECS chạy Spring Boot
+## 10. Real-World Scenario: Rolling Patch of Two Spring Boot ECS Instances
 
-Giả sử:
+Suppose:
 
-- VPC **10.64.0.0/16**, hai vSwitch thuộc hai AZ.
-- **ECS-A 10.64.16.10:8080**, **ECS-B 10.64.17.10:8080**.
-- ALB HTTPS 443 phân phối request vào server group hai ECS.
-- RDS lưu dữ liệu, OSS lưu file, CloudMonitor/SLS giám sát.
+- VPC **10.64.0.0/16** with two vSwitches in two AZs.
+- **ECS-A 10.64.16.10:8080** and **ECS-B 10.64.17.10:8080**.
+- HTTPS 443 ALB distributes requests across a server group with both ECS instances.
+- RDS stores data, OSS stores files, and CloudMonitor/SLS handle monitoring.
 
 ~~~mermaid
 flowchart TB
-    CLIENT["Client"] --> ALB["ALB HTTPS"]
+    CLIENT["Clients"] --> ALB["ALB HTTPS"]
     ALB --> A["ECS-A: Java + chrony + baseline"]
     ALB --> B["ECS-B: Java + chrony + baseline"]
     A --> DB["ApsaraDB RDS"]
     B --> DB
     A --> OSS["OSS"]
     B --> OSS
-    OOS["OOS Patch Management"] -. "Patch từng batch" .-> A
-    OOS -. "Patch từng batch" .-> B
+    OOS["OOS Patch Management"] -. "Patch in batches" .-> A
+    OOS -. "Patch in batches" .-> B
     MON["CloudMonitor / SLS"] -. "Metrics/logs" .-> A
     MON -. "Metrics/logs" .-> B
 ~~~
 
-### 10.1. Cách triển khai
+### 10.1. Deployment Flow
 
 ~~~mermaid
 flowchart LR
     START["Scan + canary PASS"] --> BACKUP["Snapshot/backup"]
-    BACKUP --> DRAINA["Drain ECS-A khỏi ALB"]
+    BACKUP --> DRAINA["Drain ECS-A from ALB"]
     DRAINA --> PATCHA["Patch + reboot ECS-A"]
     PATCHA --> CHECKA{"ECS-A Healthy?"}
-    CHECKA -- "Không" --> STOP["Dừng rollout + rollback"]
-    CHECKA -- "Có" --> ADDA["Cho ECS-A nhận traffic"]
+    CHECKA -- "No" --> STOP["Halt rollout + roll back"]
+    CHECKA -- "Yes" --> ADDA["Return ECS-A to traffic"]
     ADDA --> DRAINB["Drain ECS-B"]
     DRAINB --> PATCHB["Patch + reboot ECS-B"]
     PATCHB --> CHECKB{"App/NTP/metrics OK?"}
-    CHECKB -- "Không" --> STOP
-    CHECKB -- "Có" --> DONE["Hoàn tất patch compliance"]
+    CHECKB -- "No" --> STOP
+    CHECKB -- "Yes" --> DONE["Patch compliance complete"]
 ~~~
 
-**Điều kiện then chốt:** Một ECS còn lại phải đủ capacity nhận toàn bộ traffic trong lúc máy kia maintenance. Health check và connection draining của ALB phải được kiểm thử. Nếu dependency như RDS bị lỗi, rolling patch không tự giải quyết điểm lỗi đó.
+**Critical condition:** the remaining ECS must have sufficient capacity to handle all traffic while the other is under maintenance. ALB health checks and connection draining must be tested beforehand. If a shared dependency like RDS fails, rolling patches will not fix that point of failure.
 
-### 10.2. Sau mỗi đợt patch phải kiểm chứng
+### 10.2. Post-Patch Verification Checklist
 
-| Hạng mục | Cách kiểm tra |
+| Item | How to Verify |
 | --- | --- |
-| **OS/kernel mới** | uname -r, package version hoặc Windows build |
-| **Time sync** | chronyc tracking, w32tm /query /status |
-| **Application startup** | systemctl/Get-Service, HTTP readiness |
-| **ALB backend** | Healthy sau khi restart, request thực thành công |
-| **Tài nguyên phụ thuộc** | Kết nối RDS, OSS, SLS và mạng private |
-| **Hiệu năng** | 5xx, latency p95/p99, CPU/RAM/disk, network |
-| **Bảo mật** | SG/firewall, SSH/RDP, agent, audit |
-| **Compliance** | OOS scan lại và lưu execution result |
+| **New OS/kernel** | `uname -r`, package versions, or Windows build |
+| **Time sync** | `chronyc tracking`, `w32tm /query /status` |
+| **Application startup** | `systemctl`/`Get-Service`, HTTP readiness |
+| **ALB backend** | Healthy after restart, real requests succeed |
+| **Dependent resources** | Connectivity to RDS, OSS, SLS, and private network |
+| **Performance** | 5xx rate, p95/p99 latency, CPU/RAM/disk, network |
+| **Security** | SG/firewall, SSH/RDP, agents, auditing |
+| **Compliance** | Re-run OOS scan and archive execution results |
 
-## 11. Giám sát, báo cáo tuân thủ và chi phí
+## 11. Monitoring, Compliance Reporting, and Cost
 
-| Dữ liệu | Nguồn | Mục tiêu |
+| Data | Source | Goal |
 | --- | --- | --- |
-| OS/kernel/build, image date | Cloud Assistant, ECS inventory | OS EOL và phiên bản sai lệch |
-| Clock offset/time source | chronyc, w32tm | Cảnh báo drift |
-| CVE/missing patches | OOS, Security Center | Ưu tiên xử lý |
-| Reboot pending | OS tools, Windows Update history | Xây maintenance window |
-| Agent status | Cloud Assistant | Tìm máy không quản trị tự động được |
-| Patch execution output | OOS/Cloud Assistant | Điều tra lỗi batch |
-| Disk available | CloudMonitor/OS | Tránh update thất bại vì thiếu dung lượng |
-| Snapshot age / restore | ECS snapshot, RDS backup | Đảm bảo khả năng khôi phục |
-| App 5xx/latency | ALB, SLS, CloudMonitor | Chứng minh hệ thống phục vụ thật |
-| Change audit | ActionTrail, ticket, OS log | Quy trách nhiệm thay đổi |
+| OS/kernel/build, image date | Cloud Assistant, ECS inventory | Detect EOL OSes and version drift |
+| Clock offset/time source | `chronyc`, `w32tm` | Alert on clock drift |
+| CVEs/missing patches | OOS, Security Center | Prioritize remediation |
+| Pending reboots | OS tools, Windows Update history | Schedule maintenance windows |
+| Agent status | Cloud Assistant | Find instances unreachable by automation |
+| Patch execution output | OOS/Cloud Assistant | Investigate batch failures |
+| Disk available | CloudMonitor/OS | Prevent update failures from disk full |
+| Snapshot age / restore | ECS snapshots, RDS backups | Ensure recoverability |
+| App 5xx/latency | ALB, SLS, CloudMonitor | Prove the system serves live users |
+| Change audit | ActionTrail, tickets, OS logs | Maintain change accountability |
 
-Ví dụ có 100 ECS trong phạm vi baseline và 92 ECS compliant:
+Suppose 100 ECS instances are in baseline scope and 92 are compliant:
 
 \[
 \text{Patch compliance}=\frac{92}{100}\times100\%=92\%
 \]
 
-Tỷ lệ 92% chưa đủ để đánh giá an toàn: cần biết 8 ECS chưa đạt có public exposure, dữ liệu nhạy cảm hoặc CVE đang bị khai thác không. Theo dõi thêm số máy EOL, tỷ lệ time sync pass, thời gian khắc phục critical CVE, số lần patch/reboot thất bại và số incident do cập nhật.
+A 92% score alone cannot confirm safety: you must know whether the 8 non-compliant instances have public exposure, sensitive data, or actively exploited CVEs. Also track EOL host counts, time sync pass rates, critical CVE remediation time, patch/reboot failure counts, and update-induced incidents.
 
-Dùng tag **project, environment, owner, costcenter** để phân loại ECS, backup và chi phí. Snapshot lưu trữ, máy canary bổ sung, log retention và thời gian ECS Running đều có thể phát sinh chi phí; chỉ giữ tài nguyên cần thiết theo chính sách.
+Use tags **`project`, `environment`, `owner`, `costcenter`** to classify ECS instances, backups, and costs. Snapshot storage, extra canary machines, log retention, and ECS Running hours all incur fees; retain only resources required by policy.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ban đầu |
+| Symptom | Possible Cause | Initial Check |
 | --- | --- | --- |
-| JWT/TLS bị từ chối bất thường | Clock skew | chronyc tracking, w32tm /query /status |
-| chronyd active nhưng chưa sync | NTP không reachable | chronyc sources -v, DNS/UDP 123 |
-| W32Time Source = Local CMOS Clock | Nguồn thời gian/GPO lỗi | w32tm /query /peers, network |
-| Sau đổi timezone cron chạy khác giờ | Job dùng local time | timedatectl, crontab/timer |
-| Cloud-init không chạy User Data | Custom image thiếu agent/datasource | cloud-init status/log |
-| APT không update | Repository/EOL, DNS, proxy | apt update output |
-| DNF trả exit code 100 | Có update khả dụng | dnf check-update output |
-| OOS không scan ECS | Agent offline/RAM thiếu quyền | Cloud Assistant/OOS result |
-| Kernel mới nhưng uname -r cũ | Chưa reboot hoặc kernel boot cũ | boot config, reboot plan |
-| Windows không lấy patch | WSUS/GPO/service/network | Windows Update, wuauserv |
-| ECS không boot sau patch | Kernel/driver/module lỗi | Console log, snapshot/recovery |
-| App không lên sau reboot | Service chưa enable, dependency lỗi | systemctl, Event Viewer |
-| Hai ECS cùng down khi patch | Reboot đồng thời | OOS schedule, ALB health |
-| Rollback gây mất file mới | Snapshot có trước thời điểm ghi | Data disk/RDS backup |
-| OS đã patched nhưng lộ SSH/RDP | SG/firewall/account chưa harden | Exposure/port và identity audit |
+| JWT/TLS unexpectedly rejected | Clock skew | `chronyc tracking`, `w32tm /query /status` |
+| `chronyd` active but unsynchronized | NTP unreachable | `chronyc sources -v`, DNS/UDP 123 |
+| W32Time Source = Local CMOS Clock | Broken time source/GPO | `w32tm /query /peers`, network |
+| Cron runs at wrong hour after timezone change | Job relies on local time | `timedatectl`, crontab/timers |
+| Cloud-init skips User Data | Custom image lacks agent/datasource | `cloud-init` status/logs |
+| APT fails to update | Repository/EOL, DNS, proxy | `apt update` output |
+| DNF returns exit code 100 | Updates are available | `dnf check-update` output |
+| OOS cannot scan ECS | Agent offline / insufficient RAM permissions | Cloud Assistant/OOS execution result |
+| New kernel installed, `uname -r` still old | Not rebooted or booting old kernel | Boot config, reboot plan |
+| Windows fails to fetch patches | WSUS/GPO/service/network | Windows Update, `wuauserv` |
+| ECS fails to boot post-patch | Broken kernel/driver/module | Console logs, snapshot/recovery |
+| App fails to start after reboot | Service not enabled or dependency failed | `systemctl`, Event Viewer |
+| Both ECS instances down during patching | Simultaneous reboots | OOS schedule, ALB health |
+| Rollback loses newly written files | Snapshot predates writes | Data disk/RDS backups |
+| OS patched, SSH/RDP still exposed | SG/firewall/accounts unhardened | Exposure/port and identity audits |
 
-Nguyên tắc xử lý: **thu thập dữ liệu trước khi sửa**, so sánh một instance lỗi với một instance khỏe cùng image/baseline, đọc logs/repository/route/agent, rồi thử phương án có khả năng rollback. Không tắt firewall hoặc chạy lệnh sửa quyền đại trà chỉ để giảm lỗi tạm thời.
+Troubleshooting rule: **gather data before making fixes**, compare a failing instance against a healthy instance with the same image/baseline, inspect logs/repos/routes/agents, and apply fixes with a clear rollback path. Never disable firewalls or run broad permission changes just to suppress errors temporarily.
 
-## 13. Bài thực hành: chuẩn hóa OS và patch một nhóm ECS
+## 13. Practice Exercise: Standardizing OS and Patching an ECS Fleet
 
-**Bối cảnh:** Team commerce có hai ECS chạy ứng dụng Spring Boot sau ALB. Một máy dùng Alibaba Cloud Linux 3, một máy dùng Ubuntu LTS trong môi trường lab. Nhóm cần đo giờ, kiểm tra bản vá và thiết kế bảo trì không làm mất dịch vụ.
+**Context:** The Commerce team runs two ECS instances serving a Spring Boot application behind an ALB. One uses Alibaba Cloud Linux 3 and one uses Ubuntu LTS in a lab environment. The team must check time sync, inspect missing patches, and design zero-downtime maintenance.
 
-### Nhiệm vụ A – Inventory và đồng bộ thời gian
+### Task A – Inventory and Time Synchronization
 
-Trên Linux ECS lab được phép:
+On authorized Linux lab ECS instances:
 
 ~~~bash
 cat /etc/os-release
@@ -633,7 +633,7 @@ df -h
 systemctl --failed
 ~~~
 
-Trên Windows ECS lab nếu có:
+On Windows lab ECS if present:
 
 ~~~powershell
 Get-ComputerInfo | Select-Object WindowsProductName, OsBuildNumber, TimeZone
@@ -643,105 +643,105 @@ w32tm /query /source
 Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 10
 ~~~
 
-Tạo bảng:
+Build a table:
 
-| Trường | Giá trị cần ghi |
+| Field | Values to Record |
 | --- | --- |
-| ECS ID/Region/AZ/owner | Từ ECS console và tag |
-| OS/version/kernel/build | Từ guest OS |
-| Clock source/offset/timezone | chronyc hoặc w32tm |
+| ECS ID/Region/AZ/owner | From ECS console and tags |
+| OS/version/kernel/build | From guest OS |
+| Clock source/offset/timezone | `chronyc` or `w32tm` |
 | Cloud Assistant status | Online/offline |
 | Missing patches | OOS Scan report |
-| Backup/snapshot | ID và thời điểm |
+| Backup/snapshot | ID and timestamp |
 | App health | ALB Healthy, HTTP readiness |
 
-### Nhiệm vụ B – Kiểm tra NTP
+### Task B – Verifying NTP
 
-1. Xác định distro, chrony hoặc ntpd và NTP source hiện hành.
-2. Kiểm tra offset và trạng thái nguồn, không chỉ service active.
-3. Nếu máy lab chưa chuẩn, cập nhật nhiều NTP domains nội bộ và restart đúng service.
-4. So sánh offset/Leap status trước và sau. Trên Windows standalone, kiểm tra W32Time.
-5. Giải thích tại sao đổi timezone thành Asia/Ho_Chi_Minh không sửa clock skew.
+1. Identify the distro, `chrony` or `ntpd`, and current NTP sources.
+2. Check offset and source state, not merely whether the service is active.
+3. If the lab host is misconfigured, add multiple internal Alibaba Cloud NTP domains and restart the correct service.
+4. Compare offset and Leap status before and after. On standalone Windows, check W32Time.
+5. Explain why changing the timezone to `Asia/Ho_Chi_Minh` does not fix clock skew.
 
-**Không cố tạo độ lệch thời gian lớn trên production**. Nếu muốn thử lỗi JWT, dùng dữ liệu mô phỏng hoặc lab cô lập.
+**Never intentionally induce large clock skew in production.** To test JWT expiration errors, use simulated test data or an isolated lab.
 
-### Nhiệm vụ C – Scan và lập lịch patch
+### Task C – Scanning and Scheduling Patches
 
-1. Xem Cloud Assistant agent trong ECS console.
-2. Vào OOS Patch Management và thực hiện **Scan-only** trên các ECS lab.
-3. Ghi patch baseline, missing packages, severity và reboot requirement.
-4. Chuẩn bị snapshot system/data disk và backup ứng dụng/dữ liệu theo thực tế.
-5. Thiết kế thứ tự **lab → staging → canary → ECS-A → ECS-B**.
-6. Nếu được phép cài bản vá, thực hiện trong môi trường lab, kiểm tra OS/kernel, NTP, service và ALB health sau reboot.
-7. Ghi execution ID, trạng thái từng máy và cách rollback khi fail.
+1. Check the Cloud Assistant agent in the ECS console.
+2. Open OOS Patch Management and run **Scan-only** on the lab ECS instances.
+3. Record patch baseline, missing packages, severities, and reboot requirements.
+4. Prepare system/data disk snapshots and application/data backups per scenario.
+5. Design the rollout order: **lab → staging → canary → ECS-A → ECS-B**.
+6. If authorized to install patches, run them in the lab, then verify OS/kernel, NTP, services, and ALB health post-reboot.
+7. Record execution ID, per-machine status, and rollback steps on failure.
 
-### Nhiệm vụ D – Phân tích tình huống
+### Task D – Scenario Analysis
 
-| Tình huống | Câu hỏi quan trọng | Kết quả cần nêu |
+| Scenario | Key Question | Expected Finding |
 | --- | --- | --- |
-| chronyd active nhưng lệch 5 phút | Có nguồn NTP hợp lệ không? | Kiểm tra sources, route, UDP 123 |
-| Custom image không chạy User Data | cloud-init/datasource có tương thích? | Xem version, log và cấu hình |
-| Windows Update không tải patch | GPO/WSUS có đúng? | Kiểm tra update service và endpoint |
-| Kernel upgrade xong ứng dụng không khởi động | Driver, service hay network lỗi? | Dừng rollout, recovery/rollback |
-| OOS bật RebootIfNeed cho cả hai ECS | Có còn backend nhận traffic? | Chia batch, dùng ALB draining |
-| Snapshot OS có nhưng file nằm ở data disk | Backup đã bao gồm dữ liệu đó? | Backup data disk riêng |
-| Thay UTC sang UTC+7 | System clock offset thay đổi? | Không, chỉ cách hiển thị/schedule |
+| `chronyd` active but 5 minutes skewed | Is there a valid NTP source? | Check sources, routes, UDP 123 |
+| Custom image ignores User Data | Are cloud-init/datasource compatible? | Check version, logs, and config |
+| Windows Update won't download patches | Are GPO/WSUS properly set? | Check update service and endpoint |
+| App fails to start after kernel upgrade | Driver, service, or network failure? | Halt rollout, recover/roll back |
+| OOS enables RebootIfNeed on both ECS instances | Are any backends left to serve traffic? | Batch updates, use ALB draining |
+| OS snapshot exists, files live on data disk | Does that backup cover the data? | Back up data disks separately |
+| Switching UTC to UTC+7 | Does system clock offset change? | No, only display and local schedules |
 
-**Tiêu chí hoàn thành:** Có inventory, bằng chứng giờ đồng bộ, danh sách patch theo baseline, kế hoạch snapshot/rollback, rolling deployment, monitoring và owner. Không cần tạo outage hoặc phát sinh phí cloud thật nếu không có quyền/môi trường.
+**Completion criteria:** inventory, proof of time synchronization, baseline patch list, snapshot/rollback plan, rolling deployment plan, monitoring, and owners. No real outage or cloud spend is required if permissions or sandbox access are unavailable.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Alibaba Cloud có tự cập nhật mọi package bên trong ECS không?** Không. Khách hàng quản trị guest OS hoặc cấu hình công cụ tự động theo chính sách.
+**1. Does Alibaba Cloud automatically update every package inside ECS?** No. Customers manage the guest OS or configure automated tooling per policy.
 
-**2. cloud-init khác Cloud Assistant thế nào?** cloud-init khởi tạo Linux từ metadata/User Data; Cloud Assistant thực thi tác vụ quản trị trên ECS từ console/API.
+**2. How does cloud-init differ from Cloud Assistant?** cloud-init initializes Linux from metadata/User Data; Cloud Assistant executes operational commands on ECS from the console/API.
 
-**3. Đổi timezone có sửa NTP offset không?** Không. Timezone chỉ đổi cách biểu diễn local time.
+**3. Does changing timezone fix NTP offset?** No. Timezone only alters local time display.
 
-**4. Nên dùng bao nhiêu nguồn NTP?** Nên có nhiều nguồn đáng tin cậy và ưu tiên endpoint nội bộ Alibaba Cloud trên ECS.
+**4. How many NTP sources should be configured?** Configure multiple reliable sources, preferring Alibaba Cloud internal endpoints inside VPC ECS.
 
-**5. Có nên chạy chronyd và ntpd đồng thời?** Không, tránh hai daemon cùng chỉnh đồng hồ.
+**5. Should `chronyd` and `ntpd` run simultaneously?** No, avoid having two daemons adjust the clock at the same time.
 
-**6. Kernel đã cập nhật mà uname -r vẫn cũ?** Kernel mới chưa được boot; thường phải reboot.
+**6. Kernel was updated, yet `uname -r` shows the old version?** The new kernel is not booted yet; a reboot is normally required.
 
-**7. Kernel Live Patching thay được mọi reboot?** Không; chỉ áp dụng những bản vá và kernel được hỗ trợ.
+**7. Can Kernel Live Patching replace every reboot?** No; it covers only supported patches and kernels.
 
-**8. OOS có thể tự reboot ECS?** Có nếu bật RebootIfNeed khi patch yêu cầu restart.
+**8. Can OOS reboot an ECS automatically?** Yes, if `RebootIfNeed` is enabled and a patch requires a restart.
 
-**9. Snapshot system disk có bảo vệ RDS/data disk không?** Không; cần backup đúng từng nguồn dữ liệu.
+**9. Does a system disk snapshot protect RDS or data disks?** No; each data source requires its own backup.
 
-**10. Vì sao patch ECS sau ALB theo lượt?** Để còn backend đủ capacity xử lý request trong lúc máy kia reboot.
+**10. Why patch ECS instances behind an ALB one by one?** So healthy backends retain enough capacity to serve requests while another reboots.
 
-**11. OOS compliant có nghĩa không còn CVE?** Không; kết quả theo baseline/repository, cần xem OS EOL và scan khác.
+**11. Does OOS compliance mean zero remaining CVEs?** No; compliance reflects the baseline/repository—also check OS EOL and broader scans.
 
-**12. Windows ECS lấy patch từ WSUS thay vì Microsoft là lỗi?** Không nhất thiết; Alibaba Cloud có cấu hình WSUS mặc định cho nhiều Windows public images.
+**12. Is a Windows ECS pulling patches from WSUS instead of Microsoft a bug?** Not necessarily; Alibaba Cloud configures internal WSUS by default on many Windows public images.
 
-## 15. Thuật ngữ cần nhớ
+## 15. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **ECS** | Elastic Compute Service, máy chủ ảo Alibaba Cloud |
-| **Guest OS** | Hệ điều hành bên trong instance |
-| **Public/custom/golden image** | Image công khai/tự tạo/chuẩn hóa |
-| **cloud-init** | Công cụ khởi tạo Linux từ metadata/User Data |
-| **Vminit** | Công cụ khởi tạo Windows ECS |
-| **Cloud Assistant** | Agent và dịch vụ quản trị ECS bằng command |
+| **ECS** | Elastic Compute Service, Alibaba Cloud virtual server |
+| **Guest OS** | Operating system running inside the instance |
+| **Public/custom/golden image** | Public / self-created / standardized image |
+| **cloud-init** | Tool initializing Linux from metadata/User Data |
+| **Vminit** | Windows ECS initialization tool |
+| **Cloud Assistant** | Agent and service managing ECS via commands |
 | **OOS** | CloudOps Orchestration Service |
-| **Patch baseline** | Quy tắc phê duyệt/chọn bản vá |
+| **Patch baseline** | Rules approving/selecting patches |
 | **NTP** | Network Time Protocol |
-| **Chrony** | Dịch vụ đồng bộ thời gian Linux |
-| **W32Time** | Dịch vụ đồng bộ thời gian Windows |
+| **Chrony** | Linux time synchronization service |
+| **W32Time** | Windows time synchronization service |
 | **PTP** | Precision Time Protocol |
-| **UTC / timezone** | Giờ chuẩn quốc tế / cách hiển thị địa phương |
-| **Clock skew** | Sai lệch giữa system clock và nguồn tham chiếu |
+| **UTC / timezone** | Coordinated Universal Time / local time display |
+| **Clock skew** | Difference between system clock and reference time |
 | **KLP** | Kernel Live Patching |
-| **Snapshot** | Bản sao disk tại một thời điểm |
-| **Crash-consistent** | Snapshot dữ liệu đã ghi xuống disk, không hẳn transaction-consistent |
-| **Canary/rolling update** | Triển khai thử trên ít máy/cập nhật từng đợt |
-| **EOL** | End of Life, hết vòng đời hỗ trợ |
+| **Snapshot** | Point-in-time copy of a disk |
+| **Crash-consistent** | Snapshot of disk-flushed data, not necessarily transaction-consistent |
+| **Canary/rolling update** | Trial deployment on a small subset / phased updates |
+| **EOL** | End of Life, end of vendor support lifecycle |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các nguồn Alibaba Cloud bên dưới được đối chiếu với tài liệu cập nhật **trong năm 2026**. Khi thực hành cần kiểm tra lại Region, distro/image version, instance type và giới hạn hiện hành:
+The Alibaba Cloud sources below match documentation updated **in 2026**. Verify Region, distro/image versions, instance types, and current limits during practice:
 
 1. [ECS – Best practices for ECS instance security](https://www.alibabacloud.com/help/en/ecs/user-guide/best-security-practices).
 2. [ECS – Initialization tools: cloud-init and Vminit](https://www.alibabacloud.com/help/en/ecs/user-guide/manage-the-instance-initialization-configuration).
@@ -764,4 +764,4 @@ Các nguồn Alibaba Cloud bên dưới được đối chiếu với tài liệ
 19. [ECS – Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview).
 20. [ECS – Replace operating system](https://www.alibabacloud.com/help/en/ecs/user-guide/replace-the-operating-system-of-an-instance).
 
-**Ghi nhớ:** ECS Running chưa đủ để khẳng định production readiness. Hãy chuẩn hóa **image và guest OS**, bảo vệ tài khoản/network, **xác minh NTP thực sự đồng bộ**, triển khai **security patch theo baseline và batch có kiểm soát**, chuẩn bị **backup/rollback**, rồi theo dõi application health, logs và chi phí suốt vòng đời.
+**Key takeaway:** ECS Running alone does not prove production readiness. Standardize **images and guest OSes**, protect accounts and networks, **verify NTP is truly synchronized**, roll out **security patches by baseline in controlled batches**, prepare **backups/rollbacks**, and continuously monitor application health, logs, and costs throughout the lifecycle.

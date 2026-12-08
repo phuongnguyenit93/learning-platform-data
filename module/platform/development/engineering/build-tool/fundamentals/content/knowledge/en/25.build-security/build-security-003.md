@@ -1,45 +1,45 @@
-# Checksum và chữ ký: kiểm tra toàn vẹn và xác minh nguồn
+# Checksums and Signatures: Integrity Checks and Source Verification
 
-Khi tải dependency, nhận một JAR từ nhà cung cấp hoặc tạo artifact để phát hành, cần xác định hai điều: nội dung có bị thay đổi so với bản đã được chấp nhận hay không, và artifact có thực sự đến từ nguồn hoặc người phát hành mà ta tin cậy hay không. **Checksum** và **chữ ký số** hỗ trợ hai mục tiêu liên quan nhưng khác nhau.
+When downloading dependencies, receiving a JAR from a vendor, or building an artifact for release, two things must be determined: whether the contents have been altered compared to an approved version, and whether the artifact genuinely comes from a source or publisher you trust. **Checksums** and **digital signatures** support these two related but distinct goals.
 
-Checksum là giá trị băm được tính từ byte của file. Nếu chỉ một bit thay đổi, giá trị băm có xác suất rất cao thay đổi theo. Chữ ký số dùng khóa riêng để ký dữ liệu và khóa công khai để xác minh chữ ký, qua đó liên kết artifact với danh tính hoặc khóa của bên ký. Một checksum đúng có thể chứng minh file giống với một digest đã tin cậy; chữ ký hợp lệ có thể chứng minh dữ liệu được ký bởi người giữ khóa riêng tương ứng. Cả hai chỉ có ý nghĩa khi nguồn của checksum hoặc khóa công khai được xác minh đáng tin cậy.
+A checksum is a hash value calculated from a file's bytes. If even a single bit changes, the hash value changes with overwhelmingly high probability. A digital signature uses a private key to sign data and a public key to verify the signature, thereby linking the artifact to the signer's identity or key. A valid checksum can prove a file matches a trusted digest; a valid signature can prove data was signed by the holder of the corresponding private key. Both are meaningful only when the source of the checksum or the public key is verified as trustworthy.
 
-Trong Gradle, có thể kiểm soát dependency bằng **dependency verification** với checksum và chữ ký PGP, kiểm tra Gradle Wrapper distribution bằng checksum riêng, và kiểm tra JAR đã ký bằng công cụ JDK. Ở bước phát hành, có thể ký artifact hoặc publication để consumer xác minh nguồn. Những cơ chế này bổ sung cho TLS, dependency locking, SBOM và quy trình review.
+In Gradle, you can control dependencies using **dependency verification** with checksums and PGP signatures, check the Gradle Wrapper distribution with its own checksum, and inspect signed JARs with JDK tools. At release time, artifacts or publications can be signed so consumers can verify the source. These mechanisms complement TLS, dependency locking, SBOMs, and code review processes.
 
-## 1. Toàn vẹn và xác minh nguồn là hai mục tiêu khác nhau
+## 1. Integrity and Source Verification Are Two Different Goals
 
-**Toàn vẹn (integrity)** trả lời câu hỏi: file hiện tại có đúng từng byte so với một bản tham chiếu đã được chấp nhận không?
+**Integrity** answers the question: does the current file match byte-for-byte an accepted reference copy?
 
-**Xác minh nguồn (authenticity/provenance)** trả lời câu hỏi: ai hoặc hệ thống nào đã phát hành file này, và ta có tin cậy danh tính đó không?
+**Source verification (authenticity/provenance)** answers the question: who or what system published this file, and do we trust that identity?
 
-Ví dụ, nhà phát hành công bố một file JAR cùng SHA-256:
+For example, a publisher releases a JAR file along with its SHA-256:
 
 ~~~text
 order-client-1.0.0.jar
-SHA256: 8f... (digest minh họa)
+SHA256: 8f... (illustrative digest)
 ~~~
 
-Nếu ta tải JAR và tính ra đúng digest đã lấy từ kênh đáng tin cậy, ta có bằng chứng file không bị thay đổi so với bản tham chiếu đó.
+If you download the JAR and compute the exact digest retrieved from a trusted channel, you have evidence that the file has not changed relative to that reference copy.
 
-Nhưng nếu kẻ tấn công thay cả JAR lẫn file checksum trên cùng một máy chủ bị chiếm quyền, hai file vẫn có thể khớp nhau. Checksum tự nó không xác định ai đã tạo ra file.
+However, if an attacker replaces both the JAR and the checksum file on the same compromised server, both files can still match. A checksum by itself does not identify who created the file.
 
-Chữ ký số bổ sung mối liên hệ với khóa ký. Nếu chữ ký hợp lệ và khóa công khai được xác nhận thuộc về nhà phát hành mà ta tin cậy, ta có bằng chứng mạnh hơn về nguồn phát hành.
+A digital signature adds a link to a signing key. If the signature is valid and the public key is confirmed to belong to a publisher you trust, you have stronger evidence of the release's origin.
 
-| Cơ chế | Xác nhận điều gì? | Cần tin cậy điều gì? |
+| Mechanism | What Does It Confirm? | What Must Be Trusted? |
 |---|---|---|
-| Checksum | Byte của file khớp với digest tham chiếu | Nguồn cung cấp digest |
-| Chữ ký số | Dữ liệu được ký bằng khóa riêng tương ứng | Danh tính và khóa công khai của người ký |
-| TLS/HTTPS | Kênh truyền tới máy chủ được xác thực và mã hóa | Certificate chain và tên máy chủ |
-| SBOM | Thành phần được khai báo trong artifact/build | Quy trình tạo và tính chính xác của SBOM |
-| Provenance/attestation | Thông tin về quy trình tạo artifact | Hệ thống phát hành và danh tính ký attestation |
+| Checksum | File bytes match the reference digest | Source providing the digest |
+| Digital signature | Data was signed with the corresponding private key | Signer's identity and public key |
+| TLS/HTTPS | Transport channel to the server is authenticated and encrypted | Certificate chain and server hostname |
+| SBOM | Components declared in the artifact/build | Generation process and SBOM accuracy |
+| Provenance/attestation | Information about the artifact creation process | Issuing system and attestation signing identity |
 
-Không cơ chế đơn lẻ nào chứng minh phần mềm an toàn tuyệt đối. Một artifact có checksum và chữ ký hợp lệ vẫn có thể chứa lỗ hổng hoặc mã độc nếu chính nguồn phát hành bị xâm phạm.
+No single mechanism guarantees software is completely safe. An artifact with valid checksums and signatures can still contain vulnerabilities or malicious code if the release source itself was compromised.
 
-## 2. Checksum hoạt động như thế nào?
+## 2. How Do Checksums Work?
 
-Checksum thường được tạo bằng một hàm băm mật mã như SHA-256 hoặc SHA-512. Hàm băm nhận nội dung file với độ dài bất kỳ và tạo ra digest có độ dài cố định.
+Checksums are typically generated using a cryptographic hash function such as SHA-256 or SHA-512. The hash function takes file contents of arbitrary length and produces a fixed-length digest.
 
-Ví dụ quy trình:
+Example workflow:
 
 ~~~text
 artifact.jar
@@ -48,42 +48,42 @@ artifact.jar
 SHA-256
     |
     v
-digest 256 bit
+256-bit digest
     |
     v
-so sánh với digest đã tin cậy
+compare with trusted digest
 ~~~
 
-Nếu file bị thay đổi, digest thường sẽ khác. Với SHA-256, xác suất hai file khác nhau tình cờ tạo cùng digest là cực kỳ nhỏ trong thực tế.
+If the file changes, the digest will typically differ. With SHA-256, the probability of two different files accidentally producing the same digest is negligibly small in practice.
 
-Một số thuật toán thường gặp:
+Common algorithms:
 
-| Thuật toán | Đánh giá sử dụng |
+| Algorithm | Usage Assessment |
 |---|---|
-| MD5 | Không nên dùng để xác minh an toàn trước đối thủ vì đã có tấn công va chạm |
-| SHA-1 | Không nên dùng cho mục tiêu bảo mật mới vì đã có tấn công va chạm thực tế |
-| SHA-256 | Lựa chọn phổ biến, phù hợp cho kiểm tra toàn vẹn hiện nay |
-| SHA-512 | Lựa chọn mạnh, hữu ích khi hệ thống hoặc chính sách yêu cầu |
+| MD5 | Should not be used for security verification against adversaries due to known collision attacks |
+| SHA-1 | Should not be used for new security goals due to practical collision attacks |
+| SHA-256 | Common choice, suitable for modern integrity verification |
+| SHA-512 | Strong choice, useful when systems or policies require it |
 
-Nên ưu tiên SHA-256 hoặc SHA-512. Nếu repository cũ chỉ công bố SHA-1, không nên xem đó là bằng chứng bảo mật đủ mạnh trước một đối thủ chủ động.
+Prefer SHA-256 or SHA-512. If a legacy repository only publishes SHA-1, do not treat it as sufficient security evidence against an active adversary.
 
-### Digest không mã hóa nội dung
+### A Digest Does Not Encrypt Content
 
-Checksum không phải encryption. Người có file có thể tính digest mà không cần khóa bí mật. Digest cũng không thể khôi phục nội dung file.
+A checksum is not encryption. Anyone with the file can compute the digest without a secret key. Nor can a digest recover the file's contents.
 
-Checksum chỉ có ích khi giá trị tham chiếu được lấy từ một nguồn tin cậy và được gắn với đúng artifact, version và nền tảng.
+Checksums are useful only when the reference value comes from a trusted source and is bound to the exact artifact, version, and platform.
 
-## 3. Tính checksum của artifact
+## 3. Computing Artifact Checksums
 
-Có thể tính SHA-256 bằng nhiều công cụ.
+SHA-256 can be computed with several tools.
 
-### Linux hoặc macOS
+### Linux or macOS
 
 ~~~bash
 sha256sum order-client-1.0.0.jar
 ~~~
 
-Trên một số hệ thống macOS, có thể dùng:
+On some macOS systems, you can use:
 
 ~~~bash
 shasum -a 256 order-client-1.0.0.jar
@@ -101,9 +101,9 @@ Get-FileHash .\order-client-1.0.0.jar -Algorithm SHA256
 certutil -hashfile order-client-1.0.0.jar SHA256
 ~~~
 
-Các lệnh trên chỉ tính digest của file cục bộ. Để xác minh, cần so sánh kết quả với digest được công bố qua một kênh đáng tin cậy.
+These commands only compute the digest of a local file. To verify it, compare the output against a digest published over a trusted channel.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expected SHA-256: 5b7c...9a20
@@ -111,83 +111,83 @@ Actual SHA-256:   5b7c...9a20
 Result: MATCH
 ~~~
 
-Giá trị trong ví dụ chỉ minh họa. Không sao chép digest minh họa để xác minh artifact thật.
+The values in the example are illustrative only. Never copy illustrative digests to verify real artifacts.
 
-### Tính checksum của nhiều file
+### Computing Checksums for Multiple Files
 
-Có thể tính checksum cho tất cả artifact trong một thư mục:
+You can compute checksums for all artifacts in a directory:
 
 ~~~bash
 sha256sum build/libs/*.jar
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-ChildItem .\build\libs\*.jar | Get-FileHash -Algorithm SHA256
 ~~~
 
-Khi lưu digest, cần gắn rõ tên file, version và loại artifact. Hai file có tên gần giống nhau nhưng khác classifier hoặc nền tảng phải có digest riêng.
+When recording digests, explicitly associate them with the filename, version, and artifact type. Two files with similar names but different classifiers or platforms must have distinct digests.
 
-## 4. Lấy checksum từ nguồn đáng tin cậy
+## 4. Obtaining Checksums from a Trusted Source
 
-Không nên lấy file và checksum từ cùng một vị trí không được bảo vệ rồi coi chúng là hai bằng chứng độc lập.
+Do not retrieve a file and its checksum from the same unprotected location and treat them as two independent pieces of evidence.
 
-Nguồn tham chiếu tốt có thể là:
+Good reference sources can be:
 
-- Trang phát hành chính thức qua HTTPS với certificate hợp lệ.
-- Repository chính thức của nhà phát hành.
-- Kênh thông báo phát hành đã được xác thực độc lập.
-- Metadata được lưu trong repository nội bộ đã qua review.
-- Checksum được ký bằng khóa phát hành đã được xác minh.
+- Official release page over HTTPS with a valid certificate.
+- Publisher's official repository.
+- Independently authenticated release announcement channel.
+- Reviewed metadata stored in an internal repository.
+- Checksums signed with a verified release key.
 
-Nếu nhà phát hành cung cấp file checksum riêng, hãy kiểm tra file đó đến từ đúng nguồn và đúng release. Nếu có chữ ký cho file checksum, xác minh chữ ký trước khi dùng digest trong file.
+If a publisher provides a separate checksum file, verify that the file comes from the right source and release. If there is a signature for the checksum file, verify the signature before trusting the digests inside.
 
-Một tình huống không an toàn là tải JAR và checksum từ cùng một mirror bị xâm phạm. Kẻ tấn công có thể thay cả hai để digest vẫn khớp. Khi đó, cần checksum hoặc chữ ký từ nguồn độc lập đáng tin cậy.
+An unsafe situation is downloading a JAR and its checksum from the same compromised mirror. An attacker can modify both so the digests still match. In such scenarios, a checksum or signature from an independent trusted source is required.
 
-## 5. Chữ ký số và cặp khóa công khai/riêng
+## 5. Digital Signatures and Public/Private Key Pairs
 
-Chữ ký số sử dụng một cặp khóa:
+Digital signatures use a key pair:
 
-- **Private key**: giữ bí mật, dùng để tạo chữ ký.
-- **Public key**: có thể phân phối công khai, dùng để xác minh chữ ký.
+- **Private key**: kept secret, used to generate signatures.
+- **Public key**: can be distributed publicly, used to verify signatures.
 
-Quy trình khái quát:
+High-level workflow:
 
 ~~~text
-Người phát hành
+Publisher
     |
     | artifact
     v
-Tính digest và ký bằng private key
+Compute digest and sign with private key
     |
     v
-Artifact + chữ ký
+Artifact + signature
     |
-    | phân phối
+    | distribute
     v
 Consumer
     |
-    | dùng public key đã tin cậy
+    | use trusted public key
     v
-Xác minh chữ ký
+Verify signature
 ~~~
 
-Nếu nội dung đã ký bị thay đổi, xác minh chữ ký sẽ thất bại. Nếu chữ ký được tạo bằng private key không tương ứng với public key đang dùng, xác minh cũng thất bại.
+If signed content is altered, signature verification fails. If a signature was created with a private key not matching the public key used, verification also fails.
 
-### Chữ ký hợp lệ chưa tự chứng minh danh tính
+### A Valid Signature Does Not Automatically Prove Identity
 
-Một public key có thể xác minh chữ ký về mặt toán học, nhưng ta vẫn cần biết khóa đó thuộc về ai. Nếu nhận public key từ cùng nguồn không đáng tin cậy với artifact, kẻ tấn công có thể thay cả artifact lẫn key.
+A public key can mathematically verify a signature, yet you still need to know who owns that key. If you receive the public key from the same untrusted source as the artifact, an attacker can swap both the artifact and the key.
 
-Hãy xác minh fingerprint của public key qua một kênh độc lập, chẳng hạn tài liệu phát hành chính thức, danh bạ khóa của tổ chức hoặc xác nhận trực tiếp theo quy trình nội bộ.
+Verify the public key's fingerprint through an independent channel, such as official release documentation, an organization's key directory, or direct confirmation per internal procedures.
 
-Cần quản lý vòng đời khóa: thời hạn, thu hồi, thay khóa, quyền truy cập và quy trình xử lý khi khóa bị lộ.
+Key lifecycle management is required: expiration, revocation, rotation, access control, and key compromise response procedures.
 
-## 6. Chữ ký JAR trong hệ sinh thái Java
+## 6. JAR Signing in the Java Ecosystem
 
-Java hỗ trợ ký JAR bằng công cụ **jarsigner** của JDK. Khi ký, công cụ tạo các metadata trong META-INF, bao gồm manifest và các file chữ ký.
+Java supports signing JARs via the JDK's **jarsigner** tool. When signing, the tool creates metadata in `META-INF`, including the manifest and signature files.
 
-Một JAR đã ký thường có các file dạng:
+A signed JAR typically contains files like:
 
 ~~~text
 META-INF/
@@ -196,24 +196,24 @@ META-INF/
 └── RELEASE.RSA
 ~~~
 
-Tên và loại file chữ ký có thể khác tùy thuật toán và cấu hình. Manifest chứa digest của các entry; file chữ ký chứa thông tin ký trên manifest hoặc phần tương ứng.
+Signature filenames and types vary depending on algorithms and configuration. The manifest contains entry digests; signature files hold signing information over the manifest or corresponding sections.
 
-Chữ ký JAR bảo vệ các entry được ký trong archive. Nếu một entry đã ký bị sửa, thêm hoặc thay thế theo cách không được chữ ký bao phủ, xác minh sẽ phát hiện bất thường.
+JAR signing protects signed entries inside the archive. If a signed entry is modified, added, or replaced in a way not covered by the signature, verification detects the anomaly.
 
-### Khi nào nên ký JAR?
+### When Should a JAR Be Signed?
 
-- Phát hành thư viện hoặc ứng dụng Java cho bên ngoài.
-- Cung cấp artifact cần xác minh danh tính nhà phát hành.
-- Phân phối ứng dụng trong môi trường yêu cầu kiểm soát nguồn.
-- Đáp ứng quy trình phát hành nội bộ hoặc chính sách bảo mật.
+- Publishing Java libraries or applications externally.
+- Distributing artifacts requiring publisher identity verification.
+- Distributing applications in environments requiring source control.
+- Meeting internal release workflows or security policies.
 
-Chữ ký JAR không thay thế checksum ở mọi trường hợp. Chúng giải quyết các câu hỏi khác nhau và có thể được dùng cùng nhau.
+JAR signing does not replace checksums in all cases. They answer different questions and can be used together.
 
-## 7. Ký JAR bằng jarsigner
+## 7. Signing a JAR with `jarsigner`
 
-JAR có thể được ký bằng keystore chứa private key và certificate tương ứng.
+A JAR can be signed using a keystore containing a private key and corresponding certificate.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 jarsigner \
@@ -224,171 +224,171 @@ jarsigner \
   release-key
 ~~~
 
-Công cụ có thể yêu cầu password tương tác nếu không được cung cấp qua tham số. Không ghi password hoặc private key trực tiếp vào lệnh, build script, file cấu hình được commit hay log CI.
+The tool may prompt interactively for a password if not supplied via arguments. Never put passwords or private keys directly into commands, build scripts, committed config files, or CI logs.
 
-Trong CI, private key nên được lưu trong secret manager hoặc signing service được kiểm soát. Chỉ job phát hành được cấp quyền ký artifact; build pull request từ mã không tin cậy không nên nhận quyền truy cập khóa phát hành.
+In CI, private keys should be stored in a secret manager or a controlled signing service. Only release jobs should be granted permission to sign artifacts; pull request builds from untrusted code must not receive access to release keys.
 
-Có thể dùng keystore PKCS12 hoặc định dạng được môi trường phát hành hỗ trợ. Alias là tên entry chứa khóa ký trong keystore.
+A PKCS12 keystore or any format supported by the release environment can be used. The alias is the name of the entry holding the signing key in the keystore.
 
-### Ký sau khi đóng gói cuối cùng
+### Sign After Final Packaging
 
-Nếu artifact là Fat JAR hoặc đã qua shading, relocation, resource merge hay chỉnh sửa manifest, hãy ký sau khi tất cả biến đổi hoàn tất.
+If an artifact is a Fat JAR or has gone through shading, relocation, resource merging, or manifest modification, sign it after all transformations are complete.
 
-Mọi thay đổi nội dung sau khi ký có thể làm chữ ký không còn hợp lệ. Nếu cần chỉnh sửa artifact, hãy tạo lại và ký lại bản cuối cùng.
+Any content change after signing can invalidate the signature. If the artifact needs to be modified, rebuild and re-sign the final version.
 
-## 8. Xác minh chữ ký JAR
+## 8. Verifying a JAR Signature
 
-Dùng jarsigner:
+Using `jarsigner`:
 
 ~~~bash
 jarsigner -verify -verbose -certs order-client-1.0.0-signed.jar
 ~~~
 
-Có thể dùng chế độ strict để coi các cảnh báo nghiêm trọng về chữ ký/chứng thư là lỗi:
+Strict mode can be used to treat severe signature/certificate warnings as errors:
 
 ~~~bash
 jarsigner -verify -strict -verbose -certs order-client-1.0.0-signed.jar
 ~~~
 
-Kiểm tra certificate trong JAR:
+Inspect certificates in the JAR:
 
 ~~~bash
 keytool -printcert -jarfile order-client-1.0.0-signed.jar
 ~~~
 
-Khi đọc kết quả, chú ý:
+When reading the output, check:
 
-- Chữ ký có xác minh được về mặt mật mã không?
-- Các entry cần thiết có được ký không?
-- Có entry chưa ký không?
-- Certificate của người ký là ai?
-- Certificate có hết hạn hoặc có vấn đề về chain/trust không?
-- Fingerprint có khớp với fingerprint đã được xác minh độc lập không?
+- Does the signature verify cryptographically?
+- Are the necessary entries signed?
+- Are there unsigned entries?
+- Whose certificate is the signer's?
+- Is the certificate expired or are there chain/trust issues?
+- Does the fingerprint match an independently verified fingerprint?
 
-Thông báo chữ ký hợp lệ không tự động có nghĩa certificate được hệ điều hành hoặc tổ chức tin cậy. Một certificate tự ký vẫn có thể dùng để kiểm tra chữ ký toán học, nhưng consumer phải có quy trình tin cậy riêng cho certificate đó.
+A "jar verified" message does not automatically mean the certificate is trusted by the OS or organization. A self-signed certificate can still pass mathematical signature checks, but consumers need an explicit trust process for that certificate.
 
-Nếu dùng strict mode và lệnh trả mã khác 0, hãy đọc cảnh báo cụ thể. Có thể chữ ký không hợp lệ, certificate chain không được tin cậy hoặc JAR có entry chưa ký.
+If using strict mode and the command returns a non-zero exit code, read the specific warnings. The signature may be invalid, the certificate chain untrusted, or the JAR may contain unsigned entries.
 
-## 9. Xác minh certificate và fingerprint
+## 9. Verifying Certificates and Fingerprints
 
-Một certificate liên kết public key với thông tin danh tính. Khi nhận certificate của nhà phát hành, cần xác minh fingerprint qua kênh độc lập.
+A certificate binds a public key to identity information. When receiving a publisher's certificate, verify its fingerprint via an independent channel.
 
-Không nên chỉ dựa vào tên hiển thị trong certificate. Tên có thể giống nhau hoặc không đủ để xác nhận người sở hữu khóa.
+Do not rely solely on the display name in the certificate. Names can be similar or insufficient to confirm the key owner.
 
-Quy trình:
+Workflow:
 
-1. Lấy certificate hoặc public key từ nguồn phát hành.
-2. Tính hoặc hiển thị fingerprint.
-3. So sánh với fingerprint công bố qua kênh tin cậy độc lập.
-4. Kiểm tra thời hạn và chain theo chính sách PKI.
-5. Kiểm tra trạng thái thu hồi nếu hệ thống có quy trình hỗ trợ.
-6. Ghi nhận key ID/fingerprint và thời điểm xác minh.
-7. Dùng đúng public key để xác minh artifact.
+1. Obtain the certificate or public key from the publishing source.
+2. Compute or display the fingerprint.
+3. Compare it against the fingerprint published via an independent trusted channel.
+4. Check expiration and chain against PKI policies.
+5. Check revocation status if supported by the system's workflow.
+6. Record the key ID/fingerprint and verification timestamp.
+7. Use the verified public key to verify the artifact.
 
-Với JAR, có thể xem certificate được gắn vào archive bằng keytool:
+For a JAR, certificates attached to the archive can be inspected with `keytool`:
 
 ~~~bash
 keytool -printcert -jarfile order-client-1.0.0-signed.jar
 ~~~
 
-Nếu tổ chức dùng certificate nội bộ, consumer cần trust store và chính sách trust được cấu hình rõ ràng. Không tắt kiểm tra certificate chỉ để làm cho bước verify chạy qua.
+If an organization uses internal certificates, consumers need an explicitly configured trust store and trust policy. Never disable certificate checking just to make a verification step pass.
 
-## 10. Chữ ký PGP tách rời artifact
+## 10. Detached PGP Signatures for Artifacts
 
-Nhiều repository phát hành file chữ ký tách rời, thường có phần mở rộng .asc:
+Many repositories publish detached signature files, commonly with a `.asc` extension:
 
 ~~~text
 order-client-1.0.0.jar
 order-client-1.0.0.jar.asc
 ~~~
 
-File .asc chứa chữ ký PGP của artifact. Consumer dùng GnuPG và public key của nhà phát hành để xác minh.
+The `.asc` file holds the PGP signature of the artifact. Consumers use GnuPG and the publisher's public key to verify it.
 
-Ví dụ:
+Example:
 
 ~~~bash
 gpg --verify order-client-1.0.0.jar.asc order-client-1.0.0.jar
 ~~~
 
-Kết quả cho biết chữ ký có hợp lệ với key được dùng hay không. Cần tiếp tục xác minh fingerprint của key theo kênh đáng tin cậy.
+The output indicates whether the signature is valid with the key used. Continue verifying the key's fingerprint through a trusted channel.
 
-Nếu GPG báo chữ ký hợp lệ nhưng key chưa được tin cậy, điều đó chỉ xác nhận dữ liệu khớp với key đã có; nó không chứng minh key thuộc đúng nhà phát hành.
+If GPG reports a valid signature from an untrusted key, that only confirms the data matches the key on hand; it does not prove the key belongs to the rightful publisher.
 
-Chữ ký tách rời hữu ích khi artifact không phải JAR hoặc khi repository yêu cầu ký nhiều loại file như POM, module metadata, source archive và binary archive.
+Detached signatures are useful when artifacts are not JARs or when repositories require signing multiple file types such as POMs, module metadata, source archives, and binary archives.
 
-## 11. JAR signing khác PGP detached signature như thế nào?
+## 11. How Does JAR Signing Differ from PGP Detached Signatures?
 
-| Tiêu chí | JAR signing | PGP detached signature |
+| Criterion | JAR Signing | PGP Detached Signature |
 |---|---|---|
-| Công cụ thường dùng | jarsigner, keytool | gpg |
-| Chữ ký lưu ở đâu? | Metadata trong JAR | File chữ ký riêng, ví dụ .asc |
-| Phạm vi | Các entry được ký trong JAR | Nội dung file được ký |
-| Kiểu artifact | JAR | JAR, ZIP, POM, checksum hoặc file khác |
-| Xác minh | jarsigner -verify | gpg --verify |
-| Thông tin certificate/key | Certificate trong JAR | Public key được quản lý ngoài artifact |
+| Common tools | `jarsigner`, `keytool` | `gpg` |
+| Where is signature stored? | Metadata inside the JAR | Separate signature file, e.g. `.asc` |
+| Scope | Signed entries inside the JAR | Contents of the signed file |
+| Artifact types | JAR | JAR, ZIP, POM, checksums, or other files |
+| Verification | `jarsigner -verify` | `gpg --verify` |
+| Certificate/key info | Certificate inside the JAR | Public key managed outside the artifact |
 
-Hai hình thức không loại trừ nhau. Một dự án có thể ký JAR bằng jarsigner và đồng thời ký publication artifact bằng PGP để phục vụ repository hoặc quy trình phân phối.
+These two forms are not mutually exclusive. A project can sign JARs with `jarsigner` and simultaneously sign publication artifacts with PGP to satisfy repository or distribution workflows.
 
-Cần hiểu định dạng mà consumer hoặc repository yêu cầu. Một file .asc không phải chữ ký JAR; ngược lại, file signature metadata bên trong JAR không tự động thay thế detached signature mà repository yêu cầu.
+Understand the format required by consumers or repositories. An `.asc` file is not a JAR signature; conversely, signature metadata inside a JAR does not automatically replace detached signatures required by a repository.
 
-## 12. Gradle dependency verification
+## 12. Gradle Dependency Verification
 
-Gradle cung cấp **dependency verification** để kiểm tra các dependency được resolve trong build trước khi đưa chúng vào classpath hoặc sử dụng.
+Gradle provides **dependency verification** to validate dependencies resolved during a build before placing them on a classpath or using them.
 
-Cấu hình xác minh được lưu trong:
+Verification configuration is stored in:
 
 ~~~text
 gradle/verification-metadata.xml
 ~~~
 
-File này có thể chứa checksum mong đợi và thông tin khóa PGP được tin cậy. Khi build resolve dependency, Gradle so sánh artifact và metadata với thông tin xác minh đã được cấu hình.
+This file can contain expected checksums and trusted PGP key information. When the build resolves dependencies, Gradle compares artifacts and metadata against the configured verification data.
 
-Dependency verification giúp phát hiện:
+Dependency verification helps detect:
 
-- Artifact bị thay đổi sau khi nhóm đã chấp nhận.
-- Một version có nội dung khác với checksum đã ghi nhận.
-- Artifact không có trong verification metadata.
-- Chữ ký không hợp lệ hoặc được tạo bởi khóa không được tin cậy, nếu signature verification được bật.
-- Metadata module thay đổi ngoài dự kiến, nếu metadata verification được bật.
+- Artifacts altered after the team approved them.
+- A version whose contents differ from the recorded checksum.
+- Artifacts missing from the verification metadata.
+- Invalid signatures or signatures created by untrusted keys, if signature verification is enabled.
+- Unexpected changes in module metadata, if metadata verification is enabled.
 
-File verification metadata nên được quản lý trong version control và review cùng thay đổi dependency.
+The verification metadata file should be managed in version control and reviewed alongside dependency changes.
 
-### Checksum và chữ ký trong dependency verification
+### Checksums and Signatures in Dependency Verification
 
-Checksum giúp xác minh byte của artifact so với digest đã chấp nhận. PGP verification giúp kiểm tra chữ ký và khóa ký.
+Checksums verify artifact bytes against accepted digests. PGP verification checks signatures and signing keys.
 
-Một build có thể dùng checksum mà không bật signature verification. Nếu muốn xác minh chữ ký PGP, cần cấu hình và tin cậy đúng public key. Không phải repository nào cũng cung cấp chữ ký cho mọi artifact.
+A build can use checksums without enabling signature verification. To verify PGP signatures, the proper public keys must be configured and trusted. Not every repository provides signatures for every artifact.
 
-## 13. Tạo verification metadata ban đầu
+## 13. Generating Initial Verification Metadata
 
-Gradle có thể tạo file verification metadata bằng tùy chọn:
+Gradle can generate the verification metadata file using the option:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256 build
 ~~~
 
-Để thu thập cả checksum SHA-256 và thông tin chữ ký PGP nếu repository cung cấp:
+To collect both SHA-256 checksums and PGP signature details when provided by the repository:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256,pgp build
 ~~~
 
-Lệnh cần thực hiện những task/configuration có resolve dependency mà nhóm muốn đưa vào phạm vi xác minh. Một lệnh build không nhất thiết resolve mọi configuration trong toàn bộ repository; các dependency chỉ dùng trong task hoặc source set chưa được chạy có thể chưa xuất hiện trong file metadata.
+The command must execute the tasks/configurations that resolve the dependencies the team wants under verification scope. A single build command does not necessarily resolve every configuration across the entire repository; dependencies used only in unexecuted tasks or source sets may not appear in the metadata file.
 
-Sau khi sinh file:
+After generating the file:
 
-1. Mở gradle/verification-metadata.xml.
-2. Xem các module và artifact được thêm.
-3. Kiểm tra checksum và key ID.
-4. Xác minh nguồn artifact và fingerprint của key bằng kênh độc lập.
-5. Loại bỏ hoặc điều chỉnh entry không mong muốn theo chính sách.
-6. Commit file sau khi review.
+1. Open `gradle/verification-metadata.xml`.
+2. Inspect the added modules and artifacts.
+3. Check checksums and key IDs.
+4. Verify artifact sources and key fingerprints through independent channels.
+5. Remove or adjust unwanted entries per policy.
+6. Commit the file after review.
 
-**Không tự động tin mọi giá trị vừa sinh ra.** Nếu máy hoặc repository đang bị xâm phạm khi chạy lệnh tạo metadata, Gradle có thể ghi nhận checksum của artifact không đáng tin cậy. Việc tạo metadata chỉ thu thập giá trị; bước xác minh nguồn và review vẫn cần thiết.
+**Do not automatically trust every newly generated value.** If the machine or repository was compromised when running the generation command, Gradle could record checksums of untrusted artifacts. Metadata generation only gathers values; source verification and review remain necessary.
 
-## 14. Cấu trúc verification-metadata.xml
+## 14. Structure of `verification-metadata.xml`
 
-Một file rút gọn có thể trông như sau:
+A condensed file can look like this:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -407,18 +407,18 @@ Một file rút gọn có thể trông như sau:
 </verification-metadata>
 ~~~
 
-Digest ở ví dụ là placeholder, không phải checksum dùng được. File thật được Gradle tạo và cần được review.
+The digest in the example is a placeholder, not a usable checksum. Real files are generated by Gradle and must be reviewed.
 
-Các phần quan trọng:
+Key sections:
 
-- **configuration**: điều khiển xác minh metadata và chữ ký.
-- **components**: khai báo module và artifact cần xác minh.
-- **artifact**: chỉ rõ tên file artifact.
-- **sha256** hoặc thuật toán khác: digest mong đợi.
-- **trusted-keys**: danh sách key PGP được tin cậy.
-- **trusted-artifacts**: ngoại lệ cho artifact được miễn xác minh theo pattern, cần dùng rất hạn chế.
+- **configuration**: controls metadata and signature verification.
+- **components**: declares modules and artifacts to verify.
+- **artifact**: specifies the artifact filename.
+- **sha256** or other algorithms: expected digest.
+- **trusted-keys**: list of trusted PGP keys.
+- **trusted-artifacts**: pattern-based exceptions for artifacts exempted from verification, to be used very sparingly.
 
-### Bật xác minh metadata
+### Enabling Metadata Verification
 
 Property:
 
@@ -426,11 +426,11 @@ Property:
 <verify-metadata>true</verify-metadata>
 ~~~
 
-yêu cầu Gradle xác minh metadata module như POM hoặc Gradle Module Metadata theo thông tin verification đã khai báo.
+instructs Gradle to verify module metadata such as POMs or Gradle Module Metadata against declared verification data.
 
-Metadata quan trọng vì nó điều khiển dependency graph. Một POM hoặc .module bị thay đổi có thể làm consumer nhận dependency khác dù JAR chính không đổi.
+Metadata matters because it controls the dependency graph. An altered POM or `.module` file can cause consumers to receive different dependencies even if the main JAR is unchanged.
 
-### Bật xác minh chữ ký
+### Enabling Signature Verification
 
 Property:
 
@@ -438,15 +438,15 @@ Property:
 <verify-signatures>true</verify-signatures>
 ~~~
 
-bật kiểm tra chữ ký PGP theo cấu hình verification. Khi dùng, cần có chữ ký được repository cung cấp và key được tin cậy phù hợp. Nếu artifact không có chữ ký hoặc key không được tin cậy, build có thể thất bại.
+enables PGP signature verification according to verification configuration. When enabled, repository-provided signatures and matching trusted keys are required. If an artifact lacks a signature or its key is untrusted, the build can fail.
 
-Không bật signature verification một cách máy móc nếu repository không cung cấp chữ ký. Hãy xác định chính sách của dependency và dùng checksum verification khi đó là bằng chứng được chấp nhận.
+Do not blindly enable signature verification if repositories do not supply signatures. Define the policy for dependencies and use checksum verification where that is the accepted evidence.
 
-## 15. Trusted keys và quản lý khóa PGP
+## 15. Trusted Keys and PGP Key Management
 
-Gradle dependency verification có thể ghi nhận key PGP được tin cậy trong phần trusted-keys của verification metadata.
+Gradle dependency verification can record trusted PGP keys in the `trusted-keys` section of verification metadata.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~xml
 <trusted-keys>
@@ -454,26 +454,26 @@ Ví dụ minh họa:
 </trusted-keys>
 ~~~
 
-Key ID ở đây chỉ là giá trị minh họa. Trong file thật, cần dùng key được xác minh.
+The key ID here is illustrative only. Real files must use verified keys.
 
-Một số lưu ý:
+Notes:
 
-- Key ID ngắn có thể không đủ để phân biệt khóa; xác minh fingerprint đầy đủ.
-- Key có thể hết hạn, bị thu hồi hoặc thay thế.
-- Nhà phát hành có thể dùng nhiều khóa cho các release khác nhau.
-- Khi key rotation, cần cập nhật metadata sau khi xác minh khóa mới.
-- Không thêm key chỉ vì Gradle gợi ý trong log mà chưa kiểm tra nguồn.
-- Không dùng trusted-artifacts rộng để bỏ qua kiểm tra toàn bộ nhóm dependency.
+- Short key IDs may be insufficient to uniquely distinguish keys; verify full fingerprints.
+- Keys can expire, be revoked, or be replaced.
+- Publishers may use multiple keys across different releases.
+- During key rotation, update metadata only after verifying the new key.
+- Do not add a key simply because Gradle suggests it in logs without checking the source.
+- Do not use broad `trusted-artifacts` rules to bypass checks across whole dependency groups.
 
-Nếu chữ ký của artifact thay đổi key, hãy xác minh thông báo key rotation từ nhà phát hành qua kênh độc lập trước khi cập nhật trusted-keys.
+If an artifact's signature changes keys, verify the key rotation notice from the publisher via an independent channel before updating `trusted-keys`.
 
-## 16. Dependency verification và metadata verification
+## 16. Dependency Verification and Metadata Verification
 
-Artifact JAR chứa bytecode/resource. POM và Gradle Module Metadata mô tả dependency graph, version, variant và constraints.
+JAR artifacts hold bytecode/resources. POMs and Gradle Module Metadata describe the dependency graph, versions, variants, and constraints.
 
-Nếu chỉ xác minh JAR mà không xác minh metadata, một kẻ tấn công có thể thay POM hoặc .module để kéo thêm dependency độc hại hoặc thay đổi graph.
+If you verify only JARs without verifying metadata, an attacker can alter a POM or `.module` file to pull in malicious dependencies or alter the graph.
 
-Vì vậy, với build có yêu cầu an toàn cao, cân nhắc xác minh cả metadata:
+Therefore, for builds with high security requirements, consider verifying metadata as well:
 
 ~~~xml
 <configuration>
@@ -481,70 +481,70 @@ Vì vậy, với build có yêu cầu an toàn cao, cân nhắc xác minh cả m
 </configuration>
 ~~~
 
-Gradle cần có verification metadata tương ứng để so sánh. Khi metadata được cập nhật có chủ đích, thay đổi phải được review như thay đổi dependency code.
+Gradle needs corresponding verification metadata for comparison. When metadata is intentionally updated, changes must be reviewed just like dependency code changes.
 
-Metadata verification có thể làm build thất bại khi repository cập nhật metadata hợp lệ nhưng checksum cũ chưa được cập nhật. Điều này là tín hiệu cần review, không phải lý do để tắt verification ngay lập tức.
+Metadata verification can cause a build to fail when a repository updates valid metadata while the old checksum has not been updated. That is a signal to review, not a reason to immediately turn off verification.
 
-## 17. Cập nhật verification metadata khi nâng dependency
+## 17. Updating Verification Metadata When Upgrading Dependencies
 
-Khi chủ động nâng version dependency, checksum và metadata có thể thay đổi. Quy trình an toàn:
+When intentionally upgrading a dependency version, checksums and metadata may change. Safe workflow:
 
-1. Tạo branch thay đổi dependency.
-2. Kiểm tra release notes và nguồn phát hành.
-3. Chạy build với tùy chọn ghi verification metadata cho version mới.
-4. Xem diff của gradle/verification-metadata.xml.
-5. Xác minh checksum hoặc PGP key theo nguồn đáng tin cậy.
-6. Xem dependency graph trước và sau.
-7. Chạy test và build consumer liên quan.
-8. Review thay đổi metadata cùng với version update.
-9. Commit file metadata sau khi đã chấp nhận artifact.
+1. Create a branch for the dependency change.
+2. Check release notes and publishing source.
+3. Run the build with the option to write verification metadata for the new version.
+4. Inspect the diff of `gradle/verification-metadata.xml`.
+5. Verify checksums or PGP keys against trusted sources.
+6. Inspect the dependency graph before and after.
+7. Run tests and build relevant consumer projects.
+8. Review metadata changes alongside the version update.
+9. Commit the metadata file once the artifact is approved.
 
-Không nên xóa toàn bộ verification-metadata.xml để làm build qua. Hành động đó loại bỏ chính sách xác minh cho mọi dependency.
+Do not delete the entire `verification-metadata.xml` just to make a build pass. That removes verification policy for every dependency.
 
-Nếu một dependency đã publish lại cùng tọa độ/version với nội dung khác, cần điều tra lý do. Không tự động cập nhật checksum để chấp nhận artifact mới; việc thay nội dung dưới cùng version có thể là dấu hiệu repository bị ghi đè hoặc supply chain bị xâm phạm.
+If a dependency was republished at the exact same coordinates/version with different content, investigate why. Do not automatically update the checksum to accept the new artifact; changing content under the same version can be a sign of repository overwriting or supply chain compromise.
 
-## 18. Kiểm tra Gradle Wrapper distribution bằng SHA-256
+## 18. Verifying Gradle Wrapper Distribution with SHA-256
 
-Gradle Wrapper tải một bản Gradle distribution theo URL trong:
+Gradle Wrapper downloads a Gradle distribution from the URL in:
 
 ~~~text
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Có thể khai báo checksum SHA-256 của distribution ZIP:
+You can declare the SHA-256 checksum of the distribution ZIP:
 
 ~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
 distributionSha256Sum=SHA256_DA_XAC_MINH
 ~~~
 
-Khi Wrapper tải distribution, nó kiểm tra file tải về với checksum đã khai báo. Nếu không khớp, Wrapper dừng thay vì tiếp tục dùng distribution không đúng.
+When the Wrapper downloads the distribution, it checks the downloaded file against the declared checksum. If it does not match, the Wrapper halts instead of proceeding with the wrong distribution.
 
-Giá trị SHA256_DA_XAC_MINH chỉ là placeholder. Lấy checksum chính thức tương ứng với đúng file distribution và version từ nguồn Gradle đáng tin cậy, rồi xác minh theo chính sách của tổ chức.
+The value `SHA256_DA_XAC_MINH` is a placeholder only. Obtain the official checksum matching the exact distribution file and version from a trusted Gradle source, and verify it per organizational policy.
 
-### Phân biệt Wrapper checksum với dependency verification
+### Distinguishing Wrapper Checksum from Dependency Verification
 
-| Cơ chế | Đối tượng được kiểm tra |
+| Mechanism | Target Checked |
 |---|---|
-| distributionSha256Sum | ZIP Gradle distribution mà Wrapper tải |
-| dependency verification | Dependency và metadata được Gradle resolve |
-| jarsigner | Entry được ký trong JAR |
-| gpg --verify | File được ký bằng detached PGP signature |
-| sha256sum/Get-FileHash | Digest của một file cụ thể |
+| `distributionSha256Sum` | Gradle distribution ZIP downloaded by the Wrapper |
+| dependency verification | Dependencies and metadata resolved by Gradle |
+| `jarsigner` | Signed entries inside a JAR |
+| `gpg --verify` | File signed with a detached PGP signature |
+| `sha256sum`/`Get-FileHash` | Digest of a specific file |
 
-Wrapper checksum không xác minh JAR dependency của project. Dependency verification cũng không thay thế checksum của Gradle distribution.
+The Wrapper checksum does not verify project dependency JARs. Dependency verification does not replace the Gradle distribution checksum either.
 
-### gradle-wrapper.jar cũng cần được bảo vệ
+### `gradle-wrapper.jar` Also Needs Protection
 
-Wrapper JAR là bootstrap code được commit trong repository. distributionSha256Sum chỉ áp dụng cho distribution ZIP, không xác minh file gradle-wrapper.jar.
+The Wrapper JAR is bootstrap code committed to the repository. `distributionSha256Sum` applies only to the distribution ZIP, not to `gradle-wrapper.jar`.
 
-Hãy lấy Wrapper JAR từ quy trình tạo Wrapper đáng tin cậy, review thay đổi của file này và sử dụng kiểm tra integrity phù hợp với chính sách tổ chức. Không nhận một Wrapper JAR lạ chỉ vì distribution checksum vẫn đúng.
+Obtain the Wrapper JAR from a trusted Wrapper generation process, review changes to this file, and apply integrity checks per organizational policy. Do not accept an unknown Wrapper JAR simply because the distribution checksum still matches.
 
-## 19. Kiểm tra checksum và chữ ký trong quy trình phát hành Gradle
+## 19. Checksums and Signatures in the Gradle Release Workflow
 
-Nếu thư viện được publish lên Maven repository, có thể dùng Gradle Signing plugin để tạo chữ ký cho publication.
+If a library is published to a Maven repository, the Gradle Signing plugin can be used to generate signatures for publications.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 plugins {
@@ -571,41 +571,41 @@ signing {
 }
 ~~~
 
-Signing plugin tích hợp với publication để tạo các chữ ký tương ứng cho artifact và metadata được ký. Cấu hình thực tế phụ thuộc công cụ GPG, khóa và yêu cầu repository.
+The Signing plugin integrates with publications to generate corresponding signatures for signed artifacts and metadata. Actual configuration depends on GPG tooling, keys, and repository requirements.
 
-Với GPG command mode, môi trường phát hành cần có GPG và private key đã được cấu hình an toàn. Không commit private key hoặc passphrase vào repository.
+With GPG command mode, the release environment needs GPG and the private key configured securely. Never commit private keys or passphrases into the repository.
 
-Có thể kiểm tra các task được tạo:
+You can inspect generated tasks:
 
 ~~~bash
 ./gradlew tasks --all
 ~~~
 
-Sau khi publish vào repository thử nghiệm, xác nhận các file signature được tạo và xác minh bằng public key tin cậy. Đừng chỉ kiểm tra task sign có chạy thành công; cần thử verify artifact đã publish.
+After publishing to a test repository, confirm signature files are created and verify them using a trusted public key. Do not just verify that the sign task succeeded; verify the published artifact itself.
 
-## 20. Lưu trữ khóa ký an toàn trong CI
+## 20. Storing Signing Keys Securely in CI
 
-Private key là tài sản nhạy cảm. Nếu bị lộ, kẻ tấn công có thể tạo artifact hoặc metadata có chữ ký trông như phát hành hợp lệ.
+Private keys are sensitive assets. If exposed, an attacker can create artifacts or metadata with signatures that look like legitimate releases.
 
-Các nguyên tắc:
+Principles:
 
-- Lưu private key trong secret manager hoặc hệ thống ký chuyên dụng.
-- Chỉ cấp quyền cho job phát hành đã được bảo vệ.
-- Không đưa private key vào Git, build log, artifact trung gian hoặc image dùng chung.
-- Giới hạn người có quyền trigger release workflow.
-- Tách job kiểm thử pull request khỏi job ký release.
-- Dùng quyền ngắn hạn hoặc signing service nếu hệ thống hỗ trợ.
-- Có kế hoạch thu hồi và thay khóa khi nghi bị lộ.
-- Giữ audit log cho thao tác ký.
-- Xác minh fingerprint của public key công bố cho consumer.
+- Store private keys in a secret manager or dedicated signing system.
+- Grant access only to protected release jobs.
+- Never place private keys in Git, build logs, intermediate artifacts, or shared images.
+- Restrict who has permission to trigger release workflows.
+- Separate pull request testing jobs from release signing jobs.
+- Use short-lived credentials or a signing service if supported.
+- Have a revocation and rotation plan ready if compromise is suspected.
+- Maintain audit logs for signing operations.
+- Verify fingerprints of public keys published to consumers.
 
-Không nên truyền password keystore qua command line vì có thể xuất hiện trong process list hoặc log. Ưu tiên secret handling của CI và cơ chế nhập khóa mà plugin/công cụ hỗ trợ.
+Do not pass keystore passwords on the command line because they can appear in process lists or logs. Prefer CI secret handling and key input mechanisms supported by plugins/tools.
 
-## 21. Kiểm tra artifact sau khi đóng gói
+## 21. Verifying Artifacts After Packaging
 
-Artifact cần được xác minh ở đúng thời điểm phát hành. Nếu build tạo JAR, sau đó một bước khác sửa manifest, nén lại hoặc gộp resource, chữ ký cũ không còn phù hợp.
+Artifacts must be verified at the right point in the release flow. If a build produces a JAR, and a subsequent step edits the manifest, recompresses, or merges resources, the old signature is no longer valid.
 
-Một luồng an toàn:
+A safe flow:
 
 ~~~text
 Compile + Test
@@ -626,41 +626,41 @@ Verify signature and checksum
 Publish immutable artifact
 ~~~
 
-Thứ tự có thể khác nếu quy trình ký metadata của repository, nhưng chữ ký phải bao phủ đúng nội dung cuối cùng mà consumer tải về.
+The order may vary depending on repository metadata signing workflows, but signatures must cover the exact final contents that consumers download.
 
-Sau khi ký:
+After signing:
 
-- Không sửa JAR.
-- Không thêm resource.
-- Không thay manifest.
-- Không repack archive.
-- Nếu phải thay đổi nội dung, tạo artifact mới và ký lại.
-- Tính lại checksum của file cuối cùng.
-- Lưu chữ ký và checksum gắn với đúng version.
+- Do not modify the JAR.
+- Do not add resources.
+- Do not change the manifest.
+- Do not repack the archive.
+- If contents must change, create a new artifact and re-sign.
+- Recompute the checksum of the final file.
+- Store signatures and checksums tied to the exact version.
 
-Đối với Fat JAR, hãy ký sau khi Shadow hoặc công cụ đóng gói hoàn tất việc merge và relocation.
+For Fat JARs, sign after Shadow or the packaging tool completes merging and relocation.
 
-## 22. TLS không thay thế checksum hoặc chữ ký
+## 22. TLS Does Not Replace Checksums or Signatures
 
-HTTPS bảo vệ kết nối đến repository và giúp xác thực máy chủ qua certificate chain. Điều đó rất quan trọng, nhưng không tự chứng minh artifact là đúng release mà nhà phát hành dự định.
+HTTPS protects the connection to the repository and authenticates the server via its certificate chain. That is crucial, but does not by itself prove an artifact is the exact release intended by the publisher.
 
-Một repository hợp lệ có thể bị xâm phạm; một tài khoản publish có thể bị chiếm; một artifact có thể được phát hành nhầm. TLS sẽ bảo vệ kết nối đến máy chủ đó nhưng không phát hiện nội dung độc hại đã được publish từ trước.
+A legitimate repository can be compromised; a publish account can be hijacked; an artifact can be released by mistake. TLS protects the connection to that server, but does not detect malicious content already published beforehand.
 
-Kết hợp nhiều lớp:
+Combine multiple layers:
 
-- HTTPS để bảo vệ đường truyền.
-- Dependency verification để xác minh artifact và metadata.
-- Chữ ký để liên kết artifact với khóa phát hành.
-- Version locking/constraints để kiểm soát lựa chọn dependency.
-- Review và provenance để hiểu nguồn gốc build.
-- SBOM để mô tả thành phần trong artifact.
-- CI policy để đảm bảo kiểm tra được thực hiện trước phát hành.
+- HTTPS to protect transport.
+- Dependency verification to verify artifacts and metadata.
+- Signatures to bind artifacts to release keys.
+- Version locking/constraints to control dependency selection.
+- Reviews and provenance to understand build origins.
+- SBOMs to describe components in artifacts.
+- CI policies to ensure checks run prior to release.
 
-## 23. Dependency locking bổ sung cho checksum
+## 23. Dependency Locking Complements Checksums
 
-Dependency locking ghi lại phiên bản thực tế được phân giải cho configuration. Nó giúp các lần build sau dùng cùng version đã được chốt, trong phạm vi lock state được quản lý.
+Dependency locking records the actual resolved versions for configurations. It ensures subsequent builds use the same locked versions within the scope of managed lock state.
 
-Ví dụ bật dependency locking cho configuration:
+Example enabling dependency locking for configurations:
 
 ~~~kotlin
 configurations.configureEach {
@@ -668,120 +668,120 @@ configurations.configureEach {
 }
 ~~~
 
-Ghi lock state:
+Write the lock state:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-Dependency locking kiểm soát **version được chọn**. Checksum verification kiểm soát **nội dung artifact tại version đó**.
+Dependency locking controls **which version is chosen**. Checksum verification controls **artifact contents at that version**.
 
-Hai cơ chế bổ sung cho nhau:
+The two mechanisms complement each other:
 
-| Kiểm soát | Bảo vệ điều gì? |
+| Control | What Does It Protect? |
 |---|---|
-| Version lock | Tránh version graph thay đổi ngoài dự kiến |
-| Checksum verification | Phát hiện artifact bytes khác với digest được chấp nhận |
-| PGP signature | Xác minh chữ ký và khóa ký |
-| Metadata verification | Phát hiện metadata dependency thay đổi |
-| Wrapper checksum | Xác minh Gradle distribution ZIP |
+| Version lock | Prevents the version graph from changing unexpectedly |
+| Checksum verification | Detects artifact bytes differing from accepted digests |
+| PGP signature | Verifies signatures and signing keys |
+| Metadata verification | Detects changes in dependency metadata |
+| Wrapper checksum | Verifies the Gradle distribution ZIP |
 
-Lockfile không chứng minh JAR không bị thay nội dung dưới cùng tọa độ/version. Checksum không quyết định version nào nên được chọn. Nên dùng cả hai nếu chính sách build yêu cầu.
+A lockfile does not prove a JAR's contents were not swapped under the same coordinates/version. A checksum does not determine which version should be chosen. Use both when build policy requires it.
 
-## 24. SBOM và provenance bổ sung cho xác minh
+## 24. SBOM and Provenance Complement Verification
 
-**SBOM** (Software Bill of Materials) liệt kê các thành phần phần mềm được đưa vào một sản phẩm. Nó giúp trả lời artifact chứa thư viện nào và version nào.
+**SBOM** (Software Bill of Materials) lists the software components included in a product. It helps answer which libraries and versions an artifact contains.
 
-**Provenance** mô tả nguồn và quy trình tạo artifact, chẳng hạn repository, commit, workflow, builder và thông tin môi trường.
+**Provenance** describes the origin and process that built an artifact, such as repository, commit, workflow, builder, and environment details.
 
-Checksum và chữ ký không thay thế SBOM hoặc provenance:
+Checksums and signatures do not replace SBOMs or provenance:
 
-- Checksum xác minh byte.
-- Chữ ký xác minh chữ ký của khóa.
-- SBOM mô tả thành phần.
-- Provenance mô tả quá trình tạo và nguồn.
-- Reproducible build giúp so sánh output giữa các lần build có điều kiện tương đương.
+- Checksums verify bytes.
+- Signatures verify a key's signature.
+- SBOMs describe components.
+- Provenance describes the build process and source.
+- Reproducible builds allow comparing outputs across builds under equivalent conditions.
 
-Một artifact có chữ ký hợp lệ vẫn có thể được tạo từ source không đáng tin cậy. Do đó, xác minh nguồn cần xem cả người ký, repository source, commit, workflow và quyền phát hành.
+An artifact with a valid signature can still be built from untrusted source code. Therefore, source verification must consider the signer, source repository, commit, workflow, and release permissions.
 
-## 25. Các lỗi thường gặp khi xác minh
+## 25. Common Verification Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| SHA-256 không khớp | File tải sai, artifact bị thay đổi hoặc digest lấy sai version | Kiểm tra tên/version, tải lại từ nguồn chính thức và xác minh digest qua kênh độc lập |
-| PGP signature invalid | File bị thay đổi hoặc chữ ký không tương ứng artifact | Kiểm tra đúng file .asc và artifact, xác minh nguồn tải |
-| Signature valid nhưng key không được tin cậy | Public key chưa được xác minh hoặc trust chưa được cấu hình | Xác minh fingerprint độc lập rồi cập nhật trust policy |
-| JAR có unsigned entries | Có entry chưa được ký hoặc archive bị bổ sung sau khi ký | Kiểm tra nội dung và ký lại artifact cuối cùng |
-| jarsigner báo certificate chain warning | Certificate tự ký, thiếu intermediate hoặc trust store chưa có CA | Xác minh chain và cấu hình trust đúng chính sách |
-| Gradle báo verification metadata missing | Dependency mới chưa có entry trong verification file | Xác minh nguồn, sinh metadata và review diff |
-| Gradle báo checksum mismatch | Artifact khác digest đã được chấp nhận | Dừng phát hành, xác minh artifact/repository; không cập nhật checksum mù quáng |
-| Gradle không tìm thấy PGP signature | Repository không cung cấp signature hoặc artifact không được ký | Xác nhận chính sách; dùng checksum được xác minh hoặc yêu cầu nhà phát hành cung cấp chữ ký |
-| Wrapper báo distribution checksum mismatch | ZIP tải về không khớp digest đã cấu hình | Kiểm tra URL, proxy/cache và checksum chính thức |
-| Build fail sau khi bật metadata verification | POM hoặc .module thay đổi so với metadata đã ghi | Review thay đổi metadata và xác minh dependency graph trước khi cập nhật |
-| Build fail khi đổi khóa phát hành | Trusted key cũ không còn phù hợp | Xác minh key rotation qua kênh độc lập rồi cập nhật trusted-keys |
-| Chữ ký mất hiệu lực sau khi đóng gói | JAR bị chỉnh sửa sau khi ký | Ký lại artifact sau bước đóng gói cuối |
+| SHA-256 mismatch | Wrong file downloaded, tampered artifact, or digest taken from wrong version | Verify name/version, re-download from official source, and verify digest via independent channel |
+| PGP signature invalid | File altered or signature does not match artifact | Check exact `.asc` file and artifact, verify download source |
+| Signature valid but key untrusted | Public key not yet verified or trust not configured | Independently verify fingerprint, then update trust policy |
+| JAR has unsigned entries | Unsigned entries exist or archive was modified after signing | Inspect contents and re-sign final artifact |
+| `jarsigner` reports certificate chain warning | Self-signed certificate, missing intermediate, or CA absent from trust store | Verify chain and configure trust per policy |
+| Gradle reports verification metadata missing | New dependency lacks entry in verification file | Verify source, generate metadata, and review diff |
+| Gradle reports checksum mismatch | Artifact differs from accepted digest | Stop release, verify artifact/repository; do not blindly update checksum |
+| Gradle cannot find PGP signature | Repository does not provide signature or artifact is unsigned | Confirm policy; use verified checksum or request publisher provide signatures |
+| Wrapper reports distribution checksum mismatch | Downloaded ZIP does not match configured digest | Check URL, proxy/cache, and official checksum |
+| Build fails after enabling metadata verification | POM or `.module` changed compared to recorded metadata | Review metadata changes and verify dependency graph before updating |
+| Build fails on release key rotation | Old trusted key no longer matches | Verify key rotation via independent channel, then update `trusted-keys` |
+| Signature invalidated after packaging | JAR edited after signing | Re-sign artifact after final packaging step |
 
-Không nên xử lý checksum mismatch bằng cách ghi đè digest mới ngay lập tức. Đó là một tín hiệu an toàn cần điều tra.
+Do not handle a checksum mismatch by immediately overwriting with the new digest. It is a security signal requiring investigation.
 
-## 26. Quy trình xác minh dependency trong dự án Gradle
+## 26. Dependency Verification Workflow in a Gradle Project
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
-1. Xác định dependency trực tiếp và version mà build cần.
-2. Dùng repository chính thức qua HTTPS.
-3. Bật dependency verification trong Gradle.
-4. Tạo verification metadata bằng SHA-256; thu thập PGP khi repository cung cấp.
-5. Xác minh fingerprint của khóa phát hành độc lập.
-6. Review và commit gradle/verification-metadata.xml.
-7. Bật metadata verification nếu cần bảo vệ POM và Gradle Module Metadata.
-8. Bật dependency locking để cố định version được chọn.
-9. Xác minh Gradle Wrapper distribution bằng distributionSha256Sum.
-10. Chạy build trong CI với cùng chính sách verification.
-11. Khi dependency được nâng version, review thay đổi checksum, signature key và dependency graph.
-12. Không tắt verification để bỏ qua lỗi không rõ nguyên nhân.
+1. Identify direct dependencies and versions needed by the build.
+2. Use official repositories over HTTPS.
+3. Enable dependency verification in Gradle.
+4. Generate verification metadata with SHA-256; collect PGP when provided by the repository.
+5. Independently verify fingerprints of publisher keys.
+6. Review and commit `gradle/verification-metadata.xml`.
+7. Enable metadata verification if POMs and Gradle Module Metadata need protection.
+8. Enable dependency locking to fix selected versions.
+9. Verify the Gradle Wrapper distribution with `distributionSha256Sum`.
+10. Run builds in CI with the same verification policy.
+11. When dependencies are upgraded, review changes in checksums, signature keys, and the dependency graph.
+12. Never disable verification to bypass unexplained failures.
 
-Lệnh tạo metadata ban đầu:
+Initial metadata generation command:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256,pgp build
 ~~~
 
-Sau khi file được review và commit, build bình thường sẽ dùng metadata đó để xác minh dependency. Hãy chạy thêm các task cần thiết để resolve các configuration khác ngoài những gì lệnh ban đầu đã chạm tới.
+Once the file is reviewed and committed, normal builds will use that metadata to verify dependencies. Run any additional tasks needed to resolve configurations not reached by the initial command.
 
-## 27. Quy trình xác minh artifact trước khi phát hành
+## 27. Artifact Verification Workflow Before Release
 
-Đối với artifact do chính dự án tạo:
+For artifacts produced by the project itself:
 
-1. Chạy test và build từ source/commit đã được review.
-2. Tạo artifact cuối cùng trong môi trường phát hành được kiểm soát.
-3. Tính SHA-256 hoặc SHA-512 cho artifact.
-4. Ký artifact bằng khóa phát hành được quản lý an toàn.
-5. Xác minh chữ ký bằng public key tin cậy.
-6. Kiểm tra certificate, fingerprint và trạng thái trust.
-7. Lưu checksum, chữ ký và metadata cùng release.
-8. Publish artifact vào repository theo quy trình immutable release.
-9. Tải artifact từ repository như một consumer và xác minh lại.
-10. Lưu log phát hành, commit, builder identity và provenance theo chính sách.
+1. Run tests and build from a reviewed source/commit.
+2. Produce the final artifact in a controlled release environment.
+3. Compute SHA-256 or SHA-512 for the artifact.
+4. Sign the artifact using a securely managed release key.
+5. Verify the signature using a trusted public key.
+6. Check the certificate, fingerprint, and trust status.
+7. Store checksums, signatures, and metadata alongside the release.
+8. Publish the artifact to a repository under an immutable release workflow.
+9. Download the artifact from the repository like a consumer and verify again.
+10. Store release logs, commit, builder identity, and provenance per policy.
 
-Kiểm tra lại file sau khi tải từ repository giúp xác nhận artifact được lưu trữ và phân phối đúng với bản đã ký.
+Re-checking the file after downloading from the repository confirms the artifact was stored and distributed identically to the signed copy.
 
-## 28. Những nguyên tắc cần nhớ
+## 28. Key Principles to Remember
 
-- Checksum xác minh byte của file so với digest đã tin cậy; nó không tự xác minh danh tính người phát hành.
-- Chữ ký số liên kết nội dung với private key; cần xác minh public key/fingerprint qua kênh độc lập.
-- Ưu tiên SHA-256 hoặc SHA-512; tránh dùng MD5 hoặc SHA-1 cho mục tiêu bảo mật mới.
-- Tính checksum bằng sha256sum, shasum, Get-FileHash hoặc certutil và so sánh với digest đúng version.
-- JAR signing dùng jarsigner; PGP detached signature dùng gpg --verify.
-- Xác minh chữ ký phải kiểm tra cả nội dung ký lẫn trust của certificate/key.
-- Ký JAR sau khi hoàn tất mọi bước đóng gói, merge resource và relocation.
-- Gradle dependency verification lưu chính sách trong gradle/verification-metadata.xml.
-- Sinh metadata bằng --write-verification-metadata chỉ là bước thu thập; cần xác minh nguồn và review trước khi tin.
-- Bật verify-metadata khi cần bảo vệ cả POM và Gradle Module Metadata.
-- distributionSha256Sum bảo vệ Gradle Wrapper distribution ZIP, không bảo vệ dependency JAR hoặc wrapper JAR.
-- Dependency locking cố định version; checksum verification cố định nội dung; chữ ký xác minh khóa phát hành.
-- TLS, SBOM, provenance và reproducible build bổ sung cho checksum/chữ ký.
-- Không bỏ qua checksum mismatch hoặc cập nhật digest mới khi chưa điều tra.
-- Giữ private key trong secret manager hoặc signing service; không commit hoặc ghi secret vào log.
-- Xác minh artifact sau khi tải từ repository để bảo đảm bản consumer nhận được đúng bản đã phát hành.
+- Checksums verify file bytes against a trusted digest; they do not by themselves verify publisher identity.
+- Digital signatures bind content to a private key; public keys/fingerprints must be verified through an independent channel.
+- Prefer SHA-256 or SHA-512; avoid MD5 or SHA-1 for new security goals.
+- Compute checksums with `sha256sum`, `shasum`, `Get-FileHash`, or `certutil` and compare against the exact version's digest.
+- JAR signing uses `jarsigner`; PGP detached signatures use `gpg --verify`.
+- Signature verification must check both signed contents and certificate/key trust.
+- Sign JARs after all packaging, resource merging, and relocation steps complete.
+- Gradle dependency verification stores policy in `gradle/verification-metadata.xml`.
+- Generating metadata with `--write-verification-metadata` is only a collection step; verify sources and review before trusting.
+- Enable `verify-metadata` when both POMs and Gradle Module Metadata need protection.
+- `distributionSha256Sum` protects the Gradle Wrapper distribution ZIP, not dependency JARs or the wrapper JAR.
+- Dependency locking fixes versions; checksum verification fixes contents; signatures verify release keys.
+- TLS, SBOMs, provenance, and reproducible builds complement checksums/signatures.
+- Never ignore checksum mismatches or update new digests before investigating.
+- Keep private keys in a secret manager or signing service; never commit or print secrets to logs.
+- Verify artifacts after downloading from repositories to ensure consumers receive the exact released build.
 
-Checksum và chữ ký là hai lớp quan trọng trong an toàn build. Checksum giúp phát hiện nội dung thay đổi so với bản tham chiếu; chữ ký giúp xác minh artifact được ký bởi khóa mà tổ chức tin cậy. Khi kết hợp Gradle dependency verification, Wrapper checksum, JAR/PGP signature, dependency locking và quy trình CI có kiểm soát, nhóm có thể phát hiện thay đổi bất thường trong dependency cũng như bảo vệ artifact do mình phát hành.
+Checksums and signatures are two essential layers in build security. Checksums detect content altered relative to a reference; signatures verify that an artifact was signed by a key the organization trusts. By combining Gradle dependency verification, Wrapper checksums, JAR/PGP signatures, dependency locking, and controlled CI processes, teams can detect unexpected dependency changes and protect the artifacts they release.

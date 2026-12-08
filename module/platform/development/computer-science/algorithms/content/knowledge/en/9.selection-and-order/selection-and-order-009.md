@@ -1,75 +1,75 @@
-# Trộn nhiều dãy có thứ tự bằng hàng đợi ưu tiên
+# Merging Multiple Sorted Sequences with a Priority Queue
 
-## 1. Bài toán và hợp đồng đầu vào
+## 1. Problem and Input Contract
 
-Cho k dãy đã được sắp **không giảm** (tăng dần, có thể bằng nhau). Dãy thứ i có n_i phần tử; tổng số phần tử là:
+Given k sequences already sorted in **non-decreasing** order (ascending, duplicates allowed). The i-th sequence has n_i elements; the total number of elements is:
 
 \[
 N=\sum_{i=0}^{k-1}n_i.
 \]
 
-Yêu cầu: tạo một dãy kết quả chứa **đúng toàn bộ N phần tử**, với cả giá trị trùng lặp, theo thứ tự không giảm. Dãy đầu vào có thể rỗng. Không được giả định các dãy có cùng độ dài; cũng không được tự coi các dãy là đã sắp nếu hợp đồng đầu vào chưa nói rõ.
+Requirement: produce a single result sequence containing **all N elements exactly**, including duplicate values, in non-decreasing order. Input sequences may be empty. Do not assume sequences have equal length; nor assume sequences are sorted unless the input contract guarantees it.
 
-Ví dụ:
+Example:
 
 ~~~text
 S0 = [ 1, 4, 4, 9 ]
 S1 = [ -2, 4, 10 ]
 S2 = [ 1, 3, 4 ]
-S3 = [ ]                  (dãy rỗng)
+S3 = [ ]                  (empty sequence)
 
-Kết quả = [ -2, 1, 1, 3, 4, 4, 4, 4, 9, 10 ]
+Result = [ -2, 1, 1, 3, 4, 4, 4, 4, 9, 10 ]
 ~~~
 
-Đây là bài toán **k-way merge**. Nếu k=2, có thể trộn bằng hai con trỏ trong O(n_0+n_1). Khi k lớn, dùng **hàng đợi ưu tiên (priority queue)**, triển khai bằng **min-heap**, để luôn lấy phần tử nhỏ nhất trong số các phần tử **đầu dãy chưa xử lý**.
+This is the **k-way merge** problem. When k=2, two pointers can merge in O(n_0+n_1). When k is large, use a **priority queue**, implemented with a **min-heap**, to always extract the smallest element among the **unprocessed heads of the sequences**.
 
-Ứng dụng thường gặp: hợp nhất nhiều tệp log đã sắp theo thời gian, ghép kết quả từ nhiều máy chủ đã sắp theo khóa, trộn danh sách sự kiện theo timestamp, hợp nhất các đoạn đã sắp trong thuật toán external merge sort, hoặc gom kết quả truy vấn nhiều luồng.
+Common applications: merging multiple time-sorted log files, combining key-sorted results from multiple servers, merging event lists by timestamp, combining sorted runs in external merge sort, or aggregating multi-stream query results.
 
-**Phạm vi bài học:** các dãy nguồn đã sắp không giảm theo cùng một thứ tự; ví dụ dùng các giá trị int. Nếu dữ liệu là bản ghi, phải định nghĩa một comparator thống nhất cho mọi nguồn và cả heap kết quả.
+**Lesson scope:** source sequences are sorted non-decreasing under the same ordering; examples use int values. For records, define one consistent comparator across all sources and the merge heap.
 
-## 2. Tại sao chỉ cần xét phần tử đứng đầu của từng dãy?
+## 2. Why Only Consider the Head Element of Each Sequence?
 
-Giả sử S_i đã được sắp tăng và ta đã lấy đi p_i phần tử đầu tiên. Phần tử nhỏ nhất **còn lại** trong dãy S_i là S_i[p_i], nếu p_i chưa vượt độ dài dãy.
+Suppose S_i is sorted ascending and we have already consumed its first p_i elements. The smallest **remaining** element in S_i is S_i[p_i], provided p_i has not exceeded the sequence's length.
 
-Vì vậy, **phần tử nhỏ nhất trên tất cả dữ liệu chưa xử lý** phải nằm trong tập các phần tử đầu còn lại của những dãy chưa hết. Không cần đặt mọi phần tử vào heap; tối đa một phần tử từ mỗi dãy là đủ.
+Therefore, the **smallest element across all unprocessed data** must lie in the set of remaining heads of non-exhausted sequences. There is no need to place every element into the heap; at most one element per sequence suffices.
 
-Ta lưu một **nút heap** với ba thông tin:
-- **value**: giá trị dùng để so sánh.
-- **source**: chỉ số dãy gốc, để biết cần lấy phần tử tiếp theo ở đâu.
-- **index**: vị trí phần tử trong dãy gốc, để xác định chính xác phần tử tiếp theo.
+We store a **heap node** with three pieces of information:
+- **value**: the value used for comparison.
+- **source**: the index of the source sequence, to know where to fetch the next element.
+- **index**: the element's position within that source sequence, to identify the exact next element.
 
-Có k dãy, nhưng chỉ m≤k dãy không rỗng đang đóng góp phần tử vào heap. Khi trộn, kích thước heap không vượt quá m.
+There are k sequences, yet only m≤k non-empty sequences contribute an element to the heap. During merging, the heap size never exceeds m.
 
-Một PriorityQueue theo thứ tự **nhỏ nhất trước (min-heap)** cho phép:
-- **peek**: xem phần tử đứng đầu heap, không xóa; O(1).
-- **poll/remove**: lấy và xóa phần tử nhỏ nhất; O(log(m+1)) trong giới hạn kích thước heap m.
-- **offer/add**: chèn một phần tử mới; O(log(m+1)).
+A **smallest-first (min-heap)** PriorityQueue supports:
+- **peek**: inspect the top of the heap without removing it; O(1).
+- **poll/remove**: remove and return the smallest element; O(log(m+1)) within heap size bound m.
+- **offer/add**: insert a new element; O(log(m+1)).
 
-Cấu trúc heap không giữ toàn bộ phần tử trong thứ tự tăng khi ta duyệt nội bộ mảng chứa nó: **chỉ phần tử đầu heap có bảo đảm ưu tiên nhỏ nhất**. Không duyệt nội bộ PriorityQueue để lấy một dãy đã sắp!
+A heap does not keep all elements in ascending order when scanning its backing array directly: **only the heap top is guaranteed to have minimum priority**. Never iterate internally over a PriorityQueue expecting a sorted sequence!
 
-## 3. Thuật toán một đầu dãy trong heap
+## 3. One-Head-Per-Sequence Heap Algorithm
 
-### Khởi tạo
+### Initialization
 
-Với từng dãy S_i:
-1. Nếu S_i không rỗng, đưa nút (S_i[0], i, 0) vào min-heap.
-2. Nếu S_i rỗng, không đưa gì vào heap.
+For each sequence S_i:
+1. If S_i is non-empty, insert node (S_i[0], i, 0) into the min-heap.
+2. If S_i is empty, insert nothing into the heap.
 
-Sau bước này, heap chứa **đúng một đầu chưa xử lý** của mỗi dãy không rỗng.
+After this step, the heap holds **exactly one unprocessed head** from each non-empty sequence.
 
-### Lặp cho tới khi heap rỗng
+### Loop Until the Heap Is Empty
 
-1. Lấy nút nhỏ nhất (x, i, p) khỏi heap.
-2. Ghi x vào dãy kết quả (và có thể giữ thông tin i,p nếu cần nguồn gốc).
-3. Nếu p+1 vẫn thuộc S_i, chèn nút (S_i[p+1], i, p+1) vào heap.
-4. Lặp lại.
+1. Remove the smallest node (x, i, p) from the heap.
+2. Append x to the result sequence (and optionally retain i,p if origin tracking is needed).
+3. If p+1 is still within S_i, insert node (S_i[p+1], i, p+1) into the heap.
+4. Repeat.
 
-Không lấy thêm phần tử từ các dãy khác ở bước 3. Chỉ dãy vừa bị lấy mất đầu mới cần **bổ sung đầu kế tiếp**. Mọi dãy còn lại vẫn có nút đầu phù hợp ở heap.
+Do not pull elements from other sequences in step 3. Only the sequence whose head was just removed needs to **supply its next head**. All other sequences still have their proper head nodes in the heap.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
-heap = min-priority-queue ordered by value
+heap = empty min-priority-queue ordered by value
 for source = 0 .. k-1:
     if source sequence is nonempty:
         heap.offer((sequence[source][0], source, 0))
@@ -88,11 +88,11 @@ while heap is not empty:
 return result
 ~~~
 
-**Bất biến then chốt:** trước mỗi vòng lặp, với mỗi dãy còn phần tử chưa xuất, heap chứa **chính xác một nút**, đại diện cho phần tử đầu tiên chưa xuất của dãy đó; không chứa nút nào của dãy đã hết. Khi lấy một nút và chèn phần tử kế tiếp từ đúng nguồn, bất biến này được duy trì.
+**Key invariant:** before each iteration, for every sequence that still has unoutput elements, the heap contains **exact one node**, representing the first unoutput element of that sequence; it contains no nodes for exhausted sequences. Removing one node and inserting the next element from that same source preserves this invariant.
 
-## 4. Ví dụ chi tiết với giá trị trùng và dãy rỗng
+## 4. Detailed Example with Duplicates and an Empty Sequence
 
-Xét bốn nguồn:
+Consider four sources:
 
 ~~~text
 S0 = [1, 4, 4, 9]
@@ -101,61 +101,61 @@ S2 = [1, 3, 4]
 S3 = []
 ~~~
 
-Ban đầu heap chứa S0[0]=1, S1[0]=-2 và S2[0]=1. S3 không có nút vì rỗng. Để minh họa **thứ tự xác định giữa các phần tử cùng giá trị**, ta chọn ưu tiên:
-1. value tăng dần.
-2. Nếu bằng value, source tăng dần.
-3. Nếu vẫn bằng nhau, index tăng dần.
+Initially the heap holds S0[0]=1, S1[0]=-2, and S2[0]=1. S3 has no node because it is empty. To illustrate **deterministic ordering among equal-value elements**, prefer:
+1. value ascending.
+2. On equal value, source ascending.
+3. If still tied, index ascending.
 
-| Bước lấy | Phần tử được lấy | Nút bổ sung từ cùng nguồn | Kết quả sau bước |
+| Extraction step | Extracted element | Added node from same source | Result after step |
 |---|---|---|---|
-| 1 | -2 từ S1[0] | 4 từ S1[1] | [-2] |
-| 2 | 1 từ S0[0] | 4 từ S0[1] | [-2,1] |
-| 3 | 1 từ S2[0] | 3 từ S2[1] | [-2,1,1] |
-| 4 | 3 từ S2[1] | 4 từ S2[2] | [-2,1,1,3] |
-| 5 | 4 từ S0[1] | 4 từ S0[2] | [-2,1,1,3,4] |
-| 6 | 4 từ S0[2] | 9 từ S0[3] | [-2,1,1,3,4,4] |
-| 7 | 4 từ S1[1] | 10 từ S1[2] | [-2,1,1,3,4,4,4] |
-| 8 | 4 từ S2[2] | Không còn | [-2,1,1,3,4,4,4,4] |
-| 9 | 9 từ S0[3] | Không còn | [-2,1,1,3,4,4,4,4,9] |
-| 10 | 10 từ S1[2] | Không còn | [-2,1,1,3,4,4,4,4,9,10] |
+| 1 | -2 from S1[0] | 4 from S1[1] | [-2] |
+| 2 | 1 from S0[0] | 4 from S0[1] | [-2,1] |
+| 3 | 1 from S2[0] | 3 from S2[1] | [-2,1,1] |
+| 4 | 3 from S2[1] | 4 from S2[2] | [-2,1,1,3] |
+| 5 | 4 from S0[1] | 4 from S0[2] | [-2,1,1,3,4] |
+| 6 | 4 from S0[2] | 9 from S0[3] | [-2,1,1,3,4,4] |
+| 7 | 4 from S1[1] | 10 from S1[2] | [-2,1,1,3,4,4,4] |
+| 8 | 4 from S2[2] | None left | [-2,1,1,3,4,4,4,4] |
+| 9 | 9 from S0[3] | None left | [-2,1,1,3,4,4,4,4,9] |
+| 10 | 10 from S1[2] | None left | [-2,1,1,3,4,4,4,4,9,10] |
 
-Các giá trị 4 xuất hiện **bốn lần** trong kết quả: hai từ S0, một từ S1 và một từ S2. Không có bước nào tự xóa trùng.
+The value `4` appears **four times** in the result: two from S0, one from S1, and one from S2. No step automatically deduplicates.
 
-Khi so sánh chỉ dựa vào value, những nút cùng value có thể được heap trả theo thứ tự không xác định: Java PriorityQueue **không cam kết ổn định** cho phần tử cùng ưu tiên. Nếu ứng dụng cần thứ tự tái lập giữa các nguồn hoặc muốn giữ thứ tự của các bản ghi đồng khóa, cần quy định và dùng **khóa phụ** như source/index. Chính sách value–source–index ở trên tạo thứ tự rõ ràng; với cùng value, dãy nguồn có chỉ số nhỏ hơn được ưu tiên. Nó không phải quy luật chung bắt buộc của k-way merge: đó là một **lựa chọn về tie-breaking**.
+When comparing solely by value, nodes with equal values can be returned by the heap in unspecified order: Java's PriorityQueue **does not guarantee stability** for equal-priority elements. If an application needs reproducible ordering across sources or must preserve order among equal-key records, define and use **secondary keys** such as source/index. The value–source–index policy above creates a clear order; on equal values, the source sequence with the smaller index wins. This is not a universal mandatory rule of k-way merge; it is a **tie-breaking choice**.
 
-## 5. Chứng minh tính đúng đắn
+## 5. Proof of Correctness
 
-Ta cần chứng minh hai điều: mọi bước xuất phần tử nhỏ nhất còn lại và cuối cùng không thiếu/không thừa phần tử.
+We must prove two things: every step outputs the smallest remaining element, and in the end no element is missing or duplicated.
 
-### 5.1. Tính nhỏ nhất ở mỗi bước
+### 5.1. Minimality at Every Step
 
-Giả sử mỗi dãy nguồn đã được sắp không giảm. Ở một thời điểm bất kỳ, gọi h_i là **đầu chưa xử lý** của dãy i. Mọi phần tử còn lại trong dãy i đều **≥ h_i**. Vì thế phần tử nhỏ nhất trong hợp tất cả phần tử chưa xử lý phải là một trong các h_i.
+Assume each source sequence is sorted non-decreasing. At any moment, let h_i be the **unprocessed head** of sequence i. Every remaining element in sequence i is **≥ h_i**. Thus the smallest element in the union of all unprocessed elements must be one of the h_i.
 
-Theo bất biến, min-heap chứa đúng các h_i hiện tồn tại. Nút lấy bởi poll chính là một nút có value nhỏ nhất trong các h_i; do đó value được xuất ra là **nhỏ nhất toàn cục** trong phần chưa xử lý.
+By the invariant, the min-heap contains precisely the currently existing h_i. The node returned by poll has the smallest value among the h_i; therefore the emitted value is **globally minimal** among the unprocessed portion.
 
-Khi xuất một phần tử nhỏ nhất và lặp lại, dãy kết quả không giảm. Nếu có nhiều phần tử cùng value, bộ so sánh khóa phụ chỉ chọn thứ tự của những phần tử bằng nhau, không làm sai thứ tự theo value.
+Emitting the smallest element repeatedly produces a non-decreasing result sequence. If multiple elements share the same value, the secondary-key comparator only orders equal elements, never violating value order.
 
-### 5.2. Không mất phần tử, không lặp sai
+### 5.2. No Lost or Spurious Elements
 
-Ban đầu, mỗi dãy không rỗng đóng góp phần tử có index 0. Khi xuất phần tử index p của một nguồn, thuật toán chỉ chèn index p+1 nếu tồn tại. Vì vậy, trong từng nguồn, các index được xuất tuần tự **0,1,...,n_i−1**, mỗi index đúng một lần.
+Initially, each non-empty sequence contributes its index-0 element. When index p of a source is emitted, the algorithm inserts index p+1 if and only if it exists. Hence, within each source, indices are emitted sequentially **0,1,...,n_i−1**, each index exactly once.
 
-Mỗi lượt lấy ra làm số phần tử chưa xuất giảm đúng 1. Sau tổng cộng N lần lấy ra, tất cả nguồn đã cạn, heap rỗng, và kết quả chứa đúng N phần tử ban đầu (kể cả bản sao có cùng giá trị).
+Each removal decreases the number of unemitted elements by exactly 1. After N total extractions, all sources are exhausted, the heap is empty, and the result contains the exact N initial elements (including equal-value copies).
 
-Từ hai lập luận, thuật toán trả về đúng phép trộn có thứ tự của toàn bộ k dãy.
+From both arguments, the algorithm returns the exact sorted merge of all k sequences.
 
-### Điều kiện của chứng minh
+### Preconditions of the Proof
 
-- Mọi nguồn phải **đã được sắp theo cùng comparator**.
-- Comparator phải xác định thứ tự nhất quán. Một comparator không bắc cầu hoặc thay đổi trong khi trộn có thể làm sai kết quả.
-- Nếu nguồn thay đổi dữ liệu trong lúc heap lưu một nút đại diện, bất biến đầu dãy có thể không còn đúng. Với dữ liệu biến động, phải thiết kế giao thức đồng bộ hoặc snapshot riêng.
+- Every source must **already be sorted under the same comparator**.
+- The comparator must define a consistent total order. A non-transitive comparator or one that changes mid-merge can corrupt the output.
+- If a source mutates data while the heap holds a representative node, the head invariant may break. For mutable data, design explicit synchronization or snapshotting.
 
-## 6. Java 17+: chương trình độc lập
+## 6. Java 17+: Standalone Program
 
-Chương trình dùng **java.util.PriorityQueue** (min-heap theo Comparator). Mỗi nút lưu value, source và index dưới dạng record. Hàm merge trả cả nguồn gốc để thấy rõ quy tắc xử lý tie; nếu chỉ cần giá trị, có thể trích trường value từ kết quả.
+The program uses **java.util.PriorityQueue** (a min-heap via Comparator). Each node stores value, source, and index as a record. The merge function returns origins as well so the tie-breaking rule is visible; if only values are needed, extract the value field from the result.
 
-**Hợp đồng dữ liệu:** mảng ngoài không được null; mỗi dãy con không được null; mỗi dãy con phải sắp không giảm. Dãy con rỗng hợp lệ, kể cả tất cả đều rỗng. Ví dụ kiểm tra tính đã sắp trước khi trộn để tránh âm thầm tạo đầu ra sai.
+**Data contract:** the outer array must not be null; each subarray must not be null; each subarray must be sorted non-decreasing. Empty subarrays are valid, including all being empty. The example validates sortedness before merging to avoid silently producing wrong output.
 
-Lưu tệp **KWayPriorityQueueMergeDemo.java**:
+Save file **KWayPriorityQueueMergeDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -197,15 +197,15 @@ public final class KWayPriorityQueueMergeDemo {
             }
         }
 
-        // Không dùng phép trừ hai int để so sánh: có thể tràn số.
-        // Khóa phụ đảm bảo thứ tự xác định khi value trùng nhau.
+        // Do not subtract two ints to compare: can overflow.
+        // Secondary keys ensure deterministic order on equal values.
         Comparator<Entry> order =
                 Comparator.comparingInt(Entry::value)
                         .thenComparingInt(Entry::source)
                         .thenComparingInt(Entry::index);
         PriorityQueue<Entry> heap = new PriorityQueue<>(order);
 
-        // Chỉ đưa đầu của mỗi dãy không rỗng vào heap.
+        // Insert only the head of each non-empty sequence into the heap.
         for (int source = 0; source < sequences.length; source++) {
             if (sequences[source].length > 0) {
                 heap.offer(new Entry(sequences[source][0], source, 0));
@@ -264,7 +264,7 @@ public final class KWayPriorityQueueMergeDemo {
 }
 ~~~
 
-Lệnh chạy với JDK 17 trở lên:
+Commands to run with JDK 17 or higher:
 
 ~~~bash
 javac KWayPriorityQueueMergeDemo.java
@@ -281,134 +281,134 @@ One source: [-5, -5, 8]
 Invalid input: Unsorted sequence at 0
 ~~~
 
-Đọc mã:
-- **Đầu vào được xác minh trước:** dãy null và dãy không tăng theo hợp đồng bị từ chối; dãy không giảm cho phép phần tử bằng nhau.
-- **Heap chỉ chứa tối đa một Entry mỗi nguồn:** khi lấy phần tử, thêm phần tử tiếp theo từ đúng nguồn ấy.
-- **Comparator.comparingInt / thenComparingInt** so sánh an toàn cả Integer.MIN_VALUE và Integer.MAX_VALUE; không trừ hai int làm khóa.
-- **Origins** cho thấy bốn bản sao giá trị 4 thực sự đến từ các vị trí khác nhau. source và index không được mất trong quá trình trộn.
-- **Empty** được xử lý bằng điều kiện ở bước khởi tạo; nếu tất cả dãy rỗng hoặc không có dãy nào, heap rỗng và kết quả là danh sách rỗng.
-- **Một nguồn:** kết quả giống dãy nguồn, không cần trường hợp riêng.
-- Danh sách result lưu N bản ghi Entry, nên nó sử dụng O(N) bộ nhớ. Nếu chỉ cần ghi kết quả ra tệp/luồng theo thứ tự, có thể xuất từng value khi poll để tránh giữ toàn bộ result.
+Reading the code:
+- **Input validated up front:** null arrays and unsorted sequences are rejected per contract; non-decreasing allows equal elements.
+- **Heap holds at most one Entry per source:** upon extraction, add the next element from that exact source.
+- **Comparator.comparingInt / thenComparingInt** safely compares even Integer.MIN_VALUE and Integer.MAX_VALUE; never subtract two ints as a key.
+- **Origins** shows the four copies of value 4 indeed come from different positions. source and index are never lost during merging.
+- **Empty** is handled by the initialization check; if all sequences are empty or k=0, the heap is empty and the result is an empty list.
+- **Single source:** result matches the source sequence, needing no special case.
+- The result list stores N Entry records, so it uses O(N) space. If merely writing sorted values to a file/stream, emit each value upon poll to avoid retaining the full result.
 
-Lưu ý: tính hợp lệ của đầu vào chỉ được kiểm tra một lần ở đầu hàm. Nếu một luồng khác sửa các mảng nguồn trong khi merge đang chạy, kết quả có thể không đúng; ví dụ xem dữ liệu là **không đổi** trong suốt lượt trộn.
+Note: input validity is checked once at the start of the method. If another thread mutates source arrays while merge is running, the result may be incorrect; the example treats data as **immutable** throughout the merge.
 
-## 7. Phân tích độ phức tạp
+## 7. Complexity Analysis
 
-Gọi k là số dãy, m≤k là số dãy không rỗng, N là tổng số phần tử.
+Let k be the number of sequences, m≤k the number of non-empty sequences, and N the total element count.
 
-**Khởi tạo:**
-- Duyệt k nguồn và đặt phần tử đầu của mỗi nguồn không rỗng vào heap.
-- Nếu phải **kiểm tra thứ tự** từng dãy như trong mã Java, bước kiểm tra quét N phần tử: O(N+k).
-- Chèn tối đa m nút đầu bằng offer có thể tốn O(m log(m+1)); điều này nằm trong tổng chi phí của thuật toán khi N≥m.
+**Initialization:**
+- Scan k sources and push the first element of each non-empty source onto the heap.
+- If **verifying sortedness** of every sequence as in the Java code, validation scans N elements: O(N+k).
+- Inserting at most m initial nodes via offer takes O(m log(m+1)); this fits inside total cost when N≥m.
 
-**Trong vòng lặp:** có đúng N lần poll. Sau mỗi lần poll, có **tối đa một lần offer** phần tử tiếp theo. Vì heap có nhiều nhất m phần tử, mỗi thao tác có chi phí O(log(m+1)); tổng là O(N log(m+1)).
+**In the loop:** there are exactly N polls. After each poll, **at most one offer** inserts the next element. Since the heap has at most m elements, each operation costs O(log(m+1)); total is O(N log(m+1)).
 
-**Tổng thời gian** với việc kiểm tra nguồn:
+**Total time** including source validation:
 
 \[
 O(k+N\log(k+1)).
 \]
 
-Viết **O(N log k)** thường được chấp nhận khi k≥2 và đang xét các dãy không rỗng, nhưng biểu thức có \(k+1\) và cộng k rõ hơn ở biên k=0, k=1 hoặc khi có rất nhiều dãy rỗng. Không nên nói O(N) bất kể k nếu số dãy lớn và chi phí quản lý các đầu dãy vẫn cần tính.
+Writing **O(N log k)** is widely accepted when k≥2 and non-empty sequences are considered, but the form with \(k+1\) and additive k is clearer at boundaries k=0, k=1, or when many empty sequences exist. Do not claim O(N) regardless of k if the number of sequences is large and managing sequence heads still matters.
 
-**Bộ nhớ phụ trợ của thuật toán trộn:**
-- Heap giữ tối đa m≤k Entry: **O(k)**.
-- Nếu lưu kết quả vào List<Entry>, cần **O(N)** thêm cho danh sách/đối tượng kết quả; tổng O(k+N).
-- Nếu mọi nguồn là iterator/stream đã sắp và ta xuất ngay từng phần tử, có thể giữ O(k) nút đầu trong heap, **chưa tính bộ đệm của nguồn và nơi nhận**. Đây là lý do k-way merge hữu ích cho dữ liệu rất lớn trên đĩa.
+**Auxiliary space of the merge algorithm:**
+- Heap retains at most m≤k Entry items: **O(k)**.
+- If storing output in `List<Entry>`, **O(N)** extra space is needed for the result list/objects; total O(k+N).
+- If all sources are sorted iterators/streams and elements are emitted immediately, only O(k) head nodes stay in the heap, **excluding source and sink I/O buffers**. This is why k-way merge is useful for huge on-disk datasets.
 
-Trong Java, PriorityQueue thực tế có chi phí cấp phát nút, bộ nhớ tham chiếu và tăng sức chứa mảng; các hằng số ấy không xuất hiện trong ký hiệu Big O nhưng ảnh hưởng hiệu năng thực.
+In Java, PriorityQueue also has node/object allocation overhead, reference memory, and backing-array growth; such constants do not appear in Big-O notation yet affect real performance.
 
-## 8. So sánh các chiến lược trộn
+## 8. Comparing Merge Strategies
 
-| Cách làm | Ý tưởng | Thời gian điển hình | Đánh đổi |
+| Approach | Idea | Typical time | Trade-off |
 |---|---|---|---|
-| Quét các đầu còn lại | Mỗi lần tìm nhỏ nhất bằng cách duyệt k con trỏ | O(Nk) | Đơn giản, có thể hợp lý khi k rất nhỏ |
-| Đưa tất cả vào mảng rồi sắp xếp | Nối toàn bộ N phần tử, dùng sort | O(N log N) | Không tận dụng đủ việc nguồn đã được sắp; cần giữ toàn bộ |
-| Trộn từng dãy lần lượt vào kết quả | Merge hai dãy, rồi merge với dãy kế tiếp | Có thể O(Nk) | Dãy kết quả bị quét lặp lại, phụ thuộc phân bố kích thước |
-| Trộn theo cây cân bằng | Ghép từng cặp, rồi ghép các kết quả theo tầng | O(N log(k+1)) | Có thể thuận lợi cho batch trên các mảng |
-| Min-heap giữ một đầu mỗi nguồn | Chọn đầu nhỏ nhất, bổ sung đầu kế tiếp từ nguồn đó | O(k+N log(k+1)) | Tiện cho iterator và streaming; dùng heap O(k) |
+| Scan remaining heads | Find minimum each time by scanning k pointers | O(Nk) | Simple, reasonable when k is very small |
+| Dump all into array and sort | Concatenate all N elements, sort | O(N log N) | Does not leverage pre-sorted sources; must hold everything |
+| Merge sequences one by one into accumulator | Merge two, then merge with next | Can be O(Nk) | Accumulated result gets rescanned repeatedly; depends on size distribution |
+| Balanced tree merge | Pairwise merge, then merge results level by level | O(N log(k+1)) | Can be advantageous for array batches |
+| Min-heap keeping one head per source | Pop smallest head, replenish from that source | O(k+N log(k+1)) | Convenient for iterators and streaming; O(k) heap |
 
-Quét tuyến tính k đầu không nhất thiết “sai”; với k=2, phép merge hai con trỏ đơn giản thường hiệu quả và không cần heap. Lợi thế của heap rõ hơn khi **k tăng** và không muốn mỗi lần xuất lại so tất cả các đầu dãy.
+Linearly scanning k heads is not always "wrong"; for k=2, a simple two-pointer merge is efficient and needs no heap. The heap's advantage becomes clear as **k grows** and comparing all heads per output item becomes wasteful.
 
-Ngoài ra, nếu các dãy nguồn nằm trên nhiều máy hoặc tệp, thời gian I/O và độ trễ lấy phần tử tiếp theo có thể chi phối tổng thời gian; không được nhầm độ phức tạp CPU của heap với thời gian thực tế toàn hệ thống.
+Also, if sources reside across machines or files, I/O time and latency to fetch the next element can dominate runtime; do not confuse heap CPU complexity with end-to-end system time.
 
-## 9. Trộn bản ghi có nhiều khóa, phần tử trùng và tính ổn định
+## 9. Merging Multi-Key Records, Duplicates, and Stability
 
-Với bản ghi, chẳng hạn (timestamp, source, sequenceNumber, payload), heap nên chứa **bản ghi và thông tin nguồn**. Comparator phải dùng đúng khóa mà từng dãy nguồn cũng đã dùng để sắp.
+For records, such as (timestamp, source, sequenceNumber, payload), the heap should hold **the record and source info**. The comparator must use the exact keys by which each source sequence was already sorted.
 
-Một cách thiết kế khóa ghép:
-1. timestamp tăng dần;
-2. nếu timestamp bằng nhau, source tăng dần;
-3. nếu vẫn bằng nhau, sequenceNumber tăng dần.
+One composite-key design:
+1. timestamp ascending;
+2. if timestamp ties, source ascending;
+3. if still tied, sequenceNumber ascending.
 
-Khi dùng nguồn sắp theo timestamp và sequenceNumber, trộn theo timestamp–source–sequenceNumber vẫn không giảm theo timestamp. Tuy nhiên, nếu muốn kết quả có **thứ tự toàn cục theo timestamp rồi sequenceNumber** bỏ qua source, thì các dãy nguồn cũng phải được sắp nhất quán theo hai khóa đó; không thể bổ sung một khóa phụ tùy ý vào comparator và mặc định mọi nguồn vẫn có thứ tự theo comparator mới.
+When sources are sorted by timestamp and sequenceNumber, merging by timestamp–source–sequenceNumber stays non-decreasing by timestamp. However, if the output must have **global order by timestamp then sequenceNumber** ignoring source, every source sequence must already be consistently sorted by those two keys; you cannot arbitrarily add a secondary key to the comparator and assume every source already obeys the new order.
 
-**Ổn định (stable) có nhiều ý nghĩa cần làm rõ:**
-- Bên trong một nguồn, thuật toán luôn xuất index theo thứ tự, nên giữ nguyên thứ tự của các bản ghi có cùng khóa ở nguồn đó.
-- Giữa các nguồn, khái niệm “thứ tự ban đầu” không hiển nhiên nếu các dãy vốn là các luồng độc lập. Tie-break theo source/index quy định một thứ tự xác định, nhưng là **chính sách nghiệp vụ**, không phải điều bắt buộc của phép trộn.
-- Java PriorityQueue không đảm bảo FIFO giữa những Entry mà comparator cho bằng 0. Nếu cần một thứ tự cụ thể, hãy đưa khóa phụ vào comparator hoặc lưu số thứ tự toàn cục đã xác định.
-- Không thay phép so sánh bằng phép trừ trên số nguyên nếu có thể tràn; dùng Integer.compare, Long.compare hoặc Comparator.comparingInt/comparingLong.
+**"Stable" has multiple senses to clarify:**
+- Within one source, the algorithm always outputs indices in order, preserving the order of equal-key records from that source.
+- Across sources, "original order" is not obvious if sequences are independent streams. Tie-breaking by source/index enforces a deterministic order, which is a **business policy**, not a general requirement of merging.
+- Java PriorityQueue does not guarantee FIFO order among Entries whose comparator returns 0. If a specific order is needed, include a secondary key in the comparator or store a deterministic global sequence number.
+- Never replace comparison with integer subtraction if overflow is possible; use Integer.compare, Long.compare, or Comparator.comparingInt/comparingLong.
 
-**Không xóa trùng:** nếu nhiều nguồn cùng chứa một giá trị, tất cả bản sao phải xuất hiện. Bài toán “hợp nhất và loại trùng” khác k-way merge chuẩn; nếu cần distinct, sau khi lấy ra có thể bỏ những giá trị bằng với giá trị vừa xuất trước đó, nhưng lúc ấy số phần tử kết quả không còn là N và phải điều chỉnh đặc tả.
+**Do not deduplicate:** if multiple sources contain a value, all copies must appear. "Merge and deduplicate" differs from standard k-way merge; if distinct values are needed, skip values equal to the last emitted value upon extraction, though output count is no longer N and the specification must be adjusted.
 
-## 10. Mở rộng sang dữ liệu lớn và iterator
+## 10. Scaling to Big Data and Iterators
 
-Nếu mỗi nguồn là **một iterator đang trả phần tử theo thứ tự**, không cần đọc hết toàn bộ dữ liệu để bắt đầu:
-1. Tạo heap với phần tử đầu tiên từ mỗi iterator còn dữ liệu.
-2. Lấy phần tử nhỏ nhất; xuất ngay tới nơi nhận.
-3. Chỉ yêu cầu phần tử mới từ **iterator của phần tử vừa lấy**; giữ thông tin định danh nguồn để biết lấy tiếp ở đâu.
-4. Khi iterator cạn, không chèn thêm nút.
+If each source is **an iterator yielding elements in order**, you do not need to read all data into memory to start:
+1. Initialize the heap with the first element from each non-empty iterator.
+2. Pop the smallest element; emit it directly to the sink.
+3. Request a new element **only from the iterator of the popped element**; keep the source identifier to know which iterator to advance.
+4. When an iterator is exhausted, insert no more nodes.
 
-Số mục cần giữ trong heap vẫn tối đa k. Trong hệ thống thực tế có thể cần bộ đệm đọc trước cho từng tệp, nên bộ nhớ thực tế là O(k) nút heap **cộng các buffer I/O**. Với nguồn mạng, còn cần quản lý lỗi kết nối, nguồn tạm dừng và thứ tự sự kiện đến muộn; min-heap một đầu mỗi luồng **không bảo đảm** thứ tự thời gian đúng nếu luồng không thực sự cung cấp đầu ra đã sắp hoặc có phần tử muộn chưa được công bố.
+Heap capacity stays at most k. Real systems may need read-ahead buffers per file, so actual memory is O(k) heap entries **plus I/O buffers**. With network streams, handle connection failures, paused sources, and out-of-order late arrivals; a one-head-per-stream min-heap **cannot guarantee** exact time order if a stream does not truly supply sorted output or has unannounced delayed events.
 
-**External merge sort:** khi không đủ RAM để sắp toàn bộ dữ liệu, ta chia dữ liệu thành các run đã sắp trên đĩa. K-way merge sau đó dùng một đầu đọc từ mỗi run để xuất ra một run lớn đã sắp. Độ phức tạp I/O phụ thuộc số run, bộ đệm và kích thước khối đọc/ghi; không suy ra chi phí đĩa chỉ từ O(N log k) thao tác heap.
+**External merge sort:** when RAM cannot hold all data to sort, split data into sorted runs on disk. K-way merge then reads one head per run to write a large sorted run. I/O complexity depends on run count, buffer sizes, and block read/write sizes; never deduce disk cost solely from O(N log k) heap operations.
 
-**Luồng vô hạn:** thuật toán có thể liên tục phát đầu ra nhỏ nhất nếu mỗi nguồn cung cấp phần tử theo thứ tự và luôn có đầu của các nguồn cần so sánh. Nếu một nguồn có thể chứa phần tử nhỏ hơn nhưng chưa xuất hiện do bị trì hoãn, không thể công bố một thứ tự toàn cục chắc chắn nếu thiếu giao thức watermark/giới hạn trễ thích hợp.
+**Infinite streams:** the algorithm can continuously emit the smallest output provided every source yields elements in order and every compared source has an available head. If one source might hold a smaller element delayed in transit, a guaranteed global order cannot be emitted without an appropriate watermark or bounded-lateness protocol.
 
-## 11. Lỗi thường gặp và ca kiểm thử
+## 11. Common Mistakes and Test Cases
 
-1. **Đưa toàn bộ phần tử lên heap cùng lúc:** vẫn có thể tạo kết quả đúng, nhưng heap tăng tới O(N), không tận dụng tính đã sắp của từng nguồn.
-2. **Chỉ lưu value, mất source/index:** không biết bổ sung phần tử tiếp theo từ dãy nào, trừ khi thêm cơ chế khác tương đương.
-3. **Quên chèn phần tử kế tiếp sau poll:** kết quả chỉ chứa vài đầu ban đầu, thiếu dữ liệu.
-4. **Chèn phần tử kế tiếp từ tất cả nguồn:** phá bất biến một đầu mỗi nguồn và đưa nhiều phần tử không cần thiết vào heap.
-5. **Nguồn chưa sắp:** một phần tử nhỏ nằm phía sau phần tử lớn trong cùng nguồn, nhưng heap không thấy nó đúng lúc; kết quả có thể sai.
-6. **Nhầm Java PriorityQueue là danh sách đã sắp:** chỉ phần tử ở đỉnh heap có bảo đảm ưu tiên nhỏ nhất.
-7. **Tin rằng heap ổn định khi value trùng:** Java không bảo đảm thứ tự các phần tử comparator trả 0; cần khóa phụ phù hợp.
-8. **Dùng comparator kiểu (a,b) -> a.value-b.value:** phép trừ int có thể tràn, đảo thứ tự; dùng comparingInt hoặc Integer.compare.
-9. **Không xử lý dãy rỗng hoặc k=0:** chỉ chèn đầu khi nguồn không rỗng; heap rỗng trả kết quả rỗng.
-10. **Không tách bộ nhớ heap với bộ nhớ kết quả:** heap O(k) nhưng List kết quả O(N); nếu xuất streaming có thể giảm bộ nhớ cần giữ.
-11. **Sửa nguồn trong lúc trộn:** nút đã lấy từ nguồn không còn phản ánh thứ tự mới; cần nguồn ổn định hoặc đồng bộ rõ.
-12. **Sai độ phức tạp với biên k=1:** ghi O(N log k) sẽ cho log 1=0; dùng O(k+N log(k+1)) hoặc nói riêng trường hợp một nguồn.
+1. **Pushing all elements onto the heap at once:** still can give the right output, yet heap grows to O(N), wasting the pre-sorted property of each source.
+2. **Storing only value, losing source/index:** cannot tell which sequence to pull the next element from, unless an equivalent tracking mechanism is added.
+3. **Forgetting to insert the next element after poll:** output contains only the initial heads, missing remaining data.
+4. **Inserting the next element from every source:** breaks the one-head-per-source invariant and floods the heap with unnecessary elements.
+5. **Unsorted source:** a small element hides behind a large element in the same source, unseen by the heap until too late; output becomes unsorted.
+6. **Mistaking Java PriorityQueue for a sorted list:** only the heap top is guaranteed minimum priority.
+7. **Believing the heap is stable on equal values:** Java does not guarantee order among comparator-0 elements; use an explicit secondary key.
+8. **Writing comparators like (a,b) -> a.value-b.value:** integer subtraction can overflow and invert order; use comparingInt or Integer.compare.
+9. **Mishandling empty sequences or k=0:** insert heads only for non-empty sources; an empty heap returns an empty result.
+10. **Conflating heap space with result space:** heap is O(k), while a result List is O(N); streaming output avoids retaining the full result.
+11. **Mutating sources mid-merge:** nodes already in the heap stop reflecting the updated order; require immutable sources or explicit synchronization.
+12. **Wrong complexity at k=1 boundary:** writing O(N log k) yields log 1=0; use O(k+N log(k+1)) or treat the single-source case explicitly.
 
-**Các ca thử tối thiểu:**
-- Không có nguồn (k=0), một nguồn rỗng, nhiều nguồn đều rỗng.
-- Một nguồn đã sắp, nhiều nguồn độ dài khác nhau, nguồn có một phần tử.
-- Âm, 0, dương; nhiều giá trị trùng cả trong và giữa các nguồn.
-- Mỗi nguồn toàn một giá trị; số nguyên Integer.MIN_VALUE/Integer.MAX_VALUE.
-- Nguồn không sắp, dãy null, mảng ngoài null (nếu API yêu cầu từ chối).
-- Sinh ngẫu nhiên các dãy, sắp từng dãy bằng Arrays.sort rồi trộn; đối chiếu kết quả với việc nối tất cả phần tử và Arrays.sort, đồng thời kiểm tra kích thước kết quả bằng N.
-- Với phần tử dạng bản ghi, kiểm thử riêng tính không đổi thứ tự nội bộ mỗi nguồn và chính sách tie-break giữa các nguồn.
+**Minimum test cases:**
+- No sources (k=0), one empty source, all sources empty.
+- Single sorted source, multiple sources of varying lengths, single-element sources.
+- Negative, zero, positive; many duplicates both within and across sources.
+- Sources containing all identical values; Integer.MIN_VALUE/Integer.MAX_VALUE.
+- Unsorted source, null subarray, null outer array (if API contract rejects them).
+- Randomly generate sequences, sort each with Arrays.sort, then merge; cross-check against concatenating all elements and calling Arrays.sort, verifying output size equals N.
+- For record elements, separately verify internal order preservation per source and cross-source tie-breaking policy.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Vì sao sau mỗi lần poll chỉ thêm phần tử tiếp theo **từ một nguồn**?
+**Question 1.** Why do we insert the next element **from only one source** after each poll?
 
-**Đáp án:** Chỉ nguồn của phần tử vừa bị lấy mới mất đại diện trong heap. Các nguồn khác vẫn đang có đúng một phần tử đầu chưa xuất; chèn thêm của chúng sẽ phá bất biến.
+**Answer:** Only the source of the just-removed element lost its representative in the heap. All other sources still have exactly one unoutput head in the heap; inserting extra items from them would break the invariant.
 
-**Câu 2.** Với k dãy đã sắp, tại sao heap có kích thước tối đa k mà không phải N?
+**Question 2.** With k sorted sequences, why is the heap size at most k rather than N?
 
-**Đáp án:** Với mỗi dãy còn dữ liệu, chỉ phần tử đầu chưa xuất mới có thể là phần tử nhỏ nhất của dãy đó; các phần tử phía sau được bảo đảm không nhỏ hơn đầu.
+**Answer:** For each sequence with remaining data, only its first unoutput element can be the smallest element of that sequence; subsequent elements are guaranteed no smaller than the head.
 
-**Câu 3.** Tại sao O(N log k) không phải cách viết chính xác nhất nếu k=0 hoặc k=1?
+**Question 3.** Why isn't O(N log k) the most accurate expression when k=0 or k=1?
 
-**Đáp án:** log 0 không xác định, log 1 bằng 0 nhưng vẫn cần duyệt và xuất N phần tử. Viết O(k+N log(k+1)) tránh hai trường hợp biên; khi k lớn, cách viết quen thuộc O(N log k) vẫn hữu ích.
+**Answer:** log 0 is undefined, and log 1 equals 0 even though N elements must still be scanned and output. Writing O(k+N log(k+1)) avoids both edge cases; when k is large, the familiar O(N log k) remains useful.
 
-**Câu 4.** Nếu hai nguồn đều chứa giá trị 7, PriorityQueue có luôn lấy nguồn có chỉ số nhỏ hơn trước không?
+**Question 4.** If two sources both contain value 7, will PriorityQueue always pull from the smaller-indexed source first?
 
-**Đáp án:** Không, nếu comparator chỉ xét value. Muốn thứ tự đó, phải thêm source vào comparator làm khóa phụ, như chương trình Java đã minh họa.
+**Answer:** No, if the comparator examines only value. To enforce that order, add source as a secondary key in the comparator, as shown in the Java program.
 
-**Câu 5.** Một nguồn chứa [1,9,3] có thể dùng trực tiếp với thuật toán không?
+**Question 5.** Can a source containing [1,9,3] be used directly with this algorithm?
 
-**Đáp án:** Không, vì nguồn chưa sắp không giảm. Phần tử 3 bị giấu phía sau 9; khi cần phát 3, heap chỉ nhìn thấy 9 nên có thể xuất sai thứ tự. Phải sắp nguồn trước hoặc đổi thuật toán.
+**Answer:** No, because the source is not sorted non-decreasing. Element 3 is hidden behind 9; when 3 should be emitted, the heap only sees 9 and can emit out of order. Sort the source first or use a different algorithm.
 
-**Ghi nhớ:** Trong k-way merge, min-heap chỉ cần giữ **một đầu chưa xuất của mỗi dãy**. Mỗi lần lấy nhỏ nhất, ghi kết quả và **bổ sung đầu mới từ đúng nguồn đó**. Bất biến này vừa chứng minh tính đúng vừa tạo thời gian O(k+N log(k+1)) với heap O(k).
+**Takeaway:** in k-way merge, a min-heap only needs to hold **one unoutput head per sequence**. Each step pops the smallest, writes the output, and **replenishes the new head from that exact source**. This invariant both proves correctness and yields O(k+N log(k+1)) time with an O(k) heap.

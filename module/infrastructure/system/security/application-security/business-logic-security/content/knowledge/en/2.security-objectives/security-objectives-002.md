@@ -1,252 +1,252 @@
-# Tính toàn vẹn của quyết định nghiệp vụ — Integrity of business decisions
+# Integrity of business decisions
 
-## 1. Mục tiêu bảo vệ là quyết định có hiệu lực trong hệ thống
+## 1. The protection objective is the effective decision in the system
 
-Một hệ thống bán hàng có thể lưu đúng dữ liệu, xác thực đúng người dùng và vẫn thực hiện một quyết định sai: duyệt hoàn tiền vượt thẩm quyền, chấp nhận mức giá do phía khách sửa, cho người đề nghị tự phê duyệt hoặc thực hiện lại một quyết định đã được sử dụng.
+A sales system can store data accurately, authenticate users properly, and still execute a wrong decision: approving a refund beyond authority, accepting a client-modified price, letting a requester self-approve, or re-executing a decision that has already been used.
 
-**Tính toàn vẹn của quyết định nghiệp vụ** là việc bảo đảm một quyết định được tạo ra và thực hiện từ dữ liệu đáng tin cậy, theo đúng chính sách, bởi đúng chủ thể có thẩm quyền, trên đúng đối tượng và đúng điều kiện có hiệu lực. Nội dung đã được quyết định không được bị thay thế, diễn giải khác hoặc áp dụng lại ngoài phạm vi cho phép.
+**Integrity of business decisions** is ensuring that a decision is made and executed from trustworthy data, under the right policy, by an actor with proper authority, on the right object, and under valid effectiveness conditions. What has been decided must not be substituted, reinterpreted, or reapplied outside the permitted scope.
 
-Trong chương **Security Objectives** của học phần **Business Logic Security**, đây là một mục tiêu bảo vệ xuyên suốt. Business invariant xác định điều không được vi phạm; state machine biểu diễn các bước và điều kiện chuyển trạng thái; quyền theo đối tượng xác định ai được tác động lên hồ sơ nào; transaction và idempotency giúp giữ quyết định nhất quán khi có cạnh tranh hoặc gửi lại yêu cầu.
+In the **Security Objectives** chapter of the **Business Logic Security** module, this is a cross-cutting protection goal. Business invariants define what must not be violated; state machines express steps and state transition conditions; object-level authorization determines who may act on which record; transactions and idempotency keep decisions consistent under contention or retried requests.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt tính toàn vẹn của dữ liệu với tính toàn vẹn của quyết định và tác động thực tế.
-- Xác định các dữ kiện, thẩm quyền và phiên bản chính sách làm cơ sở cho một quyết định.
-- Ràng buộc phê duyệt với đúng nội dung hồ sơ, thay vì chỉ gắn một cờ “đã duyệt”.
-- Thiết kế điều kiện thực thi để thay đổi dữ liệu, retry và xử lý đồng thời không làm sai ý nghĩa quyết định.
-- Viết tình huống kiểm thử dựa trên kết quả nghiệp vụ bị cấm.
+- Distinguish data integrity from decision integrity and real-world execution integrity.
+- Identify the facts, authority, and policy version underlying a decision.
+- Bind an approval to the exact record content, rather than merely attaching an "approved" flag.
+- Design execution conditions so that data edits, retries, and concurrent processing do not alter the meaning of a decision.
+- Write test cases based on prohibited business outcomes.
 
-## 2. Quyết định nghiệp vụ gồm những gì?
+## 2. What does a business decision consist of?
 
-Một quyết định nghiệp vụ trả lời câu hỏi có tác động đến quyền lợi, tài sản hoặc trách nhiệm. Ví dụ:
+A business decision answers a question that affects entitlements, assets, or responsibilities. For example:
 
-| Quyết định | Dữ kiện cần xem xét | Tác động cần được bảo vệ |
+| Decision | Facts to examine | Effect to protect |
 | --- | --- | --- |
-| Chấp nhận giá thanh toán | Giá do máy chủ xác định, số lượng, ưu đãi, thuế, thời hạn báo giá | Khách bị thu đúng số tiền theo chính sách đã chốt |
-| Duyệt hoàn tiền | Giao dịch gốc, phần được hoàn, trạng thái trả hàng, thẩm quyền người duyệt | Không hoàn sai người, sai khoản hoặc vượt quyền |
-| Cho phép chuyển trạng thái hồ sơ | Trạng thái nguồn, điều kiện bắt buộc, người thực hiện | Không bỏ qua kiểm tra hoặc phê duyệt |
-| Cấp quyền truy cập đối tượng | Danh tính, tenant, quan hệ sở hữu, phạm vi công việc | Không thao tác trên dữ liệu hoặc tài sản ngoài quyền |
-| Phát hoặc thu hồi thưởng | Điều kiện chiến dịch, giao dịch đủ tư cách, lịch sử cấp thưởng | Không nhận lại quyền lợi hoặc giữ quyền lợi trái chính sách |
+| Accept checkout price | Server-determined price, quantity, discounts, taxes, quote expiration | Customer is charged the exact amount under the finalized policy |
+| Approve refund | Original transaction, refundable portion, return status, approver authority | No refunding the wrong party, wrong amount, or beyond authority |
+| Allow record state transition | Source state, mandatory conditions, acting user | No bypassing checks or approvals |
+| Grant object access | Identity, tenant, ownership relationship, work scope | No operating on data or assets outside authorization |
+| Issue or claw back reward | Campaign rules, qualifying transaction, issuance history | No claiming benefits repeatedly or retaining benefits against policy |
 
-Một quyết định cần được mô tả đủ cụ thể. “Cho phép hoàn tiền” chưa nói rõ hoàn cho hồ sơ nào, theo khoản thanh toán nào, số tiền bao nhiêu, tiền tệ gì và quyết định có hiệu lực đến khi nào.
+A decision must be described specifically enough. "Allow refund" does not specify for which record, against which payment, for how much, in what currency, or until when the decision remains valid.
 
-Có thể biểu diễn một quyết định phê duyệt dưới dạng:
+An approval decision can be represented as:
 
 ~~~text
-Quyết định:
-  hành động: APPROVE_REFUND
+Decision:
+  action: APPROVE_REFUND
   tenant: T1
-  hồ sơ: RF-1042
-  phiên bản nội dung: 7
-  khoản thanh toán: P1
-  số tiền: 1.200.000 VND
-  người duyệt: U-SUPERVISOR-8
-  chính sách: REFUND-POLICY phiên bản 12
-  kết quả: APPROVED
-  thời điểm quyết định: thời gian do máy chủ ghi nhận
-  điều kiện thực thi: hồ sơ chưa đổi nội dung, còn hiệu lực,
-                     đủ ngân sách hoàn, chưa có lệnh thực thi
+  record: RF-1042
+  content revision: 7
+  payment: P1
+  amount: 1,200,000 VND
+  approver: U-SUPERVISOR-8
+  policy: REFUND-POLICY version 12
+  outcome: APPROVED
+  decided at: server-recorded timestamp
+  execution conditions: record content unchanged, still valid,
+                        sufficient refund budget, no execution command yet
 ~~~
 
-Quyết định này không tự cho phép hoàn 2.800.000 đồng, chuyển sang khoản thanh toán khác hoặc dùng trong tenant khác.
+This decision does not automatically permit refunding 2,800,000 VND, switching to another payment, or applying it in another tenant.
 
-### 2.1. Dữ liệu toàn vẹn chưa chứng minh quyết định đúng
+### 2.1. Intact data does not prove a valid decision
 
-Giả sử cơ sở dữ liệu lưu chính xác rằng một hồ sơ hiện có số tiền 2.800.000 đồng và trạng thái `APPROVED`. Hai trường đó không bị hỏng ở mức lưu trữ. Tuy nhiên, trạng thái phê duyệt có thể được tạo khi số tiền còn là 1.200.000 đồng.
+Suppose the database accurately stores that a record currently has an amount of 2,800,000 VND and status `APPROVED`. Those two fields are not corrupted at the storage layer. However, the approval status might have been created when the amount was still 1,200,000 VND.
 
-Nếu chương trình chỉ đọc “trạng thái đã duyệt” rồi hoàn số tiền hiện tại, tính toàn vẹn của quyết định đã bị phá. Hệ thống không còn biết người duyệt thực sự đã đồng ý điều gì.
+If the program simply reads the "approved status" and refunds the current amount, decision integrity has been broken. The system no longer knows what the approver actually agreed to.
 
-| Mục tiêu | Câu hỏi trọng tâm |
+| Objective | Core question |
 | --- | --- |
-| Toàn vẹn dữ liệu | Giá trị có được thay đổi và lưu trữ theo cơ chế kiểm soát không? |
-| Toàn vẹn quyết định | Với đúng dữ kiện và thẩm quyền, kết luận này có hợp lệ và có bị thay nghĩa không? |
-| Toàn vẹn thực thi | Tác động có khớp nội dung đã được cho phép, với số lần và điều kiện cho phép không? |
-| Bí mật | Ai được xem dữ kiện, quyết định và tài liệu liên quan? |
-| Sẵn sàng | Quy trình có tiếp tục xử lý được trong giới hạn dịch vụ không? |
+| Data integrity | Are values modified and stored through controlled mechanisms? |
+| Decision integrity | Given the right facts and authority, is this conclusion valid and free from alteration of meaning? |
+| Execution integrity | Does the effect match what was authorized, with the permitted count and conditions? |
+| Confidentiality | Who is allowed to view the facts, decisions, and related documents? |
+| Availability | Can the workflow continue processing within service limits? |
 
-Các mục tiêu liên quan nhưng không thay thế nhau. Mã hóa một bản ghi không sửa được quy tắc tự duyệt sai. Tăng khả năng chịu tải không ngăn một lệnh hoàn tiền hợp lệ về cú pháp nhưng vượt thẩm quyền.
+These objectives are related but do not substitute for one another. Encrypting a record does not fix a flawed self-approval rule. Scaling up throughput capacity does not prevent a syntactically valid refund command that exceeds authority.
 
-## 3. Từ dữ kiện đến tác động: một chuỗi cần được bảo vệ
+## 3. From facts to effects: a chain that must be protected
 
-Có thể nhìn quyết định như kết quả của một hàm:
+A decision can be viewed as the output of a function:
 
 ~~~text
-quyết định = evaluate(
-    chủ thể và thẩm quyền,
-    đối tượng cùng phiên bản nội dung,
-    dữ kiện nghiệp vụ có thẩm quyền,
-    chính sách cùng phiên bản,
-    ngữ cảnh và thời điểm đánh giá
+decision = evaluate(
+    actor and authority,
+    object with content revision,
+    authoritative business facts,
+    policy with version,
+    evaluation context and time
 )
 ~~~
 
-Đây là mô hình tư duy, không phải yêu cầu gom mọi dữ liệu vào một hàm khổng lồ. Nó buộc người thiết kế chỉ ra nguồn của từng đầu vào.
+This is a mental model, not a requirement to cram all data into one giant function. It forces the designer to identify the source of every input.
 
 ~~~mermaid
 flowchart LR
-    A[Danh tính và thẩm quyền] --> E[Đánh giá chính sách]
-    B[Snapshot nội dung hồ sơ] --> E
-    C[Dữ kiện nghiệp vụ đáng tin cậy] --> E
-    D[Phiên bản chính sách và thời gian] --> E
-    E --> F[Quyết định có nội dung ràng buộc]
-    F --> G[Kiểm tra điều kiện thực thi]
-    G --> H[Tác động và sổ ghi nhận]
+    A[Identity and authority] --> E[Policy evaluation]
+    B[Record content snapshot] --> E
+    C[Trustworthy business facts] --> E
+    D[Policy version and time] --> E
+    E --> F[Decision with bound content]
+    F --> G[Verify execution conditions]
+    G --> H[Effect and audit record]
 ~~~
 
-Có hai điểm kiểm soát khác nhau:
+There are two distinct checkpoints:
 
-1. **Tại lúc quyết định:** dữ kiện và quyền có đủ để đưa ra kết luận không?
-2. **Tại lúc thực thi:** đối tượng còn phù hợp với quyết định và các điều kiện hiện hành bắt buộc không?
+1. **At decision time:** are the facts and authority sufficient to reach a conclusion?
+2. **At execution time:** does the object still match the decision and mandatory current conditions?
 
-Một số dữ kiện nên được chốt thành snapshot, như giá đã thỏa thuận hoặc nội dung đã trình duyệt. Một số dữ kiện phải được kiểm tra lại khi thực thi, như ngân sách hoàn tiền còn lại, việc quyết định đã bị thu hồi hay chưa và điều kiện cấm giao dịch đang có hiệu lực. Cần quy định rõ loại nào được chốt, loại nào phải kiểm tra lại; không dùng một snapshot cũ để thay cho mọi điều kiện hiện tại.
+Some facts should be locked into a snapshot, such as an agreed price or submitted content. Some facts must be re-checked at execution time, such as remaining refund budget, whether the decision has been revoked, and active transaction freezes. It must be clearly specified which type is snapshotted and which must be re-verified; do not use a stale snapshot to substitute for all current conditions.
 
-### 3.1. Phân loại đầu vào theo mức độ tin cậy
+### 3.1. Classifying inputs by trust level
 
-| Đầu vào | Nguồn có thẩm quyền thường gặp | Điều không nên mặc nhiên tin |
+| Input | Common authoritative source | What should not be implicitly trusted |
 | --- | --- | --- |
-| Người gọi, tenant đang hoạt động | Ngữ cảnh xác thực và cơ chế chọn tenant có kiểm tra quyền | `userId`, `tenantId` tùy ý trong JSON |
-| Giá và phần giảm giá | Dịch vụ giá hoặc snapshot giao dịch đã chốt | Giá hiển thị hoặc tổng tiền do trình duyệt gửi |
-| Phạm vi thẩm quyền | Kho quyền, phân công và quy tắc nghiệp vụ phía máy chủ | Một cờ `isManager=true` do khách truyền |
-| Số tiền còn được hoàn | Sổ thanh toán, khoản giữ và các lệnh hoàn liên quan | Tổng tiền của riêng hồ sơ hiện tại |
-| Kết quả bên ngoài | Phản hồi đã xác minh, truy vấn đối soát, sự kiện có kiểm tra nguồn | URL quay về của trình duyệt có tham số `success=true` |
-| Thời gian xét hạn | Đồng hồ máy chủ và chính sách thời gian đã xác định | Giờ trên thiết bị hoặc timestamp tự khai |
+| Caller, active tenant | Authentication context and permission-checked tenant selector | Arbitrary `userId`, `tenantId` in JSON |
+| Price and discount | Pricing service or finalized transaction snapshot | Displayed price or total sent by browser |
+| Authority scope | Permission store, assignments, and server-side business rules | A client-supplied `isManager=true` flag |
+| Remaining refundable amount | Payment ledger, holds, and related refund commands | Total amount of the current record alone |
+| External result | Verified callbacks, reconciliation queries, source-checked events | Browser return URL with `success=true` parameter |
+| Expiration check time | Server clock and defined time policy | Device time or self-reported timestamp |
 
-Một dữ kiện đến từ dịch vụ nội bộ vẫn cần đúng phạm vi, ngữ nghĩa và độ mới. “Nội bộ” không bảo đảm bản sao quyền đã cập nhật, giá thuộc đúng tiền tệ hoặc mã hồ sơ thuộc cùng tenant.
+A fact coming from an internal service still needs the right scope, semantics, and freshness. "Internal" does not guarantee that a permission replica is up to date, a price is in the right currency, or a record ID belongs to the same tenant.
 
-## 4. Tình huống xuyên suốt: sửa số tiền sau khi được duyệt
+## 4. Running scenario: modifying the amount after approval
 
-Xét một chính sách minh họa:
+Consider an illustrative policy:
 
-- Khoản thanh toán P1 của tenant T1 đã thực thu 3.000.000 đồng và còn đủ quyền hoàn.
-- Hồ sơ RF-1042 đề nghị hoàn 1.200.000 đồng.
-- Người giám sát được duyệt tối đa 2.000.000 đồng mỗi hồ sơ thuộc phạm vi mình phụ trách.
-- Khoản lớn hơn cần luồng phê duyệt của bộ phận tài chính.
-- Người đề nghị không được tự duyệt.
-- Mỗi quyết định phê duyệt cuối cùng chỉ được tạo một lệnh hoàn tiền nghiệp vụ.
+- Payment P1 of tenant T1 actually captured 3,000,000 VND and still has full refund eligibility.
+- Record RF-1042 requests a refund of 1,200,000 VND.
+- A supervisor may approve up to 2,000,000 VND per record within their assigned scope.
+- Larger amounts require the finance department's approval workflow.
+- The requester must not self-approve.
+- Each final approval decision may produce only one business refund command.
 
-Tại phiên bản nội dung 7, người giám sát duyệt 1.200.000 đồng. Nếu tính năng sửa hồ sơ vẫn cho người đề nghị đổi số tiền thành 2.800.000 đồng mà giữ nguyên cờ đã duyệt, worker có thể hoàn theo giá trị mới.
+At content revision 7, the supervisor approves 1,200,000 VND. If the record-editing feature still lets the requester change the amount to 2,800,000 VND while keeping the approved flag intact, the worker may refund the new value.
 
-Ở đây:
+Here:
 
-- Người giám sát có thể đã đăng nhập đúng và thao tác đúng quyền tại thời điểm duyệt.
-- Người đề nghị có thể có quyền sửa hồ sơ trong một số trạng thái.
-- Số tiền 2.800.000 đồng vẫn nhỏ hơn tiền đã thu, nên một kiểm tra “không hoàn quá tiền thanh toán” có thể vẫn cho qua.
-- Quyết định thực thi vẫn sai vì không ai có thẩm quyền đã duyệt nội dung mới theo luồng bắt buộc.
+- The supervisor may have logged in properly and acted within authority at approval time.
+- The requester may have permission to edit the record in certain states.
+- The 2,800,000 VND amount is still less than the captured payment, so a "do not refund more than paid" check may still pass.
+- The executed decision is still wrong because no authorized party approved the new content through the mandatory workflow.
 
-### 4.1. Cách giữ nguyên ý nghĩa phê duyệt
+### 4.1. How to preserve the meaning of approval
 
-Quyết định cần ràng buộc với **phiên bản nội dung có ý nghĩa nghiệp vụ**, chẳng hạn `contentRevision=7`, cùng các trường được duyệt. Khi thay đổi số tiền, tiền tệ, khoản thanh toán, người thụ hưởng hoặc điều kiện ảnh hưởng phê duyệt:
+Decisions must be bound to a **business-meaningful content revision**, such as `contentRevision=7`, along with the approved fields. When changing the amount, currency, payment, beneficiary, or conditions affecting approval:
 
-1. Tăng phiên bản nội dung.
-2. Chuyển hồ sơ về trạng thái cần đánh giá hoặc phê duyệt lại theo chính sách.
-3. Vô hiệu hóa khả năng thực thi từ quyết định cũ.
-4. Giữ lịch sử quyết định cũ để giải thích những gì đã xảy ra.
+1. Increment the content revision.
+2. Transition the record back to a state requiring review or re-approval per policy.
+3. Invalidate execution eligibility from the old decision.
+4. Retain the old decision's history to explain what happened.
 
-Không nên sửa ngược quyết định cũ thành nội dung mới. Một quyết định đã ghi nhận là bằng chứng về một lần đánh giá, không phải một ô trạng thái có thể tùy ý cập nhật.
+One should not retroactively overwrite an old decision with new content. A recorded decision is evidence of a past evaluation, not a status cell that can be arbitrarily updated.
 
-Trong thiết kế này, `contentRevision` chỉ tăng khi dữ liệu có ảnh hưởng quyết định thay đổi. Nó khác với phiên bản kỹ thuật của aggregate dùng cho optimistic locking, vốn có thể tăng cả khi đổi trạng thái hoặc thêm thông tin khác. Nếu sử dụng một trường phiên bản duy nhất, phải quy định rõ cách ràng buộc trước và sau mỗi lần chuyển trạng thái để không tự làm quyết định vừa tạo trở nên vô hiệu.
+In this design, `contentRevision` increments only when decision-affecting data changes. It differs from an aggregate's technical version used for optimistic locking, which may also increment on state changes or unrelated metadata edits. If a single version field is used, how binding works before and after each state transition must be specified so a newly created decision does not immediately invalidate itself.
 
-### 4.2. Có được giữ duyệt khi thay đổi trường khác không?
+### 4.2. Can approval be kept when other fields change?
 
-Một sửa lỗi chính tả ở ghi chú nội bộ có thể không cần duyệt lại. Thay đổi lý do hoàn, chứng từ, số lượng hoặc người nhận tiền có thể ảnh hưởng trực tiếp.
+Fixing a typo in an internal note might not require re-approval. Changing the refund reason, supporting documents, quantities, or payee can have direct impact.
 
-Cần lập danh sách trường có ảnh hưởng và kiểm soát mọi đường ghi, gồm API, giao diện nhân viên, tác vụ nhập dữ liệu và job nền. Nếu một endpoint tăng phiên bản nhưng job khác sửa tiền mà không tăng, cơ chế ràng buộc vẫn bị phá.
+Impactful fields must be listed and every write path controlled—including APIs, staff UIs, data-import jobs, and background workers. If one endpoint increments the revision while another job updates the amount without incrementing it, the binding mechanism is still broken.
 
-Nếu doanh nghiệp cho phép phê duyệt theo hạn mức thay vì một số tiền cố định, phải biểu diễn rõ: ví dụ “cho phép hoàn tối đa 1.200.000 VND cho các dòng hàng này”. Không tự diễn giải một phê duyệt số tiền cụ thể thành hạn mức dùng cho mọi đối tượng.
+If the business permits approving up to a ceiling rather than a fixed amount, this must be explicitly modeled: e.g., "permit refunding up to 1,200,000 VND for these line items." Do not implicitly interpret a specific-amount approval as a blanket limit usable across arbitrary objects.
 
-## 5. Các thuộc tính cần có của một quyết định toàn vẹn
+## 5. Properties required for an intact decision
 
-### 5.1. Đúng chủ thể và thẩm quyền
+### 5.1. Right actor and authority
 
-Xác thực chỉ trả lời người gọi là ai. Quyền chức năng như `APPROVE_REFUND` chưa đủ để quyết định người đó có được duyệt một hồ sơ cụ thể hay không.
+Authentication only answers who the caller is. A functional permission like `APPROVE_REFUND` is not enough to decide whether that person may approve a specific record.
 
-Cần kiểm tra tenant, phạm vi phụ trách, hạn mức tiền, loại hồ sơ và quan hệ với người đề nghị. Quy tắc tách biệt nhiệm vụ phải so sánh đúng danh tính hoặc quan hệ mà chính sách quy định. Một người có cả vai trò đề nghị và phê duyệt không tự động được phép tự duyệt.
+Tenant, scope of responsibility, monetary limit, record type, and relationship to the requester must be checked. Separation-of-duties rules must compare the exact identities or relationships specified by policy. Someone holding both requester and approver roles is not automatically allowed to self-approve.
 
-Nếu chính sách yêu cầu hai người duyệt độc lập, hai request từ cùng một chủ thể không được tính thành hai phê duyệt. Ràng buộc danh tính và tính duy nhất phải có tại nơi lưu quyết định.
+If policy requires two independent approvers, two requests from the same actor must not count as two approvals. Identity and uniqueness constraints must exist where decisions are stored.
 
-### 5.2. Đúng đối tượng và quan hệ
+### 5.2. Right object and relationships
 
-Quyết định phải gắn với tenant, loại đối tượng và định danh cụ thể. Đồng thời kiểm tra quan hệ giữa hồ sơ, đơn hàng, dòng hàng, khoản thanh toán và người nhận.
+A decision must be tied to a specific tenant, object type, and identifier. Relationships among record, order, line items, payment, and recipient must also be verified.
 
-Sở hữu một đơn không chứng minh được quyền dùng bất kỳ `paymentId` nào. Tương tự, một quyết định duyệt hợp lệ trong tenant T1 không được dùng cho hồ sơ có cùng mã hiển thị trong tenant T2.
+Owning an order does not prove entitlement to use any arbitrary `paymentId`. Similarly, a valid approval decision in tenant T1 must not be usable for a record sharing the same display code in tenant T2.
 
-### 5.3. Đúng dữ kiện và chính sách
+### 5.3. Right facts and policy
 
-Chính sách cần xác định đầu vào bắt buộc, cách tính và điều kiện từ chối. Thiếu dữ kiện quan trọng phải dẫn đến kết quả rõ ràng như chờ xác minh, lỗi đánh giá hoặc từ chối theo chính sách; không tự coi là được phép.
+Policy must define required inputs, calculation logic, and denial conditions. Missing critical facts must lead to an explicit outcome such as pending verification, evaluation error, or policy denial—never silently treated as permitted.
 
-Ví dụ, dịch vụ quyền bị lỗi không được khiến chương trình bỏ kiểm tra hạn mức. Dịch vụ ưu đãi không phản hồi cũng không đồng nghĩa mọi mã giảm giá đều hợp lệ.
+For example, a failing permissions service must not cause the program to skip limit checks. An unresponsive promotions service does not mean all coupon codes are valid.
 
-Chính sách có phiên bản giúp giải thích quyết định lịch sử và xử lý thay đổi. Tuy vậy, việc ghi một chuỗi `policyVersion` không tự chứng minh đã thực thi đúng phiên bản. Mã đánh giá phải thực sự nạp phiên bản bất biến tương ứng, và cần đủ bằng chứng để biết dữ kiện nào đã được sử dụng.
+Versioned policies help explain historical decisions and manage changes. However, recording a `policyVersion` string does not by itself prove the right version was enforced. Evaluation code must actually load the corresponding immutable version, and sufficient evidence must exist to show which facts were used.
 
-### 5.4. Đúng thời điểm và điều kiện hiệu lực
+### 5.4. Right timing and validity conditions
 
-Một quyết định có thể hết hạn, bị thu hồi hoặc không còn phù hợp vì nội dung hồ sơ thay đổi. Cần phân biệt:
+A decision can expire, be revoked, or become stale because record content changed. It is necessary to distinguish:
 
-- Quyết định còn hiệu lực theo thời hạn đã chốt.
-- Hồ sơ vẫn ở trạng thái được phép thực thi.
-- Những điều kiện hiện hành bắt buộc vẫn còn đúng.
-- Quy tắc xử lý khi quyền người duyệt hoặc chính sách thay đổi đã được xác định.
+- The decision is still valid under its fixed expiration.
+- The record is still in an executable state.
+- Required current conditions still hold.
+- Handling rules when the approver's permissions or the policy changes have been defined.
 
-Không có một đáp án chung rằng mọi thay đổi quyền đều phải vô hiệu hóa mọi quyết định cũ. Có nghiệp vụ công nhận phê duyệt đã tạo hợp lệ; có nghiệp vụ bắt buộc người duyệt vẫn có thẩm quyền lúc thực thi. Hệ thống phải thực hiện đúng lựa chọn đã được quy định, thay vì để kết quả phụ thuộc vào cache hoặc thứ tự worker.
+There is no universal answer that every permission change must invalidate every past decision. Some businesses honor validly created approvals; others require the approver to still hold authority at execution time. The system must enforce the defined choice consistently rather than letting outcomes depend on caches or worker ordering.
 
-### 5.5. Tác động khớp nội dung và số lần được phép
+### 5.5. Effect matching content and allowed execution count
 
-Quyết định duyệt không được trở thành giấy phép dùng vô hạn. Nếu nghiệp vụ quy định một lệnh hoàn cho mỗi quyết định, cần tính duy nhất theo `decisionId`, không chỉ theo khóa request do khách chọn.
+An approval decision must not become an unlimited license. If business rules specify one refund command per decision, uniqueness is needed on `decisionId`, not merely on a client-chosen request key.
 
-Trong các nghiệp vụ khác, một quyết định có thể cho phép nhiều lần sử dụng đến một hạn mức. Khi đó cần theo dõi phần đã dùng và phần đang giữ một cách nguyên tử. Không áp dụng máy móc quy tắc “một lần” cho mọi quyết định.
+In other domains, a single decision may permit multiple uses up to a limit. In that case, consumed and reserved amounts must be tracked atomically. Do not mechanically apply a "one-time" rule to every decision.
 
-## 6. Invariant và state machine cùng bảo vệ điều gì?
+## 6. What do invariants and state machines protect together?
 
-Một số invariant cho ví dụ hoàn tiền:
+Some invariants for the refund example:
 
 ~~~text
-Nội dung thực thi phải khớp nội dung được duyệt.
-Người duyệt phải có thẩm quyền theo chính sách áp dụng.
-Nếu cấm tự duyệt: người duyệt khác người đề nghị.
-Một quyết định cuối cùng không tạo nhiều lệnh hoàn nghiệp vụ.
-Tổng đã hoàn + đang giữ + khoản mới không vượt ngân sách liên quan.
-Hồ sơ chỉ được thực thi từ trạng thái được cho phép.
+Executed content must match approved content.
+Approver must have authority under the applicable policy.
+If self-approval is forbidden: approver differs from requester.
+A final decision must not generate multiple business refund commands.
+Total refunded + reserved + new amount must not exceed the relevant budget.
+Records may only execute from permitted states.
 ~~~
 
-Mỗi invariant cần có nơi thực thi cụ thể. Không để quy tắc quan trọng chỉ tồn tại trong tài liệu hoặc một màn hình.
+Every invariant needs a concrete enforcement point. Do not leave critical rules existing only in documentation or a single UI screen.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi đúng phiên bản nội dung
-    PENDING_APPROVAL --> APPROVED: Đủ phê duyệt theo chính sách
-    PENDING_APPROVAL --> REJECTED: Không được duyệt
-    PENDING_APPROVAL --> DRAFT: Sửa nội dung cần đánh giá lại
-    APPROVED --> DRAFT: Sửa nội dung và vô hiệu hiệu lực quyết định cũ
-    APPROVED --> EXECUTION_PENDING: Kiểm tra binding và giữ ngân sách
-    APPROVED --> REVOKED: Thu hồi theo thẩm quyền
-    EXECUTION_PENDING --> COMPLETED: Xác nhận tác động thành công
-    EXECUTION_PENDING --> EXECUTION_FAILED: Xác nhận thất bại cuối cùng
+    DRAFT --> PENDING_APPROVAL: Submit exact content revision
+    PENDING_APPROVAL --> APPROVED: Sufficient approvals per policy
+    PENDING_APPROVAL --> REJECTED: Not approved
+    PENDING_APPROVAL --> DRAFT: Edit content requiring re-review
+    APPROVED --> DRAFT: Edit content and invalidate old decision
+    APPROVED --> EXECUTION_PENDING: Check binding and reserve budget
+    APPROVED --> REVOKED: Revoked under authority
+    EXECUTION_PENDING --> COMPLETED: Confirm successful effect
+    EXECUTION_PENDING --> EXECUTION_FAILED: Confirm final failure
 ~~~
 
-Đây là sơ đồ minh họa, không phải quy trình dùng chung cho mọi sản phẩm. Chính sách thử lại sau thất bại, tạo quyết định mới hoặc phục hồi hồ sơ cần được bổ sung theo nghiệp vụ.
+This is an illustrative diagram, not a universal workflow for every product. Policies for retrying after failure, creating a new decision, or recovering records need to be added according to business needs.
 
-Không cho sửa nội dung quyết định trong trạng thái đang thực thi chỉ bằng cách chuyển ngược về nháp. Khi lệnh bên ngoài có thể đã được gửi, cần xác định kết quả lệnh đó trước hoặc áp dụng quy trình hủy, điều chỉnh hay bù trừ rõ ràng.
+Do not allow editing decision content during an executing state simply by transitioning it back to draft. When an external command may already have been sent, its outcome must be determined first, or an explicit cancellation, adjustment, or compensation workflow applied.
 
-Một enum trạng thái không tự bảo vệ quy trình. Tất cả đường thay đổi trạng thái phải kiểm tra trạng thái nguồn, quyền, phiên bản nội dung và điều kiện nghiệp vụ.
+A status enum does not protect a workflow by itself. All state transition paths must check source state, permissions, content revision, and business conditions.
 
-## 7. Giữ nhất quán giữa kiểm tra và ghi nhận
+## 7. Maintaining consistency between checking and recording
 
-### 7.1. Rủi ro kiểm tra trước, dữ liệu đổi sau
+### 7.1. Risk of checking first, data changing afterward
 
-Lỗi **time-of-check to time-of-use**, thường gọi là TOCTOU, xuất hiện khi điều kiện đúng lúc kiểm tra nhưng không còn đúng lúc sử dụng.
+**Time-of-check to time-of-use** (TOCTOU) bugs occur when a condition holds at check time but no longer holds at use time.
 
-Ví dụ:
+For example:
 
 ~~~text
-T1: Worker đọc hồ sơ đã duyệt, phiên bản nội dung 7.
-T2: Một thao tác sửa hồ sơ thành phiên bản 8.
-T1: Worker thực thi số tiền từ bản ghi mới hoặc bỏ qua kiểm tra phiên bản.
+T1: Worker reads approved record, content revision 7.
+T2: Another operation edits the record to revision 8.
+T1: Worker executes the amount from the new record or skips the version check.
 ~~~
 
-Vấn đề không được giải quyết chỉ bằng cách gọi lại hàm kiểm tra trước thao tác ghi vài dòng mã. Cần cơ chế bảo đảm sự thay đổi cạnh tranh không chen giữa kiểm tra và việc giành quyền thực thi.
+The issue is not solved merely by re-calling a check function a few lines before a write. A mechanism is needed to ensure concurrent modifications cannot interleave between checking and claiming execution rights.
 
-Có thể dùng khóa hàng trong transaction, optimistic locking hoặc cập nhật có điều kiện, tùy mô hình và hệ quản trị. Ví dụ SQL minh họa:
+Row locking within a transaction, optimistic locking, or conditional updates can be used, depending on the model and database engine. Illustrative SQL example:
 
 ~~~sql
 UPDATE refund_request
@@ -259,31 +259,31 @@ WHERE tenant_id = :tenant_id
   AND active_decision_id = :decision_id;
 ~~~
 
-Ứng dụng chỉ tiếp tục khi số hàng cập nhật bằng 1. Các tham số quyết định phải được lấy từ bản ghi quyết định đáng tin cậy đã kiểm tra, không nhận nguyên trạng từ khách.
+The application proceeds only if the updated row count equals 1. Decision parameters must be taken from the verified authoritative decision record, not accepted verbatim from the client.
 
-Đây chỉ là một phần của transaction. Cùng transaction còn phải xác minh quyết định chưa hết hạn hoặc bị thu hồi theo cơ chế nhất quán đã chọn, giữ ngân sách liên quan, tạo lệnh thực thi duy nhất và ghi outbox nếu cần gọi dịch vụ khác. Những thao tác sửa hồ sơ cũng phải tuân thủ quy tắc trạng thái để không đổi nội dung sau khi worker đã giành quyền thực thi.
+This is only part of the transaction. The same transaction must also verify that the decision has not expired or been revoked under the chosen consistency model, reserve the relevant budget, create the unique execution command, and write to an outbox if another service must be called. Record-editing operations must also obey state rules so content cannot change after a worker has claimed execution rights.
 
-### 7.2. Nhiều hồ sơ cùng dùng một ngân sách
+### 7.2. Multiple records sharing a single budget
 
-Khóa RF-1042 không khóa một hồ sơ khác đang hoàn từ cùng P1. Do đó, ngân sách của khoản thanh toán và quyền hoàn theo dòng hàng cũng cần được bảo vệ tại bản ghi dùng chung.
+Locking RF-1042 does not lock another record refunding from the same P1. Therefore, the payment's budget and line-item refund eligibility also need protection on the shared record.
 
-Với cùng khoản thanh toán và tiền tệ:
+For the same payment and currency:
 
 ~~~text
-đã_hoàn + đang_giữ + khoản_mới <= ngân_sách_được_hoàn
+refunded + reserved + new_amount <= refundable_budget
 ~~~
 
-Kiểm tra điều kiện rồi ghi từ hai transaction tách biệt có thể làm cả hai cùng thành công. Cơ chế giữ ngân sách cần nguyên tử, chẳng hạn cập nhật có điều kiện hoặc khóa bản ghi tương ứng. Mọi luồng hoàn tiền phải cùng tuân thủ cơ chế đó.
+Checking the condition and writing from two separate transactions can allow both to succeed. Budget reservation must be atomic, such as a conditional update or locking the corresponding record. All refund flows must follow that same mechanism.
 
-### 7.3. Quyết định bên ngoài transaction
+### 7.3. Decisions outside a transaction
 
-Nếu đánh giá có gọi dịch vụ ngoài, không nên giả định transaction cục bộ giữ được dữ kiện bên kia không đổi. Cần một hợp đồng như snapshot có phiên bản, báo giá có thời hạn, giữ quyền lợi có token hoặc tái xác nhận tại thời điểm tiêu thụ.
+If evaluation calls an external service, do not assume a local transaction keeps facts on the other side unchanged. A contract such as a versioned snapshot, time-limited quote, tokenized benefit hold, or re-confirmation at consumption time is needed.
 
-Khi một dữ kiện không thể được chốt hoặc giữ nguyên tử, thiết kế phải chỉ ra cách phát hiện hết hiệu lực và xử lý thất bại. Kéo dài transaction trong lúc chờ mạng không tự tạo ra tính nguyên tử xuyên dịch vụ.
+When a fact cannot be locked or held atomically, the design must specify how expiration is detected and failure handled. Keeping a transaction open while waiting on the network does not create cross-service atomicity.
 
-## 8. Minh họa mã Java: phê duyệt có ràng buộc nội dung
+## 8. Java illustration: content-bound approval
 
-Đoạn mã sau là **mã khung kiến trúc**, không phải chương trình chạy độc lập. Nó minh họa một thao tác tạo phê duyệt cuối cùng khi người gọi và hồ sơ đã đáp ứng đủ chính sách. Luồng cần bổ sung phê duyệt tài chính phải được xử lý riêng, không được biến thành phê duyệt cuối chỉ vì hàm này được gọi.
+The following snippet is **architectural skeleton code**, not a standalone runnable program. It illustrates creating a final approval when the caller and record satisfy policy. Flows requiring additional finance approval must be handled separately and must not become final approvals simply because this method is invoked.
 
 ~~~java
 record ApproveRefundCommand(
@@ -339,122 +339,122 @@ public ApprovalReceipt approveRefund(
 }
 ~~~
 
-Các hợp đồng bắt buộc của mã khung:
+Mandatory contracts of the skeleton code:
 
-1. `ActorContext` đến từ ngữ cảnh xác thực đáng tin cậy. Quyền truy cập tenant và đối tượng vẫn được kiểm tra tại máy chủ.
-2. `lockByTenantAndId` bảo vệ cùng hồ sơ khỏi sửa cạnh tranh trong transaction. Những đường ghi khác phải sử dụng cơ chế tương thích.
-3. `approvalSnapshot` chứa đúng nội dung cần duyệt: đối tượng liên quan, số tiền, tiền tệ, phiên bản nội dung và dữ kiện có ảnh hưởng. Không chứa số tiền tự khai chưa được kiểm chứng.
-4. `authoritativeFacts` có nguồn, độ mới và cách giữ hiệu lực rõ ràng. Các giới hạn dùng chung có thể cần được kiểm tra lại khi thực thi; snapshot lúc duyệt không tự giữ ngân sách.
-5. `evaluateFinalApproval` áp dụng đúng phiên bản chính sách, kiểm tra thẩm quyền theo giá trị, tách biệt nhiệm vụ và các phê duyệt bắt buộc. Vai trò chung không thay thế đánh giá này.
-6. `insertImmutable`, gắn quyết định với hồ sơ và ghi sự kiện kiểm toán cùng thành công hoặc rollback trong transaction cục bộ.
-7. Các ràng buộc duy nhất ngăn ghi hai phê duyệt cuối không tương thích hoặc tính một người thành nhiều người duyệt. Khóa Java trong một tiến trình không đủ khi có nhiều instance.
-8. Retry sau khi mất phản hồi phải tìm được quyết định đã tạo theo hợp đồng API và ràng buộc nghiệp vụ, thay vì tự tạo một quyết định mới.
+1. `ActorContext` comes from a trusted authentication context. Tenant and object access permissions are still checked on the server.
+2. `lockByTenantAndId` protects the same record against concurrent modification inside the transaction. Other write paths must use a compatible mechanism.
+3. `approvalSnapshot` contains the exact content to approve: related objects, amount, currency, content revision, and impactful facts. It contains no unverified self-declared amounts.
+4. `authoritativeFacts` have clear sources, freshness, and validity preservation. Shared limits may still need re-checking at execution time; a snapshot at approval time does not itself reserve budget.
+5. `evaluateFinalApproval` applies the exact policy version, checks value-based authority, separation of duties, and required prior approvals. General roles do not replace this evaluation.
+6. `insertImmutable`, attaching the decision to the record, and appending the audit event succeed or roll back together in the local transaction.
+7. Unique constraints prevent recording two incompatible final approvals or counting one person as multiple approvers. In-process Java locks are insufficient when multiple instances exist.
+8. Retries after a lost response must find the already-created decision per the API contract and business constraints rather than creating a new decision.
 
-Ở thời điểm thực thi, không chỉ đọc `request.state == APPROVED`. Thành phần thực thi phải tải quyết định, so khớp binding, kiểm tra hiệu lực, giành quyền thực thi và bảo vệ ngân sách. Ví dụ này chưa hiện thực các bước đó.
+At execution time, do not merely read `request.state == APPROVED`. The executor must load the decision, match the binding, verify validity, claim execution rights, and protect the budget. This example does not yet implement those steps.
 
-Đối với tiền trong Java, dùng số nguyên theo đơn vị tiền nhỏ nhất với kiểm tra tràn số, hoặc `BigDecimal` với scale và cách làm tròn rõ ràng. Không dùng `double` để quyết định hạn mức. Tiền tệ là một phần của dữ kiện; không cộng hoặc so sánh trực tiếp các khoản khác tiền tệ nếu chưa có chính sách chuyển đổi.
+For money in Java, use integer minor units with overflow checks, or `BigDecimal` with explicit scale and rounding mode. Do not use `double` to enforce limits. Currency is part of the facts; do not directly add or compare amounts of different currencies without a conversion policy.
 
-## 9. Quyết định cần lưu bằng chứng gì?
+## 9. What evidence should a decision store?
 
-Một bản ghi quyết định có ích cho thực thi và kiểm toán thường gồm:
+A decision record useful for execution and auditing typically includes:
 
-| Nhóm dữ liệu | Nội dung minh họa |
+| Data group | Illustrative contents |
 | --- | --- |
-| Định danh | `decisionId`, loại hành động, tenant, đối tượng |
-| Binding nội dung | Phiên bản nội dung và các trường đã duyệt, hoặc tham chiếu snapshot bất biến |
-| Thẩm quyền | Người duyệt, danh tính người đề nghị, phạm vi hoặc bằng chứng quyền cần thiết |
-| Chính sách | Mã và phiên bản thực sự được dùng khi đánh giá |
-| Kết quả | Cho phép, từ chối, cần phê duyệt bổ sung hoặc chưa đủ dữ kiện |
-| Lý do | Mã lý do có ý nghĩa nghiệp vụ, các điều kiện đã thỏa hoặc chưa thỏa |
-| Hiệu lực | Thời điểm quyết định, thời hạn và trạng thái thu hồi nếu có |
-| Thực thi | Tham chiếu lệnh đã tạo, phần quyền lợi đã dùng hoặc đang giữ |
+| Identifiers | `decisionId`, action type, tenant, object |
+| Content binding | Content revision and approved fields, or reference to an immutable snapshot |
+| Authority | Approver, requester identity, scope or required authority evidence |
+| Policy | Identifier and exact version used during evaluation |
+| Outcome | Permitted, denied, additional approval needed, or insufficient facts |
+| Reason | Business-meaningful reason code, satisfied or unsatisfied conditions |
+| Validity | Decision timestamp, expiration, and revocation status if applicable |
+| Execution | Reference to created commands, portion of entitlement consumed or reserved |
 
-Không cần sao chép mọi dữ liệu nhạy cảm vào log. Có thể lưu tham chiếu tới snapshot được bảo vệ, dữ kiện tối thiểu hoặc dấu vết phù hợp với nhu cầu truy nguyên và thời gian lưu trữ. Người dùng xem lịch sử cũng phải có quyền theo đối tượng.
+There is no need to copy all sensitive data into logs. One can store references to a protected snapshot, minimal facts, or trails suitable for traceability and retention periods. Users viewing history must also have object-level authorization.
 
-Lưu dữ liệu đầu vào và phiên bản chính sách giúp giải thích hoặc tái đánh giá, nhưng không phải lúc nào cũng tái tạo chính xác mọi quyết định. Nếu một dịch vụ ngoài trả kết quả rủi ro mà không lưu dữ kiện hoặc phiên bản mô hình cần thiết, việc chạy lại sau này có thể cho kết quả khác. Hệ thống cần nói rõ giới hạn bằng chứng của mình.
+Storing input data and policy versions helps explain or re-evaluate decisions, though it cannot always reproduce every decision identically. If an external service returned a risk outcome without storing the necessary facts or model version, re-running later may yield a different result. The system should clearly state the limits of its evidence.
 
-### 9.1. Hash không tạo ra thẩm quyền
+### 9.1. Hashes do not create authority
 
-Hash của nội dung có thể hỗ trợ phát hiện không khớp với một giá trị tham chiếu đáng tin cậy. Nếu người dùng được thay cả nội dung lẫn hash thì hash không chứng minh đã được phê duyệt.
+A content hash can help detect mismatches against a trusted reference value. If a user is allowed to change both the content and the hash, the hash does not prove approval.
 
-Khi dùng hash để ràng buộc nội dung, cần xác định schema và cách chuẩn hóa: trường bắt buộc, thứ tự biểu diễn, đơn vị tiền, số thập phân và giá trị rỗng. Hash của chuỗi JSON tùy ý có thể khác nhau vì biểu diễn dù cùng ý nghĩa, hoặc bỏ sót trường nghiệp vụ nếu chọn sai đầu vào.
+When using a hash to bind content, schema and canonicalization must be defined: required fields, representation order, currency units, decimal places, and null values. Hashes of arbitrary JSON strings can differ due to formatting despite identical meaning, or omit business fields if inputs are poorly chosen.
 
-Trong cùng một hệ thống, một bản ghi quyết định được bảo vệ bằng quyền ghi và transaction có thể đã đủ; không phải mọi phê duyệt đều cần chữ ký số.
+Within a single system, a decision record protected by write permissions and transactions may already suffice; not every approval requires a digital signature.
 
-Nếu truyền một chứng thư quyết định giữa dịch vụ, chữ ký hoặc MAC chỉ bảo vệ nội dung trong phạm vi mô hình khóa tương ứng. Bên nhận vẫn phải kiểm tra đúng bên phát hành, bên nhận dự kiến, tenant, đối tượng, hành động, hiệu lực, khả năng thu hồi và việc sử dụng lại. Một token hợp lệ về mật mã không tự chứng minh ngân sách hiện tại còn đủ.
+If passing a decision token across services, a signature or MAC only protects content within the scope of the corresponding key model. The receiver must still verify the issuer, intended audience, tenant, object, action, validity, revocation status, and reuse. A cryptographically valid token does not by itself prove that the current budget is still sufficient.
 
-## 10. Retry và tác động bên ngoài phải giữ cùng ý nghĩa
+## 10. Retries and external effects must preserve the same meaning
 
-Có ba thứ dễ bị nhầm:
+Three things are easily confused:
 
-- **Khóa idempotency của request:** nhận diện việc gửi lại cùng ý định ở một phạm vi API.
-- **Mã quyết định:** nhận diện kết quả đánh giá nghiệp vụ cụ thể.
-- **Mã lệnh thực thi:** nhận diện tác động được tạo từ quyết định đó.
+- **Request idempotency key:** identifies resubmissions of the same intent within an API scope.
+- **Decision ID:** identifies the outcome of a specific business evaluation.
+- **Execution command ID:** identifies the effect generated from that decision.
 
-Nếu người dùng gửi khóa idempotency mới, mã quyết định cũ không được trở thành nguồn tạo thêm lệnh tài chính ngoài chính sách. Cần ràng buộc duy nhất từ quyết định sang lệnh, hoặc cơ chế trừ hạn mức nếu quyết định được dùng nhiều lần.
+If a user sends a new idempotency key, an old decision ID must not become a source for generating additional financial commands beyond policy. A uniqueness constraint from decision to command is needed, or a limit-deduction mechanism if a decision may be used multiple times.
 
-Luồng minh họa cho quyết định hoàn tiền một lần:
+Illustrative flow for a single-use refund decision:
 
-1. Transaction cục bộ kiểm tra quyết định, giữ ngân sách, tạo một lệnh thực thi và ghi outbox.
-2. Worker gửi lệnh bằng mã ổn định, sử dụng khả năng idempotency của nhà cung cấp theo đúng hợp đồng hỗ trợ.
-3. Nếu worker dừng hoặc mất phản hồi, lần xử lý lại dùng cùng lệnh và cùng khóa bên ngoài.
-4. Khi có kết quả chắc chắn, hệ thống cập nhật trạng thái và sổ tài chính theo cơ chế chống áp dụng trùng.
-5. Khi kết quả chưa rõ, tiếp tục đối soát; không tự tạo một lệnh nghiệp vụ mới hoặc giải phóng khoản giữ vì timeout.
+1. Local transaction verifies the decision, reserves budget, creates one execution command, and writes to the outbox.
+2. Worker sends the command with a stable ID, using the provider's idempotency capabilities per its supported contract.
+3. If the worker crashes or loses the response, the retry uses the same command and same external key.
+4. Once a definite result is known, the system updates status and financial ledgers using duplicate-application prevention.
+5. While the result is uncertain, continue reconciling; never create a new business command or release the hold solely because of a timeout.
 
-Outbox giúp bảo toàn ý định đã commit trước khi gọi dịch vụ ngoài. Nó không tự làm tác động bên ngoài xảy ra đúng một lần. Cần kết hợp tính duy nhất nghiệp vụ, khả năng của nhà cung cấp và đối soát.
+An outbox preserves committed intent before calling an external service. It does not by itself make external effects happen exactly once. It must be combined with business uniqueness, provider capabilities, and reconciliation.
 
-Một sự kiện hoàn tiền thành công cũng không phải lệnh phê duyệt mới. Webhook hoặc message đến trùng, muộn hay sai thứ tự chỉ được cập nhật trạng thái trong phạm vi hợp lệ; không được làm thay đổi nội dung đã duyệt.
+A refund-succeeded event is also not a new approval command. Duplicate, late, or out-of-order webhooks or messages may only update status within valid bounds; they must never alter approved content.
 
-## 11. Thay đổi chính sách và thu hồi quyết định
+## 11. Policy changes and decision revocation
 
-Khi hạn mức người giám sát giảm từ 2.000.000 xuống 1.000.000 đồng, một hồ sơ đã duyệt 1.200.000 đồng cần được xử lý thế nào? Phải trả lời bằng chính sách, không bằng cách triển khai tình cờ.
+When a supervisor's limit drops from 2,000,000 to 1,000,000 VND, how should a record already approved for 1,200,000 VND be handled? This must be answered by policy, not accidental implementation.
 
-Có thể có các lựa chọn:
+Possible options include:
 
-| Cách áp dụng | Ý nghĩa | Cơ chế cần có |
+| Application approach | Meaning | Required mechanism |
 | --- | --- | --- |
-| Công nhận quyết định cũ còn hiệu lực | Duyệt hợp lệ theo phiên bản cũ vẫn được thực thi trong phạm vi đã chốt | Lưu phiên bản, hạn hiệu lực và các điều kiện hiện hành vẫn phải kiểm tra |
-| Bắt buộc đánh giá lại trước thực thi | Quyết định cũ chưa đủ để tạo tác động sau thời điểm đổi chính sách | Đánh dấu cần đánh giá lại, thông báo lý do, ngăn worker dùng quyết định cũ |
-| Thu hồi nhóm quyết định cụ thể | Áp dụng khi có sự cố hoặc rủi ro xác định | Quyền thu hồi, phạm vi rõ ràng, lịch sử và đồng bộ với worker |
+| Honor valid old decisions | Valid approvals under the old version still execute within their finalized scope | Store version, expiration, and current conditions that must still be checked |
+| Require re-evaluation before execution | Old decisions are insufficient to trigger effects after policy change | Mark as requiring re-evaluation, communicate reason, prevent worker from using old decision |
+| Revoke a specific group of decisions | Applied during incidents or identified risks | Revocation authority, clear scope, history, and synchronization with workers |
 
-Không âm thầm dùng chính sách mới để diễn giải lại bản ghi lịch sử như thể đó là quy tắc tại thời điểm duyệt.
+Do not silently apply a new policy to reinterpret historical records as if it were the rule at approval time.
 
-Thu hồi trước thực thi khác với đảo ngược tác động đã hoàn tất. Nếu tiền đã được hoàn, thay trạng thái quyết định thành “thu hồi” không lấy lại được tiền. Cần một nghiệp vụ điều chỉnh hoặc bù trừ riêng, có thẩm quyền và dấu vết riêng.
+Revoking before execution differs from reversing a completed effect. If money has already been refunded, changing the decision status to "revoked" does not claw back the money. A separate adjustment or compensation business operation is required, with its own authority and audit trail.
 
-Cache quyền hoặc chính sách cần có chiến lược hết hạn, phiên bản hoặc vô hiệu hóa phù hợp. Nếu điều kiện yêu cầu hiệu lực ngay, cache có thể trả dữ liệu cũ không được xem là đủ bằng chứng.
+Permission or policy caches need appropriate expiration, versioning, or invalidation strategies. If conditions require immediate effect, a cache that can return stale data is not sufficient evidence.
 
-## 12. Kiểm thử tính toàn vẹn của quyết định
+## 12. Testing integrity of business decisions
 
-Bắt đầu bằng việc viết kết quả nào bị cấm, rồi thử thay đổi đầu vào, quan hệ, thời gian hoặc thứ tự để đạt kết quả đó. Thực hiện trên môi trường và dữ liệu kiểm thử được cho phép.
+Start by writing down which outcomes are prohibited, then try altering inputs, relationships, timing, or ordering to achieve those outcomes. Perform testing in authorized test environments with test data.
 
-| Tình huống | Thao tác kiểm thử | Điều cần chứng minh |
+| Scenario | Test action | What must be proven |
 | --- | --- | --- |
-| Sửa số tiền sau duyệt | Duyệt phiên bản 7 với 1.200.000 đồng, sửa thành phiên bản 8 với 2.800.000 đồng | Quyết định cũ không thể thực thi nội dung mới |
-| Sửa trường liên quan | Đổi payment, tiền tệ hoặc người nhận sau duyệt | Binding không còn phù hợp; phải xử lý lại theo chính sách |
-| Giữ nguyên ID, đổi tenant | Dùng quyết định T1 cho đối tượng T2 | Không tạo tác động hoặc tiết lộ dữ liệu trái quyền |
-| Ghép sai quan hệ | Dùng hồ sơ hợp lệ với khoản thanh toán không thuộc giao dịch | Bị chặn tại kiểm tra quan hệ phía máy chủ |
-| Vượt thẩm quyền | Người giám sát duyệt khoản vượt 2.000.000 đồng trong chính sách ví dụ | Không tạo phê duyệt cuối; đi đúng luồng tài chính |
-| Tự duyệt hoặc tính trùng người duyệt | Người đề nghị tự duyệt; một người gửi hai lần trong luồng hai người | Không thỏa điều kiện độc lập |
-| Thiếu dữ kiện | Dịch vụ quyền hoặc nguồn dữ kiện bắt buộc lỗi | Không có kết quả cho phép ngầm định |
-| Cạnh tranh sửa và thực thi | Đồng bộ hai luồng cùng chạm hồ sơ | Hoặc sửa thắng và yêu cầu duyệt lại, hoặc thực thi thắng và chặn sửa; không dùng nội dung chưa duyệt |
-| Cạnh tranh ngân sách | Hai quyết định dùng chung khoản thanh toán | Tổng đã hoàn và đang giữ không vượt giới hạn |
-| Retry | Gửi lại cùng request; sau đó đổi khóa nhưng dùng cùng quyết định | Không tạo thêm quyết định hoặc tác động ngoài hợp đồng |
-| Hết hạn hoặc thu hồi | Cho worker xử lý sau thời hạn hoặc sau thu hồi đã có hiệu lực | Không sử dụng quyết định mất hiệu lực |
-| Đổi chính sách | Chuyển phiên bản giữa lúc duyệt và lúc thực thi | Kết quả khớp quy tắc chuyển tiếp đã công bố |
-| Mất phản hồi nhà cung cấp | Tác động đã xảy ra nhưng worker nhận timeout | Không tạo lệnh mới, không giải phóng ngân sách sai |
-| Sự kiện trùng hoặc lệch thứ tự | Phát lại message và webhook cũ | Không cộng tác động hai lần hoặc quay lùi trạng thái cuối |
+| Edit amount after approval | Approve revision 7 for 1,200,000 VND, edit to revision 8 for 2,800,000 VND | Old decision cannot execute the new content |
+| Edit related fields | Change payment, currency, or recipient after approval | Binding no longer matches; must reprocess per policy |
+| Same ID, different tenant | Use a T1 decision on a T2 object | No unauthorized effect or data disclosure |
+| Mismatched relationship | Use a valid record with a payment not belonging to the transaction | Blocked at server-side relationship check |
+| Exceed authority | Supervisor approves over 2,000,000 VND in the example policy | No final approval created; follows finance workflow |
+| Self-approval or double-counting | Requester self-approves; one person submits twice in a two-approver flow | Independence condition not satisfied |
+| Missing facts | Permission service or required fact source fails | No implicit allow outcome |
+| Concurrent edit vs. execution | Synchronize two threads touching the same record | Either edit wins and forces re-approval, or execution wins and blocks edit; unapproved content never used |
+| Budget contention | Two decisions share the same payment | Total refunded and reserved never exceeds limit |
+| Retry | Resend same request; then change key while using same decision | No extra decision or effect outside contract |
+| Expiration or revocation | Have worker process after expiration or effective revocation | Invalidated decision is not used |
+| Policy change | Switch version between approval and execution | Outcome matches published transition rules |
+| Lost provider response | Effect occurred but worker times out | No new command created, budget not wrongly released |
+| Duplicate or out-of-order events | Replay old messages and webhooks | No double-applying effects or rolling back final states |
 
-Đối với kiểm thử cạnh tranh, cần đồng bộ các luồng tại điểm có thể tranh chấp và chạy với cơ sở dữ liệu có ngữ nghĩa transaction thực tế. Hai request chạy tuần tự hoặc mock luôn thành công không chứng minh được tính nguyên tử.
+For concurrency testing, threads should be synchronized at contentious points and run against a database with real transaction semantics. Two sequential requests or always-succeeding mocks do not prove atomicity.
 
-Không chỉ kiểm tra mã HTTP. Cần xem số quyết định, nội dung binding, trạng thái hồ sơ, khoản giữ, lệnh outbox, sổ tài chính và số tác động tại nhà cung cấp mô phỏng.
+Do not inspect HTTP status codes alone. Check decision counts, bound content, record status, holds, outbox commands, financial ledgers, and effect counts at the simulated provider.
 
-Có thể bổ sung kiểm thử sinh chuỗi thao tác: tạo, sửa, gửi duyệt, duyệt, thu hồi, retry, thực thi và nhận sự kiện. Sau mỗi bước commit, các invariant vẫn phải đúng. Cách này hữu ích khi lỗi chỉ xuất hiện trong tổ hợp trạng thái.
+Sequence-generation tests can be added: create, edit, submit, approve, revoke, retry, execute, and receive events. After every committed step, invariants must still hold. This is helpful when bugs appear only in specific state combinations.
 
-## 13. Dấu vết kiểm toán và giám sát
+## 13. Audit trails and monitoring
 
-Cần đủ dữ kiện để trả lời: **Ai đã quyết định điều gì, dựa trên nội dung và chính sách nào, rồi hệ thống đã thực hiện ra sao?**
+Sufficient facts are needed to answer: **Who decided what, based on which content and policy, and how did the system execute it?**
 
-Một chuỗi tương quan hữu ích:
+A useful correlation chain:
 
 ~~~text
 requestId
@@ -464,59 +464,59 @@ requestId
   -> externalTransactionId
 ~~~
 
-Kèm theo đó là tenant, chủ thể, thời gian máy chủ, phiên bản chính sách, mã lý do và các chuyển trạng thái. Không ghi bí mật xác thực, token đầy đủ hoặc dữ liệu thanh toán nhạy cảm không cần thiết.
+Accompanied by tenant, actor, server time, policy version, reason codes, and state transitions. Do not log authentication secrets, full tokens, or unnecessary sensitive payment data.
 
-Các dấu hiệu đáng kiểm tra gồm:
+Signals worth checking include:
 
-- Thực thi không có quyết định đang hiệu lực hoặc không khớp phiên bản nội dung.
-- Một quyết định một lần gắn với nhiều lệnh thực thi.
-- Nhiều lần sửa trường tài chính ngay sau phê duyệt.
-- Luồng phê duyệt tập trung bất thường vào một cặp người đề nghị và người duyệt.
-- Lệnh chờ kết quả bên ngoài quá lâu, không được đối soát.
-- Thay đổi dữ liệu qua đường quản trị không phát sinh lịch sử tương ứng.
+- Execution without an active valid decision or mismatched content revision.
+- A single-use decision linked to multiple execution commands.
+- Frequent edits to financial fields immediately after approval.
+- Approval flows unusually concentrated on one requester-approver pair.
+- Commands waiting too long for external results without reconciliation.
+- Data modifications via admin paths without corresponding history.
 
-Dấu hiệu bất thường là cơ sở điều tra, không tự chứng minh gian lận. Giám sát cũng không thay thế việc chặn sai phạm tại nơi quyết định hoặc tạo tác động.
+Anomalies are grounds for investigation, not automatic proof of fraud. Monitoring also does not replace blocking violations where decisions or effects are made.
 
-Quyền sửa quyết định và quyền sửa dấu vết kiểm toán cần được kiểm soát. Nếu một tài khoản nghiệp vụ có thể đồng thời thay số tiền, sửa người duyệt và xóa lịch sử, việc ghi log thông thường không bảo đảm được bằng chứng đáng tin cậy.
+Permissions to modify decisions and permissions to modify audit trails must be controlled. If a business account can simultaneously alter amounts, edit approvers, and delete history, ordinary logging cannot guarantee trustworthy evidence.
 
-## 14. Những cách triển khai dễ làm sai mục tiêu
+## 14. Implementation patterns that undermine the objective
 
-| Cách triển khai | Vì sao chưa đủ | Cách sửa theo mục tiêu |
+| Implementation pattern | Why it is insufficient | Fix aligned with the objective |
 | --- | --- | --- |
-| Chỉ có cờ `approved=true` | Không biết ai duyệt nội dung nào | Lưu quyết định, binding và điều kiện hiệu lực |
-| Chỉ kiểm tra vai trò “manager” | Bỏ qua hạn mức, đối tượng và tự duyệt | Đánh giá thẩm quyền theo ngữ cảnh nghiệp vụ |
-| Tin số tiền hoặc tenant do client gửi | Client có thể chọn dữ kiện có lợi | Xác định lại từ nguồn máy chủ và quan hệ hợp lệ |
-| Duyệt đúng nhưng worker dùng dữ liệu hiện tại | Nội dung có thể đã thay đổi | So khớp quyết định với snapshot hoặc phiên bản nội dung |
-| Có transaction nhưng không kiểm soát tranh chấp | Nhiều luồng vẫn cùng tiêu thụ một quyền lợi | Dùng khóa, phiên bản hoặc cập nhật có điều kiện phù hợp |
-| Chỉ dựa vào khóa idempotency | Khóa mới có thể tạo thêm tác động | Ràng buộc tính duy nhất hoặc ngân sách theo quyết định |
-| Hash JSON rồi tin là đã duyệt | Hash không xác minh người duyệt và có thể thiếu trường | Bảo vệ bản ghi gốc, chuẩn hóa nội dung và kiểm tra thẩm quyền |
-| Đổi policy rồi chạy worker tùy cache | Kết quả không nhất quán theo thời điểm | Định nghĩa phiên bản và quy tắc chuyển tiếp |
-| Xóa quyết định sai để làm sạch dữ liệu | Mất bằng chứng và có thể tái dùng quyền lợi | Thu hồi hoặc điều chỉnh bằng thao tác có lịch sử |
+| Only an `approved=true` flag | Unknown who approved what content | Store decision, binding, and validity conditions |
+| Checking only "manager" role | Ignores limits, object scope, and self-approval | Evaluate authority within business context |
+| Trusting client-sent amount or tenant | Client can pick favorable facts | Re-determine from server sources and valid relationships |
+| Valid approval, but worker uses current data | Content may have changed | Match decision against snapshot or content revision |
+| Transactions without contention control | Multiple threads still consume the same entitlement | Use appropriate locking, versioning, or conditional updates |
+| Relying solely on idempotency keys | New keys can generate extra effects | Bind uniqueness or budget to the decision |
+| Hashing JSON and trusting it as approved | Hash does not verify approver and may omit fields | Protect source record, canonicalize content, and check authority |
+| Changing policy and letting workers depend on cache | Inconsistent outcomes by timing | Define versioning and transition rules |
+| Deleting wrong decisions to clean data | Loses evidence and may allow reusing entitlement | Revoke or adjust via operations with history |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-### Bài 1: dữ liệu không bị sửa trái phép, vì sao quyết định vẫn sai?
+### Exercise 1: data was not modified without authorization—why is the decision still wrong?
 
-Một nhân viên có quyền sửa hồ sơ và đã sửa số tiền sau phê duyệt qua API chính thức. Tất cả thay đổi đều có log. Worker đọc cờ đã duyệt và hoàn theo số tiền mới.
+An employee has permission to edit records and changed the amount after approval through the official API. All changes are logged. The worker reads the approved flag and refunds the new amount.
 
-**Gợi ý trả lời:** quyền sửa dữ liệu không bao gồm quyền mở rộng nội dung người khác đã phê duyệt. Log giúp truy nguyên nhưng không ngăn tác động sai. Cần ràng buộc quyết định với nội dung, vô hiệu hiệu lực khi trường liên quan thay đổi và kiểm tra nguyên tử trước thực thi.
+**Answer hint:** permission to edit data does not include permission to expand content someone else already approved. Logs aid traceability but do not prevent wrong effects. Bind the decision to content, invalidate it when relevant fields change, and verify atomically before execution.
 
-### Bài 2: cùng quyết định, hai khóa request
+### Exercise 2: same decision, two request keys
 
-API dùng idempotency key và mỗi khóa chỉ tạo một lệnh. Khách gửi hai khóa khác nhau cùng tham chiếu một quyết định hoàn tiền một lần.
+The API uses idempotency keys and each key creates only one command. A customer sends two different keys referencing the same single-use refund decision.
 
-**Gợi ý trả lời:** idempotency theo khóa request chưa biểu diễn tính duy nhất của quyền lợi. Cần ràng buộc duy nhất theo quyết định ở nơi tạo lệnh, cùng transaction với việc tiêu thụ quyền và giữ ngân sách. Hai khóa khác nhau không mở rộng thẩm quyền của quyết định.
+**Answer hint:** request-key idempotency does not represent entitlement uniqueness. Enforce uniqueness by decision where commands are created, in the same transaction as consuming the entitlement and reserving budget. Two different keys do not expand a decision's authority.
 
-### Bài 3: người duyệt nghỉ việc sau khi phê duyệt
+### Exercise 3: approver leaves the company after approving
 
-Hồ sơ được duyệt đúng quyền hôm qua. Hôm nay người duyệt bị thu hồi tài khoản, còn worker chưa thực thi.
+The record was approved with valid authority yesterday. Today the approver's account is deactivated, while the worker has not yet executed.
 
-**Gợi ý trả lời:** không suy ra đáp án chỉ từ việc tài khoản hiện đã khóa. Cần chính sách về hiệu lực quyết định lịch sử, thu hồi và điều kiện phải kiểm tra lại. Dù chọn tiếp tục công nhận hay yêu cầu duyệt lại, phải thực thi nhất quán và lưu được căn cứ.
+**Answer hint:** do not deduce the answer solely from the account currently being locked. Policy is needed regarding historical decision validity, revocation, and conditions to re-check. Whether honoring it or requiring re-approval, enforce it consistently and record the basis.
 
-## 16. Các điểm cần ghi nhớ
+## 16. Key takeaways
 
-Tính toàn vẹn của quyết định đòi hỏi nhiều hơn việc bảo vệ một trường dữ liệu. Hệ thống phải giữ được mối liên hệ giữa người có thẩm quyền, dữ kiện đã đánh giá, chính sách đã áp dụng, nội dung được cho phép và tác động được tạo ra.
+Decision integrity requires more than protecting a single data field. The system must preserve the link between the authorized actor, evaluated facts, applied policy, permitted content, and generated effect.
 
-Một thiết kế có thể kiểm chứng cần chỉ ra nguồn dữ kiện đáng tin cậy, binding của quyết định, điều kiện hết hiệu lực và ranh giới thực thi nguyên tử. State machine, quyền theo đối tượng, transaction, idempotency và đối soát cùng phục vụ mục tiêu đó.
+A testable design must identify trustworthy fact sources, decision bindings, invalidation conditions, and atomic execution boundaries. State machines, object-level permissions, transactions, idempotency, and reconciliation all serve that goal.
 
-Câu hỏi kiểm tra cốt lõi là: **Hệ thống có thể chứng minh rằng tác động này chính là điều đã được cho phép, trên đúng đối tượng, với đúng điều kiện và số lần hay không?**
+The core verification question is: **Can the system prove that this effect is exactly what was permitted, on the right object, under the right conditions and count?**

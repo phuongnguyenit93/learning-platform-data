@@ -1,175 +1,175 @@
-# Bật MFA và phân tách tài khoản quản trị với tài khoản làm việc
+# Enabling MFA and Separating Administrative Accounts from Working Accounts
 
-> **Chương:** Tài khoản và quản trị tài nguyên\
+> **Chapter:** Accounts and Resource Governance\
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`\
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, giám sát, bảo mật và kiểm soát chi phí.
+> **Context:** Building and operating applications on Alibaba Cloud from accounts, authorization, VPC, ECS, OSS, and databases to containers, serverless, monitoring, security, and cost control.
 
-Một tài khoản Alibaba Cloud vừa là chủ sở hữu tài nguyên vừa là điểm kiểm soát những dịch vụ có thể phát sinh chi phí. Nếu cả nhóm dùng chung tài khoản này để đăng nhập hằng ngày, bất kỳ lần lộ mật khẩu, mở nhầm liên kết giả mạo hoặc cấp quyền quá rộng nào cũng có thể ảnh hưởng đến toàn bộ môi trường. Hai biện pháp nền tảng cần triển khai cùng nhau là **xác thực đa yếu tố (MFA)** và **tách danh tính quản trị khỏi danh tính làm việc**.
+An Alibaba Cloud account is both the owner of resources and the control point for services that can incur charges. If the entire team shares this account for daily logins, any leaked password, accidental click on a phishing link, or overly broad permission assignment can affect the entire environment. Two foundational measures that must be deployed together are **multi-factor authentication (MFA)** and **separating administrative identities from working identities**.
 
-Bài học hướng dẫn bảo vệ Alibaba Cloud account (thường gọi là *root account* hoặc *tài khoản chủ*), tạo RAM administrator dành cho việc quản trị, tạo RAM user có quyền tối thiểu cho tác vụ thường ngày, rồi kiểm tra xem ranh giới quyền có hoạt động đúng hay không. Bài thực hành dùng một bucket OSS minh họa; có thể áp dụng cùng nguyên tắc cho ECS, VPC, RDS và các dịch vụ khác.
+This lesson walks through protecting the Alibaba Cloud account (often called the *root account* or *owner account*), creating a RAM administrator for administrative tasks, creating a least-privilege RAM user for day-to-day work, and verifying that permission boundaries operate as intended. The hands-on exercise uses an illustrative OSS bucket; the same principles apply to ECS, VPC, RDS, and other services.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích được MFA xác minh **ai đang đăng nhập**, còn RAM policy quyết định **người đó được làm gì**.
-2. Phân biệt Alibaba Cloud account, RAM administrator, RAM user làm việc và RAM role cho ứng dụng.
-3. Cấu hình MFA cho tài khoản chủ và yêu cầu MFA đối với RAM user đăng nhập console.
-4. Tạo danh tính quản trị riêng với `AdministratorAccess` và danh tính làm việc chỉ có những quyền cần thiết.
-5. Kiểm thử quyền *được phép* và *bị từ chối*, nhận diện các trường hợp MFA không áp dụng cho truy cập bằng API.
-6. Thiết lập quy trình khi mất thiết bị MFA, thu hồi quyền và theo dõi thao tác nhạy cảm bằng ActionTrail.
+1. Explain that MFA verifies **who is signing in**, whereas RAM policies determine **what that identity is allowed to do**.
+2. Distinguish between an Alibaba Cloud account, a RAM administrator, a working RAM user, and a RAM role for applications.
+3. Configure MFA for the root account and require MFA for RAM users signing in to the console.
+4. Create a dedicated administrative identity with `AdministratorAccess` and a working identity with only the necessary permissions.
+5. Test *allowed* and *denied* permissions, and identify cases where console MFA does not apply to API access.
+6. Establish procedures for lost MFA devices, revoking permissions, and tracking sensitive actions with ActionTrail.
 
-## 2. Vì sao cần cả MFA lẫn phân tách tài khoản?
+## 2. Why Both MFA and Account Separation Are Needed
 
-Giả sử một nhóm đang vận hành ứng dụng Java/Spring Boot trên ECS. Dữ liệu tải lên nằm trong OSS, cơ sở dữ liệu nằm ở RDS. Một lập trình viên cần tải về các tệp từ bucket thử nghiệm để kiểm tra lỗi. Nếu lập trình viên dùng tài khoản chủ, phiên đăng nhập đó còn có thể thay đổi người dùng, cấp quyền, xóa máy chủ, thao tác dữ liệu khác và tác động đến chi phí của toàn bộ tài khoản.
+Suppose a team operates a Java/Spring Boot application on ECS. Uploaded data resides in OSS, and the database is on RDS. A developer needs to download files from a test bucket to debug an issue. If the developer uses the root account, that login session can also modify users, grant permissions, delete servers, manipulate other data, and impact billing across the entire account.
 
-Có hai rủi ro khác nhau:
+There are two distinct risks:
 
-- **Chiếm đoạt danh tính:** Mật khẩu bị lộ khiến người ngoài có thể đăng nhập. MFA giảm nguy cơ này bằng cách yêu cầu thêm một phương thức xác minh như ứng dụng sinh mã TOTP hoặc passkey.
-- **Lạm dụng hoặc thao tác nhầm quyền:** Người đã đăng nhập hợp lệ nhưng có quyền quá lớn vẫn có thể xóa nhầm bucket hoặc cấp `AdministratorAccess` cho người khác. MFA không giải quyết vấn đề này; phải giới hạn quyền với RAM.
+- **Identity takeover:** A leaked password allows outsiders to sign in. MFA mitigates this risk by requiring an additional verification method such as a TOTP authenticator app or a passkey.
+- **Privilege abuse or accidental operation:** A legitimately signed-in user with excessive permissions can still accidentally delete a bucket or grant `AdministratorAccess` to someone else. MFA does not solve this problem; permissions must be constrained using RAM.
 
-Ví dụ, một tài khoản đã bật MFA nhưng vẫn dùng `AdministratorAccess` để đọc tệp OSS mỗi ngày vẫn có rủi ro thao tác nhầm sau khi đăng nhập. Ngược lại, một RAM user chỉ có quyền đọc OSS nhưng không bật MFA có thể bị chiếm quyền khi lộ mật khẩu. Hai lớp kiểm soát bổ sung cho nhau.
+For example, an account with MFA enabled that still uses `AdministratorAccess` to read OSS files every day still faces the risk of accidental operations after signing in. Conversely, a RAM user with read-only OSS access but no MFA enabled can be compromised if their password leaks. The two control layers complement each other.
 
-### 2.1. Mô hình danh tính khuyến nghị
+### 2.1. Recommended Identity Model
 
-| Danh tính | Sở hữu tài nguyên / đặc quyền | Cách sử dụng hợp lý | Quy tắc bảo vệ |
+| Identity | Resource ownership / privilege | Appropriate usage | Protection rules |
 |---|---|---|---|
-| **Alibaba Cloud account** (tài khoản chủ, root) | Chủ sở hữu tài nguyên; có quyền cao nhất và không thể thu hẹp bằng RAM policy | Thiết lập ban đầu, tác vụ cấp tài khoản, khôi phục khi cần | Mật khẩu riêng mạnh, MFA, thông tin khôi phục chính xác; tránh dùng hằng ngày |
-| **RAM administrator** | RAM user được gắn policy `AdministratorAccess`, có quyền quản trị rộng trên tài nguyên cloud | Quản trị quyền, cấu hình hạ tầng khi được phân công | Danh tính riêng theo cá nhân, MFA bắt buộc; dùng khi làm nhiệm vụ quản trị |
-| **RAM user làm việc** | Không có quyền mặc định; được cấp policy hoặc quyền qua group/role | Phát triển, quan sát log, đọc OSS, vận hành đúng phạm vi | Danh tính riêng theo cá nhân, MFA, quyền tối thiểu |
-| **RAM role cho tác vụ/ứng dụng** | Quyền theo policy và quan hệ tin cậy (trust policy); không có mật khẩu đăng nhập dài hạn | ECS hoặc dịch vụ Java nhận thông tin xác thực tạm thời qua STS | Giới hạn bên được phép assume role, giới hạn quyền và thời hạn token |
+| **Alibaba Cloud account** (owner account, root) | Resource owner; holds highest privileges and cannot be restricted by RAM policies | Initial setup, account-level operations, recovery when needed | Strong dedicated password, MFA, accurate recovery details; avoid daily use |
+| **RAM administrator** | RAM user attached with `AdministratorAccess` policy, holding broad administrative rights over cloud resources | Permission administration, infrastructure configuration when assigned | Individual personal identity, mandatory MFA; used only when performing admin duties |
+| **Working RAM user** | No default permissions; granted policies or permissions via groups/roles | Development, viewing logs, reading OSS, scoped operations | Individual personal identity, MFA, least privilege |
+| **RAM role for tasks/applications** | Permissions defined by policy and trust relationship (trust policy); no long-term login password | ECS or Java services obtaining temporary credentials via STS | Restrict who may assume the role, scope permissions, and limit token lifetime |
 
-**Điểm quan trọng:** `AdministratorAccess` là quyền rất mạnh, chỉ phù hợp cho người thật sự cần quản trị. Việc tạo RAM administrator **không** biến tài khoản này thành chủ sở hữu tài nguyên hoặc thay thế hoàn toàn mọi thao tác cấp tài khoản. Một cá nhân có thể cần **hai danh tính RAM riêng biệt**: một danh tính làm việc hằng ngày và một danh tính quản trị chỉ dùng khi cần.
+**Key point:** `AdministratorAccess` is a very powerful permission and is appropriate only for people who genuinely need administrative access. Creating a RAM administrator does **not** make that account the resource owner or completely replace all account-level operations. An individual may need **two separate RAM identities**: a daily working identity and an administrative identity used only when necessary.
 
 ```mermaid
 flowchart TD
-    Owner["Alibaba Cloud account\nMFA + cất giữ an toàn"] -->|Tạo danh tính và cấp quyền| Admin["RAM administrator\nMFA + AdministratorAccess"]
-    Admin -->|Cấp quyền tối thiểu| Work["RAM user làm việc\nMFA + quyền theo nhiệm vụ"]
-    Work -->|Được cho phép assume role khi cần| Role["RAM role\nSTS credentials tạm thời"]
-    Work -->|Đọc dữ liệu được cấp quyền| OSS["OSS / ECS / RDS"]
-    Role -->|Gọi API trong phạm vi role| OSS
+    Owner["Alibaba Cloud account\nMFA + secure custody"] -->|Create identities and grant permissions| Admin["RAM administrator\nMFA + AdministratorAccess"]
+    Admin -->|Grant least privilege| Work["Working RAM user\nMFA + task-based permissions"]
+    Work -->|Allowed to assume role when needed| Role["RAM role\nTemporary STS credentials"]
+    Work -->|Read authorized data| OSS["OSS / ECS / RDS"]
+    Role -->|Call APIs within role scope| OSS
 ```
 
-Sơ đồ mô tả luồng trách nhiệm và ủy quyền điển hình, không có nghĩa RAM administrator phải trực tiếp cấp mọi quyền trong từng thao tác. Trong tổ chức lớn, quản lý quyền có thể được phân công cho một nhóm chuyên trách với quyền hẹp hơn `AdministratorAccess`.
+The diagram illustrates a typical flow of responsibility and delegation; it does not imply that the RAM administrator must manually grant every permission for every single action. In large organizations, permission management may be delegated to a specialized team with narrower permissions than `AdministratorAccess`.
 
-## 3. Hiểu đúng MFA trên Alibaba Cloud
+## 3. Understanding MFA Properly on Alibaba Cloud
 
-**MFA (Multi-Factor Authentication)** yêu cầu thêm phương thức xác minh ngoài mật khẩu. Với thiết bị MFA ảo sử dụng TOTP, ứng dụng xác thực tạo mã sáu chữ số, thường thay đổi sau khoảng 30 giây. **Passkey** sử dụng xác thực dựa trên thiết bị và có thể kết hợp sinh trắc học hoặc PIN của thiết bị. Các phương thức được phép còn phụ thuộc vào loại danh tính và chính sách bảo mật.
+**MFA (Multi-Factor Authentication)** requires an additional verification method beyond a password. With a virtual MFA device using TOTP, an authenticator app generates a six-digit code that typically changes every 30 seconds. **Passkeys** use device-bound authentication and may incorporate device biometrics or a PIN. Permitted methods also depend on identity type and security policies.
 
-Luồng đăng nhập console bằng mật khẩu và MFA có thể hiểu như sau:
+The console login flow using password and MFA can be understood as follows:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Alibaba Cloud Console
-    participant M as Thiết bị MFA
-    participant R as RAM / Chính sách quyền
-    U->>C: Nhập danh tính và mật khẩu
-    C-->>U: Yêu cầu bước xác minh bổ sung
-    U->>M: Mở ứng dụng xác thực hoặc passkey
-    M-->>U: Xác minh / cung cấp mã hợp lệ
-    U->>C: Hoàn tất MFA
-    C->>R: Xác định quyền của danh tính
-    R-->>C: Phạm vi thao tác được phép
-    C-->>U: Cho truy cập theo quyền đã cấp
+    participant M as MFA Device
+    participant R as RAM / Permission Policies
+    U->>C: Enter identity and password
+    C-->>U: Request additional verification step
+    U->>M: Open authenticator app or passkey
+    M-->>U: Verify / provide valid code
+    U->>C: Complete MFA
+    C->>R: Determine identity permissions
+    R-->>C: Permitted operation scope
+    C-->>U: Grant access according to assigned permissions
 ```
 
-Phải phân biệt hai nơi cấu hình:
+Two configuration locations must be distinguished:
 
-| Đối tượng | Nơi cấu hình | Điều cần nhớ |
+| Target | Configuration location | Points to remember |
 |---|---|---|
-| **Alibaba Cloud account** | **Account Center → Security Settings → Account Protection** | Bảo vệ chính tài khoản chủ; không bị thay thế bởi chính sách MFA của RAM |
-| **RAM user** | **RAM console → Settings → MFA** và trang **Identities → Users** của từng user | Chính sách toàn cục có thể yêu cầu tất cả RAM user dùng MFA; mỗi người cần gắn phương thức phù hợp |
-| **RAM user đăng nhập qua SSO** | Cấu hình SSO/nhà cung cấp danh tính (IdP), cùng chính sách có liên quan | Các thiết lập mật khẩu và MFA của RAM console login profile có thể không áp dụng cho phiên SSO |
-| **Ứng dụng gọi OpenAPI bằng AccessKey** | IAM/RAM policy, thông tin xác thực, vai trò và STS | MFA khi đăng nhập console **không** tự bảo vệ một AccessKey bị lộ |
+| **Alibaba Cloud account** | **Account Center → Security Settings → Account Protection** | Protects the root account itself; not replaced by RAM MFA policies |
+| **RAM user** | **RAM console → Settings → MFA** and each user's **Identities → Users** page | A global policy can require all RAM users to use MFA; each user needs an appropriate method bound |
+| **RAM user signing in via SSO** | SSO / identity provider (IdP) configuration and related policies | Password and MFA settings on the RAM console login profile may not apply to SSO sessions |
+| **Application calling OpenAPI via AccessKey** | IAM/RAM policies, credentials, roles, and STS | Console sign-in MFA does **not** automatically protect a leaked AccessKey |
 
-Theo tài liệu Alibaba Cloud, từ ngày **17/03/2025** nhà cung cấp triển khai dần yêu cầu MFA khi RAM user đăng nhập; chính sách **Force all users** là lựa chọn mặc định được tài liệu bảo mật RAM hiện hành mô tả. RAM user được gắn `AdministratorAccess` phải sử dụng MFA khi đăng nhập, kể cả trong các cấu hình cho phép giảm tần suất MFA ở các user khác. Vì chính sách và giao diện có thể thay đổi, hãy kiểm tra trạng thái thực tế của tài khoản thay vì giả định đã được bảo vệ đầy đủ.
+According to Alibaba Cloud documentation, starting **March 17, 2025**, the provider has been gradually rolling out MFA requirements for RAM user sign-ins; the **Force all users** policy is the default option described in current RAM security documentation. RAM users attached with `AdministratorAccess` must use MFA when signing in, even under configurations that allow reduced MFA frequency for other users. Because policies and interfaces can change, inspect the actual state of your account rather than assuming full protection is already active.
 
-### 3.1. Chọn phương thức MFA
+### 3.1. Choosing an MFA Method
 
-- **Passkey:** phù hợp với danh tính con người cần mức bảo vệ cao, có thiết bị và trình duyệt tương thích; sử dụng cơ chế xác thực gắn với thiết bị, hỗ trợ đăng nhập không dùng mật khẩu ở những luồng được Alibaba Cloud cho phép.
-- **Thiết bị MFA ảo (TOTP):** phù hợp để triển khai phổ biến; sử dụng ứng dụng tương thích như Alibaba Cloud app, Google Authenticator hoặc công cụ TOTP khác. Thiết bị cần đồng bộ giờ để mã hợp lệ.
-- **Các phương thức khôi phục/backup được hỗ trợ:** thiết lập thêm một phương thức khác theo chính sách và loại tài khoản. Một số phương thức email bảo mật có phạm vi dùng khác nhau giữa xác minh đăng nhập và thao tác nhạy cảm; cần kiểm tra màn hình cấu hình cụ thể.
+- **Passkey:** Suitable for human identities needing high protection with compatible devices and browsers; uses device-bound authentication and supports passwordless sign-in in flows permitted by Alibaba Cloud.
+- **Virtual MFA device (TOTP):** Suitable for broad deployment; uses compatible apps such as the Alibaba Cloud app, Google Authenticator, or other TOTP tools. The device clock must be synchronized for codes to be valid.
+- **Supported backup/recovery methods:** Set up an additional method according to policy and account type. Some security email methods have different scopes between sign-in verification and sensitive operations; check the specific configuration screen.
 
-Không chụp, gửi qua chat, đưa vào Git hoặc lưu công khai **QR code/secret khởi tạo TOTP**: ai giữ secret này đều có thể sinh mã giống thiết bị thật. Không dùng chung một thiết bị MFA cá nhân cho nhiều người chỉ để thuận tiện quản trị.
+Do not screenshot, send via chat, commit to Git, or publicly store the **TOTP initialization QR code/secret**: anyone holding this secret can generate the exact same codes as the real device. Do not share a single personal MFA device among multiple people solely for administrative convenience.
 
-## 4. Chuẩn bị môi trường thực hành
+## 4. Preparing the Lab Environment
 
-Thực hành trong tài khoản hoặc dự án cloud do bạn được phép quản lý. Chuẩn bị:
+Practice in an account or cloud project you are authorized to manage. Prepare:
 
-1. Quyền đăng nhập tài khoản chủ và quyền thực hiện thay đổi RAM; địa chỉ email, số điện thoại hoặc kênh khôi phục hợp lệ.
-2. Ứng dụng xác thực TOTP hoặc thiết bị passkey. Có phương án truy cập dự phòng do tổ chức quản lý để tránh bị khóa tài khoản.
-3. Ít nhất hai cửa sổ/trình duyệt phiên độc lập (ví dụ một phiên tài khoản chủ, một phiên RAM user) để kiểm thử mà không nhầm danh tính.
-4. Một bucket OSS thử nghiệm, ví dụ `demo-alibaba-lab`, chứa tệp vô hại `readme.txt`. Thay tên mẫu bằng tên bucket thuộc tài khoản của bạn.
-5. Bảng phân quyền mong muốn: người nào cần đọc, ghi, quản lý, trên tài nguyên nào và trong môi trường nào.
+1. Root account sign-in access and permissions to make RAM changes; valid email address, phone number, or recovery channels.
+2. A TOTP authenticator app or passkey device. Have an organizationally managed backup access option to avoid locking yourself out.
+3. At least two independent browser windows/sessions (for example, one root account session and one RAM user session) to test without mixing up identities.
+4. A test OSS bucket, such as `demo-alibaba-lab`, containing a harmless file `readme.txt`. Replace the sample name with a bucket belonging to your account.
+5. Desired permission table: who needs read, write, or management access, on which resources, and in which environment.
 
-Trước khi thay đổi, ghi lại các thông tin **không nhạy cảm** như tên RAM user, tên policy, phạm vi tài nguyên và kết quả kiểm thử. Không ghi mật khẩu, AccessKey secret, mã TOTP hoặc session token vào biên bản.
+Before making changes, record **non-sensitive** details such as RAM user names, policy names, resource scopes, and test results. Do not record passwords, AccessKey secrets, TOTP codes, or session tokens in logs or reports.
 
-## 5. Bước 1 — Bật MFA cho Alibaba Cloud account (tài khoản chủ)
+## 5. Step 1 — Enable MFA for the Alibaba Cloud Account (Root Account)
 
-Việc bảo vệ tài khoản chủ nên hoàn thành trước khi cấp quyền cho các tài khoản khác.
+Securing the root account should be completed before granting permissions to other accounts.
 
-1. Đăng nhập **Account Center** bằng Alibaba Cloud account.
-2. Mở **Security Settings**, tìm phần **Other Settings** và mục **Account Protection**, sau đó chọn **Set up** hoặc thao tác tương đương. Tên nút có thể khác theo phiên bản giao diện.
-3. Chọn phạm vi bảo vệ và phương thức xác minh. Nếu sử dụng **virtual MFA**, tiến hành xác minh danh tính qua email hoặc số điện thoại đã đăng ký theo hướng dẫn trên màn hình.
-4. Mở ứng dụng xác thực, quét QR code trên trang liên kết MFA, nhập mã TOTP hiện tại để hoàn thành gắn thiết bị. Không lưu QR code vào ảnh chụp màn hình hay hồ sơ chia sẻ.
-5. Kiểm tra trạng thái Account Protection đã được bật. Đăng xuất, đăng nhập lại và xác nhận việc xác minh bổ sung hoạt động theo phương thức đã chọn.
-6. Xác nhận tổ chức biết quy trình khôi phục tài khoản và đã duy trì thông tin liên hệ cập nhật.
+1. Sign in to **Account Center** with the Alibaba Cloud account.
+2. Open **Security Settings**, locate **Other Settings** and **Account Protection**, then select **Set up** or the equivalent action. Button names may vary by interface version.
+3. Choose the protection scope and verification method. If using **virtual MFA**, complete identity verification via the registered email or phone number as instructed on screen.
+4. Open the authenticator app, scan the QR code on the MFA binding page, and enter the current TOTP code to finish binding the device. Do not save the QR code in screenshots or shared records.
+5. Verify that Account Protection shows as enabled. Sign out, sign back in, and confirm that additional verification works according to the chosen method.
+6. Confirm that the organization knows the account recovery procedure and keeps contact details up to date.
 
-**Tiêu chí hoàn thành:** tài khoản chủ có phương thức MFA hợp lệ, sử dụng được khi đăng nhập hoặc trong kịch bản bảo vệ đã chọn, và nhóm không còn cần chia sẻ mật khẩu chủ cho công việc thường ngày.
+**Completion criteria:** The root account has a valid MFA method that works on sign-in or in the selected protection scenario, and the team no longer needs to share the root password for routine tasks.
 
-MFA không thay thế việc bảo vệ mật khẩu và thiết bị. Người dùng vẫn phải cảnh giác trước trang đăng nhập giả mạo, phiên đăng nhập bị chiếm hoặc yêu cầu phê duyệt MFA bất thường.
+MFA does not replace password and device protection. Users must remain vigilant against phishing sign-in pages, hijacked sessions, or unexpected MFA approval prompts.
 
-## 6. Bước 2 — Thiết lập chính sách MFA cho RAM
+## 6. Step 2 — Configure the RAM MFA Policy
 
-Tại **RAM console**, đăng nhập với tài khoản chủ hoặc người có quyền quản lý RAM:
+In the **RAM console**, signed in with the root account or an identity with RAM management permissions:
 
-1. Chọn **Settings** trong thanh điều hướng RAM.
-2. Tại mục **MFA**, chọn **Modify**.
-3. Kiểm tra **Allowed MFA devices** và lựa chọn **MFA for RAM user sign-in**.
-4. Đối với bài thực hành, chọn **Force all users** và lưu. Nếu đã là mặc định, ghi nhận trạng thái thay vì thay đổi.
-5. Kiểm tra tùy chọn ghi nhớ MFA trong 7 ngày và các lựa chọn chỉ yêu cầu MFA khi đăng nhập bất thường. Với môi trường cần bảo vệ cao, tránh vô tình tạo ngoại lệ làm yếu kiểm soát.
-6. Đảm bảo các RAM user có thể đăng ký phương thức xác minh được chấp nhận, hoặc administrator đã lên kế hoạch hỗ trợ gắn thiết bị.
+1. Select **Settings** in the RAM navigation bar.
+2. Under **MFA**, select **Modify**.
+3. Check **Allowed MFA devices** and the **MFA for RAM user sign-in** option.
+4. For this lab, select **Force all users** and save. If it is already the default, record the status rather than changing it.
+5. Check the option to remember MFA for 7 days and options that require MFA only for unusual logons. For high-security environments, avoid inadvertently creating exceptions that weaken controls.
+6. Ensure RAM users can register an accepted verification method, or that the administrator has a plan to assist with device binding.
 
-**Phạm vi của bước này:** thiết lập trên RAM áp dụng cho RAM user trong tài khoản, không bật MFA thay cho tài khoản chủ. Mỗi RAM user cần gắn phương thức MFA khi được yêu cầu. Trong hệ thống dùng **CloudSSO** hoặc liên kết SSO với IdP, phải kiểm tra riêng chính sách xác thực tại IdP và luồng liên kết danh tính.
+**Scope of this step:** Settings in RAM apply to RAM users within the account and do not enable MFA on behalf of the root account. Each RAM user must bind an MFA method when required. In environments using **CloudSSO** or SSO federation with an IdP, authentication policies must be checked separately at the IdP and in the identity federation flow.
 
-Bảng đối chiếu các chế độ:
+Comparison table of modes:
 
-| Chính sách đăng nhập RAM | Ý nghĩa | Nhận xét cho bài thực hành |
+| RAM sign-in policy | Meaning | Notes for the lab |
 |---|---|---|
-| `Force all users` | Yêu cầu MFA khi RAM user đăng nhập bằng luồng chịu sự quản lý của chính sách này | **Nên dùng** làm đường cơ sở |
-| `Depend on each user` | Dựa trên cấu hình MFA của từng RAM user | Chỉ phù hợp khi đã có cơ chế bảo đảm không bỏ sót user |
-| `Required Only for Unusual Logon` | Chỉ thách thức MFA trong tình huống Alibaba Cloud coi là bất thường | Không thay thế yêu cầu MFA thường xuyên cho tài khoản nhạy cảm |
+| `Force all users` | Requires MFA when a RAM user signs in through flows governed by this policy | **Recommended** as baseline |
+| `Depend on each user` | Relies on each individual RAM user's MFA setting | Suitable only when mechanisms ensure no user is missed |
+| `Required Only for Unusual Logon` | Challenges MFA only in situations Alibaba Cloud deems unusual | Does not replace consistent MFA requirements for sensitive accounts |
 
-Tên tùy chọn có thể được dịch hoặc thay đổi nhẹ. Quy tắc quan trọng vẫn là có chính sách toàn cục và kiểm tra hiệu lực trên đúng loại đăng nhập.
+Option names may be translated or slightly changed. The critical rule remains having a global policy and verifying its effect on the actual sign-in type.
 
-## 7. Bước 3 — Tạo RAM administrator riêng
+## 7. Step 3 — Create a Dedicated RAM Administrator
 
-Một quản trị viên chuyên trách có thể vận hành hạ tầng mà không phải sử dụng tài khoản chủ mỗi ngày. Việc này còn giúp gắn thao tác vào danh tính cụ thể trong log.
+A dedicated administrator can operate infrastructure without using the root account every day. This also ties actions to a specific identity in logs.
 
-1. Trong **RAM console → Identities → Users**, chọn **Create User**.
-2. Điền tên đăng nhập rõ người sở hữu, ví dụ `ops-admin-anh`; bật **Console Access**. Không tạo AccessKey cho user nếu nhiệm vụ chỉ cần console.
-3. Dùng mật khẩu khởi tạo đủ mạnh, bật **Password Reset on Next Logon**, đặt **MFA is required**.
-4. Tại thao tác **Add Permissions** hoặc **Grant Permission**, cấp policy hệ thống **`AdministratorAccess`** ở phạm vi tài khoản nếu người này thực sự có trách nhiệm quản trị toàn tài nguyên.
-5. Đăng xuất phiên chủ. Đăng nhập theo **RAM user logon** bằng tên user/định danh tài khoản phù hợp; đổi mật khẩu ban đầu và gắn thiết bị MFA theo hướng dẫn.
-6. Xác minh quản trị viên có thể mở màn hình quản lý tài nguyên dự kiến (chẳng hạn ECS, OSS, RAM). Sau đó bảo quản thông tin tài khoản chủ và ngừng dùng nó cho thao tác thường ngày.
+1. In **RAM console → Identities → Users**, select **Create User**.
+2. Enter a logon name clearly identifying the owner, such as `ops-admin-anh`; enable **Console Access**. Do not create an AccessKey for the user if the role only needs console access.
+3. Use a sufficiently strong initial password, enable **Password Reset on Next Logon**, and set **MFA is required**.
+4. During **Add Permissions** or **Grant Permission**, attach the system policy **`AdministratorAccess`** at the account scope if this person genuinely holds full resource administration responsibilities.
+5. Sign out of the root session. Sign in via **RAM user logon** using the appropriate username/account identifier; change the initial password and bind the MFA device as prompted.
+6. Verify the administrator can open expected resource management pages (such as ECS, OSS, RAM). Then safeguard the root account credentials and stop using them for routine operations.
 
-**Lưu ý quyền cao:** `AdministratorAccess` có thể quản lý lượng lớn tài nguyên và thay đổi phân quyền. Chỉ gắn policy này cho đúng số quản trị viên cần thiết, không dùng làm quyền mặc định cho tất cả nhân viên. Nếu tổ chức cho phép, sử dụng RAM role có quyền nâng cao tạm thời cho các nhiệm vụ đặc biệt thay vì giữ quyền quản trị rộng mọi lúc.
+**High-privilege note:** `AdministratorAccess` can manage a vast number of resources and alter permissions. Attach this policy only to the exact number of administrators needed, never as a default permission for all staff. If organizational policy allows, use a RAM role with temporary elevated privileges for special tasks instead of retaining broad administrative rights at all times.
 
-Không dùng một tên `administrator` và mật khẩu chung cho cả đội. Mỗi người thực hiện thao tác quản trị cần danh tính riêng để thu hồi và điều tra được.
+Do not share a single `administrator` username and password across the team. Everyone performing administrative actions needs an individual identity so access can be revoked and audited.
 
-## 8. Bước 4 — Tạo RAM user làm việc với quyền tối thiểu
+## 8. Step 4 — Create a Working RAM User with Least Privilege
 
-Giả sử nhân viên Anh cần đọc ảnh trong bucket `demo-alibaba-lab` để điều tra lỗi ứng dụng, nhưng không được sửa hoặc xóa ảnh và không quản trị hạ tầng.
+Suppose employee Anh needs to read images in bucket `demo-alibaba-lab` to investigate an application bug, but must not modify or delete images and must not administer infrastructure.
 
-1. Tạo RAM user `dev-anh` với **Console Access** nếu Anh cần console, yêu cầu đổi mật khẩu ở lần đầu và bật MFA.
-2. Không gắn `AdministratorAccess` cho `dev-anh`. RAM user mới chưa có quyền truy cập tài nguyên khi chưa được cấp.
-3. Xác định cụ thể các thao tác cần làm: liệt kê các object trong bucket và đọc nội dung object. Việc cấp quyền theo **tên tác vụ và tài nguyên** sẽ dễ kiểm chứng hơn cấp rộng theo toàn dịch vụ.
-4. Vào **RAM console → Permissions → Policies** (hoặc mục Policies trên giao diện hiện hành), chọn **Create Policy**, nhập chính sách JSON bên dưới; đặt tên gợi ý `ReadDemoAlibabaLabObjects`.
-5. Gắn policy cho `dev-anh` tại trang quản lý quyền của user (hoặc qua một nhóm RAM user phù hợp).
-6. Đăng nhập với `dev-anh` và kiểm tra kết quả theo ma trận ở phần 9.
+1. Create RAM user `dev-anh` with **Console Access** if Anh needs the console, require password reset on first sign-in, and enable MFA.
+2. Do not attach `AdministratorAccess` to `dev-anh`. A new RAM user has no resource access until explicitly granted.
+3. Identify the exact required operations: listing objects in the bucket and reading object contents. Granting permissions by **action name and resource** is easier to verify than granting service-wide access.
+4. Go to **RAM console → Permissions → Policies** (or the Policies section in the current UI), choose **Create Policy**, and enter the JSON policy below; a suggested name is `ReadDemoAlibabaLabObjects`.
+5. Attach the policy to `dev-anh` on the user's permissions page (or through an appropriate RAM user group).
+6. Sign in as `dev-anh` and verify the results against the matrix in Section 9.
 
-### 8.1. Ví dụ RAM policy: chỉ liệt kê và đọc object trong một bucket OSS
+### 8.1. Sample RAM Policy: List and Read Objects in One OSS Bucket Only
 
 ```json
 {
@@ -189,145 +189,145 @@ Giả sử nhân viên Anh cần đọc ảnh trong bucket `demo-alibaba-lab` đ
 }
 ```
 
-Ý nghĩa:
+Explanation:
 
-- `Version: "1"` là phiên bản cú pháp RAM policy.
-- `Effect: "Allow"` cho phép đúng hành động được liệt kê; policy này không thêm quyền ghi, xóa hoặc quản trị IAM.
-- `oss:ListObjects` áp dụng cho **bucket ARN** `acs:oss:*:*:demo-alibaba-lab`.
-- `oss:GetObject` áp dụng cho **object ARN** `acs:oss:*:*:demo-alibaba-lab/*`.
-- Dấu `*` trong ARN là ký tự khớp theo quy tắc của Alibaba Cloud; trong bài này phạm vi được thu hẹp chủ yếu bằng **tên bucket**. Hãy thay tên bucket mẫu bằng tên thật.
+- `Version: "1"` is the RAM policy syntax version.
+- `Effect: "Allow"` permits only the listed actions; this policy adds no write, delete, or IAM administrative permissions.
+- `oss:ListObjects` applies to the **bucket ARN** `acs:oss:*:*:demo-alibaba-lab`.
+- `oss:GetObject` applies to the **object ARN** `acs:oss:*:*:demo-alibaba-lab/*`.
+- The `*` character in the ARN is a wildcard per Alibaba Cloud rules; here, scope is narrowed primarily by **bucket name**. Replace the sample bucket name with your real bucket name.
 
-**Giới hạn có chủ ý của ví dụ:** policy trên đủ cho các thao tác trực tiếp qua **OSS SDK/CLI** tương ứng; khi duyệt **OSS console**, giao diện còn gọi API phụ trợ như `oss:ListBuckets`, `oss:GetBucketInfo` hoặc `oss:GetBucketAcl`. Do đó giao diện có thể báo thiếu quyền dù `GetObject` qua API thành công. Chỉ bổ sung các hành động phụ trợ cần thiết sau khi đối chiếu tài liệu và yêu cầu sử dụng console; không mở `oss:*` hoặc `Resource: "*"` chỉ để xử lý lỗi giao diện.
+**Intentional limitation of the example:** The policy above suffices for direct operations via **OSS SDK/CLI**; when browsing the **OSS console**, the UI also calls auxiliary APIs such as `oss:ListBuckets`, `oss:GetBucketInfo`, or `oss:GetBucketAcl`. Consequently, the UI may report missing permissions even though `GetObject` succeeds via API. Add only necessary auxiliary actions after checking the documentation and console usage requirements; do not open `oss:*` or `Resource: "*"` just to silence UI errors.
 
-Nếu nhân viên cần thao tác trên ECS thử nghiệm, hãy tạo policy riêng cho hành động và instance của môi trường thử nghiệm. Không tự động tái sử dụng policy đó trên ECS production. Khi nhóm lớn dần, có thể quản lý quyền theo **RAM user group** (ví dụ nhóm đọc log hoặc nhóm developer) để giảm lỗi cấp quyền thủ công.
+If staff need to work on test ECS instances, create a separate policy for the test environment's actions and instances. Do not automatically reuse that policy on production ECS. As the team grows, permissions can be managed by **RAM user groups** (e.g., a log-reader group or developer group) to reduce manual assignment errors.
 
-### 8.2. Phân tách quyền theo việc thực tế
+### 8.2. Separating Permissions by Actual Task
 
-| Nhiệm vụ | Danh tính sử dụng | Ví dụ quyền |
+| Task | Identity used | Example permissions |
 |---|---|---|
-| Đọc object của bucket lab để debug | `dev-anh` | `oss:ListObjects` và `oss:GetObject` trên đúng bucket |
-| Cập nhật cấu hình RAM, tạo user và gán policy trong phạm vi được giao | `ops-admin-anh` hoặc vai trò quản trị có phạm vi phù hợp | Quyền quản lý RAM tương ứng; `AdministratorAccess` chỉ khi nhiệm vụ thực sự đòi hỏi |
-| Triển khai dịch vụ lên môi trường test | Danh tính CI/CD hoặc vai trò triển khai tách biệt | Các quyền triển khai cho tài nguyên test, có thể thu hồi |
-| Chương trình Spring Boot trên ECS đọc OSS | RAM role dành cho workload | Quyền đọc OSS giới hạn theo bucket; thông tin xác thực STS tạm thời |
+| Read lab bucket objects for debugging | `dev-anh` | `oss:ListObjects` and `oss:GetObject` on the exact bucket |
+| Update RAM configuration, create users, and assign policies within delegated scope | `ops-admin-anh` or scoped admin role | Relevant RAM management permissions; `AdministratorAccess` only when the task truly requires it |
+| Deploy services to the test environment | CI/CD identity or separate deployment role | Deployment permissions for test resources, revocable |
+| Spring Boot program on ECS reading OSS | Workload RAM role | Bucket-scoped OSS read permissions; temporary STS credentials |
 
-**Không lấy AccessKey từ tài khoản chủ** để gắn vào ứng dụng. MFA của người đăng nhập console không yêu cầu mỗi lệnh API có mã OTP. Với chương trình Java trên ECS, ACK hoặc dịch vụ serverless, ưu tiên cơ chế gắn **RAM role** được hỗ trợ và dùng **STS temporary credentials**. Đọc/ghi AccessKey dài hạn trong `application.yml`, Git hoặc nhật ký sẽ tạo rủi ro lộ thông tin xác thực độc lập với MFA.
+**Do not take an AccessKey from the root account** to embed in applications. Console sign-in MFA does not require an OTP code for every API call. For Java programs on ECS, ACK, or serverless services, prefer supported **RAM role** attachment mechanisms and **STS temporary credentials**. Reading/writing long-term AccessKeys in `application.yml`, Git, or logs creates credential exposure risks independent of MFA.
 
-## 9. Bước 5 — Kiểm chứng bằng ma trận quyền
+## 9. Step 5 — Verify Using a Permission Matrix
 
-Đăng nhập từng danh tính bằng phiên riêng. Chỉ thử thao tác trên tài nguyên lab được cho phép; với ca kiểm tra ghi/xóa, có thể sử dụng chế độ kiểm tra quyền, hoặc thử tạo một object vô hại trong bucket thử nghiệm và kỳ vọng thao tác bị chặn trước khi thực thi.
+Sign in with each identity in a separate session. Only test operations on permitted lab resources; for write/delete test cases, you may use a permission simulation/check mode, or attempt to create a harmless object in a test bucket and expect the operation to be blocked before execution.
 
-| Ca kiểm thử | Danh tính | Hành động | Kết quả mong đợi |
+| Test case | Identity | Action | Expected result |
 |---|---|---|---|
-| T1 | Alibaba Cloud account | Đăng nhập qua kịch bản bảo vệ đã cấu hình | Có bước xác minh bổ sung theo Account Protection |
-| T2 | `ops-admin-anh` | Đăng nhập console | Được yêu cầu MFA; có quyền mở trang quản trị dự kiến |
-| T3 | `dev-anh` | Đăng nhập console | Được yêu cầu MFA theo chính sách RAM |
-| T4 | `dev-anh` | Gọi `ListObjects` và `GetObject` trên `demo-alibaba-lab` | **Được phép**, với đúng bucket/object đã có |
-| T5 | `dev-anh` | Gọi `PutObject` hoặc `DeleteObject` trên bucket lab | **Bị từ chối** nếu không có policy nào khác cấp quyền |
-| T6 | `dev-anh` | Đọc object của bucket ngoài phạm vi hoặc quản lý RAM user | **Bị từ chối** nếu không có quyền bổ sung |
-| T7 | `dev-anh` | Vào OSS console để xem danh sách bucket | Có thể thiếu quyền API phụ trợ; kiểm tra nguyên nhân trước khi nới policy |
+| T1 | Alibaba Cloud account | Sign in via configured protection scenario | Additional verification required per Account Protection |
+| T2 | `ops-admin-anh` | Console sign-in | MFA prompted; authorized to open expected admin pages |
+| T3 | `dev-anh` | Console sign-in | MFA prompted per RAM policy |
+| T4 | `dev-anh` | Call `ListObjects` and `GetObject` on `demo-alibaba-lab` | **Allowed**, for the intended bucket/objects |
+| T5 | `dev-anh` | Call `PutObject` or `DeleteObject` on the lab bucket | **Denied** if no other policy grants permission |
+| T6 | `dev-anh` | Read objects in an out-of-scope bucket or manage RAM users | **Denied** if no additional permissions exist |
+| T7 | `dev-anh` | Open OSS console to view the bucket list | May lack auxiliary API permissions; check cause before relaxing policy |
 
-Nếu thao tác T5 hoặc T6 lại **được phép**, hãy kiểm tra tổng hợp policy từ user, group, role và các ủy quyền khác. Một policy cho phép hẹp không đủ giới hạn quyền nếu danh tính đồng thời đang có một policy khác cho phép rộng hơn.
+If test T5 or T6 is **allowed**, check the combined policies from user, group, role, and other delegations. A narrow allow policy is insufficient to restrict permissions if the identity simultaneously holds another broader allow policy.
 
-Kết quả bài lab nên ghi theo cấu trúc:
+Lab results should be recorded in the following structure:
 
 ```text
-Tài khoản thử: dev-anh
-Loại đăng nhập: RAM console, MFA yêu cầu và hoàn tất
-Policy dự kiến: ReadDemoAlibabaLabObjects
-T4 - OSS GetObject (bucket lab): ALLOW
-T5 - OSS PutObject (bucket lab): DENY
-T6 - Truy cập tài nguyên ngoài phạm vi: DENY
-Bất thường và nguyên nhân: [để trống nếu không có]
+Test account: dev-anh
+Sign-in type: RAM console, MFA required and completed
+Expected policy: ReadDemoAlibabaLabObjects
+T4 - OSS GetObject (lab bucket): ALLOW
+T5 - OSS PutObject (lab bucket): DENY
+T6 - Out-of-scope resource access: DENY
+Anomalies and root cause: [leave blank if none]
 ```
 
-Không ghi mật khẩu, mã MFA, token STS hay AccessKey vào file kết quả.
+Do not record passwords, MFA codes, STS tokens, or AccessKeys in the result file.
 
-## 10. Vận hành an toàn sau khi cấu hình
+## 10. Operating Safely After Configuration
 
-### 10.1. Quy tắc vận hành hằng ngày
+### 10.1. Daily Operational Rules
 
-- Dùng **RAM user làm việc** cho đọc tài liệu hệ thống, quan sát log, phát triển và vận hành thường xuyên.
-- Khi cần thực hiện thay đổi quản trị, sử dụng **danh tính quản trị riêng** hoặc một RAM role được cấp quyền có kiểm soát; hoàn tất công việc rồi quay lại danh tính thường ngày.
-- Cấp đúng hành động và tài nguyên; đánh giá lại quyền sau khi kết thúc dự án, thay đổi vị trí hoặc nhân sự rời nhóm.
-- Nếu không cần truy cập API, không tạo AccessKey. Nếu cần lập trình, ưu tiên RAM role và STS thay vì AccessKey dài hạn; không đặt secret trong mã nguồn.
-- Rà soát chính sách MFA toàn cục và cách áp dụng với SSO. Không coi việc user đã gắn thiết bị MFA là bằng chứng chắc chắn chính sách yêu cầu MFA ở mọi lần đăng nhập.
-- Giữ tài khoản chủ và các phương thức khôi phục ở nơi do người chịu trách nhiệm quản lý; tài liệu hóa quy trình xử lý sự cố nhưng không lưu secret trong tài liệu chia sẻ.
+- Use a **working RAM user** for reading system documentation, viewing logs, development, and routine operations.
+- When administrative changes are required, use a **dedicated administrative identity** or a controlled privileged RAM role; complete the work and return to the daily identity.
+- Grant exact actions and resources; re-evaluate permissions after projects end, roles change, or personnel leave the team.
+- If API access is not needed, do not create AccessKeys. If programmatic access is needed, prefer RAM roles and STS over long-term AccessKeys; do not place secrets in source code.
+- Review global MFA policies and how they apply to SSO. Do not treat the fact that a user has bound an MFA device as certainty that policy enforces MFA on every login.
+- Keep the root account and recovery methods under designated custodianship; document incident handling procedures without storing secrets in shared documents.
 
-### 10.2. Giám sát và truy vết với ActionTrail
+### 10.2. Monitoring and Auditing with ActionTrail
 
-**ActionTrail** ghi lại nhiều sự kiện thao tác tài nguyên và RAM qua API/console, giúp xác định danh tính gọi lệnh, thời điểm và loại thao tác. Đặc biệt theo dõi các sự kiện liên quan:
+**ActionTrail** records many resource and RAM operational events across API/console, helping identify the calling identity, timestamp, and operation type. Pay particular attention to events involving:
 
-- Tạo danh tính như `CreateUser`; thay đổi phương thức truy cập như `CreateLoginProfile` hoặc `CreateAccessKey`.
-- Thay đổi quyền như `AttachPolicyToUser`, `AttachPolicyToGroup`, `AttachPolicyToRole`.
-- Liên kết MFA như `BindMFADevice` và các thao tác thay đổi thông tin xác thực.
+- Identity creation such as `CreateUser`; access method changes such as `CreateLoginProfile` or `CreateAccessKey`.
+- Permission changes such as `AttachPolicyToUser`, `AttachPolicyToGroup`, `AttachPolicyToRole`.
+- MFA binding such as `BindMFADevice` and operations altering credentials.
 
-Khi điều tra, đối chiếu **ai làm gì, lúc nào, trên tài nguyên nào**. Việc mỗi cá nhân có RAM identity riêng làm tăng khả năng truy vết. Tổ chức có yêu cầu lưu giữ dài hạn nên cấu hình xuất sự kiện ActionTrail sang Log Service hoặc OSS theo chính sách nội bộ.
+During investigations, correlate **who did what, when, and on which resource**. Giving each individual their own RAM identity improves traceability. Organizations with long-term retention requirements should configure ActionTrail event delivery to Log Service or OSS per internal policy.
 
-### 10.3. Quy trình thay đổi và bàn giao quyền
+### 10.3. Permission Change and Handover Workflow
 
-Ví dụ khi một nhân viên chuyển nhóm:
+For example, when an employee transfers to a new team:
 
-1. Xác nhận những quyền công việc mới thật sự cần.
-2. Gỡ policy hoặc group cấp quyền của nhóm cũ.
-3. Cấp policy mới có phạm vi giới hạn; kiểm tra lại bằng một thao tác được phép và một thao tác phải bị chặn.
-4. Xem lại các AccessKey còn tồn tại, vai trò có thể assume, phiên đăng nhập và kênh MFA theo quy định.
-5. Lưu vết việc thay đổi để có thể kiểm toán.
+1. Confirm the permissions genuinely required by the new role.
+2. Detach policies or groups granting permissions for the old team.
+3. Grant a new narrowly scoped policy; re-verify using one allowed operation and one operation that must be blocked.
+4. Review any remaining AccessKeys, assumable roles, login sessions, and MFA channels per policy.
+5. Keep an audit trail of the change.
 
-Với người nghỉ việc, thu hồi hoặc vô hiệu hóa danh tính và thông tin xác thực liên quan theo quy trình thu hồi quyền của tổ chức, đồng thời kiểm tra các phụ thuộc vận hành trước khi ngắt tài khoản.
+For departing personnel, revoke or disable related identities and credentials following the organization's deprovisioning workflow, and check operational dependencies before disabling the account.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Mã TOTP luôn sai | Thời gian thiết bị lệch; chọn nhầm tài khoản trong ứng dụng; mã vừa hết hiệu lực | Đồng bộ giờ tự động, kiểm tra đúng mục tài khoản và thử mã mới; không nhập mã liên tục không kiểm soát |
-| RAM user mất điện thoại MFA | Thiết bị gắn MFA không còn sử dụng được | Liên hệ Alibaba Cloud account hoặc RAM administrator được ủy quyền để **unbind/rebind** thiết bị theo quy trình xác minh danh tính |
-| Chủ tài khoản mất MFA, không thể đăng nhập | Mất thiết bị hoặc thông tin khôi phục không đủ | Dùng quy trình khôi phục chính thức của Alibaba Cloud Account Center/hỗ trợ; cần chứng minh quyền sở hữu tài khoản |
-| Đã bật MFA trong RAM nhưng một số phiên không được hỏi mã | Phiên SSO, cơ chế ghi nhớ xác minh hoặc chính sách chỉ yêu cầu khi bất thường | Kiểm tra loại phiên, policy MFA, cấu hình logon profile và IdP; không kết luận chỉ từ một phiên đã đăng nhập |
-| API bằng AccessKey vẫn hoạt động dù người dùng bị yêu cầu MFA khi đăng nhập | MFA console và xác thực API là hai cơ chế khác nhau | Xóa/khóa AccessKey không cần thiết, chuyển sang role/STS, kiểm tra policy và cách lưu trữ secret |
-| RAM user đọc được OSS qua SDK nhưng console báo `AccessDenied` | OSS console cần thêm các quyền liệt kê/thông tin bucket | Kiểm tra API đang bị từ chối và cấp thêm quyền phụ trợ tối thiểu nếu thật sự cần console |
-| User vẫn xóa được object dù policy đọc chỉ cho `GetObject` | User còn group/role/policy khác cấp quyền ghi/xóa | Kiểm tra toàn bộ nguồn cấp quyền và giảm quyền dư thừa; thử lại trong phiên đúng danh tính |
-| Một nhân viên phải dùng tài khoản chủ mới làm được việc | Thiếu phân tích quyền theo nhiệm vụ, hoặc cần thao tác cấp tài khoản | Xác định hành động cần thiết, cấp cho danh tính phù hợp khi có thể; chỉ dùng tài khoản chủ cho phần thật sự yêu cầu |
+| TOTP code is always invalid | Device clock skewed; wrong account selected in app; code just expired | Enable automatic time sync, verify the correct account entry, and try a fresh code; avoid uncontrolled repeated attempts |
+| RAM user lost MFA phone | Bound MFA device is no longer usable | Contact the Alibaba Cloud account owner or authorized RAM administrator to **unbind/rebind** the device per identity verification workflow |
+| Root account lost MFA, cannot sign in | Device lost or insufficient recovery info | Use the official recovery workflow of Alibaba Cloud Account Center/support; proof of account ownership will be required |
+| MFA enabled in RAM, but some sessions do not prompt for a code | SSO session, verification remembrance mechanism, or unusual-logon-only policy | Check session type, MFA policy, logon profile, and IdP configuration; do not conclude from a single logged-in session |
+| AccessKey API calls still work even though user requires MFA at sign-in | Console MFA and API authentication are two separate mechanisms | Delete/disable unnecessary AccessKeys, migrate to roles/STS, inspect policies and secret storage |
+| RAM user can read OSS via SDK, but console reports `AccessDenied` | OSS console requires additional bucket listing/info permissions | Identify which API is denied and grant minimum auxiliary permissions if console use is truly needed |
+| User can still delete objects even though read policy only grants `GetObject` | User holds another group/role/policy granting write/delete rights | Inspect all permission sources and remove excess rights; retest in the proper identity session |
+| An employee must use the root account to get work done | Missing task-based permission analysis, or an account-level operation is needed | Identify required actions and grant them to an appropriate identity where possible; reserve root strictly for what truly requires it |
 
-**Đặc biệt:** việc **unbind thiết bị MFA** là thay đổi phương thức xác minh, không mặc nhiên tắt yêu cầu MFA trong chính sách đăng nhập. Sau khi khôi phục, phải gắn thiết bị mới và xác nhận MFA hoạt động trở lại.
+**Specifically:** **unbinding an MFA device** changes the verification method and does not inherently disable the MFA requirement in the sign-in policy. After recovery, bind a new device and confirm MFA works again.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Practice Lab
 
-**Tình huống:** Bạn phụ trách bảo mật tài khoản Alibaba Cloud của một dự án Spring Boot. Nhóm có một người vận hành hạ tầng, hai developer và một dịch vụ chạy trên ECS cần đọc file OSS. Mục tiêu là giảm rủi ro khi mật khẩu người dùng bị lộ hoặc developer thao tác nhầm.
+**Scenario:** You are responsible for Alibaba Cloud account security for a Spring Boot project. The team has one infrastructure operator, two developers, and one service running on ECS that needs to read OSS files. The objective is to reduce risk if a user's password leaks or a developer performs an accidental operation.
 
-**Yêu cầu thực hiện:**
+**Requirements:**
 
-1. Bật và kiểm tra MFA cho tài khoản chủ. Ghi lại trạng thái bảo vệ, không ghi mã xác thực.
-2. Xác nhận RAM global MFA policy yêu cầu MFA khi đăng nhập; kiểm tra phương thức phù hợp đã được gắn cho user.
-3. Thiết lập một RAM administrator cá nhân với quyền quản trị theo nhu cầu, khác danh tính chủ.
-4. Tạo RAM user riêng cho từng developer; dùng policy hoặc group có phạm vi phù hợp. Một người chỉ được đọc bucket lab, người kia chỉ được thực hiện tác vụ riêng của mình.
-5. Thiết kế RAM role cho workload ECS sử dụng STS để đọc bucket; mô tả vì sao ứng dụng không cần AccessKey của chủ tài khoản.
-6. Thực hiện bảng kiểm thử T1–T7, ghi rõ ca nào ALLOW/DENY và cách giải thích nếu không đạt.
-7. Chỉ ra cách tìm sự kiện tạo user, gắn policy và gắn MFA trong ActionTrail.
+1. Enable and verify MFA for the root account. Record protection status without recording verification codes.
+2. Confirm that the RAM global MFA policy requires MFA at sign-in; check that appropriate methods are bound for users.
+3. Set up an individual RAM administrator with administrative permissions as needed, distinct from the root identity.
+4. Create separate RAM users for each developer; use appropriately scoped policies or groups. One user may only read the lab bucket, while the other may perform only their specific tasks.
+5. Design a RAM role for the ECS workload using STS to read the bucket; explain why the application does not need a root account AccessKey.
+6. Execute test matrix T1–T7, recording which cases ALLOW/DENY and explaining any failures.
+7. Show how to locate user creation, policy attachment, and MFA binding events in ActionTrail.
 
-**Sản phẩm nộp:** sơ đồ các danh tính và luồng quyền; bảng danh tính–policy–tài nguyên; ảnh màn hình *trạng thái* MFA đã che thông tin nhạy cảm (nếu cần); bảng kiểm thử và các sai lệch được sửa.
+**Deliverables:** Identity and permission-flow diagram; identity–policy–resource table; screenshot of MFA *status* with sensitive details redacted (if needed); test matrix and remediated discrepancies.
 
-**Tiêu chí đạt:** không chia sẻ tài khoản chủ; người vận hành và người làm việc có danh tính phân biệt; MFA áp dụng đúng luồng; developer đọc được dữ liệu được cấp nhưng không có quyền ghi/xóa hoặc cấp quyền trái phép; ứng dụng dùng thông tin xác thực tạm thời qua role.
+**Passing criteria:** Root account is not shared; operators and working users have distinct identities; MFA applies to the proper flows; developers can read authorized data without write/delete or unauthorized privilege-granting rights; the application uses temporary credentials via a role.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Vì sao bật MFA cho tài khoản chủ chưa đủ bảo vệ các developer?** Vì RAM user có cơ chế đăng nhập và chính sách MFA riêng; mỗi user phải được quản lý đúng.
-2. **Vì sao cấp `AdministratorAccess` cho `dev-anh` là sai dù user này đã dùng passkey?** Passkey giảm rủi ro chiếm đoạt danh tính, còn `AdministratorAccess` vẫn cho phép hành động quản trị không cần cho việc đọc OSS.
-3. **MFA trên console có ngăn sử dụng một AccessKey đã lộ không?** Không. Phải xử lý AccessKey, quyền RAM và chuyển sang thông tin xác thực tạm thời khi phù hợp.
-4. **Vì sao policy đọc OSS cho SDK có thể không dùng được trực tiếp trong OSS console?** Console gọi thêm các API hỗ trợ hiển thị bucket; cần phân tích chính xác quyền thiếu.
-5. **Mất thiết bị MFA thì có nên tắt toàn bộ MFA cho RAM user không?** Không. Cần theo quy trình xác minh, gỡ thiết bị mất và gắn lại thiết bị hợp lệ, đồng thời giữ yêu cầu MFA.
+1. **Why is enabling MFA on the root account insufficient to protect developers?** Because RAM users have their own sign-in mechanism and MFA policies; each user must be managed properly.
+2. **Why is granting `AdministratorAccess` to `dev-anh` wrong even if that user uses a passkey?** A passkey reduces identity takeover risk, whereas `AdministratorAccess` still permits administrative actions unnecessary for reading OSS.
+3. **Does console MFA prevent use of a leaked AccessKey?** No. You must address the AccessKey, RAM permissions, and migrate to temporary credentials where appropriate.
+4. **Why might an OSS read policy for an SDK not work directly in the OSS console?** The console calls additional APIs to display buckets; you must analyze the exact missing permissions.
+5. **If an MFA device is lost, should MFA be disabled completely for the RAM user?** No. Follow the verification workflow, unbind the lost device, and rebind a valid device while keeping the MFA requirement active.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official Reference Documentation
 
-Các đường dẫn dưới đây thuộc Alibaba Cloud Documentation Center; giao diện và tùy chọn có thể thay đổi theo thời điểm và phiên bản console.
+The links below belong to the Alibaba Cloud Documentation Center; interfaces and options may change over time and across console versions.
 
-1. [Account Center — Configure MFA for your account](https://www.alibabacloud.com/help/en/account/configure-account-mfa): cấu hình MFA và Account Protection cho tài khoản chủ.
-2. [Account Center — Create a RAM user as an administrator](https://www.alibabacloud.com/help/en/account/create-ram-user-as-admin): tạo tài khoản quản trị chuyên trách và gắn `AdministratorAccess`.
-3. [RAM — Manage RAM user security settings](https://www.alibabacloud.com/help/en/ram/user-guide/manage-security-settings-of-ram-users): chính sách MFA toàn cục, đăng nhập và thiết lập bảo mật RAM.
-4. [RAM — Manage RAM user logon settings](https://www.alibabacloud.com/help/en/ram/manage-console-logon-settings-for-a-ram-user-1): mật khẩu, MFA và thiết lập đăng nhập console của RAM user.
-5. [RAM — Multi-factor authentication](https://www.alibabacloud.com/help/en/ram/user-guide/what-is-multi-factor-authentication/): các phương thức MFA dành cho RAM user.
-6. [RAM — List and read resources in an OSS bucket](https://www.alibabacloud.com/help/en/ram/list-and-read-resources-in-a-bucket): policy OSS cho SDK/CLI và các quyền bổ sung trên console.
-7. [RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview): role và thông tin xác thực tạm thời STS.
-8. [ActionTrail — Auditable events of RAM](https://www.alibabacloud.com/help/en/actiontrail/product-overview/auditable-events-of-ram): các sự kiện RAM có thể tra cứu khi kiểm toán.
-9. [Account Center — Recover access when virtual MFA is unavailable](https://www.alibabacloud.com/help/en/account/virtual-mfa-not-available-or-ip-mask-restricted-login): quy trình hỗ trợ khôi phục quyền đăng nhập tài khoản chủ.
+1. [Account Center — Configure MFA for your account](https://www.alibabacloud.com/help/en/account/configure-account-mfa): configuring MFA and Account Protection for the root account.
+2. [Account Center — Create a RAM user as an administrator](https://www.alibabacloud.com/help/en/account/create-ram-user-as-admin): creating a dedicated administrative account and attaching `AdministratorAccess`.
+3. [RAM — Manage RAM user security settings](https://www.alibabacloud.com/help/en/ram/user-guide/manage-security-settings-of-ram-users): global MFA policy, sign-in, and RAM security settings.
+4. [RAM — Manage RAM user logon settings](https://www.alibabacloud.com/help/en/ram/manage-console-logon-settings-for-a-ram-user-1): password, MFA, and console logon settings for a RAM user.
+5. [RAM — Multi-factor authentication](https://www.alibabacloud.com/help/en/ram/user-guide/what-is-multi-factor-authentication/): MFA methods for RAM users.
+6. [RAM — List and read resources in an OSS bucket](https://www.alibabacloud.com/help/en/ram/list-and-read-resources-in-a-bucket): OSS policies for SDK/CLI and additional console permissions.
+7. [RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview): roles and temporary STS credentials.
+8. [ActionTrail — Auditable events of RAM](https://www.alibabacloud.com/help/en/actiontrail/product-overview/auditable-events-of-ram): RAM events queryable during audits.
+9. [Account Center — Recover access when virtual MFA is unavailable](https://www.alibabacloud.com/help/en/account/virtual-mfa-not-available-or-ip-mask-restricted-login): official recovery process for root account sign-in access.
 
-**Ghi nhớ khi áp dụng:** MFA là rào cản cho việc xác minh danh tính; RAM policy là rào cản cho phạm vi hành động. Bảo vệ tài khoản chủ, quản trị viên và người dùng hằng ngày bằng những danh tính thích hợp là điều kiện đầu tiên để xây dựng hạ tầng Alibaba Cloud an toàn và có khả năng kiểm toán.
+**Key takeaway:** MFA is the barrier for identity verification; RAM policies are the barrier for action scope. Protecting the root account, administrators, and daily users with appropriate identities is the first prerequisite for building secure and auditable Alibaba Cloud infrastructure.

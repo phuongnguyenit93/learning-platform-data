@@ -1,52 +1,52 @@
-# Khi nào tách module và cách xác định ranh giới phụ thuộc trong Gradle
+# When to Split Modules and How to Define Dependency Boundaries in Gradle
 
-## 1. Bài toán: khi một ứng dụng Java lớn lên
+## 1. The Problem: When a Java Application Grows
 
-Một dự án Java nhỏ thường chỉ cần một `build.gradle.kts` và một tập `src/main/java`. Khi số lượng tính năng, teams, dependencies và entry points tăng, tất cả mã trong một source set có thể bắt đầu gây khó khăn:
+A small Java project usually only needs a single `build.gradle.kts` and one `src/main/java` set. As the number of features, teams, dependencies, and entry points grows, keeping all code in one source set can start causing difficulties:
 
-- Thay đổi một lớp persistence làm bộ phận khác phải recompile hoặc kiểm tra lại nhiều hơn cần thiết.
-- Code domain vô tình import HTTP framework/JDBC driver vì mọi thư viện cùng nằm trên compile classpath.
-- Business rule vừa được dùng ở CLI vừa được dùng ở web server, nhưng mỗi nơi copy một phiên bản.
-- Một service phụ thuộc trực tiếp vào DTO nội bộ hoặc repository class của service khác.
-- Unit tests muốn chạy nhanh nhưng phụ thuộc container/database setup của cả ứng dụng.
-- Public API thay đổi không được review như một contract; code ở nhiều nơi dựa vào implementation details.
-- Một module `common` phình ra và mọi thành phần đều phụ thuộc nó.
+- Changing a persistence class forces other parts to recompile or retest more than necessary.
+- Domain code accidentally imports an HTTP framework or JDBC driver because every library sits on the same compile classpath.
+- A business rule is used in both a CLI and a web server, yet each place copies its own version.
+- One service directly depends on an internal DTO or repository class of another service.
+- Unit tests want to run fast, but depend on the container/database setup of the entire application.
+- Public API changes are not reviewed as a contract; code in many places relies on implementation details.
+- A `common` module bloats, and every component depends on it.
 
-**Tách module** là tạo ra các thành phần có trách nhiệm rõ, một public API cần thiết và hướng dependency được quản lý. Trong Gradle, một cách phổ biến là **multi-project build**: cùng một `settings.gradle(.kts)` khai báo nhiều subprojects, mỗi project có plugins, dependencies và tasks riêng.
+**Module splitting** means creating components with clear responsibilities, a necessary public API, and managed dependency directions. In Gradle, a common approach is a **multi-project build**: the same `settings.gradle(.kts)` declares multiple subprojects, each with its own plugins, dependencies, and tasks.
 
-Điều quan trọng: **không phải nhiều module luôn tốt hơn**. Một subproject mới có chi phí build configuration, classpath, dependency graph, API coordination, testing và maintenance. Nếu tách chỉ vì số file Java nhiều, hoặc vì muốn mỗi package có build script riêng, hệ thống có thể khó phát triển hơn.
+Crucially: **more modules is not always better**. Every new subproject carries build configuration, classpath, dependency graph, API coordination, testing, and maintenance overhead. If you split merely because there are many Java files, or because you want each package to have its own build script, the system can become harder to evolve.
 
-Mục tiêu của bài này:
+Goals of this lesson:
 
-1. Hiểu khi nào module boundary đáng tạo và khi nào chưa.
-2. Phân biệt Gradle subproject, Java package, source set, JPMS module và composite build.
-3. Đánh giá cohesion, coupling, ownership, change patterns và public contract.
-4. Vẽ directed acyclic graph (DAG) để kiểm soát hướng phụ thuộc.
-5. Viết `settings.include` và `dependencies { implementation(project(":...")) }`.
-6. Hiểu `java-library` với `api`/`implementation`/`compileOnlyApi`.
-7. Chạy ví dụ Java 17+ đầy đủ gồm `:domain`, `:service`, `:app`.
-8. Kiểm tra dependencies, task graph, variants, tests và performance.
-9. Tách dần một monolith mà không phá hợp đồng của consumer.
+1. Understand when a module boundary is worth creating and when it is not yet needed.
+2. Distinguish between a Gradle subproject, Java package, source set, JPMS module, and composite build.
+3. Evaluate cohesion, coupling, ownership, change patterns, and public contracts.
+4. Draw a directed acyclic graph (DAG) to control dependency direction.
+5. Write `settings.include` and `dependencies { implementation(project(":...")) }`.
+6. Understand `java-library` with `api`/`implementation`/`compileOnlyApi`.
+7. Run a complete Java 17+ example comprising `:domain`, `:service`, and `:app`.
+8. Inspect dependencies, the task graph, variants, tests, and performance.
+9. Incrementally split a monolith without breaking consumer contracts.
 
-## 2. Có bao nhiêu loại “module”?
+## 2. How Many Types of “Modules” Are There?
 
-Từ module được dùng cho nhiều thứ. Phân biệt trước khi ra quyết định.
+The word module is used for many things. Distinguish them before making a decision.
 
-| Đơn vị | Cách khai báo | Ranh giới thực tế |
+| Unit | How It Is Declared | Actual Boundary |
 | --- | --- | --- |
-| Java package | `package demo.domain;` | Namespace và một số Java visibility rules |
-| Source set | `sourceSets.main`, `sourceSets.test` | Nguồn, compilation tasks và classpaths theo nhóm |
-| Gradle subproject | `include(":domain")` trong settings | Plugins, dependencies, tasks, outgoing variants/artifacts riêng |
-| Java JPMS module | `module-info.java` | Java language/runtime module visibility qua `requires`, `exports`, `opens` |
-| Included build | `includeBuild("build-logic")` | Một Gradle build riêng được phối hợp qua composite builds |
-| Binary module phát hành | Maven artifact với group:name:version | API/version/compatibility với consumer độc lập |
-| Deployable service | Container/process/release độc lập | Network, dữ liệu, vận hành và deployment contracts |
+| Java package | `package demo.domain;` | Namespace and certain Java visibility rules |
+| Source set | `sourceSets.main`, `sourceSets.test` | Grouped sources, compilation tasks, and classpaths |
+| Gradle subproject | `include(":domain")` in settings | Separate plugins, dependencies, tasks, and outgoing variants/artifacts |
+| Java JPMS module | `module-info.java` | Java language/runtime module visibility via `requires`, `exports`, `opens` |
+| Included build | `includeBuild("build-logic")` | A separate Gradle build coordinated via composite builds |
+| Published binary module | Maven artifact with group:name:version | API/version/compatibility with independent consumers |
+| Deployable service | Independent container/process/release | Network, data, operational, and deployment contracts |
 
-**Gradle subproject không tự tạo Java JPMS module.** Không có `module-info.java` thì project Java thông thường vẫn chạy trên classpath. Ngược lại, một subproject có thể chứa Java module descriptor khi thật sự cần JPMS.
+**A Gradle subproject does not automatically create a Java JPMS module.** Without `module-info.java`, an ordinary Java project still runs on the classpath. Conversely, a subproject can contain a Java module descriptor when JPMS is genuinely needed.
 
-Một package mới có thể giúp code dễ tìm, nhưng các public classes của một source set vẫn nhìn thấy nhau trên cùng compile classpath. Subproject tạo ra **ranh giới dependency** rõ hơn: consumer phải khai báo project dependency để truy cập classes/variants.
+A new package can make code easier to find, but public classes in the same source set still see each other on the same compile classpath. A subproject creates a clearer **dependency boundary**: consumers must declare a project dependency to access classes/variants.
 
-### 2.1. Một root project có thể không có Java source
+### 2.1. A root project may have no Java sources
 
 ~~~text
 modular-greeter/
@@ -65,75 +65,75 @@ modular-greeter/
     └── src/main/java/...
 ~~~
 
-Root chỉ quản lý settings và Wrapper là hợp lệ; không bắt buộc có root `build.gradle.kts` hoặc root `src/main/java`. Một số dự án đặt build conventions ở root hoặc included build riêng, nhưng không nên vô tình biến root thành một module nghiệp vụ khổng lồ.
+It is valid for the root to only manage settings and the Wrapper; a root `build.gradle.kts` or root `src/main/java` is not mandatory. Some projects place build conventions in the root or a separate included build, but you should not accidentally turn the root into a giant business module.
 
-### 2.2. Subproject không đồng nghĩa microservice
+### 2.2. Subproject does not mean microservice
 
-Ba Gradle projects vẫn có thể được đóng gói thành **một ứng dụng JVM** và deploy cùng nhau. Nếu muốn ba services có database, network API, version và release độc lập, đó là vấn đề kiến trúc rộng hơn Gradle multi-project. Module boundary giúp cấu trúc code, không tự cấp operational independence.
+Three Gradle projects can still be packaged into **a single JVM application** and deployed together. If you want three services with independent databases, network APIs, versions, and releases, that is a broader architectural concern than Gradle multi-project builds. Module boundaries help structure code; they do not automatically grant operational independence.
 
-## 3. Khi nào nên tách một module mới?
+## 3. When Should You Split a New Module?
 
-Hãy tìm **tín hiệu trách nhiệm và dependency**, không tìm một ngưỡng số class cứng.
+Look for **responsibility and dependency signals**, not a rigid class count threshold.
 
-| Tín hiệu | Ví dụ | Giá trị của module boundary |
+| Signal | Example | Value of the Module Boundary |
 | --- | --- | --- |
-| Trách nhiệm nghiệp vụ độc lập | Pricing, inventory, identity | Bảo vệ rules và public API |
-| Tập dependencies khác | Domain không cần HTTP/JDBC, adapter cần | Tránh leak framework vào domain |
-| Tốc độ thay đổi khác nhau | UI đổi thường xuyên, core ổn định | Giảm lan truyền rebuild/review |
-| Reuse có thật | CLI và HTTP server dùng chung validation | Không copy logic sang nhiều apps |
-| Team ownership rõ | Nhóm payment, nhóm analytics | Contract và review trách nhiệm |
-| Tests có mức cô lập khác | Pure unit tests và DB integration tests | Chạy targeted tests nhanh |
-| Cần public binary API | Library cho nhiều ứng dụng | Version/compatibility policy |
-| Có nhiều executable | Worker, CLI, server | Module entry points có plugin riêng |
-| Consumer chỉ cần interface | Adapter có thể thay triển khai | Dependency inversion rõ hơn |
+| Independent business responsibility | Pricing, inventory, identity | Protects rules and public API |
+| Different dependency sets | Domain needs no HTTP/JDBC, adapters do | Prevents framework leakage into domain |
+| Different rates of change | UI changes frequently, core is stable | Reduces rebuild/review propagation |
+| Genuine reuse | CLI and HTTP server share validation | Avoids copying logic across apps |
+| Clear team ownership | Payments team, analytics team | Contract and review accountability |
+| Tests need different isolation levels | Pure unit tests vs. DB integration tests | Runs targeted tests quickly |
+| Needs a public binary API | Library for multiple applications | Versioning/compatibility policy |
+| Multiple executables | Worker, CLI, server | Entry-point modules have distinct plugins |
+| Consumer only needs an interface | Adapters can swap implementations | Clearer dependency inversion |
 
-**Ví dụ:** luật tính thuế là logic nghiệp vụ thuần Java, không nên bị buộc compile cùng JDBC driver hoặc web controller. Một module `:tax-domain` có thể tách khỏi `:tax-jdbc` và `:tax-web`. Các adapters phụ thuộc domain API; domain không import ngược adapter.
+**Example:** tax calculation rules are pure Java business logic and should not be forced to compile alongside a JDBC driver or web controller. A `:tax-domain` module can be separated from `:tax-jdbc` and `:tax-web`. The adapters depend on the domain API; the domain does not import back from the adapters.
 
-### 3.1. Khi chưa nên tách
+### 3.1. When not to split yet
 
-- CLI nhỏ với 5–10 classes, cùng vòng đời và không có consumer khác.
-- Mọi class thay đổi trong cùng một use case, ranh giới còn biến động liên tục.
-- Module dự kiến chỉ để chứa một helper rất nhỏ dùng một lần.
-- Một “module interface” không có contract consumer thực tế.
-- Việc tách tạo nhiều project 2 class nhưng mỗi thay đổi phải chỉnh ba public APIs.
-- Bài toán hiện tại là tên package khó hiểu; refactor packages có thể đủ.
-- Không có tests cho API hiện tại, tách ồ ạt sẽ làm khó xác nhận không đổi behavior.
+- A small CLI with 5–10 classes, sharing the same lifecycle and having no other consumers.
+- Every class changes within the same use case, and boundaries are still shifting constantly.
+- The proposed module would only hold a tiny one-off helper.
+- An “interface module” with no real consumer contract.
+- Splitting creates many 2-class projects where every change requires editing three public APIs.
+- The current issue is confusing package names; refactoring packages may be enough.
+- There are no tests for the current API; splitting aggressively makes it hard to verify behavior has not changed.
 
-Tách module nên **giảm coupling ròng**, không chỉ chuyển coupling sang nhiều build scripts và project paths.
+Splitting modules should **reduce net coupling**, not merely move coupling across multiple build scripts and project paths.
 
-## 4. Cohesion, coupling và ownership
+## 4. Cohesion, Coupling, and Ownership
 
-**High cohesion** nghĩa là nội dung module cùng phục vụ một trách nhiệm thống nhất. **Low coupling** nghĩa là module chỉ biết những interfaces/contracts thật sự cần của module khác.
+**High cohesion** means the contents of a module work together toward a unified responsibility. **Low coupling** means a module only knows the interfaces/contracts it genuinely needs from other modules.
 
-Ba câu hỏi tốt để kiểm tra boundary:
+Three good questions to test a boundary:
 
-1. **Lý do thay đổi:** nhóm classes trong module có thường đổi cùng nhau vì một nhu cầu nghiệp vụ không?
-2. **Quyền sở hữu:** team nào chịu trách nhiệm API/data của module?
-3. **Phụ thuộc:** có thể thay implementation nội bộ mà không sửa consumers không?
+1. **Reason to change:** do the classes in the module tend to change together for a single business need?
+2. **Ownership:** which team is responsible for the module's API/data?
+3. **Dependencies:** can the internal implementation be replaced without modifying consumers?
 
-Một module `:shared` chứa `StringUtils`, repository implementation, security token logic và billing rules là **low cohesion**. Vì ai cũng dùng “shared”, thay đổi ở đó có thể ảnh hưởng toàn build: **high coupling**.
+A `:shared` module containing `StringUtils`, repository implementations, security token logic, and billing rules has **low cohesion**. Because everyone uses “shared”, a change there can impact the entire build: **high coupling**.
 
-### 4.1. Coupling không chỉ là Java import
+### 4.1. Coupling is not just Java imports
 
-Hai modules không import lẫn nhau vẫn có thể bị gắn chặt bởi:
+Two modules that do not import each other can still be tightly coupled through:
 
-- Shared database tables bị sửa trực tiếp không qua data owner.
+- Shared database tables modified directly without going through the data owner.
 - Reading `../other-module/build/generated/config.json`.
-- Cùng ghi một tmp file hoặc port trong tests.
-- Dựa vào global singleton/state của một runtime container.
-- Hợp đồng message format không được version hóa.
-- “Service A luôn chạy trước Service B” nhưng không có readiness protocol.
-- Cùng secrets/config file copy vào hai modules mà không quản lý.
+- Writing to the same temp file or port in tests.
+- Relying on a global singleton/state of a runtime container.
+- Unversioned message format contracts.
+- “Service A always starts before Service B” without a readiness protocol.
+- Duplicating the same secrets/config file across two modules without management.
 
-Tách thư mục Gradle không loại bỏ được các hidden dependencies. Khi review architecture, cần xem cả data, runtime, build và test boundaries.
+Splitting Gradle directories does not eliminate hidden dependencies. When reviewing architecture, examine data, runtime, build, and test boundaries as well.
 
 ### 4.2. Package/module naming
 
-Tên module nên diễn tả **trách nhiệm**, ví dụ `:billing-domain`, `:billing-jdbc`, `:cli`. Tránh names không rõ như `:misc` hoặc `:everything-shared`. Tên Gradle project path và Java package không bắt buộc giống nhau, nhưng nên có mapping nhất quán để developer đọc dễ.
+Module names should describe **responsibility**, such as `:billing-domain`, `:billing-jdbc`, or `:cli`. Avoid vague names like `:misc` or `:everything-shared`. Gradle project paths and Java packages do not have to be identical, but they should map consistently so developers can read them easily.
 
-## 5. Vẽ DAG phụ thuộc trước khi viết code
+## 5. Draw the Dependency DAG Before Writing Code
 
-Mũi tên trong bài mang nghĩa **“consumer phụ thuộc producer”**:
+Arrows in this lesson mean **“consumer depends on producer”**:
 
 ~~~text
 :app
@@ -145,46 +145,46 @@ Mũi tên trong bài mang nghĩa **“consumer phụ thuộc producer”**:
 :domain
 ~~~
 
-- `:app` được phép biết contract của `:service`.
-- `:service` được phép biết domain types.
-- `:domain` **không** được phụ thuộc ngược vào service hoặc app.
-- Graph không có chu trình, nên là **directed acyclic graph (DAG)**.
+- `:app` is allowed to know the contract of `:service`.
+- `:service` is allowed to know domain types.
+- `:domain` must **not** depend back on service or app.
+- The graph has no cycles, so it is a **directed acyclic graph (DAG)**.
 
-Một dependency matrix:
+A dependency matrix:
 
 | Consumer / Producer | :domain | :service | :app |
 | --- | --- | --- | --- |
-| **:domain** | — | Không | Không |
-| **:service** | Có | — | Không |
-| **:app** | Có qua service public API | Có | — |
+| **:domain** | — | No | No |
+| **:service** | Yes | — | No |
+| **:app** | Yes, via service public API | Yes | — |
 
-Nếu app sử dụng domain public API **ngoài** hợp đồng do service cung cấp, có thể khai báo thêm direct `implementation(project(":domain"))` để làm rõ dependency chủ ý. Không nên phụ thuộc ngầm vào một transitive library khi nó là dependency thật sự của chính app.
+If the app uses the domain public API **outside** the contract provided by the service, you can explicitly declare `implementation(project(":domain"))` to make the intentional dependency clear. Do not rely implicitly on a transitive library when it is an actual dependency of the app itself.
 
-### 5.1. Cycle là dấu hiệu kiến trúc, không phải vấn đề thứ tự task
+### 5.1. A cycle is an architectural smell, not a task-ordering issue
 
-Sai:
+Wrong:
 
 ~~~text
 :domain -> :service -> :domain
 ~~~
 
-Điều này thường xuất hiện khi domain cố khởi tạo một concrete service, trong khi service lại sử dụng domain model. Đừng chữa bằng `mustRunAfter` hoặc `dependsOn`: thứ tự task không biến circular source dependency thành architecture hợp lệ. Cần chuyển contract xuống abstraction ổn định hoặc thay ownership của classes.
+This typically happens when the domain tries to instantiate a concrete service while the service uses the domain model. Do not fix it with `mustRunAfter` or `dependsOn`: task ordering does not turn a circular source dependency into a valid architecture. Move the contract down to a stable abstraction or adjust class ownership.
 
-### 5.2. Dependency inversion không có nghĩa tạo một module chứa mọi interfaces
+### 5.2. Dependency inversion does not mean creating one module for all interfaces
 
-Nếu domain cần một storage operation, hãy định nghĩa interface port ở tầng được consumer sở hữu rồi adapter triển khai. Không mặc định dựng một `:interfaces` chung cho mọi class. Chỉ tách interface thành module riêng khi có lý do quản lý API, reuse hoặc release xác đáng.
+If the domain needs a storage operation, define the port interface in the layer owned by the consumer and have the adapter implement it. Do not create a shared `:interfaces` module for every class by default. Only extract interfaces into a separate module when there is a sound API-management, reuse, or release reason.
 
-## 6. Ví dụ đầy đủ: ba module Java 17+ chạy được
+## 6. Complete Example: Three Runnable Java 17+ Modules
 
-Đây là một demo hoàn chỉnh và **không dùng third-party production dependency** để tập trung vào Gradle module graph. Ba module:
+This is a complete demo with **no third-party production dependencies**, keeping the focus on the Gradle module graph. Three modules:
 
-- `:domain`: record `Greeting`.
-- `:service`: `GreetingService` với public method trả về `Greeting`.
-- `:app`: CLI Main sử dụng service rồi in kết quả.
+- `:domain`: `Greeting` record.
+- `:service`: `GreetingService` with a public method returning `Greeting`.
+- `:app`: CLI Main using the service and printing the result.
 
-Chúng được build cùng một Gradle multi-project, nhưng mỗi module có plugins và dependencies riêng.
+They are built in the same Gradle multi-project build, but each module has its own plugins and dependencies.
 
-### 6.1. Cấu trúc file
+### 6.1. File structure
 
 ~~~text
 modular-greeter/
@@ -205,7 +205,7 @@ modular-greeter/
     └── src/main/java/demo/app/Main.java
 ~~~
 
-Yêu cầu có **Gradle Wrapper hợp lệ** và JDK 17 hoặc toolchain Java 17 provision đúng. Không thể tạo Wrapper bằng cách đặt tên một file trống là `gradlew`.
+This requires a **valid Gradle Wrapper** and JDK 17 or properly provisioned Java 17 toolchain. You cannot create the Wrapper by naming an empty file `gradlew`.
 
 ### 6.2. settings.gradle.kts
 
@@ -214,7 +214,7 @@ rootProject.name = "modular-greeter"
 include(":domain", ":service", ":app")
 ~~~
 
-`include(...)` đăng ký các projects và Gradle paths. **Nó không tự khai báo các cạnh dependency**. Những cạnh đó thuộc `dependencies` của project consumer.
+`include(...)` registers the projects and Gradle paths. **It does not declare dependency edges by itself.** Those edges belong in the consumer project's `dependencies`.
 
 ### 6.3. domain/build.gradle.kts
 
@@ -246,7 +246,7 @@ public record Greeting(String text) {
 }
 ~~~
 
-`record` có trong Java 17. Module domain không có task `run` hay method main; dùng `java-library` là phù hợp. Nó không import các classes từ service/app, không cần repository cấu hình vì chỉ dùng JDK.
+`record` is available in Java 17. The domain module has no `run` task or main method; `java-library` is appropriate. It does not import classes from service/app and needs no repository configuration because it uses only the JDK.
 
 ### 6.4. service/build.gradle.kts
 
@@ -287,7 +287,7 @@ public final class GreetingService {
 }
 ~~~
 
-`:service` có public method trả type `Greeting` từ `:domain`. Vì vậy `api(project(":domain"))` là hợp đồng đúng. Nếu dùng `implementation`, chính service có thể compile, nhưng consumer compile public method có thể thiếu type `Greeting` trên classpath.
+`:service` has a public method returning type `Greeting` from `:domain`. Therefore, `api(project(":domain"))` is the right contract. If `implementation` were used, service itself could compile, but a consumer compiling against the public method could miss the `Greeting` type on its classpath.
 
 ### 6.5. app/build.gradle.kts
 
@@ -344,9 +344,9 @@ public final class Main {
 }
 ~~~
 
-App chỉ chịu trách nhiệm entry point, CLI arguments và output. Logic tạo lời chào nằm ở service; domain record làm value contract.
+App is only responsible for the entry point, CLI arguments, and output. The logic for creating the greeting lives in the service; the domain record serves as the value contract.
 
-### 6.6. Chạy bằng Gradle
+### 6.6. Running with Gradle
 
 Linux/macOS:
 
@@ -360,27 +360,27 @@ Windows PowerShell:
 .\gradlew.bat :app:run --args="Ada" --console=plain
 ~~~
 
-**Dòng do Java Main in ra:**
+**Line printed by Java Main:**
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Nếu không truyền args:
+If no args are passed:
 
 ~~~bash
 ./gradlew :app:run --console=plain
 ~~~
 
-**Dòng do Java Main in:**
+**Line printed by Java Main:**
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-Console Gradle còn có task status, warning hoặc BUILD SUCCESSFUL thay đổi theo môi trường. Các dòng nêu trên là **stdout từ chương trình**, không phải mô phỏng toàn bộ build log.
+The Gradle console also includes task statuses, warnings, or BUILD SUCCESSFUL varying by environment. The lines shown above are **stdout from the program**, not a simulation of the entire build log.
 
-### 6.7. Task graph do project dependency tạo
+### 6.7. Task graph created by project dependencies
 
 ~~~text
 :domain:compileJava
@@ -395,9 +395,9 @@ Console Gradle còn có task status, warning hoặc BUILD SUCCESSFUL thay đổi
       :app:run
 ~~~
 
-Đây là **sơ đồ phụ thuộc logic của compile outputs**, không phải khẳng định Gradle luôn xây `jar` mỗi bước hay task graph có đúng bốn nodes. Java plugin còn có tasks resources/classes và Gradle có thể chọn classes directories/JAR variants theo consumer, version và cấu hình.
+This is a **logical dependency diagram of compile outputs**, not a claim that Gradle always builds a `jar` at each step or that the task graph has strictly four nodes. The Java plugin also has resources/classes tasks, and Gradle can choose classes directories or JAR variants depending on the consumer, version, and configuration.
 
-Bạn có thể quan sát:
+You can inspect it:
 
 ~~~bash
 ./gradlew :app:compileJava --dry-run
@@ -405,17 +405,17 @@ Bạn có thể quan sát:
 ./gradlew :app:build --console=plain
 ~~~
 
-`--dry-run` chỉ lập task graph (thường hiện SKIPPED), không chạy Java. Muốn xác nhận kết quả phải chạy `:app:run` thật.
+`--dry-run` only constructs the task graph (typically showing SKIPPED) without running Java. To verify the actual output, you must run `:app:run` for real.
 
-### 6.8. Build và phân phối
+### 6.8. Building and distributing
 
-Với Application plugin:
+With the Application plugin:
 
 ~~~bash
 ./gradlew :app:installDist
 ~~~
 
-Dự kiến có launcher:
+Expected launchers:
 
 ~~~text
 app/build/install/greeter/bin/greeter
@@ -423,13 +423,13 @@ app/build/install/greeter/bin/greeter.bat
 app/build/install/greeter/lib/...
 ~~~
 
-Phần `lib` chứa artifacts/dependencies cần chạy app. Không có nghĩa :domain hay :service là services deploy độc lập. Launcher cần Java runtime tương thích trên máy đích, trừ khi có provisioning/bundling JVM riêng.
+The `lib` directory contains artifacts/dependencies needed to run the app. This does not mean `:domain` or `:service` are independently deployable services. The launcher requires a compatible Java runtime on the target machine unless a JVM is separately provisioned/bundled.
 
-## 7. Kiểm tra bằng javac/java không phụ thuộc Gradle
+## 7. Verifying with javac/java Independently of Gradle
 
-Vì demo không có external library, bạn cũng có thể tự compile ba modules để thấy Gradle đang tự động quản lý điều gì.
+Because the demo has no external libraries, you can also compile the three modules manually to see what Gradle is managing automatically.
 
-Linux/macOS, chạy từ root:
+Linux/macOS, run from root:
 
 ~~~bash
 mkdir -p out/domain out/service out/app
@@ -465,22 +465,22 @@ javac --release 17 -encoding UTF-8 -cp "out\domain;out\service" -d out\app app\s
 java -cp "out\app;out\service;out\domain" demo.app.Main Ada
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Những lệnh này minh họa thứ tự biên dịch và compile/runtime classpath. Output `out/` do bạn tạo thủ công, khác với `build/` do Gradle quản lý. Khi dùng Gradle, không hardcode đường dẫn classes/JAR của project sibling để lắp classpath; dùng `project(":...")`.
+These commands illustrate the compilation order and compile/runtime classpaths. The `out/` directory is created manually by you, distinct from `build/` managed by Gradle. When using Gradle, do not hardcode a sibling project's classes/JAR path to assemble a classpath; use `project(":...")`.
 
-## 8. api hay implementation: quyết định bởi public ABI
+## 8. api or implementation: Decided by the Public ABI
 
-Trong Java Library plugin:
+In the Java Library plugin:
 
-- `api`: dependency có type xuất hiện trong **public API/ABI** của module (public method return/parameter, supertype, interface, public field hoặc annotation cần để compile).
-- `implementation`: dependency chỉ cần cho **code nội bộ** của module, không nên lộ vào downstream compile classpath.
+- `api`: a dependency whose types appear in the module's **public API/ABI** (public method return/parameter types, supertypes, interfaces, public fields, or annotations needed for compilation).
+- `implementation`: a dependency needed only for the module's **internal code**, which should not leak onto the downstream compile classpath.
 
-Ví dụ service:
+Example for service:
 
 ~~~kotlin
 dependencies {
@@ -488,17 +488,17 @@ dependencies {
 }
 ~~~
 
-vì public method:
+because the public method:
 
 ~~~java
 public Greeting greet(String name)
 ~~~
 
-trả về `demo.domain.Greeting`. App import `Greeting` và compile được nhờ service expose API dependency.
+returns `demo.domain.Greeting`. App imports `Greeting` and compiles because service exposes the API dependency.
 
-### 8.1. Sai scope có thể dẫn tới compile failure
+### 8.1. Wrong scope can lead to compile failures
 
-Thử **thay thế tạm** trong `service/build.gradle.kts`:
+Try **temporarily replacing** it in `service/build.gradle.kts`:
 
 ~~~kotlin
 dependencies {
@@ -506,9 +506,9 @@ dependencies {
 }
 ~~~
 
-Service vẫn nhìn thấy domain để compile. Nhưng app sử dụng public type `Greeting` có thể nhận compile error vì domain bị ẩn khỏi **consumer compileClasspath**. Đây là bài học về API exposure, không phải “Gradle chạy tasks sai thứ tự”. Trả lại `api(project(":domain"))` sau thí nghiệm.
+Service can still see domain to compile. However, app using the public `Greeting` type may encounter a compile error because domain is hidden from the **consumer compileClasspath**. This is a lesson about API exposure, not “Gradle running tasks in the wrong order”. Restore `api(project(":domain"))` after the experiment.
 
-Nếu không muốn app phụ thuộc domain type, thiết kế service facade trả JDK type thay thế:
+If you do not want app to depend on the domain type, design a service facade returning a JDK type instead:
 
 ~~~java
 public String greetText(String name) {
@@ -516,41 +516,41 @@ public String greetText(String name) {
 }
 ~~~
 
-Đây là **method snippet minh họa**, không có trong demo mục 6 trừ khi thêm. Khi public API của service không còn lộ domain types, `:domain` có thể trở thành `implementation` nếu các public signatures khác cũng không lộ nó.
+This is an **illustrative method snippet**, not present in the section 6 demo unless added. Once the service's public API no longer exposes domain types, `:domain` can become `implementation` if no other public signatures expose it either.
 
-### 8.2. Ma trận chọn configuration
+### 8.2. Configuration selection matrix
 
-| Loại dependency | Configuration hợp lý |
+| Dependency Kind | Appropriate Configuration |
 | --- | --- |
-| Public method return/parameter type từ library khác | `api` |
+| Public method return/parameter type from another library | `api` |
 | Public superclass/interface type | `api` |
-| Library chỉ dùng trong method body | `implementation` |
-| JDBC driver chỉ tải khi chạy | `runtimeOnly` nếu code compile không trực tiếp cần type |
-| Annotation/type cần consumer compile nhưng không cần runtime | `compileOnlyApi` khi thật sự phù hợp |
-| Dependency chỉ cần compile module, không cần runtime | `compileOnly` |
-| JUnit/Mockito chỉ dùng trong test | `testImplementation` |
-| Library chỉ dùng khi chạy tests | `testRuntimeOnly` |
+| Library used only inside method bodies | `implementation` |
+| JDBC driver loaded only at runtime | `runtimeOnly` if compiling code does not directly need its types |
+| Annotation/type needed for consumer compilation but not at runtime | `compileOnlyApi` when truly appropriate |
+| Dependency needed only to compile this module, not at runtime | `compileOnly` |
+| JUnit/Mockito used only in tests | `testImplementation` |
+| Library needed only when running tests | `testRuntimeOnly` |
 
-**Ưu tiên `implementation` nếu không cần expose.** Dùng `api` cho mọi thứ khiến classpath downstream lớn, tăng coupling và hạn chế compile avoidance. Ngược lại, cố ép mọi dependency vào `implementation` có thể làm public API không biên dịch được ở consumers.
+**Prefer `implementation` if exposure is unnecessary.** Using `api` for everything bloats downstream classpaths, increases coupling, and limits compile avoidance. Conversely, forcing every dependency into `implementation` can prevent consumers from compiling against your public API.
 
-### 8.3. implementation không biến mất ở runtime
+### 8.3. implementation does not disappear at runtime
 
-Dependency `implementation` không được export như compile API nhưng vẫn có thể nằm trong **runtime variant** của library. Vì vậy, “internal” không có nghĩa “runtime app sẽ không cần nó”. Java Library plugin mô hình hóa compile và runtime metadata khác nhau.
+An `implementation` dependency is not exported as compile API, but it can still reside in the library's **runtime variant**. Therefore, “internal” does not mean “the runtime app won't need it”. The Java Library plugin models compile and runtime metadata separately.
 
-### 8.4. api không phải fat JAR
+### 8.4. api is not a fat JAR
 
-`api(project(":domain"))` không merge lớp domain vào file JAR của service. Nó là dependency metadata/variant contract. Khi dùng Application plugin hoặc publishing, Gradle dựng runtime graph và phân phối artifacts theo model. Muốn fat/uber JAR cần packaging strategy riêng.
+`api(project(":domain"))` does not merge domain classes into the service JAR file. It is dependency metadata / a variant contract. When using the Application plugin or publishing, Gradle builds the runtime graph and distributes artifacts according to the model. If you want a fat/uber JAR, you need a separate packaging strategy.
 
-## 9. apiElements và runtimeElements: cơ chế Gradle làm việc
+## 9. apiElements and runtimeElements: How Gradle Works
 
-Một project dependency không chỉ trỏ vào `../service/build/libs/service.jar`. Gradle sử dụng **variant-aware resolution** để chọn artifacts phù hợp consumer.
+A project dependency does not simply point to `../service/build/libs/service.jar`. Gradle uses **variant-aware resolution** to pick artifacts suitable for the consumer.
 
-| Outgoing variant | Consumer dùng cho | Tập dependency |
+| Outgoing Variant | Used by Consumer For | Dependency Set |
 | --- | --- | --- |
-| `apiElements` | Compile against library API | `api` và những type compile-only API phù hợp |
-| `runtimeElements` | Chạy library | `api`, `implementation`, `runtimeOnly` theo Gradle model |
+| `apiElements` | Compiling against the library API | `api` and applicable compile-only API types |
+| `runtimeElements` | Running the library | `api`, `implementation`, `runtimeOnly` per the Gradle model |
 
-Với Java Library plugin, Gradle có thể cung cấp class directories hoặc JAR phù hợp compile/runtime consumer. Không nên giả định `:app:compileJava` luôn chạy `:domain:jar`. Đây là lý do hardcode sibling output path vừa giòn vừa không tận dụng được variant metadata.
+With the Java Library plugin, Gradle can supply class directories or JARs appropriate for compile/runtime consumers. You should not assume `:app:compileJava` always runs `:domain:jar`. This is why hardcoding sibling output paths is both brittle and fails to leverage variant metadata.
 
 **Anti-pattern:**
 
@@ -560,7 +560,7 @@ tasks.named("compileJava") {
 }
 ~~~
 
-Task dependency này chỉ nói “các tasks cần chạy”, không tự **thêm type vào compiler classpath**. Hãy dùng:
+This task dependency only states “these tasks must run”; it does not automatically **add types to the compiler classpath**. Use:
 
 ~~~kotlin
 dependencies {
@@ -568,15 +568,15 @@ dependencies {
 }
 ~~~
 
-và để Gradle quyết định artifacts/tasks tương ứng.
+and let Gradle decide the corresponding artifacts/tasks.
 
-### 9.1. Nếu module công bố output không phải JAR
+### 9.1. If a module publishes non-JAR outputs
 
-Một project có thể tạo schema ZIP, generated API descriptor hoặc codegen bundle. Trong trường hợp consumer cần artifact đó, mô hình hóa qua **outgoing configuration/variant** hoặc task output provider có provenance. Đừng đọc thẳng `../producer/build/generated/schema.json` rồi dùng `mustRunAfter`; đường dẫn cứng không bảo đảm correct tasks/classpath metadata.
+A project might produce a schema ZIP, generated API descriptor, or codegen bundle. When a consumer needs that artifact, model it via an **outgoing configuration/variant** or a task output provider with provenance. Do not read `../producer/build/generated/schema.json` directly and use `mustRunAfter`; hardcoded paths do not guarantee correct tasks or classpath metadata.
 
-## 10. Hướng phụ thuộc trong kiến trúc nhiều tầng
+## 10. Dependency Direction in a Layered Architecture
 
-Một cách minh họa:
+One way to illustrate it:
 
 ~~~text
 entrypoints / adapters  ---> application services ---> domain
@@ -585,9 +585,9 @@ entrypoints / adapters  ---> application services ---> domain
                    ---> infrastructure implementing ports
 ~~~
 
-Sơ đồ chỉ mô tả **quy tắc kiến trúc**, không phải một code snippet Gradle để paste. Một số ứng dụng dùng hexagonal/clean architecture cho phép infrastructure adapter phụ thuộc **port do application/domain sở hữu**. Application composer ở tầng ngoài chọn adapter implementation.
+This diagram only depicts an **architectural rule**, not a Gradle code snippet to paste. Some applications using hexagonal/clean architecture allow infrastructure adapters to depend on **ports owned by the application/domain**. The application composer in the outer layer selects the adapter implementation.
 
-Ví dụ domain có port:
+Example where the domain has a port:
 
 ~~~java
 package demo.domain;
@@ -597,59 +597,59 @@ public interface GreetingStore {
 }
 ~~~
 
-Đây là **snippet mở rộng**, không thuộc mã demo runnable. Module `:jdbc-adapter` có thể triển khai `GreetingStore` và phụ thuộc `:domain`. Domain không được import `JdbcGreetingStore` hoặc JDBC driver để khởi tạo concrete adapter.
+This is an **extension snippet**, not part of the runnable demo code. A `:jdbc-adapter` module can implement `GreetingStore` and depend on `:domain`. The domain must not import `JdbcGreetingStore` or a JDBC driver to instantiate a concrete adapter.
 
-Nếu app phải wire hai implementation, composition root ở `:app` chịu trách nhiệm lựa chọn runtime implementation. Không để domain viết:
+If the app has to wire two implementations, the composition root in `:app` is responsible for choosing the runtime implementation. Do not let the domain write:
 
 ~~~java
-// ANTI-PATTERN: domain khong nen buoc vao JDBC adapter.
+// ANTI-PATTERN: domain should not bind to a JDBC adapter.
 import demo.jdbc.JdbcGreetingStore;
 ~~~
 
-Điều đó đảo hướng coupling. Tuy nhiên, không nhất thiết phải tách `:ports` khỏi `:domain` nếu chỉ có một contract nhỏ; số module nên theo ownership và nhu cầu thực tế.
+That reverses the direction of coupling. However, you do not necessarily have to split `:ports` out of `:domain` if there is only one small contract; module count should follow ownership and actual need.
 
-## 11. Theo feature, theo layer hay mô hình lai?
+## 11. By Feature, by Layer, or Hybrid?
 
-| Chiến lược | Ví dụ | Phù hợp khi |
+| Strategy | Example | Suitable When |
 | --- | --- | --- |
-| Theo feature | `:orders`, `:inventory`, `:payments` | Bounded contexts/team ownership rõ |
-| Theo layer | `:domain`, `:service`, `:persistence`, `:web` | Muốn kiểm soát dependency rules giữa layers |
-| Lai | `:orders-domain`, `:orders-jdbc`, `:orders-api` | Feature lớn có interfaces và adapters khác nhau |
-| Theo deployable | `:cli`, `:server`, `:worker` | Nhiều executables dùng chung library |
-| Theo thư viện reusable | `:money`, `:time-api` | Contracts nhỏ ổn định dùng nhiều nơi |
+| By feature | `:orders`, `:inventory`, `:payments` | Bounded contexts / team ownership are clear |
+| By layer | `:domain`, `:service`, `:persistence`, `:web` | Want to enforce dependency rules between layers |
+| Hybrid | `:orders-domain`, `:orders-jdbc`, `:orders-api` | Large features with distinct interfaces and adapters |
+| By deployable | `:cli`, `:server`, `:worker` | Multiple executables sharing libraries |
+| By reusable library | `:money`, `:time-api` | Small, stable contracts used in many places |
 
-Không có công thức tuyệt đối. Đừng tạo `:all-services` và `:all-repositories` theo technology mà để mọi feature phải đi qua đó nếu mục tiêu là ownership theo bounded context.
+There is no absolute formula. Do not create technology-sliced `:all-services` and `:all-repositories` that every feature must funnel through if your goal is bounded-context ownership.
 
-### 11.1. Đừng tạo một module shared khổng lồ
+### 11.1. Do not create a giant shared module
 
-Module `:common` thường thành nơi đổ mọi utility lẫn business model, rồi mọi module lại cần `:common`. Về lâu dài thay đổi một class ở đó có thể khuấy động toàn build. Nên chia thành các **contracts thực sự có nghĩa** hoặc chuyển logic về owner đúng thay vì nuôi một module chung không biên giới.
+A `:common` module often becomes a dumping ground for every utility and business model, until every module depends on `:common`. Over time, changing one class there can trigger churn across the entire build. Break it into **genuinely meaningful contracts** or move logic back to its proper owner instead of feeding a boundless shared module.
 
-### 11.2. Không nên tách chỉ để “tránh import” nội bộ
+### 11.2. Do not split solely to “prevent internal imports”
 
-Tách một class vào project riêng có thể làm developer phải định nghĩa public API không cần thiết. Nếu hai classes thực sự cùng trách nhiệm và luôn thay đổi cùng nhau, giữ cùng module và dùng package-private visibility có thể tốt hơn.
+Extracting a class into its own project can force developers to define unnecessary public APIs. If two classes truly share the same responsibility and always change together, keeping them in the same module with package-private visibility can be better.
 
-## 12. Cross-feature dependency phải có contract
+## 12. Cross-Feature Dependencies Must Have a Contract
 
-Ví dụ ứng dụng có `:orders` và `:inventory`. Khi Order use case cần biết tồn kho, không nên kéo nguyên DB repository private của inventory vào order module.
+Suppose an application has `:orders` and `:inventory`. When an Order use case needs to check stock, it should not pull inventory's private DB repository directly into the order module.
 
-Những lựa chọn:
+Options:
 
-- Dùng API/port nhỏ với phương thức như `isAvailable(productId)`, ownership rõ.
-- Nếu cùng một process, interface module ổn định hoặc provider injection phù hợp.
-- Nếu khác deployables, dùng HTTP/gRPC/events theo policy và consumer contract tests.
-- Nếu chia sẻ một value object thực sự mang meaning chung, có thể có module contract nhỏ.
+- Use a small API/port with methods like `isAvailable(productId)` and clear ownership.
+- If in the same process, use a stable interface module or suitable provider injection.
+- If separate deployables, use HTTP/gRPC/events according to policy and consumer contract tests.
+- If sharing a value object that genuinely carries shared meaning, a small contract module may make sense.
 
-**Không đồng nhất deployment dependency với Java project dependency.** Một HTTP client của remote service không cần import executable server class hoặc kéo toàn bộ server runtime library vào consumer.
+**Do not equate a deployment dependency with a Java project dependency.** An HTTP client of a remote service does not need to import the executable server class or pull the entire server runtime library into the consumer.
 
 ### 12.1. Data ownership
 
-Hai modules không import nhau nhưng cùng sửa một database table vẫn có coupling. Một boundary tốt xác định entity/data owner, migration policy, và cách các consumers tương tác qua contracts. Nếu chưa thể kiểm soát shared database, split Gradle project chỉ là tổ chức source, không phải cô lập nghiệp vụ hoàn toàn.
+Two modules that do not import each other yet modify the same database table are still coupled. A good boundary defines the entity/data owner, migration policy, and how consumers interact through contracts. If you cannot yet control a shared database, splitting Gradle projects only organizes source files—it does not achieve full business isolation.
 
-## 13. Hiệu năng build: lợi ích có điều kiện
+## 13. Build Performance: Conditional Benefits
 
-Gradle hỗ trợ compile avoidance, incremental compilation, task output caching và parallel work. Modularization **có thể** giúp giới hạn phần việc cần làm khi thay một module.
+Gradle supports compile avoidance, incremental compilation, task output caching, and parallel work. Modularization **can** help limit the work required when a module changes.
 
-Ví dụ:
+For example:
 
 ~~~text
              +--> :feature-a
@@ -657,24 +657,24 @@ Ví dụ:
              +--> :feature-b
 ~~~
 
-Nếu feature-a và feature-b độc lập, Gradle có cơ hội build song song những tasks không phụ thuộc nhau. Nếu chỉ sửa implementation nội bộ và API/ABI không đổi, downstream Java compilation có thể được tránh.
+If `feature-a` and `feature-b` are independent, Gradle has an opportunity to build independent tasks in parallel. If only an internal implementation changes and the API/ABI does not, downstream Java compilation may be avoided.
 
-Nhưng module mới cũng thêm:
+However, new modules also add:
 
 - Project/plugin configuration overhead.
 - Classpath variant/dependency resolution.
 - Task graph nodes.
-- Metadata và API compatibility coordination.
-- File snapshotting costs, nhất là build rất lớn.
-- Khả năng anti-pattern `subprojects { ... }` cấu hình eager.
+- Metadata and API compatibility coordination.
+- File snapshotting costs, especially in very large builds.
+- Risk of eager `subprojects { ... }` configuration anti-patterns.
 
-**Không kết luận “tách module sẽ tăng tốc gấp N lần” khi chưa đo.** So cùng Gradle Wrapper/JDK, cùng task, clean/warm cache, CPU/memory và CI runner.
+**Do not conclude “splitting modules will speed up builds by N×” without measuring.** Compare with the same Gradle Wrapper/JDK, same tasks, clean/warm caches, CPU/memory, and CI runner.
 
-### 13.1. API vs implementation tác động compile avoidance
+### 13.1. How api vs implementation affects compile avoidance
 
-Một thay đổi nội bộ `implementation` thường không cần làm downstream compile lại nếu public ABI không đổi và Gradle nhận biết phù hợp. Nhưng public API change có thể làm recompilation lan sang modules consumer. Bởi vậy định nghĩa API đúng vừa làm kiến trúc rõ vừa có thể cải thiện build performance.
+An internal `implementation` change usually does not require downstream recompilation if the public ABI is unchanged and Gradle detects it appropriately. By contrast, a public API change can propagate recompilation to consumer modules. Thus, defining APIs properly both clarifies architecture and can improve build performance.
 
-### 13.2. Lệnh đo/quan sát
+### 13.2. Measurement/inspection commands
 
 ~~~bash
 ./gradlew :app:build --dry-run
@@ -682,40 +682,40 @@ Một thay đổi nội bộ `implementation` thường không cần làm downst
 ./gradlew :service:compileJava --info --console=plain
 ~~~
 
-`--dry-run` cho graph, **không đo thời gian compile thật**. `--parallel` cho phép tasks độc lập chạy song song khi Gradle/resource policy hỗ trợ, không chữa race do tasks cùng ghi output directory.
+`--dry-run` shows the graph; **it does not measure actual compile time**. `--parallel` allows independent tasks to run concurrently when Gradle/resource policies allow, and it does not fix race conditions caused by tasks writing to the same output directory.
 
-### 13.3. Configuration Cache và Build Cache là hai thứ khác
+### 13.3. Configuration Cache and Build Cache are two different things
 
-- **Configuration Cache:** tái sử dụng cấu hình task graph khi đủ điều kiện.
-- **Build Cache:** tái sử dụng outputs của work đã cacheable/đủ input fingerprints.
-- **Dependency cache:** giữ artifacts/metadata đã resolve.
+- **Configuration Cache:** reuses the configured task graph when eligible.
+- **Build Cache:** reuses outputs of cacheable work with matching input fingerprints.
+- **Dependency cache:** stores resolved artifacts/metadata.
 
-Thêm nhiều modules không tự làm cả ba cache hoạt động. Cần plugin APIs tương thích, task inputs/outputs đầy đủ và không phụ thuộc hidden state.
+Adding more modules does not automatically make all three caches work. You need compatible plugin APIs, complete task inputs/outputs, and no reliance on hidden state.
 
-## 14. Convention plugins: dùng để chia sẻ build logic, không làm feature module
+## 14. Convention Plugins: Used to Share Build Logic, Not as Feature Modules
 
-Trong demo, Java toolchain và encoding lặp ở ba build scripts để các files dễ hiểu độc lập. Với 30 modules, các đoạn lặp như vậy nên chuyển vào **convention plugin** có tên rõ như `company.java-library-conventions` hoặc `company.java-application-conventions`.
+In the demo, Java toolchain and encoding are repeated across three build scripts so each file is easy to read independently. With 30 modules, such repetition should move into a **convention plugin** with a clear name like `company.java-library-conventions` or `company.java-application-conventions`.
 
-Một hướng là included build `build-logic`, chứa các plugins rồi được đăng ký theo cấu trúc `pluginManagement.includeBuild(...)` phù hợp. `buildSrc` cũng có thể chứa shared build logic, nhưng Gradle best practices hiện đại thường ưu tiên convention plugins có tổ chức, tránh root script quá lớn.
+One approach is an included build `build-logic` containing plugins registered via an appropriate `pluginManagement.includeBuild(...)` structure. `buildSrc` can also hold shared build logic, though modern Gradle best practices generally favor well-organized convention plugins and avoiding bloated root scripts.
 
-**Đừng áp dụng Application plugin vào mọi module:**
+**Do not apply the Application plugin to every module:**
 
 ~~~kotlin
-// ANTI-PATTERN cho build co library + executable.
+// ANTI-PATTERN for a build with libraries + executables.
 subprojects {
     apply(plugin = "application")
 }
 ~~~
 
-Library `:domain` không có entry point và không cần `run`/distribution. Với module riêng, plugin selection là một phần của boundary.
+Library `:domain` has no entry point and does not need `run` or a distribution. With dedicated modules, plugin selection is part of the boundary.
 
-### 14.1. Version catalog không tạo dependency boundary
+### 14.1. Version catalogs do not create dependency boundaries
 
-`gradle/libs.versions.toml` quản lý aliases/versions cho external dependencies và plugins. Nó **không** tự biến common code thành library, không ngăn cycle, không quyết định public API. Dùng version catalog cho dependency version policy; dùng `project(":...")` và library scopes cho internal graph.
+`gradle/libs.versions.toml` manages aliases/versions for external dependencies and plugins. It does **not** turn common code into a library, prevent cycles, or define public APIs. Use a version catalog for dependency version policy; use `project(":...")` and library scopes for the internal graph.
 
-## 15. Cách xem Gradle graph và phát hiện rò rỉ dependency
+## 15. How to Inspect the Gradle Graph and Detect Dependency Leaks
 
-Chạy từ root demo:
+Run from the demo root:
 
 ~~~bash
 ./gradlew projects
@@ -726,18 +726,18 @@ Chạy từ root demo:
 ./gradlew :service:outgoingVariants
 ~~~
 
-Tác dụng:
+Purpose:
 
-- `projects` xác nhận `:domain`/`:service`/`:app` đã được `include`.
-- `:app:tasks` thấy task `run` do Application plugin cung cấp.
-- `:app:dependencies --configuration compileClasspath` kiểm tra compile graph app.
-- `:app:dependencies --configuration runtimeClasspath` kiểm tra runtime graph app, có thể nhiều dependencies hơn.
-- `:service:dependencies` cho biết service cần domain.
-- `:service:outgoingVariants` hiển thị producer attributes/artifacts theo plugin/Gradle version.
+- `projects` confirms `:domain`, `:service`, and `:app` are included.
+- `:app:tasks` shows the `run` task provided by the Application plugin.
+- `:app:dependencies --configuration compileClasspath` inspects the app's compile graph.
+- `:app:dependencies --configuration runtimeClasspath` inspects the app's runtime graph, which may contain more dependencies.
+- `:service:dependencies` shows that service requires domain.
+- `:service:outgoingVariants` displays producer attributes/artifacts according to the plugin/Gradle version.
 
-Đừng viết một “expected console log” cố định: thứ tự và chi tiết chọn variant khác nhau theo Gradle, tình trạng cache và project settings.
+Do not expect a fixed “expected console log”: variant selection order and details vary by Gradle version, cache state, and project settings.
 
-`dependencyInsight` hỗ trợ tìm lý do chọn dependency:
+`dependencyInsight` helps find why a dependency was selected:
 
 ~~~bash
 ./gradlew :app:dependencyInsight \
@@ -745,24 +745,24 @@ Tác dụng:
     --dependency domain
 ~~~
 
-Trong ví dụ, filter theo `domain` có thể hiển thị project dependency tương ứng. Nếu project khác dùng module tên khác hoặc không có match, kết quả sẽ khác. Khi cần kiểm tra một external library, dùng group/name filter phù hợp.
+In the example, filtering by `domain` displays the corresponding project dependency. If another project uses different module names or has no match, the result will differ. To inspect an external library, use an appropriate group/name filter.
 
-### 15.1. Rò rỉ API biểu hiện thế nào?
+### 15.1. How do API leaks manifest?
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| App không thấy type trong service public method | Service dùng `implementation` thay vì `api` | Expose đúng API dependency hoặc đổi contract |
-| Domain compile thấy JDBC/web classes | Tầng domain đang depend adapter | Xem lại ownership/interfaces |
-| Client compileClasspath có quá nhiều thư viện nội bộ | Lạm dụng `api` | Chuyển phần chỉ dùng trong body sang `implementation` |
-| App runtime thiếu một JAR | Dùng `compileOnly` sai hoặc dependency metadata sai | Kiểm tra `runtimeClasspath` và scopes |
-| Graph có `:domain` phụ thuộc `:app` | Dependency direction bị đảo | Tách port hoặc chuyển logic |
-| Build fail với Project path not found | Thiếu include/sai path | Xem `settings.gradle.kts` và `projects` |
-| Script cố đọc sibling build output | Hardcoded artifact path | Project dependency hoặc outgoing artifact variant |
-| Đổi một module làm mọi modules compile lại | ABI thay đổi/graph quá rộng | Tối giản API, đo task inputs |
+| App cannot see a type in a service public method | Service used `implementation` instead of `api` | Expose the proper API dependency or change the contract |
+| Domain compilation sees JDBC/web classes | Domain layer depends on an adapter | Review ownership/interfaces |
+| Client compileClasspath has too many internal libraries | Overuse of `api` | Move body-only dependencies to `implementation` |
+| App runtime is missing a JAR | Misuse of `compileOnly` or broken dependency metadata | Check `runtimeClasspath` and scopes |
+| Graph shows `:domain` depending on `:app` | Inverted dependency direction | Extract a port or relocate logic |
+| Build fails with Project path not found | Missing include or wrong path | Check `settings.gradle.kts` and `projects` |
+| Script tries to read sibling build output | Hardcoded artifact path | Use a project dependency or outgoing artifact variant |
+| Changing one module recompiles all modules | ABI changed / graph too wide | Minimize API, measure task inputs |
 
-### 15.2. Vì sao thêm dependsOn không sửa classpath?
+### 15.2. Why adding dependsOn does not fix the classpath
 
-Sai hướng:
+Wrong direction:
 
 ~~~kotlin
 tasks.named("compileJava") {
@@ -770,25 +770,25 @@ tasks.named("compileJava") {
 }
 ~~~
 
-Câu này chỉ yêu cầu task khác chạy trước. Nó **không cấp API elements, runtime elements hoặc dependency transitivity** cho consumer. Đúng hơn là `api(project(":domain"))` hoặc `implementation(project(":domain"))` ở dependency block phù hợp.
+This statement only asks another task to run first. It **does not grant API elements, runtime elements, or dependency transitivity** to the consumer. Properly use `api(project(":domain"))` or `implementation(project(":domain"))` in the appropriate dependency block.
 
-## 16. Testing strategy khi đã tách module
+## 16. Testing Strategy After Splitting Modules
 
-Module boundary cần được kiểm tra bằng tests ở đúng mức:
+Module boundaries need to be tested at the right level:
 
-| Module | Tests nên có |
+| Module | Tests You Should Have |
 | --- | --- |
-| :domain | Pure unit tests cho invariants, value objects |
+| :domain | Pure unit tests for invariants and value objects |
 | :service | Use-case unit tests, fake ports, API contract tests |
 | :app | CLI/main wiring, smoke tests, integration |
-| :jdbc-adapter | DB integration tests với schema/transactions isolation |
-| Cross-module | Consumer-driven contract và end-to-end tests khi cần |
+| :jdbc-adapter | DB integration tests with schema/transaction isolation |
+| Cross-module | Consumer-driven contract and end-to-end tests when needed |
 
-**Bài demo ban đầu không chứa test source**. Nếu gọi `./gradlew :service:test`, Gradle có thể báo `NO-SOURCE`. Đừng xem `NO-SOURCE` là bằng chứng đã test service.
+**The initial demo contains no test sources.** If you invoke `./gradlew :service:test`, Gradle may report `NO-SOURCE`. Do not treat `NO-SOURCE` as proof that the service has been tested.
 
-### 16.1. Bổ sung test thực sự vào :service
+### 16.1. Adding real tests to :service
 
-Thêm đoạn này vào `service/build.gradle.kts`, **giữ dependency `api(project(":domain"))` có sẵn**:
+Add this block to `service/build.gradle.kts`, **keeping the existing `api(project(":domain"))` dependency**:
 
 ~~~kotlin
 repositories {
@@ -805,9 +805,9 @@ tasks.test {
 }
 ~~~
 
-Đây là snippet bổ sung, cần Maven Central hoặc mirror hợp lệ và Gradle Wrapper tương thích. Version JUnit được pin cho ví dụ, không phải khẳng định latest.
+This is an additional snippet requiring Maven Central or a valid mirror and a compatible Gradle Wrapper. The JUnit version is pinned for the example, not a claim of being the latest.
 
-Thêm file `service/src/test/java/demo/service/GreetingServiceTest.java`:
+Add `service/src/test/java/demo/service/GreetingServiceTest.java`:
 
 ~~~java
 package demo.service;
@@ -824,22 +824,22 @@ class GreetingServiceTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :service:test
 ./gradlew :service:test --tests "demo.service.GreetingServiceTest"
 ~~~
 
-Test không cần khởi động CLI application. `testImplementation` được dùng cho JUnit của module service, không phải public API dependency của service. Đừng đưa JUnit vào `api`.
+The test does not need to launch the CLI application. `testImplementation` is used for the service module's JUnit setup, not as a public API dependency of the service. Do not put JUnit in `api`.
 
-### 16.2. Contract test khác implementation test
+### 16.2. Contract tests vs. implementation tests
 
-Một test xác nhận `service.greet("Ada").text()` trả đúng chuỗi là behavior contract. Dù service implementation đổi mà method signature không đổi, integration consumer vẫn có thể bị ảnh hưởng. Compile avoidance không thay thế contract/end-to-end verification.
+A test verifying that `service.greet("Ada").text()` returns the expected string is a behavior contract check. Even if the service implementation changes without altering the method signature, integrating consumers can still be affected. Compile avoidance does not replace contract/end-to-end verification.
 
-## 17. Tách dần monolith: lộ trình ít rủi ro
+## 17. Incrementally Splitting a Monolith: Low-Risk Roadmap
 
-Giả sử code hiện tại:
+Suppose the current code looks like:
 
 ~~~text
 src/main/java/com/acme/
@@ -851,42 +851,42 @@ src/main/java/com/acme/
 └── util/...
 ~~~
 
-Không nên di chuyển hàng trăm files cùng lúc với thay đổi business behavior. Hãy tách từng bước.
+Do not move hundreds of files at the same time as changing business behavior. Split step by step.
 
-### Bước 1 — Ghi baseline
+### Step 1 — Record a baseline
 
-- Clean build/tests hiện tại có PASS không?
-- Có smoke test cho entry point không?
-- Dependency graph hiện tại gồm những external libraries nào?
-- Gradle Wrapper/JDK/toolchain versions nào đang dùng?
-- Có generated sources/resources hoặc plugins đặc biệt không?
-- Build time và task cache behavior baseline thế nào?
+- Do the current clean build and tests pass?
+- Is there a smoke test for the entry point?
+- Which external libraries are in the current dependency graph?
+- Which Gradle Wrapper/JDK/toolchain versions are in use?
+- Are there generated sources/resources or special plugins?
+- What are the baseline build times and task cache behavior?
 
-### Bước 2 — Lập bảng responsibility và imports
+### Step 2 — Map responsibilities and imports
 
-| Nhóm | Responsibility | Dependencies | Module hướng đến |
+| Group | Responsibility | Dependencies | Target Module |
 | --- | --- | --- | --- |
 | Greeting | Domain value | JDK | :domain |
 | GreetingService | Use case | Greeting | :service |
 | Main | CLI bootstrap | Service API | :app |
-| JdbcRepository | Persistence | JDBC/DB | :jdbc-adapter nếu đủ lý do |
-| RestController | HTTP adapter | Web framework, service | :web hoặc :app |
+| JdbcRepository | Persistence | JDBC/DB | :jdbc-adapter if justified |
+| RestController | HTTP adapter | Web framework, service | :web or :app |
 
-Hãy xác định **cạnh cần có**, không chỉ tên thư mục.
+Identify the **needed edges**, not just folder names.
 
-### Bước 3 — Tách leaf/stable module trước
+### Step 3 — Extract leaf/stable modules first
 
-Di chuyển domain value objects/rules ít dependency sang `:domain`. Không đổi business behavior nếu mục tiêu là modularization. Chạy domain compile/tests.
+Move low-dependency domain value objects/rules into `:domain`. Do not change business behavior when the goal is modularization. Run domain compilation/tests.
 
-### Bước 4 — Tách service
+### Step 4 — Extract the service
 
-Đưa use cases sang `:service`, xác định public contract với domain. Chọn `api`/`implementation` dựa trên method signatures thực sự, không đoán.
+Move use cases to `:service` and define the public contract with the domain. Choose `api`/`implementation` based on actual method signatures, not guesswork.
 
-### Bước 5 — Đưa entry point về app
+### Step 5 — Move the entry point to app
 
-App dùng Application plugin và project dependency tới service. Không để domain import ngược Main, HTTP controller hoặc database implementation.
+App uses the Application plugin and a project dependency on service. Do not let domain import back from Main, HTTP controllers, or database implementations.
 
-### Bước 6 — Verification theo module và tổng thể
+### Step 6 — Per-module and whole-build verification
 
 ~~~bash
 ./gradlew :domain:build
@@ -895,189 +895,189 @@ App dùng Application plugin và project dependency tới service. Không để 
 ./gradlew build
 ~~~
 
-Ở root multi-project, `build` là task selector thường chạy các build tasks tương ứng trong hierarchy, nhưng nếu cần phạm vi cụ thể hãy gọi fully qualified task path.
+At the multi-project root, `build` is a task selector that normally runs the corresponding build tasks across the hierarchy, though when you need a specific scope you should invoke the fully qualified task path.
 
-### Bước 7 — Xóa hidden coupling và đo lại
+### Step 7 — Remove hidden coupling and re-measure
 
-- Tìm sibling `build/` paths hoặc duplicate resource names.
-- Chặn import ngược adapter vào core.
-- Tách shared DB ownership và API contracts.
-- So compileClasspath/runtimeClasspath trước/sau.
-- Giữ artifact API/versions nhất quán với consumers.
-- Đo thời gian clean/warm build, test duration và CI task graph.
-- Thêm architecture tests/rules nếu tổ chức có công cụ phù hợp.
+- Find sibling `build/` paths or duplicate resource names.
+- Block reverse imports from adapters into core.
+- Separate shared DB ownership and API contracts.
+- Compare `compileClasspath`/`runtimeClasspath` before and after.
+- Keep artifact APIs/versions consistent for consumers.
+- Measure clean/warm build times, test duration, and the CI task graph.
+- Add architecture tests/rules if your organization has suitable tooling.
 
-## 18. Khi nào chọn composite build hoặc published artifact?
+## 18. When to Choose a Composite Build or Published Artifact
 
-| Trường hợp | Mô hình phù hợp |
+| Case | Appropriate Model |
 | --- | --- |
-| Modules nằm trong cùng repository và release train | Multi-project với `include(":x")` |
-| Shared Gradle build conventions | `build-logic` included build hoặc `buildSrc` |
-| Hai builds có settings/lifecycle riêng nhưng cần cùng phát triển | Composite build `includeBuild("...")` |
-| Library dùng từ nhiều repositories/teams | Publish binary với Gradle Module Metadata/POM |
-| Deployable services không có Java classpath chung | Network/API contracts thay vì kéo executable project vào classpath |
-| Chỉ cần thêm integration tests trong một module | Custom source set/JVM test suite thay vì project mới |
+| Modules live in the same repository and release train | Multi-project with `include(":x")` |
+| Shared Gradle build conventions | `build-logic` included build or `buildSrc` |
+| Two builds have separate settings/lifecycles but need co-development | Composite build `includeBuild("...")` |
+| Library used across multiple repositories/teams | Publish binary with Gradle Module Metadata/POM |
+| Deployable services with no shared Java classpath | Network/API contracts instead of pulling an executable project onto the classpath |
+| Only need to add integration tests within one module | Custom source set / JVM test suite instead of a new project |
 
-`include(":domain")` khác `includeBuild("domain")`: một cái tạo subproject của build hiện tại, một cái kết hợp một Gradle build riêng. Không dùng composite build chỉ để né refactor dependency cycle trong cùng codebase.
+`include(":domain")` differs from `includeBuild("domain")`: one creates a subproject of the current build, while the other combines a separate Gradle build. Do not use a composite build merely to dodge refactoring a dependency cycle in the same codebase.
 
-### 18.1. Independent release cần nhiều hơn tách project
+### 18.1. Independent releases require more than splitting projects
 
-Nếu các modules sẽ được publish độc lập, cần semantic versioning, compatibility tests, deprecation policy, dependency constraints/locking, artifact signing/verification và CI release orchestration. Một project dependency trong monorepo không tự bảo đảm binary sẽ tương thích khi published separately.
+If modules will be published independently, you need semantic versioning, compatibility tests, a deprecation policy, dependency constraints/locking, artifact signing/verification, and CI release orchestration. A project dependency in a monorepo does not by itself guarantee binary compatibility when published separately.
 
-## 19. Anti-patterns khi modularize
+## 19. Anti-Patterns When Modularizing
 
-**Anti-pattern A — Một module cho mỗi Java package.** Package count không chứng minh cohesion. Quá nhiều subprojects làm tăng coordination cost.
+**Anti-pattern A — One module per Java package.** Package count does not prove cohesion. Too many subprojects increase coordination cost.
 
-**Anti-pattern B — Root áp dụng mọi plugin.** `application` chỉ ở executable module, `java-library` ở libraries.
+**Anti-pattern B — Root applies every plugin.** `application` belongs only on executable modules, `java-library` on libraries.
 
-**Anti-pattern C — Dùng `api` cho tất cả dependencies.** Downstream compile classpath bị mở rộng và ràng buộc chặt với implementation details.
+**Anti-pattern C — Using `api` for all dependencies.** Downstream compile classpaths bloat and become tightly bound to implementation details.
 
-**Anti-pattern D — Cố dùng implementation khi public signature lộ type.** Consumer không compile được; thiết kế lại API hoặc dùng api đúng.
+**Anti-pattern D — Forcing `implementation` when public signatures expose types.** Consumers fail to compile; redesign the API or use `api` properly.
 
-**Anti-pattern E — Thêm `dependsOn` thay project dependency.** Task order không mang variant/classpath metadata.
+**Anti-pattern E — Adding `dependsOn` instead of a project dependency.** Task ordering carries no variant/classpath metadata.
 
-**Anti-pattern F — Dựng `:common` chứa mọi helper/DTO/repository.** Ownership và coupling không kiểm soát.
+**Anti-pattern F — Building a `:common` holding every helper/DTO/repository.** Ownership and coupling go unchecked.
 
-**Anti-pattern G — Domain import database adapter.** Đảo chiều dependency, khó test và reuse.
+**Anti-pattern G — Domain importing a database adapter.** Reverses dependency direction, making testing and reuse difficult.
 
-**Anti-pattern H — Dùng cùng database schema như không có boundary.** Hidden data coupling vẫn tồn tại.
+**Anti-pattern H — Sharing the same database schema as if there were no boundary.** Hidden data coupling remains.
 
-**Anti-pattern I — Split modules để “tự có microservices”.** Operational boundary cần networking/version/deployment contracts riêng.
+**Anti-pattern I — Splitting modules to “automatically get microservices”.** Operational boundaries require separate networking/versioning/deployment contracts.
 
-**Anti-pattern J — Tách mọi thứ trong một commit và đổi business logic cùng lúc.** Khó kiểm tra regression; tách từng boundary có tests.
+**Anti-pattern J — Splitting everything in one commit while changing business logic simultaneously.** Hard to check for regressions; extract one boundary at a time with tests.
 
-**Anti-pattern K — Hardcode sibling artifact output.** Build layout thay đổi sẽ làm consumer fail; dùng project dependency/variant.
+**Anti-pattern K — Hardcoding sibling artifact outputs.** Build layout changes will break consumers; use project dependencies/variants.
 
-**Anti-pattern L — Đọc build success là đủ.** Chưa chắc có tests; `NO-SOURCE`/`UP-TO-DATE` phải được hiểu đúng.
+**Anti-pattern L — Treating build success alone as enough.** Tests may not even exist; `NO-SOURCE`/`UP-TO-DATE` must be understood properly.
 
-## 20. Bài tập tự kiểm tra có đáp án
+## 20. Self-Check Exercises with Answers
 
-**Câu 1.** Dự án CLI 5 classes, không reuse, mỗi thay đổi đều sửa cả 5. Nên tạo 5 modules không?  
-**Đáp án:** thường không, package/source set là đủ; thiếu boundary giá trị rõ.
+**Q1.** A 5-class CLI project, no reuse, every change edits all 5 classes. Should you create 5 modules?  
+**Answer:** Usually no; packages/source sets suffice; there is no clear boundary value.
 
-**Câu 2.** Core rules không cần JDBC, nhưng app dùng JDBC. Có lý do tách?  
-**Đáp án:** có, core nên giữ độc lập framework/DB adapter khi cohesion/coupling hợp lý.
+**Q2.** Core rules do not need JDBC, while the app uses JDBC. Is there a reason to split?  
+**Answer:** Yes; core should stay independent of frameworks/DB adapters when cohesion and coupling justify it.
 
-**Câu 3.** `include(":domain", ":service", ":app")` nằm trong file nào?  
-**Đáp án:** `settings.gradle.kts` ở root.
+**Q3.** Which file does `include(":domain", ":service", ":app")` go in?  
+**Answer:** Root `settings.gradle.kts`.
 
-**Câu 4.** Có `include(":service")` thì :app tự import được service classes không?  
-**Đáp án:** không, cần khai báo `implementation(project(":service"))`.
+**Q4.** Having `include(":service")` means `:app` automatically imports service classes, right?  
+**Answer:** No; you must declare `implementation(project(":service"))`.
 
-**Câu 5.** :service gọi domain model trong public return type. Scope nào?  
-**Đáp án:** `api(project(":domain"))`.
+**Q5.** `:service` uses a domain model in a public return type. Which scope?  
+**Answer:** `api(project(":domain"))`.
 
-**Câu 6.** Domain type chỉ dùng trong implementation body, không lộ public API. Scope nào thường phù hợp?  
-**Đáp án:** `implementation`.
+**Q6.** A domain type is used only in an implementation body, not exposed in the public API. Which scope is usually appropriate?  
+**Answer:** `implementation`.
 
-**Câu 7.** `implementation` có luôn loại runtime dependency không?  
-**Đáp án:** không; library runtime variant có thể bao gồm nó.
+**Q7.** Does `implementation` always exclude a dependency at runtime?  
+**Answer:** No; the library's runtime variant can include it.
 
-**Câu 8.** Thay `api` thành `implementation` tại :service và :app không compile `Greeting`. Hướng sửa?  
-**Đáp án:** khôi phục api đúng public contract hoặc đổi service API không expose Greeting.
+**Q8.** Changing `api` to `implementation` in `:service` causes `:app` not to compile `Greeting`. How do you fix it?  
+**Answer:** Restore `api` matching the public contract, or change the service API so it does not expose `Greeting`.
 
-**Câu 9.** Demo `./gradlew :app:run --args="Ada"` in gì?  
-**Đáp án:** `Hello, Ada!`.
+**Q9.** What does the demo `./gradlew :app:run --args="Ada"` print?  
+**Answer:** `Hello, Ada!`.
 
-**Câu 10.** Không có argument thì in gì?  
-**Đáp án:** `Hello, Gradle!`.
+**Q10.** With no arguments, what does it print?  
+**Answer:** `Hello, Gradle!`.
 
-**Câu 11.** Module library có cần application `run` task không?  
-**Đáp án:** không; `java-library` phù hợp, còn `:app` dùng `application`.
+**Q11.** Does a library module need the application `run` task?  
+**Answer:** No; `java-library` is appropriate, while `:app` uses `application`.
 
-**Câu 12.** :app phụ thuộc :service và :service phụ thuộc :domain. Có cần `:app:compileJava.dependsOn(":domain:jar")` không?  
-**Đáp án:** không; project dependencies/variants thiết lập tasks cần thiết.
+**Q12.** `:app` depends on `:service` and `:service` depends on `:domain`. Is `:app:compileJava.dependsOn(":domain:jar")` needed?  
+**Answer:** No; project dependencies/variants wire the required tasks.
 
-**Câu 13.** :domain phụ thuộc :app và :app phụ thuộc :domain là lỗi gì?  
-**Đáp án:** circular dependency; cần refactor ownership/abstraction.
+**Q13.** `:domain` depends on `:app` and `:app` depends on `:domain`—what kind of error is this?  
+**Answer:** A circular dependency; refactor ownership/abstractions.
 
-**Câu 14.** Lệnh xem projects được include?  
-**Đáp án:** `./gradlew projects`.
+**Q14.** Command to list included projects?  
+**Answer:** `./gradlew projects`.
 
-**Câu 15.** Lệnh xem compileClasspath của :app?  
-**Đáp án:** `./gradlew :app:dependencies --configuration compileClasspath`.
+**Q15.** Command to inspect `:app`'s compileClasspath?  
+**Answer:** `./gradlew :app:dependencies --configuration compileClasspath`.
 
-**Câu 16.** Lệnh xem outgoing variants của :service?  
-**Đáp án:** `./gradlew :service:outgoingVariants`.
+**Q16.** Command to inspect `:service`'s outgoing variants?  
+**Answer:** `./gradlew :service:outgoingVariants`.
 
-**Câu 17.** Root có bắt buộc source Java không?  
-**Đáp án:** không.
+**Q17.** Is the root required to have Java sources?  
+**Answer:** No.
 
-**Câu 18.** `java-library` có tự tạo `module-info.java` cho JPMS không?  
-**Đáp án:** không; hai mô hình khác nhau.
+**Q18.** Does `java-library` automatically generate `module-info.java` for JPMS?  
+**Answer:** No; those are two different models.
 
-**Câu 19.** Dự án có 30 modules lặp toolchain/encoding. Giải pháp tốt?  
-**Đáp án:** convention plugin có phạm vi áp dụng rõ.
+**Q19.** A project has 30 modules repeating toolchain/encoding. Good solution?  
+**Answer:** A convention plugin with a clear scope of application.
 
-**Câu 20.** Module :common chứa DB, HTTP và domain rules; đây có phải cohesion tốt?  
-**Đáp án:** không; nên xác định lại responsibilities/ownership.
+**Q20.** A `:common` module holds DB, HTTP, and domain rules; is this good cohesion?  
+**Answer:** No; redefine responsibilities and ownership.
 
-**Câu 21.** Service implementation đổi nhưng public ABI không đổi; downstream luôn cần recompile không?  
-**Đáp án:** không nhất thiết; Gradle compile avoidance có thể tránh khi input/ABI cho phép, nhưng vẫn phải kiểm tra behavior.
+**Q21.** Service implementation changes without changing the public ABI; does downstream always need to recompile?  
+**Answer:** Not necessarily; Gradle compile avoidance can skip it when inputs/ABI permit, though behavior must still be tested.
 
-**Câu 22.** :service:test báo NO-SOURCE. Có nghĩa tests PASS không?  
-**Đáp án:** không, chưa có test sources để chạy.
+**Q22.** `:service:test` reports `NO-SOURCE`. Does that mean tests PASSED?  
+**Answer:** No; there are no test sources to run.
 
-**Câu 23.** Hai modules không import nhau nhưng cùng sửa một bảng DB. Có independent không?  
-**Đáp án:** chưa, shared data ownership là coupling ẩn.
+**Q23.** Two modules do not import each other, but both modify the same DB table. Are they independent?  
+**Answer:** Not yet; shared data ownership is hidden coupling.
 
-**Câu 24.** Dự án muốn hai services deploy độc lập. Tách hai Gradle subprojects đã đủ không?  
-**Đáp án:** không; phải có versioned APIs, data/network/CI/deployment contracts.
+**Q24.** A project wants two services deployed independently. Is splitting into two Gradle subprojects enough?  
+**Answer:** No; you need versioned APIs and data/network/CI/deployment contracts.
 
-**Câu 25.** Task `mustRunAfter(":domain:jar")` có giúp app compile được domain type không?  
-**Đáp án:** không; chỉ sắp thứ tự khi tasks đã có trong graph.
+**Q25.** Does task `mustRunAfter(":domain:jar")` enable the app to compile domain types?  
+**Answer:** No; it only orders tasks if both are already in the graph.
 
-**Câu 26.** :app dùng domain API trực tiếp ngoài service contract. Có nên khai báo direct dependency?  
-**Đáp án:** có thể nên thêm `implementation(project(":domain"))` để biểu diễn dependency chủ ý.
+**Q26.** `:app` uses a domain API directly outside the service contract. Should you declare a direct dependency?  
+**Answer:** Yes, you should likely add `implementation(project(":domain"))` to express the intentional dependency.
 
-**Câu 27.** Khi refactor monolith, nên đổi mọi business logic cùng lúc tách module không?  
-**Đáp án:** không; chuyển boundary nhỏ, giữ behavior, thêm tests và làm từng bước.
+**Q27.** When refactoring a monolith, should you change all business logic at the same time as splitting modules?  
+**Answer:** No; move small boundaries, preserve behavior, add tests, and proceed step by step.
 
-**Câu 28.** Vì sao không dùng một Gradle subproject riêng để chứa mỗi JUnit test class?  
-**Đáp án:** overhead không có giá trị rõ; dùng source sets/test suites và test filtering.
+**Q28.** Why not use a separate Gradle subproject to hold each JUnit test class?  
+**Answer:** Overhead with no clear value; use source sets/test suites and test filtering.
 
-## 21. Checklist quyết định và triển khai
+## 21. Decision and Implementation Checklist
 
-- [ ] Module mới có responsibility/owner cụ thể, không chỉ vì số file lớn?
-- [ ] Có lợi ích dependency isolation, reuse hoặc API stability đo được?
-- [ ] Đã cân nhắc package/source set thay vì subproject mới?
-- [ ] Mỗi module có public API đủ nhỏ và consumer được xác định?
-- [ ] Module graph là DAG, không có chiều import ngược?
-- [ ] Domain không phụ thuộc ngược entrypoint, web/DB adapter?
-- [ ] Các shared DTO/data contracts có ownership rõ?
-- [ ] Không có `:common` phình to không mục đích?
-- [ ] `settings.include` đăng ký project paths đúng?
-- [ ] `project(":...")` biểu diễn dependencies, không dùng sibling file paths?
-- [ ] Dùng `java-library` cho libraries và `application` cho executable?
-- [ ] Dùng `api` đúng public signatures, `implementation` cho nội bộ?
-- [ ] `runtimeOnly`, `compileOnlyApi`, `testImplementation` có scope hợp lý?
-- [ ] Đã kiểm tra compileClasspath và runtimeClasspath của consumers?
-- [ ] Đã kiểm tra `apiElements`, `runtimeElements`/outgoingVariants?
-- [ ] Tests unit/service/contract/integration nằm ở module thích hợp?
-- [ ] Không tính NO-SOURCE là test coverage?
-- [ ] Không ép mọi module dùng cùng plugin qua root `subprojects` rộng?
-- [ ] Build logic chung được chia sẻ qua convention plugin khi cần?
-- [ ] Multi-project khác JPMS/composite build/independent deploy đã được phân biệt?
-- [ ] Đã lập baseline performance và so task graph trước/sau split?
-- [ ] Có xử lý hidden dependencies: DB, temp files, generated outputs?
-- [ ] API compatibility/release policy rõ nếu modules publish độc lập?
-- [ ] Refactor có các bước nhỏ, kiểm chứng được bằng tests?
-- [ ] JDK/Gradle Wrapper/dependency versions được kiểm soát?
+- [ ] Does the new module have a concrete responsibility/owner rather than just a large file count?
+- [ ] Is there a measurable benefit in dependency isolation, reuse, or API stability?
+- [ ] Were packages/source sets considered before creating a new subproject?
+- [ ] Does each module have a minimal public API and identified consumers?
+- [ ] Is the module graph a DAG with no reverse imports?
+- [ ] Does the domain avoid depending back on entrypoints or web/DB adapters?
+- [ ] Do shared DTO/data contracts have clear ownership?
+- [ ] Is there no aimlessly bloated `:common` module?
+- [ ] Does `settings.include` register the correct project paths?
+- [ ] Do `project(":...")` declarations express dependencies rather than sibling file paths?
+- [ ] Is `java-library` used for libraries and `application` for executables?
+- [ ] Is `api` used properly for public signatures and `implementation` for internals?
+- [ ] Are `runtimeOnly`, `compileOnlyApi`, and `testImplementation` scoped appropriately?
+- [ ] Have consumers' `compileClasspath` and `runtimeClasspath` been inspected?
+- [ ] Have `apiElements`, `runtimeElements`/outgoingVariants been inspected?
+- [ ] Are unit/service/contract/integration tests placed in the appropriate modules?
+- [ ] Is `NO-SOURCE` never counted as test coverage?
+- [ ] Are modules spared from forced plugins via broad root `subprojects` blocks?
+- [ ] Is shared build logic extracted into convention plugins when needed?
+- [ ] Are multi-project builds distinguished from JPMS/composite builds/independent deployments?
+- [ ] Have performance baselines been recorded and task graphs compared before/after splitting?
+- [ ] Are hidden dependencies addressed: DB, temp files, generated outputs?
+- [ ] Is the API compatibility/release policy clear if modules are published independently?
+- [ ] Are refactoring steps small and verified with tests?
+- [ ] Are JDK/Gradle Wrapper/dependency versions controlled?
 
-## 22. Tài liệu chính thức
+## 22. Official Documentation
 
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): `include`, project descriptors và project dependencies.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): `include`, project descriptors, and project dependencies.
 - [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): root/subprojects, project paths, convention builds.
-- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): modularization, root structure và build logic.
+- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): modularization, root structure, and build logic.
 - [Gradle — Declaring Dependencies Between Subprojects](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): `project(":...")`, task graph, output artifacts.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation`, ABI, variants và compile avoidance.
-- [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): source sets, classpaths và tests.
-- [Gradle — Dependency Management](https://docs.gradle.org/current/userguide/dependency_management.html): project/external dependencies và resolution.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation`, ABI, variants, and compile avoidance.
+- [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): source sets, classpaths, and tests.
+- [Gradle — Dependency Management](https://docs.gradle.org/current/userguide/dependency_management.html): project/external dependencies and resolution.
 - [Gradle — Dependency Inspection](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`/`dependencyInsight`.
 - [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java compiler/launcher.
 - [Gradle — Performance](https://docs.gradle.org/current/userguide/performance.html): compile avoidance/incremental/parallel.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild` và nhiều builds.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild` and multiple builds.
 - [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): convention plugins/`buildSrc`.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` và distribution cho executable modules.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` and distribution for executable modules.
 
-**Kết luận:** tách module khi có **ranh giới trách nhiệm và dependency thực sự**, không phải chỉ vì code nhiều. Vẽ DAG, đặt domain/contract về phía ổn định, để app và adapters phụ thuộc vào contracts thay vì ngược lại. Dùng `settings.include` để khai báo projects và `project(":...")` với `java-library`/`api`/`implementation` đúng semantics để Gradle quản lý compile/runtime variants và task graph. Tách dần, kiểm chứng từng module và đo performance; module boundary chỉ thành công khi giảm coupling, rõ ownership và giữ API đủ ổn định cho consumers.
+**Conclusion:** Split modules when there are **real responsibility and dependency boundaries**, not merely because there is a lot of code. Draw a DAG, place domain/contracts on the stable side, and have apps and adapters depend on contracts rather than the reverse. Use `settings.include` to declare projects and `project(":...")` with `java-library`/`api`/`implementation` semantics so Gradle manages compile/runtime variants and the task graph. Split incrementally, verify each module, and measure performance; a module boundary succeeds only when it reduces coupling, clarifies ownership, and keeps APIs stable enough for consumers.

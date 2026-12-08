@@ -1,74 +1,74 @@
-# Hướng dẫn nhập môn Computer Science Domain Specific Language
+# Introductory Guide to Computer Science Domain-Specific Language
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích DSL là gì, vì sao một ngôn ngữ chuyên biệt được tạo ra và khác gì với ngôn ngữ lập trình đa mục đích.
-- Nhận diện các thành phần cơ bản của một DSL: từ vựng, cú pháp, kiểu dữ liệu, ngữ nghĩa, thư viện và runtime.
-- Đọc tài liệu ngôn ngữ, ví dụ và thông báo lỗi một cách có hệ thống.
-- Chuẩn bị môi trường học tập và xác định công cụ cần dùng để viết, kiểm tra và chạy chương trình DSL.
-- Viết, chạy và giải thích một chương trình đầu tiên bằng cú pháp minh họa.
-- Hiểu biến, kiểu dữ liệu, biểu thức, điều kiện, vòng lặp, hàm và cấu trúc dữ liệu.
-- Phân biệt lỗi cú pháp, lỗi kiểu, lỗi ngữ nghĩa và lỗi runtime.
-- Áp dụng quy trình thử nghiệm, debug và cải tiến chương trình.
-- Tổ chức bài tập theo độ khó và xây dựng lộ trình học DSL có hiệu quả.
-- Nhận biết cách DSL kết nối với ứng dụng, dữ liệu, workflow và hệ thống bên ngoài.
+- Explain what a DSL is, why a specialized language is created, and how it differs from a general-purpose programming language.
+- Identify the basic components of a DSL: lexical structure, syntax, data types, semantics, libraries, and runtime.
+- Read language documentation, examples, and error messages systematically.
+- Prepare a learning environment and identify the tools needed to write, check, and run DSL programs.
+- Write, run, and explain a first program using illustrative syntax.
+- Understand variables, data types, expressions, conditionals, loops, functions, and data structures.
+- Distinguish between syntax errors, type errors, semantic errors, and runtime errors.
+- Apply a workflow of experimenting, debugging, and refining programs.
+- Organize exercises by difficulty level and build an effective DSL learning path.
+- Recognize how a DSL connects to applications, data, workflows, and external systems.
 
-## 1. Computer Science DSL là gì?
+## 1. What Is a Computer Science DSL?
 
-DSL là viết tắt của Domain-Specific Language, nghĩa là ngôn ngữ chuyên biệt cho một miền vấn đề. Một DSL được thiết kế để diễn đạt một nhóm công việc cụ thể bằng các khái niệm gần với miền đó.
+DSL stands for Domain-Specific Language, meaning a language specialized for a particular problem domain. A DSL is designed to express a specific set of tasks using concepts close to that domain.
 
-Ví dụ:
-- SQL tập trung vào truy vấn và thao tác dữ liệu.
-- Regular expressions tập trung vào mô tả mẫu chuỗi.
-- CSS tập trung vào cách trình bày giao diện.
-- Một workflow DSL tập trung vào các bước, điều kiện, nhánh và sự kiện của quy trình.
-- Một rule DSL tập trung vào điều kiện và hành động của luật.
-- Một query DSL tập trung vào việc lọc, kết hợp và tổng hợp dữ liệu.
+Examples:
+- SQL focuses on querying and manipulating data.
+- Regular expressions focus on describing string patterns.
+- CSS focuses on UI presentation.
+- A workflow DSL focuses on process steps, conditions, branches, and events.
+- A rule DSL focuses on rule conditions and actions.
+- A query DSL focuses on filtering, joining, and aggregating data.
 
-Trong chương trình học Computer Science Domain Specific Language, người học tiếp cận cách mô tả các khái niệm khoa học máy tính bằng những ngôn ngữ có mục đích rõ ràng. Nội dung có thể bao gồm cú pháp, kiểu dữ liệu, biểu thức, truy vấn, luật, quy trình, API, tích hợp, hiệu năng và công cụ phát triển.
+In the Computer Science Domain-Specific Language curriculum, learners explore how to describe computer science concepts using purpose-built languages. Topics can include syntax, data types, expressions, queries, rules, workflows, APIs, integrations, performance, and developer tooling.
 
-Một DSL thường không nhằm thay thế mọi ngôn ngữ lập trình. Nó cung cấp cách diễn đạt ngắn gọn và phù hợp hơn cho một loại công việc. Phần còn lại của ứng dụng vẫn có thể được viết bằng ngôn ngữ đa mục đích như Java, Kotlin, Python, C# hoặc TypeScript.
+A DSL is usually not intended to replace all programming languages. It provides a more concise and suitable way to express a particular kind of work. The rest of the application can still be written in a general-purpose language such as Java, Kotlin, Python, C#, or TypeScript.
 
-### 1.1. DSL và ngôn ngữ đa mục đích
+### 1.1. DSL vs. General-Purpose Language
 
-| Tiêu chí | DSL | Ngôn ngữ đa mục đích |
+| Criterion | DSL | General-Purpose Language |
 |---|---|---|
-| Phạm vi | Một miền hoặc nhóm tác vụ cụ thể | Nhiều loại ứng dụng |
-| Từ vựng | Gần với khái niệm miền | Tổng quát hơn |
-| Cấu trúc | Tối ưu cho một số loại biểu đạt | Linh hoạt cho nhiều cấu trúc |
-| Người dùng | Chuyên gia miền, developer hoặc cả hai | Chủ yếu là người phát triển phần mềm |
-| Runtime | Có thể cần engine hoặc compiler riêng | Thường có hệ sinh thái runtime rộng |
-| Ví dụ | SQL, CSS, workflow DSL | Java, Python, C# |
+| Scope | A specific domain or group of tasks | Many types of applications |
+| Vocabulary | Close to domain concepts | More general |
+| Structure | Optimized for certain forms of expression | Flexible for many structures |
+| Users | Domain experts, developers, or both | Primarily software developers |
+| Runtime | May require a dedicated engine or compiler | Usually has a broad runtime ecosystem |
+| Examples | SQL, CSS, workflow DSL | Java, Python, C# |
 
-### 1.2. DSL và cấu hình
+### 1.2. DSL vs. Configuration
 
-Một file cấu hình cũng có thể trông giống ngôn ngữ, nhưng không phải mọi file cấu hình đều là DSL. Cấu hình thường khai báo giá trị hoặc lựa chọn. DSL có thể mô tả biểu thức, quan hệ, quy tắc, luồng điều khiển hoặc hành vi có thể thực thi.
+A configuration file may also look like a language, but not every configuration file is a DSL. Configuration typically declares values or options. A DSL can describe expressions, relationships, rules, control flow, or executable behavior.
 
-Ranh giới không phải lúc nào cũng tuyệt đối. Một cấu hình có điều kiện và biểu thức có thể dần trở thành một DSL.
+The boundary is not always absolute. A configuration with conditions and expressions can gradually become a DSL.
 
-### 1.3. DSL bên trong và DSL bên ngoài
+### 1.3. Internal DSL vs. External DSL
 
-- **External DSL:** có cú pháp và parser riêng, ví dụ một ngôn ngữ truy vấn được viết trong file riêng.
-- **Internal DSL:** được xây dựng trên cú pháp của một ngôn ngữ chủ, thường dùng API, builder hoặc function chaining.
+- **External DSL:** has its own syntax and parser, for example a query language written in a separate file.
+- **Internal DSL:** built on top of the syntax of a host language, typically using APIs, builders, or function chaining.
 
-External DSL có thể gần với ngôn ngữ nghiệp vụ hơn nhưng cần compiler/parser riêng. Internal DSL tái sử dụng toolchain của ngôn ngữ chủ nhưng bị giới hạn bởi cú pháp của ngôn ngữ đó.
+An external DSL can be closer to business language but requires a dedicated compiler/parser. An internal DSL reuses the host language's toolchain but is constrained by that language's syntax.
 
-## 2. Vì sao cần học DSL?
+## 2. Why Learn DSLs?
 
-DSL giúp diễn đạt một công việc bằng những khái niệm phù hợp với công việc đó. Người dùng không cần biết mọi chi tiết của hệ thống bên dưới để mô tả điều họ muốn.
+A DSL helps express a task using concepts suited to that task. Users do not need to know every detail of the underlying system to describe what they want.
 
-Một DSL tốt có thể:
-- Làm cho ý định của chương trình rõ ràng hơn.
-- Giảm mã lặp lại.
-- Giới hạn các thao tác được phép.
-- Cho phép kiểm tra lỗi trước khi chạy.
-- Tạo cơ hội tối ưu hóa dựa trên ý nghĩa miền.
-- Cho phép chuyên gia miền tham gia xây dựng quy tắc.
-- Sinh code, query plan hoặc workflow từ một mô tả có cấu trúc.
+A good DSL can:
+- Make the program's intent clearer.
+- Reduce boilerplate code.
+- Restrict allowed operations.
+- Enable error checking before execution.
+- Create optimization opportunities based on domain meaning.
+- Allow domain experts to participate in building rules.
+- Generate code, query plans, or workflows from a structured description.
 
-Ví dụ, thay vì tự viết vòng lặp và xử lý từng record:
+For example, instead of manually writing a loop and processing each record:
 
 ~~~text
 for each order in orders:
@@ -76,7 +76,7 @@ for each order in orders:
         total = total + order.amount
 ~~~
 
-Một query DSL có thể diễn đạt:
+A query DSL can express:
 
 ~~~text
 orders
@@ -84,27 +84,27 @@ orders
     .sum(amount)
 ~~~
 
-Cách viết thứ hai thể hiện ý định lọc và tổng hợp. Engine có thể chọn cách thực thi phù hợp, chẳng hạn chạy trong bộ nhớ hoặc đẩy phép tính xuống database.
+The second form expresses the intent of filtering and aggregating. The engine can choose an appropriate execution strategy, such as running in memory or pushing the computation down to the database.
 
-### 2.1. DSL không tự động làm chương trình tốt hơn
+### 2.1. A DSL Does Not Automatically Make a Program Better
 
-Một DSL thiết kế kém có thể khó đọc hơn ngôn ngữ đa mục đích. Một biểu thức ngắn không bảo đảm hiệu năng cao. Người học vẫn cần hiểu dữ liệu, kiểu, lỗi, giới hạn runtime và tác động của các thao tác.
+A poorly designed DSL can be harder to read than a general-purpose language. A short expression does not guarantee high performance. Learners still need to understand data, types, errors, runtime limits, and the impact of operations.
 
-### 2.2. Hiểu miền trước khi học cú pháp
+### 2.2. Understand the Domain Before Learning the Syntax
 
-Khi gặp một DSL mới, hãy xác định:
-- DSL giải quyết vấn đề gì?
-- Ai là người dùng chính?
-- Dữ liệu đầu vào là gì?
-- Kết quả đầu ra là gì?
-- Hệ thống thực thi mô tả đó như thế nào?
-- Những hành vi nào bị cấm hoặc bị giới hạn?
+When encountering a new DSL, identify:
+- What problem does the DSL solve?
+- Who are the primary users?
+- What is the input data?
+- What is the output result?
+- How does the system execute that description?
+- What behaviors are prohibited or restricted?
 
-Những câu hỏi này giúp đọc tài liệu có mục đích thay vì chỉ ghi nhớ từ khóa.
+These questions help guide purposeful reading of documentation instead of merely memorizing keywords.
 
-## 3. Các thành phần cơ bản của một DSL
+## 3. Basic Components of a DSL
 
-Một DSL có thể được hiểu qua nhiều lớp.
+A DSL can be understood across multiple layers.
 
 ~~~text
 Source Text
@@ -131,9 +131,9 @@ Execution / Compilation
 Result
 ~~~
 
-### 3.1. Từ vựng (lexical structure)
+### 3.1. Lexical Structure
 
-Từ vựng xác định những đơn vị nhỏ nhất mà parser nhận diện:
+Lexical structure defines the smallest units recognized by the parser:
 - Keyword.
 - Identifier.
 - Literal.
@@ -142,39 +142,39 @@ Từ vựng xác định những đơn vị nhỏ nhất mà parser nhận diệ
 - Comment.
 - Whitespace.
 
-Ví dụ:
+Example:
 
 ~~~text
 let quantity = 3 + 2
 ~~~
 
-Có thể được chia thành các token let, quantity, =, 3, +, 2.
+Can be split into the tokens let, quantity, =, 3, +, 2.
 
-### 3.2. Cú pháp (syntax)
+### 3.2. Syntax
 
-Cú pháp quy định cách token kết hợp thành biểu thức hoặc câu lệnh hợp lệ.
+Syntax specifies how tokens combine into valid expressions or statements.
 
-Ví dụ, grammar có thể yêu cầu khai báo biến theo dạng:
+For example, the grammar might require variable declarations to follow the form:
 
 ~~~text
 let <identifier> = <expression>
 ~~~
 
-Khi người học viết thiếu tên biến hoặc thiếu dấu bằng, parser có thể báo lỗi cú pháp.
+When a learner omits the variable name or the equals sign, the parser can report a syntax error.
 
-### 3.3. Ngữ nghĩa (semantics)
+### 3.3. Semantics
 
-Ngữ nghĩa giải thích chương trình có ý nghĩa gì khi được thực thi. Cùng một cú pháp có thể có semantics khác nhau trong các DSL khác nhau.
+Semantics explains what a program means when executed. The same syntax can have different semantics in different DSLs.
 
-Ví dụ a + b có thể là phép cộng số, nối chuỗi hoặc phép toán trên kiểu vector tùy kiểu của hai operand.
+For example, a + b could be numeric addition, string concatenation, or a vector operation depending on the types of the two operands.
 
-### 3.4. Kiểu dữ liệu (types)
+### 3.4. Data Types
 
-Type system quy định loại giá trị mà biểu thức có thể tạo ra và thao tác nào được phép.
+The type system specifies what kinds of values an expression can produce and which operations are permitted.
 
-### 3.5. Standard library và built-in
+### 3.5. Standard Library and Built-ins
 
-DSL có thể cung cấp function, operator, type và module có sẵn, ví dụ:
+A DSL may provide built-in functions, operators, types, and modules, for example:
 - String functions.
 - Date/time functions.
 - Collection operations.
@@ -182,94 +182,94 @@ DSL có thể cung cấp function, operator, type và module có sẵn, ví dụ
 - Query operators.
 - Workflow actions.
 
-### 3.6. Runtime hoặc execution engine
+### 3.6. Runtime or Execution Engine
 
-Runtime thực hiện chương trình DSL hoặc chương trình đã được compile. Nó có thể quản lý memory, state, I/O, transaction, scheduling và error handling.
+The runtime executes the DSL program or compiled program. It can manage memory, state, I/O, transactions, scheduling, and error handling.
 
 ### 3.7. Tooling
 
-Tooling gồm editor support, syntax highlighting, formatter, linter, validator, debugger, language server, compiler và tài liệu.
+Tooling includes editor support, syntax highlighting, formatter, linter, validator, debugger, language server, compiler, and documentation.
 
-## 4. Đọc tài liệu DSL theo thứ tự nào?
+## 4. In What Order Should You Read DSL Documentation?
 
-Khi bắt đầu một ngôn ngữ mới, không nên đọc mọi trang từ đầu đến cuối mà không có mục tiêu. Hãy tìm những phần giúp viết và chạy được chương trình nhỏ trước.
+When starting a new language, do not read every page from beginning to end without a goal. Look for the sections that help you write and run a small program first.
 
-Một thứ tự hữu ích:
+A useful order:
 
-1. Overview: ngôn ngữ giải quyết bài toán gì?
-2. Installation hoặc setup: cần cài công cụ nào?
-3. Quick start: chương trình nhỏ nhất có thể chạy.
-4. Syntax: cách viết khai báo và biểu thức.
-5. Types: kiểu dữ liệu và chuyển đổi.
-6. Expressions và control flow: tính toán và điều khiển.
-7. Built-in operations: thư viện và function.
-8. Errors: cách hiểu thông báo lỗi.
-9. Examples: các chương trình đại diện.
-10. Reference: tra cứu chi tiết khi cần.
+1. Overview: what problem does the language solve?
+2. Installation or setup: which tools need to be installed?
+3. Quick start: the smallest runnable program.
+4. Syntax: how to write declarations and expressions.
+5. Types: data types and conversions.
+6. Expressions and control flow: computation and control.
+7. Built-in operations: libraries and functions.
+8. Errors: how to understand error messages.
+9. Examples: representative programs.
+10. Reference: detailed lookup when needed.
 
-### 4.1. Phân biệt tutorial và reference
+### 4.1. Distinguishing Tutorials and References
 
-- Tutorial dẫn người học qua một quy trình.
-- Reference liệt kê cú pháp, kiểu, function và option.
-- Concept guide giải thích cách suy nghĩ hoặc mô hình của DSL.
-- Example project cho thấy các thành phần phối hợp trong một bài toán thực tế.
+- A tutorial guides the learner through a workflow.
+- A reference lists syntax, types, functions, and options.
+- A concept guide explains the mindset or model of the DSL.
+- An example project shows how components work together in a realistic problem.
 
-Người mới thường cần tutorial trước, sau đó dùng reference như từ điển.
+Beginners usually need a tutorial first, then use the reference like a dictionary.
 
-### 4.2. Đọc ví dụ chủ động
+### 4.2. Reading Examples Actively
 
-Với mỗi ví dụ:
-- Xác định input.
-- Dự đoán output trước khi chạy.
-- Gạch chân keyword và identifier.
-- Thử thay một giá trị.
-- Quan sát lỗi khi xóa một thành phần.
-- Giải thích vì sao kết quả thay đổi.
+For each example:
+- Identify the input.
+- Predict the output before running.
+- Underline keywords and identifiers.
+- Try changing a value.
+- Observe the error when deleting a component.
+- Explain why the result changes.
 
-Đọc chủ động giúp hiểu semantics thay vì chỉ sao chép cú pháp.
+Active reading helps build an understanding of semantics rather than just copying syntax.
 
-### 4.3. Ghi chú những quy tắc dễ nhầm
+### 4.3. Note Confusing Rules
 
-Nên ghi riêng:
+Take separate notes on:
 - Operator precedence.
 - Null behavior.
-- Kiểu mặc định của literal.
-- Quy tắc scope.
-- Thứ tự đánh giá.
-- Giá trị mặc định.
-- Quy tắc lỗi và retry.
+- Default types of literals.
+- Scope rules.
+- Evaluation order.
+- Default values.
+- Error and retry rules.
 
-Đây là những chi tiết thường gây lỗi khi chương trình lớn dần.
+These are the details that commonly cause bugs as a program grows.
 
-## 5. Chuẩn bị môi trường học tập
+## 5. Preparing the Learning Environment
 
-Môi trường cụ thể tùy DSL và toolchain. Trước khi viết chương trình, xác định các thành phần cần thiết.
+The specific environment depends on the DSL and toolchain. Before writing programs, identify the required components.
 
-### 5.1. Thành phần thường gặp
+### 5.1. Common Components
 
-- Editor hoặc IDE.
-- Runtime hoặc compiler.
-- SDK nếu DSL phụ thuộc nền tảng.
-- CLI để validate, compile hoặc execute.
-- Plugin syntax highlighting.
-- Formatter hoặc linter.
+- Editor or IDE.
+- Runtime or compiler.
+- SDK if the DSL depends on a platform.
+- CLI to validate, compile, or execute.
+- Syntax highlighting plugin.
+- Formatter or linter.
 - Sample project.
-- Bộ test hoặc playground.
+- Test suite or playground.
 
-### 5.2. Kiểm tra cài đặt
+### 5.2. Checking the Installation
 
-Một toolchain thường cung cấp lệnh xem version hoặc trợ giúp:
+A toolchain usually provides commands to check the version or help:
 
 ~~~bash
 dsl --version
 dsl --help
 ~~~
 
-Đây là tên lệnh giả định để minh họa. Hãy dùng tên CLI trong tài liệu của DSL đang học.
+These are hypothetical command names for illustration. Use the CLI name from the documentation of the DSL you are learning.
 
-### 5.3. Tổ chức thư mục
+### 5.3. Directory Organization
 
-Một project học tập đơn giản có thể có cấu trúc:
+A simple learning project can have the structure:
 
 ~~~text
 dsl-learning/
@@ -285,19 +285,19 @@ dsl-learning/
     └── concepts.md
 ~~~
 
-Giữ ví dụ nhỏ và đặt tên phản ánh nội dung giúp dễ tìm lại.
+Keeping examples small and naming them to reflect their content makes them easy to find later.
 
-### 5.4. Tách môi trường học và môi trường thật
+### 5.4. Separating Learning and Production Environments
 
-Không dùng credential production hoặc dữ liệu khách hàng thật trong bài tập. Nếu DSL có thể gọi API, database hoặc workflow thật, hãy dùng sandbox, mock service hoặc dữ liệu giả lập.
+Do not use production credentials or real customer data in exercises. If the DSL can call real APIs, databases, or workflows, use a sandbox, mock service, or synthetic data.
 
-### 5.5. Lưu phiên bản
+### 5.5. Recording Versions
 
-Ghi lại version compiler/runtime và cấu hình dùng cho bài tập. Một ví dụ có thể thay đổi hành vi khi DSL hoặc runtime nâng version.
+Record the compiler/runtime version and configuration used for exercises. An example can change behavior when the DSL or runtime is upgraded.
 
-## 6. Chương trình đầu tiên
+## 6. First Program
 
-Ví dụ sau dùng cú pháp giả định để minh họa một DSL dạng khai báo.
+The following example uses hypothetical syntax to illustrate a declarative DSL.
 
 ~~~text
 program "hello" {
@@ -305,53 +305,53 @@ program "hello" {
 }
 ~~~
 
-Chương trình có:
-- program: khai báo một chương trình.
-- "hello": tên chương trình.
-- print: thao tác xuất dữ liệu.
-- Chuỗi literal: nội dung được in ra.
+The program has:
+- program: declares a program.
+- "hello": the program name.
+- print: an output operation.
+- String literal: the content printed out.
 
-Output mong đợi:
+Expected output:
 
 ~~~text
 Hello, DSL!
 ~~~
 
-Cú pháp thực tế của DSL đang học có thể khác. Điều cần hiểu là cách khai báo một đơn vị chương trình, gọi operation và quan sát kết quả.
+The actual syntax of the DSL you are learning may differ. What matters is understanding how to declare a program unit, invoke an operation, and observe the result.
 
-### 6.1. Thay đổi chương trình
+### 6.1. Modifying the Program
 
-Thử đổi chuỗi thành:
+Try changing the string to:
 
 ~~~text
 print("My first program")
 ~~~
 
-Chạy lại và quan sát output. Sau đó thử:
-- Xóa dấu ngoặc đóng.
-- Xóa dấu nháy.
-- Đổi print thành một tên không tồn tại.
-- Truyền hai argument thay vì một.
+Run it again and observe the output. Then try:
+- Removing the closing parenthesis.
+- Removing the quotation marks.
+- Changing print to a nonexistent name.
+- Passing two arguments instead of one.
 
-Mỗi thay đổi có thể tạo một loại lỗi khác nhau.
+Each change can produce a different kind of error.
 
-### 6.2. Đọc output và exit status
+### 6.2. Reading Output and Exit Status
 
-Một CLI thường hiển thị kết quả hoặc lỗi và trả exit code. Exit code 0 thường biểu thị thành công; mã khác 0 thường biểu thị lỗi. Tuy nhiên, quy ước cụ thể cần theo toolchain.
+A CLI typically displays results or errors and returns an exit code. Exit code 0 usually indicates success; a non-zero code usually indicates an error. However, exact conventions depend on the toolchain.
 
-### 6.3. Chạy và kiểm tra
+### 6.3. Running and Checking
 
-Một quy trình cơ bản:
-1. Lưu file.
-2. Chạy validator hoặc compiler.
-3. Đọc lỗi nếu có.
-4. Sửa một lỗi tại một thời điểm.
-5. Chạy lại.
-6. Ghi lại kết quả mong đợi và thực tế.
+A basic workflow:
+1. Save the file.
+2. Run the validator or compiler.
+3. Read errors if any.
+4. Fix one error at a time.
+5. Run again.
+6. Record expected and actual results.
 
-## 7. Biến và giá trị
+## 7. Variables and Values
 
-Biến là tên được dùng để tham chiếu đến một giá trị.
+A variable is a name used to refer to a value.
 
 ~~~text
 let language = "DSL"
@@ -363,14 +363,14 @@ print(year)
 print(isReady)
 ~~~
 
-Một số DSL dùng let, var, set hoặc cú pháp khai báo khác.
+Some DSLs use let, var, set, or another declaration syntax.
 
-### 7.1. Immutable và mutable
+### 7.1. Immutable and Mutable
 
-- Immutable binding không thể được gán lại sau khi tạo.
-- Mutable binding có thể thay đổi giá trị trong phạm vi cho phép.
+- An immutable binding cannot be reassigned after creation.
+- A mutable binding can change its value within the allowed scope.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 let taxRate = 0.1
@@ -379,83 +379,83 @@ var quantity = 2
 quantity = quantity + 1
 ~~~
 
-Ưu tiên giá trị bất biến khi không cần cập nhật giúp chương trình dễ suy luận hơn.
+Preferring immutable values when updates are not needed makes programs easier to reason about.
 
 ### 7.2. Scope
 
-Scope xác định nơi một tên có thể được sử dụng:
+Scope determines where a name can be used:
 - Global scope.
 - Module scope.
 - Function scope.
 - Block scope.
 - Local scope.
 
-Một biến được khai báo trong block có thể không tồn tại bên ngoài block đó.
+A variable declared inside a block may not exist outside that block.
 
 ### 7.3. Naming
 
-Tên biến nên phản ánh ý nghĩa. customerCount thường dễ hiểu hơn x khi lưu số khách hàng. Tránh tên quá dài hoặc chứa thông tin không liên quan.
+Variable names should reflect meaning. customerCount is usually clearer than x when storing the number of customers. Avoid overly long names or names containing irrelevant information.
 
-### 7.4. Literal
+### 7.4. Literals
 
-Literal là giá trị được viết trực tiếp trong source:
+A literal is a value written directly in source:
 - 42: integer literal.
-- 3.14: decimal hoặc floating literal tùy DSL.
+- 3.14: decimal or floating literal depending on the DSL.
 - "hello": string.
 - true: Boolean.
-- null: giá trị không có nếu DSL hỗ trợ.
+- null: absent value if supported by the DSL.
 
-## 8. Kiểu dữ liệu thường gặp
+## 8. Common Data Types
 
-| Kiểu | Mô tả | Ví dụ |
+| Type | Description | Example |
 |---|---|---|
-| Integer | Số nguyên | 42 |
-| Decimal / Float | Số có phần thập phân | 12.5 |
-| Boolean | Đúng hoặc sai | true |
-| String | Chuỗi ký tự | "hello" |
-| Date | Ngày lịch | 2026-11-15 |
-| DateTime / Instant | Thời điểm | 2026-11-15T10:30:00Z |
-| Enum | Tập giá trị đặt tên | PENDING |
-| List / Array | Tập giá trị có thứ tự | [1, 2, 3] |
-| Map / Object | Tập cặp key-value | {name: "An"} |
-| Optional / Nullable | Giá trị có thể không tồn tại | null hoặc None |
+| Integer | Whole number | 42 |
+| Decimal / Float | Number with fractional part | 12.5 |
+| Boolean | True or false | true |
+| String | Character sequence | "hello" |
+| Date | Calendar date | 2026-11-15 |
+| DateTime / Instant | Point in time | 2026-11-15T10:30:00Z |
+| Enum | Named set of values | PENDING |
+| List / Array | Ordered collection of values | [1, 2, 3] |
+| Map / Object | Collection of key-value pairs | {name: "An"} |
+| Optional / Nullable | Value that may not exist | null or None |
 
-### 8.1. Kiểu tĩnh và kiểu động
+### 8.1. Static and Dynamic Typing
 
-- Static typing kiểm tra kiểu trước khi chạy hoặc trước khi sinh code.
-- Dynamic typing xác định hoặc kiểm tra kiểu tại runtime.
+- Static typing checks types before running or before code generation.
+- Dynamic typing determines or checks types at runtime.
 
-Một số DSL kết hợp hai cách: schema tĩnh cho dữ liệu chính và giá trị động cho một số phần mở rộng.
+Some DSLs combine both approaches: static schemas for core data and dynamic values for certain extensions.
 
-### 8.2. Type inference
+### 8.2. Type Inference
 
-Compiler có thể suy luận kiểu từ biểu thức:
+The compiler may infer types from expressions:
 
 ~~~text
 let count = 10
 ~~~
 
-Nếu DSL suy luận count là integer, người dùng không cần khai báo kiểu tường minh. Nhưng trong API hoặc schema quan trọng, khai báo kiểu rõ có thể giúp tài liệu và validation tốt hơn.
+If the DSL infers count as integer, the user does not need to declare the type explicitly. However, in important APIs or schemas, explicit type declarations can improve documentation and validation.
 
-### 8.3. Type conversion
+### 8.3. Type Conversion
 
-Chuyển đổi kiểu có thể là:
-- Implicit: compiler tự thực hiện.
-- Explicit: người dùng yêu cầu rõ.
-- Safe conversion: không mất thông tin theo quy tắc kiểu.
-- Narrowing conversion: có thể mất range hoặc precision.
+Type conversion can be:
+- Implicit: performed automatically by the compiler.
+- Explicit: explicitly requested by the user.
+- Safe conversion: no loss of information according to type rules.
+- Narrowing conversion: may lose range or precision.
 
-Không nên giả định mọi kiểu số có thể chuyển đổi an toàn.
+Do not assume every numeric type can be converted safely.
 
-### 8.4. Null và optional
+### 8.4. Null and Optional
 
-Optional và nullable không giống nhau. Optional nói một field có thể vắng mặt; nullable nói field có thể chứa giá trị null. Cần đọc semantics của DSL trước khi dùng.
+Optional and nullable are not the same. Optional means a field may be absent; nullable means a field may hold the value null. Read the DSL's semantics before using them.
 
-## 9. Biểu thức và toán tử
+## 9. Expressions and Operators
 
-Biểu thức (expression) tính ra một giá trị. Toán tử kết hợp operand để tạo biểu thức mới.
+An expression evaluates to a value. Operators combine operands to form new expressions.
 
-### 9.1. Số học
+### 9.1. Arithmetic
 
 ~~~text
 let subtotal = unitPrice * quantity
@@ -463,9 +463,9 @@ let total = subtotal + shippingFee
 let average = total / itemCount
 ~~~
 
-Các toán tử phổ biến: +, -, *, /, %.
+Common operators: +, -, *, /, %.
 
-### 9.2. So sánh
+### 9.2. Comparison
 
 ~~~text
 age >= 18
@@ -473,9 +473,9 @@ status == "ACTIVE"
 balance != 0
 ~~~
 
-Kết quả thường là Boolean, nhưng một DSL có thể hỗ trợ logic ba giá trị khi có null.
+The result is usually Boolean, though a DSL may support three-valued logic when null is present.
 
-### 9.3. Logic
+### 9.3. Logical
 
 ~~~text
 isActive and hasPermission
@@ -483,41 +483,41 @@ isAdmin or isOwner
 not isBlocked
 ~~~
 
-Một số DSL dùng &&, ||, ! thay cho and, or, not.
+Some DSLs use &&, ||, ! instead of and, or, not.
 
 ### 9.4. Precedence
 
-Precedence xác định toán tử nào được đánh giá trước:
+Precedence determines which operator is evaluated first:
 
 ~~~text
 a + b * c
 ~~~
 
-Thông thường phép nhân được thực hiện trước phép cộng. Dùng ngoặc để làm rõ ý định:
+Typically multiplication is performed before addition. Use parentheses to make intent clear:
 
 ~~~text
 (a + b) * c
 ~~~
 
-### 9.5. Short-circuit
+### 9.5. Short-Circuit
 
-Với biểu thức AND hoặc OR có short-circuit, operand thứ hai có thể không được đánh giá nếu kết quả đã xác định. Không đặt side effect vào biểu thức nếu chưa hiểu rõ quy tắc này.
+With short-circuit AND or OR expressions, the second operand may not be evaluated if the result is already determined. Do not place side effects inside expressions without understanding this rule.
 
-### 9.6. String expression
+### 9.6. String Expressions
 
-DSL có thể hỗ trợ nối chuỗi, template hoặc interpolation:
+A DSL may support string concatenation, templates, or interpolation:
 
 ~~~text
 message = "Hello, " + customer.name
 ~~~
 
-Cần chú ý escaping, Unicode và cách xử lý null.
+Pay attention to escaping, Unicode, and null handling.
 
-## 10. Cấu trúc điều khiển
+## 10. Control Structures
 
-Cấu trúc điều khiển quyết định câu lệnh nào được thực thi.
+Control structures decide which statements are executed.
 
-### 10.1. Điều kiện if/else
+### 10.1. if/else Conditionals
 
 ~~~text
 if score >= 80 {
@@ -527,9 +527,9 @@ if score >= 80 {
 }
 ~~~
 
-Điều kiện phải có kiểu phù hợp, thường là Boolean.
+The condition must have an appropriate type, usually Boolean.
 
-### 10.2. Nhiều nhánh
+### 10.2. Multi-Way Branching
 
 ~~~text
 match order.status {
@@ -540,9 +540,9 @@ match order.status {
 }
 ~~~
 
-Pattern matching có thể giúp xử lý enum hoặc cấu trúc dữ liệu rõ hơn chuỗi if/else dài.
+Pattern matching can make handling enums or data structures clearer than long if/else chains.
 
-### 10.3. Vòng lặp
+### 10.3. Loops
 
 ~~~text
 for item in items {
@@ -550,22 +550,22 @@ for item in items {
 }
 ~~~
 
-Một số DSL hỗ trợ while, repeat hoặc vòng lặp theo range. Cần hiểu điều kiện dừng và khả năng tạo vòng lặp vô hạn.
+Some DSLs support while, repeat, or range-based loops. Understand termination conditions and the risk of creating infinite loops.
 
-### 10.4. Break và continue
+### 10.4. Break and Continue
 
-- break thoát vòng lặp hiện tại.
-- continue chuyển sang iteration tiếp theo.
+- break exits the current loop.
+- continue moves to the next iteration.
 
-Nếu DSL không hỗ trợ hai từ khóa này, có thể dùng filter hoặc cấu trúc khác.
+If the DSL does not support these two keywords, filters or other structures can be used.
 
 ### 10.5. Recursion
 
-Recursion là function tự gọi lại chính nó. Cần có base case để dừng và giới hạn độ sâu nếu runtime không tối ưu tail call.
+Recursion is a function calling itself. It requires a base case to stop and a depth limit if the runtime does not optimize tail calls.
 
-## 11. Hàm và tái sử dụng logic
+## 11. Functions and Logic Reuse
 
-Function gom một phần logic thành đơn vị có tên, input và output.
+A function groups a piece of logic into a named unit with inputs and output.
 
 ~~~text
 function calculateTotal(unitPrice: Decimal, quantity: Integer): Decimal {
@@ -575,44 +575,44 @@ function calculateTotal(unitPrice: Decimal, quantity: Integer): Decimal {
 let total = calculateTotal(125000, 2)
 ~~~
 
-### 11.1. Parameter và return value
+### 11.1. Parameters and Return Values
 
-Parameter là dữ liệu truyền vào function. Return value là kết quả function trả về. Một số DSL có procedure hoặc action không trả giá trị.
+Parameters are data passed into a function. The return value is the result returned by the function. Some DSLs have procedures or actions that do not return a value.
 
-### 11.2. Pure function
+### 11.2. Pure Functions
 
-Pure function cho cùng input thì cùng output và không tạo side effect. Function thuần dễ test, cache và tối ưu hơn.
+A pure function produces the same output for the same input and causes no side effects. Pure functions are easier to test, cache, and optimize.
 
-### 11.3. Side effect
+### 11.3. Side Effects
 
-Side effect có thể gồm:
-- Ghi dữ liệu.
-- Gửi message.
-- Gọi API.
-- In log.
-- Thay đổi state.
-- Đọc thời gian hiện tại.
+Side effects may include:
+- Writing data.
+- Sending messages.
+- Calling APIs.
+- Printing logs.
+- Mutating state.
+- Reading the current time.
 
-Cần nhận diện side effect để biết function nào có thể chạy lại hoặc được tối ưu.
+Side effects must be identified to know which functions can be re-run or optimized.
 
-### 11.4. Reuse và abstraction
+### 11.4. Reuse and Abstraction
 
-Tách logic lặp lại thành function giúp tránh copy-paste. Tuy nhiên, không nên tạo quá nhiều abstraction nhỏ đến mức người đọc phải nhảy qua nhiều định nghĩa để hiểu một thao tác đơn giản.
+Extracting repeated logic into a function helps avoid copy-paste. However, do not create too many tiny abstractions that force readers to jump across multiple definitions to understand a simple operation.
 
-## 12. Cấu trúc dữ liệu và collection
+## 12. Data Structures and Collections
 
-DSL thường cung cấp list, map, record, object hoặc table.
+DSLs typically provide lists, maps, records, objects, or tables.
 
-### 12.1. List
+### 12.1. Lists
 
 ~~~text
 let scores = [75, 90, 82]
 let firstScore = scores[0]
 ~~~
 
-Cần xác định index bắt đầu từ 0 hay 1 và hành vi khi truy cập ngoài phạm vi.
+Check whether indexing starts at 0 or 1 and what happens when accessing out of bounds.
 
-### 12.2. Map
+### 12.2. Maps
 
 ~~~text
 let customer = {
@@ -622,19 +622,19 @@ let customer = {
 }
 ~~~
 
-Map thường ánh xạ key sang value. Record hoặc object có thể có schema và kiểu field cố định.
+Maps typically associate keys with values. Records or objects may have fixed schemas and field types.
 
-### 12.3. Collection operations
+### 12.3. Collection Operations
 
-Các operation phổ biến:
-- map: biến đổi từng phần tử.
-- filter: giữ phần tử thỏa điều kiện.
-- reduce: tổng hợp collection thành một giá trị.
-- find: tìm phần tử đầu tiên phù hợp.
-- any: kiểm tra có ít nhất một phần tử phù hợp.
-- all: kiểm tra mọi phần tử phù hợp.
+Common operations:
+- map: transforms each element.
+- filter: keeps elements matching a condition.
+- reduce: aggregates a collection into a single value.
+- find: finds the first matching element.
+- any: checks whether at least one element matches.
+- all: checks whether all elements match.
 
-Ví dụ:
+Example:
 
 ~~~text
 let activeNames =
@@ -643,21 +643,21 @@ let activeNames =
         .map(customer.name)
 ~~~
 
-### 12.4. Mutation và immutability
+### 12.4. Mutation and Immutability
 
-Một operation có thể tạo collection mới hoặc thay đổi collection hiện tại. Cần hiểu điều này để tránh vô tình sửa dữ liệu dùng chung.
+An operation may create a new collection or modify the existing collection. Understand this to avoid accidentally mutating shared data.
 
-### 12.5. Lazy và eager evaluation
+### 12.5. Lazy and Eager Evaluation
 
-Eager evaluation tính ngay kết quả collection. Lazy evaluation trì hoãn tính toán cho đến khi cần. Lazy có thể tiết kiệm bộ nhớ nhưng có thể khiến một biểu thức chạy nhiều lần nếu không cache.
+Eager evaluation computes collection results immediately. Lazy evaluation defers computation until needed. Lazy evaluation can save memory but may cause an expression to execute multiple times if not cached.
 
-## 13. Một số họ DSL thường gặp trong khoa học máy tính
+## 13. Common DSL Families in Computer Science
 
-Không có một cú pháp chung cho mọi DSL. Tuy nhiên, nhiều DSL có thể được nhóm theo mục đích.
+There is no single syntax shared by all DSLs. However, many DSLs can be grouped by purpose.
 
 ### 13.1. Query DSL
 
-Query DSL mô tả cách tìm, lọc, kết hợp và tổng hợp dữ liệu.
+A query DSL describes how to find, filter, join, and aggregate data.
 
 ~~~text
 orders
@@ -666,11 +666,11 @@ orders
     .sum(total)
 ~~~
 
-Cần hiểu schema, predicate, null logic, join và pagination.
+Understand schemas, predicates, null logic, joins, and pagination.
 
 ### 13.2. Rule DSL
 
-Rule DSL mô tả điều kiện và hành động:
+A rule DSL describes conditions and actions:
 
 ~~~text
 rule "adult_customer" {
@@ -679,11 +679,11 @@ rule "adult_customer" {
 }
 ~~~
 
-Cần hiểu activation, priority, conflict resolution và side effect.
+Understand activation, priority, conflict resolution, and side effects.
 
 ### 13.3. Workflow DSL
 
-Workflow DSL mô tả các bước và quan hệ thực thi:
+A workflow DSL describes steps and execution relationships:
 
 ~~~text
 workflow "onboard_customer" {
@@ -693,11 +693,11 @@ workflow "onboard_customer" {
 }
 ~~~
 
-Cần hiểu state, transition, branch, retry, timeout và compensation.
+Understand states, transitions, branches, retries, timeouts, and compensation.
 
 ### 13.4. API DSL
 
-API DSL mô tả endpoint, schema, request và response:
+An API DSL describes endpoints, schemas, requests, and responses:
 
 ~~~text
 operation getCustomer {
@@ -707,11 +707,11 @@ operation getCustomer {
 }
 ~~~
 
-Cần hiểu contract, versioning, validation và authentication.
+Understand contracts, versioning, validation, and authentication.
 
 ### 13.5. Integration DSL
 
-Integration DSL mô tả cách kết nối service hoặc ứng dụng:
+An integration DSL describes how to connect services or applications:
 
 ~~~text
 connector "billing" {
@@ -721,29 +721,29 @@ connector "billing" {
 }
 ~~~
 
-Cần hiểu protocol, credentials, retry, idempotency và error mapping.
+Understand protocols, credentials, retries, idempotency, and error mapping.
 
-### 13.6. Configuration và build DSL
+### 13.6. Configuration and Build DSL
 
-Các DSL này mô tả dependency, build step, deployment hoặc cấu hình. Người học cần phân biệt khai báo cấu hình với logic có thể thực thi.
+These DSLs describe dependencies, build steps, deployments, or configuration. Learners need to distinguish declarative configuration from executable logic.
 
-## 14. Từ source đến kết quả: parser, AST và runtime
+## 14. From Source to Result: Parser, AST, and Runtime
 
-Khi một DSL được thực thi, source text thường đi qua nhiều bước.
+When a DSL is executed, source text typically passes through multiple stages.
 
 ### 14.1. Parsing
 
-Parser kiểm tra source có đúng grammar không và tạo cấu trúc nội bộ.
+The parser checks whether the source conforms to the grammar and builds an internal structure.
 
 ### 14.2. Abstract Syntax Tree
 
-AST biểu diễn cấu trúc chương trình. Ví dụ:
+An AST represents program structure. For example:
 
 ~~~text
 let total = price * quantity
 ~~~
 
-Có thể được biểu diễn khái quát:
+Can be conceptually represented as:
 
 ~~~text
 VariableDeclaration
@@ -754,161 +754,161 @@ VariableDeclaration
       Identifier: quantity
 ~~~
 
-### 14.3. Semantic analysis
+### 14.3. Semantic Analysis
 
-Compiler kiểm tra:
-- Tên có được khai báo không?
-- Kiểu hai operand có tương thích không?
-- Function có tồn tại không?
-- Có quyền gọi operation đó không?
-- Control flow có hợp lệ không?
+The compiler checks:
+- Are names declared?
+- Are the types of the two operands compatible?
+- Does the function exist?
+- Is there permission to call that operation?
+- Is control flow valid?
 
-### 14.4. Intermediate representation
+### 14.4. Intermediate Representation
 
-IR biểu diễn chương trình theo dạng dễ phân tích và tối ưu hơn source syntax.
+IR represents the program in a form that is easier to analyze and optimize than source syntax.
 
-### 14.5. Interpretation và compilation
+### 14.5. Interpretation and Compilation
 
-- Interpreter đọc cấu trúc DSL và thực hiện trực tiếp.
-- Compiler chuyển DSL thành code hoặc bytecode rồi runtime thực thi.
+- An interpreter reads the DSL structure and executes it directly.
+- A compiler transforms the DSL into code or bytecode, which the runtime then executes.
 
-Một hệ thống có thể kết hợp cả hai, ví dụ compile một số biểu thức và interpret các phần còn lại.
+A system may combine both, such as compiling certain expressions and interpreting the remaining parts.
 
-### 14.6. Generated code
+### 14.6. Generated Code
 
-Generated code có thể là Java, bytecode, SQL, JavaScript, native code hoặc instruction riêng. Người dùng DSL thường không cần sửa code sinh trực tiếp, nhưng nên biết cách xem nó khi debug hoặc tối ưu.
+Generated code may be Java, bytecode, SQL, JavaScript, native code, or custom instructions. DSL users usually do not need to edit generated code directly, but should know how to inspect it when debugging or optimizing.
 
-## 15. Chạy, kiểm tra và lặp lại
+## 15. Run, Check, and Iterate
 
-Một quy trình học hiệu quả là vòng lặp nhỏ:
+An effective learning workflow is a tight feedback loop:
 
 ~~~text
-Viết một thay đổi nhỏ
+Write a small change
         |
         v
 Validate / Compile
         |
         v
-Chạy chương trình
+Run the program
         |
         v
-Quan sát kết quả
+Observe the result
         |
         v
-So sánh với dự đoán
+Compare with prediction
         |
         v
-Sửa và thử lại
+Fix and try again
 ~~~
 
-### 15.1. Validate trước khi chạy
+### 15.1. Validate Before Running
 
-Nếu toolchain có validator, hãy chạy nó để phát hiện lỗi cú pháp, kiểu và contract trước runtime.
+If the toolchain includes a validator, run it to catch syntax, type, and contract errors before runtime.
 
-### 15.2. Dùng input nhỏ
+### 15.2. Use Small Inputs
 
-Bắt đầu với một hoặc hai record. Input nhỏ giúp dễ dự đoán output và xác định nguyên nhân khi kết quả sai.
+Start with one or two records. Small inputs make it easy to predict outputs and identify causes when results are wrong.
 
-### 15.3. Thay một yếu tố mỗi lần
+### 15.3. Change One Factor at a Time
 
-Khi thử nghiệm, chỉ đổi một biểu thức hoặc một giá trị. Nếu đổi nhiều thứ cùng lúc, khó biết thay đổi nào gây ra kết quả.
+When experimenting, change only one expression or one value. Changing multiple things at once makes it hard to tell which change caused the result.
 
-### 15.4. Ghi expected và actual output
+### 15.4. Record Expected and Actual Output
 
-Viết kết quả mong đợi trước khi chạy. Sau đó so sánh với output thật. Đây là cách đơn giản để phát hiện hiểu sai semantics.
+Write down the expected result before running. Then compare it with the actual output. This is a simple way to catch misunderstandings of semantics.
 
-### 15.5. Lưu ví dụ tối thiểu
+### 15.5. Save Minimal Examples
 
-Khi gặp bug, tạo một ví dụ nhỏ nhất vẫn tái hiện lỗi. Minimal reproduction giúp debug nhanh và có thể trở thành regression test.
+When encountering a bug, create the smallest example that still reproduces the error. A minimal reproduction speeds up debugging and can become a regression test.
 
-## 16. Nhận diện các loại lỗi
+## 16. Recognizing Error Types
 
-Không phải lỗi nào cũng có cùng nguyên nhân hoặc cách sửa.
+Not every error has the same cause or fix.
 
-| Loại lỗi | Thời điểm thường xuất hiện | Ví dụ |
+| Error Type | Typical Stage | Example |
 |---|---|---|
-| Lexical error | Phân tích token | Ký tự không hợp lệ |
-| Syntax error | Parsing | Thiếu dấu ngoặc |
-| Name resolution error | Phân tích tên | Dùng biến chưa khai báo |
-| Type error | Kiểm tra kiểu | Cộng số với object không hỗ trợ |
-| Semantic error | Kiểm tra ngữ nghĩa | Dùng operation sai trạng thái |
-| Runtime error | Khi chạy | Chia cho 0, timeout |
-| Integration error | Gọi hệ thống ngoài | API trả 503 |
-| Logic error | Kết quả sai nhưng chương trình chạy | Điều kiện nghiệp vụ viết ngược |
+| Lexical error | Tokenization | Invalid character |
+| Syntax error | Parsing | Missing parenthesis |
+| Name resolution error | Name resolution | Using an undeclared variable |
+| Type error | Type checking | Adding a number and an unsupported object |
+| Semantic error | Semantic checking | Using an operation in an invalid state |
+| Runtime error | Execution | Division by zero, timeout |
+| Integration error | Calling external system | API returns 503 |
+| Logic error | Wrong result though program runs | Inverted business condition |
 
-### 16.1. Đọc thông báo lỗi
+### 16.1. Reading Error Messages
 
-Khi nhận lỗi, hãy tìm:
+When receiving an error, look for:
 - Error code.
 - Message.
-- File hoặc module.
-- Dòng và cột.
+- File or module.
+- Line and column.
 - Source span.
-- Expected token hoặc type.
+- Expected token or type.
 - Cause chain.
-- Correlation ID nếu lỗi runtime/integration.
+- Correlation ID for runtime/integration errors.
 
-### 16.2. Sửa lỗi từ nguyên nhân đầu tiên
+### 16.2. Fix Errors from the First Root Cause
 
-Một lỗi parser có thể gây nhiều lỗi tiếp theo. Hãy sửa lỗi đầu tiên hoặc lỗi gốc rồi chạy lại, thay vì cố sửa tất cả thông báo cùng lúc.
+One parser error can trigger many cascading errors. Fix the first or root error and re-run, rather than trying to fix all messages at once.
 
-### 16.3. Phân biệt lỗi compiler và lỗi chương trình
+### 16.3. Distinguish Compiler Errors and Program Errors
 
-Compiler báo type mismatch khác với chương trình chạy thành công nhưng tính sai kết quả. Một trường hợp cần sửa source hoặc schema; trường hợp kia cần kiểm tra logic.
+A compiler reporting a type mismatch differs from a program running successfully yet computing the wrong result. One case requires fixing source or schema; the other requires checking logic.
 
-## 17. Debug một chương trình DSL
+## 17. Debugging a DSL Program
 
-Debug là quá trình xác định trạng thái và bước khiến chương trình có hành vi không mong đợi.
+Debugging is the process of identifying the state and step that cause a program to behave unexpectedly.
 
-### 17.1. Bắt đầu từ một ví dụ tái hiện
+### 17.1. Start from a Reproducible Example
 
-Ghi lại source DSL, input, cấu hình, version runtime, expected output, actual output và error hoặc trace.
+Record the DSL source, input, configuration, runtime version, expected output, actual output, and error or trace.
 
-### 17.2. Kiểm tra từng lớp
+### 17.2. Inspect Layer by Layer
 
-Nếu chương trình có compiler:
-1. Xem source.
-2. Xem AST hoặc diagnostic.
-3. Xem IR nếu có.
-4. Xem generated code nếu cần.
-5. Quan sát runtime behavior.
+If the program has a compiler:
+1. Inspect source.
+2. Inspect AST or diagnostics.
+3. Inspect IR if available.
+4. Inspect generated code if needed.
+5. Observe runtime behavior.
 
-Không cần kiểm tra mọi lớp cho mọi lỗi. Bắt đầu từ thông tin lỗi chỉ ra.
+You do not need to inspect every layer for every error. Start where the error points.
 
 ### 17.3. Logging
 
-Log giúp ghi nhận các mốc thực thi. Nên log dữ liệu đủ để điều tra nhưng không ghi secret hoặc dữ liệu nhạy cảm không cần thiết.
+Logs record execution milestones. Log enough data to investigate, but do not record secrets or unnecessary sensitive data.
 
-### 17.4. Breakpoint và stepping
+### 17.4. Breakpoints and Stepping
 
-Nếu debugger hỗ trợ DSL source mapping, đặt breakpoint tại DSL line và chạy từng bước. Nếu chỉ debug generated code, dùng source map hoặc metadata để liên kết về DSL.
+If the debugger supports DSL source mapping, place breakpoints on DSL lines and step through. If debugging only generated code, use source maps or metadata to map back to the DSL.
 
-### 17.5. Inspect state
+### 17.5. Inspect State
 
-Quan sát biến, context, current workflow step hoặc query result ở từng điểm. Kiểm tra giả định về input trước khi kết luận compiler sai.
+Observe variables, context, current workflow step, or query results at each point. Verify assumptions about input before concluding the compiler is wrong.
 
-### 17.6. Debug integration
+### 17.6. Debugging Integrations
 
-Khi DSL gọi service ngoài, lưu correlation ID, request ID, operation, duration và error code. Phân biệt lỗi từ DSL, adapter, network và provider.
+When a DSL calls an external service, record correlation ID, request ID, operation, duration, and error code. Distinguish errors from the DSL, adapter, network, and provider.
 
-## 18. Viết chương trình nhỏ theo từng bước
+## 18. Writing Small Programs Step by Step
 
-Một cách học tốt là bắt đầu từ bài toán cụ thể rồi mở rộng dần.
+A good way to learn is to start from a concrete problem and expand gradually.
 
-Giả sử cần phân loại đơn hàng theo tổng tiền.
+Suppose we need to classify orders by total amount.
 
-### Bước 1: Xác định input
+### Step 1: Identify Input
 
 ~~~text
 order.total: Decimal
 ~~~
 
-### Bước 2: Xác định quy tắc
+### Step 2: Identify Rules
 
-- Tổng tiền từ 1.000.000 trở lên: nhóm HIGH_VALUE.
-- Còn lại: nhóm STANDARD.
+- Total amount of 1,000,000 or more: HIGH_VALUE group.
+- Otherwise: STANDARD group.
 
-### Bước 3: Viết biểu thức
+### Step 3: Write the Expression
 
 ~~~text
 if order.total >= 1000000 {
@@ -918,7 +918,7 @@ if order.total >= 1000000 {
 }
 ~~~
 
-### Bước 4: Thử dữ liệu biên
+### Step 4: Test Boundary Data
 
 | Input | Expected |
 |---:|---|
@@ -927,11 +927,11 @@ if order.total >= 1000000 {
 | 1000000 | HIGH_VALUE |
 | 1000001 | HIGH_VALUE |
 
-### Bước 5: Thử dữ liệu không hợp lệ
+### Step 5: Test Invalid Data
 
-Nếu order.total là null hoặc âm, chương trình xử lý thế nào? Bổ sung validation hoặc quy tắc phù hợp với domain.
+If order.total is null or negative, how does the program handle it? Add validation or rules appropriate to the domain.
 
-### Bước 6: Tách thành function
+### Step 6: Extract into a Function
 
 ~~~text
 function classifyOrder(total: Decimal): String {
@@ -942,24 +942,24 @@ function classifyOrder(total: Decimal): String {
 }
 ~~~
 
-### Bước 7: Kiểm thử
+### Step 7: Test
 
-Gọi function với các giá trị biên và xác nhận kết quả. Sau đó thử gọi từ workflow hoặc API operation nếu DSL hỗ trợ.
+Call the function with boundary values and verify the results. Then try calling it from a workflow or API operation if the DSL supports it.
 
-## 19. Tư duy thiết kế: mô tả ý định trước khi chọn cú pháp
+## 19. Design Mindset: Describe Intent Before Choosing Syntax
 
-Một DSL được thiết kế để thể hiện ý định. Khi học, hãy diễn đạt bài toán bằng ngôn ngữ tự nhiên trước.
+A DSL is designed to express intent. When learning, state the problem in natural language first.
 
-Ví dụ: “Lấy các đơn đã thanh toán trong tháng, nhóm theo khách hàng và tính tổng tiền.”
+Example: "Retrieve paid orders in the month, group by customer, and calculate total amount."
 
-Sau đó xác định:
-- Nguồn dữ liệu: orders.
-- Điều kiện: status = PAID.
-- Khoảng thời gian: trong tháng.
-- Nhóm: customerId.
-- Phép tổng hợp: sum(total).
+Then identify:
+- Data source: orders.
+- Condition: status = PAID.
+- Time range: within the month.
+- Grouping: customerId.
+- Aggregation: sum(total).
 
-Rồi mới viết DSL:
+Only then write the DSL:
 
 ~~~text
 orders
@@ -969,77 +969,77 @@ orders
     .sum(total)
 ~~~
 
-Cách làm này giúp tránh chọn cú pháp trước khi hiểu bài toán.
+This approach helps avoid choosing syntax before understanding the problem.
 
-### 19.1. Xác định input và output
+### 19.1. Identify Input and Output
 
-Mọi chương trình nên có input và output rõ. Nếu không biết output mong đợi, rất khó xác định chương trình đúng hay sai.
+Every program should have clear input and output. Without knowing the expected output, it is very hard to determine whether the program is right or wrong.
 
-### 19.2. Xác định invariant
+### 19.2. Identify Invariants
 
-Invariant là điều kiện luôn phải đúng, ví dụ quantity phải lớn hơn 0 hoặc một đơn hàng đã hoàn tất không thể quay lại trạng thái NEW.
+An invariant is a condition that must always hold, for example quantity must be greater than 0 or a completed order cannot return to the NEW state.
 
-### 19.3. Xác định side effect
+### 19.3. Identify Side Effects
 
-Ghi rõ thao tác nào chỉ tính toán và thao tác nào thay đổi hệ thống. Điều này quan trọng với retry, test và tối ưu hóa.
+Document which operations only compute and which modify the system. This matters for retries, testing, and optimization.
 
-### 19.4. Xác định lỗi
+### 19.4. Identify Errors
 
-Nêu trước điều gì xảy ra khi thiếu dữ liệu, sai kiểu, resource không tồn tại hoặc service ngoài không phản hồi.
+State upfront what happens when data is missing, types mismatch, resources do not exist, or external services fail to respond.
 
-## 20. Thực hành và xây dựng thói quen học
+## 20. Practice and Building Study Habits
 
-Học DSL cần thực hành ngắn, đều đặn và có phản hồi.
+Learning a DSL requires short, consistent practice with feedback.
 
-### 20.1. Từ ví dụ đến biến thể
+### 20.1. From Examples to Variations
 
-Với mỗi ví dụ:
-1. Chạy nguyên bản.
-2. Thay literal.
-3. Thêm một điều kiện.
-4. Thêm một trường dữ liệu.
-5. Cố ý tạo lỗi.
-6. Giải thích sự khác biệt.
+For each example:
+1. Run as-is.
+2. Change a literal.
+3. Add a condition.
+4. Add a data field.
+5. Intentionally introduce an error.
+6. Explain the difference.
 
-### 20.2. Bài tập theo mức độ
+### 20.2. Exercises by Difficulty Level
 
-- Mức 1: đọc và dự đoán output.
-- Mức 2: sửa một biểu thức.
-- Mức 3: viết một function hoặc query.
-- Mức 4: kết hợp nhiều cấu trúc.
-- Mức 5: xử lý lỗi và dữ liệu biên.
-- Mức 6: tối ưu, kiểm thử và giải thích trade-off.
+- Level 1: read and predict output.
+- Level 2: modify an expression.
+- Level 3: write a function or query.
+- Level 4: combine multiple constructs.
+- Level 5: handle errors and boundary data.
+- Level 6: optimize, test, and explain trade-offs.
 
-### 20.3. Tự giải thích
+### 20.3. Self-Explanation
 
-Sau khi hoàn thành bài tập, viết vài câu:
-- Bài toán cần giải quyết là gì?
-- DSL biểu diễn bài toán ra sao?
-- Vì sao chọn cấu trúc đó?
-- Input đặc biệt nào cần kiểm tra?
-- Giới hạn hoặc giả định nào còn lại?
+After completing an exercise, write a few sentences:
+- What problem needs to be solved?
+- How does the DSL express the problem?
+- Why was that construct chosen?
+- What special inputs need to be tested?
+- What limitations or assumptions remain?
 
-### 20.4. Xem lại lỗi cũ
+### 20.4. Reviewing Past Errors
 
-Ghi lại lỗi, nguyên nhân và cách sửa. Sau một thời gian, nhóm lỗi theo cú pháp, kiểu, logic, runtime và integration để nhận ra khuynh hướng.
+Record errors, causes, and fixes. After a while, group errors by syntax, type, logic, runtime, and integration to recognize patterns.
 
-### 20.5. Tạo portfolio nhỏ
+### 20.5. Build a Small Portfolio
 
-Lưu một số chương trình:
-- Query dữ liệu.
-- Rule phân loại.
-- Workflow đơn giản.
+Save several programs:
+- Data query.
+- Classification rule.
+- Simple workflow.
 - API contract.
-- Integration có retry.
-- Ví dụ có test.
+- Integration with retry.
+- Example with tests.
 
-Một portfolio nhỏ giúp thể hiện khả năng áp dụng DSL trong nhiều ngữ cảnh.
+A small portfolio demonstrates the ability to apply DSLs across multiple contexts.
 
-## 21. Làm việc với ví dụ và dữ liệu an toàn
+## 21. Working Safely with Examples and Data
 
-Bài tập nên dùng dữ liệu giả lập.
+Exercises should use synthetic data.
 
-### 21.1. Dữ liệu mẫu
+### 21.1. Sample Data
 
 ~~~text
 customers = [
@@ -1049,282 +1049,282 @@ customers = [
 ]
 ~~~
 
-### 21.2. Không dùng thông tin thật
+### 21.2. Do Not Use Real Data
 
-Không đưa password, token, số thẻ, dữ liệu cá nhân hoặc nội dung production vào bài tập và log.
+Do not put passwords, tokens, card numbers, personal data, or production content into exercises and logs.
 
-### 21.3. Kiểm tra tác dụng phụ
+### 21.3. Check Side Effects
 
-Nếu DSL có thể gửi email, tạo giao dịch hoặc ghi database, hãy dùng mock hoặc sandbox. Đọc kỹ thao tác trước khi chạy trên môi trường thật.
+If a DSL can send emails, create transactions, or write to a database, use a mock or sandbox. Read operations carefully before running in a real environment.
 
-### 21.4. Quản lý secret
+### 21.4. Managing Secrets
 
-Secret nên được cấp qua cơ chế quản lý credential của môi trường. Không hardcode trong source hoặc commit vào repository.
+Secrets should be supplied through the environment's credential management mechanism. Do not hardcode them in source or commit them to a repository.
 
-## 22. Làm việc nhóm và quản lý source DSL
+## 22. Teamwork and Managing DSL Source
 
-Một chương trình DSL cũng cần được quản lý như source code.
+A DSL program also needs to be managed like source code.
 
-### 22.1. Version control
+### 22.1. Version Control
 
-Lưu file DSL trong Git hoặc hệ thống version control tương đương. Commit nên mô tả thay đổi về hành vi, không chỉ ghi update.
+Store DSL files in Git or an equivalent version control system. Commits should describe behavioral changes, not just say update.
 
-### 22.2. Code review
+### 22.2. Code Review
 
-Reviewer có thể kiểm tra:
-- Bài toán và điều kiện.
+Reviewers can check:
+- Problem and conditions.
 - Input/output.
-- Type và validation.
-- Side effect.
+- Types and validation.
+- Side effects.
 - Error handling.
 - Test cases.
-- Hiệu năng nếu liên quan.
+- Performance if relevant.
 
 ### 22.3. Formatter
 
-Formatter giúp source thống nhất về indentation, quote style, line break và cách trình bày block.
+A formatter keeps source consistent in indentation, quote style, line breaks, and block layout.
 
 ### 22.4. Linter
 
-Linter có thể phát hiện biến không dùng, nhánh unreachable, expression nguy hiểm, query không giới hạn hoặc cấu hình thiếu timeout.
+A linter can detect unused variables, unreachable branches, dangerous expressions, unbounded queries, or configurations missing timeouts.
 
-### 22.5. Tài liệu hóa
+### 22.5. Documentation
 
-Mỗi module hoặc workflow nên có mô tả mục đích, input, output, dependency, error behavior và ví dụ.
+Each module or workflow should describe its purpose, inputs, outputs, dependencies, error behavior, and examples.
 
-## 23. Kiểm thử chương trình DSL
+## 23. Testing DSL Programs
 
-Test xác nhận chương trình hoạt động theo contract.
+Tests verify that a program behaves according to its contract.
 
-### 23.1. Unit test
+### 23.1. Unit Tests
 
-Kiểm tra một expression, function hoặc rule riêng biệt.
+Verify an individual expression, function, or rule in isolation.
 
-### 23.2. Boundary test
+### 23.2. Boundary Tests
 
-Kiểm tra giá trị ngay dưới, đúng bằng và ngay trên ngưỡng. Ví dụ age 17, 18 và 19 khi điều kiện là age >= 18.
+Test values immediately below, equal to, and immediately above thresholds. For example age 17, 18, and 19 when the condition is age >= 18.
 
-### 23.3. Negative test
+### 23.3. Negative Tests
 
-Dùng input thiếu field, sai kiểu, null hoặc giá trị ngoài range để kiểm tra validation.
+Use inputs with missing fields, wrong types, null, or out-of-range values to test validation.
 
-### 23.4. Integration test
+### 23.4. Integration Tests
 
-Kiểm tra DSL với database, API hoặc message broker. Nên dùng sandbox hoặc test double nếu không cần gọi hệ thống thật.
+Test the DSL with databases, APIs, or message brokers. Use sandboxes or test doubles if calling real systems is unnecessary.
 
-### 23.5. Regression test
+### 23.5. Regression Tests
 
-Khi thay đổi rule hoặc query, chạy lại các case cũ để bảo đảm hành vi không bị thay đổi ngoài dự kiến.
+When changing rules or queries, re-run old cases to ensure behavior has not changed unexpectedly.
 
-### 23.6. Property-based test
+### 23.6. Property-Based Tests
 
-Sinh nhiều input và kiểm tra invariant, ví dụ tổng số phần tử sau filter không vượt số phần tử đầu vào.
+Generate many inputs and check invariants, for example the number of elements after filtering never exceeds the number of input elements.
 
-### 23.7. Snapshot test
+### 23.7. Snapshot Tests
 
-Với output có cấu trúc, snapshot test có thể phát hiện thay đổi. Cần review snapshot mới để tránh chấp nhận thay đổi sai một cách máy móc.
+For structured outputs, snapshot tests can detect changes. Review new snapshots carefully to avoid blindly accepting wrong changes.
 
-## 24. Hiệu năng ở mức nhập môn
+## 24. Introductory Performance Concepts
 
-Người mới chưa cần tối ưu sớm, nhưng nên hiểu một số nguyên tắc.
+Beginners do not need premature optimization, but should understand a few principles.
 
-### 24.1. Đo trước khi tối ưu
+### 24.1. Measure Before Optimizing
 
-Không suy đoán bottleneck từ số dòng source. Dùng benchmark và profiler khi chương trình có yêu cầu hiệu năng.
+Do not guess bottlenecks from line counts in source. Use benchmarks and profilers when the program has performance requirements.
 
-### 24.2. Tránh công việc thừa
+### 24.2. Avoid Unnecessary Work
 
-- Không đọc dữ liệu nhiều lần nếu có thể dùng lại kết quả an toàn.
-- Chỉ lấy field cần thiết.
-- Dùng batch khi API hỗ trợ.
-- Giới hạn collection và query result.
-- Tránh vòng lặp không có điều kiện dừng.
+- Do not read data multiple times if results can be safely reused.
+- Fetch only required fields.
+- Use batching when APIs support it.
+- Bound collections and query results.
+- Avoid loops without termination conditions.
 
-### 24.3. Hiểu chi phí I/O
+### 24.3. Understand I/O Cost
 
-Một lời gọi network hoặc database thường đắt hơn nhiều phép tính số học. Giảm round trip có thể có tác động lớn hơn tối ưu một expression nhỏ.
+A network or database call is usually much more expensive than many arithmetic operations. Reducing round trips can have a much bigger impact than optimizing a small expression.
 
-### 24.4. Hiểu code generation
+### 24.4. Understand Code Generation
 
-Nếu DSL compile thành code, hãy tìm cách xem IR hoặc code sinh khi cần. Không chỉnh sửa artifact sinh trực tiếp nếu toolchain sẽ tạo lại nó.
+If the DSL compiles to code, learn how to inspect IR or generated code when needed. Do not edit generated artifacts directly if the toolchain will regenerate them.
 
-### 24.5. Giữ chương trình dễ hiểu
+### 24.5. Keep Programs Understandable
 
-Tối ưu quá sớm có thể làm source khó đọc và khó sửa. Ưu tiên tính đúng, sau đó đo và tối ưu phần thực sự quan trọng.
+Premature optimization can make source hard to read and maintain. Prioritize correctness, then measure and optimize what actually matters.
 
-## 25. Những lỗi thường gặp của người mới
+## 25. Common Beginner Mistakes
 
-### 25.1. Học thuộc cú pháp mà không hiểu semantics
+### 25.1. Memorizing Syntax Without Understanding Semantics
 
-Biết viết filter chưa đủ; cần hiểu predicate được đánh giá khi nào, null được xử lý ra sao và kết quả có được tính ngay không.
+Knowing how to write filter is not enough; you need to understand when the predicate is evaluated, how null is handled, and whether results are computed eagerly.
 
-### 25.2. Bỏ qua kiểu dữ liệu
+### 25.2. Ignoring Data Types
 
-Một giá trị "10" là string, còn 10 có thể là integer. So sánh hoặc cộng hai kiểu này có thể không hợp lệ hoặc có kết quả khác.
+A value "10" is a string, whereas 10 may be an integer. Comparing or adding these two types may be invalid or produce different results.
 
-### 25.3. Không đọc error message
+### 25.3. Not Reading Error Messages
 
-Thông báo lỗi thường chỉ rõ file, vị trí và expected type/token. Đọc phần đầu tiên của lỗi trước khi sửa source.
+Error messages usually indicate the file, position, and expected type/token. Read the first part of the error before editing source.
 
-### 25.4. Thay đổi quá nhiều thứ cùng lúc
+### 25.4. Changing Too Many Things at Once
 
-Khi có lỗi, thay từng phần và chạy lại để tìm nguyên nhân.
+When errors occur, change one part at a time and re-run to find the cause.
 
-### 25.5. Dùng dữ liệu quá lớn khi chưa hiểu chương trình
+### 25.5. Using Overly Large Data Before Understanding the Program
 
-Bắt đầu với input nhỏ. Khi kết quả đúng, tăng quy mô để kiểm tra hiệu năng và giới hạn.
+Start with small inputs. Once results are correct, scale up to check performance and limits.
 
-### 25.6. Không kiểm tra giá trị biên
+### 25.6. Failing to Test Boundary Values
 
-Các lỗi thường xuất hiện tại null, empty list, zero, negative number, maximum value và thời điểm chuyển ngày.
+Bugs often appear at null, empty lists, zero, negative numbers, maximum values, and date transitions.
 
-### 25.7. Nhầm lỗi runtime với lỗi logic
+### 25.7. Confusing Runtime Errors with Logic Errors
 
-Chương trình chạy không lỗi không có nghĩa kết quả đúng. Luôn có expected output hoặc invariant để đối chiếu.
+A program running without errors does not mean the result is right. Always have expected outputs or invariants to verify against.
 
-### 25.8. Copy ví dụ mà không thay đổi
+### 25.8. Copying Examples Without Modifying Them
 
-Hãy sửa ví dụ và dự đoán kết quả. Nếu chỉ copy, người học khó biết mình đã hiểu hay chưa.
+Modify examples and predict the results. If you only copy, it is hard to know whether you actually understand.
 
-### 25.9. Bỏ qua version
+### 25.9. Ignoring Versions
 
-Cú pháp hoặc runtime behavior có thể thay đổi giữa các version. Kiểm tra tài liệu đúng version đang dùng.
+Syntax or runtime behavior can change across versions. Check the documentation for the exact version in use.
 
-### 25.10. Không ghi lại cách tái hiện
+### 25.10. Not Recording Reproduction Steps
 
-Khi hỏi trợ giúp, cung cấp source nhỏ, input, output mong đợi, output thực tế và version toolchain. Điều này giúp người khác hỗ trợ chính xác hơn.
+When asking for help, provide minimal source, input, expected output, actual output, and toolchain version. This helps others assist accurately.
 
-## 26. Lộ trình học đề xuất
+## 26. Recommended Learning Roadmap
 
-Một lộ trình có thể chia thành các giai đoạn.
+A roadmap can be divided into stages.
 
-| Giai đoạn | Nội dung | Kết quả mong đợi |
+| Stage | Content | Expected Outcome |
 |---|---|---|
-| 1. Làm quen | DSL, môi trường, chương trình đầu tiên | Chạy được ví dụ cơ bản |
-| 2. Cú pháp | Token, grammar, biến, expression | Đọc và viết source đơn giản |
-| 3. Kiểu dữ liệu | Primitive, collection, record, null | Xác định input/output đúng kiểu |
-| 4. Điều khiển | Condition, loop, function | Xây logic có cấu trúc |
-| 5. Mô hình miền | Query, rule, workflow hoặc API | Diễn đạt một use case thực tế |
-| 6. Lỗi | Validation, runtime, integration error | Xử lý tình huống bất thường |
-| 7. Kiểm thử | Unit, boundary, integration, regression | Chứng minh hành vi |
-| 8. Hiệu năng | Profiling, query plan, code generation | Tìm và giải quyết bottleneck |
-| 9. Dự án | Kết hợp nhiều thành phần | Xây một ứng dụng nhỏ hoàn chỉnh |
+| 1. Familiarization | DSL, environment, first program | Run basic examples |
+| 2. Syntax | Tokens, grammar, variables, expressions | Read and write simple source |
+| 3. Data types | Primitives, collections, records, null | Define properly typed inputs/outputs |
+| 4. Control flow | Conditionals, loops, functions | Build structured logic |
+| 5. Domain modeling | Queries, rules, workflows, or APIs | Express a realistic use case |
+| 6. Errors | Validation, runtime, integration errors | Handle abnormal situations |
+| 7. Testing | Unit, boundary, integration, regression | Prove behavior |
+| 8. Performance | Profiling, query plans, code generation | Find and resolve bottlenecks |
+| 9. Project | Combine multiple components | Build a complete small application |
 
-### 26.1. Mốc hoàn thành cơ bản
+### 26.1. Basic Milestone
 
-Người học có thể:
-- Đọc một ví dụ DSL và giải thích từng thành phần.
-- Viết chương trình ngắn với biến và biểu thức.
-- Dùng điều kiện và collection.
-- Nhận diện lỗi cú pháp và kiểu.
-- Chạy test đơn giản.
+Learners can:
+- Read a DSL example and explain each component.
+- Write short programs with variables and expressions.
+- Use conditionals and collections.
+- Identify syntax and type errors.
+- Run simple tests.
 
-### 26.2. Mốc ứng dụng
+### 26.2. Applied Milestone
 
-Người học có thể xây query, rule hoặc workflow nhỏ, dùng schema, xử lý lỗi và viết test.
+Learners can build small queries, rules, or workflows, use schemas, handle errors, and write tests.
 
-### 26.3. Mốc nâng cao
+### 26.3. Advanced Milestone
 
-Người học có thể đọc IR hoặc generated code, đánh giá optimization, thiết kế integration contract và phân tích trade-off runtime.
+Learners can read IR or generated code, evaluate optimizations, design integration contracts, and analyze runtime trade-offs.
 
-## 27. Bài tập thực hành
+## 27. Practice Exercises
 
-Các bài tập dưới đây dùng cú pháp minh họa. Hãy chuyển sang cú pháp thực tế của DSL đang học.
+The exercises below use illustrative syntax. Adapt them to the actual syntax of the DSL you are learning.
 
-### Bài 1: Hello
+### Exercise 1: Hello
 
-Viết chương trình in ra tên DSL và một câu chào. Giải thích token và câu lệnh được sử dụng.
+Write a program that prints the DSL name and a greeting. Explain the tokens and statements used.
 
-### Bài 2: Tính toán
+### Exercise 2: Calculation
 
-Khai báo price và quantity, tính subtotal và in kết quả. Thử quantity bằng 0 và số âm.
+Declare price and quantity, compute subtotal, and print the result. Try quantity equal to 0 and negative numbers.
 
-### Bài 3: Phân loại
+### Exercise 3: Classification
 
-Viết điều kiện phân loại một số là âm, bằng 0 hoặc dương. Kiểm tra các giá trị biên.
+Write a conditional classifying a number as negative, zero, or positive. Test boundary values.
 
-### Bài 4: Collection
+### Exercise 4: Collection
 
-Cho danh sách số, lọc số chẵn và tính tổng. So sánh kết quả bằng vòng lặp và collection pipeline.
+Given a list of numbers, filter even numbers and compute the sum. Compare results using a loop versus a collection pipeline.
 
-### Bài 5: Function
+### Exercise 5: Function
 
-Viết function tính tổng có thuế. Xác định kiểu input, output và rounding rule.
+Write a function calculating total with tax. Specify input types, output type, and rounding rules.
 
-### Bài 6: Record
+### Exercise 6: Record
 
-Tạo record Customer với id, name và active. Viết biểu thức lấy các khách hàng active.
+Create a Customer record with id, name, and active. Write an expression retrieving active customers.
 
-### Bài 7: Query
+### Exercise 7: Query
 
-Từ danh sách orders, lọc đơn đã thanh toán và nhóm theo customerId.
+From a list of orders, filter paid orders and group by customerId.
 
-### Bài 8: Rule
+### Exercise 8: Rule
 
-Viết rule đánh dấu đơn cần review nếu total vượt ngưỡng hoặc riskScore cao.
+Write a rule flagging an order for review if total exceeds a threshold or riskScore is high.
 
-### Bài 9: Workflow
+### Exercise 9: Workflow
 
-Mô tả quy trình tạo đơn gồm validate, reserve inventory, authorize payment và confirm. Xác định hành vi khi thanh toán lỗi.
+Describe an order creation flow consisting of validate, reserve inventory, authorize payment, and confirm. Define behavior when payment fails.
 
-### Bài 10: Error handling
+### Exercise 10: Error Handling
 
-Tạo một integration call giả lập timeout. Thiết kế retry có giới hạn và nhánh manual review khi hết retry.
+Create an integration call simulating a timeout. Design bounded retries and a manual review branch when retries are exhausted.
 
-### Bài 11: Test
+### Exercise 11: Testing
 
-Viết các test cho giá trị bình thường, null, empty list và giá trị sát ngưỡng.
+Write tests for normal values, null, empty list, and values near thresholds.
 
-### Bài 12: Giải thích chương trình
+### Exercise 12: Explaining a Program
 
-Chọn một ví dụ đã viết và giải thích input, output, semantics, side effect, lỗi có thể xảy ra và cách kiểm thử.
+Choose an example you wrote and explain its input, output, semantics, side effects, possible errors, and how to test it.
 
-## 28. Bảng thuật ngữ nhập môn
+## 28. Introductory Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| DSL | Ngôn ngữ chuyên biệt cho một miền |
-| Domain | Lĩnh vực hoặc nhóm vấn đề được mô hình hóa |
-| Syntax | Quy tắc hình thức của source |
-| Semantics | Ý nghĩa và hành vi của chương trình |
-| Token | Đơn vị từ vựng |
-| Grammar | Quy tắc kết hợp token |
-| Parser | Thành phần phân tích cú pháp |
-| AST | Cây cú pháp trừu tượng |
-| Type system | Quy tắc kiểu dữ liệu |
-| Runtime | Môi trường thực thi |
-| Compiler | Chuyển source sang dạng thực thi khác |
-| Interpreter | Thực thi source hoặc biểu diễn trực tiếp |
-| IR | Biểu diễn trung gian |
-| Scope | Phạm vi có thể truy cập tên |
-| Literal | Giá trị viết trực tiếp trong source |
-| Expression | Cấu trúc tính ra giá trị |
-| Statement | Câu lệnh thực hiện hành động |
-| Side effect | Tác động quan sát được ngoài giá trị trả về |
-| Validation | Kiểm tra dữ liệu hoặc contract |
-| Debugging | Điều tra và sửa lỗi |
-| Benchmark | Phép đo hiệu năng có kiểm soát |
-| Profiling | Thu thập dữ liệu hành vi runtime |
-| Optimization | Biến đổi để cải thiện một mục tiêu |
-| Regression test | Test phát hiện hành vi cũ bị hỏng |
+| DSL | Domain-Specific Language |
+| Domain | Field or group of problems being modeled |
+| Syntax | Formal rules of source structure |
+| Semantics | Meaning and behavior of a program |
+| Token | Lexical unit |
+| Grammar | Rules for combining tokens |
+| Parser | Component that analyzes syntax |
+| AST | Abstract Syntax Tree |
+| Type system | Rules for data types |
+| Runtime | Execution environment |
+| Compiler | Translates source into another executable form |
+| Interpreter | Executes source or representation directly |
+| IR | Intermediate Representation |
+| Scope | Region where a name is accessible |
+| Literal | Value written directly in source |
+| Expression | Construct that evaluates to a value |
+| Statement | Command that performs an action |
+| Side effect | Observable effect beyond the return value |
+| Validation | Checking data or contracts |
+| Debugging | Investigating and fixing errors |
+| Benchmark | Controlled performance measurement |
+| Profiling | Collecting runtime behavior data |
+| Optimization | Transformation to improve a target metric |
+| Regression test | Test detecting broken existing behavior |
 
-## 29. Checklist tự học
+## 29. Self-Study Checklist
 
-Trước khi chuyển sang chủ đề tiếp theo, người học có thể tự kiểm tra:
+Before moving to the next topic, learners can self-check:
 
-- [ ] Tôi giải thích được DSL giải quyết bài toán gì.
-- [ ] Tôi phân biệt được DSL với ngôn ngữ đa mục đích và file cấu hình.
-- [ ] Tôi biết tìm quick start, syntax reference và error guide.
-- [ ] Tôi đã chạy được một chương trình nhỏ.
-- [ ] Tôi hiểu biến, literal, kiểu và expression.
-- [ ] Tôi dùng được condition, loop hoặc function cơ bản.
-- [ ] Tôi biết input và output của chương trình.
-- [ ] Tôi phân biệt lỗi syntax, type, semantic và runtime.
-- [ ] Tôi có thể tạo một ví dụ tái hiện lỗi.
-- [ ] Tôi biết viết test cho trường hợp bình thường và biên.
-- [ ] Tôi dùng dữ liệu giả lập và quản lý secret an toàn.
-- [ ] Tôi biết version compiler/runtime đang sử dụng.
+- [ ] I can explain what problem the DSL solves.
+- [ ] I can distinguish a DSL from general-purpose languages and configuration files.
+- [ ] I know how to locate the quick start, syntax reference, and error guide.
+- [ ] I have run a small program.
+- [ ] I understand variables, literals, types, and expressions.
+- [ ] I can use basic conditionals, loops, or functions.
+- [ ] I know the inputs and outputs of my program.
+- [ ] I can distinguish syntax, type, semantic, and runtime errors.
+- [ ] I can create a minimal reproduction example for a bug.
+- [ ] I know how to write tests for normal and boundary cases.
+- [ ] I use synthetic data and manage secrets safely.
+- [ ] I know which compiler/runtime version I am using.
 
-## Kết luận
+## Conclusion
 
-Học một Computer Science DSL hiệu quả bắt đầu từ việc hiểu miền vấn đề và mục đích của ngôn ngữ, sau đó tìm hiểu cú pháp, kiểu dữ liệu, semantics, runtime và công cụ hỗ trợ. Người mới nên chạy một chương trình nhỏ, thay đổi từng phần, dự đoán output và đọc lỗi theo từng lớp. Khi đã nắm biến, biểu thức, điều khiển, function và collection, có thể tiến tới query, rule, workflow, API và integration. Thực hành với input nhỏ, dữ liệu giả lập, test biên và ví dụ có thể tái hiện giúp củng cố kiến thức. Sau khi chương trình đúng, benchmark và profiling mới cho biết nơi cần tối ưu. Lộ trình từng bước này tạo nền tảng để đọc, viết, kiểm thử và áp dụng DSL vào các bài toán khoa học máy tính thực tế.
+Learning a Computer Science DSL effectively begins with understanding the problem domain and the purpose of the language, then exploring syntax, data types, semantics, runtime, and supporting tools. Beginners should run a small program, modify one piece at a time, predict outputs, and read errors layer by layer. Once comfortable with variables, expressions, control flow, functions, and collections, they can advance to queries, rules, workflows, APIs, and integrations. Practicing with small inputs, synthetic data, boundary tests, and reproducible examples reinforces understanding. After the program is correct, benchmarks and profiling show where optimization is needed. This step-by-step path builds the foundation to read, write, test, and apply DSLs to real-world computer science problems.

@@ -1,35 +1,35 @@
-# Blob URL: tạo và quản lý URL tạm cho dữ liệu trong browser
+# Blob URL: creating and managing temporary URLs for in-browser data
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích Blob, File và Blob URL khác nhau như thế nào.
-2. Tạo URL tạm bằng URL.createObjectURL() và thu hồi bằng URL.revokeObjectURL().
-3. Mô tả mối liên hệ giữa Blob URL, origin tạo URL và storage partitioning của browser.
-4. Dùng Blob URL để preview ảnh, audio/video, tạo file tải xuống và khởi chạy Worker.
-5. Quản lý vòng đời URL để tránh memory leak và lỗi race khi thay đổi giao diện.
-6. Phân biệt Blob URL với data URL, URL HTTP và FileReader.
-7. Hiểu vì sao Blob URL không phải cơ chế làm sạch nội dung hoặc ranh giới sandbox.
-8. Phòng DOM XSS khi Blob chứa HTML/SVG và cấu hình CSP theo loại tài nguyên.
-9. Xử lý CORS đúng khi tạo Blob từ response cross-origin.
-10. Chọn Blob hay streaming phù hợp với kích thước dữ liệu.
-11. Kiểm tra Blob URL bằng DevTools và xây dựng ma trận kiểm thử.
+1. Explain how `Blob`, `File`, and Blob URLs differ.
+2. Create temporary URLs using `URL.createObjectURL()` and revoke them with `URL.revokeObjectURL()`.
+3. Describe the relationship between Blob URLs, creator origins, and browser storage partitioning.
+4. Use Blob URLs to preview images, play audio/video, create downloadable files, and launch Workers.
+5. Manage URL lifecycles to avoid memory leaks and race bugs when UI changes.
+6. Distinguish Blob URLs from data URLs, HTTP URLs, and `FileReader`.
+7. Understand why Blob URLs are neither a content sanitizer nor a sandbox boundary.
+8. Prevent DOM XSS when Blobs contain HTML/SVG and configure resource-specific CSP.
+9. Handle CORS properly when creating Blobs from cross-origin responses.
+10. Choose Blob versus streaming appropriately based on data size.
+11. Inspect Blob URLs with DevTools and build a test matrix.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Blob URL giúp browser tham chiếu dữ liệu cục bộ trong một trang mà không cần upload dữ liệu lên server. Tuy nhiên, URL này vẫn có vòng đời, origin và rủi ro bảo mật cần được quản lý.
+> **Context:** The Browser Security module analyzes the security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; it also practices defending against XSS, CSRF, and clickjacking with CSP, Trusted Types, and security headers. Blob URLs help browsers reference local data within a page without uploading that data to a server. However, these URLs still carry lifecycle, origin, and security risks that must be managed.
 
-## 1. Blob là gì?
+## 1. What is a Blob?
 
-Blob (Binary Large Object) là đối tượng biểu diễn dữ liệu thô bất biến, có thể chứa văn bản, ảnh, PDF, audio, video hoặc bytes bất kỳ. Browser cung cấp Blob để ứng dụng thao tác với dữ liệu mà không cần biến nó thành một URL HTTP trên server.
+A Blob (Binary Large Object) is an object representing immutable raw data, which can contain text, images, PDFs, audio, video, or arbitrary bytes. Browsers provide `Blob` so applications can manipulate data without turning it into an HTTP URL on a server.
 
-Tạo Blob từ văn bản:
+Creating a Blob from text:
 
     const report = new Blob(
       ["Monthly report\nRevenue: 1200"],
       { type: "text/plain;charset=utf-8" }
     );
 
-Tạo Blob từ nhiều phần:
+Creating a Blob from multiple parts:
 
     const csv = new Blob(
       [
@@ -40,22 +40,22 @@ Tạo Blob từ nhiều phần:
       { type: "text/csv;charset=utf-8" }
     );
 
-Các thuộc tính và phương thức thường dùng:
+Common properties and methods:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| blob.size | Kích thước dữ liệu tính bằng byte |
-| blob.type | MIME type được gắn cho Blob |
-| blob.slice(start, end, type) | Tạo Blob con từ một khoảng bytes |
-| blob.text() | Đọc dữ liệu thành string |
-| blob.arrayBuffer() | Đọc dữ liệu thành ArrayBuffer |
-| blob.stream() | Tạo ReadableStream để đọc dữ liệu theo luồng |
+| `blob.size` | Data size in bytes |
+| `blob.type` | MIME type assigned to the Blob |
+| `blob.slice(start, end, type)` | Creates a child Blob from a byte range |
+| `blob.text()` | Reads data into a string |
+| `blob.arrayBuffer()` | Reads data into an `ArrayBuffer` |
+| `blob.stream()` | Creates a `ReadableStream` to read data sequentially |
 
-Blob bất biến sau khi được tạo. Nếu cần nội dung mới, tạo Blob khác hoặc ghép các phần thành Blob mới.
+Blobs are immutable once created. If new content is needed, create another Blob or assemble parts into a new Blob.
 
-### Blob và File
+### Blob and File
 
-File kế thừa Blob và bổ sung metadata của tệp do người dùng chọn hoặc tệp được tạo trong browser.
+`File` inherits from `Blob` and adds metadata for a file chosen by the user or created in the browser.
 
     const file = fileInput.files[0];
 
@@ -64,47 +64,47 @@ File kế thừa Blob và bổ sung metadata của tệp do người dùng chọ
     console.log(file.type);
     console.log(file.lastModified);
 
-File có thể dùng ở nơi API chấp nhận Blob. Tuy nhiên, name và type là metadata do nguồn dữ liệu cung cấp; không được coi chúng là bằng chứng nội dung thực sự an toàn hoặc đúng định dạng.
+`File` can be used anywhere an API accepts a `Blob`. However, `name` and `type` are metadata provided by the data source; never treat them as proof that the content is genuinely safe or valid.
 
-### Blob.type không xác minh nội dung
+### Blob.type does not verify content
 
-Khi tạo Blob, ứng dụng có thể tự khai báo:
+When creating a Blob, an application can declare:
 
     const blob = new Blob(
       ["<script>example()</script>"],
       { type: "text/plain" }
     );
 
-Giá trị type chỉ là metadata MIME type. Nó không quét bytes, không encode HTML và không loại bỏ script. Nếu cùng bytes được xử lý như HTML ở một ngữ cảnh khác, nội dung vẫn có thể mang hành vi chủ động.
+The `type` value is only MIME type metadata. It does not scan bytes, encode HTML, or strip scripts. If the same bytes are processed as HTML in another context, the content can still exhibit active behavior.
 
-## 2. Blob URL là gì?
+## 2. What is a Blob URL?
 
-Blob URL là URL tạm do browser tạo để một browsing context hoặc worker tham chiếu tới Blob hoặc MediaSource. API tạo URL:
+A Blob URL is a temporary URL created by the browser so a browsing context or worker can reference a `Blob` or `MediaSource`. Creation API:
 
     const objectUrl = URL.createObjectURL(blob);
 
-Giá trị trả về có dạng tổng quát:
+The returned value has the general form:
 
     blob:https://app.example.test/550e8400-e29b-41d4-a716-446655440000
 
-Phần sau blob: chứa thông tin origin của môi trường tạo URL và một định danh nội bộ. Đây không phải endpoint HTTP được gửi tới web server.
+The portion after `blob:` contains the origin of the creating environment and an internal identifier. This is not an HTTP endpoint sent to a web server.
 
-Browser giữ một mapping giữa Blob URL và object được tham chiếu. Khi một API như img.src, video.src, anchor.href hoặc fetch sử dụng URL đó, browser tra mapping và cung cấp dữ liệu.
+The browser maintains a mapping between the Blob URL and the referenced object. When an API such as `img.src`, `video.src`, `anchor.href`, or `fetch` uses that URL, the browser resolves the mapping and supplies the data.
 
-### Blob URL không upload dữ liệu
+### Blob URLs do not upload data
 
-Ví dụ:
+Example:
 
     const blob = new Blob(["Hello"], {
       type: "text/plain"
     });
     const url = URL.createObjectURL(blob);
 
-Việc tạo URL không gửi bytes lên server. Dữ liệu vẫn nằm trong phạm vi browser/runtime quản lý. Nếu ứng dụng gọi fetch tới server hoặc gửi Blob qua FormData, lúc đó mới có request mạng mang dữ liệu.
+Creating the URL sends zero bytes to a server. The data remains within browser/runtime management. Only if the application calls `fetch` to a server or sends the Blob via `FormData` is a network request carrying the data made.
 
-### Mỗi lần tạo có thể cho URL khác
+### Each call can yield a different URL
 
-Gọi createObjectURL() nhiều lần với cùng một Blob vẫn tạo các URL riêng:
+Calling `createObjectURL()` multiple times on the same Blob still creates separate URLs:
 
     const blob = new Blob(["same data"]);
 
@@ -113,49 +113,49 @@ Gọi createObjectURL() nhiều lần với cùng một Blob vẫn tạo các UR
 
     console.log(firstUrl === secondUrl); // false
 
-Mỗi URL cần được quản lý và revoke riêng. Không gọi createObjectURL() lặp lại trong render hoặc vòng lặp mà không lưu reference và cleanup.
+Each URL must be managed and revoked individually. Do not call `createObjectURL()` repeatedly inside renders or loops without storing references and cleaning up.
 
-## 3. Origin và storage partitioning của Blob URL
+## 3. Origin and storage partitioning of Blob URLs
 
-Blob URL được gắn với origin của môi trường tạo URL. Ví dụ trang:
+A Blob URL is bound to the origin of the environment that created it. For instance, the page:
 
     https://app.example.test
 
-tạo URL:
+creates the URL:
 
     blob:https://app.example.test/<identifier>
 
-Blob URL này không tự trở thành một origin độc lập chỉ vì có scheme blob:. Nội dung được nạp từ Blob URL thường mang origin của creator, theo các quy tắc của browser.
+This Blob URL does not automatically become an independent origin simply because it has the `blob:` scheme. Content loaded from a Blob URL typically carries the creator's origin according to browser rules.
 
-Điều này rất quan trọng khi Blob chứa HTML hoặc JavaScript: tạo Blob URL không tự cô lập nội dung đó khỏi origin ứng dụng.
+This matters greatly when a Blob contains HTML or JavaScript: creating a Blob URL does not isolate that content from the application origin.
 
-### Blob URL không phải URL public
+### Blob URLs are not public URLs
 
-Không thể coi Blob URL như một URL server để chia sẻ bền vững:
+A Blob URL cannot be treated as a durable server URL for sharing:
 
-- URL gắn với mapping trong browser/runtime tạo nó.
-- URL có thể không dùng được trong context khác.
-- Browser áp dụng giới hạn same-origin và storage partitioning.
-- URL bị revoke hoặc môi trường kết thúc thì mapping không còn khả dụng.
-- URL không thể thay thế API upload, object storage hoặc signed URL.
+- The URL is tied to the mapping inside the creating browser/runtime.
+- The URL may not work in another context.
+- Browsers enforce same-origin and storage partitioning restrictions.
+- Once the URL is revoked or the environment closes, the mapping is gone.
+- The URL cannot replace upload APIs, object storage, or signed URLs.
 
 ### Storage partitioning
 
-Browser hiện đại có thể phân vùng quyền truy cập Blob URL theo storage key, bao gồm origin và một số ngữ cảnh top-level site. Vì vậy, việc một URL được tạo trong một context không bảo đảm context khác, dù có URL string, sẽ đọc được dữ liệu.
+Modern browsers can partition Blob URL access by storage key, including origin and certain top-level site contexts. Therefore, creating a URL in one context does not guarantee another context—even holding the URL string—can read the data.
 
-Quy tắc cụ thể khác nhau theo browser và loại thao tác. Navigation top-level tới Blob URL có thể có cách xử lý khác với fetch hoặc việc nhúng tài nguyên. Không dùng Blob URL như cơ chế chia sẻ cross-site.
+Exact rules vary by browser and operation type. Top-level navigation to a Blob URL may behave differently from `fetch` or resource embedding. Never use Blob URLs as a cross-site sharing mechanism.
 
-### Blob URL từ opaque origin
+### Blob URLs from opaque origins
 
-Nếu môi trường tạo có opaque origin, phần origin trong chuỗi Blob URL có thể được biểu diễn là null. Không suy luận rằng blob:null là một origin chung có thể truy cập tùy ý. Browser vẫn áp dụng quy tắc truy cập và partitioning.
+If the creating environment has an opaque origin, the origin part of the Blob URL string may be serialized as `null`. Do not deduce that `blob:null` is a shared origin accessible arbitrarily. Browsers still enforce access and partitioning rules.
 
-### Blob URL không phải access control
+### Blob URLs are not access control
 
-URL có định danh khó đoán không có nghĩa là cơ chế phân quyền. Không dùng Blob URL làm secret token, session ID hoặc đường dẫn truy cập tài nguyên server. Nếu URL bị lộ, người khác có thể thử sử dụng trong phạm vi browser context mà policy cho phép.
+A URL containing a hard-to-guess identifier does not constitute an authorization mechanism. Never use Blob URLs as secret tokens, session IDs, or server resource access paths. If the URL leaks, others may attempt to use it within whatever browser context policy permits.
 
-## 4. Tạo và thu hồi Blob URL
+## 4. Creating and revoking Blob URLs
 
-### Tạo URL
+### Creating a URL
 
     const blob = new Blob(
       ["Hello from browser"],
@@ -164,34 +164,34 @@ URL có định danh khó đoán không có nghĩa là cơ chế phân quyền. 
 
     const objectUrl = URL.createObjectURL(blob);
 
-### Thu hồi URL
+### Revoking a URL
 
     URL.revokeObjectURL(objectUrl);
 
-Sau khi revoke, những lần dereference tiếp theo của URL sẽ thất bại. Hãy revoke khi ứng dụng chắc chắn không còn cần URL.
+After revoking, subsequent dereferences of the URL fail. Revoke once the application is certain the URL is no longer needed.
 
-Không revoke quá sớm. Nếu image, video, download hoặc worker chưa kịp đọc URL, thao tác revoke có thể làm việc tải dữ liệu thất bại.
+Do not revoke too early. If an image, video, download, or worker has not finished reading the URL, revoking can cause data loading to fail.
 
-### Khi nào nên revoke?
+### When should you revoke?
 
-| Use case | Thời điểm cleanup |
+| Use case | Cleanup timing |
 | --- | --- |
-| Image preview | Khi ảnh được thay thế, component bị unmount hoặc preview không còn cần |
-| Audio/video preview | Khi đổi nguồn hoặc kết thúc playback/capture |
-| Download | Sau khi browser đã có thời gian tiếp nhận URL; không có event hoàn tất download phổ quát cho anchor click |
-| Worker | Sau khi Worker đã được khởi tạo thành công, nếu không cần URL để tạo Worker lần nữa |
-| Document preview | Khi đóng preview hoặc thay tài liệu |
-| File tạm trong SPA | Khi state sở hữu URL bị xóa hoặc component kết thúc vòng đời |
+| Image preview | When the image is replaced, the component unmounts, or the preview is no longer needed |
+| Audio/video preview | When changing sources or ending playback/capture |
+| Download | After the browser has had time to consume the URL; there is no universal download-complete event for anchor clicks |
+| Worker | After the Worker has been successfully instantiated, if the URL is not needed to spawn another Worker |
+| Document preview | When closing the preview or switching documents |
+| Temporary file in SPA | When the owning state is cleared or the component lifecycle ends |
 
-### Không có download-complete event chung cho anchor
+### No universal download-complete event for anchors
 
-Browser không cung cấp một sự kiện chuẩn, phổ quát cho biết download do anchor click đã hoàn tất ghi file. Revoke ngay lập tức có thể gây race. Có thể giữ URL trong thời gian đủ dài rồi revoke theo cleanup policy, hoặc giữ tới khi trang/component kết thúc vòng đời.
+Browsers do not provide a standard, universal event signaling that an anchor-click download has finished writing the file. Revoking immediately can trigger a race condition. You can retain the URL long enough and revoke per cleanup policy, or keep it until the page/component lifecycle ends.
 
-Một timeout là heuristic, không phải bằng chứng download đã hoàn tất. Chọn thời gian phù hợp với ứng dụng và tránh giữ hàng nghìn URL không cần thiết.
+A timeout is a heuristic, not proof that the download finished. Pick a duration suited to the application and avoid holding thousands of unnecessary URLs.
 
-### Quản lý nhiều URL
+### Managing multiple URLs
 
-Nếu tạo nhiều preview, lưu URL theo từng item và revoke khi item bị xóa:
+If creating multiple previews, store URLs per item and revoke when an item is removed:
 
     const previewUrls = new Map();
 
@@ -209,16 +209,16 @@ Nếu tạo nhiều preview, lưu URL theo từng item và revoke khi item bị 
       }
     }
 
-Khi đóng trang hoặc hủy toàn bộ danh sách, duyệt các URL còn lại và revoke từng URL.
+When closing the page or clearing the entire list, iterate over remaining URLs and revoke each one.
 
-## 5. Preview ảnh bằng Blob URL
+## 5. Previewing images with Blob URLs
 
-Một use case phổ biến là hiển thị ảnh người dùng vừa chọn trước khi upload.
+A common use case is displaying an image the user just picked before uploading.
 
 HTML:
 
     <input id="image-file" type="file" accept="image/*">
-    <img id="image-preview" alt="Ảnh xem trước">
+    <img id="image-preview" alt="Image preview">
 
 JavaScript:
 
@@ -238,11 +238,11 @@ JavaScript:
       preview.src = currentObjectUrl;
     });
 
-Khi thay file, revoke URL cũ để giải phóng mapping và tài nguyên mà browser không còn cần.
+When switching files, revoke the old URL to free mappings and resources the browser no longer needs.
 
-### Chờ ảnh load trước khi thay đổi UI
+### Waiting for image load before updating UI
 
-Có thể theo dõi load/error:
+You can listen to `load`/`error`:
 
     preview.addEventListener("load", () => {
       showPreviewReady();
@@ -252,29 +252,29 @@ Có thể theo dõi load/error:
       showPreviewError();
     });
 
-Không nhất thiết revoke ngay khi load nếu người dùng còn cần mở ảnh, lưu ảnh hoặc tương tác với preview. Hãy revoke khi preview bị thay thế hoặc đóng.
+Do not necessarily revoke immediately on `load` if the user may still open, save, or interact with the preview. Revoke when the preview is replaced or closed.
 
-### Giới hạn file preview
+### Restricting preview files
 
-Thuộc tính accept chỉ là gợi ý cho file picker. Server và ứng dụng vẫn phải kiểm tra:
+The `accept` attribute is only a hint for the file picker. Both the server and the application must still check:
 
-- Kích thước file.
-- Định dạng được phép.
-- Signature bytes hoặc nội dung thực tế nếu cần.
-- Quyền upload và quyền xem.
-- Nội dung có active behavior hay không.
+- File size.
+- Allowed formats.
+- Signature bytes or actual content if needed.
+- Upload and view permissions.
+- Whether the content has active behavior.
 
-Không tin file.type hoặc extension do người dùng cung cấp.
+Never trust user-supplied `file.type` or extensions.
 
-### SVG và ảnh không tin cậy
+### SVG and untrusted images
 
-SVG là định dạng XML có khả năng chứa nội dung chủ động trong một số ngữ cảnh. Cách browser xử lý SVG qua img, object, iframe hoặc navigation có thể khác nhau. Không coi việc preview qua Blob URL là sanitizer.
+SVG is an XML format capable of containing active content in certain contexts. How browsers process SVG via `img`, `object`, `iframe`, or navigation can vary. Never treat previewing via a Blob URL as a sanitizer.
 
-Nếu không cần vector interaction, cân nhắc rasterize ảnh ở server hoặc dùng định dạng raster được kiểm tra. Tránh mở SVG không tin cậy như document cùng origin ứng dụng.
+If vector interactivity is unneeded, consider rasterizing images on the server or using validated raster formats. Avoid opening untrusted SVGs as documents on the main application origin.
 
-## 6. Tạo file download từ Blob
+## 6. Creating download files from Blobs
 
-Blob URL có thể được gắn vào anchor để tải dữ liệu do browser tạo:
+A Blob URL can be attached to an anchor to download browser-generated data:
 
     function downloadText(text, filename) {
       const blob = new Blob([text], {
@@ -288,33 +288,33 @@ Blob URL có thể được gắn vào anchor để tải dữ liệu do browser
       link.download = filename;
       link.click();
 
-      // Cleanup phải đủ muộn để browser tiếp nhận URL.
+      // Cleanup must be late enough for the browser to consume the URL.
       setTimeout(() => {
         URL.revokeObjectURL(url);
       }, 60000);
     }
 
-Thời gian trong ví dụ chỉ là một heuristic. Tùy browser và loại download, ứng dụng có thể chọn giữ URL tới khi người dùng đóng view hoặc khi component cleanup. Không có API anchor download phổ quát báo hoàn tất.
+The duration in the example is only a heuristic. Depending on browser and download type, applications may keep the URL until the user closes the view or component cleanup runs. There is no universal anchor download completion API.
 
-### Tên file cũng cần an toàn
+### Filenames must also be safe
 
-Không đưa dữ liệu không tin cậy trực tiếp vào filename:
+Never put untrusted data directly into `filename`:
 
     link.download = userSuppliedName;
 
-Filename có thể chứa ký tự điều khiển, path separator, tên gây nhầm lẫn hoặc phần mở rộng giả. Dùng tên do ứng dụng tạo hoặc sanitize theo quy tắc hệ điều hành và định dạng mục tiêu.
+Filenames can contain control characters, path separators, misleading names, or spoofed extensions. Use application-generated names or sanitize according to OS and target format rules.
 
 ### CSV formula injection
 
-Nếu Blob chứa CSV được mở bằng spreadsheet, cell bắt đầu bằng các ký tự như =, +, - hoặc @ có thể được một số ứng dụng hiểu là công thức. Khi export dữ liệu do người dùng kiểm soát, cần escape hoặc prefix theo chính sách tương thích spreadsheet để giảm nguy cơ formula injection.
+If a Blob contains CSV opened in a spreadsheet, cells starting with characters such as `=`, `+`, `-`, or `@` may be interpreted by some apps as formulas. When exporting user-controlled data, escape or prefix according to spreadsheet compatibility policies to reduce formula injection risk.
 
 ### User activation
 
-Download nên bắt đầu từ thao tác người dùng rõ ràng. Browser có thể chặn nhiều download hoặc download tự động khi không có user activation. Nếu Blob được tạo sau một thao tác bất đồng bộ và click tổng hợp bị chặn, hãy hiển thị nút tải để người dùng click sau khi file đã sẵn sàng.
+Downloads should start from explicit user actions. Browsers may block multiple downloads or automatic downloads lacking user activation. If a Blob is generated after an asynchronous operation and a synthetic click is blocked, show a download button so the user clicks once the file is ready.
 
-## 7. Blob URL cho audio và video
+## 7. Blob URLs for audio and video
 
-Blob URL có thể làm nguồn cho audio/video element:
+Blob URLs can serve as sources for `audio`/`video` elements:
 
     const video = document.querySelector("video");
     const videoUrl = URL.createObjectURL(videoFile);
@@ -322,34 +322,34 @@ Blob URL có thể làm nguồn cho audio/video element:
     video.src = videoUrl;
     video.load();
 
-Khi đổi file hoặc kết thúc preview:
+When switching files or ending preview:
 
     video.pause();
     video.removeAttribute("src");
     video.load();
     URL.revokeObjectURL(videoUrl);
 
-Với file media lớn, Blob URL vẫn tham chiếu tới Blob đã có sẵn. Nếu dữ liệu phải được tải toàn bộ vào Blob trước, ứng dụng có thể tốn bộ nhớ hoặc storage tạm. Streaming media qua URL HTTP hoặc MediaSource có thể phù hợp hơn tùy use case.
+For large media files, a Blob URL still points to an already-resident Blob. If the entire dataset had to be loaded into the Blob first, the application may consume significant memory or temporary storage. Streaming media via HTTP URLs or `MediaSource` may fit better depending on the use case.
 
-### Blob URL và MediaSource
+### Blob URLs and MediaSource
 
-URL.createObjectURL() cũng từng được dùng để tạo URL cho MediaSource. Các API media hiện đại có những cách gắn MediaSource trực tiếp hơn; hãy theo hướng dẫn tương thích của browser mục tiêu. Không mặc định Blob URL là lựa chọn tối ưu cho mọi luồng streaming.
+`URL.createObjectURL()` was also historically used to create URLs for `MediaSource`. Modern media APIs offer more direct ways to attach `MediaSource`; follow compatibility guidance for target browsers. Do not assume Blob URLs are optimal for all streaming flows.
 
-### Không để URL sống sau khi kết thúc media
+### Do not leave URLs alive after media finishes
 
-Khi người dùng đóng player, đổi nguồn hoặc rời trang:
+When the user closes the player, switches sources, or leaves the page:
 
 - Pause media.
-- Gỡ src hoặc srcObject phù hợp.
-- Dừng track nếu nguồn là MediaStream.
-- Revoke Blob URL khi không còn consumer.
-- Xóa reference giữ Blob nếu không còn cần.
+- Clear `src` or `srcObject` appropriately.
+- Stop tracks if the source is a `MediaStream`.
+- Revoke the Blob URL when no consumers remain.
+- Drop references retaining the Blob if no longer needed.
 
-Gỡ URL khỏi element và revoke mapping là hai bước quản lý khác nhau.
+Detaching the URL from the element and revoking the mapping are two distinct cleanup steps.
 
-## 8. Blob URL và Web Worker
+## 8. Blob URLs and Web Workers
 
-Một ứng dụng có thể tạo Worker từ JavaScript Blob:
+An application can spawn a Worker from a JavaScript Blob:
 
     const workerCode = [
       "self.onmessage = (event) => {",
@@ -368,38 +368,38 @@ Một ứng dụng có thể tạo Worker từ JavaScript Blob:
 
     URL.revokeObjectURL(workerUrl);
 
-Sau khi Worker đã được khởi tạo, browser đã tiếp nhận script nguồn; có thể revoke URL để không giữ mapping lâu hơn cần thiết. Nếu Worker chưa tạo thành công, cần xử lý lỗi và cleanup phù hợp.
+Once the Worker has been initialized, the browser has consumed the source script; you can revoke the URL so the mapping is not held longer than necessary. If Worker creation fails, handle the error and clean up properly.
 
 ### CSP worker-src
 
-Nếu CSP chặn Worker từ Blob URL, Console có thể báo vi phạm worker-src. Chỉ cho phép blob: trong directive cần thiết:
+If CSP blocks a Worker from a Blob URL, the Console may report a `worker-src` violation. Allow `blob:` only in the necessary directive:
 
     Content-Security-Policy: default-src 'self'; worker-src 'self' blob:
 
-Không thêm blob: vào script-src một cách rộng rãi chỉ để làm Worker hoạt động. worker-src là directive dành riêng cho nguồn Worker; cấu hình tối thiểu theo ứng dụng.
+Do not broadly add `blob:` to `script-src` just to make a Worker run. `worker-src` is the dedicated directive for Worker sources; configure it minimally per application.
 
-### Service Worker không hỗ trợ createObjectURL()
+### Service Workers do not support createObjectURL()
 
-URL.createObjectURL() và revokeObjectURL() không khả dụng trong Service Worker global scope do nguy cơ giữ tài nguyên và leak. Nếu cần tạo file hoặc phản hồi trong Service Worker, hãy thiết kế bằng Response/Blob, Cache API hoặc streaming phù hợp thay vì dựa vào Blob URL.
+`URL.createObjectURL()` and `revokeObjectURL()` are unavailable in the Service Worker global scope due to resource-retention and leak risks. If you need to build files or responses inside a Service Worker, use `Response`/`Blob`, Cache API, or appropriate streaming instead of Blob URLs.
 
-Dedicated Worker và Shared Worker có thể hỗ trợ object URL theo browser; luôn kiểm tra API trong môi trường triển khai.
+Dedicated Workers and Shared Workers may support object URLs depending on the browser; always verify APIs in the deployment environment.
 
-## 9. Blob URL và data URL khác nhau thế nào?
+## 9. How do Blob URLs and data URLs differ?
 
-| Đặc điểm | Blob URL | Data URL |
+| Characteristic | Blob URL | Data URL |
 | --- | --- | --- |
-| Dữ liệu | Tham chiếu tới Blob/MediaSource trong browser | Dữ liệu được nhúng trực tiếp trong chuỗi URL |
-| Kích thước URL | Thường ngắn | Có thể rất dài |
-| Tạo | URL.createObjectURL() | Nối prefix data: với dữ liệu đã encode |
-| Bộ nhớ | Browser quản lý mapping và dữ liệu Blob | Chuỗi URL chứa nội dung, thường cần encode |
-| Cleanup | Cần revoke object URL | Không có revoke API tương đương |
-| Use case | Preview file, download, worker source | Icon nhỏ hoặc dữ liệu nhúng nhỏ, có kiểm soát |
+| Data | Reference to a `Blob`/`MediaSource` in the browser | Data embedded directly in the URL string |
+| URL size | Usually short | Can become very long |
+| Creation | `URL.createObjectURL()` | Concatenating `data:` prefix with encoded data |
+| Memory | Browser manages mapping and Blob data | URL string contains content, often requiring encoding |
+| Cleanup | Requires revoking the object URL | No equivalent revoke API |
+| Use case | File previews, downloads, worker sources | Small icons or small, controlled embedded data |
 
-### FileReader khác Blob URL thế nào?
+### How does FileReader differ from Blob URLs?
 
-FileReader đọc bytes của Blob/File vào JavaScript, ví dụ thành Data URL, text hoặc ArrayBuffer. Blob URL tạo một reference để element hoặc API khác đọc Blob mà không cần chuyển toàn bộ dữ liệu thành một chuỗi JavaScript.
+`FileReader` reads bytes from a `Blob`/`File` into JavaScript, such as into a Data URL, text, or `ArrayBuffer`. A Blob URL creates a reference so an element or another API can read the Blob without converting all data into a JavaScript string.
 
-Ví dụ FileReader:
+`FileReader` example:
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -407,25 +407,25 @@ Ví dụ FileReader:
     };
     reader.readAsDataURL(file);
 
-Với preview ảnh, Blob URL thường tránh bước mã hóa toàn bộ file thành Base64 và không tạo chuỗi Data URL lớn. FileReader phù hợp khi ứng dụng thực sự cần bytes hoặc text trong JavaScript để phân tích, biến đổi hay gửi qua một protocol khác.
+For image previews, Blob URLs avoid Base64-encoding the entire file and avoid creating huge Data URL strings. `FileReader` fits when the application genuinely needs bytes or text inside JavaScript to analyze, transform, or send over another protocol.
 
-### Data URL có thể làm URL phình lớn
+### Data URLs can bloat URLs
 
-Ví dụ:
+Example:
 
     const dataUrl = "data:text/plain;base64,SGVsbG8=";
 
-Base64 làm dữ liệu lớn hơn so với bytes gốc và toàn bộ nội dung nằm trong chuỗi URL. Không dùng data URL cho file lớn.
+Base64 enlarges data relative to raw bytes and the entire payload sits in the URL string. Never use data URLs for large files.
 
-### Blob URL không phải cách mã hóa dữ liệu
+### Blob URLs are not data encryption
 
-Blob URL chỉ là reference do browser cấp. Nó không mã hóa nội dung, không ẩn dữ liệu khỏi JavaScript cùng quyền và không cung cấp authorization.
+A Blob URL is merely a browser-issued reference. It does not encrypt content, does not hide data from same-privilege JavaScript, and does not provide authorization.
 
-## 10. Blob URL và Fetch/CORS
+## 10. Blob URLs and Fetch/CORS
 
-### Fetch Blob từ same-origin
+### Same-origin Fetch Blob
 
-Ví dụ:
+Example:
 
     const response = await fetch("/api/export");
     if (!response.ok) {
@@ -435,47 +435,47 @@ Ví dụ:
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
 
-Server vẫn phải xác thực và authorization. Blob URL chỉ được tạo sau khi JavaScript đã đọc được response.
+The server must still authenticate and authorize. The Blob URL is created only after JavaScript has successfully read the response.
 
-### Fetch Blob từ cross-origin
+### Cross-origin Fetch Blob
 
-Nếu gọi:
+If calling:
 
     const response = await fetch(
       "https://files.example.test/report.pdf"
     );
 
-browser áp dụng CORS. JavaScript chỉ đọc được response nếu server cho phép origin theo CORS policy. Không thể dùng createObjectURL() để vượt CORS hoặc đọc response bị browser chặn.
+the browser applies CORS. JavaScript can read the response only if the server permits the origin under CORS policy. You cannot use `createObjectURL()` to bypass CORS or read browser-blocked responses.
 
-Luồng đúng:
+Correct flow:
 
-1. Browser gửi Fetch request.
-2. Server trả CORS headers phù hợp.
-3. Fetch resolve với response mà script được phép đọc.
-4. Ứng dụng chuyển response thành Blob.
-5. Ứng dụng tạo Blob URL.
+1. Browser sends the Fetch request.
+2. Server returns appropriate CORS headers.
+3. Fetch resolves with a response the script is allowed to read.
+4. Application converts the response into a Blob.
+5. Application creates a Blob URL.
 
-Nếu bước CORS thất bại, ứng dụng không có Blob chứa response bị chặn để tạo URL.
+If the CORS step fails, the application never receives a Blob containing the blocked response to create a URL from.
 
-### Blob URL không phải proxy cross-origin
+### Blob URLs are not cross-origin proxies
 
-Tạo Blob URL từ dữ liệu đã được đọc hợp lệ không thay đổi nguồn gốc hoặc quyền truy cập của request ban đầu. Không dùng Blob URL để biến một URL cross-origin thành tài nguyên same-origin có thể đọc tùy ý.
+Creating a Blob URL from legitimately read data does not alter the provenance or permissions of the original request. Never use Blob URLs to turn a cross-origin URL into an arbitrarily readable same-origin resource.
 
-### Credential và CORS
+### Credentials and CORS
 
-Nếu Fetch cross-origin cần cookie:
+If cross-origin Fetch requires cookies:
 
     fetch("https://files.example.test/report.pdf", {
       credentials: "include"
     });
 
-Server phải cấu hình CORS credential phù hợp, gồm origin cụ thể và Access-Control-Allow-Credentials: true. Cookie vẫn chịu SameSite, Secure và third-party cookie policy. CORS không thay authorization.
+The server must configure credentialed CORS properly, including a specific origin and `Access-Control-Allow-Credentials: true`. Cookies remain subject to `SameSite`, `Secure`, and third-party cookie policies. CORS does not replace authorization.
 
-## 11. Blob chứa HTML/SVG: ranh giới XSS
+## 11. Blobs containing HTML/SVG: XSS boundary
 
-Đây là phần bảo mật quan trọng nhất của Blob URL.
+This is the most critical security aspect of Blob URLs.
 
-Tạo HTML từ dữ liệu không tin cậy:
+Building HTML from untrusted data:
 
     const html = [
       "<h1>", userSuppliedTitle, "</h1>",
@@ -490,119 +490,119 @@ Tạo HTML từ dữ liệu không tin cậy:
 
     window.open(url);
 
-Nếu dữ liệu được ghép vào HTML mà không encode/sanitize, nội dung có thể tạo XSS. Blob URL không tự sanitize và document được mở có thể mang origin của môi trường tạo Blob URL.
+If data is concatenated into HTML without encoding/sanitizing, the content can introduce XSS. Blob URLs do not sanitize themselves, and the opened document can inherit the origin of the environment that created the Blob URL.
 
-### Vì sao có thể nguy hiểm?
+### Why can this be dangerous?
 
-- Blob URL không tạo một origin sandbox mới theo mặc định.
-- HTML có thể chứa script hoặc event handler.
-- Script có thể chạy với quyền của document theo origin được gắn với Blob URL.
-- Nội dung có thể truy cập tài nguyên same-origin mà origin đó được phép.
-- XSS có thể đọc dữ liệu trong trang hoặc thực hiện request bằng quyền hiện có.
+- Blob URLs do not create a new sandboxed origin by default.
+- HTML can contain scripts or event handlers.
+- Scripts can run with the document's privileges under the origin bound to the Blob URL.
+- Content can access same-origin resources allowed for that origin.
+- XSS can read page data or send requests using existing privileges.
 
-Không dùng Blob URL như cách an toàn để mở HTML do người dùng cung cấp.
+Never use Blob URLs as a safe way to open user-supplied HTML.
 
-### Dùng textContent khi chỉ cần hiển thị text
+### Use textContent when only displaying text
 
-Nếu dữ liệu chỉ là văn bản:
+If the data is purely text:
 
     const output = document.createElement("pre");
     output.textContent = userSuppliedMessage;
     document.body.append(output);
 
-Không cần tạo HTML Blob hoặc gán innerHTML cho use case hiển thị text.
+There is no need to create an HTML Blob or assign `innerHTML` just to display text.
 
-### Nếu cần preview HTML
+### If HTML preview is required
 
-Ưu tiên một trong các thiết kế:
+Prefer one of these designs:
 
-- Render nội dung đã được sanitize bằng sanitizer đáng tin cậy và allowlist chặt.
-- Phục vụ preview từ một site/origin riêng biệt không chia sẻ cookie với ứng dụng.
-- Dùng iframe sandbox với quyền tối thiểu và không cấp allow-same-origin/allow-scripts cùng lúc cho nội dung không tin cậy.
-- Không để preview truy cập API nội bộ hoặc session của ứng dụng chính.
+- Render content sanitized by a trusted sanitizer with a strict allowlist.
+- Serve previews from a separate site/origin sharing no cookies with the application.
+- Use a sandboxed iframe with minimal permissions and never grant `allow-same-origin`/`allow-scripts` together for untrusted content.
+- Prevent previews from accessing internal APIs or the main application's session.
 
-Nếu cần script trong preview, phải thiết kế sandbox và origin isolation riêng; không nới sandbox cho nội dung cùng origin chính một cách máy móc.
+If scripts are needed in previews, design separate sandboxing and origin isolation; never loosen sandboxes on the main origin mechanically.
 
-### SVG cũng cần được xem là nội dung chủ động
+### SVG must also be treated as active content
 
-SVG có thể chứa event handler, liên kết và các khả năng tương tác khác tùy ngữ cảnh. SVG hiển thị qua img thường bị hạn chế hơn so với SVG được mở như document hoặc nhúng qua object/iframe. Không suy rộng một hành vi của img sang mọi cách sử dụng SVG.
+SVG can contain event handlers, links, and other interactive capabilities depending on context. SVGs displayed via `img` are generally more restricted than SVGs opened as documents or embedded via `object`/`iframe`. Never generalize a single `img` behavior to all SVG usages.
 
-Với SVG không tin cậy:
+For untrusted SVG:
 
-- Không mở trực tiếp như document cùng origin ứng dụng.
-- Không nhúng qua object/embed tùy tiện.
-- Cân nhắc rasterize hoặc sanitize bằng thư viện phù hợp.
-- Dùng attachment hoặc origin cô lập nếu chỉ cần phân phối file.
+- Never open directly as a document on the application origin.
+- Never embed arbitrarily via `object`/`embed`.
+- Consider rasterizing or sanitizing with a suitable library.
+- Use `attachment` or an isolated origin if only file distribution is needed.
 
-## 12. CSP và Blob URL
+## 12. CSP and Blob URLs
 
-Content Security Policy kiểm soát nguồn được phép cho từng loại tài nguyên. Nếu ứng dụng cần Blob URL, chỉ cho phép trong directive tương ứng.
+Content Security Policy controls allowed sources for each resource type. If an application needs Blob URLs, allow them only in the corresponding directive.
 
-Ví dụ preview ảnh:
+Image preview example:
 
     Content-Security-Policy: default-src 'self'; img-src 'self' blob:; object-src 'none'
 
-Ví dụ audio/video:
+Audio/video example:
 
     Content-Security-Policy: default-src 'self'; media-src 'self' blob:; object-src 'none'
 
-Ví dụ Worker:
+Worker example:
 
     Content-Security-Policy: default-src 'self'; worker-src 'self' blob:
 
-Ví dụ iframe preview Blob:
+Blob iframe preview example:
 
     Content-Security-Policy: default-src 'self'; frame-src 'self' blob:; object-src 'none'
 
-Đây là các ví dụ rời theo use case, không phải một policy tổng hợp áp dụng nguyên trạng cho mọi ứng dụng.
+These are isolated examples per use case, not a combined policy meant to be copied verbatim to every application.
 
-### Chỉ mở blob: ở directive cần thiết
+### Allow blob: only in needed directives
 
-Không thêm blob: vào default-src hoặc nhiều directive cùng lúc nếu không cần. Hãy xác định tài nguyên nào dùng Blob URL:
+Never add `blob:` to `default-src` or multiple directives at once unnecessarily. Identify which resource uses Blob URLs:
 
-- img-src cho ảnh.
-- media-src cho audio/video.
-- worker-src cho Worker.
-- frame-src cho iframe/document.
-- object-src cho object/embed nếu sản phẩm còn dùng các element đó.
+- `img-src` for images.
+- `media-src` for audio/video.
+- `worker-src` for Workers.
+- `frame-src` for iframes/documents.
+- `object-src` for `object`/`embed` if the product still uses those elements.
 
-Giữ object-src 'none' nếu không cần plugin/object embedding. Việc cho phép blob: ở một directive không đồng nghĩa nên cho phép script Blob trong script-src.
+Keep `object-src 'none'` if plugin/object embedding is unneeded. Allowing `blob:` in one directive does not mean Blob scripts should be allowed in `script-src`.
 
-### CSP không phải sanitizer
+### CSP is not a sanitizer
 
-CSP có thể chặn một số hành vi script hoặc nguồn tải, nhưng không biến dữ liệu HTML không tin cậy thành dữ liệu an toàn. Vẫn cần output encoding, sanitization và origin isolation đúng.
+CSP can block certain script behaviors or loading sources, but it does not turn untrusted HTML data into safe data. Proper output encoding, sanitization, and origin isolation are still required.
 
-## 13. Blob URL và memory management
+## 13. Blob URLs and memory management
 
-Blob có thể chứa lượng dữ liệu lớn. Object URL tạo thêm mapping mà browser phải quản lý. Nếu ứng dụng quên revoke, dữ liệu và tài nguyên có thể được giữ lâu hơn cần thiết.
+Blobs can hold large amounts of data. Object URLs create additional mappings the browser must manage. If an application forgets to revoke them, data and resources can be retained longer than needed.
 
-### Dấu hiệu leak
+### Signs of leaks
 
-- Mỗi lần chọn ảnh lại tạo URL mới nhưng không revoke URL cũ.
-- Component render tạo URL mới ở mỗi lần cập nhật.
-- Người dùng đóng modal nhưng preview URL vẫn được giữ trong state/global map.
-- Tạo URL trong vòng lặp để export nhiều file và không cleanup.
-- Worker đã kết thúc nhưng Blob URL vẫn còn.
+- Creating a new URL every time an image is selected without revoking the old URL.
+- Component renders creating a new URL on every update.
+- Users closing a modal while preview URLs stay stored in state/global maps.
+- Creating URLs inside a loop to export multiple files without cleanup.
+- Workers finishing while Blob URLs remain alive.
 
-### Nguyên tắc quản lý
+### Management principles
 
-1. Tạo URL khi thực sự cần.
-2. Lưu URL cùng owner/lifecycle rõ ràng.
-3. Revoke URL cũ khi thay nội dung.
-4. Revoke khi component hoặc view kết thúc.
-5. Không revoke trước khi consumer đã đọc URL.
-6. Xóa reference Blob nếu không còn cần.
-7. Đo memory trong DevTools khi xử lý file lớn hoặc nhiều preview.
+1. Create URLs only when actually needed.
+2. Store URLs alongside an explicit owner/lifecycle.
+3. Revoke old URLs when replacing content.
+4. Revoke when the component or view ends.
+5. Never revoke before consumers have read the URL.
+6. Drop Blob references when no longer needed.
+7. Measure memory in DevTools when handling large files or many previews.
 
-### Blob.slice() và xử lý từng phần
+### Blob.slice() and chunked processing
 
-Blob có thể tạo phần dữ liệu nhỏ:
+A Blob can create smaller data slices:
 
     const firstChunk = largeBlob.slice(0, 1024 * 1024);
 
-Điều này hữu ích khi parser hoặc protocol chỉ cần một đoạn bytes. Tuy nhiên, tạo slice không tự biến toàn bộ pipeline thành streaming; cần xem các API tiếp theo có đọc toàn bộ dữ liệu hay không.
+This helps when a parser or protocol needs only a byte range. However, creating a slice does not automatically turn an entire pipeline into streaming; check whether downstream APIs read the whole dataset.
 
-### Dùng Blob.stream() khi phù hợp
+### Use Blob.stream() when appropriate
 
     const reader = blob.stream().getReader();
 
@@ -613,17 +613,17 @@ Blob có thể tạo phần dữ liệu nhỏ:
       processChunk(value);
     }
 
-Đọc stream giúp xử lý từng chunk mà không cần gọi arrayBuffer() hoặc text() cho toàn bộ Blob trước. Nhưng nếu Blob đã được tạo từ response toàn bộ trong memory, lợi ích memory có thể khác so với đọc trực tiếp response.body.
+Reading a stream processes chunks without calling `arrayBuffer()` or `text()` on the entire Blob upfront. However, if the Blob was already constructed from an entire in-memory response, memory benefits may differ from reading `response.body` directly.
 
-### Với file lớn, cân nhắc stream từ nguồn
+### For large files, consider streaming from the source
 
-Nếu nguồn dữ liệu là HTTP response lớn, cân nhắc đọc response.body stream hoặc dùng native download/navigation để browser quản lý dữ liệu. Tránh tải toàn bộ file vào JavaScript rồi mới tạo Blob URL nếu không cần biến đổi nội dung.
+If the data source is a large HTTP response, consider reading the `response.body` stream or using native downloads/navigation so the browser manages the data. Avoid loading an entire file into JavaScript just to create a Blob URL unless content transformation is required.
 
-## 14. Blob URL trong SPA và component lifecycle
+## 14. Blob URLs in SPAs and component lifecycles
 
-Trong SPA, component có thể mount/unmount nhiều lần. Blob URL cần được cleanup cùng component sở hữu nó.
+In SPAs, components mount and unmount repeatedly. Blob URLs must be cleaned up alongside the component owning them.
 
-Ví dụ framework-neutral:
+Framework-neutral example:
 
     let previewUrl = null;
 
@@ -664,11 +664,11 @@ Ví dụ framework-neutral:
       };
     }, [file]);
 
-Đây là ví dụ minh họa pattern cleanup. Trong code thực, state cập nhật có thể khiến effect chạy lại; dependency phải ổn định và không tạo URL trong render body.
+This example illustrates a cleanup pattern. In real code, state updates can cause effects to rerun; dependencies must be stable and URLs must never be created inside render bodies.
 
-### Race khi người dùng thay file liên tục
+### Races when users swap files rapidly
 
-Một số tác vụ bất đồng bộ như decode ảnh hoặc đọc metadata có thể hoàn thành sau khi người dùng đã chọn file mới. Cần gắn generation ID hoặc so sánh URL hiện tại trước khi cập nhật UI:
+Asynchronous tasks like image decoding or metadata reading can complete after the user has already picked a newer file. Track a generation ID or compare against the active URL before updating UI:
 
     let generation = 0;
 
@@ -693,212 +693,212 @@ Một số tác vụ bất đồng bộ như decode ảnh hoặc đọc metadata
       }
     }
 
-Nếu URL cũ đã được gắn vào UI, cleanup phải gỡ reference cũ đúng thời điểm và không revoke URL đang được consumer hiện tại sử dụng.
+If an older URL was already attached to the UI, cleanup must detach the old reference at the right time and avoid revoking a URL still used by the active consumer.
 
-## 15. Blob URL, privacy và logging
+## 15. Blob URLs, privacy, and logging
 
-Blob URL không được gửi tới server chỉ vì được tạo. Tuy nhiên, nó vẫn có thể xuất hiện trong:
+Blob URLs are not sent to the server simply by being created. However, they can still appear in:
 
-- Thanh địa chỉ nếu document điều hướng tới Blob URL.
-- Browser history trong một số luồng navigation.
-- Console, error report hoặc debug log.
-- Analytics nếu code gửi location.href.
-- Screenshot hoặc clipboard.
-- Message giữa các browsing context.
+- The address bar if a document navigates to a Blob URL.
+- Browser history in certain navigation flows.
+- Console, error reports, or debug logs.
+- Analytics if code sends `location.href`.
+- Screenshots or the clipboard.
+- Messages between browsing contexts.
 
-Không đưa Blob URL vào telemetry nếu không cần. Không coi UUID trong Blob URL là secret có thể thay thế authorization.
+Do not send Blob URLs into telemetry unless necessary. Never treat the UUID inside a Blob URL as a secret replacing authorization.
 
-### URL blob không phải server URL
+### Blob URLs are not server URLs
 
-Khi browser đọc Blob URL, nó truy cập mapping nội bộ. Web server không nhận HTTP request thông thường cho chính Blob URL đó. Nhưng nếu ứng dụng gửi Blob lên server hoặc gửi chuỗi Blob URL qua API, server chỉ nhận dữ liệu mà client chủ động gửi.
+When the browser reads a Blob URL, it consults an internal mapping. Web servers do not receive normal HTTP requests for the Blob URL itself. However, if the application sends the Blob to a server or sends the Blob URL string via an API, the server receives only what the client explicitly sends.
 
-### Không dùng Blob URL lâu dài
+### Do not use Blob URLs long-term
 
-Blob URL không phù hợp cho:
+Blob URLs are unsuitable for:
 
-- Lưu vào database để người dùng mở sau nhiều ngày.
-- Gửi qua email hoặc chat như liên kết tải public.
-- Làm URL canonical của file.
-- Thay thế object storage.
-- Thay thế signed URL hoặc endpoint authorization.
+- Saving in a database for users to open days later.
+- Sending via email or chat as public download links.
+- Acting as canonical file URLs.
+- Replacing object storage.
+- Replacing signed URLs or authorized endpoints.
 
-Nếu cần chia sẻ file, upload lên storage/server và cấp URL có authorization, TTL và audit phù hợp.
+When files need sharing, upload them to storage/servers and issue URLs with appropriate authorization, TTL, and auditing.
 
-## 16. Các lỗi và tình huống cần xử lý
+## 16. Errors and scenarios to handle
 
-| Tình huống | Nguyên nhân có thể | Cách xử lý |
+| Scenario | Possible cause | Fix |
 | --- | --- | --- |
-| URL không tải được | URL đã revoke hoặc context không còn quyền truy cập | Kiểm tra lifecycle và storage partition |
-| Preview ảnh lỗi | Blob không phải ảnh hợp lệ hoặc type/nội dung không khớp | Validate file và xử lý error event |
-| Worker không khởi tạo | CSP worker-src chặn blob: hoặc script lỗi | Kiểm tra Console, CSP và code Worker |
-| Download bị chặn | Thiếu user activation hoặc browser giới hạn automatic download | Yêu cầu click rõ ràng sau khi file sẵn sàng |
-| Memory tăng dần | Tạo object URL nhưng không revoke | Gắn cleanup với lifecycle |
-| HTML Blob chạy script | Blob URL không phải sandbox | Không mở HTML không tin cậy; sanitize và cô lập origin |
-| Cross-origin Fetch thất bại | CORS không cho script đọc response | Sửa CORS server theo origin được phép |
-| Blob URL không dùng được ở context khác | Khác origin/storage key hoặc URL đã revoke | Tạo URL trong context sử dụng và truyền dữ liệu theo API phù hợp |
-| Service Worker thiếu createObjectURL | API không được hỗ trợ trong Service Worker | Dùng Response/Blob/stream phù hợp |
+| URL fails to load | URL already revoked or context lost access | Check lifecycle and storage partition |
+| Image preview error | Blob is not a valid image or type/content mismatches | Validate file and handle `error` events |
+| Worker fails to initialize | CSP `worker-src` blocks `blob:` or script error | Inspect Console, CSP, and Worker code |
+| Download blocked | Missing user activation or browser throttled automatic download | Require an explicit click once file is ready |
+| Memory climbs steadily | Object URLs created without revoking | Tie cleanup to lifecycle |
+| HTML Blob executes scripts | Blob URL is not a sandbox | Avoid untrusted HTML; sanitize and isolate origin |
+| Cross-origin Fetch fails | CORS blocks script from reading response | Configure server CORS for allowed origins |
+| Blob URL unusable in another context | Different origin/storage key or URL revoked | Create URL in consuming context and pass data via proper APIs |
+| Service Worker lacks `createObjectURL` | API unsupported inside Service Workers | Use `Response`/Blobs/streams appropriately |
 
-## 17. Kiểm thử Blob URL bằng Chrome DevTools
+## 17. Testing Blob URLs with Chrome DevTools
 
-Thực hiện trong local/staging với file test. Không dùng nội dung HTML độc hại hoặc dữ liệu nhạy cảm.
+Perform in local/staging with test files. Never use malicious HTML content or sensitive data.
 
-### Bước 1 — Tạo và xem Blob URL
+### Step 1 — Create and inspect a Blob URL
 
-1. Mở DevTools → Console.
-2. Tạo Blob text nhỏ.
-3. Gọi URL.createObjectURL().
-4. In URL ra Console.
-5. Dùng URL làm href hoặc src trong trang test.
-6. Xác nhận dữ liệu được browser đọc mà không có request tới server cho Blob URL.
+1. Open DevTools → Console.
+2. Create a small text Blob.
+3. Call `URL.createObjectURL()`.
+4. Print the URL to Console.
+5. Use the URL as `href` or `src` in a test page.
+6. Confirm the browser reads data without sending a server request for the Blob URL.
 
-### Bước 2 — Kiểm tra revoke
+### Step 2 — Test revocation
 
-1. Tạo Blob URL.
-2. Đọc nội dung qua consumer test.
-3. Gọi URL.revokeObjectURL().
-4. Thử dereference lại URL.
-5. Xác nhận thao tác đọc mới thất bại.
-6. Kiểm tra consumer đã load trước đó có hành vi riêng theo loại tài nguyên.
+1. Create a Blob URL.
+2. Read its content via a test consumer.
+3. Call `URL.revokeObjectURL()`.
+4. Try dereferencing the URL again.
+5. Confirm new reads fail.
+6. Verify consumers loaded beforehand behave specifically per resource type.
 
-### Bước 3 — Kiểm tra preview lifecycle
+### Step 3 — Test preview lifecycle
 
-1. Chọn ảnh test.
-2. Tạo preview.
-3. Chọn ảnh khác.
-4. Xác nhận URL cũ được revoke.
-5. Đóng component/modal.
-6. Xác nhận URL hiện tại được revoke và reference được xóa.
+1. Pick a test image.
+2. Render the preview.
+3. Pick another image.
+4. Confirm the old URL is revoked.
+5. Close the component/modal.
+6. Confirm the current URL is revoked and references are cleared.
 
-### Bước 4 — Kiểm tra CSP
+### Step 4 — Test CSP
 
-1. Chạy preview ảnh khi img-src không cho blob:.
-2. Quan sát Console.
-3. Thêm blob: chỉ vào img-src.
-4. Thử Worker với worker-src không cho blob: rồi cho phép trong staging.
-5. Xác nhận policy không mở blob: vào script-src nếu không cần.
+1. Run an image preview when `img-src` disallows `blob:`.
+2. Observe Console.
+3. Add `blob:` only to `img-src`.
+4. Test a Worker with `worker-src` blocking `blob:` and then permitting it in staging.
+5. Confirm the policy does not open `blob:` in `script-src` unnecessarily.
 
-### Bước 5 — Kiểm tra active content an toàn
+### Step 5 — Test active content safely
 
-Trong một origin lab riêng:
+In a separate lab origin:
 
-1. Tạo HTML Blob chỉ chứa nội dung vô hại.
-2. Quan sát origin khi mở Blob URL.
-3. Xác nhận không dùng dữ liệu người dùng để nối vào HTML.
-4. Thử preview trong iframe sandbox với quyền tối thiểu.
-5. Xác nhận ứng dụng chính không chia sẻ session cookie với preview origin.
+1. Create an HTML Blob containing only harmless content.
+2. Observe the origin when opening the Blob URL.
+3. Confirm user data is never concatenated into HTML.
+4. Test previewing inside a sandboxed iframe with minimal permissions.
+5. Confirm the main application shares no session cookies with the preview origin.
 
-Không thử payload đánh cắp cookie hoặc dữ liệu thật. Mục tiêu là kiểm tra origin và sandbox boundary.
+Never test cookie-stealing or real data payloads. The goal is verifying origin and sandbox boundaries.
 
-### Bước 6 — Kiểm tra memory và Worker
+### Step 6 — Test memory and Workers
 
-1. Tạo nhiều preview có kích thước nhỏ trong test.
-2. Thay và xóa preview.
-3. Quan sát Memory/Performance nếu cần.
-4. Xác nhận URL được revoke.
-5. Tạo Worker từ Blob URL và terminate Worker.
-6. Xác nhận URL cleanup theo lifecycle.
-7. Kiểm tra Service Worker context không dựa vào createObjectURL().
+1. Create multiple small previews in tests.
+2. Replace and delete previews.
+3. Inspect Memory/Performance if needed.
+4. Confirm URLs are revoked.
+5. Create a Worker from a Blob URL and terminate the Worker.
+6. Confirm URL cleanup follows lifecycle.
+7. Verify Service Worker contexts do not rely on `createObjectURL()`.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test case | Condition | Expected result |
 | --- | --- | --- |
-| Tạo Blob URL | Blob text hợp lệ | URL có scheme blob: được tạo |
-| Tạo nhiều URL | Cùng một Blob, gọi hai lần | Hai URL có thể khác nhau; quản lý từng URL |
-| Đọc trước revoke | URL còn sống | Consumer đọc được dữ liệu |
-| Đọc sau revoke | URL đã revoke | Dereference mới thất bại |
-| Image preview | File ảnh hợp lệ | Ảnh hiển thị |
-| File giả MIME | type là image nhưng bytes không phải ảnh | Preview lỗi hoặc bị từ chối theo validation |
-| Replace preview | Chọn file mới | URL cũ được revoke sau khi không còn dùng |
-| Component unmount | View kết thúc | URL do component sở hữu được cleanup |
-| Download | User click nút tải | Browser bắt đầu download theo policy |
-| Async download | Blob sẵn sàng sau await | Nếu activation hết hạn, UI yêu cầu click lần nữa |
-| CSP img-src | Không cho blob: | Browser chặn image Blob URL |
-| CSP worker-src | Không cho blob: | Browser chặn Worker Blob URL |
-| HTML Blob | Mở document Blob | Không giả định có sandbox; origin cần được đánh giá |
-| Cross-origin Fetch | Server không cho CORS | Script không đọc được response để tạo Blob |
-| Worker | Tạo Worker từ Blob URL | Worker chạy nếu policy/API cho phép |
-| Service Worker | Gọi createObjectURL | API không khả dụng trong Service Worker |
-| Large Blob | File lớn được giữ toàn bộ | Đánh giá memory; cân nhắc streaming/native download |
-| URL cleanup | Revoke mọi URL khi đóng view | Không còn mapping do view sở hữu |
+| Create Blob URL | Valid text Blob | URL with `blob:` scheme created |
+| Create multiple URLs | Same Blob, called twice | Two URLs may differ; manage each URL |
+| Read before revoke | URL still alive | Consumer reads data |
+| Read after revoke | URL already revoked | New dereference fails |
+| Image preview | Valid image file | Image displays |
+| Spoofed MIME file | `type` is image while bytes are not image | Preview errors or rejected by validation |
+| Replace preview | Pick new file | Old URL revoked once unused |
+| Component unmount | View ends | Component-owned URLs cleaned up |
+| Download | User clicks download button | Browser starts download per policy |
+| Async download | Blob ready after `await` | If activation expired, UI asks user to click again |
+| CSP `img-src` | Disallows `blob:` | Browser blocks image Blob URL |
+| CSP `worker-src` | Disallows `blob:` | Browser blocks Worker Blob URL |
+| HTML Blob | Open Blob document | Do not assume sandbox; evaluate origin |
+| Cross-origin Fetch | Server lacks CORS | Script cannot read response to create Blob |
+| Worker | Spawn Worker from Blob URL | Worker runs if policy/API allows |
+| Service Worker | Call `createObjectURL` | API unavailable in Service Worker |
+| Large Blob | Large file held entirely | Evaluate memory; consider streaming/native download |
+| URL cleanup | Revoke all URLs on view close | No mappings owned by view remain |
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ Blob URL là URL server | Thiết kế chia sẻ hoặc lưu trữ sai | Dùng object storage hoặc endpoint server cho chia sẻ lâu dài |
-| Không revoke URL | Mapping và tài nguyên bị giữ lâu | Cleanup theo lifecycle |
-| Revoke ngay sau khi tạo | Consumer chưa đọc được dữ liệu | Revoke sau khi consumer đã tiếp nhận |
-| Tạo URL trong mỗi lần render | Tăng URL và memory leak | Tạo trong effect/event và lưu reference |
-| Nghĩ Blob type xác minh bytes | File giả MIME vẫn được gắn type mong muốn | Validate nội dung riêng |
-| Nghĩ Blob URL tạo origin sandbox | HTML Blob có thể chạy trong origin creator | Dùng sandbox và origin cô lập |
-| Dùng Blob URL để mở HTML không tin cậy | DOM XSS hoặc truy cập cùng origin | textContent, sanitizer và sandbox |
-| Cho blob: vào mọi CSP directive | Mở rộng nguồn tài nguyên không cần | Chỉ thêm vào directive cần dùng |
-| Dùng Blob URL để vượt CORS | Browser vẫn chặn đọc response cross-origin | Cấu hình CORS server đúng |
-| Dùng Blob cho file rất lớn | Tốn memory/storage tạm | Native download hoặc streaming |
-| Revoke download URL ngay lập tức | Browser có thể chưa nhận URL | Cleanup có trì hoãn hoặc theo lifecycle |
-| Nghĩ download có event hoàn tất chuẩn | Revoke theo event không tồn tại | Dùng cleanup heuristic có giới hạn |
-| Chia sẻ Blob URL qua email | URL không bền và context khác có thể không truy cập | Upload file và cấp URL có quyền |
-| Dùng createObjectURL trong Service Worker | API không hỗ trợ trong context này | Dùng Response/stream |
-| Tin accept attribute của file input | Người dùng có thể chọn file khác hoặc giả MIME | Validate ở client và server |
+| Thinking Blob URLs are server URLs | Broken sharing or storage design | Use object storage or server endpoints for long-term sharing |
+| Not revoking URLs | Mappings and resources retained long-term | Clean up per lifecycle |
+| Revoking immediately after creation | Consumers fail to read data | Revoke after consumer has consumed it |
+| Creating URLs on every render | Proliferating URLs and memory leaks | Create inside effects/events and track references |
+| Thinking `Blob.type` verifies bytes | Spoofed-MIME files still carry desired type | Validate content separately |
+| Thinking Blob URLs create a sandbox origin | HTML Blobs can execute on creator origin | Use sandboxing and isolated origins |
+| Using Blob URLs to open untrusted HTML | DOM XSS or same-origin access | `textContent`, sanitizer, and sandbox |
+| Adding `blob:` to all CSP directives | Unnecessarily widens resource sources | Add only to needed directives |
+| Using Blob URLs to bypass CORS | Browser still blocks reading cross-origin responses | Configure server CORS properly |
+| Using Blob for very large files | Consumes excessive memory/temp storage | Native downloads or streaming |
+| Revoking download URLs immediately | Browser may not have consumed the URL yet | Delayed or lifecycle-based cleanup |
+| Thinking downloads have a standard completion event | Revoking on a nonexistent event | Use bounded cleanup heuristics |
+| Sharing Blob URLs over email | Non-durable URLs and other contexts may lack access | Upload file and issue authorized URLs |
+| Using `createObjectURL` in Service Workers | API unsupported in this context | Use `Response`/streams |
+| Trusting `accept` attribute on file inputs | Users can pick other files or spoof MIME | Validate on client and server |
 
-## 19. Câu hỏi củng cố
+## 19. Reinforcement questions
 
-**Câu 1.** Blob và Blob URL khác nhau thế nào?
+**Question 1.** How do `Blob` and Blob URL differ?
 
-**Giải đáp:** Blob là object chứa bytes; Blob URL là reference tạm do browser tạo để consumer truy cập Blob.
+**Answer:** A `Blob` is an object holding bytes; a Blob URL is a temporary reference created by the browser so consumers can access the `Blob`.
 
-**Câu 2.** API nào tạo và thu hồi Blob URL?
+**Question 2.** Which APIs create and revoke Blob URLs?
 
-**Giải đáp:** URL.createObjectURL() tạo URL; URL.revokeObjectURL() thu hồi mapping.
+**Answer:** `URL.createObjectURL()` creates the URL; `URL.revokeObjectURL()` revokes the mapping.
 
-**Câu 3.** Blob URL có phải URL HTTP trên server không?
+**Question 3.** Is a Blob URL an HTTP URL on a server?
 
-**Giải đáp:** Không. Browser tra mapping nội bộ; việc tạo URL không upload bytes.
+**Answer:** No. The browser resolves an internal mapping; creating the URL uploads zero bytes.
 
-**Câu 4.** Có nên revoke URL ngay sau khi gắn vào img.src không?
+**Question 4.** Should a URL be revoked immediately after assigning `img.src`?
 
-**Giải đáp:** Không nên revoke trước khi consumer đã đọc URL. Giữ URL trong thời gian preview còn được sử dụng rồi cleanup khi thay ảnh hoặc đóng view.
+**Answer:** Do not revoke before the consumer has read the URL. Keep the URL while the preview is in use and clean up when swapping images or closing the view.
 
-**Câu 5.** Blob URL có tự sandbox HTML không?
+**Question 5.** Do Blob URLs automatically sandbox HTML?
 
-**Giải đáp:** Không. Nội dung HTML có thể mang origin của creator. Cần tránh HTML không tin cậy hoặc dùng sanitizer, sandbox và origin cô lập.
+**Answer:** No. HTML content can carry the creator's origin. Avoid untrusted HTML or use sanitizers, sandboxes, and isolated origins.
 
-**Câu 6.** Có thể dùng Blob URL để vượt CORS không?
+**Question 6.** Can Blob URLs be used to bypass CORS?
 
-**Giải đáp:** Không. JavaScript phải đọc được response cross-origin theo CORS trước khi tạo Blob từ dữ liệu đó.
+**Answer:** No. JavaScript must be permitted to read the cross-origin response under CORS before creating a Blob from that data.
 
-**Câu 7.** Vì sao không nên dùng Blob URL cho file rất lớn?
+**Question 7.** Why avoid Blob URLs for very large files?
 
-**Giải đáp:** Nếu phải giữ toàn bộ dữ liệu trong Blob, ứng dụng có thể tiêu tốn nhiều memory/storage tạm. Native download hoặc streaming có thể phù hợp hơn.
+**Answer:** Having to keep the entire dataset in a Blob can consume heavy memory/temporary storage. Native downloads or streaming may be more suitable.
 
-**Câu 8.** Blob URL có hoạt động trong Service Worker không?
+**Question 8.** Do Blob URLs work inside Service Workers?
 
-**Giải đáp:** URL.createObjectURL() không khả dụng trong Service Worker do rủi ro giữ tài nguyên và leak.
+**Answer:** `URL.createObjectURL()` is unavailable in Service Workers due to resource-retention and leak risks.
 
-**Câu 9.** CSP cần directive nào cho Blob URL ảnh?
+**Question 9.** Which CSP directive is needed for image Blob URLs?
 
-**Giải đáp:** img-src. Chỉ thêm blob: vào directive cần thiết, không mở rộng default-src hoặc script-src một cách tùy tiện.
+**Answer:** `img-src`. Add `blob:` only to required directives; never broaden `default-src` or `script-src` arbitrarily.
 
-**Câu 10.** Có thể chia sẻ Blob URL qua email để người nhận tải file không?
+**Question 10.** Can Blob URLs be shared via email for recipients to download files?
 
-**Giải đáp:** Không nên. Blob URL gắn với browser context và lifecycle; hãy upload file lên server/storage rồi cấp URL có authorization phù hợp.
+**Answer:** They should not be. Blob URLs are tied to a browser context and lifecycle; upload files to a server/storage and issue appropriately authorized URLs.
 
-## 20. Tổng kết
+## 20. Summary
 
-Blob là object chứa dữ liệu thô; Blob URL là reference tạm do browser tạo bằng URL.createObjectURL(). URL này cho phép preview, phát media, tải file hoặc tạo Worker mà không cần upload dữ liệu lên server. Nó gắn với origin và storage context của môi trường tạo, không phải URL public hoặc cơ chế phân quyền.
+A `Blob` is an object holding raw data; a Blob URL is a temporary reference created by the browser via `URL.createObjectURL()`. These URLs allow previewing, playing media, downloading files, or spawning Workers without uploading data to a server. They are bound to the origin and storage context of the creating environment, and are neither public URLs nor authorization mechanisms.
 
-Ứng dụng phải quản lý vòng đời bằng URL.revokeObjectURL() khi consumer không còn cần URL. Không revoke quá sớm, nhưng cũng không giữ URL vô thời hạn. Với file lớn, cân nhắc streaming hoặc native download để tránh giữ toàn bộ dữ liệu trong JavaScript memory.
+Applications must manage lifecycles with `URL.revokeObjectURL()` once consumers no longer need the URL. Do not revoke too early, yet do not hold URLs indefinitely. For large files, consider streaming or native downloads to avoid holding entire payloads in JavaScript memory.
 
-Blob URL không sanitize HTML/SVG và không tạo sandbox tự động. HTML Blob có thể chạy trong origin creator, vì vậy không ghép dữ liệu không tin cậy vào HTML rồi mở Blob URL. Dùng textContent, sanitizer, iframe sandbox và origin cô lập theo nhu cầu. Cấu hình CSP chỉ cho phép blob: ở directive cần thiết; CORS vẫn phải được đáp ứng trước khi JavaScript có thể đọc response cross-origin để tạo Blob.
+Blob URLs do not sanitize HTML/SVG and do not create automatic sandboxes. HTML Blobs can run in the creator origin, so never concatenate untrusted data into HTML and open a Blob URL. Use `textContent`, sanitizers, sandboxed iframes, and isolated origins as needed. Configure CSP to permit `blob:` only in needed directives; CORS must still be satisfied before JavaScript can read cross-origin responses to construct Blobs.
 
-## Tài liệu tham khảo
+## References
 
-1. [File API — W3C](https://www.w3.org/TR/FileAPI/): Blob, File, object URL, createObjectURL và revokeObjectURL.
-2. [MDN — URL.createObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/createObjectURL_static): tạo URL cho Blob hoặc MediaSource.
-3. [MDN — URL.revokeObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/revokeObjectURL_static): thu hồi object URL.
-4. [MDN — Blob](https://developer.mozilla.org/en-US/docs/Web/API/Blob): dữ liệu Blob và các phương thức đọc.
-5. [MDN — Using object URLs](https://developer.mozilla.org/en-US/docs/Web/API/File_API/Using_files_from_web_applications#using_object_urls): sử dụng object URL trong ứng dụng web.
-6. [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP): giới hạn nguồn tài nguyên và Worker.
-7. [MDN — Web Workers API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API): Worker, script và môi trường thực thi.
-8. [OWASP — DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html): xử lý dữ liệu không tin cậy trong DOM.
+1. [File API — W3C](https://www.w3.org/TR/FileAPI/): `Blob`, `File`, object URLs, `createObjectURL`, and `revokeObjectURL`.
+2. [MDN — URL.createObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/createObjectURL_static): creating URLs for a `Blob` or `MediaSource`.
+3. [MDN — URL.revokeObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/revokeObjectURL_static): releasing object URLs.
+4. [MDN — Blob](https://developer.mozilla.org/en-US/docs/Web/API/Blob): Blob data and reading methods.
+5. [MDN — Using object URLs](https://developer.mozilla.org/en-US/docs/Web/API/File_API/Using_files_from_web_applications#using_object_urls): using object URLs in web applications.
+6. [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP): restricting resource and Worker sources.
+7. [MDN — Web Workers API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API): Workers, scripts, and execution environments.
+8. [OWASP — DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html): handling untrusted data in the DOM.

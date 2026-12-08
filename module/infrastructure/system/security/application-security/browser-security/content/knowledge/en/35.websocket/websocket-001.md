@@ -1,44 +1,44 @@
 # WebSocket security
 
-> **Chương:** WebSocket  
-> **Bài học:** WebSocket security — bảo vệ kết nối hai chiều, handshake, message và phiên người dùng  
-> **Phạm vi module:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng thực tế.
+> **Chapter:** WebSocket  
+> **Lesson:** WebSocket security — protecting bidirectional connections, handshakes, messages, and user sessions  
+> **Module scope:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — analyzing the security boundary between browsers, origins, cookies, and web applications to understand Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and practical verification.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả WebSocket handshake và quá trình chuyển từ HTTP sang kết nối hai chiều.
-2. Phân biệt WebSocket với HTTP fetch, CORS và Same-Origin Policy.
-3. Xác thực chính xác header Origin ở handshake và phòng chống Cross-Site WebSocket Hijacking (CSWSH).
-4. Thiết lập WSS/TLS, kiểm tra chứng thư và cấu hình proxy an toàn.
-5. Thiết kế authentication cho kết nối và authorization riêng cho từng message/action.
-6. Kiểm tra dữ liệu message theo schema, giới hạn kích thước và từ chối input không hợp lệ.
-7. Kiểm soát rate, connection count, heartbeat, timeout và backpressure.
-8. Bảo vệ session khi đăng nhập, logout, hết hạn token hoặc đổi quyền.
-9. Giới hạn WebSocket bằng CSP `connect-src` và quản lý subprotocol.
-10. Kiểm thử, ghi log và xử lý sự cố mà không làm lộ token hoặc dữ liệu nhạy cảm.
+1. Describe the WebSocket handshake and the transition from HTTP to a bidirectional connection.
+2. Distinguish WebSocket from HTTP fetch, CORS, and Same-Origin Policy.
+3. Accurately validate the Origin header during the handshake and prevent Cross-Site WebSocket Hijacking (CSWSH).
+4. Set up WSS/TLS, verify certificates, and configure proxies securely.
+5. Design authentication for connections and separate authorization for each message/action.
+6. Validate message data against a schema, enforce size limits, and reject invalid input.
+7. Control rates, connection counts, heartbeats, timeouts, and backpressure.
+8. Protect sessions during login, logout, token expiration, or permission changes.
+9. Restrict WebSocket endpoints using CSP `connect-src` and manage subprotocols.
+10. Test, log, and handle incidents without leaking tokens or sensitive data.
 
-## 1. WebSocket là gì và ranh giới bảo mật nằm ở đâu?
+## 1. What is WebSocket and where does the security boundary lie?
 
-**WebSocket** là giao thức truyền thông hai chiều trên một kết nối được duy trì giữa client và server. Sau khi thiết lập kết nối, cả hai phía có thể chủ động gửi message mà không cần tạo một HTTP request riêng cho từng message.
+**WebSocket** is a bidirectional communication protocol over a persistent connection between a client and a server. Once the connection is established, both sides can proactively send messages without creating a separate HTTP request for each message.
 
-WebSocket thường được dùng cho chat, thông báo trực tiếp, bảng điều khiển thời gian thực, cộng tác nhiều người và cập nhật trạng thái. Khả năng giữ kết nối lâu dài làm thay đổi cách thiết kế bảo mật: server phải quản lý danh tính, quyền, trạng thái và giới hạn tài nguyên trong suốt vòng đời kết nối.
+WebSocket is commonly used for chat, live notifications, real-time dashboards, multi-user collaboration, and status updates. Holding long-lived connections changes how security is designed: the server must manage identity, permissions, state, and resource limits throughout the connection's lifetime.
 
-Một WebSocket an toàn cần bảo vệ nhiều lớp:
+A secure WebSocket requires multi-layered protection:
 
-- **Transport:** mã hóa và xác thực server bằng TLS qua `wss://`.
-- **Handshake:** kiểm tra request mở kết nối, Origin, path, subprotocol và xác thực ban đầu.
-- **Session:** gắn connection với user/session, theo dõi expiry và thu hồi.
-- **Message:** xác thực schema, loại message, quyền thực hiện và kích thước.
-- **Resource:** giới hạn số connection, tốc độ message, thời gian nhàn rỗi và bộ nhớ.
-- **Operations:** giám sát, logging có kiểm soát, cập nhật và đóng kết nối an toàn.
+- **Transport:** encrypt and authenticate the server using TLS over `wss://`.
+- **Handshake:** validate the connection request, Origin, path, subprotocol, and initial authentication.
+- **Session:** bind the connection to a user/session, track expiration, and handle revocation.
+- **Message:** validate the schema, message type, execution permissions, and size.
+- **Resource:** limit connection counts, message rates, idle time, and memory.
+- **Operations:** monitor, perform controlled logging, update, and close connections safely.
 
-Chỉ mã hóa kết nối không bảo đảm ứng dụng an toàn. Một connection WSS vẫn có thể bị lạm dụng nếu server chấp nhận Origin không tin cậy, bỏ qua authorization hoặc xử lý message không kiểm tra.
+Encrypting the connection alone does not ensure application security. A WSS connection can still be abused if the server accepts untrusted Origins, skips authorization, or processes unvalidated messages.
 
-### 1.1. WebSocket hoạt động khác HTTP request thông thường
+### 1.1. WebSocket works differently from regular HTTP requests
 
-Với HTTP, client gửi request và server trả response. Với WebSocket, client khởi tạo handshake qua HTTP, sau đó hai bên trao đổi frame theo giao thức WebSocket trên kết nối đã nâng cấp.
+With HTTP, the client sends a request and the server returns a response. With WebSocket, the client initiates a handshake over HTTP, after which both parties exchange frames under the WebSocket protocol over the upgraded connection.
 
 ```mermaid
 sequenceDiagram
@@ -58,11 +58,11 @@ sequenceDiagram
     end
 ```
 
-Handshake là điểm kiểm tra quan trọng, nhưng không phải lần kiểm tra duy nhất. User có thể logout, quyền có thể thay đổi và message có thể yêu cầu hành động khác nhau trong khi socket vẫn mở.
+The handshake is a critical checkpoint, but not the only check. A user can log out, permissions can change, and messages can request different actions while the socket remains open.
 
 ### 1.2. HTTP Upgrade handshake
 
-Với WebSocket chạy trên HTTP/1.1, browser thường gửi request tương tự:
+For WebSocket running over HTTP/1.1, a browser typically sends a request similar to:
 
 ```http
 GET /realtime HTTP/1.1
@@ -76,51 +76,51 @@ Cookie: session=<browser-managed-session>
 Sec-WebSocket-Protocol: app-events-v2
 ```
 
-Server chấp nhận handshake bằng response `101 Switching Protocols` cùng các header WebSocket cần thiết, bao gồm `Sec-WebSocket-Accept` được tính từ key của request.
+The server accepts the handshake with a `101 Switching Protocols` response along with the required WebSocket headers, including `Sec-WebSocket-Accept` computed from the request's key.
 
-HTTP/2 và HTTP/3 có cơ chế mở WebSocket qua extended CONNECT thay vì HTTP/1.1 Upgrade. Hạ tầng proxy/load balancer phải hỗ trợ đúng chế độ đang sử dụng. Không giả định mọi kết nối đều nhìn thấy nguyên văn request HTTP/1.1 như ví dụ.
+HTTP/2 and HTTP/3 have a mechanism to open WebSocket over extended CONNECT instead of HTTP/1.1 Upgrade. Proxy/load balancer infrastructure must properly support the mode in use. Do not assume every connection sees a literal HTTP/1.1 request like the example above.
 
-### 1.3. Handshake không phải authorization cho mọi hành động
+### 1.3. Handshake is not authorization for every action
 
-Handshake có thể xác định user và chấp nhận connection. Nhưng sau khi kết nối mở, client có thể gửi nhiều loại message:
+The handshake can identify the user and accept the connection. However, once the connection is open, the client can send many types of messages:
 
-- Đọc dữ liệu của một phòng chat.
-- Gửi tin nhắn vào phòng.
-- Thêm hoặc xóa thành viên.
-- Thay đổi cấu hình.
-- Yêu cầu dữ liệu của một tenant khác.
+- Reading data from a chat room.
+- Sending a message to a room.
+- Adding or removing members.
+- Changing configuration.
+- Requesting data from another tenant.
 
-Quyền kết nối không đồng nghĩa quyền thực hiện tất cả hành động. Server phải kiểm tra authorization cho từng loại message và từng tài nguyên đích.
+Permission to connect does not mean permission to perform all actions. The server must check authorization for every message type and every target resource.
 
-## 2. Origin, SOP và CORS với WebSocket
+## 2. Origin, SOP, and CORS with WebSocket
 
-Một nhầm lẫn phổ biến là cho rằng WebSocket được bảo vệ bằng CORS giống `fetch()`. Cơ chế này không hoạt động theo cách đó.
+A common misconception is thinking that WebSocket is protected by CORS like `fetch()`. That mechanism does not work that way.
 
-### 2.1. WebSocket không dùng CORS response header như fetch
+### 2.1. WebSocket does not use CORS response headers like fetch
 
-Browser WebSocket API không thực hiện CORS preflight thông thường và server không dùng `Access-Control-Allow-Origin` làm cơ chế cấp quyền đọc WebSocket như đối với fetch/XHR.
+The browser WebSocket API does not perform standard CORS preflight checks, and the server does not use `Access-Control-Allow-Origin` as a mechanism to grant read permission for WebSocket as it does for fetch/XHR.
 
-Trong handshake từ browser, header `Origin` cho server biết trang khởi tạo kết nối thuộc origin nào. Server cần kiểm tra header này bằng allowlist chính xác trước khi chấp nhận kết nối.
+In a handshake from a browser, the `Origin` header tells the server which origin the page initiating the connection belongs to. The server must validate this header against an exact allowlist before accepting the connection.
 
-Không thêm `Access-Control-Allow-Origin: *` với hy vọng bảo vệ WebSocket. Header đó không thay thế kiểm tra Origin ở WebSocket handshake.
+Do not add `Access-Control-Allow-Origin: *` hoping to protect WebSocket. That header does not replace Origin validation in the WebSocket handshake.
 
-### 2.2. Origin gồm scheme, host và port
+### 2.2. Origin consists of scheme, host, and port
 
-Ví dụ các origin khác nhau:
+Examples of different origins:
 
-| Origin trang | Có khớp `https://app.example`? |
+| Page origin | Matches `https://app.example`? |
 |---|---|
-| `https://app.example` | Có |
-| `http://app.example` | Không, scheme khác |
-| `https://app.example:8443` | Không, port khác |
-| `https://admin.example` | Không, host khác |
-| `https://app.example.attacker.invalid` | Không, hostname khác |
+| `https://app.example` | Yes |
+| `http://app.example` | No, different scheme |
+| `https://app.example:8443` | No, different port |
+| `https://admin.example` | No, different host |
+| `https://app.example.attacker.invalid` | No, different hostname |
 
-Hãy parse và so sánh origin chuẩn hóa. Không dùng kiểm tra chuỗi con, suffix không có dấu phân cách hoặc regex quá rộng.
+Parse and compare normalized origins. Do not use substring checks, suffixes without delimiters, or overly broad regexes.
 
-### 2.3. Kiểm tra Origin ở server
+### 2.3. Server-side Origin validation
 
-Ví dụ logic khái quát trong Node.js:
+Example conceptual logic in Node.js:
 
 ```js
 const allowedOrigins = new Set([
@@ -136,7 +136,7 @@ function isAllowedWebSocketOrigin(origin) {
   try {
     const parsed = new URL(origin);
 
-    // Chỉ cho phép HTTPS và origin nằm trong allowlist chính xác.
+    // Only allow HTTPS and origins present in the exact allowlist.
     return parsed.protocol === 'https:' &&
       allowedOrigins.has(parsed.origin);
   } catch {
@@ -145,27 +145,27 @@ function isAllowedWebSocketOrigin(origin) {
 }
 ```
 
-Trong handler handshake, từ chối request nếu Origin không hợp lệ. Không tự động phản chiếu Origin do client gửi vào response hoặc thêm Origin chưa biết vào allowlist.
+In the handshake handler, reject the request if the Origin is invalid. Do not automatically reflect the client-supplied Origin into the response or add unknown Origins to the allowlist.
 
-Một số client không phải browser có thể không gửi Origin hoặc có thể tự đặt header đó. Vì vậy, Origin validation là lớp chống lạm dụng từ browser context, không phải bằng chứng xác thực danh tính cho mọi loại client. Client native, service hoặc script vẫn cần authentication riêng.
+Some non-browser clients may not send an Origin or may set that header themselves. Therefore, Origin validation is a defense against abuse from a browser context, not proof of identity authentication for all client types. Native clients, services, or scripts still require separate authentication.
 
-### 2.4. Origin khác với Host và địa chỉ IP
+### 2.4. Origin differs from Host and IP address
 
-- `Origin` cho biết origin của trang khởi tạo request trong browser.
-- `Host`/`:authority` xác định host đích mà request hướng tới.
-- IP là địa chỉ mạng của client hoặc server, không phải danh tính origin web.
+- `Origin` indicates the origin of the page initiating the request in the browser.
+- `Host`/`:authority` identifies the target host to which the request is directed.
+- An IP is the network address of the client or server, not a web origin identity.
 
-Không suy ra Origin hợp lệ chỉ vì request đến từ IP nội bộ hoặc có Host đúng. Reverse proxy có thể thay đổi thông tin kết nối; server cần biết header nào do proxy đáng tin cậy tạo và header nào do client kiểm soát.
+Do not infer a valid Origin merely because the request comes from an internal IP or has the right Host. Reverse proxies can alter connection metadata; the server must know which headers are generated by a trusted proxy and which are controlled by the client.
 
 ## 3. Cross-Site WebSocket Hijacking (CSWSH)
 
-**Cross-Site WebSocket Hijacking (CSWSH)** xảy ra khi một website độc hại mở WebSocket tới server của ứng dụng nạn nhân bằng browser của người dùng, và browser tự đính kèm cookie session phù hợp. Nếu server không kiểm tra Origin và không có bảo vệ phù hợp, website độc hại có thể sử dụng kết nối dưới danh tính người dùng.
+**Cross-Site WebSocket Hijacking (CSWSH)** occurs when a malicious website opens a WebSocket to the victim application's server using the user's browser, and the browser automatically attaches matching session cookies. If the server does not validate the Origin and lacks proper protections, the malicious website can use the connection under the user's identity.
 
-Đây là vấn đề đặc biệt quan trọng khi WebSocket dùng cookie-based authentication.
+This is especially critical when WebSocket uses cookie-based authentication.
 
-### 3.1. Kịch bản tấn công
+### 3.1. Attack scenario
 
-Giả sử người dùng đã đăng nhập `https://app.example`. Sau đó họ mở `https://attacker.invalid`. Trang độc hại chạy:
+Suppose a user is logged into `https://app.example`. Then they open `https://attacker.invalid`. The malicious page runs:
 
 ```js
 const socket = new WebSocket('wss://app.example/realtime');
@@ -177,79 +177,79 @@ socket.addEventListener('open', () => {
 });
 
 socket.addEventListener('message', (event) => {
-  // Nếu server trả dữ liệu nhạy cảm, trang độc hại có thể đọc message.
+  // If the server returns sensitive data, the malicious page can read the message.
   console.log(event.data);
 });
 ```
 
-Nếu browser gửi cookie session tới `app.example` và server chấp nhận handshake mà không kiểm tra Origin, socket có thể được tạo trong session của người dùng. Website attacker không cần đọc DOM của `app.example`; nó giao tiếp với WebSocket endpoint và đọc những message server gửi về kết nối đó.
+If the browser sends the session cookie to `app.example` and the server accepts the handshake without checking Origin, the socket can be created within the user's session. The attacker's website does not need to read `app.example`'s DOM; it communicates with the WebSocket endpoint and reads the messages the server sends back over that connection.
 
-### 3.2. Phòng chống CSWSH
+### 3.2. Preventing CSWSH
 
-- Kiểm tra `Origin` bằng allowlist chính xác tại handshake.
-- Từ chối Origin thiếu, `null` hoặc không nằm trong allowlist đối với browser endpoint yêu cầu Origin.
-- Dùng cookie `Secure`, `HttpOnly` và `SameSite` phù hợp.
-- Không dựa riêng vào SameSite cookie; browser và deployment có thể có ngoại lệ hoặc cấu hình khác.
-- Yêu cầu authentication hợp lệ và kiểm tra session ở server.
-- Authorization cho từng message và tài nguyên.
-- Hạn chế endpoint WebSocket chỉ dành cho đúng ứng dụng và use case.
-- Theo dõi các handshake bị từ chối và mẫu Origin bất thường.
+- Validate `Origin` using an exact allowlist during the handshake.
+- Reject missing, `null`, or non-allowlisted Origins for browser endpoints that require an Origin.
+- Use `Secure`, `HttpOnly`, and appropriate `SameSite` cookies.
+- Do not rely solely on SameSite cookies; browsers and deployments may have exceptions or different configurations.
+- Require valid authentication and validate the session on the server.
+- Enforce authorization for every message and resource.
+- Restrict WebSocket endpoints strictly to their intended applications and use cases.
+- Monitor rejected handshakes and unusual Origin patterns.
 
-Cookie `SameSite=Lax` hoặc `Strict` có thể giảm việc cookie được gửi trong một số cross-site context, nhưng không thay thế Origin validation. Nếu sản phẩm cần cookie `SameSite=None`, kiểm tra Origin càng quan trọng.
+`SameSite=Lax` or `Strict` cookies can reduce cookie transmission in some cross-site contexts, but they do not replace Origin validation. If the product requires `SameSite=None` cookies, Origin validation becomes even more critical.
 
-### 3.3. Origin validation không thay thế authentication
+### 3.3. Origin validation does not replace authentication
 
-Origin cho biết trang nào khởi tạo kết nối, không cho biết người dùng là ai. Nhiều người dùng có thể cùng truy cập một origin hợp lệ. Một client ngoài browser có thể tự đặt Origin header.
+Origin tells you which page initiated the connection, not who the user is. Many users can access the same valid origin simultaneously. A non-browser client can set the Origin header itself.
 
-Do đó, thiết kế đúng cần đồng thời:
+Therefore, a proper design must simultaneously:
 
-1. Kiểm tra Origin để ngăn browser page không tin cậy.
-2. Xác thực user/session bằng credential hợp lệ.
-3. Kiểm tra quyền của user trên từng hành động.
-4. Giới hạn tài nguyên và message để chống lạm dụng.
+1. Validate Origin to block untrusted browser pages.
+2. Authenticate the user/session with valid credentials.
+3. Check the user's permissions on every action.
+4. Limit resources and messages to prevent abuse.
 
-## 4. Authentication cho WebSocket
+## 4. Authentication for WebSocket
 
-Authentication trả lời câu hỏi “kết nối này thuộc user hoặc service nào?”. Browser WebSocket API có một số giới hạn khác với fetch: constructor `new WebSocket()` không cung cấp tùy chọn để đặt tùy ý header `Authorization`.
+Authentication answers the question "which user or service does this connection belong to?". The browser WebSocket API has certain limitations compared to fetch: the `new WebSocket()` constructor does not provide an option to set an arbitrary `Authorization` header.
 
-Hãy chọn cách xác thực phù hợp với kiến trúc và không đưa credential dài hạn vào URL.
+Choose an authentication approach suited to your architecture and avoid placing long-lived credentials in the URL.
 
-### 4.1. Cookie session
+### 4.1. Session cookies
 
-Nếu ứng dụng đã dùng session cookie cùng origin, browser có thể tự gửi cookie phù hợp trong handshake.
+If the application already uses a same-origin session cookie, the browser can automatically send matching cookies during the handshake.
 
-Cookie session nên có các thuộc tính phù hợp:
+Session cookies should have appropriate attributes:
 
 ```http
 Set-Cookie: __Host-session=<opaque-session-id>; Secure; HttpOnly; SameSite=Lax; Path=/
 ```
 
-- `Secure`: chỉ gửi qua kết nối bảo mật.
-- `HttpOnly`: JavaScript không đọc trực tiếp được cookie.
-- `SameSite`: giảm việc gửi cookie trong một số cross-site context.
-- `__Host-`: yêu cầu `Secure`, `Path=/` và không có `Domain`, giúp giới hạn cookie vào host.
+- `Secure`: sent only over secure connections.
+- `HttpOnly`: JavaScript cannot read the cookie directly.
+- `SameSite`: reduces cookie transmission in certain cross-site contexts.
+- `__Host-`: requires `Secure`, `Path=/`, and no `Domain`, helping scope the cookie to the host.
 
-Server xác minh session trong handshake và gắn principal vào connection. Vẫn phải kiểm tra Origin để chống CSWSH; HttpOnly không ngăn browser tự gửi cookie và không thay thế kiểm tra Origin.
+The server verifies the session during the handshake and binds the principal to the connection. Origin validation is still mandatory to prevent CSWSH; HttpOnly does not stop the browser from sending the cookie automatically and does not replace Origin validation.
 
-### 4.2. Vé kết nối ngắn hạn (single-use ticket)
+### 4.2. Short-lived connection tickets (single-use ticket)
 
-Với kiến trúc cần token riêng cho WebSocket, một mô hình thường dùng là:
+For architectures needing a dedicated token for WebSocket, a common pattern is:
 
-1. Page gọi HTTPS endpoint đã xác thực để xin ticket kết nối.
-2. Server tạo ticket ngẫu nhiên, thời hạn rất ngắn, dùng một lần và gắn với user, audience, quyền và endpoint.
-3. Browser mở WebSocket và gửi ticket theo cơ chế đã thiết kế.
-4. WebSocket server đổi ticket thành session connection, đánh dấu ticket đã dùng và từ chối replay.
+1. The page calls an authenticated HTTPS endpoint to request a connection ticket.
+2. The server generates a random, very short-lived, single-use ticket bound to the user, audience, permissions, and endpoint.
+3. The browser opens the WebSocket and sends the ticket using the designed mechanism.
+4. The WebSocket server exchanges the ticket for a connection session, marks the ticket as used, and rejects replays.
 
-Browser WebSocket API không cho đặt header tùy ý. Một số hệ thống truyền ticket trong query string hoặc gửi message xác thực đầu tiên sau handshake. Cả hai cách đều cần kiểm soát:
+The browser WebSocket API does not allow setting arbitrary headers. Some systems pass the ticket in the query string or send an initial authentication message after the handshake. Both approaches require controls:
 
-- Ticket phải ngắn hạn, một lần, giới hạn audience và không có quyền rộng.
-- Nếu ticket nằm trong URL, proxy, load balancer, APM và access log phải redact query parameter đó.
-- Không dùng access token hoặc refresh token dài hạn trong URL.
-- Nếu gửi ticket ở message đầu tiên, connection chưa xác thực phải ở trạng thái pending, không được nhận dữ liệu hoặc thực hiện hành động trước khi xác thực xong.
-- Đặt timeout ngắn cho trạng thái pending và đóng socket nếu không xác thực thành công.
-- Bảo vệ endpoint cấp ticket khỏi CSRF nếu nó dùng cookie session.
+- The ticket must be short-lived, single-use, audience-restricted, and without broad permissions.
+- If the ticket is in the URL, proxies, load balancers, APM, and access logs must redact that query parameter.
+- Do not use long-lived access tokens or refresh tokens in the URL.
+- If sending the ticket in the first message, an unauthenticated connection must stay in a pending state, unable to receive data or perform actions before authentication completes.
+- Set a short timeout for the pending state and close the socket if authentication fails.
+- Protect the ticket-issuing endpoint against CSRF if it uses session cookies.
 
-Ví dụ ticket trong URL chỉ để minh họa luồng và cần redact log:
+Example of a ticket in the URL solely to illustrate the flow, requiring log redaction:
 
 ```js
 const ticket = await fetch('/api/realtime-ticket', {
@@ -270,28 +270,28 @@ const socket = new WebSocket(
 );
 ```
 
-Trong production, xác minh rằng ticket không xuất hiện trong log, trace, error report hoặc telemetry. Nếu hệ thống không thể bảo đảm điều đó, chọn một cách truyền credential khác phù hợp hơn.
+In production, verify that the ticket does not appear in logs, traces, error reports, or telemetry. If the system cannot guarantee that, choose another more suitable credential transport method.
 
-### 4.3. Xác thực bằng message đầu tiên
+### 4.3. First-message authentication
 
-Một lựa chọn là mở socket trước, sau đó gửi token/ticket ở message đầu tiên. Cách này tránh đặt credential trên URL, nhưng tạo một giai đoạn connection chưa xác thực.
+One option is to open the socket first and then send the token/ticket in the first message. This avoids placing credentials in the URL, but creates an unauthenticated connection phase.
 
-Trong giai đoạn này:
+During this phase:
 
-- Không gửi dữ liệu ứng dụng tới client.
-- Không cho phép subscribe, publish hoặc gọi business action.
-- Chỉ nhận một message xác thực có schema và kích thước giới hạn.
-- Dùng timeout ngắn.
-- Giới hạn số kết nối pending theo IP và theo tài nguyên.
-- Đóng connection nếu credential sai, hết hạn hoặc được dùng lại.
+- Do not send application data to the client.
+- Do not allow subscribing, publishing, or invoking business actions.
+- Accept only one authentication message with a bounded schema and size.
+- Use a short timeout.
+- Limit pending connections per IP and per resource.
+- Close the connection if the credential is wrong, expired, or reused.
 
-Không xem socket là authenticated chỉ vì TCP/WebSocket handshake đã thành công.
+Do not treat a socket as authenticated merely because the TCP/WebSocket handshake succeeded.
 
-### 4.4. Không dùng subprotocol như nơi chứa access token
+### 4.4. Do not use subprotocols as an access token carrier
 
-`Sec-WebSocket-Protocol` dùng để thương lượng subprotocol, ví dụ phiên bản message schema hoặc giao thức ứng dụng. Không nên dùng nó như một kênh credential tổng quát: giá trị có thể bị ghi log, phản chiếu trong response hoặc xử lý bởi proxy theo cách không dự kiến.
+`Sec-WebSocket-Protocol` is used to negotiate a subprotocol, such as a message schema version or application protocol. It should not be used as a general credential channel: the value can be logged, reflected in the response, or processed by proxies in unexpected ways.
 
-Chọn subprotocol không chứa bí mật:
+Choose subprotocols that contain no secrets:
 
 ```js
 const socket = new WebSocket(
@@ -300,30 +300,30 @@ const socket = new WebSocket(
 );
 ```
 
-Server chỉ chấp nhận các subprotocol được hỗ trợ và trả lại một protocol phù hợp trong handshake.
+The server only accepts supported subprotocols and returns a matching protocol in the handshake.
 
-### 4.5. Kiểm tra session trong suốt vòng đời
+### 4.5. Session validation throughout the lifecycle
 
-Session có thể hết hạn hoặc bị thu hồi khi socket vẫn đang mở. Server cần:
+A session can expire or be revoked while the socket is still open. The server must:
 
-- Gắn connection với session ID hoặc principal đã xác thực.
-- Theo dõi thời hạn token/session.
-- Đóng hoặc hạ quyền connection khi session bị thu hồi.
-- Xử lý logout từ các tab hoặc thiết bị khác.
-- Kiểm tra lại quyền trước các thao tác nhạy cảm.
-- Không giữ principal cũ vô thời hạn sau khi user bị khóa hoặc đổi vai trò.
+- Bind the connection to the authenticated session ID or principal.
+- Track token/session expiration.
+- Close or downgrade the connection when the session is revoked.
+- Handle logouts from other tabs or devices.
+- Re-check permissions before sensitive operations.
+- Never retain a stale principal indefinitely after a user is locked or changes roles.
 
-Có thể dùng session registry, pub/sub hoặc cơ chế revocation phù hợp để thông báo cho các node WebSocket đang giữ connection.
+A session registry, pub/sub, or appropriate revocation mechanism can be used to notify WebSocket nodes holding connections.
 
-## 5. Authorization cho từng message
+## 5. Per-message authorization
 
-Authorization trả lời câu hỏi “principal này được phép làm gì với tài nguyên nào?”. Đây là kiểm tra bắt buộc ở server, kể cả khi handshake đã xác thực thành công.
+Authorization answers the question "what is this principal allowed to do with which resource?". This is a mandatory server-side check, even when the handshake succeeded with authentication.
 
-### 5.1. Không tin user ID hoặc role do client gửi
+### 5.1. Never trust client-supplied user IDs or roles
 
-Message không nên được quyền quyết định danh tính dựa trên `userId`, `role`, `tenantId` do client cung cấp.
+Messages should not determine identity or authority based on `userId`, `role`, or `tenantId` supplied by the client.
 
-Ví dụ message nguy hiểm:
+Example of a dangerous message:
 
 ```json
 {
@@ -334,11 +334,11 @@ Ví dụ message nguy hiểm:
 }
 ```
 
-Server phải lấy principal từ session đã xác thực, sau đó kiểm tra user có quyền đọc invoice đó trong tenant tương ứng không. Các trường client gửi chỉ là tham số yêu cầu, không phải bằng chứng quyền.
+The server must derive the principal from the authenticated session, then check whether the user has permission to read that invoice within the corresponding tenant. Fields sent by the client are merely request parameters, not proof of authority.
 
-### 5.2. Tách message type và handler
+### 5.2. Separate message types and handlers
 
-Dùng allowlist message type:
+Use a message type allowlist:
 
 ```js
 const handlers = {
@@ -358,40 +358,40 @@ async function handleMessage(connection, message) {
 }
 ```
 
-Mỗi handler cần thực hiện authorization theo tài nguyên và hành động. Không để client chọn tên hàm, tên event nội bộ hoặc method tùy ý rồi dispatch trực tiếp.
+Each handler must enforce authorization by resource and action. Do not let the client pick arbitrary function names, internal event names, or methods for direct dispatch.
 
-### 5.3. Kiểm tra quyền trên tài nguyên đích
+### 5.3. Check permissions on the target resource
 
-Ví dụ khi subscribe room:
+For example, when subscribing to a room:
 
-1. Xác định principal từ connection.
-2. Parse room ID và kiểm tra định dạng.
-3. Tải membership/ACL từ nguồn tin cậy.
-4. Xác minh principal được phép tham gia room.
-5. Chỉ sau đó mới thêm connection vào subscription group.
-6. Kiểm tra quyền tương tự khi gửi message hoặc lấy lịch sử.
+1. Identify the principal from the connection.
+2. Parse the room ID and validate its format.
+3. Load membership/ACL from a trusted source.
+4. Verify the principal is allowed to join the room.
+5. Only then add the connection to the subscription group.
+6. Perform similar permission checks when sending messages or fetching history.
 
-Không dùng việc user đã được phép subscribe một room làm bằng chứng rằng họ có quyền quản trị room hoặc xóa thành viên.
+Do not use the fact that a user was allowed to subscribe to a room as proof that they have permission to administer the room or remove members.
 
 ### 5.4. Tenant isolation
 
-Trong ứng dụng multi-tenant, mọi message cần được kiểm tra tenant context. Không tin `tenantId` trong payload. Lấy tenant từ session hoặc xác minh quan hệ giữa principal và tenant mà request muốn truy cập.
+In multi-tenant applications, every message must be checked for tenant context. Do not trust `tenantId` in the payload. Derive the tenant from the session or verify the relationship between the principal and the tenant the request wants to access.
 
-Kiểm tra authorization ở mọi đường dẫn: subscribe, publish, broadcast, private reply, history, presence và administrative event. Một lỗi ở broadcast fan-out có thể làm lộ message cho nhiều connection khác tenant.
+Check authorization across all paths: subscribe, publish, broadcast, private reply, history, presence, and administrative events. A bug in broadcast fan-out can leak messages to connections belonging to other tenants.
 
-### 5.5. Quyền có thể thay đổi trong khi socket đang mở
+### 5.5. Permissions can change while the socket is open
 
-Khi user bị xóa khỏi room, đổi role hoặc bị khóa, server phải cập nhật hoặc thu hồi quyền của các connection liên quan. Không giả định quyền tại thời điểm handshake còn đúng mãi.
+When a user is removed from a room, changes roles, or is locked, the server must update or revoke permissions on the affected connections. Do not assume permissions at handshake time remain valid forever.
 
-Có thể kiểm tra quyền ở mỗi message hoặc dùng cache ACL có thời hạn ngắn và cơ chế invalidation rõ ràng. Với hành động nhạy cảm, kiểm tra trực tiếp nguồn quyền có thẩm quyền.
+Permissions can be checked on every message, or an ACL cache with a short TTL and explicit invalidation mechanism can be used. For sensitive actions, check the authoritative permission source directly.
 
-## 6. Xác thực và giới hạn message payload
+## 6. Validating and limiting message payloads
 
-Message WebSocket là dữ liệu không tin cậy, kể cả khi connection đã xác thực. Client có thể bị sửa, bị XSS hoặc là một chương trình tự viết.
+WebSocket messages are untrusted data, even when the connection is authenticated. The client can be modified, compromised by XSS, or be a custom-written program.
 
-### 6.1. Kiểm tra schema và kiểu dữ liệu
+### 6.1. Validate schema and data types
 
-Ví dụ message schema:
+Example message schema:
 
 ```json
 {
@@ -402,36 +402,36 @@ Ví dụ message schema:
 }
 ```
 
-Server cần kiểm tra:
+The server must validate:
 
-- Message parse được theo định dạng đã chọn.
-- `type` nằm trong allowlist.
-- `requestId` đúng kiểu và có giới hạn độ dài.
-- `roomId` đúng format và tồn tại.
-- `text` là string, có giới hạn độ dài và không vượt quota.
-- Không có field ngoài schema nếu protocol yêu cầu strict validation.
-- Các field được kiểm tra theo ngữ cảnh nghiệp vụ, không chỉ theo JSON syntax.
+- The message parses cleanly according to the chosen format.
+- `type` is in the allowlist.
+- `requestId` has the right type and a bounded length.
+- `roomId` matches the format and exists.
+- `text` is a string, has a length limit, and does not exceed quota.
+- No extra fields outside the schema if the protocol requires strict validation.
+- Fields are validated in business context, not just JSON syntax.
 
-JSON parse thành công không đồng nghĩa message hợp lệ.
+Successful JSON parsing does not mean the message is valid.
 
-### 6.2. Giới hạn kích thước trước khi xử lý
+### 6.2. Enforce size limits before processing
 
-Đặt giới hạn cho frame/message ở server hoặc WebSocket library, trước khi parse toàn bộ payload nếu có thể. Giới hạn cần dựa trên chức năng thật; message chat vài KB không cần chấp nhận payload hàng chục MB.
+Set frame/message limits in the server or WebSocket library before parsing the full payload whenever possible. Limits should reflect actual functionality; a few-KB chat message does not need to accept tens of MB of payload.
 
-Giới hạn thêm:
+Additionally limit:
 
-- Số message mỗi giây trên connection.
-- Số byte mỗi giây trên connection.
-- Số connection đồng thời theo IP, user và tenant.
-- Số subscription/room mỗi connection.
-- Độ sâu và độ phức tạp của JSON.
-- Thời gian xử lý tối đa cho từng handler.
+- Messages per second per connection.
+- Bytes per second per connection.
+- Concurrent connections per IP, user, and tenant.
+- Subscriptions/rooms per connection.
+- JSON nesting depth and complexity.
+- Maximum processing time per handler.
 
-Không chỉ giới hạn ở frontend. Client có thể bỏ qua mọi kiểm tra giao diện.
+Do not enforce limits only on the frontend. A client can bypass any UI check.
 
-### 6.3. Kiểm tra JSON an toàn
+### 6.3. Safe JSON validation
 
-Ví dụ xử lý message:
+Example message processing:
 
 ```js
 function parseClientMessage(raw, maxBytes = 16 * 1024) {
@@ -464,155 +464,155 @@ function parseClientMessage(raw, maxBytes = 16 * 1024) {
 }
 ```
 
-Đây chỉ là bước parse và kiểm tra sơ bộ. Mỗi message type vẫn cần schema đầy đủ, validation field, authorization và giới hạn nghiệp vụ.
+This is only the preliminary parsing and checking step. Each message type still requires full schema validation, field validation, authorization, and business limits.
 
-### 6.4. Output encoding và XSS
+### 6.4. Output encoding and XSS
 
-Nếu server phát lại message do user gửi, client phải render nội dung như text hoặc sanitize theo context. Không đưa message vào `innerHTML` một cách trực tiếp.
+If the server relays user-sent messages, the client must render the content as text or sanitize it according to context. Never insert messages directly into `innerHTML`.
 
-Ví dụ:
+Example:
 
 ```js
 messageElement.textContent = receivedMessage.text;
 ```
 
-WebSocket không tự loại bỏ HTML hoặc JavaScript độc hại trong payload. Nếu message chứa rich text, dùng parser/sanitizer được thiết kế cho định dạng đó và áp dụng CSP/Trusted Types khi phù hợp.
+WebSocket does not automatically strip malicious HTML or JavaScript from payloads. If messages contain rich text, use a parser/sanitizer designed for that format and apply CSP/Trusted Types where appropriate.
 
-## 7. Giới hạn tài nguyên và chống DoS
+## 7. Resource limits and DoS protection
 
-WebSocket giữ kết nối mở lâu dài. Một client độc hại có thể tạo nhiều connection, gửi message liên tục, gửi payload lớn hoặc khiến server giữ queue/buffer tăng không giới hạn.
+WebSocket keeps connections open for long periods. A malicious client can open many connections, send messages continuously, send oversized payloads, or cause server queues/buffers to grow without bound.
 
-### 7.1. Giới hạn connection
+### 7.1. Connection limits
 
-Đặt giới hạn phù hợp cho:
+Set appropriate limits for:
 
-- Số handshake mới mỗi IP trong một khoảng thời gian.
-- Số connection đang mở theo IP, account và tenant.
-- Số connection chưa xác thực.
-- Số connection trên mỗi user/session.
-- Tổng connection trên mỗi node và toàn cluster.
+- New handshakes per IP over a time window.
+- Open connections per IP, account, and tenant.
+- Unauthenticated connections.
+- Connections per user/session.
+- Total connections per node and across the cluster.
 
-Không chỉ dùng IP làm định danh vì nhiều người dùng có thể đi qua NAT/proxy chung. Kết hợp IP với user/session sau khi xác thực và có ngoại lệ rõ ràng cho hạ tầng tin cậy.
+Do not rely solely on IP as an identifier because many users may share a NAT/proxy. Combine IP with user/session after authentication and define explicit exceptions for trusted infrastructure.
 
-### 7.2. Rate limit message và byte
+### 7.2. Message and byte rate limiting
 
-Giới hạn message rate, byte rate và chi phí xử lý theo loại message. Một message `chat.send` có thể rẻ, trong khi message tìm kiếm hoặc export dữ liệu có thể tốn CPU/DB hơn nhiều.
+Limit message rates, byte rates, and processing cost by message type. A `chat.send` message may be cheap, whereas a search or data export message can be far more expensive in CPU/DB usage.
 
-Có thể dùng token bucket hoặc leaky bucket theo connection, principal và tenant. Với broadcast, giới hạn cả số recipient và kích thước payload. Khi vượt ngưỡng, từ chối message hoặc đóng connection theo policy; không để client làm đầy hàng đợi của server.
+Token bucket or leaky bucket algorithms can be used per connection, principal, and tenant. For broadcasts, limit both recipient count and payload size. When thresholds are exceeded, reject the message or close the connection according to policy; do not let the client fill server queues.
 
-### 7.3. Giới hạn payload và thời gian xử lý
+### 7.3. Payload and processing time limits
 
-- Đặt `maxPayload` ở WebSocket server/library.
-- Giới hạn số phần tử trong array, độ sâu JSON và độ dài string.
-- Timeout cho handshake, authentication pending và message handler.
-- Giới hạn số subscription và room trên mỗi connection.
-- Hủy công việc khi connection đã đóng nếu có thể.
-- Không thực hiện công việc CPU nặng đồng bộ trong event loop.
+- Set `maxPayload` on the WebSocket server/library.
+- Limit array element counts, JSON depth, and string lengths.
+- Set timeouts for handshakes, pending authentication, and message handlers.
+- Limit subscriptions and rooms per connection.
+- Cancel work when the connection closes if possible.
+- Avoid synchronous CPU-heavy work on the event loop.
 
-Kiểm tra kích thước ở application sau khi toàn bộ payload đã được nhận có thể quá muộn nếu library đã cấp phát nhiều bộ nhớ. Ưu tiên giới hạn tại tầng protocol/library.
+Checking size in the application after the entire payload has been received may be too late if the library already allocated large amounts of memory. Prefer enforcing limits at the protocol/library layer.
 
-### 7.4. Backpressure và queue
+### 7.4. Backpressure and queues
 
-Nếu server gửi nhanh hơn client nhận, queue có thể tăng và tiêu thụ bộ nhớ. Server cần:
+If the server sends faster than the client receives, queues can grow and consume memory. The server must:
 
-- Theo dõi buffered amount hoặc queue length.
-- Giới hạn bytes đang chờ gửi.
-- Bỏ message realtime cũ nếu nghiệp vụ cho phép.
-- Gộp nhiều cập nhật thành một message.
-- Ngắt client chậm khi vượt ngưỡng.
-- Không giữ vô hạn lịch sử message trong bộ nhớ connection.
+- Monitor buffered amount or queue length.
+- Cap pending outbound bytes.
+- Drop stale real-time messages if business logic permits.
+- Coalesce multiple updates into a single message.
+- Disconnect slow clients when thresholds are exceeded.
+- Avoid keeping unbounded message history in connection memory.
 
-Ở browser, `WebSocket.bufferedAmount` cho biết số byte đang chờ gửi từ client. Client nên tạm dừng hoặc giảm tốc độ gửi khi giá trị này tăng quá ngưỡng. Đây là kiểm soát bổ sung; server vẫn phải có giới hạn độc lập.
+In the browser, `WebSocket.bufferedAmount` reports the number of bytes queued to be sent by the client. The client should pause or throttle sending when this value exceeds a threshold. This is a supplementary control; the server must still enforce independent limits.
 
-### 7.5. Heartbeat và idle timeout
+### 7.5. Heartbeats and idle timeouts
 
-Server có thể dùng WebSocket Ping/Pong control frames để phát hiện connection chết hoặc mạng đã ngắt. Browser tự xử lý Pong ở tầng protocol; JavaScript trong browser không trực tiếp tạo hoặc nhận control Ping/Pong qua WebSocket API chuẩn.
+The server can use WebSocket Ping/Pong control frames to detect dead connections or dropped networks. Browsers handle Pong automatically at the protocol layer; browser JavaScript cannot directly generate or receive control Ping/Pong frames via the standard WebSocket API.
 
-Nếu cần heartbeat ở tầng ứng dụng, định nghĩa message riêng như `heartbeat.ping` và `heartbeat.pong`, giới hạn tần suất và không để message này thay thế kiểm tra session.
+If an application-layer heartbeat is needed, define dedicated messages like `heartbeat.ping` and `heartbeat.pong`, rate-limit them, and do not let them replace session validation.
 
-Đặt idle timeout hợp lý, nhưng tránh đóng connection đang hoạt động chỉ vì proxy có timeout ngắn hơn. Cấu hình heartbeat, proxy idle timeout và client reconnect thành một chính sách nhất quán.
+Set a reasonable idle timeout, while avoiding closing active connections just because a proxy has a shorter timeout. Configure heartbeats, proxy idle timeouts, and client reconnects into a consistent policy.
 
-## 8. WSS, TLS và hạ tầng mạng
+## 8. WSS, TLS, and network infrastructure
 
-### 8.1. Dùng WSS trong production
+### 8.1. Use WSS in production
 
-`wss://` là WebSocket chạy qua TLS. TLS bảo vệ confidentiality và integrity trên đường truyền, đồng thời xác thực server bằng certificate.
+`wss://` is WebSocket running over TLS. TLS protects confidentiality and integrity in transit while authenticating the server with a certificate.
 
-Trong production:
+In production:
 
-- Chỉ cung cấp endpoint WSS.
-- Dùng certificate hợp lệ và gia hạn tự động.
-- Không cho client bỏ qua lỗi certificate.
-- Chuyển hướng/loại bỏ endpoint WS không mã hóa ở hạ tầng phù hợp.
-- Không để mixed content: trang HTTPS không nên kết nối tới endpoint WS không mã hóa.
+- Expose only WSS endpoints.
+- Use valid certificates with automated renewal.
+- Do not let clients ignore certificate errors.
+- Redirect/disable unencrypted WS endpoints at the appropriate infrastructure layer.
+- Avoid mixed content: HTTPS pages should not connect to unencrypted WS endpoints.
 
-WSS không xác minh quyền user và không ngăn CSWSH. Nó bảo vệ transport, còn Origin/authentication/authorization vẫn là trách nhiệm của ứng dụng.
+WSS does not verify user permissions and does not prevent CSWSH. It protects transport, while Origin/authentication/authorization remain the application's responsibility.
 
-### 8.2. Reverse proxy và load balancer
+### 8.2. Reverse proxies and load balancers
 
-Nếu WebSocket đi qua proxy, proxy phải hỗ trợ upgrade hoặc extended CONNECT theo phiên bản HTTP. Với HTTP/1.1, cần chuyển tiếp đúng các header upgrade/connection theo cấu hình của sản phẩm proxy.
+If WebSocket traffic passes through a proxy, the proxy must support upgrade or extended CONNECT depending on the HTTP version. For HTTP/1.1, upgrade/connection headers must be forwarded properly per the proxy product's configuration.
 
-Kiểm tra:
+Verify:
 
-- Idle timeout và maximum connection duration.
-- Connection draining khi deploy.
-- TLS termination và kết nối proxy-to-backend.
-- Sticky session hoặc shared session state nếu kiến trúc cần.
-- Header forwarding và trust boundary.
-- Giới hạn connection/request ở edge.
-- Không bật buffering không phù hợp với stream hai chiều.
+- Idle timeouts and maximum connection duration.
+- Connection draining during deployments.
+- TLS termination and proxy-to-backend connections.
+- Sticky sessions or shared session state if required by the architecture.
+- Header forwarding and trust boundaries.
+- Edge connection/request limits.
+- Avoiding buffering incompatible with bidirectional streams.
 
-Không tin `X-Forwarded-For`, `X-Forwarded-Proto` hoặc header tự khai báo từ client nếu request chưa đi qua proxy tin cậy đã cấu hình. Chỉ lấy forwarded metadata từ đúng proxy hop.
+Do not trust `X-Forwarded-For`, `X-Forwarded-Proto`, or self-declared client headers if the request has not passed through a configured trusted proxy. Only accept forwarded metadata from the exact trusted proxy hop.
 
 ### 8.3. CSP connect-src
 
-CSP `connect-src` kiểm soát các URL mà script có thể kết nối bằng WebSocket, fetch, XHR, EventSource và một số API khác.
+CSP `connect-src` controls which URLs scripts can connect to using WebSocket, fetch, XHR, EventSource, and certain other APIs.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' https://api.example wss://realtime.example; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Nếu ứng dụng dùng WebSocket cùng host, có thể khai báo nguồn WSS tương ứng theo CSP/browser mục tiêu. Hãy thử trên browser thực tế vì cách diễn giải scheme source và port cần chính xác.
+If the application uses WebSocket on the same host, declare the corresponding WSS source according to CSP and target browsers. Test in real browsers because scheme source and port interpretation must be exact.
 
-`connect-src` giới hạn nơi JavaScript được phép kết nối; nó không xác thực user và không thay thế kiểm tra Origin ở server.
+`connect-src` restricts where JavaScript is allowed to connect; it does not authenticate users and does not replace server-side Origin checks.
 
-### 8.4. Security headers liên quan
+### 8.4. Related security headers
 
-Ngoài CSP, xem xét:
+In addition to CSP, consider:
 
-- HSTS để ép browser dùng HTTPS cho host đã khai báo.
-- `X-Content-Type-Options: nosniff` cho tài nguyên HTTP phù hợp.
-- `frame-ancestors` trong CSP để giới hạn website có thể nhúng trang.
-- Cookie flags `Secure`, `HttpOnly`, `SameSite`.
-- Chính sách CORS riêng cho HTTP API mà ứng dụng gọi.
+- HSTS to force browsers to use HTTPS for declared hosts.
+- `X-Content-Type-Options: nosniff` for appropriate HTTP resources.
+- `frame-ancestors` in CSP to restrict which websites can embed the page.
+- Cookie flags `Secure`, `HttpOnly`, and `SameSite`.
+- Separate CORS policies for HTTP APIs called by the application.
 
-Không có một response header HTTP chung nào thay thế authorization cho message WebSocket sau khi handshake đã hoàn tất.
+No single generic HTTP response header replaces authorization for WebSocket messages after the handshake completes.
 
-## 9. Subprotocol, compression và format message
+## 9. Subprotocols, compression, and message formats
 
-### 9.1. Thương lượng subprotocol
+### 9.1. Subprotocol negotiation
 
-Subprotocol xác định định dạng hoặc ngữ nghĩa message mà hai bên hiểu. Ví dụ `app-events-v2` có thể đại diện schema phiên bản 2.
+A subprotocol defines the message format or semantics understood by both sides. For example, `app-events-v2` can represent schema version 2.
 
-Server cần:
+The server must:
 
-- Allowlist subprotocol hỗ trợ.
-- Từ chối protocol không phù hợp nếu ứng dụng yêu cầu protocol cụ thể.
-- Không phản chiếu chuỗi subprotocol tùy ý vào response.
-- Duy trì tương thích trong rollout giữa client và server version.
-- Không đặt credential hoặc dữ liệu nhạy cảm vào subprotocol.
+- Allowlist supported subprotocols.
+- Reject incompatible protocols if the application requires a specific protocol.
+- Never reflect arbitrary subprotocol strings into the response.
+- Maintain compatibility during rollouts between client and server versions.
+- Never put credentials or sensitive data into subprotocols.
 
-### 9.2. Cân nhắc permessage-deflate
+### 9.2. Considering permessage-deflate
 
-Extension `permessage-deflate` có thể giảm băng thông nhưng tiêu thụ CPU/bộ nhớ và trong một số thiết kế có thể tạo rủi ro side-channel khi dữ liệu bí mật và dữ liệu do attacker kiểm soát được nén trong cùng context.
+The `permessage-deflate` extension can reduce bandwidth but consumes CPU/memory and in certain designs can introduce side-channel risks when secrets and attacker-controlled data are compressed in the same context.
 
-Chỉ bật compression khi có nhu cầu đo được. Đánh giá dữ liệu nào cùng được nén, kiểm tra cấu hình context takeover và cân nhắc tắt compression cho endpoint mang secret hoặc payload nhạy cảm.
+Enable compression only when there is a measurable need. Evaluate what data is compressed together, inspect context takeover settings, and consider disabling compression for endpoints carrying secrets or sensitive payloads.
 
-### 9.3. Message protocol có version
+### 9.3. Versioned message protocols
 
-Định nghĩa message envelope rõ ràng, ví dụ:
+Define a clear message envelope, for example:
 
 ```json
 {
@@ -626,17 +626,17 @@ Chỉ bật compression khi có nhu cầu đo được. Đánh giá dữ liệu 
 }
 ```
 
-Server nên từ chối version không hỗ trợ, message type không hợp lệ và field không đúng schema. Có thể dùng request ID để liên kết response và chống xử lý trùng theo nghiệp vụ, nhưng request ID không phải credential hay bằng chứng authorization.
+The server should reject unsupported versions, invalid message types, and non-conforming fields. Request IDs can be used to correlate responses and prevent duplicate business processing, but a request ID is neither a credential nor proof of authorization.
 
-## 10. Đóng kết nối và quản lý vòng đời
+## 10. Closing connections and lifecycle management
 
-Connection lâu dài cần được đóng khi không còn hợp lệ hoặc khi server cần thu hồi tài nguyên.
+Long-lived connections must be closed when no longer valid or when the server needs to reclaim resources.
 
-### 10.1. Close code
+### 10.1. Close codes
 
-Dùng close code chuẩn phù hợp và reason ngắn, không chứa thông tin nội bộ:
+Use appropriate standard close codes and brief reasons without internal details:
 
-| Code | Ý nghĩa thường dùng |
+| Code | Common meaning |
 |---|---|
 | `1000` | Normal Closure |
 | `1001` | Going Away |
@@ -646,28 +646,28 @@ Dùng close code chuẩn phù hợp và reason ngắn, không chứa thông tin 
 | `1009` | Message Too Big |
 | `1011` | Internal Error |
 
-Một số code được dành riêng và không được gửi trực tiếp trong close frame. Kiểm tra RFC và thư viện server trước khi chọn code. Không gửi stack trace, token, session ID hoặc lý do xác thực chi tiết trong close reason.
+Some codes are reserved and must not be sent directly in a close frame. Check the RFC and server library before selecting a code. Never send stack traces, tokens, session IDs, or detailed authentication failure reasons in the close reason.
 
-### 10.2. Reconnect có kiểm soát
+### 10.2. Controlled reconnects
 
-Client có thể reconnect khi mạng gián đoạn. Dùng exponential backoff với jitter, giới hạn số lần retry và reset backoff sau khi kết nối ổn định.
+Clients may reconnect when the network drops. Use exponential backoff with jitter, cap retry attempts, and reset backoff once the connection stabilizes.
 
-Không reconnect liên tục với tốc độ cao khi server đang quá tải hoặc đã từ chối authentication. Xử lý close code và trạng thái ứng dụng để phân biệt lỗi tạm thời với lỗi policy/credential.
+Do not reconnect continuously at high speed when the server is overloaded or has rejected authentication. Inspect close codes and application state to distinguish transient errors from policy/credential failures.
 
-### 10.3. Logout, revoke và deploy
+### 10.3. Logout, revocation, and deployments
 
-Khi logout, token hết hạn, user bị khóa hoặc server deploy:
+During logout, token expiration, account lock, or server deployment:
 
-- Thu hồi connection gắn với session/user nếu cần.
-- Xóa subscription và membership runtime.
-- Hủy timer, queue và task nền của connection.
-- Gửi close code phù hợp và reason không nhạy cảm.
-- Cho client reconnect sau khi xác thực lại.
-- Không giữ connection cũ khi quyền đã bị thu hồi.
+- Revoke connections associated with the session/user as needed.
+- Clear runtime subscriptions and memberships.
+- Cancel connection timers, queues, and background tasks.
+- Send an appropriate close code and non-sensitive reason.
+- Require clients to re-authenticate before reconnecting.
+- Never keep old connections open once permissions have been revoked.
 
-## 11. Ví dụ server: kiểm tra handshake trước khi upgrade
+## 11. Server example: validating handshake before upgrade
 
-Ví dụ sau minh họa cấu trúc với Node.js và thư viện `ws`. Các hàm xác thực session, kiểm tra quyền và rate limiter là thành phần của ứng dụng, cần được triển khai theo hệ thống thực tế.
+The following example illustrates the structure using Node.js and the `ws` library. Session authentication, permission checks, and rate limiters are application components that must be implemented according to the actual system.
 
 ```js
 import { WebSocket, WebSocketServer } from 'ws';
@@ -729,20 +729,20 @@ server.on('upgrade', async (request, socket, head) => {
 });
 ```
 
-Các điểm cần giữ:
+Key points to preserve:
 
-- Kiểm tra path và Origin trước khi upgrade.
-- Xác thực session ở server, không lấy user ID từ query string.
-- Kiểm tra quyền mở realtime endpoint.
-- Cấu hình giới hạn payload ngay ở WebSocket server.
-- Tắt compression nếu chưa có nhu cầu hoặc chưa đánh giá rủi ro.
-- Không trả chi tiết exception nội bộ cho client.
+- Validate path and Origin before upgrading.
+- Authenticate the session on the server; do not take a user ID from the query string.
+- Verify permission to open the realtime endpoint.
+- Configure payload limits directly on the WebSocket server.
+- Disable compression unless needed and risk-assessed.
+- Never return internal exception details to the client.
 
-Đây là skeleton để minh họa thứ tự kiểm tra. Trong ứng dụng thật, cần xử lý socket đã đóng, giới hạn handshake theo IP, kiểm tra subprotocol, timeout authentication và tích hợp session revocation.
+This skeleton illustrates the order of checks. In a real application, handle already-closed sockets, per-IP handshake limits, subprotocol validation, authentication timeouts, and session revocation integration.
 
-### 11.1. Xử lý message sau khi kết nối
+### 11.1. Handling messages after connecting
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```js
 wss.on('connection', (ws) => {
@@ -762,7 +762,7 @@ wss.on('connection', (ws) => {
 
       await dispatchAuthorizedMessage(ws.principal, message, ws);
     } catch (error) {
-      // Log metadata đã redact; không log raw payload hoặc token.
+      // Log redacted metadata; do not log raw payloads or tokens.
       auditWebSocketFailure({
         userId: ws.principal?.id,
         category: classifyWebSocketError(error),
@@ -779,239 +779,238 @@ wss.on('connection', (ws) => {
 });
 ```
 
-Hàm `dispatchAuthorizedMessage` phải thực hiện schema validation và authorization theo từng message type, resource và tenant. Không để một hàm tổng quát tự động thực thi method dựa trên dữ liệu client.
+`dispatchAuthorizedMessage` must perform schema validation and authorization for each message type, resource, and tenant. Do not let a generic function dynamically execute methods based on client data.
 
-## 12. Logging, monitoring và incident response
+## 12. Logging, monitoring, and incident response
 
-WebSocket có thể tồn tại nhiều giờ. Log chỉ ghi lúc handshake là không đủ để phát hiện lạm dụng message hoặc connection bị giữ sau khi session thu hồi.
+A WebSocket can stay open for hours. Logging only at handshake time is insufficient to detect message abuse or connections kept open after session revocation.
 
-### 12.1. Ghi log những gì?
+### 12.1. What should be logged?
 
-Có thể ghi:
+You can log:
 
-- Thời điểm mở/đóng connection.
-- Origin đã được kiểm tra (theo chính sách log).
-- Kết quả authentication và lý do phân loại ở mức tổng quát.
-- Principal ID dạng nội bộ phù hợp, không ghi credential.
-- Số message/byte, loại message và latency theo nhóm.
-- Close code, timeout, rate-limit event.
-- Số connection theo node, user và tenant.
-- Kết quả authorization deny theo action/resource category.
+- Connection open/close timestamps.
+- Validated Origin (per logging policy).
+- Authentication outcome and generalized reason category.
+- Appropriate internal principal ID, without credentials.
+- Message/byte counts, message types, and grouped latencies.
+- Close codes, timeouts, and rate-limit events.
+- Connection counts per node, user, and tenant.
+- Authorization denials by action/resource category.
 
-### 12.2. Không ghi log dữ liệu nhạy cảm
+### 12.2. Do not log sensitive data
 
-Không ghi:
+Do not log:
 
-- Cookie session, access token, refresh token hoặc ticket.
-- Raw query string có thể chứa credential.
-- Nội dung chat, payload cá nhân hoặc file trừ khi có lý do nghiệp vụ và chính sách lưu trữ rõ ràng.
-- Header xác thực đầy đủ.
-- Stack trace hoặc thông tin nội bộ trong message trả về client.
+- Session cookies, access tokens, refresh tokens, or tickets.
+- Raw query strings that may contain credentials.
+- Chat content, personal payloads, or files unless there is a business need and explicit retention policy.
+- Full authentication headers.
+- Stack traces or internal details in messages returned to clients.
 
-Nếu cần điều tra message, ghi request ID, type, kích thước, outcome và correlation ID thay vì raw payload. Redact tại edge, proxy, APM và application; chỉ redact ở logger cuối cùng là chưa đủ.
+If message investigation is needed, log request ID, type, size, outcome, and correlation ID instead of raw payloads. Redact at the edge, proxy, APM, and application; redacting only at the final logger is not enough.
 
-### 12.3. Chỉ số nên theo dõi
+### 12.3. Metrics to monitor
 
-- Handshake success/reject theo Origin và endpoint.
-- Connection count và connection duration.
+- Handshake success/rejections by Origin and endpoint.
+- Connection count and connection duration.
 - Pending unauthenticated connections.
-- Message rate, byte rate và payload-size distribution.
-- Authorization deny và schema-validation failures.
+- Message rate, byte rate, and payload-size distribution.
+- Authorization denials and schema-validation failures.
 - Close code distribution.
-- Event-loop lag, CPU, memory, queue/buffer growth.
-- Reconnect rate và proxy timeout.
+- Event-loop lag, CPU, memory, and queue/buffer growth.
+- Reconnect rates and proxy timeouts.
 - Session revocation propagation delay.
 
-Tạo cảnh báo cho spike bất thường, nhưng tránh alert theo từng message lỗi đơn lẻ nếu nó tạo quá nhiều noise.
+Create alerts for anomalous spikes, while avoiding alerting on every single malformed message if it creates excessive noise.
 
-### 12.4. Khi phát hiện lạm dụng
+### 12.4. When abuse is detected
 
-1. Xác định endpoint, Origin, principal, node và loại message bị ảnh hưởng.
-2. Giới hạn hoặc chặn handshake/message theo policy.
-3. Thu hồi session/ticket liên quan nếu có dấu hiệu bị lộ.
-4. Đóng connection đang hoạt động của principal bị ảnh hưởng.
-5. Kiểm tra fan-out và dữ liệu đã được gửi cho recipient nào.
-6. Bảo toàn log đã redact và trace cần thiết.
-7. Sửa lỗi authorization/validation và kiểm thử regression trước khi mở lại traffic.
+1. Identify the affected endpoint, Origin, principal, node, and message types.
+2. Temporarily throttle or block malicious Origins or narrow the endpoint per operational procedures.
+3. Revoke compromised sessions/tickets and close associated sockets.
+4. Inspect auth failures, message types, channel subscriptions, and volume.
+5. Verify whether private data was sent to unauthorized Origins.
+6. Check reverse proxy, WAF, load balancer, and logs to trace the source of handshakes/messages.
 
-## 13. Troubleshooting lỗi WebSocket security
+## 13. Troubleshooting WebSocket security issues
 
-### 13.1. Handshake bị 403
+### 13.1. Handshake returns 403
 
-Kiểm tra:
+Check:
 
-- Origin có đúng scheme, host và port không?
-- Origin có nằm trong allowlist chính xác của môi trường không?
-- Proxy có thay đổi hoặc bỏ header không?
-- Có request từ browser extension, sandboxed frame hoặc `Origin: null` không?
-- Endpoint có nhầm giữa hostname public và hostname nội bộ không?
+- Does the Origin match the exact scheme, host, and port?
+- Is the Origin in the exact allowlist for the environment?
+- Did a proxy modify or strip headers?
+- Is the request from a browser extension, sandboxed frame, or `Origin: null`?
+- Did the endpoint confuse a public hostname with an internal hostname?
 
-Không giải quyết bằng cách cho phép mọi Origin. Hãy xác định chính xác trang hợp lệ và cập nhật allowlist có review.
+Do not fix this by allowing all Origins. Identify the exact legitimate page and update the allowlist through review.
 
-### 13.2. Handshake 401 hoặc 403 dù user đã đăng nhập
+### 13.2. Handshake returns 401 or 403 even when the user is logged in
 
-Kiểm tra cookie có được gửi không, session có hết hạn không, path/domain/SameSite có phù hợp không và proxy có chuyển tiếp cookie không. Nếu dùng ticket, kiểm tra expiry, audience, one-time use và clock skew.
+Check whether the cookie is sent, whether the session expired, whether path/domain/SameSite match, and whether the proxy forwards cookies. If using a ticket, verify expiry, audience, single-use status, and clock skew.
 
-Không đưa token dài hạn vào query string để thử nhanh trên production.
+Do not put long-lived tokens into the query string for quick testing in production.
 
-### 13.3. Kết nối mở nhưng message bị từ chối
+### 13.3. Connection opens but messages are rejected
 
-Handshake chỉ xác thực connection. Kiểm tra schema message, message type, resource ACL, tenant context, subscription permission và session expiry. Đọc error code tổng quát cùng audit event ở server.
+The handshake only authenticates the connection. Check message schema, message type, resource ACL, tenant context, subscription permissions, and session expiration. Inspect generalized error codes alongside server-side audit events.
 
-### 13.4. Kết nối thường xuyên bị đóng
+### 13.4. Connections close frequently
 
-Kiểm tra heartbeat, idle timeout, proxy timeout, load balancer draining, network switching và client reconnect policy. Đối chiếu close code và thời gian sống của connection.
+Check heartbeats, idle timeouts, proxy timeouts, load balancer draining, network switching, and client reconnect policies. Correlate close codes with connection lifetimes.
 
-### 13.5. Client không thể kết nối từ trang HTTPS
+### 13.5. Client cannot connect from an HTTPS page
 
-Kiểm tra URL có dùng `wss://` không, certificate có hợp lệ không, CSP `connect-src` có cho phép endpoint không và proxy có hỗ trợ WebSocket upgrade/extended CONNECT không.
+Check whether the URL uses `wss://`, whether the certificate is valid, whether CSP `connect-src` allows the endpoint, and whether the proxy supports WebSocket upgrade/extended CONNECT.
 
-### 13.6. Message bị trễ hoặc memory tăng
+### 13.6. Messages are delayed or memory grows
 
-Kiểm tra backpressure, queue length, tốc độ consumer, broadcast fan-out, message size, compression và số subscription. Hạ tốc độ gửi hoặc đóng client chậm theo policy thay vì tăng buffer vô hạn.
+Check backpressure, queue length, consumer speed, broadcast fan-out, message size, compression, and subscription counts. Throttle sending or close slow clients per policy instead of growing buffers indefinitely.
 
-## 14. Thực hành A — Kiểm tra Origin allowlist và CSWSH
+## 14. Practice A — Testing Origin allowlist and CSWSH
 
-Thực hiện trên hai origin test do bạn kiểm soát, không dùng session hoặc dữ liệu người dùng thật.
+Perform this on two test origins you control, without using real sessions or user data.
 
-### Bước 1: Tạo hai trang
+### Step 1: Create two pages
 
-- Ứng dụng WebSocket: `https://app.dev.example`.
-- Trang không tin cậy dùng để kiểm thử: `https://attacker.dev.example`.
+- WebSocket application: `https://app.dev.example`.
+- Untrusted test page: `https://attacker.dev.example`.
 
-Ứng dụng mở endpoint `wss://app.dev.example/realtime` bằng cookie session test.
+The application opens `wss://app.dev.example/realtime` using a test session cookie.
 
-### Bước 2: Chỉ cho phép Origin ứng dụng
+### Step 2: Allow only the application Origin
 
-Server chỉ chấp nhận:
+The server accepts only:
 
 ```text
 https://app.dev.example
 ```
 
-Từ trang ứng dụng, mở WebSocket và xác minh handshake thành công.
+From the application page, open a WebSocket and verify the handshake succeeds.
 
-### Bước 3: Thử từ trang test không tin cậy
+### Step 3: Test from the untrusted page
 
-Từ `https://attacker.dev.example`, thử mở cùng endpoint. Quan sát server từ chối handshake vì Origin không nằm trong allowlist.
+From `https://attacker.dev.example`, try opening the same endpoint. Observe the server rejecting the handshake because the Origin is not in the allowlist.
 
-### Bước 4: Kiểm tra trường hợp sai
+### Step 4: Test invalid cases
 
-Thử các giá trị trong môi trường kiểm thử:
+Try these values in the test environment:
 
 - `http://app.dev.example`.
 - `https://app.dev.example:8443`.
 - `https://app.dev.example.attacker.invalid`.
-- `null` hoặc Origin bị thiếu.
+- `null` or missing Origin.
 
-Kết quả mong đợi: chỉ exact origin được phê duyệt mới được chấp nhận. Không dùng wildcard để làm cho lab pass.
+Expected result: only the approved exact origin is accepted. Do not use wildcards to make the lab pass.
 
-## 15. Thực hành B — Kiểm tra authentication và authorization theo message
+## 15. Practice B — Testing per-message authentication and authorization
 
-Dùng hai tài khoản test với quyền khác nhau và hai room/tenant giả lập.
+Use two test accounts with different permissions and two simulated rooms/tenants.
 
-1. Đăng nhập tài khoản A và mở WebSocket.
-2. Xác minh server gắn principal A vào connection.
-3. Gửi message subscribe vào room A mà user được phép truy cập.
-4. Gửi message subscribe vào room B mà user không được phép truy cập.
-5. Thay `userId` hoặc `tenantId` trong payload thành giá trị của tài khoản khác.
-6. Xác minh server vẫn dùng principal đã xác thực và từ chối hành động ngoài quyền.
-7. Thu hồi membership của A khi socket vẫn mở rồi thử gửi message tiếp.
-8. Xác minh quyền bị cập nhật hoặc connection bị đóng theo policy.
+1. Log in as account A and open a WebSocket.
+2. Verify the server binds principal A to the connection.
+3. Send a subscribe message for room A that the user is permitted to access.
+4. Send a subscribe message for room B that the user is not permitted to access.
+5. Change `userId` or `tenantId` in the payload to another account's value.
+6. Verify the server still uses the authenticated principal and denies the unauthorized action.
+7. Revoke A's membership while the socket remains open and try sending more messages.
+8. Verify permissions are updated or the connection is closed per policy.
 
-Kết quả mong đợi: authentication xác định danh tính; authorization được kiểm tra cho từng action/resource và có hiệu lực khi quyền thay đổi.
+Expected result: authentication establishes identity; authorization is checked per action/resource and takes effect when permissions change.
 
-## 16. Thực hành C — Kiểm tra payload, rate limit và backpressure
+## 16. Practice C — Testing payloads, rate limits, and backpressure
 
-Trong staging:
+In staging:
 
-1. Gửi message JSON hợp lệ và xác minh server xử lý đúng.
-2. Gửi JSON sai cú pháp, thiếu field, message type không biết và field sai kiểu.
-3. Gửi message vượt giới hạn byte đã cấu hình.
-4. Gửi message nhanh hơn rate limit trong khoảng thời gian test.
-5. Mô phỏng client nhận chậm để quan sát queue/buffer.
-6. Xác minh server từ chối hoặc đóng connection theo policy, không tăng memory vô hạn.
-7. Kiểm tra log chỉ chứa metadata đã redact, không có raw token hoặc payload nhạy cảm.
+1. Send a valid JSON message and verify the server handles it properly.
+2. Send malformed JSON, missing fields, unknown message types, and wrongly typed fields.
+3. Send a message exceeding the configured byte limit.
+4. Send messages faster than the rate limit during the test window.
+5. Simulate a slow consumer to observe queues/buffers.
+6. Verify the server rejects or closes the connection per policy without unbounded memory growth.
+7. Verify logs contain only redacted metadata, with no raw tokens or sensitive payloads.
 
-Không thực hiện stress test trên production. Dùng dữ liệu giả, giới hạn tải và theo dõi tài nguyên staging.
+Do not run stress tests on production. Use fake data, cap the load, and monitor staging resources.
 
-## 17. Thực hành D — Kiểm tra TLS, CSP và session revoke
+## 17. Practice D — Testing TLS, CSP, and session revocation
 
-1. Mở ứng dụng qua HTTPS.
-2. Xác minh client kết nối bằng `wss://` và certificate hợp lệ.
-3. Thử CSP `connect-src` không cho phép endpoint rồi quan sát browser chặn kết nối.
-4. Thêm chính xác endpoint WSS vào policy và xác minh kết nối hoạt động.
-5. Mở socket bằng session test.
-6. Logout hoặc revoke session ở server.
-7. Xác minh server đóng socket hoặc từ chối các message tiếp theo.
-8. Kiểm tra client reconnect yêu cầu xác thực mới và không dùng lại ticket cũ.
+1. Open the application over HTTPS.
+2. Verify the client connects via `wss://` with a valid certificate.
+3. Test a CSP `connect-src` that disallows the endpoint and observe the browser blocking the connection.
+4. Add the exact WSS endpoint to the policy and verify the connection works.
+5. Open a socket with a test session.
+6. Log out or revoke the session on the server.
+7. Verify the server closes the socket or rejects subsequent messages.
+8. Verify client reconnect requires fresh authentication and cannot reuse an old ticket.
 
-## 18. Checklist review WebSocket security
+## 18. WebSocket security review checklist
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Question to answer |
 |---|---|
-| Transport | Production chỉ dùng WSS và certificate được xác minh? |
-| Handshake | Path, method, version, Origin và subprotocol được kiểm tra? |
-| Origin | Allowlist exact scheme/host/port; từ chối Origin lạ, null hoặc thiếu theo policy? |
-| CSWSH | Cookie session được bảo vệ và Origin validation được thực hiện ở server? |
-| Authentication | Connection được gắn principal đã xác minh? |
-| Ticket | Ticket ngắn hạn, one-time, audience-bound và log đã redact? |
-| Session | Expiry, logout, revoke và account lock có đóng/hạ quyền connection? |
-| Authorization | Mỗi message/action/resource được kiểm tra quyền? |
-| Tenant | Không tin tenant ID do client gửi; broadcast/fan-out được cô lập? |
-| Schema | Message type, field, type, length và version được validate? |
-| Payload | Có giới hạn max frame/message ở protocol/library? |
-| Rate | Có giới hạn handshake, connection, message và byte rate? |
-| Backpressure | Queue/buffer có giới hạn và xử lý slow consumer? |
-| Heartbeat | Ping/Pong, idle timeout và proxy timeout tương thích? |
-| Compression | permessage-deflate đã được đánh giá theo payload và secret? |
-| CSP | connect-src chỉ cho endpoint WebSocket cần thiết? |
-| Proxy | Upgrade/extended CONNECT, TLS termination và forwarded headers được cấu hình tin cậy? |
-| Logging | Không log cookie, token, ticket, raw payload hoặc query secret? |
-| Monitoring | Có metric handshake, close code, latency, rate limit và resource? |
-| Testing | Đã thử Origin sai, CSWSH, authz deny, payload lớn, rate và revoke? |
-| Recovery | Có quy trình đóng connection, thu hồi credential và rollback? |
+| Transport | Does production use WSS exclusively with verified certificates? |
+| Handshake | Are path, method, version, Origin, and subprotocol validated? |
+| Origin | Is there an exact scheme/host/port allowlist; are unknown, null, or missing Origins rejected per policy? |
+| CSWSH | Are session cookies protected and is Origin validation enforced on the server? |
+| Authentication | Is the connection bound to a verified principal? |
+| Ticket | Are tickets short-lived, single-use, audience-bound, and redacted from logs? |
+| Session | Do expiry, logout, revocation, and account lock close/downgrade connections? |
+| Authorization | Is every message/action/resource checked for permissions? |
+| Tenant | Are client-sent tenant IDs untrusted; is broadcast/fan-out isolated? |
+| Schema | Are message type, fields, types, lengths, and version validated? |
+| Payload | Is max frame/message size enforced at the protocol/library layer? |
+| Rate | Are handshake, connection, message, and byte rates limited? |
+| Backpressure | Are queues/buffers bounded and slow consumers handled? |
+| Heartbeat | Are Ping/Pong, idle timeouts, and proxy timeouts aligned? |
+| Compression | Has `permessage-deflate` been assessed against payloads and secrets? |
+| CSP | Does `connect-src` permit only necessary WebSocket endpoints? |
+| Proxy | Are Upgrade/extended CONNECT, TLS termination, and forwarded headers configured trustworthily? |
+| Logging | Are cookies, tokens, tickets, raw payloads, and query secrets excluded from logs? |
+| Monitoring | Are handshake, close code, latency, rate limit, and resource metrics tracked? |
+| Testing | Have wrong Origins, CSWSH, authz denials, oversized payloads, rates, and revocation been tested? |
+| Recovery | Are there procedures for closing connections, revoking credentials, and rolling back? |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1.** WebSocket khác HTTP request thông thường ở điểm nào?  
-**Đáp án:** Sau handshake, WebSocket duy trì kết nối hai chiều để client và server gửi message trên cùng connection.
+**1.** How does WebSocket differ from regular HTTP requests?  
+**Answer:** After the handshake, WebSocket maintains a bidirectional connection so the client and server can send messages over the same connection.
 
-**2.** WebSocket handshake HTTP/1.1 thường trả status nào khi thành công?  
-**Đáp án:** `101 Switching Protocols`.
+**2.** Which status does an HTTP/1.1 WebSocket handshake typically return on success?  
+**Answer:** `101 Switching Protocols`.
 
-**3.** WebSocket có dùng CORS preflight như fetch không?  
-**Đáp án:** Không. Server cần tự kiểm tra Origin trong handshake; `Access-Control-Allow-Origin` không thay thế cơ chế này.
+**3.** Does WebSocket use CORS preflight like fetch?  
+**Answer:** No. The server must validate Origin itself during the handshake; `Access-Control-Allow-Origin` does not replace this mechanism.
 
-**4.** Origin được tạo từ những thành phần nào?  
-**Đáp án:** Scheme, host và port.
+**4.** What components make up an Origin?  
+**Answer:** Scheme, host, and port.
 
-**5.** CSWSH là gì?  
-**Đáp án:** Website độc hại mở WebSocket tới server bằng browser của người dùng và lợi dụng cookie/session tự động được gửi nếu server không kiểm tra Origin và xác thực phù hợp.
+**5.** What is CSWSH?  
+**Answer:** A malicious website opens a WebSocket to a server using the user's browser and exploits automatically sent cookies/sessions if the server lacks Origin checks and proper authentication.
 
-**6.** Origin validation có thay authentication không?  
-**Đáp án:** Không. Origin xác định trang khởi tạo trong browser; server vẫn phải xác thực user hoặc client.
+**6.** Does Origin validation replace authentication?  
+**Answer:** No. Origin identifies the initiating page in the browser; the server must still authenticate the user or client.
 
-**7.** Vì sao không nên đưa access token dài hạn vào URL WebSocket?  
-**Đáp án:** URL có thể xuất hiện trong proxy, access log, telemetry và hệ thống giám sát, làm lộ credential.
+**7.** Why should long-lived access tokens not be placed in the WebSocket URL?  
+**Answer:** URLs can appear in proxies, access logs, telemetry, and monitoring systems, exposing credentials.
 
-**8.** Handshake đã authenticated có nghĩa mọi message đều được phép không?  
-**Đáp án:** Không. Server phải authorization theo từng message, action và tài nguyên.
+**8.** Does an authenticated handshake mean every message is permitted?  
+**Answer:** No. The server must authorize every message, action, and resource.
 
-**9.** Vì sao phải kiểm tra tenant/resource ID từ nguồn tin cậy?  
-**Đáp án:** Client có thể sửa payload để truy cập dữ liệu của user hoặc tenant khác.
+**9.** Why must tenant/resource IDs be verified from a trusted source?  
+**Answer:** Clients can tamper with payloads to access another user's or tenant's data.
 
-**10.** WebSocket có thể bị DoS bằng cách nào?  
-**Đáp án:** Tạo quá nhiều connection, gửi message/payload lớn, gửi quá nhanh hoặc làm queue/buffer tăng không giới hạn.
+**10.** How can WebSocket be DoS'd?  
+**Answer:** Opening too many connections, sending oversized messages/payloads, sending too rapidly, or causing unbounded queue/buffer growth.
 
-**11.** CSP directive nào giới hạn nơi script có thể mở WebSocket?  
-**Đáp án:** `connect-src`.
+**11.** Which CSP directive restricts where scripts can open WebSockets?  
+**Answer:** `connect-src`.
 
-**12.** Vì sao phải đóng socket khi session bị revoke?  
-**Đáp án:** Connection dài hạn có thể giữ principal hoặc quyền cũ sau khi session đã hết hiệu lực.
+**12.** Why must a socket be closed when a session is revoked?  
+**Answer:** Long-lived connections can retain old principals or permissions after the session is no longer valid.
 
-## Ghi nhớ
+## Key takeaways
 
-**WebSocket security cần kiểm tra cả handshake lẫn mọi message trong suốt vòng đời connection.** Dùng WSS để bảo vệ transport, exact Origin allowlist để chống CSWSH từ browser context, authentication để xác định principal và authorization riêng cho từng action/resource. CORS response header không thay thế kiểm tra Origin của WebSocket handshake.
+**WebSocket security requires checking both the handshake and every message throughout the connection's lifetime.** Use WSS to protect transport, an exact Origin allowlist to prevent CSWSH from browser contexts, authentication to establish the principal, and per-action/per-resource authorization. CORS response headers do not replace Origin validation in the WebSocket handshake.
 
-Xem mọi message là input không tin cậy: kiểm tra schema, kích thước, quyền và tốc độ. Giới hạn connection, queue, heartbeat và thời gian xử lý để chống DoS; quản lý logout, session revoke, proxy timeout và update rõ ràng. Giới hạn endpoint bằng CSP `connect-src`, redact credential trong log và kiểm thử Origin sai, tenant isolation, payload lớn, rate limit cùng session revocation trên staging.
+Treat every message as untrusted input: validate schema, size, permissions, and rate. Limit connections, queues, heartbeats, and processing time to prevent DoS; manage logout, session revocation, proxy timeouts, and updates explicitly. Restrict endpoints with CSP `connect-src`, redact credentials in logs, and test invalid Origins, tenant isolation, oversized payloads, rate limits, and session revocation in staging.

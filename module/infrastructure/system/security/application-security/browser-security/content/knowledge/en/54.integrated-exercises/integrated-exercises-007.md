@@ -1,30 +1,30 @@
-# Bảo vệ iframe và message
+# Securing Iframes and Messaging
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Bài thực hành này xây dựng một trang quản lý dự án có hai loại iframe: một widget đáng tin cậy từ một origin đối tác đã được duyệt và một bản xem trước nội dung do người dùng cung cấp. Hai frame có mức tin cậy và nhu cầu giao tiếp khác nhau.
+This exercise builds a project management page containing two types of iframes: a trusted widget from an approved partner origin and a preview of user-supplied content. The two frames have different trust levels and communication needs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `frame-src`, `frame-ancestors`, `X-Frame-Options`, `sandbox` và `Permissions-Policy`.
-- Giới hạn origin được nhúng và origin được phép nhúng ứng dụng.
-- Giảm quyền của iframe bằng sandbox và chỉ ủy quyền browser feature khi cần.
-- Phòng vệ clickjacking cho trang nhạy cảm.
-- Thiết kế giao thức `postMessage` với `targetOrigin`, `event.origin`, `event.source` và schema validation.
-- Dùng `MessageChannel` để tạo kênh giao tiếp hẹp sau khi xác minh bootstrap message.
-- Xử lý opaque origin, navigation và vòng đời của iframe.
-- Kiểm thử message giả, origin sai, frame không được phép và các tình huống điều hướng.
+- Distinguish `frame-src`, `frame-ancestors`, `X-Frame-Options`, `sandbox`, and `Permissions-Policy`.
+- Restrict which origins may be embedded and which origins may embed the application.
+- Reduce iframe privileges using sandbox and delegate browser features only when needed.
+- Defend sensitive pages against clickjacking.
+- Design a `postMessage` protocol with `targetOrigin`, `event.origin`, `event.source`, and schema validation.
+- Use `MessageChannel` to establish a narrow communication channel after verifying a bootstrap message.
+- Handle opaque origins, navigation, and iframe lifecycle.
+- Test spoofed messages, wrong origins, disallowed frames, and navigation edge cases.
 
-## 1. Bối cảnh bài toán
+## 1. Problem Context
 
-Một ứng dụng quản lý dự án chạy tại `https://app.example.test`. Trang chi tiết dự án cần nhúng hai thành phần:
+A project management application runs at `https://app.example.test`. The project detail page needs to embed two components:
 
-1. **Project widget** tại `https://widget.partner.test`: hiển thị trạng thái công việc từ đối tác đã được phê duyệt. Widget cần chạy JavaScript và gửi kích thước giao diện về trang cha. Nó không cần quyền camera, microphone, geolocation hoặc quyền thực hiện thao tác quản trị.
-2. **Content preview** tại `https://preview.untrusted.test`: hiển thị bản xem trước HTML do thành viên dự án tải lên. Nội dung này có thể chứa markup độc hại, vì vậy không được truy cập cookie/session của ứng dụng, không được mở popup, gửi form hoặc điều hướng tab cha.
+1. **Project widget** at `https://widget.partner.test`: displays task status from an approved partner. The widget needs to run JavaScript and send UI dimensions back to the parent page. It does not need camera, microphone, geolocation, or privileges to perform administrative actions.
+2. **Content preview** at `https://preview.untrusted.test`: displays HTML previews uploaded by project members. This content may contain malicious markup, so it must not access the app's cookies/sessions, open popups, submit forms, or navigate the parent tab.
 
-Ứng dụng cũng có trang tài khoản và trang quản trị chứa dữ liệu nhạy cảm. Những trang này không được website bên ngoài nhúng để tạo clickjacking.
+The application also has account and admin pages containing sensitive data. External websites must not be allowed to embed these pages to mount clickjacking attacks.
 
-Kiến trúc mục tiêu:
+Target architecture:
 
 ```mermaid
 flowchart TB
@@ -39,157 +39,157 @@ flowchart TB
   W -->|Own origin and own API scope| WP[Widget service]
 ```
 
-Trang cha chỉ cho phép hai nguồn frame cụ thể. Widget được giao tiếp qua một giao thức hẹp. Preview chỉ hiển thị nội dung và không có kênh message đặc quyền.
+The parent page permits only two specific frame sources. The widget communicates over a narrow protocol. The preview only renders content and has no privileged message channel.
 
-## 2. Xác định trust boundary
+## 2. Identifying Trust Boundaries
 
-Trước khi viết code, phân loại dữ liệu và hành động theo nguồn gốc.
+Before writing code, classify data and actions by origin.
 
-| Thành phần | Mức tin cậy | Khả năng cần có | Điều không được phép |
+| Component | Trust Level | Required Capabilities | Prohibited Actions |
 | --- | --- | --- | --- |
-| Parent app | Code do tổ chức kiểm soát; vẫn có thể bị XSS hoặc dependency compromise. | Quản lý giao diện, session và API nghiệp vụ. | Tin mọi message chỉ vì message đến từ iframe đang được nhúng. |
-| Approved widget | Bên thứ ba đã được duyệt, nhưng chạy ở origin riêng. | Hiển thị trạng thái và gửi thông điệp resize/theme theo schema. | Nhận token/session của app hoặc yêu cầu hành động tùy ý. |
-| Untrusted preview | Không tin cậy; nội dung có thể do attacker tạo. | Hiển thị bản xem trước trong sandbox. | Truy cập cookie/storage app, submit form, mở popup, điều hướng top-level hoặc gọi API đặc quyền qua parent. |
-| Application API | Ranh giới authorization phía server. | Xác thực principal và kiểm tra quyền trên từng resource/action. | Tin origin, frame hoặc message như bằng chứng authorization. |
+| Parent app | Organization-controlled code; still susceptible to XSS or dependency compromise. | Manage UI, sessions, and business APIs. | Trusting any message merely because it came from an embedded iframe. |
+| Approved widget | Approved third party, running on a separate origin. | Display status and send resize/theme messages per schema. | Receiving app tokens/sessions or requesting arbitrary actions. |
+| Untrusted preview | Untrusted; content may be attacker-crafted. | Render preview inside a sandbox. | Accessing app cookies/storage, submitting forms, opening popups, navigating top-level, or calling privileged APIs via parent. |
+| Application API | Server-side authorization boundary. | Authenticate principals and check permissions per resource/action. | Treating origin, frame, or message as proof of authorization. |
 
-Một iframe cross-origin bị SOP giới hạn khả năng đọc DOM của frame khác. Tuy nhiên, SOP không ngăn mọi tương tác: parent có thể điều hướng iframe, iframe có thể gửi `postMessage`, và browser có thể gửi một số request. Do đó, cần kết hợp SOP với CSP, sandbox, Permissions Policy và kiểm tra message.
+A cross-origin iframe is restricted by SOP from reading another frame's DOM. However, SOP does not block all interactions: the parent can navigate the iframe, the iframe can send `postMessage`, and the browser can send certain requests. Therefore, combine SOP with CSP, sandbox, Permissions Policy, and message validation.
 
-### 2.1. Đặt câu hỏi cho từng luồng
+### 2.1. Questions to Ask for Every Flow
 
-- Ai quyết định URL của iframe? Có thể bị điều khiển bằng query hoặc dữ liệu người dùng không?
-- Frame có cần JavaScript, form, popup, download, storage hoặc browser device API không?
-- Parent có cần nhận dữ liệu từ frame không? Dữ liệu nào là tối thiểu?
-- Frame có thể yêu cầu parent thực hiện hành động đặc quyền nào?
-- Frame có thể redirect hoặc điều hướng sang origin khác không?
-- Nếu frame bị xâm nhập, thiệt hại tối đa là gì?
-- Nếu parent bị XSS, giao thức message có còn bảo vệ được dữ liệu không?
+- Who decides the iframe's URL? Can it be controlled by query parameters or user input?
+- Does the frame need JavaScript, forms, popups, downloads, storage, or browser device APIs?
+- Does the parent need to receive data from the frame? What is the minimal data needed?
+- What privileged actions could the frame ask the parent to perform?
+- Could the frame redirect or navigate to another origin?
+- If the frame is compromised, what is the worst-case impact?
+- If the parent suffers XSS, does the message protocol still protect data?
 
-Không bắt đầu từ danh sách sandbox token có sẵn rồi cấp tất cả. Hãy bắt đầu từ chức năng cần thiết và chỉ thêm token tương ứng.
+Never start from a list of available sandbox tokens and grant them all. Start from required functionality and add only the matching tokens.
 
-## 3. Phân biệt các cơ chế bảo vệ iframe
+## 3. Distinguishing Iframe Protection Mechanisms
 
-Các cơ chế sau kiểm soát những hướng khác nhau:
+The following mechanisms control different directions:
 
-| Cơ chế | Được cấu hình ở đâu? | Kiểm soát điều gì? |
+| Mechanism | Where Configured? | What Does It Control? |
 | --- | --- | --- |
-| CSP `frame-src` | Response của trang cha | Trang cha được phép tải nguồn iframe nào. |
-| CSP `frame-ancestors` | Response của trang được nhúng | Origin nào được phép nhúng trang này. |
-| `X-Frame-Options` | Response của trang được nhúng | Cơ chế legacy để hạn chế framing bằng `DENY` hoặc `SAMEORIGIN`. |
-| iframe `sandbox` | Element iframe ở trang cha hoặc CSP sandbox | Giới hạn script, form, popup, navigation, origin và một số khả năng của frame. |
-| iframe `allow` | Element iframe ở trang cha | Ủy quyền một số browser feature cho frame. |
-| `Permissions-Policy` | Response của document cha | Giới hạn browser feature mà document và frame có thể dùng. |
-| SOP | Browser thực thi | Giới hạn việc đọc DOM và dữ liệu giữa các origin. |
-| `postMessage` | Code hai browsing context | Kênh giao tiếp có chủ đích giữa các context; ứng dụng phải xác minh và validate message. |
+| CSP `frame-src` | Parent page response | Which iframe sources the parent page is allowed to load. |
+| CSP `frame-ancestors` | Embedded page response | Which origins are permitted to embed this page. |
+| `X-Frame-Options` | Embedded page response | Legacy mechanism restricting framing via `DENY` or `SAMEORIGIN`. |
+| iframe `sandbox` | Parent iframe element or CSP sandbox | Restricts scripts, forms, popups, navigation, origin, and specific frame capabilities. |
+| iframe `allow` | Parent iframe element | Delegates specific browser features to the frame. |
+| `Permissions-Policy` | Parent document response | Restricts browser features available to the document and frames. |
+| SOP | Enforced by browser | Restricts reading DOM and data across origins. |
+| `postMessage` | Code in both browsing contexts | Intentional cross-context communication channel; app must authenticate and validate messages. |
 
-Không có một header duy nhất thay thế các cơ chế còn lại. Ví dụ, `frame-src` không ngăn website khác nhúng trang của bạn; `frame-ancestors` không quyết định trang cha được tải iframe nào; CORS không phải cơ chế kiểm soát việc nhúng iframe.
+No single header replaces the others. For instance, `frame-src` does not stop other websites from embedding your page; `frame-ancestors` does not decide which iframes the parent page can load; CORS does not control iframe embedding.
 
-## 4. Giới hạn nguồn iframe bằng CSP
+## 4. Restricting Iframe Sources with CSP
 
-### 4.1. `frame-src` trên trang cha
+### 4.1. `frame-src` on the Parent Page
 
-Parent app chỉ cần nhúng widget và preview đã xác định. Response có thể dùng policy như sau:
+The parent app needs to embed only the designated widget and preview. The response can use a policy such as:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-src https://widget.partner.test https://preview.untrusted.test; frame-ancestors 'none'
 ```
 
-Trong policy này:
+In this policy:
 
-- `frame-src` giới hạn URL được tải vào iframe.
-- `frame-ancestors 'none'` ngăn chính parent app bị website khác nhúng.
-- `object-src 'none'` tắt plugin object/embed cũ.
-- `base-uri 'self'` giới hạn URL base của document.
+- `frame-src` restricts URLs loaded into iframes.
+- `frame-ancestors 'none'` prevents the parent app itself from being embedded by other websites.
+- `object-src 'none'` disables legacy object/embed plugins.
+- `base-uri 'self'` restricts the document's base URL.
 
-Chỉ đưa origin cần thiết vào `frame-src`. Tránh `frame-src *`, `https:` hoặc wildcard subdomain rộng nếu ứng dụng chỉ cần một vài widget cụ thể.
+Include only required origins in `frame-src`. Avoid `frame-src *`, `https:`, or broad wildcard subdomains when the application needs only a few specific widgets.
 
-`frame-src` áp dụng cho các frame con được tạo từ document đó. Nếu có nested iframe, cần xem xét policy của từng document và các ancestor tương ứng.
+`frame-src` applies to child frames created from that document. If nested iframes exist, review policies on each document and its ancestors.
 
-### 4.2. `frame-ancestors` trên trang được nhúng
+### 4.2. `frame-ancestors` on the Embedded Page
 
-Widget chỉ được phép nhúng bởi parent app đã duyệt:
+The widget may be embedded only by the approved parent app:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors https://app.example.test
 ```
 
-`frame-ancestors` kiểm tra toàn bộ ancestor chain. Nếu widget nằm trong một iframe trung gian, mọi ancestor phải phù hợp với policy. Directive này cần được gửi bằng HTTP response header; khai báo trong thẻ `<meta>` không thay thế được.
+`frame-ancestors` checks the entire ancestor chain. If the widget sits inside an intermediate iframe, every ancestor must satisfy the policy. This directive must be delivered via an HTTP response header; `<meta>` declarations cannot substitute for it.
 
-Nếu widget không cần được nhúng ở bất kỳ nơi nào, dùng `frame-ancestors 'none'`. Nếu chỉ cần same-origin embedding, cân nhắc `'self'`.
+If the widget needs not be embedded anywhere, use `frame-ancestors 'none'`. If only same-origin embedding is required, consider `'self'`.
 
 ### 4.3. `X-Frame-Options`
 
-`X-Frame-Options: DENY` hoặc `SAMEORIGIN` vẫn có thể hữu ích cho tương thích legacy. Tuy nhiên, `ALLOW-FROM` đã lỗi thời và không phải cách hiện đại để allowlist nhiều origin. Với trang cần được nhúng cross-origin có kiểm soát, dùng CSP `frame-ancestors` và kiểm thử trên browser mục tiêu.
+`X-Frame-Options: DENY` or `SAMEORIGIN` remains useful for legacy compatibility. However, `ALLOW-FROM` is obsolete and not a modern way to allowlist multiple origins. For pages needing controlled cross-origin embedding, use CSP `frame-ancestors` and test on target browsers.
 
-Không phát `X-Frame-Options: DENY` hoặc `SAMEORIGIN` cho widget nếu nó cần được `app.example.test` nhúng cross-origin; header này có thể chặn use case hợp lệ. Trang tài khoản/quản trị không cần nhúng nên có thể dùng `frame-ancestors 'none'` và policy legacy tương thích nếu cần.
+Do not send `X-Frame-Options: DENY` or `SAMEORIGIN` for the widget if it needs to be embedded cross-origin by `app.example.test`; that header can block the legitimate use case. Account/admin pages that should never be embedded can use `frame-ancestors 'none'` plus a compatible legacy policy if needed.
 
-## 5. Giới hạn quyền iframe bằng sandbox
+## 5. Limiting Iframe Privileges with Sandbox
 
-Không có thuộc tính `sandbox`, iframe có thể thực hiện nhiều hành vi theo quyền của document và browser. Khi thêm `sandbox`, browser áp dụng tập giới hạn mặc định; mỗi token được thêm sẽ mở một khả năng cụ thể.
+Without the `sandbox` attribute, an iframe can perform many actions allowed by its document and browser privileges. Adding `sandbox` applies a default set of restrictions; each added token unlocks a specific capability.
 
-Một số token thường gặp:
+Common tokens:
 
-| Token | Cho phép |
+| Token | Permits |
 | --- | --- |
-| `allow-scripts` | Script trong frame được thực thi. |
-| `allow-same-origin` | Frame giữ origin thật thay vì nhận opaque origin do sandbox. |
-| `allow-forms` | Form trong frame được submit. |
-| `allow-popups` | Frame mở popup/window. |
-| `allow-popups-to-escape-sandbox` | Popup mở ra không kế thừa sandbox theo quy tắc áp dụng. |
-| `allow-top-navigation` | Frame có thể điều hướng top-level context. |
-| `allow-top-navigation-by-user-activation` | Cho phép một số top-level navigation khi có user activation. |
-| `allow-downloads` | Cho phép download từ frame theo policy browser. |
-| `allow-modals` | Cho phép một số modal dialog như `alert`, `confirm`, `prompt`. |
+| `allow-scripts` | Scripts inside the frame may execute. |
+| `allow-same-origin` | Frame retains its real origin instead of receiving a sandboxed opaque origin. |
+| `allow-forms` | Forms inside the frame may be submitted. |
+| `allow-popups` | Frame may open popups/windows. |
+| `allow-popups-to-escape-sandbox` | Opened popups do not inherit sandbox restrictions per applicable rules. |
+| `allow-top-navigation` | Frame may navigate the top-level context. |
+| `allow-top-navigation-by-user-activation` | Allows certain top-level navigations with user activation. |
+| `allow-downloads` | Allows downloads from the frame per browser policy. |
+| `allow-modals` | Allows certain modal dialogs such as `alert`, `confirm`, `prompt`. |
 
-Chỉ cấp token thật sự cần. Không dùng chuỗi token rộng như `allow-scripts allow-forms allow-popups allow-top-navigation allow-downloads` theo thói quen.
+Grant only tokens genuinely needed. Do not copy broad token strings like `allow-scripts allow-forms allow-popups allow-top-navigation allow-downloads` out of habit.
 
-### 5.1. Widget đã duyệt
+### 5.1. Approved Widget
 
-Widget cần JavaScript và giữ origin riêng để xác minh `postMessage` bằng origin chính xác. Có thể dùng:
+The widget needs JavaScript and must keep its own origin so `postMessage` can be verified by exact origin. You can use:
 
 ```html
 <iframe
   id="project-widget"
-  title="Trạng thái dự án"
+  title="Project status"
   sandbox="allow-scripts allow-same-origin"
   referrerpolicy="no-referrer">
 </iframe>
 ```
 
-`allow-same-origin` ở đây giữ origin `https://widget.partner.test` cho widget. Widget vẫn khác origin với `https://app.example.test`, nên SOP vẫn ngăn nó đọc DOM của parent. Hai token này chỉ hợp lý khi widget được phục vụ từ origin riêng đã kiểm soát.
+Here `allow-same-origin` preserves the `https://widget.partner.test` origin for the widget. The widget remains cross-origin from `https://app.example.test`, so SOP still prevents it from reading the parent's DOM. Combining these two tokens is sound only when the widget is served from a dedicated, controlled origin.
 
-Không dùng tổ hợp `allow-scripts allow-same-origin` cho nội dung cùng origin với parent. Khi frame cùng origin và được phép chạy script, script có thể truy cập frame element của chính nó, loại bỏ sandbox attribute rồi reload, làm mất ý nghĩa sandbox. Đặt nội dung không tin cậy trên origin riêng, tốt nhất là site riêng không chia sẻ cookie domain với ứng dụng.
+Never use `allow-scripts allow-same-origin` for content sharing the parent's origin. When a frame is same-origin and permitted to run scripts, scripts can access their own frame element, remove the sandbox attribute, and reload, defeating the sandbox. Host untrusted content on a separate origin, ideally a separate site that does not share a cookie domain with the application.
 
-### 5.2. Preview không tin cậy
+### 5.2. Untrusted Preview
 
-Preview không cần script, form hoặc popup. Cấu hình tối thiểu:
+The preview does not need scripts, forms, or popups. Minimal configuration:
 
 ```html
 <iframe
   id="content-preview"
   src="https://preview.untrusted.test/render/preview-123"
-  title="Bản xem trước nội dung"
+  title="Content preview"
   sandbox
   referrerpolicy="no-referrer">
 </iframe>
 ```
 
-Không có token sandbox nào được thêm, nên browser áp dụng các giới hạn mặc định. Nếu preview cần JavaScript để render một tính năng cụ thể, chỉ cân nhắc `allow-scripts`; giữ opaque origin bằng cách không thêm `allow-same-origin`, không cấp form/popup/top navigation và không cấp message bridge có quyền.
+No sandbox tokens are added, so the browser applies all default restrictions. If the preview needs JavaScript for a specific rendering feature, consider only `allow-scripts`; keep the opaque origin by omitting `allow-same-origin`, granting no forms/popups/top navigation, and providing no privileged message bridge.
 
-Opaque origin thường khiến `event.origin` của message từ frame là chuỗi `"null"`. Nhiều context khác nhau cũng có thể có origin serialization là `"null"`; không coi giá trị này là danh tính đáng tin. Nếu cần xác minh origin chính xác và trao đổi dữ liệu nhạy cảm, hãy dùng một origin riêng có định danh rõ thay vì opaque origin.
+Opaque origins typically cause `event.origin` on messages from the frame to be the string `"null"`. Many different contexts share `"null"` as their origin serialization; never treat that value as a trusted identity. If exact origin verification and sensitive data exchange are required, use a distinct named origin rather than an opaque origin.
 
-### 5.3. Sandbox không thay sanitization
+### 5.3. Sandbox Does Not Replace Sanitization
 
-Sandbox giảm khả năng của document được nhúng, nhưng không biến nội dung thành an toàn tuyệt đối. Nội dung vẫn có thể gây phishing trong vùng hiển thị, lừa người dùng bấm link, tiêu tốn tài nguyên hoặc khai thác lỗi browser. Hãy sanitize dữ liệu ở server khi có thể, giới hạn kích thước, loại bỏ resource không cần và hiển thị rõ đây là nội dung do người dùng cung cấp.
+Sandboxing limits the embedded document's capabilities, but does not make content completely safe. Content can still conduct phishing inside its display area, trick users into clicking links, consume resources, or exploit browser bugs. Sanitize data server-side whenever possible, cap sizes, strip unneeded resources, and clearly label the content as user-supplied.
 
-## 6. Permissions Policy cho iframe
+## 6. Permissions Policy for Iframes
 
-Nếu parent không dùng camera, microphone, geolocation hoặc payment, hãy tắt các feature đó ở response:
+If the parent does not use camera, microphone, geolocation, or payment, disable those features in the response:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 ```
 
-Nếu một widget được duyệt cần geolocation, chỉ ủy quyền cho origin đó và iframe cụ thể:
+If an approved widget requires geolocation, delegate it only to that origin and specific iframe:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=(self "https://widget.partner.test"), payment=()
@@ -198,63 +198,63 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(self "https://widget.
 ```html
 <iframe
   src="https://widget.partner.test/map"
-  title="Bản đồ dự án"
+  title="Project map"
   sandbox="allow-scripts allow-same-origin"
   allow="geolocation">
 </iframe>
 ```
 
-Header của parent giới hạn allowlist; thuộc tính `allow` của iframe tiếp tục giới hạn feature được ủy quyền cho frame. Browser permission của người dùng vẫn là một lớp riêng. Nếu widget không cần geolocation, bỏ directive/attribute tương ứng.
+The parent's header bounds the allowlist; the iframe's `allow` attribute further restricts features delegated to that frame. User browser permissions remain an independent layer. If the widget does not need geolocation, omit the corresponding directive/attribute.
 
-Không cấp camera, microphone hoặc geolocation cho preview không tin cậy. Kiểm thử cả trường hợp frame được cấp, không được cấp và browser không hỗ trợ feature.
+Never grant camera, microphone, or geolocation to untrusted previews. Test cases where the frame is granted a feature, denied a feature, and where the browser does not support the feature.
 
-## 7. Phòng vệ clickjacking
+## 7. Clickjacking Defense
 
-Clickjacking xảy ra khi attacker đặt trang thật trong iframe hoặc lớp giao diện chồng lên để khiến người dùng bấm vào thành phần nhạy cảm mà họ không nhận ra. Một trang quản trị có thể bị nhúng trong website khác rồi phủ lớp trong suốt để lừa người dùng bấm nút thay đổi quyền.
+Clickjacking occurs when an attacker embeds a legitimate page inside an iframe or overlays UI elements to trick users into clicking sensitive controls unwittingly. An admin page could be embedded in another website with a transparent overlay tricking users into clicking a permission-granting button.
 
-### 7.1. Bảo vệ trang nhạy cảm
+### 7.1. Protecting Sensitive Pages
 
-Với trang không cần embedding:
+For pages requiring no embedding:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Có thể thêm `X-Frame-Options: DENY` cho browser legacy theo ma trận hỗ trợ. Với trang chỉ được nhúng bởi portal nội bộ:
+You may add `X-Frame-Options: DENY` for legacy browsers per your support matrix. For pages embeddable only by an internal portal:
 
 ```http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ```
 
-Allowlist phải chứa origin chính xác. Không dùng wildcard rộng hoặc chỉ kiểm tra chuỗi hostname.
+The allowlist must contain exact origins. Never use broad wildcards or substring hostname checks.
 
-### 7.2. Những cách không đủ
+### 7.2. Approaches That Are Insufficient
 
-- JavaScript frame-busting như `if (top !== self) top.location = self.location` không phải biện pháp bảo vệ đáng tin cậy; sandbox và browser policy có thể chặn, đồng thời code có thể bị vô hiệu hóa.
-- Ẩn nút bằng CSS không ngăn attacker nhúng trang hoặc tạo overlay.
-- CORS không ngăn clickjacking.
-- SameSite cookie không thay thế frame policy.
-- Chỉ kiểm tra `window.top` trong client không thay thế `frame-ancestors` ở response.
+- JavaScript frame-busting like `if (top !== self) top.location = self.location` is not reliable protection; sandboxes and browser policies can block it, and scripts can be bypassed.
+- Hiding buttons with CSS does not stop attackers from framing the page or overlaying UI.
+- CORS does not prevent clickjacking.
+- SameSite cookies do not replace frame policies.
+- Client-side `window.top` checks do not replace `frame-ancestors` in HTTP responses.
 
-### 7.3. Defense in depth cho hành động nhạy cảm
+### 7.3. Defense in Depth for Sensitive Actions
 
-Với thao tác như đổi email, thêm administrator, export dữ liệu hoặc thanh toán:
+For actions like changing email, adding an administrator, exporting data, or making payments:
 
-- Xác minh quyền ở server cho từng resource/action.
-- Dùng re-authentication hoặc step-up authentication khi rủi ro cao.
-- Yêu cầu CSRF proof cho cookie-authenticated state-changing request.
-- Hiển thị thông tin xác nhận rõ ràng, không chỉ dựa vào vị trí nút.
-- Không để parent/iframe message tự động thực hiện hành động nhạy cảm mà không có user intent hợp lệ.
+- Verify authorization on the server for each resource/action.
+- Use re-authentication or step-up authentication for high-risk actions.
+- Require CSRF proof for cookie-authenticated state-changing requests.
+- Display clear confirmation details rather than relying solely on button placement.
+- Never allow parent/iframe messages to automatically execute sensitive actions without valid user intent.
 
-Frame policy ngăn một số đường nhúng; authorization vẫn là ranh giới cuối cùng cho dữ liệu và hành động.
+Frame policies prevent certain embedding vectors; authorization remains the final boundary for data and actions.
 
-## 8. Thiết kế giao thức postMessage
+## 8. Designing the postMessage Protocol
 
-`window.postMessage()` cho phép hai browsing context trao đổi dữ liệu ngay cả khi khác origin. Đây là API giao tiếp có chủ đích; browser không áp CORS cho message. Vì vậy, ứng dụng phải tự xác minh người gửi và dữ liệu.
+`window.postMessage()` allows two browsing contexts to exchange data even across origins. It is an intentional communication API; browsers do not apply CORS to messages. Therefore, applications must authenticate the sender and validate the data themselves.
 
-### 8.1. Gửi với targetOrigin chính xác
+### 8.1. Sending with an Exact targetOrigin
 
-Không gửi dữ liệu cho `"*"` nếu đã biết origin đích:
+Never send data to `"*"` when the destination origin is known:
 
 ```js
 const WIDGET_ORIGIN = "https://widget.partner.test";
@@ -265,9 +265,9 @@ iframe.contentWindow.postMessage(
 );
 ```
 
-Browser chỉ chuyển message nếu document ở cửa sổ đích có origin khớp `targetOrigin` tại thời điểm gửi. Điều này giảm nguy cơ message bị gửi nhầm sau khi iframe bị điều hướng sang origin khác.
+The browser delivers the message only if the document in the target window matches `targetOrigin` at dispatch time. This reduces the risk of delivering messages to the wrong document if the iframe navigated to another origin.
 
-### 8.2. Kiểm tra origin và source ở bên nhận
+### 8.2. Validating Origin and Source on the Receiver
 
 ```js
 const PARENT_ORIGIN = "https://app.example.test";
@@ -284,52 +284,52 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Hai kiểm tra có ý nghĩa khác nhau:
+Both checks have distinct meanings:
 
-- `event.origin` xác minh origin của context gửi message tại thời điểm gửi.
-- `event.source` xác minh message đến từ browsing context/window dự kiến, ví dụ `window.parent` hoặc `iframe.contentWindow`.
+- `event.origin` verifies the origin of the sending context at the time of sending.
+- `event.source` verifies the message came from the expected browsing context/window, such as `window.parent` or `iframe.contentWindow`.
 
-Không chỉ kiểm tra `event.data.source === "trusted-app"`; attacker có thể tự tạo field đó. Không dùng kiểm tra chuỗi con như `event.origin.includes("example.test")`; hãy so sánh origin đã chuẩn hóa chính xác.
+Never check only `event.data.source === "trusted-app"`; an attacker can fabricate that field. Never use substring checks like `event.origin.includes("example.test")`; compare exact normalized origins.
 
-### 8.3. Validate schema và giới hạn dữ liệu
+### 8.3. Schema Validation and Data Bounds
 
-Sau khi xác minh origin/source, vẫn phải validate payload:
+Even after verifying origin/source, validate the payload:
 
-- `event.data` phải có kiểu dữ liệu mong đợi.
-- `type` nằm trong allowlist message type.
-- `version` đúng phiên bản protocol.
-- Field bắt buộc có đúng kiểu và giới hạn độ dài/số lượng.
-- URL phải được parse và kiểm tra origin/path nếu protocol thật sự cần URL.
-- Numeric value phải có miền hợp lệ; không đưa trực tiếp vào CSS/HTML tùy ý.
-- Từ chối field lạ nếu schema yêu cầu chính xác.
-- Giới hạn tần suất message để tránh spam hoặc làm UI treo.
+- `event.data` must have the expected type.
+- `type` must be on an allowlist of message types.
+- `version` must match the protocol version.
+- Required fields must have proper types and length/count bounds.
+- URLs must be parsed and checked for origin/path if the protocol genuinely requires URLs.
+- Numeric values must lie within valid bounds; never interpolate directly into arbitrary CSS/HTML.
+- Reject unknown fields if the schema specifies strict matching.
+- Rate-limit messages to prevent spam or UI freezes.
 
-Không chuyển message thành lệnh tổng quát như `execute(action, args)` hoặc đưa chuỗi vào `eval`, `innerHTML`, `document.write` hay `new Function`. Mỗi message type nên tương ứng với một hành động hẹp và có quyền rõ ràng.
+Never turn messages into generic commands like `execute(action, args)` or pass strings into `eval`, `innerHTML`, `document.write`, or `new Function`. Each message type should map to a narrow action with explicit permissions.
 
-### 8.4. Không gửi secret qua message
+### 8.4. Never Send Secrets over Messages
 
-Không gửi session cookie, access token, refresh token, CSRF secret, API key hoặc dữ liệu cá nhân mà widget không cần. Một widget bên thứ ba có thể bị xâm nhập dù origin đã được allowlist. Chỉ truyền dữ liệu tối thiểu như trạng thái hiển thị hoặc theme.
+Never send session cookies, access tokens, refresh tokens, CSRF secrets, API keys, or personal data the widget does not need. A third-party widget can be compromised even if its origin is allowlisted. Pass only minimal data such as display state or theme.
 
-Nếu widget cần dữ liệu nghiệp vụ, parent nên gọi API đã authorization rồi gửi đúng phần dữ liệu được phép. Server vẫn phải xác minh quyền; message không phải bằng chứng user có quyền xem resource.
+If the widget needs business data, the parent should call an authorized API and pass only the permitted slice of data. The server must still verify permissions; a message is not proof that the user is authorized to view a resource.
 
-## 9. Dùng MessageChannel sau handshake
+## 9. Using MessageChannel After Handshake
 
-Với giao tiếp hai chiều thường xuyên, `MessageChannel` tạo một cặp `MessagePort`. Parent chuyển một port cho iframe sau khi xác minh origin/source của bootstrap message. Các message tiếp theo đi qua port đã cấp, thay vì để mọi script trong window cùng lắng nghe một event toàn cục.
+For frequent two-way communication, `MessageChannel` creates a pair of `MessagePort`s. The parent transfers one port to the iframe after verifying the origin/source of a bootstrap message. Subsequent messages travel over the dedicated port rather than having every script in the window share one global event listener.
 
-MessagePort là capability: ai sở hữu port có thể gửi message trên kênh đó. Vì vậy, chỉ chuyển port cho frame đã xác minh, không để lộ port cho script không cần và chỉ cung cấp protocol hẹp.
+A MessagePort is a capability: whoever holds a port can send messages over that channel. Therefore, transfer the port only to a verified frame, do not leak the port to unneeded scripts, and expose only a narrow protocol.
 
-### 9.1. HTML của parent
+### 9.1. Parent HTML
 
 ```html
 <iframe
   id="project-widget"
-  title="Trạng thái dự án"
+  title="Project status"
   sandbox="allow-scripts allow-same-origin"
   referrerpolicy="no-referrer">
 </iframe>
 ```
 
-Parent đặt `src` sau khi đã gắn `load` listener để không bỏ lỡ lần tải đầu:
+The parent sets `src` after attaching the `load` listener so the initial load is not missed:
 
 ```js
 const WIDGET_ORIGIN = "https://widget.partner.test";
@@ -385,20 +385,20 @@ function setWidgetTheme(theme) {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- URL iframe là hằng số/allowlist; không nối trực tiếp dữ liệu người dùng vào hostname.
-- `targetOrigin` là origin chính xác.
-- Parent đóng port cũ và tăng connection version mỗi lần frame load lại.
-- Parent chỉ chấp nhận `READY` và `RESIZE` theo schema.
-- Chiều cao được giới hạn trong miền hợp lệ; widget không thể yêu cầu parent điều hướng hoặc gọi API tùy ý.
-- `setWidgetTheme()` chỉ gửi hai giá trị đã allowlist.
+- The iframe URL is a constant/allowlist; never concatenate user input directly into the hostname.
+- `targetOrigin` is an exact origin.
+- The parent closes the old port and increments the connection version on every frame reload.
+- The parent accepts only `READY` and `RESIZE` matching the schema.
+- Height is clamped within valid bounds; the widget cannot ask the parent to navigate or call arbitrary APIs.
+- `setWidgetTheme()` sends only two allowlisted values.
 
-Trong code production, kiểm tra phần tử tồn tại, xử lý `postMessage` có thể ném lỗi khi frame không sẵn sàng và dọn port khi component unmount. Nếu frame có thể được điều hướng bởi user, cần xử lý navigation/error state và kết nối lại có kiểm soát.
+In production code, verify element existence, handle `postMessage` errors when the frame is not ready, and clean up ports on component unmount. If the frame can be navigated by the user, handle navigation/error states and controlled reconnection.
 
-### 9.2. JavaScript của widget
+### 9.2. Widget JavaScript
 
-Widget chỉ chấp nhận bootstrap message từ parent origin và đúng window cha:
+The widget accepts the bootstrap message only from the parent origin and the exact parent window:
 
 ```js
 const PARENT_ORIGIN = "https://app.example.test";
@@ -439,80 +439,80 @@ function reportHeight() {
 }
 ```
 
-Widget không nhận URL tùy ý, không nhận token và không có message type như `FETCH_URL`, `EXECUTE`, `OPEN_ADMIN` hoặc `DELETE_RESOURCE`. Nếu cần thêm chức năng, hãy thêm message type cụ thể, validate field và xác định quyền server-side tương ứng.
+The widget does not accept arbitrary URLs, does not receive tokens, and has no message types such as `FETCH_URL`, `EXECUTE`, `OPEN_ADMIN`, or `DELETE_RESOURCE`. If new functionality is needed, add a specific message type, validate its fields, and define corresponding server-side authorization.
 
-MessagePort không tự mang `origin` trong từng message. Bên nhận tin cậy port dựa trên việc nó được chuyển qua bootstrap đã kiểm tra. Vì vậy, việc xác minh `event.origin`/`event.source` trước khi chuyển port là quan trọng; sau đó vẫn cần schema validation cho mọi message qua port.
+MessagePorts do not automatically carry `origin` on individual messages. The receiver trusts the port based on it having been transferred during a verified bootstrap. Consequently, checking `event.origin`/`event.source` before transferring the port is vital; afterward, schema validation is still required for every message received over the port.
 
-### 9.3. Giới hạn của handshake
+### 9.3. Limits of the Handshake
 
-Handshake xác minh frame ở origin và window dự kiến tại thời điểm kết nối. Nó không chứng minh code trong widget không có lỗ hổng, không bảo vệ widget khỏi XSS của chính origin widget và không bảo vệ parent nếu parent origin đã bị XSS. `connectionVersion` giúp bỏ qua message từ kết nối cũ trong ví dụ; nó không phải credential hay cơ chế authorization.
+The handshake verifies that the frame was at the expected origin and window at connection time. It does not prove the widget code is vulnerability-free, does not protect the widget from XSS within the widget's own origin, and does not protect the parent if the parent origin suffers XSS. `connectionVersion` helps ignore messages from stale connections in the example; it is neither a credential nor an authorization mechanism.
 
-Nếu giao thức cần request-response, dùng request ID ngẫu nhiên, timeout, allowlist operation và schema cho response. Không dùng request ID như bằng chứng người dùng đã đồng ý. Với hành động nhạy cảm, parent phải yêu cầu user intent phù hợp và server phải authorize độc lập.
+If a protocol needs request-response semantics, use random request IDs, timeouts, operation allowlists, and response schemas. Do not treat a request ID as proof of user consent. For sensitive actions, the parent must require proper user intent and the server must authorize independently.
 
-## 10. Opaque origin và message từ sandbox
+## 10. Opaque Origins and Messages from Sandboxes
 
-Iframe sandbox không có `allow-same-origin` thường nhận opaque origin. Khi gửi message, `event.origin` có thể là `"null"`. Không thể phân biệt các opaque origin khác nhau chỉ bằng chuỗi này.
+A sandboxed iframe without `allow-same-origin` typically receives an opaque origin. When sending messages, `event.origin` can be `"null"`. Different opaque origins cannot be distinguished by this string alone.
 
-Quy tắc an toàn:
+Safety rules:
 
-- Không coi `event.origin === "null"` là trusted origin.
-- Không gửi secret đến opaque-origin frame.
-- Không dùng `targetOrigin: "*"` cho dữ liệu nhạy cảm.
-- Nếu cần trao đổi, chỉ truyền capability rất hẹp đến đúng `contentWindow` và validate `event.source` cùng schema.
-- Tốt hơn, dùng một origin riêng có tên rõ ràng cho widget cần xác minh origin chính xác.
-- Không cấp quyền gọi API đặc quyền cho preview opaque-origin.
+- Never treat `event.origin === "null"` as a trusted origin.
+- Never send secrets to an opaque-origin frame.
+- Never use `targetOrigin: "*"` for sensitive data.
+- If communication is necessary, transfer only a very narrow capability to the exact `contentWindow` and validate `event.source` plus schema.
+- Preferably, use a distinct named origin for widgets requiring exact origin verification.
+- Never grant privileged API calling rights to an opaque-origin preview.
 
-Với frame opaque-origin, browser có thể yêu cầu `targetOrigin: "*"` để gửi message vì không có origin cụ thể để so khớp. Đây là lý do nên tránh thiết kế giao thức nhạy cảm dựa trên opaque-origin frame. Nếu buộc phải dùng, chỉ gửi dữ liệu không nhạy cảm và chỉ cấp một kênh có khả năng tối thiểu; không biến nó thành proxy cho quyền parent.
+With an opaque-origin frame, browsers may require `targetOrigin: "*"` to post messages because there is no specific origin to match. That is why sensitive protocols should avoid relying on opaque-origin frames. If unavoidable, send only non-sensitive data and provide a minimally scoped channel; never turn it into a proxy for parent privileges.
 
-## 11. Navigation, redirect và vòng đời iframe
+## 11. Navigation, Redirects, and Iframe Lifecycle
 
-Iframe có thể tải lại, redirect, thay đổi `src`, bị remove hoặc được tạo lại bởi SPA. Một message gửi đến `contentWindow` có thể bị giao cho document khác nếu frame đã điều hướng trước khi message được xử lý; `targetOrigin` chính xác giúp browser bỏ message khi origin đích không khớp tại thời điểm gửi.
+Iframes can reload, redirect, change `src`, be removed, or be recreated by an SPA. A message sent to `contentWindow` can be delivered to another document if the frame navigated before the message was processed; an exact `targetOrigin` lets the browser drop the message if the target origin no longer matches at dispatch time.
 
-Khi quản lý lifecycle:
+When managing lifecycle:
 
-- Dùng URL cố định hoặc allowlist, không lấy `src` trực tiếp từ dữ liệu người dùng.
-- Gắn listener trước khi đặt `src`.
-- Đóng MessagePort cũ khi frame load lại hoặc component unmount.
-- Tạo handshake mới cho document mới.
-- Bỏ qua message thuộc connection version cũ.
-- Không giữ quyền hoặc trạng thái nhạy cảm chỉ vì iframe vẫn tồn tại.
-- Xử lý timeout, frame load error và partner outage.
-- Khi đổi account hoặc logout, đóng channel và xóa dữ liệu được cấp cho widget.
+- Use constant or allowlisted URLs; never take `src` directly from user input.
+- Register listeners before setting `src`.
+- Close old MessagePorts when the frame reloads or the component unmounts.
+- Establish a fresh handshake for each new document.
+- Ignore messages belonging to stale connection versions.
+- Do not retain privileges or sensitive state merely because an iframe still exists.
+- Handle timeouts, frame load errors, and partner outages.
+- When switching accounts or logging out, close channels and clear data provided to the widget.
 
-Không giả định redirect giữ nguyên origin hoặc frame luôn tải đúng URL ban đầu. CSP `frame-src` giới hạn nguồn frame được tải, còn `frame-ancestors` của response đích kiểm soát ai được nhúng nó; hãy kiểm tra cả hai phía.
+Do not assume redirects preserve the origin or that the frame always loads the initial URL. CSP `frame-src` limits loaded frame sources, while the destination response's `frame-ancestors` controls who may embed it; verify both sides.
 
-## 12. CORS, SOP và postMessage không thay thế nhau
+## 12. CORS, SOP, and postMessage Do Not Replace Each Other
 
-Ba cơ chế thường bị nhầm:
+Three commonly confused mechanisms:
 
-| Cơ chế | Áp dụng cho | Vai trò |
+| Mechanism | Applies To | Role |
 | --- | --- | --- |
-| SOP | Document/window/storage giữa origin | Giới hạn việc đọc dữ liệu cross-origin. |
-| CORS | Một số request cross-origin do script khởi tạo | Cho phép JavaScript đọc response khi server cấp quyền. |
-| `postMessage` | Giao tiếp giữa browsing context | Cho phép trao đổi có chủ đích qua ranh giới origin; code phải kiểm tra sender và payload. |
+| SOP | Documents/windows/storage across origins | Restricts reading cross-origin data. |
+| CORS | Certain script-initiated cross-origin requests | Allows JavaScript to read responses when the server grants permission. |
+| `postMessage` | Communication between browsing contexts | Enables intentional communication across origin boundaries; code must verify sender and payload. |
 
-Một parent có thể nhúng iframe cross-origin mà không cần CORS. Parent không được tự do đọc DOM của iframe, nhưng có thể gửi message. CORS không xác minh message và không giới hạn hành động mà receiver thực hiện. Nếu widget gọi API của riêng nó, request đó chịu các quy tắc CORS/API của widget origin.
+A parent can embed a cross-origin iframe without needing CORS. The parent cannot freely read the iframe's DOM, yet can send messages. CORS does not authenticate messages and does not restrict actions taken by the receiver. If the widget calls its own API, those requests are governed by the CORS/API rules of the widget's origin.
 
-Không bật `Access-Control-Allow-Origin: *` để sửa lỗi iframe hoặc `postMessage`. Hãy xác định đúng cơ chế đang chặn hành vi.
+Never enable `Access-Control-Allow-Origin: *` to fix iframe or `postMessage` issues. Identify the exact mechanism blocking the behavior.
 
-## 13. Tích hợp CSRF và authorization cho message
+## 13. Integrating CSRF and Authorization for Messages
 
-Giả sử widget gửi message `REQUEST_EXPORT`. Parent không nên biến message này thành lệnh gọi API ngay lập tức. Nếu sản phẩm thật sự cần hành động đó:
+Suppose the widget sends a `REQUEST_EXPORT` message. The parent must not turn this message into an immediate API call. If the product genuinely requires that action:
 
-1. Chỉ chấp nhận message từ origin/source đã xác minh và đúng channel.
-2. Validate schema, resource identifier và protocol version.
-3. Hiển thị xác nhận rõ ràng cho người dùng nếu hành động nhạy cảm.
-4. Gửi request đến backend bằng session hiện tại và CSRF proof nếu dùng cookie authentication.
-5. Backend xác minh session, CSRF, role, tenant và quyền trên resource.
-6. Ghi audit event với request ID; không log token hoặc dữ liệu nhạy cảm.
+1. Accept messages only from verified origin/source and the proper channel.
+2. Validate schema, resource identifier, and protocol version.
+3. Display explicit confirmation to the user if the action is sensitive.
+4. Send the request to the backend using the current session and CSRF proof if using cookie authentication.
+5. The backend verifies session, CSRF, role, tenant, and resource permissions.
+6. Write an audit event with a request ID; never log tokens or sensitive data.
 
-Origin hợp lệ chỉ chứng minh message đến từ context có origin đó. Nó không chứng minh user đã đồng ý, widget không bị compromise hoặc resource nằm trong quyền của user.
+A valid origin only proves the message came from a context at that origin. It does not prove the user consented, that the widget is uncompromised, or that the user is authorized on the resource.
 
-Không cho phép iframe quyết định `userId`, `tenantId`, role hoặc authorization scope. Backend lấy principal từ session/token đã xác thực và tự kiểm tra quyền.
+Never allow an iframe to dictate `userId`, `tenantId`, role, or authorization scope. The backend extracts the principal from the authenticated session/token and enforces authorization itself.
 
-## 14. Tích hợp CSP, Referrer-Policy và cookie
+## 14. Integrating CSP, Referrer-Policy, and Cookies
 
-Một cấu hình mẫu cho parent app:
+A sample configuration for the parent app:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-src https://widget.partner.test https://preview.untrusted.test; frame-ancestors 'none'; connect-src 'self' https://api.example.test
@@ -530,15 +530,15 @@ X-Content-Type-Options: nosniff
 Cache-Control: private, no-store
 ```
 
-Các header cần điều chỉnh theo resource thực tế. Parent `frame-src` cho phép tải hai frame; widget `frame-ancestors` chỉ cho phép app nhúng. Preview nên có CSP riêng, không cần script nếu chỉ hiển thị nội dung tĩnh và không chia sẻ cookie/session với app.
+Headers must be tailored to actual resources. The parent's `frame-src` permits loading both frames; the widget's `frame-ancestors` permits embedding only by the app. The preview should have its own CSP, needing no scripts if displaying static content only, and sharing no cookies/sessions with the app.
 
-Không dùng cookie Domain rộng như `.example.test` nếu các subdomain có mức tin cậy khác nhau. Đặc biệt, nội dung do người dùng kiểm soát nên được phục vụ từ site riêng, không có cookie xác thực của ứng dụng. `HttpOnly` ngăn JavaScript đọc cookie nhưng không ngăn browser gửi cookie trong mọi request context; hãy kết hợp SameSite và CSRF defense phù hợp.
+Never use broad Domain cookies like `.example.test` if subdomains have different trust levels. In particular, user-controlled content should be served from a separate site without the application's authentication cookies. `HttpOnly` stops JavaScript from reading cookies, yet does not stop the browser from sending cookies in all request contexts; combine with appropriate SameSite and CSRF defenses.
 
-## 15. Bài lab tích hợp
+## 15. Integrated Lab
 
-### 15.1. Chuẩn bị môi trường
+### 15.1. Preparing the Environment
 
-Tạo ba hostname HTTPS trong staging:
+Set up three HTTPS hostnames in staging:
 
 ```text
 https://app.example.test          Parent application
@@ -546,70 +546,70 @@ https://widget.partner.test      Approved widget
 https://preview.untrusted.test   User content preview
 ```
 
-Yêu cầu môi trường:
+Environment requirements:
 
-- Dùng certificate test hợp lệ và không trỏ hostname vào production.
-- Parent và widget có origin khác nhau; preview nằm trên site riêng.
-- Không dùng cookie production hoặc tài khoản thật.
-- Widget chỉ trả dữ liệu fixture và không có quyền gọi API quản trị.
-- Preview dùng marker vô hại để kiểm tra script/form/popup bị giới hạn.
-- Bật log request ID và CSP report ở staging; không log cookie/token.
+- Use valid test certificates and never point hostnames to production.
+- Parent and widget have different origins; preview resides on a separate site.
+- Never use production cookies or real accounts.
+- Widget returns fixture data only and has no rights to call admin APIs.
+- Preview uses harmless markers to test that scripts/forms/popups are restricted.
+- Enable request ID logging and CSP reporting in staging; never log cookies/tokens.
 
-### 15.2. Cấu hình parent
+### 15.2. Configuring the Parent
 
-1. Đặt CSP `frame-src` chỉ cho `widget.partner.test` và `preview.untrusted.test`.
-2. Đặt `frame-ancestors 'none'` cho parent app.
-3. Đặt `Permissions-Policy` tắt camera, microphone, geolocation và payment nếu parent không cần.
-4. Nhúng widget với sandbox tối thiểu cho JavaScript và origin riêng.
-5. Nhúng preview với sandbox rỗng, không cấp form/script/popup/top navigation.
-6. Đặt `referrerpolicy="no-referrer"` nếu frame không cần referrer.
-7. Đăng ký listener trước khi gán `src` và chỉ dùng URL allowlist.
+1. Set CSP `frame-src` for only `widget.partner.test` and `preview.untrusted.test`.
+2. Set `frame-ancestors 'none'` for the parent app.
+3. Set `Permissions-Policy` to disable camera, microphone, geolocation, and payment if the parent does not need them.
+4. Embed the widget with minimal sandbox for JavaScript and its separate origin.
+5. Embed the preview with an empty sandbox, granting no forms/scripts/popups/top navigation.
+6. Set `referrerpolicy="no-referrer"` if frames do not need referrer information.
+7. Register listeners before assigning `src` and use only allowlisted URLs.
 
-### 15.3. Cấu hình widget
+### 15.3. Configuring the Widget
 
-1. Trả `frame-ancestors https://app.example.test`.
-2. Không trả X-Frame-Options mâu thuẫn với yêu cầu embed cross-origin.
-3. Chỉ chạy script đóng gói từ origin widget.
-4. Tạo `MessageChannel` sau khi nhận INIT từ đúng parent origin/source.
-5. Chỉ gửi `READY` và `RESIZE`; chỉ nhận `SET_THEME`.
-6. Validate version, type, field và giới hạn height.
-7. Đóng port cũ khi nhận handshake mới hoặc document bị unload.
+1. Return `frame-ancestors https://app.example.test`.
+2. Do not return `X-Frame-Options` conflicting with the cross-origin embed requirement.
+3. Execute only scripts packaged from the widget origin.
+4. Establish a `MessageChannel` after receiving INIT from the exact parent origin/source.
+5. Send only `READY` and `RESIZE`; accept only `SET_THEME`.
+6. Validate version, type, fields, and height bounds.
+7. Close old ports upon receiving a new handshake or document unload.
 
-### 15.4. Cấu hình preview
+### 15.4. Configuring the Preview
 
-1. Phục vụ nội dung từ origin riêng, không có session cookie của parent.
-2. Sanitize nội dung nếu cần render rich text; không dùng HTML sink với dữ liệu thô.
-3. Không cấp script, form, popup, download hoặc top navigation nếu không có yêu cầu rõ.
-4. Không tạo bridge `postMessage` có quyền truy cập parent.
-5. Giới hạn kích thước document và resource tải về.
-6. Nếu phải hỗ trợ script trong preview, chỉ thêm `allow-scripts`, giữ opaque origin và không truyền secret.
+1. Serve content from a separate origin without the parent's session cookies.
+2. Sanitize content if rendering rich text; never pass raw input to HTML sinks.
+3. Grant no scripts, forms, popups, downloads, or top navigation without explicit requirements.
+4. Expose no `postMessage` bridge capable of accessing parent privileges.
+5. Cap document sizes and downloaded resources.
+6. If scripts must be supported in preview, add only `allow-scripts`, keep the opaque origin, and pass no secrets.
 
-### 15.5. Kiểm tra clickjacking
+### 15.5. Testing Clickjacking
 
-1. Từ `https://attacker.test`, thử nhúng parent app.
-2. Xác nhận browser chặn do `frame-ancestors 'none'`.
-3. Thử nhúng widget từ origin không được phép.
-4. Xác nhận widget chặn ancestor không nằm trong allowlist.
-5. Thử trang tài khoản/quản trị và xác nhận không render trong frame ngoài.
-6. Kiểm tra response thực tế qua CDN/gateway để bảo đảm header không bị xóa hoặc ghi đè.
+1. From `https://attacker.test`, attempt to embed the parent app.
+2. Confirm the browser blocks it due to `frame-ancestors 'none'`.
+3. Attempt to embed the widget from a disallowed origin.
+4. Confirm the widget blocks ancestors outside the allowlist.
+5. Test account/admin pages and confirm they do not render in external frames.
+6. Inspect actual responses through CDN/gateway to ensure headers are not stripped or overwritten.
 
-### 15.6. Kiểm tra message
+### 15.6. Testing Messaging
 
-1. Gửi INIT từ parent đúng origin/source; widget trả READY.
-2. Gửi INIT từ attacker origin; widget bỏ qua.
-3. Gửi message cùng origin nhưng từ một frame khác; widget bỏ qua do `event.source` không phải `window.parent`.
-4. Gửi message sai version, type không allowlist hoặc thiếu port; widget không kết nối.
-5. Gửi `RESIZE` có height âm, quá lớn, chuỗi hoặc object; parent không thay đổi layout.
-6. Gửi type như `EXECUTE`, `FETCH_URL` hoặc `DELETE_RESOURCE`; parent/widget bỏ qua.
-7. Điều hướng iframe sang URL khác rồi tải lại; port cũ bị đóng và handshake mới chỉ thành công với origin đúng.
-8. Xóa iframe/unmount component; không còn listener/port hoạt động.
-9. Đăng xuất parent; đóng channel và xóa dữ liệu đã gửi cho widget.
+1. Send INIT from the parent with valid origin/source; widget replies READY.
+2. Send INIT from an attacker origin; widget ignores it.
+3. Send a message from the same origin but a different frame; widget ignores it because `event.source` is not `window.parent`.
+4. Send a message with wrong version, non-allowlisted type, or missing port; widget does not connect.
+5. Send `RESIZE` with negative height, oversized height, string, or object; parent does not alter layout.
+6. Send types like `EXECUTE`, `FETCH_URL`, or `DELETE_RESOURCE`; parent/widget ignore them.
+7. Navigate the iframe to another URL then reload; old port closes and new handshake succeeds only with the valid origin.
+8. Remove iframe/unmount component; no active listeners/ports remain.
+9. Log out of parent; close channel and clear data passed to the widget.
 
-## 16. Playwright test mẫu
+## 16. Sample Playwright Tests
 
-### 16.1. Xác minh message handshake hợp lệ
+### 16.1. Verifying a Valid Message Handshake
 
-Test chạy trong staging có hai origin đã cấu hình:
+Tests run in staging with both configured origins:
 
 ```ts
 import { test, expect } from "@playwright/test";
@@ -625,9 +625,9 @@ test("approved widget establishes a narrow message channel", async ({ page }) =>
 });
 ```
 
-Ví dụ này giả định parent có nút “Use dark theme” gọi `setWidgetTheme("dark")`. Test kiểm tra kết quả ở document của widget qua Playwright frame locator; nó không yêu cầu parent expose MessagePort cho test code.
+This example assumes the parent has a "Use dark theme" button calling `setWidgetTheme("dark")`. The test verifies the result in the widget's document via Playwright's frame locator; it does not require the parent to expose the MessagePort to test code.
 
-### 16.2. Xác minh frame-src chặn origin ngoài allowlist
+### 16.2. Verifying frame-src Blocks Origins Outside the Allowlist
 
 ```ts
 test("parent CSP blocks an unapproved frame origin", async ({ page }) => {
@@ -651,110 +651,110 @@ test("parent CSP blocks an unapproved frame origin", async ({ page }) => {
 });
 ```
 
-Fixture phải không cho phép `attacker.test` trong `frame-src`. Có thể kiểm tra thêm CSP report endpoint hoặc browser console, nhưng không ghi URL/query nhạy cảm vào report.
+Fixtures must disallow `attacker.test` in `frame-src`. You can also check the CSP report endpoint or browser console, while ensuring no sensitive URLs/queries are logged in reports.
 
-### 16.3. Kiểm tra sandbox preview
+### 16.3. Testing the Preview Sandbox
 
-Trong staging, đưa vào preview marker script/form/popup vô hại. Xác nhận script không chạy, form không submit, popup/top navigation không mở và parent không nhận privileged message. Nếu preview có `allow-scripts`, kiểm tra script chỉ chạy trong opaque origin và không đọc cookie/storage của app.
+In staging, place harmless script/form/popup markers inside the preview. Confirm scripts do not run, forms do not submit, popups/top navigation do not open, and the parent receives no privileged messages. If the preview has `allow-scripts`, verify scripts execute only in an opaque origin and cannot read app cookies/storage.
 
-### 16.4. Kiểm tra sai nguồn message
+### 16.4. Testing Invalid Message Sources
 
-Mở một trang attacker chứa iframe widget rồi gửi INIT có cùng schema. Widget không được kết nối vì `event.origin` không khớp `PARENT_ORIGIN`. Tạo thêm một iframe khác cùng origin attacker để kiểm tra `event.source`; chỉ đúng `window.parent` mới được chấp nhận.
+Open an attacker page embedding the widget iframe and send an INIT with the same schema. The widget must not connect because `event.origin` does not match `PARENT_ORIGIN`. Create a second iframe on the attacker origin to test `event.source`; only the exact `window.parent` may be accepted.
 
-Không chỉ assert rằng handler không throw. Hãy xác nhận không có `READY`, không tạo port active và không có state/UI thay đổi ngoài dự kiến.
+Do not merely assert that the handler does not throw. Verify there is no `READY`, no active port created, and no unexpected state/UI changes.
 
-## 17. Ma trận kiểm thử bảo mật
+## 17. Security Test Matrix
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Group | Scenario | Expected Result |
 | --- | --- | --- |
-| Parent CSP | Tải iframe từ origin được allowlist | Frame được tải. |
-| Parent CSP | Tải iframe từ origin ngoài allowlist | Browser chặn theo `frame-src`. |
-| Child CSP | Widget được app origin nhúng | Cho phép theo `frame-ancestors`. |
-| Child CSP | Widget bị attacker origin nhúng | Browser chặn framing. |
-| Clickjacking | Trang account/admin bị nhúng ngoài allowlist | Protected page không render trong frame. |
-| Sandbox widget | Script được yêu cầu | Chỉ script được phép; popup/top navigation vẫn bị giới hạn. |
-| Sandbox preview | Nội dung không tin cậy | Script/form/popup bị chặn theo sandbox rỗng. |
-| Origin isolation | Preview thử đọc parent DOM/cookie | Bị SOP/sandbox ngăn; không có credential của app trong preview. |
-| Message origin | Message từ đúng widget origin | Có thể qua bước kiểm tra origin. |
-| Message source | Message từ window khác cùng origin | Bị từ chối do source không đúng. |
-| Message schema | Type/version/field sai | Bị từ chối, không side effect. |
-| Message bounds | Height âm hoặc quá lớn | Bị từ chối, layout không đổi. |
-| Message capability | Widget yêu cầu action tùy ý | Không có handler tương ứng; không gọi API. |
-| Opaque origin | `event.origin` là `null` | Không được coi là trusted identity. |
-| Navigation | Frame reload/redirect | Port cũ đóng; handshake mới được xác minh. |
-| Logout | Parent session kết thúc | Channel đóng và dữ liệu riêng tư được dọn. |
-| Permissions Policy | Frame thử camera/geolocation không được cấp | Browser từ chối feature. |
-| Referrer | Frame được tải | Không gửi referrer ngoài policy đã chọn. |
-| API authorization | Message hợp lệ yêu cầu resource không thuộc user | Backend từ chối độc lập với message. |
+| Parent CSP | Load iframe from allowlisted origin | Frame loads. |
+| Parent CSP | Load iframe from non-allowlisted origin | Browser blocks via `frame-src`. |
+| Child CSP | Widget embedded by app origin | Allowed per `frame-ancestors`. |
+| Child CSP | Widget embedded by attacker origin | Browser blocks framing. |
+| Clickjacking | Account/admin page embedded outside allowlist | Protected page does not render inside frame. |
+| Widget sandbox | Scripts required | Only scripts permitted; popups/top navigation remain restricted. |
+| Preview sandbox | Untrusted content | Scripts/forms/popups blocked under empty sandbox. |
+| Origin isolation | Preview attempts to read parent DOM/cookies | Blocked by SOP/sandbox; no app credentials present in preview. |
+| Message origin | Message from valid widget origin | Passes origin check. |
+| Message source | Message from another window on the same origin | Rejected due to wrong source. |
+| Message schema | Invalid type/version/fields | Rejected with no side effects. |
+| Message bounds | Negative or oversized height | Rejected; layout unchanged. |
+| Message capability | Widget requests arbitrary action | No matching handler; no API call made. |
+| Opaque origin | `event.origin` is `null` | Not treated as trusted identity. |
+| Navigation | Frame reload/redirect | Old port closed; new handshake verified. |
+| Logout | Parent session ends | Channel closed and private data cleared. |
+| Permissions Policy | Frame attempts ungranted camera/geolocation | Browser denies feature. |
+| Referrer | Frame is loaded | Sends no referrer beyond selected policy. |
+| API authorization | Valid message requests resource not belonging to user | Backend rejects independently of message. |
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng `frame-src` để bảo vệ trang khỏi clickjacking | Website khác vẫn có thể nhúng trang nếu response không có frame-ancestors/XFO phù hợp. | Đặt `frame-ancestors` trên document cần bảo vệ. |
-| Dùng `frame-ancestors` để giới hạn iframe mà parent tải | Parent vẫn có thể tải frame ngoài dự kiến. | Dùng `frame-src` trên parent. |
-| Cấp mọi sandbox token | Frame có thể submit form, mở popup hoặc điều hướng ngoài nhu cầu. | Chỉ cấp token tối thiểu theo feature. |
-| Kết hợp `allow-scripts allow-same-origin` với frame cùng origin parent | Script trong frame có thể phá bỏ sandbox theo điều kiện phù hợp. | Dùng origin riêng; tránh tổ hợp này với same-origin content. |
-| Dùng `targetOrigin: "*"` cho widget đã biết origin | Message có thể đến document khác sau navigation. | Dùng origin đích chính xác. |
-| Chỉ kiểm tra `event.data.source` | Attacker tự tạo field giống hệt. | Kiểm tra `event.origin` và `event.source`. |
-| Chỉ kiểm tra origin mà không kiểm tra source | Một window khác cùng origin có thể gửi message. | Xác minh cả browsing context dự kiến. |
-| Tin message sau khi kiểm tra origin | Payload vẫn có thể sai kiểu, quá lớn hoặc yêu cầu hành động nguy hiểm. | Validate schema, type, bounds và rate. |
-| Dùng message type tổng quát `EXECUTE` | Iframe có thể trở thành proxy cho API đặc quyền. | Protocol hẹp, action allowlist và authorization server-side. |
-| Coi CORS là kiểm soát postMessage | CORS không xác thực hoặc lọc window message. | Xây dựng sender validation riêng. |
-| Tin `event.origin === "null"` | Nhiều opaque context có thể có cùng serialization. | Không dùng null làm trusted origin; tránh bridge nhạy cảm. |
-| Không đóng MessagePort khi frame reload | Kết nối cũ có thể tiếp tục xử lý state/message không còn hợp lệ. | Đóng port, tăng generation và handshake lại. |
-| Chỉ dùng JavaScript frame-busting | Có thể bị sandbox hoặc browser policy vô hiệu hóa. | Dùng CSP `frame-ancestors` và policy legacy phù hợp. |
+| Using only `frame-src` to protect a page from clickjacking | Other websites can still embed the page if response lacks proper frame-ancestors/XFO. | Set `frame-ancestors` on the protected document. |
+| Using `frame-ancestors` to restrict iframes loaded by parent | Parent can still load unexpected frames. | Use `frame-src` on the parent. |
+| Granting all sandbox tokens | Frame can submit forms, open popups, or navigate unexpectedly. | Grant only minimal tokens per feature. |
+| Combining `allow-scripts allow-same-origin` with a frame same-origin to parent | Scripts in frame can strip sandbox under matching conditions. | Use a separate origin; avoid this combination on same-origin content. |
+| Using `targetOrigin: "*"` for known-origin widgets | Messages may reach another document after navigation. | Use exact destination origin. |
+| Checking only `event.data.source` | Attacker fabricates identical field. | Verify `event.origin` and `event.source`. |
+| Checking origin without checking source | Another window on the same origin can send messages. | Verify the expected browsing context as well. |
+| Trusting message after origin check | Payload can still have wrong types, oversized values, or dangerous action requests. | Validate schema, type, bounds, and rate. |
+| Using generic `EXECUTE` message types | Iframe can become a proxy for privileged APIs. | Narrow protocol, action allowlist, and server-side authorization. |
+| Treating CORS as postMessage control | CORS does not authenticate or filter window messages. | Implement dedicated sender validation. |
+| Trusting `event.origin === "null"` | Multiple opaque contexts share the same serialization. | Do not treat null as a trusted origin; avoid sensitive bridges. |
+| Not closing MessagePort when frame reloads | Stale connection may continue handling invalid state/messages. | Close port, increment generation, and re-handshake. |
+| Using only JavaScript frame-busting | Can be neutralized by sandboxes or browser policies. | Use CSP `frame-ancestors` and compatible legacy policies. |
 
-## 19. Checklist trước khi release
+## 19. Pre-Release Checklist
 
-### Frame policy
+### Frame Policy
 
-- [ ] Parent có `frame-src` allowlist chính xác.
-- [ ] Trang nhạy cảm có `frame-ancestors 'none'` hoặc allowlist hẹp.
-- [ ] Widget cross-origin có `frame-ancestors` chỉ cho parent đã duyệt.
-- [ ] Không có `X-Frame-Options` mâu thuẫn với use case embed.
-- [ ] CSP được gửi bằng response header và được xác minh qua CDN/gateway.
+- [ ] Parent has an exact `frame-src` allowlist.
+- [ ] Sensitive pages have `frame-ancestors 'none'` or a narrow allowlist.
+- [ ] Cross-origin widgets have `frame-ancestors` permitting only approved parents.
+- [ ] No `X-Frame-Options` conflicts with embedding requirements.
+- [ ] CSP is delivered via response headers and verified through CDN/gateway.
 
-### Sandbox và permissions
+### Sandbox and Permissions
 
-- [ ] Mỗi iframe có sandbox token tối thiểu.
-- [ ] Nội dung không tin cậy không cùng origin/site với app và không có session cookie của app.
-- [ ] Không dùng `allow-scripts allow-same-origin` cho content cùng origin parent.
-- [ ] Permissions Policy tắt feature không cần; iframe chỉ được ủy quyền feature cụ thể.
-- [ ] Không cấp popup, form, download hoặc top navigation nếu không có lý do.
+- [ ] Each iframe has minimal sandbox tokens.
+- [ ] Untrusted content does not share origin/site with the app and holds no app session cookies.
+- [ ] `allow-scripts allow-same-origin` is not used on content same-origin to parent.
+- [ ] Permissions Policy disables unneeded features; iframes are delegated only specific features.
+- [ ] Popups, forms, downloads, or top navigation are not granted without justification.
 
-### Message protocol
+### Message Protocol
 
-- [ ] Gửi message với `targetOrigin` chính xác.
-- [ ] Bên nhận kiểm tra `event.origin` và `event.source`.
-- [ ] Payload có schema/version/type allowlist và giới hạn kích thước/giá trị.
-- [ ] Không dùng `eval`, `innerHTML` hoặc generic command dispatch với message.
-- [ ] Không gửi token, cookie, CSRF secret hoặc dữ liệu không cần thiết.
-- [ ] MessagePort chỉ được chuyển sau bootstrap đã xác minh và được đóng khi frame thay đổi.
-- [ ] Hành động nhạy cảm vẫn cần user intent, CSRF và server authorization.
+- [ ] Messages are sent with an exact `targetOrigin`.
+- [ ] Receivers verify `event.origin` and `event.source`.
+- [ ] Payloads enforce schema/version/type allowlists and size/value bounds.
+- [ ] `eval`, `innerHTML`, or generic command dispatch are never used with messages.
+- [ ] Tokens, cookies, CSRF secrets, or unnecessary data are never sent.
+- [ ] MessagePorts are transferred only after verified bootstrap and closed when frames change.
+- [ ] Sensitive actions still require user intent, CSRF, and server authorization.
 
-### Kiểm thử và vận hành
+### Testing and Operations
 
-- [ ] Có test allow/deny cho frame-src và frame-ancestors.
-- [ ] Có test clickjacking cho trang tài khoản/quản trị.
-- [ ] Có test message origin/source/schema sai.
-- [ ] Có test navigation, reload, logout và cleanup.
-- [ ] Có test browser feature bị Permissions Policy chặn.
-- [ ] Log không chứa token, cookie, raw message payload hoặc dữ liệu cá nhân không cần thiết.
-- [ ] Có owner và quy trình review khi thêm widget/origin/frame mới.
+- [ ] Allow/deny tests exist for `frame-src` and `frame-ancestors`.
+- [ ] Clickjacking tests exist for account/admin pages.
+- [ ] Tests cover invalid message origin/source/schema.
+- [ ] Tests cover navigation, reload, logout, and cleanup.
+- [ ] Tests verify browser features blocked by Permissions Policy.
+- [ ] Logs contain no tokens, cookies, raw message payloads, or unneeded personal data.
+- [ ] Owner and review process exist when adding new widgets/origins/frames.
 
-## 20. Kết quả cần nộp
+## 20. Deliverables
 
-Sau khi hoàn thành lab, chuẩn bị các artifact sau trong môi trường thực hành của nhóm:
+Upon completing the lab, prepare the following artifacts in your team's exercise environment:
 
-1. Sơ đồ trust boundary gồm parent, widget, preview, API và các origin.
-2. Bản CSP/Permissions Policy cho parent và từng frame, kèm lý do cho mỗi origin/feature được phép.
-3. Danh sách sandbox token của từng iframe và nhu cầu chức năng tương ứng.
-4. Message protocol có type, version, schema, hướng gửi/nhận và quyền của từng message.
-5. Bằng chứng test clickjacking, frame-src, frame-ancestors, sandbox và message validation.
-6. Kết quả test navigation/reload/logout chứng minh channel cũ được đóng.
-7. Danh sách giới hạn còn lại, browser/version đã thử và owner chịu trách nhiệm.
+1. A trust boundary diagram showing parent, widget, preview, API, and origins.
+2. CSP/Permissions Policy configurations for the parent and each frame, with rationale for each permitted origin/feature.
+3. List of sandbox tokens for each iframe and corresponding functional requirements.
+4. Message protocol specification with types, versions, schemas, send/receive directions, and privileges per message.
+5. Test evidence for clickjacking, `frame-src`, `frame-ancestors`, sandbox, and message validation.
+6. Navigation/reload/logout test results proving stale channels are closed.
+7. List of remaining limitations, tested browsers/versions, and responsible owners.
 
-Không đưa cookie, token, dữ liệu tài khoản hoặc HAR thô vào artifact. Dùng marker và account giả.
+Never include real cookies, tokens, account data, or raw HAR files in artifacts. Use markers and mock accounts.
 
-Hoàn thành bài thực hành khi parent chỉ nhúng origin đã duyệt, trang nhạy cảm không bị clickjack, preview không tin cậy bị sandbox chặt, widget chỉ trao đổi message theo schema hẹp qua channel đã xác minh, và mọi hành động nghiệp vụ vẫn được server authorize độc lập.
+The exercise is complete when the parent embeds only approved origins, sensitive pages cannot be clickjacked, untrusted previews are tightly sandboxed, the widget exchanges only narrow-schema messages over a verified channel, and all business actions remain independently authorized by the server.

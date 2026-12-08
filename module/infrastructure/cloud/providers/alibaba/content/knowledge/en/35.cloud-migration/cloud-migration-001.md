@@ -1,217 +1,217 @@
-# Khảo sát ứng dụng, dependency và hạ tầng hiện tại
+# Surveying Current Applications, Dependencies, and Infrastructure
 
-> **Chương:** Di chuyển hệ thống lên Alibaba Cloud  
+> **Chapter:** Migrating Systems to Alibaba Cloud  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản/RAM, VPC, ECS, OSS, RDS đến container, serverless và tích hợp sự kiện; bảo đảm an toàn, mở rộng, giám sát và kiểm soát chi phí.
+> **Context:** Learn how to build and operate applications on Alibaba Cloud, from accounts/RAM, VPC, ECS, OSS, and RDS to containers, serverless, and event integration; ensuring security, scalability, monitoring, and cost control.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **khảo sát (discovery)**, **đánh giá (assessment)** và **lập kế hoạch di chuyển (migration planning)**; tránh bắt đầu bằng lựa chọn loại ECS khi chưa hiểu ứng dụng.
-2. Tạo **danh mục ứng dụng và tài sản hạ tầng** bao gồm owner, mục đích, vòng đời, SLA, cấu hình kỹ thuật, chi phí và dữ liệu đang nắm giữ.
-3. Vẽ và kiểm chứng **bản đồ dependency** giữa client, DNS, load balancer, ứng dụng, database, cache, file, message queue, API bên ngoài, IAM và hệ thống giám sát.
-4. Thu thập **đường truyền, băng thông, latency, peak load, dung lượng, IOPS và tốc độ tăng trưởng** từ dữ liệu sử dụng thực thay vì suy đoán bằng cấu hình máy chủ.
-5. Đánh giá **OS/JDK/framework/driver, giấy phép, bảo mật, data residency, backup/DR, RPO/RTO** và các điểm không tương thích trước khi chọn dịch vụ đích.
-6. Biết vai trò và giới hạn của **Alibaba Cloud Migration Hub (CMH)**, **Server Migration Center (SMC)**, **Data Transmission Service (DTS)** và các phương án kết nối hybrid.
-7. Ước lượng sơ bộ **độ khó di chuyển, downtime, chi phí, băng thông và thứ tự các migration waves**, nêu rõ giả định chưa được xác minh.
-8. Lập bộ hồ sơ đầu ra đủ rõ để người khác thiết kế phương án rehost, replatform, refactor hoặc giữ nguyên workload.
+1. Distinguish between **discovery**, **assessment**, and **migration planning**; avoid starting by picking an ECS instance type before understanding the application.
+2. Create an **application catalogue and infrastructure asset inventory** including owner, purpose, lifecycle, SLA, technical configuration, cost, and data held.
+3. Draw and verify a **dependency map** across clients, DNS, load balancers, applications, databases, caches, files, message queues, external APIs, IAM, and monitoring systems.
+4. Collect **network links, bandwidth, latency, peak load, capacity, IOPS, and growth rate** from actual usage data rather than guessing from server specs.
+5. Evaluate **OS/JDK/framework/driver, licenses, security, data residency, backup/DR, RPO/RTO**, and incompatibilities before selecting target services.
+6. Understand the role and limitations of **Alibaba Cloud Migration Hub (CMH)**, **Server Migration Center (SMC)**, **Data Transmission Service (DTS)**, and hybrid connectivity options.
+7. Estimate preliminary **migration difficulty, downtime, cost, bandwidth, and migration wave ordering**, clearly stating unverified assumptions.
+8. Produce an output dossier clear enough for others to design a rehost, replatform, refactor, or retain plan for workloads.
 
-**Tình huống xuyên suốt:** Một doanh nghiệp thương mại điện tử đang vận hành ứng dụng bán hàng tại trung tâm dữ liệu riêng. Backend Spring Boot chạy trên máy ảo Linux, truy cập MySQL, Redis, NFS; phía ngoài có reverse proxy, DNS và chứng chỉ TLS. Đồng thời hệ thống dùng cổng thanh toán, dịch vụ SMS và job báo cáo. Doanh nghiệp muốn chuyển phần lớn workload sang Alibaba Cloud ECS/ACK, RDS, OSS/NAS và các dịch vụ quản lý. **Trước khi di chuyển, nhóm phải biết chính xác đang có những gì, phụ thuộc vào ai, dữ liệu nằm ở đâu và điều gì sẽ hỏng khi một thành phần đổi IP hoặc ngừng hoạt động.**
+**Running Scenario:** An e-commerce enterprise operates a retail application in its own data center. A Spring Boot backend runs on Linux VMs, accessing MySQL, Redis, and NFS; externally, there are a reverse proxy, DNS, and TLS certificates. At the same time, the system uses a payment gateway, an SMS service, and reporting jobs. The enterprise wants to move most workloads to Alibaba Cloud ECS/ACK, RDS, OSS/NAS, and managed services. **Before migrating, the team must know exactly what exists, who depends on whom, where the data lives, and what will break when a component changes IP or stops operating.**
 
-## 2. Vì sao khảo sát quyết định thành bại của cloud migration?
+## 2. Why Discovery Determines the Success or Failure of Cloud Migration
 
-Một dự án cloud migration không đơn thuần là sao chép máy ảo. Tài nguyên đích có thể hoạt động tốt về mặt CPU/RAM nhưng ứng dụng vẫn lỗi vì:
+A cloud migration project is not simply copying virtual machines. Target resources can work fine in terms of CPU/RAM yet the application still fails because:
 
-- Máy đã chuyển sang VPC mới nhưng kết nối đến cơ sở dữ liệu tại chỗ bị chặn bởi firewall hoặc DNS.
-- Hệ thống order gọi API thanh toán theo **IP allowlist** cũ; sau cutover NAT/EIP mới khiến callback thất bại.
-- Ứng dụng có thư mục upload nằm trên **NFS mount** mà nhóm tưởng chỉ chứa cache tạm.
-- Một cron job ban đêm cập nhật tồn kho trực tiếp vào database; chỉ khảo sát traffic giờ hành chính không phát hiện.
-- Tham số **timezone, locale, character set, MySQL version, driver JDBC hoặc TLS** khác môi trường cũ.
-- Chỉ đo CPU trung bình thấp rồi chọn ECS quá nhỏ, bỏ qua p99 latency vào giờ khuyến mại.
-- Hạ tầng có bản backup nhưng chưa thử restore; migration yêu cầu rollback mà không thể khôi phục dữ liệu về trước khi đổi.
-- Một API bên ngoài có quota hoặc giấy phép gắn MAC address/server hostname, không thể chuyển nguyên trạng.
+- The machine moved to a new VPC, but connections to the on-premises database are blocked by firewalls or DNS.
+- The order system calls a payment API using an old **IP allowlist**; after cutover, the new NAT/EIP causes callbacks to fail.
+- The application has an upload directory on an **NFS mount** that the team assumed only held temporary cache.
+- A nightly cron job updates inventory directly in the database; surveying only business-hours traffic misses it.
+- Parameters such as **timezone, locale, character set, MySQL version, JDBC driver, or TLS** differ from the old environment.
+- Measuring only low average CPU and picking an undersized ECS, ignoring p99 latency during promotional hours.
+- Infrastructure has backups, but restores were never tested; migration requires a rollback without being able to restore data to before the change.
+- An external API has a quota or a license bound to a MAC address/server hostname and cannot be moved as-is.
 
-**Nguyên tắc:** Thu thập bằng chứng trước khi đặt giả định. Một danh sách máy chủ không tự tạo thành **bản đồ ứng dụng**; một biểu đồ CPU cũng không tự chứng minh **sizing** hoặc mục tiêu RTO.
+**Principle:** Gather evidence before making assumptions. A server list does not automatically form an **application map**; a CPU chart does not prove **sizing** or an RTO target either.
 
-### 2.1. Discovery, assessment và planning khác nhau
+### 2.1. How Discovery, Assessment, and Planning Differ
 
-| Hoạt động | Câu hỏi | Đầu ra |
+| Activity | Question | Output |
 | --- | --- | --- |
-| **Discovery** | Có những hệ thống/tài nguyên nào, cấu hình ra sao, kết nối với nhau thế nào? | Asset inventory, application catalogue, dependency map, data flow |
-| **Assessment** | Cái gì tương thích, rủi ro, mục tiêu nghiệp vụ và chi phí thế nào? | Readiness score, gap list, BIA/RPO/RTO, sơ bộ TCO |
-| **Planning** | Di chuyển theo phương án nào, thứ tự nào và khi nào? | Migration waves, landing-zone requirements, runbook, cutover/rollback |
-| **Execution** | Sao chép server/dữ liệu, cấu hình dịch vụ đích và thử nghiệm? | SMC/DTS tasks, infrastructure, test results |
-| **Validation** | Chạy đúng nghiệp vụ và có thể hỗ trợ/khôi phục sau chuyển không? | Smoke/E2E, hiệu năng, dữ liệu đối soát, monitoring, acceptance |
+| **Discovery** | What systems/resources exist, how are they configured, and how do they connect to each other? | Asset inventory, application catalogue, dependency map, data flow |
+| **Assessment** | What is compatible, what are the risks, business objectives, and costs? | Readiness score, gap list, BIA/RPO/RTO, preliminary TCO |
+| **Planning** | Which approach, in what order, and when should we migrate? | Migration waves, landing-zone requirements, runbook, cutover/rollback |
+| **Execution** | Copy servers/data, configure target services, and test? | SMC/DTS tasks, infrastructure, test results |
+| **Validation** | Does it run correctly for the business and can it be supported/recovered after cutover? | Smoke/E2E, performance, data reconciliation, monitoring, acceptance |
 
-Bài này tập trung **ba hoạt động đầu**, đặc biệt discovery. Không triển khai ngay production chỉ vì một công cụ tự động đã liệt kê đủ số máy.
+This lesson focuses on **the first three activities**, especially discovery. Do not deploy straight to production just because an automated tool has listed all the machines.
 
-## 3. Định nghĩa phạm vi khảo sát và người chịu trách nhiệm
+## 3. Defining Discovery Scope and Ownership
 
-Trước khi chạy script/agent, cần có một **discovery charter** ghi rõ:
+Before running scripts/agents, a **discovery charter** is needed specifying:
 
-- **In-scope:** hệ thống nào, môi trường prod/staging/dev, data center, account/cloud, địa điểm, khoảng thời gian khảo sát.
-- **Out-of-scope:** hệ thống không liên quan, máy cá nhân, mạng nhạy cảm hoặc các nguồn chưa có quyền.
-- **Business sponsor:** người chịu trách nhiệm mục tiêu, ngân sách và quyết định chấp nhận rủi ro.
-- **Application owner:** xác nhận luồng nghiệp vụ, lịch cao điểm, phụ thuộc và yêu cầu chất lượng.
-- **Infrastructure/network owner:** cho phép thu thập cấu hình host, mạng, firewall, DNS và flow logs.
-- **Database/data owner:** chịu trách nhiệm schema, dữ liệu, phân loại, PITR, RPO và yêu cầu vị trí lưu.
-- **Security/legal/compliance:** phê duyệt công cụ thu thập, nơi lưu inventory và dữ liệu cá nhân.
-- **Migration architect/PM:** chuẩn hóa inventory, nhận diện gap, ưu tiên và quản lý issue.
-- **Change approver:** phê duyệt mọi thao tác ngoài read-only, đặc biệt agent, scan và test tác động.
+- **In-scope:** which systems, prod/staging/dev environments, data centers, accounts/clouds, locations, and survey timeframe.
+- **Out-of-scope:** unrelated systems, personal machines, sensitive networks, or sources without authorization.
+- **Business sponsor:** person accountable for objectives, budget, and risk-acceptance decisions.
+- **Application owner:** confirms business flows, peak schedules, dependencies, and quality requirements.
+- **Infrastructure/network owner:** authorizes collecting host, network, firewall, DNS, and flow log configurations.
+- **Database/data owner:** responsible for schema, data, classification, PITR, RPO, and storage location requirements.
+- **Security/legal/compliance:** approves collection tools, where inventory is stored, and personal data handling.
+- **Migration architect/PM:** normalizes inventory, identifies gaps, prioritizes, and manages issues.
+- **Change approver:** approves any non-read-only operations, especially agents, scans, and impact tests.
 
-### 3.1. Đầu vào tối thiểu của một đợt khảo sát
+### 3.1. Minimum Inputs for a Discovery Engagement
 
-| Nguồn | Dữ liệu cần lấy | Giới hạn |
+| Source | Data to Collect | Limitations |
 | --- | --- | --- |
-| CMDB / asset register | Host, IP, owner, ứng dụng | Có thể cũ, trùng hoặc thiếu |
-| Hypervisor / cloud inventory | VM, CPU, disk, network, image | Không tự cho biết nghiệp vụ |
-| Monitoring / APM | CPU, RAM, QPS, DB latency, errors | Phụ thuộc thời gian lưu và instrumentation |
-| Load balancer / reverse proxy | Virtual host, backend pool, TLS, health checks | Thiếu call đến dịch vụ nội bộ |
-| Firewall / flow logs | Source/destination, protocol, byte count | Không thấy ý nghĩa nghiệp vụ hoặc dữ liệu mã hóa |
-| DNS / PKI | Zone, TTL, certificates, ownership | Record có thể còn nhưng không còn sử dụng |
-| Database / storage | Engine, size, tables, IOPS, backup | Không được xuất dữ liệu nhạy cảm tùy ý |
-| CI/CD / config repository | Runtime, image, secret references | Secrets cần quản lý riêng |
-| Phỏng vấn team | Job đêm, SLA, khớp nối thủ công, nhà cung cấp | Cần bằng chứng đối chiếu |
+| CMDB / asset register | Host, IP, owner, application | May be outdated, duplicated, or incomplete |
+| Hypervisor / cloud inventory | VM, CPU, disk, network, image | Does not automatically explain business purpose |
+| Monitoring / APM | CPU, RAM, QPS, DB latency, errors | Depends on retention period and instrumentation |
+| Load balancer / reverse proxy | Virtual host, backend pool, TLS, health checks | Misses calls to internal services |
+| Firewall / flow logs | Source/destination, protocol, byte count | Does not show business meaning or encrypted payloads |
+| DNS / PKI | Zone, TTL, certificates, ownership | Records may still exist even though unused |
+| Database / storage | Engine, size, tables, IOPS, backup | Sensitive data must not be arbitrarily exported |
+| CI/CD / config repository | Runtime, image, secret references | Secrets must be managed separately |
+| Team interviews | Nightly jobs, SLAs, manual handoffs, vendors | Requires corroborating evidence |
 
-**Nên khảo sát qua ít nhất một chu kỳ nghiệp vụ đầy đủ.** Nếu doanh nghiệp có trả lương cuối tháng, flash sale theo tuần hoặc batch quý, quan sát vài giờ sẽ bỏ sót dependency theo thời gian.
+**Survey across at least one full business cycle.** If the enterprise has end-of-month payroll, weekly flash sales, or quarterly batches, observing for a few hours will miss time-dependent dependencies.
 
-## 4. Sản phẩm đầu ra: không chỉ là file danh sách máy
+## 4. Deliverables: Not Just a Server List File
 
-Một bộ hồ sơ khảo sát đủ dùng tối thiểu có:
+A minimally sufficient discovery dossier includes:
 
-1. **Application catalogue**: ứng dụng, business owner, chức năng, criticality, runtime, vòng đời.
-2. **Infrastructure inventory**: physical/VM/container, OS, CPU/RAM, storage, network, địa điểm.
-3. **Dependency graph**: thành phần nào gọi tới thành phần nào, protocol/port, direction, tính chất đồng bộ.
-4. **Data inventory/flow**: dataset, owner, phân loại, nơi lưu và bản sao, retention.
-5. **Performance baseline**: peak, trung bình, p95/p99, storage throughput/IOPS, tăng trưởng.
-6. **Security/compliance baseline**: danh tính, network, TLS, KMS/secret, audit, điều kiện vị trí dữ liệu.
-7. **Availability/recovery requirements**: SLA/SLO, RPO/RTO, blackout window và kế hoạch rollback.
-8. **Readiness/risks log**: blocker, giả định, confidence, chủ xử lý và thời hạn.
-9. **Migration grouping/wave proposal**: nhóm phụ thuộc phải chuyển cùng, thứ tự thử nghiệm và điểm cutover.
-10. **Cost/sizing assumptions**: số đo nguồn, dịch vụ đích dự kiến, phí chuyển dữ liệu, vận hành kép.
+1. **Application catalogue**: applications, business owners, functions, criticality, runtime, lifecycle.
+2. **Infrastructure inventory**: physical/VM/container, OS, CPU/RAM, storage, network, location.
+3. **Dependency graph**: which component calls which, protocol/port, direction, synchronous/asynchronous nature.
+4. **Data inventory/flow**: datasets, owners, classification, storage locations and copies, retention.
+5. **Performance baseline**: peak, average, p95/p99, storage throughput/IOPS, growth.
+6. **Security/compliance baseline**: identity, network, TLS, KMS/secrets, audit, data residency conditions.
+7. **Availability/recovery requirements**: SLA/SLO, RPO/RTO, blackout windows, and rollback plan.
+8. **Readiness/risks log**: blockers, assumptions, confidence, remediation owner, and due date.
+9. **Migration grouping/wave proposal**: dependent groups that must move together, testing order, and cutover points.
+10. **Cost/sizing assumptions**: source measurements, planned target services, data transfer fees, dual-run costs.
 
-### 4.1. Ghi chất lượng thông tin
+### 4.1. Recording Information Quality
 
-Đừng chỉ ghi “port 3306 đang dùng”. Mỗi phát hiện nên có:
+Do not just write "port 3306 is in use." Each finding should include:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | `fact_id` | `DEP-022` |
 | `finding` | `shop-api → mysql-prod TCP/3306` |
 | `evidence_source` | `APM trace + flow logs` |
-| `observed_window` | `7 ngày, có giờ cao điểm cuối tuần` |
+| `observed_window` | `7 days, including weekend peak hours` |
 | `confidence` | `high / medium / low` |
 | `verified_by` | `app-owner + DBA` |
 | `last_verified` | `2026-11-29` |
-| `action` | `Cần xác nhận DNS và quyền VPC trước cutover` |
+| `action` | `Need to confirm DNS and VPC permissions before cutover` |
 
-**Không biết** không có nghĩa **không tồn tại**. Những dependency không nhìn thấy phải được ghi thành **unknown / unverified** và trở thành điều kiện kiểm tra trước migration.
+**Unknown** does not mean **non-existent**. Unseen dependencies must be recorded as **unknown / unverified** and become pre-migration verification conditions.
 
-## 5. Khảo sát danh mục ứng dụng (application catalogue)
+## 5. Surveying the Application Catalogue
 
-Application là đơn vị nghiệp vụ và vận hành; **một application có thể chạy trên nhiều server**, ngược lại **một server có thể lưu nhiều application**.
+An application is a business and operational unit; **one application can run across multiple servers**, and conversely **one server can host multiple applications**.
 
-### 5.1. Trường dữ liệu cần thu thập
+### 5.1. Data Fields to Collect
 
-| Nhóm | Câu hỏi quan trọng |
+| Group | Key Questions |
 | --- | --- |
-| Nhận diện | App ID, tên, môi trường, mô tả, domain/URL, owner, đội vận hành |
-| Giá trị nghiệp vụ | Chức năng gì? Gián đoạn ảnh hưởng doanh thu, người dùng hay tuân thủ? |
-| Kiến trúc | Monolith/microservices, sync/async, stateful/stateless, batch/realtime |
+| Identification | App ID, name, environment, description, domain/URL, owner, operations team |
+| Business value | What does it do? Does an outage affect revenue, users, or compliance? |
+| Architecture | Monolith/microservices, sync/async, stateful/stateless, batch/realtime |
 | Runtime | Java/JDK/Spring Boot, Tomcat/Nginx, Docker/Kubernetes, .NET/Python |
-| Mã nguồn | Có repository, build script, CI/CD và artifact tái tạo được không? |
-| Chạy nền | Cron, scheduler, Windows Task Scheduler, queue consumer, daemon |
-| Lưu trữ | Database, file, cache, object, shared drive, local disk |
-| Network | Domain, ingress, egress, đối tác/API, DNS, firewall, TLS |
-| Bảo mật | SSO/LDAP/AD, user/role, secrets, certificates, compliance |
-| Khả dụng | SLO/SLA, critical path, backup, RPO/RTO và thời gian bảo trì |
-| Chuyển đổi | License, EOL, unsupported modules, dependency ngoại vi |
-| Readiness | Mức sẵn sàng, blocker và quyết định sơ bộ |
+| Source code | Are there repositories, build scripts, CI/CD, and reproducible artifacts? |
+| Background work | Cron, scheduler, Windows Task Scheduler, queue consumer, daemon |
+| Storage | Database, file, cache, object, shared drive, local disk |
+| Network | Domain, ingress, egress, partners/APIs, DNS, firewall, TLS |
+| Security | SSO/LDAP/AD, users/roles, secrets, certificates, compliance |
+| Availability | SLO/SLA, critical path, backup, RPO/RTO, and maintenance windows |
+| Transition | Licenses, EOL, unsupported modules, external dependencies |
+| Readiness | Readiness level, blockers, and preliminary decision |
 
-**Không được suy rằng service có log/metrics thì service đó đã có owner hoặc mã nguồn được quản lý.** Các ứng dụng “shadow IT” hoặc script chạy trên một VM thường là rủi ro migration cao.
+**Do not assume that because a service has logs/metrics, it already has an owner or managed source code.** "Shadow IT" applications or scripts running on a VM are often high migration risks.
 
-### 5.2. Catalogue ví dụ
+### 5.2. Example Catalogue
 
-| App ID | Vai trò | Runtime | Criticality | Data owner | Đề xuất nhóm khảo sát |
+| App ID | Role | Runtime | Criticality | Data Owner | Proposed Survey Group |
 | --- | --- | --- | --- | --- | --- |
-| `SHOP-WEB` | Giao diện khách hàng | Nginx + web assets | High | E-commerce | Frontend |
-| `SHOP-API` | Đặt hàng/checkout | Spring Boot JDK 17 | Critical | Commerce | Transaction core |
-| `PAY-ADAPTER` | Tích hợp thanh toán | Java worker | Critical | Finance | External integration |
-| `STOCK-JOB` | Đồng bộ tồn kho | Cron + Python | High | Warehouse | Batch |
-| `REPORTING` | Báo cáo kinh doanh | SQL + ETL | Medium | Analytics | Data/BI |
+| `SHOP-WEB` | Customer interface | Nginx + web assets | High | E-commerce | Frontend |
+| `SHOP-API` | Ordering/checkout | Spring Boot JDK 17 | Critical | Commerce | Transaction core |
+| `PAY-ADAPTER` | Payment integration | Java worker | Critical | Finance | External integration |
+| `STOCK-JOB` | Inventory synchronization | Cron + Python | High | Warehouse | Batch |
+| `REPORTING` | Business reporting | SQL + ETL | Medium | Analytics | Data/BI |
 | `NOTIFY` | Email/SMS | Worker + queue | Medium | Customer ops | Async integration |
 
-**Các giá trị chỉ để học**, không phản ánh một hệ thống đang tồn tại. Ưu tiên đánh giá **critical business journey** như đặt hàng thành công hơn là xếp loại chỉ theo tên ứng dụng.
+**Values are for learning only** and do not reflect an existing system. Prioritize evaluating **critical business journeys** such as successful order placement rather than classifying solely by application name.
 
-## 6. Khảo sát máy chủ, hệ điều hành và runtime
+## 6. Surveying Servers, Operating Systems, and Runtime
 
-Đối với mỗi host/VM, ghi:
+For each host/VM, record:
 
-- **ID và vị trí:** asset tag, hostname, địa chỉ IP, data center, rack/cluster/VMware host, cloud account/region.
-- **OS/kernel/architecture:** Linux distro và version, Windows build, x86_64/aarch64, secure boot, BIOS/UEFI.
-- **Capacity:** vCPU, RAM, GPU nếu có, NUMA, memory pressure và swap.
+- **ID and location:** asset tag, hostname, IP address, data center, rack/cluster/VMware host, cloud account/region.
+- **OS/kernel/architecture:** Linux distro and version, Windows build, x86_64/aarch64, secure boot, BIOS/UEFI.
+- **Capacity:** vCPU, RAM, GPU if present, NUMA, memory pressure, and swap.
 - **Disk:** system/data disks, filesystem, mount points, LVM/RAID, encryption, shared/NFS volumes.
 - **Network:** NIC/VLAN, subnet/CIDR, default route, static routes, interface bonding, public/private IP.
 - **Software:** JDK, Nginx, Java service, middleware, backup agent, monitoring, EDR, cron.
-- **Vận hành:** reboot dependency, startup order, service account, SSH/RDP, patch window.
-- **Compatibility:** EOL OS, legacy driver, hardcoded device path, privileged container, machine-bound license.
+- **Operations:** reboot dependency, startup order, service account, SSH/RDP, patch window.
+- **Compatibility:** EOL OS, legacy drivers, hardcoded device paths, privileged containers, machine-bound licenses.
 
-### 6.1. Vì sao cấu hình hiện tại không đủ để chọn ECS?
+### 6.1. Why Current Specs Alone Are Not Enough to Choose ECS
 
-Máy nguồn 16 vCPU/64 GiB có thể chỉ dùng 5% CPU nhiều ngày nhưng vẫn cần RAM lớn cho cache hoặc bùng tải 10 phút; ngược lại 4 vCPU có thể CPU 95% do một tiến trình thừa. **Sizing** cần số đo p95/p99, CPU steal, RSS, disk IO, queue length, connection pool và tăng trưởng.
+A source machine with 16 vCPU/64 GiB may use only 5% CPU for days yet still need large RAM for cache or a 10-minute traffic burst; conversely, 4 vCPU might sit at 95% CPU because of one runaway process. **Sizing** requires p95/p99 measurements, CPU steal, RSS, disk IO, queue length, connection pool, and growth.
 
-| Tình trạng nguồn | Rủi ro chuyển đổi |
+| Source Condition | Migration Risk |
 | --- | --- |
-| OS/JDK hết support | Không có bản vá; có thể cần nâng OS trước/sau migration |
-| CPU x86 nhưng đích ARM | Binary native/JNI và dependency không tương thích |
-| App dùng IP/hostname hardcode | Đổi VPC/route làm hỏng kết nối |
-| Root filesystem chứa upload | Mất dữ liệu nếu chỉ đóng gói container image |
-| Database nằm cùng server app | Phải tách transaction/backup/IO và di chuyển dữ liệu riêng |
-| NFS với POSIX locking đặc thù | Cần kiểm tra NAS/protocol và semantics |
-| USB dongle/license bound to MAC | Có thể không hỗ trợ chuyển nguyên trạng |
-| Kernel module hoặc appliance chuyên dụng | Có thể phải giữ tại chỗ hoặc thay giải pháp |
+| EOL OS/JDK | No patches; may need OS upgrade before/after migration |
+| x86 CPU but ARM target | Native/JNI binaries and dependencies are incompatible |
+| App uses hardcoded IP/hostname | Changing VPC/routes breaks connectivity |
+| Root filesystem holds uploads | Data loss if only packaging a container image |
+| Database on the same app server | Must separate transactions/backup/IO and migrate data separately |
+| NFS with specific POSIX locking | Must verify NAS/protocol and semantics |
+| USB dongle/MAC-bound license | May not be supported for as-is migration |
+| Kernel module or specialized appliance | May have to remain on-premises or replace the solution |
 
-### 6.2. Tự hỏi trước khi rehost
+### 6.2. Questions to Ask Before Rehosting
 
-- Máy nguồn có loại OS/kernels được SMC và ECS hỗ trợ không?
-- Có dữ liệu hoặc thiết bị **không được snapshot/copy** theo quy định?
-- Source server phải liên lạc qua network nào với SMC và instance tạm?
-- Dung lượng system/data disks có phù hợp với đích và quota không?
-- Sau khi di chuyển, có cần tái đăng ký license, agent, hostname hoặc TLS cert?
-- Nếu server đang chạy DB, có nên dùng **DTS để di chuyển riêng dữ liệu** và chuẩn hóa dịch vụ đích thay vì chỉ copy toàn máy?
+- Are the source machine's OS/kernels supported by SMC and ECS?
+- Is there data or a device **prohibited from being snapshotted/copied** by policy?
+- Over which network must the source server communicate with SMC and temporary instances?
+- Do system/data disk sizes fit target limits and quotas?
+- After migrating, do licenses, agents, hostnames, or TLS certs need re-registration?
+- If the server runs a DB, should **DTS be used to migrate data separately** and standardize the target service rather than just copying the whole machine?
 
-## 7. Khảo sát dependency: từ sơ đồ suy đoán đến đồ thị có bằng chứng
+## 7. Surveying Dependencies: From Guesswork Diagrams to Evidence-Backed Graphs
 
-Dependency là **một quan hệ có hướng giữa hai thành phần**, có thể là kết nối runtime, cấu hình khởi động, dữ liệu hoặc tác vụ vận hành.
+A dependency is **a directed relationship between two components**, which can be a runtime connection, startup configuration, data dependency, or operational task.
 
-### 7.1. Các loại dependency cần phân biệt
+### 7.1. Types of Dependencies to Distinguish
 
-| Loại | Ví dụ | Hậu quả nếu bỏ sót |
+| Type | Example | Consequence if Missed |
 | --- | --- | --- |
-| **Runtime synchronous** | Shop API → MySQL qua TCP/3306 | Checkout timeout khi DB unreachable |
-| **Runtime asynchronous** | Shop API → MQ → email worker | Đơn được tạo nhưng không gửi thông báo |
-| **Startup dependency** | App đọc Vault/Config/LDAP lúc boot | Pod/VM không khởi động dù DB sẵn |
-| **Data dependency** | RDS row tham chiếu ảnh trên NFS | Record có nhưng file mất |
-| **External dependency** | Gateway thanh toán / SMS / shipping | IP allowlist hoặc callback thất bại |
-| **Identity/security** | AD/LDAP, SSO, certificate authority | User không đăng nhập được |
-| **Scheduling** | Cron đồng bộ kho lúc 02:00 | Dữ liệu kho sai vào sáng hôm sau |
-| **Operational** | Monitoring, backup, log collector | Ứng dụng chạy nhưng không quan sát/khôi phục được |
-| **Administrative** | Licensing server, DNS/DHCP/NTP | Lỗi chỉ xảy ra sau reboot/gia hạn |
-| **Shared infrastructure** | Shared NAS, Redis, proxy, firewall | Chuyển một ứng dụng ảnh hưởng nhiều đội |
+| **Runtime synchronous** | Shop API → MySQL over TCP/3306 | Checkout times out when DB is unreachable |
+| **Runtime asynchronous** | Shop API → MQ → email worker | Order is created but notification is not sent |
+| **Startup dependency** | App reads Vault/Config/LDAP at boot | Pod/VM fails to start even when DB is ready |
+| **Data dependency** | RDS row references image on NFS | Record exists but file is missing |
+| **External dependency** | Payment / SMS / shipping gateway | IP allowlist or callback fails |
+| **Identity/security** | AD/LDAP, SSO, certificate authority | Users cannot log in |
+| **Scheduling** | Cron syncs inventory at 02:00 | Inventory data is wrong the next morning |
+| **Operational** | Monitoring, backup, log collector | Application runs but cannot be observed/recovered |
+| **Administrative** | Licensing server, DNS/DHCP/NTP | Failures occur only after reboot/renewal |
+| **Shared infrastructure** | Shared NAS, Redis, proxy, firewall | Moving one app affects multiple teams |
 
-### 7.2. Đồ thị giả định của ứng dụng shop
+### 7.2. Hypothetical Graph of the Shop Application
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng"] --> DNS["DNS/CDN/TLS"]
+    U["Customer"] --> DNS["DNS/CDN/TLS"]
     DNS --> LB["Reverse proxy / Load balancer"]
     LB --> WEB["Shop Web"]
     WEB --> API["Shop API - Spring Boot"]
     API --> DB["MySQL orders"]
     API --> CACHE["Redis cache"]
     API --> FILE["NFS uploads"]
-    API --> PAY["Cổng thanh toán bên ngoài"]
+    API --> PAY["External payment gateway"]
     PAY -. "Webhook/callback" .-> API
     API --> MQ["Queue"]
     MQ --> NOTIFY["Notification worker"]
@@ -222,12 +222,12 @@ flowchart LR
     DB --> BACKUP
 ~~~
 
-**Sơ đồ là giả định để học.** Mỗi đường phải được **phát hiện và kiểm chứng** bởi cấu hình/APM/flow logs và owner. Ví dụ luồng webhook **từ bên ngoài vào** không xuất hiện nếu chỉ đo outbound connections trên server API.
+**The diagram is hypothetical for learning.** Every edge must be **discovered and verified** via configuration/APM/flow logs and owners. For example, an **inbound** webhook flow from outside will not appear if you only measure outbound connections on the API server.
 
-### 7.3. Mô tả mỗi cạnh dependency
+### 7.3. Describing Each Dependency Edge
 
 ~~~yaml
-# Mẫu inventory nội bộ, không phải API Alibaba Cloud.
+# Internal inventory sample, not an Alibaba Cloud API.
 dependency_id: DEP-SHOP-API-DB-01
 source: SHOP-API
 destination: ORDERS-MYSQL
@@ -249,59 +249,59 @@ owner: "database-platform"
 migration_action: "Validate VPC route, DNS and RDS credentials"
 ~~~
 
-Đây chỉ là **template dữ liệu kiểm kê**. Không chép password, connection string đầy đủ có secret hoặc access token vào YAML.
+This is only an **inventory data template**. Do not copy real passwords, full connection strings containing secrets, or access tokens into YAML.
 
-### 7.4. Không được nhầm dependency “đang kết nối” với “bắt buộc”
+### 7.4. Do Not Confuse "Currently Connected" with "Mandatory"
 
-- Một endpoint được gọi ít lần có thể **cực kỳ quan trọng**, ví dụ hoàn tiền cuối ngày.
-- Một kết nối TCP mở lâu có thể chỉ dùng **health check** hoặc dữ liệu thử.
-- Một dependency có thể thay bằng **queue/batch**; nhưng phải có phân tích nghiệp vụ trước khi quyết định tách.
-- Không thấy kết nối trong 24 giờ **không có nghĩa được xóa**, vì scheduler có thể chạy hàng tuần/tháng.
+- An infrequently called endpoint can be **critically important**, such as end-of-day refunds.
+- A long-lived open TCP connection may only be used for **health checks** or test data.
+- A dependency could be replaced with a **queue/batch**; however, business analysis is required before deciding to decouple it.
+- Seeing no connections in 24 hours **does not mean it can be deleted**, because a scheduler might run weekly or monthly.
 
-## 8. Thu thập dependency từ nhiều nguồn và gắn confidence
+## 8. Collecting Dependencies from Multiple Sources and Assigning Confidence
 
-### 8.1. Bốn lớp quan sát
+### 8.1. Four Observation Layers
 
-1. **Documentation/owner interview:** tài liệu sơ đồ, hợp đồng API, job schedule.
-2. **Configuration inspection:** application.yml, JDBC URL đã che secret, DNS, service discovery, Nginx upstream, Env/ConfigMap, cron.
+1. **Documentation/owner interviews:** architecture diagrams, API contracts, job schedules.
+2. **Configuration inspection:** `application.yml`, redacted JDBC URLs, DNS, service discovery, Nginx upstream, Env/ConfigMap, cron.
 3. **Runtime telemetry:** APM distributed traces, service mesh metrics, database sessions, queue lag, log correlation IDs.
-4. **Network evidence:** flow logs, firewall rules/hits, LB access logs, DNS query logs và bảng kết nối.
+4. **Network evidence:** flow logs, firewall rules/hits, LB access logs, DNS query logs, and connection tables.
 
-**Ghép các nguồn:** Flow logs cho biết `10.0.1.10 → 10.0.2.30:3306`, nhưng không cho biết đây là đơn hàng hay báo cáo; APM cho biết service/operation nhưng có thể thiếu tác vụ không được instrument. Owner phỏng vấn giúp bổ sung lịch và ràng buộc chính sách.
+**Correlating sources:** Flow logs show `10.0.1.10 → 10.0.2.30:3306`, but do not tell whether it is orders or reporting; APM shows services/operations but may miss uninstrumented tasks. Owner interviews fill in schedules and policy constraints.
 
-### 8.2. Gắn trọng số bằng chứng
+### 8.2. Weighting Evidence
 
-| Confidence | Tiêu chí gợi ý | Hành động |
+| Confidence | Suggested Criteria | Action |
 | --- | --- | --- |
-| **High** | Đã thấy traffic và được owner xác minh hoặc có runbook test | Đưa vào dependency map chính |
-| **Medium** | Có config hoặc thấy traffic nhưng chưa xác minh mục đích | Cần test/owner review |
-| **Low** | Chỉ ghi trong tài liệu cũ hoặc suy đoán | Không xóa; mở issue cần xác minh |
-| **Unknown** | Thiếu telemetry hoặc thiếu quyền quan sát | Ghi rõ blocker/phạm vi mù |
+| **High** | Traffic observed and verified by owner or covered by test runbook | Include in primary dependency map |
+| **Medium** | Config present or traffic observed, but purpose not yet verified | Requires testing/owner review |
+| **Low** | Mentioned only in old docs or inferred | Do not delete; open verification issue |
+| **Unknown** | Missing telemetry or lack of observation permissions | Document blocker/blind spot clearly |
 
-**Không tự động hóa quyết định tắt hệ thống từ confidence thấp.** Khảo sát giúp giảm bất định chứ không loại bỏ hoàn toàn sự cố.
+**Do not automate shutdown decisions from low-confidence findings.** Discovery reduces uncertainty rather than eliminating incidents completely.
 
-### 8.3. Phát hiện phụ thuộc theo thời gian
+### 8.3. Detecting Time-Based Dependencies
 
-Một ứng dụng có thể:
+An application might:
 
-- Truy vấn Redis hầu như liên tục.
-- Tạo báo cáo PDF 01:00 hằng ngày.
-- Đồng bộ nhân sự từ AD vào cuối tuần.
-- Kết nối hệ thống thuế/đối soát một lần cuối tháng.
-- Truy cập kho lưu trữ lạnh chỉ khi có incident.
+- Query Redis almost continuously.
+- Generate PDF reports daily at 01:00.
+- Sync HR data from AD on weekends.
+- Connect to a tax/reconciliation system once at month-end.
+- Access cold archive storage only during incidents.
 
-Vì vậy đo ít nhất **chu kỳ lưu lượng và batch quan trọng**; nếu không đủ thời gian, đánh dấu **chưa quan sát được** và bổ sung bằng cấu hình/phỏng vấn.
+Therefore, measure across at least **key traffic and batch cycles**; if time is insufficient, mark as **unobserved** and supplement with configuration review/interviews.
 
-## 9. Khảo sát mạng, DNS và đường kết nối hybrid
+## 9. Surveying Networks, DNS, and Hybrid Connectivity
 
-Một kiến trúc di chuyển có thể chạy **đồng thời ở data center cũ và Alibaba Cloud** trong một giai đoạn. Đây là lúc network dependency thường gây lỗi.
+A migration architecture may run **simultaneously in the old data center and Alibaba Cloud** for a period. This is when network dependencies commonly cause failures.
 
-### 9.1. Danh mục mạng cần có
+### 9.1. Required Network Inventory
 
-| Hạng mục | Thuộc tính cần ghi |
+| Item | Attributes to Record |
 | --- | --- |
 | VLAN/subnet | CIDR, gateway, VLAN ID, segment/zone |
-| IP và route | Private/public IP, NAT, default/static routes, overlapping CIDR |
+| IP and routes | Private/public IP, NAT, default/static routes, overlapping CIDR |
 | Firewall | Source/destination/protocol/port, allow/deny, owner, last hit |
 | Load balancer | VIP, upstream, session affinity, health endpoint, timeouts |
 | DNS | Zone, CNAME/A/AAAA/SRV, split-horizon, TTL, delegation |
@@ -311,157 +311,157 @@ Một kiến trúc di chuyển có thể chạy **đồng thời ở data center
 | Hybrid connectivity | VPN, Express Connect, redundancy, encryption, bandwidth |
 | Monitoring | NetFlow/VPC flow logs, firewall logs, DNS query logs |
 
-### 9.2. CIDR overlap là blocker thật
+### 9.2. CIDR Overlap Is a Real Blocker
 
-Nếu on-prem có `10.10.0.0/16` và Alibaba VPC cũng sử dụng `10.10.0.0/16`, định tuyến hai bên có thể mơ hồ. **Không tạo VPC theo CIDR mặc định khi chưa khảo sát mạng nguồn và future peering/route.**
+If on-premises uses `10.10.0.0/16` and the Alibaba VPC also uses `10.10.0.0/16`, routing between the two sides becomes ambiguous. **Do not create a VPC with default CIDRs before surveying the source network and future peering/routes.**
 
-Alibaba Cloud cho phép kết nối data center vào VPC bằng **VPN Gateway (IPsec)** hoặc **Express Connect**; với nhiều VPC có thể cân nhắc CEN/Transit Router. Việc chọn kết nối phụ thuộc quy mô, mã hóa, latency, băng thông, dự phòng, region và phí. Trước khi thiết kế, kiểm tra **non-overlapping CIDR và đường đi hai chiều**.
+Alibaba Cloud allows connecting a data center to a VPC using **VPN Gateway (IPsec)** or **Express Connect**; for multiple VPCs, CEN/Transit Router can be considered. Selecting connectivity depends on scale, encryption, latency, bandwidth, redundancy, region, and cost. Before designing, verify **non-overlapping CIDRs and bidirectional paths**.
 
 ~~~mermaid
 flowchart LR
-    DC["Data Center 10.10.0.0/16"] --> ROUTER["Firewall / VPN hoặc Express Connect"]
+    DC["Data Center 10.10.0.0/16"] --> ROUTER["Firewall / VPN or Express Connect"]
     ROUTER --> VPC["Alibaba VPC 10.30.0.0/16"]
     VPC --> APP["ECS/ACK target"]
     APP --> DB["RDS private endpoint"]
-    DC -. "DTS/SMC migration traffic theo đường được phê duyệt" .-> VPC
+    DC -. "DTS/SMC migration traffic via approved path" .-> VPC
 ~~~
 
-**Không giả định VPN miễn phí hoặc luôn nhanh hơn Internet công cộng.** Phải đo băng thông/RTT/loss và tính phí hai đầu; với đường chuyên dụng cần kiểm tra thời gian cung cấp, hợp đồng carrier và dự phòng.
+**Do not assume VPN is free or always faster than the public Internet.** You must measure bandwidth/RTT/loss and account for charges on both ends; for dedicated lines, check provisioning lead time, carrier contracts, and redundancy.
 
-### 9.3. DNS cutover và IP allowlist
+### 9.3. DNS Cutover and IP Allowlists
 
-- Ghi mọi hostname/public endpoint của ứng dụng và dịch vụ bên ngoài.
-- Kiểm tra TTL hiện hành, cache ở client/ISP, DNS split-horizon và certificate.
-- Lập danh sách đối tác chỉ cho phép **egress IP nguồn**; cần đăng ký IP NAT/EIP đích trước khi chuyển.
-- Kiểm tra webhook/callback từ cổng thanh toán tới domain ứng dụng.
-- Không giảm TTL quá muộn rồi kỳ vọng **mọi resolver** lập tức dùng bản mới.
-- Khi rollback, kiểm tra DNS/session còn trỏ vào hệ thống mới và vấn đề ghi dữ liệu kép.
+- Record all hostnames/public endpoints of the application and external services.
+- Check current TTLs, client/ISP caching, split-horizon DNS, and certificates.
+- List partners that only allow **source egress IPs**; target NAT/EIP addresses must be registered before switching.
+- Check webhooks/callbacks from the payment gateway to application domains.
+- Do not lower TTL too late and expect **every resolver** to immediately use the new record.
+- On rollback, check for DNS/sessions still pointing to the new system and potential dual-write issues.
 
-**Mốc cutover** không chỉ là đổi A record: đó là sự phối hợp **traffic, data writer, secret, firewall, DB state và monitoring**.
+**A cutover milestone** is not just changing an A record: it is coordinating **traffic, data writer, secrets, firewalls, DB state, and monitoring**.
 
-## 10. Khảo sát cơ sở dữ liệu và lưu trữ trước khi chọn RDS/OSS/NAS
+## 10. Surveying Databases and Storage Before Choosing RDS/OSS/NAS
 
-### 10.1. Database inventory
+### 10.1. Database Inventory
 
-| Nhóm | Nội dung |
+| Group | Contents |
 | --- | --- |
 | Engine & version | MySQL/PostgreSQL/SQL Server/Oracle, minor version, EOL |
 | Charset/collation | UTF8/utf8mb4, case sensitivity, sorting |
 | Schema objects | Tables/views/triggers/stored procedures/functions/events |
-| Constraints | PK/FK, unique/index, partition, generated columns |
-| Capacity | Data + indexes + logs, size theo bảng, tốc độ tăng |
+| Constraints | PK/FK, unique/index, partitions, generated columns |
+| Capacity | Data + indexes + logs, per-table size, growth rate |
 | Workload | QPS/TPS, slow queries, connections, IOPS/latency, peak |
 | HA/DR | Primary-replica, backup schedule, PITR, RPO/RTO |
-| Integration | ETL, CDC, binlog readers, BI, batch jobs, read replica |
+| Integration | ETL, CDC, binlog readers, BI, batch jobs, read replicas |
 | Security | DB users/roles, TLS, encryption, data classification |
 | Migration readiness | Supported source/target, schema incompatibility, downtime budget |
 
-**Dữ liệu DB không chỉ là bảng.** Nếu hệ thống dùng trigger/event để cập nhật số liệu, di chuyển schema và records nhưng bỏ trigger có thể tạo lỗi logic. Cần xác định users/privileges, scheduler, replication configuration, timezone và transaction isolation.
+**DB data is not just tables.** If the system uses triggers/events to update figures, migrating schema and records while omitting triggers can create logic bugs. Identify users/privileges, schedulers, replication configuration, timezone, and transaction isolation.
 
-### 10.2. Lựa chọn dịch vụ đích ban đầu
+### 10.2. Initial Target Service Options
 
-| Nguồn | Lựa chọn Alibaba Cloud cần đánh giá | Câu hỏi chốt |
+| Source | Alibaba Cloud Options to Evaluate | Key Questions |
 | --- | --- | --- |
-| MySQL/PostgreSQL trên VM | ApsaraDB RDS hoặc PolarDB phù hợp | Engine/version/extension/SQL compatibility |
-| Redis tự quản | Tair (Redis OSS-compatible) | Data structures, persistence, eviction, replication |
+| MySQL/PostgreSQL on VM | Suitable ApsaraDB RDS or PolarDB | Engine/version/extension/SQL compatibility |
+| Self-managed Redis | Tair (Redis OSS-compatible) | Data structures, persistence, eviction, replication |
 | NFS shared files | File Storage NAS | POSIX/NFS semantics, locks, ACL, throughput |
-| Object/media files | OSS | ACL, metadata, lifecycle, consistency và access pattern |
+| Object/media files | OSS | ACL, metadata, lifecycle, consistency, and access patterns |
 | Local block disk | ECS cloud disks/ESSD | IOPS, throughput, snapshots, volume attachment |
-| Search index | Managed search/Elasticsearch theo khả năng | Version, plugins, index rebuild, query compatibility |
+| Search index | Managed search/Elasticsearch as applicable | Version, plugins, index rebuild, query compatibility |
 | Logs | Simple Log Service (SLS) | PII/secret masking, retention, ingestion |
-| Queue | Simple Message Queue hoặc MQ phù hợp | Delivery semantics, idempotency, retry/dead-letter |
+| Queue | Simple Message Queue or suitable MQ | Delivery semantics, idempotency, retry/dead-letter |
 
-Đây **không phải bản ánh xạ one-to-one mặc định**: một số phần mềm độc quyền/extension có thể yêu cầu chạy trên ECS hoặc giữ tại chỗ. Khảo sát hỗ trợ quyết định, không áp đặt ngay giải pháp.
+This is **not a default one-to-one mapping**: some proprietary software/extensions may require running on ECS or staying on-premises. Discovery informs the decision rather than forcing an immediate solution.
 
-### 10.3. SMC khác DTS
+### 10.3. How SMC Differs from DTS
 
-- **Server Migration Center (SMC)** chủ yếu di chuyển **server/OS và disk**, cho nguồn vật lý, VM hoặc cloud khác. Đích có thể là ECS instance hoặc custom ECS image theo kịch bản.
-- **Data Transmission Service (DTS)** dùng cho **cơ sở dữ liệu**, hỗ trợ các cặp nguồn/đích được công bố; có thể chọn schema/full/incremental migration và verification phù hợp.
-- Một VM chứa MySQL có thể cần **SMC cho OS/app** và **DTS cho database** nếu muốn chuyển sang RDS managed.
-- **SMC migration thành công không chứng minh database transaction, scheduler hoặc tích hợp đã tương thích** với kiến trúc đích.
-- **DTS không tự chuyển mọi database account/privilege, stored object hoặc data type** trong mọi cấu hình; cần đọc tài liệu chính xác cặp engine/version.
+- **Server Migration Center (SMC)** primarily migrates **servers/OS and disks**, for physical, VM, or other cloud sources. The target can be an ECS instance or a custom ECS image depending on the scenario.
+- **Data Transmission Service (DTS)** is used for **databases**, supporting published source/target pairs; appropriate schema/full/incremental migration and verification can be selected.
+- A VM hosting MySQL may need **SMC for OS/app** and **DTS for the database** if moving to managed RDS.
+- **A successful SMC migration does not prove that database transactions, schedulers, or integrations are compatible** with the target architecture.
+- **DTS does not automatically migrate every database account/privilege, stored object, or data type** across all configurations; read the exact engine/version documentation.
 
-### 10.4. Data consistency là acceptance criterion
+### 10.4. Data Consistency Is an Acceptance Criterion
 
-Dự án nên định nghĩa:
+The project should define:
 
-- Số lượng record/tập dữ liệu được di chuyển, exceptions, schema differences.
-- Full/incremental sync lag, vị trí binlog/LSN nếu phù hợp.
-- Checksum hoặc data verification theo nguồn, không chỉ so row count.
-- Transaction không bị **dual-write**, thiếu event hoặc xử lý lặp sau cutover.
-- Dữ liệu OSS/NAS đi kèm reference trong DB phải tồn tại và đúng version.
-- Điểm dừng ghi cũ, xác định writer authority tại từng giai đoạn.
+- Record/dataset counts migrated, exceptions, schema differences.
+- Full/incremental sync lag, binlog/LSN position where applicable.
+- Checksums or source-based data verification, not just row count comparisons.
+- Transactions free of **dual-write**, missing events, or duplicate processing after cutover.
+- OSS/NAS data referenced by DB rows must exist and match the right version.
+- Old write freeze point, defining writer authority at each stage.
 
-Tài liệu DTS có **full/schema/incremental verification** theo khả năng và **điều kiện**; chẳng hạn một số kiểm tra yêu cầu khóa chính/unique key. **Không khẳng định “DTS verification PASS” là bằng chứng duy nhất về nhất quán ứng dụng.**
+DTS documentation provides **full/schema/incremental verification** according to capabilities and **conditions**; for example, some checks require a primary key/unique key. **Do not claim "DTS verification PASS" as the sole proof of application consistency.**
 
-## 11. Dữ liệu nhạy cảm, bảo mật và yêu cầu tuân thủ
+## 11. Sensitive Data, Security, and Compliance Requirements
 
-### 11.1. Phân loại theo giá trị và tác động
+### 11.1. Classification by Value and Impact
 
-| Dữ liệu | Mức gợi ý theo chính sách doanh nghiệp | Quyết định cần có |
+| Data | Suggested Level per Enterprise Policy | Decisions Needed |
 | --- | --- | --- |
-| Catalogue công khai | Public | Cơ chế public-read có kiểm soát, integrity |
-| Tài liệu vận hành | Internal | Owner và quyền đọc |
-| Họ tên/email/địa chỉ khách | Confidential | Residency, retention, masking, encryption |
-| Token thanh toán, private key | Restricted | KMS/Secrets Manager, rotation, không xuất dữ liệu thô |
-| Backup RDS | Theo mức dữ liệu nguồn | Encryption, restore role, vị trí và retention |
-| Log ứng dụng | Có thể chứa PII/token | Redaction, access logging, retention |
+| Public catalogue | Public | Controlled public-read mechanism, integrity |
+| Operations documentation | Internal | Owner and read permissions |
+| Customer names/emails/addresses | Confidential | Residency, retention, masking, encryption |
+| Payment tokens, private keys | Restricted | KMS/Secrets Manager, rotation, no raw data export |
+| RDS backups | Matches source data level | Encryption, restore role, location, and retention |
+| Application logs | May contain PII/tokens | Redaction, access logging, retention |
 
-Mức là **mẫu nội bộ**, phải tuân theo luật/hợp đồng/ngành của tổ chức. Đừng suy ra “khách ở Việt Nam thì mọi dữ liệu bắt buộc ở region X” chỉ từ địa điểm người dùng; phải đánh giá pháp lý thực tế và luồng chuyển dữ liệu.
+These levels are **internal examples** and must follow the organization's laws/contracts/industry rules. Do not infer "customers are in Vietnam so all data must stay in region X" solely from user location; evaluate actual legal requirements and data transfer flows.
 
-### 11.2. Các kiểm soát phải khảo sát
+### 11.2. Controls to Survey
 
-- Hệ thống đăng nhập: LDAP/AD/SSO, MFA, service account, quyền DB.
-- Mã hóa **in transit** và **at rest**; ai giữ khóa KMS/HSM?
-- Firewalls, network segmentation, IDS/WAF, bastion/jump server.
-- TLS certificates, client authentication, JWT signing keys, secrets trong CI.
-- Audit logs, thay đổi quyền, truy cập dữ liệu và khả năng truy vết.
-- Backup immutable/retention và khả năng decrypt trong DR.
-- Dữ liệu được sao chép sang staging, BI, đối tác SaaS, cloud khác hoặc region khác.
+- Authentication systems: LDAP/AD/SSO, MFA, service accounts, DB privileges.
+- Encryption **in transit** and **at rest**; who holds KMS/HSM keys?
+- Firewalls, network segmentation, IDS/WAF, bastion/jump servers.
+- TLS certificates, client authentication, JWT signing keys, secrets in CI.
+- Audit logs, permission changes, data access, and traceability.
+- Immutable/retained backups and ability to decrypt in DR.
+- Data replicated to staging, BI, SaaS partners, other clouds, or other regions.
 
-**Không đặt credential thật, thông tin cá nhân hoặc private key vào file khảo sát.** Thay bằng **secret reference**, inventory ID và nơi owner được cấp quyền truy cập an toàn.
+**Do not put real credentials, personal data, or private keys into survey files.** Replace them with **secret references**, inventory IDs, and secure locations where owners are granted access.
 
-### 11.3. Công cụ discovery là hoạt động nhạy cảm
+### 11.3. Discovery Tools Are a Sensitive Operation
 
-Một số công cụ CMH/SMC hoặc agent thu thập **hostname, IP, process, cổng, cấu hình database và dữ liệu tài sản**. Dù chỉ “đọc”, hoạt động vẫn có thể tạo traffic, yêu cầu đặc quyền hoặc xuất báo cáo chứa thông tin nhạy cảm.
+Some CMH/SMC tools or agents collect **hostnames, IPs, processes, ports, database configurations, and asset data**. Even when "read-only," the activity can generate traffic, require privileges, or export reports containing sensitive information.
 
-Quy trình sử dụng an toàn:
+Safe usage procedure:
 
-1. Owner phê duyệt **tập máy/tài khoản/region và thời gian** quét.
-2. Ưu tiên **read-only identity**, phạm vi tối thiểu và credential tạm thời khi hỗ trợ.
-3. Không lưu plaintext password trong script/repository hoặc hồ sơ khảo sát nếu có phương án an toàn hơn.
-4. Nếu **công cụ bắt buộc file chứa credential**, chỉ dùng máy quản trị kiểm soát chặt, ACL hẹp, giới hạn thời gian, xóa an toàn sau dùng và không upload file credential.
-5. Đánh giá **đường xuất dữ liệu của scanner**, địa điểm lưu report và quy trình security review trước khi upload lên CMH.
-6. Với Windows WMI/DCOM hoặc Linux SSH, không mở port toàn mạng chỉ để thu thập một lần.
-7. Không chạy quét cổng/chủ động inject lỗi trên production ngoài phạm vi đã ủy quyền.
+1. Owners approve the **set of machines/accounts/regions and scan window**.
+2. Prefer **read-only identities**, minimal scope, and temporary credentials where supported.
+3. Do not store plaintext passwords in scripts/repositories or survey dossiers if safer options exist.
+4. If **a tool requires a credential file**, use only tightly controlled admin machines, narrow ACLs, time limits, secure deletion after use, and do not upload the credential file.
+5. Evaluate the **scanner's data export path**, report storage location, and security review process before uploading to CMH.
+6. For Windows WMI/DCOM or Linux SSH, do not open ports network-wide just for a one-time collection.
+7. Do not run port scans/active fault injection on production outside authorized scope.
 
-## 12. Baseline hiệu năng: đo những gì và đo trong bao lâu?
+## 12. Performance Baseline: What to Measure and for How Long?
 
-### 12.1. Nhóm số liệu cốt lõi
+### 12.1. Core Metric Groups
 
-| Thành phần | Chỉ số |
+| Component | Metrics |
 | --- | --- |
 | Compute | CPU usage p50/p95/peak, steal, run queue, memory RSS/swap |
 | Storage | GB used/allocated, growth, read/write IOPS, throughput, await latency |
-| Network | In/out Mbps, TCP connections, packet loss, retransmit, RTT |
+| Network | In/out Mbps, TCP connections, packet loss, retransmits, RTT |
 | Application | Requests/sec, error %, p50/p95/p99 latency, concurrent sessions |
 | Database | QPS/TPS, active connections, slow SQL, lock waits, replication lag |
-| Cache/queue | Hit ratio, eviction, backlog, oldest message age, retry |
-| Batch | Lịch chạy, duration, dữ liệu xử lý, deadlocks, business deadline |
-| Availability | Error budget, incidents, maintenance windows, recovery drill |
+| Cache/queue | Hit ratio, eviction, backlog, oldest message age, retries |
+| Batch | Run schedule, duration, data processed, deadlocks, business deadline |
+| Availability | Error budget, incidents, maintenance windows, recovery drills |
 
-**Không dựa hoàn toàn vào CPU/RAM trung bình để sizing.** Phải quan sát **peak theo chu kỳ**; nếu không có data, lập giả định có đánh dấu rủi ro và thiết kế load test hợp pháp.
+**Do not rely solely on average CPU/RAM for sizing.** Observe **periodic peaks**; if data is missing, document assumptions tagged with risk and design an authorized load test.
 
-### 12.2. Cửa sổ đo và phân tầng
+### 12.2. Measurement Windows and Breakdown
 
-- **7–14 ngày** có thể cho góc nhìn ban đầu với hệ thống hoạt động đều; không đủ khi có workload theo tháng/quý.
-- Giữ một giai đoạn **flash sale / cuối tháng / batch lớn** nếu nghiệp vụ có.
-- Phân tích theo endpoint quan trọng: browse, checkout, payment callback, export report.
-- Ghi rõ **timezone, sampling, data gaps** và thời điểm deploy gây thay đổi tải.
-- Có baseline của **source** và sau đó đo lại **target** trên cùng workload để so sánh.
-- Các chỉ số thô có thể không phản ánh đúng do noisy neighbor/VM sizing; xem thêm capacity reservation và burst behavior.
+- **7–14 days** can provide an initial view for steady systems; insufficient when monthly/quarterly workloads exist.
+- Include a **flash sale / month-end / large batch** period if the business has one.
+- Analyze by critical endpoint: browse, checkout, payment callback, export report.
+- Record **timezone, sampling, data gaps**, and deployment timestamps that alter load.
+- Capture a **source** baseline and later re-measure the **target** under the same workload for comparison.
+- Raw metrics may be distorted by noisy neighbors/VM sizing; also review capacity reservations and burst behavior.
 
-### 12.3. Công thức sizing ban đầu, không phải cam kết
+### 12.3. Initial Sizing Formulas, Not Commitments
 
 ~~~text
 Observed peak workload
@@ -475,106 +475,106 @@ Network transfer time (ideal)
     = data bytes × 8 / effective throughput (bits per second)
 ~~~
 
-**Ví dụ minh họa:** 2 TiB dữ liệu (khoảng 2,20 × 10^12 bytes) trên đường **hiệu dụng 200 Mbit/s** cần khoảng **24,4 giờ truyền liên tục** chỉ theo phép tính lý tưởng. Thực tế còn TCP overhead, encryption, throttling, files nhỏ, nguồn disk IO, thay đổi dữ liệu khi copy và retransmission. Nếu có **incremental migration**, phải tính thêm thời gian bắt kịp change rate.
+**Illustrative example:** 2 TiB of data (about 2.20 × 10^12 bytes) over an **effective 200 Mbit/s** link takes about **24.4 hours of continuous transfer** under ideal math alone. In practice, there are TCP overhead, encryption, throttling, small files, source disk IO, data changes during copy, and retransmissions. With **incremental migration**, you must also factor in catch-up time for the change rate.
 
-**Không dùng băng thông danh nghĩa của VPN/Express Connect làm throughput chắc chắn.** Đo trong điều kiện thực và chừa biên cho dịch vụ đang chạy.
+**Do not treat nominal VPN/Express Connect bandwidth as guaranteed throughput.** Measure under real conditions and leave headroom for running services.
 
-## 13. BIA: business impact và các giới hạn cutover
+## 13. BIA: Business Impact and Cutover Limits
 
-### 13.1. Đặt RPO/RTO từ nghiệp vụ
+### 13.1. Setting RPO/RTO from Business Needs
 
-- **RPO (Recovery Point Objective):** khoảng mất dữ liệu tối đa chấp nhận.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để khôi phục chức năng.
-- **Downtime window:** khoảng có thể ngừng ghi hoặc ngừng phục vụ **để thực hiện cutover đã lên kế hoạch**, không đồng nghĩa RTO.
-- **Maximum Tolerable Downtime (MTD):** thời gian gián đoạn tối đa nghiệp vụ chịu được theo khung BIA; cần phân biệt với các chỉ tiêu dịch vụ.
-- **Consistency boundary:** tập dữ liệu phải giữ tương thích ở cùng thời điểm logic khi chuyển.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss interval.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore functionality.
+- **Downtime window:** interval during which writes or service can be paused **to execute a planned cutover**, not synonymous with RTO.
+- **Maximum Tolerable Downtime (MTD):** maximum outage the business can tolerate under the BIA framework; distinguish from service targets.
+- **Consistency boundary:** the set of data that must remain compatible at the same logical point in time during migration.
 
-| Hành trình | Ảnh hưởng nếu lỗi | Yêu cầu giả định |
+| Journey | Impact if Broken | Assumed Requirement |
 | --- | --- | --- |
-| Browse catalogue | Doanh thu gián tiếp | Có thể degrade cache ngắn |
-| Checkout | Không đặt được đơn | Downtime rất ngắn, không tạo trùng |
-| Payment callback | Lệch trạng thái thanh toán | Không mất event, có reconciliation |
-| Stock batch | Sai tồn kho ngày hôm sau | Phải hoàn tất trước giờ mở bán |
-| Reporting | Báo cáo trễ | Có thể batch sau cutover |
-| Admin dashboard | Thao tác vận hành bị chậm | Phục hồi theo thứ tự ưu tiên |
+| Browse catalogue | Indirect revenue impact | Brief cache degradation acceptable |
+| Checkout | Cannot place orders | Very short downtime, no duplicates created |
+| Payment callback | Payment status mismatch | No lost events, reconciliation in place |
+| Stock batch | Wrong inventory next day | Must finish before store opening |
+| Reporting | Delayed reports | Can batch after cutover |
+| Admin dashboard | Operational actions slowed | Recover in priority order |
 
-Các yêu cầu trên là ví dụ; phải được owner ký xác nhận. Một hệ thống đa tầng cần biết **khâu nào chặn business** và **khâu nào có thể chạy sau**.
+These requirements are examples; they must be signed off by owners. A multi-tier system needs to distinguish **which steps block the business** and **which can run later**.
 
-### 13.2. Phát hiện điểm “không rollback được”
+### 13.2. Identifying Points of "No Rollback"
 
-Ví dụ chuyển RDS sang DB mới với **schema/data transformation**; sau cutover DB đích bắt đầu nhận đơn. Đưa DNS trở về source cũ mà không đồng bộ ngược sẽ làm **mất giao dịch đã phát sinh ở đích**.
+For example, migrating RDS to a new DB with **schema/data transformation**; after cutover, the target DB starts receiving orders. Pointing DNS back to the old source without reverse synchronization will **lose transactions generated at the target**.
 
-Trước khi lập phương án migration, cần biết:
+Before designing the migration approach, determine:
 
-1. Ai là **writer duy nhất** tại từng giai đoạn?
-2. Cutover có quãng **read-only / quiesce writes** hay không?
-3. Nếu rollback, dữ liệu đã ghi tại đích được xử lý thế nào?
-4. Có idempotency/reconciliation cho order, payment, inventory?
-5. Event/queue/webhook trong thời gian hybrid được buffer và replay thế nào?
+1. Who is the **sole writer** at each stage?
+2. Does cutover have a **read-only / quiesce writes** window?
+3. On rollback, how is data written at the target handled?
+4. Is there idempotency/reconciliation for orders, payments, and inventory?
+5. How are events/queues/webhooks buffered and replayed during hybrid operation?
 
-**Rollback máy chủ không đồng nghĩa rollback dữ liệu.** Đây phải là điều kiện đánh giá từ giai đoạn khảo sát.
+**Rolling back servers does not mean rolling back data.** This must be an evaluation criterion from the discovery phase.
 
-## 14. Các công cụ Alibaba Cloud hỗ trợ khảo sát và đánh giá
+## 14. Alibaba Cloud Tools Supporting Discovery and Assessment
 
 ### 14.1. Cloud Migration Hub (CMH)
 
-**Cloud Migration Hub** hỗ trợ **resource survey, migration plans và theo dõi tiến trình migration**. Tài liệu Resource survey tháng 06/2026 mô tả:
+**Cloud Migration Hub** supports **resource surveys, migration plans, and migration progress tracking**. The June 2026 Resource Survey documentation describes:
 
-- **Khảo sát Alibaba Cloud** theo region/AZ/resource types, có sử dụng dịch vụ CloudConfig bên dưới.
-- **Khảo sát cloud khác** bằng quyền đọc và phương pháp được hỗ trợ.
-- **Khảo sát IDC offline** bằng công cụ Linux/Windows, hoặc **manual import template**.
-- **Xuất/nhập kết quả** để tạo resource list và phục vụ phân tích.
-- **Merge duplicate resources** khi cùng một server có nhiều địa chỉ/IP/identifier.
+- **Surveying Alibaba Cloud** by region/AZ/resource types, using the CloudConfig service underneath.
+- **Surveying other clouds** using read permissions and supported methods.
+- **Surveying offline IDCs** using Linux/Windows tools, or **manual import templates**.
+- **Exporting/importing results** to build a resource list and support analysis.
+- **Merging duplicate resources** when the same server has multiple addresses/IPs/identifiers.
 
-**Không giả định CMH tự phát hiện đủ toàn bộ business dependency.** Công cụ cung cấp bằng chứng tài nguyên; quan hệ ứng dụng, khởi động và lịch batch vẫn cần APM, logs, network và phỏng vấn.
+**Do not assume CMH automatically discovers all business dependencies.** The tool provides resource evidence; application, startup, and batch schedule relationships still require APM, logs, network evidence, and interviews.
 
-**Lưu ý cập nhật sản phẩm:** Tính năng **TCO Analysis cũ** của CMH **đã bị ngừng và gỡ entry point từ ngày 09/04/2026** theo tài liệu chính thức. Vì vậy **không dạy thao tác mở menu TCO Analysis như tính năng đang có**. Việc lập bảng chi phí so sánh vẫn cần thực hiện bằng hóa đơn, usage, pricing calculator và phương pháp FinOps hiện hành; nếu có một Assessment Solution khác cần xác minh khả năng hiện hành riêng, không đồng nhất với tính năng đã ngừng.
+**Product update note:** CMH's legacy **TCO Analysis** feature **was discontinued and its entry point removed as of 2026-04-09** per official documentation. Therefore, **do not teach opening the TCO Analysis menu as an active feature**. Cost comparison tables still need to be built using invoices, usage, the pricing calculator, and current FinOps methods; if another Assessment Solution exists, verify its current capabilities separately rather than conflating it with the discontinued feature.
 
 ### 14.2. Server Migration Center (SMC)
 
-SMC hỗ trợ **migrate physical servers, on-prem VM và máy chủ từ cloud khác** sang Alibaba Cloud ECS theo kịch bản. Nguồn được nhập từ console/command line/client, sau đó tạo migration task.
+SMC supports **migrating physical servers, on-prem VMs, and servers from other clouds** to Alibaba Cloud ECS depending on the scenario. Sources are imported via console/command line/client, then migration tasks are created.
 
-Khảo sát liên quan SMC phải xác minh:
+Discovery related to SMC must verify:
 
-- Nguồn OS/architecture/disk có trong phạm vi hỗ trợ.
-- Quyền RAM/SMC, khả năng dùng snapshot và quota ECS.
-- Dung lượng system/data disks, tăng trưởng, throughput và downtime.
-- Đường Internet/VPC tới migration service và intermediate/destination instance.
-- Khả năng chạy **migration drill** và kết quả precheck.
-- Những cấu hình sau migrate cần sửa: IP, hostname, MAC-bound license, service dependencies, app health.
+- Whether source OS/architecture/disks are within the supported scope.
+- RAM/SMC permissions, snapshot capability, and ECS quotas.
+- System/data disk capacities, growth, throughput, and downtime.
+- Internet/VPC path to the migration service and intermediate/destination instances.
+- Ability to run a **migration drill** and precheck results.
+- Post-migration configurations needing updates: IP, hostname, MAC-bound licenses, service dependencies, app health.
 
-**SMC có thể thực hiện full rồi incremental data migration**, nhưng không nên kết luận “không downtime nghiệp vụ trong mọi trường hợp”. Cutover, DNS, database writer và khởi động dịch vụ vẫn cần runbook/test.
+**SMC can perform full followed by incremental data migration**, but you should not conclude "zero business downtime in all cases." Cutover, DNS, database writers, and service startup still need runbooks/testing.
 
-Theo tài liệu SMC, dịch vụ SMC **không tính phí riêng**, nhưng ECS/snapshot/disk và tài nguyên tạm phục vụ migration có thể phát sinh phí.
+According to SMC documentation, the SMC service **has no separate service charge**, though ECS/snapshots/disks and temporary resources used during migration may incur charges.
 
 ### 14.3. Data Transmission Service (DTS)
 
-DTS phục vụ **schema, full và incremental data migration/synchronization** cho các cặp database hỗ trợ. Khảo sát trước khi dùng:
+DTS handles **schema, full, and incremental data migration/synchronization** for supported database pairs. Pre-use survey items:
 
-1. Engine/source version và destination engine/edition.
-2. Bảng, khóa chính, schema objects, triggers/events, privileges, timezone.
-3. Điều kiện lấy change log/binlog và thời gian giữ log.
-4. Network connectivity, whitelists/CIDR của DTS, TLS.
-5. Dung lượng, tốc độ ghi mới và khả năng bắt kịp trước cutover.
-6. Data verification mode phù hợp, lỗi schema mapping và cách xử lý xung đột.
-7. Khả năng dừng writer nguồn và chuyển app endpoint đúng thời điểm.
+1. Source engine/version and destination engine/edition.
+2. Tables, primary keys, schema objects, triggers/events, privileges, timezone.
+3. Prerequisites for capturing change logs/binlogs and log retention duration.
+4. Network connectivity, DTS whitelists/CIDRs, TLS.
+5. Size, new write rate, and ability to catch up before cutover.
+6. Appropriate data verification mode, schema mapping errors, and conflict handling.
+7. Ability to stop the source writer and switch the app endpoint at the right time.
 
-Không được coi migration task **green** là kết quả cuối cùng nếu app/query/foreign key/business invariant chưa được kiểm chứng.
+Do not treat a **green** migration task as the final outcome if app/queries/foreign keys/business invariants have not been verified.
 
-### 14.4. Kết nối hybrid VPC
+### 14.4. Hybrid VPC Connectivity
 
-Công cụ có thể dùng: **VPC**, **VPN Gateway (IPsec)**, **Express Connect**, **Cloud Enterprise Network/Transit Router** tùy topology. Một đường hybrid có thể phục vụ cả migration data và traffic ứng dụng tạm thời.
+Tools that can be used: **VPC**, **VPN Gateway (IPsec)**, **Express Connect**, **Cloud Enterprise Network/Transit Router** depending on topology. A hybrid link can serve both migration data and temporary application traffic.
 
-**Không mở inbound port rộng cho toàn Internet** để tiện công cụ. Một số phương pháp SMC có yêu cầu port cụ thể tới intermediate instance; chỉ mở từ nguồn đã cho phép và theo **phương thức, vùng, phiên bản hướng dẫn**. Sau migration phải đóng các rule tạm.
+**Do not open broad inbound ports to the entire Internet** for tool convenience. Some SMC methods require specific ports to an intermediate instance; open them only from authorized sources and according to the **specific method, region, and guide version**. Close temporary rules after migration.
 
-## 15. Thu thập kỹ thuật bằng lệnh read-only trên môi trường được ủy quyền
+## 15. Read-Only Technical Collection on Authorized Environments
 
-Các ví dụ dưới đây chỉ dành cho **host/test scope đã được owner đồng ý**. Một số lệnh có thể tiết lộ IP, mount, hostname hoặc account; **lọc/ẩn dữ liệu trước khi đưa vào inventory hoặc chia sẻ ra ngoài**. Không chạy từ tài khoản admin trên hệ thống lạ.
+The examples below are strictly for **host/test scopes approved by owners**. Some commands may reveal IPs, mounts, hostnames, or accounts; **filter/redact data before putting it into inventory or sharing externally**. Do not run from admin accounts on unfamiliar systems.
 
-### 15.1. Linux: cấu hình và tài nguyên
+### 15.1. Linux: Configuration and Resources
 
 ~~~bash
-# Chỉ đọc: lưu vào hồ sơ khảo sát đã kiểm soát quyền.
+# Read-only: store in an access-controlled survey dossier.
 hostname
 uname -a
 cat /etc/os-release
@@ -582,46 +582,46 @@ lscpu
 free -h
 uptime
 
-# Dung lượng và loại filesystem; không xóa/sửa disk.
+# Disk usage and filesystem types; do not delete/modify disks.
 df -hT
 lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT
 
-# Địa chỉ/route và listen ports (không chủ động quét mạng).
+# Addresses/routes and listening ports (no active network scanning).
 ip -brief addr
 ip route
 ss -lnt
 ~~~
 
-**Lưu ý:** Output `ip/ss` có thể chứa thông tin hạ tầng nội bộ; không commit nguyên vào repository public. `df` không cho biết IO latency, `free` không đo peak, `ss -lnt` chỉ cho biết cổng lắng nghe **tại thời điểm chạy**.
+**Note:** `ip/ss` output may contain internal infrastructure details; do not commit raw output to public repositories. `df` does not show IO latency, `free` does not measure peaks, and `ss -lnt` only shows ports listening **at the moment of execution**.
 
-### 15.2. Linux: service và lịch chạy
+### 15.2. Linux: Services and Schedules
 
 ~~~bash
-# Danh sách service đang hoạt động, không sửa cấu hình.
+# List running services without modifying config.
 systemctl list-units --type=service --state=running --no-pager
 
-# Kiểm tra user crontab hiện tại (nếu được phép).
+# Check current user crontab (if authorized).
 crontab -l
 
-# Đọc thống kê mount/memory; không đọc file cấu hình có secret.
+# Read mount/memory stats; do not read config files containing secrets.
 mount
 vmstat 1 3
 ~~~
 
-Trên Windows có thể kiểm tra qua **Task Manager, Resource Monitor, Services, Task Scheduler, PerfMon và WMI** dưới quyền được duyệt. Các công cụ quét WMI hoặc agents có thể yêu cầu quyền admin, DCOM hoặc firewall; chỉ chạy theo thủ tục change/security được phê duyệt.
+On Windows, checks can use **Task Manager, Resource Monitor, Services, Task Scheduler, PerfMon, and WMI** under approved permissions. WMI scanning tools or agents may require admin privileges, DCOM, or firewall rules; run them only under approved change/security procedures.
 
-### 15.3. SQL: metadata thay vì dữ liệu khách
+### 15.3. SQL: Metadata Instead of Customer Data
 
-Ví dụ với MySQL test hoặc tài khoản đọc metadata:
+Example for a test MySQL or metadata-reader account:
 
 ~~~sql
--- Kiểm tra phiên bản và thông số ảnh hưởng migration.
+-- Check version and parameters affecting migration.
 SELECT VERSION();
 SHOW VARIABLES LIKE 'character_set_server';
 SHOW VARIABLES LIKE 'collation_server';
 SHOW VARIABLES LIKE 'time_zone';
 
--- Ước lượng dung lượng bảng; không SELECT dữ liệu cá nhân.
+-- Estimate table sizes; do not SELECT personal data.
 SELECT table_schema,
        table_name,
        engine,
@@ -633,35 +633,35 @@ WHERE table_schema = 'shop'
 ORDER BY (data_length + index_length) DESC;
 ~~~
 
-`table_rows` của một số engine có thể là **ước lượng** chứ không phải row count chính xác. Query metadata vẫn có thể tạo tải nhẹ và yêu cầu quyền; cần kiểm thử/điều phối khi chạy trên database production lớn.
+`table_rows` in some engines is an **estimate** rather than an exact row count. Metadata queries still create light load and require permissions; test/coordinate when running on large production databases.
 
-### 15.4. Không xuất bí mật trong bước discovery
+### 15.4. Do Not Export Secrets During Discovery
 
-Tránh các lệnh như `env` toàn bộ process, `cat application-prod.yml` nếu file có password, `ps -ef` khi CLI args chứa token, dump tất cả table rows, hay export key store. Nếu buộc phải kiểm tra config, lọc theo **tên tham số không nhạy cảm** và dùng secret references thay giá trị.
+Avoid commands like dumping `env` for every process, `cat application-prod.yml` if the file holds passwords, `ps -ef` when CLI args contain tokens, dumping all table rows, or exporting key stores. If checking config is mandatory, filter for **non-sensitive parameter names** and use secret references instead of values.
 
-**Không chạy script quét diện rộng hoặc quét port chủ động** nếu chưa có phạm vi, quyền và kiểm soát ảnh hưởng rõ ràng.
+**Do not run broad discovery scripts or active port scans** without clear scope, authorization, and impact controls.
 
-## 16. Chuẩn hóa inventory thành graph và xử lý trùng tài nguyên
+## 16. Normalizing Inventory into a Graph and Handling Duplicates
 
-### 16.1. Vấn đề identifier
+### 16.1. The Identifier Problem
 
-Cùng một VM có thể được ghi theo:
+The same VM may be recorded by:
 
 - Hostname `shop-api-01`.
 - Private IP `10.10.1.21`.
-- Public/NAT IP khác.
+- Another public/NAT IP.
 - VMware VM UUID.
-- Cloud instance ID hoặc MAC address.
-- Tên trong CMDB, log/APM và sơ đồ cũ.
+- Cloud instance ID or MAC address.
+- Names in CMDB, logs/APM, and old diagrams.
 
-Nếu chỉ dùng IP làm khóa chính, server đổi IP sẽ thành tài nguyên mới, còn các tài nguyên sau NAT có thể bị gộp nhầm.
+Using only IP as the primary key turns a server that changes IP into a new resource, while resources behind NAT may be mistakenly merged.
 
-**Giải pháp:** giữ **canonical asset ID** do tổ chức quản lý, đồng thời lưu aliases và nguồn bằng chứng. CMH có tính năng **Merge resources** khi khảo sát tạo duplicate do IP/identifier khác; chỉ merge sau khi xác minh đây là một tài nguyên.
+**Solution:** maintain an organization-managed **canonical asset ID** while storing aliases and evidence sources. CMH has a **Merge resources** feature when surveys produce duplicates due to different IPs/identifiers; merge only after verifying they are the same resource.
 
-### 16.2. Mẫu dữ liệu node/edge
+### 16.2. Node/Edge Data Sample
 
 ~~~yaml
-# Mẫu trao đổi giữa migration teams, không phải API CMH.
+# Exchange format between migration teams, not a CMH API.
 assets:
   - id: app-shop-api-prod
     kind: application
@@ -691,122 +691,122 @@ dependencies:
     confidence: high
 ~~~
 
-Tránh nhúng credential, full connection string chứa password hoặc customer identifiers vào graph. **Một dependency edge chưa có bằng chứng** phải ở trạng thái cần xác minh.
+Avoid embedding credentials, full connection strings with passwords, or customer identifiers in the graph. **An unverified dependency edge** must remain in a "needs verification" state.
 
-### 16.3. Ranh giới migration group
+### 16.3. Migration Group Boundaries
 
-Nếu một nhóm component chia sẻ DB transaction, file locking hoặc cần release đồng thời, có thể phải đặt chung **migration wave**. Ngược lại, notification worker có thể chuyển trước nếu queue protocol, endpoint và data ownership vẫn được bảo đảm.
+If a group of components shares DB transactions, file locking, or requires simultaneous release, they may need to be placed in the same **migration wave**. Conversely, a notification worker can move earlier if the queue protocol, endpoint, and data ownership remain guaranteed.
 
-Không lấy số lượng VM nhỏ làm tiêu chí “dễ chuyển”: một VM duy nhất có job cron liên hệ với 12 hệ thống khác có thể khó hơn nhóm 20 stateless services.
+Do not use a small VM count as a proxy for "easy to move": a single VM with cron jobs touching 12 other systems can be harder than a group of 20 stateless services.
 
-## 17. Đánh giá mức sẵn sàng và các chiến lược di chuyển
+## 17. Assessing Readiness and Migration Strategies
 
-Sau discovery, nhóm đánh giá các hướng thường gọi là **R-strategies**. Đây là khung lập kế hoạch chung, **không phải menu tự động của một công cụ Alibaba Cloud**.
+After discovery, the team evaluates approaches commonly called **R-strategies**. This is a general planning framework, **not an automated menu of an Alibaba Cloud tool**.
 
-| Chiến lược | Ý nghĩa | Khi nào cân nhắc |
+| Strategy | Meaning | When to Consider |
 | --- | --- | --- |
-| **Rehost** | Chuyển tương đối nguyên trạng máy/workload | Cần tốc độ, tương thích VM/OS tốt |
-| **Replatform** | Đổi nền tảng vận hành, ít đổi logic | MySQL VM → RDS; NFS → NAS nếu semantics phù hợp |
-| **Refactor/Rearchitect** | Thay cấu trúc ứng dụng | Monolith khó scale, phụ thuộc local disk, muốn container/serverless |
-| **Repurchase** | Chuyển sang sản phẩm SaaS khác | Ứng dụng cũ không phù hợp bảo trì |
-| **Retain** | Giữ nguyên tạm thời/hybrid | Ràng buộc pháp lý, license, hardware hoặc chi phí |
-| **Retire** | Ngừng hệ thống không còn giá trị | Đã xác nhận không còn user/dependency |
-| **Relocate** | Di chuyển workload ở cấp nền tảng/VM/hypervisor khi mô hình hỗ trợ | Phụ thuộc công cụ và dịch vụ mục tiêu |
+| **Rehost** | Move machine/workload relatively as-is | Speed needed, good VM/OS compatibility |
+| **Replatform** | Change operating platform, minimal logic changes | MySQL VM → RDS; NFS → NAS if semantics fit |
+| **Refactor/Rearchitect** | Change application structure | Hard-to-scale monolith, local disk reliance, targeting containers/serverless |
+| **Repurchase** | Switch to another SaaS product | Legacy app not worth maintaining |
+| **Retain** | Keep as-is temporarily/hybrid | Regulatory, license, hardware, or cost constraints |
+| **Retire** | Decommission system with no remaining value | Confirmed zero remaining users/dependencies |
+| **Relocate** | Move workloads at platform/VM/hypervisor level when supported | Depends on tools and target services |
 
-### 17.1. Ma trận readiness đơn giản
+### 17.1. Simple Readiness Matrix
 
-Chấm điểm **0–3** cho từng nhóm (0 = blocker, 1 = rủi ro lớn, 2 = giải quyết được, 3 = sẵn sàng):
+Score **0–3** per category (0 = blocker, 1 = major risk, 2 = solvable, 3 = ready):
 
-| Trục | Kiểm tra |
+| Axis | Checks |
 | --- | --- |
 | Technical compatibility | OS, runtime, architecture, middleware |
-| Dependency visibility | Cạnh runtime/cron/external đã xác minh |
+| Dependency visibility | Runtime/cron/external edges verified |
 | Data readiness | Engine, size, consistency, full/incremental |
-| Network readiness | CIDR, route, DNS, partner allowlist |
+| Network readiness | CIDR, routes, DNS, partner allowlists |
 | Security/compliance | IAM, encryption, residency, licensing |
 | Operational readiness | CI/CD, monitoring, backup, rollback drill |
-| Business readiness | Owner, downtime, RPO/RTO, blackout window |
+| Business readiness | Owner, downtime, RPO/RTO, blackout windows |
 
-**Không tổng điểm máy móc để bỏ qua blocker pháp lý hoặc mất dữ liệu.** Ví dụ điểm 20/21 vẫn không thể cho go nếu **nguồn DB không có backup hoặc dữ liệu không được phép sang region đích**.
+**Do not sum scores mechanically to ignore legal blockers or data loss risks.** For instance, a score of 20/21 still cannot Go if **the source DB has no backup or data is not permitted in the target region**.
 
-## 18. Ước lượng thời gian truyền dữ liệu và rủi ro downtime
+## 18. Estimating Data Transfer Time and Downtime Risk
 
-### 18.1. Phân biệt full copy, incremental và cutover
+### 18.1. Distinguishing Full Copy, Incremental, and Cutover
 
-| Giai đoạn | Điều xảy ra | Hạn chế cần đo |
+| Stage | What Happens | Constraints to Measure |
 | --- | --- | --- |
-| Full copy | Chuyển dữ liệu lịch sử | Throughput, IOPS, file count, CPU nguồn |
-| Incremental sync | Bắt kịp thay đổi mới | Change rate, log retention, replication lag |
-| Quiesce/freeze writes | Dừng hoặc giới hạn writer nguồn | Downtime và tính nhất quán nghiệp vụ |
-| Final sync | Bắt kịp phần dữ liệu còn lại | Lag thực đo, khả năng duy trì log |
-| Cutover | Chuyển DNS/traffic/config/DB authority | TTL, sessions, external callbacks |
-| Verification | Khẳng định dữ liệu và business path đúng | Synthetic tests, row/hash, payment reconciliation |
-| Rollback/roll-forward | Quay lại nếu gặp lỗi | Trạng thái DB mới có write hay không |
+| Full copy | Transfers historical data | Throughput, IOPS, file count, source CPU |
+| Incremental sync | Catches up new changes | Change rate, log retention, replication lag |
+| Quiesce/freeze writes | Stops or restricts source writers | Downtime and business consistency |
+| Final sync | Catches up remaining data | Measured lag, ability to retain logs |
+| Cutover | Switches DNS/traffic/config/DB authority | TTL, sessions, external callbacks |
+| Verification | Confirms data and business paths work | Synthetic tests, row/hash checks, payment reconciliation |
+| Rollback/roll-forward | Reverts if errors occur | Whether the new DB has received writes |
 
-### 18.2. Ví dụ sizing truyền dữ liệu
+### 18.2. Data Transfer Sizing Example
 
-Giả sử MySQL có **1,2 TiB**, tốc độ thay đổi mới **2 MiB/s**, đường truyền hiệu dụng **150 Mbit/s**, dữ liệu đủ điều kiện incremental sync:
+Assume MySQL is **1.2 TiB**, new write change rate is **2 MiB/s**, effective link throughput is **150 Mbit/s**, and data qualifies for incremental sync:
 
-- Full copy lý tưởng sẽ mất nhiều giờ; không kết luận một giá trị thực nếu chưa đo IO nguồn và công cụ.
-- Nếu change rate ổn định nhưng throughput thấp sau mã hóa/CPU bottleneck, **incremental lag có thể không giảm**.
-- Thời gian cutover không chỉ là thời gian copy cuối: còn app drain, connection retry, DNS caches và business verification.
-- Khi có sự cố source, cần biết **điểm backup/log** có thể phục hồi, không dựa vào replication task duy nhất.
+- An ideal full copy will take many hours; do not commit to a real number without measuring source IO and tooling.
+- If the change rate is steady but throughput drops due to encryption/CPU bottlenecks, **incremental lag may fail to shrink**.
+- Cutover time is not just the final copy time: it also includes app drain, connection retries, DNS caches, and business verification.
+- If the source fails, know which **backup/log point** can be restored rather than relying on the replication task alone.
 
-**Không cam kết “zero downtime” khi chỉ nhìn chức năng online migration.** Tại mức nghiệp vụ, một khoảng dừng ghi để bảo toàn writer authority vẫn có thể cần thiết.
+**Do not promise "zero downtime" just by looking at an online migration feature.** At the business level, a write pause to preserve writer authority may still be necessary.
 
-## 19. Lập migration waves dựa trên phụ thuộc và rủi ro
+## 19. Planning Migration Waves Based on Dependencies and Risk
 
-### 19.1. Nguyên tắc xếp nhóm
+### 19.1. Grouping Principles
 
-1. **Foundation**: tài khoản, RAM, VPC/CIDR, VPN/Express Connect, DNS, log/audit, backup và cơ chế vận hành.
-2. **Pilot**: một ứng dụng ít phụ thuộc, có owner, phép đo và rollback rõ.
-3. **Shared dependencies**: lựa chọn chiến lược cho identity, DNS, queue, shared DB/NAS; không tắt nguồn khi còn caller.
-4. **Business core**: checkout/payment/inventory, cần wave có giám sát và BIA.
-5. **Long tail**: reporting, batch, hệ thống phụ trợ hoặc ứng dụng cần refactor.
-6. **Decommission**: tắt nguồn cũ sau khi đủ bằng chứng không còn traffic, retention/backup và kế hoạch hồi phục hợp lệ.
+1. **Foundation**: accounts, RAM, VPC/CIDR, VPN/Express Connect, DNS, logs/audit, backup, and operational mechanisms.
+2. **Pilot**: a low-dependency application with clear owner, metrics, and rollback.
+3. **Shared dependencies**: decide strategy for identity, DNS, queues, shared DB/NAS; do not shut down sources while callers remain.
+4. **Business core**: checkout/payment/inventory, requiring waves with monitoring and BIA.
+5. **Long tail**: reporting, batch, auxiliary systems, or apps needing refactoring.
+6. **Decommission**: turn off old sources only after sufficient evidence of zero remaining traffic, valid retention/backups, and recovery plans.
 
-### 19.2. Wave table ví dụ
+### 19.2. Example Wave Table
 
-| Wave | Thành phần | Vì sao | Điểm cần kiểm chứng |
+| Wave | Components | Why | Verification Points |
 | --- | --- | --- | --- |
-| 0 | Landing zone/hybrid network | Điều kiện tiên quyết | CIDR, IAM, DNS, audit, billing |
-| 1 | Static catalogue/worker test | Rủi ro thấp | Monitoring, data flow, rollback |
-| 2 | NFS attachments / NAS | Có dependency nhưng ít transaction | Permission, path, file consistency |
-| 3 | MySQL → RDS với DTS | Data-critical | Schema/full/incremental, consistency |
-| 4 | Shop API → ECS/ACK | Phụ thuộc DB/network đã chuẩn bị | Read/write, payment callback, p95 |
-| 5 | Reporting/batch/old VM retirement | Giảm dual-run | Job complete, không còn caller, cleanup |
+| 0 | Landing zone/hybrid network | Prerequisites | CIDR, IAM, DNS, audit, billing |
+| 1 | Static catalogue/worker test | Low risk | Monitoring, data flow, rollback |
+| 2 | NFS attachments / NAS | Has dependencies but low transactionality | Permissions, paths, file consistency |
+| 3 | MySQL → RDS with DTS | Data-critical | Schema/full/incremental, consistency |
+| 4 | Shop API → ECS/ACK | Depends on prepared DB/network | Read/write, payment callbacks, p95 |
+| 5 | Reporting/batch/old VM retirement | Reduce dual-run | Jobs complete, zero callers, cleanup |
 
-Bảng **không phải lịch bắt buộc**. Ví dụ hệ thống NFS có thể phải chuyển cùng backend thay vì đi trước nếu source/target không thể cùng sử dụng.
+This table is **not a mandatory schedule**. For example, an NFS system might have to move together with the backend instead of earlier if source and target cannot share access simultaneously.
 
-### 19.3. Go/No-Go trước mỗi wave
+### 19.3. Go/No-Go Before Each Wave
 
-- Inventory đầy đủ với owner, dependency confidence chấp nhận.
-- Network/TLS/identity/secret sẵn sàng.
-- Backup và **restore drill** PASS trên scope cần thiết.
-- Source/destination data sync, test và monitoring đạt gate.
-- Cutover có **runbook, người thực hiện, thời gian, điều kiện rollback**.
-- Có kế hoạch xử lý **business writes và event** trong giai đoạn chuyển.
-- Không có blocker tuân thủ/chuyển dữ liệu.
-- Budget, quota và capacity đã kiểm tra.
+- Complete inventory with owners and acceptable dependency confidence.
+- Network/TLS/identity/secrets ready.
+- Backup and **restore drill** PASS for the required scope.
+- Source/destination data sync, tests, and monitoring pass gates.
+- Cutover has a **runbook, executors, timing, and rollback conditions**.
+- Plan in place for handling **business writes and events** during transition.
+- No compliance/data transfer blockers.
+- Budget, quotas, and capacity verified.
 
-## 20. Ước lượng chi phí và rủi ro FinOps từ dữ liệu khảo sát
+## 20. Estimating Costs and FinOps Risks from Discovery Data
 
-### 20.1. Những nguồn chi phí thường bỏ sót
+### 20.1. Commonly Missed Cost Sources
 
-| Loại | Ví dụ |
+| Category | Examples |
 | --- | --- |
-| Compute | ECS/ACK node, database managed compute, VM trung gian |
-| Storage | Cloud disks, OSS, NAS, backup vault, snapshots, log retention |
-| Network | VPN/Express Connect/circuit, NAT, EIP, egress, cross-region |
+| Compute | ECS/ACK nodes, managed database compute, intermediate VMs |
+| Storage | Cloud disks, OSS, NAS, backup vaults, snapshots, log retention |
+| Network | VPN/Express Connect/circuits, NAT, EIP, egress, cross-region |
 | Managed services | ALB/SLB, RDS, Tair, MQ, SLS, APM |
-| Migration tooling | DTS instance, ECS/snapshot/disk tạm của SMC |
-| Dual run | Hệ thống cũ và mới chạy song song trong nhiều tuần |
-| Licensing | Windows/DB/third-party middleware, hỗ trợ vendor |
-| Labor/operations | Kiểm thử, migration night, incident response, training |
-| Business risk | Downtime, lỗi payment, mất dữ liệu, compliance penalties |
-| Decommission | Xóa tài nguyên cũ, dữ liệu giữ bắt buộc, hợp đồng IDC |
+| Migration tooling | DTS instances, temporary SMC ECS/snapshots/disks |
+| Dual run | Old and new systems running in parallel for weeks |
+| Licensing | Windows/DB/third-party middleware, vendor support |
+| Labor/operations | Testing, migration nights, incident response, training |
+| Business risk | Downtime, payment errors, data loss, compliance penalties |
+| Decommission | Deleting old resources, mandatory retained data, IDC contracts |
 
-### 20.2. TCO phải dựa trên giả định được ghi nhận
+### 20.2. TCO Must Rely on Documented Assumptions
 
 ~~~text
 Current monthly run cost
@@ -822,226 +822,226 @@ Migration project cost
     + dual-run cost + rollback contingency
 ~~~
 
-Đây là **khung ước lượng**, không phải bảng giá. Phải thu thập **usage thực theo thời gian**, chọn region/edition/billing model và xác minh giá hiện hành. Dừng dùng hướng dẫn menu **CMH TCO Analysis cũ đã ngừng từ 09/04/2026**; có thể tự làm bảng so sánh chi phí bằng hóa đơn nguồn, mapping Alibaba Cloud được kiểm chứng và công cụ pricing/billing hiện được cung cấp.
+This is an **estimation framework**, not a price sheet. Collect **actual usage over time**, choose region/edition/billing models, and verify current pricing. Stop using guides for the **legacy CMH TCO Analysis menu discontinued on 2026-04-09**; build cost comparisons yourself using source invoices, verified Alibaba Cloud mappings, and currently provided pricing/billing tools.
 
-### 20.3. Cần số liệu gì để sizing trung thực?
+### 20.3. What Data Is Needed for Honest Sizing?
 
-- **Baseline p95 CPU/RAM** và peak đồng thời, không chỉ số lõi hiện tại.
-- **Database capacity, IOPS/TPS, read/write split**, binlog và tốc độ tăng.
-- **Traffic inbound/outbound**, đối tác API, transfer bytes mỗi ngày.
-- **Dữ liệu backup/retention** và cross-region DR.
-- **Tỉ lệ sử dụng 24/7 vs batch/spiky** để chọn billing option.
-- **Security/compliance constraints** có thể buộc chọn region/edition đắt hơn.
-- **Dual-run duration** và chi phí chuyển dữ liệu.
+- **Baseline p95 CPU/RAM** and concurrent peaks, not just current core counts.
+- **Database capacity, IOPS/TPS, read/write split**, binlog, and growth rate.
+- **Inbound/outbound traffic**, partner APIs, daily transfer bytes.
+- **Backup/retention data** and cross-region DR.
+- **24/7 vs batch/spiky utilization ratio** to select billing options.
+- **Security/compliance constraints** that may mandate costlier regions/editions.
+- **Dual-run duration** and data transfer costs.
 
-## 21. Bài thực hành: khảo sát trước khi di chuyển một shop lên Alibaba Cloud
+## 21. Lab Exercise: Pre-Migration Discovery of a Shop on Alibaba Cloud
 
-**Mục tiêu:** Tạo một **discovery dossier** để trình bày trong buổi thiết kế migration. Không yêu cầu tạo tài nguyên có phí hoặc cài agent ngoài phạm vi. Có thể hoàn thành với dữ liệu giả định trong bài.
+**Objective:** Produce a **discovery dossier** to present at a migration design review. No billable resources or out-of-scope agents are required. Can be completed with the hypothetical data in this lesson.
 
-### Phần A — Application inventory
+### Part A — Application Inventory
 
-Giả sử hiện có:
+Assume the current setup has:
 
-- Một Nginx public reverse proxy.
-- Hai Spring Boot app servers trên Linux VM.
-- Một MySQL 8.x tự quản lý (1,2 TiB) và một Redis self-hosted.
-- Một NFS server chứa ảnh chứng từ và file upload.
-- Một cron job đồng bộ tồn kho hằng đêm.
-- Một worker queue xử lý email/SMS.
-- API thanh toán với callback về shop, có IP allowlist.
-- Job báo cáo đọc nhiều vào cuối tháng.
+- One Nginx public reverse proxy.
+- Two Spring Boot app servers on Linux VMs.
+- One self-managed MySQL 8.x (1.2 TiB) and one self-hosted Redis.
+- One NFS server holding document images and uploaded files.
+- One nightly cron job syncing inventory.
+- One queue worker processing email/SMS.
+- A payment API with callbacks to the shop, using an IP allowlist.
+- A read-heavy reporting job at month-end.
 
-Hãy tạo **asset IDs/owners** cho mỗi thành phần. Ghi runtime/OS, disk và network; đánh dấu **dữ liệu giả định** khác với số đo thật.
+Create **asset IDs/owners** for each component. Record runtime/OS, disk, and network; clearly distinguish **assumed data** from real measurements.
 
-### Phần B — Dependency map
+### Part B — Dependency Map
 
-1. Vẽ đồ thị **source → destination** cho ít nhất 12 cạnh.
-2. Với mỗi cạnh, ghi protocol/port, sync/async, critical path, owner và confidence.
-3. Xác định ít nhất ba dependency **không thể thấy từ inbound firewall logs**, ví dụ cron, payment callback, license server.
-4. Xác định một nguồn dữ liệu shared dùng bởi nhiều app; nêu điều kiện cần để di chuyển từng phần.
-5. Đánh dấu các đường cần hoạt động **trong giai đoạn hybrid**.
+1. Draw a **source → destination** graph for at least 12 edges.
+2. For each edge, record protocol/port, sync/async, critical path, owner, and confidence.
+3. Identify at least three dependencies **invisible from inbound firewall logs**, such as cron, payment callbacks, or license servers.
+4. Identify one shared data source used by multiple apps; state the prerequisites to migrate it incrementally.
+5. Mark paths that must operate **during the hybrid phase**.
 
-### Phần C — Khảo sát read-only
+### Part C — Read-Only Inspection
 
-Nếu có môi trường lab được ủy quyền:
+If an authorized lab environment is available:
 
-1. Trên một VM test, dùng `uname -a`, `df -hT`, `lsblk`, `ss -lnt`; ghi chỉ số không nhạy cảm.
-2. Xem monitoring baseline 7 ngày hoặc dữ liệu giả định.
-3. Từ config đã che secret, ghi nhận RDS/Redis/NFS/SaaS endpoints; không in password.
-4. Đối chiếu ứng dụng với những cổng thực đang nghe; note các job không hoạt động lúc khảo sát.
-5. Thử CMH **manual import** hoặc xem workflow resource survey ở chế độ đọc; không chạy agent trên production.
-6. Liệt kê các bằng chứng còn thiếu phải được owner xác minh.
+1. On a test VM, run `uname -a`, `df -hT`, `lsblk`, `ss -lnt`; record non-sensitive metrics.
+2. Review a 7-day monitoring baseline or assumed data.
+3. From secret-redacted configs, note RDS/Redis/NFS/SaaS endpoints; do not print passwords.
+4. Cross-check applications against actual listening ports; note jobs that were inactive during observation.
+5. Try CMH **manual import** or inspect the resource survey workflow in read mode; do not run agents on production.
+6. List missing evidence that owners must verify.
 
-### Phần D — Đề xuất target mapping
+### Part D — Target Mapping Proposal
 
-| Thành phần nguồn | Dịch vụ Alibaba Cloud cần đánh giá | Điều kiện/giả định |
+| Source Component | Alibaba Cloud Services to Evaluate | Conditions/Assumptions |
 | --- | --- | --- |
-| Nginx reverse proxy | ALB/WAF/CDN hoặc giữ proxy trên ECS | TLS, routing, sticky session |
-| Spring Boot VMs | ECS hoặc ACK | OS/JDK, stateless, local files |
+| Nginx reverse proxy | ALB/WAF/CDN or keep proxy on ECS | TLS, routing, sticky sessions |
+| Spring Boot VMs | ECS or ACK | OS/JDK, statelessness, local files |
 | MySQL 8.x | ApsaraDB RDS MySQL/PolarDB | Schema, size, engine/edition, DTS readiness |
-| Redis | Tair | Data type, memory, TTL, persistence |
-| NFS | File Storage NAS hoặc OSS sau refactor | POSIX locks và access pattern |
-| Queue/worker | SMQ/MQ theo semantics hoặc workload trên ECS/ACK | Idempotency, retry, DLQ |
-| Cron inventory | ACK CronJob/ECS/managed scheduling | Thứ tự chạy, timezone, concurrency |
-| Log/APM | SLS/ARMS/CloudMonitor | Retention, PII, baseline |
+| Redis | Tair | Data types, memory, TTL, persistence |
+| NFS | File Storage NAS or OSS after refactor | POSIX locks and access patterns |
+| Queue/worker | SMQ/MQ per semantics or workload on ECS/ACK | Idempotency, retries, DLQ |
+| Inventory cron | ACK CronJob/ECS/managed scheduling | Run order, timezone, concurrency |
+| Logs/APM | SLS/ARMS/CloudMonitor | Retention, PII, baseline |
 
-Không kết luận một phương án là đúng nếu chưa đánh giá **behavioral compatibility và chi phí**.
+Do not conclude an option is right without evaluating **behavioral compatibility and cost**.
 
-### Phần E — BIA và phương án thử nghiệm
+### Part E — BIA and Testing Plan
 
-Đặt giả định để phân tích:
+Set assumptions for analysis:
 
-| Hạng mục | Mục tiêu giả định |
+| Item | Assumed Target |
 | --- | --- |
-| Checkout downtime | Không quá 15 phút khi cutover |
-| RPO đơn hàng | Không quá 5 phút |
-| Recovery sau lỗi cutover | 60 phút |
-| Catalogue SLO | p95 dưới 300 ms |
-| NFS files | Không mất object sau upload đã xác nhận |
-| Payment | Không thu trùng, callback không mất |
-| Data residency | Region chỉ chọn sau phê duyệt yêu cầu dữ liệu |
+| Checkout downtime | No more than 15 minutes at cutover |
+| Order RPO | No more than 5 minutes |
+| Recovery after cutover failure | 60 minutes |
+| Catalogue SLO | p95 under 300 ms |
+| NFS files | No lost objects after confirmed upload |
+| Payment | No double charges, no lost callbacks |
+| Data residency | Region selected only after data-location approval |
 
-Hãy xác định **bằng chứng cần có** cho từng mục: backup/PITR, DTS lag, checksum, latency, API smoke test, payment dry-run, DNS/NAT allowlist và rollback.
+Identify the **required evidence** for each item: backup/PITR, DTS lag, checksums, latency, API smoke tests, payment dry-run, DNS/NAT allowlist, and rollback.
 
-### Phần F — Hồ sơ bàn giao
+### Part F — Handover Dossier
 
-Đầu ra yêu cầu:
+Required outputs:
 
-1. Application catalogue và infrastructure inventory.
-2. Dependency graph có loại, hướng, confidence và evidence.
-3. Bảng baseline và danh sách phần dữ liệu chưa đo.
-4. Data inventory, bảo mật/residency constraints.
-5. BIA với RPO/RTO và migration blackout windows.
-6. Danh sách blockers, mitigations và owner.
-7. Đề xuất migration waves có lý do.
-8. Khung cost model, nguồn dữ liệu và giả định.
-9. ADR sơ bộ về rehost/replatform/retain.
+1. Application catalogue and infrastructure inventory.
+2. Dependency graph with types, direction, confidence, and evidence.
+3. Baseline table and list of unmeasured items.
+4. Data inventory and security/residency constraints.
+5. BIA with RPO/RTO and migration blackout windows.
+6. List of blockers, mitigations, and owners.
+7. Migration wave proposal with rationale.
+8. Cost model framework, data sources, and assumptions.
+9. Preliminary ADR on rehost/replatform/retain.
 
-**Tiêu chí đạt:** Người học chỉ ra được ít nhất một **hidden dependency**, một **data-consistency blocker**, một **network blocker**, một **security/residency constraint** và một **rủi ro FinOps**, đồng thời không trộn lẫn phát hiện đã kiểm chứng với suy đoán.
+**Pass criteria:** Learners identify at least one **hidden dependency**, one **data-consistency blocker**, one **network blocker**, one **security/residency constraint**, and one **FinOps risk**, without mixing verified findings with guesses.
 
-## 22. Mẫu assessment report và risk register
+## 22. Sample Assessment Report and Risk Register
 
-### 22.1. Executive summary ví dụ
+### 22.1. Example Executive Summary
 
 ~~~markdown
 # Migration Discovery Summary — Shop Platform
 
 ## Scope
-- 6 ứng dụng, 9 VM, 1 MySQL, 1 Redis, 1 NFS, 2 hệ thống đối tác.
-- Quan sát 14 ngày; batch cuối tháng chưa được đo (GAP-03).
+- 6 applications, 9 VMs, 1 MySQL, 1 Redis, 1 NFS, 2 partner systems.
+- Observed for 14 days; month-end batch not yet measured (GAP-03).
 
 ## Key findings
-- SHOP-API dùng MySQL qua JDBC và NFS qua mount cục bộ.
-- Payment callback cần cập nhật IP allowlist và TLS.
-- DB có 1,2 TiB dữ liệu; chưa có benchmark DTS throughput.
-- Hệ thống cron tồn kho có owner nhưng chưa có tài liệu rollback.
+- SHOP-API uses MySQL via JDBC and NFS via a local mount.
+- Payment callback requires updating IP allowlist and TLS.
+- DB holds 1.2 TiB of data; DTS throughput not yet benchmarked.
+- Inventory cron system has an owner but lacks rollback documentation.
 
 ## Decisions needed
-- Chọn chiến lược NFS → NAS hay refactor sang OSS.
-- Chọn region sau đánh giá yêu cầu vị trí dữ liệu.
-- Quyết định MySQL → RDS theo compatibility và RPO/RTO.
+- Choose NFS → NAS strategy or refactor to OSS.
+- Choose region after data-location requirement review.
+- Decide MySQL → RDS based on compatibility and RPO/RTO.
 
 ## No-Go Conditions
-- Không có restore drill PASS.
-- Chưa xác nhận callback thanh toán từ địa chỉ đích.
-- Chưa có số đo cao điểm và dữ liệu batch cuối tháng.
+- No PASS restore drill.
+- Payment callback from target address not yet confirmed.
+- Peak metrics and month-end batch data missing.
 ~~~
 
-Đây là **báo cáo mẫu sử dụng dữ liệu giả định**, không đại diện khảo sát thật.
+This is a **sample report using hypothetical data** and does not represent a real survey.
 
-### 22.2. Risk register mẫu
+### 22.2. Sample Risk Register
 
-| ID | Rủi ro | Mức | Bằng chứng | Chủ xử lý | Cách giảm |
+| ID | Risk | Level | Evidence | Owner | Mitigation |
 | --- | --- | --- | --- | --- | --- |
-| R-01 | CIDR nguồn trùng VPC dự kiến | High | IPAM + route dump | Network owner | Thiết kế CIDR mới trước provisioning |
-| R-02 | MySQL dùng stored event chưa kiểm chứng | High | Schema metadata | DBA | Review DTS support và test |
-| R-03 | Payment IP allowlist hardcode | Critical | Partner contract | Payment owner | Phê duyệt egress mới, test callback |
-| R-04 | NFS chứa upload khách | High | Mount + owner | Storage owner | Thiết kế NAS/OSS và consistency |
-| R-05 | OS source EOL | Medium/High | OS inventory | Platform | Nâng cấp/test trước migration |
-| R-06 | Chưa đo flash sale load | Medium | Monitoring gap | SRE | Bổ sung load window/baseline |
-| R-07 | Backup chưa restore drill | Critical | Backup policy only | SRE/DBA | Diễn tập restore test |
-| R-08 | Chi phí dual-run chưa dự toán | Medium | Cost model gap | FinOps | Lập ngân sách theo tuần |
+| R-01 | Source CIDR overlaps planned VPC | High | IPAM + route dump | Network owner | Design new CIDR before provisioning |
+| R-02 | MySQL uses unverified stored events | High | Schema metadata | DBA | Review DTS support and test |
+| R-03 | Payment IP allowlist hardcoded | Critical | Partner contract | Payment owner | Approve new egress, test callbacks |
+| R-04 | NFS holds customer uploads | High | Mount + owner | Storage owner | Design NAS/OSS and consistency |
+| R-05 | Source OS is EOL | Medium/High | OS inventory | Platform | Upgrade/test before migration |
+| R-06 | Flash sale load unmeasured | Medium | Monitoring gap | SRE | Add load window/baseline |
+| R-07 | Backups never restore-drilled | Critical | Backup policy only | SRE/DBA | Run restore drill test |
+| R-08 | Dual-run costs unbudgeted | Medium | Cost model gap | FinOps | Budget on a weekly basis |
 
-**Các mức rủi ro mang tính minh họa**; tổ chức phải dùng ma trận tác động/xác suất và risk owner thống nhất. Mỗi mục cần trạng thái và ngày giải quyết, không để “to be determined” mãi.
+**Risk levels are illustrative**; organizations must use an agreed impact/likelihood matrix and risk owners. Each item needs a status and resolution date rather than staying "to be determined" indefinitely.
 
-## 23. Sai lầm phổ biến khi khảo sát
+## 23. Common Discovery Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ liệt kê VM từ hypervisor | Bỏ application owner và dependency | Ghép CMDB, config, APM, interviews |
-| Chọn ECS size bằng số vCPU/RAM nguồn | Over/underprovision | Baseline peak, p95/p99, IO và growth |
-| Xem sơ đồ mạng cũ là sự thật | Bỏ quên route/partner/callback | Kiểm chứng runtime flow/DNS/firewall |
-| Đo đúng một ngày | Bỏ job tháng/peak sale | Quan sát chu kỳ nghiệp vụ hoặc ghi gap |
-| Coi không thấy traffic là không cần | Xóa dependency hiếm dùng | Owner verify + config/job review |
-| Dùng IP làm identity duy nhất | Trùng asset hoặc mất dấu khi đổi IP | Canonical ID + aliases |
-| Tải toàn bộ config/database vào report | Lộ PII/credential | Redaction, secret refs, ACL |
-| Cài agent/quét port trên prod không duyệt | Ảnh hưởng dịch vụ/bảo mật | Discovery charter và read-only plan |
-| Coi SMC là công cụ migrate mọi loại DB | Thiếu schema/incremental logic | Đánh giá DTS hoặc backup DB đúng nguồn |
-| Coi DTS hỗ trợ mọi DB object mặc định | Trigger/event/privileges bị bỏ | Compatibility matrix + verification |
-| Coi CMH tự phát hiện 100% dependency | Bỏ công việc thủ công | Human owner + evidence confidence |
-| Hướng dẫn CMH TCO Analysis cũ | Tính năng đã ngừng từ 09/04/2026 | Cost model hiện hành, billing/pricing |
-| Bỏ qua CIDR overlap | Hybrid route không hoạt động | IPAM, route review trước tạo VPC |
-| Bỏ qua data residency | Vùng lưu/copy không được phép | Pháp chế/data owner phê duyệt |
-| Không thử backup/restore trước wave | Rollback không khả thi | Restore drill và runbook |
-| Không chặn dual-write khi cutover | Đơn trùng/mất hoặc lệch dữ liệu | Writer authority và reconciliation |
-| Không tính double-run và migration traffic | Vượt ngân sách | TCO dựa trên usage + duration |
-| Migrating “một VM dễ” trước mà không xét ứng dụng | Lỗi ở shared NAS/SSO | Dependency-aware migration waves |
-| Cho rằng zero downtime tool = zero business downtime | Sai cam kết SLA | Test cutover, DNS và app verification |
-| Retire nguồn cũ ngay khi app xanh | Mất rollback/log và phụ thuộc ẩn | Theo dõi ổn định, owner ký xác nhận |
+| Only listing VMs from hypervisor | Misses application owners and dependencies | Combine CMDB, configs, APM, interviews |
+| Sizing ECS from source vCPU/RAM counts | Over/underprovisioning | Baseline peaks, p95/p99, IO, and growth |
+| Treating old network diagrams as truth | Misses routes/partners/callbacks | Verify runtime flows/DNS/firewalls |
+| Measuring just one day | Misses monthly jobs/flash sales | Observe full business cycle or log gaps |
+| Assuming unseen traffic means unused | Deletes rare dependencies | Owner verification + config/job review |
+| Using IP as the sole identity | Duplicate assets or lost tracking on IP change | Canonical ID + aliases |
+| Dumping full configs/databases into reports | Exposes PII/credentials | Redaction, secret refs, ACLs |
+| Installing agents/scanning prod without approval | Impacts services/security | Discovery charter and read-only plan |
+| Treating SMC as a tool for migrating any DB | Misses schema/incremental logic | Evaluate DTS or engine-aware DB backups |
+| Assuming DTS supports every DB object by default | Triggers/events/privileges dropped | Compatibility matrix + verification |
+| Assuming CMH auto-discovers 100% of dependencies | Skips manual verification | Human owners + evidence confidence |
+| Teaching legacy CMH TCO Analysis | Feature discontinued on 2026-04-09 | Current cost model, billing/pricing |
+| Ignoring CIDR overlap | Hybrid routes fail to work | IPAM and route review before VPC creation |
+| Ignoring data residency | Prohibited storage/replication regions | Legal/data owner approval |
+| Not testing backup/restore before waves | Rollback unfeasible | Restore drills and runbooks |
+| Not blocking dual-write at cutover | Duplicate/lost orders or data drift | Writer authority and reconciliation |
+| Omitting double-run and migration traffic | Budget overrun | TCO based on usage + duration |
+| Migrating an "easy VM" first ignoring the app | Breaks shared NAS/SSO | Dependency-aware migration waves |
+| Equating zero-downtime tool with zero business downtime | Missed SLA commitments | Test cutover, DNS, and app verification |
+| Retiring old source as soon as app turns green | Loses rollback/logs and hidden dependencies | Stability observation, owner sign-off |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Discovery, assessment và migration planning khác nhau ở đầu vào/đầu ra thế nào?
-2. Vì sao danh sách VM chưa đủ để vẽ dependency map?
-3. Một cron job chỉ chạy ngày cuối tháng có thể bị bỏ sót trong khảo sát 7 ngày thế nào?
-4. “Observed TCP connection” có chứng minh đó là dependency business-critical không?
-5. Cần các trường nào để mô tả một dependency edge có thể hành động được?
-6. Vì sao một VM vừa chạy Spring Boot vừa chứa NFS mount có thể khó rehost?
-7. Những số liệu nào ngoài CPU/RAM cần dùng khi sizing ECS?
-8. Vì sao chọn VPC CIDR trùng subnet tại chỗ gây vấn đề cho VPN/Express Connect?
-9. Với payment callback, cần khảo sát inbound/outbound, DNS và allowlist ra sao?
-10. SMC khác DTS ở loại tài nguyên, giai đoạn và dữ liệu nào?
-11. DTS Full Data Migration thành công đã đủ chứng minh database đúng cho checkout chưa?
-12. Tại sao database migration cần kiểm tra trigger, event, stored procedure và users?
-13. Có thể tuyên bố zero downtime chỉ vì SMC có incremental migration không?
-14. Khi source DB vẫn nhận ghi, làm sao dự báo nguy cơ incremental sync không bắt kịp?
-15. Một app chạy tốt trong staging nhưng production lỗi do dữ liệu/cấu hình nào?
-16. Vì sao “không thấy port kết nối” không đồng nghĩa có thể xóa server?
-17. Những thông tin bí mật nào tuyệt đối không đưa vào survey report?
-18. CMH Resource Survey có thay thế phỏng vấn owner và APM không?
-19. Tính năng CMH TCO Analysis cũ còn được hướng dẫn thực hiện trên console 2026 không?
-20. Vì sao phải có canonical asset ID nếu một server có nhiều IP?
-21. Rollback ứng dụng sau cutover RDS có chắc rollback dữ liệu được không?
-22. RPO khác downtime window và RTO thế nào?
-23. Vì sao pháp lý dữ liệu và licensing có thể là No-Go dù điểm readiness cao?
-24. Những thành phần phí nào cần có trong cost model ngoài ECS/RDS?
-25. Một migration wave nên được nhóm theo server size hay dependency graph?
+1. How do discovery, assessment, and migration planning differ in inputs and outputs?
+2. Why is a VM list insufficient to draw a dependency map?
+3. How can a cron job that runs only on the last day of the month be missed in a 7-day survey?
+4. Does an "observed TCP connection" prove it is a business-critical dependency?
+5. What fields are needed to describe an actionable dependency edge?
+6. Why can a VM running both Spring Boot and hosting an NFS mount be hard to rehost?
+7. What metrics besides CPU/RAM are needed when sizing ECS?
+8. Why does picking a VPC CIDR overlapping an on-premises subnet cause problems for VPN/Express Connect?
+9. For payment callbacks, what needs to be surveyed regarding inbound/outbound, DNS, and allowlists?
+10. How does SMC differ from DTS in resource types, stages, and data?
+11. Is a successful DTS Full Data Migration enough to prove the database is right for checkout?
+12. Why must database migration check triggers, events, stored procedures, and users?
+13. Can you claim zero downtime solely because SMC supports incremental migration?
+14. While the source DB still receives writes, how do you predict the risk of incremental sync falling behind?
+15. What data/configuration differences can cause an app that works in staging to fail in production?
+16. Why does "no listening port connection seen" not mean a server can be deleted?
+17. What sensitive information must never be put into a survey report?
+18. Does CMH Resource Survey replace owner interviews and APM?
+19. Is the legacy CMH TCO Analysis feature still taught as active on the 2026 console?
+20. Why is a canonical asset ID needed if a server has multiple IPs?
+21. Does rolling back the application after RDS cutover guarantee data rollback?
+22. How does RPO differ from downtime window and RTO?
+23. Why can data residency laws and licensing cause a No-Go despite a high readiness score?
+24. What cost components must be in a cost model besides ECS/RDS?
+25. Should a migration wave be grouped by server size or dependency graph?
 
-**Gợi ý trả lời:** (1) Có gì → phù hợp/rủi ro → kế hoạch thực hiện. (2) Không thấy ứng dụng/callers. (3) Cửa sổ quan sát chưa đủ. (4) Không; cần mục đích/owner. (5) Source/destination, protocol, criticality, evidence, confidence. (6) Local/shared state. (7) IOPS, latency, QPS, network, peak/growth. (8) Route overlap. (9) Outbound NAT IP, inbound callback, DNS/TLS. (10) Server/OS-disk so với database. (11) Chưa; cần schema, consistency, app tests. (12) Logic nghiệp vụ và quyền. (13) Chưa. (14) Đo change rate và throughput/lag. (15) Secret, DB schema, SSL, permissions. (16) Có batch/rare dependencies. (17) Password, AccessKey, PII, keys. (18) Không. (19) Không, ngừng 09/04/2026. (20) Tránh duplicate. (21) Không nếu DB đích đã ghi mới. (22) Giới hạn mất dữ liệu, thời gian gián đoạn planned, thời gian recovery. (23) Hard constraints. (24) Network, backup, dual run, migration tooling, license, ops. (25) Theo dependency và business criticality.
+**Answer hints:** (1) What exists → fit/risks → execution plan. (2) Misses applications/callers. (3) Observation window too short. (4) No; need purpose/owner. (5) Source/destination, protocol, criticality, evidence, confidence. (6) Local/shared state. (7) IOPS, latency, QPS, network, peak/growth. (8) Route overlap. (9) Outbound NAT IP, inbound callback, DNS/TLS. (10) Server/OS-disk vs database. (11) No; need schema, consistency, app tests. (12) Business logic and privileges. (13) No. (14) Measure change rate and throughput/lag. (15) Secrets, DB schema, SSL, permissions. (16) Batch/rare dependencies exist. (17) Passwords, AccessKeys, PII, keys. (18) No. (19) No, discontinued 2026-04-09. (20) Avoid duplicates. (21) No if target DB already accepted new writes. (22) Data loss limit, planned outage window, recovery time. (23) Hard constraints. (24) Network, backup, dual run, migration tooling, licenses, ops. (25) By dependencies and business criticality.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-Các liên kết bên dưới thuộc **Alibaba Cloud Documentation Center** và được đối chiếu với nội dung năm **2026**. Kiểm tra quyền, tính năng, console path, edition, region và giá khi triển khai. Các kết luận trong bài là **hướng dẫn khảo sát/đánh giá**, không thay thế quyết định của data owner, security và kiến trúc sư dự án.
+The links below are from the **Alibaba Cloud Documentation Center** and were cross-checked against **2026** content. Verify permissions, features, console paths, editions, regions, and pricing at deployment time. Conclusions in this lesson are **survey/assessment guidance** and do not replace decisions by data owners, security, and project architects.
 
-1. [Cloud Migration Hub — Resource survey](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/resource-research-new) — khảo sát online/offline IDC, cloud khác, manual import và xuất kết quả.
-2. [Cloud Migration Hub — Create a migration plan](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/create-a-migration-plan) — tổ chức migration plan và scope.
-3. [Cloud Migration Hub — Merge resources](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/support/merge-resources) — xử lý asset duplicate do identifiers khác nhau.
-4. [Cloud Migration Hub — Migration tools](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/migration-tools) — CMH tích hợp SMC, DTS và công cụ khác.
-5. [Cloud Migration Hub — TCO Analysis](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/tco-analysis) — thông báo tính năng cũ ngừng từ 09/04/2026; không dùng các thao tác cũ.
-6. [Server Migration Center — Server migration guide](https://www.alibabacloud.com/help/en/smc/user-guide/server-migration-guidelines) — workflow import migration source và migration/drill.
-7. [Server Migration Center — Prepare for server migration](https://www.alibabacloud.com/help/en/smc/user-guide/preparing-for-server-migration) — RAM, snapshot, network và backup.
-8. [Server Migration Center — What is SMC?](https://www.alibabacloud.com/help/en/smc/product-overview/what-is-smc) — migration source, intermediate instance, custom image.
-9. [Server Migration Center — Migration template](https://www.alibabacloud.com/help/en/smc/user-guide/set-up-migration-templates) — prechecks, network và incremental migration options.
-10. [Data Transmission Service — Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios) — engine/source/target được hỗ trợ.
-11. [Data Transmission Service — Data migration guide](https://www.alibabacloud.com/help/en/dts/getting-started/manage-a-data-migration-task) — schema/full/incremental và switchover.
-12. [Data Transmission Service — Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification) — schema/full/incremental verification và các hạn chế.
-13. [Data Transmission Service — Configure migration task](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console) — migration assessment/precheck và điều kiện kết nối.
-14. [Virtual Private Cloud — Connect VPC to IDC/other cloud](https://www.alibabacloud.com/help/en/vpc/connect-vpc-to-local-idc-office-terminal-other-cloud) — VPN, Express Connect và hybrid.
-15. [VPN Gateway — What is VPN Gateway?](https://www.alibabacloud.com/help/en/vpn/product-overview/what-is-vpn-gateway) — IPsec site-to-site và cấu trúc kết nối.
-16. [DTS — Connect a data center to VPC via VPN](https://www.alibabacloud.com/help/en/dts/connect-a-data-center-to-a-vpc-using-ipsec-vpn) — non-overlapping CIDR, routes và DTS IP allowlist.
-17. [CMH — Data center migration scenario](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/getting-started/migrate-resources-from-a-data-center-to-alibaba-cloud) — khảo sát IDC, lập kế hoạch, SMC/DTS.
-18. [SMC — FAQs and billing](https://www.alibabacloud.com/help/en/smc/support/faq) — điều kiện source import, migration network và phí tài nguyên trung gian.
+1. [Cloud Migration Hub — Resource survey](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/resource-research-new) — online/offline IDC survey, other clouds, manual import, and exporting results.
+2. [Cloud Migration Hub — Create a migration plan](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/create-a-migration-plan) — organizing migration plans and scope.
+3. [Cloud Migration Hub — Merge resources](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/support/merge-resources) — handling duplicate assets caused by different identifiers.
+4. [Cloud Migration Hub — Migration tools](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/migration-tools) — CMH integration with SMC, DTS, and other tools.
+5. [Cloud Migration Hub — TCO Analysis](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/tco-analysis) — notice that the legacy feature was discontinued on 2026-04-09; do not use old steps.
+6. [Server Migration Center — Server migration guide](https://www.alibabacloud.com/help/en/smc/user-guide/server-migration-guidelines) — importing migration sources, migration, and drills.
+7. [Server Migration Center — Prepare for server migration](https://www.alibabacloud.com/help/en/smc/user-guide/preparing-for-server-migration) — RAM, snapshots, networking, and backups.
+8. [Server Migration Center — What is SMC?](https://www.alibabacloud.com/help/en/smc/product-overview/what-is-smc) — migration sources, intermediate instances, custom images.
+9. [Server Migration Center — Migration template](https://www.alibabacloud.com/help/en/smc/user-guide/set-up-migration-templates) — prechecks, network, and incremental migration options.
+10. [Data Transmission Service — Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios) — supported engines/sources/targets.
+11. [Data Transmission Service — Data migration guide](https://www.alibabacloud.com/help/en/dts/getting-started/manage-a-data-migration-task) — schema/full/incremental and switchover.
+12. [Data Transmission Service — Configure data verification](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification) — schema/full/incremental verification and limitations.
+13. [Data Transmission Service — Configure migration task](https://www.alibabacloud.com/help/en/dts/getting-started/configure-a-data-migration-task-using-the-new-dts-console) — migration assessment/prechecks and connectivity conditions.
+14. [Virtual Private Cloud — Connect VPC to IDC/other cloud](https://www.alibabacloud.com/help/en/vpc/connect-vpc-to-local-idc-office-terminal-other-cloud) — VPN, Express Connect, and hybrid.
+15. [VPN Gateway — What is VPN Gateway?](https://www.alibabacloud.com/help/en/vpn/product-overview/what-is-vpn-gateway) — site-to-site IPsec and connection structure.
+16. [DTS — Connect a data center to VPC via VPN](https://www.alibabacloud.com/help/en/dts/connect-a-data-center-to-a-vpc-using-ipsec-vpn) — non-overlapping CIDRs, routes, and DTS IP allowlists.
+17. [CMH — Data center migration scenario](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/getting-started/migrate-resources-from-a-data-center-to-alibaba-cloud) — IDC survey, planning, SMC/DTS.
+18. [SMC — FAQs and billing](https://www.alibabacloud.com/help/en/smc/support/faq) — source import conditions, migration network, and intermediate resource fees.
 
 ---
 
-**Ghi nhớ:** Khảo sát thành công không phải là “đếm đủ máy chủ” mà là **làm rõ tài sản, chủ sở hữu, dependency, dữ liệu, rủi ro, hiệu năng và ràng buộc vận hành**. Chỉ khi xác minh được **ai gọi ai, dữ liệu nằm đâu, hệ thống phải đáp ứng gì và cách khôi phục nếu chuyển thất bại**, nhóm mới có cơ sở chọn kiến trúc Alibaba Cloud và lập migration waves an toàn, đo được và kiểm soát chi phí.
+**Takeaway:** Successful discovery is not "counting all servers," but **clarifying assets, owners, dependencies, data, risks, performance, and operational constraints**. Only when you have verified **who calls whom, where data lives, what the system must satisfy, and how to recover if migration fails** does the team have a sound basis to choose an Alibaba Cloud architecture and plan safe, measurable, cost-controlled migration waves.

@@ -1,110 +1,110 @@
-# Phân quyền cho consumer xử lý thông điệp (Message consumer authorization)
+# Message consumer authorization
 
-Trong chương **Message Security** của module **Bảo mật logic nghiệp vụ**, bài học này tập trung vào việc xác định consumer được phép làm gì khi nhận một thông điệp. Consumer là thành phần đọc thông điệp và xử lý chúng, thường là một dịch vụ hoặc worker chạy nền.
+In the **Message Security** chapter of the **Business Logic Security** module, this lesson focuses on determining what a consumer is allowed to do when it receives a message. A consumer is the component that reads and processes messages, typically a background service or worker.
 
-Một consumer có thể giữ tài khoản cơ sở dữ liệu mạnh, truy cập nhiều đơn vị và gọi nhiều dịch vụ nội bộ. Vì vậy, nếu nó coi mọi thông điệp đọc được là một lệnh hợp lệ, kẻ lạm dụng có thể mượn quyền của consumer để sửa giá, bỏ qua phê duyệt, thao tác chéo đơn vị hoặc tạo giao dịch trùng.
+A consumer may hold privileged database accounts, access multiple tenants, and call multiple internal services. Consequently, if it treats every message it reads as a valid command, an abuser can borrow the consumer's privileges to alter prices, bypass approvals, operate across tenants, or create duplicate transactions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt quyền kết nối broker, quyền nhận dữ liệu và quyền thực hiện một hành động nghiệp vụ.
-- Xác định chủ thể cần kiểm tra khi consumer xử lý lệnh được ủy quyền, sự kiện nghiệp vụ hoặc nghĩa vụ hệ thống.
-- Kiểm tra quyền theo đơn vị, đối tượng, hành động, tham số và trạng thái hiện tại.
-- Ngăn consumer trở thành đại diện bị lợi dụng để thực hiện thao tác vượt quyền.
-- Kết hợp phân quyền, transaction, inbox, outbox và idempotency để giữ bất biến khi có retry.
-- Thiết kế quyết định từ chối, cách ly và phát lại có kiểm toán mà không tạo đường vòng bỏ qua quyền.
+- Distinguish broker connection permissions, data read permissions, and authority to perform a business action.
+- Identify which principals must be checked when a consumer processes delegated commands, business events, or system obligations.
+- Enforce authorization by tenant, object, action, parameters, and current state.
+- Prevent the consumer from becoming a confused deputy tricked into performing over-privileged actions.
+- Combine authorization, transactions, inbox, outbox, and idempotency to preserve invariants under retries.
+- Design auditable rejection, quarantine, and replay decisions without creating authorization bypass paths.
 
-## 2. Ba quyết định quyền ở ba ranh giới
+## 2. Three authorization decisions at three boundaries
 
-Thông điệp thường đi qua nhiều ranh giới tin cậy. Mỗi ranh giới cần một quyết định riêng.
+Messages typically cross multiple trust boundaries. Each boundary requires its own decision.
 
-| Ranh giới | Câu hỏi cần trả lời | Ví dụ kiểm soát |
+| Boundary | Question to answer | Control examples |
 | --- | --- | --- |
-| Kết nối và đăng ký nhận | Dịch vụ nào được đọc nguồn thông điệp nào? | Danh tính dịch vụ, kết nối bảo mật, ACL hoặc chính sách tương ứng của broker |
-| Tiếp nhận và diễn giải | Nguồn này có được gửi loại thông điệp và phạm vi này không? | Xác minh nguồn tin cậy, loại thông điệp, phiên bản, đích nhận và giới hạn nguồn phát |
-| Tạo tác động nghiệp vụ | Hành động cụ thể này có được phép với đối tượng hiện tại không? | Quyền theo đối tượng, ủy quyền, phê duyệt, trạng thái, hạn mức và bất biến |
+| Connection and subscription | Which service may read from which message source? | Service identity, secure connection, broker ACLs or equivalent policies |
+| Ingestion and interpretation | Is this source allowed to send this message type and scope? | Trusted source verification, message type, version, intended target, and emitter restrictions |
+| Business effect creation | Is this specific action allowed on the current target object? | Object-level authorization, delegation, approval, state, limits, and invariants |
 
-Một broker bảo vệ tốt đường đọc giúp giảm nguồn có thể tiếp cận dữ liệu. Quyết định đổi trạng thái đơn hàng vẫn cần được bảo vệ tại dịch vụ áp dụng thay đổi.
+A broker that properly restricts read paths reduces which sources can access data. The decision to transition an order state must still be enforced at the service applying the change.
 
-Ví dụ: consumer được đọc hàng đợi yêu cầu hoàn tiền. Điều đó không tự cho phép nó hoàn bất kỳ số tiền nào cho bất kỳ đơn hàng nào. Nó còn phải xác minh nguồn yêu cầu, nghĩa vụ hoàn tiền, người được ủy quyền nếu có, đơn vị sở hữu, giới hạn và trạng thái thanh toán.
+For example, a consumer is allowed to read the refund request queue. That does not automatically allow it to refund any amount for any order. It must still verify the request source, refund obligation, authorized delegate if any, owning tenant, limits, and payment state.
 
-Quyền đọc cũng là một quyền quan trọng: thông điệp có thể chứa dữ liệu khách hàng, giá nội bộ hoặc thông tin giao dịch. Consumer chưa được phép đọc dữ liệu của một đơn vị thì không nên nhận toàn bộ payload rồi mới bỏ qua sau.
+Read permission is also critical: messages may contain customer data, internal pricing, or transaction details. A consumer not authorized to read a tenant's data should not ingest the full payload only to discard it later.
 
-## 3. Phân biệt các chủ thể tham gia
+## 3. Distinguishing participating principals
 
-Trong một lần xử lý có thể tồn tại nhiều danh tính:
+Multiple identities may exist during a single handling pass:
 
-| Chủ thể | Ý nghĩa | Sai lầm thường gặp |
+| Principal | Meaning | Common mistake |
 | --- | --- | --- |
-| Danh tính consumer | Dịch vụ đang thực hiện mã xử lý | Dùng quyền mạnh của dịch vụ để hợp thức hóa mọi yêu cầu |
-| Nguồn phát đã được xác minh | Dịch vụ hoặc thành phần được phép tạo thông điệp | Tin chuỗi `producerService` do payload tự khai |
-| Người khởi tạo | Người tạo yêu cầu nghiệp vụ ban đầu | Tin một `userId` mà không có bằng chứng ủy quyền |
-| Chủ thể được ủy quyền thực thi | Danh tính mà một quyền cấp cho phép hành động thay mặt | Cho phép một consumer khác dùng lại quyền không dành cho nó |
-| Đơn vị và chủ sở hữu đối tượng | Phạm vi dữ liệu, tài nguyên và quyền | Lấy `tenantId` từ body làm kết luận cuối cùng |
+| Consumer identity | Service executing the handling code | Using the service's broad privileges to legitimize any request |
+| Verified emitter | Service or component allowed to produce the message | Trusting a `producerService` string self-declared in the payload |
+| Initiator | Person who originally created the business request | Trusting a `userId` without delegation evidence |
+| Authorized execution principal | Identity granted permission to act on someone's behalf | Allowing another consumer to reuse a grant not meant for it |
+| Tenant and object owner | Scope of data, resources, and permissions | Taking `tenantId` from the body as the final authority |
 
-Nguồn phát hợp lệ vẫn có thể gửi yêu cầu ngoài phạm vi được cấp do lỗi hoặc bị xâm nhập. Cần ràng buộc nguồn với loại hành động, đơn vị và đối tượng hoặc nhóm đối tượng mà nó được phép tác động.
+Even a valid emitter can send out-of-scope requests due to bugs or compromise. You must bind the source to the action types, tenants, and objects or object groups it is permitted to affect.
 
-Tình huống **confused deputy** xảy ra khi consumer có quyền mạnh bị dẫn dắt làm việc mà người yêu cầu không được phép làm. Ví dụ, một dịch vụ tiếp nhận yêu cầu có thể gửi `orderId` do khách hàng nhập; consumer dùng tài khoản nội bộ để hoàn tiền cho đơn đó mà không kiểm tra quyền sở hữu.
+A **confused deputy** situation occurs when a privileged consumer is steered into doing work that the requester is not allowed to do. For example, an ingestion service might pass a customer-supplied `orderId`; the consumer uses its internal account to refund that order without verifying ownership.
 
-Cách bảo vệ là làm rõ chuỗi thẩm quyền và kiểm tra đối tượng tại nơi tạo tác động, thay vì suy ra quyền từ việc “thông điệp đã vào được hệ thống”.
+The defense is to make the chain of authority explicit and enforce object-level checks where the effect is applied, rather than inferring authority from "the message made it into the system."
 
-## 4. Chọn mô hình quyền theo ý nghĩa thông điệp
+## 4. Choosing an authorization model based on message semantics
 
-Không phải mọi thông điệp đều mang cùng ngữ nghĩa. Cần phân biệt lệnh đề nghị một tác động với sự kiện ghi nhận một sự thật đã xảy ra.
+Not all messages carry the same semantics. Distinguish commands proposing an effect from events recording an already-occurred fact.
 
-### 4.1. Lệnh được người dùng ủy quyền
+### 4.1. User-delegated commands
 
-Ví dụ: `ApproveRefundRequested` đề nghị phê duyệt hoàn tiền cho một đơn cụ thể.
+Example: `ApproveRefundRequested` proposes approving a refund for a specific order.
 
-Consumer cần bằng chứng cho biết ai được phép yêu cầu, ai được phép thực thi, hành động nào, phạm vi nào, thời hạn nào và những phê duyệt nào phải có. Nếu chính sách yêu cầu quyền còn hiệu lực khi xử lý, việc người dùng có quyền lúc gửi chưa đủ.
+The consumer needs evidence showing who may request, who may execute, what action, what scope, what expiration, and which approvals must exist. If policy requires the permission to remain valid at processing time, the user having permission at submission time is not enough.
 
-Một thông điệp được tiếp nhận lúc 10:00 nhưng xử lý lúc 10:20 có thể phải bị từ chối nếu quyền đã bị thu hồi hoặc phê duyệt đã hết hạn trước điểm quyết định thực thi.
+A message ingested at 10:00 but processed at 10:20 may need to be rejected if the permission was revoked or the approval expired before the execution decision point.
 
-### 4.2. Sự kiện về một nghiệp vụ đã commit
+### 4.2. Events about a committed business fact
 
-Ví dụ: `PaymentCaptured` thông báo rằng khoản thu đã được xác nhận và ghi nhận bền vững.
+Example: `PaymentCaptured` notifies that a payment collection was confirmed and durably recorded.
 
-Consumer cần xác minh nguồn được phép phát sự kiện đó, bằng chứng hoặc tham chiếu nghiệp vụ phù hợp, phạm vi đối tượng và chuyển trạng thái được phép. Nó có thể thực hiện một nghĩa vụ tiếp theo bằng thẩm quyền dịch vụ đã định.
+The consumer must verify that the source is authorized to emit that event, check supporting evidence or business references, check object scope, and verify allowed state transitions. It can then fulfill a downstream obligation under defined service authority.
 
-Không nhất thiết yêu cầu người dùng ban đầu còn quyền hiện tại để xử lý một sự thật đã commit. Nếu khách hàng đóng tài khoản sau khi thanh toán, hệ thống vẫn cần ghi nhận hoặc đối soát khoản thanh toán đúng cách.
+It is not necessarily required that the original user still retain active permissions to process an already-committed fact. If a customer closes their account after paying, the system must still record or reconcile the payment properly.
 
-Ngược lại, đặt tên `PaymentCaptured` không làm dữ liệu trở thành sự thật. Nguồn phát phải thực sự có thẩm quyền khẳng định sự kiện và sự kiện phải khớp với hợp đồng, danh tính giao dịch cùng các bất biến.
+Conversely, naming an event `PaymentCaptured` does not make its data true. The emitter must genuinely have authority to assert the event, and the event must match the contract, transaction identity, and invariants.
 
-### 4.3. Nghĩa vụ hệ thống
+### 4.3. System obligations
 
-Ví dụ: thu hồi quyền đến hạn, giải phóng giữ chỗ hoặc cập nhật trạng thái theo một quyết định đã được phê duyệt.
+Example: revoking expired access, releasing reservations, or updating state following an already-approved decision.
 
-Có thể dùng thẩm quyền dịch vụ giới hạn theo loại nghĩa vụ và đối tượng. Người dùng ban đầu hết phiên không nên vô tình ngăn một nghĩa vụ bảo vệ bắt buộc, nhưng consumer vẫn phải chứng minh nghĩa vụ tồn tại và các điều kiện hiện tại cho phép hành động.
+Service authority scoped by obligation type and object may be used. The original user's session expiring should not accidentally block a mandatory protective obligation, yet the consumer must still prove the obligation exists and current conditions permit the action.
 
-| Loại thông điệp | Căn cứ quyền chính | Điều phải tránh |
+| Message type | Primary basis of authority | What to avoid |
 | --- | --- | --- |
-| Lệnh được ủy quyền | Quyền cấp và chính sách thực thi tương ứng | Giữ quyền vô thời hạn từ một lần kiểm tra ở API |
-| Sự kiện đã commit | Nguồn có thẩm quyền và sự thật nghiệp vụ hợp lệ | Biến sự kiện tự khai thành quyền sửa mọi đối tượng |
-| Nghĩa vụ hệ thống | Chính sách dịch vụ và bản ghi nghĩa vụ | Tài khoản dịch vụ có quyền toàn cục không ràng buộc đối tượng |
+| Delegated command | Granted permission and corresponding execution policy | Retaining indefinite permission from a one-time API check |
+| Committed event | Authoritative source and valid business fact | Turning a self-declared event into authority to modify any object |
+| System obligation | Service policy and obligation record | A service account with global, object-unscoped privileges |
 
-Mỗi handler cần được gắn với mô hình rõ ràng. Không để cùng một handler lúc thì tin quyền người dùng, lúc thì tự chuyển sang quyền dịch vụ chỉ vì kiểm tra thất bại.
+Each handler must be bound to an explicit model. Never let the same handler rely on user permissions in one case and silently fall back to service privileges simply because a check failed.
 
-## 5. Các bất biến phân quyền của consumer
+## 5. Consumer authorization invariants
 
-Một tập bất biến minh họa:
+An illustrative set of invariants:
 
-1. Chỉ nguồn được phép mới tạo được loại thông điệp mà handler chấp nhận.
-2. Danh tính nguồn và các trường ảnh hưởng quyết định phải có bằng chứng toàn vẹn phù hợp với kiến trúc.
-3. Hành động chỉ tác động đối tượng thuộc đúng phạm vi được cấp; biết ID không tạo quyền.
-4. Lệnh được ủy quyền không vượt hành động, tham số, thời hạn hoặc hạn mức đã duyệt.
-5. Consumer không dùng quyền tài khoản dịch vụ để bù cho quyền người yêu cầu bị thiếu.
-6. Phê duyệt phải khớp nội dung và phiên bản nghiệp vụ; đổi số tiền hoặc người nhận không được giữ phê duyệt cũ.
-7. Một nghĩa vụ nghiệp vụ chỉ tạo tác động theo số lần được phép dù thông điệp bị giao lại.
-8. Thay đổi trạng thái phải hợp lệ ngay tại nơi áp dụng, kể cả khi payload phản ánh trạng thái cũ.
-9. Từ chối hoặc cách ly phải có dấu vết phù hợp; retry không biến một lệnh trái quyền thành hợp lệ.
-10. Mọi đường phát lại và thao tác hỗ trợ đều chịu cùng ràng buộc nghiệp vụ.
+1. Only authorized sources can produce the message types accepted by a handler.
+2. Source identity and decision-affecting fields must have integrity evidence appropriate to the architecture.
+3. Actions only affect objects within the granted scope; knowing an ID does not grant permission.
+4. Delegated commands do not exceed approved actions, parameters, expirations, or limits.
+5. The consumer does not use service account privileges to compensate for missing requester permissions.
+6. Approvals must match the business content and version; changing the amount or recipient must not preserve the old approval.
+7. A business obligation only produces effects the allowed number of times, even if the message is redelivered.
+8. State transitions must be valid at the point of application, even when the payload reflects stale state.
+9. Rejections or quarantines must leave an appropriate audit trail; retries do not turn an unauthorized command into a valid one.
+10. All replay paths and support operations are subject to the same business constraints.
 
-Những bất biến này phải được đặt trong lớp thực thi dùng chung hoặc nơi tạo tác động. Kiểm tra ở một màn hình quản trị không bảo vệ được đường worker gọi trực tiếp.
+These invariants must live in the shared execution layer or where effects are applied. Checks on an admin screen do not protect paths where a worker is invoked directly.
 
-## 6. Ngữ cảnh quyền trong thông điệp
+## 6. Authorization context inside messages
 
-Một lệnh có thể mang các tham chiếu sau:
+A command might carry the following references:
 
 ```json
 {
@@ -123,70 +123,70 @@ Một lệnh có thể mang các tham chiếu sau:
 }
 ```
 
-Đây là ví dụ cấu trúc, chưa có nghĩa các trường đã đáng tin. Consumer cần lấy nguồn đã xác minh từ cơ chế kết nối hoặc bảo vệ thông điệp phù hợp, rồi đối chiếu với chính sách phía máy chủ.
+This is a structural example; it does not mean the fields are already trustworthy. The consumer must obtain the verified source from an appropriate connection or message protection mechanism, then check against server-side policy.
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- `initiatorId` là tham chiếu cần xác minh; nó không tự chứng minh người đó đã ủy quyền.
-- `delegationId` cần trỏ tới quyền cấp hợp lệ, hoặc được thay bằng một chứng thư ủy quyền có điều kiện và cơ chế thu hồi phù hợp.
-- `intendedConsumer` giới hạn nơi quyền được dùng; consumer phải kiểm tra đích được cấp theo hợp đồng.
-- `expiresAt` do người gọi gửi không được kéo dài quyền cấp gốc. Quyết định phải xét cả các giới hạn có thẩm quyền liên quan.
-- `operationId` giúp xác định nghĩa vụ ổn định qua nhiều lần giao thông điệp.
-- `expectedOrderVersion` có thể phát hiện nội dung đã được duyệt trên phiên bản cũ, theo chính sách của thao tác.
+- `initiatorId` is a reference to be verified; it does not self-prove that the person delegated authority.
+- `delegationId` must point to a valid grant, or be replaced by a scoped delegation credential with appropriate conditions and revocation support.
+- `intendedConsumer` limits where the grant may be used; the consumer must check the authorized target per contract.
+- A caller-supplied `expiresAt` must not extend the underlying grant. Decisions must evaluate all relevant authoritative limits.
+- `operationId` stably identifies the obligation across multiple message deliveries.
+- `expectedOrderVersion` can detect content approved against an old version, per operation policy.
 
-Không đưa mật khẩu hoặc token phiên người dùng dài hạn vào payload để consumer tùy ý dùng lại. Quyền ủy nhiệm cần giới hạn rõ hành động, người nhận, phạm vi và thời gian.
+Do not place passwords or long-lived user session tokens in payloads for the consumer to reuse arbitrarily. Delegated authority must explicitly restrict action, recipient, scope, and duration.
 
-Nếu dùng chữ ký hoặc MAC, dữ liệu được bảo vệ phải bao phủ các trường có thể thay đổi quyết định, gồm định danh thông điệp, loại, đích, phạm vi, quyền cấp và nội dung nghiệp vụ. Cần một cách biểu diễn hoặc ký bytes được định nghĩa nhất quán; không tùy ý ký một bản JSON rồi xác minh một bản diễn giải khác.
+If using signatures or MACs, protected data must cover all fields capable of altering the decision, including message identifier, type, target, scope, grant, and business content. Use a consistently defined byte-signing or canonicalization scheme; do not arbitrarily sign one JSON representation and verify a differently parsed one.
 
-Xác minh toàn vẹn thành công chứng minh một mối liên hệ với khóa hoặc danh tính tin cậy theo giao thức. Quyết định nguồn đó có được yêu cầu hành động trên đối tượng này vẫn thuộc chính sách phân quyền.
+Successful integrity verification proves an association with a trusted key or identity under the protocol. Whether that source is authorized to request the action on this object still belongs to the authorization policy.
 
-## 7. Kiểm tra quyền theo đối tượng tại consumer
+## 7. Object-level authorization checks at the consumer
 
-Một quy trình xử lý nên trả lời tuần tự:
+A handling flow should answer sequentially:
 
-1. Nguồn đã được xác minh là ai, có được gửi loại thông điệp và phạm vi này không?
-2. Handler này có phải đích được phép của lệnh hoặc sự kiện không?
-3. Đây là lệnh ủy quyền, sự kiện đã commit hay nghĩa vụ hệ thống?
-4. Đối tượng thực tế thuộc đơn vị nào, đang ở phiên bản và trạng thái nào?
-5. Chuỗi thẩm quyền có cho phép đúng hành động và tham số hiện tại không?
-6. Tác động có làm sai bất biến, hạn mức hoặc phân tách nhiệm vụ không?
-7. Nghĩa vụ đã được thực hiện hoặc có một lần xử lý đang cạnh tranh chưa?
+1. Who is the verified source, and is it allowed to send this message type and scope?
+2. Is this handler an authorized target of the command or event?
+3. Is this a delegated command, committed event, or system obligation?
+4. Which tenant does the actual object belong to, and what are its current version and state?
+5. Does the chain of authority permit the exact action and current parameters?
+6. Does the effect violate invariants, limits, or separation of duties?
+7. Has the obligation already been executed, or is another attempt concurrently in flight?
 
-Ví dụ, khi xử lý `order-551`, consumer phải tải dữ liệu theo một phạm vi đã được xác minh và kiểm tra quan hệ sở hữu. Không chỉ so sánh hai trường `tenantId` cùng lấy từ payload rồi kết luận đã chống truy cập chéo đơn vị.
+For example, when handling `order-551`, the consumer must load data under a verified scope and verify ownership relationships. Never just compare two `tenantId` fields both taken from the payload and conclude cross-tenant access has been prevented.
 
-Đối tượng liên quan cũng phải được kiểm tra. Một đơn hàng đúng đơn vị không cho phép thay người nhận tiền sang một tài khoản ngoài phạm vi. Các tham số nhạy cảm như số tiền, giá đã duyệt và tài khoản nhận nên được đối chiếu với nguồn nghiệp vụ có thẩm quyền.
+Related objects must also be checked. A valid in-scope order must not allow swapping the payout recipient to an out-of-scope account. Sensitive parameters such as amounts, approved prices, and receiving accounts should be verified against authoritative business sources.
 
-Với batch, quyền phải bao phủ từng đối tượng. Cần quy định rõ toàn bộ batch là nguyên tử hay từng phần có kết quả độc lập. Không cho phép một đối tượng hợp lệ ở đầu danh sách làm căn cứ thực thi cho các đối tượng còn lại.
+For batches, authorization must cover every object. Specify clearly whether the entire batch is atomic or each item has an independent result. Never allow a valid first object in a list to serve as execution authority for the remaining objects.
 
-## 8. Thời điểm kiểm tra quyền và thu hồi
+## 8. Timing of authorization checks and revocation
 
-Thông điệp có thể nằm chờ lâu. Quyết định ở API tiếp nhận không đủ chứng minh lệnh được phép khi consumer thực hiện.
+Messages can wait in queues for a long time. An admission decision at the ingress API is insufficient to prove a command is permitted when the consumer executes.
 
-Đối với quyền yêu cầu còn hiệu lực tại thời điểm xử lý, consumer cần kiểm tra lại:
+For permissions required to remain valid at processing time, the consumer must re-verify:
 
-- Người hoặc dịch vụ được cấp còn được phép thực thi.
-- Quyền chưa hết hạn, bị thu hồi, bị thay thế hoặc hết hạn mức.
-- Phê duyệt vẫn khớp nội dung và phiên bản cần áp dụng.
-- Đối tượng chưa bị hủy, đóng hoặc chuyển sang trạng thái không cho phép.
-- Chính sách quy định cho lệnh vẫn được đáp ứng.
+- The granted user or service is still permitted to execute.
+- The grant has not expired, been revoked, superseded, or exhausted its quota.
+- The approval still matches the content and version to be applied.
+- The target object has not been cancelled, closed, or moved into a disallowed state.
+- Policy rules governing the command are still satisfied.
 
-Chữ ký của một token không tự thể hiện việc quyền đã bị thu hồi sau khi token được tạo. Nếu yêu cầu thu hồi phải có hiệu lực với các lệnh mới, cần tra trạng thái đủ nhất quán hoặc cơ chế xác minh tương đương.
+A token's signature does not by itself reflect whether permissions were revoked after the token was issued. If revocation must take effect for new commands, query sufficiently consistent state or use an equivalent verification mechanism.
 
-Trong cùng cơ sở dữ liệu, có thể phối hợp kiểm tra quyền và cập nhật bằng khóa hoặc phiên bản. Luồng thu hồi phải dùng giao thức tương ứng. Nếu transaction thu hồi đã có hiệu lực trước điểm kiểm tra của lệnh, lệnh phải bị chặn.
+Within the same database, authorization checks and updates can be coordinated using locks or versions. The revocation flow must follow the matching protocol. If a revocation transaction takes effect before the command's check point, the command must be blocked.
 
-Nếu lệnh đã giành quyền thực thi theo giao thức trước khi thu hồi hoàn tất, cần quy định rõ nó có thể hoàn tất hay phải bị ngăn ở một bước sau. Không hứa thu hồi hồi tố một tác động đã commit.
+If the command already acquired execution rights under the protocol before revocation completed, specify clearly whether it may finish or must be stopped at a later step. Never promise retroactive revocation of an already-committed effect.
 
-Khi quyền và tác động nằm ở các dịch vụ khác nhau, phải xác định độ trễ chấp nhận được và điểm quyết định có thẩm quyền. Cache quyền, thời hạn token ngắn hoặc một trường phiên bản không tự tạo ra bảo đảm thu hồi tức thời toàn hệ thống.
+When authorization and effects live in different services, define acceptable staleness and the authoritative decision point. Permission caches, short token lifetimes, or a version field do not by themselves guarantee instantaneous system-wide revocation.
 
-## 9. Minh họa luồng xử lý có transaction và inbox
+## 9. Illustrating a handling flow with transactions and inbox
 
-Mã giả kiểu Java dưới đây minh họa một handler phê duyệt hoàn tiền theo ủy quyền. Nó giả định dữ liệu quyền, nghiệp vụ, inbox và outbox có thể được bảo vệ trong cùng cơ sở dữ liệu. Các repository và chính sách cần được triển khai theo cơ chế transaction thực tế.
+The Java-style pseudocode below illustrates a delegated refund approval handler. It assumes authorization, business, inbox, and outbox data can be protected within the same database. Repositories and policies must be implemented according to actual transaction mechanics.
 
 ```java
 Disposition handle(TrustedDelivery delivery, byte[] rawMessage) {
     VerifiedMessage message = verifier.verifyAndParse(delivery, rawMessage);
 
-    // Nguồn lấy từ bằng chứng tin cậy, không từ producerService trong body.
+    // Source comes from trusted evidence, not from producerService in the body.
     VerifiedScope scope = sourcePolicy.requireAllowed(
         message.sourceIdentity(),
         message.type(),
@@ -201,7 +201,7 @@ Disposition handle(TrustedDelivery delivery, byte[] rawMessage) {
         entry.requireSameProtectedContent(message);
 
         if (entry.isCompleted()) {
-            // Không tạo tác động và không trả payload nghiệp vụ ra ngoài.
+            // Cause no effect and do not return business payload externally.
             return Disposition.ACK_DUPLICATE;
         }
 
@@ -243,208 +243,207 @@ Disposition handle(TrustedDelivery delivery, byte[] rawMessage) {
 }
 ```
 
-Hàm `requireDelegatedRefundApproval` phải kiểm tra đủ các quan hệ có ý nghĩa, chẳng hạn:
+The `requireDelegatedRefundApproval` function must verify all meaningful relationships, such as:
 
-- Quyền dành cho đúng consumer và chủ thể khởi tạo đã được xác minh.
-- Hành động `REFUND_APPROVE` nằm trong quyền cấp.
-- Đơn vị, đơn hàng và yêu cầu hoàn tiền khớp nhau.
-- Số tiền, người nhận, phiên bản được duyệt và hạn mức nằm trong phạm vi.
-- Quyền và phê duyệt còn hiệu lực tại điểm quyết định.
-- Người phê duyệt độc lập với người yêu cầu nếu chính sách bắt buộc.
-- Nghĩa vụ và đối tượng không bị hủy hoặc bị thay thế theo điều kiện liên quan.
+- The grant is intended for the right consumer and verified initiating principal.
+- The `REFUND_APPROVE` action is included in the grant.
+- Tenant, order, and refund request match.
+- Amount, recipient, approved version, and limits are within scope.
+- The grant and approval are still valid at the decision point.
+- The approver is independent from the requester if policy mandates separation of duties.
+- The obligation and object have not been cancelled or superseded under relevant conditions.
 
-Một số điều kiện của giao thức:
+Protocol conditions:
 
-1. Inbox có ràng buộc duy nhất theo phạm vi đã chọn; hai consumer xử lý đồng thời không được cùng tạo hai bản ghi tự do.
-2. Dấu vân tay hoặc nội dung bảo vệ của thông điệp phải bao gồm dữ liệu ảnh hưởng quyết định. Cùng ID nhưng khác nội dung là xung đột cần xử lý, không phải bản sao hợp lệ.
-3. Kho nghĩa vụ nghiệp vụ cũng có ràng buộc chống trùng riêng. Hai `messageId` khác nhau vẫn có thể yêu cầu cùng một lần phê duyệt.
-4. Các đường thu hồi, sửa quyền, sửa yêu cầu hoàn tiền và thực thi phải tuân giao thức khóa hoặc phiên bản nhất quán.
-5. Thời gian dùng để xét hạn được lấy sau các bước chờ khóa cần thiết, với ngữ nghĩa nguồn thời gian đã xác định.
-6. Audit, outbox, kết quả nghiệp vụ và inbox được commit cùng nhau trong mô hình này.
-7. Consumer chỉ xác nhận thông điệp sau khi transaction cần thiết đã commit thành công.
+1. The inbox has a unique constraint on the chosen scope; two concurrent consumers must never freely create two records.
+2. The message fingerprint or protected content must include decision-affecting data. Same ID with different content is a conflict to handle, not a valid duplicate.
+3. The business obligation store also has its own deduplication constraint. Two different `messageId` values can still request the same approval.
+4. Revocation, permission modification, refund modification, and execution paths must follow consistent locking or versioning protocols.
+5. The timestamp used for expiration checks is obtained after necessary lock waits, with well-defined clock semantics.
+6. Audit, outbox, business outcome, and inbox commit together in this model.
+7. The consumer acknowledges the message only after the required transaction has committed successfully.
 
-Nếu tiến trình chết sau commit nhưng trước xác nhận với broker, thông điệp có thể được giao lại. Inbox đã hoàn tất giúp nhận ra bản giao lại chính xác và không thực hiện lần nữa.
+If the process crashes after commit but before broker acknowledgment, the message may be redelivered. A completed inbox entry accurately identifies the redelivery and avoids executing again.
 
-Nhánh `ACK_DUPLICATE` chỉ xác nhận một thông điệp đã có kết quả bền vững hoặc một nghĩa vụ đã được xử lý theo điều kiện của nhánh đó. Nó không trả kết quả nhạy cảm cho một người gọi tùy ý. Nếu có API đọc biên nhận, API đó cần phân quyền đọc riêng.
+The `ACK_DUPLICATE` branch only acknowledges a message that already has a durable outcome or an obligation already processed under that branch's conditions. It does not return sensitive results to an arbitrary caller. If a receipt-reading API exists, that API needs its own read authorization.
 
-## 10. Inbox và idempotency không thay thế quyền
+## 10. Inbox and idempotency do not replace authorization
 
-Có hai bài toán khác nhau:
+There are two distinct problems:
 
-- Inbox ngăn cùng một thông điệp gây tác động lặp trong phạm vi handler đã chọn.
-- Idempotency nghiệp vụ ngăn cùng một nghĩa vụ được thực hiện lại qua các thông điệp hoặc đường gọi khác nhau.
+- Inbox prevents the same message from causing repeated effects within the chosen handler scope.
+- Business idempotency prevents the same obligation from being executed again across different messages or invocation paths.
 
-Ví dụ, hai thông điệp `msg-742` và `msg-743` cùng đề nghị phê duyệt `refund-208`. Inbox có thể coi đó là hai thông điệp khác nhau. Ràng buộc nghiệp vụ vẫn phải ngăn việc phê duyệt hoặc chi trả trùng cho cùng nghĩa vụ.
+For example, two messages `msg-742` and `msg-743` both propose approving `refund-208`. The inbox may treat them as two separate messages. Business constraints must still prevent duplicate approval or payout for the same obligation.
 
-Ngược lại, một thông điệp có ID mới và khóa idempotency hợp lệ vẫn phải qua phân quyền. Chống trùng không làm một lệnh ngoài phạm vi trở thành hợp lệ.
+Conversely, a message with a new ID and a valid idempotency key must still pass authorization. Deduplication never makes an out-of-scope command valid.
 
-Với thông điệp đã hoàn tất và được giao lại nguyên vẹn, có thể xác nhận bản sao sau khi xác minh nguồn, nội dung bảo vệ và biên nhận phù hợp, dù quyền thực thi ban đầu nay đã hết hạn. Không có tác động mới trong trường hợp đó.
+For a completed message redelivered intact, the duplicate may be acknowledged after verifying source, protected content, and matching receipt, even if the original execution permission has since expired. No new effect occurs in that case.
 
-Với một yêu cầu tạo tác động mới, consumer phải áp dụng chính sách quyền tương ứng. Không dùng một biên nhận cũ cho một payload đã đổi số tiền, đối tượng hoặc người nhận.
+For a request creating a new effect, the consumer must enforce the applicable authorization policy. Never reuse an old receipt for a payload whose amount, target object, or recipient changed.
 
-Thời gian giữ inbox cần phù hợp cửa sổ giao lại và nhu cầu kiểm toán. Nếu xóa inbox sớm, bất biến hoặc biên nhận nghiệp vụ vẫn phải ngăn một tác động cũ bị tạo lại. Hết thời gian lưu bản sao kỹ thuật không làm phát sinh quyền thực hiện nghiệp vụ thêm lần nữa.
+Inbox retention must match the redelivery window and audit needs. If the inbox is purged early, business invariants or receipts must still prevent an old effect from being re-created. Technical duplicate retention expiring never creates permission to perform a business action a second time.
 
-## 11. Xử lý từ chối, lỗi tạm thời và thông điệp không rõ kết quả
+## 11. Handling rejections, transient errors, and unknown outcomes
 
-Mọi trường hợp xử lý thất bại không nên cùng đi vào một vòng retry.
+Not all failures should enter the same retry loop.
 
-| Tình huống | Quyết định điển hình | Điều phải giữ |
+| Situation | Typical decision | What to preserve |
 | --- | --- | --- |
-| Không xác minh được nguồn hoặc tính toàn vẹn | Từ chối hoặc cách ly theo chính sách | Không tạo tác động; không tin metadata chưa được xác minh |
-| Nguồn không được phép gửi loại hành động | Từ chối có kiểm toán | Không chuyển sang handler quyền mạnh hơn |
-| Lệnh ngoài phạm vi đơn vị hoặc đối tượng | Từ chối | Không làm lộ thông tin đối tượng không được phép |
-| Quyền đã hết hạn hoặc bị thu hồi | Kết quả bị từ chối theo chính sách | Retry không kéo dài quyền |
-| Dịch vụ quyết định quyền không phản hồi | Giữ lỗi có thể thử lại hoặc chuyển xử lý có giới hạn | Không tự cho phép vì thiếu quyết định |
-| Nghĩa vụ đã hoàn tất | Xử lý bản sao theo bằng chứng | Không tạo thêm tác động |
-| Gọi bên ngoài bị timeout sau khi đã gửi | Đối soát kết quả | Không giả định chắc chắn chưa thực hiện |
+| Cannot verify source or integrity | Reject or quarantine per policy | Cause no effect; do not trust unverified metadata |
+| Source not allowed to send this action type | Auditable rejection | Do not route to a higher-privileged handler |
+| Command outside tenant or object scope | Reject | Do not leak unauthorized object details |
+| Permission expired or revoked | Rejected outcome per policy | Retries must not extend expired permissions |
+| Authorization decision service unavailable | Keep retryable error or route to bounded handling | Do not allow by default due to missing decision |
+| Obligation already completed | Handle duplicate per evidence | Cause no additional effect |
+| External call timed out after dispatch | Reconcile outcome | Do not assume with certainty that it did not execute |
 
-Việc từ chối một lệnh có thể là kết quả nghiệp vụ cuối cùng cần báo lại cho hệ thống yêu cầu. Cần phân biệt kết quả đó với việc thông điệp không thể xác thực hoặc không thể phân tích.
+Rejecting a command can be a final business outcome that must be reported back to the requesting system. Distinguish that outcome from messages that cannot be authenticated or parsed.
 
-Nếu transaction xử lý bị rollback, bản ghi từ chối trong cùng transaction cũng có thể mất. Đường ghi nhận từ chối hoặc cách ly phải được thiết kế phù hợp để có bằng chứng bền vững mà không tạo tác động nghiệp vụ trái phép.
+If the handling transaction rolls back, a rejection record written inside the same transaction can also be lost. Rejection or quarantine recording paths must be designed appropriately to preserve durable evidence without creating unauthorized business effects.
 
-Quyết định xác nhận, từ chối giao lại hoặc chuyển DLQ phụ thuộc giao thức broker. Dù dùng cơ chế nào, không nên loại bỏ thông điệp cần điều tra trước khi bằng chứng tối thiểu và trạng thái xử lý đã được lưu theo chính sách.
+Decisions to acknowledge, reject redelivery, or move to DLQ depend on the broker protocol. Regardless of the mechanism, messages needing investigation must not be discarded before minimum evidence and handling state are persisted per policy.
 
-Khi có lỗi phân quyền tạm thời, retry cần ngân sách và thời hạn. Một lệnh hết hạn trong lúc chờ phải được xét lại theo thời gian hiện tại; thời gian retry không làm đứng đồng hồ quyền.
+For transient authorization errors, retries need budgets and deadlines. A command that expires while waiting must be re-evaluated against current time; retry duration does not pause the permission clock.
 
-## 12. Phát lại, DLQ và công cụ vận hành
+## 12. Replay, DLQ, and operational tooling
 
-DLQ là nơi giữ thông điệp không xử lý được. Nó không cấp thêm thẩm quyền cho thông điệp.
+A DLQ holds messages that could not be processed. It grants no additional authority to the message.
 
-Một đường phát lại cần giữ hoặc xác minh được:
+A replay path must preserve or verify:
 
-- Nguồn ban đầu và bằng chứng của nội dung cần bảo vệ.
-- Handler, đơn vị và đối tượng đích.
-- Định danh nghĩa vụ và các khóa chống trùng liên quan.
-- Quyền hoặc căn cứ nghiệp vụ phải dùng khi thực thi lại.
-- Lý do phát lại, người thực hiện và phê duyệt bổ sung nếu cần.
+- Original source and evidence of the content requiring protection.
+- Handler, tenant, and target object.
+- Obligation identifier and associated deduplication keys.
+- Authorization or business grounds to apply upon re-execution.
+- Replay reason, operator, and additional approvals if required.
 
-Thông điệp có thể được bọc trong một envelope của công cụ vận hành. Consumer phải phân biệt danh tính công cụ phát lại với căn cứ thẩm quyền ban đầu. Việc công cụ có quyền đọc DLQ không có nghĩa mọi payload bên trong đều được thi hành bằng quyền quản trị.
+A message may be wrapped in an operational tool envelope. The consumer must distinguish the replay tool's identity from the original authority basis. The fact that a tool has permission to read the DLQ does not mean every payload inside may be executed with administrative privileges.
 
-Nếu nội dung nghiệp vụ được sửa, đó là một lệnh mới hoặc một phiên bản cần xem xét lại theo chính sách. Không giữ chữ ký, phê duyệt hoặc biên nhận cũ cho nội dung đã thay đổi.
+If business content is modified, it is a new command or a new version requiring re-evaluation under policy. Do not keep old signatures, approvals, or receipts for altered content.
 
-Quyền xem payload, quyền chọn phát lại và quyền tạo tác động là các quyền riêng. Giao diện hỗ trợ cần kiểm tra theo đơn vị và đối tượng, thay vì cho mọi người trực vận hành xem hoặc phát lại toàn bộ hệ thống.
+Permission to view payloads, permission to select for replay, and permission to cause effects are separate permissions. Support interfaces must enforce checks by tenant and object, rather than letting every on-call operator view or replay across the entire system.
 
-Phát lại hàng loạt cũng phải có kiểm soát tác động và kết quả từng nghĩa vụ. Không để một thao tác vận hành vô tình tạo hàng nghìn tác động mới chỉ vì các bản ghi inbox đã hết hạn lưu.
+Batch replays must also enforce effect controls and per-obligation outcomes. Never let an operational action accidentally create thousands of new effects simply because inbox records expired.
 
-## 13. Quyền của consumer đối với broker và dữ liệu
+## 13. Consumer permissions toward brokers and data
 
-Ngoài quyết định nghiệp vụ, cần hạn chế quyền kỹ thuật của consumer:
+Beyond business decisions, restrict the consumer's technical privileges:
 
-- Dùng danh tính dịch vụ có thể truy vết, tách theo nhu cầu triển khai và ranh giới tin cậy phù hợp.
-- Chỉ cho đọc các nguồn và tham gia các nhóm nhận hoặc hàng đợi được phép theo cơ chế của broker.
-- Giới hạn khả năng tạo nguồn thông điệp, sửa cấu hình định tuyến, quản trị quyền hoặc ghi vào nguồn khác.
-- Hạn chế quyền cơ sở dữ liệu và API đích theo vai trò dịch vụ.
-- Kiểm soát ai có thể truy cập log, DLQ, thông tin kết nối và bí mật của consumer.
+- Use traceable service identities, separated by deployment needs and appropriate trust boundaries.
+- Allow reading only authorized sources and joining authorized consumer groups or queues under broker controls.
+- Restrict abilities to create message sources, alter routing configurations, administer permissions, or write to other sources.
+- Restrict database and target API permissions by service role.
+- Control who can access the consumer's logs, DLQs, connection credentials, and secrets.
 
-Tên topic, queue hoặc group không tự chứng minh thẩm quyền của nội dung. Cũng không nên xây chính sách chỉ từ một phần tên do người gọi chọn, chẳng hạn “topic chứa tenant-17 thì được tác động mọi dữ liệu của tenant-17”.
+Topic, queue, or group names do not by themselves prove content authority. Nor should policies be built solely from a caller-chosen naming substring, such as "if the topic contains `tenant-17`, it may modify any data of `tenant-17`."
 
-Với dữ liệu đa đơn vị, lựa chọn kiến trúc có thể là tách nguồn, tách consumer hoặc dùng một dịch vụ trung tâm được cấp phạm vi rõ. Dù chọn cách nào, phải kiểm soát cả việc đọc payload lẫn tác động. Một bộ lọc trong handler không thu hồi được dữ liệu đã bị consumer đọc hoặc ghi vào log.
+For multi-tenant data, architectural options include separating sources, separating consumers, or using a clearly scoped central service. Whichever approach is chosen, control both payload reads and effects. A filter inside the handler cannot take back data the consumer has already read or logged.
 
-Thu hồi danh tính consumer cần được phối hợp với thông điệp đang xử lý, quyền kết nối và khả năng gọi đích. Dừng nhận thông điệp mới chưa chắc dừng một thao tác bên ngoài đang chạy; cần hiểu giới hạn của từng cơ chế.
+Revoking a consumer identity must be coordinated with in-flight messages, connection rights, and target-calling capabilities. Stopping new message consumption does not necessarily stop an in-flight external operation; understand the limits of each mechanism.
 
-## 14. Giữ ngữ cảnh quyền qua các bước xử lý
+## 14. Preserving authorization context across processing steps
 
-### 14.1. Không để ngữ cảnh của thông điệp này rò sang thông điệp khác
+### 14.1. Do not let one message's context leak into another
 
-Consumer có thể xử lý đồng thời nhiều đơn vị trên cùng tiến trình. Một biến toàn cục hoặc `ThreadLocal` không được dọn đúng cách có thể khiến thông điệp sau chạy dưới phạm vi đơn vị của thông điệp trước.
+A consumer may process multiple tenants concurrently within the same process. An improperly cleared global variable or `ThreadLocal` can cause a subsequent message to execute under the previous message's tenant scope.
 
-Ưu tiên truyền ngữ cảnh quyền bất biến theo từng lần gọi. Nếu framework dùng ngữ cảnh theo luồng hoặc theo tác vụ bất đồng bộ, cần bảo đảm thiết lập, truyền và giải phóng đúng vòng đời. Không suy ra đơn vị hiện tại từ một giá trị được giữ lại sau lần xử lý cũ.
+Prefer passing immutable authorization context per invocation. If a framework uses thread-scoped or async-task-scoped context, ensure proper setup, propagation, and teardown across its lifecycle. Never infer the current tenant from a value left over from a prior handling pass.
 
-### 14.2. Không biến việc gửi tiếp thành chuyển toàn bộ quyền
+### 14.2. Do not turn forwarding into transferring full privileges
 
-Consumer A có thể gọi dịch vụ B hoặc phát một lệnh tiếp theo. Quyền của A trong bước hiện tại không tự áp dụng cho mọi bước tiếp theo.
+Consumer A may call Service B or emit a follow-up command. A's permissions in the current step do not automatically apply to all downstream steps.
 
-Dịch vụ B cần xác định nguồn có thẩm quyền, phạm vi đối tượng và căn cứ hành động của riêng nó. Nếu chuyển quyền ủy nhiệm, quyền đó cần dành cho B và giới hạn theo đúng mục đích; không gửi một thông tin vai trò tổng quát như `ADMIN` để B tự tin tưởng.
+Service B must verify its own authoritative source, object scope, and basis for action. If delegating authority, that delegation must be scoped specifically to B and restricted to the exact purpose; never forward a broad role claim such as `ADMIN` for B to trust blindly.
 
-Một sự kiện `RefundApproved` có thể làm phát sinh nghĩa vụ chi trả theo chính sách dịch vụ. Handler chi trả phải xác minh phê duyệt và nghĩa vụ tương ứng; không cho phép bất kỳ nguồn nào gửi sự kiện cùng tên để chuyển tiền.
+A `RefundApproved` event may create a payout obligation under service policy. The payout handler must verify the approval and corresponding obligation; never allow arbitrary sources to send an event of the same name to transfer funds.
 
-### 14.3. Kiểm soát thứ tự và trạng thái theo ngữ nghĩa
+### 14.3. Enforcing ordering and state semantically
 
-Thông điệp có thể đến chậm, lặp hoặc sai thứ tự. Một lệnh trên phiên bản đối tượng cũ có thể phải bị từ chối. Một sự kiện lịch sử hợp lệ lại có thể vẫn cần được ghi nhận hoặc đối soát.
+Messages can arrive late, duplicated, or out of order. A command targeting an old object version may have to be rejected. A valid historical event, on the other hand, may still need to be recorded or reconciled.
 
-Không áp dụng cùng một quy tắc “phiên bản khác hiện tại thì bỏ” cho mọi loại thông điệp. Cần xác định handler đang cập nhật trạng thái hiện hành, xử lý nghĩa vụ hay xây dựng lịch sử.
+Do not apply a single rule of "drop if version differs from current" to every message type. Determine whether the handler is updating current state, processing an obligation, or building history.
 
-Dùng phiên bản, định danh nghĩa vụ và máy trạng thái phù hợp. Thời gian do payload tự khai hoặc thứ tự nhận của worker không phải bằng chứng đủ để ghi đè dữ liệu đã mới hơn.
+Use versions, obligation identifiers, and state machines appropriately. A self-declared timestamp in the payload or worker arrival order is not sufficient evidence to overwrite newer data.
 
-## 15. Audit và bằng chứng quyết định
+## 15. Audit and decision evidence
 
-Một bản ghi quyết định hữu ích thường bao gồm:
+A useful decision record typically includes:
 
-- Handler và danh tính consumer thực thi.
-- Nguồn đã xác minh, `messageId`, `operationId` và định danh lần xử lý.
-- Loại thông điệp, phiên bản schema và phiên bản chính sách liên quan.
-- Chủ thể khởi tạo, quyền cấp hoặc căn cứ nghĩa vụ hệ thống.
-- Đơn vị, đối tượng, hành động và giới hạn đã được kiểm tra.
-- Thời điểm quyết định, kết quả cho phép hoặc từ chối và mã lý do có cấu trúc.
-- Kết quả nghiệp vụ hoặc liên kết đến biên nhận và sự kiện đã lưu.
+- Handler and executing consumer identity.
+- Verified source, `messageId`, `operationId`, and processing attempt identifier.
+- Message type, schema version, and relevant policy version.
+- Initiating principal, grant, or system obligation basis.
+- Tenant, object, action, and limits checked.
+- Decision timestamp, allow/deny outcome, and structured reason code.
+- Business outcome or links to persisted receipts and events.
 
-Không ghi token, bí mật kết nối, toàn bộ thông tin thanh toán hoặc payload nhạy cảm chỉ để tiện điều tra. Có thể dùng định danh và dấu vân tay nội dung được chuẩn hóa phù hợp để đối chiếu.
+Do not log tokens, connection secrets, full payment details, or sensitive payloads purely for debugging convenience. Use identifiers and properly normalized content fingerprints for correlation.
 
-Với thông điệp chưa xác minh, các chuỗi tự khai phải được đánh dấu đúng nguồn gốc và giới hạn độ dài. Không để dữ liệu đó giả mạo danh tính trong log, chèn nội dung điều khiển hoặc làm tăng vô hạn số nhãn theo dõi.
+For unverified messages, self-declared strings must be labeled with their true origin and length-bounded. Never allow such data to spoof identities in logs, inject control content, or cause unbounded cardinality in monitoring tags.
 
-Cảnh báo nên giúp phát hiện các mẫu như nhiều yêu cầu chéo đơn vị, lặp cùng ID với nội dung khác, dùng quyền hết hạn hoặc một nguồn cố gửi loại hành động ngoài phạm vi. Cảnh báo hỗ trợ phát hiện; quyết định chặn vẫn phải nằm ở đường thực thi.
+Alerts should help detect patterns such as frequent cross-tenant requests, repeated IDs with differing content, use of expired grants, or a source attempting to send out-of-scope action types. Alerts assist detection; blocking decisions must still reside on the execution path.
 
-## 16. Tình huống xuyên suốt: phê duyệt hoàn tiền qua hàng đợi
+## 16. End-to-end scenario: queued refund approval
 
-Giả sử `user-31` được cấp quyền phê duyệt yêu cầu hoàn tiền `refund-208` của `tenant-17`, có hạn mức và yêu cầu độc lập với người tạo yêu cầu.
+Suppose `user-31` is granted permission to approve refund request `refund-208` for `tenant-17`, subject to a limit and separation from the requester.
 
-1. API tiếp nhận xác minh người dùng và tạo lệnh gắn với quyền cấp, đối tượng và phiên bản cần duyệt. Nó không cho người dùng tự chọn vai trò hoặc đơn vị ngoài phạm vi.
-2. Nguồn phát được phép đưa lệnh tới consumer phê duyệt. Bằng chứng nguồn và nội dung được giữ theo giao thức đã định.
-3. Consumer xác minh nguồn, loại thông điệp và đích. Nó lấy quyền cấp và dữ liệu hoàn tiền từ nguồn có thẩm quyền.
-4. Trong phạm vi đồng bộ phù hợp, consumer kiểm tra quyền hiện tại, số tiền, đối tượng, phê duyệt, phân tách nhiệm vụ và trạng thái.
-5. Consumer ghi kết quả phê duyệt, biên nhận nghĩa vụ, audit, outbox và inbox theo transaction đã chọn.
-6. Nếu tiến trình chết sau commit nhưng trước xác nhận broker, bản giao lại được nhận diện và không tạo thêm lần phê duyệt.
-7. Nếu một lệnh có ID mới vẫn nhắm cùng nghĩa vụ, ràng buộc nghiệp vụ ngăn tác động trùng.
-8. Nếu quyền đã bị thu hồi trước điểm kiểm tra có hiệu lực, lệnh bị từ chối. Consumer không chuyển sang dùng quyền quản trị của chính nó để tiếp tục.
-9. Khi một dịch vụ khác xử lý nghĩa vụ chi trả, nó xác minh căn cứ phê duyệt và bất biến chi trả riêng, không chỉ tin tên sự kiện.
+1. The ingress API authenticates the user and creates a command bound to the grant, target object, and version to approve. It does not let the user pick roles or out-of-scope tenants.
+2. An authorized emitter delivers the command to the approval consumer. Source and content evidence are preserved per the defined protocol.
+3. The consumer verifies source, message type, and target. It fetches the grant and refund data from authoritative sources.
+4. Within an appropriate synchronization scope, the consumer checks current permission, amount, object, approval, separation of duties, and state.
+5. The consumer persists the approval outcome, obligation receipt, audit, outbox, and inbox according to the chosen transaction model.
+6. If the process crashes after commit but before broker acknowledgment, redelivery is recognized and creates no additional approval.
+7. If a command with a new ID targets the same obligation, business constraints prevent duplicate effects.
+8. If the permission was revoked before the effective check point, the command is rejected. The consumer does not switch to its own administrative privileges to proceed.
+9. When another service handles the payout obligation, it independently verifies the approval evidence and payout invariants rather than merely trusting an event name.
 
-Nếu thông điệp bị đưa vào DLQ rồi phát lại sau nhiều giờ, quyền và trạng thái cần được đánh giá theo mô hình của lệnh. Người vận hành không thể làm quyền hết hạn sống lại bằng cách bấm “replay”.
+If the message is sent to the DLQ and replayed hours later, permissions and state must be evaluated under the command's model. An operator cannot resurrect expired permissions by clicking "replay."
 
-## 17. Kiểm thử phân quyền của consumer
+## 17. Testing consumer authorization
 
-Kiểm thử cần quan sát cả quyết định, dữ liệu nghiệp vụ, hạn mức, inbox, outbox và biên nhận. Một mã lỗi hoặc log từ chối không chứng minh rằng tác động chưa xảy ra.
+Tests must observe decisions, business data, limits, inbox, outbox, and receipts. An error code or rejection log alone does not prove an effect did not occur.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Dịch vụ không có quyền đọc nguồn | Broker chặn theo chính sách áp dụng |
-| Payload tự khai nguồn hoặc vai trò quản trị | Không được tin nếu thiếu căn cứ đã xác minh |
-| Nguồn hợp lệ gửi loại hành động ngoài phạm vi | Bị từ chối trước tác động |
-| Sửa đích nhận hoặc trường ảnh hưởng quyền | Không vượt kiểm tra toàn vẹn và ràng buộc đích |
-| Đổi đơn vị hoặc ID đối tượng trong lệnh | Không tác động chéo đơn vị hoặc đối tượng ngoài quyền |
-| Đơn đúng phạm vi nhưng người nhận tiền bị thay | Bị chặn bằng kiểm tra tham số và quan hệ nghiệp vụ |
-| Quyền hết hạn trong lúc chờ hàng đợi | Lần thực thi mới bị từ chối theo chính sách |
-| Thu hồi cạnh tranh với transaction thực thi | Kết quả tuân điểm quyết định đã công bố |
-| Người yêu cầu tự phê duyệt khi chính sách cấm | Không tạo kết quả phê duyệt hợp lệ |
-| Hai bản giao cùng thông điệp chạy đồng thời | Một tác động, biên nhận và hạn mức nhất quán |
-| Cùng ID nhưng nội dung khác | Xử lý xung đột, không dùng kết quả cũ cho nội dung mới |
-| Hai ID khác nhau cho cùng nghĩa vụ | Không tạo tác động nghiệp vụ trùng |
-| Tiến trình chết sau commit trước ACK | Bản giao lại không thực hiện lần nữa |
-| Quyền hiện tại mất nhưng bản sao đã hoàn tất được giao lại | Không thực thi mới; xử lý bản sao theo bằng chứng phù hợp |
-| Dịch vụ phân quyền tạm thời không phản hồi | Không tự cho phép hoặc nâng quyền consumer |
-| Phát lại DLQ với payload đã sửa | Không giữ căn cứ quyền hoặc phê duyệt của nội dung cũ |
-| Consumer xử lý xen kẽ hai đơn vị | Không rò ngữ cảnh quyền giữa các lần gọi |
-| Nguồn sự kiện không có thẩm quyền khẳng định sự thật | Không tạo nghĩa vụ chỉ từ tên sự kiện |
-| Người dùng mất quyền sau nghiệp vụ đã commit | Nghĩa vụ hệ thống hợp lệ vẫn được xử lý theo mô hình riêng |
-| Gọi bên ngoài timeout sau khi đã thực hiện | Đối soát và chống lặp, không tùy tiện gửi một lệnh mới |
+| Service lacks permission to read source | Broker blocks per applicable policy |
+| Payload self-declares source or admin role | Not trusted without verified evidence |
+| Valid source sends out-of-scope action type | Rejected before causing an effect |
+| Target or authorization-affecting field modified | Fails integrity checks and target binding |
+| Tenant or object ID swapped in command | No cross-tenant or unauthorized object effect |
+| In-scope order, but payout recipient swapped | Blocked by parameter and business relationship checks |
+| Permission expires while waiting in queue | New execution rejected per policy |
+| Revocation races with execution transaction | Outcome follows published decision point |
+| Requester attempts self-approval when policy forbids it | No valid approval result created |
+| Two deliveries of same message run concurrently | Single effect, consistent receipt and limits |
+| Same ID with different content | Conflict handled; old result not reused for new content |
+| Two different IDs for same obligation | No duplicate business effect created |
+| Process crashes after commit before ACK | Redelivery does not execute again |
+| Current permission lost, yet completed duplicate redelivered | No new execution; duplicate handled per appropriate evidence |
+| Authorization service temporarily unavailable | Consumer does not self-allow or escalate privileges |
+| DLQ replay with modified payload | Does not retain authorization or approval evidence of old content |
+| Consumer interleaves two tenants | No authorization context leakage across invocations |
+| Event source lacks authority to assert fact | Does not create obligation from event name alone |
+| User loses permission after business fact committed | Valid system obligation still processed under its own model |
+| External call times out after executing | Reconciled and deduplicated; no arbitrary new command sent |
 
-Với cạnh tranh thu hồi, dùng điểm đồng bộ để chủ động tạo thứ tự khóa, quyết định và commit. Với hết hạn, dùng nguồn thời gian có thể điều khiển và kiểm tra trước hạn, đúng hạn, sau hạn.
+For revocation races, use synchronization points to deliberately drive lock, decision, and commit orderings. For expirations, use a controllable clock and test before expiration, at expiration, and after expiration.
 
-Với sự kiện đã commit, kiểm thử cả bằng chứng sự thật lẫn nghĩa vụ tiếp theo. Với lệnh ủy quyền, kiểm thử quyền hiện tại và phạm vi. Hai nhóm này cần các kỳ vọng khác nhau; gộp chúng vào một ca “user có role” sẽ bỏ sót quyết định quan trọng.
+For committed events, test both fact evidence and downstream obligations. For delegated commands, test current permissions and scope. These two groups require different expectations; lumping them into a single "user has role" test misses critical decisions.
 
-## 18. Những quyết định cần rõ trước khi triển khai
+## 18. Decisions to clarify before implementation
 
-Một thiết kế consumer đủ cụ thể cần trả lời được:
+A sufficiently concrete consumer design must answer:
 
-1. Consumer được đọc nguồn nào và dữ liệu của những đơn vị nào?
-2. Nguồn nào được phép gửi từng loại thông điệp và phạm vi?
-3. Mỗi handler xử lý lệnh ủy quyền, sự kiện đã commit hay nghĩa vụ hệ thống?
-4. Danh tính, quyền cấp và các trường ảnh hưởng quyết định được xác minh thế nào?
-5. Quyền theo đối tượng, tham số, phê duyệt và trạng thái được kiểm tra tại đâu?
-6. Thu hồi hoặc hết hạn ảnh hưởng thế nào đến lệnh chờ và lệnh đang chạy?
-7. Inbox và khóa nghĩa vụ nghiệp vụ ngăn những kiểu trùng nào?
-8. Từ chối, lỗi tạm thời và kết quả chưa rõ được xử lý và lưu bằng chứng ra sao?
-9. Phát lại hoặc sửa thông điệp cần quyền, phiên bản và phê duyệt nào?
-10. Dịch vụ đích kiểm tra gì khi consumer tạo tác động ở một hệ thống khác?
+1. Which sources and which tenants' data is the consumer allowed to read?
+2. Which sources are allowed to send each message type and scope?
+3. Does each handler process a delegated command, committed event, or system obligation?
+4. How are identity, grants, and decision-affecting fields verified?
+5. Where are object-level permissions, parameters, approvals, and state checked?
+6. How do revocation or expiration affect pending and in-flight commands?
+7. Which types of duplication do the inbox and business obligation constraints prevent?
+8. How are rejections, transient errors, and unknown outcomes handled and evidenced?
+9. Which permissions, versions, and approvals are required to replay or edit a message?
+10. What does the target service check when the consumer triggers effects in another system?
 
-Phân quyền cho consumer bảo vệ chuỗi thực thi từ nguồn thông điệp tới tác động cuối cùng. Mỗi bước cần căn cứ thẩm quyền rõ, phạm vi đối tượng có thể kiểm tra và cơ chế giữ bất biến khi thông điệp đến muộn, bị giao lại hoặc được phát lại bằng công cụ vận hành.
-
+Consumer authorization protects the execution chain from message provenance down to the final effect. Every step requires clear authority grounds, verifiable object scope, and mechanisms that preserve invariants when messages arrive late, are redelivered, or are replayed by operational tools.

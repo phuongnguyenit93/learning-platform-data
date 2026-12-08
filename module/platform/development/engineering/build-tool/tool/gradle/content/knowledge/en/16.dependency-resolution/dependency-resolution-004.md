@@ -1,48 +1,48 @@
-# Dependency constraints và rich versions: strictly, prefer, reject trong Gradle
+# Dependency Constraints and Rich Versions: strictly, prefer, reject in Gradle
 
-## 1. Bài toán: ai quyết định phiên bản dependency cuối cùng?
+## 1. The Problem: Who Decides the Final Dependency Version?
 
-Một ứng dụng Java có thể dùng trực tiếp `org.apache.commons:commons-lang3`, nhưng một thư viện khác trong cây dependency cũng có thể yêu cầu cùng module ở phiên bản khác. Gradle cần tạo **dependency graph nhất quán** cho từng classpath, lựa chọn component/version và variant phù hợp trước khi các task biên dịch/chạy nhận được file JAR.
+A Java application may directly use `org.apache.commons:commons-lang3`, yet another library in the dependency tree may also request the same module at a different version. Gradle must produce a **consistent dependency graph** for each classpath, selecting the appropriate component/version and variant before compilation or execution tasks receive JAR files.
 
-Giả sử có các yêu cầu:
+Suppose you have these requirements:
 
 ~~~text
-Ứng dụng
+Application
   |
   +-- Module A -> library-x:1.2
   |
   +-- Module B -> library-x:1.8
   |
-  +-- Quy tắc tổ chức: library-x không được dùng bản 1.5
+  +-- Organization rule: library-x must not use version 1.5
 ~~~
 
-Câu hỏi cần trả lời không chỉ là "phiên bản nào cao nhất?" mà còn là:
+The question to answer is not merely “which version is highest?” but also:
 
-- Module nào đang thực sự có trong graph?
-- Version do dependency khai báo là mức tối thiểu hay yêu cầu không được thay đổi?
-- Có constraint nào đưa ra **phiên bản bắt buộc**, **phiên bản ưu tiên**, hoặc **phiên bản bị cấm**?
-- Có platform/BOM, component metadata, variant attributes hoặc dependency lock tác động tới kết quả không?
-- Nếu các yêu cầu không tương thích thì Gradle nên thất bại, hay nên tự chọn phiên bản khác?
+- Which modules are actually present in the graph?
+- Is the version declared by a dependency a minimum level or an unchangeable requirement?
+- Is there any constraint expressing a **mandatory version**, a **preferred version**, or a **forbidden version**?
+- Do platforms/BOMs, component metadata, variant attributes, or dependency locks affect the result?
+- If the requirements are incompatible, should Gradle fail, or should it automatically pick another version?
 
-**Dependency constraints** cho phép mô tả yêu cầu về một module **mà không nhất thiết thêm module đó thành dependency trực tiếp**. **Rich versions** diễn đạt tinh vi hơn một chuỗi version đơn, thông qua các thao tác như `require`, `strictly`, `prefer` và `reject`.
+**Dependency constraints** allow you to describe requirements on a module **without necessarily adding that module as a direct dependency**. **Rich versions** express semantics finer-grained than a single version string, through operations such as `require`, `strictly`, `prefer`, and `reject`.
 
-Mục tiêu bài này: hiểu ý nghĩa của từng mức ràng buộc, viết Kotlin DSL/Groovy DSL đúng, đọc báo cáo resolution, xử lý xung đột, áp dụng có kiểm soát và tránh nhầm constraints với force, dependency locking hoặc verification.
+Lesson goal: understand the meaning of each constraint level, write valid Kotlin DSL/Groovy DSL, read resolution reports, resolve conflicts, apply constraints selectively, and avoid confusing constraints with force, dependency locking, or verification.
 
-## 2. Các khái niệm nền tảng trước khi viết constraint
+## 2. Foundational Concepts Before Writing Constraints
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Dependency declaration** | Yêu cầu một module tham gia graph | `implementation("g:a:1.0")` |
-| **Dependency constraint** | Ràng buộc phiên bản/metadata của module **nếu module đó xuất hiện** trong graph | `constraints { implementation("g:a") { version { strictly("1.5") } } }` |
-| **Version constraint** | Điều kiện chọn phiên bản có thể gồm require/strictly/prefer/reject | `version { prefer("1.5") }` |
-| **Dependency resolution** | Gradle xây graph, giải quyết yêu cầu, chọn component/version/variant | Giải quyết `runtimeClasspath` |
-| **Transitive dependency** | Dependency được đưa vào bởi module khác | A cần B; B cần C |
-| **Conflict resolution** | Hòa giải các yêu cầu khác phiên bản của cùng module, hoặc thất bại khi không tương thích | A yêu cầu 1.2, B yêu cầu 1.8 |
-| **Dependency insight** | Báo cáo tại sao một dependency/version được chọn | `dependencyInsight` |
-| **Dependency locking** | Ghi phiên bản đã chọn để lần sau tái lập graph | `gradle.lockfile` |
-| **Dependency verification** | Kiểm tra checksum/chữ ký artifact/metadata được chấp nhận | `verification-metadata.xml` |
+| **Dependency declaration** | Requests a module to participate in the graph | `implementation("g:a:1.0")` |
+| **Dependency constraint** | Constrains a module's version/metadata **if that module appears** in the graph | `constraints { implementation("g:a") { version { strictly("1.5") } } }` |
+| **Version constraint** | Version selection condition that may combine require/strictly/prefer/reject | `version { prefer("1.5") }` |
+| **Dependency resolution** | Gradle builds the graph, resolves requirements, selects component/version/variant | Resolving `runtimeClasspath` |
+| **Transitive dependency** | Dependency brought in by another module | A needs B; B needs C |
+| **Conflict resolution** | Reconciles differing version requests for the same module, or fails if incompatible | A requires 1.2, B requires 1.8 |
+| **Dependency insight** | Reports why a dependency/version was selected | `dependencyInsight` |
+| **Dependency locking** | Records selected versions to reproduce the graph on subsequent builds | `gradle.lockfile` |
+| **Dependency verification** | Verifies checksums/signatures of accepted artifacts/metadata | `verification-metadata.xml` |
 
-Một dependency declaration có thể dùng phiên bản đơn giản:
+A dependency declaration can use a simple version:
 
 ~~~kotlin
 dependencies {
@@ -50,15 +50,15 @@ dependencies {
 }
 ~~~
 
-Với các version thông thường được ghi theo dạng `group:module:version`, Gradle xem đây là một **yêu cầu phiên bản** chứ không mặc định là khóa cứng không cho nâng. Nếu có yêu cầu khác mạnh hơn hoặc quá trình conflict resolution, phiên bản được chọn có thể khác `3.12.0`.
+With ordinary versions written as `group:module:version`, Gradle treats this as a **version requirement**, not by default a hard lock preventing upgrades. If a stronger request exists or conflict resolution occurs, the selected version may differ from `3.12.0`.
 
-**Đừng coi khai báo version là bằng chứng runtime đang dùng đúng version đó.** Hãy xem graph đã resolve qua `dependencies` hoặc `dependencyInsight`.
+**Do not treat a version declaration as proof that runtime actually uses that exact version.** Inspect the resolved graph via `dependencies` or `dependencyInsight`.
 
-## 3. Dependency constraints: ràng buộc nhưng không tự thêm thư viện
+## 3. Dependency Constraints: Constraining Without Adding a Library by Itself
 
-Một constraint nói "nếu module này nằm trong graph, áp dụng quy tắc phiên bản này", chứ không phải "hãy đưa module này vào graph".
+A constraint says “if this module is in the graph, apply this version rule,” rather than “add this module to the graph.”
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -67,21 +67,21 @@ dependencies {
             version {
                 strictly("3.17.0")
             }
-            because("Ví dụ chính sách phiên bản được phê duyệt")
+            because("Example approved version policy")
         }
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `constraints { ... }` mở container khai báo dependency constraints.
-2. `implementation(...)` là tên configuration mang constraint. Nó không phải lời gọi thêm dependency trực tiếp ở cấp ngoài.
-3. `version { strictly("3.17.0") }` yêu cầu dùng phiên bản phù hợp ràng buộc nghiêm ngặt khi module hiện diện.
-4. `because(...)` diễn giải **lý do** cho người đọc và báo cáo Gradle. Nó không phải cơ chế bảo mật hay thuật toán chọn version.
-5. Nếu project **không có dependency nào** đưa `commons-lang3` vào classpath cần xét, riêng constraint trên không tự khiến Gradle tải JAR đó.
+1. `constraints { ... }` opens the container for declaring dependency constraints.
+2. `implementation(...)` is the configuration name carrying the constraint. It is not a call adding a direct dependency at the outer level.
+3. `version { strictly("3.17.0") }` requires using a version satisfying the strict constraint when the module is present.
+4. `because(...)` explains the **reason** for human readers and Gradle reports. It is not a security mechanism or version selection algorithm.
+5. If the project **has no dependency** bringing `commons-lang3` onto the relevant classpath, this constraint alone does not cause Gradle to download that JAR.
 
-Muốn có dependency thực sự, cần một declaration:
+To actually have the dependency, you need a declaration:
 
 ~~~kotlin
 dependencies {
@@ -89,53 +89,53 @@ dependencies {
 }
 ~~~
 
-Sau đó constraint trên có thể tác động đến version cuối cùng của module đó khi resolution. Không được nhầm `constraints { implementation(...) }` với `implementation(...)` trực tiếp bên ngoài khối constraints.
+Then the constraint above can affect the module's final version during resolution. Do not confuse `constraints { implementation(...) }` with `implementation(...)` directly outside the constraints block.
 
-### 3.1. Vì sao cần constraint thay vì sửa mọi declaration?
+### 3.1. Why Use Constraints Instead of Editing Every Declaration?
 
-Trong multi-project build, có thể hàng chục module yêu cầu cùng một thư viện qua các đường transitive khác nhau. Một constraint tập trung giúp:
+In a multi-project build, dozens of modules might request the same library along different transitive paths. A centralized constraint helps:
 
-- đặt minimum/strict version hoặc chặn phiên bản lỗi đã biết;
-- giải thích chính sách qua `because`;
-- tách ý định "cần thư viện" khỏi ý định "khi thư viện có mặt thì phiên bản nào chấp nhận được";
-- tránh tạo một dependency mới ở những module không cần nó;
-- tổ chức thông tin phiên bản trong platform hoặc convention plugin phù hợp.
+- set minimum/strict versions or block known buggy versions;
+- document policy via `because`;
+- separate the intent “needs the library” from “when the library is present, which versions are acceptable”;
+- avoid creating a new dependency in modules that do not need it;
+- organize version information inside an appropriate platform or convention plugin.
 
-Nhưng phạm vi của constraint phụ thuộc **configuration/source set/project** chứa nó và quan hệ kế thừa của configuration. Một constraint trong `testImplementation` không tự động quyết định mọi classpath của toàn build. Cần áp dụng đúng các configuration thật sự resolve module.
+However, a constraint's scope depends on the **configuration/source set/project** containing it and configuration inheritance relationships. A constraint in `testImplementation` does not automatically govern every classpath across the whole build. Apply constraints to the exact configurations that actually resolve the module.
 
-## 4. Bốn thao tác version cốt lõi
+## 4. The Four Core Version Operations
 
-Gradle hỗ trợ các ý nghĩa sau trong rich versions:
+Gradle supports the following semantics in rich versions:
 
-| API | Ý nghĩa thực tế | Độ mạnh tương đối |
+| API | Practical Meaning | Relative Strength |
 | --- | --- | --- |
-| `require("1.5")` | Yêu cầu phiên bản đáp ứng điều kiện; với một version thông thường, bản cao hơn vẫn có thể được chọn qua conflict resolution | Ràng buộc bắt buộc nhưng có thể nâng theo yêu cầu hợp lệ |
-| `strictly("1.5")` | Chỉ chấp nhận phiên bản đáp ứng ràng buộc **nghiêm ngặt**; với version cố định `1.5`, phiên bản khác bị loại trừ trừ trường hợp cơ chế điều chỉnh đặc biệt | Mạnh; có thể khiến resolution fail khi xung đột |
-| `prefer("1.5")` | Bày tỏ **ưu tiên** khi không có yêu cầu mạnh hơn quyết định kết quả | Mềm; có thể bị ghi đè bởi yêu cầu mạnh hơn |
-| `reject("1.4")` | Loại phiên bản (hoặc selector) khỏi các ứng viên có thể chọn | Loại ứng viên; không tự chọn phiên bản thay thế |
+| `require("1.5")` | Requires a version satisfying the condition; for an ordinary static version, a higher version can still be chosen by conflict resolution | Mandatory requirement, but upgradeable by valid requests |
+| `strictly("1.5")` | Accepts only versions satisfying the **strict** constraint; for fixed `1.5`, other versions are excluded unless overridden by special mechanisms | Strong; can cause resolution to fail on conflict |
+| `prefer("1.5")` | Expresses a **preference** when no stronger requirement decides the outcome | Soft; can be overridden by stronger requirements |
+| `reject("1.4")` | Excludes the version (or selector) from selectable candidates | Excludes candidates; does not pick an alternative by itself |
 
-Ngoài ra còn có `rejectAll()`, dùng để từ chối mọi phiên bản trong context tương ứng; không nên dùng tùy tiện vì thường dẫn tới việc không thể resolve nếu không có logic khác.
+There is also `rejectAll()`, which rejects every version in the corresponding context; do not use it casually because it typically makes resolution impossible unless other logic handles it.
 
-Hãy đọc nguyên tắc này:
+Read this rule of thumb:
 
-- **require**: "tôi cần phiên bản tối thiểu/phạm vi đáp ứng điều kiện này".
-- **strictly**: "tôi không chấp nhận vượt ngoài phiên bản hoặc phạm vi này".
-- **prefer**: "tôi muốn dùng phiên bản này nếu những ràng buộc còn lại cho phép và không có yêu cầu mạnh hơn".
-- **reject**: "tôi không chấp nhận ứng viên này, dù nó có vẻ là phiên bản mới hơn".
+- **require**: “I need at least this version / range satisfying this condition.”
+- **strictly**: “I will not accept anything outside this version or range.”
+- **prefer**: “I would like to use this version if the remaining constraints allow it and no stronger request exists.”
+- **reject**: “I do not accept this candidate, even if it appears to be a newer version.”
 
-Với version range hoặc dynamic selector, phải đọc **cú pháp selector** thay vì giả định tất cả bốn API luôn nhận một số phiên bản đơn giản. Ví dụ `strictly("[1.5,2.0)")` là ràng buộc range nghiêm ngặt, không đồng nghĩa pin cố định 1.5.
+With version ranges or dynamic selectors, read the **selector syntax** rather than assuming all four APIs always take a simple version number. For example, `strictly("[1.5,2.0)")` is a strict range constraint, not equivalent to pinning exact 1.5.
 
-### 4.1. “Mạnh hơn” không phải là quy tắc chọn phiên bản đơn giản duy nhất
+### 4.1. “Stronger” Is Not the Only Simple Version Selection Rule
 
-Gradle còn xem các dependency requests khác, metadata, variant attributes, capabilities, constraints được mang theo, platform và chính sách resolution. Phương pháp "nếu có strictly thì luôn thắng mọi cơ chế" là **quá đơn giản và có thể sai**, đặc biệt khi build có `force` hoặc component selection rules được cấu hình khác thường.
+Gradle also considers other dependency requests, metadata, variant attributes, capabilities, carried constraints, platforms, and resolution policies. The heuristic “if `strictly` is present it always beats every mechanism” is **oversimplified and can be wrong**, especially when a build uses `force` or unusually configured component selection rules.
 
-Quy tắc an toàn: coi một constraint nghiêm ngặt là **điều kiện về tính hợp lệ của phiên bản được chọn**; nếu không có phiên bản thỏa được toàn bộ các điều kiện tương thích, resolution nên báo lỗi. Đọc kết quả thật bằng `dependencyInsight` thay vì dựa vào thứ tự dòng trong DSL.
+Safe rule: treat a strict constraint as a **validity condition on the selected version**; if no version satisfies all compatible conditions, resolution should fail. Read the actual result with `dependencyInsight` rather than relying on line order in the DSL.
 
-## 5. Ví dụ chạy được: phiên bản khai báo 3.12.0, chọn 3.17.0 bởi strictly
+## 5. Runnable Example: Declared Version 3.12.0, Selected 3.17.0 via strictly
 
-Demo này dùng Gradle Kotlin DSL + Java 17+ và dependency thật `org.apache.commons:commons-lang3`. Kết quả minh họa cách constraint có thể điều chỉnh một version yêu cầu thấp hơn.
+This demo uses Gradle Kotlin DSL + Java 17+ and the real dependency `org.apache.commons:commons-lang3`. The result illustrates how a constraint can adjust a lower requested version.
 
-### 5.1. Cấu trúc dự án
+### 5.1. Project Structure
 
 ~~~text
 rich-versions-demo/
@@ -147,7 +147,7 @@ rich-versions-demo/
 └── src/main/java/demo/Main.java
 ~~~
 
-Cần một Gradle Wrapper tương thích JDK 17+ và có quyền truy cập Maven Central hoặc mirror hợp lệ. Các file Wrapper thường được tạo bằng Gradle hoặc từ project mẫu; sơ đồ trên không có nghĩa chỉ cần tự tạo file `gradlew` trống.
+You need a JDK 17+-compatible Gradle Wrapper and access to Maven Central or an approved mirror. Wrapper files are normally generated by Gradle or copied from a template project; the diagram above does not mean creating an empty `gradlew` file yourself.
 
 **`settings.gradle.kts`:**
 
@@ -174,7 +174,7 @@ dependencies {
             version {
                 strictly("3.17.0")
             }
-            because("Ví dụ minh họa strict version constraint")
+            because("Illustrative strict version constraint example")
         }
     }
 }
@@ -201,9 +201,9 @@ public final class Main {
 }
 ~~~
 
-Trong build này, `application` cung cấp Java compilation/runtime tasks; `implementation` khai báo thư viện được sử dụng. Constraint nghiêm ngặt chỉ rõ 3.17.0, trong khi declaration 3.12.0 không được coi là pin bất biến.
+In this build, `application` provides Java compilation/runtime tasks; `implementation` declares the library being used. The strict constraint specifies 3.17.0, whereas the 3.12.0 declaration is not treated as an immutable pin.
 
-### 5.2. Chạy ứng dụng
+### 5.2. Running the Application
 
 Linux/macOS:
 
@@ -217,15 +217,15 @@ Windows PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-Dòng stdout của **chương trình Java**:
+The stdout line from the **Java program**:
 
 ~~~text
 Gradle constraints
 ~~~
 
-Các log khác phụ thuộc môi trường, plugin, version Gradle và repository. Nếu không tải được dependency từ Maven Central thì lỗi mạng/repository sẽ xảy ra trước khi chương trình chạy.
+Other logs depend on the environment, plugins, Gradle version, and repository. If the dependency cannot be downloaded from Maven Central, a network/repository error will happen before the program runs.
 
-### 5.3. Kiểm tra version thực tế bằng dependencyInsight
+### 5.3. Checking the Actual Version with dependencyInsight
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -234,26 +234,26 @@ Các log khác phụ thuộc môi trường, plugin, version Gradle và reposito
   --console=plain
 ~~~
 
-PowerShell dùng một dòng:
+On PowerShell, use one line:
 
 ~~~powershell
 .\gradlew.bat dependencyInsight --configuration runtimeClasspath --dependency commons-lang3 --console=plain
 ~~~
 
-Khi resolution thành công, báo cáo phải cho thấy **module `commons-lang3` được chọn ở phiên bản `3.17.0`**, còn yêu cầu trực tiếp ban đầu tham chiếu 3.12.0. Định dạng báo cáo, đường nối `3.12.0 -> 3.17.0` và lý do lựa chọn khác nhau theo phiên bản Gradle; đừng coi một chuỗi log cụ thể là output bất biến.
+When resolution succeeds, the report should show **module `commons-lang3` selected at version `3.17.0`**, while the original direct request referenced 3.12.0. Report formatting, the `3.12.0 -> 3.17.0` arrow, and selection reasons vary across Gradle versions; do not treat a specific log string as invariant output.
 
-**Điểm quan trọng:** in ra `Gradle constraints` chỉ chứng minh mã Java chạy, **không chứng minh version 3.17.0 bằng mắt thường**. Muốn xác minh phiên bản resolved, dùng `dependencyInsight` hoặc báo cáo graph theo đúng configuration.
+**Key point:** printing `Gradle constraints` only proves the Java code ran; it **does not prove version 3.17.0 by eye**. To verify the resolved version, use `dependencyInsight` or graph reports on the exact configuration.
 
-## 6. strictly: khi nào dùng và điều gì xảy ra nếu xung đột?
+## 6. strictly: When to Use It and What Happens on Conflict?
 
-`strictly("3.17.0")` thể hiện ràng buộc nghiêm ngặt đối với một version cụ thể. Nó hữu ích khi:
+`strictly("3.17.0")` expresses a strict constraint on a specific version. It is useful when:
 
-- tổ chức cần phiên bản được kiểm thử và phê duyệt, chưa cho tự nâng;
-- một bản khác không tương thích binary/API và cần fail sớm;
-- có yêu cầu tuân thủ hoặc rủi ro nghiêm trọng ở những phiên bản không được chấp nhận;
-- đang thực hiện migration theo nhiều bước và muốn giữ một dependency trong phạm vi an toàn.
+- an organization requires a tested and approved version and forbids automatic upgrades;
+- another release is binary/API incompatible and needs to fail fast;
+- there are compliance requirements or severe risks in unapproved versions;
+- a multi-step migration is underway and you want to keep a dependency within a safe boundary.
 
-Ví dụ rich version ngay trên dependency:
+Example of a rich version directly on a dependency:
 
 ~~~kotlin
 dependencies {
@@ -261,35 +261,35 @@ dependencies {
         version {
             strictly("3.17.0")
         }
-        because("Ứng dụng đã kiểm thử với bản này")
+        because("The application has been tested with this release")
     }
 }
 ~~~
 
-Đây là **đoạn thay thế** cho dependency declaration ở mục 5, không phải thêm đồng thời hai bản chỉ để học. Khi module này tham gia graph, Gradle có constraint nghiêm ngặt đối với version được chọn.
+This is a **replacement snippet** for the dependency declaration in Section 5, not something to add twice just for study. When this module participates in the graph, Gradle has a strict constraint on the selected version.
 
-### 6.1. Hai yêu cầu nghiêm ngặt không tương thích
+### 6.1. Two Incompatible Strict Requirements
 
-Giả sử cùng một graph có hai yêu cầu:
+Suppose the same graph has two requests:
 
 ~~~text
 A: strictly("3.14.0")
 B: strictly("3.17.0")
 ~~~
 
-Không có một version cố định nào thỏa **cả hai**. Trong cấu hình thông thường, dependency resolution sẽ **thất bại** thay vì âm thầm chọn bản mới nhất. Đây là một lợi ích: build nói rõ ý định của các bên không tương thích.
+No single fixed version satisfies **both**. In ordinary configuration, dependency resolution will **fail** rather than silently picking the newer release. This is a benefit: the build clearly states that the parties' intents are incompatible.
 
-Nếu thấy một lỗi như “Cannot find a version ... that satisfies the version constraints”, cần:
+If you see an error like “Cannot find a version ... that satisfies the version constraints”, you should:
 
-1. xác định module và configuration đang resolve;
-2. tìm nguồn từng constraint/dependency (trực tiếp, transitive, platform, plugin);
-3. quyết định phiên bản/range nào thực sự được phép;
-4. nâng cấp hoặc thay đổi dependency gây xung đột;
-5. chạy lại báo cáo cho đúng classpath.
+1. identify the module and configuration being resolved;
+2. find the source of each constraint/dependency (direct, transitive, platform, plugin);
+3. decide which version/range is actually permitted;
+4. upgrade or change the conflicting dependency;
+5. re-run reports for the right classpath.
 
-**Không sửa bằng cách vô hiệu hóa toàn bộ constraints** hoặc dùng `force` để giấu xung đột chưa hiểu. Force và resolution rules có thể thay đổi cách chọn version, nhưng thường làm ý định của metadata/constraints khó quan sát hơn.
+**Do not fix this by disabling all constraints** or using `force` to hide an uninvestigated conflict. Force and resolution rules can change version selection, but they usually obscure metadata/constraint intent.
 
-### 6.2. strictly có thể nhận range
+### 6.2. strictly Can Accept a Range
 
 ~~~kotlin
 dependencies {
@@ -299,21 +299,21 @@ dependencies {
                 strictly("[3.14.0,4.0)")
                 prefer("3.17.0")
             }
-            because("Chỉ chấp nhận nhóm 3.x đã được đánh giá")
+            because("Only accept the evaluated 3.x family")
         }
     }
 }
 ~~~
 
-`[3.14.0,4.0)` nghĩa là chấp nhận từ 3.14.0 trở lên nhưng **không bao gồm 4.0**; `prefer("3.17.0")` đặt một điểm ưu tiên trong phạm vi hợp lệ. Ở đây constraint **không** chỉ cho phép 3.17.0 duy nhất. Nếu xuất hiện version khác thỏa range do các yêu cầu mạnh hơn hoặc quá trình resolution, kết quả không nhất thiết là 3.17.0.
+`[3.14.0,4.0)` means accepting 3.14.0 and above while **excluding 4.0**; `prefer("3.17.0")` sets a preference within the valid range. Here the constraint **does not** allow only 3.17.0. If another version satisfies the range due to stronger requests or resolution, the result need not be 3.17.0.
 
-Version ranges có thể làm kết quả build biến đổi khi repository có bản mới; cân nhắc dependency locking khi cần tái lập, và luôn review thay đổi.
+Version ranges can cause build results to drift when new releases appear in repositories; consider dependency locking when reproducibility is needed, and always review changes.
 
-## 7. prefer: diễn đạt ý muốn, không phải mệnh lệnh
+## 7. prefer: Expressing a Wish, Not a Command
 
-`prefer` hữu ích khi bạn muốn khuyến nghị một version nhưng để quá trình resolution chọn bản khác khi các yêu cầu bắt buộc không cho phép hoặc khi một phiên bản mạnh hơn được đưa vào graph.
+`prefer` is useful when you want to recommend a version while letting resolution pick another release if mandatory requirements disallow it or if a stronger version is introduced into the graph.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -324,39 +324,39 @@ dependencies {
             version {
                 prefer("3.17.0")
             }
-            because("Ưu tiên bản được nhóm sử dụng gần đây")
+            because("Prefer the release recently used by the team")
         }
     }
 }
 ~~~
 
-Ở đây constraint chỉ bày tỏ **ưu tiên** 3.17.0. Kết quả phụ thuộc các dependency/constraints khác: nếu tồn tại yêu cầu phiên bản khác có độ mạnh cao hơn, Gradle có thể không chọn 3.17.0.
+Here the constraint only expresses a **preference** for 3.17.0. The outcome depends on other dependencies/constraints: if a stronger version request exists, Gradle may not select 3.17.0.
 
-Trường hợp thường thấy:
+Common scenario:
 
 ~~~text
-Đường phụ thuộc A -> prefer 1.5
-Đường phụ thuộc B -> require 1.8
-                 -> version cuối không nhất thiết là 1.5
+Dependency path A -> prefer 1.5
+Dependency path B -> require 1.8
+                  -> final version is not necessarily 1.5
 ~~~
 
-Đừng viết `prefer("1.5")` khi chính sách thực chất yêu cầu **cấm** dùng version khác. `prefer` không phải cơ chế hard pin, không thay thế kiểm thử bảo mật hoặc dependency lock.
+Do not write `prefer("1.5")` when policy actually requires **forbidding** other versions. `prefer` is not a hard pin and does not replace security testing or dependency locking.
 
-### 7.1. Phân biệt “mặc định đề xuất” và “cần bản tối thiểu”
+### 7.1. Distinguishing “Suggested Default” from “Minimum Required”
 
-- Nếu chỉ muốn một phiên bản mặc định thuận tiện, nhưng cho phép bên khác dùng version hợp lệ: `prefer`.
-- Nếu phải đáp ứng một mức tối thiểu hoặc range: `require` hoặc rule thích hợp.
-- Nếu phải ở trong một range cố định: `strictly` với range.
-- Nếu chỉ chặn một số version cụ thể: `reject`.
-- Nếu muốn **chốt toàn bộ graph tái lập**, constraints không tự thay thế dependency locking.
+- If you just want a convenient default while letting others use compatible versions: `prefer`.
+- If a minimum level or range must be met: `require` or an appropriate rule.
+- If it must stay within a fixed range: `strictly` with a range.
+- If you only need to block specific versions: `reject`.
+- If you want to **lock the entire graph reproducibly**, constraints do not replace dependency locking.
 
-Một bài kiểm tra đúng không chỉ nhìn DSL mà còn chạy `dependencyInsight` khi thêm/bớt transitive dependencies để xác nhận ý định thật.
+A proper check does not stop at reading the DSL—it runs `dependencyInsight` as transitive dependencies are added or removed to confirm real intent.
 
-## 8. reject: từ chối các phiên bản đã biết là không phù hợp
+## 8. reject: Rejecting Versions Known to Be Unsuitable
 
-`reject` có tác dụng **loại những version selector được chỉ định khỏi tập ứng viên**. Đó có thể là bản bị lỗi tương thích, bản chưa được phê duyệt hoặc bản có vấn đề bảo mật đã được xác minh.
+`reject` **excludes the specified version selectors from the candidate set**. These may be versions with compatibility bugs, unapproved releases, or verified security vulnerabilities.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 dependencies {
@@ -368,23 +368,23 @@ dependencies {
                 require("[3.12.0,4.0)")
                 reject("3.14.0", "3.15.0")
             }
-            because("Loại các bản không được chấp nhận theo chính sách demo")
+            because("Exclude unapproved releases per demo policy")
         }
     }
 }
 ~~~
 
-Đây là **snippet Kotlin DSL**; danh sách version bị loại chỉ có tính minh họa, **không phải khuyến cáo bảo mật** rằng 3.14.0/3.15.0 thực sự có lỗ hổng. Muốn loại version vì CVE, phải tra advisory chính thức và phạm vi affected/fixed cụ thể.
+This is a **Kotlin DSL snippet**; the list of rejected versions is purely illustrative and **not a security advisory** claiming 3.14.0/3.15.0 actually have vulnerabilities. To reject versions for a CVE, consult official advisories and exact affected/fixed ranges.
 
-Quy tắc:
+Rules:
 
-1. `require("[3.12.0,4.0)")` cho phép một range theo cú pháp Maven, không có nghĩa chốt bản cao nhất một cách bất biến.
-2. `reject("3.14.0", "3.15.0")` loại hai version đó khỏi ứng viên hợp lệ.
-3. Gradle có thể chọn bản khác **nếu** còn ứng viên thỏa tất cả điều kiện của graph.
-4. Nếu mọi ứng viên phù hợp đều bị reject hoặc các ràng buộc không tương thích, resolution có thể **thất bại**.
-5. `reject` không tự bảo đảm phiên bản được chọn đã vá mọi CVE: cần phối hợp kiểm tra security advisories, dependency inventory và verification.
+1. `require("[3.12.0,4.0)")` allows a range in Maven syntax; it does not immutably pin the highest version.
+2. `reject("3.14.0", "3.15.0")` removes those two versions from valid candidates.
+3. Gradle can choose another version **if** a candidate remains that satisfies all graph conditions.
+4. If all suitable candidates are rejected or constraints are incompatible, resolution can **fail**.
+5. `reject` does not by itself guarantee the selected version patches every CVE: pair it with security advisory checks, dependency inventory, and verification.
 
-### 8.1. reject không tự thêm dependency
+### 8.1. reject Does Not Add a Dependency by Itself
 
 ~~~kotlin
 dependencies {
@@ -398,11 +398,11 @@ dependencies {
 }
 ~~~
 
-Đây là một **snippet minh họa** với module không được khẳng định có thật. Nếu không có dependency nào yêu cầu `org.example:widget`, constraint không làm Gradle tải `widget`. Nó chỉ có thể tác động nếu module đó xuất hiện trên classpath mà constraint tham gia.
+This is an **illustrative snippet** with a module not claimed to exist. If no dependency requests `org.example:widget`, the constraint does not make Gradle download `widget`. It only takes effect if that module appears on a classpath in which the constraint participates.
 
-### 8.2. Vì sao reject có thể làm build thất bại thay vì “tự hạ bản”?
+### 8.2. Why Can reject Fail the Build Instead of “Automatically Downgrading”?
 
-Ví dụ:
+Example:
 
 ~~~text
 Requested: strictly 2.0
@@ -410,19 +410,19 @@ Rejected:  2.0
 Candidate: 1.9
 ~~~
 
-Không thể coi 1.9 là giải pháp mặc định: nó vi phạm `strictly 2.0`. Gradle phải giải quyết yêu cầu mâu thuẫn hoặc báo lỗi; người dùng cần sửa constraint hoặc cập nhật dependency phù hợp.
+1.9 cannot be treated as a default solution: it violates `strictly 2.0`. Gradle must resolve conflicting requirements or report an error; the user must fix the constraint or update the corresponding dependency.
 
-Tương tự, nếu repository chỉ có một version và bạn reject chính version đó, Gradle không thể suy ra một artifact khác chưa tồn tại.
+Similarly, if a repository only has one version and you reject that exact version, Gradle cannot conjure a nonexistent artifact.
 
-### 8.3. rejectAll() có vai trò gì?
+### 8.3. What Is the Role of rejectAll()?
 
-`rejectAll()` thể hiện từ chối mọi phiên bản trong constraint; đây không phải lựa chọn thông thường để quản lý version. Chỉ dùng khi hiểu rõ mô hình resolution và ý định là làm module không có version nào được chấp nhận trong context ấy. Với đa số dự án, sử dụng `reject` theo những version/range cụ thể sẽ dễ hiểu hơn.
+`rejectAll()` indicates rejecting all versions in a constraint; it is not a normal option for version management. Use it only when you understand the resolution model and intend to ensure no version of a module is accepted in that context. For most projects, using `reject` for specific versions/ranges is far clearer.
 
-## 9. require: phiên bản yêu cầu không đồng nghĩa với khóa cứng
+## 9. require: A Requested Version Is Not a Hard Lock
 
-Dù tiêu đề tập trung `strictly`, `prefer` và `reject`, cần hiểu `require` để đọc đúng bản rich version hoàn chỉnh.
+Although the title highlights `strictly`, `prefer`, and `reject`, you need to understand `require` to read a complete rich version declaration properly.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 dependencies {
@@ -434,24 +434,24 @@ dependencies {
 }
 ~~~
 
-Với một version tĩnh, `require("3.12.0")` thể hiện yêu cầu tham gia resolution ở mức version đó; trong trường hợp conflict resolution thông thường, Gradle có thể nâng lên phiên bản cao hơn được yêu cầu/được chấp nhận. Nó **không tương đương** `strictly("3.12.0")`.
+With a static version, `require("3.12.0")` expresses a requirement to participate in resolution at that version level; under standard conflict resolution, Gradle can upgrade to a higher requested/accepted version. It is **not equivalent to** `strictly("3.12.0")`.
 
-So sánh:
+Comparison:
 
-| Mã | Điều mong đợi |
+| Code | What to Expect |
 | --- | --- |
-| `require("3.12.0")` | Yêu cầu version không thấp hơn mức tĩnh đó theo semantics của Gradle, vẫn có thể nâng |
-| `strictly("3.12.0")` | Chỉ chấp nhận đúng 3.12.0 trong giải quyết thông thường |
-| `prefer("3.12.0")` | Ưu tiên 3.12.0, cho phép yêu cầu mạnh hơn quyết định |
-| `reject("3.12.0")` | Không chấp nhận 3.12.0 làm version được chọn |
+| `require("3.12.0")` | Requires a version not lower than that static level per Gradle semantics; can still be upgraded |
+| `strictly("3.12.0")` | Accepts only exact 3.12.0 during ordinary resolution |
+| `prefer("3.12.0")` | Prefers 3.12.0, allowing stronger requests to decide |
+| `reject("3.12.0")` | Does not accept 3.12.0 as the selected version |
 
-Với version **range** hoặc **dynamic selector**, chữ “không thấp hơn” không còn mô tả trọn vẹn; phải áp dụng semantics của selector. Ví dụ `require("[3.12.0,4.0)")` nói về khoảng hợp lệ, không phải một số min duy nhất.
+With a **version range** or **dynamic selector**, the phrase “not lower than” no longer tells the whole story; selector semantics apply. For example, `require("[3.12.0,4.0)")` specifies a valid interval rather than a single minimum number.
 
-**Một lỗi tư duy:** nhóm viết `implementation("module:1.0")` và nghĩ đã khóa 1.0. Nếu cần chắc chắn không nâng, hãy xem `strictly` hoặc dependency locking theo mục đích thực tế; đừng dựa vào version string trơn.
+**A common mental trap:** a team writes `implementation("module:1.0")` and assumes they locked 1.0. If you truly need to prevent upgrades, look at `strictly` or dependency locking according to your actual goal; do not rely on a plain version string.
 
-## 10. Ghép rich version trong một khai báo có nghĩa gì?
+## 10. What Does Combining Rich Versions in One Declaration Mean?
 
-Gradle hỗ trợ rich version constraint có thể kết hợp ràng buộc mạnh, điểm ưu tiên và danh sách loại trừ. Ví dụ:
+Gradle supports rich version constraints combining a strong bound, a preferred point, and a rejection list. Example:
 
 ~~~kotlin
 dependencies {
@@ -461,23 +461,23 @@ dependencies {
             prefer("3.17.0")
             reject("3.14.0")
         }
-        because("Giữ phạm vi tương thích, ưu tiên bản đã kiểm thử")
+        because("Keep compatible range, prefer tested release")
     }
 }
 ~~~
 
-Đây là một cấu hình có chủ ý:
+This is an intentional configuration:
 
-- **Phạm vi cứng:** không dưới 3.12.0 và không đến 4.0.
-- **Điểm ưu tiên:** 3.17.0.
-- **Ngoại lệ:** không dùng 3.14.0, dù nó nằm trong range.
-- **Lý do:** ghi chú cho developer và báo cáo.
+- **Hard range:** not below 3.12.0 and below 4.0.
+- **Preferred point:** 3.17.0.
+- **Exception:** do not use 3.14.0, even though it lies inside the range.
+- **Reason:** note for developers and reports.
 
-Nhưng kết quả **không nhất thiết** là 3.17.0 trong mọi graph: các yêu cầu từ dependencies/platform khác có thể buộc lựa chọn một version khác trong phạm vi hoặc khiến resolution fail. Hãy dùng `dependencyInsight`.
+Still, the result is **not guaranteed** to be 3.17.0 in every graph: requests from other dependencies/platforms can force choosing another version in the range or cause resolution to fail. Use `dependencyInsight`.
 
-### 10.1. Không nên tạo constraint tự mâu thuẫn
+### 10.1. Avoid Self-Contradictory Constraints
 
-Ví dụ phải tránh:
+Example to avoid:
 
 ~~~kotlin
 version {
@@ -486,15 +486,15 @@ version {
 }
 ~~~
 
-Bạn vừa tuyên bố chỉ chấp nhận 3.17.0 vừa loại 3.17.0. Khi module xuất hiện trong graph, không có version đáp ứng đồng thời hai điều kiện. Đừng cố "sửa" bằng cách thêm một `prefer` khác; hãy quyết định chính sách và phiên bản thực sự hợp lệ.
+You simultaneously declare that only 3.17.0 is accepted and that 3.17.0 is rejected. When the module appears in the graph, no version satisfies both conditions. Do not try to “fix” this by adding another `prefer`; decide the policy and which version is actually valid.
 
-### 10.2. Đừng dùng nhiều lệnh strict khác nhau như điều kiện OR
+### 10.2. Do Not Use Multiple strictly Calls as an OR Condition
 
-Khi cần chấp nhận một tập version rời rạc hoặc một range, hãy đọc syntax rich version và selector phù hợp. Việc lặp nhiều lần `strictly(...)` trong cùng khối không có nghĩa Gradle tạo một biểu thức OR giữa các giá trị; lệnh sau có thể thay thế ràng buộc trước theo API semantics. Thiết kế một constraint rõ ràng thay vì dùng thứ tự lệnh để mã hóa chính sách mơ hồ.
+When you need to accept a disjoint set of versions or a range, read the rich version syntax and appropriate selectors. Repeating `strictly(...)` multiple times in the same block does not mean Gradle builds an OR expression across values; a later call can overwrite the earlier constraint per API semantics. Design one clear constraint rather than relying on statement order to encode an ambiguous policy.
 
-## 11. Kotlin DSL và Groovy DSL: cùng semantics, khác cú pháp
+## 11. Kotlin DSL and Groovy DSL: Same Semantics, Different Syntax
 
-**Kotlin DSL** (file `build.gradle.kts`):
+**Kotlin DSL** (`build.gradle.kts` file):
 
 ~~~kotlin
 plugins {
@@ -519,7 +519,7 @@ dependencies {
 }
 ~~~
 
-**Groovy DSL** (file `build.gradle`) tương ứng:
+Corresponding **Groovy DSL** (`build.gradle` file):
 
 ~~~groovy
 plugins {
@@ -544,16 +544,16 @@ dependencies {
 }
 ~~~
 
-Hai đoạn này không phải hai file trong cùng một demo; chọn **một** DSL phù hợp dự án. Chúng đều mô tả một dependency request và một constraint.
+These two snippets are not two files in the same demo; choose **one** DSL suitable for the project. Both describe one dependency request and one constraint.
 
-Những điểm dễ nhầm khi chuyển:
+Common pitfalls when switching:
 
-- Kotlin dùng dấu ngoặc khi gọi methods, dấu nháy kép và các generic/typed accessors.
-- Groovy thường dùng closure, nháy đơn và cú pháp lược dấu ngoặc.
-- `strictly` không phải keyword của Kotlin hoặc Groovy; nó là phương thức trong Gradle VersionConstraint DSL.
-- `constraints { implementation(...) }` phải nằm trong khối `dependencies` đúng configuration; không thể đặt tùy ý ở `repositories` hoặc `plugins`.
+- Kotlin uses parentheses for method calls, double quotes, and typed/generic accessors.
+- Groovy commonly uses closures, single quotes, and parentheseless syntax.
+- `strictly` is not a Kotlin or Groovy keyword; it is a method in Gradle's VersionConstraint DSL.
+- `constraints { implementation(...) }` must be inside the `dependencies` block on a valid configuration; it cannot be placed arbitrarily in `repositories` or `plugins`.
 
-### 11.1. Một rich version trực tiếp trong dependency
+### 11.1. A Rich Version Directly on a Dependency
 
 Kotlin:
 
@@ -581,13 +581,13 @@ dependencies {
 }
 ~~~
 
-Với cách viết này, dependency vẫn **được khai báo trực tiếp** và phiên bản/điều kiện nằm cùng declaration. Với `constraints`, quy tắc tách biệt khỏi dependency request và chỉ có tác dụng khi module tham gia graph.
+With this syntax, the dependency is still **declared directly** and the version/conditions sit alongside the declaration. With `constraints`, the rule is decoupled from the dependency request and only takes effect when the module participates in the graph.
 
-## 12. Dependency constraints tác động đến transitive dependencies ra sao?
+## 12. How Do Dependency Constraints Affect Transitive Dependencies?
 
-Một lý do quan trọng để dùng constraints là quản lý module được mang vào **gián tiếp**.
+A major reason to use constraints is managing modules brought in **indirectly**.
 
-Giả sử:
+Suppose:
 
 ~~~text
 :app
@@ -601,66 +601,66 @@ Giả sử:
    +--> codec strictly("1.3")
 ~~~
 
-Nếu `codec` thật sự xuất hiện trong `:app:runtimeClasspath` và constraint từ `implementation` được kế thừa vào classpath đó, Gradle sẽ cố chọn version thỏa strict constraint 1.3. Nếu các dependency requests/rules khác mâu thuẫn, resolution có thể thất bại.
+If `codec` actually appears on `:app:runtimeClasspath` and the constraint from `implementation` is inherited by that classpath, Gradle will try to choose a version satisfying the strict 1.3 constraint. If other dependency requests/rules conflict, resolution can fail.
 
-**Điều kiện cần nhớ:** constraint **không thêm** `codec` nếu framework không kéo nó vào graph. Bạn cũng không cần thêm `implementation("codec:...")` chỉ để kiểm soát phiên bản của một transitive dependency.
+**Condition to remember:** the constraint **does not add** `codec` if the framework does not pull it into the graph. Nor do you need to add `implementation("codec:...")` just to control a transitive dependency's version.
 
-### 12.1. Scope nào mới áp dụng?
+### 12.1. Which Scope Applies?
 
-Một số configurations thường thấy trong Java ecosystem:
+Common configurations in the Java ecosystem:
 
-| Configuration khai báo | Khi nào hợp lý |
+| Declaration Configuration | When Appropriate |
 | --- | --- |
-| `implementation` | Logic ứng dụng hoặc implementation detail của library |
-| `api` | Public API của Java library, tác động tới compile API consumer |
-| `runtimeOnly` | Dependency/constraint chỉ có ý nghĩa ở runtime, nếu mô hình plugin cho phép |
-| `testImplementation` | Test compilation/runtime scopes theo quan hệ cấu hình |
-| `annotationProcessor` | Công cụ xử lý annotation khi biên dịch |
-| Custom dependency scope | Tooling/code generator hoặc source set riêng |
+| `implementation` | Application logic or internal implementation details of a library |
+| `api` | Public API of a Java library, affecting consumers' compile API |
+| `runtimeOnly` | Dependency/constraint meaningful only at runtime, if the plugin model allows |
+| `testImplementation` | Test compilation/runtime scopes per configuration relationships |
+| `annotationProcessor` | Annotation processing tools during compilation |
+| Custom dependency scope | Dedicated tooling/code generators or custom source sets |
 
-Configuration được plugin liên kết với resolvable classpath qua các quan hệ thích hợp, nên constraint có thể tác động tới compile/runtime/test theo cách khác nhau. Không giả định `constraints { testImplementation(...) }` quyết định runtime của artifact phát hành.
+Configurations are wired to resolvable classpaths by plugins via appropriate inheritance relationships, so a constraint can affect compile/runtime/test differently. Do not assume `constraints { testImplementation(...) }` governs the runtime of the shipped artifact.
 
-Ví dụ một module có API công khai dùng class từ Guava, nếu Guava chỉ khai báo `implementation` thì consumer compile API có thể không nhìn thấy type cần thiết. Trường hợp đó nên xem `api` của Java Library plugin, **không phải chỉ tăng độ mạnh của version constraint**.
+For example, if a module's public API uses a class from Guava and Guava is declared only as `implementation`, consumers' compile API may fail to see the required type. In that case, look at `api` in the Java Library plugin, **not merely increasing the strength of a version constraint**.
 
-## 13. Nhiều project, Gradle Module Metadata và publication
+## 13. Multi-Project Builds, Gradle Module Metadata, and Publication
 
-Trong multi-project build, bạn có thể áp dụng constraints tại project consumer, hoặc định nghĩa chúng trên project library/platform để các consumer nhận được thông tin phù hợp.
+In a multi-project build, you can apply constraints on the consumer project, or define them on a library/platform project so consumers receive appropriate information.
 
-Một điểm rất quan trọng: **dependency constraints không chỉ là đoạn script nội bộ**, chúng có thể được thể hiện trong metadata của component khi publication được cấu hình phù hợp, đặc biệt trong **Gradle Module Metadata**. Nhờ đó, một consumer Gradle khác có thể nhận constraints của producer như một phần dependency metadata.
+A very important point: **dependency constraints are not just internal script snippets**—they can be represented in component metadata when publishing is properly configured, especially in **Gradle Module Metadata**. Thanks to this, another Gradle consumer can receive the producer's constraints as part of dependency metadata.
 
-Nhưng cần phân biệt:
+However, distinguish:
 
-1. **Project dependency trong cùng build:** Gradle dùng mô hình variants/constraints của producer qua metadata của project.
-2. **Artifact đã publish với Gradle Module Metadata:** consumer Gradle có thể nhận thông tin versions/variants/constraints chi tiết hơn.
-3. **Chỉ có Maven POM:** mô hình Maven dependency scopes không biểu diễn đầy đủ mọi rich version constraint của Gradle. Không giả định consumer Maven cũng nhận toàn bộ semantics `strictly`/`prefer`/`reject`.
-4. **Không phải mọi constraint của mọi configuration đều được publish:** còn phụ thuộc outgoing variants/software components và plugin publishing thực tế.
+1. **Project dependency in the same build:** Gradle uses the producer's variant/constraint model via project metadata.
+2. **Artifact published with Gradle Module Metadata:** Gradle consumers can receive richer variant/version/constraint information.
+3. **Maven POM only:** Maven's dependency scope model cannot fully represent all of Gradle's rich version constraints. Do not assume Maven consumers also receive full `strictly`/`prefer`/`reject` semantics.
+4. **Not every constraint on every configuration is published:** it depends on outgoing variants/software components and actual publishing plugin configuration.
 
-Nếu bạn cung cấp library cho hệ sinh thái đa công cụ (Gradle, Maven, Bazel...), hãy kiểm tra metadata thực sự được publish và hành vi consumer; không dùng strict constraints như một “hợp đồng liên nền tảng” nếu định dạng publish không mang chúng đầy đủ.
+If you provide libraries to a multi-tool ecosystem (Gradle, Maven, Bazel...), inspect the metadata actually published and consumer behavior; do not use strict constraints as a “cross-platform contract” if the published format does not carry them completely.
 
-### 13.1. Constraint trên producer khác với policy riêng của consumer
+### 13.1. Producer Constraints vs. Consumer's Own Policy
 
-Ví dụ project thư viện áp đặt một version vì lý do tương thích public API. Consumer có thể chịu ảnh hưởng khi resolve API/runtime variant. Nhưng policy an ninh của ứng dụng **nên được kiểm soát tại ứng dụng hoặc platform/quy tắc chung**, không tin rằng mọi dependency producer đều khai báo constraints đúng chuẩn và đủ mới.
+For example, a library project may enforce a version for public API compatibility. Consumers can be affected when resolving API/runtime variants. However, an application's security policy **should be controlled at the application or shared platform/rule level**, without trusting every upstream producer to declare accurate and up-to-date constraints.
 
-Một quyết định dùng `strictly` trong thư viện được publish còn có thể gây xung đột với requirements của consumer. Hãy dùng phạm vi nghiêm ngặt có lý do kiểm chứng, không pin bừa chỉ để "ngăn nâng phiên bản".
+Using `strictly` in a published library can also conflict with consumer requirements. Use strict bounds with verified justification, never pin casually just to “prevent version upgrades.”
 
-## 14. So sánh constraints, platforms/BOM, force và locking
+## 14. Comparing Constraints, Platforms/BOMs, Force, and Locking
 
-Các công cụ này đều có thể liên quan tới version selection nhưng **khác mục đích**.
+These tools all relate to version selection, yet they serve **different purposes**.
 
-| Cơ chế | Chức năng | Điểm cần lưu ý |
+| Mechanism | Function | Key Caveat |
 | --- | --- | --- |
-| Dependency constraint | Đặt điều kiện cho version của module khi nó tham gia graph | Không tự thêm module; scope và publication metadata quan trọng |
-| Rich version | Diễn đạt require/strictly/prefer/reject trên dependency hoặc constraint | Mạnh/yếu khác nhau; có thể conflict |
-| `platform(...)` / Maven BOM | Đưa tập constraints/managed versions theo platform được tiêu thụ | Thường dùng để đồng bộ nhóm thư viện |
-| `java-platform` | Tạo project platform mô tả constraints tập trung | Hữu ích khi quản lý nhiều module/project |
-| `enforcedPlatform(...)` | Áp các version theo cơ chế enforced mạnh hơn | Có thể ảnh hưởng transitive consumers; không dùng mặc định cho published library |
-| `resolutionStrategy.force(...)` | Ép version theo cơ chế resolution strategy | Có thể che xung đột, giảm minh bạch khi debug |
-| Dependency locking | Ghi versions đã chọn để tái lập graph qua nhiều lần build | Không tự giải quyết vulnerability hoặc điều kiện metadata sai |
-| Dependency verification | Kiểm tra tính toàn vẹn/xác thực artifact theo trust policy | Không tự chọn phiên bản phù hợp |
+| Dependency constraint | Places conditions on a module's version when it enters the graph | Does not add the module itself; scope and publication metadata matter |
+| Rich version | Expresses require/strictly/prefer/reject on a dependency or constraint | Varying strengths; can conflict |
+| `platform(...)` / Maven BOM | Introduces constraints/managed versions from a consumed platform | Commonly used to align a family of libraries |
+| `java-platform` | Creates a platform project describing centralized constraints | Useful when managing multiple modules/projects |
+| `enforcedPlatform(...)` | Applies platform versions with stronger enforcement | Can affect transitive consumers; do not use by default in published libraries |
+| `resolutionStrategy.force(...)` | Forces a version via resolution strategy | Can hide conflicts and reduce debugging transparency |
+| Dependency locking | Records selected versions to reproduce the graph across builds | Does not fix vulnerabilities or wrong metadata on its own |
+| Dependency verification | Checks artifact integrity/authenticity against trust policy | Does not pick suitable versions on its own |
 
-### 14.1. Một platform constraint không giống một dependency trực tiếp
+### 14.1. A Platform Constraint Is Not Like a Direct Dependency
 
-Ví dụ ứng dụng dùng BOM phổ biến:
+Example of an app using a popular BOM:
 
 ~~~kotlin
 dependencies {
@@ -668,13 +668,13 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet minh họa**, không phải khuyến nghị một phiên bản Spring Boot mới nhất hay đủ điều kiện bảo mật. Khi BOM có mặt, nó mang thông tin quản lý phiên bản cho những module tương ứng; bản thân nó không tự thêm từng thư viện Spring vào graph. Cần thêm dependencies thực sự.
+This is an **illustrative snippet**, not a recommendation of a latest or security-vetted Spring Boot version. When a BOM is present, it carries version management information for corresponding modules; by itself it does not add every Spring library into the graph. You must add the actual dependencies.
 
-Không cố thay mọi BOM bằng hàng trăm `strictly(...)` riêng lẻ nếu platform được ecosystem cung cấp và phù hợp. Ngược lại, nếu chỉ cần ngăn một bản dependency nội bộ bị lỗi, một constraint/`reject` có thể rõ ràng hơn việc dựng một platform lớn.
+Do not try to replace every BOM with hundreds of individual `strictly(...)` declarations if an ecosystem-provided platform is appropriate. Conversely, if you only need to block a single buggy internal release, a constraint/`reject` can be clearer than building a large platform.
 
-### 14.2. Khi nào dùng java-platform?
+### 14.2. When to Use java-platform?
 
-Một tổ chức có nhiều project Java có thể tạo một platform dùng chung để quản lý các constraints tương thích:
+An organization with multiple Java projects can create a shared platform to manage compatible constraints:
 
 ~~~kotlin
 plugins {
@@ -688,19 +688,19 @@ dependencies {
 }
 ~~~
 
-Đây là **file `build.gradle.kts` của project platform riêng**, không phải file của application demo. Plugin `java-platform` tạo component variant và các configurations riêng cho việc công bố constraints. Các consumer có thể khai báo `implementation(platform(project(":platform")))` trong cùng multi-project build; tên `:platform` phải thực sự có trong settings và project phải phù hợp.
+This is the **`build.gradle.kts` file of a dedicated platform project**, not the demo application's file. The `java-platform` plugin creates platform variants and dedicated configurations for exposing constraints. Consumers can declare `implementation(platform(project(":platform")))` within the same multi-project build; `:platform` must actually exist in settings and the project must be configured properly.
 
-Có thể dùng rich versions trong các platform constraints theo APIs và chính sách phù hợp. Nhưng không coi platform là biện pháp vượt mọi constraint khác: vẫn có những xung đột cần giải quyết thật.
+Rich versions can be used inside platform constraints per appropriate APIs and policies. However, do not view a platform as overriding every other constraint: genuine conflicts still need to be resolved.
 
-## 15. Locking và verification: bổ sung, không thay thế rich versions
+## 15. Locking and Verification: Complementary, Not a Replacement for Rich Versions
 
-### 15.1. Version constraints chỉ mô tả điều được chấp nhận
+### 15.1. Version Constraints Only Describe What Is Acceptable
 
-Một range như `strictly("[3.12.0,4.0)")` cho phép nhiều releases. Nếu repository bổ sung bản mới, conflict graph có thể chọn khác theo thời gian. Điều này có thể hợp lệ theo policy nhưng chưa đủ để build tái lập chính xác.
+A range such as `strictly("[3.12.0,4.0)")` permits many releases. When a repository adds a new release, the conflict graph may select differently over time. That may comply with policy yet still fail to reproduce builds identically.
 
-### 15.2. Dependency locking cố định kết quả đã resolve
+### 15.2. Dependency Locking Fixes the Resolved Result
 
-Gradle cung cấp dependency locking để lưu versions đã chọn cho những configurations cần quản lý. Ví dụ với `build.gradle.kts`:
+Gradle provides dependency locking to store selected versions for managed configurations. Example in `build.gradle.kts`:
 
 ~~~kotlin
 dependencyLocking {
@@ -708,194 +708,194 @@ dependencyLocking {
 }
 ~~~
 
-Sau khi đã áp dụng cấu hình này cho project phù hợp, có thể ghi locks khi giải quyết một configuration thật:
+Once applied to the appropriate project, you can write locks when resolving a real configuration:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath --write-locks
 ~~~
 
-Ví dụ thường tạo/cập nhật lockfile theo cơ chế Gradle, trong các project hiện đại thường là `gradle.lockfile`. Cần commit lockfile theo chính sách dự án và review diff. Để nâng version có kiểm soát, dùng workflow cập nhật locks của Gradle và chạy lại tests; đừng sửa lockfile mù quáng.
+This typically creates/updates a lockfile per Gradle's mechanism—in modern projects usually `gradle.lockfile`. Commit the lockfile per project policy and review diffs. To upgrade versions in a controlled way, use Gradle's lock-update workflow and re-run tests; do not edit the lockfile blindly.
 
-**Locking không biến một graph mâu thuẫn thành hợp lệ.** Nếu `strictly`, `reject` và các requests không có ứng viên thỏa, resolution vẫn lỗi. Nếu lock đã chốt một version nay bị reject, phải cập nhật chính sách/version hợp lệ **và** làm mới locks đúng cách.
+**Locking does not turn a contradictory graph into a valid one.** If `strictly`, `reject`, and requests have no common candidate, resolution still fails. If a lock pinned a version that is now rejected, you must update the policy/valid version **and** refresh locks properly.
 
-### 15.3. Dependency verification kiểm tra tính toàn vẹn
+### 15.3. Dependency Verification Checks Integrity
 
-Một artifact có version “đúng” vẫn có thể bị phát tán từ repository không đáng tin hoặc bị thay đổi. Gradle dependency verification cho phép quản lý checksums/signatures và metadata tin cậy. Đây là lớp phòng vệ khác với version constraints.
+An artifact with the “right” version can still be served from an untrusted repository or tampered with. Gradle dependency verification lets you manage trusted checksums/signatures and metadata. This is a different defense layer from version constraints.
 
-Không chữa checksum mismatch bằng cách tắt verification ngay; kiểm tra repository, artifact và nguồn metadata. Đồng thời, đừng nghĩ `strictly("3.17.0")` tự đảm bảo một file JAR có checksum đúng.
+Do not fix a checksum mismatch by immediately turning off verification; inspect the repository, artifact, and metadata source. Likewise, never think `strictly("3.17.0")` proves a JAR file has the right checksum.
 
-## 16. Debug bằng Gradle reports: từ yêu cầu đến version được chọn
+## 16. Debugging with Gradle Reports: From Request to Selected Version
 
-Các lệnh sau áp dụng cho demo mục 5 có plugin `application`:
+The following commands apply to the Section 5 demo with the `application` plugin:
 
 ~~~bash
-# Xem dependency graph khi compile
+# View dependency graph for compile
 ./gradlew dependencies --configuration compileClasspath --console=plain
 
-# Xem dependency graph khi runtime
+# View dependency graph for runtime
 ./gradlew dependencies --configuration runtimeClasspath --console=plain
 
-# Xem lý do commons-lang3 được chọn
+# See why commons-lang3 was selected
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3 --console=plain
 
-# Hỏi thêm thông tin, có thể chứa đường đi/metadata nội bộ
+# Ask for more details, potentially including internal paths/metadata
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3 --info --console=plain
 ~~~
 
-Cách đọc kết quả:
+How to read the output:
 
-- Tên configuration đúng chưa? Nếu lỗi liên quan runtime, dùng `runtimeClasspath`, không dùng `implementation` trực tiếp.
-- Module có thật sự xuất hiện trong graph không? Constraint **không tạo module**.
-- Requested version là gì? Selected version là gì?
-- Báo cáo có ghi **by constraint**, **by conflict resolution**, **by ancestor**, **by rule** hoặc **forced** tùy ngữ cảnh không?
-- Có reason từ `because(...)` hoặc platform không?
-- Có version bị reject hoặc strict requirement mâu thuẫn không?
-- Graph nào thật sự gắn vào task gặp lỗi?
+- Is the configuration name right? If the error is at runtime, use `runtimeClasspath`, not `implementation` directly.
+- Does the module actually appear in the graph? Constraints **do not create modules**.
+- What was the requested version? What was the selected version?
+- Does the report say **by constraint**, **by conflict resolution**, **by ancestor**, **by rule**, or **forced** depending on context?
+- Is there a reason from `because(...)` or a platform?
+- Was a version rejected or did strict requirements conflict?
+- Which graph is actually attached to the failing task?
 
-Báo cáo Gradle có thể hiển thị ký hiệu như `3.12.0 -> 3.17.0` và dấu chú thích cho constraints; cú pháp/độ chi tiết không bất biến giữa các phiên bản Gradle. Dùng report để xác nhận **kết quả và nguyên nhân**, không viết script phụ thuộc vào định dạng log đẹp mắt.
+Gradle reports may display notation like `3.12.0 -> 3.17.0` and constraint markers; exact formatting and verbosity are not immutable across Gradle versions. Use reports to confirm **results and causes**, rather than writing scripts fragilely tied to pretty-printed log formatting.
 
-### 16.1. dependencyInsight không phải trình quét lỗ hổng
+### 16.1. dependencyInsight Is Not a Vulnerability Scanner
 
-Nó cho thấy Gradle đã chọn phiên bản nào và vì sao, nhưng **không tự kết luận phiên bản đó an toàn**. Khi quyết định reject một release vì bảo mật, cần tham chiếu CVE/advisory chính thức, ảnh hưởng tới module cụ thể và chính sách của tổ chức.
+It shows which version Gradle selected and why, but **it does not conclude that the version is secure**. When deciding to reject a release for security reasons, reference official CVEs/advisories, impact on the specific module, and organizational policy.
 
-### 16.2. Dùng đúng configuration khi lỗi nằm trong test hoặc tooling
+### 16.2. Use the Right Configuration When Errors Are in Tests or Tooling
 
-Nếu lỗi chỉ xuất hiện lúc test, hãy kiểm tra `testRuntimeClasspath` hoặc source-set runtime phù hợp. Nếu lỗi nằm trong plugin classpath/buildscript, việc thêm constraint vào `implementation` của ứng dụng có thể hoàn toàn không tác động tới plugin. Cần tìm đúng **resolution graph** và scope quản lý dependencies của graph đó.
+If an error only happens during tests, inspect `testRuntimeClasspath` or the relevant test-suite runtime. If an error is on the plugin classpath/buildscript, adding a constraint to the app's `implementation` may have zero effect on plugins. Find the right **resolution graph** and the scope governing that graph's dependencies.
 
-## 17. Những lỗi thường gặp và cách sửa
+## 17. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Viết constraint nhưng không thấy JAR được tải | Constraint không tự thêm module vào graph | Kiểm tra dependency trực tiếp/transitive thực sự có module |
-| Chọn version khác với version ghi trong `implementation("...:x")` | Version declaration thường không phải strict pin | Xem `dependencyInsight`, các requests và constraints |
-| `prefer("x")` không được chọn | Có yêu cầu mạnh hơn/platform/range/conflict | Đọc constraints toàn graph; chỉ dùng `strictly` nếu chính sách thật sự bắt buộc |
-| `strictly` gây resolution failure | Các strict requirements/ranges không giao nhau | Xác định nguồn conflict và điều chỉnh dependency/constraint |
-| `reject` vẫn thấy version cũ trong log | Log có thể hiển thị *requested* version hoặc đang xem khác configuration | Xem **selected version** của đúng configuration, kiểm tra scope |
-| Mọi ứng viên đều bị reject | Không còn version hợp lệ | Mở rộng/đổi policy có cơ sở hoặc nâng dependency cung cấp candidates |
-| `constraints` trong `testImplementation` không tác động app runtime | Scope khác nhau | Đặt constraint ở scope phù hợp, hoặc platform chung |
-| Nhập constraints nhưng plugin vẫn resolve bản lỗi | Plugin classpath khác app classpath | Quản lý plugin/buildscript dependencies ở đúng nơi |
-| `strictly` và `force` cho kết quả khó đoán | Có resolution strategy áp đặt version | Kiểm kê rules và ưu tiên mô hình constraints minh bạch |
-| Khi publish library consumer không nhận constraint | Metadata chỉ POM hoặc variant không mang constraint | Kiểm tra Gradle Module Metadata và publication |
-| Lockfile giữ version cũ sau đổi constraint | Locks chưa được cập nhật có kiểm soát | Dùng workflow update locks rồi review graph/test |
-| `Could not find g:m:v` | Phiên bản không tồn tại, repository sai hoặc mạng lỗi | Kiểm tra coordinates/repository trước khi sửa rich version |
-| `No matching variant` | Attributes/platform/Java version không tương thích | Debug variant matching, không đổ hết lỗi lên version selector |
-| Cấm một version vì “nghe nói có CVE” | Chưa xác minh advisory và affected range | Tra nguồn bảo mật chính thức, ghi lý do vào constraint |
-| Bật mọi ràng buộc strictly trong published library | Có thể gây conflict lan sang consumer | Chỉ dùng mức bắt buộc có bằng chứng; xem tác động publication |
+| Wrote a constraint but no JAR is downloaded | Constraints do not add modules to the graph | Check that a direct/transitive dependency actually includes the module |
+| Selected version differs from `implementation("...:x")` | Ordinary version declaration is not a strict pin | Check `dependencyInsight`, all requests, and constraints |
+| `prefer("x")` is not selected | Stronger request/platform/range/conflict exists | Read graph-wide constraints; use `strictly` only if policy truly mandates it |
+| `strictly` causes resolution failure | Strict requirements/ranges do not intersect | Locate the conflict source and adjust dependencies/constraints |
+| `reject` still shows the old version in logs | Log may show *requested* version or you inspected another configuration | Check **selected version** on the exact configuration and check scope |
+| All candidates are rejected | No valid version remains | Broaden/adjust policy with justification or upgrade the dependency supplying candidates |
+| `constraints` in `testImplementation` does not affect app runtime | Different scopes | Place constraint in the right scope or a shared platform |
+| Entered constraints yet a plugin still resolves the buggy version | Plugin classpath differs from app classpath | Manage plugin/buildscript dependencies in the right place |
+| `strictly` and `force` give unpredictable results | A resolution strategy overrides versions | Inventory rules and prefer a transparent constraints model |
+| Published library consumers do not receive constraints | Metadata is POM-only or variant does not carry constraints | Check Gradle Module Metadata and publication |
+| Lockfile keeps old version after changing constraint | Locks were not updated in a controlled manner | Use the lock-update workflow, then review graph/tests |
+| `Could not find g:m:v` | Version does not exist, wrong repository, or network error | Check coordinates/repositories before editing rich versions |
+| `No matching variant` | Incompatible attributes/platform/Java version | Debug variant matching; do not blame version selectors for everything |
+| Banning a version because “heard it has a CVE” | Advisory and affected range not verified | Check official security sources and document the reason in the constraint |
+| Setting `strictly` on everything in a published library | Can propagate conflicts to consumers | Use strict bounds only with evidence; evaluate publication impact |
 
-### 17.1. Cách giảm phạm vi để tái hiện lỗi
+### 17.1. How to Narrow Scope to Reproduce Issues
 
-1. Xác định module chính xác theo `group:name` và version được chọn.
-2. Tìm trong `dependencies`/`dependencyInsight` của đúng project + configuration.
-3. Phân biệt dependency request, constraint, platform và resolution rule.
-4. Bỏ qua những module không liên quan thay vì thay mọi dependency cùng lúc.
-5. Lập bảng các yêu cầu: require, strictly, prefer, reject và nguồn của từng dòng.
-6. Tìm giao của những ràng buộc bắt buộc; kiểm tra có ứng viên trong repositories không.
-7. Kiểm tra version cuối cùng và reason sau khi đổi **một** điều kiện.
-8. Chạy compile/test/integration tests và review lockfile sau khi hoàn thành.
+1. Identify the exact module by `group:name` and selected version.
+2. Locate it in `dependencies`/`dependencyInsight` for the right project + configuration.
+3. Distinguish dependency request, constraint, platform, and resolution rule.
+4. Set aside unrelated modules instead of changing every dependency at once.
+5. Tabulate all requirements: require, strictly, prefer, reject, and the source of each line.
+6. Find the intersection of mandatory constraints; check whether candidates exist in repositories.
+7. Verify the final version and reason after changing **one** condition.
+8. Run compile/test/integration tests and review lockfiles once finished.
 
-## 18. Kịch bản xử lý thực tế
+## 18. Practical Scenarios
 
-### 18.1. Một module transitive có bản lỗi đã xác minh
+### 18.1. A Transitive Module Has a Verified Buggy Release
 
-Nếu một thư viện đưa module `codec` version X vào runtime và advisory chính thức xác định X bị ảnh hưởng, hãy:
+If a library pulls `codec` version X into runtime and an official advisory confirms X is affected:
 
-1. Xác minh module coordinates và những release bị ảnh hưởng.
-2. Tìm phiên bản đã vá có thể dùng, xem compatibility với các consumers.
-3. Thêm constraint `reject` cho affected version/range **hoặc** `strictly` vào phạm vi đã xác minh nếu cần chính sách cứng.
-4. Chạy `dependencyInsight` để biết selected version và đường transitive.
-5. Chạy tests, dependency verification và SBOM/security scan theo quy trình.
+1. Verify the module coordinates and affected releases.
+2. Find a patched version available and check compatibility with consumers.
+3. Add a `reject` constraint for the affected version/range **or** `strictly` to a verified safe range if a hard policy is needed.
+4. Run `dependencyInsight` to confirm the selected version and transitive paths.
+5. Run tests, dependency verification, and SBOM/security scans per process.
 
-**Không khẳng định** reject một bản là đã xử lý toàn bộ vấn đề: có thể dependency khác còn affected, hoặc patch chưa có trong repository.
+**Do not claim** rejecting one version solves the whole issue: another dependency might still be affected, or the patch might not yet exist in the repository.
 
-### 18.2. Dự án nhiều module cần đồng bộ thư viện
+### 18.2. Multi-Module Project Needing Synchronized Libraries
 
-Nếu có nhiều modules dùng cùng ecosystem (ví dụ logging, Kotlin, Spring), trước tiên xem BOM/platform phù hợp. `java-platform` có thể giữ constraints tập trung cho Gradle consumers; khi export library, kiểm tra metadata. Từng module vẫn phải khai báo dependency nó thực sự sử dụng.
+If multiple modules share an ecosystem (e.g., logging, Kotlin, Spring), first check for a suitable BOM/platform. `java-platform` can hold centralized constraints for Gradle consumers; when exporting libraries, verify metadata. Each module still must declare the dependencies it actually uses.
 
-### 18.3. Thư viện công khai cần cho phép consumer linh hoạt
+### 18.3. Public Library That Must Leave Consumers Flexible
 
-Một library được phát hành để nhiều ứng dụng sử dụng thường không nên gắn `strictly` vào mọi dependency implementation vì có thể gây conflict. Ưu tiên metadata/constraints có cơ sở, API scope đúng và tập các phiên bản tương thích đã kiểm thử. Chỉ chốt strict version khi việc dùng khác phiên bản thật sự không an toàn/không tương thích.
+A library published for many applications should generally not attach `strictly` to every `implementation` dependency because it can trigger conflicts. Prefer justified metadata/constraints, accurate API scopes, and a tested range of compatible versions. Only lock down a strict version when using another version is genuinely unsafe or incompatible.
 
-### 18.4. Ứng dụng cần build tái lập
+### 18.4. Application Needing Reproducible Builds
 
-Ứng dụng cuối thường cần graph ổn định qua CI và deployment. Dùng constraints/rich versions để mô tả **chính sách hợp lệ**; dùng dependency locking để lưu **kết quả cụ thể**; dùng verification để bảo vệ **artifact bytes**; dùng tests để bảo đảm **hành vi**. Bốn tầng này bổ sung nhau.
+End applications typically need stable graphs across CI and deployment. Use constraints/rich versions to express **valid policy**; use dependency locking to save **concrete outcomes**; use verification to protect **artifact bytes**; and use tests to verify **behavior**. These four layers complement each other.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Bài A — Khái niệm.** Một build chỉ có `constraints { implementation("g:a") { version { strictly("2.0") } } }`, không có dependency nào dẫn tới `g:a`. Gradle có tải `a` không?  
-**Đáp án:** không, constraint không tự thêm module.
+**Exercise A — Concept.** A build has only `constraints { implementation("g:a") { version { strictly("2.0") } } }`, with no dependency leading to `g:a`. Will Gradle download `a`?  
+**Answer:** No, a constraint does not add a module by itself.
 
-**Bài B — Mức yêu cầu.** `implementation("g:a:1.0")` và một đường khác yêu cầu 1.5. Version 1.0 có chắc được chọn không?  
-**Đáp án:** không. Version string thông thường không phải pin nghiêm ngặt; cần xem conflict resolution và các constraints liên quan.
+**Exercise B — Requirement Level.** `implementation("g:a:1.0")` and another path requests 1.5. Is version 1.0 guaranteed to be selected?  
+**Answer:** No. A plain version string is not a strict pin; check conflict resolution and relevant constraints.
 
-**Bài C — Strict conflict.** Graph có hai `strictly("1.5")` và `strictly("1.8")` cho cùng module. Chọn bản cao hơn được không?  
-**Đáp án:** trong resolution thông thường không có version cố định thỏa cả hai; phải giải quyết mâu thuẫn hoặc build fail.
+**Exercise C — Strict Conflict.** The graph has both `strictly("1.5")` and `strictly("1.8")` for the same module. Can Gradle just pick the higher one?  
+**Answer:** Under ordinary resolution, no fixed version satisfies both; the contradiction must be resolved or the build fails.
 
-**Bài D — Prefer.** Một consumer có `prefer("1.5")` nhưng dependency khác yêu cầu 1.8. Có bảo đảm 1.5 không?  
-**Đáp án:** không. `prefer` là ưu tiên mềm, không vượt các yêu cầu mạnh hơn.
+**Exercise D — Prefer.** One consumer has `prefer("1.5")` while another dependency requires 1.8. Is 1.5 guaranteed?  
+**Answer:** No. `prefer` is a soft preference and does not override stronger requests.
 
-**Bài E — Reject.** `reject("1.6")` nhưng repository chỉ có version 1.6 đúng với mọi yêu cầu còn lại. Gradle có tự tìm 1.5 ở đâu đó không?  
-**Đáp án:** không; nếu không có candidate hợp lệ, resolution fail.
+**Exercise E — Reject.** `reject("1.6")`, yet the repository only has version 1.6 matching all other requirements. Will Gradle magically find 1.5 somewhere?  
+**Answer:** No; if no valid candidate exists, resolution fails.
 
-**Bài F — Range.** `strictly("[1.4,2.0)")` có cho phép 2.0 không?  
-**Đáp án:** không. Ký hiệu ngoặc tròn phải loại trừ mốc trên.
+**Exercise F — Range.** Does `strictly("[1.4,2.0)")` permit 2.0?  
+**Answer:** No. The closing parenthesis excludes the upper bound.
 
-**Bài G — Rich combination.** `strictly("[1.4,2.0)")` + `prefer("1.7")` + `reject("1.6")` nghĩa gì?  
-**Đáp án:** chỉ chấp nhận phiên bản trong range, ưu tiên 1.7, loại 1.6; kết quả còn phụ thuộc yêu cầu khác.
+**Exercise G — Rich Combination.** What does `strictly("[1.4,2.0)")` + `prefer("1.7")` + `reject("1.6")` mean?  
+**Answer:** Accept only versions in the range, prefer 1.7, and exclude 1.6; the final outcome still depends on other requests.
 
-**Bài H — Vì sao.** `because("...")` có tự chọn version không?  
-**Đáp án:** không. Nó mô tả lý do và hỗ trợ báo cáo, không thay thế `strictly`/`reject`.
+**Exercise H — Reason.** Does `because("...")` select a version by itself?  
+**Answer:** No. It documents the reason and helps reporting; it does not replace `strictly`/`reject`.
 
-**Bài I — Scope.** Constraint nằm ở `testImplementation` có tự chặn version khi chạy ứng dụng production không?  
-**Đáp án:** không mặc định; phải kiểm tra scope của graph production và đặt constraint ở đó nếu cần.
+**Exercise I — Scope.** Does a constraint in `testImplementation` automatically block a version when running the production app?  
+**Answer:** Not by default; inspect the production graph's scope and place constraints there if needed.
 
-**Bài J — Tooling.** Lệnh nào xem vì sao `commons-lang3` chọn 3.17.0 trên runtimeClasspath?  
-**Đáp án:** `./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3`.
+**Exercise J — Tooling.** Which command shows why `commons-lang3` selected 3.17.0 on runtimeClasspath?  
+**Answer:** `./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3`.
 
-**Bài K — Platform.** Import một Maven BOM có tự thêm mọi thư viện được BOM quản lý không?  
-**Đáp án:** không, BOM mang version management/constraints; cần dependencies thực tế.
+**Exercise K — Platform.** Does importing a Maven BOM automatically add every library managed by the BOM?  
+**Answer:** No, a BOM provides version management/constraints; actual dependencies must still be declared.
 
-**Bài L — Locking.** `strictly("[1.0,2.0)")` có bảo đảm mọi ngày đều resolve ra cùng một bản không?  
-**Đáp án:** không nhất thiết, vì có nhiều releases hợp lệ; cần locking và quản lý repository/metadata phù hợp để tái lập.
+**Exercise L — Locking.** Does `strictly("[1.0,2.0)")` guarantee every day resolves to the exact same version?  
+**Answer:** Not necessarily, because multiple releases may be valid; locking and proper repository/metadata management are needed for reproducibility.
 
-**Bài M — Verification.** Chọn phiên bản đã được phê duyệt có chứng minh JAR download không bị thay đổi không?  
-**Đáp án:** không; cần dependency verification, checksums/signatures và repository trust.
+**Exercise M — Verification.** Does choosing an approved version prove the downloaded JAR was not tampered with?  
+**Answer:** No; dependency verification, checksums/signatures, and repository trust are required.
 
-**Bài N — Publication.** Publish library với Gradle Module Metadata có giống publish chỉ Maven POM về rich versions không?  
-**Đáp án:** không. Module Metadata có thể mang constraints/variant information chi tiết hơn, Maven POM có mô hình hạn chế.
+**Exercise N — Publication.** Is publishing a library with Gradle Module Metadata the same as publishing only a Maven POM with respect to rich versions?  
+**Answer:** No. Module Metadata can carry richer constraints/variant information, whereas Maven POM has a more limited model.
 
-**Bài O — Kết quả demo.** Với `strictly("3.17.0")` và declaration `commons-lang3:3.12.0`, hãy chạy báo cáo. Kết quả muốn chứng minh là gì?  
-**Đáp án:** Gradle chọn 3.17.0 (nếu resolution thành công và không có rules mâu thuẫn), đồng thời main Java in `Gradle constraints`.
+**Exercise O — Demo Outcome.** With `strictly("3.17.0")` and declaration `commons-lang3:3.12.0`, run the report. What does the result demonstrate?  
+**Answer:** Gradle selects 3.17.0 (if resolution succeeds with no conflicting rules), while Java main prints `Gradle constraints`.
 
-## 20. Checklist trước khi áp dụng rich versions trong dự án
+## 20. Checklist Before Applying Rich Versions in a Project
 
-- [ ] Đã xác định **module thật sự tham gia graph** chưa, hay chỉ thêm constraint?
-- [ ] Biết module/version được yêu cầu từ đâu: direct, transitive, platform, plugin hay rule?
-- [ ] Đã chọn đúng scope configuration: implementation/api/test/runtime/tooling?
-- [ ] Ý định là **pin nghiêm ngặt**, **gợi ý ưu tiên**, **range bắt buộc**, hay **từ chối phiên bản cụ thể**?
-- [ ] Có ràng buộc `strictly` nào mâu thuẫn với constraint khác không?
-- [ ] `reject` có dựa trên lý do đã xác minh, không phải suy đoán bảo mật?
-- [ ] `because(...)` mô tả được lý do để người khác hiểu policy không?
-- [ ] Đã kiểm tra **selected version** của đúng configuration qua `dependencyInsight` chưa?
-- [ ] Với thư viện publish, đã xem Gradle Module Metadata/consumers bị ảnh hưởng chưa?
-- [ ] Có cân nhắc BOM/platform nếu quản lý cả họ dependencies không?
-- [ ] Có tránh `force` chỉ để che các conflict chưa được hiểu không?
-- [ ] Với build cần tái lập, đã dùng dependency locking và review lockfile chưa?
-- [ ] Với bảo vệ artifact, có quy trình dependency verification và repository trust riêng chưa?
-- [ ] Đã chạy tests phù hợp khi thay phiên bản dependency chưa?
-- [ ] Đã tránh hardcode credentials hoặc in metadata nhạy cảm khi debug chưa?
+- [ ] Verified that the **module actually participates in the graph**, rather than just adding a constraint?
+- [ ] Identified where the module/version is requested from: direct, transitive, platform, plugin, or rule?
+- [ ] Chosen the right scope configuration: implementation/api/test/runtime/tooling?
+- [ ] Clarified whether the intent is a **strict pin**, **soft preference**, **mandatory range**, or **rejecting specific versions**?
+- [ ] Checked for `strictly` constraints conflicting with other constraints?
+- [ ] Based `reject` on verified evidence rather than security guesswork?
+- [ ] Written `because(...)` explanations so others understand the policy?
+- [ ] Verified the **selected version** on the right configuration via `dependencyInsight`?
+- [ ] For published libraries, checked Gradle Module Metadata and consumer impact?
+- [ ] Considered a BOM/platform when managing an entire family of dependencies?
+- [ ] Avoided `force` just to hide poorly understood conflicts?
+- [ ] For reproducible builds, enabled dependency locking and reviewed lockfiles?
+- [ ] For artifact integrity, set up separate dependency verification and repository trust policies?
+- [ ] Run appropriate tests after changing dependency versions?
+- [ ] Avoided hardcoding credentials or printing sensitive metadata while debugging?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Gradle — Declaring Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): cú pháp constraints và ý nghĩa dependency constraint.
-- [Gradle — Declaring Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): `require`, `strictly`, `prefer`, `reject` và ranges.
-- [Gradle — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): graph resolution, conflict resolution và selection.
+- [Gradle — Declaring Dependency Constraints](https://docs.gradle.org/current/userguide/dependency_constraints.html): constraint syntax and dependency constraint semantics.
+- [Gradle — Declaring Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): `require`, `strictly`, `prefer`, `reject`, and ranges.
+- [Gradle — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution.html): graph resolution, conflict resolution, and selection.
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`, resolution reasons.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): quản lý tọa độ/versions dùng trong build, không tự áp version constraints cho graph chỉ bằng catalog.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): managing coordinates/versions used in the build; catalogs alone do not apply graph constraints.
 - [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): Maven BOM, `java-platform`, dependency alignment.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): tái lập graph bằng lock state.
-- [Gradle — Verifying Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): integrity/trust của artifact.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): scopes API/implementation và publication.
-- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): biểu diễn variants và constraints cho consumers.
-- [Gradle Kotlin DSL API](https://docs.gradle.org/current/kotlin-dsl/): signature các methods trong `VersionConstraint` và `DependencyConstraint`.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): reproducible graphs via lock state.
+- [Gradle — Verifying Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): artifact integrity/trust.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): API/implementation scopes and publication.
+- [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): representing variants and constraints for consumers.
+- [Gradle Kotlin DSL API](https://docs.gradle.org/current/kotlin-dsl/): method signatures in `VersionConstraint` and `DependencyConstraint`.
 
-**Ghi nhớ:** dependency constraint **không tự thêm** module; nó điều chỉnh cách chọn version khi module có mặt. `strictly` giới hạn cứng phiên bản/range, `prefer` gợi ý mềm, `reject` loại ứng viên, còn `require` mô tả yêu cầu có thể được hòa giải. Kiểm tra lựa chọn thực tế bằng `dependencyInsight`, và dùng platform, locking, verification cho các mục tiêu khác nhau thay vì ép một công cụ giải quyết mọi vấn đề.
+**Remember:** a dependency constraint **does not add** a module by itself; it adjusts how versions are selected when the module is present. `strictly` enforces a hard version/range bound, `prefer` offers a soft hint, `reject` excludes candidates, and `require` expresses a requirement that can be reconciled. Verify actual choices with `dependencyInsight`, and use platforms, locking, and verification for their distinct purposes rather than forcing one tool to solve every problem.

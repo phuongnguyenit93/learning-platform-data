@@ -1,76 +1,76 @@
-# Rounding test vectors: thiết kế dữ liệu kiểm thử quy tắc làm tròn
+# Rounding test vectors: designing test data for rounding rules
 
-## 1. Test vector phải chứng minh điều gì?
+## 1. What must a test vector prove?
 
-Trong chương **Rounding Rules**, một *rounding test vector* là một ca dữ liệu xác định rõ đầu vào, chính sách làm tròn, kết quả mong đợi và các tác động nghiệp vụ được phép xảy ra.
+In the **Rounding Rules** chapter, a *rounding test vector* is a data case that explicitly specifies inputs, rounding policy, expected outputs, and permitted business side effects.
 
-Một vector tốt không chỉ nói “`1,005` phải ra `1,01`”. Nó còn xác định:
+A good vector does not merely say "`1.005` must yield `1.01`." It also specifies:
 
-- Giá trị đang là đơn giá, thuế, phí, số tiền thanh toán hay quyền hoàn.
-- Loại tiền và đơn vị nhỏ nhất đang áp dụng.
-- Làm tròn theo chế độ nào và tại bước nào.
-- Kết quả có được ghi tiền hay chỉ dùng để hiển thị.
-- Điều gì phải giữ nguyên khi request sai quyền, bị lặp hoặc chạy đồng thời.
+- Whether the value is a unit price, tax, fee, payment amount, or refund entitlement.
+- Which currency and smallest unit apply.
+- Which mode and at which step rounding runs.
+- Whether the result triggers monetary bookings or display only.
+- What must remain unchanged when a request lacks authorization, repeats, or runs concurrently.
 
-Trong bảo mật logic nghiệp vụ, người dùng có thể khai thác chênh lệch làm tròn bằng cách tách dòng hàng, chia thanh toán, gửi nhiều yêu cầu hoàn hoặc chọn đường xử lý có quy tắc có lợi. Mỗi phép tính riêng lẻ có thể đúng nhưng toàn bộ quy trình vẫn tạo thêm tiền, thu thiếu phí hoặc hoàn vượt quyền lợi gốc.
+In business logic security, users can exploit rounding differences by splitting lines, splitting payments, submitting multiple refund requests, or choosing execution paths with favorable rules. Each individual calculation may look valid while the overall flow creates money, under-collects fees, or refunds beyond original entitlements.
 
-Bài này dùng tiền giả định **U**, quantum hạch toán thông thường là **0,01 U**. Một số vector dùng quantum **0,05 U** để phát hiện việc nhầm số chữ số thập phân với bước tiền được phép. Các mức thuế, phí và khuyến mại đều là chính sách minh họa, không đại diện cho yêu cầu pháp lý hay dữ liệu thị trường.
+This article uses a hypothetical currency **U**, with a standard accounting quantum of **0.01 U**. Several vectors use a **0.05 U** quantum to catch confusing decimal digit counts with permitted monetary steps. Tax rates, fees, and discounts are illustrative policies and do not represent legal requirements or market data.
 
-Trong văn bản, dấu phẩy có thể được dùng để trình bày số thập phân. Trong JSON và mã Java, số được viết bằng chuỗi dùng dấu chấm, chẳng hạn `"1.005"`, để tránh nhầm với dấu phân cách hàng nghìn.
+In prose, commas or periods might appear in localized numbers; in this guide, decimals in prose, JSON, and Java strings consistently use periods (e.g., `"1.005"`) to avoid confusion with thousands separators.
 
-## 2. Chốt hợp đồng trước khi viết kết quả kỳ vọng
+## 2. Lock down the contract before writing expected results
 
-### 2.1. Không có một đáp án đúng cho mọi chính sách
+### 2.1. There is no single answer across all policies
 
-Hai hệ thống có thể cùng dùng `HALF_UP` mà vẫn khác tổng thuế:
+Two systems can both use `HALF_UP` yet still produce different tax totals:
 
 ~~~text
-Ba cơ sở tính thuế: 0,05 U; 0,05 U; 0,05 U.
-Thuế suất minh họa: 10%.
+Three taxable bases: 0.05 U, 0.05 U, 0.05 U.
+Illustrative tax rate: 10%.
 
-Làm tròn từng dòng:
-  0,01 + 0,01 + 0,01 = 0,03 U.
+Round per line:
+  0.01 + 0.01 + 0.01 = 0.03 U.
 
-Làm tròn trên tổng:
-  round(0,15 × 10%) = 0,02 U.
+Round on total:
+  round(0.15 × 10%) = 0.02 U.
 ~~~
 
-Vector phải ghi rõ cách nào đang được kiểm tra. Không dùng một kết quả kỳ vọng chung cho hai chính sách khác nhau.
+The vector must specify which approach is under test. Never share a single expected outcome across two distinct policies.
 
-Một hợp đồng tối thiểu cần xác định:
+A minimal contract must define:
 
-| Thành phần | Nội dung phải rõ |
+| Component | Must be explicit |
 |---|---|
-| Miền số | Giá trị âm có hợp lệ ở tầng tiện ích và ở lệnh nghiệp vụ không? |
-| Đơn vị | Giá trị theo đơn vị chính hay số nguyên đơn vị nhỏ nhất? |
-| Quantum | `0,01`, `0,05` hoặc bước khác |
-| Chế độ | `HALF_UP`, `HALF_EVEN`, `DOWN`, `FLOOR` hoặc chế độ cụ thể |
-| Điểm làm tròn | Theo đơn vị hàng, theo dòng, theo nhóm hay theo đơn |
-| Thứ tự | Giảm giá, phí, thuế và đổi tiền được xử lý theo trình tự nào? |
-| Phân bổ | Tổng đã chốt được chia cho các đối tượng ra sao? |
-| Phiên bản | Dùng chính sách nào cho giao dịch mới và giao dịch lịch sử? |
-| Lỗi | Từ chối, yêu cầu báo giá lại hay trả kết quả cũ trong trường hợp nào? |
-| Tác động | Số dư, ledger, quyền hoàn và hạn mức được thay đổi như thế nào? |
+| Numeric domain | Are negative values valid at the utility layer vs. business commands? |
+| Units | Are values in major units or integer minor units? |
+| Quantum | `0.01`, `0.05`, or another increment |
+| Mode | `HALF_UP`, `HALF_EVEN`, `DOWN`, `FLOOR`, or specific mode |
+| Rounding point | Per item unit, per line, per group, or per order |
+| Order | Sequence in which discounts, fees, taxes, and FX conversions execute |
+| Allocation | How a finalized total is split across target objects |
+| Versioning | Which policy applies to new vs. historical transactions |
+| Errors | When to reject, require re-quoting, or return prior results |
+| Side effects | How balances, ledgers, refund entitlements, and limits change |
 
-Không để fixture mặc định một chế độ khác với mặc định của sản phẩm. Những gì không được ghi rõ trong vector rất dễ bị thư viện, serializer hoặc cơ sở dữ liệu quyết định thay.
+Never let test fixtures default to a different mode than production defaults. Anything omitted from the vector is easily decided implicitly by a library, serializer, or database.
 
-### 2.2. Phân biệt các lớp kiểm thử
+### 2.2. Distinguishing test layers
 
-| Lớp | Đối tượng | Lỗi có thể phát hiện |
+| Layer | Target | Bugs caught |
 |---|---|---|
-| Số học | Hàm làm tròn về quantum | Sai nửa đơn vị, sai dấu, nhầm mode |
-| Chuỗi tính giá | Giá, giảm giá, phí, thuế | Làm tròn sớm, sai thứ tự, sai phạm vi |
-| Phân bổ | Chia một tổng đã chốt | Mất phần dư, chia vượt tổng, phá hòa không ổn định |
-| Nghiệp vụ | Thu, hoàn, đảo | Dùng lại quyền lợi hoặc tính lại dữ liệu gốc sai |
-| Transaction | Nhiều cập nhật liên quan | Ghi tiền một phần, mất cập nhật, race condition |
-| Giao tiếp | JSON, cột dữ liệu, gateway | Mất độ chính xác, cắt phần lẻ, tràn số |
-| Quyền đối tượng | Actor, tenant và giao dịch | Tính tiền đúng nhưng thu hoặc hoàn sai quyền |
+| Arithmetic | Round-to-quantum function | Half-unit boundary errors, sign errors, mode mix-ups |
+| Pricing pipeline | Price, discount, fee, tax | Premature rounding, wrong order, wrong scope |
+| Allocation | Splitting a finalized total | Lost remainders, exceeding total, unstable tie-breaking |
+| Business workflow | Charge, refund, reversal | Reusing entitlements or recalculating original data wrongly |
+| Transaction | Multiple coupled updates | Partial monetary writes, lost updates, race conditions |
+| Integration | JSON, DB columns, gateways | Precision loss, truncation, overflow |
+| Object authorization | Actor, tenant, transaction | Correct math yet unauthorized collection or refund |
 
-Một bộ kiểm thử chỉ có phép gọi `setScale` không chứng minh được bảo mật của endpoint thanh toán.
+A test suite consisting only of `setScale` calls does not prove the security of a payment endpoint.
 
-## 3. Cấu trúc một test vector có thể bảo trì
+## 3. Structure of a maintainable test vector
 
-Ví dụ dữ liệu cho một ca ở tầng số học:
+Example data for an arithmetic-layer case:
 
 ~~~json
 {
@@ -88,11 +88,11 @@ Ví dụ dữ liệu cho một ca ở tầng số học:
     "outcome": "ACCEPT",
     "amount": "1.01"
   },
-  "reason": "Giá trị nằm đúng giữa hai mức và được làm tròn xa số 0."
+  "reason": "Value lies exactly halfway between two steps and rounds away from zero."
 }
 ~~~
 
-Vector nghiệp vụ cần thêm trạng thái ban đầu và trạng thái sau xử lý:
+Business vectors must add initial state and post-processing state:
 
 ~~~json
 {
@@ -122,17 +122,17 @@ Vector nghiệp vụ cần thêm trạng thái ban đầu và trạng thái sau 
 }
 ~~~
 
-Ví dụ thứ hai giả định lần hoàn được xử lý thành công và không có phí không hoàn được. Nếu xử lý qua hệ thống ngoài, vector phải phân biệt khoản hoàn đã hoàn tất với quyền hoàn đang được dành cho lệnh chưa rõ kết quả.
+The second example assumes the refund succeeds with no non-refundable fees. When going through external systems, vectors must distinguish completed refunds from entitlement reserved for unresolved commands.
 
-Số tiền được lưu dưới dạng chuỗi thập phân để fixture không bị đọc qua số thực nhị phân trước khi đến code kiểm thử. Nếu dùng số nguyên đơn vị nhỏ nhất, vẫn cần chọn biểu diễn đủ phạm vi cho công cụ đọc fixture; không mặc định mọi số nguyên JSON đều được giữ chính xác bởi mọi runtime.
+Amounts are stored as decimal strings so fixtures are not parsed through binary floating-point before reaching test code. If integer minor units are used, pick a representation whose full range is preserved by the fixture loader; never assume all JSON integers remain exact in every runtime.
 
-Một vector cũng nên có lý do tồn tại hoặc quy tắc mà nó bảo vệ. Khi chính sách thay đổi, người bảo trì sẽ biết cần sửa kỳ vọng có chủ đích hay cần giữ vector như bằng chứng tương thích lịch sử.
+A vector should also carry its rationale or the rule it guards. When policy changes, maintainers will know whether to update expectations intentionally or preserve the vector as historical compatibility evidence.
 
-## 4. Nhóm vector số học: ranh giới, dấu và quantum
+## 4. Arithmetic vector group: boundaries, signs, and quantum
 
-### 4.1. Trước, đúng và sau nửa đơn vị
+### 4.1. Below, at, and above half a unit
 
-Với quantum `0.01`, các giá trị dưới đây phải được tạo từ chuỗi thập phân chính xác.
+With quantum `0.01`, the values below must be constructed from exact decimal strings.
 
 | ID | Input | Mode | Expected |
 |---|---:|---|---:|
@@ -143,11 +143,11 @@ Với quantum `0.01`, các giá trị dưới đây phải được tạo từ c
 | N02 | `-1.005` | `HALF_UP` | `-1.01` |
 | N03 | `-1.0051` | `HALF_UP` | `-1.01` |
 
-`HALF_UP` chọn mức gần nhất; tại điểm giữa, làm tròn xa số không. Nó không có nghĩa là luôn hướng về phía dương.
+`HALF_UP` chooses the nearest step; at exact ties, it rounds away from zero. It does not mean always rounding toward positive infinity.
 
-Mỗi ranh giới quan trọng nên có bộ ba “ngay dưới, đúng tại, ngay trên”. Chỉ kiểm tra số đúng nửa đơn vị có thể bỏ sót lỗi so sánh `>` với `>=` hoặc lỗi cắt phần lẻ trước khi chọn mức.
+Every critical boundary should have a "just below, exact, just above" triplet. Testing only exact half-units can miss `>` vs. `>=` comparison bugs or truncation before step selection.
 
-### 4.2. Phát hiện nhầm chế độ
+### 4.2. Detecting mode mix-ups
 
 | ID | Input | Mode | Expected, quantum `0.01` |
 |---|---:|---|---:|
@@ -166,13 +166,13 @@ Mỗi ranh giới quan trọng nên có bộ ba “ngay dưới, đúng tại, n
 | M13 | `1.001` | `FLOOR` | `1.00` |
 | M14 | `-1.001` | `FLOOR` | `-1.01` |
 
-Các ca âm đặc biệt quan trọng vì `FLOOR` không giống `DOWN` và `CEILING` không giống `UP`.
+Negative cases are especially important because `FLOOR` differs from `DOWN` and `CEILING` differs from `UP`.
 
-Việc tầng số học chấp nhận số âm không đồng nghĩa lệnh thu tiền được nhận amount âm. Bộ vector ở tầng API cần kiểm tra riêng điều kiện của lệnh.
+Accepting negative numbers at the arithmetic layer does not mean charge commands may accept negative amounts. API-layer vectors must verify command constraints separately.
 
-### 4.3. Quantum không phải lũy thừa của mười
+### 4.3. Quanta that are not powers of ten
 
-Nếu chỉ gọi `setScale(2)`, nhiều giá trị dưới đây sẽ sai vì scale hai không bảo đảm là bội số của `0.05`.
+If code only calls `setScale(2)`, several values below will fail because scale two does not guarantee multiples of `0.05`.
 
 | ID | Input | Quantum | Mode | Expected |
 |---|---:|---:|---|---:|
@@ -182,31 +182,31 @@ Nếu chỉ gọi `setScale(2)`, nhiều giá trị dưới đây sẽ sai vì s
 | Q04 | `1.075` | `0.05` | `HALF_EVEN` | `1.10` |
 | Q05 | `-1.025` | `0.05` | `HALF_UP` | `-1.05` |
 
-Với `HALF_EVEN`, tính chẵn lẻ áp dụng trên số đơn vị quantum. Trong Q03, hai mức lân cận tương ứng 20 và 21 quantum, nên chọn 20. Trong Q04, hai mức là 21 và 22 quantum, nên chọn 22.
+With `HALF_EVEN`, parity applies to the integer quantum count. In Q03, the two neighbors correspond to 20 and 21 quanta, so 20 is chosen. In Q04, the neighbors are 21 and 22 quanta, so 22 is chosen.
 
-Thêm vector từ chối quantum bằng không, âm hoặc ngoài miền sản phẩm hỗ trợ. Không để quantum không hợp lệ dẫn tới phép chia lỗi rồi fallback sang “giữ nguyên giá”.
+Add vectors rejecting zero, negative, or out-of-domain quanta. Never let an invalid quantum cause a division failure that falls back to "keep original price."
 
-### 4.4. Kiểm tra không được làm tròn ngầm
+### 4.4. Verifying no implicit rounding occurs
 
-Nếu hợp đồng yêu cầu đầu vào đã theo quantum `0.01`:
+If the contract requires inputs already aligned to quantum `0.01`:
 
 ~~~text
-Input 1.2300: hợp lệ về giá trị, không cần bỏ phần giá trị khác không.
-Input 1.231: cần làm tròn, phải bị từ chối.
+Input 1.2300: numerically valid, requires dropping no non-zero value.
+Input 1.231: requires rounding, must be rejected.
 ~~~
 
-Ở tầng `BigDecimal` với `UNNECESSARY`, ca thứ hai có thể tương ứng `ArithmeticException`. Ở tầng nghiệp vụ, nên có mã lỗi hoặc loại lỗi đã quy định. Đừng buộc mọi tầng phải lộ cùng exception kỹ thuật.
+At the `BigDecimal` layer with `UNNECESSARY`, the second case corresponds to `ArithmeticException`. At the business layer, map it to a defined error code or exception type. Do not force every layer to expose the exact same technical exception.
 
-Cũng cần ca bằng không, đúng một quantum và số nguyên lớn. Nếu sản phẩm chuẩn hóa số không thành `"0.00"`, kiểm tra biểu diễn đó riêng; số không âm trong dữ liệu đầu vào không nên vô tình tạo thêm một giá trị tiền tệ có nghĩa khác.
+Also include zero, exact single-quantum values, and large integers. If the product normalizes zero to `"0.00"`, test that representation separately; negative zero in input data should never accidentally create a distinct monetary meaning.
 
 
-## 5. Java: chạy cùng một tập vector qua API làm tròn
+## 5. Java: running the same vector set through the rounding API
 
-### 5.1. Kỳ vọng phải là dữ liệu độc lập
+### 5.1. Expected values must be independent data
 
-Ví dụ sau dùng parameterized test của JUnit. `MoneyRounding.roundToQuantum` đại diện cho API làm tròn thực tế của ứng dụng; khi áp dụng, thay bằng adapter tới code cần kiểm tra. Bài không cung cấp phần cài đặt hàm sản phẩm.
+The example below uses a JUnit parameterized test. `MoneyRounding.roundToQuantum` represents the application's actual rounding API; substitute an adapter to the code under test when applying this. This article does not supply the production implementation.
 
-Các expected được ghi trực tiếp trong vector, không được gọi lại chính hàm đang kiểm thử để tạo expected.
+Expected values are hardcoded directly in the vectors rather than calling the function under test to generate expected values.
 
 ~~~java
 import java.math.BigDecimal;
@@ -277,69 +277,69 @@ class RoundingVectorsTest {
 }
 ~~~
 
-Đoạn mã minh họa cấu trúc test, không phải bộ test hoàn chỉnh có thể chạy độc lập khi chưa có API sản phẩm và cấu hình dự án.
+This snippet illustrates test structure, not a standalone runnable test suite without a product API and project configuration.
 
-### 5.2. So sánh giá trị khác so sánh biểu diễn
+### 5.2. Value comparison vs. representation comparison
 
-`BigDecimal("1.0")` và `BigDecimal("1.00")` có cùng giá trị số nhưng khác scale. Dùng `compareTo` trong nhóm vector kiểm tra giá trị giúp tránh gắn quy tắc định dạng vào phép tính số.
+`BigDecimal("1.0")` and `BigDecimal("1.00")` have equal numerical values yet different scales. Using `compareTo` in value-verifying vector groups avoids coupling formatting rules to numerical arithmetic.
 
-Nếu API quy định phải trả chuỗi `"1.00"`, cần kiểm thử serializer hoặc adapter riêng. Khi đó scale hoặc chuỗi canonical là một phần hợp đồng và phải được assert rõ.
+If an API specifies returning the string `"1.00"`, test the serializer or adapter separately. In that case, scale or canonical formatting is part of the contract and must be asserted explicitly.
 
-Không sửa expected từ `"1.00"` thành `"1.0"` chỉ để làm một test định dạng pass nếu hợp đồng bên ngoài yêu cầu hai chữ số. Ngược lại, cũng không báo sai tiền chỉ vì một hàm nội bộ trả cùng giá trị với scale khác khi scale không thuộc hợp đồng hàm đó.
+Never edit an expected value from `"1.00"` to `"1.0"` merely to make a formatting test pass if the external contract requires two digits. Conversely, do not report a monetary failure simply because an internal helper returned the same numerical value with a different scale when scale is not part of that helper's contract.
 
-### 5.3. Lỗi phải được kiểm tra theo đúng tầng
+### 5.3. Errors must be tested at the right layer
 
-Bổ sung các ca:
+Add cases:
 
 ~~~text
 ROUND_TO_QUANTUM("1.231", "0.01", UNNECESSARY)
-  → lỗi cần làm tròn theo hợp đồng của API số học.
+  → rounding-required error per arithmetic API contract.
 
 ROUND_TO_QUANTUM("1.00", "0.00", HALF_UP)
-  → lỗi quantum không hợp lệ.
+  → invalid quantum error.
 
 CHARGE(amount="-1.00")
-  → từ chối lệnh thu tiền, dù hàm số học biết xử lý số âm.
+  → reject charge command, even though arithmetic layer handles negatives.
 
 CHARGE(rawAmount="0.004", quantum="0.01", HALF_UP)
-  → giá trị làm tròn bằng 0;
-    nếu hợp đồng thu yêu cầu tiền chính thức > 0, phải từ chối.
+  → rounded value is 0;
+    if charge contract requires official amount > 0, must reject.
 ~~~
 
-Một sản phẩm có giao dịch miễn phí hợp lệ cần quy tắc khác ở ca cuối. Không dùng một expected “luôn lỗi khi ra số không” cho mọi lệnh, như dòng hàng tặng hoặc khoản điều chỉnh không phát sinh tiền.
+A product with legitimate free transactions needs a different rule in the last case. Never apply a blanket "always fail on zero" expectation to every command, such as complimentary item lines or zero-money adjustments.
 
-## 6. Nhóm vector cho điểm làm tròn và chuỗi tính giá
+## 6. Vector group for rounding points and pricing pipelines
 
-### 6.1. Chọn dữ liệu làm hai cách tính khác nhau
+### 6.1. Pick data that distinguishes calculation methods
 
-Nếu dùng toàn giá trị nguyên đơn vị nhỏ nhất và tỷ lệ tạo kết quả tròn, test sẽ không phát hiện việc chuyển phép làm tròn từ cuối tổng vào từng dòng.
+If all test values are whole minor units and rates yield exact integers, tests will not detect moving rounding from the final total into each line.
 
-Các vector phân biệt nên đặt giá trị sát nửa quantum hoặc tạo ra nhiều phần dư:
+Discriminating vectors should place values near half-quanta or produce multiple remainders:
 
-| ID | Dữ liệu và chính sách | Expected chính |
+| ID | Data and policy | Primary expected |
 |---|---|---|
-| PIPE01 | Đơn giá `1.005`, số lượng 3, làm tròn sau phép nhân, `HALF_UP` | Tổng dòng `3.02` |
-| PIPE02 | Ba cơ sở `0.05`, thuế 10%, làm tròn tổng nhóm | Thuế `0.02` |
-| PIPE03 | Cùng cơ sở, nhưng chính sách tính thuế riêng từng dòng | Thuế `0.03` |
-| PIPE04 | Gross `0.15`, giảm 10% trên đơn, thuế 10% sau giảm | Discount `0.02`, net `0.13`, tax `0.01`, payable `0.14` |
-| PIPE05 | Giá trị `1.0049` làm tròn trực tiếp về `0.01` | `1.00` |
-| PIPE06 | Cộng chính xác `0.10` và `0.20` rồi chuẩn hóa | `0.30` |
+| PIPE01 | Unit price `1.005`, quantity 3, round after multiplication, `HALF_UP` | Line total `3.02` |
+| PIPE02 | Three `0.05` bases, 10% tax, round group total | Tax `0.02` |
+| PIPE03 | Same bases, but policy calculates tax per line | Tax `0.03` |
+| PIPE04 | Gross `0.15`, 10% order discount, 10% tax post-discount | Discount `0.02`, net `0.13`, tax `0.01`, payable `0.14` |
+| PIPE05 | Value `1.0049` rounded directly to `0.01` | `1.00` |
+| PIPE06 | Exact sum of `0.10` and `0.20`, then normalize | `0.30` |
 
-PIPE05 phải phát hiện cách tính sai:
+PIPE05 must catch the buggy calculation:
 
 ~~~text
-roundTo3(1,0049) = 1,005
-roundTo2(1,005)  = 1,01
+roundTo3(1.0049) = 1.005
+roundTo2(1.005)  = 1.01
 
-Trong khi:
-roundTo2(1,0049) = 1,00
+Whereas:
+roundTo2(1.0049) = 1.00
 ~~~
 
-Đó là làm tròn hai lần ở hai độ chia khác nhau. Chỉ kiểm tra `R(R(x)) = R(x)` với cùng quantum sẽ không phát hiện trường hợp này.
+That is double rounding across two subdivisions. Checking `R(R(x)) = R(x)` with the same quantum alone will not catch this case.
 
-### 6.2. Vector phải nêu cả điểm làm tròn
+### 6.2. Vectors must name the rounding points
 
-Với PIPE04, snapshot kỳ vọng có thể là:
+For PIPE04, the expected snapshot can be:
 
 ~~~json
 {
@@ -369,46 +369,46 @@ Với PIPE04, snapshot kỳ vọng có thể là:
 }
 ~~~
 
-Trường `roundingPoints` là dữ liệu mô tả test, không phải quyền cho client quyết định cách tính ở API thật. Adapter của test cần chọn policy server tương ứng.
+The `roundingPoints` field is test metadata, not permission for clients to dictate calculation behavior in the live API. The test adapter must select the corresponding server policy.
 
-Đừng chỉ assert `payable`. Hai thành phần sai có thể bù nhau và tạo tổng cuối đúng. Cần kiểm tra gross, discount, net, tax, fee và những phân bổ có ý nghĩa đối với hoàn hoặc đối soát.
+Do not assert only `payable`. Two wrong components can offset each other and yield the right final total. Assert gross, discount, net, tax, fees, and allocations relevant to refunds or reconciliation.
 
-### 6.3. Kiểm tra tách, gộp và phạm vi kinh tế
+### 6.3. Testing splitting, merging, and economic scope
 
-Giả sử khuyến mại tính trên cả đơn:
-
-~~~text
-Biến thể A: một dòng số lượng 3.
-Biến thể B: ba dòng tương đương, mỗi dòng số lượng 1.
-~~~
-
-Nếu cả hai đại diện cho cùng nhóm giá có thẩm quyền của server, kết quả khuyến mại không được thay đổi chỉ vì client đổi cách nhóm JSON.
-
-Tuy nhiên, ba dòng có thuế, người bán hoặc điều kiện khuyến mại khác nhau không nhất thiết được gộp. Fixture cần ghi các thuộc tính phân nhóm, thay vì ngầm coi cùng mã sản phẩm là đủ.
-
-Một vector phí minh họa:
+Suppose a promotion applies to the entire order:
 
 ~~~text
-Phí 1% trên một đơn 0,50 U:
-  round(0,005) = 0,01 U.
-
-Client chia việc thanh toán thành hai request 0,25 U.
-Nếu phí vẫn thuộc phạm vi đơn:
-  tổng phí của đơn phải vẫn là 0,01 U,
-  không tính độc lập hai lần 0,0025 rồi làm tròn thành 0.
+Variant A: one line of quantity 3.
+Variant B: three equivalent lines, each of quantity 1.
 ~~~
 
-Nếu sản phẩm thật sự định nghĩa phí trên từng thanh toán, kết quả có thể khác. Bộ vector phải bảo vệ chính sách đã chọn, không tạo một invariant tách/gộp không tồn tại trong sản phẩm.
+If both represent the same server-authoritative pricing group, promotional outcomes must not change merely because the client altered JSON grouping.
 
-## 7. Nhóm vector phân bổ phần dư
+However, three lines with different taxes, sellers, or promo rules should not necessarily be merged. Fixtures must record grouping attributes rather than implicitly assuming matching product codes suffice.
 
-### 7.1. Tổng đã chốt không được bị thay đổi khi chia nhỏ
+An illustrative fee vector:
 
-Trong mục này, tổng A và các kết quả được biểu diễn bằng **số nguyên đơn vị quantum**. Quantum là `0.01 U`, nên A = 2 nghĩa là `0.02 U`.
+~~~text
+1% fee on a 0.50 U order:
+  round(0.005) = 0.01 U.
 
-Giả sử dùng phương pháp phần dư lớn nhất: cấp phần nguyên theo tỷ lệ, rồi cấp từng đơn vị còn lại cho phần dư lớn nhất. Khi bằng nhau, dùng ID dòng ổn định theo thứ tự A, B, C.
+Client splits payment into two 0.25 U requests.
+If fee remains scoped to the order:
+  total order fee must still be 0.01 U,
+  not two independent 0.0025 calculations rounded to 0.
+~~~
 
-| ID | Tổng A | Trọng số A, B, C | Expected theo A, B, C |
+If the product genuinely defines fees per payment, outcomes may differ. Vector suites must protect the chosen policy rather than inventing a split/merge invariant absent from the product.
+
+## 7. Remainder allocation vector group
+
+### 7.1. Finalized totals must not change when split
+
+In this section, total `A` and outputs are expressed as **integer quantum units**. Quantum is `0.01 U`, so `A = 2` means `0.02 U`.
+
+Assume the largest remainder method: assign proportional integer floors, then assign remaining units one by one to largest remainders. On ties, use stable line IDs ordered A, B, C.
+
+| ID | Total A | Weights A, B, C | Expected for A, B, C |
 |---|---:|---|---|
 | AL01 | 2 | `1, 1, 1` | `1, 1, 0` |
 | AL02 | 5 | `1, 1, 1` | `2, 2, 1` |
@@ -416,13 +416,13 @@ Giả sử dùng phương pháp phần dư lớn nhất: cấp phần nguyên th
 | AL04 | 3 | `0, 5, 0` | `0, 3, 0` |
 | AL05 | 0 | `1, 1, 1` | `0, 0, 0` |
 
-Với tổng dương và tổng trọng số bằng không, expected phải là lỗi theo chính sách phân bổ, không chia cho không hoặc âm thầm giữ tiền trong một dòng tùy chọn.
+With a positive total and zero total weight, the expected outcome must be an error per allocation policy—never divide by zero or silently park funds on an arbitrary line.
 
-Vector có trọng số âm phải bị từ chối trong mô hình phân bổ không âm này. Khoản đảo hoặc phân bổ âm cần hợp đồng riêng, không tự đưa vào thuật toán rồi dùng floor như với số dương.
+Vectors with negative weights must be rejected in this non-negative allocation model. Reversals or negative allocations require a separate contract; never feed them into the algorithm using floor as with positives.
 
-### 7.2. Kiểm tra bản đồ phân bổ, không chỉ tổng
+### 7.2. Verify the allocation map, not just the sum
 
-Với AL01, cần assert:
+For AL01, assert:
 
 ~~~text
 allocation["A"] = 1
@@ -431,15 +431,15 @@ allocation["C"] = 0
 sum(allocation) = 2
 ~~~
 
-Nếu chỉ assert tổng bằng hai, một cài đặt có thể cấp toàn bộ cho một dòng không đủ điều kiện mà vẫn pass.
+Asserting only that the sum equals two allows an implementation that dumps everything onto an ineligible line to pass.
 
-Tạo biến thể đảo thứ tự đầu vào `C, B, A` nhưng giữ nguyên ID và thuộc tính kinh tế. Kết quả theo ID vẫn phải là `A=1, B=1, C=0`. Điều này phát hiện việc dùng vị trí trong request làm quy tắc phá hòa.
+Create an input-permutation variant `C, B, A` preserving IDs and economic attributes. Results keyed by ID must remain `A=1, B=1, C=0`. This catches implementations using request array position for tie-breaking.
 
-Nếu client có thể tạo tùy ý ID hoặc ranh giới dòng, tính ổn định của thuật toán chưa đủ. Cần vector ở tầng nghiệp vụ chứng minh không thể tạo thêm dòng chỉ để nhận ưu tiên phân bổ ngoài chính sách.
+If clients can invent arbitrary IDs or line boundaries, algorithmic stability alone is insufficient. Business-layer vectors are needed to prove callers cannot fabricate extra lines merely to gain priority remainders outside policy.
 
-### 7.3. Chứng minh phần dư bằng số chính xác
+### 7.3. Proving remainders with exact integers
 
-Với tổng A và trọng số nguyên `w_i`, `W = tổng w_i`:
+For total `A` and integer weights `w_i`, with `W = sum(w_i)`:
 
 ~~~text
 base_i = floor(A × w_i / W)
@@ -447,71 +447,71 @@ remainder_i = (A × w_i) mod W
 leftover = A - sum(base_i)
 ~~~
 
-Đây là một cách lập luận độc lập để xác định expected. Không cần cắt tỷ lệ `1/3` thành một số thập phân hữu hạn rồi so sánh phần dư xấp xỉ.
+This is an independent way to reason out expected values. You do not need to truncate `1/3` to a finite decimal and compare approximate remainders.
 
-Test nên có trọng số lớn để phát hiện tràn ở phép nhân `A × w_i` nếu cài đặt dùng kiểu nguyên hữu hạn. Phạm vi dữ liệu phải được xác định trước; không bắt một API có giới hạn nhỏ xử lý mọi số nguyên tùy ý.
+Tests should include large weights to catch overflows in `A × w_i` if an implementation uses fixed-width integers. Data bounds must be defined upfront; do not force a bounded API to accept arbitrarily huge integers.
 
-Khi có trần theo dòng hoặc nhóm đủ điều kiện riêng, bổ sung vector theo đúng thuật toán có trần của sản phẩm. Phải kiểm tra đồng thời tổng, trần và tập nhận tiền. Không coi việc cắt các phần vượt trần sau phân bổ là đủ nếu nó làm mất phần dư.
+When per-line caps or distinct eligible groups apply, add vectors matching the product's exact capped algorithm. Verify sum, caps, and eligible recipient set simultaneously. Never accept post-allocation truncation of capped amounts if it drops remainders.
 
 
-## 8. Nhóm vector hoàn, đảo và quyền lợi cộng dồn
+## 8. Refund, reversal, and cumulative entitlement vector group
 
-### 8.1. Một fixture gốc cho nhiều chuỗi hoàn
+### 8.1. One base fixture for multiple refund sequences
 
-Giả sử ba đơn vị giống nhau có tổng tiền được phép hoàn là `0.05 U`, không có phí không hoàn được. Chính sách dùng quyền hoàn lũy kế:
+Suppose three identical units have a total refundable amount of `0.05 U`, with no non-refundable fees. Policy uses cumulative entitlement:
 
 ~~~text
-E(k) = round(0,05 × k / 3), theo HALF_UP và quantum 0,01.
-refundDelta = E(k_mới) - E(k_cũ).
+E(k) = round(0.05 × k / 3), under HALF_UP and quantum 0.01.
+refundDelta = E(k_new) - E(k_old).
 ~~~
 
-Các expected cố định:
+Fixed expectations:
 
-| Tổng đơn vị đã trả k | E(k) |
+| Total returned units k | E(k) |
 |---|---:|
 | 0 | `0.00` |
 | 1 | `0.02` |
 | 2 | `0.03` |
 | 3 | `0.05` |
 
-Các chuỗi cần kiểm tra:
+Sequences to verify:
 
-| ID | Chuỗi số lượng trả | Số tiền hoàn theo từng bước | Tổng cuối |
+| ID | Returned quantity sequence | Per-step refund amounts | Final total |
 |---|---|---|---:|
 | RF01 | `1, 1, 1` | `0.02, 0.01, 0.02` | `0.05` |
 | RF02 | `2, 1` | `0.03, 0.02` | `0.05` |
 | RF03 | `1, 2` | `0.02, 0.03` | `0.05` |
 | RF04 | `3` | `0.05` | `0.05` |
 
-Mỗi chuỗi có thể có số tiền từng request khác nhau. Điều cần giữ là quyền lợi lũy kế tại cùng số lượng đã được chấp nhận và tổng cuối, không phải mọi request đều nhận cùng số tiền.
+Each sequence can yield different per-request amounts. What must hold is the cumulative entitlement at the same accepted quantity and the final total, not equal amounts on every request.
 
-Cách tính sai `round(0.05 / 3)` cho mỗi request sẽ tạo ba lần `0.02`, tổng `0.06`. RF01 phải phát hiện được lỗi này.
+The buggy calculation `round(0.05 / 3)` per request gives `0.02` three times, totaling `0.06`. RF01 must catch this bug.
 
-Fixture còn cần ghi trạng thái giao dịch gốc và quyền của người yêu cầu. Một người không có quyền không được nhận `0.01` chỉ vì đó là phần chênh lệch hợp lệ của một chuỗi hoàn.
+Fixtures must also record original transaction state and requester permissions. An unauthorized user must not receive `0.01` merely because it is a valid step difference in a refund sequence.
 
-### 8.2. Phân biệt đã hoàn và đang dành quyền hoàn
+### 8.2. Distinguish refunded from reserved entitlement
 
-Thêm trạng thái:
+Add state fields:
 
 ~~~text
 refundableTotal
 refundedCommitted
 refundReserved
 acceptedReturnedQuantity
-returnUnits hoặc tham chiếu quyền lợi đã được tiêu thụ
+returnUnits or consumed entitlement references
 ~~~
 
-Một lệnh hoàn chưa rõ kết quả bên ngoài có thể đã giữ quyền hoàn. Vector phải bảo đảm request mới không dùng lại phần đó.
+An externally unresolved refund command may already hold entitlement. Vectors must ensure new requests cannot reuse that portion.
 
-Ví dụ, toàn bộ quyền hoàn `0.05` đang dành cho một lệnh chưa rõ kết quả. Expected của request muốn hoàn thêm không thể là tiếp tục cấp `0.05` chỉ vì `refundedCommitted` vẫn bằng không.
+For instance, the entire `0.05` entitlement is reserved by an unresolved command. A new request asking for another refund cannot expect `0.05` again merely because `refundedCommitted` is still zero.
 
-Cần kiểm tra cả khả năng retry cùng lệnh. Retry có thể trả trạng thái đang xử lý thay vì tạo khoản giữ quyền hoàn mới.
+Also test retrying the same command. Retries may return an in-progress status rather than creating a new entitlement reservation.
 
-### 8.3. Không đổi dữ liệu lịch sử theo cấu hình mới
+### 8.3. Do not mutate historical data under new configuration
 
-Tạo giao dịch bằng `U_REFUND_V1`, sau đó đổi cấu hình giá hoặc chế độ làm tròn cho giao dịch mới. Yêu cầu hoàn giao dịch cũ phải dùng quyền lợi hoặc chính sách lịch sử mà sản phẩm đã cam kết.
+Create a transaction under `U_REFUND_V1`, then update pricing configuration or rounding mode for new transactions. Refunding the old transaction must use the historical entitlement or policy committed by the product.
 
-Vector cần lưu rõ:
+Vectors should explicitly record:
 
 ~~~text
 originalPricingSnapshotId
@@ -521,182 +521,182 @@ expectedRefundableComponents
 expectedRefundAmount
 ~~~
 
-Không tạo expected bằng cấu hình hiện hành rồi coi khác biệt lịch sử là một lỗi cần sửa.
+Never generate expected values from current configuration and treat historical differences as bugs to patch.
 
-### 8.4. Ca đảo phải dùng số tiền đã ghi nhận
+### 8.4. Reversal cases must use booked amounts
 
-Với `CEILING`, giá trị thô `0.005` được chốt thành `0.01`. Nếu đảo toàn bộ khoản đã ghi nhận, số tiền đối ứng phải phản ánh `-0.01` trong quy ước delta của ví dụ.
+Under `CEILING`, raw `0.005` is finalized to `0.01`. When reversing the full booked amount, the offsetting amount must reflect `-0.01` in this example's delta convention.
 
-Một cài đặt sai có thể tính:
+A buggy implementation might compute:
 
 ~~~text
-CEILING(-0,005) = 0,00
+CEILING(-0.005) = 0.00
 ~~~
 
-Vector đảo cần expected theo số đã hạch toán, không theo cách làm tròn lại số thô âm. Quy tắc debit, credit và tài khoản đối ứng cụ thể vẫn phụ thuộc mô hình ledger.
+Reversal vectors must expect the booked figure rather than re-rounded negative raw values. Exact debit, credit, and offsetting account rules still depend on the ledger model.
 
-## 9. Nhóm vector về quyền, idempotency và transaction
+## 9. Authorization, idempotency, and transaction vector group
 
-### 9.1. Tính đúng tiền chưa đủ để được phép ghi tiền
+### 9.1. Right math alone is insufficient to authorize money movement
 
-Dùng fixture thanh toán đơn giản theo ví dụ PIPE04:
+Use a simple payment fixture based on PIPE04:
 
 ~~~text
 Tenant T1.
-Người mua A có số dư khả dụng 1,00 U.
-Quote Q1 có payable 0,14 U, net cho người bán 0,13 U, thuế 0,01 U.
-Chưa có lệnh thu thành công cho ý định thanh toán này.
-Không có phí hoặc tài trợ bên ngoài.
+Buyer A has available balance 1.00 U.
+Quote Q1 has payable 0.14 U, seller receivable 0.13 U, tax 0.01 U.
+No successful charge exists yet for this payment intent.
+No external fees or subsidies.
 ~~~
 
-Một lần thu được phép có thể tạo các delta cùng loại tiền:
+An authorized charge produces same-currency deltas:
 
 ~~~text
-Tài khoản người mua: -0,14 U.
-Khoản được hưởng của người bán: +0,13 U.
-Nghĩa vụ thuế: +0,01 U.
+Buyer account: -0.14 U.
+Seller receivable: +0.13 U.
+Tax obligation: +0.01 U.
 ~~~
 
-Tổng delta bằng không trong mô hình minh họa này. Không cần ép số lượng dòng ledger nếu cài đặt có cấu trúc sổ khác; kiểm tra những delta và quan hệ nghiệp vụ có ý nghĩa.
+Total delta sums to zero in this illustrative model. Do not hardcode ledger row counts if an implementation structures journals differently; verify meaningful deltas and business relationships.
 
-| ID | Thay đổi từ fixture | Expected về quyền và tiền |
+| ID | Variation from fixture | Expected authorization and money result |
 |---|---|---|
-| SEC01 | Chủ thể được phép xác nhận Q1 | Một lần thu; người mua còn `0.86`; các thành phần nhận đúng phần |
-| SEC02 | Actor khác không có quyền trên Q1 | Từ chối; không có biến động tiền |
-| SEC03 | Actor đưa quote hoặc tài khoản của tenant khác | Từ chối và không lộ dữ liệu ngoài phạm vi |
-| SEC04 | Client gửi payable `0.13` thay vì `0.14` | Không ghi tiền theo tổng client; xử lý lệch xác nhận theo hợp đồng |
-| SEC05 | Client đổi rounding mode hoặc quantum | Không thay policy server |
-| SEC06 | Sửa số lượng sau khi đã phê duyệt snapshot | Không dùng phê duyệt cũ cho nội dung mới ngoài chính sách |
-| SEC07 | Actor chỉ có quyền xem hóa đơn | Không được thu, điều chỉnh hoặc hoàn |
+| SEC01 | Authorized actor confirms Q1 | One charge; buyer left with `0.86`; components receive exact shares |
+| SEC02 | Another actor lacking permission on Q1 | Rejected; zero monetary changes |
+| SEC03 | Actor supplies another tenant's quote or account | Rejected with no out-of-scope data leak |
+| SEC04 | Client sends payable `0.13` instead of `0.14` | Never bills client total; handles confirmation mismatch per contract |
+| SEC05 | Client alters rounding mode or quantum | Server policy unchanged |
+| SEC06 | Quantity edited after snapshot approval | Old approval cannot execute against altered content outside policy |
+| SEC07 | Actor has read-only invoice permission | Cannot charge, adjust, or refund |
 
-Đối với request bị từ chối, audit từ chối có thể được ghi. Expected “không thay đổi” phải nhắm vào tiền, quyền lợi và dữ liệu nghiệp vụ liên quan, không cấm mọi dấu vết vận hành.
+For rejected requests, rejection audits may be written. Expecting "no changes" targets money, entitlements, and relevant business records, rather than forbidding operational logs.
 
-### 9.2. Vector idempotency cần kiểm tra kết quả bền vững
+### 9.2. Idempotency vectors must verify durable state
 
-Một phạm vi khóa minh họa là:
+An illustrative key scope is:
 
 ~~~text
 tenantId + actorId + operationType + idempotencyKey
 ~~~
 
-Đây là lựa chọn thiết kế, không phải phạm vi bắt buộc cho mọi hệ thống. Fixture phải phù hợp với phạm vi của sản phẩm.
+This is a design choice, not a universal scope for all systems. Fixtures must match the product's actual scope.
 
-| ID | Chuỗi thao tác | Expected |
+| ID | Operation sequence | Expected |
 |---|---|---|
-| ID01 | Gửi cùng lệnh, cùng khóa hai lần | Một tác động tiền tệ, kết quả tham chiếu cùng giao dịch |
-| ID02 | Cùng khóa nhưng đổi snapshot hoặc nội dung có ảnh hưởng | Xung đột, không có tác động mới |
-| ID03 | Cùng chuỗi khóa nhưng actor hoặc tenant khác | Không đọc hay chiếm kết quả ngoài quyền |
-| ID04 | Timeout phía client sau commit rồi retry | Trả giao dịch đã commit, không tính hoặc thu lại |
-| ID05 | Retry sau khi policy hiện hành đã đổi | Không thay số tiền của lệnh cũ đã commit |
-| ID06 | Đổi khóa để thu toàn phần lại cùng ý định chỉ được thu một lần | Ràng buộc nghiệp vụ ngăn lần thu thứ hai |
+| ID01 | Submit same command and same key twice | One monetary effect; results reference the same transaction |
+| ID02 | Same key with changed snapshot or impactful content | Conflict; no new effect |
+| ID03 | Same key string with different actor or tenant | Cannot read or hijack out-of-scope results |
+| ID04 | Client timeout after commit, then retry | Returns committed transaction; no recalculation or double charge |
+| ID05 | Retry after active policy changed | Does not alter amount of already-committed command |
+| ID06 | Rotate key to re-collect full amount on a single-charge intent | Business constraint blocks second charge |
 
-ID06 không áp dụng nguyên xi cho sản phẩm cho phép nhiều lần thu hợp lệ. Khi có thanh toán từng phần, cần định danh và hạn mức của các phần đó.
+ID06 does not apply verbatim to products permitting multiple valid captures. When partial payments exist, define sub-identities and caps for those portions.
 
-Không chỉ assert response của hai request giống nhau. Hai response có thể giống nhau nhưng mỗi request vẫn đã ghi một bộ bút toán. Kiểm tra số lệnh nghiệp vụ đã commit, số dư cuối và delta ledger.
+Never assert merely that two HTTP responses look alike. Two responses can match while each request still wrote a separate journal set. Check committed business command counts, final balances, and ledger deltas.
 
-### 9.3. Vector đồng thời phải nêu điểm gặp nhau
+### 9.3. Concurrency vectors must specify the rendezvous point
 
-Một vector concurrency cần có lịch tương tác hoặc barrier:
+A concurrency vector needs an interleaving schedule or barrier:
 
 ~~~text
-Hai transaction cùng sẵn sàng xử lý.
-Buộc chúng gặp nhau trước ranh giới cập nhật cần bảo vệ.
-Cho tiếp tục.
-Đợi cả hai hoàn tất.
-Đọc lại trạng thái bền vững.
+Two transactions both become ready to process.
+Force them to meet before the protected update boundary.
+Release both to proceed.
+Await completion of both.
+Re-read durable state.
 ~~~
 
-Các ca điển hình:
+Typical cases:
 
-| ID | Hai thao tác cùng chạy | Expected |
+| ID | Two concurrent operations | Expected |
 |---|---|---|
-| CC01 | Cùng lệnh thu, cùng khóa | Một tác động tiền tệ |
-| CC02 | Khác khóa nhưng cùng ý định chỉ được thu một lần | Không có lần thu thứ hai |
-| CC03 | Hoàn cùng một đơn vị hàng, khác khóa | Không tiêu thụ quyền lợi của đơn vị đó hai lần |
-| CC04 | Hoàn hai đơn vị khác nhau từ fixture RF, mỗi request một đơn vị | Có thể cả hai thành công; tổng hoàn sau hai đơn vị là `0.03` |
-| CC05 | Một lệnh hoàn và một lệnh thay đổi trạng thái liên quan | Tuân theo thứ tự hiệu lực đã định nghĩa, không dựa vào trạng thái cũ ngoài ranh giới nhất quán |
+| CC01 | Same charge command, same key | One monetary effect |
+| CC02 | Different keys, same single-charge intent | No second charge |
+| CC03 | Refund the same item unit, different keys | Same unit's entitlement is not consumed twice |
+| CC04 | Refund two distinct units from RF fixture, one unit per request | Both may succeed; cumulative refunded after two units is `0.03` |
+| CC05 | One refund command and one related state-change command | Respects defined serialization order; never acts on stale state outside consistency boundary |
 
-Trong CC04, không nên viết expected rằng chỉ một request được thành công. Hai quyền hoàn khác nhau đều có thể hợp lệ. Điều cần bảo vệ là cập nhật cộng dồn được tuần tự hóa đúng; các phần có thể là `0.02` và `0.01` theo thứ tự được chấp nhận.
+In CC04, do not expect only one request to succeed. Two distinct refund entitlements can both be valid. What needs protection is proper serialization of cumulative updates; shares may be `0.02` and `0.01` depending on acceptance order.
 
-Nếu cả hai transaction cùng đọc k = 0 rồi đều hoàn `0.02`, tổng `0.04` chưa vượt trần `0.05` nhưng đã vượt E(2) = `0.03`. Đây là lý do kiểm tra trần tổng không thay thế kiểm tra quyền lợi cộng dồn.
+If both transactions read `k = 0` and both refund `0.02`, the `0.04` total has not exceeded the `0.05` cap yet has already exceeded `E(2) = 0.03`. That is why total-cap checks do not replace cumulative-entitlement serialization.
 
-Chạy hai request nối tiếp không kiểm chứng được những ca này. Dùng độ trễ ngẫu nhiên cũng khó tạo bằng chứng ổn định về đúng điểm xung đột.
+Running two sequential requests will not verify these cases. Using random sleeps likewise fails to produce reliable proof at the exact contention point.
 
-### 9.4. Vector lỗi giữa chừng
+### 9.4. Mid-flight failure vectors
 
-Chèn lỗi có kiểm soát trong môi trường kiểm thử tại các điểm như:
+Inject controlled faults in test environments at points such as:
 
 ~~~text
-Sau cập nhật số dư nhưng trước ghi ledger.
-Sau tiêu thụ quyền hoàn nhưng trước lưu kết quả lệnh.
-Trước commit.
-Sau commit nhưng trước trả response.
+After balance update, before ledger write.
+After consuming refund entitlement, before saving command result.
+Before commit.
+After commit, before returning response.
 ~~~
 
-Các lỗi trước commit phải không để lại tác động tiền tệ một phần. Lỗi sau commit phải cho phép retry tìm lại kết quả cũ.
+Pre-commit failures must leave zero partial monetary effects. Post-commit failures must allow retries to retrieve prior results.
 
-Với hệ thống ngoài, transaction cục bộ không bao trùm lời gọi HTTP. Expected phải bao gồm trạng thái chưa rõ kết quả, phần quyền lợi đang giữ và quy trình đối soát, thay vì mặc định mọi exception đều có thể rollback khoản tiền đã chuyển bên ngoài.
+With external systems, local transactions do not span HTTP calls. Expected outcomes must include unknown state, reserved entitlements, and reconciliation flows rather than assuming every exception can roll back funds already transferred externally.
 
-## 10. Nhóm vector biểu diễn, giới hạn và đầu vào lỗi
+## 10. Representation, limit, and malformed-input vector group
 
-### 10.1. Chuyển đổi đơn vị không được làm tròn lần nữa
+### 10.1. Unit conversions must never round again
 
-Nếu số tiền đã được chốt theo `0.01 U`, việc chuyển sang số nguyên đơn vị nhỏ nhất phải là phép chuyển đổi chính xác.
+If an amount is finalized to `0.01 U`, converting to integer minor units must be an exact conversion.
 
-| ID | Input tại adapter, scale hai | Expected |
+| ID | Adapter input, scale two | Expected |
 |---|---|---|
-| IO01 | `"1.23"` | `123` đơn vị nhỏ nhất |
-| IO02 | `"1.2300"` | `123`, nếu hợp đồng chấp nhận trailing zero |
-| IO03 | `"1.231"` | Từ chối vì còn phần lẻ, không cắt thành `123` |
-| IO04 | `"92233720368547758.07"` | `9223372036854775807` nếu adapter hỗ trợ toàn phạm vi long |
-| IO05 | `"92233720368547758.08"` | Lỗi tràn long |
-| IO06 | `"92233720368547758.075"` được HALF_UP về scale hai | Giá trị thành `92233720368547758.08`, sau đó lỗi tràn khi chuyển sang long |
+| IO01 | `"1.23"` | `123` minor units |
+| IO02 | `"1.2300"` | `123`, if contract permits trailing zeros |
+| IO03 | `"1.231"` | Rejected due to fractional remainder; never truncated to `123` |
+| IO04 | `"92233720368547758.07"` | `9223372036854775807` if adapter supports full `long` range |
+| IO05 | `"92233720368547758.08"` | `long` overflow error |
+| IO06 | `"92233720368547758.075"` rounded `HALF_UP` to scale two | Value becomes `92233720368547758.08`, then overflows on `long` conversion |
 
-IO04 kiểm tra phạm vi kỹ thuật của adapter, không khẳng định sản phẩm được phép giao dịch một số tiền lớn như vậy. Lệnh nghiệp vụ có thể phải từ chối sớm hơn theo hạn mức.
+IO04 tests the adapter's technical range, not a claim that the product allows transacting such huge amounts. Business commands may reject much earlier based on limits.
 
-Trong Java, `movePointRight(2).longValueExact()` trên số tiền phù hợp có thể giúp phát hiện phần lẻ và tràn. `longValue()` không có cùng hợp đồng. Con số hai ở đây thuộc mô hình minh họa, không áp dụng cho mọi loại tiền.
+In Java, `movePointRight(2).longValueExact()` on suitable amounts detects fractional remainders and overflows. `longValue()` does not share that contract. The number two here belongs to the illustrative model, not all currencies.
 
-### 10.2. Parser và serializer cũng cần vector
+### 10.2. Parsers and serializers also need vectors
 
-Nếu schema tiền tệ quy định chuỗi thập phân chuẩn dùng dấu chấm và không hỗ trợ ký pháp số mũ, các input như sau phải bị từ chối theo schema:
+If the monetary schema specifies canonical period-delimited decimal strings without exponential notation, inputs like these must be rejected per schema:
 
 ~~~text
 "1,23"
 "1e3"
 "NaN"
 "Infinity"
-chuỗi rỗng
-giá trị null
-chuỗi vượt số chữ số hoặc scale cho phép
+empty string
+null value
+strings exceeding allowed digit count or scale
 ~~~
 
-Một API khác có thể hỗ trợ một số cách viết khác. Điểm quan trọng là expected được gắn với schema đã công bố, không phụ thuộc việc một parser ngẫu nhiên có đọc được hay không.
+Another API might support different notations. What matters is tying expected outcomes to the published schema rather than relying on whatever an arbitrary parser accepts.
 
-Giá trị có quá nhiều chữ số hoặc exponent cực lớn cần bị chặn trước khi tạo phép tính ngoài phạm vi hỗ trợ. Không cần dùng một input tiêu tốn tài nguyên không giới hạn để kiểm thử; đặt vector ngay dưới, đúng tại và ngay trên giới hạn đã chọn.
+Values with excessive digits or huge exponents must be blocked before triggering out-of-bounds computation. You do not need an unbounded resource-exhausting input to test this; place vectors just below, at, and just above the chosen bound.
 
-Kiểm thử cả vòng truyền dữ liệu:
+Test the full data round-trip:
 
 ~~~text
-Chuỗi fixture chính xác
+Exact fixture string
   → DTO
-  → giá trị tiền nội bộ
-  → cột dữ liệu
-  → đọc lại
-  → payload gateway hoặc response
+  → internal money value
+  → database column
+  → re-read
+  → gateway payload or response
 ~~~
 
-Một unit test số học pass không phát hiện serializer vô tình chuyển sang `double` hoặc cột dữ liệu tự thay scale. Kiểm tra lại giá trị tại các ranh giới đó.
+A passing arithmetic unit test will not catch a serializer quietly converting to `double` or a database column altering scale. Re-verify values at each of those boundaries.
 
-Nếu hợp đồng yêu cầu output `"1.00"`, kiểm tra chuỗi. Nếu hợp đồng chỉ yêu cầu giá trị số, không áp đặt định dạng từ tầng hiển thị vào dữ liệu nội bộ.
+If the contract mandates `"1.00"` output, assert the string. If the contract only requires numeric value, avoid imposing presentation formatting rules onto internal data.
 
 
-## 11. Tạo oracle độc lập và những tính chất có điều kiện
+## 11. Building independent oracles and conditional properties
 
-### 11.1. Tránh kiểm thử tự xác nhận chính nó
+### 11.1. Avoid self-confirming tests
 
-*Oracle* là căn cứ xác định kết quả nào đúng. Nếu expected và actual đều gọi cùng logic sản phẩm, test có thể pass ngay cả khi logic đó sai.
+An *oracle* is the authority that determines which outcome is right. If both `expected` and `actual` invoke the same production logic, tests can pass even when that logic is wrong.
 
-Ví dụ không có giá trị xác minh độc lập:
+Example lacking independent verification:
 
 ~~~java
 BigDecimal expected = pricingService.calculate(input);
@@ -705,97 +705,97 @@ BigDecimal actual = pricingService.calculate(input);
 assertEquals(expected, actual);
 ~~~
 
-Tương tự, dùng cùng helper làm tròn sai trong cả hàm sản phẩm và hàm sinh expected sẽ che lỗi.
+Similarly, reusing the same buggy rounding helper in both production code and expected-value generators masks bugs.
 
-Một cách xây dựng expected phù hợp:
+A sound approach to deriving expected values:
 
-1. Bắt đầu từ hợp đồng nghiệp vụ và phiên bản chính sách.
-2. Chọn các giá trị nhỏ để có thể kiểm tra bằng số thập phân hoặc phân số chính xác.
-3. Ghi expected cố định và giải thích ngắn vì sao có kết quả đó.
-4. Với phân bổ, dùng thương nguyên và phần dư để kiểm chứng.
-5. Với một chuỗi hoàn, kiểm tra cả các mốc quyền lợi lũy kế và tổng cuối.
-6. Khi dùng công cụ tính tham chiếu, bảo đảm nó không chỉ tái sử dụng chính code cần kiểm tra.
+1. Start from the business contract and policy version.
+2. Choose small numbers verifiable with exact decimals or fractions.
+3. Hardcode fixed expected values with brief explanations of how they were derived.
+4. For allocations, verify using integer quotients and remainders.
+5. For refund sequences, verify both cumulative entitlement milestones and final totals.
+6. When using a reference calculator, ensure it does not merely reuse the code under test.
 
-Quan hệ giữa các phần có thể hình dung như sau:
+Relationships among components look like this:
 
 ~~~mermaid
 flowchart TD
-    P[Hợp đồng và phiên bản chính sách] --> O[Tính kỳ vọng độc lập]
-    P --> I[Cài đặt sản phẩm]
-    O --> V[Vector có expected cố định]
-    V --> A[So sánh kết quả và trạng thái]
+    P[Contract and policy version] --> O[Independent expected calculation]
+    P --> I[Production implementation]
+    O --> V[Vector with fixed expected]
+    V --> A[Compare outputs and state]
     I --> A
-    A --> S[Kiểm tra số dư, ledger, quyền lợi và số lần thực hiện]
+    A --> S[Verify balances, ledger, entitlements, and execution counts]
 ~~~
 
-Khi actual khác expected, cần phân biệt lỗi cài đặt với thay đổi chính sách đã được chấp nhận. Không tự cập nhật toàn bộ expected từ kết quả hiện tại của ứng dụng.
+When `actual` differs from `expected`, distinguish implementation bugs from approved policy changes. Never automatically regenerate all expected values from the application's current output.
 
-### 11.2. Property test bổ sung cho vector cố định
+### 11.2. Property tests supplementing fixed vectors
 
-Các tính chất số học hữu ích, trong miền giá trị và quantum được hỗ trợ:
+Useful arithmetic properties within supported value domains and quanta:
 
 ~~~text
-R_q(x) là một bội số của q.
-R_q(R_q(x)) = R_q(x), với cùng q và cùng mode.
-Nếu x đã là bội số của q thì R_q(x) = x.
-Với chế độ làm tròn gần nhất: |R_q(x) - x| <= q / 2.
+R_q(x) is a multiple of q.
+R_q(R_q(x)) = R_q(x), under the same q and same mode.
+If x is already a multiple of q, then R_q(x) = x.
+For nearest rounding modes: |R_q(x) - x| <= q / 2.
 ~~~
 
-Với `UNNECESSARY`, giá trị không biểu diễn được đúng theo quantum phải bị từ chối; không áp dụng tính chất về kết quả số cho các input nằm ngoài miền được chấp nhận.
+With `UNNECESSARY`, values not exactly representable under `q` must be rejected; do not apply numeric output properties to inputs outside the accepted domain.
 
-Các tính chất nghiệp vụ:
+Business properties:
 
 ~~~text
-Tổng phần phân bổ = tổng đã chốt.
-Dòng không đủ điều kiện không nhận tiền của thành phần đó.
-Mỗi khoản ghi tiền truy được snapshot và phiên bản chính sách.
-Tổng hoàn sau k đơn vị đúng bằng quyền lợi lũy kế đã quy định.
-Hoàn đủ phần có thể hoàn đạt đúng tổng quyền hoàn cuối cùng.
-Retry cùng lệnh không tạo thêm tác động tiền tệ.
-Request sai quyền không làm thay đổi tiền hoặc tiêu thụ quyền lợi.
+Sum of allocated parts = finalized total.
+Ineligible lines receive zero money for that component.
+Every monetary booking traces to a snapshot and policy version.
+Total refunded after k units equals the defined cumulative entitlement.
+Refunding all eligible parts reaches the exact final refundable entitlement.
+Retrying the same command produces no additional monetary effects.
+Unauthorized requests neither alter money nor consume entitlements.
 ~~~
 
-Giới hạn sai số `q/2` là tính chất của một phép làm tròn gần nhất, không phải mức dung sai cho việc đối chiếu expected của giao dịch. Nếu expected là `0.14`, không chấp nhận `0.15` bằng quy tắc “lệch một đơn vị nhỏ nhất vẫn được”.
+The `q/2` error bound is a property of a single nearest-rounding step, not a reconciliation tolerance for transaction expected values. If expected is `0.14`, never accept `0.15` under a "within one minor unit is fine" rule.
 
-### 11.3. Những tính chất không được giả định
+### 11.3. Properties that must NOT be assumed
 
-Các mệnh đề sau không đúng tổng quát:
+The following statements do not hold in general:
 
 ~~~text
 R(a + b) = R(a) + R(b).
-R(-x) = -R(x) với mọi mode.
-Tách một nghiệp vụ thành nhiều nghiệp vụ luôn giữ nguyên tiền.
-Làm tròn qua nhiều scale luôn giống làm tròn trực tiếp.
+R(-x) = -R(x) for every mode.
+Splitting one operation into multiple operations always preserves money.
+Rounding across multiple scales always equals direct rounding.
 ~~~
 
-`CEILING` và `FLOOR` là phản ví dụ cho tính đối xứng dấu. Phí tính theo từng thanh toán là một lý do kết quả tách/gộp có thể khác theo chính sách.
+`CEILING` and `FLOOR` are counterexamples to sign symmetry. Per-payment fees are one reason splitting/merging outcomes can legitimately differ under policy.
 
-Một property sai có thể ép cài đặt đúng phải đổi thành sai để test pass. Mỗi property cần nêu rõ mode, phạm vi kinh tế và điều kiện áp dụng.
+A wrong property can force a correct implementation to become buggy just to pass tests. Every property must state its mode, economic scope, and applicability conditions.
 
-### 11.4. Vector có phát hiện được những lỗi dự kiến không?
+### 11.4. Do vectors catch the intended bugs?
 
-Có thể đánh giá chất lượng bộ dữ liệu bằng việc xét các thay đổi sai có chủ đích trong cài đặt kiểm thử:
+Assess dataset quality by considering deliberate faulty mutations in test implementations:
 
-| Thay đổi sai | Vector hoặc nhóm phải phát hiện |
+| Faulty mutation | Vector or group that must catch it |
 |---|---|
-| Đổi `HALF_UP` thành `HALF_EVEN` | P02 và M01 với expected khác nhau |
-| Đổi `FLOOR` thành `DOWN` | M10, M14 trên số âm |
-| Dùng `setScale(2)` thay cho quantum `0.05` | Q01–Q05 |
-| Làm tròn đơn giá trước khi nhân | PIPE01 |
-| Chuyển thuế tổng nhóm thành thuế theo dòng | PIPE02 |
-| Làm tròn qua scale ba trước scale hai | PIPE05 |
-| Bỏ phần dư phân bổ | AL01, AL02 |
-| Phá hòa theo thứ tự request | Biến thể đảo đầu vào của AL01 |
-| Hoàn độc lập từng request | RF01 và CC04 |
-| Chỉ kiểm tra mã HTTP khi retry | ID01, ID04 cùng assert trạng thái bền vững |
-| Bỏ phạm vi tenant hoặc quyền quote | SEC02, SEC03 |
-| Cắt số bằng chuyển đổi không exact | IO03, IO05 |
+| Change `HALF_UP` to `HALF_EVEN` | P02 and M01 with differing expecteds |
+| Change `FLOOR` to `DOWN` | M10, M14 on negative numbers |
+| Use `setScale(2)` instead of quantum `0.05` | Q01–Q05 |
+| Round unit price before multiplying | PIPE01 |
+| Switch group-total tax to per-line tax | PIPE02 |
+| Round through scale three before scale two | PIPE05 |
+| Drop allocation remainders | AL01, AL02 |
+| Break ties by request order | Input-permuted variant of AL01 |
+| Refund independently per request | RF01 and CC04 |
+| Check only HTTP status on retry | ID01, ID04 with durable state assertions |
+| Drop tenant scope or quote permissions | SEC02, SEC03 |
+| Truncate via inexact conversion | IO03, IO05 |
 
-Bảng này giúp chọn dữ liệu có sức phân biệt. Số lượng ca lớn không thay thế được khả năng bắt lỗi cụ thể.
+This table helps select discriminating test cases. Large test counts do not substitute for targeted fault detection.
 
-## 12. Tổ chức bộ vector cho vòng đời của quy tắc nghiệp vụ
+## 12. Organizing vector suites for the rule lifecycle
 
-Một bộ vector có thể được nhóm theo:
+A vector suite can be grouped into:
 
 ~~~text
 rounding-core
@@ -808,18 +808,18 @@ serialization-and-storage
 historical-policy
 ~~~
 
-Tên nhóm phục vụ việc quản lý, không bắt buộc phải tạo một cấu trúc thư mục cụ thể. Mỗi vector nên có ID ổn định để liên kết lỗi hoặc quyết định chính sách với một ca cụ thể.
+Group names aid management and do not mandate a specific directory layout. Give each vector a stable ID to link bugs or policy decisions to concrete cases.
 
-Khi đưa một lỗi đã sửa vào bộ regression:
+When adding a fixed bug to the regression suite:
 
-- Rút gọn thành fixture tổng hợp, không chứa thông tin khách hàng thật.
-- Giữ đặc điểm tạo lỗi như nửa quantum, nhiều request hoặc phần dư.
-- Ghi rõ expected về tiền và trạng thái sau xử lý.
-- Xác định phiên bản chính sách mà vector bảo vệ.
-- Giữ ca lịch sử nếu giao dịch cũ vẫn phải được hoàn hoặc đối soát theo quy tắc cũ.
+- Distill it into a synthetic fixture containing no real customer data.
+- Preserve bug-triggering traits such as half-quanta, multiple requests, or remainders.
+- Record expected monetary outcomes and post-processing state.
+- Identify which policy version the vector guards.
+- Retain historical cases if older transactions must still be refunded or reconciled under legacy rules.
 
-Khi chính sách thay đổi, thêm expected cho phiên bản mới và quyết định rõ cách xử lý giao dịch đang chờ. Không chỉnh dữ liệu lịch sử để nó trông như đã được tạo theo chính sách mới.
+When policy changes, add expecteds for the new version and decide explicitly how pending transactions behave. Never alter historical data to make it appear as though created under the new policy.
 
-Một bộ khởi đầu nên có ít nhất các ca trước/đúng/sau nửa quantum ở cả hai dấu, hai điểm nửa có kết quả `HALF_EVEN` khác nhau, một quantum `0.05`, một chuỗi tính giá có phần dư, một phân bổ có phá hòa, một chuỗi hoàn lũy kế, một retry sau commit và một tình huống đồng thời thực sự.
+A starter suite should include at least below/at/above half-quantum cases for both signs, two tie points where `HALF_EVEN` diverges, a `0.05` quantum, a pricing pipeline with remainders, an allocation with tie-breaking, a cumulative refund sequence, a post-commit retry, and a true concurrency scenario.
 
-Để giải thích một kết quả kiểm thử, cần nêu được **đầu vào nào, chính sách nào, số tiền nào được kỳ vọng và trạng thái nào chứng minh không có tác động ngoài quyền**. Khi những yếu tố đó được ghi trong vector, bộ kiểm thử mới có thể phát hiện việc lạm dụng logic làm tròn ở cả phép tính và toàn bộ luồng tiền.
+To explain any test outcome, state **which inputs, which policy, which expected amounts, and which state proves no unauthorized side effects occurred**. Only when those elements live in the vectors can a test suite catch rounding logic abuse in both arithmetic and full payment flows.

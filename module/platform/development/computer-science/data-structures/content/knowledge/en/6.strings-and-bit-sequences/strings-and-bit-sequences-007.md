@@ -1,153 +1,153 @@
-# Kết thúc bằng ký hiệu canh gác so với lưu độ dài tường minh
+# Sentinel Termination Versus Explicit Length Storage
 
-Giả sử một chương trình nhận dãy byte `A 00 B`. Đó là ba byte dữ liệu, hay chỉ là chuỗi một ký tự `A` theo sau bằng ký hiệu kết thúc? Câu trả lời phụ thuộc **quy ước biểu diễn**. Nếu `00` là dấu kết thúc chuỗi thì phần dữ liệu phía sau không còn thuộc chuỗi. Nếu độ dài được lưu riêng là `3` thì cả ba byte đều thuộc dữ liệu, kể cả byte bằng `0`.
+Suppose a program receives the byte sequence `A 00 B`. Is that three bytes of data, or merely a one-character string `A` followed by a terminator? The answer depends on the **representation convention**. If `00` marks end-of-string, anything after it no longer belongs to the string. If length is stored separately as `3`, all three bytes belong to the data, including the `0` byte.
 
-Hai cách đánh dấu ranh giới này xuất hiện trong hầu hết hệ thống xử lý **chuỗi, bộ đệm, dãy bit và gói tin**. **Kết thúc bằng ký hiệu canh gác (sentinel-terminated)** dành một giá trị đặc biệt để báo “hết dữ liệu”; **lưu độ dài tường minh (explicit-length)** ghi trực tiếp số đơn vị dữ liệu hợp lệ. Chúng khác nhau ở dữ liệu có thể biểu diễn, chi phí xác định độ dài, lượng bộ nhớ bổ sung, cách kiểm tra an toàn và khả năng truyền nhận qua luồng.
+These two boundary conventions appear across nearly all systems processing **strings, buffers, bit sequences, and network packets**. **Sentinel-terminated** representation reserves a special value to signal "end of data"; **explicit-length** representation directly records the number of valid data units. They differ in representable data, length-lookup cost, extra memory, safety checks, and streaming behavior.
 
-Bài thuộc chương **Chuỗi và dãy bit** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; chú trọng bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Ở đây, ta khảo sát **hai cách biểu diễn độ dài**, cách chúng chi phối thuật toán thao tác trên chuỗi và dãy bit, cũng như những lỗi có thể xuất hiện khi trộn lẫn hai quy ước.
+This lesson belongs to the **Strings and Bit Sequences** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, focusing on invariants, operations, and time/space complexity to choose suitable structures. Here we examine **the two ways of representing length**, how they govern string and bit-sequence algorithms, and the bugs that arise when mixing the two conventions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ký hiệu canh gác và trường độ dài tường minh biểu diễn ranh giới của dãy dữ liệu như thế nào.
-2. Phân biệt **byte NUL**, ký tự số `'0'`, độ dài theo **byte**, **điểm mã Unicode** và **ký tự người dùng nhìn thấy**.
-3. Tính bộ nhớ lưu trữ và độ phức tạp của việc lấy độ dài, duyệt, nối, sao chép hoặc so sánh theo từng quy ước.
-4. Chỉ ra vì sao dãy bit thuần túy không thể dùng một bit `0` hoặc `1` làm sentinel nếu cho phép cả hai giá trị xuất hiện tùy ý trong dữ liệu.
-5. Đọc và viết bộ đệm nhị phân theo `pointer + length`, tiền tố độ dài hoặc giao thức phân cách có escape.
-6. Áp dụng giới hạn độ dài và kiểm tra biên để tránh đọc vượt vùng nhớ, cắt cụt dữ liệu hoặc tin vào trường độ dài không hợp lệ.
+1. Explain how sentinel symbols and explicit length fields mark sequence boundaries.
+2. Distinguish a **NUL byte**, the digit character `'0'`, and lengths measured in **bytes**, **Unicode code points**, and **user-perceived characters**.
+3. Compute storage memory and complexity for obtaining length, iterating, concatenating, copying, or comparing under each convention.
+4. Explain why pure bit sequences cannot use a single `0` or `1` bit as a sentinel if both values are allowed freely in data.
+5. Read and write binary buffers using `pointer + length`, length prefixes, or delimited protocols with escaping.
+6. Apply length limits and bounds checks to prevent out-of-bounds reads, data truncation, or trusting invalid length fields.
 
-## 2. Bài toán cốt lõi: nhận biết nơi dữ liệu kết thúc
+## 2. Core Problem: Knowing Where Data Ends
 
-Một **dãy (sequence)** là tập phần tử có thứ tự: dãy byte, dãy bit hoặc các phần tử văn bản. Để thuật toán duyệt đúng số phần tử, biểu diễn của dãy phải xác định được **ranh giới**.
+A **sequence** is an ordered collection of elements: bytes, bits, or text units. For algorithms to traverse the right number of elements, the representation must define its **boundaries**.
 
-Hãy hình dung một bộ đệm 8 byte nhưng chỉ có 5 byte đầu là dữ liệu hợp lệ:
+Imagine an 8-byte buffer where only the first 5 bytes are valid data:
 
 ```text
-chỉ số byte:     0    1    2    3    4    5    6    7
+byte index:      0    1    2    3    4    5    6    7
                ┌────┬────┬────┬────┬────┬────┬────┐
-bộ đệm:        │ A  │ B  │ C  │ D  │ E  │ ?? │ ?? │ ?? │
+buffer:        │ A  │ B  │ C  │ D  │ E  │ ?? │ ?? │ ?? │
                └────┴────┴────┴────┴────┴────┴────┘
-                 └──── 5 byte dữ liệu ────┘
+                 └──── 5 bytes of data ────┘
 ```
 
-Không thể chỉ nhìn dung lượng `8` để kết luận dữ liệu có tám phần tử. **Dung lượng cấp phát (capacity)** khác với **độ dài logic (length)**. Cần một quy tắc để biết dãy kết thúc tại đâu.
+You cannot look at allocated capacity `8` and conclude the data has eight elements. **Allocated capacity** differs from **logical length**. A rule is needed to tell where the sequence ends.
 
-Hai quy tắc chính:
+Two primary rules:
 
-- **Sentinel-terminated:** đặt giá trị đặc biệt `S` sau phần tử cuối. Khi đọc từ đầu, thuật toán dừng ở lần gặp `S` đầu tiên.
-- **Explicit-length:** lưu `n` ở trường riêng và xem đúng `n` phần tử đầu là dữ liệu; giá trị của từng phần tử không cần mang ý nghĩa kết thúc.
+- **Sentinel-terminated:** place a special value `S` after the last element. Reading from the start stops at the first occurrence of `S`.
+- **Explicit-length:** store `n` in a separate field and treat exactly the first `n` elements as data; element values themselves need not serve as termination markers.
 
-Một quy tắc khác là **độ dài cố định theo giao thức**, ví dụ bản ghi luôn chứa 16 byte; đây là trường hợp biết độ dài từ đặc tả bên ngoài, không cần dấu kết thúc hay trường độ dài trong từng bản ghi.
+Another rule is **protocol-fixed length**, e.g., records are always 16 bytes; length is known from an external specification without a terminator or per-record length field.
 
-## 3. Biểu diễn bằng ký hiệu canh gác
+## 3. Sentinel-Terminated Representation
 
-**Sentinel** là giá trị được dành riêng để báo hết một dãy. Ví dụ điển hình là chuỗi C dùng byte **NUL = `0x00`**, thường viết là `'\0'`. Nếu dữ liệu văn bản là `"CAT"`, bộ nhớ chứa:
+A **sentinel** is a reserved value marking the end of a sequence. The classic example is C strings using the **NUL = `0x00`** byte, usually written `'\0'`. If the text is `"CAT"`, memory holds:
 
 ```text
-chỉ số:            0       1       2       3
+index:             0       1       2       3
                ┌───────┬───────┬───────┬───────┐
 byte:          │ 0x43  │ 0x41  │ 0x54  │ 0x00  │
                └───────┴───────┴───────┴───────┘
-ký hiệu:          C       A       T       \0
-                 └ 3 byte ┘     └ sentinel ┘
+symbol:           C       A       T       \0
+                 └ 3 bytes ┘     └ sentinel ┘
 ```
 
-**Độ dài logic bằng 3**; số byte vùng nhớ tối thiểu để lưu chuỗi này bằng **4**. Khi dùng hàm `strlen` trên một chuỗi C hợp lệ, hàm đếm các byte **trước NUL đầu tiên**, không tính byte NUL kết thúc.
+**Logical length is 3**; minimum storage bytes for this string are **4**. Calling `strlen` on a valid C string counts the bytes **before the first NUL**, excluding the terminating NUL byte.
 
-### Bất biến của biểu diễn sentinel
+### Sentinel Representation Invariants
 
-Nếu bộ đệm có sức chứa `C` và chuỗi dài `n` byte, cần:
+If a buffer has capacity `C` and a string has length `n` bytes, we require:
 
 \[
 0 \le n < C,\qquad \text{data}[n]=S,
 \]
 
-và mọi vị trí `0 ≤ i < n` **không chứa sentinel `S`** nếu quy ước hiểu rằng sentinel đầu tiên là điểm kết thúc. Phần sau sentinel, nếu có, không thuộc dãy theo cách diễn giải này.
+and no position `0 ≤ i < n` **contains sentinel `S`** if the convention defines the first sentinel as the end. Anything after the sentinel, if present, is not part of the sequence under this interpretation.
 
-Từ đó phát sinh điều kiện bắt buộc: **sentinel phải được loại khỏi miền dữ liệu hợp lệ, hoặc mọi lần xuất hiện của nó trong dữ liệu phải được mã hóa/escape**. Nếu một giá trị vừa được phép xuất hiện trong dữ liệu, vừa được hiểu là dấu kết thúc mà không có cơ chế phân biệt, biểu diễn trở nên mơ hồ.
+This creates an essential requirement: **the sentinel must be excluded from the valid data domain, or every occurrence of it in data must be encoded/escaped**. If a value can both appear in data and signify termination without a disambiguation rule, the representation becomes ambiguous.
 
-### NUL khác với ký tự số 0
+### NUL Differs from Digit Character `'0'`
 
-- `'\0'` trong C là ký tự có giá trị số **0**, thường biểu diễn bằng byte `0x00`.
-- `'0'` là ký tự số không; trong ASCII/UTF-8, byte của nó là **`0x30`**.
-- `"0"` là chuỗi gồm một byte `0x30` và một byte `0x00` kết thúc.
+- `'\0'` in C is the character with numeric value **0**, typically stored as byte `0x00`.
+- `'0'` is the zero digit character; in ASCII/UTF-8, its byte is **`0x30`**.
+- `"0"` is a string containing one `0x30` byte followed by one `0x00` terminator byte.
 
-Do đó, ký tự `'0'` thông thường **không** kết thúc một C string.
+Thus, the ordinary digit `'0'` **does not** terminate a C string.
 
-## 4. Biểu diễn bằng độ dài tường minh
+## 4. Explicit-Length Representation
 
-Thay vì dành riêng một giá trị, ta lưu **độ dài `n`** ở metadata. Có hai dạng thường gặp:
+Instead of reserving a data value, we store **length `n`** in metadata. Two common forms exist:
 
-1. **`pointer + length` / slice / view:** một cặp gồm địa chỉ bắt đầu và số phần tử hợp lệ. Metadata có thể nằm ngoài bộ đệm.
-2. **Length-prefixed record:** một trường độ dài được ghi ngay trước payload trong bản ghi hoặc gói tin.
+1. **`pointer + length` / slice / view:** a pair consisting of starting address and valid element count. Metadata can live outside the buffer.
+2. **Length-prefixed record:** a length field written immediately before the payload in a record or packet.
 
-Ví dụ ba byte `41 00 42` (theo hệ thập lục phân):
+Example with three bytes `41 00 42` (hexadecimal):
 
 ```text
-Trường độ dài nằm cạnh dữ liệu:
-        length = 3           payload (3 byte)
+Length field adjacent to data:
+        length = 3           payload (3 bytes)
        ┌──────────┐      ┌──────┬──────┬──────┐
        │    3     │  +   │ 0x41 │ 0x00 │ 0x42 │
        └──────────┘      └──────┴──────┴──────┘
                               A    NUL    B
 
-Diễn giải: byte NUL ở giữa vẫn là dữ liệu hợp lệ.
+Interpretation: the embedded NUL byte remains valid data.
 ```
 
-Một bất biến thường dùng:
+A standard invariant:
 
 \[
 0 \le \text{length} \le \text{capacity}.
 \]
 
-Với bộ đệm dài `C` và metadata `n`, thao tác đọc `data[i]` cần kiểm tra `0 ≤ i < n`. Không cần tìm dấu kết thúc trong payload. Ngay cả dãy rỗng (`n = 0`) cũng có thể biểu diễn rõ ràng, với điều kiện API chấp nhận con trỏ rỗng hoặc bộ đệm trống theo quy tắc của nó.
+Given buffer capacity `C` and metadata `n`, reading `data[i]` checks `0 ≤ i < n`. No scan for a terminator in the payload is required. Even an empty sequence (`n = 0`) is unambiguously represented, provided the API handles null pointers or empty buffers consistently per its rules.
 
-**Độ dài luôn phải có đơn vị.** Đối với chuỗi UTF-8 hoặc dữ liệu nhị phân, trường độ dài thường chỉ **số byte**. Đối với bộ bit đóng gói, có thể lưu **số bit**, khác với số byte của vùng chứa. Đối với một cấu trúc gồm nhiều đối tượng, trường length có thể chỉ **số phần tử**.
+**Length must always have a unit.** For UTF-8 strings or binary data, the length field typically counts **bytes**. For packed bit sequences, it may count **bits**, distinct from container byte count. For a multi-object structure, length may count **elements**.
 
-## 5. So sánh trực tiếp hai quy ước
+## 5. Direct Comparison of the Two Conventions
 
-| Tiêu chí | Ký hiệu canh gác | Độ dài tường minh |
+| Criterion | Sentinel-terminated | Explicit length |
 |---|---|---|
-| Ranh giới dãy | Gặp sentinel đầu tiên | Đọc đúng `n` phần tử |
-| Metadata tối thiểu | Một ô/chỗ cho dấu kết thúc; vị trí cuối được xác định khi quét | Trường độ dài hoặc cặp `pointer + length` |
-| Giá trị payload hợp lệ | Không được trùng sentinel nếu chưa escape | Có thể chứa mọi giá trị của loại phần tử |
-| Lấy độ dài khi **chỉ biết con trỏ đầu** | Thường `O(n)` vì phải tìm sentinel | `O(1)` nếu trường độ dài đã sẵn có |
-| Duyệt đủ dãy | `O(n)`, kiểm tra sentinel mỗi bước | `O(n)`, dùng số lần lặp đã biết |
-| Ghép thêm ở cuối | Có thể phải quét đến sentinel: `O(n)` | Biết offset cuối: `O(1)` để xác định vị trí |
-| Gửi qua kênh truyền | Có thể đọc đến dấu phân cách | Cần gửi hoặc biết độ dài trước khi đọc payload |
-| Rủi ro chính | Thiếu sentinel; sentinel nằm giữa payload | Trường length sai, quá lớn hoặc không khớp bộ đệm |
-| Dữ liệu nhị phân tùy ý | Cần escape hoặc giao thức khác | Biểu diễn trực tiếp dễ hơn |
+| Sequence boundary | First sentinel encountered | Reads exactly `n` elements |
+| Minimal metadata | One slot for terminator; end discovered by scanning | Length field or `pointer + length` pair |
+| Valid payload values | Cannot match sentinel unless escaped | Can hold any value of the element type |
+| Get length given **only start pointer** | Typically `O(n)` to scan for sentinel | `O(1)` if length field is already stored |
+| Full traversal | `O(n)`, checking sentinel each step | `O(n)`, using known iteration count |
+| Append at end | May need to scan to sentinel: `O(n)` | End offset known: `O(1)` to locate write position |
+| Streaming over a channel | Can read until delimiter | Must transmit or know length before reading payload |
+| Primary risks | Missing sentinel; sentinel inside payload | Wrong, oversized, or buffer-mismatched length field |
+| Arbitrary binary data | Requires escaping or a different protocol | Directly representable |
 
-Những chi phí `O(1)` ở bảng **chỉ liên quan đến xác định độ dài hoặc vị trí**, chưa tính sao chép dữ liệu, mở rộng bộ đệm hay cấp phát. Nếu đã lưu sẵn con trỏ đến cuối chuỗi sentinel, việc nối có thể tránh lần quét `O(n)`; khi đó cấu trúc đã có thêm metadata tương đương một dạng ghi nhớ vị trí/độ dài.
+The `O(1)` entries in the table **apply only to locating length or position**, excluding copying data, expanding buffers, or allocating memory. If a sentinel structure caches a pointer to the end, appending avoids the `O(n)` scan; at that point, the structure maintains extra metadata equivalent to recording position/length.
 
-### Bộ nhớ có thật sự ít hơn không?
+### Does It Actually Use Less Memory?
 
-Giả sử payload gồm `n` byte và sentinel chiếm một byte, biểu diễn sentinel cơ bản cần ít nhất **`n + 1` byte**. Nếu dùng length-prefixed với trường dài `b` byte, bản ghi cần **`b + n` byte** (chưa tính căn chỉnh, cấp phát hoặc dung lượng dự phòng).
+Suppose a payload has `n` bytes and the sentinel takes one byte; basic sentinel representation needs at least **`n + 1` bytes**. A length-prefixed record with a `b`-byte length field needs **`b + n` bytes** (excluding alignment, allocator overhead, or spare capacity).
 
-Tuy nhiên, so sánh `1` với `b` không phản ánh đầy đủ trường hợp metadata nằm trong một đối tượng, một cặp con trỏ/độ dài hay một mảng đã có `size` và `capacity`. Nhiều thư viện lưu **cả độ dài lẫn dấu NUL** để hỗ trợ thao tác nhanh và tương thích C. Hãy phân tích **biểu diễn cụ thể** thay vì giả định mọi chuỗi có một layout cố định.
+However, comparing `1` against `b` overlooks cases where metadata lives in an object header, a pointer/length pair, or a dynamic array already tracking `size` and `capacity`. Many libraries store **both length and a trailing NUL** to support fast operations and C interoperability. Analyze the **specific representation** rather than assuming a single universal layout.
 
-## 6. Độ phức tạp các thao tác
+## 6. Operation Complexity
 
-Đặt `n` là độ dài dãy và giả định mỗi phần tử có kích thước cố định, phép kiểm tra/so sánh một phần tử có chi phí `O(1)`.
+Let `n` be sequence length and assume fixed-size elements with `O(1)` per-element checks/comparisons.
 
-| Thao tác | Sentinel khi chỉ có con trỏ đầu | Explicit length |
+| Operation | Sentinel with start pointer only | Explicit length |
 |---|---|---|
-| Lấy độ dài | `O(n)` | `O(1)` |
-| Tìm kiếm một phần tử hoặc mẫu ngắn | Thường quét `O(n)` | Thường quét `O(n)` nếu không có chỉ mục |
-| So sánh hai dãy độ dài `n` và `m` | Tối đa `O(\min(n,m)+1)` phép kiểm tra để xác định khác nhau hoặc dừng | Tối đa `O(\min(n,m))` so sánh dữ liệu, cộng kiểm tra độ dài |
-| Sao chép toàn bộ `n` phần tử | `\Theta(n)` | `\Theta(n)` |
-| Tìm vị trí nối vào cuối | `O(n)` nếu phải tìm sentinel | `O(1)` nếu length sẵn có |
-| Nối `m` phần tử khi đã có đủ sức chứa | `O(n+m)` nếu phải quét tìm cuối trước | `O(m)` để chép dữ liệu mới |
-| Truy cập phần tử thứ `i` đã biết và hợp lệ | `O(1)` với dãy lưu liên tiếp | `O(1)` với dãy lưu liên tiếp |
+| Get length | `O(n)` | `O(1)` |
+| Search for an element or short pattern | Typically `O(n)` scan | Typically `O(n)` scan without an index |
+| Compare two sequences of lengths `n` and `m` | At most `O(\min(n,m)+1)` checks to detect mismatch or end | At most `O(\min(n,m))` data comparisons, plus length check |
+| Copy all `n` elements | `\Theta(n)` | `\Theta(n)` |
+| Find append position at end | `O(n)` if scanning for sentinel | `O(1)` if length is available |
+| Append `m` elements when capacity suffices | `O(n+m)` if scanning to end first | `O(m)` to write new data |
+| Access known-valid `i`-th element | `O(1)` in contiguous storage | `O(1)` in contiguous storage |
 
-**Chi phí kiểm tra hợp lệ của `i`** cần tách riêng: với sentinel và chỉ con trỏ đầu, để chứng minh `i` nằm **trước sentinel** có thể phải quét đến `i` hoặc đến sentinel; truy cập trực tiếp khi chưa biết giới hạn có nguy cơ đọc vượt vùng nhớ. Với explicit length, có thể so sánh `i < n` trong `O(1)`.
+**Validating `i`** must be separated: with a sentinel and only a start pointer, proving `i` lies **before the sentinel** can require scanning up to `i` or the sentinel; blind direct indexing risks reading out of bounds. With explicit length, checking `i < n` takes `O(1)`.
 
-Việc cộng hai chuỗi nhiều lần cũng phụ thuộc chiến lược bộ nhớ. Nếu mỗi lần nối lại cấp phát và sao chép toàn bộ kết quả cũ, tổng công việc có thể tăng thành `O(n^2)`. Sử dụng bộ đệm có `capacity` và tăng dung lượng theo cấp số nhân giúp giảm chi phí cấp phát lại, bất kể đang lưu độ dài bằng cách nào.
+Repeated string concatenation also depends on memory strategy. If every append allocates and copies the entire prefix, total work can reach `O(n^2)`. Using a buffer with `capacity` and exponential growth reduces reallocation overhead regardless of how length is tracked.
 
-## 7. Ví dụ C: chuỗi kết thúc NUL và vùng byte tùy ý
+## 7. C Example: NUL-Terminated Strings Versus Arbitrary Byte Regions
 
-Trong C, thư viện chuẩn cung cấp các hàm chuỗi như `strlen` và `strcmp` cho **chuỗi kết thúc bằng NUL**. Chúng không nhận riêng độ dài và dựa vào việc gặp byte NUL hợp lệ. Ngược lại, các thao tác như `memcpy`, `memcmp` và `fwrite` nhận **độ dài byte rõ ràng**; lập trình viên phải cung cấp đúng số byte và vùng nhớ hợp lệ.
+In C, standard library functions such as `strlen` and `strcmp` expect **NUL-terminated strings**. They take no separate length and rely on encountering a valid NUL byte. Conversely, functions like `memcpy`, `memcmp`, and `fwrite` take an **explicit byte length**; the caller must supply accurate byte counts and valid memory bounds.
 
 ```c
 #include <stdio.h>
@@ -173,24 +173,24 @@ int main(void) {
     const char text[] = "CAT";
     const unsigned char binary[] = { 'A', 0x00, 'B' };
 
-    printf("sizeof(text) = %zu\n", sizeof text);   // 4: gồm NUL
-    printf("strlen(text) = %zu\n", strlen(text));  // 3: không tính NUL
+    printf("sizeof(text) = %zu\n", sizeof text);   // 4: includes NUL
+    printf("strlen(text) = %zu\n", strlen(text));  // 3: excludes NUL
 
     ByteView view = { binary, sizeof binary };
     printf("binary bytes = %zu\n", view.length);  // 3
     printf("zero bytes = %zu\n", count_zero_bytes(view)); // 1
 
-    // Bộ đệm binary vẫn chứa byte 'B' sau số 0.
+    // The binary buffer still holds byte 'B' after the zero byte.
     printf("last = %c\n", view.data[2]);          // B
     return 0;
 }
 ```
 
-Nếu cố dùng `strlen((const char *)binary)` trên mảng ở ví dụ này, kết quả là **1**, vì byte thứ hai bằng `0`; `strlen` không nhận biết ba byte payload. Trong trường hợp mảng `binary` không hề chứa NUL trong vùng hợp lệ, dùng `strlen` để quét nó là **không an toàn**: hàm có thể tiếp tục đọc ra ngoài vùng đã cấp phát.
+Attempting `strlen((const char *)binary)` on this array returns **1**, because the second byte is `0`; `strlen` misses the full three-byte payload. If `binary` contained no NUL byte within valid bounds, calling `strlen` would be **unsafe**: it could keep reading past allocated memory.
 
-### Tìm NUL trong giới hạn đã biết
+### Finding NUL Within Known Bounds
 
-Khi nhận một vùng byte chỉ biết `capacity`, muốn tìm sentinel mà **không đọc ra ngoài vùng này**, có thể dùng `memchr`:
+When given a byte region of known `capacity`, you can search for a sentinel **without reading past the region** using `memchr`:
 
 ```c
 #include <stdbool.h>
@@ -200,95 +200,95 @@ Khi nhận một vùng byte chỉ biết `capacity`, muốn tìm sentinel mà **
 bool terminated_length(const char *buffer,
                        size_t capacity,
                        size_t *out_length) {
-    // Tiền điều kiện: buffer trỏ tới capacity byte đọc được;
-    // out_length là con trỏ hợp lệ.
+    // Precondition: buffer points to capacity readable bytes;
+    // out_length is a valid pointer.
     const char *end = memchr(buffer, '\0', capacity);
     if (end == NULL) {
-        return false;  // Không có terminator trong vùng cho phép.
+        return false;  // No terminator found within allowed region.
     }
     *out_length = (size_t)(end - buffer);
     return true;
 }
 ```
 
-Hàm trả về `false` khi không tìm thấy NUL trong phạm vi hợp lệ thay vì tiếp tục quét vô giới hạn. Đây là **quét có giới hạn (bounded scan)**, có độ phức tạp trường hợp xấu `O(capacity)`. Hàm giả định `buffer` là vùng nhớ thực sự đọc được với kích thước đã cung cấp; bản thân `memchr` không thể xác minh rằng con trỏ từ bên ngoài là hợp lệ.
+The function returns `false` when no NUL exists within valid bounds instead of scanning indefinitely. This is a **bounded scan** with worst-case complexity `O(capacity)`. It assumes `buffer` truly points to `capacity` readable bytes; `memchr` itself cannot verify that an external pointer is valid.
 
-## 8. Ký hiệu canh gác không phải một giá trị dữ liệu thông thường
+## 8. A Sentinel Cannot Be an Ordinary Data Value
 
-Giả sử dữ liệu là dãy byte tùy ý:
+Suppose the data is an arbitrary byte sequence:
 
 ```text
-payload: 0x41 0x00 0x42   (3 byte)
+payload: 0x41 0x00 0x42   (3 bytes)
            A    0    B
 ```
 
-Nếu `0x00` được dùng làm sentinel, bộ giải mã dừng sau `0x41` và không thể biết `0x42` là phần tiếp theo. Đây **không phải lỗi của dữ liệu**; nó là sự không tương thích của **quy ước biểu diễn** với miền dữ liệu.
+If `0x00` is used as a sentinel, the decoder stops after `0x41` and cannot know `0x42` follows. This is **not a data error**; it is an incompatibility between the **representation convention** and the data domain.
 
-Có ba hướng thiết kế:
+Three design options exist:
 
-1. **Cấm sentinel xuất hiện trong payload.** Phù hợp nếu miền dữ liệu vốn loại trừ giá trị đó.
-2. **Escape/biến đổi payload.** Khi gặp byte dành riêng, mã hóa bằng một chuỗi khác có thể phân biệt; bộ giải mã phải khôi phục lại giá trị ban đầu.
-3. **Lưu độ dài tường minh.** Không cần dành riêng một giá trị payload cho điểm kết thúc; phải xác thực trường độ dài.
+1. **Forbid the sentinel in payloads.** Suitable when the domain naturally excludes that value.
+2. **Escape/transform the payload.** When encountering the reserved byte, encode it as a distinguishable sequence; the decoder reverses the transform to restore original data.
+3. **Store explicit length.** No payload value need be reserved for termination; the length field must be validated.
 
-Ví dụ giao thức dùng ký tự xuống dòng làm dấu kết thúc một bản ghi văn bản phải có quy tắc nếu nội dung bản ghi cũng chứa xuống dòng: cấm, escape, trích dẫn, hoặc cho phép dữ liệu ở dạng khác. Các kỹ thuật như **byte stuffing**, **bit stuffing** hay **COBS** giải quyết bài toán phân cách trong những giao thức tương ứng; bản thân chúng cũng có chi phí mã hóa/giải mã và overhead.
+For example, a protocol using newline to terminate text records needs a rule if record contents can contain newlines: forbid them, escape them, quote them, or use a different framing. Techniques such as **byte stuffing**, **bit stuffing**, or **COBS** solve delimiting in their respective protocols, carrying their own encoding/decoding cost and overhead.
 
-### Vì sao thêm một terminator không “mở rộng” được tập byte hợp lệ?
+### Why Adding a Terminator Cannot "Expand" the Valid Byte Set
 
-Một byte có 256 giá trị từ `0x00` đến `0xFF`. Nếu **mọi** giá trị đều có thể xuất hiện trong payload, không còn giá trị byte nào chưa được dùng để làm sentinel. Muốn vừa lưu mọi byte vừa phân cách bằng dấu đặc biệt, phải dùng thêm metadata hoặc quy tắc mã hóa (ví dụ escape) khiến dữ liệu được truyền có thể dài hơn dữ liệu gốc.
+A byte has 256 values from `0x00` to `0xFF`. If **every** value can occur in the payload, no unused byte value remains to serve as a sentinel. To allow all byte values while delimiting with a special marker, you must add metadata or an encoding rule (such as escaping) that can lengthen encoded data beyond the raw payload.
 
-Nếu chỉ cần lưu dãy văn bản mà dữ liệu được đảm bảo không có NUL, quy ước NUL-terminated vẫn có thể hoàn toàn hợp lý. Lựa chọn phụ thuộc **miền dữ liệu hợp lệ**, không chỉ sở thích thiết kế.
+If you only need text guaranteed free of NUL bytes, NUL termination can remain completely reasonable. The choice depends on the **valid data domain**, not mere stylistic preference.
 
-## 9. Dãy bit: tại sao lưu độ dài đặc biệt quan trọng?
+## 9. Bit Sequences: Why Explicit Length Is Especially Crucial
 
-Một **bit** chỉ có hai giá trị `0` và `1`. Dãy bit bất kỳ có thể chứa cả hai giá trị ở mọi vị trí, kể cả cuối dãy.
+A **bit** has only two values: `0` and `1`. An arbitrary bit sequence can contain both values at any position, including the end.
 
-Giả sử người gửi muốn truyền:
+Suppose a sender wants to transmit:
 
 ```text
-dãy A = 1
-dãy B = 10
-dãy C = 100
+sequence A = 1
+sequence B = 10
+sequence C = 100
 ```
 
-Nếu chọn bit `0` làm sentinel, dãy B và C đều có bit `0` là **dữ liệu hợp lệ**, vì vậy bộ nhận không phân biệt được “bit 0 của payload” và “kết thúc”. Nếu chọn `1`, vấn đề tương tự với dãy chứa `1`. **Không tồn tại một giá trị bit đơn lẻ nằm ngoài tập dữ liệu `{0,1}`**.
+If bit `0` is chosen as a sentinel, sequences B and C contain `0` as **valid data**, so the receiver cannot tell a "payload `0` bit" apart from "end of sequence". Choosing `1` creates the same problem for sequences containing `1`. **There is no third bit value outside `{0,1}`**.
 
-Để biểu diễn dãy bit tùy ý, ta có thể:
+To represent arbitrary bit sequences, we can:
 
-- Lưu **số bit hợp lệ `n`** bên cạnh bộ đệm chứa các byte đóng gói.
-- Dùng **độ dài cố định** đã thống nhất từ trước.
-- Dùng cơ chế framing có **dấu phân cách nhiều bit**, kết hợp **bit stuffing hoặc escape** để dấu đó không xuất hiện ngoài ý muốn trong payload đã mã hóa.
+- Store the **valid bit count `n`** alongside the buffer of packed bytes.
+- Use a **fixed length** agreed upon beforehand.
+- Use a framing scheme with a **multi-bit delimiter** paired with **bit stuffing or escaping** so the delimiter never appears accidentally in encoded payloads.
 
-Chỉ đặt một hoặc nhiều bit `0` ở cuối để “đệm cho đủ byte” **không phải là một cách tự xác định độ dài** khi payload thật có thể kết thúc bằng các bit `0`.
+Simply appending one or more `0` bits at the end to "pad to a full byte" **is not self-delimiting** when real payloads may end with `0` bits.
 
-### Đóng gói 10 bit vào 2 byte
+### Packing 10 Bits into 2 Bytes
 
-Giả sử dãy bit logic có độ dài `n = 10`:
+Suppose logical bit length is `n = 10`:
 
 ```text
-payload 10 bit:       1 0 1 1 0 0 1 0  1 1
+10-bit payload:       1 0 1 1 0 0 1 0  1 1
 byte 0:             [1 0 1 1 0 0 1 0] = 0xB2
 byte 1:             [1 1 0 0 0 0 0 0] = 0xC0
-                         └── 6 bit padding ──┘
+                         └── 6 padding bits ──┘
 
 buffer = B2 C0, bit_length = 10
 ```
 
-Số byte cần cấp phát là:
+The number of bytes to allocate is:
 
 \[
-\boxed{\text{byte_count}=\left\lceil\frac{n}{8}\right\rceil}.
+\boxed{\text{byte\_count}=\left\lceil\frac{n}{8}\right\rceil}.
 \]
 
-Khi `n = 10`, số byte là `2`; có `16 - 10 = 6` bit không thuộc payload. Nếu không lưu độ dài `10` hoặc không có quy ước khác xác định nó, người đọc không thể biết sáu bit `0` sau cùng chỉ là padding.
+When `n = 10`, byte count is `2`; there are `16 - 10 = 6` bits not belonging to the payload. Without storing length `10` or another convention determining it, the reader cannot tell that the trailing six `0` bits are merely padding.
 
-## 10. Ví dụ Python: đóng gói bit và lưu bit_length
+## 10. Python Example: Packing Bits and Storing bit_length
 
-Đoạn mã dưới đây quy ước **bit đầu tiên nằm ở vị trí có trọng số cao nhất (MSB-first)** trong mỗi byte. Thứ tự này phải được cả người ghi và người đọc thống nhất.
+The code below uses the **MSB-first** convention within each byte. Both writer and reader must agree on this ordering.
 
 ```python
 def pack_bits(bit_string):
     if any(bit not in "01" for bit in bit_string):
-        raise ValueError("Dãy chỉ được chứa ký tự '0' và '1'")
+        raise ValueError("Sequence may only contain '0' and '1' characters")
 
     bit_length = len(bit_string)
     buffer = bytearray((bit_length + 7) // 8)
@@ -302,7 +302,7 @@ def pack_bits(bit_string):
 
 def unpack_bits(buffer, bit_length):
     if not (0 <= bit_length <= 8 * len(buffer)):
-        raise ValueError("Độ dài bit không hợp lệ")
+        raise ValueError("Invalid bit length")
 
     return "".join(
         "1" if buffer[i // 8] & (1 << (7 - (i % 8))) else "0"
@@ -318,72 +318,72 @@ empty, empty_length = pack_bits("")
 print(empty, empty_length)          # b'' 0
 ```
 
-Khi biết `bit_length`, truy cập bit thứ `i` cần:
+Given `bit_length`, accessing the `i`-th bit requires:
 
-1. Kiểm tra `0 ≤ i < bit_length`.
-2. Tìm byte tương ứng tại `i // 8`.
-3. Lấy bit có vị trí `7 - (i % 8)` theo quy ước MSB-first.
+1. Checking `0 ≤ i < bit_length`.
+2. Finding the corresponding byte at `i // 8`.
+3. Extracting the bit at position `7 - (i % 8)` under MSB-first order.
 
-Trong mô hình số nguyên có kích thước máy, các bước này có chi phí `O(1)`. Đóng gói hoặc giải nén tất cả `n` bit lần lượt thực hiện `\Theta(n)` thao tác bit. Nếu phải chuyển toàn bộ bit thành chuỗi ký tự `'0'`/`'1'`, kết quả có `n` ký tự nên tốn thêm bộ nhớ `\Theta(n)`; bộ đệm bit đóng gói chỉ cần khoảng `n/8` byte, cộng metadata.
+In a machine-word integer model, these steps cost `O(1)`. Packing or unpacking all `n` bits performs `\Theta(n)` bit operations. Converting all bits into a `'0'`/`'1'` text string produces `n` characters and takes `\Theta(n)` extra memory; the packed bit buffer needs only about `n/8` bytes plus metadata.
 
-**Bất biến:** mọi bit từ vị trí `0` đến `bit_length - 1` là payload; các bit còn lại trong byte cuối không được tự động xem là dữ liệu. Bài này chọn điền padding bằng `0` để đầu ra dễ tái tạo, nhưng một giao thức khác có thể quy định giá trị padding khác hoặc không yêu cầu nội dung cụ thể.
+**Invariant:** every bit from `0` to `bit_length - 1` is payload; remaining bits in the last byte must never automatically be treated as data. This lesson zeroes padding bits for deterministic output, though another protocol might specify different padding or leave padding unspecified.
 
-## 11. Độ dài theo byte khác độ dài ký tự
+## 11. Byte Length Differs from Character Length
 
-Khi làm việc với **chuỗi văn bản**, một từ “độ dài” có thể chỉ nhiều đại lượng:
+When dealing with **text strings**, "length" can refer to several different quantities:
 
-| Đơn vị | Đếm gì? | Ví dụ liên quan |
+| Unit | What is counted? | Related example |
 |---|---|---|
-| **Byte** | Số byte của vùng dữ liệu được mã hóa | `strlen` đếm byte trước NUL trong chuỗi C |
-| **Code unit** | Đơn vị lưu trữ của một dạng mã hóa như UTF-16 | `String.length` của Java đếm đơn vị mã UTF-16 |
-| **Unicode code point** | Một giá trị vô hướng/mã Unicode | `len` của chuỗi `str` trong Python thường được hiểu là số code point |
-| **Grapheme cluster** | Cụm ký tự mà người dùng thường nhìn như một ký tự | Một chữ có dấu tổ hợp có thể gồm nhiều code point |
+| **Byte** | Number of bytes in the encoded region | `strlen` counts bytes before NUL in a C string |
+| **Code unit** | Storage unit of an encoding such as UTF-16 | Java `String.length` counts UTF-16 code units |
+| **Unicode code point** | A Unicode scalar/code value | Python `str` `len` generally counts code points |
+| **Grapheme cluster** | Character cluster users typically perceive as one character | A letter with combining marks may span multiple code points |
 
-Ví dụ chuỗi văn bản `"é"` có thể được biểu diễn theo hai cách Unicode:
+For example, the text string `"é"` can be represented in two Unicode ways:
 
-- Ký tự dựng sẵn `U+00E9`: một code point, mã hóa UTF-8 thành **2 byte**.
-- Chữ `e` (U+0065) cộng dấu sắc tổ hợp (U+0301): hai code point, mã hóa UTF-8 thành **3 byte**, nhưng thường hiển thị như một ký tự người dùng.
+- Precomposed character `U+00E9`: one code point, encoded in UTF-8 as **2 bytes**.
+- Letter `e` (U+0065) plus combining acute accent (U+0301): two code points, encoded in UTF-8 as **3 bytes**, yet typically displayed as one user-perceived character.
 
-Với C string dùng UTF-8, `strlen` đếm **byte trước NUL**, không đếm code point hay grapheme cluster. Một dãy UTF-8 hợp lệ có thể dùng NUL làm ký hiệu kết thúc nếu dữ liệu không cho phép code point U+0000 xuất hiện như một phần của chuỗi cần giữ; nhưng khái niệm “chuỗi văn bản có độ dài `n`” phải luôn nói rõ `n` là byte hay đơn vị nào.
+For a UTF-8 C string, `strlen` counts **bytes before NUL**, not code points or grapheme clusters. Valid UTF-8 can use NUL as a terminator if code point U+0000 is disallowed inside strings that must be preserved intact; however, "a text string of length `n`" must always state whether `n` is bytes or another unit.
 
-### Đối chiếu một số hệ sinh thái
+### Ecosystem Comparison
 
-| API/kiểu dữ liệu | Cách biểu diễn/ràng buộc cần nhớ |
+| API/data type | Representation / constraint to remember |
 |---|---|
-| C `char*` dùng như C string | Cần NUL trong vùng nhớ hợp lệ; `strlen` duyệt đến NUL, `O(n)` theo số byte |
-| C++ `std::string` | Có `size()` và `length()` trả độ dài byte/ký tự `char` đã lưu trong `O(1)`; có thể chứa NUL bên trong; `c_str()` cung cấp dạng kết thúc NUL cho API C |
-| Rust `&str` và `String` | Chứa UTF-8 hợp lệ; `len()` trả **số byte**, không phải số code point |
-| Python `str` | Đối tượng văn bản Unicode; `len()` cho số code point, không nhất thiết số ký tự hiển thị |
-| Python `bytes` | Dãy byte có độ dài riêng, có thể chứa `0x00` ở bất kỳ vị trí nào |
-| Go `string` | Chuỗi byte bất biến; `len(s)` là số byte, số rune cần duyệt/giải mã riêng |
+| C `char*` used as C string | Requires NUL within valid bounds; `strlen` scans to NUL, `O(n)` in bytes |
+| C++ `std::string` | Has `size()` and `length()` returning stored byte/`char` count in `O(1)`; can hold embedded NUL; `c_str()` exposes NUL-terminated form for C APIs |
+| Rust `&str` and `String` | Holds valid UTF-8; `len()` returns **byte count**, not code point count |
+| Python `str` | Unicode text object; `len()` gives code point count, not necessarily perceived characters |
+| Python `bytes` | Counted byte sequence; can contain `0x00` at any position |
+| Go `string` | Immutable byte string; `len(s)` is byte count; runes require separate iteration/decoding |
 
-C++ `std::string` là ví dụ **kết hợp** hai ý tưởng: đối tượng biết độ dài nên lấy `size()` nhanh, nhưng vẫn có ký hiệu NUL sau nội dung để tương tác với nhiều API C. Nếu dữ liệu chứa NUL ở giữa, `size()` vẫn tính các byte phía sau, còn hàm C chỉ đọc đến NUL đầu tiên. Đừng dùng `strlen(s.c_str())` thay cho `s.size()` khi cần bảo toàn dữ liệu có NUL bên trong.
+C++ `std::string` **combines** both ideas: the object tracks length for fast `size()` while also keeping a trailing NUL after contents for C-API compatibility. If contents contain embedded NULs, `size()` still accounts for trailing bytes, whereas C functions stop at the first NUL. Never use `strlen(s.c_str())` instead of `s.size()` when embedded NULs must be preserved.
 
-## 12. Gói tin và bản ghi: tiền tố độ dài so với dấu phân cách
+## 12. Packets and Records: Length Prefix Versus Delimiter
 
-Giả sử gửi nhiều bản ghi qua một **luồng byte**. Luồng chỉ đảm bảo thứ tự byte; bên nhận phải có **quy tắc phân khung (framing)** để biết bản ghi nào kết thúc.
+Suppose multiple records are sent over a **byte stream**. A stream only guarantees byte order; the receiver needs a **framing rule** to know where each record ends.
 
-Hai cách tổ chức đơn giản:
+Two simple approaches:
 
 ```text
 Length-prefixed:
 [len=3][A][0][B] [len=2][C][D]
-   │    └ 3 byte ┘   │    └ 2 byte ┘
-   └── đọc trường độ dài trước, rồi đọc đúng payload
+   │    └ 3 B ┘   │    └ 2 B ┘
+   └── read length field first, then read exact payload
 
 Sentinel-delimited:
 [A][B][DELIM] [C][D][DELIM]
          │              │
-         └ dấu kết thúc └ dấu kết thúc
+         └ terminator   └ terminator
 ```
 
-Với **length-prefix**, bộ nhận thường cần đọc đủ số byte của trường độ dài rồi mới biết bao nhiêu byte payload phải đọc. Với **delimiter**, bộ nhận quét đến dấu phân cách đã chọn, nhưng phải có quy tắc khi dấu ấy cũng xuất hiện trong dữ liệu.
+With **length-prefix**, the receiver typically reads all bytes of the length field first to learn how many payload bytes follow. With **delimiter**, the receiver scans until the chosen delimiter, requiring a rule whenever that delimiter can appear in data.
 
-**Luồng có thể trả dữ liệu theo từng mảnh.** Một lần `read` không nhất thiết nhận đủ toàn bộ header hoặc payload. Khi triển khai trên socket hoặc pipe, chương trình phải tích lũy dữ liệu cho đến khi có đủ byte theo giao thức, đồng thời giới hạn kích thước bản ghi để tránh dùng tài nguyên quá mức.
+**Streams can deliver data in arbitrary chunks.** A single `read` does not necessarily yield a full header or payload. Over sockets or pipes, code must buffer incoming bytes until a full frame per the protocol has arrived, while enforcing maximum record limits to prevent resource exhaustion.
 
-### Ví dụ Python: bản ghi có tiền tố độ dài 4 byte
+### Python Example: Records with a 4-Byte Length Prefix
 
-Mẫu dưới đây định nghĩa định dạng: **4 byte số nguyên không dấu theo thứ tự byte lớn trước (big-endian)**, theo sau là đúng từng ấy byte payload. Nó xử lý **một frame hoàn chỉnh** đã nằm trong `bytes`, không tự thực hiện đọc từ socket.
+The sample below defines a format: **4-byte unsigned big-endian integer**, followed by that exact number of payload bytes. It processes **one complete frame** already in `bytes`, without reading directly from a socket.
 
 ```python
 import struct
@@ -393,19 +393,19 @@ MAX_PAYLOAD = 1_000_000
 
 def encode_frame(payload: bytes) -> bytes:
     if len(payload) > MAX_PAYLOAD:
-        raise ValueError("Payload vượt giới hạn")
+        raise ValueError("Payload exceeds limit")
     return struct.pack(">I", len(payload)) + payload
 
 
 def decode_frame(frame: bytes) -> bytes:
     if len(frame) < 4:
-        raise ValueError("Thiếu trường độ dài 4 byte")
+        raise ValueError("Missing 4-byte length field")
 
     payload_length = struct.unpack(">I", frame[:4])[0]
     if payload_length > MAX_PAYLOAD:
-        raise ValueError("Độ dài payload vượt giới hạn")
+        raise ValueError("Payload length exceeds limit")
     if payload_length != len(frame) - 4:
-        raise ValueError("Độ dài không khớp kích thước frame")
+        raise ValueError("Length does not match frame size")
 
     return frame[4:]
 
@@ -416,96 +416,96 @@ print(frame.hex())            # 00000003410042
 print(decode_frame(frame))    # b'A\x00B'
 ```
 
-Trường độ dài là dữ liệu từ nguồn ngoài nên phải **kiểm tra độ hợp lệ trước khi cấp phát hoặc đọc lượng lớn**. Trong ngôn ngữ số nguyên cố định, còn phải kiểm tra tràn khi tính `header_length + payload_length` hoặc `element_count × element_size`. Nếu bản ghi cho phép nhiều frame nối tiếp, bộ giải mã luồng phải giữ phần byte dư lại làm đầu frame kế tiếp thay vì coi đó luôn là dữ liệu lỗi.
+Because length fields come from external inputs, **validate them before allocating or reading large amounts**. In fixed-width integer languages, also check for overflow when computing `header_length + payload_length` or `element_count × element_size`. When multiple frames arrive back-to-back, a stream decoder must retain leftover trailing bytes as the start of the next frame instead of treating them as errors.
 
-### Ký hiệu phân cách và escape
+### Delimiters and Escaping
 
-Một định dạng có delimiter có thể chọn `0x00` làm dấu kết thúc bản ghi nếu payload đã được **biến đổi sao cho byte `0x00` không xuất hiện trong phần mã hóa**. Bộ giải mã sẽ đảo phép biến đổi để khôi phục payload gốc. Đây là ý tưởng của một số kỹ thuật byte stuffing như COBS.
+A delimited format can choose `0x00` as the record terminator if payloads are **transformed so `0x00` never appears in the encoded output**. The decoder inverts the transform to recover the original payload. This is the idea behind byte-stuffing schemes such as COBS.
 
-Khi dùng escaping, cần đặc tả rõ: byte escape là gì, sau escape có những giá trị hợp lệ nào, xử lý escape còn dang dở ra sao, giới hạn kích thước mã hóa và payload là bao nhiêu. **Sentinel + escape** có thể biểu diễn dữ liệu nhị phân tùy ý, nhưng trả thêm chi phí chuyển đổi và dung lượng mã hóa. **Explicit length** cũng không tự đảm bảo toàn vẹn: thiếu byte, length giả hoặc cắt frame giữa chừng vẫn phải được xử lý.
+When using escaping, specify clearly: what the escape byte is, which bytes may follow an escape, how truncated escapes are handled, and max encoded/payload sizes. **Sentinel + escape** can represent arbitrary binary data at the cost of conversion work and encoding overhead. **Explicit length** does not eliminate integrity checks either: missing bytes, forged lengths, or mid-frame truncation must still be handled.
 
-## 13. Lỗi thường gặp và quy tắc an toàn
+## 13. Common Bugs and Safety Rules
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Bug | Cause | Mitigation |
 |---|---|---|
-| Đọc vượt cuối bộ đệm với `strlen` | Không có NUL trong vùng nhớ đọc được | Duy trì bất biến NUL-terminated; khi độ dài vùng đã biết, dùng quét có giới hạn |
-| Cắt cụt dữ liệu nhị phân | Truyền byte `0x00` qua API hiểu nó là terminator | Dùng API `pointer + length`, hoặc giao thức escape rõ ràng |
-| Nhầm `'0'` với `'\0'` | Không phân biệt ký tự số không và byte NUL | Kiểm tra byte `0x30` so với `0x00` |
-| Lưu length nhưng quên capacity | Length có thể lớn hơn vùng cấp phát | Bảo đảm `0 ≤ length ≤ capacity`; kiểm tra trước khi truy cập |
-| Tin length từ đầu vào mạng | Có thể đọc/cấp phát quá lớn hoặc tràn số | Đặt giới hạn, kiểm tra cộng/nhân, xác thực frame đủ byte |
-| Đếm nhầm ký tự Unicode | Byte, code point và grapheme không tương đương | Nêu rõ đơn vị độ dài; dùng bộ giải mã/thuật toán Unicode phù hợp |
-| Hiểu padding bit thành payload | Không biết độ dài bit chính xác | Lưu `bit_length` hoặc framing xác định số bit hữu ích |
-| So sánh nhầm hai dãy có NUL | `strcmp` dừng ở NUL đầu tiên | Dùng so sánh theo length và nội dung, kiểm tra cả hai length |
-| Dùng dấu phân cách nhưng không escape | Dấu xuất hiện ngay trong dữ liệu | Cấm giá trị đó, escape hoặc chọn length-prefix |
-| Con trỏ đúng nhưng đã hết vòng đời | Vùng nhớ bị giải phóng/đổi vị trí | Theo dõi ownership, lifetime và hiệu lực của tham chiếu |
+| Reading past buffer end with `strlen` | No NUL in readable memory | Uphold NUL-terminated invariant; when region size is known, use bounded scan |
+| Truncating binary data | Passing `0x00` bytes to an API treating them as terminator | Use `pointer + length` APIs, or an explicit escaping protocol |
+| Confusing `'0'` with `'\0'` | Failing to distinguish digit zero from NUL byte | Check byte `0x30` vs. `0x00` |
+| Storing length without checking capacity | Length may exceed allocated buffer | Enforce `0 ≤ length ≤ capacity`; check before access |
+| Trusting length from network input | Can trigger huge reads/allocations or integer overflow | Cap sizes, check additions/multiplications, verify full frame bytes |
+| Miscounting Unicode characters | Bytes, code points, and graphemes are not equivalent | State length unit explicitly; use proper Unicode decoders/algorithms |
+| Treating padding bits as payload | Exact bit length unknown | Store `bit_length` or framing specifying useful bits |
+| Miscomparing sequences with embedded NUL | `strcmp` stops at first NUL | Compare using both lengths and full contents |
+| Using a delimiter without escaping | Delimiter appears in payload | Forbid that value, escape it, or switch to length-prefix |
+| Valid pointer whose lifetime expired | Memory freed or reallocated | Track ownership, lifetime, and reference validity |
 
-### Lưu ý khi kiểm tra đầu vào văn bản
+### Note on Validating Text Inputs
 
-Không nên **kiểm tra một đường dẫn/tên/ID dưới dạng dãy byte có độ dài riêng**, rồi **đưa nguyên bộ đệm** sang API hiểu là C string, nếu bộ đệm có thể chứa NUL bên trong. Hai API có thể nhìn thấy **hai chuỗi khác nhau**. Ví dụ bộ kiểm tra xét đủ `b"safe\x00extra"` trong khi API C chỉ thấy `"safe"`. Quy tắc an toàn là **thống nhất định dạng và cách hiểu độ dài giữa các lớp**, đồng thời từ chối hoặc mã hóa các giá trị không hợp lệ trước khi chuyển đổi.
+Never **validate a path/name/ID as a counted byte sequence**, and then **pass the raw buffer** to an API expecting a C string if the buffer might contain embedded NULs. The two APIs can see **two different strings**. For example, the validator checks all of `b"safe\x00extra"` while the C API sees only `"safe"`. The safe rule is to **align format and length interpretation across layers**, rejecting or encoding invalid bytes before conversion.
 
-## 14. Chọn cách biểu diễn trong bài toán thực tế
+## 14. Choosing a Representation in Practice
 
-Khi thiết kế một kiểu chuỗi/bộ đệm, trả lời theo thứ tự:
+When designing a string/buffer type, answer in order:
 
-**Bước 1 — Dữ liệu có thể chứa mọi giá trị không?** Nếu payload là byte/bit tùy ý, việc dành riêng `0` hoặc `1` làm dấu kết thúc không phù hợp nếu chưa có escaping. Nếu miền dữ liệu đã loại trừ sentinel, phương án sentinel có thể đơn giản.
+**Step 1 — Can data contain arbitrary values?** If payloads are arbitrary bytes/bits, reserving `0` or `1` as a terminator fails without escaping. If the domain naturally excludes the sentinel, sentinel termination can be simple.
 
-**Bước 2 — Người đọc có cần biết độ dài nhanh không?** Nếu thường xuyên hỏi `length`, cắt lát theo chỉ số, kiểm tra biên hoặc nối nhiều lần, lưu độ dài sẵn giúp tránh quét toàn dãy. Nếu chỉ cần đọc tuần tự đến dấu cuối, sentinel có thể đủ.
+**Step 2 — Do readers need fast length queries?** If code frequently checks `length`, slices by index, checks bounds, or appends repeatedly, storing length avoids full-sequence scans. If readers only scan sequentially until end-of-record, a sentinel may suffice.
 
-**Bước 3 — Dãy được lưu ở đâu?** Một C string ở bộ nhớ trong, bản ghi độ dài cố định, gói tin có length-prefix và luồng delimiter là những hợp đồng biểu diễn khác nhau. Đừng coi chúng tương đương chỉ vì cùng chứa chữ cái.
+**Step 3 — Where does the sequence live?** An in-memory C string, a fixed-size record, a length-prefixed packet, and a delimited stream are distinct contracts. Do not treat them as interchangeable just because they hold letters.
 
-**Bước 4 — Chi phí bộ nhớ có đáng kể không?** Với hàng triệu chuỗi rất ngắn, overhead metadata, con trỏ, căn chỉnh và bộ cấp phát có thể lớn hơn bản thân payload. Với một bộ đệm lớn, một trường độ dài thêm vài byte thường không phải yếu tố chi phối.
+**Step 4 — Is metadata overhead significant?** Across millions of tiny strings, metadata, pointer, alignment, and allocator overheads can dwarf payloads. For one large buffer, a few bytes for length are negligible.
 
-**Bước 5 — Độ dài theo đơn vị gì?** Byte, bit, code unit, code point và grapheme có ý nghĩa khác nhau. Khi truyền dữ liệu, phải cố định quy ước mã hóa và thứ tự bit/byte nếu cần.
+**Step 5 — What unit is length measured in?** Bytes, bits, code units, code points, and graphemes mean different things. Over the wire, fix encoding and bit/byte order where needed.
 
-**Bước 6 — Kiểm tra lỗi ở biên giới giao tiếp.** Xác nhận sentinel xuất hiện trước khi hết vùng nhớ, hoặc length nằm trong giới hạn cho phép, payload đủ byte, không tràn số và không còn tham chiếu đã mất hiệu lực.
+**Step 6 — Check errors at trust boundaries.** Verify a sentinel appears before capacity ends, or verify length lies within bounds, full payload bytes arrived, no overflow occurred, and no references are dangling.
 
-### Một vài lựa chọn thường hợp lý
+### Generally Sound Choices
 
-| Bài toán | Biểu diễn đề xuất | Lý do |
+| Problem | Suggested representation | Why |
 |---|---|---|
-| Truyền chuỗi sang API C yêu cầu `const char *` | C string có NUL hợp lệ | Phù hợp hợp đồng API; phải bảo đảm không có NUL giữa nội dung cần giữ |
-| Xử lý ảnh, file nhị phân, dữ liệu nén | Byte buffer + byte length | Mọi giá trị byte, kể cả `0x00`, đều có thể là payload |
-| Dãy bit nén, bitmap có số bit không chia hết cho 8 | Byte buffer + `bit_length` | Xác định rõ số bit hữu ích và padding |
-| Bản ghi trên socket | Length-prefix có giới hạn hoặc delimiter + escape | Xác định ranh giới frame và xử lý truyền từng phần |
-| Chuỗi thường xuyên hỏi kích thước và nối | Kiểu chuỗi lưu `size`/`capacity` | Truy cập độ dài nhanh, hỗ trợ tăng dung lượng có kiểm soát |
-| Dữ liệu theo bản ghi cố định 16 byte | Độ dài cố định từ đặc tả | Không cần metadata độ dài trên từng bản ghi nếu hợp đồng rõ |
+| Passing strings to a C API expecting `const char *` | Valid NUL-terminated C string | Matches API contract; ensure no embedded NULs in data to preserve |
+| Processing images, binary files, compressed data | Byte buffer + byte length | Every byte value, including `0x00`, can be payload |
+| Packed bit sequences, bitmaps not divisible by 8 | Byte buffer + `bit_length` | Distinguishes useful bits from padding |
+| Records on a socket | Bounded length-prefix or delimiter + escape | Defines frame bounds and handles partial reads |
+| Strings frequently queried for size and appended | String type storing `size`/`capacity` | Fast length access, controlled capacity growth |
+| Fixed 16-byte record format | Specification-fixed length | No per-record length metadata needed if contract is clear |
 
-Một biểu diễn **lai (hybrid)** có thể là lựa chọn tốt: giữ `length` và `capacity` để thao tác nhanh, đồng thời duy trì NUL ở cuối để tương tác với API C. Cái giá là thêm metadata và bất biến phải bảo toàn sau mọi thao tác cập nhật. Không có phương án nào thắng ở mọi mặt.
+A **hybrid** representation can work well: maintain `length` and `capacity` for fast operations while keeping a trailing NUL for C-API compatibility. The price is extra metadata and maintaining the invariant on every update. No single option wins on every metric.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — C string.** Vùng nhớ chứa bốn byte `0x41, 0x00, 0x42, 0x00`. Nếu xem từ byte đầu là C string hợp lệ, `strlen` trả bao nhiêu? Nếu xem là một bộ đệm nhị phân dài bốn byte thì có bao nhiêu byte payload?
+**Exercise 1 — C strings.** Memory contains four bytes `0x41, 0x00, 0x42, 0x00`. Treated as a valid C string from the first byte, what does `strlen` return? Treated as a 4-byte binary buffer, how many payload bytes are there?
 
-**Gợi ý:** `strlen` trả **1** vì dừng ở `0x00` đầu tiên. Nếu người gọi xác định length bằng **4**, cả bốn byte là payload theo quy ước bộ đệm nhị phân.
+**Hint:** `strlen` returns **1** because it stops at the first `0x00`. If the caller specifies length **4**, all four bytes are payload under the binary buffer convention.
 
-**Bài 2 — Bộ nhớ lưu chuỗi.** Cần lưu `n = 100` byte không chứa NUL. Biểu diễn NUL-terminated tối thiểu cần bao nhiêu byte? Nếu dùng tiền tố độ dài 4 byte theo giao thức và không lưu terminator, bản ghi cần bao nhiêu byte?
+**Exercise 2 — Storage overhead.** You must store `n = 100` bytes containing no NULs. What is the minimum byte count for NUL-terminated storage? With a 4-byte length prefix and no terminator, how many bytes does the record take?
 
-**Gợi ý:** `100 + 1 = 101` byte với NUL; `4 + 100 = 104` byte với length-prefix 4 byte, chưa tính overhead bên ngoài.
+**Hint:** `100 + 1 = 101` bytes with NUL; `4 + 100 = 104` bytes with a 4-byte length prefix, excluding external overhead.
 
-**Bài 3 — Chi phí nối.** Một C string có `n` byte, chỉ biết con trỏ đầu và còn đủ chỗ. Muốn nối thêm `m` byte, phải làm công việc gì? Nếu đối tượng đã lưu `length = n` thì có thể tránh bước nào?
+**Exercise 3 — Append cost.** A C string holds `n` bytes with only a start pointer known and enough spare capacity. What work is needed to append `m` bytes? If the object already tracks `length = n`, which step is skipped?
 
-**Gợi ý:** Cần tìm NUL ở cuối (`O(n)`), rồi ghi `m` byte và NUL mới (`O(m)`). Có length lưu sẵn, biết ngay vị trí `n` nên bỏ được phép quét `O(n)`; vẫn phải sao chép `m` byte.
+**Hint:** Must find the trailing NUL (`O(n)`), then write `m` bytes and the new NUL (`O(m)`). With pre-stored length, position `n` is known immediately so the `O(n)` scan is skipped; copying `m` bytes is still required.
 
-**Bài 4 — Dãy bit.** Dãy `1011001011` có bao nhiêu bit và cần bao nhiêu byte khi đóng gói? Nếu điền 0 ở các bit chưa dùng trong byte cuối, ghi hai byte dưới dạng hex. Có thể bỏ `bit_length` được không?
+**Exercise 4 — Bit sequences.** How many bits are in `1011001011` and how many bytes are needed when packed? If unused bits in the last byte are 0-filled, write the two bytes in hex. Can `bit_length` be omitted?
 
-**Gợi ý:** `10` bit, `ceil(10/8)=2` byte, dữ liệu `B2 C0`; có sáu bit padding. Nếu không có thỏa thuận khác về độ dài, không thể tự suy ra payload có 10 bit từ hai byte đó.
+**Hint:** `10` bits, `ceil(10/8)=2` bytes, bytes `B2 C0`; six padding bits remain. Without another length agreement, payload length 10 cannot be deduced from those two bytes alone.
 
-**Bài 5 — Framing.** Gói tin bắt đầu bằng bốn byte `00 00 00 03` (big-endian) rồi theo sau `41 00 42`. Payload dài bao nhiêu? Byte `00` ở giữa có làm kết thúc gói không?
+**Exercise 5 — Framing.** A packet starts with four bytes `00 00 00 03` (big-endian) followed by `41 00 42`. How long is the payload? Does the middle `00` byte terminate the packet?
 
-**Gợi ý:** Trường độ dài cho biết có **3 byte** payload; NUL ở giữa chỉ là dữ liệu. Gói đầy đủ dài `4 + 3 = 7` byte.
+**Hint:** The length field indicates **3 bytes** of payload; the middle NUL is just data. The full packet is `4 + 3 = 7` bytes.
 
-**Bài 6 — An toàn.** Hàm C nhận `char *` và gọi `strlen`; phía gọi chỉ bảo đảm một vùng 512 byte có dữ liệu bất kỳ. Có thể gọi trực tiếp không? Làm sao sửa hợp đồng API?
+**Exercise 6 — Safety.** A C function takes `char *` and calls `strlen`; the caller only guarantees a 512-byte region containing arbitrary data. Is calling it directly safe? How should the API contract be fixed?
 
-**Gợi ý:** Không thể mặc định 512 byte đó có NUL hợp lệ. Nên truyền kèm length, hoặc tìm NUL bằng phép quét giới hạn trong 512 byte và xử lý lỗi nếu không thấy sentinel.
+**Hint:** You cannot assume those 512 bytes contain a valid NUL. Pass length alongside the pointer, or perform a bounded scan for NUL within 512 bytes and handle missing-sentinel errors.
 
-**Bài 7 — Unicode.** Vì sao một chuỗi nhìn thấy hai ký tự trên màn hình có thể chiếm nhiều hơn hai byte UTF-8? `strlen`, `len` của Python và số grapheme có nhất thiết bằng nhau không?
+**Exercise 7 — Unicode.** Why can a string showing two characters on screen occupy more than two UTF-8 bytes? Must `strlen`, Python `len`, and grapheme count always be equal?
 
-**Gợi ý:** Unicode có nhiều code point cần nhiều byte UTF-8, đồng thời một grapheme có thể gồm nhiều code point. Ba phép đếm có đơn vị khác nhau, nên không nhất thiết bằng nhau.
+**Hint:** Unicode has code points taking multiple UTF-8 bytes, and one grapheme can contain multiple code points. The three counts measure different units, so they need not match.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Ký hiệu canh gác** báo kết thúc bằng một giá trị đặc biệt xuất hiện sau dữ liệu. Cách này đơn giản cho những miền dữ liệu không chứa sentinel, nhưng việc lấy độ dài thường phải quét `O(n)` và thiếu sentinel có thể gây đọc ngoài vùng nhớ. **Lưu độ dài tường minh** cho phép chứa mọi giá trị dữ liệu và lấy độ dài trong `O(1)` khi metadata có sẵn, đổi lại phải lưu/duy trì length chính xác và kiểm tra mọi phép truy cập theo giới hạn thực tế.
+**Sentinel termination** signals the end using a special value placed after data. It is simple for domains free of the sentinel, yet getting length generally requires an `O(n)` scan and a missing sentinel risks out-of-bounds reads. **Explicit length storage** allows arbitrary payload values and `O(1)` length lookup when metadata is present, at the cost of storing/updating length accurately and bounds-checking every access.
 
-Với **dãy bit tùy ý**, không thể chọn một trong hai giá trị `0` hay `1` làm sentinel mà không có cơ chế escape hoặc framing; cần lưu số bit hữu ích hay quy ước độ dài từ bên ngoài. Với **chuỗi văn bản**, còn phải làm rõ byte, code point hay grapheme là đơn vị của “độ dài”. Trong truyền tin, một trường length không loại bỏ yêu cầu kiểm tra kích thước và đọc đủ byte; một delimiter cũng không loại bỏ yêu cầu escape và kiểm tra biên.
+For **arbitrary bit sequences**, neither `0` nor `1` can serve as a sentinel without escaping or framing; you must store the useful bit count or rely on an external length rule. For **text strings**, also clarify whether length is measured in bytes, code points, or graphemes. In transmission, a length field does not eliminate size validation and full-frame reads; a delimiter does not eliminate escaping and bounds checks.
 
-Khi chọn biểu diễn chuỗi và dãy bit, hãy bắt đầu từ **miền giá trị hợp lệ, thao tác thường xuyên, yêu cầu hiệu năng, giới hạn bộ nhớ và hợp đồng an toàn**. Một cấu trúc dữ liệu tốt phải giữ nhất quán **ranh giới dữ liệu và bất biến biểu diễn**, để thuật toán đọc đúng phần tử, không bỏ sót dữ liệu và không vượt quá tài nguyên được cấp phát.
+When selecting string and bit-sequence representations, start from **valid value domain, frequent operations, performance needs, memory limits, and safety contracts**. Good data structures consistently uphold **data boundaries and representation invariants** so algorithms read valid elements, never drop data, and never overrun allocated resources.

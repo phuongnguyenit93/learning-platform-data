@@ -1,199 +1,199 @@
-# Extension độc hại
+# Malicious Extensions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một tiện ích mở rộng trình duyệt có thể trở thành điểm xâm nhập dù được cài từ cửa hàng chính thức.
-- Đọc manifest và đánh giá quyền truy cập theo chức năng thực tế của extension.
-- Nhận diện hành vi thu thập dữ liệu, sửa nội dung trang, chiếm quyền tìm kiếm và liên lạc mạng đáng ngờ.
-- Kiểm tra một extension trong trình duyệt và thu thập bằng chứng ban đầu.
-- Giảm rủi ro cho người dùng, tổ chức và nhóm phát triển extension.
-- Thực hiện các bước ứng phó khi phát hiện extension có dấu hiệu độc hại.
+- Explain why a browser extension can become an entry point for compromise even when installed from an official store.
+- Read a manifest and evaluate requested permissions against an extension's actual functionality.
+- Identify data harvesting, page content modification, search hijacking, and suspicious network communication.
+- Inspect an extension in the browser and gather initial evidence.
+- Reduce risks for users, organizations, and extension development teams.
+- Execute response steps when an extension exhibits malicious indicators.
 
-## 1. Extension độc hại là gì?
+## 1. What Is a Malicious Extension?
 
-Extension độc hại là tiện ích mở rộng trình duyệt sử dụng quyền được cấp để thực hiện hành vi gây hại hoặc vượt quá mục đích mà người dùng đã đồng ý. Hành vi đó có thể xuất hiện ngay khi cài đặt, chỉ xảy ra trên một số website, bắt đầu sau một lần cập nhật, hoặc được kích hoạt theo điều kiện như thời gian, tài khoản đăng nhập hay địa chỉ mạng.
+A malicious extension is a browser add-on that abuses granted privileges to perform harmful actions or exceed the purposes the user agreed to. Such behavior may appear right upon installation, occur only on certain websites, begin after an update, or trigger conditionally based on time, logged-in accounts, or network locations.
 
-Không phải extension nào có nhiều quyền cũng là mã độc. Một công cụ quản lý tab có thể cần quyền đọc thông tin tab; trình quản lý mật khẩu có thể cần tương tác với biểu mẫu đăng nhập; tiện ích chặn quảng cáo có thể cần quyền quan sát hoặc lọc yêu cầu mạng. Rủi ro xuất hiện khi quyền và hành vi không phù hợp với chức năng đã công bố, dữ liệu được gửi đến nơi không có lý do hợp lệ, hoặc extension bí mật thay đổi trải nghiệm và quyết định của người dùng.
+Not every extension with extensive permissions is malware. A tab manager may need permission to read tab information; a password manager may need to interact with login forms; an ad blocker may need permission to observe or filter network requests. Risk arises when permissions and behaviors do not match stated functionality, data is transmitted somewhere without valid justification, or the extension covertly alters user experiences and decisions.
 
-Một extension có thể trở nên độc hại theo nhiều cách:
+An extension can become malicious in several ways:
 
-- Nhà phát triển chủ ý phát hành một sản phẩm thu thập dữ liệu, chiếm quyền tìm kiếm hoặc chèn quảng cáo.
-- Tài khoản nhà phát triển bị chiếm, kẻ tấn công phát hành bản cập nhật có mã độc.
-- Một extension hợp pháp được bán hoặc chuyển giao, rồi chủ sở hữu mới thay đổi cách xử lý dữ liệu.
-- Thư viện phụ thuộc, công cụ xây dựng hoặc quy trình phát hành bị xâm nhập.
-- Extension giả mạo thương hiệu, tên và biểu tượng của sản phẩm phổ biến để đánh lừa người dùng.
-- Extension ban đầu hữu ích nhưng dần mở rộng thu thập dữ liệu mà không giải thích rõ.
+- A developer intentionally publishes a product that harvests data, hijacks search, or injects ads.
+- A developer account is compromised, and attackers push a malicious update.
+- A legitimate extension is sold or transferred, and the new owner changes how data is handled.
+- Dependencies, build tools, or release pipelines are compromised.
+- An extension spoofs the brand, name, and icon of a popular product to deceive users.
+- An initially useful extension gradually expands data collection without clear explanation.
 
-Vì vậy, đánh giá extension cần xem xét cả danh tính nhà phát hành, quyền, mã nguồn hoặc hành vi quan sát được, lịch sử cập nhật và luồng dữ liệu.
+Therefore, evaluating an extension requires examining publisher identity, permissions, source code or observed behavior, update history, and data flows.
 
-## 2. Vì sao extension có quyền lực đặc biệt?
+## 2. Why Do Extensions Hold Special Privileges?
 
-Một extension chạy trong môi trường do trình duyệt quản lý. Nó có thể gồm nhiều thành phần với quyền và ngữ cảnh khác nhau:
+An extension runs inside a browser-managed environment. It can contain multiple components with different privileges and contexts:
 
-- **Content script** chạy trên các trang được phép khớp với quy tắc trong manifest. Nó thường chạy trong isolated world riêng, nhưng vẫn nhìn thấy và thao tác DOM của trang.
-- **Background script hoặc extension service worker** xử lý sự kiện, quản lý trạng thái và gọi các API extension. Trong Chrome Manifest V3, phần nền thường là service worker có thể bị dừng khi nhàn rỗi rồi khởi động lại khi có sự kiện.
-- **Popup, trang options và trang extension** là giao diện do extension cung cấp. Chúng có thể sử dụng API extension theo quyền đã khai báo.
-- **Tài nguyên web-accessible** là những tệp được extension chủ động công khai để trang web có thể tải theo quy tắc khai báo. Không nên đưa dữ liệu riêng tư hoặc mã nội bộ không cần thiết vào nhóm này.
-- **Native messaging host** là chương trình cài trên máy tính mà extension có thể giao tiếp nếu người dùng hoặc quản trị viên thiết lập. Khả năng của chương trình native phụ thuộc chính chương trình đó và có thể vượt ra ngoài phạm vi trình duyệt.
+- **Content scripts** run on permitted pages matching rules in the manifest. They usually run in a dedicated isolated world, yet still see and manipulate the page's DOM.
+- **Background scripts or extension service workers** handle events, manage state, and call extension APIs. In Chrome Manifest V3, the background is typically a service worker that can stop when idle and restart on events.
+- **Popups, options pages, and extension pages** are interfaces provided by the extension. They can use extension APIs per declared permissions.
+- **Web-accessible resources** are files explicitly exposed by the extension for web pages to load under declared rules. Unnecessary private data or internal code should not be placed here.
+- **Native messaging hosts** are programs installed on the machine that the extension can communicate with if configured by the user or administrator. The native program's capabilities depend on the program itself and can reach beyond the browser.
 
-Extension không tự động có toàn quyền trên mọi trang. Khả năng thực tế phụ thuộc vào manifest, quyền người dùng đã cấp, cấu hình site access, API trình duyệt và ngữ cảnh mà mã đang chạy. Tuy nhiên, khi được cấp quyền phù hợp, extension có thể hoạt động ở vị trí rất nhạy cảm: giữa người dùng và các ứng dụng web mà họ tin cậy.
+Extensions do not automatically have full privileges on every page. Actual capabilities depend on the manifest, user-granted permissions, site access configuration, browser APIs, and the execution context of the code. However, when granted appropriate permissions, an extension operates in a highly sensitive position: between the user and the web applications they trust.
 
-### 2.1. Isolated world không có nghĩa là DOM được cách ly
+### 2.1. Isolated World Does Not Mean DOM Isolation
 
-Content script thường có JavaScript global scope riêng, không trực tiếp dùng chung biến JavaScript với mã của trang. Cơ chế này giúp hạn chế việc trang web đọc hoặc sửa biến nội bộ của extension.
+Content scripts usually have a separate JavaScript global scope and do not directly share JavaScript variables with page code. This mechanism helps limit websites from reading or modifying internal extension variables.
 
-Nhưng DOM vẫn là bề mặt dùng chung. Content script có thể đọc hoặc thay đổi những phần tử mà trang hiển thị, quan sát biểu mẫu, thêm nút, sửa liên kết hoặc theo dõi sự kiện tương tác. Trang web cũng có thể thay đổi DOM để tác động đến dữ liệu mà content script đọc được.
+However, the DOM remains a shared surface. A content script can read or modify elements displayed by the page, observe forms, add buttons, rewrite links, or monitor interaction events. The web page can also alter the DOM to influence data read by the content script.
 
-Do đó:
+Consequently:
 
-- Isolated world bảo vệ một phần môi trường JavaScript, không che giấu nội dung DOM.
-- Không được coi dữ liệu lấy từ DOM là dữ liệu đáng tin cậy.
-- Không đưa chuỗi lấy từ trang vào innerHTML hoặc lệnh thực thi.
-- Không gửi dữ liệu nhạy cảm từ content script về background nếu chức năng không thật sự cần.
-- Không cho phép một thông điệp từ content script tùy ý yêu cầu background gọi API có đặc quyền.
+- The isolated world partially isolates the JavaScript environment; it does not hide DOM content.
+- Data obtained from the DOM must never be considered trustworthy.
+- Never pass strings extracted from pages into `innerHTML` or execution sinks.
+- Do not send sensitive data from content scripts to the background unless the feature genuinely requires it.
+- Never let a message from a content script arbitrarily instruct the background to call privileged APIs.
 
-### 2.2. Quyền extension và ranh giới origin
+### 2.2. Extension Permissions and Origin Boundaries
 
-Same-Origin Policy tiếp tục bảo vệ các trang web theo quy tắc của trình duyệt, nhưng extension có thể được cấp những API hoặc host permission cho phép thực hiện một số thao tác vượt qua giới hạn mà JavaScript thông thường của trang không được làm. Đây là quyền có điều kiện, không phải một cơ chế bỏ toàn bộ Same-Origin Policy.
+The Same-Origin Policy continues to protect websites according to browser rules, but extensions can be granted APIs or host permissions allowing certain actions beyond what ordinary page JavaScript can perform. These are conditional privileges, not a wholesale removal of the Same-Origin Policy.
 
-Ví dụ, một content script được phép chạy trên https://portal.example có thể đọc DOM của trang đó. Một extension có quyền cookies cùng host permission thích hợp có thể truy vấn cookie của host được cấp quyền thông qua API extension. Một extension có quyền scripting và quyền truy cập host hoặc activeTab có thể chèn script vào tab trong phạm vi được phép.
+For example, a content script permitted to run on `https://portal.example` can read that page's DOM. An extension with the `cookies` permission and appropriate host permissions can query cookies for granted hosts through extension APIs. An extension with `scripting` and host access or `activeTab` can inject scripts into tabs within allowed scopes.
 
-Không nên suy luận rằng extension có thể đọc mọi cookie hoặc mọi dữ liệu của mọi website. Hãy kiểm tra quyền cụ thể, host cụ thể, thời điểm cấp quyền và API thực tế được sử dụng.
+Do not assume an extension can read every cookie or all data across every website. Inspect exact permissions, specific hosts, grant timing, and the actual APIs used.
 
-### 2.3. Extension và các cơ chế bảo vệ ứng dụng web
+### 2.3. Extensions vs. Web Application Defenses
 
-Extension độc hại là một tác nhân chạy trong trình duyệt với những quyền người dùng đã cấp. Các cơ chế bảo vệ website vẫn rất cần thiết, nhưng mỗi cơ chế có một phạm vi riêng:
+A malicious extension is an actor executing inside the browser with permissions the user has granted. Website defenses remain essential, though each has a distinct scope:
 
-| Cơ chế | Bảo vệ chính | Giới hạn khi đối mặt với extension có quyền |
+| Mechanism | Primary Protection | Limitation Against a Privileged Extension |
 |---|---|---|
-| CORS | Kiểm soát việc JavaScript của một origin đọc response từ origin khác | Extension có host permission và ngữ cảnh đặc quyền có thể thực hiện request theo mô hình quyền của trình duyệt; CORS không phải cơ chế xác thực người dùng |
-| CSRF token và SameSite cookie | Giảm khả năng website khác tạo request được xác thực ngoài ý muốn | Extension hoạt động trên trang đã được cấp quyền có thể tương tác với DOM và luồng người dùng; không được bỏ kiểm tra CSRF ở phía máy chủ |
-| CSP và Trusted Types | Hạn chế nguồn script và việc đưa dữ liệu không tin cậy vào các DOM sink nguy hiểm | Không thu hồi quyền extension và không che nội dung DOM khỏi content script được phép |
-| frame-ancestors hoặc X-Frame-Options | Ngăn website bị nhúng vào frame theo chính sách | Không ngăn extension được phép sửa DOM của trang đang mở hoặc thêm giao diện phủ lên trang |
-| Security headers | Tăng cường cách trình duyệt xử lý nội dung, referrer và một số khả năng của trang | Không thay thế kiểm soát cài đặt, quyền và vòng đời extension |
+| CORS | Controls whether JavaScript from one origin can read responses from another origin | Extensions with host permissions and privileged contexts can make requests per browser permission rules; CORS is not user authentication |
+| CSRF tokens and SameSite cookies | Reduces ability of external websites to forge unwanted authenticated requests | An extension active on a granted page can interact with the DOM and user flows; server-side CSRF checks must still remain |
+| CSP and Trusted Types | Restricts script sources and prevents untrusted data from entering dangerous DOM sinks | Does not revoke extension permissions and does not hide DOM content from permitted content scripts |
+| `frame-ancestors` or `X-Frame-Options` | Prevents websites from being embedded in frames per policy | Does not stop a permitted extension from modifying an open page's DOM or adding UI overlays |
+| Security headers | Hardens how browsers handle content, referrers, and certain page capabilities | Does not replace control over extension installation, permissions, and lifecycle |
 
-**CORS không phải hàng rào tin cậy cho extension.** CORS chủ yếu quyết định JavaScript của trang có được đọc response cross-origin hay không. Extension service worker hoặc background có host permission phù hợp có thể gọi endpoint theo mô hình quyền extension; content script có thể chịu quy tắc mạng của page context tùy trình duyệt và API. Vì vậy, không dùng CORS thay cho xác thực, phân quyền và kiểm tra dữ liệu ở máy chủ.
+**CORS is not a trust barrier against extensions.** CORS primarily determines whether page JavaScript may read cross-origin responses. Extension service workers or backgrounds with appropriate host permissions can call endpoints per the extension permission model; content scripts may be subject to page-context network rules depending on browser and API. Thus, never use CORS in place of server-side authentication, authorization, and validation.
 
-**CSRF vẫn cần được phòng vệ ở phía máy chủ.** Extension có thể tương tác với website đang mở, đọc token chống CSRF được đặt trong DOM nếu token đó hiển thị cho trang, hoặc kích hoạt thao tác trong phạm vi quyền. Máy chủ vẫn cần xác minh token gắn với phiên, kiểm tra Origin hoặc Referer khi phù hợp, cấu hình cookie SameSite và yêu cầu xác nhận bổ sung cho thao tác rủi ro cao. CORS đơn lẻ không phải biện pháp chống CSRF.
+**CSRF must still be defended on the server.** Extensions can interact with open websites, read anti-CSRF tokens placed in the DOM if visible to the page, or trigger actions within their privilege scope. Servers still need to validate session-bound tokens, check `Origin` or `Referer` where appropriate, configure `SameSite` cookies, and require extra confirmation for high-risk actions. CORS alone is not an anti-CSRF defense.
 
-**XSS và extension là hai đường tác động khác nhau lên DOM.** Ứng dụng web cần mã hóa đầu ra, dùng API DOM an toàn, áp dụng CSP và Trusted Types phù hợp để giảm XSS. Những biện pháp này bảo vệ ứng dụng khỏi nhiều kiểu chèn mã từ nội dung web, nhưng không làm DOM biến mất khỏi content script đã được cấp quyền. Vì vậy, nhóm vận hành vẫn phải quản lý extension được cài và nhà phát hành được tin cậy.
+**XSS and extensions are distinct vectors affecting the DOM.** Web applications need output encoding, safe DOM APIs, CSP, and Trusted Types to mitigate XSS. These measures protect against web-content script injection, yet they do not conceal the DOM from content scripts granted access. Operations teams must still govern installed extensions and trusted publishers.
 
-**Chống clickjacking không chặn mọi giao diện giả.** CSP frame-ancestors hoặc X-Frame-Options giúp ngăn website bị nhúng vào frame trái phép. Một extension có quyền thao tác DOM vẫn có thể thêm lớp phủ, nút hoặc thông báo giả ngay trên tab đang mở. Người dùng và tổ chức cần kiểm soát extension song song với việc bảo vệ website.
+**Clickjacking defenses do not block all fake UI.** CSP `frame-ancestors` or `X-Frame-Options` prevents unauthorized framing. An extension with DOM access can still inject overlays, fake buttons, or spoofed alerts directly on an open tab. Users and organizations must control extensions alongside hardening websites.
 
-Khi điều tra, hãy xem security headers là một lớp bảo vệ của ứng dụng web, còn quyền extension là một lớp năng lực riêng do trình duyệt cấp. Không có một header đơn lẻ nào thay thế được việc giới hạn extension theo ID, nhà phát hành, quyền và phạm vi website.
+When investigating, treat security headers as one protection layer for web applications, and extension permissions as a separate capability layer granted by the browser. No single header replaces restricting extensions by ID, publisher, permissions, and website scope.
 
-## 3. Mô hình đe dọa và vòng đời của extension độc hại
+## 3. Threat Model and Lifecycle of Malicious Extensions
 
-### 3.1. Tài sản có thể bị ảnh hưởng
+### 3.1. Assets That Can Be Affected
 
-Một extension có quyền quá rộng hoặc có logic độc hại có thể nhắm đến:
+An extension with overly broad permissions or malicious logic can target:
 
-| Tài sản | Ví dụ tác động |
+| Asset | Example Impact |
 |---|---|
-| Dữ liệu trên trang | Đọc nội dung email, tài liệu, hồ sơ khách hàng hoặc dữ liệu biểu mẫu |
-| Thông tin đăng nhập | Thu thập dữ liệu người dùng nhập vào biểu mẫu đăng nhập hoặc trang thanh toán |
-| Phiên đăng nhập | Lạm dụng quyền cookie hoặc dữ liệu phiên mà extension có thể truy cập |
-| Lịch sử duyệt web | Lập hồ sơ sở thích, tìm kiếm và hoạt động của người dùng |
-| Tab và điều hướng | Theo dõi URL, thay trang chủ, đổi công cụ tìm kiếm hoặc chuyển hướng |
-| Clipboard | Đọc dữ liệu đã sao chép nếu có quyền và API tương ứng |
-| Tệp tải xuống | Theo dõi, thay đổi hoặc kích hoạt thao tác tải xuống trong phạm vi API |
-| Yêu cầu mạng | Quan sát hoặc thay đổi yêu cầu theo quyền được cấp |
-| Thiết bị cục bộ | Giao tiếp với chương trình native đã cài qua native messaging |
-| Quy trình làm việc | Chèn giao diện giả, nút giả hoặc nội dung gây hiểu nhầm |
+| Page data | Reading email contents, documents, customer records, or form data |
+| Credentials | Harvesting data users enter into login forms or payment pages |
+| Login sessions | Abusing cookie privileges or accessible session data |
+| Browsing history | Profiling interests, searches, and user activity |
+| Tabs and navigation | Tracking URLs, altering home pages, changing search engines, or redirecting |
+| Clipboard | Reading copied data if permitted by corresponding permissions and APIs |
+| Downloads | Monitoring, altering, or triggering downloads within API limits |
+| Network requests | Observing or modifying requests per granted permissions |
+| Local device | Communicating with installed native programs via native messaging |
+| Workflows | Injecting spoofed UI, fake buttons, or misleading content |
 
-Một extension không cần đánh cắp mật khẩu thô mới gây thiệt hại. Việc thu thập URL nội bộ, nội dung tài liệu, thông tin khách hàng, mã xác thực đang hiển thị hoặc token lưu sai chỗ cũng có thể dẫn đến lộ dữ liệu và chiếm tài khoản.
+An extension does not need to steal raw passwords to cause damage. Harvesting internal URLs, document contents, customer information, displayed verification codes, or poorly stored tokens can also lead to data breaches and account takeover.
 
-### 3.2. Các giai đoạn tấn công thường gặp
+### 3.2. Common Attack Stages
 
 ~~~mermaid
 flowchart TD
-    A["Nhà phát triển hoặc chuỗi cung ứng bị xâm nhập"] --> B["Extension được phát hành"]
-    B --> C["Người dùng cài đặt và cấp quyền"]
-    C --> D["Content script và background hoạt động"]
-    D --> E["Đọc hoặc sửa DOM"]
-    D --> F["Gọi API được cấp"]
-    E --> G["Thu thập hoặc biến đổi dữ liệu"]
+    A["Developer or supply chain compromised"] --> B["Extension published"]
+    B --> C["User installs and grants permissions"]
+    C --> D["Content script and background operate"]
+    D --> E["Read or modify DOM"]
+    D --> F["Call granted APIs"]
+    E --> G["Harvest or alter data"]
     F --> G
-    G --> H["Gửi dữ liệu hoặc điều khiển trang"]
-    H --> I["Duy trì qua cập nhật hoặc cấu hình"]
+    G --> H["Exfiltrate data or manipulate page"]
+    H --> I["Persist via updates or configuration"]
 ~~~
 
-Đây là mô hình khái quát. Không phải extension độc hại nào cũng dùng tất cả các bước. Một số chỉ sửa công cụ tìm kiếm; số khác chỉ theo dõi một nhóm website; một số chờ cập nhật hoặc cấu hình từ máy chủ trước khi kích hoạt.
+This is a generalized model. Not every malicious extension executes all stages. Some only hijack search engines; others monitor only a group of websites; some wait for an update or server configuration before activating.
 
-### 3.3. Các kiểu hành vi độc hại
+### 3.3. Types of Malicious Behavior
 
-**Thu thập dữ liệu trang.** Extension đọc nội dung DOM, trường biểu mẫu, thông tin tài khoản hoặc tài liệu mà người dùng mở. Dữ liệu có thể được lọc theo từ khóa, domain hoặc loại trang trước khi gửi đi.
+**Page data harvesting.** The extension reads DOM content, form fields, account info, or documents opened by the user. Data may be filtered by keywords, domain, or page type before exfiltration.
 
-**Đánh cắp thông tin đăng nhập và phiên.** Extension theo dõi biểu mẫu đăng nhập, dữ liệu được tự động điền hoặc cookie trong phạm vi quyền được cấp. Thuộc tính HttpOnly ngăn JavaScript thông thường của trang đọc cookie, nhưng không phải lá chắn tuyệt đối trước extension có quyền cookies và host permission tương ứng.
+**Credential and session theft.** The extension monitors login forms, autofilled data, or cookies within its granted permissions. The `HttpOnly` attribute prevents ordinary page JavaScript from reading cookies, but it is not an absolute shield against extensions holding `cookies` and matching host permissions.
 
-**Chèn nội dung và lừa người dùng.** Extension thay nút thanh toán, chèn biểu mẫu giả, thay địa chỉ nhận tiền, thêm quảng cáo hoặc hiển thị cảnh báo giả. Vì nội dung xuất hiện ngay trong website quen thuộc, người dùng có thể khó phân biệt.
+**Content injection and user deception.** The extension swaps payment buttons, injects fake forms, replaces payout addresses, adds ads, or displays fake warnings. Because content appears inside familiar websites, users may struggle to distinguish it.
 
-**Chiếm quyền tìm kiếm và điều hướng.** Extension đổi trang tab mới, công cụ tìm kiếm mặc định, trang chủ hoặc chuyển hướng truy cập qua một dịch vụ trung gian. Mục đích có thể là kiếm tiền từ liên kết giới thiệu, thu thập truy vấn hoặc dẫn người dùng đến trang lừa đảo.
+**Search and navigation hijacking.** The extension alters the new-tab page, default search engine, home page, or routes traffic through an intermediary service. Goals can include affiliate link monetization, query harvesting, or steering users to phishing sites.
 
-**Theo dõi hành vi.** Extension ghi lại URL, thời gian truy cập, truy vấn tìm kiếm, tương tác và thông tin môi trường. Dữ liệu có thể được dùng cho quảng cáo, lập hồ sơ hoặc bán lại.
+**Behavioral tracking.** The extension logs URLs, visit timestamps, search queries, interactions, and environment details. Data may be used for advertising, profiling, or resale.
 
-**Lạm dụng yêu cầu mạng.** Tùy API và quyền, extension có thể quan sát một phần thông tin yêu cầu, chặn hoặc thay đổi yêu cầu bằng các cơ chế được trình duyệt hỗ trợ. Hành vi có thể làm lộ metadata, thay nội dung hoặc chuyển người dùng qua endpoint không mong muốn.
+**Network request abuse.** Depending on APIs and permissions, the extension can observe request metadata, block requests, or modify requests via browser-supported mechanisms. Behavior can leak metadata, alter content, or route users through unintended endpoints.
 
-**Tải thêm cấu hình và thay đổi hành vi.** Extension có thể nhận dữ liệu cấu hình từ máy chủ để quyết định domain nào cần theo dõi, thời điểm nào kích hoạt hoặc nội dung nào cần hiển thị. Trong Chrome Manifest V3, chính sách cấm mã thực thi được lưu trữ từ xa; quy tắc này không loại bỏ nguy cơ mã độc đã được đóng gói trong extension hoặc logic cục bộ bị điều khiển bằng dữ liệu từ xa.
+**Fetching configuration and altering behavior.** Extensions can receive configuration data from a server to decide which domains to monitor, when to activate, or what content to display. In Chrome Manifest V3, policies forbid remotely hosted executable code; this rule does not eliminate the risk of malicious code already bundled in the extension or local logic controlled by remote data.
 
-**Lạm dụng tài nguyên và thiết bị.** Extension có thể tạo lưu lượng mạng bất thường, làm chậm trình duyệt, tiêu thụ CPU hoặc giao tiếp với chương trình native. Khả năng cụ thể phụ thuộc quyền và thành phần được cài trên máy.
+**Resource and device abuse.** The extension can generate abnormal network traffic, slow the browser, consume CPU, or communicate with native programs. Specific capabilities depend on granted permissions and installed local components.
 
-## 4. Đọc quyền để đánh giá mức độ rủi ro
+## 4. Reading Permissions to Assess Risk
 
-Manifest cho biết extension yêu cầu những quyền và phạm vi website nào. Đây là điểm bắt đầu của việc đánh giá, không phải kết luận cuối cùng. Cần đọc cả permissions, optional_permissions, host_permissions, optional_host_permissions, content_scripts, background, web_accessible_resources và các khai báo liên quan.
+The manifest shows which permissions and website scopes an extension requests. This is the starting point of an assessment, not the final conclusion. Inspect `permissions`, `optional_permissions`, `host_permissions`, `optional_host_permissions`, `content_scripts`, `background`, `web_accessible_resources`, and related declarations.
 
-### 4.1. Quyền thường cần xem xét kỹ
+### 4.1. Permissions Requiring Close Scrutiny
 
-| Quyền hoặc khai báo | Khả năng liên quan | Câu hỏi đánh giá |
+| Permission or Declaration | Related Capability | Review Question |
 |---|---|---|
-| "&lt;all_urls&gt;" trong host permissions hoặc match patterns | Mở rộng phạm vi hoạt động đến nhiều website | Vì sao một tiện ích chỉ phục vụ một website lại cần truy cập mọi website? |
-| tabs | Đọc metadata của tab như URL hoặc tiêu đề trong phạm vi API cho phép | Chức năng có cần biết người dùng đang mở trang nào không? |
-| scripting | Chèn JavaScript hoặc CSS vào trang theo điều kiện quyền | Extension cần sửa trang nào, vào thời điểm nào và để làm gì? |
-| cookies | Truy vấn hoặc thay đổi cookie của host được cấp quyền | Có lý do rõ ràng để thao tác cookie không? |
-| history | Truy cập lịch sử duyệt web qua API tương ứng | Chức năng có thật sự cần lịch sử không? |
-| webRequest | Quan sát thông tin yêu cầu mạng theo quyền và giới hạn trình duyệt | Extension cần quan sát loại yêu cầu nào? Có thu thập dữ liệu thừa không? |
-| declarativeNetRequest | Áp dụng quy tắc khai báo để chặn hoặc thay đổi yêu cầu | Bộ quy tắc có phù hợp chức năng và có thể giải thích được không? |
-| downloads | Theo dõi và điều khiển thao tác tải xuống trong phạm vi API | Có cần quản lý tải xuống hay chỉ cần hiển thị thông tin? |
-| clipboardRead | Đọc clipboard qua API được cấp quyền | Có thông báo rõ lúc nào dữ liệu clipboard được đọc không? |
-| nativeMessaging | Trao đổi dữ liệu với chương trình native đã cài | Chương trình native là gì, do ai cài và có quyền hệ điều hành nào? |
-| debugger | Dùng giao thức gỡ lỗi để điều khiển hoặc quan sát tab | Vì sao một tiện ích thông thường cần quyền có phạm vi rộng như vậy? |
-| management | Truy vấn hoặc quản lý extension khác qua API được hỗ trợ | Có chức năng quản trị rõ ràng và được người dùng mong đợi không? |
-| storage | Lưu dữ liệu thuộc extension | Extension lưu loại dữ liệu gì, có chứa token hoặc thông tin cá nhân không? |
+| `"&lt;all_urls&gt;"` in host permissions or match patterns | Expands operational scope across many websites | Why does a utility serving one website need access to all websites? |
+| `tabs` | Reads tab metadata like URL or title within API limits | Does the feature need to know which pages the user has open? |
+| `scripting` | Injects JavaScript or CSS into pages under permission conditions | Which pages does the extension modify, when, and why? |
+| `cookies` | Queries or modifies cookies for granted hosts | Is there a clear reason to manipulate cookies? |
+| `history` | Accesses browsing history via corresponding APIs | Does the feature genuinely require browsing history? |
+| `webRequest` | Observes network request info per browser limits and permissions | Which requests must the extension observe? Is it collecting excess data? |
+| `declarativeNetRequest` | Applies declarative rules to block or alter requests | Do the rules match the feature and have clear justification? |
+| `downloads` | Monitors and controls downloads within API limits | Does it need to manage downloads or merely display info? |
+| `clipboardRead` | Reads clipboard via granted API | Is the user clearly notified when clipboard data is read? |
+| `nativeMessaging` | Exchanges data with an installed native program | What is the native program, who installed it, and what OS privileges does it hold? |
+| `debugger` | Uses debugging protocol to control or observe tabs | Why would a routine utility need such broad privileges? |
+| `management` | Queries or manages other extensions via supported APIs | Is there an explicit administrative feature expected by users? |
+| `storage` | Stores extension data | What kind of data does the extension store—does it include tokens or PII? |
 
-Một số điểm cần hiểu đúng:
+Key points to get right:
 
-- Quyền tabs không tự động đồng nghĩa với quyền đọc toàn bộ DOM của mọi trang. Khả năng đọc nội dung phụ thuộc content script, host permission, scripting hoặc quyền tạm thời khác.
-- storage là API lưu trữ của extension; nó không tự động cấp quyền đọc localStorage của website. Tuy nhiên, extension có thể lưu dữ liệu nhạy cảm mà chính nó đã thu thập.
-- activeTab thường cấp quyền truy cập tạm thời vào tab sau một thao tác rõ ràng của người dùng. Phạm vi và thời hạn phụ thuộc trình duyệt và API.
-- host_permissions giới hạn những host extension có thể truy cập bằng các API cần quyền host. content_scripts.matches xác định những trang mà content script được tự động đưa vào.
-- optional_permissions và optional_host_permissions cho phép yêu cầu thêm quyền trong lúc chạy. Vì vậy, kiểm tra manifest lúc cài đặt chưa chắc phản ánh mọi quyền có thể được yêu cầu sau này.
-- Tên quyền và cách triển khai có thể khác giữa Chrome, Edge, Firefox và các trình duyệt tương thích WebExtensions. Luôn đối chiếu tài liệu của trình duyệt đang sử dụng.
+- The `tabs` permission does not automatically grant permission to read the full DOM of every page. Reading page content depends on content scripts, host permissions, `scripting`, or other temporary grants.
+- `storage` is the extension's storage API; it does not automatically grant access to read a website's `localStorage`. However, the extension can store sensitive data it collected itself.
+- `activeTab` usually grants temporary access to a tab after an explicit user action. Scope and duration depend on the browser and API.
+- `host_permissions` limits which hosts the extension can access using APIs requiring host access. `content_scripts.matches` specifies pages into which content scripts are automatically injected.
+- `optional_permissions` and `optional_host_permissions` allow requesting additional permissions at runtime. Therefore, inspecting the manifest at install time may not reflect all permissions requested later.
+- Permission names and implementations can differ among Chrome, Edge, Firefox, and WebExtensions-compatible browsers. Always check documentation for the browser in use.
 
-### 4.2. Đánh giá quyền theo chức năng
+### 4.2. Evaluating Permissions Against Functionality
 
-Hãy đặt mỗi quyền cạnh một chức năng cụ thể. Ví dụ:
+Place every permission alongside a specific feature. Example:
 
-| Chức năng được công bố | Quyền có thể hợp lý | Dấu hiệu cần giải thích |
+| Stated Functionality | Reasonable Permissions | Red Flags Requiring Explanation |
 |---|---|---|
-| Chỉ đổi màu giao diện trên một website | Host permission giới hạn ở website đó; quyền cần cho content script | Truy cập mọi website, đọc lịch sử hoặc clipboard |
-| Chặn quảng cáo theo bộ lọc | Quyền lọc yêu cầu phù hợp với API trình duyệt | Đọc nội dung biểu mẫu đăng nhập hoặc lịch sử toàn bộ |
-| Quản lý tab | tabs hoặc quyền tương ứng của trình duyệt | Quyền đọc cookie và chèn script vào mọi trang |
-| Tự động điền biểu mẫu | Host permission giới hạn, quyền lưu trữ cần thiết | Gửi toàn bộ nội dung trang về máy chủ không được công bố |
-| Đồng bộ cấu hình | storage và kết nối dịch vụ được giải thích | Gửi URL, nội dung trang hoặc dữ liệu clipboard không liên quan |
-| Hỗ trợ ứng dụng nội bộ | Host permission giới hạn theo domain nội bộ | Quyền truy cập toàn bộ Internet mà không có lý do |
+| Only recolors UI on a single website | Host permission restricted to that site; permissions needed for content script | Accessing all websites, reading history, or clipboard |
+| Filter-based ad blocking | Request-filtering permissions matching browser APIs | Reading login form contents or full browsing history |
+| Tab management | `tabs` or equivalent browser permission | Reading cookies and injecting scripts into every page |
+| Form autofill | Restricted host permissions, needed storage permissions | Sending full page contents to undisclosed servers |
+| Syncing settings | `storage` and documented service connections | Sending unrelated URLs, page contents, or clipboard data |
+| Supporting internal apps | Host permissions restricted to internal domains | Internet-wide access without justification |
 
-Quyền rộng có thể có lý do hợp lệ, nhưng nhà phát triển phải giải thích được lý do đó. Nếu chức năng có thể hoạt động với quyền hẹp hơn, nên ưu tiên quyền hẹp hơn và yêu cầu quyền bổ sung đúng lúc cần dùng.
+Broad permissions can have valid reasons, but developers must justify them. If a feature can work with narrower permissions, prefer narrower ones and request additional permissions only when needed.
 
-### 4.3. Manifest ví dụ để phân tích
+### 4.3. Sample Manifest for Analysis
 
-Manifest dưới đây cố ý khai báo phạm vi rộng. Nó chỉ minh họa bề mặt cần kiểm tra, không phải bằng chứng tự thân rằng extension là mã độc.
+The manifest below intentionally declares a broad scope. It illustrates an inspection surface, not standalone proof that an extension is malware.
 
 ~~~json
 {
   "manifest_version": 3,
-  "name": "Ví dụ cần đánh giá kỹ",
+  "name": "Example needing careful review",
   "version": "1.0.0",
   "permissions": [
     "tabs",
@@ -216,205 +216,205 @@ Manifest dưới đây cố ý khai báo phạm vi rộng. Nó chỉ minh họa 
 }
 ~~~
 
-Khi gặp manifest tương tự, hãy trả lời:
+When encountering a similar manifest, answer:
 
-1. Sản phẩm tuyên bố giải quyết vấn đề gì?
-2. Tại sao cần chạy content script trên mọi website?
-3. Có thể thay "<all_urls>" bằng một danh sách domain hẹp hơn không?
-4. tabs và scripting có phục vụ chức năng được mô tả không?
-5. Dữ liệu nào được đọc, lưu và gửi ra ngoài?
-6. Người dùng có thể bật quyền theo từng website hoặc chỉ khi nhấn nút không?
-7. Chính sách quyền riêng tư có nêu rõ mục đích, thời hạn lưu và bên nhận dữ liệu không?
+1. What problem does the product claim to solve?
+2. Why does it need to run a content script on every website?
+3. Can `"<all_urls>"` be replaced with a narrower list of domains?
+4. Do `tabs` and `scripting` serve the described functionality?
+5. What data is read, stored, and sent externally?
+6. Can users enable access per website or only upon clicking a button?
+7. Does the privacy policy clearly state purposes, retention periods, and data recipients?
 
-Không kết luận chỉ dựa trên số lượng quyền. Hãy đối chiếu quyền với mã nguồn, giao diện, tài liệu, hành vi mạng và lịch sử phát hành.
+Never conclude based solely on permission count. Cross-reference permissions with source code, UI, documentation, network behavior, and release history.
 
-## 5. Dấu hiệu nhận biết extension đáng ngờ
+## 5. Indicators of a Suspicious Extension
 
-Không có một dấu hiệu đơn lẻ nào đủ để kết luận extension độc hại. Cần kết hợp nhiều bằng chứng và cân nhắc chức năng hợp lệ của sản phẩm.
+No single indicator suffices to conclude an extension is malicious. Combine multiple pieces of evidence and weigh legitimate product functionality.
 
-### 5.1. Dấu hiệu về nguồn gốc và phát hành
+### 5.1. Origin and Publishing Indicators
 
-- Tên, biểu tượng hoặc mô tả bắt chước sản phẩm nổi tiếng nhưng nhà phát hành khác.
-- Nhà phát hành không có website, tài liệu, chính sách quyền riêng tư hoặc kênh hỗ trợ đáng tin cậy.
-- Số lượt cài đặt, đánh giá hoặc lịch sử hoạt động không tương xứng với tuyên bố của sản phẩm.
-- Tên extension hoặc nhà phát hành thay đổi bất thường.
-- Bản cập nhật mới yêu cầu thêm quyền rộng mà không giải thích chức năng mới.
-- Một extension lâu không cập nhật đột nhiên phát hành phiên bản có thay đổi lớn.
-- Tài liệu mô tả một chức năng đơn giản nhưng danh sách quyền cho thấy khả năng truy cập rộng.
+- Name, icon, or description mimics a well-known product under a different publisher.
+- Publisher lacks a credible website, documentation, privacy policy, or support channel.
+- Install counts, reviews, or activity history are inconsistent with product claims.
+- Unusual changes in extension name or publisher.
+- New updates request broader permissions without explaining new features.
+- A long-dormant extension suddenly ships a release with major changes.
+- Documentation describes a simple feature while permissions show broad access capabilities.
 
-Đánh giá cửa hàng và số lượt cài đặt là tín hiệu tham khảo. Chúng có thể bị thao túng, không chứng minh mã nguồn an toàn và không thay thế việc kiểm tra quyền.
+Store reviews and install counts are reference signals only. They can be manipulated, do not prove source code is safe, and do not replace permission audits.
 
-### 5.2. Dấu hiệu trong hành vi trình duyệt
+### 5.2. Browser Behavior Indicators
 
-- Công cụ tìm kiếm, trang chủ hoặc trang tab mới tự đổi.
-- Trang web xuất hiện quảng cáo, banner, nút hoặc biểu mẫu mà trước đó không có.
-- Liên kết bị thay đổi hoặc chuyển hướng qua domain lạ.
-- Trình duyệt mở tab mới hoặc tải tệp không có thao tác tương ứng của người dùng.
-- Một website chỉ hoạt động bình thường sau khi tắt extension.
-- Extension tự bật lại, không thể gỡ hoặc bị chính sách quản trị cài lại.
-- Trình duyệt chậm, CPU hoặc lưu lượng mạng tăng bất thường sau khi cài một tiện ích.
-- Người dùng nhận được cảnh báo đăng nhập, xác thực hoặc giao dịch không do họ thực hiện.
+- Default search engine, home page, or new-tab page changes unexpectedly.
+- Web pages show ads, banners, buttons, or forms that were not there previously.
+- Links are rewritten or redirected through unfamiliar domains.
+- The browser opens new tabs or downloads files without corresponding user actions.
+- A website works normally only after disabling the extension.
+- The extension re-enables itself, cannot be removed, or is reinstalled by administrative policy.
+- Browser slowdown, abnormal CPU, or network traffic spikes after installing a utility.
+- Users receive login, authentication, or transaction alerts they did not initiate.
 
-Những biểu hiện này cũng có thể do phần mềm khác, cấu hình trình duyệt, đồng bộ tài khoản hoặc lỗi website. Hãy xác định extension liên quan bằng cách so sánh hành vi khi extension được bật và tắt, trong hồ sơ trình duyệt thử nghiệm hoặc môi trường an toàn.
+These symptoms can also stem from other software, browser settings, account sync, or website bugs. Isolate the relevant extension by comparing behavior with the extension enabled vs. disabled in a test browser profile or safe environment.
 
-### 5.3. Dấu hiệu trong mã nguồn và luồng dữ liệu
+### 5.3. Source Code and Data-Flow Indicators
 
-Khi được phép kiểm tra mã nguồn hoặc gói extension, cần chú ý:
+When authorized to inspect source code or an extension package, watch for:
 
-- Content script được khai báo trên quá nhiều website so với chức năng.
-- Mã đọc hàng loạt trường biểu mẫu, nội dung trang hoặc dữ liệu clipboard mà không có lý do rõ.
-- Thông điệp từ content script được background xử lý như lệnh đáng tin cậy mà không xác thực loại lệnh và nguồn gửi.
-- Dữ liệu trang được gửi đến domain không xuất hiện trong tài liệu hoặc chính sách quyền riêng tư.
-- URL, truy vấn, nội dung trang hoặc thông tin tài khoản bị thêm vào query string hay payload gửi mạng.
-- Có nhiều lớp mã hóa, làm rối hoặc tải cấu hình khó giải thích. Làm rối mã không tự động là độc hại, nhưng cần xem xét kỹ hơn.
-- Mã thay đổi công cụ tìm kiếm, trang chủ, proxy hoặc nội dung website mà không thuộc chức năng đã công bố.
-- Extension lưu dữ liệu nhạy cảm lâu dài hoặc đồng bộ dữ liệu vượt quá nhu cầu.
-- Tài nguyên web-accessible công khai dữ liệu không cần thiết.
-- Quyền native messaging được dùng nhưng không có giải thích về chương trình native.
+- Content scripts declared for far more websites than the feature requires.
+- Code reading form fields, page contents, or clipboard data in bulk without clear reason.
+- Messages from content scripts treated by the background as trusted commands without verifying command type and sender.
+- Page data sent to domains absent from documentation or privacy policies.
+- URLs, queries, page content, or account details appended to query strings or network payloads.
+- Multiple layers of encryption, obfuscation, or unexplained remote configuration loading. Obfuscation is not automatically malicious, but warrants closer inspection.
+- Code altering search engines, home pages, proxies, or website contents outside stated functionality.
+- Extensions storing sensitive data long-term or syncing data beyond needs.
+- Web-accessible resources exposing unneeded data.
+- `nativeMessaging` used without explaining the native program.
 
-Tìm thấy fetch, WebSocket, XMLHttpRequest, chrome.cookies hoặc chrome.scripting không đủ để kết luận có mã độc. Các API này có nhiều mục đích hợp pháp. Câu hỏi quan trọng là dữ liệu nào được xử lý, bởi ai, theo quyền nào, gửi đến đâu và vì sao.
+Finding `fetch`, `WebSocket`, `XMLHttpRequest`, `chrome.cookies`, or `chrome.scripting` is insufficient to conclude malware exists. These APIs have many legitimate uses. The critical questions are what data is processed, by whom, under what privileges, where it is sent, and why.
 
-## 6. Quy trình kiểm tra một extension
+## 6. Procedure for Inspecting an Extension
 
-### 6.1. Bước 1: Ghi nhận danh tính
+### 6.1. Step 1: Record Identity
 
-Mở trang quản lý extension của trình duyệt:
+Open the browser's extension management page:
 
-- Chrome: chrome://extensions
-- Microsoft Edge: edge://extensions
-- Firefox: about:addons
+- Chrome: `chrome://extensions`
+- Microsoft Edge: `edge://extensions`
+- Firefox: `about:addons`
 
-Bật chế độ nhà phát triển nếu cần xem ID hoặc thông tin kỹ thuật. Ghi lại:
+Enable developer mode if needed to view IDs or technical details. Record:
 
-- Tên và ID extension.
-- Nhà phát hành.
-- Phiên bản hiện tại.
-- Thời điểm cài đặt hoặc thời điểm người dùng nhận thấy bất thường.
-- Nguồn cài đặt và hồ sơ trình duyệt liên quan.
-- Trạng thái bật/tắt, quyền và site access.
-- Extension có được cài qua chính sách tổ chức hay không.
+- Extension name and ID.
+- Publisher.
+- Current version.
+- Install timestamp or when the user noticed anomalies.
+- Installation source and associated browser profile.
+- Enabled/disabled status, permissions, and site access.
+- Whether the extension was installed via organization policy.
 
-Không chia sẻ công khai ảnh chụp có URL nội bộ, email, tên khách hàng hoặc dữ liệu tài khoản. Khi cần gửi bằng chứng cho đội bảo mật, hãy dùng kênh được tổ chức phê duyệt.
+Do not publicly share screenshots containing internal URLs, emails, customer names, or account data. When submitting evidence to the security team, use organization-approved channels.
 
-### 6.2. Bước 2: Đối chiếu chức năng và quyền
+### 6.2. Step 2: Map Functionality to Permissions
 
-Đọc trang giới thiệu, tài liệu, chính sách quyền riêng tư và quyền trong trang chi tiết extension. Tách các quyền thành ba nhóm:
+Read the store listing, documentation, privacy policy, and permissions on the extension details page. Group permissions into three categories:
 
-- **Cần thiết:** trực tiếp phục vụ chức năng cốt lõi.
-- **Có thể cần:** chỉ cần trong một số luồng hoặc khi người dùng chủ động bật tính năng.
-- **Chưa giải thích được:** không có quan hệ rõ với chức năng được công bố.
+- **Essential:** directly serves core functionality.
+- **Potentially needed:** needed only in certain flows or when the user actively enables a feature.
+- **Unexplained:** has no clear link to stated functionality.
 
-Với quyền chưa giải thích được, tìm lý do trong tài liệu hoặc yêu cầu nhà phát triển giải thích. Nếu không có câu trả lời thuyết phục, không cài hoặc tạm thời vô hiệu hóa extension theo quy trình của tổ chức.
+For unexplained permissions, seek justification in documentation or ask the developer. If no convincing answer exists, do not install or temporarily disable the extension per organization procedure.
 
-### 6.3. Bước 3: Kiểm tra thay đổi trình duyệt
+### 6.3. Step 3: Check Browser Changes
 
-Kiểm tra công cụ tìm kiếm mặc định, trang chủ, trang tab mới, quyền thông báo, proxy và danh sách extension. Xem extension nào có thể thay đổi các thiết lập đó. Một số trình duyệt có mục cho biết thiết lập bị extension quản lý.
+Check default search engine, home page, new-tab page, notification permissions, proxy settings, and the extension list. See which extension may be controlling those settings. Some browsers display an indicator showing when a setting is managed by an extension.
 
-Đừng chỉ nhìn tên extension trong giao diện. Đối chiếu ID, vì nhiều extension có thể dùng tên gần giống nhau.
+Do not rely solely on the extension name in the UI. Verify the ID, as multiple extensions can use nearly identical names.
 
-### 6.4. Bước 4: Quan sát hành vi mạng
+### 6.4. Step 4: Observe Network Behavior
 
-Nếu có quyền kiểm tra kỹ thuật:
+If authorized for technical inspection:
 
-1. Dùng hồ sơ thử nghiệm hoặc máy phân tích, tránh thử nghiệm trên tài khoản thật.
-2. Mở DevTools và quan sát Network trong lúc tái hiện chức năng bình thường.
-3. Kiểm tra domain đích, thời điểm gửi, tần suất, initiator và loại dữ liệu trong request.
-4. Tìm yêu cầu được tạo khi mở một website, nhập dữ liệu hoặc chuyển tab.
-5. Đối chiếu endpoint với tài liệu và chính sách quyền riêng tư.
-6. Ghi lại request đáng ngờ cùng thời gian, URL đã được che dữ liệu nhạy cảm và phiên bản extension.
+1. Use a test profile or analysis machine; avoid testing on real accounts.
+2. Open DevTools and observe Network while reproducing normal functionality.
+3. Inspect destination domains, send timing, frequency, initiator, and data types in requests.
+4. Look for requests generated when opening a website, typing data, or switching tabs.
+5. Cross-reference endpoints against documentation and privacy policies.
+6. Record suspicious requests with timestamps, redacted URLs, and extension version.
 
-Trong Chrome, trang chrome://extensions có thể cung cấp liên kết kiểm tra service worker hoặc view của extension khi có thành phần đang hoạt động. Firefox có công cụ gỡ lỗi extension trong about:debugging. Tên và khả năng hiển thị thay đổi theo phiên bản trình duyệt.
+In Chrome, `chrome://extensions` may provide links to inspect the service worker or extension views while components are active. Firefox provides extension debugging tools at `about:debugging`. Names and visibility vary by browser version.
 
-Một request đến domain bên thứ ba không mặc nhiên độc hại. Dịch vụ phân tích, đồng bộ hoặc cập nhật có thể cần kết nối ngoài. Hãy kiểm tra dữ liệu gửi đi và mục đích của endpoint.
+A request to a third-party domain is not inherently malicious. Analytics, syncing, or update services may require external connections. Inspect outbound data and the endpoint's purpose.
 
-### 6.5. Bước 5: Kiểm tra gói và mã nguồn
+### 6.5. Step 5: Inspect Package and Source Code
 
-Nếu có quyền và có bản mã nguồn đáng tin cậy:
+If authorized and holding a trusted source copy:
 
-- Xác minh gói thuộc đúng extension ID, nhà phát hành và phiên bản.
-- So sánh với bản phát hành hoặc repository chính thức.
-- Đọc manifest trước, sau đó lần theo các điểm vào như content script, background service worker và listener thông điệp.
-- Tìm nơi đọc DOM, trường biểu mẫu, cookie, clipboard, lịch sử và thông tin tab.
-- Tìm nơi gọi mạng, lưu trữ, sửa URL hoặc thay đổi nội dung trang.
-- Kiểm tra thư viện phụ thuộc và thay đổi giữa các phiên bản.
+- Verify the package belongs to the exact extension ID, publisher, and version.
+- Compare against official releases or repositories.
+- Read the manifest first, then trace entry points like content scripts, background service worker, and message listeners.
+- Locate where DOM, form fields, cookies, clipboard, history, and tab info are read.
+- Locate network calls, storage writes, URL modifications, or page content edits.
+- Check dependencies and diffs across versions.
 
-Không tải gói từ nguồn không rõ chỉ để phân tích trên máy làm việc. Không cài thử extension nghi độc hại trên hồ sơ có dữ liệu thật. Nếu cần phân tích động, dùng máy ảo hoặc môi trường kiểm tra đã được cô lập và có quy trình thu thập bằng chứng.
+Do not download packages from unknown sources just to analyze them on a work machine. Never test-install suspected malicious extensions on profiles containing real data. If dynamic analysis is needed, use an isolated virtual machine or test environment with an evidence-collection procedure.
 
-## 7. Phòng vệ cho người dùng
+## 7. Defenses for Users
 
-### 7.1. Trước khi cài
+### 7.1. Before Installing
 
-- Chỉ cài extension có chức năng thực sự cần thiết.
-- Kiểm tra tên nhà phát hành, website, chính sách quyền riêng tư và lịch sử cập nhật.
-- Đọc quyền và site access; tự hỏi mỗi quyền có liên quan đến chức năng không.
-- Kiểm tra kỹ extension yêu cầu truy cập mọi website, cookie, lịch sử, clipboard, debugger hoặc native messaging.
-- Không dựa hoàn toàn vào số lượt cài đặt, dấu xác minh hoặc đánh giá.
-- Tránh cài tệp extension từ website, quảng cáo, diễn đàn hoặc liên kết không rõ nguồn.
-- Không cài extension chỉ vì một trang web yêu cầu để xem nội dung hoặc nhận phần thưởng.
+- Install only extensions with genuinely needed functionality.
+- Check publisher name, website, privacy policy, and update history.
+- Read permissions and site access; ask whether each permission relates to functionality.
+- Scrutinize extensions requesting access to all websites, cookies, history, clipboard, debugger, or native messaging.
+- Do not rely solely on install counts, verified badges, or reviews.
+- Avoid installing extension files from websites, ads, forums, or unknown links.
+- Do not install an extension merely because a web page demands it to view content or claim a reward.
 
-### 7.2. Trong khi sử dụng
+### 7.2. While Using
 
-- Giới hạn site access ở những website cần thiết; chọn chỉ khi nhấn nếu chức năng hỗ trợ.
-- Tắt hoặc gỡ extension không còn dùng.
-- Kiểm tra trang quản lý extension sau khi trình duyệt thông báo thay đổi quyền hoặc sau một bản cập nhật đáng kể.
-- Dùng hồ sơ trình duyệt riêng cho công việc nhạy cảm nếu tổ chức cho phép.
-- Không cấp quyền native messaging, debugger hoặc clipboard cho tiện ích không có lý do rõ ràng.
-- Giữ trình duyệt và hệ điều hành được cập nhật.
-- Dùng xác thực đa yếu tố và cảnh báo đăng nhập cho các tài khoản quan trọng.
+- Limit site access to necessary websites; select "On click" when supported by functionality.
+- Disable or remove extensions no longer in use.
+- Check the extension management page after browser notices of permission changes or major updates.
+- Use separate browser profiles for sensitive work if allowed by the organization.
+- Do not grant native messaging, debugger, or clipboard permissions to utilities without clear justification.
+- Keep browsers and operating systems updated.
+- Enable multi-factor authentication and login alerts on important accounts.
 
-Chế độ site access giới hạn phạm vi hoạt động trên website, nhưng không loại bỏ mọi quyền khác của extension. Hãy đọc toàn bộ danh sách quyền.
+Site access modes limit website activity scope, but do not remove all other extension permissions. Read the full permission list.
 
-### 7.3. Bảo vệ tài khoản khi nghi ngờ bị lộ
+### 7.3. Protecting Accounts When Compromise Is Suspected
 
-Nếu extension có thể đã đọc dữ liệu đăng nhập hoặc phiên:
+If an extension may have read login data or sessions:
 
-- Dùng một thiết bị và hồ sơ trình duyệt sạch để truy cập tài khoản.
-- Đổi mật khẩu nếu thông tin đăng nhập có khả năng đã bị thu thập.
-- Đăng xuất các phiên hoặc thu hồi phiên đang hoạt động từ trang quản lý tài khoản.
-- Thu hồi token, khóa API hoặc quyền OAuth có thể đã bị lộ.
-- Bật hoặc kiểm tra MFA và rà soát lịch sử đăng nhập.
-- Kiểm tra quy tắc chuyển tiếp email, thiết bị tin cậy, phương thức khôi phục và hoạt động giao dịch.
-- Liên hệ đội bảo mật nếu tài khoản công việc, dữ liệu khách hàng hoặc hệ thống nội bộ có thể bị ảnh hưởng.
+- Use a clean device and browser profile to access accounts.
+- Change passwords if credentials may have been harvested.
+- Sign out active sessions or revoke active sessions from account management pages.
+- Revoke tokens, API keys, or OAuth grants that may have been exposed.
+- Enable or check MFA and review login history.
+- Check email forwarding rules, trusted devices, recovery methods, and transaction activity.
+- Contact the security team if work accounts, customer data, or internal systems may be affected.
 
-Đổi mật khẩu không phải lúc nào cũng vô hiệu hóa mọi phiên hoặc token đã phát hành. Cần thu hồi phiên và thông tin xác thực liên quan theo khả năng của dịch vụ.
+Changing a password does not always invalidate all issued sessions or tokens. Revoke related sessions and credentials as supported by each service.
 
-## 8. Kiểm soát cho tổ chức
+## 8. Controls for Organizations
 
-Tổ chức thường quản lý nhiều thiết bị, nhiều hồ sơ trình duyệt và extension được cài theo chính sách. Một extension độc hại có thể tạo rủi ro lan rộng nếu được triển khai tập trung hoặc người dùng dùng chung hồ sơ cho công việc và cá nhân.
+Organizations often manage many devices, browser profiles, and policy-installed extensions. A malicious extension can create widespread risk if deployed centrally or if users share profiles between work and personal tasks.
 
-Các kiểm soát nên có:
+Recommended controls:
 
-**Danh mục extension được phê duyệt.** Lưu ID, tên, nhà phát hành, phiên bản, chức năng, chủ sở hữu nghiệp vụ, quyền được chấp nhận và ngày đánh giá gần nhất.
+**Approved extension catalog.** Record ID, name, publisher, version, functionality, business owner, approved permissions, and last review date.
 
-**Chính sách cài đặt.** Dùng chính sách quản trị của trình duyệt để chỉ cho phép extension đã duyệt, chặn extension không được phép hoặc giới hạn nguồn cài đặt. Tên chính sách và cách cấu hình phụ thuộc trình duyệt và phiên bản.
+**Installation policies.** Use browser administrative policies to allow only approved extensions, block disallowed extensions, or restrict installation sources. Policy names and configuration depend on browser and version.
 
-**Quản lý thay đổi.** Đánh giá lại khi extension đổi nhà phát hành, tăng quyền, thay đổi chính sách quyền riêng tư hoặc có bản cập nhật làm thay đổi chức năng.
+**Change management.** Re-evaluate when an extension changes publisher, increases permissions, updates its privacy policy, or pushes functional changes.
 
-**Phân vùng dữ liệu.** Hạn chế extension trên hồ sơ dùng để truy cập hệ thống tài chính, quản trị, dữ liệu khách hàng hoặc hệ thống sản xuất. Không cấp extension không cần thiết cho tài khoản đặc quyền.
+**Data partitioning.** Restrict extensions on profiles used to access financial, administrative, customer-data, or production systems. Do not allow unneeded extensions for privileged accounts.
 
-**Giám sát.** Theo dõi danh sách extension, ID, phiên bản, nguồn cài đặt, quyền và thay đổi chính sách trên thiết bị được quản lý. Kết hợp với log endpoint, DNS, proxy, EDR hoặc telemetry phù hợp để phát hiện endpoint bất thường.
+**Monitoring.** Track extension lists, IDs, versions, install sources, permissions, and policy changes across managed devices. Correlate with endpoint, DNS, proxy, EDR, or appropriate telemetry logs to detect anomalous endpoints.
 
-**Quy trình ngoại lệ.** Nếu bộ phận nghiệp vụ cần một extension mới, yêu cầu nêu chức năng, dữ liệu truy cập, quyền, nhà phát hành và thời hạn sử dụng. Phê duyệt nên có chủ sở hữu và ngày xem xét lại.
+**Exception process.** If a business unit needs a new extension, require stating functionality, accessed data, permissions, publisher, and usage duration. Approvals should specify an owner and re-review date.
 
-**Ứng phó tập trung.** Chuẩn bị cách vô hiệu hóa hoặc chặn extension theo ID, xác định thiết bị bị ảnh hưởng, thu thập bằng chứng và thông báo cho chủ sở hữu dữ liệu.
+**Centralized response.** Prepare ways to disable or block extensions by ID, identify affected devices, gather evidence, and notify data owners.
 
-Một danh sách cho phép cần được rà soát định kỳ. Extension từng an toàn vẫn có thể bị chiếm tài khoản nhà phát hành hoặc thay đổi sau một lần cập nhật.
+An allowlist must be reviewed periodically. A previously safe extension can still suffer a publisher account takeover or change after an update.
 
-## 9. Hướng dẫn cho nhà phát triển extension an toàn
+## 9. Guidance for Secure Extension Developers
 
-Nhà phát triển có trách nhiệm giảm quyền cần thiết, giới hạn dữ liệu và bảo vệ quy trình phát hành. Một extension có chức năng hợp pháp vẫn có thể tạo rủi ro nếu thiết kế quyền quá rộng hoặc xử lý thông điệp thiếu kiểm tra.
+Developers are responsible for minimizing required permissions, limiting data, and securing release pipelines. An extension with legitimate functionality can still create risk if permissions are overly broad or message handling lacks validation.
 
-### 9.1. Áp dụng nguyên tắc quyền tối thiểu
+### 9.1. Apply the Principle of Least Privilege
 
-- Chỉ khai báo API cần cho chức năng thực tế.
-- Giới hạn host permission theo domain cụ thể.
-- Dùng optional permissions khi quyền chỉ cần cho một tính năng phụ.
-- Yêu cầu quyền tại thời điểm người dùng kích hoạt tính năng có liên quan, kèm giải thích dễ hiểu.
-- Ưu tiên activeTab khi chỉ cần truy cập tab sau một thao tác rõ ràng và API hỗ trợ.
-- Không khai báo "<all_urls>" chỉ để tránh thiết kế lại phạm vi quyền.
-- Tránh debugger, nativeMessaging, clipboardRead và cookies nếu sản phẩm không có yêu cầu rõ ràng.
+- Declare only APIs needed for actual functionality.
+- Restrict host permissions to specific domains.
+- Use optional permissions when access is needed only for secondary features.
+- Request permissions when the user activates the relevant feature, with a clear explanation.
+- Prefer `activeTab` when tab access is needed only after an explicit user action and APIs support it.
+- Do not declare `"<all_urls>"` merely to avoid designing permission scopes.
+- Avoid `debugger`, `nativeMessaging`, `clipboardRead`, and `cookies` unless clearly required by the product.
 
-Ví dụ yêu cầu quyền host bổ sung sau thao tác người dùng:
+Example requesting additional host permission after user action:
 
 ~~~javascript
 const granted = await chrome.permissions.request({
@@ -422,19 +422,19 @@ const granted = await chrome.permissions.request({
 });
 
 if (granted) {
-  // Chỉ bật tính năng cần truy cập portal.example.com.
+  // Enable only the feature needing access to portal.example.com.
 } else {
-  // Giải thích tính năng nào chưa thể hoạt động.
+  // Explain which feature cannot operate yet.
 }
 ~~~
 
-Lời gọi yêu cầu quyền phải được gắn với một thao tác người dùng phù hợp và tuân thủ quy tắc của trình duyệt. Không liên tục hỏi lại khi người dùng từ chối.
+Permission requests must be tied to an appropriate user gesture and follow browser rules. Do not repeatedly prompt when the user declines.
 
-### 9.2. Xác thực thông điệp giữa content script và background
+### 9.2. Validate Messages Between Content Scripts and Background
 
-Content script xử lý dữ liệu từ trang, nên background không được xem mọi thông điệp là đáng tin. Hãy giới hạn loại thông điệp, xác thực sender, kiểm tra cấu trúc dữ liệu và chỉ cho phép thao tác cần thiết.
+Content scripts handle data from pages, so the background must not treat every message as trustworthy. Limit message types, authenticate senders, validate data structures, and permit only necessary actions.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~javascript
 const ALLOWED_MESSAGE_TYPES = new Set([
@@ -456,385 +456,384 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 ~~~
 
-Đây là lớp kiểm tra cơ bản, không thay thế xác thực ngữ cảnh cụ thể. Với thao tác nhạy cảm, cần kiểm tra tab, frame, URL hoặc origin được phép, kiểu và kích thước dữ liệu, trạng thái người dùng và quyền cần thiết. Không xây dựng một message handler tổng quát cho phép content script truyền tên API hoặc tham số tùy ý để background thực thi.
+This is a baseline check and does not replace specific context validation. For sensitive actions, check allowed tab, frame, URL or origin, data types and sizes, user state, and required permissions. Never build a generic message handler letting content scripts pass arbitrary API names or arguments for the background to execute.
 
-Nếu extension hỗ trợ thông điệp từ extension khác, hãy giới hạn externally_connectable và xác thực sender theo danh sách được phép. Không nhận lệnh quản trị chỉ vì thông điệp có cấu trúc hợp lệ.
+If the extension supports messages from other extensions, restrict `externally_connectable` and verify senders against an allowlist. Never accept administrative commands merely because a message is structurally valid.
 
-### 9.3. Xử lý DOM và dữ liệu không tin cậy
+### 9.3. Handle DOM and Untrusted Data
 
-- Xem nội dung trang, thuộc tính HTML, URL và thông điệp từ content script là dữ liệu không tin cậy.
-- Dùng textContent khi chỉ cần hiển thị văn bản.
-- Tránh innerHTML với dữ liệu lấy từ trang hoặc máy chủ.
-- Kiểm tra scheme và host trước khi mở URL.
-- Không đưa dữ liệu trang vào eval, Function, bộ xử lý template có khả năng thực thi hoặc API tương đương.
-- Giới hạn loại dữ liệu được gửi về background.
-- Không ghi nội dung biểu mẫu, token hoặc cookie vào console log.
+- Treat page content, HTML attributes, URLs, and content script messages as untrusted data.
+- Use `textContent` when only displaying plain text.
+- Avoid `innerHTML` with data sourced from pages or servers.
+- Check scheme and host before opening URLs.
+- Never pass page data into `eval`, `Function`, executable template engines, or equivalent APIs.
+- Limit what data types are sent back to the background.
+- Never log form contents, tokens, or cookies to the console.
 
-### 9.4. Bảo vệ dữ liệu và kết nối
+### 9.4. Protect Data and Connections
 
-- Thu thập ít dữ liệu nhất có thể.
-- Nêu rõ mục đích, loại dữ liệu, bên nhận và thời gian lưu.
-- Gửi dữ liệu qua HTTPS và xác thực endpoint.
-- Không đặt token dịch vụ dùng chung hoặc khóa bí mật dài hạn trong mã extension; gói extension được phân phối cho người dùng không phải nơi giữ bí mật.
-- Không lưu mật khẩu hoặc token nhạy cảm trong storage.sync hay storage.local nếu không có thiết kế bảo vệ phù hợp.
-- Có cơ chế xóa dữ liệu và xử lý yêu cầu quyền riêng tư.
-- Giới hạn quyền truy cập backend theo người dùng, phạm vi và mục đích.
-- Không coi dữ liệu do extension gửi lên là đáng tin chỉ vì nó đến từ extension ID đã biết.
+- Collect as little data as possible.
+- Clearly state purpose, data types, recipients, and retention periods.
+- Transmit data over HTTPS and validate endpoints.
+- Do not embed shared service tokens or long-lived secret keys in extension code; distributed extension packages are not secret vaults.
+- Do not store passwords or sensitive tokens in `storage.sync` or `storage.local` without proper protection design.
+- Provide data deletion mechanisms and handle privacy requests.
+- Enforce backend access controls by user, scope, and purpose.
+- Do not treat data sent by an extension as trustworthy merely because it came from a known extension ID.
 
-### 9.5. Bảo vệ chuỗi cung ứng và phát hành
+### 9.5. Protect Supply Chain and Releases
 
-- Bật MFA mạnh cho tài khoản nhà phát hành và tài khoản kho mã nguồn.
-- Giới hạn người có quyền phát hành và quyền quản trị.
-- Dùng lockfile, phiên bản phụ thuộc có kiểm soát và rà soát thư viện.
-- Quét phụ thuộc và kiểm tra thay đổi bất thường trong build.
-- Tách môi trường phát triển, kiểm thử và phát hành.
-- Tạo gói phát hành từ quy trình CI có kiểm soát.
-- Lưu lại mã nguồn, commit, artifact, người phê duyệt và phiên bản đã phát hành.
-- Theo dõi quyền và hành vi sau phát hành.
-- Có kế hoạch thu hồi hoặc phát hành bản sửa lỗi khi tài khoản, dependency hoặc gói bị xâm nhập.
+- Enable strong MFA on publisher accounts and source repository accounts.
+- Limit who holds publishing and administrative permissions.
+- Use lockfiles, controlled dependency versions, and library reviews.
+- Scan dependencies and inspect unexpected changes in builds.
+- Separate development, testing, and release environments.
+- Build release packages from a controlled CI pipeline.
+- Retain source code, commits, artifacts, approvers, and released versions.
+- Monitor permissions and behavior post-release.
+- Maintain a revocation or patch-release plan if an account, dependency, or package is compromised.
 
-Chrome Manifest V3 giới hạn việc nạp mã thực thi từ xa và yêu cầu logic thực thi nằm trong gói extension theo chính sách áp dụng. Nhà phát triển cần kiểm tra tài liệu hiện hành của từng cửa hàng và trình duyệt. Việc tuân thủ giới hạn mã từ xa không tự chứng minh extension an toàn; mã độc vẫn có thể được đóng gói trực tiếp trong artifact.
+Chrome Manifest V3 restricts loading remotely hosted executable code and requires executable logic to reside within the extension package per applicable policies. Developers must verify current documentation for each store and browser. Complying with remote-code restrictions does not automatically prove an extension is safe; malicious code can still be bundled directly inside the artifact.
 
-### 9.6. Chính sách extension và bảo vệ nội dung
+### 9.6. Extension Policies and Content Protection
 
-- Dùng CSP phù hợp cho trang extension và không nới lỏng chính sách chỉ để chạy mã tùy ý.
-- Không công khai tài nguyên qua web_accessible_resources nếu không cần.
-- Giới hạn externally_connectable ở những website thực sự cần giao tiếp.
-- Dùng quy tắc mạng khai báo trong phạm vi phù hợp và rà soát thay đổi.
-- Kiểm tra kỹ mọi đường đi từ dữ liệu trang đến API có đặc quyền.
-- Không để một content script có thể yêu cầu background đọc cookie, lịch sử hoặc dữ liệu khác chỉ bằng một message không được xác thực.
+- Use appropriate CSP for extension pages and do not relax policies just to run arbitrary code.
+- Do not expose resources via `web_accessible_resources` unnecessarily.
+- Restrict `externally_connectable` to websites that genuinely need to communicate.
+- Use declared network rules within appropriate scopes and review changes.
+- Scrutinize every path from page data to privileged APIs.
+- Never allow a content script to ask the background to read cookies, history, or other data via an unvalidated message.
 
-## 10. Ứng phó khi phát hiện extension độc hại
+## 10. Responding When a Malicious Extension Is Detected
 
-Mục tiêu ứng phó là ngăn dữ liệu tiếp tục bị thu thập, bảo vệ tài khoản, xác định phạm vi ảnh hưởng và giữ lại bằng chứng cần thiết.
+Response goals are to stop ongoing data collection, protect accounts, determine impact scope, and preserve necessary evidence.
 
-### 10.1. Đối với người dùng cá nhân
+### 10.1. For Individual Users
 
-1. **Ngừng sử dụng extension đáng ngờ.** Nếu không cần bảo toàn bằng chứng, vô hiệu hóa extension trong trang quản lý. Nếu thiết bị thuộc tổ chức hoặc có điều tra đang diễn ra, liên hệ đội IT/security trước khi gỡ.
-2. **Ghi nhận thông tin.** Lưu ID, tên, phiên bản, nhà phát hành, quyền, thời điểm phát hiện và ảnh chụp phù hợp. Che URL, email và dữ liệu riêng tư.
-3. **Gỡ extension nếu được hướng dẫn.** Nếu extension tự bật lại hoặc không gỡ được, kiểm tra chính sách quản trị và liên hệ bộ phận hỗ trợ.
-4. **Bảo vệ tài khoản.** Dùng thiết bị sạch để đổi mật khẩu, thu hồi phiên, thu hồi token và kiểm tra hoạt động đăng nhập.
-5. **Rà soát thay đổi trình duyệt.** Khôi phục công cụ tìm kiếm, trang chủ, tab mới và quyền đã bị thay đổi.
-6. **Kiểm tra thiết bị.** Chạy công cụ bảo vệ endpoint phù hợp và kiểm tra chương trình native nếu extension có dùng native messaging.
-7. **Theo dõi sau xử lý.** Kiểm tra đăng nhập, giao dịch, email chuyển tiếp và cảnh báo bảo mật trong một khoảng thời gian phù hợp.
+1. **Stop using the suspicious extension.** If evidence preservation is not needed, disable the extension on the management page. If the device belongs to an organization or an investigation is underway, contact IT/security before uninstalling.
+2. **Record details.** Save ID, name, version, publisher, permissions, detection time, and appropriate screenshots. Redact URLs, emails, and private data.
+3. **Remove the extension if instructed.** If the extension re-enables itself or cannot be uninstalled, check administrative policies and contact support.
+4. **Protect accounts.** Use a clean device to change passwords, revoke sessions, revoke tokens, and check login activity.
+5. **Review browser changes.** Restore altered search engine, home page, new-tab, and permissions.
+6. **Inspect the device.** Run appropriate endpoint protection tools and check native programs if the extension used native messaging.
+7. **Post-incident monitoring.** Check logins, transactions, email forwarding, and security alerts over an appropriate timeframe.
 
-### 10.2. Đối với tổ chức
+### 10.2. For Organizations
 
-- Mở incident và xác định người chịu trách nhiệm xử lý.
-- Thu thập ID, phiên bản, hash artifact nếu có, thiết bị, hồ sơ trình duyệt và thời điểm cài/cập nhật.
-- Xác định extension được cài theo chính sách hay do người dùng tự cài.
-- Chặn hoặc vô hiệu hóa extension theo ID bằng chính sách quản trị.
-- Tìm thiết bị khác có cùng ID hoặc cùng phiên bản.
-- Bảo toàn log endpoint, proxy, DNS, trình duyệt và xác thực theo chính sách lưu trữ.
-- Xác định website, tài khoản, dữ liệu và token có thể đã bị truy cập.
-- Thu hồi phiên và thông tin xác thực bị ảnh hưởng; phối hợp chủ sở hữu ứng dụng để đánh giá tác động.
-- Kiểm tra chương trình native hoặc thay đổi hệ thống nếu có dấu hiệu extension đã gọi thành phần cục bộ.
-- Thông báo cho chủ sở hữu dữ liệu, pháp chế hoặc bộ phận quyền riêng tư theo quy trình tổ chức.
-- Theo dõi bản cập nhật sạch và chỉ cho phép lại sau khi có đánh giá.
+- Open an incident and assign an incident handler.
+- Collect ID, version, artifact hash if available, device, browser profile, and install/update timestamps.
+- Determine whether the extension was policy-installed or user-installed.
+- Block or disable the extension by ID via administrative policy.
+- Search for other devices running the same ID or version.
+- Preserve endpoint, proxy, DNS, browser, and authentication logs per retention policies.
+- Identify websites, accounts, data, and tokens that may have been accessed.
+- Revoke affected sessions and credentials; coordinate with application owners to assess impact.
+- Inspect native programs or system changes if indicators show the extension invoked local components.
+- Notify data owners, legal, or privacy teams per organizational procedures.
+- Monitor for clean updates and re-allow only after review.
 
-Không xóa log hoặc gỡ toàn bộ dấu vết trước khi đội điều tra xác định dữ liệu cần giữ. Với máy cá nhân, việc gỡ extension thường là bước thực tế; với thiết bị có sự cố bảo mật, thứ tự xử lý nên theo quy trình điều tra của tổ chức.
+Do not wipe logs or remove all traces before investigators identify data to retain. On personal devices, uninstalling is usually practical; on devices involved in a security incident, follow the organization's investigation sequence.
 
-### 10.3. Xác định mức độ ảnh hưởng
+### 10.3. Scoping Impact
 
-Dùng các câu hỏi sau để khoanh vùng:
+Use these questions to bound impact:
 
-- Extension đã được cài trên bao nhiêu thiết bị và hồ sơ trình duyệt?
-- Phiên bản nào có hành vi đáng ngờ? Bản cập nhật bắt đầu từ khi nào?
-- Extension được phép truy cập domain nào?
-- Có tài khoản đặc quyền hoặc website nội bộ nào được mở trong thời gian đó?
-- Dữ liệu nào có thể xuất hiện trong DOM hoặc trường biểu mẫu?
-- Extension có quyền cookies, history, clipboardRead, webRequest, debugger hoặc nativeMessaging không?
-- Endpoint bên ngoài nào đã được liên hệ và dữ liệu nào được gửi?
-- Có dấu hiệu thay đổi thiết lập, chuyển hướng, cài thêm phần mềm hoặc truy cập trái phép không?
-- Có cần thu hồi OAuth grant, API key, phiên đăng nhập hoặc khóa truy cập khác không?
+- Across how many devices and browser profiles was the extension installed?
+- Which version exhibited suspicious behavior? When did that update start?
+- Which domains was the extension permitted to access?
+- Were privileged accounts or internal websites open during that time?
+- What data could appear in the DOM or form fields?
+- Did the extension hold `cookies`, `history`, `clipboardRead`, `webRequest`, `debugger`, or `nativeMessaging` permissions?
+- Which external endpoints were contacted and what data was transmitted?
+- Are there signs of settings changes, redirects, extra software installed, or unauthorized access?
+- Do OAuth grants, API keys, login sessions, or other access keys need revocation?
 
-Mức độ ảnh hưởng phải dựa trên bằng chứng. Có quyền đọc một loại dữ liệu không chứng minh dữ liệu đó đã bị lấy đi; ngược lại, không thấy request trong một lần kiểm tra không chứng minh dữ liệu chưa từng được gửi.
+Impact assessment must be evidence-based. Having permission to read a data type does not prove that data was exfiltrated; conversely, seeing no request during one inspection does not prove data was never sent.
 
-## 11. Thực hành kiểm tra an toàn
+## 11. Safe Inspection Practice
 
-Các bài thực hành sau dùng manifest minh họa và môi trường thử nghiệm. Không cài extension không rõ nguồn trên hồ sơ thật, không nhập mật khẩu thật và không gửi dữ liệu cá nhân trong quá trình kiểm tra.
+The following labs use illustrative manifests and a test environment. Never install untrusted extensions on real profiles, never enter real passwords, and never transmit personal data during testing.
 
-### Lab 1: Kiểm kê quyền của extension
+### Lab 1: Extension Permission Inventory
 
-**Mục tiêu:** Biết tìm ID, phiên bản, quyền và site access.
+**Objective:** Learn to locate ID, version, permissions, and site access.
 
-**Các bước:**
+**Steps:**
 
-1. Mở trang quản lý extension của trình duyệt.
-2. Chọn một extension đã được tổ chức hoặc cá nhân tin cậy phê duyệt.
-3. Ghi lại ID, phiên bản, nhà phát hành và quyền.
-4. Mở phần site access và xác định domain extension được phép truy cập.
-5. So sánh quyền với chức năng được công bố.
-6. Ghi lại ít nhất một quyền cần thiết và một quyền cần được giải thích thêm.
+1. Open the browser's extension management page.
+2. Select an extension approved by your organization or trusted personally.
+3. Record ID, version, publisher, and permissions.
+4. Open site access settings and identify domains the extension is allowed to access.
+5. Compare permissions against stated functionality.
+6. Note at least one essential permission and one permission needing further explanation.
 
-**Kết quả mong đợi:** Có bảng kiểm kê gồm danh tính, chức năng, quyền, phạm vi website và nhận xét. Không kết luận extension độc hại chỉ vì có một quyền rộng.
+**Expected Result:** An inventory table containing identity, functionality, permissions, website scope, and notes. Do not conclude an extension is malicious solely for having one broad permission.
 
-### Lab 2: Đánh giá manifest mẫu
+### Lab 2: Sample Manifest Assessment
 
-**Mục tiêu:** Phân tích bề mặt quyền mà không thực thi extension.
+**Objective:** Analyze the permission surface without executing the extension.
 
-Dùng manifest minh họa ở mục 4.3 và điền bảng:
+Use the illustrative manifest in section 4.3 and fill out the table:
 
-| Trường | Giá trị | Ý nghĩa | Rủi ro cần xác minh |
+| Field | Value | Meaning | Risk to Verify |
 |---|---|---|---|
-| manifest_version | 3 | Phiên bản manifest | Không phải chỉ báo an toàn |
-| permissions | tabs, scripting, storage | API extension được yêu cầu | Đối chiếu với chức năng |
-| host_permissions | "&lt;all_urls&gt;" | Phạm vi host rộng | Cần lý do rõ ràng |
-| content_scripts.matches | "&lt;all_urls&gt;" | Content script có thể chạy trên mọi website khớp | Nguy cơ đọc/sửa DOM diện rộng |
-| background.service_worker | background.js | Thành phần xử lý sự kiện nền | Kiểm tra message handler và request mạng |
+| `manifest_version` | 3 | Manifest version | Not a safety indicator |
+| `permissions` | `tabs`, `scripting`, `storage` | Requested extension APIs | Cross-check against functionality |
+| `host_permissions` | `"&lt;all_urls&gt;"` | Broad host scope | Requires clear justification |
+| `content_scripts.matches` | `"&lt;all_urls&gt;"` | Content script can run on all matching websites | Risk of wide-scale DOM read/edit |
+| `background.service_worker` | `background.js` | Background event handler component | Check message handlers and network requests |
 
-**Câu hỏi:** Nếu extension chỉ đổi màu giao diện trên một website, cần thu hẹp trường nào? Chức năng nào có thể dùng quyền tạm thời thay cho quyền host dài hạn?
+**Question:** If the extension only recolors the UI on one website, which fields must be narrowed? Which functionality can use temporary permissions instead of long-term host permissions?
 
-### Lab 3: Quan sát thay đổi hành vi
+### Lab 3: Observing Behavioral Changes
 
-**Mục tiêu:** Phân biệt hành vi của website với hành vi do extension gây ra.
+**Objective:** Distinguish website behavior from extension-caused behavior.
 
-1. Chọn một website thử nghiệm không chứa dữ liệu thật.
-2. Quan sát trang khi extension được bật.
-3. Ghi lại các thay đổi về nội dung, URL, tab và request mạng.
-4. Tắt extension rồi tải lại website.
-5. So sánh kết quả và lặp lại trong hồ sơ thử nghiệm sạch nếu cần.
-6. Ghi rõ điều kiện tái hiện, thời điểm và phiên bản extension.
+1. Choose a test website containing no real data.
+2. Observe the page with the extension enabled.
+3. Record changes to content, URLs, tabs, and network requests.
+4. Disable the extension and reload the website.
+5. Compare results and repeat in a clean test profile if needed.
+6. Document reproduction conditions, timestamps, and extension version.
 
-**Kết quả mong đợi:** Một bảng so sánh bật/tắt extension. Chênh lệch là bằng chứng để điều tra tiếp, chưa phải kết luận cuối cùng.
+**Expected Result:** An extension enabled/disabled comparison table. Differences provide evidence for further investigation, not a final conclusion.
 
-### Lab 4: Xây dựng bảng đánh giá rủi ro
+### Lab 4: Building a Risk Assessment Table
 
-**Mục tiêu:** Đưa ra quyết định dựa trên bằng chứng.
+**Objective:** Make evidence-based decisions.
 
-Chấm mỗi yếu tố theo mức Thấp, Trung bình, Cao hoặc Chưa rõ:
+Score each factor as Low, Medium, High, or Unknown:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Danh tính | Nhà phát hành và ID có xác minh được không? |
-| Quyền | Quyền có phù hợp chức năng không? |
-| Phạm vi host | Extension truy cập bao nhiêu website? |
-| Dữ liệu | Có thu thập dữ liệu nhạy cảm không? |
-| Mạng | Endpoint và payload có giải thích được không? |
-| Cập nhật | Có thay đổi quyền hoặc hành vi bất thường không? |
-| Quản trị | Có thể kiểm soát, vô hiệu hóa và theo dõi không? |
+| Identity | Are the publisher and ID verifiable? |
+| Permissions | Do permissions match functionality? |
+| Host scope | How many websites does the extension access? |
+| Data | Does it collect sensitive data? |
+| Network | Are endpoints and payloads explainable? |
+| Updates | Are there abnormal permission or behavior changes? |
+| Governance | Can it be controlled, disabled, and monitored? |
 
-Kết thúc bằng một trong các quyết định: chấp thuận, chấp thuận có điều kiện, yêu cầu giải thích, tạm dừng hoặc chặn. Ghi rõ bằng chứng và người chịu trách nhiệm xem xét lại.
+Conclude with one decision: approve, approve conditionally, request explanation, suspend, or block. Document evidence and the reviewer responsible for follow-up.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-**“Cài từ cửa hàng chính thức thì chắc chắn an toàn.”** Cửa hàng có quy trình xét duyệt và cơ chế thực thi chính sách, nhưng vẫn có thể xuất hiện extension độc hại, tài khoản nhà phát hành bị chiếm hoặc bản cập nhật có vấn đề.
+**"Installed from an official store means guaranteed safe."** Stores have review processes and policy enforcement, yet malicious extensions, compromised publisher accounts, or problematic updates can still occur.
 
-**“Extension có nhiều lượt cài thì đáng tin.”** Lượt cài và đánh giá không chứng minh mã nguồn, luồng dữ liệu hoặc nhà phát hành hiện tại là an toàn.
+**"An extension with many installs is trustworthy."** Install counts and reviews do not prove source code, data flows, or current publisher integrity are safe.
 
-**“Isolated world ngăn extension đọc dữ liệu website.”** Isolated world tách môi trường JavaScript, nhưng content script vẫn có thể tương tác với DOM trong phạm vi được phép.
+**"The isolated world prevents extensions from reading website data."** The isolated world separates JavaScript environments, yet content scripts can still interact with the DOM within permitted scopes.
 
-**“HttpOnly bảo vệ cookie trước mọi extension.”** HttpOnly chủ yếu ngăn JavaScript trang đọc cookie. Extension có quyền cookies và host permission phù hợp có thể dùng API extension để truy cập cookie theo phạm vi được cấp.
+**"HttpOnly protects cookies against every extension."** `HttpOnly` mainly stops page JavaScript from reading cookies. Extensions with `cookies` and appropriate host permissions can use extension APIs to access cookies within granted scopes.
 
-**“Có quyền tabs nghĩa là đọc được toàn bộ nội dung mọi tab.”** tabs chủ yếu liên quan metadata tab; đọc nội dung trang cần quyền hoặc cơ chế khác như content script, host permission, scripting hoặc activeTab.
+**"Having `tabs` permission means reading the full content of every tab."** `tabs` primarily relates to tab metadata; reading page content requires other permissions or mechanisms like content scripts, host permissions, `scripting`, or `activeTab`.
 
-**“Manifest V3 loại bỏ mã độc.”** MV3 thay đổi kiến trúc và giới hạn mã thực thi từ xa trong Chrome, nhưng mã độc vẫn có thể nằm trong gói extension hoặc lạm dụng API được cấp.
+**"Manifest V3 eliminates malware."** MV3 changes architecture and restricts remotely hosted executable code in Chrome, yet malicious code can still reside inside the extension package or abuse granted APIs.
 
-**“Không thấy request đáng ngờ nghĩa là extension an toàn.”** Hành vi có thể chỉ kích hoạt theo điều kiện, tài khoản, domain, thời gian hoặc bản cập nhật. Một lần quan sát không đủ để chứng minh an toàn.
+**"Seeing no suspicious requests means the extension is safe."** Behavior may trigger only on specific conditions, accounts, domains, times, or updates. A single observation does not prove safety.
 
-**“Gỡ extension là đủ.”** Nếu dữ liệu hoặc token đã bị thu thập, cần thu hồi phiên, đổi thông tin xác thực phù hợp và kiểm tra tài khoản, thiết bị cùng dữ liệu liên quan.
+**"Uninstalling the extension is enough."** If data or tokens were harvested, revoke sessions, rotate appropriate credentials, and inspect affected accounts, devices, and data.
 
-**“Mã bị làm rối chắc chắn là mã độc.”** Một số sản phẩm tối ưu hoặc bảo vệ mã nguồn bằng kỹ thuật làm rối. Đây là tín hiệu cần xem xét, không phải kết luận độc lập.
+**"Obfuscated code is definitely malware."** Some products optimize or protect source code via obfuscation. It is a signal to investigate further, not a standalone conclusion.
 
-## 13. Checklist đánh giá và vận hành
+## 13. Assessment and Operations Checklist
 
-### Trước khi phê duyệt
+### Before Approval
 
-- [ ] Xác minh đúng extension ID, nhà phát hành và nguồn phát hành.
-- [ ] Hiểu chức năng cốt lõi và dữ liệu extension cần truy cập.
-- [ ] Đối chiếu từng quyền với chức năng.
-- [ ] Kiểm tra host permissions và content script match patterns.
-- [ ] Đánh giá quyền nhạy cảm như cookies, history, clipboard, debugger và native messaging.
-- [ ] Đọc chính sách quyền riêng tư và endpoint dịch vụ.
-- [ ] Xác định chủ sở hữu nghiệp vụ và thời điểm đánh giá lại.
-- [ ] Thử nghiệm trong hồ sơ hoặc thiết bị phù hợp trước khi triển khai rộng.
+- [ ] Verify exact extension ID, publisher, and distribution source.
+- [ ] Understand core functionality and data the extension needs to access.
+- [ ] Map every permission to functionality.
+- [ ] Inspect host permissions and content script match patterns.
+- [ ] Evaluate sensitive permissions such as `cookies`, `history`, `clipboard`, `debugger`, and `nativeMessaging`.
+- [ ] Read the privacy policy and service endpoints.
+- [ ] Assign a business owner and re-review schedule.
+- [ ] Test in an appropriate profile or device before broad rollout.
 
-### Trong vận hành
+### During Operations
 
-- [ ] Theo dõi ID, phiên bản, quyền và thay đổi nhà phát hành.
-- [ ] Rà soát khi có bản cập nhật lớn hoặc yêu cầu quyền mới.
-- [ ] Giới hạn site access theo nhu cầu.
-- [ ] Gỡ hoặc vô hiệu hóa extension không còn cần.
-- [ ] Theo dõi thay đổi công cụ tìm kiếm, trang chủ, tab mới và proxy.
-- [ ] Kiểm tra endpoint mạng khi có dấu hiệu bất thường.
-- [ ] Duy trì danh sách cho phép và quy trình ngoại lệ.
+- [ ] Monitor ID, version, permissions, and publisher changes.
+- [ ] Re-review upon major updates or new permission requests.
+- [ ] Restrict site access as needed.
+- [ ] Remove or disable unneeded extensions.
+- [ ] Monitor changes to search engine, home page, new-tab, and proxy.
+- [ ] Inspect network endpoints when anomalies appear.
+- [ ] Maintain an allowlist and exception process.
 
-### Khi có sự cố
+### During an Incident
 
-- [ ] Ghi lại ID, phiên bản, thời điểm và thiết bị liên quan.
-- [ ] Vô hiệu hóa hoặc chặn extension theo quy trình phù hợp.
-- [ ] Xác định phạm vi thiết bị, hồ sơ và tài khoản bị ảnh hưởng.
-- [ ] Bảo toàn log và artifact cần cho điều tra.
-- [ ] Thu hồi phiên, token và khóa có nguy cơ bị lộ.
-- [ ] Kiểm tra hoạt động tài khoản và thay đổi trình duyệt.
-- [ ] Thông báo chủ sở hữu dữ liệu và các nhóm chịu trách nhiệm.
-- [ ] Theo dõi sau khắc phục và chỉ cho phép lại khi đã đánh giá.
+- [ ] Record ID, version, timestamps, and affected devices.
+- [ ] Disable or block the extension per appropriate procedures.
+- [ ] Scope affected devices, profiles, and accounts.
+- [ ] Preserve logs and artifacts needed for investigation.
+- [ ] Revoke potentially exposed sessions, tokens, and keys.
+- [ ] Inspect account activity and browser modifications.
+- [ ] Notify data owners and responsible teams.
+- [ ] Monitor post-remediation and re-allow only after evaluation.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-### Câu 1
+### Question 1
 
-Một extension đổi màu giao diện cho một website nhưng khai báo "&lt;all_urls&gt;" trong host permissions. Kết luận phù hợp nhất là gì?
+An extension recolors the UI of one website yet declares `"&lt;all_urls&gt;"` in host permissions. What is the most appropriate conclusion?
 
-A. Chắc chắn là mã độc.  
-B. Quyền có phạm vi rộng hơn chức năng được mô tả và cần được giải thích hoặc thu hẹp.  
-C. Quyền này không tạo rủi ro vì extension chạy trong trình duyệt.  
-D. Chỉ cần xem số lượt cài đặt để quyết định.
+A. Definitely malware.  
+B. Permissions are broader than described functionality and must be explained or narrowed.  
+C. This permission creates no risk because the extension runs in the browser.  
+D. Just check the install count to decide.
 
-**Đáp án: B.** Quyền rộng là tín hiệu cần đánh giá. Cần xem chức năng, mã và luồng dữ liệu trước khi kết luận.
+**Answer: B.** Broad permissions are a signal requiring evaluation. Inspect functionality, code, and data flows before concluding.
 
-### Câu 2
+### Question 2
 
-Isolated world của content script bảo vệ điều gì?
+What does the content script isolated world protect?
 
-A. Che toàn bộ DOM khỏi extension.  
-B. Tách một phần môi trường JavaScript của content script khỏi JavaScript của trang.  
-C. Ngăn content script đọc mọi trường biểu mẫu.  
-D. Tự động mã hóa dữ liệu mà content script gửi đi.
+A. Hides the entire DOM from the extension.  
+B. Partially separates the content script's JavaScript environment from page JavaScript.  
+C. Prevents content scripts from reading any form fields.  
+D. Automatically encrypts data sent by content scripts.
 
-**Đáp án: B.** DOM vẫn là bề mặt dùng chung, vì vậy content script có thể đọc hoặc sửa nội dung trang trong phạm vi được phép.
+**Answer: B.** The DOM remains a shared surface, so content scripts can read or modify page content within granted scopes.
 
-### Câu 3
+### Question 3
 
-Quyền tabs có đồng nghĩa extension có thể đọc toàn bộ nội dung mọi trang không?
+Does the `tabs` permission mean an extension can read the full content of every page?
 
-A. Có, trong mọi trình duyệt.  
-B. Không; đọc nội dung trang còn phụ thuộc content script, host permission, scripting hoặc quyền khác.  
-C. Có, nhưng chỉ khi trình duyệt ở chế độ ẩn danh.  
-D. Không, vì quyền này chỉ dùng để đổi biểu tượng.
+A. Yes, in all browsers.  
+B. No; reading page content also depends on content scripts, host permissions, `scripting`, or other permissions.  
+C. Yes, but only in incognito mode.  
+D. No, because this permission is only for changing the icon.
 
-**Đáp án: B.** Cần phân biệt metadata tab với quyền truy cập nội dung trang.
+**Answer: B.** Distinguish tab metadata from page content access privileges.
 
-### Câu 4
+### Question 4
 
-Vì sao HttpOnly không bảo vệ cookie trước mọi extension?
+Why does `HttpOnly` not protect cookies against all extensions?
 
-A. Vì HttpOnly chỉ có hiệu lực khi website dùng HTTP.  
-B. Vì extension có quyền cookies và host permission phù hợp có thể truy cập cookie qua API extension.  
-C. Vì mọi content script đều chạy cùng origin với background.  
-D. Vì trình duyệt không hỗ trợ thuộc tính HttpOnly.
+A. Because `HttpOnly` applies only when websites use HTTP.  
+B. Because extensions with `cookies` and appropriate host permissions can access cookies via extension APIs.  
+C. Because all content scripts run in the same origin as the background.  
+D. Because browsers do not support the `HttpOnly` attribute.
 
-**Đáp án: B.** HttpOnly bảo vệ trước JavaScript trang thông thường, không thay thế mô hình quyền của extension.
+**Answer: B.** `HttpOnly` protects against normal page JavaScript, not against the extension permission model.
 
-### Câu 5
+### Question 5
 
-Một bản cập nhật yêu cầu thêm quyền truy cập lịch sử duyệt web nhưng không có chức năng mới được giải thích. Nên làm gì?
+An update requests permission to access browsing history without explaining any new feature. What should be done?
 
-A. Chấp nhận vì extension đã được cài từ trước.  
-B. Xóa log để tránh cảnh báo.  
-C. Tạm dừng hoặc yêu cầu giải thích, sau đó đánh giá lại quyền và thay đổi.  
-D. Chỉ kiểm tra biểu tượng extension.
+A. Accept because the extension was already installed.  
+B. Delete logs to avoid warnings.  
+C. Pause or request explanation, then re-evaluate permissions and changes.  
+D. Check only the extension icon.
 
-**Đáp án: C.** Quyền mới là thay đổi cần được xem xét, đặc biệt khi quyền không phù hợp chức năng.
+**Answer: C.** New permissions are changes requiring review, especially when permissions do not align with functionality.
 
-### Câu 6
+### Question 6
 
-Dấu hiệu nào có giá trị nhất khi điều tra việc extension gửi dữ liệu ra ngoài?
+Which indicator is most valuable when investigating outbound data transmission by an extension?
 
-A. Chỉ có tên hàm fetch trong mã nguồn.  
-B. Endpoint, thời điểm, initiator, payload và quan hệ với dữ liệu mà extension truy cập.  
-C. Màu sắc của biểu tượng.  
-D. Số lượng file trong gói extension.
+A. Only the presence of `fetch` in source code.  
+B. Endpoint, timing, initiator, payload, and relation to data the extension accesses.  
+C. Icon color.  
+D. Number of files in the extension package.
 
-**Đáp án: B.** API mạng có thể được dùng hợp pháp; cần phân tích luồng dữ liệu và mục đích.
+**Answer: B.** Network APIs can be used legitimately; analyze data flows and purpose.
 
-### Câu 7
+### Question 7
 
-Chrome Manifest V3 hạn chế mã thực thi từ xa. Điều đó có nghĩa gì?
+Chrome Manifest V3 restricts remotely executed code. What does that mean?
 
-A. Extension MV3 không thể độc hại.  
-B. Mọi dữ liệu từ máy chủ đều bị cấm.  
-C. Mã thực thi phải tuân thủ chính sách đóng gói; mã độc vẫn có thể nằm trong gói hoặc lạm dụng logic được cấp quyền.  
-D. Extension không thể kết nối Internet.
+A. MV3 extensions cannot be malicious.  
+B. All server data is prohibited.  
+C. Executable code must obey packaging policies; malicious code can still reside inside the package or abuse granted logic.  
+D. Extensions cannot connect to the Internet.
 
-**Đáp án: C.** Giới hạn mã từ xa giảm một loại rủi ro nhưng không chứng minh logic extension an toàn.
+**Answer: C.** Remote code restrictions reduce one risk class, not prove extension logic is safe.
 
-### Câu 8
+### Question 8
 
-Một tổ chức phát hiện cùng một extension đáng ngờ trên nhiều máy. Hành động nào nên được ưu tiên?
+An organization discovers the same suspicious extension on multiple machines. Which action should be prioritized?
 
-A. Chỉ yêu cầu từng người dùng tự tìm và gỡ.  
-B. Xác định ID và phạm vi ảnh hưởng, dùng chính sách quản trị để chặn hoặc vô hiệu hóa, đồng thời bảo toàn bằng chứng cần thiết.  
-C. Xóa toàn bộ hồ sơ trình duyệt ngay lập tức.  
-D. Chỉ đổi mật khẩu quản trị viên.
+A. Ask each user individually to find and uninstall it themselves.  
+B. Identify the ID and scope of impact, use administrative policy to block or disable it, and preserve needed evidence.  
+C. Wipe all browser profiles immediately.  
+D. Change only administrator passwords.
 
-**Đáp án: B.** Xử lý tập trung giúp kiểm soát phạm vi, giữ bằng chứng và điều phối thu hồi thông tin xác thực.
+**Answer: B.** Centralized handling controls scope, preserves evidence, and coordinates credential revocation.
 
-### Câu 9
+### Question 9
 
-Vì sao background không nên thực thi mọi lệnh nhận từ content script?
+Why should the background not execute every command received from a content script?
 
-A. Content script luôn thuộc một tiến trình khác.  
-B. Nội dung trang và thông điệp có thể bị tác động bởi website; background có thể có quyền cao hơn nên cần xác thực nguồn, loại lệnh và dữ liệu.  
-C. Message API chỉ dùng cho giao diện popup.  
-D. Background không thể nhận dữ liệu JSON.
+A. Content scripts always belong to another process.  
+B. Page content and messages can be influenced by websites; the background may hold higher privileges so it must validate sender, command type, and data.  
+C. Message APIs are only for popup UI.  
+D. The background cannot receive JSON data.
 
-**Đáp án: B.** Kiểm tra thông điệp giúp tránh biến content script thành đường gọi API có đặc quyền tùy ý.
+**Answer: B.** Message validation prevents turning content scripts into an arbitrary path to privileged APIs.
 
-### Câu 10
+### Question 10
 
-Người dùng nghi extension đã thu thập token phiên. Đổi mật khẩu có đủ không?
+A user suspects an extension harvested session tokens. Is changing the password enough?
 
-A. Luôn đủ.  
-B. Không cần làm gì nếu đã gỡ extension.  
-C. Cần đánh giá và thu hồi phiên hoặc token bị ảnh hưởng; đổi mật khẩu có thể là một phần của xử lý.  
-D. Chỉ cần xóa lịch sử duyệt web.
+A. Always enough.  
+B. Nothing needed if the extension was uninstalled.  
+C. Evaluate and revoke affected sessions or tokens; changing the password can be part of remediation.  
+D. Just clear browsing history.
 
-**Đáp án: C.** Token và phiên đang hoạt động có thể tồn tại độc lập với mật khẩu.
+**Answer: C.** Active tokens and sessions can persist independently of passwords.
 
-### Câu 11
+### Question 11
 
-Một extension dùng native messaging. Điều cần xác minh thêm là gì?
+An extension uses native messaging. What else must be verified?
 
-A. Chỉ cần xem số lượt cài đặt.  
-B. Tên, nguồn cài đặt, quyền và hành vi của chương trình native mà extension giao tiếp.  
-C. Chỉ cần kiểm tra màu giao diện.  
-D. Không cần xác minh vì native messaging là API chính thức.
+A. Only the install count.  
+B. Name, installation source, privileges, and behavior of the native program the extension communicates with.  
+C. Only UI colors.  
+D. No verification needed because native messaging is an official API.
 
-**Đáp án: B.** Native host có thể thực hiện hành động cục bộ; cần đánh giá toàn bộ chuỗi giao tiếp.
+**Answer: B.** Native hosts can execute local actions; the entire communication chain must be evaluated.
 
-### Câu 12
+### Question 12
 
-Không quan sát thấy request bất thường trong một lần kiểm tra chứng minh điều gì?
+What does observing no abnormal requests during a single inspection prove?
 
-A. Extension chắc chắn an toàn.  
-B. Extension không có quyền truy cập dữ liệu.  
-C. Chỉ chứng minh rằng trong lần kiểm tra đó chưa quan sát được request bất thường.  
-D. Extension không thể hoạt động sau khi cập nhật.
+A. The extension is definitely safe.  
+B. The extension has no data access permissions.  
+C. Only that during that inspection no abnormal requests were observed.  
+D. The extension cannot function after an update.
 
-**Đáp án: C.** Hành vi có thể phụ thuộc điều kiện và thời điểm; kết luận cần nhiều nguồn bằng chứng.
+**Answer: C.** Behavior can depend on conditions and timing; conclusions require multiple sources of evidence.
 
-## 15. Thuật ngữ cần nhớ
+## 15. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Extension | Tiện ích mở rộng bổ sung chức năng cho trình duyệt |
-| Manifest | Tệp khai báo metadata, quyền và thành phần của extension |
-| Content script | Mã chạy trên trang được phép để tương tác với DOM |
-| Isolated world | Môi trường JavaScript riêng của content script |
-| Background service worker | Thành phần nền xử lý sự kiện trong kiến trúc Manifest V3 của Chrome |
-| Host permission | Quyền truy cập một hoặc nhiều website theo match pattern |
-| Optional permission | Quyền bổ sung được yêu cầu khi cần trong lúc chạy |
-| activeTab | Quyền truy cập tạm thời vào tab sau thao tác người dùng theo quy tắc trình duyệt |
-| Native messaging | Cơ chế giao tiếp giữa extension và chương trình native trên thiết bị |
-| Supply chain | Chuỗi công cụ, thư viện, tài khoản và quy trình tạo/phát hành phần mềm |
-| Exfiltration | Đưa dữ liệu ra khỏi môi trường hoặc tổ chức trái phép |
-| Least privilege | Chỉ cấp quyền tối thiểu cần cho chức năng |
-| Artifact | Gói phần mềm được tạo ra từ quy trình build và phát hành |
-| Incident response | Quy trình phát hiện, khoanh vùng, xử lý và khôi phục sau sự cố |
+| Extension | Add-on extending functionality for a browser |
+| Manifest | File declaring extension metadata, permissions, and components |
+| Content script | Code running on permitted pages to interact with the DOM |
+| Isolated world | Dedicated JavaScript environment of a content script |
+| Background service worker | Event-handling background component in Chrome's Manifest V3 architecture |
+| Host permission | Permission to access one or more websites per match patterns |
+| Optional permission | Additional permission requested at runtime when needed |
+| `activeTab` | Temporary access permission to a tab after user action per browser rules |
+| Native messaging | Mechanism for communication between an extension and a native program on the device |
+| Supply chain | Chain of tools, libraries, accounts, and processes creating/releasing software |
+| Exfiltration | Unauthorized transfer of data out of an environment or organization |
+| Least privilege | Granting only the minimum permissions needed for functionality |
+| Artifact | Software package produced from a build and release process |
+| Incident response | Process of detecting, containing, handling, and recovering after an incident |
 
-## Tài liệu tham khảo
+## References
 
-- Chrome for Developers — [Stay secure](https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure): hướng dẫn bảo mật extension và thực hành giảm rủi ro.
-- Chrome for Developers — [Declare permissions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions): cách khai báo quyền, host permissions và optional permissions.
-- Chrome for Developers — [Content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts): cách content script hoạt động và tương tác với trang.
-- Chrome for Developers — [Extension service workers](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers): vòng đời và mô hình xử lý sự kiện của service worker.
-- Chrome for Developers — [Migrate to a service worker](https://developer.chrome.com/docs/extensions/develop/migrate/to-service-workers): khác biệt kiến trúc background trong Manifest V3.
-- Chrome for Developers — [Deal with remote hosted code violations](https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code): giới hạn mã thực thi từ xa trong Manifest V3.
-- Chrome Web Store — [Program policies](https://developer.chrome.com/docs/webstore/program-policies): yêu cầu chính sách đối với extension phát hành trên Chrome Web Store.
-- MDN Web Docs — [Permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/permissions): mô tả quyền WebExtensions và khác biệt triển khai.
-- MDN Web Docs — [Content scripts](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts): môi trường chạy và giới hạn của content script.
-- MITRE ATT&CK — [Browser Extensions (T1176)](https://attack.mitre.org/techniques/T1176/): mô tả kỹ thuật đối thủ lạm dụng extension để duy trì hoặc mở rộng quyền truy cập.
+- Chrome for Developers — [Stay secure](https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure): extension security guidance and risk-reduction practices.
+- Chrome for Developers — [Declare permissions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions): declaring permissions, host permissions, and optional permissions.
+- Chrome for Developers — [Content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts): how content scripts operate and interact with pages.
+- Chrome for Developers — [Extension service workers](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers): service worker lifecycle and event-handling model.
+- Chrome for Developers — [Migrate to a service worker](https://developer.chrome.com/docs/extensions/develop/migrate/to-service-workers): background architecture differences in Manifest V3.
+- Chrome for Developers — [Deal with remote hosted code violations](https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code): remote executable code restrictions in Manifest V3.
+- Chrome Web Store — [Program policies](https://developer.chrome.com/docs/webstore/program-policies): policy requirements for extensions published on the Chrome Web Store.
+- MDN Web Docs — [Permissions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/permissions): description of WebExtensions permissions and implementation differences.
+- MDN Web Docs — [Content scripts](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts): runtime environment and limits of content scripts.
+- MITRE ATT&CK — [Browser Extensions (T1176)](https://attack.mitre.org/techniques/T1176/): description of adversary techniques abusing extensions to maintain or expand access.
 
-Các API, tên quyền và chính sách cửa hàng có thể thay đổi theo trình duyệt và phiên bản. Khi triển khai hoặc điều tra thực tế, hãy kiểm tra tài liệu chính thức tương ứng với trình duyệt đang sử dụng.
-
+APIs, permission names, and store policies can change by browser and version. When implementing or investigating in practice, consult the official documentation corresponding to the browser in use.

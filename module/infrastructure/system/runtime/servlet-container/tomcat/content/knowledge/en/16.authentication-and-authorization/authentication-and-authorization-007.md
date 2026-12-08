@@ -1,40 +1,40 @@
-# JNDIRealm và tích hợp hệ thống danh tính
+# JNDIRealm and Identity System Integration
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-Apache Tomcat có thể dùng tài khoản và nhóm trong hệ thống danh tính doanh nghiệp để xác thực người dùng ứng dụng Java web. Thay vì quản lý mật khẩu riêng trong từng WAR, Tomcat có thể kết nối LDAP directory hoặc Microsoft Active Directory (AD), xác minh thông tin đăng nhập và biến tư cách thành viên nhóm thành các role cho cơ chế phân quyền do container quản lý.
+Apache Tomcat can use accounts and groups from an enterprise identity system to authenticate users of Java web applications. Instead of managing separate passwords inside each WAR, Tomcat can connect to an LDAP directory or Microsoft Active Directory (AD), verify login credentials, and translate group memberships into roles for container-managed authorization.
 
-Bài học tập trung vào JNDIRealm, một triển khai của giao diện org.apache.catalina.Realm trong Tomcat. Đây là thành phần tích hợp LDAP qua Java Naming and Directory Interface (JNDI), không phải cơ chế đăng nhập một lần (SSO) hoàn chỉnh và cũng không đồng nghĩa với một JNDI DataSource.
+This lesson focuses on `JNDIRealm`, an implementation of the `org.apache.catalina.Realm` interface in Tomcat. It is a component that integrates LDAP via the Java Naming and Directory Interface (JNDI)—not a full Single Sign-On (SSO) system and not synonymous with a JNDI DataSource.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Realm, Authenticator, Principal, role và security constraint của Servlet.
-- Mô tả luồng Tomcat xác thực tên người dùng/mật khẩu qua LDAP bind và truy vấn nhóm.
-- Đọc và xây dựng cấu hình JNDIRealm cho OpenLDAP hoặc AD với userPattern hay userSearch.
-- Ánh xạ nhóm LDAP sang role và dùng request.isUserInRole, getUserPrincipal hoặc web.xml để kiểm tra quyền.
-- Chọn phạm vi Realm ở Engine, Host hay Context và xử lý trường hợp nhiều ứng dụng dùng chung directory.
-- Bảo vệ kết nối Tomcat–LDAP bằng LDAPS/StartTLS, truststore, service account và quản lý secret.
-- Nhận biết giới hạn của JNDIRealm đối với SSO, OIDC, SAML, MFA và thu hồi quyền tức thời.
-- Chẩn đoán sai DN, bind thất bại, search filter không khớp, role rỗng, chứng chỉ TLS lỗi và LDAP timeout.
-- Thiết kế rollout, khả dụng cao, kiểm thử và giám sát trong môi trường production.
+- Distinguish between a Realm, Authenticator, Principal, roles, and Servlet security constraints.
+- Describe the flow by which Tomcat authenticates a username/password via LDAP bind and queries groups.
+- Read and write `JNDIRealm` configurations for OpenLDAP or AD using `userPattern` or `userSearch`.
+- Map LDAP groups to roles and use `request.isUserInRole`, `getUserPrincipal`, or `web.xml` to enforce permissions.
+- Choose Realm placement at Engine, Host, or Context and handle multiple applications sharing a directory.
+- Protect Tomcat–LDAP connections with LDAPS/StartTLS, truststores, service accounts, and secret management.
+- Recognize the limits of `JNDIRealm` regarding SSO, OIDC, SAML, MFA, and immediate permission revocation.
+- Diagnose bad DNs, failed binds, mismatched search filters, empty roles, TLS certificate errors, and LDAP timeouts.
+- Design rollouts, high availability, testing, and monitoring in production environments.
 
-Các ví dụ minh họa dùng Tomcat 10.1, Java 17 và Jakarta Servlet API 6.0. Không sử dụng password thật, DN doanh nghiệp thật hoặc thông tin cá nhân thật trong tài liệu. Các tên miền example.internal là giả định.
+The examples use Tomcat 10.1, Java 17, and Jakarta Servlet API 6.0. Do not use real passwords, real enterprise DNs, or real personal information in documentation. The `example.internal` domain names are illustrative.
 
-## 2. Năm khái niệm cần tách biệt
+## 2. Five concepts to keep separate
 
-| Khái niệm | Nhiệm vụ | Ví dụ |
+| Concept | Responsibility | Example |
 |---|---|---|
-| Authenticator | Xử lý cơ chế login ở HTTP/Servlet, lấy credential từ client và gọi Realm | BASIC, FORM, CLIENT-CERT |
-| Realm | Xác thực danh tính và cung cấp tập role để Tomcat quyết định quyền | JNDIRealm, DataSourceRealm |
-| JNDI | API Java để truy cập dịch vụ đặt tên/thư mục và tài nguyên | LDAP directory qua JNDI provider |
-| Directory / IdP | Nguồn quản lý người dùng, nhóm, credential và chính sách tài khoản | OpenLDAP, Microsoft AD |
-| Security constraint | Quy tắc bảo vệ URL/HTTP method trong web.xml | Chỉ APP_ADMIN được vào /admin/* |
+| Authenticator | Handles HTTP/Servlet login flows, collects credentials from the client, and calls the Realm | BASIC, FORM, CLIENT-CERT |
+| Realm | Authenticates identity and supplies the role set for Tomcat access decisions | `JNDIRealm`, `DataSourceRealm` |
+| JNDI | Java API for accessing naming/directory services and resources | LDAP directory via JNDI provider |
+| Directory / IdP | Authoritative store for users, groups, credentials, and account policies | OpenLDAP, Microsoft AD |
+| Security constraint | Rules protecting URLs/HTTP methods in `web.xml` | Only `APP_ADMIN` may access `/admin/*` |
 
-JNDIRealm là một cách triển khai Realm; nó không tự cung cấp trang đăng nhập, không tự thiết lập HTTPS cho client và không tự xác định mọi rule phân quyền của ứng dụng. Authenticator cùng security constraint và các API Servlet là phần còn lại của cơ chế bảo mật do container quản lý.
+`JNDIRealm` is a Realm implementation; it does not provide login pages itself, does not set up client HTTPS on its own, and does not define all application authorization rules. The Authenticator, security constraints, and Servlet APIs make up the rest of container-managed security.
 
-Một sự nhầm lẫn phổ biến là dùng từ JNDIRealm như thể đó là JNDI resource tên java:comp/env. JNDIRealm dùng JNDI API kết nối LDAP. Trong khi đó, các tài nguyên JNDI kiểu jdbc/MyDataSource thường được Tomcat công bố cho ứng dụng thông qua Context/GlobalNamingResources. Hai cơ chế có tên giống nhau nhưng mục đích, cách nạp và mô hình phân quyền khác nhau.
+A common confusion is using the term `JNDIRealm` as if it were a `java:comp/env` JNDI resource. `JNDIRealm` uses the JNDI API to connect to LDAP. By contrast, JNDI resources like `jdbc/MyDataSource` are published by Tomcat for applications via `Context`/`GlobalNamingResources`. The two mechanisms share the JNDI name, but their purpose, loading model, and authorization model differ.
 
-## 3. Luồng xác thực và phân quyền
+## 3. Authentication and authorization flow
 
 ~~~mermaid
 sequenceDiagram
@@ -44,53 +44,53 @@ sequenceDiagram
     participant L as LDAP / AD
     participant A as Servlet / JSP
     B->>T: GET /portal/admin
-    T-->>B: Yêu cầu đăng nhập (BASIC hoặc FORM)
-    B->>T: Username + password qua HTTPS
+    T-->>B: Request login (BASIC or FORM)
+    B->>T: Username + password over HTTPS
     T->>R: authenticate(username, password)
-    R->>L: Tìm DN user (nếu dùng userSearch)
-    L-->>R: DN / thuộc tính user
-    R->>L: Bind bằng DN user và password
-    L-->>R: Thành công hoặc thất bại
-    opt Bind thành công
-        R->>L: Tìm nhóm / vai trò
-        L-->>R: Các role tương ứng
+    R->>L: Look up user DN (if using userSearch)
+    L-->>R: User DN / attributes
+    R->>L: Bind with user DN and password
+    L-->>R: Success or failure
+    opt Bind succeeded
+        R->>L: Search groups / roles
+        L-->>R: Matching roles
     end
-    R-->>T: Principal và tập role, hoặc lỗi xác thực
-    T->>T: Đối chiếu security constraint
-    alt Đủ role
-        T->>A: Chuyển request đã xác thực
+    R-->>T: Principal and role set, or authentication failure
+    T->>T: Evaluate security constraint
+    alt Sufficient role
+        T->>A: Forward authenticated request
         A-->>B: HTTP 200
-    else Không đủ role
+    else Insufficient role
         T-->>B: HTTP 403
     end
 ~~~
 
-Trong mô hình container-managed security:
+In container-managed security:
 
-1. Request đến tài nguyên được bảo vệ bởi security-constraint.
-2. Authenticator lấy credential theo login-config và gọi Realm.
-3. JNDIRealm định vị user entry; có thể tạo DN từ userPattern hoặc tìm bằng userSearch.
-4. Theo chế độ mặc định, JNDIRealm kiểm tra credential bằng LDAP bind với DN của người dùng và password vừa nhập.
-5. Nếu bind thành công, JNDIRealm truy xuất role từ group entry hoặc từ thuộc tính của user.
-6. Tomcat tạo/nhận biết Principal và kiểm tra role trên request.
-7. Servlet truy cập được request.getUserPrincipal() và request.isUserInRole(...), nếu request đã được container xác thực.
+1. A request arrives at a resource protected by a `security-constraint`.
+2. The Authenticator obtains credentials per `login-config` and invokes the Realm.
+3. `JNDIRealm` locates the user entry—either constructing the DN from `userPattern` or searching via `userSearch`.
+4. In the default mode, `JNDIRealm` verifies credentials by performing an LDAP bind using the user's DN and supplied password.
+5. If the bind succeeds, `JNDIRealm` retrieves roles from group entries or user attributes.
+6. Tomcat creates/associates the `Principal` and evaluates role constraints on the request.
+7. Servlets can access `request.getUserPrincipal()` and `request.isUserInRole(...)` once the request has been container-authenticated.
 
-LDAP bind và group search là hai bước logic độc lập. Một người dùng có thể xác thực thành công nhưng nhận HTTP 403 vì JNDIRealm không tìm thấy nhóm mà security-constraint yêu cầu.
+LDAP bind and group search are two independent logical steps. A user can authenticate successfully yet receive HTTP 403 because `JNDIRealm` failed to find the group required by `security-constraint`.
 
-### 3.1. Authentication khác authorization
+### 3.1. Authentication differs from authorization
 
-- Authentication: người dùng là ai, credential có hợp lệ không?
-- Authorization: Principal đã xác thực có được phép thực hiện hành động/đọc tài nguyên cụ thể không?
+- Authentication: who is the user, and are their credentials valid?
+- Authorization: is the authenticated `Principal` allowed to perform a specific action or read a specific resource?
 
-Ví dụ đăng nhập thành công bằng tài khoản alice nhưng chỉ có role APP_VIEWER; nếu URL /admin/* yêu cầu APP_ADMIN, Tomcat phải từ chối quyền dù password đúng.
+For example, logging in successfully as `alice` with only the `APP_VIEWER` role: if `/admin/*` requires `APP_ADMIN`, Tomcat must deny access even though the password is correct.
 
-Không coi mọi tài khoản trong AD là quản trị viên ứng dụng. Cần quy tắc nhóm-to-role rõ ràng, mặc định từ chối (deny by default) và kiểm tra quyền ở nghiệp vụ đối với tài nguyên nhạy cảm.
+Do not treat every account in AD as an application administrator. Establish explicit group-to-role rules, deny by default, and enforce business-layer permission checks on sensitive resources.
 
-## 4. Mô hình dữ liệu LDAP cơ bản
+## 4. Basic LDAP data model
 
-LDAP tổ chức bản ghi thành cây Directory Information Tree. Mỗi entry có distinguished name (DN), các objectClass và thuộc tính khác.
+LDAP organizes records into a Directory Information Tree. Each entry has a distinguished name (DN), `objectClass` values, and other attributes.
 
-Ví dụ OpenLDAP giả định:
+Hypothetical OpenLDAP example:
 
 ~~~text
 dc=example,dc=internal
@@ -102,7 +102,7 @@ dc=example,dc=internal
     └── cn=APP_ADMIN
 ~~~
 
-Một user entry:
+A user entry:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=internal
@@ -113,7 +113,7 @@ sn: Example
 mail: alice@example.internal
 ~~~
 
-Một group entry:
+A group entry:
 
 ~~~ldif
 dn: cn=APP_ADMIN,ou=groups,dc=example,dc=internal
@@ -122,36 +122,36 @@ cn: APP_ADMIN
 uniqueMember: uid=alice,ou=people,dc=example,dc=internal
 ~~~
 
-Giải thích:
+Explanation:
 
-- uid là tên đăng nhập trong ví dụ.
-- DN xác định vị trí duy nhất của entry trong directory.
-- cn trên group chứa tên role mà Tomcat có thể lấy.
-- uniqueMember trên group chứa DN của các user thuộc nhóm.
-- LDAP directory có nhiều schema khác nhau: AD thường dùng sAMAccountName, userPrincipalName, member hoặc memberOf; OpenLDAP có thể dùng uid, uniqueMember hoặc memberUid.
+- `uid` is the login username in this example.
+- The DN uniquely identifies the entry's location in the directory.
+- `cn` on the group holds the role name that Tomcat can extract.
+- `uniqueMember` on the group holds the DNs of member users.
+- LDAP directories vary in schema: AD commonly uses `sAMAccountName`, `userPrincipalName`, `member`, or `memberOf`; OpenLDAP may use `uid`, `uniqueMember`, or `memberUid`.
 
-Không sao chép nguyên userSearch/roleSearch của một directory sang directory khác trước khi xem schema và dữ liệu thực tế. Một filter đúng cú pháp nhưng sai thuộc tính có thể trả tập rỗng, gây lỗi phân quyền khó nhận biết.
+Do not copy `userSearch`/`roleSearch` verbatim from one directory to another without inspecting the actual schema and sample entries. A syntactically valid filter with the wrong attribute returns an empty result set, creating subtle authorization failures.
 
-### 4.1. Phân biệt LDAP DN và tên đăng nhập
+### 4.1. Distinguishing LDAP DN from login username
 
-Tên nhập trong form có thể là alice hoặc alice@example.internal. DN thực có thể là uid=alice,ou=people,dc=example,dc=internal. Cả hai không nhất thiết giống nhau.
+The username typed into a form may be `alice` or `alice@example.internal`. The actual DN may be `uid=alice,ou=people,dc=example,dc=internal`. The two do not have to look alike.
 
-- userPattern thích hợp khi DN được xây dựng theo quy tắc cố định từ username.
-- userSearch thích hợp khi username không nằm trực tiếp trong DN, khi user ở nhiều OU hoặc khi ứng dụng cho đăng nhập bằng email/UPN.
+- `userPattern` works well when DNs follow a fixed rule derived from the username.
+- `userSearch` works well when usernames are not directly embedded in the DN, when users span multiple OUs, or when the app allows logging in with email/UPN.
 
-Không dùng username làm LDAP DN nếu hệ thống directory không có cấu trúc đó; chọn search filter dựa trên một thuộc tính có thể định danh duy nhất user.
+Do not force usernames as LDAP DNs if the directory lacks that structure; choose a search filter based on an attribute that uniquely identifies each user.
 
-## 5. JNDIRealm ở đâu trong cấu hình Tomcat?
+## 5. Where does JNDIRealm sit in Tomcat configuration?
 
-Realm là thành phần của Catalina container. Trong cấu hình Tomcat, có thể đặt Realm dưới Engine, Host hoặc Context:
+A Realm is a component of the Catalina container. In Tomcat configuration, a Realm can sit under `Engine`, `Host`, or `Context`:
 
-| Vị trí | Phạm vi | Khi nên dùng |
+| Location | Scope | When to use |
 |---|---|---|
-| Engine | Mặc định cho các Host và Context con, trừ nơi bị override | Chính sách danh tính chung cho cả instance |
-| Host | Mặc định cho các Context trong virtual Host đó, trừ nơi bị override | Các ứng dụng cùng hostname/tenant dùng directory chung |
-| Context | Chỉ web application tương ứng | Ứng dụng có base DN, nhóm và chính sách riêng |
+| `Engine` | Default for child Hosts and Contexts unless overridden | Instance-wide shared identity policy |
+| `Host` | Default for Contexts under that virtual Host unless overridden | Apps under the same hostname/tenant sharing a directory |
+| `Context` | That specific web application only | App with its own base DN, groups, and policy |
 
-Ví dụ Realm cấp Host trong CATALINA_BASE/conf/server.xml:
+Example Host-level Realm in `CATALINA_BASE/conf/server.xml`:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -167,15 +167,15 @@ Ví dụ Realm cấp Host trong CATALINA_BASE/conf/server.xml:
 </Engine>
 ~~~
 
-Đây là đoạn minh họa nhúng trong cấu trúc server.xml, không phải toàn bộ server.xml thay thế cấu hình đang chạy. Với service account/directory không cho anonymous search, cần bổ sung các thiết lập bind tìm kiếm thích hợp. LDAPS yêu cầu JVM tin cậy certificate chain của directory server và kiểm tra hostname thành công.
+This snippet illustrates placement inside `server.xml`, not a full file replacing a running config. For directories or service accounts disallowing anonymous search, add the appropriate search bind settings. LDAPS requires the JVM to trust the directory server's certificate chain and pass hostname verification.
 
-Nếu muốn gắn Realm riêng cho một ứng dụng, một Context descriptor ngoài WAR có thể đặt tại:
+To attach a dedicated Realm to one application, place an external Context descriptor at:
 
 ~~~text
 CATALINA_BASE/conf/Catalina/localhost/portal.xml
 ~~~
 
-Nội dung:
+Contents:
 
 ~~~xml
 <Context>
@@ -188,26 +188,26 @@ Nội dung:
 </Context>
 ~~~
 
-Tên descriptor portal.xml tương ứng với Context /portal theo cơ chế tự triển khai thông thường. Realm đặt ở Context ghi đè Realm được thừa kế từ Host/Engine cho web application đó.
+The descriptor filename `portal.xml` corresponds to Context `/portal` under standard auto-deployment conventions. A Context-level Realm overrides any Realm inherited from Host/Engine for that web application.
 
-### 5.1. Một container có tối đa một Realm trực tiếp
+### 5.1. A container can have at most one direct Realm
 
-Mỗi Engine, Host hoặc Context chỉ chứa một Realm trực tiếp. Có thể dùng CombinedRealm hoặc LockOutRealm để bọc nhiều Realm con khi thực sự cần. Không chèn hai Realm độc lập cùng cấp rồi giả định Tomcat sẽ tự chọn theo username.
+Each Engine, Host, or Context accepts only one direct Realm. Use `CombinedRealm` or `LockOutRealm` to wrap multiple child Realms when genuinely required. Never insert two independent sibling Realms at the same level expecting Tomcat to choose based on username.
 
-Nếu JNDIRealm được đặt ở Engine cho toàn bộ instance, một thay đổi về bind account hoặc LDAP server có thể ảnh hưởng đồng thời nhiều WAR. Chọn phạm vi nhỏ nhất phù hợp yêu cầu, kiểm tra cả các ứng dụng quản trị được bảo vệ bởi Realm thừa kế.
+If `JNDIRealm` is placed on the Engine for the whole instance, changing a bind account or LDAP server affects multiple WARs at once. Choose the narrowest scope fitting your requirements, and verify administrative apps protected by inherited Realms too.
 
-## 6. Hai cách tìm user: userPattern và userSearch
+## 6. Two ways to locate users: userPattern and userSearch
 
-### 6.1. Cách 1: DN có thể suy ra bằng userPattern
+### 6.1. Approach 1: DN can be derived via userPattern
 
-Nếu mọi user có DN cùng mẫu:
+If all users share the same DN template:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=internal
 uid=bob,ou=people,dc=example,dc=internal
 ~~~
 
-thì cấu hình:
+then configure:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -218,13 +218,13 @@ thì cấu hình:
        roleName="cn" />
 ~~~
 
-Khi người dùng nhập alice, JNDIRealm thay {0} trong userPattern để tạo DN tương ứng. Nếu directory cho phép bind theo DN đó, Realm có thể xác thực mà không cần tìm kiếm user trước.
+When a user enters `alice`, `JNDIRealm` substitutes `{0}` in `userPattern` to form the corresponding DN. If the directory allows binding with that DN, the Realm can authenticate without searching for the user first.
 
-Hạn chế: nếu người dùng nằm trong nhiều OU khác nhau hoặc DN không chứa username ổn định, mẫu này không còn phù hợp.
+Limitation: if users reside in multiple different OUs or DNs do not contain a stable username, this pattern no longer works.
 
-### 6.2. Cách 2: tìm entry theo userSearch
+### 6.2. Approach 2: locate the entry via userSearch
 
-Với cấu trúc user phức tạp hoặc hỗ trợ đăng nhập bằng email:
+For complex user trees or email-based logins:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -238,68 +238,68 @@ Với cấu trúc user phức tạp hoặc hỗ trợ đăng nhập bằng email
        roleName="cn" />
 ~~~
 
-Giải thích:
+Explanation:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| userBase | DN làm gốc tìm user |
-| userSearch | LDAP filter, {0} là username do client cung cấp |
-| userSubtree | true để tìm trong toàn bộ cây con thay vì chỉ một cấp |
-| userPattern | Mẫu DN trực tiếp, thường chọn thay cho userSearch |
-| connectionName | DN hoặc tên tài khoản dùng để bind phục vụ search |
-| connectionPassword | Secret của tài khoản search/bind, nếu directory yêu cầu |
+| `userBase` | Base DN for user searches |
+| `userSearch` | LDAP filter; `{0}` is the client-supplied username |
+| `userSubtree` | `true` to search the entire subtree instead of one level |
+| `userPattern` | Direct DN pattern, normally chosen instead of `userSearch` |
+| `connectionName` | DN or account name used to bind for searches |
+| `connectionPassword` | Secret for the search/bind account, if required by the directory |
 
-Nếu dùng userSearch, cần bảo đảm kết quả tìm kiếm xác định được user entry duy nhất. Search filter quá rộng không chỉ làm chậm LDAP mà còn tạo nguy cơ chọn nhầm người dùng hoặc làm logic login khó dự đoán.
+When using `userSearch`, ensure search results uniquely identify a single user entry. Overly broad filters both slow down LDAP and risk matching the wrong user or making login behavior unpredictable.
 
-### 6.3. LDAP filter và XML escaping
+### 6.3. LDAP filters and XML escaping
 
-Ví dụ filter kết hợp objectClass và uid:
+Example filter combining `objectClass` and `uid`:
 
 ~~~xml
 userSearch="(&amp;(objectClass=person)(uid={0}))"
 ~~~
 
-Dấu & trong LDAP filter phải được mã hóa thành &amp; khi đặt trong XML attribute. Nếu không, server.xml có thể không parse được và Tomcat có thể từ chối khởi động.
+The `&` character in an LDAP filter must be escaped as `&amp;` inside an XML attribute. Otherwise `server.xml` may fail to parse and Tomcat may refuse to start.
 
-Không tạo LDAP filter tùy ý bằng cách nối chuỗi request bên trong ứng dụng. Dùng các placeholder và cơ chế tìm kiếm của Realm, xác minh cách phiên bản Tomcat xử lý escaping, đồng thời kiểm tra input username theo chính sách tài khoản. Với custom LDAP integration, dùng bộ escape filter value theo RFC 4515.
+Never construct arbitrary LDAP filters by concatenating request strings inside application code. Use Realm placeholders and search facilities, verify how your Tomcat version handles escaping, and validate username inputs against account policies. In custom LDAP integrations, escape filter values per RFC 4515.
 
-## 7. Xác thực bằng LDAP bind và so sánh mật khẩu
+## 7. Authentication via LDAP bind vs. password comparison
 
-JNDIRealm có hai cơ chế chính:
+`JNDIRealm` supports two main mechanisms:
 
-### 7.1. Bind mode: lựa chọn ưu tiên
+### 7.1. Bind mode: the preferred choice
 
-Nếu không cấu hình userPassword, JNDIRealm mặc định xác thực người dùng bằng cách bind tới LDAP với DN user và password đã nhập. LDAP server kiểm tra credential và trả thành công/thất bại.
+If `userPassword` is not configured, `JNDIRealm` defaults to authenticating by binding to LDAP with the user's DN and entered password. The LDAP server verifies the credential and returns success/failure.
 
 ~~~mermaid
 flowchart TD
-    A[Username + password] --> B[Định vị DN user]
-    B --> C[LDAP bind bằng user DN và password]
-    C --> D{Bind thành công?}
-    D -->|Không| E[Từ chối xác thực]
-    D -->|Có| F[Tìm group và roles]
+    A[Username + password] --> B[Locate user DN]
+    B --> C[LDAP bind with user DN and password]
+    C --> D{Bind succeeded?}
+    D -->|No| E[Reject authentication]
+    D -->|Yes| F[Search groups and roles]
     F --> G[Principal + role set]
 ~~~
 
-Trong bind mode, Tomcat không cần đọc hash mật khẩu từ LDAP directory. Directory có thể giữ password dưới dạng hash hoặc dùng cơ chế lưu nội bộ; JNDIRealm chỉ nhận kết quả bind. Đây thường là mô hình an toàn và tương thích hơn việc cấp quyền đọc userPassword cho một service account.
+In bind mode, Tomcat does not need to read password hashes from the LDAP directory. The directory can store hashes or use internal mechanisms; `JNDIRealm` simply receives the bind result. This is generally safer and more compatible than granting a service account read access to `userPassword`.
 
-Lưu ý password vẫn đi từ browser đến Tomcat qua cơ chế đăng nhập HTTP và từ Tomcat đến LDAP qua kết nối directory. Cả hai đoạn truyền phải được bảo vệ bằng TLS; LDAPS/StartTLS không thay thế HTTPS phía browser.
+Note that passwords still travel from the browser to Tomcat via the HTTP login mechanism and from Tomcat to LDAP over the directory connection. Both legs must be protected with TLS; LDAPS/StartTLS does not replace browser-side HTTPS.
 
-### 7.2. Comparison mode: chỉ khi có lý do cụ thể
+### 7.2. Comparison mode: only for specific reasons
 
-Nếu cấu hình userPassword, JNDIRealm lấy một thuộc tính password từ user entry và so sánh credential ở phía Realm. Cách này có các bất lợi:
+If `userPassword` is configured, `JNDIRealm` reads a password attribute from the user entry and compares credentials on the Realm side. This approach has drawbacks:
 
-- LDAP service account phải có quyền đọc thuộc tính password, điều nhiều directory không cho phép.
-- Ứng dụng/Realm phải hiểu định dạng hash và thuật toán tương ứng.
-- Tăng bề mặt tiếp xúc với dữ liệu mật khẩu.
+- The LDAP service account must have read permission on the password attribute, which many directories forbid.
+- The application/Realm must understand the exact hash format and algorithm.
+- Expands exposure surface for password data.
 
-Không đặt userPassword trong cấu hình bind thông thường. Không chuyển sang comparison mode chỉ để “khắc phục invalid credentials” mà chưa kiểm tra DN, password, quyền search và chính sách LDAP.
+Do not set `userPassword` in standard bind configurations. Never switch to comparison mode just to "fix invalid credentials" without first checking DN, password, search permissions, and LDAP policies.
 
-## 8. Lấy role từ LDAP groups
+## 8. Retrieving roles from LDAP groups
 
-Tomcat authorization dùng tên role dạng chuỗi. JNDIRealm có thể chuyển thông tin nhóm ở directory thành những role này.
+Tomcat authorization operates on string role names. `JNDIRealm` can translate directory group memberships into those roles.
 
-Giả sử:
+Suppose:
 
 ~~~ldif
 dn: cn=APP_ADMIN,ou=groups,dc=example,dc=internal
@@ -308,7 +308,7 @@ cn: APP_ADMIN
 uniqueMember: uid=alice,ou=people,dc=example,dc=internal
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~xml
 roleBase="ou=groups,dc=example,dc=internal"
@@ -317,25 +317,25 @@ roleName="cn"
 roleSubtree="true"
 ~~~
 
-Ở đây:
+Here:
 
-- roleBase là điểm bắt đầu tìm group.
-- roleSearch tìm group chứa thành viên đang xác thực.
-- {0} trong roleSearch là DN của user.
-- roleName chỉ thuộc tính được đọc làm tên role, ví dụ APP_ADMIN.
-- roleSubtree quyết định tìm trên toàn bộ cây con hay chỉ một cấp.
+- `roleBase` is the starting point for group searches.
+- `roleSearch` finds groups containing the authenticating member.
+- `{0}` in `roleSearch` is the user's DN.
+- `roleName` specifies the attribute read as the role name, e.g., `APP_ADMIN`.
+- `roleSubtree` controls searching the whole subtree vs. a single level.
 
-Nếu user thuộc hai nhóm APP_VIEWER và APP_ADMIN, Tomcat có thể gán cả hai tên role cho Principal sau khi truy vấn.
+If a user belongs to both `APP_VIEWER` and `APP_ADMIN`, Tomcat can assign both role names to the `Principal` after the query.
 
-### 8.1. Các placeholder trong roleSearch
+### 8.1. Placeholders in roleSearch
 
-| Placeholder | Giá trị được thay |
+| Placeholder | Substituted value |
 |---|---|
-| {0} | Distinguished name (DN) của user |
-| {1} | Tên đăng nhập của user |
-| {2} | Giá trị thuộc tính user do userRoleAttribute chỉ định |
+| `{0}` | User's distinguished name (DN) |
+| `{1}` | User's login username |
+| `{2}` | Value of the user attribute specified by `userRoleAttribute` |
 
-Ví dụ directory theo RFC 2307 dùng posixGroup với memberUid chứa username, không chứa DN:
+Example directory following RFC 2307 using `posixGroup` where `memberUid` holds the username rather than a DN:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -349,40 +349,40 @@ Ví dụ directory theo RFC 2307 dùng posixGroup với memberUid chứa usernam
        roleSubtree="true" />
 ~~~
 
-Nếu directory dùng một thuộc tính khác để tìm membership, userRoleAttribute cho phép lấy giá trị thuộc tính đó làm {2}. Khi cấu hình roleNested=true, cách thay placeholder cho các vòng tìm nhóm lồng nhau khác với tìm group trực tiếp; cần đối chiếu schema thực tế và tài liệu của đúng bản Tomcat.
+If the directory uses another attribute to match membership, `userRoleAttribute` lets you extract that attribute's value as `{2}`. When `roleNested=true` is configured, placeholder substitution on nested group iterations differs from direct group lookups; check the actual schema and documentation for your exact Tomcat version.
 
-### 8.2. Role trực tiếp trên user entry
+### 8.2. Roles directly on the user entry
 
-Một số directory lưu vai trò ở một thuộc tính đa giá trị trong user entry. Có thể dùng userRoleName để lấy role mà không cần role search hoặc kết hợp với role search.
+Some directories store roles in a multi-valued attribute on the user entry itself. `userRoleName` can extract roles without a group search, or combined with a group search.
 
-Ví dụ:
+Example:
 
 ~~~xml
 userRoleName="applicationRoles"
 ~~~
 
-Khi đó user entry phải thực sự có applicationRoles với các giá trị phù hợp, chẳng hạn APP_VIEWER. Đừng mặc định memberOf trong Active Directory luôn chứa đúng tên role dạng cn mà ứng dụng yêu cầu; giá trị memberOf thường là DN của group và cần xem xét cách ánh xạ trước khi dùng.
+The user entry must genuinely hold `applicationRoles` with appropriate values such as `APP_VIEWER`. Never assume Active Directory's `memberOf` always contains plain `cn` role names expected by the application; `memberOf` values are typically group DNs and require evaluating how they are mapped before use.
 
 ### 8.3. Nested groups
 
-Nếu nhóm APP_ADMIN là thành viên của nhóm APP_OPERATORS, user có thể được hưởng vai trò gián tiếp theo chính sách tổ chức. JNDIRealm hỗ trợ roleNested=true để tìm các group lồng nhau theo logic recursive search.
+If group `APP_ADMIN` is a member of `APP_OPERATORS`, a user may inherit indirect roles per organizational policy. `JNDIRealm` supports `roleNested=true` to traverse nested groups recursively.
 
 ~~~xml
 roleNested="true"
 ~~~
 
-Đổi lại, nested search có thể tạo thêm nhiều truy vấn, tăng thời gian login và rủi ro truy vấn vòng/độ sâu lớn nếu directory tổ chức phức tạp. Hãy:
+In return, nested searches can issue additional queries, increase login latency, and risk cycles or deep recursion in complex directory hierarchies. Make sure to:
 
-1. Xác định group schema thực tế và chiều sâu cần hỗ trợ.
-2. Đo số lượng truy vấn và độ trễ khi người dùng thuộc nhiều nhóm.
-3. Kiểm tra kết quả role khi nhóm thay đổi hoặc được lồng nhiều cấp.
-4. Đặt timeout phù hợp và theo dõi tải LDAP.
+1. Confirm the actual group schema and required nesting depth.
+2. Measure query counts and latency for users belonging to many groups.
+3. Test role resolution when groups change or nest multiple levels deep.
+4. Configure appropriate timeouts and monitor LDAP load.
 
-Không bật nested group cho toàn bộ hệ thống nếu nghiệp vụ chỉ cần group trực tiếp.
+Do not enable nested groups system-wide if business needs only require direct groups.
 
-## 9. Kết hợp JNDIRealm với security-constraint và BASIC authentication
+## 9. Combining JNDIRealm with security-constraint and BASIC authentication
 
-Chỉ khai báo Realm chưa đủ để bảo vệ URL. Web application cần dùng container-managed security trong WEB-INF/web.xml hoặc API tương đương. Ví dụ với ứng dụng portal.war và role APP_ADMIN:
+Declaring a Realm alone does not protect URLs. The web application must use container-managed security in `WEB-INF/web.xml` or an equivalent API. Example with `portal.war` and role `APP_ADMIN`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -416,25 +416,25 @@ Chỉ khai báo Realm chưa đủ để bảo vệ URL. Web application cần d�
 </web-app>
 ~~~
 
-Khi client truy cập /portal/admin/report:
+When a client accesses `/portal/admin/report`:
 
-- Chưa có credential phù hợp: Tomcat có thể trả 401 với WWW-Authenticate: Basic realm="Corporate Directory".
-- Có username/password hợp lệ nhưng user không mang role APP_ADMIN: Tomcat trả 403.
-- Credential hợp lệ và user có role APP_ADMIN: request được chuyển đến Servlet/JSP tương ứng.
+- Without valid credentials: Tomcat may return 401 with `WWW-Authenticate: Basic realm="Corporate Directory"`.
+- With valid username/password lacking `APP_ADMIN`: Tomcat returns 403.
+- With valid credentials and `APP_ADMIN`: the request is dispatched to the target Servlet/JSP.
 
-HTTP Basic chỉ mã hóa username:password bằng Base64, không mã hóa bí mật. Vì vậy BASIC authentication bắt buộc phải được bảo vệ bằng HTTPS từ browser đến điểm kết thúc TLS.
+HTTP Basic only Base64-encodes `username:password`—it does not encrypt secrets. Therefore, BASIC authentication must be protected by HTTPS from the browser to the TLS termination point.
 
-transport-guarantee CONFIDENTIAL mô tả yêu cầu transport security của Servlet. Khi Tomcat đứng sau reverse proxy TLS, phải cấu hình chính xác forwarded scheme, cổng redirect và bảo đảm không cho phép client Internet vào thẳng backend HTTP. Không coi đoạn XML này là đủ để tự bảo vệ toàn bộ đường mạng.
+`transport-guarantee CONFIDENTIAL` states the Servlet's transport requirement. When Tomcat sits behind a TLS reverse proxy, configure forwarded scheme, redirect ports, and block Internet clients from hitting backend HTTP directly. Do not treat this XML snippet alone as securing the entire network path.
 
-### 9.1. Phân biệt realm-name trong BASIC và JNDIRealm
+### 9.1. Distinguishing realm-name in BASIC from JNDIRealm
 
-realm-name trong login-config là nhãn vùng xác thực trình bày cho client HTTP Basic; nó không phải địa chỉ LDAP, tên LDAP Realm class hay DN của service account. JNDIRealm được cấu hình ở Tomcat Context/Host/Engine, còn login-config ở WAR quy định cách lấy credential từ client.
+`realm-name` in `login-config` is the protection-space label presented to HTTP Basic clients; it is not the LDAP address, the Realm class name, or the service account DN. `JNDIRealm` is configured on Tomcat's Context/Host/Engine, while `login-config` in the WAR defines how credentials are collected from clients.
 
-Không điền hostname LDAP vào realm-name với hy vọng Tomcat tự kết nối LDAP. Thiếu JNDIRealm hoặc Realm phù hợp ở Catalina thì BASIC vẫn được kích hoạt nhưng dữ liệu xác thực có thể không xuất phát từ directory mong muốn.
+Do not type an LDAP hostname into `realm-name` expecting Tomcat to connect to LDAP automatically. Without `JNDIRealm` or a suitable Realm configured in Catalina, BASIC still activates, yet authentication data will not come from the intended directory.
 
-### 9.2. Dùng Principal và role trong Servlet
+### 9.2. Using Principal and roles in a Servlet
 
-Sau khi request được container xác thực, ứng dụng có thể đọc:
+Once the container authenticates the request, the application can inspect:
 
 ~~~java
 package com.example.portal;
@@ -465,25 +465,25 @@ public class WhoAmIServlet extends HttpServlet {
 }
 ~~~
 
-Đây là ví dụ học tập chỉ hiển thị cờ boolean và được bảo vệ bằng web.xml ở trên; không phản chiếu username hoặc DN chưa được escape vào JSON bằng nối chuỗi. Trong ứng dụng thực, dùng JSON serializer để tránh lỗi encoding/escaping. Không công bố role nội bộ hoặc thông tin tổ chức cho người dùng không được phép.
+This is a learning example outputting only boolean flags and protected by `web.xml` above; never reflect unescaped usernames or DNs into JSON via string concatenation. In real applications, use a JSON serializer to avoid encoding/escaping bugs. Never expose internal roles or organizational metadata to unauthorized users.
 
-request.isUserInRole trả kết quả dựa trên Principal/roles đã được Realm và các quy tắc role reference của Servlet gán. Nếu kết quả false trong khi account chắc chắn nằm trong AD group, kiểm tra tên role thực tế mà JNDIRealm trả về chứ không chỉ kiểm tra password login.
+`request.isUserInRole` evaluates based on the `Principal`/roles assigned by the Realm and Servlet role-reference rules. If it returns false when the account is definitely in the AD group, inspect the exact role strings returned by `JNDIRealm` rather than checking password login alone.
 
-### 9.3. Kiểm soát theo method và theo nghiệp vụ
+### 9.3. Controlling by method and business logic
 
-Security constraint có thể bảo vệ một URL pattern hoặc nhóm HTTP method. Tuy nhiên, kiểm tra role ở cấp URL không giải quyết hết vấn đề quyền theo đối tượng:
+A `security-constraint` can protect a URL pattern or set of HTTP methods. However, URL-level role checks do not solve object-level permissions:
 
-- Người dùng APP_VIEWER có thể được xem danh sách đơn hàng nhưng chỉ xem đơn hàng thuộc tenant của mình.
-- APP_ADMIN ở một phòng ban không nhất thiết được sửa dữ liệu của phòng ban khác.
-- Một endpoint có thể yêu cầu phân quyền theo owner, trạng thái workflow hoặc phạm vi dữ liệu.
+- An `APP_VIEWER` user may view the order list, but only orders belonging to their tenant.
+- An `APP_ADMIN` in one department is not necessarily permitted to modify data in another department.
+- An endpoint may require permissions based on owner, workflow state, or data scope.
 
-Vì vậy, ngoài role của Tomcat, service layer phải kiểm tra quyền theo tài nguyên và ngữ cảnh nghiệp vụ. Không biến một LDAP group quá rộng thành quyền quản trị mọi chức năng.
+Therefore, alongside Tomcat roles, the service layer must enforce permissions on resources and business context. Never turn an overly broad LDAP group into unrestricted admin access across every feature.
 
-## 10. FORM authentication với JNDIRealm
+## 10. FORM authentication with JNDIRealm
 
-Với ứng dụng web cần trang đăng nhập thay vì hộp thoại Basic của browser, có thể dùng FORM authentication do container quản lý.
+For web applications needing a custom login page rather than the browser's Basic prompt, container-managed FORM authentication can be used.
 
-Ví dụ web.xml:
+Example `web.xml`:
 
 ~~~xml
 <security-constraint>
@@ -512,55 +512,55 @@ Ví dụ web.xml:
 </security-role>
 ~~~
 
-Trang login.jsp có form theo quy ước Servlet:
+`login.jsp` with a Servlet-convention form:
 
 ~~~jsp
 <%@ page contentType="text/html;charset=UTF-8" pageEncoding="UTF-8" %>
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Đăng nhập cổng nội bộ</title>
+    <title>Internal Portal Sign In</title>
 </head>
 <body>
     <form method="post" action="j_security_check">
-        <label for="username">Tài khoản</label>
+        <label for="username">Username</label>
         <input id="username" name="j_username" autocomplete="username" required>
 
-        <label for="password">Mật khẩu</label>
+        <label for="password">Password</label>
         <input id="password" name="j_password" type="password"
                autocomplete="current-password" required>
 
-        <button type="submit">Đăng nhập</button>
+        <button type="submit">Sign In</button>
     </form>
 </body>
 </html>
 ~~~
 
-Các tên j_username, j_password và action j_security_check thuộc quy ước FORM authentication của Servlet. Không tự viết Servlet nhận POST /j_security_check nếu mục tiêu là dùng Authenticator chuẩn của container. Đường dẫn form cần được sinh theo context path và vị trí thực tế của trang đăng nhập để tránh gửi nhầm sang Context khác.
+The names `j_username`, `j_password`, and action `j_security_check` belong to the Servlet FORM authentication contract. Do not write a custom Servlet handling `POST /j_security_check` when intending to use the container's standard Authenticator. Generate the form path using the context path and actual login page location to avoid posting into a different Context.
 
-Khi người dùng truy cập tài nguyên bảo vệ, Tomcat có thể lưu request ban đầu, chuyển người dùng đến login page, xác thực bằng Realm và tiếp tục xử lý request sau login. Phải kiểm tra session cookie, HTTPS, timeout và chống session fixation. Việc đăng nhập bằng LDAP không tự làm toàn bộ form miễn nhiễm CSRF hay XSS.
+When a user accesses a protected resource, Tomcat can save the original request, send the user to the login page, authenticate via the Realm, and resume the request afterward. Verify session cookies, HTTPS, timeouts, and session fixation protection. Authenticating via LDAP does not make the form immune to CSRF or XSS.
 
-### 10.1. Chọn BASIC hay FORM
+### 10.1. Choosing BASIC or FORM
 
-| Khía cạnh | BASIC | FORM |
+| Aspect | BASIC | FORM |
 |---|---|---|
-| Giao diện | Trình duyệt/client hiển thị HTTP Basic challenge | Trang đăng nhập thuộc ứng dụng |
-| Credential | Authorization header mỗi lần cần thiết | Form j_security_check; container quản lý trạng thái xác thực |
-| Trải nghiệm logout | Có thể khó xóa credential browser cache | Có thể tích hợp session logout theo ứng dụng |
-| Yêu cầu HTTPS | Bắt buộc trong thực tế | Bắt buộc trong thực tế |
-| Tích hợp JNDIRealm | Có | Có |
+| Interface | Browser/client displays HTTP Basic challenge | Application-owned login page |
+| Credentials | `Authorization` header whenever required | `j_security_check` form; container manages auth state |
+| Logout experience | Difficult to clear browser-cached credentials | Can integrate application session logout |
+| HTTPS requirement | Mandatory in practice | Mandatory in practice |
+| `JNDIRealm` integration | Yes | Yes |
 
-Chọn phương thức dựa trên loại client và UX. Dù chọn phương thức nào, Realm vẫn quyết định xác thực/roles, và role checks của Servlet vẫn có hiệu lực.
+Choose based on client type and UX. Either way, the Realm governs authentication/roles, and Servlet role checks remain active.
 
-## 11. Tích hợp Microsoft Active Directory
+## 11. Microsoft Active Directory integration
 
-AD là LDAP-compatible directory nhưng cách đặt user/group và tên đăng nhập có thể khác OpenLDAP. Hai trường hợp thường gặp:
+AD is an LDAP-compatible directory, though user/group layouts and login names often differ from OpenLDAP. Two common patterns:
 
-- Người dùng đăng nhập bằng sAMAccountName, ví dụ alice.
-- Người dùng đăng nhập bằng userPrincipalName (UPN), ví dụ alice@corp.example.internal.
+- Users log in with `sAMAccountName`, such as `alice`.
+- Users log in with `userPrincipalName` (UPN), such as `alice@corp.example.internal`.
 
-Ví dụ cấu hình định vị user theo sAMAccountName, group theo member:
+Example locating users by `sAMAccountName` and groups by `member`:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -578,65 +578,65 @@ Ví dụ cấu hình định vị user theo sAMAccountName, group theo member:
        readTimeout="5000" />
 ~~~
 
-Đây là cấu hình minh họa cấu trúc; REPLACE_WITH_SECRET_AT_DEPLOYMENT không phải mật khẩu có thể sử dụng. Trong production, cấp secret theo cơ chế cấu hình được quản lý, hạn chế quyền đọc file/biến chứa credential và tránh đưa password vào source control.
+This illustrates structure only; `REPLACE_WITH_SECRET_AT_DEPLOYMENT` is not a usable password. In production, supply secrets via managed configuration mechanisms, restrict read access on files/variables holding credentials, and keep passwords out of source control.
 
-Cần xác minh:
+Verify all of the following:
 
-1. DN service account đúng và được phép bind.
-2. Tài khoản được phép tìm người dùng ở userBase và đọc các thuộc tính cần thiết.
-3. roleBase thực sự chứa group của ứng dụng.
-4. Thuộc tính member của group chứa DN user, không phải một format khác.
-5. Tên role cn trả về chính xác như APP_ADMIN, APP_EMPLOYEE ở web.xml.
-6. Có cần nested group không.
-7. LDAPS certificate chain tin cậy và hostname trùng certificate.
+1. The service account DN is exact and allowed to bind.
+2. The account has permission to search users under `userBase` and read required attributes.
+3. `roleBase` actually contains the application's groups.
+4. The group's `member` attribute holds user DNs rather than another format.
+5. Returned `cn` role names match `APP_ADMIN`, `APP_EMPLOYEE` in `web.xml` exactly.
+6. Whether nested groups are required.
+7. The LDAPS certificate chain is trusted and the hostname matches the certificate.
 
-Nếu AD groups nằm ngoài OU=App Groups, roleBase quá hẹp sẽ không tìm thấy nhóm. Không mở toàn bộ directory không giới hạn chỉ để khắc phục lỗi này; tìm OU phù hợp hoặc xây group dành riêng cho ứng dụng.
+If AD groups live outside `OU=App Groups`, an overly narrow `roleBase` will miss them. Do not open the entire directory unrestricted just to fix that; pick the proper OU or create dedicated application groups.
 
-### 11.1. AD memberOf và nested groups
+### 11.1. AD memberOf and nested groups
 
-Thuộc tính memberOf trên user thường chứa DN của group, không phải tên role đã chuẩn hóa. Nó có thể không phản ánh đầy đủ mọi cách tổ chức nested group hoặc primary group theo cách một ứng dụng mong đợi.
+A user's `memberOf` attribute usually holds group DNs rather than normalized role names. It may not reflect all nested groups or primary group memberships the way an application expects.
 
-JNDIRealm roleSearch với member={0} và roleNested=true có thể tìm nhóm trực tiếp rồi nhóm cha theo thuật toán của Realm. Tuy nhiên cần thử trên AD thực tế, kiểm tra hiệu năng, quyền service account và những khác biệt của schema; không giả định một thuộc tính memberOf là đủ cho mọi trường hợp.
+`JNDIRealm` `roleSearch` with `member={0}` and `roleNested=true` can resolve direct and parent groups per the Realm's algorithm. Still, test against real AD, measure performance, check service account permissions, and check schema differences; never assume `memberOf` alone covers every case.
 
-### 11.2. Chuyển group directory thành role ứng dụng
+### 11.2. Translating directory groups into application roles
 
-Nếu group AD có tên CN=CN-IT-Operators,OU=Groups,..., không bắt buộc tên đó phù hợp trực tiếp với role trong ứng dụng.
+If an AD group is named `CN=CN-IT-Operators,OU=Groups,...`, that name may not suit application roles directly.
 
-Có hai hướng phổ biến:
+Two common options:
 
-- Đặt các group dành cho ứng dụng với cn chuẩn như APP_ADMIN, APP_SUPPORT; JNDIRealm có thể đọc cn thành role.
-- Nếu cần biến đổi phức tạp từ nhiều group thành quyền nghiệp vụ, dùng một lớp mapping/authorization có chủ đích ở ứng dụng hoặc một giải pháp IAM/IdP thích hợp.
+- Create application-specific groups with clean `cn` names such as `APP_ADMIN` and `APP_SUPPORT`; `JNDIRealm` reads `cn` directly as roles.
+- If complex mapping from multiple groups to business permissions is needed, implement an intentional mapping/authorization layer in the application or use an appropriate IAM/IdP solution.
 
-Đừng cho rằng JNDIRealm mặc định có một ngôn ngữ rule để ánh xạ mọi tên nhóm AD thành role tùy ý. Nó chủ yếu lấy tên role từ các thuộc tính của directory theo cấu hình Realm.
+Do not assume `JNDIRealm` has a built-in rule language to transform arbitrary AD group names into custom roles. It primarily extracts role strings from directory attributes per Realm settings.
 
-## 12. Kết nối LDAP phải được bảo mật
+## 12. LDAP connections must be secured
 
-Có hai đoạn TLS độc lập cần quan tâm:
+Two independent TLS legs matter:
 
 ~~~mermaid
 flowchart LR
     U[User browser] -->|HTTPS| P[Reverse proxy / Tomcat]
-    P -->|HTTPS hoặc HTTP tin cậy| T[Tomcat web application]
-    T -->|LDAPS hoặc LDAP + StartTLS| L[LDAP / AD]
+    P -->|HTTPS or trusted HTTP| T[Tomcat web application]
+    T -->|LDAPS or LDAP + StartTLS| L[LDAP / AD]
 ~~~
 
-HTTPS bảo vệ credential và session cookie từ browser tới ứng dụng. LDAPS/StartTLS bảo vệ LDAP bind password, dữ liệu nhóm và kết quả truy vấn giữa Tomcat với directory. Bảo mật một đoạn không tự bảo vệ đoạn còn lại.
+HTTPS protects credentials and session cookies from the browser to the application. LDAPS/StartTLS protects LDAP bind passwords, group data, and query results between Tomcat and the directory. Securing one leg does not protect the other.
 
 ### 12.1. LDAPS
 
-Thông thường:
+Typically:
 
 ~~~xml
 connectionURL="ldaps://ldap.example.internal:636"
 ~~~
 
-LDAPS dùng TLS ngay khi thiết lập kết nối tới directory. Java TLS stack phải tin cậy CA đã ký certificate LDAP server. Certificate phải còn hạn, đúng hostname và không dùng cấu hình TLS lỗi thời.
+LDAPS initiates TLS immediately upon connecting to the directory. The Java TLS stack must trust the CA that signed the LDAP server certificate. The certificate must be valid, match the hostname, and avoid deprecated TLS configurations.
 
-Không bỏ qua hostname verification hay trust manager kiểm tra certificate chỉ để làm kết nối “chạy được”. Lỗi chứng chỉ cần được giải quyết bằng CA/truststore và certificate hợp lệ.
+Never disable hostname verification or install a trust-all trust manager just to make a connection "work." Resolve certificate errors using valid CAs/truststores and proper certificates.
 
 ### 12.2. StartTLS
 
-Một lựa chọn khác là tạo LDAP connection rồi nâng cấp lên TLS:
+Another option is opening an LDAP connection and upgrading it to TLS:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -648,130 +648,130 @@ Một lựa chọn khác là tạo LDAP connection rồi nâng cấp lên TLS:
        roleName="cn" />
 ~~~
 
-useStartTls=true yêu cầu LDAP server và đường mạng hỗ trợ StartTLS. Không nhầm LDAP trên cổng 389 có StartTLS với LDAP plaintext. Đừng cho phép fallback về plaintext nếu server từ chối TLS mà vẫn tiếp tục gửi credential.
+`useStartTls=true` requires both the LDAP server and network path to support StartTLS. Do not confuse LDAP on port 389 with StartTLS with plaintext LDAP. Never permit silent fallback to plaintext if the server rejects TLS while continuing to send credentials.
 
-Tránh cấu hình kết hợp ldaps:// và useStartTls=true theo thói quen; hãy chọn một phương thức bảo mật, kiểm tra bằng client LDAP và log của hệ thống tương ứng.
+Avoid routinely combining `ldaps://` and `useStartTls=true`; pick one transport-security method and verify it with LDAP client tools and system logs.
 
-### 12.3. Truststore cho JVM chạy Tomcat
+### 12.3. Truststore for Tomcat's JVM
 
-Nếu LDAP server dùng CA nội bộ, JDK có thể chưa tin cậy CA đó. Quản trị viên có thể triển khai một truststore PKCS12 chứa certificate CA phù hợp và cấu hình JSSE để JVM nhận biết.
+If the LDAP server uses an internal CA, the JDK may not trust that CA out of the box. Administrators can deploy a PKCS12 truststore containing the CA certificate and configure JSSE for the JVM.
 
-Ví dụ các system properties thường được Java sử dụng:
+Common Java system properties:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/path/to/ldap-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Nếu truststore có password, cần cấp password qua cơ chế bí mật được quản lý, không ghi trong Git hoặc ví dụ công khai. Cấu hình JVM-wide truststore có thể ảnh hưởng các kết nối TLS khác của cùng tiến trình, nên cần kiểm thử các client HTTP/JDBC/TLS đang chạy chung.
+If the truststore has a password, supply it via a managed secret mechanism—never commit it in Git or public examples. A JVM-wide truststore affects all TLS connections in that process, so test shared HTTP/JDBC/TLS clients too.
 
-Những thông báo như PKIX path building failed, SSLHandshakeException, hostname mismatch hoặc certificate expired thường chỉ đến vấn đề truststore/certificate, không phải sai userSearch hay roleSearch.
+Messages like `PKIX path building failed`, `SSLHandshakeException`, hostname mismatch, or expired certificate usually point to truststore/certificate issues rather than wrong `userSearch` or `roleSearch`.
 
-### 12.4. Không đưa secret thật vào server.xml trong source repository
+### 12.4. Keep real secrets out of server.xml in source control
 
-Thuộc tính connectionPassword nếu cần để search phải chứa credential runtime của một service account có quyền đọc tối thiểu. Khuyến nghị:
+`connectionPassword`, when required for searching, should hold the runtime credential of a least-privilege service account. Recommendations:
 
-- Tạo tài khoản riêng phục vụ Tomcat, không dùng tài khoản quản trị domain.
-- Giới hạn quyền đọc user/group và phạm vi OU cần truy vấn.
-- Không cấp quyền ghi/sửa user, password hoặc group nếu nghiệp vụ không cần.
-- Cấp secret qua hệ thống quản lý bí mật và quy trình deploy có kiểm soát.
-- Khống chế quyền đọc cấu hình trên máy Tomcat, backup và log.
-- Xoay vòng credential định kỳ và kiểm thử chuyển đổi không gián đoạn.
+- Create a dedicated account for Tomcat; never use a domain admin account.
+- Limit read permissions strictly to required users/groups and OUs.
+- Do not grant write/modify rights on users, passwords, or groups unless needed.
+- Inject secrets through a secret management system and controlled deployment workflow.
+- Restrict read permissions on config files, backups, and logs on Tomcat hosts.
+- Rotate credentials periodically and test zero-downtime rollover.
 
-Tomcat hỗ trợ cơ chế thay thế property cho cấu hình XML tùy vào nguồn property được thiết lập. Nếu dùng placeholder:
+Tomcat supports property substitution in XML configs depending on the configured property source. If using a placeholder:
 
 ~~~xml
 connectionPassword="${ldap.bind.password}"
 ~~~
 
-phải cấu hình nguồn thuộc tính ldap.bind.password thực sự trước khi Tomcat parse server.xml. Đây không phải cú pháp tự động truy cập một secret manager bất kỳ. Tránh đưa secret vào command line hay log nếu hệ thống có thể đọc argv/process environment từ các tài khoản không phù hợp. Thông số cấp phát secret cụ thể phải tuân theo mô hình vận hành và bản Tomcat của tổ chức.
+ensure the `ldap.bind.password` property source is configured before Tomcat parses `server.xml`. It is not magic syntax that queries an arbitrary secret manager on its own. Avoid passing secrets on command lines or in logs where other accounts could read argv/process environments. Exact secret provisioning details must follow organizational standards and your Tomcat release.
 
-## 13. Phân biệt JNDIRealm với hệ thống SSO và identity provider
+## 13. Distinguishing JNDIRealm from SSO systems and identity providers
 
-Trong doanh nghiệp, cụm từ hệ thống danh tính có thể chỉ directory, identity provider (IdP), identity governance hoặc dịch vụ SSO. JNDIRealm chỉ giải quyết một phần trong bức tranh này.
+In enterprises, "identity system" can refer to a directory, an identity provider (IdP), identity governance, or an SSO service. `JNDIRealm` addresses only one slice of that picture.
 
-| Nhu cầu | JNDIRealm có phù hợp trực tiếp? | Hướng triển khai |
+| Need | Does JNDIRealm fit directly? | Implementation direction |
 |---|---|---|
-| Xác thực username/password trong LDAP/AD | Có | LDAP bind và user DN/search |
-| Đọc nhóm LDAP làm Servlet role | Có | roleSearch, roleName, userRoleName |
-| Dùng BASIC/FORM container-managed security | Có | web.xml + Authenticator + Realm |
-| Đăng nhập qua browser SSO với OIDC | Không phải chức năng sẵn có của JNDIRealm | OIDC client trong framework hoặc identity-aware gateway |
-| Đăng nhập qua SAML 2.0 với enterprise IdP | Không phải chức năng sẵn có của JNDIRealm | SAML service provider/component được hỗ trợ |
-| MFA challenge bằng TOTP/WebAuthn/push | Không do JNDIRealm tự tổ chức | IdP/MFA service và flow xác thực tương ứng |
-| Provision/deprovision account, SCIM | Không | IAM/identity governance service |
-| Authorization theo đối tượng, tenant và dữ liệu | Không đầy đủ | Service/application policy layer |
-| OAuth2 access token/JWT verification | Không | Security framework/API gateway và kiểm tra token |
+| Authenticate username/password against LDAP/AD | Yes | LDAP bind and user DN/search |
+| Read LDAP groups as Servlet roles | Yes | `roleSearch`, `roleName`, `userRoleName` |
+| Use container-managed BASIC/FORM security | Yes | `web.xml` + Authenticator + Realm |
+| Browser SSO via OIDC | Not built into `JNDIRealm` | OIDC client in framework or identity-aware gateway |
+| Enterprise IdP login via SAML 2.0 | Not built into `JNDIRealm` | Supported SAML service provider/component |
+| MFA challenges (TOTP/WebAuthn/push) | Not orchestrated by `JNDIRealm` | IdP/MFA service and corresponding auth flow |
+| Account provisioning/deprovisioning, SCIM | No | IAM/identity governance service |
+| Object-, tenant-, and data-level authorization | Incomplete | Service/application policy layer |
+| OAuth2 access token/JWT validation | No | Security framework/API gateway and token verification |
 
-### 13.1. Directory khác với browser SSO
+### 13.1. A directory differs from browser SSO
 
-JNDIRealm thường nhận username/password từ FORM hoặc BASIC và xác minh chúng với LDAP. User có thể phải nhập mật khẩu riêng ở mỗi ứng dụng được bảo vệ bằng FORM dù các ứng dụng cùng dùng một directory.
+`JNDIRealm` normally receives usernames/passwords via FORM or BASIC and checks them against LDAP. Users may have to re-enter passwords at each FORM-protected application even when all apps share one directory.
 
-Browser SSO theo OIDC hoặc SAML thường hoạt động bằng cách redirect đến IdP, xác thực với IdP rồi nhận token/assertion có kiểm tra chữ ký, issuer, audience, thời hạn và state/nonce phù hợp. Đó là một giao thức và threat model khác; không thể thay OIDC bằng việc trỏ JNDIRealm vào một URL IdP thông thường.
+Browser SSO via OIDC or SAML works by redirecting to an IdP, authenticating there, and receiving signed tokens/assertions checked for signature, issuer, audience, expiration, and state/nonce. That is a different protocol and threat model; you cannot turn `JNDIRealm` into OIDC by pointing it at an IdP URL.
 
-Nếu tổ chức đã có IdP chuẩn, hãy đánh giá việc dùng OIDC/SAML thay cho ứng dụng trực tiếp xử lý mật khẩu LDAP. Điều này thuận lợi cho MFA, login policy tập trung, giảm việc ứng dụng tiếp nhận password và hỗ trợ luồng SSO nhất quán.
+If your organization already operates a standard IdP, evaluate OIDC/SAML instead of having apps handle LDAP passwords directly. That simplifies MFA, centralizes login policies, reduces password handling in apps, and supports consistent SSO flows.
 
-### 13.2. Tomcat SingleSignOn Valve không phải OIDC provider
+### 13.2. Tomcat SingleSignOn Valve is not an OIDC provider
 
-Tomcat có SingleSignOn Valve cho một số trường hợp chia sẻ trạng thái container authentication giữa các Context của cùng Host. Nó không tự biến LDAP directory thành một OIDC/SAML identity provider, cũng không tạo federated SSO xuyên domain hay thiết bị.
+Tomcat offers `SingleSignOn` Valve to share container authentication state across Contexts on the same Host. It does not turn an LDAP directory into an OIDC/SAML identity provider, nor does it provide cross-domain or cross-device federated SSO.
 
-Không đặt SingleSignOn Valve rồi giả định doanh nghiệp đã có SSO đa ứng dụng theo chuẩn hiện đại. Khi tích hợp hệ thống danh tính tập trung, cần xác định rõ giao thức liên kết danh tính, quản lý phiên, logout, thu hồi quyền và trust boundary.
+Do not drop in `SingleSignOn` Valve and assume you have modern multi-app enterprise SSO. When integrating centralized identity systems, explicitly define federation protocols, session management, logout, revocation, and trust boundaries.
 
-### 13.3. Không lấy identity từ header tùy ý
+### 13.3. Never accept identity from arbitrary headers
 
-Trong mô hình identity-aware proxy, gateway có thể gửi header chứa username/roles đến ứng dụng. Nếu backend tin header do bất kỳ client Internet nào gửi, kẻ tấn công có thể giả mạo danh tính.
+In an identity-aware proxy setup, a gateway may forward headers carrying username/roles to the app. If the backend trusts headers from arbitrary Internet clients, attackers can spoof identities.
 
-Phải bảo đảm:
+Ensure that:
 
-- Backend chỉ nhận lưu lượng từ gateway tin cậy.
-- Gateway xóa các header danh tính do client tự đặt và gắn header đã xác thực.
-- Có cơ chế xác nhận kết nối/identity giữa gateway và backend theo threat model.
-- Ứng dụng không nhầm các header forwarding với Principal đã được Realm xác thực.
+- The backend accepts traffic exclusively from the trusted gateway.
+- The gateway strips client-supplied identity headers and sets verified ones.
+- Gateway-to-backend connectivity/identity is verified per threat model.
+- The app does not confuse forwarded headers with a Realm-authenticated `Principal`.
 
-Không trộn role trong LDAP với role header từ proxy mà không có quy tắc kiểm chứng và ưu tiên rõ ràng.
+Never mix LDAP roles with proxy-forwarded role headers without explicit verification and precedence rules.
 
-## 14. Thay đổi nhóm và phiên đăng nhập đang hoạt động
+## 14. Group changes and active login sessions
 
-Một rủi ro vận hành quan trọng là nhầm giữa dữ liệu LDAP đã thay đổi và quyền của phiên đã đăng nhập vào Tomcat.
+A major operational risk is assuming LDAP updates immediately alter permissions on active Tomcat sessions.
 
-Theo Realm Configuration How-To của Tomcat, thông tin Principal và roles có thể được cache cho thời gian của một lần đăng nhập. Với FORM authentication, dữ liệu xác thực có thể tồn tại đến khi session hết hạn hoặc được invalidate; với BASIC, thông tin xác thực của trình duyệt và container có thể được tái sử dụng theo cơ chế tương ứng.
+Per Tomcat's Realm Configuration How-To, `Principal` and role data may be cached for the duration of a login session. With FORM authentication, auth state can persist until the session expires or is invalidated; with BASIC, browser and container caching behave according to their respective mechanisms.
 
-Ví dụ:
+Example:
 
-1. Alice có APP_ADMIN khi đăng nhập lúc 09:00.
-2. Quản trị viên directory gỡ Alice khỏi APP_ADMIN lúc 09:05.
-3. Session FORM đang hoạt động trong Tomcat có thể còn Principal/role cũ.
-4. Request tiếp theo của Alice có thể chưa phản ánh ngay thay đổi nhóm nếu không có cơ chế kiểm tra lại.
+1. Alice holds `APP_ADMIN` when logging in at 09:00.
+2. Directory admin removes Alice from `APP_ADMIN` at 09:05.
+3. Active FORM session in Tomcat may still hold the old `Principal`/roles.
+4. Alice's next request may not reflect the group change immediately without a re-check mechanism.
 
-Vì vậy, yêu cầu thu hồi quyền trong vài giây không thể chỉ dựa vào việc sửa LDAP group. Cần quy trình:
+Therefore, requirements to revoke permissions within seconds cannot rely solely on editing an LDAP group. Establish procedures to:
 
-- Invalidate phiên của người dùng khi thu hồi quyền, nếu hệ thống hỗ trợ.
-- Giảm thời gian session cho tài nguyên nhạy cảm.
-- Bắt buộc reauthentication hoặc kiểm tra quyền từ nguồn chính sách sống đối với thao tác rủi ro cao.
-- Đưa sự kiện khóa tài khoản/thu hồi quyền từ IAM tới các ứng dụng nếu yêu cầu nghiệp vụ.
-- Giám sát các phiên còn hoạt động sau khi user bị vô hiệu hóa.
+- Invalidate user sessions upon privilege revocation where supported.
+- Shorten session lifetimes for sensitive resources.
+- Require reauthentication or query live policy sources for high-risk actions.
+- Propagate account-lock/revocation events from IAM to applications when required.
+- Monitor active sessions remaining open after a user is disabled.
 
-Không nhầm LDAP bind thành công của request trước với sự bảo đảm account vẫn được phép sử dụng ở thời điểm hiện tại.
+Do not mistake a prior request's successful LDAP bind for a guarantee that the account remains authorized right now.
 
-## 15. Tính sẵn sàng, timeout và LDAP connection pool
+## 15. Availability, timeouts, and LDAP connection pooling
 
-Đường đăng nhập phụ thuộc vào hệ thống LDAP/AD. Nếu directory chậm hoặc unreachable, login có thể treo, timeout hoặc thất bại. Một API không cần authentication cũng có thể bị ảnh hưởng nếu toàn bộ web application/container dùng đồng bộ nhiều tác vụ LDAP trên cùng worker threads.
+The login path depends on LDAP/AD. If the directory slows down or becomes unreachable, logins can hang, time out, or fail. Even unauthenticated APIs can suffer if synchronous LDAP operations tie up shared container worker threads.
 
-Tomcat 10.1 có các cấu hình đáng chú ý:
+Notable Tomcat 10.1 attributes:
 
-| Thuộc tính | Công dụng | Giá trị mặc định được tài liệu Tomcat 10.1 nêu |
+| Attribute | Purpose | Default noted in Tomcat 10.1 docs |
 |---|---|---|
-| connectionURL | URL LDAP chính | Phải cấu hình |
-| alternateURL | URL LDAP thay thế khi không kết nối socket được URL chính | Không có |
-| connectionTimeout | Giới hạn thời gian thiết lập kết nối LDAP | 5.000 ms |
-| readTimeout | Giới hạn thời gian đọc từ LDAP connection | 5.000 ms |
-| connectionPoolSize | Kích thước tối đa pool kết nối directory do Realm dùng | 1 |
-| userSubtree | Cho phép tìm user trong toàn bộ subtree | false |
-| roleSubtree | Cho phép tìm role trong toàn bộ subtree | false |
-| roleNested | Cho phép tìm nhóm lồng nhau | false |
+| `connectionURL` | Primary LDAP URL | Required |
+| `alternateURL` | Fallback LDAP URL when socket connection to primary fails | None |
+| `connectionTimeout` | Timeout for establishing LDAP connection | 5,000 ms |
+| `readTimeout` | Timeout for reading from LDAP connection | 5,000 ms |
+| `connectionPoolSize` | Maximum directory connection pool size used by Realm | 1 |
+| `userSubtree` | Allow searching users across entire subtree | `false` |
+| `roleSubtree` | Allow searching roles across entire subtree | `false` |
+| `roleNested` | Allow resolving nested groups | `false` |
 
-Các mặc định có thể khác ở nhánh Tomcat khác hoặc thay đổi khi nâng phiên bản; cần đối chiếu tài liệu đúng bản vá khi vận hành.
+Defaults may differ across Tomcat branches or patch updates; check docs for your exact release in production.
 
-Ví dụ cấu hình với hai endpoint LDAP và timeout:
+Example configuration with two LDAP endpoints and timeouts:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -789,39 +789,39 @@ Ví dụ cấu hình với hai endpoint LDAP và timeout:
        roleSubtree="true" />
 ~~~
 
-Các giá trị timeout và poolSize là ví dụ, không phải thông số tối ưu mặc định cho mọi hệ thống. Tăng pool có thể giúp login song song nhưng cũng làm tăng số kết nối tới directory. Cần đo latency, throughput và giới hạn LDAP server.
+These timeout and poolSize numbers are examples, not optimal defaults for all systems. Raising pool size aids concurrent logins yet increases connections to the directory. Measure latency, throughput, and LDAP server limits.
 
-### 15.1. alternateURL không phải failover tổng quát
+### 15.1. alternateURL is not universal failover
 
-Tomcat có thể thử alternateURL khi không thể thiết lập socket connection tới connectionURL. Không suy ra nó sẽ tự chuyển directory khi mọi loại lỗi xảy ra, chẳng hạn invalid credentials, sai Base DN, directory trả kết quả tìm kiếm không đầy đủ hoặc permission denied.
+Tomcat may fall back to `alternateURL` when it cannot establish a socket connection to `connectionURL`. Do not assume it switches directories on every error—such as invalid credentials, wrong Base DN, partial directory search results, or permission denied.
 
-Nếu LDAP được tổ chức thành cụm, sử dụng một endpoint HA/virtual service có cơ chế failover được kiểm soát hoặc cấu hình alternateURL phù hợp. Hai endpoint phải cùng chính sách directory/schema/replication để user và role không cho kết quả khác nhau.
+If LDAP runs as a cluster, place it behind a controlled HA/virtual endpoint or configure `alternateURL` properly. Both endpoints must share identical directory policy, schema, and replication so users and roles resolve consistently.
 
-### 15.2. Cẩn trọng với fail-open
+### 15.2. Watch out for fail-open behavior
 
-Nếu LDAP timeout, không được cấp quyền tạm cho mọi request hoặc tự biến lỗi kết nối thành đăng nhập thành công. Authentication/authorization của tài nguyên nhạy cảm phải fail closed. Tuy nhiên fail closed không nhất thiết có nghĩa trả 401 (mật khẩu sai); hệ thống có thể cần phản hồi 503 hoặc lỗi dịch vụ theo thiết kế để phân biệt directory unavailable.
+If LDAP times out, never grant temporary access to all requests or turn connection failures into successful logins. Authentication/authorization on sensitive resources must fail closed. However, failing closed does not necessarily mean returning 401 (bad password); the system may return 503 or a service error per design to distinguish directory unavailability.
 
-Thiết kế cơ chế break-glass cho quản trị cần quản lý độc lập, có audit và thời hạn; không dùng một tài khoản mặc định mở không giới hạn trong web.xml hoặc server.xml.
+Manage emergency admin break-glass procedures independently with auditing and time limits; never leave an unrestricted default account inside `web.xml` or `server.xml`.
 
-### 15.3. Giám sát vận hành
+### 15.3. Operational monitoring
 
-Quan sát ít nhất:
+Monitor at minimum:
 
-- Tỷ lệ đăng nhập thành công/thất bại theo thời gian.
-- Độ trễ login và LDAP bind/search.
-- Timeout, TLS handshake error và các lỗi connection reset.
-- Số lần role search không trả role như kỳ vọng.
-- LDAP pool usage, số connection và số request chờ.
-- Thay đổi cấu hình Realm hoặc truststore.
-- Số tài khoản bị khóa theo chính sách directory và ứng dụng.
+- Login success/failure rates over time.
+- Login latency and LDAP bind/search times.
+- Timeouts, TLS handshake errors, and connection resets.
+- Role searches returning unexpected empty results.
+- LDAP pool usage, active connections, and queued requests.
+- Changes to Realm or truststore configuration.
+- Account lockouts per directory and application policies.
 
-Metric và log không được chứa password, full session ID, access token hoặc DN nhạy cảm nếu không có yêu cầu bảo mật và quyền truy cập tương ứng. Không log thông tin credential chỉ để phân biệt các lỗi xác thực thường gặp.
+Metrics and logs must never contain passwords, full session IDs, access tokens, or sensitive DNs without appropriate security justification and access controls. Never log credentials just to distinguish routine authentication errors.
 
-## 16. Chống brute force và dò tài khoản
+## 16. Defending against brute force and account enumeration
 
-JNDIRealm tự nó không phải hệ thống chống brute force hoàn chỉnh. Ngoài chính sách khóa tài khoản của LDAP/AD, Tomcat có LockOutRealm hỗ trợ đếm đăng nhập thất bại và khóa tạm theo cấu hình.
+`JNDIRealm` alone is not a complete brute-force defense. Beyond LDAP/AD account lockout policies, Tomcat offers `LockOutRealm` to count failed logins and temporarily lock accounts per configuration.
 
-Cấu trúc khái quát:
+Conceptual structure:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.LockOutRealm"
@@ -836,19 +836,19 @@ Cấu trúc khái quát:
 </Realm>
 ~~~
 
-Ví dụ minh họa cách bọc Realm, không phải chính sách rate limiting hoàn chỉnh. LockOutRealm có thể ảnh hưởng người dùng hợp lệ nếu kẻ tấn công cố tình thử sai tài khoản của họ. Các tổ chức cần phối hợp với chính sách AD account lockout, per-IP throttling ở proxy/WAF và giám sát để tránh tạo điều kiện denial of service.
+This illustrates wrapping a Realm, not a complete rate-limiting strategy. `LockOutRealm` can disrupt legitimate users if attackers deliberately submit bad passwords for their usernames. Coordinate AD account lockout policies, per-IP throttling at proxies/WAFs, and monitoring to avoid lockout denial-of-service.
 
-Không thông báo khác nhau một cách quá chi tiết giữa username không tồn tại và password sai trên giao diện login. Mặt khác, log vận hành ở phạm vi được bảo vệ nên đủ để phân biệt lỗi credential, lỗi LDAP service và lỗi group mapping.
+Avoid revealing overly specific differences between nonexistent usernames and wrong passwords in the login UI. Meanwhile, protected operational logs should still distinguish credential errors, LDAP service outages, and group-mapping bugs.
 
-## 17. Kiểm thử tích hợp theo lớp
+## 17. Layered integration testing
 
-Để tránh nhầm lỗi ở nhiều tầng, nên kiểm tra lần lượt từ mạng/LDAP tới Tomcat và HTTP.
+To avoid confusing issues across layers, verify step-by-step from network/LDAP up to Tomcat and HTTP.
 
-### 17.1. Xác minh DNS, cổng và certificate
+### 17.1. Verify DNS, ports, and certificates
 
-Trước khi cấu hình Realm, xác định hostname LDAP resolve đúng và cổng LDAPS/StartTLS có thể truy cập từ máy Tomcat theo chính sách firewall.
+Before configuring the Realm, confirm the LDAP hostname resolves cleanly and the LDAPS/StartTLS port is reachable from the Tomcat host under firewall rules.
 
-Ví dụ kiểm tra certificate của LDAPS trong môi trường được phép:
+Example checking an LDAPS certificate in an authorized environment:
 
 ~~~sh
 openssl s_client \
@@ -857,11 +857,11 @@ openssl s_client \
   -showcerts
 ~~~
 
-Lệnh hiển thị chain và thông tin handshake, nhưng kết quả thành công của openssl s_client không tự chứng minh Java truststore đã tin cậy CA. Cần kiểm tra thêm từ JVM đang chạy Tomcat. Với LDAP StartTLS, dùng công cụ hỗ trợ LDAP StartTLS thay vì chỉ coi cổng TCP 389 mở là đủ.
+This displays the certificate chain and handshake details, though `openssl s_client` succeeding does not prove the Java truststore trusts the CA. Verify from the JVM running Tomcat as well. For LDAP StartTLS, use an LDAP StartTLS-capable tool rather than merely checking whether TCP port 389 is open.
 
-### 17.2. Xác minh bind và user search bằng công cụ LDAP
+### 17.2. Verify bind and user search with LDAP tools
 
-Trên máy kiểm thử được phép có OpenLDAP command-line tools:
+On an authorized test machine with OpenLDAP command-line tools:
 
 ~~~sh
 ldapwhoami -x \
@@ -870,7 +870,7 @@ ldapwhoami -x \
   -W
 ~~~
 
-Tùy chọn -W yêu cầu nhập password tương tác, không nhúng password vào command line có thể bị ghi lịch sử shell. Với service account chuyên dùng kiểm thử:
+`-W` prompts interactively for the password instead of embedding it in a shell-logged command line. With a dedicated test service account:
 
 ~~~sh
 ldapsearch -x \
@@ -882,7 +882,7 @@ ldapsearch -x \
   "(uid=alice)" dn uid
 ~~~
 
-Khi test roleSearch:
+When testing `roleSearch`:
 
 ~~~sh
 ldapsearch -x \
@@ -894,116 +894,116 @@ ldapsearch -x \
   "(uniqueMember=uid=alice,ou=people,dc=example,dc=internal)" cn
 ~~~
 
-Các công cụ là ví dụ; LDAP server có thể cần bind DN khác, cấu hình CA riêng hoặc cú pháp schema khác. Chỉ dùng tài khoản test, không trích xuất toàn bộ directory hoặc password attributes. Nếu LDAP trả được user nhưng group search rỗng, kiểm tra membership attribute và roleBase trước khi thay đổi logic xác thực.
+These tools are examples; your LDAP server may require a different bind DN, custom CA flags, or different schema syntax. Use test accounts only—never dump the entire directory or password attributes. If LDAP returns the user yet group search returns empty, inspect membership attributes and `roleBase` before changing authentication logic.
 
-### 17.3. Xác minh HTTP BASIC
+### 17.3. Verify HTTP BASIC
 
-Với URL /portal/admin/whoami được bảo vệ:
+For protected URL `/portal/admin/whoami`:
 
 ~~~sh
 curl -i https://portal.example.internal/portal/admin/whoami
 ~~~
 
-Nếu không có credential, kết quả mong đợi thường là HTTP 401 và WWW-Authenticate. Sau đó kiểm tra bằng account test:
+Without credentials, expect HTTP 401 with `WWW-Authenticate`. Next test with a test account:
 
 ~~~sh
 curl -i --user alice \
   https://portal.example.internal/portal/admin/whoami
 ~~~
 
-curl có thể hỏi password tương tác. Không viết password trực tiếp sau dấu hai chấm trong lệnh dùng tại terminal chung, script log hoặc CI build output.
+`curl` prompts interactively for the password. Never pass passwords directly after a colon in shared terminals, script logs, or CI outputs.
 
-Kiểm tra ít nhất:
+Test at least:
 
-| Tài khoản | Mật khẩu | Nhóm directory | Kết quả mong đợi |
+| Account | Password | Directory group | Expected result |
 |---|---|---|---|
-| Chưa đăng nhập | Không có | Không xác định | 401 (BASIC challenge) |
-| Alice | Hợp lệ | APP_ADMIN | 200 trên endpoint admin |
-| Bob | Hợp lệ | Chỉ APP_VIEWER | 403 trên endpoint admin |
-| Alice | Sai | Không quan trọng | Từ chối xác thực |
-| Account bị disable | Dù password trước đây đúng | Không quan trọng | Không cấp quyền |
+| Unauthenticated | None | Unknown | 401 (BASIC challenge) |
+| Alice | Valid | `APP_ADMIN` | 200 on admin endpoint |
+| Bob | Valid | `APP_VIEWER` only | 403 on admin endpoint |
+| Alice | Wrong | Any | Authentication denied |
+| Disabled account | Even with old valid password | Any | No permissions granted |
 
-Đây là bảng tiêu chí, không đại diện cho tài khoản thực. Nếu Alice hợp lệ nhưng role rỗng, phân biệt rõ lỗi tìm group với lỗi xác thực.
+This is a criteria table, not real accounts. If Alice authenticates yet receives empty roles, distinguish group-lookup errors from authentication failures.
 
-### 17.4. Xác minh FORM login
+### 17.4. Verify FORM login
 
-Với FORM authentication, dùng browser DevTools để theo dõi:
+With FORM authentication, use browser DevTools to trace:
 
-1. Request đầu tiên tới URL được bảo vệ và redirect tới login page.
-2. Form POST tới j_security_check.
-3. Response và chuyển hướng về request đã lưu.
-4. Session cookie có Secure, HttpOnly và SameSite phù hợp.
-5. Request tiếp theo có Principal/role đúng.
-6. Logout và hết hạn session có hủy quyền truy cập hay không.
+1. Initial request to the protected URL and redirect to the login page.
+2. Form `POST` to `j_security_check`.
+3. Response and redirect back to the saved request.
+4. Session cookie carrying proper `Secure`, `HttpOnly`, and `SameSite` attributes.
+5. Subsequent request carrying the expected `Principal`/roles.
+6. Whether logout and session expiration revoke access.
 
-Không kiểm thử form login bằng cách chỉ gọi thẳng j_security_check mà bỏ qua luồng request được bảo vệ; cơ chế saved-request có thể phụ thuộc session đã được tạo trong quá trình challenge.
+Never test form login merely by posting straight to `j_security_check` and skipping the protected-request flow; saved-request mechanics can rely on the session created during the initial challenge.
 
-## 18. Troubleshooting theo triệu chứng
+## 18. Troubleshooting by symptom
 
-| Triệu chứng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Tomcat không khởi động sau khi thêm Realm | XML lỗi cú pháp, thừa dấu &, sai vị trí Realm hoặc className | Đọc Catalina startup log, xác minh XML và cấu trúc Engine/Host/Context |
-| Tất cả login bị từ chối | Sai connectionURL, bind DN, truststore, userPattern hoặc userSearch | Kiểm tra network/TLS rồi LDAP search/bind độc lập |
-| Lỗi javax.naming.AuthenticationException | Bind credential không hợp lệ hoặc account bị chặn theo chính sách directory | Xác minh loại bind: service account hay user bind |
-| Lỗi CommunicationException | Không kết nối được LDAP, DNS/TCP timeout hoặc TLS handshake | Kiểm tra DNS, cổng, timeout, firewall, certificate |
-| PKIX path building failed | JVM không tin certificate chain LDAP | Kiểm tra truststore và CA, không tắt verification |
-| InvalidNameException | DN có ký tự đặc biệt hoặc mẫu DN sai | Kiểm tra userPattern, DN escaping và schema |
-| Login đúng nhưng 403 | RoleSearch không tìm được group hoặc roleName không khớp web.xml | Kiểm tra LDAP group entry, roleBase và tên role |
-| Chỉ một số user đăng nhập được | User ở OU khác, userSubtree false hoặc username mapping khác | Kiểm tra subtree/base/search filter và tính duy nhất |
-| Group lồng nhau không được nhận | roleNested false hoặc schema/roleSearch không phù hợp | Kiểm tra cấu trúc groups và nested membership |
-| Sau gỡ nhóm, user vẫn có quyền | Principal/role được cache trong phiên đang hoạt động | Invalidate session hoặc áp dụng revalidation có chủ đích |
-| Login chậm khi nhiều user đồng thời | Connection pool nhỏ, role search rộng, nested groups, LDAP chậm | Đo latency, connectionPoolSize, scope và LDAP index |
-| Chỉ lỗi trên production | Khác CA, DNS, firewall, bind permission hoặc directory base DN | So sánh các điểm cấu hình không tiết lộ secret |
-| BASIC nhận 401 dù user có trong AD | Credential được nhập sai hoặc authentication mode/Realm không đúng | Đối chiếu WWW-Authenticate, realm binding và LDAP bind |
-| FORM login vòng lặp | Session cookie không giữ, proxy scheme sai hoặc saved-request thất bại | Kiểm tra browser network, SameSite/Secure/Path và reverse proxy |
-| Một ứng dụng vào được, app khác không | Realm đặt ở Context riêng hoặc Host/Engine bị override | Kiểm tra scope Realm và web.xml tương ứng |
-| AD đổi mật khẩu nhưng login vẫn dùng thông tin cũ | Credential/session đã được cache hoặc không tạo login mới | Kiểm tra session lifecycle, invalidate và login flow |
-| Tài khoản bị khóa hàng loạt | Brute force, lockout policy chồng chéo hoặc lạm dụng LockOutRealm | Kiểm tra audit, rate limits, source traffic và AD policy |
+| Tomcat fails to start after adding Realm | XML syntax error, unescaped `&`, wrong Realm placement, or bad `className` | Read Catalina startup logs, check XML and Engine/Host/Context structure |
+| All logins rejected | Wrong `connectionURL`, bind DN, truststore, `userPattern`, or `userSearch` | Check network/TLS then standalone LDAP search/bind |
+| `javax.naming.AuthenticationException` | Invalid bind credentials or account blocked by directory policy | Verify bind type: service account vs. user bind |
+| `CommunicationException` | Cannot reach LDAP, DNS/TCP timeout, or TLS handshake failure | Check DNS, port, timeouts, firewall, certificate |
+| `PKIX path building failed` | JVM does not trust LDAP certificate chain | Check truststore and CA; never disable verification |
+| `InvalidNameException` | DN contains special characters or bad DN template | Check `userPattern`, DN escaping, and schema |
+| Login succeeds yet 403 | `roleSearch` finds no groups or `roleName` mismatches `web.xml` | Check LDAP group entries, `roleBase`, and role names |
+| Only some users can log in | Users in other OUs, `userSubtree` false, or username mapping mismatch | Check subtree/base/search filter and uniqueness |
+| Nested groups not recognized | `roleNested` false or schema/`roleSearch` mismatch | Check group structure and nested membership |
+| After removing group, user keeps privileges | `Principal`/roles cached in active session | Invalidate session or apply intentional revalidation |
+| Logins slow under concurrency | Small connection pool, broad role search, nested groups, slow LDAP | Measure latency, `connectionPoolSize`, scope, and LDAP indexes |
+| Fails only in production | Different CA, DNS, firewall, bind permissions, or base DN | Compare config points without exposing secrets |
+| BASIC gets 401 though user exists in AD | Misentered credentials or wrong auth mode/Realm | Check `WWW-Authenticate`, realm binding, and LDAP bind |
+| FORM login loops | Session cookie dropped, wrong proxy scheme, or saved-request failure | Check browser network tab, `SameSite`/`Secure`/`Path`, and reverse proxy |
+| One app works, another does not | Context-specific Realm or overridden Host/Engine | Check Realm scope and respective `web.xml` |
+| AD password changed yet old info still logs in | Cached credential/session or no fresh login occurred | Inspect session lifecycle, invalidation, and login flow |
+| Mass account lockouts | Brute force, overlapping lockout policies, or `LockOutRealm` abuse | Check audits, rate limits, traffic sources, and AD policy |
 
-Khi xử lý sự cố, ghi rõ:
+When troubleshooting, record:
 
-- Phiên bản Tomcat và Java runtime.
-- Realm className, vị trí Engine/Host/Context và security constraint liên quan.
-- LDAP endpoint, TLS mode, truststore và timeout (không ghi password).
-- User DN mẫu, base DN, filter user/role và schema directory.
-- Trạng thái tài khoản kiểm thử cùng role mong đợi.
-- HTTP status 401/403/500 và log tương ứng.
-- Session hiện tại, thời điểm thay đổi quyền và cách hệ thống invalidate phiên.
+- Tomcat and Java runtime versions.
+- Realm `className`, Engine/Host/Context placement, and related security constraints.
+- LDAP endpoint, TLS mode, truststore, and timeouts (never record passwords).
+- Sample user DN, base DN, user/role filters, and directory schema.
+- Test account status and expected roles.
+- HTTP 401/403/500 statuses and matching logs.
+- Active session state, time of permission change, and how sessions are invalidated.
 
-Tránh đưa password hoặc full LDAP credential vào log debug. Nếu cần bật trace JNDI/TLS trong staging, phải giới hạn thời gian, quyền đọc log và kiểm tra dữ liệu có thể bị ghi trước khi bật.
+Never log passwords or full LDAP credentials in debug logs. If enabling JNDI/TLS tracing in staging, bound its duration, restrict log access, and review what gets written beforehand.
 
-## 19. Checklist triển khai production
+## 19. Production deployment checklist
 
-1. Xác định hệ thống danh tính: LDAP/AD directory hay IdP OIDC/SAML; không chọn JNDIRealm theo tên gọi chung chung.
-2. Chọn Realm scope đúng Engine/Host/Context và kiểm tra ứng dụng nào sẽ thừa hưởng Realm.
-3. Xác định cơ chế Authenticator (BASIC/FORM) cùng yêu cầu HTTPS cho client.
-4. Dùng LDAPS hoặc StartTLS cho kết nối từ Tomcat đến directory.
-5. Cấu hình truststore/CA, hostname verification và thời hạn certificate.
-6. Tạo service account có quyền tối thiểu; quản lý connectionPassword ngoài source control.
-7. Chọn userPattern khi DN ổn định; chọn userSearch khi user nằm nhiều OU hoặc đăng nhập bằng mail/UPN.
-8. Kiểm tra LDAP filter và escaping XML; đảm bảo userSearch xác định duy nhất user.
-9. Chọn group schema và mapping đúng roleName/roleSearch, kiểm thử role trực tiếp và role lồng nhau nếu cần.
-10. Kiểm tra case/format của role trả về trùng security-role và role-name trong web.xml.
-11. Đặt security-constraint cho URL được bảo vệ và quyền theo nghiệp vụ ở service layer.
-12. Bảo vệ FORM/BASIC bằng HTTPS, cookie session phù hợp và chống session fixation.
-13. Đo LDAP latency, cấu hình timeout/pool và kế hoạch khi LDAP unavailable.
-14. Có dự phòng directory và thử failover trong môi trường staging.
-15. Bảo vệ chống brute force, user enumeration và CSRF theo cơ chế login đang dùng.
-16. Xác định SLA thu hồi quyền và cách hủy phiên sau khi khóa account/gỡ group.
-17. Kiểm thử 401, 403, 200, sai password, tài khoản bị khóa, nhóm rỗng và nested groups.
-18. Giám sát lỗi LDAP/TLS, latency login và số lần từ chối quyền mà không lộ credential.
-19. Có kế hoạch rollback Realm configuration/truststore và khôi phục đường đăng nhập.
-20. Không dùng JNDIRealm thay thế federated SSO nếu tổ chức yêu cầu OIDC, SAML hoặc MFA tập trung.
+1. Identify the identity system: LDAP/AD directory vs. OIDC/SAML IdP; never pick `JNDIRealm` by generic habit.
+2. Place the Realm at the right Engine/Host/Context scope and check which apps inherit it.
+3. Define the Authenticator mechanism (BASIC/FORM) and client HTTPS requirements.
+4. Use LDAPS or StartTLS from Tomcat to the directory.
+5. Configure truststore/CA, hostname verification, and certificate expiration monitoring.
+6. Create a least-privilege service account; manage `connectionPassword` outside source control.
+7. Choose `userPattern` when DNs are uniform; choose `userSearch` when users span OUs or log in by mail/UPN.
+8. Verify LDAP filters and XML escaping; ensure `userSearch` uniquely identifies one user.
+9. Select group schema and map `roleName`/`roleSearch`, testing direct and nested roles if needed.
+10. Verify casing/format of returned roles matches `security-role` and `role-name` in `web.xml`.
+11. Configure `security-constraint` for protected URLs and business authorization in the service layer.
+12. Protect FORM/BASIC with HTTPS, secure session cookies, and session fixation defense.
+13. Measure LDAP latency; configure timeouts/pooling and failure handling when LDAP is unavailable.
+14. Provision directory redundancy and test failover in staging.
+15. Protect against brute force, user enumeration, and CSRF per the active login flow.
+16. Define role-revocation SLAs and session invalidation steps after account lock/group removal.
+17. Test 401, 403, 200, wrong password, locked account, empty groups, and nested groups.
+18. Monitor LDAP/TLS errors, login latency, and access denials without leaking credentials.
+19. Maintain rollback plans for Realm configuration/truststore and login-path recovery.
+20. Never use `JNDIRealm` as a substitute for federated SSO when OIDC, SAML, or centralized MFA is required.
 
-## 20. Kết luận
+## 20. Conclusion
 
-JNDIRealm giúp Tomcat tích hợp trực tiếp với LDAP hoặc Active Directory cho container-managed authentication và authorization. Nó xác định user qua userPattern hoặc userSearch, kiểm tra password bằng LDAP bind mặc định, rồi tìm group và ánh xạ thành role thông qua roleSearch, roleName hoặc thuộc tính role của user.
+`JNDIRealm` lets Tomcat integrate directly with LDAP or Active Directory for container-managed authentication and authorization. It locates users via `userPattern` or `userSearch`, verifies passwords via LDAP bind by default, and resolves groups into roles via `roleSearch`, `roleName`, or user role attributes.
 
-Để cơ chế này hoạt động, ứng dụng còn cần login-config và security-constraint phù hợp. Một tài khoản xác thực thành công chưa có nghĩa được phép truy cập mọi endpoint; quyền cần được quyết định bởi các role lấy từ directory và chính sách nghiệp vụ ở application layer.
+For this mechanism to work, applications also need appropriate `login-config` and `security-constraint` declarations. A successfully authenticated account does not gain access to every endpoint automatically; access must be governed by directory roles and business policies at the application layer.
 
-Trong production, cần bảo vệ cả HTTPS phía client lẫn LDAPS/StartTLS phía directory, quản lý secret với quyền tối thiểu, tránh phụ thuộc vào nested group quá tốn kém và hiểu rõ caching của Principal/role trong phiên hiện tại. JNDIRealm không tự mang lại OIDC/SAML SSO, MFA hoặc thu hồi quyền tức thời; những yêu cầu đó cần giải pháp IAM/IdP và quản lý phiên bổ sung.
+In production, secure both client-facing HTTPS and directory-facing LDAPS/StartTLS, manage secrets with least privilege, avoid overly expensive nested group queries, and account for `Principal`/role caching in active sessions. `JNDIRealm` does not natively provide OIDC/SAML SSO, MFA, or instant permission revocation; those requirements call for complementary IAM/IdP and session management solutions.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - Apache Tomcat 10.1 - Realm Configuration How-To: https://tomcat.apache.org/tomcat-10.1-doc/realm-howto.html
 - Apache Tomcat 10.1 - Realm Component: https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html

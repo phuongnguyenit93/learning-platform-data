@@ -1,653 +1,653 @@
-# Xử lý công việc khẩn cấp bằng chính sách dịch vụ rõ ràng
+# Handling Urgent Work with Explicit Service Policies
 
-## 1. Vì sao Kanban cần chính sách riêng cho công việc khẩn cấp?
+## 1. Why Does Kanban Need a Dedicated Policy for Urgent Work?
 
-Một nhóm phát triển phần mềm có thể đang hoàn thiện tính năng tìm kiếm, sửa lỗi giao diện và cải tiến kiểm thử thì nhận được thông tin: hệ thống thanh toán vừa ghi nhận hai giao dịch cho cùng một đơn hàng. Đây là sự cố có thể ảnh hưởng trực tiếp đến tiền của khách hàng và uy tín sản phẩm; nhóm cần phản ứng nhanh.
+A software development team might be finishing search enhancements, fixing UI bugs, and improving tests when word arrives: the payment system just charged two transactions for the same order. This incident directly affects customer money and product trust; the team needs a rapid response.
 
-Nhưng nếu mọi bên liên quan đều có thể gắn nhãn **“khẩn cấp”** cho yêu cầu của mình, bảng Kanban dễ biến thành một hàng dài việc phải làm “ngay lập tức”. Khi đó:
+Yet if every stakeholder can slap **"urgent"** onto their request, a Kanban board quickly turns into a long line of items all marked "do immediately." Then:
 
-- Công việc đang làm bị ngắt liên tục, chi phí chuyển ngữ cảnh tăng.
-- Nhiều hạng mục bị bỏ dở và mất thời gian hoàn thành.
-- Một yêu cầu được ưu tiên không phải vì tác động thực tế mà vì người đề xuất nói lớn hơn.
-- Lỗi nghiêm trọng thực sự phải chờ sau những việc chỉ “gấp” về mặt cảm nhận.
-- Người dùng và các bên liên quan không thể dự đoán khi nào công việc thường được xử lý.
+- Active work gets interrupted constantly, driving up context-switching costs.
+- Many items sit half-finished and take longer to complete.
+- Requests get prioritized not by real impact, but by whoever speaks loudest.
+- Genuinely severe bugs wait behind things that are merely "urgent" in someone's opinion.
+- Users and stakeholders cannot predict when regular work will finish.
 
-**Kanban** giúp quản lý dòng công việc bằng cách trực quan hóa việc đang đi qua hệ thống, quản lý lượng việc dở dang (**Work in Progress — WIP**), quy định chính sách rõ ràng và cải tiến dựa trên quan sát. Với công việc khẩn cấp, điều quan trọng không phải tạo một cột đỏ bắt mắt, mà là thống nhất **khi nào được xử lý ngoại lệ, ai có quyền quyết định, công việc nào bị ảnh hưởng và cách đưa hệ thống trở lại nhịp bình thường**.
+**Kanban** manages workflow by visualizing items moving through the system, controlling work in progress (**WIP**), establishing explicit policies, and improving from observation. For urgent work, what matters is not a flashy red column, but agreeing **when exceptions are allowed, who decides, which work is impacted, and how the system returns to normal pace**.
 
-Trong bài này, **“chính sách dịch vụ”** là những quy tắc được công khai và thống nhất về cách tiếp nhận, phân loại, chọn, xử lý, chuyển trạng thái và hoàn thành các loại công việc. Một cách phổ biến là sử dụng **classes of service (các lớp dịch vụ)** để phân biệt nhu cầu xử lý khác nhau, chẳng hạn việc khẩn cấp, việc có hạn cố định hoặc việc thông thường.
+In this lesson, **"service policies"** are publicly shared, agreed rules governing how different kinds of work enter, get classified, selected, processed, transitioned, and finished. A common approach uses **classes of service** to distinguish different handling needs—such as urgent items, fixed-date work, or standard work.
 
-Đây là chủ đề thuộc module **AGILE_DEVELOPMENT**: hiểu và thực hành Agile để phản hồi sớm, bàn giao tăng dần, cải tiến liên tục, đồng thời biết kết hợp user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Xử lý khẩn cấp tốt là một khả năng thích ứng quan trọng, nhưng **không được đánh đổi sự an toàn hoặc làm mất tính minh bạch của toàn bộ dòng công việc**.
+This topic belongs to the **AGILE_DEVELOPMENT** module: understanding and practicing Agile for early feedback, incremental delivery, and continuous improvement while combining user stories, backlogs, Scrum, Kanban, XP, and flow metrics. Good emergency handling is an important adaptive capability, yet **it must never trade away safety or erase transparency across the rest of the workflow**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mức độ nghiêm trọng**, **tính khẩn cấp**, **chi phí trì hoãn** và **hạn chót** của công việc.
-2. Giải thích cách sử dụng lớp dịch vụ trong Kanban và vì sao **Expedite** phải là ngoại lệ có quy tắc rõ.
-3. Thiết kế chính sách tiếp nhận, phân loại, giới hạn WIP, quyền quyết định, thông báo và kết thúc xử lý việc khẩn.
-4. Tổ chức một luồng ứng phó nhanh mà vẫn tôn trọng yêu cầu chất lượng, an toàn và công việc đang thực hiện.
-5. Quan sát ảnh hưởng của việc chen ngang đến **cycle time, throughput, work item age, blocked time** và dự báo dịch vụ.
-6. Áp dụng chính sách vào tình huống sự cố thanh toán, yêu cầu có hạn pháp lý và backlog thông thường.
+1. Distinguish **severity**, **urgency**, **cost of delay**, and **deadlines**.
+2. Explain how classes of service work in Kanban and why **Expedite** must remain a tightly ruled exception.
+3. Design policies covering intake, classification, WIP limits, decision authority, communication, and exiting urgent mode.
+4. Run a rapid-response lane while respecting quality, safety, and active work in progress.
+5. Observe how interruptions affect **cycle time, throughput, work item age, blocked time**, and service forecasts.
+6. Apply policies to payment incidents, regulatory deadlines, and standard backlog work.
 
-## 2. Hiểu đúng “khẩn cấp”: không phải yêu cầu nào có chữ “ASAP” cũng giống nhau
+## 2. Understanding "Urgent": Not Every "ASAP" Request Is the Same
 
-**Urgency (tính khẩn cấp)** là mức độ cần hành động sớm do thời gian chờ tạo ra hậu quả hoặc làm mất cơ hội. **Severity/impact (mức độ nghiêm trọng/tác động)** nói về hậu quả đối với người dùng, sản phẩm hoặc tổ chức. Hai yếu tố này liên quan nhưng không đồng nhất.
+**Urgency** measures how soon action is needed because waiting creates consequences or loses opportunity. **Severity / impact** describes the scale of harm or effect on users, product, or organization. The two relate without being identical.
 
-| Khái niệm | Câu hỏi cần hỏi | Ví dụ |
+| Concept | Question to Ask | Example |
 |---|---|---|
-| **Tác động / severity** | Bao nhiêu người bị ảnh hưởng, thiệt hại và rủi ro lớn đến đâu? | Khách hàng có thể bị tính tiền hai lần khi thanh toán. |
-| **Khẩn cấp / urgency** | Điều gì xấu đi nếu nhóm đợi thêm? Cần phản ứng trong thời gian nào? | Mỗi giao dịch mới có thể tiếp tục tạo thiệt hại, cần ngăn nhanh. |
-| **Chi phí trì hoãn / cost of delay** | Giá trị mất đi hoặc rủi ro tăng theo thời gian ra sao? | Chờ khắc phục khiến số giao dịch sai và công sức đối soát tăng. |
-| **Hạn chót / deadline** | Có ngày hoặc thời điểm cụ thể cần đáp ứng không? | Chính sách xác thực mới phải có hiệu lực trước ngày đã công bố. |
-| **Độ bất định** | Thông tin nào chưa rõ và phải xác minh ngay? | Chưa biết lỗi chỉ xảy ra với một cổng thanh toán hay tất cả phương thức. |
+| **Impact / severity** | How many people are affected, and how severe is the harm or risk? | Customers may be double-charged during checkout. |
+| **Urgency** | What worsens if the team waits? Within what window must we react? | Every new checkout could cause more financial errors, needing fast containment. |
+| **Cost of delay** | How does lost value or risk grow over time? | Delaying fixes increases bad transactions and reconciliation effort. |
+| **Deadline** | Is there a concrete target date or cutoff? | A new authentication policy takes effect on a published date. |
+| **Uncertainty** | What remains unclear and needs immediate verification? | Unclear yet whether the bug hits one payment gateway or all methods. |
 
-Một lỗi có tác động rất lớn nhưng chưa rõ nguyên nhân vẫn có thể cần **hành động giảm thiểu ngay**, trong khi điều tra nguyên nhân gốc sẽ tiếp tục sau. Ngược lại, yêu cầu thêm một biểu tượng cho buổi giới thiệu nội bộ “vào sáng mai” có hạn gần nhưng không đương nhiên được phép chen ngang một sự cố bảo mật đang diễn ra.
+A high-impact defect with unknown root cause may still require **immediate mitigation**, while root-cause investigation continues afterward. Conversely, adding an icon for "tomorrow morning's internal demo" has a near deadline yet does not automatically jump ahead of an ongoing security incident.
 
-### 2.1. Khẩn cấp không đồng nghĩa quan trọng nhất về lâu dài
+### 2.1. Urgent Does Not Mean Most Important Long Term
 
-Một cải tiến hệ thống sao lưu có thể rất quan trọng nhưng chưa có sự cố xảy ra và có thể được lên kế hoạch. Một sự cố đang khiến dữ liệu người dùng bị lộ vừa **nghiêm trọng** vừa **khẩn cấp**. Một cơ hội thương mại chỉ còn vài ngày có thể có **hạn chót cố định**, nhưng cần đánh giá tác động và mức độ chắc chắn, không tự mặc định cao hơn toàn bộ công việc khác.
+Upgrading a backup system can be crucial long term yet have no active outage and fit normal planning. An active data leak is both **severe** and **urgent**. A commercial opportunity ending in a few days may carry a **fixed date**, yet still requires assessing real impact and certainty rather than automatically overriding everything else.
 
-Phân biệt này giúp nhóm lựa chọn **chính sách dịch vụ thích hợp**, thay vì chỉ xếp công việc thành hai loại “có ưu tiên” và “không ưu tiên”.
+Making this distinction helps the team choose **the right service policy**, rather than splitting all work into just "priority" and "non-priority."
 
-### 2.2. Phân biệt “cần phản ứng ngay” với “cần hoàn tất ngay”
+### 2.2. Distinguishing "Needs Immediate Response" from "Needs Complete Fix Now"
 
-Trong sự cố production, có ít nhất ba loại thời điểm:
+In production incidents, at least three moments matter:
 
-1. **Phát hiện và xác nhận:** có ai tiếp nhận, đánh giá tình huống và bắt đầu ứng phó chưa?
-2. **Giảm thiểu tác động:** có thể vô hiệu hóa luồng lỗi, chuyển sang phương án an toàn hoặc ngăn thiệt hại phát sinh thêm không?
-3. **Khắc phục đầy đủ:** sửa nguyên nhân, kiểm tra hồi quy, phục hồi và cải tiến phòng ngừa.
+1. **Detection and triage:** has someone acknowledged, assessed the situation, and begun responding?
+2. **Impact mitigation:** can we disable the faulty flow, switch to a safe fallback, or halt further harm?
+3. **Full resolution:** fix root cause, run regression checks, recover data, and add preventive safeguards.
 
-Một nhóm có thể phản ứng rất nhanh nhưng cần thêm thời gian để sửa triệt để. Vì vậy, không nên dùng **một con số thời gian xử lý** để thay cho cả chính sách ứng phó sự cố, đặc biệt khi tiền, an toàn và dữ liệu cá nhân bị ảnh hưởng.
+A team can respond very fast yet still need time for a thorough fix. Never replace an incident-response policy with **one single target duration**, especially when money, safety, or personal data are at stake.
 
-## 3. Các lớp dịch vụ (classes of service) trong Kanban
+## 3. Classes of Service in Kanban
 
-Một cách phổ biến trong thực hành Kanban là phân biệt công việc theo **chi phí trì hoãn** và kỳ vọng dịch vụ. Các lớp dưới đây là **mẫu minh họa thường gặp**, không phải danh sách bắt buộc hay mức ưu tiên phổ quát cho mọi nhóm.
+A common Kanban practice differentiates work by **cost of delay** and service expectations. The classes below are **common illustrative patterns**, not a mandatory list or universal priority hierarchy for every team.
 
-| Lớp dịch vụ | Khi nào phù hợp? | Cách xử lý thường gặp | Cần cảnh giác |
+| Class of Service | When Appropriate | Typical Handling | What to Watch Out For |
 |---|---|---|---|
-| **Expedite — xử lý khẩn** | Chờ đợi có thể làm tăng thiệt hại lớn hoặc rủi ro không chấp nhận được. | Ưu tiên xử lý ngay theo chính sách, có người điều phối, thường giới hạn rất ít việc đồng thời. | Dùng thường xuyên sẽ làm mọi việc khác chậm và mất tính dự báo. |
-| **Fixed Date — ngày cố định** | Có thời hạn mang ý nghĩa thực tế, chi phí trì hoãn tăng mạnh sau mốc đó. | Lên kế hoạch và bắt đầu đủ sớm theo rủi ro và thời gian thực hiện. | Đợi đến sát hạn rồi mới gọi là Expedite. |
-| **Standard — thông thường** | Giá trị và chi phí trì hoãn không đòi hỏi chen ngang ngay. | Xử lý theo thứ tự ưu tiên và chính sách kéo việc của nhóm. | Công việc dễ bị đói nếu expedite xuất hiện liên tục. |
-| **Intangible — lợi ích/rủi ro dài hạn khó thấy ngay** | Công việc cải thiện độ tin cậy, nợ kỹ thuật hoặc rủi ro tương lai chưa tạo hậu quả tức thời. | Bố trí năng lực và xem xét định kỳ; đo ảnh hưởng dài hạn. | Để hoãn vô thời hạn cho tới khi trở thành sự cố thật. |
+| **Expedite** | Waiting risks major harm or unacceptable loss. | Immediate handling per policy, coordinated owner, typically capped at very few concurrent items. | Frequent use slows everything else down and destroys predictability. |
+| **Fixed Date** | Real external deadline where delay cost spikes sharply afterward. | Plan and start early enough based on risk and execution duration. | Waiting until the last minute and then labeling it Expedite. |
+| **Standard** | Value and cost of delay do not demand immediate interruption. | Handled by priority order and standard team pull policies. | Easily starved if expedite interruptions keep recurring. |
+| **Intangible** | Long-term reliability, tech debt, or future risk without immediate symptoms. | Allocate dedicated capacity periodically; track long-term impact. | Indefinitely postponed until it explodes into a real outage. |
 
-**Điểm mấu chốt:** lớp dịch vụ là **thỏa thuận về cách phục vụ công việc**, không chỉ là nhãn màu hoặc tên trạng thái.
+**Key point:** a class of service is an **agreement about how work is served**, not merely a colored label or column name.
 
-### 3.1. Expedite không phải “mọi thứ từ cấp quản lý”
+### 3.1. Expedite Does Not Mean "Anything from Management"
 
-Một yêu cầu do người có chức vụ cao gửi đến vẫn phải được xem xét theo **tác động, độ khẩn, bằng chứng và chính sách đã thống nhất**, trừ khi tổ chức có thẩm quyền ứng phó khẩn cấp hoặc nghĩa vụ bắt buộc riêng.
+Requests from senior stakeholders must still be evaluated against **impact, urgency, evidence, and agreed policy**, unless organizational emergency authority or mandatory obligations apply.
 
-Ví dụ có thể đáng cân nhắc Expedite:
+Cases worth considering for Expedite:
 
-- Lỗi đang khiến giao dịch thanh toán bị tính tiền lặp.
-- Rò rỉ dữ liệu hoặc lỗ hổng đang bị khai thác, cần ngăn thiệt hại.
-- Dịch vụ thiết yếu ngừng hoạt động diện rộng.
-- Một sự cố đang tạo ảnh hưởng nghiêm trọng đến an toàn, quyền truy cập hoặc nghĩa vụ vận hành.
+- Defect actively double-charging payment transactions.
+- Data leak or actively exploited vulnerability needing harm containment.
+- Widespread outage of a critical service.
+- Incident severely impacting safety, access control, or operational compliance.
 
-Ví dụ thường **không tự động** là Expedite:
+Cases usually **not automatically** Expedite:
 
-- “Làm nút mới trước chiều nay vì có buổi demo”.
-- “Lãnh đạo muốn xem một báo cáo mới ngay”.
-- “Story này tồn tại trong backlog lâu nên phải xong lập tức”.
+- "Build a new button by this afternoon for a demo."
+- "Leadership wants to see a fresh report right away."
+- "This story sat in the backlog a long time, so finish it immediately."
 
-Những yêu cầu sau vẫn có thể quan trọng, nhưng nên được đánh giá bằng ưu tiên chung hoặc **Fixed Date** khi có thời hạn thực sự.
+The latter items may still matter, yet belong under general prioritization or **Fixed Date** when a genuine deadline exists.
 
-### 3.2. Fixed Date cần bắt đầu sớm, không phải chờ tới khi cháy nhà
+### 3.2. Fixed Date Means Starting Early, Not Waiting for a Fire
 
-Nếu một thay đổi đáp ứng quy định phải hoàn tất trước mốc có hiệu lực, nhóm nên **làm rõ từ trước**, đánh giá phụ thuộc, năng lực, mức bất định và thời gian kiểm chứng.
+If a regulatory change takes effect on a set date, **clarify early**, assessing dependencies, capacity, uncertainty, and verification time.
 
-Đẩy công việc có hạn cố định tới sát ngày rồi nâng thành Expedite thường là dấu hiệu **lập kế hoạch chưa tốt**. Chính sách Fixed Date giúp tránh biến ngày đến hạn thành lý do hợp thức hóa việc chen ngang.
+Pushing fixed-date work right up to its deadline and reclassifying it as Expedite usually signals **poor planning**. A Fixed Date policy stops deadlines from becoming excuses to constantly cut in line.
 
-### 3.3. Intangible không phải “có thể bỏ qua”
+### 3.3. Intangible Does Not Mean "Optional Forever"
 
-Việc bổ sung kiểm thử hồi quy, cải thiện khả năng quan sát, cập nhật thư viện đang cũ hoặc giảm điểm nghẽn chuyên môn có thể chưa tạo doanh thu ngay. Nhưng nếu hoãn lâu, rủi ro và chi phí thay đổi có thể tích tụ.
+Adding regression tests, improving observability, updating aging libraries, or reducing single-person bottlenecks may not yield immediate revenue. Yet postponing them indefinitely compounds risk and change costs.
 
-Nhóm nên có cách xem xét định kỳ và phân bổ năng lực cho công việc này khi phù hợp. Nếu xuất hiện bằng chứng về lỗ hổng đang bị khai thác hoặc lỗi nghiêm trọng, một hạng mục có thể được **phân loại lại** theo tình huống thực, thay vì giữ nhãn cũ.
+Schedule periodic review and capacity for such work when appropriate. If evidence emerges of an active exploit or severe bug, an item can be **reclassified** based on current reality instead of keeping its old tag.
 
-## 4. Chính sách dịch vụ rõ ràng phải chứa những gì?
+## 4. What Must an Explicit Service Policy Contain?
 
-Trong Kanban, **explicit policies (chính sách được diễn đạt rõ)** giúp những người sử dụng hệ thống làm việc hiểu **khi nào một hạng mục có thể vào luồng, được chọn, được chuyển trạng thái, được ưu tiên và hoàn thành**.
+In Kanban, **explicit policies** help everyone using the system understand **when items enter, get selected, change states, receive priority, and finish**.
 
-Một chính sách xử lý việc khẩn cấp hữu ích tối thiểu phải trả lời:
+At minimum, an urgent-work policy should answer:
 
-| Thành phần | Câu hỏi chính | Ví dụ minh họa |
+| Element | Key Question | Illustrative Example |
 |---|---|---|
-| **Điều kiện kích hoạt** | Tình huống nào đủ để dùng Expedite? | Sự cố đang tạo hoặc có nguy cơ tức thời gây mất tiền, mất dữ liệu, ngừng dịch vụ quan trọng. |
-| **Bằng chứng tối thiểu** | Cần biết gì trước khi phân loại? | Dấu hiệu, người bị ảnh hưởng, nguồn phát hiện, mức độ tin cậy, diễn biến theo thời gian. |
-| **Quyền quyết định** | Ai xác nhận lớp dịch vụ và điều phối? | Người trực sự cố hoặc người phụ trách dịch vụ theo chính sách; Product Owner tham gia khi cần đổi ưu tiên sản phẩm. |
-| **Quy tắc chen ngang** | Việc nào bị dừng hoặc tạm hoãn; ngoại lệ WIP ra sao? | Tập trung một sự cố Expedite chủ đạo, chọn người phối hợp, đánh dấu việc bị gián đoạn. |
-| **Giới hạn đồng thời** | Có thể xử lý bao nhiêu việc Expedite cùng lúc? | Mục tiêu chỉ một luồng khẩn chủ đạo; nếu nhiều sự cố nghiêm trọng phải kích hoạt quy trình điều phối riêng. |
-| **Mức dịch vụ kỳ vọng** | Phản ứng và thông báo theo nhịp nào? | Có nhịp cập nhật sự cố, kênh liên lạc và mốc kiểm tra tiếp theo. |
-| **Điều kiện hoàn tất** | Khi nào ngừng chế độ khẩn cấp? | Tác động đã được ngăn/giảm đến mức chấp nhận, có bằng chứng kiểm chứng, bàn giao xử lý tiếp rõ ràng. |
-| **Hậu kiểm** | Làm sao cải tiến chính sách? | Xem nguyên nhân, tổng thời gian gián đoạn, tác động đến công việc thường và hành động phòng ngừa. |
+| **Trigger criteria** | Which situations qualify for Expedite? | Active or imminent incident causing financial loss, data loss, or critical outage. |
+| **Minimum evidence** | What must be known before classifying? | Symptoms, affected users, detection source, confidence level, trend over time. |
+| **Decision authority** | Who confirms class of service and coordinates? | On-call incident lead or service owner per policy; Product Owner joins when product priorities shift. |
+| **Interruption rules** | What pauses or defers, and how do WIP exceptions work? | Focus on one primary Expedite incident, pick responders, flag paused work. |
+| **Concurrency cap** | How many Expedite items can run at once? | Target one active Expedite stream; multiple severe incidents trigger dedicated multi-incident coordination. |
+| **Service expectations** | What response and update cadence applies? | Regular incident update cadence, comms channel, and next check-in time. |
+| **Exit criteria** | When does urgent mode end? | Ongoing harm stopped/contained to acceptable levels, verified evidence, clear handoff of follow-up work. |
+| **Post-review** | How do we improve the policy? | Inspect root cause, total interruption duration, standard-work impact, and preventive actions. |
 
-Chính sách có thể ngắn nhưng phải **dễ tìm, được dùng thống nhất và được cải tiến theo bằng chứng**, không chỉ lưu trong một tài liệu chưa ai đọc.
+Policies can stay concise provided they are **easy to find, applied consistently, and updated from evidence**—not buried in an unread document.
 
-### 4.1. Ví dụ văn bản chính sách nhóm
-
-~~~text
-CHÍNH SÁCH LỚP DỊCH VỤ - BẢN MINH HỌA
-
-1. Tiếp nhận:
-   - Mọi yêu cầu ghi rõ vấn đề, tác động, mức khẩn và người liên hệ.
-   - Khi có sự cố đang gây thiệt hại lớn, dùng ngay kênh ứng phó sự cố;
-     không chờ cuộc họp chọn backlog thường kỳ.
-
-2. Phân loại:
-   - Expedite: có tác động lớn đang diễn ra hoặc nguy cơ nghiêm trọng cận kề.
-   - Fixed Date: có mốc bắt buộc thực, có thể lập kế hoạch trước.
-   - Standard: xử lý theo thứ tự và chính sách kéo việc thông thường.
-   - Intangible: lợi ích hoặc phòng ngừa rủi ro dài hạn, xem xét định kỳ.
-
-3. Quyền quyết định:
-   - Người điều phối được chỉ định xác nhận Expedite và thông báo lý do.
-   - Product Owner/người phụ trách ưu tiên cập nhật tác động tới backlog.
-   - Quy định ứng phó an toàn/bảo mật của tổ chức có thể được kích hoạt ngay.
-
-4. Điều phối:
-   - Mục tiêu tối đa một hạng mục Expedite đang xử lý chủ đạo.
-   - Những người cần thiết phối hợp xử lý; hạng mục bị ngắt phải được ghi rõ.
-   - Nếu có nhiều sự cố nghiêm trọng, người điều phối kích hoạt cơ chế xử lý
-     sự cố đồng thời thay vì ngầm bỏ qua một sự cố hoặc giấu WIP.
-
-5. Thông tin:
-   - Có người phụ trách cập nhật tình trạng và mốc thông báo kế tiếp.
-   - Nêu điều đã biết, điều chưa chắc, tác động và hành động giảm thiểu.
-
-6. Thoát chế độ khẩn:
-   - Xác nhận tác động đang diễn ra đã được kiểm soát theo tiêu chí phù hợp.
-   - Công việc còn lại được phân loại, ưu tiên và theo dõi rõ ràng.
-   - Xem lại nguyên nhân, thời gian chờ và ảnh hưởng tới các hạng mục khác.
-~~~
-
-Các giới hạn và thẩm quyền trong mẫu là **ví dụ để nhóm điều chỉnh**, không phải luật chung của Kanban. Khi có sự cố an toàn hoặc bảo mật nghiêm trọng, quy trình ứng phó và nghĩa vụ bắt buộc của tổ chức luôn cần được áp dụng phù hợp.
-
-## 5. Thiết kế luồng xử lý Expedite trên bảng Kanban
-
-Một bảng Kanban hữu ích thể hiện **dòng công việc thật** từ lúc được chấp nhận vào hệ thống cho tới khi đáp ứng điều kiện hoàn thành.
-
-Ví dụ, nhóm đang dùng các trạng thái:
+### 4.1. Example Team Service Policy Document
 
 ~~~text
-Tồn đọng -> Đã chọn -> Đang thực hiện -> Đang xác minh -> Hoàn thành
-                      (WIP 3)           (WIP 2)
+CLASS OF SERVICE POLICY - ILLUSTRATIVE DRAFT
+
+1. Intake:
+   - Every request states problem, impact, urgency, and contact.
+   - For incidents causing major live harm, use the incident channel immediately;
+     do not wait for regular backlog replenishment meetings.
+
+2. Classification:
+   - Expedite: active major impact or imminent severe risk.
+   - Fixed Date: real mandatory milestone, plannable ahead of time.
+   - Standard: handled via normal ordering and pull policies.
+   - Intangible: long-term benefit or risk prevention, reviewed periodically.
+
+3. Authority:
+   - Designated coordinator confirms Expedite and announces rationale.
+   - Product Owner / priority owner updates backlog impacts.
+   - Organizational safety/security response rules take effect immediately when needed.
+
+4. Coordination:
+   - Target max one primary Expedite item in progress.
+   - Needed responders swarm; paused items must be explicitly marked.
+   - If multiple severe incidents hit simultaneously, trigger concurrent-incident
+     coordination instead of silently ignoring one or hiding WIP.
+
+5. Communication:
+   - Assigned owner posts status updates and next update time.
+   - Share known facts, unknowns, impact, and containment actions.
+
+6. Exiting Urgent Mode:
+   - Confirm ongoing impact is controlled against agreed criteria.
+   - Remaining follow-up work is classified, ordered, and tracked clearly.
+   - Review root cause, wait times, and impact on other items.
 ~~~
 
-Các số WIP ở trên **chỉ để minh họa**. Nhóm có thể bổ sung nhãn, thẻ hoặc một **swimlane Expedite** chạy ngang qua các trạng thái khi cần. Tuy nhiên, không nên tạo một cột “Khẩn cấp” mơ hồ rồi để công việc nằm ở đó mà không ai biết đang ở bước nào.
+Limits and roles in this draft are **examples for teams to tailor**, not universal Kanban rules. During severe safety or security incidents, mandatory organizational response procedures always apply.
 
-### 5.1. Swimlane Expedite làm gì?
+## 5. Designing an Expedite Flow on the Kanban Board
 
-Swimlane phân biệt lớp dịch vụ của thẻ công việc trong khi vẫn giữ các bước xử lý và điều kiện hoàn thành.
+A useful Kanban board shows **the real workflow** from acceptance into the system through meeting completion criteria.
 
-| Lớp / Trạng thái | Đã chọn | Đang xử lý | Đang xác minh | Hoàn thành |
+For example, suppose a team uses these states:
+
+~~~text
+Backlog -> Selected -> In Progress -> Verifying -> Completed
+                       (WIP 3)        (WIP 2)
+~~~
+
+These WIP numbers are **illustrative only**. Teams can add tags, cards, or an **Expedite swimlane** spanning all states when useful. Never create a vague "Urgent" column where items sit without showing which stage they are in.
+
+### 5.1. What Does an Expedite Swimlane Do?
+
+A swimlane differentiates an item's service class while preserving execution steps and completion standards.
+
+| Class / State | Selected | In Progress | Verifying | Completed |
 |---|---|---|---|---|
-| **Expedite** | Chỉ việc đủ điều kiện và được điều phối. | Sự cố đang được giảm thiểu hoặc sửa. | Kiểm tra hiệu quả khắc phục, hồi quy và rủi ro liên quan. | Xác nhận thoát chế độ khẩn, công việc tiếp theo rõ. |
-| **Fixed Date** | Được chọn đủ sớm theo hạn và độ bất định. | Triển khai theo mốc và phụ thuộc đã biết. | Kiểm tra với thời gian dự phòng phù hợp. | Đạt chất lượng trước thời hạn áp dụng. |
-| **Standard/Intangible** | Được chọn theo chính sách chung. | Hạn chế WIP, hỗ trợ hoàn thành. | Kiểm tra liên tục, tránh dồn cuối. | Hoàn thành theo định nghĩa thống nhất. |
+| **Expedite** | Only qualified and coordinated items. | Incident actively mitigated or fixed. | Check fix effectiveness, regressions, and related risks. | Confirm exit from urgent mode; next tasks clear. |
+| **Fixed Date** | Pulled early enough per deadline and uncertainty. | Executed per known milestones and dependencies. | Tested with appropriate buffer time. | Meets quality before the effective deadline. |
+| **Standard / Intangible** | Pulled under normal policies. | WIP limited, focus on finishing. | Continuous checking, avoid end-of-cycle crunch. | Finished under agreed Done definition. |
 
-**Swimlane không tự tạo năng lực thực hiện.** Nếu toàn nhóm chỉ có ba người xử lý được lỗi thanh toán, kéo thêm mười thẻ vào làn Expedite sẽ không làm cả mười việc được giải quyết nhanh hơn.
+**A swimlane creates zero extra execution capacity.** If only three team members can debug payment flows, dragging ten cards into Expedite will not finish all ten faster.
 
-### 5.2. Minh họa luồng quyết định
+### 5.2. Decision Flow Illustration
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu hoặc sự cố mới"] --> B["Xác nhận tác động, mức khẩn, bằng chứng"]
-    B --> C{"Đang gây nguy cơ lớn cần hành động tức thời?"}
-    C -->|Có| D["Kích hoạt quy trình ứng phó và xem xét Expedite"]
-    C -->|Không| E{"Có hạn cố định thật sự?"}
-    E -->|Có| F["Fixed Date: lập kế hoạch đủ sớm"]
-    E -->|Không| G["Standard hoặc Intangible theo chính sách"]
-    D --> H["Điều phối, giới hạn WIP, ghi việc bị gián đoạn"]
-    H --> I["Giảm tác động, sửa và xác minh"]
-    I --> J{"Rủi ro tức thời đã được kiểm soát?"}
-    J -->|Chưa| H
-    J -->|Rồi| K["Bàn giao việc còn lại, hậu kiểm, phục hồi flow"]
-    F --> L["Kéo việc và kiểm tra theo luồng"]
+    A["New request or incident"] --> B["Confirm impact, urgency, evidence"]
+    B --> C{"Causing major risk needing immediate action?"}
+    C -->|Yes| D["Trigger incident response & evaluate Expedite"]
+    C -->|No| E{"Genuine fixed deadline?"}
+    E -->|Yes| F["Fixed Date: plan early enough"]
+    E -->|No| G["Standard or Intangible per policy"]
+    D --> H["Coordinate, cap WIP, flag interrupted work"]
+    H --> I["Mitigate impact, fix, and verify"]
+    I --> J{"Immediate risk under control?"}
+    J -->|Not yet| H
+    J -->|Yes| K["Hand off follow-up work, post-review, restore flow"]
+    F --> L["Pull and verify through workflow"]
     G --> L
 ~~~
 
-Sơ đồ hỗ trợ thảo luận, **không thay thế playbook ứng phó sự cố**. Những hành động ngăn rủi ro đang diễn ra có thể phải bắt đầu trước khi mọi thông tin phân loại đã đầy đủ.
+The diagram aids discussion; **it does not replace an incident-response playbook**. Actions stopping active harm may have to begin before full classification details are gathered.
 
-## 6. Tiếp nhận và triage: quyết định khẩn cấp dựa trên bằng chứng
+## 6. Intake and Triage: Evidence-Based Urgency Decisions
 
-**Triage** là hoạt động đánh giá nhanh tình huống để quyết định mức phản ứng phù hợp. Với công việc khẩn, mục tiêu là **ra quyết định ban đầu đủ tốt và có thể điều chỉnh**, không đợi một báo cáo dài hoàn hảo.
+**Triage** is rapid situational assessment to pick the right response level. For urgent work, aim for **an initial good-enough, adjustable decision** instead of waiting for a lengthy report.
 
-### 6.1. Thông tin đầu vào tối thiểu
+### 6.1. Minimum Intake Information
 
-| Câu hỏi | Lý do |
+| Question | Rationale |
 |---|---|
-| Điều gì đang xảy ra? | Phân biệt sự cố thực với đề xuất hoặc cảm nhận. |
-| Ai và bao nhiêu người bị ảnh hưởng? | Ước lượng tác động và mức độ lan rộng. |
-| Hậu quả gì nếu chờ thêm? | Xem có cần hành động ngay không. |
-| Có đang tiếp tục phát sinh thiệt hại? | Quyết định có cần ngăn luồng lỗi, rollback hay giảm phạm vi dịch vụ. |
-| Đã có bằng chứng gì và điều gì chưa chắc? | Tránh coi giả định là kết luận. |
-| Ai có quyền quyết định giảm thiểu, thông báo hoặc bật/tắt tính năng? | Tránh chậm hoặc hành động vượt thẩm quyền. |
-| Ai sẽ cập nhật và khi nào kiểm tra lại? | Giữ thông tin nhất quán, tránh công việc bị bỏ quên. |
+| What is happening? | Separate real incidents from feature ideas or impressions. |
+| Who and how many are affected? | Gauge impact and blast radius. |
+| What happens if we wait? | Check whether immediate action is required. |
+| Is harm still occurring? | Decide whether to halt faulty flows, roll back, or degrade scope. |
+| What evidence exists, and what is uncertain? | Avoid treating assumptions as proven facts. |
+| Who holds authority to mitigate, notify, or toggle features? | Avoid delays or unauthorized actions. |
+| Who sends updates, and when is the next check-in? | Keep communication consistent so work isn't forgotten. |
 
-Nếu sự cố liên quan tiền, dữ liệu cá nhân hoặc an toàn, nhóm phải tuân thủ quy trình ứng phó chuyên trách và các nghĩa vụ liên quan. **Chính sách Kanban quản lý dòng công việc, không thay thế yêu cầu bảo mật, pháp lý hay trách nhiệm xử lý sự cố.**
+When incidents involve money, personal data, or safety, follow specialized response procedures and obligations. **Kanban policies manage workflow; they never replace security, legal, or incident responsibilities.**
 
-### 6.2. Phân biệt tình huống thật với “độ ồn”
+### 6.2. Separating Real Urgency from "Noise"
 
-Ví dụ:
+Examples:
 
-| Yêu cầu mới | Tín hiệu | Phân loại ban đầu có thể phù hợp |
+| New Request | Signal | Likely Appropriate Initial Class |
 |---|---|---|
-| Nhiều khách bị trừ tiền hai lần cho cùng đơn. | Giao dịch lỗi đang diễn ra, thiệt hại tài chính tăng. | Expedite hoặc trực tiếp kích hoạt ứng phó sự cố nghiêm trọng. |
-| Thay đổi biểu mẫu vì quy định có hiệu lực sau sáu tuần. | Hạn có thật, vẫn đủ thời gian lên kế hoạch. | Fixed Date. |
-| Lãnh đạo muốn đổi màu nút trước buổi họp ngày mai. | Hạn gần do kế hoạch nội bộ, tác động chưa rõ. | Đánh giá trong Standard/Fixed Date tùy giá trị và thỏa thuận, không tự động Expedite. |
-| Thư viện cũ không còn được hỗ trợ nhưng chưa có lỗ hổng được biết. | Rủi ro dài hạn cần đánh giá. | Intangible hoặc Standard; có thể tăng ưu tiên khi bằng chứng đổi. |
-| Lỗ hổng bảo mật đang bị khai thác công khai trong dịch vụ đang sử dụng. | Nguy cơ thiệt hại hiện hữu/cận kề lớn. | Kích hoạt ứng phó bảo mật; Expedite cho công việc cần thực hiện trong luồng. |
-| Một tính năng không đạt kỳ vọng kinh doanh nhưng vẫn hoạt động an toàn. | Cần điều chỉnh giá trị, chưa chắc là sự cố tức thời. | Product Backlog ưu tiên cao nếu phù hợp, không nhất thiết Expedite. |
+| Multiple customers double-charged on the same order. | Active faulty transactions, mounting financial harm. | Expedite or directly invoke severe incident response. |
+| Form changes for a regulation effective in six weeks. | Real deadline with time to plan. | Fixed Date. |
+| Executive wants button color changed before tomorrow's meeting. | Near date from internal plan, unclear impact. | Assess within Standard/Fixed Date per value and agreement; not automatically Expedite. |
+| Old library reaches end-of-support with no known exploit yet. | Long-term risk needing assessment. | Intangible or Standard; raise priority if evidence shifts. |
+| Publicly exploited vulnerability in a live service. | Immediate high-severity risk. | Trigger security response; Expedite needed workflow actions. |
+| Feature misses business KPIs yet runs safely. | Needs value iteration, not necessarily an immediate outage fix. | High-priority Product Backlog item if warranted, not necessarily Expedite. |
 
-**Phân loại là một quyết định có thể xem lại.** Khi thông tin mới cho thấy tác động lớn hơn hoặc nhỏ hơn ban đầu, người có thẩm quyền nên điều chỉnh lớp dịch vụ và giải thích lý do.
+**Classification is a revisable decision.** When new evidence shows higher or lower impact than first thought, authorized owners adjust the class and explain why.
 
-## 7. Ai được quyết định chen ngang và phải công khai điều gì?
+## 7. Who Decides Interruptions and What Must Be Disclosed?
 
-Chính sách chỉ có tác dụng khi **quyền quyết định và trách nhiệm thông tin** đủ rõ. Nếu ai cũng có thể tự dán “Expedite”, lớp dịch vụ mất ý nghĩa. Nếu chỉ một người có quyền quyết định nhưng không có người thay thế khi vắng mặt, sự cố có thể bị chậm vì chính chính sách.
+Policies work only when **decision authority and communication duties** are clear. If anyone can tag "Expedite," the class loses meaning. If only one person has authority with no backup when absent, policies themselves delay incidents.
 
-Một cơ chế minh họa:
+Illustrative mechanism:
 
-1. **Người phát hiện** báo dấu hiệu, tác động, bằng chứng và kênh liên hệ; khi có nguy cơ cao dùng ngay kênh ứng phó.
-2. **Người điều phối được ủy quyền** đánh giá và xác nhận hoặc điều chỉnh lớp dịch vụ; có người thay thế được xác định trước.
-3. **Những người xử lý** cùng làm rõ việc cần làm ngay, chia trách nhiệm và xác minh kết quả.
-4. **Người chịu trách nhiệm ưu tiên sản phẩm** như Product Owner (nếu nhóm dùng Scrum) giúp làm rõ tác động tới Product Backlog, Sprint Goal hoặc cam kết kinh doanh.
-5. **Người phụ trách giao tiếp** cập nhật trạng thái cho bên liên quan theo nhịp thống nhất, không để kỹ sư đang ứng phó bị gián đoạn bởi nhiều yêu cầu báo cáo riêng.
+1. **Discoverer** reports symptoms, impact, evidence, and contact; high-risk events use the incident channel immediately.
+2. **Authorized coordinator** evaluates and confirms or adjusts service class, with designated backups ready.
+3. **Responders** clarify immediate actions, divide responsibilities, and verify outcomes.
+4. **Product priority owner** such as the Product Owner (in Scrum) clarifies impact on Product Backlog, Sprint Goal, or business commitments.
+5. **Communicator** updates stakeholders on an agreed cadence so active responders aren't constantly interrupted by individual status pings.
 
-Trong một tổ chức, các vai trò có thể có tên khác, ví dụ incident commander, service owner, người trực on-call. **Kanban không bắt buộc các chức danh này**; điều cần thiết là chính sách thể hiện rõ ai chịu trách nhiệm ở từng quyết định và đường liên lạc khi khẩn.
+Organizations use different titles—incident commander, service owner, on-call engineer. **Kanban mandates none of those titles**; what matters is showing clearly who owns each decision and how urgent communication works.
 
-### 7.1. Minh bạch chi phí chen ngang
+### 7.1. Making Interruption Costs Visible
 
-Khi kích hoạt Expedite, nên ghi rõ:
+When triggering Expedite, record clearly:
 
-- Công việc thường nào bị tạm dừng hoặc mất năng lực xử lý?
-- Ai đang chuyển sang xử lý sự cố?
-- Có hạng mục Fixed Date nào bị đe dọa?
-- Thay đổi dự báo, phạm vi hoặc cam kết cần được thông báo cho ai?
-- Khi nào sẽ xem xét lại mức khẩn và cách phục hồi công việc?
+- Which regular items pause or lose capacity?
+- Who is shifting onto the incident?
+- Are any Fixed Date items threatened?
+- Who needs notice of shifted forecasts, scope, or commitments?
+- When will urgency be reassessed and paused work resumed?
 
-Không cần lập tức tính chính xác mọi chi phí, nhưng **chi phí chen ngang phải được nhìn thấy**. Nếu không, tổ chức dễ coi Expedite là “làm miễn phí” và liên tục đẩy việc ngoài kế hoạch vào hệ thống.
+You don't need exact dollar costing immediately, yet **interruption cost must stay visible**. Otherwise the organization treats Expedite as "free work" and keeps shoving unplanned work into the system.
 
-## 8. WIP và công việc khẩn: ưu tiên ngay nhưng không vô hạn
+## 8. WIP and Urgent Work: Immediate Priority Without Infinite Concurrency
 
-Một nguyên tắc quan trọng của Kanban là **quản lý lượng công việc dở dang**. Với Expedite, nhiều nhóm đặt mục tiêu **chỉ một hạng mục khẩn chủ đạo đang thực hiện** để tập trung năng lực và giảm chuyển ngữ cảnh. Đây là **chính sách thiết kế theo năng lực thực tế**, không phải giới hạn bắt buộc cho mọi Kanban system.
+A core Kanban principle is **managing work in progress**. For Expedite, many teams target **at most one primary urgent item in progress** to focus effort and limit context switching. This is a **capacity-based design policy**, not a mandatory limit for every Kanban system.
 
-### 8.1. Expedite có thể là ngoại lệ của quy tắc kéo việc bình thường
+### 8.1. Expedite May Be an Exception to Normal Pull Rules
 
-Trong luồng Standard, nhóm thường kéo hạng mục mới khi còn năng lực theo WIP limit. Expedite có thể cho phép **ưu tiên chen ngang theo một ngoại lệ được ghi rõ**, chẳng hạn ngừng một số công việc hiện tại và dồn người phù hợp xử lý.
+In Standard flow, teams normally pull new items when WIP slots open. Expedite can permit **an explicit, documented override**—pausing certain active items and focusing needed hands.
 
-Tuy vậy, **ngoại lệ có điều kiện khác với bỏ qua WIP hoàn toàn**. Nhóm cần nêu:
+Still, **a conditional exception differs from ignoring WIP altogether**. Specify:
 
-1. Khi nào được phép vượt WIP limit hoặc thay đổi ưu tiên?
-2. Ai xác nhận ngoại lệ?
-3. Việc nào được tạm dừng và đánh dấu thế nào?
-4. Phải kiểm tra lại tình trạng vào thời điểm nào?
-5. Khi nào ngừng Expedite và quay về chính sách kéo việc bình thường?
+1. When is exceeding a WIP limit or swapping priority permitted?
+2. Who confirms the exception?
+3. Which work pauses and how is it marked?
+4. When must status be re-checked?
+5. When does Expedite end and normal pull resume?
 
-### 8.2. Nếu có hai sự cố nghiêm trọng cùng lúc?
+### 8.2. What If Two Severe Incidents Hit Simultaneously?
 
-Chính sách “tối đa một Expedite” **không có nghĩa bỏ mặc sự cố thứ hai**. Khi hai sự cố nghiêm trọng xảy ra đồng thời, tổ chức cần xử lý theo mức ảnh hưởng và năng lực thực:
+A "max one Expedite" policy **never means ignoring a second critical outage**. When two severe incidents strike at once, respond based on actual impact and capacity:
 
-- Xác định sự cố nào đang gây thiệt hại lớn hơn hoặc lan nhanh hơn.
-- Kích hoạt cơ chế điều phối sự cố đồng thời hoặc bổ sung năng lực có quyền hạn phù hợp.
-- Nếu có thể, phân chia nhóm ứng phó theo dịch vụ và chuyên môn thay vì để một người chuyển qua lại liên tục.
-- Thông báo rõ giới hạn năng lực và rủi ro còn lại.
-- Ghi nhận ngoại lệ WIP và lý do để hậu kiểm.
+- Assess which incident causes greater or faster-spreading harm.
+- Trigger multi-incident coordination or pull in authorized extra hands.
+- Where feasible, split response teams by service/expertise instead of forcing one person to thrash between both.
+- Communicate capacity constraints and residual risk openly.
+- Log the WIP exception and rationale for post-incident review.
 
-**Giới hạn WIP là cơ chế giúp quyết định minh bạch**, không phải lý do trì hoãn những nghĩa vụ ứng phó bắt buộc.
+**WIP limits make trade-offs transparent**; they are never an excuse to delay mandatory incident response.
 
-### 8.3. Đừng biến Expedite thành kho chứa việc dang dở
+### 8.3. Don't Turn Expedite into a Half-Done Storage Lane
 
-Một lỗi được giảm tác động trong vài giờ nhưng còn công việc điều tra, phòng ngừa và nâng cấp hệ thống có thể kéo dài nhiều ngày. Sau khi tác động tức thời đã được kiểm soát:
+A bug might be mitigated within hours while full root-cause investigation, remediation, and hardening span days. Once immediate harm is contained:
 
-1. Xác nhận điều kiện kết thúc giai đoạn khẩn cấp.
-2. Tách các công việc tiếp theo: sửa triệt để, xử lý dữ liệu bị ảnh hưởng, cải thiện giám sát, tài liệu và phòng ngừa.
-3. Ưu tiên chúng bằng lớp dịch vụ phù hợp với **rủi ro còn lại**, không tự động đẩy tất cả thành Expedite vô hạn.
-4. Khôi phục công việc bị gián đoạn với trạng thái và dự báo cập nhật.
+1. Confirm exit conditions for urgent mode.
+2. Separate follow-up items: permanent fix, affected-data cleanup, monitoring improvements, documentation, and prevention.
+3. Prioritize follow-ups using classes matching **remaining risk**, instead of leaving everything in Expedite forever.
+4. Resume paused work with updated status and forecasts.
 
-Nếu rủi ro cao chưa được kiểm soát, việc hạ cấp Expedite chỉ để “giải phóng làn” là không phù hợp.
+While high active risk persists, downgrading Expedite merely to "clear the lane" is inappropriate.
 
-## 9. Service Level Expectation và kỳ vọng xử lý
+## 9. Service Level Expectation and Service Timeframes
 
-Kanban có thể sử dụng **Service Level Expectation (SLE)** để diễn đạt **kỳ vọng về thời gian một hạng mục đi qua hệ thống**, thường dựa trên dữ liệu cycle time lịch sử và một mức độ tin cậy/percentile.
+Kanban can use a **Service Level Expectation (SLE)** to express **how long items are expected to take through the system**, typically grounded in historical cycle time and a percentile/confidence level.
 
-Ví dụ giả định:
+Hypothetical example:
 
-> Trong 12 tuần gần đây, khoảng 85% hạng mục Standard hoàn thành trong 8 ngày hoặc ít hơn, tính từ lúc bắt đầu xử lý đến khi đáp ứng điều kiện Done của nhóm.
+> Over the past 12 weeks, roughly 85% of Standard items finished in 8 days or less, measured from start of work to meeting the team's Done criteria.
 
-Thông tin này có thể giúp nói rõ kỳ vọng với các bên liên quan và phát hiện hạng mục đang có nguy cơ vượt thời gian thường thấy. Đây **không phải lời bảo đảm** một hạng mục cụ thể sẽ xong trong 8 ngày; thống kê phụ thuộc dữ liệu mẫu, loại công việc và cách nhóm định nghĩa điểm bắt đầu/kết thúc.
+This aligns stakeholder expectations and flags items risking unusually long runs. It **is not a guarantee** that any specific item finishes in 8 days; statistics depend on sample data, item types, and how start/finish boundaries are defined.
 
-### 9.1. Không dùng SLE Standard để hứa thời gian Expedite
+### 9.1. Never Use a Standard SLE to Promise Expedite Timing
 
-Hạng mục Expedite có cơ chế chen ngang và thường khác hẳn về loại việc, độ bất định, rủi ro. Nếu trộn tất cả vào một tập số liệu rồi dùng percentile chung, dự báo dễ gây hiểu nhầm.
+Expedite items use preemption and differ sharply in work nature, uncertainty, and risk. Mixing them into one dataset and quoting one combined percentile misleads stakeholders.
 
-Nên cân nhắc **phân tích theo lớp dịch vụ** khi số lượng quan sát đủ có ý nghĩa, và phân biệt:
+Consider **analyzing by class of service** once enough observations exist, and distinguish:
 
-- **Response time:** thời gian từ phát hiện/báo cáo tới khi có người tiếp nhận hoặc phản ứng đầu tiên.
-- **Mitigation time:** thời gian từ phát hiện tới khi tác động đang diễn ra được kiểm soát theo tiêu chí rõ.
-- **Cycle time:** thời gian từ lúc công việc bắt đầu xử lý tới lúc hoàn thành theo định nghĩa của luồng.
-- **Resolution time:** thời gian đến khi nguyên nhân hoặc hành vi lỗi được khắc phục theo mức yêu cầu.
+- **Response time:** from detection/report to first acknowledgment or initial response.
+- **Mitigation time:** from detection to controlling ongoing impact against clear criteria.
+- **Cycle time:** from starting active workflow work to completion per flow definition.
+- **Resolution time:** until root cause or faulty behavior is resolved to required depth.
 
-Một incident có thể được giảm thiệt hại sớm nhưng cần thời gian đối soát và sửa bền vững. Chính sách nên nói rõ **mốc nào đang được đo và vì sao**.
+An incident might be mitigated quickly yet require longer reconciliation and durable fixes. Policies should state **which milestone is measured and why**.
 
-### 9.2. SLE không thay thế SLO/SLA hoặc nghĩa vụ ứng phó sự cố
+### 9.2. SLE Does Not Replace SLOs, SLAs, or Incident Obligations
 
-**Service Level Objective (SLO)** là mục tiêu dịch vụ, ví dụ độ sẵn sàng; **Service Level Agreement (SLA)** có thể là cam kết với khách hàng kèm điều kiện cụ thể. **SLE trong Kanban** là kỳ vọng về thời gian luồng công việc, thường hỗ trợ dự báo và điều phối.
+A **Service Level Objective (SLO)** is a service target such as availability; a **Service Level Agreement (SLA)** may be a customer commitment with explicit terms. Kanban's **SLE** is a workflow-duration expectation aiding forecasting and coordination.
 
-Chúng có thể liên quan nhưng **không đồng nghĩa**. Khi sản phẩm có SLA, yêu cầu tuân thủ hoặc kịch bản sự cố cần phản ứng ngay, đội phải đáp ứng cơ chế bắt buộc đó, không viện một SLE thống kê của backlog để trì hoãn.
+They relate yet **are not synonyms**. Where products carry SLAs, compliance rules, or immediate incident scenarios, meet those mandatory mechanisms—never cite a statistical backlog SLE as reason to stall.
 
-## 10. Case study: lỗi thanh toán bị tính tiền hai lần
+## 10. Case Study: Double-Charging Payment Bug
 
-**Toàn bộ tình huống, thời điểm và chính sách sau đây chỉ là ví dụ giả định để học cách áp dụng**, không phải hướng dẫn vận hành hay quy trình thanh toán áp dụng cho mọi tổ chức.
+**All scenarios, timestamps, and policies below are hypothetical examples for learning**, not operational instructions or payment procedures for real organizations.
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một nhóm vận hành và phát triển ứng dụng thương mại điện tử dùng Kanban để xử lý:
+An e-commerce product and operations team uses Kanban for:
 
-- Tính năng Standard: cải thiện tìm kiếm và trang theo dõi đơn.
-- Công việc Fixed Date: bổ sung một bước xác thực theo quy định mới.
-- Công việc Intangible: nâng chất lượng cảnh báo thanh toán và dọn mã xử lý giao dịch cũ.
+- Standard features: improving search and order-tracking pages.
+- Fixed Date work: adding a new verification step for upcoming regulations.
+- Intangible work: improving payment alert quality and cleaning legacy transaction code.
 
-Sáng thứ Ba, bộ phận hỗ trợ ghi nhận nhiều trường hợp khách bị tính tiền hai lần khi nhấn “Thanh toán” sau khi ứng dụng bị gián đoạn kết nối.
+Tuesday morning, support logs multiple reports of customers charged twice when clicking "Pay" after a brief app connection drop.
 
-Ban đầu chưa rõ lỗi nằm ở giao diện, hệ thống backend, cổng thanh toán hay việc xử lý webhook lặp. Điều đã biết là có **thiệt hại tài chính tiềm ẩn đang tiếp tục phát sinh**.
+Initially it is unclear whether the bug lies in the UI, backend, payment gateway, or duplicate webhook handling. What is clear is **active potential financial harm continuing to occur**.
 
-### 10.2. Triage và quyết định kích hoạt
+### 10.2. Triage and Activation Decision
 
-| Câu hỏi | Thông tin giả định | Hành động |
+| Question | Hypothetical Info | Action |
 |---|---|---|
-| Có sự cố đang xảy ra không? | Nhiều giao dịch có dấu hiệu trừ tiền lặp, có đối chiếu ban đầu. | Kích hoạt kênh ứng phó phù hợp ngay. |
-| Tác động tiếp diễn không? | Các lần thanh toán mới có thể mắc lỗi tương tự. | Ưu tiên ngăn giao dịch sai tiếp tục phát sinh theo phương án an toàn. |
-| Có đủ điều kiện Expedite không? | Nguy cơ thiệt hại tài chính trực tiếp, không thể chờ hàng đợi thông thường. | Người có thẩm quyền xác nhận Expedite và ghi lý do. |
-| Ai điều phối? | Đại diện trực sự cố được chỉ định, cùng kỹ sư thanh toán và người phụ trách nghiệp vụ. | Một đầu mối trạng thái và quyết định. |
-| Công việc nào bị ảnh hưởng? | Tính năng tìm kiếm tạm dừng, một phần năng lực đội dành cho sự cố. | Đánh dấu việc bị gián đoạn, xem lại dự báo. |
-| Có nghĩa vụ riêng không? | Có thể cần quy trình an toàn, đối soát và thông báo khách hàng. | Thực hiện theo chính sách và thẩm quyền áp dụng. |
+| Is a live incident occurring? | Multiple transactions show duplicate charges, confirmed via initial check. | Trigger incident channel immediately. |
+| Is impact ongoing? | New checkouts may hit the same bug. | Prioritize stopping further faulty charges safely. |
+| Does it qualify for Expedite? | Direct financial harm risk; cannot wait in standard queue. | Authorized owner confirms Expedite and logs rationale. |
+| Who coordinates? | Designated incident rep, payment engineer, and business owner. | Single coordination point for status and decisions. |
+| Which work is affected? | Search feature paused; part of team capacity shifts to incident. | Mark interrupted work and revisit forecasts. |
+| Special obligations? | May require security, reconciliation, and customer notice procedures. | Follow applicable policies and authority. |
 
-**Điều quan trọng:** người xử lý cần bắt đầu các bước bảo vệ an toàn theo quy trình sự cố ngay, không đợi một cuộc họp Kanban chính thức mới được kiểm tra hoặc giảm thiệt hại.
+**Key point:** responders start safety protections per incident procedures immediately, without waiting for a formal Kanban sync before investigating or halting harm.
 
-### 10.3. Luồng ứng phó minh họa
+### 10.3. Illustrative Response Flow
 
-**Bước 1 — Ngăn tác động đang diễn ra.** Nhóm xác minh phạm vi, cân nhắc tạm ngừng một luồng thanh toán có nguy cơ, chuyển về phương án an toàn hoặc rollback theo quy trình được phép. Quyết định phải xét tác động tới giao dịch hợp lệ và dữ liệu, không đơn giản tắt toàn bộ hệ thống theo cảm tính.
+**Step 1 — Contain ongoing harm.** Verify scope and consider temporarily pausing the risky payment flow, switching to a safe fallback, or rolling back under authorized procedures. Weigh impacts on valid transactions and data instead of blindly shutting down everything.
 
-**Bước 2 — Tạo sự thật chung.** Ghi thời điểm, ảnh hưởng, phiên bản triển khai, dấu hiệu log/trace không chứa thông tin nhạy cảm, số lượng trường hợp xác định và điểm chưa chắc. Người điều phối cập nhật cho bên liên quan theo nhịp thống nhất.
+**Step 2 — Establish shared facts.** Log timestamp, blast radius, deployed version, non-sensitive log/trace markers, confirmed case counts, and open uncertainties. Coordinator updates stakeholders on an agreed cadence.
 
-**Bước 3 — Tìm và sửa nguyên nhân.** Giả sử nhóm phát hiện hệ thống tạo hai lệnh thu tiền khi retry sau timeout, do thiếu cơ chế xử lý yêu cầu lặp an toàn. Giải pháp kỹ thuật cụ thể cần được xác định qua bằng chứng; có thể liên quan tới idempotency key, trạng thái giao dịch, đối soát với cổng thanh toán và xử lý webhook.
+**Step 3 — Find and fix root cause.** Suppose the team finds retries after timeouts emit two charge commands due to missing safe idempotent handling. Concrete technical fixes depend on evidence—possibly involving idempotency keys, transaction state machines, gateway reconciliation, and webhook handling.
 
-**Bước 4 — Xác minh trước khi mở lại.** Kiểm tra trường hợp thanh toán thành công, timeout, retry, callback đến lặp hoặc sai thứ tự, giao dịch có trạng thái chưa rõ và quyền truy cập. Kiểm tra cả việc hiển thị trạng thái cho khách và quy trình xử lý những giao dịch đã ảnh hưởng.
+**Step 4 — Verify before reopening.** Test normal payment, timeout, retry, duplicate/out-of-order callbacks, ambiguous transaction states, and access controls. Verify customer status display and procedures for already-affected transactions.
 
-**Bước 5 — Phục hồi và hậu kiểm.** Khi tác động đã được kiểm soát theo tiêu chí đã thỏa thuận, nhóm đưa các cải tiến không còn khẩn tức thời vào backlog theo rủi ro còn lại, khôi phục việc bị gián đoạn, cập nhật dự báo Fixed Date và cải tiến chính sách hoặc giám sát.
+**Step 5 — Recover and post-review.** Once harm is controlled per agreed criteria, put non-urgent follow-ups into the backlog ordered by residual risk, resume paused work, update Fixed Date forecasts, and improve policies or monitoring.
 
-### 10.4. Bảng Kanban trong tình huống
+### 10.4. The Kanban Board During the Incident
 
-| Hạng mục | Lớp dịch vụ | Trước sự cố | Khi ứng phó | Sau khi giảm tác động |
+| Item | Class of Service | Before Incident | During Response | After Harm Contained |
 |---|---|---|---|---|
-| Sửa giao dịch thanh toán lặp | Expedite | Chưa tồn tại trên bảng. | Ưu tiên người và kiểm tra cần thiết; cập nhật tình trạng liên tục. | Hoàn tất khi đạt điều kiện ứng phó/DoD; việc tiếp theo được ghi riêng. |
-| Cải thiện trang tìm kiếm | Standard | Đang phát triển. | Tạm dừng có ghi nhận, không đánh dấu hoàn thành giả. | Đánh giá lại mức ưu tiên và thời gian hoàn thành. |
-| Bổ sung xác thực theo quy định | Fixed Date | Đang được chuẩn bị trước hạn. | Theo dõi tác động tới deadline, có thể bảo vệ năng lực tối thiểu. | Điều chỉnh kế hoạch hoặc báo rủi ro trước khi trễ. |
-| Nâng chất lượng giám sát thanh toán | Intangible | Được xếp xử lý định kỳ. | Một phần có thể cần làm ngay để phục vụ chẩn đoán. | Ưu tiên thêm cảnh báo và phòng ngừa theo hậu kiểm. |
+| Fix duplicate payment charges | Expedite | Not on board. | Top priority for responders and checks; continuous updates. | Finishes upon meeting response/DoD criteria; follow-ups logged separately. |
+| Search page improvements | Standard | In progress. | Explicitly marked paused, not falsely closed. | Reassess priority and expected completion. |
+| Regulatory verification step | Fixed Date | Prepared ahead of deadline. | Watch deadline impact; protect minimum capacity if possible. | Replan or flag risk before missing deadline. |
+| Payment monitoring upgrade | Intangible | Scheduled periodically. | Part may run immediately to aid diagnostics. | Prioritize extra alerts and prevention per post-review. |
 
-Điều cần học không chỉ là “sự cố đã được sửa nhanh hay không” mà còn là **toàn bộ chi phí và tác động lên hệ thống giao giá trị** đã được nhìn thấy và xử lý thế nào.
+The lesson is not merely "how fast the bug got patched," but how **total cost and impact across the entire value-delivery system** were made visible and managed.
 
-### 10.5. Đánh giá sau sự cố
+### 10.5. Post-Incident Review
 
-Một cuộc hậu kiểm hướng học hỏi có thể đặt những câu hỏi:
+A learning-focused post-incident review asks:
 
-1. Tín hiệu nào đã giúp phát hiện sự cố, tín hiệu nào bị thiếu?
-2. Thời gian từ phát hiện đến tiếp nhận và giảm tác động có phù hợp rủi ro không?
-3. Quyết định Expedite có rõ ràng và đủ nhanh không?
-4. Có những công việc nào bị gián đoạn; bao nhiêu WIP tồn lại sau sự cố?
-5. Tiêu chuẩn chất lượng và kiểm thử trước phát hành cần cải thiện ở đâu?
-6. Thông tin tới khách hàng và bên liên quan có nhất quán, chính xác không?
-7. Công việc phòng ngừa nào cần ưu tiên, ai có trách nhiệm và khi nào xem lại?
+1. Which signals surfaced the incident, and which signals were missing?
+2. Did detection-to-triage and mitigation times match the risk?
+3. Was the Expedite decision clear and fast enough?
+4. Which items were interrupted, and how much WIP remained afterward?
+5. Where must quality standards and pre-release checks improve?
+6. Was communication to customers and stakeholders accurate and consistent?
+7. Which preventive work gets priority, who owns it, and when is it reviewed?
 
-Hậu kiểm nên tập trung vào **nguyên nhân hệ thống và điều kiện làm việc**, không chỉ truy tìm một cá nhân để đổ lỗi.
+Post-reviews focus on **systemic causes and working conditions**, never hunting for an individual to blame.
 
-## 11. Xử lý việc có hạn cố định mà không tạo khẩn cấp giả
+## 11. Handling Fixed-Date Work Without Creating Fake Emergencies
 
-Một sản phẩm có thể nhận yêu cầu thay đổi hợp đồng API, quy định dữ liệu hoặc tính năng phục vụ sự kiện ra mắt với thời hạn cụ thể. Cần phân biệt **Fixed Date** với **Expedite** để tránh lập kế hoạch phản ứng.
+Products receive API-contract changes, data regulations, or launch-event features with concrete deadlines. Distinguish **Fixed Date** from **Expedite** to avoid reactive firefighting.
 
-### 11.1. Tính ngược từ hạn chót cùng mức bất định
+### 11.1. Backward Planning with Uncertainty
 
-Một chính sách Fixed Date hữu ích có thể yêu cầu:
+A sound Fixed Date policy may require:
 
-- Có bằng chứng về hạn chót và hậu quả nếu trễ.
-- Đánh giá thời gian xử lý dựa trên dữ liệu, độ phức tạp và phụ thuộc.
-- Đưa thời gian kiểm tra, tích hợp, phê duyệt bắt buộc vào kế hoạch.
-- Theo dõi **work item age** và tín hiệu nguy cơ trước hạn.
-- Có điểm quyết định giảm phạm vi hoặc tăng điều phối hợp lệ trước khi hết thời gian.
+- Evidence of the real deadline and consequences of delay.
+- Duration estimates grounded in data, complexity, and dependencies.
+- Building testing, integration, and mandatory approvals into the schedule.
+- Monitoring **work item age** and risk signals ahead of the cutoff.
+- Pre-set decision points to trim scope or add authorized coordination before time runs out.
 
-Thay vì đợi đến một ngày trước hạn, nhóm nên làm rõ **lúc nào phải bắt đầu để đạt mức tin cậy chấp nhận được**.
+Rather than waiting until one day before cutoff, clarify **when work must start to achieve acceptable confidence**.
 
-### 11.2. Ví dụ thời hạn tuân thủ
+### 11.2. Compliance Deadline Example
 
-Một yêu cầu xác thực mới có hiệu lực vào cuối tháng sau. Nhóm ghi vào lớp Fixed Date, kiểm tra phụ thuộc với đối tác và bố trí việc tích hợp sớm. Nếu thử nghiệm cho thấy đối tác chưa cung cấp hỗ trợ cần thiết, nhóm báo rủi ro và tìm phương án đáp ứng đúng quy định trước khi sát hạn.
+A new authentication rule takes effect at the end of next month. The team tags it Fixed Date, checks partner dependencies, and schedules integration early. If trials show a partner hasn't provided needed support, the team flags risk and seeks compliant options well before the deadline.
 
-Nếu cuối cùng xuất hiện nguy cơ không tuân thủ cận kề, nhóm cần kích hoạt cơ chế ứng phó phù hợp; việc nâng cấp thành Expedite nên gắn với **mức rủi ro thực và quyết định có thẩm quyền**, không nhằm che giấu sự chậm trễ trong kế hoạch.
+If imminent non-compliance risk later emerges, trigger appropriate escalation; upgrading to Expedite should reflect **real risk and authorized decision**, never cover up planning neglect.
 
-## 12. Xây dựng chính sách kéo việc Standard và bảo vệ công việc dài hạn
+## 12. Building Standard Pull Policies and Protecting Long-Term Work
 
-Một luồng Kanban ổn định không chỉ biết xử lý khẩn mà còn phải giúp công việc thường **được hoàn thành đều đặn và có thể dự báo**.
+A healthy Kanban flow handles emergencies well while keeping regular work **completing steadily and predictably**.
 
-### 12.1. Quy tắc kéo việc rõ ràng
+### 12.1. Explicit Pull Rules
 
-Ví dụ khi còn chỗ WIP, người thực hiện có thể kéo một hạng mục từ hàng chờ đã sắp theo chính sách. Nếu không có Expedite đang hoạt động, nhóm tiếp tục ưu tiên việc gần hoàn thành và việc phục vụ mục tiêu sản phẩm quan trọng.
+When WIP slots open, members pull eligible items from the policy-ordered queue. With no active Expedite item, the team prioritizes near-finished work and items serving key product goals.
 
-Quy tắc cần làm rõ:
+Rules must clarify:
 
-- Ai được bổ sung hoặc sắp thứ tự công việc?
-- Khi nào hạng mục đủ thông tin để vào luồng?
-- Trường hợp nào được bỏ qua thứ tự thông thường?
-- Khi WIP đã đầy, nhóm ưu tiên gỡ chặn hay chấp nhận ngoại lệ như thế nào?
-- Nếu công việc đang mở quá lâu, ai xem xét và đưa ra hành động?
+- Who adds or orders candidate work?
+- When does an item hold enough information to enter the flow?
+- Under what conditions may standard ordering be overridden?
+- When WIP is full, how does the team prioritize unblocking vs. granting exceptions?
+- When items stay open too long, who inspects and acts?
 
-**Việc kéo công việc vào hệ thống phải dựa trên năng lực thực và các chính sách đã thống nhất**, không chỉ vì có người đang tạm rảnh trong vài phút.
+**Pulling work into the system must rest on real capacity and agreed policies**, not someone having a few spare minutes.
 
-### 12.2. Tránh bỏ đói Standard và Intangible
+### 12.2. Avoiding Starving Standard and Intangible Work
 
-Nếu Expedite diễn ra liên tục, công việc thông thường bị trì hoãn và các cải tiến phòng ngừa rủi ro không bao giờ được thực hiện. Nhóm nên quan sát:
+If Expedite hits constantly, routine work stalls and risk-preventing improvements never happen. Monitor:
 
-- Tỷ lệ thời gian dành cho xử lý sự cố khẩn.
-- Số hạng mục Standard/Intangible bị tạm dừng và tuổi của chúng.
-- Công việc Fixed Date bị đe dọa.
-- Số vấn đề lặp lại có thể giảm nếu đầu tư vào phòng ngừa.
+- Share of capacity spent on urgent incidents.
+- Count and age of paused Standard/Intangible items.
+- Threatened Fixed Date work.
+- Recurring issues preventable via upfront investment.
 
-Một giải pháp có thể là bố trí năng lực cho công việc bảo trì, giảm WIP, tăng quan sát sớm hoặc làm lại chính sách tiếp nhận. Nếu sự cố thường xuyên đến mức không còn là “ngoại lệ”, phải **cải tiến hệ thống và năng lực vận hành**, không chỉ tạo thêm nhãn Expedite.
+Remedies include reserving maintenance capacity, lowering WIP, boosting early observability, or revising intake rules. If emergencies occur so often they cease to be "exceptions," **fix the system and operational resilience** rather than printing more Expedite tags.
 
-## 13. Đo lường hiệu quả chính sách dịch vụ
+## 13. Measuring Service Policy Effectiveness
 
-Không thể kết luận một nhóm xử lý khẩn tốt chỉ vì “Expedite xong nhanh”. Cần xem **toàn bộ flow, mức độ phục hồi, chất lượng và kết quả với người dùng**.
+You cannot judge urgent-work handling successful merely because "Expedite finished fast." Inspect **overall flow, recovery, quality, and user outcomes**.
 
-| Chỉ số/tín hiệu | Ý nghĩa | Câu hỏi cải tiến |
+| Metric / Signal | Meaning | Improvement Question |
 |---|---|---|
-| **WIP** | Số hạng mục đang thực hiện theo định nghĩa nhóm. | Khi có Expedite, WIP có bị mở rộng mất kiểm soát không? |
-| **Cycle time** | Thời gian từ lúc bắt đầu tới lúc hoàn thành hạng mục. | Expedite và Standard có đang có thời gian hoàn thành phù hợp từng chính sách không? |
-| **Throughput** | Số hạng mục hoàn thành trong một khoảng thời gian. | Khẩn cấp nhiều có làm giảm tổng khả năng hoàn thành không? |
-| **Work item age** | Hạng mục chưa Done đã nằm trong luồng bao lâu. | Có việc thường bị bỏ quên hoặc nguy cơ vượt SLE không? |
-| **Blocked time** | Thời gian thực tế không thể tiến do phụ thuộc. | Expedite có bị chờ phê duyệt, môi trường hoặc quyết định không? |
-| **Số lượt Expedite** | Tần suất công việc được dùng lớp khẩn. | Có quá nhiều việc bị phân loại khẩn hoặc sự cố lặp lại không? |
-| **Gián đoạn do Expedite** | Số việc tạm dừng, thời gian phục hồi, thay đổi dự báo. | Chi phí chen ngang có được nhìn thấy không? |
-| **Thời gian phản ứng/giảm tác động** | Mốc ứng phó sự cố theo định nghĩa rõ. | Nhóm có ngăn thiệt hại đủ sớm không? |
-| **Lỗi lặp / sự cố sau khắc phục** | Sự cố tương tự có quay lại không? | Có chỉ chữa triệu chứng mà chưa giải quyết nguyên nhân không? |
-| **Outcome và guardrail** | Tác động tới người dùng, an toàn, bảo mật và chất lượng. | Xử lý nhanh có thực sự bảo vệ người dùng và giá trị sản phẩm không? |
+| **WIP** | Active items under team definition. | Did Expedite cause WIP to expand uncontrollably? |
+| **Cycle time** | Duration from start to finish per item. | Do Expedite and Standard durations match their respective policies? |
+| **Throughput** | Items finished in a period. | Did frequent urgent interruptions shrink total completion capability? |
+| **Work item age** | How long unfinished items have sat in flow. | Are standard items forgotten or risking SLE breach? |
+| **Blocked time** | Time stalled due to dependencies. | Is Expedite stuck waiting on approvals, environments, or decisions? |
+| **Expedite count** | Frequency of urgent-class usage. | Are too many items tagged urgent or incidents repeating? |
+| **Expedite disruption** | Paused item count, recovery time, forecast shifts. | Is interruption cost staying visible? |
+| **Response / mitigation time** | Defined incident response milestones. | Did the team stop harm early enough? |
+| **Repeat bugs / follow-on incidents** | Do similar incidents recur? | Did we patch symptoms while leaving root causes untouched? |
+| **Outcomes and guardrails** | Impact on users, safety, security, and quality. | Did rapid action truly protect users and product value? |
 
-### 13.1. Ví dụ dữ liệu giả định
+### 13.1. Hypothetical Data Example
 
-| Quan sát | Tháng A | Tháng B | Tháng C |
+| Observation | Month A | Month B | Month C |
 |---|---:|---:|---:|
-| Số hạng mục được phân loại Expedite | 2 | 6 | 11 |
-| Throughput Standard (hạng mục/tháng) | 22 | 18 | 13 |
-| Cycle time trung vị Standard (ngày) | 5 | 7 | 10 |
-| Hạng mục Standard bị tạm dừng do chen ngang | 2 | 5 | 9 |
+| Items classified Expedite | 2 | 6 | 11 |
+| Standard throughput (items/month) | 22 | 18 | 13 |
+| Median Standard cycle time (days) | 5 | 7 | 10 |
+| Standard items paused due to preemption | 2 | 5 | 9 |
 
-**Đây là dữ liệu minh họa, không phải ngưỡng chuẩn.** Xu hướng gợi ý rằng số Expedite tăng có thể làm giảm khả năng dự báo của việc thường. Nhưng trước khi kết luận, nhóm phải xem kích thước hạng mục, biến động năng lực, thay đổi tiêu chí phân loại, mức độ nghiêm trọng và số lượng yêu cầu mới.
+**These are illustrative figures, not benchmark thresholds.** The trend suggests rising Expedite volume may erode predictability of routine work. Still, before concluding, inspect item sizing, capacity changes, shifting classification criteria, severity, and incoming request volume.
 
-Hành động hợp lý có thể là xem **nguyên nhân nhiều Expedite**, cải thiện giám sát và phòng ngừa, giới hạn chen ngang không chính đáng hoặc điều chỉnh năng lực ứng phó. Không nên chỉ đặt mục tiêu “giảm số nhãn Expedite” vì nó có thể khiến người ta **giấu sự cố thật**.
+Sensible actions include inspecting **why Expedite spiked**, improving monitoring and prevention, curbing unjustified cut-ins, or adjusting response capacity. Never simply target "fewer Expedite tags," which pushes people to **hide real incidents**.
 
-### 13.2. Dùng dữ liệu theo lớp dịch vụ
+### 13.2. Segmenting Data by Class of Service
 
-Một hạng mục Expedite có thể được hoàn thành nhanh do tập trung nhiều người; hạng mục Standard khác có thể phải chờ lâu vì bị ngắt. Báo cáo chỉ đưa ra cycle time trung bình chung có nguy cơ che khuất sự đánh đổi này.
+An Expedite item may finish fast because multiple people swarm on it, while Standard items wait longer due to interruptions. Reporting one blended average cycle time hides that trade-off.
 
-Khi mẫu đủ phù hợp, nhóm nên xem phân phối cycle time, work item age và throughput **theo lớp dịch vụ**, cùng số vụ chen ngang và chi phí gián đoạn. Với những nhóm có ít Expedite, báo cáo định tính từng sự cố có thể hữu ích hơn những percentile thiếu độ tin cậy.
+When sample sizes allow, inspect cycle time distributions, work item age, and throughput **by class of service**, alongside interruption counts and disruption costs. Where Expedite counts are small, qualitative review of each incident tells more than noisy percentiles.
 
-### 13.3. Kiểm tra tính ổn định của dự báo
+### 13.3. Checking Forecast Stability
 
-Nếu nhóm đã công bố SLE cho Standard, hãy xem:
+If an SLE is published for Standard work, check:
 
-1. Hạng mục còn mở nào đang tiến gần hoặc vượt mức thời gian kỳ vọng?
-2. Expedite xuất hiện có làm thay đổi phân phối cycle time Standard không?
-3. Cần cải thiện chính sách kéo việc, WIP hoặc năng lực phục vụ không?
-4. Có cần công bố lại SLE dựa trên dữ liệu mới, kèm giải thích phạm vi và độ tin cậy không?
+1. Which open items are nearing or exceeding expected durations?
+2. Did Expedite occurrences shift the Standard cycle time distribution?
+3. Do pull policies, WIP limits, or service capacity need tuning?
+4. Must the SLE be republished from fresh data with updated scope and confidence notes?
 
-Đừng tùy tiện đổi định nghĩa thời điểm bắt đầu/kết thúc chỉ để tỷ lệ “đúng hạn” đẹp hơn.
+Never alter start/finish definitions arbitrarily just to make "on-time" rates look better.
 
-## 14. Cải tiến chính sách bằng các vòng phản hồi ngắn
+## 14. Improving Policies Through Short Feedback Loops
 
-Kanban khuyến khích **bắt đầu từ hệ thống hiện tại, làm minh bạch cách làm và cải tiến dần dựa trên dữ liệu**, thay vì buộc cả tổ chức đổi mọi vai trò ngay lập tức.
+Kanban encourages **starting from the current system, making work explicit, and improving gradually with data**, instead of forcing an entire organization to swap every role overnight.
 
-Một vòng cải tiến minh họa:
+Illustrative improvement loop:
 
 ~~~mermaid
 flowchart LR
-    A["Đặt chính sách dịch vụ rõ"] --> B["Quan sát việc khẩn và flow thường"]
-    B --> C["Xem tác động, blocker và dữ liệu"]
-    C --> D["Chọn một thay đổi nhỏ"]
-    D --> E["Thử trong một giai đoạn"]
-    E --> F["Đánh giá chất lượng và khả năng dự báo"]
+    A["Set explicit service policies"] --> B["Observe urgent work and standard flow"]
+    B --> C["Inspect impact, blockers, and data"]
+    C --> D["Choose one small change"]
+    D --> E["Trial for one period"]
+    E --> F["Evaluate quality and predictability"]
     F --> A
 ~~~
 
-### 14.1. Ví dụ thay đổi có thể kiểm chứng
+### 14.1. Example Testable Change
 
-**Vấn đề:** Trong một tháng, nhiều yêu cầu “khẩn” được đưa vào ngay bởi bất kỳ bên liên quan nào; WIP tăng, nhiều story thường bỏ dở.
+**Problem:** Over one month, numerous "urgent" requests enter immediately from any stakeholder; WIP climbs and stories sit half-done.
 
-**Giả thuyết cải tiến:** Nếu yêu cầu Expedite phải có tác động và người quyết định rõ, đồng thời giới hạn số việc khẩn đang xử lý, nhóm sẽ giảm chen ngang không cần thiết mà vẫn phản ứng nhanh với sự cố thật.
+**Improvement hypothesis:** Requiring clear impact and designated approval for Expedite while capping concurrent urgent work will cut unnecessary interruptions while keeping rapid response for true incidents.
 
-**Thử nghiệm:** Dùng chính sách triage minh bạch, phân quyền và một luồng Expedite chủ đạo trong giai đoạn thử, cùng cơ chế ngoại lệ cho nhiều sự cố nghiêm trọng.
+**Experiment:** Apply transparent triage, clear authority, and one primary Expedite lane during a trial period, with multi-incident escalation rules.
 
-**Quan sát:** Số trường hợp được phân loại lại, thời gian phản ứng với sự cố thật, số việc Standard bị gián đoạn, work item age, chất lượng và phản hồi stakeholder.
+**Observations:** Reclassification counts, real-incident response times, interrupted Standard items, work item age, quality, and stakeholder feedback.
 
-**Quyết định:** Giữ, điều chỉnh hoặc bỏ một phần chính sách dựa trên bằng chứng. Nếu các sự cố nghiêm trọng bị chậm do quy trình phê duyệt, nhóm cần sửa quy trình ngay.
+**Decision:** Keep, tune, or drop parts of the policy based on evidence. If severe incidents stall behind approval steps, fix that bottleneck immediately.
 
-### 14.2. Duy trì nhịp xem lại không quá nặng
+### 14.2. Keeping Review Cadences Lightweight
 
-Nhóm có thể dùng buổi replenishment, service delivery review, cuộc xem xét rủi ro hoặc retrospective phù hợp để điều chỉnh chính sách. Tên cuộc họp không quan trọng bằng việc **thực sự xem dữ liệu và thay đổi cách làm**.
+Teams can tune policies during replenishment, service delivery reviews, risk reviews, or retrospectives. Meeting names matter less than **actually inspecting data and adapting habits**.
 
-Với sự cố đang diễn ra, trao đổi trực tiếp hoặc kênh ứng phó được ưu tiên; không chờ một buổi họp định kỳ chỉ để có quyền xử lý.
+During live outages, direct communication or incident channels take priority; never wait for a scheduled meeting just to gain permission to act.
 
-## 15. Kết hợp chính sách Kanban với Scrum và XP
+## 15. Combining Kanban Policies with Scrum and XP
 
-**Kanban và Scrum không phải hai lựa chọn loại trừ nhau.** Nhóm Scrum có thể sử dụng thực hành Kanban để nhìn thấy flow, giới hạn WIP và xử lý blocker, trong khi vẫn giữ các accountability, artifact, commitment và sự kiện của Scrum.
+**Kanban and Scrum are not mutually exclusive.** Scrum Teams can use Kanban practices to visualize flow, cap WIP, and resolve blockers while preserving Scrum's accountabilities, artifacts, commitments, and events.
 
-### 15.1. Khi dùng Scrum
+### 15.1. When Using Scrum
 
-Nếu một sự cố nghiêm trọng xuất hiện trong Sprint:
+If a critical incident strikes mid-Sprint:
 
-- Developers chủ động xác minh và phối hợp xử lý theo thẩm quyền.
-- Product Owner được thông tin về tác động tới thứ tự ưu tiên và có thể cùng Developers làm rõ/thương lượng phạm vi Sprint khi cần.
-- Scrum Master giúp team và tổ chức tháo trở ngại, duy trì minh bạch và hiệu quả Scrum.
-- Team xem tác động tới **Sprint Goal** và **Definition of Done**, không tự động bỏ qua chất lượng để giữ mọi hạng mục đã chọn.
-- Tại Sprint Review và Retrospective, team học từ kết quả sản phẩm và cách phản ứng với thay đổi.
+- Developers actively verify and coordinate resolution within authority.
+- Product Owner stays informed of priority impacts and works with Developers to clarify or renegotiate Sprint scope if needed.
+- Scrum Master helps the team and organization clear impediments, preserving transparency and Scrum effectiveness.
+- The team inspects impacts on the **Sprint Goal** and **Definition of Done**, never silently dropping quality just to keep every selected item.
+- At Sprint Review and Retrospective, the team learns from product results and how it responded to change.
 
-Một lỗi production nghiêm trọng cần được xử lý theo cơ chế ứng phó ngay cả khi chưa đến sự kiện Scrum tiếp theo. Sprint có độ dài cố định không có nghĩa **mọi điều kiện thực tế đều phải chờ đến Sprint sau**.
+A severe production bug requires immediate response even before the next Scrum event. Fixed-length Sprints never mean **real-world emergencies must wait for next Sprint**.
 
-### 15.2. Khi dùng XP
+### 15.2. When Using XP
 
-Các thực hành **Extreme Programming (XP)** như tích hợp liên tục, kiểm thử tự động, TDD, lập trình cặp và refactoring có thể giúp giảm thời gian phát hiện và sửa lỗi, cũng như giữ sản phẩm an toàn sau khi khắc phục.
+**Extreme Programming (XP)** practices—continuous integration, automated testing, TDD, pair programming, and refactoring—cut bug detection/fix times and keep software safe afterward.
 
-Ví dụ, một bộ kiểm thử kiểm tra idempotency của lệnh thanh toán có thể giúp tránh tái diễn lỗi tính tiền lặp. Tuy vậy, **kiểm thử xanh chưa tự chứng minh sự cố thực tế đã chấm dứt**; cần xác minh hiệu quả khắc phục và theo dõi vận hành phù hợp.
+For example, tests checking payment idempotency prevent duplicate-charge regressions. Still, **green tests alone do not prove a live incident is over**; verify fix effectiveness and monitor operations closely.
 
-### 15.3. Lựa chọn cách phối hợp theo loại công việc
+### 15.3. Choosing Practices by Work Type
 
-| Loại công việc | Thực hành hữu ích | Điều không nên nhầm |
+| Work Type | Useful Practices | What Not to Confuse |
 |---|---|---|
-| Sự cố cần giảm tác động ngay | Quy trình ứng phó + Expedite rõ thẩm quyền + thông tin thống nhất. | Kanban board thay thế quy trình bảo mật, pháp lý hoặc an toàn. |
-| Tính năng thông thường | Product Backlog, chính sách kéo việc, WIP, phản hồi người dùng. | Càng nhiều ticket mở thì càng nhanh tạo giá trị. |
-| Hạng mục hạn cố định | Lập kế hoạch sớm, SLE/dữ liệu dự báo, chuẩn bị phụ thuộc. | Chờ đến sát deadline rồi mới gọi là khẩn. |
-| Công việc cải tiến chất lượng | Giữ năng lực phù hợp, retrospection, kiểm thử và refactoring. | Không thấy giá trị ngay nghĩa là không cần làm. |
+| Incident needing immediate harm containment | Response playbook + authorized Expedite + unified comms. | Kanban board replacing security, legal, or safety protocols. |
+| Regular features | Product Backlog, pull policies, WIP, user feedback. | Opening more tickets delivers value faster. |
+| Fixed-date items | Early planning, SLE/forecast data, dependency prep. | Waiting until deadline week to call it urgent. |
+| Quality improvements | Reserved capacity, retrospection, testing, refactoring. | Invisible short-term value means unnecessary. |
 
-## 16. Những phản mẫu thường gặp
+## 16. Common Anti-Patterns
 
-| Phản mẫu | Hệ quả | Thay đổi nên thử |
+| Anti-Pattern | Consequence | Adjustment to Trial |
 |---|---|---|
-| **Mọi yêu cầu đều là P0/Expedite.** | Lớp dịch vụ mất ý nghĩa, công việc thường luôn bị ngắt. | Yêu cầu tiêu chí tác động và quyền phân loại minh bạch. |
-| **Ai có chức vụ cao hơn tự động chen lên trước.** | Ưu tiên không phản ánh chi phí trì hoãn hoặc rủi ro thực. | Áp dụng chính sách chung và cơ chế ngoại lệ có trách nhiệm. |
-| **Không giới hạn việc khẩn đang làm.** | Nhiều sự cố cạnh tranh cùng năng lực, phản ứng chậm và hỗn loạn. | Giới hạn đồng thời phù hợp; có quy trình cho nhiều sự cố nghiêm trọng. |
-| **Chỉ tạo cột “Khẩn cấp” nhưng không có trạng thái xử lý.** | Việc có nhãn nhưng thiếu người điều phối và điều kiện Done. | Giữ trạng thái luồng; dùng swimlane/nhãn lớp dịch vụ đúng nghĩa. |
-| **Gọi Fixed Date thành Expedite vào phút chót.** | Trễ hạn có thể lặp đi lặp lại. | Lập kế hoạch và theo dõi rủi ro trước hạn. |
-| **Dừng việc thường nhưng không đánh dấu.** | Dự báo sai, stakeholder không biết chi phí gián đoạn. | Ghi việc bị ngắt, cập nhật trạng thái và ước lượng lại. |
-| **Chỉ đo thời gian sửa lỗi, không đo thời gian tiếp nhận.** | Có thể che giấu khoảng chờ trước khi phản ứng. | Phân biệt response, mitigation, cycle và resolution time. |
-| **Khắc phục tạm xong rồi đóng hết việc.** | Nguyên nhân và phòng ngừa không được theo dõi. | Hậu kiểm, tách công việc tiếp theo và ưu tiên theo rủi ro còn lại. |
-| **Dùng mock hoặc demo để tuyên bố sự cố đã được sửa.** | Lỗi tích hợp thật có thể còn tồn tại. | Kiểm chứng trong môi trường phù hợp, giám sát tác động sau sửa. |
-| **Bỏ qua kiểm thử và bảo mật vì “việc khẩn”.** | Tạo sự cố mới hoặc làm thiệt hại lớn hơn. | Giảm phạm vi, phối hợp xử lý nhanh nhưng giữ kiểm soát bắt buộc. |
-| **Tăng overtime như biện pháp thường trực.** | Mất khả năng phát triển bền vững, tăng lỗi và cạn năng lực. | Đánh giá năng lực trực, phòng ngừa, WIP và phân bổ công việc. |
-| **Dùng SLA làm SLE hoặc dùng SLE làm cam kết chắc chắn.** | Hiểu sai độ tin cậy và nghĩa vụ dịch vụ. | Định nghĩa rõ chỉ số, phạm vi, mức tin cậy và cam kết pháp lý riêng. |
-| **Tối ưu số việc Expedite giảm bằng cách không ghi nhận.** | Sự cố thật bị che giấu, dữ liệu mất giá trị. | Tập trung vào an toàn, chất lượng, nguyên nhân và khả năng dự báo. |
+| **Every request is P0 / Expedite.** | Classes lose meaning; standard work constantly stalls. | Require impact criteria and clear classification authority. |
+| **Seniority automatically cuts the line.** | Priorities ignore real cost of delay or risk. | Apply shared policies and accountable exception rules. |
+| **Uncapped concurrent urgent work.** | Multiple emergencies fight over the same people; chaos ensues. | Cap concurrency appropriately; maintain multi-incident procedures. |
+| **Creating an "Urgent" column with no execution states.** | Tagged items lack coordinators and Done criteria. | Keep flow states; use proper service-class swimlanes/tags. |
+| **Turning Fixed Date into Expedite at the last minute.** | Repeated missed deadlines. | Plan and track risks ahead of cutoffs. |
+| **Pausing normal work without marking it.** | Broken forecasts; stakeholders miss disruption costs. | Mark interrupted work, update status and estimates. |
+| **Measuring only fix time, ignoring intake wait.** | Hides delays before response begins. | Separate response, mitigation, cycle, and resolution times. |
+| **Applying a quick patch and closing everything.** | Root causes and prevention go untracked. | Run post-reviews; track follow-ups by residual risk. |
+| **Using mocks or demos to declare incidents fixed.** | Real integration bugs may remain live. | Verify in appropriate environments; monitor post-fix impact. |
+| **Skipping testing and security for "urgent work."** | Triggers new outages or worse damage. | Trim scope and swarm fast while keeping mandatory controls. |
+| **Using overtime as permanent policy.** | Erodes sustainable pace, raises bugs, causes burnout. | Review on-call capacity, prevention, WIP, and workload balance. |
+| **Treating SLA as SLE or SLE as a hard guarantee.** | Misstates reliability and service obligations. | Define metrics, scope, confidence, and formal legal terms separately. |
+| **Cutting Expedite counts by not logging them.** | Real incidents go dark; data lose meaning. | Focus on safety, quality, root causes, and predictability. |
 
-## 17. Bài tập thực hành: phân loại và thiết kế chính sách
+## 17. Practice Exercise: Classifying Work and Designing Policies
 
-Giả sử một nhóm phát triển nền tảng học trực tuyến đang có các hạng mục:
+Suppose an e-learning team faces these items:
 
-| Mã | Tình huống |
+| ID | Situation |
 |---|---|
-| A | Lỗi mới làm học viên A xem được dữ liệu tiến độ riêng tư của học viên B. |
-| B | Bộ phận kinh doanh muốn đổi banner trước buổi giới thiệu vào sáng mai. |
-| C | Một quy định mới yêu cầu thay đổi quy trình lưu dữ liệu sau năm tuần. |
-| D | Bộ kiểm thử tự động lâu không được bảo trì, làm nhóm chậm phát hiện lỗi. |
-| E | Nhiều học viên mới không hiểu cách tiếp tục bài cũ; tính năng vẫn hoạt động an toàn. |
-| F | Toàn bộ học viên đang không đăng nhập được do dịch vụ xác thực ngừng hoạt động. |
+| A | A newly introduced bug lets learner A view private progress data of learner B. |
+| B | Marketing wants to swap a banner before tomorrow morning's showcase. |
+| C | A new regulation requires updating data-retention flows in five weeks. |
+| D | Neglected automated test suites are slowing bug detection. |
+| E | Many new learners struggle to find how to resume lessons; functionality works safely. |
+| F | No learners can log in because the authentication service is down. |
 
-### Câu hỏi 1 — Phân loại nào có cơ sở?
+### Question 1 — Which Classifications Make Sense?
 
-**Gợi ý phân tích:**
+**Analysis Hints:**
 
-- **A:** có thể cần kích hoạt ứng phó bảo mật và Expedite vì nguy cơ lộ dữ liệu đang diễn ra.
-- **B:** chưa đủ bằng chứng là Expedite; nên đánh giá giá trị/hạn thật theo chính sách Standard hoặc Fixed Date.
-- **C:** phù hợp Fixed Date nếu mốc áp dụng có thật; cần lập kế hoạch, không đợi sát hạn.
-- **D:** công việc Intangible/Standard về chất lượng; nếu xuất hiện nguy cơ nghiêm trọng cụ thể có thể đổi lớp.
-- **E:** có thể ưu tiên trong Product Backlog dựa trên outcome; không tự động chen ngang như incident.
-- **F:** có thể cần ứng phó sự cố nghiêm trọng ngay và Expedite vì dịch vụ thiết yếu đang ngừng.
+- **A:** likely warrants security response and Expedite due to ongoing data-exposure risk.
+- **B:** lacks sufficient evidence for Expedite; evaluate real value/deadline under Standard or Fixed Date policy.
+- **C:** fits Fixed Date if the effective date is binding; plan early rather than waiting until deadline week.
+- **D:** Intangible/Standard quality work; reclassify if concrete severe risk appears.
+- **E:** prioritize in the Product Backlog by outcome; does not automatically cut in like an outage.
+- **F:** likely requires immediate severe-incident response and Expedite because a core service is down.
 
-Đây là **phân loại ban đầu**, phải được kiểm tra bằng tác động, phạm vi, dữ liệu và chính sách thật của tổ chức.
+These are **initial classifications**, to be verified against impact, scope, data, and real organizational policies.
 
-### Câu hỏi 2 — A và F xảy ra đồng thời thì sao?
+### Question 2 — What If A and F Happen Simultaneously?
 
-**Gợi ý phân tích:** không bỏ qua A hoặc F chỉ vì chính sách mục tiêu một Expedite. Kích hoạt cơ chế điều phối sự cố đồng thời, đánh giá phạm vi và thiệt hại, huy động năng lực phù hợp và phân công đầu mối. Có thể cần quyết định ưu tiên bảo vệ dữ liệu và khôi phục truy cập theo cách giảm rủi ro tổng thể. Ghi minh bạch giới hạn năng lực, quyết định và thông tin tới bên liên quan.
+**Analysis Hints:** never ignore A or F merely due to a one-Expedite guideline. Trigger multi-incident coordination, assess scope and harm, mobilize right skills, and assign clear coordinators. Prioritize protecting data and restoring access to minimize total risk. Disclose capacity limits, decisions, and stakeholder updates transparently.
 
-### Câu hỏi 3 — Khi sự cố kết thúc, phần việc nào quay lại Standard?
+### Question 3 — When the Incident Ends, What Returns to Standard?
 
-**Gợi ý phân tích:** chỉ hạ cấp khi điều kiện thoát chế độ khẩn đã được đáp ứng. Các cải tiến phòng ngừa, nâng cấp test hoặc làm lại kiến trúc có thể trở về Standard/Intangible nếu không còn rủi ro tức thời; những nghĩa vụ xử lý dữ liệu, khách hàng hoặc tuân thủ còn cấp bách phải giữ mức ưu tiên phù hợp.
+**Analysis Hints:** downgrade only after urgent exit conditions are met. Preventive enhancements, test upgrades, or architecture cleanup can shift to Standard/Intangible once immediate risk is gone; urgent data-remediation, customer, or compliance obligations keep matching priority.
 
-### Câu hỏi 4 — Đo chính sách có hiệu quả hay không bằng gì?
+### Question 4 — How Do We Measure Whether the Policy Works?
 
-**Gợi ý phân tích:** xem response/mitigation time cho sự cố thật, số việc bị gián đoạn, WIP, cycle time Standard, SLE theo lớp, số sự cố lặp lại, chất lượng sau sửa và phản hồi stakeholder. Không chỉ đếm số ticket màu đỏ đã đóng.
+**Analysis Hints:** inspect response/mitigation times for real incidents, interrupted item counts, WIP, Standard cycle time, SLE by class, repeat-incident counts, post-fix quality, and stakeholder feedback—not just closed red tickets.
 
-## 18. Checklist áp dụng trong nhóm
+## 18. Team Adoption Checklist
 
-Trước khi đưa hạng mục vào lớp khẩn cấp:
+Before placing an item into an urgent class:
 
-- [ ] Có mô tả rõ **tác động, tính khẩn và hậu quả nếu chờ** không?
-- [ ] Đã phân biệt sự cố đang xảy ra với yêu cầu có hạn hoặc đề xuất thông thường chưa?
-- [ ] Có bằng chứng ban đầu và ghi rõ điều còn chưa chắc không?
-- [ ] Người có quyền xác nhận Expedite và người điều phối đã rõ chưa?
-- [ ] Có kênh ứng phó riêng cho sự cố an toàn, bảo mật và nghĩa vụ bắt buộc chưa?
-- [ ] Đã biết năng lực ứng phó và giới hạn số việc khẩn đang xử lý chưa?
-- [ ] Những hạng mục bị gián đoạn và rủi ro Fixed Date có được minh bạch không?
-- [ ] Có người phụ trách thông báo và mốc cập nhật tiếp theo không?
-- [ ] Có tiêu chí xác nhận đã giảm tác động và kết thúc chế độ khẩn không?
+- [ ] Are **impact, urgency, and cost of waiting** clearly described?
+- [ ] Have we distinguished an active incident from a dated request or routine proposal?
+- [ ] Does initial evidence exist with uncertainties noted?
+- [ ] Are the Expedite approver and coordinator clear?
+- [ ] Do safety, security, and mandatory obligations have dedicated response channels?
+- [ ] Are response capacity and concurrent urgent-work limits understood?
+- [ ] Are interrupted items and Fixed Date risks visible?
+- [ ] Is a communicator and next update timestamp assigned?
+- [ ] Are exit criteria defined for leaving urgent mode?
 
-Sau khi xử lý:
+After handling:
 
-- [ ] Kết quả khắc phục đã được kiểm chứng với rủi ro phù hợp chưa?
-- [ ] Những vấn đề còn lại đã được ghi và ưu tiên rõ ràng chưa?
-- [ ] Công việc Standard/Intangible bị ngắt đã có kế hoạch phục hồi chưa?
-- [ ] Dự báo hoặc SLE cần xem xét lại có được thông báo không?
-- [ ] Nhóm có đánh giá nguyên nhân, thời gian chờ, lỗi lặp và biện pháp phòng ngừa không?
-- [ ] Có thay đổi chính sách nào cần thử và đo kết quả ở chu kỳ tiếp theo không?
+- [ ] Was the fix verified commensurate with risk?
+- [ ] Are remaining follow-ups logged and ordered clearly?
+- [ ] Do paused Standard/Intangible items have recovery plans?
+- [ ] Were affected forecasts or SLE revisions communicated?
+- [ ] Did the team review root causes, waits, repeat bugs, and prevention?
+- [ ] Are any policy tweaks queued to test and measure next cycle?
 
-Checklist là **công cụ hỗ trợ thảo luận và phản ứng nhanh**, không phải cổng phê duyệt bắt buộc khiến sự cố nghiêm trọng phải chờ đợi. Nhóm cần thiết kế quy trình đủ nhanh khi thực sự khẩn và đủ chặt để không lạm dụng ưu tiên.
+Checklists are **aids for discussion and rapid response**, never bureaucratic approval gates stalling severe incidents. Design processes fast enough for true emergencies and disciplined enough to stop priority abuse.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Xử lý công việc khẩn cấp bằng chính sách dịch vụ rõ ràng** là cách Kanban kết hợp khả năng phản ứng nhanh với sự minh bạch và tính ổn định của dòng công việc. Thay vì để mọi yêu cầu tự tuyên bố là khẩn, nhóm dựa trên **tác động, chi phí trì hoãn, hạn thật, rủi ro và bằng chứng** để chọn cách phục vụ.
+**Handling urgent work with explicit service policies** lets Kanban combine rapid responsiveness with workflow transparency and stability. Instead of letting every request declare itself urgent, teams classify service based on **impact, cost of delay, real deadlines, risk, and evidence**.
 
-Lớp **Expedite** dành cho những tình huống cần ưu tiên ngoại lệ và phải có cơ chế điều phối, giới hạn WIP phù hợp, thông tin thống nhất, tiêu chí kết thúc và hậu kiểm. **Fixed Date** giúp chuẩn bị việc có hạn trước khi thành sự cố; **Standard** giữ nhịp bàn giao thông thường; **Intangible** bảo vệ các đầu tư có ích cho khả năng phát triển và phòng ngừa rủi ro dài hạn. Những lớp này là thực hành tùy chỉnh theo bối cảnh, không phải một bộ luật cứng của mọi hệ thống Kanban.
+The **Expedite** class serves exceptional urgent cases requiring clear coordination, appropriate WIP controls, unified updates, exit criteria, and post-reviews. **Fixed Date** gets dated work started before it turns into a fire; **Standard** keeps regular delivery moving; **Intangible** protects long-term capability and risk prevention. These classes are adaptable contextual practices, not rigid rules forced onto every Kanban system.
 
-Việc theo dõi **WIP, cycle time, throughput, work item age, blocker và mức dịch vụ kỳ vọng** giúp nhóm hiểu chi phí chen ngang và cải tiến chính sách. Khi kết hợp với Scrum và kỹ thuật XP, quản lý việc khẩn không chỉ là **chữa cháy nhanh**, mà còn là **giảm sự cố lặp lại, giữ chất lượng, học từ thực tế và bảo toàn khả năng giao giá trị bền vững**.
+Tracking **WIP, cycle time, throughput, work item age, blockers, and service expectations** exposes interruption costs and guides policy improvement. Combined with Scrum and XP practices, urgent-work management goes beyond **fast firefighting** to **preventing repeat outages, upholding quality, learning empirically, and sustaining reliable value delivery**.

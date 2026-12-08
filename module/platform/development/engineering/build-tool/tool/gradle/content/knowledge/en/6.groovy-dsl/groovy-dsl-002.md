@@ -1,8 +1,8 @@
-# Closure, delegate và cách hiểu các khối cấu hình Gradle (Groovy DSL)
+# Closures, Delegates, and Understanding Gradle Configuration Blocks (Groovy DSL)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi đọc `build.gradle` viết bằng Groovy DSL, bạn liên tục gặp các cấu trúc như:
+When reading a `build.gradle` file written in Groovy DSL, you repeatedly encounter structures like:
 
 ~~~groovy
 repositories {
@@ -15,46 +15,46 @@ dependencies {
 
 tasks.register('hello') {
     doLast {
-        println 'Xin chào Gradle'
+        println 'Hello Gradle'
     }
 }
 ~~~
 
-Ba khối đều dùng dấu ngoặc nhọn, nhưng **không cùng cấu hình một đối tượng**. `repositories` thường cấu hình đối tượng quản lý kho; `dependencies` cấu hình đối tượng quản lý dependency; `tasks.register` cấu hình một task. Điều làm cú pháp này ngắn gọn là **Groovy closure** và khả năng Gradle cung cấp **đối tượng đích** cho closure.
+All three blocks use curly braces, yet **they do not configure the same object**. `repositories` typically configures the repository handler object; `dependencies` configures the dependency handler object; `tasks.register` configures a task. What makes this syntax concise is **Groovy closures** and Gradle's ability to supply **the target object** for each closure.
 
-Sau bài học, bạn có thể:
-1. Giải thích closure là gì, phân biệt closure với method và block cú pháp thông thường.
-2. Phân biệt `thisObject`, `owner`, `delegate`, `resolveStrategy` và biến cục bộ được closure capture.
-3. Nhận ra đối tượng được cấu hình trong `repositories {}`, `dependencies {}`, `java {}`, `tasks.register {}`, các khối lồng nhau.
-4. Hiểu lúc nào closure là cấu hình và lúc nào là hành động chạy task.
-5. Tránh lỗi gọi nhầm thuộc tính/method vì quá tin vào implicit delegate và biết cách tra Gradle DSL reference.
+After this lesson, you will be able to:
+1. Explain what a closure is, and distinguish closures from methods and ordinary syntactic blocks.
+2. Distinguish `thisObject`, `owner`, `delegate`, `resolveStrategy`, and local variables captured by a closure.
+3. Identify the configured object in `repositories {}`, `dependencies {}`, `java {}`, `tasks.register {}`, and nested blocks.
+4. Understand when a closure performs configuration versus when it acts as a task execution action.
+5. Avoid errors from calling wrong properties/methods due to over-relying on implicit delegates, and know how to look up the Gradle DSL reference.
 
-**Phạm vi:** Gradle Groovy DSL trong `settings.gradle` và `build.gradle`, không phải Kotlin DSL (`*.gradle.kts`). Ví dụ dùng Gradle Wrapper và JDK 17+. Những câu lệnh trình bày dưới dạng Linux/macOS `./gradlew`; trên Windows PowerShell dùng `.\gradlew.bat`.
+**Scope:** Gradle Groovy DSL in `settings.gradle` and `build.gradle`, not Kotlin DSL (`*.gradle.kts`). Examples use the Gradle Wrapper and JDK 17+. Commands are shown in Linux/macOS `./gradlew` form; on Windows PowerShell, use `.\gradlew.bat`.
 
-## 2. Closure là đối tượng chứa hành vi
+## 2. Closures Are Objects Holding Behavior
 
-Trong Groovy, `{ ... }` có thể tạo một closure: một đối tượng `groovy.lang.Closure` chứa mã có thể gọi, nhận đối số, trả giá trị và **ghi nhớ biến trong phạm vi từ vựng** (lexical scope) nơi được tạo.
+In Groovy, `{ ... }` can create a closure: a `groovy.lang.Closure` object containing callable code that accepts arguments, returns a value, and **remembers variables from the lexical scope** where it was created.
 
 ~~~groovy
 def doubleNumber = { int value -> value * 2 }
 assert doubleNumber(3) == 6
 assert doubleNumber.call(4) == 8
 
-def prefix = 'Xin chào'
+def prefix = 'Hello'
 def greet = { String name -> prefix + ', ' + name }
-assert greet('Gradle') == 'Xin chào, Gradle'
+assert greet('Gradle') == 'Hello, Gradle'
 ~~~
 
-Ý nghĩa:
-- `{ int value -> ... }` định nghĩa tham số tường minh; `->` phân cách tham số với nội dung.
-- Có thể gọi `doubleNumber(3)` hoặc `doubleNumber.call(3)`.
-- Giá trị của biểu thức cuối cùng được trả về nếu không dùng `return` tường minh.
-- `greet` truy cập biến `prefix` được khai báo ngoài closure; đó là **capture**, không phải tra `delegate`.
-- Nếu chỉ có một tham số ngầm, Groovy cho phép dùng `it`: `{ it * 2 }`. Với closure không có tham số, dùng `{ -> ... }` để thể hiện rõ ý định.
+Meaning:
+- `{ int value -> ... }` defines an explicit parameter; `->` separates parameters from the body.
+- You can invoke it via `doubleNumber(3)` or `doubleNumber.call(3)`.
+- The value of the last expression is returned if no explicit `return` is used.
+- `greet` accesses the `prefix` variable declared outside the closure; that is **capture**, not a `delegate` lookup.
+- If there is only a single implicit parameter, Groovy allows using `it`: `{ it * 2 }`. For closures with no parameters, use `{ -> ... }` to make the intent explicit.
 
-### 2.1. Closure là đối số của lời gọi method
+### 2.1. Closures as Method Arguments
 
-Groovy cho phép chuyển tham số closure ra sau dấu ngoặc tròn:
+Groovy allows moving a trailing closure parameter outside the parentheses:
 
 ~~~groovy
 def applyThreeTimes = { int n, Closure operation ->
@@ -65,51 +65,51 @@ assert applyThreeTimes(1, { it + 1 }) == 4
 assert applyThreeTimes(1) { it + 1 } == 4
 ~~~
 
-Bởi vậy, đoạn DSL sau có thể đọc ở mức cú pháp như **gọi method `repositories` rồi đưa một closure làm đối số**:
+Therefore, the following DSL snippet can be read syntactically as **calling the `repositories` method and passing a closure as an argument**:
 
 ~~~groovy
 repositories({
     mavenCentral()
 })
 
-// Cách viết DSL gọn và quen thuộc hơn:
+// Cleaner and more idiomatic DSL notation:
 repositories {
     mavenCentral()
 }
 ~~~
 
-Đây không phải hai kiểu lệnh khác nhau. Đối tượng/method thật được gọi vẫn phụ thuộc nơi đặt đoạn mã: một `Project` khác `Settings`, và một extension hoặc task cũng có các method khác nhau.
+These are not two different command types. The actual object/method invoked still depends on where the code is placed: a `Project` differs from `Settings`, and an extension or task also has different methods.
 
-**Phân biệt:** Không phải *mọi* cặp `{ }` là closure tạo mới. Dấu ngoặc nhọn trong Groovy còn có thể bao thân class/method, điều kiện, vòng lặp; riêng `plugins {}` của Gradle là một DSL đặc biệt có cú pháp hạn chế (xem phần 8).
+**Distinction:** Not *every* `{ }` pair creates a new closure. Curly braces in Groovy can also enclose class/method bodies, conditionals, or loops; specifically, Gradle's `plugins {}` is a special DSL with restricted syntax (see Section 8).
 
-## 3. Bốn khái niệm nền tảng: `thisObject`, `owner`, `delegate`, `resolveStrategy`
+## 3. Four Foundational Concepts: `thisObject`, `owner`, `delegate`, `resolveStrategy`
 
-Một closure có những mối liên hệ cần phân biệt:
+A closure has relationships that need to be distinguished:
 
-| Thuộc tính | Nghĩa | Điều dễ nhầm |
+| Property | Meaning | Common misconception |
 | --- | --- | --- |
-| `thisObject` (từ khóa `this` bên trong closure) | Đối tượng `this` thuộc phạm vi từ vựng nơi closure được **định nghĩa** | Không tự đổi thành đối tượng Gradle đang được cấu hình |
-| `owner` | Đối tượng hoặc closure bao quanh tại nơi closure được định nghĩa; với closure lồng nhau, owner có thể là **closure ngoài** | Không nhất thiết trùng `thisObject` |
-| `delegate` | Đối tượng thay thế để hỗ trợ tra thuộc tính/method động; có thể bị mã gọi closure gán lại | Không đồng nghĩa Java `this` hay luôn là object thuộc Project |
-| `resolveStrategy` | Quy tắc tra các tên không được định danh tường minh giữa owner và delegate | Không thay đổi cách closure capture biến cục bộ |
+| `thisObject` (`this` keyword inside closure) | The `this` object of the lexical scope where the closure was **defined** | Does not automatically change to the Gradle object being configured |
+| `owner` | The enclosing object or closure where the closure is defined; for nested closures, `owner` can be the **outer closure** | Not necessarily identical to `thisObject` |
+| `delegate` | A substitute object used to support dynamic property/method lookup; can be reassigned by code invoking the closure | Not synonymous with Java `this` nor always a `Project` object |
+| `resolveStrategy` | Lookup rule for unqualified names between `owner` and `delegate` | Does not alter how the closure captures local variables |
 
-Trong **Groovy thông thường**, khi mới tạo closure, `delegate` mặc định bằng `owner` và `resolveStrategy` mặc định là `Closure.OWNER_FIRST`. Một framework như Gradle có thể thay delegate và cách cấu hình closure theo API nó sử dụng. Vì vậy, không lấy `OWNER_FIRST` của Groovy thuần để kết luận rằng **mọi** cấu hình Gradle ưu tiên owner hơn đối tượng cần cấu hình.
+In **plain Groovy**, when a closure is first created, `delegate` defaults to `owner` and `resolveStrategy` defaults to `Closure.OWNER_FIRST`. A framework like Gradle can change the delegate and closure configuration according to the API it uses. Therefore, do not take plain Groovy's `OWNER_FIRST` and conclude that **all** Gradle configurations prioritize `owner` over the target object being configured.
 
-### 3.1. Các chiến lược tra tên
+### 3.1. Name Resolution Strategies
 
-| Giá trị | Hành vi tra property/method không định danh |
+| Value | Unqualified property/method lookup behavior |
 | --- | --- |
-| `Closure.OWNER_FIRST` | Tìm ở `owner` trước; nếu không có mới tìm `delegate` (mặc định Groovy) |
-| `Closure.DELEGATE_FIRST` | Tìm ở `delegate` trước, rồi `owner` |
-| `Closure.OWNER_ONLY` | Chỉ tìm ở `owner` |
-| `Closure.DELEGATE_ONLY` | Chỉ tìm ở `delegate` |
-| `Closure.TO_SELF` | Cơ chế đặc biệt: tra ở chính đối tượng closure, chủ yếu cho meta-programming |
+| `Closure.OWNER_FIRST` | Check `owner` first; if not found, check `delegate` (Groovy default) |
+| `Closure.DELEGATE_FIRST` | Check `delegate` first, then `owner` |
+| `Closure.OWNER_ONLY` | Check `owner` only |
+| `Closure.DELEGATE_ONLY` | Check `delegate` only |
+| `Closure.TO_SELF` | Special mechanism: look up on the closure object itself, mainly for metaprogramming |
 
-**Quy tắc rất quan trọng:** Biến cục bộ/biến được capture theo lexical scope được giải quyết trước sự lựa chọn owner/delegate. Đổi `resolveStrategy` sẽ **không** khiến một biến `def label` ở scope ngoài tự nhiên chuyển thành property `label` của delegate.
+**Crucial rule:** Local variables and variables captured via lexical scope are resolved before choosing between `owner` and `delegate`. Changing `resolveStrategy` will **not** cause a `def label` variable in an outer scope to turn into `delegate`'s `label` property.
 
-### 3.2. Ví dụ Groovy thuần: cùng một tên, hai kết quả
+### 3.2. Plain Groovy Example: Same Name, Two Outcomes
 
-Ví dụ này chạy được trong Gradle nên không yêu cầu cài trình thông dịch Groovy riêng. Tạo thư mục `closure-resolution-lab` với `settings.gradle` và `build.gradle` (tạo Wrapper bằng `gradle wrapper` nếu chưa có).
+This example runs inside Gradle so it does not require installing a separate Groovy interpreter. Create a `closure-resolution-lab` directory with `settings.gradle` and `build.gradle` (generate the Wrapper with `gradle wrapper` if not already present).
 
 **`settings.gradle`:**
 
@@ -117,7 +117,7 @@ Ví dụ này chạy được trong Gradle nên không yêu cầu cài trình th
 rootProject.name = 'closure-resolution-lab'
 ~~~
 
-**`build.gradle` — mã đầy đủ:**
+**`build.gradle` — full code:**
 
 ~~~groovy
 plugins {
@@ -134,7 +134,7 @@ class LabelOwner {
 
 tasks.register('compareResolution') {
     group = 'help'
-    description = 'So sánh hai cách tra tên của Groovy closure'
+    description = 'Compare two name resolution strategies of a Groovy closure'
 
     doLast {
         def read = new LabelOwner().readLabel()
@@ -147,30 +147,30 @@ tasks.register('compareResolution') {
 }
 ~~~
 
-Chạy ở thư mục gốc:
+Run in the root directory:
 
 ~~~bash
 ./gradlew compareResolution
 ~~~
 
-**Hai dòng stdout do task in ra (không tính log Gradle):**
+**Two stdout lines printed by the task (excluding Gradle logs):**
 
 ~~~text
 Default: OWNER
 Delegate-first: DELEGATE
 ~~~
 
-Giải thích theo từng bước:
+Step-by-step explanation:
 
-1. `LabelOwner.readLabel()` tạo closure ở bên trong instance `LabelOwner`. Closure dùng tên `label` không kèm object.
-2. `read.owner` là instance `LabelOwner` có property `label = 'OWNER'`.
-3. `read.delegate` được đặt thành Map có khóa `label = 'DELEGATE'`.
-4. Khi chưa đổi `resolveStrategy`, `OWNER_FIRST` tìm `label` của owner và trả `OWNER`.
-5. Khi chuyển sang `DELEGATE_FIRST`, lookup chọn khóa `label` của Map và trả `DELEGATE`.
+1. `LabelOwner.readLabel()` creates a closure inside a `LabelOwner` instance. The closure uses the unqualified name `label`.
+2. `read.owner` is the `LabelOwner` instance with property `label = 'OWNER'`.
+3. `read.delegate` is set to a Map with key `label = 'DELEGATE'`.
+4. Before changing `resolveStrategy`, `OWNER_FIRST` finds the owner's `label` and returns `OWNER`.
+5. After switching to `DELEGATE_FIRST`, lookup selects the Map's `label` key and returns `DELEGATE`.
 
-Đây là ví dụ về **quy tắc Groovy**, không phải khẳng định mọi Gradle configuration block đều dùng `DELEGATE_FIRST`. Để hiểu Gradle, phải biết API cụ thể cấp target nào cho closure.
+This is an example of **Groovy rules**, not a claim that every Gradle configuration block uses `DELEGATE_FIRST`. To understand Gradle, you must know which target a specific API assigns to the closure.
 
-### 3.3. Ví dụ capture: đổi delegate vẫn không át được biến cục bộ
+### 3.3. Capture Example: Changing Delegate Still Does Not Override a Local Variable
 
 ~~~groovy
 def label = 'LOCAL'
@@ -182,9 +182,9 @@ readLabel.resolveStrategy = Closure.DELEGATE_FIRST
 assert readLabel() == 'LOCAL'
 ~~~
 
-Đoạn trên là Groovy hợp lệ đặt trong script Groovy hoặc build script phù hợp, và không có stdout vì dùng `assert`. Khi có tên trùng với biến lexical, việc cố sửa `delegate` để “ép” tên đó chọn object khác là không đúng cách.
+The snippet above is valid Groovy inside a Groovy script or an appropriate build script, and produces no stdout because it uses `assert`. When a name collides with a lexical variable, trying to modify `delegate` to "force" that name to pick another object is the wrong approach.
 
-### 3.4. Closure lồng nhau làm `owner` khó đoán hơn
+### 3.4. Nested Closures Make `owner` Harder to Predict
 
 ~~~groovy
 def outer = {
@@ -196,42 +196,42 @@ def outer = {
 outer()
 ~~~
 
-Trong `inner`, từ khóa `owner` thuộc về **closure `outer`**, còn `this` vẫn trỏ về đối tượng lexical bao quanh chỗ khai báo. Khi khối Gradle lồng sâu, không nên dựa vào suy đoán “owner luôn là project”. Để gọi rõ mục tiêu, ưu tiên `project.name`, `task.name`, `java.toolchain`, `configurations.named(...)` hoặc một biến có tên mô tả đối tượng.
+Inside `inner`, `owner` refers to **the `outer` closure**, whereas `this` still points to the lexical object enclosing the declaration site. When Gradle blocks are deeply nested, do not assume "`owner` is always the project." To reference targets unambiguously, prefer `project.name`, `task.name`, `java.toolchain`, `configurations.named(...)`, or a variable whose name describes the object.
 
-## 4. Cách đọc các khối Gradle: hỏi “ai nhận closure, ai được cấu hình?”
+## 4. How to Read Gradle Blocks: Ask "Who Receives the Closure, and What Is Being Configured?"
 
-Một cách đọc chính xác:
+An accurate way to read it:
 
 ~~~text
-Đối tượng đang nhận lời gọi
+Object receiving the call
      |
      v
-methodName( closure )  ---- Gradle/API chọn đối tượng đích
+methodName( closure )  ---- Gradle/API selects target object
                                 |
                                 v
-                        các property/method
-                        trong khối cấu hình
+                        properties/methods
+                        inside configuration block
 ~~~
 
-Với Groovy DSL, một số từ khóa trông giống từ khóa riêng của ngôn ngữ thực ra là method, extension, container hoặc cấu hình mà plugin đăng ký.
+With Groovy DSL, several words that look like language keywords are actually methods, extensions, containers, or configurations registered by plugins.
 
-### 4.1. Bảng nhận diện các khối phổ biến
+### 4.1. Table for Identifying Common Blocks
 
-| Khối trong `build.gradle` | Đối tượng/ý nghĩa đích | Tên bên trong thường thuộc về |
+| Block in `build.gradle` | Target object/meaning | Names inside usually belong to |
 | --- | --- | --- |
-| `repositories { mavenCentral() }` | `RepositoryHandler` của project | Method đăng ký kho như `mavenCentral()`, `maven { url = ... }` |
-| `dependencies { implementation 'g:a:v' }` | `DependencyHandler` | Configuration `implementation` do Java plugin tạo; cú pháp Groovy method call |
-| `java { toolchain { ... } }` | Java plugin extension rồi `JavaToolchainSpec` | `toolchain`, `languageVersion` |
-| `application { mainClass = '...' }` | Application plugin extension | `mainClass` của ứng dụng |
-| `tasks.register('hello') { ... }` | Task mang tên `hello` khi được tạo/cấu hình | `group`, `description`, `doLast` và API của `Task` |
-| `tasks.named('test') { ... }` | Task `test` đã được plugin đăng ký | API `Test` như `useJUnitPlatform()`, `testLogging` |
-| `configurations { create('integrationTest') }` | `ConfigurationContainer` | Các configuration phụ thuộc/runtime |
+| `repositories { mavenCentral() }` | Project's `RepositoryHandler` | Repository registration methods like `mavenCentral()`, `maven { url = ... }` |
+| `dependencies { implementation 'g:a:v' }` | `DependencyHandler` | `implementation` configuration created by the Java plugin; Groovy method call syntax |
+| `java { toolchain { ... } }` | Java plugin extension, then `JavaToolchainSpec` | `toolchain`, `languageVersion` |
+| `application { mainClass = '...' }` | Application plugin extension | Application's `mainClass` |
+| `tasks.register('hello') { ... }` | Task named `hello` when created/configured | `group`, `description`, `doLast`, and `Task` API |
+| `tasks.named('test') { ... }` | `Test` task already registered by plugin | `Test` API such as `useJUnitPlatform()`, `testLogging` |
+| `configurations { create('integrationTest') }` | `ConfigurationContainer` | Dependency/runtime configurations |
 | `sourceSets { main { java { ... } } }` | `SourceSetContainer` → `SourceSet` → `SourceDirectorySet` | `main`, `java`, `srcDir`/`srcDirs` |
-| `tasks.withType(Test).configureEach { ... }` | Mỗi `Test` task phù hợp khi được cấu hình | API `Test`; cấu hình lazy |
+| `tasks.withType(Test).configureEach { ... }` | Each matching `Test` task when configured | `Test` API; lazy configuration |
 
-**Phân biệt “method nhận closure” với “đối tượng đích”:** Ở `repositories { mavenCentral() }`, lời gọi `repositories` được khởi phát từ script/project, nhưng `mavenCentral()` là method của `RepositoryHandler`. Không phải `mavenCentral()` tự nhiên là method của `Project`.
+**Distinguish "method receiving the closure" from "target object":** In `repositories { mavenCentral() }`, the `repositories` call starts from the script/project, but `mavenCentral()` is a method of `RepositoryHandler`. `mavenCentral()` is not inherently a method on `Project`.
 
-### 4.2. Đọc cú pháp rút gọn thành câu có chủ ngữ
+### 4.2. Reading Shorthand Syntax as a Sentence with a Subject
 
 ~~~groovy
 repositories {
@@ -239,7 +239,7 @@ repositories {
 }
 ~~~
 
-Đọc: “Hãy cấu hình bộ quản lý kho dependency của **project hiện tại**, bằng cách thêm Maven Central.”
+Read as: "Configure the dependency repository handler of **the current project** by adding Maven Central."
 
 ~~~groovy
 dependencies {
@@ -247,7 +247,7 @@ dependencies {
 }
 ~~~
 
-Đọc: “Hãy thêm module `commons-lang3` vào configuration `implementation` của **project hiện tại**.” Ví dụ này cần plugin tạo configuration đó, chẳng hạn `java`, `java-library` hoặc `application`. Giá trị phiên bản chỉ phục vụ bài học và không được hiểu là phiên bản mới nhất.
+Read as: "Add the `commons-lang3` module to the `implementation` configuration of **the current project**." This example requires a plugin that creates that configuration, such as `java`, `java-library`, or `application`. The version value is for lesson purposes only and should not be assumed to be the latest version.
 
 ~~~groovy
 tasks.register('printVersion') {
@@ -258,9 +258,9 @@ tasks.register('printVersion') {
 }
 ~~~
 
-Đọc: “Đăng ký task `printVersion`; khi task được cấu hình, đặt `group`; khi task **được thực thi**, in version của project sở hữu nó.” `task` trong closure `doLast` là tham số tường minh do task action API cấp. Cú pháp nhận closure ở nhiều tầng **không có nghĩa** mọi tầng cùng chạy trong một pha.
+Read as: "Register task `printVersion`; when the task is configured, set `group`; when the task **executes**, print the version of its owning project." `task` in the `doLast` closure is an explicit parameter provided by the task action API. Nested closure syntax across multiple levels **does not mean** all levels run in the same phase.
 
-### 4.3. Khối lồng nhau: mỗi tầng có thể đổi target
+### 4.3. Nested Blocks: Each Level Can Change the Target
 
 ~~~groovy
 plugins {
@@ -274,19 +274,19 @@ java {
 }
 ~~~
 
-Diễn giải:
+Interpretation:
 
-1. `plugins` yêu cầu áp dụng Java plugin. Đây là khối khai báo plugin đặc biệt, có ràng buộc cú pháp (xem phần 8).
-2. Plugin thêm Java extension cho project.
-3. `java { ... }` cấu hình extension này.
-4. `toolchain { ... }` cấu hình spec của Java toolchain trong extension.
-5. `languageVersion = JavaLanguageVersion.of(17)` đặt thuộc tính thuộc **toolchain spec**; không đặt version dự án Gradle.
+1. `plugins` requests applying the Java plugin. This is a special plugin declaration block with syntactic restrictions (see Section 8).
+2. The plugin adds the Java extension to the project.
+3. `java { ... }` configures this extension.
+4. `toolchain { ... }` configures the Java toolchain spec within the extension.
+5. `languageVersion = JavaLanguageVersion.of(17)` sets the property belonging to **the toolchain spec**; it does not set the Gradle project version.
 
-Nếu project dùng Java plugin mà vẫn khai báo `languageVersion` ở top-level, sẽ không có cùng nghĩa. Trong Groovy DSL, vị trí của biểu thức trong các khối cấu hình quyết định object nhận nó.
+If a project uses the Java plugin and declares `languageVersion` at top level instead, it will not have the same meaning. In Groovy DSL, an expression's placement inside configuration blocks determines which object receives it.
 
-## 5. Ví dụ Gradle + Java 17 chạy được: nhận biết từng đối tượng
+## 5. Runnable Gradle + Java 17 Example: Identifying Each Object
 
-Tạo `gradle-closure-app` như sau:
+Create `gradle-closure-app` as follows:
 
 ~~~text
 gradle-closure-app/
@@ -306,7 +306,7 @@ gradle-closure-app/
 rootProject.name = 'gradle-closure-app'
 ~~~
 
-**`build.gradle` — toàn bộ script:**
+**`build.gradle` — full script:**
 
 ~~~groovy
 plugins {
@@ -332,7 +332,7 @@ application {
 
 tasks.register('showConfiguration') {
     group = 'help'
-    description = 'In thông tin từ Task và Project'
+    description = 'Print information from Task and Project'
 
     doLast { task ->
         println 'Project: ' + task.project.name
@@ -358,9 +358,9 @@ public final class App {
 }
 ~~~
 
-Bài thực hành giả định đã có Wrapper trong thư mục root. Nếu chưa có, cần cài Gradle tạm thời, chạy `gradle wrapper` một lần rồi commit bộ Wrapper. Gradle cần tìm được toolchain JDK 17 hoặc đã cấu hình cơ chế cấp toolchain.
+This exercise assumes the Wrapper already exists in the root directory. If not, install Gradle temporarily, run `gradle wrapper` once, and commit the Wrapper files. Gradle must be able to find a JDK 17 toolchain or have toolchain provisioning configured.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew showConfiguration
@@ -368,7 +368,7 @@ Chạy:
 ./gradlew build
 ~~~
 
-**Stdout từ `showConfiguration`, bỏ log task của Gradle:**
+**Stdout from `showConfiguration`, omitting Gradle task logs:**
 
 ~~~text
 Project: gradle-closure-app
@@ -377,73 +377,73 @@ Task: showConfiguration
 Path: :showConfiguration
 ~~~
 
-**Stdout của ứng dụng Java khi chạy `run`:**
+**Stdout of the Java application when running `run`:**
 
 ~~~text
 Gradle closure OK
 ~~~
 
-Giải thích luồng:
-- `application` áp dụng các khả năng Java và tạo các extension/task cần thiết. `mainClass` thuộc application extension, `languageVersion` thuộc toolchain spec.
-- `version = '1.0'` ở top-level đặt version của `Project`. Trong closure của task, dùng `task.project.version` để phân biệt rõ với các thuộc tính của task.
-- `tasks.register` trả về một `TaskProvider`. Nó đăng ký task **lazily**; mã cấu hình `group` và `description` được áp dụng khi task cần được cấu hình, còn `doLast` chỉ chạy khi task được thực thi.
-- `doLast { task -> ... }` nhận task thực tế qua tham số của action, vì vậy không phải đoán `owner`/`delegate` để biết `task.name` và `task.path`.
-- `build` biên dịch/đóng gói ứng dụng nhưng **không tự gọi** `showConfiguration` hoặc `run` trừ khi bạn cấu hình task dependency khác.
+Flow explanation:
+- `application` applies Java capabilities and creates the necessary extensions/tasks. `mainClass` belongs to the application extension, and `languageVersion` belongs to the toolchain spec.
+- `version = '1.0'` at top level sets the `Project`'s version. Inside the task closure, `task.project.version` is used to distinguish it clearly from task properties.
+- `tasks.register` returns a `TaskProvider`. It registers the task **lazily**; the configuration code for `group` and `description` is applied when the task needs to be configured, whereas `doLast` runs only when the task executes.
+- `doLast { task -> ... }` receives the actual task via the action parameter, so there is no need to guess `owner`/`delegate` to get `task.name` and `task.path`.
+- `build` compiles/packages the application, but **does not automatically invoke** `showConfiguration` or `run` unless you configure additional task dependencies.
 
-## 6. Configuration closure khác action closure
+## 6. Configuration Closures vs. Action Closures
 
-Hai đoạn sau đều có `{ }` nhưng chức năng khác nhau:
+Both snippets below have `{ }`, but they serve different purposes:
 
 ~~~groovy
 tasks.register('hello') {
-    group = 'help'              // Cấu hình Task
-    description = 'In lời chào'
+    group = 'help'              // Task configuration
+    description = 'Print greeting'
 
-    doLast { task ->            // Action chạy khi task thực thi
+    doLast { task ->            // Action run when the task executes
         println 'Hello from ' + task.path
     }
 }
 ~~~
 
-| Vị trí | Cách hiểu | Thời điểm chạy |
+| Location | Interpretation | Execution timing |
 | --- | --- | --- |
-| Closure của `tasks.register('hello') { ... }` | Cấu hình task, khai báo properties và actions | Khi task được **realize/configure** (có thể được trì hoãn bởi API lazy) |
-| Closure của `doLast { task -> ... }` | Action thực thi, thực hiện công việc của task | Khi task `hello` được chạy và không bị bỏ qua |
-| Closure của `repositories { ... }` | Cấu hình mô hình kho dependency | Trong configuration của build, theo lifecycle API tương ứng |
-| Closure của `dependencies { ... }` | Cấu hình graph khai báo dependency | Trong configuration của build |
-| Closure trong `provider { ... }` | Tạo phép tính lười (deferred) của Provider API | Khi provider cần giá trị, theo ngữ nghĩa API và ràng buộc Gradle |
+| Closure of `tasks.register('hello') { ... }` | Configures the task, declares properties and actions | When the task is **realized/configured** (may be deferred by lazy APIs) |
+| Closure of `doLast { task -> ... }` | Execution action, performs the task's work | When task `hello` runs and is not skipped |
+| Closure of `repositories { ... }` | Configures the dependency repository model | During build configuration, per the corresponding API lifecycle |
+| Closure of `dependencies { ... }` | Configures the dependency declaration graph | During build configuration |
+| Closure inside `provider { ... }` | Creates a deferred computation in the Provider API | When the provider's value is needed, per API semantics and Gradle constraints |
 
-Không thể nhận diện “chạy khi nào” chỉ bằng dấu ngoặc nhọn. Phải xác định **API nhận closure** và Gradle sẽ gọi nó lúc nào.
+You cannot tell "when it runs" just by looking at curly braces. You must identify **which API receives the closure** and when Gradle invokes it.
 
-### 6.1. Tránh hiệu ứng phụ trong configuration
+### 6.1. Avoiding Side Effects During Configuration
 
-Sai mục tiêu nếu chỉ muốn ghi file khi task chạy:
+Wrong approach if you only want to write a file when the task runs:
 
 ~~~groovy
 tasks.register('writeGreeting') {
     def outFile = file('greeting.txt')
-    outFile.text = 'Xin chào'
+    outFile.text = 'Hello'
 }
 ~~~
 
-Phần ghi file đặt ngay trong closure cấu hình task. Nó có thể xảy ra **khi task được cấu hình**, dù chưa đến giai đoạn execution; với lazy configuration, còn có nguy cơ thời điểm xảy ra không như người viết tưởng. Đó cũng không phải thiết kế task có input/output rõ ràng.
+The file write is placed directly inside the task configuration closure. It can happen **when the task is configured**, even before the execution phase; with lazy configuration, there is also a risk that it happens at an unexpected time. Nor is it proper task design with explicit inputs/outputs.
 
-Phiên bản tối thiểu minh họa đúng thời điểm hành động:
+Minimal version illustrating the right action timing:
 
 ~~~groovy
 tasks.register('writeGreeting') {
     doLast {
         def outFile = layout.buildDirectory.file('greeting.txt').get().asFile
         outFile.parentFile.mkdirs()
-        outFile.text = 'Xin chào'
+        outFile.text = 'Hello'
         println outFile.name
     }
 }
 ~~~
 
-Khi chạy `./gradlew writeGreeting`, task tạo `build/greeting.txt` và in `greeting.txt`. Để dùng trong build thực tế có cache, cần **khai báo output** bằng `outputs.file(...)` hoặc tốt hơn là tạo task type có `@OutputFile`, input/provider rõ ràng; ví dụ ngắn chỉ làm rõ khác biệt configuration/action. Không nên đọc biến môi trường tùy tiện hoặc gọi mạng trong configuration closure.
+When running `./gradlew writeGreeting`, the task creates `build/greeting.txt` and prints `greeting.txt`. For real cacheable builds, you must **declare outputs** using `outputs.file(...)` or better yet create a task type with `@OutputFile` and explicit inputs/providers; this short example only highlights the configuration/action difference. Do not read arbitrary environment variables or make network calls inside a configuration closure.
 
-### 6.2. API lazy: `register`, `named`, `configureEach`
+### 6.2. Lazy APIs: `register`, `named`, `configureEach`
 
 ~~~groovy
 tasks.register('alpha') {
@@ -466,28 +466,28 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Đoạn ví dụ cuối (`Test`) yêu cầu plugin `java`/`application` cung cấp task `Test`; thêm nó vào một script đang có Java plugin, **không** chỉ sao chép tách rời. `configureEach` áp dụng cấu hình khi các task phù hợp được realize mà không ép cấu hình toàn bộ ngay lập tức. `named('alpha')` trả provider của task đã đăng ký, giúp khai báo dependency không cần lấy instance sớm.
+The last snippet (`Test`) requires the `java` or `application` plugin that provides the `Test` task; add it to a script that already has the Java plugin, **do not** copy it in isolation. `configureEach` applies configuration as matching tasks are realized without forcing eager configuration of all tasks immediately. `named('alpha')` returns a provider for the registered task, allowing dependency declaration without obtaining the task instance early.
 
-Thay `tasks.register` bằng `tasks.create` hoặc `task alpha` chỉ vì muốn closure “chạy ngay” thường làm tăng chi phí configuration không cần thiết. Cách viết DSL đẹp không đồng nghĩa với task graph hiệu quả.
+Replacing `tasks.register` with `tasks.create` or `task alpha` just to make a closure "run immediately" usually increases unnecessary configuration cost. Pretty DSL syntax does not guarantee an efficient task graph.
 
-## 7. Vì sao implicit delegate gây nhầm lẫn và cách viết rõ ràng
+## 7. Why Implicit Delegates Cause Confusion and How to Write Clearly
 
-### 7.1. Nhầm thuộc tính của project với thuộc tính task
+### 7.1. Confusing Project Properties with Task Properties
 
 ~~~groovy
 version = '1.0'
 
 tasks.register('inspect') {
     doLast { task ->
-        println task.project.version  // Version của Project
-        println task.name             // Tên Task
+        println task.project.version  // Project version
+        println task.name             // Task name
     }
 }
 ~~~
 
-`Project.version` và `Task.name` là hai model property khác nhau. Khi trùng tên/không chắc object đích, dùng **chủ ngữ tường minh**, chẳng hạn `project.version`, `task.name`, `task.project.name`. Không coi việc một biến nằm “bên trong `tasks.register`” là đủ để giải thích mọi property không định danh trong các closure lồng nhau.
+`Project.version` and `Task.name` are two different model properties. When names collide or the target object is uncertain, use an **explicit subject**, such as `project.version`, `task.name`, `task.project.name`. Do not treat being "inside `tasks.register`" as sufficient to explain every unqualified property across nested closures.
 
-### 7.2. Nhầm dependency của project với dependency của task
+### 7.2. Confusing Project Dependencies with Task Dependencies
 
 ~~~groovy
 plugins {
@@ -513,12 +513,12 @@ tasks.named('check') {
 }
 ~~~
 
-- `dependencies { implementation '...' }`: thêm **thư viện** vào configuration của project; `implementation` không phải method trên Task.
-- `dependsOn tasks.named('verifyDocs')`: thêm **quan hệ phụ thuộc giữa các task** trong graph thực thi; không thêm thư viện Java vào classpath.
+- `dependencies { implementation '...' }`: adds a **library** to a project configuration; `implementation` is not a method on `Task`.
+- `dependsOn tasks.named('verifyDocs')`: adds an **execution dependency relationship between tasks** in the execution graph; it does not add Java libraries to the classpath.
 
-Cùng chữ “dependency” nhưng khác model. Đây là lỗi tư duy thường gặp khi đọc DSL theo từ khóa thay vì theo đối tượng được cấu hình.
+Both use the word "dependency", but they belong to different models. This is a common mental trap when reading DSL by keyword instead of by the configured object.
 
-### 7.3. Một tên có thể bị biến lexical che khuất
+### 7.3. A Name Can Be Shadowed by a Lexical Variable
 
 ~~~groovy
 def name = 'LOCAL'
@@ -529,21 +529,21 @@ closure.resolveStrategy = Closure.DELEGATE_FIRST
 assert closure() == 'LOCAL'
 ~~~
 
-Trong một build script phức tạp, đặt tên biến cục bộ trùng với property của extension có thể khiến kết quả rất khó đọc. Ưu tiên tên biến rõ nghĩa, và khi cần cấu hình object cụ thể hãy dùng API tường minh/đối tượng được cung cấp làm tham số thay cho dựa vào phép lookup động.
+In a complex build script, naming a local variable the same as an extension property can make the outcome very hard to read. Prefer descriptive variable names, and when configuring a specific object, use explicit APIs or objects passed as parameters rather than relying on dynamic lookup.
 
-### 7.4. Không tự sửa `delegate` của closure do Gradle nhận để “chữa lỗi”
+### 7.4. Do Not Mutate `delegate` of Gradle-Managed Closures as a "Workaround"
 
-Mẫu như `myClosure.delegate = project` hoặc `myClosure.resolveStrategy = Closure.DELEGATE_ONLY` có giá trị trong **bài thực hành Groovy thuần**, nhưng không nên tùy tiện áp dụng cho configuration closure mà Gradle quản lý. Gradle và plugin có thể thiết lập cơ chế cấu hình/ủy quyền riêng, thêm extension động hoặc adapter. Sửa closure bên ngoài hợp đồng API dễ làm thay đổi ý nghĩa/tạo lỗi âm thầm.
+Patterns like `myClosure.delegate = project` or `myClosure.resolveStrategy = Closure.DELEGATE_ONLY` are useful in **plain Groovy exercises**, but should not be arbitrarily applied to configuration closures managed by Gradle. Gradle and plugins may set up their own configuration/delegation mechanisms, dynamic extensions, or adapters. Modifying a closure outside its API contract easily alters semantics or causes silent errors.
 
-Khi muốn cấu hình, hãy ưu tiên:
-- Các block được API chính thức công bố (`java {}`, `publishing {}`, `tasks.register {}`).
-- Truy cập đối tượng tường minh (`project`, `tasks.named(...)`, `extensions.getByType(...)` khi thật sự cần).
-- Container API, Provider API và convention plugin thay vì mẹo delegate động.
-- Đọc thông báo lỗi kèm **đúng vị trí script và đối tượng** nó nêu.
+When configuring builds, prefer:
+- Blocks published by official APIs (`java {}`, `publishing {}`, `tasks.register {}`).
+- Explicit object access (`project`, `tasks.named(...)`, `extensions.getByType(...)` when truly needed).
+- Container APIs, Provider APIs, and convention plugins instead of dynamic delegate tricks.
+- Reading error messages together with the **exact script location and object** they mention.
 
-## 8. Một vài khối đặc biệt: `plugins {}`, `settings.gradle` và `pluginManagement {}`
+## 8. Special Blocks: `plugins {}`, `settings.gradle`, and `pluginManagement {}`
 
-**`plugins {}` không phải sandbox Groovy tự do.** Đây là plugin DSL có cú pháp cố ý hạn chế để Gradle giải quyết plugin sớm, ổn định; thông thường dùng ở cấp top-level của `build.gradle`:
+**`plugins {}` is not a free-form Groovy sandbox.** It is a plugin DSL with intentionally restricted syntax so Gradle can resolve plugins early and reliably; it is normally used at the top level of `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -552,9 +552,9 @@ plugins {
 }
 ~~~
 
-Không đưa vòng lặp, lệnh `println`, điều kiện tùy ý hoặc biến động vào block này rồi kỳ vọng nó hoạt động như một closure Groovy thông thường. `id`/`version` trong plugin block tuân thủ những quy tắc riêng của Gradle. Nếu cần version plugin được quản lý tập trung, dùng `pluginManagement` ở settings hoặc version catalog theo hướng dẫn chính thức.
+Do not put loops, `println` calls, arbitrary conditionals, or dynamic variables inside this block expecting it to behave like a regular Groovy closure. `id`/`version` in the plugin block follow Gradle's specific rules. If plugin versions need centralized management, use `pluginManagement` in settings or version catalogs according to the official guide.
 
-**`settings.gradle` cấu hình Settings, không phải Project.** Ví dụ:
+**`settings.gradle` configures `Settings`, not `Project`.** Example:
 
 ~~~groovy
 pluginManagement {
@@ -567,29 +567,29 @@ rootProject.name = 'multi-sample'
 include 'app', 'core'
 ~~~
 
-- `pluginManagement { repositories {} }` cấu hình nơi **tìm plugin**.
-- `repositories { mavenCentral() }` trong `build.gradle` cấu hình nơi **tìm dependency của project** (trừ khi có chính sách repository tập trung khác).
-- `include 'app', 'core'` là lời gọi thuộc mô hình Settings.
-- `rootProject.name` trong settings chỉ tên root build; không phải cách đặt tên một task.
+- `pluginManagement { repositories {} }` configures where to **find plugins**.
+- `repositories { mavenCentral() }` in `build.gradle` configures where to **find project dependencies** (unless a centralized repository policy is in place).
+- `include 'app', 'core'` is a call belonging to the `Settings` model.
+- `rootProject.name` in settings specifies the root build name; it is not how you name a task.
 
-Điều này giải thích vì sao cùng chữ `repositories` nhưng target và mục đích có thể khác, tùy đang ở file Settings hay Project và nằm trong block nào.
+This explains why the same word `repositories` can have different targets and purposes depending on whether it is in the Settings or Project file and which block it sits inside.
 
-**Kotlin DSL là hệ khác:** `build.gradle.kts` dùng Kotlin lambda có receiver/type checking tĩnh; không áp dụng trực tiếp các thuộc tính Groovy `owner`, `delegate`, `resolveStrategy` cho lambda Kotlin. Đừng chuyển ví dụ Groovy sang Kotlin bằng cách chỉ đổi dấu nháy hoặc thêm ngoặc.
+**Kotlin DSL is a different system:** `build.gradle.kts` uses Kotlin lambdas with receivers and static type checking; Groovy closure properties `owner`, `delegate`, and `resolveStrategy` do not apply directly to Kotlin lambdas. Do not convert Groovy examples to Kotlin by merely swapping quotes or adding parentheses.
 
-## 9. Cách tự xác định delegate/đối tượng đích khi đọc một DSL lạ
+## 9. How to Determine the Delegate/Target Object When Reading an Unfamiliar DSL
 
-Thay vì đoán, dùng thứ tự kiểm tra sau:
+Instead of guessing, follow this check order:
 
-1. **Đọc file và cấp thực thi:** `settings.gradle` hay `build.gradle`? Root project hay subproject? Đang ở configuration hay action?
-2. **Xác định method nhận closure:** `repositories`, `dependencies`, `java`, `tasks.register`, `withType`, `doLast` hay API của plugin bên thứ ba?
-3. **Tra API/DSL reference của method:** Nó nhận `Closure`, `Action<T>`, configuration block hay provider? Model type `T` là gì?
-4. **Xác định plugin tạo extension/configuration:** `java {}` và `implementation` có tồn tại nếu plugin tương ứng chưa áp dụng không?
-5. **Theo dõi từng tầng lồng:** Ở mỗi `{ }`, mô hình có thể đổi target. Không mang nguyên giả định từ khối ngoài vào khối trong.
-6. **Xử lý tên mơ hồ bằng truy cập tường minh:** `project.version`, `task.path`, `repositories.mavenCentral()` trong ngữ cảnh phù hợp, `java.toolchain` hoặc tham số action.
-7. **Chạy quan sát có mục đích:** dùng task riêng để in `task.path`/`project.name`; đối với closure **do bạn sở hữu**, có thể tạm in `owner`/`delegate`/`resolveStrategy`, rồi bỏ log khi xong.
-8. **Đọc lỗi đúng project/line:** thông báo “unknown property” hoặc “Could not find method” thường gợi ý tên bị lookup trên object nào.
+1. **Read the file and execution level:** `settings.gradle` or `build.gradle`? Root project or subproject? Configuration or action?
+2. **Identify the method receiving the closure:** `repositories`, `dependencies`, `java`, `tasks.register`, `withType`, `doLast`, or a third-party plugin API?
+3. **Look up the method's API/DSL reference:** Does it accept `Closure`, `Action<T>`, a configuration block, or a provider? What is the model type `T`?
+4. **Identify the plugin that creates the extension/configuration:** Would `java {}` and `implementation` exist if the corresponding plugin were not applied?
+5. **Track each nesting level:** At every `{ }`, the model can switch targets. Do not carry assumptions verbatim from an outer block into an inner block.
+6. **Resolve ambiguous names with explicit access:** `project.version`, `task.path`, `repositories.mavenCentral()` in the appropriate context, `java.toolchain`, or action parameters.
+7. **Run targeted observation:** use a dedicated task to print `task.path`/`project.name`; for closures **you own**, you can temporarily print `owner`/`delegate`/`resolveStrategy`, then remove the log when done.
+8. **Read the error at the exact project/line:** "unknown property" or "Could not find method" messages usually indicate which object was used for the lookup.
 
-Ví dụ script **thăm dò có chủ đích**, thêm vào build đã áp dụng `base` hoặc plugin Java:
+Example of a **targeted diagnostic** script, added to a build that already applies `base` or the Java plugin:
 
 ~~~groovy
 tasks.register('inspectTask') {
@@ -601,30 +601,30 @@ tasks.register('inspectTask') {
 }
 ~~~
 
-Lệnh `./gradlew inspectTask` cho biết object `Task` mà action nhận và project chứa nó. Tên class Task có thể là class nội bộ/decorated class khác nhau giữa phiên bản Gradle, vì vậy không chép cố định dòng `Class: ...` thành kỳ vọng. Hai dòng `Project: :` và `Task: :inspectTask` là kết quả khi chạy ở **root project**.
+Running `./gradlew inspectTask` reveals the `Task` object received by the action and its owning project. The Task class name may be an internal/decorated class that varies across Gradle versions, so do not hardcode the `Class: ...` line as an assertion. The two lines `Project: :` and `Task: :inspectTask` are the output when run on **the root project**.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng sửa |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `Could not find method implementation()` | Gọi `implementation` khi plugin chưa tạo configuration, hoặc gọi sai vị trí | Áp dụng plugin Java phù hợp; đặt khai báo trong `dependencies { }`; kiểm tra configuration có tồn tại |
-| `Could not find method mavenCentral()` | Gọi `mavenCentral()` ở object không phải `RepositoryHandler` | Đặt trong `repositories { }` thích hợp; phân biệt settings/plugin repositories với project repositories |
-| `Could not get unknown property 'mainClass'` | Đặt property ngoài application extension hoặc thiếu plugin | Áp dụng `application` và đặt `application { mainClass = '...' }` |
-| `Could not find method toolchain()` | Thiếu Java plugin hoặc sai target/configuration block | Kiểm tra `plugins { id 'java' }` và `java { toolchain { ... } }` |
-| Gán `version` mà giá trị không thuộc object mong muốn | Tên property bị resolve theo closure không như dự tính | Chỉ rõ `project.version` hoặc object extension/task phù hợp; xem lexical scope |
-| Gọi `doLast` trong block cấu hình extension không phải Task | Nhầm action API của task với extension configuration | Đăng ký task qua `tasks.register(...)` rồi thêm `doLast` ở đó |
-| Task chạy code sớm dù chỉ muốn chạy lúc thực thi | Đặt hiệu ứng phụ trong configuration closure | Đưa hành động vào task action; khai báo input/output cho task có sản phẩm |
-| Task nào cũng được realize khi cấu hình | Dùng `tasks.create`, `tasks.all` hoặc API eager | Ưu tiên `register`, `named`, `configureEach` |
-| `MissingPropertyException` dù delegate có property giống tên biến | Biến lexical bị capture hoặc strategy/owner khác dự tính | Kiểm tra scope biến; gọi object tường minh |
-| `plugins {}` báo lỗi cú pháp với lệnh Groovy bình thường | Plugin DSL hạn chế cú pháp | Dùng các khai báo plugin hợp lệ, quản lý plugin version qua settings/catalog |
-| Đoạn Groovy chạy trong `build.gradle` nhưng sai khi dán sang `build.gradle.kts` | Groovy closure khác Kotlin lambda | Viết lại theo Kotlin DSL và type-safe receiver |
-| `:app` xử lý nhầm cấu hình của root | Nhầm project đích khi dùng root/subproject | Cấu hình trong `app/build.gradle` hoặc trỏ đúng `project(':app')`; tránh phụ thuộc vào delegate tình cờ |
+| `Could not find method implementation()` | Calling `implementation` before a plugin creates the configuration, or calling in the wrong place | Apply the appropriate Java plugin; place declarations inside `dependencies { }`; check that the configuration exists |
+| `Could not find method mavenCentral()` | Calling `mavenCentral()` on an object other than `RepositoryHandler` | Place inside the appropriate `repositories { }`; distinguish settings/plugin repositories from project repositories |
+| `Could not get unknown property 'mainClass'` | Setting the property outside the application extension or missing plugin | Apply `application` and set `application { mainClass = '...' }` |
+| `Could not find method toolchain()` | Missing Java plugin or wrong target/configuration block | Check `plugins { id 'java' }` and `java { toolchain { ... } }` |
+| Assigning `version` updates an unintended object | Property name resolved against a different closure target than expected | Specify `project.version` or the appropriate extension/task object; check lexical scope |
+| Calling `doLast` in a non-Task extension configuration block | Confusing task action API with extension configuration | Register a task via `tasks.register(...)` and add `doLast` there |
+| Task runs code early when it should only run on execution | Placing side effects inside a configuration closure | Move actions into a task action; declare inputs/outputs for tasks producing artifacts |
+| Every task gets realized during configuration | Using `tasks.create`, `tasks.all`, or eager APIs | Prefer `register`, `named`, `configureEach` |
+| `MissingPropertyException` even though delegate has a matching property | Lexical variable captured or unexpected strategy/owner | Check variable scope; qualify the object explicitly |
+| `plugins {}` fails syntax check on normal Groovy statements | Plugin DSL restricts syntax | Use valid plugin declarations; manage plugin versions via settings/catalogs |
+| Groovy code works in `build.gradle` but fails when pasted into `build.gradle.kts` | Groovy closures differ from Kotlin lambdas | Rewrite using Kotlin DSL and type-safe receivers |
+| `:app` accidentally processes root configuration | Confusing target project when working with root/subproject | Configure in `app/build.gradle` or explicitly target `project(':app')`; avoid relying on accidental delegates |
 
-Không “chữa” mọi lỗi bằng `clean`: lỗi phân giải property/method xảy ra khi cấu hình model, không được sửa bằng việc xóa output biên dịch.
+Do not try to "fix" every error with `clean`: property/method resolution errors occur when configuring the model and are not fixed by deleting compilation outputs.
 
-## 11. Luyện tập theo mức độ
+## 11. Graded Practice Exercises
 
-### Bài 1: Đọc closure và dự đoán output
+### Exercise 1: Read a closure and predict output
 
 ~~~groovy
 class Person {
@@ -640,16 +640,16 @@ action.resolveStrategy = Closure.DELEGATE_FIRST
 println action()
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 Hello OWNER
 Hello DELEGATE
 ~~~
 
-Vì `name` là property được tra trên owner và delegate theo resolveStrategy. Thử đổi thân closure thành `{ -> def name = 'LOCAL'; 'Hello ' + name }` thì cả hai dòng đều là `Hello LOCAL` do `name` lúc này là biến local trong closure.
+Because `name` is a property looked up on owner and delegate according to `resolveStrategy`. If you change the closure body to `{ -> def name = 'LOCAL'; 'Hello ' + name }`, both lines become `Hello LOCAL` since `name` is now a local variable inside the closure.
 
-### Bài 2: Đọc cấu hình theo object
+### Exercise 2: Read configuration by object
 
 ~~~groovy
 plugins {
@@ -671,27 +671,27 @@ application {
 }
 ~~~
 
-Hãy chỉ ra:
-- Ai cung cấp `application` extension? **Application plugin**.
-- `mavenCentral()` thuộc API của ai? **RepositoryHandler**.
-- `languageVersion` thuộc về ai? **Java toolchain spec**.
-- `mainClass` thuộc về ai? **Application extension**.
-- Điều gì xảy ra nếu bỏ `id 'application'` mà vẫn giữ `application { }`? **Extension không còn được plugin tạo**, cấu hình sẽ thất bại trừ khi một plugin khác tự định nghĩa extension cùng tên.
+Identify:
+- What provides the `application` extension? **The Application plugin**.
+- Whose API does `mavenCentral()` belong to? **`RepositoryHandler`**.
+- What does `languageVersion` belong to? **The Java toolchain spec**.
+- What does `mainClass` belong to? **The Application extension**.
+- What happens if you remove `id 'application'` while keeping `application { }`? **The extension is no longer created by the plugin**, and configuration will fail unless another plugin defines an extension with the same name.
 
-### Bài 3: Dự đoán lúc task chạy
+### Exercise 3: Predict when the task runs
 
 ~~~groovy
 tasks.register('sample') {
-    description = 'Một task có action'
+    description = 'A task with an action'
     doLast {
         println 'ACTION'
     }
 }
 ~~~
 
-Chạy `./gradlew help` rồi `./gradlew sample`. Với `tasks.register` và không có mã eager khác khiến task được realize sớm, `help` không cần thực thi action của `sample`. Khi chạy `sample`, action mới in dòng `ACTION`.
+Run `./gradlew help` and then `./gradlew sample`. With `tasks.register` and no other eager code forcing early realization, `help` does not need to execute `sample`'s action. When `sample` runs, the action prints `ACTION`.
 
-### Bài 4: Phân biệt hai loại dependency
+### Exercise 4: Distinguish two kinds of dependencies
 
 ~~~groovy
 dependencies {
@@ -703,34 +703,34 @@ tasks.named('check') {
 }
 ~~~
 
-Giải thích `testImplementation` thêm gì vào classpath và `dependsOn` thêm gì vào task graph. **Đáp án:** `testImplementation` khai báo thư viện ngoài cho test; `dependsOn` khai báo quan hệ thứ tự/chạy task. Đoạn này cần Java plugin để có `testImplementation`, `check` và `test`. Java plugin đã nối `check -> test` mặc định nên dòng `dependsOn` ở ví dụ này **không cần thiết trong cấu hình Java chuẩn**; nó chỉ giúp đối chiếu hai khái niệm.
+Explain what `testImplementation` adds to the classpath and what `dependsOn` adds to the task graph. **Answer:** `testImplementation` declares an external library for tests; `dependsOn` declares an ordering/execution relationship between tasks. This snippet requires the Java plugin for `testImplementation`, `check`, and `test`. The Java plugin already wires `check -> test` by default, so the `dependsOn` line in this example **is unnecessary in a standard Java configuration**; it is only shown to contrast the two concepts.
 
-### Bài 5: Đọc một plugin DSL lạ
+### Exercise 5: Read an unfamiliar plugin DSL
 
-Gặp một plugin có block `foo { bar { baz = 1 } }`, **không** khẳng định ngay `foo`/`bar`/`baz` là property của Project. Tìm tài liệu plugin để xác định:
-- Plugin id, nơi áp dụng và thời điểm tạo extension `foo`.
-- Kiểu object mà `foo` và `bar` cấu hình.
-- `baz` là property nào, loại dữ liệu gì, có dùng `Property<T>`/Provider API không?
-- Có tương thích configuration cache và task configuration avoidance không?
+When encountering a plugin with a block `foo { bar { baz = 1 } }`, **do not** immediately assume `foo`/`bar`/`baz` are `Project` properties. Consult the plugin documentation to determine:
+- The plugin ID, where it is applied, and when the `foo` extension is created.
+- Which object types `foo` and `bar` configure.
+- What property `baz` is, what data type it has, and whether it uses `Property<T>`/Provider API.
+- Whether it is compatible with the configuration cache and task configuration avoidance.
 
-Đạt bài học khi bạn giải thích được đối tượng sở hữu từng dòng của một `build.gradle` không cần đoán theo độ thụt lề.
+You have mastered this lesson when you can explain the owning object of every line in a `build.gradle` file without guessing from indentation.
 
-## 12. Tóm tắt mô hình áp dụng
+## 12. Summary of the Mental Model
 
-**Từ dưới lên:** closure là object có mã; Groovy tra tên không định danh theo lexical scope và cơ chế owner/delegate; Gradle cung cấp những configuration API dùng closure để thay đổi mô hình Project/Settings/Task/extension; plugin thêm các khối và thuộc tính; lifecycle Gradle quyết định closure cấu hình hoặc action thực thi chạy khi nào.
+**Bottom-up:** a closure is an object holding code; Groovy resolves unqualified names via lexical scope and the owner/delegate mechanism; Gradle provides configuration APIs taking closures to modify the Project/Settings/Task/extension model; plugins add blocks and properties; and the Gradle lifecycle determines when configuration closures or execution actions run.
 
-Một câu hỏi cần tự đặt trước mọi block:
+One question to ask yourself before every block:
 
-> “**Ai nhận closure này, object nào được cấu hình, và những dòng bên trong chạy ở phase nào?**”
+> "**Who receives this closure, which object is being configured, and in which phase do the lines inside run?**"
 
-Nếu trả lời được đủ ba ý, bạn sẽ hiểu phần lớn những đoạn Groovy DSL trông như “ngôn ngữ bí mật”, tránh nhầm `Project` với `Task`, tránh dùng sai property trong nested closure và viết được build script dễ kiểm soát.
+If you can answer all three parts, you will understand most Groovy DSL snippets that look like a "secret language," avoid confusing `Project` with `Task`, avoid misusing properties inside nested closures, and write controllable build scripts.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-- [Apache Groovy — Closures](https://groovy-lang.org/closures.html): `this`, `owner`, `delegate`, resolution strategy và lexical capture.
-- [Groovy Closure API](https://docs.groovy-lang.org/docs/groovy-latest/html/api/groovy/lang/Closure.html): ý nghĩa chính xác của các hằng `OWNER_FIRST`, `DELEGATE_FIRST`, `DELEGATE_ONLY`.
-- [Gradle — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): closure và đối tượng được cấu hình trong DSL.
-- [Gradle — Writing Settings Files](https://docs.gradle.org/current/userguide/writing_settings_files.html): Settings, project và các block tương ứng.
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): ràng buộc đặc biệt của `plugins {}`.
+- [Apache Groovy — Closures](https://groovy-lang.org/closures.html): `this`, `owner`, `delegate`, resolution strategy, and lexical capture.
+- [Groovy Closure API](https://docs.groovy-lang.org/docs/groovy-latest/html/api/groovy/lang/Closure.html): exact meaning of `OWNER_FIRST`, `DELEGATE_FIRST`, `DELEGATE_ONLY`.
+- [Gradle — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): closures and configured objects in DSL.
+- [Gradle — Writing Settings Files](https://docs.gradle.org/current/userguide/writing_settings_files.html): Settings, projects, and corresponding blocks.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): special constraints of `plugins {}`.
 - [Gradle — Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `configureEach`.
-- [Gradle — Groovy DSL Reference](https://docs.gradle.org/current/dsl/): tra method/property và type cho từng đối tượng DSL.
+- [Gradle — Groovy DSL Reference](https://docs.gradle.org/current/dsl/): look up methods/properties and types for each DSL object.

@@ -1,27 +1,27 @@
-# Thay thế nội dung bằng `replace` và `replaceregexp`
+# Replacing Content with `replace` and `replaceregexp`
 
-Trong quá trình build, dự án thường cần cập nhật nội dung của tệp cấu hình, tài nguyên hoặc tài liệu. Ví dụ, có thể đổi một địa chỉ dịch vụ cũ, cập nhật phiên bản, sửa một cờ cấu hình hoặc chuẩn hóa định dạng văn bản. Apache Ant cung cấp hai task hữu ích cho công việc này: `<replace>` và `<replaceregexp>`.
+During a build, projects frequently need to update the contents of configuration files, resources, or documents. For example, you might change an old service address, update a version, flip a configuration flag, or normalize text formatting. Apache Ant provides two useful tasks for this job: `<replace>` and `<replaceregexp>`.
 
-`<replace>` tìm một chuỗi ký tự cụ thể rồi thay bằng chuỗi khác. `<replaceregexp>` tìm nội dung theo biểu thức chính quy (regular expression, hay regex), nhờ đó có thể thay những chuỗi biến đổi theo một mẫu. Hiểu rõ sự khác nhau giúp chọn đúng task, tránh thay nhầm nội dung và giữ cho build có thể lặp lại.
+`<replace>` searches for a specific character string and replaces it with another string. `<replaceregexp>` searches for content using a regular expression (regex), allowing replacement of strings that vary according to a pattern. Understanding the difference helps you pick the right task, avoid unintended replacements, and keep builds repeatable.
 
-## 1. Chọn task theo kiểu thay thế
+## 1. Choosing a Task by Replacement Type
 
-| Nhu cầu | Task phù hợp | Cách tìm nội dung |
+| Need | Suitable Task | How Content Is Matched |
 |---|---|---|
-| Thay một token cố định như `@app.name@` | `<replace>` | So khớp chuỗi literal |
-| Đổi một URL cố định thành URL mới | `<replace>` | So khớp nguyên văn chuỗi cũ |
-| Thay mọi phiên bản có dạng `version=x.y.z` | `<replaceregexp>` | So khớp theo mẫu regex |
-| Đổi các mã như `INV-1234` thành `1234-INV` | `<replaceregexp>` | Dùng nhóm bắt (capture groups) |
-| Xóa một chuỗi cố định | `<replace>` | Thay chuỗi cần xóa bằng chuỗi rỗng |
-| Chuẩn hóa nhiều biến thể văn bản theo một quy tắc | `<replaceregexp>` | Dùng mẫu regex và cờ phù hợp |
+| Replace a fixed token such as `@app.name@` | `<replace>` | Literal string matching |
+| Change a fixed URL to a new URL | `<replace>` | Exact match of the old string |
+| Replace all versions of the form `version=x.y.z` | `<replaceregexp>` | Pattern matching with regex |
+| Rewrite codes such as `INV-1234` to `1234-INV` | `<replaceregexp>` | Using capture groups |
+| Delete a fixed string | `<replace>` | Replace the target string with an empty string |
+| Normalize multiple text variants under one rule | `<replaceregexp>` | Using a regex pattern and appropriate flags |
 
-Hai task đều có thể xử lý một tệp hoặc nhiều tệp thông qua các thuộc tính và resource collection được hỗ trợ. Phạm vi tệp nên được giới hạn rõ để tránh sửa nhầm dữ liệu không liên quan.
+Both tasks can process a single file or multiple files via supported attributes and resource collections. The file scope should be clearly bounded to avoid modifying unrelated data by mistake.
 
-## 2. Thay chuỗi literal bằng `<replace>`
+## 2. Replacing Literal Strings with `<replace>`
 
-Task `<replace>` tìm chuỗi được chỉ định trong thuộc tính `token` và thay bằng giá trị trong `value`. Nội dung tìm kiếm là chuỗi literal, không được diễn giải như regex.
+The `<replace>` task searches for the string specified in the `token` attribute and replaces it with the value in `value`. The search string is literal text and is not interpreted as a regex.
 
-Ví dụ, tệp `src/config/application.properties` có nội dung:
+For example, the file `src/config/application.properties` contains:
 
 ```properties
 application.name=@app.name@
@@ -29,7 +29,7 @@ service.url=http://old.example.internal/api
 feature.preview=true
 ```
 
-Có thể thay token và URL bằng:
+You can replace the token and URL with:
 
 ```xml
 <replace file="src/config/application.properties"
@@ -41,7 +41,7 @@ Có thể thay token và URL bằng:
          value="https://api.example.com"/>
 ```
 
-Sau khi chạy target chứa hai task này, nội dung tương ứng trở thành:
+After running the target containing these two tasks, the corresponding content becomes:
 
 ```properties
 application.name=Inventory Service
@@ -49,19 +49,19 @@ service.url=https://api.example.com
 feature.preview=true
 ```
 
-Các thuộc tính chính:
+Key attributes:
 
-- `file`: đường dẫn tới một tệp cần xử lý.
-- `token`: chuỗi literal cần tìm.
-- `value`: chuỗi thay thế. Đặt giá trị rỗng để xóa token.
-- `dir`: thư mục gốc khi cần xử lý một nhóm tệp.
-- `includes` và `excludes`: mẫu chọn hoặc loại tệp khi làm việc với thư mục.
+- `file`: path to a single file to process.
+- `token`: literal string to find.
+- `value`: replacement string. Set to an empty string to delete the token.
+- `dir`: base directory when processing a group of files.
+- `includes` and `excludes`: patterns to select or exclude files when working with a directory.
 
-Khi dùng `file`, task xử lý tệp được chỉ định. Khi dùng `dir` cùng các mẫu include/exclude, task có thể áp dụng thay thế cho nhóm tệp phù hợp. Không dùng đồng thời các cách chỉ định đầu vào theo cách mâu thuẫn; tham khảo tài liệu task của phiên bản Ant đang chạy nếu cần kết hợp thêm nested resources.
+When `file` is used, the task processes the specified file. When `dir` is used together with include/exclude patterns, the task can apply replacements to the matching group of files. Do not combine conflicting input specifications; consult the task documentation for the Ant version in use if you also need to combine nested resources.
 
-## 3. Dùng `<replace>` trong target của buildfile
+## 3. Using `<replace>` in a Buildfile Target
 
-Ví dụ đầy đủ tạo bản cấu hình đã cập nhật trong thư mục build:
+Complete example creating an updated configuration copy in the build directory:
 
 ```xml
 <project name="replace-demo" default="prepare-config" basedir=".">
@@ -84,19 +84,19 @@ Ví dụ đầy đủ tạo bản cấu hình đã cập nhật trong thư mục
 </project>
 ```
 
-Quy trình này sao chép tệp mẫu trước, sau đó thay nội dung trên bản sao trong `build/config`. Nhờ vậy, mỗi lần build có thể tạo lại đầu ra từ mẫu nguồn mà không tích lũy các thay đổi đã áp dụng vào tệp gốc.
+This workflow copies the template file first, then replaces content on the copy in `build/config`. As a result, each build can regenerate the output from the source template without accumulating applied changes in the original file.
 
-Chạy target:
+Run the target:
 
 ```sh
 ant prepare-config
 ```
 
-Nếu cần thay trực tiếp một tệp nguồn, có thể dùng `file` trỏ thẳng tới tệp đó. Tuy nhiên, với quy trình build có thể chạy lặp lại, thường nên tạo bản đầu ra rồi thay trên bản đó để giữ nguyên dữ liệu nguồn.
+If you need to modify a source file directly, `file` can point straight to that file. However, for repeatable build pipelines, it is generally better to create an output copy and perform replacements on that copy so the source data remains intact.
 
-## 4. Thay nhiều token bằng nested `<replacefilter>`
+## 4. Replacing Multiple Tokens with Nested `<replacefilter>`
 
-Khi một tệp cần thay nhiều token, có thể gom các cặp token/giá trị trong một task `<replace>` bằng nested element `<replacefilter>`:
+When one file requires replacing multiple tokens, token/value pairs can be grouped inside a single `<replace>` task using nested `<replacefilter>` elements:
 
 ```xml
 <replace file="build/config/application.properties">
@@ -106,9 +106,9 @@ Khi một tệp cần thay nhiều token, có thể gom các cặp token/giá tr
 </replace>
 ```
 
-Cách khai báo này giúp các giá trị thay thế của cùng một tệp nằm cạnh nhau, dễ đọc và dễ cập nhật. Có thể kết hợp với một tệp properties hoặc property Ant nếu muốn tách dữ liệu cấu hình khỏi buildfile; khi đó hãy dùng đúng thuộc tính của `replacefilter` được phiên bản Ant hỗ trợ.
+This declaration keeps replacements for the same file side by side, making them easy to read and update. You can combine this with a properties file or Ant properties if you want to separate configuration data from the buildfile; in that case, use the exact `replacefilter` attributes supported by your Ant version.
 
-Nếu cần thay token trong nhiều tệp, có thể dùng dạng thư mục:
+If you need to replace a token across multiple files, you can use the directory form:
 
 ```xml
 <replace dir="build/config"
@@ -117,11 +117,11 @@ Nếu cần thay token trong nhiều tệp, có thể dùng dạng thư mục:
          value="https://api.example.com"/>
 ```
 
-Task chỉ áp dụng cho các tệp `.properties` phù hợp với mẫu trong thư mục `build/config`. Mẫu `**/*.properties` chọn tệp có phần mở rộng `.properties` ở thư mục gốc và các thư mục con.
+The task applies only to `.properties` files matching the pattern under `build/config`. The pattern `**/*.properties` selects files with the `.properties` extension in the root directory and subdirectories.
 
-## 5. Xóa chuỗi bằng `<replace>`
+## 5. Deleting Strings with `<replace>`
 
-Để xóa một chuỗi literal, đặt `value` thành chuỗi rỗng:
+To delete a literal string, set `value` to an empty string:
 
 ```xml
 <replace file="build/config/application.properties"
@@ -129,20 +129,20 @@ Task chỉ áp dụng cho các tệp `.properties` phù hợp với mẫu trong 
          value=""/>
 ```
 
-Ví dụ, nếu tệp có dòng:
+For example, if the file has the line:
 
 ```properties
 # @temporary.comment@
 application.name=Inventory Service
 ```
 
-thì token `@temporary.comment@` được xóa. Phần còn lại của dòng, bao gồm ký tự `#` và khoảng trắng, vẫn được giữ. Nếu muốn xóa cả dòng hoặc nhiều định dạng biến đổi, regex có thể phù hợp hơn.
+the token `@temporary.comment@` is deleted. The rest of the line, including the `#` character and whitespace, is preserved. If you want to delete an entire line or varying formats, a regex may be more suitable.
 
-## 6. Thay theo mẫu bằng `<replaceregexp>`
+## 6. Pattern-Based Replacement with `<replaceregexp>`
 
-Task `<replaceregexp>` dùng biểu thức chính quy để tìm nội dung theo mẫu. Điều này hữu ích khi giá trị cũ có thể khác nhau nhưng tuân theo cùng một định dạng.
+The `<replaceregexp>` task uses regular expressions to match content by pattern. This is useful when old values may differ yet follow the same format.
 
-Ví dụ, một tệp có thể chứa các dòng:
+For example, a file may contain the lines:
 
 ```properties
 application.name=Inventory Service
@@ -150,7 +150,7 @@ application.version=1.4.0
 build.version=1.4.0
 ```
 
-Muốn cập nhật mọi dòng có khóa `application.version` hoặc `build.version` thành `2.1.0`, có thể dùng:
+To update every line with the key `application.version` or `build.version` to `2.1.0`, you can use:
 
 ```xml
 <replaceregexp file="build/config/application.properties"
@@ -159,38 +159,38 @@ Muốn cập nhật mọi dòng có khóa `application.version` hoặc `build.ve
                flags="gm"/>
 ```
 
-Ở đây:
+Here:
 
-- `match` là biểu thức regex cần tìm.
-- `replace` là nội dung thay thế.
-- `flags` điều khiển cách tìm kiếm; `g` thay mọi kết quả phù hợp, `m` bật chế độ multiline cho các neo đầu/cuối dòng.
-- `\.` trong XML attribute được truyền tới regex để dấu chấm được hiểu là dấu chấm literal. Dấu chấm không escape trong regex có nghĩa là khớp với một ký tự bất kỳ.
-- `\1` tham chiếu nhóm bắt thứ nhất trong biểu thức.
+- `match` is the regex expression to search for.
+- `replace` is the replacement content.
+- `flags` controls matching behavior; `g` replaces all matches, and `m` enables multiline mode for line start/end anchors.
+- `\.` in the XML attribute is passed to the regex so that the dot is treated as a literal dot. An unescaped dot in regex matches any single character.
+- `\1` references the first capture group in the expression.
 
-Trong Java regex, các nhóm bắt được đánh số từ 1 theo thứ tự dấu ngoặc mở. Trong ví dụ, nhóm thứ nhất là `application.version` hoặc `build.version`, vì vậy `\1=2.1.0` giữ lại tên khóa và thay phần giá trị.
+In Java regex, capture groups are numbered starting from 1 in order of opening parentheses. In the example, the first group is `application.version` or `build.version`, so `\1=2.1.0` preserves the key name and replaces the value part.
 
-Lưu ý: trong thuộc tính XML, dấu gạch chéo ngược không phải ký tự escape của XML. Cú pháp `\1` trong ví dụ được đưa nguyên vẹn tới bộ xử lý regex của Ant/Java. Nếu biểu thức có ký tự XML đặc biệt như `&` hoặc `<`, cần escape theo quy tắc XML, ví dụ `&amp;` hoặc `&lt;`.
+Note: inside an XML attribute, the backslash is not an XML escape character. The `\1` syntax in the example is passed verbatim to Ant/Java's regex engine. If the expression contains XML special characters such as `&` or `<`, they must be escaped according to XML rules, such as `&amp;` or `&lt;`.
 
-## 7. Ý nghĩa của các cờ regex
+## 7. Meaning of Regex Flags
 
-Thuộc tính `flags` điều chỉnh hành vi của phép thay thế. Các cờ thường dùng gồm:
+The `flags` attribute adjusts replacement behavior. Common flags include:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| `g` | Thay tất cả kết quả phù hợp trong phạm vi xử lý |
-| `i` | Không phân biệt chữ hoa/chữ thường |
-| `m` | Bật chế độ multiline để `^` và `$` làm việc theo từng dòng |
-| `s` | Bật chế độ dotall để dấu chấm có thể khớp cả ký tự xuống dòng |
+| `g` | Replace all matches within the processing scope |
+| `i` | Case-insensitive matching |
+| `m` | Enable multiline mode so `^` and `$` operate per line |
+| `s` | Enable dotall mode so `.` can also match newline characters |
 
-Các cờ được ghép thành một chuỗi, ví dụ `flags="gi"` để thay toàn bộ kết quả không phân biệt hoa thường. Regex của Ant dựa trên cú pháp biểu thức chính quy Java; hãy dùng cú pháp và cờ mà Java hỗ trợ.
+Flags are combined into a single string, such as `flags="gi"` to replace all matches case-insensitively. Ant's regex support is based on Java regular expression syntax; use syntax and flags supported by Java.
 
-Nếu không có cờ `g`, phép thay thế thường chỉ xử lý kết quả đầu tiên trong từng đơn vị xử lý. Khi cần thay tất cả lần xuất hiện, hãy khai báo `g` rõ ràng.
+Without the `g` flag, replacement typically affects only the first match per processing unit. When all occurrences must be replaced, declare `g` explicitly.
 
-## 8. Thay thế bằng capture group
+## 8. Replacing with Capture Groups
 
-Capture group giúp giữ lại một phần nội dung đã tìm thấy trong khi thay đổi phần còn lại.
+Capture groups let you preserve part of the matched content while modifying the rest.
 
-Ví dụ, đổi mã `INV-1234` thành `1234-INV`:
+For example, changing codes like `INV-1234` to `1234-INV`:
 
 ```xml
 <replaceregexp file="build/orders.txt"
@@ -199,25 +199,25 @@ Ví dụ, đổi mã `INV-1234` thành `1234-INV`:
                flags="g"/>
 ```
 
-Nếu tệp có:
+If the file contains:
 
 ```text
 INV-1234
 ORD-5678
 ```
 
-đầu ra là:
+the output is:
 
 ```text
 1234-INV
 5678-ORD
 ```
 
-Nhóm `([A-Z]+)` bắt phần chữ cái; nhóm `([0-9]+)` bắt phần số. Chuỗi thay thế `\2-\1` đảo vị trí hai nhóm. Đây là cách xử lý các mẫu dữ liệu có cấu trúc mà `<replace>` literal không thể diễn đạt trực tiếp.
+The group `([A-Z]+)` captures the letters; the group `([0-9]+)` captures the digits. The replacement string `\2-\1` swaps the two groups. This handles structured data patterns that literal `<replace>` cannot express directly.
 
-## 9. Xử lý nhiều tệp bằng nested `<fileset>`
+## 9. Processing Multiple Files with Nested `<fileset>`
 
-`<replaceregexp>` có thể xử lý một tệp cụ thể hoặc một tập hợp tệp thông qua `fileset`:
+`<replaceregexp>` can process a specific file or a collection of files via `fileset`:
 
 ```xml
 <replaceregexp match="http://old\.example\.com"
@@ -231,15 +231,15 @@ Nhóm `([A-Z]+)` bắt phần chữ cái; nhóm `([0-9]+)` bắt phần số. Ch
 </replaceregexp>
 ```
 
-Ví dụ này thay URL trong các tệp `.properties` và `.xml` dưới `build/resources`, đồng thời bỏ qua thư mục `third-party`. Dùng `fileset` giúp kiểm soát phạm vi và tránh áp dụng thay thế trên toàn bộ repository.
+This example replaces the URL in `.properties` and `.xml` files under `build/resources` while excluding the `third-party` directory. Using `fileset` controls scope and avoids applying replacements across the entire repository.
 
-Với `<replace>`, có thể dùng `dir`, `includes` và `excludes` để chọn nhiều tệp. Với `<replaceregexp>`, nested `fileset` thường là cách rõ ràng để chỉ định nhiều nguồn.
+With `<replace>`, `dir`, `includes`, and `excludes` can be used to select multiple files. With `<replaceregexp>`, a nested `fileset` is usually the clearest way to specify multiple sources.
 
-## 10. Xử lý theo dòng với `byline`
+## 10. Line-by-Line Processing with `byline`
 
-`<replaceregexp>` có thuộc tính `byline`. Khi bật `byline="true"`, task xử lý tệp từng dòng một thay vì đọc toàn bộ nội dung như một khối. Điều này có ích khi regex chỉ cần khớp trong từng dòng và tệp có kích thước lớn.
+`<replaceregexp>` provides the `byline` attribute. When `byline="true"` is enabled, the task processes the file line by line instead of reading the entire content as a single block. This is helpful when the regex only needs to match within individual lines and the file is large.
 
-Ví dụ chỉ thay giá trị của khóa `debug`:
+Example replacing only the value of the `debug` key:
 
 ```xml
 <replaceregexp file="build/config/application.properties"
@@ -248,11 +248,11 @@ Ví dụ chỉ thay giá trị của khóa `debug`:
                byline="true"/>
 ```
 
-Với `byline="true"`, biểu thức không thể khớp một mẫu trải qua nhiều dòng vì mỗi dòng được xử lý riêng. Nếu cần regex có thể nhìn thấy nội dung nhiều dòng, hãy dùng chế độ xử lý toàn bộ nội dung và chọn cờ regex thích hợp.
+With `byline="true"`, the expression cannot match a pattern spanning multiple lines because each line is processed separately. If the regex needs to see multi-line content, use whole-content processing mode and choose appropriate regex flags.
 
-## 11. Một buildfile hoàn chỉnh kết hợp hai task
+## 11. A Complete Buildfile Combining Both Tasks
 
-Ví dụ dưới đây sao chép tệp mẫu vào thư mục build, thay token literal bằng `<replace>`, sau đó chuẩn hóa phiên bản bằng regex:
+The example below copies a template file into the build directory, replaces literal tokens with `<replace>`, and then normalizes the version with regex:
 
 ```xml
 <project name="content-replacement" default="prepare-resources" basedir=".">
@@ -279,7 +279,7 @@ Ví dụ dưới đây sao chép tệp mẫu vào thư mục build, thay token l
 </project>
 ```
 
-Trong ví dụ này, phần thay thế token được xử lý bằng literal; bước regex áp dụng cho dòng phiên bản có cấu trúc. Nếu dùng capture group để giữ nguyên phần `application.version=`, chuỗi thay thế cần khớp chính xác định dạng mong muốn. Chẳng hạn, để không thêm khoảng trắng giữa dấu `=` và giá trị, có thể dùng:
+In this example, token substitution is handled literally; the regex step applies to the structured version line. If a capture group is used to preserve `application.version=`, the replacement string must match the exact desired format. For example, to avoid adding a space between `=` and the value, one might write:
 
 ```xml
 <replaceregexp file="${output.file}"
@@ -288,7 +288,7 @@ Trong ví dụ này, phần thay thế token được xử lý bằng literal; b
                flags="m"/>
 ```
 
-Trong trường hợp chuỗi thay thế đặt chữ số ngay sau `$1`, cú pháp nhóm có thể khó đọc vì bộ phân tích replacement có thể diễn giải tiếp chữ số như một phần số thứ tự nhóm. Có thể viết biểu thức để tránh nhập nhằng, ví dụ bắt cả phần dấu bằng và dùng một ký tự phân cách trong replacement phù hợp, hoặc thay cả dòng thành chuỗi cố định. Khi mục tiêu chỉ là một phiên bản cố định, cách rõ nhất là:
+When a replacement string places a digit immediately after `$1` (or `\1`), group syntax can become ambiguous or hard to read because the replacement parser may interpret the following digit as part of the group number. You can write the expression to avoid ambiguity, such as capturing up to a separator or replacing the entire line with a fixed string. When the target is simply a fixed version, the clearest approach is:
 
 ```xml
 <replaceregexp file="${output.file}"
@@ -297,20 +297,20 @@ Trong trường hợp chuỗi thay thế đặt chữ số ngay sau `$1`, cú ph
                flags="m"/>
 ```
 
-## 12. XML escaping và ký tự đặc biệt trong regex
+## 12. XML Escaping and Special Characters in Regex
 
-Regex được đặt trong thuộc tính XML, vì vậy cần tuân theo cả hai bộ quy tắc: cú pháp XML và cú pháp regex Java.
+Regexes are placed inside XML attributes, so they must follow both sets of rules: XML syntax and Java regex syntax.
 
-| Ký tự cần biểu diễn | Trong XML attribute |
+| Character to Represent | Inside an XML Attribute |
 |---|---|
 | `&` | `&amp;` |
 | `<` | `&lt;` |
-| `>` | Có thể viết trực tiếp, hoặc `&gt;` để rõ ràng |
-| `"` | Dùng dấu nháy đơn bao quanh attribute hoặc `&quot;` |
-| Dấu chấm literal trong regex | `\.` |
-| Dấu gạch chéo ngược trong regex | Viết theo cú pháp regex Java, ví dụ `\d` |
+| `>` | Can be written directly, or `&gt;` for clarity |
+| `"` | Wrap the attribute in single quotes or use `&quot;` |
+| Literal dot in regex | `\.` |
+| Backslash in regex | Written in Java regex syntax, e.g., `\d` |
 
-Ví dụ tìm URL chứa dấu `&`:
+Example matching a URL containing `&`:
 
 ```xml
 <replaceregexp file="build/config/url.txt"
@@ -318,46 +318,46 @@ Ví dụ tìm URL chứa dấu `&`:
                replace="mode=new&amp;active=true"/>
 ```
 
-XML parser chuyển `&amp;` thành ký tự `&` trước khi Ant đưa chuỗi cho regex. Không escape dấu `&` trong XML có thể khiến buildfile không được phân tích đúng.
+The XML parser converts `&amp;` into `&` before Ant passes the string to the regex engine. Failing to escape `&` in XML can prevent the buildfile from parsing properly.
 
-## 13. Encoding và việc giữ nguyên tệp nguồn
+## 13. Encoding and Preserving Source Files
 
-Các task thay thế làm thay đổi nội dung tệp. Khi làm việc với tiếng Việt hoặc ký tự ngoài ASCII, cần đảm bảo encoding đọc và ghi phù hợp với dữ liệu. Kiểm tra thuộc tính encoding được task hỗ trợ trong phiên bản Ant đang dùng và khai báo charset khi cần.
+Replacement tasks modify file contents. When working with Vietnamese or non-ASCII characters, ensure the reading and writing encodings match the data. Check which encoding attributes are supported by the task in your Ant version and declare the charset when needed.
 
-Một quy trình build thường an toàn hơn khi:
+A build workflow is generally safer when it:
 
-1. Giữ tệp mẫu trong thư mục nguồn.
-2. Sao chép tệp vào thư mục build.
-3. Thực hiện `<replace>` hoặc `<replaceregexp>` trên bản sao.
-4. Kiểm tra nội dung đầu ra trước khi đóng gói.
+1. Keeps template files in the source directory.
+2. Copies files into the build directory.
+3. Runs `<replace>` or `<replaceregexp>` on the copy.
+4. Verifies the output content before packaging.
 
-Không áp dụng thay thế văn bản lên tệp nhị phân như ảnh, font, JAR hoặc ZIP. Những tệp này không phải văn bản và có thể bị hỏng nếu task đọc/ghi chúng như nội dung ký tự.
+Do not apply text replacement to binary files such as images, fonts, JARs, or ZIPs. These files are not text and can be corrupted if a task reads and writes them as character content.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `<replace>` không thay được nội dung | Token không khớp chính xác hoặc trỏ nhầm tệp | Kiểm tra token, khoảng trắng, chữ hoa/thường và đường dẫn `file`/`dir` |
-| Regex thay quá nhiều nội dung | Mẫu quá rộng hoặc bật `g` ngoài ý muốn | Thu hẹp `match`, dùng neo `^`/`$` và kiểm tra từng trường hợp |
-| Regex chỉ thay kết quả đầu tiên | Chưa bật cờ `g` | Thêm `flags="g"` nếu cần thay tất cả kết quả |
-| Không khớp được dấu chấm hoặc dấu ngoặc | Ký tự regex đang có ý nghĩa đặc biệt | Escape ký tự theo regex Java, ví dụ `\.` để khớp dấu chấm literal |
-| Buildfile lỗi XML khi regex có `&` hoặc `<` | Chưa escape ký tự theo XML | Dùng `&amp;`, `&lt;` hoặc dấu nháy phù hợp |
-| Capture group thay sai phần nội dung | Đánh số nhóm hoặc tham chiếu `\1`, `\2` sai | Đếm dấu ngoặc mở của nhóm bắt và kiểm tra chuỗi replacement |
-| Regex không khớp qua nhiều dòng | Đang bật `byline` hoặc thiếu cờ/mẫu multiline phù hợp | Tắt `byline` nếu cần xử lý toàn bộ tệp và dùng cờ regex thích hợp |
-| Tệp tiếng Việt bị lỗi dấu | Encoding đọc/ghi không phù hợp | Kiểm tra charset của tệp và thuộc tính encoding của task |
-| Tệp ngoài dự kiến bị thay đổi | Phạm vi `dir`, `includes` hoặc `fileset` quá rộng | Giới hạn danh sách tệp và loại trừ thư mục không cần xử lý |
+| `<replace>` does not replace content | Token does not match exactly or points to the wrong file | Check token text, whitespace, case sensitivity, and `file`/`dir` paths |
+| Regex replaces too much content | Pattern is too broad or `g` is enabled unintentionally | Narrow `match`, use `^`/`$` anchors, and test individual cases |
+| Regex replaces only the first match | The `g` flag is not enabled | Add `flags="g"` if all matches should be replaced |
+| Fails to match a literal dot or parenthesis | Regex character has special meaning | Escape characters according to Java regex, e.g., `\.` for a literal dot |
+| Buildfile XML error when regex has `&` or `<` | Characters not escaped for XML | Use `&amp;`, `&lt;`, or appropriate quotes |
+| Capture group replaces the wrong part | Wrong group numbering or `\1`, `\2` reference | Count opening parentheses of capture groups and check the replacement string |
+| Regex does not match across multiple lines | `byline` is enabled or multiline flags/patterns are missing | Disable `byline` when whole-file matching is needed and use suitable regex flags |
+| Vietnamese characters are corrupted | Read/write encoding mismatch | Check the file's charset and the task's encoding attributes |
+| Unexpected files are modified | `dir`, `includes`, or `fileset` scope is too broad | Restrict the file list and exclude directories that do not need processing |
 
-## 15. Checklist chọn và dùng task thay thế
+## 15. Checklist for Choosing and Using Replacement Tasks
 
-- [ ] Nếu cần thay chuỗi cố định, dùng `<replace>` với `token` và `value`.
-- [ ] Nếu cần mẫu linh hoạt, dùng `<replaceregexp>` với `match` và `replace`.
-- [ ] Chỉ bật cờ `g` khi muốn thay mọi kết quả phù hợp.
-- [ ] Dùng capture group khi cần giữ lại một phần nội dung cũ.
-- [ ] Chọn `byline` theo việc regex cần xử lý từng dòng hay toàn bộ nội dung.
-- [ ] Giới hạn phạm vi tệp bằng `file`, `dir`, include/exclude hoặc `fileset`.
-- [ ] Escape ký tự theo cả quy tắc XML và regex Java.
-- [ ] Xác định encoding phù hợp cho tệp văn bản.
-- [ ] Giữ tệp mẫu nguồn nguyên vẹn nếu quy trình cần build lặp lại.
-- [ ] Kiểm tra nội dung đầu ra để bảo đảm chỉ những vị trí dự kiến được thay đổi.
+- [ ] If replacing a fixed string, use `<replace>` with `token` and `value`.
+- [ ] If a flexible pattern is needed, use `<replaceregexp>` with `match` and `replace`.
+- [ ] Enable the `g` flag only when you want to replace every match.
+- [ ] Use capture groups when preserving part of the old content.
+- [ ] Choose `byline` based on whether the regex needs line-by-line or whole-content matching.
+- [ ] Restrict file scope with `file`, `dir`, include/exclude, or `fileset`.
+- [ ] Escape characters according to both XML and Java regex rules.
+- [ ] Specify the appropriate encoding for text files.
+- [ ] Keep source template files intact if the workflow needs repeatable builds.
+- [ ] Inspect the output content to confirm only intended positions were modified.
 
-`<replace>` phù hợp với thay thế literal rõ ràng và dễ đọc. `<replaceregexp>` phù hợp khi nội dung cần tìm được mô tả bằng mẫu, nhóm bắt hoặc quy tắc regex. Dùng đúng task, giới hạn đúng tệp và kiểm tra đầu ra sẽ giúp bước xử lý nội dung trong Ant có thể dự đoán và bảo trì được.
+`<replace>` is suited for clear, readable literal replacements. `<replaceregexp>` is suited when the target content is described by patterns, capture groups, or regex rules. Using the right task, bounding the file scope properly, and verifying output makes content processing in Ant predictable and maintainable.

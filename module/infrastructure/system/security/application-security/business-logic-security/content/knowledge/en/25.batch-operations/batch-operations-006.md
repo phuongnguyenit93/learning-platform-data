@@ -1,131 +1,131 @@
-# Batch duplicate handling: xử lý phần tử trùng trong thao tác hàng loạt
+# Batch duplicate handling
 
-## 1. Một phần tử xuất hiện hai lần không được tạo hai quyền thực thi
+## 1. An element appearing twice must not grant two execution authorities
 
-Một API nhận batch phê duyệt hồ sơ. Người gọi đưa cùng hồ sơ vào hai dòng, backend xử lý từng dòng và ghi hai phiếu. Nếu quorum chỉ đếm số hàng `APPROVE`, một người có thể bị tính thành hai người duyệt độc lập.
+An API accepts a batch of file approvals. The caller puts the same file on two lines, the backend processes each line, and records two votes. If quorum only counts `APPROVE` rows, one person can be counted as two independent approvers.
 
-Trong một batch hoàn tiền, lỗi tương tự có thể tạo hai operation cho cùng ý định. Gửi lại cả batch sau timeout hoặc đưa item cũ vào batch mới cũng có thể làm tác động bị lặp.
+In a refund batch, a similar bug can create two operations for the same intent. Resending the entire batch after a timeout or placing an old item into a new batch can also duplicate effects.
 
-**Batch duplicate handling** là việc nhận diện và xử lý những lần xuất hiện trùng theo đúng ngữ nghĩa của hợp đồng, để một ý định không tạo tác động thêm ngoài số lần nghiệp vụ cho phép.
+**Batch duplicate handling** is identifying and handling duplicate occurrences according to the exact semantics of the contract, so a single intent does not produce more effects than the business permits.
 
-Không phải mọi phần tử có cùng target đều là duplicate. Hai giao dịch hợp lệ có thể cùng người nhận và số tiền; nhiều dòng cùng sản phẩm có thể biểu đạt số lượng; một đối tượng có thể nhận các action khác nhau theo workflow.
+Not every element with the same target is a duplicate. Two legitimate transactions can share recipient and amount; multiple lines for the same product can express quantity; one object can receive different actions across a workflow.
 
-Vì vậy, câu hỏi đầu tiên không phải “dùng Set nào để xóa trùng?”, mà là:
+Therefore, the first question is not "which Set should I use to deduplicate?", but rather:
 
 ```text
-Điều gì làm hai item trở thành cùng một ý định,
-và điều gì khiến nghiệp vụ cấm thực hiện thêm lần nữa?
+What makes two items represent the same intent,
+and what causes the business to forbid executing it again?
 ```
 
-Trong bảo vệ logic nghiệp vụ, cần giữ đồng thời tính đúng của quyền, trạng thái, quorum, quota, ledger và tác động ngoài hệ thống, kể cả khi batch bị gửi lại hoặc xử lý đồng thời.
+In business logic security, correctness of permissions, state, quorum, quotas, ledgers, and external side effects must all hold simultaneously, even when batches are resubmitted or processed concurrently.
 
-## 2. Phân biệt các loại trùng và định danh
+## 2. Distinguish duplicate types and identifiers
 
-### 2.1. Những tình huống khác nhau
+### 2.1. Different situations
 
-| Loại trùng | Ví dụ | Cơ chế cần xem xét |
+| Duplicate type | Example | Mechanism to consider |
 |---|---|---|
-| Trùng lần xuất hiện trong batch | Hai dòng cùng một item key và cùng lệnh | Hợp đồng nhận diện/gộp hoặc từ chối trong request |
-| Retry cả batch | Mất response rồi gửi lại cùng manifest | Idempotency ở cấp batch |
-| Retry item qua batch khác | Chia lại batch hoặc chỉ gửi phần chưa nhận kết quả | Idempotency ở cấp item độc lập vị trí/batch |
-| Trùng ý nghĩa nghiệp vụ | Khác key nhưng cùng người duyệt cùng vòng | Uniqueness và invariant domain |
-| Giao message lặp | Worker nhận lại cùng thông điệp | Chống trùng tại consumer/operation |
-| Gửi tác động ngoài lại | Không nhận response từ cổng thanh toán | Operation ổn định, idempotency bên nhận và đối soát |
+| Duplicate occurrence within a batch | Two rows with the same item key and same command | Request-level contract to identify/coalesce or reject |
+| Whole-batch retry | Lost response and resent same manifest | Batch-level idempotency |
+| Item retry via another batch | Re-split batch or sent only items without results | Position/batch-independent item-level idempotency |
+| Business-meaning duplicate | Different keys but same approver in same round | Domain uniqueness and invariants |
+| Duplicate message delivery | Worker receives the same message again | Consumer/operation deduplication |
+| Resending external effect | No response received from payment gateway | Stable operation, receiver-side idempotency, and reconciliation |
 
-Một lớp không tự giải quyết tất cả lớp còn lại. Xóa dòng trùng trong bộ nhớ không bảo vệ hai request đến hai instance khác nhau.
+One layer does not automatically solve all other layers. Deduplicating rows in memory does not protect two requests arriving at two different instances.
 
-### 2.2. Tách ID tương quan khỏi key ý định
+### 2.2. Separate correlation IDs from intent keys
 
-Một hợp đồng có thể dùng:
+A contract may use:
 
-- `clientItemId`: nhận diện lần xuất hiện để ghép response với dòng input; duy nhất trong một batch.
-- `itemKey`: nhận diện cùng ý định của item khi retry, kể cả qua batch mới theo scope đã quy định.
-- `batchKey`: nhận diện cùng request batch/manifest.
-- `itemOperationId`: định danh server cho operation đã chấp nhận.
-- Business key: định danh điều kiện duy nhất mà domain cần giữ, không phụ thuộc việc client đổi key.
+- `clientItemId`: identifies an occurrence to pair responses with input lines; unique within one batch.
+- `itemKey`: identifies the same item intent on retries, including across new batches within the defined scope.
+- `batchKey`: identifies the same batch request/manifest.
+- `itemOperationId`: server identifier for an accepted operation.
+- Business key: identifies a uniqueness condition the domain must uphold, independent of the client changing keys.
 
-Không dùng vị trí mảng làm item identity bền vững. Sau khi chia/gộp batch, vị trí có thể thay đổi dù ý định vẫn là một.
+Do not use array index as a durable item identity. After splitting/merging batches, positions can change even though the intent remains the same.
 
-### 2.3. Chọn namespace rõ ràng
+### 2.3. Choose explicit namespaces
 
-Ví dụ phạm vi item key của bài:
+Example item-key scope for this lesson:
 
 ```text
 tenant + actor principal + action + itemKey
 ```
 
-Target và nội dung lệnh tham gia fingerprint. Nếu cùng key lại chỉ tới hồ sơ khác, đó là xung đột nội dung, không phải một operation mới được phép tạo.
+Target and command contents participate in the fingerprint. If the same key points to a different file, that is a payload conflict, not a new operation permitted to be created.
 
-Business key cho phiếu duyệt có thể là:
+A business key for an approval vote can be:
 
 ```text
 tenant + approvalRoundId + reviewerIdentityId
 ```
 
-Trong mô hình một người chỉ được ghi một quyết định có hiệu lực trong vòng đó, key này bảo vệ cả trường hợp đổi item key hoặc dùng account khác nhưng cùng danh tính người. Mô hình nhiều bước hoặc cho sửa quyết định cần thiết kế tương ứng, không sao chép constraint một cách máy móc.
+In a model where one person may record only one effective decision in that round, this key protects even if the client changes item keys or uses a different account belonging to the same person identity. Multi-step models or models allowing decision revisions must design accordingly rather than copying constraints mechanically.
 
-## 3. Chọn chính sách xử lý duplicate theo nghiệp vụ
+## 3. Choose duplicate-handling policy by business semantics
 
-| Chính sách | Hành vi | Khi có thể phù hợp |
+| Policy | Behavior | When it may fit |
 |---|---|---|
-| Từ chối | Duplicate khiến request hoặc item nhận lỗi rõ ràng | Batch cần input không mơ hồ; thao tác không có ý nghĩa lặp |
-| Gộp cùng ý định | Một canonical item được thực thi; các lần xuất hiện tham chiếu cùng kết quả | Cùng item key và cùng nội dung đã chuẩn hóa |
-| Tổng hợp đại lượng | Gộp số lượng theo rule, rồi kiểm tra giới hạn tổng | Dòng hàng cùng sản phẩm nếu hợp đồng cho phép |
-| Giữ các lệnh riêng | Mỗi item là một ý định độc lập hợp lệ | Nhiều giao dịch hoặc action khác nhau có căn cứ riêng |
+| Reject | Duplicate causes request or item to receive a clear error | Batch requires unambiguous input; operation has no repeat semantics |
+| Coalesce same intent | One canonical item executes; occurrences reference the same outcome | Same item key and same normalized content |
+| Aggregate quantities | Combine quantities per rule, then check total limits | Order lines for the same product if the contract permits |
+| Keep commands separate | Each item is a valid independent intent | Multiple transactions or distinct actions with separate bases |
 
-### 3.1. Không dùng first-wins hoặc last-wins cho nội dung xung đột
+### 3.1. Do not use first-wins or last-wins for conflicting content
 
-Cùng item key nhưng một dòng duyệt hồ sơ A và dòng kia duyệt B không được âm thầm chọn một dòng. Tương tự khi basis, version hoặc ghi chú có ý nghĩa khác nhau.
+Same item key where one row approves file A and another approves B must never silently pick one row. The same applies when basis, version, or meaningful notes differ.
 
-Nếu chọn theo thứ tự tùy ý, proxy, parser, worker hoặc một lần reorder có thể làm kết quả khác đi. Từ chối xung đột trước khi thực thi là một hợp đồng rõ hơn.
+If choosing arbitrarily by order, a proxy, parser, worker, or reordering can alter the outcome. Rejecting conflicts prior to execution is a clearer contract.
 
-### 3.2. Không deduplicate chỉ bằng entity ID
+### 3.2. Do not deduplicate solely by entity ID
 
-Cùng tài khoản có thể nhận hai khoản chuyển hợp lệ cho hai hóa đơn. Cùng payment có thể có nhiều refund một phần nếu policy cho phép và tổng vẫn trong capacity.
+The same account can receive two legitimate transfers for two invoices. The same payment can have multiple partial refunds if policy permits and total stays within capacity.
 
-Ngược lại, hai item có target ID khác nhau có thể cùng trỏ tới một nghĩa vụ qua alias hoặc nguồn liên kết. Domain cần kiểm tra các quan hệ có thẩm quyền, không chỉ chuỗi ID thô.
+Conversely, two items with different target IDs might point to the same obligation through aliases or linked sources. The domain must verify authoritative relationships, not just raw ID strings.
 
-Fingerprint giống nhau cũng không tự chứng minh đó là cùng ý định nếu nghiệp vụ cho phép lặp cùng giá trị. Cần item identity hoặc căn cứ nghiệp vụ phân biệt.
+Matching fingerprints also do not prove the same intent if the business allows repeating identical values. Item identity or distinguishing business basis is required.
 
-### 3.3. Không tổng hợp command tiền như tổng hợp quantity
+### 3.3. Do not aggregate monetary commands like quantities
 
-Gộp hai dòng mua cùng SKU thành tổng số lượng có thể hợp lệ, nhưng vẫn phải giữ đơn vị, giá theo bậc và hạn mức theo sản phẩm.
+Combining two purchase lines for the same SKU into a total quantity may be valid, while still preserving units, tiered pricing, and per-product limits.
 
-Hai yêu cầu hoàn tiền không được tùy tiện cộng, bỏ một dòng hoặc coi là retry chỉ vì cùng payment. Phải biết chúng là cùng ý định hay hai ý định riêng và kiểm tra capacity cho tổng tác động được chấp nhận.
+Two refund requests must not be arbitrarily summed, dropped, or treated as a retry just because they reference the same payment. You must know whether they are the same intent or two distinct intents and check capacity for the total accepted impact.
 
-## 4. Chuẩn hóa và fingerprint đúng ý nghĩa
+## 4. Meaningful normalization and fingerprinting
 
-### 4.1. Chuẩn hóa trước khi so lệnh, theo hợp đồng
+### 4.1. Normalize before comparing commands, per contract
 
-Những vấn đề cần xác định gồm:
+Questions to settle include:
 
-- ID có phân biệt hoa/thường hay không.
-- Field vắng mặt và giá trị mặc định có tương đương không.
-- Null, chuỗi rỗng và khoảng trắng trong note có cùng nghĩa không.
-- Số tiền, loại tiền, scale và đơn vị được biểu diễn thế nào.
-- Thứ tự mảng có mang ý nghĩa nghiệp vụ không.
+- Are IDs case-sensitive or not?
+- Are absent fields and default values equivalent?
+- Do null, empty strings, and whitespace in notes mean the same thing?
+- How are amounts, currencies, scales, and units represented?
+- Does array order carry business meaning?
 
-Không lowercase mọi ID mờ hoặc sắp xếp mọi array nếu cách đó làm thay đổi nghĩa. Không dùng dữ liệu hiển thị như tên người để nhận diện reviewer.
+Do not blindly lowercase opaque IDs or sort every array if doing so changes meaning. Never use display data like a person's name to identify a reviewer.
 
-### 4.2. Fingerprint chỉ bao phủ ý định ổn định
+### 4.2. Fingerprints cover only stable intent
 
-Fingerprint item nên gồm target, action và đầu vào có ý nghĩa theo contract. Không thêm timestamp xử lý hiện tại hay một role snapshot thay đổi ở mỗi retry rồi khiến cùng lệnh bị coi là khác nội dung.
+An item fingerprint should include target, action, and meaningful inputs per contract. Do not include the current processing timestamp or a role snapshot that changes on every retry and causes the same command to look like different content.
 
-Credential có thể đổi giữa các lần gọi; authorization vẫn phải kiểm tra hiện tại, nhưng không nên lưu token thô trong fingerprint/log như dữ liệu nghiệp vụ.
+Credentials may rotate between calls; authorization must still check current state, but raw tokens should not be stored in fingerprints/logs as business data.
 
-Fingerprint do server tính từ dữ liệu đã parse/chuẩn hóa. Một hash client tự khai không thay kiểm tra nội dung thực tế.
+Fingerprints are computed by the server from parsed/normalized data. A client-declared hash does not replace inspecting the actual content.
 
-### 4.3. Manifest batch và fingerprint item là hai hợp đồng
+### 4.3. Batch manifest and item fingerprint are two contracts
 
-Mẫu của bài coi thứ tự input và `clientItemId` là một phần manifest batch. Đổi thứ tự hoặc tập item với cùng batch key được xem là đổi nội dung.
+This lesson's pattern treats input order and `clientItemId` as part of the batch manifest. Changing the order or item set under the same batch key is treated as changing content.
 
-Fingerprint item không chứa vị trí mảng hoặc batch key. Vì vậy, cùng item key/nội dung có thể được nhận diện khi client gửi lại trong một batch mới.
+The item fingerprint excludes array index and batch key. Thus, the same item key/content can still be recognized when resubmitted in a new batch.
 
-Một dự án có thể chọn manifest không phụ thuộc thứ tự, nhưng cần định nghĩa cách ghép response ổn định. Không để hai lớp tự chọn hai cách hiểu.
+A project may choose an order-independent manifest, but must define stable response pairing. Never let two layers adopt conflicting interpretations.
 
-## 5. Ví dụ hợp đồng batch duyệt
+## 5. Example approval batch contract
 
-### 5.1. Input có ID lần xuất hiện và key ý định riêng
+### 5.1. Input with occurrence IDs and separate intent keys
 
 ```http
 POST /tenants/{tenantId}/expense-requests/batch-approval-decisions
@@ -162,19 +162,19 @@ Idempotency-Key: batch-request-key
 }
 ```
 
-Mẫu chọn các quy tắc:
+The example chooses these rules:
 
-1. `clientItemId` lặp là lỗi cấu trúc batch.
-2. Cùng item key và cùng nội dung chuẩn hóa được gộp thành một canonical item.
-3. Cùng item key khác nội dung là xung đột bị phát hiện trước thực thi.
-4. Khác item key vẫn phải qua uniqueness và policy nghiệp vụ.
-5. Tenant và actor lấy từ ngữ cảnh đã xác minh, không được thay bởi từng item.
+1. Repeated `clientItemId` is a batch structure error.
+2. Same item key and same normalized content coalesce into one canonical item.
+3. Same item key with different content is a conflict detected before execution.
+4. Different item keys still undergo uniqueness and business policy checks.
+5. Tenant and actor come from verified context and cannot be altered per item.
 
-Đây là lựa chọn hợp đồng minh họa, không phải hành vi bắt buộc của mọi batch API.
+This is an illustrative contract choice, not mandatory behavior for every batch API.
 
-### 5.2. Response giữ thông tin từng lần xuất hiện
+### 5.2. Response preserves per-occurrence information
 
-Với mô hình từng phần, một kết quả có thể là:
+Under a partial model, an outcome might be:
 
 ```json
 {
@@ -202,19 +202,19 @@ Với mô hình từng phần, một kết quả có thể là:
 }
 ```
 
-Hai dòng đầu chỉ có một decision. Không dùng số dòng success để tăng quorum hoặc tính số tác động đã tạo.
+The first two lines produce only one decision. Never use the count of `success` rows to increment quorum or count created effects.
 
-Nếu trả receipt cũ khi replay cả batch, trạng thái `APPLIED` trong receipt mô tả lần thực thi gốc, không có nghĩa mỗi lần nhận response lại có tác động mới. Có thể bổ sung metadata replay theo hợp đồng; không cộng lại các response để thống kê operation nghiệp vụ.
+If returning a prior receipt on a whole-batch replay, the `APPLIED` status in the receipt describes the original execution, not that each response receipt creates a new effect. Replay metadata may be added per contract; never sum responses to count business operations.
 
-### 5.3. Các outcome cần tách biệt
+### 5.3. Outcomes that must be distinguished
 
-Phân biệt đã áp dụng, dùng lại kết quả, gộp cùng ý định, đang xử lý, xung đột key, đã có quyết định theo business key và bị từ chối quyền/domain.
+Distinguish applied, replayed result, coalesced same intent, processing, key conflict, already decided by business key, and rejected by authorization/domain.
 
-Không báo mọi trường hợp là `SUCCESS` rồi buộc client đoán item nào đã tạo tác động. Không trả decision hoặc note nhạy cảm chỉ để giải thích duplicate ngoài phạm vi người gọi được xem.
+Do not report every case as `SUCCESS` and force the client to guess which items created effects. Do not return decisions or sensitive notes solely to explain duplicates outside the caller's viewing scope.
 
-## 6. Minh họa Java: phát hiện trùng trong một request
+## 6. Java illustration: detecting duplicates within a single request
 
-Đoạn sau minh họa bước tiền xử lý. Các kiểu như `NormalizedApproval` và `CanonicalItem` là hợp đồng của ứng dụng, không phải thư viện có sẵn.
+The following illustrates the preprocessing step. Types such as `NormalizedApproval` and `CanonicalItem` are application contracts, not built-in library classes.
 
 ```java
 CanonicalBatch canonicalize(
@@ -253,28 +253,28 @@ CanonicalBatch canonicalize(
 }
 ```
 
-Các điều kiện cần hiểu:
+Conditions to understand:
 
-- Size được kiểm tra trên toàn bộ số lần xuất hiện, không đợi gộp còn ít item mới giới hạn tài nguyên.
-- `normalizeApproval` không đưa `clientItemId` hay vị trí vào ý định nghiệp vụ, nhưng giữ target, basis/vòng, version và các field có ý nghĩa.
-- `equals` của command chuẩn hóa phải phản ánh contract, không so object identity hoặc bỏ sót field đặc quyền.
-- Ngữ cảnh tenant/actor không do từng item tự khai.
-- Bước này không thực hiện approval và không tải/tiết lộ hồ sơ ngoài quyền.
-- Các item chỉ được xử lý sau khi tiền kiểm tra cấu trúc hoàn tất theo mô hình đã chọn.
+- Size is checked across all occurrences rather than waiting until coalescing reduces items before limiting resources.
+- `normalizeApproval` excludes `clientItemId` and position from business intent, while retaining target, basis/round, version, and meaningful fields.
+- `equals` on the normalized command must reflect the contract, not compare object identity or omit privileged fields.
+- Tenant/actor context is never self-declared per item.
+- This step neither executes approvals nor loads/discloses out-of-scope files.
+- Items are processed only after structural pre-checks complete under the chosen model.
 
-Map trong bộ nhớ chỉ ngăn trùng trong lần gọi này. Nó không chứng minh chống trùng giữa các request, process hoặc các lần khởi động lại.
+An in-memory map only prevents duplicates within this invocation. It does not prove deduplication across requests, processes, or restarts.
 
-## 7. Chống trùng bền vững bằng ledger và invariant
+## 7. Durable deduplication using ledgers and invariants
 
-### 7.1. Tách ba hàng rào
+### 7.1. Separate three barriers
 
-| Hàng rào | Điều bảo vệ | Điều chưa tự bảo vệ |
+| Barrier | What it protects | What it does not protect by itself |
 |---|---|---|
-| Canonicalization trong request | Trùng/xung đột ngay trong manifest | Hai batch đồng thời hoặc retry sau crash |
-| Item idempotency ledger | Cùng key và ý định qua nhiều lần gọi | Client đổi key để thực hiện cùng điều domain cấm |
-| Business constraint/ledger | Số lần thực hiện hợp lệ của nghĩa vụ | Quyền hiện tại hoặc khả năng được xem kết quả |
+| In-request canonicalization | Duplicates/conflicts within the manifest | Two concurrent batches or retry after crash |
+| Item idempotency ledger | Same key and intent across multiple calls | Client changing keys to do what domain forbids |
+| Business constraint/ledger | Valid execution count of the obligation | Current permissions or ability to view results |
 
-Ví dụ ràng buộc theo mô hình của bài:
+Example constraints under this lesson's model:
 
 ```sql
 UNIQUE (tenant_id, actor_principal_id, action_name, item_key)
@@ -282,198 +282,198 @@ UNIQUE (tenant_id, actor_principal_id, action_name, item_key)
 UNIQUE (tenant_id, approval_round_id, reviewer_identity_id)
 ```
 
-Ràng buộc thứ nhất đi cùng fingerprint đã lưu; key tồn tại với payload khác không được ghi đè. Ràng buộc thứ hai ngăn cùng reviewer được tính nhiều lần trong vòng theo policy đã chọn.
+The first constraint pairs with the stored fingerprint; an existing key with a different payload must not be overwritten. The second constraint stops the same reviewer from counting multiple times in the round per chosen policy.
 
-Hai account có thể có ledger item riêng nhưng cùng reviewer identity vẫn phải bị giới hạn bởi business rule. Ngược lại, cùng chuỗi item key ở hai tenant không được làm trả nhầm kết quả.
+Two accounts may have separate item ledgers, yet sharing a reviewer identity must still be bounded by the business rule. Conversely, identical item key strings in two tenants must never cross-return each other's outcomes.
 
-### 7.2. Đơn vị local transaction cho canonical item
+### 7.2. Local transaction unit for a canonical item
 
-Với xử lý ngắn trong một cơ sở dữ liệu, một luồng có thể là:
+For short processing inside one database, a flow might be:
 
 ```text
-bắt đầu transaction
-→ nhận diện/ghi claim item key có uniqueness
-→ nếu có kết quả: kiểm tra quyền nhận và trả replay theo contract
-→ nếu key khác fingerprint: xung đột, không thực hiện
-→ nạp/khóa hồ sơ đúng tenant
-→ kiểm tra quyền, maker–checker, basis, vòng, trạng thái, version
-→ ghi decision và cập nhật tiến trình có điều kiện
-→ ghi kết quả item, audit thành công và outbox bắt buộc
+begin transaction
+→ identify/record item key claim with uniqueness
+→ if outcome exists: check read permission and return replay per contract
+→ if key has different fingerprint: conflict, do not execute
+→ load/lock file in the right tenant
+→ check permissions, maker–checker, basis, round, state, version
+→ record decision and conditionally update progress
+→ write item outcome, success audit, and mandatory outbox
 → commit
 ```
 
-Trong mô hình này, claim, tác động DB và kết quả cần nguyên tử. Không commit ledger `SUCCEEDED` trước khi decision thật commit, hoặc commit decision rồi bỏ mất khả năng nhận diện retry.
+In this model, claim, DB effects, and outcome must be atomic. Never commit a `SUCCEEDED` ledger entry before the actual decision commits, or commit the decision and drop retry recognition.
 
-Nếu gặp business duplicate qua key khác, contract có thể trả `ALREADY_RECORDED` sau kiểm tra quyền nhận kết quả, hoặc trả conflict. Không ghi thêm một phiếu, không giả rằng note mới đã sửa quyết định cũ và không tăng quorum.
+When encountering a business duplicate via a different key, the contract may return `ALREADY_RECORDED` after checking permission to receive the outcome, or return a conflict. Never record an extra vote, pretend a new note edited the old decision, or inflate quorum.
 
-### 7.3. Không chỉ SELECT rồi INSERT không bảo vệ cạnh tranh
+### 7.3. Plain SELECT then INSERT does not protect against races
 
-Hai transaction đều có thể thấy chưa có ledger/decision rồi cùng ghi. Cần uniqueness, khóa hoặc cơ chế nguyên tử phù hợp, và xử lý kết quả cạnh tranh như một phần contract.
+Two transactions can both observe no ledger/decision entry and then both write. Uniqueness constraints, locks, or appropriate atomic mechanisms are needed, handling contention outcomes as part of the contract.
 
-Khóa cache trong một instance không bảo vệ instance khác. Khóa theo item key cũng không tự bảo vệ hai key khác nhau cùng tác động một hồ sơ hoặc reviewer identity.
+In-memory cache locks on one instance do not protect other instances. Locking by item key also fails to protect two different keys acting on the same file or reviewer identity.
 
-### 7.4. Thứ tự khóa và deadlock
+### 7.4. Lock ordering and deadlocks
 
-Batch nhiều đối tượng có thể khóa chéo nhau. Có thể chuẩn hóa thứ tự khóa trên các tài nguyên nghiệp vụ phù hợp và giữ transaction gọn theo thiết kế.
+Multi-object batches can cross-lock each other. Standardize lock acquisition ordering across the relevant business resources and keep transactions tight per design.
 
-Retry sau deadlock không được bỏ authorization/guards hoặc tự chấp nhận basis mới. Vẫn là cùng ý định cần được đánh giá đúng sau rollback, không phải lý do sinh thêm tác động với key mới.
+Retrying after a deadlock must never skip authorization/guards or silently accept a new basis. It remains the same intent requiring full re-evaluation after rollback, never an excuse to spawn extra effects under a new key.
 
-## 8. Batch nguyên tử và batch từng phần
+## 8. Atomic batches and partial batches
 
-### 8.1. Toàn bộ hoặc không phần nào
+### 8.1. All or nothing
 
-Nếu contract yêu cầu nguyên tử, các canonical item cùng thay đổi phải nằm trong phạm vi có thể commit/rollback đúng bảo đảm. Không dùng transaction riêng cho từng item rồi báo ở cuối như thể toàn batch đã rollback.
+If the contract requires atomicity, mutating canonical items must reside within a scope able to commit/roll back per that guarantee. Never use separate per-item transactions and report at the end as if the whole batch rolled back.
 
-Kết quả item `SUCCEEDED` không được tồn tại như sự thật độc lập nếu outer transaction đã rollback toàn bộ. Outbox cần cùng ranh giới; không gửi tác động ngoài hệ thống trong lúc vẫn hứa có thể rollback tất cả.
+A `SUCCEEDED` item outcome must not persist as an independent fact if the outer transaction rolled back everything. Outbox writes share the boundary; never emit external effects while still promising everything can roll back.
 
-Nếu batch đi qua nhiều cơ sở dữ liệu hoặc hệ thống ngoài, phải mô tả workflow/compensation thực tế. Một request HTTP duy nhất không tạo transaction nguyên tử toàn cục.
+If a batch spans multiple databases or external systems, model the real workflow/compensation. A single HTTP request does not create a globally atomic transaction.
 
-### 8.2. Xử lý từng phần
+### 8.2. Partial processing
 
-Mỗi canonical item có kết quả và transaction phù hợp. Những lần xuất hiện đã gộp tham chiếu cùng outcome, không chạy lại vì chúng nằm ở vị trí khác.
+Each canonical item has its own appropriate outcome and transaction. Coalesced occurrences reference the same outcome and never re-run because they appear at different positions.
 
-Khi client gửi lại phần chưa rõ, giữ item key/nội dung nếu vẫn là cùng ý định. Batch mới có thể có batch key mới, nhưng không được làm item thành lệnh mới chỉ vì đổi manifest.
+When a client resends unresolved parts, keep the item key/content if it is the same intent. A new batch may have a new batch key, but must not turn an item into a new command simply because the manifest changed.
 
-Nếu sửa nội dung sau conflict, xác định đó là ý định mới theo hợp đồng. Không ghi đè payload đã gắn với item key cũ.
+If editing content after a conflict, treat it as a new intent per contract. Never overwrite the payload bound to an old item key.
 
-### 8.3. Một batch có thể chồng lấn batch khác
+### 8.3. One batch can overlap another batch
 
-Batch A chứa E1, E2; batch B chứa E2, E3. Chỉ batch-level idempotency sẽ không bảo vệ E2 nếu hai batch có key khác nhau.
+Batch A contains E1, E2; batch B contains E2, E3. Batch-level idempotency alone will not protect E2 if the two batches have different keys.
 
-Item ledger và business invariant phải làm E2 được xử lý đúng số lần. Outcome của E1/E3 vẫn theo chế độ nguyên tử/từng phần đã chọn, không bị suy từ một cờ chung.
+Item ledgers and business invariants must ensure E2 is processed the exact permitted number of times. Outcomes for E1/E3 still follow the chosen atomic/partial mode rather than being inferred from a shared flag.
 
-### 8.4. Tính quota theo đúng đại lượng
+### 8.4. Calculate quotas by the exact quantity
 
-Giới hạn kích thước request thường tính toàn bộ input để chống quá tải. Giới hạn tiền, quyền lợi hoặc số quyết định cần dựa trên các tác động logic được chấp nhận theo rule.
+Request size limits usually count all inputs to prevent overload. Monetary, benefit, or decision-count limits must rely on logical effects accepted per rule.
 
-Không dùng số dòng response thành công để tính số người duyệt. Không loại nhầm các giao dịch hợp lệ riêng biệt khỏi một giới hạn tổng chỉ vì chúng có cùng target hoặc số tiền.
+Never use the count of successful response rows to count approvers. Never mistakenly exclude distinct valid transactions from an aggregate limit simply because they share the same target or amount.
 
-## 9. Async, crash và tác động bên ngoài
+## 9. Async, crashes, and external effects
 
-### 9.1. IN_PROGRESS không có nghĩa được chạy lại ngay
+### 9.1. IN_PROGRESS does not mean safe to re-run immediately
 
-Với job dài, có thể commit claim trước khi worker thực hiện. Khi đó cần state, lease hoặc version xử lý phù hợp, chẳng hạn đang xử lý, thành công, thất bại xác định hoặc chưa rõ kết quả.
+For long jobs, a claim may be committed before the worker executes. This requires appropriate processing state, leases, or versions—such as in progress, succeeded, definitively failed, or indeterminate outcome.
 
-Đây là mô hình khác với transaction local ngắn ở phần 7. Claim tồn tại nhưng worker ngừng hoạt động không tự chứng minh chưa có tác động.
+This differs from the short local transaction model in section 7. A claim existing while a worker stopped running does not prove no effect occurred.
 
-### 9.2. Lease hết hạn không xóa tác động của worker cũ
+### 9.2. Expired leases do not erase the old worker's effects
 
-Một worker có thể gửi lệnh rồi bị treo. Worker mới nhận lease, trong khi worker cũ vẫn có thể chạy tiếp.
+A worker may send a command and then stall. A new worker acquires the lease while the old worker can still continue running.
 
-Fencing/version giúp ngăn ghi kết quả cũ trong phạm vi nơi nó được kiểm tra. Nó không tự ngăn hai lời gọi mạng nếu bên nhận không kiểm tra fencing hoặc không có cơ chế chống trùng phù hợp.
+Fencing/versioning prevents stale writes wherever it is verified. It does not automatically stop two network calls if the receiver does not check fencing or lacks deduplication mechanisms.
 
-Giữ operation/attempt ID ổn định cho cùng lần phát thực thi theo hợp đồng. Không tạo attempt mới chỉ vì lease cũ hết hạn trong khi kết quả bên ngoài chưa rõ.
+Keep a stable operation/attempt ID for the same execution emission per contract. Never mint a new attempt simply because the old lease expired while the external outcome remains unclear.
 
-### 9.3. Outbox và consumer cần chống trùng theo nghĩa nghiệp vụ
+### 9.3. Outbox and consumers need business-meaning deduplication
 
-Outbox giúp không mất ý định phát sau commit, nhưng thông điệp có thể được gửi lại. Consumer chỉ nhớ `messageId` có thể chưa đủ nếu hai message ID khác nhau mang cùng một nghĩa vụ.
+Outbox ensures post-commit intent is not lost, yet messages can be redelivered. Consumers remembering only `messageId` may be insufficient if two different message IDs carry the same obligation.
 
-Đối chiếu tenant, aggregate, operation và business key cần thiết. Không để hai event “đã ghi phiếu” cùng trỏ một decision bị tính thành hai phiếu độc lập.
+Match tenant, aggregate, operation, and business keys as needed. Never let two "vote recorded" events pointing to the same decision count as two independent votes.
 
-### 9.4. Timeout ngoài hệ thống là trạng thái chưa rõ
+### 9.4. External timeouts are indeterminate states
 
-Nếu cổng hoàn tiền đã xử lý nhưng response bị mất, tạo item key hoặc operation mới có thể hoàn hai lần. Cần tra cứu/đối soát cùng operation hoặc gửi lại với định danh chống trùng được bên nhận hỗ trợ.
+If the refund gateway processed a request and the response was lost, creating a new item key or operation can refund twice. Look up/reconcile the same operation or resend with a deduplication identifier supported by the receiver.
 
-Không mặc định exception mạng là `FAILED_FINAL`. Chỉ cho phép một attempt mới khi có đủ căn cứ theo hợp đồng tích hợp và domain.
+Never default network exceptions to `FAILED_FINAL`. Permit a new attempt only with sufficient evidence per integration and domain contracts.
 
-### 9.5. Hết hạn cache/ledger không có nghĩa chưa từng thực hiện
+### 9.5. Cache/ledger expiration does not mean never executed
 
-Retention của idempotency key phải phù hợp vòng đời retry và nguy cơ gửi lại. Nếu đã dọn receipt, business ledger/constraint vẫn có thể cần giữ dấu vết để ngăn tác động trùng.
+Idempotency key retention must match retry lifecycles and resubmission risks. Once receipts are purged, business ledgers/constraints may still need to retain traces to block duplicate effects.
 
-Không xóa mọi căn cứ rồi tuyên bố cùng key cũ chắc chắn là ý định mới. API cần nêu giới hạn bảo đảm khi dữ liệu chống trùng đã hết vòng đời.
+Never purge all records and claim an old key is definitely a new intent. APIs must document guarantee boundaries when deduplication data expires.
 
-## 10. Authorization, dữ liệu kết quả và quan sát
+## 10. Authorization, result data, and observability
 
-### 10.1. Duplicate không miễn kiểm tra quyền
+### 10.1. Duplicates do not waive authorization checks
 
-Các canonical item cần authorization trên đúng đối tượng. Gộp những lần xuất hiện thực sự cùng lệnh trong cùng ngữ cảnh không có nghĩa được kiểm tra item đầu rồi cho toàn batch đi qua.
+Canonical items require authorization on the exact object. Coalescing genuinely identical commands in the same context does not allow checking only the first item and letting the batch pass.
 
-Khi trả replay hoặc `ALREADY_RECORDED`, kiểm tra quyền nhận kết quả hiện tại. Một item key, batch ID hoặc decision ID không phải credential.
+When returning a replay or `ALREADY_RECORDED`, verify current permission to receive the outcome. An item key, batch ID, or decision ID is not a credential.
 
-Nếu account/ownership thay đổi, không tự chia sẻ mọi receipt giữa các ngữ cảnh chỉ vì chúng được liên kết cùng người. Mô hình quyền truy cập quyết định điều đó.
+If account/ownership changes, do not automatically share all receipts across contexts just because they are linked to the same person. The access control model governs that.
 
-### 10.2. Không lộ đối tượng qua thông báo duplicate
+### 10.2. Do not leak objects via duplicate messages
 
-Phản hồi như “hồ sơ thuộc tenant B đã được người C duyệt” có thể làm lộ dữ liệu. Với item ngoài scope, dùng lỗi theo chính sách tiết lộ mà không trả baseline riêng tư.
+Replies such as "file in tenant B was already approved by person C" can leak data. For out-of-scope items, use errors aligned with disclosure policy without returning private baselines.
 
-Một batch status endpoint cũng cần quyền. Không coi batch ID khó đoán là đủ để tải toàn bộ kết quả hoặc note của các item.
+A batch status endpoint also requires authorization. Do not treat an unguessable batch ID as sufficient to download all item outcomes or notes.
 
-### 10.3. Đếm đúng các lớp trong metrics/audit
+### 10.3. Count each layer accurately in metrics/audit
 
-Phân biệt:
+Distinguish:
 
 ```text
-số lần xuất hiện input
-số canonical item
-số replay/coalesced/conflict
-số decision hoặc operation nghiệp vụ riêng biệt
-số lần giao message hoặc gọi mạng
+input occurrence count
+canonical item count
+replay/coalesced/conflict count
+distinct business decision or operation count
+message delivery or network call count
 ```
 
-Các con số không thay thế nhau. Để audit một item, cần nối được batch occurrence, canonical operation, business decision và những lần truyền liên quan.
+These numbers do not substitute for one another. To audit an item, link batch occurrence, canonical operation, business decision, and related transmissions.
 
-Ghi actor thực tế, tenant, action, fingerprint/reference cần thiết và outcome. Không log token, credential hoặc nguyên payload nhạy cảm chỉ để phân tích trùng.
+Log effective actor, tenant, action, necessary fingerprint/reference, and outcome. Never log tokens, credentials, or full sensitive payloads just for duplicate analysis.
 
-### 10.4. Giới hạn tài nguyên trước và sau dedup
+### 10.4. Resource limits before and after dedup
 
-Giới hạn kích thước body, số item, độ dài key, cấu trúc lồng nhau và chi phí tra cứu. Một triệu dòng giống nhau vẫn có thể gây quá tải dù cuối cùng chỉ còn một canonical item.
+Limit body size, item count, key length, nested structures, and lookup cost. A million identical rows can still cause overload even if only one canonical item remains in the end.
 
-Nếu dùng fingerprint/hash, cần biểu diễn ổn định và cơ chế đủ tin cậy cho mục đích đó. Không để dữ liệu do người gọi khai trở thành bằng chứng đã kiểm tra hoặc quyền vượt giới hạn.
+If using fingerprints/hashes, use stable representations and mechanisms reliable enough for the purpose. Never treat caller-supplied data as proof of prior checks or limit overrides.
 
-## 11. Kiểm thử batch duplicate handling
+## 11. Testing batch duplicate handling
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Lặp `clientItemId` trong manifest | Lỗi theo hợp đồng trước thực thi |
-| Cùng item key, cùng payload, khác vị trí | Một canonical execution; kết quả liên kết rõ cho các lần xuất hiện |
-| Cùng key nhưng khác target/basis/version/nội dung có ý nghĩa | Conflict, không first-wins/last-wins ngầm |
-| Khác key nhưng cùng reviewer/vòng bị giới hạn | Không thêm người/phiếu độc lập trái policy |
-| Hai giao dịch hợp lệ giống số tiền/người nhận nhưng khác nghĩa vụ | Không bị xóa nhầm chỉ vì fingerprint giá trị giống nhau |
-| Cùng sản phẩm chia nhiều dòng | Tổng hợp hoặc giữ dòng đúng contract, không vượt giới hạn tổng |
-| Retry toàn batch sau commit nhưng mất response | Không tạo thêm tác động; receipt đúng ý nghĩa lịch sử |
-| Retry subset trong batch mới với item key cũ | Nhận diện được kết quả item theo scope đã định |
-| Hai batch khác key chồng lấn cùng item/ý định | Item ledger/business invariant bảo vệ ngoài batch scope |
-| Hai instance cùng xử lý một key chưa có | Constraint/giao thức nguyên tử ngăn thực thi lặp trái hợp đồng |
-| Atomic batch lỗi ở item cuối | Không để success ledger, decision hoặc outbox phần đầu commit trái cam kết |
-| Batch từng phần có item thất bại | Item đã thành công không bị chạy lại khi retry phần còn lại |
-| Worker crash sau tác động ngoài nhưng trước lưu kết quả | Không tạo attempt mới khi kết quả cũ chưa được giải quyết |
-| Message lặp hoặc message ID khác cùng nghĩa vụ | Không nhân đôi decision/operation nghiệp vụ |
-| Item key trùng giữa tenant/chủ thể khác | Không trả nhầm receipt hoặc chặn nhau ngoài contract |
-| Replay sau khi mất quyền xem | Không lộ kết quả cũ vượt quyền hiện tại |
-| Idempotency receipt hết retention | Hành vi đúng giới hạn đã công bố, không quên invariant còn phải giữ |
-| Batch hợp lệ không có trùng hoặc có các ý định riêng hợp lệ | Được xử lý, không chặn quá mức |
+| Repeated `clientItemId` in manifest | Error per contract before execution |
+| Same item key, same payload, different positions | One canonical execution; outcomes clearly linked to occurrences |
+| Same key, different target/basis/version/meaningful content | Conflict, no implicit first-wins/last-wins |
+| Different keys, same restricted reviewer/round | No extra independent person/vote beyond policy |
+| Two valid transactions with same amount/recipient for different obligations | Not erroneously dropped just because value fingerprints match |
+| Same product split across multiple lines | Aggregated or kept per contract without exceeding aggregate limit |
+| Retry whole batch after commit and lost response | No extra effect; receipt reflects historical execution |
+| Retry subset in new batch with old item key | Item outcome recognized within defined scope |
+| Two batches with different keys overlapping on same item/intent | Item ledger/business invariant protects beyond batch scope |
+| Two instances concurrently handling an unseen key | Constraint/atomic protocol prevents duplicate execution beyond contract |
+| Atomic batch fails on last item | No early success ledger, decision, or outbox commits against promise |
+| Partial batch with failing item | Succeeded items do not re-run when retrying the rest |
+| Worker crash after external effect before saving outcome | No new attempt created while old outcome remains unresolved |
+| Duplicate messages or different message IDs with same obligation | Business decision/operation is not duplicated |
+| Identical item key across different tenants/principals | Never cross-return receipts or block each other outside contract |
+| Replay after losing view permission | Never leaks old outcomes beyond current permission |
+| Idempotency receipt past retention | Behavior matches published boundaries without forgetting required invariants |
+| Valid batch with no duplicates or distinct valid intents | Processed normally, not over-blocked |
 
-### 11.1. Kiểm tra dữ liệu và tác động
+### 11.1. Verify data and effects
 
-Đếm decision bằng định danh/danh tính có hiệu lực, không chỉ số kết quả `APPLIED`. Với quorum, kiểm tra duplicate không biến một người thành nhiều người.
+Count decisions by effective identity/principal, not merely by `APPLIED` result count. For quorum, verify duplicates cannot turn one person into multiple people.
 
-Với tiền, quan sát logical operation, ledger và cổng tác động. Nhiều lần truyền cùng operation có chống trùng không tự là nhiều khoản chi; hai operation khác nhau cho cùng nghĩa vụ bị cấm mới là vấn đề cần phát hiện.
+For money, inspect logical operations, ledgers, and side-effect gateways. Multiple deduplicated transmissions of the same operation do not constitute multiple payouts; two distinct operations for the same forbidden obligation are what must be caught.
 
-### 11.2. Kiểm thử canonicalization theo hợp đồng
+### 11.2. Test canonicalization against the contract
 
-Thử null/vắng mặt, scale tiền, khoảng trắng, ID phân biệt hoa/thường và thứ tự manifest. Kỳ vọng phải dựa trên định nghĩa domain, không tự giả định mọi biểu diễn trông giống nhau đều tương đương.
+Test null/missing fields, monetary scale, whitespace, case-sensitive IDs, and manifest ordering. Expectations must follow domain definitions rather than assuming visually similar representations are equivalent.
 
-Đổi các field chỉ để tương quan không được thay fingerprint ý định nếu contract đã loại chúng. Đổi target hoặc basis phải được phát hiện nếu dùng lại cùng item key.
+Changing correlation-only fields must not alter the intent fingerprint if the contract excludes them. Changing target or basis must be caught if reusing the same item key.
 
-### 11.3. Race và lỗi có điều khiển
+### 11.3. Controlled races and fault injection
 
-Dùng hai transaction/kết nối riêng, điểm đồng bộ và timeout hữu hạn để tái hiện cùng đọc “chưa có” rồi cùng ghi. Mock một map local không chứng minh uniqueness hoặc rollback thực tế.
+Use two separate transactions/connections, synchronization barriers, and bounded timeouts to reproduce concurrent "read absent, then both write." Mocking a local map does not prove real uniqueness or rollback.
 
-Chèn lỗi trước commit, sau commit trước response, sau gửi message và sau bên ngoài thực hiện trước khi worker nhận kết quả. Kiểm tra có thể tiếp tục đúng operation mà không thêm tác động trái phép.
+Inject faults before commit, after commit before response, after message emission, and after external execution before the worker records the result. Verify the exact operation can resume without adding unauthorized effects.
 
-## 12. Tự rà soát hợp đồng xử lý trùng
+## 12. Duplicate-handling contract checklist
 
-Trước khi triển khai một batch command, hãy trả lời:
+Before implementing a batch command, answer:
 
-1. “Trùng” nghĩa là cùng lần xuất hiện, key ý định hay nghĩa vụ nghiệp vụ?
-2. ID tương quan, batch key, item key và business key có được tách rõ không?
-3. Canonicalization/fingerprint có giữ đầy đủ ý nghĩa và tránh gộp nhầm giao dịch hợp lệ không?
-4. Cùng key khác payload được từ chối rõ hay bị chọn một dòng ngầm?
-5. Retry item qua batch mới có còn được nhận diện không?
-6. Constraint/transaction nào bảo vệ hai instance và hai key khác nhau cùng tác động một nghĩa vụ?
-7. Chế độ nguyên tử/từng phần có khớp với ledger, outbox và response không?
-8. Crash, lease hết hạn và timeout ngoài hệ thống có thể làm tạo attempt mới quá sớm không?
-9. Replay/result query có kiểm tra quyền hiện tại và tránh rò rỉ dữ liệu không?
-10. Metrics và test có đếm tác động nghiệp vụ riêng biệt thay vì số dòng hay số lần gửi không?
+1. Does "duplicate" mean same occurrence, intent key, or business obligation?
+2. Are correlation IDs, batch keys, item keys, and business keys cleanly separated?
+3. Does canonicalization/fingerprinting preserve full semantics and avoid falsely merging valid transactions?
+4. Is same-key different-payload explicitly rejected rather than implicitly picking one row?
+5. Are item retries across new batches still recognized?
+6. Which constraints/transactions protect two instances and two different keys acting on the same obligation?
+7. Does atomic/partial mode align with ledger, outbox, and responses?
+8. Can crashes, expired leases, and external timeouts cause premature new attempts?
+9. Do replays/result queries check current permissions and prevent data leakage?
+10. Do metrics and tests count distinct business effects rather than row counts or transmission counts?
 
-Xử lý duplicate đúng nghĩa là giữ được số lần thực hiện mà nghiệp vụ cho phép qua mọi lần xuất hiện và gửi lại. Việc xóa phần tử trùng trong một mảng chỉ là bước nhỏ; quyền, căn cứ, transaction và định danh tác động phải tiếp tục bảo vệ cùng bất biến ở các lớp phía sau.
+Proper duplicate handling means upholding the exact number of executions the business allows across all occurrences and retries. Removing duplicate elements from an array is just a small step; authorization, preconditions, transactions, and effect identifiers must keep defending the same invariant across all downstream layers.
